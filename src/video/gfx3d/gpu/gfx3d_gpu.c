@@ -2500,7 +2500,7 @@ step_of_one(const gfx3d_step_t *s)
 }
 
 /* Whether a blit only copies a rectangle of pixels between buffers of one format in the memory drawn to, every bit of
-   which the format packs. */
+   which the format packs: unselected. */
 static int
 plain_copy(const gfx3d_blit_t *op)
 {
@@ -2508,6 +2508,8 @@ plain_copy(const gfx3d_blit_t *op)
     const unsigned int   bytes  = gfx3d_bytes_per_pixel(format);
     const uint32_t       all    = (bytes >= 4) ? 0xffffffffu : ((1u << (8 * bytes)) - 1);
 
+    if (op->select.kind != GFX3D_SELECT_NONE)
+        return 0;
     return (op->rect_count == 1) && !op->clip_rects && (op->source.kind == GFX3D_BLIT_SRC_SURFACE)
         && !op->source.surface.buffer.memory && !op->dst.buffer.memory && !op->source.surface.wrap && !op->dst.wrap
         && (op->source.surface.format == format) && (gfx3d_pack_color(format, 0xffffffff) == all)

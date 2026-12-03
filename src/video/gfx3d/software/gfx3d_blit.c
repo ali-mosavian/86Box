@@ -45,7 +45,8 @@ typedef enum path_t {
     PATH_MONO,     /* bits along x, each storing a value or nothing whatever D holds */
     PATH_STRETCH,  /* same-format texels at 16.16 steps along x, stored as they are: gfx3d_blit_stretch_row */
     PATH_LINE,     /* a line of fixed S, each P storing a value or nothing whatever D holds */
-    PATH_BLEND     /* nearest texels blended over D and stored as they come, through a source key at most */
+    PATH_BLEND,    /* nearest texels blended over D and stored as they come, through a source key at most */
+    PATH_SELECTED  /* the generic path's, each pixel by its selected branch */
 } path_t;
 
 /* A blit, with the sizes it draws with resolved. */
@@ -74,14 +75,20 @@ typedef struct blit_t {
     uint32_t     value[8];
     int          stores[8]; /* MONO, LINE: whether value[i] is stored; KEY_COPY: whether outcome[i] stores */
     unsigned int period;    /* FILL: pixels after which a row repeats */
+    /* the selector: whether its rectangles' pixels take branches by it, and GFX3D_SELECT_MONO's memory and rows */
+    int                   selects;
+    const gfx3d_memory_t *sel_mem;
+    uint64_t              sel_bit_pitch;
 } blit_t;
 
-/* A pixel's S and K, and whether its source lets it store. */
+/* A pixel's S and K, and whether its source lets it store; under a selector, its branch. Small, as a copy of a
+   rectangle's holds one a pixel. */
 typedef struct sample_t {
     uint32_t s;
     uint32_t k;
     uint32_t argb; /* blending: the colour S blends with, its alpha the source alpha */
-    int      stores;
+    uint8_t  stores;
+    uint8_t  branch;
 } sample_t;
 
 /* Bytes lo <= a < hi of a memory; none while lo >= hi. */
@@ -136,6 +143,8 @@ gfx3d_blit_reset(gfx3d_blit_t *op)
     op->source.surface.format = GFX3D_FMT_RGB565;
     op->source.x              = copy;
     op->source.y              = copy;
+    op->select.x              = copy;
+    op->select.y              = copy;
     op->source.filter         = GFX3D_FILTER_NEAREST;
     op->source.convert        = GFX3D_CONVERT_BYTES;
     op->source_key.format     = GFX3D_FMT_RGB565;
@@ -538,27 +547,41 @@ mono_column(int u)
     return (u - (int) ((unsigned int) u & 7)) / 8;
 }
 
-/* The bit of an untiled mono source that holds texel (u, v), from its buffer's offset, 64 bits wrapping as
-   addresses do in 32. */
+/* The bit of untiled mono bits, rows bit_pitch bits apart, that holds (u, v), from their buffer's offset, 64 bits
+   wrapping as addresses do in 32. */
+static uint64_t
+mono_index_of(uint64_t bit_pitch, int u, int v)
+{
+    return (uint64_t) (int64_t) v * bit_pitch + (uint64_t) (int64_t) u;
+}
+
+/* That of a mono source. */
 static uint64_t
 mono_index(const blit_t *b, int u, int v)
 {
-    return (uint64_t) (int64_t) v * b->bit_pitch + (uint64_t) (int64_t) u;
+    return mono_index_of(b->bit_pitch, u, v);
+}
+
+/* The byte of mono bits in a buffer, rows bit_pitch bits apart, that holds bit (u, v), and the bit's place in it:
+   at mono_index_of, or through the buffer's tiles. */
+static uint32_t
+mono_byte_of(const gfx3d_buffer_t *buf, uint64_t bit_pitch, int u, int v, unsigned int *bit)
+{
+    uint64_t k;
+
+    *bit = (unsigned int) u & 7;
+    if (buf->layout == GFX3D_LAYOUT_TILES)
+        return gfx3d_address(buf, mono_column(u), v, 1);
+    k    = mono_index_of(bit_pitch, u, v);
+    *bit = (unsigned int) (k & 7);
+    return buf->offset + (uint32_t) (k >> 3);
 }
 
 /* The byte of a mono source that holds bit (u, v), and the bit's place in it. */
 static uint32_t
 mono_byte(const blit_t *b, int u, int v, unsigned int *bit)
 {
-    const gfx3d_buffer_t *buf = &b->op->source.surface.buffer;
-    uint64_t              k;
-
-    *bit = (unsigned int) u & 7;
-    if (buf->layout == GFX3D_LAYOUT_TILES)
-        return gfx3d_address(buf, mono_column(u), v, 1);
-    k    = mono_index(b, u, v);
-    *bit = (unsigned int) (k & 7);
-    return buf->offset + (uint32_t) (k >> 3);
+    return mono_byte_of(&b->op->source.surface.buffer, b->bit_pitch, u, v, bit);
 }
 
 /* clamp((start + slope_x * i + slope_y * j) >> 16, 0, 255), the sum in 64 bits wrapping. */
@@ -613,7 +636,7 @@ dithered(const gfx3d_dither_t *dither, unsigned int channel, uint32_t c, unsigne
 
 /* A result at RGB10 in the destination format at pixel (x, y): each channel from its top 8 bits, through the dither
    where the format holds fewer, alpha 0. */
-static uint32_t
+static inline uint32_t
 narrowed(const blit_t *b, uint32_t w, int x, int y)
 {
     const gfx3d_format_t format = b->op->dst.format;
@@ -829,6 +852,63 @@ source_at(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, s
         out->argb = blend_source(b, (src->kind == GFX3D_BLIT_SRC_GRADIENT) ? out->argb : (0xff000000 | top8_of(out->s)), i, j);
 }
 
+/* The selector's bit at pixel (x, y), i, j of rectangle r. */
+static uint32_t
+selector_bit(const blit_t *b, const gfx3d_blit_rect_t *r, int x, int y, uint32_t i, uint32_t j)
+{
+    const gfx3d_blit_select_t *sel = &b->op->select;
+    const gfx3d_pattern_t     *pat = &b->op->pattern;
+    unsigned int               bit;
+    uint32_t                   addr;
+    uint32_t                   c;
+    uint32_t                   row;
+
+    if (sel->kind == GFX3D_SELECT_PATTERN) {
+        if (pat->kind != GFX3D_PATTERN_MONO)
+            return 1;
+        c   = pattern_column(pat, x);
+        row = pattern_row(pat, y);
+        return mono_string(pat) ? mono_bit(pat->rows[(row + c) >> 5], (row + c) & 31, pat->lsb_first)
+                                : mono_bit(pat->rows[row], c, pat->lsb_first);
+    }
+    addr = mono_byte_of(&sel->surface.buffer, b->sel_bit_pitch, texel_at(&sel->x, r->sel_x, i), texel_at(&sel->y, r->sel_y, j), &bit);
+    return mono_bit(read_pixel(b->sel_mem, sel->surface.wrap, addr, 1), bit, sel->lsb_first);
+}
+
+/* P at (x, y) as the blit's rectangles take it, under GFX3D_SELECT_PATTERN never transparent (pattern_at gives the
+   background where it stores nothing); 0 when it stores nothing. */
+static int
+pattern_of(const blit_t *b, int x, int y, uint32_t *p)
+{
+    return pattern_at(&b->op->pattern, x, y, p) || (b->selects && (b->op->select.kind == GFX3D_SELECT_PATTERN));
+}
+
+/* P, S and K at pixel (x, y) of rectangle r under the selector: P never transparent there, S and K those of the
+   branch the selector's bit picks, which stands for the outcome a ROP would take. 0 when P stores nothing. */
+static int
+selected_at(const blit_t *b, const gfx3d_blit_rect_t *r, int x, int y, uint32_t *p, sample_t *out)
+{
+    const uint32_t             i      = (uint32_t) x - (uint32_t) r->left;
+    const uint32_t             j      = (uint32_t) y - (uint32_t) r->top;
+    const gfx3d_blit_branch_t *branch = &b->op->select.branch[selector_bit(b, r, x, y, i, j)];
+
+    if (!pattern_of(b, x, y, p))
+        return 0;
+    switch (branch->source) {
+        case GFX3D_BRANCH_SOURCE:
+            source_at(b, r, i, j, out);
+            break;
+        default:
+            out->s      = (branch->source == GFX3D_BRANCH_PATTERN) ? *p : branch->value;
+            out->k      = out->s;
+            out->argb   = 0;
+            out->stores = 1;
+            break;
+    }
+    out->branch = (uint8_t) (branch - b->op->select.branch);
+    return 1;
+}
+
 /* A factor of the blend at n bits, 2^n for one, on the channel at shift sh (24 the alpha) of the source s and the
    destination d as ARGB8888: its top n bits, all ones counting one, an inverse one less them. */
 static uint32_t
@@ -1018,7 +1098,7 @@ blended_at_bits(const blit_t *b, const sample_t *sample, uint32_t d, uint32_t dw
 /* S blended with D at pixel (x, y), d as stored and dw at the blit's precision: at factor bits, at RGB10 or at the
    destination's bits widened, or as the 3D blend unit blends a pixel with the destination, packed, or at RGB10
    widened. */
-static uint32_t
+static inline uint32_t
 blended(const blit_t *b, const sample_t *sample, uint32_t d, uint32_t dw, int x, int y)
 {
     const gfx3d_blit_blend_t *bl     = &b->op->blend;
@@ -1033,9 +1113,9 @@ blended(const blit_t *b, const sample_t *sample, uint32_t d, uint32_t dw, int x,
     return b->wide ? rgb10_of(argb) : gfx3d_pack_color(format, argb);
 }
 
-/* Draws pixel (x, y) with its P, S and K. */
+/* Draws pixel (x, y) with its P, S and K, and chosen, when not NULL, in place of a GFX3D_BLIT_STORE_ROP outcome. */
 static void
-blit_pixel(const blit_t *b, int x, int y, uint32_t p, const sample_t *sample)
+blit_pixel(const blit_t *b, int x, int y, uint32_t p, const sample_t *sample, const gfx3d_blit_outcome_t *chosen)
 {
     const gfx3d_blit_t         *op   = b->op;
     const int                   wrap = op->dst.wrap;
@@ -1063,6 +1143,8 @@ blit_pixel(const blit_t *b, int x, int y, uint32_t p, const sample_t *sample)
     dw           = b->wide ? widened(op->dst.format, d) : d;
     source_match = (op->source.kind != GFX3D_BLIT_SRC_NONE) && gfx3d_color_key_matches(&op->source_key, sample->k);
     outcome      = &op->outcome[source_match * 2 + gfx3d_color_key_matches(&op->dest_key, dw)];
+    if (chosen && (outcome->action == GFX3D_BLIT_STORE_ROP))
+        outcome = chosen;
     switch (outcome->action) {
         case GFX3D_BLIT_STORE_NOTHING:
             return;
@@ -1123,13 +1205,16 @@ blit_setup(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, blit_t *b)
     b->bytes     = gfx3d_bytes_per_pixel(op->dst.format);
     b->src_bytes = gfx3d_bytes_per_pixel(src->surface.format);
     b->bit_pitch = src->bit_pitch ? src->bit_pitch : ((uint64_t) src->surface.buffer.pitch * 8);
+    b->selects       = op->select.kind != GFX3D_SELECT_NONE;
+    b->sel_mem       = gfx3d_buffer_memory(mem, &op->select.surface.buffer);
+    b->sel_bit_pitch = op->select.bit_pitch ? op->select.bit_pitch : ((uint64_t) op->select.surface.buffer.pitch * 8);
     b->yuv       = (src->convert == GFX3D_CONVERT_CHANNELS) ? gfx3d_yuv_matrix_of(&src->yuv) : &src->yuv;
     b->wide      = op->precision == GFX3D_BLIT_RGB10;
     b->bits      = b->wide && op->blend.enable && op->blend.factor_bits;
-    b->blends    = op->blend.enable && ((src->kind == GFX3D_BLIT_SRC_SURFACE) || b->bits);
+    b->blends        = op->blend.enable && ((src->kind == GFX3D_BLIT_SRC_SURFACE) || b->bits) && !b->selects;
     b->weighs    = b->blends && !b->bits && !passes_texel(&op->blend.rgb);
     b->plain     = !src->x.clamp && !src->y.clamp && !src->round && !src->key_converted;
-    b->path      = PATH_GENERIC;
+    b->path          = b->selects ? PATH_SELECTED : PATH_GENERIC;
     return b->bytes && (b->src_bytes || (src->kind != GFX3D_BLIT_SRC_SURFACE));
 }
 
@@ -1154,7 +1239,10 @@ reads_destination(const blit_t *b)
     const uintptr_t s = (uintptr_t) b->src_mem->base;
     const uintptr_t d = (uintptr_t) b->dst_mem->base;
 
-    return reads_memory(&b->op->source) && (s < (d + b->dst_mem->size)) && (d < (s + b->src_mem->size));
+    const uintptr_t k = (uintptr_t) b->sel_mem->base;
+
+    return (reads_memory(&b->op->source) && (s < (d + b->dst_mem->size)) && (d < (s + b->src_mem->size)))
+        || (b->selects && (b->op->select.kind == GFX3D_SELECT_MONO) && (k < (d + b->dst_mem->size)) && (d < (k + b->sel_mem->size)));
 }
 
 /* The bytes a blit touches. */
@@ -1266,6 +1354,37 @@ grow_source(span_t *span, const blit_t *b, const gfx3d_blit_rect_t *r, int x0, i
         last  = mono_byte(b, u1, v1, &bit);
     }
     grow(span, &src->surface, !known, first, last, size);
+}
+
+/* Grows span by the bytes of its surface a rectangle's selector reads under GFX3D_SELECT_MONO. */
+static void
+grow_selector(span_t *span, const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t size)
+{
+    const gfx3d_blit_select_t *sel   = &b->op->select;
+    uint32_t                   first = 0;
+    uint32_t                   last  = 0;
+    unsigned int               bit;
+    int                        x0;
+    int                        y0;
+    int                        x1;
+    int                        y1;
+    int                        u0;
+    int                        v0;
+    int                        u1;
+    int                        v1;
+    int                        known;
+
+    if (!b->selects || (sel->kind != GFX3D_SELECT_MONO) || !clipped(b->op, r, &x0, &y0, &x1, &y1))
+        return;
+    known = texel_range(&sel->x, r->sel_x, (uint32_t) x0 - (uint32_t) r->left, (uint32_t) (x1 - 1) - (uint32_t) r->left, &u0, &u1)
+        && texel_range(&sel->y, r->sel_y, (uint32_t) y0 - (uint32_t) r->top, (uint32_t) (y1 - 1) - (uint32_t) r->top, &v0, &v1);
+    if (known && (sel->surface.buffer.layout == GFX3D_LAYOUT_TILES))
+        box_bytes(&sel->surface.buffer, 1, mono_column(u0), v0, mono_column(u1), v1, &first, &last);
+    else if (known) {
+        first = mono_byte_of(&sel->surface.buffer, b->sel_bit_pitch, u0, v0, &bit);
+        last  = mono_byte_of(&sel->surface.buffer, b->sel_bit_pitch, u1, v1, &bit);
+    }
+    grow(span, &sel->surface, !known, first, last, size);
 }
 
 /* Grows d and s by the bytes a rectangle's pixels inside the clip bounds write and read. */
@@ -1659,6 +1778,8 @@ select_path(blit_t *b, int line, const gfx3d_line_pattern_t *pattern)
 {
     const int reads = (b->op->source.kind == GFX3D_BLIT_SRC_SURFACE) || (b->op->source.kind == GFX3D_BLIT_SRC_MONO);
 
+    if (b->selects && !line)
+        return PATH_SELECTED;
     if (b->wide || b->op->depth.enable) /* each pixel's store narrows through the dither at its place, or tests */
         return PATH_GENERIC;
     if (line)
@@ -1685,6 +1806,20 @@ select_path(blit_t *b, int line, const gfx3d_line_pattern_t *pattern)
 
 /* The paths' rows. Each draws pixels x0 <= x < x1 of row y of rectangle r, those it cannot by the generic path. */
 
+/* The selected path, pixel by pixel in walk order as the generic path. */
+static void
+run_selected(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1, int reverse)
+{
+    for (int64_t m = 0; m < ((int64_t) x1 - x0); m++) {
+        const int x = walk(x0, x1, m, reverse);
+        sample_t  sample;
+        uint32_t  p;
+
+        if (selected_at(b, r, x, y, &p, &sample))
+            blit_pixel(b, x, y, p, &sample, &b->op->select.branch[sample.branch].outcome);
+    }
+}
+
 /* The generic path, pixel by pixel in walk order. */
 static void
 run_generic(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1, int reverse)
@@ -1697,7 +1832,7 @@ run_generic(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1, 
         if (!pattern_at(&b->op->pattern, x, y, &p))
             continue;
         source_at(b, r, (uint32_t) x - (uint32_t) r->left, (uint32_t) y - (uint32_t) r->top, &sample);
-        blit_pixel(b, x, y, p, &sample);
+        blit_pixel(b, x, y, p, &sample, NULL);
     }
 }
 
@@ -2352,8 +2487,26 @@ static const struct {
     [PATH_MONO]     = { "mono",     run_mono,     0 },
     [PATH_STRETCH]  = { "stretch",  run_stretch,  0 },
     [PATH_LINE]     = { "line",     NULL,         0 },
-    [PATH_BLEND]    = { "blend",    run_blend,    1 }
+    [PATH_BLEND]    = { "blend",    run_blend,    1 },
+    [PATH_SELECTED] = { NULL,       run_selected, 1 }
 };
+
+/* Draws pixels x0 <= x < x1 of row y from their copied samples, row[x - left], selected or not; inlined for each. */
+__attribute__((always_inline)) static inline void
+draw_copied(const blit_t *b, int y, int x0, int x1, int reverse, const sample_t *row, int left, int selected)
+{
+    for (int64_t m = 0; m < ((int64_t) x1 - x0); m++) {
+        const int x = walk(x0, x1, m, reverse);
+        uint32_t  p;
+
+        if (!pattern_of(b, x, y, &p))
+            continue;
+        if (selected)
+            blit_pixel(b, x, y, p, &row[(int64_t) x - left], &b->op->select.branch[row[(int64_t) x - left].branch].outcome);
+        else
+            blit_pixel(b, x, y, p, &row[(int64_t) x - left], NULL);
+    }
+}
 
 /* Draws a rectangle pixel by pixel, its source as memory held it before the rectangle, which it may write over:
    from a copy of its samples taken first. */
@@ -2382,10 +2535,19 @@ blit_rect_copied(const blit_t *b, const gfx3d_blit_rect_t *r, int x0, int y0, in
         }
         return;
     }
-    for (int64_t j = 0; j < h; j++)
-        for (int64_t i = 0; i < w; i++)
-            source_at(b, r, (uint32_t) (x0 + i) - (uint32_t) r->left, (uint32_t) (y0 + j) - (uint32_t) r->top,
-                      &copied[j * w + i]);
+    if (b->selects) { /* a pixel whose P stores nothing is marked so in its copy */
+        for (int64_t j = 0; j < h; j++)
+            for (int64_t i = 0; i < w; i++) {
+                uint32_t p;
+
+                if (!selected_at(b, r, (int) (x0 + i), (int) (y0 + j), &p, &copied[j * w + i]))
+                    copied[j * w + i].stores = 0;
+            }
+    } else
+        for (int64_t j = 0; j < h; j++)
+            for (int64_t i = 0; i < w; i++)
+                source_at(b, r, (uint32_t) (x0 + i) - (uint32_t) r->left, (uint32_t) (y0 + j) - (uint32_t) r->top,
+                          &copied[j * w + i]);
 
     for (int64_t n = 0; n < h; n++) {
         const int          y     = walk(y0, y1, n, op->y_reverse);
@@ -2393,14 +2555,12 @@ blit_rect_copied(const blit_t *b, const gfx3d_blit_rect_t *r, int x0, int y0, in
 
         for (unsigned int k = 0; k < count; k++) {
             const gfx3d_clip_run_t *run = &runs[op->x_reverse ? (count - 1 - k) : k];
+            const sample_t         *row = &copied[((int64_t) y - y0) * w];
 
-            for (int64_t m = 0; m < ((int64_t) run->x1 - run->x0); m++) {
-                const int x = walk(run->x0, run->x1, m, op->x_reverse);
-                uint32_t  p;
-
-                if (pattern_at(&op->pattern, x, y, &p))
-                    blit_pixel(b, x, y, p, &copied[((int64_t) y - y0) * w + ((int64_t) x - x0)]);
-            }
+            if (b->selects)
+                draw_copied(b, y, run->x0, run->x1, op->x_reverse, row, x0, 1);
+            else
+                draw_copied(b, y, run->x0, run->x1, op->x_reverse, row, x0, 0);
         }
     }
     free(copied);
@@ -2424,11 +2584,12 @@ blit_rect(const blit_t *b, const gfx3d_blit_rect_t *r)
 
     if (!clipped(op, r, &x0, &y0, &x1, &y1))
         return;
-    if (reads_destination(b) && (!b->fast || reads_written(b, r, x0, y0, x1, y1))) {
+    /* a selected rectangle is taken to read what it writes, and drawn from a copy */
+    if (reads_destination(b) && (!b->fast || b->selects || reads_written(b, r, x0, y0, x1, y1))) {
         if (!paths[path].in_order)
             path = PATH_GENERIC;
         if (op->order == GFX3D_BLIT_AS_COPIED) {
-            if (!b->fast || !address_order(b, r, x0, y0, x1, y1, &x_reverse)) {
+            if (!b->fast || b->selects || !address_order(b, r, x0, y0, x1, y1, &x_reverse)) {
                 blit_rect_copied(b, r, x0, y0, x1, y1);
                 return;
             }
@@ -2443,7 +2604,7 @@ blit_rect(const blit_t *b, const gfx3d_blit_rect_t *r)
             const gfx3d_clip_run_t *run = &runs[x_reverse ? (count - 1 - k) : k];
 
             paths[path].run(b, r, y, run->x0, run->x1, x_reverse);
-            if ((path != PATH_GENERIC) && b->dst_mem->written)
+            if ((path != PATH_GENERIC) && (path != PATH_SELECTED) && b->dst_mem->written) /* those tell of each pixel */
                 row_written(b, y, run->x0, run->x1);
         }
     }
@@ -2477,7 +2638,7 @@ blit_line(const blit_t *b, const gfx3d_line_walk_t *walk, const gfx3d_line_patte
             } else if (pattern ? line_pattern_value(&pat, i, &p) : pattern_at(&op->pattern, w.x, w.y, &p)) {
                 if (op->order == GFX3D_BLIT_WALKED)
                     source_at(b, &line_source, 0, 0, &sample);
-                blit_pixel(b, w.x, w.y, p, &sample);
+                blit_pixel(b, w.x, w.y, p, &sample, NULL);
             }
         }
         if (pattern)
@@ -2574,7 +2735,7 @@ triangle_run(void *priv, int y, int x0, int x1)
                 continue;
             if (op->order == GFX3D_BLIT_WALKED)
                 source_at(b, &line_source, 0, 0, &t->sample);
-            blit_pixel(b, x, y, p, &t->sample);
+            blit_pixel(b, x, y, p, &t->sample, NULL);
         }
     }
 }
@@ -2645,6 +2806,8 @@ draw_setup(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const shape_t *sha
     b->fast = fast;
     if (fast)
         b->path = select_path(b, shape->walk != NULL, shape->pattern);
+    if ((shape->v[0] || shape->walk) && (b->path == PATH_SELECTED)) /* lines and triangles read no selector */
+        b->path = PATH_GENERIC;
     if (shape->v[0] && (b->path != PATH_FILL))
         b->path = PATH_GENERIC;
     return 1;
@@ -2794,7 +2957,7 @@ draw_as_set(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const shape_t *sh
         case GFX3D_BLIT_VERIFY:
             /* what a fast path or a walk without a copy of the source draws */
             if (draw_setup(mem, op, shape, 1, &b)
-                && ((b.path != PATH_GENERIC)
+                && (((b.path != PATH_GENERIC) && (b.path != PATH_SELECTED))
                     || (!shape->walk && !shape->v[0] && (op->order == GFX3D_BLIT_AS_COPIED) && reads_destination(&b))))
                 verify(NULL, mem, op, shape);
             else
@@ -2850,15 +3013,23 @@ footprint(const gfx3d_blit_t *op, const shape_t *shape, uint32_t size, gfx3d_ext
 {
     span_t d = no_span;
     span_t s = no_span;
+    span_t k = no_span; /* the selector's */
     blit_t b;
 
-    if (blit_setup(NULL, op, &b))
+    if (blit_setup(NULL, op, &b)) {
         grow_shape(&d, &s, &b, shape, size);
+        for (unsigned int i = 0; !shape->walk && !shape->v[0] && op->rects && (i < op->rect_count); i++)
+            grow_selector(&k, &b, &op->rects[i], size);
+    }
     /* none of a buffer in memory of its own */
     if (op->dst.buffer.memory)
         d = no_span;
     if (op->source.surface.buffer.memory)
         s = no_span;
+    if (op->select.surface.buffer.memory)
+        k = no_span;
+    s.lo = (k.lo < s.lo) ? k.lo : s.lo;
+    s.hi = (k.hi > s.hi) ? k.hi : s.hi;
     *dst = extent_of(&d);
     *src = extent_of(&s);
 }
