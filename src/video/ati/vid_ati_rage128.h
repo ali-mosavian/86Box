@@ -57,6 +57,7 @@
 #include <86box/timer.h>
 #include <86box/vid_svga.h>
 #include <86box/gfx3d.h>
+#include "vid_ati.h"
 
 /* The emulator's render thread option supports counts from 1 to 4. */
 #define RAGE128_MAX_RENDER_THREADS 4
@@ -1252,18 +1253,10 @@ typedef struct rage128_t {
         int              ncmd;
 
         /* M2IA authentication port (0x1f88 / 0x1f8c), which the guides
-           do not describe (the model follows the ATI DVD driver's
-           authentication routines; see the defines in
-           vid_ati_rage128_regs.h), and the coefficient scramble a
-           completed session turns on. m2ia_state is the port's own
-           state, not the driver's; m2ia_key is the running scramble
-           key, zero until a session completes. */
-        int      m2ia_state;
-        int      m2ia_reset_req;
-        uint32_t m2ia_seq;
-        uint32_t m2ia_w88, m2ia_w8c;
-        uint32_t m2ia_key1, m2ia_resp1, m2ia_key2, m2ia_resp2;
-        uint32_t m2ia_key;
+           do not describe (vid_ati_idct.c), and the coefficient scramble
+           a completed session turns on. */
+        ati_mia_t mia;
+        uint32_t  m2ia_w88, m2ia_w8c; /* STATUS and DATA as written, for byte writes */
     } mc;
 } rage128_t;
 

@@ -21,13 +21,13 @@ int main(void)
     CHECK(m->idct != NULL);
     if (!m->idct) return 1;
     for (unsigned i = 0; i < sizeof(vectors)/sizeof(vectors[0]); i++)
-        CHECK(idct_auth_hash(vectors[i][0]) == vectors[i][1]);
+        CHECK(ati_mia_hash(vectors[i][0]) == vectors[i][1]);
     CHECK(mach64_idct_auth_read(m, IDCT_AUTH_STATUS, &value) && value == 8);
     mach64_idct_auth_write(m, IDCT_AUTH_STATUS, 4);
     mach64_idct_auth_write(m, IDCT_AUTH_STATUS, 0);
     mach64_idct_auth_read(m, IDCT_AUTH_DATA, &challenge);
     CHECK(challenge == 0x54abc694u);
-    mach64_idct_auth_write(m, IDCT_AUTH_DATA, idct_auth_hash(challenge));
+    mach64_idct_auth_write(m, IDCT_AUTH_DATA, ati_mia_hash(challenge));
     mach64_idct_auth_read(m, IDCT_AUTH_STATUS, &value);
     CHECK(value == 1);
     mach64_idct_auth_write(m, IDCT_AUTH_DATA, 0x12345678u);
@@ -37,16 +37,16 @@ int main(void)
     CHECK(value == 0x9f4ece9du);
     mach64_idct_auth_read(m, IDCT_AUTH_STATUS, &value);
     CHECK(value == 0x1a);
-    CHECK(m->idct->key == idct_auth_hash(0x9f4ece9du ^ (idct_auth_hash(challenge) & 0x9009000cu)));
+    CHECK(m->idct->mia.key == ati_mia_hash(0x9f4ece9du ^ (ati_mia_hash(challenge) & 0x9009000cu)));
     mach64_idct_auth_write(m, IDCT_AUTH_STATUS, 4);
     mach64_idct_auth_write(m, IDCT_AUTH_STATUS, 0);
-    CHECK(m->idct->key == 0);
+    CHECK(m->idct->mia.key == 0);
     mach64_idct_auth_read(m, IDCT_AUTH_DATA, &challenge);
     mach64_idct_auth_write(m, IDCT_AUTH_DATA, 0);
     mach64_idct_auth_read(m, IDCT_AUTH_STATUS, &value);
     CHECK(value == 0);
     mach64_idct_reset(m);
-    CHECK(m->idct->auth_state == AUTH_RESET && m->idct->count == 0);
+    CHECK(m->idct->mia.state == ATI_MIA_RESET && m->idct->count == 0);
 
     /* Bit 17 suppresses a PIO launch; the obsolete bit 13 does not. */
     m->rp.gui_cntl = 1u << 17;
@@ -69,21 +69,21 @@ int main(void)
     CHECK(m->idct->count == 1);
     mach64_idct_reset(m);
     mach64_idct_bm_write(m, IDCT_FIRST + 0x3c, 0x420);
-    m->idct->auth_state = AUTH_ARMED;
-    m->idct->key = 0x12345678u;
+    m->idct->mia.state = ATI_MIA_ARMED;
+    m->idct->mia.key = 0x12345678u;
     m->rp.gui_cntl = 0;
     mach64_idct_bm_write(m, IDCT_RUNS, 0x00ffffffu ^ (0x12345678u & 0x7f7f7f7fu));
-    CHECK(m->idct->runs == 0x00ffffffu && m->idct->key == idct_key_step(0x12345678u));
+    CHECK(m->idct->runs == 0x00ffffffu && m->idct->mia.key == ati_mia_step(0x12345678u));
     mach64_idct_bm_write(m, IDCT_LEVELS, 80u << 16);
     mach64_idct_bm_write(m, IDCT_LEVELS, 0);
     CHECK(m->idct->count == 1 && m->idct->queue[0][0] == 10);
     /* Inter blocks carry clear runs, but advance the session key at EOB. */
     mach64_idct_bm_write(m, 0x3bc, 0);
-    uint32_t saved_key = m->idct->key;
+    uint32_t saved_key = m->idct->mia.key;
     mach64_idct_bm_write(m, IDCT_RUNS, 0x00003f3f);
-    CHECK(m->idct->runs == 0x00003f3f && m->idct->key == saved_key);
+    CHECK(m->idct->runs == 0x00003f3f && m->idct->mia.key == saved_key);
     mach64_idct_end_block(m);
-    CHECK(m->idct->key == idct_key_step(saved_key));
+    CHECK(m->idct->mia.key == ati_mia_step(saved_key));
     mach64_idct_close(m->idct);
     free(m);
     printf("Mach64 XL IDCT/authentication: %u failures\n", failures);

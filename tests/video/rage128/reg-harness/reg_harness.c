@@ -17233,7 +17233,7 @@ vectors_mc_reset(rage128_t *dev)
     wr(dev, RAGE128_SCALE_PITCH, 0x000000a0);
     dev->mc.ncmd       = 3;
     dev->mc.start_cntl = 0x00000001;
-    dev->mc.m2ia_key   = 0x5a5a5a5a;
+    dev->mc.mia.key    = 0x5a5a5a5a;
     dev->mc.resid[0][0] = 7;
     check32("mem: mc primed (tex_off[0])", dev->mc.tex_off[0], 0x00123450);
     check_true("mem: mc primed (non-zero block)",
