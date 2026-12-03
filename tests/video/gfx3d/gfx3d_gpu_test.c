@@ -669,6 +669,52 @@ test_copy_on_paged_memory(gfx3d_backend_t backend)
     }
 }
 
+/* 24-bit depths of odd value in the upper half of the range, which a draw's test keeps, come back from the copy as
+   they were: past 2^23 a float holds no half. */
+static void
+test_odd_upper_depth_kept(gfx3d_renderer_t *gpu)
+{
+    static const uint32_t kept[] = { 0x800001a5, 0xffc607a5, 0xfffffda5 };
+    gfx3d_state_t         st;
+    gfx3d_vertex_t        a;
+    gfx3d_vertex_t        b;
+    gfx3d_vertex_t        c;
+
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    st.depth_bits         = 24;
+    st.depth_shift        = 8;
+    st.depth_buffer.pitch = WIDTH * 4;
+    st.depth_test         = 1;
+    st.depth_write        = 1;
+    st.depth_func         = GFX3D_CMP_GREATER;
+    memset(&a, 0, sizeof(a));
+    a.attr.z = 0.25f;
+    a.attr.g = 255.0f;
+    b        = a;
+    c        = a;
+    b.x      = 10;
+    c.y      = 10;
+    for (unsigned int i = 0; i < (sizeof(kept) / sizeof(kept[0])); i++) {
+        const uint32_t at = gfx3d_address(&st.depth_buffer, 1 + (int) i, 1, 4);
+
+        for (unsigned int k = 0; k < 4; k++)
+            gpu_vram[at + k] = cpu_vram[at + k] = (uint8_t) (kept[i] >> (8 * k));
+    }
+    gfx3d_draw(gpu, &st, &a, &b, &c, 0.5f);
+    gfx3d_draw_triangle(&cpu_mem, &st, &a, &b, &c, 0.5f);
+    gfx3d_synchronize(gpu);
+    for (unsigned int i = 0; i < (sizeof(kept) / sizeof(kept[0])); i++) {
+        const uint32_t at = gfx3d_address(&st.depth_buffer, 1 + (int) i, 1, 4);
+
+        if ((load(gpu_vram + at, 4) != kept[i]) || (load(cpu_vram + at, 4) != kept[i])) {
+            fprintf(stderr, "odd upper depth kept: %08x, software %08x, expected %08x\n", load(gpu_vram + at, 4),
+                    load(cpu_vram + at, 4), kept[i]);
+            failures++;
+        }
+    }
+}
+
 /* A 24-bit depth in bits 31:8 of its word, under a byte the draws keep: one pixel's depth passes and is written
    above the byte, another's fails and leaves the word. */
 static void
@@ -3248,6 +3294,7 @@ main(int argc, char **argv)
     test_guard(gpu);
     test_morton_synchronize_range(gpu);
     test_depth_above_a_byte(gpu);
+    test_odd_upper_depth_kept(gpu);
     test_unrelated_range_keeps_batch(gpu);
     test_read_back_of_what_was_drawn(gpu);
     test_synchronize_begin(gpu, backend);
