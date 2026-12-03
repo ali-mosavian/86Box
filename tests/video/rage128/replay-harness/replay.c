@@ -129,7 +129,7 @@ replay_open_output(const char *path, const char *mode)
     return f;
 }
 
-#include "../../../../src/video/vid_ati_rage128.c"
+#include "../../../../src/video/rage128/vid_ati_rage128.c"
 
 /* CPU read handlers charge bus cycles into cpu_state. The harness has
    no CPU core, so this storage only absorbs the charges. */
@@ -444,21 +444,12 @@ push_dword(rage128_t *dev, uint32_t v)
    the executor. Ring control writes are shadowed because the replay feeds
    dwords directly and has no guest-memory ring to pump. Display and overlay
    timing writes are held back by default because the VGA core is stubbed;
-   snooped CRTC values supply geometry for the optional scanout threads. */
+   snooped CRTC values supply geometry for the optional scan thread. */
 static uint32_t shadow_buffer_offset, shadow_buffer_cntl;
 static uint32_t shadow_agp_base; /* pass-2 AGP_BASE, for the ring-write check */
 static int      opt_apply_display;
-static int      opt_pick_thread;
 static int      opt_scan_thread; /* modeled 60 Hz CRTC beam */
 static uint32_t crtc_h_disp;
-
-/* Deferred page flip (--pick-thread): base waiting to be written to
-   CRTC_OFFSET through the production register path once the executor is
-   idle. Set by a captured R 0224 record or by the --pick-flip cadence;
-   fired by pick_flip_pump in the pass-2 loop. */
-static uint32_t pick_flip_base_next;
-static int      pick_flip_want;
-static uint64_t pick_flip_fired, pick_flip_lost;
 
 static uint32_t crtc_offset, crtc_pitch, crtc_gen_cntl, crtc_v_disp;
 
@@ -597,10 +588,10 @@ reg_dispatch(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
             break;
     }
     /* The stubbed VGA core does not derive scan geometry. The optional
-       pick and scan threads need it for snapshot lengths and row reads,
-       so mirror the modeled display calculation from snooped CRTC state:
-       CRTC_PITCH counts eight pixels and rowoffset counts eight bytes. */
-    if ((opt_pick_thread || opt_scan_thread)
+       scan thread needs it for row reads, so mirror the modeled display
+       calculation from snooped CRTC state: CRTC_PITCH counts eight pixels
+       and rowoffset counts eight bytes. */
+    if (opt_scan_thread
         && (off == 0x0050 || off == 0x0208 || off == 0x022c || off == 0x0200)) {
         uint32_t pw = (crtc_gen_cntl >> RAGE128_CRTC_PIX_WIDTH_SHIFT) & 7;
         uint32_t px = crtc_pitch & 0x3ff;
@@ -615,24 +606,13 @@ reg_dispatch(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
         }
         if (crtc_v_disp)
             dev->svga.dispend = (int) crtc_v_disp + 1;
-        if (opt_scan_thread) {
-            dev->svga.hdisp = (int) (crtc_h_disp * 8u);
-            dev->svga.bpp   = (pw == 6) ? 32 : (pw == 5) ? 24 : (pw >= 3) ? 16 : 8;
-            /* the vsync block (snapshot pick, hazard, seed) is gated on
-               extended display being enabled; mirror the snooped bit */
-            if (off == 0x0050)
-                dev->crtc_gen_cntl = (dev->crtc_gen_cntl & ~RAGE128_CRTC_EXT_DISP_EN)
-                    | (crtc_gen_cntl & RAGE128_CRTC_EXT_DISP_EN);
-        }
-    }
-    /* A captured direct-MMIO flip. Not applied here: the flip arm drains
-       the executor, and this thread is the executor's only dword source
-       (see pick_flip_pump). Deferred to the next idle point instead. */
-    if (opt_pick_thread && off == 0x0224 && (mask & 0x01fffff8u)) {
-        if (pick_flip_want)
-            pick_flip_lost++;
-        pick_flip_base_next = val & 0x01fffff8u;
-        pick_flip_want      = 1;
+        dev->svga.hdisp = (int) (crtc_h_disp * 8u);
+        dev->svga.bpp   = (pw == 6) ? 32 : (pw == 5) ? 24 : (pw >= 3) ? 16 : 8;
+        /* the vsync block (tile anchor, host GPU readback, scan seed) is
+           gated on extended display being enabled; mirror the snooped bit */
+        if (off == 0x0050)
+            dev->crtc_gen_cntl = (dev->crtc_gen_cntl & ~RAGE128_CRTC_EXT_DISP_EN)
+                | (crtc_gen_cntl & RAGE128_CRTC_EXT_DISP_EN);
     }
     if (reg_is_ring_control(off))
         return;
@@ -726,47 +706,6 @@ replay_bm_write(uint32_t addr, uint32_t len)
         if (len >= 4096)
             stat_ring_write_block++;
     }
-}
-
-/* The optional pick thread models the emulator's scanout consumer. It
-   calls rage128_gpu_snap_pick and checksums the returned slot across a
-   frame interval. A changed checksum means the producer mutates a slot
-   while the modeled display holds it. */
-static atomic_int pick_run;
-static uint64_t   pick_calls, pick_shows, pick_mutated, pick_len_used, pick_flips;
-static uint64_t   pick_flip_every; /* records between synthetic flip requests */
-
-/* Synthetic flips exercise snapshot production when a capture supplies
-   few flips. The cadence requests CRTC_OFFSET writes through
-   rage128_reg_write, which drains the executor before presenting and
-   copying a snapshot. The two bases start at the captured display base
-   and a page-aligned buffer one frame above it; the second base falls
-   back to the first if the buffer does not fit in VRAM. */
-static uint32_t pick_flip_alt_base[2];
-static int      pick_flip_alt_ready;
-
-static void
-pick_flip_request_synth(rage128_t *dev)
-{
-    uint32_t len = (uint32_t) dev->svga.rowoffset * 8u
-        * ((uint32_t) dev->svga.dispend
-           << (dev->svga.interlace ? 1 : 0));
-
-    if (!len)
-        return;
-    if (!pick_flip_alt_ready) {
-        uint32_t b0 = dev->crtc_offset & 0x01fffff8;
-        uint32_t b1 = (b0 + len + 4095u) & ~4095u;
-
-        pick_flip_alt_base[0] = b0;
-        pick_flip_alt_base[1] =
-            ((uint64_t) b1 + len <= dev->vram_size) ? b1 : b0;
-        pick_flip_alt_ready = 1;
-    }
-    if (pick_flip_want)
-        pick_flip_lost++;
-    pick_flip_base_next = pick_flip_alt_base[(size_t) (pick_flip_fired & 1)];
-    pick_flip_want      = 1;
 }
 
 /* One-line pushback for the drain-hook lookahead in pass 2. */
@@ -870,173 +809,12 @@ replay_drain_hook(rage128_t *dev)
     return r;
 }
 
-/* A flip write drains the executor, but a starved executor needs
-   more dwords from this thread. Wait only within a bound, retaining the
-   request when the executor needs input. A modeled ring window opened
-   by an in-stream PM4_BUFFER_DL_WPTR write has no backing memory to
-   fetch; the pump clears that window so it cannot block quiescence. */
-static int      pick_flip_stalled;
-
-static void
-pick_flip_pump(rage128_t *dev)
-{
-    uint32_t rd0;
-
-    if (!pick_flip_want)
-        return;
-    pending_flush(dev);
-    rd0 = atomic_load(&dev->cce_fifo_rd);
-    /* While the executor remains starved mid-packet, feed more records
-       instead of repeating a wait that this thread alone can satisfy. */
-    if (pick_flip_stalled) {
-        if (rd0 == atomic_load(&dev->cce_fifo_wr)
-            && atomic_load(&dev->cce_executing))
-            return;
-        pick_flip_stalled = 0;
-    }
-    for (int tries = 0, starved = 0; tries < 200; tries++) {
-        struct timespec ts = { 0, 50000 };
-        uint32_t        rd;
-
-        /* The executor may be waiting on a write-back hand-off, which
-           only this thread answers. */
-        rage128_pm4_wb_service(dev);
-
-        pending_flush(dev);
-        if (rage128_pm4_ring_bm(dev)
-            && dev->pm4_rptr != (dev->pm4_wptr & rage128_pm4_ring_mask(dev))) {
-            /* In-stream type-0 writes can arm PM4_BUFFER_CNTL and
-               PM4_BUFFER_DL_WPTR even though direct R writes are held back.
-               Clear this modeled window: its dwords arrive as D records,
-               and a guest-memory pump cannot make progress here. */
-            dev->pm4_buffer_cntl = 0;
-            dev->pm4_rptr = dev->pm4_wptr = 0;
-        }
-        if (!pending_n && !rage128_pm4_active(dev)) {
-            pick_flip_want = 0;
-            pick_flip_fired++;
-            rage128_reg_write(dev, 0x0224, pick_flip_base_next, 0x01fffff8u);
-            /* Two flips to the other buffer leave newer copies of that base
-               beside an older copy of the first base. A lagging scan can
-               then pick the oldest slot while the producer selects a
-               replacement, exercising snapshot ownership under overlap. */
-            if (pick_flip_alt_ready) {
-                uint32_t other =
-                    (pick_flip_base_next == pick_flip_alt_base[0])
-                        ? pick_flip_alt_base[1] : pick_flip_alt_base[0];
-
-                rage128_reg_write(dev, 0x0224, other, 0x01fffff8u);
-                rage128_reg_write(dev, 0x0224, other, 0x01fffff8u);
-            }
-            return;
-        }
-        rd = atomic_load(&dev->cce_fifo_rd);
-        if (rd == atomic_load(&dev->cce_fifo_wr)
-            && atomic_load(&dev->cce_executing) && rd == rd0) {
-            /* empty FIFO, executor busy, no dword consumed: either
-               crunching a just-popped packet (ends on its own, keep
-               waiting a little) or starved mid-packet (only more
-               records help -- back out, retry at the next one) */
-            if (++starved >= 4) {
-                pick_flip_stalled = 1;
-                return;
-            }
-        } else {
-            starved = 0;
-            rd0     = rd;
-        }
-        thread_set_event(dev->cce_wake_event);
-        nanosleep(&ts, NULL);
-    }
-    /* Engine still busy after a full 10 ms bound: drop this flip. A
-       standing retry re-enters the wait on every record and collapses
-       the replay to ~1 ms/record; one generous attempt per request
-       keeps the stream moving at full speed between flips. */
-    pick_flip_want = 0;
-    pick_flip_lost++;
-}
-
-/* Checksum the modeled displayed surface in eight-byte steps so
-   both checks fit around a frame interval. The device checksum uses
-   byte steps; this sampler only needs to detect a slot mutation. */
-static uint64_t
-pick_ck(const uint8_t *p, uint32_t n)
-{
-    uint64_t h = 0xcbf29ce484222325ull;
-
-    for (uint32_t i = 0; i < n; i += 8) {
-        h ^= *(const uint64_t *) (p + i);
-        h *= 0x100000001b3ull;
-    }
-    return h;
-}
-
-static void *
-pick_thread_fn(void *arg)
-{
-    rage128_t *dev = (rage128_t *) arg;
-    svga_t    *svga = &dev->svga;
-
-    while (atomic_load_explicit(&pick_run, memory_order_acquire)) {
-        uint32_t dst = 0, len, want;
-        uint64_t seq = 0, a, b;
-        struct timespec ts = { 0, 16000000 }; /* one stand-in scan frame */
-
-        len = (uint32_t) svga->rowoffset * 8u
-            * ((uint32_t) svga->dispend << (svga->interlace ? 1 : 0));
-        len &= ~7u;
-        pick_calls++;
-        pick_len_used = len;
-        {
-            static uint32_t last_base = 0xffffffffu;
-            uint32_t        b0        = dev->crtc_offset & 0x01fffff8;
-
-            if (b0 != last_base) {
-                last_base = b0;
-                pick_flips++;
-            }
-        }
-        /* Rotate the requested base independently of the current flip.
-           This models a vertical-blank-latched scan that lags the producer
-           and can hold an older slot alongside newer copies of the other
-           base, exercising the producer replacement path. */
-        if (pick_flip_alt_ready)
-            want = pick_flip_alt_base[(pick_calls >> 1) & 1];
-        else
-            want = dev->crtc_offset & 0x01fffff8;
-        if (!len || !rage128_gpu_snap_pick(dev, want, &dst, &seq))
-            continue;
-        pick_shows++;
-        if ((uint64_t) dst + len > (uint64_t) dev->vram_size * 2)
-            continue;
-        /* Hold the slot for a frame without picking again. The pick
-           publishes snap_displayed, which protects the slot from the
-           producer. A refused second pick clears that ownership in the
-           modeled device and would invalidate this mutation check. */
-        a = pick_ck(svga->vram + dst, len);
-        nanosleep(&ts, NULL);
-        b = pick_ck(svga->vram + dst, len);
-        if (a != b) {
-            pick_mutated++;
-            /* the finding itself: the published slot changed under the
-               display; keep the evidence bounded */
-            if (pick_mutated <= 10)
-                fprintf(stderr,
-                        "PICK-MUTATED #%llu dst=%08x seq=%llu base=%08x\n",
-                        (unsigned long long) pick_mutated, dst,
-                        (unsigned long long) seq,
-                        dev->crtc_offset & 0x01fffff8);
-        }
-    }
-    return NULL;
-}
-
 /* The optional scan thread models a 60 Hz beam using the device's
    horizontal-blank tick, vertical-blank latch, and vsync callback. The
    vertical-blank callback takes a pending base when CRTC_OFFSET_FLIP_CNTL
    in CRTC_OFFSET_CNTL is clear (RRG: CRTC_OFFSET_CNTL, p. 3-72 / PDF 90).
-   Each displayed row is copied from the latched base or snapshot. Scoring
-   counts rows with at least 95 percent RGB565 pixels equal to 0x4288. */
+   Each displayed row is copied from the latched base. Scoring counts
+   rows with at least 95 percent RGB565 pixels equal to 0x4288. */
 static atomic_int scan_run;
 static uint64_t   scan_frames, scan_bad_frames, scan_bad_rows, scan_max_bad;
 
@@ -1087,8 +865,7 @@ scan_thread_fn(void *arg)
             svga->vc = line;
             svga->displine = line;
             rage128_crtc_offset_hblank_tick(dev);
-            base = dev->scanout_snap_cur ? dev->scanout_snap_cur
-                                         : (dev->crtc_offset_latched & 0x01fffff8);
+            base = dev->crtc_offset_latched & 0x01fffff8;
             addr = base + (uint32_t) line * pitch;
             if (scannable && (uint64_t) addr + rowb <= (uint64_t) svga->vram_max)
                 memcpy(fb + (size_t) line * rowb, svga->vram + addr, rowb);
@@ -1136,9 +913,9 @@ scan_thread_fn(void *arg)
                 scan_bad_frames++;
                 scan_bad_rows += bad;
                 if (bad > scan_max_bad) scan_max_bad = bad;
-                pclog("[scan] f=%u base=%08x snap=%08x OLIVE rows=%u [%d,%d] of %d\n",
+                pclog("[scan] f=%u base=%08x OLIVE rows=%u [%d,%d] of %d\n",
                       dev->frame_count, dev->crtc_offset_latched & 0x01fffff8,
-                      dev->scanout_snap_cur, bad, lo, hi, dispend);
+                      bad, lo, hi, dispend);
             }
         }
     }
@@ -1334,12 +1111,8 @@ main(int argc, char **argv)
             streamcut = strtoull(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "--apply-display"))
             opt_apply_display = 1;
-        else if (!strcmp(argv[i], "--pick-thread"))
-            opt_pick_thread = 1;
         else if (!strcmp(argv[i], "--scan-thread"))
             opt_scan_thread = 1;
-        else if (!strcmp(argv[i], "--pick-flip") && i + 1 < argc)
-            pick_flip_every = strtoull(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "--memory") && i + 1 < argc)
             mem_size = (uint32_t) atoi(argv[++i]) << 10; /* guest RAM, KB */
         else if (!strcmp(argv[i], "--vram") && i + 1 < argc)
@@ -1350,7 +1123,7 @@ main(int argc, char **argv)
             fprintf(stderr,
                     "usage: replay [-v] [--memory MB] [--vram MB] [--streamcut N] [--tail-budget N]\n"
                     "              [--recap FILE] [--dump-vram FILE]\n"
-                    "              [--apply-display] [--pick-thread] [--pick-flip N] [--scan-thread] <capture>\n");
+                    "              [--apply-display] [--scan-thread] <capture>\n");
             return 2;
         }
     }
@@ -1425,14 +1198,6 @@ main(int argc, char **argv)
             return 2;
         }
     }
-    pthread_t pick_th;
-    if (opt_pick_thread) {
-        atomic_store(&pick_run, 1);
-        if (pthread_create(&pick_th, NULL, pick_thread_fn, dev) != 0) {
-            fprintf(stderr, "replay: pick thread create failed\n");
-            return 2;
-        }
-    }
 
     for (;;) {
         const char *p;
@@ -1459,22 +1224,6 @@ main(int argc, char **argv)
            it. */
         if (!harness_log_quiet && !(nrec % 50000))
             fprintf(stderr, "[replay] nrec=%llu\n", (unsigned long long) nrec);
-        if (pick_flip_every && !(nrec % pick_flip_every))
-            pick_flip_request_synth(dev);
-        if (opt_pick_thread) {
-            pick_flip_pump(dev);
-            /* progress heartbeat: a full-stream GPU replay can wedge
-               mid-run, and the counters must survive that */
-            if (!(nrec % 2000000))
-                fprintf(stderr,
-                        "pick progress nrec=%llu fired=%llu lost=%llu "
-                        "shows=%llu mutated=%llu\n",
-                        (unsigned long long) nrec,
-                        (unsigned long long) pick_flip_fired,
-                        (unsigned long long) pick_flip_lost,
-                        (unsigned long long) pick_shows,
-                        (unsigned long long) pick_mutated);
-        }
         /* A bus-master list that a ring packet starts is run by the CPU
            thread at its next register read, and so is a write-back the
            executor hands over (rage128_pm4_wb_handoff). A replay makes
@@ -1529,24 +1278,6 @@ main(int argc, char **argv)
                dev->svga.hdisp, dev->svga.dispend, dev->svga.rowoffset);
         fflush(stdout);
     }
-    if (opt_pick_thread) {
-        /* Report snapshot counters before draining so they remain available
-           if a starved executor prevents the drain from completing. */
-        atomic_store(&pick_run, 0);
-        pthread_join(pick_th, NULL);
-        printf("pick-calls=%llu pick-shows=%llu pick-mutated=%llu pick-fired=%llu pick-lost=%llu"
-               " pick-len=%llu flips=%llu (rowoffset=%d dispend=%d vdisp=%u gpu=%d vram=%u)\n",
-               (unsigned long long) pick_calls, (unsigned long long) pick_shows,
-               (unsigned long long) pick_mutated,
-               (unsigned long long) pick_flip_fired,
-               (unsigned long long) pick_flip_lost,
-               (unsigned long long) pick_len_used,
-               (unsigned long long) pick_flips,
-               dev->svga.rowoffset, dev->svga.dispend, crtc_v_disp,
-               dev->gpu != NULL, dev->vram_size);
-        fflush(stdout);
-    }
-
     /* Clear the modeled ring window before the final drain. In-stream
        type-0 writes can arm PM4_BUFFER_CNTL and PM4_BUFFER_DL_WPTR, unlike
        the direct R writes held back by reg_dispatch. There is no guest
@@ -1590,10 +1321,10 @@ main(int argc, char **argv)
     /* Bound the final drain because an unfinished packet can leave
        cce_executing set while the executor waits for input. Progress is a
        FIFO pop or a served bus read; an indirect walk can progress without
-       popping FIFO data. Deferred GPU initialization and an empty bus
-       queue whose producer has more input can pause both counters under
-       host load, so those states receive a longer bounded wait. The CCE
-       thread remains parked until the report and VRAM dump finish. */
+       popping FIFO data. An empty bus queue whose producer has more input
+       can pause both counters under host load, so that state receives a
+       longer bounded wait. The CCE thread remains parked until the report
+       and VRAM dump finish. */
     {
         uint32_t last    = ~0u;
         uint64_t served  = ~0ull;
@@ -1602,17 +1333,15 @@ main(int argc, char **argv)
         for (int stall = 0; stall < 64 && rage128_pm4_active(dev); ) {
             uint32_t rd = atomic_load(&dev->cce_fifo_rd);
             uint64_t sv = atomic_load_explicit(&bq_served, memory_order_relaxed);
-            int      init_busy = dev->gpu_mode_cfg != R128_GPU_OFF && !dev->gpu
-                              && !dev->gpu_defer;
-            int      bus_busy  = atomic_load_explicit(&bq_waiting, memory_order_relaxed)
-                              && !atomic_load_explicit(&bq_eof, memory_order_acquire);
+            int      bus_busy = atomic_load_explicit(&bq_waiting, memory_order_relaxed)
+                             && !atomic_load_explicit(&bq_eof, memory_order_acquire);
 
             if (rd != last || sv != served) {
                 last    = rd;
                 served  = sv;
                 stall   = 0;
                 wait_ms = 0;
-            } else if ((init_busy || bus_busy) && wait_ms < 600000) {
+            } else if (bus_busy && wait_ms < 600000) {
                 wait_ms++;
             } else
                 stall++;
@@ -1691,38 +1420,13 @@ main(int argc, char **argv)
     printf("crtc         offset=%08x pitch=%08x gen_cntl=%08x\n",
            crtc_offset, crtc_pitch, crtc_gen_cntl);
 
-    /* The dump reads svga.vram on this thread. On the GPU lane the
-       drained stream can still own bytes of it: a pending segment not
-       yet submitted, and submitted slots whose mirror copy-back has not
-       landed, so the bytes read here would be the image from before
-       those draws and blits. The production CPU-read barrier over all of
-       local VRAM is what a guest aperture read pays for the same bytes:
-       it quiesces the CCE, flushes the pending segment and waits on the
-       fences of every slot that stores into the range. A stream that
-       ends inside an unfinished packet or a WAIT_UNTIL stall leaves the
-       executor parked with cce_executing set, and the barrier's quiesce
-       would spin on it forever, or, once the thread is released, let the
-       executor run on and move the cut point under the image. That image
-       is refused instead of drained: the file is not written and the
-       run exits 3, so a caller cannot mistake a pre-barrier image for a
-       coherent one. The CPU lane needs neither: its draws finish in
-       rage128_raster_flush above. */
-    int dump_refused = 0;
+    /* The dump reads svga.vram on this thread: what the gfx3d lane drew
+       on a host GPU goes into it first, as for a guest aperture read. */
+    if (dumpvram) {
+        FILE *o;
 
-    if (dumpvram && dev->gpu) {
-        if (eos_active) {
-            printf("vram dump refused: engine still active at eos, the GPU"
-                   " image is not coherent and a drain here is unbounded\n");
-            dump_refused = 1;
-        } else {
-            rage128_gpu_cpu_barrier(dev, 0, (uint32_t) dev->svga.vram_max, 0);
-            printf("vram coherent: CPU-read barrier over %d bytes done\n",
-                   dev->svga.vram_max);
-        }
-    }
-    if (dumpvram && !dump_refused) {
-        FILE *o = replay_open_output(dumpvram, "wb");
-
+        rage128_vram_reads(dev, 0, (uint32_t) dev->svga.vram_max);
+        o = replay_open_output(dumpvram, "wb");
         if (o) {
             size_t size = (size_t) dev->svga.vram_max;
             int    ok = fwrite(dev->svga.vram, 1, size, o) == size;
@@ -1745,5 +1449,5 @@ main(int argc, char **argv)
     rage128_close(dev);
     if (stat_mismatch || stat_underrun || stat_ring_window || stat_ring_write)
         return 1;
-    return dump_refused ? 3 : 0;
+    return 0;
 }

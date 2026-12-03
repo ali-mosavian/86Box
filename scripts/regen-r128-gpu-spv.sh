@@ -25,11 +25,11 @@ SPIRV_OPT=${ST}spirv-opt
 SPIRV_AS=${ST}spirv-as
 SPIRV_DIS=${ST}spirv-dis
 SPIRV_VAL=${ST}spirv-val
-SRC=src/video/vid_ati_rage128_gpu_seg.comp
-RMW=src/video/vid_ati_rage128_gpu_rmw.comp
-OV0=src/video/vid_ati_rage128_gpu_ov0.comp
-R2D=src/video/vid_ati_rage128_gpu_r2d.comp
-OUT=src/include/86box/vid_ati_rage128_gpu_spv.h
+SRC=src/video/rage128/vid_ati_rage128_gpu_seg.comp
+RMW=src/video/rage128/vid_ati_rage128_gpu_rmw.comp
+OV0=src/video/rage128/vid_ati_rage128_gpu_ov0.comp
+R2D=src/video/rage128/vid_ati_rage128_gpu_r2d.comp
+OUT=src/video/rage128/vid_ati_rage128_gpu_spv.h
 # glslc prints "shaderc ...", "spirv-tools ...", "glslang ..." then a
 # blank line and the target; the first three lines are its identity. A
 # packaged shaderc ends its first line with the build date

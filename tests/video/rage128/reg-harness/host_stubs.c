@@ -61,8 +61,6 @@
 /* ---- core globals the device references ---- */
 uint64_t  TIMER_USEC = 10ULL << 32;
 uint64_t  tsc;
-void     *cpu_f = NULL; /* no guest CPU: the telemetry header skips its line */
-void     *cpu_s = NULL;
 double    cpuclock = 100000000.0;
 int       cpu_pci_speed = 33333333; /* a 66 MHz host bus: PCI at half */
 int       cpu_agp_speed = 66666667; /* and AGP at the bus clock       */
@@ -118,9 +116,7 @@ device_get_config_int(const char *s)
         return harness_cfg_render_threads;
     if (!strcmp(s, "recompiler"))
         return harness_cfg_recompiler;
-    if (!strcmp(s, "gpu_fold"))
-        return 1; /* the device default: folded pipelines on */
-    return 0; /* gpu_raster, gpu_2d_verify */
+    return 0; /* gpu_raster */
 }
 
 void
@@ -136,13 +132,12 @@ device_get_instance(void)
     return harness_cfg_instance;
 }
 
-/* ---- user-data path: the GPU telemetry log, the census and the MPEG
-   dump resolve a relative file name against it. The register harness
-   turns none of them on; a replay honors the same environment switches
-   as the emulator, and its files then land in the current directory.
-   The absolute-path test follows the 86Box frontends: on Windows a
-   drive letter or a leading slash or backslash, elsewhere a leading
-   slash ---- */
+/* ---- user-data path: the MPEG dump resolves a relative file name
+   against it. The register harness does not turn it on; a replay
+   honors the same environment switches as the emulator, and its files
+   then land in the current directory. The absolute-path test follows the
+   86Box frontends: on Windows a drive letter or a leading slash or
+   backslash, elsewhere a leading slash ---- */
 char usr_path[1024] = "./";
 
 int
@@ -159,9 +154,8 @@ path_abs(char *path)
    the open succeeds. No device file belongs there, and a vector pins the
    count at zero: an empty directory joined with a file name lands in the
    root, which on Windows is the root of the current drive and is often
-   writable, so every harness process would share that one file. The
-   GPU backend saves its caches from a worker thread too, hence the
-   atomic counter. */
+   writable, so every harness process would share that one file. Files
+   are opened from the command thread too, hence the atomic counter. */
 static atomic_int harness_root_fopens;
 
 int
@@ -195,12 +189,6 @@ plat_fopen(const char *path, const char *mode)
     return fopen(path, mode);
 }
 
-void
-path_append_filename(char *dest, const char *s1, const char *s2)
-{
-    snprintf(dest, 1024 + 32, "%s%s", s1, s2);
-}
-
 /* ---- logging ---- */
 int harness_log_quiet = 1;
 
@@ -211,6 +199,9 @@ int harness_log_quiet = 1;
    Oldest text is dropped, never the newest: the assertion always follows the
    write that produced the line. */
 char   harness_log_tail[8192];
+/* Rows the triangle pipeline's verify mode logged as compiled differently
+   from its interpreter (it logs the first few of them). */
+unsigned int harness_gfx3d_mismatches;
 size_t harness_log_tail_len;
 
 void
@@ -230,6 +221,8 @@ pclog_ex(const char *fmt, va_list ap)
     va_copy(ap2, ap);
     n = vsnprintf(line, sizeof(line), fmt, ap2);
     va_end(ap2);
+    if ((n > 0) && !strncmp(line, "gfx3d: compiled row", 19))
+        harness_gfx3d_mismatches++;
     if (n > 0) {
         size_t len = (size_t) n < sizeof(line) - 1 ? (size_t) n : sizeof(line) - 1;
 
@@ -262,6 +255,19 @@ pclog(const char *fmt, ...)
     va_start(ap, fmt);
     pclog_ex(fmt, ap);
     va_end(ap);
+}
+
+/* The emulator ends the session on a fatal error; the harness ends the
+   process, which the test reports as a failure. */
+void
+fatal(const char *fmt, ...)
+{
+    va_list ap;
+
+    va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+    abort();
 }
 
 /* ---- guest system memory ----
@@ -552,104 +558,6 @@ void
 plat_delay_ms(uint32_t count)
 {
     usleep(count * 1000);
-}
-
-static char harness_cache_dir[1024];
-
-/* Loader probes run in several harness processes at once, so each needs a
-   directory no other process can be handed. Directory creation is the only
-   atomic step: it fails with "already exists" rather than reusing a name.
-   On Windows the name carries the process id, which no other live process
-   has, plus a serial number that steps past any directory left behind by an
-   earlier process with the same id. A temporary file name is not usable
-   here: it must be deleted before a directory can take its place, and in
-   that gap another process can be handed the same name. */
-int
-harness_gpu_cache_begin(void)
-{
-    if (harness_cache_dir[0])
-        return 0;
-#ifdef _WIN32
-    static unsigned serial;
-    char  temp[MAX_PATH];
-    DWORD n = GetTempPathA(sizeof(temp), temp);
-
-    if (!n || n >= sizeof(temp))
-        return 0;
-    for (unsigned tries = 0; tries < 4096; tries++) {
-        int len = snprintf(harness_cache_dir, sizeof(harness_cache_dir),
-                           "%sr128-harness-%lu-%u", temp,
-                           (unsigned long) GetCurrentProcessId(), serial++);
-
-        if (len < 0 || len >= (int) sizeof(harness_cache_dir))
-            break;
-        if (CreateDirectoryA(harness_cache_dir, NULL))
-            return 1;
-        if (GetLastError() != ERROR_ALREADY_EXISTS)
-            break;
-    }
-    harness_cache_dir[0] = '\0';
-    return 0;
-#else
-    snprintf(harness_cache_dir, sizeof(harness_cache_dir),
-             "/tmp/rage128-harness-XXXXXX");
-    if (!mkdtemp(harness_cache_dir)) {
-        harness_cache_dir[0] = '\0';
-        return 0;
-    }
-    return 1;
-#endif
-}
-
-void
-harness_gpu_cache_end(void)
-{
-    static const char *names[] = { "r128gpu.tuples", "r128gpu.plcache" };
-    char path[1088];
-
-    if (!harness_cache_dir[0])
-        return;
-    for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
-        snprintf(path, sizeof(path), "%s/%s", harness_cache_dir, names[i]);
-        remove(path);
-    }
-    rmdir(harness_cache_dir);
-    harness_cache_dir[0] = '\0';
-}
-
-/* The empty directory is the harness's "no cache" setting: the GPU cache
-   path builder refuses it, so devices neither load nor save the on-disk
-   caches and stay away from the user's real config. Loader probes
-   temporarily select their own private directory. */
-void
-plat_get_global_config_dir(char *outbuf, size_t len)
-{
-    snprintf(outbuf, len, "%s", harness_cache_dir);
-}
-
-void
-fatal(const char *fmt, ...)
-{
-    va_list ap;
-
-    va_start(ap, fmt);
-    vfprintf(stderr, fmt, ap);
-    va_end(ap);
-    abort();
-}
-
-/* ---- UI: the device reports progress and status text; nothing here ---- */
-void
-ui_progress_wait(const char *message, int total, int (*poll)(void *arg),
-                 void *arg)
-{
-    (void) message; (void) total; (void) poll; (void) arg;
-}
-
-void
-ui_sb_set_text(char *str)
-{
-    (void) str;
 }
 
 /* A controlled clock makes the emulation speed window independent of
