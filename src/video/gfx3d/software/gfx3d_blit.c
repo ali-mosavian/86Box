@@ -1220,6 +1220,14 @@ average(uint32_t s, uint32_t d, uint32_t breaks, unsigned int bits)
     return r;
 }
 
+/* Whether a key is on and matches v. A key that is off costs the pixel step no compare, whether or not the compiler
+   inlines gfx3d_color_key_matches there. */
+static inline int
+keyed(const gfx3d_color_key_t *key, uint32_t v)
+{
+    return (key->mode != GFX3D_KEY_OFF) && gfx3d_color_key_matches(key, v);
+}
+
 /* Draws pixel (x, y) with its P, S and K, and chosen, when not NULL, in place of a GFX3D_BLIT_STORE_ROP outcome. */
 static void
 blit_pixel(const blit_t *b, int x, int y, uint32_t p, const sample_t *sample, const gfx3d_blit_outcome_t *chosen)
@@ -1251,8 +1259,8 @@ blit_pixel(const blit_t *b, int x, int y, uint32_t p, const sample_t *sample, co
     if (b->sub)
         d = (d >> sub_shift(&op->dst, b->sub, x)) & b->ones;
     dw           = b->wide ? widened(op->dst.format, d) : d;
-    source_match = (op->source.kind != GFX3D_BLIT_SRC_NONE) && gfx3d_color_key_matches(&op->source_key, sample->k);
-    outcome      = &op->outcome[source_match * 2 + gfx3d_color_key_matches(&op->dest_key, dw)];
+    source_match = (op->source.kind != GFX3D_BLIT_SRC_NONE) && keyed(&op->source_key, sample->k);
+    outcome      = &op->outcome[source_match * 2 + keyed(&op->dest_key, dw)];
     if (chosen && (outcome->action == GFX3D_BLIT_STORE_ROP))
         outcome = chosen;
     switch (outcome->action) {
@@ -1268,7 +1276,7 @@ blit_pixel(const blit_t *b, int x, int y, uint32_t p, const sample_t *sample, co
             r = gfx3d_rop3(outcome->rop, p, b->blends ? blended(b, sample, d, dw, x, y) : sample->s, dw);
             break;
     }
-    if (gfx3d_color_key_matches(&op->result_key, r))
+    if (keyed(&op->result_key, r))
         return;
     if (b->wide)
         r = narrowed(b, r, x, y);
