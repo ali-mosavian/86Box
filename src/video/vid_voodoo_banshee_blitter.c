@@ -832,9 +832,68 @@ do_screen_to_screen_line(voodoo_t *voodoo, uint8_t *src_p, const uintptr_t src_a
     }
 }
 
+/* Whether the screen-to-screen blit under way only copies 16-bit pixels: SRCCOPY, left to right and top to bottom,
+   with no key and no transparent pattern. */
+static int
+copies_pixels(const voodoo_t *voodoo)
+{
+    const uint32_t command = voodoo->banshee_blt.command;
+
+    return ((command >> 24) == 0xcc) && !(command & (COMMAND_DX | COMMAND_DY))
+        && ((command & (COMMAND_PATTERN_MONO | COMMAND_TRANS_MONO)) != (COMMAND_PATTERN_MONO | COMMAND_TRANS_MONO))
+        && !(voodoo->banshee_blt.commandExtra & (CMDEXTRA_SRC_COLORKEY | CMDEXTRA_DST_COLORKEY))
+        && ((voodoo->banshee_blt.srcFormat & SRC_FORMAT_COL_MASK) == SRC_FORMAT_COL_16_BPP)
+        && ((voodoo->banshee_blt.dstFormat & DST_FORMAT_COL_MASK) == DST_FORMAT_COL_16_BPP);
+}
+
+/* The copy copies_pixels() tells of, through gfx3d: between the buffers where the renderer holds the source's
+   drawing, as a swap by a blit finds it, and in video memory otherwise. */
+static void
+copy_through_gfx3d(voodoo_t *voodoo)
+{
+    const clip_t             *clip = &voodoo->banshee_blt.clip[(voodoo->banshee_blt.command & COMMAND_CLIP_SEL) ? 1 : 0];
+    const voodoo_gfx3d_copy_t copy = {
+        .src_offset  = voodoo->banshee_blt.srcBaseAddr,
+        .dst_offset  = voodoo->banshee_blt.dstBaseAddr,
+        .src_pitch   = voodoo->banshee_blt.src_stride_dest,
+        .dst_pitch   = voodoo->banshee_blt.dst_stride,
+        .src_tiled   = voodoo->banshee_blt.srcBaseAddr_tiled,
+        .dst_tiled   = voodoo->banshee_blt.dstBaseAddr_tiled,
+        .src_x       = voodoo->banshee_blt.srcX,
+        .src_y       = voodoo->banshee_blt.srcY,
+        .dst_x       = voodoo->banshee_blt.dstX,
+        .dst_y       = voodoo->banshee_blt.dstY,
+        .width       = voodoo->banshee_blt.dstSizeX,
+        .height      = voodoo->banshee_blt.dstSizeY,
+        .clip_left   = clip->x_min,
+        .clip_top    = clip->y_min,
+        .clip_right  = clip->x_max,
+        .clip_bottom = clip->y_max
+    };
+
+    voodoo_wait_for_render_thread_idle(voodoo);
+    if (voodoo_gfx3d_copy(voodoo->gfx3d, &copy) && (copy.width > 0) && (copy.height > 0)) {
+        const uint32_t first = get_addr(voodoo, copy.dst_x * 2, copy.dst_y, 0, 0);
+        const uint32_t last  = get_addr(voodoo, (copy.dst_x + copy.width) * 2 - 1, copy.dst_y + copy.height - 1, 0, 0);
+
+        for (uint32_t page = first >> 12; page <= (last >> 12); page++)
+            voodoo->changedvram[page] = changeframecount;
+    }
+    voodoo->banshee_blt.srcY += voodoo->banshee_blt.dstSizeY;
+    voodoo->banshee_blt.dstY += voodoo->banshee_blt.dstSizeY;
+}
+
 static void
 banshee_do_screen_to_screen_blt(voodoo_t *voodoo)
 {
+    if (voodoo->gfx3d) {
+        if (copies_pixels(voodoo)) {
+            copy_through_gfx3d(voodoo);
+            end_command(voodoo);
+            return;
+        }
+        voodoo_wait_for_video_memory(voodoo); /* which the launch left to the blit */
+    }
 #if 0
     bansheeblt_log("screen_to_screen: %08x %08x %08x\n", voodoo->banshee_blt.srcFormat, voodoo->banshee_blt.src_stride, voodoo->banshee_blt.src_stride_dest);
     return;
@@ -1713,7 +1772,11 @@ voodoo_2d_reg_writel(voodoo_t *voodoo, uint32_t addr, uint32_t val)
 #endif
             break;
         case 0x70:
-            voodoo_wait_for_video_memory(voodoo);
+            /* a screen-to-screen blit through gfx3d waits for what it reads itself */
+            if (voodoo->gfx3d && ((val & COMMAND_CMD_MASK) == COMMAND_CMD_SCREEN_TO_SCREEN_BLT))
+                voodoo_wait_for_render_thread_idle(voodoo);
+            else
+                voodoo_wait_for_video_memory(voodoo);
             voodoo->banshee_blt.command = val;
             voodoo->launch_pending = 1;
             switch (voodoo->banshee_blt.command & COMMAND_CMD_MASK) {

@@ -291,7 +291,8 @@ draw_into(voodoo_t *voodoo, voodoo_gfx3d_t *g, uint32_t offset)
 }
 
 /* Retraces until one leaves nothing behind, as the display's do frame after frame, or ten seconds of them have gone:
-   VOODOO_GFX3D_LANDED when video memory took drawing on the way, with VOODOO_GFX3D_BEHIND when some never came. */
+   VOODOO_GFX3D_LANDED when video memory took drawing on the way, with VOODOO_GFX3D_COPIED when a copy's, and with
+   VOODOO_GFX3D_BEHIND when some never came. */
 static int
 retraces(voodoo_gfx3d_t *g, const voodoo_t *voodoo)
 {
@@ -303,7 +304,7 @@ retraces(voodoo_gfx3d_t *g, const voodoo_t *voodoo)
         state = voodoo_gfx3d_retrace(g, voodoo);
         all |= state;
     }
-    return (state & VOODOO_GFX3D_BEHIND) | (all & VOODOO_GFX3D_LANDED);
+    return (state & VOODOO_GFX3D_BEHIND) | (all & (VOODOO_GFX3D_LANDED | VOODOO_GFX3D_COPIED));
 }
 
 /* On a renderer that holds draws back: the CPU touching a buffer drawn into sees the drawing and its write lands on
@@ -428,6 +429,62 @@ check_show_starts(voodoo_t *voodoo, voodoo_gfx3d_t *g, int starts)
         fail("show: no retrace took the drawing into the shown buffer");
 }
 
+/* A copy between two buffers, as a swap by the 2D engine's blit: the pixels drawn into the first reach the second. A
+   host GPU that holds the first's drawing copies there and brings nothing back for it; the retraces after bring the
+   copy, and say that a copy's pixels landed. */
+static void
+check_copy(voodoo_t *voodoo, voodoo_gfx3d_t *g, int host)
+{
+    const uint32_t      to = 4 * ROW_BYTES * HEIGHT;
+    const uint32_t      at = address(0, 0, ROW_BYTES, 40, 30);
+    voodoo_params_t     params;
+    voodoo_gfx3d_copy_t copy;
+    uint16_t            first;
+    int                 landed;
+    int                 state;
+    int                 wrong = 0;
+
+    memset(&copy, 0, sizeof(copy));
+    copy.dst_offset  = to;
+    copy.src_pitch   = ROW_BYTES;
+    copy.dst_pitch   = ROW_BYTES;
+    copy.width       = WIDTH;
+    copy.height      = HEIGHT;
+    copy.clip_right  = WIDTH;
+    copy.clip_bottom = HEIGHT;
+
+    voodoo->row_width = ROW_BYTES;
+    memset(voodoo->fb_mem, 0x55, FB_SIZE);
+    voodoo_gfx3d_cpu_written(g, voodoo, 0, FB_SIZE);
+    draw_into(voodoo, g, 0);
+    /* the first copy takes in what video memory holds of the rectangle beside the triangle, which is in memory then */
+    voodoo_gfx3d_copy(g, &copy);
+    voodoo_gfx3d_synchronize(g);
+    first = load16(voodoo->fb_mem, at);
+
+    params_triangle(&params);
+    params.startR = 0xe0 << 12;
+    params.startB = 0x20 << 12;
+    voodoo_gfx3d_triangle(g, voodoo, &params);
+    landed = voodoo_gfx3d_copy(g, &copy);
+    if (host && (landed || (load16(voodoo->fb_mem, at) != first) || (load16(voodoo->fb_mem, to + at) != first)))
+        fail("copy: a host GPU brought the buffer back to copy it");
+    state = retraces(g, voodoo);
+    if (host && ((state != (VOODOO_GFX3D_LANDED | VOODOO_GFX3D_COPIED)) || (load16(voodoo->fb_mem, to + at) == first)))
+        fail("copy: the retraces after did not bring the copy");
+    if (!host && (!landed || state))
+        fail("copy: not in video memory at once without a host GPU");
+    voodoo_gfx3d_synchronize(g);
+    if (load16(voodoo->fb_mem, at) == first)
+        fail("copy: the second triangle is the first");
+    for (int y = 0; y < HEIGHT; y++)
+        wrong += memcmp(&voodoo->fb_mem[address(0, 0, ROW_BYTES, 0, y)], &voodoo->fb_mem[address(0, to, ROW_BYTES, 0, y)], WIDTH * 2) != 0;
+    if (wrong) {
+        fprintf(stderr, "copy: %d rows differ from their source\n", wrong);
+        failures++;
+    }
+}
+
 /* An immediate swap of a buffer gfx3d draws waits for the retrace, which shows it once; the last of several swaps is the
    one shown. While its drawing is behind none is shown, and it waits on. */
 static void
@@ -483,6 +540,8 @@ main(int argc, char **argv)
 
     params_triangle(&params);
     check_queued_releases_textures(voodoo, g, &params);
+
+    check_copy(voodoo, g, host);
 
     params_triangle(&params);
     check(voodoo, g, "iterated", &params);

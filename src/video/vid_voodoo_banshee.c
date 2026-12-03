@@ -3533,6 +3533,7 @@ banshee_vsync_callback(svga_t *svga)
     banshee_t *banshee = (banshee_t *) svga->priv;
     uint32_t   flip_offset;
     voodoo_t  *voodoo  = banshee->voodoo;
+    int        drawing;
 
     /* The capture driver handles completed fields on the VMI interrupt
        and flips the overlay on the display's vertical sync interrupt. */
@@ -3542,7 +3543,10 @@ banshee_vsync_callback(svga_t *svga)
     }
 
     voodoo->retrace_count++;
-    if (voodoo_flip_due(voodoo, voodoo_retrace_drawing(voodoo), &flip_offset))
+    drawing = voodoo_retrace_drawing(voodoo);
+    if (drawing & VOODOO_GFX3D_COPIED)
+        svga->fullchange = changeframecount; /* the desktop may show what a copy wrote */
+    if (voodoo_flip_due(voodoo, drawing, &flip_offset))
         banshee_set_overlay_addr(banshee, flip_offset);
     thread_wait_mutex(voodoo->swap_mutex);
     if (voodoo->swap_pending && (voodoo->retrace_count > voodoo->swap_interval)) {
