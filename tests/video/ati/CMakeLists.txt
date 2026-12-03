@@ -9,13 +9,21 @@
 #          CMake build script.
 #
 
-# The Mach64 tests include the sources they test.
-add_executable(mach64_accel_tests vid_ati_mach64_accel_test.c)
+# The Mach64 tests include the sources they test. The 2D engine draws through gfx3d, on its software backend.
+add_executable(mach64_accel_tests
+    vid_ati_mach64_accel_test.c
+    ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_mach64_2d_blit.c
+    ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_mach64_gfx3d.c
+    ${PROJECT_SOURCE_DIR}/tests/video/gfx3d/gfx3d_test_host.c
+)
 target_include_directories(mach64_accel_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/src/include
     ${PROJECT_SOURCE_DIR}/src/cpu
     ${PROJECT_BINARY_DIR}/src/include
+    $<TARGET_PROPERTY:gfx3d,INCLUDE_DIRECTORIES>
 )
+target_compile_definitions(mach64_accel_tests PRIVATE $<TARGET_PROPERTY:gfx3d,COMPILE_DEFINITIONS>)
+target_link_libraries(mach64_accel_tests PRIVATE gfx3d Threads::Threads)
 add_test(NAME Mach64.Accel COMMAND mach64_accel_tests)
 
 # the 3D engine draws through the triangle pipeline, on its software backend alone (the test stubs threads)

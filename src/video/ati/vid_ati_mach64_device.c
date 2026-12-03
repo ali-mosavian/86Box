@@ -330,6 +330,7 @@ mach64_device_init(const device_t *info, const mach64_chip_t *chip)
         mach64_device_rage(mach64);
     /* the 2D engine draws through it on every chip, the 3D engine too on the 3D ones */
     mach64->gfx3d = mach64_gfx3d_init(mach64);
+    mach64_2d_init(mach64);
 
     return mach64;
 }
@@ -370,6 +371,7 @@ mach64_close(void *priv)
 
     if (mach64->chip->genena)
         mach64_vga_sleep_close(mach64);
+    mach64_2d_close(mach64);
     mach64_gfx3d_close(mach64->gfx3d);
     if (mach64->gt3d) {
         mach64_3d_close(mach64->gt3d);
