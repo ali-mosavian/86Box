@@ -277,6 +277,72 @@ x64jit_add_steps(x64_t *a)
     x64_movd_from_xmm(a, X64_RAX, 7);
 }
 
+/* eax's colour channels spread over the bits the target keeps of each, then the threshold in cl added, as
+   spread_full_range: v = (up - (c >> 4) + (c >> (12 - b)) - lo + t) >> 4 in the channel's top b bits, up being
+   c << (b - 4) or c >> (4 - b), lo a 5-bit green's 1 where c has bit 3 set and bit 6 clear under green_less. Uses ecx,
+   edx, edi and r8d. */
+void
+x64jit_full_range(x64_t *a, gfx3d_format_t format, int green_less)
+{
+    unsigned int bits[3];
+
+    if (!gfx3d_dither_bits(format, &bits[0], &bits[1], &bits[2]))
+        return;
+    x64_alu_ri(a, X64_AND, 0, X64_RCX, 0xff);
+    for (unsigned int i = 0; i < 3; i++) {
+        const unsigned int sh = 16 - 8 * i;
+        const unsigned int b  = bits[i];
+
+        x64_mov_rr(a, 0, X64_RDX, X64_RAX); /* edx = c */
+        if (sh)
+            x64_shr(a, 0, X64_RDX, (uint8_t) sh);
+        x64_alu_ri(a, X64_AND, 0, X64_RDX, 0xff);
+        x64_mov_rr(a, 0, X64_RDI, X64_RDX); /* edi = up */
+        if (b > 4)
+            x64_shl(a, 0, X64_RDI, (uint8_t) (b - 4));
+        else if (b < 4)
+            x64_shr(a, 0, X64_RDI, (uint8_t) (4 - b));
+        x64_mov_rr(a, 0, X64_R8, X64_RDX);
+        x64_shr(a, 0, X64_R8, 4);
+        x64_alu_rr(a, X64_SUB, 0, X64_RDI, X64_R8);
+        x64_mov_rr(a, 0, X64_R8, X64_RDX);
+        x64_shr(a, 0, X64_R8, (uint8_t) (12 - b));
+        x64_alu_rr(a, X64_ADD, 0, X64_RDI, X64_R8);
+        if (green_less && (i == 1) && (b == 5)) {
+            x64_mov_rr(a, 0, X64_R8, X64_RDX);
+            x64_shr(a, 0, X64_R8, 6);
+            x64_alu_ri(a, X64_XOR, 0, X64_R8, -1);
+            x64_shr(a, 0, X64_RDX, 3);
+            x64_alu_rr(a, X64_AND, 0, X64_R8, X64_RDX);
+            x64_alu_ri(a, X64_AND, 0, X64_R8, 1);
+            x64_alu_rr(a, X64_SUB, 0, X64_RDI, X64_R8);
+        }
+        x64_alu_rr(a, X64_ADD, 0, X64_RDI, X64_RCX);
+        x64_shr(a, 0, X64_RDI, 4);
+        x64_shl(a, 0, X64_RDI, (uint8_t) (8 - b + sh));
+        x64_alu_ri(a, X64_AND, 0, X64_RAX, (int32_t) ~(0xffu << sh));
+        x64_alu_rr(a, X64_OR, 0, X64_RAX, X64_RDI);
+    }
+}
+
+/* eax's red held to max in the bits the target keeps of it, as limit_red. Uses edx and edi. */
+void
+x64jit_limit_red(x64_t *a, gfx3d_format_t format, uint32_t max)
+{
+    unsigned int bits[3];
+
+    if (!gfx3d_dither_bits(format, &bits[0], &bits[1], &bits[2]))
+        return;
+    x64_mov_rr(a, 0, X64_RDX, X64_RAX);
+    x64_shr(a, 0, X64_RDX, (uint8_t) (24 - bits[0]));
+    x64_alu_ri(a, X64_AND, 0, X64_RDX, (int32_t) ((1u << bits[0]) - 1)); /* the red the target keeps */
+    x64_mov_rr(a, 0, X64_RDI, X64_RAX);
+    x64_alu_ri(a, X64_AND, 0, X64_RDI, (int32_t) ~0xff0000u);
+    x64_alu_ri(a, X64_OR, 0, X64_RDI, (int32_t) (max << (24 - bits[0])));
+    x64_alu_ri(a, X64_CMP, 0, X64_RDX, (int32_t) max);
+    x64_cmov(a, X64_CC_A, 0, X64_RAX, X64_RDI);
+}
+
 /* Writes value (a register) at [rbx + addr] under mask, as gfx3d_write_mem: (old & ~mask) | (value & mask). Uses
    edx. */
 void
