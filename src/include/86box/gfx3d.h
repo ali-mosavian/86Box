@@ -1191,8 +1191,19 @@ extern void gfx3d_synchronize(gfx3d_renderer_t *renderer);
    scan-out; returns non-zero while other drawing still waits outside video memory. */
 extern int gfx3d_synchronize_range(gfx3d_renderer_t *renderer, uint32_t offset, uint32_t size);
 
-/* Starts gfx3d_synchronize_range without waiting for a host GPU, which works on it until the next one. */
+/* Starts gfx3d_synchronize_range without waiting for a host GPU, which works on it until it lands: at the next
+   synchronize, or a read of its bytes as texels. What is drawn over its bytes meanwhile does not wait for it and
+   lands with a later one. With one in flight it starts nothing. */
 extern void gfx3d_synchronize_begin(gfx3d_renderer_t *renderer, uint32_t offset, uint32_t size);
+
+/* What gfx3d_synchronize_try and gfx3d_guard_cpu_access_try return, either, both or neither. */
+#define GFX3D_SYNC_LANDED 1 /* video memory took pixels drawn over the range in this call */
+#define GFX3D_SYNC_BEHIND 2 /* drawing over the range is not in video memory yet: ask again */
+
+/* gfx3d_synchronize_range for a reader that can ask again, such as scan-out once a frame: takes what a host GPU has
+   run of a read-back in flight and begins one for what video memory still lacks of the range, without waiting for
+   either. A backend that cannot begin one waits, as gfx3d_synchronize_range. */
+extern int gfx3d_synchronize_try(gfx3d_renderer_t *renderer, uint32_t offset, uint32_t size);
 
 /* The CPU wrote [offset, offset + size) after synchronizing it. */
 extern void gfx3d_cpu_written(gfx3d_renderer_t *renderer, uint32_t offset, uint32_t size);
@@ -1339,6 +1350,11 @@ extern void gfx3d_guard_synchronize(gfx3d_guard_t *guard);
 /* Before the CPU reads or writes [offset, offset + size): what is held over those bytes goes into memory first, so a
    read sees it and a store lands after it; two compares where nothing is. */
 extern void gfx3d_guard_cpu_access(gfx3d_guard_t *guard, uint32_t offset, uint32_t size);
+
+/* gfx3d_guard_cpu_access for a reader that can ask again, such as scan-out once a frame, as gfx3d_synchronize_try:
+   it waits for no host GPU. Returns GFX3D_SYNC_LANDED when memory took pixels of the bytes, which it tells drawn as
+   gfx3d_guard_cpu_access does, and GFX3D_SYNC_BEHIND while drawing over them is not in memory yet. */
+extern int gfx3d_guard_cpu_access_try(gfx3d_guard_t *guard, uint32_t offset, uint32_t size);
 
 /* After the CPU wrote [offset, offset + size), told to the renderer while it holds drawing: a later draw may sample
    those bytes, which a renderer holding nothing compares by itself before its next draw. */

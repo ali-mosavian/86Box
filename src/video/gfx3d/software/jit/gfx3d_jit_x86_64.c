@@ -418,7 +418,8 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     x64_t                *a       = &asm_;
     size_t                exits[3];
     size_t                fallback[4];
-    size_t                skips[GFX3D_MAX_TEXTURES * X64JIT_SAMPLE_SKIPS + 3];
+    size_t                skips[GFX3D_MAX_TEXTURES * X64JIT_SAMPLE_SKIPS + 4];
+    uint64_t              dither_table = 0;
     size_t                nexit = 0;
     size_t                nfall = 0;
     size_t                nskip = 0;
@@ -449,8 +450,17 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
             called[ncalled++] = i;
     }
 
-    /* the decode tables, then the code */
+    /* the decode tables and the dither table, then the code. The dither table holds gfx3d_jit_dither_entry's 4 rows of
+       4 dwords, each row four times, so four from any x follow one another from either of GFX3D_DITHER_4X8's two
+       columns. */
     x64jit_stage_tables(a, st, tables);
+    if (st->dither) {
+        while (a->pos & 15)
+            x64_byte(a, 0);
+        dither_table = (uint64_t) (uintptr_t) (a->code + a->pos);
+        for (int i = 0; i < 64; i++)
+            x64_u32(a, gfx3d_jit_dither_entry(st, (unsigned int) i >> 4, (unsigned int) i & 3));
+    }
     entry = a->pos;
 
     /* prologue: callee-saved registers, the frame, the arguments kept */
@@ -505,21 +515,24 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
         emit_row_range(a, &st->depth_buffer, zbytes, X64_R15, ROWS + 8, offsetof(gfx3d_span_memory_t, depth_delta),
                        &fallback[nfall++]);
 
-    /* this row's dither adds, the four of (y & 3, x & 3), twice, so four from any x follow one another */
+    /* rbp = this row's of the dither table */
     if (st->dither) {
-        for (int i = 0; i < 32; i++) {
-            x64_mov_ri32(a, X64_RCX, gfx3d_jit_step_adds(st->color_format, gfx3d_bayer4[i >> 3][i & 3]));
-            x64_store(a, 32, frame(DITHER + 4 * i), X64_RCX);
-        }
         x64_mov_rr(a, 0, X64_RCX, X64_RAX);
         x64_alu_ri(a, X64_AND, 0, X64_RCX, 3);
-        x64_shl(a, 0, X64_RCX, 5);
-        x64_lea(a, X64_RBP, x64_at_index(X64_RSP, X64_RCX, 0, DITHER));
+        x64_shl(a, 0, X64_RCX, 6);
+        if (st->dither_matrix == GFX3D_DITHER_4X8) { /* rows 4-7: two columns on */
+            x64_mov_rr(a, 0, X64_RDX, X64_RAX);
+            x64_alu_ri(a, X64_AND, 0, X64_RDX, 4);
+            x64_shl(a, 0, X64_RDX, 1);
+            x64_alu_rr(a, X64_ADD, 0, X64_RCX, X64_RDX);
+        }
+        x64_mov_ri64(a, X64_RBP, dither_table);
+        x64_alu_rr(a, X64_ADD, 1, X64_RBP, X64_RCX);
     }
 
     /* constants */
     emit_constants(a);
-    if (color_unit || st->fog) {
+    if (color_unit || st->fog || (st->blend && (st->blend_arithmetic == GFX3D_BLEND_SUM_ONCE))) {
         static const struct {
             int32_t  at;
             uint32_t value;
@@ -527,7 +540,8 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
             { C_ONE,  1                         },
             { C_BIAS, 2 * (127 + 512 * 255) + 1 },
             { C_512,  512                       },
-            { C_RCP,  0x3b008081                }  /* 1 / 510.0f */
+            { C_RCP,  0x3b008081                }, /* 1 / 510.0f */
+            { C_TRUNC, 2 * 512 * 255 + 1        }
         };
 
         for (size_t i = 0; i < (sizeof(consts) / sizeof(consts[0])); i++) {
@@ -698,6 +712,14 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
         }
     }
 
+    /* the destination key: no pixel where the colour stored matches */
+    if (st->dest_key.mode != GFX3D_KEY_OFF) {
+        x64_load(a, layout.bytes * 8, X64_RCX, x64_at_index(X64_RBX, X64_R14, 0, 0));
+        x64_alu_ri(a, X64_XOR, 0, X64_RCX, (int32_t) st->dest_key.key);
+        x64_alu_ri(a, X64_AND, 0, X64_RCX, (int32_t) st->dest_key.mask);
+        skips[nskip++] = x64_jcc(a, (st->dest_key.mode == GFX3D_KEY_EQUAL) ? X64_CC_E : X64_CC_NE);
+    }
+
     if (st->depth_write) {
         if (st->depth_shift)
             x64_shl(a, 0, X64_RSI, (uint8_t) st->depth_shift);
@@ -718,11 +740,20 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     if (st->dest_alpha != GFX3D_DEST_ALPHA_RESULT)
         x64jit_dest_alpha(a, st->dest_alpha);
     if (st->dither) {
-        if (gfx3d_jit_step_adds(st->color_format, 15)) {
+        unsigned int bits[3];
+
+        if (gfx3d_dither_bits(st->color_format, &bits[0], &bits[1], &bits[2])) {
             x64_mov_rr(a, 0, X64_RCX, X64_R12);
             x64_alu_ri(a, X64_AND, 0, X64_RCX, 3);
-            x64_movd_load(a, 6, x64_at_index(X64_RBP, X64_RCX, 2, 0));
-            x64jit_add_steps(a);
+            if (gfx3d_jit_full_range(st)) {
+                x64_load(a, 32, X64_RCX, x64_at_index(X64_RBP, X64_RCX, 2, 0));
+                x64jit_full_range(a, st->color_format, st->dither == GFX3D_DITHER_FULL_RANGE_GREEN);
+            } else {
+                x64_movd_load(a, 6, x64_at_index(X64_RBP, X64_RCX, 2, 0));
+                x64jit_add_steps(a);
+            }
+            if (st->dither_red_max)
+                x64jit_limit_red(a, st->color_format, st->dither_red_max);
         }
     } else if (st->round && gfx3d_jit_step_adds(st->color_format, 8)) {
         x64_mov_ri32(a, X64_R11, gfx3d_jit_step_adds(st->color_format, 8)); /* half a step: truncation rounds */

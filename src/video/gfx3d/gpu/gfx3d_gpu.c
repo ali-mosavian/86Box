@@ -216,6 +216,7 @@ typedef struct surface_t {
     rect_t         reach;         /* colour: what batches drawn into it reached; kept when the copy is dropped */
     int            width, height;
     int            dirty;      /* drawn since video memory last matched */
+    rect_t         drawn;      /* what was drawn into it that no read-back has taken; empty with none, or one in flight */
     int            blended;    /* blended into since the upload: the copy holds what memory will not */
     uint32_t       write_mask; /* every colour write mask drawn with since the upload */
     unsigned int   used;       /* epoch of the last use */
@@ -301,9 +302,10 @@ typedef struct setup_t {
     rect_t     since_copy;             /* what the batch drew since the copy, which no draw after may meet */
 } setup_t;
 
-/* A read-back: the copies it takes, each with where its bytes start. */
+/* A read-back: the copies it takes, each with the rectangle taken and where its bytes start. */
 typedef struct pending_t {
     surface_t *surface[GPU_MAX_SURFACES];
+    rect_t     r[GPU_MAX_SURFACES];
     size_t     at[GPU_MAX_SURFACES];
     int        n; /* 0: none */
 } pending_t;
@@ -861,28 +863,32 @@ store_depth_run(gpu_t *v, surface_t *s, int x, int y, uint8_t *bytes, size_t cou
     }
 }
 
-/* Puts a read-back of the copy, valid and laid out as image_t, into video memory. */
+static size_t
+rect_pixels(const rect_t *r)
+{
+    return (size_t) (r->right - r->left) * (size_t) (r->bottom - r->top);
+}
+
+/* Puts a read-back of r of the copy, laid out as image_t, into video memory. */
 static void
-store(gpu_t *v, surface_t *s, uint8_t *pixels)
+store(gpu_t *v, surface_t *s, const rect_t *r, uint8_t *pixels)
 {
     image_t im;
 
-    im.r       = s->valid;
+    im.r       = *r;
     im.size    = gfx3d_pixel_bytes(copy_kind(s));
     im.pixels  = pixels;
-    im.written = pixels + (size_t) (s->valid.right - s->valid.left) * (size_t) (s->valid.bottom - s->valid.top) * im.size;
-    for_each_run(v, s, &s->valid, s->is_depth ? store_depth_run : store_color_run, &im);
-    for (int y = s->valid.top; (y < s->valid.bottom) && v->mem.written; y++)
-        gfx3d_row_written(&v->mem, &s->buffer, y, s->valid.left, s->valid.right, s->bytes);
+    im.written = pixels + rect_pixels(r) * im.size;
+    for_each_run(v, s, r, s->is_depth ? store_depth_run : store_color_run, &im);
+    for (int y = r->top; (y < r->bottom) && v->mem.written; y++)
+        gfx3d_row_written(&v->mem, &s->buffer, y, r->left, r->right, s->bytes);
 }
 
-/* Bytes a read-back of the copy takes: the image, and for colour its written mask. */
+/* Bytes a read-back of r of the copy takes: the image, and for colour its written mask. */
 static size_t
-readback_size(const surface_t *s)
+readback_size(const surface_t *s, const rect_t *r)
 {
-    const size_t pixels = (size_t) (s->valid.right - s->valid.left) * (size_t) (s->valid.bottom - s->valid.top);
-
-    return pixels * gfx3d_pixel_bytes(copy_kind(s)) * (s->is_depth ? 1 : 2);
+    return rect_pixels(r) * gfx3d_pixel_bytes(copy_kind(s)) * (s->is_depth ? 1 : 2);
 }
 
 static void
@@ -890,17 +896,27 @@ drop(surface_t *s)
 {
     s->valid.left = s->valid.top = s->valid.right = s->valid.bottom = 0;
     s->dirty                                                        = 0;
+    s->drawn                                                        = (rect_t) { 0, 0, 0, 0 };
     s->blended                                                      = 0;
     s->write_mask                                                   = 0;
 }
 
-/* Whether a write-back over range, or over everything when it is NULL, takes the copy. */
+/* Whether a write-back over range, or over everything when it is NULL, takes the copy: one that holds drawing no
+   read-back has taken. */
 static int
 selected(const surface_t *s, const span_t *range)
 {
     const span_t ss = surface_span(s, &s->valid);
 
-    return s->in_use && s->dirty && !rect_empty(&s->valid) && (!range || span_overlaps(&ss, range));
+    return s->in_use && !rect_empty(&s->drawn) && (!range || span_overlaps(&ss, range));
+}
+
+/* Marks r of the copy drawn into: video memory lacks it until a read-back. */
+static void
+mark_drawn(surface_t *s, const rect_t *r)
+{
+    s->dirty = 1;
+    s->drawn = rect_cover(&s->drawn, r);
 }
 
 /* Downloads what was drawn into the copies over range, or into all of them when it is NULL, into bytes of a read-back
@@ -914,32 +930,46 @@ read_back(gpu_t *v, const span_t *range, uint8_t **bytes, size_t *size, pending_
     for (int i = 0; i < GPU_MAX_SURFACES; i++)
         if (selected(&v->surfaces[i], range)) {
             p->surface[p->n] = &v->surfaces[i];
+            p->r[p->n]       = v->surfaces[i].drawn;
             p->at[p->n++]    = total;
-            total += readback_size(&v->surfaces[i]);
+            total += readback_size(&v->surfaces[i], &v->surfaces[i].drawn);
         }
     if (!p->n || !reserve(bytes, size, total))
         p->n = 0;
     for (int k = 0; k < p->n; k++) {
-        const surface_t *s = p->surface[k];
+        surface_t *s = p->surface[k];
 
-        v->device->download(v->dev, s->image, &s->valid, *bytes + p->at[k]);
+        v->device->download(v->dev, s->image, &p->r[k], *bytes + p->at[k]);
         if (!s->is_depth)
-            v->device->download(v->dev, s->written, &s->valid, *bytes + p->at[k] + readback_size(s) / 2);
+            v->device->download(v->dev, s->written, &p->r[k], *bytes + p->at[k] + readback_size(s, &p->r[k]) / 2);
+        s->drawn = (rect_t) { 0, 0, 0, 0 }; /* what is drawn from here on is another read-back's */
     }
     return p->n;
 }
 
-/* Stores a read-back that landed, as write_back does. */
+/* Gives a read-back that will not run back to its copies, which the next takes. */
+static void
+abandon(pending_t *p)
+{
+    for (int k = 0; k < p->n; k++)
+        p->surface[k]->drawn = rect_cover(&p->surface[k]->drawn, &p->r[k]);
+    p->n = 0;
+}
+
+/* Stores a read-back that landed, as write_back does. A copy drawn into since the read-back began stays dirty,
+   with the marks of what it wrote: the next takes what was drawn after. */
 static void
 landed(gpu_t *v, pending_t *p, uint8_t *bytes, int keep)
 {
     for (int k = 0; k < p->n; k++) {
         surface_t *s = p->surface[k];
 
-        store(v, s, bytes + p->at[k]);
-        v->transfers.read_back += (uint64_t) (s->valid.right - s->valid.left) * (uint64_t) (s->valid.bottom - s->valid.top) * s->bytes;
-        s->dirty = 0;
+        store(v, s, &p->r[k], bytes + p->at[k]);
+        v->transfers.read_back += (uint64_t) rect_pixels(&p->r[k]) * s->bytes;
         v->epoch++; /* video memory changed */
+        if (!rect_empty(&s->drawn))
+            continue;
+        s->dirty = 0;
         if (!keep || s->blended)
             drop(s);
         else {
@@ -958,8 +988,21 @@ land(gpu_t *v)
 {
     if (!v->pending.n)
         return;
-    v->device->finish(v->dev);
+    v->device->land(v->dev);
     landed(v, &v->pending, v->pending_bytes, 1);
+}
+
+/* Whether the read-back in flight takes bytes of the span. */
+static int
+pending_overlaps(const gpu_t *v, const span_t *span)
+{
+    for (int k = 0; k < v->pending.n; k++) {
+        const span_t taken = surface_span(v->pending.surface[k], &v->pending.r[k]);
+
+        if (span_overlaps(&taken, span))
+            return 1;
+    }
+    return 0;
 }
 
 /* Puts what was drawn into the copies over range, or into all of them when it is NULL, into video memory. keep
@@ -974,19 +1017,6 @@ write_back(gpu_t *v, const span_t *range, int keep)
         return;
     submit(v);
     landed(v, &now, v->readback, keep);
-}
-
-/* Whether the read-back in flight covers the span. */
-static int
-pending_overlaps(const gpu_t *v, const span_t *span)
-{
-    for (int k = 0; k < v->pending.n; k++) {
-        const span_t ss = surface_span(v->pending.surface[k], &v->pending.surface[k]->valid);
-
-        if (span_overlaps(&ss, span))
-            return 1;
-    }
-    return 0;
 }
 
 /* True when the span overlaps a GPU copy other than self. */
@@ -1764,7 +1794,7 @@ flush(gpu_t *v)
     if (setup->shader_blend) {
         const rect_t *r = &setup->since_copy;
 
-        v->device->copy(v->dev, setup->color->image, v->destination, r);
+        v->device->copy(v->dev, setup->color->image, v->destination, r, r->left, r->top);
         v->transfers.copies++;
         v->transfers.copied += (uint64_t) (r->right - r->left) * (uint64_t) (r->bottom - r->top);
         b.destination       = v->destination;
@@ -1997,10 +2027,6 @@ begin(gpu_t *v, const gfx3d_state_t *st, const rect_t *reach)
     /* a draw that samples what it writes goes one triangle at a time, each in video memory before the next */
     setup.feedback = spans_overlap(texels, ntexels, &cspan) || spans_overlap(texels, ntexels, &dspan);
 
-    /* what a read-back in flight covers lands before it is drawn over */
-    if (pending_overlaps(v, &cspan) || (uses_depth && pending_overlaps(v, &dspan)))
-        land(v);
-
     /* GPU copies never overlap one another, and textures read no drawing that video memory lacks */
     {
         const surface_t *c     = find(v, &ctarget);
@@ -2030,11 +2056,11 @@ begin(gpu_t *v, const gfx3d_state_t *st, const rect_t *reach)
         return PATH_REFUSED;
     setup.color->reach = rect_cover(&setup.color->reach, &clip);
 
-    setup.color->dirty = 1;
+    mark_drawn(setup.color, &clip);
     setup.color->write_mask |= st->color_write_mask;
     setup.color->blended = setup.color->blended || st->blend || ((st->color_write_mask & kept) != kept);
     if (setup.depth && (st->depth_write || (st->stencil_test && st->stencil_write_mask)))
-        setup.depth->dirty = 1;
+        mark_drawn(setup.depth, &clip);
     setup.color_span = cspan;
     setup.depth_span = dspan;
     for (unsigned int i = 0; i < st->textures; i++)
@@ -2314,6 +2340,17 @@ gpu_synchronize(void *priv)
         synchronize_all(v, 1);
 }
 
+/* Whether drawing still waits outside video memory; with none, nothing waits any more. */
+static int
+holding(gpu_t *v)
+{
+    for (int i = 0; i < GPU_MAX_SURFACES; i++)
+        if (v->surfaces[i].in_use && v->surfaces[i].dirty)
+            return 1;
+    settle(v);
+    return 0;
+}
+
 static int
 gpu_synchronize_range(void *priv, uint32_t offset, uint32_t size)
 {
@@ -2329,11 +2366,7 @@ gpu_synchronize_range(void *priv, uint32_t offset, uint32_t size)
         write_back(v, &range, 1);
         submit(v);
     }
-    for (int i = 0; i < GPU_MAX_SURFACES; i++)
-        if (v->surfaces[i].in_use && v->surfaces[i].dirty)
-            return 1;
-    settle(v);
-    return 0;
+    return holding(v);
 }
 
 static void
@@ -2342,17 +2375,45 @@ gpu_synchronize_begin(void *priv, uint32_t offset, uint32_t size)
     gpu_t       *v     = (gpu_t *) priv;
     const span_t range = { offset, (uint64_t) offset + size };
 
-    if (!v->device->start || !v->live || !stale(v, &range, 1))
+    /* one at a time, and none waited for: with one in flight, the next begins once that has landed */
+    if (!v->device->start || !v->live || v->pending.n || !stale(v, &range, 1))
         return;
     flush(v);
-    v->batch = 0; /* the next draw looks at what is in flight */
-    land(v);
+    v->batch = 0; /* the next draw marks its copies drawn again */
     if (!read_back(v, &range, &v->pending_bytes, &v->pending_bytes_size, &v->pending))
         return;
     if (v->device->start(v->dev))
         v->transfers.started++;
     else
-        v->pending.n = 0; /* the copies are dirty still: the next synchronize takes them */
+        abandon(&v->pending);
+}
+
+/* Lands the read-back in flight once the device has run it, and begins one for what video memory still lacks of the
+   range, without waiting for either. A device that starts none waits, as gpu_synchronize_range. */
+static int
+gpu_synchronize_try(void *priv, uint32_t offset, uint32_t size)
+{
+    gpu_t       *v      = (gpu_t *) priv;
+    const span_t range  = { offset, (uint64_t) offset + size };
+    int          result = 0;
+
+    if (!v->live)
+        return 0;
+    if (v->pending.n) {
+        if (!v->device->ran(v->dev))
+            return stale(v, &range, 1) ? GFX3D_SYNC_BEHIND : 0;
+        result = pending_overlaps(v, &range) ? GFX3D_SYNC_LANDED : 0;
+        land(v);
+    }
+    if (stale(v, &range, 1)) {
+        gpu_synchronize_begin(priv, offset, size);
+        if (v->pending.n)
+            return result | GFX3D_SYNC_BEHIND;
+        gpu_synchronize_range(priv, offset, size); /* none began: the waiting way */
+        return GFX3D_SYNC_LANDED;
+    }
+    holding(v);
+    return result;
 }
 
 /* Clears r of a copy to a pixel as video memory holds it, which the copy holds exactly. */
@@ -2401,8 +2462,6 @@ gpu_fill(void *priv, const gfx3d_fill_t *fill)
 
     if (rect_empty(&r))
         return GFX3D_BLIT_LANDED;
-    if (pending_overlaps(v, &span))
-        land(v);
     for (int i = 0; i < GPU_MAX_SURFACES; i++) {
         surface_t   *s  = &v->surfaces[i];
         const span_t ss = surface_span(s, &s->valid);
@@ -2425,10 +2484,104 @@ gpu_fill(void *priv, const gfx3d_fill_t *fill)
     copy = acquire(v, copy, &r, 0, 0);
     if (!copy || !clear_copy(v, copy, &r, fill->value))
         return 0;
-    copy->dirty = 1;
+    mark_drawn(copy, &r);
     copy->write_mask |= 0xffffffff;
     copy->used = v->epoch;
     v->live    = 1;
+    return GFX3D_BLIT_HELD;
+}
+
+static int
+step_of_one(const gfx3d_step_t *s)
+{
+    return !s->phase && s->denominator && (s->step == s->denominator) && (s->limit == INT32_MAX);
+}
+
+/* Whether a blit only copies a rectangle of pixels between buffers of one format in the memory drawn to, every bit of
+   which the format packs. */
+static int
+plain_copy(const gfx3d_blit_t *op)
+{
+    const gfx3d_format_t format = op->dst.format;
+    const unsigned int   bytes  = gfx3d_bytes_per_pixel(format);
+    const uint32_t       all    = (bytes >= 4) ? 0xffffffffu : ((1u << (8 * bytes)) - 1);
+
+    return (op->rect_count == 1) && !op->clip_rects && (op->source.kind == GFX3D_BLIT_SRC_SURFACE)
+        && !op->source.surface.buffer.memory && !op->dst.buffer.memory && !op->source.surface.wrap && !op->dst.wrap
+        && (op->source.surface.format == format) && (gfx3d_pack_color(format, 0xffffffff) == all)
+        && !gfx3d_format_ten_bits(format) && (op->source.convert == GFX3D_CONVERT_BYTES)
+        && (op->source.filter != GFX3D_FILTER_LINEAR) && step_of_one(&op->source.x) && step_of_one(&op->source.y)
+        && (op->precision == GFX3D_BLIT_STORED) && ((op->write_mask & all) == all)
+        && (op->source_key.mode == GFX3D_KEY_OFF) && (op->dest_key.mode == GFX3D_KEY_OFF)
+        && (op->result_key.mode == GFX3D_KEY_OFF) && (op->outcome[0].action == GFX3D_BLIT_STORE_ROP)
+        && (op->outcome[0].rop == 0xcc) && !op->result_clear && !op->result_set && !op->blend.enable
+        && !op->depth.enable;
+}
+
+/* A plain copy from a buffer whose copy holds drawing video memory lacks goes from that copy's image into the
+   destination's on the device, held as a fill into a copy is, and waits for no read-back. Any other blit is refused,
+   and drawn in memory after what it reads and writes over. */
+static int
+gpu_blit(void *priv, const gfx3d_blit_t *op)
+{
+    static const float       every_byte[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+    gpu_t                   *v             = (gpu_t *) priv;
+    const gfx3d_blit_rect_t *r             = op->rects;
+    surface_t                source;
+    surface_t                target;
+    surface_t               *src;
+    surface_t               *dst;
+    rect_t                   to;
+    rect_t                   from;
+    rect_t                   held;
+    span_t                   to_span;
+    span_t                   from_span;
+
+    if (!plain_copy(op))
+        return 0;
+    to.left   = (r->left > op->clip_left) ? r->left : op->clip_left;
+    to.top    = (r->top > op->clip_top) ? r->top : op->clip_top;
+    to.right  = (r->right < op->clip_right) ? r->right : op->clip_right;
+    to.bottom = (r->bottom < op->clip_bottom) ? r->bottom : op->clip_bottom;
+    if (rect_empty(&to))
+        return GFX3D_BLIT_LANDED;
+    from.left   = r->src_x + (to.left - r->left);
+    from.top    = r->src_y + (to.top - r->top);
+    from.right  = from.left + (to.right - to.left);
+    from.bottom = from.top + (to.bottom - to.top);
+    if ((to.left < 0) || (to.top < 0) || (from.left < 0) || (from.top < 0))
+        return 0;
+    memset(&source, 0, sizeof(source));
+    source.buffer = op->source.surface.buffer;
+    source.bytes  = gfx3d_bytes_per_pixel(op->dst.format);
+    source.format = op->dst.format;
+    target        = source;
+    target.buffer = op->dst.buffer;
+    src           = find(v, &source);
+    dst           = find(v, &target);
+    if (!src || !src->dirty || !pages_hold(&v->mem, &target))
+        return 0;
+    /* each copy as far as it will hold, apart from the other and from every other copy, inside the memory */
+    held      = rect_cover(&src->valid, &from);
+    from_span = surface_span(&source, &held);
+    held      = dst ? rect_cover(&dst->valid, &to) : to;
+    to_span   = surface_span(&target, &held);
+    if (span_overlaps(&from_span, &to_span) || (from_span.end > v->mem.size) || (to_span.end > v->mem.size)
+        || conflicts(v, &from_span, src) || conflicts(v, &to_span, dst))
+        return 0;
+    flush(v);
+    v->batch = 0; /* the copies may grow under it */
+    src      = acquire(v, &source, &from, src->width, src->height);
+    dst      = src ? acquire(v, &target, &to, 0, 0) : NULL;
+    if (!dst || (find(v, &source) != src) || !rect_contains(&src->valid, &from))
+        return 0; /* no image for either, or the source's went for the destination's */
+    v->device->copy(v->dev, src->image, dst->image, &from, to.left, to.top);
+    v->device->clear(v->dev, dst->written, &to, every_byte);
+    mark_drawn(dst, &to);
+    dst->write_mask |= 0xffffffff;
+    dst->blended = dst->blended || src->blended;
+    dst->used    = v->epoch;
+    v->live      = 1;
     return GFX3D_BLIT_HELD;
 }
 
@@ -2517,8 +2670,10 @@ gpu_init(const gfx3d_memory_t *mem, const gfx3d_device_t *device, const char *dr
         .synchronize       = gpu_synchronize,       \
         .synchronize_range = gpu_synchronize_range, \
         .synchronize_begin = gpu_synchronize_begin, \
+        .synchronize_try   = gpu_synchronize_try,   \
         .cpu_written       = gpu_cpu_written,       \
         .fill              = gpu_fill,              \
+        .blit              = gpu_blit,              \
         .deferred          = gpu_deferred,          \
         .transfers         = gpu_transfers          \
     }

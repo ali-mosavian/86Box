@@ -59,6 +59,14 @@ extern int gfx3d_jit_layout_of(gfx3d_format_t format, gfx3d_jit_layout_t *l);
 /* The adds of add_step_fraction for a step fraction d, as one dword of bytes b g r 0; 0 for a target it leaves. */
 extern uint32_t gfx3d_jit_step_adds(gfx3d_format_t format, uint32_t d);
 
+/* The state dithers by spreading each channel over the destination's range: GFX3D_DITHER_FULL_RANGE or _GREEN. */
+extern int gfx3d_jit_full_range(const gfx3d_state_t *st);
+
+/* Column column (0-3) of row row (0-3) of a span's dither table, what the state's dither takes at a pixel whose x and
+   y are those mod 4: the adds of each channel, or under a full-range dither the threshold in each channel byte. Rows
+   4-7 of GFX3D_DITHER_4X8 are rows 0-3 read from two columns on. */
+extern uint32_t gfx3d_jit_dither_entry(const gfx3d_state_t *st, unsigned int row, unsigned int column);
+
 /* The units a pixel of the state runs: its stages', the colour unit and, with fog, the fog unit; their count. */
 extern unsigned int gfx3d_jit_pixel_units(const gfx3d_state_t *st, const gfx3d_combiner_t *c,
                                           const gfx3d_unit_t *units[GFX3D_JIT_UNITS]);
@@ -68,8 +76,8 @@ extern int gfx3d_jit_unit_reads(const gfx3d_unit_t *u, gfx3d_source_t s);
 extern int gfx3d_jit_unit_passes(const gfx3d_unit_t *u, gfx3d_source_t s);
 
 /* Rows of the state are shaded four pixels at a time before the scalar loop takes the rest: untextured, without
-   fog or a colour unit, into buffers stored row by row, a depth of 16 or 24 bits; four depths of those convert in
-   one go. */
+   fog or a colour unit, into buffers stored row by row, a depth of 16 or 24 bits, dithered by step adds if at all;
+   four depths of those convert in one go. */
 extern int gfx3d_jit_soa(const gfx3d_state_t *st);
 
 /* The format's texels are palette indices. */

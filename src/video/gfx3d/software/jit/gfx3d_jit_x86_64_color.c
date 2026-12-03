@@ -201,9 +201,53 @@ emit_mul8(x64_t *a, int x, int c)
     x64_sse_shift(a, 0x71, 2, x, 7);
 }
 
-/* eax = blend of the source eax and the destination edx, as blend: each channel mul8(src, f_src) and
-   mul8(dst, f_dst) put together by the operation, or the lesser or greater of src and dst, wrapped by a mask or
-   clamped to 0-255 by the signed packing. Uses xmm4-xmm7, xmm9, xmm11 and ecx. */
+/* xmm x = the words of x weighed by those of c as gfx3d_weigh weighs them under the product: rounded or truncated
+   by 255, or by 256 with c + 1; every product of a channel and a factor fits a word. Uses xmm9. */
+static void
+emit_weigh(x64_t *a, gfx3d_product_t product, int x, int c)
+{
+    if (product == GFX3D_PRODUCT_SHIFT) {
+        x64_pop_rr(a, X64_PCMPEQD, X_T2, X_T2);
+        x64_sse_shift(a, 0x71, 2, X_T2, 15); /* psrlw: 1 */
+        x64_pop_rr(a, X64_PADDW, x, X_T2);
+        x64_pop_rr(a, X64_PMULLW, x, c);
+        x64_sse_shift(a, 0x71, 2, x, 8); /* psrlw */
+        return;
+    }
+    if (product == GFX3D_PRODUCT_ROUND) {
+        emit_mul8(a, x, c);
+        return;
+    }
+    x64_pop_rr(a, X64_PMULLW, x, c);
+    x64_pop_rr(a, X64_PMULHUW, x, X_W8081);
+    x64_sse_shift(a, 0x71, 2, x, 7);
+}
+
+/* eax = the sum of xmm6's source factor times xmm4's source and xmm7's destination factor times xmm5's
+   destination, word lanes each, rounded once by 255 as blend_sum_once: (n + 127) / 255 is (2n + 255) / 510, which
+   lies 1/510 or more from an integer, as a float times C_RCP and truncated. */
+static void
+emit_sum_once(x64_t *a, int wrap)
+{
+    x64_pop_rr(a, X64_PUNPCKLWD, 4, 5);
+    x64_pop_rr(a, X64_PUNPCKLWD, 6, 7);
+    x64_pop_rr(a, X64_PMADDWD, 4, 6);
+    x64_sse_shift(a, 0x72, 6, 4, 1); /* pslld */
+    x64_pop_rr(a, X64_PADDD, 4, X_D255);
+    x64_cvtdq2ps(a, 4, 4);
+    x64_sse_rm(a, X64_PS, 0, 0x59, 4, frame(C_RCP)); /* mulps */
+    x64_cvttps2dq(a, 4, 4);
+    if (wrap)
+        x64_pop_rr(a, X64_PAND, 4, X_D255); /* modulo 256 */
+    x64_pop_rr(a, X64_PACKSSDW, 4, 4);
+    x64_pop_rr(a, X64_PACKUSWB, 4, 4);
+    x64_movd_from_xmm(a, X64_RAX, 4);
+}
+
+/* eax = blend of the source eax and the destination edx, as blend: each channel src and dst weighed by their factors
+   under the product and put together by the operation, or their sum rounded once (GFX3D_BLEND_SUM_ONCE), or the
+   lesser or greater of src and dst, wrapped by a mask or clamped to 0-255 by the signed packing. Uses xmm4-xmm7, xmm9,
+   xmm11 and ecx. */
 void
 x64jit_blend(x64_t *a, const gfx3d_state_t *st)
 {
@@ -218,9 +262,14 @@ x64jit_blend(x64_t *a, const gfx3d_state_t *st)
         return;
     }
     emit_factor(a, st->blend_src, 6, X_T2);
-    emit_mul8(a, 6, 4);
+    if ((st->blend_arithmetic == GFX3D_BLEND_SUM_ONCE) && (st->blend_op == GFX3D_BLEND_OP_ADD)) {
+        emit_factor(a, st->blend_dst, 7, X_T3);
+        emit_sum_once(a, st->blend_wrap);
+        return;
+    }
+    emit_weigh(a, st->blend_product, 6, 4);
     emit_factor(a, st->blend_dst, 7, X_T3);
-    emit_mul8(a, 7, 5);
+    emit_weigh(a, st->blend_product, 7, 5);
     if (st->blend_op == GFX3D_BLEND_OP_SUBTRACT)
         x64_pop_rr(a, X64_PSUBW, 6, 7);
     else if (st->blend_op == GFX3D_BLEND_OP_REVERSE_SUBTRACT) {
@@ -275,6 +324,72 @@ x64jit_add_steps(x64_t *a)
     x64_movd_to_xmm(a, 0, 7, X64_RAX);
     x64_pop_rr(a, X64_PADDUSB, 7, 6);
     x64_movd_from_xmm(a, X64_RAX, 7);
+}
+
+/* eax's colour channels spread over the bits the target keeps of each, then the threshold in cl added, as
+   spread_full_range: v = (up - (c >> 4) + (c >> (12 - b)) - lo + t) >> 4 in the channel's top b bits, up being
+   c << (b - 4) or c >> (4 - b), lo a 5-bit green's 1 where c has bit 3 set and bit 6 clear under green_less. Uses ecx,
+   edx, edi and r8d. */
+void
+x64jit_full_range(x64_t *a, gfx3d_format_t format, int green_less)
+{
+    unsigned int bits[3];
+
+    if (!gfx3d_dither_bits(format, &bits[0], &bits[1], &bits[2]))
+        return;
+    x64_alu_ri(a, X64_AND, 0, X64_RCX, 0xff);
+    for (unsigned int i = 0; i < 3; i++) {
+        const unsigned int sh = 16 - 8 * i;
+        const unsigned int b  = bits[i];
+
+        x64_mov_rr(a, 0, X64_RDX, X64_RAX); /* edx = c */
+        if (sh)
+            x64_shr(a, 0, X64_RDX, (uint8_t) sh);
+        x64_alu_ri(a, X64_AND, 0, X64_RDX, 0xff);
+        x64_mov_rr(a, 0, X64_RDI, X64_RDX); /* edi = up */
+        if (b > 4)
+            x64_shl(a, 0, X64_RDI, (uint8_t) (b - 4));
+        else if (b < 4)
+            x64_shr(a, 0, X64_RDI, (uint8_t) (4 - b));
+        x64_mov_rr(a, 0, X64_R8, X64_RDX);
+        x64_shr(a, 0, X64_R8, 4);
+        x64_alu_rr(a, X64_SUB, 0, X64_RDI, X64_R8);
+        x64_mov_rr(a, 0, X64_R8, X64_RDX);
+        x64_shr(a, 0, X64_R8, (uint8_t) (12 - b));
+        x64_alu_rr(a, X64_ADD, 0, X64_RDI, X64_R8);
+        if (green_less && (i == 1) && (b == 5)) {
+            x64_mov_rr(a, 0, X64_R8, X64_RDX);
+            x64_shr(a, 0, X64_R8, 6);
+            x64_alu_ri(a, X64_XOR, 0, X64_R8, -1);
+            x64_shr(a, 0, X64_RDX, 3);
+            x64_alu_rr(a, X64_AND, 0, X64_R8, X64_RDX);
+            x64_alu_ri(a, X64_AND, 0, X64_R8, 1);
+            x64_alu_rr(a, X64_SUB, 0, X64_RDI, X64_R8);
+        }
+        x64_alu_rr(a, X64_ADD, 0, X64_RDI, X64_RCX);
+        x64_shr(a, 0, X64_RDI, 4);
+        x64_shl(a, 0, X64_RDI, (uint8_t) (8 - b + sh));
+        x64_alu_ri(a, X64_AND, 0, X64_RAX, (int32_t) ~(0xffu << sh));
+        x64_alu_rr(a, X64_OR, 0, X64_RAX, X64_RDI);
+    }
+}
+
+/* eax's red held to max in the bits the target keeps of it, as limit_red. Uses edx and edi. */
+void
+x64jit_limit_red(x64_t *a, gfx3d_format_t format, uint32_t max)
+{
+    unsigned int bits[3];
+
+    if (!gfx3d_dither_bits(format, &bits[0], &bits[1], &bits[2]))
+        return;
+    x64_mov_rr(a, 0, X64_RDX, X64_RAX);
+    x64_shr(a, 0, X64_RDX, (uint8_t) (24 - bits[0]));
+    x64_alu_ri(a, X64_AND, 0, X64_RDX, (int32_t) ((1u << bits[0]) - 1)); /* the red the target keeps */
+    x64_mov_rr(a, 0, X64_RDI, X64_RAX);
+    x64_alu_ri(a, X64_AND, 0, X64_RDI, (int32_t) ~0xff0000u);
+    x64_alu_ri(a, X64_OR, 0, X64_RDI, (int32_t) (max << (24 - bits[0])));
+    x64_alu_ri(a, X64_CMP, 0, X64_RDX, (int32_t) max);
+    x64_cmov(a, X64_CC_A, 0, X64_RAX, X64_RDI);
 }
 
 /* Writes value (a register) at [rbx + addr] under mask, as gfx3d_write_mem: (old & ~mask) | (value & mask). Uses

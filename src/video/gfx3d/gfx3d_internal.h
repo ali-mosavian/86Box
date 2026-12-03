@@ -35,6 +35,7 @@ typedef struct gfx3d_backend_ops_t {
     void (*synchronize)(void *priv);
     int (*synchronize_range)(void *priv, uint32_t offset, uint32_t size);  /* NULL: synchronize everything */
     void (*synchronize_begin)(void *priv, uint32_t offset, uint32_t size); /* NULL: nothing to start */
+    int (*synchronize_try)(void *priv, uint32_t offset, uint32_t size);    /* NULL: synchronize_range, which waits */
     void (*cpu_written)(void *priv, uint32_t offset, uint32_t size);       /* NULL: no copies to update */
     /* GFX3D_BLIT_HELD or GFX3D_BLIT_LANDED; NULL, or 0: the backend cannot fill, which the renderer does in
        memory, that fill alone */
@@ -593,6 +594,13 @@ extern unsigned int gfx3d_nearest_level(const gfx3d_texture_t *tex, float lod);
 
 /* The bits of a decoded texel the texture keeps: all, or those its zero extension leaves. */
 extern uint32_t gfx3d_texel_mask(const gfx3d_texture_t *tex);
+
+/* The samplers read a level whose texels read each by itself, unkeyed, through a reader that takes the level's place
+   once for its taps; 0 reads every tap the general way. The tests compare the two. */
+extern int gfx3d_texel_fast;
+
+/* GFX3D_LOD_TRIANGLE_W's 16ths of a level by the top 3 bits of w's mantissa. */
+extern const uint8_t gfx3d_w_sixteenths[8];
 
 /* Whether a combine, or a unit's two, is one the compilers and the shaders have: no operand quantized, the product the
    combiner's. */
