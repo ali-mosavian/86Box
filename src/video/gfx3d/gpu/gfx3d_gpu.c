@@ -1764,7 +1764,7 @@ flush(gpu_t *v)
     if (setup->shader_blend) {
         const rect_t *r = &setup->since_copy;
 
-        v->device->copy(v->dev, setup->color->image, v->destination, r);
+        v->device->copy(v->dev, setup->color->image, v->destination, r, r->left, r->top);
         v->transfers.copies++;
         v->transfers.copied += (uint64_t) (r->right - r->left) * (uint64_t) (r->bottom - r->top);
         b.destination       = v->destination;

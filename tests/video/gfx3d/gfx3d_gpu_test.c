@@ -785,6 +785,59 @@ test_lines(gfx3d_renderer_t *gpu)
     }
 }
 
+/* A device copies a rectangle of one colour image into another at a place of its own, and leaves the rest of it. */
+static void
+test_copy_to_a_position(gfx3d_backend_t backend)
+{
+    enum { SIZE = 16 };
+    static const gfx3d_rect_t all     = { 0, 0, SIZE, SIZE };
+    static const gfx3d_rect_t part    = { 2, 3, 10, 9 };
+    static const uint8_t      rest[4] = { 1, 2, 3, 4 };
+    const int                 x       = 5;
+    const int                 y       = 6;
+    const gfx3d_device_t     *device  = (backend == GFX3D_BACKEND_OPENGL) ? &gfx3d_gl_device : &gfx3d_sdl_gpu_device;
+    void                     *dev     = device->open((backend == GFX3D_BACKEND_VULKAN) ? "vulkan" : ((backend == GFX3D_BACKEND_METAL) ? "metal" : NULL));
+    uint8_t                   from[SIZE * SIZE * 4];
+    uint8_t                   to[SIZE * SIZE * 4];
+    void                     *source;
+    void                     *other;
+    int                       wrong = 0;
+
+    if (!dev) {
+        fprintf(stderr, "copy to a position: the device did not open\n");
+        failures++;
+        return;
+    }
+    source = device->image(dev, GFX3D_IMAGE_COLOR, SIZE, SIZE);
+    other  = device->image(dev, GFX3D_IMAGE_COLOR, SIZE, SIZE);
+    for (int i = 0; i < SIZE * SIZE; i++) {
+        from[i * 4]     = (uint8_t) (16 * (i % SIZE));
+        from[i * 4 + 1] = (uint8_t) (16 * (i / SIZE));
+        from[i * 4 + 2] = (uint8_t) i;
+        from[i * 4 + 3] = 255;
+        memcpy(&to[i * 4], rest, 4);
+    }
+    device->upload(dev, source, &all, from);
+    device->upload(dev, other, &all, to);
+    device->copy(dev, source, other, &part, x, y);
+    device->download(dev, other, &all, to);
+    device->finish(dev);
+    for (int py = 0; py < SIZE; py++)
+        for (int px = 0; px < SIZE; px++) {
+            const int      inside = (px >= x) && (px < (x + part.right - part.left)) && (py >= y) && (py < (y + part.bottom - part.top));
+            const uint8_t *want   = inside ? &from[((py - y + part.top) * SIZE + (px - x + part.left)) * 4] : rest;
+
+            wrong += memcmp(&to[(py * SIZE + px) * 4], want, 4) != 0;
+        }
+    if (wrong) {
+        fprintf(stderr, "copy to a position: %d pixels differ\n", wrong);
+        failures++;
+    }
+    device->release(dev, source);
+    device->release(dev, other);
+    device->close(dev);
+}
+
 /* Draws queued past the queue's first growth, each with its own uniforms: a backend records each draw's uniforms
    from its batch, which must still name that draw's own bytes once the operations have moved. */
 static void
@@ -2516,6 +2569,7 @@ main(int argc, char **argv)
     gfx3d_renderer_close(gpu);
     test_refused_draws_land_in_memory(backend);
     test_paged_memory(backend);
+    test_copy_to_a_position(backend);
 
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);

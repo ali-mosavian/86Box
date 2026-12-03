@@ -242,9 +242,9 @@ gl_clear(void *dev, void *image, const gfx3d_rect_t *r, const float value[4])
 }
 
 static void
-gl_copy(void *dev, void *color, void *destination, const gfx3d_rect_t *r)
+gl_copy(void *dev, void *color, void *to, const gfx3d_rect_t *r, int x, int y)
 {
-    gfx3d_queue_copy(&((gl_t *) dev)->queue, color, destination, r);
+    gfx3d_queue_copy(&((gl_t *) dev)->queue, color, to, r, x, y);
 }
 
 static void
@@ -330,7 +330,7 @@ run_clear(gl_t *g, const gfx3d_op_t *op)
     }
 }
 
-/* A colour image's pixels into a destination image's, read through the read framebuffer. */
+/* A colour image's pixels into another image's, read through the read framebuffer. */
 static void
 run_copy(gl_t *g, const gfx3d_op_t *op)
 {
@@ -339,7 +339,7 @@ run_copy(gl_t *g, const gfx3d_op_t *op)
     g->gl.BindFramebuffer(GL_READ_FRAMEBUFFER, g->read_framebuffer);
     attach(g, GL_READ_FRAMEBUFFER, (image_t *) op->image, NULL, NULL);
     g->gl.BindTexture(GL_TEXTURE_2D, texture_of(g, (image_t *) op->to));
-    g->gl.CopyTexSubImage2D(GL_TEXTURE_2D, 0, r->left, r->top, r->left, r->top, r->right - r->left, r->bottom - r->top);
+    g->gl.CopyTexSubImage2D(GL_TEXTURE_2D, 0, op->x, op->y, r->left, r->top, r->right - r->left, r->bottom - r->top);
 }
 
 static GLenum
