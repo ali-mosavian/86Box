@@ -78,8 +78,8 @@ typedef struct gfx3d_device_t {
     void (*download)(void *dev, void *image, const gfx3d_rect_t *r, void *pixels);
     /* Red, green, blue and alpha from 0 to 1, or depth, or depth and stencil. */
     void (*clear)(void *dev, void *image, const gfx3d_rect_t *r, const float value[4]);
-    /* A colour image's pixels in r into a destination image's, at the same place. */
-    void (*copy)(void *dev, void *color, void *destination, const gfx3d_rect_t *r);
+    /* A colour image's pixels in r into a destination image's or another colour image's, the corner of r at (x, y). */
+    void (*copy)(void *dev, void *color, void *to, const gfx3d_rect_t *r, int x, int y);
     void (*draw)(void *dev, const gfx3d_batch_t *batch);
     /* Runs what the device was given without waiting for it, until the next start or finish; its downloads' pixels are
        written then. 0 when it could not. NULL: no device runs without waiting. */

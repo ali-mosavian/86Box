@@ -513,9 +513,9 @@ sdl_clear(void *dev, void *image, const gfx3d_rect_t *r, const float value[4])
 }
 
 static void
-sdl_copy(void *dev, void *color, void *destination, const gfx3d_rect_t *r)
+sdl_copy(void *dev, void *color, void *to, const gfx3d_rect_t *r, int x, int y)
 {
-    gfx3d_queue_copy(&((sdl_gpu_t *) dev)->queue, color, destination, r);
+    gfx3d_queue_copy(&((sdl_gpu_t *) dev)->queue, color, to, r, x, y);
 }
 
 static void
@@ -833,8 +833,9 @@ record_copy(pass_t *p, const gfx3d_op_t *op)
     from.texture = ((const image_t *) op->image)->texture;
     from.x       = (Uint32) op->r.left;
     from.y       = (Uint32) op->r.top;
-    to           = from;
     to.texture   = ((const image_t *) op->to)->texture;
+    to.x         = (Uint32) op->x;
+    to.y         = (Uint32) op->y;
     SDL_CopyGPUTextureToTexture(copy_pass(p), &from, &to, (Uint32) (op->r.right - op->r.left), (Uint32) (op->r.bottom - op->r.top), 1, false);
 }
 
