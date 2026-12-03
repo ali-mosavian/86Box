@@ -1083,6 +1083,26 @@ voodoo_gfx3d_retrace(voodoo_gfx3d_t *g, const voodoo_t *voodoo)
         | (((state | desktop) & GFX3D_SYNC_BEHIND) ? VOODOO_GFX3D_BEHIND : 0) | ((desktop & GFX3D_SYNC_LANDED) ? VOODOO_GFX3D_DESKTOP : 0);
 }
 
+/* A blit the renderer holds may have drawn into the desktop, which scan-out shows: the read-back of the rows its
+   rectangles wrote (of a tiled buffer the strips of those rows) starts now, unless one is in flight, and a retrace
+   takes it. */
+static void
+held_in_desktop(voodoo_gfx3d_t *g, const gfx3d_blit_t *op)
+{
+    const gfx3d_buffer_t *b     = &op->dst.buffer;
+    const unsigned int    strip = (b->layout == GFX3D_LAYOUT_TILES) ? b->log2_tile_height : 0;
+
+    for (unsigned int i = 0; i < op->rect_count; i++) {
+        const int      top    = (op->rects[i].top > op->clip_top) ? op->rects[i].top : op->clip_top;
+        const int      bottom = (op->rects[i].bottom < op->clip_bottom) ? op->rects[i].bottom : op->clip_bottom;
+        const uint64_t begin  = (uint64_t) b->offset + ((uint32_t) top >> strip) * (uint64_t) b->pitch;
+        const uint64_t end    = (uint64_t) b->offset + ((((uint32_t) bottom - 1) >> strip) + 1) * (uint64_t) b->pitch;
+
+        if ((bottom > top) && (begin < ((uint64_t) g->desktop + g->desktop_bytes)) && (end > g->desktop))
+            gfx3d_synchronize_begin(g->renderer, (uint32_t) begin, (uint32_t) (end - begin));
+    }
+}
+
 int
 voodoo_gfx3d_copy(voodoo_gfx3d_t *g, const voodoo_gfx3d_copy_t *copy)
 {
@@ -1111,30 +1131,46 @@ voodoo_gfx3d_copy(voodoo_gfx3d_t *g, const voodoo_gfx3d_copy_t *copy)
     gfx3d_guard_take(g->guard);
     taken = gfx3d_blit(g->renderer, &op);
     gfx3d_guard_blitted(g->guard, &op, NULL);
-    if (taken == GFX3D_BLIT_HELD) {
-        /* into the desktop, which scan-out shows: the read-back of the rows it wrote into (of a tiled buffer the strips
-           of those rows) starts now, unless one is in flight, and a retrace takes it */
-        const int          top    = (r.top > op.clip_top) ? r.top : op.clip_top;
-        const int          bottom = (r.bottom < op.clip_bottom) ? r.bottom : op.clip_bottom;
-        const unsigned int strip  = copy->dst_tiled ? op.dst.buffer.log2_tile_height : 0;
-        const uint64_t     begin  = (uint64_t) copy->dst_offset + ((uint32_t) top >> strip) * (uint64_t) copy->dst_pitch;
-        const uint64_t     end    = (uint64_t) copy->dst_offset + ((((uint32_t) bottom - 1) >> strip) + 1) * (uint64_t) copy->dst_pitch;
+    if (taken == GFX3D_BLIT_HELD)
+        held_in_desktop(g, &op);
+    gfx3d_guard_give(g->guard);
+    return taken == GFX3D_BLIT_LANDED;
+}
 
-        if ((begin < ((uint64_t) g->desktop + g->desktop_bytes)) && (end > g->desktop))
-            gfx3d_synchronize_begin(g->renderer, (uint32_t) begin, (uint32_t) (end - begin));
+int
+voodoo_gfx3d_blit(voodoo_t *voodoo, const gfx3d_blit_t *op)
+{
+    voodoo_gfx3d_t *g = voodoo->gfx3d;
+    int             taken;
+
+    if (!g) {
+        gfx3d_memory_t mem;
+
+        memset(&mem, 0, sizeof(mem));
+        mem.base = voodoo->fb_mem;
+        mem.size = voodoo->fb_mask + 1;
+        gfx3d_blit_memory(&mem, op);
+        return 1;
+    }
+    gfx3d_guard_take(g->guard);
+    taken = gfx3d_blit(g->renderer, op);
+    gfx3d_guard_blitted(g->guard, op, NULL);
+    if (taken == GFX3D_BLIT_HELD) {
+        g->shown_drawn = 1; /* wherever it drew: the next retrace asks for the shown buffer's bytes */
+        held_in_desktop(g, op);
     }
     gfx3d_guard_give(g->guard);
     return taken == GFX3D_BLIT_LANDED;
 }
 
 void
-voodoo_gfx3d_blit(voodoo_gfx3d_t *g, const gfx3d_blit_t *op)
+voodoo_gfx3d_rect(gfx3d_blit_rect_t *r, int x, int x_dir, int count, int y, int y_dir, int rows)
 {
-    gfx3d_guard_take(g->guard);
-    if (gfx3d_blit(g->renderer, op) == GFX3D_BLIT_HELD)
-        g->shown_drawn = 1; /* wherever it drew: the next retrace asks for the shown buffer's bytes */
-    gfx3d_guard_blitted(g->guard, op, NULL);
-    gfx3d_guard_give(g->guard);
+    memset(r, 0, sizeof(gfx3d_blit_rect_t));
+    r->left   = (x_dir > 0) ? x : (x - count + 1);
+    r->right  = r->left + count;
+    r->top    = (y_dir > 0) ? y : (y - rows + 1);
+    r->bottom = r->top + rows;
 }
 
 /* Whether [offset, offset + size) lies in a command FIFO that is on: its words are commands and no pixels of a buffer,

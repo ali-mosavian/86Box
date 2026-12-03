@@ -148,39 +148,11 @@ v2_blit_mix(const voodoo_t *voodoo, gfx3d_blit_t *op)
         op->outcome[pass].rop = (uint8_t) (voodoo->bltRop[pass] * 0x11);
 }
 
-/* Draws a blit: through gfx3d's renderer when it draws, after what was drawn before, else into video memory at
-   once. */
-static void
-v2_blit(voodoo_t *voodoo, const gfx3d_blit_t *op)
-{
-    if (voodoo->gfx3d)
-        voodoo_gfx3d_blit(voodoo->gfx3d, op);
-    else {
-        gfx3d_memory_t mem;
-
-        memset(&mem, 0, sizeof(mem));
-        mem.base = voodoo->fb_mem;
-        mem.size = voodoo->fb_mask + 1;
-        gfx3d_blit_memory(&mem, op);
-    }
-}
-
 /* Whether the other board of an SLI pair draws row y. */
 static int
 v2_other_boards_row(const voodoo_t *voodoo, int y)
 {
     return SLI_ENABLED && (((voodoo->initEnable & INITENABLE_SLI_MASTER_SLAVE) != 0) == !(y & 1));
-}
-
-/* Pixels count along a row from x and rows along a column from y, each way by its direction, as a rectangle. */
-static void
-v2_rect(gfx3d_blit_rect_t *r, int x, int x_dir, int count, int y, int y_dir, int rows)
-{
-    memset(r, 0, sizeof(gfx3d_blit_rect_t));
-    r->left   = (x_dir > 0) ? x : (x - count + 1);
-    r->right  = r->left + count;
-    r->top    = (y_dir > 0) ? y : (y - rows + 1);
-    r->bottom = r->top + rows;
 }
 
 void
@@ -211,14 +183,14 @@ voodoo_v2_blit_start(voodoo_t *voodoo)
     switch (voodoo->bltCommand & BLIT_COMMAND_MASK) {
         case BLIT_COMMAND_SCREEN_TO_SCREEN:
             /* size + 1 pixels each way, each reading what the pixels before it wrote */
-            v2_rect(&r, voodoo->bltDstX, x_dir, size_x + 1, voodoo->bltDstY & 0x7ff, y_dir, size_y + 1);
+            voodoo_gfx3d_rect(&r, voodoo->bltDstX, x_dir, size_x + 1, voodoo->bltDstY & 0x7ff, y_dir, size_y + 1);
             r.src_x        = voodoo->bltSrcX + (r.left - voodoo->bltDstX);
             r.src_y        = (voodoo->bltSrcY & 0x7ff) + (r.top - (voodoo->bltDstY & 0x7ff));
             op.source.kind = GFX3D_BLIT_SRC_SURFACE;
             v2_surface(voodoo, 0, &op.source.surface);
             op.order = GFX3D_BLIT_WALKED;
             v2_blit_mix(voodoo, &op);
-            v2_blit(voodoo, &op);
+            voodoo_gfx3d_blit(voodoo, &op);
             break;
 
         case BLIT_COMMAND_CPU_TO_SCREEN:
@@ -230,8 +202,8 @@ voodoo_v2_blit_start(voodoo_t *voodoo)
             op.source.kind  = GFX3D_BLIT_SRC_SOLID;
             op.source.value = voodoo->bltColorFg;
             if (!SLI_ENABLED) {
-                v2_rect(&r, voodoo->bltDstX, x_dir, size_x, voodoo->bltDstY & 0x7ff, y_dir, size_y + 1);
-                v2_blit(voodoo, &op);
+                voodoo_gfx3d_rect(&r, voodoo->bltDstX, x_dir, size_x, voodoo->bltDstY & 0x7ff, y_dir, size_y + 1);
+                voodoo_gfx3d_blit(voodoo, &op);
                 break;
             }
             op.clip_top    = INT32_MIN; /* the clip rectangle's rows are the fill's, not the board's */
@@ -243,8 +215,8 @@ voodoo_v2_blit_start(voodoo_t *voodoo)
 
                 if (v2_other_boards_row(voodoo, dst_y) || clipped)
                     continue;
-                v2_rect(&r, voodoo->bltDstX, x_dir, size_x, dst_y >> 1, 1, 1);
-                v2_blit(voodoo, &op);
+                voodoo_gfx3d_rect(&r, voodoo->bltDstX, x_dir, size_x, dst_y >> 1, 1, 1);
+                voodoo_gfx3d_blit(voodoo, &op);
             }
             break;
 
@@ -259,8 +231,8 @@ voodoo_v2_blit_start(voodoo_t *voodoo)
             op.source.value     = voodoo->bltColorFg;
             op.rects            = &r;
             op.rect_count       = 1;
-            v2_rect(&r, 0, 1, 4096 / 2, voodoo->bltDstY & 0x3ff, 1, (voodoo->bltSizeY & 0x3ff) + 1);
-            v2_blit(voodoo, &op);
+            voodoo_gfx3d_rect(&r, 0, 1, 4096 / 2, voodoo->bltDstY & 0x3ff, 1, (voodoo->bltSizeY & 0x3ff) + 1);
+            voodoo_gfx3d_blit(voodoo, &op);
             break;
 
         default:
@@ -347,10 +319,10 @@ voodoo_v2_blit_flush(voodoo_t *voodoo)
         op.clip_top    = (voodoo->blt.dst_y >= voodoo->bltClipLowY) ? INT32_MIN : INT32_MAX;
         op.clip_bottom = (voodoo->blt.dst_y < voodoo->bltClipHighY) ? INT32_MAX : INT32_MIN;
     }
-    v2_rect(&r, voodoo->blt.dst_x + voodoo->blt.cur_x - held, 1, held, voodoo->blt.dst_y >> (SLI_ENABLED ? 1 : 0), 1, 1);
+    voodoo_gfx3d_rect(&r, voodoo->blt.dst_x + voodoo->blt.cur_x - held, 1, held, voodoo->blt.dst_y >> (SLI_ENABLED ? 1 : 0), 1, 1);
     op.rects      = &r;
     op.rect_count = 1;
-    v2_blit(voodoo, &op);
+    voodoo_gfx3d_blit(voodoo, &op);
 }
 
 /* A word of a CPU-to-screen blit: its pixels join the row under way, which is drawn as one blit when it ends; a row
