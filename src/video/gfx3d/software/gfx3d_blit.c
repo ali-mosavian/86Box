@@ -868,7 +868,7 @@ blended(const blit_t *b, const sample_t *sample, uint32_t d, uint32_t dw, int x,
         return widened(format, blended_at_destination(b, sample, d, x, y));
     if (b->bits)
         return blended_at_bits(b, sample, d, dw);
-    argb = gfx3d_blend_color(bl->src, bl->dst, bl->op, GFX3D_PRODUCT_ROUND, bl->wrap, sample->argb, sample->argb, gfx3d_unpack_color(format, d, NULL));
+    argb = blit_blend(bl, sample->argb, gfx3d_unpack_color(format, d, NULL));
     return b->wide ? rgb10_of(argb) : gfx3d_pack_color(format, argb);
 }
 
@@ -1003,8 +1003,7 @@ blit_packed_pixel(const blit_t *b, int x, int y, uint32_t p, const sample_t *sam
     if (b->blends) { /* D as it is held, before the depth test and the keys */
         const uint32_t d = read_pixel(b->dst_mem, op->dst.wrap, place(&op->dst, b->bytes, 0, x, y), b->bytes);
 
-        color        = gfx3d_blend_color(op->blend.src, op->blend.dst, op->blend.op, GFX3D_PRODUCT_ROUND, op->blend.wrap, sample->argb,
-                                         sample->argb, b->pairs ? gfx3d_pair_color(format, d, odd) : gfx3d_unpack_color(format, d, NULL));
+        color        = blit_blend(&op->blend, sample->argb, b->pairs ? gfx3d_pair_color(format, d, odd) : gfx3d_unpack_color(format, d, NULL));
         packed.color = SAMPLE_BLENDED;
     }
     if (b->reduces)
@@ -2462,7 +2461,7 @@ blend_pixel(const blit_t *b, uint32_t c, uint32_t d, uint32_t i, uint32_t j)
                 argb |= weigh255((c >> sh) & 0xff, (bl->color0 >> sh) & 0xff) << sh;
     }
     if (!b->blend_over)
-        return pack_inline(format, gfx3d_blend_color(bl->src, bl->dst, bl->op, GFX3D_PRODUCT_ROUND, bl->wrap, argb, argb, dst));
+        return pack_inline(format, blit_blend(bl, argb, dst));
     /* S over D by the rest of its alpha, or S alone: S at ONE is itself */
     for (unsigned int sh = 0; sh < 32; sh += 8) {
         const uint32_t v = ((argb >> sh) & 0xff) + ((bl->dst == GFX3D_BLEND_ZERO) ? 0 : weigh255((dst >> sh) & 0xff, 255 - (argb >> 24)));
