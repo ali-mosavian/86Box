@@ -1367,6 +1367,25 @@ b2d_stretch_texel(int i, int src_size, int dst_size, int error)
     return texel;
 }
 
+/* b2d_canvas() with a stretch's registers: a source of 16-bit pixels in rows at B2D_SOURCE, pixel x, y of its first
+   four by four holding y + 1 above x + 1, and two by two of them onto four by four at x, y. */
+static void
+b2d_stretch_canvas(voodoo_t *voodoo, int x, int y)
+{
+    b2d_canvas(voodoo);
+    for (int v = 0; v < 4; v++)
+        for (int u = 0; u < 4; u++) {
+            const uint16_t texel = (uint16_t) (((v + 1) << 8) | (u + 1));
+
+            memcpy(voodoo->fb_mem + B2D_SOURCE + (uint32_t) v * ROW_BYTES + (uint32_t) u * 2, &texel, 2);
+        }
+    voodoo_2d_reg_writel(voodoo, 0x34, B2D_SOURCE);
+    voodoo_2d_reg_writel(voodoo, 0x54, ROW_BYTES | SRC_FORMAT_COL_16_BPP);
+    voodoo_2d_reg_writel(voodoo, 0x58, b2d_xy(2, 2));
+    voodoo_2d_reg_writel(voodoo, 0x68, b2d_xy(4, 4));
+    voodoo_2d_reg_writel(voodoo, 0x6c, b2d_xy(x, y));
+}
+
 /* A stretch starts every blit from its own error terms: half the destination's size along each axis, or the term of
    bresError0 (down) and bresError1 (across) where the register's bit 31 says to use it ("If this bit is 0, the line
    and stretch blt engines will generate the initial error term automatically"). Two by two pixels onto four by
@@ -1385,18 +1404,7 @@ check_banshee_stretch_error(voodoo_t *voodoo)
         { "stretch, with terms", { 0x80000001, 0x80000003 }, 1, 3 }
     };
 
-    b2d_canvas(voodoo);
-    for (int y = 0; y < 4; y++)
-        for (int x = 0; x < 4; x++) {
-            const uint16_t texel = (uint16_t) (((y + 1) << 8) | (x + 1));
-
-            memcpy(voodoo->fb_mem + B2D_SOURCE + (uint32_t) y * ROW_BYTES + (uint32_t) x * 2, &texel, 2);
-        }
-    voodoo_2d_reg_writel(voodoo, 0x34, B2D_SOURCE);
-    voodoo_2d_reg_writel(voodoo, 0x54, ROW_BYTES | SRC_FORMAT_COL_16_BPP);
-    voodoo_2d_reg_writel(voodoo, 0x58, b2d_xy(2, 2));
-    voodoo_2d_reg_writel(voodoo, 0x68, b2d_xy(4, 4));
-    voodoo_2d_reg_writel(voodoo, 0x6c, b2d_xy(20, 10));
+    b2d_stretch_canvas(voodoo, 20, 10);
     for (int p = 0; p < 3; p++) {
         voodoo_2d_reg_writel(voodoo, 0x28, passes[p].error[0]);
         voodoo_2d_reg_writel(voodoo, 0x2c, passes[p].error[1]);
@@ -1406,6 +1414,18 @@ check_banshee_stretch_error(voodoo_t *voodoo)
                 b2d_expect(voodoo, passes[p].name, 20 + x, 10 + y,
                            (uint16_t) (((b2d_stretch_texel(y, 2, 4, passes[p].down) + 1) << 8) | (b2d_stretch_texel(x, 2, 4, passes[p].across) + 1)));
     }
+}
+
+/* A write to the launch area starts a stretch from the source corner it holds, as it starts a blit ("The write to the
+   launch area will be used to fill the srcXY register"). */
+static void
+check_banshee_stretch_launch(voodoo_t *voodoo)
+{
+    b2d_stretch_canvas(voodoo, 20, 10);
+    voodoo_2d_reg_writel(voodoo, 0x70, COMMAND_CMD_SCREEN_TO_SCREEN_STRETCH_BLT | (0xccu << 24));
+    voodoo_2d_reg_writel(voodoo, 0x80, b2d_xy(1, 1));
+    b2d_expect(voodoo, "stretch from the launch area", 20, 10, 0x0202);
+    b2d_expect(voodoo, "stretch from the launch area", 23, 13, 0x0303);
 }
 
 /* The Banshee's and the Voodoo3's 2D engine against vectors: a case writes the engine's registers and its launch
@@ -1467,7 +1487,7 @@ b2d_case(voodoo_t *voodoo, uint32_t *seed)
     /* a polygon's two edges start on one row */
     const int      sy        = host ? 0 : ((cmd == COMMAND_CMD_POLYFILL) ? dy : (8 + (int) (lfb_random(seed) % 92)));
     const uint32_t row_bytes = (((uint32_t) sw * src_bits + 31) / 32) * 4;
-    const int      initiate  = (cmd == COMMAND_CMD_SCREEN_TO_SCREEN_STRETCH_BLT) || (!host && !(lfb_random(seed) % 3));
+    const int      initiate  = !host && !(lfb_random(seed) % 3);
     uint32_t       command;
     int            launches = 0;
 
@@ -1515,6 +1535,7 @@ b2d_case(voodoo_t *voodoo, uint32_t *seed)
     voodoo_2d_reg_writel(voodoo, 0x70, command);
     switch (cmd) {
         case COMMAND_CMD_SCREEN_TO_SCREEN_BLT:
+        case COMMAND_CMD_SCREEN_TO_SCREEN_STRETCH_BLT:
             launches = (int) (lfb_random(seed) % 2) + !initiate;
             break;
         case COMMAND_CMD_RECTFILL:
@@ -1925,6 +1946,7 @@ main(int argc, char **argv)
         banshee_2d_begin(voodoo);
         check_banshee_source_key(voodoo);
         check_banshee_stretch_error(voodoo);
+        check_banshee_stretch_launch(voodoo);
         check_banshee_2d(voodoo);
         banshee_2d_end(voodoo);
     }

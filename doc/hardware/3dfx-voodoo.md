@@ -175,6 +175,9 @@ of upstream's blitter from the specification, each fixed with a test:
   a term counts is the blitter's: the error falls by the source's size a
   pixel and steps the source below 0. A term is held below the
   destination's size.
+- A write to the launch area starts a screen-to-screen stretch from the
+  source corner it holds, as it starts a blit. The blitter started one
+  only from the command's initiate bit.
 
 ## Model choices
 
