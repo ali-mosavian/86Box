@@ -270,6 +270,15 @@ mach64_gfx3d_blit(mach64_gfx3d_t *g, const gfx3d_blit_t *op)
 }
 
 void
+mach64_gfx3d_blit_line(mach64_gfx3d_t *g, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk)
+{
+    gfx3d_guard_take(g->guard);
+    gfx3d_blit_line(g->renderer, op, walk, NULL);
+    gfx3d_guard_blitted(g->guard, op, walk);
+    gfx3d_guard_give(g->guard);
+}
+
+void
 mach64_gfx3d_spans(mach64_gfx3d_t *g, const gfx3d_state_t *st, const gfx3d_fixed_span_t *spans, unsigned int count,
                    gfx3d_dither_carry_t *carry)
 {
