@@ -150,8 +150,6 @@ mach64_timing_status(mach64_t *mach64, uint32_t *used, int *busy)
     return 0;
 }
 
-/* Run helper jobs synchronously at wakeup. This deliberately draws helper
-   lanes before lane zero, checking that the result does not depend on order. */
 uint64_t timer_freq;
 
 uint64_t
@@ -160,14 +158,13 @@ plat_timer_read(void)
     return 0;
 }
 
+/* No thread runs here: the triangle pipeline draws on the thread that calls it. */
 thread_t *
 thread_create_named(void (*thread_func)(void *param), void *param, const char *name)
 {
     (void) thread_func;
+    (void) param;
     (void) name;
-    mach64_3d_helper_t *helper = param;
-    *(mach64_3d_helper_t **) helper->go = helper;
-    atomic_store(&helper->sleeping, 1);
     return NULL;
 }
 
@@ -181,20 +178,13 @@ thread_wait(thread_t *arg)
 event_t *
 thread_create_event(void)
 {
-    return calloc(1, sizeof(mach64_3d_helper_t *));
+    return calloc(1, 1);
 }
 
 void
 thread_set_event(event_t *arg)
 {
-    mach64_3d_helper_t *helper = *(mach64_3d_helper_t **) arg;
-    mach64_3d_t *ctx = helper->ctx;
-
-    if (ctx->helpers_quit)
-        return;
-    for (int i = helper->index; i < ctx->job->nrows; i += ctx->job_threads)
-        mach64_3d_draw_row(ctx, ctx->job, &ctx->rows[i], &helper->dither);
-    atomic_fetch_sub(&ctx->job_left, 1);
+    (void) arg;
 }
 
 void
@@ -203,7 +193,6 @@ thread_reset_event(event_t *arg)
     (void) arg;
 }
 
-/* The triangle pipeline draws on the thread that calls it here. */
 mutex_t *
 thread_create_mutex(void)
 {
@@ -365,32 +354,32 @@ field_tests(void)
     CHECK(mach64_3d_s16_12_decode(UINT32_C(0x10000000)) == -(INT32_C(1) << 28));
     CHECK(mach64_3d_s16_12_decode(UINT32_C(0xe0001000)) == 4096);
 
-    CHECK(mach64_3d_s16_12_depth(-1) == 0);
-    CHECK(mach64_3d_s16_12_depth(INT64_C(0x0fffffff)) == 65535);
-    CHECK(mach64_3d_s16_12_depth(INT64_C(0x10000000)) == 0);
-    CHECK(mach64_3d_s16_12_depth(INT64_C(0x1fffffff)) == 0);
-    CHECK(mach64_3d_s16_12_depth((INT64_C(48443) + 131072) * 4096) == 48443);
-    CHECK(mach64_3d_s16_12_depth((INT64_C(23823) - 131072) * 4096) == 23823);
-    CHECK(mach64_3d_s16_12_depth(INT64_MIN) == 0);
-    CHECK(mach64_3d_s16_12_depth(INT64_MAX) == 0);
-    wrong = 0;
-    for (unsigned p = 0; p < sizeof(periods) / sizeof(periods[0]); p++) {
-        for (unsigned integer = 0; integer < 131072; integer++) {
-            for (unsigned fractional = 0; fractional <= 4095; fractional += 4095) {
-                int64_t  value    = (int64_t) periods[p] * INT64_C(0x20000000) + (int64_t) integer * 4096 + fractional;
-                unsigned expected = (integer < 65536) ? integer : 0;
-
-                if (mach64_3d_s16_12_depth(value) != expected)
-                    wrong++;
-            }
-        }
-    }
-    CHECK(wrong == 0);
-
     CHECK(mach64_3d_s10_16_encode(-146) == UINT32_C(0x07ffff6e));
     CHECK(mach64_3d_s11_16_encode(-146) == UINT32_C(0x0fffff6e));
     CHECK(mach64_3d_s8_12_encode(-16) == UINT32_C(0x01fffff0));
     CHECK(mach64_3d_s16_12_encode(-1) == UINT32_C(0x1fffffff));
+}
+
+/* Whether the destination key of a draw into a 16-bit destination hides a pixel whose destination holds dst, as gfx3d
+   compares it: EQUAL (v & mask) == (key & mask), NOT_EQUAL the other way. */
+static int
+dest_key_hides(uint32_t cntl, uint32_t key, uint32_t mask, uint32_t dst)
+{
+    mach64_t             *m = card_create();
+    const mach64_3d_dst_t d = { .format = 4, .bpp = 2, .pitch = 8 };
+    gfx3d_state_t         st;
+    int                   equal;
+    int                   hides;
+
+    m->clr_cmp_cntl = cntl;
+    m->clr_cmp_clr  = key;
+    m->clr_cmp_mask = mask;
+    gfx3d_state_reset(&st);
+    mach64_3d_gfx3d_destination(m, &d, &st);
+    equal = (dst & st.dest_key.mask) == (st.dest_key.key & st.dest_key.mask);
+    hides = (st.dest_key.mode == GFX3D_KEY_EQUAL) ? equal : ((st.dest_key.mode == GFX3D_KEY_NOT_EQUAL) ? !equal : 0);
+    card_close(m);
+    return hides;
 }
 
 /* The data path: the source select and the destination compare. */
@@ -426,26 +415,11 @@ data_path_tests(void)
 
     /* CLR_CMP_CNTL=4 inhibits pixels whose existing destination is not the
      * first-pass sentinel, leaving the filtered second pass inside the mask. */
-    expect_int("sentinel permits second pass",
-               mach64_3d_destination_compare_inhibits(
-                   0x00000004u, sentinel, compare_mask, sentinel, 0xffffu),
-               0);
-    expect_int("other destination inhibits second pass",
-               mach64_3d_destination_compare_inhibits(
-                   0x00000004u, sentinel, compare_mask, 0x001fu, 0xffffu),
-               1);
-    expect_int("ARGB1555 alpha bits are masked",
-               mach64_3d_destination_compare_inhibits(
-                   0x00000004u, sentinel, compare_mask, 0x783eu, 0xffffu),
-               0);
-    expect_int("equality function inhibits sentinel",
-               mach64_3d_destination_compare_inhibits(
-                   0x00000005u, sentinel, compare_mask, sentinel, 0xffffu),
-               1);
-    expect_int("texel selector is not a destination compare",
-               mach64_3d_destination_compare_inhibits(
-                   0x02000004u, sentinel, compare_mask, 0x001fu, 0xffffu),
-               0);
+    expect_int("sentinel permits second pass", dest_key_hides(0x00000004u, sentinel, compare_mask, sentinel), 0);
+    expect_int("other destination inhibits second pass", dest_key_hides(0x00000004u, sentinel, compare_mask, 0x001fu), 1);
+    expect_int("ARGB1555 alpha bits are masked", dest_key_hides(0x00000004u, sentinel, compare_mask, 0x783eu), 0);
+    expect_int("equality function inhibits sentinel", dest_key_hides(0x00000005u, sentinel, compare_mask, sentinel), 1);
+    expect_int("texel selector is not a destination compare", dest_key_hides(0x02000004u, sentinel, compare_mask, 0x001fu), 0);
     expect_int("disabled compare avoids destination read",
                mach64_3d_destination_compare_enabled(0x00000000u), 0);
     expect_int("destination inequality compare enabled",
@@ -522,22 +496,6 @@ trapezoid_tests(void)
 /* Mip map level of detail, and the filter it selects. */
 
 static int
-check_lod(int64_t dsdx, int64_t dtdx, int64_t dsdy, int64_t dtdy,
-          int expected_minifying, int expected_floor, int expected_nearest)
-{
-    mach64_3d_mip_lod_t lod = mach64_3d_mip_lod(dsdx, dtdx, dsdy, dtdy, 20, 6);
-
-    return lod.minifying == expected_minifying && lod.floor_lod == expected_floor && lod.nearest_lod == expected_nearest && lod.fraction >= 0 && lod.fraction <= 255;
-}
-
-static int
-check_filter(int minifying, unsigned blend, int bilinear,
-             mach64_3d_texture_filter_t expected)
-{
-    return mach64_3d_texture_filter(minifying, blend, bilinear) == expected;
-}
-
-static int
 check_lowest_level(const uint32_t offsets[11], int largest,
                    int expected_lowest)
 {
@@ -547,7 +505,6 @@ check_lowest_level(const uint32_t offsets[11], int largest,
 static void
 mipmap_tests(void)
 {
-    const int64_t  texel              = INT64_C(1) << 20;
     const uint32_t complete_chain[11] = {
         0x1180, 0x1160, 0x1120, 0x10a0, 0x1000, 0x0800, 0x0000
     };
@@ -555,39 +512,11 @@ mipmap_tests(void)
         0x2151c0, 0x2151c0, 0x2151c0, 0x2151c0,
         0x2151c0, 0x214980, 0x212940
     };
-    mach64_3d_mip_lod_t lod;
-
-    CHECK(check_lod(texel / 4, 0, 0, 0, 0, 0, 0));
-    CHECK(check_lod(texel, 0, 0, 0, 0, 0, 0));
-    CHECK(check_lod(texel + texel / 4, 0, 0, 0, 1, 0, 0));
-    CHECK(check_lod(texel + texel / 2, 0, 0, 0, 1, 0, 1));
-    CHECK(check_lod(texel * 2, 0, 0, 0, 1, 1, 1));
-    CHECK(check_lod(texel * 3, 0, 0, 0, 1, 1, 2));
-    CHECK(check_lod(texel * 8, 0, 0, 0, 1, 3, 3));
-    CHECK(check_lod(0, 0, -(texel * 8), 0, 1, 3, 3));
-    CHECK(check_lod(texel * 128, 0, 0, 0, 1, 6, 6));
 
     /* Final Reality uploads 64x64, 32x32, and 16x16 maps, then repeats the
      * 16x16 byte pointer for nominally smaller levels. */
     CHECK(check_lowest_level(complete_chain, 6, 0));
     CHECK(check_lowest_level(final_reality_chain, 6, 4));
-    lod = mach64_3d_mip_lod(texel * 128, 0, 0, 0, 20, 2);
-    CHECK(lod.minifying && (lod.floor_lod == 2) && (lod.nearest_lod == 2));
-
-    /* Magnification follows BILINEAR_TEX_EN, except ATI's documented
-     * multipass suppression for the two 2x2 minification modes. */
-    CHECK(check_filter(0, 0, 0, MACH64_3D_TEXTURE_FILTER_NEAREST));
-    CHECK(check_filter(0, 0, 1, MACH64_3D_TEXTURE_FILTER_BILINEAR));
-    CHECK(check_filter(0, 2, 0, MACH64_3D_TEXTURE_FILTER_NONE));
-    CHECK(check_filter(0, 3, 0, MACH64_3D_TEXTURE_FILTER_NONE));
-    CHECK(check_filter(0, 2, 1, MACH64_3D_TEXTURE_FILTER_BILINEAR));
-
-    /* Minification ignores BILINEAR_TEX_EN: TEX_BLEND_FCN selects whether
-     * the chosen map is sampled nearest or with a 2x2 blend. */
-    CHECK(check_filter(1, 0, 1, MACH64_3D_TEXTURE_FILTER_NEAREST));
-    CHECK(check_filter(1, 1, 1, MACH64_3D_TEXTURE_FILTER_NEAREST));
-    CHECK(check_filter(1, 2, 0, MACH64_3D_TEXTURE_FILTER_BILINEAR));
-    CHECK(check_filter(1, 3, 0, MACH64_3D_TEXTURE_FILTER_BILINEAR));
 }
 
 /* YUV. */
@@ -777,12 +706,6 @@ control_tests(void)
     expect_int("CI8 indexed mismatch", mach64_3d_texel_key_match_index(equality, 0x0000007cu, 0x000000ffu, 0x3c), 0);
     expect_int("CI8 masked key", mach64_3d_texel_key_match_index(equality, 0xdead007cu, 0x000000ffu, 0x7c), 1);
 
-    /* NEAREST_TEX_VIS selects the nearest contributor instead of the OR of
-     * all contributors participating in a texture filter. */
-    expect_int("all contributors inhibit", mach64_3d_texel_visibility_inhibits(0, 0, 1), 1);
-    expect_int("nearest contributor visible", mach64_3d_texel_visibility_inhibits(1, 0, 1), 0);
-    expect_int("nearest contributor inhibits", mach64_3d_texel_visibility_inhibits(1, 1, 1), 1);
-
     /* SCALE_PIX_EXPAND=0 zero-extends source components.  Dynamic correction
      * repeats source bits into the low positions used by the 24-bit pipeline. */
     expect_int("RGB555 zero max", mach64_3d_expand_component(31, 5, 0), 0xf8);
@@ -826,28 +749,7 @@ texel_path_tests(void)
     uint32_t  mask  = m->vram_mask;
     int       wrong = 0;
 
-    /* The 2x2 filter's blend, two components in each 32-bit lane. */
-    for (unsigned fraction = 0; fraction < 256; fraction++) {
-        for (unsigned a = 0; a < 256; a++) {
-            for (unsigned b = 0; b < 256; b++) {
-                uint32_t pa  = (a << 24) | ((255 - a) << 16) | (b << 8) | (a ^ b);
-                uint32_t pb  = (b << 24) | ((255 - b) << 16) | (a << 8) | ((a + b) & 0xff);
-                uint32_t got = mach64_3d_lerp_texel(pa, pb, fraction);
-
-                for (int shift = 0; shift < 32; shift += 8) {
-                    unsigned ca = (pa >> shift) & 0xff;
-                    unsigned cb = (pb >> shift) & 0xff;
-
-                    if (((got >> shift) & 0xff) != ((ca * (256 - fraction) + cb * fraction + 128) >> 8))
-                        wrong++;
-                }
-            }
-        }
-    }
-    CHECK(wrong == 0);
-
     /* The 16-bit texel types, for every pixel, with either expansion. */
-    wrong = 0;
     for (int dynamic = 0; dynamic < 2; dynamic++) {
         for (uint32_t raw = 0; raw < 0x10000; raw++) {
             uint32_t argb1555 = ((raw & 0x8000) ? 0xff000000 : 0) | (mach64_3d_expand_component(raw >> 10, 5, dynamic) << 16) |
@@ -1527,6 +1429,21 @@ xl_idct_reconstruction_test(void)
     card_close(m);
 }
 
+/* Texel (u, v) of a map, as gfx3d reads the texels of either engine. */
+static uint32_t
+map_texel(mach64_t *m, const mach64_3d_texture_t *map, int u, int v)
+{
+    const gfx3d_memory_t vram = { m->svga.vram, m->vram_mask + 1 };
+    gfx3d_texture_t      t;
+
+    gfx3d_texture_reset(&t);
+    mach64_3d_gfx3d_texels(m->gt3d, map, &t);
+    t.log2_width      = (unsigned int) map->pitch_log2;
+    t.log2_height     = (unsigned int) map->height_log2;
+    t.level_offset[0] = map->base;
+    return gfx3d_fetch_texel(&vram, &t, 0, u, v, NULL);
+}
+
 /* ATID3DR3's palette upload: Y8 samples 32 bytes apart, bilinearly
    filtered over two rows, with destination writes disabled. */
 static void
@@ -1573,9 +1490,8 @@ ragepro_palette_upload_tests(void)
             uint32_t expected = ((r << 3 | r >> 2) << 16) | ((g << 2 | g >> 4) << 8) | (b << 3 | b >> 2);
             expect_u32("driver palette upload", ctx->texture_palette[i], expected);
             m->svga.vram[0x30000 + i] = i;
-            mach64_3d_texture_t map = {.base = 0x30000, .width = 256, .bpp = 1, .format = 2};
-            int inhibits;
-            expect_u32("uploaded CI8 texel", mach64_3d_texel_at(ctx, &map, i, 0, &inhibits), 0xff000000 | expected);
+            mach64_3d_texture_t map   = { .base = 0x30000, .pitch_log2 = 8, .bpp = 1, .format = 2 };
+            expect_u32("uploaded CI8 texel", map_texel(m, &map, i, 0), 0xff000000 | expected);
         }
         expect_u32("palette upload leaves destination intact", *pixel32(m, 0), 0);
     }
@@ -3474,7 +3390,6 @@ ragepro_filter_format_tests(void)
     for (unsigned i = 0; i < sizeof(fmt) / sizeof(fmt[0]); i++) {
         mach64_rp_map_t     map;
         mach64_rp_texture_t tx;
-        int                 inh;
         int             bpp;
         uint32_t        c0, c1, expect, got;
         unsigned        weight = (fmt[i].bits == 4) ? 64 : 76;
@@ -3486,16 +3401,18 @@ ragepro_filter_format_tests(void)
             m->svga.vram[0x4000 + b]       = (uint8_t) (fmt[i].format == 2 ? 0 : 0x20 + b * 0x31);
             m->svga.vram[0x4000 + bpp + b] = (uint8_t) (fmt[i].format == 2 ? 1 : 0xe0 - b * 0x23);
         }
-        c0 = mach64_3d_texel_at(ctx, &map.tex, 0, 0, &inh);
-        c1 = mach64_3d_texel_at(ctx, &map.tex, 1, 0, &inh);
-        expect = mach64_3d_lerp_texel(c0, c1, weight);
         /* x = 0.5 + 0.3 texel: s = (0.8) / 8 of a map eight texels wide; the row is
            the same in the second row of the filter */
         memset(&tx, 0, sizeof(tx));
         tx.maps[0]      = map;
         tx.levels       = 1;
         tx.bilinear_mag = 1;
-        got             = rp_sample(m, &tx, 0.8f / 8.0f, 0.5f);
+        c0              = rp_texel(m, &tx, 0, 0, 0);
+        c1              = rp_texel(m, &tx, 0, 1, 0);
+        expect          = 0;
+        for (int sh = 0; sh < 32; sh += 8) /* each channel's lerp, rounded */
+            expect |= ((((c0 >> sh) & 255u) * (256 - weight) + ((c1 >> sh) & 255u) * weight + 128) >> 8) << sh;
+        got = rp_sample(m, &tx, 0.8f / 8.0f, 0.5f);
         if (got != expect) {
             fprintf(stderr, "filter format %d: %08x, expected %08x (weight %u of 256)\n", fmt[i].format, got, expect, weight);
             failures++;
@@ -4960,6 +4877,163 @@ bilinear_wrap_edge_case(mach64_t *m, int bilinear)
     }
 }
 
+/* A shaded rectangle of SIZE / 8 to SIZE / 4 across and rows rows from row 8, left to right. */
+static void
+shaded_rows(mach64_t *m, uint32_t argb, unsigned rows)
+{
+    write_reg(m, RED_START, ((argb >> 16) & 255u) << 16);
+    write_reg(m, GREEN_START, ((argb >> 8) & 255u) << 16);
+    write_reg(m, BLUE_START, (argb & 255u) << 16);
+    write_reg(m, ALPHA_START, (argb >> 24) << 16);
+    write_reg(m, DST_Y_X_ALIAS, xy(8, 8));
+    write_reg(m, DST_BRES_LNTH, LINE_DIS | (16u << 16) | DRAW_TRAP | rows);
+}
+
+/* The 3D Rage's dither table (DITHER_EN with SCALE_DITHER) adds (t * (2^d - 1) + 7) / 15 of a channel's d dropped
+   bits, t the 4x4 Bayer threshold at the pixel, before they go: a green of 6 bits 4k + 3 takes the next level at
+   t = 3, where t sixteenths of a step would not. */
+static void
+table_dither_case(mach64_t *m)
+{
+    static const uint8_t bayer[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+    static const int     value[3]  = { 0x14, 0x23, 0x0c };
+    static const int     bits[3]   = { 5, 6, 5 };
+
+    snprintf(case_name, sizeof(case_name), "table dither");
+    cases++;
+    setup(m, 4);
+    write_reg(m, Z_CNTL, 0);
+    write_reg(m, SCALE_3D_CNTL, SHADE | DITHER_EN | SCALE_DITHER);
+    shaded_rows(m, 0xff142300u | 0x0c, 4);
+    for (int y = 8; y < 12; y++)
+        for (int x = 8; x < 16; x++) {
+            const int t    = bayer[((y & 3) << 2) | (x & 3)];
+            uint32_t  want = 0;
+
+            for (int c = 0; c < 3; c++) {
+                const int drop = 8 - bits[c];
+                const int q    = (value[c] + (t * ((1 << drop) - 1) + 7) / 15) >> drop;
+
+                want = (want << bits[c]) | (uint32_t) ((q > ((1 << bits[c]) - 1)) ? ((1 << bits[c]) - 1) : q);
+            }
+            case_expect("table-dithered pixel", load_pixel(m, (y * SIZE + x) * 2, 2), want);
+        }
+}
+
+/* X error diffusion (DITHER_EN without SCALE_DITHER) carries each channel's error from pixel to pixel along a scan
+   line, a + (q * 255 + max / 2) / max away from the level q it took, and on to the next scan line unless DITHER_INIT
+   clears it there. */
+static void
+diffusion_case(mach64_t *m, int init)
+{
+    static const int bits[3] = { 3, 3, 2 };
+    int              err[3]  = { 0, 0, 0 };
+
+    snprintf(case_name, sizeof(case_name), "error diffusion DITHER_INIT=%d", init);
+    cases++;
+    setup(m, 7);
+    write_reg(m, Z_CNTL, 0);
+    write_reg(m, SCALE_3D_CNTL, SHADE | DITHER_EN | (init ? DITHER_INIT : 0));
+    shaded_rows(m, 0xff50a030u, 2);
+    for (int y = 8; y < 10; y++) {
+        if (init)
+            err[0] = err[1] = err[2] = 0;
+        for (int x = 8; x < 16; x++) {
+            static const int value[3] = { 0x50, 0xa0, 0x30 };
+            uint32_t         want     = 0;
+
+            for (int c = 0; c < 3; c++) {
+                const int max = (1 << bits[c]) - 1;
+                int       a   = value[c] + err[c];
+                int       q;
+
+                a      = (a < 0) ? 0 : ((a > 255) ? 255 : a);
+                q      = a >> (8 - bits[c]);
+                err[c] = a - (q * 255 + max / 2) / max;
+                want   = (want << bits[c]) | (uint32_t) q;
+            }
+            case_expect("diffused pixel", load_pixel(m, (uint32_t) (y * SIZE + x), 1), want);
+        }
+    }
+}
+
+/* NEAREST_TEX_VIS: the texel key hides a pixel by the texel nearest its sample alone, else by any texel the 2x2
+   filter reads. A quarter of the way from a plain texel to a keyed one the filter reads both, the plain one nearer. */
+static void
+texel_visibility_nearest_case(mach64_t *m, int nearest)
+{
+    const uint32_t plain = 0xff808080u;
+    const uint32_t keyed = 0xff123456u;
+    uint32_t       want  = BACKGROUND;
+
+    snprintf(case_name, sizeof(case_name), "texel visibility NEAREST_TEX_VIS=%d", nearest);
+    cases++;
+    setup(m, 6);
+    write_reg(m, Z_CNTL, 0);
+    write_reg(m, SCALE_3D_CNTL, TEXTURE | BILINEAR_TEX_EN | (nearest ? NEAREST_TEX_VIS : 0));
+    for (int v = 0; v < 8; v++)
+        for (int u = 0; u < 8; u++)
+            store_pixel(m, TEX_BASE + (v * 8 + u) * 4, 4, ((u == 1) && (v == 0)) ? keyed : plain);
+    m->clr_cmp_cntl = (2u << 24) | 5; /* the texel, hidden where equal */
+    m->clr_cmp_clr  = keyed & 0xffffff;
+    m->clr_cmp_mask = 0xffffff;
+    write_reg(m, S_START, 3u << 21); /* three quarters of texel 0: a quarter past its centre */
+    write_reg(m, T_START, 1u << 22); /* row 0's centre */
+    write_reg(m, DST_Y_X_ALIAS, xy(8, 8));
+    write_reg(m, DST_BRES_LNTH, LINE_DIS | (9u << 16) | DRAW_TRAP | 1);
+    if (nearest) {
+        want = 0xff000000u;
+        for (int sh = 0; sh < 24; sh += 8)
+            want |= ((((plain >> sh) & 255u) * 192 + ((keyed >> sh) & 255u) * 64 + 128) >> 8) << sh;
+    }
+    case_expect("keyed or filtered pixel", load_pixel(m, (8 * SIZE + 8) * 4, 4), want);
+}
+
+/* ALPHA_FOG_EN 2 blends the source, alpha too, towards DP_FRGD_CLR (alpha FFh) by the shading's alpha a:
+   (fog * (255 - a) + source * a + 127) / 255. */
+static void
+fog_alpha_case(mach64_t *m)
+{
+    const uint32_t source = 0x60204080u;
+    const uint32_t fog    = 0xffc08040u;
+    const uint32_t a      = source >> 24;
+    uint32_t       want   = 0;
+
+    snprintf(case_name, sizeof(case_name), "fog of every channel");
+    cases++;
+    setup(m, 6);
+    write_reg(m, Z_CNTL, 0);
+    m->dp_frgd_clr = fog & 0xffffff;
+    write_reg(m, SCALE_3D_CNTL, SHADE | (2u << ALPHA_FOG_SHIFT));
+    shaded_rows(m, source, 1);
+    for (int sh = 0; sh < 32; sh += 8)
+        want |= ((((fog >> sh) & 255u) * (255 - a) + ((source >> sh) & 255u) * a + 127) / 255) << sh;
+    case_expect("fogged pixel", load_pixel(m, (8 * SIZE + 8) * 4, 4), want);
+}
+
+/* ALPHA_BLEND_SRC and _DST 6 and 7 take the side as it is, as 1 does: the sum of both, alpha too, held to 255. */
+static void
+blend_upper_codes_case(mach64_t *m)
+{
+    const uint32_t source = 0x20304050u;
+    const uint32_t dest   = 0x80a0b0c0u;
+    uint32_t       want   = 0;
+
+    snprintf(case_name, sizeof(case_name), "blend codes 6 and 7");
+    cases++;
+    setup(m, 6);
+    write_reg(m, Z_CNTL, 0);
+    write_reg(m, SCALE_3D_CNTL, SHADE | (1u << ALPHA_FOG_SHIFT) | (6u << ALPHA_BLEND_SRC) | (7u << ALPHA_BLEND_DST));
+    store_pixel(m, (8 * SIZE + 8) * 4, 4, dest);
+    shaded_rows(m, source, 1);
+    for (int sh = 0; sh < 32; sh += 8) {
+        const uint32_t sum = ((source >> sh) & 255u) + ((dest >> sh) & 255u);
+
+        want |= ((sum > 255) ? 255 : sum) << sh;
+    }
+    case_expect("summed pixel", load_pixel(m, (8 * SIZE + 8) * 4, 4), want);
+}
+
 /* Both edge walkers have signed 18-bit error/step fields. A caller can
  * zero-extend a negative field or leave arbitrary reserved high bits. The
  * four rows below move one pixel after rows zero and two, in either
@@ -5014,6 +5088,13 @@ draw_tests(void)
             bilinear_fraction_case(m, axis, wrap);
     for (int bilinear = 0; bilinear <= 1; bilinear++)
         bilinear_wrap_edge_case(m, bilinear);
+    table_dither_case(m);
+    for (int init = 0; init <= 1; init++)
+        diffusion_case(m, init);
+    for (int nearest = 0; nearest <= 1; nearest++)
+        texel_visibility_nearest_case(m, nearest);
+    fog_alpha_case(m);
+    blend_upper_codes_case(m);
     for (unsigned fi = 0; fi < sizeof(formats) / sizeof(formats[0]); fi++) {
         int format = formats[fi];
         for (int textured = 0; textured <= 1; textured++)

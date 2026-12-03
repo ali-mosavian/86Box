@@ -651,7 +651,7 @@ typedef struct mach64_t {
     mach64_gfx3d_t  *gfx3d;       /* the triangle pipeline, vid_ati_mach64_gfx3d.c; NULL without the 3D engine */
     mach64_timing_t *timing;      /* draw engine timing, vid_ati_mach64_timing.c */
     mach64_idct_t   *idct;        /* the Rage XL's MPEG IDCT, vid_ati_mach64_idct.c */
-    int              render_threads; /* threads drawing a large trapezoid's rows, or the triangle pipeline's */
+    int              render_threads; /* threads of the triangle pipeline's software renderer */
     int              recompiler;     /* the "recompiler" option: the triangle pipeline compiles its spans */
     mem_mapping_t    aux_mapping; /* the register aperture at BAR2 */
     uint32_t         aux_base;
@@ -943,6 +943,9 @@ mach64_gfx3d_t *mach64_gfx3d_init(mach64_t *mach64);
 void            mach64_gfx3d_close(mach64_gfx3d_t *g);
 /* Draws a triangle of vertices in pixels by their centers: the pixels covered, and in *rows the rows it spans. */
 uint32_t         mach64_gfx3d_triangle(mach64_gfx3d_t *g, const gfx3d_state_t *st, const gfx3d_vertex_t v[3], uint32_t *rows);
+/* Draws the 3D Rage's scan lines, spans of a span state, in video memory on return, carry its X error diffusion's. */
+void mach64_gfx3d_spans(mach64_gfx3d_t *g, const gfx3d_state_t *st, const gfx3d_fixed_span_t *spans, unsigned int count,
+                        gfx3d_dither_carry_t *carry);
 /* Before a triangle's state is made: the copies of its AGP textures start anew. */
 void mach64_gfx3d_begin(mach64_gfx3d_t *g);
 /* Puts a texture whose levels' offsets are from AGP_BASE, base, and size bytes long each in AGP memory: the GART's pages,

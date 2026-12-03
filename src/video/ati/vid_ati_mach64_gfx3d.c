@@ -260,6 +260,16 @@ mach64_gfx3d_triangles(const mach64_gfx3d_t *g)
     return g->triangles;
 }
 
+void
+mach64_gfx3d_spans(mach64_gfx3d_t *g, const gfx3d_state_t *st, const gfx3d_fixed_span_t *spans, unsigned int count,
+                   gfx3d_dither_carry_t *carry)
+{
+    gfx3d_guard_take(g->guard);
+    gfx3d_draw_spans(g->renderer, st, spans, count, carry);
+    gfx3d_guard_drew_spans(g->guard, st, spans, count);
+    gfx3d_guard_give(g->guard);
+}
+
 uint32_t
 mach64_gfx3d_triangle(mach64_gfx3d_t *g, const gfx3d_state_t *st, const gfx3d_vertex_t v[3], uint32_t *rows)
 {
