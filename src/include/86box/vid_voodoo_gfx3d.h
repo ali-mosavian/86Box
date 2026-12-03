@@ -69,21 +69,6 @@ extern void voodoo_gfx3d_scan_out(voodoo_gfx3d_t *g, uint32_t offset, uint32_t b
 #define VOODOO_GFX3D_DESKTOP 4
 extern int voodoo_gfx3d_retrace(voodoo_gfx3d_t *g, const voodoo_t *voodoo);
 
-/* A rectangle of 16-bit pixels copied from one buffer of video memory into another, as the 2D engine's
-   screen-to-screen blit copies it with SRCCOPY, left to right and top to bottom, without keys. */
-typedef struct voodoo_gfx3d_copy_t {
-    uint32_t src_offset, dst_offset;
-    int      src_pitch, dst_pitch; /* bytes */
-    int      src_tiled, dst_tiled;
-    int      src_x, src_y, dst_x, dst_y, width, height;    /* pixels */
-    int      clip_left, clip_top, clip_right, clip_bottom; /* of the destination; right and bottom exclusive */
-} voodoo_gfx3d_copy_t;
-
-/* Copies it after what was drawn before. A host GPU that holds the source's drawing copies there and waits for
-   nothing: a retrace brings the pixels that scan-out shows. 1 when video memory holds the copy on return, 0 while the
-   renderer does. */
-extern int voodoo_gfx3d_copy(voodoo_gfx3d_t *g, const voodoo_gfx3d_copy_t *copy);
-
 /* Draws a blit of a 2D engine into the board's video memory: through the renderer, after what it drew before, or at
    once on a board without one. 1 when video memory holds the pixels on return, 0 while the renderer does: a retrace
    brings those that scan-out shows. */
