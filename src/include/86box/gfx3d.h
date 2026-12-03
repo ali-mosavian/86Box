@@ -1091,7 +1091,44 @@ typedef enum gfx3d_blit_order_t {
 typedef struct gfx3d_blit_rect_t {
     int left, top, right, bottom; /* destination pixels, unclipped; right and bottom exclusive */
     int src_x, src_y;             /* the source's texel at the top left */
+    int sel_x, sel_y;             /* GFX3D_SELECT_MONO: the selector's bit at the top left */
 } gfx3d_blit_rect_t;
+
+/* Where a branch of a selected blit takes its S and K (gfx3d_blit_select_t). */
+typedef enum gfx3d_branch_source_t {
+    GFX3D_BRANCH_VALUE,  /* value, destination format */
+    GFX3D_BRANCH_SOURCE, /* the blit's source, as it is without a selector */
+    GFX3D_BRANCH_PATTERN /* P */
+} gfx3d_branch_source_t;
+
+typedef struct gfx3d_blit_branch_t {
+    gfx3d_branch_source_t source;
+    uint32_t              value;
+    gfx3d_blit_outcome_t  outcome; /* what the pixel does in place of a GFX3D_BLIT_STORE_ROP outcome */
+} gfx3d_blit_branch_t;
+
+typedef enum gfx3d_select_kind_t {
+    GFX3D_SELECT_NONE,
+    GFX3D_SELECT_PATTERN, /* the mono pattern's bit at the pixel */
+    /* bit (u, v) of the selector's surface, u at its x step from the rectangle's sel_x, v at its y step from its
+       sel_y, read as a MONO source reads its bits */
+    GFX3D_SELECT_MONO
+} gfx3d_select_kind_t;
+
+/* A mono bit picking each pixel's branch, branch[bit], as the ATI Mach64's DP_SRC and DP_MIX give set and clear bits a
+   source and a mix each, and S3's FRGD_MIX and BKGD_MIX: the branch's S and K stand for the source's, and the keys
+   decide the outcome as ever, but for a GFX3D_BLIT_STORE_ROP one, in whose place the branch's outcome stores. Under
+   GFX3D_SELECT_PATTERN the pattern is read for its bit alone, never transparent, P its foreground or background. A
+   selected blit does not blend; gfx3d_blit_line and gfx3d_blit_triangle read no selector. */
+typedef struct gfx3d_blit_select_t {
+    gfx3d_select_kind_t kind;
+    gfx3d_surface_t     surface; /* MONO */
+    gfx3d_step_t        x;       /* MONO, as a source's: a copy is 0, 1, 1, INT32_MAX */
+    gfx3d_step_t        y;
+    uint32_t            bit_pitch; /* MONO: as a MONO source's */
+    int                 lsb_first;
+    gfx3d_blit_branch_t branch[2]; /* [bit] */
+} gfx3d_blit_select_t;
 
 /* A blit draws its rectangles in order, and each pixel (x, y) of one in walk order: rows top to bottom, each left to
    right, or the other way with y_reverse and x_reverse. A pixel inside the clip bounds that the clip rectangles let
@@ -1126,6 +1163,7 @@ typedef struct gfx3d_blit_t {
     int                      y_reverse;
     const gfx3d_blit_rect_t *rects;
     unsigned int             rect_count;
+    gfx3d_blit_select_t      select;
 } gfx3d_blit_t;
 
 /* A line's walk: pixels pixels from (x, y). After each, when error is positive (or zero, with step_on_zero) the
