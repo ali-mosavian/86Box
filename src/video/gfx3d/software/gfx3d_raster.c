@@ -617,9 +617,7 @@ stencil_op(gfx3d_stencil_op_t op, uint32_t s, uint32_t ref)
 static inline uint32_t
 fixed_value(const gfx3d_fixed_rule_t *rule, int64_t sum)
 {
-    const uint32_t v = (uint32_t) (((uint64_t) sum >> rule->shift) & ((UINT64_C(1) << rule->bits) - 1));
-
-    return ((rule->zero_bit < rule->bits) && ((v >> rule->zero_bit) & 1)) ? 0 : v;
+    return gfx3d_fixed_value(rule, sum);
 }
 
 /* A span's colour at a pixel, as ARGB8888: each channel its sum read by span_color, held to 255. */

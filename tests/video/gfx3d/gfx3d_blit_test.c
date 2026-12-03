@@ -948,11 +948,21 @@ ref_combine(const gfx3d_combine_t *c, uint32_t texel, int64_t ta, int64_t ai, ui
 }
 
 /* The blend's source colour and alpha at pixel i, j of a sample of colour argb. */
+/* A fixed-point sum read by a rule: its bits from shift, as many as bits, 0 with bit zero_bit of them set. */
+static int64_t
+ref_ruled(const gfx3d_fixed_rule_t *rule, int64_t sum)
+{
+    const uint64_t v = ((uint64_t) sum >> rule->shift) % (UINT64_C(1) << rule->bits);
+
+    return ((rule->zero_bit < rule->bits) && (v & (UINT64_C(1) << rule->zero_bit))) ? 0 : (int64_t) v;
+}
+
 static uint32_t
 ref_source_color(const gfx3d_blit_t *op, uint32_t argb, int64_t i, int64_t j)
 {
     const gfx3d_blit_blend_t *bl = &op->blend;
-    const int64_t             ai = ref_clamp255(floor_div(bl->alpha_start + (int64_t) bl->alpha_slope_x * i + (int64_t) bl->alpha_slope_y * j, 65536));
+    const int64_t             sum = (int64_t) ((uint64_t) bl->alpha_start + (uint64_t) ((int64_t) bl->alpha_slope_x * i) + (uint64_t) ((int64_t) bl->alpha_slope_y * j));
+    const int64_t             ai  = bl->alpha_rule.bits ? ref_clamp255(ref_ruled(&bl->alpha_rule, sum)) : ref_clamp255(floor_div(sum, 65536));
     const int64_t             ta = bl->texel_alpha ? (argb >> 24) : 255;
     uint32_t                  out;
 
@@ -2326,6 +2336,16 @@ random_blend(gfx3d_blit_blend_t *bl)
     bl->alpha_start      = range(-0x400000, 0x1400000);
     bl->alpha_slope_x    = range(-0x100000, 0x100000);
     bl->alpha_slope_y    = range(-0x100000, 0x100000);
+    switch (next() % 3) { /* the sum read as a span's, the ATI 3D Rage's or any */
+        case 0:
+            bl->alpha_rule = (gfx3d_fixed_rule_t) { 16, 9, 8 };
+            break;
+        case 1:
+            bl->alpha_rule = (gfx3d_fixed_rule_t) { (uint8_t) range(8, 24), (uint8_t) range(1, 13), (uint8_t) range(0, 14) };
+            break;
+        default:
+            break;
+    }
 }
 
 /* A YUV matrix: a chip's, BT.601 (all zero), or any. */
@@ -4709,6 +4729,34 @@ test_blend(void)
         memcpy(&got, vram + 64, 4);
         CHECK(got == (once ? 0x29010101u : 0x29000000u));
     }
+    for (int rule = 0; rule < 2; rule++) {
+        /* an iterated alpha of 300: through the 3D Rage's field 0, its top bit set, else held to 255 */
+        static const gfx3d_blit_rect_t px = { 0, 0, 1, 1, 0, 0, 0, 0 };
+        uint32_t                       got;
+
+        memset(vram, 0, 4);
+        memset(vram + 64, 0x55, 4);
+        gfx3d_blit_reset(&op);
+        op.dst.format                  = GFX3D_FMT_ARGB8888;
+        op.dst.buffer.offset           = 64;
+        op.dst.buffer.pitch            = 64;
+        op.source.kind                 = GFX3D_BLIT_SRC_SURFACE;
+        op.source.surface.format       = GFX3D_FMT_ARGB8888;
+        op.source.surface.buffer.pitch = 64;
+        op.source.convert              = GFX3D_CONVERT_CHANNELS;
+        op.blend.enable                = 1;
+        op.blend.src                   = GFX3D_BLEND_ONE;
+        op.blend.dst                   = GFX3D_BLEND_ZERO;
+        op.blend.alpha.a.source        = GFX3D_SOURCE_ITERATED;
+        op.blend.alpha_start           = INT64_C(300) << 16;
+        if (rule)
+            op.blend.alpha_rule = (gfx3d_fixed_rule_t) { 16, 9, 8 };
+        op.rects      = &px;
+        op.rect_count = 1;
+        gfx3d_blit_memory(&vram_mem, &op);
+        memcpy(&got, vram + 64, 4);
+        CHECK(got == (rule ? 0x00000000u : 0xff000000u));
+    }
     for (int i = 0; i < 300; i++) {
         /* Y8 aside, whose packing gfx3d.h leaves unsaid */
         random_blit(&op, (formats[i % FORMATS] == GFX3D_FMT_Y8) ? GFX3D_FMT_CI8 : formats[i % FORMATS]);
@@ -6319,8 +6367,8 @@ test_reset(void)
             CHECK(got == (kept ? 0xa5a5u : 0));
         }
     }
-    /* channels widened with their high bits again */
-    CHECK(!op.source.zero_extend);
+    /* channels widened with their high bits again; the iterated alpha clamped */
+    CHECK(!op.source.zero_extend && !op.blend.alpha_rule.shift && !op.blend.alpha_rule.bits && !op.blend.alpha_rule.zero_bit);
     /* K before the blend, and each of the blend's products rounded */
     CHECK(!op.source.key_after_blend && (op.blend.arithmetic == GFX3D_BLEND_TERMS));
     /* no residual, its steps copies */
