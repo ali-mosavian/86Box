@@ -36,8 +36,8 @@
 #    include <windows.h>
 #endif
 
-#include "../../../../src/video/rage128/vid_ati_rage128.c"
-#include "../../../../src/video/rage128/vid_ati_rage128_maxx.c"
+#include "../../../../src/video/ati/vid_ati_rage128.c"
+#include "../../../../src/video/ati/vid_ati_rage128_maxx.c"
 
 /* the CPU-side read handlers charge bus cycles into cpu_state; no core
    here, so the counter is a sink */

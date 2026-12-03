@@ -237,8 +237,6 @@ add_subdirectory(gfx3d)
 # ATI
 add_subdirectory(ati)
 
-add_subdirectory(rage128)
-
 # 3Dfx Voodoo
 add_library(voodoo OBJECT
     vid_voodoo.c

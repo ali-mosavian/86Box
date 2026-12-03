@@ -22,7 +22,7 @@
  *          synchronized while the rest wait.
  *
  *          Based on the ATI Rage 128's gfx3d lane
- *          (vid_ati_rage128_gfx3d.c); moved into gfx3d
+ *          (src/video/ati/vid_ati_rage128_gfx3d.c); moved into gfx3d
  *          by Ali Mosavian.
  *
  * Authors: Ali Mosavian

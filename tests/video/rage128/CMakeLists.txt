@@ -23,20 +23,20 @@ set(CMAKE_WIN32_EXECUTABLE OFF)
 
 set(R128_SRC ${PROJECT_SOURCE_DIR}/src)
 set(R128_DEVICE_SOURCES
-    ${R128_SRC}/video/rage128/vid_ati_rage128_vga.c
-    ${R128_SRC}/video/rage128/vid_ati_rage128_display.c
-    ${R128_SRC}/video/rage128/vid_ati_rage128_ov0.c
-    ${R128_SRC}/video/rage128/vid_ati_rage128_2d.c
-    ${R128_SRC}/video/rage128/vid_ati_rage128_pm4.c
-    ${R128_SRC}/video/rage128/vid_ati_rage128_3d.c
-    ${R128_SRC}/video/rage128/vid_ati_rage128_mpeg.c
-    ${R128_SRC}/video/rage128/vid_ati_rage128_i2c.c
-    ${R128_SRC}/video/rage128/vid_ati_rage128_bm.c
-    ${R128_SRC}/video/rage128/vid_ati_rage128_vip.c
-    ${R128_SRC}/video/rage128/vid_ati_rage128_cap.c
-    ${R128_SRC}/video/rage128/vid_ati_rage128_raster.c
-    ${R128_SRC}/video/rage128/vid_ati_rage128_mem.c
-    ${R128_SRC}/video/rage128/vid_ati_rage128_gfx3d.c
+    ${R128_SRC}/video/ati/vid_ati_rage128_vga.c
+    ${R128_SRC}/video/ati/vid_ati_rage128_display.c
+    ${R128_SRC}/video/ati/vid_ati_rage128_ov0.c
+    ${R128_SRC}/video/ati/vid_ati_rage128_2d.c
+    ${R128_SRC}/video/ati/vid_ati_rage128_pm4.c
+    ${R128_SRC}/video/ati/vid_ati_rage128_3d.c
+    ${R128_SRC}/video/ati/vid_ati_rage128_mpeg.c
+    ${R128_SRC}/video/ati/vid_ati_rage128_i2c.c
+    ${R128_SRC}/video/ati/vid_ati_rage128_bm.c
+    ${R128_SRC}/video/ati/vid_ati_rage128_vip.c
+    ${R128_SRC}/video/ati/vid_ati_rage128_cap.c
+    ${R128_SRC}/video/ati/vid_ati_rage128_raster.c
+    ${R128_SRC}/video/ati/vid_ati_rage128_mem.c
+    ${R128_SRC}/video/ati/vid_ati_rage128_gfx3d.c
     ${R128_SRC}/device/i2c.c
     ${R128_SRC}/device/i2c_gpio.c
     ${R128_SRC}/mem/i2c_eeprom.c
