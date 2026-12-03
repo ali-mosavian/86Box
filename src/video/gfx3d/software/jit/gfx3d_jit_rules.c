@@ -281,10 +281,13 @@ weighs_in_words(const gfx3d_texture_t *tex, gfx3d_filter_t filter)
 
 /* The filter and level of detail rules and the orders a compiler samples in the span: on x86-64 every filter rule,
    GFX3D_LOD_FOOTPRINT, GFX3D_LOD_TRIANGLE_W of a level of detail not fixed, and an order of levels in rows; on arm64,
-   so far, GFX3D_FILTER_RULE_FLOOR and GFX3D_LOD_FOOTPRINT without an order. */
+   so far, GFX3D_FILTER_RULE_FLOOR and GFX3D_LOD_FOOTPRINT without an order. Neither samples GFX3D_MIP_OTHER_ALPHA, a
+   rule of spans a triangle takes as GFX3D_MIP_LINEAR. */
 static int
 rules_inline(const gfx3d_texture_t *tex)
 {
+    if (tex->mip_filter == GFX3D_MIP_OTHER_ALPHA)
+        return 0;
 #if defined(GFX3D_JIT_ARM64)
     return !tex->order && (tex->filter_rule == GFX3D_FILTER_RULE_FLOOR) && (tex->lod_rule == GFX3D_LOD_FOOTPRINT);
 #else

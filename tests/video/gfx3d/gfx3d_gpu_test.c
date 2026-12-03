@@ -2316,16 +2316,25 @@ test_refused_draws_land_in_memory(gfx3d_backend_t backend)
     refused.texture[0].filter_rule = GFX3D_FILTER_RULE_CELLS;
     refused.texture[0].weight_bits = 4;
     refused_draw_lands_in_memory(backend, "refused filter cells", &st, &refused, 0);
-    for (int rule = GFX3D_LOD_FOOTPRINT_LINEAR; rule <= GFX3D_LOD_TRIANGLE_W; rule++) {
+    for (int rule = GFX3D_LOD_FOOTPRINT_LINEAR; rule <= GFX3D_LOD_MAX_DERIVATIVE; rule++) {
+        static const char *const names[] = { "refused linear lod", "refused triangle lod", "refused span lod" };
+
         reset_memory();
         target(&st, GFX3D_FMT_RGB565);
         texture(&st, GFX3D_FMT_RGB565, 5, 4, TEXELS);
         st.texture[0].mip_filter    = GFX3D_MIP_LINEAR;
         refused                     = st;
         refused.texture[0].lod_rule = (gfx3d_lod_rule_t) rule;
-        refused_draw_lands_in_memory(backend, (rule == GFX3D_LOD_TRIANGLE_W) ? "refused triangle lod" : "refused linear lod", &st,
-                                     &refused, 0);
+        refused_draw_lands_in_memory(backend, names[rule - GFX3D_LOD_FOOTPRINT_LINEAR], &st, &refused, 0);
     }
+    /* a rule of spans, which a triangle takes as GFX3D_MIP_LINEAR */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    texture(&st, GFX3D_FMT_RGB565, 5, 4, TEXELS);
+    st.texture[0].mip_filter      = GFX3D_MIP_LINEAR;
+    refused                       = st;
+    refused.texture[0].mip_filter = GFX3D_MIP_OTHER_ALPHA;
+    refused_draw_lands_in_memory(backend, "refused span mip filter", &st, &refused, 0);
 
     /* a destination key, which compares the colours stored at each pixel */
     reset_memory();
