@@ -429,6 +429,30 @@ check_show_starts(voodoo_t *voodoo, voodoo_gfx3d_t *g, int starts)
         fail("show: no retrace took the drawing into the shown buffer");
 }
 
+/* With no buffer that is drawn into shown, as with a Banshee's overlay off, a retrace brings nothing of what is drawn
+   and starts nothing; shown again, the retraces bring it. */
+static void
+check_show_nothing(voodoo_t *voodoo, voodoo_gfx3d_t *g, int host)
+{
+    const uint32_t at = address(0, 0, ROW_BYTES, 40, 30);
+    uint64_t       started;
+
+    voodoo->row_width = ROW_BYTES;
+    memset(voodoo->fb_mem, 0x55, FB_SIZE);
+    voodoo_gfx3d_cpu_written(g, voodoo, 0, FB_SIZE);
+    voodoo_gfx3d_show(g, voodoo, 0); /* the buffer drawn into is shown, and then is not */
+    retraces(g, voodoo);
+    voodoo_gfx3d_show(g, voodoo, VOODOO_GFX3D_NOTHING);
+    started = gfx3d_transfers(voodoo_gfx3d_renderer(g)).started;
+    draw_into(voodoo, g, 0);
+    if (voodoo_gfx3d_retrace(g, voodoo) || (gfx3d_transfers(voodoo_gfx3d_renderer(g)).started != started)
+        || (host && (load16(voodoo->fb_mem, at) != 0x5555)))
+        fail("show nothing: a retrace brought or began drawing that is not shown");
+    voodoo_gfx3d_show(g, voodoo, 0);
+    if ((retraces(g, voodoo) & VOODOO_GFX3D_BEHIND) || (load16(voodoo->fb_mem, at) == 0x5555))
+        fail("show nothing: the retraces after showing the buffer left its drawing out");
+}
+
 /* A copy between two buffers, as a swap by the 2D engine's blit: the pixels drawn into the first reach the second. A
    host GPU that holds the first's drawing copies there and brings nothing back for it; the retraces after bring the
    copy, and say that a copy's pixels landed. */
@@ -542,6 +566,7 @@ main(int argc, char **argv)
     check_queued_releases_textures(voodoo, g, &params);
 
     check_copy(voodoo, g, host);
+    check_show_nothing(voodoo, g, host);
 
     params_triangle(&params);
     check(voodoo, g, "iterated", &params);

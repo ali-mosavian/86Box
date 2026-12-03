@@ -37,8 +37,10 @@ extern void voodoo_gfx3d_triangle(voodoo_gfx3d_t *g, const voodoo_t *voodoo, con
 /* Fills as voodoo_fastfill() does. */
 extern void voodoo_gfx3d_fastfill(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *params);
 
-/* Scan-out shows the colour buffer at offset: starts putting what was drawn into it into video memory, which the next
-   retrace finishes. */
+/* Scan-out shows the colour buffer at offset: starts putting what was drawn into it into video memory, which a
+   retrace takes. At VOODOO_GFX3D_NOTHING it shows no buffer that is drawn into, as a Banshee does with its overlay
+   off: a retrace then brings what copies wrote alone. */
+#define VOODOO_GFX3D_NOTHING 0xffffffffu
 extern void voodoo_gfx3d_show(voodoo_gfx3d_t *g, const voodoo_t *voodoo, uint32_t offset);
 
 /* At a retrace: puts what was drawn into the shown buffer since, and what copies wrote, into video memory as far as

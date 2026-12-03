@@ -112,8 +112,8 @@ voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv)
 #endif
 
                 voodoo_wait_for_render_thread_idle(voodoo);
-                if (voodoo->gfx3d) /* the overlay shows it, addressed as colBufferAddr is */
-                    voodoo_gfx3d_show(voodoo->gfx3d, voodoo, voodoo->leftOverlayBuf & 0xfffff0);
+                if (voodoo->gfx3d) /* the overlay shows it, addressed as colBufferAddr is, unless it is off */
+                    voodoo_gfx3d_show(voodoo->gfx3d, voodoo, banshee_shown(voodoo->priv, voodoo->leftOverlayBuf));
                 if (!(val & 1)) {
                     if (voodoo->gfx3d)
                         voodoo_flip_at_retrace(voodoo, voodoo->leftOverlayBuf);

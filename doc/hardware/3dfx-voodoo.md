@@ -113,6 +113,11 @@ established.
   immediate swap (swapbufferCMD bit 0 clear) shows from a retrace, where
   the board shows it at once, so such swaps do not tear. The guest's
   swap count does not wait for the host.
+- A Banshee or Voodoo3 scans a 3D buffer out through its overlay. With
+  the overlay off the desktop alone is shown, so with gfx3d drawing a
+  swap brings no buffer to video memory for the display then, and one is
+  brought when the overlay turns on. Mesa's tdfx DRI driver swaps with
+  the overlay off, and every retrace read back the buffer being drawn.
 - With gfx3d drawing on a host GPU, a Banshee's or Voodoo3's
   screen-to-screen blit that only copies 16-bit pixels (SRCCOPY, left to
   right and top to bottom, no key, no transparent pattern) from a buffer
