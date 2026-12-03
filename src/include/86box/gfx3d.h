@@ -1191,7 +1191,9 @@ extern void gfx3d_synchronize(gfx3d_renderer_t *renderer);
    scan-out; returns non-zero while other drawing still waits outside video memory. */
 extern int gfx3d_synchronize_range(gfx3d_renderer_t *renderer, uint32_t offset, uint32_t size);
 
-/* Starts gfx3d_synchronize_range without waiting for a host GPU, which works on it until the next one. */
+/* Starts gfx3d_synchronize_range without waiting for a host GPU, which works on it until it lands: at the next
+   synchronize, or a read of its bytes as texels. What is drawn over its bytes meanwhile does not wait for it and
+   lands with a later one. With one in flight it starts nothing. */
 extern void gfx3d_synchronize_begin(gfx3d_renderer_t *renderer, uint32_t offset, uint32_t size);
 
 /* The CPU wrote [offset, offset + size) after synchronizing it. */

@@ -1526,6 +1526,82 @@ test_synchronize_begin(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
     }
 }
 
+/* Drawing over the bytes of a read-back in flight does not wait for it: a draw and a fill over them land nothing,
+   and a begin with one in flight starts no other. Video memory ends as software draws it however it is read then,
+   by a range or through a guard, which tells of the rows drawn after; and what the CPU stores once it has read
+   stays, no landing after it putting older pixels back. */
+static void
+test_drawing_over_a_read_back(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
+{
+    const int         begins    = backend != GFX3D_BACKEND_OPENGL;
+    static const int  filled[4] = { 8, 4, 40, 30 };
+    gfx3d_state_t     st;
+    gfx3d_transfers_t begun;
+    gfx3d_transfers_t after;
+    guard_log_t       log;
+    gfx3d_guard_t    *guard;
+    uint32_t          size;
+
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    size = (uint32_t) st.color_buffer.pitch * HEIGHT;
+    gfx3d_synchronize(gpu);
+
+    draw_both(gpu, &st);
+    gfx3d_synchronize_begin(gpu, st.color_buffer.offset, size);
+    begun = gfx3d_transfers(gpu);
+    draw_both(gpu, &st);
+    fill_both(gpu, &st.color_buffer, 2, filled, 0x1234);
+    gfx3d_synchronize_begin(gpu, st.color_buffer.offset, size);
+    after = gfx3d_transfers(gpu);
+    if (begins && ((after.read_back != begun.read_back) || (after.started != begun.started))) {
+        fprintf(stderr, "drawing over a read-back: %d bytes landed and %d read-backs started with one in flight\n",
+                (int) (after.read_back - begun.read_back), (int) (after.started - begun.started));
+        failures++;
+    }
+    gfx3d_synchronize(gpu);
+    drawn_as_software("drawn and filled over one in flight", &st);
+
+    draw_both(gpu, &st);
+    gfx3d_synchronize_begin(gpu, st.color_buffer.offset, size);
+    draw_both(gpu, &st);
+    gfx3d_synchronize_range(gpu, st.color_buffer.offset, size);
+    drawn_as_software("drawn over one in flight and read by a range", &st);
+    gfx3d_synchronize(gpu);
+
+    guard = gfx3d_guard_create(gpu, GFX3D_GUARD_OTHER_THREAD, guard_drawn, guard_holding, &log);
+    if (!guard)
+        return;
+    for (int stored = 0; stored < 2; stored++) {
+        memset(&log, 0, sizeof(log));
+        gfx3d_guard_take(guard);
+        draw_both(gpu, &st);
+        gfx3d_guard_drew(guard, &st, 0, HEIGHT - 1);
+        gfx3d_synchronize_begin(gpu, st.color_buffer.offset, size);
+        draw_both(gpu, &st);
+        gfx3d_guard_drew(guard, &st, 0, HEIGHT - 1);
+        gfx3d_guard_give(guard);
+        gfx3d_guard_cpu_access(guard, st.color_buffer.offset, size);
+        if (!stored) {
+            drawn_as_software("drawn over one in flight and read through a guard", &st);
+            if (!log.told || (log.offset != st.color_buffer.offset) || (log.size != size)) {
+                fprintf(stderr, "drawing over a read-back: the guard told of %x+%x, not of the rows drawn\n", log.offset, log.size);
+                failures++;
+            }
+            continue;
+        }
+        cpu_write(gpu, &st.color_buffer, 2, 20);
+        gfx3d_guard_take(guard);
+        draw_corner(gpu, &st, 8.0f);
+        gfx3d_guard_drew(guard, &st, 0, 8);
+        gfx3d_synchronize_begin(gpu, st.color_buffer.offset, size);
+        gfx3d_guard_give(guard);
+        gfx3d_guard_synchronize(guard);
+        drawn_as_software("stored by the CPU after one in flight", &st);
+    }
+    gfx3d_guard_close(guard);
+}
+
 /* A blit and a line of one the backend does not draw land in memory after the triangle it holds, which they read
    and write over, and before the one drawn after them, which draws over what they wrote; the backend keeps
    drawing. */
@@ -2603,6 +2679,7 @@ main(int argc, char **argv)
     test_unrelated_range_keeps_batch(gpu);
     test_read_back_of_what_was_drawn(gpu);
     test_synchronize_begin(gpu, backend);
+    test_drawing_over_a_read_back(gpu, backend);
     test_blit_lands_between_draws(gpu, backend);
     test_fill_other_memory(gpu);
     test_yuv_matrix(gpu);
