@@ -1381,14 +1381,13 @@ mach64_3d_reduce(int pro, int diffuses, uint32_t cntl, int format, gfx3d_reduce_
         rd->red_max = 6;
 }
 
-/* A draw's reduction, as the 3D Rage reduces, a Rage Pro's trapezoids too; and a blended channel of 15 and 16 bits the
-   table leaves as it was. */
+/* A draw's reduction, as the chip packs a pixel; and a blended channel of 15 and 16 bits the table leaves as it was. */
 static void
-mach64_3d_span_reduce(uint32_t cntl, int format, gfx3d_state_t *st)
+mach64_3d_span_reduce(const mach64_t *mach64, uint32_t cntl, int format, gfx3d_state_t *st)
 {
     gfx3d_reduce_t rd;
 
-    mach64_3d_reduce(0, 1, cntl, format, &rd);
+    mach64_3d_reduce(mach64->chip->engine3d == MACH64_3D_PRO, mach64_3d_diffuses(mach64), cntl, format, &rd);
     st->dither                 = rd.dither;
     st->dither_matrix          = rd.matrix;
     st->dither_red_max         = rd.red_max;
@@ -1428,7 +1427,7 @@ mach64_3d_span_state(mach64_3d_t *ctx, const mach64_3d_dst_t *dst, gfx3d_state_t
     }
     mach64_3d_span_combiner(mach64, cntl, textured, st);
     mach64_3d_span_blend(cntl, st);
-    mach64_3d_span_reduce(cntl, dst->format, st);
+    mach64_3d_span_reduce(mach64, cntl, dst->format, st);
 }
 
 /* A sum along a scan line from its value at the leading edge: n steps on at the first pixel, then a step along
@@ -1467,12 +1466,13 @@ mach64_3d_span_at(const mach64_3d_interp_t *p, int dir, int y, int lead, int fir
 }
 
 /* Draws the spans made so far of a draw into a destination of type format: on the X error diffusion of the scaler's
-   and the draws before, but for a pseudo-colour one, which leaves it as it was. */
+   and the draws before, but for a pseudo-colour one and on a chip without it, which leave it as it was. */
 static void
 mach64_3d_span_flush(mach64_3d_t *ctx, const gfx3d_state_t *st, int format, unsigned int *count)
 {
     if (*count)
-        mach64_gfx3d_spans(ctx->mach64->gfx3d, st, ctx->spans, *count, (format == 2) ? NULL : &ctx->dither);
+        mach64_gfx3d_spans(ctx->mach64->gfx3d, st, ctx->spans, *count,
+                           ((format == 2) || !mach64_3d_diffuses(ctx->mach64)) ? NULL : &ctx->dither);
     *count = 0;
 }
 
