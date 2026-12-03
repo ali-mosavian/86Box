@@ -77,6 +77,12 @@ typedef struct blit_t {
     int                   triples;      /* packed 24 bpp's bytes, of rectangles */
     int                   scaled;       /* a surface source sampled by gfx3d_blit_sample_scaled */
     int                   filtered_yuv; /* GFX3D_CONVERT_YUV_FILTERED of a 4:2:2 source */
+    /* a YUYV or UYVY destination; its samples colours of Y, U and V at times, which blit_pair_pixel packs;
+       YUV_FILTERED's Y, U and V into it unconverted; to_yuv resolved */
+    int                           pairs;
+    int                           packs;
+    int                           passes_yuv;
+    const gfx3d_rgb_yuv_matrix_t *to_yuv;
 } blit_t;
 
 /* A pixel's S and K, and whether its source lets it store; under a selector, its branch. Small, as a copy of a
@@ -87,7 +93,11 @@ typedef struct sample_t {
     uint32_t argb; /* blending: the colour S blends with, its alpha the source alpha */
     uint8_t  stores;
     uint8_t  branch;
+    uint8_t  yuv; /* where the blit packs, SAMPLE_YUV_ */
 } sample_t;
+
+#define SAMPLE_YUV_S 1 /* S is Y, U and V in red, green and blue, which the pixel's place in its pair packs */
+#define SAMPLE_YUV_K 2 /* and K is S */
 
 /* Whether a pixel of bytes at addr lies in the memory, as it always does when addresses wrap. */
 static int
@@ -146,7 +156,7 @@ plain_texel(const gfx3d_step_t *s, int origin, uint32_t i)
 
 /* A held axis's accumulator at distance i: its step signed, in 64 bits. */
 static int64_t
-held_accumulated(const gfx3d_step_t *s, uint32_t i)
+held_accumulated(const gfx3d_step_t *s, int64_t i)
 {
     return (int64_t) s->phase + (int64_t) i * (int32_t) s->step;
 }
@@ -163,7 +173,7 @@ floor_quotient(int64_t acc, int64_t den, int64_t *left)
 
 /* The texel a held axis places at distance i, before it is held. */
 static int64_t
-held_place(const gfx3d_step_t *s, int origin, uint32_t i)
+held_place(const gfx3d_step_t *s, int origin, int64_t i)
 {
     int64_t left;
 
@@ -180,16 +190,17 @@ held_texel(const gfx3d_step_t *s, int64_t t)
 /* The texel a held axis reads at distance i, out of line, so the paths that look a row's texel up keep their code as
    small as an axis that is not held makes it. */
 __attribute__((noinline)) static int
-held_texel_at(const gfx3d_step_t *s, int origin, uint32_t i)
+held_texel_at(const gfx3d_step_t *s, int origin, int64_t i)
 {
     return held_texel(s, held_place(s, origin, i));
 }
 
-/* The texel an axis reads at distance i from the rectangle's edge. */
+/* The texel an axis reads at distance i from the rectangle's edge, before it when i is negative: a held axis's
+   accumulator goes back, one not held wraps modulo 2^32. */
 static inline int
-texel_at(const gfx3d_step_t *s, int origin, uint32_t i)
+texel_at(const gfx3d_step_t *s, int origin, int64_t i)
 {
-    return s->clamp ? held_texel_at(s, origin, i) : plain_texel(s, origin, i);
+    return s->clamp ? held_texel_at(s, origin, i) : plain_texel(s, origin, (uint32_t) i);
 }
 
 /* The texel a linear filter weighs in after texel t of an axis that is not held. */
@@ -201,7 +212,7 @@ next_texel(const gfx3d_step_t *s, int t)
 
 /* The texel a linear filter weighs in at distance i of a held axis: after the placed one, held. */
 static int
-held_next(const gfx3d_step_t *s, int origin, uint32_t i)
+held_next(const gfx3d_step_t *s, int origin, int64_t i)
 {
     const int64_t t = held_place(s, origin, i);
 
@@ -219,7 +230,7 @@ plain_weight(const gfx3d_step_t *s, uint32_t i)
 }
 
 static uint32_t
-held_weight(const gfx3d_step_t *s, uint32_t i)
+held_weight(const gfx3d_step_t *s, int64_t i)
 {
     const uint32_t den = s->denominator ? s->denominator : 1;
     int64_t        left;
@@ -229,9 +240,29 @@ held_weight(const gfx3d_step_t *s, uint32_t i)
 }
 
 static inline uint32_t
-weight_at(const gfx3d_step_t *s, uint32_t i)
+weight_at(const gfx3d_step_t *s, int64_t i)
 {
-    return s->clamp ? held_weight(s, i) : plain_weight(s, i);
+    return s->clamp ? held_weight(s, i) : plain_weight(s, (uint32_t) i);
+}
+
+/* The texels an axis reads from distance i0 to i1, lo to hi; 0 when an accumulator that is not held wraps between,
+   so that it may read any. */
+static int
+texel_range(const gfx3d_step_t *s, int origin, int64_t i0, int64_t i1, int *lo, int *hi)
+{
+    int t;
+
+    if (!s->clamp
+        && (((i0 < 0) && (((uint64_t) -i0 * s->step) > s->phase)) || (((uint64_t) s->phase + (uint64_t) i1 * s->step) > UINT32_MAX)))
+        return 0;
+    *lo = texel_at(s, origin, i0);
+    *hi = texel_at(s, origin, i1);
+    if (*lo > *hi) { /* a held axis stepping back */
+        t   = *lo;
+        *lo = *hi;
+        *hi = t;
+    }
+    return 1;
 }
 
 /* clamp((start + slope_x * i + slope_y * j) >> 16, 0, 255), the sum in 64 bits wrapping. */
@@ -298,8 +329,8 @@ converted(const blit_t *b, int u, int v, uint32_t raw)
                 | (read_pixel(b->src_mem, sf->wrap, gfx3d_address(&sf->buffer, (int) ((uint32_t) u | 1u), v, 2), 2) << 16);
             uv = gfx3d_pair_chroma(sf->format, pair);
             return gfx3d_yuv_argb(b->yuv, 0xff, gfx3d_pair_luma(sf->format, pair, (unsigned int) u & 1), uv & 0xff, uv >> 8);
-        case GFX3D_FMT_AYUV8888:
-            return gfx3d_yuv_argb(b->yuv, raw >> 24, (raw >> 16) & 0xff, (raw >> 8) & 0xff, raw & 0xff);
+        case GFX3D_FMT_AYUV8888: /* into a 4:2:2 destination its Y, U and V as they are */
+            return b->passes_yuv ? raw : gfx3d_yuv_argb(b->yuv, raw >> 24, (raw >> 16) & 0xff, (raw >> 8) & 0xff, raw & 0xff);
         case GFX3D_FMT_YUV420:
             return gfx3d_yuv_argb(b->yuv, 0xff, raw & 0xff,
                                   read_pixel(b->src_mem, sf->wrap, gfx3d_address(&src->chroma[0], half(u), half(v), 1), 1),
@@ -372,9 +403,16 @@ surface_sampled(const blit_t *b, uint32_t c, uint32_t i, uint32_t j, sample_t *o
         out->argb = blend_source(b, colour ? c : gfx3d_unpack_color(format, c, NULL), i, j);
 }
 
-/* gfx3d_blit_scaled.c: whether a surface source is scaled, a linear filter of other weights (weight_bits, rows_first)
-   or GFX3D_CONVERT_YUV_FILTERED, and its S and K at pixel i, j of rectangle r. */
-extern int  gfx3d_blit_scaled(const gfx3d_blit_source_t *src);
+/* gfx3d_blit_scaled.c. A blit's scaled fields resolved (filtered_yuv, packs, passes_yuv, to_yuv), and whether its
+   source is scaled: a surface with a linear filter of other weights (weight_bits, rows_first), GFX3D_CONVERT_YUV_FILTERED, or
+   one that converts into a YUYV or UYVY destination. */
+extern int gfx3d_blit_setup_scaled(blit_t *b);
+
+/* A scaled source's S and K at pixel i, j of rectangle r. */
 extern void gfx3d_blit_sample_scaled(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, sample_t *out);
+
+/* The 4:2:2 pairs, p0 to p1, that GFX3D_CONVERT_YUV_FILTERED's chroma reads for pixels x0 to x1 of a row of rectangle
+   r; 0 when its steps may read any. */
+extern int gfx3d_blit_chroma_pairs(const blit_t *b, const gfx3d_blit_rect_t *r, int x0, int x1, int *p0, int *p1);
 
 #endif /* VIDEO_GFX3D_BLIT_INTERNAL_H */

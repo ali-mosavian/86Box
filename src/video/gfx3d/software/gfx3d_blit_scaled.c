@@ -8,8 +8,9 @@
  *
  *          Triangle pipeline: the 2D blitter's scaled sources, apart
  *          from gfx3d_blit.c so that their arithmetic stays out of its
- *          paths: a linear filter of fewer weight bits or rows first, and
- *          GFX3D_CONVERT_YUV_FILTERED, as the ATI Mach64's scaler samples.
+ *          paths: a linear filter of fewer weight bits or rows first,
+ *          GFX3D_CONVERT_YUV_FILTERED, and colours into YUYV or UYVY, as
+ *          the ATI Mach64's scaler samples and writes them.
  *
  * Authors: Ali Mosavian
  *
@@ -26,10 +27,19 @@ weight_bits(const gfx3d_blit_source_t *src)
 }
 
 int
-gfx3d_blit_scaled(const gfx3d_blit_source_t *src)
+gfx3d_blit_setup_scaled(blit_t *b)
 {
-    return ((src->filter == GFX3D_FILTER_LINEAR) && ((weight_bits(src) != 8) || src->rows_first))
-        || (src->convert == GFX3D_CONVERT_YUV_FILTERED);
+    const gfx3d_blit_source_t *src    = &b->op->source;
+    const gfx3d_format_t       from   = src->surface.format;
+    const int                  yuv422 = (from == GFX3D_FMT_YUYV) || (from == GFX3D_FMT_UYVY);
+
+    b->filtered_yuv = (src->convert == GFX3D_CONVERT_YUV_FILTERED) && yuv422;
+    b->packs        = b->pairs && (((src->kind == GFX3D_BLIT_SRC_SURFACE) && converts(src)) || (src->kind == GFX3D_BLIT_SRC_GRADIENT));
+    b->passes_yuv   = b->pairs && (src->convert == GFX3D_CONVERT_YUV_FILTERED) && (yuv422 || (from == GFX3D_FMT_AYUV8888));
+    b->to_yuv       = gfx3d_rgb_yuv_matrix_of(&b->op->to_yuv);
+    return (src->kind == GFX3D_BLIT_SRC_SURFACE)
+        && (((src->filter == GFX3D_FILTER_LINEAR) && ((weight_bits(src) != 8) || src->rows_first))
+            || (src->convert == GFX3D_CONVERT_YUV_FILTERED) || (b->pairs && converts(src)));
 }
 
 /* a and b weighed, b by f of 256 and a by the rest, f's top bits as the source's filter weighs them: unsigned, under
@@ -90,7 +100,7 @@ luma_of(const blit_t *b, int u, int v)
     return (int32_t) ((sf->format == GFX3D_FMT_YUYV) ? (raw & 0xff) : (raw >> 8));
 }
 
-/* The U (index 0) or V (1) of 4:2:2 pair p of row v, about 0. */
+/* The U (index 0) or V (1) of 4:2:2 pair p of row v, about 0, or into a 4:2:2 destination as stored. */
 static int32_t
 chroma_of(const blit_t *b, int p, int v, unsigned int index)
 {
@@ -99,36 +109,61 @@ chroma_of(const blit_t *b, int p, int v, unsigned int index)
     const uint32_t             pair = read_pixel(b->src_mem, sf->wrap, gfx3d_address(&sf->buffer, p, v, 4), 4);
     const uint32_t             raw  = (gfx3d_pair_chroma(sf->format, pair) >> (8 * index)) & 0xff;
 
+    if (b->passes_yuv)
+        return (int32_t) raw;
     return src->signed_chroma ? (int32_t) (int8_t) raw : ((int32_t) raw - 128);
 }
 
-/* GFX3D_CONVERT_YUV_FILTERED's colour at pixel i, j of rectangle r, its nearest texel (u, v). */
+/* The distance from its rectangle's edge at which pixel x, at distance i, takes its chroma: its own, or into a 4:2:2
+   destination its pair's first pixel's, which may lie before the rectangle. */
+static int64_t
+chroma_distance(const blit_t *b, int64_t i, int x)
+{
+    return b->passes_yuv ? (i - (int64_t) ((unsigned int) x & 1)) : i;
+}
+
+/* GFX3D_CONVERT_YUV_FILTERED's colour at pixel i, j of rectangle r, its nearest texel (u, v): converted, or into a 4:2:2
+   destination its Y, U and V in red, green and blue. */
 static uint32_t
 yuv_filtered(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, int u, int v)
 {
     const gfx3d_blit_source_t *src = &b->op->source;
-    const int                  p   = texel_at(&src->chroma_x, half(r->src_x), i);
+    const int64_t              ci  = chroma_distance(b, i, (int) ((uint32_t) r->left + i));
+    const int                  p   = texel_at(&src->chroma_x, half(r->src_x), ci);
     int32_t                    y;
     int32_t                    c[2];
 
     if (src->filter == GFX3D_FILTER_LINEAR) {
         const int      u1 = src->x.clamp ? held_next(&src->x, r->src_x, i) : next_texel(&src->x, u);
         const int      v1 = src->y.clamp ? held_next(&src->y, r->src_y, j) : next_texel(&src->y, v);
-        const int      p1 = src->chroma_x.clamp ? held_next(&src->chroma_x, half(r->src_x), i) : next_texel(&src->chroma_x, p);
+        const int      p1 = src->chroma_x.clamp ? held_next(&src->chroma_x, half(r->src_x), ci) : next_texel(&src->chroma_x, p);
         const uint32_t wx = weight_at(&src->x, i);
         const uint32_t wy = weight_at(&src->y, j);
-        const uint32_t wc = weight_at(&src->chroma_x, i);
+        const uint32_t wc = weight_at(&src->chroma_x, ci);
 
         y = filtered_value(src, luma_of(b, u, v), luma_of(b, u1, v), luma_of(b, u, v1), luma_of(b, u1, v1), wx, wy, 0);
         for (unsigned int k = 0; k < 2; k++)
             c[k] = filtered_value(src, chroma_of(b, p, v, k), chroma_of(b, p1, v, k), chroma_of(b, p, v1, k), chroma_of(b, p1, v1, k),
-                                  wc, wy, 1);
+                                  wc, wy, !b->passes_yuv);
     } else {
         y = luma_of(b, u, v);
         for (unsigned int k = 0; k < 2; k++)
             c[k] = chroma_of(b, p, v, k);
     }
+    if (b->passes_yuv)
+        return 0xff000000 | ((uint32_t) y << 16) | ((uint32_t) c[0] << 8) | (uint32_t) c[1];
     return gfx3d_yuv_argb(b->yuv, 0xff, y, c[0] + 128, c[1] + 128);
+}
+
+/* S, a colour of Y, U and V into a 4:2:2 destination, which the pixel's place in its pair packs; K that pixel under
+   key_converted; and the colour the blend takes. */
+static void
+yuv_sampled(const blit_t *b, uint32_t c, uint32_t i, uint32_t j, sample_t *out)
+{
+    out->s   = c;
+    out->yuv = SAMPLE_YUV_S | (b->op->source.key_converted ? SAMPLE_YUV_K : 0);
+    if (b->blends)
+        out->argb = blend_source(b, c, i, j);
 }
 
 void
@@ -153,5 +188,22 @@ gfx3d_blit_sample_scaled(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i
             c = filtered(src, c, texel(b, u1, v), texel(b, u, v1), texel(b, u1, v1), wx, wy);
         }
     }
-    surface_sampled(b, c, i, j, out, 0, converts(src));
+    if (b->pairs && converts(src))
+        yuv_sampled(b, b->passes_yuv ? c : gfx3d_rgb_yuv(b->to_yuv, c), i, j, out);
+    else
+        surface_sampled(b, c, i, j, out, 0, converts(src));
+}
+
+int
+gfx3d_blit_chroma_pairs(const blit_t *b, const gfx3d_blit_rect_t *r, int x0, int x1, int *p0, int *p1)
+{
+    const gfx3d_step_t *s  = &b->op->source.chroma_x;
+    const int64_t       i0 = chroma_distance(b, (uint32_t) x0 - (uint32_t) r->left, x0);
+    const int64_t       i1 = (uint32_t) x1 - (uint32_t) r->left;
+
+    if (!texel_range(s, half(r->src_x), i0, i1, p0, p1))
+        return 0;
+    if (b->op->source.filter == GFX3D_FILTER_LINEAR)
+        *p1 = next_texel(s, *p1);
+    return 1;
 }

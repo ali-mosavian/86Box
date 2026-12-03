@@ -329,24 +329,6 @@ gfx3d_step_texel(const gfx3d_step_t *s, int origin, uint32_t i)
     return texel_at(s, origin, i);
 }
 
-/* The texels an axis reads from i0 to i1, lo to hi; 0 when its accumulator wraps between, so it may read any. */
-static int
-texel_range(const gfx3d_step_t *s, int origin, uint32_t i0, uint32_t i1, int *lo, int *hi)
-{
-    int t;
-
-    if (!s->clamp && (((uint64_t) s->phase + (uint64_t) i1 * s->step) > UINT32_MAX))
-        return 0;
-    *lo = texel_at(s, origin, i0);
-    *hi = texel_at(s, origin, i1);
-    if (*lo > *hi) { /* a held axis stepping back */
-        t   = *lo;
-        *lo = *hi;
-        *hi = t;
-    }
-    return 1;
-}
-
 /* Whether an axis reads one texel after another. */
 static int
 unit_step(const gfx3d_step_t *s)
@@ -589,7 +571,11 @@ source_at(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, s
             break;
         case GFX3D_BLIT_SRC_GRADIENT:
             out->argb = gradient_at(src, i, j);
-            out->s    = b->wide ? rgb10_of(out->argb) : gfx3d_pack_color(b->op->dst.format, out->argb);
+            if (b->pairs) { /* Y, U and V, which the pixel's place packs, and K them too */
+                out->s   = gfx3d_rgb_yuv(b->to_yuv, out->argb);
+                out->yuv = SAMPLE_YUV_S | SAMPLE_YUV_K;
+            } else
+                out->s = b->wide ? rgb10_of(out->argb) : gfx3d_pack_color(b->op->dst.format, out->argb);
             break;
         default:
             out->s = 0;
@@ -671,6 +657,7 @@ selected_at(const blit_t *b, const gfx3d_blit_rect_t *r, int x, int y, uint32_t 
             out->k      = out->s;
             out->argb   = 0;
             out->stores = 1;
+            out->yuv    = 0;
             break;
     }
     out->branch = (uint8_t) (branch - b->op->select.branch);
@@ -865,19 +852,23 @@ blended_at_bits(const blit_t *b, const sample_t *sample, uint32_t d, uint32_t dw
 
 /* S blended with D at pixel (x, y), d as stored and dw at the blit's precision: at factor bits, at RGB10 or at the
    destination's bits widened, or as the 3D blend unit blends a pixel with the destination, packed, or at RGB10
-   widened. */
+   widened; into a 4:2:2 destination D's Y and its U or V, packed back at the pixel's place in its pair. */
 static inline uint32_t
 blended(const blit_t *b, const sample_t *sample, uint32_t d, uint32_t dw, int x, int y)
 {
     const gfx3d_blit_blend_t *bl     = &b->op->blend;
     const gfx3d_format_t      format = b->op->dst.format;
+    const unsigned int        odd    = (unsigned int) x & 1;
     uint32_t                  argb;
 
     if (b->bits && bl->at_destination)
         return widened(format, blended_at_destination(b, sample, d, x, y));
     if (b->bits)
         return blended_at_bits(b, sample, d, dw);
-    argb = gfx3d_blend_color(bl->src, bl->dst, bl->op, GFX3D_PRODUCT_ROUND, bl->wrap, sample->argb, sample->argb, gfx3d_unpack_color(format, d, NULL));
+    argb = gfx3d_blend_color(bl->src, bl->dst, bl->op, GFX3D_PRODUCT_ROUND, bl->wrap, sample->argb, sample->argb,
+                             b->pairs ? gfx3d_pair_color(format, d, odd) : gfx3d_unpack_color(format, d, NULL));
+    if (b->pairs)
+        return gfx3d_pair_pixel(format, argb, odd);
     return b->wide ? rgb10_of(argb) : gfx3d_pack_color(format, argb);
 }
 
@@ -976,6 +967,33 @@ blit_pixel(const blit_t *b, int x, int y, uint32_t p, const sample_t *sample, co
     write_pixel(b->dst_mem, wrap, addr, b->bytes, r);
 }
 
+/* Draws pixel (x, y) of a blit that packs: a sample of Y, U and V packed at the pixel's place in its pair. Out of line,
+   so that neither the pixel step nor its callers keep a copy of a sample of their own. */
+__attribute__((noinline)) static void
+blit_pair_pixel(const blit_t *b, int x, int y, uint32_t p, const sample_t *sample, const gfx3d_blit_outcome_t *chosen)
+{
+    sample_t packed = *sample;
+
+    if (!sample->stores || !sample->yuv) {
+        blit_pixel(b, x, y, p, sample, chosen);
+        return;
+    }
+    packed.s   = gfx3d_pair_pixel(b->op->dst.format, sample->s, (unsigned int) x & 1);
+    packed.k   = (sample->yuv & SAMPLE_YUV_K) ? packed.s : sample->k;
+    packed.yuv = 0;
+    blit_pixel(b, x, y, p, &packed, chosen);
+}
+
+/* Draws pixel (x, y) of a sample by the pixel step, through blit_pair_pixel where the blit packs. */
+__attribute__((always_inline)) static inline void
+draw_pixel(const blit_t *b, int x, int y, uint32_t p, const sample_t *sample, const gfx3d_blit_outcome_t *chosen)
+{
+    if (UNLIKELY(b->packs))
+        blit_pair_pixel(b, x, y, p, sample, chosen);
+    else
+        blit_pixel(b, x, y, p, sample, chosen);
+}
+
 /* The pixels of a rectangle inside the clip bounds, x0 <= x < x1 and y0 <= y < y1; 0 when there are none. */
 static int
 clipped(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, int *x0, int *y0, int *x1, int *y1)
@@ -1048,13 +1066,13 @@ blit_setup(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, blit_t *b)
     b->bnd_bit_pitch = op->boundary.bit_pitch ? op->boundary.bit_pitch : ((uint64_t) op->boundary.surface.buffer.pitch * 8);
     b->triples       = op->triples.enable;
     b->yuv           = converts(src) ? gfx3d_yuv_matrix_of(&src->yuv) : &src->yuv;
-    b->filtered_yuv  = (src->convert == GFX3D_CONVERT_YUV_FILTERED)
-        && ((src->surface.format == GFX3D_FMT_YUYV) || (src->surface.format == GFX3D_FMT_UYVY));
-    b->wide      = op->precision == GFX3D_BLIT_RGB10;
+    b->pairs         = (op->dst.format == GFX3D_FMT_YUYV) || (op->dst.format == GFX3D_FMT_UYVY);
+    b->wide      = (op->precision == GFX3D_BLIT_RGB10) && !b->pairs;
     b->bits      = b->wide && op->blend.enable && op->blend.factor_bits;
-    b->blends        = op->blend.enable && ((src->kind == GFX3D_BLIT_SRC_SURFACE) || b->bits) && !b->selects;
+    b->blends        = op->blend.enable && ((src->kind == GFX3D_BLIT_SRC_SURFACE) || b->bits) && !b->selects
+        && (!b->pairs || converts(src));
     b->weighs    = b->blends && !b->bits && !passes_texel(&op->blend.rgb);
-    b->scaled        = gfx3d_blit_scaled(src);
+    b->scaled        = gfx3d_blit_setup_scaled(b);
     b->plain         = !src->x.clamp && !src->y.clamp && !src->round && !src->key_converted && !b->scaled;
     b->path          = b->selects ? PATH_SELECTED : PATH_GENERIC;
     return b->bytes && (b->src_bytes || (src->kind != GFX3D_BLIT_SRC_SURFACE)) && draws_sub(b)
@@ -1203,14 +1221,10 @@ grow_source(span_t *span, const blit_t *b, const gfx3d_blit_rect_t *r, int x0, i
                 grow(span, &src->surface, 0, first, last, size);
             }
         if (b->filtered_yuv) { /* and the pairs its chroma reads */
-            const uint32_t i0 = (uint32_t) x0 - (uint32_t) r->left;
-            const uint32_t i1 = (uint32_t) x1 - (uint32_t) r->left;
-            int            p0;
-            int            p1;
+            int p0;
+            int p1;
 
-            if (texel_range(&src->chroma_x, half(r->src_x), i0, i1, &p0, &p1)) {
-                if (src->filter == GFX3D_FILTER_LINEAR)
-                    p1 = next_texel(&src->chroma_x, p1);
+            if (gfx3d_blit_chroma_pairs(b, r, x0, x1, &p0, &p1)) {
                 box_bytes(&src->surface.buffer, 4, p0, v0, p1, v1, &first, &last);
                 grow(span, &src->surface, 0, first, last, size);
             } else
@@ -1621,8 +1635,11 @@ line_values(blit_t *b, const gfx3d_line_pattern_t *pat)
 
     if (((b->op->order == GFX3D_BLIT_WALKED) && reads_memory(&b->op->source)) || (!pat && !one_pattern_value(b->op)))
         return 0;
-    /* the source as memory holds it before the line, which is how the line reads it */
+    /* the source as memory holds it before the line, which is how the line reads it; a colour into 4:2:2 packs at
+       each pixel's place */
     source_at(b, &line_source, 0, 0, &sample);
+    if (b->packs)
+        return 0;
     for (unsigned int i = 0; i < count; i++) {
         uint32_t  p  = b->op->pattern.foreground;
         const int at = pat ? line_pattern_value(pat, i, &p) : 1;
@@ -1726,7 +1743,7 @@ run_selected(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1,
         uint32_t  p;
 
         if (selected_at(b, r, x, y, &p, &sample))
-            blit_pixel(b, x, y, p, &sample, &b->op->select.branch[sample.branch].outcome);
+            draw_pixel(b, x, y, p, &sample, &b->op->select.branch[sample.branch].outcome);
     }
 }
 
@@ -1742,7 +1759,7 @@ run_generic(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1, 
         if (!pattern_at(&b->op->pattern, pattern_x(b, x), y, &p))
             continue;
         source_at(b, r, (uint32_t) x - (uint32_t) r->left, (uint32_t) y - (uint32_t) r->top, &sample);
-        blit_pixel(b, x, y, p, &sample, NULL);
+        draw_pixel(b, x, y, p, &sample, NULL);
     }
 }
 
@@ -2412,9 +2429,9 @@ draw_copied(const blit_t *b, int y, int x0, int x1, int reverse, const sample_t 
         if (!pattern_of(b, x, y, &p))
             continue;
         if (selected)
-            blit_pixel(b, x, y, p, &row[(int64_t) x - left], &b->op->select.branch[row[(int64_t) x - left].branch].outcome);
+            draw_pixel(b, x, y, p, &row[(int64_t) x - left], &b->op->select.branch[row[(int64_t) x - left].branch].outcome);
         else
-            blit_pixel(b, x, y, p, &row[(int64_t) x - left], NULL);
+            draw_pixel(b, x, y, p, &row[(int64_t) x - left], NULL);
     }
 }
 
@@ -2580,7 +2597,7 @@ blit_line(const blit_t *b, const gfx3d_line_walk_t *walk, const gfx3d_line_patte
             } else if (pattern ? line_pattern_value(&pat, i, &p) : pattern_at(&op->pattern, w.x, w.y, &p)) {
                 if (op->order == GFX3D_BLIT_WALKED)
                     source_at(b, &line_source, 0, 0, &sample);
-                blit_pixel(b, w.x, w.y, p, &sample, NULL);
+                draw_pixel(b, w.x, w.y, p, &sample, NULL);
             }
         }
         if (pattern)
@@ -2677,7 +2694,7 @@ triangle_run(void *priv, int y, int x0, int x1)
                 continue;
             if (op->order == GFX3D_BLIT_WALKED)
                 source_at(b, &line_source, 0, 0, &t->sample);
-            blit_pixel(b, x, y, p, &t->sample, NULL);
+            draw_pixel(b, x, y, p, &t->sample, NULL);
         }
     }
 }
