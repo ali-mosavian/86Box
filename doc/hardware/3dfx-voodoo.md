@@ -105,10 +105,14 @@ established.
   add up. Blending it in the shader, as it did, is exact but takes a
   copy of the target for every batch, and Quake III's demo four on a
   Voodoo3 then took 1.5 times as long.
-- With gfx3d drawing, a swap starts the read-back of the buffer it shows
-  and the next retrace finishes it. An immediate swap (swapbufferCMD bit
-  0 clear) shows the buffer from that retrace, where the board shows it
-  at once, so such swaps do not tear. The FIFO thread does not wait.
+- With gfx3d drawing, a swap starts the read-back of the buffer it shows.
+  A retrace takes it once the host GPU has run it and waits for none, so
+  neither the FIFO thread nor the CPU thread waits for the host. A buffer
+  is shown at the first retrace that finds its drawing in video memory:
+  a frame may show a refresh later than the board shows it, and an
+  immediate swap (swapbufferCMD bit 0 clear) shows from a retrace, where
+  the board shows it at once, so such swaps do not tear. The guest's
+  swap count does not wait for the host.
 - A Banshee's and a Voodoo3's command FIFO lies in video memory, and
   the guest writes its words through the linear frame buffer, about a
   million a second in Quake III. With gfx3d drawing, an access to a

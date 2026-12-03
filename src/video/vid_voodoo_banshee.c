@@ -3024,8 +3024,7 @@ banshee_vsync_callback(svga_t *svga)
     voodoo_t  *voodoo  = banshee->voodoo;
 
     voodoo->retrace_count++;
-    voodoo_retrace_drawing(voodoo);
-    if (voodoo_flip_due(voodoo, &flip_offset))
+    if (voodoo_flip_due(voodoo, voodoo_retrace_drawing(voodoo), &flip_offset))
         banshee_set_overlay_addr(banshee, flip_offset);
     thread_wait_mutex(voodoo->swap_mutex);
     if (voodoo->swap_pending && (voodoo->retrace_count > voodoo->swap_interval)) {
