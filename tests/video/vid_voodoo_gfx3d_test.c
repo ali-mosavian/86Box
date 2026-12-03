@@ -24,6 +24,7 @@
 /* before the renderer, whose shorthands name gfx3d fields */
 #include <86box/gfx3d.h>
 #include "../../src/video/vid_voodoo_render.c"
+#include "../../src/video/vid_voodoo_fb.c"
 #include <86box/vid_voodoo_gfx3d.h>
 
 #define FB_SIZE   (1 << 21)
@@ -47,6 +48,11 @@ fail(const char *what)
 
 /* Stubs for what the renderer calls outside this test. */
 rgba8_t rgb565[0x10000];
+rgba8_t argb1555[0x10000];
+rgba8_t bgr565[0x10000];
+rgba8_t abgr1555[0x10000];
+rgba8_t rgba1555[0x10000];
+rgba8_t bgra1555[0x10000];
 int     tris;
 
 uint64_t
@@ -562,6 +568,89 @@ check_open_host_unasked(voodoo_t *voodoo)
 }
 
 /* The front end on the backend the first argument names, software by default; skipped where that does not start. */
+/* The colours of 16-bit pixels, as voodoo_card_init() makes them. */
+static void
+fill_color_tables(void)
+{
+    for (int c = 0; c < 0x10000; c++) {
+        rgb565[c].r   = (uint8_t) (((c >> 8) & 0xf8) | (c >> 13));
+        rgb565[c].g   = (uint8_t) (((c >> 3) & 0xfc) | ((c >> 9) & 3));
+        rgb565[c].b   = (uint8_t) (((c << 3) & 0xf8) | ((c >> 2) & 7));
+        rgb565[c].a   = 0xff;
+        argb1555[c].r = (uint8_t) (((c >> 7) & 0xf8) | ((c >> 12) & 7));
+        argb1555[c].g = (uint8_t) (((c >> 2) & 0xf8) | ((c >> 7) & 7));
+        argb1555[c].b = (uint8_t) (((c << 3) & 0xf8) | ((c >> 2) & 7));
+        argb1555[c].a = (c & 0x8000) ? 0xff : 0;
+    }
+}
+
+/* Whether a linear frame buffer format takes four bytes of the address space a pixel, not two. */
+static int
+lfb_wide(int format)
+{
+    return (format != LFB_FORMAT_RGB565) && (format != LFB_FORMAT_RGB555) && (format != LFB_FORMAT_ARGB1555)
+        && (format != LFB_FORMAT_DEPTH);
+}
+
+/* The address of the pixel at x, y in the linear frame buffer of a Banshee or Voodoo3. */
+static uint32_t
+lfb_address(int format, int x, int y)
+{
+    return lfb_wide(format) ? (((uint32_t) y << 13) | ((uint32_t) x << 2)) : (((uint32_t) y << 12) | ((uint32_t) x << 1));
+}
+
+/* Linear frame buffer writes through the pixel pipeline into a colour buffer at 0 and an aux buffer after it, the
+   colour written passing the colour path as it is. */
+static void
+lfb_setup(voodoo_t *voodoo, int format, int tiled)
+{
+    memset(&voodoo->params, 0, sizeof(voodoo->params));
+    voodoo->lfbMode           = 0x100 | (uint32_t) format;
+    voodoo->fb_write_offset   = 0;
+    voodoo->params.aux_offset = 0x40000;
+    voodoo->row_width         = tiled ? (4 * 4096) : ROW_BYTES;
+    voodoo->aux_row_width     = voodoo->row_width;
+    voodoo->col_tiled         = tiled;
+    voodoo->aux_tiled         = tiled;
+    voodoo->params.fbzMode    = FBZ_RGB_WMASK;
+}
+
+/* The stipple's pattern mode on pixels written through the pixel pipeline: byte y & 3 of the register at bit
+   7 - (x & 7), x the pixel's column, as a triangle's pixels read it. The renderer read it at the write's byte offset
+   in the row, twice the column, and at that plus one for the second pixel of a 32-bit write. */
+static void
+check_lfb_stipple(voodoo_t *voodoo)
+{
+    const uint32_t pattern = 0x96c3a50f;
+
+    for (int pairs = 0; pairs < 2; pairs++) {
+        lfb_setup(voodoo, LFB_FORMAT_RGB565, 0);
+        voodoo->params.fbzMode |= FBZ_STIPPLE | FBZ_STIPPLE_PATT;
+        voodoo->params.stipple = pattern;
+        memset(voodoo->fb_mem, 0, FB_SIZE);
+        for (int y = 0; y < 8; y++)
+            for (int x = 0; x < 16; x += pairs + 1) {
+                if (pairs)
+                    voodoo_fb_writel(lfb_address(LFB_FORMAT_RGB565, x, y), 0xffffffff, voodoo);
+                else
+                    voodoo_fb_writew(lfb_address(LFB_FORMAT_RGB565, x, y), 0xffff, voodoo);
+            }
+        for (int y = 0; y < 8; y++)
+            for (int x = 0; x < 16; x++) {
+                const int      drawn = (pattern >> (((y & 3) << 3) | (7 - (x & 7)))) & 1;
+                const uint16_t got   = load16(voodoo->fb_mem, address(0, 0, ROW_BYTES, x, y));
+
+                if (got != (drawn ? 0xffff : 0)) {
+                    fprintf(stderr, "lfb stipple, %s, pixel %d,%d: %04x, expected %s\n", pairs ? "pairs" : "words", x, y, got,
+                            drawn ? "drawn" : "dropped");
+                    failures++;
+                    y = 8;
+                    break;
+                }
+            }
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -579,6 +668,7 @@ main(int argc, char **argv)
     reference              = malloc(FB_SIZE);
     voodoo->use_recompiler = 0;
     voodoo_lod_table_init();
+    fill_color_tables();
 
     params_triangle(&params);
     check_queued_releases_textures(voodoo, g, &params);
@@ -876,6 +966,8 @@ main(int argc, char **argv)
         params.fogTable[i].dfog = (uint8_t) (3 << 2);
     }
     check(voodoo, g, "fog table", &params);
+
+    check_lfb_stipple(voodoo);
 
     if (host)
         check_show_starts(voodoo, g, !strcmp(backend, "vulkan"));

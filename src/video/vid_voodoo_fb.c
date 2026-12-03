@@ -275,6 +275,22 @@ lfb_y_origin_flip(const voodoo_t *voodoo, int y)
     return y;
 }
 
+/* Whether the stipple drops a pixel that a write puts through the pixel pipeline, at column x of row y. In pattern mode
+   it reads byte y & 3 of the register at bit 7 - (x & 7), as a triangle's pixel does; in rotate mode the register
+   turns for every pixel written, and its top bit is read. */
+static inline int
+lfb_stipple_drops(voodoo_t *voodoo, int x, int y)
+{
+    const voodoo_params_t *params = &voodoo->params;
+
+    if (!(params->fbzMode & FBZ_STIPPLE))
+        return 0;
+    if (params->fbzMode & FBZ_STIPPLE_PATT)
+        return !(params->stipple & (1u << (((y & 3) << 3) | (~x & 7))));
+    voodoo->params.stipple = (voodoo->params.stipple << 1) | (voodoo->params.stipple >> 31);
+    return !(voodoo->params.stipple & 0x80000000);
+}
+
 /*Colour combine for LFB writes with the pixel pipeline enabled. This isn't
   obviously documented in any 3dfx/Glide documentation, but has been verified
   on hardware. It functions as in normal rendering, except the written colour
@@ -592,18 +608,8 @@ voodoo_fb_writew(uint32_t addr, uint16_t val, void *priv)
 
             write_data.a = alpha_data;
 
-            if (params->fbzMode & FBZ_STIPPLE) {
-                if (params->fbzMode & FBZ_STIPPLE_PATT) {
-                    int index = ((y & 3) << 3) | (~x & 7);
-                    if (!(params->stipple & (1 << index)))
-                        goto skip_pixel;
-                } else {
-                    voodoo->params.stipple = (voodoo->params.stipple << 1) | (voodoo->params.stipple >> 31);
-                    if (!(voodoo->params.stipple & 0x80000000)) {
-                        goto skip_pixel;
-                    }
-                }
-            }
+            if (lfb_stipple_drops(voodoo, x >> 1, y))
+                goto skip_pixel;
 
             if (params->fbzMode & FBZ_DEPTH_ENABLE) {
                 uint16_t old_depth = *(uint16_t *) (&voodoo->fb_mem[write_addr_aux & voodoo->fb_mask]);
@@ -813,18 +819,8 @@ voodoo_fb_writel(uint32_t addr, uint32_t val, void *priv)
 
             write_data.a = alpha_data[c];
 
-            if (params->fbzMode & FBZ_STIPPLE) {
-                if (params->fbzMode & FBZ_STIPPLE_PATT) {
-                    int index = ((y & 3) << 3) | (~(x + c) & 7);
-                    if (!(params->stipple & (1 << index)))
-                        goto skip_pixel;
-                } else {
-                    voodoo->params.stipple = (voodoo->params.stipple << 1) | (voodoo->params.stipple >> 31);
-                    if (!(voodoo->params.stipple & 0x80000000)) {
-                        goto skip_pixel;
-                    }
-                }
-            }
+            if (lfb_stipple_drops(voodoo, (x >> 1) + c, y))
+                goto skip_pixel;
 
             if (params->fbzMode & FBZ_DEPTH_ENABLE) {
                 uint16_t old_depth = *(uint16_t *) (&voodoo->fb_mem[write_addr_aux & voodoo->fb_mask]);
