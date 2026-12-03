@@ -975,6 +975,41 @@ mach64_vram_idle(mach64_t *mach64)
         mach64_gfx3d_idle(mach64->gfx3d);
 }
 
+/*
+ * YUV to RGB, U and V about 80h (PRG-215R3 8-7, CCIR-601). At 9300 K
+ * R = 9Y/8 + 25V/16 - 218, G = 9Y/8 - 13V/16 - 25U/64 + 136 and
+ * B = 9Y/8 + 2U - 274; red at 6500 K is R = 9Y/8 + 25V/8 - 418. The
+ * overlay's SCALE_Y2R_TEMP and the draw engine's DP_CONVERSION_TEMP pick:
+ * clear, red at 6500 K with green and blue at 9300 K; set, all at 9300 K.
+ * Here in 64ths, rounded down; the guide does not say how the chip rounds.
+ */
+static inline const gfx3d_yuv_matrix_t *
+mach64_y2r(int all_9300)
+{
+    static const gfx3d_yuv_matrix_t y2r[2] = {
+        { .coef = { { 72, 0, 200 }, { 72, -25, -52 }, { 72, 128, 0 } }, .offset = { -418 * 64, 136 * 64, -274 * 64 }, .shift = 6 },
+        { .coef = { { 72, 0, 100 }, { 72, -25, -52 }, { 72, 128, 0 } }, .offset = { -218 * 64, 136 * 64, -274 * 64 }, .shift = 6 }
+    };
+
+    return &y2r[all_9300 != 0];
+}
+
+/* RGB888 of a pixel by mach64_y2r(), for the overlay and the scaler. */
+static inline uint32_t
+mach64_y2r_rgb(int all_9300, int y, int u, int v)
+{
+    const gfx3d_yuv_matrix_t *m   = mach64_y2r(all_9300);
+    uint32_t                  rgb = 0;
+
+    for (int c = 0; c < 3; c++) {
+        const int sum = m->coef[c][0] * y + m->coef[c][1] * u + m->coef[c][2] * v + m->offset[c];
+        const int x   = (sum < 0) ? 0 : (sum >> m->shift);
+
+        rgb |= (uint32_t) ((x > 255) ? 255 : x) << (16 - 8 * c);
+    }
+    return rgb;
+}
+
 /* The 3D engine's registers (vid_ati_mach64_3d.c). */
 int              mach64_3d_read(mach64_t *mach64, uint32_t addr, uint32_t *val);
 int              mach64_3d_write(mach64_t *mach64, uint32_t addr, uint32_t val, uint32_t type);
