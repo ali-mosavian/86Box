@@ -43,6 +43,10 @@ what it rests on:
   bits, for colours 0 to 223, which gives the same largest value.
 - **X error diffusion** (DITHER_EN without SCALE_DITHER): not modelled. The
   colour is rounded with ROUND_EN, else truncated.
+- **Trapezoids and the scaler**: these reduce by the Pro's rules as well:
+  the measured table for 555 and 565, and no diffusion. Trapezoids are the
+  3D Rage's DRAW_TRAP, which the Pro keeps. They used to take the 3D Rage's
+  Bayer table and its diffusion.
 - **TEX_AMASK_AEN with a filter or a composite**: the low bit is that of
   the alpha after both. The guides say only "the low order bit of texture
   map alpha". The alpha test of the texture's alpha sees it unmasked.
