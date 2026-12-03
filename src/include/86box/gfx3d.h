@@ -223,14 +223,25 @@ typedef enum gfx3d_lod_rule_t {
     /* as the ATI Rage Pro's: lod of the triangle's first vertex, plus -log2 of the pixel's w, its exponent and a 16th
        for its mantissa's top 3 bits; one level is the lowest at or above it, two weigh by its 16ths, and a bilinear
        minifying filter goes no further than the last level but two */
-    GFX3D_LOD_TRIANGLE_W
+    GFX3D_LOD_TRIANGLE_W,
+    /* of gfx3d_draw_spans, as the ATI 3D Rage's: rho the largest of |dS/dx|, |dT/dx|, |dS/dy| and |dT/dy| in texels of
+       the base level, 2^span_coord_shift; minified past one texel. The whole level l is the last within the levels whose
+       2^l texels rho reaches, the fraction ((rho - 2^l) * 255 + 2^(l - 1)) / 2^l short of the last level, the nearest
+       level the next one from a fraction of 106 on; two levels blend in 255ths, rounded, and the keys of key_nearest
+       and GFX3D_KEY_RULE_NEARER_LEVEL compare a texel of the nearest. fixed_lod and lod_bias are not read; a triangle
+       takes it as GFX3D_LOD_FOOTPRINT. */
+    GFX3D_LOD_MAX_DERIVATIVE
 } gfx3d_lod_rule_t;
 
 typedef enum gfx3d_mip_filter_t {
     GFX3D_MIP_NONE,
     GFX3D_MIP_NEAREST,
     GFX3D_MIP_LINEAR,
-    GFX3D_MIP_FLOOR /* the level below the level of detail */
+    GFX3D_MIP_FLOOR, /* the level below the level of detail */
+    /* of GFX3D_LOD_MAX_DERIVATIVE: the filter in the level on the other side of the level of detail from the nearest,
+       the texel's alpha the level of detail's distance from the nearest in 255ths, the weight of that level in a blend
+       of the two (one pass of the 3D Rage's two-pass trilinear filter); a triangle takes it as GFX3D_MIP_LINEAR */
+    GFX3D_MIP_OTHER_ALPHA
 } gfx3d_mip_filter_t;
 
 #define GFX3D_MAX_TEXTURES 2
@@ -674,6 +685,9 @@ typedef struct gfx3d_texture_t {
     /* a level's texel memory in place of memory, for a chain split between memories; NULL: memory. A texture with
        one is sampled by the interpreter. */
     const gfx3d_memory_t *level_memory[GFX3D_MAX_LEVELS];
+    /* gfx3d_draw_spans: the fraction bits of a span's S and T in a texel of the base level, 8 to 32; a texel of level l
+       is 2^(span_coord_shift + l) */
+    unsigned int span_coord_shift;
 } gfx3d_texture_t;
 
 /* Compares a value as stored, a texel's or a destination pixel's, with a key. */
@@ -812,6 +826,7 @@ typedef struct gfx3d_state_t {
        span state, which gfx3d_draw, gfx3d_line and the other primitives draw nothing of */
     gfx3d_fixed_rule_t span_color;
     gfx3d_fixed_rule_t span_depth;
+    int                span_mask_filtered; /* a span state's texel alpha mask reads the filtered texel, not the nearest */
 } gfx3d_state_t;
 
 /* A texture stage's coordinates. With perspective, s and t hold s*w and t*w across a span and w is the reciprocal
@@ -847,12 +862,14 @@ typedef struct gfx3d_fixed_t {
 } gfx3d_fixed_t;
 
 /* Pixels x to x + n - 1 of row y, drawn from x up, with their sums at x: each colour channel's and the depth's, read
-   as the state's span rules say. */
+   as the state's span rules say, and the first texture's S and T by its span_coord_shift, their change along the
+   row at a pixel being dS/dx and dT/dx there; sy and ty are dS/dy and dT/dy along the row, for the level of detail. */
 typedef struct gfx3d_fixed_span_t {
     int           y;
     int           x;
     int           n;
     gfx3d_fixed_t r, g, b, a, z;
+    gfx3d_fixed_t s, t, sy, ty;
 } gfx3d_fixed_span_t;
 
 /* A rectangle of pixels in video memory that all become one value. */
@@ -1204,8 +1221,7 @@ extern gfx3d_coverage_t gfx3d_wide_line(gfx3d_renderer_t *renderer, const gfx3d_
 
 /* Draws spans of a span state, the rows of a trapezoid engine such as the ATI 3D Rage's, each with its sums: in memory
    on every backend, on the caller's thread, after what was drawn over their bytes, as gfx3d_wide_line draws. The pixels
-   are in memory on return. A state that is not a span state, or that has textures, specular, a register combiner, a
-   stencil, a stipple or table fog, draws nothing. */
+   are in memory on return. A state gfx3d_spans_drawn refuses draws nothing. */
 extern gfx3d_coverage_t gfx3d_draw_spans(gfx3d_renderer_t *renderer, const gfx3d_state_t *state,
                                          const gfx3d_fixed_span_t *spans, unsigned int count);
 
@@ -1452,8 +1468,9 @@ extern unsigned int gfx3d_draw_wide_line(const gfx3d_memory_t *mem, const gfx3d_
 extern unsigned int gfx3d_draw_fixed_spans(const gfx3d_memory_t *mem, const gfx3d_state_t *state,
                                            const gfx3d_fixed_span_t *spans, unsigned int count);
 
-/* Whether gfx3d_draw_spans draws spans of the state: a span state without textures, specular, a register combiner, a
-   stencil, a stipple or table fog. */
+/* Whether gfx3d_draw_spans draws spans of the state: a span state without specular, a register combiner, a stencil, a
+   stipple or table fog, of one texture at most, of GFX3D_LOD_MAX_DERIVATIVE and a span_coord_shift of 8 to 32, without
+   weight_bits or GFX3D_WRAP_MIRROR_COMPLEMENT. Spans read no perspective: S and T are as they give them. */
 extern int gfx3d_spans_drawn(const gfx3d_state_t *state);
 
 /* Calls span(priv, y, x0, x1) for every row a triangle covers, with the fill rule of gfx3d_draw_triangle. Only
@@ -1524,6 +1541,18 @@ extern void gfx3d_texture_detail(const gfx3d_texture_t *texture, float lod, unsi
 /* The texel nearest (s, t) in the map nearest lod, unfiltered, as ARGB8888. */
 extern uint32_t gfx3d_nearest_texel(const gfx3d_memory_t *mem, const gfx3d_texture_t *texture, float s, float t,
                                     float lod);
+
+/* A pixel's fixed-point coordinates in a span, by the texture's span_coord_shift, and their derivatives. */
+typedef struct gfx3d_fixed_coord_t {
+    int64_t s, t;
+    int64_t dsdx, dtdx, dsdy, dtdy;
+} gfx3d_fixed_coord_t;
+
+/* The texel at a span's fixed-point coordinates under GFX3D_LOD_MAX_DERIVATIVE, as ARGB8888, as gfx3d_sample_texture
+   samples float ones: keyed set when the keys hide the pixel; level and fraction the level of detail's whole level and
+   fraction, 0 to 255; nearest, when not NULL, the texel the nearest filter reads in the nearest level. */
+extern uint32_t gfx3d_sample_fixed(const gfx3d_memory_t *mem, const gfx3d_texture_t *texture, const gfx3d_fixed_coord_t *c,
+                                   int *keyed, uint32_t *nearest, unsigned int *level, unsigned int *fraction);
 
 #ifdef __cplusplus
 }

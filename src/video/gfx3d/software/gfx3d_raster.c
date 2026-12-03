@@ -359,6 +359,29 @@ attr_color(const gfx3d_attr_t *c)
         | (uint32_t) clamp255(c->b);
 }
 
+/* Whether stage i's texel alpha takes the texel alpha mask. */
+static inline int
+masks_alpha(const gfx3d_state_t *st, unsigned int i)
+{
+    return (i == 0) && (st->texel_alpha_mask != GFX3D_TEXEL_ALPHA_OFF);
+}
+
+/* Stage i's texel into a pixel's inputs, at a level of detail of the whole level and fraction given: under the texel
+   alpha mask, which reads the alpha of masked_by, and diffuse_texel. 0 when no pixel is drawn. */
+static int
+stage_texel(const gfx3d_state_t *st, unsigned int i, uint32_t texel, uint32_t masked_by, unsigned int level,
+            unsigned int fraction, gfx3d_inputs_t *in)
+{
+    if (masks_alpha(st, i) && !mask_texel_alpha(st->texel_alpha_mask, masked_by, in->iterated, &texel))
+        return 0;
+    if ((i == 0) && st->diffuse_texel)
+        texel = (texel & 0xff000000) | (in->iterated & 0xffffff);
+    in->texel[i]    = texel;
+    in->level[i]    = level;
+    in->fraction[i] = fraction;
+    return 1;
+}
+
 int
 gfx3d_sample_stage(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned int i, const gfx3d_attr_t *p,
                    const gfx3d_attr_t *dx, const gfx3d_attr_t *dy, gfx3d_inputs_t *in)
@@ -371,6 +394,8 @@ gfx3d_sample_stage(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned 
     float                  t         = c->t;
     float                  lod;
     uint32_t               texel;
+    unsigned int           level;
+    unsigned int           fraction;
     int                    keyed = 0;
 
     if (st->perspective && (c->w != 0.0f)) {
@@ -381,14 +406,28 @@ gfx3d_sample_stage(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned 
     texel = gfx3d_sample_texture(tmem, tex, s, t, lod, &keyed);
     if (keyed)
         return 0;
-    if ((i == 0) && (st->texel_alpha_mask != GFX3D_TEXEL_ALPHA_OFF)
-        && !mask_texel_alpha(st->texel_alpha_mask, gfx3d_nearest_texel(tmem, tex, s, t, lod), in->iterated, &texel))
+    gfx3d_texture_detail(tex, lod, &level, &fraction);
+    return stage_texel(st, i, texel, masks_alpha(st, i) ? gfx3d_nearest_texel(tmem, tex, s, t, lod) : 0, level, fraction, in);
+}
+
+/* The first stage of a span's pixel, its coordinates and their derivatives the span's sums at it, as
+   gfx3d_sample_stage samples a triangle's; span_mask_filtered masks by the filtered texel. */
+static int
+sample_span_stage(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_fixed_span_t *q, gfx3d_inputs_t *in)
+{
+    const gfx3d_texture_t    *tex       = &st->texture[0];
+    const gfx3d_fixed_coord_t c         = { q->s.at, q->t.at, q->s.step, q->t.step, q->sy.at, q->ty.at };
+    const int                 nearest   = masks_alpha(st, 0) && !st->span_mask_filtered;
+    uint32_t                  masked_by = 0;
+    uint32_t                  texel;
+    unsigned int              level;
+    unsigned int              fraction;
+    int                       keyed = 0;
+
+    texel = gfx3d_sample_fixed(tex->memory ? tex->memory : mem, tex, &c, &keyed, nearest ? &masked_by : NULL, &level, &fraction);
+    if (keyed)
         return 0;
-    if ((i == 0) && st->diffuse_texel)
-        texel = (texel & 0xff000000) | (in->iterated & 0xffffff);
-    in->texel[i] = texel;
-    gfx3d_texture_detail(tex, lod, &in->level[i], &in->fraction[i]);
-    return 1;
+    return stage_texel(st, 0, texel, nearest ? masked_by : texel, level, fraction, in);
 }
 
 /* The iterated depth in 16 bits, as far beyond them as it lies. */
@@ -633,6 +672,10 @@ span_skip(gfx3d_fixed_span_t *q, int64_t k)
     fixed_skip(&q->b, k);
     fixed_skip(&q->a, k);
     fixed_skip(&q->z, k);
+    fixed_skip(&q->s, k);
+    fixed_skip(&q->t, k);
+    fixed_skip(&q->sy, k);
+    fixed_skip(&q->ty, k);
 }
 
 /* gfx3d_shade_span's pixels, flat as read_pixel has it, or with fixed those of a span of gfx3d_draw_fixed_spans, its
@@ -657,7 +700,7 @@ shade_pixels(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t
     gfx3d_combiner_of(st, &combiner);
     keyed = uses_combiner(flat, st) && gfx3d_combiner_keyed(&combiner);
 
-    if (fixed) { /* p unread: no texture, specular or register combiner */
+    if (fixed) { /* p unread: no float coordinates, specular or register combiner */
         memset(&p, 0, sizeof(p));
         q = *span;
         span_skip(&q, xs - span->x);
@@ -701,7 +744,7 @@ shade_pixels(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t
         in.fog       = fixed ? 0 : pixel_fog(st, p.fog, zc, p.w);
         in.fog_color = st->fog_color;
         for (stage = 0; (stage < st->textures) && (stage < GFX3D_MAX_TEXTURES); stage++)
-            if (!gfx3d_sample_stage(mem, st, stage, &p, dx, dy, &in))
+            if (!(fixed ? sample_span_stage(mem, st, &q, &in) : gfx3d_sample_stage(mem, st, stage, &p, dx, dy, &in)))
                 break;
         if ((stage < st->textures) || (keyed && gfx3d_combine_drops(&combiner, stage, &in)))
             continue;
@@ -1434,11 +1477,19 @@ shade_clipped(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0,
         gfx3d_shade_span(mem, st, y, runs[k].x0, runs[k].x1, at, dx, dy);
 }
 
+/* Whether a span state's texture samples from the spans' fixed-point coordinates. */
+static int
+span_texture(const gfx3d_texture_t *tex)
+{
+    return (tex->lod_rule == GFX3D_LOD_MAX_DERIVATIVE) && (tex->span_coord_shift >= 8) && (tex->span_coord_shift <= 32) && !tex->weight_bits
+        && (tex->wrap_s != GFX3D_WRAP_MIRROR_COMPLEMENT) && (tex->wrap_t != GFX3D_WRAP_MIRROR_COMPLEMENT);
+}
+
 int
 gfx3d_spans_drawn(const gfx3d_state_t *st)
 {
-    return st->span_color.bits && !st->textures && !st->specular && !st->register_combine && !st->stencil_test && !st->stipple
-        && !st->fog_from_table;
+    return st->span_color.bits && !st->specular && !st->register_combine && !st->stencil_test && !st->stipple && !st->fog_from_table
+        && (!st->textures || ((st->textures == 1) && span_texture(&st->texture[0])));
 }
 
 unsigned int

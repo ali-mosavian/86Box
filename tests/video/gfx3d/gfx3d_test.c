@@ -5041,7 +5041,9 @@ test_jit_blend_arithmetic(void)
 /* Textures under the ATI Rage Pro's rules draw as the interpreter draws them: GFX3D_FILTER_RULE_CELLS of every
    weighing a span samples, GFX3D_LOD_TRIANGLE_W under every mipmap filter at levels of detail of the triangle's first
    vertex and of w, levels in orders of their own, magnified and minified, wrapped every way, with and without
-   perspective and the texel alpha mask. The x86-64 compiler samples each in the span. */
+   perspective and the texel alpha mask. The x86-64 compiler samples each in the span, but for the rules of spans,
+   GFX3D_LOD_MAX_DERIVATIVE and GFX3D_MIP_OTHER_ALPHA, which a triangle takes as GFX3D_LOD_FOOTPRINT and GFX3D_MIP_LINEAR
+   through the interpreter's sampler. */
 static void
 test_jit_cells_triangle_w_order(void)
 {
@@ -5064,6 +5066,7 @@ test_jit_cells_triangle_w_order(void)
         gfx3d_vertex_t   v[3];
         uint32_t         at  = 2 * COMPILED_BUFFER;
         int              match;
+        int              in_span;
 
         gfx3d_state_reset(&st);
         st.color_format       = GFX3D_FMT_RGB565;
@@ -5086,8 +5089,9 @@ test_jit_cells_triangle_w_order(void)
         }
         tex->filter_rule  = (next_random(&seed) % 4) ? GFX3D_FILTER_RULE_CELLS : GFX3D_FILTER_RULE_FLOOR;
         tex->weight_bits  = (next_random(&seed) % 3) ? (3 + next_random(&seed) % 2) : 0;
-        tex->lod_rule     = (next_random(&seed) % 4) ? GFX3D_LOD_TRIANGLE_W : GFX3D_LOD_FOOTPRINT;
-        tex->mip_filter   = (gfx3d_mip_filter_t) (next_random(&seed) % 4);
+        tex->lod_rule     = (next_random(&seed) % 4) ? GFX3D_LOD_TRIANGLE_W
+                                                     : ((next_random(&seed) % 4) ? GFX3D_LOD_FOOTPRINT : GFX3D_LOD_MAX_DERIVATIVE);
+        tex->mip_filter   = (gfx3d_mip_filter_t) (next_random(&seed) % 5); /* GFX3D_MIP_OTHER_ALPHA as LINEAR */
         tex->min_filter   = (gfx3d_filter_t) (next_random(&seed) & 1);
         tex->mag_filter   = (gfx3d_filter_t) (next_random(&seed) & 1);
         tex->wrap_s       = (gfx3d_wrap_t) (next_random(&seed) % 4);
@@ -5119,8 +5123,9 @@ test_jit_cells_triangle_w_order(void)
             v[k].attr.tex[0].t = ((k == 2) ? span : 0.2f) * v[k].attr.tex[0].w;
             v[k].lod[0]        = (float) (next_random(&seed) % 64) / 8.0f - 2.0f;
         }
-        match = compiled_draw_matches(jit, &st, v);
-        if ((match == 0) || (defined_x86_64_jit() && ((match != 1) || !gfx3d_jit_stage_inline(&st, 0)))) {
+        in_span = (tex->lod_rule != GFX3D_LOD_MAX_DERIVATIVE) && (tex->mip_filter != GFX3D_MIP_OTHER_ALPHA);
+        match   = compiled_draw_matches(jit, &st, v);
+        if ((match == 0) || (defined_x86_64_jit() && ((match != 1) || (gfx3d_jit_stage_inline(&st, 0) != in_span)))) {
             fprintf(stderr, "compiled Rage Pro sampling %s: iteration %d format %d rule %d bits %u lod rule %d mip %d filters %d/%d wraps %d/%d order %d perspective %d mask %d\n",
                     !match ? "differs" : ((match < 0) ? "not compiled" : "not in the span"), iter, tex->format, tex->filter_rule,
                     tex->weight_bits, tex->lod_rule, tex->mip_filter, tex->min_filter, tex->mag_filter, tex->wrap_s, tex->wrap_t,
@@ -6927,9 +6932,402 @@ test_spans_share_the_pixel_pipeline(void)
     }
 }
 
+/* The 3D Rage's texture as its rows sample it, transcribed from its row code: ARGB8888 levels from base[l], 2^(pitch_log2
+   - l) texels a row and 2^(height_log2 - l) rows, a texel of level l 2^(shift + l) units of S and T; TEX_BLEND_FCN fcn,
+   BILINEAR_TEX_EN, MIP_MAP_DISABLE, NEAREST_TEX_VIS, and the texel key EQUAL on the masked colour. */
+typedef struct gt_texture_t {
+    const uint8_t *mem;
+    uint32_t       base[11];
+    int            pitch_log2;
+    int            height_log2;
+    int            shift;
+    int            max_lod;
+    unsigned int   fcn;
+    int            bilinear_en;
+    int            mip_disable;
+    int            nearest_vis;
+    int            keyed;
+    uint32_t       key;
+    uint32_t       key_mask;
+} gt_texture_t;
+
+typedef struct gt_texel_t {
+    uint32_t argb;
+    int      nearest_inhibits;
+    int      any_inhibits;
+} gt_texel_t;
+
+static uint64_t
+gt_abs(int64_t v)
+{
+    return (v < 0) ? (uint64_t) -v : (uint64_t) v;
+}
+
+static uint32_t
+gt_lerp_texel(uint32_t a, uint32_t b, unsigned int f)
+{
+    const uint32_t rb = ((a & 0x00ff00ff) * (256 - f) + (b & 0x00ff00ff) * f + 0x00800080) >> 8;
+    const uint32_t ag = (((a >> 8) & 0x00ff00ff) * (256 - f) + ((b >> 8) & 0x00ff00ff) * f + 0x00800080) >> 8;
+
+    return (rb & 0x00ff00ff) | ((ag & 0x00ff00ff) << 8);
+}
+
+static uint32_t
+gt_lerp255(uint32_t a, uint32_t b, unsigned int t)
+{
+    uint32_t out = 0;
+
+    for (int sh = 0; sh < 32; sh += 8)
+        out |= ((((a >> sh) & 0xff) * (255 - t) + ((b >> sh) & 0xff) * t + 127) / 255) << sh;
+    return out;
+}
+
+static gt_texel_t
+gt_sample_map(const gt_texture_t *g, int lod, int bilinear, int64_t s, int64_t t)
+{
+    const int  shift = g->shift + lod;
+    const int  wlog  = (g->pitch_log2 > lod) ? (g->pitch_log2 - lod) : 0;
+    const int  hlog  = (g->height_log2 > lod) ? (g->height_log2 - lod) : 0;
+    const int  wmask = (1 << wlog) - 1;
+    const int  hmask = (1 << hlog) - 1;
+    uint32_t   c[4];
+    int        inh[4];
+    int        u;
+    int        v;
+    gt_texel_t r;
+
+    if (bilinear) {
+        s -= (int64_t) 1 << (shift - 1);
+        t -= (int64_t) 1 << (shift - 1);
+    }
+    u = (int) (s >> shift) & wmask;
+    v = (int) (t >> shift) & hmask;
+    for (int i = 0; i < (bilinear ? 4 : 1); i++) {
+        const int      x = (u + (i & 1)) & wmask;
+        const int      y = (v + (i >> 1)) & hmask;
+        const uint8_t *b = g->mem + g->base[lod] + ((uint32_t) y * (wmask + 1) + (uint32_t) x) * 4;
+
+        c[i]   = (uint32_t) b[0] | ((uint32_t) b[1] << 8) | ((uint32_t) b[2] << 16) | ((uint32_t) b[3] << 24);
+        inh[i] = g->keyed && ((c[i] & g->key_mask) == g->key);
+    }
+    if (!bilinear) {
+        r.argb             = c[0];
+        r.nearest_inhibits = r.any_inhibits = inh[0];
+        return r;
+    }
+    {
+        const unsigned int fu = (unsigned int) (s >> (shift - 8)) & 255;
+        const unsigned int fv = (unsigned int) (t >> (shift - 8)) & 255;
+
+        r.argb             = gt_lerp_texel(gt_lerp_texel(c[0], c[1], fu), gt_lerp_texel(c[2], c[3], fu), fv);
+        r.any_inhibits     = inh[0] || inh[1] || inh[2] || inh[3];
+        r.nearest_inhibits = inh[((fv >= 128) ? 2 : 0) + (fu >= 128)];
+    }
+    return r;
+}
+
+/* The texel at S, T with their derivatives, as the 3D Rage samples it; 0 where it draws no pixel. */
+static int
+gt_sample(const gt_texture_t *g, int64_t s, int64_t t, int64_t dsdx, int64_t dtdx, int64_t dsdy, int64_t dtdy, uint32_t *argb)
+{
+    uint64_t   rho   = gt_abs(dsdx);
+    uint64_t   scale = (uint64_t) 1 << g->shift;
+    int        minifying;
+    int        filter; /* 0 none, 1 nearest, 2 bilinear */
+    gt_texel_t texel;
+
+    rho       = (gt_abs(dtdx) > rho) ? gt_abs(dtdx) : rho;
+    rho       = (gt_abs(dsdy) > rho) ? gt_abs(dsdy) : rho;
+    rho       = (gt_abs(dtdy) > rho) ? gt_abs(dtdy) : rho;
+    minifying = rho > scale;
+    if (!minifying)
+        filter = g->bilinear_en ? 2 : (((g->fcn == 2) || (g->fcn == 3)) ? 0 : 1);
+    else
+        filter = ((g->fcn == 2) || (g->fcn == 3)) ? 2 : 1;
+    if (!filter)
+        return 0;
+    if (!minifying || g->mip_disable)
+        texel = gt_sample_map(g, 0, filter == 2, s, t);
+    else {
+        int floor_lod = 0;
+        int fraction  = 0;
+        int nearest;
+
+        while ((floor_lod < g->max_lod) && (rho >= (scale * 2))) {
+            scale *= 2;
+            floor_lod++;
+        }
+        if ((floor_lod < g->max_lod) && (rho > scale)) {
+            fraction = (int) (((rho - scale) * 255 + scale / 2) / scale);
+            fraction = (fraction > 255) ? 255 : fraction;
+        }
+        nearest = floor_lod + ((fraction >= 106) && (floor_lod < g->max_lod));
+        if ((g->fcn == 1) && (floor_lod < g->max_lod)) {
+            const gt_texel_t a = gt_sample_map(g, floor_lod, 0, s, t);
+            const gt_texel_t b = gt_sample_map(g, floor_lod + 1, 0, s, t);
+
+            texel.argb             = gt_lerp255(a.argb, b.argb, (unsigned int) fraction);
+            texel.any_inhibits     = a.any_inhibits || b.any_inhibits;
+            texel.nearest_inhibits = (nearest == floor_lod) ? a.nearest_inhibits : b.nearest_inhibits;
+        } else if (g->fcn == 2)
+            texel = gt_sample_map(g, nearest, 1, s, t);
+        else if (g->fcn == 3) {
+            int      other = (nearest == floor_lod) ? (floor_lod + 1) : floor_lod;
+            uint32_t alpha = (nearest == floor_lod) ? (uint32_t) fraction : (uint32_t) (255 - fraction);
+
+            other      = (other > g->max_lod) ? g->max_lod : other;
+            texel      = gt_sample_map(g, other, 1, s, t);
+            texel.argb = (texel.argb & 0x00ffffff) | (alpha << 24);
+        } else
+            texel = gt_sample_map(g, nearest, 0, s, t);
+    }
+    if (g->nearest_vis ? texel.nearest_inhibits : texel.any_inhibits)
+        return 0;
+    *argb = texel.argb;
+    return 1;
+}
+
+/* The gfx3d texture of the 3D Rage's. */
+static void
+gt_texture_of(const gt_texture_t *g, gfx3d_texture_t *tex)
+{
+    const int fcn23 = (g->fcn == 2) || (g->fcn == 3);
+
+    gfx3d_texture_reset(tex);
+    tex->format           = GFX3D_FMT_ARGB8888;
+    tex->log2_width       = (unsigned int) g->pitch_log2;
+    tex->log2_height      = (unsigned int) g->height_log2;
+    tex->levels           = (unsigned int) g->max_lod + 1;
+    tex->span_coord_shift = (unsigned int) g->shift;
+    tex->lod_rule         = GFX3D_LOD_MAX_DERIVATIVE;
+    tex->filter_rule      = GFX3D_FILTER_RULE_CELLS;
+    tex->mag_filter       = g->bilinear_en ? GFX3D_FILTER_LINEAR : (fcn23 ? GFX3D_FILTER_DISCARD : GFX3D_FILTER_NEAREST);
+    tex->min_filter       = fcn23 ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
+    tex->mip_filter       = g->mip_disable ? GFX3D_MIP_NONE
+                                           : ((g->fcn == 1) ? GFX3D_MIP_LINEAR : ((g->fcn == 3) ? GFX3D_MIP_OTHER_ALPHA : GFX3D_MIP_NEAREST));
+    tex->key_nearest      = g->nearest_vis;
+    tex->key_rule         = GFX3D_KEY_RULE_ANY;
+    if (g->keyed) {
+        tex->key[0].func = GFX3D_CMP_EQUAL;
+        tex->key[0].mask = g->key_mask;
+        tex->key[0].key  = g->key;
+    }
+    for (int l = 0; l <= g->max_lod; l++)
+        tex->level_offset[l] = g->base[l];
+}
+
+/* A derivative of S or T either way, below 2^(shift + k) for k from -1 to two levels past the last, exactly a power of
+   two at times, where the level and the filter change. */
+static int64_t
+gt_derivative(uint32_t *seed, int shift, int max_lod)
+{
+    const int k = shift - 1 + (int) (next_random(seed) % (unsigned int) (max_lod + 3));
+    int64_t   d;
+
+    if ((next_random(seed) % 6) == 0)
+        d = (int64_t) 1 << k;
+    else
+        d = (int64_t) ((((uint64_t) next_random(seed) << 24) ^ next_random(seed)) % ((uint64_t) 1 << (k + 1)));
+    return (next_random(seed) & 1) ? -d : d;
+}
+
+/* A sum of a span from at, by a derivative, changing by up to 2^(bits2 - 1) either way a pixel. */
+static gfx3d_fixed_t
+gt_sum(uint32_t *seed, int64_t at, int64_t step, int bits2)
+{
+    gfx3d_fixed_t f;
+
+    f.at    = at;
+    f.step  = step;
+    f.step2 = bits2 ? (((int64_t) next_random(seed) % ((int64_t) 1 << bits2)) - ((int64_t) 1 << (bits2 - 1))) : 0;
+    return f;
+}
+
+/* Whether a span of 16 pixels on row y of the 3D Rage's texture draws as the 3D Rage samples it. */
+static int
+gt_span_draws_alike(const gt_texture_t *g, const gfx3d_memory_t *tmem, const gfx3d_fixed_span_t *sp)
+{
+    static uint8_t     expected[16 * 4 * HEIGHT];
+    gfx3d_fixed_span_t q = *sp;
+    gfx3d_state_t      st;
+
+    span_state(&st);
+    st.depth_test       = 0;
+    st.textures         = 1;
+    st.texture_function = GFX3D_TEX_REPLACE;
+    gt_texture_of(g, &st.texture[0]);
+    st.texture[0].memory = tmem;
+    memset(expected, 0, sizeof(expected));
+    for (int x = 0; x < sp->n; x++) {
+        uint32_t argb;
+
+        if (gt_sample(g, q.s.at, q.t.at, q.s.step, q.t.step, q.sy.at, q.ty.at, &argb))
+            memcpy(&expected[sp->y * 64 + (sp->x + x) * 4], &argb, 4);
+        q.s.at += q.s.step;
+        q.s.step += q.s.step2;
+        q.t.at += q.t.step;
+        q.t.step += q.t.step2;
+        q.sy.at += q.sy.step;
+        q.ty.at += q.ty.step;
+    }
+    memset(vram, 0, sizeof(vram));
+    gfx3d_draw_fixed_spans(&mem, &st, sp, 1);
+    return !memcmp(vram, expected, sizeof(expected));
+}
+
+/* A textured span samples as the 3D Rage does: its level of detail from the largest derivative, its filter by
+   minification and TEX_BLEND_FCN (magnified without BILINEAR_TEX_EN, FCN 2 and 3 draw nothing), FCN 1's nearest texels
+   of two levels in 255ths, FCN 2's 2x2 filter in the nearest level, FCN 3's in the other level with the distance as
+   alpha, the texel key on the nearest texel or on any read; random textures, coordinates and derivatives against the
+   3D Rage's own sampling, transcribed, and FCN 1 at a fraction of 0, whose second level's keys still count. */
+static void
+test_spans_sample_as_the_3d_rage(void)
+{
+    static uint8_t       texels[1 << 16];
+    const gfx3d_memory_t tmem = { texels, sizeof(texels) };
+    uint32_t             seed = 17;
+    uint32_t             colors[4];
+    gt_texture_t         g;
+    gfx3d_fixed_span_t   sp;
+
+    for (int i = 0; i < 4; i++)
+        colors[i] = next_random(&seed) * 2654435761u;
+    for (size_t i = 0; i < sizeof(texels); i += 4) { /* of four colours, so that keys match */
+        const uint32_t argb = (next_random(&seed) << 24) | (colors[next_random(&seed) % 4] & 0x00ffffff);
+
+        memcpy(&texels[i], &argb, 4);
+    }
+    for (int n = 0; n < 6000; n++) {
+        int      size_log2;
+        uint32_t at = 0;
+
+        memset(&g, 0, sizeof(g));
+        g.mem         = texels;
+        g.pitch_log2  = (int) (next_random(&seed) % 6);
+        g.height_log2 = (int) (next_random(&seed) % 6);
+        size_log2     = (int) (next_random(&seed) % 6);
+        g.shift       = 26 - size_log2;
+        g.max_lod     = (int) (next_random(&seed) % (size_log2 + 1));
+        g.fcn         = next_random(&seed) & 3;
+        g.bilinear_en = next_random(&seed) & 1;
+        g.mip_disable = (next_random(&seed) % 4) == 0;
+        g.nearest_vis = next_random(&seed) & 1;
+        g.keyed       = (next_random(&seed) % 3) == 0;
+        g.key_mask    = 0x00f0f0f0;
+        g.key         = colors[next_random(&seed) % 4] & g.key_mask;
+        for (int l = 0; l <= g.max_lod; l++) {
+            const int w = (g.pitch_log2 > l) ? (g.pitch_log2 - l) : 0;
+            const int h = (g.height_log2 > l) ? (g.height_log2 - l) : 0;
+
+            g.base[l] = at;
+            at += (4u << (w + h)) + 4 * (next_random(&seed) % 8);
+        }
+        memset(&sp, 0, sizeof(sp));
+        sp.y  = (int) (next_random(&seed) % HEIGHT);
+        sp.n  = 16;
+        sp.s  = gt_sum(&seed, ((int64_t) next_random(&seed) << 7) - ((int64_t) 1 << 30), gt_derivative(&seed, g.shift, g.max_lod), (n % 2) ? 0 : (g.shift - 4));
+        sp.t  = gt_sum(&seed, ((int64_t) next_random(&seed) << 7) - ((int64_t) 1 << 30), gt_derivative(&seed, g.shift, g.max_lod), (n % 3) ? 0 : (g.shift - 4));
+        sp.sy = gt_sum(&seed, gt_derivative(&seed, g.shift, g.max_lod), gt_derivative(&seed, g.shift - 6, 0), 0);
+        sp.ty = gt_sum(&seed, gt_derivative(&seed, g.shift, g.max_lod), 0, 0);
+        if (!gt_span_draws_alike(&g, &tmem, &sp)) {
+            fprintf(stderr, "spans: texture %d (FCN %u, bilinear %d, mip off %d, %d levels, shift %d) not as the 3D Rage samples\n", n,
+                    g.fcn, g.bilinear_en, g.mip_disable, g.max_lod + 1, g.shift);
+            failures++;
+            return;
+        }
+    }
+
+    /* FCN 1 at rho 2^(shift + 1): levels 1 and 2 at a fraction of 0, level 2's texel keyed */
+    {
+        static const uint32_t level_color[3] = { 0xff112233, 0xff112233, 0xff445566 };
+        static uint8_t        own[128];
+        const gfx3d_memory_t  omem = { own, sizeof(own) };
+
+        memset(&g, 0, sizeof(g));
+        g.mem         = own;
+        g.pitch_log2  = 2;
+        g.height_log2 = 2;
+        g.shift       = 24;
+        g.max_lod     = 2;
+        g.fcn         = 1;
+        g.keyed       = 1;
+        g.key_mask    = 0x00f0f0f0;
+        g.key         = 0x00405060;
+        g.base[1]     = 64;
+        g.base[2]     = 80;
+        for (int l = 0; l < 3; l++)
+            for (uint32_t i = 0; i < (16u >> (2 * l)); i++)
+                memcpy(&own[g.base[l] + i * 4], &level_color[l], 4);
+        memset(&sp, 0, sizeof(sp));
+        sp.y      = 5;
+        sp.n      = 16;
+        sp.s.step = (int64_t) 1 << 25;
+        CHECK(gt_span_draws_alike(&g, &omem, &sp));
+        for (int x = 0; x < 16; x++)
+            CHECK(!vram[5 * 64 + x * 4 + 3]); /* nothing drawn */
+    }
+}
+
+/* A span state's texel alpha mask reads the nearest texel's low alpha bit, or with span_mask_filtered the filtered
+   texel's: a bilinear sweep between a texel with the bit clear and one with it set, cut where it reads clear. */
+static void
+test_span_alpha_mask(void)
+{
+    static const uint32_t texel[2] = { 0xfe204060, 0x01a0c0e0 };
+    static uint8_t        texels[64];
+    const gfx3d_memory_t  tmem = { texels, sizeof(texels) };
+
+    memcpy(texels, texel, sizeof(texel));
+    for (int filtered = 0; filtered < 2; filtered++) {
+        gfx3d_state_t      st;
+        gfx3d_fixed_span_t sp;
+        int                ok = 1;
+
+        span_state(&st);
+        st.depth_test         = 0;
+        st.textures           = 1;
+        st.texture_function   = GFX3D_TEX_REPLACE;
+        st.texel_alpha_mask   = GFX3D_TEXEL_ALPHA_CUT;
+        st.span_mask_filtered = filtered;
+        gfx3d_texture_reset(&st.texture[0]);
+        st.texture[0].format           = GFX3D_FMT_ARGB8888;
+        st.texture[0].log2_width       = 1;
+        st.texture[0].levels           = 1;
+        st.texture[0].span_coord_shift = 16;
+        st.texture[0].lod_rule         = GFX3D_LOD_MAX_DERIVATIVE;
+        st.texture[0].filter_rule      = GFX3D_FILTER_RULE_CELLS;
+        st.texture[0].mag_filter       = GFX3D_FILTER_LINEAR;
+        st.texture[0].memory           = &tmem;
+        memset(&sp, 0, sizeof(sp));
+        sp.y      = 3;
+        sp.n      = 16;
+        sp.a.at   = (int64_t) 0x55 << 16;
+        sp.s.at   = (int64_t) 1 << 15; /* texel 0's centre, then a sixteenth of a texel a pixel */
+        sp.s.step = (int64_t) 1 << 12;
+        memset(vram, 0, sizeof(vram));
+        gfx3d_draw_fixed_spans(&mem, &st, &sp, 1);
+        for (int x = 0; x < 16; x++) {
+            const uint32_t f     = (uint32_t) x * 16; /* 256ths of the way to texel 1 */
+            const uint32_t blend = gt_lerp_texel(texel[0], texel[1], f);
+            const uint32_t reads = filtered ? blend : texel[f >= 128];
+            const uint32_t want  = ((reads >> 24) & 1) ? ((blend & 0xffffff) | 0x55000000u) : 0;
+            uint32_t       drawn;
+
+            memcpy(&drawn, &vram[3 * 64 + x * 4], 4);
+            ok = ok && (drawn == want);
+        }
+        if (!ok) {
+            fprintf(stderr, "spans: the texel alpha mask (filtered %d) reads another texel\n", filtered);
+            failures++;
+        }
+    }
+}
+
 /* Only gfx3d_draw_spans draws a span state, and it draws only a span state it can: a span state draws nothing through
    gfx3d_draw, gfx3d_point, gfx3d_line or gfx3d_wide_line, and gfx3d_draw_spans draws nothing of a triangle state or
-   of a span state with textures, specular, a register combiner, a stencil, a stipple or table fog. */
+   of a span state with specular, a register combiner, a stencil, a stipple or table fog, two textures, or a texture
+   of another level of detail rule, a span_coord_shift outside 8 to 32, weight_bits or GFX3D_WRAP_MIRROR_COMPLEMENT;
+   it reads no perspective. */
 static void
 test_span_states_refused(void)
 {
@@ -6961,9 +7359,17 @@ test_span_states_refused(void)
         CHECK(!c[i].fragments && !c[i].bytes);
     CHECK(!memcmp(vram, zeros, sizeof(vram)));
 
-    for (int refusal = 0; refusal < 7; refusal++) {
+    for (int refusal = 0; refusal < 14; refusal++) {
+        gfx3d_texture_t *tex = &st.texture[0];
+
         span_state(&st);
         st.depth_test = 0;
+        if (refusal >= 7) { /* textured, as spans sample */
+            st.textures = 1;
+            gfx3d_texture_reset(tex);
+            tex->lod_rule         = GFX3D_LOD_MAX_DERIVATIVE;
+            tex->span_coord_shift = 16;
+        }
         switch (refusal) {
             case 0:
                 st.span_color = (gfx3d_fixed_rule_t) { 0, 0, 0 };
@@ -6987,6 +7393,28 @@ test_span_states_refused(void)
             case 6:
                 st.fog_from_table = GFX3D_FOG_TABLE_DEPTH;
                 break;
+            case 7:
+                st.textures   = 2;
+                st.texture[1] = *tex;
+                break;
+            case 8:
+                tex->lod_rule = GFX3D_LOD_FOOTPRINT;
+                break;
+            case 9:
+                tex->span_coord_shift = 7;
+                break;
+            case 10:
+                tex->span_coord_shift = 33;
+                break;
+            case 11:
+                tex->weight_bits = 4;
+                break;
+            case 12:
+                tex->wrap_s = GFX3D_WRAP_MIRROR_COMPLEMENT;
+                break;
+            case 13:
+                tex->wrap_t = GFX3D_WRAP_MIRROR_COMPLEMENT;
+                break;
         }
         c[4] = gfx3d_draw_spans(renderer, &st, &s, 1);
         CHECK(!c[4].fragments && !gfx3d_spans_drawn(&st) && !gfx3d_draw_fixed_spans(&mem, &st, &s, 1));
@@ -6998,6 +7426,13 @@ test_span_states_refused(void)
     st.depth_test = 0;
     c[4]          = gfx3d_draw_spans(renderer, &st, &s, 1);
     CHECK((c[4].fragments == 8) && (vram[4 * 64 + 2 * 4 + 1] == 0x7f) && (vram[4 * 64 + 9 * 4 + 1] == 0x7f));
+    st.textures = 1; /* textured, perspective as gfx3d_state_reset leaves it */
+    gfx3d_texture_reset(&st.texture[0]);
+    st.texture[0].lod_rule         = GFX3D_LOD_MAX_DERIVATIVE;
+    st.texture[0].span_coord_shift = 32;
+    CHECK(st.perspective && gfx3d_spans_drawn(&st));
+    st.texture[0].span_coord_shift = 8;
+    CHECK(gfx3d_spans_drawn(&st));
     gfx3d_renderer_close(renderer);
 }
 
@@ -7425,6 +7860,8 @@ main(void)
     test_triangles_unchanged_by_spans();
     test_spans_read_their_sums();
     test_spans_share_the_pixel_pipeline();
+    test_spans_sample_as_the_3d_rage();
+    test_span_alpha_mask();
     test_span_states_refused();
     test_guard_drew_spans();
     test_batch_matches_serial();
