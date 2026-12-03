@@ -25,6 +25,7 @@ static void mach64_start_fill(mach64_t *mach64);
 static void mach64_start_line(mach64_t *mach64);
 static void mach64_blit(uint32_t cpu_dat, int count, mach64_t *mach64);
 static void mach64_load_context(mach64_t *mach64);
+static void mach64_rect_pieces(mach64_t *mach64, int n, int staged);
 
 static void
 mach64_recalc_dp_set_engine(mach64_t *mach64)
@@ -519,6 +520,11 @@ mach64_reset_engine(mach64_t *mach64)
     mach64_wait_fifo_idle(mach64);
 
     thread_wait_mutex(mach64->fifo_mutex);
+    /* the host pixels of a row begun, which the engine drew as they came */
+    if (mach64->accel.busy && (mach64->accel.op == OP_RECT) && mach64->accel.row_staged) {
+        mach64_rect_pieces(mach64, mach64->accel.row_staged, 1);
+        mach64_2d_flush(mach64);
+    }
     mach64->accel.busy = 0;
     thread_release_mutex(mach64->fifo_mutex);
 
@@ -528,147 +534,6 @@ mach64_reset_engine(mach64_t *mach64)
 /* DP_*_PIX_WIDTH: 0 mono, 1 4 bpp, 2 8 bpp, 3 15 bpp, 4 16 bpp, 6 32 bpp (RRG 3-39). */
 static const int mach64_width[8] = { WIDTH_1BIT, WIDTH_4BIT, 0, 1, 1, 2, 2, 0 };
 
-/* Pixel access by the draw engine. Width is a mach64_width[] code: 0, 1
-   and 2 are 8, 16 and 32 bits, WIDTH_1BIT and WIDTH_4BIT pack eight and
-   two pixels to the byte, in the order DP_BYTE_PIX_ORDER gives: 0 is from
-   the MSBit (nibble) down, 1 from the LSBit (nibble) up (RRG 3-39). */
-#define READ(addr, dat, width)                                                            \
-    if (width == 0)                                                                       \
-        dat = svga->vram[((addr)) & mach64->vram_mask];                                   \
-    else if (width == 1)                                                                  \
-        dat = *(uint16_t *) &svga->vram[((addr) << 1) & mach64->vram_mask];               \
-    else if (width == 2)                                                                  \
-        dat = *(uint32_t *) &svga->vram[((addr) << 2) & mach64->vram_mask];               \
-    else if (width == WIDTH_4BIT) {                                                       \
-        uint8_t nb_ = svga->vram[((addr) >> 1) & mach64->vram_mask];                      \
-        if (mach64->dp_pix_width & DP_BYTE_PIX_ORDER)                                     \
-            dat = ((addr) & 1) ? (nb_ >> 4) : (nb_ & 0xf);                                \
-        else                                                                              \
-            dat = ((addr) & 1) ? (nb_ & 0xf) : (nb_ >> 4);                                \
-    } else if (mach64->dp_pix_width & DP_BYTE_PIX_ORDER)                                  \
-        dat = (svga->vram[((addr) >> 3) & mach64->vram_mask] >> ((addr) &7)) & 1;         \
-    else                                                                                  \
-        dat = (svga->vram[((addr) >> 3) & mach64->vram_mask] >> (7 - ((addr) &7))) & 1;
-
-#define MIX                                                      \
-    switch (mix ? mach64->accel.mix_fg : mach64->accel.mix_bg) { \
-        case 0x0:                                                \
-            dest_dat = ~dest_dat;                                \
-            break;                                               \
-        case 0x1:                                                \
-            dest_dat = 0;                                        \
-            break;                                               \
-        case 0x2:                                                \
-            dest_dat = 0xffffffff;                               \
-            break;                                               \
-        case 0x3:                                                \
-            break;                                               \
-        case 0x4:                                                \
-            dest_dat = ~src_dat;                                 \
-            break;                                               \
-        case 0x5:                                                \
-            dest_dat = src_dat ^ dest_dat;                       \
-            break;                                               \
-        case 0x6:                                                \
-            dest_dat = ~(src_dat ^ dest_dat);                    \
-            break;                                               \
-        case 0x7:                                                \
-            dest_dat = src_dat;                                  \
-            break;                                               \
-        case 0x8:                                                \
-            dest_dat = ~(src_dat & dest_dat);                    \
-            break;                                               \
-        case 0x9:                                                \
-            dest_dat = ~src_dat | dest_dat;                      \
-            break;                                               \
-        case 0xa:                                                \
-            dest_dat = src_dat | ~dest_dat;                      \
-            break;                                               \
-        case 0xb:                                                \
-            dest_dat = src_dat | dest_dat;                       \
-            break;                                               \
-        case 0xc:                                                \
-            dest_dat = src_dat & dest_dat;                       \
-            break;                                               \
-        case 0xd:                                                \
-            dest_dat = src_dat & ~dest_dat;                      \
-            break;                                               \
-        case 0xe:                                                \
-            dest_dat = ~src_dat & dest_dat;                      \
-            break;                                               \
-        case 0xf:                                                \
-            dest_dat = ~(src_dat | dest_dat);                    \
-            break;                                               \
-        case 0x17:                                               \
-            dest_dat = mach64_mix_avg(mach64, src_dat, dest_dat); \
-            break;                                               \
-        default:                                                 \
-            break;                                               \
-    }
-
-/* MEM_BNDRY_EN (MEM_CNTL bit 18): "all draw engine functions that access
-   the memory below the boundary are inhibited" (Programmer's Guide 2-65). */
-static inline int
-mach64_below_bndry(const mach64_t *mach64, uint32_t addr, int width)
-{
-    uint32_t byte;
-
-    if (!mach64_mem_bndry_en(mach64))
-        return 0;
-    switch (width) {
-        case 0:
-            byte = addr;
-            break;
-        case 1:
-            byte = addr << 1;
-            break;
-        case 2:
-            byte = addr << 2;
-            break;
-        case WIDTH_4BIT:
-            byte = addr >> 1;
-            break;
-        default:
-            byte = addr >> 3;
-            break;
-    }
-    return (byte & mach64->vram_mask) < mach64_mem_bndry(mach64);
-}
-
-#define WRITE(addr, width)                                                                                  \
-    if (mach64_below_bndry(mach64, (addr), (width))) {                                                      \
-    } else if (width == 0) {                                                                                \
-        svga->vram[(addr) &mach64->vram_mask]                = dest_dat;                                    \
-        svga->changedvram[((addr) &mach64->vram_mask) >> 12] = svga->monitor->mon_changeframecount;         \
-    } else if (width == 1) {                                                                                \
-        *(uint16_t *) &svga->vram[((addr) << 1) & mach64->vram_mask] = dest_dat;                            \
-        svga->changedvram[(((addr) << 1) & mach64->vram_mask) >> 12] = svga->monitor->mon_changeframecount; \
-    } else if (width == 2) {                                                                                \
-        *(uint32_t *) &svga->vram[((addr) << 2) & mach64->vram_mask] = dest_dat;                            \
-        svga->changedvram[(((addr) << 2) & mach64->vram_mask) >> 12] = svga->monitor->mon_changeframecount; \
-    } else if (width == WIDTH_4BIT) {                                                                       \
-        uint8_t *nb_ = &svga->vram[((addr) >> 1) & mach64->vram_mask];                                      \
-        int      hi_ = (mach64->dp_pix_width & DP_BYTE_PIX_ORDER) ? ((addr) & 1) : !((addr) & 1);             \
-        if (hi_)                                                                                            \
-            *nb_ = (*nb_ & 0x0f) | ((dest_dat & 0xf) << 4);                                                 \
-        else                                                                                                \
-            *nb_ = (*nb_ & 0xf0) | (dest_dat & 0xf);                                                        \
-        svga->changedvram[(((addr) >> 1) & mach64->vram_mask) >> 12] = svga->monitor->mon_changeframecount; \
-    } else {                                                                                                \
-        if (dest_dat & 1) {                                                                                 \
-            if (mach64->dp_pix_width & DP_BYTE_PIX_ORDER)                                                   \
-                svga->vram[((addr) >> 3) & mach64->vram_mask] |= 1 << ((addr) &7);                          \
-            else                                                                                            \
-                svga->vram[((addr) >> 3) & mach64->vram_mask] |= 1 << (7 - ((addr) &7));                    \
-        } else {                                                                                            \
-            if (mach64->dp_pix_width & DP_BYTE_PIX_ORDER)                                                   \
-                svga->vram[((addr) >> 3) & mach64->vram_mask] &= ~(1 << ((addr) &7));                       \
-            else                                                                                            \
-                svga->vram[((addr) >> 3) & mach64->vram_mask] &= ~(1 << (7 - ((addr) &7)));                 \
-        }                                                                                                   \
-        svga->changedvram[(((addr) >> 3) & mach64->vram_mask) >> 12] = svga->monitor->mon_changeframecount; \
-    }
-
 static inline int
 mach64_sext(uint32_t v, int bits)
 {
@@ -676,7 +541,7 @@ mach64_sext(uint32_t v, int bits)
 }
 
 /* The bits one pixel of this width takes. */
-static int
+int
 mach64_pix_bits(int size)
 {
     switch (size) {
@@ -704,32 +569,6 @@ mach64_offset_pixels(uint32_t off_pitch, int size)
     if (size == WIDTH_4BIT)
         return bytes << 1;
     return bytes >> size;
-}
-
-/* Mix 17h, (DST+SRC)/2: an add whose carry DP_CHAIN_MSK breaks at every '1',
-   and implicitly at the top of each 16 bits, then shifted within each piece
-   (RRG 3-35, 3-37). */
-static uint32_t
-mach64_mix_avg(mach64_t *mach64, uint32_t s, uint32_t d)
-{
-    int      bits  = mach64_pix_bits(mach64->accel.dst_size);
-    uint32_t chain = (mach64->chain_mask & 0x7fff) | 0x8000;
-    uint32_t ret   = 0;
-    int      start = 0;
-
-    if (bits < 16)
-        chain |= 1u << (bits - 1);
-    for (int i = 0; i < ((bits < 16) ? bits : 32); i++) {
-        if (((chain >> (i & 15)) & 1) || (i == ((bits < 16) ? bits : 32) - 1)) {
-            int      w    = i - start + 1;
-            uint32_t m    = (w >= 32) ? 0xffffffff : ((1u << w) - 1);
-            uint32_t sum  = ((s >> start) & m) + ((d >> start) & m);
-
-            ret |= ((sum >> 1) & m) << start;
-            start = i + 1;
-        }
-    }
-    return ret;
 }
 
 /* The pixels a HOST_DATA write of `bits` bits carries, in the order the
@@ -958,9 +797,10 @@ mach64_start_fill(mach64_t *mach64)
     mach64->accel.rot0 = (((((mach64->dst_cntl >> 8) & 7) * 4) + (mach64->accel.dst_x_start & 3)) % 3);
     mach64->accel.rot  = mach64->accel.rot0;
 
-    mach64->accel.poly_draw = 0;
-    mach64->accel.busy      = 1;
-    mach64->accel.op        = OP_RECT;
+    mach64->accel.row_staged = 0;
+    mach64->accel.busy       = 1;
+    mach64->accel.op         = OP_RECT;
+    mach64_2d_begin(mach64, 0);
 
     if (mach64->timing)
         mach64_timing_op(mach64, OP_RECT);
@@ -984,178 +824,100 @@ mach64_start_line(mach64_t *mach64)
 
     mach64->accel.busy = 1;
     mach64->accel.op   = OP_LINE;
+    mach64_2d_begin(mach64, 1);
 
     if (mach64->timing)
         mach64_timing_op(mach64, OP_LINE);
 }
 
-// calculates colour compare function for mach64 blit
-int32_t
-mach64_blit_calc_cmp_clr(mach64_t* mach64, uint32_t src_dat, uint32_t dest_dat)
-{
-    /* A 2D pixel has no texel or scaler source: compares against it are
-       false. */
-    int     keyed   = mach64->accel.clr_cmp_src < 2;
-    int32_t cmp_clr = 0;
+/* The engine's walk (RRG 3-91..3-94). A rectangle's rows go DST_HEIGHT on from DST_Y, each DST_WIDTH pixels on from
+   DST_X, by DST_X_DIR and DST_Y_DIR. Its source column steps with each pixel from SRC_X and wraps at SRC_WIDTH1, or
+   to SRC_X_START at SRC_WIDTH2 under SRC_PATT_ROT_EN, a linear source counting on through the rows; its source row
+   steps with each row from SRC_Y and wraps under SRC_PATT_EN at SRC_HEIGHT1, or to SRC_Y_START at SRC_HEIGHT2. The
+   walk is drawn as gfx3d rectangles (vid_ati_mach64_2d_blit.c): a piece of a row up to where its source wraps, or a
+   block of whole rows across which nothing wraps. */
 
-    switch (mach64->accel.clr_cmp_fn) {
-        case 1: /*TRUE*/
-            cmp_clr = 1;
-            break;
-        case 4: /*SELECTED_CLR != CLR_CMP_CLR*/
-            cmp_clr = keyed && ((((mach64->accel.clr_cmp_src) ? src_dat : dest_dat) & mach64->accel.clr_cmp_mask) != mach64->accel.clr_cmp_clr);
-            break;
-        case 5: /*SELECTED_CLR == CLR_CMP_CLR*/
-            cmp_clr = keyed && ((((mach64->accel.clr_cmp_src) ? src_dat : dest_dat) & mach64->accel.clr_cmp_mask) == mach64->accel.clr_cmp_clr);
-            break;
-        default:
-            break;
-    }
-
-    return cmp_clr;
-}
-
-/* A colour, write mask or pattern byte in packed 24 bpp: the component
-   under the current byte. */
-static uint32_t
-mach64_rot_byte(mach64_t *mach64, uint32_t v)
-{
-    return (v >> (8 * mach64->accel.rot)) & 0xff;
-}
-
-/* One destination pixel of a rectangle fill or blit. host is the host
-   pixel (colour, or the mono bit) for this pixel when the host feeds it.
-   Returns 1 when the operation has finished. */
+/* The mono pattern's bit at (x, y), its column a third of x in packed 24 bpp (PRG 4-7). */
 static int
-mach64_rect_pixel(mach64_t *mach64, uint32_t host)
+mach64_pattern_bit(const mach64_t *mach64, int x, int y)
 {
-    svga_t  *svga    = &mach64->svga;
-    int      rot     = !!(mach64->dst_cntl & DST_24_ROT_EN);
-    int      mix     = 0;
-    uint32_t src_dat = 0;
-    uint32_t dest_dat;
-    uint32_t old_dest_dat;
-    int      dst_x = mach64->accel.dst_x + mach64->accel.dst_x_start;
-    int      dst_y = mach64->accel.dst_y + mach64->accel.dst_y_start;
-    int      src_x, src_y;
-    int      draw = 1;
+    if (mach64->dst_cntl & DST_24_ROT_EN)
+        x = (x - ((x < 0) ? 2 : 0)) / 3;
+    return mach64->accel.pattern[y & 7][x & 7];
+}
 
-    if (mach64->src_cntl & SRC_LINEAR_EN)
-        src_x = mach64->accel.src_x;
-    else
-        src_x = mach64->accel.src_x + mach64->accel.src_x_start;
-    src_y = mach64->accel.src_y + mach64->accel.src_y_start;
+/* The source column past a wrap. */
+static void
+mach64_source_x_wrap(mach64_t *mach64)
+{
+    mach64->accel.src_x = 0;
+    if ((mach64->src_cntl & (SRC_PATT_ROT_EN | SRC_PATT_EN)) == (SRC_PATT_ROT_EN | SRC_PATT_EN)) {
+        mach64->accel.src_x_start = mach64_sext((mach64->src_y_x_start >> 16) & 0x1fff, 13);
+        mach64->accel.src_x_count = mach64->accel.src_width2;
+    } else
+        mach64->accel.src_x_count = mach64->accel.src_width1;
+}
 
-    switch (mach64->accel.source_mix) {
-        case MONO_SRC_HOST:
-            mix = host & 1;
-            break;
-        case MONO_SRC_PAT:
-            if (rot)
-                mix = mach64->accel.pattern[dst_y & 7][((dst_x - ((dst_x < 0) ? 2 : 0)) / 3) & 7];
-            else
-                mix = mach64->accel.pattern[dst_y & 7][dst_x & 7];
-            break;
-        case MONO_SRC_1:
-            mix = 1;
-            break;
-        case MONO_SRC_BLITSRC:
-            if (mach64->src_cntl & SRC_LINEAR_EN) {
-                READ(mach64->accel.src_offset + src_x, mix, WIDTH_1BIT);
-            } else {
-                READ(mach64->accel.src_offset + (src_y * mach64->accel.src_pitch) + src_x, mix, WIDTH_1BIT);
-            }
-            break;
-        default:
-            break;
-    }
+/* Adds the pieces of the next n pixels of the engine's row, the source stepped past them. Their host values and mono
+   bits are staged by column in the row when staged; else the mono pattern's bits are staged here, where the blit
+   stages them. */
+static void
+mach64_rect_pieces(mach64_t *mach64, int n, int staged)
+{
+    const int linear   = !!(mach64->src_cntl & SRC_LINEAR_EN);
+    const int xinc     = mach64->accel.xinc;
+    const int y        = mach64->accel.dst_y_start + mach64->accel.dst_y;
+    const int row_left = (xinc > 0) ? mach64->accel.dst_x_start : (mach64->accel.dst_x_start - mach64->accel.dst_width + 1);
 
-    /* Polygon fill: the boundary source toggles the fill, both edges drawn
-       (PRG 2-43); on the CT, DST_POLYGON_RTEDGE_DIS leaves the right one
-       out (RRG 3-46). */
-    if (mach64->dst_cntl & DST_POLYGON_EN) {
-        int bound;
-        int was = mach64->accel.poly_draw;
+    while (n > 0) {
+        const int first = mach64->accel.dst_x_start + mach64->accel.dst_x;
+        int       run   = n;
+        int       left;
+        int       u;
+        int       at = 0;
 
-        READ(mach64->accel.poly_offset + (src_y * mach64->accel.src_pitch) + src_x, bound, WIDTH_1BIT);
-        if (bound)
-            mach64->accel.poly_draw = !mach64->accel.poly_draw;
-        draw = was || mach64->accel.poly_draw;
-        if (bound && was && !mach64->accel.poly_draw && mach64->chip->gui_ct && (mach64->dst_cntl & DST_POLYGON_RTEDGE_DIS))
-            draw = 0;
-    }
-
-    if (draw && (dst_x >= mach64->accel.sc_left) && (dst_x <= mach64->accel.sc_right) &&
-        (dst_y >= mach64->accel.sc_top) && (dst_y <= mach64->accel.sc_bottom)) {
-        switch (mix ? mach64->accel.source_fg : mach64->accel.source_bg) {
-            case SRC_HOST:
-                src_dat = host;
-                break;
-            case SRC_BLITSRC:
-                if (mach64->accel.src_size == 0 && mach64->chip->gui_vtb && (mach64->src_cntl & SRC_8x8x8_BRUSH))
-                    src_dat = mach64->accel.pattern_clr8x8[dst_y & 7][dst_x & 7];
-                else if (mach64->src_cntl & SRC_LINEAR_EN) {
-                    READ(mach64->accel.src_offset + src_x, src_dat, mach64->accel.src_size);
-                } else {
-                    READ(mach64->accel.src_offset + (src_y * mach64->accel.src_pitch) + src_x, src_dat, mach64->accel.src_size);
-                }
-                break;
-            case SRC_FG:
-                src_dat = rot ? mach64_rot_byte(mach64, mach64->accel.dp_frgd_clr) : mach64->accel.dp_frgd_clr;
-                break;
-            case SRC_BG:
-                src_dat = rot ? mach64_rot_byte(mach64, mach64->accel.dp_bkgd_clr) : mach64->accel.dp_bkgd_clr;
-                break;
-            case SRC_PAT:
-                if (mach64->pat_cntl & 2)
-                    src_dat = mach64->accel.pattern_clr4x2[dst_y & 1][dst_x & 3];
-                else if (mach64->pat_cntl & 4)
-                    src_dat = mach64->accel.pattern_clr8x1[dst_x & 7];
-                break;
-            default:
-                break;
+        if (!linear && (mach64->accel.src_x_count < run))
+            run = (mach64->accel.src_x_count > 0) ? mach64->accel.src_x_count : 1;
+        left = (xinc > 0) ? first : (first - run + 1);
+        if (linear) /* counting up as the destination walks either way */
+            u = mach64->accel.src_x + ((xinc > 0) ? 0 : (run - 1));
+        else
+            u = mach64->accel.src_x_start + mach64->accel.src_x + (left - first);
+        if (staged)
+            at = left - row_left;
+        else if (mach64->batch2d->stage_bits) {
+            if (!mach64_2d_room(mach64, (unsigned int) run))
+                mach64_2d_flush(mach64);
+            at = (int) mach64->batch2d->staged;
+            for (int k = 0; k < run; k++)
+                mach64_2d_stage(mach64, (unsigned int) (at + k), 0, mach64_pattern_bit(mach64, left + k, y));
         }
-
-        READ(mach64->accel.dst_offset + (dst_y * mach64->accel.dst_pitch) + dst_x, dest_dat, mach64->accel.dst_size);
-
-        if (!mach64_blit_calc_cmp_clr(mach64, src_dat, dest_dat)) {
-            uint32_t wm = rot ? mach64_rot_byte(mach64, mach64->accel.write_mask) : mach64->accel.write_mask;
-
-            old_dest_dat = dest_dat;
-            MIX
-            dest_dat = (dest_dat & wm) | (old_dest_dat & ~wm);
-        }
-
-        WRITE(mach64->accel.dst_offset + (dst_y * mach64->accel.dst_pitch) + dst_x, mach64->accel.dst_size);
-    }
-
-    /* Next pixel: the source trajectory, then the destination. */
-    if (mach64->src_cntl & SRC_LINEAR_EN)
-        mach64->accel.src_x++;
-    else {
-        mach64->accel.src_x += mach64->accel.xinc;
-        if (--mach64->accel.src_x_count <= 0) {
-            mach64->accel.src_x = 0;
-            if ((mach64->src_cntl & (SRC_PATT_ROT_EN | SRC_PATT_EN)) == (SRC_PATT_ROT_EN | SRC_PATT_EN)) {
-                mach64->accel.src_x_start = mach64_sext((mach64->src_y_x_start >> 16) & 0x1fff, 13);
-                mach64->accel.src_x_count = mach64->accel.src_width2;
-            } else
-                mach64->accel.src_x_count = mach64->accel.src_width1;
+        mach64_2d_rect(mach64, left, y, left + run, y + 1, u, mach64->accel.src_y_start + mach64->accel.src_y, at);
+        mach64->accel.dst_x += run * xinc;
+        mach64->accel.x_count -= run;
+        n -= run;
+        if (linear)
+            mach64->accel.src_x += run;
+        else {
+            mach64->accel.src_x += run * xinc;
+            mach64->accel.src_x_count -= run;
+            if (mach64->accel.src_x_count <= 0)
+                mach64_source_x_wrap(mach64);
         }
     }
-    mach64->accel.dst_x += mach64->accel.xinc;
-    mach64->accel.rot = (mach64->accel.xinc > 0) ? ((mach64->accel.rot + 1) % 3) : ((mach64->accel.rot + 2) % 3);
+}
 
-    if (--mach64->accel.x_count > 0)
-        return 0;
-
-    /* End of a row. */
+/* Past a row: the next, or the operation's end and its side effects. */
+static void
+mach64_rect_row_end(mach64_t *mach64)
+{
     mach64->accel.x_count = mach64->accel.dst_width;
     mach64->accel.rot     = mach64->accel.rot0;
     mach64->accel.dst_x   = 0;
     mach64->accel.dst_y += mach64->accel.yinc;
     mach64->accel.src_x_start = mach64_sext((mach64->src_y_x >> 16) & 0x1fff, 13);
     mach64->accel.src_x_count = (mach64->src_cntl & SRC_LINEAR_EN) ? 0x7ffffff : mach64->accel.src_width1;
+    mach64->accel.row_staged  = 0;
 
     if (mach64->src_cntl & SRC_LINEAR_EN) {
         /* SRC_BYTE_ALIGN: a 1 bpp or 4 bpp linear source skips to the next
@@ -1184,12 +946,11 @@ mach64_rect_pixel(mach64_t *mach64, uint32_t host)
         }
     }
 
-    mach64->accel.poly_draw = 0;
     /* HOST_BYTE_ALIGN: the rest of the current host byte is skipped. */
     mach64->accel.row_ended = 1;
 
     if (--mach64->accel.dst_height > 0)
-        return 0;
+        return;
 
     /*Blit finished*/
     mach64_log("mach64 blit finished\n");
@@ -1206,41 +967,81 @@ mach64_rect_pixel(mach64_t *mach64, uint32_t host)
 
         mach64->dst_y_x = (mach64->dst_y_x & 0x1fff0000) | ((uint32_t) y & 0x7fff);
     }
+}
+
+/* Whole rows from the engine's place, as many as its source row walks without a wrap, as one rectangle: of a
+   source whose column wraps not within a row and that is not linear, its mono bits not staged. */
+static int
+mach64_rect_block(mach64_t *mach64)
+{
+    const int width = mach64->accel.dst_width;
+    int       rows  = mach64->accel.dst_height;
+    int       left;
+    int       first;
+    int       last;
+
+    if ((mach64->src_cntl & SRC_LINEAR_EN) || (mach64->accel.x_count != width) || (mach64->accel.src_width1 < width)
+        || (mach64->accel.src_x_count < width) || mach64->batch2d->stage_bits)
+        return 0;
+    if ((mach64->src_cntl & SRC_PATT_EN) && (mach64->accel.src_y_count < rows))
+        rows = (mach64->accel.src_y_count > 0) ? mach64->accel.src_y_count : 1;
+    left  = (mach64->accel.xinc > 0) ? mach64->accel.dst_x_start : (mach64->accel.dst_x_start - width + 1);
+    first = mach64->accel.dst_y_start + mach64->accel.dst_y;
+    last  = first + (rows - 1) * mach64->accel.yinc;
+    mach64_2d_rect(mach64, left, (first < last) ? first : last, left + width, ((first < last) ? last : first) + 1,
+                   mach64->accel.src_x_start + (left - mach64->accel.dst_x_start),
+                   mach64->accel.src_y_start + mach64->accel.src_y + (((first < last) ? first : last) - first), 0);
+    while (rows--) {
+        mach64->accel.x_count = 0;
+        mach64_rect_row_end(mach64);
+    }
     return 1;
 }
 
-/* One pixel of a Bresenham line. There is no 24 bpp line: "the line draw
-   engine does not function in 24bpp packed mode" (PRG 4-7). The source
-   is rectangular and never advances in Y; its X goes by SRC_LINE_X_DIR
-   (RRG 3-86, 3-87). Returns 1 when the line has finished. */
-static int
+/* The rest of a rectangle that reads no host data. */
+static void
+mach64_rect_run(mach64_t *mach64)
+{
+    while (mach64->accel.busy)
+        if (!mach64_rect_block(mach64)) {
+            mach64_rect_pieces(mach64, mach64->accel.x_count, 0);
+            mach64_rect_row_end(mach64);
+        }
+    mach64_2d_flush(mach64);
+}
+
+/* A host pixel of a rectangle, staged by its column, with the mono bit it gives or the mono pattern's: the row is
+   drawn once it is whole. */
+static void
+mach64_rect_host(mach64_t *mach64, uint32_t host)
+{
+    const int m   = mach64->accel.row_staged++;
+    const int x   = mach64->accel.dst_x_start + m * mach64->accel.xinc;
+    const int y   = mach64->accel.dst_y_start + mach64->accel.dst_y;
+    int       bit = 0;
+
+    if (mach64->accel.source_mix == MONO_SRC_HOST)
+        bit = host & 1;
+    else if (mach64->accel.source_mix == MONO_SRC_PAT)
+        bit = mach64_pattern_bit(mach64, x, y);
+    mach64_2d_stage(mach64, (unsigned int) ((mach64->accel.xinc > 0) ? m : (mach64->accel.dst_width - 1 - m)), host, bit);
+    if (mach64->accel.row_staged < mach64->accel.dst_width)
+        return;
+    mach64_rect_pieces(mach64, mach64->accel.x_count, 1);
+    mach64_2d_flush(mach64);
+    mach64_rect_row_end(mach64);
+}
+
+/* One pixel of a Bresenham line, a rectangle of its own. There is no 24 bpp line: "the line draw engine does not
+   function in 24bpp packed mode" (PRG 4-7). The source is rectangular and never advances in Y; its X goes by
+   SRC_LINE_X_DIR (RRG 3-86, 3-87). The mono pattern's bit is staged, at the walked pixel, which a polygon outline
+   draws at the left scissor when it lies left of it. */
+static void
 mach64_line_pixel(mach64_t *mach64, uint32_t host)
 {
-    svga_t  *svga    = &mach64->svga;
-    int      mix     = 0;
-    uint32_t src_dat = 0;
-    uint32_t dest_dat;
-    uint32_t old_dest_dat;
-    int      err_pos = (mach64->accel.err > 0) || ((mach64->accel.err == 0) && !(mach64->dst_cntl & DST_BRES_SIGN));
-    int      draw    = 1;
-    int      dx      = mach64->accel.dst_x;
-
-    switch (mach64->accel.source_mix) {
-        case MONO_SRC_HOST:
-            mix = host & 1;
-            break;
-        case MONO_SRC_PAT:
-            mix = mach64->accel.pattern[mach64->accel.dst_y & 7][mach64->accel.dst_x & 7];
-            break;
-        case MONO_SRC_1:
-            mix = 1;
-            break;
-        case MONO_SRC_BLITSRC:
-            READ(mach64->accel.src_offset + (mach64->accel.src_y * mach64->accel.src_pitch) + mach64->accel.src_x, mix, WIDTH_1BIT);
-            break;
-        default:
-            break;
-    }
+    const int err_pos = (mach64->accel.err > 0) || ((mach64->accel.err == 0) && !(mach64->dst_cntl & DST_BRES_SIGN));
+    int       draw    = 1;
+    int       dx      = mach64->accel.dst_x;
 
     /* Polygon outline: one pixel a scan line, none for horizontal lines,
        saturated to the left scissor (RRG 3-47). */
@@ -1253,44 +1054,20 @@ mach64_line_pixel(mach64_t *mach64, uint32_t host)
     if ((mach64->accel.x_count == 1) && !(mach64->dst_cntl & DST_LAST_PEL))
         draw = 0;
 
-    if (draw && (dx >= mach64->accel.sc_left) && (dx <= mach64->accel.sc_right) &&
-        (mach64->accel.dst_y >= mach64->accel.sc_top) && (mach64->accel.dst_y <= mach64->accel.sc_bottom)) {
-        switch (mix ? mach64->accel.source_fg : mach64->accel.source_bg) {
-            case SRC_HOST:
-                src_dat = host;
-                break;
-            case SRC_BLITSRC:
-                if (mach64->accel.src_size == 0 && mach64->chip->gui_vtb && (mach64->src_cntl & SRC_8x8x8_BRUSH))
-                    src_dat = mach64->accel.pattern_clr8x8[mach64->accel.dst_y & 7][dx & 7];
-                else {
-                    READ(mach64->accel.src_offset + (mach64->accel.src_y * mach64->accel.src_pitch) + mach64->accel.src_x, src_dat, mach64->accel.src_size);
-                }
-                break;
-            case SRC_FG:
-                src_dat = mach64->accel.dp_frgd_clr;
-                break;
-            case SRC_BG:
-                src_dat = mach64->accel.dp_bkgd_clr;
-                break;
-            case SRC_PAT:
-                if (mach64->pat_cntl & 2)
-                    src_dat = mach64->accel.pattern_clr4x2[mach64->accel.dst_y & 1][dx & 3];
-                else if (mach64->pat_cntl & 4)
-                    src_dat = mach64->accel.pattern_clr8x1[dx & 7];
-                break;
-            default:
-                break;
-        }
+    if (draw) {
+        int          bit = 0;
+        unsigned int at;
 
-        READ(mach64->accel.dst_offset + (mach64->accel.dst_y * mach64->accel.dst_pitch) + dx, dest_dat, mach64->accel.dst_size);
-
-        if (!mach64_blit_calc_cmp_clr(mach64, src_dat, dest_dat)) {
-            old_dest_dat = dest_dat;
-            MIX
-            dest_dat = (dest_dat & mach64->accel.write_mask) | (old_dest_dat & ~mach64->accel.write_mask);
-        }
-
-        WRITE(mach64->accel.dst_offset + (mach64->accel.dst_y * mach64->accel.dst_pitch) + dx, mach64->accel.dst_size);
+        if (mach64->accel.source_mix == MONO_SRC_HOST)
+            bit = host & 1;
+        else if (mach64->accel.source_mix == MONO_SRC_PAT)
+            bit = mach64->accel.pattern[mach64->accel.dst_y & 7][mach64->accel.dst_x & 7];
+        if (!mach64_2d_room(mach64, 1))
+            mach64_2d_flush(mach64);
+        at = mach64->batch2d->staged;
+        mach64_2d_stage(mach64, at, host, bit);
+        mach64_2d_rect(mach64, dx, mach64->accel.dst_y, dx + 1, mach64->accel.dst_y + 1, mach64->accel.src_x, mach64->accel.src_y,
+                       (int) at);
     }
 
     if (--mach64->accel.x_count <= 0) {
@@ -1298,7 +1075,7 @@ mach64_line_pixel(mach64_t *mach64, uint32_t host)
         mach64_log("mach64 line finished\n");
         mach64->accel.busy = 0;
         mach64->dst_y_x    = (((uint32_t) mach64->accel.dst_x & 0x1fff) << 16) | ((uint32_t) mach64->accel.dst_y & 0x7fff);
-        return 1;
+        return;
     }
 
     mach64->accel.src_x += (mach64->src_cntl & SRC_LINE_X_DIR) ? 1 : -1;
@@ -1317,15 +1094,16 @@ mach64_line_pixel(mach64_t *mach64, uint32_t host)
         } else
             mach64->accel.err += mach64->accel.inc;
     }
-    return 0;
 }
 
-static int
+/* A pixel of the operation under way, with its host pixel. */
+static void
 mach64_pixel(mach64_t *mach64, uint32_t host)
 {
     if (mach64->accel.op == OP_LINE)
-        return mach64_line_pixel(mach64, host);
-    return mach64_rect_pixel(mach64, host);
+        mach64_line_pixel(mach64, host);
+    else
+        mach64_rect_host(mach64, host);
 }
 
 /* Runs the operation under way. count is -1 when nothing comes from the
@@ -1344,10 +1122,13 @@ mach64_blit(uint32_t cpu_dat, int count, mach64_t *mach64)
         return;
     }
 
-    mach64_vram_access_all(mach64);
     if (count == -1) {
-        while (mach64->accel.busy && !mach64_pixel(mach64, 0))
-            ;
+        if ((mach64->accel.op == OP_RECT) && !mach64->accel.source_host)
+            mach64_rect_run(mach64);
+        else
+            while (mach64->accel.busy)
+                mach64_pixel(mach64, 0);
+        mach64_2d_flush(mach64);
         return;
     }
 
@@ -1378,6 +1159,8 @@ mach64_blit(uint32_t cpu_dat, int count, mach64_t *mach64)
         } else
             mach64_pixel(mach64, pix[i]);
     }
+    if (mach64->accel.op == OP_LINE)
+        mach64_2d_flush(mach64);
 }
 
 /* Loads a context from the save area and runs its command: 1 load only,

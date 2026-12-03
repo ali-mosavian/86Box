@@ -95,6 +95,73 @@ thread_release_mutex(mutex_t *mutex)
     return 1;
 }
 
+/* No thread draws here: gfx3d draws on the thread that calls it. */
+thread_t *
+thread_create_named(void (*thread_func)(void *param), void *param, const char *name)
+{
+    (void) thread_func;
+    (void) param;
+    (void) name;
+    return NULL;
+}
+
+int
+thread_wait(thread_t *thread)
+{
+    (void) thread;
+    return 0;
+}
+
+event_t *
+thread_create_event(void)
+{
+    return calloc(1, 1);
+}
+
+void
+thread_destroy_event(event_t *event)
+{
+    free(event);
+}
+
+mutex_t *
+thread_create_mutex(void)
+{
+    return calloc(1, 1);
+}
+
+void
+thread_close_mutex(mutex_t *mutex)
+{
+    free(mutex);
+}
+
+void
+fatal(const char *fmt, ...)
+{
+    (void) fmt;
+    abort();
+}
+
+/* Nor AGP memory, which the 3D engine's textures alone read. */
+uint8_t *ram;
+
+const uint8_t *
+agpgart_bus_ptr(uint32_t addr, uint32_t len)
+{
+    (void) addr;
+    (void) len;
+    return NULL;
+}
+
+void
+dma_bm_read(uint32_t addr, uint8_t *dst, uint32_t len, int transfer_size)
+{
+    (void) addr;
+    (void) transfer_size;
+    memset(dst, 0, len);
+}
+
 uint64_t
 plat_timer_read(void)
 {
@@ -139,21 +206,6 @@ mach64_ragepro_gui_write(mach64_t *mach64, uint32_t addr, uint32_t val, uint32_t
     return 0;
 }
 
-/* Nor a triangle pipeline. */
-void
-mach64_gfx3d_access(mach64_gfx3d_t *g, uint32_t addr, uint32_t size)
-{
-    (void) g;
-    (void) addr;
-    (void) size;
-}
-
-void
-mach64_gfx3d_idle(mach64_gfx3d_t *g)
-{
-    (void) g;
-}
-
 static mach64_t *
 card_create(void)
 {
@@ -172,12 +224,16 @@ card_create(void)
     mach64->vram_size = VRAM_SIZE >> 20;
     mach64->vram_mask = VRAM_SIZE - 1;
     mach64->chip      = &rage2p_chip;
+    mach64->gfx3d     = mach64_gfx3d_init(mach64); /* the 2D engine draws through it */
+    mach64_2d_init(mach64);
     return mach64;
 }
 
 static void
 card_close(mach64_t *mach64)
 {
+    mach64_2d_close(mach64);
+    mach64_gfx3d_close(mach64->gfx3d);
     mach64_timing_close(mach64->timing);
     free(mach64->svga.monitor);
     free(mach64->svga.changedvram);
@@ -341,6 +397,168 @@ key_tests(void)
         CHECK(!wrong, "color compare, %s: %d pixels wrong", c->name, wrong);
         CHECK(!mach64->accel.busy && (mach64->fifo_read_idx == mach64->fifo_write_idx),
               "color compare, %s: the engine did not finish", c->name);
+        card_close(mach64);
+    }
+}
+
+/* The engine set up for a draw at 8 bpp into rows of 8 pixels at 0, the scissors open, S stored. */
+static void
+draw_setup(mach64_t *mach64, uint32_t dp_src, uint32_t dst_cntl)
+{
+    write_reg(mach64, 0x100, 1 << 22);    /* DST_OFF_PITCH: 0, 8 pixels */
+    write_reg(mach64, 0x2d0, 0x00020202); /* DP_PIX_WIDTH: 8 bpp, host 8 bpp */
+    write_reg(mach64, 0x2a8, 0x0fff0000); /* SC_LEFT_RIGHT */
+    write_reg(mach64, 0x2b4, 0x3fff0000); /* SC_TOP_BOTTOM */
+    write_reg(mach64, 0x2c8, 0xffffffff); /* DP_WRITE_MASK */
+    write_reg(mach64, 0x2d4, 0x00070007); /* DP_MIX: S */
+    write_reg(mach64, 0x308, 0);          /* CLR_CMP_CNTL */
+    write_reg(mach64, 0x2d8, dp_src);
+    write_reg(mach64, 0x130, dst_cntl);
+}
+
+/* Whether the bytes at addr are those expected; logs the first that is not. */
+static int
+draw_bytes(const mach64_t *mach64, const char *name, uint32_t addr, const uint8_t *expected, int n)
+{
+    for (int i = 0; i < n; i++)
+        if (mach64->svga.vram[addr + i] != expected[i]) {
+            fprintf(stderr, "2D draw, %s: byte %d is %02x, not %02x\n", name, i, mach64->svga.vram[addr + i], expected[i]);
+            return 0;
+        }
+    return 1;
+}
+
+/* What the 2D engine draws, byte for byte (RRG 3-35..3-94, PRG 2-35..2-43, 4-7):
+   - the mono pattern as PAT_CNTL last latched it, which a write of PAT_REG0 with the pattern off leaves;
+   - a source column that wraps at SRC_WIDTH1 without SRC_PATT_EN;
+   - packed 24 bpp: FRGD_CLR's and BKGD_CLR's component under each byte from DST_24_ROT, the write mask's alike, the
+     mono pattern's column a third of x;
+   - mono host data under HOST_BYTE_ALIGN, each row from a byte of its own;
+   - a polygon row between boundary bits at 2 and 6, both edges;
+   - a line without its last pixel;
+   - mix 17h, (1 + 80h) / 2. */
+static void
+draw_tests(void)
+{
+    mach64_t *mach64;
+
+    {
+        static const uint8_t row[8] = { 0xaa, 0xaa, 0xaa, 0xaa, 0x11, 0x11, 0x11, 0x11 };
+
+        mach64 = card_create();
+        draw_setup(mach64, 0x00010100, 3); /* the mono pattern picks FRGD_CLR or BKGD_CLR */
+        write_reg(mach64, 0x2c4, 0xaa);
+        write_reg(mach64, 0x2c0, 0x11);
+        write_reg(mach64, 0x280, 0xf0); /* row 0: pixels 0-3 */
+        write_reg(mach64, 0x284, 0);
+        write_reg(mach64, 0x288, 1);
+        write_reg(mach64, 0x10c, 0);
+        write_reg(mach64, 0x118, (8 << 16) | 1);
+        write_reg(mach64, 0x288, 0);    /* the pattern off */
+        write_reg(mach64, 0x280, 0x0f); /* not latched */
+        write_reg(mach64, 0x10c, 8);
+        write_reg(mach64, 0x118, (8 << 16) | 1);
+        fifo_run(mach64);
+        CHECK(draw_bytes(mach64, "mono pattern", 0, row, 8) && draw_bytes(mach64, "mono pattern latched", 64, row, 8),
+              "2D draw: the mono pattern");
+        card_close(mach64);
+    }
+    {
+        static const uint8_t row[8] = { 1, 2, 3, 1, 2, 3, 1, 2 };
+
+        mach64 = card_create();
+        draw_setup(mach64, 0x00000300, 3); /* the blit source */
+        for (int i = 0; i < 8; i++)
+            mach64->svga.vram[256 + i] = (uint8_t) (i + 1);
+        write_reg(mach64, 0x180, (256 / 8) | (1 << 22)); /* SRC_OFF_PITCH */
+        write_reg(mach64, 0x18c, 0);
+        write_reg(mach64, 0x198, (3 << 16) | 1); /* SRC_WIDTH1 3 */
+        write_reg(mach64, 0x1b4, 0);
+        write_reg(mach64, 0x10c, 0);
+        write_reg(mach64, 0x118, (8 << 16) | 1);
+        fifo_run(mach64);
+        CHECK(draw_bytes(mach64, "source wrap", 0, row, 8), "2D draw: a source wrapping at SRC_WIDTH1");
+        card_close(mach64);
+    }
+    {
+        static const uint8_t row[6]    = { 0x11, 0x22, 0x33, 0x44, 0x55, 0x66 };
+        static const uint8_t masked[6] = { 0x11, 0x00, 0x33, 0x11, 0x00, 0x33 };
+
+        mach64 = card_create();
+        draw_setup(mach64, 0x00010100, 3 | 0x80); /* packed 24 bpp, the mono pattern picking */
+        write_reg(mach64, 0x2c4, 0x00332211);
+        write_reg(mach64, 0x2c0, 0x00665544);
+        write_reg(mach64, 0x280, 0x80); /* column 0: pixels 0-2 */
+        write_reg(mach64, 0x284, 0);
+        write_reg(mach64, 0x288, 1);
+        write_reg(mach64, 0x10c, 0);
+        write_reg(mach64, 0x118, (6 << 16) | 1);
+        draw_setup(mach64, 0x00000100, 3 | 0x80); /* FRGD_CLR through a write mask of its components 0 and 2 */
+        write_reg(mach64, 0x2c8, 0x00ff00ff);
+        write_reg(mach64, 0x10c, 8);
+        write_reg(mach64, 0x118, (6 << 16) | 1);
+        fifo_run(mach64);
+        CHECK(draw_bytes(mach64, "packed 24 bpp", 0, row, 6) && draw_bytes(mach64, "packed 24 bpp, masked", 64, masked, 6),
+              "2D draw: packed 24 bpp");
+        card_close(mach64);
+    }
+    {
+        static const uint8_t rows[2][3] = {
+            { 0xaa, 0xaa, 0xaa },
+            { 0xaa, 0x11, 0xaa }
+        };
+
+        mach64 = card_create();
+        draw_setup(mach64, 0x00020100, 3);    /* host bits pick FRGD_CLR or BKGD_CLR */
+        write_reg(mach64, 0x2d0, 0x00000202); /* host 1 bpp */
+        write_reg(mach64, 0x240, 1);          /* HOST_BYTE_ALIGN */
+        write_reg(mach64, 0x2c4, 0xaa);
+        write_reg(mach64, 0x2c0, 0x11);
+        write_reg(mach64, 0x10c, 0);
+        write_reg(mach64, 0x118, (3 << 16) | 2);
+        write_reg(mach64, 0x200, 0x0000a0e5); /* rows from bytes E5h and A0h, MSB first */
+        fifo_run(mach64);
+        CHECK(draw_bytes(mach64, "host bits", 0, rows[0], 3) && draw_bytes(mach64, "host bits, byte aligned", 8, rows[1], 3),
+              "2D draw: mono host data");
+        card_close(mach64);
+    }
+    {
+        static const uint8_t row[8] = { 0, 0, 0x77, 0x77, 0x77, 0x77, 0x77, 0 };
+
+        mach64 = card_create();
+        draw_setup(mach64, 0x00000100, 3 | 0x40); /* a polygon fill */
+        mach64->svga.vram[512] = 0x22;
+        write_reg(mach64, 0x180, (512 / 8) | (1 << 22));
+        write_reg(mach64, 0x18c, 0);
+        write_reg(mach64, 0x198, (8 << 16) | 1);
+        write_reg(mach64, 0x1b4, 0);
+        write_reg(mach64, 0x2c4, 0x77);
+        write_reg(mach64, 0x10c, 0);
+        write_reg(mach64, 0x118, (8 << 16) | 1);
+        fifo_run(mach64);
+        CHECK(draw_bytes(mach64, "polygon", 0, row, 8), "2D draw: a polygon row");
+        card_close(mach64);
+    }
+    {
+        static const uint8_t row[8] = { 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0 };
+        static const uint8_t avg[1] = { 0x40 };
+
+        mach64 = card_create();
+        draw_setup(mach64, 0x00000100, 3); /* a line along x, its error never positive */
+        write_reg(mach64, 0x2c4, 0x99);
+        write_reg(mach64, 0x10c, 0);
+        write_reg(mach64, 0x124, 0x3ffff);
+        write_reg(mach64, 0x128, 0);
+        write_reg(mach64, 0x12c, 0);
+        write_reg(mach64, 0x120, 8);
+        mach64->svga.vram[64] = 0x80;
+        write_reg(mach64, 0x2d4, 0x00170007); /* mix 17h */
+        write_reg(mach64, 0x2cc, 0);
+        write_reg(mach64, 0x2c4, 0x01);
+        write_reg(mach64, 0x10c, 8);
+        write_reg(mach64, 0x118, (1 << 16) | 1);
+        fifo_run(mach64);
+        CHECK(draw_bytes(mach64, "line", 0, row, 8) && draw_bytes(mach64, "mix 17h", 64, avg, 1), "2D draw: a line and mix 17h");
         card_close(mach64);
     }
 }
@@ -1219,6 +1437,7 @@ int
 main(void)
 {
     key_tests();
+    draw_tests();
     host_data_cut_tests();
     extended_raw_format_tests();
     brush_8x8x8_tests();
