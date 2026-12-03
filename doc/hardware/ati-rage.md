@@ -146,6 +146,25 @@ COLOR_OVERRIDE (SCALE_3D_CNTL bit 13) works only with TEX_MAP_AEN
 the texel gives only its alpha. On the Rage Pro the same bit is
 ALPHA_BLEND_SAT.
 
+## Drawing
+
+The engine's trapezoids and 3D lines go through gfx3d's spans: the edges
+are walked here, and each scan line goes to gfx3d with its interpolators at
+its first pixel in the chip's own fixed point. Colour reads S.8.12 and depth
+S.16.12, a field 0 where its top bit is set. S and T are second order, and
+the level of detail comes from the largest derivative. Spans draw on the
+emulation thread; the render threads option sets the Rage Pro's triangles.
+
+Drawing the old row code and the spans on 24,000 random register states
+leaves these differences:
+- A Y8 destination packs as gfx3d's Y8, 77/151/28, not 77/150/29. A
+  pseudo-colour destination blends with its RGB332 value, not the DAC
+  palette's. The Rage Pro does the same.
+- A texel key with bits above the texel's width matches on its low bits.
+  The old code never matched one.
+- With DP_SRC's constant colour, a destination colour key and X error
+  diffusion together, a pixel the key hides does not carry the diffusion on.
+
 ## Driver behaviour
 
 What guest software does with the 3D Rage and Rage II, by OS and program.
@@ -223,7 +242,7 @@ The Direct3D HAL depends on behaviour the guide does not document:
 ## Validation
 
 The Mach64 accelerator tests cover the original GT overlay as well as VT2
-and GT-B. The 3D suite runs against both GT and GT-B (2202 draw cases).
+and GT-B. The 3D suite runs against both GT and GT-B (2216 draw cases).
 Standalone cards have also reached the PCV-90 BIOS screen, with PCI revision
 40/9a and the auxiliary BAR absent/present respectively. Headless startup
 has been verified with the Qt 5 static Windows build. Live MMIO checks
