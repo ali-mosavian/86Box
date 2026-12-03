@@ -216,7 +216,7 @@ typedef struct surface_t {
     rect_t         reach;         /* colour: what batches drawn into it reached; kept when the copy is dropped */
     int            width, height;
     int            dirty;      /* drawn since video memory last matched */
-    rect_t         drawn;      /* what was drawn into it since then, which a read-back takes; empty when not dirty */
+    rect_t         drawn;      /* what was drawn into it that no read-back has taken; empty with none, or one in flight */
     int            blended;    /* blended into since the upload: the copy holds what memory will not */
     uint32_t       write_mask; /* every colour write mask drawn with since the upload */
     unsigned int   used;       /* epoch of the last use */
@@ -901,13 +901,14 @@ drop(surface_t *s)
     s->write_mask                                                   = 0;
 }
 
-/* Whether a write-back over range, or over everything when it is NULL, takes the copy. */
+/* Whether a write-back over range, or over everything when it is NULL, takes the copy: one that holds drawing no
+   read-back has taken. */
 static int
 selected(const surface_t *s, const span_t *range)
 {
     const span_t ss = surface_span(s, &s->valid);
 
-    return s->in_use && s->dirty && !rect_empty(&s->valid) && (!range || span_overlaps(&ss, range));
+    return s->in_use && !rect_empty(&s->drawn) && (!range || span_overlaps(&ss, range));
 }
 
 /* Marks r of the copy drawn into: video memory lacks it until a read-back. */
@@ -936,16 +937,27 @@ read_back(gpu_t *v, const span_t *range, uint8_t **bytes, size_t *size, pending_
     if (!p->n || !reserve(bytes, size, total))
         p->n = 0;
     for (int k = 0; k < p->n; k++) {
-        const surface_t *s = p->surface[k];
+        surface_t *s = p->surface[k];
 
         v->device->download(v->dev, s->image, &p->r[k], *bytes + p->at[k]);
         if (!s->is_depth)
             v->device->download(v->dev, s->written, &p->r[k], *bytes + p->at[k] + readback_size(s, &p->r[k]) / 2);
+        s->drawn = (rect_t) { 0, 0, 0, 0 }; /* what is drawn from here on is another read-back's */
     }
     return p->n;
 }
 
-/* Stores a read-back that landed, as write_back does. */
+/* Gives a read-back that will not run back to its copies, which the next takes. */
+static void
+abandon(pending_t *p)
+{
+    for (int k = 0; k < p->n; k++)
+        p->surface[k]->drawn = rect_cover(&p->surface[k]->drawn, &p->r[k]);
+    p->n = 0;
+}
+
+/* Stores a read-back that landed, as write_back does. A copy drawn into since the read-back began stays dirty,
+   with the marks of what it wrote: the next takes what was drawn after. */
 static void
 landed(gpu_t *v, pending_t *p, uint8_t *bytes, int keep)
 {
@@ -954,9 +966,10 @@ landed(gpu_t *v, pending_t *p, uint8_t *bytes, int keep)
 
         store(v, s, &p->r[k], bytes + p->at[k]);
         v->transfers.read_back += (uint64_t) rect_pixels(&p->r[k]) * s->bytes;
-        s->dirty = 0;
-        s->drawn = (rect_t) { 0, 0, 0, 0 };
         v->epoch++; /* video memory changed */
+        if (!rect_empty(&s->drawn))
+            continue;
+        s->dirty = 0;
         if (!keep || s->blended)
             drop(s);
         else {
@@ -991,19 +1004,6 @@ write_back(gpu_t *v, const span_t *range, int keep)
         return;
     submit(v);
     landed(v, &now, v->readback, keep);
-}
-
-/* Whether the read-back in flight covers the span. */
-static int
-pending_overlaps(const gpu_t *v, const span_t *span)
-{
-    for (int k = 0; k < v->pending.n; k++) {
-        const span_t ss = surface_span(v->pending.surface[k], &v->pending.surface[k]->valid);
-
-        if (span_overlaps(&ss, span))
-            return 1;
-    }
-    return 0;
 }
 
 /* True when the span overlaps a GPU copy other than self. */
@@ -2014,10 +2014,6 @@ begin(gpu_t *v, const gfx3d_state_t *st, const rect_t *reach)
     /* a draw that samples what it writes goes one triangle at a time, each in video memory before the next */
     setup.feedback = spans_overlap(texels, ntexels, &cspan) || spans_overlap(texels, ntexels, &dspan);
 
-    /* what a read-back in flight covers lands before it is drawn over */
-    if (pending_overlaps(v, &cspan) || (uses_depth && pending_overlaps(v, &dspan)))
-        land(v);
-
     /* GPU copies never overlap one another, and textures read no drawing that video memory lacks */
     {
         const surface_t *c     = find(v, &ctarget);
@@ -2359,17 +2355,17 @@ gpu_synchronize_begin(void *priv, uint32_t offset, uint32_t size)
     gpu_t       *v     = (gpu_t *) priv;
     const span_t range = { offset, (uint64_t) offset + size };
 
-    if (!v->device->start || !v->live || !stale(v, &range, 1))
+    /* one at a time, and none waited for: with one in flight, the next begins once that has landed */
+    if (!v->device->start || !v->live || v->pending.n || !stale(v, &range, 1))
         return;
     flush(v);
-    v->batch = 0; /* the next draw looks at what is in flight */
-    land(v);
+    v->batch = 0; /* the next draw marks its copies drawn again */
     if (!read_back(v, &range, &v->pending_bytes, &v->pending_bytes_size, &v->pending))
         return;
     if (v->device->start(v->dev))
         v->transfers.started++;
     else
-        v->pending.n = 0; /* the copies are dirty still: the next synchronize takes them */
+        abandon(&v->pending);
 }
 
 /* Clears r of a copy to a pixel as video memory holds it, which the copy holds exactly. */
@@ -2418,8 +2414,6 @@ gpu_fill(void *priv, const gfx3d_fill_t *fill)
 
     if (rect_empty(&r))
         return GFX3D_BLIT_LANDED;
-    if (pending_overlaps(v, &span))
-        land(v);
     for (int i = 0; i < GPU_MAX_SURFACES; i++) {
         surface_t   *s  = &v->surfaces[i];
         const span_t ss = surface_span(s, &s->valid);
