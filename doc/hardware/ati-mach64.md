@@ -94,6 +94,33 @@ vertical sync. On the VT2 (VT-A4), writing either register with bit 31,
 OVERLAY_Y_X_LOCK, set holds the window it has. Writing either with the
 bit clear lets the next sync take the new pair (RRG-G02700 5-6).
 
+## YUV conversion
+
+The overlay, the engine's scaler and the Rage Pro's textures convert YUV by
+PRG-215R3 8-7 (CCIR-601). At 9300 K:
+
+- R = 9Y/8 + 25V/16 - 218
+- G = 9Y/8 - 13V/16 - 25U/64 + 136
+- B = 9Y/8 + 2U - 274
+
+With the overlay's SCALE_Y2R_TEMP (OVERLAY_SCALE_CNTL bit 1) or the
+engine's DP_CONVERSION_TEMP (DP_PIX_WIDTH bit 25) clear, red is
+R = 9Y/8 + 25V/8 - 418, at 6500 K. Set, all three are at 9300 K
+(RRG-G02700 5-8 says 9800 K). Both reset to 0.
+
+What no guide or capture settles:
+
+- How the chip rounds. The emulator works in 64ths and rounds down.
+- The 6500 K red has twice the V gain of the 9300 K one; a grey is the same
+  under both. No capture of a real card confirms it.
+- The guide wants Y in 16-235 and U and V in 16-240 "for optimal
+  results". The emulator does not clamp them.
+- An RGB source into a YUV 422 destination, which RRG-G03300 table 5-9
+  does not list, is converted by full-range BT.601. AYUV goes into YUV 422
+  unconverted, each pixel with its own U or V.
+- SCALE_SIGNED_UV and SCALE_GAMMA_SEL (OVERLAY_SCALE_CNTL bits 4 and 6:5)
+  and SCALE_Y2R_DIS (SCALER_TEST bit 1) are not modelled.
+
 ## Driver behaviour
 
 What guest software does with these chips, by OS and program. It comes from
@@ -151,6 +178,9 @@ family's in [ati-ragepro.md](ati-ragepro.md).
     3.3.6 and Haiku do.
   - Drivers multiply OVERLAY_SCALE_INC's horizontal step by the ECP_DIV
     scaler clock divider.
+  - Its Xv overlay writes OVERLAY_SCALE_CNTL as SCALE_PIX_EXPAND,
+    OVERLAY_EN and SCALE_EN, so the overlay's red is at 6500 K, with
+    unsigned U and V and no gamma. Nothing in it sets DP_CONVERSION_TEMP.
 
 ### Driver bugs
 

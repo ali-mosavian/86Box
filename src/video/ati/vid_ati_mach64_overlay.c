@@ -22,16 +22,12 @@
 
 #include "vid_ati_mach64.h"
 
-/* OVERLAY_SCALE_CNTL (VT/RAGE RRG 5-8): pixel and line replication in place
-   of the horizontal and vertical blends. */
+/* OVERLAY_SCALE_CNTL (VT/RAGE RRG 5-8): the temperature of the YUV
+   conversion (mach64_y2r()), and pixel and line replication in place of the
+   horizontal and vertical blends. */
+#define SCALE_Y2R_TEMP  (1 << 1)
 #define SCALE_HORZ_MODE (1 << 2)
 #define SCALE_VERT_MODE (1 << 3)
-
-#define CLAMP(x)                      \
-    do {                              \
-        if ((x) & ~0xff)              \
-            x = ((x) < 0) ? 0 : 0xff; \
-    } while (0)
 
 #define DECODE_ARGB1555()                                            \
     do {                                                             \
@@ -224,23 +220,11 @@ mach64_overlay_access(mach64_t *mach64)
         mach64_vram_access(mach64, svga->overlay.addr, (lines + 1) * pitch * ((mach64->scaler_format == 6) ? 4 : 2));
 }
 
+/* A pixel as decoded, by SCALE_Y2R_TEMP's equations. */
 static uint32_t
-mach64_overlay_y2r(uint32_t yuv)
+mach64_overlay_y2r(const mach64_t *mach64, uint32_t yuv)
 {
-    int y  = yuv & 0xff;
-    int u  = ((yuv >> 8) & 0xff) - 0x80;
-    int v  = ((yuv >> 16) & 0xff) - 0x80;
-    int dR = (359 * v) >> 8;
-    int dG = (88 * u + 183 * v) >> 8;
-    int dB = (453 * u) >> 8;
-    int r  = y + dR;
-    int g  = y - dG;
-    int b  = y + dB;
-
-    CLAMP(r);
-    CLAMP(g);
-    CLAMP(b);
-    return (r << 16) | (g << 8) | b;
+    return mach64_y2r_rgb(mach64->overlay_scale_cntl & SCALE_Y2R_TEMP, yuv & 0xff, (yuv >> 8) & 0xff, (yuv >> 16) & 0xff);
 }
 
 /*
@@ -281,7 +265,7 @@ mach64_overlay_blend(uint32_t first, uint32_t second, int alpha)
  * and V are scaled apart from Y (8-6 again).
  */
 static uint32_t
-mach64_overlay_yuv(const uint32_t *line, int h_acc, int h_next, int h_max, int blend)
+mach64_overlay_yuv(const mach64_t *mach64, const uint32_t *line, int h_acc, int h_next, int h_max, int blend)
 {
     int      h       = h_acc >> 12;
     int      pair    = h_acc >> 13;
@@ -290,7 +274,7 @@ mach64_overlay_yuv(const uint32_t *line, int h_acc, int h_next, int h_max, int b
     uint32_t y       = mach64_overlay_blend(line[h], line[MIN(h + 1, h_max)], y_alpha) & 0xff;
     uint32_t uv      = mach64_overlay_blend(line[pair * 2], line[MIN(pair + 1, h_max >> 1) * 2], c_alpha) & 0xffff00;
 
-    return mach64_overlay_y2r(y | uv);
+    return mach64_overlay_y2r(mach64, y | uv);
 }
 
 void
@@ -367,7 +351,7 @@ mach64_overlay_draw(svga_t *svga, int displine)
     for (x = 0; x < mach64->svga.overlay_latch.cur_xsize; x++) {
         if (!(x & ecp_mask)) {
             if (yuv)
-                pixel = mach64_overlay_yuv(line, h_acc, MIN(h_acc + h_inc, h_max << 12), h_max, horz_blend);
+                pixel = mach64_overlay_yuv(mach64, line, h_acc, MIN(h_acc + h_inc, h_max << 12), h_max, horz_blend);
             else
                 pixel = line[h_acc >> 12];
         }

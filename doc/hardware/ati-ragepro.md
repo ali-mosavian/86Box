@@ -49,9 +49,8 @@ what it rests on:
 - **Destination types with no RGB source in RRG-G03300 table 5-9**: 2
   (pseudo-colour) is written as RGB332 with its low bits dropped, 8 (Y8) as
   luma, and 11 and 14 as 0.
-- **YUV textures**: converted as the scaler converts, full range. PRG-215R3
-  8-7 gives other equations (R = 9Y/8 + 25V/16 - 218 at 9300 K, and so on).
-  The scaler and the textures should change together.
+- **YUV textures**: converted as the scaler converts, by DP_CONVERSION_TEMP
+  (see "YUV conversion" in [ati-mach64.md](ati-mach64.md)).
 - **DP_FRGD_SRC of a colour register** (DP_MONO_SRC 0): the register is
   stored as it is, through the write mask. The alpha test still sees the 3D
   colour's alpha.

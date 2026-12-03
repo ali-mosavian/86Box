@@ -26,6 +26,7 @@
 #include "../../../src/video/ati/vid_ati_mach64_fifo.c"
 #include "../../../src/video/ati/vid_ati_mach64_timing.c"
 #include "../../../src/video/ati/vid_ati_mach64_overlay.c"
+#include "vid_ati_mach64_y2r_reference.h"
 
 #define VRAM_SIZE (4 << 20)
 
@@ -537,6 +538,13 @@ static const uint32_t overlay_blue[(OVERLAY_SRC_H + 1) * (OVERLAY_PITCH / 2)] = 
     0x0000ff00, 0x00ff00ff, 0x0000ff00, 0x00ff00ff
 };
 
+/* Luma 80h, U 60h and V A0h throughout. */
+static const uint32_t overlay_red[(OVERLAY_SRC_H + 1) * (OVERLAY_PITCH / 2)] = {
+    0xa0806080, 0xa0806080, 0x0000ff00, 0x00ff00ff,
+    0xa0806080, 0xa0806080, 0x0000ff00, 0x00ff00ff,
+    0x0000ff00, 0x00ff00ff, 0x0000ff00, 0x00ff00ff
+};
+
 static void
 overlay_draw(const mach64_chip_t *chip, int format, const uint32_t *source, int dwords, int ecp_div, uint32_t scale_cntl, uint32_t scale_inc)
 {
@@ -596,6 +604,19 @@ overlay_check(const char *card, const char *name, int y, const uint32_t expect[O
           expect[x]);
 }
 
+/* A line of the scaler's output as Y, U and V (V in 23:16, U in 15:8, Y in
+   7:0), converted by PRG-215R3 8-7's equations: at 9300 K, or with red at
+   6500 K. */
+static void
+overlay_check_yuv(const char *card, const char *name, int y, const uint32_t yuv[OVERLAY_W], int all_9300)
+{
+    uint32_t expect[OVERLAY_W];
+
+    for (int x = 0; x < OVERLAY_W; x++)
+        expect[x] = y2r_reference(all_9300, yuv[x] & 0xff, (yuv[x] >> 8) & 0xff, (yuv[x] >> 16) & 0xff);
+    overlay_check(card, name, y, expect);
+}
+
 static void
 overlay_tests(void)
 {
@@ -613,16 +634,17 @@ overlay_tests(void)
     static const uint32_t last[OVERLAY_W]  = { 0x000100, 0x000200, 0x000300, 0x000400, 0x000400, 0x000400, 0x000400, 0x000400 };
     /* The grey source at 2x: its lines 0 and 1, the line halfway between,
        and the three with pixels replicated. */
-    static const uint32_t grey_0[OVERLAY_W]     = { 0x202020, 0x404040, 0x606060, 0x808080, 0xa0a0a0, 0xc0c0c0, 0xe0e0e0, 0xe0e0e0 };
-    static const uint32_t grey_1[OVERLAY_W]     = { 0x303030, 0x505050, 0x707070, 0x909090, 0xb0b0b0, 0xd0d0d0, 0xf0f0f0, 0xf0f0f0 };
-    static const uint32_t grey_half[OVERLAY_W]  = { 0x282828, 0x484848, 0x686868, 0x888888, 0xa8a8a8, 0xc8c8c8, 0xe8e8e8, 0xe8e8e8 };
-    static const uint32_t grey_0_rep[OVERLAY_W] = { 0x202020, 0x202020, 0x606060, 0x606060, 0xa0a0a0, 0xa0a0a0, 0xe0e0e0, 0xe0e0e0 };
-    static const uint32_t grey_1_rep[OVERLAY_W] = { 0x303030, 0x303030, 0x707070, 0x707070, 0xb0b0b0, 0xb0b0b0, 0xf0f0f0, 0xf0f0f0 };
-    static const uint32_t half_rep[OVERLAY_W]   = { 0x282828, 0x282828, 0x686868, 0x686868, 0xa8a8a8, 0xa8a8a8, 0xe8e8e8, 0xe8e8e8 };
+    static const uint32_t grey_0[OVERLAY_W]     = { 0x808020, 0x808040, 0x808060, 0x808080, 0x8080a0, 0x8080c0, 0x8080e0, 0x8080e0 };
+    static const uint32_t grey_1[OVERLAY_W]     = { 0x808030, 0x808050, 0x808070, 0x808090, 0x8080b0, 0x8080d0, 0x8080f0, 0x8080f0 };
+    static const uint32_t grey_half[OVERLAY_W]  = { 0x808028, 0x808048, 0x808068, 0x808088, 0x8080a8, 0x8080c8, 0x8080e8, 0x8080e8 };
+    static const uint32_t grey_0_rep[OVERLAY_W] = { 0x808020, 0x808020, 0x808060, 0x808060, 0x8080a0, 0x8080a0, 0x8080e0, 0x8080e0 };
+    static const uint32_t grey_1_rep[OVERLAY_W] = { 0x808030, 0x808030, 0x808070, 0x808070, 0x8080b0, 0x8080b0, 0x8080f0, 0x8080f0 };
+    static const uint32_t half_rep[OVERLAY_W]   = { 0x808028, 0x808028, 0x808068, 0x808068, 0x8080a8, 0x8080a8, 0x8080e8, 0x8080e8 };
     /* Halved: pixels 0 and 1 blended 50-50, then pixel 2 and the last. */
-    static const uint32_t halved[OVERLAY_W] = { 0x404040, 0xa0a0a0, 0xe0e0e0, 0xe0e0e0, 0xe0e0e0, 0xe0e0e0, 0xe0e0e0, 0xe0e0e0 };
+    static const uint32_t halved[OVERLAY_W] = { 0x808040, 0x8080a0, 0x8080e0, 0x8080e0, 0x8080e0, 0x8080e0, 0x8080e0, 0x8080e0 };
     /* U at half the rate of Y: 80h, 90h, A0h, B0h, then C0h. */
-    static const uint32_t blue[OVERLAY_W] = { 0x808080, 0x807b9c, 0x8075b8, 0x8070d4, 0x806af1, 0x806af1, 0x806af1, 0x806af1 };
+    static const uint32_t blue[OVERLAY_W] = { 0x808080, 0x809080, 0x80a080, 0x80b080, 0x80c080, 0x80c080, 0x80c080, 0x80c080 };
+    static const uint32_t red[OVERLAY_W]  = { 0xa06080, 0xa06080, 0xa06080, 0xa06080, 0xa06080, 0xa06080, 0xa06080, 0xa06080 };
 
     for (size_t i = 0; i < (sizeof(cards) / sizeof(cards[0])); i++) {
         const mach64_chip_t *chip = cards[i].chip;
@@ -647,27 +669,34 @@ overlay_tests(void)
 
         /* YUV at 2x, blended both ways. */
         overlay_draw_yuv(chip, overlay_grey, 0, 0x08000800);
-        overlay_check(card, "blends", 0, grey_0);
-        overlay_check(card, "blends", 1, grey_half);
-        overlay_check(card, "blends", 2, grey_1);
-        overlay_check(card, "blends", 3, grey_1);
+        overlay_check_yuv(card, "blends", 0, grey_0, 0);
+        overlay_check_yuv(card, "blends", 1, grey_half, 0);
+        overlay_check_yuv(card, "blends", 2, grey_1, 0);
+        overlay_check_yuv(card, "blends", 3, grey_1, 0);
 
         /* Replicated both ways, then one way each. */
         overlay_draw_yuv(chip, overlay_grey, SCALE_REPLICATE, 0x08000800);
-        overlay_check(card, "replication", 0, grey_0_rep);
-        overlay_check(card, "replication", 1, grey_0_rep);
-        overlay_check(card, "replication", 2, grey_1_rep);
+        overlay_check_yuv(card, "replication", 0, grey_0_rep, 0);
+        overlay_check_yuv(card, "replication", 1, grey_0_rep, 0);
+        overlay_check_yuv(card, "replication", 2, grey_1_rep, 0);
         overlay_draw_yuv(chip, overlay_grey, SCALE_HORZ_MODE, 0x08000800);
-        overlay_check(card, "pixel replication", 1, half_rep);
+        overlay_check_yuv(card, "pixel replication", 1, half_rep, 0);
         overlay_draw_yuv(chip, overlay_grey, SCALE_VERT_MODE, 0x08000800);
-        overlay_check(card, "line replication", 1, grey_0);
+        overlay_check_yuv(card, "line replication", 1, grey_0, 0);
 
         /* A step of two pixels takes the 50-50 blend. */
         overlay_draw_yuv(chip, overlay_grey, 0, 0x20001000);
-        overlay_check(card, "2:1", 0, halved);
+        overlay_check_yuv(card, "2:1", 0, halved, 0);
 
         overlay_draw_yuv(chip, overlay_blue, 0, 0x08000800);
-        overlay_check(card, "U and V", 0, blue);
+        overlay_check_yuv(card, "U and V", 0, blue, 0);
+
+        /* SCALE_Y2R_TEMP: clear, red at 6500 K and green and blue at
+           9300 K; set, all at 9300 K. */
+        overlay_draw_yuv(chip, overlay_red, 0, 0x08000800);
+        overlay_check_yuv(card, "red at 6500 K", 0, red, 0);
+        overlay_draw_yuv(chip, overlay_red, SCALE_Y2R_TEMP, 0x08000800);
+        overlay_check_yuv(card, "all at 9300 K", 0, red, 1);
     }
 }
 
