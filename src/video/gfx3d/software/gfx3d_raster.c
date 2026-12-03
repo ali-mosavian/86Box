@@ -300,19 +300,20 @@ mask_texel_alpha(gfx3d_texel_alpha_mask_t mask, uint32_t nearest, uint32_t diffu
     return 1;
 }
 
+const uint8_t gfx3d_w_sixteenths[8] = { 0, 2, 5, 7, 9, 11, 13, 14 };
+
 /* -log2 of w as GFX3D_LOD_TRIANGLE_W takes it: w's exponent, and a 16th by the top 3 bits of its mantissa; 0 of a w
    that is not positive and finite. */
 static float
 w_lod(float w)
 {
-    static const uint8_t sixteenths[8] = { 0, 2, 5, 7, 9, 11, 13, 14 };
-    int                  e;
-    int                  j;
+    int e;
+    int j;
 
     if (!(w > 0.0f) || !isfinite(w))
         return 0.0f;
     j = (int) ((frexpf(w, &e) * 2.0f - 1.0f) * 8.0f);
-    return (float) (1 - e) - (float) sixteenths[j] / 16.0f;
+    return (float) (1 - e) - (float) gfx3d_w_sixteenths[j] / 16.0f;
 }
 
 /* log2 of the texel footprint of one pixel, from the screen-space derivatives of a stage's coordinates, or as the
