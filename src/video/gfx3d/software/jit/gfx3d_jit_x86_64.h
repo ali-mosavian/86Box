@@ -60,7 +60,8 @@ enum {
 #define C_BIAS    (C_ONE + 16)      /* 2 * (127 + 512 * 255) + 1, see x64jit_unit */
 #define C_512     (C_BIAS + 16)     /* 512 */
 #define C_RCP     (C_512 + 16)      /* 1 / 510.0f */
-#define V_ITER    (C_RCP + 16)      /* the values a pixel's units read, each ARGB8888: the iterated colour */
+#define C_TRUNC   (C_RCP + 16)      /* 2 * 512 * 255 + 1, see x64jit_unit */
+#define V_ITER    (C_TRUNC + 16)    /* the values a pixel's units read, each ARGB8888: the iterated colour */
 #define V_COLOR   (V_ITER + 4)      /* the colour unit's output, lit, for the fog unit */
 #define V_DEPTH   (V_COLOR + 4)     /* the depth as a source: min(depth16 >> 8, 255) in each channel */
 #define V_FOG     (V_DEPTH + 4)     /* the fog, 0 to 255 */
