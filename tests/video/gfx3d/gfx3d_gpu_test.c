@@ -1293,6 +1293,45 @@ draw_corner(gfx3d_renderer_t *gpu, const gfx3d_state_t *st, float leg)
     gfx3d_draw_triangle(&cpu_mem, st, &v[0], &v[1], &v[2], 0.5f);
 }
 
+/* A read-back takes the rectangle drawn into since the last, not all that the copy holds. */
+static void
+test_read_back_of_what_was_drawn(gfx3d_renderer_t *gpu)
+{
+    enum { LEFT   = 8,
+           TOP    = 8,
+           RIGHT  = 16,
+           BOTTOM = 12 };
+    gfx3d_state_t     st;
+    gfx3d_transfers_t before;
+    gfx3d_transfers_t after;
+    uint64_t          taken;
+    int               diff;
+
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    draw_corner(gpu, &st, 60.0f);
+    gfx3d_synchronize(gpu); /* the copy stays, as wide as the triangle */
+    st.clip_left   = LEFT;
+    st.clip_top    = TOP;
+    st.clip_right  = RIGHT;
+    st.clip_bottom = BOTTOM;
+    st.gouraud     = 0;
+    before         = gfx3d_transfers(gpu);
+    draw_corner(gpu, &st, 40.0f);
+    gfx3d_synchronize(gpu);
+    after = gfx3d_transfers(gpu);
+    taken = after.read_back - before.read_back;
+    if (taken != (uint64_t) ((RIGHT - LEFT) * (BOTTOM - TOP) * 2)) {
+        fprintf(stderr, "read-back of what was drawn: %d bytes, not the %d of the rectangle\n", (int) taken, (RIGHT - LEFT) * (BOTTOM - TOP) * 2);
+        failures++;
+    }
+    diff = differences(&st, 1);
+    if (diff > OUTLIERS) {
+        fprintf(stderr, "read-back of what was drawn: %d pixels differ\n", diff);
+        failures++;
+    }
+}
+
 /* Each term of a blend weighed and truncated, as Glide's blend equation has the 3dfx Voodoo's, over one layer: the
    device's own blending, within a step, and so without a copy of the target for each batch, as a shader blend takes. */
 static void
@@ -2562,6 +2601,7 @@ main(int argc, char **argv)
     test_morton_synchronize_range(gpu);
     test_depth_above_a_byte(gpu);
     test_unrelated_range_keeps_batch(gpu);
+    test_read_back_of_what_was_drawn(gpu);
     test_synchronize_begin(gpu, backend);
     test_blit_lands_between_draws(gpu, backend);
     test_fill_other_memory(gpu);
