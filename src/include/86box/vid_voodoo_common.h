@@ -616,12 +616,9 @@ typedef struct voodoo_t {
 
         uint32_t colorPattern[64];
 
-        int      bres_error_0;
-        int      bres_error_1;
         uint32_t colorPattern8[64];
         uint32_t colorPattern16[64];
         uint32_t colorPattern24[64];
-        int      cur_x;
         int      cur_y;
         uint32_t dstBaseAddr_tiled;
         uint32_t dstColorkeyMin;
@@ -642,11 +639,6 @@ typedef struct voodoo_t {
         int      srcX;
         int      srcY;
         int      src_stride;
-        int      old_srcX;
-
-        /*Used for handling packed 24bpp host data*/
-        int      host_data_remainder;
-        uint32_t old_host_data;
 
         /*Polyfill coordinates*/
         int lx[2];
@@ -670,8 +662,6 @@ typedef struct voodoo_t {
         int     host_data_size_dest;
         int     src_stride_src;
         int     src_stride_dest;
-
-        int src_bpp;
 
         int line_pix_pos;
         int line_bit_pos;

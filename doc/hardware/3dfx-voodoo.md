@@ -155,42 +155,86 @@ CPU-to-screen blit of 16-bit pixels 1.1 ms against 1.5.
 ## Banshee and Voodoo3 2D engine
 
 The model is 3dfx's Banshee specification (r1.1, 2D chapter), and
-upstream's blitter where the specification says nothing. `Voodoo.Gfx3D`
-pins the engine by vectors: digests of video memory over 2048 random
-commands, taken again when a change means to draw otherwise. Departures
-of upstream's blitter from the specification, each fixed with a test:
+upstream's blitter where the specification says nothing. Every command
+draws through `gfx3d_blit` or `gfx3d_blit_line`: into video memory at
+once without a host GPU, else through the renderer, after what was drawn
+before. A host GPU keeps a plain copy of a buffer it holds on the device,
+as a swap by a screen-to-screen blit is.
+
+- A surface is rows a stride of bytes apart, or tiles of 128 bytes by 32
+  rows. An address wraps at the end of video memory, a source's too.
+- A pixel is drawn by one of four raster operations of pattern, source
+  and destination, chosen by whether the source pixel lies in the source
+  key's range and the destination's in its own. The pattern is 8 by 8,
+  of two colours or of the destination's pixels.
+- A blit walks in the command's directions, each pixel reading what
+  those before it wrote. A host blit draws each row as it completes.
+- A stretch steps its source by a count along each axis: the error
+  falls by the source's size a pixel and steps the source below 0.
+- A line is a pixel a step along its longer extent. Its stipple keeps
+  its position from line to line, a line's last pixel not counted.
+- Between 16, 24 and 32 bits a blit converts its source: fewer bits a
+  channel widen by their top bits again, more are cut, and a pixel made
+  32 bits has a top byte of 0. A 4:2:2 pixel takes the chroma of its
+  pair. Indices of 8 bits convert neither way.
+
+`Voodoo.Gfx3D` pins the engine by vectors: digests of video memory over
+2048 random commands, taken again when a change means to draw otherwise,
+and holds every page a command changes to be marked for the display.
+Each move onto gfx3d was held, a case at a time, to the blitter before
+it. Departures of upstream's blitter from the specification, each fixed
+with a test:
 
 - The source key has no say in a rectangle fill, a line, a polygon or a
   blit of a 1 bpp source ("Enabling source colorkeying with monochrome
   source, or in line, polyline, polygon, or rectangle modes has no
   effect"). The blitter compared the foreground and background colours
   with it as 24-bit pixels.
+- The source key compares a source pixel as its own format holds it. In
+  a blit that converts, the blitter compared the converted pixel by the
+  source format's channels.
+- A pixel converted to 32 bits has a top byte of 0 ("the 8msbs of each
+  pixel ... are filled with zeros"). From 24 bits the blitter took the
+  next pixel's first byte.
+- Indices of 8 bits and colours do not convert into each other (the
+  conversion table has both "not supported"): such a blit draws
+  nothing. The blitter drew an index as blue, and a colour's low byte as
+  an index.
+- A 4:2:2 source is 16 bits a pixel, and a blit draws as many pixels as
+  its width. The blitter read 32 bits a pixel and drew two for each,
+  twice the width, with the red and the blue coefficients exchanged.
 - A stretch starts each blit from its own error terms: half the
   destination's size along an axis, or the term of bresError0 (down) and
   bresError1 (across) where the register's bit 31 says to use it ("If
   this bit is 0, the line and stretch blt engines will generate the
   initial error term automatically"). The blitter started down the
   screen from the low 16 bits of bresError0, whatever bit 31, less what
-  the stretch before had left, and across from half the size alone. How
-  a term counts is the blitter's: the error falls by the source's size a
-  pixel and steps the source below 0. A term is held below the
-  destination's size.
+  the stretch before had left, and across from half the size alone.
 - A write to the launch area starts a screen-to-screen stretch from the
   source corner it holds, as it starts a blit. The blitter started one
   only from the command's initiate bit.
-- A stretch reads a colour pattern as the destination's pixels, as
-  every other command does. Between surfaces of one depth the blitter
-  read a whole pattern register a pixel, right at 32 bpp alone.
-- A host stretch of a 1 bpp source waits for all of a row's bits, from
-  the bit srcXY names in the row's first word, as a host blit does. The
-  blitter counted from that bit's byte modulo 4, and drew a row that
-  ended in a later word before the word had come.
 - A stretch draws to the right and down the screen whatever the
   command's direction bits ("The x and y direction bits do not apply to
   stretch blits"). The blitter drew up the screen with DY set.
-- A stretch reads a tiled source by its tiles, as a blit does. Between
-  surfaces of one depth the blitter read along a tile's first row past
-  its last column, into the row below.
+- A stretch reads a colour pattern as the destination's pixels, and a
+  tiled source by its tiles, as a blit does. The blitter read a whole
+  pattern register a pixel, and along a tile's first row past its last
+  column.
+- A host stretch of a 1 bpp source waits for all of a row's bits, from
+  the bit srcXY names in the row's first word. The blitter drew a row
+  that ended in a later word before the word had come.
+
+Where the specification is silent the choice is the model's:
+
+- 4:2:2 becomes red, green and blue by ITU-R BT.601 over the whole of 0
+  to 255, with the blitter's numbers (359, 88, 183 and 453 of 256). No
+  key compares a 4:2:2 pixel.
+- How an error term counts is the blitter's. With a destination more
+  than twice the source's size the count reads one texel past the
+  source for the last pixels. A term is held below the destination's
+  size.
+- A stipple position past its mask or its repeat count is undefined in
+  the specification; gfx3d's line pattern wraps it.
 
 ## Model choices
 
