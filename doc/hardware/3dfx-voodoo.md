@@ -110,6 +110,8 @@ hardware.
   took the alpha combine's output.
 - The sum with a constant fog colour is held to 255. The renderer added
   it in the pixel's bytes, where it wrapped first.
+- A 32-bit write of two depths draws black with them, as two 16-bit
+  writes do. The renderer drew an uninitialised colour.
 
 ## Model choices
 

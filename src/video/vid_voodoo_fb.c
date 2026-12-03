@@ -706,6 +706,8 @@ voodoo_fb_writel(uint32_t addr, uint32_t val, void *priv)
     int                    write_mask = 0;
     int                    count = 1;
 
+    /* black where the format carries no colour, as voodoo_fb_writew() has it */
+    memset(colour_data, 0, sizeof(colour_data));
     depth_data[0] = depth_data[1] = voodoo->params.zaColor & 0xffff;
     alpha_data[0] = alpha_data[1] = voodoo->params.zaColor >> 24;
 #if 0
