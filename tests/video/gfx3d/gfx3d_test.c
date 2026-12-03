@@ -78,6 +78,17 @@ state_rgb565(gfx3d_state_t *st)
     st->depth_buffer.pitch  = PITCH;
 }
 
+/* 1 where the host's span compiler is x86-64's. */
+static int
+defined_x86_64_jit(void)
+{
+#if defined(GFX3D_JIT_X86_64)
+    return 1;
+#else
+    return 0;
+#endif
+}
+
 static gfx3d_vertex_t
 vertex(float x, float y, float z, uint32_t argb)
 {
@@ -947,13 +958,13 @@ test_dither_rage_pro(void)
         CHECK(!wrong);
     }
 
-    /* the span compilers leave the matrix to the interpreter under any dither */
+    /* the x86-64 compiler compiles the matrix under any dither; the arm64 one leaves it to the interpreter */
 #if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
     {
         gfx3d_jit_layout_t layout;
 
         st.dither = GFX3D_DITHER_TRUNCATED;
-        CHECK(!gfx3d_jit_covered(&st, &layout));
+        CHECK(gfx3d_jit_covered(&st, &layout) == defined_x86_64_jit());
         st.dither_matrix = GFX3D_DITHER_4X4;
         CHECK(gfx3d_jit_covered(&st, &layout));
     }
@@ -1004,14 +1015,14 @@ test_dither_red_max(void)
         CHECK(vram[0] == 0xff);
     }
 
-    /* the span compilers leave it to the interpreter under a dither */
+    /* the x86-64 compiler compiles it under a dither; the arm64 one leaves it to the interpreter */
 #if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
     {
         gfx3d_jit_layout_t layout;
 
         st.color_format   = GFX3D_FMT_RGB565;
         st.dither_red_max = 6;
-        CHECK(!gfx3d_jit_covered(&st, &layout));
+        CHECK(gfx3d_jit_covered(&st, &layout) == defined_x86_64_jit());
         st.dither = GFX3D_DITHER_NONE;
         CHECK(gfx3d_jit_covered(&st, &layout));
     }
@@ -2813,7 +2824,13 @@ test_jit_host_matches_interpreter(void)
         st.blend_src           = (gfx3d_blend_t) (next_random(&seed) % 11);
         st.blend_dst           = (gfx3d_blend_t) (next_random(&seed) % 11);
         st.dest_alpha          = (gfx3d_dest_alpha_t) (next_random(&seed) % 7);
+#if defined(GFX3D_JIT_X86_64)
+        st.dither              = ((next_random(&seed) % 3) == 0) ? (gfx3d_dither_kind_t) (1 + next_random(&seed) % 3) : GFX3D_DITHER_NONE;
+        st.dither_matrix       = (gfx3d_dither_matrix_t) (next_random(&seed) % 3);
+        st.dither_red_max      = (next_random(&seed) % 4) ? 0 : (uint8_t) (1 + next_random(&seed) % 7);
+#else /* what the other compilers compile so far */
         st.dither              = ((next_random(&seed) % 3) == 0) ? GFX3D_DITHER_TRUNCATED : GFX3D_DITHER_NONE;
+#endif
         st.round               = next_random(&seed) & 1;
         st.fog                 = next_random(&seed) & 1;
         st.fog_color           = next_random(&seed);
@@ -2870,11 +2887,12 @@ test_jit_host_matches_interpreter(void)
         if (!match) {
             fprintf(stderr,
                     "compiled span differs: iteration %d format %d gouraud %d depth %d/%d func %d bits %u specular %d "
-                    "alpha test %d/%d/%d blend %d %d/%d dest alpha %d dither %d round %d fog %d combine %d/%d "
+                    "alpha test %d/%d/%d blend %d %d/%d dest alpha %d dither %d/%d/%u round %d fog %d combine %d/%d "
                     "textures %u perspective %d function %d mask %d diffuse texel %d\n",
                     iter, st.color_format, st.gouraud, st.depth_test, st.depth_write, st.depth_func, st.depth_bits,
                     st.specular, st.alpha_test, st.alpha_func, st.alpha_test_input, st.blend, st.blend_src,
-                    st.blend_dst, st.dest_alpha, st.dither, st.round, st.fog, st.combine, st.combiner.product,
+                    st.blend_dst, st.dest_alpha, st.dither, st.dither_matrix, st.dither_red_max, st.round, st.fog, st.combine,
+                    st.combiner.product,
                     st.textures, st.perspective, st.texture_function, st.texel_alpha_mask, st.diffuse_texel);
             failures++;
             break;
@@ -4549,6 +4567,62 @@ test_jit_dither_subtract(void)
     v[1] = vertex(48, 4, 0.5f, 0x2020c010);
     v[2] = vertex(2, 40, 0.9f, 0x4090ff30);
     CHECK(compiled_draw_matches(jit, &st, v) != 0);
+    gfx3d_jit_close(jit);
+}
+
+/* Every dither draws as the interpreter draws it: each kind, each matrix and the cap on red, into every 15/16-bit
+   target and one it leaves be, blended and not. The x86-64 compiler compiles each. */
+static void
+test_jit_dither_kinds(void)
+{
+    static const gfx3d_format_t        formats[]  = { GFX3D_FMT_RGB565, GFX3D_FMT_ARGB1555, GFX3D_FMT_XRGB1555, GFX3D_FMT_ARGB4444,
+                                                      GFX3D_FMT_ARGB8888 };
+    static const gfx3d_dither_kind_t   kinds[]    = { GFX3D_DITHER_TRUNCATED, GFX3D_DITHER_FULL_RANGE, GFX3D_DITHER_FULL_RANGE_GREEN };
+    static const gfx3d_dither_matrix_t matrices[] = { GFX3D_DITHER_4X4, GFX3D_DITHER_4X8, GFX3D_DITHER_2X2 };
+    static const uint8_t               red_max[]  = { 0, 3, 6 };
+    gfx3d_jit_t                       *jit        = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_vertex_t                     v[3];
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    compiled_init();
+    v[0] = vertex(0, 0, 0.2f, 0x10ff0800);
+    v[1] = vertex(60, 3, 0.6f, 0xf008f7c4);
+    v[2] = vertex(5, 50, 0.9f, 0x803c10fb);
+    for (size_t f = 0; f < (sizeof(formats) / sizeof(formats[0])); f++)
+        for (size_t k = 0; k < (sizeof(kinds) / sizeof(kinds[0])); k++)
+            for (size_t m = 0; m < (sizeof(matrices) / sizeof(matrices[0])); m++)
+                for (size_t r = 0; r < (sizeof(red_max) / sizeof(red_max[0])); r++) {
+                    const uint32_t bpp = gfx3d_bytes_per_pixel(formats[f]);
+                    gfx3d_state_t  st;
+                    int            match;
+
+                    gfx3d_state_reset(&st);
+                    st.color_format       = formats[f];
+                    st.color_buffer.pitch = 64 * bpp;
+                    st.clip_right         = 64;
+                    st.clip_bottom        = 64;
+                    st.gouraud            = 1;
+                    st.dither             = kinds[k];
+                    st.dither_matrix      = matrices[m];
+                    st.dither_red_max     = red_max[r];
+                    st.blend              = (f + k + m + r) & 1;
+                    st.blend_src          = GFX3D_BLEND_SRC_ALPHA;
+                    st.blend_dst          = GFX3D_BLEND_INV_SRC_ALPHA;
+                    match                 = compiled_draw_matches(jit, &st, v);
+#if defined(GFX3D_JIT_X86_64)
+                    if (match != 1) {
+#else
+                    if (match == 0) {
+#endif
+                        fprintf(stderr, "compiled dither %s: format %d kind %d matrix %d red max %u blend %d\n",
+                                match ? "not compiled" : "differs", formats[f], kinds[k], matrices[m], red_max[r], st.blend);
+                        failures++;
+                    }
+                }
     gfx3d_jit_close(jit);
 }
 
@@ -6580,6 +6654,7 @@ main(void)
     test_jit_detail_factor();
     test_jit_alpha_in_depth();
     test_jit_dither_subtract();
+    test_jit_dither_kinds();
     test_jit_truncating_products();
     test_jit_wrap_mirror_complement();
     test_jit_texel_order();

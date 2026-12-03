@@ -54,6 +54,33 @@ gfx3d_jit_step_adds(gfx3d_format_t format, uint32_t d)
     return adds;
 }
 
+int
+gfx3d_jit_full_range(const gfx3d_state_t *st)
+{
+    return (st->dither == GFX3D_DITHER_FULL_RANGE) || (st->dither == GFX3D_DITHER_FULL_RANGE_GREEN);
+}
+
+uint32_t
+gfx3d_jit_dither_entry(const gfx3d_state_t *st, unsigned int row, unsigned int column)
+{
+    const uint32_t t = gfx3d_dither_threshold(st, (int) column, (int) row);
+
+    return gfx3d_jit_full_range(st) ? (t * 0x010101u) : gfx3d_jit_step_adds(st->color_format, t);
+}
+
+/* The dithers a compiler emits: every one on x86-64; on arm64, so far, the 4x4 table's step adds alone. */
+static int
+dither_compiled(const gfx3d_state_t *st)
+{
+#if defined(GFX3D_JIT_ARM64)
+    return (st->dither == GFX3D_DITHER_NONE)
+        || ((st->dither == GFX3D_DITHER_TRUNCATED) && (st->dither_matrix == GFX3D_DITHER_4X4) && !st->dither_red_max);
+#else
+    (void) st;
+    return 1;
+#endif
+}
+
 /* The keys of a texture are those a compiler compares: none, or the first alone, on every texel the filter reads,
    of a texture whose texels keep the alpha they store and whose keyed texels count as 0. */
 static int
@@ -102,8 +129,7 @@ gfx3d_jit_covered(const gfx3d_state_t *st, gfx3d_jit_layout_t *layout)
             && (st->dither_subtract || (st->blend_arithmetic != GFX3D_BLEND_TERMS) || (st->blend_product != GFX3D_PRODUCT_ROUND) || (st->blend_src == GFX3D_BLEND_PREFOG_COLOR)
                 || (st->blend_dst == GFX3D_BLEND_PREFOG_COLOR)))
         || (st->combine && ((st->combiner.product == GFX3D_PRODUCT_TRUNCATE) || st->combiner.select_bits || !units_plain(st)))
-        || ((st->dither != GFX3D_DITHER_NONE)
-            && ((st->dither != GFX3D_DITHER_TRUNCATED) || (st->dither_matrix != GFX3D_DITHER_4X4) || st->dither_red_max))) /* on the interpreter */
+        || !dither_compiled(st)) /* on the interpreter */
         return 0;
     for (unsigned int i = 0; i < st->textures; i++)
         if (!keys_compiled(&st->texture[i]) || gfx3d_texture_split(&st->texture[i]) || (st->texture[i].wrap_s == GFX3D_WRAP_MIRROR_COMPLEMENT)
@@ -172,7 +198,7 @@ gfx3d_jit_soa(const gfx3d_state_t *st)
 {
     gfx3d_combiner_t c;
 
-    if (st->textures || st->fog || (st->color_buffer.layout == GFX3D_LAYOUT_TILES))
+    if (st->textures || st->fog || (st->color_buffer.layout == GFX3D_LAYOUT_TILES) || gfx3d_jit_full_range(st) || st->dither_red_max)
         return 0;
     if ((st->depth_test || st->depth_write) && ((st->depth_buffer.layout == GFX3D_LAYOUT_TILES) || (st->depth_bits > 24) || st->depth_shift))
         return 0;

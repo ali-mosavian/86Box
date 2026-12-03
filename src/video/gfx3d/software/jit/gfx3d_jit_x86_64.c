@@ -505,15 +505,22 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
         emit_row_range(a, &st->depth_buffer, zbytes, X64_R15, ROWS + 8, offsetof(gfx3d_span_memory_t, depth_delta),
                        &fallback[nfall++]);
 
-    /* this row's dither adds, the four of (y & 3, x & 3), twice, so four from any x follow one another */
+    /* this row's dither table, the four of (y & 3, x & 3), four times, so four from any x follow one another from
+       either of GFX3D_DITHER_4X8's two columns */
     if (st->dither) {
-        for (int i = 0; i < 32; i++) {
-            x64_mov_ri32(a, X64_RCX, gfx3d_jit_step_adds(st->color_format, gfx3d_bayer4[i >> 3][i & 3]));
+        for (int i = 0; i < 64; i++) {
+            x64_mov_ri32(a, X64_RCX, gfx3d_jit_dither_entry(st, (unsigned int) i >> 4, (unsigned int) i & 3));
             x64_store(a, 32, frame(DITHER + 4 * i), X64_RCX);
         }
         x64_mov_rr(a, 0, X64_RCX, X64_RAX);
         x64_alu_ri(a, X64_AND, 0, X64_RCX, 3);
-        x64_shl(a, 0, X64_RCX, 5);
+        x64_shl(a, 0, X64_RCX, 6);
+        if (st->dither_matrix == GFX3D_DITHER_4X8) { /* rows 4-7: two columns on */
+            x64_mov_rr(a, 0, X64_RDX, X64_RAX);
+            x64_alu_ri(a, X64_AND, 0, X64_RDX, 4);
+            x64_shl(a, 0, X64_RDX, 1);
+            x64_alu_rr(a, X64_ADD, 0, X64_RCX, X64_RDX);
+        }
         x64_lea(a, X64_RBP, x64_at_index(X64_RSP, X64_RCX, 0, DITHER));
     }
 
@@ -718,11 +725,20 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     if (st->dest_alpha != GFX3D_DEST_ALPHA_RESULT)
         x64jit_dest_alpha(a, st->dest_alpha);
     if (st->dither) {
-        if (gfx3d_jit_step_adds(st->color_format, 15)) {
+        unsigned int bits[3];
+
+        if (gfx3d_dither_bits(st->color_format, &bits[0], &bits[1], &bits[2])) {
             x64_mov_rr(a, 0, X64_RCX, X64_R12);
             x64_alu_ri(a, X64_AND, 0, X64_RCX, 3);
-            x64_movd_load(a, 6, x64_at_index(X64_RBP, X64_RCX, 2, 0));
-            x64jit_add_steps(a);
+            if (gfx3d_jit_full_range(st)) {
+                x64_load(a, 32, X64_RCX, x64_at_index(X64_RBP, X64_RCX, 2, 0));
+                x64jit_full_range(a, st->color_format, st->dither == GFX3D_DITHER_FULL_RANGE_GREEN);
+            } else {
+                x64_movd_load(a, 6, x64_at_index(X64_RBP, X64_RCX, 2, 0));
+                x64jit_add_steps(a);
+            }
+            if (st->dither_red_max)
+                x64jit_limit_red(a, st->color_format, st->dither_red_max);
         }
     } else if (st->round && gfx3d_jit_step_adds(st->color_format, 8)) {
         x64_mov_ri32(a, X64_R11, gfx3d_jit_step_adds(st->color_format, 8)); /* half a step: truncation rounds */
