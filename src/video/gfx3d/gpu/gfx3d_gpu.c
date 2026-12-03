@@ -2500,7 +2500,7 @@ step_of_one(const gfx3d_step_t *s)
 }
 
 /* Whether a blit only copies a rectangle of pixels between buffers of one format of whole bytes in the memory drawn
-   to, every bit of which the format packs: unselected. */
+   to, every bit of which the format packs: unselected and unbounded. */
 static int
 plain_copy(const gfx3d_blit_t *op)
 {
@@ -2508,8 +2508,8 @@ plain_copy(const gfx3d_blit_t *op)
     const unsigned int   bytes  = gfx3d_bytes_per_pixel(format);
     uint32_t             all;
 
-    /* a selected blit, and pixels under a byte (I1, I4), which no device draws */
-    if ((op->select.kind != GFX3D_SELECT_NONE) || !bytes)
+    /* a selected or bounded blit, and pixels under a byte (I1, I4), which no device draws */
+    if ((op->select.kind != GFX3D_SELECT_NONE) || op->boundary.enable || !bytes)
         return 0;
     all = (bytes >= 4) ? 0xffffffffu : ((1u << (8 * bytes)) - 1);
     return (op->rect_count == 1) && !op->clip_rects && (op->source.kind == GFX3D_BLIT_SRC_SURFACE)

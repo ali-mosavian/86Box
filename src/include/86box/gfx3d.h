@@ -1142,6 +1142,24 @@ typedef struct gfx3d_blit_select_t {
     gfx3d_blit_branch_t branch[2]; /* [bit] */
 } gfx3d_blit_select_t;
 
+/* Polygon fill, as the ATI Mach64's DST_POLYGON_EN fills: a pixel of a rectangle draws by the bits of a boundary.
+   Each row of the rectangle inside the clip bounds is read in walk order from its unclipped first pixel, clipped
+   pixels too: at pixel i, j from the rectangle's top left, bit (u, v) of the surface, read as a MONO source reads its
+   bits, u at its x step from the rectangle's src_x and v at its y step from its src_y. A running bit, 0 at a row's
+   first pixel, flips at each set bit; a pixel draws where the running bit is set before it or after it, so that both
+   edges draw, but with last_edge_off not where a set bit clears it (the CT's DST_POLYGON_RTEDGE_DIS). A pixel that
+   does not draw stores nothing. Under GFX3D_BLIT_AS_COPIED the bits are read as memory held them before the
+   rectangle, walked as each pixel finds them. gfx3d_blit_line and gfx3d_blit_triangle read no boundary. */
+typedef struct gfx3d_blit_boundary_t {
+    int             enable;
+    gfx3d_surface_t surface;
+    gfx3d_step_t    x; /* a copy is 0, 1, 1, INT32_MAX */
+    gfx3d_step_t    y;
+    uint32_t        bit_pitch; /* as a MONO source's */
+    int             lsb_first;
+    int             last_edge_off;
+} gfx3d_blit_boundary_t;
+
 /* A blit draws its rectangles in order, and each pixel (x, y) of one in walk order: rows top to bottom, each left to
    right, or the other way with y_reverse and x_reverse. A pixel inside the clip bounds that the clip rectangles let
    through takes P and S, either of which may store nothing, then its depth test, then the outcome of whether the
@@ -1177,6 +1195,7 @@ typedef struct gfx3d_blit_t {
     unsigned int             rect_count;
     gfx3d_blit_select_t      select;
     uint32_t                 average_breaks; /* GFX3D_BLIT_STORE_AVERAGE's */
+    gfx3d_blit_boundary_t    boundary;
 } gfx3d_blit_t;
 
 /* A line's walk: pixels pixels from (x, y). After each, when error is positive (or zero, with step_on_zero) the
