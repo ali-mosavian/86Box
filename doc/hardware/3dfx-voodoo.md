@@ -113,6 +113,13 @@ established.
   immediate swap (swapbufferCMD bit 0 clear) shows from a retrace, where
   the board shows it at once, so such swaps do not tear. The guest's
   swap count does not wait for the host.
+- With gfx3d drawing on a host GPU, a Banshee's or Voodoo3's
+  screen-to-screen blit that only copies 16-bit pixels (SRCCOPY, left to
+  right and top to bottom, no key, no transparent pattern) from a buffer
+  whose drawing the host holds is copied on the host, and waits for
+  nothing. A retrace brings the copied pixels to video memory once the
+  host has them. Every other blit waits for video memory first, as
+  before.
 - A Banshee's and a Voodoo3's command FIFO lies in video memory, and
   the guest writes its words through the linear frame buffer, about a
   million a second in Quake III. With gfx3d drawing, an access to a
@@ -147,4 +154,11 @@ established.
 
 ## Driver behaviour
 
-No driver has been traced yet.
+- Mesa's tdfx DRI driver (Debian 6) on a Voodoo3 shows a frame by
+  copying. It writes swapbufferCMD with leftOverlayBuf naming the buffer
+  it drew, the overlay being off, and then launches a 2D
+  screen-to-screen SRCCOPY blit from that buffer, which is tiled, into
+  the desktop, which is not. Full screen the blit covers the screen; in
+  a window it covers the window, under the window's clip. Found by
+  logging the swap command and every 2D launch during Quake III and
+  glxgears.

@@ -41,12 +41,28 @@ extern void voodoo_gfx3d_fastfill(voodoo_gfx3d_t *g, const voodoo_t *voodoo, con
    retrace finishes. */
 extern void voodoo_gfx3d_show(voodoo_gfx3d_t *g, const voodoo_t *voodoo, uint32_t offset);
 
-/* At a retrace: puts what was drawn into the shown buffer since into video memory as far as the host has it, and
-   waits for no host GPU. VOODOO_GFX3D_LANDED when video memory took any of it, VOODOO_GFX3D_BEHIND while it lacks
-   some still, which a later retrace brings. */
+/* At a retrace: puts what was drawn into the shown buffer since, and what copies wrote, into video memory as far as
+   the host has it, and waits for no host GPU. VOODOO_GFX3D_LANDED when video memory took any of it, with
+   VOODOO_GFX3D_COPIED when that was a copy's pixels, which lie where the copy put them and not in the shown buffer;
+   VOODOO_GFX3D_BEHIND while it lacks some still, which a later retrace brings. */
 #define VOODOO_GFX3D_LANDED 1
 #define VOODOO_GFX3D_BEHIND 2
+#define VOODOO_GFX3D_COPIED 4
 extern int voodoo_gfx3d_retrace(voodoo_gfx3d_t *g, const voodoo_t *voodoo);
+
+/* A rectangle of 16-bit pixels copied from one buffer of video memory into another, as the 2D engine's
+   screen-to-screen blit copies it with SRCCOPY, left to right and top to bottom, without keys. */
+typedef struct voodoo_gfx3d_copy_t {
+    uint32_t src_offset, dst_offset;
+    int      src_pitch, dst_pitch; /* bytes */
+    int      src_tiled, dst_tiled;
+    int      src_x, src_y, dst_x, dst_y, width, height;    /* pixels */
+    int      clip_left, clip_top, clip_right, clip_bottom; /* of the destination; right and bottom exclusive */
+} voodoo_gfx3d_copy_t;
+
+/* Copies it after what was drawn before. A host GPU that holds the source's drawing copies there and waits for
+   nothing: a retrace brings the pixels. 1 when video memory holds the copy on return, 0 while the renderer does. */
+extern int voodoo_gfx3d_copy(voodoo_gfx3d_t *g, const voodoo_gfx3d_copy_t *copy);
 
 /* Before the CPU reads or writes [offset, offset + size): puts what was drawn over it into video memory, so that a
    read sees it and a write lands on it. The words of a command FIFO that is on are no pixels: an access to them

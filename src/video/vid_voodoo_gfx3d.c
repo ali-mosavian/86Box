@@ -56,6 +56,9 @@ struct voodoo_gfx3d_t {
     gfx3d_guard_t    *guard;       /* the render thread draws while the FIFO and CPU threads touch video memory */
     uint32_t          shown;       /* the colour buffer scan-out shows */
     volatile int      shown_drawn; /* drawn into since it was last put into video memory */
+    uint32_t          copied;      /* the bytes held copies wrote, which scan-out may show: the first, */
+    uint32_t          copied_end;  /* the one past the last, */
+    volatile int      copied_drawn; /* and whether video memory lacks any still */
     gfx3d_memory_t    fb;
     gfx3d_memory_t    textures[2][TEX_CACHE_MAX]; /* the texture cache entries */
     gfx3d_memory_t    config;                     /* a TMU's configuration, config_texel, as a texel */
@@ -868,25 +871,97 @@ voodoo_gfx3d_show(voodoo_gfx3d_t *g, const voodoo_t *voodoo, uint32_t offset)
     gfx3d_guard_give(g->guard);
 }
 
+/* Widens the bytes held copies wrote by [begin, end); the caller holds the guard. */
+static void
+copied(voodoo_gfx3d_t *g, uint32_t begin, uint32_t end)
+{
+    if (g->copied_drawn) {
+        begin = (g->copied < begin) ? g->copied : begin;
+        end   = (g->copied_end > end) ? g->copied_end : end;
+    }
+    g->copied       = begin;
+    g->copied_end   = end;
+    g->copied_drawn = 1;
+}
+
 int
 voodoo_gfx3d_retrace(voodoo_gfx3d_t *g, const voodoo_t *voodoo)
 {
     uint32_t shown;
-    int      drawn;
+    uint32_t begin;
+    uint32_t end;
+    int      shown_drawn;
+    int      copied_drawn;
     int      state = 0;
+    int      copy  = 0;
 
-    if (!g->shown_drawn)
+    if (!g->shown_drawn && !g->copied_drawn)
         return 0;
     gfx3d_guard_take(g->guard);
-    shown          = g->shown;
-    drawn          = g->shown_drawn;
-    g->shown_drawn = 0; /* what is drawn into it from here on sets it again */
+    shown           = g->shown;
+    shown_drawn     = g->shown_drawn;
+    begin           = g->copied;
+    end             = g->copied_end;
+    copied_drawn    = g->copied_drawn;
+    g->shown_drawn  = 0; /* what is drawn or copied from here on sets them again */
+    g->copied_drawn = 0;
     gfx3d_guard_give(g->guard);
-    if (drawn)
+    if (shown_drawn)
         state = gfx3d_guard_cpu_access_try(g->guard, shown, shown_bytes(voodoo));
     if (state & GFX3D_SYNC_BEHIND)
         g->shown_drawn = 1;
-    return ((state & GFX3D_SYNC_LANDED) ? VOODOO_GFX3D_LANDED : 0) | ((state & GFX3D_SYNC_BEHIND) ? VOODOO_GFX3D_BEHIND : 0);
+    if (copied_drawn)
+        copy = gfx3d_guard_cpu_access_try(g->guard, begin, end - begin);
+    if (copy & GFX3D_SYNC_BEHIND) {
+        gfx3d_guard_take(g->guard);
+        copied(g, begin, end);
+        gfx3d_guard_give(g->guard);
+    }
+    return (((state | copy) & GFX3D_SYNC_LANDED) ? VOODOO_GFX3D_LANDED : 0) | (((state | copy) & GFX3D_SYNC_BEHIND) ? VOODOO_GFX3D_BEHIND : 0)
+        | ((copy & GFX3D_SYNC_LANDED) ? VOODOO_GFX3D_COPIED : 0);
+}
+
+int
+voodoo_gfx3d_copy(voodoo_gfx3d_t *g, const voodoo_gfx3d_copy_t *copy)
+{
+    gfx3d_blit_t      op;
+    gfx3d_blit_rect_t r;
+    int               taken;
+
+    gfx3d_blit_reset(&op);
+    buffer_of(&op.dst.buffer, copy->dst_offset, copy->dst_pitch, copy->dst_tiled);
+    op.dst.format  = GFX3D_FMT_RGB565;
+    op.source.kind = GFX3D_BLIT_SRC_SURFACE;
+    buffer_of(&op.source.surface.buffer, copy->src_offset, copy->src_pitch, copy->src_tiled);
+    op.source.surface.format = GFX3D_FMT_RGB565;
+    op.clip_left             = copy->clip_left;
+    op.clip_top              = copy->clip_top;
+    op.clip_right            = copy->clip_right;
+    op.clip_bottom           = copy->clip_bottom;
+    r.left                   = copy->dst_x;
+    r.top                    = copy->dst_y;
+    r.right                  = copy->dst_x + copy->width;
+    r.bottom                 = copy->dst_y + copy->height;
+    r.src_x                  = copy->src_x;
+    r.src_y                  = copy->src_y;
+    op.rects                 = &r;
+    op.rect_count            = 1;
+    gfx3d_guard_take(g->guard);
+    taken = gfx3d_blit(g->renderer, &op);
+    gfx3d_guard_blitted(g->guard, &op, NULL);
+    if (taken == GFX3D_BLIT_HELD) {
+        /* scan-out may show what it wrote: its read-back starts now, unless one is in flight, and a retrace takes it.
+           The rows it wrote into, whole, and of a tiled buffer the strips of those rows. */
+        const int          top    = (r.top > op.clip_top) ? r.top : op.clip_top;
+        const int          bottom = (r.bottom < op.clip_bottom) ? r.bottom : op.clip_bottom;
+        const unsigned int strip  = copy->dst_tiled ? op.dst.buffer.log2_tile_height : 0;
+
+        copied(g, copy->dst_offset + ((uint32_t) top >> strip) * (uint32_t) copy->dst_pitch,
+               copy->dst_offset + ((((uint32_t) bottom - 1) >> strip) + 1) * (uint32_t) copy->dst_pitch);
+        gfx3d_synchronize_begin(g->renderer, g->copied, g->copied_end - g->copied);
+    }
+    gfx3d_guard_give(g->guard);
+    return taken == GFX3D_BLIT_LANDED;
 }
 
 /* Whether [offset, offset + size) lies in a command FIFO that is on: its words are commands and no pixels of a buffer,
