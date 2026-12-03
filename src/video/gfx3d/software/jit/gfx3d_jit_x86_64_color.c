@@ -201,9 +201,53 @@ emit_mul8(x64_t *a, int x, int c)
     x64_sse_shift(a, 0x71, 2, x, 7);
 }
 
-/* eax = blend of the source eax and the destination edx, as blend: each channel mul8(src, f_src) and
-   mul8(dst, f_dst) put together by the operation, or the lesser or greater of src and dst, wrapped by a mask or
-   clamped to 0-255 by the signed packing. Uses xmm4-xmm7, xmm9, xmm11 and ecx. */
+/* xmm x = the words of x weighed by those of c as gfx3d_weigh weighs them under the product: rounded or truncated
+   by 255, or by 256 with c + 1; every product of a channel and a factor fits a word. Uses xmm9. */
+static void
+emit_weigh(x64_t *a, gfx3d_product_t product, int x, int c)
+{
+    if (product == GFX3D_PRODUCT_SHIFT) {
+        x64_pop_rr(a, X64_PCMPEQD, X_T2, X_T2);
+        x64_sse_shift(a, 0x71, 2, X_T2, 15); /* psrlw: 1 */
+        x64_pop_rr(a, X64_PADDW, x, X_T2);
+        x64_pop_rr(a, X64_PMULLW, x, c);
+        x64_sse_shift(a, 0x71, 2, x, 8); /* psrlw */
+        return;
+    }
+    if (product == GFX3D_PRODUCT_ROUND) {
+        emit_mul8(a, x, c);
+        return;
+    }
+    x64_pop_rr(a, X64_PMULLW, x, c);
+    x64_pop_rr(a, X64_PMULHUW, x, X_W8081);
+    x64_sse_shift(a, 0x71, 2, x, 7);
+}
+
+/* eax = the sum of xmm6's source factor times xmm4's source and xmm7's destination factor times xmm5's
+   destination, word lanes each, rounded once by 255 as blend_sum_once: (n + 127) / 255 is (2n + 255) / 510, which
+   lies 1/510 or more from an integer, as a float times C_RCP and truncated. */
+static void
+emit_sum_once(x64_t *a, int wrap)
+{
+    x64_pop_rr(a, X64_PUNPCKLWD, 4, 5);
+    x64_pop_rr(a, X64_PUNPCKLWD, 6, 7);
+    x64_pop_rr(a, X64_PMADDWD, 4, 6);
+    x64_sse_shift(a, 0x72, 6, 4, 1); /* pslld */
+    x64_pop_rr(a, X64_PADDD, 4, X_D255);
+    x64_cvtdq2ps(a, 4, 4);
+    x64_sse_rm(a, X64_PS, 0, 0x59, 4, frame(C_RCP)); /* mulps */
+    x64_cvttps2dq(a, 4, 4);
+    if (wrap)
+        x64_pop_rr(a, X64_PAND, 4, X_D255); /* modulo 256 */
+    x64_pop_rr(a, X64_PACKSSDW, 4, 4);
+    x64_pop_rr(a, X64_PACKUSWB, 4, 4);
+    x64_movd_from_xmm(a, X64_RAX, 4);
+}
+
+/* eax = blend of the source eax and the destination edx, as blend: each channel src and dst weighed by their factors
+   under the product and put together by the operation, or their sum rounded once (GFX3D_BLEND_SUM_ONCE), or the
+   lesser or greater of src and dst, wrapped by a mask or clamped to 0-255 by the signed packing. Uses xmm4-xmm7, xmm9,
+   xmm11 and ecx. */
 void
 x64jit_blend(x64_t *a, const gfx3d_state_t *st)
 {
@@ -218,9 +262,14 @@ x64jit_blend(x64_t *a, const gfx3d_state_t *st)
         return;
     }
     emit_factor(a, st->blend_src, 6, X_T2);
-    emit_mul8(a, 6, 4);
+    if ((st->blend_arithmetic == GFX3D_BLEND_SUM_ONCE) && (st->blend_op == GFX3D_BLEND_OP_ADD)) {
+        emit_factor(a, st->blend_dst, 7, X_T3);
+        emit_sum_once(a, st->blend_wrap);
+        return;
+    }
+    emit_weigh(a, st->blend_product, 6, 4);
     emit_factor(a, st->blend_dst, 7, X_T3);
-    emit_mul8(a, 7, 5);
+    emit_weigh(a, st->blend_product, 7, 5);
     if (st->blend_op == GFX3D_BLEND_OP_SUBTRACT)
         x64_pop_rr(a, X64_PSUBW, 6, 7);
     else if (st->blend_op == GFX3D_BLEND_OP_REVERSE_SUBTRACT) {

@@ -418,7 +418,7 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     x64_t                *a       = &asm_;
     size_t                exits[3];
     size_t                fallback[4];
-    size_t                skips[GFX3D_MAX_TEXTURES * X64JIT_SAMPLE_SKIPS + 3];
+    size_t                skips[GFX3D_MAX_TEXTURES * X64JIT_SAMPLE_SKIPS + 4];
     size_t                nexit = 0;
     size_t                nfall = 0;
     size_t                nskip = 0;
@@ -526,7 +526,7 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
 
     /* constants */
     emit_constants(a);
-    if (color_unit || st->fog) {
+    if (color_unit || st->fog || (st->blend && (st->blend_arithmetic == GFX3D_BLEND_SUM_ONCE))) {
         static const struct {
             int32_t  at;
             uint32_t value;
@@ -704,6 +704,14 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
             nskip += (size_t) x64jit_compare_fail(a, st->alpha_func, &skips[nskip]);
             x64_mov_rr(a, 0, X64_RAX, X64_RDI);
         }
+    }
+
+    /* the destination key: no pixel where the colour stored matches */
+    if (st->dest_key.mode != GFX3D_KEY_OFF) {
+        x64_load(a, layout.bytes * 8, X64_RCX, x64_at_index(X64_RBX, X64_R14, 0, 0));
+        x64_alu_ri(a, X64_XOR, 0, X64_RCX, (int32_t) st->dest_key.key);
+        x64_alu_ri(a, X64_AND, 0, X64_RCX, (int32_t) st->dest_key.mask);
+        skips[nskip++] = x64_jcc(a, (st->dest_key.mode == GFX3D_KEY_EQUAL) ? X64_CC_E : X64_CC_NE);
     }
 
     if (st->depth_write) {
