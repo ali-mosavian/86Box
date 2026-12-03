@@ -992,7 +992,13 @@ typedef enum gfx3d_convert_t {
     GFX3D_CONVERT_BYTES,
     /* the texel as ARGB8888 (through palette or yuv), linear: each channel filtered, packed to the destination
        format as gfx3d_pack_color packs it */
-    GFX3D_CONVERT_CHANNELS
+    GFX3D_CONVERT_CHANNELS,
+    /* a YUYV or UYVY texel's Y, U and V filtered apart, then converted by yuv as CHANNELS converts: Y of the texels at
+       the source's steps, U and V of the pairs at chroma_x's steps from pair floor(src_x / 2), the rows at the source's
+       y steps; U and V about 0, stored less 128 or with signed_chroma as signed bytes, weighed as signed values,
+       halves away from 0 under round, else toward 0; alpha FFh. Any other format as CHANNELS. (The ATI Mach64's
+       scaler.) */
+    GFX3D_CONVERT_YUV_FILTERED
 } gfx3d_convert_t;
 
 /* S, and K, the value the source key compares, at pixel i, j of a rectangle from its unclipped top left. A surface's
@@ -1027,6 +1033,8 @@ typedef struct gfx3d_blit_source_t {
     int32_t slope_y[4];
     unsigned int weight_bits; /* SURFACE, LINEAR: 1 to 8, as the ATI Mach64's scaler weighs by 4; 0, or past 8: 8 */
     int          rows_first;  /* SURFACE, LINEAR: along y first, as that scaler does */
+    gfx3d_step_t chroma_x;    /* YUV_FILTERED: the pairs U and V are read at */
+    int          signed_chroma;
 } gfx3d_blit_source_t;
 
 typedef enum gfx3d_blit_action_t {

@@ -74,8 +74,9 @@ typedef struct blit_t {
     int                   bounds;
     const gfx3d_memory_t *bnd_mem;
     uint64_t              bnd_bit_pitch;
-    int                   triples; /* packed 24 bpp's bytes, of rectangles */
-    int                   scaled;  /* a surface source sampled by gfx3d_blit_sample_scaled */
+    int                   triples;      /* packed 24 bpp's bytes, of rectangles */
+    int                   scaled;       /* a surface source sampled by gfx3d_blit_sample_scaled */
+    int                   filtered_yuv; /* GFX3D_CONVERT_YUV_FILTERED of a 4:2:2 source */
 } blit_t;
 
 /* A pixel's S and K, and whether its source lets it store; under a selector, its branch. Small, as a copy of a
@@ -271,6 +272,13 @@ half(int u)
     return (int) (((int64_t) u - (u & 1)) / 2);
 }
 
+/* Whether a source's texels become colours: CHANNELS, and YUV_FILTERED, which is CHANNELS but of a 4:2:2 source. */
+static int
+converts(const gfx3d_blit_source_t *src)
+{
+    return src->convert != GFX3D_CONVERT_BYTES;
+}
+
 /* Texel (u, v) of a surface as its conversion takes it, raw its bits: those, or under CHANNELS its colour. */
 static uint32_t
 converted(const blit_t *b, int u, int v, uint32_t raw)
@@ -280,7 +288,7 @@ converted(const blit_t *b, int u, int v, uint32_t raw)
     uint32_t                   pair;
     uint32_t                   uv;
 
-    if (src->convert != GFX3D_CONVERT_CHANNELS)
+    if (!converts(src))
         return raw;
     switch (sf->format) {
         case GFX3D_FMT_YUYV:
@@ -364,8 +372,8 @@ surface_sampled(const blit_t *b, uint32_t c, uint32_t i, uint32_t j, sample_t *o
         out->argb = blend_source(b, colour ? c : gfx3d_unpack_color(format, c, NULL), i, j);
 }
 
-/* gfx3d_blit_scaled.c: whether a surface source is scaled, a linear filter of other weights (weight_bits, rows_first),
-   and its S and K at pixel i, j of rectangle r. */
+/* gfx3d_blit_scaled.c: whether a surface source is scaled, a linear filter of other weights (weight_bits, rows_first)
+   or GFX3D_CONVERT_YUV_FILTERED, and its S and K at pixel i, j of rectangle r. */
 extern int  gfx3d_blit_scaled(const gfx3d_blit_source_t *src);
 extern void gfx3d_blit_sample_scaled(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, sample_t *out);
 
