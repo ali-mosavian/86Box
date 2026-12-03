@@ -113,11 +113,15 @@ established.
   immediate swap (swapbufferCMD bit 0 clear) shows from a retrace, where
   the board shows it at once, so such swaps do not tear. The guest's
   swap count does not wait for the host.
-- A Banshee or Voodoo3 scans a 3D buffer out through its overlay. With
-  the overlay off the desktop alone is shown, so with gfx3d drawing a
-  swap brings no buffer to video memory for the display then, and one is
-  brought when the overlay turns on. Mesa's tdfx DRI driver swaps with
-  the overlay off, and every retrace read back the buffer being drawn.
+- A Banshee or Voodoo3 scans out its desktop, from vidDesktopStartAddr,
+  and its overlay's buffer while the overlay is on. A 3D frame gets on
+  screen in three ways: through the overlay (3dfx's OpenGL driver), by a
+  copy into the desktop (Mesa's tdfx DRI driver), or by making the buffer
+  the desktop (a DirectDraw flip). With gfx3d drawing, each retrace
+  brings what video memory lacks of the desktop's visible bytes and of
+  the overlay's buffer, and of nothing else. A swap with the overlay off
+  names no buffer: the one Mesa swaps is the one it is drawing, and
+  reading that back at every retrace took 7 to 9 % of real time.
 - With gfx3d drawing on a host GPU, a Banshee's or Voodoo3's
   screen-to-screen blit that only copies 16-bit pixels (SRCCOPY, left to
   right and top to bottom, no key, no transparent pattern) from a buffer

@@ -291,7 +291,7 @@ draw_into(voodoo_t *voodoo, voodoo_gfx3d_t *g, uint32_t offset)
 }
 
 /* Retraces until one leaves nothing behind, as the display's do frame after frame, or ten seconds of them have gone:
-   VOODOO_GFX3D_LANDED when video memory took drawing on the way, with VOODOO_GFX3D_COPIED when a copy's, and with
+   VOODOO_GFX3D_LANDED when video memory took drawing on the way, with VOODOO_GFX3D_DESKTOP when the desktop's, and with
    VOODOO_GFX3D_BEHIND when some never came. */
 static int
 retraces(voodoo_gfx3d_t *g, const voodoo_t *voodoo)
@@ -304,7 +304,7 @@ retraces(voodoo_gfx3d_t *g, const voodoo_t *voodoo)
         state = voodoo_gfx3d_retrace(g, voodoo);
         all |= state;
     }
-    return (state & VOODOO_GFX3D_BEHIND) | (all & (VOODOO_GFX3D_LANDED | VOODOO_GFX3D_COPIED));
+    return (state & VOODOO_GFX3D_BEHIND) | (all & (VOODOO_GFX3D_LANDED | VOODOO_GFX3D_DESKTOP));
 }
 
 /* On a renderer that holds draws back: the CPU touching a buffer drawn into sees the drawing and its write lands on
@@ -453,9 +453,9 @@ check_show_nothing(voodoo_t *voodoo, voodoo_gfx3d_t *g, int host)
         fail("show nothing: the retraces after showing the buffer left its drawing out");
 }
 
-/* A copy between two buffers, as a swap by the 2D engine's blit: the pixels drawn into the first reach the second. A
-   host GPU that holds the first's drawing copies there and brings nothing back for it; the retraces after bring the
-   copy, and say that a copy's pixels landed. */
+/* A copy from a buffer into the desktop, as a swap by the 2D engine's blit: the pixels drawn into the first reach the
+   second. A host GPU that holds the first's drawing copies there and brings nothing back for it; the retraces after
+   bring the copy, and say that the desktop took pixels. */
 static void
 check_copy(voodoo_t *voodoo, voodoo_gfx3d_t *g, int host)
 {
@@ -480,6 +480,8 @@ check_copy(voodoo_t *voodoo, voodoo_gfx3d_t *g, int host)
     voodoo->row_width = ROW_BYTES;
     memset(voodoo->fb_mem, 0x55, FB_SIZE);
     voodoo_gfx3d_cpu_written(g, voodoo, 0, FB_SIZE);
+    voodoo_gfx3d_show(g, voodoo, VOODOO_GFX3D_NOTHING);
+    voodoo_gfx3d_scan_out(g, to, ROW_BYTES * HEIGHT);
     draw_into(voodoo, g, 0);
     /* the first copy takes in what video memory holds of the rectangle beside the triangle, which is in memory then */
     voodoo_gfx3d_copy(g, &copy);
@@ -494,7 +496,7 @@ check_copy(voodoo_t *voodoo, voodoo_gfx3d_t *g, int host)
     if (host && (landed || (load16(voodoo->fb_mem, at) != first) || (load16(voodoo->fb_mem, to + at) != first)))
         fail("copy: a host GPU brought the buffer back to copy it");
     state = retraces(g, voodoo);
-    if (host && ((state != (VOODOO_GFX3D_LANDED | VOODOO_GFX3D_COPIED)) || (load16(voodoo->fb_mem, to + at) == first)))
+    if (host && ((state != (VOODOO_GFX3D_LANDED | VOODOO_GFX3D_DESKTOP)) || (load16(voodoo->fb_mem, to + at) == first)))
         fail("copy: the retraces after did not bring the copy");
     if (!host && (!landed || state))
         fail("copy: not in video memory at once without a host GPU");
@@ -507,6 +509,37 @@ check_copy(voodoo_t *voodoo, voodoo_gfx3d_t *g, int host)
         fprintf(stderr, "copy: %d rows differ from their source\n", wrong);
         failures++;
     }
+    voodoo_gfx3d_scan_out(g, 0, 0);
+    voodoo_gfx3d_show(g, voodoo, 0);
+}
+
+/* A buffer made the desktop once it is drawn, as DirectDraw flips to it by the desktop's start address, with no swap
+   and no copy to say so: the retraces bring its drawing all the same, and say that the desktop took pixels. A host
+   GPU that starts read-backs is behind at the first. */
+static void
+check_desktop_flip(voodoo_t *voodoo, voodoo_gfx3d_t *g, int host, int starts)
+{
+    const uint32_t at = address(0, 0, ROW_BYTES, 40, 30);
+    int            state;
+
+    voodoo->row_width = ROW_BYTES;
+    memset(voodoo->fb_mem, 0x55, FB_SIZE);
+    voodoo_gfx3d_cpu_written(g, voodoo, 0, FB_SIZE);
+    voodoo_gfx3d_show(g, voodoo, VOODOO_GFX3D_NOTHING);
+    draw_into(voodoo, g, 0);
+    if (voodoo_gfx3d_retrace(g, voodoo))
+        fail("desktop flip: a retrace brought a buffer that is not shown yet");
+    voodoo_gfx3d_scan_out(g, 0, ROW_BYTES * HEIGHT);
+    state = voodoo_gfx3d_retrace(g, voodoo);
+    if (starts && ((state != VOODOO_GFX3D_BEHIND) || (load16(voodoo->fb_mem, at) != 0x5555)))
+        fail("desktop flip: the first retrace waited for the desktop's drawing");
+    state |= retraces(g, voodoo);
+    if (host && (((state & (VOODOO_GFX3D_LANDED | VOODOO_GFX3D_DESKTOP)) != (VOODOO_GFX3D_LANDED | VOODOO_GFX3D_DESKTOP)) || (load16(voodoo->fb_mem, at) == 0x5555)))
+        fail("desktop flip: the retraces did not bring the desktop's drawing");
+    if (voodoo_gfx3d_retrace(g, voodoo))
+        fail("desktop flip: a retrace with nothing new in the desktop");
+    voodoo_gfx3d_scan_out(g, 0, 0);
+    voodoo_gfx3d_show(g, voodoo, 0);
 }
 
 /* An immediate swap of a buffer gfx3d draws waits for the retrace, which shows it once; the last of several swaps is the
@@ -567,6 +600,7 @@ main(int argc, char **argv)
 
     check_copy(voodoo, g, host);
     check_show_nothing(voodoo, g, host);
+    check_desktop_flip(voodoo, g, host, !strcmp(backend, "vulkan"));
 
     params_triangle(&params);
     check(voodoo, g, "iterated", &params);
