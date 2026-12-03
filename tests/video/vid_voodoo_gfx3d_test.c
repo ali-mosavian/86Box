@@ -385,9 +385,8 @@ check_held_drawing(voodoo_t *voodoo)
     voodoo_gfx3d_close(g);
 }
 
-/* A swap starts the read-back of the buffer it shows and does not wait for it, where the host GPU can start one. A
-   retrace takes it once the host has run it and waits for none: until one does, video memory is as it was and the
-   retrace says it is behind. */
+/* A swap starts the read-back of the buffer it shows and does not wait for it, where the host GPU can start one; the
+   retrace lands it, waiting, as it does what is drawn into the shown buffer with no swap. */
 static void
 check_show_starts(voodoo_t *voodoo, voodoo_gfx3d_t *g, int starts)
 {
@@ -404,29 +403,17 @@ check_show_starts(voodoo_t *voodoo, voodoo_gfx3d_t *g, int starts)
         fprintf(stderr, "show: %d read-backs started, not %d\n", (int) started, starts);
         failures++;
     }
-    for (clock_t end = clock() + 10 * CLOCKS_PER_SEC; clock() < end;) {
-        const int state = voodoo_gfx3d_retrace(g, voodoo);
-
-        if (state & VOODOO_GFX3D_LANDED)
-            break;
-        if (!(state & VOODOO_GFX3D_BEHIND) || (load16(voodoo->fb_mem, address(0, 0, ROW_BYTES, 40, 30)) != 0x5555)) {
-            fail("show: a retrace that took nothing is not behind, or drawing is in video memory before one took it");
-            break;
-        }
-    }
-    if (load16(voodoo->fb_mem, address(0, 0, ROW_BYTES, 40, 30)) == 0x5555)
-        fail("show: no retrace took its drawing");
+    if ((voodoo_gfx3d_retrace(g, voodoo) != VOODOO_GFX3D_LANDED) || (load16(voodoo->fb_mem, address(0, 0, ROW_BYTES, 40, 30)) == 0x5555))
+        fail("show: the retrace left its drawing out");
     if (voodoo_gfx3d_retrace(g, voodoo))
         fail("show: a retrace after its drawing was taken");
 
-    /* drawn into the buffer shown, with no swap: the retrace starts the read-back itself, and is behind until then */
+    /* drawn into the buffer shown, with no swap */
     memset(voodoo->fb_mem, 0x55, FB_SIZE);
     voodoo_gfx3d_cpu_written(g, voodoo, 0, FB_SIZE);
     draw_into(voodoo, g, 0);
-    if (starts && ((voodoo_gfx3d_retrace(g, voodoo) != VOODOO_GFX3D_BEHIND) || (load16(voodoo->fb_mem, address(0, 0, ROW_BYTES, 40, 30)) != 0x5555)))
-        fail("show: a retrace waited for drawing into the shown buffer");
-    if ((retraces(g, voodoo) & VOODOO_GFX3D_BEHIND) || (load16(voodoo->fb_mem, address(0, 0, ROW_BYTES, 40, 30)) == 0x5555))
-        fail("show: no retrace took the drawing into the shown buffer");
+    if ((voodoo_gfx3d_retrace(g, voodoo) != VOODOO_GFX3D_LANDED) || (load16(voodoo->fb_mem, address(0, 0, ROW_BYTES, 40, 30)) == 0x5555))
+        fail("show: the retrace left the drawing into the shown buffer out");
 }
 
 /* With no buffer that is drawn into shown, as with a Banshee's overlay off, a retrace brings nothing of what is drawn
@@ -543,22 +530,20 @@ check_desktop_flip(voodoo_t *voodoo, voodoo_gfx3d_t *g, int host, int starts)
 }
 
 /* An immediate swap of a buffer gfx3d draws waits for the retrace, which shows it once; the last of several swaps is the
-   one shown. While its drawing is behind none is shown, and it waits on. */
+   one shown. */
 static void
 check_flip_at_retrace(voodoo_t *voodoo)
 {
     uint32_t offset = 0;
 
     voodoo->swap_mutex = thread_create_mutex();
-    if (voodoo_flip_due(voodoo, 0, &offset))
+    if (voodoo_flip_due(voodoo, &offset))
         fail("flip: a buffer waits before any swap");
     voodoo_flip_at_retrace(voodoo, 0x1000);
     voodoo_flip_at_retrace(voodoo, 0x2000);
-    if (voodoo_flip_due(voodoo, VOODOO_GFX3D_BEHIND, &offset) || voodoo_flip_due(voodoo, VOODOO_GFX3D_LANDED | VOODOO_GFX3D_BEHIND, &offset))
-        fail("flip: a buffer shown while its drawing is behind");
-    if (!voodoo_flip_due(voodoo, VOODOO_GFX3D_LANDED, &offset) || (offset != 0x2000))
+    if (!voodoo_flip_due(voodoo, &offset) || (offset != 0x2000))
         fail("flip: the retrace does not show the last buffer swapped");
-    if (voodoo_flip_due(voodoo, 0, &offset))
+    if (voodoo_flip_due(voodoo, &offset))
         fail("flip: a buffer shown twice");
     thread_close_mutex(voodoo->swap_mutex);
 }

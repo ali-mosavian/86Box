@@ -37,9 +37,9 @@ extern void voodoo_gfx3d_triangle(voodoo_gfx3d_t *g, const voodoo_t *voodoo, con
 /* Fills as voodoo_fastfill() does. */
 extern void voodoo_gfx3d_fastfill(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *params);
 
-/* Scan-out shows the colour buffer at offset: starts putting what was drawn into it into video memory, which a
-   retrace takes. At VOODOO_GFX3D_NOTHING it shows no buffer that is drawn into, as a Banshee does with its overlay
-   off: a retrace then brings what copies wrote alone. */
+/* Scan-out shows the colour buffer at offset from the next retrace: starts putting what was drawn into it into video
+   memory, which that retrace finishes. At VOODOO_GFX3D_NOTHING it shows no buffer a swap names, as a Banshee does
+   with its overlay off. */
 #define VOODOO_GFX3D_NOTHING 0xffffffffu
 extern void voodoo_gfx3d_show(voodoo_gfx3d_t *g, const voodoo_t *voodoo, uint32_t offset);
 
@@ -47,10 +47,10 @@ extern void voodoo_gfx3d_show(voodoo_gfx3d_t *g, const voodoo_t *voodoo, uint32_
    and whichever buffer a flip makes it; none at 0 bytes. */
 extern void voodoo_gfx3d_scan_out(voodoo_gfx3d_t *g, uint32_t offset, uint32_t bytes);
 
-/* At a retrace: puts what was drawn into the shown buffer since, and what the desktop's bytes lack, into video memory
-   as far as the host has it, and waits for no host GPU. VOODOO_GFX3D_LANDED when video memory took any of it, with
-   VOODOO_GFX3D_DESKTOP when the desktop's bytes did; VOODOO_GFX3D_BEHIND while it lacks some still, which a later
-   retrace brings. */
+/* At a retrace: puts what was drawn into the shown buffer since into video memory, waiting for it, since the guest
+   takes the swap that shows it as done from here on; and what the desktop's bytes lack as far as the host has it,
+   without waiting. VOODOO_GFX3D_LANDED when video memory took any of it, with VOODOO_GFX3D_DESKTOP when the desktop's
+   bytes did; VOODOO_GFX3D_BEHIND while the desktop lacks some still, which a later retrace brings. */
 #define VOODOO_GFX3D_LANDED  1
 #define VOODOO_GFX3D_BEHIND  2
 #define VOODOO_GFX3D_DESKTOP 4

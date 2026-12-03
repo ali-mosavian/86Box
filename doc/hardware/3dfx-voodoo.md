@@ -105,23 +105,26 @@ established.
   add up. Blending it in the shader, as it did, is exact but takes a
   copy of the target for every batch, and Quake III's demo four on a
   Voodoo3 then took 1.5 times as long.
-- With gfx3d drawing, a swap starts the read-back of the buffer it shows.
-  A retrace takes it once the host GPU has run it and waits for none, so
-  neither the FIFO thread nor the CPU thread waits for the host. A buffer
-  is shown at the first retrace that finds its drawing in video memory:
-  a frame may show a refresh later than the board shows it, and an
-  immediate swap (swapbufferCMD bit 0 clear) shows from a retrace, where
-  the board shows it at once, so such swaps do not tear. The guest's
-  swap count does not wait for the host.
+- With gfx3d drawing, a swap starts the read-back of the buffer it shows
+  and the next retrace finishes it, waiting for the host GPU. The wait
+  is needed: the guest takes its swap as done at that retrace and clears
+  the other buffer for its next frame, and that clear goes to video
+  memory, so scan-out must have left that buffer by then. Showing a
+  buffer only once its frame had arrived, without waiting, left Need for
+  Speed III under Windows 98 with frames of the clear alone. An immediate
+  swap (swapbufferCMD bit 0 clear) shows the buffer from that retrace,
+  where the board shows it at once, so such swaps do not tear. The FIFO
+  thread does not wait.
 - A Banshee or Voodoo3 scans out its desktop, from vidDesktopStartAddr,
-  and its overlay's buffer while the overlay is on. A 3D frame gets on
-  screen in three ways: through the overlay (3dfx's OpenGL driver), by a
-  copy into the desktop (Mesa's tdfx DRI driver), or by making the buffer
-  the desktop (a DirectDraw flip). With gfx3d drawing, each retrace
-  brings what video memory lacks of the desktop's visible bytes and of
-  the overlay's buffer, and of nothing else. A swap with the overlay off
-  names no buffer: the one Mesa swaps is the one it is drawing, and
-  reading that back at every retrace took 7 to 9 % of real time.
+  and its overlay's buffer while the overlay is on. With gfx3d drawing,
+  a swap names the overlay's buffer, or none while the overlay is off:
+  the buffer Mesa swaps then is the one it is drawing, and reading it
+  back at every retrace took 7 to 9 % of real time. What is drawn or
+  copied into the desktop has no swap to name it, so each retrace asks
+  for what video memory lacks of the desktop's visible bytes, without
+  waiting. It does not ask behind an overlay that covers the display:
+  3dfx's Windows driver draws into the desktop's memory there, as one of
+  the two buffers its overlay shows in turn.
 - With gfx3d drawing on a host GPU, a Banshee's or Voodoo3's
   screen-to-screen blit that only copies 16-bit pixels (SRCCOPY, left to
   right and top to bottom, no key, no transparent pattern) from a buffer
@@ -171,3 +174,13 @@ established.
   a window it covers the window, under the window's clip. Found by
   logging the swap command and every 2D launch during Quake III and
   glxgears.
+- 3dfx's Windows 9x driver from the Voodoo3 3000 install CD
+  (3dfx32v3.dll 4.12.01.1213, OpenGL ICD 1.0.0.0507) shows a frame
+  through the overlay, for Direct3D and OpenGL alike. Under Need for
+  Speed III's Direct3D 5 renderer the overlay covers the display, each
+  frame ends in swapbufferCMD with bit 0 set (at the retrace), and
+  leftOverlayBuf alternates between two buffers, one of them at
+  vidDesktopStartAddr. A frame starts with two fastfills, the aux buffer
+  and then the colour buffer. Found by logging the swap command, the
+  desktop's address, the overlay bit, fastfills, 2D launches and each
+  retrace.
