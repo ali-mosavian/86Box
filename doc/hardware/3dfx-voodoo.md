@@ -113,6 +113,10 @@ hardware.
 - A 32-bit write of two depths draws black with them, as two 16-bit
   writes do. The renderer drew an uninitialised colour.
 
+With gfx3d drawing, such a pixel is shaded by gfx3d's software pipeline
+into video memory, once everything drawn is there. It takes 200 to 300 ns
+a pixel on one x86-64 host, against the renderer's 25 to 40.
+
 ## Model choices
 
 - The detail factor saturates at max. MAME keeps the shifted factor in
@@ -186,7 +190,8 @@ hardware.
   On x86-64 hosts the arm64 recompiler runs under qemu-aarch64 with a
   cross-built test.
 - `Voodoo.Gfx3D.<backend>` compares the renderer with gfx3d on software,
-  Vulkan and OpenGL.
+  Vulkan and OpenGL: triangles, and pixels written through the pixel
+  pipeline over random register states, byte for byte.
 
 ## Driver behaviour
 
