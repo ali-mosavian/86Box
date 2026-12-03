@@ -733,4 +733,9 @@ extern int gfx3d_format_ten_bits(gfx3d_format_t format);
 /* Red, green and blue widths a dithered target rounds to; 0 when the format is not dithered. */
 extern int gfx3d_dither_bits(gfx3d_format_t format, unsigned int *r, unsigned int *g, unsigned int *b);
 
+/* What an ordered dither adds to each colour channel of a destination at threshold t, as ARGB8888 bytes: t sixteenths
+   of the channel's step, or under GFX3D_DITHER_FIFTEENTHS (t * (step - 1) + 7) / 15; 0 where gfx3d_dither_bits has
+   none. */
+extern uint32_t gfx3d_dither_adds(gfx3d_format_t format, gfx3d_dither_kind_t kind, uint32_t t);
+
 #endif /*VIDEO_GFX3D_INTERNAL_H*/

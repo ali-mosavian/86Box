@@ -141,7 +141,10 @@ typedef enum gfx3d_dither_kind_t {
     GFX3D_DITHER_FULL_RANGE,
     /* as GFX3D_DITHER_FULL_RANGE, a green of 5 bits less 1 before t where c has bit 3 set and bit 6 clear, as the
        ATI Rage Pro dithers */
-    GFX3D_DITHER_FULL_RANGE_GREEN
+    GFX3D_DITHER_FULL_RANGE_GREEN,
+    /* (t * (2^(8 - b) - 1) + 7) / 15 added, t fifteenths of the step less one rounded, then the low bits dropped, as the
+       ATI 3D Rage dithers by its table */
+    GFX3D_DITHER_FIFTEENTHS
 } gfx3d_dither_kind_t;
 
 /* Which table gives a pixel's fog in place of the interpolated fog. */
@@ -827,6 +830,15 @@ typedef struct gfx3d_state_t {
     gfx3d_fixed_rule_t span_color;
     gfx3d_fixed_rule_t span_depth;
     int                span_mask_filtered; /* a span state's texel alpha mask reads the filtered texel, not the nearest */
+    /* a span state dithers by X error diffusion in place of dither: each colour channel of b bits under 8, the error
+       carried from the pixel before added, held to 0 to 255 and taken to b bits; the error it leaves is the difference
+       from that level widened back, (q * 255 + max / 2) / max; a new row starts from no error with
+       span_diffuse_row_reset. Without it, a span state that packs a pixel undithered ends the carry. */
+    int span_diffuse;
+    int span_diffuse_row_reset;
+    /* a span state's colour channel that after the blend equals the destination's as read keeps the destination's bits,
+       dithered or not, as the 3D Rage keeps a blended channel of 15 and 16 bits */
+    int span_keep_equal;
 } gfx3d_state_t;
 
 /* A texture stage's coordinates. With perspective, s and t hold s*w and t*w across a span and w is the reciprocal
@@ -852,6 +864,14 @@ typedef struct gfx3d_vertex_t {
     gfx3d_attr_t attr;
     float        lod[GFX3D_MAX_TEXTURES]; /* a triangle's, under GFX3D_LOD_TRIANGLE_W, its first vertex's; else unread */
 } gfx3d_vertex_t;
+
+/* The errors X error diffusion carries from a span's pixel to the next, across spans and draws: the caller's, from no
+   error while valid is 0; y the row of the last pixel. */
+typedef struct gfx3d_dither_carry_t {
+    int valid;
+    int y;
+    int err[3]; /* red, green, blue */
+} gfx3d_dither_carry_t;
 
 /* A fixed-point sum along a span: at its first pixel, its change from a pixel to the next, and that change's own change
    from a pixel to the next, 0 for a sum that changes evenly. */
@@ -1221,9 +1241,10 @@ extern gfx3d_coverage_t gfx3d_wide_line(gfx3d_renderer_t *renderer, const gfx3d_
 
 /* Draws spans of a span state, the rows of a trapezoid engine such as the ATI 3D Rage's, each with its sums: in memory
    on every backend, on the caller's thread, after what was drawn over their bytes, as gfx3d_wide_line draws. The pixels
-   are in memory on return. A state gfx3d_spans_drawn refuses draws nothing. */
+   are in memory on return. A state gfx3d_spans_drawn refuses draws nothing. carry is the X error diffusion's, which
+   span_diffuse reads and changes and an undithered draw ends; NULL: the draw's own, from no error. */
 extern gfx3d_coverage_t gfx3d_draw_spans(gfx3d_renderer_t *renderer, const gfx3d_state_t *state,
-                                         const gfx3d_fixed_span_t *spans, unsigned int count);
+                                         const gfx3d_fixed_span_t *spans, unsigned int count, gfx3d_dither_carry_t *carry);
 
 /* As gfx3d_draw_line, as gfx3d_draw draws a triangle. */
 extern gfx3d_coverage_t gfx3d_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
@@ -1466,7 +1487,7 @@ extern unsigned int gfx3d_draw_wide_line(const gfx3d_memory_t *mem, const gfx3d_
    the clip; a state gfx3d_draw_spans draws nothing of draws nothing here either. Returns the pixels inside the clip,
    before depth and alpha tests. */
 extern unsigned int gfx3d_draw_fixed_spans(const gfx3d_memory_t *mem, const gfx3d_state_t *state,
-                                           const gfx3d_fixed_span_t *spans, unsigned int count);
+                                           const gfx3d_fixed_span_t *spans, unsigned int count, gfx3d_dither_carry_t *carry);
 
 /* Whether gfx3d_draw_spans draws spans of the state: a span state without specular, a register combiner, a stencil, a
    stipple or table fog, of one texture at most, of GFX3D_LOD_MAX_DERIVATIVE and a span_coord_shift of 8 to 32, without

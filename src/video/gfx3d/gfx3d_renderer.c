@@ -340,7 +340,7 @@ gfx3d_wide_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gf
 
 gfx3d_coverage_t
 gfx3d_draw_spans(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_fixed_span_t *spans,
-                 unsigned int count)
+                 unsigned int count, gfx3d_dither_carry_t *carry)
 {
     gfx3d_extent_t   writes[2];
     unsigned int     nwrites;
@@ -368,7 +368,7 @@ gfx3d_draw_spans(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const g
         return covered;
     /* in memory, as a draw the backend refused: the spans' box */
     nwrites = draw_in_memory(renderer, state, x0, y0, x1, y1, writes);
-    pixels  = gfx3d_draw_fixed_spans(&renderer->mem, state, spans, count);
+    pixels  = gfx3d_draw_fixed_spans(&renderer->mem, state, spans, count, carry);
     after_memory(renderer, writes, nwrites);
     if (renderer->coverage)
         covered = gfx3d_coverage_of(state, pixels);

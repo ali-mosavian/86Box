@@ -1257,8 +1257,8 @@ test_spans(gfx3d_renderer_t *gpu)
         }
         gfx3d_draw(gpu, &st, &a, &b, &c, 0.5f);
         gfx3d_draw_triangle(&cpu_mem, &st, &a, &b, &c, 0.5f);
-        gfx3d_draw_spans(gpu, &sp, s, 8);
-        gfx3d_draw_fixed_spans(&cpu_mem, &sp, s, 8);
+        gfx3d_draw_spans(gpu, &sp, s, 8, NULL);
+        gfx3d_draw_fixed_spans(&cpu_mem, &sp, s, 8, NULL);
     }
     gfx3d_synchronize(gpu);
     diff = differences(&st, 1);
@@ -2442,6 +2442,12 @@ main(int argc, char **argv)
         target(&st, format);
         st.dither = GFX3D_DITHER_TRUNCATED;
         check(gpu, "dither", &st, NULL, 1);
+
+        /* the ATI 3D Rage's table, which the shaders take as the truncated dither: within a step */
+        reset_memory();
+        target(&st, format);
+        st.dither = GFX3D_DITHER_FIFTEENTHS;
+        check(gpu, "dither fifteenths", &st, NULL, 1);
 
         /* flat, so that every pixel is exact: dithered over the destination's whole range, by either matrix */
         for (int m = GFX3D_DITHER_4X4; m <= GFX3D_DITHER_2X2; m++) {

@@ -44,14 +44,7 @@ gfx3d_jit_layout_of(gfx3d_format_t format, gfx3d_jit_layout_t *l)
 uint32_t
 gfx3d_jit_step_adds(gfx3d_format_t format, uint32_t d)
 {
-    unsigned int bits[3];
-    uint32_t     adds = 0;
-
-    if (!gfx3d_dither_bits(format, &bits[0], &bits[1], &bits[2]))
-        return 0;
-    for (unsigned int i = 0; i < 3; i++)
-        adds |= ((d * (256u >> bits[i])) >> 4) << (16 - 8 * i);
-    return adds;
+    return gfx3d_dither_adds(format, GFX3D_DITHER_TRUNCATED, d);
 }
 
 int
@@ -65,7 +58,7 @@ gfx3d_jit_dither_entry(const gfx3d_state_t *st, unsigned int row, unsigned int c
 {
     const uint32_t t = gfx3d_dither_threshold(st, (int) column, (int) row);
 
-    return gfx3d_jit_full_range(st) ? (t * 0x010101u) : gfx3d_jit_step_adds(st->color_format, t);
+    return gfx3d_jit_full_range(st) ? (t * 0x010101u) : gfx3d_dither_adds(st->color_format, st->dither, t);
 }
 
 /* The dithers a compiler emits: every one on x86-64; on arm64, so far, the 4x4 table's step adds alone. */
