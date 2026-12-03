@@ -983,6 +983,18 @@ reduced(const blit_t *b, uint32_t argb, int x, int y)
     return rd->round ? gfx3d_add_step_fraction(format, argb, 8) : argb; /* half a step: truncation rounds */
 }
 
+/* A colour sample of a blit that packs as the destination stores it: into 4:2:2 by its place in its pair (odd), into
+   Y8 its to_yuv's Y, else packed. */
+static uint32_t
+packed_color(const blit_t *b, uint32_t color, unsigned int odd)
+{
+    const gfx3d_format_t format = b->op->dst.format;
+
+    if (b->pairs)
+        return gfx3d_pair_pixel(format, color, odd);
+    return b->lumas ? ((gfx3d_rgb_yuv(b->to_yuv, color) >> 16) & 0xff) : gfx3d_pack_color(format, color);
+}
+
 /* Draws pixel (x, y) of a blit that packs. A colour sample is blended with D first where the blit blends, reduced and
    packed at the pixel, into 4:2:2 by its place in its pair, then drawn by the pixel step, whose blend takes it as it
    is. Out of line, so that neither the pixel step nor its callers keep a copy of a sample of their own. */
@@ -1008,12 +1020,12 @@ blit_packed_pixel(const blit_t *b, int x, int y, uint32_t p, const sample_t *sam
     }
     if (b->reduces)
         color = reduced(b, color, x, y);
-    packed.s = b->pairs ? gfx3d_pair_pixel(format, color, odd) : gfx3d_pack_color(format, color);
+    packed.s = packed_color(b, color, odd);
     /* K the pixel as stored, or a key-converted one S before the blend and the reduce */
     if (sample->color & SAMPLE_COLOR_KR)
         packed.k = packed.s;
     else if (sample->color & SAMPLE_COLOR_K)
-        packed.k = b->pairs ? gfx3d_pair_pixel(format, sample->s, odd) : gfx3d_pack_color(format, sample->s);
+        packed.k = packed_color(b, sample->s, odd);
     blit_pixel(b, x, y, p, &packed, chosen);
 }
 

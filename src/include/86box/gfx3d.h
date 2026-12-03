@@ -1255,8 +1255,9 @@ typedef struct gfx3d_blit_triples_t {
      other 128, alpha FFh. The result is stored as S is. */
 
 /* A colour S, of a gradient or of a surface that converts, packs to the destination at each pixel as it is drawn, in
-   walk order, where the destination is YUYV or UYVY, the blit's reduce is not all zero or the source keys after the
-   blend (key_after_blend). Such a blit blends first:
+   walk order, where the destination is YUYV or UYVY, or Y8 under a to_yuv not all zero at GFX3D_BLIT_STORED, which
+   stores the Y of the colour, the blit's reduce is not all zero or the source keys after the blend (key_after_blend). Such a blit blends
+   first:
    at every pixel S stores, the blend reads D and the result reduces and packs before the depth test and the keys,
    and a raster operation takes it as S. A key-converted K is still S before the blend and the reduce, packed as
    gfx3d_pack_color packs it, or into 4:2:2 by its place. reduce works at GFX3D_BLIT_STORED as a
@@ -1302,7 +1303,8 @@ typedef struct gfx3d_blit_t {
     uint32_t                 average_breaks; /* GFX3D_BLIT_STORE_AVERAGE's */
     gfx3d_blit_boundary_t    boundary;
     gfx3d_blit_triples_t     triples;
-    gfx3d_rgb_yuv_matrix_t   to_yuv; /* a YUYV or UYVY destination's, of S's colour */
+    /* a YUYV or UYVY destination's, of S's colour; not all zero, a Y8 one's too, which stores its Y */
+    gfx3d_rgb_yuv_matrix_t   to_yuv;
     gfx3d_reduce_t           reduce; /* of S's colour and the blend's result into the destination */
     gfx3d_dither_carry_t    *carry;  /* reduce's diffusion; NULL: the blit's own */
 } gfx3d_blit_t;
