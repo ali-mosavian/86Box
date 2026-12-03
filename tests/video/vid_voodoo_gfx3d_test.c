@@ -1449,6 +1449,25 @@ check_banshee_stretch_pattern(voodoo_t *voodoo)
             b2d_expect(voodoo, "stretch of a colour pattern", 16 + x, 8 + y, (uint16_t) (0x4000 + y * 8 + x));
 }
 
+/* A host stretch of a bit a pixel waits for all of a row's bits, as a host blit does: a row of 8 from bit 25 of its
+   first word ends in the second word, whose top bit of its first byte is the row's last pixel. */
+static void
+check_banshee_host_stretch_row(voodoo_t *voodoo)
+{
+    b2d_canvas(voodoo);
+    voodoo_2d_reg_writel(voodoo, 0x54, 4 | SRC_FORMAT_COL_1_BPP);
+    voodoo_2d_reg_writel(voodoo, 0x58, b2d_xy(8, 1));
+    voodoo_2d_reg_writel(voodoo, 0x5c, 25);
+    voodoo_2d_reg_writel(voodoo, 0x64, 0x1234);
+    voodoo_2d_reg_writel(voodoo, 0x68, b2d_xy(8, 1));
+    voodoo_2d_reg_writel(voodoo, 0x6c, b2d_xy(20, 10));
+    voodoo_2d_reg_writel(voodoo, 0x70, COMMAND_CMD_HOST_TO_SCREEN_STRETCH_BLT | (0xccu << 24));
+    voodoo_2d_reg_writel(voodoo, 0x80, 0x7f000000); /* bits 25 to 31: the low seven of the word's last byte */
+    voodoo_2d_reg_writel(voodoo, 0x80, 0x00000080);
+    b2d_expect(voodoo, "host stretch of bits across two words", 20, 10, 0x1234);
+    b2d_expect(voodoo, "host stretch of bits across two words", 27, 10, 0x1234);
+}
+
 /* An address past the end of video memory wraps to its start, a destination's and a source's alike: a fill of 16
    pixels from 8 before the end, and a copy of 16 from there. */
 static void
@@ -1534,7 +1553,7 @@ b2d_case(voodoo_t *voodoo, uint32_t *seed)
     const int             sh             = (cmd == COMMAND_CMD_SCREEN_TO_SCREEN_STRETCH_BLT) ? (1 + (int) (lfb_random(seed) % 10)) : h;
     const int             dx             = 16 + (int) (lfb_random(seed) % 164);
     const int             dy             = 8 + (int) (lfb_random(seed) % 92);
-    const int             sx             = host ? (int) (lfb_random(seed) % 8) : (scroll ? (dx - 8 + (int) (lfb_random(seed) % 17)) : (16 + (int) (lfb_random(seed) % 164)));
+    const int             sx             = host ? (int) (lfb_random(seed) % 32) : (scroll ? (dx - 8 + (int) (lfb_random(seed) % 17)) : (16 + (int) (lfb_random(seed) % 164)));
     /* a polygon's two edges start on one row */
     const int      sy        = host ? 0
                                     : ((cmd == COMMAND_CMD_POLYFILL) ? dy : (scroll ? (dy - 3 + (int) (lfb_random(seed) % 7)) : (8 + (int) (lfb_random(seed) % 92))));
@@ -2017,6 +2036,7 @@ main(int argc, char **argv)
         check_banshee_stretch_error(voodoo);
         check_banshee_stretch_launch(voodoo);
         check_banshee_stretch_pattern(voodoo);
+        check_banshee_host_stretch_row(voodoo);
         check_banshee_wrap(voodoo);
         check_banshee_2d(voodoo);
         banshee_2d_end(voodoo);

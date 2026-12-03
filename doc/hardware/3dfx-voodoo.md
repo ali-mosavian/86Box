@@ -181,6 +181,10 @@ of upstream's blitter from the specification, each fixed with a test:
 - A stretch reads a colour pattern as the destination's pixels, as
   every other command does. Between surfaces of one depth the blitter
   read a whole pattern register a pixel, right at 32 bpp alone.
+- A host stretch of a 1 bpp source waits for all of a row's bits, from
+  the bit srcXY names in the row's first word, as a host blit does. The
+  blitter counted from that bit's byte modulo 4, and drew a row that
+  ended in a later word before the word had come.
 
 ## Model choices
 
