@@ -246,27 +246,9 @@ typedef struct mach64_3d_row_t {
 
 #define MACH64_3D_ROWS    128 /* rows walked before they are drawn */
 #define MACH64_3D_THREADS 4   /* the emulation thread and up to three helpers */
-#define MACH64_RP_AGP_PAGES 64
 
 typedef struct mach64_3d_rows_job_t mach64_3d_rows_job_t;
 typedef struct mach64_rp_tri_t      mach64_rp_tri_t;
-
-/* The AGP pages a triangle's texels have come from, direct mapped by page
-   number: the page's bus address with bit 0 set, and where it is in host
-   memory, NULL for a page read through the handlers. The guest runs only
-   between triangles, so they hold for one. Each drawing thread has its
-   own. */
-typedef struct mach64_rp_agp_cache_t {
-    uint32_t       tag[MACH64_RP_AGP_PAGES];
-    const uint8_t *ptr[MACH64_RP_AGP_PAGES];
-} mach64_rp_agp_cache_t;
-
-/* A row of a Rage Pro triangle: its pixels first to last, inclusive. */
-typedef struct mach64_rp_span_t {
-    int y;
-    int first;
-    int last;
-} mach64_rp_span_t;
 
 /* A helper thread, drawing every threads-th row from its index on. */
 typedef struct mach64_3d_helper_t {
@@ -277,7 +259,6 @@ typedef struct mach64_3d_helper_t {
     atomic_int            sleeping;
     unsigned              seen; /* the last batch it took, from its making on */
     mach64_3d_dither_t    dither;
-    mach64_rp_agp_cache_t agp;
 } mach64_3d_helper_t;
 
 struct mach64_3d_t {
@@ -312,7 +293,6 @@ struct mach64_3d_t {
     int                         helpers_quit;
     mach64_3d_helper_t          helpers[MACH64_3D_THREADS - 1];
     const mach64_3d_rows_job_t *job;
-    const mach64_rp_tri_t      *rp_job; /* a Rage Pro triangle's spans instead */
     int                         job_threads;
     atomic_uint                 job_gen;
     atomic_int                  job_left;
@@ -325,20 +305,12 @@ struct mach64_3d_t {
     uint32_t vtx_sec[3][3];
     uint32_t setup_cntl;
     uint32_t one_over_area;
-    /* The emulation thread's AGP pages, and the rows of a triangle found
-       and not yet drawn. */
-    mach64_rp_agp_cache_t agp;
-    mach64_rp_span_t      rp_spans[MACH64_3D_ROWS];
-    int                   rp_nspans;
 
     uint32_t        palette_argb[256]; /* texture_palette, opaque, as a triangle drawn through it reads it */
     uint32_t        codebook[1024];    /* the VQ codebook in texture_palette_ram, decoded by codebook_of */
     uint64_t        codebook_id;       /* counts the codebooks decoded */
     uint32_t        codebook_of;       /* what it was decoded by: 0 when texture_palette_ram has changed since */
 };
-
-static void mach64_rp_draw_spans(mach64_3d_t *ctx, const mach64_rp_tri_t *tri, int first, int step, mach64_3d_dither_t *dither,
-                                 mach64_rp_agp_cache_t *agp);
 
 static int
 mach64_3d_clamp8(int v)
@@ -2416,12 +2388,8 @@ mach64_3d_helper_thread(void *param)
         seen = atomic_load(&ctx->job_gen);
         if (ctx->helpers_quit)
             break;
-        if (ctx->rp_job)
-            mach64_rp_draw_spans(ctx, ctx->rp_job, helper->index, ctx->job_threads, &helper->dither, &helper->agp);
-        else {
-            for (int i = helper->index; i < ctx->job->nrows; i += ctx->job_threads)
-                mach64_3d_draw_row(ctx, ctx->job, &ctx->rows[i], &helper->dither);
-        }
+        for (int i = helper->index; i < ctx->job->nrows; i += ctx->job_threads)
+            mach64_3d_draw_row(ctx, ctx->job, &ctx->rows[i], &helper->dither);
         atomic_fetch_sub(&ctx->job_left, 1);
     }
 }
@@ -2491,7 +2459,6 @@ mach64_3d_draw_rows(mach64_3d_t *ctx, const mach64_3d_rows_job_t *job, uint32_t 
     if (!ctx->helpers_made)
         mach64_3d_helpers_make(ctx);
     ctx->job         = job;
-    ctx->rp_job      = NULL;
     ctx->job_threads = threads;
     for (int i = 0; i < (threads - 1); i++)
         ctx->helpers[i].dither = ctx->dither;
@@ -4337,294 +4304,6 @@ mach64_rp_composite_init(mach64_3d_t *ctx, mach64_rp_texture_t *tx)
     return 1;
 }
 
-/* A coordinate of a map: wrapped, or with the clamp held at the edges. */
-static inline int
-mach64_rp_wrap(int i, int size, int clamp)
-{
-    if (clamp)
-        return (i < 0) ? 0 : ((i >= size) ? (size - 1) : i);
-    return i & (size - 1);
-}
-
-/* len bytes of AGP memory at bus address addr. The chipset's aperture
-   (agpgart.c) takes the read to system memory; a page that is plain memory
-   there is looked up once a triangle and read in place. */
-static inline void
-mach64_rp_agp_read(mach64_rp_agp_cache_t *agp, uint32_t addr, void *dst, unsigned len)
-{
-    uint32_t page = addr & ~0xfffu;
-    unsigned slot = (page >> 12) & (MACH64_RP_AGP_PAGES - 1);
-
-    if (((addr & 0xfff) + len) <= 0x1000) {
-        if (agp->tag[slot] != (page | 1)) {
-            agp->tag[slot] = page | 1;
-            agp->ptr[slot] = agpgart_bus_ptr(page, 0x1000);
-        }
-        if (agp->ptr[slot]) {
-            memcpy(dst, agp->ptr[slot] + (addr & 0xfff), len);
-            return;
-        }
-    }
-    dma_bm_read(addr, (uint8_t *) dst, len, len);
-}
-
-/* A VQ map's texel u, v, as 0xAARRGGBB: the codebook block its 2x2 index names. */
-static uint32_t
-mach64_rp_texel_vq(mach64_3d_t *ctx, mach64_rp_agp_cache_t *agp, const mach64_rp_map_t *map, int u, int v, int *inhibits)
-{
-    mach64_t *mach64 = ctx->mach64;
-    int       iw     = (map->w > 1) ? (map->w >> 1) : 1;
-    int       iu     = u >> 1;
-    int       iv     = v >> 1;
-    uint32_t  off    = map->tile_u ? (map->tile_u[iu] ^ map->tile_v[iv]) : (uint32_t) (iv * iw + iu);
-    uint8_t   index  = 0;
-    uint32_t  raw;
-    uint32_t  argb;
-
-    if (map->agp)
-        mach64_rp_agp_read(agp, mach64->rp.agp_base + map->tex.base + off, &index, 1);
-    else
-        index = mach64_3d_vram_read8(mach64, map->tex.base + off);
-    off = mach64_rp_vq_word_offset(index, v & 1, u & 1);
-    raw = mach64_3d_texture_palette_word(ctx, off);
-    switch (map->tex.format) {
-        case 3:
-            argb = mach64_3d_argb1555(raw, map->tex.dynamic_range);
-            break;
-        case 15:
-            argb = mach64_3d_argb4444(raw, map->tex.dynamic_range);
-            break;
-        default:
-            argb = mach64_3d_argb565(raw, map->tex.dynamic_range);
-            break;
-    }
-    *inhibits = mach64_3d_texel_key_inhibits(&map->tex, mach64_3d_texel_key_value(map->tex.format, raw, argb));
-    return argb;
-}
-
-/* A texel of a map in AGP memory, decoded as mach64_3d_texel_at does. */
-static uint32_t
-mach64_rp_texel_agp(mach64_3d_t *ctx, mach64_rp_agp_cache_t *agp, const mach64_3d_texture_t *map, int u, int v, int *inhibits)
-{
-    mach64_t *mach64 = ctx->mach64;
-    uint32_t  addr   = mach64->rp.agp_base + map->base + (v * map->width + u) * map->bpp;
-    uint32_t  raw    = 0;
-    uint32_t  argb;
-
-    switch (map->format) {
-        case 3:
-            mach64_rp_agp_read(agp, addr, &raw, 2);
-            argb = mach64_3d_argb1555(raw, map->dynamic_range);
-            break;
-        case 4:
-            mach64_rp_agp_read(agp, addr, &raw, 2);
-            argb = mach64_3d_argb565(raw, map->dynamic_range);
-            break;
-        case 6:
-            mach64_rp_agp_read(agp, addr, &raw, 4);
-            argb = raw;
-            break;
-        case 15:
-            mach64_rp_agp_read(agp, addr, &raw, 2);
-            argb = mach64_3d_argb4444(raw, map->dynamic_range);
-            break;
-        case 11:
-            mach64_rp_agp_read(agp, mach64->rp.agp_base + map->base + (v * map->width + (u & ~1)) * 2, &raw, 4);
-            argb = mach64_3d_rgba_argb(mach64_3d_yuv_to_rgba(ctx, mach64_yuyv_y(raw, u), mach64_yuyv_u(raw), mach64_yuyv_v(raw), 255));
-            break;
-        default:
-            mach64_rp_agp_read(agp, addr, &raw, map->bpp);
-            argb = mach64_3d_unpack_argb(ctx, map->format, raw, 1);
-            if (map->format == 2) {
-                *inhibits = mach64_3d_texel_key_inhibits(map, mach64_3d_texture_palette_texel_index(mach64->dp_pix_width, raw));
-                return argb;
-            }
-            break;
-    }
-    *inhibits = mach64_3d_texel_key_inhibits(map, mach64_3d_texel_key_value(map->format, raw, argb));
-    return argb;
-}
-
-static inline uint32_t
-mach64_rp_texel(mach64_3d_t *ctx, mach64_rp_agp_cache_t *agp, const mach64_rp_map_t *map, int u, int v, int *inhibits)
-{
-    u = mach64_rp_wrap(u, map->w, map->clamp_s);
-    v = mach64_rp_wrap(v, map->h, map->clamp_t);
-    if (map->vq)
-        return mach64_rp_texel_vq(ctx, agp, map, u, v, inhibits);
-    if (map->tile_u) {
-        uint32_t i = map->tile_u[u] ^ map->tile_v[v];
-
-        u = i & (map->w - 1);
-        v = i / map->w;
-    }
-    if (map->agp)
-        return mach64_rp_texel_agp(ctx, agp, &map->tex, u, v, inhibits);
-    return mach64_3d_texel_at(ctx, &map->tex, u, v, inhibits);
-}
-
-/*
- * The 2x2 filter's texels at u, v to u + 1, v + 1, as mach64_rp_texel gives
- * them, in the order 00, 10, 01, 11: for CI8 and the 16 and 32-bit types the
- * coordinates are wrapped, the type decoded and the key looked at once for
- * the four. A texel's index in the map is v * w + u, or tile_u[u] ^
- * tile_v[v] tiled. A CI8 texel's key is of its palette index.
- */
-static inline void
-mach64_rp_texels_2x2(mach64_3d_t *ctx, mach64_rp_agp_cache_t *agp, const mach64_rp_map_t *map, int u, int v, uint32_t *c, int *inh)
-{
-    mach64_t                  *mach64 = ctx->mach64;
-    const mach64_3d_texture_t *tex    = &map->tex;
-    int                        bpp    = tex->bpp;
-    int                        u0;
-    int                        u1;
-    int                        v0;
-    int                        v1;
-    uint32_t                   idx[4];
-    uint32_t                   raw[4] = { 0, 0, 0, 0 };
-
-    if (map->vq || ((tex->format != 2) && (tex->format != 3) && (tex->format != 4) && (tex->format != 6) && (tex->format != 15))) {
-        c[0] = mach64_rp_texel(ctx, agp, map, u, v, &inh[0]);
-        c[1] = mach64_rp_texel(ctx, agp, map, u + 1, v, &inh[1]);
-        c[2] = mach64_rp_texel(ctx, agp, map, u, v + 1, &inh[2]);
-        c[3] = mach64_rp_texel(ctx, agp, map, u + 1, v + 1, &inh[3]);
-        return;
-    }
-
-    u0 = mach64_rp_wrap(u, map->w, map->clamp_s);
-    u1 = mach64_rp_wrap(u + 1, map->w, map->clamp_s);
-    v0 = mach64_rp_wrap(v, map->h, map->clamp_t);
-    v1 = mach64_rp_wrap(v + 1, map->h, map->clamp_t);
-    if (map->tile_u) {
-        idx[0] = map->tile_u[u0] ^ map->tile_v[v0];
-        idx[1] = map->tile_u[u1] ^ map->tile_v[v0];
-        idx[2] = map->tile_u[u0] ^ map->tile_v[v1];
-        idx[3] = map->tile_u[u1] ^ map->tile_v[v1];
-    } else {
-        idx[0] = v0 * map->w + u0;
-        idx[1] = v0 * map->w + u1;
-        idx[2] = v1 * map->w + u0;
-        idx[3] = v1 * map->w + u1;
-    }
-
-    if (map->agp) {
-        uint32_t base = mach64->rp.agp_base + tex->base;
-
-        for (int i = 0; i < 4; i++)
-            mach64_rp_agp_read(agp, base + idx[i] * bpp, &raw[i], bpp);
-    } else if (bpp == 4) {
-        for (int i = 0; i < 4; i++)
-            raw[i] = mach64_3d_vram_read32(mach64, tex->base + idx[i] * 4);
-    } else if (bpp == 2) {
-        for (int i = 0; i < 4; i++)
-            raw[i] = mach64_3d_vram_read16(mach64, tex->base + idx[i] * 2);
-    } else {
-        for (int i = 0; i < 4; i++)
-            raw[i] = mach64_3d_vram_read8(mach64, tex->base + idx[i]);
-    }
-
-    switch (tex->format) {
-        case 2:
-            for (int i = 0; i < 4; i++) {
-                raw[i] = mach64_3d_texture_palette_texel_index(mach64->dp_pix_width, raw[i]);
-                c[i]   = 0xff000000 | (ctx->texture_palette[raw[i]] & 0x00ffffff);
-            }
-            if (!tex->key_fcn)
-                inh[0] = inh[1] = inh[2] = inh[3] = 0;
-            else {
-                for (int i = 0; i < 4; i++)
-                    inh[i] = mach64_3d_texel_key_inhibits(tex, raw[i]);
-            }
-            return;
-        case 3:
-            for (int i = 0; i < 4; i++)
-                c[i] = mach64_3d_argb1555(raw[i], tex->dynamic_range);
-            break;
-        case 4:
-            for (int i = 0; i < 4; i++)
-                c[i] = mach64_3d_argb565(raw[i], tex->dynamic_range);
-            break;
-        case 6:
-            for (int i = 0; i < 4; i++)
-                c[i] = raw[i];
-            break;
-        default:
-            for (int i = 0; i < 4; i++)
-                c[i] = mach64_3d_argb4444(raw[i], tex->dynamic_range);
-            break;
-    }
-
-    if (!tex->key_fcn)
-        inh[0] = inh[1] = inh[2] = inh[3] = 0;
-    else {
-        for (int i = 0; i < 4; i++)
-            inh[i] = mach64_3d_texel_key_inhibits(tex, mach64_3d_texel_key_value(tex->format, raw[i], c[i]));
-    }
-}
-
-/* floor() of a sample coordinate, without the library call: exact for any
-   value whose integer part an int64_t holds, the others go to floor(). */
-static inline double
-mach64_rp_floor(double v)
-{
-    if ((v > -9.0e15) && (v < 9.0e15)) {
-        double t = (double) (int64_t) v;
-
-        return (t > v) ? (t - 1.0) : t;
-    }
-    return floor(v);
-}
-
-/*
- * The cell of a 2x2 filter's fraction. a is the coordinate in texels less
- * half a texel, so a whole number is the centre of texel a. The fraction is
- * quantised to bits bits, in cells (m / L, (m + 1) / L] with L = 1 << bits:
- * the left texel is m >> bits and the weight of the right one is
- * m & (L - 1) steps of 1 / L. A coordinate exactly on a cell edge, a texel
- * centre included, takes the lower cell. Measured on a Rage Pro, for the
- * magnification strips of RGB565, ARGB1555, ARGB4444, CI8, CI4, RGB332 and
- * ARGB8888 textures (bits 4) and of VQ textures (bits 3), coordinates a
- * multiple of 1 / 2048 texel apart.
- *
- * The coordinate is rounded to 1 / 4096 of a cell first. This is inferred,
- * not measured: the card told the two sides of an edge apart at 1 / 2048 of
- * a texel (1 / 128 of a cell at 16 steps), which is as fine as the captures
- * went, and the plane evaluation here reaches an edge a hair off (about 1e-7
- * of a texel), so without the rounding 14 of the 7656 probes of the plain
- * strips differ. The effect is that a coordinate up to 1 / 8192 of a cell
- * from an edge, which is 2^-17 texel at bits 4 and 2^-16 at bits 3, is taken
- * for the edge, whichever side it is on, and a coordinate beyond that is not
- * moved. A register-format model of the setup engine's S, T and W gradients
- * (24 less the exponent of fraction bits, the low bits of which are not
- * established) was not tried in its place.
- *
- * bits 8 is the 256 step weight and the floor of the coordinate that this
- * filter had before the measurement, kept for the formats that were not
- * measured.
- */
-static inline void
-mach64_rp_filter_cell(double a, int bits, int *texel, unsigned *weight)
-{
-    if (bits >= 8) {
-        double f = mach64_rp_floor(a);
-
-        *texel  = (int) f;
-        *weight = (unsigned) ((a - f) * 256.0);
-        if (*weight > 255)
-            *weight = 255;
-    } else {
-        double  v = a * (double) (4096 << bits) + 0.5;
-        int64_t k = (int64_t) v; /* floor of v: v is far inside the range */
-        int64_t m;
-
-        if ((double) k > v)
-            k--;
-        m       = ((k + 4095) >> 12) - 1; /* ceil(k / 4096) - 1 */
-        *texel  = (int) (m >> bits);
-        *weight = (unsigned) (m & ((1 << bits) - 1)) << (8 - bits);
-    }
-}
-
 /* The fraction bits of a map's 2x2 filter: measured on a Rage Pro for the
    formats it lists, 3 for a VQ map and 4 for the others; any other format
    (Y8, YUV 4:2:2, AYUV 8888) keeps the 8 bit fraction the filter had before. */
@@ -4643,170 +4322,6 @@ mach64_rp_filter_bits(const mach64_rp_map_t *map)
             return 4;
         default:
             return 8;
-    }
-}
-
-/* Point sampling rounds to 16 fraction bits, then scales towards zero by
-   (1 - 2^-20) so an exact positive texel edge takes the texel below it. */
-static inline int
-mach64_rp_point_coord(double coord)
-{
-    if ((coord >= -131072.0) && (coord <= 131072.0)) {
-        double  scaled = coord * 65536.0 + 0.5;
-        int64_t fixed = (int64_t) scaled;
-
-        fixed -= ((double) fixed > scaled);
-        /* The scaled product is exact in binary64 in this range.
-           floor(fixed - fixed * 2^-20) is fixed - ceil(fixed * 2^-20). */
-        return (int) ((fixed - ((fixed + (1 << 20) - 1) >> 20)) >> 16);
-    }
-    if (!(coord >= -1.0e9 && coord <= 1.0e9))
-        return 0;
-    coord = mach64_rp_floor(coord * 65536.0 + 0.5) / 65536.0;
-    return (int) mach64_rp_floor(coord * (1.0 - 1.0 / (1 << 20)));
-}
-
-/* One map at s, t (0-1 across it): the nearest texel, or the 2x2 filter of
-   the four whose centers surround the point. */
-static uint32_t
-mach64_rp_sample_map(mach64_3d_t *ctx, mach64_rp_agp_cache_t *agp, const mach64_rp_map_t *map, int bilinear, double s, double t,
-                     int *inhibits)
-{
-    double   fs = s * map->w;
-    double   ft = t * map->h;
-    int      inh[4];
-    uint32_t c[4];
-    int      u, v;
-    int      bits;
-    unsigned fu, fv;
-
-    if (map->clamp_s)
-        fs = (fs < 0.0) ? 0.0 : ((fs > map->w) ? map->w : fs);
-    if (map->clamp_t)
-        ft = (ft < 0.0) ? 0.0 : ((ft > map->h) ? map->h : ft);
-    if (!bilinear)
-        return mach64_rp_texel(ctx, agp, map, mach64_rp_point_coord(fs), mach64_rp_point_coord(ft), inhibits);
-
-    fs -= 0.5;
-    ft -= 0.5;
-    if (fs > 1.0e9 || fs < -1.0e9)
-        fs = 0.0;
-    if (ft > 1.0e9 || ft < -1.0e9)
-        ft = 0.0;
-    bits = mach64_rp_filter_bits(map);
-    mach64_rp_filter_cell(fs, bits, &u, &fu);
-    mach64_rp_filter_cell(ft, bits, &v, &fv);
-    mach64_rp_texels_2x2(ctx, agp, map, u, v, c, inh);
-    *inhibits = inh[((fv >= 128) ? 2 : 0) + ((fu >= 128) ? 1 : 0)];
-    return mach64_3d_lerp_texel(mach64_3d_lerp_texel(c[0], c[1], fu), mach64_3d_lerp_texel(c[2], c[3], fu), fv);
-}
-
-/*
- * A texture at s, t, with lod the log2 of the texels a pixel steps across in
- * the largest map. TEX_BLEND_FCN picks the minifying filter: 0 the nearest
- * texel of the nearest map, 1 the nearest texels of the two maps either side,
- * blended, 2 the 2x2 filter of the nearest map, 3 trilinear; BILINEAR_TEX_EN
- * filters a magnified one. The level steps where lod reaches the bias.
- *
- * The map is the one whose detail the sample has reached, lod truncated,
- * not the nearest; and two maps are blended linearly in texels per pixel,
- * not in its log (halfway from level 1, 2 texels a pixel, to level 2, 4, is
- * 3), as a level read from a floating point exponent and mantissa would
- * be. Both are what Direct3D's software rasteriser does, and what
- * alphabox's Rage Pro matched it with, pixel for pixel.
- */
-static uint32_t
-mach64_rp_sample(mach64_3d_t *ctx, mach64_rp_agp_cache_t *agp, const mach64_rp_texture_t *tx, double s, double t, double lod,
-                 int *inhibits)
-{
-    int      top = tx->levels - 1;
-    int      level;
-    unsigned frac;
-    int      ia;
-    int      ib;
-    uint32_t a;
-    uint32_t b;
-
-    lod -= tx->lod_bias;
-    if ((lod <= 0.0) || !top)
-        return mach64_rp_sample_map(ctx, agp, &tx->maps[0], (lod <= 0.0) ? tx->bilinear_mag : (tx->blend_fcn >= 2), s, t, inhibits);
-
-    if (lod > top)
-        lod = top;
-    level = (int) lod;
-
-    switch (tx->blend_fcn) {
-        case 1:
-        case 3:
-            if (level >= top)
-                return mach64_rp_sample_map(ctx, agp, &tx->maps[top], tx->blend_fcn == 3, s, t, inhibits);
-            frac = (unsigned) ((exp2(lod - level) - 1.0) * 256.0);
-            if (frac > 255)
-                frac = 255;
-            a = mach64_rp_sample_map(ctx, agp, &tx->maps[level], tx->blend_fcn == 3, s, t, &ia);
-            b = mach64_rp_sample_map(ctx, agp, &tx->maps[level + 1], tx->blend_fcn == 3, s, t, &ib);
-            *inhibits = (frac >= 128) ? ib : ia;
-            return mach64_3d_lerp_texel(a, b, frac);
-        case 2:
-            return mach64_rp_sample_map(ctx, agp, &tx->maps[level], 1, s, t, inhibits);
-        default:
-            return mach64_rp_sample_map(ctx, agp, &tx->maps[level], 0, s, t, inhibits);
-    }
-}
-
-/*
- * The primary texture at s, t, with the level named by the triangle's
- * LOG_MAX_INC less the LOD bias plus -log2 of the pixel's W, in 16.16 log2
- * of texels per pixel: lmi.
- *
- * Measured on a Rage Pro (3DCIF 4.11.2692, mip chain registered): a single
- * level filter shows the level above the value, ceil(lmi / 65536), where
- * the 4 bits at 15:12 are a bit of the mantissa's top three, so any
- * fraction at all steps to the next map. A filter that blends levels shows
- * floor(lmi / 65536) blended toward the next by nibble / 16 (a weight of
- * 16 nibble in 256, the one weight every gray ramp of the card's output
- * agrees with). Nothing is minified at lmi <= 0.
- */
-static uint32_t
-mach64_rp_sample_lmi(mach64_3d_t *ctx, mach64_rp_agp_cache_t *agp, const mach64_rp_texture_t *tx, double s, double t, int32_t lmi,
-                     int *inhibits)
-{
-    int      top = tx->levels - 1;
-    int      last;
-    int      level;
-    unsigned nibble;
-    unsigned frac;
-    int      ia;
-    int      ib;
-    uint32_t a;
-    uint32_t b;
-
-    if ((lmi <= 0) || !top)
-        return mach64_rp_sample_map(ctx, agp, &tx->maps[0], (lmi <= 0) ? tx->bilinear_mag : (tx->blend_fcn >= 2), s, t, inhibits);
-
-    /* A filter that is bilinear within a map stops two maps short of the
-       smallest: the card shows the 4x4 map of a 256 texture however far
-       the triangle shrinks it (measured for the filters 1, 2, 5 and 6 of
-       ATI3DCIF), where the point-sampled and blending ones reach the 1x1. */
-    last   = ((tx->blend_fcn >= 2) && (top >= 2)) ? (top - 2) : top;
-    level  = lmi >> 16;
-    nibble = (lmi >> 12) & 15;
-    switch (tx->blend_fcn) {
-        case 1:
-        case 3:
-            if (level >= last)
-                return mach64_rp_sample_map(ctx, agp, &tx->maps[last], tx->blend_fcn == 3, s, t, inhibits);
-            frac = nibble * 16;
-            a    = mach64_rp_sample_map(ctx, agp, &tx->maps[level], tx->blend_fcn == 3, s, t, &ia);
-            b    = mach64_rp_sample_map(ctx, agp, &tx->maps[level + 1], tx->blend_fcn == 3, s, t, &ib);
-            *inhibits = (frac >= 128) ? ib : ia;
-            return mach64_3d_lerp_texel(a, b, frac);
-        default:
-            if (lmi & 0xffff)
-                level++;
-            if (level > last)
-                level = last;
-            return mach64_rp_sample_map(ctx, agp, &tx->maps[level], tx->blend_fcn == 2, s, t, inhibits);
     }
 }
 
@@ -4837,51 +4352,10 @@ mach64_rp_log_max_inc(double step)
     return (int32_t) (e * 65536 + (j ? (2 * j + 1) : 0) * 4096);
 }
 
-/*
- * -log2(w) of a positive W, 16.16, as the chip takes it per pixel: the
- * exponent and, in 15:12, a nibble for the top three bits of the mantissa.
- * The nibbles are measured, with the LOD bias as the probe: they are the
- * ones where the level of a constant-W triangle drops (W 0.5 to 1 in sixteenths
- * of an octave). They follow log2, where LOG_MAX_INC's follow 2 j + 1.
- */
-static inline int32_t
-mach64_rp_w_term(double w)
-{
-    static const int8_t nibble[8] = { 0, 2, 5, 7, 9, 11, 13, 14 };
-    int                 e;
-    int                 j;
-    double              scaled = w * (1.0 + 1e-9);
-    double              m;
-
-#if (DBL_MANT_DIG == 53) && (DBL_MAX_EXP == 1024)
-    uint64_t bits;
-    unsigned exponent;
-
-    memcpy(&bits, &scaled, sizeof(bits));
-    exponent = (bits >> 52) & 0x7ff;
-    if (exponent && (exponent != 0x7ff)) {
-        /* frexp's top three fraction bits for positive, normal binary64 W. */
-        j = (bits >> 49) & 7;
-        return -(((int) exponent - 1023) * 65536 + nibble[j] * 4096);
-    }
-#endif
-    m = frexp(scaled, &e);
-    j = (int) floor(8.0 * (2.0 * m - 1.0));
-    if (j > 7)
-        j = 7;
-    return -((e - 1) * 65536 + nibble[j] * 4096);
-}
-
 /* A plane: value at the origin and its X and Y gradients. */
 typedef struct mach64_rp_plane_t {
     double c, dx, dy;
 } mach64_rp_plane_t;
-
-static inline double
-mach64_rp_at(const mach64_rp_plane_t *p, double x, double y)
-{
-    return p->c + p->dx * x + p->dy * y;
-}
 
 /* RP_* plane indices */
 enum {
@@ -4903,106 +4377,6 @@ enum {
     RPP_COUNT
 };
 
-/* Alpha blend factors of the Rage Pro: 0 zero, 1 one, 2 the other side's
-   color, 3 one minus it, 4 source alpha, 5 one minus it, 6 destination
-   alpha, 7 one minus it. */
-static int
-mach64_rp_blend_factor(int code, rgba_t src, rgba_t dst, int channel, int is_source, int saturate)
-{
-    int other = mach64_3d_component(is_source ? dst : src, channel);
-
-    switch (code) {
-        case 0:
-            return 0;
-        case 1:
-            return 255;
-        case 2:
-            return other;
-        case 3:
-            return 255 - other;
-        case 4:
-            if (saturate && is_source && (channel < 3))
-                return (src.a < (255 - dst.a)) ? src.a : (255 - dst.a);
-            return src.a;
-        case 5:
-            return 255 - src.a;
-        case 6:
-            return dst.a;
-        default:
-            return 255 - dst.a;
-    }
-}
-
-static rgba_t
-mach64_rp_blend(uint32_t cntl, rgba_t src, rgba_t dst)
-{
-    int    src_code = (cntl >> ALPHA_BLEND_SRC) & 7;
-    int    dst_code = (cntl >> ALPHA_BLEND_DST) & 7;
-    int    sat      = !!(cntl & RP_ALPHA_BLEND_SAT);
-    int    out[4];
-    rgba_t o;
-
-    for (int ch = 0; ch < 4; ch++) {
-        int s = mach64_3d_component(src, ch);
-        int d = mach64_3d_component(dst, ch);
-
-        /*
-         * The color channels of the two source-alpha blends a real Rage Pro
-         * was measured on, in 8 bits with the alpha taken as a/256 and
-         * (256 - a)/256 of the sides, each side's product truncated, rather
-         * than the exact division by 255 used for the other combinations.
-         */
-        if ((ch < 3) && !sat && (src_code == 4) && (dst_code == 5))
-            out[ch] = ((s * (src.a + 1)) >> 8) + ((d * (256 - src.a)) >> 8);
-        else if ((ch < 3) && !sat && (src_code == 4) && (dst_code == 1))
-            out[ch] = mach64_3d_clamp8(((s * (src.a + 1)) >> 8) + d);
-        else
-            out[ch] = mach64_3d_clamp8((s * mach64_rp_blend_factor(src_code, src, dst, ch, 1, sat) +
-                                        d * mach64_rp_blend_factor(dst_code, src, dst, ch, 0, sat) + 127) /
-                                       255);
-    }
-    o.r = out[0];
-    o.g = out[1];
-    o.b = out[2];
-    o.a = out[3];
-    return o;
-}
-
-/* Does dst's pixel type have an alpha channel? */
-static int
-mach64_rp_format_has_alpha(int format)
-{
-    return (format == 3) || (format == 6) || (format == 15);
-}
-
-/* ALPHA_DST_SEL: the alpha written with the pixel. */
-static int
-mach64_rp_dst_alpha(uint32_t alpha_tst, int src_a, int dst_a)
-{
-    switch ((alpha_tst >> RP_ALPHA_DST_SHIFT) & 7) {
-        case 0:
-            return 0;
-        case 1:
-            return 255;
-        case 4:
-            return src_a;
-        case 5:
-            return 255 - src_a;
-        case 6:
-            return dst_a;
-        case 7:
-            return 255 - dst_a;
-        default:
-            return src_a;
-    }
-}
-
-static int
-mach64_rp_edge_top_left(int64_t nx, int64_t ny)
-{
-    return (nx > 0) || ((nx == 0) && (ny > 0));
-}
-
 /* What a triangle draw shares. */
 struct mach64_rp_tri_t {
     mach64_3d_dst_t     dst;
@@ -5023,16 +4397,10 @@ struct mach64_rp_tri_t {
     uint32_t            dst_compare_mask;
     int                 dp_constant;
     rgba_t              fog;
-    rgba_t              flat_shade;
     int                 shade_flat;
-    int                 shade_rgb;
-    mach64_rp_plane_t   pl[RPP_COUNT];
     mach64_rp_texture_t tex;
     mach64_rp_texture_t tex2;
     int32_t             texture_lmi; /* LOG_MAX_INC less texture LOD bias, in 16.16 */
-    int                 w_const; /* W is the same at every pixel: its reciprocal and LOD term are per triangle */
-    double              w_rcp;
-    int32_t             w_term;
 };
 
 /* The plane through the three values a0, a1, a2 at the vertices, from the
@@ -5043,558 +4411,6 @@ mach64_rp_plane(mach64_rp_plane_t *p, const double *vx, const double *vy, double
     p->dx = ((a0 - a2) * (vy[1] - vy[2]) - (a1 - a2) * (vy[0] - vy[2])) * ooa;
     p->dy = ((a1 - a2) * (vx[0] - vx[2]) - (a0 - a2) * (vx[1] - vx[2])) * ooa;
     p->c  = a2 - p->dx * vx[2] - p->dy * vy[2];
-}
-
-/* An 8-bit plane at x, y, rounded and clamped; NaN is 0. */
-static inline int
-mach64_rp_at8(const mach64_rp_plane_t *p, double x, double y)
-{
-    double v = mach64_rp_at(p, x, y) + 0.5;
-
-    if (!(v >= 0.0))
-        return 0;
-    return (v >= 255.0) ? 255 : (int) v;
-}
-
-/* An 8-bit color plane at x, y, truncated and clamped; NaN is 0. A real Rage
-   Pro's Gouraud color steps to the next 8-bit value where the interpolant
-   reaches it, not half a step before. */
-static inline int
-mach64_rp_at8_floor(const mach64_rp_plane_t *p, double x, double y)
-{
-    double v = mach64_rp_at(p, x, y);
-
-    if (!(v >= 0.0))
-        return 0;
-    return (v >= 255.0) ? 255 : (int) v;
-}
-
-/* The level of detail at s, t: log2 of the texels of the largest map a
-   pixel steps across, along the screen axis that steps across more.
-   d(S/W)/dx = (dS/dx - s dW/dx) / W. */
-static double
-mach64_rp_lod(const mach64_rp_plane_t *ps, const mach64_rp_plane_t *pt, const mach64_rp_plane_t *pw, double s, double t, double rw,
-              const mach64_rp_map_t *largest)
-{
-    double dsdx = (ps->dx - s * pw->dx) * rw * largest->w;
-    double dtdx = (pt->dx - t * pw->dx) * rw * largest->h;
-    double dsdy = (ps->dy - s * pw->dy) * rw * largest->w;
-    double dtdy = (pt->dy - t * pw->dy) * rw * largest->h;
-    double rx   = dsdx * dsdx + dtdx * dtdx;
-    double ry   = dsdy * dsdy + dtdy * dtdy;
-    double rho2 = (rx > ry) ? rx : ry;
-
-    return (rho2 > 0.0) ? (0.5 * log2(rho2)) : -1.0;
-}
-
-/*
- * What a span function knows of its triangles besides tri, so that the
- * compiler drops what they do not do. RPK_SIMPLE: no composite texture,
- * specular light, destination compare or constant DP_SRC, and a 1555
- * destination, or 565 with RPK_565; RPK_TEX textured, RPK_Z with Z. Without
- * RPK_SIMPLE, all is read from tri.
- */
-#define RPK_SIMPLE (1u << 0)
-#define RPK_TEX    (1u << 1)
-#define RPK_Z      (1u << 2)
-#define RPK_565    (1u << 3)
-
-/*
- * One colour channel of the modulate combine of a composite texture: the
- * primary p and the secondary s, both 0 to 255. Measured on a Rage Pro for
- * RGB565, ARGB1555 and ARGB4444 secondaries point sampled or bilinear, over a
- * solid RGB565 primary, with the diffuse colour applied afterwards by the
- * modulate light function (see mach64_rp_pixel). Only the top four bits n of s
- * take part: the result is 0 when n is 0, and otherwise (16 (n + 1) p) >> 8;
- * with a white primary that is s with its low four bits set. The diffuse
- * channel d then gives (x (d + 1)) >> 8. Fitted to 1352 distinct
- * secondary, primary and diffuse combinations of RGB565 (896 of ARGB1555, 448
- * of ARGB4444), none of which was among the draws the form of the rule was
- * first read from. Not measured, and left as they were: the alpha channel, the
- * blend and add-specular combines, a VQ secondary, a primary that is filtered
- * or not RGB565, and the other light functions.
- */
-static inline int
-mach64_rp_modulate(int p, int s)
-{
-    int n = s >> 4;
-
-    return n ? ((16 * (n + 1) * p) >> 8) : 0;
-}
-
-/* The source alpha a blend takes from a lit texel: src_a, unless
-   ALPHA_MOD_MSB (ALPHA_TST_CNTL bit 7) and TEX_MAP_AEN let the texel
-   alpha's MSB pick 00h or the interpolated alpha (RRG-G03300 5-18). It is
-   invalid with TEX_AMASK_AEN, whose mask then goes on alone. */
-static inline int
-mach64_rp_alpha_mod_msb(uint32_t cntl, uint32_t alpha_tst, int tex_a, int shade_a, int src_a)
-{
-    if (!(cntl & TEX_MAP_AEN) || !(alpha_tst & RP_ALPHA_MOD_MSB) || (cntl & TEX_AMASK_AEN))
-        return src_a;
-    return (tex_a & 0x80) ? shade_a : 0;
-}
-
-/* A pixel of a triangle, through the whole pipeline, sampled at its centre. */
-__attribute__((always_inline)) static inline void
-mach64_rp_pixel(mach64_3d_t *ctx, const mach64_rp_tri_t *tri, mach64_3d_dither_t *dither, mach64_rp_agp_cache_t *agp, int x, int y,
-                uint32_t addr, uint32_t z_addr, const unsigned k)
-{
-    mach64_t *mach64    = ctx->mach64;
-    const int simple    = !!(k & RPK_SIMPLE);
-    const int z_on      = simple ? !!(k & RPK_Z) : tri->z_on;
-    const int textured  = simple ? !!(k & RPK_TEX) : tri->textured;
-    const int composite = !simple && tri->composite;
-    const int format    = simple ? ((k & RPK_565) ? 4 : 3) : tri->dst.format;
-    double    fx        = x + 0.5;
-    double    fy        = y + 0.5;
-    rgba_t    shade;
-    rgba_t    src;
-    rgba_t    dst;
-    int       tex_a = 255;
-    int       inhibit;
-    uint16_t  depth  = 0;
-    int       spec_r = 0;
-    int       spec_g = 0;
-    int       spec_b = 0;
-    int       fog_f  = 255;
-
-    if (z_on && ((tri->z_test != 7) || tri->z_write)) {
-        double z = mach64_rp_at(&tri->pl[RPP_Z], fx, fy);
-
-        depth = (z <= 0.0) ? 0 : ((z >= 65535.0) ? 65535 : (uint16_t) z);
-        if ((tri->z_test != 7) && !mach64_3d_z_test(depth, mach64_3d_vram_read16(mach64, z_addr), tri->z_test))
-            return;
-    }
-
-    shade = tri->flat_shade;
-    if (!tri->shade_flat) {
-        if (tri->shade_rgb) {
-            shade.r = mach64_rp_at8_floor(&tri->pl[RPP_R], fx, fy);
-            shade.g = mach64_rp_at8_floor(&tri->pl[RPP_G], fx, fy);
-            shade.b = mach64_rp_at8_floor(&tri->pl[RPP_B], fx, fy);
-        }
-        shade.a = mach64_rp_at8(&tri->pl[RPP_A], fx, fy);
-    }
-    src = shade;
-    if (textured) {
-        double   w    = tri->w_const ? tri->pl[RPP_W].c : mach64_rp_at(&tri->pl[RPP_W], fx, fy);
-        double   rw   = tri->w_const ? tri->w_rcp : ((w != 0.0) ? (1.0 / w) : 1.0);
-        double   s    = mach64_rp_at(&tri->pl[RPP_S], fx, fy) * rw;
-        double   t    = mach64_rp_at(&tri->pl[RPP_T], fx, fy) * rw;
-        uint32_t argb;
-        rgba_t   texel;
-        int      comp_mod = 0;
-
-        if (tri->tex.lod_used) {
-            int32_t w_term = tri->w_const ? tri->w_term : ((w > 0.0) ? mach64_rp_w_term(w) : 0);
-
-            argb = mach64_rp_sample_lmi(ctx, agp, &tri->tex, s, t, tri->texture_lmi + w_term, &inhibit);
-        } else
-            argb = mach64_rp_sample_map(ctx, agp, &tri->tex.maps[0], tri->tex.bilinear_mag, s, t, &inhibit);
-
-        if (inhibit)
-            return;
-        texel = mach64_3d_argb_rgba(argb);
-
-        if (composite) {
-            const mach64_rp_plane_t *ps = &tri->pl[tri->secondary_stw ? RPP_S2 : RPP_S];
-            const mach64_rp_plane_t *pt = &tri->pl[tri->secondary_stw ? RPP_T2 : RPP_T];
-            const mach64_rp_plane_t *pw = &tri->pl[tri->secondary_stw ? RPP_W2 : RPP_W];
-            double rw2 = rw;
-            double s2  = s;
-            double t2  = t;
-
-            if (tri->secondary_stw) {
-                double w2 = mach64_rp_at(pw, fx, fy);
-
-                rw2 = (w2 != 0.0) ? (1.0 / w2) : 1.0;
-                s2  = mach64_rp_at(ps, fx, fy) * rw2;
-                t2  = mach64_rp_at(pt, fx, fy) * rw2;
-            }
-            double   l2  = tri->tex2.lod_used ? mach64_rp_lod(ps, pt, pw, s2, t2, rw2, &tri->tex2.maps[0]) : 0.0;
-            int      inh2;
-            uint32_t c2  = mach64_rp_sample(ctx, agp, &tri->tex2, s2, t2, l2, &inh2);
-            rgba_t   sec = mach64_3d_argb_rgba(c2);
-            int      f;
-
-            switch ((tri->tex_cntl >> RP_COMP_COMBINE_SHIFT) & 3) {
-                case 0: /* blend by COMP_FACTOR/16, or by the composite's alpha */
-                    f = (tri->tex_cntl & RP_COMP_ALPHA) ? sec.a : (((tri->tex_cntl >> RP_COMP_FACTOR_SHIFT) & 15) * 255 / 16);
-                    texel = mach64_3d_lerp(texel, sec, f);
-                    break;
-                case 1: /* modulate: see mach64_rp_modulate */
-                    texel.r = mach64_rp_modulate(texel.r, sec.r);
-                    texel.g = mach64_rp_modulate(texel.g, sec.g);
-                    texel.b = mach64_rp_modulate(texel.b, sec.b);
-                    texel.a = texel.a * sec.a / 255;
-                    comp_mod = 1;
-                    break;
-                default: /* specular addition: the primary lit, plus the composite */
-                    texel.r = mach64_3d_clamp8(texel.r * shade.r / 255 + sec.r);
-                    texel.g = mach64_3d_clamp8(texel.g * shade.g / 255 + sec.g);
-                    texel.b = mach64_3d_clamp8(texel.b * shade.b / 255 + sec.b);
-                    break;
-            }
-        }
-
-        tex_a = (ctx->regs[SCALE_3D_CNTL >> 2] & TEX_MAP_AEN) ? texel.a : 255;
-        if (!(tri->cntl & TEX_MAP_AEN))
-            texel.a = shade.a;
-        else if (tri->cntl & TEX_AMASK_AEN) {
-            int mask = texel.a & 1;
-
-            if (!(tri->cntl & TEX_AMASK_MODE)) {
-                if (!mask)
-                    return;
-                texel.a = shade.a;
-            } else
-                texel.a = mask ? 255 : shade.a;
-        }
-
-        if (composite && (((tri->tex_cntl >> RP_COMP_COMBINE_SHIFT) & 3) >= 2))
-            src = texel;
-        else {
-            switch (tri->texture_light) {
-                case 1: /* modulate */
-                    if (comp_mod) {
-                        src.r = (texel.r * (shade.r + 1)) >> 8;
-                        src.g = (texel.g * (shade.g + 1)) >> 8;
-                        src.b = (texel.b * (shade.b + 1)) >> 8;
-                    } else {
-                        src.r = texel.r * shade.r / 255;
-                        src.g = texel.g * shade.g / 255;
-                        src.b = texel.b * shade.b / 255;
-                    }
-                    src.a = (tri->cntl & TEX_MAP_AEN) ? (texel.a * shade.a / 255) : shade.a;
-                    break;
-                case 2: /* alpha decal */
-                    src   = mach64_3d_lerp(shade, texel, texel.a);
-                    src.a = shade.a;
-                    break;
-                default: /* replace */
-                    src = texel;
-                    break;
-            }
-        }
-        src.a = mach64_rp_alpha_mod_msb(tri->cntl, tri->alpha_tst, tex_a, shade.a, src.a);
-    }
-
-    if (!simple && (tri->alpha_tst & RP_SPECULAR_LIGHT_EN)) {
-        spec_r = mach64_rp_at8(&tri->pl[RPP_SR], fx, fy);
-        spec_g = mach64_rp_at8(&tri->pl[RPP_SG], fx, fy);
-        spec_b = mach64_rp_at8(&tri->pl[RPP_SB], fx, fy);
-        src.r  = mach64_3d_clamp8(src.r + spec_r);
-        src.g  = mach64_3d_clamp8(src.g + spec_g);
-        src.b  = mach64_3d_clamp8(src.b + spec_b);
-    }
-
-    if (tri->alpha_fog == ALPHA_FOG_FOG) {
-        int a = src.a;
-
-        fog_f = mach64_rp_at8(&tri->pl[RPP_FOG], fx, fy);
-        src   = mach64_3d_lerp(tri->fog, src, fog_f);
-        src.a = a;
-    }
-
-    if (tri->alpha_tst & RP_ALPHA_TEST_EN) {
-        int ref = (tri->alpha_tst >> RP_REF_ALPHA_SHIFT) & 0xff;
-        int a   = (tri->alpha_tst & RP_ALPHA_TST_SRC_ALPHA) ? src.a : tex_a;
-
-        if (!mach64_3d_z_test(a, ref, (tri->alpha_tst >> RP_ALPHA_TEST_SHIFT) & 7))
-            return;
-    }
-
-    dst.r = dst.g = dst.b = 0;
-    dst.a = 255;
-    if ((tri->alpha_fog == ALPHA_FOG_BLEND) || (((tri->alpha_tst >> RP_ALPHA_DST_SHIFT) & 6) == 6)) {
-        dst = mach64_3d_read_dst(ctx, addr, format);
-        if (!mach64_rp_format_has_alpha(format))
-            dst.a = 255;
-    }
-    if (tri->alpha_fog == ALPHA_FOG_BLEND) {
-        int a = src.a;
-
-        src   = mach64_rp_blend(tri->cntl, src, dst);
-        src.a = a;
-    }
-    src.a = mach64_rp_dst_alpha(tri->alpha_tst, src.a, dst.a);
-
-    if (!simple && tri->dst_compare &&
-        mach64_3d_destination_compare_inhibits(mach64->clr_cmp_cntl, mach64->clr_cmp_clr, mach64->clr_cmp_mask,
-                                               mach64_3d_vram_read(mach64, addr, tri->dst.bpp), tri->dst_compare_mask))
-        return;
-
-    if (!simple && tri->dp_constant)
-        mach64_3d_write_dst_raw(ctx, addr, format,
-                                mach64_3d_dp_select_source(mach64->dp_src, mach64->dp_bkgd_clr, mach64->dp_frgd_clr,
-                                                           mach64_3d_pack(ctx, dither, format, src, x, y)));
-    else
-        mach64_3d_write_dst(ctx, dither, addr, format, src, x, y);
-    if (z_on && tri->z_write)
-        mach64_3d_vram_write(mach64, z_addr, depth, 2);
-}
-
-/* Each edge supplies an inclusive X bound, or clips a whole row if horizontal.
-   For a sloped edge, keep the quotient and nonnegative remainder of the
-   bound's numerator so advancing a row needs no division. */
-typedef struct mach64_rp_edge_t {
-    int64_t bound, step, remainder, remainder_step, divisor;
-    int     direction;
-} mach64_rp_edge_t;
-
-static void
-mach64_rp_divmod_floor(int64_t n, int64_t d, int64_t *q, int64_t *r)
-{
-    *q = n / d;
-    *r = n % d;
-    if (*r < 0) {
-        --*q;
-        *r += d;
-    }
-}
-
-static void
-mach64_rp_edge_init(mach64_rp_edge_t *edge, int64_t a, int64_t b, int64_t db)
-{
-    if (a == 0) {
-        *edge = (mach64_rp_edge_t) { .bound = b, .step = db, .divisor = 1 };
-        return;
-    }
-
-    edge->direction = (a > 0) ? 1 : -1;
-    edge->divisor   = (a > 0) ? a : -a;
-    /* a > 0 gives ceil(-b/a), which is floor((-b+a-1)/a). */
-    mach64_rp_divmod_floor((a > 0) ? (-b + a - 1) : b, edge->divisor, &edge->bound, &edge->remainder);
-    mach64_rp_divmod_floor((a > 0) ? -db : db, edge->divisor, &edge->step, &edge->remainder_step);
-}
-
-static inline void
-mach64_rp_edge_advance(mach64_rp_edge_t *edge)
-{
-    edge->bound += edge->step;
-    edge->remainder += edge->remainder_step;
-    if (edge->remainder >= edge->divisor) {
-        edge->remainder -= edge->divisor;
-        edge->bound++;
-    }
-}
-
-/* Every step-th span found, from the first-th on, knowing k of them. */
-__attribute__((always_inline)) static inline void
-mach64_rp_draw_spans_k(mach64_3d_t *ctx, const mach64_rp_tri_t *tri, int first, int step, mach64_3d_dither_t *dither,
-                       mach64_rp_agp_cache_t *agp, const unsigned k)
-{
-    const int bpp  = (k & RPK_SIMPLE) ? 2 : tri->dst.bpp;
-    const int z_on = (k & RPK_SIMPLE) ? !!(k & RPK_Z) : tri->z_on;
-
-    for (int i = first; i < ctx->rp_nspans; i += step) {
-        const mach64_rp_span_t *sp     = &ctx->rp_spans[i];
-        uint32_t                addr   = tri->dst.base + (sp->y * tri->dst.pitch + sp->first) * bpp;
-        uint32_t                z_addr = z_on ? (tri->z_base + (sp->y * tri->z_pitch + sp->first) * 2) : 0;
-
-        for (int x = sp->first; x <= sp->last; x++) {
-            mach64_rp_pixel(ctx, tri, dither, agp, x, sp->y, addr, z_addr, k);
-            addr += bpp;
-            if (z_on)
-                z_addr += 2;
-        }
-    }
-}
-
-typedef void (*mach64_rp_spans_fn)(mach64_3d_t *ctx, const mach64_rp_tri_t *tri, int first, int step, mach64_3d_dither_t *dither,
-                                   mach64_rp_agp_cache_t *agp);
-
-#define MACH64_RP_SPANS(k)                                                                                  \
-    static void mach64_rp_draw_spans_##k(mach64_3d_t *ctx, const mach64_rp_tri_t *tri, int first, int step, \
-                                         mach64_3d_dither_t *dither, mach64_rp_agp_cache_t *agp)            \
-    {                                                                                                       \
-        mach64_rp_draw_spans_k(ctx, tri, first, step, dither, agp, k);                                      \
-    }
-MACH64_RP_SPANS(0)
-MACH64_RP_SPANS(1)
-MACH64_RP_SPANS(3)
-MACH64_RP_SPANS(5)
-MACH64_RP_SPANS(7)
-MACH64_RP_SPANS(9)
-MACH64_RP_SPANS(11)
-MACH64_RP_SPANS(13)
-MACH64_RP_SPANS(15)
-
-/* By RPK_* bits; without RPK_SIMPLE, the one for any triangle. */
-static const mach64_rp_spans_fn mach64_rp_spans_fns[16] = {
-    mach64_rp_draw_spans_0, mach64_rp_draw_spans_1,  mach64_rp_draw_spans_0, mach64_rp_draw_spans_3,
-    mach64_rp_draw_spans_0, mach64_rp_draw_spans_5,  mach64_rp_draw_spans_0, mach64_rp_draw_spans_7,
-    mach64_rp_draw_spans_0, mach64_rp_draw_spans_9,  mach64_rp_draw_spans_0, mach64_rp_draw_spans_11,
-    mach64_rp_draw_spans_0, mach64_rp_draw_spans_13, mach64_rp_draw_spans_0, mach64_rp_draw_spans_15,
-};
-
-/* The RPK_* bits that hold for a triangle. */
-static unsigned
-mach64_rp_known(const mach64_rp_tri_t *tri)
-{
-    if (tri->composite || tri->dst_compare || tri->dp_constant || (tri->alpha_tst & RP_SPECULAR_LIGHT_EN) ||
-        ((tri->dst.format != 3) && (tri->dst.format != 4)))
-        return 0;
-    return RPK_SIMPLE | (tri->textured ? RPK_TEX : 0) | (tri->z_on ? RPK_Z : 0) | ((tri->dst.format == 4) ? RPK_565 : 0);
-}
-
-static void
-mach64_rp_draw_spans(mach64_3d_t *ctx, const mach64_rp_tri_t *tri, int first, int step, mach64_3d_dither_t *dither,
-                     mach64_rp_agp_cache_t *agp)
-{
-    mach64_rp_spans_fns[mach64_rp_known(tri)](ctx, tri, first, step, dither, agp);
-}
-
-/*
- * Whether the spans may be drawn by several threads at once, which needs no
- * pixel to read what another thread writes: as for a trapezoid's rows
- * (mach64_3d_rows_shared), with the composite texture besides. A texture
- * in AGP memory is in system memory, which the draw never writes.
- */
-static int
-mach64_rp_spans_shared(mach64_3d_t *ctx, const mach64_rp_tri_t *tri, uint32_t pixels)
-{
-    uint64_t size  = (uint64_t) ctx->mach64->vram_mask + 1;
-    int      y_min = ctx->rp_spans[0].y;
-    int      y_max = ctx->rp_spans[ctx->rp_nspans - 1].y;
-    int      x_min = ctx->rp_spans[0].first;
-    int      x_max = ctx->rp_spans[0].last + 1;
-    uint64_t dst_start;
-    uint64_t dst_len;
-    uint64_t z_start = 0;
-    uint64_t z_len   = 0;
-
-    if ((ctx->threads < 2) || (ctx->rp_nspans < 2) || (pixels < MACH64_3D_SHARED_PIXELS))
-        return 0;
-#ifdef MACH64_RAGEPRO_ERROR_DIFFUSION
-    if ((tri->cntl & DITHER_EN) && !(tri->cntl & SCALE_DITHER)) {
-        /* DITHER_INIT breaks the dependency between scanlines. */
-        if (!(tri->cntl & DITHER_INIT))
-            return 0;
-    }
-#endif
-
-    for (int i = 1; i < ctx->rp_nspans; i++) {
-        const mach64_rp_span_t *sp = &ctx->rp_spans[i];
-
-        x_min = (sp->first < x_min) ? sp->first : x_min;
-        x_max = ((sp->last + 1) > x_max) ? (sp->last + 1) : x_max;
-    }
-
-    /* Rows of the destination or the Z buffer meet when a span is wider
-       than the pitch, or they wrap around video memory. */
-    if ((x_max - x_min) > tri->dst.pitch)
-        return 0;
-    dst_start = tri->dst.base + ((uint64_t) y_min * tri->dst.pitch + x_min) * tri->dst.bpp;
-    dst_len   = ((uint64_t) (y_max - y_min) * tri->dst.pitch + (x_max - x_min)) * tri->dst.bpp;
-    if (dst_len >= size)
-        return 0;
-    if (tri->z_on) {
-        if ((x_max - x_min) > tri->z_pitch)
-            return 0;
-        z_start = tri->z_base + ((uint64_t) y_min * tri->z_pitch + x_min) * 2;
-        z_len   = ((uint64_t) (y_max - y_min) * tri->z_pitch + (x_max - x_min)) * 2;
-        if ((z_len >= size) || mach64_3d_ranges_overlap(dst_start, dst_len, z_start, z_len, size))
-            return 0;
-    }
-    for (int n = 0; n < 2; n++) {
-        const mach64_rp_texture_t *tx = n ? &tri->tex2 : &tri->tex;
-
-        if (!tri->textured || (n && !tri->composite))
-            break;
-        for (int level = 0; level < tx->levels; level++) {
-            const mach64_rp_map_t *map = &tx->maps[level];
-            uint64_t               len = (uint64_t) map->w * map->h * map->tex.bpp + 4;
-
-            if (map->agp)
-                continue;
-            if ((len >= size) || mach64_3d_ranges_overlap(map->tex.base, len, dst_start, dst_len, size) ||
-                (tri->z_write && mach64_3d_ranges_overlap(map->tex.base, len, z_start, z_len, size)))
-                return 0;
-        }
-    }
-    return 1;
-}
-
-/* Draws the spans found so far, on the helpers as well when they may, as
-   mach64_3d_draw_rows does a trapezoid's rows. */
-static void
-mach64_rp_draw_batch(mach64_3d_t *ctx, const mach64_rp_tri_t *tri, uint32_t pixels)
-{
-    int                threads = ctx->threads;
-    mach64_3d_dither_t own = ctx->dither;
-
-    if (!mach64_rp_spans_shared(ctx, tri, pixels)) {
-        mach64_rp_draw_spans(ctx, tri, 0, 1, &ctx->dither, &ctx->agp);
-        ctx->rp_nspans = 0;
-        return;
-    }
-
-#ifdef MACH64_RAGEPRO_ERROR_DIFFUSION
-    if (((tri->cntl & (DITHER_EN | SCALE_DITHER)) == DITHER_EN) && ctx->dither.valid &&
-        (ctx->dither.y > ctx->rp_spans[0].y) && (ctx->dither.y <= ctx->rp_spans[ctx->rp_nspans - 1].y)) {
-        /* Incoming error can belong to an interior row. Draw in order until
-           a colour is packed (resetting that error), or that row is passed.
-           Rejected pixels do not reset it. The remaining rows are independent. */
-        int done = 0;
-
-        do {
-            const mach64_rp_span_t *sp = &ctx->rp_spans[done];
-
-            mach64_rp_draw_spans(ctx, tri, done, ctx->rp_nspans, &ctx->dither, &ctx->agp);
-            pixels -= sp->last - sp->first + 1;
-            done++;
-        } while ((done < ctx->rp_nspans) && (ctx->dither.y > ctx->rp_spans[done - 1].y));
-        ctx->rp_nspans -= done;
-        memmove(ctx->rp_spans, ctx->rp_spans + done, ctx->rp_nspans * sizeof(ctx->rp_spans[0]));
-        if (ctx->rp_nspans)
-            mach64_rp_draw_batch(ctx, tri, pixels);
-        return;
-    }
-#endif
-
-    if (!ctx->helpers_made)
-        mach64_3d_helpers_make(ctx);
-    ctx->job         = NULL;
-    ctx->rp_job      = tri;
-    ctx->job_threads = threads;
-#ifdef MACH64_RAGEPRO_ERROR_DIFFUSION
-    for (int i = 0; i < (threads - 1); i++)
-        ctx->helpers[i].dither = ctx->dither;
-    if ((tri->cntl & (DITHER_EN | SCALE_DITHER)) == DITHER_EN) {
-        for (int i = 0; i < (threads - 1); i++)
-            ctx->helpers[i].dither.valid = 0;
-    }
-    if (((tri->cntl & (DITHER_EN | SCALE_DITHER)) == DITHER_EN) && (own.y != ctx->rp_spans[0].y))
-        own.valid = 0;
-#endif
-    mach64_3d_helpers_start(ctx);
-    mach64_rp_draw_spans(ctx, tri, 0, threads, &own, &ctx->agp);
-    while (atomic_load(&ctx->job_left))
-        mach64_3d_pause();
-
-#ifdef MACH64_RAGEPRO_ERROR_DIFFUSION
-    if ((tri->cntl & (DITHER_EN | SCALE_DITHER)) == DITHER_EN) {
-        /* A rejected pixel never packs a colour, and a whole lane can be
-           rejected. The last row that actually packed a pixel owns the
-           outgoing error, irrespective of which lane drew it. */
-        for (int i = 0; i < (threads - 1); i++) {
-            const mach64_3d_dither_t *d = &ctx->helpers[i].dither;
-
-            if (d->valid && (!own.valid || (d->y > own.y)))
-                own = *d;
-        }
-        if (own.valid)
-            ctx->dither = own;
-    } else {
-        for (int i = 0; i < (threads - 1); i++) {
-            if (!ctx->helpers[i].dither.valid)
-                own.valid = 0;
-        }
-        ctx->dither.valid = own.valid;
-    }
-#endif
-    ctx->rp_nspans    = 0;
 }
 
 /*
@@ -6137,18 +4953,11 @@ mach64_3d_ragepro_triangle(mach64_3d_t *ctx, uint32_t ooa_raw)
     double          vx[3];
     double          vy[3];
     int64_t         cross;
-    int64_t         nx[3];
-    int64_t         ny[3];
-    int64_t         ec[3];
-    int             bias[3];
     int             fcn;
     int             flat;
-    int             x0, x1, y0, y1;
     uint32_t        pixels = 0;
-    uint32_t        batch  = 0;
     uint32_t        rows   = 0;
     uint32_t        z_cntl;
-    unsigned        planes = 0;
     double          a[RPP_COUNT][3];
 
     fcn = (ctx->regs[SCALE_3D_CNTL >> 2] >> SCALE_3D_FCN_SHIFT) & 3;
@@ -6197,21 +5006,13 @@ mach64_3d_ragepro_triangle(mach64_3d_t *ctx, uint32_t ooa_raw)
         if (!mach64_rp_texture_init(ctx, &tri.tex))
             return;
         tri.composite = (tri.tex_cntl & RP_TEXTURE_COMPOSITE) && mach64_rp_composite_init(ctx, &tri.tex2);
-        if (tri.tex_cntl & RP_TEX_SRC_AGP) {
-            memset(ctx->agp.tag, 0, sizeof(ctx->agp.tag));
-            for (int i = 0; i < (MACH64_3D_THREADS - 1); i++)
-                memset(ctx->helpers[i].agp.tag, 0, sizeof(ctx->helpers[i].agp.tag));
-        }
     }
 
     /* The vertices' values; FLAT_SHADE_VERTEX_n gives every vertex the
        colors of vertex n. */
     flat = (ctx->setup_cntl >> RP_FLAT_SHADE_SHIFT) & 3;
-    tri.flat_shade = mach64_3d_argb_rgba(ctx->vtx[flat ? flat - 1 : 0][RP_ARGB]);
     tri.shade_flat = flat || ((ctx->vtx[0][RP_ARGB] == ctx->vtx[1][RP_ARGB]) &&
                              (ctx->vtx[0][RP_ARGB] == ctx->vtx[2][RP_ARGB]));
-    tri.shade_rgb = !tri.textured || (tri.texture_light == 1) || (tri.texture_light == 2) ||
-                    (tri.composite && (((tri.tex_cntl >> RP_COMP_COMBINE_SHIFT) & 3) >= 2));
     tri.secondary_stw = tri.composite && (tri.tex_cntl & RP_SECONDARY_STW);
     for (int i = 0; i < 3; i++) {
         int      ci   = flat ? (flat - 1) : i;
@@ -6258,35 +5059,6 @@ mach64_3d_ragepro_triangle(mach64_3d_t *ctx, uint32_t ooa_raw)
             a[RPP_T2][i] = (tri.tex_cntl & RP_TEX_ST_DIRECT) ? t2 : (t2 * w2);
         }
     }
-    if (!tri.shade_flat) {
-        planes |= 1u << RPP_A;
-        if (tri.shade_rgb)
-            planes |= (1u << RPP_R) | (1u << RPP_G) | (1u << RPP_B);
-    }
-    if (tri.alpha_tst & RP_SPECULAR_LIGHT_EN)
-        planes |= (1u << RPP_SR) | (1u << RPP_SG) | (1u << RPP_SB);
-    if (tri.alpha_fog == ALPHA_FOG_FOG)
-        planes |= 1u << RPP_FOG;
-    if (tri.z_on && ((tri.z_test != 7) || tri.z_write))
-        planes |= 1u << RPP_Z;
-    if (tri.textured)
-        planes |= (1u << RPP_W) | (1u << RPP_S) | (1u << RPP_T);
-    if (tri.secondary_stw)
-        planes |= (1u << RPP_W2) | (1u << RPP_S2) | (1u << RPP_T2);
-    while (planes) {
-        unsigned p = __builtin_ctz(planes);
-
-        mach64_rp_plane(&tri.pl[p], vx, vy, a[p][0], a[p][1], a[p][2], ooa);
-        planes &= planes - 1;
-    }
-    tri.w_const = tri.textured && (tri.pl[RPP_W].dx == 0.0) && (tri.pl[RPP_W].dy == 0.0);
-    if (tri.w_const) {
-        double w = tri.pl[RPP_W].c;
-
-        tri.w_rcp  = (w != 0.0) ? (1.0 / w) : 1.0;
-        tri.w_term = (tri.tex.lod_used && (w > 0.0)) ? mach64_rp_w_term(w) : 0;
-    }
-
     /* LOG_MAX_INC: the steepest of the four gradients of the texture
        coordinates U = S / W and V = T / W across the screen, in texels of the
        largest map, times the largest W of the vertices. */
@@ -6333,7 +5105,7 @@ mach64_3d_ragepro_triangle(mach64_3d_t *ctx, uint32_t ooa_raw)
         ctx->regs[RP_LOG_MAX_INC >> 2] = ((uint32_t) (lmi >> 16) & 0xff) << 16 | (((uint32_t) lmi >> 12) & 15) << 12;
     }
 
-    if (mach64->gfx3d) {
+    {
         gfx3d_state_t  st;
         gfx3d_vertex_t v[3];
         const int32_t  lmi = tri.textured ? tri.texture_lmi + 4096 * tri.tex.bias16 : 0;
@@ -6341,100 +5113,11 @@ mach64_3d_ragepro_triangle(mach64_3d_t *ctx, uint32_t ooa_raw)
         mach64_rp_gfx3d_state(ctx, &tri, &st);
         mach64_rp_gfx3d_vertices(&tri, vx, vy, a, lmi, v);
         pixels = mach64_gfx3d_triangle(mach64->gfx3d, &st, v, &rows);
-        mach64->rp.triangles++;
-        mach64->rp.pixels += pixels;
-        mach64->rp.last_dst   = tri.dst.base;
-        mach64->rp.last_pitch = tri.dst.pitch * tri.dst.bpp;
-        if (pixels)
-            mach64_3d_report_work(ctx, pixels, rows);
-        return;
     }
-
-    /* Edges as functions of quarter-pixel coordinates, positive inside. */
-    for (int e = 0; e < 3; e++) {
-        int     i  = e;
-        int     j  = (e + 1) % 3;
-        int64_t dx = qx[j] - qx[i];
-        int64_t dy = qy[j] - qy[i];
-
-        /* E(p) = dx (py - yi) - dy (px - xi): positive on the side of the
-           third vertex when cross > 0 (y down). */
-        nx[e] = -dy;
-        ny[e] = dx;
-        if (cross < 0) {
-            nx[e] = -nx[e];
-            ny[e] = -ny[e];
-        }
-        ec[e]   = -(nx[e] * qx[i] + ny[e] * qy[i]);
-        bias[e] = mach64_rp_edge_top_left(nx[e], ny[e]) ? 0 : -1;
-    }
-
-    x0 = (int) floor(fmin(vx[0], fmin(vx[1], vx[2])));
-    x1 = (int) ceil(fmax(vx[0], fmax(vx[1], vx[2])));
-    y0 = (int) floor(fmin(vy[0], fmin(vy[1], vy[2])));
-    y1 = (int) ceil(fmax(vy[0], fmax(vy[1], vy[2])));
-    if (x0 < tri.dst.left)
-        x0 = tri.dst.left;
-    if (x1 > tri.dst.right)
-        x1 = tri.dst.right;
-    if (y0 < tri.dst.top)
-        y0 = tri.dst.top;
-    if (y1 > tri.dst.bottom)
-        y1 = tri.dst.bottom;
-    /* Rows past the end of video memory would only wrap over it again. */
-    if ((y1 - y0) > (int) ((mach64->vram_mask + 1) / (uint32_t) (tri.dst.pitch * tri.dst.bpp)))
-        y1 = y0 + (int) ((mach64->vram_mask + 1) / (uint32_t) (tri.dst.pitch * tri.dst.bpp));
-    if ((x0 > x1) || (y0 > y1))
-        return;
-
-    /* At the first pixel centre of row y0, edge k is in where
-       (4 nx) x + nx (2) + ny (4y0 + 2) + ec + bias >= 0. */
-    mach64_rp_edge_t edges[3];
-    for (int k = 0; k < 3; k++)
-        mach64_rp_edge_init(&edges[k], nx[k] * 4, nx[k] * 2 + ny[k] * ((int64_t) y0 * 4 + 2) + ec[k] + bias[k], ny[k] * 4);
-
-    ctx->rp_nspans = 0;
-    for (int y = y0; y <= y1; y++) {
-        int64_t first = x0;
-        int64_t last  = x1;
-
-        for (int k = 0; k < 3; k++) {
-            mach64_rp_edge_t *edge = &edges[k];
-
-            if (edge->direction > 0) {
-                if (edge->bound > first)
-                    first = edge->bound;
-            } else if (edge->direction < 0) {
-                if (edge->bound < last)
-                    last = edge->bound;
-            } else if (edge->bound < 0)
-                last = x0 - 1;
-            mach64_rp_edge_advance(edge);
-        }
-        if (first > last)
-            continue;
-
-        ctx->rp_spans[ctx->rp_nspans].y     = y;
-        ctx->rp_spans[ctx->rp_nspans].first = first;
-        ctx->rp_spans[ctx->rp_nspans].last  = last;
-        ctx->rp_nspans++;
-        batch += last - first + 1;
-        rows++;
-        if (ctx->rp_nspans == MACH64_3D_ROWS) {
-            mach64_rp_draw_batch(ctx, &tri, batch);
-            pixels += batch;
-            batch = 0;
-        }
-    }
-    if (ctx->rp_nspans) {
-        mach64_rp_draw_batch(ctx, &tri, batch);
-        pixels += batch;
-    }
-
     if (mach64->rp.trace > 0) {
         mach64->rp.trace--;
-        pclog("Rage Pro tri: %08X %08X %08X ooa %g cross %g bbox %d,%d-%d,%d: %u pixels\n", ctx->vtx[0][RP_XY], ctx->vtx[1][RP_XY],
-              ctx->vtx[2][RP_XY], ooa, cross / 16.0, x0, y0, x1, y1, pixels);
+        pclog("Rage Pro tri: %08X %08X %08X ooa %g cross %g: %u pixels\n", ctx->vtx[0][RP_XY], ctx->vtx[1][RP_XY], ctx->vtx[2][RP_XY], ooa,
+              cross / 16.0, pixels);
     }
     mach64->rp.triangles++;
     mach64->rp.pixels += pixels;
