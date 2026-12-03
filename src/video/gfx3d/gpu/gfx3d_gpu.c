@@ -2499,17 +2499,19 @@ step_of_one(const gfx3d_step_t *s)
     return !s->phase && s->denominator && (s->step == s->denominator) && (s->limit == INT32_MAX);
 }
 
-/* Whether a blit only copies a rectangle of pixels between buffers of one format in the memory drawn to, every bit of
-   which the format packs: unselected. */
+/* Whether a blit only copies a rectangle of pixels between buffers of one format of whole bytes in the memory drawn
+   to, every bit of which the format packs: unselected. */
 static int
 plain_copy(const gfx3d_blit_t *op)
 {
     const gfx3d_format_t format = op->dst.format;
     const unsigned int   bytes  = gfx3d_bytes_per_pixel(format);
-    const uint32_t       all    = (bytes >= 4) ? 0xffffffffu : ((1u << (8 * bytes)) - 1);
+    uint32_t             all;
 
-    if (op->select.kind != GFX3D_SELECT_NONE)
+    /* a selected blit, and pixels under a byte (I1, I4), which no device draws */
+    if ((op->select.kind != GFX3D_SELECT_NONE) || !bytes)
         return 0;
+    all = (bytes >= 4) ? 0xffffffffu : ((1u << (8 * bytes)) - 1);
     return (op->rect_count == 1) && !op->clip_rects && (op->source.kind == GFX3D_BLIT_SRC_SURFACE)
         && !op->source.surface.buffer.memory && !op->dst.buffer.memory && !op->source.surface.wrap && !op->dst.wrap
         && (op->source.surface.format == format) && (gfx3d_pack_color(format, 0xffffffff) == all)

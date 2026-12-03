@@ -68,7 +68,10 @@ typedef enum gfx3d_format_t {
     GFX3D_FMT_Y16,
     /* a texture's: a byte for each 2 x 2 texels, the number of one of the codebook's blocks of 4; a level's bytes lie in
        rows of half its pitch of texels, or in its order of them, never in tiles */
-    GFX3D_FMT_VQ8
+    GFX3D_FMT_VQ8,
+    /* values of 1 and 4 bits, a blit's alone (gfx3d_surface_t) */
+    GFX3D_FMT_I1,
+    GFX3D_FMT_I4
 } gfx3d_format_t;
 
 typedef enum gfx3d_compare_t {
@@ -921,11 +924,15 @@ typedef enum gfx3d_blit_precision_t {
     GFX3D_BLIT_RGB10
 } gfx3d_blit_precision_t;
 
-/* Pixels of a format in a buffer. A format without whole bytes a pixel (CI4, compressed) blits nothing. */
+/* Pixels of a format in a buffer. A format without whole bytes a pixel (CI4, compressed) blits nothing, but I1 and
+   I4: pixel x of a row of those, of n bits, is bits x * n to x * n + n - 1 along it, a byte's first pixel in its top
+   bits, or with lsb_first in its low ones. They blit in rows (GFX3D_LAYOUT_ROWS) at GFX3D_BLIT_STORED with no blend
+   of S, a source of them nearest by GFX3D_CONVERT_BYTES; any other blit of them draws nothing. */
 typedef struct gfx3d_surface_t {
     gfx3d_buffer_t buffer; /* memory NULL: the memory drawn to */
     gfx3d_format_t format;
     int            wrap; /* addresses wrap modulo the memory's size, a power of two, instead of missing it */
+    int            lsb_first; /* I1, I4 */
 } gfx3d_surface_t;
 
 typedef enum gfx3d_pattern_kind_t {
@@ -979,7 +986,8 @@ typedef enum gfx3d_blit_source_kind_t {
    and on the next, then those two along y, each as (t0 * (256 - w) + t1 * w) >> 8, or with the source's round
    (t0 * (256 - w) + t1 * w + 128) >> 8. */
 typedef enum gfx3d_convert_t {
-    /* the texel's bytes, as many as the destination's, those past the texel's 0; linear: each byte filtered */
+    /* the texel's bytes, as many as the destination's (its bits, I1 and I4), those past the texel's 0; linear: each
+       byte filtered */
     GFX3D_CONVERT_BYTES,
     /* the texel as ARGB8888 (through palette or yuv), linear: each channel filtered, packed to the destination
        format as gfx3d_pack_color packs it */
