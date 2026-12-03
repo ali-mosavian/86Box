@@ -1310,36 +1310,71 @@ ref_rect_pixel(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, const gfx3d_m
     ref_pixel(op, dst, x, y, p, &s, br ? &br->outcome : NULL);
 }
 
+/* Whether pixel (x, y) of rectangle r draws by the boundary, its bits read from view, which holds what m does or did;
+ *running the running bit before it, which it leaves after it. */
+static int
+ref_boundary_draws(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, int x, int y, const gfx3d_memory_t *m,
+                   const gfx3d_memory_t *view, int *running)
+{
+    const gfx3d_blit_boundary_t *bnd = &op->boundary;
+    const int                    set = ref_mono_bit(&bnd->surface, bnd->bit_pitch, bnd->lsb_first,
+                                                    ref_texel(&bnd->x, r->src_x, (int64_t) x - r->left),
+                                                    ref_texel(&bnd->y, r->src_y, (int64_t) y - r->top), m, view);
+    const int                    was = *running;
+
+    *running = was != set;
+    if (set && was && bnd->last_edge_off) /* the edge that clears it */
+        return 0;
+    return was || *running;
+}
+
 static void
 ref_blit(const gfx3d_memory_t *mem, const gfx3d_blit_t *op)
 {
     const gfx3d_memory_t *dst      = op->dst.buffer.memory ? op->dst.buffer.memory : mem;
     const gfx3d_memory_t *src      = op->source.surface.buffer.memory ? op->source.surface.buffer.memory : mem;
     const gfx3d_memory_t *sel      = op->select.surface.buffer.memory ? op->select.surface.buffer.memory : mem;
+    const gfx3d_memory_t *bnd      = op->boundary.surface.buffer.memory ? op->boundary.surface.buffer.memory : mem;
     uint8_t              *copy     = (uint8_t *) malloc(src->size);
     uint8_t              *sel_copy = (uint8_t *) malloc(sel->size);
+    uint8_t              *bnd_copy = (uint8_t *) malloc(bnd->size);
     const gfx3d_memory_t  held     = { copy, src->size };
     const gfx3d_memory_t  sel_held = { sel_copy, sel->size };
+    const gfx3d_memory_t  bnd_held = { bnd_copy, bnd->size };
 
     for (unsigned int n = 0; n < op->rect_count; n++) {
         const gfx3d_blit_rect_t *r        = &op->rects[n];
         const gfx3d_memory_t    *view     = src;
         const gfx3d_memory_t    *sel_view = sel;
+        const gfx3d_memory_t    *bnd_view = bnd;
 
-        /* as copied: the source and the selector as memory held them before the rectangle */
+        /* as copied: the source, the selector and the boundary as memory held them before the rectangle */
         if (op->order == GFX3D_BLIT_AS_COPIED) {
             memcpy(copy, src->base, src->size);
             memcpy(sel_copy, sel->base, sel->size);
+            memcpy(bnd_copy, bnd->base, bnd->size);
             view     = &held;
             sel_view = &sel_held;
+            bnd_view = &bnd_held;
         }
-        for (int64_t row = 0; row < ((int64_t) r->bottom - r->top); row++)
-            for (int64_t col = 0; col < ((int64_t) r->right - r->left); col++)
-                ref_rect_pixel(op, r, dst, (int) (op->x_reverse ? (r->right - 1 - col) : (r->left + col)),
-                               (int) (op->y_reverse ? (r->bottom - 1 - row) : (r->top + row)), src, view, sel, sel_view);
+        for (int64_t row = 0; row < ((int64_t) r->bottom - r->top); row++) {
+            const int y       = (int) (op->y_reverse ? (r->bottom - 1 - row) : (r->top + row));
+            int       running = 0;
+
+            for (int64_t col = 0; col < ((int64_t) r->right - r->left); col++) {
+                const int x = (int) (op->x_reverse ? (r->right - 1 - col) : (r->left + col));
+
+                /* the boundary's bits of the rows inside the clip bounds, every pixel's */
+                if (op->boundary.enable && ref_draws(op) && (y >= op->clip_top) && (y < op->clip_bottom)
+                    && !ref_boundary_draws(op, r, x, y, bnd, bnd_view, &running))
+                    continue;
+                ref_rect_pixel(op, r, dst, x, y, src, view, sel, sel_view);
+            }
+        }
     }
     free(copy);
     free(sel_copy);
+    free(bnd_copy);
 }
 
 /* P along a line at the pattern's position; 0 when it stores nothing. */
@@ -2374,6 +2409,131 @@ test_pixel_order(void)
     }
 }
 
+static void random_clip_rects(gfx3d_blit_t *op);
+
+/* A random boundary for a blit's rectangles: its bits in vram or in host memory, in either order, at times at steps
+   of their own; host memory holding few set bits at times, edges as a driver draws them. */
+static void
+random_boundary(gfx3d_blit_t *op)
+{
+    gfx3d_blit_boundary_t *bnd = &op->boundary;
+
+    bnd->enable = 1;
+    place(&bnd->surface, GFX3D_FMT_RGB565, 0);
+    bnd->surface.buffer.pitch = (uint32_t) range(1, 12);
+    bnd->bit_pitch            = (next() % 2) ? 0 : (uint32_t) range(8, 100);
+    bnd->lsb_first            = next() % 2;
+    bnd->last_edge_off        = next() % 2;
+    if (next() % 2) {
+        bnd->surface.buffer.memory = &host_mem;
+        bnd->surface.buffer.offset = next() % 64;
+        for (int i = 0; i < HOST; i++)
+            host[i] = (next() % 4) ? 0 : (uint8_t) (1u << (next() % 8));
+    }
+    if (!(next() % 4)) {
+        random_step(&bnd->x);
+        random_step(&bnd->y);
+    }
+}
+
+/* Polygon fill: random blits of every format, source, order and selector drawn by a boundary, against the reference;
+   lines and triangles read none. */
+static void
+test_boundary(void)
+{
+    for (int n = 0; n < 2000; n++) {
+        gfx3d_blit_t op;
+
+        random_blit(&op, formats[next() % FORMATS]);
+        random_boundary(&op);
+        if (!(next() % 4))
+            random_select(&op);
+        if (!(next() % 4))
+            random_clip_rects(&op);
+        compare("by a boundary", &op);
+    }
+    summary("by a boundary");
+
+    /* the same in the generic mode */
+    gfx3d_blit_set_mode(GFX3D_BLIT_GENERIC);
+    for (int n = 0; n < 300; n++) {
+        gfx3d_blit_t op;
+
+        random_blit(&op, formats[next() % FORMATS]);
+        random_boundary(&op);
+        compare("by a boundary, generic", &op);
+    }
+    gfx3d_blit_set_mode(GFX3D_BLIT_FAST);
+
+    /* a boundary over the rectangle's own bytes: as copied, the bits as they were before it; walked, as it writes them */
+    for (int order = GFX3D_BLIT_AS_COPIED; order <= GFX3D_BLIT_WALKED; order++) {
+        static const gfx3d_blit_rect_t r = { 0, 0, 16, 2, 0, 0, 0, 0 };
+        gfx3d_blit_t                   op;
+
+        gfx3d_blit_reset(&op);
+        op.dst.format                    = GFX3D_FMT_RGB332;
+        op.dst.buffer.pitch              = 16;
+        op.order                         = (gfx3d_blit_order_t) order;
+        op.source.kind                   = GFX3D_BLIT_SRC_SOLID;
+        op.source.value                  = (uint32_t) next();
+        op.boundary.enable               = 1;
+        op.boundary.surface.buffer.pitch = 16;
+        op.rects                         = &r;
+        op.rect_count                    = 1;
+        for (int n = 0; n < 8; n++) {
+            randomize(vram, 32);
+            compare_draw((order == GFX3D_BLIT_AS_COPIED) ? "boundary over itself, as copied" : "boundary over itself, walked", &op,
+                         NULL, NULL);
+        }
+    }
+}
+
+/* Rows of the ATI Mach64's polygon fill by hand: boundary bits at pixels 2 and 6 fill 2 to 6, both edges; with
+   RTEDGE_DIS 2 to 5, or walked right to left 3 to 6, the edge that closes the fill left out; and clipped to 4 on, the
+   bits before 4 still counted. */
+static void
+test_boundary_rows(void)
+{
+    static const struct {
+        int     x_reverse;
+        int     last_edge_off;
+        int     clip_left;
+        uint8_t drawn[8];
+    } rows[4] = {
+        { 0, 0, 0, { 0, 0, 1, 1, 1, 1, 1, 0 } },
+        { 0, 1, 0, { 0, 0, 1, 1, 1, 1, 0, 0 } },
+        { 1, 1, 0, { 0, 0, 0, 1, 1, 1, 1, 0 } },
+        { 0, 0, 4, { 0, 0, 0, 0, 1, 1, 1, 0 } }
+    };
+
+    for (int k = 0; k < 4; k++) {
+        static const gfx3d_blit_rect_t r = { 0, 0, 8, 1, 0, 0, 0, 0 };
+        gfx3d_blit_t                   op;
+
+        gfx3d_blit_reset(&op);
+        op.dst.format                     = GFX3D_FMT_RGB332;
+        op.dst.buffer.pitch               = 16;
+        op.source.kind                    = GFX3D_BLIT_SRC_SOLID;
+        op.source.value                   = 0xaa;
+        op.x_reverse                      = rows[k].x_reverse;
+        op.clip_left                      = rows[k].clip_left;
+        op.boundary.enable                = 1;
+        op.boundary.last_edge_off         = rows[k].last_edge_off;
+        op.boundary.surface.buffer.offset = 64;
+        op.boundary.surface.buffer.pitch  = 1;
+        op.rects                          = &r;
+        op.rect_count                     = 1;
+        memset(vram, 0, 8);
+        vram[64] = 0x22; /* MSB first: pixels 2 and 6 */
+        gfx3d_blit_memory(&vram_mem, &op);
+        for (int x = 0; x < 8; x++)
+            if (vram[x] != (rows[k].drawn[x] ? 0xaa : 0x00)) {
+                fprintf(stderr, "boundary row %d: pixel %d is %02x\n", k, x, vram[x]);
+                failures++;
+            }
+    }
+}
+
 static void
 test_rops(void)
 {
@@ -3083,6 +3243,13 @@ test_footprint(void)
         }
         footprint_case(&op);
     }
+    /* and of a boundary's bits, of every pixel of the rows inside the clip bounds */
+    for (int i = 0; i < 300; i++) {
+        random_blit(&op, formats[i % FORMATS]);
+        random_boundary(&op);
+        op.boundary.surface.buffer.memory = NULL;
+        footprint_case(&op);
+    }
     /* none for memory of its own */
     random_blit(&op, GFX3D_FMT_RGB565);
     random_source(&op, GFX3D_BLIT_SRC_MONO, 1);
@@ -3327,6 +3494,33 @@ random_source_key(gfx3d_blit_t *op, gfx3d_blit_action_t action, uint8_t rop)
     op->source_key.key    = next();
     op->outcome[2].action = action;
     op->outcome[2].rop    = rop;
+}
+
+/* A fill, a copy and a mono expansion by a boundary, each pixel drawn alone by the generic path, which tells of
+   every byte it writes. */
+static void
+test_boundary_path(void)
+{
+    for (int k = 0; k < 3; k++) {
+        static const gfx3d_blit_rect_t r = { 3, 2, 40, 20, 5, 4, 0, 0 };
+        gfx3d_blit_t                   op;
+
+        gfx3d_blit_reset(&op);
+        op.dst.buffer.pitch               = 128;
+        op.dst.buffer.offset              = 8192;
+        op.source.kind                    = (k == 0) ? GFX3D_BLIT_SRC_SOLID : ((k == 1) ? GFX3D_BLIT_SRC_SURFACE : GFX3D_BLIT_SRC_MONO);
+        op.source.value                   = 0x1234;
+        op.source.surface.buffer.pitch    = 128;
+        op.source.foreground              = 0xf800;
+        op.source.background              = 0x07e0;
+        op.boundary.enable                = 1;
+        op.boundary.surface.buffer.offset = 32768;
+        op.boundary.surface.buffer.pitch  = 8;
+        op.rects                          = &r;
+        op.rect_count                     = 1;
+        randomize(vram, VRAM);
+        compare_path("by a boundary", &op, NULL);
+    }
 }
 
 /* FILL: S fixed, an opaque pattern of any kind, a raster operation that does not read D, the mask open. */
@@ -4213,6 +4407,9 @@ test_reset(void)
           && (op.select.x.limit == INT32_MAX) && !op.average_breaks);
     /* pixels under a byte from its top bits */
     CHECK(!op.dst.lsb_first && !op.source.surface.lsb_first && !op.select.surface.lsb_first);
+    /* no boundary, its steps copies */
+    CHECK(!op.boundary.enable && !op.boundary.last_edge_off && (op.boundary.x.step == 1) && (op.boundary.y.denominator == 1)
+          && (op.boundary.y.limit == INT32_MAX));
 
     randomize(vram, VRAM);
     memcpy(before_vram, vram, VRAM);
@@ -6749,6 +6946,7 @@ main(void)
         test_select();
         test_average();
         test_sub_byte();
+        test_boundary();
         test_formats_and_masks();
         test_clip();
         test_mono_sources();
@@ -6769,6 +6967,8 @@ main(void)
     as_triangles = 0;
     test_patterns();
     test_pixel_order();
+    test_boundary_rows();
+    test_boundary_path();
     test_overlap();
     test_wrapped_footprint();
     test_morton_generic();
