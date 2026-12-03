@@ -27,6 +27,7 @@
 #include "../../src/video/vid_voodoo_fb.c"
 #include "../../src/video/vid_voodoo_blitter.c"
 #include "../../src/video/vid_voodoo_banshee_blitter.c"
+#include <86box/vid_voodoo_fifo.h>
 #include <86box/vid_voodoo_gfx3d.h>
 
 #define FB_SIZE   (1 << 21)
@@ -64,6 +65,41 @@ uint64_t
 plat_timer_read(void)
 {
     return 0;
+}
+
+/* and for what the FIFO calls, which this test runs for the 2D engine alone */
+uint64_t tsc;
+uint64_t TIMER_USEC;
+
+void
+timer_enable(UNUSED(pc_timer_t *timer))
+{
+}
+
+uint32_t
+mem_readl_phys(UNUSED(uint32_t addr))
+{
+    return 0;
+}
+
+void
+banshee_cmd_write(UNUSED(void *priv), UNUSED(uint32_t addr), UNUSED(uint32_t val))
+{
+}
+
+void
+flush_texture_cache(UNUSED(voodoo_t *voodoo), UNUSED(uint32_t dirty_addr), UNUSED(int tmu))
+{
+}
+
+void
+voodoo_reg_writel(UNUSED(uint32_t addr), UNUSED(uint32_t val), UNUSED(void *priv))
+{
+}
+
+void
+voodoo_tex_writel(UNUSED(uint32_t addr), UNUSED(uint32_t val), UNUSED(void *priv))
+{
 }
 
 void
@@ -1657,6 +1693,116 @@ check_banshee_host_row_bound(voodoo_t *voodoo)
     voodoo_2d_reg_writel(voodoo, 0x80, 0);
 }
 
+/* b2d_canvas() with a host blit's registers: two rows of eight pixels of a bit each, a row a word, the foreground
+   1234h, onto 20, 10. */
+static void
+b2d_host_rows(voodoo_t *voodoo)
+{
+    b2d_canvas(voodoo);
+    voodoo_2d_reg_writel(voodoo, 0x54, SRC_FORMAT_COL_1_BPP | SRC_FORMAT_PACKING_DWORD);
+    voodoo_2d_reg_writel(voodoo, 0x64, 0x1234);
+    voodoo_2d_reg_writel(voodoo, 0x68, b2d_xy(8, 2));
+    voodoo_2d_reg_writel(voodoo, 0x6c, b2d_xy(20, 10));
+    voodoo_2d_reg_writel(voodoo, 0x70, COMMAND_CMD_HOST_TO_SCREEN_BLT | (0xccu << 24));
+}
+
+/* A host blit's rows wait to be drawn together, and nothing gets ahead of them: a write to a register draws the
+   rows that wait by the registers as they stood, here the foreground colour of the first of two rows, and
+   voodoo_2d_flush() draws them with the blit short of its rows. */
+static void
+check_banshee_host_rows_wait(voodoo_t *voodoo)
+{
+    b2d_host_rows(voodoo);
+    voodoo_2d_reg_writel(voodoo, 0x80, 0xff);
+    voodoo_2d_reg_writel(voodoo, 0x64, 0x5678);
+    voodoo_2d_reg_writel(voodoo, 0x80, 0xff);
+    b2d_expect(voodoo, "a host blit's row before the foreground changed", 20, 10, 0x1234);
+    b2d_expect(voodoo, "a host blit's row after the foreground changed", 20, 11, 0x5678);
+
+    b2d_host_rows(voodoo);
+    voodoo_2d_reg_writel(voodoo, 0x80, 0xff);
+    voodoo_2d_flush(voodoo);
+    b2d_expect(voodoo, "a host blit's first row of two, flushed", 27, 10, 0x1234);
+
+    /* more rows than wait at once, 600 of 16 bytes: every one is drawn, in its place */
+    b2d_host_rows(voodoo);
+    voodoo_2d_reg_writel(voodoo, 0x10, 0);
+    voodoo_2d_reg_writel(voodoo, 0x54, SRC_FORMAT_COL_16_BPP | SRC_FORMAT_PACKING_DWORD);
+    voodoo_2d_reg_writel(voodoo, 0x68, b2d_xy(8, 600));
+    voodoo_2d_reg_writel(voodoo, 0x6c, 0);
+    voodoo_2d_reg_writel(voodoo, 0x70, COMMAND_CMD_HOST_TO_SCREEN_BLT | (0xccu << 24));
+    for (uint32_t row = 0; row < 600; row++)
+        for (uint32_t word = 0; word < 4; word++)
+            voodoo_2d_reg_writel(voodoo, 0x80, (row + 1) * 0x00010001u);
+    for (uint32_t row = 0; row < 600; row += 7)
+        if (load16(voodoo->fb_mem, row * ROW_BYTES + 14) != (row + 1)) {
+            fprintf(stderr, "banshee 2d: row %u of a host blit of 600 is %04x\n", row, load16(voodoo->fb_mem, row * ROW_BYTES + 14));
+            failures++;
+            break;
+        }
+
+    /* a row too long to wait, 2100 pixels of 32 bits, is drawn at once */
+    b2d_host_rows(voodoo);
+    voodoo_2d_reg_writel(voodoo, 0x10, 0);
+    voodoo_2d_reg_writel(voodoo, 0x14, 16384 | DST_FORMAT_COL_32_BPP);
+    voodoo_2d_reg_writel(voodoo, 0x54, SRC_FORMAT_COL_32_BPP | SRC_FORMAT_PACKING_DWORD);
+    voodoo_2d_reg_writel(voodoo, 0x68, b2d_xy(2100, 2));
+    voodoo_2d_reg_writel(voodoo, 0x6c, 0);
+    voodoo_2d_reg_writel(voodoo, 0x70, COMMAND_CMD_HOST_TO_SCREEN_BLT | (0xccu << 24));
+    for (uint32_t word = 0; word < 2100; word++)
+        voodoo_2d_reg_writel(voodoo, 0x80, 0x00c0ffee + word);
+    voodoo_2d_flush(voodoo);
+    if ((load16(voodoo->fb_mem, 0) != 0xffee) || (load16(voodoo->fb_mem, 2099 * 4) != (uint16_t) (0xffee + 2099)))
+        fail("banshee 2d: a host blit's row too long to wait was not drawn");
+}
+
+#define B2D_CMDFIFO 0x1f0000u
+
+/* The FIFO draws a host blit's rows that wait once it has run the writes it holds, with the blit short of its rows,
+   so that an idle engine has drawn what it was sent: after a run of 2D register writes, which the thread that
+   flushes the FIFO runs here, and after a packet of the command FIFO, on the FIFO's own thread. */
+static void
+check_fifo_draws_waiting_rows(voodoo_t *voodoo)
+{
+    const uint32_t packet[2] = { (1u << 16) | ((0x2000u | 0x80u) << 1) | 1u, 0xff }; /* a word for the launch area */
+
+    voodoo->fifo_mutex          = thread_create_mutex();
+    voodoo->wake_fifo_thread    = thread_create_event();
+    voodoo->fifo_not_full_event = thread_create_event();
+
+    b2d_host_rows(voodoo);
+    voodoo_queue_command(voodoo, FIFO_WRITEL_2DREG | 0x80, 0xff);
+    voodoo_flush(voodoo);
+    b2d_expect(voodoo, "a host blit's first row of two, after the FIFO's writes", 20, 10, 0x1234);
+
+    for (int second = 0; second < 2; second++) { /* each of the two command FIFOs */
+        b2d_host_rows(voodoo);
+        memcpy(voodoo->fb_mem + B2D_CMDFIFO, packet, sizeof(packet));
+        voodoo->cmdfifo_rp = voodoo->cmdfifo_rp_2 = B2D_CMDFIFO;
+        voodoo->cmdfifo_depth_rd = voodoo->cmdfifo_depth_rd_2 = 0;
+        voodoo->cmdfifo_depth_wr                              = second ? 0 : 2;
+        voodoo->cmdfifo_depth_wr_2                            = second ? 2 : 0;
+        voodoo->cmdfifo_enabled                               = !second;
+        voodoo->cmdfifo_enabled_2                             = second;
+        voodoo->fifo_thread_run                               = 1;
+        voodoo->fifo_thread                                   = thread_create(voodoo_fifo_thread, voodoo);
+        thread_set_event(voodoo->wake_fifo_thread);
+        for (int spins = 0; spins < 50000000; spins++)
+            if ((voodoo->cmdfifo_depth_rd == voodoo->cmdfifo_depth_wr) && (voodoo->cmdfifo_depth_rd_2 == voodoo->cmdfifo_depth_wr_2) && !voodoo->voodoo_busy)
+                break;
+        voodoo->fifo_thread_run = 0;
+        thread_set_event(voodoo->wake_fifo_thread);
+        thread_wait(voodoo->fifo_thread);
+        voodoo->cmdfifo_enabled = voodoo->cmdfifo_enabled_2 = 0;
+        b2d_expect(voodoo, second ? "a host blit's first row of two, after the second command FIFO's packet" : "a host blit's first row of two, after the command FIFO's packet",
+                   20, 10, 0x1234);
+    }
+
+    thread_destroy_event(voodoo->fifo_not_full_event);
+    thread_destroy_event(voodoo->wake_fifo_thread);
+    thread_close_mutex(voodoo->fifo_mutex);
+}
+
 /* An address past the end of video memory wraps to its start, a destination's and a source's alike: a fill of 16
    pixels from 8 before the end, and a copy of 16 from there. */
 static void
@@ -1865,6 +2011,7 @@ check_banshee_2d(voodoo_t *voodoo)
         memcpy(held, voodoo->fb_mem, FB_SIZE);
         memset(voodoo->changedvram, 0, FB_SIZE >> 12);
         b2d_case(voodoo, &seed);
+        voodoo_2d_flush(voodoo); /* as the FIFO does after a run of writes */
         for (uint32_t page = 0; page < (FB_SIZE >> 12); page++)
             if (!voodoo->changedvram[page] && memcmp(held + (page << 12), voodoo->fb_mem + (page << 12), 4096) && (unmarked++ < 4)) {
                 fprintf(stderr, "banshee 2d: case %d changed page %u and did not mark it\n", n, page);
@@ -2233,6 +2380,8 @@ main(int argc, char **argv)
         check_banshee_convert_indices(voodoo);
         check_banshee_convert_yuv(voodoo);
         check_banshee_host_row_bound(voodoo);
+        check_banshee_host_rows_wait(voodoo);
+        check_fifo_draws_waiting_rows(voodoo);
         check_banshee_wrap(voodoo);
         check_banshee_2d(voodoo);
         banshee_2d_end(voodoo);

@@ -118,32 +118,38 @@ bansheeblt_log(const char *fmt, ...)
 #    define bansheeblt_log(fmt, ...)
 #endif
 
+/* Whether the source's pixels are 4:2:2's, two to a pair that shares its chroma. */
+static int
+src_pairs(const voodoo_t *voodoo)
+{
+    const uint32_t format = voodoo->banshee_blt.srcFormat & SRC_FORMAT_COL_MASK;
+
+    return (format == SRC_FORMAT_COL_YUYV) || (format == SRC_FORMAT_COL_UYVY);
+}
+
+/* The bits of a pixel of the source's format. */
+static int
+src_bits(const voodoo_t *voodoo)
+{
+    switch (voodoo->banshee_blt.srcFormat & SRC_FORMAT_COL_MASK) {
+        case SRC_FORMAT_COL_1_BPP:
+            return 1;
+        case SRC_FORMAT_COL_8_BPP:
+            return 8;
+        case SRC_FORMAT_COL_24_BPP:
+            return 24;
+        case SRC_FORMAT_COL_32_BPP:
+            return 32;
+
+        default: /* a 4:2:2 pixel among them */
+            return 16;
+    }
+}
+
 static void
 update_src_stride(voodoo_t *voodoo)
 {
-    int bpp;
-
-    switch (voodoo->banshee_blt.srcFormat & SRC_FORMAT_COL_MASK) {
-        case SRC_FORMAT_COL_1_BPP:
-            bpp = 1;
-            break;
-        case SRC_FORMAT_COL_8_BPP:
-            bpp = 8;
-            break;
-        case SRC_FORMAT_COL_16_BPP:
-            bpp = 16;
-            break;
-        case SRC_FORMAT_COL_24_BPP:
-            bpp = 24;
-            break;
-        case SRC_FORMAT_COL_32_BPP:
-            bpp = 32;
-            break;
-
-        default: /* a 4:2:2 pixel among them */
-            bpp = 16;
-            break;
-    }
+    const int bpp = src_bits(voodoo);
 
     switch (voodoo->banshee_blt.srcFormat & SRC_FORMAT_PACKING_MASK) {
         case SRC_FORMAT_PACKING_STRIDE:
@@ -435,10 +441,7 @@ source_begin(const voodoo_t *voodoo, gfx3d_blit_t *op)
         .offset = { -359 * 128,      (88 + 183) * 128,   -453 * 128      },
         .shift  = 8
     };
-    const uint32_t format = voodoo->banshee_blt.srcFormat & SRC_FORMAT_COL_MASK;
-    const int      yuv    = (format == SRC_FORMAT_COL_YUYV) || (format == SRC_FORMAT_COL_UYVY);
-
-    switch (format) {
+    switch (voodoo->banshee_blt.srcFormat & SRC_FORMAT_COL_MASK) {
         case SRC_FORMAT_COL_1_BPP:
             op->source.kind        = GFX3D_BLIT_SRC_MONO;
             op->source.foreground  = voodoo->banshee_blt.colorFore;
@@ -474,7 +477,7 @@ source_begin(const voodoo_t *voodoo, gfx3d_blit_t *op)
         op->source.convert = GFX3D_CONVERT_CHANNELS;
         op->source.yuv     = bt601;
     }
-    if ((voodoo->banshee_blt.commandExtra & CMDEXTRA_SRC_COLORKEY) && !yuv) {
+    if ((voodoo->banshee_blt.commandExtra & CMDEXTRA_SRC_COLORKEY) && !src_pairs(voodoo)) {
         op->source_key.mode   = GFX3D_KEY_RANGE;
         op->source_key.format = op->source.surface.format;
         op->source_key.low    = voodoo->banshee_blt.srcColorkeyMin;
@@ -515,21 +518,21 @@ step_span(const gfx3d_step_t *step, int count)
     return (count > 0) ? ((int) (((uint64_t) (count - 1) * step->step + step->phase) / denominator) + 1) : 0;
 }
 
-/* Draws rows of the blit under way from dstXY on, dstSize's width of pixels each: the first pixel from texel src_x,
-   src_y of the source, the others along the row by x_dir and along the column by y_dir, the source's texels the
-   same way by its steps. Each pixel reads what those before it wrote. A source in video memory wraps at its end
-   as the destination does. */
+/* Draws rows of the blit under way from dstXY's column and row dst_y on, dstSize's width of pixels each: the first
+   pixel from texel src_x, src_y of the source, the others along the row by x_dir and along the column by y_dir,
+   the source's texels the same way by its steps. Each pixel reads what those before it wrote. A source in video
+   memory wraps at its end as the destination does. */
 static void
-blit_rows(voodoo_t *voodoo, gfx3d_blit_t *op, int src_x, int src_y, int x_dir, int y_dir, int rows)
+blit_rows(voodoo_t *voodoo, gfx3d_blit_t *op, int dst_y, int rows, int src_x, int src_y, int x_dir, int y_dir)
 {
     const int         mono = op->source.kind == GFX3D_BLIT_SRC_MONO;
     gfx3d_surface_t  *from = &op->source.surface;
     gfx3d_blit_rect_t r;
     int               right;
 
-    voodoo_gfx3d_rect(&r, voodoo->banshee_blt.dstX, x_dir, voodoo->banshee_blt.dstSizeX, voodoo->banshee_blt.dstY, y_dir, rows);
+    voodoo_gfx3d_rect(&r, voodoo->banshee_blt.dstX, x_dir, voodoo->banshee_blt.dstSizeX, dst_y, y_dir, rows);
     r.src_x = src_x + (r.left - voodoo->banshee_blt.dstX);
-    r.src_y = src_y + (r.top - voodoo->banshee_blt.dstY);
+    r.src_y = src_y + (r.top - dst_y);
     right   = r.src_x + step_span(&op->source.x, r.right - r.left);
     if (!from->buffer.memory)
         from->wrap = past_memory(voodoo, &from->buffer, mono ? 1 : gfx3d_bytes_per_pixel(from->format), mono ? (r.src_x >> 3) : r.src_x, r.src_y,
@@ -575,7 +578,8 @@ banshee_do_screen_to_screen_blt(voodoo_t *voodoo)
     if (blit_begin(voodoo, &op) && source_begin(voodoo, &op)) {
         buffer_of(&op.source.surface.buffer, voodoo->banshee_blt.srcBaseAddr, voodoo->banshee_blt.src_stride_dest,
                   voodoo->banshee_blt.srcBaseAddr_tiled != 0);
-        blit_rows(voodoo, &op, voodoo->banshee_blt.srcX, voodoo->banshee_blt.srcY, (voodoo->banshee_blt.command & COMMAND_DX) ? -1 : 1, y_dir, rows);
+        blit_rows(voodoo, &op, voodoo->banshee_blt.dstY, rows, voodoo->banshee_blt.srcX, voodoo->banshee_blt.srcY,
+                  (voodoo->banshee_blt.command & COMMAND_DX) ? -1 : 1, y_dir);
     }
     voodoo->banshee_blt.srcY += y_dir * rows;
     voodoo->banshee_blt.dstY += y_dir * rows;
@@ -596,38 +600,120 @@ banshee_do_screen_to_screen_stretch_blt(voodoo_t *voodoo)
                   voodoo->banshee_blt.srcBaseAddr_tiled != 0);
         stretch_step(&op.source.x, voodoo->banshee_blt.bresError1, voodoo->banshee_blt.srcSizeX, voodoo->banshee_blt.dstSizeX);
         stretch_step(&op.source.y, voodoo->banshee_blt.bresError0, voodoo->banshee_blt.srcSizeY, rows);
-        blit_rows(voodoo, &op, voodoo->banshee_blt.srcX, voodoo->banshee_blt.srcY, 1, 1, rows);
+        blit_rows(voodoo, &op, voodoo->banshee_blt.dstY, rows, voodoo->banshee_blt.srcX, voodoo->banshee_blt.srcY, 1, 1);
     }
     voodoo->banshee_blt.srcY += (rows > 0) ? voodoo->banshee_blt.srcSizeY : 0;
     voodoo->banshee_blt.dstY += rows;
     end_command(voodoo);
 }
 
-/* Draws the row a host blit holds in host_data from byte offset on, its first pixel the src_x th of those bytes,
-   left to right, and moves the blit on a row: down the screen, or up it with the command's DY. A stretch's row
-   holds srcSize's width of texels for dstSize's width of pixels, and goes down the screen whatever the bit. */
+/* Whether the command under way stretches rows from the host. */
+static int
+host_stretches(const voodoo_t *voodoo)
+{
+    return (voodoo->banshee_blt.command & COMMAND_CMD_MASK) == COMMAND_CMD_HOST_TO_SCREEN_STRETCH_BLT;
+}
+
+/* How a host blit steps its source along a row: a texel a pixel, or a stretch's srcSize's width of texels over
+   dstSize's width of pixels. */
+static void
+host_step(const voodoo_t *voodoo, gfx3d_step_t *step)
+{
+    if (host_stretches(voodoo))
+        stretch_step(step, voodoo->banshee_blt.bresError1, voodoo->banshee_blt.srcSizeX, voodoo->banshee_blt.dstSizeX);
+}
+
+/* The way a host blit's rows go: down the screen, or up it with the command's DY; a stretch's go down whatever the
+   bit. */
+static int
+host_direction(const voodoo_t *voodoo)
+{
+    return (!host_stretches(voodoo) && (voodoo->banshee_blt.command & COMMAND_DY)) ? -1 : 1;
+}
+
+/* Draws rows of a host blit from memory that holds them a pitch of bytes apart, the first from row dst_y of the
+   destination and the pixel src_x of row src_y of the memory, left to right. */
+static void
+host_rows_draw(voodoo_t *voodoo, const gfx3d_memory_t *mem, int pitch, int dst_y, int rows, int src_x, int src_y)
+{
+    gfx3d_blit_t op;
+
+    if (!blit_begin(voodoo, &op) || !source_begin(voodoo, &op))
+        return;
+    op.source.surface.buffer.memory = mem;
+    op.source.surface.buffer.pitch  = (uint32_t) pitch;
+    host_step(voodoo, &op.source.x);
+    blit_rows(voodoo, &op, dst_y, rows, src_x, src_y, 1, host_direction(voodoo));
+}
+
+void
+voodoo_2d_flush(voodoo_t *voodoo)
+{
+    const int      rows  = voodoo->banshee_blt.host_rows;
+    const int      pitch = voodoo->banshee_blt.host_rows_pitch;
+    gfx3d_memory_t mem;
+
+    if (!rows)
+        return;
+    voodoo->banshee_blt.host_rows = 0;
+    memset(&mem, 0, sizeof(mem));
+    mem.base = voodoo->banshee_blt.host_rows_data;
+    mem.size = sizeof(voodoo->banshee_blt.host_rows_data);
+    /* rows that go up the screen wait from the last of the memory back, so that they lie as the screen's do */
+    host_rows_draw(voodoo, &mem, pitch, voodoo->banshee_blt.host_rows_y, rows, voodoo->banshee_blt.host_rows_x,
+                   (host_direction(voodoo) > 0) ? 0 : ((int) (mem.size / (size_t) pitch) - 1));
+}
+
+/* The bytes of a host blit's row that its pixels read, the first pixel the src_x th of them: a stretch's by its
+   step, and both pixels of a 4:2:2 pair for either. */
+static size_t
+host_row_bytes(const voodoo_t *voodoo, int src_x)
+{
+    gfx3d_step_t step = { 0, 1, 1, INT32_MAX, 0 };
+    int          texels;
+
+    host_step(voodoo, &step);
+    texels = src_x + step_span(&step, voodoo->banshee_blt.dstSizeX);
+    texels += src_pairs(voodoo) ? (texels & 1) : 0;
+    return (size_t) (texels * src_bits(voodoo) + 7) >> 3;
+}
+
+/* The row a host blit holds in host_data from byte offset on, its first pixel the src_x th of those bytes, waits to
+   be drawn with the rows after it, and the blit moves on a row. As many rows wait as the engine has room for, all
+   of one size from one pixel of their bytes, as a blit's are while no register is written; a row too long to wait
+   is drawn at once. */
 static void
 host_row(voodoo_t *voodoo, int offset, int src_x)
 {
-    const int      stretch = (voodoo->banshee_blt.command & COMMAND_CMD_MASK) == COMMAND_CMD_HOST_TO_SCREEN_STRETCH_BLT;
-    const int      y_dir   = (!stretch && (voodoo->banshee_blt.command & COMMAND_DY)) ? -1 : 1;
-    gfx3d_memory_t row;
-    gfx3d_blit_t   op;
+    const int    y_dir = host_direction(voodoo);
+    const size_t room  = sizeof(voodoo->banshee_blt.host_rows_data);
+    const size_t held  = (size_t) voodoo->banshee_blt.host_rows;
+    const size_t bytes = host_row_bytes(voodoo, src_x);
 
-    if (blit_begin(voodoo, &op) && source_begin(voodoo, &op)) {
+    if (bytes > room) {
+        gfx3d_memory_t row;
+
         memset(&row, 0, sizeof(row));
-        row.base                        = voodoo->banshee_blt.host_data + offset;
-        row.size                        = sizeof(voodoo->banshee_blt.host_data) - (size_t) offset;
-        op.source.surface.buffer.memory = &row;
-        op.source.surface.buffer.pitch  = (uint32_t) row.size;
-        if (stretch)
-            stretch_step(&op.source.x, voodoo->banshee_blt.bresError1, voodoo->banshee_blt.srcSizeX, voodoo->banshee_blt.dstSizeX);
-        blit_rows(voodoo, &op, src_x, 0, 1, y_dir, 1);
+        row.base = voodoo->banshee_blt.host_data + offset;
+        row.size = sizeof(voodoo->banshee_blt.host_data) - (size_t) offset;
+        host_rows_draw(voodoo, &row, (int) row.size, voodoo->banshee_blt.dstY, 1, src_x, 0);
+    } else if (bytes) {
+        if (!held) {
+            voodoo->banshee_blt.host_rows_y     = voodoo->banshee_blt.dstY;
+            voodoo->banshee_blt.host_rows_x     = src_x;
+            voodoo->banshee_blt.host_rows_pitch = (int) bytes;
+        }
+        memcpy(voodoo->banshee_blt.host_rows_data + ((y_dir > 0) ? held : (room / bytes - 1 - held)) * bytes,
+               voodoo->banshee_blt.host_data + offset, bytes);
+        voodoo->banshee_blt.host_rows++;
+        if ((held + 1) == (room / bytes))
+            voodoo_2d_flush(voodoo);
     }
     voodoo->banshee_blt.dstY += y_dir;
 }
 
-/* A row of a host blit is complete: it is drawn while the blit has rows left, and the last ends the command. */
+/* A row of a host blit is complete: it is drawn while the blit has rows left, and the last ends the command, with
+   every row that waited drawn. */
 static void
 host_row_complete(voodoo_t *voodoo, int offset, int src_x)
 {
@@ -635,8 +721,10 @@ host_row_complete(voodoo_t *voodoo, int offset, int src_x)
         return;
     host_row(voodoo, offset, src_x);
     voodoo->banshee_blt.cur_y++;
-    if (voodoo->banshee_blt.cur_y == voodoo->banshee_blt.dstSizeY)
+    if (voodoo->banshee_blt.cur_y == voodoo->banshee_blt.dstSizeY) {
+        voodoo_2d_flush(voodoo);
         end_command(voodoo);
+    }
 }
 
 /* A word of a host blit's or a host stretch's data, its bytes and then its halves swapped where srcFormat says. It
@@ -652,7 +740,7 @@ host_row_complete(voodoo_t *voodoo, int offset, int src_x)
 static void
 banshee_host_data(voodoo_t *voodoo, uint32_t data)
 {
-    const int stretch = (voodoo->banshee_blt.command & COMMAND_CMD_MASK) == COMMAND_CMD_HOST_TO_SCREEN_STRETCH_BLT;
+    const int stretch = host_stretches(voodoo);
     const int mono    = (voodoo->banshee_blt.srcFormat & SRC_FORMAT_COL_MASK) == SRC_FORMAT_COL_1_BPP;
     const int packed  = (voodoo->banshee_blt.srcFormat & SRC_FORMAT_PACKING_MASK) != SRC_FORMAT_PACKING_STRIDE;
     const int width   = stretch ? voodoo->banshee_blt.srcSizeX : voodoo->banshee_blt.dstSizeX;
@@ -918,6 +1006,9 @@ voodoo_2d_reg_writel(voodoo_t *voodoo, uint32_t addr, uint32_t val)
         bansheeblt_log("2D reg write %03x %08x\n", addr & 0x1fc, val);
 #endif
 
+    /* a host blit's rows that wait are drawn by the registers as they stood */
+    if (((addr & 0x1fc) < 0x80) || ((addr & 0x1fc) >= 0x100))
+        voodoo_2d_flush(voodoo);
     switch (addr & 0x1fc) {
         case 0x08:
             voodoo->banshee_blt.clip0Min      = val;

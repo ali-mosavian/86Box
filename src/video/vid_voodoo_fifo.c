@@ -315,6 +315,7 @@ voodoo_fifo_run(voodoo_t *voodoo)
                         break;
                     fifo = &voodoo->fifo[voodoo->fifo_read_idx & FIFO_MASK];
                 }
+                voodoo_2d_flush(voodoo); /* ahead of whatever comes next, and of the FIFO running dry */
                 break;
 
             default:
@@ -807,6 +808,7 @@ voodoo_fifo_thread(void *param)
                 default:
                     voodoo_fifo_log("Bad CMDFIFO packet %08x %08x\n", header, voodoo->cmdfifo_rp);
             }
+            voodoo_2d_flush(voodoo); /* a packet's host blit rows, ahead of the next packet */
 
             end_time = plat_timer_read();
             voodoo->time += end_time - start_time;
@@ -1103,6 +1105,7 @@ voodoo_fifo_thread(void *param)
                 default:
                     voodoo_fifo_log("Bad CMDFIFO packet %08x %08x\n", header, voodoo->cmdfifo_rp);
             }
+            voodoo_2d_flush(voodoo); /* a packet's host blit rows, ahead of the next packet */
 
             end_time = plat_timer_read();
             voodoo->time += end_time - start_time;

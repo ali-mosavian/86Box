@@ -140,10 +140,10 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME Voodoo.LodLog2 COMMAND voodoo_lod_log2_tests)
 
-    # The Voodoo front-end of gfx3d against the renderer, which it includes.
+    # The Voodoo front-end of gfx3d against the renderer, which it includes, and the FIFO its 2D engine is run by.
     find_package(Threads REQUIRED)
-    add_executable(voodoo_gfx3d_tests vid_voodoo_gfx3d_test.c ../../src/video/vid_voodoo_gfx3d.c ../../src/thread.cpp
-        gfx3d/gfx3d_test_host.c)
+    add_executable(voodoo_gfx3d_tests vid_voodoo_gfx3d_test.c ../../src/video/vid_voodoo_gfx3d.c
+        ../../src/video/vid_voodoo_fifo.c ../../src/thread.cpp gfx3d/gfx3d_test_host.c)
     target_link_libraries(voodoo_gfx3d_tests PRIVATE Threads::Threads gfx3d)
     target_include_directories(voodoo_gfx3d_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include

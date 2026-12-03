@@ -168,7 +168,11 @@ as a swap by a screen-to-screen blit is.
   key's range and the destination's in its own. The pattern is 8 by 8,
   of two colours or of the destination's pixels.
 - A blit walks in the command's directions, each pixel reading what
-  those before it wrote. A host blit draws each row as it completes.
+  those before it wrote.
+- A host blit's rows wait as they complete and are drawn together: when
+  the blit has its rows, before a write to any register but the launch
+  area, and when the FIFO has run the writes it holds, so an idle engine
+  has drawn what it was sent.
 - A stretch steps its source by a count along each axis: the error
   falls by the source's size a pixel and steps the source below 0.
 - A line is a pixel a step along its longer extent. Its stipple keeps
@@ -227,6 +231,13 @@ with a test:
 Upstream's blitter also wrote past the 16384 bytes it holds of a host
 blit's row, and never returned from a row packed to no bytes: the words
 of such rows are dropped.
+
+In memory at 16 bpp against upstream's loops: a fill, a scroll and a copy
+take a hundredth to a twentieth of the time, text of 96 by 16 from the
+host 2.6 us against 11.4, a glyph of 8 by 16 0.86 us against 1.14, a line
+of 100 pixels the same. A stretch of one depth is 2 to 5 times slower,
+and an inversion of 2 by 16 twice: gfx3d's paths for those are the next
+to look at.
 
 Where the specification is silent the choice is the model's:
 
