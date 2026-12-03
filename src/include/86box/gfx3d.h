@@ -1091,6 +1091,9 @@ typedef struct gfx3d_blit_source_t {
     gfx3d_key_taps_t      key_taps;   /* SURFACE */
     gfx3d_alpha_mask_t    alpha_mask; /* SURFACE */
     gfx3d_blit_residual_t residual;   /* SURFACE that converts */
+    /* SURFACE that converts, at GFX3D_BLIT_STORED: K is the pixel as the blit stores it, S blended with D, reduced and
+       packed, as the ATI Mach64's CLR_CMP_SRC 1 compares it, and the blit blends first; key_taps take precedence */
+    int key_after_blend;
 } gfx3d_blit_source_t;
 
 typedef enum gfx3d_blit_action_t {
@@ -1247,7 +1250,8 @@ typedef struct gfx3d_blit_triples_t {
      other 128, alpha FFh. The result is stored as S is. */
 
 /* A colour S, of a gradient or of a surface that converts, packs to the destination at each pixel as it is drawn, in
-   walk order, where the destination is YUYV or UYVY or the blit's reduce is not all zero. Such a blit blends first:
+   walk order, where the destination is YUYV or UYVY, the blit's reduce is not all zero or the source keys after the
+   blend (key_after_blend). Such a blit blends first:
    at every pixel S stores, the blend reads D and the result reduces and packs before the depth test and the keys,
    and a raster operation takes it as S. A key-converted K is still S before the blend and the reduce, packed as
    gfx3d_pack_color packs it, or into 4:2:2 by its place. reduce works at GFX3D_BLIT_STORED as a
