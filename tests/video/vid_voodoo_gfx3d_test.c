@@ -1352,6 +1352,62 @@ check_banshee_source_key(voodoo_t *voodoo)
     }
 }
 
+#define B2D_SOURCE 0x80000u
+
+/* The texel pixel i along an axis of a stretch reads, by the engine's count: the error falls by the source's size a
+   pixel, and each time it is below 0 it takes the destination's size and the texel steps. */
+static int
+b2d_stretch_texel(int i, int src_size, int dst_size, int error)
+{
+    int texel = 0;
+
+    for (; i > 0; i--)
+        for (error -= src_size; error < 0; error += dst_size)
+            texel++;
+    return texel;
+}
+
+/* A stretch starts every blit from its own error terms: half the destination's size along each axis, or the term of
+   bresError0 (down) and bresError1 (across) where the register's bit 31 says to use it ("If this bit is 0, the line
+   and stretch blt engines will generate the initial error term automatically"). Two by two pixels onto four by
+   four, twice with the registers as a reset leaves them and once with terms of their own. */
+static void
+check_banshee_stretch_error(voodoo_t *voodoo)
+{
+    static const struct {
+        const char *name;
+        uint32_t    error[2]; /* bresError0, bresError1 */
+        int         down;     /* the terms expected */
+        int         across;
+    } passes[3] = {
+        { "stretch",             { 0, 0 },                   2, 2 },
+        { "stretch, again",      { 0, 0 },                   2, 2 },
+        { "stretch, with terms", { 0x80000001, 0x80000003 }, 1, 3 }
+    };
+
+    b2d_canvas(voodoo);
+    for (int y = 0; y < 4; y++)
+        for (int x = 0; x < 4; x++) {
+            const uint16_t texel = (uint16_t) (((y + 1) << 8) | (x + 1));
+
+            memcpy(voodoo->fb_mem + B2D_SOURCE + (uint32_t) y * ROW_BYTES + (uint32_t) x * 2, &texel, 2);
+        }
+    voodoo_2d_reg_writel(voodoo, 0x34, B2D_SOURCE);
+    voodoo_2d_reg_writel(voodoo, 0x54, ROW_BYTES | SRC_FORMAT_COL_16_BPP);
+    voodoo_2d_reg_writel(voodoo, 0x58, b2d_xy(2, 2));
+    voodoo_2d_reg_writel(voodoo, 0x68, b2d_xy(4, 4));
+    voodoo_2d_reg_writel(voodoo, 0x6c, b2d_xy(20, 10));
+    for (int p = 0; p < 3; p++) {
+        voodoo_2d_reg_writel(voodoo, 0x28, passes[p].error[0]);
+        voodoo_2d_reg_writel(voodoo, 0x2c, passes[p].error[1]);
+        voodoo_2d_reg_writel(voodoo, 0x70, COMMAND_CMD_SCREEN_TO_SCREEN_STRETCH_BLT | COMMAND_INITIATE | (0xccu << 24));
+        for (int y = 0; y < 4; y++)
+            for (int x = 0; x < 4; x++)
+                b2d_expect(voodoo, passes[p].name, 20 + x, 10 + y,
+                           (uint16_t) (((b2d_stretch_texel(y, 2, 4, passes[p].down) + 1) << 8) | (b2d_stretch_texel(x, 2, 4, passes[p].across) + 1)));
+    }
+}
+
 /* The Banshee's and the Voodoo3's 2D engine against vectors: a case writes the engine's registers and its launch
    area as a driver does, from numbers taken at random, and video memory after every 16 cases is digested with the
    positions the engine keeps. The digests in vid_voodoo_banshee_2d_vectors.h are the engine's as it was when they
@@ -1451,7 +1507,9 @@ b2d_case(voodoo_t *voodoo, uint32_t *seed)
         voodoo_2d_reg_writel(voodoo, 0x100 + i * 4, lfb_random(seed));
     voodoo_2d_reg_writel(voodoo, 0x3c, lfb_random(seed));
     voodoo_2d_reg_writel(voodoo, 0x40, (lfb_random(seed) % 4) | ((lfb_random(seed) % 32) << 8) | ((lfb_random(seed) % 4) << 16) | ((lfb_random(seed) % 32) << 24));
-    voodoo_2d_reg_writel(voodoo, 0x28, lfb_random(seed) % 12);
+    /* a stretch's error terms, its own in a case of four */
+    voodoo_2d_reg_writel(voodoo, 0x28, (lfb_random(seed) % 12) | ((lfb_random(seed) % 4) ? 0 : BRES_ERROR_USE));
+    voodoo_2d_reg_writel(voodoo, 0x2c, (lfb_random(seed) % 50) | ((lfb_random(seed) % 4) ? 0 : BRES_ERROR_USE));
 
     command = cmd | (lfb_random(seed) & 0x00fffc00) | (lfb_random(seed) & 0xff000000) | (initiate ? COMMAND_INITIATE : 0);
     voodoo_2d_reg_writel(voodoo, 0x70, command);
@@ -1866,6 +1924,7 @@ main(int argc, char **argv)
     if (!host) { /* in memory, whatever the renderer */
         banshee_2d_begin(voodoo);
         check_banshee_source_key(voodoo);
+        check_banshee_stretch_error(voodoo);
         check_banshee_2d(voodoo);
         banshee_2d_end(voodoo);
     }

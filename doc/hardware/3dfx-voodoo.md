@@ -165,6 +165,16 @@ of upstream's blitter from the specification, each fixed with a test:
   source, or in line, polyline, polygon, or rectangle modes has no
   effect"). The blitter compared the foreground and background colours
   with it as 24-bit pixels.
+- A stretch starts each blit from its own error terms: half the
+  destination's size along an axis, or the term of bresError0 (down) and
+  bresError1 (across) where the register's bit 31 says to use it ("If
+  this bit is 0, the line and stretch blt engines will generate the
+  initial error term automatically"). The blitter started down the
+  screen from the low 16 bits of bresError0, whatever bit 31, less what
+  the stretch before had left, and across from half the size alone. How
+  a term counts is the blitter's: the error falls by the source's size a
+  pixel and steps the source below 0. A term is held below the
+  destination's size.
 
 ## Model choices
 

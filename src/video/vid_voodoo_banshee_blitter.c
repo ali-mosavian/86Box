@@ -983,6 +983,18 @@ banshee_do_host_to_screen_blt(voodoo_t *voodoo, UNUSED(int count), uint32_t data
     }
 }
 
+/* The error an axis of a stretch starts a blit from: half the destination's size along it, or the register's term
+   where its bit 31 says to use it, held below that size. */
+static int
+stretch_error(uint32_t reg, int dst_size)
+{
+    const int term = (int) (reg & BRES_ERROR_MASK);
+
+    if (!(reg & BRES_ERROR_USE))
+        return dst_size / 2;
+    return (term < dst_size) ? term : (dst_size - 1);
+}
+
 static void
 do_screen_to_screen_stretch_line(voodoo_t *voodoo, uint8_t *src_p, int src_x, int *src_y)
 {
@@ -1023,7 +1035,7 @@ do_screen_to_screen_stretch_line(voodoo_t *voodoo, uint8_t *src_p, int src_x, in
             int     dst_x        = voodoo->banshee_blt.dstX;
             int     pat_x        = voodoo->banshee_blt.patoff_x + voodoo->banshee_blt.dstX;
             uint8_t pattern_mask = pattern_mono[pat_y & 7];
-            int     error_x      = voodoo->banshee_blt.dstSizeX / 2;
+            int     error_x      = stretch_error(voodoo->banshee_blt.bresError1, voodoo->banshee_blt.dstSizeX);
 
             for (voodoo->banshee_blt.cur_x = 0; voodoo->banshee_blt.cur_x < voodoo->banshee_blt.dstSizeX; voodoo->banshee_blt.cur_x++) {
                 int pattern_trans = use_pattern_trans ? (pattern_mask & (1 << (7 - (pat_x & 7)))) : 1;
@@ -1107,7 +1119,7 @@ do_screen_to_screen_stretch_line(voodoo_t *voodoo, uint8_t *src_p, int src_x, in
             int     dst_x        = voodoo->banshee_blt.dstX;
             int     pat_x        = voodoo->banshee_blt.patoff_x + voodoo->banshee_blt.dstX;
             uint8_t pattern_mask = pattern_mono[pat_y & 7];
-            int     error_x      = voodoo->banshee_blt.dstSizeX / 2;
+            int     error_x      = stretch_error(voodoo->banshee_blt.bresError1, voodoo->banshee_blt.dstSizeX);
 
             for (voodoo->banshee_blt.cur_x = 0; voodoo->banshee_blt.cur_x < voodoo->banshee_blt.dstSizeX; voodoo->banshee_blt.cur_x++) {
                 int pattern_trans = use_pattern_trans ? (pattern_mask & (1 << (7 - (pat_x & 7)))) : 1;
@@ -1253,6 +1265,7 @@ banshee_do_screen_to_screen_stretch_blt(voodoo_t *voodoo)
     bansheeblt_log("screen_to_screen: %08x %08x %08x\n", voodoo->banshee_blt.srcFormat, voodoo->banshee_blt.src_stride, voodoo->banshee_blt.src_stride_dest);
     return;
 #endif
+    voodoo->banshee_blt.bres_error_0 = stretch_error(voodoo->banshee_blt.bresError0, voodoo->banshee_blt.dstSizeY);
     for (voodoo->banshee_blt.cur_y = 0; voodoo->banshee_blt.cur_y < voodoo->banshee_blt.dstSizeY; voodoo->banshee_blt.cur_y++) {
         uint32_t src_addr = get_addr(voodoo, 0, voodoo->banshee_blt.srcY, 1, voodoo->banshee_blt.src_stride_src); //(voodoo->banshee_blt.srcBaseAddr + voodoo->banshee_blt.srcY*voodoo->banshee_blt.src_stride_src) & voodoo->fb_mask;
 #if 0
