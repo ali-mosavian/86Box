@@ -283,64 +283,6 @@ PLOT(voodoo_t *voodoo, int x, int y, int pat_x, int pat_y, uint8_t pattern_mask,
 }
 
 static void
-PLOT_LINE(voodoo_t *voodoo, int x, int y, UNUSED(uint8_t rop), uint32_t pattern, int src_colorkey)
-{
-    switch (voodoo->banshee_blt.dstFormat & DST_FORMAT_COL_MASK) {
-        case DST_FORMAT_COL_8_BPP:
-            {
-                uint32_t addr = get_addr(voodoo, x, y, 0, 0); //(voodoo->banshee_blt.dstBaseAddr + x + y*voodoo->banshee_blt.dst_stride) & voodoo->fb_mask;
-                uint32_t dest = voodoo->vram[addr];
-
-                if (addr > voodoo->fb_mask)
-                    break;
-
-                voodoo->vram[addr]              = MIX(voodoo, dest, voodoo->banshee_blt.colorFore, pattern, src_colorkey, COLORKEY_8);
-                voodoo->changedvram[addr >> 12] = changeframecount;
-                break;
-            }
-        case DST_FORMAT_COL_16_BPP:
-            {
-                uint32_t addr = get_addr(voodoo, x * 2, y, 0, 0); //(voodoo->banshee_blt.dstBaseAddr + x*2 + y*voodoo->banshee_blt.dst_stride)  & voodoo->fb_mask;
-                uint32_t dest = *(uint16_t *) &voodoo->vram[addr];
-
-                if (addr > voodoo->fb_mask)
-                    break;
-
-                *(uint16_t *) &voodoo->vram[addr] = MIX(voodoo, dest, voodoo->banshee_blt.colorFore, pattern, src_colorkey, COLORKEY_16);
-                voodoo->changedvram[addr >> 12]   = changeframecount;
-                break;
-            }
-        case DST_FORMAT_COL_24_BPP:
-            {
-                uint32_t addr = get_addr(voodoo, x * 3, y, 0, 0); //(voodoo->banshee_blt.dstBaseAddr + x*3 + y*voodoo->banshee_blt.dst_stride)  & voodoo->fb_mask;
-                uint32_t dest = *(uint32_t *) &voodoo->vram[addr];
-
-                if (addr > voodoo->fb_mask)
-                    break;
-
-                *(uint32_t *) &voodoo->vram[addr] = (MIX(voodoo, dest, voodoo->banshee_blt.colorFore, pattern, src_colorkey, COLORKEY_32) & 0xffffff) | (dest & 0xff000000);
-                voodoo->changedvram[addr >> 12]   = changeframecount;
-                break;
-            }
-        case DST_FORMAT_COL_32_BPP:
-            {
-                uint32_t addr = get_addr(voodoo, x * 4, y, 0, 0); //(voodoo->banshee_blt.dstBaseAddr + x*4 + y*voodoo->banshee_blt.dst_stride) & voodoo->fb_mask;
-                uint32_t dest = *(uint32_t *) &voodoo->vram[addr];
-
-                if (addr > voodoo->fb_mask)
-                    break;
-
-                *(uint32_t *) &voodoo->vram[addr] = MIX(voodoo, dest, voodoo->banshee_blt.colorFore, pattern, src_colorkey, COLORKEY_32);
-                voodoo->changedvram[addr >> 12]   = changeframecount;
-                break;
-            }
-
-        default:
-            break;
-    }
-}
-
-static void
 update_src_stride(voodoo_t *voodoo)
 {
     int bpp;
@@ -556,16 +498,14 @@ mark_pages(voodoo_t *voodoo, uint32_t first, uint32_t last)
         voodoo->changedvram[page & (pages - 1)] = changeframecount;
 }
 
-/* Draws a blit, and has the display draw again what its rectangles cover of the destination once video memory
-   holds it: the rows of each inside the clip rectangle, or the bands of tiles those rows lie in. */
+/* Has the display draw again what a blit's rectangles cover of the destination: the rows of each inside the clip
+   rectangle, or the bands of tiles those rows lie in. */
 static void
-blit_draw(voodoo_t *voodoo, const gfx3d_blit_t *op)
+mark_drawn(voodoo_t *voodoo, const gfx3d_blit_t *op)
 {
     const gfx3d_buffer_t *b     = &op->dst.buffer;
     const unsigned int    bytes = gfx3d_bytes_per_pixel(op->dst.format);
 
-    if (!voodoo_gfx3d_blit(voodoo, op))
-        return;
     for (unsigned int i = 0; i < op->rect_count; i++) {
         const int left   = (op->rects[i].left > op->clip_left) ? op->rects[i].left : op->clip_left;
         const int top    = (op->rects[i].top > op->clip_top) ? op->rects[i].top : op->clip_top;
@@ -580,6 +520,14 @@ blit_draw(voodoo_t *voodoo, const gfx3d_blit_t *op)
         else
             mark_pages(voodoo, gfx3d_address_rows(b, left, top, bytes), gfx3d_address_rows(b, right, bottom - 1, bytes) - 1);
     }
+}
+
+/* Draws a blit, which the display draws again once video memory holds it. */
+static void
+blit_draw(voodoo_t *voodoo, const gfx3d_blit_t *op)
+{
+    if (voodoo_gfx3d_blit(voodoo, op))
+        mark_drawn(voodoo, op);
 }
 
 /* A rectangle of the foreground colour, dstSize pixels from dstXY: to the right and down, or with the command's
@@ -1475,82 +1423,69 @@ banshee_do_host_to_screen_stretch_blt(voodoo_t *voodoo, UNUSED(int count), uint3
     }
 }
 
-static void
-step_line(voodoo_t *voodoo)
-{
-    if (voodoo->banshee_blt.line_pix_pos == voodoo->banshee_blt.line_rep_cnt) {
-        voodoo->banshee_blt.line_pix_pos = 0;
-        if (voodoo->banshee_blt.line_bit_pos == voodoo->banshee_blt.line_bit_mask_size)
-            voodoo->banshee_blt.line_bit_pos = 0;
-        else
-            voodoo->banshee_blt.line_bit_pos++;
-    } else
-        voodoo->banshee_blt.line_pix_pos++;
-}
+/* A line from srcXY to dstXY, which takes its place as the next line's start: a pixel a step along the longer of
+   its two extents, the other stepping where an error that starts at half the longer falls below 0. A line draws its
+   last pixel and a polyline's segment leaves it to the next.
 
+   The foreground colour is the source, and the pattern is the stipple's: the bit of lineStipple at the stipple's
+   position (every bit set without STIPPLE_LINE) gives the foreground or the background, or with TRANS_MONO a clear
+   bit leaves the pixel as it is. A bit lasts the repeat count's pixels and one more, and the bit after the mask's
+   last is bit 0. The position moves on past the pixels of the extent, the last pixel not among them, and stays for
+   the next line. */
 static void
 banshee_do_line(voodoo_t *voodoo, int draw_last_pixel)
 {
-    const clip_t *clip  = &voodoo->banshee_blt.clip[(voodoo->banshee_blt.command & COMMAND_CLIP_SEL) ? 1 : 0];
-    uint8_t       rop   = voodoo->banshee_blt.command >> 24;
-    int           dx    = ABS(voodoo->banshee_blt.dstX - voodoo->banshee_blt.srcX);
-    int           dy    = ABS(voodoo->banshee_blt.dstY - voodoo->banshee_blt.srcY);
-    int           x_inc = (voodoo->banshee_blt.dstX > voodoo->banshee_blt.srcX) ? 1 : -1;
-    int           y_inc = (voodoo->banshee_blt.dstY > voodoo->banshee_blt.srcY) ? 1 : -1;
-    int           x     = voodoo->banshee_blt.srcX;
-    int           y     = voodoo->banshee_blt.srcY;
-    int           error;
-    uint32_t      stipple = (voodoo->banshee_blt.command & COMMAND_STIPPLE_LINE) ? voodoo->banshee_blt.lineStipple : ~0;
+    const int            dx      = ABS(voodoo->banshee_blt.dstX - voodoo->banshee_blt.srcX);
+    const int            dy      = ABS(voodoo->banshee_blt.dstY - voodoo->banshee_blt.srcY);
+    const int            y_major = dx <= dy;
+    const int            major   = y_major ? dy : dx;
+    const int            minor   = y_major ? dx : dy;
+    const unsigned int   repeat  = (unsigned int) voodoo->banshee_blt.line_rep_cnt + 1;
+    const unsigned int   bits    = (unsigned int) voodoo->banshee_blt.line_bit_mask_size + 1;
+    const unsigned int   counted = (unsigned int) voodoo->banshee_blt.line_pix_pos + (unsigned int) major;
+    gfx3d_line_pattern_t stipple;
+    gfx3d_line_walk_t    walk;
+    gfx3d_blit_rect_t    bounds;
+    gfx3d_blit_t         op;
 
-    if (dx > dy) /*X major*/
-    {
-        error = dx / 2;
-        while (x != voodoo->banshee_blt.dstX) {
-            int mask          = stipple & (1 << voodoo->banshee_blt.line_bit_pos);
-            int pattern_trans = (voodoo->banshee_blt.command & COMMAND_TRANS_MONO) ? mask : 1;
-
-            if (y >= clip->y_min && y < clip->y_max && x >= clip->x_min && x < clip->x_max && pattern_trans)
-                PLOT_LINE(voodoo, x, y, rop, mask ? voodoo->banshee_blt.colorFore : voodoo->banshee_blt.colorBack, COLORKEY_NONE);
-
-            error -= dy;
-            if (error < 0) {
-                error += dx;
-                y += y_inc;
-            }
-            x += x_inc;
-            step_line(voodoo);
-        }
-    } else /*Y major*/
-    {
-        error = dy / 2;
-        while (y != voodoo->banshee_blt.dstY) {
-            int mask          = stipple & (1 << voodoo->banshee_blt.line_bit_pos);
-            int pattern_trans = (voodoo->banshee_blt.command & COMMAND_TRANS_MONO) ? mask : 1;
-
-            if (y >= clip->y_min && y < clip->y_max && x >= clip->x_min && x < clip->x_max && pattern_trans)
-                PLOT_LINE(voodoo, x, y, rop, mask ? voodoo->banshee_blt.colorFore : voodoo->banshee_blt.colorBack, COLORKEY_NONE);
-
-            error -= dx;
-            if (error < 0) {
-                error += dy;
-                x += x_inc;
-            }
-            y += y_inc;
-            step_line(voodoo);
-        }
+    if (blit_begin(voodoo, &op)) {
+        op.source.kind  = GFX3D_BLIT_SRC_SOLID;
+        op.source.value = voodoo->banshee_blt.colorFore;
+        /* gfx3d steps the other extent where its error is above 0 */
+        memset(&walk, 0, sizeof(walk));
+        walk.x         = voodoo->banshee_blt.srcX;
+        walk.y         = voodoo->banshee_blt.srcY;
+        walk.pixels    = (unsigned int) major + (draw_last_pixel ? 1 : 0);
+        walk.y_major   = y_major;
+        walk.x_step    = (voodoo->banshee_blt.dstX > voodoo->banshee_blt.srcX) ? 1 : -1;
+        walk.y_step    = (voodoo->banshee_blt.dstY > voodoo->banshee_blt.srcY) ? 1 : -1;
+        walk.error     = minor - major / 2;
+        walk.increment = minor;
+        walk.decrement = -major;
+        memset(&stipple, 0, sizeof(stipple));
+        stipple.kind        = GFX3D_PATTERN_MONO;
+        stipple.bits        = (voodoo->banshee_blt.command & COMMAND_STIPPLE_LINE) ? voodoo->banshee_blt.lineStipple : ~0u;
+        stipple.lsb_first   = 1;
+        stipple.length      = bits;
+        stipple.repeat      = repeat;
+        stipple.position    = (unsigned int) voodoo->banshee_blt.line_bit_pos;
+        stipple.repeated    = (unsigned int) voodoo->banshee_blt.line_pix_pos;
+        stipple.transparent = (voodoo->banshee_blt.command & COMMAND_TRANS_MONO) != 0;
+        stipple.foreground  = voodoo->banshee_blt.colorFore;
+        stipple.background  = voodoo->banshee_blt.colorBack;
+        /* the line's bounds, for the rows the display draws again */
+        voodoo_gfx3d_rect(&bounds, MIN(voodoo->banshee_blt.srcX, voodoo->banshee_blt.dstX), 1, dx + 1,
+                          MIN(voodoo->banshee_blt.srcY, voodoo->banshee_blt.dstY), 1, dy + 1);
+        op.rects      = &bounds;
+        op.rect_count = 1;
+        if (voodoo_gfx3d_blit_line(voodoo, &op, &walk, &stipple))
+            mark_drawn(voodoo, &op);
     }
-
-    if (draw_last_pixel) {
-        int mask          = stipple & (1 << voodoo->banshee_blt.line_bit_pos);
-        int pattern_trans = (voodoo->banshee_blt.command & COMMAND_TRANS_MONO) ? mask : 1;
-
-        if (y >= clip->y_min && y < clip->y_max && x >= clip->x_min && x < clip->x_max && pattern_trans)
-            PLOT_LINE(voodoo, x, y, rop, mask ? voodoo->banshee_blt.colorFore : voodoo->banshee_blt.colorBack, COLORKEY_NONE);
-    }
-
-    voodoo->banshee_blt.srcXY = (x & 0xffff) | (y << 16);
-    voodoo->banshee_blt.srcX  = x;
-    voodoo->banshee_blt.srcY  = y;
+    voodoo->banshee_blt.line_pix_pos = (int) (counted % repeat);
+    voodoo->banshee_blt.line_bit_pos = (int) (((unsigned int) voodoo->banshee_blt.line_bit_pos + counted / repeat) % bits);
+    voodoo->banshee_blt.srcX         = voodoo->banshee_blt.dstX;
+    voodoo->banshee_blt.srcY         = voodoo->banshee_blt.dstY;
+    voodoo->banshee_blt.srcXY        = ((uint32_t) voodoo->banshee_blt.srcX & 0xffff) | ((uint32_t) voodoo->banshee_blt.srcY << 16);
 }
 
 static void
