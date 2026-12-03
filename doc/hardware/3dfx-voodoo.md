@@ -152,6 +152,20 @@ fast paths, a keyed blit its raster operation path. At 640 by 480 a keyed
 screen-to-screen blit takes 1.1 ms against the old loops' 0.6, and a
 CPU-to-screen blit of 16-bit pixels 1.1 ms against 1.5.
 
+## Banshee and Voodoo3 2D engine
+
+The model is 3dfx's Banshee specification (r1.1, 2D chapter), and
+upstream's blitter where the specification says nothing. `Voodoo.Gfx3D`
+pins the engine by vectors: digests of video memory over 2048 random
+commands, taken again when a change means to draw otherwise. Departures
+of upstream's blitter from the specification, each fixed with a test:
+
+- The source key has no say in a rectangle fill, a line, a polygon or a
+  blit of a 1 bpp source ("Enabling source colorkeying with monochrome
+  source, or in line, polyline, polygon, or rectangle modes has no
+  effect"). The blitter compared the foreground and background colours
+  with it as 24-bit pixels.
+
 ## Model choices
 
 - The detail factor saturates at max. MAME keeps the shifted factor in
