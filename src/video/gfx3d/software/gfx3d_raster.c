@@ -191,72 +191,11 @@ dest_alpha(gfx3d_dest_alpha_t mode, uint32_t src, uint32_t dst)
     }
 }
 
-/* Each colour channel raised by its byte of adds, saturating. */
-static uint32_t
-add_bytes(uint32_t argb, uint32_t adds)
-{
-    for (unsigned int sh = 0; sh < 24; sh += 8)
-        argb = (argb & ~(0xffu << sh)) | (min_u32(channel(argb, sh) + channel(adds, sh), 255) << sh);
-    return argb;
-}
-
-/* d/16 of a 15/16-bit destination's step added to each colour channel, saturating. */
-static uint32_t
-add_step_fraction(gfx3d_format_t format, uint32_t argb, uint32_t d)
-{
-    return add_bytes(argb, gfx3d_dither_adds(format, GFX3D_DITHER_TRUNCATED, d));
-}
-
-/* Each colour channel spread over the bits a 15/16-bit destination keeps of it, 255 at their largest value, then t
-   sixteenths of a step added, as GFX3D_DITHER_FULL_RANGE says, or GFX3D_DITHER_FULL_RANGE_GREEN with green_less: the
-   channel holds the result in those bits. */
-static uint32_t
-spread_full_range(gfx3d_format_t format, uint32_t argb, uint32_t t, int green_less)
-{
-    unsigned int bits[3];
-
-    if (!gfx3d_dither_bits(format, &bits[0], &bits[1], &bits[2]))
-        return argb;
-    for (unsigned int i = 0; i < 3; i++) {
-        const unsigned int sh = 16 - 8 * i;
-        const unsigned int b  = bits[i];
-        const uint32_t     c  = channel(argb, sh);
-        const uint32_t     up = (b >= 4) ? (c << (b - 4)) : (c >> (4 - b));
-        const uint32_t     lo = (green_less && (i == 1) && (b == 5)) ? ((c >> 3) & ~(c >> 6) & 1) : 0;
-        const uint32_t     v  = (up - (c >> 4) + (c >> (12 - b)) - lo + t) >> 4;
-
-        argb = (argb & ~(0xffu << sh)) | ((v << (8 - b)) << sh);
-    }
-    return argb;
-}
-
-/* A colour whose red, in the bits the destination keeps of it, is no more than max. */
-static uint32_t
-limit_red(gfx3d_format_t format, uint32_t argb, uint32_t max)
-{
-    unsigned int bits[3];
-
-    if (!gfx3d_dither_bits(format, &bits[0], &bits[1], &bits[2]) || ((channel(argb, 16) >> (8 - bits[0])) <= max))
-        return argb;
-    return (argb & ~0xff0000u) | (max << (24 - bits[0]));
-}
-
 /* The colour at pixel (x, y) dithered to the destination's precision, as the state's dither says. */
 static uint32_t
 dither_color(const gfx3d_state_t *st, uint32_t color, int x, int y)
 {
-    const uint32_t t = gfx3d_dither_threshold(st, x, y);
-
-    switch (st->dither) {
-        case GFX3D_DITHER_FULL_RANGE:
-        case GFX3D_DITHER_FULL_RANGE_GREEN:
-            color = spread_full_range(st->color_format, color, t, st->dither == GFX3D_DITHER_FULL_RANGE_GREEN);
-            break;
-        default:
-            color = add_bytes(color, gfx3d_dither_adds(st->color_format, st->dither, t));
-            break;
-    }
-    return st->dither_red_max ? limit_red(st->color_format, color, st->dither_red_max) : color;
+    return gfx3d_dithered_color(st->color_format, st->dither, st->dither_matrix, st->dither_red_max, color, x, y);
 }
 
 /* The colour at a pixel of row y as span_diffuse dithers it, by the errors in carry from the pixel before, which it
@@ -264,25 +203,7 @@ dither_color(const gfx3d_state_t *st, uint32_t color, int x, int y)
 static uint32_t
 diffuse_color(const gfx3d_state_t *st, gfx3d_dither_carry_t *carry, uint32_t color, int y)
 {
-    unsigned int bits[3];
-
-    if (!carry->valid || ((y != carry->y) && st->span_diffuse_row_reset))
-        carry->err[0] = carry->err[1] = carry->err[2] = 0;
-    carry->valid = 1;
-    carry->y     = y;
-    if (!gfx3d_dither_bits(st->color_format, &bits[0], &bits[1], &bits[2]))
-        return color;
-    for (unsigned int i = 0; i < 3; i++) {
-        const unsigned int sh  = 16 - 8 * i;
-        const int          max = (1 << bits[i]) - 1;
-        const int          e   = (int) channel(color, sh) + carry->err[i];
-        const int          a   = (e < 0) ? 0 : ((e > 255) ? 255 : e);
-        const int          q   = a >> (8 - bits[i]);
-
-        carry->err[i] = a - (q * 255 + max / 2) / max;
-        color         = (color & ~(0xffu << sh)) | ((uint32_t) q << (8 - bits[i]) << sh);
-    }
-    return st->dither_red_max ? limit_red(st->color_format, color, st->dither_red_max) : color;
+    return gfx3d_diffused_color(st->color_format, st->span_diffuse_row_reset, st->dither_red_max, carry, color, y);
 }
 
 /* The packed bits of the colour channels two colours hold alike, in a format. */
@@ -613,7 +534,7 @@ write_color(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t 
         if (fixed)
             carry->valid = 0;
         if (st->round)
-            color = add_step_fraction(st->color_format, color, 8); /* half a step: truncation rounds */
+            color = gfx3d_add_step_fraction(st->color_format, color, 8); /* half a step: truncation rounds */
     }
     if (st->color_constant) { /* a span's */
         write_pixel(flat, cmem, caddr, cbpp, st->constant_color, st->color_write_mask);
