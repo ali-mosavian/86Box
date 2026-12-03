@@ -113,6 +113,7 @@ endforeach()
 # The card as a whole: every file of the Mach64, against stand-ins for the
 # 86Box services it calls.
 file(GLOB MACH64_CARD_SOURCES ../../../src/video/ati/vid_ati_*.c)
+list(FILTER MACH64_CARD_SOURCES EXCLUDE REGEX "vid_ati_rage128") # the Rage 128 beside it is a card of its own
 add_executable(mach64_card_tests
     vid_ati_mach64_card_test.c
     vid_ati_mach64_card_host.c

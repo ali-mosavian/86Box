@@ -129,7 +129,7 @@ replay_open_output(const char *path, const char *mode)
     return f;
 }
 
-#include "../../../../src/video/rage128/vid_ati_rage128.c"
+#include "../../../../src/video/ati/vid_ati_rage128.c"
 
 /* CPU read handlers charge bus cycles into cpu_state. The harness has
    no CPU core, so this storage only absorbs the charges. */
