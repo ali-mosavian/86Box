@@ -1633,6 +1633,30 @@ check_banshee_convert_yuv(voodoo_t *voodoo)
     }
 }
 
+/* A host blit's row is held to what the engine keeps of one, 16384 bytes: the words of a longer row are dropped, and
+   write over nothing that follows the row, neither the size of a row, right after it, nor the stipple's mask size,
+   last. A row packed to no bytes, of no pixels, is dropped too, and does not hold the engine in it for ever. */
+static void
+check_banshee_host_row_bound(voodoo_t *voodoo)
+{
+    b2d_canvas(voodoo);
+    voodoo_2d_reg_writel(voodoo, 0x14, ROW_BYTES | DST_FORMAT_COL_32_BPP);
+    voodoo_2d_reg_writel(voodoo, 0x40, 5 << 8);
+    voodoo_2d_reg_writel(voodoo, 0x54, SRC_FORMAT_COL_32_BPP);
+    voodoo_2d_reg_writel(voodoo, 0x68, b2d_xy(8000, 1));
+    voodoo_2d_reg_writel(voodoo, 0x70, COMMAND_CMD_HOST_TO_SCREEN_BLT | (0xccu << 24));
+    for (int word = 0; word < 4200; word++)
+        voodoo_2d_reg_writel(voodoo, 0x80, sizeof(voodoo->banshee_blt.host_data) + 4); /* a count that would run on */
+    if ((voodoo->banshee_blt.host_data_size_dest != 8000 * 4) || (voodoo->banshee_blt.line_bit_mask_size != 5))
+        fail("banshee 2d: a host blit's row ran past what the engine holds of one");
+
+    b2d_canvas(voodoo);
+    voodoo_2d_reg_writel(voodoo, 0x54, SRC_FORMAT_COL_16_BPP | SRC_FORMAT_PACKING_BYTE);
+    voodoo_2d_reg_writel(voodoo, 0x68, b2d_xy(0, 1));
+    voodoo_2d_reg_writel(voodoo, 0x70, COMMAND_CMD_HOST_TO_SCREEN_BLT | (0xccu << 24));
+    voodoo_2d_reg_writel(voodoo, 0x80, 0);
+}
+
 /* An address past the end of video memory wraps to its start, a destination's and a source's alike: a fill of 16
    pixels from 8 before the end, and a copy of 16 from there. */
 static void
@@ -2208,6 +2232,7 @@ main(int argc, char **argv)
         check_banshee_convert_wider(voodoo);
         check_banshee_convert_indices(voodoo);
         check_banshee_convert_yuv(voodoo);
+        check_banshee_host_row_bound(voodoo);
         check_banshee_wrap(voodoo);
         check_banshee_2d(voodoo);
         banshee_2d_end(voodoo);
