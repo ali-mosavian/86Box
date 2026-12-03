@@ -2012,24 +2012,26 @@ test_copy_on_the_device(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
     }
 }
 
-/* Copies the device would take, but selected, averaged, of 4-bit pixels or bounded, which no device draws: each lands
-   in memory after the drawing in its source, as software draws it, and the backend keeps drawing. */
+/* Copies the device would take, but selected, averaged, of 4-bit pixels, bounded or of packed 24 bpp, which no device
+   draws: each lands in memory after the drawing in its source, as software draws it, and the backend keeps drawing. */
 static void
 test_selected_copy_lands(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
 {
-    static const char *const names[4] = { "selected copy", "averaged copy", "copy of 4-bit pixels", "bounded copy" };
+    static const char *const names[5] = { "selected copy", "averaged copy", "copy of 4-bit pixels", "bounded copy",
+                                          "copy of packed 24 bpp" };
     const gfx3d_blit_rect_t  r        = { 10, 8, 50, 40, 4, 6, 0, 0 };
 
-    for (int variant = 0; variant < 4; variant++) {
-        gfx3d_state_t first;
-        gfx3d_state_t second;
-        gfx3d_blit_t  op;
-        char          what[64];
-        int           taken;
+    for (int variant = 0; variant < 5; variant++) {
+        const gfx3d_format_t format = (variant == 4) ? GFX3D_FMT_RGB332 : GFX3D_FMT_RGB565; /* drawn, as copied */
+        gfx3d_state_t        first;
+        gfx3d_state_t        second;
+        gfx3d_blit_t         op;
+        char                 what[64];
+        int                  taken;
 
         reset_memory();
-        target(&first, GFX3D_FMT_RGB565);
-        target(&second, GFX3D_FMT_RGB565);
+        target(&first, format);
+        target(&second, format);
         second.color_buffer.offset = TEXELS;
         draw_both(gpu, &first);
         gfx3d_blit_reset(&op);
@@ -2051,9 +2053,14 @@ test_selected_copy_lands(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
         } else if (variant == 2) {
             op.dst.format            = GFX3D_FMT_I4;
             op.source.surface.format = GFX3D_FMT_I4;
-        } else { /* by the bits of the source's own drawing */
+        } else if (variant == 3) { /* by the bits of the source's own drawing */
             op.boundary.enable         = 1;
             op.boundary.surface.buffer = first.color_buffer;
+        } else { /* its bytes as 8 bpp, the write mask's taken by turns */
+            op.dst.format            = GFX3D_FMT_RGB332;
+            op.source.surface.format = GFX3D_FMT_RGB332;
+            op.write_mask            = 0x00ff00ff;
+            op.triples.enable        = 1;
         }
         op.rects      = &r;
         op.rect_count = 1;

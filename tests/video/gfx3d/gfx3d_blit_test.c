@@ -397,9 +397,28 @@ ref_draws(const gfx3d_blit_t *op)
     if (ref_sub(op->dst.format)
         && ((op->dst.buffer.layout != GFX3D_LAYOUT_ROWS) || (op->precision != GFX3D_BLIT_STORED) || blends))
         return 0;
+    if (op->triples.enable
+        && ((gfx3d_bytes_per_pixel(op->dst.format) != 1) || (op->precision != GFX3D_BLIT_STORED) || blends))
+        return 0;
     return (src->kind != GFX3D_BLIT_SRC_SURFACE) || !ref_sub(src->surface.format)
         || ((src->surface.buffer.layout == GFX3D_LAYOUT_ROWS) && (src->convert == GFX3D_CONVERT_BYTES)
             && (src->filter != GFX3D_FILTER_LINEAR));
+}
+
+/* Byte (phase + x) mod 3 of v's 24 bits, packed 24 bpp's at pixel x. */
+static uint32_t
+ref_triple(const gfx3d_blit_t *op, uint32_t v, int x)
+{
+    const int64_t k = (int64_t) op->triples.phase + x;
+
+    return (v >> (8 * (k - floor_div(k, 3) * 3))) & 0xff;
+}
+
+/* The x a rectangle's pixel x reads the pattern at: under triples, floor(x / 3) of a mono one. */
+static int
+ref_pattern_x(const gfx3d_blit_t *op, int x)
+{
+    return (op->triples.enable && (op->pattern.kind == GFX3D_PATTERN_MONO)) ? (int) floor_div(x, 3) : x;
 }
 
 static int
@@ -1200,11 +1219,11 @@ ref_average(uint32_t s, uint32_t d, uint32_t breaks, unsigned int bits)
     return r;
 }
 
-/* Pixel (x, y) of the destination in dst, with its P and sample, from the keys on; chosen, when not NULL, the
-   outcome of its selected branch, in place of a ROP's. A selected blit does not blend. */
+/* Pixel (x, y) of the destination in dst, with its P and sample, from the keys on, through write_mask; chosen, when
+   not NULL, the outcome of its selected branch, in place of a ROP's. A selected blit does not blend. */
 static void
 ref_pixel(const gfx3d_blit_t *op, const gfx3d_memory_t *dst, int x, int y, uint32_t p, const ref_sample_t *sample,
-          const gfx3d_blit_outcome_t *chosen)
+          const gfx3d_blit_outcome_t *chosen, uint32_t write_mask)
 {
     const int            wide   = op->precision == GFX3D_BLIT_RGB10;
     const int            blend  = op->blend.enable && (op->select.kind == GFX3D_SELECT_NONE);
@@ -1256,7 +1275,7 @@ ref_pixel(const gfx3d_blit_t *op, const gfx3d_memory_t *dst, int x, int y, uint3
     if (wide)
         result = ref_narrow(op, result, x, y);
     result = (result & ~op->result_clear) | op->result_set;
-    ref_write(dst, &op->dst, x, y, (result & op->write_mask) | (d & ~op->write_mask));
+    ref_write(dst, &op->dst, x, y, (result & write_mask) | (d & ~write_mask));
 }
 
 /* The selector's bit at pixel (x, y), i, j of rectangle r, its surface read from view, which holds what m does or
@@ -1277,7 +1296,7 @@ ref_select_bit(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, int x, int y,
     pat.foreground  = 1;
     pat.background  = 0;
     pat.transparent = 0;
-    ref_pattern(&pat, x, y, &p);
+    ref_pattern(&pat, ref_pattern_x(op, x), y, &p);
     return (int) p;
 }
 
@@ -1299,15 +1318,20 @@ ref_rect_pixel(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, const gfx3d_m
         br              = &op->select.branch[ref_select_bit(op, r, x, y, i, j, sel, sel_view)];
         pat.transparent = pat.transparent && (op->select.kind != GFX3D_SELECT_PATTERN);
     }
-    if (!ref_pattern(&pat, x, y, &p))
+    if (!ref_pattern(&pat, ref_pattern_x(op, x), y, &p))
         return;
     if (br && (br->source != GFX3D_BRANCH_SOURCE)) {
         s.s    = (br->source == GFX3D_BRANCH_PATTERN) ? p : br->value;
         s.k    = s.s;
         s.argb = 0;
+        if (op->triples.enable && (br->source == GFX3D_BRANCH_VALUE))
+            s.s = s.k = ref_triple(op, br->value, x);
     } else if (!ref_source(op, r, i, j, src, view, &s))
         return;
-    ref_pixel(op, dst, x, y, p, &s, br ? &br->outcome : NULL);
+    else if (op->triples.enable && (op->source.kind == GFX3D_BLIT_SRC_SOLID))
+        s.s = s.k = ref_triple(op, op->source.value, x);
+    ref_pixel(op, dst, x, y, p, &s, br ? &br->outcome : NULL,
+              op->triples.enable ? ref_triple(op, op->write_mask, x) : op->write_mask);
 }
 
 /* Whether pixel (x, y) of rectangle r draws by the boundary, its bits read from view, which holds what m does or did;
@@ -1440,7 +1464,7 @@ ref_blit_line(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_lin
         if (ref_draws(op) && ref_covered(op, (int) x, (int) y)
             && (pattern ? ref_line_pattern(pattern, &p) : ref_pattern(&op->pattern, (int) x, (int) y, &p))
             && ref_source(op, &origin, 0, 0, src, view, &s))
-            ref_pixel(op, dst, (int) x, (int) y, p, &s, NULL);
+            ref_pixel(op, dst, (int) x, (int) y, p, &s, NULL, op->write_mask);
         if (pattern)
             ref_line_step(pattern);
         if ((error > 0) || (!error && walk->step_on_zero)) {
@@ -1500,7 +1524,7 @@ ref_blit_triangle(const gfx3d_memory_t *mem, const gfx3d_blit_t *op)
 
             if (ref_draws(op) && ref_covered(op, x, spans.span[n].y) && ref_pattern(&op->pattern, x, spans.span[n].y, &p)
                 && ref_source(op, &origin, 0, 0, src, view, &sample))
-                ref_pixel(op, dst, x, spans.span[n].y, p, &sample, NULL);
+                ref_pixel(op, dst, x, spans.span[n].y, p, &sample, NULL, op->write_mask);
         }
     free(copy);
 }
@@ -2551,6 +2575,104 @@ test_boundary_rows(void)
                 fprintf(stderr, "boundary row %d: pixel %d is %02x\n", k, x, vram[x]);
                 failures++;
             }
+    }
+}
+
+/* Packed 24 bpp: random blits of a byte a pixel at any phase, their values, selector branches and write masks of 24
+   bits, mono patterns of P and of the selector, against the reference; and those that draw nothing: of other
+   formats, at RGB10, blended. */
+static void
+test_triples(void)
+{
+    static const gfx3d_format_t bytes1[3] = { GFX3D_FMT_RGB332, GFX3D_FMT_CI8, GFX3D_FMT_Y8 };
+
+    for (int n = 0; n < 2000; n++) {
+        gfx3d_blit_t op;
+
+        random_blit(&op, (next() % 8) ? bytes1[next() % 3] : formats[next() % FORMATS]);
+        op.triples.enable = 1;
+        op.triples.phase  = (next() % 2) ? (unsigned int) range(0, 3) : (unsigned int) next(); /* phase + x below 0 too */
+        op.source.value   = (uint32_t) next();
+        if (!(next() % 3))
+            op.write_mask = (uint32_t) next();
+        if (!(next() % 3)) {
+            random_select(&op);
+            op.select.branch[0].value = (uint32_t) next();
+            op.select.branch[1].value = (uint32_t) next();
+        }
+        if (!(next() % 4)) { /* K a branch's or the value's byte */
+            op.source_key.mode = GFX3D_KEY_EQUAL;
+            op.source_key.mask = (1u << (next() % 8)) | (1u << (next() % 8));
+            op.source_key.key  = (uint32_t) next();
+            op.outcome[2]      = (gfx3d_blit_outcome_t) { (gfx3d_blit_action_t) (next() % 4), (uint8_t) next() };
+        }
+        if (!(next() % 16))
+            op.precision = GFX3D_BLIT_RGB10;
+        else if (!(next() % 16)) {
+            op.blend.enable = 1;
+            random_blend(&op.blend);
+        }
+        compare("packed 24 bpp", &op);
+    }
+    summary("packed 24 bpp");
+}
+
+/* Rows of the ATI Mach64's packed 24 bpp, transcribed from its 2D engine: DST_24_ROT d and the start's byte give the
+   component under the first byte, each pixel on the next, or the one before it right to left; FRGD_CLR and
+   BKGD_CLR by the mono pattern's column floor(x / 3), through the write mask's component, MIX 7. The blit at the
+   phase the component and the start give, (rot0 - start) mod 3, stores the same bytes. */
+static void
+test_triples_rows(void)
+{
+    for (int n = 0; n < 400; n++) {
+        const int         rot24 = range(0, 6);
+        const int         start = range(0, 40);
+        const int         xinc  = (next() % 2) ? 1 : -1;
+        const uint32_t    frgd  = (uint32_t) next();
+        const uint32_t    bkgd  = (uint32_t) next();
+        const uint32_t    wm    = (next() % 2) ? 0xffffffff : (uint32_t) next();
+        const uint8_t     row   = (uint8_t) next();
+        const int         order = next() % 2;
+        const int         rot0  = ((rot24 * 4) + (start & 3)) % 3;
+        uint8_t           expected[128];
+        gfx3d_blit_rect_t r;
+        gfx3d_blit_t      op;
+
+        randomize(vram, 128);
+        memcpy(expected, vram, 128);
+        for (int m = 0, rot = rot0; m < 24; m++, rot = (xinc > 0) ? ((rot + 1) % 3) : ((rot + 2) % 3)) {
+            const int      x   = start + m * xinc + 24;
+            const int      mix = (row >> (order ? ((x / 3) & 7) : (7 - ((x / 3) & 7)))) & 1;
+            const uint32_t src = ((mix ? frgd : bkgd) >> (8 * rot)) & 0xff;
+            const uint32_t w   = (wm >> (8 * rot)) & 0xff;
+
+            expected[x] = (uint8_t) ((src & w) | (expected[x] & ~w));
+        }
+        gfx3d_blit_reset(&op);
+        op.dst.format                   = GFX3D_FMT_RGB332;
+        op.dst.buffer.pitch             = 128;
+        op.write_mask                   = wm;
+        op.pattern.kind                 = GFX3D_PATTERN_MONO;
+        op.pattern.lsb_first            = order;
+        op.select.kind                  = GFX3D_SELECT_PATTERN;
+        op.select.branch[0].value       = bkgd;
+        op.select.branch[0].outcome.rop = 0xcc;
+        op.select.branch[1].value       = frgd;
+        op.select.branch[1].outcome.rop = 0xcc;
+        op.triples.enable               = 1;
+        op.triples.phase                = (unsigned int) (((rot0 - (start + 24)) % 3 + 3) % 3);
+        op.x_reverse                    = xinc < 0;
+        for (int i = 0; i < 32; i++)
+            op.pattern.rows[i] = row;
+        r             = (gfx3d_blit_rect_t) { (xinc > 0) ? (start + 24) : (start + 1), 0, (xinc > 0) ? (start + 48) : (start + 25), 1, 0, 0, 0, 0 };
+        op.rects      = &r;
+        op.rect_count = 1;
+        gfx3d_blit_memory(&vram_mem, &op);
+        if (memcmp(vram, expected, 128)) {
+            fprintf(stderr, "packed 24 bpp row %d: DST_24_ROT %d, start %d, x step %d differ\n", n, rot24, start, xinc);
+            failures++;
+            break;
+        }
     }
 }
 
@@ -4443,6 +4565,8 @@ test_reset(void)
           && (op.select.x.limit == INT32_MAX) && !op.average_breaks);
     /* pixels under a byte from its top bits */
     CHECK(!op.dst.lsb_first && !op.source.surface.lsb_first && !op.select.surface.lsb_first);
+    /* nor packed 24 bpp */
+    CHECK(!op.triples.enable && !op.triples.phase);
     /* no boundary, its steps copies */
     CHECK(!op.boundary.enable && !op.boundary.last_edge_off && (op.boundary.x.step == 1) && (op.boundary.y.denominator == 1)
           && (op.boundary.y.limit == INT32_MAX));
@@ -6983,6 +7107,7 @@ main(void)
         test_average();
         test_sub_byte();
         test_boundary();
+        test_triples();
         test_formats_and_masks();
         test_clip();
         test_mono_sources();
@@ -7005,6 +7130,7 @@ main(void)
     test_pixel_order();
     test_boundary_rows();
     test_boundary_path();
+    test_triples_rows();
     test_overlap();
     test_wrapped_footprint();
     test_morton_generic();

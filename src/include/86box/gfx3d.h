@@ -1160,6 +1160,16 @@ typedef struct gfx3d_blit_boundary_t {
     int             last_edge_off;
 } gfx3d_blit_boundary_t;
 
+/* Packed 24 bpp drawn a byte a pixel, as the ATI Mach64 draws it under DST_24_ROT_EN: at pixel x of a rectangle, byte
+   (phase + x) mod 3 of the SOLID source's value, of a selector branch's VALUE and of the write mask stands for each,
+   and a mono pattern, P's or the selector's, takes its column at floor(x / 3). Only a destination of a byte a pixel
+   at GFX3D_BLIT_STORED with no blend of S draws with it, any other blit nothing; gfx3d_blit_line and
+   gfx3d_blit_triangle read no more of it. */
+typedef struct gfx3d_blit_triples_t {
+    int          enable;
+    unsigned int phase;
+} gfx3d_blit_triples_t;
+
 /* A blit draws its rectangles in order, and each pixel (x, y) of one in walk order: rows top to bottom, each left to
    right, or the other way with y_reverse and x_reverse. A pixel inside the clip bounds that the clip rectangles let
    through takes P and S, either of which may store nothing, then its depth test, then the outcome of whether the
@@ -1196,6 +1206,7 @@ typedef struct gfx3d_blit_t {
     gfx3d_blit_select_t      select;
     uint32_t                 average_breaks; /* GFX3D_BLIT_STORE_AVERAGE's */
     gfx3d_blit_boundary_t    boundary;
+    gfx3d_blit_triples_t     triples;
 } gfx3d_blit_t;
 
 /* A line's walk: pixels pixels from (x, y). After each, when error is positive (or zero, with step_on_zero) the
