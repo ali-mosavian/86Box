@@ -104,6 +104,8 @@ voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv)
 
     if ((voodoo->fbiInit3 & FBIINIT3_REMAP) && addr < 0x100 && ad21)
         addr |= 0x400;
+    if (addr != SST_bltData) /* a blit's row under way is drawn before anything but its next word */
+        voodoo_v2_blit_flush(voodoo);
     switch (addr) {
         case SST_swapbufferCMD:
             if (voodoo->type >= VOODOO_BANSHEE) {

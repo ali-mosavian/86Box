@@ -17,6 +17,9 @@
 
 void voodoo_v2_blit_start(voodoo_t *voodoo);
 void voodoo_v2_blit_data(voodoo_t *voodoo, uint32_t data);
+/* Draws the pixels of a CPU-to-screen blit's row that its data words brought and that wait for the row to end, by
+   the registers as they are: before any register write but a data word, a launch among them. */
+void voodoo_v2_blit_flush(voodoo_t *voodoo);
 void voodoo_fastfill(voodoo_t *voodoo, voodoo_params_t *params);
 
 #endif /*VIDEO_VOODOO_BLITTER_H*/
