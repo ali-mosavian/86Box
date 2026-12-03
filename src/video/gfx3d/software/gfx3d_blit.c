@@ -331,6 +331,18 @@ gfx3d_step_texel(const gfx3d_step_t *s, int origin, uint32_t i)
     return texel_at(s, origin, i);
 }
 
+int
+gfx3d_step_next(const gfx3d_step_t *s, int origin, uint32_t i)
+{
+    return s->clamp ? held_next(s, origin, i) : next_texel(s, texel_at(s, origin, i));
+}
+
+uint32_t
+gfx3d_step_weight(const gfx3d_step_t *s, uint32_t i)
+{
+    return weight_at(s, i);
+}
+
 /* Whether an axis reads one texel after another. */
 static int
 unit_step(const gfx3d_step_t *s)

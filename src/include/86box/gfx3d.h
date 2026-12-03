@@ -71,7 +71,10 @@ typedef enum gfx3d_format_t {
     GFX3D_FMT_VQ8,
     /* values of 1 and 4 bits, a blit's alone (gfx3d_surface_t) */
     GFX3D_FMT_I1,
-    GFX3D_FMT_I4
+    GFX3D_FMT_I4,
+    /* planar 4:1:0, an overlay's source alone: Y a byte a texel, U and V a byte each of 4 x 4 texels in planes of their
+       own */
+    GFX3D_FMT_YUV410
 } gfx3d_format_t;
 
 typedef enum gfx3d_compare_t {
@@ -1535,19 +1538,49 @@ typedef struct gfx3d_video_controls_t {
     int32_t sine;
 } gfx3d_video_controls_t;
 
+/* An overlay's keys in place of its key, as the ATI Mach64's OVERLAY_KEY_CNTL compares and mixes them. graphics
+   compares the pixel of frame at the screen pixel, as stored (OFF: never matches, nor where the pixel lies outside
+   its memory), video the overlay's pixel as RGB888, its top byte 0; the overlay shows where bit (graphics matched * 2
+   + video matched) of mix is set. */
+typedef struct gfx3d_overlay_keys_t {
+    int               enable;
+    gfx3d_surface_t   frame; /* the displayed pixels, of 1 to 4 bytes; pixel (x, y) at screen pixel (x, y) */
+    gfx3d_color_key_t graphics;
+    gfx3d_color_key_t video;
+    uint8_t           mix;
+} gfx3d_overlay_keys_t;
+
 /* An overlay window of width x height pixels at screen pixel (x, y). Its pixel (i, j) shows the source's texel
-   (src_x + x step at i, src_y + y step at j), steps as a blit source's, through the controls and matrix (Y, U and V
-   of a 4:2:2 source as a blit converts them, the pair texels u & ~1 and u | 1), where the key matches the line's
-   pixel (OFF: everywhere) and the pair lies wholly inside the source's memory. */
+   (src_x + x step at i, src_y + y step at j), steps as a blit source's, or with hold_log2 the x step's at distance
+   i >> hold_log2, each sample shown for 2^hold_log2 pixels, through the controls and matrix (Y, U and V of a 4:2:2 source as a blit converts
+   them, the pair texels u & ~1 and u | 1), where the key matches the line's pixel (OFF: everywhere) and the texels it
+   reads lie wholly inside the source's memory.
+   - An ARGB1555, RGB565 or ARGB8888 source shows its colour as gfx3d_unpack_color makes it, nearest, without the
+     controls and matrix.
+   - A YUV420 or YUV410 source reads Y a byte a texel, and U and V of its first pixel of a pair in planes chroma[0] and
+     chroma[1], in the source's memory, at (u >> 1, v >> 1) or (u >> 2, v >> 2).
+   - A YUV source filters along y with filter_y, between rows v and v + 1, and then along x with filter_x: Y between
+     texels u and u + 1, U and V between pairs p and p + 1, p the pair at chroma_x's steps from src_x / 2 (all zero:
+     u's pair), the next held to the axis's limit. Each weighs t0 (2^n - w) + t1 w + 2^(n-1) >> n, w the top n bits
+     of the axis's weight of 256, n weight_bits (0, or past 8: 8); with halves, w is a half where the texel of the
+     next pixel along the axis is two or more on. */
 typedef struct gfx3d_overlay_t {
     int                    x, y;
     unsigned int           width, height;
-    gfx3d_surface_t        source; /* YUYV or UYVY */
+    gfx3d_surface_t        source; /* YUYV, UYVY, YUV420, YUV410, ARGB1555, RGB565 or ARGB8888 */
     int                    src_x, src_y;
     gfx3d_step_t           step_x, step_y;
     gfx3d_video_controls_t controls;
     gfx3d_yuv_matrix_t     yuv;
     gfx3d_color_key_t      key; /* compares the line's XRGB8888 pixel */
+    gfx3d_buffer_t         chroma[2]; /* YUV420 and YUV410: U and V */
+    int                    filter_x;
+    int                    filter_y;
+    unsigned int           weight_bits;
+    int                    halves;
+    gfx3d_step_t           chroma_x;
+    unsigned int           hold_log2;
+    gfx3d_overlay_keys_t   keys;
 } gfx3d_overlay_t;
 
 /* Composes a cursor, or an overlay, onto screen row y of a display, from mem. */
