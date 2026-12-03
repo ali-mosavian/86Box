@@ -964,11 +964,6 @@ concurrent_tests(void)
 int
 main(void)
 {
-#ifdef _WIN32
-    _putenv_s("MACH64_GFX3D", "1");
-#else
-    setenv("MACH64_GFX3D", "1", 0);
-#endif
     for (int i = 0; i < MONITORS_NUM; i++)
         monitors[i].mon_changeframecount = 2;
     ram = card_host.system_memory;
