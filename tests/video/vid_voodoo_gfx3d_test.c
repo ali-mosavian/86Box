@@ -1271,6 +1271,7 @@ banshee_2d_begin(voodoo_t *voodoo)
 {
     voodoo->gfx3d       = NULL;
     voodoo->vram        = voodoo->fb_mem;
+    voodoo->vram_max    = FB_SIZE; /* past which a blit reads no source */
     voodoo->changedvram = calloc((FB_SIZE >> 12) + 1, 1);
     changeframecount    = 2; /* what the engine marks a page it wrote with */
 }
@@ -1281,6 +1282,7 @@ banshee_2d_end(voodoo_t *voodoo)
     free(voodoo->changedvram);
     voodoo->changedvram = NULL;
     voodoo->vram        = NULL;
+    voodoo->vram_max    = 0;
 }
 
 #define B2D_BASE 0x10000u
