@@ -2012,15 +2012,15 @@ test_copy_on_the_device(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
     }
 }
 
-/* Copies the device would take, but selected or averaged, which no device draws: each lands in memory after the
-   drawing in its source, as software draws it, and the backend keeps drawing. */
+/* Copies the device would take, but selected, averaged or of 4-bit pixels, which no device draws: each lands in memory
+   after the drawing in its source, as software draws it, and the backend keeps drawing. */
 static void
 test_selected_copy_lands(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
 {
-    static const char *const names[2] = { "selected copy", "averaged copy" };
+    static const char *const names[3] = { "selected copy", "averaged copy", "copy of 4-bit pixels" };
     const gfx3d_blit_rect_t  r        = { 10, 8, 50, 40, 4, 6, 0, 0 };
 
-    for (int variant = 0; variant < 2; variant++) {
+    for (int variant = 0; variant < 3; variant++) {
         gfx3d_state_t first;
         gfx3d_state_t second;
         gfx3d_blit_t  op;
@@ -2045,9 +2045,12 @@ test_selected_copy_lands(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
             op.select.branch[1].outcome.rop = 0xcc;
             for (int i = 0; i < 32; i++)
                 op.pattern.rows[i] = 0x5a3c00ffu >> (i & 7);
-        } else {
+        } else if (variant == 1) {
             op.outcome[0].action = GFX3D_BLIT_STORE_AVERAGE;
             op.average_breaks    = 0x0821; /* 565's channels */
+        } else {
+            op.dst.format            = GFX3D_FMT_I4;
+            op.source.surface.format = GFX3D_FMT_I4;
         }
         op.rects      = &r;
         op.rect_count = 1;
