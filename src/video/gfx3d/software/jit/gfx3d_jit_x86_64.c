@@ -534,7 +534,8 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
             { C_ONE,  1                         },
             { C_BIAS, 2 * (127 + 512 * 255) + 1 },
             { C_512,  512                       },
-            { C_RCP,  0x3b008081                }  /* 1 / 510.0f */
+            { C_RCP,  0x3b008081                }, /* 1 / 510.0f */
+            { C_TRUNC, 2 * 512 * 255 + 1        }
         };
 
         for (size_t i = 0; i < (sizeof(consts) / sizeof(consts[0])); i++) {

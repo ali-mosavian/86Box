@@ -102,6 +102,7 @@ combiner_reads(const gfx3d_state_t *st, gfx3d_source_t s)
     return 0;
 }
 
+#if defined(GFX3D_JIT_ARM64)
 /* Every unit the state draws with takes the combiner's product, and no operand quantized. */
 static int
 units_plain(const gfx3d_state_t *st)
@@ -113,6 +114,33 @@ units_plain(const gfx3d_state_t *st)
         if (!gfx3d_unit_plain(units[i]))
             return 0;
     return 1;
+}
+#else
+/* A part weighs by a quantized c under a product other than GFX3D_PRODUCT_SHIFT, whose -1 a compiler does not weigh. */
+static int
+quantized_factor(const gfx3d_combine_t *k, gfx3d_product_t product)
+{
+    return k->c.quantize && ((k->own_product ? k->product : product) != GFX3D_PRODUCT_SHIFT);
+}
+#endif
+
+/* The combiners a compiler emits: on x86-64 every product, a unit's own, SELECTED's bits and quantized operands, but a
+   quantized c under a product other than GFX3D_PRODUCT_SHIFT; on arm64, so far, the combiner's rounding or shifting
+   product in every unit, nothing quantized and SELECTED by bit 7. */
+static int
+combine_compiled(const gfx3d_state_t *st)
+{
+#if defined(GFX3D_JIT_ARM64)
+    return (st->combiner.product != GFX3D_PRODUCT_TRUNCATE) && !st->combiner.select_bits && units_plain(st);
+#else
+    const gfx3d_unit_t *units[GFX3D_JIT_UNITS];
+    const unsigned int  n = gfx3d_jit_pixel_units(st, &st->combiner, units);
+
+    for (unsigned int i = 0; i < n; i++)
+        if (quantized_factor(&units[i]->rgb, st->combiner.product) || quantized_factor(&units[i]->alpha, st->combiner.product))
+            return 0;
+    return 1;
+#endif
 }
 
 int
@@ -128,7 +156,7 @@ gfx3d_jit_covered(const gfx3d_state_t *st, gfx3d_jit_layout_t *layout)
         || (st->blend
             && (st->dither_subtract || (st->blend_arithmetic != GFX3D_BLEND_TERMS) || (st->blend_product != GFX3D_PRODUCT_ROUND) || (st->blend_src == GFX3D_BLEND_PREFOG_COLOR)
                 || (st->blend_dst == GFX3D_BLEND_PREFOG_COLOR)))
-        || (st->combine && ((st->combiner.product == GFX3D_PRODUCT_TRUNCATE) || st->combiner.select_bits || !units_plain(st)))
+        || (st->combine && !combine_compiled(st))
         || !dither_compiled(st)) /* on the interpreter */
         return 0;
     for (unsigned int i = 0; i < st->textures; i++)
@@ -171,11 +199,11 @@ gfx3d_jit_unit_reads(const gfx3d_unit_t *u, gfx3d_source_t s)
     return combine_reads(&u->rgb, s) || combine_reads(&u->alpha, s);
 }
 
-/* The operand is the source as it is, or with complement 255 less it. */
+/* The operand is the source as it is, or with complement 255 less it; not quantized. */
 static int
 operand_is(const gfx3d_operand_t *o, gfx3d_source_t s, int complement)
 {
-    return (o->source == s) && !o->alpha && ((o->complement != 0) == (complement != 0));
+    return (o->source == s) && !o->alpha && ((o->complement != 0) == (complement != 0)) && !o->quantize;
 }
 
 /* a * 255: a times one, whichever the product */

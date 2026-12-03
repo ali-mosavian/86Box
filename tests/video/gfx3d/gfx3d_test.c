@@ -2695,6 +2695,45 @@ random_unit(uint32_t *seed, gfx3d_source_t first, gfx3d_source_t second)
     return u;
 }
 
+#if defined(GFX3D_JIT_X86_64)
+/* A part given its own product a fourth of the time, and an operand of it quantized an eighth: c only where the part
+   weighs by GFX3D_PRODUCT_SHIFT, as the x86-64 compiler weighs it. */
+static void
+random_part_product(uint32_t *seed, gfx3d_combine_t *k, gfx3d_product_t product)
+{
+    gfx3d_operand_t *o[4] = { &k->a, &k->b, &k->c, &k->d };
+    unsigned int     i;
+
+    if ((next_random(seed) % 4) == 0) {
+        k->own_product = 1;
+        k->product     = (gfx3d_product_t) (next_random(seed) % 3);
+    }
+    if (next_random(seed) % 8)
+        return;
+    i = next_random(seed) % 4;
+    if ((i != 2) || ((k->own_product ? k->product : product) == GFX3D_PRODUCT_SHIFT))
+        o[i]->quantize = 1;
+}
+
+/* Every product for a random combiner, its units' own and quantized operands, and SELECTED by other bits. */
+static void
+random_unit_products(uint32_t *seed, gfx3d_combiner_t *c)
+{
+    gfx3d_unit_t *units[GFX3D_MAX_TEXTURES + 2];
+
+    c->product     = (gfx3d_product_t) (next_random(seed) % 3);
+    c->select_bits = (next_random(seed) % 4) ? 0 : (uint8_t) next_random(seed);
+    for (int i = 0; i < GFX3D_MAX_TEXTURES; i++)
+        units[i] = &c->stage[i];
+    units[GFX3D_MAX_TEXTURES]     = &c->color;
+    units[GFX3D_MAX_TEXTURES + 1] = &c->fog;
+    for (int i = 0; i < GFX3D_MAX_TEXTURES + 2; i++) {
+        random_part_product(seed, &units[i]->rgb, c->product);
+        random_part_product(seed, &units[i]->alpha, c->product);
+    }
+}
+#endif
+
 /* A random texture of up to 32x32 texels from offset, or anywhere in its own memory, past whose end it may run;
    its levels one after another, some rows apart by more than their width; with every format, wrap, filter, mipmap
    filter and parity, a fixed or a biased level of detail, colour keys, palette indices, bilinear weights and zero
@@ -2854,6 +2893,9 @@ test_jit_host_matches_interpreter(void)
             st.combiner.fog.alpha = random_combine(&seed);
             st.combiner.color0    = next_random(&seed) * 2654435761u;
             st.combiner.color1    = next_random(&seed) * 40503u;
+#if defined(GFX3D_JIT_X86_64)
+            random_unit_products(&seed, &st.combiner);
+#endif
         }
         for (int k = 0; k < 3; k++) {
             const float x = (float) (next_random(&seed) % 80) - 8.0f;
@@ -3247,6 +3289,85 @@ test_jit_combine_operands(void)
                             failures++;
                         }
                     }
+    gfx3d_jit_close(jit);
+}
+
+/* A colour unit draws as the interpreter draws it under every product, the combiner's or the unit's own, with SELECTED
+   looking at other bits of the texture's alpha, and with quantized operands. The x86-64 compiler compiles each but a
+   quantized c under a product other than GFX3D_PRODUCT_SHIFT, whose -1 it leaves to the interpreter. */
+static void
+test_jit_unit_products(void)
+{
+    static const uint8_t select[] = { 0, 1, 0x40, 0x81 };
+    gfx3d_jit_t         *jit      = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_vertex_t       v[3];
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    compiled_init();
+    v[0] = vertex(0, 0, 0, 0x80c04020);
+    v[1] = vertex(48, 0, 0, 0x30208010);
+    v[2] = vertex(0, 48, 0, 0xf0ff00e0);
+    for (int k = 0; k < 3; k++) {
+        v[k].attr.tex[0].s = (k == 1) ? 1.0f : 0.0f;
+        v[k].attr.tex[0].t = (k == 2) ? 1.0f : 0.0f;
+    }
+    for (int product = GFX3D_PRODUCT_ROUND; product <= GFX3D_PRODUCT_TRUNCATE; product++)
+        for (int own = -1; own <= GFX3D_PRODUCT_TRUNCATE; own++)
+            for (int variant = 0; variant < 4; variant++) {
+                const gfx3d_product_t weighs = (own < 0) ? (gfx3d_product_t) product : (gfx3d_product_t) own;
+                gfx3d_state_t         st;
+                gfx3d_combine_t       k;
+                int                   match;
+                int                   want;
+
+                memset(&k, 0, sizeof(k));
+                k.a = operand_of(GFX3D_SOURCE_TEXTURE);
+                k.c = operand_of(GFX3D_SOURCE_ITERATED);
+                if (own >= 0) {
+                    k.own_product = 1;
+                    k.product     = (gfx3d_product_t) own;
+                }
+                switch (variant) {
+                    case 1: /* the factor's top 4 bits */
+                        k.c.quantize = 1;
+                        break;
+                    case 2: /* the others' */
+                        k.a.quantize = 1;
+                        k.b          = operand_of(GFX3D_SOURCE_ITERATED);
+                        k.b.quantize = 1;
+                        k.d          = operand_of(GFX3D_SOURCE_TEXTURE);
+                        k.d.quantize = 1;
+                        break;
+                    case 3:
+                        k.a = operand_of(GFX3D_SOURCE_SELECTED);
+                        k.c = one();
+                        break;
+                    default:
+                        break;
+                }
+                compiled_texture_state(&st);
+                st.gouraud                 = 1;
+                st.combine                 = 1;
+                st.combiner.product        = (gfx3d_product_t) product;
+                st.combiner.select_bits    = select[(product * 4 + own + 1) & 3];
+                st.combiner.color0         = 0x80c04020;
+                st.combiner.stage[0].rgb   = pass_of(GFX3D_SOURCE_TEXEL);
+                st.combiner.stage[0].alpha = pass_of(GFX3D_SOURCE_TEXEL);
+                st.combiner.color.rgb      = k;
+                st.combiner.color.alpha    = k;
+                match                      = compiled_draw_matches(jit, &st, v);
+                want = (defined_x86_64_jit() && !((variant == 1) && (weighs != GFX3D_PRODUCT_SHIFT))) ? 1 : -1;
+                if ((match == 0) || (defined_x86_64_jit() && (match != want))) {
+                    fprintf(stderr, "compiled unit %s: product %d own %d variant %d select %02x\n",
+                            match ? ((match < 0) ? "not compiled" : "compiled where it should not be") : "differs", product, own,
+                            variant, st.combiner.select_bits);
+                    failures++;
+                }
+            }
     gfx3d_jit_close(jit);
 }
 
@@ -3758,7 +3879,7 @@ test_select_bits(void)
             CHECK((gfx3d_combine_pixel(&c, 1, &in) >> 24) == ((a & (bits ? bits : 0x80)) ? 0xff : 0x30));
         }
 
-    /* the compilers leave a combiner that selects by other bits to the interpreter */
+    /* the x86-64 compiler compiles a combiner that selects by other bits; the arm64 one leaves it to the interpreter */
 #if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
     {
         gfx3d_state_t      st;
@@ -3768,7 +3889,7 @@ test_select_bits(void)
         st.color_format = GFX3D_FMT_RGB565;
         st.combine      = 1;
         st.combiner     = c;
-        CHECK(!gfx3d_jit_covered(&st, &layout));
+        CHECK(gfx3d_jit_covered(&st, &layout) == defined_x86_64_jit());
         st.combiner.select_bits = 0;
         CHECK(gfx3d_jit_covered(&st, &layout));
     }
@@ -3846,7 +3967,8 @@ test_unit_products(void)
     c.color.rgb.c.quantize = 0;
     CHECK((gfx3d_combine_pixel(&c, 0, &in) & 0xff) == ((17 * 200) >> 8));
 
-    /* the compilers leave a combiner with either to the interpreter */
+    /* the x86-64 compiler compiles either but a quantized c under a rounding product; the arm64 one leaves both to the
+       interpreter */
 #if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
     {
         gfx3d_state_t      st;
@@ -3857,13 +3979,13 @@ test_unit_products(void)
         st.combine      = 1;
         CHECK(gfx3d_jit_covered(&st, &layout));
         st.combiner.color.rgb.own_product = 1;
-        CHECK(!gfx3d_jit_covered(&st, &layout));
+        CHECK(gfx3d_jit_covered(&st, &layout) == defined_x86_64_jit());
         st.combiner.color.rgb.own_product = 0;
         st.combiner.color.rgb.c.quantize = 1;
         CHECK(!gfx3d_jit_covered(&st, &layout));
         st.combiner.color.rgb.c.quantize   = 0;
         st.combiner.color.alpha.b.quantize = 1;
-        CHECK(!gfx3d_jit_covered(&st, &layout));
+        CHECK(gfx3d_jit_covered(&st, &layout) == defined_x86_64_jit());
     }
 #endif
 }
@@ -6640,6 +6762,7 @@ main(void)
     test_jit_register_combiner();
     test_jit_bilinear_whole_fraction();
     test_jit_combine_operands();
+    test_jit_unit_products();
     test_jit_depth_shift();
     test_jit_blends();
     test_jit_depth_under_color();
