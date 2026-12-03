@@ -117,6 +117,36 @@ With gfx3d drawing, such a pixel is shaded by gfx3d's software pipeline
 into video memory, once everything drawn is there. It takes 200 to 300 ns
 a pixel on one x86-64 host, against the renderer's 25 to 40.
 
+## Voodoo2 2D engine
+
+The four commands of bltCommand draw through `gfx3d_blit`: into video
+memory at once without a host GPU, else through the renderer, after what
+was drawn before. The model is upstream's blitter, with no hardware trace:
+
+- Pixels are 16 bits, in rows a stride apart from a base, both in bytes,
+  or with the tiled bit in pages of 4096 bytes and rows of 64. An address
+  wraps at the end of video memory.
+- A screen-to-screen and a CPU-to-screen blit put a source pixel onto the
+  destination's by one of bltRop's four raster operations, chosen by
+  whether the source pixel lies in its chroma range and the destination's
+  in its own. A screen-to-screen blit draws size + 1 pixels each way,
+  each reading what those before it wrote.
+- A rectangle fill draws size + 1 rows of size pixels of the foreground
+  and takes no raster operation. An SGRAM fill fills size + 1 pages from
+  page Y, whatever the clip rectangle.
+- A CPU-to-screen blit takes 32 pixels of a bit from a word, two of 16
+  bits or one of 24. A row ends with the word that passes its size, whose
+  other bits are lost. A size below 0 draws nothing.
+- On a board of an SLI pair a rectangle fill and a CPU-to-screen blit
+  draw the board's own rows, a row apart. The clip rectangle's rows are
+  the blit's.
+
+`Voodoo.Gfx3D` holds the blits to these rules over random registers and
+data, in memory and through each renderer. Copies and fills take gfx3d's
+fast paths. A keyed screen-to-screen blit of 640 by 480 takes 8.5 ms
+against the old loops' 0.6, and a CPU-to-screen blit of 16-bit pixels,
+drawn a word at a time, 25 ms against 1.5.
+
 ## Model choices
 
 - The detail factor saturates at max. MAME keeps the shifted factor in

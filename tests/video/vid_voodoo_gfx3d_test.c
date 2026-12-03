@@ -935,6 +935,20 @@ blt_at(const voodoo_t *v, int dst, int x, int y)
     return blt_base(v, dst) + (uint32_t) (y * blt_stride(v, dst)) + (uint32_t) (x * 2);
 }
 
+/* Whether the other board of an SLI pair draws row y: the odd rows are the slave's. A board keeps its own rows a row
+   apart, row y at y / 2, in a rectangle fill and a CPU-to-screen blit; the clip rectangle's rows are the blit's. */
+static int
+blt_others_row(const voodoo_t *voodoo, int y)
+{
+    return SLI_ENABLED && (((voodoo->initEnable & INITENABLE_SLI_MASTER_SLAVE) != 0) == !(y & 1));
+}
+
+static int
+blt_row(const voodoo_t *voodoo, int y)
+{
+    return SLI_ENABLED ? (y >> 1) : y;
+}
+
 /* Whether the clip rectangle, when on, drops the pixel. */
 static int
 blt_clipped(const voodoo_t *v, int x, int y)
@@ -999,8 +1013,8 @@ blt_model_start(const voodoo_t *v, blt_model_t *m)
                     const int dx = v->bltDstX + x * x_dir;
                     const int dy = (v->bltDstY & 0x7ff) + y * y_dir;
 
-                    if (!blt_clipped(v, dx, dy))
-                        store16(m->fb, blt_at(v, 1, dx, dy), v->bltColorFg);
+                    if (!blt_others_row(v, dy) && !blt_clipped(v, dx, dy))
+                        store16(m->fb, blt_at(v, 1, dx, blt_row(v, dy)), v->bltColorFg);
                 }
             break;
         case BLIT_COMMAND_SGRAM_FILL: /* whole pages of 4096 bytes from page Y, size + 1 of them */
@@ -1067,8 +1081,8 @@ blt_model_data(const voodoo_t *v, blt_model_t *m, uint32_t data)
             src  = (uint16_t) ((b >> 3) | ((g & 0xfc) << 3) | ((r & 0xf8) << 8));
             bits = 0;
         }
-        if (!blt_clipped(v, x, m->dst_y))
-            blt_mix(v, m->fb, blt_base(v, 1) + (uint32_t) (m->dst_y * blt_stride(v, 1)) + (uint32_t) (x * 2), src);
+        if (!blt_others_row(v, m->dst_y) && !blt_clipped(v, x, m->dst_y))
+            blt_mix(v, m->fb, blt_at(v, 1, x, blt_row(v, m->dst_y)), src);
         m->cur_x++;
     }
     if (m->cur_x > m->size_x) {
@@ -1080,16 +1094,22 @@ blt_model_data(const voodoo_t *v, blt_model_t *m, uint32_t data)
     }
 }
 
-/* Registers of the 2D engine taken at random, as the register writes store them, for blits of a few dozen pixels. */
+/* Registers of the 2D engine taken at random, as the register writes store them, for blits of a few dozen pixels;
+   one case in four on a board of an SLI pair. */
 static void
 blt_case(voodoo_t *v, uint32_t *seed)
 {
+    static voodoo_set_t pair = { .nr_cards = 2 };
+
     const uint32_t used = BLIT_COMMAND_MASK | BLIT_SRC_FORMAT | BLIT_SRC_RGB_FORMAT | BLIT_SRC_CHROMA | BLIT_DST_CHROMA
         | BLTCMD_SRC_TILED | BLTCMD_DST_TILED | BLIT_CLIPPING_ENABLED;
     const uint32_t sizes = lfb_random(seed);
     uint32_t       val;
 
     v->bltCommand     = lfb_random(seed) & used & ~4u; /* the four commands */
+    v->set            = (lfb_random(seed) & 3) ? NULL : &pair;
+    v->fbiInit1       = FBIINIT1_SLI_ENABLE;
+    v->initEnable     = lfb_random(seed) & INITENABLE_SLI_MASTER_SLAVE;
     v->bltSrcBaseAddr = lfb_random(seed) & 0x3fffff;
     v->bltDstBaseAddr = lfb_random(seed) & 0x3fffff;
     v->bltSrcXYStride = (int) (lfb_random(seed) & 0xfff);
@@ -1106,10 +1126,20 @@ blt_case(voodoo_t *v, uint32_t *seed)
         v->bltRop[i] = (int) (lfb_random(seed) & 0xf);
     v->bltColorFg   = (uint16_t) lfb_random(seed);
     v->bltColorBg   = (uint16_t) lfb_random(seed);
-    v->bltClipLeft  = v->bltDstX - (int) (lfb_random(seed) % 48);
-    v->bltClipRight = v->bltDstX + (int) (lfb_random(seed) % 48);
-    v->bltClipLowY  = (v->bltDstY & 0x7ff) - (int) (lfb_random(seed) % 16);
-    v->bltClipHighY = (v->bltDstY & 0x7ff) + (int) (lfb_random(seed) % 16);
+    /* the clip rectangle about where the blit starts, its edges on either side of it */
+    v->bltClipLeft  = v->bltDstX - 40 + (int) (lfb_random(seed) % 48);
+    v->bltClipRight = v->bltDstX - 8 + (int) (lfb_random(seed) % 48);
+    v->bltClipLowY  = (v->bltDstY & 0x7ff) - 12 + (int) (lfb_random(seed) % 16);
+    v->bltClipHighY = (v->bltDstY & 0x7ff) - 4 + (int) (lfb_random(seed) % 16);
+    /* one case in three copies within one buffer over itself, a few pixels along */
+    if (!(lfb_random(seed) % 3)) {
+        v->bltCommand &= ~(uint32_t) BLTCMD_SRC_TILED;
+        v->bltCommand |= (v->bltCommand & BLTCMD_DST_TILED) ? BLTCMD_SRC_TILED : 0;
+        v->bltSrcBaseAddr = v->bltDstBaseAddr;
+        v->bltSrcXYStride = v->bltDstXYStride;
+        v->bltSrcX        = (v->bltDstX - 6 + (int) (lfb_random(seed) % 13)) & 0x7ff;
+        v->bltSrcY        = (v->bltDstY - 3 + (int) (lfb_random(seed) % 7)) & 0x7ff;
+    }
     /* the ranges as the two registers hold them, a channel's low bound mostly below its high one */
     val                  = lfb_random(seed);
     v->bltSrcChromaRange = (lfb_random(seed) & 1) ? val : ((val & 0x0000ffff) | 0xffff0000u);
@@ -1129,52 +1159,68 @@ blt_case(voodoo_t *v, uint32_t *seed)
     v->bltDstChromaMaxR  = (int) ((v->bltDstChromaRange >> 27) & 0x1f);
 }
 
+#define BLT_WORDS 40
+
 /* The Voodoo2's blits leave video memory as the model's rules do, in every byte, over registers and data taken at
-   random: a launch, then for a CPU-to-screen blit words enough for a few rows. */
+   random: a launch, then for a CPU-to-screen blit words enough for a few rows. Into video memory at once, as without
+   a host GPU, then through gfx3d's renderer. */
 static void
-check_v2_blits(voodoo_t *voodoo)
+check_v2_blits(voodoo_t *voodoo, voodoo_gfx3d_t *g)
 {
-    uint8_t    *before   = malloc(FB_SIZE);
-    uint32_t    seed     = 0x9e3779b9;
-    int         reported = 0;
-    blt_model_t model;
+    static const char *const ways[2]  = { "in memory", "through the renderer" };
+    uint8_t                 *before   = malloc(FB_SIZE);
+    uint32_t                 seed     = 0x9e3779b9;
+    int                      reported = 0;
+    uint32_t                 data[BLT_WORDS];
+    blt_model_t              model;
 
     for (uint32_t i = 0; i < FB_SIZE; i += 4) {
         const uint32_t v = lfb_random(&seed);
 
         memcpy(before + i, &v, 4);
     }
-    memset(&model, 0, sizeof(model));
-    model.fb = reference;
     for (int n = 0; (n < 3000) && (reported < 4); n++) {
-        const int words = (int) (lfb_random(&seed) % 40);
-        uint32_t  at    = 0;
+        const int words = (int) (lfb_random(&seed) % BLT_WORDS);
 
         blt_case(voodoo, &seed);
-        memcpy(voodoo->fb_mem, before, FB_SIZE);
+        for (int i = 0; i < words; i++)
+            data[i] = lfb_random(&seed);
         memcpy(reference, before, FB_SIZE);
-        voodoo_v2_blit_start(voodoo);
+        memset(&model, 0, sizeof(model));
+        model.fb = reference;
         blt_model_start(voodoo, &model);
-        for (int i = 0; i < words; i++) {
-            const uint32_t data = lfb_random(&seed);
+        for (int i = 0; i < words; i++)
+            blt_model_data(voodoo, &model, data[i]);
 
-            voodoo_v2_blit_data(voodoo, data);
-            blt_model_data(voodoo, &model, data);
+        for (int way = 0; way < 2; way++) {
+            uint32_t at = 0;
+
+            voodoo->gfx3d = way ? g : NULL;
+            voodoo_gfx3d_synchronize(g);
+            memcpy(voodoo->fb_mem, before, FB_SIZE);
+            voodoo_gfx3d_cpu_written(g, voodoo, 0, FB_SIZE);
+            voodoo_v2_blit_start(voodoo);
+            for (int i = 0; i < words; i++)
+                voodoo_v2_blit_data(voodoo, data[i]);
+            voodoo_gfx3d_synchronize(g);
+            if (!memcmp(reference, voodoo->fb_mem, FB_SIZE))
+                continue;
+            while (reference[at] == voodoo->fb_mem[at])
+                at++;
+            at &= ~1u;
+            fprintf(stderr,
+                    "v2 blit %s, case %d: %04x at %06x, the model's %04x, was %04x; command %08x src %d,%d dst %d,%d size "
+                    "%d,%d rops %x %x %x %x, %d words, SLI %d\n",
+                    ways[way], n, load16(voodoo->fb_mem, at), at, load16(reference, at), load16(before, at), voodoo->bltCommand,
+                    voodoo->bltSrcX, voodoo->bltSrcY, voodoo->bltDstX, voodoo->bltDstY, voodoo->bltSizeX, voodoo->bltSizeY,
+                    voodoo->bltRop[0], voodoo->bltRop[1], voodoo->bltRop[2], voodoo->bltRop[3], words, voodoo->set != NULL);
+            failures++;
+            reported++;
         }
-        if (!memcmp(reference, voodoo->fb_mem, FB_SIZE))
-            continue;
-        while (reference[at] == voodoo->fb_mem[at])
-            at++;
-        at &= ~1u;
-        fprintf(stderr,
-                "v2 blit, case %d: %04x at %06x, the model's %04x, was %04x; command %08x src %d,%d dst %d,%d size %d,%d rops "
-                "%x %x %x %x, %d words\n",
-                n, load16(voodoo->fb_mem, at), at, load16(reference, at), load16(before, at), voodoo->bltCommand, voodoo->bltSrcX,
-                voodoo->bltSrcY, voodoo->bltDstX, voodoo->bltDstY, voodoo->bltSizeX, voodoo->bltSizeY, voodoo->bltRop[0],
-                voodoo->bltRop[1], voodoo->bltRop[2], voodoo->bltRop[3], words);
-        failures++;
-        reported++;
     }
+    voodoo->gfx3d    = NULL;
+    voodoo->set      = NULL;
+    voodoo->fbiInit1 = 0;
     free(before);
 }
 
@@ -1499,7 +1545,7 @@ main(int argc, char **argv)
     check_lfb_constant_fog(voodoo, g);
     check_lfb_depth_pair_colour(voodoo, g);
     check_lfb_pipeline(voodoo, g);
-    check_v2_blits(voodoo);
+    check_v2_blits(voodoo, g);
 
     if (host)
         check_show_starts(voodoo, g, !strcmp(backend, "vulkan"));
