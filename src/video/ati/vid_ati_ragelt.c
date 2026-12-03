@@ -149,6 +149,7 @@ static const device_config_t mach64ragelt_config[] = {
         },
         .bios           = { { 0 } }
     },
+    MACH64_RECOMPILER_CONFIG
     {
         .name           = "render_threads",
         .description    = "Render threads",

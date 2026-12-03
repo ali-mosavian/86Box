@@ -150,6 +150,29 @@ typedef struct fifo_entry_t {
 /* The other chips' PLL reference, a 14.318184 MHz crystal. */
 #define MACH64_PLL_REF_HZ 14318184.0
 
+/* Whether gfx3d compiles spans on this host (a span compiler for x86-64 and arm64), so the 3D boards offer their
+   "recompiler" option on exactly the hosts that can act on it. */
+#if defined(__aarch64__) || defined(_M_ARM64) || defined(__x86_64__) || defined(_M_X64)
+#    define MACH64_HAVE_RECOMPILER 1
+/* clang-format off */
+#    define MACH64_RECOMPILER_CONFIG       \
+    {                                      \
+        .name           = "recompiler",    \
+        .description    = "Dynamic recompiler", \
+        .type           = CONFIG_BINARY,   \
+        .default_string = NULL,            \
+        .default_int    = 1,               \
+        .file_filter    = NULL,            \
+        .spinner        = { 0 },           \
+        .selection      = { { 0 } },       \
+        .bios           = { { 0 } }        \
+    },
+/* clang-format on */
+#else
+#    define MACH64_HAVE_RECOMPILER 0
+#    define MACH64_RECOMPILER_CONFIG
+#endif
+
 /* The 3D Rage Pro's register offsets. */
 /* Block 1 (byte offsets in the 1K block below block 0). */
 #define RP1_MPP_CONFIG         0x0c0 /* MPP_CONFIG ... MPP_DATA again */
@@ -629,6 +652,7 @@ typedef struct mach64_t {
     mach64_timing_t *timing;      /* draw engine timing, vid_ati_mach64_timing.c */
     mach64_idct_t   *idct;        /* the Rage XL's MPEG IDCT, vid_ati_mach64_idct.c */
     int              render_threads; /* threads drawing a large trapezoid's rows, or the triangle pipeline's */
+    int              recompiler;     /* the "recompiler" option: the triangle pipeline compiles its spans */
     mem_mapping_t    aux_mapping; /* the register aperture at BAR2 */
     uint32_t         aux_base;
     uint8_t          gtb_regs[256]; /* control registers kept as written */
@@ -926,6 +950,9 @@ void mach64_gfx3d_begin(mach64_gfx3d_t *g);
 void mach64_gfx3d_agp(mach64_gfx3d_t *g, uint32_t base, const uint32_t *size, gfx3d_texture_t *t);
 /* The triangles drawn so far. */
 uint64_t         mach64_gfx3d_triangles(const mach64_gfx3d_t *g);
+/* How the pipeline's software backend draws spans: the "recompiler" option, which MACH64_JIT (0, 1 or verify)
+   overrides. */
+gfx3d_jit_mode_t mach64_gfx3d_jit_mode(const mach64_t *mach64);
 /* Puts every triangle drawn into video memory. */
 void mach64_gfx3d_synchronize(mach64_gfx3d_t *g);
 /* The engine is idle to the guest, which may change the textures it drew with: triangles that have yet to read theirs

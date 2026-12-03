@@ -58,6 +58,19 @@ switched_on(void)
     return strcmp(env, "1") ? env : "software";
 }
 
+gfx3d_jit_mode_t
+mach64_gfx3d_jit_mode(const mach64_t *mach64)
+{
+    const char *env = getenv("MACH64_JIT");
+
+    if (env && env[0]) {
+        if (!strcmp(env, "verify"))
+            return GFX3D_JIT_VERIFY;
+        return atoi(env) ? GFX3D_JIT_ON : GFX3D_JIT_OFF;
+    }
+    return mach64->recompiler ? GFX3D_JIT_ON : GFX3D_JIT_OFF;
+}
+
 /* The guard tells colour bytes drawn, now in video memory: their pages changed for the display. */
 static void
 mark_drawn(void *priv, uint32_t offset, uint32_t size)
@@ -73,8 +86,9 @@ mark_drawn(void *priv, uint32_t offset, uint32_t size)
 mach64_gfx3d_t *
 mach64_gfx3d_init(mach64_t *mach64)
 {
-    const char     *backend = switched_on();
-    mach64_gfx3d_t *g;
+    const char            *backend = switched_on();
+    const gfx3d_jit_mode_t jit     = mach64_gfx3d_jit_mode(mach64);
+    mach64_gfx3d_t        *g;
 
     if (!backend)
         return NULL;
@@ -88,8 +102,10 @@ mach64_gfx3d_init(mach64_t *mach64)
         g->guard = gfx3d_guard_create(g->renderer, GFX3D_GUARD_OTHER_THREAD, mark_drawn, NULL, mach64);
     if (!g->guard)
         fatal("Mach64: out of memory for the 3D engine\n");
-    g->batches = (gfx3d_renderer_backend(g->renderer) == GFX3D_BACKEND_SOFTWARE) && (mach64->render_threads > 1);
+    /* GFX3D_JIT_VERIFY draws on one thread, as it is drawn */
+    g->batches = (gfx3d_renderer_backend(g->renderer) == GFX3D_BACKEND_SOFTWARE) && (mach64->render_threads > 1) && (jit != GFX3D_JIT_VERIFY);
     gfx3d_renderer_set_threads(g->renderer, mach64->render_threads);
+    gfx3d_renderer_set_jit(g->renderer, jit);
     gfx3d_renderer_set_coverage(g->renderer, 1);
     return g;
 }

@@ -820,6 +820,24 @@ reset_timing_tests(void)
     mach64ragepro_device.close(mach64);
 }
 
+/* Every board with a 3D engine compiles its triangle pipeline's spans by default, where gfx3d compiles them at all. */
+static void
+recompiler_tests(void)
+{
+    for (size_t i = 0; i < (sizeof(boards) / sizeof(boards[0])); i++) {
+        mach64_t *mach64;
+
+        memset(&card_host, 0, sizeof(card_host));
+        card_host.board = boards[i].board;
+        mach64          = boards[i].board->init(boards[i].board);
+        if (mach64->gt3d && (mach64->recompiler != MACH64_HAVE_RECOMPILER)) {
+            printf("FAIL %s: recompiler %d\n", boards[i].name, mach64->recompiler);
+            failures++;
+        }
+        boards[i].board->close(mach64);
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -852,6 +870,7 @@ main(int argc, char **argv)
     aperture_register_tests();
     genena_tests();
     reset_timing_tests();
+    recompiler_tests();
     printf("Mach64 card: %s\n", failures ? "checks failed" : "all checks passed");
     return failures ? 1 : 0;
 }

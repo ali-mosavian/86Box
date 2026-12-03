@@ -50,6 +50,13 @@ foreach(vectors IN ITEMS 3D Palette VQ Mip Dither Composite Bilinear Modulate)
         add_test(NAME Mach64.Gfx3D.${vectors} COMMAND mach64_3d_tests --${option})
     endif()
     set_tests_properties(Mach64.Gfx3D.${vectors} PROPERTIES ENVIRONMENT MACH64_GFX3D=1)
+    # and with every row the JIT compiles checked against the interpreter's
+    if(vectors STREQUAL "3D")
+        add_test(NAME Mach64.Jit.3D COMMAND mach64_3d_tests)
+    else()
+        add_test(NAME Mach64.Jit.${vectors} COMMAND mach64_3d_tests --${option})
+    endif()
+    set_tests_properties(Mach64.Jit.${vectors} PROPERTIES ENVIRONMENT "MACH64_GFX3D=1;MACH64_JIT=verify")
 endforeach()
 
 add_executable(mach64_busmaster_tests vid_ati_mach64_busmaster_test.c)
