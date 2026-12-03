@@ -2137,17 +2137,18 @@ test_copy_on_the_device(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
 }
 
 /* Copies the device would take, but selected, averaged, of 4-bit pixels, bounded, of packed 24 bpp, filtered as 4:2:2,
-   into 4:2:2 or diffused into a carry, which no device draws: each lands in memory after the drawing in its source and
-   its destination, as software draws it, the carry's errors left by the time it returns, and the backend keeps
-   drawing. */
+   into 4:2:2, diffused into a carry or through a transparent pattern, which no device draws: each lands in memory
+   after the drawing in its source and its destination, as software draws it, the carry's errors left by the time it
+   returns, and the backend keeps drawing. */
 static void
 test_selected_copy_lands(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
 {
-    static const char *const names[8] = { "selected copy", "averaged copy", "copy of 4-bit pixels", "bounded copy",
-                                          "copy of packed 24 bpp", "YUV filtered", "into YUYV", "diffused" };
+    static const char *const names[9] = { "selected copy", "averaged copy", "copy of 4-bit pixels", "bounded copy",
+                                          "copy of packed 24 bpp", "YUV filtered", "into YUYV", "diffused",
+                                          "copy through a transparent pattern" };
     const gfx3d_blit_rect_t  r        = { 10, 8, 50, 40, 4, 6, 0, 0 };
 
-    for (int variant = 0; variant < 8; variant++) {
+    for (int variant = 0; variant < 9; variant++) {
         const gfx3d_format_t format = (variant == 4) ? GFX3D_FMT_RGB332 : GFX3D_FMT_RGB565; /* drawn, as copied */
         gfx3d_state_t        first;
         gfx3d_state_t        second;
@@ -2196,6 +2197,11 @@ test_selected_copy_lands(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
             op.source.convert  = GFX3D_CONVERT_CHANNELS;
             op.reduce.diffuse  = 1;
             op.carry           = &cpu_carry;
+        } else if (variant == 8) { /* the pixels under the pattern's clear bits stay as they are */
+            op.pattern.kind        = GFX3D_PATTERN_MONO;
+            op.pattern.transparent = 1;
+            for (int i = 0; i < 32; i++)
+                op.pattern.rows[i] = 0x5a3c00ffu >> (i & 7);
         } else { /* the drawing read as 4:2:2: its Y of one column, its chroma along pairs to the right of it alone */
             static const gfx3d_step_t still = { 0, 0, 1, INT32_MAX, 0 };
 
