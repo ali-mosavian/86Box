@@ -1056,20 +1056,22 @@ mach64_3d_reduce(int pro, int diffuses, uint32_t cntl, int format, gfx3d_reduce_
         rd->red_max = 6;
 }
 
-/* A draw's reduction, as the chip packs a pixel; and a blended channel of 15 and 16 bits the table leaves as it was. */
+/* A draw's reduction, as the chip packs a pixel; and on the 3D Rage a blended channel of 15 and 16 bits the table leaves
+   as it was. A Rage Pro dithers the blended value like any other, as its triangles do. */
 static void
 mach64_3d_span_reduce(const mach64_t *mach64, uint32_t cntl, int format, gfx3d_state_t *st)
 {
+    const int      pro = mach64->chip->engine3d == MACH64_3D_PRO;
     gfx3d_reduce_t rd;
 
-    mach64_3d_reduce(mach64->chip->engine3d == MACH64_3D_PRO, mach64_3d_diffuses(mach64), cntl, format, &rd);
+    mach64_3d_reduce(pro, mach64_3d_diffuses(mach64), cntl, format, &rd);
     st->dither                 = rd.dither;
     st->dither_matrix          = rd.matrix;
     st->dither_red_max         = rd.red_max;
     st->span_diffuse           = rd.diffuse;
     st->span_diffuse_row_reset = rd.diffuse_row_reset;
     st->round                  = rd.round;
-    st->span_keep_equal        = st->blend && (rd.dither != GFX3D_DITHER_NONE) && ((format == 3) || (format == 4));
+    st->span_keep_equal        = !pro && st->blend && (rd.dither != GFX3D_DITHER_NONE) && ((format == 3) || (format == 4));
 }
 
 /* The state of a draw of the 3D Rage's into dst: its depth (Z_EN with a Z pitch), its spans' colour and depth fields,
