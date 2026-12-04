@@ -1959,6 +1959,220 @@ check_banshee_cursor(voodoo_t *voodoo)
     }
 }
 
+/* Byte address of pixel (u, v), bytes wide, of a Banshee buffer: rows a pitch apart, or tiles of 128 bytes by 32
+   rows in bands a pitch apart; wrapping at the end of video memory. */
+static uint32_t
+banshee_address(uint32_t base, uint32_t pitch, int tiled, int u, int v, int bytes)
+{
+    const uint32_t in_row = (uint32_t) u * (uint32_t) bytes;
+
+    if (!tiled)
+        return (base + (uint32_t) v * pitch + in_row) & (FB_SIZE - 1);
+    return (base + ((uint32_t) v >> 5) * pitch + (in_row >> 7) * 4096 + ((uint32_t) v & 31) * 128 + (in_row & 127)) & (FB_SIZE - 1);
+}
+
+static uint32_t
+fb_load(const voodoo_t *voodoo, uint32_t at, int bytes)
+{
+    uint32_t v = 0;
+
+    for (int b = 0; b < bytes; b++)
+        v |= (uint32_t) voodoo->fb_mem[(at + (uint32_t) b) & (FB_SIZE - 1)] << (8 * b);
+    return v;
+}
+
+static int
+yuv_channel(int64_t sum)
+{
+    const int64_t v = sum >> 8;
+
+    return (v < 0) ? 0 : ((v > 255) ? 255 : (int) v);
+}
+
+/* The overlay's pixel at source texel (u, v), unfiltered, as a model of the Banshee's: RGB565 widened by zero low
+   bits and through its CLUT, or 4:2:2 by ITU-R BT.601 over 0 to 255 in 8 fraction bits. */
+static uint32_t
+banshee_overlay_model(const voodoo_t *voodoo, const voodoo_overlay_t *ov, int u, int v)
+{
+    if ((ov->format == 5) || (ov->format == 6)) {
+        const uint32_t pair = fb_load(voodoo, banshee_address(ov->addr, ov->pitch, ov->tiled, u & ~1, v, 2), 2)
+            | (fb_load(voodoo, banshee_address(ov->addr, ov->pitch, ov->tiled, u | 1, v, 2), 2) << 16);
+        const int yuyv = ov->format == 5;
+        const int y    = (int) (pair >> ((yuyv ? 0 : 8) + ((u & 1) ? 16 : 0))) & 0xff;
+        const int cb   = (int) (pair >> (yuyv ? 8 : 0)) & 0xff;
+        const int cr   = (int) (pair >> (yuyv ? 24 : 16)) & 0xff;
+
+        return ((uint32_t) yuv_channel(256 * y + 359 * (cr - 128)) << 16) | ((uint32_t) yuv_channel(256 * y - 88 * (cb - 128) - 183 * (cr - 128)) << 8)
+            | (uint32_t) yuv_channel(256 * y + 453 * (cb - 128));
+    } else {
+        const uint32_t pix = fb_load(voodoo, banshee_address(ov->addr, ov->pitch, ov->tiled, u, v, 2), 2);
+        const uint32_t r   = (pix >> 8) & 0xf8;
+        const uint32_t g   = (pix >> 3) & 0xfc;
+        const uint32_t b   = (pix << 3) & 0xf8;
+
+        if (!ov->clut)
+            return (r << 16) | (g << 8) | b;
+        return (ov->clut[r] & 0xff0000) | (ov->clut[g] & 0xff00) | (ov->clut[b] & 0xff);
+    }
+}
+
+/* Whether the overlay shows over the desktop's pixel at screen column x, by its chroma key: each channel of the
+   desktop's pixel, as its format stores it, inside the key's, the result inverted at will. */
+static int
+banshee_key_model(const voodoo_t *voodoo, const voodoo_overlay_t *ov, int x)
+{
+    static const int bytes[4] = { 1, 2, 3, 4 };
+    uint32_t         d;
+    int              in = 1;
+
+    if (!ov->key)
+        return 1;
+    d = fb_load(voodoo, banshee_address(ov->desktop_addr, ov->desktop_pitch, ov->desktop_tiled, x, ov->desktop_row, bytes[ov->desktop_format]),
+                bytes[ov->desktop_format]);
+    if (ov->desktop_format == 0)
+        in = ((d & 0xff) >= (ov->key_min & 0xff)) && ((d & 0xff) <= (ov->key_max & 0xff));
+    else if (ov->desktop_format == 1) {
+        static const int shift[3] = { 11, 5, 0 };
+        static const int mask[3]  = { 31, 63, 31 };
+
+        for (int c = 0; c < 3; c++) {
+            const uint32_t v = (d >> shift[c]) & (uint32_t) mask[c];
+
+            in = in && (v >= ((ov->key_min >> shift[c]) & (uint32_t) mask[c])) && (v <= ((ov->key_max >> shift[c]) & (uint32_t) mask[c]));
+        }
+    } else
+        for (int c = 0; c < 3; c++) {
+            const uint32_t v = (d >> (8 * c)) & 0xff;
+
+            in = in && (v >= ((ov->key_min >> (8 * c)) & 0xff)) && (v <= ((ov->key_max >> (8 * c)) & 0xff));
+        }
+    return in != ov->key_invert;
+}
+
+/* A Banshee's or a Voodoo 3's overlay row against a model of it: RGB565 through its CLUT or bypassing it, YUYV and
+   UYVY, in rows or tiles, scaled along x, keyed on desktops of each depth, in rows or tiles, pixel by pixel. And a
+   red desktop pixel and a red key range: the key compares red with red, at 16 and at 32 bpp. */
+static void
+check_banshee_overlay(voodoo_t *voodoo)
+{
+    enum { LINE = 400 };
+    static const int formats[3] = { 1, 5, 6 };
+    static uint32_t  clut[256];
+    uint32_t         line[LINE];
+    uint32_t         expected[LINE];
+    uint32_t         seed = 0x1f83d9ab;
+
+    for (int n = 0; n < 600; n++) {
+        voodoo_overlay_t ov;
+
+        for (uint32_t i = 0; i < FB_SIZE; i += 4) {
+            const uint32_t v = lfb_random(&seed);
+
+            memcpy(voodoo->fb_mem + i, &v, 4);
+        }
+        for (int e = 0; e < 256; e++)
+            clut[e] = lfb_random(&seed);
+        memset(&ov, 0, sizeof(ov));
+        ov.addr           = (lfb_random(&seed) % (FB_SIZE / 2)) & ~3u;
+        ov.tiled          = !(lfb_random(&seed) % 3);
+        ov.pitch          = ov.tiled ? (uint32_t) (1 + lfb_random(&seed) % 8) * 4096 : (uint32_t) (4 * (64 + lfb_random(&seed) % 512));
+        ov.format         = formats[n % 3];
+        ov.clut           = (lfb_random(&seed) % 2) ? clut : NULL;
+        ov.x              = (int) (lfb_random(&seed) % 300) - 20;
+        ov.width          = 1 + (int) (lfb_random(&seed) % 300);
+        ov.src_y          = lfb_random(&seed) % (200u << 20);
+        ov.dudx           = (lfb_random(&seed) % 2) ? (1u << 20) : ((1u << 19) + lfb_random(&seed) % (3u << 19));
+        ov.key            = lfb_random(&seed) % 2;
+        ov.key_invert     = lfb_random(&seed) % 2;
+        ov.key_min        = lfb_random(&seed) & 0x3f3f3f;
+        ov.key_max        = lfb_random(&seed) | 0xc0c0c0;
+        ov.desktop_format = (int) (lfb_random(&seed) % 4);
+        ov.desktop_tiled  = !(lfb_random(&seed) % 3);
+        ov.desktop_addr   = lfb_random(&seed) % (FB_SIZE / 2);
+        ov.desktop_pitch  = ov.desktop_tiled ? (uint32_t) (1 + lfb_random(&seed) % 8) * 4096 : (uint32_t) (64 + lfb_random(&seed) % 4096);
+        ov.desktop_row    = (int) (lfb_random(&seed) % 600);
+        for (int k = 0; k < LINE; k++)
+            line[k] = expected[k] = lfb_random(&seed);
+        for (int i = 0; i < ov.width; i++) {
+            const int x = ov.x + i;
+
+            if ((x < 0) || (x >= LINE) || !banshee_key_model(voodoo, &ov, x))
+                continue;
+            expected[x] = (expected[x] & 0xff000000)
+                | banshee_overlay_model(voodoo, &ov, (int) (((uint64_t) i * ov.dudx) >> 20), (int) (ov.src_y >> 20));
+        }
+        voodoo_scanout_overlay(voodoo, &ov, line, 0, LINE);
+        for (int k = 0; k < LINE; k++)
+            if (line[k] != expected[k]) {
+                fprintf(stderr, "banshee overlay case %d: format %d%s, key %d on %d bpp desktop: pixel %d is %08x, expected %08x\n", n, ov.format,
+                        ov.tiled ? " tiled" : "", ov.key, ov.desktop_format, k, line[k], expected[k]);
+                failures++;
+                break;
+            }
+
+        /* the texels of the row, and of the next, one a pixel, for the emulator's own filter */
+        for (int on = 0; on < 2; on++) {
+            memset(line, 0, sizeof(line));
+            voodoo_scanout_overlay_texels(voodoo, &ov, on, line, LINE);
+            for (int k = 0; k < LINE; k++)
+                if (line[k] != banshee_overlay_model(voodoo, &ov, k, (int) (ov.src_y >> 20) + on)) {
+                    fprintf(stderr, "banshee overlay case %d: texel %d of row %d+%d is %08x\n", n, k, (int) (ov.src_y >> 20), on, line[k]);
+                    failures++;
+                    break;
+                }
+        }
+        /* and such a filter's pixels through the key */
+        {
+            uint32_t pixels[LINE];
+
+            for (int k = 0; k < LINE; k++) {
+                pixels[k] = lfb_random(&seed) & 0xffffff;
+                line[k] = expected[k] = lfb_random(&seed);
+            }
+            for (int i = 0; i < ov.width; i++) {
+                const int x = ov.x + i;
+
+                if ((x >= 0) && (x < LINE) && (i < LINE) && banshee_key_model(voodoo, &ov, x))
+                    expected[x] = (expected[x] & 0xff000000) | pixels[i];
+            }
+            if (ov.width <= LINE) {
+                voodoo_scanout_overlay_pixels(voodoo, &ov, pixels, line, 0, LINE);
+                if (memcmp(line, expected, sizeof(line))) {
+                    fprintf(stderr, "banshee overlay case %d: a filter's pixels not keyed as the model\n", n);
+                    failures++;
+                }
+            }
+        }
+    }
+
+    /* red with red: a desktop pixel of pure red and a key range of red alone */
+    for (int depth = 1; depth <= 3; depth += 2) {
+        voodoo_overlay_t ov;
+
+        memset(&ov, 0, sizeof(ov));
+        memset(voodoo->fb_mem, 0, 0x2000);
+        ov.addr           = 0x1000;
+        ov.pitch          = 1024;
+        ov.format         = 1;
+        ov.width          = 1;
+        ov.dudx           = 1u << 20;
+        ov.key            = 1;
+        ov.desktop_format = depth;
+        ov.desktop_pitch  = 1024;
+        ov.key_min = ov.key_max = (depth == 1) ? 0xf800 : 0xff0000;
+        if (depth == 1)
+            voodoo->fb_mem[1] = 0xf8;
+        else
+            voodoo->fb_mem[2] = 0xff;
+        line[0] = 0x123456;
+        voodoo_scanout_overlay(voodoo, &ov, line, 0, 1);
+        if (line[0] == 0x123456) {
+            fprintf(stderr, "banshee overlay: a red key range did not match a red desktop at %d bpp\n", (depth == 1) ? 16 : 32);
+            failures++;
+        }
+    }
+}
+
 /* The Banshee's and the Voodoo3's 2D engine against vectors: a case writes the engine's registers and its launch
    area as a driver does, from numbers taken at random, and video memory after every 16 cases is digested with the
    positions the engine keeps. The digests in vid_voodoo_banshee_2d_vectors.h are the engine's as it was when they
@@ -2497,6 +2711,7 @@ main(int argc, char **argv)
     if (!host) { /* in memory, whatever the renderer */
         check_voodoo_scanout(voodoo);
         check_banshee_cursor(voodoo);
+        check_banshee_overlay(voodoo);
         banshee_2d_begin(voodoo, NULL);
         check_banshee_source_key(voodoo);
         check_banshee_stretch_error(voodoo);

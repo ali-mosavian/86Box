@@ -44,6 +44,7 @@
 #include <86box/vid_voodoo_common.h>
 #include <86box/vid_voodoo_banshee_blitter.h>
 #include <86box/vid_voodoo_render.h>
+#include <86box/vid_voodoo_scanout.h>
 
 #define COMMAND_CMD_MASK                         (0xf)
 #define COMMAND_CMD_NOP                          (0 << 0)
@@ -478,11 +479,6 @@ blit_draw(voodoo_t *voodoo, gfx3d_blit_t *op, const gfx3d_line_walk_t *walk, con
 static int
 source_begin(const voodoo_t *voodoo, gfx3d_blit_t *op)
 {
-    static const gfx3d_yuv_matrix_t bt601 = {
-        .coef   = { { 256, 0, 359 }, { 256, -88, -183 }, { 256, 453, 0 } },
-        .offset = { -359 * 128,      (88 + 183) * 128,   -453 * 128      },
-        .shift  = 8
-    };
     switch (voodoo->banshee_blt.srcFormat & SRC_FORMAT_COL_MASK) {
         case SRC_FORMAT_COL_1_BPP:
             op->source.kind        = GFX3D_BLIT_SRC_MONO;
@@ -507,7 +503,7 @@ source_begin(const voodoo_t *voodoo, gfx3d_blit_t *op)
         if ((op->source.surface.format == GFX3D_FMT_CI8) || (op->dst.format == GFX3D_FMT_CI8))
             return 0;
         op->source.convert = GFX3D_CONVERT_CHANNELS;
-        op->source.yuv     = bt601;
+        op->source.yuv     = voodoo_yuv;
     }
     if ((voodoo->banshee_blt.commandExtra & CMDEXTRA_SRC_COLORKEY) && !src_pairs(voodoo)) {
         op->source_key.mode   = GFX3D_KEY_RANGE;

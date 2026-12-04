@@ -167,6 +167,30 @@ time: Windows mode as AND and XOR bits, X11 mode as mask and colour bits.
 Its pixels go only inside the display line; upstream's X11 mode drew past
 the line's ends when the cursor crossed them.
 
+A Banshee's or a Voodoo 3's video overlay, which also shows its 3D
+output, is gfx3d's overlay a row at a time: RGB565 through the overlay
+CLUT as a ramp (or bypassing it), YUYV and UYVY by the blitter's BT.601,
+in rows or tiles, its source row and columns stepped in 12.20, bilinear
+when vidProcCfg says, keyed on the desktop pixel by pixel. Departures of
+upstream's overlay, each held by a test:
+
+- The chroma key compares red with red: upstream compared the desktop's
+  blue bits with the key's red field and the other way round, at 16, 24
+  and 32 bpp (the key registers hold red in bits 15:11 and 23:16, as the
+  desktop does).
+- The key holds pixel by pixel: at 1:1 with point sampling upstream showed
+  or hid a whole line by its first pixel.
+- 4:2:2 converts with the blitter's numbers in one sum, its red and blue
+  coefficients where BT.601 has them; upstream exchanged them.
+- Bilinear filtering takes gfx3d's weighing, 8-bit weights in two steps,
+  rounded, the YUV channels before their conversion: within a step of
+  upstream's single sum of 16-bit products after it.
+- A HALF_MODE desktop's key reads the desktop row the line shows.
+
+The emulator's own filter of dithered 16-bit output (the dacfilter
+option, off by default) still works on the overlay's texels in the chip,
+in the 4x4 and 2x2 dither modes, and its result goes through the key.
+
 ## Banshee and Voodoo3 2D engine
 
 The model is 3dfx's Banshee specification (r1.1, 2D chapter), and

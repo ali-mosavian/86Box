@@ -2337,155 +2337,6 @@ banshee_hwcursor_draw(svga_t *svga, int displine)
     svga->hwcursor_latch.addr += 16;
 }
 
-#define CLAMP(x)                      \
-    do {                              \
-        if ((x) & ~0xff)              \
-            x = ((x) < 0) ? 0 : 0xff; \
-    } while (0)
-
-#define DECODE_RGB565(buf)                                                                                     \
-    do {                                                                                                       \
-        int c;                                                                                                 \
-        int wp = 0;                                                                                            \
-                                                                                                               \
-        for (c = 0; c < voodoo->overlay.overlay_bytes; c += 2) {                                               \
-            uint16_t data = *(uint16_t *) src;                                                                 \
-            int      r    = data & 0x1f;                                                                       \
-            int      g    = (data >> 5) & 0x3f;                                                                \
-            int      b    = data >> 11;                                                                        \
-                                                                                                               \
-            if (banshee->vidProcCfg & VIDPROCCFG_OVERLAY_CLUT_BYPASS)                                          \
-                buf[wp++] = (r << 3) | (g << 10) | (b << 19);                                                  \
-            else                                                                                               \
-                buf[wp++] = (clut[r << 3] & 0x0000ff) | (clut[g << 2] & 0x00ff00) | (clut[b << 3] & 0xff0000); \
-            src += 2;                                                                                          \
-        }                                                                                                      \
-    } while (0)
-
-#define DECODE_RGB565_TILED(buf, addr)                                                                                  \
-    do {                                                                                                                \
-        int      c;                                                                                                     \
-        int      wp        = 0;                                                                                         \
-        uint32_t base_addr = (addr);                                                                                   \
-                                                                                                                        \
-        for (c = 0; c < voodoo->overlay.overlay_bytes; c += 2) {                                                        \
-            uint16_t data = *(uint16_t *) &svga->vram[(base_addr + (c & 127) + (c >> 7) * 128 * 32) & svga->vram_mask]; \
-            int      r    = data & 0x1f;                                                                                \
-            int      g    = (data >> 5) & 0x3f;                                                                         \
-            int      b    = data >> 11;                                                                                 \
-                                                                                                                        \
-            if (banshee->vidProcCfg & VIDPROCCFG_OVERLAY_CLUT_BYPASS)                                                   \
-                buf[wp++] = (r << 3) | (g << 10) | (b << 19);                                                           \
-            else                                                                                                        \
-                buf[wp++] = (clut[r << 3] & 0x0000ff) | (clut[g << 2] & 0x00ff00) | (clut[b << 3] & 0xff0000);          \
-        }                                                                                                               \
-    } while (0)
-
-#define DECODE_YUYV422(buf)                                      \
-    do {                                                         \
-        int c;                                                   \
-        int wp = 0;                                              \
-                                                                 \
-        for (c = 0; c < voodoo->overlay.overlay_bytes; c += 4) { \
-            uint8_t y1, y2;                                      \
-            int8_t  Cr, Cb;                                      \
-            int     dR, dG, dB;                                  \
-            int     r, g, b;                                     \
-                                                                 \
-            y1 = src[0];                                         \
-            Cr = src[1] - 0x80;                                  \
-            y2 = src[2];                                         \
-            Cb = src[3] - 0x80;                                  \
-            src += 4;                                            \
-                                                                 \
-            dR = (359 * Cr) >> 8;                                \
-            dG = (88 * Cb + 183 * Cr) >> 8;                      \
-            dB = (453 * Cb) >> 8;                                \
-                                                                 \
-            r = y1 + dR;                                         \
-            CLAMP(r);                                            \
-            g = y1 - dG;                                         \
-            CLAMP(g);                                            \
-            b = y1 + dB;                                         \
-            CLAMP(b);                                            \
-            buf[wp++] = r | (g << 8) | (b << 16);                \
-                                                                 \
-            r = y2 + dR;                                         \
-            CLAMP(r);                                            \
-            g = y2 - dG;                                         \
-            CLAMP(g);                                            \
-            b = y2 + dB;                                         \
-            CLAMP(b);                                            \
-            buf[wp++] = r | (g << 8) | (b << 16);                \
-        }                                                        \
-    } while (0)
-
-#define DECODE_UYUV422(buf)                                      \
-    do {                                                         \
-        int c;                                                   \
-        int wp = 0;                                              \
-                                                                 \
-        for (c = 0; c < voodoo->overlay.overlay_bytes; c += 4) { \
-            uint8_t y1, y2;                                      \
-            int8_t  Cr, Cb;                                      \
-            int     dR, dG, dB;                                  \
-            int     r, g, b;                                     \
-                                                                 \
-            Cr = src[0] - 0x80;                                  \
-            y1 = src[1];                                         \
-            Cb = src[2] - 0x80;                                  \
-            y2 = src[3];                                         \
-            src += 4;                                            \
-                                                                 \
-            dR = (359 * Cr) >> 8;                                \
-            dG = (88 * Cb + 183 * Cr) >> 8;                      \
-            dB = (453 * Cb) >> 8;                                \
-                                                                 \
-            r = y1 + dR;                                         \
-            CLAMP(r);                                            \
-            g = y1 - dG;                                         \
-            CLAMP(g);                                            \
-            b = y1 + dB;                                         \
-            CLAMP(b);                                            \
-            buf[wp++] = r | (g << 8) | (b << 16);                \
-                                                                 \
-            r = y2 + dR;                                         \
-            CLAMP(r);                                            \
-            g = y2 - dG;                                         \
-            CLAMP(g);                                            \
-            b = y2 + dB;                                         \
-            CLAMP(b);                                            \
-            buf[wp++] = r | (g << 8) | (b << 16);                \
-        }                                                        \
-    } while (0)
-
-#define OVERLAY_SAMPLE(buf, addr)                                                \
-    do {                                                                         \
-        switch (banshee->overlay_pix_fmt) {                                      \
-            case 0:                                                              \
-                break;                                                           \
-                                                                                 \
-            case OVERLAY_FMT_YUYV422:                                            \
-                DECODE_YUYV422(buf);                                             \
-                break;                                                           \
-                                                                                 \
-            case OVERLAY_FMT_UYVY422:                                            \
-                DECODE_UYUV422(buf);                                             \
-                break;                                                           \
-                                                                                 \
-            case OVERLAY_FMT_565:                                                \
-            case OVERLAY_FMT_565_DITHER:                                         \
-                if (banshee->vidProcCfg & VIDPROCCFG_OVERLAY_TILE)               \
-                    DECODE_RGB565_TILED(buf, addr);                              \
-                else                                                             \
-                    DECODE_RGB565(buf);                                          \
-                break;                                                           \
-                                                                                 \
-            default:                                                             \
-                fatal("Unknown overlay pix fmt %i\n", banshee->overlay_pix_fmt); \
-        }                                                                        \
-    } while (0)
-
 /* generate both filters for the static table here */
 void
 voodoo_generate_vb_filters(voodoo_t *voodoo, int fcr, int fcg)
@@ -2624,358 +2475,145 @@ voodoo_generate_vb_filters(voodoo_t *voodoo, int fcr, int fcg)
     }
 }
 
-/* 1 = render overlay, 0 = render desktop */
-static bool
-banshee_chroma_key(banshee_t* banshee, uint32_t x, uint32_t y)
+/* The overlay's row at display line displine, from vidProcCfg and the overlay's registers. */
+static void
+banshee_overlay_row(const banshee_t *banshee, const svga_t *svga, int displine, voodoo_overlay_t *ov)
 {
-    uint32_t src_addr_desktop = banshee->desktop_addr + y * (banshee->vidDesktopOverlayStride & 0x3fff);
-    bool res = true;
-    uint8_t chromaKeyMaxIndex = banshee->vidChromaKeyMax & 0xff;
-    uint8_t chromaKeyMinIndex = banshee->vidChromaKeyMin & 0xff;
-    uint32_t desktop_pixel = 0;
-    uint8_t desktop_r = 0;
-    uint8_t desktop_g = 0;
-    uint8_t desktop_b = 0;
-    uint32_t prev_desktop_y = banshee->desktop_y - 1;
+    const voodoo_t *voodoo   = banshee->voodoo;
+    const int       h_scale  = (banshee->vidProcCfg & VIDPROCCFG_H_SCALE_ENABLE) != 0;
+    const int       bilinear = (banshee->vidProcCfg & VIDPROCCFG_FILTER_MODE_MASK) == VIDPROCCFG_FILTER_MODE_BILINEAR;
+    const int       tiled    = (banshee->vidProcCfg & VIDPROCCFG_DESKTOP_TILE) != 0;
 
-    if (!banshee->chroma_key_enabled)
-        return true;
+    memset(ov, 0, sizeof(voodoo_overlay_t));
+    ov->addr     = svga->overlay_latch.addr;
+    ov->pitch    = (uint32_t) svga->overlay_latch.pitch;
+    ov->tiled    = (banshee->vidProcCfg & VIDPROCCFG_OVERLAY_TILE) != 0;
+    ov->format   = banshee->overlay_pix_fmt;
+    ov->clut     = (banshee->vidProcCfg & VIDPROCCFG_OVERLAY_CLUT_BYPASS) ? NULL : &svga->pallook[(banshee->vidProcCfg & VIDPROCCFG_OVERLAY_CLUT_SEL) ? 256 : 0];
+    ov->x        = svga->overlay_latch.x;
+    ov->width    = svga->overlay_latch.cur_xsize;
+    ov->src_y    = voodoo->overlay.src_y;
+    ov->dudx     = h_scale ? voodoo->overlay.vidOverlayDudx : (1u << 20);
+    ov->filter_x = bilinear && h_scale;
+    ov->filter_y = bilinear;
+    /* ChromaKeyEnable and ChromaKeyResultInversion */
+    ov->key            = banshee->chroma_key_enabled && (banshee->vidProcCfg & (1 << 5));
+    ov->key_invert     = (banshee->vidProcCfg & (1 << 6)) != 0;
+    ov->key_min        = banshee->vidChromaKeyMin;
+    ov->key_max        = banshee->vidChromaKeyMax;
+    ov->desktop_format = VIDPROCCFG_DESKTOP_PIX_FORMAT;
+    ov->desktop_addr   = banshee->desktop_addr;
+    ov->desktop_pitch  = tiled ? banshee->desktop_stride_tiled : (banshee->vidDesktopOverlayStride & 0x3fff);
+    ov->desktop_tiled  = tiled;
+    ov->desktop_row    = (displine - svga->y_add) >> ((banshee->vidProcCfg & VIDPROCCFG_HALF_MODE) ? 1 : 0);
+}
 
-    if (y > 2048)
-        return true;
+/* The overlay's row through the emulator's own filter of 3dfx's dithered 16-bit output (the dacfilter option), in
+   the 4x4 and 2x2 dither modes, the source's texels as gfx3d reads them and the result composed through the chroma
+   key. */
+static void
+banshee_overlay_filtered(banshee_t *banshee, const voodoo_overlay_t *ov, uint32_t *line, int left, int right)
+{
+    voodoo_t      *voodoo = banshee->voodoo;
+    const int      width  = (ov->width < 2048) ? ov->width : 2048;
+    const int      y      = (int) (ov->src_y >> 20);
+    const uint64_t span   = (((uint64_t) width + 1) * ov->dudx >> 20) + 2;
+    const int      count  = (span < 4096) ? (int) span : 4096;
+    static uint8_t fil[4096 * 3];
+    static uint8_t fil3[4096 * 3];
+    uint32_t       out[2048];
+    uint32_t       src_x = 0;
 
-    if (!(banshee->vidProcCfg & (1 << 5))) {
-        return true;
-    }
+    voodoo_scanout_overlay_texels(voodoo, ov, 0, banshee->overlay_buffer[0], count);
+    if ((banshee->vidProcCfg & VIDPROCCFG_FILTER_MODE_MASK) == VIDPROCCFG_FILTER_MODE_DITHER_4X4) {
+        /* leilei HACK - don't know of real 4x1 hscaled behavior yet, double for now */
+        for (int x = 0; x < width; x++) {
+            const uint32_t texel = banshee->overlay_buffer[0][src_x >> 20];
 
-    switch (VIDPROCCFG_DESKTOP_PIX_FORMAT) {
-        case PIX_FORMAT_8:
-        {
-            desktop_pixel = banshee->svga.vram[src_addr_desktop + x];
-            res = (desktop_pixel & 0xFF) >= chromaKeyMinIndex && (desktop_pixel & 0xFF) <= chromaKeyMaxIndex;
-            break;
+            fil3[x * 3 + 0] = fil[x * 3 + 0] = (uint8_t) texel;
+            fil3[x * 3 + 1] = fil[x * 3 + 1] = (uint8_t) (texel >> 8);
+            fil3[x * 3 + 2] = fil[x * 3 + 2] = (uint8_t) (texel >> 16);
+            src_x += ov->dudx;
         }
-        case PIX_FORMAT_RGB565:
-        {
-            if (banshee->vidProcCfg & VIDPROCCFG_DESKTOP_TILE) {
-                uint32_t addr = 0;
-                if (prev_desktop_y & 0x80000000)
-                    return false;
-                if (banshee->vidProcCfg & VIDPROCCFG_HALF_MODE)
-                    addr = banshee->desktop_addr + ((prev_desktop_y >> 1) & 31) * 128 + ((prev_desktop_y >> 6) * banshee->desktop_stride_tiled);
-                else
-                    addr = banshee->desktop_addr + (prev_desktop_y & 31) * 128 + ((prev_desktop_y >> 5) * banshee->desktop_stride_tiled);
+        if (y % 2 == 0)
+            for (int x = 0; x < width; x++)
+                for (int c = 0; c < 3; c++)
+                    fil[x * 3 + c] = voodoo->purpleline[fil[x * 3 + c]][c];
+        for (int x = 1; x < width; x++) {
+            fil3[x * 3]     = vb_filter_v1_rb[fil[x * 3]][fil[(x - 1) * 3]];
+            fil3[x * 3 + 1] = vb_filter_v1_g[fil[x * 3 + 1]][fil[(x - 1) * 3 + 1]];
+            fil3[x * 3 + 2] = vb_filter_v1_rb[fil[x * 3 + 2]][fil[(x - 1) * 3 + 2]];
+        }
+        for (int x = 1; x < width; x++) {
+            fil[x * 3]     = vb_filter_v1_rb[fil[x * 3]][fil3[(x - 1) * 3]];
+            fil[x * 3 + 1] = vb_filter_v1_g[fil[x * 3 + 1]][fil3[(x - 1) * 3 + 1]];
+            fil[x * 3 + 2] = vb_filter_v1_rb[fil[x * 3 + 2]][fil3[(x - 1) * 3 + 2]];
+        }
+        for (int x = 1; x < width; x++) {
+            fil3[x * 3]     = vb_filter_v1_rb[fil[x * 3]][fil[(x - 1) * 3]];
+            fil3[x * 3 + 1] = vb_filter_v1_g[fil[x * 3 + 1]][fil[(x - 1) * 3 + 1]];
+            fil3[x * 3 + 2] = vb_filter_v1_rb[fil[x * 3 + 2]][fil[(x - 1) * 3 + 2]];
+        }
+        for (int x = 0; x < width; x++) {
+            fil[x * 3]     = vb_filter_v1_rb[fil[x * 3]][fil3[(x + 1) * 3]];
+            fil[x * 3 + 1] = vb_filter_v1_g[fil[x * 3 + 1]][fil3[(x + 1) * 3 + 1]];
+            fil[x * 3 + 2] = vb_filter_v1_rb[fil[x * 3 + 2]][fil3[(x + 1) * 3 + 2]];
+            out[x]         = ((uint32_t) fil[x * 3 + 2] << 16) | ((uint32_t) fil[x * 3 + 1] << 8) | fil[x * 3];
+        }
+    } else {
+        /* two texels of two rows soaked together, then the rows poured on each other */
+        voodoo_scanout_overlay_texels(voodoo, ov, 1, banshee->overlay_buffer[1], count);
+        for (int x = 0; x < count - 1; x++)
+            for (int c = 0; c < 3; c++) {
+                const int     sh    = 8 * c;
+                const uint8_t soak  = (c == 1) ? vb_filter_bx_g[(banshee->overlay_buffer[0][x] >> sh) & 0xff][(banshee->overlay_buffer[0][x + 1] >> sh) & 0xff]
+                                               : vb_filter_bx_rb[(banshee->overlay_buffer[0][x] >> sh) & 0xff][(banshee->overlay_buffer[0][x + 1] >> sh) & 0xff];
+                const uint8_t soak2 = (c == 1) ? vb_filter_bx_g[(banshee->overlay_buffer[1][x] >> sh) & 0xff][(banshee->overlay_buffer[1][x + 1] >> sh) & 0xff]
+                                               : vb_filter_bx_rb[(banshee->overlay_buffer[1][x] >> sh) & 0xff][(banshee->overlay_buffer[1][x + 1] >> sh) & 0xff];
 
-                addr += 128 * 32 * (x >> 6);
-                addr += (x & 63) * 2;
-                desktop_pixel = *(uint16_t*)&banshee->svga.vram[addr & banshee->svga.vram_mask];
-            } else {
-                desktop_pixel = *(uint16_t*)&banshee->svga.vram[(src_addr_desktop + x * 2) & banshee->svga.vram_mask];
+                fil[x * 3 + c] = (c == 1) ? vb_filter_v1_g[soak][soak2] : vb_filter_v1_rb[soak][soak2];
             }
+        /* 2x2 on a scaled low res */
+        for (int x = 0; x < width; x++) {
+            const uint32_t t = src_x >> 20;
 
-            desktop_r = (desktop_pixel & 0x1f);
-            desktop_g = (desktop_pixel & 0x7e0) >> 5;
-            desktop_b = (desktop_pixel & 0xf800) >> 11;
-
-            res = (desktop_r >= ((banshee->vidChromaKeyMin >> 11) & 0x1F) && desktop_r <= ((banshee->vidChromaKeyMax >> 11) & 0x1F)) &&
-                (desktop_g >= ((banshee->vidChromaKeyMin >> 5) & 0x3F) && desktop_g <= ((banshee->vidChromaKeyMax >> 5) & 0x3F)) &&
-                (desktop_b >= ((banshee->vidChromaKeyMin) & 0x1F) && desktop_b <= ((banshee->vidChromaKeyMax) & 0x1F));
-            break;
-        }
-        case PIX_FORMAT_RGB24:
-        {
-            desktop_r = banshee->svga.vram[(src_addr_desktop + x * 3) & banshee->svga.vram_mask];
-            desktop_g = banshee->svga.vram[(src_addr_desktop + x * 3 + 1) & banshee->svga.vram_mask];
-            desktop_b = banshee->svga.vram[(src_addr_desktop + x * 3 + 2) & banshee->svga.vram_mask];
-            res = (desktop_r >= ((banshee->vidChromaKeyMin >> 16) & 0xFF) && desktop_r <= ((banshee->vidChromaKeyMax >> 16) & 0xFF)) &&
-                (desktop_g >= ((banshee->vidChromaKeyMin >> 8) & 0xFF) && desktop_g <= ((banshee->vidChromaKeyMax >> 8) & 0xFF)) &&
-                (desktop_b >= ((banshee->vidChromaKeyMin) & 0xFF) && desktop_b <= ((banshee->vidChromaKeyMax) & 0xFF));
-            break;
-        }
-        case PIX_FORMAT_RGB32:
-        {
-            desktop_r = banshee->svga.vram[(src_addr_desktop + x * 4) & banshee->svga.vram_mask];
-            desktop_g = banshee->svga.vram[(src_addr_desktop + x * 4 + 1) & banshee->svga.vram_mask];
-            desktop_b = banshee->svga.vram[(src_addr_desktop + x * 4 + 2) & banshee->svga.vram_mask];
-            res = (desktop_r >= ((banshee->vidChromaKeyMin >> 16) & 0xFF) && desktop_r <= ((banshee->vidChromaKeyMax >> 16) & 0xFF)) &&
-                (desktop_g >= ((banshee->vidChromaKeyMin >> 8) & 0xFF) && desktop_g <= ((banshee->vidChromaKeyMax >> 8) & 0xFF)) &&
-                (desktop_b >= ((banshee->vidChromaKeyMin) & 0xFF) && desktop_b <= ((banshee->vidChromaKeyMax) & 0xFF));
-            break;
+            out[x] = ((uint32_t) fil[t * 3 + 2] << 16) | ((uint32_t) fil[t * 3 + 1] << 8) | fil[t * 3];
+            src_x += ov->dudx;
         }
     }
-
-    res ^= !!(banshee->vidProcCfg & (1 << 6));
-    return res;
+    voodoo_scanout_overlay_pixels(voodoo, ov, out, line, left, right);
 }
 
 static void
 banshee_overlay_draw(svga_t *svga, int displine)
 {
-    banshee_t      *banshee = (banshee_t *) svga->priv;
-    voodoo_t       *voodoo  = banshee->voodoo;
-    uint32_t       *p;
-    bool            chroma_test_passed = true;
-    int             x;
-    int             y         = voodoo->overlay.src_y >> 20;
-    uint32_t        src_addr  = svga->overlay_latch.addr + ((banshee->vidProcCfg & VIDPROCCFG_OVERLAY_TILE) ? ((y & 31) * 128 + (y >> 5) * svga->overlay_latch.pitch) : y * svga->overlay_latch.pitch);
-    uint32_t        src_addr2 = svga->overlay_latch.addr + ((banshee->vidProcCfg & VIDPROCCFG_OVERLAY_TILE) ? (((y + 1) & 31) * 128 + ((y + 1) >> 5) * svga->overlay_latch.pitch) : (y + 1) * svga->overlay_latch.pitch);
-    uint8_t        *src       = &svga->vram[src_addr & svga->vram_mask];
-    uint32_t        src_x     = 0;
-    unsigned int    y_coeff   = (voodoo->overlay.src_y & 0xfffff) >> 4;
-    int             skip_filtering;
-    const uint32_t *clut = &svga->pallook[(banshee->vidProcCfg & VIDPROCCFG_OVERLAY_CLUT_SEL) ? 256 : 0];
+    banshee_t     *banshee  = (banshee_t *) svga->priv;
+    voodoo_t      *voodoo   = banshee->voodoo;
+    const int      y        = voodoo->overlay.src_y >> 20;
+    const int      tile     = (banshee->vidProcCfg & VIDPROCCFG_OVERLAY_TILE) != 0;
+    const uint32_t src_addr = svga->overlay_latch.addr + (tile ? ((y & 31) * 128 + (y >> 5) * svga->overlay_latch.pitch) : y * svga->overlay_latch.pitch);
+    const uint32_t src_addr2
+        = svga->overlay_latch.addr + (tile ? (((y + 1) & 31) * 128 + ((y + 1) >> 5) * svga->overlay_latch.pitch) : (y + 1) * svga->overlay_latch.pitch);
+    const uint32_t mode = banshee->vidProcCfg & VIDPROCCFG_FILTER_MODE_MASK;
+    /* the line's 2048 pixels, the screen's column 0 at x_add */
+    uint32_t        *line = &svga->monitor->target_buffer->line[displine][svga->x_add];
+    voodoo_overlay_t ov;
 
+    /* a line whose source and desktop are as they were stays as it is */
     if (svga->render == svga_render_null && !svga->changedvram[src_addr >> 12] && !svga->changedvram[src_addr2 >> 12] && !svga->fullchange && ((voodoo->overlay.src_y >> 20) < 2048 && !voodoo->dirty_line[voodoo->overlay.src_y >> 20]) && !(banshee->vidProcCfg & VIDPROCCFG_V_SCALE_ENABLE)) {
         voodoo->overlay.src_y += (1 << 20);
         return;
     }
-
-    chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x, displine - svga->y_add);
-
     if ((voodoo->overlay.src_y >> 20) < 2048)
         voodoo->dirty_line[voodoo->overlay.src_y >> 20] = 0;
-#if 0
-    pclog("displine=%i addr=%08x %08x  %08x  %08x\n", displine, svga->overlay_latch.addr, src_addr, voodoo->overlay.vidOverlayDvdy, *(uint32_t *)src);
-    if (src_addr >= 0x800000)
-        fatal("overlay out of range!\n");
-#endif
-    p = &(svga->monitor->target_buffer->line[displine])[svga->overlay_latch.x + svga->x_add];
 
-    if (banshee->voodoo->scrfilter && banshee->voodoo->scrfilterEnabled)
-        skip_filtering = ((banshee->vidProcCfg & VIDPROCCFG_FILTER_MODE_MASK) != VIDPROCCFG_FILTER_MODE_BILINEAR && !(banshee->vidProcCfg & VIDPROCCFG_H_SCALE_ENABLE) && !(banshee->vidProcCfg & VIDPROCCFG_FILTER_MODE_DITHER_4X4) && !(banshee->vidProcCfg & VIDPROCCFG_FILTER_MODE_DITHER_2X2));
+    banshee_overlay_row(banshee, svga, displine, &ov);
+    if (ov.format && !voodoo_scanout_overlay_shows(&ov))
+        fatal("Unknown overlay pix fmt %i\n", banshee->overlay_pix_fmt);
+    if (voodoo->scrfilter && voodoo->scrfilterEnabled && ((mode == VIDPROCCFG_FILTER_MODE_DITHER_4X4) || (mode == VIDPROCCFG_FILTER_MODE_DITHER_2X2)))
+        banshee_overlay_filtered(banshee, &ov, line, -svga->x_add, 2048 - svga->x_add);
     else
-        skip_filtering = ((banshee->vidProcCfg & VIDPROCCFG_FILTER_MODE_MASK) != VIDPROCCFG_FILTER_MODE_BILINEAR && !(banshee->vidProcCfg & VIDPROCCFG_H_SCALE_ENABLE));
-
-    if (skip_filtering) {
-        /*No scaling or filtering required, just write straight to output buffer*/
-        if (chroma_test_passed)
-            OVERLAY_SAMPLE(p, src_addr);
-    } else {
-        OVERLAY_SAMPLE(banshee->overlay_buffer[0], src_addr);
-
-        switch (banshee->vidProcCfg & VIDPROCCFG_FILTER_MODE_MASK) {
-            case VIDPROCCFG_FILTER_MODE_BILINEAR:
-                src = &svga->vram[src_addr2 & svga->vram_mask];
-                OVERLAY_SAMPLE(banshee->overlay_buffer[1], src_addr2);
-                if (banshee->vidProcCfg & VIDPROCCFG_H_SCALE_ENABLE) {
-                    for (x = 0; x < svga->overlay_latch.cur_xsize; x++) {
-                        unsigned int x_coeff   = (src_x & 0xfffff) >> 4;
-                        unsigned int coeffs[4] = {
-                            ((0x10000 - x_coeff) * (0x10000 - y_coeff)) >> 16,
-                            (x_coeff * (0x10000 - y_coeff)) >> 16,
-                            ((0x10000 - x_coeff) * y_coeff) >> 16,
-                            (x_coeff * y_coeff) >> 16
-                        };
-                        uint32_t samp0     = banshee->overlay_buffer[0][src_x >> 20];
-                        uint32_t samp1     = banshee->overlay_buffer[0][(src_x >> 20) + 1];
-                        uint32_t samp2     = banshee->overlay_buffer[1][src_x >> 20];
-                        uint32_t samp3     = banshee->overlay_buffer[1][(src_x >> 20) + 1];
-                        int      r         = (((samp0 >> 16) & 0xff) * coeffs[0] + ((samp1 >> 16) & 0xff) * coeffs[1] + ((samp2 >> 16) & 0xff) * coeffs[2] + ((samp3 >> 16) & 0xff) * coeffs[3]) >> 16;
-                        int      g         = (((samp0 >> 8) & 0xff) * coeffs[0] + ((samp1 >> 8) & 0xff) * coeffs[1] + ((samp2 >> 8) & 0xff) * coeffs[2] + ((samp3 >> 8) & 0xff) * coeffs[3]) >> 16;
-                        int      b         = ((samp0 & 0xff) * coeffs[0] + (samp1 & 0xff) * coeffs[1] + (samp2 & 0xff) * coeffs[2] + (samp3 & 0xff) * coeffs[3]) >> 16;
-                        chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x + x, displine - svga->y_add);
-
-                        if (chroma_test_passed)
-                            p[x] = (r << 16) | (g << 8) | b;
-
-                        src_x += voodoo->overlay.vidOverlayDudx;
-                    }
-                } else {
-                    for (x = 0; x < svga->overlay_latch.cur_xsize; x++) {
-                        uint32_t samp0     = banshee->overlay_buffer[0][src_x >> 20];
-                        uint32_t samp1     = banshee->overlay_buffer[1][src_x >> 20];
-                        int      r         = (((samp0 >> 16) & 0xff) * (0x10000 - y_coeff) + ((samp1 >> 16) & 0xff) * y_coeff) >> 16;
-                        int      g         = (((samp0 >> 8) & 0xff) * (0x10000 - y_coeff) + ((samp1 >> 8) & 0xff) * y_coeff) >> 16;
-                        int      b         = ((samp0 & 0xff) * (0x10000 - y_coeff) + (samp1 & 0xff) * y_coeff) >> 16;
-                        chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x + x, displine - svga->y_add);
-
-                        if (chroma_test_passed)
-                            p[x] = (r << 16) | (g << 8) | b;
-                    }
-                }
-                break;
-
-            case VIDPROCCFG_FILTER_MODE_DITHER_4X4:
-                if (banshee->voodoo->scrfilter && banshee->voodoo->scrfilterEnabled) {
-                    uint8_t fil[2048 * 3];
-                    uint8_t fil3[2048 * 3];
-
-                    if (banshee->vidProcCfg & VIDPROCCFG_H_SCALE_ENABLE) /* leilei HACK - don't know of real 4x1 hscaled behavior yet, double for now */
-                    {
-                        for (x = 0; x < svga->overlay_latch.cur_xsize; x++) {
-                            fil[x * 3]      = (banshee->overlay_buffer[0][src_x >> 20]);
-                            fil[x * 3 + 1]  = (banshee->overlay_buffer[0][src_x >> 20] >> 8);
-                            fil[x * 3 + 2]  = (banshee->overlay_buffer[0][src_x >> 20] >> 16);
-                            fil3[x * 3 + 0] = fil[x * 3 + 0];
-                            fil3[x * 3 + 1] = fil[x * 3 + 1];
-                            fil3[x * 3 + 2] = fil[x * 3 + 2];
-                            src_x += voodoo->overlay.vidOverlayDudx;
-                        }
-                    } else {
-                        for (x = 0; x < svga->overlay_latch.cur_xsize; x++) {
-                            fil[x * 3]      = (banshee->overlay_buffer[0][x]);
-                            fil[x * 3 + 1]  = (banshee->overlay_buffer[0][x] >> 8);
-                            fil[x * 3 + 2]  = (banshee->overlay_buffer[0][x] >> 16);
-                            fil3[x * 3 + 0] = fil[x * 3 + 0];
-                            fil3[x * 3 + 1] = fil[x * 3 + 1];
-                            fil3[x * 3 + 2] = fil[x * 3 + 2];
-                        }
-                    }
-                    if (y % 2 == 0) {
-                        for (x = 0; x < svga->overlay_latch.cur_xsize; x++) {
-                            fil[x * 3]     = banshee->voodoo->purpleline[fil[x * 3 + 0]][0];
-                            fil[x * 3 + 1] = banshee->voodoo->purpleline[fil[x * 3 + 1]][1];
-                            fil[x * 3 + 2] = banshee->voodoo->purpleline[fil[x * 3 + 2]][2];
-                        }
-                    }
-
-                    for (x = 1; x < svga->overlay_latch.cur_xsize; x++) {
-                        fil3[x * 3]     = vb_filter_v1_rb[fil[x * 3]][fil[(x - 1) * 3]];
-                        fil3[x * 3 + 1] = vb_filter_v1_g[fil[x * 3 + 1]][fil[(x - 1) * 3 + 1]];
-                        fil3[x * 3 + 2] = vb_filter_v1_rb[fil[x * 3 + 2]][fil[(x - 1) * 3 + 2]];
-                    }
-                    for (x = 1; x < svga->overlay_latch.cur_xsize; x++) {
-                        fil[x * 3]     = vb_filter_v1_rb[fil[x * 3]][fil3[(x - 1) * 3]];
-                        fil[x * 3 + 1] = vb_filter_v1_g[fil[x * 3 + 1]][fil3[(x - 1) * 3 + 1]];
-                        fil[x * 3 + 2] = vb_filter_v1_rb[fil[x * 3 + 2]][fil3[(x - 1) * 3 + 2]];
-                    }
-                    for (x = 1; x < svga->overlay_latch.cur_xsize; x++) {
-                        fil3[x * 3]     = vb_filter_v1_rb[fil[x * 3]][fil[(x - 1) * 3]];
-                        fil3[x * 3 + 1] = vb_filter_v1_g[fil[x * 3 + 1]][fil[(x - 1) * 3 + 1]];
-                        fil3[x * 3 + 2] = vb_filter_v1_rb[fil[x * 3 + 2]][fil[(x - 1) * 3 + 2]];
-                    }
-                    for (x = 0; x < svga->overlay_latch.cur_xsize; x++) {
-                        fil[x * 3]         = vb_filter_v1_rb[fil[x * 3]][fil3[(x + 1) * 3]];
-                        fil[x * 3 + 1]     = vb_filter_v1_g[fil[x * 3 + 1]][fil3[(x + 1) * 3 + 1]];
-                        fil[x * 3 + 2]     = vb_filter_v1_rb[fil[x * 3 + 2]][fil3[(x + 1) * 3 + 2]];
-                        chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x + x, displine - svga->y_add);
-
-                        if (chroma_test_passed)
-                            p[x] = (fil[x * 3 + 2] << 16) | (fil[x * 3 + 1] << 8) | fil[x * 3];
-                    }
-                } else /* filter disabled by emulator option */
-                {
-                    if (banshee->vidProcCfg & VIDPROCCFG_H_SCALE_ENABLE) {
-                        for (x = 0; x < svga->overlay_latch.cur_xsize; x++) {
-                            chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x + x, displine - svga->y_add);
-                            if (chroma_test_passed)
-                                p[x] = banshee->overlay_buffer[0][src_x >> 20];
-
-                            src_x += voodoo->overlay.vidOverlayDudx;
-                        }
-                    } else {
-                        for (x = 0; x < svga->overlay_latch.cur_xsize; x++) {
-                            chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x + x, displine - svga->y_add);
-                            if (chroma_test_passed)
-                                p[x] = banshee->overlay_buffer[0][x];
-                        }
-                    }
-                }
-                break;
-
-            case VIDPROCCFG_FILTER_MODE_DITHER_2X2:
-                if (banshee->voodoo->scrfilter && banshee->voodoo->scrfilterEnabled) {
-                    uint8_t fil[2048 * 3];
-                    uint8_t soak[2048 * 3];
-                    uint8_t soak2[2048 * 3];
-
-                    uint8_t samp1[2048 * 3];
-                    uint8_t samp2[2048 * 3];
-                    uint8_t samp3[2048 * 3];
-                    uint8_t samp4[2048 * 3];
-
-                    src = &svga->vram[src_addr2 & svga->vram_mask];
-                    OVERLAY_SAMPLE(banshee->overlay_buffer[1], src_addr2);
-                    for (x = 0; x < svga->overlay_latch.cur_xsize; x++) {
-                        samp1[x * 3]     = (banshee->overlay_buffer[0][x]);
-                        samp1[x * 3 + 1] = (banshee->overlay_buffer[0][x] >> 8);
-                        samp1[x * 3 + 2] = (banshee->overlay_buffer[0][x] >> 16);
-
-                        samp2[x * 3 + 0] = (banshee->overlay_buffer[0][x + 1]);
-                        samp2[x * 3 + 1] = (banshee->overlay_buffer[0][x + 1] >> 8);
-                        samp2[x * 3 + 2] = (banshee->overlay_buffer[0][x + 1] >> 16);
-
-                        samp3[x * 3 + 0] = (banshee->overlay_buffer[1][x]);
-                        samp3[x * 3 + 1] = (banshee->overlay_buffer[1][x] >> 8);
-                        samp3[x * 3 + 2] = (banshee->overlay_buffer[1][x] >> 16);
-
-                        samp4[x * 3 + 0] = (banshee->overlay_buffer[1][x + 1]);
-                        samp4[x * 3 + 1] = (banshee->overlay_buffer[1][x + 1] >> 8);
-                        samp4[x * 3 + 2] = (banshee->overlay_buffer[1][x + 1] >> 16);
-
-                        /* sample two lines */
-
-                        soak[x * 3 + 0] = vb_filter_bx_rb[samp1[x * 3 + 0]][samp2[x * 3 + 0]];
-                        soak[x * 3 + 1] = vb_filter_bx_g[samp1[x * 3 + 1]][samp2[x * 3 + 1]];
-                        soak[x * 3 + 2] = vb_filter_bx_rb[samp1[x * 3 + 2]][samp2[x * 3 + 2]];
-
-                        soak2[x * 3 + 0] = vb_filter_bx_rb[samp3[x * 3 + 0]][samp4[x * 3 + 0]];
-                        soak2[x * 3 + 1] = vb_filter_bx_g[samp3[x * 3 + 1]][samp4[x * 3 + 1]];
-                        soak2[x * 3 + 2] = vb_filter_bx_rb[samp3[x * 3 + 2]][samp4[x * 3 + 2]];
-
-                        /* then pour it on the rest */
-
-                        fil[x * 3 + 0] = vb_filter_v1_rb[soak[x * 3 + 0]][soak2[x * 3 + 0]];
-                        fil[x * 3 + 1] = vb_filter_v1_g[soak[x * 3 + 1]][soak2[x * 3 + 1]];
-                        fil[x * 3 + 2] = vb_filter_v1_rb[soak[x * 3 + 2]][soak2[x * 3 + 2]];
-                    }
-
-                    if (banshee->vidProcCfg & VIDPROCCFG_H_SCALE_ENABLE) /* 2x2 on a scaled low res */
-                    {
-                        for (x = 0; x < svga->overlay_latch.cur_xsize; x++) {
-                            chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x + x, displine - svga->y_add);
-                            if (chroma_test_passed)
-                                p[x] = (fil[(src_x >> 20) * 3 + 2] << 16) | (fil[(src_x >> 20) * 3 + 1] << 8) | fil[(src_x >> 20) * 3];
-
-                            src_x += voodoo->overlay.vidOverlayDudx;
-                        }
-                    } else {
-                        for (x = 0; x < svga->overlay_latch.cur_xsize; x++) {
-                            chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x + x, displine - svga->y_add);
-                            if (chroma_test_passed)
-                                p[x] = (fil[x * 3 + 2] << 16) | (fil[x * 3 + 1] << 8) | fil[x * 3];
-                        }
-                    }
-                } else /* filter disabled by emulator option */
-                {
-                    if (banshee->vidProcCfg & VIDPROCCFG_H_SCALE_ENABLE) {
-                        for (x = 0; x < svga->overlay_latch.cur_xsize; x++) {
-                            chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x + x, displine - svga->y_add);
-                            if (chroma_test_passed)
-                                p[x] = banshee->overlay_buffer[0][src_x >> 20];
-
-                            src_x += voodoo->overlay.vidOverlayDudx;
-                        }
-                    } else {
-                        for (x = 0; x < svga->overlay_latch.cur_xsize; x++) {
-                            chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x + x, displine - svga->y_add);
-                            if (chroma_test_passed)
-                                p[x] = banshee->overlay_buffer[0][x];
-                        }
-                    }
-                }
-                break;
-
-            case VIDPROCCFG_FILTER_MODE_POINT:
-            default:
-                if (banshee->vidProcCfg & VIDPROCCFG_H_SCALE_ENABLE) {
-                    for (x = 0; x < svga->overlay_latch.cur_xsize; x++) {
-                        chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x + x, displine - svga->y_add);
-                        if (chroma_test_passed)
-                            p[x] = banshee->overlay_buffer[0][src_x >> 20];
-
-                        src_x += voodoo->overlay.vidOverlayDudx;
-                    }
-                } else {
-                    for (x = 0; x < svga->overlay_latch.cur_xsize; x++) {
-                        chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x + x, displine - svga->y_add);
-                        if (chroma_test_passed)
-                            p[x] = banshee->overlay_buffer[0][x];
-                    }
-                }
-                break;
-        }
-    }
+        voodoo_scanout_overlay(voodoo, &ov, line, -svga->x_add, 2048 - svga->x_add);
 
     if (banshee->vidProcCfg & VIDPROCCFG_V_SCALE_ENABLE)
         voodoo->overlay.src_y += voodoo->overlay.vidOverlayDvdy;
