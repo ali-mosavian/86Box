@@ -1,0 +1,15 @@
+# ATI.Boundary: the ATI chips' code against gfx3d (tests/video/gfx3d/gfx3d_boundary.cmake, doc/gfx3d/rules.md).
+# Chip code produces data and gfx3d draws: the chips call no host graphics API, and store into video memory only as
+# the CPU, the bus master and a reset do. A count must equal what the check finds. Lower it in the change that
+# removes one; a store that draws goes through gfx3d instead.
+
+# the CPU's apertures: linear, VGA, and the Mach64's YUV planes
+stores    src/video/ati/vid_ati_mach64_mem.c     15
+stores    src/video/ati/vid_ati_mach64_vga.c     1
+stores    src/video/ati/vid_ati_rage128.c        5
+# the bus master's copies, and the Rage 128's tiled copies and staged surfaces written back
+stores    src/video/ati/vid_ati_bm.c             1
+stores    src/video/ati/vid_ati_mach64_bm.c      1
+stores    src/video/ati/vid_ati_rage128_mem.c    1
+# a reset's clear
+stores    src/video/ati/vid_ati_mach64_device.c  1
