@@ -1307,13 +1307,6 @@ rage128_hdbl_put(uint32_t *line, int shift, int x, uint32_t rgb)
         line[(x << shift) + k] = rgb;
 }
 
-static inline void
-rage128_hdbl_xor(uint32_t *line, int shift, int x, uint32_t mask)
-{
-    for (int k = 0; k < (1 << shift); k++)
-        line[(x << shift) + k] ^= mask;
-}
-
 /* The tile transform, shared by every user of tiled memory (3D color, Z
    and texture, the 2D DST_TILE / SRC_TILE surfaces, tiled scanout). A
    tile is 64 bytes by 16 lines, 1 KB, stored row by row: byte (xb, y) of
