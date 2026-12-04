@@ -89,6 +89,22 @@ established.
   drawn, whatever the display height. Glide's probe draws before it sets
   a display mode.
 
+## SLI
+
+Each board of an SLI pair draws every other row of the screen, the even
+ones with initEnable's master/slave bit clear, and keeps screen row y at
+its row y >> 1, colour and depth. Dither and stipple read the screen's
+row. On gfx3d the board's buffers say so (`log2_interleave` 1, `phase`
+the board), and a fast fill fills the board's rows of the clip. The old
+pipeline's fast fill steps two rows from the clip's top whatever its
+parity: from an odd top the even rows' board fills a row above the clip,
+from an even top to an odd bottom the odd rows' board a row below it.
+
+gfx3d's GPU backends refuse such buffers, so an SLI pair still draws on
+the old pipeline. `Voodoo.Gfx3D` holds gfx3d's SLI triangles to it, and
+its fast fills to the board's rows. Linear frame buffer writes through
+the pipeline dither and stipple by the board's row, y >> 1, on both.
+
 ## Linear frame buffer writes
 
 With lfbMode's pixel pipeline bit set, a pixel written goes through the
