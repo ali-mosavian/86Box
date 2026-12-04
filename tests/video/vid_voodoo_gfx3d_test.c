@@ -1856,12 +1856,15 @@ clut_model(const voodoo_t *voodoo, int c, int v)
 
 /* A Voodoo 1 or 2 shows its front buffer through its CLUT, as the board's clutData registers make it: a pixel's 5- and
    6-bit channels take their top bits (zero low bits), each channel goes through the CLUT, and the pixel is stored
-   opaque (top byte FFh). Every value of the CLUT is held to the model too, as the screen filter reads them. Random
-   CLUTs, buffers and rows, a row now and then across the end of video memory, where the address wraps. */
+   opaque (top byte FFh). Every value of the CLUT is held to the model too. The screen filter takes the row's texels
+   the same way but not through the CLUT, and its 24-bit pixels through it. Random CLUTs, buffers and rows, a row now
+   and then across the end of video memory, where the address wraps. */
 static void
 check_voodoo_scanout(voodoo_t *voodoo)
 {
     static uint32_t line[2048];
+    static uint32_t texels[2048];
+    static uint8_t  rgb[2048 * 3];
     uint32_t        seed = 0x3c6ef372;
 
     for (int n = 0; n < 200; n++) {
@@ -1894,7 +1897,9 @@ check_voodoo_scanout(voodoo_t *voodoo)
             const int y = across ? 0 : (int) (lfb_random(&seed) % 400);
 
             memset(line, 0, sizeof(line));
+            memset(texels, 0, sizeof(texels));
             voodoo_scanout_line(voodoo, y, voodoo->h_disp, line);
+            voodoo_scanout_texels(voodoo, y, voodoo->h_disp, texels);
             for (int x = 0; x < voodoo->h_disp; x++) {
                 const uint32_t at       = (voodoo->front_offset + (uint32_t) y * (uint32_t) voodoo->row_width + 2 * (uint32_t) x) & (FB_SIZE - 1);
                 const uint32_t pix      = voodoo->fb_mem[at] | ((uint32_t) voodoo->fb_mem[(at + 1) & (FB_SIZE - 1)] << 8);
@@ -1908,6 +1913,26 @@ check_voodoo_scanout(voodoo_t *voodoo)
                     failures++;
                     break;
                 }
+                if (texels[x] != (0xff000000u | ((uint32_t) v[0] << 16) | ((uint32_t) v[1] << 8) | (uint32_t) v[2])) {
+                    fprintf(stderr, "voodoo scan-out case %d: row %d texel %d is %08x\n", n, y, x, texels[x]);
+                    failures++;
+                    break;
+                }
+            }
+        }
+        for (int i = 0; i < voodoo->h_disp * 3; i++)
+            rgb[i] = (uint8_t) lfb_random(&seed);
+        memset(line, 0, sizeof(line));
+        voodoo_scanout_filtered(voodoo, rgb, voodoo->h_disp, line);
+        for (int x = 0; x < voodoo->h_disp; x++) {
+            uint32_t expected = 0xff000000u;
+
+            for (int c = 0; c < 3; c++)
+                expected |= (uint32_t) clut_model(voodoo, c, rgb[x * 3 + 2 - c]) << (16 - 8 * c);
+            if (line[x] != expected) {
+                fprintf(stderr, "voodoo scan-out case %d: filtered pixel %d is %08x, expected %08x\n", n, x, line[x], expected);
+                failures++;
+                break;
             }
         }
     }

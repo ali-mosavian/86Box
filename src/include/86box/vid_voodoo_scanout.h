@@ -25,6 +25,13 @@ void voodoo_scanout_clut(voodoo_t *voodoo);
    board that shows the row is the display's, which gives the width. */
 void voodoo_scanout_line(const voodoo_t *voodoo, int line, int width, uint32_t *p);
 
+/* The row as voodoo_scanout_line reads it, but not through the CLUT: width pixels of XRGB8888 into out, for the
+   emulator's own screen filter to work on. */
+void voodoo_scanout_texels(const voodoo_t *voodoo, int line, int width, uint32_t *out);
+
+/* Pixels such a filter made, width of them as interleaved 24-bit blue, green and red, through the board's CLUT into p. */
+void voodoo_scanout_filtered(const voodoo_t *voodoo, const uint8_t *rgb, int width, uint32_t *p);
+
 /* A row of a Banshee's or a Voodoo 3's hardware cursor: 64 pixels, the row's 16 bytes in video memory 64 bits of
    plane 0 then 64 of plane 1, each byte's bit 7 first. In Windows mode plane 0 is an AND and plane 1 an XOR bit: AND 0
    shows colors[XOR], AND 1 keeps the pixel or inverts it. In X11 mode plane 0 is a mask: set, the pixel shows

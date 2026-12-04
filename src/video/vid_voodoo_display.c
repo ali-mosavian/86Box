@@ -361,8 +361,10 @@ voodoo_threshold_check(voodoo_t *voodoo)
     }
 }
 
+/* The screen filter of a row: src its column + 1 texels as voodoo_scanout_texels reads them, fil its column pixels
+   out as interleaved 24-bit blue, green and red. */
 static void
-voodoo_filterline_v1(voodoo_t *voodoo, uint8_t *fil, int column, uint16_t *src, int line)
+voodoo_filterline_v1(voodoo_t *voodoo, uint8_t *fil, int column, const uint32_t *src, int line)
 {
     // Scratchpad for avoiding feedback streaks
     uint8_t fil3[4096 * 3];
@@ -370,9 +372,9 @@ voodoo_filterline_v1(voodoo_t *voodoo, uint8_t *fil, int column, uint16_t *src, 
     assert(voodoo->h_disp <= 4096);
     /* 16 to 32-bit */
     for (int x = 0; x < column; x++) {
-        fil[x * 3]     = ((src[x] & 31) << 3);
-        fil[x * 3 + 1] = (((src[x] >> 5) & 63) << 2);
-        fil[x * 3 + 2] = (((src[x] >> 11) & 31) << 3);
+        fil[x * 3]     = getcolb(src[x]);
+        fil[x * 3 + 1] = getcolg(src[x]);
+        fil[x * 3 + 2] = getcolr(src[x]);
 
         // Copy to our scratchpads
         fil3[x * 3 + 0] = fil[x * 3 + 0];
@@ -418,7 +420,7 @@ voodoo_filterline_v1(voodoo_t *voodoo, uint8_t *fil, int column, uint16_t *src, 
 }
 
 static void
-voodoo_filterline_v2(voodoo_t *voodoo, uint8_t *fil, int column, uint16_t *src, UNUSED(int line))
+voodoo_filterline_v2(voodoo_t *voodoo, uint8_t *fil, int column, const uint32_t *src, UNUSED(int line))
 {
     int x;
 
@@ -429,56 +431,56 @@ voodoo_filterline_v2(voodoo_t *voodoo, uint8_t *fil, int column, uint16_t *src, 
     /* 16 to 32-bit */
     for (x = 0; x < column; x++) {
         // Blank scratchpads
-        fil3[x * 3 + 0] = fil[x * 3 + 0] = ((src[x] & 31) << 3);
-        fil3[x * 3 + 1] = fil[x * 3 + 1] = (((src[x] >> 5) & 63) << 2);
-        fil3[x * 3 + 2] = fil[x * 3 + 2] = (((src[x] >> 11) & 31) << 3);
+        fil3[x * 3 + 0] = fil[x * 3 + 0] = getcolb(src[x]);
+        fil3[x * 3 + 1] = fil[x * 3 + 1] = getcolg(src[x]);
+        fil3[x * 3 + 2] = fil[x * 3 + 2] = getcolr(src[x]);
     }
 
     /* filtering time */
 
     for (x = 1; x < column - 3; x++) {
-        fil3[(x + 3) * 3]     = voodoo->thefilterb[(src[x + 3] & 31) << 3][(src[x] & 31) << 3];
-        fil3[(x + 3) * 3 + 1] = voodoo->thefilterg[((src[x + 3] >> 5) & 63) << 2][((src[x] >> 5) & 63) << 2];
-        fil3[(x + 3) * 3 + 2] = voodoo->thefilter[((src[x + 3] >> 11) & 31) << 3][((src[x] >> 11) & 31) << 3];
+        fil3[(x + 3) * 3]     = voodoo->thefilterb[getcolb(src[x + 3])][getcolb(src[x])];
+        fil3[(x + 3) * 3 + 1] = voodoo->thefilterg[getcolg(src[x + 3])][getcolg(src[x])];
+        fil3[(x + 3) * 3 + 2] = voodoo->thefilter[getcolr(src[x + 3])][getcolr(src[x])];
 
-        fil[(x + 2) * 3]     = voodoo->thefilterb[fil3[(x + 2) * 3]][(src[x] & 31) << 3];
-        fil[(x + 2) * 3 + 1] = voodoo->thefilterg[fil3[(x + 2) * 3 + 1]][((src[x] >> 5) & 63) << 2];
-        fil[(x + 2) * 3 + 2] = voodoo->thefilter[fil3[(x + 2) * 3 + 2]][((src[x] >> 11) & 31) << 3];
+        fil[(x + 2) * 3]     = voodoo->thefilterb[fil3[(x + 2) * 3]][getcolb(src[x])];
+        fil[(x + 2) * 3 + 1] = voodoo->thefilterg[fil3[(x + 2) * 3 + 1]][getcolg(src[x])];
+        fil[(x + 2) * 3 + 2] = voodoo->thefilter[fil3[(x + 2) * 3 + 2]][getcolr(src[x])];
 
-        fil3[(x + 1) * 3]     = voodoo->thefilterb[fil[(x + 1) * 3]][(src[x] & 31) << 3];
-        fil3[(x + 1) * 3 + 1] = voodoo->thefilterg[fil[(x + 1) * 3 + 1]][((src[x] >> 5) & 63) << 2];
-        fil3[(x + 1) * 3 + 2] = voodoo->thefilter[fil[(x + 1) * 3 + 2]][((src[x] >> 11) & 31) << 3];
+        fil3[(x + 1) * 3]     = voodoo->thefilterb[fil[(x + 1) * 3]][getcolb(src[x])];
+        fil3[(x + 1) * 3 + 1] = voodoo->thefilterg[fil[(x + 1) * 3 + 1]][getcolg(src[x])];
+        fil3[(x + 1) * 3 + 2] = voodoo->thefilter[fil[(x + 1) * 3 + 2]][getcolr(src[x])];
 
-        fil[(x - 1) * 3]     = voodoo->thefilterb[fil3[(x - 1) * 3]][(src[x] & 31) << 3];
-        fil[(x - 1) * 3 + 1] = voodoo->thefilterg[fil3[(x - 1) * 3 + 1]][((src[x] >> 5) & 63) << 2];
-        fil[(x - 1) * 3 + 2] = voodoo->thefilter[fil3[(x - 1) * 3 + 2]][((src[x] >> 11) & 31) << 3];
+        fil[(x - 1) * 3]     = voodoo->thefilterb[fil3[(x - 1) * 3]][getcolb(src[x])];
+        fil[(x - 1) * 3 + 1] = voodoo->thefilterg[fil3[(x - 1) * 3 + 1]][getcolg(src[x])];
+        fil[(x - 1) * 3 + 2] = voodoo->thefilter[fil3[(x - 1) * 3 + 2]][getcolr(src[x])];
     }
 
     // unroll for edge cases
 
-    fil3[(column - 3) * 3]     = voodoo->thefilterb[(src[column - 3] & 31) << 3][(src[column] & 31) << 3];
-    fil3[(column - 3) * 3 + 1] = voodoo->thefilterg[((src[column - 3] >> 5) & 63) << 2][((src[column] >> 5) & 63) << 2];
-    fil3[(column - 3) * 3 + 2] = voodoo->thefilter[((src[column - 3] >> 11) & 31) << 3][((src[column] >> 11) & 31) << 3];
+    fil3[(column - 3) * 3]     = voodoo->thefilterb[getcolb(src[column - 3])][getcolb(src[column])];
+    fil3[(column - 3) * 3 + 1] = voodoo->thefilterg[getcolg(src[column - 3])][getcolg(src[column])];
+    fil3[(column - 3) * 3 + 2] = voodoo->thefilter[getcolr(src[column - 3])][getcolr(src[column])];
 
-    fil3[(column - 2) * 3]     = voodoo->thefilterb[(src[column - 2] & 31) << 3][(src[column] & 31) << 3];
-    fil3[(column - 2) * 3 + 1] = voodoo->thefilterg[((src[column - 2] >> 5) & 63) << 2][((src[column] >> 5) & 63) << 2];
-    fil3[(column - 2) * 3 + 2] = voodoo->thefilter[((src[column - 2] >> 11) & 31) << 3][((src[column] >> 11) & 31) << 3];
+    fil3[(column - 2) * 3]     = voodoo->thefilterb[getcolb(src[column - 2])][getcolb(src[column])];
+    fil3[(column - 2) * 3 + 1] = voodoo->thefilterg[getcolg(src[column - 2])][getcolg(src[column])];
+    fil3[(column - 2) * 3 + 2] = voodoo->thefilter[getcolr(src[column - 2])][getcolr(src[column])];
 
-    fil3[(column - 1) * 3]     = voodoo->thefilterb[(src[column - 1] & 31) << 3][(src[column] & 31) << 3];
-    fil3[(column - 1) * 3 + 1] = voodoo->thefilterg[((src[column - 1] >> 5) & 63) << 2][((src[column] >> 5) & 63) << 2];
-    fil3[(column - 1) * 3 + 2] = voodoo->thefilter[((src[column - 1] >> 11) & 31) << 3][((src[column] >> 11) & 31) << 3];
+    fil3[(column - 1) * 3]     = voodoo->thefilterb[getcolb(src[column - 1])][getcolb(src[column])];
+    fil3[(column - 1) * 3 + 1] = voodoo->thefilterg[getcolg(src[column - 1])][getcolg(src[column])];
+    fil3[(column - 1) * 3 + 2] = voodoo->thefilter[getcolr(src[column - 1])][getcolr(src[column])];
 
-    fil[(column - 2) * 3]     = voodoo->thefilterb[fil3[(column - 2) * 3]][(src[column] & 31) << 3];
-    fil[(column - 2) * 3 + 1] = voodoo->thefilterg[fil3[(column - 2) * 3 + 1]][((src[column] >> 5) & 63) << 2];
-    fil[(column - 2) * 3 + 2] = voodoo->thefilter[fil3[(column - 2) * 3 + 2]][((src[column] >> 11) & 31) << 3];
+    fil[(column - 2) * 3]     = voodoo->thefilterb[fil3[(column - 2) * 3]][getcolb(src[column])];
+    fil[(column - 2) * 3 + 1] = voodoo->thefilterg[fil3[(column - 2) * 3 + 1]][getcolg(src[column])];
+    fil[(column - 2) * 3 + 2] = voodoo->thefilter[fil3[(column - 2) * 3 + 2]][getcolr(src[column])];
 
-    fil[(column - 1) * 3]     = voodoo->thefilterb[fil3[(column - 1) * 3]][(src[column] & 31) << 3];
-    fil[(column - 1) * 3 + 1] = voodoo->thefilterg[fil3[(column - 1) * 3 + 1]][((src[column] >> 5) & 63) << 2];
-    fil[(column - 1) * 3 + 2] = voodoo->thefilter[fil3[(column - 1) * 3 + 2]][((src[column] >> 11) & 31) << 3];
+    fil[(column - 1) * 3]     = voodoo->thefilterb[fil3[(column - 1) * 3]][getcolb(src[column])];
+    fil[(column - 1) * 3 + 1] = voodoo->thefilterg[fil3[(column - 1) * 3 + 1]][getcolg(src[column])];
+    fil[(column - 1) * 3 + 2] = voodoo->thefilter[fil3[(column - 1) * 3 + 2]][getcolr(src[column])];
 
-    fil3[(column - 1) * 3]     = voodoo->thefilterb[fil[(column - 1) * 3]][(src[column] & 31) << 3];
-    fil3[(column - 1) * 3 + 1] = voodoo->thefilterg[fil[(column - 1) * 3 + 1]][((src[column] >> 5) & 63) << 2];
-    fil3[(column - 1) * 3 + 2] = voodoo->thefilter[fil[(column - 1) * 3 + 2]][((src[column] >> 11) & 31) << 3];
+    fil3[(column - 1) * 3]     = voodoo->thefilterb[fil[(column - 1) * 3]][getcolb(src[column])];
+    fil3[(column - 1) * 3 + 1] = voodoo->thefilterg[fil[(column - 1) * 3 + 1]][getcolg(src[column])];
+    fil3[(column - 1) * 3 + 2] = voodoo->thefilter[fil[(column - 1) * 3 + 2]][getcolr(src[column])];
 }
 
 /* The frame on a primary display that is not an svga_t: the Voodoo sets the
@@ -540,8 +542,7 @@ voodoo_callback(void *priv)
             }
 
             if (draw_voodoo->dirty_line[draw_line]) {
-                uint32_t *p   = &monitor->target_buffer->line[voodoo->line + v_y_add][v_x_add];
-                uint16_t *src = (uint16_t *) &draw_voodoo->fb_mem[(draw_voodoo->front_offset + draw_line * draw_voodoo->row_width) & draw_voodoo->fb_mask];
+                uint32_t *p = &monitor->target_buffer->line[voodoo->line + v_y_add][v_x_add];
                 int       x;
 
                 draw_voodoo->dirty_line[draw_line] = 0;
@@ -558,17 +559,16 @@ voodoo_callback(void *priv)
                     monitor->target_buffer->line[voodoo->line + v_y_add][x] = 0x00000000;
 
                 if (voodoo->scrfilter && voodoo->scrfilterEnabled) {
-                    uint8_t fil[4096 * 3]; /* interleaved 24-bit RGB */
+                    uint32_t src[4096 + 1];
+                    uint8_t  fil[4096 * 3]; /* interleaved 24-bit RGB */
 
                     assert(voodoo->h_disp <= 4096);
+                    voodoo_scanout_texels(draw_voodoo, draw_line, voodoo->h_disp + 1, src);
                     if (voodoo->type == VOODOO_2)
                         voodoo_filterline_v2(voodoo, fil, voodoo->h_disp, src, voodoo->line);
                     else
                         voodoo_filterline_v1(voodoo, fil, voodoo->h_disp, src, voodoo->line);
-
-                    for (x = 0; x < voodoo->h_disp; x++) {
-                        p[x] = (voodoo->clutData256[fil[x * 3]].b << 0 | voodoo->clutData256[fil[x * 3 + 1]].g << 8 | voodoo->clutData256[fil[x * 3 + 2]].r << 16);
-                    }
+                    voodoo_scanout_filtered(voodoo, fil, voodoo->h_disp, p);
                 } else
                     voodoo_scanout_line(draw_voodoo, draw_line, voodoo->h_disp, p);
 
