@@ -18486,12 +18486,12 @@ vectors_cursor_interlace(rage128_t *dev)
     target_free(svga, bm);
 }
 
-/* A pixel of an extended 15, 16 or 32 bpp line through the gamma ramp
-   (entry n holds n, or 255 - n inverted, in each channel): each channel
-   indexes the ramp at its value, a 15 or 16 bpp field with zero low bits,
-   the spacing xf86-video-r128's R128LoadPalette loads. */
+/* A pixel of an extended 15, 16 or 32 bpp line at src through the gamma
+   ramp (entry n holds n, or 255 - n inverted, in each channel): each
+   channel indexes the ramp at its value, a 15 or 16 bpp field with zero
+   low bits, the spacing xf86-video-r128's R128LoadPalette loads. */
 static uint32_t
-frame_scanout_pixel(const uint8_t *vram, uint32_t width, int x, int inverted)
+frame_scanout_pixel(const uint8_t *src, uint32_t width, int inverted)
 {
     uint32_t r;
     uint32_t g;
@@ -18500,7 +18500,7 @@ frame_scanout_pixel(const uint8_t *vram, uint32_t width, int x, int inverted)
     if (width == 6) {
         uint32_t v;
 
-        memcpy(&v, &vram[x * 4], 4);
+        memcpy(&v, src, 4);
         r = (v >> 16) & 0xff;
         g = (v >> 8) & 0xff;
         b = v & 0xff;
@@ -18508,7 +18508,7 @@ frame_scanout_pixel(const uint8_t *vram, uint32_t width, int x, int inverted)
         const int green = (width == 3) ? 5 : 6;
         uint16_t  v;
 
-        memcpy(&v, &vram[x * 2], 2);
+        memcpy(&v, src, 2);
         r = ((v >> (5 + green)) & 0x1f) << 3;
         g = ((v >> 5) & ((1u << green) - 1)) << (8 - green);
         b = (v & 0x1f) << 3;
@@ -18527,81 +18527,106 @@ frame_scanout_pixel(const uint8_t *vram, uint32_t width, int x, int inverted)
    depth draws, and memaddr steps past them as it does; each column goes
    through the ramp (frame_scanout_pixel), the identity ramp and an
    inverted one, apart from the two black columns past the active area
-   (the blank ring). */
+   (the blank ring). A linear frame's pixels follow one another from 0.
+   A tiled frame shows the 64x16 tiles of a 64-byte pitch from pixel
+   (8 bytes, line 19): CRTC_OFFSET 1024 + 3 * 64 + 8 = 1224, CRTC_TILE_LINE
+   19, anchor 1024. The core walks it a pitch a line from there, so
+   column k is at byte 8 + (k * bytes) % 64 of line 3 + (k * bytes) / 64
+   of the tiles, and a line takes 64 bytes, fewer than hdisp's, which
+   puts the walk's line breaks among the shown columns. */
 static void
 vectors_frame_scanout(rage128_t *dev)
 {
     static const struct {
         uint32_t    width;    /* CRTC_PIX_WIDTH */
-        int         columns;  /* the core's for a 64-pixel line */
+        uint32_t    bytes;
+        int         linear;   /* the core's columns for a 64-pixel line */
+        int         tiled;
         uint32_t    pixel;
         uint32_t    identity; /* pixel through the identity ramp */
         uint32_t    inverted; /* pixel through the inverted ramp */
         const char *name;
     } depths[] = {
-        { 3, 72, 0x0200, 0x008000u, 0xff7fffu, "15 bpp" },       /* green 16: entry 128 */
-        { 4, 72, 0x0400, 0x008000u, 0xff7fffu, "16 bpp" },       /* green 32: entry 128 */
-        { 6, 65, 0x00102030, 0x102030u, 0xefdfcfu, "32 bpp" }
+        { 3, 2, 72, 66, 0x0200, 0x008000u, 0xff7fffu, "15 bpp" },       /* green 16: entry 128 */
+        { 4, 2, 72, 66, 0x0400, 0x008000u, 0xff7fffu, "16 bpp" },       /* green 32: entry 128 */
+        { 6, 4, 65, 65, 0x00102030, 0x102030u, 0xefdfcfu, "32 bpp" }
     };
-    svga_t         *svga     = &dev->svga;
-    const uint32_t  gen_save = rd(dev, RAGE128_CRTC_GEN_CNTL);
-    const uint32_t  dac_save = rd(dev, RAGE128_DAC_CNTL);
-    const uint32_t  htd_save = rd(dev, RAGE128_CRTC_H_TOTAL_DISP);
-    const int       hdisp    = 64;
-    uint32_t        seed     = 0x1234567u;
+    svga_t         *svga        = &dev->svga;
+    const uint32_t  gen_save    = rd(dev, RAGE128_CRTC_GEN_CNTL);
+    const uint32_t  dac_save    = rd(dev, RAGE128_DAC_CNTL);
+    const uint32_t  htd_save    = rd(dev, RAGE128_CRTC_H_TOTAL_DISP);
+    const uint32_t  offset_save = rd(dev, RAGE128_CRTC_OFFSET);
+    const uint32_t  cntl_save   = rd(dev, RAGE128_CRTC_OFFSET_CNTL);
+    const int       hdisp       = 64;
+    uint32_t        seed        = 0x1234567u;
     bitmap_t       *bm;
     uint32_t       *p;
     char            name[96];
 
-    for (uint32_t i = 0; i < 1024; i++) {
+    for (uint32_t i = 0; i < 4096; i++) {
         seed          = seed * 1103515245u + 12345u;
         svga->vram[i] = (uint8_t) (seed >> 16);
     }
     wr(dev, RAGE128_DAC_CNTL, dac_save | RAGE128_DAC_8BIT_EN);
     wr(dev, RAGE128_CRTC_H_TOTAL_DISP, (7u << 16) | 20u);
-    wr(dev, RAGE128_CRTC_PITCH, 8);
     bm = target_alloc(svga, 2048, 8);
     p  = bm->line[0];
     for (size_t d = 0; d < sizeof(depths) / sizeof(depths[0]); d++)
-        for (int inverted = 0; inverted < 2; inverted++) {
-            const char *ramp  = inverted ? "inverted" : "identity";
-            int         wrong = 0;
+        for (int tiled = 0; tiled < 2; tiled++)
+            for (int inverted = 0; inverted < 2; inverted++) {
+                const char    *layout  = tiled ? "tiled" : "linear";
+                const char    *ramp    = inverted ? "inverted" : "identity";
+                const uint32_t start   = tiled ? 1224 : 0;
+                const int      columns = tiled ? depths[d].tiled : depths[d].linear;
+                int            wrong   = 0;
 
-            wr(dev, RAGE128_PALETTE_INDEX, 0);
-            for (uint32_t n = 0; n < 256; n++)
-                wr(dev, RAGE128_PALETTE_DATA, (inverted ? (255u - n) : n) * 0x010101u);
-            memcpy(&svga->vram[0], &depths[d].pixel, (depths[d].width == 6) ? 4 : 2);
-            wr(dev, RAGE128_CRTC_GEN_CNTL,
-               (gen_save & ~((7u << RAGE128_CRTC_PIX_WIDTH_SHIFT) | RAGE128_CRTC_DISP_REQ_EN_B))
-                   | (depths[d].width << RAGE128_CRTC_PIX_WIDTH_SHIFT) | RAGE128_CRTC_EXT_DISP_EN | RAGE128_CRTC_EN);
-            rage128_vsync_callback(svga);
+                wr(dev, RAGE128_PALETTE_INDEX, 0);
+                for (uint32_t n = 0; n < 256; n++)
+                    wr(dev, RAGE128_PALETTE_DATA, (inverted ? (255u - n) : n) * 0x010101u);
+                memcpy(&svga->vram[start], &depths[d].pixel, depths[d].bytes);
+                wr(dev, RAGE128_CRTC_GEN_CNTL,
+                   (gen_save & ~((7u << RAGE128_CRTC_PIX_WIDTH_SHIFT) | RAGE128_CRTC_DISP_REQ_EN_B))
+                       | (depths[d].width << RAGE128_CRTC_PIX_WIDTH_SHIFT) | RAGE128_CRTC_EXT_DISP_EN | RAGE128_CRTC_EN);
+                wr(dev, RAGE128_CRTC_PITCH, tiled ? (64 / 8 / depths[d].bytes) : 8);
+                wr(dev, RAGE128_CRTC_OFFSET, start);
+                wr(dev, RAGE128_CRTC_OFFSET_CNTL, tiled ? (RAGE128_CRTC_TILE_EN | 19) : 0);
+                rage128_vblank_start(svga);
+                rage128_vsync_callback(svga);
 
-            svga->monitor->mon_changeframecount = 2;
-            svga->displine                      = 0;
-            svga->y_add = svga->x_add = 0;
-            svga->fullchange                    = 2;
-            for (int x = 0; x < 2048; x++)
-                p[x] = 0x5a5a5a5au;
-            svga->memaddr = 0;
-            svga->render(svga);
+                svga->monitor->mon_changeframecount = 2;
+                svga->displine                      = 0;
+                svga->y_add = svga->x_add = 0;
+                svga->fullchange                    = 2;
+                for (int x = 0; x < 2048; x++)
+                    p[x] = 0x5a5a5a5au;
+                svga->memaddr = start;
+                svga->render(svga);
 
-            snprintf(name, sizeof(name), "frame scanout: %s %s ramp, memaddr step", depths[d].name, ramp);
-            check32(name, svga->memaddr, (uint32_t) depths[d].columns * ((depths[d].width == 6) ? 4 : 2));
-            snprintf(name, sizeof(name), "frame scanout: %s %s ramp, pixel 0", depths[d].name, ramp);
-            check32(name, p[0], 0xff000000u | (inverted ? depths[d].inverted : depths[d].identity));
-            for (int x = 0; x < 2048; x++) {
-                uint32_t want = 0x5a5a5a5au;
+                snprintf(name, sizeof(name), "frame scanout: %s %s %s ramp, memaddr step", depths[d].name, layout, ramp);
+                check32(name, svga->memaddr, start + (uint32_t) columns * depths[d].bytes);
+                snprintf(name, sizeof(name), "frame scanout: %s %s %s ramp, pixel 0", depths[d].name, layout, ramp);
+                check32(name, p[0], 0xff000000u | (inverted ? depths[d].inverted : depths[d].identity));
+                for (int x = 0; x < 2048; x++) {
+                    const uint32_t walked = (uint32_t) x * depths[d].bytes;
+                    const uint32_t at     = tiled ? (1024 + r128_tile_off(8 + walked % 64, 3 + walked / 64, 64)) : walked;
+                    uint32_t       want   = 0x5a5a5a5au;
 
-                if ((x == hdisp) || (x == hdisp + 1))
-                    want = 0;
-                else if (x < depths[d].columns)
-                    want = frame_scanout_pixel(svga->vram, depths[d].width, x, inverted);
-                wrong += p[x] != want;
+                    if ((x == hdisp) || (x == hdisp + 1))
+                        want = 0;
+                    else if (x < columns)
+                        want = frame_scanout_pixel(&svga->vram[at], depths[d].width, inverted);
+                    wrong += p[x] != want;
+                }
+                snprintf(name, sizeof(name), "frame scanout: %s %s %s ramp, columns off the ramp", depths[d].name, layout, ramp);
+                check32(name, (uint32_t) wrong, 0);
             }
-            snprintf(name, sizeof(name), "frame scanout: %s %s ramp, columns off the ramp", depths[d].name, ramp);
-            check32(name, (uint32_t) wrong, 0);
-        }
 
+    /* the scan back at the saved offset, linear, reseeded by a vsync while
+       still in an extended mode (a vsync outside one leaves the seed) */
+    wr(dev, RAGE128_CRTC_OFFSET, offset_save);
+    wr(dev, RAGE128_CRTC_OFFSET_CNTL, cntl_save);
+    rage128_vblank_start(svga);
+    rage128_vsync_callback(svga);
     wr(dev, RAGE128_PALETTE_INDEX, 0);
     for (uint32_t n = 0; n < 256; n++)
         wr(dev, RAGE128_PALETTE_DATA, n * 0x010101u);
