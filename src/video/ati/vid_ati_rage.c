@@ -443,7 +443,7 @@ static const device_config_t mach64gtb_config[] = {
         },
         .bios           = { { 0 } }
     },
-    MACH64_RECOMPILER_CONFIG
+    ATI_RECOMPILER_CONFIG
     {
         .name           = "render_threads",
         .description    = "Render threads",
@@ -530,7 +530,7 @@ static const device_config_t mach64gtc_config[] = {
         },
         .bios           = { { 0 } }
     },
-    MACH64_RECOMPILER_CONFIG
+    ATI_RECOMPILER_CONFIG
     {
         .name           = "render_threads",
         .description    = "Render threads",
@@ -668,7 +668,7 @@ static const device_config_t mach64gtc_agp_config[] = {
         },
         .bios           = { { 0 } }
     },
-    MACH64_RECOMPILER_CONFIG
+    ATI_RECOMPILER_CONFIG
     {
         .name           = "render_threads",
         .description    = "Render threads",
@@ -719,7 +719,7 @@ static const device_config_t mach64gtb_onboard_config[] = {
         },
         .bios           = { { 0 } }
     },
-    MACH64_RECOMPILER_CONFIG
+    ATI_RECOMPILER_CONFIG
     {
         .name           = "render_threads",
         .description    = "Render threads",

@@ -151,29 +151,6 @@ typedef struct fifo_entry_t {
 /* The other chips' PLL reference, a 14.318184 MHz crystal. */
 #define MACH64_PLL_REF_HZ 14318184.0
 
-/* Whether gfx3d compiles spans on this host (a span compiler for x86-64 and arm64), so the 3D boards offer their
-   "recompiler" option on exactly the hosts that can act on it. */
-#if defined(__aarch64__) || defined(_M_ARM64) || defined(__x86_64__) || defined(_M_X64)
-#    define MACH64_HAVE_RECOMPILER 1
-/* clang-format off */
-#    define MACH64_RECOMPILER_CONFIG       \
-    {                                      \
-        .name           = "recompiler",    \
-        .description    = "Dynamic recompiler", \
-        .type           = CONFIG_BINARY,   \
-        .default_string = NULL,            \
-        .default_int    = 1,               \
-        .file_filter    = NULL,            \
-        .spinner        = { 0 },           \
-        .selection      = { { 0 } },       \
-        .bios           = { { 0 } }        \
-    },
-/* clang-format on */
-#else
-#    define MACH64_HAVE_RECOMPILER 0
-#    define MACH64_RECOMPILER_CONFIG
-#endif
-
 /* The 3D Rage Pro's register offsets. */
 /* Block 1 (byte offsets in the 1K block below block 0). */
 #define RP1_MPP_CONFIG         0x0c0 /* MPP_CONFIG ... MPP_DATA again */

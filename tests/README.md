@@ -129,6 +129,8 @@ Build `mach64_accel_tests` and `mach64_3d_tests` with `BUILD_TESTING=ON`, then r
 
 `video/ati/vid_ati_idct_test.c` (`ATI.IDCT`) checks a block the Mach64 and the Rage 128 share: the MPEG-2 scans against ISO/IEC 13818-2, the IDCT against the direct two-dimensional sum, and the DVD decoder's authentication port, its sessions, failures and coefficient scramble.
 
+`video/ati/vid_ati_lane_test.c` (`ATI.Lane`) checks the gfx3d lane both chips draw through: its span compiler switch, its open and close, and the display pages a write marks, one that wraps past the end of video memory among them.
+
 # 3dfx Voodoo LOD log2
 
 Build `voodoo_lod_log2_tests` with `BUILD_TESTING=ON`, then run

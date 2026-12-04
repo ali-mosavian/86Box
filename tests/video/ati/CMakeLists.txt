@@ -14,6 +14,7 @@ add_executable(mach64_accel_tests
     vid_ati_mach64_accel_test.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_mach64_2d_blit.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_mach64_gfx3d.c
+    ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_lane.c
     ${PROJECT_SOURCE_DIR}/tests/video/gfx3d/gfx3d_test_host.c
 )
 target_include_directories(mach64_accel_tests PRIVATE
@@ -30,6 +31,7 @@ add_test(NAME Mach64.Accel COMMAND mach64_accel_tests)
 add_executable(mach64_3d_tests
     vid_ati_mach64_3d_test.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_mach64_gfx3d.c
+    ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_lane.c
     ${PROJECT_SOURCE_DIR}/tests/video/gfx3d/gfx3d_test_host.c
 )
 target_include_directories(mach64_3d_tests PRIVATE
@@ -68,8 +70,36 @@ target_include_directories(mach64_busmaster_tests PRIVATE
 )
 add_test(NAME Mach64.BusMaster COMMAND mach64_busmaster_tests)
 
-# The IDCT and authentication port the Mach64 and the Rage 128 share
+# The blocks the Mach64 shares with the Rage 128
+set(ATI_SHARED_SOURCES
+    ../../../src/video/ati/vid_ati_idct.c
+    ../../../src/video/ati/vid_ati_vram.c
+)
+
+# The lane and the page marks
+add_executable(ati_lane_tests
+    vid_ati_lane_test.c
+    ../../../src/video/ati/vid_ati_lane.c
+    ../../../src/video/ati/vid_ati_vram.c
+    ${PROJECT_SOURCE_DIR}/tests/video/gfx3d/gfx3d_test_host.c
+    ${PROJECT_SOURCE_DIR}/src/thread.cpp
+)
+target_include_directories(ati_lane_tests PRIVATE
+    ${PROJECT_SOURCE_DIR}/src/include
+    ${PROJECT_SOURCE_DIR}/src/cpu
+    ${PROJECT_BINARY_DIR}/src/include
+    $<TARGET_PROPERTY:gfx3d,INCLUDE_DIRECTORIES>
+)
+target_compile_definitions(ati_lane_tests PRIVATE $<TARGET_PROPERTY:gfx3d,COMPILE_DEFINITIONS>)
+target_link_libraries(ati_lane_tests PRIVATE gfx3d Threads::Threads)
+if(UNIX)
+    target_link_libraries(ati_lane_tests PRIVATE m)
+endif()
+add_test(NAME ATI.Lane COMMAND ati_lane_tests)
+
+# The IDCT and authentication port
 add_executable(ati_idct_tests vid_ati_idct_test.c ../../../src/video/ati/vid_ati_idct.c)
+target_include_directories(ati_idct_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/include)
 add_test(NAME ATI.IDCT COMMAND ati_idct_tests)
 if(UNIX)
     target_link_libraries(ati_idct_tests PRIVATE m)
@@ -87,7 +117,7 @@ if(UNIX)
 endif()
 
 foreach(target mach64_accel_tests mach64_3d_tests mach64_busmaster_tests)
-    target_sources(${target} PRIVATE ../../../src/video/ati/vid_ati_mach64_idct.c ../../../src/video/ati/vid_ati_idct.c)
+    target_sources(${target} PRIVATE ../../../src/video/ati/vid_ati_mach64_idct.c ${ATI_SHARED_SOURCES})
     if(UNIX)
         target_link_libraries(${target} PRIVATE m)
     endif()

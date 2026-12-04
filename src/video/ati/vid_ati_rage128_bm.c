@@ -123,9 +123,7 @@ bm_vram_store(rage128_t *dev, uint32_t a, const uint8_t *src, uint32_t len)
             run = len;
         rage128_vram_reads(dev, a, run);
         memcpy(&svga->vram[a], src, run);
-        for (uint32_t o = 0; o < run; o += 0x1000u)
-            svga->changedvram[(a + o) >> 12] = svga->monitor->mon_changeframecount;
-        svga->changedvram[(a + run - 1u) >> 12] = svga->monitor->mon_changeframecount;
+        ati_mark_changed(svga, dev->vram_mask, a, run);
         rage128_vram_written(dev, a, run);
         a += run;
         src += run;
