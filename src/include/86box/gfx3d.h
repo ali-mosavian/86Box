@@ -1515,7 +1515,8 @@ typedef enum gfx3d_cursor_kind_t {
 /* A cursor of width x height pixels at screen pixel (x, y), its rows in buffer: pixels of its kind; AND_XOR rows of
    width AND bits then width XOR bits, each byte's bit 7 first; PAIRS rows of 2 bits a pixel, four to a byte from its
    bit 0 up, or with nibbles two to a byte in its low nibble (the ATI Mach64's packed 4 bpp). Pixel (i, j) covers
-   screen pixel (x + i, y + j). */
+   screen pixel (x + i, y + j): line columns ((x + i) << x_shift) to ((x + i + 1) << x_shift) - 1, each composed from
+   its own d, as a display that shows each pixel 2^x_shift times; x, width, left and right are in pixels. */
 typedef struct gfx3d_cursor_t {
     gfx3d_cursor_kind_t kind;
     int                 x, y;
@@ -1525,6 +1526,7 @@ typedef struct gfx3d_cursor_t {
     int                 inverts;      /* MASKED: a clear alpha bit with a colour not 0 XORs the colour onto d */
     int                 widen_repeat; /* MASKED: each channel (v << 3) | (v >> 2), its top bits repeated below it */
     int                 nibbles;      /* PAIRS */
+    unsigned int        x_shift;      /* each pixel covers 2^x_shift columns of the line */
 } gfx3d_cursor_t;
 
 /* Video controls of a 4:2:2 overlay ahead of its matrix, in 4096ths: Y' = (Y - 16) * contrast / 4096 +
