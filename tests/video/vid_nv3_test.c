@@ -77,6 +77,30 @@ test_card_bus_timing(void)
     }
 }
 
+/* A host access to BAR0 or BAR1 waits for the bus once, for its size, at the timings 86Box works out from the
+   board's, as svga charges 86Box's other cards: a dword through BAR1 is one access, not four bytes. */
+static void
+test_card_bus_wait(void)
+{
+    static const nv3_rig_bus_t bus = { .read_b  = 11, .read_w  = 13, .read_l  = 17,
+                                       .write_b = 3,  .write_w = 5,  .write_l = 7 };
+    static const uint32_t offset[] = { PGRAPH_INVALID_EN, 0x100000 }; /* a BAR0 register, BAR1 video memory */
+    nv3_rig_t            *r        = nv3_rig_create(NV3_RIG_RIVA128, MB4, 0);
+
+    nv3_rig_set_bus(r, &bus);
+    for (unsigned bar = 0; bar < 2; bar++)
+        for (unsigned size = 1; size <= 4; size *= 2) {
+            const int read_timing  = size == 4 ? bus.read_l : size == 2 ? bus.read_w : bus.read_b;
+            const int write_timing = size == 4 ? bus.write_l : size == 2 ? bus.write_w : bus.write_b;
+            const int read_clocks  = nv3_rig_bus_wait(r, bar, 0, offset[bar], size);
+            const int write_clocks = nv3_rig_bus_wait(r, bar, 1, offset[bar], size);
+            CHECK(read_clocks == read_timing && write_clocks == write_timing,
+                  "BAR%u %u-byte read and write wait %d and %d clocks, not %d and %d", bar, size, read_clocks,
+                  write_clocks, read_timing, write_timing);
+        }
+    nv3_rig_destroy(r);
+}
+
 /* NVIDIA 3.37 takes the host bus from strap bit 5 (envytools: 1 AGP) and, on AGP, writes AGP_COMMAND through
    MMIO 184Ch; strap bit 3 on the RIVA 128ZX gives PCI ID 0019h, so Creative's 0018h board has it clear. The board
    signals AGP 2x (The Retro Web), which the RIVA 128ZX takes from strap bit 9. */
@@ -1966,6 +1990,7 @@ typedef struct {
 static const test_t card_tests[] = {
     { "probe reads",                  test_card_probe_reads                       },
     { "bus timing",                   test_card_bus_timing                        },
+    { "bus wait",                     test_card_bus_wait                          },
     { "CT6730 AGP",                   test_card_ct6730_agp                        },
     { "BIOS memory config",           test_card_bios_memory_config                },
     { "driver init idle",             test_card_driver_init_idle                  },

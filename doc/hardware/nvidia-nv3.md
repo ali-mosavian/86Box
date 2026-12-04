@@ -214,6 +214,10 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
 - Host accesses to video memory are priced by the board's bus (86Box's video timings): the PCI RIVA 128 and
   RIVA 128ZX in PCI clocks, Creative's AGP CT6730 in AGP clocks (`VIDEO_AGP`, as 86Box's other AGP cards), chosen
   by the AGP capability (`pci_agp_version`). The CT6730 was priced in PCI clocks before, twice as long.
+- BAR0 and BAR1 accesses wait for the bus too: once an access, at the timing of its size. Before, only the `A0000h`
+  window waited, and BAR0 and BAR1 cost the CPU nothing. BAR1 gives word and dword accesses handlers of their own,
+  so each is one bus access, not its bytes. The mappings' handlers wait; replays call the ones below them. Guest
+  timing changed with it on every board.
 - PGRAPH's work takes a pixel a core clock, and the core runs from MPLL
   (`core_from_mpll`): the BIOSes program no other core PLL (ELSA `1C40Eh`,
   100.2 MHz; Creative's CT6730 `1920Bh`, 95.0 MHz). Before, a fixed

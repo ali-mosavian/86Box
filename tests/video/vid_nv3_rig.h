@@ -42,7 +42,8 @@ nv3_rig_t *nv3_rig_create_charging(nv3_rig_board_t board);
 void       nv3_rig_destroy(nv3_rig_t *rig);
 void       nv3_rig_reset(nv3_rig_t *rig); /* PCIRST#, as a warm restart asserts it through the chipset */
 
-/* Accesses of size 1, 2 or 4 bytes, aligned to their size. */
+/* Accesses of size 1, 2 or 4 bytes, aligned to their size, made as 86Box's memory makes them: the BAR's handler of
+   that size, or else its narrower handlers in address order. */
 uint32_t nv3_rig_read(nv3_rig_t *rig, uint32_t offset, unsigned size); /* BAR0 */
 void     nv3_rig_write(nv3_rig_t *rig, uint32_t offset, uint32_t value, unsigned size);
 uint32_t nv3_rig_bar1_read(nv3_rig_t *rig, uint32_t offset, unsigned size);
@@ -91,6 +92,17 @@ unsigned nv3_rig_core_depth(const nv3_rig_t *rig);
 
 /* Whether the board gave the host 86Box's AGP access timings (VIDEO_AGP) rather than the PCI ones. */
 int nv3_rig_agp_timings(const nv3_rig_t *rig);
+
+/* The CPU clocks a host access to the card waits for the bus, by size, as 86Box works them out from the board's
+   timings; a rig starts with none. */
+typedef struct {
+    int read_b, read_w, read_l;
+    int write_b, write_w, write_l;
+} nv3_rig_bus_t;
+void nv3_rig_set_bus(nv3_rig_t *rig, const nv3_rig_bus_t *bus);
+/* One access of `size` bytes at `offset` in BAR0 or BAR1 (`bar`), a read or a write of 0: the CPU clocks it waited
+   for the bus. */
+int  nv3_rig_bus_wait(nv3_rig_t *rig, unsigned bar, int write, uint32_t offset, unsigned size);
 
 /* The X8R8G8B8 a raw pixel of the screen shows; the svga core's tables show 15 and 16 bpp pixels as these. */
 #define NV3_RIG_SHOWN_15(pixel) (0x500000u | (pixel))

@@ -80,49 +80,59 @@ nv3_rig_reset(nv3_rig_t *rig)
     rig->info.reset(rig->d);
 }
 
+/* An access as mem.c makes it on a mapping: the handler of its size, else two of half the size, in address order. */
+static uint32_t
+rig_map_read(const mem_mapping_t *map, uint32_t addr, unsigned size)
+{
+    if (size == 4 && map->read_l)
+        return map->read_l(addr, map->priv);
+    if (size == 1)
+        return map->read_b(addr, map->priv);
+    if (size == 2 && map->read_w)
+        return map->read_w(addr, map->priv);
+    const unsigned half = size / 2;
+    const uint32_t low  = rig_map_read(map, addr, half);
+    return low | (rig_map_read(map, addr + half, half) << (8 * half));
+}
+
+static void
+rig_map_write(const mem_mapping_t *map, uint32_t addr, uint32_t value, unsigned size)
+{
+    if (size == 4 && map->write_l)
+        map->write_l(addr, value, map->priv);
+    else if (size == 2 && map->write_w)
+        map->write_w(addr, (uint16_t) value, map->priv);
+    else if (size == 1)
+        map->write_b(addr, (uint8_t) value, map->priv);
+    else {
+        const unsigned half = size / 2;
+        rig_map_write(map, addr, value, half);
+        rig_map_write(map, addr + half, value >> (8 * half), half);
+    }
+}
+
 uint32_t
 nv3_rig_read(nv3_rig_t *rig, uint32_t offset, unsigned size)
 {
-    mem_mapping_t *map  = &rig->d->mmio;
-    const uint32_t addr = rig->d->bar[0] + offset;
-
-    return size == 4 ? map->read_l(addr, map->priv) : size == 2 ? map->read_w(addr, map->priv)
-                                                                : map->read_b(addr, map->priv);
+    return rig_map_read(&rig->d->mmio, rig->d->bar[0] + offset, size);
 }
 
 void
 nv3_rig_write(nv3_rig_t *rig, uint32_t offset, uint32_t value, unsigned size)
 {
-    mem_mapping_t *map  = &rig->d->mmio;
-    const uint32_t addr = rig->d->bar[0] + offset;
-
-    if (size == 4)
-        map->write_l(addr, value, map->priv);
-    else if (size == 2)
-        map->write_w(addr, (uint16_t) value, map->priv);
-    else
-        map->write_b(addr, (uint8_t) value, map->priv);
+    rig_map_write(&rig->d->mmio, rig->d->bar[0] + offset, value, size);
 }
 
-/* BAR1 takes bytes; wider accesses are their bytes in order. */
 uint32_t
 nv3_rig_bar1_read(nv3_rig_t *rig, uint32_t offset, unsigned size)
 {
-    mem_mapping_t *map   = &rig->d->linear;
-    uint32_t       value = 0;
-
-    for (unsigned i = 0; i < size; i++)
-        value |= (uint32_t) map->read_b(rig->d->bar[1] + offset + i, map->priv) << (8 * i);
-    return value;
+    return rig_map_read(&rig->d->linear, rig->d->bar[1] + offset, size);
 }
 
 void
 nv3_rig_bar1_write(nv3_rig_t *rig, uint32_t offset, uint32_t value, unsigned size)
 {
-    mem_mapping_t *map = &rig->d->linear;
-
-    for (unsigned i = 0; i < size; i++)
-        map->write_b(rig->d->bar[1] + offset + i, (uint8_t) (value >> (8 * i)), map->priv);
+    rig_map_write(&rig->d->linear, rig->d->bar[1] + offset, value, size);
 }
 
 uint8_t
@@ -244,6 +254,35 @@ int
 nv3_rig_agp_timings(const nv3_rig_t *rig)
 {
     return rig->video_bus == VIDEO_AGP;
+}
+
+void
+nv3_rig_set_bus(nv3_rig_t *rig, const nv3_rig_bus_t *bus)
+{
+    monitor_t *m = rig->d->svga.monitor;
+
+    m->mon_video_timing_read_b  = bus->read_b;
+    m->mon_video_timing_read_w  = bus->read_w;
+    m->mon_video_timing_read_l  = bus->read_l;
+    m->mon_video_timing_write_b = bus->write_b;
+    m->mon_video_timing_write_w = bus->write_w;
+    m->mon_video_timing_write_l = bus->write_l;
+}
+
+int
+nv3_rig_bus_wait(nv3_rig_t *rig, unsigned bar, int write, uint32_t offset, unsigned size)
+{
+    const int start = nv_test_bus_clocks();
+
+    if (bar == 0 && write)
+        nv3_rig_write(rig, offset, 0, size);
+    else if (bar == 0)
+        nv3_rig_read(rig, offset, size);
+    else if (write)
+        nv3_rig_bar1_write(rig, offset, 0, size);
+    else
+        nv3_rig_bar1_read(rig, offset, size);
+    return nv_test_bus_clocks() - start;
 }
 
 unsigned

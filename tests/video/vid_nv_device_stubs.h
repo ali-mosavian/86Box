@@ -31,8 +31,12 @@ extern unsigned nv_test_lut_lookups; /* svga_lookup_lut_ram calls */
 extern int      nv_test_core_bpp; /* the depth svga_recalctimings last picked the renderer by */
 extern int      nv_test_video_bus; /* the bus type of the timings the card last gave video_inform; -1: none */
 
-/* Back to time 0 with no timers, no system memory contents and no reads logged. */
+/* Back to time 0 with no timers, no system memory contents, no reads logged, no CPU clocks charged and no bus
+   timings. */
 void nv_test_reset(void);
+
+/* The CPU clocks the card's bus accesses have charged since the reset. */
+int nv_test_bus_clocks(void);
 
 /* Runs the timers due up to `ns`, each at its time, then sets the time to `ns`. */
 void nv_test_run_to(uint64_t ns);

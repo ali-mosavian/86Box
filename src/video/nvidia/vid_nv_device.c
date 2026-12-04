@@ -28,6 +28,39 @@ static const video_timings_t nv_timings_pci = { .type = VIDEO_PCI, .write_b = 2,
 static const video_timings_t nv_timings_agp = { .type = VIDEO_AGP, .write_b = 2, .write_w = 2,
                                                 .write_l = 1, .read_b = 20, .read_w = 20, .read_l = 21 };
 
+/* A host access holds the CPU for one bus access of its size, at the timings 86Box works out from the board's (as svga
+   charges 86Box's other cards). Only the mappings' handlers wait: replays call the handlers below them. */
+static void
+nv_bus_wait(const nv_t *d, int write, unsigned size)
+{
+    const monitor_t *m = d->svga.monitor;
+
+    if (write)
+        cycles -= (size == 4) ? m->mon_video_timing_write_l
+                              : (size == 2) ? m->mon_video_timing_write_w : m->mon_video_timing_write_b;
+    else
+        cycles -= (size == 4) ? m->mon_video_timing_read_l
+                              : (size == 2) ? m->mon_video_timing_read_w : m->mon_video_timing_read_b;
+}
+
+/* A wider access on handlers that take bytes: its bytes in address order, as mem.c splits it. */
+static uint32_t
+nv_bus_read_bytes(uint8_t (*readb)(uint32_t addr, void *priv), uint32_t addr, unsigned size, void *priv)
+{
+    uint32_t value = 0;
+    for (unsigned i = 0; i < size; i++)
+        value |= (uint32_t) readb(addr + i, priv) << (8 * i);
+    return value;
+}
+
+static void
+nv_bus_write_bytes(void (*writeb)(uint32_t addr, uint8_t value, void *priv), uint32_t addr, uint32_t value,
+                   unsigned size, void *priv)
+{
+    for (unsigned i = 0; i < size; i++)
+        writeb(addr + i, (uint8_t) (value >> (8 * i)), priv);
+}
+
 /* A host access looks at VRAM or the engines, or changes them, once the stream data PGRAPH holds is drawn; a write
    to a channel's FIFO only queues a method, which settles it if it must. */
 static void
@@ -142,36 +175,42 @@ nv_bar0_write_lanes(nv_t *d, uint32_t addr, uint32_t value, unsigned size)
 static uint8_t
 nv_bar0_lanes_readb(uint32_t addr, void *priv)
 {
+    nv_bus_wait(priv, 0, 1);
     return nv_bar0_read_lanes(priv, addr, 1);
 }
 
 static uint16_t
 nv_bar0_lanes_readw(uint32_t addr, void *priv)
 {
+    nv_bus_wait(priv, 0, 2);
     return nv_bar0_read_lanes(priv, addr, 2);
 }
 
 static uint32_t
 nv_bar0_lanes_readl(uint32_t addr, void *priv)
 {
+    nv_bus_wait(priv, 0, 4);
     return nv_bar0_read_lanes(priv, addr, 4);
 }
 
 static void
 nv_bar0_lanes_writeb(uint32_t addr, uint8_t value, void *priv)
 {
+    nv_bus_wait(priv, 1, 1);
     nv_bar0_write_lanes(priv, addr, value, 1);
 }
 
 static void
 nv_bar0_lanes_writew(uint32_t addr, uint16_t value, void *priv)
 {
+    nv_bus_wait(priv, 1, 2);
     nv_bar0_write_lanes(priv, addr, value, 2);
 }
 
 static void
 nv_bar0_lanes_writel(uint32_t addr, uint32_t value, void *priv)
 {
+    nv_bus_wait(priv, 1, 4);
     nv_bar0_write_lanes(priv, addr, value, 4);
 }
 
@@ -225,6 +264,91 @@ nv4_bar1_writeb(uint32_t addr, uint8_t value, void *priv)
         always_log("NV MMIO W BAR1 off=%08x size=1 value=%02x\n", bar_offset, value);
     nv_trace_access(d->inputs, NV_TRACE_BAR1, 1, bar_offset, 1, value);
     nv_bar1_write(d, bar_offset, value);
+}
+
+/* The mappings of BAR0 (registers of chips that take whole registers) and BAR1: each access waits for the bus once. */
+static uint8_t
+nv4_bar0_bus_readb(uint32_t addr, void *priv)
+{
+    nv_bus_wait(priv, 0, 1);
+    return nv4_bar0_readb(addr, priv);
+}
+
+static uint16_t
+nv4_bar0_bus_readw(uint32_t addr, void *priv)
+{
+    nv_bus_wait(priv, 0, 2);
+    return (uint16_t) nv_bus_read_bytes(nv4_bar0_readb, addr, 2, priv);
+}
+
+static uint32_t
+nv4_bar0_bus_readl(uint32_t addr, void *priv)
+{
+    nv_bus_wait(priv, 0, 4);
+    return nv4_bar0_readl(addr, priv);
+}
+
+static void
+nv4_bar0_bus_writeb(uint32_t addr, uint8_t value, void *priv)
+{
+    nv_bus_wait(priv, 1, 1);
+    nv4_bar0_writeb(addr, value, priv);
+}
+
+static void
+nv4_bar0_bus_writew(uint32_t addr, uint16_t value, void *priv)
+{
+    nv_bus_wait(priv, 1, 2);
+    nv_bus_write_bytes(nv4_bar0_writeb, addr, value, 2, priv);
+}
+
+static void
+nv4_bar0_bus_writel(uint32_t addr, uint32_t value, void *priv)
+{
+    nv_bus_wait(priv, 1, 4);
+    nv4_bar0_writel(addr, value, priv);
+}
+
+static uint8_t
+nv4_bar1_bus_readb(uint32_t addr, void *priv)
+{
+    nv_bus_wait(priv, 0, 1);
+    return nv4_bar1_readb(addr, priv);
+}
+
+static uint16_t
+nv4_bar1_bus_readw(uint32_t addr, void *priv)
+{
+    nv_bus_wait(priv, 0, 2);
+    return (uint16_t) nv_bus_read_bytes(nv4_bar1_readb, addr, 2, priv);
+}
+
+static uint32_t
+nv4_bar1_bus_readl(uint32_t addr, void *priv)
+{
+    nv_bus_wait(priv, 0, 4);
+    return nv_bus_read_bytes(nv4_bar1_readb, addr, 4, priv);
+}
+
+static void
+nv4_bar1_bus_writeb(uint32_t addr, uint8_t value, void *priv)
+{
+    nv_bus_wait(priv, 1, 1);
+    nv4_bar1_writeb(addr, value, priv);
+}
+
+static void
+nv4_bar1_bus_writew(uint32_t addr, uint16_t value, void *priv)
+{
+    nv_bus_wait(priv, 1, 2);
+    nv_bus_write_bytes(nv4_bar1_writeb, addr, value, 2, priv);
+}
+
+static void
+nv4_bar1_bus_writel(uint32_t addr, uint32_t value, void *priv)
+{
+    nv_bus_wait(priv, 1, 4);
+    nv_bus_write_bytes(nv4_bar1_writeb, addr, value, 4, priv);
 }
 
 /* Every host-side input recorded with NV_TRACE_RECORD enters through these. */
@@ -579,10 +703,10 @@ nv_device_init(const device_t *info, const nv_chip_t *chip)
         mem_mapping_add(&d->mmio, 0, 0, nv_bar0_lanes_readb, nv_bar0_lanes_readw, nv_bar0_lanes_readl,
                         nv_bar0_lanes_writeb, nv_bar0_lanes_writew, nv_bar0_lanes_writel, NULL, MEM_MAPPING_EXTERNAL, d);
     else
-        mem_mapping_add(&d->mmio, 0, 0, nv4_bar0_readb, NULL, nv4_bar0_readl, nv4_bar0_writeb, NULL, nv4_bar0_writel,
-                        NULL, MEM_MAPPING_EXTERNAL, d);
-    mem_mapping_add(&d->linear, 0, 0, nv4_bar1_readb, NULL, NULL, nv4_bar1_writeb, NULL, NULL,
-                    NULL, MEM_MAPPING_EXTERNAL, d);
+        mem_mapping_add(&d->mmio, 0, 0, nv4_bar0_bus_readb, nv4_bar0_bus_readw, nv4_bar0_bus_readl,
+                        nv4_bar0_bus_writeb, nv4_bar0_bus_writew, nv4_bar0_bus_writel, NULL, MEM_MAPPING_EXTERNAL, d);
+    mem_mapping_add(&d->linear, 0, 0, nv4_bar1_bus_readb, nv4_bar1_bus_readw, nv4_bar1_bus_readl, nv4_bar1_bus_writeb,
+                    nv4_bar1_bus_writew, nv4_bar1_bus_writel, NULL, MEM_MAPPING_EXTERNAL, d);
     pci_add_card((info->flags & DEVICE_AGP) ? PCI_ADD_AGP : PCI_ADD_NORMAL, nv4_config_read, nv4_config_write, d,
                  &d->slot);
     nv_device_update_mappings(d);

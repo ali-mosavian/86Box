@@ -182,6 +182,12 @@ window in `102h`, `104h` and `106h`, as in its packed modes.
   the board has an AGP capability (`pci_agp_version`). They were priced in PCI clocks before, twice as long;
   XP's in-box miniport on the GeForce2 GTS clears 4 MB through the banked `A0000h` window with byte writes at
   start-up (64 banks of 64 KB at 4.37 ms each). Guest timing changed with it on every AGP board.
+- BAR0 and BAR1 accesses wait for the bus too: once an access, at the timing of its size. Before, only the `A0000h`
+  window waited, and BAR0 and BAR1 cost the CPU nothing: on a P2-300 at 66 MHz a dword written through BAR1 took
+  1.25 CPU clocks and a BAR0 read 1 (RDTSC from a bare-metal boot floppy), faster than AGP 1x can carry. Now they
+  take 5.25 and 95. BAR1, and BAR0 on chips that take whole registers, give word and dword accesses handlers of
+  their own, so each is one bus access, not its bytes. The mappings' handlers wait; replays call the ones below
+  them. Guest timing changed with it on every board.
 - CR19, CR25 and CR2D extend the start address, offset and timings
   (`crtc_timing_extensions`), as on NV4 and NV5. Without them the 1280×1024
   modes drew 1280×200 and the 1600×1200 modes 1600×176. The start address
