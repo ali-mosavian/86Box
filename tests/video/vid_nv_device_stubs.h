@@ -8,9 +8,10 @@
  *
  *          The 86Box services an NVIDIA device needs, for tests that run
  *          a whole device: a CPU clock of 1 GHz, so that a cycle is a
- *          nanosecond, timers the test runs, system memory with a log of
- *          the device's reads, the interrupt line, memory mappings and
- *          an SVGA core that keeps its registers and timings.
+ *          nanosecond, a PCI clock of 30 ns and an AGP clock of 15 ns,
+ *          timers the test runs, system memory with a log of the
+ *          device's reads, the interrupt line, memory mappings and an
+ *          SVGA core that keeps its registers and timings.
  */
 #ifndef VID_NV_DEVICE_STUBS_H
 #define VID_NV_DEVICE_STUBS_H
@@ -31,8 +32,8 @@ extern unsigned nv_test_lut_lookups; /* svga_lookup_lut_ram calls */
 extern int      nv_test_core_bpp; /* the depth svga_recalctimings last picked the renderer by */
 extern int      nv_test_video_bus; /* the bus type of the timings the card last gave video_inform; -1: none */
 
-/* Back to time 0 with no timers, no system memory contents, no reads logged, no CPU clocks charged and no bus
-   timings. */
+/* Back to time 0 with no timers, no system memory contents, no reads logged, no CPU clocks charged, no host access
+   timings, and the bus clocks above. */
 void nv_test_reset(void);
 
 /* The CPU clocks the card's bus accesses have charged since the reset. */

@@ -575,6 +575,29 @@ nv_pfifo_user_read(nv_t *d, uint32_t addr, int completes)
     return 0;
 }
 
+/* The DMA target of the pushbuffer object of channel `channel`, from CACHE1 when it is the active one. */
+static unsigned
+nv4_fifo_pushbuffer_target(nv_t *d, unsigned channel)
+{
+    const nv_fifo_t *fifo     = &d->fifo;
+    const int        active   = channel == (fifo->push1 & d->channel_mask) && (fifo->push1 & 0x100);
+    const uint32_t   instance = active ? fifo->dma_instance
+                                       : nv_ramin_readl(d, nv4_ramfc_offset(fifo, channel) + 8 +
+                                                           (d->chip->fifo_reference ? 4 : 0)) & 0xffff;
+    return (nv_ramin_readl(d, instance << 4) >> 16) & 3;
+}
+
+/* The pusher takes the `bytes` a PUT write posts once the bus has carried them; a PUT behind the last one follows a
+   jump back to the pushbuffer's start. Until the DMA timer expires PFIFO waits (nv_pfifo_service); words that take no
+   bus are taken when it next runs. */
+static void
+nv4_fifo_kick(nv_t *d, unsigned target, uint32_t bytes)
+{
+    const uint64_t delay = nv_bus_master(d, target, bytes);
+    if (delay || !timer_is_enabled(&d->dma_event))
+        timer_set_delay_u64(&d->dma_event, delay);
+}
+
 void
 nv_pfifo_user_write(nv_t *d, uint32_t addr, uint32_t value)
 {
@@ -585,14 +608,16 @@ nv_pfifo_user_write(nv_t *d, uint32_t addr, uint32_t value)
     if (!(fifo->channel_mode & (1u << channel))) {
         nv4_fifo_pio_write(d, channel, addr & 0xfffc, value);
     } else if ((addr & 0x1fff) == 0x40) {
+        const uint32_t put    = value & ~3u;
+        const int      active = channel == (fifo->push1 & d->channel_mask) && (fifo->push1 & 0x100);
+        const uint32_t ramfc  = nv4_ramfc_offset(fifo, channel);
+        const uint32_t posted = active ? fifo->dma_put : nv_ramin_readl(d, ramfc) & ~3u;
         fifo->pending |= 1u << channel;
-        if (channel == (fifo->push1 & d->channel_mask) && (fifo->push1 & 0x100))
-            fifo->dma_put = value & ~3u;
+        if (active)
+            fifo->dma_put = put;
         else
-            nv4_ramfc_writel(d, nv4_ramfc_offset(fifo, channel), value & ~3u);
-        /* A posted PUT becomes visible to the DMA pusher at its next service event. */
-        if (!timer_is_enabled(&d->dma_event))
-            timer_set_delay_u64(&d->dma_event, NV4_PFIFO_DMA_POST_DELAY);
+            nv4_ramfc_writel(d, ramfc, put);
+        nv4_fifo_kick(d, nv4_fifo_pushbuffer_target(d, channel), put >= posted ? put - posted : put);
     }
 }
 

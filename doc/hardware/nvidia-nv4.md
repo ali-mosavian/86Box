@@ -338,6 +338,9 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   take 5.25 and 95. BAR1, and BAR0 on chips that take whole registers, give word and dword accesses handlers of
   their own, so each is one bus access, not its bytes. The mappings' handlers wait; replays call the ones below
   them. Guest timing changed with it on every board.
+- The DMA pusher takes the words a PUT write posts once the bus has carried them, at the board's bus and the AGP
+  rate `AGP_COMMAND` enables ([bus](nvidia-nv15-bus.md#model-choices)). Before, it started 2 µs after any PUT
+  write. Replays stay bit-exact: only the time the pusher starts changed.
 - The overlay (`pvideo`, `nv4_pvideo`) shows the buffer handed over last, from the next frame, until another is, whatever
   a driver writes to OE_STATE bit 24 meanwhile: 3.68 on Win98 uses buffer 1 alone and clears the bit in its interrupt
   handler before it hands the buffer over again (traced). Taken from the bit, a frame that started in between showed

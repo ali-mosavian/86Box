@@ -1369,6 +1369,13 @@ these choices where no NV15 measurement exists:
   take 5.25 and 95. BAR1, and BAR0 on chips that take whole registers, give word and dword accesses handlers of
   their own, so each is one bus access, not its bytes. The mappings' handlers wait; replays call the ones below
   them. Guest timing changed with it on every board.
+- The DMA pusher takes the words a PUT write posts once the bus has carried them, timed as a bus master on the
+  board's bus. AGP transactions, at the rate `AGP_COMMAND` enables, queue their requests: a transfer waits 3 AGP
+  clocks, then moves 4 bytes a clock times the rate. PCI transactions, and an AGP target's with AGP off, move 32
+  bytes each (the fetch size NVIDIA's Windows 98 drivers set in `DMA_FETCH`) in 3 clocks plus one a dword; on an AGP
+  board at the AGP clock. The 3 clocks are 86Box's count for an access that does not burst. PUT writes share the bus,
+  one after another. Before, the pusher started 2 µs after any PUT write: 256 bytes now take 0.53 µs at AGP 2x and
+  2.6 µs at PCI 33 MHz. Replays stay bit-exact: only the time the pusher starts changed.
 - PCI: COMMAND resets to `0003h` and keeps only bits 2:0. STATUS is
   read-only. The ROM BAR resets to `000C0001h` (enabled at `C0000h`).
   MIN_GNT and MAX_LAT read 0. Subsystem IDs always come from ROM `54h`.

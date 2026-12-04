@@ -298,16 +298,13 @@ test_pfifo_pio_channel_dma_ctl_valid(void)
     nv3_rig_destroy(r);
 }
 
-/* nouveau (Linux 2.6.32 and 3.2) and xf86-video-nv write a linear pushbuffer object's PTE with bit 1 (writable) and bit
-   0 (present) clear, and their DMA channels run on the hardware: the pusher reads a linear object without looking at
-   the present bit. Here a channel 0 in DMA mode, its pushbuffer in system memory at 1000h (PCI), binds a ROP object
-   and sets its ROP. */
+/* Channel 0 in DMA mode, as nouveau and xf86-video-nv set one up: RAMHT at PRAMIN 10000h with handle 1004h a ROP
+   object, and the pushbuffer a linear object (flags `flags`, its page table entry `pte`) over 4 KB of system memory at
+   1000h holding `count` words. The board masters the bus; PUT is still 0. */
 static void
-test_pfifo_linear_pushbuffer_pte(void)
+dma_channel(nv3_rig_t *r, uint32_t flags, uint32_t pte, const uint32_t *words, unsigned count)
 {
-    nv3_rig_t *r      = tnt_rig();
-    uint8_t   *system = nv3_rig_system(r);
-    const uint32_t words[] = { 0x00040000, 0x1004, 0x00040300, 0xab };
+    uint8_t *system = nv3_rig_system(r);
 
     nv3_rig_config_write(r, 0x04, 0x0007, 2);
     wr(r, PMC_ENABLE, 0xffffffff);
@@ -316,11 +313,11 @@ test_pfifo_linear_pushbuffer_pte(void)
     wr(r, 0x700000 + 0x10000 + slot * 8, 0x1004);
     wr(r, 0x700000 + 0x10000 + slot * 8 + 4, 0x80000000u | (1u << 16) | (0x14800 >> 4));
     wr(r, 0x700000 + 0x14800, 0x43);
-    wr(r, 0x700000 + 0x14900, 0x0002303d); /* PCI, page table present, linear */
+    wr(r, 0x700000 + 0x14900, flags);
     wr(r, 0x700000 + 0x14904, 0xfff);
-    wr(r, 0x700000 + 0x14908, 0x00001002); /* writable, present clear, as nouveau writes it */
-    wr(r, 0x700000 + 0x1490c, 0x00001002);
-    for (unsigned i = 0; i < 16; i++)
+    wr(r, 0x700000 + 0x14908, pte);
+    wr(r, 0x700000 + 0x1490c, pte);
+    for (unsigned i = 0; i < count * 4; i++)
         system[0x1000 + i] = (uint8_t) (words[i / 4] >> (8 * (i % 4)));
     wr(r, tnt->ctx_control, 0x10010000);
     wr(r, 0x400720, 1);
@@ -331,11 +328,99 @@ test_pfifo_linear_pushbuffer_pte(void)
     wr(r, 0x3250, 1);
     wr(r, NV4_PFIFO_CACHE1_PUSH0, 1);
     wr(r, NV4_PFIFO_CACHES, 1);
+}
+
+/* nouveau (Linux 2.6.32 and 3.2) and xf86-video-nv write a linear pushbuffer object's PTE with bit 1 (writable) and bit
+   0 (present) clear, and their DMA channels run on the hardware: the pusher reads a linear object without looking at
+   the present bit. Here the channel binds the ROP object and sets its ROP from a PCI pushbuffer. */
+static void
+test_pfifo_linear_pushbuffer_pte(void)
+{
+    nv3_rig_t     *r       = tnt_rig();
+    const uint32_t words[] = { 0x00040000, 0x1004, 0x00040300, 0xab };
+
+    dma_channel(r, 0x0002303d, 0x00001002, words, 4); /* PCI, page table present, linear; PTE as nouveau writes it */
     wr(r, 0x800040, 16);
     nv3_rig_run_to(r, nv3_rig_now(r) + 1000000);
     CHECK(!(rd(r, 0x2100) & 0x00010000), "PFIFO_INTR %08x: DMA_PTE", rd(r, 0x2100));
     CHECK(rd(r, 0x3244) == 16, "DMA_GET %x", rd(r, 0x3244));
     CHECK(rd(r, 0x400604) == 0xab, "ROP %02x", rd(r, 0x400604));
+    nv3_rig_destroy(r);
+}
+
+/* 256 bytes of pushbuffer: the ROP object's bind, then 31 ROPs, the last 3Eh. */
+#define PUSH_WORDS 64
+
+static void
+rop_pushbuffer(uint32_t *words)
+{
+    words[0] = 0x00040000;
+    words[1] = 0x1004;
+    for (unsigned i = 2; i < PUSH_WORDS; i += 2) {
+        words[i]     = 0x00040300;
+        words[i + 1] = i;
+    }
+}
+
+/* The pusher takes the words a PUT write posts once the bus has carried them, at the board's bus and what AGP_COMMAND
+   enables. AGP transactions queue their requests: a transfer waits 3 AGP clocks, then moves 4 bytes a clock times the
+   rate. PCI transactions, and an AGP target's with AGP off, move 32 bytes each in 3 clocks plus one a dword (the rig's
+   AGP clock is 15 ns). Before, the pusher started 2 us after any PUT write. */
+static void
+test_pfifo_pushbuffer_bus_time(void)
+{
+    static const struct {
+        const char *name;
+        uint32_t    flags, agp_command, rates; /* rates: the AGP_STATUS rates the case needs */
+        uint64_t    ns;
+    } cases[] = {
+        { "AGP 4x",     0x0003303d, 0x00000104, 4, (3 + 256 / 16) * 15     },
+        { "AGP 2x",     0x0003303d, 0x00000102, 2, (3 + 256 / 8) * 15      },
+        { "AGP 1x",     0x0003303d, 0x00000101, 1, (3 + 256 / 4) * 15      },
+        { "AGP off",    0x0003303d, 0x00000002, 0, (8 * 3 + 256 / 4) * 15 },
+        { "PCI target", 0x0002303d, 0x00000102, 0, (8 * 3 + 256 / 4) * 15 },
+    };
+    uint32_t words[PUSH_WORDS];
+
+    rop_pushbuffer(words);
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        if ((tnt->agp_status & cases[c].rates) != cases[c].rates)
+            continue;
+        nv3_rig_t *r = tnt_rig();
+        nv3_rig_config_write(r, 0x4c, cases[c].agp_command, 4);
+        dma_channel(r, cases[c].flags, 0x00001003, words, PUSH_WORDS);
+        const uint64_t put = nv3_rig_now(r);
+        wr(r, 0x800040, sizeof(words));
+        nv3_rig_run_to(r, put + cases[c].ns - 1);
+        CHECK(rd(r, 0x3244) == 0, "%s: DMA_GET %x %llu ns after PUT", cases[c].name, rd(r, 0x3244),
+              (unsigned long long) cases[c].ns - 1);
+        nv3_rig_run_to(r, put + cases[c].ns);
+        CHECK(rd(r, 0x3244) == sizeof(words), "%s: DMA_GET %x %llu ns after PUT", cases[c].name, rd(r, 0x3244),
+              (unsigned long long) cases[c].ns);
+        CHECK(rd(r, 0x400604) == 0x3e, "%s: ROP %02x", cases[c].name, rd(r, 0x400604));
+        nv3_rig_destroy(r);
+    }
+}
+
+/* PUT writes share the bus: the words of the second follow the first's, so the pusher has them all two transfers
+   after the first write (AGP 2x, 128 bytes each: 3 + 16 AGP clocks), and not before. */
+static void
+test_pfifo_pushbuffer_bus_shared(void)
+{
+    nv3_rig_t *r = tnt_rig();
+    uint32_t   words[PUSH_WORDS];
+    const uint64_t ns = 2 * (3 + 128 / 8) * 15;
+
+    rop_pushbuffer(words);
+    nv3_rig_config_write(r, 0x4c, 0x00000102, 4);
+    dma_channel(r, 0x0003303d, 0x00001003, words, PUSH_WORDS);
+    const uint64_t put = nv3_rig_now(r);
+    wr(r, 0x800040, 128);
+    wr(r, 0x800040, 256);
+    nv3_rig_run_to(r, put + ns - 1);
+    CHECK(rd(r, 0x3244) < 256, "DMA_GET %x %llu ns after the first PUT", rd(r, 0x3244), (unsigned long long) ns - 1);
+    nv3_rig_run_to(r, put + ns);
+    CHECK(rd(r, 0x3244) == 256, "DMA_GET %x %llu ns after the first PUT", rd(r, 0x3244), (unsigned long long) ns);
     nv3_rig_destroy(r);
 }
 
@@ -5132,6 +5217,8 @@ static const test_t card_tests[] = {
 static const test_t pfifo_tests[] = {
     { "PIO channel DMA_CTL valid", test_pfifo_pio_channel_dma_ctl_valid },
     { "linear pushbuffer PTE",     test_pfifo_linear_pushbuffer_pte     },
+    { "pushbuffer bus time",       test_pfifo_pushbuffer_bus_time       },
+    { "pushbuffer bus shared",     test_pfifo_pushbuffer_bus_shared     },
     { "timeslice FLIP_WAIT",       test_pfifo_timeslice_flip_wait       },
     { "timeslice one channel",     test_pfifo_timeslice_one_channel     },
     { NULL,                        NULL                                 }

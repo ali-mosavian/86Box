@@ -45,6 +45,8 @@ int      nv_test_video_bus = -1;
 uint64_t  tsc;
 uint64_t  TIMER_USEC = 1000ull << 32;
 double    cpuclock   = 1000000000.0;
+double    pci_timing;
+double    agp_timing;
 int       monitor_index_global;
 cpu_state_t cpu_state; /* only its cycles: what the card's bus accesses charged */
 uint32_t *video_15to32;
@@ -58,6 +60,8 @@ void
 nv_test_reset(void)
 {
     tsc         = 0;
+    pci_timing  = 30.0;
+    agp_timing  = 15.0;
     timer_count = 0;
     memset(nv_test_system, 0, sizeof(nv_test_system));
     nv_test_bus_read_count = 0;
