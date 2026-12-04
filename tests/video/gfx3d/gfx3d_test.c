@@ -8962,12 +8962,11 @@ test_compose_frame(void)
         for (int x = left; x < right; x++) {
             const int i   = x - f.x;
             const int j   = y - f.y;
+            const int u   = f.src_x + i;
             int       ok  = 1;
             uint32_t  raw = 0;
-            int64_t   a;
-
-            const int u = f.src_x + i;
             uint32_t  rgb;
+            int64_t   a;
 
             if ((i < 0) || (i >= (int) f.width) || (j < 0) || (j >= (int) f.height))
                 continue;
