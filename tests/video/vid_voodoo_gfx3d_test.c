@@ -1913,6 +1913,52 @@ check_voodoo_scanout(voodoo_t *voodoo)
     }
 }
 
+/* A Banshee's or a Voodoo 3's cursor row against a model of its two modes, at random places across and past a line's
+   ends: Windows mode's AND and XOR bits, X11 mode's mask and colour bits, its pixels drawn only inside the line. */
+static void
+check_banshee_cursor(voodoo_t *voodoo)
+{
+    enum { LINE = 200,
+           EDGE = 8 };
+    uint32_t line[LINE + 2 * EDGE];
+    uint32_t expected[LINE + 2 * EDGE];
+    uint32_t seed = 0x510e527f;
+
+    for (int n = 0; n < 400; n++) {
+        voodoo_cursor_row_t row;
+
+        for (uint32_t i = 0; i < 4096; i += 4) {
+            const uint32_t v = lfb_random(&seed);
+
+            memcpy(voodoo->fb_mem + 0x20000 + i, &v, 4);
+        }
+        row.addr      = 0x20000 + 16 * (lfb_random(&seed) % 200);
+        row.x         = (int) (lfb_random(&seed) % (LINE + 140)) - 70;
+        row.x11       = n & 1;
+        row.colors[0] = lfb_random(&seed) & 0xffffff;
+        row.colors[1] = lfb_random(&seed) & 0xffffff;
+        for (int k = 0; k < LINE + 2 * EDGE; k++)
+            line[k] = expected[k] = lfb_random(&seed);
+        for (int i = 0; i < 64; i++) {
+            const int k      = EDGE + row.x + i;
+            const int plane0 = (voodoo->fb_mem[row.addr + i / 8] >> (7 - i % 8)) & 1;
+            const int plane1 = (voodoo->fb_mem[row.addr + 8 + i / 8] >> (7 - i % 8)) & 1;
+
+            if ((k < EDGE) || (k >= EDGE + LINE))
+                continue;
+            if (row.x11 ? plane0 : !plane0)
+                expected[k] = (expected[k] & 0xff000000) | row.colors[plane1];
+            else if (!row.x11 && plane1)
+                expected[k] ^= 0xffffff;
+        }
+        voodoo_scanout_cursor(voodoo, &row, line + EDGE, 0, LINE);
+        if (memcmp(line, expected, sizeof(line))) {
+            fprintf(stderr, "banshee cursor case %d: %s mode at %d not as the model\n", n, row.x11 ? "X11" : "Windows", row.x);
+            failures++;
+        }
+    }
+}
+
 /* The Banshee's and the Voodoo3's 2D engine against vectors: a case writes the engine's registers and its launch
    area as a driver does, from numbers taken at random, and video memory after every 16 cases is digested with the
    positions the engine keeps. The digests in vid_voodoo_banshee_2d_vectors.h are the engine's as it was when they
@@ -2450,6 +2496,7 @@ main(int argc, char **argv)
     voodoo_gfx3d_close(g);
     if (!host) { /* in memory, whatever the renderer */
         check_voodoo_scanout(voodoo);
+        check_banshee_cursor(voodoo);
         banshee_2d_begin(voodoo, NULL);
         check_banshee_source_key(voodoo);
         check_banshee_stretch_error(voodoo);
