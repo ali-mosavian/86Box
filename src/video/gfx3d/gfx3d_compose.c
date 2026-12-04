@@ -476,12 +476,12 @@ gfx3d_compose_overlay(const gfx3d_memory_t *mem, const gfx3d_overlay_t *overlay,
     }
 }
 
-/* Whether a frame shows its source: one of whole pixels and a colour or an index. */
+/* Whether a frame shows its source: one of whole pixels and a colour or an index, or I4. */
 static int
 frame_source(gfx3d_format_t f)
 {
     return (f == GFX3D_FMT_CI8) || (f == GFX3D_FMT_RGB565) || (f == GFX3D_FMT_ARGB1555) || (f == GFX3D_FMT_RGB888)
-        || (f == GFX3D_FMT_XRGB8888) || (f == GFX3D_FMT_ARGB8888);
+        || (f == GFX3D_FMT_XRGB8888) || (f == GFX3D_FMT_ARGB8888) || (f == GFX3D_FMT_I4);
 }
 
 /* A frame's colours ahead of a line: those of each value of a 5- or 6-bit channel of RGB565 and ARGB1555, as
@@ -567,6 +567,60 @@ frame_run(const gfx3d_frame_t *f, const frame_colors_t *t, const uint8_t *p, int
     }
 }
 
+/* Where n bytes from a frame source's address addr lie as they are in memory, with its wrap; NULL in paged memory or
+   where they leave it. */
+static inline const uint8_t *
+frame_span(const gfx3d_memory_t *src, const gfx3d_surface_t *sf, uint32_t addr, uint64_t n)
+{
+    const uint32_t at = (sf->wrap && src->size) ? (addr & (src->size - 1)) : addr;
+
+    if (src->pages || (at >= src->size) || (((uint64_t) src->size - at) < n))
+        return NULL;
+    return gfx3d_memory_ptr(src, at);
+}
+
+/* The colour of an I4 frame's pixel u from its byte: the top nibble of an even u and the low one of an odd, or the
+   other way round with lsb_first, through the palette, or without one as its grey, times 11h. */
+static inline uint32_t
+frame_nibble(const gfx3d_frame_t *f, uint32_t byte, int u)
+{
+    const uint32_t n = (byte >> (((u & 1) == !!f->source.lsb_first) ? 4 : 0)) & 15;
+
+    return f->palette ? f->palette[n] : (n * 0x111111u);
+}
+
+/* An I4 frame's pixels x0 to x1 of source row v, two a byte; the bytes that follow one another in memory, inside
+   it, read from it as they lie. */
+static void
+frame_nibbles(const gfx3d_memory_t *src, const gfx3d_frame_t *f, int v, uint32_t *line, int x0, int x1, int covers)
+{
+    const gfx3d_surface_t *sf = &f->source;
+
+    for (int x = x0; x < x1;) {
+        const int      u    = (int) ((uint32_t) f->src_x + ((uint32_t) x - (uint32_t) f->x));
+        const int      b    = floor_shift(u, 1);
+        const uint32_t addr = gfx3d_address(&sf->buffer, b, v, 1);
+        const int      run  = gfx3d_run(&sf->buffer, b, floor_shift((int64_t) u + (x1 - x) - 1, 1) + 1, 1);
+        const uint8_t *p    = (run > 1) ? frame_span(src, sf, addr, (uint64_t) run) : NULL;
+        int            n    = 1;
+        int            ok   = 1;
+        uint32_t       raw;
+
+        if (p) {
+            n = run * 2 - (u & 1);
+            if (n > (x1 - x))
+                n = x1 - x;
+            for (int k = 0; k < n; k++)
+                frame_store(line, x + k, covers, frame_nibble(f, p[((u & 1) + k) >> 1], u + k));
+        } else {
+            raw = overlay_read(src, addr, 1, sf->wrap, &ok);
+            if (ok)
+                frame_store(line, x, covers, frame_nibble(f, raw, u));
+        }
+        x += n;
+    }
+}
+
 void
 gfx3d_compose_frame(const gfx3d_memory_t *mem, const gfx3d_frame_t *frame, int y, uint32_t *line, int left, int right)
 {
@@ -585,17 +639,22 @@ gfx3d_compose_frame(const gfx3d_memory_t *mem, const gfx3d_frame_t *frame, int y
     if ((sf->format == GFX3D_FMT_RGB565) || (sf->format == GFX3D_FMT_ARGB1555))
         frame_colors(frame, &colors);
     v = (int) ((uint32_t) frame->src_y + ((uint32_t) j >> frame->y_shift));
+    if (sf->format == GFX3D_FMT_I4) {
+        if (!gfx3d_layout_morton(sf->buffer.layout))
+            frame_nibbles(src, frame, v, line, x0, x1, covers);
+        return;
+    }
     for (int x = x0; x < x1;) {
         const int      u    = (int) ((uint32_t) frame->src_x + ((uint32_t) x - (uint32_t) frame->x));
         const uint32_t addr = gfx3d_address(&sf->buffer, u, v, bytes);
-        const uint32_t at   = (sf->wrap && src->size) ? (addr & (src->size - 1)) : addr; /* where a wrapping run starts */
         const int      run  = gfx3d_run(&sf->buffer, u, u + (x1 - x), bytes);
+        const uint8_t *p    = (run > 1) ? frame_span(src, sf, addr, (uint64_t) run * bytes) : NULL;
         int            ok   = 1;
         uint32_t       raw;
 
         /* the pixels that follow one another in memory, inside it, read from it as they lie */
-        if ((run > 1) && !src->pages && (at < src->size) && (((uint64_t) src->size - at) >= ((uint64_t) run * bytes))) {
-            frame_run(frame, &colors, gfx3d_memory_ptr(src, at), run, line, x, covers);
+        if (p) {
+            frame_run(frame, &colors, p, run, line, x, covers);
             x += run;
             continue;
         }

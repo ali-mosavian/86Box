@@ -1669,11 +1669,13 @@ typedef struct gfx3d_overlay_t {
 /* A frame window of width x height pixels at screen pixel (x, y): its pixel (i, j) shows the source's pixel (src_x
    + i, src_y + (j >> y_shift)), widened and through its palette, and covers line columns ((x + i) << x_shift) to ((x
    + i + 1) << x_shift) - 1; x, width, left and right are in pixels. A pixel outside the source's memory shows
-   nothing, but with the source's wrap its address wraps modulo the memory's size, a power of two. */
+   nothing, but with the source's wrap its address wraps modulo the memory's size, a power of two. An I4 source's
+   pixels lie as gfx3d_surface_t says, in rows or tiles (in a Morton order it shows nothing); each is an index into the
+   palette, or without one its grey, the value times 11h. */
 typedef struct gfx3d_frame_t {
     int             x, y;
     unsigned int    width, height;
-    gfx3d_surface_t source; /* CI8, RGB565, ARGB1555, RGB888, XRGB8888 or ARGB8888; rows, tiles or a Morton order */
+    gfx3d_surface_t source; /* CI8, I4, RGB565, ARGB1555, RGB888, XRGB8888 or ARGB8888; rows, tiles or a Morton order */
     int             src_x, src_y;
     gfx3d_widen_t   widen;
     const uint32_t *palette; /* 256 XRGB8888 entries; NULL: none */
