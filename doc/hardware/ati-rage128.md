@@ -115,10 +115,10 @@ display; in extended mode this file derives the core's timings, pixel
 format and scan address from the chip's CRTC registers, including
 interlaced and double-scanned modes and tiled scanout. The 256-entry
 palette stays in the pixel path at every depth, which is how gamma ramps
-reach 15 and 16 bpp modes. 15, 16 and 32 bpp lines, linear or tiled, are
-drawn by gfx3d's frame layer, the palette as the ramp; doubled columns
-and the other depths still use the core's renderers or this file's. The
-64x64 hardware cursor uses the image format the Software Development
+reach 15 and 16 bpp modes. 15, 16 and 32 bpp lines, linear or tiled,
+doubled or not, are drawn by gfx3d's frame layer, the palette as the
+ramp; the other depths still use the core's renderers or this file's.
+The 64x64 hardware cursor uses the image format the Software Development
 Guide gives, gfx3d's AND_XOR, and is composed through gfx3d by the block it shares with the Mach64
 (vid_ati_cursor.c), each pixel over two columns in the doubled
 320-pixel modes. A page flip through the
