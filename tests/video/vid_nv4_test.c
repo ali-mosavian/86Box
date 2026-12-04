@@ -95,6 +95,30 @@ test_card_bus_timing(void)
 }
 
 
+/* A host access to BAR0 or BAR1 waits for the bus once, for its size, at the timings 86Box works out from the
+   board's, as svga charges 86Box's other cards: a dword through BAR1 is one access, not four bytes. */
+static void
+test_card_bus_wait(void)
+{
+    static const nv3_rig_bus_t bus = { .read_b  = 11, .read_w  = 13, .read_l  = 17,
+                                       .write_b = 3,  .write_w = 5,  .write_l = 7 };
+    static const uint32_t offset[] = { 0x700100, 0x100000 }; /* BAR0 instance memory, BAR1 video memory */
+    nv3_rig_t            *r        = tnt_rig();
+
+    nv3_rig_set_bus(r, &bus);
+    for (unsigned bar = 0; bar < 2; bar++)
+        for (unsigned size = 1; size <= 4; size *= 2) {
+            const int read_timing  = size == 4 ? bus.read_l : size == 2 ? bus.read_w : bus.read_b;
+            const int write_timing = size == 4 ? bus.write_l : size == 2 ? bus.write_w : bus.write_b;
+            const int read_clocks  = nv3_rig_bus_wait(r, bar, 0, offset[bar], size);
+            const int write_clocks = nv3_rig_bus_wait(r, bar, 1, offset[bar], size);
+            CHECK(read_clocks == read_timing && write_clocks == write_timing,
+                  "%s: BAR%u %u-byte read and write wait %d and %d clocks, not %d and %d", tnt->name, bar, size,
+                  read_clocks, write_clocks, read_timing, write_timing);
+        }
+    nv3_rig_destroy(r);
+}
+
 /* The TNT BIOS's memory sizing (C000:75AEh) writes PFB_BOOT_0 = 1Fh (RAM_TYPE 3, 128 bits wide, 16 MB), the TNT2
    Ultra's (ROM 592h) 24h (32 MB, 128 bits wide, from its table for memory type strap 0), checks a pattern in video
    memory and writes the result back; the drivers read what it left. NVIDIA's nv4ref.h marks PFB_BOOT_0 read-write. */
@@ -5095,6 +5119,7 @@ typedef struct {
 static const test_t card_tests[] = {
     { "BIOS memory config", test_card_bios_memory_config },
     { "bus timing",         test_card_bus_timing         },
+    { "bus wait",           test_card_bus_wait           },
     { "PMC_BOOT_0",         test_card_boot_0             },
     { "software interrupt", test_card_software_interrupt },
     { "PGRAPH DEBUG",       test_card_pgraph_debug       },

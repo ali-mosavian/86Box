@@ -28,6 +28,7 @@
 #include <86box/vid_ddc.h>
 #include <86box/vid_svga.h>
 #include <86box/vid_svga_render.h>
+#include "../../src/cpu/cpu.h"
 #include "vid_nv_device_stubs.h"
 
 #define NV_TEST_TIMERS 16
@@ -45,6 +46,7 @@ uint64_t  tsc;
 uint64_t  TIMER_USEC = 1000ull << 32;
 double    cpuclock   = 1000000000.0;
 int       monitor_index_global;
+cpu_state_t cpu_state; /* only its cycles: what the card's bus accesses charged */
 uint32_t *video_15to32;
 uint32_t *video_16to32;
 
@@ -64,6 +66,14 @@ nv_test_reset(void)
     nv_test_lut_lookups    = 0;
     nv_test_core_bpp       = 0;
     nv_test_video_bus      = -1;
+    cycles                 = 0;
+    memset(&monitor, 0, sizeof(monitor));
+}
+
+int
+nv_test_bus_clocks(void)
+{
+    return -cycles;
 }
 
 /* Logging */
