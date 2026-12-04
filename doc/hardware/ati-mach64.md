@@ -123,7 +123,10 @@ OVERLAY_Y_X_LOCK, set holds the window it has. Writing either with the
 bit clear lets the next sync take the new pair (RRG-G02700 5-6).
 
 The overlay and the hardware cursor are composed onto each display line by
-gfx3d (gfx3d_compose_overlay, _cursor). The overlay:
+gfx3d (gfx3d_compose_overlay, _cursor), and so are the lines of a 4 bpp
+mode: gfx3d_compose_frame reads them as I4, two pixels a byte, the high
+nibble first unless CRTC_BYTE_PIX_ORDER (CRTC_GEN_CNTL 11) is set,
+through the palette under DAC_MASK. The overlay:
 - reads its source at 4.12 steps held at the last pixel and line;
 - blends YUV with a five-bit multiplier, lines first, U and V at half the
   step, a 50-50 blend where the next sample is two or more on;
