@@ -251,14 +251,28 @@ y_origin_of(const voodoo_t *voodoo)
     return (voodoo->type >= VOODOO_BANSHEE) ? voodoo->y_origin_swap : (voodoo->v_disp - 1);
 }
 
+/* A buffer in video memory, every field set: a fill's lies on the stack. */
 static void
 buffer_of(gfx3d_buffer_t *b, uint32_t offset, int pitch, int tiled)
 {
-    b->offset           = offset;
-    b->pitch            = (uint32_t) pitch;
-    b->layout           = tiled ? GFX3D_LAYOUT_TILES : GFX3D_LAYOUT_ROWS;
-    b->log2_tile_width  = 7; /* 128 bytes by 32 rows */
-    b->log2_tile_height = 5;
+    *b = (gfx3d_buffer_t) {
+        .offset           = offset,
+        .pitch            = (uint32_t) pitch,
+        .layout           = tiled ? GFX3D_LAYOUT_TILES : GFX3D_LAYOUT_ROWS,
+        .log2_tile_width  = 7, /* 128 bytes by 32 rows */
+        .log2_tile_height = 5,
+    };
+}
+
+/* A buffer a board of an SLI pair draws, as voodoo_half_triangle() keeps it: every other row of the screen, the even
+   ones with initEnable's master/slave bit clear, screen row y at its row y >> 1. */
+static void
+sli_rows_of(const voodoo_t *voodoo, gfx3d_buffer_t *b)
+{
+    if (!SLI_ENABLED)
+        return;
+    b->log2_interleave = 1;
+    b->phase           = (voodoo->initEnable & INITENABLE_SLI_MASTER_SLAVE) ? 1 : 0;
 }
 
 /* An operand of a source, or of its alpha on every channel. */
@@ -706,6 +720,8 @@ state_of(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *param
     /* as voodoo_half_triangle() addresses them: a linear aux buffer takes the colour buffer's pitch */
     buffer_of(&st->color_buffer, params->draw_offset, params->row_width, params->col_tiled);
     buffer_of(&st->depth_buffer, params->aux_offset, params->aux_tiled ? params->aux_row_width : params->row_width, params->aux_tiled);
+    sli_rows_of(voodoo, &st->color_buffer);
+    sli_rows_of(voodoo, &st->depth_buffer);
     st->color_format     = GFX3D_FMT_RGB565;
     st->color_write_mask = (fbz & FBZ_RGB_WMASK) ? 0xffff : 0;
     if (fbz & FBZ_CLIP) {
@@ -993,7 +1009,10 @@ fill(voodoo_gfx3d_t *g, const gfx3d_buffer_t *b, int left, int top, int right, i
     gfx3d_guard_filled(g->guard, &f);
 }
 
-/* As voodoo_fastfill() addresses the buffers: by the layout in force, not the triangle's. */
+/* As voodoo_fastfill() addresses the buffers: by the layout in force, not the triangle's. A board of an SLI pair
+   fills its own rows of the clip, as its triangles keep them; voodoo_fastfill() steps two rows from the clip's top
+   whatever its parity, filling a row above the clip on the even rows' board from an odd top, and a row below it on
+   the odd rows' board from an even top to an odd bottom. */
 void
 voodoo_gfx3d_fastfill(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *params)
 {
@@ -1013,12 +1032,14 @@ voodoo_gfx3d_fastfill(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_pa
         const uint32_t b5 = (params->color1 >> 3) & 0x1f;
 
         buffer_of(&b, params->draw_offset, voodoo->row_width, voodoo->col_tiled);
+        sli_rows_of(voodoo, &b);
         fill(g, &b, params->clipLeft, low_y, params->clipRight, high_y, (r << 11) | (g6 << 5) | b5);
         if (params->draw_offset == g->shown)
             g->shown_drawn = 1;
     }
     if (fbz & FBZ_DEPTH_WMASK) {
         buffer_of(&b, params->aux_offset, voodoo->aux_row_width, voodoo->aux_tiled);
+        sli_rows_of(voodoo, &b);
         fill(g, &b, params->clipLeft, low_y, params->clipRight, high_y, params->zaColor & 0xffff);
     }
     gfx3d_guard_give(g->guard);

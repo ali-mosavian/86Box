@@ -2481,6 +2481,90 @@ check_banshee_2d(voodoo_t *voodoo)
     free(before);
 }
 
+/* A board of an SLI pair draws its own rows of the screen, the even ones with initEnable's master/slave bit clear,
+   screen row y at its row y >> 1: triangles depth tested, dithered through a stipple and textured, either way up, as
+   voodoo_triangle() draws them; and a fast fill, from clip bounds of either parity, either way up, fills its own rows
+   of the clip alone, colour and depth together or either alone. */
+static void
+check_sli(voodoo_t *voodoo, voodoo_gfx3d_t *g)
+{
+    static voodoo_set_t pair     = { .nr_cards = 2 };
+    const uint16_t      colour   = (0xc0 >> 3) << 11 | (0x80 >> 2) << 5 | (0x40 >> 3); /* color1's, 0x00c08040 */
+    uint8_t            *expected = malloc(FB_SIZE);
+    voodoo_params_t     params;
+    char                name[64];
+
+    voodoo->set           = &pair;
+    voodoo->fbiInit1      = FBIINIT1_SLI_ENABLE;
+    voodoo->row_width     = ROW_BYTES;
+    voodoo->aux_row_width = ROW_BYTES;
+    for (int n = 0; n < 4; n++) {
+        const int      board = n & 1;
+        const uint32_t up    = (n & 2) ? FBZ_Y_ORIGIN : 0;
+
+        voodoo->initEnable = board ? INITENABLE_SLI_MASTER_SLAVE : 0;
+        params_triangle(&params);
+        params.fbzMode |= up | FBZ_DEPTH_ENABLE | FBZ_DEPTH_WMASK | (DEPTHOP_LESSTHAN << 5);
+        snprintf(name, sizeof(name), "SLI board %d%s: depth", board, up ? ", y origin" : "");
+        check(voodoo, g, name, &params);
+        params_triangle(&params);
+        params.fbzMode |= up | FBZ_DITHER | FBZ_STIPPLE | FBZ_STIPPLE_PATT;
+        params.stipple = 0x5a3cf00f;
+        snprintf(name, sizeof(name), "SLI board %d%s: dither, stipple", board, up ? ", y origin" : "");
+        check(voodoo, g, name, &params);
+        params_textured(&params);
+        params.fbzMode |= up;
+        snprintf(name, sizeof(name), "SLI board %d%s: textured", board, up ? ", y origin" : "");
+        check(voodoo, g, name, &params);
+    }
+    for (int n = 0; n < 48; n++) {
+        static const uint32_t masks[3] = { FBZ_RGB_WMASK | FBZ_DEPTH_WMASK, FBZ_RGB_WMASK, FBZ_DEPTH_WMASK };
+        const int             board    = n & 1;
+        const uint32_t        mask     = masks[n >> 4];
+        int                   top;
+        int                   bottom;
+
+        voodoo->initEnable = board ? INITENABLE_SLI_MASTER_SLAVE : 0;
+        params_triangle(&params);
+        params.fbzMode   = mask | ((n & 2) ? FBZ_Y_ORIGIN : 0);
+        params.clipLeft  = 3 + n;
+        params.clipRight = 40 + n;
+        params.clipLowY  = 10 + ((n >> 2) & 1);
+        params.clipHighY = 40 + ((n >> 3) & 1);
+        params.color1    = 0x00c08040;
+        params.zaColor   = 0x1234;
+        top              = (n & 2) ? (HEIGHT - params.clipHighY) : params.clipLowY;
+        bottom           = (n & 2) ? (HEIGHT - params.clipLowY) : params.clipHighY;
+        memset(expected, 0x55, FB_SIZE);
+        for (int y = top; y < bottom; y++)
+            for (int x = params.clipLeft; (x < params.clipRight) && ((y & 1) == board); x++) {
+                const uint32_t at = (uint32_t) (y >> 1) * ROW_BYTES + 2 * (uint32_t) x;
+
+                if (mask & FBZ_RGB_WMASK) {
+                    expected[at]     = colour & 0xff;
+                    expected[at + 1] = colour >> 8;
+                }
+                if (mask & FBZ_DEPTH_WMASK) {
+                    expected[params.aux_offset + at]     = 0x34;
+                    expected[params.aux_offset + at + 1] = 0x12;
+                }
+            }
+        memset(voodoo->fb_mem, 0x55, FB_SIZE);
+        voodoo_gfx3d_cpu_written(g, voodoo, 0, FB_SIZE);
+        voodoo_gfx3d_fastfill(g, voodoo, &params);
+        voodoo_gfx3d_synchronize(g);
+        if (memcmp(voodoo->fb_mem, expected, FB_SIZE)) {
+            fprintf(stderr, "SLI board %d%s: fast fill %d of rows %d to %d not the board's rows of them\n", board,
+                    (n & 2) ? ", y origin" : "", n >> 4, params.clipLowY, params.clipHighY);
+            failures++;
+        }
+    }
+    voodoo->set        = NULL;
+    voodoo->fbiInit1   = 0;
+    voodoo->initEnable = 0;
+    free(expected);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -2804,6 +2888,7 @@ main(int argc, char **argv)
     check_lfb_pipeline(voodoo, g);
     check_v2_blits(voodoo, g);
     check_v2_blit_flush(voodoo);
+    check_sli(voodoo, g);
 
     if (host)
         check_show_starts(voodoo, g, !strcmp(backend, "vulkan"));
