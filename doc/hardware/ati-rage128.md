@@ -171,7 +171,14 @@ from what ATI's Windows driver writes. The compositor is a model of the
 result, not of the chip's datapath: it takes the nearest source pixel
 and line, where the chip filters with two- and four-tap filters. The
 filter coefficients, the programmable color conversion matrix, the
-deinterlacing pattern and tiled source surfaces are not modeled.
+deinterlacing pattern and tiled source surfaces are not modeled. Each
+line composes through gfx3d (gfx3d_compose_overlay): the chip's DDAs
+become steps held at the X_START_END ends, OV0_COLOUR_CNTL the gains, the
+key functions and OV0_CMP_MIX a truth table, and the subpicture registers
+gfx3d's subpicture. 15 and 16 bpp sources widen by repeating their top
+bits, as gfx3d does; the model had taken 86Box's v * 255 / 31 tables, and
+no document gives either. A composed pixel keeps the line's top byte,
+which neither the DAC nor its CRC reads.
 
 `vid_ati_rage128_2d.c` is the 2D GUI engine, a C interpreter for the 2D
 datapath: solid and pattern paints, screen-to-screen and host-data
