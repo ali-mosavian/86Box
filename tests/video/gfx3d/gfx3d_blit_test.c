@@ -880,13 +880,38 @@ ref_lerp_bits(uint32_t a, uint32_t b, uint32_t w, int round, unsigned int n)
     return out;
 }
 
+/* Four values weighed in one sum by the top n bits of wx and wy of 256 and rounded once, unsigned halves up or signed
+   halves away from 0, as round_once says. */
+static int64_t
+ref_once(int64_t t00, int64_t t10, int64_t t01, int64_t t11, uint32_t wx, uint32_t wy, unsigned int n, int is_signed)
+{
+    const int64_t w    = (int64_t) 1 << n;
+    const int64_t x    = wx >> (8 - n);
+    const int64_t y    = wy >> (8 - n);
+    const int64_t sum  = t00 * (w - x) * (w - y) + t10 * x * (w - y) + t01 * (w - x) * y + t11 * x * y;
+    const int64_t half = w * w / 2;
+
+    if (is_signed && (sum < 0))
+        return -((-sum + half) / (w * w));
+    return (sum + half) / (w * w);
+}
+
 /* A linear filter's texels, t00 the nearest, t10 the next column's and t01 the next row's, weighed by wx and wy as
-   the source says: along x then y, or rows first, by the weights' top weight_bits bits (0: 8). */
+   the source says: along x then y, or rows first, by the weights' top weight_bits bits (0: 8), or with round_once in
+   one sum. */
 static uint32_t
 ref_filter(const gfx3d_blit_source_t *src, uint32_t t00, uint32_t t10, uint32_t t01, uint32_t t11, uint32_t wx, uint32_t wy)
 {
     const unsigned int n = (src->weight_bits && (src->weight_bits < 8)) ? src->weight_bits : 8;
 
+    if (src->round && src->round_once) {
+        uint32_t out = 0;
+
+        for (int c = 0; c < 32; c += 8)
+            out |= (uint32_t) ref_once((t00 >> c) & 0xff, (t10 >> c) & 0xff, (t01 >> c) & 0xff, (t11 >> c) & 0xff, wx, wy, n, 0)
+                << c;
+        return out;
+    }
     if (src->rows_first)
         return ref_lerp_bits(ref_lerp_bits(t00, t01, wy, src->round, n), ref_lerp_bits(t10, t11, wy, src->round, n), wx,
                              src->round, n);
@@ -1254,6 +1279,8 @@ ref_filter_value(const gfx3d_blit_source_t *src, int64_t t00, int64_t t10, int64
 {
     const unsigned int n = (src->weight_bits && (src->weight_bits < 8)) ? src->weight_bits : 8;
 
+    if (src->round && src->round_once)
+        return ref_once(t00, t10, t01, t11, wx, wy, n, is_signed);
     if (src->rows_first)
         return ref_weigh(ref_weigh(t00, t01, wy, src->round, n, is_signed), ref_weigh(t10, t11, wy, src->round, n, is_signed), wx,
                          src->round, n, is_signed);
@@ -1523,9 +1550,10 @@ ref_source(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, int64_t i, int64_
     return 1;
 }
 
-/* (s + d) / 2 of a pixel of bits bits, each piece up to a set bit of breaks or the top bit summed alone. */
+/* (s + d) / 2, or (s + d + 1) / 2 with round, of a pixel of bits bits, each piece up to a set bit of breaks or the top
+   bit summed alone. */
 static uint32_t
-ref_average(uint32_t s, uint32_t d, uint32_t breaks, unsigned int bits)
+ref_average(uint32_t s, uint32_t d, uint32_t breaks, int round, unsigned int bits)
 {
     uint32_t     r  = 0;
     unsigned int lo = 0;
@@ -1534,7 +1562,7 @@ ref_average(uint32_t s, uint32_t d, uint32_t breaks, unsigned int bits)
         if (((breaks >> hi) & 1) || (hi == (bits - 1))) {
             const uint64_t piece = (UINT64_C(2) << (hi - lo)) - 1;
 
-            r |= (uint32_t) (((((uint64_t) s >> lo) & piece) + (((uint64_t) d >> lo) & piece)) / 2) << lo;
+            r |= (uint32_t) (((((uint64_t) s >> lo) & piece) + (((uint64_t) d >> lo) & piece) + (uint64_t) round) / 2) << lo;
             lo = hi + 1;
         }
     return r;
@@ -1612,7 +1640,7 @@ ref_pixel(const gfx3d_blit_t *op, const gfx3d_memory_t *dst, int x, int y, uint3
     if (outcome.action == GFX3D_BLIT_STORE_KEY_XOR)
         result = k ^ op->xor_value;
     else if (outcome.action == GFX3D_BLIT_STORE_AVERAGE)
-        result = ref_average(s, dw, op->average_breaks, ref_bits(op->dst.format));
+        result = ref_average(s, dw, op->average_breaks, op->average_round, ref_bits(op->dst.format));
     else
         result = ref_rop(outcome.rop, p, s, dw);
     if (ref_key(&op->result_key, result))
@@ -2284,8 +2312,9 @@ random_stretch(gfx3d_blit_t *op, gfx3d_format_t format)
     place(&op->source.surface, format, (next() % 4) ? 0 : (int) (1 + next() % 2));
     random_step(&op->source.x);
     random_step(&op->source.y);
-    op->source.filter = (next() % 2) ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
-    op->source.round  = !(next() % 3);
+    op->source.filter     = (next() % 2) ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
+    op->source.round      = !(next() % 3);
+    op->source.round_once = next() % 2; /* read only with round */
 }
 
 static gfx3d_operand_t
@@ -2525,6 +2554,7 @@ test_average(void)
             if (next() % 2)
                 op.outcome[k].action = GFX3D_BLIT_STORE_AVERAGE;
         op.average_breaks = (next() % 3) ? (uint32_t) next() : 0;
+        op.average_round  = next() % 2;
         if (!(next() % 3)) {
             op.dest_key.mode = GFX3D_KEY_EQUAL;
             op.dest_key.mask = (1u << (next() % 16)) | (1u << (next() % 16));
@@ -2660,6 +2690,7 @@ test_sub_byte(void)
             if (!(next() % 4))
                 op.outcome[k].action = GFX3D_BLIT_STORE_AVERAGE;
         op.average_breaks = (uint32_t) next();
+        op.average_round  = next() % 2;
         if (!(next() % 3)) { /* of a bit or two of the low byte, past a pixel's at times */
             op.source_key.mode = GFX3D_KEY_EQUAL;
             op.source_key.mask = (1u << (next() % 8)) | (1u << (next() % 8));
@@ -3578,6 +3609,86 @@ test_filter_weights(void)
                     expected);
             failures++;
             break;
+        }
+    }
+}
+
+/* MPEG-2's half-pel prediction (ISO/IEC 13818-2, 7.6.4; the ATI Rage 128's motion compensation): a LINEAR source with
+   round and round_once weighs four taps in one sum, (a + b + c + d + 2) / 4 at a half each way and (a + b + 1) / 2 at
+   a half one way. Round alone keeps its two roundings, pinned at quarters and halves, as NVIDIA's scaled image takes
+   them. And an average with average_round is (S + D + 1) / 2, without it (S + D) / 2. */
+static void
+test_mpeg_rounding(void)
+{
+    static const gfx3d_blit_rect_t r = { 0, 0, 1, 1, 0, 0, 0, 0 };
+    static const struct {
+        uint8_t  t[4]; /* each channel of texels (0, 0), (1, 0), (0, 1) and (1, 1) */
+        uint32_t x, y; /* the phases, of 65536 */
+        int      once;
+        uint8_t  want;
+    } cases[] = {
+        { { 0, 0, 0, 1 },       0x8000, 0x8000, 1, 0   },
+        { { 0, 0, 0, 1 },       0x8000, 0x8000, 0, 1   }, /* 0 along the top row, 1 along the other, then 1 */
+        { { 1, 2, 3, 5 },       0x8000, 0x8000, 1, 3   },
+        { { 10, 21, 0, 0 },     0x8000, 0,      1, 16  },
+        { { 10, 0, 21, 0 },     0,      0x8000, 1, 16  },
+        { { 0, 100, 200, 255 }, 0x4000, 0x4000, 0, 72  },
+        { { 0, 100, 200, 255 }, 0x8000, 0x4000, 0, 95  },
+        { { 0, 100, 200, 255 }, 0x4000, 0x8000, 0, 120 },
+        { { 0, 100, 200, 255 }, 0xc000, 0xc000, 0, 200 },
+        { { 0, 100, 200, 255 }, 0x8000, 0x8000, 0, 139 },
+    };
+    gfx3d_blit_t op;
+    uint32_t     got;
+
+    for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
+        for (int n = 0; n < 4; n++) { /* texels (0, 0) and (1, 0), and (0, 1) and (1, 1) a row of 16 bytes on */
+            const uint32_t v = cases[k].t[n] * 0x01010101u;
+
+            memcpy(vram + (n & 1) * 4 + (n >> 1) * 16, &v, 4);
+        }
+        gfx3d_blit_reset(&op);
+        op.dst.format                  = GFX3D_FMT_ARGB8888;
+        op.dst.buffer.offset           = 256;
+        op.dst.buffer.pitch            = 64;
+        op.source.kind                 = GFX3D_BLIT_SRC_SURFACE;
+        op.source.surface.format       = GFX3D_FMT_ARGB8888;
+        op.source.surface.buffer.pitch = 16;
+        op.source.filter               = GFX3D_FILTER_LINEAR;
+        op.source.round                = 1;
+        op.source.round_once           = cases[k].once;
+        op.source.x                    = (gfx3d_step_t) { cases[k].x, 0, 65536, INT32_MAX, 0 };
+        op.source.y                    = (gfx3d_step_t) { cases[k].y, 0, 65536, INT32_MAX, 0 };
+        op.rects                       = &r;
+        op.rect_count                  = 1;
+        gfx3d_blit_memory(&vram_mem, &op);
+        memcpy(&got, vram + 256, 4);
+        if (got != cases[k].want * 0x01010101u) {
+            fprintf(stderr, "MPEG rounding case %zu: %08x, not %08x\n", k, got, cases[k].want * 0x01010101u);
+            failures++;
+        }
+    }
+
+    for (int round = 0; round < 2; round++) {
+        const uint32_t ground = 0x02020202;
+
+        memcpy(vram + 256, &ground, 4);
+        gfx3d_blit_reset(&op);
+        op.dst.format        = GFX3D_FMT_ARGB8888;
+        op.dst.buffer.offset = 256;
+        op.dst.buffer.pitch  = 64;
+        op.source.kind       = GFX3D_BLIT_SRC_SOLID;
+        op.source.value      = 0x01020304;
+        op.outcome[0].action = GFX3D_BLIT_STORE_AVERAGE;
+        op.average_breaks    = 0x00808080; /* a channel a run */
+        op.average_round     = round;
+        op.rects             = &r;
+        op.rect_count        = 1;
+        gfx3d_blit_memory(&vram_mem, &op);
+        memcpy(&got, vram + 256, 4);
+        if (got != (round ? 0x02020303u : 0x01020203u)) {
+            fprintf(stderr, "average, round %d: %08x\n", round, got);
+            failures++;
         }
     }
 }
@@ -8934,6 +9045,7 @@ main(void)
         test_stretch();
         test_held_phase();
         test_filter_weights();
+        test_mpeg_rounding();
         test_zero_extend();
         test_yuv_filtered();
         test_yuv_destination();

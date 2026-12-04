@@ -66,6 +66,24 @@ weighed_value(const gfx3d_blit_source_t *src, int32_t a, int32_t b, uint32_t f, 
     return -((-sum + half) >> n);
 }
 
+/* The four values weighed in one sum, t10 by fx, t01 by fy and t11 by both, by their top bits, and rounded once
+   (round_once): unsigned halves up, signed away from 0. */
+static inline int32_t
+weighed_once(const gfx3d_blit_source_t *src, int32_t t00, int32_t t10, int32_t t01, int32_t t11, uint32_t fx, uint32_t fy,
+             int is_signed)
+{
+    const unsigned int n    = weight_bits(src);
+    const int64_t      one  = (int64_t) 1 << n;
+    const int64_t      wx   = (int64_t) (fx >> (8 - n));
+    const int64_t      wy   = (int64_t) (fy >> (8 - n));
+    const int64_t      half = (int64_t) 1 << (2 * n - 1);
+    const int64_t      sum  = t00 * (one - wx) * (one - wy) + t10 * wx * (one - wy) + t01 * (one - wx) * wy + t11 * wx * wy;
+
+    if (!is_signed || (sum >= 0))
+        return (int32_t) ((sum + half) >> (2 * n));
+    return -(int32_t) ((-sum + half) >> (2 * n));
+}
+
 /* Each byte of a and b weighed so. */
 static uint32_t
 scaled_texels(const gfx3d_blit_source_t *src, uint32_t a, uint32_t b, uint32_t f)
@@ -82,6 +100,15 @@ scaled_texels(const gfx3d_blit_source_t *src, uint32_t a, uint32_t b, uint32_t f
 static uint32_t
 filtered(const gfx3d_blit_source_t *src, uint32_t t00, uint32_t t10, uint32_t t01, uint32_t t11, uint32_t wx, uint32_t wy)
 {
+    if (src->round && src->round_once) {
+        uint32_t out = 0;
+
+        for (unsigned int sh = 0; sh < 32; sh += 8)
+            out |= (uint32_t) weighed_once(src, (int32_t) ((t00 >> sh) & 0xff), (int32_t) ((t10 >> sh) & 0xff),
+                                           (int32_t) ((t01 >> sh) & 0xff), (int32_t) ((t11 >> sh) & 0xff), wx, wy, 0)
+                << sh;
+        return out;
+    }
     if (src->rows_first)
         return scaled_texels(src, scaled_texels(src, t00, t01, wy), scaled_texels(src, t10, t11, wy), wx);
     return scaled_texels(src, scaled_texels(src, t00, t10, wx), scaled_texels(src, t01, t11, wx), wy);
@@ -92,6 +119,8 @@ static int32_t
 filtered_value(const gfx3d_blit_source_t *src, int32_t t00, int32_t t10, int32_t t01, int32_t t11, uint32_t wx, uint32_t wy,
                int is_signed)
 {
+    if (src->round && src->round_once)
+        return weighed_once(src, t00, t10, t01, t11, wx, wy, is_signed);
     if (src->rows_first)
         return weighed_value(src, weighed_value(src, t00, t01, wy, is_signed), weighed_value(src, t10, t11, wy, is_signed), wx,
                              is_signed);
