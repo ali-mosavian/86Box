@@ -346,7 +346,6 @@ typedef struct nv_chip_t {
 } nv_chip_t;
 
 typedef struct {
-    pc_timer_t dma_timer;
     uint32_t intr, intr_enable, ramht, ramfc, ramro;
     uint32_t wait_retry, dma_timeslice, pio_timeslice, timeslice;
     uint32_t caches, channel_mode, pending, push0, push1, pull0, pull1, hash, engines;
@@ -736,6 +735,7 @@ typedef struct nv_t {
     uint64_t ptimer_tsc, ptimer_ticks;
     double ptimer_fraction;
     pc_timer_t ptimer_event, graph_event;
+    pc_timer_t dma_event; /* PFIFO may run the DMA pusher once it expires */
     int trace, trace_errors, trace_bus;
     int trace_irq_level;
     unsigned trace_reads, trace_celsius_draws;

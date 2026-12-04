@@ -268,14 +268,12 @@ nv4_fifo_switch(nv_t *d, unsigned channel)
 void
 nv_pfifo_reset(nv_t *d)
 {
-    nv_fifo_t *fifo = &d->fifo;
-    timer_disable(&fifo->dma_timer);
+    timer_disable(&d->dma_event);
     const nv_fifo_t reset = {
-        .dma_timer = fifo->dma_timer,
         // NV10 reports a valid default context while the pusher is stopped.
         .dma_ctl = NV4_PFIFO_DMA_CTL_VALID,
     };
-    *fifo = reset;
+    d->fifo = reset;
 }
 
 /* Whether the active channel runs from a DMA pushbuffer. */
@@ -344,7 +342,7 @@ nv_pfifo_service(nv_t *d)
         nv_pmc_update_irq(d);
         return;
     }
-    if (timer_is_enabled(&fifo->dma_timer)) {
+    if (timer_is_enabled(&d->dma_event)) {
         nv_pmc_update_irq(d);
         return;
     }
@@ -593,8 +591,8 @@ nv_pfifo_user_write(nv_t *d, uint32_t addr, uint32_t value)
         else
             nv4_ramfc_writel(d, nv4_ramfc_offset(fifo, channel), value & ~3u);
         /* A posted PUT becomes visible to the DMA pusher at its next service event. */
-        if (!timer_is_enabled(&fifo->dma_timer))
-            timer_set_delay_u64(&fifo->dma_timer, NV4_PFIFO_DMA_POST_DELAY);
+        if (!timer_is_enabled(&d->dma_event))
+            timer_set_delay_u64(&d->dma_event, NV4_PFIFO_DMA_POST_DELAY);
     }
 }
 
