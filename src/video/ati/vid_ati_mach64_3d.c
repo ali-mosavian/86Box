@@ -2337,7 +2337,7 @@ mach64_rp_gfx3d_composite(const mach64_rp_tri_t *tri, gfx3d_combiner_t *c, int *
                 c->stage[0].alpha = mach64_3d_gfx3d_lerp(GFX3D_SOURCE_TEXEL, GFX3D_SOURCE_NEXT_STAGE, GFX3D_SOURCE_COLOR1, 1);
             }
             break;
-        case 1: /* modulate: mach64_rp_modulate */
+        case 1: /* modulate, as fitted to a real card's ramps (vid_ati_mach64_modulate_vectors.h) */
             c->stage[0].rgb            = mach64_3d_gfx3d_product(GFX3D_SOURCE_TEXEL, GFX3D_SOURCE_NEXT_STAGE, GFX3D_PRODUCT_SHIFT);
             c->stage[0].rgb.c.quantize = 1;
             c->stage[0].alpha          = mach64_3d_gfx3d_product(GFX3D_SOURCE_TEXEL, GFX3D_SOURCE_NEXT_STAGE, GFX3D_PRODUCT_TRUNCATE);
