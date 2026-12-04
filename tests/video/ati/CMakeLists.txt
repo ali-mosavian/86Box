@@ -241,3 +241,7 @@ add_test(NAME Mach64.Guard COMMAND mach64_guard_tests)
 # on a host GPU where there is one, else in software again
 add_test(NAME Mach64.Guard.Host COMMAND mach64_guard_tests)
 set_tests_properties(Mach64.Guard.Host PROPERTIES ENVIRONMENT MACH64_GFX3D=auto)
+
+# the ATI chips draw only through gfx3d, as far as their table allows
+add_test(NAME ATI.Boundary COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DMODE=chip -DCHIP_DIRS=src/video/ati
+         -DTABLE=${CMAKE_CURRENT_SOURCE_DIR}/ati_boundary.txt -P ${PROJECT_SOURCE_DIR}/tests/video/gfx3d/gfx3d_boundary.cmake)
