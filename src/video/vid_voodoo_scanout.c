@@ -35,6 +35,12 @@
 #include <86box/vid_voodoo_common.h>
 #include <86box/vid_voodoo_scanout.h>
 
+const gfx3d_yuv_matrix_t voodoo_yuv = {
+    .coef   = { { 256, 0, 359 }, { 256, -88, -183 }, { 256, 453, 0 } },
+    .offset = { -359 * 128,      (88 + 183) * 128,   -453 * 128      },
+    .shift  = 8
+};
+
 void
 voodoo_scanout_clut(voodoo_t *voodoo)
 {
@@ -96,4 +102,130 @@ voodoo_scanout_cursor(const voodoo_t *voodoo, const voodoo_cursor_row_t *row, ui
     cursor.colors[0]     = row->colors[0];
     cursor.colors[1]     = row->colors[1];
     gfx3d_compose_cursor(&mem, &cursor, 0, line, left, right);
+}
+
+int
+voodoo_scanout_overlay_shows(const voodoo_overlay_t *overlay)
+{
+    return (overlay->format == 1) || (overlay->format == 7) || (overlay->format == 5) || (overlay->format == 6);
+}
+
+/* A buffer of the Banshee's: rows a pitch apart, or tiles of 128 bytes by 32 rows in bands a pitch apart. */
+static void
+banshee_buffer(gfx3d_buffer_t *b, uint32_t addr, uint32_t pitch, int tiled)
+{
+    memset(b, 0, sizeof(gfx3d_buffer_t));
+    b->offset = addr;
+    b->pitch  = pitch;
+    if (tiled) {
+        b->layout           = GFX3D_LAYOUT_TILES;
+        b->log2_tile_width  = 7;
+        b->log2_tile_height = 5;
+    }
+}
+
+/* The overlay's chroma key as gfx3d's keys: a range on the desktop's pixel at the screen's, as its format holds it. */
+static void
+overlay_key(const voodoo_overlay_t *ov, gfx3d_overlay_keys_t *k)
+{
+    static const gfx3d_format_t desktop[4] = { GFX3D_FMT_CI8, GFX3D_FMT_RGB565, GFX3D_FMT_RGB888, GFX3D_FMT_XRGB8888 };
+
+    if (!ov->key)
+        return;
+    k->enable       = 1;
+    k->frame.format = desktop[ov->desktop_format & 3];
+    k->frame.wrap   = 1;
+    banshee_buffer(&k->frame.buffer, ov->desktop_addr, ov->desktop_pitch, ov->desktop_tiled);
+    k->frame_dy        = ov->desktop_row;
+    k->graphics.mode   = GFX3D_KEY_RANGE;
+    k->graphics.format = k->frame.format;
+    k->graphics.low    = ov->key_min & 0xffffff;
+    k->graphics.high   = ov->key_max & 0xffffff;
+    k->mix             = ov->key_invert ? 0x3 : 0xc; /* shown where the desktop's pixel matches, or where it does not */
+}
+
+/* The overlay row as gfx3d's overlay, one row high at screen row 0, its source row and columns by its steps. */
+static void
+overlay_of(const voodoo_overlay_t *ov, gfx3d_overlay_t *o)
+{
+    const gfx3d_step_t x = { 0, ov->dudx, 1u << 20, INT32_MAX, 0 };
+    const gfx3d_step_t y = { ov->src_y, 0, 1u << 20, INT32_MAX, 0 };
+
+    memset(o, 0, sizeof(gfx3d_overlay_t));
+    o->source.format = (ov->format == 5) ? GFX3D_FMT_YUYV : ((ov->format == 6) ? GFX3D_FMT_UYVY : GFX3D_FMT_RGB565);
+    o->source.wrap   = 1;
+    banshee_buffer(&o->source.buffer, ov->addr, ov->pitch, ov->tiled);
+    o->x          = ov->x;
+    o->width      = (unsigned int) ov->width;
+    o->height     = 1;
+    o->step_x     = x;
+    o->step_y     = y;
+    o->filter_x   = ov->filter_x;
+    o->filter_y   = ov->filter_y;
+    o->yuv        = voodoo_yuv;
+    o->widen      = GFX3D_WIDEN_ZERO;
+    o->palette    = ov->clut;
+    overlay_key(ov, &o->keys);
+}
+
+void
+voodoo_scanout_overlay(const voodoo_t *voodoo, const voodoo_overlay_t *overlay, uint32_t *line, int left, int right)
+{
+    gfx3d_memory_t  mem;
+    gfx3d_overlay_t o;
+
+    if (!voodoo_scanout_overlay_shows(overlay))
+        return;
+    video_memory(voodoo, &mem);
+    overlay_of(overlay, &o);
+    gfx3d_compose_overlay(&mem, &o, 0, line, left, right);
+}
+
+void
+voodoo_scanout_overlay_texels(const voodoo_t *voodoo, const voodoo_overlay_t *overlay, int rows_on, uint32_t *out, int count)
+{
+    gfx3d_memory_t  mem;
+    gfx3d_overlay_t o;
+
+    if (!voodoo_scanout_overlay_shows(overlay))
+        return;
+    video_memory(voodoo, &mem);
+    overlay_of(overlay, &o);
+    o.x            = 0;
+    o.width        = (unsigned int) count;
+    o.step_x.step  = 1u << 20;
+    o.step_y.phase = (overlay->src_y & ~0xfffffu) + ((uint32_t) rows_on << 20);
+    o.filter_x     = 0;
+    o.filter_y     = 0;
+    o.keys.enable  = 0;
+    gfx3d_compose_overlay(&mem, &o, 0, out, 0, count);
+}
+
+void
+voodoo_scanout_overlay_pixels(const voodoo_t *voodoo, const voodoo_overlay_t *overlay, const uint32_t *pixels, uint32_t *line, int left,
+                              int right)
+{
+    /* the pixels as an overlay of their own, ARGB8888 in host memory, one a screen pixel; its key on video memory */
+    gfx3d_memory_t  mem;
+    gfx3d_memory_t  own;
+    gfx3d_overlay_t o;
+
+    video_memory(voodoo, &mem);
+    memset(&own, 0, sizeof(own));
+    own.base = (uint8_t *) pixels;
+    own.size = (uint32_t) overlay->width * 4;
+    memset(&o, 0, sizeof(o));
+    o.source.format        = GFX3D_FMT_ARGB8888;
+    o.source.buffer.memory = &own;
+    o.source.buffer.pitch  = own.size;
+    o.x                    = overlay->x;
+    o.width                = (unsigned int) overlay->width;
+    o.height               = 1;
+    o.step_x.step          = 1;
+    o.step_x.denominator   = 1;
+    o.step_x.limit         = INT32_MAX;
+    o.step_y.denominator   = 1;
+    o.step_y.limit         = INT32_MAX;
+    overlay_key(overlay, &o.keys);
+    gfx3d_compose_overlay(&mem, &o, 0, line, left, right);
 }
