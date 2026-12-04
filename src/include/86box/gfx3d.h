@@ -1068,6 +1068,10 @@ typedef struct gfx3d_blit_source_t {
     gfx3d_step_t             y;       /* and row from its src_y */
     gfx3d_filter_t           filter;  /* SURFACE: LINEAR, or else nearest */
     int                      round;   /* SURFACE, LINEAR: each weighing rounds to the nearest */
+    /* SURFACE, LINEAR with round: the four taps weighed in one sum and rounded once, a (W - wx)(W - wy) + b wx (W - wy)
+       + c (W - wx) wy + d wx wy over W^2, W = 2^weight_bits, as MPEG-2's half-pel prediction rounds (a + b + c + d +
+       2) / 4 */
+    int                      round_once;
     gfx3d_convert_t          convert; /* SURFACE */
     const uint32_t          *palette; /* CHANNELS: a CI8 texel's 256 ARGB8888 entries; NULL: grey */
     gfx3d_yuv_matrix_t       yuv;     /* CHANNELS: of a YUYV, UYVY, AYUV8888 or YUV420 texel */
@@ -1107,8 +1111,8 @@ typedef enum gfx3d_blit_action_t {
     GFX3D_BLIT_STORE_NOTHING,
     GFX3D_BLIT_STORE_KEY_XOR, /* K ^ xor_value, in place of the raster operation */
     /* (S + D) / 2 in pieces: each run of bits up to a set bit of average_breaks, or to the pixel's top bit, sums S's and
-       D's alone and keeps the sum's top bits, its carry not reaching the next, as the ATI Mach64's mix 17h does with
-       DP_CHAIN_MASK */
+       D's alone, with average_round 1 more, and keeps the sum's top bits, its carry not reaching the next, as the ATI
+       Mach64's mix 17h does with DP_CHAIN_MASK and MPEG-2 averages two predictions */
     GFX3D_BLIT_STORE_AVERAGE
 } gfx3d_blit_action_t;
 
@@ -1305,6 +1309,7 @@ typedef struct gfx3d_blit_t {
     unsigned int             rect_count;
     gfx3d_blit_select_t      select;
     uint32_t                 average_breaks; /* GFX3D_BLIT_STORE_AVERAGE's */
+    int                      average_round;  /* GFX3D_BLIT_STORE_AVERAGE adds 1 to each run's sum: (S + D + 1) / 2 */
     gfx3d_blit_boundary_t    boundary;
     gfx3d_blit_triples_t     triples;
     /* a YUYV or UYVY destination's, of S's colour; not all zero, a Y8 one's too, which stores its Y */
