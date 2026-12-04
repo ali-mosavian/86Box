@@ -1,0 +1,450 @@
+/*
+ * 86Box NVIDIA NV10 and NV15 Celsius vertex pipeline: transform, lighting, texture coordinates, fog, vertex colour,
+ * culling and clipping, into the window vertices gfx3d draws. It computes vertices and draws no pixels.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include <math.h>
+#include <stdint.h>
+#include <string.h>
+
+#include "vid_nv_3d.h"
+
+/* A vertex on its way to the window: its clip-space position and the attributes gfx3d interpolates. */
+typedef struct {
+    float        position[4];
+    gfx3d_attr_t attr;
+} nv10_xf_vertex_t;
+
+static float
+nv10_xf_float(uint32_t bits)
+{
+    float value;
+    memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
+static void
+nv10_xf_transform(const uint32_t *matrix, const float position[4], float result[4])
+{
+    for (unsigned row = 0; row < 4; row++) {
+        result[row] = 0.0f;
+        for (unsigned col = 0; col < 4; col++)
+            result[row] += position[col] * nv10_xf_float(matrix[row * 4 + col]);
+    }
+}
+
+static float
+nv10_xf_clamp(float value, float low, float high)
+{
+    return value < low ? low : high < value ? high : value;
+}
+
+/* The fog factor of a vertex at `position` before projection, 1 keeping its colour and 0 giving the fog colour. */
+static float
+nv10_xf_fog(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *vertex, const float position[4])
+{
+    if (!state->fog_enable)
+        return 1.0f;
+    float distance = nv10_xf_float(vertex->fog);
+    if (state->fog_source && !(state->tl_mode & 1)) {
+        float eye[4];
+        nv10_xf_transform(state->modelview[0], position, eye);
+        if (state->fog_source == 1) {
+            distance = sqrtf(eye[0] * eye[0] + eye[1] * eye[1] + eye[2] * eye[2]);
+        } else {
+            float projection = 0.0f;
+            for (unsigned component = 0; component < 4; component++)
+                projection += eye[component] * nv10_xf_float(state->fog_plane[component]);
+            distance = projection / eye[3];
+            if (state->fog_source == 3)
+                distance = fabsf(distance);
+        }
+    }
+    // Exponential W fog on pretransformed vertices uses the LT distance
+    // coefficient and the reciprocal of the incoming RHW.
+    const int exponential_w_fog = (state->tl_mode & 1) && state->fog_source == 2 && (state->fog_mode & ~3u) == 0x0800;
+    const float bias = exponential_w_fog ? 1.5f : nv10_xf_float(state->fog_coeff[0]);
+    const float scaled = exponential_w_fog ? nv10_xf_float(state->fog_coeff[0]) / position[3] :
+                                             distance * nv10_xf_float(state->fog_coeff[1]);
+    float factor;
+    switch (state->fog_mode) {
+        case 0x2601:
+            factor = (bias - 1.0f) + scaled;
+            break;
+        case 0x0800:
+        case 0x0802:
+            factor = (bias - 1.5f) + exp2f(16.0f * scaled);
+            break;
+        case 0x0801:
+        case 0x0803:
+            factor = (bias - 1.5f) + exp2f(-32.0f * scaled * scaled);
+            break;
+        default:
+            return 1.0f;
+    }
+    if (state->fog_mode == 0x0802 || state->fog_mode == 0x0803)
+        factor = fabsf(factor);
+    if (isfinite(factor))
+        return factor;
+    return factor < 0.0f ? 0.0f : 1.0f;
+}
+
+/* The primary colour of a vertex, lit when lighting is on; 0 for a light mode the pipeline does not have. */
+static int
+nv10_xf_color(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *vertex, gfx3d_attr_t *attr)
+{
+    float input[4];
+    for (unsigned component = 0; component < 4; component++)
+        input[component] = ((vertex->color >> (component * 8)) & 255) / 255.0f;
+    if (!state->lighting || (state->tl_mode & 1)) {
+        attr->r = input[0] * 255.0f;
+        attr->g = input[1] * 255.0f;
+        attr->b = input[2] * 255.0f;
+        attr->a = input[3] * 255.0f;
+        return 1;
+    }
+
+    float normal[3] = { 0.0f, 0.0f, 0.0f };
+    for (unsigned row = 0; row < 3; row++) {
+        for (unsigned col = 0; col < 3; col++)
+            normal[row] += nv10_xf_float(state->inverse_modelview[0][row * 4 + col]) * nv10_xf_float(vertex->normal[col]);
+    }
+    if (state->normalize) {
+        const float length = sqrtf(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
+        if (length > 0 && isfinite(length)) {
+            for (unsigned c = 0; c < 3; c++)
+                normal[c] /= length;
+        }
+    }
+    float rgb[3];
+    for (unsigned component = 0; component < 3; component++) {
+        rgb[component] = nv10_xf_float(state->scene_ambient[component]);
+        if (state->color_material & 2)
+            rgb[component] = rgb[component] * input[component] + nv10_xf_float(state->material_factor[component]);
+        else if (state->color_material & 1)
+            rgb[component] += input[component];
+    }
+
+    float eye[3] = { 0.0f, 0.0f, 0.0f };
+    if (state->lights & 0xaaaau) {
+        float input_position[4], position[4];
+        for (unsigned c = 0; c < 4; c++)
+            input_position[c] = nv10_xf_float(vertex->position[c]);
+        nv10_xf_transform(state->modelview[0], input_position, position);
+        if (position[3] != 0)
+            for (unsigned c = 0; c < 3; c++)
+                eye[c] = position[c] / position[3];
+    }
+    for (unsigned index = 0; index < 8; index++) {
+        const unsigned mode = (state->lights >> (index * 2)) & 3;
+        if (!mode)
+            continue;
+        if (mode == 3)
+            return 0;
+        const nv10_celsius_light_t *light = &state->light[index];
+        float direction[3];
+        float attenuation = 1.0f;
+        for (unsigned c = 0; c < 3; c++)
+            direction[c] = nv10_xf_float(light->direction[c]);
+        if (mode == 2) {
+            float distance_squared = 0;
+            for (unsigned c = 0; c < 3; c++) {
+                direction[c] = nv10_xf_float(light->position[c]) - eye[c];
+                distance_squared += direction[c] * direction[c];
+            }
+            const float distance = sqrtf(distance_squared);
+            if (!isfinite(distance) ||
+                distance * nv10_xf_float(state->light_range_scale) + nv10_xf_float(light->local_range) < 0.0f)
+                continue;
+            if (distance > 0)
+                for (unsigned c = 0; c < 3; c++)
+                    direction[c] /= distance;
+            attenuation = nv10_xf_float(light->half_vector[0]) + nv10_xf_float(light->half_vector[1]) * distance +
+                          nv10_xf_float(light->half_vector[2]) * distance_squared;
+            if (!(state->light_model & 4))
+                attenuation = attenuation != 0.0f ? 1.0f / attenuation : 0.0f;
+        }
+        float diffuse = 0;
+        for (unsigned c = 0; c < 3; c++)
+            diffuse += normal[c] * direction[c];
+        diffuse = 0.0f < diffuse ? diffuse : 0.0f;
+        for (unsigned c = 0; c < 3; c++) {
+            const float ambient = nv10_xf_float(light->ambient[c]);
+            const float reflection = diffuse * nv10_xf_float(light->diffuse[c]);
+            rgb[c] += attenuation * ((state->color_material & 2 ? ambient * input[c] : ambient) +
+                                     (state->color_material & 4 ? reflection * input[c] : reflection));
+        }
+    }
+
+    for (unsigned c = 0; c < 3; c++)
+        rgb[c] = isfinite(rgb[c]) ? nv10_xf_clamp(rgb[c], 0.0f, 1.0f) : 0;
+    attr->r = rgb[0] * 255.0f;
+    attr->g = rgb[1] * 255.0f;
+    attr->b = rgb[2] * 255.0f;
+    const float alpha = state->color_material & 4 ? input[3] : nv10_xf_float(state->material_factor[3]);
+    attr->a = isfinite(alpha) ? nv10_xf_clamp(alpha, 0.0f, 1.0f) * 255.0f : 0;
+    return 1;
+}
+
+/* The texture coordinates of unit `unit` of a vertex, through its texture matrix and divided by q, and by the size of
+   a rectangular texture. */
+static void
+nv10_xf_texture(const nv10_celsius_raster_t *state, const nv10_celsius_window_t *window,
+                const nv10_celsius_vertex_t *vertex, unsigned unit, gfx3d_coord_t *coord_out)
+{
+    float coord[4];
+    for (unsigned c = 0; c < 4; c++)
+        coord[c] = nv10_xf_float(vertex->texture[unit][c]);
+    if (state->texture_matrix_enable[unit]) {
+        float mapped[4];
+        nv10_xf_transform(state->texture_matrix[unit], coord, mapped);
+        memcpy(coord, mapped, sizeof(coord));
+    }
+    if (coord[3] != 0 && coord[3] != 1.0f) {
+        coord[0] /= coord[3];
+        coord[1] /= coord[3];
+    }
+    coord[0] /= window->texture_size[unit][0];
+    coord[1] /= window->texture_size[unit][1];
+    coord_out->s = isfinite(coord[0]) ? coord[0] : 0;
+    coord_out->t = isfinite(coord[1]) ? coord[1] : 0;
+}
+
+static nv10_xf_vertex_t
+nv10_xf_interpolate(const nv10_xf_vertex_t *first, const nv10_xf_vertex_t *second, float amount)
+{
+#define NV10_XF_LERP(field) result.field = first->field + (second->field - first->field) * amount
+    nv10_xf_vertex_t result = *first;
+    for (unsigned i = 0; i < 4; i++)
+        NV10_XF_LERP(position[i]);
+    NV10_XF_LERP(attr.r);
+    NV10_XF_LERP(attr.g);
+    NV10_XF_LERP(attr.b);
+    NV10_XF_LERP(attr.a);
+    NV10_XF_LERP(attr.sr);
+    NV10_XF_LERP(attr.sg);
+    NV10_XF_LERP(attr.sb);
+    NV10_XF_LERP(attr.fog);
+    for (unsigned unit = 0; unit < 2; unit++) {
+        NV10_XF_LERP(attr.tex[unit].s);
+        NV10_XF_LERP(attr.tex[unit].t);
+    }
+#undef NV10_XF_LERP
+    return result;
+}
+
+/* A vertex's distance inside plane `plane` of the target, left, right, top or bottom, in clip space. */
+static float
+nv10_xf_plane(const float limits[4], const nv10_xf_vertex_t *vertex, unsigned plane)
+{
+    const float extent = vertex->position[plane / 2] + limits[plane] * vertex->position[3];
+    return plane & 1 ? -extent : extent;
+}
+
+/* Clips a triangle in homogeneous coordinates before dividing by W: the four target planes bound the visible part
+   even when an input vertex is behind the eye. Returns the vertices of the polygon left in front of it. */
+static unsigned
+nv10_xf_clip_triangle(const float limits[4], const nv10_xf_vertex_t input[3], nv10_xf_vertex_t output[7])
+{
+    nv10_xf_vertex_t scratch[7];
+    memcpy(scratch, input, 3 * sizeof(*input));
+    nv10_xf_vertex_t *source = scratch;
+    nv10_xf_vertex_t *dest = output;
+    unsigned count = 3;
+    for (unsigned plane = 0; plane < 4 && count; plane++) {
+        unsigned next_count = 0;
+        const nv10_xf_vertex_t *previous = &source[count - 1];
+        float previous_distance = nv10_xf_plane(limits, previous, plane);
+        for (unsigned i = 0; i < count; i++) {
+            const nv10_xf_vertex_t *current = &source[i];
+            const float current_distance = nv10_xf_plane(limits, current, plane);
+            if ((previous_distance < 0 && current_distance > 0) || (previous_distance > 0 && current_distance < 0))
+                dest[next_count++] = nv10_xf_interpolate(previous, current,
+                                                         previous_distance / (previous_distance - current_distance));
+            if (current_distance >= 0)
+                dest[next_count++] = *current;
+            previous = current;
+            previous_distance = current_distance;
+        }
+        count = next_count;
+        nv10_xf_vertex_t *swap = source;
+        source = dest;
+        dest = swap;
+    }
+    unsigned visible = 0;
+    for (unsigned i = 0; i < count; i++) {
+        if (source[i].position[3] > 0)
+            output[visible++] = source[i];
+    }
+    return visible;
+}
+
+/* Clips a line to the target's planes; 0 when nothing of it is left in front of the eye. */
+static int
+nv10_xf_clip_line(const float limits[4], nv10_xf_vertex_t input[2])
+{
+    float start = 0.0f, end = 1.0f;
+    for (unsigned plane = 0; plane < 4; plane++) {
+        const float first = nv10_xf_plane(limits, &input[0], plane);
+        const float second = nv10_xf_plane(limits, &input[1], plane);
+        if (first < 0 && second < 0)
+            return 0;
+        if (first < 0) {
+            const float at = first / (first - second);
+            start = start < at ? at : start;
+        } else if (second < 0) {
+            const float at = first / (first - second);
+            end = at < end ? at : end;
+        }
+    }
+    if (start >= end)
+        return 0;
+    const nv10_xf_vertex_t original_start = input[0];
+    if (start > 0)
+        input[0] = nv10_xf_interpolate(&original_start, &input[1], start);
+    if (end < 1)
+        input[1] = nv10_xf_interpolate(&original_start, &input[1], end);
+    return input[0].position[3] > 0 && input[1].position[3] > 0;
+}
+
+static int
+nv10_xf_finite(const gfx3d_vertex_t *vertex)
+{
+    return isfinite(vertex->x) && isfinite(vertex->y) && isfinite(vertex->attr.z) && isfinite(vertex->attr.tex[0].w);
+}
+
+/* A vertex in window coordinates: Celsius biases the screen origin by 2048 on both axes. */
+static gfx3d_vertex_t
+nv10_xf_window(const nv10_celsius_raster_t *state, const nv10_celsius_window_t *window, const nv10_xf_vertex_t *vertex)
+{
+    const int transform = !(state->tl_mode & 1);
+    gfx3d_vertex_t out = { vertex->position[0], vertex->position[1], vertex->attr };
+    float z = vertex->position[2];
+    float w = vertex->position[3];
+    if (transform) {
+        w = 1.0f / vertex->position[3];
+        out.x = vertex->position[0] * w + nv10_xf_float(state->viewport_translate[0]) + 2048.0f;
+        out.y = vertex->position[1] * w + nv10_xf_float(state->viewport_translate[1]) + 2048.0f;
+        z = vertex->position[2] * w + nv10_xf_float(state->viewport_translate[2]);
+    }
+    // Direct3D passthrough vertices already carry normalized depth.
+    out.attr.z = transform ? z / window->depth_max : z;
+    out.attr.tex[0].w = out.attr.tex[1].w = w;
+    return out;
+}
+
+/* Whether the cull state discards a triangle. */
+static int
+nv10_xf_culled(const nv10_celsius_raster_t *state, const gfx3d_vertex_t *first, const gfx3d_vertex_t *second,
+               const gfx3d_vertex_t *third)
+{
+    if (!state->cull_enable)
+        return 0;
+    const float area = (second->x - first->x) * (third->y - first->y) - (second->y - first->y) * (third->x - first->x);
+    const int front = (area < 0) == (state->front_face == 0x0901);
+    return state->cull_face == 0x0408 || (front ? state->cull_face == 0x0404 : state->cull_face == 0x0405);
+}
+
+/* Adds a triangle unless it has a vertex that is not finite or the cull state discards it. */
+static void
+nv10_xf_add_triangle(const nv10_celsius_raster_t *state, nv10_celsius_primitive_t *out, const gfx3d_vertex_t *first,
+                     const gfx3d_vertex_t *second, const gfx3d_vertex_t *third)
+{
+    if (!nv10_xf_finite(first) || !nv10_xf_finite(second) || !nv10_xf_finite(third) ||
+        nv10_xf_culled(state, first, second, third))
+        return;
+    out->vertex[out->count][0] = *first;
+    out->vertex[out->count][1] = *second;
+    out->vertex[out->count][2] = *third;
+    out->count++;
+}
+
+/* Takes `count` vertices, one to three, of a primitive through the pipeline into the window of a draw. Returns -1 for
+   a light mode the pipeline does not have, 0 when the primitive shows nothing, before reaching the window, and 1 when
+   it reached it as `out` says. */
+int
+nv10_celsius_transform(const nv10_celsius_raster_t *state, const nv10_celsius_window_t *window,
+                       const nv10_celsius_vertex_t *vertices, unsigned count, nv10_celsius_primitive_t *out)
+{
+    const int transform = !(state->tl_mode & 1);
+    nv10_xf_vertex_t input[3];
+    unsigned visible = 0;
+    memset(out, 0, sizeof(*out));
+    for (unsigned i = 0; i < count; i++) {
+        const nv10_celsius_vertex_t *vertex = &vertices[i];
+        nv10_xf_vertex_t *result = &input[i];
+        float position[4];
+        memset(result, 0, sizeof(*result));
+        for (unsigned component = 0; component < 4; component++)
+            position[component] = nv10_xf_float(vertex->position[component]);
+        result->attr.fog = nv10_xf_fog(state, vertex, position);
+        if (transform) {
+            float projected[4];
+            nv10_xf_transform(state->projection, position, projected);
+            memcpy(position, projected, sizeof(position));
+        }
+        for (unsigned component = 0; component < 4; component++)
+            if (!isfinite(position[component]))
+                return 0;
+        visible += !transform || position[3] > 0;
+        memcpy(result->position, position, sizeof(position));
+        for (unsigned unit = 0; unit < 2; unit++)
+            nv10_xf_texture(state, window, vertex, unit, &result->attr.tex[unit]);
+        const nv10_celsius_vertex_t *lit = state->shade_model == 0x1d00 ?
+                                           &vertices[state->provoking_vertex ? 0 : count - 1] : vertex;
+        if (!nv10_xf_color(state, lit, &result->attr))
+            return -1;
+        result->attr.sr = lit->secondary & 255;
+        result->attr.sg = (lit->secondary >> 8) & 255;
+        result->attr.sb = (lit->secondary >> 16) & 255;
+    }
+
+    if (!visible)
+        return 0;
+    if (count == 1) {
+        const gfx3d_vertex_t point = nv10_xf_window(state, window, &input[0]);
+        const float size = 1.0f < state->point_size / 8.0f ? state->point_size / 8.0f : 1.0f;
+        const float half = size * 0.5f;
+        out->kind = NV10_CELSIUS_POINT;
+        out->size = size;
+        if (!nv10_xf_finite(&point) || !isfinite(point.x - half) || !isfinite(point.x + half) ||
+            !isfinite(point.y - half) || !isfinite(point.y + half))
+            return 1;
+        out->vertex[0][0] = point;
+        out->count = 1;
+        return 1;
+    }
+    const float x = nv10_xf_float(state->viewport_translate[0]) + 2048.0f;
+    const float y = nv10_xf_float(state->viewport_translate[1]) + 2048.0f;
+    const float limits[4] = { x - window->clip[0], x - window->clip[2], y - window->clip[1], y - window->clip[3] };
+    if (count == 2) {
+        out->kind = NV10_CELSIUS_LINE;
+        out->size = 1.0f < state->line_width / 8.0f ? state->line_width / 8.0f : 1.0f;
+        if (visible != count && !nv10_xf_clip_line(limits, input))
+            return 1;
+        out->vertex[0][0] = nv10_xf_window(state, window, &input[0]);
+        out->vertex[0][1] = nv10_xf_window(state, window, &input[1]);
+        out->count = nv10_xf_finite(&out->vertex[0][0]) && nv10_xf_finite(&out->vertex[0][1]);
+        return 1;
+    }
+    out->kind = NV10_CELSIUS_TRIANGLE;
+    if (visible == 3) {
+        const gfx3d_vertex_t first = nv10_xf_window(state, window, &input[0]);
+        const gfx3d_vertex_t second = nv10_xf_window(state, window, &input[1]);
+        const gfx3d_vertex_t third = nv10_xf_window(state, window, &input[2]);
+        nv10_xf_add_triangle(state, out, &first, &second, &third);
+        return 1;
+    }
+    nv10_xf_vertex_t clipped[7];
+    const unsigned clipped_count = nv10_xf_clip_triangle(limits, input, clipped);
+    if (clipped_count < 3)
+        return 1;
+    const gfx3d_vertex_t root = nv10_xf_window(state, window, &clipped[0]);
+    gfx3d_vertex_t previous = nv10_xf_window(state, window, &clipped[1]);
+    for (unsigned i = 2; i < clipped_count; i++) {
+        const gfx3d_vertex_t current = nv10_xf_window(state, window, &clipped[i]);
+        nv10_xf_add_triangle(state, out, &root, &previous, &current);
+        previous = current;
+    }
+    return 1;
+}
