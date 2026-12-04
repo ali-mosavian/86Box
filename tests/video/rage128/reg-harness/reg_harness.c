@@ -18082,9 +18082,10 @@ vectors_hdbl_compose(rage128_t *dev)
     const uint32_t green      = makecol32(0, 0xfc, 0);
     const uint32_t blue       = makecol32(0, 0, 0xf8);
     const uint32_t cur0       = makecol32(0xff, 0, 0xff);
-    /* overlay pixels come through video_16to32 (bit-replicated), the
-       graphics through the identity gamma ramp (truncated) */
-    const uint32_t red        = makecol32(0xff, 0, 0);
+    /* overlay pixels widen with zero low bits (OV0_SCALE_CNTL's
+       PIX_EXPAND clear), the graphics through the identity gamma ramp
+       (truncated) */
+    const uint32_t red        = makecol32(0xf8, 0, 0);
     bitmap_t      *bm;
     uint32_t      *p;
 
@@ -18459,7 +18460,7 @@ vectors_ov0_end_inclusive(rage128_t *dev)
     uint32_t       pitch_save = rd(dev, RAGE128_CRTC_PITCH);
     const uint32_t green      = makecol32(0, 0xfc, 0);
     const uint32_t blue       = makecol32(0, 0, 0xf8);
-    const uint32_t red        = makecol32(0xff, 0, 0);
+    const uint32_t red        = makecol32(0xf8, 0, 0); /* PIX_EXPAND clear: zero low bits */
     bitmap_t      *bm;
     uint32_t      *p;
 
@@ -19263,11 +19264,12 @@ vectors_ov0_video_key(rage128_t *dev)
         { "UYVY converted gray key", 0xc, 0x808080, 0x101000, 0x828282, 0xff, 0xff828282, 0x114, 1, 0 },
         { "planar raw gray key", 0xa, 0x808080, 0x101000, 0x808080, 0xffffff, 0xff828282, 0x114, 0, 0 },
         { "planar converted gray key", 0xa, 0x808080, 0x101000, 0x828282, 0xff, 0xff828282, 0x114, 1, 0 },
-        /* 15 and 16 bpp widen by repeating their top bits below them, as gfx3d does */
-        { "RGB15 expanded key", 0x3, 0x9234, 0, 0x218ca5, 0xff, 0xff218ca5, 0x114, 1, 0 },
-        { "RGB15 raw word key", 0x3, 0x9234, 0, 0x9234, 0xff, 0xff218ca5, 0x114, 0, 0 },
-        { "RGB16 expanded key", 0x4, 0x8a34, 0, 0x8c45a5, 0xff, 0xff8c45a5, 0x114, 1, 0 },
-        { "RGB16 raw word key", 0x4, 0x8a34, 0, 0x8a34, 0xff, 0xff8c45a5, 0x114, 0, 0 },
+        /* 15 and 16 bpp widen with zero low bits, PIX_EXPAND clear
+           (vectors_ov0_pix_expand sets it) */
+        { "RGB15 widened key", 0x3, 0x9234, 0, 0x2088a0, 0xff, 0xff2088a0, 0x114, 1, 0 },
+        { "RGB15 raw word key", 0x3, 0x9234, 0, 0x9234, 0xff, 0xff2088a0, 0x114, 0, 0 },
+        { "RGB16 widened key", 0x4, 0x8a34, 0, 0x8844a0, 0xff, 0xff8844a0, 0x114, 1, 0 },
+        { "RGB16 raw word key", 0x4, 0x8a34, 0, 0x8a34, 0xff, 0xff8844a0, 0x114, 0, 0 },
         { "RGB32 red byte differs", 0x6, 0x112233, 0, 0x992233, 0xff, 0x112233, 0x114, 0, 0 },
         { "RGB32 alpha and reserved bits", 0x6, 0xaa112233, 0, 0x55112233, 0xdeadbeff, 0x112233, 0x114, 1, 0 },
         { "partial mask equal", 0x6, 0x112233, 0, 0xa1b2c3, 0x0f, 0x112233, 0x114, 1, 0 },
@@ -20500,6 +20502,100 @@ vectors_ov0_pitch_field(rage128_t *dev)
     wr(dev, RAGE128_OV0_VID_BUF1_BASE_ADRS, 0);
     wr(dev, RAGE128_OV0_VID_BUF2_BASE_ADRS, 0);
     wr(dev, RAGE128_OV0_VID_BUF_PITCH1_VALUE, 0);
+    wr(dev, RAGE128_OV0_SCALE_CNTL, 0);
+    wr(dev, RAGE128_OV0_KEY_CNTL, 0);
+    wr(dev, RAGE128_CRTC_GEN_CNTL, gen_save);
+    target_free(svga, bm);
+}
+
+/* OV0_SCALE_CNTL's PIX_EXPAND (bit 0, xf86-video-r128's
+   R128_SCALER_PIX_EXPAND), as the Mach64 family's SCALE_PIX_EXPAND
+   (Mach64 RRG-G02700 OVERLAY_SCALE_CNTL, 5-8): a 15 or 16-bit source
+   widens each channel with zero low bits, or with the bit set ("dynamic
+   range correct") its top bits repeated below them. The video key
+   compares the widened pixel. Output row 1 reads source row 1, as in
+   vectors_ov0_pitch_field. */
+static void
+vectors_ov0_pix_expand(rage128_t *dev)
+{
+    static const struct {
+        uint32_t format;
+        uint16_t pixel;
+        uint32_t zero;
+        uint32_t repeat;
+    } cases[] = {
+        { RAGE128_OV0_SCALER_SOURCE_15BPP, 0x0200, 0x008000, 0x008400 }, /* green 16 of 31 */
+        { RAGE128_OV0_SCALER_SOURCE_15BPP, 0x7fff, 0xf8f8f8, 0xffffff },
+        { RAGE128_OV0_SCALER_SOURCE_16BPP, 0x0400, 0x008000, 0x008200 }, /* green 32 of 63 */
+        { RAGE128_OV0_SCALER_SOURCE_16BPP, 0xffff, 0xf8fcf8, 0xffffff }
+    };
+    svga_t        *svga     = &dev->svga;
+    const uint32_t gen_save = rd(dev, RAGE128_CRTC_GEN_CNTL);
+    bitmap_t      *bm;
+    uint32_t      *p;
+    char           name[112];
+
+    wr(dev, RAGE128_CRTC_H_TOTAL_DISP, (7u << 16) | 20u);
+    wr(dev, RAGE128_CRTC_PITCH, 8);
+    wr(dev, RAGE128_CRTC_GEN_CNTL,
+       (gen_save & ~((7u << RAGE128_CRTC_PIX_WIDTH_SHIFT)
+                     | RAGE128_CRTC_DISP_REQ_EN_B))
+           | (4u << RAGE128_CRTC_PIX_WIDTH_SHIFT)
+           | RAGE128_CRTC_EXT_DISP_EN | RAGE128_CRTC_EN);
+    wr(dev, RAGE128_OV0_REG_LOAD_CNTL, 0);
+    wr(dev, RAGE128_OV0_SCALE_CNTL, 0);
+    wr(dev, RAGE128_OV0_AUTO_FLIP_CNTL, 0);
+    wr(dev, RAGE128_OV0_VID_BUF0_BASE_ADRS, 0x00500000);
+    wr(dev, RAGE128_OV0_VID_BUF_PITCH0_VALUE, 16);
+    wr(dev, RAGE128_OV0_Y_X_START, 0);
+    wr(dev, RAGE128_OV0_Y_X_END, (3u << 16) | 63u);
+    wr(dev, RAGE128_OV0_H_INC, (0x0800u << 16) | 0x1000u);
+    wr(dev, RAGE128_OV0_STEP_BY, 0x0101);
+    wr(dev, RAGE128_OV0_V_INC, 0x100000);
+    wr(dev, RAGE128_OV0_P1_V_ACCUM_INIT, 0x180000);
+    wr(dev, RAGE128_OV0_P1_H_ACCUM_INIT, 0);
+    wr(dev, RAGE128_OV0_P1_BLANK_LINES_AT_TOP, 1u << 16);
+    wr(dev, RAGE128_OV0_P1_X_START_END, 63);
+    wr(dev, RAGE128_OV0_COLOUR_CNTL, 0);
+    wr(dev, RAGE128_OV0_VIDEO_KEY_MSK, 0xff);
+
+    bm = target_alloc(svga, 2048, 8);
+    svga->y_add = svga->x_add = 0;
+    svga->overlay_latch.y = 0;
+    svga->memaddr = svga->memaddr_backup = 0;
+    p = bm->line[1];
+
+    for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++)
+        for (int expand = 0; expand < 2; expand++) {
+            const uint32_t want  = expand ? cases[c].repeat : cases[c].zero;
+            const uint32_t other = expand ? cases[c].zero : cases[c].repeat;
+
+            for (int i = 0; i < 0x20; i++)
+                *(uint16_t *) &svga->vram[0x500000 + i * 2] = cases[c].pixel;
+            wr(dev, RAGE128_OV0_SCALE_CNTL,
+               RAGE128_OV0_SCALER_ENABLE
+                   | (cases[c].format << RAGE128_OV0_SCALER_FORMAT_SHIFT)
+                   | (expand ? RAGE128_OV0_SCALER_PIX_EXPAND : 0));
+            wr(dev, RAGE128_OV0_KEY_CNTL, 0x11); /* video everywhere */
+            snprintf(name, sizeof(name), "ov0: format %u pixel %04x, PIX_EXPAND %s, shows %06x",
+                     cases[c].format, cases[c].pixel, expand ? "set" : "clear", want);
+            check32(name, ov_pitch_pixel(dev, p), want);
+
+            /* video key function 5, graphics FALSE, OR: video only where
+               its pixel equals the key */
+            wr(dev, RAGE128_OV0_KEY_CNTL, 0x05);
+            wr(dev, RAGE128_OV0_VIDEO_KEY_CLR, want);
+            snprintf(name, sizeof(name), "ov0: format %u pixel %04x, PIX_EXPAND %s, keyed on %06x",
+                     cases[c].format, cases[c].pixel, expand ? "set" : "clear", want);
+            check32(name, ov_pitch_pixel(dev, p), want);
+            wr(dev, RAGE128_OV0_VIDEO_KEY_CLR, other);
+            snprintf(name, sizeof(name), "ov0: format %u pixel %04x, PIX_EXPAND %s, keyed on %06x: none",
+                     cases[c].format, cases[c].pixel, expand ? "set" : "clear", other);
+            check32(name, ov_pitch_pixel(dev, p), 0);
+        }
+
+    wr(dev, RAGE128_OV0_VIDEO_KEY_CLR, 0);
+    wr(dev, RAGE128_OV0_VIDEO_KEY_MSK, 0);
     wr(dev, RAGE128_OV0_SCALE_CNTL, 0);
     wr(dev, RAGE128_OV0_KEY_CNTL, 0);
     wr(dev, RAGE128_CRTC_GEN_CNTL, gen_save);
@@ -25268,6 +25364,7 @@ run_lanegap(void)
     vectors_ov0_vblank_commit(dev);
     vectors_ov0_flip_at_vblank(dev);
     vectors_ov0_pitch_field(dev);
+    vectors_ov0_pix_expand(dev);
     vectors_ov0_window_fields(dev);
     vectors_ov0_crop_start(dev);
     vectors_ov0_v_accum_floor(dev);

@@ -175,9 +175,11 @@ deinterlacing pattern and tiled source surfaces are not modeled. Each
 line composes through gfx3d (gfx3d_compose_overlay): the chip's DDAs
 become steps held at the X_START_END ends, OV0_COLOUR_CNTL the gains, the
 key functions and OV0_CMP_MIX a truth table, and the subpicture registers
-gfx3d's subpicture. 15 and 16 bpp sources widen by repeating their top
-bits, as gfx3d does; the model had taken 86Box's v * 255 / 31 tables, and
-no document gives either. A composed pixel keeps the line's top byte,
+gfx3d's subpicture. 15 and 16 bpp sources widen by OV0_SCALE_CNTL's
+PIX_EXPAND, the Mach64 family's SCALE_PIX_EXPAND (Mach64 RRG-G02700 5-8):
+set, each channel's top bits repeated below it; clear, zero low bits. The
+model had taken 86Box's v * 255 / 31 tables, then always repeated; no
+manual gives the tables. A composed pixel keeps the line's top byte,
 which neither the DAC nor its CRC reads.
 
 `vid_ati_rage128_2d.c` is the 2D GUI engine, a C interpreter for the 2D
