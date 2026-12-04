@@ -57,6 +57,9 @@ evidence for each. A change that adds such a rule adds its row. "None cited" mar
 | Rule | Does | Chips | Evidence |
 |---|---|---|---|
 | `GFX3D_CURSOR_PAIRS`, `nibbles` | 2 bits a pixel, or nibbles two to a byte | Mach64 | as the Mach32's (Programmer's Guide 2-49); nibbles none cited |
+| `GFX3D_WIDEN_ZERO` | a 5- or 6-bit channel widened with zero low bits | Voodoo 1 and 2, Banshee, Voodoo 3: 16-bit pixels into the CLUT, and the overlay | as 86Box's Voodoo display indexes the CLUT; no spec or trace |
+| `GFX3D_WIDEN_SCALE` | v * 255 / (2^n - 1), rounded down | Banshee, Voodoo 3: the 16 bpp desktop with the CLUT bypassed | 86Box's video_16to32 table, which the SVGA core's 16 bpp renderer showed it through; no hardware evidence |
+| `GFX3D_CURSOR_MASK_SELECT` | a set mask bit stores colors[select], a clear one keeps the pixel | Banshee, Voodoo 3, the X11 cursor mode | as 86Box's Banshee code; spec not checked |
 | `gfx3d_overlay_keys_t.mix` | which key results show the overlay | Mach64, Rage 128, Banshee, Voodoo 3 | VT/RAGE RRG 5-10; Rage 128 Multimedia supplement and its X driver, function 3 a guess (ati2dvaa.dll); vidProcCfg's chroma-key bits, bit 6 inverting, as 86Box's Banshee code, spec not checked (Banshee, Voodoo 3) |
 | `gfx3d_video_gains_t` | brightness and chroma gains in place of the controls | Rage 128 | Rage 128 Multimedia supplement, OV0_COLOUR_CNTL |
 | `gfx3d_subpicture_t` | a DVD subpicture blended into the overlay | Rage 128 | modelled from driver writes; a captured subtitle decodes; Rage 128 GCS p. 4-4 |
