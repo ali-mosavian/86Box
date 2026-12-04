@@ -327,7 +327,6 @@
 #define RAGE128_I2C_ADDR_COUNT(v) (((v) >> 8) & 0x7)
 #define RAGE128_I2C_EN            (1u << 17)
 #define RAGE128_I2C_CNTL_1_MASK   0xff03070f /* counts, I2C_SEL, I2C_EN, I2C_TIME_LIMIT */
-#define RAGE128_I2C_BUF_SIZE      16
 
 /* VIP host port (vid_ati_rage128_vip.c), the master of the VESA Video
    Interface Port bus (GCS: Video Interface Port (VIP), p. 4-10 / PDF 58).

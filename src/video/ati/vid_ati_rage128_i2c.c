@@ -65,105 +65,29 @@
 #include "vid_ati_rage128.h"
 #include "vid_ati_rage128_regs.h"
 
-/* Push one byte into the buffer at the write pointer. The buffer is 16
-   entries deep and both pointers advance by one per access and wrap
-   (Multimedia Registers: I2C_CNTL_1, the I2C_DATA_COUNT description). */
-static void
-i2c_push(rage128_t *dev, uint8_t b)
-{
-    dev->i2c_buf[dev->i2c_wptr] = b;
-    dev->i2c_wptr               = (dev->i2c_wptr + 1) & (RAGE128_I2C_BUF_SIZE - 1);
-}
-
-static uint8_t
-i2c_pop(rage128_t *dev)
-{
-    uint8_t b = dev->i2c_buf[dev->i2c_rptr];
-
-    dev->i2c_rptr = (dev->i2c_rptr + 1) & (RAGE128_I2C_BUF_SIZE - 1);
-    return b;
-}
-
-/* Release the slave a transfer left addressed with a stop condition. */
-static void
-i2c_bus_stop(rage128_t *dev)
-{
-    if (dev->i2c_slave >= 0)
-        i2c_stop(dev->mm_i2c, (uint8_t) dev->i2c_slave);
-    dev->i2c_slave = -1;
-}
-
-/* Run one transfer to its end and return the status bit it ends with.
-   The engine reads the bytes it sends from the buffer's read pointer:
-   I2C_ADDR_COUNT address bytes, then for a transmit I2C_DATA_COUNT data
-   bytes. For a receive it then reads I2C_DATA_COUNT bytes from the slave
-   and appends them at the write pointer, so after an I2C_SOFT_RST and one
-   address byte the client's first I2C_DATA read returns the first byte
-   received, which is where a client expects it. The guide does not
-   say where received bytes land; this placement is modeled.
-
-   With I2C_START set, the first byte is the slave address with the
-   read/write bit in bit 0 and the engine sends a start condition before
-   it. When the previous transfer ended without I2C_STOP, the bus is
-   still held and that start is a repeated start: no stop goes out
-   first, which is how a client turns a register-address write into a
-   read of that register. Without I2C_START the bytes continue the
-   transaction the previous transfer left open. A byte
-   nobody acknowledges ends the transfer at once with I2C_NACK (Video
-   Capture: Hardware Assisted I2C, "Either the slave doesn't acknowledge,
-   timeout, or the I2C_ABORT field is asserted, will terminate the
-   transfer right away"), and the engine then releases the bus. Whether
-   I2C_DONE is also set then is not documented; the Radeon's identical
-   block treats "I2C_GO low with I2C_DONE clear" as a failed transfer
-   (linux radeon_i2c.c r100_hw_i2c_xfer), so it is left clear. No slave
-   holds the clock low, so I2C_HALT, the time-out, is never set. A
-   transfer with no byte to send has no acknowledge to miss and ends
-   with I2C_DONE; that case is not documented and is modeled. */
+/* Run one transfer to its end (ati_i2c_transfer) and return the status
+   bit it ends with. A byte nobody acknowledges ends it with I2C_NACK.
+   Whether I2C_DONE is also set then is not documented; the Radeon's
+   identical block treats "I2C_GO low with I2C_DONE clear" as a failed
+   transfer (linux radeon_i2c.c r100_hw_i2c_xfer), so it is left clear. No
+   slave holds the clock low, so I2C_HALT, the time-out, is never set. */
 static uint32_t
 i2c_transfer(rage128_t *dev)
 {
-    uint32_t c0     = dev->i2c_cntl_0;
-    uint32_t c1     = dev->i2c_cntl_1;
-    int      rx     = !!(c0 & RAGE128_I2C_RECEIVE);
-    uint32_t n_addr = RAGE128_I2C_ADDR_COUNT(c1);
-    uint32_t n_data = RAGE128_I2C_DATA_COUNT(c1);
-    uint32_t n_send = n_addr + (rx ? 0 : n_data);
-    uint32_t first  = 0x100;
+    const uint32_t c0     = dev->i2c_cntl_0;
+    const uint32_t c1     = dev->i2c_cntl_1;
+    const int      rx     = !!(c0 & RAGE128_I2C_RECEIVE);
+    const uint32_t n_addr = RAGE128_I2C_ADDR_COUNT(c1);
+    const uint32_t n_data = RAGE128_I2C_DATA_COUNT(c1);
+    const uint8_t  first  = dev->i2c_engine.buf[dev->i2c_engine.rptr];
 
-    for (uint32_t i = 0; i < n_send; i++) {
-        uint8_t b = i2c_pop(dev);
-        int     ack;
-
-        if (i == 0)
-            first = b;
-        if (i == 0 && (c0 & RAGE128_I2C_START)) {
-            /* A slave on an 86Box bus hears only its own address. One
-               that is still addressed when the start names another
-               address would drop out at that address byte on the wire;
-               here it is sent a stop (modeled). */
-            if (dev->i2c_slave >= 0 && dev->i2c_slave != (b >> 1))
-                i2c_bus_stop(dev);
-            ack = i2c_start(dev->mm_i2c, b >> 1, b & 1);
-            if (ack)
-                dev->i2c_slave = b >> 1;
-        } else
-            ack = (dev->i2c_slave >= 0) && i2c_write(dev->mm_i2c, (uint8_t) dev->i2c_slave, b);
-        if (!ack) {
-            i2c_bus_stop(dev);
-            rage128_log("RAGE128 I2C: %s %02x, byte %u of %u not acknowledged\n",
-                        rx ? "receive" : "transmit", first, i + 1, n_send);
-            return RAGE128_I2C_NACK;
-        }
+    if (!ati_i2c_transfer(&dev->i2c_engine, dev->mm_i2c, !!(c0 & RAGE128_I2C_START), !!(c0 & RAGE128_I2C_STOP), rx,
+                          n_addr, n_data)) {
+        rage128_log("RAGE128 I2C: %s %02x not acknowledged\n", rx ? "receive" : "transmit", first);
+        return RAGE128_I2C_NACK;
     }
-    if (rx)
-        for (uint32_t i = 0; i < n_data; i++)
-            i2c_push(dev, (dev->i2c_slave >= 0)
-                              ? i2c_read(dev->mm_i2c, (uint8_t) dev->i2c_slave)
-                              : 0xff);
-    if (c0 & RAGE128_I2C_STOP)
-        i2c_bus_stop(dev);
-    rage128_log("RAGE128 I2C: %s %02x, %u byte(s): done\n",
-                rx ? "receive" : "transmit", first & 0xff, rx ? n_data : n_send);
+    rage128_log("RAGE128 I2C: %s %02x, %u byte(s): done\n", rx ? "receive" : "transmit", first,
+                rx ? n_data : (n_addr + n_data));
     return RAGE128_I2C_DONE;
 }
 
@@ -205,15 +129,15 @@ i2c_write_cntl_0(rage128_t *dev, uint32_t val, uint32_t mask)
 
     dev->i2c_cntl_0 &= ~(w & RAGE128_I2C_STATUS);
     if (w & RAGE128_I2C_SOFT_RST) {
-        dev->i2c_wptr = 0;
-        dev->i2c_rptr = 0;
-        i2c_bus_stop(dev);
+        dev->i2c_engine.wptr = 0;
+        dev->i2c_engine.rptr = 0;
+        ati_i2c_release(&dev->i2c_engine);
     }
     dev->i2c_cntl_0 = (dev->i2c_cntl_0 & ~(mask & RAGE128_I2C_CNTL_0_LATCH))
         | (w & RAGE128_I2C_CNTL_0_LATCH);
 
     if (w & RAGE128_I2C_ABORT) {
-        i2c_bus_stop(dev);
+        ati_i2c_release(&dev->i2c_engine);
         return 0;
     }
     if (!(w & RAGE128_I2C_GO))
@@ -248,7 +172,7 @@ rage128_i2c_reg_read(rage128_t *dev, uint32_t off, uint32_t *val)
             return 1;
         case RAGE128_I2C_DATA:
             thread_wait_mutex(dev->i2c_mtx);
-            *val = i2c_pop(dev);
+            *val = ati_i2c_pop(&dev->i2c_engine);
             thread_release_mutex(dev->i2c_mtx);
             return 1;
         default:
@@ -288,7 +212,7 @@ rage128_i2c_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
         case RAGE128_I2C_DATA:
             if (mask & 0xff) {
                 thread_wait_mutex(dev->i2c_mtx);
-                i2c_push(dev, (uint8_t) val);
+                ati_i2c_push(&dev->i2c_engine, (uint8_t) val);
                 thread_release_mutex(dev->i2c_mtx);
             }
             break;
@@ -315,27 +239,23 @@ void
 rage128_i2c_reset(rage128_t *dev)
 {
     thread_wait_mutex(dev->i2c_mtx);
-    i2c_bus_stop(dev);
+    ati_i2c_reset(&dev->i2c_engine);
     dev->i2c_cntl_0 = 0x00000000;
     dev->i2c_cntl_1 = 0x00000000;
-    memset(dev->i2c_buf, 0, sizeof(dev->i2c_buf));
-    dev->i2c_wptr = 0;
-    dev->i2c_rptr = 0;
     thread_release_mutex(dev->i2c_mtx);
 }
 
 void
 rage128_i2c_init(rage128_t *dev)
 {
-    dev->i2c_mtx   = thread_create_mutex();
-    dev->mm_i2c    = i2c_addbus("ati_rage128_mm_i2c");
-    dev->i2c_slave = -1;
+    dev->i2c_mtx = thread_create_mutex();
+    dev->mm_i2c  = i2c_addbus("ati_rage128_mm_i2c");
 }
 
 void
 rage128_i2c_close(rage128_t *dev)
 {
-    i2c_bus_stop(dev);
+    ati_i2c_release(&dev->i2c_engine);
     i2c_removebus(dev->mm_i2c);
     dev->mm_i2c = NULL;
     thread_close_mutex(dev->i2c_mtx);
