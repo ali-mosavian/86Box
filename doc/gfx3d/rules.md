@@ -58,7 +58,7 @@ evidence for each. A change that adds such a rule adds its row. "None cited" mar
 | Rule | Does | Chips | Evidence |
 |---|---|---|---|
 | `GFX3D_CURSOR_PAIRS`, `nibbles` | 2 bits a pixel, or nibbles two to a byte | Mach64 | as the Mach32's (Programmer's Guide 2-49); nibbles none cited |
-| `GFX3D_WIDEN_ZERO` | a 5- or 6-bit channel widened with zero low bits | Voodoo 1 and 2, Banshee, Voodoo 3: 16-bit pixels into the CLUT, and the overlay | as 86Box's Voodoo display indexes the CLUT; no spec or trace |
+| `GFX3D_WIDEN_ZERO` | a 5- or 6-bit channel widened with zero low bits | Voodoo 1 and 2, Banshee, Voodoo 3: 16-bit pixels into the CLUT, and the overlay; Mach64 and Rage 128 overlays with PIX_EXPAND clear | as 86Box's Voodoo display indexes the CLUT; no spec or trace (Voodoo); Mach64 RRG-G02700 5-8, SCALE_PIX_EXPAND 0 "zero extend", the Rage 128's OV0_SCALE_CNTL bit 0 taken as the family's (ATI) |
 | `GFX3D_WIDEN_SCALE` | v * 255 / (2^n - 1), rounded down | Banshee, Voodoo 3: the 16 bpp desktop with the CLUT bypassed | 86Box's video_16to32 table, which the SVGA core's 16 bpp renderer showed it through; no hardware evidence |
 | `GFX3D_CURSOR_MASK_SELECT` | a set mask bit stores colors[select], a clear one keeps the pixel | Banshee, Voodoo 3, the X11 cursor mode | as 86Box's Banshee code; spec not checked |
 | `gfx3d_overlay_keys_t.mix` | which key results show the overlay | Mach64, Rage 128, Banshee, Voodoo 3 | VT/RAGE RRG 5-10; Rage 128 Multimedia supplement and its X driver, function 3 a guess (ati2dvaa.dll); vidProcCfg's chroma-key bits, bit 6 inverting, as 86Box's Banshee code, spec not checked (Banshee, Voodoo 3) |
