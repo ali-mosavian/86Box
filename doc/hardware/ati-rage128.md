@@ -115,10 +115,10 @@ display; in extended mode this file derives the core's timings, pixel
 format and scan address from the chip's CRTC registers, including
 interlaced and double-scanned modes and tiled scanout. The 256-entry
 palette stays in the pixel path at every depth, which is how gamma ramps
-reach 15 and 16 bpp modes. 15, 16 and 32 bpp lines, linear or tiled,
-doubled or not, are drawn by gfx3d's frame layer, the palette as the
-ramp; the other depths still use the core's renderers or this file's.
-The 64x64 hardware cursor uses the image format the Software Development
+reach 15 and 16 bpp modes. 8 to 32 bpp lines, linear or tiled, doubled
+or not, are drawn by gfx3d's frame layer through the palette; 4 bpp, and
+24 bpp tiled, whose 64-byte tile rows hold no whole number of pixels,
+still use this file's renderer and the core's. The 64x64 hardware cursor uses the image format the Software Development
 Guide gives, gfx3d's AND_XOR, and is composed through gfx3d by the block it shares with the Mach64
 (vid_ati_cursor.c), each pixel over two columns in the doubled
 320-pixel modes. A page flip through the
@@ -646,6 +646,8 @@ Known limits:
   deinterlacing and tiled sources are not modeled.
 - The video input port is not emulated, and extended overscan in VGA
   modes and memory checkerboarding are not modeled.
+- A tiled 24 bpp frame shows the wrong pixels: the svga core's 24 bpp
+  renderer keeps only the low byte of each tiled address.
 - The 16-bit pseudocolor texture type samples as opaque white.
 - The MAXX connector logic and raster lock are modeled from the Windows
   98 driver's use of the pads; the chip documents do not describe them.
