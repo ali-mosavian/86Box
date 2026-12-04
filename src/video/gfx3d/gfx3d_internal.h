@@ -196,7 +196,7 @@ extern gfx3d_blit_mode_t gfx3d_blit_mode(void);
 extern void              gfx3d_blit_set_mode(gfx3d_blit_mode_t mode);
 
 /* The fast path a blit, or its line when walk is not NULL, takes into mem: "fill", "copy", "key copy", "mono",
-   "stretch" or "line"; NULL for the generic path. */
+   "stretch", "line", "blend", "rop" or "stepped"; NULL for the generic path. */
 extern const char *gfx3d_blit_path(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
                                    const gfx3d_line_pattern_t *pattern);
 
@@ -233,6 +233,12 @@ typedef struct gfx3d_stretch_row_t {
 extern void gfx3d_blit_stretch_row(const gfx3d_stretch_row_t *row, int vector);
 /* The vector loops built: 0 none, 1 Advanced SIMD, 2 SSE2. */
 extern int gfx3d_blit_stretch_vector(void);
+
+/* A row of a nearest stretch by a step that is not 16.16: n pixels of bytes each, 1 to 4, from texels at s on, the
+   first pixel's s itself, of which gone of denominator parts have gone by. After a pixel the texel moves on by whole
+   texels and part more parts, a part past the denominator a texel. */
+extern void gfx3d_blit_stepped_row(uint8_t *d, const uint8_t *s, unsigned int bytes, int n, uint64_t gone, size_t whole,
+                                   uint32_t part, uint32_t denominator);
 
 /* gfx3d_blit_rop.c: runs of a blit whose every outcome works bit by bit on a pixel's P, S and D. */
 
