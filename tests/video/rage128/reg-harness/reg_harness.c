@@ -2730,6 +2730,17 @@ drain_sync(rage128_t *dev)
     gpu_sync(dev);
 }
 
+/* What a drain leaves: no work anywhere in the engine, as the status
+   registers read it (rage128_pm4_busy). Not cce_executing: a wake set
+   while the last packet ran starts a pass with nothing queued, which holds
+   that flag until it finds the FIFO empty, and the drain can return inside
+   that pass. */
+static int
+engine_drained(rage128_t *dev)
+{
+    return !rage128_pm4_busy(dev);
+}
+
 /* Batch flush plus the readback above. */
 static void
 flush_sync(rage128_t *dev)
@@ -3171,9 +3182,8 @@ lap_leg(rage128_t *dev, const char *leg, uint32_t n, int with_flip, int want_tag
             return;
         snprintf(name, sizeof(name), "cce tags: %s witness lands", leg);
         check_true(name, dev->gui_scratch[0] == LAP_SCRATCH_VAL);
-        snprintf(name, sizeof(name), "cce tags: %s executor idle after drain", leg);
-        check_true(name, !atomic_load(&dev->cce_executing)
-                             && atomic_load(&dev->cce_fifo_rd) == atomic_load(&dev->cce_fifo_wr));
+        snprintf(name, sizeof(name), "cce tags: %s engine drained", leg);
+        check_true(name, engine_drained(dev));
     }
 }
 
@@ -3497,6 +3507,44 @@ vectors_wait_until_vline(rage128_t *dev)
 #define ROOM_SCRATCH1   0x00000579u /* PACKET0(GUI_SCRATCH_REG1, 1) */
 #define ROOM_LIVE_VAL   0x481a481au
 
+/* A wake with nothing queued, such as the one a drain sets while the last
+   packet runs, starts a pass that holds cce_executing until it finds the
+   FIFO empty. The idle hook runs inside that pass, so holding it there
+   shows the state a drain can return into: the engine is drained. */
+static atomic_int idle_pass_held;
+static atomic_int idle_pass_release;
+
+static void
+idle_pass_hook(rage128_t *dev)
+{
+    (void) dev;
+    atomic_store(&idle_pass_held, 1);
+    while (!atomic_load(&idle_pass_release))
+        lap_msleep(1);
+}
+
+static void
+vectors_idle_pass_drained(rage128_t *dev)
+{
+    int held = 0;
+
+    drain_sync(dev);
+    atomic_store(&idle_pass_held, 0);
+    atomic_store(&idle_pass_release, 0);
+    atomic_store(&rage128_harness_idle_hook, idle_pass_hook);
+    thread_set_event(dev->cce_wake_event);
+    for (int ms = 0; ms < 2000 && !held; ms++) {
+        held = atomic_load(&idle_pass_held);
+        if (!held)
+            lap_msleep(1);
+    }
+    check_true("cce idle pass: a wake with nothing queued runs a pass", held && atomic_load(&dev->cce_executing));
+    check_true("cce idle pass: the engine reads drained in it", engine_drained(dev));
+    atomic_store(&idle_pass_release, 1);
+    atomic_store(&rage128_harness_idle_hook, NULL);
+    drain_sync(dev);
+}
+
 static void
 vectors_flip_stall_room(rage128_t *dev)
 {
@@ -3574,9 +3622,7 @@ vectors_flip_stall_room(rage128_t *dev)
     check_true("cce flip room: flip latched", !dev->crtc_offset_pending);
     check32("cce flip room: witness lands after vblank", dev->gui_scratch[0], LAP_SCRATCH_VAL);
     check32("cce flip room: live-read body reaches the engine", dev->gui_scratch[1], ROOM_LIVE_VAL);
-    check_true("cce flip room: executor idle after drain",
-               !atomic_load(&dev->cce_executing)
-                   && atomic_load(&dev->cce_fifo_rd) == atomic_load(&dev->cce_fifo_wr));
+    check_true("cce flip room: engine drained", engine_drained(dev));
     check32("cce flip room: ring retires past the last submit",
             rd(dev, RAGE128_PM4_BUFFER_DL_RPTR), g_lap_kick & LAP_RING_MASK);
     check_true("cce flip room: no stray bus-master", harness_sysmem_stray == 0);
@@ -3738,9 +3784,7 @@ vectors_flip_stall_split_submit(rage128_t *dev)
     check_log("cce split submit: expected live read is not a tripwire", "IB walk unspliced", 0);
     check32("cce split submit: pump published the expected dword count",
             atomic_load(&dev->cce_fifo_rd) - rd_parked, queued);
-    check_true("cce split submit: executor idle after drain",
-               !atomic_load(&dev->cce_executing)
-                   && atomic_load(&dev->cce_fifo_rd) == atomic_load(&dev->cce_fifo_wr));
+    check_true("cce split submit: engine drained", engine_drained(dev));
     check32("cce split submit: ring retires past the tail witness",
             rd(dev, RAGE128_PM4_BUFFER_DL_RPTR), g_lap_kick & LAP_RING_MASK);
     check_log("cce split submit: no dead bus read", "dead bus", 0);
@@ -13139,6 +13183,7 @@ run_agp_32mb(void)
     vectors_cce_inject_tag(dev);
     vectors_direct_indirect_drains(dev);
     vectors_wait_until_vline(dev);
+    vectors_idle_pass_drained(dev);
     vectors_flip_stall_room(dev);
     vectors_flip_stall_split_submit(dev);
     vectors_ib_unspliced_tripwire(dev);
