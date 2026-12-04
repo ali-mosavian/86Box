@@ -913,15 +913,11 @@ rage128_scan_remap(svga_t *svga, uint32_t in_addr)
     }
 }
 
-/* Rebuild the palette cache after a write set lut_dirty. An identity
-   ramp, the usual desktop case, sets lut_identity so the line
-   converters can use a plain mask. Any other ramp, such as the one
-   Quake III's r_gamma setting loads, gets one table per channel with
-   each entry already shifted into its byte position, giving the same
-   result as svga_lookup_lut_ram: red out = getcolr(pallook[red in]),
-   and so on, with the alpha byte of makecol32. The scan runs only after
-   a change; software loads gamma ramps at a mode set or program start,
-   not every frame. */
+/* Whether the palette is the identity ramp, worked out again after a
+   write set lut_dirty: a frame then shows its pixels without it, the
+   usual desktop case. Any other ramp, such as the one Quake III's
+   r_gamma setting loads, goes to the frame as its palette. Software
+   loads gamma ramps at a mode set or program start, not every frame. */
 static void
 rage128_lut_update(rage128_t *dev)
 {
@@ -930,194 +926,128 @@ rage128_lut_update(rage128_t *dev)
 
     if (!dev->lut_dirty)
         return;
-    for (int i = 0; i < 256; i++) {
-        uint32_t e = svga->pallook[i];
-
-        dev->lut_b[i] = getcolb(e);
-        dev->lut_g[i] = (uint32_t) getcolg(e) << 8;
-        dev->lut_r[i] = (uint32_t) getcolr(e) << 16;
-        if ((e & 0xffffff)
-            != ((uint32_t) i | ((uint32_t) i << 8) | ((uint32_t) i << 16)))
-            id = 0;
-    }
+    for (int i = 0; (i < 256) && id; i++)
+        id = (svga->pallook[i] & 0xffffff) == ((uint32_t) i * 0x010101u);
     dev->lut_identity = id;
     dev->lut_dirty    = 0;
 }
 
-/* Convert one line of 32 bpp pixels. The emulation-thread renderer and
-   the conversion worker both call this, so they produce the same
-   bytes: a plain mask for an identity ramp, the per-channel tables
-   otherwise. */
-static void
-rage128_conv_line(const rage128_t *dev, const uint8_t *src, uint32_t *dst,
-                  uint32_t count)
+/* The frame layer's format for an extended mode's line, by the renderer
+   the svga core chose for CRTC_PIX_WIDTH; 0 for a line the core draws
+   itself: another depth, its old addressing, a negative width, no DAC
+   lookup, or a tiled walk. */
+static int
+rage128_frame_format(const rage128_t *dev, gfx3d_format_t *format)
 {
-    if (dev->lut_identity) {
-        for (uint32_t x = 0; x < count; x++) {
-            uint32_t dat;
+    const svga_t *svga = &dev->svga;
 
-            memcpy(&dat, src + x * 4, 4);
-            dst[x] = (dat & 0xffffff) | 0xff000000u;
-        }
-    } else {
-        for (uint32_t x = 0; x < count; x++) {
-            uint32_t dat;
-
-            memcpy(&dat, src + x * 4, 4);
-            dst[x] = dev->lut_b[dat & 0xff] | dev->lut_g[(dat >> 8) & 0xff]
-                | dev->lut_r[(dat >> 16) & 0xff] | 0xff000000u;
-        }
-    }
+    if (svga->force_old_addr || ((svga->hdisp + svga->scrollcache) < 0) || !svga->lut_map || svga->remap_required)
+        return 0;
+    if (dev->svga_render_orig == svga_render_15bpp_highres)
+        *format = GFX3D_FMT_ARGB1555;
+    else if (dev->svga_render_orig == svga_render_16bpp_highres)
+        *format = GFX3D_FMT_RGB565;
+    else if (dev->svga_render_orig == svga_render_32bpp_highres)
+        *format = GFX3D_FMT_XRGB8888;
+    else
+        return 0;
+    return 1;
 }
 
-/* Fast 32 bpp line renderer. The svga core's svga_render_32bpp_highres
-   calls svga_lookup_lut_ram for every pixel. This version converts
-   through the cached tables of rage128_lut_update, and for an identity
-   ramp the conversion is (dat & 0xffffff) | 0xff000000, a loop the
-   compiler can vectorize. It keeps the core renderer's structure (one
-   remap_func call at line start, the same changedvram test, the same
-   memaddr advance) so the output is the same. A line the linear loop
-   cannot handle, with remap_required set or a VRAM wrap inside it, goes
-   to the core renderer. */
+/* count pixels of format from VRAM offset base (wrapping at the display
+   mask) onto line, through gfx3d's frame layer: each channel through the
+   palette as the DAC's gamma ramp, 15 and 16 bpp indexing it at the
+   channel's value with zero low bits, the spacing xf86-video-r128's
+   R128LoadPalette loads at those depths (rage128_conv_16to32). */
 static void
-rage128_render_32bpp_fast(svga_t *svga)
+rage128_frame_line(const rage128_t *dev, gfx3d_format_t format, uint32_t base, uint32_t count, uint32_t *line)
 {
-    int       y = svga->displine + svga->y_add;
-    uint32_t  changed_addr;
-    uint32_t  count;
-    uint32_t  base;
-    uint32_t *p;
+    const svga_t        *svga = &dev->svga;
+    const gfx3d_memory_t vram = { svga->vram, svga->vram_display_mask + 1u };
+    gfx3d_frame_t        f;
 
-    if ((y < 0) || (svga->monitor->target_buffer == NULL)
-        || (svga->monitor->target_buffer->line[y] == NULL))
+    memset(&f, 0, sizeof(f));
+    f.width                = count;
+    f.height               = 1;
+    f.source.format        = format;
+    f.source.buffer.offset = base;
+    f.source.wrap          = 1;
+    f.widen                = GFX3D_WIDEN_ZERO;
+    f.palette              = dev->lut_identity ? NULL : svga->pallook;
+    gfx3d_compose_frame(&vram, &f, 0, line, 0, (int) count);
+}
+
+/* An extended mode's display line, its pixels drawn by gfx3d
+   (rage128_frame_line). The walk stays as the svga core's renderer for
+   the depth has it: one remap_func call at line start, the same
+   changed-page test, as many pixels (one past hdisp at 32 bpp, rounded
+   up to 8 below that) and the same memaddr step. */
+static void
+rage128_render_frame(svga_t *svga, gfx3d_format_t format)
+{
+    rage128_t     *dev   = (rage128_t *) svga->priv;
+    const int      y     = svga->displine + svga->y_add;
+    const uint32_t n     = (uint32_t) (svga->hdisp + svga->scrollcache);
+    const uint32_t count = (format == GFX3D_FMT_XRGB8888) ? (n + 1) : ((n + 8) & ~7u);
+    const uint32_t step  = count * gfx3d_bytes_per_pixel(format);
+    uint32_t       changed_addr;
+    uint32_t       base;
+    uint32_t      *p;
+
+    if ((y < 0) || (svga->monitor->target_buffer == NULL) || (svga->monitor->target_buffer->line[y] == NULL))
         return;
 
     changed_addr = svga->remap_func(svga, svga->memaddr);
-    if (!(svga->changedvram[changed_addr >> 12]
-          || svga->changedvram[(changed_addr >> 12) + 1] || svga->fullchange))
+    if (!(svga->changedvram[changed_addr >> 12] || svga->changedvram[(changed_addr >> 12) + 1] || svga->fullchange))
         return;
 
-    count = (uint32_t) (svga->hdisp + svga->scrollcache) + 1;
-    base  = svga->memaddr & svga->vram_display_mask;
-    if (svga->remap_required
-        || (uint64_t) base + count * 4 > (uint64_t) svga->vram_display_mask + 1) {
-        svga_render_32bpp_highres(svga);
-        return;
-    }
-
-    p = &svga->monitor->target_buffer->line[y][svga->x_add];
+    base = svga->memaddr & svga->vram_display_mask;
+    p    = &svga->monitor->target_buffer->line[y][svga->x_add];
     if (svga->firstline_draw == 2000)
         svga->firstline_draw = svga->displine;
     svga->lastline_draw = svga->displine;
 
-    rage128_conv_line((const rage128_t *) svga->priv, &svga->vram[base], p, count);
-    svga->memaddr = (svga->memaddr + count * 4) & svga->vram_display_mask;
-}
+    /* R128_CONV_VERIFY: draw the line both ways and compare, taking the
+       core renderer's output and memaddr step as correct. */
+    if (dev->conv_verify && (count <= 2048)) {
+        uint32_t tmp[2048];
+        uint32_t ma = svga->memaddr;
 
-/* Convert one line of 16 bpp (565) pixels through the same three
-   channel tables the 32 bpp line uses, indexed the way
-   rage128_conv_16to32 indexes the palette (5-bit fields times 8, green
-   times 4), so the output matches the core renderer for identity and
-   gamma ramps alike. */
-static void
-rage128_conv_line16(const rage128_t *dev, const uint8_t *src, uint32_t *dst,
-                    uint32_t count)
-{
-    for (uint32_t x = 0; x < count; x++) {
-        uint16_t c;
+        rage128_frame_line(dev, format, base, count, tmp);
+        dev->svga_render_orig(svga);
+        if (memcmp(p, tmp, (size_t) count * 4) || (svga->memaddr != ((ma + step) & svga->vram_display_mask))) {
+            /* A VRAM or palette write from the CCE thread between the two
+               renders is not a conversion error. Draw again with the
+               palette worked out afresh; a set lut_dirty, which was clear
+               at line start, shows a palette write came in during the
+               line. Such cases count as transient. */
+            int pw = dev->lut_dirty;
 
-        memcpy(&c, src + x * 2, 2);
-        dst[x] = dev->lut_b[(c & 0x1f) << 3] | dev->lut_g[((c >> 5) & 0x3f) << 2]
-            | dev->lut_r[((c >> 11) & 0x1f) << 3] | 0xff000000u;
-    }
-}
+            dev->lut_dirty = 1;
+            rage128_lut_update(dev);
+            rage128_frame_line(dev, format, base, count, tmp);
+            if ((svga->memaddr == ((ma + step) & svga->vram_display_mask)) && !memcmp(p, tmp, (size_t) count * 4))
+                dev->conv_transient++;
+            else if (pw)
+                dev->conv_transient++;
+            else if (dev->conv_mismatch++ < 8) {
+                uint32_t nd = 0, x0 = count, x1 = 0;
 
-/* Fast 16 bpp line renderer. The core's svga_render_16bpp_highres makes
-   an indirect conv_16to32 call for every pixel, three palette reads
-   each when lut_map is set. Same structure and fallbacks as the 32 bpp
-   renderer above. */
-static void
-rage128_render_16bpp_fast(svga_t *svga)
-{
-    int       y = svga->displine + svga->y_add;
-    uint32_t  changed_addr;
-    uint32_t  count;
-    uint32_t  base;
-    uint32_t *p;
-
-    if ((y < 0) || (svga->monitor->target_buffer == NULL)
-        || (svga->monitor->target_buffer->line[y] == NULL))
-        return;
-
-    changed_addr = svga->remap_func(svga, svga->memaddr);
-    if (!(svga->changedvram[changed_addr >> 12]
-          || svga->changedvram[(changed_addr >> 12) + 1] || svga->fullchange))
-        return;
-
-    /* The core's loop works in groups of 8 pixels and advances memaddr
-       by the rounded-up width; do the same so the output and the address
-       stepping match. */
-    count = ((uint32_t) (svga->hdisp + svga->scrollcache) + 8) & ~7u;
-    base  = svga->memaddr & svga->vram_display_mask;
-    if (svga->remap_required
-        || (uint64_t) base + count * 2 > (uint64_t) svga->vram_display_mask + 1) {
-        svga_render_16bpp_highres(svga);
+                for (uint32_t x = 0; x < count; x++)
+                    if (p[x] != tmp[x]) {
+                        nd++;
+                        if (x < x0)
+                            x0 = x;
+                        x1 = x;
+                    }
+                pclog("RAGE128 frame: MISMATCH row=%d base=%08x diff=%u x=%u..%u\n", svga->displine, base, nd, x0, x1);
+            }
+        } else
+            dev->conv_rows_win++;
         return;
     }
-
-    p = &svga->monitor->target_buffer->line[y][svga->x_add];
-    if (svga->firstline_draw == 2000)
-        svga->firstline_draw = svga->displine;
-    svga->lastline_draw = svga->displine;
-
-    {
-        rage128_t *dev = (rage128_t *) svga->priv;
-
-        /* R128_CONV_VERIFY: draw the line both ways and compare, taking
-           the core renderer's output and memaddr stepping as correct. */
-        if (dev->conv_verify && count <= 2048) {
-            uint32_t tmp[2048];
-            uint32_t ma = svga->memaddr;
-
-            rage128_conv_line16(dev, &svga->vram[base], tmp, count);
-            svga_render_16bpp_highres(svga);
-            if (memcmp(p, tmp, (size_t) count * 4)
-                || svga->memaddr != ((ma + count * 2) & svga->vram_display_mask)) {
-                /* A VRAM or palette write from the CCE thread between
-                   the two renders is not a conversion error. Convert
-                   again with fresh tables; a set lut_dirty, which was
-                   clear at line start, shows a palette write came in
-                   during the line. Such cases count as transient. */
-                int pw = dev->lut_dirty;
-
-                dev->lut_dirty = 1;
-                rage128_lut_update(dev);
-                rage128_conv_line16(dev, &svga->vram[base], tmp, count);
-                if (svga->memaddr == ((ma + count * 2) & svga->vram_display_mask)
-                    && memcmp(p, tmp, (size_t) count * 4) == 0)
-                    dev->conv_transient++;
-                else if (pw)
-                    dev->conv_transient++;
-                else if (dev->conv_mismatch++ < 8) {
-                    uint32_t nd = 0, x0 = count, x1 = 0;
-
-                    for (uint32_t x = 0; x < count; x++)
-                        if (p[x] != tmp[x]) {
-                            nd++;
-                            if (x < x0)
-                                x0 = x;
-                            x1 = x;
-                        }
-                    pclog("RAGE128 conv16: MISMATCH row=%d base=%08x diff=%u x=%u..%u\n",
-                          svga->displine, base, nd, x0, x1);
-                }
-            } else
-                dev->conv_rows_win++;
-            return;
-        }
-        rage128_conv_line16(dev, &svga->vram[base], p, count);
-    }
-    svga->memaddr = (svga->memaddr + count * 2) & svga->vram_display_mask;
+    rage128_frame_line(dev, format, base, count, p);
+    svga->memaddr = (svga->memaddr + step) & svga->vram_display_mask;
 }
 
 /* 320-pixel-wide extended modes. The CRTC scans 320 pixels at a low
@@ -1363,8 +1293,9 @@ rage128_render_4bpp_ext(svga_t *svga)
     svga->memaddr &= svga->vram_display_mask;
 }
 
-/* Wrapper around the core's line renderer. It sends 32 bpp and 16 bpp
-   lines to the fast renderers above, clears the edge past the active
+/* Wrapper around the core's line renderer. It sends an extended mode's
+   15, 16 and 32 bpp lines to gfx3d (rage128_render_frame), clears the
+   edge past the active
    area, and, under R128_SLICE_PROF, adds the time spent to the svga=
    field of the pace log line. That time includes the scanout fence
    waits taken inside rage128_scan_remap, so it overlaps the rf= field.
@@ -1376,16 +1307,11 @@ rage128_render_timed(svga_t *svga)
     rage128_t *dev = (rage128_t *) svga->priv;
     uint64_t   t0  = dev->slice_prof ? rage128_now_ns() : 0;
 
-    if (dev->svga_render_orig == svga_render_32bpp_highres
-        && !svga->force_old_addr && (svga->hdisp + svga->scrollcache) >= 0
-        && svga->lut_map) {
+    gfx3d_format_t format;
+
+    if (rage128_frame_format(dev, &format)) {
         rage128_lut_update(dev);
-        rage128_render_32bpp_fast(svga);
-    } else if (dev->svga_render_orig == svga_render_16bpp_highres
-               && !svga->force_old_addr && (svga->hdisp + svga->scrollcache) >= 0
-               && svga->lut_map) {
-        rage128_lut_update(dev);
-        rage128_render_16bpp_fast(svga);
+        rage128_render_frame(svga, format);
     } else
         dev->svga_render_orig(svga);
     rage128_render_blank_ring(svga);

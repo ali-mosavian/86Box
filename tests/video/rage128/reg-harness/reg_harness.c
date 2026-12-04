@@ -18486,6 +18486,132 @@ vectors_cursor_interlace(rage128_t *dev)
     target_free(svga, bm);
 }
 
+/* A pixel of an extended 15, 16 or 32 bpp line through the gamma ramp
+   (entry n holds n, or 255 - n inverted, in each channel): each channel
+   indexes the ramp at its value, a 15 or 16 bpp field with zero low bits,
+   the spacing xf86-video-r128's R128LoadPalette loads. */
+static uint32_t
+frame_scanout_pixel(const uint8_t *vram, uint32_t width, int x, int inverted)
+{
+    uint32_t r;
+    uint32_t g;
+    uint32_t b;
+
+    if (width == 6) {
+        uint32_t v;
+
+        memcpy(&v, &vram[x * 4], 4);
+        r = (v >> 16) & 0xff;
+        g = (v >> 8) & 0xff;
+        b = v & 0xff;
+    } else {
+        const int green = (width == 3) ? 5 : 6;
+        uint16_t  v;
+
+        memcpy(&v, &vram[x * 2], 2);
+        r = ((v >> (5 + green)) & 0x1f) << 3;
+        g = ((v >> 5) & ((1u << green) - 1)) << (8 - green);
+        b = (v & 0x1f) << 3;
+    }
+    if (inverted) {
+        r = 255 - r;
+        g = 255 - g;
+        b = 255 - b;
+    }
+    return 0xff000000u | (r << 16) | (g << 8) | b;
+}
+
+/* Extended 15, 16 and 32 bpp lines, once the vsync callback has put the
+   render wrapper in, go to gfx3d's frame layer (rage128_render_frame).
+   The line holds as many columns as the svga core's renderer for the
+   depth draws, and memaddr steps past them as it does; each column goes
+   through the ramp (frame_scanout_pixel), the identity ramp and an
+   inverted one, apart from the two black columns past the active area
+   (the blank ring). */
+static void
+vectors_frame_scanout(rage128_t *dev)
+{
+    static const struct {
+        uint32_t    width;    /* CRTC_PIX_WIDTH */
+        int         columns;  /* the core's for a 64-pixel line */
+        uint32_t    pixel;
+        uint32_t    identity; /* pixel through the identity ramp */
+        uint32_t    inverted; /* pixel through the inverted ramp */
+        const char *name;
+    } depths[] = {
+        { 3, 72, 0x0200, 0x008000u, 0xff7fffu, "15 bpp" },       /* green 16: entry 128 */
+        { 4, 72, 0x0400, 0x008000u, 0xff7fffu, "16 bpp" },       /* green 32: entry 128 */
+        { 6, 65, 0x00102030, 0x102030u, 0xefdfcfu, "32 bpp" }
+    };
+    svga_t         *svga     = &dev->svga;
+    const uint32_t  gen_save = rd(dev, RAGE128_CRTC_GEN_CNTL);
+    const uint32_t  dac_save = rd(dev, RAGE128_DAC_CNTL);
+    const uint32_t  htd_save = rd(dev, RAGE128_CRTC_H_TOTAL_DISP);
+    const int       hdisp    = 64;
+    uint32_t        seed     = 0x1234567u;
+    bitmap_t       *bm;
+    uint32_t       *p;
+    char            name[96];
+
+    for (uint32_t i = 0; i < 1024; i++) {
+        seed          = seed * 1103515245u + 12345u;
+        svga->vram[i] = (uint8_t) (seed >> 16);
+    }
+    wr(dev, RAGE128_DAC_CNTL, dac_save | RAGE128_DAC_8BIT_EN);
+    wr(dev, RAGE128_CRTC_H_TOTAL_DISP, (7u << 16) | 20u);
+    wr(dev, RAGE128_CRTC_PITCH, 8);
+    bm = target_alloc(svga, 2048, 8);
+    p  = bm->line[0];
+    for (size_t d = 0; d < sizeof(depths) / sizeof(depths[0]); d++)
+        for (int inverted = 0; inverted < 2; inverted++) {
+            const char *ramp  = inverted ? "inverted" : "identity";
+            int         wrong = 0;
+
+            wr(dev, RAGE128_PALETTE_INDEX, 0);
+            for (uint32_t n = 0; n < 256; n++)
+                wr(dev, RAGE128_PALETTE_DATA, (inverted ? (255u - n) : n) * 0x010101u);
+            memcpy(&svga->vram[0], &depths[d].pixel, (depths[d].width == 6) ? 4 : 2);
+            wr(dev, RAGE128_CRTC_GEN_CNTL,
+               (gen_save & ~((7u << RAGE128_CRTC_PIX_WIDTH_SHIFT) | RAGE128_CRTC_DISP_REQ_EN_B))
+                   | (depths[d].width << RAGE128_CRTC_PIX_WIDTH_SHIFT) | RAGE128_CRTC_EXT_DISP_EN | RAGE128_CRTC_EN);
+            rage128_vsync_callback(svga);
+
+            svga->monitor->mon_changeframecount = 2;
+            svga->displine                      = 0;
+            svga->y_add = svga->x_add = 0;
+            svga->fullchange                    = 2;
+            for (int x = 0; x < 2048; x++)
+                p[x] = 0x5a5a5a5au;
+            svga->memaddr = 0;
+            svga->render(svga);
+
+            snprintf(name, sizeof(name), "frame scanout: %s %s ramp, memaddr step", depths[d].name, ramp);
+            check32(name, svga->memaddr, (uint32_t) depths[d].columns * ((depths[d].width == 6) ? 4 : 2));
+            snprintf(name, sizeof(name), "frame scanout: %s %s ramp, pixel 0", depths[d].name, ramp);
+            check32(name, p[0], 0xff000000u | (inverted ? depths[d].inverted : depths[d].identity));
+            for (int x = 0; x < 2048; x++) {
+                uint32_t want = 0x5a5a5a5au;
+
+                if ((x == hdisp) || (x == hdisp + 1))
+                    want = 0;
+                else if (x < depths[d].columns)
+                    want = frame_scanout_pixel(svga->vram, depths[d].width, x, inverted);
+                wrong += p[x] != want;
+            }
+            snprintf(name, sizeof(name), "frame scanout: %s %s ramp, columns off the ramp", depths[d].name, ramp);
+            check32(name, (uint32_t) wrong, 0);
+        }
+
+    wr(dev, RAGE128_PALETTE_INDEX, 0);
+    for (uint32_t n = 0; n < 256; n++)
+        wr(dev, RAGE128_PALETTE_DATA, n * 0x010101u);
+    target_free(svga, bm);
+    wr(dev, RAGE128_CRTC_H_TOTAL_DISP, htd_save);
+    wr(dev, RAGE128_CRTC_PITCH, 0);
+    wr(dev, RAGE128_CRTC_GEN_CNTL, gen_save);
+    wr(dev, RAGE128_DAC_CNTL, dac_save);
+}
+
 /* OV0_Y_X_END names the last pixel and line of the modeled window.
    START 0x000000a0 and END 0x00ef013f cover (160,0)-(319,239) in the
    320x240 doubled mode. OV0_P1_BLANK_LINES_AT_TOP is src_h - 1 = 239;
@@ -25377,6 +25503,7 @@ run_lanegap(void)
     vectors_lanegap_rowbuf_clamp(dev);
     vectors_lanegap_cursor_blank(dev);
     vectors_hdbl_compose(dev);
+    vectors_frame_scanout(dev);
     vectors_cursor_interlace(dev);
     vectors_ov0_end_inclusive(dev);
     vectors_rtt_staged(dev);
