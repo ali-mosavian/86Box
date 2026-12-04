@@ -8906,21 +8906,22 @@ ref_frame_address(const gfx3d_buffer_t *b, int u, int v, int bytes)
 
 /* Frames of each format against a reference from gfx3d.h's words: in rows or tiles, widened either way, through a
    palette or none, with pixels and rows shown twice or four times, partly outside the source's memory or wrapping
-   in it, at random rows of a line with a border; a stored pixel's top byte FFh, the border's as it was. */
+   in it, at random rows of a line with a border; a stored pixel's top byte FFh, the border's as it was. The cases
+   from 6000 are I4, either nibble first. */
 static void
 test_compose_frame(void)
 {
-    static const gfx3d_format_t formats[6]  = { GFX3D_FMT_CI8, GFX3D_FMT_RGB565, GFX3D_FMT_ARGB1555,
-                                                GFX3D_FMT_RGB888, GFX3D_FMT_XRGB8888, GFX3D_FMT_ARGB8888 };
-    static const int            bytes_of[6] = { 1, 2, 2, 3, 4, 4 };
+    static const gfx3d_format_t formats[7]  = { GFX3D_FMT_CI8, GFX3D_FMT_RGB565, GFX3D_FMT_ARGB1555, GFX3D_FMT_RGB888,
+                                                GFX3D_FMT_XRGB8888, GFX3D_FMT_ARGB8888, GFX3D_FMT_I4 };
+    static const int            bytes_of[7] = { 1, 2, 2, 3, 4, 4, 1 };
     static uint32_t             palette[256];
     gfx3d_memory_t              scan_mem = { scan, SCAN };
     uint32_t                    line[SCAN_LINE];
     uint32_t                    expected[SCAN_LINE];
 
-    for (int n = 0; n < 6000; n++) {
+    for (int n = 0; n < 7000; n++) {
         gfx3d_frame_t      f;
-        const int          kind  = n % 6;
+        const int          kind  = (n < 6000) ? (n % 6) : 6;
         const int          bytes = bytes_of[kind];
         const unsigned int s     = (unsigned int) (scan_next() % 3);
         const int          left  = scan_range(-(SCAN_EDGE >> s), 1);
@@ -8946,6 +8947,8 @@ test_compose_frame(void)
             f.source.buffer.pitch            = (uint32_t) scan_range(1, 4) << (f.source.buffer.log2_tile_width + f.source.buffer.log2_tile_height);
         }
         f.source.wrap = scan_next() % 2;
+        if (f.source.format == GFX3D_FMT_I4)
+            f.source.lsb_first = scan_next() % 2;
         f.src_x       = scan_range(-4, 40);
         f.src_y       = scan_range(-4, 40);
         f.widen       = (gfx3d_widen_t) (scan_next() % 3);
@@ -8963,17 +8966,30 @@ test_compose_frame(void)
             uint32_t  raw = 0;
             int64_t   a;
 
+            const int u = f.src_x + i;
+            uint32_t  rgb;
+
             if ((i < 0) || (i >= (int) f.width) || (j < 0) || (j >= (int) f.height))
                 continue;
-            a = ref_frame_address(&f.source.buffer, f.src_x + i, f.src_y + (j >> f.y_shift), bytes);
-            for (int b = 0; b < bytes; b++)
-                raw |= (uint32_t) ref_wrapped_byte(f.source.wrap, a + b, &ok) << (8 * b);
+            if (f.source.format == GFX3D_FMT_I4) { /* pixel u in byte floor(u / 2), the even one on top unless lsb_first */
+                const int top = f.source.lsb_first ? (u & 1) : !(u & 1);
+
+                a   = ref_frame_address(&f.source.buffer, (u - (u & 1)) / 2, f.src_y + (j >> f.y_shift), 1);
+                raw = ref_wrapped_byte(f.source.wrap, a, &ok);
+                raw = top ? (raw >> 4) : (raw & 15);
+                rgb = f.palette ? f.palette[raw] : raw * 0x111111u;
+            } else {
+                a = ref_frame_address(&f.source.buffer, u, f.src_y + (j >> f.y_shift), bytes);
+                for (int b = 0; b < bytes; b++)
+                    raw |= (uint32_t) ref_wrapped_byte(f.source.wrap, a + b, &ok) << (8 * b);
+                rgb = ref_layer_color(f.source.format, raw, f.widen, f.palette);
+            }
             if (!ok)
                 continue;
             for (int c = 0; c < (1 << s); c++) {
                 const int col = x * (1 << s) + c + SCAN_EDGE;
 
-                expected[col] = 0xff000000u | ref_layer_color(f.source.format, raw, f.widen, f.palette);
+                expected[col] = 0xff000000u | rgb;
             }
         }
         gfx3d_compose_frame(&scan_mem, &f, y, line + SCAN_EDGE, left, right);
@@ -8981,6 +8997,26 @@ test_compose_frame(void)
             fprintf(stderr, "compose frame case %d: format %d not as the reference\n", n, f.source.format);
             failures++;
         }
+    }
+
+    /* an I4 pixel alone in its byte's run, past the end of memory: with wrap its byte is read from the start, the
+       top nibble 9 shown as grey 99h; without wrap it shows nothing */
+    {
+        gfx3d_frame_t f = { 0 };
+
+        f.width                = 1;
+        f.height               = 1;
+        f.source.format        = GFX3D_FMT_I4;
+        f.source.buffer.offset = SCAN + 3;
+        f.source.wrap          = 1;
+        scan[3]                = 0x9c;
+        line[0]                = 0x5a5a5a5a;
+        gfx3d_compose_frame(&scan_mem, &f, 0, line, 0, 1);
+        CHECK(line[0] == 0xff999999);
+        f.source.wrap = 0;
+        line[0]       = 0x5a5a5a5a;
+        gfx3d_compose_frame(&scan_mem, &f, 0, line, 0, 1);
+        CHECK(line[0] == 0x5a5a5a5a);
     }
 }
 
