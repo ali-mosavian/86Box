@@ -5,7 +5,8 @@ them into the chip's memory, byte for byte as the chip does, on the host CPU or 
 
 ## Goals
 
-- **Chips translate, gfx3d draws.** No pixel loop in chip code. Nothing in gfx3d names a chip.
+- **Chips translate, gfx3d draws.** No pixel loop in chip code. No identifier in gfx3d names a chip: `rules.md` says
+  which chips use each rule, and why.
 - **Bit exact.** The software pipeline is the reference. The JIT, the blit fast paths and the GPU shaders give its
   bytes, and verify modes check that they do.
 - **Memory is the truth.** What a backend holds reaches memory at a synchronize, before the CPU or scan-out reads it.
@@ -53,8 +54,8 @@ Paths are under `src/video/gfx3d/` unless they say otherwise.
 ![A pixel](img/pixel.svg)
 
 - `gfx3d_shade_span` defines each step. The JIT compiles it per state. `GFX3D_JIT=verify` runs both and compares.
-- A chip's rule is an enum value or field named for what it does, with the chip in its comment, such as
-  `GFX3D_DITHER_FULL_RANGE`, the Voodoo's dither.
+- A chip's rule is an enum value or field named for what it does, such as `GFX3D_DITHER_FULL_RANGE`. `rules.md` names
+  the chips that use it and the evidence.
 
 ## A blit
 
@@ -86,7 +87,8 @@ Paths are under `src/video/gfx3d/` unless they say otherwise.
 ## Extension points
 
 - **A chip's behaviour:** a field or enum value in a description, zero keeping today's bytes. The reference test models
-  it, and the chips that use gfx3d agree to it before it lands.
+  it, `rules.md` gains its row, and the chips that use gfx3d agree to it before it lands. A GPU backend that cannot
+  draw it refuses it, and `gpu-coverage.md` says why.
 - **A backend:** a `gfx3d_backend_ops_t`. **A graphics API:** a device behind `gfx3d_device.h`.
 - **A format:** a `gfx3d_format_t`, its pack and unpack in `gfx3d_format.c`, its decode in the shaders.
 
@@ -99,3 +101,4 @@ Paths are under `src/video/gfx3d/` unless they say otherwise.
 | `Gfx3D.<backend>` | each GPU backend's bytes against software's; skipped where the host cannot run it |
 | `Gfx3D.vulkan.Validation` | the same under Vulkan's validation layer |
 | `Gfx3D.Backends` | that every backend built has its test |
+| `Gfx3D.Boundary` | against `tests/video/gfx3d/gfx3d_boundary.txt`: lines in gfx3d that name a chip, chip register names in the API, and enum values and fields no test names; a count may fall, never rise |

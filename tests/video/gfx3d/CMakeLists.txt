@@ -61,3 +61,7 @@ endif()
 # every backend gfx3d is built with has its tests
 add_test(NAME Gfx3D.Backends COMMAND ${CMAKE_COMMAND} "-DTESTED=${gfx3d_tested}"
          "-DBUILT=$<TARGET_PROPERTY:gfx3d,GFX3D_BACKENDS>" -P ${CMAKE_CURRENT_SOURCE_DIR}/gfx3d_backends.cmake)
+
+# gfx3d names no chip, and models every rule it has, as far as its table allows
+add_test(NAME Gfx3D.Boundary COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DMODE=gfx3d
+         -DTABLE=${CMAKE_CURRENT_SOURCE_DIR}/gfx3d_boundary.txt -P ${CMAKE_CURRENT_SOURCE_DIR}/gfx3d_boundary.cmake)

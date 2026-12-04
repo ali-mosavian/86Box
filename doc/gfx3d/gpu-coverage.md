@@ -1,0 +1,66 @@
+# What the GPU backends draw
+
+The Vulkan, Metal and OpenGL backends (`gpu/gfx3d_gpu.c`) take an operation only where they store software's bytes,
+or software's within a bound named below. Anything else is refused and drawn in memory, between what the backend drew
+before and after it (`architecture.md`).
+
+A refusal is by design, or debt with the phase that removes it:
+
+| Phase | Moves to the GPU |
+|---|---|
+| G0 | nothing new: each approximation in per-pixel arithmetic becomes exact, in the commit that removes it |
+| G1 | triangle rules refused today, with their tables in an integer table image |
+| G2 | 2D into the GPU's copies: fills across bytes a pixel, ROP fills, keyed and ROP copies, mono, stretch, lines |
+| G3 | scan-out from the card: frame, overlay, cursor, then YUV, the scaler and screen filters |
+
+A phase lands only with its exact path: a draw the GPU takes today is never refused on the way.
+
+## Operations
+
+| Operation | On the GPU | Otherwise |
+|---|---|---|
+| `gfx3d_draw`, `gfx3d_line`, `gfx3d_point` | yes, but for the refusals below | |
+| `gfx3d_draw_spans` | never | by design: spans step wide fixed point sums, and X error diffusion reads the pixel before |
+| `gfx3d_wide_line` | never | debt, G1: every NV10 and NV15 Celsius line; as the runs of pixels the walk covers, as a thin line is drawn |
+| `gfx3d_fill` | into memory when no copy overlaps; into the one overlapping copy of the same buffer and pixel size when it holds the value exactly | refused: G2 |
+| `gfx3d_blit` | a plain copy (`plain_copy`) from a copy holding drawing memory lacks | nothing held, overlap, or a split page: in memory, by design, as the CPU is cheaper there; any other blit: G2 |
+| `gfx3d_blit_line`, `gfx3d_blit_triangle` | never: the backend has no such operation | G2 |
+| `gfx3d_compose_*` | never: compose runs on the CPU | G3 |
+
+## Draws refused
+
+The conditions `begin` tests before a draw, and the predicates it calls.
+
+| Refused | Why | Kind |
+|---|---|---|
+| a destination alpha drawn apart that its second draw cannot follow (`splits_alpha`), or under a stencil test | the device blends the alpha in a draw of its own | debt, G1 |
+| more stages than `GFX3D_MAX_TEXTURES` | the shader's stages | by design |
+| a stencil its depth's words do not hold apart (`stencil_fits`) | a depth and stencil image holds them apart | by design |
+| `fog_from_table` `GFX3D_FOG_TABLE_DEPTH` | the fog table | debt, G1 |
+| `depth_test_constant` with a depth write | | debt, G1 |
+| `alpha_in_depth` that a blend or test reads (`planes_drawable`) | the alpha planes are the depth image | debt, G1 |
+| `dest_key` | the destination key | debt, G1 |
+| `color_constant` | | debt, G1 |
+| `blend_arithmetic` other than `GFX3D_BLEND_TERMS` | a sum rounded once | debt, G1 |
+| `GFX3D_DITHER_FULL_RANGE_GREEN`, `dither_red_max`, `GFX3D_DITHER_4X8` with a dither or `dither_subtract` (`dither_drawable`) | the dither tables | debt, G1 |
+| `combiner.select_bits`, a combine unit that is not plain, as a quantized operand (`combiner_drawable`) | | debt, G1 |
+| a texture keyed on its nearest texel or by a `key_rule`; `GFX3D_FILTER_RULE_CELLS`; `GFX3D_LOD_TRIANGLE_W` (`samplable`) | | debt, G1 |
+| `GFX3D_LOD_MAX_DERIVATIVE`, `GFX3D_MIP_OTHER_ALPHA` (`samplable`) | span rules: spans draw in memory | by design |
+| a texture chain split between memories (`gfx3d_texture_split`) | | by design |
+| a colour or depth buffer in a `gfx3d_memory_t` of its own | copies come from video memory | by design |
+| a target whose pixels a page splits (`pages_hold`) | copies go a page at a time | by design |
+| a target of 10 bits a channel | software clears its low bits | debt, G1 |
+| colour and depth in the same bytes | no device interleaves them | by design |
+| no image for a copy, a texture or the blend's destination copy | the device's limits | by design |
+
+## Approximations
+
+| Approximation | Bound | Kind |
+|---|---|---|
+| Interpolation in single precision; software sets up in double | a step in a channel, 1 at 16 bits of depth, and 4 pixels a case beyond (`OUTLIERS`) | kept |
+| `GFX3D_PRODUCT_TRUNCATE` in the device's blending, which rounds | a step a layer, two at 8 bits a channel; layers add up | kept: the shader's blend copies the target each batch and took half again as long on a Voodoo 3 |
+| `GFX3D_DITHER_FIFTEENTHS` drawn as `GFX3D_DITHER_TRUNCATED` | a step | G0 |
+| A dither before a fixed-function blend; software dithers after it | a step, one layer (Voodoo.Gfx3D); no gfx3d test | G0 |
+| Depth past 24 bits | exact to 24 bits (`to_depth`) | G0 |
+
+A tolerance in `gfx3d_gpu_test.c` stands for one of these rows.
