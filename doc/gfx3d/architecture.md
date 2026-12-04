@@ -26,7 +26,7 @@ them into the chip's memory, byte for byte as the chip does, on the host CPU or 
 | `src/include/86box/gfx3d.h` | The API: descriptions, the renderer, the guard, compose |
 | `gfx3d_renderer.c` | Picks a backend (Metal or Vulkan, then OpenGL, then software); draws a refused operation in memory |
 | `gfx3d_guard.c` | Orders the CPU's accesses with the drawing a backend holds |
-| `gfx3d_compose.c` | Scan-out layers: a video overlay, a hardware cursor |
+| `gfx3d_compose.c` | Scan-out layers: a frame, a video overlay, a hardware cursor |
 | `gfx3d_format.c`, `gfx3d_memory.c`, `gfx3d_state.c` | Pixel formats, paged memory, resets |
 | `software/` | The reference: setup, edge walk and the per-pixel interpreter (`gfx3d_raster.c`), texturing, combiners, the blitter, threads (`gfx3d_batch.c`) |
 | `software/jit/` | Spans compiled per state for x86-64 and arm64, from one set of rules (`gfx3d_jit_rules.c`) |
@@ -42,7 +42,7 @@ Paths are under `src/video/gfx3d/` unless they say otherwise.
 | Triangles, lines, points | `gfx3d_state_t`, `gfx3d_vertex_t` | `gfx3d_draw`, `gfx3d_line`, `gfx3d_point`, `gfx3d_wide_line` |
 | A trapezoid engine's spans | a span state, `gfx3d_fixed_span_t` | `gfx3d_draw_spans` |
 | 2D | `gfx3d_blit_t`, `gfx3d_fill_t` | `gfx3d_blit`, `gfx3d_blit_line`, `gfx3d_blit_triangle`, `gfx3d_fill` |
-| Scan-out | `gfx3d_overlay_t`, `gfx3d_cursor_t` | `gfx3d_compose_overlay`, `gfx3d_compose_cursor` |
+| Scan-out | `gfx3d_frame_t`, `gfx3d_overlay_t`, `gfx3d_cursor_t` | `gfx3d_compose_frame`, `gfx3d_compose_overlay`, `gfx3d_compose_cursor` |
 
 - A description starts from its reset (`gfx3d_state_reset`, `gfx3d_texture_reset`, `gfx3d_blit_reset`), and the chip
   sets what its registers say.

@@ -1505,20 +1505,31 @@ extern int gfx3d_deferred(const gfx3d_renderer_t *renderer);
 
 extern gfx3d_transfers_t gfx3d_transfers(const gfx3d_renderer_t *renderer);
 
-/* Scanout composite: a video overlay and a hardware cursor over a line of a display as scanout shows it. The line's
-   pixels are XRGB8888, line[x] the one at screen column x for left <= x < right, left at or below 0 where the line
-   has a border; each layer stores their low three bytes, keeping the top one. The sources are read from memory as it
-   holds them, which their owner synchronizes once a frame (gfx3d_synchronize_begin, or a guard's CPU access). */
+/* Scanout composite: a frame, a video overlay and a hardware cursor over a line of a display as scanout shows it.
+   The line's pixels are XRGB8888, line[x] the one at screen column x for left <= x < right, left at or below 0 where
+   the line has a border; each layer stores their low three bytes, keeping the top one. The sources are read from
+   memory as it holds them, which their owner synchronizes once a frame (gfx3d_synchronize_begin, or a guard's CPU
+   access). A layer's colour pixel of RGB565 or ARGB1555 widens each channel to 8 bits as its widen says; then, with a
+   palette, each channel goes through it as a gamma ramp: red is byte 2 of palette[red], green byte 1 of
+   palette[green], blue byte 0 of palette[blue]. A CI8 pixel is palette[index], or a grey of its index without one. */
+
+/* How a layer widens an n-bit channel v (5 or 6 bits) to 8. */
+typedef enum gfx3d_widen_t {
+    GFX3D_WIDEN_REPEAT, /* its top bits again below it, as gfx3d_unpack_color does */
+    GFX3D_WIDEN_ZERO,   /* zero low bits */
+    GFX3D_WIDEN_SCALE   /* v * 255 / (2^n - 1), rounding down, as 86Box's video_15to32 and video_16to32 tables */
+} gfx3d_widen_t;
 
 typedef enum gfx3d_cursor_kind_t {
     GFX3D_CURSOR_PREMULTIPLIED, /* ARGB8888: each channel c + d * (255 - a) / 255, rounding down, held to 255 */
     GFX3D_CURSOR_MASKED,        /* A1R5G5B5: a set alpha bit stores the colour, each channel v * 255 / 31 rounded down */
     GFX3D_CURSOR_AND_XOR,       /* AND and XOR bits: AND 0 stores colors[XOR], AND 1 keeps d (XOR 0) or inverts it */
-    GFX3D_CURSOR_PAIRS          /* 2 bits a pixel, AND the high and XOR the low, as AND_XOR takes them */
+    GFX3D_CURSOR_PAIRS,         /* 2 bits a pixel, AND the high and XOR the low, as AND_XOR takes them */
+    GFX3D_CURSOR_MASK_SELECT    /* AND_XOR's rows of mask and select bits: mask 1 stores colors[select], 0 keeps d */
 } gfx3d_cursor_kind_t;
 
-/* A cursor of width x height pixels at screen pixel (x, y), its rows in buffer: pixels of its kind; AND_XOR rows of
-   width AND bits then width XOR bits, each byte's bit 7 first; PAIRS rows of 2 bits a pixel, four to a byte from its
+/* A cursor of width x height pixels at screen pixel (x, y), its rows in buffer: pixels of its kind; AND_XOR and
+   MASK_SELECT rows of width AND (mask) bits then width XOR (select) bits, each byte's bit 7 first; PAIRS rows of 2 bits a pixel, four to a byte from its
    bit 0 up, or with nibbles two to a byte in its low nibble (the ATI Mach64's packed 4 bpp). Pixel (i, j) covers
    screen pixel (x + i, y + j): line columns ((x + i) << x_shift) to ((x + i + 1) << x_shift) - 1, each composed from
    its own d, as a display that shows each pixel 2^x_shift times; x, width, left and right are in pixels. */
@@ -1527,7 +1538,7 @@ typedef struct gfx3d_cursor_t {
     int                 x, y;
     unsigned int        width, height;
     gfx3d_buffer_t      buffer;       /* rows; memory NULL: the memory composed from */
-    uint32_t            colors[2];    /* AND_XOR, XRGB8888 */
+    uint32_t            colors[2];    /* AND_XOR and MASK_SELECT, XRGB8888 */
     int                 inverts;      /* MASKED: a clear alpha bit with a colour not 0 XORs the colour onto d */
     int                 widen_repeat; /* MASKED: each channel (v << 3) | (v >> 2), its top bits repeated below it */
     int                 nibbles;      /* PAIRS */
@@ -1595,12 +1606,12 @@ typedef struct gfx3d_overlay_keys_t {
    i >> hold_log2, each sample shown for 2^hold_log2 pixels, through the controls and matrix (Y, U and V of a 4:2:2 source as a blit converts
    them, the pair texels u & ~1 and u | 1), where the key matches the line's pixel (OFF: everywhere) and the texels it
    reads lie wholly inside the source's memory.
-   - An ARGB1555, RGB565 or ARGB8888 source shows its colour as gfx3d_unpack_color makes it, nearest, without the
-     controls and matrix.
+   - An ARGB1555, RGB565 or ARGB8888 source shows its colour, widened and through its palette, without the controls
+     and matrix; it filters as a YUV source does, each channel after the palette.
    - A YUV420 or YUV410 source reads Y a byte a texel, and U and V of its first pixel of a pair in planes chroma[0] and
      chroma[1], in the source's memory, at (u >> 1, v >> 1) or (u >> 2, v >> 2).
-   - A YUV source filters along y with filter_y, between rows v and v + 1, and then along x with filter_x: Y between
-     texels u and u + 1, U and V between pairs p and p + 1, p the pair at chroma_x's steps from src_x / 2 (all zero:
+   - A source filters along y with filter_y, between rows v and v + 1, and then along x with filter_x: Y, or each
+     channel of an RGB source, between texels u and u + 1, U and V between pairs p and p + 1, p the pair at chroma_x's steps from src_x / 2 (all zero:
      u's pair), the next held to the axis's limit. Each weighs t0 (2^n - w) + t1 w + 2^(n-1) >> n, w the top n bits
      of the axis's weight of 256, n weight_bits (0, or past 8: 8); with halves, w is a half where the texel of the
      next pixel along the axis is two or more on.
@@ -1636,9 +1647,28 @@ typedef struct gfx3d_overlay_t {
     gfx3d_step_t           planar_y;
     gfx3d_video_gains_t    gains;
     gfx3d_subpicture_t     subpicture;
+    gfx3d_widen_t          widen;      /* RGB sources */
+    const uint32_t        *palette;    /* RGB sources: 256 XRGB8888 entries; NULL: none */
 } gfx3d_overlay_t;
 
-/* Composes a cursor, or an overlay, onto screen row y of a display, from mem. */
+/* A frame window of width x height pixels at screen pixel (x, y): its pixel (i, j) shows the source's pixel (src_x
+   + i, src_y + (j >> y_shift)), widened and through its palette, and covers line columns ((x + i) << x_shift) to ((x
+   + i + 1) << x_shift) - 1; x, width, left and right are in pixels. A pixel outside the source's memory shows
+   nothing, but with the source's wrap its address wraps modulo the memory's size, a power of two. */
+typedef struct gfx3d_frame_t {
+    int             x, y;
+    unsigned int    width, height;
+    gfx3d_surface_t source; /* CI8, RGB565, ARGB1555, RGB888, XRGB8888 or ARGB8888; rows, tiles or a Morton order */
+    int             src_x, src_y;
+    gfx3d_widen_t   widen;
+    const uint32_t *palette; /* 256 XRGB8888 entries; NULL: none */
+    unsigned int    x_shift;
+    unsigned int    y_shift;
+} gfx3d_frame_t;
+
+/* Composes a frame, a cursor or an overlay onto screen row y of a display, from mem. */
+extern void gfx3d_compose_frame(const gfx3d_memory_t *mem, const gfx3d_frame_t *frame, int y, uint32_t *line, int left,
+                                int right);
 extern void gfx3d_compose_cursor(const gfx3d_memory_t *mem, const gfx3d_cursor_t *cursor, int y, uint32_t *line,
                                  int left, int right);
 extern void gfx3d_compose_overlay(const gfx3d_memory_t *mem, const gfx3d_overlay_t *overlay, int y, uint32_t *line,

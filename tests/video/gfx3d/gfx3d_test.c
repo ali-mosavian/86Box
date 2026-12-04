@@ -7809,6 +7809,8 @@ ref_cursor_pixel(const gfx3d_cursor_t *c, int i, int j, uint32_t d)
             xor_bit = (scan_load(row + (c->width + (uint32_t) i) / 8, 1) >> (7 - (c->width + (uint32_t) i) % 8)) & 1;
             break;
     }
+    if (c->kind == GFX3D_CURSOR_MASK_SELECT)
+        return and_bit ? ((d & 0xff000000) | (c->colors[xor_bit] & 0xffffff)) : d;
     if (!and_bit)
         return (d & 0xff000000) | (c->colors[xor_bit] & 0xffffff);
     return xor_bit ? (d ^ 0xffffff) : d;
@@ -7833,7 +7835,7 @@ test_compose_cursor(void)
         c.x_shift = s;
         for (size_t i = 0; i < SCAN; i++)
             scan[i] = (uint8_t) scan_next();
-        c.kind          = (gfx3d_cursor_kind_t) (n % 4);
+        c.kind          = (gfx3d_cursor_kind_t) (n % 5);
         c.inverts       = scan_next() % 2;
         c.widen_repeat  = scan_next() % 2;
         c.nibbles       = (c.kind == GFX3D_CURSOR_PAIRS) && (scan_next() % 2);
@@ -7843,6 +7845,7 @@ test_compose_cursor(void)
         c.y             = scan_range(-70, 100);
         switch (c.kind) {
             case GFX3D_CURSOR_AND_XOR:
+            case GFX3D_CURSOR_MASK_SELECT:
                 c.buffer.pitch = c.width / 4;
                 break;
             case GFX3D_CURSOR_PAIRS:
@@ -8114,6 +8117,71 @@ ref_overlay_byte(const gfx3d_overlay_t *o, int channel, int u, int v, int *ok)
     return scan[pair + ((channel == 1) ? (yuyv ? 1 : 0) : (yuyv ? 3 : 2))];
 }
 
+/* A layer's pixel raw of format as RGB888, as gfx3d.h's scanout composite says: CI8 through the palette (a grey
+   without one), a colour's 5- and 6-bit channels widened by their top bits again, by zero low bits or scaled as
+   86Box's tables scale them, then each channel through the palette. */
+static uint32_t
+ref_layer_color(gfx3d_format_t format, uint32_t raw, gfx3d_widen_t widen, const uint32_t *palette)
+{
+    int ch[3];
+    int bits[3] = { 5, 5, 5 };
+
+    switch (format) {
+        case GFX3D_FMT_CI8:
+            return palette ? (palette[raw & 0xff] & 0xffffff) : ((raw & 0xff) * 0x010101u);
+        case GFX3D_FMT_RGB565:
+            ch[0]   = (int) (raw >> 11) & 31;
+            ch[1]   = (int) (raw >> 5) & 63;
+            ch[2]   = (int) raw & 31;
+            bits[1] = 6;
+            break;
+        case GFX3D_FMT_ARGB1555:
+            for (int c = 0; c < 3; c++)
+                ch[c] = (int) (raw >> (10 - 5 * c)) & 31;
+            break;
+        default: /* RGB888, XRGB8888 and ARGB8888 */
+            for (int c = 0; c < 3; c++)
+                ch[c] = (int) (raw >> (16 - 8 * c)) & 0xff;
+            bits[0] = bits[1] = bits[2] = 8;
+            break;
+    }
+    for (int c = 0; c < 3; c++) {
+        const int n = bits[c];
+
+        if (n == 8)
+            continue;
+        switch (widen) {
+            case GFX3D_WIDEN_REPEAT:
+                ch[c] = (ch[c] << (8 - n)) | (ch[c] >> (2 * n - 8));
+                break;
+            case GFX3D_WIDEN_ZERO:
+                ch[c] <<= 8 - n;
+                break;
+            case GFX3D_WIDEN_SCALE: /* as 86Box's tables, in floating point */
+                ch[c] = (int) (((double) ch[c] / (double) ((1 << n) - 1)) * 255.0);
+                break;
+        }
+    }
+    if (palette)
+        for (int c = 0; c < 3; c++)
+            ch[c] = (int) (palette[ch[c]] >> (16 - 8 * c)) & 0xff;
+    return (uint32_t) ((ch[0] << 16) | (ch[1] << 8) | ch[2]);
+}
+
+/* Channel c (red 0, green 1, blue 2) of an RGB overlay source's texel (u, v). */
+static int
+ref_overlay_rgb(const gfx3d_overlay_t *o, int channel, int u, int v, int *ok)
+{
+    const gfx3d_surface_t *sf    = &o->source;
+    const int              bytes = (sf->format == GFX3D_FMT_ARGB8888) ? 4 : 2;
+    uint32_t               raw   = 0;
+
+    for (int b = 0; b < bytes; b++)
+        raw |= (uint32_t) ref_wrapped_byte(sf->wrap, (int64_t) sf->buffer.offset + (int64_t) v * sf->buffer.pitch + (int64_t) u * bytes + b, ok)
+            << (8 * b);
+    return (int) (ref_layer_color(sf->format, raw, o->widen, o->palette) >> (16 - 8 * channel)) & 0xff;
+}
+
 /* a and b by the top n bits of w of 256, rounding. */
 static int
 ref_overlay_weigh(const gfx3d_overlay_t *o, int a, int b, uint32_t w)
@@ -8190,13 +8258,38 @@ ref_overlay_pixel(const gfx3d_overlay_t *o, int i, int j, int x, int y, uint32_t
     if (!o->keys.enable && (o->key.mode == GFX3D_KEY_EQUAL) && ((d ^ o->key.key) & o->key.mask))
         return d;
     if (!yuv) {
-        const int bytes = (sf->format == GFX3D_FMT_ARGB8888) ? 4 : 2;
-        uint32_t  raw   = 0;
+        int      u1 = u0;
+        uint32_t uw = 0;
+        int      v1 = v0;
+        uint32_t vw = 0;
 
-        for (int b = 0; b < bytes; b++)
-            raw |= (uint32_t) ref_wrapped_byte(sf->wrap, (int64_t) sf->buffer.offset + (int64_t) v0 * sf->buffer.pitch + (int64_t) u0 * bytes + b, &ok)
-                << (8 * b);
-        out = gfx3d_unpack_color(sf->format, raw, NULL) & 0xffffff;
+        if (o->filter_x) {
+            u1 = ref_overlay_next(&o->step_x, o->src_x, k);
+            uw = ref_overlay_weight(&o->step_x, k);
+            if (o->halves && ((ref_overlay_texel(&o->step_x, o->src_x, k + 1) - u0) >= 2))
+                uw = 128;
+        }
+        if (o->filter_y) {
+            v1 = ref_overlay_next(&o->step_y, o->src_y, row);
+            vw = ref_overlay_weight(&o->step_y, row);
+            if (o->halves && ((ref_overlay_texel(&o->step_y, o->src_y, (int64_t) row + 1) - v0) >= 2))
+                vw = 128;
+        }
+        out = 0;
+        for (int c = 0; c < 3; c++) {
+            int a = ref_overlay_rgb(o, c, u0, v0, &ok);
+
+            if (vw)
+                a = ref_overlay_weigh(o, a, ref_overlay_rgb(o, c, u0, v1, &ok), vw);
+            if (uw) {
+                int b = ref_overlay_rgb(o, c, u1, v0, &ok);
+
+                if (vw)
+                    b = ref_overlay_weigh(o, b, ref_overlay_rgb(o, c, u1, v1, &ok), vw);
+                a = ref_overlay_weigh(o, a, b, uw);
+            }
+            out |= (uint32_t) a << (16 - 8 * c);
+        }
     } else {
         int      xt[2][2]; /* [channel is chroma][tap] */
         uint32_t xw[2] = { 0, 0 };
@@ -8545,6 +8638,100 @@ random_overlay_step(gfx3d_step_t *s, int limit)
     s->clamp = 1;
 }
 
+/* The byte address of a frame's pixel (u, v), bytes wide, in rows or in tiles of 2^tw bytes by 2^th rows side by
+   side along bands a pitch apart, as gfx3d.h's buffers lay them. */
+static int64_t
+ref_frame_address(const gfx3d_buffer_t *b, int u, int v, int bytes)
+{
+    const int64_t in_row = (int64_t) u * bytes;
+
+    if (b->layout != GFX3D_LAYOUT_TILES)
+        return (int64_t) b->offset + (int64_t) v * b->pitch + in_row;
+    return (int64_t) b->offset + (int64_t) (v >> b->log2_tile_height) * b->pitch
+        + ((in_row >> b->log2_tile_width) << (b->log2_tile_width + b->log2_tile_height))
+        + ((int64_t) (v & ((1 << b->log2_tile_height) - 1)) << b->log2_tile_width) + (in_row & ((1 << b->log2_tile_width) - 1));
+}
+
+/* Frames of each format against a reference from gfx3d.h's words: in rows or tiles, widened either way, through a
+   palette or none, with pixels and rows shown twice or four times, partly outside the source's memory or wrapping
+   in it, at random rows of a line with a border, whose top bytes stay. */
+static void
+test_compose_frame(void)
+{
+    static const gfx3d_format_t formats[6]  = { GFX3D_FMT_CI8, GFX3D_FMT_RGB565, GFX3D_FMT_ARGB1555,
+                                                GFX3D_FMT_RGB888, GFX3D_FMT_XRGB8888, GFX3D_FMT_ARGB8888 };
+    static const int            bytes_of[6] = { 1, 2, 2, 3, 4, 4 };
+    static uint32_t             palette[256];
+    gfx3d_memory_t              scan_mem = { scan, SCAN };
+    uint32_t                    line[SCAN_LINE];
+    uint32_t                    expected[SCAN_LINE];
+
+    for (int n = 0; n < 6000; n++) {
+        gfx3d_frame_t      f;
+        const int          kind  = n % 6;
+        const int          bytes = bytes_of[kind];
+        const unsigned int s     = (unsigned int) (scan_next() % 3);
+        const int          left  = scan_range(-(SCAN_EDGE >> s), 1);
+        const int          right = scan_range(left, (SCAN_LINE - SCAN_EDGE) >> s);
+        int                y;
+
+        memset(&f, 0, sizeof(f));
+        for (size_t i = 0; i < SCAN; i++)
+            scan[i] = (uint8_t) scan_next();
+        for (int e = 0; e < 256; e++)
+            palette[e] = scan_next();
+        f.x                    = scan_range(-30, 120);
+        f.y                    = scan_range(-30, 100);
+        f.width                = (unsigned int) scan_range(1, 200);
+        f.height               = (unsigned int) scan_range(1, 100);
+        f.source.format        = formats[kind];
+        f.source.buffer.offset = (uint32_t) scan_range(0, SCAN);
+        f.source.buffer.pitch  = (uint32_t) scan_range(1, 300);
+        if (scan_next() % 3 == 0) { /* tiles of 32 to 128 bytes by 4 to 32 rows */
+            f.source.buffer.layout           = GFX3D_LAYOUT_TILES;
+            f.source.buffer.log2_tile_width  = 5 + scan_next() % 3;
+            f.source.buffer.log2_tile_height = 2 + scan_next() % 4;
+            f.source.buffer.pitch            = (uint32_t) scan_range(1, 4) << (f.source.buffer.log2_tile_width + f.source.buffer.log2_tile_height);
+        }
+        f.source.wrap = scan_next() % 2;
+        f.src_x       = scan_range(-4, 40);
+        f.src_y       = scan_range(-4, 40);
+        f.widen       = (gfx3d_widen_t) (scan_next() % 3);
+        f.palette     = (scan_next() % 2) ? palette : NULL;
+        f.x_shift     = s;
+        f.y_shift     = scan_next() % 2;
+        y             = scan_range(f.y - 4, f.y + (int) f.height + 4);
+        for (int x = 0; x < SCAN_LINE; x++)
+            line[x] = scan_next();
+        memcpy(expected, line, sizeof(line));
+        for (int x = left; x < right; x++) {
+            const int i   = x - f.x;
+            const int j   = y - f.y;
+            int       ok  = 1;
+            uint32_t  raw = 0;
+            int64_t   a;
+
+            if ((i < 0) || (i >= (int) f.width) || (j < 0) || (j >= (int) f.height))
+                continue;
+            a = ref_frame_address(&f.source.buffer, f.src_x + i, f.src_y + (j >> f.y_shift), bytes);
+            for (int b = 0; b < bytes; b++)
+                raw |= (uint32_t) ref_wrapped_byte(f.source.wrap, a + b, &ok) << (8 * b);
+            if (!ok)
+                continue;
+            for (int c = 0; c < (1 << s); c++) {
+                const int col = x * (1 << s) + c + SCAN_EDGE;
+
+                expected[col] = (expected[col] & 0xff000000) | ref_layer_color(f.source.format, raw, f.widen, f.palette);
+            }
+        }
+        gfx3d_compose_frame(&scan_mem, &f, y, line + SCAN_EDGE, left, right);
+        if (memcmp(line, expected, sizeof(line))) {
+            fprintf(stderr, "compose frame case %d: format %d not as the reference\n", n, f.source.format);
+            failures++;
+        }
+    }
+}
+
 static void
 test_compose_overlay(void)
 {
@@ -8555,10 +8742,13 @@ test_compose_overlay(void)
     uint32_t                    line[SCAN_LINE];
     uint32_t                    expected[SCAN_LINE];
 
-    for (int n = 0; n < 9000; n++) {
+    static uint32_t palette[256];
+
+    for (int n = 0; n < 12000; n++) {
         gfx3d_overlay_t    o;
         const int          added = n >= 3000; /* the cases before keep every field gfx3d.h added for the ATI Mach64 zero */
         const int          r128  = n >= 6000; /* and those before keep the ATI Rage 128's zero */
+        const int          tdfx  = n >= 9000; /* and those before the 3dfx Banshee's: widen and a palette */
         const unsigned int s     = r128 ? (unsigned int) (scan_next() % 2) : 0;
         const int          left  = scan_range(-(SCAN_EDGE >> s), 1);
         const int          right = scan_range(left, (SCAN_LINE - SCAN_EDGE) >> s);
@@ -8571,7 +8761,7 @@ test_compose_overlay(void)
         o.y                    = scan_range(-30, 100);
         o.width                = (unsigned int) scan_range(1, 200);
         o.height               = (unsigned int) scan_range(1, 100);
-        o.source.format        = added ? sources[scan_next() % 7] : ((n % 2) ? GFX3D_FMT_YUYV : GFX3D_FMT_UYVY);
+        o.source.format        = added ? sources[tdfx ? (4 + scan_next() % 3) : (scan_next() % 7)] : ((n % 2) ? GFX3D_FMT_YUYV : GFX3D_FMT_UYVY);
         o.source.buffer.pitch  = (uint32_t) scan_range(1, 200) * 4;
         o.source.buffer.offset = (uint32_t) scan_range(0, SCAN);
         o.src_x                = scan_range(0, 8);
@@ -8642,6 +8832,14 @@ test_compose_overlay(void)
             o.keys.mix                 = (uint8_t) (scan_next() & 15);
             o.keys.frame_dx            = r128 ? scan_range(-8, 8) : 0;
             o.keys.frame_dy            = r128 ? scan_range(-8, 8) : 0;
+        }
+        if (tdfx) {
+            o.widen = (gfx3d_widen_t) (scan_next() % 3);
+            if (scan_next() % 2) {
+                for (int e = 0; e < 256; e++)
+                    palette[e] = scan_next();
+                o.palette = palette;
+            }
         }
         if (r128) {
             o.x_shift     = s;
@@ -8755,6 +8953,7 @@ main(void)
     test_cursor_inverts_and_repeats();
     test_cursor_pairs();
     test_compose_overlay();
+    test_compose_frame();
     test_compose_overlay_rage128();
     test_overlay_mach64_filter();
     test_point();
