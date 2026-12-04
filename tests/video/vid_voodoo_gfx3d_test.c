@@ -1493,16 +1493,20 @@ b2d_stretched(int x, int y)
     return (uint16_t) (((b2d_stretch_texel(y, 2, 4, 2) + 1) << 8) | (b2d_stretch_texel(x, 2, 4, 2) + 1));
 }
 
-/* A stretch draws to the right and down the screen whatever the command's direction bits ("The x and y direction
-   bits do not apply to stretch blits. I.e., only top-down, left-to-right stretch blits can be done"). */
+/* A stretch with the command's DY goes up the screen from dstXY, its source up from srcXY, as a blit does: 3dfx's
+   Voodoo3 driver for Windows 9x draws an icon so, 32 by 32 pixels onto 16 by 16 from the bottom row up, where the
+   specification has the direction bits not apply to a stretch. DX does not turn it: it draws to the right. */
 static void
 check_banshee_stretch_direction(voodoo_t *voodoo)
 {
-    b2d_stretch_canvas(voodoo, 20, 10);
+    b2d_stretch_canvas(voodoo, 20, 13);
+    voodoo_2d_reg_writel(voodoo, 0x5c, b2d_xy(0, 1));
     voodoo_2d_reg_writel(voodoo, 0x70, COMMAND_CMD_SCREEN_TO_SCREEN_STRETCH_BLT | COMMAND_INITIATE | COMMAND_DX | COMMAND_DY | (0xccu << 24));
+    /* row y of the destination is the count's row 3 - y from the bottom, of the source's row 1 less its texel */
     for (int y = 0; y < 4; y++)
         for (int x = 0; x < 4; x++)
-            b2d_expect(voodoo, "stretch with the direction bits set", 20 + x, 10 + y, b2d_stretched(x, y));
+            b2d_expect(voodoo, "stretch up the screen", 20 + x, 10 + y,
+                       (uint16_t) (((2 - b2d_stretch_texel(3 - y, 2, 4, 2)) << 8) | (b2d_stretch_texel(x, 2, 4, 2) + 1)));
 }
 
 /* A stretch reads a tiled source by its tiles, as a blit does: the texel past a tile's last column is the first of
