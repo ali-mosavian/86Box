@@ -640,7 +640,8 @@ gfx3d_compose_frame(const gfx3d_memory_t *mem, const gfx3d_frame_t *frame, int y
         frame_colors(frame, &colors);
     v = (int) ((uint32_t) frame->src_y + ((uint32_t) j >> frame->y_shift));
     if (sf->format == GFX3D_FMT_I4) {
-        frame_nibbles(src, frame, v, line, x0, x1, covers);
+        if (!gfx3d_layout_morton(sf->buffer.layout))
+            frame_nibbles(src, frame, v, line, x0, x1, covers);
         return;
     }
     for (int x = x0; x < x1;) {
