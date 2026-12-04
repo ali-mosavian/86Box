@@ -82,16 +82,11 @@
    (RRG: AGP_STATUS and AGP_COMMAND, p. 3-185 / PDF 203; RRG:
    PMI_PMC_REG, p. 3-189 / PDF 207; RRG: PMI_PMCSR_REG, p. 3-190 /
    PDF 208). */
-#define RAGE128_PCI_CAP_PTR        0x50
-#define RAGE128_AGP_CAP_ID         0x02       /* AGP capability             */
-#define RAGE128_AGP_NEXT_PTR       0x5c       /* -> PMI capability          */
 #define RAGE128_AGP_REV            0x20       /* AGP major 2, minor 0       */
 #define RAGE128_AGP_STATUS         0x1f000207 /* RQ 0x1f, SBA, 4x/2x/1x     */
 #define RAGE128_AGP_COMMAND_SBA_EN 0x00000200 /* SBA_EN bit reads 1 (RO)    */
 #define RAGE128_AGP_COMMAND_MASK   0xff000107 /* RQ_DEPTH, AGP_EN, DATA_RATE */
-#define RAGE128_PMI_CAP_ID         0x01       /* PCI power management       */
-#define RAGE128_PMI_PMC            0x0202     /* PMI 1.1, D1 supported      */
-#define RAGE128_PMI_POWER_STATE_D2 0x02       /* unsupported, write dropped */
+#define RAGE128_PMI_PMC            0x0202     /* PMI 1.1, D1 supported: D2 writes dropped */
 
 /* BARs: 0 = linear framebuffer aperture, 1 = I/O register block, 2 =
    memory-mapped registers (RRG: MEM_BASE, IO_BASE and REG_BASE,

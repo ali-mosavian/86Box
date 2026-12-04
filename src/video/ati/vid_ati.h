@@ -157,6 +157,27 @@ void ati_i2c_release(ati_i2c_t *i2c);
 int ati_i2c_transfer(ati_i2c_t *i2c, void *bus, int start, int stop, int receive, unsigned int naddr,
                      unsigned int ndata);
 
+/* vid_ati_pci.c: the PCI capability list, AGP at 50h and power management
+   at 5Ch. The writable registers are kept in a chip's configuration space,
+   AGP_COMMAND at 58h and PMCSR at 60h. */
+#define ATI_PCI_AGP_CAP 0x50
+#define ATI_PCI_PM_CAP  0x5c
+
+typedef struct ati_pci_caps_t {
+    uint8_t  agp_rev;          /* the AGP capability's revision byte; 0: none */
+    uint32_t agp_status;       /* AGP_STATUS */
+    uint32_t agp_command;      /* AGP_COMMAND's writable bits */
+    uint32_t agp_command_ones; /* and those that read 1 */
+    uint16_t pmc;              /* the power management capability's PMC; 0: none */
+} ati_pci_caps_t;
+
+/* CAPABILITIES_PTR. */
+uint8_t ati_pci_caps_ptr(const ati_pci_caps_t *caps);
+/* A configuration read or write of addr: 1 when the capabilities answer
+   it. */
+int ati_pci_caps_read(const ati_pci_caps_t *caps, const uint8_t *regs, int addr, uint8_t *val);
+int ati_pci_caps_write(const ati_pci_caps_t *caps, uint8_t *regs, int addr, uint8_t val);
+
 /* vid_ati_vram.c: the pages of len bytes at addr of video memory changed
    for the display. */
 void ati_mark_changed(struct svga_t *svga, uint32_t vram_mask, uint32_t addr, uint32_t len);

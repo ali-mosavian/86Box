@@ -135,6 +135,8 @@ Build `mach64_accel_tests` and `mach64_3d_tests` with `BUILD_TESTING=ON`, then r
 
 `video/ati/vid_ati_i2c_test.c` (`ATI.I2C`) checks the I2C engine both chips share on 86Box I2C buses with a register-file slave: its buffer, writes, reads after a repeated start, slaves that do not answer or refuse a byte, and the slave and bus a transfer leaves held. `video/ati/vid_ati_mach64_i2c_test.c` (`Mach64.I2C`) drives the Rage Pro's I2C_CNTL_0/1 as ATI's Windows 9x driver does: its TV encoder probe, a register read, the status bits, SEL's bus, GO alone and ABORT.
 
+`video/ati/vid_ati_pci_test.c` (`ATI.PCI`) checks the PCI capability list both chips share: the pointer, the AGP and power management blocks each board has or lacks, AGP_COMMAND's writable and read-only bits, and the power states a PMC lets in.
+
 # 3dfx Voodoo LOD log2
 
 Build `voodoo_lod_log2_tests` with `BUILD_TESTING=ON`, then run

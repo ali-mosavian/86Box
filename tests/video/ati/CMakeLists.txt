@@ -86,6 +86,11 @@ target_include_directories(ati_bm_tests PRIVATE
 )
 add_test(NAME ATI.BusMaster COMMAND ati_bm_tests)
 
+# The PCI capabilities
+add_executable(ati_pci_tests vid_ati_pci_test.c ../../../src/video/ati/vid_ati_pci.c)
+target_include_directories(ati_pci_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/include)
+add_test(NAME ATI.PCI COMMAND ati_pci_tests)
+
 # The I2C engine
 add_executable(ati_i2c_tests vid_ati_i2c_test.c ../../../src/video/ati/vid_ati_i2c.c ${PROJECT_SOURCE_DIR}/src/device/i2c.c)
 target_include_directories(ati_i2c_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/include)

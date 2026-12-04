@@ -2049,6 +2049,19 @@ rage128_update_mappings(rage128_t *dev)
 /* ------------------------------------------------------------------ */
 static uint8_t rage128_pci_read_reg(int addr, const rage128_t *dev);
 
+/* The capabilities (vid_ati_pci.c, and the values in
+   vid_ati_rage128_regs.h): the AGP board's AGP and power management, the
+   PCI board's power management alone. */
+static const ati_pci_caps_t *
+rage128_pci_caps(const rage128_t *dev)
+{
+    static const ati_pci_caps_t agp = { RAGE128_AGP_REV, RAGE128_AGP_STATUS, RAGE128_AGP_COMMAND_MASK,
+                                        RAGE128_AGP_COMMAND_SBA_EN, RAGE128_PMI_PMC };
+    static const ati_pci_caps_t pci = { 0, 0, 0, 0, RAGE128_PMI_PMC };
+
+    return dev->is_agp ? &agp : &pci;
+}
+
 static uint8_t
 rage128_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
 {
@@ -2170,16 +2183,7 @@ rage128_pci_read_reg(int addr, const rage128_t *dev)
         case PCI_REG_ROM_BAR_BYTE3:
             return dev->has_bios_rom ? dev->pci_regs[PCI_REG_ROM_BAR_BYTE3] : 0x00;
         case PCI_REG_CAPS_PTR:
-            /* AGP board: the AGP capability at 0x50, whose NEXT_PTR leads
-               to the power management capability at 0x5c, the end of the
-               list (RRG: CAPABILITIES_ID, p. 3-9 / PDF 27; RRG:
-               PMI_NXT_CAP_PTR, p. 3-189 / PDF 207). PCI board: the list
-               starts at 0x5c and has no AGP capability. The guide gives
-               CAP_PTR a default of 0 (RRG: CAPABILITIES_PTR, p. 3-8 /
-               PDF 26); the values here follow lspci listings of real
-               boards, cited next to RAGE128_PCI_CAP_PTR in
-               vid_ati_rage128_regs.h. */
-            return dev->is_agp ? RAGE128_PCI_CAP_PTR : RAGE128_AGP_NEXT_PTR;
+            return ati_pci_caps_ptr(rage128_pci_caps(dev));
         case PCI_REG_INT_LINE:
             return dev->pci_regs[PCI_REG_INT_LINE];
         case PCI_REG_INT_PIN:
@@ -2189,55 +2193,13 @@ rage128_pci_read_reg(int addr, const rage128_t *dev)
         case PCI_REG_MAX_LAT:
             return 0x00; /* RRG: MAX_LATENCY, p. 3-9 / PDF 27 */
 
-        /* AGP capability, AGP board only; the PCI board has no AGP block
-           and this range reads 0. ID, next pointer and revision: RRG:
-           CAPABILITIES_ID, pp. 3-9-3-10 / PDF 27-28. Status and command:
-           RRG: AGP_STATUS and AGP_COMMAND, p. 3-185 / PDF 203. */
-        case 0x50:
-            return dev->is_agp ? RAGE128_AGP_CAP_ID : 0x00;
-        case 0x51:
-            return dev->is_agp ? RAGE128_AGP_NEXT_PTR : 0x00;
-        case 0x52:
-            return dev->is_agp ? RAGE128_AGP_REV : 0x00;
-        case 0x53:
-            return 0x00;
-        case 0x54:
-        case 0x55:
-        case 0x56:
-        case 0x57:
-            if (!dev->is_agp)
-                return 0x00;
-            return RAGE128_AGP_STATUS >> ((addr - 0x54) << 3);
-        case 0x58:
-        case 0x59:
-        case 0x5a:
-        case 0x5b:
-            if (!dev->is_agp)
-                return 0x00;
-            /* SBA_EN [9] is read-only 1 (RRG: AGP_COMMAND, p. 3-185 /
-               PDF 203). */
-            return (dev->pci_regs[addr] | (RAGE128_AGP_COMMAND_SBA_EN >> ((addr - 0x58) << 3))) & 0xff;
-
-        /* Power management capability (RRG: PMI_CAP_ID to PMI_DATA,
-           pp. 3-189-3-190 / PDF 207-208). */
-        case 0x5c:
-            return RAGE128_PMI_CAP_ID;
-        case 0x5d:
-            return 0x00; /* end of chain */
-        case 0x5e:
-            return RAGE128_PMI_PMC & 0xff;
-        case 0x5f:
-            return RAGE128_PMI_PMC >> 8;
-        case 0x60:
-            /* PMI_PMCSR_REG: only PMI_POWER_STATE [1:0] is read/write;
-               the rest reads 0. */
-            return dev->pci_regs[addr] & 0x03;
-        case 0x61:
-        case 0x62:
-        case 0x63:
-            return 0x00; /* PME and data fields, and PMI_DATA, read 0 */
-
         default:
+            {
+                uint8_t val;
+
+                if (ati_pci_caps_read(rage128_pci_caps(dev), dev->pci_regs, addr, &val))
+                    return val;
+            }
             return 0x00;
     }
 }
@@ -2346,27 +2308,11 @@ rage128_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void
                 ? (dev->pci_subsys_id & 0xff00) | val
                 : (dev->pci_subsys_id & 0x00ff) | ((uint16_t) val << 8);
             break;
-        case 0x58:
-        case 0x59:
-        case 0x5a:
-        case 0x5b:
-            /* AGP_COMMAND: DATA_RATE [2:0], AGP_EN [8] and RQ_DEPTH
-               [31:24] are writable; SBA_EN [9] is read-only and set on
-               read (RRG: AGP_COMMAND, p. 3-185 / PDF 203). The PCI board
-               has no AGP capability, so writes there are dropped. */
-            if (dev->is_agp)
-                dev->pci_regs[addr] = val & ((RAGE128_AGP_COMMAND_MASK >> ((addr - 0x58) << 3)) & 0xff);
-            break;
-        case 0x60:
-            /* PMI_POWER_STATE [1:0]: "Writes of unsupported states are
-               not accepted", and D2 is the unsupported one (RRG:
-               PMI_PMCSR_REG, p. 3-190 / PDF 208; PMI_D2_SUPPORT is 0,
-               RRG: PMI_PMC_REG, p. 3-190 / PDF 208). */
-            val &= 0x03;
-            if (val != RAGE128_PMI_POWER_STATE_D2) {
+        case ATI_PCI_PM_CAP + 4:
+            {
                 const uint8_t old = dev->pci_regs[addr];
 
-                dev->pci_regs[addr] = val;
+                ati_pci_caps_write(rage128_pci_caps(dev), dev->pci_regs, addr, val);
                 /* Outside D0 the analog DAC powers down by itself (RRG:
                    DAC_CNTL, p. 3-125 / PDF 143); the display block
                    redraws when that changes what the DAC puts out.
@@ -2375,6 +2321,7 @@ rage128_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void
             }
             break;
         default:
+            ati_pci_caps_write(rage128_pci_caps(dev), dev->pci_regs, addr, val);
             break;
     }
 }
