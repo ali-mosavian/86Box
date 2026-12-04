@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="790" viewBox="0 0 1000 790"><defs><marker id="ah9ca3af" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9ca3af"/></marker><marker id="ah4f46e5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4f46e5"/></marker><marker id="ah059669" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#059669"/></marker><marker id="ahea580c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#ea580c"/></marker></defs>
+<rect width="1000" height="790" fill="#ffffff"/>
+<text x="32" y="40" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="20" font-weight="700" fill="#1f2937" text-anchor="start">Layers</text>
+<text x="32" y="64" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#6b7280" text-anchor="start">Chips translate, gfx3d draws. Dependencies point down; nothing in gfx3d names a chip.</text>
+<rect x="32" y="90" width="936" height="64" rx="10" fill="#eef2ff" stroke="#4f46e5" stroke-width="2"/>
+<text x="48" y="116" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#312e81" text-anchor="start">chips</text>
+<text x="952" y="116" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#4f46e5" text-anchor="end" font-style="italic">decode registers, translate them</text>
+<rect x="120" y="108" width="93" height="28" rx="6" fill="#ffffff" stroke="#4f46e5" stroke-opacity="0.55"/>
+<text x="166.5" y="126.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#312e81" text-anchor="middle">NV3 … NV15</text>
+<rect x="221" y="108" width="136.8" height="28" rx="6" fill="#ffffff" stroke="#4f46e5" stroke-opacity="0.55"/>
+<text x="289.4" y="126.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#312e81" text-anchor="middle">Voodoo · Banshee</text>
+<rect x="365.8" y="108" width="144.1" height="28" rx="6" fill="#ffffff" stroke="#4f46e5" stroke-opacity="0.55"/>
+<text x="437.85" y="126.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#312e81" text-anchor="middle">Mach64 · Rage Pro</text>
+<rect x="517.9" y="108" width="78.4" height="28" rx="6" fill="#ffffff" stroke="#4f46e5" stroke-opacity="0.55"/>
+<text x="557.1" y="126.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#312e81" text-anchor="middle">Rage 128</text>
+<path d="M500,154 L500,180" fill="none" stroke="#9ca3af" stroke-width="1.5"/>
+<rect x="32" y="180" width="936" height="84" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+<text x="48" y="206" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#064e3b" text-anchor="start">gfx3d.h</text>
+<text x="952" y="206" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#059669" text-anchor="end" font-style="italic">descriptions: plain values</text>
+<rect x="48" y="220" width="114.9" height="28" rx="6" fill="#ffffff" stroke="#059669" stroke-opacity="0.55"/>
+<text x="105.45" y="238.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#064e3b" text-anchor="middle">gfx3d_state_t</text>
+<rect x="170.9" y="220" width="122.2" height="28" rx="6" fill="#ffffff" stroke="#059669" stroke-opacity="0.55"/>
+<text x="232" y="238.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#064e3b" text-anchor="middle">gfx3d_vertex_t</text>
+<rect x="301.1" y="220" width="151.4" height="28" rx="6" fill="#ffffff" stroke="#059669" stroke-opacity="0.55"/>
+<text x="376.8" y="238.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#064e3b" text-anchor="middle">gfx3d_fixed_span_t</text>
+<rect x="460.5" y="220" width="107.6" height="28" rx="6" fill="#ffffff" stroke="#059669" stroke-opacity="0.55"/>
+<text x="514.3" y="238.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#064e3b" text-anchor="middle">gfx3d_blit_t</text>
+<rect x="576.1" y="220" width="107.6" height="28" rx="6" fill="#ffffff" stroke="#059669" stroke-opacity="0.55"/>
+<text x="629.9" y="238.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#064e3b" text-anchor="middle">gfx3d_fill_t</text>
+<rect x="691.7" y="220" width="129.5" height="28" rx="6" fill="#ffffff" stroke="#059669" stroke-opacity="0.55"/>
+<text x="756.45" y="238.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#064e3b" text-anchor="middle">gfx3d_overlay_t</text>
+<rect x="829.2" y="220" width="122.2" height="28" rx="6" fill="#ffffff" stroke="#059669" stroke-opacity="0.55"/>
+<text x="890.3" y="238.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#064e3b" text-anchor="middle">gfx3d_cursor_t</text>
+<path d="M182,264 L182,290" fill="none" stroke="#9ca3af" stroke-width="1.5"/>
+<path d="M500,264 L500,290" fill="none" stroke="#9ca3af" stroke-width="1.5"/>
+<path d="M818,264 L818,290" fill="none" stroke="#9ca3af" stroke-width="1.5"/>
+<rect x="32" y="290" width="300" height="112" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+<text x="48" y="316" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#064e3b" text-anchor="start">renderer</text>
+<text x="316" y="316" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#059669" text-anchor="end" font-style="italic">picks a backend</text>
+<rect x="48" y="330" width="49.2" height="28" rx="6" fill="#ffffff" stroke="#059669" stroke-opacity="0.55"/>
+<text x="72.6" y="348.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#064e3b" text-anchor="middle">draw</text>
+<rect x="105.2" y="330" width="49.2" height="28" rx="6" fill="#ffffff" stroke="#059669" stroke-opacity="0.55"/>
+<text x="129.8" y="348.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#064e3b" text-anchor="middle">blit</text>
+<rect x="162.4" y="330" width="49.2" height="28" rx="6" fill="#ffffff" stroke="#059669" stroke-opacity="0.55"/>
+<text x="187" y="348.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#064e3b" text-anchor="middle">fill</text>
+<rect x="219.6" y="330" width="100.3" height="28" rx="6" fill="#ffffff" stroke="#059669" stroke-opacity="0.55"/>
+<text x="269.75" y="348.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#064e3b" text-anchor="middle">synchronize</text>
+<text x="48" y="388" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">a refused operation is drawn in memory</text>
+<rect x="350" y="290" width="300" height="112" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+<text x="366" y="316" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#064e3b" text-anchor="start">guard</text>
+<text x="634" y="316" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#059669" text-anchor="end" font-style="italic">CPU access</text>
+<rect x="366" y="330" width="93" height="28" rx="6" fill="#ffffff" stroke="#059669" stroke-opacity="0.55"/>
+<text x="412.5" y="348.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#064e3b" text-anchor="middle">cpu_access</text>
+<rect x="467" y="330" width="100.3" height="28" rx="6" fill="#ffffff" stroke="#059669" stroke-opacity="0.55"/>
+<text x="517.15" y="348.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#064e3b" text-anchor="middle">cpu_written</text>
+<rect x="575.3" y="330" width="56.5" height="28" rx="6" fill="#ffffff" stroke="#059669" stroke-opacity="0.55"/>
+<text x="603.55" y="348.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#064e3b" text-anchor="middle">drawn</text>
+<text x="366" y="388" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">waits only for bytes the renderer holds</text>
+<rect x="668" y="290" width="300" height="112" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+<text x="684" y="316" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#064e3b" text-anchor="start">compose</text>
+<text x="952" y="316" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#059669" text-anchor="end" font-style="italic">scan-out</text>
+<rect x="684" y="330" width="71.1" height="28" rx="6" fill="#ffffff" stroke="#059669" stroke-opacity="0.55"/>
+<text x="719.55" y="348.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#064e3b" text-anchor="middle">overlay</text>
+<rect x="763.1" y="330" width="63.8" height="28" rx="6" fill="#ffffff" stroke="#059669" stroke-opacity="0.55"/>
+<text x="795" y="348.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#064e3b" text-anchor="middle">cursor</text>
+<text x="684" y="388" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">layers over a display line, from memory</text>
+<path d="M350,346 L332,346" fill="none" stroke="#4f46e5" stroke-width="1.5" stroke-dasharray="6 4"/>
+<path d="M182,402 L182,428" fill="none" stroke="#9ca3af" stroke-width="1.5"/>
+<path d="M182,416 L690,416 L690,428" fill="none" stroke="#9ca3af" stroke-width="1.5"/>
+<rect x="32" y="428" width="440" height="170" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+<text x="48" y="454" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#064e3b" text-anchor="start">software</text>
+<text x="456" y="454" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#059669" text-anchor="end" font-style="italic">the reference</text>
+<rect x="48" y="468" width="63.8" height="28" rx="6" fill="#ffffff" stroke="#059669" stroke-opacity="0.55"/>
+<text x="79.9" y="486.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#064e3b" text-anchor="middle">raster</text>
+<rect x="119.8" y="468" width="71.1" height="28" rx="6" fill="#ffffff" stroke="#059669" stroke-opacity="0.55"/>
+<text x="155.35" y="486.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#064e3b" text-anchor="middle">texture</text>
+<rect x="198.9" y="468" width="71.1" height="28" rx="6" fill="#ffffff" stroke="#059669" stroke-opacity="0.55"/>
+<text x="234.45" y="486.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#064e3b" text-anchor="middle">combine</text>
+<rect x="278" y="468" width="144.1" height="28" rx="6" fill="#ffffff" stroke="#059669" stroke-opacity="0.55"/>
+<text x="350.05" y="486.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#064e3b" text-anchor="middle">register combiner</text>
+<rect x="48" y="504" width="49.2" height="28" rx="6" fill="#ffffff" stroke="#059669" stroke-opacity="0.55"/>
+<text x="72.6" y="522.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#064e3b" text-anchor="middle">blit</text>
+<rect x="105.2" y="504" width="122.2" height="28" rx="6" fill="#ffffff" stroke="#059669" stroke-opacity="0.55"/>
+<text x="166.3" y="522.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#064e3b" text-anchor="middle">batch: threads</text>
+<rect x="48" y="540" width="100.3" height="28" rx="6" fill="#ffffff" stroke="#059669" stroke-opacity="0.55"/>
+<text x="98.15" y="558.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#064e3b" text-anchor="middle">jit: x86-64</text>
+<rect x="156.3" y="540" width="93" height="28" rx="6" fill="#ffffff" stroke="#059669" stroke-opacity="0.55"/>
+<text x="202.8" y="558.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#064e3b" text-anchor="middle">jit: arm64</text>
+<rect x="488" y="428" width="420" height="170" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+<text x="504" y="454" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#064e3b" text-anchor="start">host GPU</text>
+<text x="892" y="454" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#059669" text-anchor="end" font-style="italic">follows the software</text>
+<rect x="504" y="468" width="85.7" height="28" rx="6" fill="#ffffff" stroke="#059669" stroke-opacity="0.55"/>
+<text x="546.85" y="486.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#064e3b" text-anchor="middle">gfx3d_gpu</text>
+<rect x="597.7" y="468" width="56.5" height="28" rx="6" fill="#ffffff" stroke="#059669" stroke-opacity="0.55"/>
+<text x="625.95" y="486.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#064e3b" text-anchor="middle">queue</text>
+<rect x="662.2" y="468" width="78.4" height="28" rx="6" fill="#ffffff" stroke="#059669" stroke-opacity="0.55"/>
+<text x="701.4" y="486.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#064e3b" text-anchor="middle">texcache</text>
+<rect x="748.6" y="468" width="56.5" height="28" rx="6" fill="#ffffff" stroke="#059669" stroke-opacity="0.55"/>
+<text x="776.85" y="486.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#064e3b" text-anchor="middle">atlas</text>
+<rect x="504" y="504" width="180.6" height="28" rx="6" fill="#ffffff" stroke="#78716c" stroke-opacity="0.55" stroke-dasharray="5 3"/>
+<text x="594.3" y="522.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#292524" text-anchor="middle">SDL_gpu: Vulkan, Metal</text>
+<rect x="704" y="504" width="93" height="28" rx="6" fill="#ffffff" stroke="#78716c" stroke-opacity="0.55" stroke-dasharray="5 3"/>
+<text x="750.5" y="522.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#292524" text-anchor="middle">OpenGL 4.1</text>
+<text x="504" y="560" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">shaders: GLSL, built to SPIR-V, MSL and GLSL</text>
+<path d="M252,598 L252,640" fill="none" stroke="#9ca3af" stroke-width="1.5"/>
+<path d="M698,598 L698,640" fill="none" stroke="#9ca3af" stroke-width="1.5"/>
+<path d="M938,402 L938,640" fill="none" stroke="#4f46e5" stroke-width="1.5" stroke-dasharray="6 4"/>
+<rect x="32" y="640" width="936" height="84" rx="10" fill="#f5f5f4" stroke="#78716c" stroke-width="2"/>
+<text x="48" y="666" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#292524" text-anchor="start">gfx3d_memory_t</text>
+<text x="952" y="666" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#78716c" text-anchor="end" font-style="italic">authoritative: what the guest sees</text>
+<rect x="48" y="680" width="107.6" height="28" rx="6" fill="#ffffff" stroke="#78716c" stroke-opacity="0.55"/>
+<text x="101.8" y="698.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#292524" text-anchor="middle">video memory</text>
+<rect x="163.6" y="680" width="217.1" height="28" rx="6" fill="#ffffff" stroke="#78716c" stroke-opacity="0.55"/>
+<text x="272.15" y="698.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#292524" text-anchor="middle">pages: tile regions, a GART</text>
+<path d="M32,760 L80,760" fill="none" stroke="#9ca3af" stroke-width="1.5"/>
+<text x="90" y="764" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">calls</text>
+<path d="M200,760 L248,760" fill="none" stroke="#4f46e5" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="258" y="764" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">reads memory as it is, or synchronizes through the renderer</text>
+</svg>
