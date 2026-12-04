@@ -701,7 +701,7 @@ typedef struct voodoo_t {
     rgbvoodoo_t clutData[33];
     int         clutData_dirty;
     rgbvoodoo_t clutData256[256];
-    uint32_t    video_16to32[0x10000];
+    uint32_t    clut_ramp[256]; /* clutData256 as XRGB8888, the ramp scan-out shows the front buffer through */
 
     uint8_t dirty_line[2048];
     int     dirty_line_low;

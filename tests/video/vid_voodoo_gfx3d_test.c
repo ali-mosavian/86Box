@@ -29,6 +29,7 @@
 #include "../../src/video/vid_voodoo_banshee_blitter.c"
 #include <86box/vid_voodoo_fifo.h>
 #include <86box/vid_voodoo_gfx3d.h>
+#include <86box/vid_voodoo_scanout.h>
 
 #define FB_SIZE   (1 << 21)
 #define ROW_BYTES 1024
@@ -1840,6 +1841,78 @@ check_banshee_wrap(voodoo_t *voodoo)
     b2d_expect(voodoo, "a copy from across the end of video memory", 35, 10, 0x1234);
 }
 
+/* Channel c (red 0, green 1, blue 2) of the CLUT the board's 33 clutData entries make at value v: each 8 values from
+   one entry to the next interpolated, rounding down. */
+static int
+clut_model(const voodoo_t *voodoo, int c, int v)
+{
+    const rgbvoodoo_t *lo = &voodoo->clutData[v >> 3];
+    const rgbvoodoo_t *hi = &voodoo->clutData[(v >> 3) + 1];
+    const int          a  = (c == 0) ? lo->r : ((c == 1) ? lo->g : lo->b);
+    const int          b  = (c == 0) ? hi->r : ((c == 1) ? hi->g : hi->b);
+
+    return (a * (8 - (v & 7)) + b * (v & 7)) >> 3;
+}
+
+/* A Voodoo 1 or 2 shows its front buffer through its CLUT, as the board's clutData registers make it: a pixel's 5- and
+   6-bit channels take their top bits (zero low bits), each channel goes through the CLUT, and the pixel is stored
+   opaque (top byte FFh). Every value of the CLUT is held to the model too, as the screen filter reads them. Random
+   CLUTs, buffers and rows, a row now and then across the end of video memory, where the address wraps. */
+static void
+check_voodoo_scanout(voodoo_t *voodoo)
+{
+    static uint32_t line[2048];
+    uint32_t        seed = 0x3c6ef372;
+
+    for (int n = 0; n < 200; n++) {
+        const int across = !(n % 10);
+
+        for (int e = 0; e < 33; e++) {
+            const uint32_t v = lfb_random(&seed);
+
+            voodoo->clutData[e].r = (uint8_t) (v >> 16);
+            voodoo->clutData[e].g = (uint8_t) (v >> 8);
+            voodoo->clutData[e].b = (uint8_t) v;
+        }
+        voodoo_scanout_clut(voodoo);
+        for (int v = 0; v < 256; v++)
+            if ((voodoo->clutData256[v].r != clut_model(voodoo, 0, v)) || (voodoo->clutData256[v].g != clut_model(voodoo, 1, v))
+                || (voodoo->clutData256[v].b != clut_model(voodoo, 2, v))) {
+                fprintf(stderr, "voodoo scan-out case %d: the CLUT at %d is not the model's\n", n, v);
+                failures++;
+                break;
+            }
+        for (uint32_t i = 0; i < FB_SIZE; i += 4) {
+            const uint32_t v = lfb_random(&seed);
+
+            memcpy(voodoo->fb_mem + i, &v, 4);
+        }
+        voodoo->h_disp       = 64 + (int) (lfb_random(&seed) % 1200);
+        voodoo->row_width    = 2 * voodoo->h_disp + 64 * (int) (lfb_random(&seed) % 8);
+        voodoo->front_offset = across ? (FB_SIZE - (uint32_t) voodoo->h_disp) : (lfb_random(&seed) % (FB_SIZE / 2));
+        for (int r = 0; r < 4; r++) {
+            const int y = across ? 0 : (int) (lfb_random(&seed) % 400);
+
+            memset(line, 0, sizeof(line));
+            voodoo_scanout_line(voodoo, y, voodoo->h_disp, line);
+            for (int x = 0; x < voodoo->h_disp; x++) {
+                const uint32_t at       = (voodoo->front_offset + (uint32_t) y * (uint32_t) voodoo->row_width + 2 * (uint32_t) x) & (FB_SIZE - 1);
+                const uint32_t pix      = voodoo->fb_mem[at] | ((uint32_t) voodoo->fb_mem[(at + 1) & (FB_SIZE - 1)] << 8);
+                const int      v[3]     = { (int) ((pix >> 8) & 0xf8), (int) ((pix >> 3) & 0xfc), (int) ((pix << 3) & 0xf8) };
+                uint32_t       expected = 0xff000000u;
+
+                for (int c = 0; c < 3; c++)
+                    expected |= (uint32_t) clut_model(voodoo, c, v[c]) << (16 - 8 * c);
+                if (line[x] != expected) {
+                    fprintf(stderr, "voodoo scan-out case %d: row %d pixel %d is %08x, expected %08x\n", n, y, x, line[x], expected);
+                    failures++;
+                    break;
+                }
+            }
+        }
+    }
+}
+
 /* The Banshee's and the Voodoo3's 2D engine against vectors: a case writes the engine's registers and its launch
    area as a driver does, from numbers taken at random, and video memory after every 16 cases is digested with the
    positions the engine keeps. The digests in vid_voodoo_banshee_2d_vectors.h are the engine's as it was when they
@@ -2376,6 +2449,7 @@ main(int argc, char **argv)
         check_show_starts(voodoo, g, !strcmp(backend, "vulkan"));
     voodoo_gfx3d_close(g);
     if (!host) { /* in memory, whatever the renderer */
+        check_voodoo_scanout(voodoo);
         banshee_2d_begin(voodoo, NULL);
         check_banshee_source_key(voodoo);
         check_banshee_stretch_error(voodoo);

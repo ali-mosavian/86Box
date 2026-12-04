@@ -37,6 +37,7 @@
 #include <86box/vid_voodoo_display.h>
 #include <86box/vid_voodoo_regs.h>
 #include <86box/vid_voodoo_render.h>
+#include <86box/vid_voodoo_scanout.h>
 
 #ifdef ENABLE_VOODOODISP_LOG
 int voodoodisp_do_log = ENABLE_VOODOODISP_LOG;
@@ -122,30 +123,6 @@ voodoo_pixelclock_update(voodoo_t *voodoo)
 
     clock_const       = cpuclock / t;
     voodoo->line_time = (uint64_t) ((double) line_length * clock_const * (double) (1ULL << 32));
-}
-
-static void
-voodoo_calc_clutData(voodoo_t *voodoo)
-{
-    int c;
-
-    for (c = 0; c < 256; c++) {
-        voodoo->clutData256[c].r = (voodoo->clutData[c >> 3].r * (8 - (c & 7)) + voodoo->clutData[(c >> 3) + 1].r * (c & 7)) >> 3;
-        voodoo->clutData256[c].g = (voodoo->clutData[c >> 3].g * (8 - (c & 7)) + voodoo->clutData[(c >> 3) + 1].g * (c & 7)) >> 3;
-        voodoo->clutData256[c].b = (voodoo->clutData[c >> 3].b * (8 - (c & 7)) + voodoo->clutData[(c >> 3) + 1].b * (c & 7)) >> 3;
-    }
-
-    for (c = 0; c < 65536; c++) {
-        int r = (c >> 8) & 0xf8;
-        int g = (c >> 3) & 0xfc;
-        int b = (c << 3) & 0xf8;
-#if 0
-        r |= (r >> 5);
-        g |= (g >> 6);
-        b |= (b >> 5);
-#endif
-        voodoo->video_16to32[c] = (voodoo->clutData256[r].r << 16) | (voodoo->clutData256[g].g << 8) | voodoo->clutData256[b].b;
-    }
 }
 
 #define FILTDIV 256
@@ -592,11 +569,8 @@ voodoo_callback(void *priv)
                     for (x = 0; x < voodoo->h_disp; x++) {
                         p[x] = (voodoo->clutData256[fil[x * 3]].b << 0 | voodoo->clutData256[fil[x * 3 + 1]].g << 8 | voodoo->clutData256[fil[x * 3 + 2]].r << 16);
                     }
-                } else {
-                    for (x = 0; x < voodoo->h_disp; x++) {
-                        p[x] = draw_voodoo->video_16to32[src[x]];
-                    }
-                }
+                } else
+                    voodoo_scanout_line(draw_voodoo, draw_line, voodoo->h_disp, p);
 
                 /* Draw right overscan. */
                 for (x = 0; x < v_x_add; x++)
@@ -686,7 +660,7 @@ skip_draw:
                 voodoo->svga->monitor->mon_renderedframes++;
             if (voodoo->clutData_dirty) {
                 voodoo->clutData_dirty = 0;
-                voodoo_calc_clutData(voodoo);
+                voodoo_scanout_clut(voodoo);
             }
             voodoo->dirty_line_high = -1;
             voodoo->dirty_line_low  = 2000;

@@ -152,6 +152,16 @@ fast paths, a keyed blit its raster operation path. At 640 by 480 a keyed
 screen-to-screen blit takes 1.1 ms against the old loops' 0.6, and a
 CPU-to-screen blit of 16-bit pixels 1.1 ms against 1.5.
 
+## Scan-out
+
+A Voodoo 1 or 2 shows its front buffer through gfx3d's frame layer: each
+row of RGB565, its channels widened by zero low bits, through the CLUT
+the clutData registers make (33 entries, each 8 values from one to the
+next interpolated, rounding down) as a gamma ramp. A row that runs past
+the end of video memory wraps to its start; upstream read on past it. The
+screen filter (the emulator's dither-undo option) still draws in the
+chip. `Voodoo.Gfx3D` holds rows and the CLUT to a model of these rules.
+
 ## Banshee and Voodoo3 2D engine
 
 The model is 3dfx's Banshee specification (r1.1, 2D chapter), and
