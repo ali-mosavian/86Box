@@ -1,0 +1,1025 @@
+/*
+ * 86Box NVIDIA NV4 to NV15 Direct3D triangles (classes 54h and 55h): the methods' state, the gfx3d state it
+ * translates to, and the vertices of the triangles a draw method names.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include <86box/86box.h>
+#include "vid_nv.h"
+
+/* Texture unit 0 of class 55h when only unit 1 is bound: the combiner reads its texel as 0. */
+static uint8_t              nv_d3d_zero_texel[4];
+static const gfx3d_memory_t nv_d3d_zero_texture = { nv_d3d_zero_texel, sizeof(nv_d3d_zero_texel) };
+
+/* The context methods of both classes: the texture DMA objects A (184h) and B (188h), and the 3D surfaces (18Ch).
+   Returns 0 for another method. */
+static int
+nv_d3d_bind(nv_t *d, const nv_class_t *cls, unsigned subchannel, unsigned method, uint32_t instance)
+{
+    if (method == 0x184 || method == 0x188)
+        nv_bind_dma_aligned(d, subchannel, method == 0x184 ? NV_BIND_DMA_A : NV_BIND_DMA_B, 2, instance);
+    else if (method == 0x18c)
+        nv_bind_surface_3d(d, subchannel, cls->id >= 0x80, instance);
+    else
+        return 0;
+    return 1;
+}
+
+/* Whether the `bits` bits of `value` from bit `shift` up lie in low-high. */
+static int
+nv_d3d_in(uint32_t value, unsigned shift, unsigned bits, unsigned low, unsigned high)
+{
+    const unsigned field = (value >> shift) & ((1u << bits) - 1);
+    return field >= low && field <= high;
+}
+
+/* The values the state methods take without a data error (envytools' hwtest pgraph_class_d3d56.cc; for the NV10
+   family, whose 94h and 95h are 54h and 55h, pgraph_class_emu_d3d56.cc, which agrees but where noted). PGRAPH stores
+   any other value all the same; `d3d5` is class 54h or 94h. */
+
+/* TEXTURE_FORMAT: DMA object A (1) or B (2), the color key bits 0 or, on 54h, 1, both origins 1 or 2, a color format,
+   bit 11 clear, a level count, sizes up to 2048 and address modes 1-4. */
+static int
+nv_d3d_format_valid(uint32_t value, int d3d5)
+{
+    return nv_d3d_in(value, 0, 2, 1, 2) && nv_d3d_in(value, 2, 2, 0, d3d5 ? 1 : 0) && nv_d3d_in(value, 4, 2, 1, 2) &&
+           nv_d3d_in(value, 6, 2, 1, 2) && nv_d3d_in(value, 8, 3, 1, 7) && !(value & 0x800) &&
+           nv_d3d_in(value, 12, 4, 1, 15) && nv_d3d_in(value, 16, 4, 0, 11) && nv_d3d_in(value, 20, 4, 0, 11) &&
+           nv_d3d_in(value, 24, 3, 1, 4) && nv_d3d_in(value, 28, 3, 1, 4);
+}
+
+/* TEXTURE_FILTER: bits 7:5 and 14:13 clear, minify and magnify filters 1-6. */
+static int
+nv_d3d_filter_valid(uint32_t value)
+{
+    return !(value & 0x60e0) && nv_d3d_in(value, 24, 3, 1, 6) && nv_d3d_in(value, 28, 3, 1, 6);
+}
+
+/* BLEND: a texture map blend 1-8 on 54h and 0 on 55h, the mask bit 1 or 2, a shade mode, bits 11:9, 15:13, 19:17 and
+   23:21 clear, and blend factors 1-11. */
+static int
+nv_d3d_blend_valid(uint32_t value, int d3d5)
+{
+    return nv_d3d_in(value, 0, 4, d3d5 ? 1 : 0, d3d5 ? 8 : 0) && nv_d3d_in(value, 4, 2, 1, 2) &&
+           nv_d3d_in(value, 6, 2, 1, 3) && !(value & 0x00eeee00) && nv_d3d_in(value, 24, 4, 1, 11) &&
+           nv_d3d_in(value, 28, 4, 1, 11);
+}
+
+/* CONTROL: alpha and depth compares 1-8, bit 15 clear, a cull mode, on 54h no channel write enables (bits 29:25),
+   and a depth format 1 or 2. */
+static int
+nv_d3d_control_valid(uint32_t value, int d3d5)
+{
+    return nv_d3d_in(value, 8, 4, 1, 8) && !(value & 0x8000) && nv_d3d_in(value, 16, 4, 1, 8) &&
+           nv_d3d_in(value, 20, 2, 1, 3) && !(d3d5 && (value & 0x3e000000)) && nv_d3d_in(value, 30, 2, 1, 2);
+}
+
+/* COMBINE_ALPHA and COMBINE_COLOR of `combiner`: four inputs of a source 1-7, bits 7:5 of the first three clear, and
+   an operation. Source 7 only in 55h's combiner 0; NV10's 95h has it in neither (pgraph_class_emu_d3d56.cc). */
+static int
+nv_d3d_combine_valid(uint32_t value, unsigned combiner, unsigned id)
+{
+    const unsigned last = combiner || id != 0x55 ? 6 : 7;
+    if ((value & 0x00e0e0e0) || !(value >> 29))
+        return 0;
+    for (unsigned shift = 2; shift < 32; shift += 8)
+        if (!nv_d3d_in(value, shift, 3, 1, last))
+            return 0;
+    return 1;
+}
+
+/* STENCIL_FUNC: bits 3:1 clear and a compare 1-8. */
+static int
+nv_d3d_stencil_func_valid(uint32_t value)
+{
+    return !(value & 0xe) && nv_d3d_in(value, 4, 4, 1, 8);
+}
+
+/* STENCIL_OP: three operations 1-8, bits 31:12 clear. */
+static int
+nv_d3d_stencil_op_valid(uint32_t value)
+{
+    return nv_d3d_in(value, 0, 4, 1, 8) && nv_d3d_in(value, 4, 4, 1, 8) && nv_d3d_in(value, 8, 4, 1, 8) &&
+           !(value >> 12);
+}
+
+/* A data error for a value that is not `valid`. */
+static void
+nv_d3d_check(nv_t *d, int valid)
+{
+    if (!valid)
+        nv_pgraph_data_error(d);
+}
+
+/* The compare of a 1-based compare field; others always pass. */
+static gfx3d_compare_t
+nv_d3d_compare(unsigned value)
+{
+    return value >= 1 && value <= 8 ? (gfx3d_compare_t) (value - 1) : GFX3D_CMP_ALWAYS;
+}
+
+/* The blend factor of a 1-based factor field; others are one. */
+static gfx3d_blend_t
+nv_d3d_blend_factor(unsigned value)
+{
+    return value >= 1 && value <= 11 ? (gfx3d_blend_t) (value - 1) : GFX3D_BLEND_ONE;
+}
+
+static gfx3d_wrap_t
+nv_d3d_wrap(unsigned mode)
+{
+    switch (mode) {
+        case 2: return GFX3D_WRAP_MIRROR;
+        case 3:
+        case 4: return GFX3D_WRAP_CLAMP;
+        default: return GFX3D_WRAP_REPEAT;
+    }
+}
+
+/* A texture's FORMAT and FILTER into `texture`, and in `offsets` each level's offset from its first texel: levels
+   in Morton order, one after another. Returns its bytes, or 0 for a format or size it cannot have. */
+static uint32_t
+nv_d3d_texture(const nv4_texture_state_t *state, gfx3d_texture_t *texture, uint32_t offsets[GFX3D_MAX_LEVELS])
+{
+    static const gfx3d_format_t formats[] = { GFX3D_FMT_Y8,       GFX3D_FMT_ARGB1555, GFX3D_FMT_XRGB1555,
+                                              GFX3D_FMT_ARGB4444, GFX3D_FMT_RGB565,   GFX3D_FMT_ARGB8888,
+                                              GFX3D_FMT_XRGB8888 };
+    const unsigned format = (state->format >> 8) & 15;
+    if (!format || format > 7)
+        return 0;
+    gfx3d_texture_reset(texture);
+    texture->format = formats[format - 1];
+    texture->log2_width = (state->format >> 16) & 15;
+    texture->log2_height = (state->format >> 20) & 15;
+    if (texture->log2_width > 11 || texture->log2_height > 11)
+        return 0;
+    texture->levels = MIN(MAX(1u, (state->format >> 12) & 15), 1 + MAX(texture->log2_width, texture->log2_height));
+    texture->layout = GFX3D_LAYOUT_COMPACT_MORTON;
+    texture->wrap_s = nv_d3d_wrap((state->format >> 24) & 7);
+    texture->wrap_t = nv_d3d_wrap((state->format >> 28) & 7);
+    const unsigned minify = (state->filter >> 24) & 7;
+    texture->min_filter = minify == 2 || minify == 4 || minify == 6 ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
+    texture->mag_filter = ((state->filter >> 28) & 7) == 2 ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
+    texture->mip_filter = minify >= 5 ? GFX3D_MIP_LINEAR : minify >= 3 ? GFX3D_MIP_NEAREST : GFX3D_MIP_NONE;
+    texture->lod_bias = (int8_t) (state->filter >> 16) / 16.0f;
+    uint32_t bytes = 0;
+    for (unsigned level = 0; level < texture->levels; level++) {
+        const unsigned width = texture->log2_width - MIN(texture->log2_width, level);
+        const unsigned height = texture->log2_height - MIN(texture->log2_height, level);
+        offsets[level] = bytes;
+        bytes += (1u << (width + height)) * gfx3d_bytes_per_pixel(texture->format);
+    }
+    return bytes;
+}
+
+/* The color channels CONTROL bits 29-26 let class 55h write, as a mask of `format`. */
+static uint32_t
+nv_d3d_write_mask(gfx3d_format_t format, uint32_t control)
+{
+    const unsigned channels = (control >> 26) & 15;
+    if (format == GFX3D_FMT_RGB565)
+        return ((channels & 2) ? 0xf800 : 0) | ((channels & 4) ? 0x07e0 : 0) | ((channels & 8) ? 0x001f : 0);
+    if (gfx3d_bytes_per_pixel(format) == 2)
+        return ((channels & 2) ? 0x7c00 : 0) | ((channels & 4) ? 0x03e0 : 0) | ((channels & 8) ? 0x001f : 0);
+    return ((channels & 1) ? 0xff000000 : 0) | ((channels & 2) ? 0x00ff0000 : 0) | ((channels & 4) ? 0x0000ff00 : 0) |
+           ((channels & 8) ? 0x000000ff : 0);
+}
+
+/* Translates a channel's Direct3D state into the gfx3d state of draws to a surface of SURFACE_FORMAT color format
+   `color_format`, with the textures bound that `units` has a bit for; class 55h with `multitexture`. Returns 1, 0 for
+   a state that draws nothing (a color format 53h does not set, or a texture or blend value the methods take only as
+   a data error), or -1 for one the model does not draw: the X1A7R8G8B8 targets and a stencil test. BLEND's texture map is Direct3D's legacy texture blend: DECAL (1) and COPY (7)
+   take the texel's colour and alpha, as the TNT's GL drivers' GL_REPLACE does. DECALMASK and MODULATEMASK keep the
+   vertex alpha and draw the texel's colour, and its product with the vertex colour, without the mask. */
+int
+nv_d3d_translate(const nv4_triangle_state_t *state, uint32_t color_format, unsigned units, int multitexture,
+                 nv_d3d_draw_t *draw)
+{
+    static const gfx3d_tex_func_t functions[] = { GFX3D_TEX_REPLACE,        GFX3D_TEX_MODULATE, GFX3D_TEX_DECAL_ALPHA,
+                                                  GFX3D_TEX_MODULATE_ALPHA, GFX3D_TEX_DECAL,    GFX3D_TEX_MODULATE,
+                                                  GFX3D_TEX_REPLACE,        GFX3D_TEX_ADD };
+    gfx3d_state_t *st = &draw->state;
+    gfx3d_state_reset(st);
+    switch (color_format) {
+        case 2:
+        case 3: st->color_format = GFX3D_FMT_XRGB1555; break;
+        case 5: st->color_format = GFX3D_FMT_RGB565; break;
+        case 7:
+        case 0xb: st->color_format = GFX3D_FMT_XRGB8888; break;
+        case 0xc: st->color_format = GFX3D_FMT_ARGB8888; break;
+        case 9:
+        case 0xa: return -1;
+        default: return 0;
+    }
+    st->alpha_ref = state->control & 255;
+    st->alpha_func = nv_d3d_compare((state->control >> 8) & 15);
+    st->alpha_test = (state->control & 0x1000) != 0;
+    st->depth_test = (state->control & 0x4000) != 0;
+    st->depth_func = nv_d3d_compare((state->control >> 16) & 15);
+    st->depth_write = (state->control & 0x1000000) != 0;
+    st->depth_bits = gfx3d_bytes_per_pixel(st->color_format) == 2 ? 16 : 24;
+    st->dither = (state->control & 0x400000) != 0;
+    st->gouraud = ((state->blend >> 6) & 3) != 1;
+    st->perspective = (state->blend & 0x100) != 0;
+    st->specular = (state->blend & 0x1000) != 0;
+    st->fog = (state->blend & 0x10000) != 0;
+    st->fog_color = state->fog & 0xffffff;
+    st->blend = (state->blend & 0x100000) != 0;
+    st->blend_src = nv_d3d_blend_factor((state->blend >> 24) & 15);
+    st->blend_dst = nv_d3d_blend_factor(state->blend >> 28);
+    st->textures = (units & 2) ? 2 : (units & 1);
+    for (unsigned unit = 0; unit < 2; unit++) {
+        draw->texture_bytes[unit] = 0;
+        if (!(units & (1u << unit)))
+            continue;
+        draw->texture_bytes[unit] = nv_d3d_texture(&state->texture[unit], &st->texture[unit],
+                                                   draw->texture_offset[unit]);
+        if (!draw->texture_bytes[unit])
+            return 0;
+    }
+    if ((units & 2) && !(units & 1)) {
+        st->texture[0].format = GFX3D_FMT_ARGB8888;
+        st->texture[0].memory = &nv_d3d_zero_texture;
+    }
+    if (multitexture) {
+        if (state->stencil_func & 1)
+            return -1;
+        st->register_combine = 1;
+        nv4_combiner_decode(state->combine_alpha, state->combine_color, state->combine_constant,
+                            &st->register_combiner);
+        st->color_write_mask = nv_d3d_write_mask(st->color_format, state->control);
+    } else if (units & 1) {
+        const unsigned function = state->blend & 15;
+        if (!function || function > 8)
+            return 0;
+        if (function == 6 || function == 8) {
+            /* MODULATEMASK and ADD keep the vertex alpha with colours no gfx3d texture function pairs it with: the
+               class 55h combiner computes them, texture 0 times (or plus) the diffuse colour, and the diffuse alpha */
+            static const uint32_t alpha[2] = { 0x2404050c, 0x24040510 };
+            const uint32_t        color[2] = { function == 6 ? 0x24040c14u : 0x250c0514u, 0x24040510 };
+            st->register_combine = 1;
+            nv4_combiner_decode(alpha, color, 0, &st->register_combiner);
+        } else
+            st->texture_function = functions[function - 1];
+        if (state->texture[0].format & 4) {
+            /* COLOR_KEY_VALUE is a texel as the texture's format stores it, which nothing past its bytes matches */
+            gfx3d_texel_key_t *key = &st->texture[0].key[0];
+            const unsigned bytes = gfx3d_bytes_per_pixel(st->texture[0].format);
+            key->func = bytes < 4 && (state->key >> (8 * bytes)) ? GFX3D_CMP_NEVER : GFX3D_CMP_EQUAL;
+            key->key = gfx3d_unpack_color(st->texture[0].format, state->key, NULL);
+        }
+    }
+    return 1;
+}
+
+/* A vertex as the class's vertex words hold it: x, y, z and 1/w as floats, the diffuse color as A8R8G8B8, the
+   specular color with the fog in its alpha, and the coordinates of texture 0, then in class 55h of texture 1. */
+static gfx3d_vertex_t
+nv_d3d_vertex(const uint32_t *words, int multitexture)
+{
+    gfx3d_vertex_t vertex;
+    float values[10];
+    memset(&vertex, 0, sizeof(vertex));
+    memcpy(values, words, sizeof(values));
+    vertex.x = values[0];
+    vertex.y = values[1];
+    vertex.attr.z = values[2];
+    vertex.attr.r = (words[4] >> 16) & 255;
+    vertex.attr.g = (words[4] >> 8) & 255;
+    vertex.attr.b = words[4] & 255;
+    vertex.attr.a = words[4] >> 24;
+    vertex.attr.sr = (words[5] >> 16) & 255;
+    vertex.attr.sg = (words[5] >> 8) & 255;
+    vertex.attr.sb = words[5] & 255;
+    vertex.attr.fog = (words[5] >> 24) / 255.0f;
+    vertex.attr.tex[0] = (gfx3d_coord_t) { values[6], values[7], values[3] };
+    vertex.attr.tex[1] = (gfx3d_coord_t) { multitexture ? values[8] : 0.0f, multitexture ? values[9] : 0.0f, values[3] };
+    return vertex;
+}
+
+/* The channel's gfx3d state for a draw to `target` in `state`: translated again when a method or what it was
+   translated for changed, and pointed at the target's surfaces and texels. Returns 1, 0 when it draws nothing there (a
+   texture past its DMA object or the memory) and -1 when the model does not draw it (nv_d3d_translate). */
+static int
+nv_d3d_state(nv_t *d, unsigned channel, const nv4_triangle_target_t *target, const gfx3d_state_t **state)
+{
+    nv_d3d_draw_t *draw = &d->graph.d3d.draw[channel];
+    const unsigned units = (target->texture_bytes[0] ? 1 : 0) | (target->texture_bytes[1] ? 2 : 0);
+    if (!draw->current || draw->color_format != target->color_format || draw->units != units ||
+        draw->multitexture != target->multitexture) {
+        draw->drawable = nv_d3d_translate(&d->graph.d3d.channel[channel], target->color_format, units,
+                                          target->multitexture, draw);
+        draw->color_format = target->color_format;
+        draw->units = units;
+        draw->multitexture = target->multitexture;
+        draw->current = 1;
+    }
+    if (draw->drawable <= 0)
+        return draw->drawable;
+    gfx3d_state_t *st = &draw->state;
+    st->color_buffer.offset = target->color_offset;
+    st->color_buffer.pitch = target->color_pitch;
+    st->depth_buffer.offset = target->depth_offset;
+    st->depth_buffer.pitch = target->depth_pitch;
+    st->clip_left = target->left;
+    st->clip_top = target->top;
+    st->clip_right = target->right;
+    st->clip_bottom = target->bottom;
+    for (unsigned unit = 0; unit < 2; unit++) {
+        if (!(units & (1u << unit)))
+            continue;
+        if (draw->texture_bytes[unit] > target->texture_bytes[unit])
+            return 0;
+        gfx3d_texture_t *texture = &st->texture[unit];
+        const int dma = target->texture_dma[unit] != 0;
+        for (unsigned level = 0; level < texture->levels; level++)
+            texture->level_offset[level] = (dma ? 0 : target->texture_offset[unit]) + draw->texture_offset[unit][level];
+        texture->memory = NULL;
+        texture->memory_id = 0;
+        if (dma) {
+            /* a texture outside VRAM's linear map, through its DMA object */
+            texture->memory = nv_dma_texture(d, unit, target->texture_dma[unit], target->texture_offset[unit],
+                                             draw->texture_bytes[unit], &texture->memory_id);
+            if (!texture->memory)
+                return 0;
+        }
+    }
+    *state = st;
+    return 1;
+}
+
+/* Draws the two triangles of a draw method's word, each three 4-bit vertex indices from bit 0 and from bit 12, those
+   the cull mode lets through; a triangle that repeats an index is none, and so is one of 55h that names a vertex past
+   its eight (envytools leaves the draw methods untested). Returns 0 when the model does not draw the state. */
+static int
+nv_d3d_triangles(nv_t *d, unsigned channel, const nv4_triangle_target_t *target, uint32_t indices)
+{
+    const nv4_triangle_state_t *state = &d->graph.d3d.channel[channel];
+    const gfx3d_state_t *st = NULL;
+    const int drawable = nv_d3d_state(d, channel, target, &st);
+    if (drawable <= 0)
+        return !drawable;
+    const float pixel_center = (state->control & 0x2000) ? 0.5f : 0.0f;
+    const unsigned cull = (state->control >> 20) & 3;
+    if (!cull)
+        return 1;
+    for (unsigned shift = 0; shift < 24; shift += 12) {
+        const unsigned i0 = (indices >> shift) & 15;
+        const unsigned i1 = (indices >> (shift + 4)) & 15;
+        const unsigned i2 = (indices >> (shift + 8)) & 15;
+        if (i0 == i1 || i1 == i2 || i2 == i0)
+            continue;
+        if (target->multitexture && (i0 >= 8 || i1 >= 8 || i2 >= 8))
+            continue;
+        const gfx3d_vertex_t vertices[3] = { nv_d3d_vertex(state->vertex[i0], target->multitexture),
+                                             nv_d3d_vertex(state->vertex[i1], target->multitexture),
+                                             nv_d3d_vertex(state->vertex[i2], target->multitexture) };
+        const float area = (vertices[1].x - vertices[0].x) * (vertices[2].y - vertices[0].y) -
+                           (vertices[1].y - vertices[0].y) * (vertices[2].x - vertices[0].x);
+        if (!isfinite(area) || (cull == 2 && area > 0.0f) || (cull == 3 && area < 0.0f))
+            continue;
+        nv_gfx3d_charge_draw(d, st, nv_gfx3d_draw(d, st, vertices, pixel_center));
+    }
+    return 1;
+}
+
+/* A draw method: its triangles into the 3D surfaces. One without a 3D surface bound, or whose surfaces or texture DMA
+   objects are not set up, is taken and draws nothing, as the 2D classes' draws without their state are. Returns 0 when
+   the model does not draw it (a swizzled target, nv_d3d_translate's). */
+static int
+nv4_graph_draw_triangles(nv_t *d, unsigned channel, unsigned subchannel, int multitexture, uint32_t indices)
+{
+    const nv4_triangle_state_t *state = &d->graph.d3d.channel[channel];
+    if (!(nv_pgraph_object(d, subchannel)[0] & 0x02000000))
+        return 1;
+
+    const unsigned format = (nv_surface_formats(d) >> 8) & 15;
+    const unsigned pixel_bytes = format == 2 || format == 3 || format == 5 ? 2 : 4;
+    const unsigned depth_bytes = state->control & 0x01004000 ? pixel_bytes : 0;
+    nv4_triangle_target_t target;
+    int32_t clip[4];
+    nv_ctx_clip_3d(d, clip);
+    const int ready = nv_target_surfaces(d, pixel_bytes, depth_bytes, clip, &target);
+    if (ready <= 0)
+        return ready == 0;
+
+    target.multitexture = multitexture;
+    target.dma_textures = 1;
+    for (unsigned unit = 0; unit < (target.multitexture ? 2u : 1u); unit++) {
+        const nv4_texture_state_t *texture = &state->texture[unit];
+        if (!(texture->format & 3))
+            continue;
+        if (!nv_target_texture(d, subchannel, unit, texture->format & 3, texture->offset, &target))
+            return 1;
+    }
+    nv_gfx3d_note_target(d, &target);
+    return nv_d3d_triangles(d, channel, &target, indices);
+}
+
+/* Class 54h: one texture, eight-word vertices. */
+static int
+nv_d3d5_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
+{
+    nv4_triangle_state_t *state = &d->graph.d3d.channel[channel];
+    if (nv_d3d_bind(d, cls, subchannel, method, data))
+        return 1;
+    if (method >= 0x300 && method < 0x400)
+        d->graph.d3d.draw[channel].current = 0;
+    switch (method) {
+        case 0x300: state->key = data; return 1;
+        case 0x304:
+            nv_d3d_check(d, !(data & 0xff));
+            state->texture[0].offset = data;
+            return 1;
+        case 0x308:
+            nv_d3d_check(d, nv_d3d_format_valid(data, 1));
+            state->texture[0].format = data;
+            return 1;
+        case 0x30c:
+            nv_d3d_check(d, nv_d3d_filter_valid(data));
+            state->texture[0].filter = data;
+            return 1;
+        case 0x310:
+            nv_d3d_check(d, nv_d3d_blend_valid(data, 1));
+            state->blend = data;
+            return 1;
+        case 0x314:
+            nv_d3d_check(d, nv_d3d_control_valid(data, 1));
+            state->control = data;
+            return 1;
+        case 0x318: state->fog = data; return 1;
+        default: break;
+    }
+    if (method >= 0x400 && method < 0x600) {
+        state->vertex[(method - 0x400) >> 5][(method >> 2) & 7] = data;
+        return 1;
+    }
+    if (method >= 0x600 && method < 0x700)
+        return nv4_graph_draw_triangles(d, channel, subchannel, 0, data);
+    return 0;
+}
+
+/* Class 55h: two textures and their combiners, ten-word vertices. */
+static int
+nv_d3d6_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
+{
+    nv4_triangle_state_t *state = &d->graph.d3d.channel[channel];
+    if (nv_d3d_bind(d, cls, subchannel, method, data))
+        return 1;
+    if (method >= 0x300 && method < 0x400)
+        d->graph.d3d.draw[channel].current = 0;
+    switch (method) {
+        case 0x308:
+        case 0x30c:
+            nv_d3d_check(d, !(data & 0xff));
+            state->texture[(method - 0x308) >> 2].offset = data;
+            return 1;
+        case 0x310:
+        case 0x314:
+            nv_d3d_check(d, nv_d3d_format_valid(data, 0));
+            state->texture[(method - 0x310) >> 2].format = data;
+            return 1;
+        case 0x318:
+        case 0x31c:
+            nv_d3d_check(d, nv_d3d_filter_valid(data));
+            state->texture[(method - 0x318) >> 2].filter = data;
+            return 1;
+        case 0x320:
+        case 0x32c:
+            nv_d3d_check(d, nv_d3d_combine_valid(data, method == 0x32c, cls->id));
+            state->combine_alpha[method == 0x32c] = data;
+            return 1;
+        case 0x324:
+        case 0x330:
+            nv_d3d_check(d, nv_d3d_combine_valid(data, method == 0x330, cls->id));
+            state->combine_color[method == 0x330] = data;
+            return 1;
+        case 0x334: state->combine_constant = data; return 1;
+        case 0x338:
+            nv_d3d_check(d, nv_d3d_blend_valid(data, 0));
+            state->blend = data;
+            return 1;
+        case 0x33c:
+            nv_d3d_check(d, nv_d3d_control_valid(data, 0));
+            state->control = data;
+            return 1;
+        case 0x340:
+            nv_d3d_check(d, nv_d3d_stencil_func_valid(data));
+            state->stencil_func = data;
+            return 1;
+        case 0x344:
+            nv_d3d_check(d, nv_d3d_stencil_op_valid(data));
+            state->stencil_operation = data;
+            return 1;
+        case 0x348: state->fog = data; return 1;
+        default: break;
+    }
+    if (method >= 0x400 && method < 0x540) {
+        const unsigned word = (method - 0x400) >> 2;
+        state->vertex[word / 10][word % 10] = data;
+        return 1;
+    }
+    return method >= 0x540 && method < 0x600 && nv4_graph_draw_triangles(d, channel, subchannel, 1, data);
+}
+
+/* With NV4_TRACE=errors, after a refused method: the channel's texture, control and blend state, and the DMA objects
+   the object's textures come through. */
+static void
+nv_d3d_report(nv_t *d, unsigned channel, unsigned subchannel, unsigned method)
+{
+    const nv4_triangle_state_t *state = &d->graph.d3d.channel[channel];
+    const uint32_t              dmas  = nv_pgraph_object(d, subchannel)[2];
+    pclog("NV4 D3D method=%04x texture0 format=%08x filter=%08x offset=%08x texture1 format=%08x offset=%08x "
+          "control=%08x blend=%08x\n", method, state->texture[0].format, state->texture[0].filter,
+          state->texture[0].offset, state->texture[1].format, state->texture[1].offset, state->control, state->blend);
+    for (unsigned slot = 0; slot < 2; slot++) {
+        const uint32_t instance = (dmas >> (slot * 16)) & 0xffff;
+        pclog("NV4 D3D DMA %c instance=%04x flags=%08x limit=%08x pte=%08x\n", 'A' + slot, instance,
+              nv_ramin_readl(d, instance << 4), nv_ramin_readl(d, (instance << 4) + 4),
+              nv_ramin_readl(d, (instance << 4) + 8));
+    }
+}
+
+/* No method of either class needs VRAM back from a host GPU: binds read instance memory through its barrier, a DMA
+   texture in VRAM synchronizes its bytes as it is fetched, and CPU and scanout reads synchronize their own. */
+const nv_class_t nv_d3d5_class = {
+    .id       = 0x54,
+    .rules    = NV_CLASS_NOTIFY_DMA,
+    .gpu_safe = { 0, 0x1ffc },
+    .method   = nv_d3d5_method,
+    .report   = nv_d3d_report
+};
+
+const nv_class_t nv_d3d6_class = {
+    .id       = 0x55,
+    .rules    = NV_CLASS_NOTIFY_DMA,
+    .gpu_safe = { 0, 0x1ffc },
+    .method   = nv_d3d6_method,
+    .report   = nv_d3d_report
+};
+
+/* NV10 has both classes under its own numbers too (envytools' hardware test): 94h is 54h, 95h is 55h. */
+const nv_class_t nv10_d3d5_class = {
+    .id       = 0x94,
+    .rules    = NV_CLASS_NOTIFY_DMA,
+    .gpu_safe = { 0, 0x1ffc },
+    .method   = nv_d3d5_method,
+    .report   = nv_d3d_report
+};
+
+const nv_class_t nv10_d3d6_class = {
+    .id       = 0x95,
+    .rules    = NV_CLASS_NOTIFY_DMA,
+    .gpu_safe = { 0, 0x1ffc },
+    .method   = nv_d3d6_method,
+    .report   = nv_d3d_report
+};
+
+/* NV3 (RIVA 128) class 17h, Direct3D 5 TLVERTEX triangles. The methods and their float conversions follow envytools
+   hwtest/pgraph_class_d3d0.cc and nvhw/pgraph_d3d_nv3.c: a vertex goes through PGRAPH's TLV registers into vertex
+   slot FOG_TRI bits 3-0, and its last word draws the triangles FOG_TRI names. */
+
+#define NV3_D3D_VALID_TLV   (0x7fu << 16)
+#define NV3_D3D_VALID_STATE (0x1fu << 23)
+
+/* A screen coordinate as 12.4 fixed point, held to 16 bits. */
+static uint32_t
+nv3_d3d_xy(uint32_t value)
+{
+    const int exponent = (int) ((value >> 23) & 0xff);
+    const int sign     = value >> 31;
+    uint32_t  fixed    = (value & 0x7fffff) | (1u << 23);
+
+    if (exponent > 0x7f + 10)
+        fixed = 0x7fff + (sign ? 1 : 0);
+    else if (exponent < 0x7f - 4)
+        fixed = 0;
+    else {
+        fixed >>= 0x7f + 10 - exponent + 24 - 15;
+        if (sign)
+            fixed = (uint32_t) -(int32_t) fixed;
+    }
+    return fixed & 0xffff;
+}
+
+/* A depth of 0 to 1 as 24 bits, inverted. */
+static uint32_t
+nv3_d3d_z(uint32_t value)
+{
+    const int exponent = (int) ((value >> 23) & 0xff);
+    uint32_t  fixed    = (value & 0x7fffff) | (1u << 23);
+
+    if (value >> 31)
+        fixed = 0;
+    else if (exponent > 0x7f - 1)
+        fixed = 0xffffff;
+    else if (exponent < 0x7f - 24)
+        fixed = 0;
+    else
+        fixed >>= 0x7f - 1 - exponent;
+    return ~fixed & 0xffffff;
+}
+
+/* A texture coordinate as 12.4 texels of a texture of 2^size texels, held to 16 bits. */
+static uint32_t
+nv3_d3d_uv(uint32_t value, int size)
+{
+    const int sign     = value >> 31;
+    const int exponent = (int) ((value >> 23) & 0xff) - (11 - size);
+    uint32_t  fixed    = (value & 0x7fffff) | (1u << 23);
+
+    if (exponent > 0x7f - 1)
+        fixed = 0x7fff + (sign ? 1 : 0);
+    else if (exponent < 0x7f - 15)
+        fixed = 0;
+    else {
+        fixed >>= 0x7f - 1 - exponent + 24 - 15;
+        if (sign)
+            fixed = (uint32_t) -(int32_t) fixed;
+    }
+    return fixed & 0xffff;
+}
+
+/* A D3D0 comparison: 1 never, 2 less, 3 equal, 5 greater, 6 not equal, 7 greater or equal, 8 always, the others
+   less or equal. */
+static gfx3d_compare_t
+nv3_d3d_compare(unsigned func)
+{
+    switch (func) {
+        case 1:
+            return GFX3D_CMP_NEVER;
+        case 2:
+            return GFX3D_CMP_LESS;
+        case 3:
+            return GFX3D_CMP_EQUAL;
+        case 5:
+            return GFX3D_CMP_GREATER;
+        case 6:
+            return GFX3D_CMP_NOT_EQUAL;
+        case 7:
+            return GFX3D_CMP_GREATER_EQUAL;
+        case 8:
+            return GFX3D_CMP_ALWAYS;
+        default:
+            return GFX3D_CMP_LESS_EQUAL;
+    }
+}
+
+static gfx3d_wrap_t
+nv3_d3d_wrap(unsigned mode)
+{
+    return mode == 2 ? GFX3D_WRAP_MIRROR : mode == 3 ? GFX3D_WRAP_CLAMP : GFX3D_WRAP_REPEAT;
+}
+
+/* The gfx3d state of D3D0_CONFIG, D3D0_ALPHA, the texture format, the fog colour, DEBUG_3 and CTX_SWITCH: the zeta
+   and colour write conditions approximated by a depth and an alpha test; the colour of the texture times the
+   vertex's, its source colour stage, fog and the blend; the texture square, its levels from SIZE_MAX down to
+   SIZE_MIN one after the other in Morton order. */
+static void
+nv3_d3d_translate(nv3_d3d_t *d3d)
+{
+    static const gfx3d_format_t formats[4] = { GFX3D_FMT_ARGB1555, GFX3D_FMT_XRGB1555, GFX3D_FMT_ARGB4444,
+                                               GFX3D_FMT_RGB565 };
+    const uint32_t  config = d3d->source[0], alpha = d3d->source[1], format = d3d->source[2];
+    const unsigned  color_write = (config >> 24) & 7, zeta_write = (config >> 20) & 7;
+    const int       zeta        = (d3d->source[5] >> 12) & 1;
+    const unsigned  size_max = format >> 28, size_min = (format >> 24) & 15;
+    gfx3d_state_t  *st          = &d3d->state;
+    gfx3d_texture_t *texture    = &st->texture[0];
+
+    gfx3d_state_reset(st);
+    st->depth_test = zeta && (color_write == 2 || color_write == 3 || zeta_write == 2 || zeta_write == 3);
+    st->depth_write = zeta && zeta_write;
+    st->depth_func = nv3_d3d_compare((config >> 16) & 15);
+    st->depth_bits = 16;
+    st->alpha_func = nv3_d3d_compare((alpha >> 8) & 15);
+    st->alpha_ref = alpha & 0xff;
+    st->alpha_test = st->alpha_func != GFX3D_CMP_ALWAYS;
+    if (!st->alpha_test && (color_write == 1 || color_write == 2)) {
+        st->alpha_test = 1;
+        st->alpha_func = GFX3D_CMP_GREATER;
+        st->alpha_ref = 0;
+    }
+    st->gouraud = 1;
+    st->perspective = 1;
+    st->textures = 1;
+    st->texture_function = GFX3D_TEX_MODULATE_ALPHA;
+    st->color_op = (gfx3d_color_op_t) ((config >> 10) & 3);
+    st->fog = 1;
+    st->fog_color = d3d->source[3] & 0xffffff;
+    st->dither = (d3d->source[4] >> 15) & 1;
+    st->blend = 1;
+    if ((config >> 28) & 1) {
+        st->blend_src = GFX3D_BLEND_ONE;
+        st->blend_dst = GFX3D_BLEND_ONE;
+    } else {
+        const int destination = (config >> 29) & 1;
+        st->blend_src = ((config >> 31) & 1) ? GFX3D_BLEND_ZERO
+                        : destination        ? GFX3D_BLEND_DST_COLOR
+                                             : GFX3D_BLEND_SRC_ALPHA;
+        st->blend_dst = ((config >> 30) & 1) ? GFX3D_BLEND_ZERO
+                        : destination        ? GFX3D_BLEND_INV_DST_COLOR
+                                             : GFX3D_BLEND_INV_SRC_ALPHA;
+    }
+
+    gfx3d_texture_reset(texture);
+    texture->format = formats[(format >> 20) & 3];
+    texture->layout = GFX3D_LAYOUT_COMPACT_MORTON;
+    texture->log2_width = texture->log2_height = MIN(size_max, 11);
+    texture->levels = size_min <= size_max ? MIN(size_max - size_min + 1, GFX3D_MAX_LEVELS) : 1;
+    texture->wrap_s = nv3_d3d_wrap((config >> 4) & 3);
+    texture->wrap_t = nv3_d3d_wrap((config >> 6) & 3);
+    texture->mag_filter = texture->min_filter = (config & 3) == 2 ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
+    // Point sampling with ZOH_MS reads the texel the coordinate lies in, the others the nearest centre.
+    texture->texel_offset = (config & 3) == 1 ? 0.0f : 0.5f;
+    texture->mip_filter = texture->levels > 1 ? GFX3D_MIP_NEAREST : GFX3D_MIP_NONE;
+    if ((format >> 16) & 1) {
+        texture->key[0].func = GFX3D_CMP_EQUAL;
+        texture->key[0].key = gfx3d_unpack_color(texture->format, format & 0xffff, NULL);
+    }
+    d3d->texture_bytes = 0;
+    for (unsigned level = 0; level < texture->levels; level++) {
+        const unsigned size = texture->log2_width > level ? texture->log2_width - level : 0;
+        d3d->level_offset[level] = d3d->texture_bytes;
+        d3d->texture_bytes += (1u << (2 * size)) * 2;
+    }
+}
+
+/* The texels of the texture through the texture DMA object: video memory in place where the object maps them there
+   in one run, else fetched through it. 0 when there is no memory for them. */
+static int
+nv3_d3d_texels(nv_t *d, gfx3d_texture_t *texture)
+{
+    const nv3_d3d_t *d3d   = &d->nv3.d3d;
+    const nv3_dma_t  dma   = nv3_dma_object(d, nv3_pgraph_get(d, NV3_CTX_SWITCH_B));
+    const uint32_t   base  = nv3_pgraph_get(d, NV3_DMA_OFFSET);
+    const uint32_t   total = d3d->texture_bytes;
+    uint32_t         first = 0;
+    int              vram  = 0;
+    int              linear = base <= dma.limit && total - 1 <= dma.limit - base &&
+                              nv3_dma_translate(d, &dma, base, 0, &first, &vram) && vram;
+
+    for (uint32_t off = 0x1000 - ((base + (dma.flags & 0xfff)) & 0xfff); linear && off < total; off += 0x1000) {
+        uint32_t address;
+        linear = nv3_dma_translate(d, &dma, base + off, 0, &address, &vram) && vram &&
+                 address == ((first + off) & d->svga.vram_mask);
+    }
+    if (linear && (uint64_t) first + total <= (uint64_t) d->svga.vram_mask + 1) {
+        texture->memory = NULL;
+        texture->memory_id = 0;
+        for (unsigned level = 0; level < texture->levels; level++)
+            texture->level_offset[level] = first + d3d->level_offset[level];
+        return 1;
+    }
+    uint8_t *bytes = nv_gfx3d_texture_fetch(d, total);
+    if (!bytes)
+        return 0;
+    nv3_dma_read(d, &dma, base, bytes, total);
+    texture->memory = nv_gfx3d_texture_staged(d, 0, total, &texture->memory_id);
+    for (unsigned level = 0; level < texture->levels; level++)
+        texture->level_offset[level] = d3d->level_offset[level];
+    return 1;
+}
+
+/* The state of a triangle: translated again when its registers changed, then pointed at the first surface drawn,
+   surface 3's zeta, the bounds and the texels. NULL when there is no memory for the texels. */
+static gfx3d_state_t *
+nv3_d3d_state(nv_t *d, nv_2d_rect_t bounds)
+{
+    nv3_d3d_t     *d3d       = &d->nv3.d3d;
+    const uint32_t ctx       = nv3_pgraph_get(d, NV3_CTX_SWITCH);
+    const uint32_t source[6] = { nv3_pgraph_get(d, NV3_D3D0_CONFIG), nv3_pgraph_get(d, NV3_D3D0_ALPHA),
+                                 nv3_pgraph_get(d, NV3_MISC32_0), nv3_pgraph_get(d, NV3_MISC24_0),
+                                 nv3_pgraph_get(d, NV3_DEBUG_3), ctx };
+    gfx3d_state_t *st        = &d3d->state;
+    unsigned       surface   = 0;
+
+    if (!d3d->current || memcmp(source, d3d->source, sizeof(source))) {
+        memcpy(d3d->source, source, sizeof(source));
+        nv3_d3d_translate(d3d);
+        d3d->current = 1;
+    }
+    while (surface < 4 && !((ctx >> (20 + surface)) & 1))
+        surface++;
+    const unsigned format = surface < 4 ? (nv3_pgraph_get(d, NV3_SURF_FORMAT) >> (4 * surface)) & 3 : 0;
+    st->color_buffer.offset = surface < 4 ? nv3_pgraph_get(d, NV3_SURF_OFFSET + 4 * surface) : 0;
+    st->color_buffer.pitch = surface < 4 ? nv3_pgraph_get(d, NV3_SURF_PITCH + 4 * surface) : 0;
+    st->color_format = format == 3 ? GFX3D_FMT_XRGB8888 : GFX3D_FMT_XRGB1555;
+    st->color_write_mask = surface < 4 && ((source[0] >> 24) & 7) ? 0xffffffff : 0;
+    st->depth_buffer.offset = nv3_pgraph_get(d, NV3_SURF_OFFSET + 12);
+    st->depth_buffer.pitch = nv3_pgraph_get(d, NV3_SURF_PITCH + 12);
+    st->clip_left = bounds.left;
+    st->clip_top = bounds.top;
+    st->clip_right = bounds.right;
+    st->clip_bottom = bounds.bottom;
+    return nv3_d3d_texels(d, &st->texture[0]) ? st : NULL;
+}
+
+/* A triangle within `st`'s clip: its pixels at a cycle each and the bytes they move, the colour twice for the blend,
+   the zeta it tests and writes, and its texel, overlapping. */
+static void
+nv3_d3d_draw(nv_t *d, const gfx3d_state_t *st, const gfx3d_vertex_t v[3])
+{
+    const double x0 = MAX((double) st->clip_left, (double) MIN(v[0].x, MIN(v[1].x, v[2].x)));
+    const double x1 = MIN((double) st->clip_right, (double) MAX(v[0].x, MAX(v[1].x, v[2].x)));
+    const double y0 = MAX((double) st->clip_top, (double) MIN(v[0].y, MIN(v[1].y, v[2].y)));
+    const double y1 = MIN((double) st->clip_bottom, (double) MAX(v[0].y, MAX(v[1].y, v[2].y)));
+    const float  cross = (v[1].x - v[0].x) * (v[2].y - v[0].y) - (v[2].x - v[0].x) * (v[1].y - v[0].y);
+    const double area  = fabsf(cross) * 0.5;
+    const double box   = MAX(0.0, x1 - x0) * MAX(0.0, y1 - y0);
+    const uint64_t pixels = (uint64_t) ceil(MIN(area, box));
+    unsigned       bytes  = st->color_write_mask ? gfx3d_bytes_per_pixel(st->color_format) * 2 : 0;
+
+    bytes += 2 * ((st->depth_test ? 1 : 0) + (st->depth_write ? 1 : 0)) + gfx3d_bytes_per_pixel(st->texture[0].format);
+    nv3_pgraph_charge(d, pixels, pixels * bytes, 0);
+    nv_gfx3d_draw(d, st, v, 0.0f);
+}
+
+/* The triangles of FOG_TRI bits 23-0, three 4-bit vertex slots each, a triangle repeating one none: the vertices'
+   12.4 screen position, inverted 24-bit depth, 1/w, colour and the alpha of CONFIG bit 8, fog coverage, and texture
+   coordinates of the texture's size. Clip rectangles that include draw the triangle once each. */
+static void
+nv3_d3d_triangles(nv_t *d)
+{
+    const uint32_t triangles = nv3_pgraph_get(d, NV3_MISC24_1);
+
+    for (unsigned t = 0; t < 2; t++) {
+        unsigned slot[3];
+        for (unsigned j = 0; j < 3; j++)
+            slot[j] = (triangles >> (t * 12 + j * 4)) & 15;
+        if (slot[0] == slot[1] || slot[1] == slot[2] || slot[0] == slot[2])
+            continue;
+        const uint32_t required = (1u << slot[0]) | (1u << slot[1]) | (1u << slot[2]) | NV3_D3D_VALID_STATE;
+        if (!nv3_prep_draw(d, required, 0, 0))
+            continue;
+
+        const uint32_t config   = nv3_pgraph_get(d, NV3_D3D0_CONFIG);
+        const unsigned size_max = nv3_pgraph_get(d, NV3_MISC32_0) >> 28;
+        gfx3d_vertex_t v[3];
+        memset(v, 0, sizeof(v));
+        for (unsigned j = 0; j < 3; j++) {
+            const unsigned i     = slot[j];
+            const uint32_t vx    = nv3_pgraph_get(d, NV3_VTX_X + 4 * i), vy = nv3_pgraph_get(d, NV3_VTX_Y + 4 * i);
+            const uint32_t rhw   = nv3_pgraph_get(d, NV3_VTX_X + 4 * (16 + i));
+            const uint32_t color = nv3_pgraph_get(d, NV3_VTX_Y + 4 * (16 + i));
+            const uint32_t vz    = nv3_pgraph_get(d, NV3_VTX_Z + 4 * i);
+            const uint32_t z24   = (vz & 0xffff) | (((rhw >> 25) & 0x7f) << 16) | ((color >> 31) << 23);
+            const uint32_t a7    = (color >> 24) & 0x7f;
+            const uint32_t w     = (rhw & 0x1ffffff) << 6;
+            float          rw;
+            memcpy(&rw, &w, sizeof(rw));
+            v[j].x      = (float) (int16_t) (vx & 0xffff) / 16.0f;
+            v[j].y      = (float) (int16_t) (vy & 0xffff) / 16.0f;
+            v[j].attr.z = (float) (0xffffff ^ z24) / 16777215.0f;
+            v[j].attr.b = (float) (color & 0xff);
+            v[j].attr.g = (float) ((color >> 8) & 0xff);
+            v[j].attr.r = (float) ((color >> 16) & 0xff);
+            v[j].attr.a = (config & 0x100) ? (float) ((a7 << 1) | (a7 >> 6)) : 255.0f;
+            // The byte is how much of the vertex's colour the fog leaves.
+            v[j].attr.fog    = (float) (255u - ((vz >> 16) & 0xff)) / 255.0f;
+            v[j].attr.tex[0] = (gfx3d_coord_t) { (float) (int16_t) (vx >> 16) / 16.0f / (float) (1u << size_max),
+                                                 (float) (int16_t) (vy >> 16) / 16.0f / (float) (1u << size_max),
+                                                 rw > 0.0f ? rw : 1.0f };
+        }
+
+        // Culling: 1 none, 2 counter-clockwise, 3 clockwise, in screen space with y down.
+        const float    cross = (v[1].x - v[0].x) * (v[2].y - v[0].y) - (v[2].x - v[0].x) * (v[1].y - v[0].y);
+        const unsigned cull  = (config >> 12) & 3;
+        if ((cull == 2 && cross < 0.0f) || (cull == 3 && cross > 0.0f))
+            continue;
+
+        const nv_2d_rect_t bounds = nv3_clip_bounds(d, 0);
+        gfx3d_state_t     *st     = nv3_d3d_state(d, bounds);
+        if (!st)
+            continue;
+        nv_gfx3d_note_target(d, &(nv4_triangle_target_t) { .color_offset = st->color_buffer.offset,
+                                                           .color_pitch  = st->color_buffer.pitch,
+                                                           .right        = bounds.right,
+                                                           .bottom       = bounds.bottom,
+                                                           .color_format = st->color_format == GFX3D_FMT_XRGB8888 ? 7
+                                                                                                                  : 3 });
+        const uint32_t control = nv3_pgraph_get(d, NV3_CLIPRECT_CTRL);
+        const unsigned rects   = (control & 3) == 3 ? 2 : control & 3;
+        if (!rects || (control & 0x10)) {
+            nv3_d3d_draw(d, st, v);
+            continue;
+        }
+        for (unsigned i = 0; i < rects; i++) {
+            const uint32_t lo = nv3_pgraph_get(d, NV3_CLIPRECT_MIN0 + 8 * i);
+            const uint32_t hi = nv3_pgraph_get(d, NV3_CLIPRECT_MAX0 + 8 * i);
+            st->clip_left     = MAX(bounds.left, (int) (lo & 0xffff));
+            st->clip_top      = MAX(bounds.top, (int) (lo >> 16));
+            st->clip_right    = MIN(bounds.right, (int) (hi & 0xffff));
+            st->clip_bottom   = MIN(bounds.bottom, (int) (hi >> 16));
+            nv3_d3d_draw(d, st, v);
+        }
+    }
+}
+
+static int
+nv3_d3d0_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
+{
+    uint32_t *valid = nv3_pgraph_reg(d, NV3_VALID);
+
+    (void) cls;
+    (void) channel;
+    (void) subchannel;
+    switch (method) {
+        case 0x304:
+            *nv3_pgraph_reg(d, NV3_DMA_OFFSET) = data;
+            *valid |= 1u << 23;
+            return 1;
+        case 0x308:
+            *nv3_pgraph_reg(d, NV3_MISC32_0) = data;
+            *valid |= 1u << 24;
+            return 1;
+        case 0x30c:
+            *nv3_pgraph_reg(d, NV3_MISC32_1) = data;
+            *valid |= 1u << 25;
+            return 1;
+        case 0x310:
+            *nv3_pgraph_reg(d, NV3_MISC24_0) = data & 0xffffff;
+            *valid |= 1u << 27;
+            return 1;
+        case 0x314:
+            *nv3_pgraph_reg(d, NV3_D3D0_CONFIG) = data & 0xf77fbdf3u;
+            *valid |= 1u << 26;
+            return 1;
+        case 0x318:
+            *nv3_pgraph_reg(d, NV3_D3D0_ALPHA) = data & 0xfff;
+            return 1;
+        default:
+            break;
+    }
+    if (method < 0x1000)
+        return 0;
+
+    // A vertex's words, the last of which stores it into its slot and draws.
+    const unsigned word = method & 0x1c;
+    const unsigned slot = nv3_pgraph_get(d, NV3_TLV_FOG_TRI) & 15;
+    const int      size = (int) (nv3_pgraph_get(d, NV3_MISC32_0) >> 28);
+    if (word != 0x00 && word != 0x1c)
+        *valid &= ~(1u << slot);
+    switch (word) {
+        case 0x00:
+            *nv3_pgraph_reg(d, NV3_TLV_FOG_TRI) = data;
+            *valid                              = (*valid & ~NV3_D3D_VALID_TLV) | (1u << 16);
+            break;
+        case 0x04:
+            *nv3_pgraph_reg(d, NV3_TLV_COLOR) = (nv3_pgraph_get(d, NV3_TLV_COLOR) & 0x80000000u) | (data & 0xffffff) |
+                                                ((data >> 1) & 0x7f000000u);
+            *valid |= 1u << 17;
+            break;
+        case 0x08:
+            *nv3_pgraph_reg(d, NV3_TLV_XY) = (nv3_pgraph_get(d, NV3_TLV_XY) & 0xffff0000u) | nv3_d3d_xy(data);
+            *valid |= 1u << 21;
+            break;
+        case 0x0c:
+            *nv3_pgraph_reg(d, NV3_TLV_XY) = (nv3_pgraph_get(d, NV3_TLV_XY) & 0xffff) | (nv3_d3d_xy(data) << 16);
+            *valid |= 1u << 20;
+            break;
+        case 0x10: {
+            const uint32_t z                  = nv3_d3d_z(data);
+            *nv3_pgraph_reg(d, NV3_TLV_Z)     = z & 0xffff;
+            *nv3_pgraph_reg(d, NV3_TLV_RHW)   = (nv3_pgraph_get(d, NV3_TLV_RHW) & 0x1ffffff) | (((z >> 16) & 0x7f) << 25);
+            *nv3_pgraph_reg(d, NV3_TLV_COLOR) = (nv3_pgraph_get(d, NV3_TLV_COLOR) & 0x7fffffff) | (((z >> 23) & 1) << 31);
+            *valid |= 1u << 19;
+            break;
+        }
+        case 0x14:
+            *nv3_pgraph_reg(d, NV3_TLV_RHW) = (nv3_pgraph_get(d, NV3_TLV_RHW) & 0xfe000000u) | ((data >> 6) & 0x1ffffff);
+            *valid |= 1u << 18;
+            break;
+        case 0x18:
+            *nv3_pgraph_reg(d, NV3_TLV_UV) = (nv3_pgraph_get(d, NV3_TLV_UV) & 0xffff0000u) | nv3_d3d_uv(data, size);
+            *valid |= 1u << 22;
+            break;
+        default: {
+            *nv3_pgraph_reg(d, NV3_TLV_UV) = (nv3_pgraph_get(d, NV3_TLV_UV) & 0xffff) | (nv3_d3d_uv(data, size) << 16);
+            const uint32_t fog_tri = nv3_pgraph_get(d, NV3_TLV_FOG_TRI);
+            const uint32_t xy = nv3_pgraph_get(d, NV3_TLV_XY), uv = nv3_pgraph_get(d, NV3_TLV_UV);
+            *nv3_pgraph_reg(d, NV3_MISC24_1)              = fog_tri & 0xffffff;
+            *nv3_pgraph_reg(d, NV3_VTX_Z + 4 * slot)      = ((fog_tri >> 24) << 16) | nv3_pgraph_get(d, NV3_TLV_Z);
+            *nv3_pgraph_reg(d, NV3_VTX_X + 4 * slot)      = (xy & 0xffff) | (uv << 16);
+            *nv3_pgraph_reg(d, NV3_VTX_Y + 4 * slot)      = (xy >> 16) | (uv & 0xffff0000u);
+            *nv3_pgraph_reg(d, NV3_VTX_X + 4 * (16 + slot)) = nv3_pgraph_get(d, NV3_TLV_RHW);
+            *nv3_pgraph_reg(d, NV3_VTX_Y + 4 * (16 + slot)) = nv3_pgraph_get(d, NV3_TLV_COLOR);
+            if ((*valid & NV3_D3D_VALID_TLV) == NV3_D3D_VALID_TLV) {
+                *valid &= ~NV3_D3D_VALID_TLV;
+                *valid |= 1u << slot;
+            }
+            nv3_d3d_triangles(d);
+            break;
+        }
+    }
+    return 1;
+}
+
+const nv_class_t nv3_d3d0_class = {
+    .id     = NV3_CLASS_D3D0,
+    .method = nv3_d3d0_method
+};

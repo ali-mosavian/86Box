@@ -1,0 +1,136 @@
+/*
+ * 86Box NVIDIA NV4 to NV15 memory to memory format (class 39h).
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include <stdint.h>
+#include <stdio.h>
+#include "vid_nv.h"
+
+/* FORMAT's input and output increments (envytools' MthdM2mfFormat): each 1, 2 or 4. */
+static int
+nv_m2mf_increments_valid(uint32_t format)
+{
+    const unsigned in = format & 7, out = (format >> 8) & 7;
+    return (in == 1 || in == 2 || in == 4) && (out == 1 || out == 2 || out == 4);
+}
+
+/* BUFFER_NOTIFY starts a transfer (envytools' MthdM2mfTrigger): any value, bit 0 asking for the interrupt as well.
+   Without a notifier, input or output DMA object bound it is a state error and copies nothing, as does a FORMAT the
+   methods took only as a data error. Increments other than 1 are not modelled and wait. A notifier record the DMA
+   object cannot take is not written, as NOTIFY's is not. */
+static int
+nv4_graph_m2mf_transfer(nv_t *d, unsigned subchannel, uint32_t data)
+{
+    const nv_m2mf_state_t *m2mf = &d->graph.m2mf;
+    const uint32_t *object = nv_pgraph_object(d, subchannel);
+    const unsigned  notify = data & 1;
+    if (!(object[1] >> 16) || !(object[2] & 0xffff) || !(object[2] >> 16)) {
+        nv_pgraph_state_error(d);
+        return 1;
+    }
+    if (!nv_m2mf_increments_valid(m2mf->format))
+        return 1;
+    if (m2mf->format != 0x0101)
+        return 0;
+    const uint32_t instances = object[2];
+    const nv_2d_copy_t copy = {
+        .input  = instances & 0xffff,
+        .output = instances >> 16,
+        .offset = { m2mf->offset[0], m2mf->offset[1] },
+        .pitch  = { (int16_t) m2mf->pitch[0], (int16_t) m2mf->pitch[1] },
+        .width  = m2mf->width,
+        .rows   = m2mf->rows & 0x7ff,
+    };
+    const int copied = nv_2d_copy(d, &copy);
+    if (!copied && !d->chip->graph_m2mf_fault_notify)
+        return 0;
+    nv_dma_write_notifier(d, object[1] >> 16, 1, copied ? 0 : NV4_NOTIFY_PROTECTION_FAULT);
+    if (notify)
+        nv_pgraph_interrupt(d, NV4_PGRAPH_BUFFER_NOTIFY);
+    return 1;
+}
+
+/* DMA_PITCH, whose offset differs by chip, and the 1000h block. */
+uint32_t
+nv_m2mf_register_read(nv_t *d, uint32_t addr, int completes)
+{
+    const nv_m2mf_state_t *copy = &d->graph.m2mf;
+    if (addr < 0x1000)
+        return copy->pitch[0] | (copy->pitch[1] << 16);
+    switch (addr) {
+        case 0x1000: return copy->offset[0];
+        case 0x1004: return copy->offset[1];
+        case 0x1008: return copy->width;
+        case 0x100c: return copy->rows | ((copy->format & 7) << 16) | ((copy->format & 0x700) << 12);
+        default: return 0;
+    }
+}
+
+void
+nv_m2mf_register_write(nv_t *d, uint32_t addr, uint32_t value)
+{
+    nv_m2mf_state_t *copy = &d->graph.m2mf;
+    if (addr < 0x1000) {
+        copy->pitch[0] = value & 0xffff;
+        copy->pitch[1] = value >> 16;
+        return;
+    }
+    switch (addr) {
+        case 0x1000: copy->offset[0] = value; return;
+        case 0x1004: copy->offset[1] = value; return;
+        case 0x1008: copy->width = value & 0x3fffff; return;
+        case 0x100c:
+            copy->rows = value & 0xffff;
+            copy->format = ((value >> 16) & 7) | ((value >> 12) & 0x700);
+            return;
+        default: return;
+    }
+}
+
+/* A value a method does not take is a data error under DEBUG_3 bit 20, stored masked all the same (envytools' hwtest
+   pgraph_class_m2mf.cc). Binding the output before the input is a state error (MthdDmaGrobj's DMA_CHECK_PREV). */
+static int
+nv_m2mf_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
+{
+    nv_m2mf_state_t *copy = &d->graph.m2mf;
+    switch (method) {
+        case 0x184: nv_bind_dma(d, subchannel, NV_BIND_DMA_A_WORD, 2, data); return 1;
+        case 0x188:
+            nv_bind_dma(d, subchannel, NV_BIND_DMA_B, 3, data);
+            if (!(nv_pgraph_object(d, subchannel)[2] & 0xffff))
+                nv_pgraph_state_error(d);
+            return 1;
+        case 0x30c: copy->offset[0] = data; return 1;
+        case 0x310: copy->offset[1] = data; return 1;
+        // The pitches are signed: NVIDIA's Linux 71.86 reads OpenGL's back buffer bottom-up with PITCH_IN -1280.
+        // envytools' MthdM2mfPitch makes a value past 7FFFh a data error; the model raises none for it.
+        case 0x314: copy->pitch[0] = data & 0xffff; return 1;
+        case 0x318: copy->pitch[1] = data & 0xffff; return 1;
+        case 0x31c:
+            if (data >= 0x400000)
+                nv_pgraph_data_error(d);
+            copy->width = data & 0x3fffff;
+            return 1;
+        case 0x320:
+            if (data >= 0x800)
+                nv_pgraph_data_error(d);
+            copy->rows = data & 0x7ff;
+            return 1;
+        case 0x324:
+            if (!nv_m2mf_increments_valid(data) || (data & d->chip->graph_m2mf_format_reserved))
+                nv_pgraph_data_error(d);
+            copy->format = data & 0x707;
+            return 1;
+        case 0x328: return nv4_graph_m2mf_transfer(d, subchannel, data);
+        default: return 0;
+    }
+}
+
+/* A transfer copies through gfx3d, and its notifier store synchronizes and tells the guard: on a host GPU no method
+   gives VRAM back. */
+const nv_class_t nv_m2mf_class = {
+    .id       = 0x39,
+    .rules    = NV_CLASS_NOTIFY_DMA,
+    .gpu_safe = { 0, 0x1ffc },
+    .method   = nv_m2mf_method
+};
