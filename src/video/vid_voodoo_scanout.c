@@ -66,23 +66,32 @@ video_memory(const voodoo_t *voodoo, gfx3d_memory_t *mem)
     mem->size = voodoo->fb_mask + 1;
 }
 
+/* Composes row of a frame's source, the frame width pixels from screen column 0, over line's columns left to
+   right - 1. */
+static void
+frame_row(const voodoo_t *voodoo, gfx3d_frame_t *frame, int row, int width, uint32_t *line, int left, int right)
+{
+    gfx3d_memory_t mem;
+
+    video_memory(voodoo, &mem);
+    frame->width  = (unsigned int) width;
+    frame->height = (unsigned int) row + 1;
+    gfx3d_compose_frame(&mem, frame, row, line, left, right);
+}
+
 void
 voodoo_scanout_line(const voodoo_t *voodoo, int line, int width, uint32_t *p)
 {
-    gfx3d_memory_t mem;
-    gfx3d_frame_t  frame;
+    gfx3d_frame_t frame;
 
-    video_memory(voodoo, &mem);
     memset(&frame, 0, sizeof(frame));
-    frame.width                = (unsigned int) width;
-    frame.height               = (unsigned int) line + 1;
     frame.source.format        = GFX3D_FMT_RGB565;
     frame.source.buffer.offset = voodoo->front_offset & voodoo->fb_mask;
     frame.source.buffer.pitch  = (uint32_t) voodoo->row_width;
     frame.source.wrap          = 1;
     frame.widen                = GFX3D_WIDEN_ZERO;
     frame.palette              = voodoo->clut_ramp;
-    gfx3d_compose_frame(&mem, &frame, line, p, 0, width);
+    frame_row(voodoo, &frame, line, width, p, 0, width);
 }
 
 void
@@ -124,19 +133,38 @@ banshee_buffer(gfx3d_buffer_t *b, uint32_t addr, uint32_t pitch, int tiled)
     }
 }
 
+/* The desktop as a surface of gfx3d's, wrapping at the end of video memory. */
+static void
+desktop_surface(const voodoo_desktop_t *desktop, gfx3d_surface_t *s)
+{
+    static const gfx3d_format_t formats[4] = { GFX3D_FMT_CI8, GFX3D_FMT_RGB565, GFX3D_FMT_RGB888, GFX3D_FMT_XRGB8888 };
+
+    s->format = formats[desktop->format & 3];
+    s->wrap   = 1;
+    banshee_buffer(&s->buffer, desktop->addr, desktop->pitch, desktop->tiled);
+}
+
+void
+voodoo_scanout_desktop(const voodoo_t *voodoo, const voodoo_desktop_t *desktop, int width, uint32_t *line, int left, int right)
+{
+    gfx3d_frame_t frame;
+
+    memset(&frame, 0, sizeof(frame));
+    desktop_surface(desktop, &frame.source);
+    frame.widen   = desktop->clut ? GFX3D_WIDEN_ZERO : GFX3D_WIDEN_SCALE;
+    frame.palette = desktop->clut;
+    frame_row(voodoo, &frame, desktop->row, width, line, left, right);
+}
+
 /* The overlay's chroma key as gfx3d's keys: a range on the desktop's pixel at the screen's, as its format holds it. */
 static void
 overlay_key(const voodoo_overlay_t *ov, gfx3d_overlay_keys_t *k)
 {
-    static const gfx3d_format_t desktop[4] = { GFX3D_FMT_CI8, GFX3D_FMT_RGB565, GFX3D_FMT_RGB888, GFX3D_FMT_XRGB8888 };
-
     if (!ov->key)
         return;
-    k->enable       = 1;
-    k->frame.format = desktop[ov->desktop_format & 3];
-    k->frame.wrap   = 1;
-    banshee_buffer(&k->frame.buffer, ov->desktop_addr, ov->desktop_pitch, ov->desktop_tiled);
-    k->frame_dy        = ov->desktop_row;
+    k->enable = 1;
+    desktop_surface(&ov->desktop, &k->frame);
+    k->frame_dy        = ov->desktop.row;
     k->graphics.mode   = GFX3D_KEY_RANGE;
     k->graphics.format = k->frame.format;
     k->graphics.low    = ov->key_min & 0xffffff;

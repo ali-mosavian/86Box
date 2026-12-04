@@ -39,6 +39,22 @@ typedef struct voodoo_cursor_row_t {
 /* Composes a cursor row over line, whose columns left to right - 1 are the screen's, line[0] its column 0. */
 void voodoo_scanout_cursor(const voodoo_t *voodoo, const voodoo_cursor_row_t *row, uint32_t *line, int left, int right);
 
+/* A Banshee's or a Voodoo 3's desktop, as vidProcCfg and the desktop's registers set it, at its row row. */
+typedef struct voodoo_desktop_t {
+    int             format; /* vidProcCfg's desktop pixel format: 0 8 bpp, 1 RGB565, 2 RGB888, 3 32 bpp */
+    uint32_t        addr;
+    uint32_t        pitch; /* bytes from a row to the next, or tiled from a band of 32 rows to the next */
+    int             tiled; /* in tiles of 128 bytes by 32 rows */
+    int             row;
+    const uint32_t *clut; /* 8 bpp an index into it, the others each channel through it as a gamma ramp, RGB565's
+                             widened by zero low bits; NULL: bypassed, 8 bpp a grey and RGB565 widened as 86Box's
+                             video_16to32 */
+} voodoo_desktop_t;
+
+/* Composes the desktop's row, width pixels from screen column 0, over line, whose columns left to right - 1 are the
+   screen's, line[0] its column 0. An address wraps at the end of video memory. */
+void voodoo_scanout_desktop(const voodoo_t *voodoo, const voodoo_desktop_t *desktop, int width, uint32_t *line, int left, int right);
+
 /* YUV to RGB as the Banshee's and the Voodoo 3's blits and overlay convert it: ITU-R BT.601 over the whole of 0 to
    255, in 8 fraction bits (359, 88, 183 and 453 of 256). */
 struct gfx3d_yuv_matrix_t;
@@ -59,18 +75,13 @@ typedef struct voodoo_overlay_t {
     uint32_t        dudx;
     int             filter_x; /* bilinear along x, and along y */
     int             filter_y;
-    /* the chroma key: the overlay shows where the desktop's pixel lies in key_min to key_max, each channel apart, or
-       with key_invert where it does not; the desktop in vidProcCfg's pixel format (0 8 bpp, 1 RGB565, 2 RGB888, 3
-       32 bpp), its row desktop_row at this screen line */
-    int      key;
-    int      key_invert;
-    uint32_t key_min;
-    uint32_t key_max;
-    int      desktop_format;
-    uint32_t desktop_addr;
-    uint32_t desktop_pitch;
-    int      desktop_tiled;
-    int      desktop_row;
+    /* the chroma key: the overlay shows where the desktop's pixel, as its format holds it, lies in key_min to
+       key_max, each channel apart, or with key_invert where it does not; the desktop at its row at this screen line */
+    int              key;
+    int              key_invert;
+    uint32_t         key_min;
+    uint32_t         key_max;
+    voodoo_desktop_t desktop;
 } voodoo_overlay_t;
 
 /* Whether the overlay's format is one it shows. */

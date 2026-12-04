@@ -2027,11 +2027,11 @@ banshee_key_model(const voodoo_t *voodoo, const voodoo_overlay_t *ov, int x)
 
     if (!ov->key)
         return 1;
-    d = fb_load(voodoo, banshee_address(ov->desktop_addr, ov->desktop_pitch, ov->desktop_tiled, x, ov->desktop_row, bytes[ov->desktop_format]),
-                bytes[ov->desktop_format]);
-    if (ov->desktop_format == 0)
+    d = fb_load(voodoo, banshee_address(ov->desktop.addr, ov->desktop.pitch, ov->desktop.tiled, x, ov->desktop.row, bytes[ov->desktop.format]),
+                bytes[ov->desktop.format]);
+    if (ov->desktop.format == 0)
         in = ((d & 0xff) >= (ov->key_min & 0xff)) && ((d & 0xff) <= (ov->key_max & 0xff));
-    else if (ov->desktop_format == 1) {
+    else if (ov->desktop.format == 1) {
         static const int shift[3] = { 11, 5, 0 };
         static const int mask[3]  = { 31, 63, 31 };
 
@@ -2047,6 +2047,81 @@ banshee_key_model(const voodoo_t *voodoo, const voodoo_overlay_t *ov, int x)
             in = in && (v >= ((ov->key_min >> (8 * c)) & 0xff)) && (v <= ((ov->key_max >> (8 * c)) & 0xff));
         }
     return in != ov->key_invert;
+}
+
+/* The desktop's pixel at screen column x, as a model of the Banshee's: 8 bpp an index into its CLUT, or a grey without
+   one; RGB565 widened by zero low bits, or without a CLUT as 86Box's video_16to32 (v * 255 / 31 and / 63, rounding
+   down); then each channel through the CLUT as a gamma ramp. */
+static uint32_t
+banshee_desktop_model(const voodoo_t *voodoo, const voodoo_desktop_t *d, int x)
+{
+    static const int bytes[4] = { 1, 2, 3, 4 };
+    const uint32_t   pix      = fb_load(voodoo, banshee_address(d->addr, d->pitch, d->tiled, x, d->row, bytes[d->format]), bytes[d->format]);
+    uint32_t         ch[3]; /* red, green and blue */
+
+    if (d->format == 0)
+        return d->clut ? (d->clut[pix] & 0xffffff) : (pix * 0x010101);
+    for (int c = 0; c < 3; c++) {
+        if (d->format == 1) {
+            static const int shift[3] = { 11, 5, 0 };
+            static const int bits[3]  = { 5, 6, 5 };
+            const uint32_t   v        = (pix >> shift[c]) & ((1u << bits[c]) - 1);
+
+            ch[c] = d->clut ? (v << (8 - bits[c])) : (v * 255 / ((1u << bits[c]) - 1));
+        } else
+            ch[c] = (pix >> (16 - 8 * c)) & 0xff;
+        if (d->clut)
+            ch[c] = (d->clut[ch[c]] >> (16 - 8 * c)) & 0xff;
+    }
+    return (ch[0] << 16) | (ch[1] << 8) | ch[2];
+}
+
+/* A Banshee's or a Voodoo 3's desktop row against a model of it: each depth, in rows or tiles, through a CLUT or
+   bypassing it, now and then across the end of video memory, over a random part of the line, its pixels stored opaque
+   (top byte FFh) and the rest of the line as it was. The CLUTs are random, so that each channel shows its own channel
+   of its entry. */
+static void
+check_banshee_desktop(voodoo_t *voodoo)
+{
+    enum { LINE = 600 };
+    static uint32_t clut[256];
+    uint32_t        line[LINE];
+    uint32_t        expected[LINE];
+    uint32_t        seed = 0x9b05688c;
+
+    for (uint32_t i = 0; i < FB_SIZE; i += 4) {
+        const uint32_t v = lfb_random(&seed);
+
+        memcpy(voodoo->fb_mem + i, &v, 4);
+    }
+    for (int n = 0; n < 800; n++) {
+        const int        width = 1 + (int) (lfb_random(&seed) % LINE);
+        const int        left  = (int) (lfb_random(&seed) % LINE);
+        const int        right = left + (int) (lfb_random(&seed) % (uint32_t) (LINE - left + 1));
+        voodoo_desktop_t d;
+
+        for (int e = 0; e < 256; e++)
+            clut[e] = lfb_random(&seed);
+        memset(&d, 0, sizeof(d));
+        d.format = n % 4;
+        d.clut   = ((n / 4) % 2) ? clut : NULL;
+        d.tiled  = !(lfb_random(&seed) % 3);
+        d.addr   = !(n % 10) ? (FB_SIZE - 64) : (lfb_random(&seed) % FB_SIZE);
+        d.pitch  = d.tiled ? (uint32_t) (1 + lfb_random(&seed) % 8) * 4096 : (uint32_t) (64 + lfb_random(&seed) % 4096);
+        d.row    = !(n % 10) ? 0 : (int) (lfb_random(&seed) % 600);
+        for (int k = 0; k < LINE; k++)
+            line[k] = expected[k] = lfb_random(&seed);
+        for (int x = left; (x < right) && (x < width); x++)
+            expected[x] = 0xff000000u | banshee_desktop_model(voodoo, &d, x);
+        voodoo_scanout_desktop(voodoo, &d, width, line, left, right);
+        for (int k = 0; k < LINE; k++)
+            if (line[k] != expected[k]) {
+                fprintf(stderr, "banshee desktop case %d: %d bpp%s%s, pixel %d is %08x, expected %08x\n", n, 8 * (d.format + 1), d.tiled ? " tiled" : "",
+                        d.clut ? " through its CLUT" : "", k, line[k], expected[k]);
+                failures++;
+                break;
+            }
+    }
 }
 
 /* A Banshee's or a Voodoo 3's overlay row against a model of it: RGB565 through its CLUT or bypassing it, YUYV and
@@ -2086,11 +2161,11 @@ check_banshee_overlay(voodoo_t *voodoo)
         ov.key_invert     = lfb_random(&seed) % 2;
         ov.key_min        = lfb_random(&seed) & 0x3f3f3f;
         ov.key_max        = lfb_random(&seed) | 0xc0c0c0;
-        ov.desktop_format = (int) (lfb_random(&seed) % 4);
-        ov.desktop_tiled  = !(lfb_random(&seed) % 3);
-        ov.desktop_addr   = lfb_random(&seed) % (FB_SIZE / 2);
-        ov.desktop_pitch  = ov.desktop_tiled ? (uint32_t) (1 + lfb_random(&seed) % 8) * 4096 : (uint32_t) (64 + lfb_random(&seed) % 4096);
-        ov.desktop_row    = (int) (lfb_random(&seed) % 600);
+        ov.desktop.format = (int) (lfb_random(&seed) % 4);
+        ov.desktop.tiled  = !(lfb_random(&seed) % 3);
+        ov.desktop.addr   = lfb_random(&seed) % (FB_SIZE / 2);
+        ov.desktop.pitch  = ov.desktop.tiled ? (uint32_t) (1 + lfb_random(&seed) % 8) * 4096 : (uint32_t) (64 + lfb_random(&seed) % 4096);
+        ov.desktop.row    = (int) (lfb_random(&seed) % 600);
         for (int k = 0; k < LINE; k++)
             line[k] = expected[k] = lfb_random(&seed);
         for (int i = 0; i < ov.width; i++) {
@@ -2105,7 +2180,7 @@ check_banshee_overlay(voodoo_t *voodoo)
         for (int k = 0; k < LINE; k++)
             if (line[k] != expected[k]) {
                 fprintf(stderr, "banshee overlay case %d: format %d%s, key %d on %d bpp desktop: pixel %d is %08x, expected %08x\n", n, ov.format,
-                        ov.tiled ? " tiled" : "", ov.key, ov.desktop_format, k, line[k], expected[k]);
+                        ov.tiled ? " tiled" : "", ov.key, ov.desktop.format, k, line[k], expected[k]);
                 failures++;
                 break;
             }
@@ -2157,8 +2232,8 @@ check_banshee_overlay(voodoo_t *voodoo)
         ov.width          = 1;
         ov.dudx           = 1u << 20;
         ov.key            = 1;
-        ov.desktop_format = depth;
-        ov.desktop_pitch  = 1024;
+        ov.desktop.format = depth;
+        ov.desktop.pitch  = 1024;
         ov.key_min = ov.key_max = (depth == 1) ? 0xf800 : 0xff0000;
         if (depth == 1)
             voodoo->fb_mem[1] = 0xf8;
@@ -2711,6 +2786,7 @@ main(int argc, char **argv)
     if (!host) { /* in memory, whatever the renderer */
         check_voodoo_scanout(voodoo);
         check_banshee_cursor(voodoo);
+        check_banshee_desktop(voodoo);
         check_banshee_overlay(voodoo);
         banshee_2d_begin(voodoo, NULL);
         check_banshee_source_key(voodoo);
