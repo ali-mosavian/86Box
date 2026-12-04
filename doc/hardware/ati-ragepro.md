@@ -37,6 +37,12 @@ buffer offset on a copy too, not only on register runs: each dword goes
 to, or comes from, the same four bytes (PRG-215R3 8.10.2, RRG-G03300
 6-12). The move is shared with the Rage 128 (vid_ati_bm.c).
 
+The I2C engine is the Rage 128's, shared (vid_ati_i2c.c). Bytes go out
+from its FIFO's read pointer and come in at its write pointer, as the
+Rage 128's Multimedia Registers describe the buffer; no Rage Pro document
+gives one. ATI's drivers reset the FIFO before each transfer, so they
+see the same either way.
+
 ## Triangle states without a measurement
 
 No driver trace or card capture shows these. What the emulator does, and

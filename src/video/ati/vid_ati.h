@@ -133,6 +133,30 @@ typedef struct ati_bm_t {
    hold. */
 void ati_bm_move(const ati_bm_t *bm, int to_fb, uint32_t fb, uint32_t sys, uint32_t count, int hold);
 
+/* vid_ati_i2c.c: the I2C engine's buffer and transfers. All zero: an empty
+   buffer and no slave held. */
+#define ATI_I2C_BUF_SIZE 16
+
+typedef struct ati_i2c_t {
+    uint8_t buf[ATI_I2C_BUF_SIZE];
+    uint8_t rptr;    /* where the next byte read or sent comes from */
+    uint8_t wptr;    /* where the next byte written or received goes */
+    uint8_t slave;   /* the 7-bit address of the slave held */
+    void   *held_on; /* the bus it is held on; NULL: none */
+} ati_i2c_t;
+
+/* The slave released and the buffer emptied. */
+void    ati_i2c_reset(ati_i2c_t *i2c);
+void    ati_i2c_push(ati_i2c_t *i2c, uint8_t b);
+uint8_t ati_i2c_pop(ati_i2c_t *i2c);
+/* A stop to the slave held, if any. */
+void ati_i2c_release(ati_i2c_t *i2c);
+/* A transfer on bus: naddr address bytes, then ndata data bytes sent or,
+   with receive, received; start before, stop after. 1 when it ends done, 0
+   when a byte is not acknowledged. */
+int ati_i2c_transfer(ati_i2c_t *i2c, void *bus, int start, int stop, int receive, unsigned int naddr,
+                     unsigned int ndata);
+
 /* vid_ati_vram.c: the pages of len bytes at addr of video memory changed
    for the display. */
 void ati_mark_changed(struct svga_t *svga, uint32_t vram_mask, uint32_t addr, uint32_t len);
