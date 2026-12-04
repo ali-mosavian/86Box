@@ -2624,6 +2624,35 @@ test_yuv_matrix(gfx3d_renderer_t *gpu)
     check_on_device(gpu, "yuv of a matrix", &st, NULL, 1);
 }
 
+/* Buffers of every other row, as each card of a Voodoo 2 pair keeps its rows, at 16 and 32 bits: the device refuses
+   them, and the renderer draws them in memory as software does. */
+static void
+test_interleaved_rows(gfx3d_renderer_t *gpu)
+{
+    gfx3d_state_t st;
+
+    for (int f = 0; f < 2; f++) {
+        gfx3d_transfers_t before;
+
+        reset_memory();
+        target(&st, f ? GFX3D_FMT_ARGB8888 : GFX3D_FMT_RGB565);
+        st.depth_test                   = 1;
+        st.depth_write                  = 1;
+        st.depth_func                   = GFX3D_CMP_LESS;
+        st.dither                       = GFX3D_DITHER_FULL_RANGE;
+        st.color_buffer.log2_interleave = 1;
+        st.depth_buffer.log2_interleave = 1;
+        st.color_buffer.phase           = 1;
+        st.depth_buffer.phase           = 1;
+        before                          = gfx3d_transfers(gpu);
+        check(gpu, "every other row", &st, NULL, 0);
+        if (gfx3d_transfers(gpu).draws != before.draws) {
+            fprintf(stderr, "every other row: drawn by the device\n");
+            failures++;
+        }
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -3335,6 +3364,7 @@ main(int argc, char **argv)
     test_selected_copy_lands(gpu, backend);
     test_fill_other_memory(gpu);
     test_yuv_matrix(gpu);
+    test_interleaved_rows(gpu);
     gfx3d_renderer_close(gpu);
     test_refused_draws_land_in_memory(backend);
     test_paged_memory(backend);

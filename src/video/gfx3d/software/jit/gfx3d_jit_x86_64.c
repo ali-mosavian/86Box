@@ -139,8 +139,10 @@ emit_row_range(x64_t *a, const gfx3d_buffer_t *b, unsigned int bytes, int dst, i
                size_t *fallback)
 {
     x64_mov_rr(a, 0, X64_RCX, X64_RAX); /* y, zero-extended */
+    if (b->log2_interleave)
+        x64_shr(a, 0, X64_RCX, (uint8_t) b->log2_interleave); /* the buffer's own row */
     if (b->layout == GFX3D_LAYOUT_TILES) {
-        x64_mov_rr(a, 0, X64_RDX, X64_RAX);
+        x64_mov_rr(a, 0, X64_RDX, X64_RCX);
         x64_shr(a, 0, X64_RCX, (uint8_t) b->log2_tile_height);
         x64_alu_ri(a, X64_AND, 0, X64_RDX, (int32_t) ((1u << b->log2_tile_height) - 1));
         x64_shl(a, 1, X64_RDX, (uint8_t) b->log2_tile_width);

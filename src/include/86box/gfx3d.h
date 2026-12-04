@@ -539,7 +539,10 @@ gfx3d_morton_index(gfx3d_layout_t layout, uint32_t x, uint32_t y, unsigned int l
 
 /* Where a buffer keeps its pixels, as its layout says: rows pitch bytes apart; tiles of 2^log2_tile_width bytes by
    2^log2_tile_height rows side by side along bands of rows, the bands pitch bytes apart, a tile row holding whole
-   pixels; or a Morton order of 2^log2_width x 2^log2_height pixels. */
+   pixels; or a Morton order of 2^log2_width x 2^log2_height pixels. In rows or tiles a buffer may hold every
+   2^log2_interleave-th row alone, as each of two cards drawing alternate rows keeps them: rows y with
+   (y & (2^log2_interleave - 1)) == phase, row y as its own row y >> log2_interleave. Draws and fills leave out the
+   rows their buffers do not hold; a blit's buffers and a compose layer's source hold every row. */
 typedef struct gfx3d_buffer_t {
     uint32_t       offset; /* bytes of pixel (0, 0) */
     uint32_t       pitch;  /* bytes */
@@ -551,18 +554,29 @@ typedef struct gfx3d_buffer_t {
     /* the memory the buffer lies in; NULL: the memory drawn to. A draw to a buffer in other memory is drawn at once,
        on the caller's thread, by the interpreter. */
     const gfx3d_memory_t *memory;
+    unsigned int          log2_interleave; /* 0: every row */
+    unsigned int          phase;
 } gfx3d_buffer_t;
 
-/* Byte address of pixel (x, y), bytes wide, of a buffer stored in rows or tiles, not in a Morton order. */
+/* Whether a buffer holds row y. */
+static inline int
+gfx3d_buffer_holds_row(const gfx3d_buffer_t *b, int y)
+{
+    return ((uint32_t) y & ((1u << b->log2_interleave) - 1)) == b->phase;
+}
+
+/* Byte address of pixel (x, y), bytes wide, of a buffer stored in rows or tiles, not in a Morton order; of a row the
+   buffer holds when it interleaves. */
 static inline uint32_t
 gfx3d_address_rows(const gfx3d_buffer_t *b, int x, int y, unsigned int bytes)
 {
     const uint32_t in_row = (uint32_t) x * bytes;
-    const uint32_t row    = (uint32_t) y & ((1u << b->log2_tile_height) - 1);
+    const uint32_t held   = (uint32_t) y >> b->log2_interleave;
+    const uint32_t row    = held & ((1u << b->log2_tile_height) - 1);
 
     if (b->layout != GFX3D_LAYOUT_TILES)
-        return b->offset + (uint32_t) y * b->pitch + in_row;
-    return b->offset + ((uint32_t) y >> b->log2_tile_height) * b->pitch + (row << b->log2_tile_width)
+        return b->offset + held * b->pitch + in_row;
+    return b->offset + (held >> b->log2_tile_height) * b->pitch + (row << b->log2_tile_width)
         + ((in_row >> b->log2_tile_width) << (b->log2_tile_width + b->log2_tile_height)) + (in_row & ((1u << b->log2_tile_width) - 1));
 }
 
