@@ -857,6 +857,7 @@ extern const nv_register_block_t nv3_prmfb_registers;
 /* vid_nv3_pfifo.c */
 void                             nv3_pfifo_reset(nv_t *d);
 void                             nv3_pfifo_pull(nv_t *d);
+void                             nv3_pfifo_dma_start(void *priv);
 int                              nv3_pfifo_pending(const nv_t *d);
 extern const nv_register_block_t nv3_pfifo_registers;
 extern const nv_register_block_t nv3_user_registers;
