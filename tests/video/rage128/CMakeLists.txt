@@ -38,6 +38,8 @@ set(R128_DEVICE_SOURCES
     ${R128_SRC}/video/ati/vid_ati_rage128_mem.c
     ${R128_SRC}/video/ati/vid_ati_rage128_gfx3d.c
     ${R128_SRC}/video/ati/vid_ati_idct.c
+    ${R128_SRC}/video/ati/vid_ati_lane.c
+    ${R128_SRC}/video/ati/vid_ati_vram.c
     ${R128_SRC}/device/i2c.c
     ${R128_SRC}/device/i2c_gpio.c
     ${R128_SRC}/mem/i2c_eeprom.c

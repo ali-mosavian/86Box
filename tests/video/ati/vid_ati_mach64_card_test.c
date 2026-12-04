@@ -830,7 +830,7 @@ recompiler_tests(void)
         memset(&card_host, 0, sizeof(card_host));
         card_host.board = boards[i].board;
         mach64          = boards[i].board->init(boards[i].board);
-        if (mach64->gt3d && (mach64->recompiler != MACH64_HAVE_RECOMPILER)) {
+        if (mach64->gt3d && (mach64->recompiler != ATI_HAVE_RECOMPILER)) {
             printf("FAIL %s: recompiler %d\n", boards[i].name, mach64->recompiler);
             failures++;
         }

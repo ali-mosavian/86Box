@@ -68,9 +68,8 @@
 #include "vid_ati_rage128.h"
 
 typedef struct rage128_gfx3d_t {
-    gfx3d_renderer_t *renderer;
-    gfx3d_memory_t    vram;
-    gfx3d_memory_t    arena;       /* the texture staging arena, where it is at the draw */
+    ati_lane_t     lane;        /* the renderer, and the CPU's accesses to what it holds and the color bytes drawn */
+    gfx3d_memory_t arena;       /* the texture staging arena, where it is at the draw */
     gfx3d_memory_t    color_arena; /* the staged color target, where it is at the draw */
     gfx3d_memory_t    depth_arena; /* the staged Z target, where it is at the draw */
     /* the captured state translated last, and what it became */
@@ -78,9 +77,7 @@ typedef struct rage128_gfx3d_t {
     int                    key_valid;
     int                    drawless; /* covered, and draws nothing: a destination the 3D engine does not draw */
     gfx3d_state_t          state;
-    /* the CPU's accesses to what the renderer holds, and the color bytes drawn */
-    gfx3d_guard_t *guard;
-    uint64_t       draws; /* primitives taken, for the log at close: triangles, lines and points */
+    uint64_t               draws; /* primitives taken, for the log at close: triangles, lines and points */
     uint64_t       blits; /* 2D operations taken */
     /* a draw into a staged target, whose bytes reach the guest only at the
        flush's write-back */
@@ -802,7 +799,9 @@ cylinder_wrap(const rage128_draw_state_t *ds, gfx3d_vertex_t v[3])
 static void
 mark_drawn(void *priv, uint32_t offset, uint32_t size)
 {
-    rage128_3d_mark_dirty((rage128_t *) priv, offset, size);
+    rage128_t *dev = (rage128_t *) priv;
+
+    ati_mark_changed(&dev->svga, dev->vram_mask, offset, size);
 }
 
 /* Whether the lane holds draws not yet where the guest reads them: in the
@@ -810,7 +809,7 @@ mark_drawn(void *priv, uint32_t offset, uint32_t size)
 static int
 holds(const rage128_gfx3d_t *g)
 {
-    return gfx3d_guard_holds(g->guard) || g->staged;
+    return gfx3d_guard_holds(g->lane.guard) || g->staged;
 }
 
 /* The span compiler's mode: the per-VM "recompiler" option, which the
@@ -818,14 +817,7 @@ holds(const rage128_gfx3d_t *g)
 static gfx3d_jit_mode_t
 jit_mode(const rage128_t *dev)
 {
-    const char *env = getenv("R128_JIT");
-
-    if (env && env[0]) {
-        if (!strcmp(env, "verify"))
-            return GFX3D_JIT_VERIFY;
-        return atoi(env) ? GFX3D_JIT_ON : GFX3D_JIT_OFF;
-    }
-    return dev->jit_enabled ? GFX3D_JIT_ON : GFX3D_JIT_OFF;
+    return ati_lane_jit_mode("R128_JIT", dev->jit_enabled);
 }
 
 int
@@ -848,24 +840,16 @@ rage128_gfx3d_init(rage128_t *dev)
     dev->gfx3d = NULL;
     if (!g)
         fatal("RAGE128: out of memory for the 3D engine\n");
-    g->vram.base = dev->svga.vram;
-    g->vram.size = (uint32_t) dev->vram_size;
     memset(g->white, 0xff, sizeof(g->white));
     g->white_memory.base = g->white;
     g->white_memory.size = sizeof(g->white);
-    g->renderer          = gfx3d_renderer_create(&g->vram, rage128_gpu_mode() ? GFX3D_BACKEND_AUTO : GFX3D_BACKEND_SOFTWARE);
-    if (!g->renderer)
-        fatal("RAGE128: out of memory for the 3D engine\n");
-    gfx3d_renderer_set_threads(g->renderer, dev->render_threads);
-    gfx3d_renderer_set_jit(g->renderer, jit);
     /* Two threads draw: the CCE executor, and the CPU thread when a guest
-       writes the engine registers. The guard's lock takes them through the
-       renderer one at a time, on every backend: a software batch flushed
-       from both at once waited forever for its workers. */
-    gpu      = gfx3d_renderer_backend(g->renderer) != GFX3D_BACKEND_SOFTWARE;
-    g->guard = gfx3d_guard_create(g->renderer, GFX3D_GUARD_OTHER_THREAD, mark_drawn, NULL, dev);
-    if (!g->guard)
+       writes the engine registers. */
+    if (!ati_lane_open(&g->lane, dev->svga.vram, (uint32_t) dev->vram_size,
+                       rage128_gpu_mode() ? GFX3D_BACKEND_AUTO : GFX3D_BACKEND_SOFTWARE, dev->render_threads, jit,
+                       mark_drawn, dev))
         fatal("RAGE128: out of memory for the 3D engine\n");
+    gpu            = gfx3d_renderer_backend(g->lane.renderer) != GFX3D_BACKEND_SOFTWARE;
     dev->gfx3d_gpu = gpu;
     g->batches     = gpu || ((dev->render_threads > 1) && (jit != GFX3D_JIT_VERIFY));
     dev->gfx3d     = g;
@@ -881,8 +865,7 @@ rage128_gfx3d_close(rage128_t *dev)
     rage128_gfx3d_synchronize(dev);
     rage128_log("RAGE128 gfx3d: close: draws=%llu blits=%llu\n", (unsigned long long) g->draws,
                 (unsigned long long) g->blits);
-    gfx3d_guard_close(g->guard);
-    gfx3d_renderer_close(g->renderer);
+    ati_lane_close(&g->lane);
     free(g);
     dev->gfx3d     = NULL;
     dev->gfx3d_gpu = 0;
@@ -934,7 +917,7 @@ drawn(rage128_t *dev, rage128_gfx3d_t *g, const gfx3d_state_t *st, const gfx3d_v
         ymin = (v[i].y < ymin) ? v[i].y : ymin;
         ymax = (v[i].y > ymax) ? v[i].y : ymax;
     }
-    gfx3d_guard_drew(g->guard, st, (int) floorf(ymin), (int) ceilf(ymax));
+    gfx3d_guard_drew(g->lane.guard, st, (int) floorf(ymin), (int) ceilf(ymax));
     g->staged |= (st->color_buffer.memory != NULL) || (st->depth_buffer.memory != NULL);
     atomic_store(&dev->cce_batch_pending, holds(g));
 }
@@ -947,11 +930,11 @@ draw_tri(rage128_t *dev, rage128_gfx3d_t *g, const rage128_raster_state_t *rs, c
     gfx3d_vertex_t         v[3];
 
     vertices_of(rs, vv, v);
-    gfx3d_guard_take(g->guard);
+    gfx3d_guard_take(g->lane.guard);
     arenas_at_draw(dev, g);
-    gfx3d_draw(g->renderer, st, &v[0], &v[1], &v[2], 0.5f);
+    gfx3d_draw(g->lane.renderer, st, &v[0], &v[1], &v[2], 0.5f);
     drawn(dev, g, st, v);
-    gfx3d_guard_give(g->guard);
+    gfx3d_guard_give(g->lane.guard);
 }
 
 void
@@ -1028,11 +1011,11 @@ rage128_gfx3d_line(rage128_t *dev, const rage128_raster_state_t *rs, const r3d_v
     if (g->drawless || ((a->x == b->x) && (a->y == b->y)))
         return;
     vertices_of(rs, vv, v);
-    gfx3d_guard_take(g->guard);
+    gfx3d_guard_take(g->lane.guard);
     arenas_at_draw(dev, g);
-    gfx3d_line(g->renderer, st, &v[0], &v[1], !(rs->t3d.setup_cntl & (1u << 18)), 0.5f);
+    gfx3d_line(g->lane.renderer, st, &v[0], &v[1], !(rs->t3d.setup_cntl & (1u << 18)), 0.5f);
     drawn(dev, g, st, v);
-    gfx3d_guard_give(g->guard);
+    gfx3d_guard_give(g->lane.guard);
 }
 
 void
@@ -1041,11 +1024,11 @@ rage128_gfx3d_blit(rage128_t *dev, const gfx3d_blit_t *op)
     rage128_gfx3d_t *g = (rage128_gfx3d_t *) dev->gfx3d;
 
     g->blits++;
-    gfx3d_guard_take(g->guard);
-    gfx3d_blit(g->renderer, op);
-    gfx3d_guard_blitted(g->guard, op, NULL);
+    gfx3d_guard_take(g->lane.guard);
+    gfx3d_blit(g->lane.renderer, op);
+    gfx3d_guard_blitted(g->lane.guard, op, NULL);
     atomic_store(&dev->cce_batch_pending, holds(g));
-    gfx3d_guard_give(g->guard);
+    gfx3d_guard_give(g->lane.guard);
 }
 
 void
@@ -1055,11 +1038,11 @@ rage128_gfx3d_blit_line(rage128_t *dev, const gfx3d_blit_t *op, const gfx3d_line
     rage128_gfx3d_t *g = (rage128_gfx3d_t *) dev->gfx3d;
 
     g->blits++;
-    gfx3d_guard_take(g->guard);
-    gfx3d_blit_line(g->renderer, op, walk, pattern);
-    gfx3d_guard_blitted(g->guard, op, walk);
+    gfx3d_guard_take(g->lane.guard);
+    gfx3d_blit_line(g->lane.renderer, op, walk, pattern);
+    gfx3d_guard_blitted(g->lane.guard, op, walk);
     atomic_store(&dev->cce_batch_pending, holds(g));
-    gfx3d_guard_give(g->guard);
+    gfx3d_guard_give(g->lane.guard);
 }
 
 int
@@ -1085,7 +1068,7 @@ rage128_gfx3d_synchronize(rage128_t *dev)
 
     if (!g || !holds(g))
         return;
-    gfx3d_guard_synchronize(g->guard);
+    gfx3d_guard_synchronize(g->lane.guard);
     g->staged = 0; /* the flush that runs this writes the staged targets back next */
 }
 
@@ -1095,7 +1078,7 @@ rage128_gfx3d_cpu_access(rage128_t *dev, uint32_t offset, uint32_t size)
     rage128_gfx3d_t *g = (rage128_gfx3d_t *) dev->gfx3d;
 
     if (g)
-        gfx3d_guard_cpu_access(g->guard, offset, size);
+        ati_lane_access(&g->lane, offset, size);
 }
 
 /* While the lane holds draws every store is told: not only one into
@@ -1109,7 +1092,7 @@ rage128_gfx3d_cpu_written(rage128_t *dev, uint32_t offset, uint32_t size)
     rage128_gfx3d_t *g = (rage128_gfx3d_t *) dev->gfx3d;
 
     if (g)
-        gfx3d_guard_cpu_written(g->guard, offset, size);
+        ati_lane_written(&g->lane, offset, size);
 }
 
 #ifdef REG_HARNESS
@@ -1137,6 +1120,6 @@ rage128_harness_gfx3d_guard(rage128_t *dev)
 {
     const rage128_gfx3d_t *g = (const rage128_gfx3d_t *) dev->gfx3d;
 
-    return g ? g->guard : NULL;
+    return g ? g->lane.guard : NULL;
 }
 #endif

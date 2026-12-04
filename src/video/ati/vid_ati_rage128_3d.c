@@ -406,27 +406,6 @@ r3d_decode_vertex(uint32_t fmt, const uint32_t *d, r3d_vtx_t *v)
         v->rhw2 = v->rhw;
 }
 
-/* Mark the VRAM pages of [addr, addr + len) changed for the display.
-   Runs on the lane's threads and the CCE thread without a lock: every writer stores the same value, and the
-   only read-modify-write from another thread (the decrement in
-   svga_poll) can at worst lose one mark until the page is written again.
-   The stores are relaxed atomics, plain byte stores on every host, so
-   two of these writers on one page are not a data race. */
-void
-rage128_3d_mark_dirty(rage128_t *dev, uint32_t addr, uint32_t len)
-{
-    svga_t *svga = &dev->svga;
-    uint8_t v    = (uint8_t) svga->monitor->mon_changeframecount;
-
-    /* Step by length and mask each address, so a run that wraps past
-       the end of VRAM marks the pages it really touches. */
-    for (uint32_t o = 0; o < len; o += 0x1000u)
-        __atomic_store_n(&svga->changedvram[((addr + o) & dev->vram_mask) >> 12], v,
-                         __ATOMIC_RELAXED);
-    __atomic_store_n(&svga->changedvram[((addr + len - 1u) & dev->vram_mask) >> 12], v,
-                     __ATOMIC_RELAXED);
-}
-
 /* 16 bpp direct color to ARGB8888 for datatypes 3 (aRGB 1555), 4 (RGB
    565) and 15 (aRGB 4444) (RRG: DP_DATATYPE, p. 3-168 / PDF 186). Each
    channel is widened by a plain shift, low bits zero; the guides do not

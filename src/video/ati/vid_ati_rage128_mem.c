@@ -149,14 +149,7 @@ r128_card_write_block(rage128_t *dev, uint32_t vm, const uint8_t *src, uint32_t 
             loc = R128_CARD_AGP_HALF - (vm & (R128_CARD_AGP_HALF - 1u));
         for (uint32_t o = 0; o < loc; o++)
             svga->vram[(vm + o) & dev->vram_mask] = src[o];
-        /* Mark every touched 4 KB page changed so the display redraws
-           it. The loop counts by length and masks each page address: a
-           run that wraps through vram_mask has a masked end below its
-           masked start, and a loop bounded by those two addresses would
-           mark nothing. */
-        for (uint32_t o = 0; o < loc; o += 0x1000u)
-            svga->changedvram[((vm + o) & dev->vram_mask) >> 12] = svga->monitor->mon_changeframecount;
-        svga->changedvram[((vm + loc - 1u) & dev->vram_mask) >> 12] = svga->monitor->mon_changeframecount;
+        ati_mark_changed(svga, dev->vram_mask, vm, loc);
         rage128_vram_written(dev, vm & dev->vram_mask, loc);
         if (loc == len)
             return 1;

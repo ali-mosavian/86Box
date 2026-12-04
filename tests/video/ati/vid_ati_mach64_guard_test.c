@@ -80,25 +80,10 @@ landed(mach64_t *m, uint32_t addr)
 
 static mach64_t *the_card;
 
-/* The card, as its reset leaves it but for a state to draw with and the ground in its memory. One is made: a host GPU
-   takes long to start. */
+/* The card as its reset leaves it but for a state to draw with and the ground in its memory. */
 static mach64_t *
-card(void)
+ready(mach64_t *m)
 {
-    mach64_t *m = the_card;
-
-    if (m) {
-        drain(m);
-        mach64_reset(m);
-        card_host.agp_plain = 0;
-        card_host.agp_shift = 0;
-    } else {
-        memset(&card_host, 0, sizeof(card_host));
-        card_host.board          = &mach64ragepro_device;
-        card_host.render_threads = 4;
-        m                        = mach64ragepro_device.init(&mach64ragepro_device);
-        the_card                 = m;
-    }
     for (uint32_t i = 0; i < m->svga.vram_max; i += 2) {
         const uint16_t ground = GROUND;
 
@@ -118,6 +103,37 @@ card(void)
     reg(m, 0x374, 0);                        /* TEX_CNTL */
     reg(m, 0x370, 0x03333333u);              /* TEX_SIZE_PITCH: 8x8 */
     return m;
+}
+
+/* A card of memory MB, 0 for the board's default, made ready. */
+static mach64_t *
+new_card(int memory)
+{
+    mach64_t *m;
+
+    memset(&card_host, 0, sizeof(card_host));
+    card_host.board          = &mach64ragepro_device;
+    card_host.render_threads = 4;
+    card_host.memory         = memory;
+    m                        = mach64ragepro_device.init(&mach64ragepro_device);
+    return ready(m);
+}
+
+/* The card of the board's default memory. One is made: a host GPU takes long to start. */
+static mach64_t *
+card(void)
+{
+    mach64_t *m = the_card;
+
+    if (!m) {
+        the_card = new_card(0);
+        return the_card;
+    }
+    drain(m);
+    mach64_reset(m);
+    card_host.agp_plain = 0;
+    card_host.agp_shift = 0;
+    return ready(m);
 }
 
 static uint32_t
@@ -383,6 +399,21 @@ bm_to_host(mach64_t *m)
     descriptor(m, 0);
     mach64_ragepro_gui_copy(m, 1);
     return block_word();
+}
+
+/* A copy to the host of 8 bytes from 2 before the end of video memory, which wrap to its start, the square's. The copy
+   keeps the source's byte offset: the bytes go to BLOCK + 2 on, video memory's first word to BLOCK + 4. */
+static uint32_t
+bm_to_host_wrapping(mach64_t *m)
+{
+    const uint32_t d[4] = { m->vram_mask - 1, BLOCK, 8u | (1u << 31), 0 };
+    uint16_t       v;
+
+    memcpy(card_host.system_memory + TABLE, d, sizeof(d));
+    m->rp.gui_table = TABLE;
+    mach64_ragepro_gui_copy(m, 1);
+    memcpy(&v, card_host.system_memory + BLOCK + 4, 2);
+    return v;
 }
 
 static uint32_t
@@ -706,6 +737,7 @@ static const struct {
     { "small aperture word read",                 small_read_w,        WHITE      },
     { "small aperture dword read",                small_read_l,        0xffffffff },
     { "bus master copy to the host",              bm_to_host,          WHITE      },
+    { "bus master copy to the host, wrapping",    bm_to_host_wrapping, WHITE      },
     { "bus master system transfer to the host",   bm_system,           WHITE      },
     { "2D fill",                                  engine_fill,         INK        },
     { "2D line",                                  engine_line,         INK        },
@@ -836,6 +868,33 @@ texture_store_tests(void)
             printf("%s, a texture: ", stores[i].what);
         check("the square after it", landed(m, 16 * PITCH + row * 2), stores[i].want);
     }
+}
+
+/* A texture at the start of video memory, stored to by a bus master copy that wraps there from the end of it. A board
+   of 4 MB: on one of 8 the bus master's register window is at the end. */
+static void
+wrapping_texture_store_tests(void)
+{
+    mach64_t *m = new_card(4);
+    uint32_t  d[4];
+
+    memset(m->svga.vram, 0xff, 0x80);
+    reg(m, 0x100, ((64u / 8) << 22) | (OTHER >> 3)); /* DST_OFF_PITCH */
+    textured(m, 0, 0);
+    square(m, 0);
+    wait_idle(m, 1);
+    d[0] = m->vram_mask - 1; /* 2 bytes before the end, as the source's offset, BLOCK + 2, has it */
+    d[1] = BLOCK + 2;
+    d[2] = 8u | (1u << 31);
+    d[3] = 0;
+    memcpy(card_host.system_memory + TABLE, d, sizeof(d));
+    memset(card_host.system_memory + BLOCK, 0, 16);
+    m->rp.gui_table = TABLE;
+    mach64_ragepro_gui_copy(m, 0);
+    square(m, 16);
+    check("the square before a store that wraps to its texture", landed(m, OTHER), WHITE);
+    check("the square after it", landed(m, OTHER + 16 * PITCH), 0);
+    mach64ragepro_device.close(m);
 }
 
 /* The same of AGP memory, which the card does not see stored to. */
@@ -976,6 +1035,7 @@ main(void)
     codebook_tests();
     concurrent_tests();
     mach64ragepro_device.close(the_card);
+    wrapping_texture_store_tests();
     printf("Mach64 guard: %s\n", failures ? "checks failed" : "all checks passed");
     return failures ? 1 : 0;
 }
