@@ -22,7 +22,8 @@
 #                       names.
 #          MODE chip counts, in the chip code under CHIP_DIRS:
 #            host       a host graphics API or a gfx3d internal header;
-#            stores     a store into video memory.
+#            stores     a store into video memory, its index holding
+#                       at most one level of parentheses.
 #
 #          A table row is "kind path count", or "untested name". Each
 #          count must equal what is found, so a rise fails and a fall
@@ -112,7 +113,7 @@ function(boundary_stores path out)
     boundary_read("${path}" text)
     boundary_uncomment("${text}" text)
     boundary_lines("${text}"
-        "([^A-Za-z0-9_](vram|fb_mem)\\([^)]*\\)[ \t]*([-+*/|&^]|<<|>>)?=[^=]|mem(cpy|set|move)[ \t]*\\([^,]*[^A-Za-z0-9_](vram|fb_mem)[^A-Za-z0-9_])"
+        "([^A-Za-z0-9_](vram|fb_mem)\\(([^()]|\\([^()]*\\))*\\)[ \t]*([-+*/|&^]|<<|>>)?=[^=]|mem(cpy|set|move)[ \t]*\\([^,]*[^A-Za-z0-9_](vram|fb_mem)[^A-Za-z0-9_])"
         n)
     set(${out} ${n} PARENT_SCOPE)
 endfunction()

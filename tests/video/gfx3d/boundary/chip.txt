@@ -1,0 +1,4 @@
+# Gfx3D.Boundary.Chip: what the chip mode finds in boundary/chip/stores.c.
+
+host      chip/stores.c  1
+stores    chip/stores.c  5

@@ -65,3 +65,6 @@ add_test(NAME Gfx3D.Backends COMMAND ${CMAKE_COMMAND} "-DTESTED=${gfx3d_tested}"
 # gfx3d names no chip, and models every rule it has, as far as its table allows
 add_test(NAME Gfx3D.Boundary COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DMODE=gfx3d
          -DTABLE=${CMAKE_CURRENT_SOURCE_DIR}/gfx3d_boundary.txt -P ${CMAKE_CURRENT_SOURCE_DIR}/gfx3d_boundary.cmake)
+# the chip mode, on a file of what it counts and what it must not
+add_test(NAME Gfx3D.Boundary.Chip COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR}/boundary -DMODE=chip
+         -DCHIP_DIRS=chip -DTABLE=${CMAKE_CURRENT_SOURCE_DIR}/boundary/chip.txt -P ${CMAKE_CURRENT_SOURCE_DIR}/gfx3d_boundary.cmake)
