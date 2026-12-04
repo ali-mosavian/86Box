@@ -327,7 +327,7 @@ static const device_config_t mach64ragepro_config[] = {
         },
         .bios           = { { 0 } }
     },
-    MACH64_RECOMPILER_CONFIG
+    ATI_RECOMPILER_CONFIG
     {
         .name           = "render_threads",
         .description    = "Render threads",
@@ -402,7 +402,7 @@ static const device_config_t mach64ragepro_pci_config[] = {
         },
         .bios           = { { 0 } }
     },
-    MACH64_RECOMPILER_CONFIG
+    ATI_RECOMPILER_CONFIG
     {
         .name           = "render_threads",
         .description    = "Render threads",
@@ -440,7 +440,7 @@ static const device_config_t mach64ragepro_onboard_config[] = {
         },
         .bios           = { { 0 } }
     },
-    MACH64_RECOMPILER_CONFIG
+    ATI_RECOMPILER_CONFIG
     {
         .name           = "render_threads",
         .description    = "Render threads",

@@ -129,8 +129,8 @@ mach64_ragepro_bm_gui_dword(mach64_t *mach64, uint32_t target, uint32_t val)
         /* A run into the frame buffer. */
         target &= mach64->vram_mask & ~3;
         mach64_vram_access(mach64, target, 4);
-        *(uint32_t *) &svga->vram[target]   = val;
-        svga->changedvram[target >> 12]     = svga->monitor->mon_changeframecount;
+        *(uint32_t *) &svga->vram[target] = val;
+        ati_mark_changed(svga, mach64->vram_mask, target, 4);
         mach64_vram_written(mach64, target, 4);
         return;
     }
@@ -302,12 +302,9 @@ mach64_ragepro_bm_copy(mach64_t *mach64, int to_host)
         fb = (fb & ~3) | (sys & 3);
         dma_bm_read(sys, buf, count, 1);
         mach64_vram_access(mach64, fb, count);
-        for (uint32_t i = 0; i < count; i++) {
-            uint32_t a = (fb + i) & mach64->vram_mask;
-
-            svga->vram[a]              = buf[i];
-            svga->changedvram[a >> 12] = svga->monitor->mon_changeframecount;
-        }
+        for (uint32_t i = 0; i < count; i++)
+            svga->vram[(fb + i) & mach64->vram_mask] = buf[i];
+        ati_mark_changed(svga, mach64->vram_mask, fb, count);
         mach64_vram_written(mach64, fb, count);
     }
 }

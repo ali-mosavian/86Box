@@ -1736,15 +1736,6 @@ extern _Atomic(void (*)(rage128_t *dev, struct rage128_span_stage *st)) rage128_
 extern atomic_int rage128_harness_take_nomem;
 #endif
 
-/* Whether gfx3d compiles spans on this host (its CMakeLists.txt builds a
-   span compiler for x86-64 and arm64), so the "recompiler" option is
-   offered on exactly the hosts that can act on it. */
-#if defined(__aarch64__) || defined(_M_ARM64) || defined(__x86_64__) || defined(_M_X64)
-#    define R128_HAVE_RECOMPILER 1
-#else
-#    define R128_HAVE_RECOMPILER 0
-#endif
-
 /* Legacy VGA passthrough (vid_ati_rage128_vga.c). */
 extern uint8_t rage128_vga_in(uint16_t addr, void *priv);
 extern void    rage128_vga_out(uint16_t addr, uint8_t val, void *priv);
@@ -2149,10 +2140,6 @@ extern uint32_t r3d_level_pitch_b(uint32_t dt, uint32_t lw);
    interpolant o moved by its period p where the triangle crosses the seam. */
 extern void r3d_cyl_wrap(float u0, float u1, float u2, float p0, float p1, float p2, float *o0, float *o1, float *o2);
 
-/* Mark the VRAM pages of [addr, addr + len) changed for the display; safe
-   from any thread. */
-extern void rage128_3d_mark_dirty(rage128_t *dev, uint32_t addr, uint32_t len);
-
 /* A vertex's window position in subpixel units of the draw's subpixel
    format: snapped, then moved by the window offset. */
 extern void rage128_3d_position(const rage128_draw_state_t *state, const r3d_vtx_t *v, int32_t *x, int32_t *y);
@@ -2238,15 +2225,11 @@ rage128_vram_reads(rage128_t *dev, uint32_t addr, uint32_t len)
    other than the gfx3d lane; called after the store, from any thread. The
    lane on a host GPU takes them in (rage128_gfx3d_cpu_written). len wraps
    through vram_mask, as the changedvram walks do; a store that wraps
-   tells the lane all of VRAM. */
+   tells the lane all of VRAM (ati_lane_written). */
 static inline void
 rage128_vram_written(rage128_t *dev, uint32_t lo, uint32_t len)
 {
-    if (!dev->gfx3d_gpu)
-        return;
-    if ((uint64_t) lo + len > (uint64_t) dev->vram_size)
-        rage128_gfx3d_cpu_written(dev, 0, (uint32_t) dev->vram_size);
-    else
+    if (dev->gfx3d_gpu)
         rage128_gfx3d_cpu_written(dev, lo, len);
 }
 

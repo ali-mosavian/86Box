@@ -17,6 +17,9 @@
 #define VIDEO_ATI_H
 
 #include <stdint.h>
+#include <86box/gfx3d.h>
+
+struct svga_t;
 
 /* vid_ati_idct.c: the MPEG-2 IDCT and the DVD decoder's authentication
    port, the Rage XL's and the Rage 128's. */
@@ -34,8 +37,8 @@ typedef enum ati_mia_state_t {
 
 typedef struct ati_mia_t {
     ati_mia_state_t state;
-    int             reset_armed;   /* 4 written to STATUS: a 0 next resets the port */
-    uint32_t        seq;           /* the challenges' counter, 0 at power-on */
+    int             reset_armed; /* 4 written to STATUS: a 0 next resets the port */
+    uint32_t        seq;         /* the challenges' counter, 0 at power-on */
     uint32_t        challenge;
     uint32_t        response;      /* the host's response to the challenge */
     uint32_t        host_response; /* H of the host's key */
@@ -59,5 +62,60 @@ ati_mia_armed(const ati_mia_t *mia)
 {
     return mia->state == ATI_MIA_ARMED;
 }
+
+/* vid_ati_lane.c: the lane the engines draw through gfx3d with. */
+
+/* Whether gfx3d compiles spans on this host (a span compiler for x86-64 and
+   arm64), so the 3D boards offer their "recompiler" option on exactly the
+   hosts that can act on it. */
+#if defined(__aarch64__) || defined(_M_ARM64) || defined(__x86_64__) || defined(_M_X64)
+#    define ATI_HAVE_RECOMPILER 1
+/* clang-format off */
+#    define ATI_RECOMPILER_CONFIG          \
+    {                                      \
+        .name           = "recompiler",    \
+        .description    = "Dynamic recompiler", \
+        .type           = CONFIG_BINARY,   \
+        .default_string = NULL,            \
+        .default_int    = 1,               \
+        .file_filter    = NULL,            \
+        .spinner        = { 0 },           \
+        .selection      = { { 0 } },       \
+        .bios           = { { 0 } }        \
+    },
+/* clang-format on */
+#else
+#    define ATI_HAVE_RECOMPILER 0
+#    define ATI_RECOMPILER_CONFIG
+#endif
+
+/* A renderer over video memory, and the guard of the CPU's accesses to what
+   it holds back. */
+typedef struct ati_lane_t {
+    gfx3d_memory_t    vram;
+    gfx3d_renderer_t *renderer;
+    gfx3d_guard_t    *guard;
+} ati_lane_t;
+
+/* The span compiler's mode: the VM's "recompiler" option, which the
+   environment variable env (0, 1 or "verify"), a developer's switch,
+   overrides. */
+gfx3d_jit_mode_t ati_lane_jit_mode(const char *env, int recompiler);
+
+/* Opens the lane over size bytes of vram on backend, drawing on threads with
+   jit; the guard tells drawn(priv) the colour bytes drawn. 0 without
+   memory. */
+int  ati_lane_open(ati_lane_t *lane, uint8_t *vram, uint32_t size, gfx3d_backend_t backend, int threads,
+                   gfx3d_jit_mode_t jit, gfx3d_drawn_t drawn, void *priv);
+void ati_lane_close(ati_lane_t *lane);
+
+/* Before the CPU reads or writes size bytes at addr of video memory, and
+   after it wrote them. */
+void ati_lane_access(ati_lane_t *lane, uint32_t addr, uint32_t size);
+void ati_lane_written(ati_lane_t *lane, uint32_t addr, uint32_t size);
+
+/* vid_ati_vram.c: the pages of len bytes at addr of video memory changed
+   for the display. */
+void ati_mark_changed(struct svga_t *svga, uint32_t vram_mask, uint32_t addr, uint32_t len);
 
 #endif /*VIDEO_ATI_H*/

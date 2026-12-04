@@ -29,11 +29,9 @@
 #define AGP_WINDOW     (1u << 28) /* bytes after AGP_BASE a texture is looked for in */
 
 struct mach64_gfx3d_t {
-    gfx3d_memory_t    vram;
-    gfx3d_renderer_t *renderer;
-    gfx3d_guard_t    *guard;     /* the accesses to video memory triangles may be held over */
-    int               batches;   /* triangles wait to be drawn by threads, and read their textures then */
-    uint64_t          triangles; /* drawn */
+    ati_lane_t lane;
+    int        batches;   /* triangles wait to be drawn by threads, and read their textures then */
+    uint64_t   triangles; /* drawn */
 
     /* The window at AGP_BASE as the GART maps it: a page is where its bytes are, from the start of the guest's memory.
        A page is set before the draws that read it. */
@@ -58,26 +56,16 @@ backend_named(void)
 gfx3d_jit_mode_t
 mach64_gfx3d_jit_mode(const mach64_t *mach64)
 {
-    const char *env = getenv("MACH64_JIT");
-
-    if (env && env[0]) {
-        if (!strcmp(env, "verify"))
-            return GFX3D_JIT_VERIFY;
-        return atoi(env) ? GFX3D_JIT_ON : GFX3D_JIT_OFF;
-    }
-    return mach64->recompiler ? GFX3D_JIT_ON : GFX3D_JIT_OFF;
+    return ati_lane_jit_mode("MACH64_JIT", mach64->recompiler);
 }
 
 /* The guard tells colour bytes drawn, now in video memory: their pages changed for the display. */
 static void
 mark_drawn(void *priv, uint32_t offset, uint32_t size)
 {
-    const mach64_t *mach64 = (const mach64_t *) priv;
-    const uint64_t  end    = (uint64_t) offset + size;
-    const uint32_t  last   = ((end > mach64->vram_mask) ? mach64->vram_mask : (uint32_t) (end - 1)) >> 12;
+    mach64_t *mach64 = (mach64_t *) priv;
 
-    for (uint32_t page = offset >> 12; page <= last; page++)
-        mach64->svga.changedvram[page] = mach64->svga.monitor->mon_changeframecount;
+    ati_mark_changed(&mach64->svga, mach64->vram_mask, offset, size);
 }
 
 mach64_gfx3d_t *
@@ -86,20 +74,12 @@ mach64_gfx3d_init(mach64_t *mach64)
     const gfx3d_jit_mode_t jit = mach64_gfx3d_jit_mode(mach64);
     mach64_gfx3d_t        *g;
     g = (mach64_gfx3d_t *) calloc(1, sizeof(mach64_gfx3d_t));
-    if (!g)
-        fatal("Mach64: out of memory for the 3D engine\n");
-    g->vram.base = mach64->svga.vram;
-    g->vram.size = mach64->vram_mask + 1;
-    g->renderer  = gfx3d_renderer_create(&g->vram, gfx3d_backend_named(backend_named()));
-    if (g->renderer)
-        g->guard = gfx3d_guard_create(g->renderer, GFX3D_GUARD_OTHER_THREAD, mark_drawn, NULL, mach64);
-    if (!g->guard)
+    if (!g || !ati_lane_open(&g->lane, mach64->svga.vram, mach64->vram_mask + 1, gfx3d_backend_named(backend_named()),
+                             mach64->render_threads, jit, mark_drawn, mach64))
         fatal("Mach64: out of memory for the 3D engine\n");
     /* GFX3D_JIT_VERIFY draws on one thread, as it is drawn */
-    g->batches = (gfx3d_renderer_backend(g->renderer) == GFX3D_BACKEND_SOFTWARE) && (mach64->render_threads > 1) && (jit != GFX3D_JIT_VERIFY);
-    gfx3d_renderer_set_threads(g->renderer, mach64->render_threads);
-    gfx3d_renderer_set_jit(g->renderer, jit);
-    gfx3d_renderer_set_coverage(g->renderer, 1);
+    g->batches = (gfx3d_renderer_backend(g->lane.renderer) == GFX3D_BACKEND_SOFTWARE) && (mach64->render_threads > 1) && (jit != GFX3D_JIT_VERIFY);
+    gfx3d_renderer_set_coverage(g->lane.renderer, 1);
     return g;
 }
 
@@ -109,8 +89,7 @@ mach64_gfx3d_close(mach64_gfx3d_t *g)
     if (!g)
         return;
     mach64_gfx3d_synchronize(g);
-    gfx3d_guard_close(g->guard);
-    gfx3d_renderer_close(g->renderer);
+    ati_lane_close(&g->lane);
     free(g->agp_pages);
     free(g->copy.base);
     free(g);
@@ -213,7 +192,7 @@ mach64_gfx3d_agp(mach64_gfx3d_t *g, uint32_t base, const uint32_t *size, gfx3d_t
 void
 mach64_gfx3d_synchronize(mach64_gfx3d_t *g)
 {
-    gfx3d_guard_synchronize(g->guard);
+    gfx3d_guard_synchronize(g->lane.guard);
 }
 
 void
@@ -223,35 +202,22 @@ mach64_gfx3d_idle(mach64_gfx3d_t *g)
         mach64_gfx3d_synchronize(g);
 }
 
-/* Wraps at the end of video memory: all of it. */
-static int
-wraps(const mach64_gfx3d_t *g, uint32_t addr, uint32_t size)
-{
-    return ((uint64_t) addr + size) > g->vram.size;
-}
-
 void
 mach64_gfx3d_access(mach64_gfx3d_t *g, uint32_t addr, uint32_t size)
 {
-    if (wraps(g, addr, size))
-        gfx3d_guard_cpu_access(g->guard, 0, g->vram.size);
-    else
-        gfx3d_guard_cpu_access(g->guard, addr, size);
+    ati_lane_access(&g->lane, addr, size);
 }
 
 void
 mach64_gfx3d_written(mach64_gfx3d_t *g, uint32_t addr, uint32_t size)
 {
-    if (wraps(g, addr, size))
-        gfx3d_guard_cpu_written(g->guard, 0, g->vram.size);
-    else
-        gfx3d_guard_cpu_written(g->guard, addr, size);
+    ati_lane_written(&g->lane, addr, size);
 }
 
 int
 mach64_gfx3d_holds(const mach64_gfx3d_t *g)
 {
-    return gfx3d_guard_holds(g->guard);
+    return gfx3d_guard_holds(g->lane.guard);
 }
 
 uint64_t
@@ -263,41 +229,41 @@ mach64_gfx3d_triangles(const mach64_gfx3d_t *g)
 void
 mach64_gfx3d_blit(mach64_gfx3d_t *g, const gfx3d_blit_t *op)
 {
-    gfx3d_guard_take(g->guard);
-    gfx3d_blit(g->renderer, op);
-    gfx3d_guard_blitted(g->guard, op, NULL);
-    gfx3d_guard_give(g->guard);
+    gfx3d_guard_take(g->lane.guard);
+    gfx3d_blit(g->lane.renderer, op);
+    gfx3d_guard_blitted(g->lane.guard, op, NULL);
+    gfx3d_guard_give(g->lane.guard);
 }
 
 void
 mach64_gfx3d_blit_line(mach64_gfx3d_t *g, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk)
 {
-    gfx3d_guard_take(g->guard);
-    gfx3d_blit_line(g->renderer, op, walk, NULL);
-    gfx3d_guard_blitted(g->guard, op, walk);
-    gfx3d_guard_give(g->guard);
+    gfx3d_guard_take(g->lane.guard);
+    gfx3d_blit_line(g->lane.renderer, op, walk, NULL);
+    gfx3d_guard_blitted(g->lane.guard, op, walk);
+    gfx3d_guard_give(g->lane.guard);
 }
 
 void
 mach64_gfx3d_compose_cursor(mach64_gfx3d_t *g, const gfx3d_cursor_t *cursor, int y, uint32_t *line, int left, int right)
 {
-    gfx3d_compose_cursor(&g->vram, cursor, y, line, left, right);
+    gfx3d_compose_cursor(&g->lane.vram, cursor, y, line, left, right);
 }
 
 void
 mach64_gfx3d_compose_overlay(mach64_gfx3d_t *g, const gfx3d_overlay_t *overlay, int y, uint32_t *line, int left, int right)
 {
-    gfx3d_compose_overlay(&g->vram, overlay, y, line, left, right);
+    gfx3d_compose_overlay(&g->lane.vram, overlay, y, line, left, right);
 }
 
 void
 mach64_gfx3d_spans(mach64_gfx3d_t *g, const gfx3d_state_t *st, const gfx3d_fixed_span_t *spans, unsigned int count,
                    gfx3d_dither_carry_t *carry)
 {
-    gfx3d_guard_take(g->guard);
-    gfx3d_draw_spans(g->renderer, st, spans, count, carry);
-    gfx3d_guard_drew_spans(g->guard, st, spans, count);
-    gfx3d_guard_give(g->guard);
+    gfx3d_guard_take(g->lane.guard);
+    gfx3d_draw_spans(g->lane.renderer, st, spans, count, carry);
+    gfx3d_guard_drew_spans(g->lane.guard, st, spans, count);
+    gfx3d_guard_give(g->lane.guard);
 }
 
 uint32_t
@@ -309,10 +275,10 @@ mach64_gfx3d_triangle(mach64_gfx3d_t *g, const gfx3d_state_t *st, const gfx3d_ve
     int              top;
     int              bottom;
 
-    gfx3d_guard_take(g->guard);
-    covered = gfx3d_draw(g->renderer, st, &v[0], &v[1], &v[2], 0.5f);
-    gfx3d_guard_drew_triangle(g->guard, st, &v[0], &v[1], &v[2]);
-    gfx3d_guard_give(g->guard);
+    gfx3d_guard_take(g->lane.guard);
+    covered = gfx3d_draw(g->lane.renderer, st, &v[0], &v[1], &v[2], 0.5f);
+    gfx3d_guard_drew_triangle(g->lane.guard, st, &v[0], &v[1], &v[2]);
+    gfx3d_guard_give(g->lane.guard);
     for (int i = 1; i < 3; i++) {
         y0 = (v[i].y < y0) ? v[i].y : y0;
         y1 = (v[i].y > y1) ? v[i].y : y1;

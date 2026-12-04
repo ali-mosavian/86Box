@@ -588,9 +588,7 @@ mc_run(rage128_t *dev, const rage128_mc_cmd_t *c, const int16_t (*resid)[16])
             }
             vram[(dst + x) & vmask] = (uint8_t) MC_CLAMP255(v);
         }
-        svga->changedvram[(dst & vmask) >> 12] = svga->monitor->mon_changeframecount;
-        svga->changedvram[((dst + c->w - 1u) & vmask) >> 12]
-            = svga->monitor->mon_changeframecount;
+        ati_mark_changed(svga, vmask, dst, c->w);
         rage128_vram_written(dev, dst & vmask, c->w);
         dst += pd;
         a1 += p1;

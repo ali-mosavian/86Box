@@ -2723,7 +2723,7 @@ rage128_chip_init(const device_t *info, const rage128_chip_cfg_t *cfg)
     /* Span compiler: a per-machine option, offered only on hosts where
        the triangle pipeline compiles spans. Elsewhere jit_enabled stays
        0. */
-#if R128_HAVE_RECOMPILER
+#if ATI_HAVE_RECOMPILER
     dev->jit_enabled = device_get_config_int("recompiler");
 #endif
     rage128_gfx3d_init(dev); /* after the recompiler option, which it follows */
@@ -2871,19 +2871,7 @@ rage128_force_redraw(void *priv)
 
 /* clang-format off */
 const device_config_t rage128_config[] = {
-#if R128_HAVE_RECOMPILER
-    {
-        .name           = "recompiler",
-        .description    = "Dynamic recompiler",
-        .type           = CONFIG_BINARY,
-        .default_string = NULL,
-        .default_int    = 1,
-        .file_filter    = NULL,
-        .spinner        = { 0 },
-        .selection      = { { 0 } },
-        .bios           = { { 0 } }
-    },
-#endif
+    ATI_RECOMPILER_CONFIG
     /* 3D on a host GPU (rage128_gpu_mode): the triangle pipeline's
        first backend that starts, or its software one where none does. */
     {

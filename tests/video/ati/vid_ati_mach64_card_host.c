@@ -92,6 +92,8 @@ device_get_config_int(const char *name)
 
     if (card_host.render_threads && !strcmp(name, "render_threads"))
         return card_host.render_threads;
+    if (card_host.memory && !strcmp(name, "memory"))
+        return card_host.memory;
     return c ? c->default_int : 0;
 }
 
