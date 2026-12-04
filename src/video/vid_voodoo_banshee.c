@@ -49,6 +49,7 @@
 #include <86box/vid_voodoo_fifo.h>
 #include <86box/vid_voodoo_regs.h>
 #include <86box/vid_voodoo_render.h>
+#include <86box/vid_voodoo_scanout.h>
 #include <86box/vid_voodoo_texture.h>
 #include <86box/vid_video_input.h>
 #include <86box/vid_philips_tuner.h>
@@ -2831,58 +2832,17 @@ banshee_write_linear_l(uint32_t addr, uint32_t val, void *priv)
 void
 banshee_hwcursor_draw(svga_t *svga, int displine)
 {
-    const banshee_t *banshee = (banshee_t *) svga->priv;
-    int              x;
-    int              x_off;
-    int              xx;
-    uint32_t         col0 = banshee->hwCurC0;
-    uint32_t         col1 = banshee->hwCurC1;
-    uint8_t          plane0[8];
-    uint8_t          plane1[8];
+    const banshee_t          *banshee = (banshee_t *) svga->priv;
+    const voodoo_cursor_row_t row     = {
+            .addr   = svga->hwcursor_latch.addr,
+            .x      = svga->hwcursor_latch.x,
+            .x11    = (banshee->vidProcCfg & VIDPROCCFG_CURSOR_MODE) != 0,
+            .colors = { banshee->hwCurC0, banshee->hwCurC1 }
+    };
 
-    for (uint8_t c = 0; c < 8; c++)
-        plane0[c] = svga->vram[svga->hwcursor_latch.addr + c];
-    for (uint8_t c = 0; c < 8; c++)
-        plane1[c] = svga->vram[svga->hwcursor_latch.addr + c + 8];
+    /* the line's 2048 pixels, the screen's column 0 at x_add */
+    voodoo_scanout_cursor(banshee->voodoo, &row, &svga->monitor->target_buffer->line[displine][svga->x_add], -svga->x_add, 2048 - svga->x_add);
     svga->hwcursor_latch.addr += 16;
-
-    x_off = svga->hwcursor_latch.x;
-
-    if (banshee->vidProcCfg & VIDPROCCFG_CURSOR_MODE) {
-        /*X11 mode*/
-        for (x = 0; x < 64; x += 8) {
-            if (x_off > -8) {
-                for (xx = 0; xx < 8; xx++) {
-                    if (plane0[x >> 3] & (1 << 7))
-                        (svga->monitor->target_buffer->line[displine])[x_off + xx + svga->x_add] = (plane1[x >> 3] & (1 << 7)) ? col1 : col0;
-
-                    plane0[x >> 3] <<= 1;
-                    plane1[x >> 3] <<= 1;
-                }
-            }
-
-            x_off += 8;
-        }
-    } else {
-        /*Windows mode*/
-        for (x = 0; x < 64; x += 8) {
-            if (x_off > -8) {
-                for (xx = 0; xx < 8; xx++) {
-                    if (((x_off + xx + svga->x_add) >= 0) && ((x_off + xx + svga->x_add) <= 2047)) {
-                        if (!(plane0[x >> 3] & (1 << 7)))
-                            (svga->monitor->target_buffer->line[displine])[x_off + xx + svga->x_add] = (plane1[x >> 3] & (1 << 7)) ? col1 : col0;
-                        else if (plane1[x >> 3] & (1 << 7))
-                            (svga->monitor->target_buffer->line[displine])[x_off + xx + svga->x_add] ^= 0xffffff;
-                    }
-
-                    plane0[x >> 3] <<= 1;
-                    plane1[x >> 3] <<= 1;
-                }
-            }
-
-            x_off += 8;
-        }
-    }
 }
 
 #define CLAMP(x)                      \

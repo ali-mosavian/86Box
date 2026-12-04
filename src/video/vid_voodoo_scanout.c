@@ -51,15 +51,22 @@ voodoo_scanout_clut(voodoo_t *voodoo)
     }
 }
 
+/* The board's video memory, as scan-out reads it. */
+static void
+video_memory(const voodoo_t *voodoo, gfx3d_memory_t *mem)
+{
+    memset(mem, 0, sizeof(gfx3d_memory_t));
+    mem->base = voodoo->fb_mem;
+    mem->size = voodoo->fb_mask + 1;
+}
+
 void
 voodoo_scanout_line(const voodoo_t *voodoo, int line, int width, uint32_t *p)
 {
     gfx3d_memory_t mem;
     gfx3d_frame_t  frame;
 
-    memset(&mem, 0, sizeof(mem));
-    mem.base = voodoo->fb_mem;
-    mem.size = voodoo->fb_mask + 1;
+    video_memory(voodoo, &mem);
     memset(&frame, 0, sizeof(frame));
     frame.width                = (unsigned int) width;
     frame.height               = (unsigned int) line + 1;
@@ -70,4 +77,23 @@ voodoo_scanout_line(const voodoo_t *voodoo, int line, int width, uint32_t *p)
     frame.widen                = GFX3D_WIDEN_ZERO;
     frame.palette              = voodoo->clut_ramp;
     gfx3d_compose_frame(&mem, &frame, line, p, 0, width);
+}
+
+void
+voodoo_scanout_cursor(const voodoo_t *voodoo, const voodoo_cursor_row_t *row, uint32_t *line, int left, int right)
+{
+    gfx3d_memory_t mem;
+    gfx3d_cursor_t cursor;
+
+    video_memory(voodoo, &mem);
+    memset(&cursor, 0, sizeof(cursor));
+    cursor.kind          = row->x11 ? GFX3D_CURSOR_MASK_SELECT : GFX3D_CURSOR_AND_XOR;
+    cursor.x             = row->x;
+    cursor.width         = 64;
+    cursor.height        = 1;
+    cursor.buffer.offset = row->addr;
+    cursor.buffer.pitch  = 16;
+    cursor.colors[0]     = row->colors[0];
+    cursor.colors[1]     = row->colors[1];
+    gfx3d_compose_cursor(&mem, &cursor, 0, line, left, right);
 }

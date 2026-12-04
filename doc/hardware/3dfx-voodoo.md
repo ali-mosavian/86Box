@@ -162,6 +162,11 @@ the end of video memory wraps to its start; upstream read on past it. The
 screen filter (the emulator's dither-undo option) still draws in the
 chip. `Voodoo.Gfx3D` holds rows and the CLUT to a model of these rules.
 
+A Banshee's or a Voodoo 3's hardware cursor is gfx3d's cursor, a row at a
+time: Windows mode as AND and XOR bits, X11 mode as mask and colour bits.
+Its pixels go only inside the display line; upstream's X11 mode drew past
+the line's ends when the cursor crossed them.
+
 ## Banshee and Voodoo3 2D engine
 
 The model is 3dfx's Banshee specification (r1.1, 2D chapter), and
