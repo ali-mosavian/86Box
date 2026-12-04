@@ -541,6 +541,20 @@ stretch_step(gfx3d_step_t *step, uint32_t error_reg, int src_size, int dst_size)
     step->denominator = (uint32_t) dst_size;
 }
 
+/* Turns a step that counts its texels over count pixels from the last pixel back into the step from the first pixel
+   on that reads the same texels, as gfx3d steps a source; returns how many texels the first pixel's lies before
+   the last one's, 0 or below. */
+static int
+step_from_far_end(gfx3d_step_t *step, int count)
+{
+    const int64_t denominator = step->denominator ? step->denominator : 1;
+    const int64_t far         = denominator - 1 - ((int64_t) (count - 1) * step->step + step->phase);
+    const int64_t texels      = (far >= 0) ? (far / denominator) : -((denominator - 1 - far) / denominator);
+
+    step->phase = (uint32_t) (far - texels * denominator);
+    return (int) texels;
+}
+
 /* The texels a step reads along count pixels, the first among them. */
 static int
 step_span(const gfx3d_step_t *step, int count)
@@ -597,7 +611,8 @@ banshee_do_rectfill(voodoo_t *voodoo)
 
 /* A rectangle of video memory onto the destination, dstSize pixels from srcXY onto dstXY: to the right and down, or
    with the command's direction bits to the left and up, both rectangles from the corner the bits name. The
-   source's rows are the stride a row of the blit has by srcFormat's packing bits apart. */
+   source's rows are the stride a row of the blit has by srcFormat's packing bits apart. The destination's row moves
+   past the blit for the next one, whose source corner its launch gives. */
 static void
 banshee_do_screen_to_screen_blt(voodoo_t *voodoo)
 {
@@ -611,29 +626,33 @@ banshee_do_screen_to_screen_blt(voodoo_t *voodoo)
         blit_rows(voodoo, &op, voodoo->banshee_blt.dstY, rows, voodoo->banshee_blt.srcX, voodoo->banshee_blt.srcY,
                   (voodoo->banshee_blt.command & COMMAND_DX) ? -1 : 1, y_dir);
     }
-    voodoo->banshee_blt.srcY += y_dir * rows;
     voodoo->banshee_blt.dstY += y_dir * rows;
     end_command(voodoo);
 }
 
 /* A rectangle of video memory stretched onto the destination: srcSize texels from srcXY over dstSize pixels from
-   dstXY, to the right and down whatever the command's direction bits. The source's rows are srcFormat's stride
-   apart. */
+   dstXY, to the right whatever the command's DX, and down the screen or with its DY up it, the source's rows the
+   same way from srcXY. The source's rows are srcFormat's stride apart. */
 static void
 banshee_do_screen_to_screen_stretch_blt(voodoo_t *voodoo)
 {
-    const int    rows = voodoo->banshee_blt.dstSizeY;
+    const int    rows  = voodoo->banshee_blt.dstSizeY;
+    const int    y_dir = (voodoo->banshee_blt.command & COMMAND_DY) ? -1 : 1;
+    int          src_y = voodoo->banshee_blt.srcY;
     gfx3d_blit_t op;
 
-    if (blit_begin(voodoo, &op) && source_begin(voodoo, &op)) {
+    if ((rows > 0) && blit_begin(voodoo, &op) && source_begin(voodoo, &op)) {
         buffer_of(&op.source.surface.buffer, voodoo->banshee_blt.srcBaseAddr, voodoo->banshee_blt.src_stride_src,
                   voodoo->banshee_blt.srcBaseAddr_tiled != 0);
         stretch_step(&op.source.x, voodoo->banshee_blt.bresError1, voodoo->banshee_blt.srcSizeX, voodoo->banshee_blt.dstSizeX);
         stretch_step(&op.source.y, voodoo->banshee_blt.bresError0, voodoo->banshee_blt.srcSizeY, rows);
-        blit_rows(voodoo, &op, voodoo->banshee_blt.dstY, rows, voodoo->banshee_blt.srcX, voodoo->banshee_blt.srcY, 1, 1);
+        /* up the screen the count runs from the bottom row, and gfx3d's from the top one: blit_rows() takes the
+           bottom row's texel row, rows - 1 below the top one's when the source steps a row a row */
+        if (y_dir < 0)
+            src_y += step_from_far_end(&op.source.y, rows) + (rows - 1);
+        blit_rows(voodoo, &op, voodoo->banshee_blt.dstY, rows, voodoo->banshee_blt.srcX, src_y, 1, y_dir);
     }
-    voodoo->banshee_blt.srcY += (rows > 0) ? voodoo->banshee_blt.srcSizeY : 0;
-    voodoo->banshee_blt.dstY += rows;
+    voodoo->banshee_blt.dstY += y_dir * rows;
     end_command(voodoo);
 }
 
@@ -653,12 +672,11 @@ host_step(const voodoo_t *voodoo, gfx3d_step_t *step)
         stretch_step(step, voodoo->banshee_blt.bresError1, voodoo->banshee_blt.srcSizeX, voodoo->banshee_blt.dstSizeX);
 }
 
-/* The way a host blit's rows go: down the screen, or up it with the command's DY; a stretch's go down whatever the
-   bit. */
+/* The way a host blit's rows go: down the screen, or up it with the command's DY. */
 static int
 host_direction(const voodoo_t *voodoo)
 {
-    return (!host_stretches(voodoo) && (voodoo->banshee_blt.command & COMMAND_DY)) ? -1 : 1;
+    return (voodoo->banshee_blt.command & COMMAND_DY) ? -1 : 1;
 }
 
 /* Draws rows of a host blit from memory that holds them a pitch of bytes apart, the first from row dst_y of the

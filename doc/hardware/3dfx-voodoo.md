@@ -174,7 +174,8 @@ as a swap by a screen-to-screen blit is.
   area, and when the FIFO has run the writes it holds, so an idle engine
   has drawn what it was sent.
 - A stretch steps its source by a count along each axis: the error
-  falls by the source's size a pixel and steps the source below 0.
+  falls by the source's size a pixel and steps the source below 0. It
+  draws to the right, and down the screen or with DY up it.
 - A line is a pixel a step along its longer extent. Its stipple keeps
   its position from line to line, a line's last pixel not counted.
 - Between 16, 24 and 32 bits a blit converts its source: fewer bits a
@@ -217,9 +218,6 @@ with a test:
 - A write to the launch area starts a screen-to-screen stretch from the
   source corner it holds, as it starts a blit. The blitter started one
   only from the command's initiate bit.
-- A stretch draws to the right and down the screen whatever the
-  command's direction bits ("The x and y direction bits do not apply to
-  stretch blits"). The blitter drew up the screen with DY set.
 - A stretch reads a colour pattern as the destination's pixels, and a
   tiled source by its tiles, as a blit does. The blitter read a whole
   pattern register a pixel, and along a tile's first row past its last
@@ -238,6 +236,17 @@ host 2.6 us against 11.4, a glyph of 8 by 16 0.86 us against 1.14, a line
 of 100 pixels the same. A stretch of one depth is 2 to 5 times slower,
 and an inversion of 2 by 16 twice: gfx3d's paths for those are the next
 to look at.
+
+A driver decides against the specification where they differ. The
+specification has the direction bits not apply to a stretch, and 3dfx's
+Voodoo3 driver for Windows 9x (4.12.01.1213) draws a taskbar icon by a
+screen-to-screen stretch of 32 by 32 pixels onto 16 by 16 with DY set,
+from the bottom row up: drawn down the screen the icon is lost. In a
+session of that desktop the driver sent 12 247 transparent 1 bpp host
+blits packed to bytes, 591 screen-to-screen blits of 16-bit pixels by
+SRCCOPY and SRCINVERT in every direction, host blits of 16 and 32 bits
+onto 16, raster operations with the pattern's row 0, that one stretch,
+and neither key.
 
 Where the specification is silent the choice is the model's:
 
