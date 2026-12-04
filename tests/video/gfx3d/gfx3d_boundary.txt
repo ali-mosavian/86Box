@@ -1,0 +1,60 @@
+# Gfx3D.Boundary: what crosses the line between the chips and gfx3d (gfx3d_boundary.cmake, doc/gfx3d/rules.md).
+# A count must equal what the check finds. Lower it in the change that removes one; never raise it. A chip name in
+# gfx3d goes to doc/gfx3d/rules.md, and a register name with it; the file headers crediting a chip driver stay.
+
+# lines that name a chip
+chips     src/include/86box/gfx3d.h                               37
+chips     src/video/gfx3d/gfx3d_guard.c                           1
+chips     src/video/gfx3d/gfx3d_internal.h                        1
+chips     src/video/gfx3d/gpu/gfx3d_sdl_gpu.c                     1
+chips     src/video/gfx3d/shaders/gfx3d_draw.frag                 1
+chips     src/video/gfx3d/software/gfx3d_batch.c                  1
+chips     src/video/gfx3d/software/gfx3d_blit_scaled.c            1
+chips     src/video/gfx3d/software/gfx3d_raster.c                 1
+chips     src/video/gfx3d/software/jit/gfx3d_arm64.h              1
+chips     src/video/gfx3d/software/jit/gfx3d_jit.c                1
+chips     src/video/gfx3d/software/jit/gfx3d_jit.h                1
+chips     src/video/gfx3d/software/jit/gfx3d_jit_arm64.c          1
+chips     src/video/gfx3d/software/jit/gfx3d_jit_arm64.h          1
+chips     src/video/gfx3d/software/jit/gfx3d_jit_arm64_color.c    1
+chips     src/video/gfx3d/software/jit/gfx3d_jit_arm64_combine.c  1
+chips     src/video/gfx3d/software/jit/gfx3d_jit_arm64_soa.c      1
+chips     src/video/gfx3d/software/jit/gfx3d_jit_arm64_texture.c  1
+chips     src/video/gfx3d/software/jit/gfx3d_jit_rules.c          1
+chips     src/video/gfx3d/software/jit/gfx3d_jit_rules.h          1
+chips     src/video/gfx3d/software/jit/gfx3d_jit_x86_64.c         1
+chips     src/video/gfx3d/software/jit/gfx3d_jit_x86_64.h         1
+chips     src/video/gfx3d/software/jit/gfx3d_jit_x86_64_color.c   1
+chips     src/video/gfx3d/software/jit/gfx3d_jit_x86_64_combine.c 1
+chips     src/video/gfx3d/software/jit/gfx3d_jit_x86_64_soa.c     1
+chips     src/video/gfx3d/software/jit/gfx3d_jit_x86_64_texture.c 1
+chips     src/video/gfx3d/software/jit/gfx3d_x86_64.h             1
+
+# chip register names in the public headers
+registers src/include/86box/gfx3d.h                               11
+
+# enum values and fields of gfx3d.h that no gfx3d test names
+untested GFX3D_FMT_AI44
+untested GFX3D_FMT_A8
+untested GFX3D_DEST_ALPHA_RESULT
+untested GFX3D_DEST_ALPHA_DST
+untested GFX3D_DEST_ALPHA_INV_DST
+untested GFX3D_COLOR_INVERT_ALPHA
+untested GFX3D_TEX_MODULATE_ALPHA
+untested GFX3D_TEXEL_ALPHA_EDGE
+untested GFX3D_TEXEL_ALPHA_MSB
+untested GFX3D_ALPHA_TEXEL
+untested GFX3D_FLIP_EVEN
+untested GFX3D_RC_REGISTERS
+untested GFX3D_RC_HALF_BIAS_NORMAL
+untested GFX3D_RC_SIGNED
+untested GFX3D_KEY_RULE_ZERO
+untested GFX3D_BACKEND_COUNT
+untested cd_dot
+untested targets
+untested state
+untested texture_uploads
+untested dsdx
+untested dtdx
+untested dsdy
+untested dtdy
