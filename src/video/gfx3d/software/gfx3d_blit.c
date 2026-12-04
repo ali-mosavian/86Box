@@ -1758,6 +1758,19 @@ stretches(const blit_t *b)
             || ((src->surface.format == GFX3D_FMT_ARGB8888) && (op->dst.format == GFX3D_FMT_ARGB8888)));
 }
 
+/* STEPPED: same-format nearest texels from untiled rows, stored as they are, at unheld steps along x that are not
+   16.16, the stretch path's, nor a texel a pixel or none at all, which are a copy's and a still source's. */
+static int
+steps(const blit_t *b)
+{
+    const gfx3d_blit_t        *op  = b->op;
+    const gfx3d_blit_source_t *src = &op->source;
+
+    return (src->surface.buffer.layout != GFX3D_LAYOUT_TILES) && !src->x.clamp && (src->x.denominator > 1)
+        && (src->x.denominator != 65536) && src->x.step && (src->x.step != src->x.denominator) && opaque(&op->pattern)
+        && keys_off(op) && stores_source(b, &op->outcome[0]) && raw_texels(b);
+}
+
 /* Whether a line without a pattern of its own takes one P all along it from the blit's: a solid one, or one no
    outcome's ROP reads that stores at every pixel. */
 static int
@@ -1878,6 +1891,8 @@ select_path(blit_t *b, int line, const gfx3d_line_pattern_t *pattern)
             }
             if (stretches(b))
                 return PATH_STRETCH;
+            if (steps(b))
+                return PATH_STEPPED;
             return rops(b) ? PATH_ROP : PATH_GENERIC;
         default:
             return PATH_GENERIC;
@@ -2436,6 +2451,46 @@ run_stretch(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1, 
     }
 }
 
+/* The bytes of n pixels of a surface in mem from (x, y) as one run; NULL when they are not one. The stepped rows'
+   own, beside dst_run and src_run: this file's functions are inlined as far as the compiler's budget for it goes,
+   and one more caller of those two takes them out of the rows of the paths before this one. */
+static uint8_t *
+stepped_run(const gfx3d_memory_t *mem, const gfx3d_surface_t *sf, int x, int y, uint64_t n, unsigned int bytes)
+{
+    return contiguous(mem, sf->wrap, gfx3d_address(&sf->buffer, x, y, bytes), n * bytes);
+}
+
+/* STEPPED: each piece whose accumulator does not wrap, with its texels as a run, by gfx3d_blit_stepped_row along
+   the step's own count; any other piece by the generic path. */
+static void
+run_stepped(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1, int reverse)
+{
+    const gfx3d_surface_t *from  = &b->op->source.surface;
+    const gfx3d_step_t    *step  = &b->op->source.x;
+    const size_t           whole = step->step / step->denominator;
+    const uint32_t         part  = step->step % step->denominator;
+    const int              v     = row_of(b, r, y);
+
+    (void) reverse;
+    while (x0 < x1) {
+        const int      n     = piece_length(b, r, x0, x1, 0, 0);
+        const uint64_t first = (uint64_t) step->phase + (uint64_t) ((uint32_t) x0 - (uint32_t) r->left) * step->step;
+        const uint64_t last  = first + (uint64_t) (n - 1) * step->step;
+        const int64_t  u0    = (int64_t) r->src_x + (int64_t) (first / step->denominator);
+        const int64_t  u1    = (int64_t) r->src_x + (int64_t) (last / step->denominator);
+        const uint64_t gone  = first % step->denominator;
+        const int      plain = (last <= UINT32_MAX) && (u0 >= INT_MIN) && (u1 <= INT_MAX);
+        const uint8_t *s     = plain ? stepped_run(b->src_mem, from, (int) u0, v, (uint64_t) (u1 - u0) + 1, b->bytes) : NULL;
+        uint8_t       *d     = s ? stepped_run(b->dst_mem, &b->op->dst, x0, y, (uint64_t) n, b->bytes) : NULL;
+
+        if (d)
+            gfx3d_blit_stepped_row(d, s, b->bytes, n, gone, whole, part, step->denominator);
+        else
+            run_generic(b, r, y, x0, x0 + n, 0);
+        x0 += n;
+    }
+}
+
 /* A pixel of a format as ARGB8888, as gfx3d_unpack_color unpacks it, RGB565 and ARGB8888 in line. */
 static inline uint32_t
 unpack_inline(gfx3d_format_t format, uint32_t p, const uint32_t *palette)
@@ -2648,7 +2703,8 @@ static const struct {
     [PATH_LINE]     = { "line",     NULL,         0 },
     [PATH_BLEND]    = { "blend",    run_blend,    1 },
     [PATH_ROP]      = { "rop",      run_rop,      1 },
-    [PATH_SELECTED] = { NULL,       run_selected, 1 }
+    [PATH_SELECTED] = { NULL,       run_selected, 1 },
+    [PATH_STEPPED]  = { "stepped",  run_stepped,  0 }
 };
 
 /* Draws pixels x0 <= x < x1 of row y from their copied samples, row[x - left], selected or not; inlined for each. */

@@ -522,6 +522,43 @@ gfx3d_blit_stretch_row(const gfx3d_stretch_row_t *row, int vector)
                     row->sxlim);
 }
 
+/* n pixels of bytes each from texels at s on, as gfx3d_blit_stepped_row says. Inlined for each size of pixel. */
+__attribute__((always_inline)) static inline void
+stepped_pixels(uint8_t *d, const uint8_t *s, const size_t bytes, int n, uint64_t gone, const size_t whole, const uint32_t part,
+               const uint32_t denominator)
+{
+    for (; n > 0; n--) {
+        memcpy(d, s, bytes);
+        d += bytes;
+        s += whole * bytes;
+        gone += part;
+        if (gone >= denominator) {
+            gone -= denominator;
+            s += bytes;
+        }
+    }
+}
+
+void
+gfx3d_blit_stepped_row(uint8_t *d, const uint8_t *s, unsigned int bytes, int n, uint64_t gone, size_t whole, uint32_t part,
+                       uint32_t denominator)
+{
+    switch (bytes) {
+        case 1:
+            stepped_pixels(d, s, 1, n, gone, whole, part, denominator);
+            break;
+        case 2:
+            stepped_pixels(d, s, 2, n, gone, whole, part, denominator);
+            break;
+        case 3:
+            stepped_pixels(d, s, 3, n, gone, whole, part, denominator);
+            break;
+        default:
+            stepped_pixels(d, s, 4, n, gone, whole, part, denominator);
+            break;
+    }
+}
+
 int
 gfx3d_blit_stretch_vector(void)
 {

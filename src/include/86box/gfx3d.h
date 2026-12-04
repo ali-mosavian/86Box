@@ -1545,16 +1545,49 @@ typedef struct gfx3d_video_controls_t {
     int32_t sine;
 } gfx3d_video_controls_t;
 
+/* An overlay's gains in place of its controls when enabled, as the ATI Rage 128's OV0_COLOUR_CNTL: Y' = clamp(Y +
+   brightness, 0, 255), U' = 128 + floor((U - 128) * u_gain / 2^shift) and V' alike with v_gain, not held. */
+typedef struct gfx3d_video_gains_t {
+    int          enable;
+    int32_t      brightness;
+    int32_t      u_gain;
+    int32_t      v_gain;
+    unsigned int shift;
+} gfx3d_video_gains_t;
+
+/* A DVD subpicture blended into a YUV overlay's Y, U and V after its gains and before its matrix, as the ATI Rage
+   128's. Overlay pixel (i, j) takes subpicture pixel su = (x_phase + i * x_step) >> 16, sv = (y_phase + j * y_step) >>
+   16, in 32 bits, and none outside the display area left <= su <= right, top <= sv <= bottom. Its 2 bits are bits
+   2 (su & 3) up of byte su >> 2 of row sv - top of pixels (wrapping modulo the memory's size with wrap): class n.
+   The class picks palette entry (color_contrast >> (16 + 4n)) & 15 and contrast k = (color_contrast >> 4n) & 15, from
+   highlight instead inside hl_left <= su <= hl_right, hl_top <= sv <= hl_bottom when hl_right > hl_left and
+   hl_bottom > hl_top. Y, U and V each become (c (15 - k) + p k + 7) / 15 of the entry's Y (23:16), U (15:8) and V
+   (7:0); k 0 leaves them. */
+typedef struct gfx3d_subpicture_t {
+    int            enable;
+    gfx3d_buffer_t pixels; /* memory NULL: the memory composed from */
+    int            wrap;
+    uint32_t       x_phase, x_step;
+    uint32_t       y_phase, y_step;
+    int            left, top, right, bottom;
+    uint32_t       color_contrast;
+    uint32_t       highlight;
+    int            hl_left, hl_top, hl_right, hl_bottom;
+    uint32_t       palette[16];
+} gfx3d_subpicture_t;
+
 /* An overlay's keys in place of its key, as the ATI Mach64's OVERLAY_KEY_CNTL compares and mixes them. graphics
    compares the pixel of frame at the screen pixel, as stored (OFF: never matches, nor where the pixel lies outside
    its memory), video the overlay's pixel as RGB888, its top byte 0; the overlay shows where bit (graphics matched * 2
    + video matched) of mix is set. */
 typedef struct gfx3d_overlay_keys_t {
     int               enable;
-    gfx3d_surface_t   frame; /* the displayed pixels, of 1 to 4 bytes; pixel (x, y) at screen pixel (x, y) */
+    gfx3d_surface_t   frame; /* the displayed pixels, of 1 to 4 bytes; pixel (x + frame_dx, y + frame_dy) at screen pixel (x, y) */
     gfx3d_color_key_t graphics;
     gfx3d_color_key_t video;
     uint8_t           mix;
+    int               frame_dx; /* the frame's column of the screen's first pixel */
+    int               frame_dy; /* the frame's row of the screen line, less the line */
 } gfx3d_overlay_keys_t;
 
 /* An overlay window of width x height pixels at screen pixel (x, y). Its pixel (i, j) shows the source's texel
@@ -1570,7 +1603,13 @@ typedef struct gfx3d_overlay_keys_t {
      texels u and u + 1, U and V between pairs p and p + 1, p the pair at chroma_x's steps from src_x / 2 (all zero:
      u's pair), the next held to the axis's limit. Each weighs t0 (2^n - w) + t1 w + 2^(n-1) >> n, w the top n bits
      of the axis's weight of 256, n weight_bits (0, or past 8: 8); with halves, w is a half where the texel of the
-     next pixel along the axis is two or more on. */
+     next pixel along the axis is two or more on.
+   - With planar_steps a YUV420 or YUV410 source reads plane k's U or V nearest, at (chroma_src_x[k] + planar_x[k]'s
+     step at i, chroma_src_y + planar_y's at j), in place of (u >> 1, v >> 1) or (u >> 2, v >> 2).
+   - A source with wrap reads its texels and planes modulo its memory's size, a power of two.
+   - Pixel i covers line columns ((x + i) << x_shift) to ((x + i + 1) << x_shift) - 1, each from its own d; x, width,
+     left, right and the keys' positions are in pixels. The source row j is (y - overlay y) >> y_shift, as an
+     interlaced field steps its rows; the subpicture's is y - overlay y. */
 typedef struct gfx3d_overlay_t {
     int                    x, y;
     unsigned int           width, height;
@@ -1588,6 +1627,15 @@ typedef struct gfx3d_overlay_t {
     gfx3d_step_t           chroma_x;
     unsigned int           hold_log2;
     gfx3d_overlay_keys_t   keys;
+    unsigned int           x_shift;
+    unsigned int           y_shift;
+    int                    planar_steps;
+    int                    chroma_src_x[2];
+    int                    chroma_src_y;
+    gfx3d_step_t           planar_x[2];
+    gfx3d_step_t           planar_y;
+    gfx3d_video_gains_t    gains;
+    gfx3d_subpicture_t     subpicture;
 } gfx3d_overlay_t;
 
 /* Composes a cursor, or an overlay, onto screen row y of a display, from mem. */
