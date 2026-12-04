@@ -62,7 +62,8 @@ foreach(vectors IN ITEMS 3D Palette VQ Mip Dither Composite Bilinear Modulate)
     set_tests_properties(Mach64.Jit.${vectors} PROPERTIES ENVIRONMENT MACH64_JIT=verify)
 endforeach()
 
-add_executable(mach64_busmaster_tests vid_ati_mach64_busmaster_test.c ../../../src/video/ati/vid_ati_bm.c)
+add_executable(mach64_busmaster_tests vid_ati_mach64_busmaster_test.c ../../../src/video/ati/vid_ati_bm.c
+                                      ../../../src/video/ati/vid_ati_i2c.c)
 target_include_directories(mach64_busmaster_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/src/include
     ${PROJECT_SOURCE_DIR}/src/cpu
@@ -84,6 +85,20 @@ target_include_directories(ati_bm_tests PRIVATE
     ${PROJECT_BINARY_DIR}/src/include
 )
 add_test(NAME ATI.BusMaster COMMAND ati_bm_tests)
+
+# The I2C engine
+add_executable(ati_i2c_tests vid_ati_i2c_test.c ../../../src/video/ati/vid_ati_i2c.c ${PROJECT_SOURCE_DIR}/src/device/i2c.c)
+target_include_directories(ati_i2c_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/include)
+add_test(NAME ATI.I2C COMMAND ati_i2c_tests)
+
+# The Rage Pro's I2C engine through its registers
+add_executable(mach64_i2c_tests vid_ati_mach64_i2c_test.c ../../../src/video/ati/vid_ati_i2c.c ${PROJECT_SOURCE_DIR}/src/device/i2c.c)
+target_include_directories(mach64_i2c_tests PRIVATE
+    ${PROJECT_SOURCE_DIR}/src/include
+    ${PROJECT_SOURCE_DIR}/src/cpu
+    ${PROJECT_BINARY_DIR}/src/include
+)
+add_test(NAME Mach64.I2C COMMAND mach64_i2c_tests)
 
 # The lane and the page marks
 add_executable(ati_lane_tests

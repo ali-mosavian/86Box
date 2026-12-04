@@ -691,10 +691,7 @@ typedef struct mach64_t {
         uint32_t last_pitch;
         uint32_t i2c_cntl0;     /* I2C_CNTL_0 but for GO, which the engine clears */
         uint32_t i2c_cntl1;     /* I2C_CNTL_1; its 7:0 are the data FIFO's port */
-        uint8_t  i2c_fifo[16];  /* the I2C engine's data FIFO */
-        int      i2c_wptr;      /* where the next byte written goes */
-        int      i2c_rptr;      /* and where the next one read comes from */
-        uint8_t  i2c_slave;     /* the address byte of the transfer's last start */
+        ati_i2c_t i2c_engine;   /* the I2C engine's data FIFO and the slave a transfer left addressed */
     } rp;
 } mach64_t;
 

@@ -1040,16 +1040,11 @@ typedef struct rage128_t {
     /* Hardware-assisted I2C master (vid_ati_rage128_i2c.c). Every field
        is read and written under i2c_mtx: a ring packet can write these
        registers from the CCE thread while the CPU polls them. mm_i2c is
-       the master's own bus, separate from the DDC bus in i2c above;
-       i2c_slave is the 7-bit address of the slave a transfer left
-       addressed (no stop sent yet), -1 when none. */
-    uint32_t i2c_cntl_0;
-    uint32_t i2c_cntl_1;
-    uint8_t  i2c_buf[16];
-    uint8_t  i2c_wptr;
-    uint8_t  i2c_rptr;
-    int      i2c_slave;
-    void    *mm_i2c;
+       the master's own bus, separate from the DDC bus in i2c above. */
+    uint32_t  i2c_cntl_0;
+    uint32_t  i2c_cntl_1;
+    ati_i2c_t i2c_engine; /* the buffer and the slave a transfer left addressed (vid_ati_i2c.c) */
+    void     *mm_i2c;
     mutex_t *i2c_mtx;
 
     /* VIP host port (vid_ati_rage128_vip.c). Every field is read and
