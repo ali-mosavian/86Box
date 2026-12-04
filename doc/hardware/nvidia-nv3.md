@@ -222,6 +222,9 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   clock on the RIVA 128 and 128ZX, at the AGP clock and the rate `AGP_COMMAND` enables on the CT6730
   ([bus](nvidia-nv15-bus.md#model-choices)). It looks GET up in its page table first, so a missing page faults at
   once. Before, it took every word as it was started.
+- PGRAPH's M2MF copies, image-to-memory writes, scaled images (`SIFM`) and notifiers in system memory take the same
+  bus, after the pusher's; a scaled image its texels' window, as one transfer. Before, they took no bus time. D3D0
+  textures take none, as NV4's DMA textures.
 - PGRAPH's work takes a pixel a core clock, and the core runs from MPLL
   (`core_from_mpll`): the BIOSes program no other core PLL (ELSA `1C40Eh`,
   100.2 MHz; Creative's CT6730 `1920Bh`, 95.0 MHz). Before, a fixed

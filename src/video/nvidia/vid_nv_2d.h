@@ -275,10 +275,11 @@ void     nv_2d_cursor_advance(nv_2d_cursor_t *cursor, uint64_t count);
 int      nv_2d_copy(struct nv_t *d, const nv_2d_copy_t *copy);
 
 /* Byte copies in pieces, each from system memory or VRAM (a PGRAPH address) to either, VRAM bytes moved as gfx3d
-   copies in the order the pieces came, system memory bytes through the bus. */
+   copies in the order the pieces came, system memory bytes through the bus. Each side is a DMA target (VRAM, PCI or
+   AGP), which the bus time of its system memory bytes depends on. */
 typedef struct nv_2d_copier_t nv_2d_copier_t;
 
-nv_2d_copier_t *nv_2d_copier_open(int from_system, int to_system);
+nv_2d_copier_t *nv_2d_copier_open(unsigned from_target, unsigned to_target);
 void            nv_2d_copier_add(struct nv_t *d, nv_2d_copier_t *copier, uint32_t source, uint32_t destination,
                                  uint32_t length);
 void            nv_2d_copier_close(struct nv_t *d, nv_2d_copier_t *copier);

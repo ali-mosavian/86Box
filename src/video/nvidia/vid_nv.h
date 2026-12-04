@@ -359,7 +359,8 @@ typedef struct {
     } cache[NV4_PFIFO_CACHE_ENTRIES];
 } nv_fifo_t;
 
-/* Where a DMA object's or a pusher's bytes are: bits 17:16 of a DMA object's flags. 1 is no target. */
+/* Where a DMA object's or a pusher's bytes are: bits 17:16 of a DMA object's flags. 1 is no target. NV3's, in bits
+   25:24, are 0 or 1 for VRAM (nv3_dma_target). */
 enum {
     NV_DMA_TARGET_VRAM = 0,
     NV_DMA_TARGET_PCI  = 2,
@@ -883,6 +884,7 @@ int                              nv3_pgraph_pending(const nv_t *d);
 int                              nv3_pgraph_dma_pending(const nv_t *d);
 int                              nv3_pgraph_vblank_pending(const nv_t *d);
 nv3_dma_t                        nv3_dma_object(nv_t *d, uint32_t instance);
+unsigned                         nv3_dma_target(const nv3_dma_t *dma);
 int                              nv3_dma_translate(nv_t *d, const nv3_dma_t *dma, uint32_t offset, int write,
                                                    uint32_t *address, int *vram);
 extern const nv_register_block_t nv3_pgraph_registers;

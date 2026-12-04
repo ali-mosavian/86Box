@@ -1376,14 +1376,18 @@ these choices where no NV15 measurement exists:
   board at the AGP clock. The 3 clocks are 86Box's count for an access that does not burst. PUT writes share the bus,
   one after another. Before, the pusher started 2 µs after any PUT write: 256 bytes now take 0.53 µs at AGP 2x and
   2.6 µs at PCI 33 MHz. Replays stay bit-exact: only the time the pusher starts changed.
+- PGRAPH's transfers to and from system memory take the same bus, after the pusher's: M2MF copies, a transfer each
+  way for each group of bytes moved at once (up to 64 KB); palette entries and scaled-image rows read through DMA;
+  16-byte notifiers. They delay the pusher's next fetch, not PGRAPH. Before, they took no bus time. DMA textures and Celsius vertex arrays
+  take none: the card reads only what a draw samples or indexes, which the model does not track.
 - PCI: COMMAND resets to `0003h` and keeps only bits 2:0. STATUS is
   read-only. The ROM BAR resets to `000C0001h` (enabled at `C0000h`).
   MIN_GNT and MAX_LAT read 0. Subsystem IDs always come from ROM `54h`.
   `PCI 40h`, `50h` and `54h` read 0 and ignore writes.
 - `PMCSR` at `64h` accepts only D0 and D3hot; D3hot stops memory and I/O
   decoding.
-- AGP_COMMAND keeps bits 2:0, 4, 8 and 31:24. It does not affect DMA;
-  DMA to system memory needs only COMMAND bit 2. AGP_STATUS is fixed at
+- AGP_COMMAND keeps bits 2:0, 4, 8 and 31:24. DMA to system memory needs
+  only COMMAND bit 2; AGP_COMMAND's enable and rate set only how long it takes. AGP_STATUS is fixed at
   `1F000017h` and ignores strap bits 9–11 (known divergence: NVIDIA's
   drivers expect SBA, bit 9, to appear when strap bit 10 is cleared).
 - The PBUS mirror reads and writes all of `MMIO 1800h–18FFh` as PCI

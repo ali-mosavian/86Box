@@ -139,6 +139,9 @@ unsigned nv3_rig_bus_reads(const nv3_rig_t *rig, uint32_t reads[][2], unsigned m
 /* How many texture contents the renderer has been given new, each under a new identity. */
 uint64_t nv3_rig_texture_stagings(const nv3_rig_t *rig);
 
+/* When the card's transfers to and from system memory as a bus master end, in the rig's ns. */
+uint64_t nv3_rig_bus_free(const nv3_rig_t *rig);
+
 /* PGRAPH draws as on a host GPU: the renderer keeps what it draws until a reader synchronizes (the software renderer
    on threads stands in). Returns 0 where it cannot hold: GFX3D_JIT=verify draws on one thread. nv3_rig_holding says
    whether it keeps any. */

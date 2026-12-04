@@ -405,3 +405,9 @@ nv3_rig_texture_stagings(const nv3_rig_t *rig)
 {
     return rig->d->gfx3d.staged_id;
 }
+
+uint64_t
+nv3_rig_bus_free(const nv3_rig_t *rig)
+{
+    return rig->d->bus_free;
+}

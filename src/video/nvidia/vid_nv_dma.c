@@ -127,8 +127,9 @@ nv_dma_bus_write(const nv_t *d, uint32_t address, const uint8_t *src, unsigned l
     }
 }
 
-int
-nv_dma_read(nv_t *d, const nv_dma_t *dma, uint64_t offset, uint8_t *dest, unsigned size)
+/* The bytes [offset, offset + size) of DMA object `dma` into `dest`; 0 when the object does not cover them. */
+static int
+nv_dma_copy(nv_t *d, const nv_dma_t *dma, uint64_t offset, uint8_t *dest, unsigned size)
 {
     for (unsigned copied = 0; copied < size;) {
         uint32_t address;
@@ -146,6 +147,16 @@ nv_dma_read(nv_t *d, const nv_dma_t *dma, uint64_t offset, uint8_t *dest, unsign
         }
         copied += length;
     }
+    return 1;
+}
+
+/* As nv_dma_copy, the bytes in system memory taking the bus as one transfer. */
+int
+nv_dma_read(nv_t *d, const nv_dma_t *dma, uint64_t offset, uint8_t *dest, unsigned size)
+{
+    if (!nv_dma_copy(d, dma, offset, dest, size))
+        return 0;
+    nv_bus_master(d, dma->target, size);
     return 1;
 }
 
@@ -172,8 +183,9 @@ nv_dma_unchanged(nv_t *d, const nv_dma_t *dma, uint32_t offset, const uint8_t *k
    through the DMA engine into memory of their own, and the identity of their bytes in `id`. One in system memory is
    kept across draws, its identity too, while the RAM it came from reads the same: XP's 72.14 draws 3DMark2000's
    textures from AGP memory 42.9M times, and 0.67% of them had changed. While a trace records or replays the board's
-   inputs, or BOX_VIDEO_TRACE logs its bus reads, every draw fetches. NULL when the object does not cover the bytes
-   or there is no memory. */
+   inputs, or BOX_VIDEO_TRACE logs its bus reads, every draw fetches. The fetch takes no bus time: the card reads only
+   the texels a draw samples, which depends on its pixels. NULL when the object does not cover the bytes or there is
+   no memory. */
 const gfx3d_memory_t *
 nv_dma_texture(nv_t *d, unsigned unit, uint32_t instance, uint32_t offset, uint32_t bytes, uint64_t *id)
 {
@@ -191,7 +203,7 @@ nv_dma_texture(nv_t *d, unsigned unit, uint32_t instance, uint32_t offset, uint3
     uint8_t *fetch = nv_gfx3d_texture_fetch(d, bytes);
     if (!fetch)
         return NULL;
-    if (!nv_dma_read(d, &object, offset, fetch, bytes))
+    if (!nv_dma_copy(d, &object, offset, fetch, bytes))
         return NULL;
     return cached ? nv_gfx3d_texture_cached(d, cached, bytes, id) : nv_gfx3d_texture_staged(d, unit, bytes, id);
 }
@@ -213,7 +225,7 @@ nv_dma_notifier_address(nv_t *d, unsigned instance, unsigned slot, nv_notifier_t
 }
 
 /* Writes a notification record. In VRAM, drawing held over its bytes lands first, and the renderer learns the CPU
-   wrote them. */
+   wrote them; in system memory, it takes the bus as one transfer. */
 void
 nv_dma_store_notifier(nv_t *d, const nv_notifier_t *notifier, uint16_t completion)
 {
@@ -229,6 +241,7 @@ nv_dma_store_notifier(nv_t *d, const nv_notifier_t *notifier, uint16_t completio
             nv_gfx3d_written(d, notifier->address[i], 1);
         }
     }
+    nv_bus_master(d, notifier->target, bytes);
     nv_trace_checkpoint(d->inputs);
 }
 

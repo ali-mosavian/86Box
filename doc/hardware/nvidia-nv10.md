@@ -191,6 +191,8 @@ window in `102h`, `104h` and `106h`, as in its packed modes.
 - The DMA pusher takes the words a PUT write posts once the bus has carried them, at the board's bus and the AGP
   rate `AGP_COMMAND` enables ([bus](nvidia-nv15-bus.md#model-choices)). Before, it started 2 µs after any PUT
   write. Replays stay bit-exact: only the time the pusher starts changed.
+- PGRAPH's M2MF copies, palette and scaled-image reads and notifiers in system memory take the same bus, after the
+  pusher's. Before, they took no bus time. DMA textures and Celsius vertex arrays take none.
 - CR19, CR25 and CR2D extend the start address, offset and timings
   (`crtc_timing_extensions`), as on NV4 and NV5. Without them the 1280×1024
   modes drew 1280×200 and the 1600×1200 modes 1600×176. The start address

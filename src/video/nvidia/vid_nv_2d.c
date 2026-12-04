@@ -1184,23 +1184,25 @@ typedef struct {
 } nv_2d_copy_piece_t;
 
 struct nv_2d_copier_t {
-    int                from_system, to_system;
+    unsigned           from_target, to_target;
     nv_2d_copy_piece_t pieces[NV_2D_COPY_PIECES];
     unsigned           count, bytes;
     uint8_t            buffer[NV_2D_COPY_BYTES];
 };
 
-/* Moves a group of pieces: system memory bytes through the bus as before, and VRAM bytes as one gfx3d copy of bytes,
-   a rectangle a piece, each reading what the ones before it wrote. */
+/* Moves a group of pieces: system memory bytes through the bus, as one bus transfer each way, and VRAM bytes as one
+   gfx3d copy of bytes, a rectangle a piece, each reading what the ones before it wrote. */
 static void
 nv_2d_copy_pieces(nv_t *d, nv_2d_copier_t *group)
 {
     const nv_2d_copy_piece_t *pieces = group->pieces;
-    const int from_system = group->from_system;
-    const int to_system = group->to_system;
-    if (from_system)
+    const int from_system = group->from_target != NV_DMA_TARGET_VRAM;
+    const int to_system = group->to_target != NV_DMA_TARGET_VRAM;
+    if (from_system) {
         for (unsigned i = 0; i < group->count; i++)
             nv_dma_bus_read(d, pieces[i].source, group->buffer + pieces[i].at, pieces[i].length);
+        nv_bus_master(d, group->from_target, group->bytes);
+    }
     if (!from_system || !to_system) {
         const gfx3d_memory_t staged = { group->buffer, group->bytes };
         gfx3d_blit_rect_t rects[NV_2D_COPY_PIECES];
@@ -1220,20 +1222,22 @@ nv_2d_copy_pieces(nv_t *d, nv_2d_copier_t *group)
         op.rect_count = group->count;
         nv_gfx3d_blit(d, &op);
     }
-    if (to_system)
+    if (to_system) {
         for (unsigned i = 0; i < group->count; i++)
             nv_dma_bus_write(d, pieces[i].destination, group->buffer + pieces[i].at, pieces[i].length);
+        nv_bus_master(d, group->to_target, group->bytes);
+    }
     group->count = group->bytes = 0;
 }
 
 nv_2d_copier_t *
-nv_2d_copier_open(int from_system, int to_system)
+nv_2d_copier_open(unsigned from_target, unsigned to_target)
 {
     nv_2d_copier_t *copier = malloc(sizeof(*copier));
     if (!copier)
         return NULL;
-    copier->from_system = from_system;
-    copier->to_system = to_system;
+    copier->from_target = from_target;
+    copier->to_target = to_target;
     copier->count = copier->bytes = 0;
     return copier;
 }
@@ -1247,7 +1251,7 @@ nv_2d_copier_add(nv_t *d, nv_2d_copier_t *group, uint32_t source, uint32_t desti
         nv_2d_copy_pieces(d, group);
     group->pieces[group->count++] = (nv_2d_copy_piece_t) { source, destination, length, group->bytes };
     group->bytes += length;
-    if (group->from_system && group->to_system)
+    if (group->from_target != NV_DMA_TARGET_VRAM && group->to_target != NV_DMA_TARGET_VRAM)
         nv_2d_copy_pieces(d, group);
 }
 
@@ -1277,7 +1281,7 @@ nv_2d_copy(nv_t *d, const nv_2d_copy_t *copy)
         }
     }
 
-    nv_2d_copier_t *group = nv_2d_copier_open(input.target != 0, output.target != 0);
+    nv_2d_copier_t *group = nv_2d_copier_open(input.target, output.target);
     if (!group)
         return 0;
     int copied = 1;

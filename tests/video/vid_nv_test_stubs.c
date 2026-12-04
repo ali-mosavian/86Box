@@ -8,7 +8,8 @@
  *
  *          Stubs shared by the NVIDIA NV4 to NV15 tests, for what the
  *          renderer bridge (vid_nv_gfx3d.c) reaches besides gfx3d:
- *          PFIFO's DMA state and PGRAPH's channel.
+ *          PFIFO's DMA state and PGRAPH's channel, and the host bus,
+ *          which these tests run without a clock for.
  */
 #include <stdarg.h>
 #include <stdint.h>
@@ -49,5 +50,14 @@ unsigned
 nv_pgraph_channel(const nv_t *d)
 {
     (void) d;
+    return 0;
+}
+
+uint64_t
+nv_bus_master(nv_t *d, unsigned target, uint32_t bytes)
+{
+    (void) d;
+    (void) target;
+    (void) bytes;
     return 0;
 }

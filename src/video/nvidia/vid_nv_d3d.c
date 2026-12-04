@@ -750,7 +750,8 @@ nv3_d3d_translate(nv3_d3d_t *d3d)
 }
 
 /* The texels of the texture through the texture DMA object: video memory in place where the object maps them there
-   in one run, else fetched through it. 0 when there is no memory for them. */
+   in one run, else fetched through it. The fetch takes no bus time, as NV4's DMA textures (nv_dma_texture). 0 when
+   there is no memory for them. */
 static int
 nv3_d3d_texels(nv_t *d, gfx3d_texture_t *texture)
 {
