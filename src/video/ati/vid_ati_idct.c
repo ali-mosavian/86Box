@@ -236,9 +236,10 @@ ati_mia_write_status(ati_mia_t *mia, uint32_t val)
 }
 
 /* A read of DATA. The challenge must not be zero: atimiaxx.dll fails the
-   session on a zero read (RE: atimiaxx.dll @10001a70). It is H of a counter
-   stepped by 9E3779B9h rather than by 1, because H gives the same result
-   for very small inputs (H(0), H(1) and H(2) are equal). The counter starts
+   session on a zero read (RE: atimiaxx.dll @10001a70). It is H of a counter,
+   and H is zero for no input (every 32-bit one checked). The counter steps
+   by 9E3779B9h rather than by 1, because H gives the same result for very
+   small inputs (H(0), H(1) and H(2) are equal). The counter starts
    at zero at power-on, so the same register traffic always makes the same
    session. Reading the key's response arms the session and keys the
    coefficient scramble: the decoder starts its running key at
@@ -251,9 +252,7 @@ ati_mia_read(ati_mia_t *mia)
         case ATI_MIA_RESET:
             mia->seq += 0x9e3779b9u;
             mia->challenge = ati_mia_hash(mia->seq);
-            if (!mia->challenge)
-                mia->challenge = 1;
-            mia->state = ATI_MIA_CHALLENGE;
+            mia->state     = ATI_MIA_CHALLENGE;
             return mia->challenge;
         case ATI_MIA_CHALLENGE:
         case ATI_MIA_ACK:
@@ -279,7 +278,7 @@ ati_mia_write(ati_mia_t *mia, uint32_t val)
     switch (mia->state) {
         case ATI_MIA_CHALLENGE:
             mia->response = val;
-            mia->state    = (val && (val == ati_mia_hash(mia->challenge))) ? ATI_MIA_ACK : ATI_MIA_FAILED;
+            mia->state    = (val == ati_mia_hash(mia->challenge)) ? ATI_MIA_ACK : ATI_MIA_FAILED;
             break;
         case ATI_MIA_ACK:
             if (!val) {
