@@ -18487,18 +18487,21 @@ vectors_cursor_interlace(rage128_t *dev)
 }
 
 /* A pixel of an extended line at src through the palette, which holds a
-   ramp (entry n holds n, or 255 - n inverted, in each channel): an 8 bpp
-   index picks an entry, and a direct colour's channels each index it at
-   their value, a 15 or 16 bpp field with zero low bits, the spacing
+   ramp (entry n holds n, or 255 - n inverted, in each channel): a 4 bpp
+   index (the byte's low nibble, or its high one) or an 8 bpp one picks
+   an entry, and a direct colour's channels each index it at their value,
+   a 15 or 16 bpp field with zero low bits, the spacing
    xf86-video-r128's R128LoadPalette loads. */
 static uint32_t
-frame_scanout_pixel(const uint8_t *src, uint32_t width, int inverted)
+frame_scanout_pixel(const uint8_t *src, uint32_t width, int low_nibble, int inverted)
 {
     uint32_t r;
     uint32_t g;
     uint32_t b;
 
-    if (width == 2)
+    if (width == 1)
+        r = g = b = low_nibble ? (src[0] & 15u) : (uint32_t) (src[0] >> 4);
+    else if (width == 2)
         r = g = b = src[0];
     else if (width >= 5) {
         r = src[2];
@@ -18521,9 +18524,9 @@ frame_scanout_pixel(const uint8_t *src, uint32_t width, int inverted)
     return 0xff000000u | (r << 16) | (g << 8) | b;
 }
 
-/* Extended 8, 15, 16, 24 and 32 bpp lines, once the vsync callback has
-   put the render wrapper in, go to gfx3d's frame layer
-   (rage128_render_frame), but for a tiled 24 bpp frame.
+/* Extended 4 (either nibble first), 8, 15, 16, 24 and 32 bpp lines,
+   once the vsync callback has put the render wrapper in, go to gfx3d's
+   frame layer (rage128_render_frame), but for a tiled 24 bpp frame.
    The line walks as many pixels as the svga core's renderer for the
    depth does, and memaddr steps past them as it does; each pixel shown
    goes through the ramp (frame_scanout_pixel), the identity ramp and an
@@ -18531,14 +18534,14 @@ frame_scanout_pixel(const uint8_t *src, uint32_t width, int inverted)
    (the blank ring). A 64-pixel line shows every pixel it walks; a
    doubled one (320 pixels, 480 lines) shows its 320 alone, each over two
    columns, as rage128_render_hdbl did. A linear frame's pixels follow
-   one another from 0. A tiled frame shows the 64x16 tiles of a 64-byte
-   pitch (at 24 bpp, 192, and the core draws it) from pixel (8 bytes,
-   line 19): CRTC_OFFSET 1024 + 3 * 64 + 8 =
+   one another from 0, two a byte at 4 bpp. A tiled frame shows the
+   64x16 tiles of a 64-byte pitch (at 24 bpp, 192, and the core draws
+   it) from pixel (8 bytes, line 19): CRTC_OFFSET 1024 + 3 * 64 + 8 =
    1224, CRTC_TILE_LINE 19, anchor 1024. The core walks it a pitch a line
-   from there, so pixel k is at byte 8 + (k * bytes) % 64 of line 3 +
-   (k * bytes) / 64 of the tiles, and a line takes 64 bytes, fewer than
-   the scan's, which puts the walk's line breaks among the shown
-   columns. */
+   from there, so pixel k is at byte 8 + (k * bits / 8) % 64 of line 3 +
+   (k * bits / 8) / 64 of the tiles, and a line takes 64 bytes, fewer
+   than the scan's (but at 4 bpp), which puts the walk's line breaks
+   among the shown columns. */
 static void
 vectors_frame_scanout(rage128_t *dev)
 {
@@ -18554,7 +18557,8 @@ vectors_frame_scanout(rage128_t *dev)
     };
     static const struct {
         uint32_t    width; /* CRTC_PIX_WIDTH */
-        uint32_t    bytes;
+        uint32_t    bits;
+        uint32_t    order;     /* DAC_CNTL's DAC_4BPP_PIX_ORDER */
         uint32_t    pitch;     /* CRTC_PITCH of a tiled frame: 64 bytes, 192 at 24 bpp */
         int         walked[4]; /* the core's pixels for a line of each layout; 0: the core's */
         uint32_t    pixel;
@@ -18562,11 +18566,13 @@ vectors_frame_scanout(rage128_t *dev)
         uint32_t    inverted; /* pixel through the inverted ramp */
         const char *name;
     } depths[] = {
-        { 2, 1, 8, { 72, 68, 328, 324 }, 0x80, 0x808080u, 0x7f7f7fu, "8 bpp" },
-        { 3, 2, 4, { 72, 66, 328, 322 }, 0x0200, 0x008000u, 0xff7fffu, "15 bpp" }, /* green 16: entry 128 */
-        { 4, 2, 4, { 72, 66, 328, 322 }, 0x0400, 0x008000u, 0xff7fffu, "16 bpp" }, /* green 32: entry 128 */
-        { 5, 3, 8, { 68, 0, 324, 0 }, 0x102030, 0x102030u, 0xefdfcfu, "24 bpp" },
-        { 6, 4, 2, { 65, 65, 321, 321 }, 0x00102030, 0x102030u, 0xefdfcfu, "32 bpp" }
+        { 1, 4,  0,                          16, { 72, 72, 328, 328 }, 0x8c,       0x080808u, 0xf7f7f7u, "4 bpp"           },
+        { 1, 4,  RAGE128_DAC_4BPP_PIX_ORDER, 16, { 72, 72, 328, 328 }, 0x8c,       0x0c0c0cu, 0xf3f3f3u, "4 bpp low first" },
+        { 2, 8,  0,                          8,  { 72, 68, 328, 324 }, 0x80,       0x808080u, 0x7f7f7fu, "8 bpp"           },
+        { 3, 16, 0,                          4,  { 72, 66, 328, 322 }, 0x0200,     0x008000u, 0xff7fffu, "15 bpp"          }, /* green 16: entry 128 */
+        { 4, 16, 0,                          4,  { 72, 66, 328, 322 }, 0x0400,     0x008000u, 0xff7fffu, "16 bpp"          }, /* green 32: entry 128 */
+        { 5, 24, 0,                          8,  { 68, 0, 324, 0 },    0x102030,   0x102030u, 0xefdfcfu, "24 bpp"          },
+        { 6, 32, 0,                          2,  { 65, 65, 321, 321 }, 0x00102030, 0x102030u, 0xefdfcfu, "32 bpp"          }
     };
     svga_t         *svga        = &dev->svga;
     const uint32_t  gen_save    = rd(dev, RAGE128_CRTC_GEN_CNTL);
@@ -18575,6 +18581,7 @@ vectors_frame_scanout(rage128_t *dev)
     const uint32_t  vtd_save    = rd(dev, RAGE128_CRTC_V_TOTAL_DISP);
     const uint32_t  offset_save = rd(dev, RAGE128_CRTC_OFFSET);
     const uint32_t  cntl_save   = rd(dev, RAGE128_CRTC_OFFSET_CNTL);
+    const int       verify_save = dev->conv_verify;
     uint32_t        seed        = 0x1234567u;
     bitmap_t       *bm;
     uint32_t       *p;
@@ -18602,7 +18609,8 @@ vectors_frame_scanout(rage128_t *dev)
                 wr(dev, RAGE128_PALETTE_INDEX, 0);
                 for (uint32_t n = 0; n < 256; n++)
                     wr(dev, RAGE128_PALETTE_DATA, (inverted ? (255u - n) : n) * 0x010101u);
-                memcpy(&svga->vram[start], &depths[d].pixel, depths[d].bytes);
+                memcpy(&svga->vram[start], &depths[d].pixel, (depths[d].bits + 7) / 8);
+                wr(dev, RAGE128_DAC_CNTL, dac_save | RAGE128_DAC_8BIT_EN | depths[d].order);
                 wr(dev, RAGE128_CRTC_H_TOTAL_DISP, ((uint32_t) (scan / 8 - 1) << 16) | (uint32_t) (scan / 8 + 10));
                 wr(dev, RAGE128_CRTC_V_TOTAL_DISP, doubled ? ((479u << 16) | 524u) : vtd_save);
                 wr(dev, RAGE128_CRTC_GEN_CNTL,
@@ -18626,7 +18634,12 @@ vectors_frame_scanout(rage128_t *dev)
                 for (int x = 0; x < 2048; x++)
                     p[x] = 0x5a5a5a5au;
                 svga->memaddr = start;
+                /* the 4 bpp inverted legs under R128_CONV_VERIFY, which has
+                   no core renderer to compare a 4 bpp line with: they draw
+                   as without it */
+                dev->conv_verify = (depths[d].bits == 4) && inverted;
                 svga->render(svga);
+                dev->conv_verify = verify_save;
 
                 if (!depths[d].walked[l]) { /* the harness's core renderer draws nothing */
                     snprintf(name, sizeof(name), "frame scanout: %s %s %s ramp, left to the core", depths[d].name, layouts[l].name, ramp);
@@ -18634,18 +18647,20 @@ vectors_frame_scanout(rage128_t *dev)
                     continue;
                 }
                 snprintf(name, sizeof(name), "frame scanout: %s %s %s ramp, memaddr step", depths[d].name, layouts[l].name, ramp);
-                check32(name, svga->memaddr, start + (uint32_t) depths[d].walked[l] * depths[d].bytes);
+                check32(name, svga->memaddr, start + (uint32_t) depths[d].walked[l] * depths[d].bits / 8);
                 snprintf(name, sizeof(name), "frame scanout: %s %s %s ramp, pixel 0", depths[d].name, layouts[l].name, ramp);
                 check32(name, p[0], 0xff000000u | (inverted ? depths[d].inverted : depths[d].identity));
                 for (int x = 0; x < 2048; x++) {
-                    const uint32_t walked = (uint32_t) (x >> doubled) * depths[d].bytes;
+                    const uint32_t k      = (uint32_t) (x >> doubled);
+                    const uint32_t walked = k * depths[d].bits / 8;
                     const uint32_t at     = tiled ? (1024 + r128_tile_off(8 + walked % 64, 3 + walked / 64, 64)) : walked;
+                    const int      low    = (k & 1) != (depths[d].order != 0);
                     uint32_t       want   = 0x5a5a5a5au;
 
                     if ((x == hdisp) || (x == hdisp + 1))
                         want = 0;
                     else if ((x >> doubled) < shown)
-                        want = frame_scanout_pixel(&svga->vram[at], depths[d].width, inverted);
+                        want = frame_scanout_pixel(&svga->vram[at], depths[d].width, low, inverted);
                     wrong += p[x] != want;
                 }
                 snprintf(name, sizeof(name), "frame scanout: %s %s %s ramp, columns off the ramp", depths[d].name, layouts[l].name, ramp);
