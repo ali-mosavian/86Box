@@ -62,7 +62,7 @@ foreach(vectors IN ITEMS 3D Palette VQ Mip Dither Composite Bilinear Modulate)
     set_tests_properties(Mach64.Jit.${vectors} PROPERTIES ENVIRONMENT MACH64_JIT=verify)
 endforeach()
 
-add_executable(mach64_busmaster_tests vid_ati_mach64_busmaster_test.c)
+add_executable(mach64_busmaster_tests vid_ati_mach64_busmaster_test.c ../../../src/video/ati/vid_ati_bm.c)
 target_include_directories(mach64_busmaster_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/src/include
     ${PROJECT_SOURCE_DIR}/src/cpu
@@ -75,6 +75,15 @@ set(ATI_SHARED_SOURCES
     ../../../src/video/ati/vid_ati_idct.c
     ../../../src/video/ati/vid_ati_vram.c
 )
+
+# The bus master's move
+add_executable(ati_bm_tests vid_ati_bm_test.c ../../../src/video/ati/vid_ati_bm.c ../../../src/video/ati/vid_ati_vram.c)
+target_include_directories(ati_bm_tests PRIVATE
+    ${PROJECT_SOURCE_DIR}/src/include
+    ${PROJECT_SOURCE_DIR}/src/cpu
+    ${PROJECT_BINARY_DIR}/src/include
+)
+add_test(NAME ATI.BusMaster COMMAND ati_bm_tests)
 
 # The lane and the page marks
 add_executable(ati_lane_tests

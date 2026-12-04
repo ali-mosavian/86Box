@@ -71,6 +71,7 @@ esac
     "$SRC/video/ati/vid_ati_rage128_raster.c" \
     "$SRC/video/ati/vid_ati_rage128_mem.c" \
     "$SRC/video/ati/vid_ati_rage128_gfx3d.c" \
+    "$SRC/video/ati/vid_ati_bm.c" \
     "$SRC/video/ati/vid_ati_idct.c" \
     "$SRC/video/ati/vid_ati_lane.c" \
     "$SRC/video/ati/vid_ati_vram.c" \

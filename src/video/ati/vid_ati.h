@@ -114,6 +114,25 @@ void ati_lane_close(ati_lane_t *lane);
 void ati_lane_access(ati_lane_t *lane, uint32_t addr, uint32_t size);
 void ati_lane_written(ati_lane_t *lane, uint32_t addr, uint32_t size);
 
+/* vid_ati_bm.c: a bus master descriptor's bytes between video memory and
+   system memory. */
+typedef struct ati_bm_t {
+    struct svga_t *svga;
+    uint32_t       vram_mask;
+    void          *priv;
+    /* before the bus master reads or writes video memory, and after it wrote
+       it */
+    void (*access)(void *priv, uint32_t addr, uint32_t size);
+    void (*written)(void *priv, uint32_t addr, uint32_t size);
+    /* a read of system memory; NULL: dma_bm_read's */
+    void (*read)(void *priv, uint32_t addr, uint8_t *buf, uint32_t size);
+} ati_bm_t;
+
+/* count bytes at sys of system memory to fb of video memory, or the other
+   way, every dword to or from the same four bytes of video memory with
+   hold. */
+void ati_bm_move(const ati_bm_t *bm, int to_fb, uint32_t fb, uint32_t sys, uint32_t count, int hold);
+
 /* vid_ati_vram.c: the pages of len bytes at addr of video memory changed
    for the display. */
 void ati_mark_changed(struct svga_t *svga, uint32_t vram_mask, uint32_t addr, uint32_t len);

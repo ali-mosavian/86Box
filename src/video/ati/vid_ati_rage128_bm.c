@@ -87,8 +87,6 @@
    BUSMASTER_EOL_INT stays clear, as it would on the chip. */
 #define RAGE128_BM_MAX_DESC  65536u
 #define RAGE128_BM_MAX_BYTES (64u << 20)
-/* Bytes moved per bus call: one bounce buffer on the stack. */
-#define RAGE128_BM_CHUNK 4096u
 
 /* A start waiting for the CPU thread travels as one word, so the two
    threads hand it over in a single atomic step: the table address in
@@ -102,114 +100,29 @@
 #define BM_LOG_CAP      (1u << 2)
 #define BM_LOG_FIRST    (1u << 3)
 
-/* Store len bytes into local memory at offset a, the way a guest CPU
-   store through the linear aperture does it, so every observer of VRAM
-   sees the bus master as one more outside writer: the gfx3d lane on a
-   host GPU (the store waits for what the lane drew over the bytes, and
-   the lane takes them in after) and the svga core's dirty pages. An
-   offset past the installed memory wraps through vram_mask, the wrap
-   every local engine path models. */
+/* The bus master is one more outside reader and writer of video memory,
+   as a guest CPU access through the linear aperture is: the gfx3d lane on
+   a host GPU finishes what it drew over the bytes first, and takes in what
+   was stored after. */
 static void
-bm_vram_store(rage128_t *dev, uint32_t a, const uint8_t *src, uint32_t len)
+bm_access(void *priv, uint32_t addr, uint32_t size)
 {
-    svga_t *svga = &dev->svga;
-
-    while (len) {
-        uint32_t run;
-
-        a   &= dev->vram_mask;
-        run = dev->vram_mask + 1u - a;
-        if (run > len)
-            run = len;
-        rage128_vram_reads(dev, a, run);
-        memcpy(&svga->vram[a], src, run);
-        ati_mark_changed(svga, dev->vram_mask, a, run);
-        rage128_vram_written(dev, a, run);
-        a += run;
-        src += run;
-        len -= run;
-    }
+    rage128_vram_reads((rage128_t *) priv, addr, size);
 }
 
-/* Load len bytes of local memory from offset a, the way a guest CPU load
-   through the linear aperture does it: the GPU backend first finishes
-   any work that writes those bytes. */
 static void
-bm_vram_load(rage128_t *dev, uint32_t a, uint8_t *dst, uint32_t len)
+bm_written(void *priv, uint32_t addr, uint32_t size)
 {
-    while (len) {
-        uint32_t run;
-
-        a   &= dev->vram_mask;
-        run = dev->vram_mask + 1u - a;
-        if (run > len)
-            run = len;
-        rage128_vram_reads(dev, a, run);
-        memcpy(dst, &dev->svga.vram[a], run);
-        a += run;
-        dst += run;
-        len -= run;
-    }
+    rage128_vram_written((rage128_t *) priv, addr, size);
 }
 
 /* One bus read of system memory, recorded as a B record of the
    command-stream capture so a replay serves the same bytes. */
 static void
-bm_sys_read(rage128_t *dev, uint32_t sys, uint8_t *dst, uint32_t len)
+bm_sys_read(void *priv, uint32_t sys, uint8_t *dst, uint32_t len)
 {
     dma_bm_read(sys, dst, len, 4);
-    rage128_cap_bus_block(dev, sys, dst, len);
-}
-
-/* Move one descriptor's bytes. "Transfers use the same byte offsets for
-   both the frame-buffer and system-memory addresses": from system memory
-   the system address bits [1:0] replace the frame buffer offset bits
-   [1:0], and from the frame buffer the frame buffer offset bits [1:0]
-   replace the system address bits [1:0] (SDK: Creating a Descriptor
-   Table, p. 7-38 / PDF 208). So the source decides the byte alignment.
-
-   FRAME_OFFSET_HOLD keeps the frame buffer offset from advancing (Bus
-   Master supplement: BM_COMMAND, page BM-1; the SDK's example is one
-   register address fed a list of values): every dword goes to, or comes
-   from, the same four bytes, while the system address advances. A
-   system address that would pass 4 GB ends the descriptor there
-   (modeled). */
-static void
-bm_move(rage128_t *dev, int to_fb, uint32_t fb, uint32_t sys, uint32_t count, int hold)
-{
-    uint8_t  buf[RAGE128_BM_CHUNK];
-    uint32_t o = 0;
-
-    fb &= RAGE128_BM_FB_OFFSET_MASK;
-    if (to_fb)
-        fb = (fb & ~3u) | (sys & 3u);
-    else
-        sys = (sys & ~3u) | (fb & 3u);
-    if ((uint64_t) sys + count > 0x100000000ull)
-        count = (uint32_t) (0x100000000ull - sys);
-
-    while (o < count) {
-        uint32_t n = count - o;
-
-        if (n > RAGE128_BM_CHUNK)
-            n = RAGE128_BM_CHUNK;
-        if (to_fb) {
-            bm_sys_read(dev, sys + o, buf, n);
-            if (!hold)
-                bm_vram_store(dev, fb + o, buf, n);
-            else
-                for (uint32_t i = 0; i < n; i += 4)
-                    bm_vram_store(dev, fb, buf + i, (n - i < 4) ? n - i : 4u);
-        } else {
-            if (!hold)
-                bm_vram_load(dev, fb + o, buf, n);
-            else
-                for (uint32_t i = 0; i < n; i += 4)
-                    bm_vram_load(dev, fb, buf + i, (n - i < 4) ? n - i : 4u);
-            dma_bm_write(sys + o, buf, n, 4);
-        }
-        o += n;
-    }
+    rage128_cap_bus_block((rage128_t *) priv, sys, dst, len);
 }
 
 /* Run the list a channel register was written with, on the CPU thread.
@@ -251,12 +164,13 @@ bm_move(rage128_t *dev, int to_fb, uint32_t fb, uint32_t sys, uint32_t count, in
 static void
 bm_run_list(rage128_t *dev, int ch, uint32_t buf)
 {
-    uint32_t table = buf & RAGE128_BM_TABLE_ADDR_MASK;
-    int      to_fb = (buf & RAGE128_BM_TRIGGER_MASK) == RAGE128_BM_TRIG_SYS_TO_FB;
-    uint64_t bytes = 0;
-    uint32_t n;
-    int      end = 0;
-    int      irq = 0;
+    const ati_bm_t bm    = { &dev->svga, dev->vram_mask, dev, bm_access, bm_written, bm_sys_read };
+    uint32_t       table = buf & RAGE128_BM_TABLE_ADDR_MASK;
+    int            to_fb = (buf & RAGE128_BM_TRIGGER_MASK) == RAGE128_BM_TRIG_SYS_TO_FB;
+    uint64_t       bytes = 0;
+    uint32_t       n;
+    int            end = 0;
+    int            irq = 0;
 
     if (!rage128_pm4_bus_master_ok(dev)) {
         if (!(dev->bm_logged & BM_LOG_BLOCKED))
@@ -282,7 +196,8 @@ bm_run_list(rage128_t *dev, int ch, uint32_t buf)
         } else if (bytes + count > RAGE128_BM_MAX_BYTES) {
             break;
         } else {
-            bm_move(dev, to_fb, d[0], d[1], count, !!(d[2] & RAGE128_BM_FRAME_OFFSET_HOLD));
+            ati_bm_move(&bm, to_fb, d[0] & RAGE128_BM_FB_OFFSET_MASK, d[1], count,
+                        !!(d[2] & RAGE128_BM_FRAME_OFFSET_HOLD));
             bytes += count;
         }
         if (d[2] & RAGE128_BM_END_OF_LIST) {
