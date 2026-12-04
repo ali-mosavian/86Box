@@ -34,6 +34,7 @@ next(void)
 static void
 scan_tests(void)
 {
+    /* clang-format off */
     static const uint8_t alternate[64] = {
         0,  4,  6,  20, 22, 36, 38, 52,
         1,  5,  7,  21, 23, 37, 39, 53,
@@ -44,6 +45,7 @@ scan_tests(void)
         12, 15, 28, 32, 44, 48, 58, 62,
         13, 14, 29, 33, 45, 49, 59, 63
     };
+    /* clang-format on */
     int n = 0;
 
     for (int d = 0; d < 15; d++)
