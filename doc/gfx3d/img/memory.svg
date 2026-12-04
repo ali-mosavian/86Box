@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="560" viewBox="0 0 1000 560"><defs><marker id="ah9ca3af" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9ca3af"/></marker><marker id="ah4f46e5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4f46e5"/></marker><marker id="ah059669" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#059669"/></marker><marker id="ahea580c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#ea580c"/></marker></defs>
+<rect width="1000" height="560" fill="#ffffff"/>
+<text x="32" y="40" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="20" font-weight="700" fill="#1f2937" text-anchor="start">Where pixels live</text>
+<text x="32" y="64" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#6b7280" text-anchor="start">Video memory is the truth. Whatever a backend holds goes there at a synchronize.</text>
+<rect x="350" y="92" width="300" height="82" rx="10" fill="#eef2ff" stroke="#4f46e5" stroke-width="2"/>
+<text x="366" y="118" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#312e81" text-anchor="start">the CPU</text>
+<text x="634" y="118" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#4f46e5" text-anchor="end" font-style="italic">a chip's memory handlers</text>
+<rect x="366" y="130" width="180.6" height="28" rx="6" fill="#ffffff" stroke="#4f46e5" stroke-opacity="0.55"/>
+<text x="456.3" y="148.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#312e81" text-anchor="middle">gfx3d_guard_cpu_access</text>
+<rect x="350" y="232" width="300" height="96" rx="10" fill="#f5f5f4" stroke="#78716c" stroke-width="2"/>
+<text x="366" y="258" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#292524" text-anchor="start">video memory</text>
+<text x="634" y="258" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#78716c" text-anchor="end" font-style="italic">gfx3d_memory_t</text>
+<text x="366" y="286" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">bytes held by a backend: synchronized first</text>
+<text x="366" y="304" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">the rest: two compares, no wait</text>
+<path d="M500,174 L500,230" fill="none" stroke="#9ca3af" stroke-width="1.5" marker-end="url(#ah9ca3af)"/>
+<rect x="32" y="208" width="260" height="144" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+<text x="48" y="234" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#064e3b" text-anchor="start">software</text>
+<text x="48" y="262" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">draws in place</text>
+<text x="48" y="280" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">threads: row y is worker y % n's</text>
+<text x="48" y="298" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">a draw reading what the batch</text>
+<text x="48" y="316" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">wrote waits for it</text>
+<path d="M292,280 L348,280" fill="none" stroke="#9ca3af" stroke-width="1.5" marker-end="url(#ah9ca3af)"/>
+<text x="320" y="272" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#6b7280" text-anchor="middle">writes</text>
+<rect x="708" y="192" width="260" height="176" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+<text x="724" y="218" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#064e3b" text-anchor="start">host GPU</text>
+<text x="724" y="246" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">copies of the colour and depth</text>
+<text x="724" y="264" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">the batch's draws reach</text>
+<text x="724" y="282" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">upload: rows changed, while</text>
+<text x="724" y="300" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">the copy has nothing drawn</text>
+<text x="724" y="318" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">write-back: what was drawn,</text>
+<text x="724" y="336" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">at a synchronize</text>
+<path d="M706,258 L652,258" fill="none" stroke="#9ca3af" stroke-width="1.5" marker-end="url(#ah9ca3af)"/>
+<text x="680" y="250" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#6b7280" text-anchor="middle">back</text>
+<path d="M652,304 L706,304" fill="none" stroke="#9ca3af" stroke-width="1.5" marker-end="url(#ah9ca3af)"/>
+<text x="680" y="296" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#6b7280" text-anchor="middle">up</text>
+<rect x="350" y="392" width="300" height="112" rx="10" fill="#eef2ff" stroke="#4f46e5" stroke-width="2"/>
+<text x="366" y="418" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#312e81" text-anchor="start">scan-out</text>
+<text x="634" y="418" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#4f46e5" text-anchor="end" font-style="italic">once a frame</text>
+<rect x="366" y="430" width="129.5" height="28" rx="6" fill="#ffffff" stroke="#4f46e5" stroke-opacity="0.55"/>
+<text x="430.75" y="448.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#312e81" text-anchor="middle">synchronize_try</text>
+<rect x="503.5" y="430" width="71.1" height="28" rx="6" fill="#ffffff" stroke="#4f46e5" stroke-opacity="0.55"/>
+<text x="539.05" y="448.5" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#312e81" text-anchor="middle">compose</text>
+<text x="366" y="474" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">_try: asks again next frame</text>
+<text x="366" y="492" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">guard_cpu_access: waits</text>
+<path d="M500,330 L500,390" fill="none" stroke="#9ca3af" stroke-width="1.5" marker-end="url(#ah9ca3af)"/>
+<rect x="32" y="392" width="290" height="112" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="2"/>
+<text x="48" y="418" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#7c2d12" text-anchor="start">a refused operation</text>
+<text x="48" y="444" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">its bytes synchronized, it is drawn</text>
+<text x="48" y="462" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">in memory, and cpu_written tells the copies</text>
+<rect x="708" y="392" width="260" height="112" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+<text x="724" y="418" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#064e3b" text-anchor="start">a GPU texture</text>
+<text x="724" y="444" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">decoded once, checked against the</text>
+<text x="724" y="462" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">bytes and palette it came from</text>
+</svg>
