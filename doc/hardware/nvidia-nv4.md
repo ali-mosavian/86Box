@@ -341,6 +341,8 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
 - The DMA pusher takes the words a PUT write posts once the bus has carried them, at the board's bus and the AGP
   rate `AGP_COMMAND` enables ([bus](nvidia-nv15-bus.md#model-choices)). Before, it started 2 µs after any PUT
   write. Replays stay bit-exact: only the time the pusher starts changed.
+- PGRAPH's M2MF copies, palette and scaled-image reads and notifiers in system memory take the same bus, after the
+  pusher's. Before, they took no bus time. DMA textures take none.
 - The overlay (`pvideo`, `nv4_pvideo`) shows the buffer handed over last, from the next frame, until another is, whatever
   a driver writes to OE_STATE bit 24 meanwhile: 3.68 on Win98 uses buffer 1 alone and clears the bit in its interrupt
   handler before it hands the buffer over again (traced). Taken from the bit, a frame that started in between showed

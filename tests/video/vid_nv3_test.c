@@ -1446,14 +1446,51 @@ test_pgraph_m2mf_upload(void)
     method(r, 7, 0x31c, 2);
     method(r, 7, 0x320, 2);
     method(r, 7, 0x324, 0x402);
+    const uint64_t start = nv3_rig_now(r);
     method(r, 7, 0x328, 0);
 
     const uint8_t *v = vram(r);
     CHECK(v[0x200] == 0x11 && v[0x204] == 0x22 && v[0x210] == 0x33 && v[0x214] == 0x44 && v[0x201] == 0,
           "each pitch and increment");
     CHECK(system[0x500f] == 0, "the buffer context's notifier");
+    /* The 4 bytes read, then the 16-byte notifier, take the PCI bus one after the other: 4 and 7 PCI clocks. */
+    CHECK(nv3_rig_bus_free(r) == start + (4 + 7) * 30, "the bus free %llu ns on",
+          (unsigned long long) (nv3_rig_bus_free(r) - start));
     CHECK(system[0x501f] == 0xff && system[0x600f] == 0xff, "no other notifier");
     CHECK(rd(r, PGRAPH_DMA_INTR) == 0, "DMA_INTR %08x", rd(r, PGRAPH_DMA_INTR));
+    nv3_rig_destroy(r);
+}
+
+/* SIFM reads its texels from system memory, which takes the bus: the 16×2 window's 32 bytes as one PCI transfer, 11
+   PCI clocks on the RIVA 128. Before, it took no bus time. */
+static void
+test_pgraph_sifm_bus_time(void)
+{
+    nv3_rig_t     *r      = driven(0, MB4, 0, 1);
+    uint8_t       *system = nv3_rig_system(r);
+    const uint32_t handle = 0x1030;
+
+    object(r, handle, CLASS_SIFM, 0x500, 0x17100003, 0x472);
+    ramin_write(r, 0x4720, 0x02010000); /* PCI, through a page table */
+    ramin_write(r, 0x4724, 0xfff);
+    ramin_write(r, 0x4728, 0x4003);
+    for (unsigned i = 0; i < 32; i++)
+        system[0x4000 + i] = (uint8_t) (0x40 + i);
+    method(r, 7, 0, handle);
+    method(r, 7, 0x308, 0);
+    method(r, 7, 0x30c, 256u << 16 | 256u);
+    method(r, 7, 0x310, 3u << 16 | 4u);
+    method(r, 7, 0x314, 2u << 16 | 16u);
+    method(r, 7, 0x318, 0x100000);
+    method(r, 7, 0x31c, 0x100000);
+    method(r, 7, 0x400, 2u << 16 | 16u);
+    method(r, 7, 0x404, 16);
+    method(r, 7, 0x408, 0);
+    const uint64_t start = nv3_rig_now(r);
+    method(r, 7, 0x40c, 0);
+    CHECK(px8(r, 4, 3) == 0x40 && px8(r, 19, 4) == 0x5f, "pixels %02x %02x", px8(r, 4, 3), px8(r, 19, 4));
+    CHECK(nv3_rig_bus_free(r) == start + (3 + 32 / 4) * 30, "the bus free %llu ns on",
+          (unsigned long long) (nv3_rig_bus_free(r) - start));
     nv3_rig_destroy(r);
 }
 
@@ -2122,6 +2159,7 @@ static const test_t pgraph_tests[] = {
     { "notifier pages",                  test_pgraph_notifier_pages              },
     { "M2MF readback",                   test_pgraph_m2mf_readback               },
     { "M2MF upload",                     test_pgraph_m2mf_upload                 },
+    { "SIFM bus time",                   test_pgraph_sifm_bus_time               },
     { "M2MF limit fault",                test_pgraph_m2mf_limit_fault            },
     { "invalid channel context",         test_pgraph_invalid_channel_context     },
     { "channel switch keeps the method", test_pgraph_channel_switch_keeps_method },

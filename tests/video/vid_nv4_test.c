@@ -2129,6 +2129,17 @@ test_3d_held_across_contexts(void)
 #define H_IN_TRIANGLE 0x1009u
 #define H_COPY_BLIT   0x100au
 
+/* H_SYSTEM, a PCI DMA object over the first 64 KB of system memory, and the card a bus master. */
+static void
+nv4_system_object(nv3_rig_t *r)
+{
+    nv3_rig_config_write(r, 0x04, 0x0007, 2);
+    nv4_ramht(r, H_SYSTEM, 0x14880);
+    wr(r, NV4_PRAMIN + 0x14880, 0x0002303d); /* PCI, linear */
+    wr(r, NV4_PRAMIN + 0x14884, 0xffff);
+    wr(r, NV4_PRAMIN + 0x14888, 3);
+}
+
 /* nv4_held_setup's channel with an M2MF object (class 39h) on subchannel 3, a DMA object over the first 64 KB of
    system memory and one whose bytes start at row 12 of the held triangle's surface (its notifier slot 1 under the
    triangle from x = 8), and the card a bus master. */
@@ -2139,11 +2150,7 @@ nv4_held_m2mf_setup(void)
 
     if (!r)
         return NULL;
-    nv3_rig_config_write(r, 0x04, 0x0007, 2);
-    nv4_ramht(r, H_SYSTEM, 0x14880);
-    wr(r, NV4_PRAMIN + 0x14880, 0x0002303d); /* PCI, linear */
-    wr(r, NV4_PRAMIN + 0x14884, 0xffff);
-    wr(r, NV4_PRAMIN + 0x14888, 3);
+    nv4_system_object(r);
     nv4_ramht(r, H_IN_TRIANGLE, 0x148c0);
     wr(r, NV4_PRAMIN + 0x148c0, ((12 * 128) << 20) | 0x303d); /* VRAM, linear, from row 12 */
     wr(r, NV4_PRAMIN + 0x148c4, 0xff);
@@ -4479,6 +4486,85 @@ test_2d_linear_notifier_pte(void)
     nv3_rig_destroy(r);
 }
 
+/* PGRAPH's transfers to and from system memory take the bus, one after another, as the pusher's do: from a PCI object
+   on an AGP board, 32-byte PCI transactions at the AGP clock (15 ns here). M2MF's 256 bytes in, then out, take 88
+   clocks each. Before, they took no bus time. */
+static void
+test_2d_m2mf_bus_time(void)
+{
+    nv3_rig_t     *r  = nv4_2d_setup(4, 0x39, 0);
+    const uint64_t ns = (8 * 3 + 256 / 4) * 15;
+
+    nv4_system_object(r);
+    nv4_method(r, 1, 0x180, H_VRAM);
+    nv4_method(r, 1, 0x184, H_SYSTEM);
+    nv4_method(r, 1, 0x188, H_VRAM);
+    nv4_method(r, 1, 0x30c, 0x1000);
+    nv4_method(r, 1, 0x310, 0x2000);
+    nv4_method(r, 1, 0x314, 256);
+    nv4_method(r, 1, 0x318, 256);
+    nv4_method(r, 1, 0x31c, 256);
+    nv4_method(r, 1, 0x320, 1);
+    nv4_method(r, 1, 0x324, 0x101);
+    const uint64_t start = nv3_rig_now(r);
+    nv4_method(r, 1, 0x328, 0);
+    CHECK(nv3_rig_bus_free(r) == start + ns, "into VRAM: the bus free %llu ns on",
+          (unsigned long long) (nv3_rig_bus_free(r) - start));
+    nv4_method(r, 1, 0x184, H_VRAM);
+    nv4_method(r, 1, 0x188, H_SYSTEM);
+    nv4_method(r, 1, 0x328, 0);
+    CHECK(nv3_rig_bus_free(r) == start + 2 * ns, "out of VRAM: the bus free %llu ns on",
+          (unsigned long long) (nv3_rig_bus_free(r) - start));
+    nv3_rig_destroy(r);
+}
+
+/* An indexed image's palette in system memory: its four pixels read four A8R8G8B8 entries, each a PCI transaction of 4
+   AGP clocks, and draw as they do from VRAM. */
+static void
+test_2d_palette_bus_time(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(4, 0x01018060, 0x0d00);
+    uint8_t   *system;
+
+    nv4_system_object(r);
+    wr(r, NV4_PRAMIN + 0x147e8, 0x1488); /* the palette's DMA object: the system memory one */
+    nv4_method(r, 1, 0, H_DRAW);           /* bound again, with it */
+    const uint32_t palette[] = { 0x00ffffff, 0x00ff0000, 0x0000ff00, 0x000000ff };
+    system                   = nv3_rig_system(r);
+    for (unsigned i = 0; i < 16; i++)
+        system[0x8000 + i] = (uint8_t) (palette[i / 4] >> (8 * (i % 4)));
+    nv4_method(r, 1, 0x3ec, 0);
+    nv4_method(r, 1, 0x3f0, 0x8000);
+    nv4_method(r, 1, 0x3f4, 0x00010000);
+    nv4_method(r, 1, 0x3f8, 0x00010004);
+    nv4_method(r, 1, 0x3fc, 0x00010004);
+    const uint64_t start = nv3_rig_now(r);
+    nv4_method(r, 1, 0x400, 0x03020100);
+    CHECK(vram16_at(r, SURFACE_PITCH) == 0xffff && vram16_at(r, SURFACE_PITCH + 6) == 0x001f, "pixels %04x %04x",
+          vram16_at(r, SURFACE_PITCH), vram16_at(r, SURFACE_PITCH + 6));
+    CHECK(nv3_rig_bus_free(r) == start + 4 * (3 + 1) * 15, "the bus free %llu ns on",
+          (unsigned long long) (nv3_rig_bus_free(r) - start));
+    nv3_rig_destroy(r);
+}
+
+/* A notifier in system memory: NOTIFY, then NOP writes its 16 bytes, a PCI transaction of 7 AGP clocks. */
+static void
+test_2d_notifier_bus_time(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(4, 0x0101804a, 0x0c01);
+
+    nv4_system_object(r);
+    nv3_rig_system(r)[0xf] = 0xff;
+    nv4_method(r, 1, 0x180, H_SYSTEM);
+    nv4_method(r, 1, 0x104, 0);
+    const uint64_t start = nv3_rig_now(r);
+    nv4_method(r, 1, 0x100, 0);
+    CHECK(!nv3_rig_system(r)[0xf], "notification status %02x", nv3_rig_system(r)[0xf]);
+    CHECK(nv3_rig_bus_free(r) == start + (3 + 16 / 4) * 15, "the bus free %llu ns on",
+          (unsigned long long) (nv3_rig_bus_free(r) - start));
+    nv3_rig_destroy(r);
+}
+
 /* A Celsius light's spot methods (0840h + 80h*i: 40h-48h the three spot coefficients, 4Ch-58h the spot direction) land in
    the pipe as the Celsius chapter maps them: the coefficients in SB[11 + i], SC[4 + i] and SD[3 + i] (70B0h, 7440h and
    7830h + 10h*i), the direction in transform row 2Ch + i (66C0h + 10h*i), committed by 58h. Before, they stayed in
@@ -5295,6 +5381,9 @@ static const test_t twod_tests[] = {
     { "blend operations", test_2d_blend_operations },
     { "context notifier binds",    test_2d_context_notify_bind     },
     { "M2MF negative pitch",       test_2d_m2mf_negative_pitch     },
+    { "M2MF bus time",             test_2d_m2mf_bus_time           },
+    { "palette bus time",          test_2d_palette_bus_time        },
+    { "notifier bus time",         test_2d_notifier_bus_time       },
     { "M2MF methods",              test_2d_m2mf_methods            },
     { NULL,                        NULL                         }
 };

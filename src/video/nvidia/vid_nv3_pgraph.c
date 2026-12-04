@@ -312,6 +312,14 @@ nv3_dma_object(nv_t *d, uint32_t instance)
     return dma;
 }
 
+/* Where a DMA object's bytes are: its targets 0 and 1 are VRAM, 2 PCI and 3 AGP. */
+unsigned
+nv3_dma_target(const nv3_dma_t *dma)
+{
+    const unsigned target = (dma->flags >> 24) & 3;
+    return target < NV_DMA_TARGET_PCI ? NV_DMA_TARGET_VRAM : target;
+}
+
 /* Translates a DMA offset into VRAM or system memory; 0 on a fault, which DMA_INTR latches. */
 int
 nv3_dma_translate(nv_t *d, const nv3_dma_t *dma, uint32_t offset, int write, uint32_t *address, int *vram)
@@ -340,7 +348,7 @@ nv3_dma_translate(nv_t *d, const nv3_dma_t *dma, uint32_t offset, int write, uin
         physical = (pte & 0xfffff000u) | (adjusted & 0xfff);
     } else
         physical = adjusted;
-    *vram    = ((dma->flags >> 24) & 3) < 2;
+    *vram    = nv3_dma_target(dma) == NV_DMA_TARGET_VRAM;
     *address = *vram ? physical & d->svga.vram_mask : physical;
     return 1;
 }
@@ -410,8 +418,10 @@ nv3_write_notifier(nv_t *d, uint32_t instance, unsigned slot)
             for (uint32_t i = 0; i < count; i++)
                 nv_pfb_vram_writeb(d, address + i, record[done + i]);
             nv_gfx3d_cpu_written(d, address, (uint32_t) count);
-        } else
+        } else {
             nv_dma_bus_write(d, address, record + done, (unsigned) count);
+            nv_bus_master(d, nv3_dma_target(&dma), (uint32_t) count);
+        }
         done += (uint32_t) count;
     }
 }

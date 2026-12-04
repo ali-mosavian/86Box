@@ -2030,6 +2030,8 @@ nv3_scaled_from_memory(nv_t *d)
             }
         }
     free(seen);
+    // The window's texels take the bus as one transfer, as the rows NV4's scaled images read.
+    nv_bus_master(d, nv3_dma_target(&dma), (uint32_t) (texels * bytes + 2 * chroma));
 
     if (!yuv)
         whole = nv3_image_whole(d, &visible);
@@ -2103,13 +2105,14 @@ nv3_image_to_memory(nv_t *d)
     const int             px = nv3_s16(t->itm_point), py = nv3_s16(t->itm_point >> 16);
     const int             w = (int) (t->itm_size & 0xffff), h = (int) (t->itm_size >> 16);
     const uint32_t        offset  = nv3_get(d, NV3_DMA_OFFSET);
-    const int             to_vram = ((dma.flags >> 24) & 3) < 2;
+    const unsigned        target  = nv3_dma_target(&dma);
+    const int             to_vram = target == NV_DMA_TARGET_VRAM;
     const uint32_t        mask    = d->svga.vram_mask;
 
     nv3_pgraph_charge(d, 0, (uint64_t) w * h * bytes * (to_vram ? 2 : 1), NV3_STATUS_DMA);
     if (w <= 0 || h <= 0)
         return;
-    nv_2d_copier_t *copier = nv_2d_copier_open(0, !to_vram);
+    nv_2d_copier_t *copier = nv_2d_copier_open(NV_DMA_TARGET_VRAM, target);
     if (!copier)
         return;
     for (int y = 0; y < h; y++) {
@@ -2163,7 +2166,8 @@ nv3_memory_to_memory(nv_t *d)
     const uint32_t  format   = nv3_get(d, NV3_M2MF_FORMAT);
     const uint32_t  step_in  = (format & 7) ? format & 7 : 1;
     const uint32_t  step_out = ((format >> 8) & 7) ? (format >> 8) & 7 : 1;
-    const int       system   = ((dma.flags >> 24) & 3) >= 2;
+    const unsigned  target   = nv3_dma_target(&dma);
+    const int       system   = target != NV_DMA_TARGET_VRAM;
 
     if (lines && length) {
         const uint64_t first = from_vram ? out : in;
@@ -2173,7 +2177,8 @@ nv3_memory_to_memory(nv_t *d)
             return;
         }
     }
-    nv_2d_copier_t *copier  = nv_2d_copier_open(!from_vram && system, from_vram && system);
+    nv_2d_copier_t *copier  = nv_2d_copier_open(from_vram ? NV_DMA_TARGET_VRAM : target,
+                                                from_vram ? target : NV_DMA_TARGET_VRAM);
     uint32_t       *sources = malloc(MAX(length, 1) * sizeof(*sources));
     int             faulted = !copier || !sources;
     for (uint32_t l = 0; l < lines && !faulted; l++) {
