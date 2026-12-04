@@ -21,28 +21,6 @@
 #include "cpu.h"
 #include "vid_nv.h"
 
-/* Host access timings in bus clocks: PCI boards count PCI clocks, AGP boards (an AGP capability) AGP clocks, as 86Box's
-   other AGP cards. */
-static const video_timings_t nv_timings_pci = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2,
-                                                .write_l = 1, .read_b = 20, .read_w = 20, .read_l = 21 };
-static const video_timings_t nv_timings_agp = { .type = VIDEO_AGP, .write_b = 2, .write_w = 2,
-                                                .write_l = 1, .read_b = 20, .read_w = 20, .read_l = 21 };
-
-/* A host access holds the CPU for one bus access of its size, at the timings 86Box works out from the board's (as svga
-   charges 86Box's other cards). Only the mappings' handlers wait: replays call the handlers below them. */
-static void
-nv_bus_wait(const nv_t *d, int write, unsigned size)
-{
-    const monitor_t *m = d->svga.monitor;
-
-    if (write)
-        cycles -= (size == 4) ? m->mon_video_timing_write_l
-                              : (size == 2) ? m->mon_video_timing_write_w : m->mon_video_timing_write_b;
-    else
-        cycles -= (size == 4) ? m->mon_video_timing_read_l
-                              : (size == 2) ? m->mon_video_timing_read_w : m->mon_video_timing_read_b;
-}
-
 /* A wider access on handlers that take bytes: its bytes in address order, as mem.c splits it. */
 static uint32_t
 nv_bus_read_bytes(uint8_t (*readb)(uint32_t addr, void *priv), uint32_t addr, unsigned size, void *priv)
@@ -698,7 +676,7 @@ nv_device_init(const device_t *info, const nv_chip_t *chip)
     timer_add(&d->fifo.dma_timer, nv4_dma_timer, d, 0);
     timer_add(&d->ptimer_event, nv4_ptimer_timer, d, 0);
     timer_add(&d->graph_event, nv4_graph_timer, d, 0);
-    video_inform(VIDEO_FLAG_TYPE_SPECIAL, chip->pci_agp_version ? &nv_timings_agp : &nv_timings_pci);
+    nv_bus_init(d);
     if (chip->bar0_lanes)
         mem_mapping_add(&d->mmio, 0, 0, nv_bar0_lanes_readb, nv_bar0_lanes_readw, nv_bar0_lanes_readl,
                         nv_bar0_lanes_writeb, nv_bar0_lanes_writew, nv_bar0_lanes_writel, NULL, MEM_MAPPING_EXTERNAL, d);

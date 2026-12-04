@@ -916,6 +916,10 @@ extern const nv_chip_t nv10_chip, nv15_chip;
 extern const uint8_t nv10_hw_classes[], nv15_hw_classes[];
 extern const nv_register_block_t *const nv10_bar0[];
 
+/* vid_nv_bus.c */
+void nv_bus_init(const nv_t *d);
+void nv_bus_wait(const nv_t *d, int write, unsigned size);
+
 /* vid_nv_device.c */
 void *nv_device_init(const device_t *info, const nv_chip_t *chip);
 void  nv_device_close(void *priv);
