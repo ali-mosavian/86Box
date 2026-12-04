@@ -454,24 +454,6 @@ mc_assemble(rage128_t *dev)
 
 /* --- execution --------------------------------------------------------- */
 
-static uint8_t
-mc_fetch(const uint8_t *vram, uint32_t vmask, uint32_t addr, uint32_t pitch,
-         int xh, int yh)
-{
-    uint32_t a = addr & vmask;
-
-    if (!xh && !yh)
-        return vram[a];
-    if (!xh)
-        return (uint8_t) ((vram[a] + vram[(addr + pitch) & vmask] + 1) >> 1);
-    if (!yh)
-        return (uint8_t) ((vram[a] + vram[(addr + 1) & vmask] + 1) >> 1);
-    return (uint8_t) ((vram[a] + vram[(addr + 1) & vmask]
-                       + vram[(addr + pitch) & vmask]
-                       + vram[(addr + pitch + 1) & vmask] + 2)
-                      >> 2);
-}
-
 static uint32_t
 mc_slot_src1(const rage128_t *dev, uint32_t slot)
 {
@@ -484,39 +466,49 @@ mc_slot_src2(const rage128_t *dev, uint32_t slot)
     return dev->mc.sec_off[slot + 1];
 }
 
-/* With the gfx3d lane on a host GPU, 3D draws issued before a launch
-   may hold their pixels outside VRAM. The command FIFO runs operations
-   in the order they were issued (RRG: Memory Mapping, Figure 2-1, p. 2-4
-   / PDF 14), so before a launch touches VRAM what the lane drew over the
-   bytes it reads or stores goes into VRAM (rage128_vram_reads); the
-   stores it makes are noted after (rage128_vram_written). The launch addresses
-   every byte through the VRAM mask, so a range that passes the top of
-   local memory continues at the bottom, and then it takes in all of
-   VRAM. */
-static void
-mc_vram_reads(rage128_t *dev, uint32_t addr, uint32_t len)
+/* An 8 bpp plane at offset of video memory, pitch bytes a row, wrapping at its end as the launch addresses every
+   byte through the VRAM mask. */
+static gfx3d_surface_t
+mc_plane(uint32_t offset, uint32_t pitch)
 {
-    uint32_t size = dev->vram_mask + 1u;
-    uint32_t lo   = addr & dev->vram_mask;
+    gfx3d_surface_t s;
 
-    if ((uint64_t) lo + len > size)
-        rage128_vram_reads(dev, 0, size);
-    else
-        rage128_vram_reads(dev, lo, len);
+    memset(&s, 0, sizeof(s));
+    s.buffer.offset = offset;
+    s.buffer.pitch  = pitch;
+    s.format        = GFX3D_FMT_Y8;
+    s.wrap          = 1;
+    return s;
 }
 
-/* Run one queued launch. resid is its slice of the assembled residual (h
-   rows of 16). Returns the rows used, so the next launch starts where this
-   one stopped; the HAL checks the total against 32 (RE: atimcraa.dll
-   @b01043e0).
+/* A reference at half-pel accumulators x and y of the plane at offset: the position shifted right by one addresses
+   it, and the low bit selects a half-pel average rounded up, (a + b + 1) / 2 in one direction or (a + b + c + d + 2) /
+   4 in both, as MPEG-2 rounds (ISO/IEC 13818-2, 7.6.4). */
+static void
+mc_reference(gfx3d_blit_source_t *src, uint32_t offset, uint32_t pitch, uint32_t x, uint32_t y)
+{
+    src->kind       = GFX3D_BLIT_SRC_SURFACE;
+    src->surface    = mc_plane(offset, pitch);
+    src->convert    = GFX3D_CONVERT_CHANNELS;
+    src->filter     = GFX3D_FILTER_LINEAR;
+    src->round      = 1;
+    src->round_once = 1;
+    src->x          = (gfx3d_step_t) { (x & 1) ? 0x8000u : 0, 0x10000, 0x10000, INT32_MAX, 0 };
+    src->y          = (gfx3d_step_t) { (y & 1) ? 0x8000u : 0, 0x10000, 0x10000, INT32_MAX, 0 };
+}
+
+/* Run one queued launch, as gfx3d blits. resid is its slice of the
+   assembled residual (h rows of 16). Returns the rows used, so the next
+   launch starts where this one stopped; the HAL checks the total against
+   32 (RE: atimcraa.dll @b01043e0).
 
    Addressing and rounding follow the HAL's executor (RE: atimcraa.dll
-   @b01045b0). Source positions are in half pixels: the position shifted
-   right by one addresses the reference, and the low bit selects a half-pel
-   average rounded up, (a + b + 1) / 2 in one direction or
-   (a + b + c + d + 2) / 4 in both. With a second reference the two
-   predictions are averaged the same way. The prediction plus the residual
-   is clamped to 0..255; without prediction the residual is stored alone.
+   @b01045b0). Source positions are in half pixels (mc_reference). With a
+   second reference the two predictions are averaged the same way, rounded
+   up. The prediction plus the residual is clamped to 0..255; without
+   prediction the residual is stored alone, over a still source of 0. Two
+   references take three blits: the first prediction, the second averaged
+   with it, then the residual added in place.
 
    Each surface's pitch is its pitch-adjust multiplier (SCALE_PITCH_ADJ,
    SECONDARY_SCALE_PITCH_ADJ or DST_PITCH_ADJ) times a base pitch in
@@ -530,16 +522,18 @@ mc_vram_reads(rage128_t *dev, uint32_t addr, uint32_t len)
 static int
 mc_run(rage128_t *dev, const rage128_mc_cmd_t *c, const int16_t (*resid)[16])
 {
-    static int no_idct_seen = 0;
-    svga_t    *svga         = &dev->svga;
-    uint8_t   *vram         = svga->vram;
-    uint32_t   vmask        = dev->vram_mask;
-    uint32_t   p1           = c->adj1 * (dev->mc.scale_pitch & 0x1ff) * 8u;
-    uint32_t   p2           = c->adj2 * (dev->mc.sec_scale_pitch & 0x1ff) * 8u;
-    uint32_t   pd           = c->adjd * (dev->dst_pitch_reg & 0x3ff) * 8u;
-    uint32_t   dst          = c->dst_addr + c->dy * pd + c->dx;
-    uint32_t   a1           = 0;
-    uint32_t   a2           = 0;
+    static const gfx3d_step_t copy         = { 0, 1, 1, INT32_MAX, 0 };
+    static uint8_t            zero         = 0;
+    static gfx3d_memory_t     zero_mem     = { &zero, 1 };
+    static int                no_idct_seen = 0;
+    const uint32_t            vmask        = dev->vram_mask;
+    const uint32_t            p1           = c->adj1 * (dev->mc.scale_pitch & 0x1ff) * 8u;
+    const uint32_t            p2           = c->adj2 * (dev->mc.sec_scale_pitch & 0x1ff) * 8u;
+    const uint32_t            pd           = c->adjd * (dev->dst_pitch_reg & 0x3ff) * 8u;
+    const uint32_t            dst          = (c->dst_addr + c->dy * pd + c->dx) & vmask;
+    gfx3d_memory_t            res_mem      = { (uint8_t *) resid, c->h * 16 * (uint32_t) sizeof(int16_t) };
+    gfx3d_blit_rect_t         rect         = { 0, 0, (int) c->w, (int) c->h, 0, 0, 0, 0 };
+    gfx3d_blit_t              op;
 
     if (!c->idct_en) {
         /* The HAL's model refuses a launch with IDCT_EN clear and reports
@@ -554,46 +548,44 @@ mc_run(rage128_t *dev, const rage128_mc_cmd_t *c, const int16_t (*resid)[16])
         }
         return (int) c->h;
     }
-    if (c->pred) {
-        a1 = mc_slot_src1(dev, c->slot1) + (c->x1 >> 1) + (c->y1 >> 1) * p1;
-        if (c->sec_tex && c->slot2 >= 0)
-            a2 = mc_slot_src2(dev, (uint32_t) c->slot2)
-                + (c->x2 >> 1) + (c->y2 >> 1) * p2;
-    }
-    if (dev->gfx3d_gpu) {
-        /* A source row spans w bytes plus one for a half-pel average in
-           X, and a half-pel average in Y reads one more row. */
-        if (c->pred) {
-            mc_vram_reads(dev, a1, (c->h - 1u) * p1 + c->w + (c->x1 & 1) + ((c->y1 & 1) ? p1 : 0));
-            if (c->sec_tex && c->slot2 >= 0)
-                mc_vram_reads(dev, a2, (c->h - 1u) * p2 + c->w + (c->x2 & 1) + ((c->y2 & 1) ? p2 : 0));
-        }
-        mc_vram_reads(dev, dst, (c->h - 1u) * pd + c->w);
-    }
-    for (uint32_t y = 0; y < c->h; y++) {
-        for (uint32_t x = 0; x < c->w; x++) {
-            int32_t v;
 
-            if (!c->pred)
-                v = resid[y][x];
-            else {
-                v = mc_fetch(vram, vmask, a1 + x, p1, c->x1 & 1, c->y1 & 1);
-                if (c->sec_tex && c->slot2 >= 0) {
-                    int32_t v2 = mc_fetch(vram, vmask, a2 + x, p2,
-                                          c->x2 & 1, c->y2 & 1);
-
-                    v = (v2 + 1 + v) >> 1;
-                }
-                v += resid[y][x];
-            }
-            vram[(dst + x) & vmask] = (uint8_t) MC_CLAMP255(v);
+    gfx3d_blit_reset(&op);
+    op.dst            = mc_plane(dst, pd);
+    op.outcome[0].rop = 0xcc;
+    op.rects          = &rect;
+    op.rect_count     = 1;
+    if (!c->pred) {
+        op.source.kind                  = GFX3D_BLIT_SRC_SURFACE;
+        op.source.surface               = mc_plane(0, 0);
+        op.source.surface.buffer.memory = &zero_mem;
+        op.source.convert               = GFX3D_CONVERT_CHANNELS;
+        op.source.x                     = (gfx3d_step_t) { 0, 0, 1, 0, 0 };
+        op.source.y                     = op.source.x;
+    } else {
+        mc_reference(&op.source, (mc_slot_src1(dev, c->slot1) + (c->x1 >> 1) + (c->y1 >> 1) * p1) & vmask, p1, c->x1, c->y1);
+        if (c->sec_tex && (c->slot2 >= 0)) {
+            rage128_gfx3d_blit(dev, &op);
+            mc_reference(&op.source, (mc_slot_src2(dev, (uint32_t) c->slot2) + (c->x2 >> 1) + (c->y2 >> 1) * p2) & vmask, p2,
+                         c->x2, c->y2);
+            op.outcome[0].action = GFX3D_BLIT_STORE_AVERAGE;
+            op.average_round     = 1;
+            rage128_gfx3d_blit(dev, &op);
+            /* the residual over the average, in place */
+            memset(&op.source, 0, sizeof(op.source));
+            op.source.kind       = GFX3D_BLIT_SRC_SURFACE;
+            op.source.surface    = op.dst;
+            op.source.convert    = GFX3D_CONVERT_CHANNELS;
+            op.source.x          = copy;
+            op.source.y          = copy;
+            op.outcome[0].action = GFX3D_BLIT_STORE_ROP;
         }
-        ati_mark_changed(svga, vmask, dst, c->w);
-        rage128_vram_written(dev, dst & vmask, c->w);
-        dst += pd;
-        a1 += p1;
-        a2 += p2;
     }
+    op.source.residual.enable                = 1;
+    op.source.residual.surface.buffer.memory = &res_mem;
+    op.source.residual.surface.buffer.pitch  = 16 * sizeof(int16_t);
+    op.source.residual.x                     = copy;
+    op.source.residual.y                     = copy;
+    rage128_gfx3d_blit(dev, &op);
     return (int) c->h;
 }
 

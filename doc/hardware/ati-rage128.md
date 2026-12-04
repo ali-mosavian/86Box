@@ -251,7 +251,11 @@ the software model inside ATI's Windows 98 motion-compensation driver,
 and the source cites the routine for each piece. The inverse DCT is the
 double-precision reference transform IEEE 1180 measures against: the
 driver's model carries two different integer routines, so neither is
-taken as the chip's.
+taken as the chip's. It and the authentication port are shared with the
+Rage XL (vid_ati_idct.c). A launch draws as gfx3d blits of 8 bpp planes,
+its half-pel taps rounded once and two predictions averaged up, as
+MPEG-2 rounds; the harness checks random launches against the driver's
+arithmetic.
 
 `vid_ati_rage128_i2c.c` is the chip's hardware-assisted I2C master, the
 bus the chip uses to program multimedia parts such as video decoders and
