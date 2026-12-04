@@ -359,6 +359,13 @@ typedef struct {
     } cache[NV4_PFIFO_CACHE_ENTRIES];
 } nv_fifo_t;
 
+/* Where a DMA object's or a pusher's bytes are: bits 17:16 of a DMA object's flags. 1 is no target. */
+enum {
+    NV_DMA_TARGET_VRAM = 0,
+    NV_DMA_TARGET_PCI  = 2,
+    NV_DMA_TARGET_AGP  = 3
+};
+
 typedef struct {
     uint32_t object, flags, limit;
     unsigned target;
@@ -735,7 +742,8 @@ typedef struct nv_t {
     uint64_t ptimer_tsc, ptimer_ticks;
     double ptimer_fraction;
     pc_timer_t ptimer_event, graph_event;
-    pc_timer_t dma_event; /* PFIFO may run the DMA pusher once it expires */
+    pc_timer_t dma_event; /* the DMA pusher may run: the bus has carried the words it was started on */
+    uint64_t   bus_free;  /* tsc when the card's transfers as a bus master end */
     int trace, trace_errors, trace_bus;
     int trace_irq_level;
     unsigned trace_reads, trace_celsius_draws;
@@ -917,8 +925,9 @@ extern const uint8_t nv10_hw_classes[], nv15_hw_classes[];
 extern const nv_register_block_t *const nv10_bar0[];
 
 /* vid_nv_bus.c */
-void nv_bus_init(const nv_t *d);
-void nv_bus_wait(const nv_t *d, int write, unsigned size);
+void     nv_bus_init(const nv_t *d);
+void     nv_bus_wait(const nv_t *d, int write, unsigned size);
+uint64_t nv_bus_master(nv_t *d, unsigned target, uint32_t bytes);
 
 /* vid_nv_device.c */
 void *nv_device_init(const device_t *info, const nv_chip_t *chip);

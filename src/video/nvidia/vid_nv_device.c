@@ -732,6 +732,7 @@ nv_device_reset(void *priv)
     nv_gfx3d_finish(d);
     nv_gfx3d_texture_cache_clear(d);
     timer_disable(&d->dma_event);
+    d->bus_free = 0;
     timer_disable(&d->ptimer_event);
     timer_disable(&d->graph_event);
     pci_clear_irq(d->slot, PCI_INTA, &d->irq);

@@ -188,6 +188,9 @@ window in `102h`, `104h` and `106h`, as in its packed modes.
   take 5.25 and 95. BAR1, and BAR0 on chips that take whole registers, give word and dword accesses handlers of
   their own, so each is one bus access, not its bytes. The mappings' handlers wait; replays call the ones below
   them. Guest timing changed with it on every board.
+- The DMA pusher takes the words a PUT write posts once the bus has carried them, at the board's bus and the AGP
+  rate `AGP_COMMAND` enables ([bus](nvidia-nv15-bus.md#model-choices)). Before, it started 2 µs after any PUT
+  write. Replays stay bit-exact: only the time the pusher starts changed.
 - CR19, CR25 and CR2D extend the start address, offset and timings
   (`crtc_timing_extensions`), as on NV4 and NV5. Without them the 1280×1024
   modes drew 1280×200 and the 1600×1200 modes 1600×176. The start address

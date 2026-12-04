@@ -25,7 +25,6 @@
 #define NV4_PFIFO_CACHE_END 0x4000u
 #define NV4_PFIFO_USER_BASE 0x800000u /* the channels' FIFO user areas */
 #define NV4_PFIFO_USER_END 0x9fffffu
-#define NV4_PFIFO_DMA_POST_DELAY (2 * TIMER_USEC)
 #define NV4_PGRAPH_ENABLE 0x1000u
 #define NV4_PGRAPH_NOTIFY 1u
 #define NV4_PGRAPH_MISSING_HW 0x10u /* a method of hardware the chip no longer has */

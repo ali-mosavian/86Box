@@ -1,12 +1,15 @@
 /*
- * 86Box NVIDIA NV3 to NV15 host bus: the time PCI or AGP takes for the CPU's accesses to the card.
+ * 86Box NVIDIA NV3 to NV15 host bus: the time PCI or AGP takes for the CPU's accesses to the card, and for the card's
+ * own transfers to and from system memory as a bus master.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 
 #include <86box/86box.h>
 #include <86box/timer.h>
+#include <86box/pci.h>
 #include <86box/video.h>
 #include "cpu.h"
 #include "vid_nv.h"
@@ -38,4 +41,53 @@ nv_bus_wait(const nv_t *d, int write, unsigned size)
     else
         cycles -= (size == 4) ? m->mon_video_timing_read_l
                               : (size == 2) ? m->mon_video_timing_read_w : m->mon_video_timing_read_b;
+}
+
+/* A bus transaction takes 3 bus clocks before its data, 4 for one data phase as 86Box counts an access that does not
+   burst (pci_nonburst_time), and a clock for each data phase. */
+#define NV_BUS_SETUP_CLOCKS 3
+
+/* The bytes a PCI transaction moves: NVIDIA's drivers set the pusher's fetch size (DMA_FETCH) to 32 bytes on Windows
+   98, one P6 cache line; PGRAPH's request size is not documented. */
+#define NV_BUS_PCI_REQUEST 32
+
+/* The AGP rate the driver enabled in AGP_COMMAND: 1, 2 or 4 times 4 bytes an AGP clock; 0 when the board is PCI or AGP
+   is off, and its transfers are PCI transactions. */
+static unsigned
+nv_bus_agp_rate(const nv_t *d)
+{
+    if (!d->chip->pci_agp_version || !(d->pci[NV10_PCI_AGP_COMMAND + 1] & 1))
+        return 0;
+    const uint8_t rate = d->pci[NV10_PCI_AGP_COMMAND] & 7;
+    return (rate & 4) ? 4 : (rate & 2) ? 2 : 1;
+}
+
+/* The bus clocks of a transfer of `bytes` through DMA target `target`. An AGP target's requests queue, so the transfer
+   waits for the first and its data follow at the rate; a PCI target, or an AGP one with AGP off, takes a PCI
+   transaction for each NV_BUS_PCI_REQUEST bytes. */
+static uint64_t
+nv_bus_master_clocks(const nv_t *d, unsigned target, uint32_t bytes)
+{
+    const unsigned rate = target == NV_DMA_TARGET_AGP ? nv_bus_agp_rate(d) : 0;
+    if (rate)
+        return NV_BUS_SETUP_CLOCKS + ((uint64_t) bytes + 4 * rate - 1) / (4 * rate);
+    const uint64_t requests = ((uint64_t) bytes + NV_BUS_PCI_REQUEST - 1) / NV_BUS_PCI_REQUEST;
+    return requests * NV_BUS_SETUP_CLOCKS + ((uint64_t) bytes + 3) / 4;
+}
+
+/* The card moves `bytes` between itself and system memory through DMA target `target`, as a bus master: after the
+   transfers before it, at the bus the board sits on (PCI clock, or AGP clock with AGP_COMMAND's rate). Returns the
+   delay, in timer units, until its last byte has moved; 0 for video memory, which takes no bus. */
+uint64_t
+nv_bus_master(nv_t *d, unsigned target, uint32_t bytes)
+{
+    if (target < NV_DMA_TARGET_PCI || !bytes)
+        return 0;
+    const double   clock  = d->chip->pci_agp_version ? agp_timing : pci_timing;
+    const uint64_t clocks = (uint64_t) ceil((double) nv_bus_master_clocks(d, target, bytes) * clock);
+    const uint64_t start  = (int64_t) (d->bus_free - tsc) > 0 ? d->bus_free : tsc;
+    d->bus_free           = start + clocks;
+    // A relative timer delay is a signed 32:32 count of CPU clocks.
+    const uint64_t ahead = d->bus_free - tsc;
+    return ahead < (1ull << 30) ? ahead << 32 : 1ull << 62;
 }
