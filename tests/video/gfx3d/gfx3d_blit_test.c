@@ -5322,6 +5322,19 @@ blend_or_generic(const gfx3d_blit_t *op)
         : NULL;
 }
 
+/* The stepped path where a blit a step away from the stretch path has become a nearest stretch of its own texels by
+   a step that is neither 16.16, none nor a texel a pixel, with nothing else of the path's changed; else other. */
+static const char *
+stepped_or(const gfx3d_blit_t *op, const char *other)
+{
+    const gfx3d_step_t *x = &op->source.x;
+
+    return ((op->source.filter != GFX3D_FILTER_LINEAR) && !x->clamp && (x->denominator > 1) && (x->denominator != 65536) && x->step
+            && (x->step != x->denominator))
+        ? "stepped"
+        : other;
+}
+
 /* The path of a blit that the fill, copy, stretch and blend paths leave: the raster operation path for a solid or no
    source, or a surface's raw texels at unit steps along x; with an opaque pattern; without a blend; and without an
    average among the outcomes its keys reach. Else the generic path. */
@@ -5937,9 +5950,91 @@ test_stretch_path(void)
                 op.source.filter         = GFX3D_FILTER_LINEAR;
                 break;
         }
-        compare_path("stretch path near", &op, blend_or_generic(&op));
+        compare_path("stretch path near", &op, stepped_or(&op, blend_or_generic(&op)));
     }
     summary("stretch path");
+}
+
+/* STEPPED: same-format nearest texels of one to four bytes at steps along x whose denominator is not 65536, by counts
+   of texels over pixels as the 3dfx Banshee's stretch steps, some with an accumulator that wraps. A step away: a
+   texel a pixel is a copy's, a still source's and a held one's steps are no stretch's, and source tiles, a filter
+   or a key leave the path. */
+static void
+test_stepped_path(void)
+{
+    static const gfx3d_format_t kinds[5] = { GFX3D_FMT_CI8, GFX3D_FMT_RGB565, GFX3D_FMT_RGB888, GFX3D_FMT_XRGB8888, GFX3D_FMT_ARGB8888 };
+    static const gfx3d_step_t   unit     = { 0, 1, 1, INT32_MAX, 0 };
+    gfx3d_blit_t                op;
+
+    randomize(vram, VRAM);
+    randomize(other, OTHER);
+    for (int i = 0; i < 2400; i++) {
+        const gfx3d_format_t format = kinds[i % 5];
+        const unsigned int   bytes  = gfx3d_bytes_per_pixel(format);
+        const uint32_t       den    = (i % 3) ? (uint32_t) range(2, 8192) : (65537 + next() % 100000);
+        const char          *near;
+
+        random_blit(&op, format);
+        random_rects(&op, range(1, RECTS + 1), 120, 24);
+        random_stretch(&op, format);
+        place(&op.source.surface, format, 0);
+        op.source.x.denominator = den;
+        op.source.x.step        = 1 + next() % (3 * den);
+        op.source.x.step += op.source.x.step == den;
+        op.source.x.phase      = ((i % 13) == 5) ? (0u - (uint32_t) range(1, 5000)) : (next() % (4 * den));
+        op.source.x.clamp      = 0;
+        op.source.convert      = (((i % 5) == 1) && (next() % 2)) ? GFX3D_CONVERT_CHANNELS : GFX3D_CONVERT_BYTES;
+        op.source.filter       = GFX3D_FILTER_NEAREST;
+        op.source.bounded      = (i % 5) == 0;
+        op.source.round        = 0;
+        op.pattern.transparent = 0;
+        op.outcome[0].rop      = 0xcc;
+        op.write_mask          = open_mask(bytes);
+        displace(&op.dst, i / 5);
+        if ((i % 9) == 4) {
+            op.source.surface.buffer.offset = VRAM - (uint32_t) range(1, 4000);
+            op.source.surface.wrap          = next() % 2;
+        }
+        if ((i % 8) == 3) {
+            op.clip_left = INT_MIN;
+            op.clip_top  = INT_MIN;
+        }
+        random_clip_rects(&op);
+        compare_path("stepped path", &op, "stepped");
+
+        near = NULL;
+        switch (i % 6) {
+            case 0: /* a texel a pixel: a copy, whose path it keeps */
+                op.source.x       = unit;
+                op.source.bounded = 0;
+                near              = "copy";
+                break;
+            case 1: /* a still source, over its denominator or over one */
+                op.source.x.step = 0;
+                if ((i / 6) % 2)
+                    op.source.x.denominator = 1;
+                break;
+            case 2:
+                op.source.x.step = op.source.x.denominator;
+                break;
+            case 3: /* held */
+                op.source.x.clamp = 1;
+                op.source.x.limit = CANVAS_W;
+                break;
+            case 4: /* tiles, which hold no packed 24 bpp: that source stays in rows */
+                place(&op.source.surface, format, 1 + (int) (next() % 2));
+                near = (op.source.surface.buffer.layout == GFX3D_LAYOUT_TILES) ? NULL : "stepped";
+                break;
+            default:
+                if ((i / 6) % 2)
+                    op.source.filter = GFX3D_FILTER_LINEAR;
+                else
+                    op.dest_key.mode = GFX3D_KEY_EQUAL;
+                break;
+        }
+        compare_path("stepped path near", &op, near);
+    }
+    summary("stepped path");
 }
 
 /* LINE: lines of fixed S, read once as copied, each P storing a value or keeping D. */
@@ -6315,6 +6410,7 @@ test_verify(void)
     test_rop_path();
     test_mono_path();
     test_stretch_path();
+    test_stepped_path();
     test_line_path();
     test_overlap_paths();
     test_overlap();
@@ -9077,6 +9173,7 @@ main(void)
     test_rop_path();
     test_mono_path();
     test_stretch_path();
+    test_stepped_path();
     test_line_path();
     test_overlap_paths();
     test_aliased_memories();

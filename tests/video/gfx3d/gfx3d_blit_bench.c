@@ -539,6 +539,22 @@ cases(void)
                    rate(&bench, raw_stretch_scalar));
     }
 
+    /* 320x240 and 266x200 to 640x480, nearest, by a count of texels over pixels as the 3dfx Banshee's stretch steps */
+    for (int k = 0; k < 4; k++) {
+        static const char *names[] = { "2x nearest stretch 565, step 320/640", "2.4x nearest stretch 565, step 266/640",
+                                       "2x nearest stretch 8888, step 320/640", "2.4x nearest stretch 8888, step 266/640" };
+
+        setup(&bench, names[k], (k >= 2) ? GFX3D_FMT_XRGB8888 : GFX3D_FMT_RGB565);
+        bench.op.source.kind          = GFX3D_BLIT_SRC_SURFACE;
+        bench.op.source.x.step        = (k & 1) ? 266 : 320;
+        bench.op.source.x.denominator = 640;
+        bench.op.source.x.phase       = 319;
+        bench.op.source.y.step        = (k & 1) ? 200 : 240;
+        bench.op.source.y.denominator = 480;
+        bench.op.source.y.phase       = 239;
+        report(&bench);
+    }
+
     /* NVIDIA's scaled images with beta4: the source weighed by a constant colour, alone or over the destination by
        the rest of its alpha, its steps held at one texel in 12.20 */
     for (int k = 0; k < 4; k++) {
