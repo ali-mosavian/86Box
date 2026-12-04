@@ -1791,9 +1791,14 @@ check_fifo_draws_waiting_rows(voodoo_t *voodoo)
         voodoo->fifo_thread_run                               = 1;
         voodoo->fifo_thread                                   = thread_create(voodoo_fifo_thread, voodoo);
         thread_set_event(voodoo->wake_fifo_thread);
-        for (int spins = 0; spins < 50000000; spins++)
+        /* until the thread has read the packet and gone idle, however long a busy host keeps it from running */
+        for (int waited = 0; waited < 20000; waited++) {
+            const struct timespec a_millisecond = { 0, 1000000 };
+
             if ((voodoo->cmdfifo_depth_rd == voodoo->cmdfifo_depth_wr) && (voodoo->cmdfifo_depth_rd_2 == voodoo->cmdfifo_depth_wr_2) && !voodoo->voodoo_busy)
                 break;
+            nanosleep(&a_millisecond, NULL);
+        }
         voodoo->fifo_thread_run = 0;
         thread_set_event(voodoo->wake_fifo_thread);
         thread_wait(voodoo->fifo_thread);
