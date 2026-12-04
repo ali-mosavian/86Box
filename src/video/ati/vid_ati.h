@@ -133,6 +133,22 @@ typedef struct ati_bm_t {
    hold. */
 void ati_bm_move(const ati_bm_t *bm, int to_fb, uint32_t fb, uint32_t sys, uint32_t count, int hold);
 
+/* vid_ati_cursor.c: the 2 bpp hardware cursor, a display line of it at a
+   time from svga's latch. */
+typedef struct ati_cursor_t {
+    gfx3d_cursor_kind_t kind;      /* PAIRS (Mach64) or AND_XOR (Rage 128) */
+    int                 nibbles;   /* PAIRS: two pixels to a byte */
+    uint32_t            row;       /* bytes a row */
+    uint32_t            colors[2]; /* XRGB8888 */
+    int                 right;     /* nothing shows at or right of this screen pixel */
+    unsigned int        x_shift;   /* each pixel shown 2^x_shift times */
+    uint32_t            vram_mask;
+    int                 fields; /* interlaced: a field shows every other row */
+    int                 hold;   /* the next line shows this row again */
+} ati_cursor_t;
+
+void ati_cursor_draw(struct svga_t *svga, const ati_cursor_t *cur, int displine);
+
 /* vid_ati_i2c.c: the I2C engine's buffer and transfers. All zero: an empty
    buffer and no slave held. */
 #define ATI_I2C_BUF_SIZE 16

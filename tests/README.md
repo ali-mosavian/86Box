@@ -137,6 +137,8 @@ Build `mach64_accel_tests` and `mach64_3d_tests` with `BUILD_TESTING=ON`, then r
 
 `video/ati/vid_ati_pci_test.c` (`ATI.PCI`) checks the PCI capability list both chips share: the pointer, the AGP and power management blocks each board has or lacks, AGP_COMMAND's writable and read-only bits, and the power states a PMC lets in.
 
+`video/ati/vid_ati_cursor_test.c` (`ATI.Cursor`) checks the 2 bpp hardware cursor both chips share: a line of the Rage 128's AND/XOR rows and of the Mach64's pairs and nibbles, the CUR_HORZ_OFF and right clips, doubled columns, the rows an interlaced field and double scan walk, and a row address past the end of video memory.
+
 # 3dfx Voodoo LOD log2
 
 Build `voodoo_lod_log2_tests` with `BUILD_TESTING=ON`, then run

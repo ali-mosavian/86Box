@@ -2311,16 +2311,9 @@ rage128_cursor_publish(rage128_t *dev)
 void
 rage128_hwcursor_draw(svga_t *svga, int displine)
 {
-    rage128_t *dev    = (rage128_t *) svga->priv;
-    uint32_t   col0   = makecol32((dev->cur_clr0 >> 16) & 0xff,
-                                  (dev->cur_clr0 >> 8) & 0xff,
-                                  dev->cur_clr0 & 0xff);
-    uint32_t   col1   = makecol32((dev->cur_clr1 >> 16) & 0xff,
-                                  (dev->cur_clr1 >> 8) & 0xff,
-                                  dev->cur_clr1 & 0xff);
-    uint32_t  *line   = buffer32->line[displine] + svga->x_add;
-    int        offset = svga->hwcursor_latch.x - svga->hwcursor_latch.xoff;
-    int        sh     = rage128_hdbl_shift(dev);
+    const rage128_t *dev = (rage128_t *) svga->priv;
+    const int        dbl = !!(dev->crtc_gen_cntl & RAGE128_CRTC_DBL_SCAN_EN);
+    const int        sh  = rage128_hdbl_shift(dev);
 
     /* The cursor is mixed in before the DAC, so a powered-down or forced
        DAC shows none of it. A blanked frame shows nothing at all:
@@ -2330,63 +2323,38 @@ rage128_hwcursor_draw(svga_t *svga, int displine)
     if (dev->dac_const_on || dev->dac_blank_frame)
         return;
 
-    /* Cursor row n sits on display line CUR_VERT_POSN + n: the guide moves
-       the cursor up by n lines by adding n rows (16 bytes each) to
-       CUR_OFFSET (RRG: CUR_HORZ_VERT_OFF, p. 3-82 / PDF 100). In an
-       interlaced mode those are lines of the whole frame, as the vertical
-       CRTC registers count them, and the svga core draws each field on
-       every other frame line. So a field shows every other cursor row,
-       and the field that does not hold line CUR_VERT_POSN starts at row 1.
-       The skip here and the extra step at the end of this function give
-       the even field rows 0, 2, 4... and the odd field rows 1, 3, 5....
-       With double scan on as well, each row covers two frame lines, one
-       in each field, so both fields walk rows 0, 1, 2... and neither
-       adjustment applies (modeled; the guide does not cover the pair). */
-    const int cur_field_step = svga->interlace
-        && !(dev->crtc_gen_cntl & RAGE128_CRTC_DBL_SCAN_EN);
-
-    if (cur_field_step && svga->hwcursor_oddeven)
-        svga->hwcursor_latch.addr += 16;
-
     /* 16 bytes per 64-pixel row: 8 bytes of AND bits, then 8 bytes of
        XOR bits, pixel 0 in bit 7 of the first byte (SDK: Hardware
-       Cursor, p. 4-20 / PDF 94). AND = 0 draws CUR_CLR0 or CUR_CLR1 as
-       the XOR bit is 0 or 1; AND = 1 is transparent (XOR = 0) or the
-       inverse of the screen pixel (XOR = 1) (SDK: Hardware Cursor,
-       p. 4-21 / PDF 95). xf86-video-r128 r128_cursor.c R128CursorInit
-       asks the X server's cursor code for the same layout: source and mask
-       interleaved in 64-bit units, most significant bit first. The
-       CUR_HORZ_OFF clip, the position and the right edge (nothing past
-       the displayed width) stay in scanned pixels; only the store goes
-       through the column mapping of the doubled 320-wide display. */
-    for (int xx = 0; xx < 64; xx++) {
-        if ((offset >= svga->hwcursor_latch.x) && (offset < (svga->hdisp >> sh))) {
-            uint32_t base = svga->hwcursor_latch.addr;
-            int      a    = (svga->vram[(base + (xx >> 3)) & svga->vram_mask]
-                     >> (7 - (xx & 7)))
-                & 1;
-            int s = (svga->vram[(base + 8 + (xx >> 3)) & svga->vram_mask]
-                     >> (7 - (xx & 7)))
-                & 1;
+       Cursor, p. 4-20 / PDF 94), gfx3d's AND_XOR. AND = 0 draws CUR_CLR0
+       or CUR_CLR1 as the XOR bit is 0 or 1; AND = 1 is transparent
+       (XOR = 0) or the inverse of the screen pixel (XOR = 1) (SDK:
+       Hardware Cursor, p. 4-21 / PDF 95). xf86-video-r128 r128_cursor.c
+       R128CursorInit asks the X server's cursor code for the same layout:
+       source and mask interleaved in 64-bit units, most significant bit
+       first. The CUR_HORZ_OFF clip, the position and the right edge
+       (nothing past the displayed width) are in scanned pixels; in the
+       doubled 320-wide display each covers two columns.
 
-            if (!a)
-                rage128_hdbl_put(line, sh, offset, s ? col1 : col0);
-            else if (s)
-                rage128_hdbl_xor(line, sh, offset, 0xffffff);
-        }
-        offset++;
-    }
-    /* Double scan: the cursor pitch is added only at the end of odd scan
-       lines, so each image row shows twice and the 64-line cursor shows
-       32 rows (RRG: CRTC_GEN_CNTL, p. 3-61 / PDF 79). Under interlace a
-       field draws every other frame line, so every drawn line advances a
-       row here; without double scan the second step also passes over the
-       row the other field shows. */
-    if (!(dev->crtc_gen_cntl & RAGE128_CRTC_DBL_SCAN_EN) || svga->interlace
-        || (svga->displine & 1))
-        svga->hwcursor_latch.addr += 16;
-    if (cur_field_step && !svga->hwcursor_oddeven)
-        svga->hwcursor_latch.addr += 16;
+       An interlaced field shows every other row (ati_cursor_draw). With
+       double scan on as well, each row covers two frame lines, one in
+       each field, so both fields walk rows 0, 1, 2... and neither field
+       skips a row (modeled; the guide does not cover the pair). Double
+       scan alone adds the cursor pitch only at the end of odd scan lines,
+       so each image row shows twice and the 64-line cursor shows 32 rows
+       (RRG: CRTC_GEN_CNTL, p. 3-61 / PDF 79). */
+    const ati_cursor_t cur = {
+        .kind      = GFX3D_CURSOR_AND_XOR,
+        .row       = 16,
+        .colors    = { makecol32((dev->cur_clr0 >> 16) & 0xff, (dev->cur_clr0 >> 8) & 0xff, dev->cur_clr0 & 0xff),
+                       makecol32((dev->cur_clr1 >> 16) & 0xff, (dev->cur_clr1 >> 8) & 0xff, dev->cur_clr1 & 0xff) },
+        .right     = svga->hdisp >> sh,
+        .x_shift   = (unsigned int) sh,
+        .vram_mask = svga->vram_mask,
+        .fields    = svga->interlace && !dbl,
+        .hold      = dbl && !svga->interlace && !(svga->displine & 1)
+    };
+
+    ati_cursor_draw(svga, &cur, displine);
 }
 
 /* ------------------------------------------------------------------ */
