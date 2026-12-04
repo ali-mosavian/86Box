@@ -57,7 +57,9 @@ what it rests on:
 - **Trapezoids and the scaler**: these reduce by the Pro's rules as well:
   the measured table for 555 and 565, and no diffusion. Trapezoids are the
   3D Rage's DRAW_TRAP, which the Pro keeps. They used to take the 3D Rage's
-  Bayer table and its diffusion.
+  Bayer table and its diffusion. A blended channel equal to the destination
+  is dithered like any other, as on the Pro's triangles; the 3D Rage keeps
+  its bits.
 - **TEX_AMASK_AEN with a filter or a composite**: the low bit is that of
   the alpha after both. The guides say only "the low order bit of texture
   map alpha". The alpha test of the texture's alpha sees it unmasked.

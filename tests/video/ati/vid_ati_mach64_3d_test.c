@@ -4152,6 +4152,42 @@ ragepro_trapezoid_dither_tests(void)
     card_close(m);
 }
 
+/* A Rage Pro's blended trapezoid dithers the blended value like any other, as its triangles do: a blend that leaves
+   each ARGB1555 gray as it was (ZERO, ONE) still goes through the card's table, which takes some a level off. The 3D
+   Rage keeps such a channel's bits; the Pro does not. */
+static void
+ragepro_trapezoid_blend_dither_tests(void)
+{
+    mach64_t *m     = card_create();
+    int       bad   = 0;
+    int       moved = 0;
+
+    m->chip = &ragepro_gb_chip;
+    for (int v = 0; v < 32; v++) {
+        const unsigned gray = (unsigned) ((v << 10) | (v << 5) | v);
+
+        setup(m, 3);
+        write_reg(m, Z_CNTL, 0);
+        for (int y = 0; y < 8; y++)
+            for (int x = 0; x < 16; x++)
+                store_pixel(m, (unsigned) (y * SIZE + x) * 2, 2, gray);
+        write_reg(m, SCALE_3D_CNTL, SHADE | DITHER_EN | SCALE_DITHER | (ALPHA_FOG_BLEND << ALPHA_FOG_SHIFT)
+                                        | (0u << ALPHA_BLEND_SRC) | (1u << ALPHA_BLEND_DST));
+        write_reg(m, DST_Y_X_ALIAS, xy(0, 0));
+        write_reg(m, DST_BRES_LNTH, LINE_DIS | (16u << 16) | DRAW_TRAP | 8);
+        for (int y = 0; y < 8; y++)
+            for (int x = 0; x < 16; x++) {
+                const unsigned want = dither_expected((v << 3) | (v >> 2), x, y);
+
+                bad += (load_pixel(m, (unsigned) (y * SIZE + x) * 2, 2) & 0x7fff) != want;
+                moved += want != gray;
+            }
+    }
+    expect_int("a Rage Pro's blended trapezoids, differing from the real card's table", bad, 0);
+    expect_int("grays the real card's table moves", moved > 0, 1);
+    card_close(m);
+}
+
 static void
 depth_case(mach64_t *m, int format, int enabled, int write_enabled,
            unsigned function, unsigned relation)
@@ -5857,6 +5893,7 @@ main(int argc, char **argv)
             ragepro_dither_tests();
             dither_bayer_tests();
             ragepro_trapezoid_dither_tests();
+            ragepro_trapezoid_blend_dither_tests();
             ragepro_blend_tests();
         }
         if (selected & MODE_COMPOSITE)
@@ -5913,6 +5950,7 @@ main(int argc, char **argv)
     ragepro_dither_tests();
     dither_bayer_tests();
     ragepro_trapezoid_dither_tests();
+    ragepro_trapezoid_blend_dither_tests();
     ragepro_blend_tests();
     ragepro_mip_tests();
     ragepro_mip_chain_tests();
