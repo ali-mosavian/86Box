@@ -12,6 +12,7 @@
 # NVIDIA RIVA 128 to GeForce2 (NV3 to NV15)
 add_library(nvidia OBJECT
     vid_nv_device.c
+    vid_nv_bus.c
     vid_nv3.c
     vid_nv3_prm.c
     vid_nv3_pme.c
