@@ -19241,6 +19241,15 @@ vectors_ov0_key_fn(rage128_t *dev)
    row supplies an independent RGB oracle and checks the complete output
    line. Subpicture rows exercise the CPU blend before the key comparison
    (Multimedia supplement: OV0_VIDEO_KEY_CLR, OV0_VIDEO_KEY_MSK). */
+/* Whether a pixel the overlay drew shows rgb. Compose keeps the line's
+   top byte, which reaches neither the DAC nor its CRC, so the colours
+   compare. */
+static int
+ov_is(uint32_t px, uint32_t rgb)
+{
+    return (px & 0xffffff) == (rgb & 0xffffff);
+}
+
 static void
 vectors_ov0_video_key(rage128_t *dev)
 {
@@ -19254,10 +19263,11 @@ vectors_ov0_video_key(rage128_t *dev)
         { "UYVY converted gray key", 0xc, 0x808080, 0x101000, 0x828282, 0xff, 0xff828282, 0x114, 1, 0 },
         { "planar raw gray key", 0xa, 0x808080, 0x101000, 0x808080, 0xffffff, 0xff828282, 0x114, 0, 0 },
         { "planar converted gray key", 0xa, 0x808080, 0x101000, 0x828282, 0xff, 0xff828282, 0x114, 1, 0 },
-        { "RGB15 expanded key", 0x3, 0x9234, 0, 0x208ba4, 0xff, 0xff208ba4, 0x114, 1, 0 },
-        { "RGB15 raw word key", 0x3, 0x9234, 0, 0x9234, 0xff, 0xff208ba4, 0x114, 0, 0 },
-        { "RGB16 expanded key", 0x4, 0x8a34, 0, 0x8b44a4, 0xff, 0xff8b44a4, 0x114, 1, 0 },
-        { "RGB16 raw word key", 0x4, 0x8a34, 0, 0x8a34, 0xff, 0xff8b44a4, 0x114, 0, 0 },
+        /* 15 and 16 bpp widen by repeating their top bits below them, as gfx3d does */
+        { "RGB15 expanded key", 0x3, 0x9234, 0, 0x218ca5, 0xff, 0xff218ca5, 0x114, 1, 0 },
+        { "RGB15 raw word key", 0x3, 0x9234, 0, 0x9234, 0xff, 0xff218ca5, 0x114, 0, 0 },
+        { "RGB16 expanded key", 0x4, 0x8a34, 0, 0x8c45a5, 0xff, 0xff8c45a5, 0x114, 1, 0 },
+        { "RGB16 raw word key", 0x4, 0x8a34, 0, 0x8a34, 0xff, 0xff8c45a5, 0x114, 0, 0 },
         { "RGB32 red byte differs", 0x6, 0x112233, 0, 0x992233, 0xff, 0x112233, 0x114, 0, 0 },
         { "RGB32 alpha and reserved bits", 0x6, 0xaa112233, 0, 0x55112233, 0xdeadbeff, 0x112233, 0x114, 1, 0 },
         { "partial mask equal", 0x6, 0x112233, 0, 0xa1b2c3, 0x0f, 0x112233, 0x114, 1, 0 },
@@ -19369,14 +19379,14 @@ vectors_ov0_video_key(rage128_t *dev)
         wr(dev, RAGE128_OV0_KEY_CNTL, 0x111);
         rage128_overlay_draw(svga, 0);
         for (int x = 0; x < 64; x++)
-            ok &= p[x] == legs[l].rgb;
+            ok &= ov_is(p[x], legs[l].rgb);
         uint32_t rgb = p[0];
         for (int x = 0; x < 64; x++)
             p[x] = bg;
         wr(dev, RAGE128_OV0_KEY_CNTL, legs[l].cntl);
         rage128_overlay_draw(svga, 0);
         for (int x = 0; x < 64; x++)
-            ok &= p[x] == want;
+            ok &= ov_is(p[x], want);
         int eq = fn == 4 ? p[0] == bg : fn == 5 ? p[0] != bg : legs[l].eq;
         uint32_t word = (rgb & 0xffffff) | ((rgb & 0xff000000) ? 0x01000000 : 0)
                       | ((uint32_t) eq << 25);
@@ -19845,7 +19855,7 @@ ov_gfx_key_video_set(rage128_t *dev, uint32_t *p, uint32_t key, uint32_t msk)
     svga->displine = 0;
     rage128_overlay_draw(svga, 0);
     for (int x = 0; x < 64; x++)
-        if (p[x] == vidcol)
+        if (ov_is(p[x], vidcol))
             set |= 1ull << x;
     return set;
 }
@@ -21158,10 +21168,10 @@ vectors_subpic(rage128_t *dev)
                p[0] != makecol32(255, 255, 255) && p[8] == p[0]
                    && (p[0] & 0xffffff) == 0);
     check_true("subpic: class-0 span stays video",
-               p[16] == makecol32(255, 255, 255) && p[62] == p[16]);
+               ov_is(p[16], makecol32(255, 255, 255)) && p[62] == p[16]);
     check_true("subpic: pixels pack LSB-first in the byte",
-               (p[21] & 0xffffff) == 0 && p[20] == makecol32(255, 255, 255)
-                   && p[22] == makecol32(255, 255, 255));
+               (p[21] & 0xffffff) == 0 && ov_is(p[20], makecol32(255, 255, 255))
+                   && ov_is(p[22], makecol32(255, 255, 255)));
 
     /* HL rectangle: inside it the HL color/contrast word replaces the
        global one -- transparent HL over px 0..7 punches through */
@@ -21172,7 +21182,7 @@ vectors_subpic(rage128_t *dev)
     dev->frame_count = (dev->frame_count + 1) & 0x1fffff; /* vblank commit */
     rage128_overlay_draw(svga, 0);
     check_true("subpic: HL rect overrides color/contrast",
-               p[0] == makecol32(255, 255, 255) && (p[8] & 0xffffff) == 0);
+               ov_is(p[0], makecol32(255, 255, 255)) && (p[8] & 0xffffff) == 0);
     wr(dev, RAGE128_SUBPIC_HL_BOTTOM, 0);
     wr(dev, RAGE128_SUBPIC_CNTL, 3);
     dev->frame_count = (dev->frame_count + 1) & 0x1fffff; /* vblank commit */
@@ -21186,13 +21196,13 @@ vectors_subpic(rage128_t *dev)
     dev->frame_count = (dev->frame_count + 1) & 0x1fffff; /* vblank commit */
     rage128_overlay_draw(svga, 0);
     check_true("subpic: contrast 0 is transparent",
-               p[0] == makecol32(255, 255, 255));
+               ov_is(p[0], makecol32(255, 255, 255)));
     wr(dev, RAGE128_SUBPIC_COLOR_CONTRAST, (2u << 20) | (0xfu << 4));
     wr(dev, RAGE128_SUBPIC_CNTL, 0);
     dev->frame_count = (dev->frame_count + 1) & 0x1fffff; /* vblank commit */
     rage128_overlay_draw(svga, 0);
     check_true("subpic: display-en off is inert",
-               p[0] == makecol32(255, 255, 255));
+               ov_is(p[0], makecol32(255, 255, 255)));
 
     /* strobe latch: a shadow write without NEW_FRAME must not reach the
        compositor (the driver flips PXD mid-scan; live sampling tears) */
@@ -21217,16 +21227,180 @@ vectors_subpic(rage128_t *dev)
     rage128_overlay_draw(svga, 2);
     check_true("subpic: buffer row is relative to DAREA y0",
                (bm->line[2][0] & 0xffffff) == 0 && (bm->line[2][8] & 0xffffff) == 0
-                   && bm->line[2][16] == makecol32(255, 255, 255));
+                   && ov_is(bm->line[2][16], makecol32(255, 255, 255)));
     svga->displine = 1;
     rage128_overlay_draw(svga, 1);
     check_true("subpic: line above DAREA y0 stays video",
-               bm->line[1][0] == makecol32(255, 255, 255));
+               ov_is(bm->line[1][0], makecol32(255, 255, 255)));
     svga->displine = 0;
     wr(dev, RAGE128_SUBPIC_DAREA_START, 0);
 
     wr(dev, RAGE128_OV0_SCALE_CNTL, 0);
     wr(dev, RAGE128_CRTC_GEN_CNTL, gen_save);
+    target_free(svga, bm);
+}
+
+/* The overlay through gfx3d compose, where nothing else pins it: the V
+   plane held at its own end (OV0_P3_X_START_END), a highlight's bottom
+   edge, a source wrapping past the end of video memory, nothing over a
+   powered-down DAC, and the graphics key of a tiled scan-out read through
+   the tile transform. */
+static void
+ov0_compose_setup(rage128_t *dev, uint32_t fmt, uint32_t buf0)
+{
+    wr(dev, RAGE128_OV0_REG_LOAD_CNTL, 0);
+    wr(dev, RAGE128_OV0_AUTO_FLIP_CNTL, 0);
+    wr(dev, RAGE128_OV0_VID_BUF0_BASE_ADRS, buf0);
+    wr(dev, RAGE128_OV0_VID_BUF1_BASE_ADRS, 0x00510001);
+    wr(dev, RAGE128_OV0_VID_BUF2_BASE_ADRS, 0x00520001);
+    wr(dev, RAGE128_OV0_VID_BUF_PITCH0_VALUE, 256);
+    wr(dev, RAGE128_OV0_VID_BUF_PITCH1_VALUE, 64);
+    wr(dev, RAGE128_OV0_Y_X_START, 0);
+    wr(dev, RAGE128_OV0_Y_X_END, (7u << 16) | 63u);
+    wr(dev, RAGE128_OV0_H_INC, (0x0800u << 16) | 0x1000u);
+    wr(dev, RAGE128_OV0_STEP_BY, 0x0101);
+    wr(dev, RAGE128_OV0_V_INC, 0x100000);
+    wr(dev, RAGE128_OV0_P1_V_ACCUM_INIT, 0);
+    wr(dev, RAGE128_OV0_P23_V_ACCUM_INIT, 0);
+    wr(dev, RAGE128_OV0_P1_H_ACCUM_INIT, 0);
+    wr(dev, RAGE128_OV0_P23_H_ACCUM_INIT, 0);
+    wr(dev, RAGE128_OV0_P1_BLANK_LINES_AT_TOP, 7u << 16);
+    wr(dev, RAGE128_OV0_P23_BLANK_LINES_AT_TOP, 7u << 16);
+    wr(dev, RAGE128_OV0_P1_X_START_END, 63);
+    wr(dev, RAGE128_OV0_P2_X_START_END, 31);
+    wr(dev, RAGE128_OV0_P3_X_START_END, 31);
+    wr(dev, RAGE128_OV0_COLOUR_CNTL, 0x101000);
+    wr(dev, RAGE128_OV0_KEY_CNTL, 0x11); /* video everywhere */
+    wr(dev, RAGE128_OV0_SCALE_CNTL, RAGE128_OV0_SCALER_ENABLE | (fmt << RAGE128_OV0_SCALER_FORMAT_SHIFT));
+}
+
+static void
+vectors_ov0_compose(rage128_t *dev)
+{
+    svga_t        *svga     = &dev->svga;
+    const uint32_t gen_save = rd(dev, RAGE128_CRTC_GEN_CNTL);
+    const uint32_t dac_save = rd(dev, RAGE128_DAC_CNTL);
+    const uint32_t bg       = 0x00c0ffee;
+    const uint32_t end      = dev->vram_mask + 1;
+    bitmap_t      *bm;
+    uint32_t      *p;
+
+    wr(dev, RAGE128_CRTC_H_TOTAL_DISP, (7u << 16) | 20u);
+    wr(dev, RAGE128_CRTC_PITCH, 8);
+    wr(dev, RAGE128_CRTC_GEN_CNTL,
+       (gen_save & ~((7u << RAGE128_CRTC_PIX_WIDTH_SHIFT) | RAGE128_CRTC_DISP_REQ_EN_B))
+           | (4u << RAGE128_CRTC_PIX_WIDTH_SHIFT) | RAGE128_CRTC_EXT_DISP_EN | RAGE128_CRTC_EN);
+    bm = target_alloc(svga, 2048, 8);
+    svga->y_add = svga->x_add = 0;
+    svga->overlay_latch.y     = 0;
+    svga->displine            = 0;
+    p                         = bm->line[0];
+
+    /* Planar 4:2:0, V held at P3's end of 3: pixels 6 and 20 both take V
+       column 3, pixel 4 column 2. */
+    for (int x = 0; x < 64; x++) {
+        svga->vram[0x500000 + x] = 0x80;
+        svga->vram[0x510000 + x] = 0x80;
+        svga->vram[0x520000 + x] = (uint8_t) (60 + 8 * x);
+    }
+    ov0_compose_setup(dev, RAGE128_OV0_SCALER_SOURCE_YUV12, 0x00500000);
+    wr(dev, RAGE128_OV0_P3_X_START_END, 3);
+    for (int x = 0; x < 64; x++)
+        p[x] = bg;
+    rage128_overlay_draw(svga, 0);
+    check_true("ov0 compose: V held at its own plane's end", (p[20] == p[6]) && (p[4] != p[6]));
+
+    /* A YUY2 source at the end of video memory: its 33rd pixel on reads
+       from the start. */
+    for (int x = 0; x < 64; x++) {
+        svga->vram[(end - 64 + 2 * x) & dev->vram_mask]     = (x < 32) ? 0x80 : 0xeb;
+        svga->vram[(end - 64 + 2 * x + 1) & dev->vram_mask] = 0x80;
+    }
+    ov0_compose_setup(dev, RAGE128_OV0_SCALER_SOURCE_VYUY422, end - 64);
+    for (int x = 0; x < 64; x++)
+        p[x] = bg;
+    rage128_overlay_draw(svga, 0);
+    check_true("ov0 compose: a source wraps past the end of video memory",
+               ov_is(p[40], makecol32(255, 255, 255)) && ov_is(p[0], makecol32(130, 130, 130)));
+
+    /* Nothing over a powered-down DAC. */
+    wr(dev, RAGE128_DAC_CNTL, dac_save | RAGE128_DAC_PDWN);
+    for (int x = 0; x < 64; x++)
+        p[x] = bg;
+    rage128_overlay_draw(svga, 0);
+    check_true("ov0 compose: nothing over a powered-down DAC", (p[0] == bg) && (p[40] == bg));
+    wr(dev, RAGE128_DAC_CNTL, dac_save);
+
+    /* A highlight over subpicture rows 0 to 2 alone: on line 4 the global
+       word, opaque black, applies, not the highlight's transparent one. */
+    for (int x = 0; x < 128; x += 2) {
+        svga->vram[0x500000 + x]     = 0xeb;
+        svga->vram[0x500000 + x + 1] = 0x80;
+    }
+    ov0_compose_setup(dev, RAGE128_OV0_SCALER_SOURCE_VYUY422, 0x00500000);
+    memset(&svga->vram[0x600000], 0x55, 16 * 8);
+    wr(dev, RAGE128_SUBPIC_PALETTE_INDEX, 2);
+    wr(dev, RAGE128_SUBPIC_PALETTE_DATA, 0x00108080);
+    wr(dev, RAGE128_SUBPIC_COLOR_CONTRAST, (2u << 20) | (0xfu << 4));
+    wr(dev, RAGE128_SUBPIC_HL_COLOR_CONTRAST, 0);
+    wr(dev, RAGE128_SUBPIC_HL_TOP, 0);
+    wr(dev, RAGE128_SUBPIC_HL_BOTTOM, (2u << 16) | 7u);
+    wr(dev, RAGE128_SUBPIC_DAREA_START, 0);
+    wr(dev, RAGE128_SUBPIC_DAREA_END, (7u << 16) | 63u);
+    wr(dev, RAGE128_SUBPIC_V_STEP, 0x10000);
+    wr(dev, RAGE128_SUBPIC_H_STEP, 0x10000);
+    wr(dev, RAGE128_SUBPIC_H_ACC, 0);
+    wr(dev, RAGE128_SUBPIC_V_ACC, 0);
+    wr(dev, RAGE128_SUBPIC_PXD_A, 0x00600000);
+    wr(dev, RAGE128_SUBPIC_PITCH_LENGTH, 16);
+    wr(dev, RAGE128_SUBPIC_CNTL, 3);
+    dev->frame_count = (dev->frame_count + 1) & 0x1fffff; /* vblank commit */
+    svga->displine   = 4;
+    rage128_overlay_draw(svga, 4);
+    check_true("ov0 compose: a highlight ends at its bottom row", (bm->line[4][0] & 0xffffff) == 0);
+    svga->displine = 1;
+    rage128_overlay_draw(svga, 1);
+    check_true("ov0 compose: and covers the rows above it", ov_is(bm->line[1][0], makecol32(255, 255, 255)));
+    wr(dev, RAGE128_SUBPIC_CNTL, 0);
+    wr(dev, RAGE128_SUBPIC_HL_BOTTOM, 0);
+    dev->frame_count = (dev->frame_count + 1) & 0x1fffff;
+
+    /* A tiled 8 bpp frame from pixel (200, 19), as vectors_tiled_scanout
+       sets it: the graphics key on display line 2 reads its pixels through
+       the tile transform, (8 + x, 5) of the tile anchored at 19456. */
+    wr(dev, RAGE128_CRTC_GEN_CNTL,
+       (gen_save & ~((7u << RAGE128_CRTC_PIX_WIDTH_SHIFT) | RAGE128_CRTC_DISP_REQ_EN_B))
+           | (2u << RAGE128_CRTC_PIX_WIDTH_SHIFT) | RAGE128_CRTC_EXT_DISP_EN | RAGE128_CRTC_EN);
+    wr(dev, RAGE128_CRTC_PITCH, 1024 / 8);
+    wr(dev, RAGE128_CRTC_OFFSET, 19656);
+    wr(dev, RAGE128_CRTC_OFFSET_CNTL, RAGE128_CRTC_TILE_EN | 19);
+    rage128_vblank_start(svga);
+    rage128_vsync_callback(svga);
+    ov0_compose_setup(dev, RAGE128_OV0_SCALER_SOURCE_VYUY422, 0x00500000);
+    wr(dev, RAGE128_OV0_GRAPHICS_KEY_CLR, 0x5a);
+    wr(dev, RAGE128_OV0_GRAPHICS_KEY_MSK, 0xff);
+    wr(dev, RAGE128_OV0_KEY_CNTL, 0x50); /* video where graphics == key */
+    memset(&svga->vram[19456], 0, 16 * 1024 * 2);
+    svga->vram[19456 + tl_off(8 + 5, 5, 1024)]  = 0x5a;
+    svga->vram[19456 + tl_off(8 + 60, 5, 1024)] = 0x5a;
+    svga->displine       = 2;
+    svga->memaddr_backup = 19656 + 2 * 1024;
+    for (int x = 0; x < 64; x++)
+        bm->line[2][x] = bg;
+    rage128_overlay_draw(svga, 2);
+    check_true("ov0 compose: a tiled frame keys through the tile transform",
+               ov_is(bm->line[2][5], makecol32(255, 255, 255)) && ov_is(bm->line[2][60], makecol32(255, 255, 255))
+                   && (bm->line[2][4] == bg) && (bm->line[2][6] == bg) && (bm->line[2][59] == bg));
+
+    svga->displine       = 0;
+    svga->memaddr_backup = 0;
+    wr(dev, RAGE128_CRTC_OFFSET_CNTL, 0);
+    wr(dev, RAGE128_CRTC_OFFSET, 0);
+    wr(dev, RAGE128_OV0_SCALE_CNTL, 0);
+    wr(dev, RAGE128_OV0_KEY_CNTL, 0);
+    wr(dev, RAGE128_CRTC_GEN_CNTL, gen_save);
+    rage128_vblank_start(svga);
+    rage128_vsync_callback(svga);
     target_free(svga, bm);
 }
 
@@ -25100,6 +25274,7 @@ run_lanegap(void)
     vectors_lanegap_ov0_content(dev);
     vectors_ov0_interlace_vdda(dev);
     vectors_subpic(dev);
+    vectors_ov0_compose(dev);
     vectors_lanegap_agp_writeback(dev);
     vectors_lanegap_vc_parser(dev);
     vectors_lanegap_backward_wptr(dev);

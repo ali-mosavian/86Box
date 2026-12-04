@@ -851,6 +851,20 @@ rage128_latch_crtc_offset(rage128_t *dev)
     svga->fullchange = svga->monitor->mon_changeframecount;
 }
 
+/* A tiled frame's position of scan address addr, from the frame's tile
+   anchor: the byte in its line and the line, which the tile transform
+   maps (r128_tile_off from scanout_tile_c0). The core walks the frame as
+   if linear, scanout_tile_pitch bytes a line from the scan base. */
+void
+rage128_scanout_tile_pos(const rage128_t *dev, uint32_t addr, uint32_t *xb, uint32_t *line)
+{
+    const uint32_t delta = addr - (dev->crtc_offset_latched & 0x01fffff8);
+    const uint32_t n     = delta / dev->scanout_tile_pitch;
+
+    *xb   = dev->scanout_tile_xin + (delta - n * dev->scanout_tile_pitch);
+    *line = dev->scanout_tile_line + n;
+}
+
 /* The svga core's scan address hook (remap_func), wrapped. It does two
    jobs.
 
@@ -889,14 +903,11 @@ rage128_scan_remap(svga_t *svga, uint32_t in_addr)
             /* Recover (line, byte in line) from the core's linear
                walk and map both through the tile transform from the
                frame's tile anchor. */
-            uint32_t delta = out - base;
-            uint32_t n     = delta / dev->scanout_tile_pitch;
-            uint32_t dx    = delta - n * dev->scanout_tile_pitch;
+            uint32_t xb;
+            uint32_t line;
 
-            out = dev->scanout_tile_c0
-                + r128_tile_off(dev->scanout_tile_xin + dx,
-                                dev->scanout_tile_line + n,
-                                dev->scanout_tile_pitch);
+            rage128_scanout_tile_pos(dev, out, &xb, &line);
+            out = dev->scanout_tile_c0 + r128_tile_off(xb, line, dev->scanout_tile_pitch);
         }
         return out;
     }

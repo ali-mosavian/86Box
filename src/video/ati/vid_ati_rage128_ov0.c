@@ -478,68 +478,48 @@ rage128_subpic_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t ma
    half, the order of the DVD subpicture color and contrast commands.
    Contrast 0 to 15 is modeled as a linear blend from transparent to
    opaque. */
-static inline void
-subpic_blend(rage128_t *dev, int out_x, int out_row, int *y, int *cb, int *cr)
+static void
+ov0_subpicture(const rage128_t *dev, gfx3d_subpicture_t *sp)
 {
-    uint32_t *r = dev->subpic.active;
+    const uint32_t *r     = dev->subpic.active;
+    const uint32_t  pitch = r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_PITCH_LENGTH)] & 0xffff;
+    const uint32_t  das   = r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_DAREA_START)];
+    const uint32_t  dae   = r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_DAREA_END)];
+    const uint32_t  hlt   = r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_HL_TOP)];
+    const uint32_t  hlb   = r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_HL_BOTTOM)];
 
-    if (!(r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_CNTL)] & RAGE128_SUBPIC_CNTL_DISPLAY_EN))
+    memset(sp, 0, sizeof(*sp));
+    if (!(r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_CNTL)] & RAGE128_SUBPIC_CNTL_DISPLAY_EN) || !pitch)
         return;
-
-    uint32_t pitch = r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_PITCH_LENGTH)] & 0xffff;
-    if (!pitch)
-        return;
-
-    int su = (int) ((r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_H_ACC)]
-                     + (uint32_t) out_x * r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_H_STEP)])
-                    >> 16);
-    int sv = (int) ((r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_V_ACC)]
-                     + (uint32_t) out_row * r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_V_STEP)])
-                    >> 16);
-
-    uint32_t das = r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_DAREA_START)];
-    uint32_t dae = r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_DAREA_END)];
-    int      x0 = das & 0x3ff, y0 = (das >> 16) & 0x3ff;
-    int      x1 = dae & 0x3ff, y1 = (dae >> 16) & 0x3ff;
-
-    if (su < x0 || su > x1 || sv < y0 || sv > y1)
-        return;
-
     /* 2 bpp, least significant pair first: pixel n of a byte is bits
        [2n+1:2n]. This order is the one that decodes a captured subtitle
        correctly; most significant first decodes solid menu rectangles
        the same way but garbles text. RAGE128_SUBPIC_PXD_A points at the
        display area's first row, y0, not at row 0: the driver's buffer
        holds exactly the display-area rows and other data follows it, so
-       the row index is taken relative to y0. */
-    uint32_t a = (r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_PXD_A)]
-                  + (uint32_t) (sv - y0) * pitch + ((uint32_t) su >> 2))
-        & dev->vram_mask;
-    int cl = (dev->svga.vram[a] >> ((su & 3) * 2)) & 3;
-
-    /* Button highlight: inside the rectangle given by RAGE128_SUBPIC_HL_TOP
-       and RAGE128_SUBPIC_HL_BOTTOM, RAGE128_SUBPIC_HL_COLOR_CONTRAST
-       replaces the global color and contrast word. */
-    uint32_t cc  = r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_COLOR_CONTRAST)];
-    uint32_t hlt = r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_HL_TOP)];
-    uint32_t hlb = r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_HL_BOTTOM)];
-
-    if ((hlb & 0x3ff) > (hlt & 0x3ff) && ((hlb >> 16) & 0x3ff) > ((hlt >> 16) & 0x3ff)
-        && su >= (int) (hlt & 0x3ff) && su <= (int) (hlb & 0x3ff)
-        && sv >= (int) ((hlt >> 16) & 0x3ff) && sv <= (int) ((hlb >> 16) & 0x3ff))
-        cc = r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_HL_COLOR_CONTRAST)];
-
-    int k = (cc >> (cl * 4)) & 0xf;
-
-    if (!k)
-        return;
-
-    uint32_t pe = dev->subpic.apal[(cc >> (16 + cl * 4)) & 0xf];
-    int      sy = (pe >> 16) & 0xff, scb = (pe >> 8) & 0xff, scr = pe & 0xff;
-
-    *y  = (*y * (15 - k) + sy * k + 7) / 15;
-    *cb = (*cb * (15 - k) + scb * k + 7) / 15;
-    *cr = (*cr * (15 - k) + scr * k + 7) / 15;
+       the row index is taken relative to y0. Button highlight: inside the
+       rectangle given by RAGE128_SUBPIC_HL_TOP and
+       RAGE128_SUBPIC_HL_BOTTOM, RAGE128_SUBPIC_HL_COLOR_CONTRAST replaces
+       the global color and contrast word. */
+    sp->enable         = 1;
+    sp->pixels.offset  = r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_PXD_A)];
+    sp->pixels.pitch   = pitch;
+    sp->wrap           = 1;
+    sp->x_phase        = r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_H_ACC)];
+    sp->x_step         = r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_H_STEP)];
+    sp->y_phase        = r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_V_ACC)];
+    sp->y_step         = r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_V_STEP)];
+    sp->left           = (int) (das & 0x3ff);
+    sp->top            = (int) ((das >> 16) & 0x3ff);
+    sp->right          = (int) (dae & 0x3ff);
+    sp->bottom         = (int) ((dae >> 16) & 0x3ff);
+    sp->color_contrast = r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_COLOR_CONTRAST)];
+    sp->highlight      = r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_HL_COLOR_CONTRAST)];
+    sp->hl_left        = (int) (hlt & 0x3ff);
+    sp->hl_top         = (int) ((hlt >> 16) & 0x3ff);
+    sp->hl_right       = (int) (hlb & 0x3ff);
+    sp->hl_bottom      = (int) ((hlb >> 16) & 0x3ff);
+    memcpy(sp->palette, dev->subpic.apal, sizeof(sp->palette));
 }
 
 /* ------------------------------------------------------------------ */
@@ -563,17 +543,6 @@ ov0_h_accum_init(uint32_t reg, uint32_t int_mask)
     return (((reg >> 28) & int_mask) << 20) | (reg & 0x000f8000);
 }
 
-/* YCbCr to opaque RGB through the shared BT.601 matrix, r128_yuv_to_rgb.
-   The caller has already applied OV0_COLOUR_CNTL: the brightness offset
-   to Y and the saturation gains to Cb and Cr. The programmable matrix in
-   OV0_COL_CONV (RRG: OV0_COL_CONV, p. 3-217 / PDF 235) and the color
-   temperature bit OV0_Y2R_TEMP are not modeled. */
-static inline uint32_t
-ov0_yuv_to_rgb(int y, int cb, int cr)
-{
-    return 0xff000000u | r128_yuv_to_rgb(y, cb, cr);
-}
-
 /* Graphics key: the model compares the framebuffer pixel as stored,
    ahead of the palette and DAC. The DDX sets OV0_GRAPHICS_KEY_MSK to
    (1 << depth) - 1 (R128ResetVideo), a mask that fits the stored pixel,
@@ -584,43 +553,36 @@ ov0_yuv_to_rgb(int y, int cb, int cr)
    svga->memaddr, but memaddr_backup holds this line's start address
    until the end-of-line advance, so screen x maps linearly from it to the
    same bytes the renderer read. */
-static inline int
-ov0_gfx_key_match(rage128_t *dev, int x)
+static void
+ov0_frame(rage128_t *dev, gfx3d_overlay_keys_t *k)
 {
-    svga_t  *svga = &dev->svga;
-    uint32_t clr  = OV0_ACT(dev, RAGE128_OV0_GRAPHICS_KEY_CLR);
-    uint32_t msk  = OV0_ACT(dev, RAGE128_OV0_GRAPHICS_KEY_MSK);
-    int      bpb  = (svga->bpp == 15) ? 2 : ((svga->bpp + 7) >> 3);
-    uint32_t ma   = svga->memaddr_backup + (uint32_t) x * (uint32_t) bpb;
-    uint32_t px;
+    static int     odd_seen = 0;
+    const svga_t  *svga     = &dev->svga;
+    const int      bpb      = (svga->bpp == 15) ? 2 : ((svga->bpp + 7) >> 3);
+    static const gfx3d_format_t formats[4] = { GFX3D_FMT_CI8, GFX3D_FMT_RGB565, GFX3D_FMT_RGB888, GFX3D_FMT_ARGB8888 };
 
-    if (svga->remap_required)
-        ma = svga->remap_func(svga, ma);
-    ma &= svga->vram_display_mask;
-    switch (bpb) {
-        case 1:
-            px = svga->vram[ma];
-            break;
-        case 2:
-            px = svga->vram[ma]
-                | ((uint32_t) svga->vram[(ma + 1) & svga->vram_display_mask] << 8);
-            break;
-        default:
-            /* 24 and 32 bpp. The supplement widens OV0_GRAPHICS_KEY_CLR
-               and OV0_GRAPHICS_KEY_MSK to 32 bits for the fourth byte of
-               a 32 bpp pixel (Multimedia supplement:
-               OV0_GRAPHICS_KEY_MSK), so that byte joins the compare at
-               32 bpp and the mask decides whether it counts. At 24 bpp
-               the next byte belongs to the following pixel and stays
-               out. */
-            px = svga->vram[ma]
-                | ((uint32_t) svga->vram[(ma + 1) & svga->vram_display_mask] << 8)
-                | ((uint32_t) svga->vram[(ma + 2) & svga->vram_display_mask] << 16);
-            if (bpb == 4)
-                px |= (uint32_t) svga->vram[(ma + 3) & svga->vram_display_mask] << 24;
-            break;
+    k->frame.format = formats[(bpb - 1) & 3];
+    k->frame.wrap   = 1;
+    if (!dev->scanout_tiled) { /* this line's bytes, x * bpb on, where the scan address hook moves them */
+        k->frame.buffer.offset = svga->remap_required ? svga->remap_func((svga_t *) svga, svga->memaddr_backup) : svga->memaddr_backup;
+        return;
     }
-    return ((px ^ clr) & msk) == 0;
+    /* A tiled frame: the line's position through the tile transform
+       (rage128_scan_remap), its column in whole pixels. */
+    {
+        uint32_t xb;
+        uint32_t line;
+
+        rage128_scanout_tile_pos(dev, dev->scan_remap_orig((svga_t *) svga, svga->memaddr_backup), &xb, &line);
+        k->frame.buffer = rage128_gfx3d_buffer(dev->scanout_tile_c0, dev->scanout_tile_pitch, 1);
+        k->frame_dx     = (int) (xb / (uint32_t) bpb);
+        k->frame_dy     = (int) line - svga->displine;
+        if ((xb % (uint32_t) bpb) && !odd_seen) {
+            odd_seen = 1;
+            rage128_log("RAGE128 OV0: graphics key of a tiled frame starting %u bytes into a pixel, taken from the pixel\n",
+                        xb % (uint32_t) bpb);
+        }
+    }
 }
 
 /* One key function from OV0_KEY_CNTL, OV0_VIDEO_KEY_FN [2:0] or
@@ -656,14 +618,48 @@ ov0_key_fn(uint32_t fn, int eq)
     }
 }
 
+/* The keys and OV0_CMP_MIX, which ORs or ANDs their functions' results,
+   as a truth table over whether the graphics and the video pixel equal
+   their keys. The video key compares the RGB output after color adjust
+   and subpicture blending; replicating OV0_VIDEO_KEY_MSK[7:0] across the
+   three channels excludes alpha and reserved mask bits (Multimedia
+   supplement: OV0_VIDEO_KEY_CLR, OV0_VIDEO_KEY_MSK). A true mix result
+   shows video over graphics. The DDX paints its clip region with the key
+   color and sets OV0_KEY_CNTL to 0x50 (R128ResetVideo, R128PutImage), so
+   video shows exactly where the graphics pixel equals the key. */
+static void
+ov0_keys(rage128_t *dev, gfx3d_overlay_keys_t *k)
+{
+    const uint32_t key_cntl = OV0_ACT(dev, RAGE128_OV0_KEY_CNTL);
+    const uint32_t vkey_fn  = key_cntl & RAGE128_OV0_VIDEO_KEY_FN_MASK;
+    const uint32_t gkey_fn  = (key_cntl & RAGE128_OV0_GRAPHIC_KEY_FN_MASK) >> RAGE128_OV0_GRAPHIC_KEY_FN_SHIFT;
+    const int      mix_and  = !!(key_cntl & RAGE128_OV0_CMP_MIX_AND);
+
+    memset(k, 0, sizeof(*k));
+    k->enable = 1;
+    ov0_frame(dev, k);
+    k->graphics.mode = GFX3D_KEY_EQUAL;
+    k->graphics.key  = OV0_ACT(dev, RAGE128_OV0_GRAPHICS_KEY_CLR);
+    k->graphics.mask = OV0_ACT(dev, RAGE128_OV0_GRAPHICS_KEY_MSK);
+    k->video.mode    = GFX3D_KEY_EQUAL;
+    k->video.key     = OV0_ACT(dev, RAGE128_OV0_VIDEO_KEY_CLR);
+    k->video.mask    = (OV0_ACT(dev, RAGE128_OV0_VIDEO_KEY_MSK) & 0xff) * 0x010101;
+    for (int g = 0; g < 2; g++)
+        for (int v = 0; v < 2; v++) {
+            const int gp = ov0_key_fn(gkey_fn, g);
+            const int vp = ov0_key_fn(vkey_fn, v);
+
+            if (mix_and ? (gp && vp) : (gp || vp))
+                k->mix |= (uint8_t) (1u << (g * 2 + v));
+        }
+}
+
 void
 rage128_overlay_draw(svga_t *svga, int displine)
 {
     rage128_t *dev   = (rage128_t *) svga->priv;
     uint32_t   scale = OV0_ACT(dev, RAGE128_OV0_SCALE_CNTL);
     int        fmt   = (scale & RAGE128_OV0_SCALER_SURFAC_FORMAT) >> RAGE128_OV0_SCALER_FORMAT_SHIFT;
-    uint32_t  *line  = buffer32->line[displine];
-    uint8_t   *vram  = svga->vram;
     uint32_t   vmask = dev->vram_mask;
 
     /* The overlay is mixed in ahead of the DAC. With the DAC powered down,
@@ -682,7 +678,7 @@ rage128_overlay_draw(svga_t *svga, int displine)
     int      dst_x1  = strt & 0xfff;
     int      dst_x2  = (end & 0xfff) + 1;
     int      out_row = svga->displine - svga->overlay_latch.y;
-    /* Row index for the vertical DDA. The drivers' V_INC settings show
+    /* The vertical DDA's row (y_shift below). The drivers' V_INC settings show
        that the accumulator steps once per line the CRTC scans: the DDX
        doubles V_INC for an interlaced mode and halves it for a
        double-scanned one (R128DisplayVideo422), and the Windows 2000
@@ -692,7 +688,6 @@ rage128_overlay_draw(svga_t *svga, int displine)
        the index is the line within the field and each field starts the
        accumulator over. Under CRTC_DBL_SCAN_EN displine already counts
        physical lines. */
-    int dda_row = svga->interlace ? (out_row >> 1) : out_row;
 
     /* Horizontal steps. OV0_H_INC holds OV0_P1_H_INC [13:0] for luma and
        OV0_P23_H_INC [29:16] for chroma, each a 2.12 number. OV0_STEP_BY
@@ -812,7 +807,6 @@ rage128_overlay_draw(svga_t *svga, int displine)
     uint32_t v_acc0_c = OV0_ACT(dev, RAGE128_OV0_P23_V_ACCUM_INIT) & 0x01ff8000;
     int      src_h_y  = ((OV0_ACT(dev, RAGE128_OV0_P1_BLANK_LINES_AT_TOP) >> 16) & 0xfff) + 1;
     int      src_h_c  = ((OV0_ACT(dev, RAGE128_OV0_P23_BLANK_LINES_AT_TOP) >> 16) & 0x7ff) + 1;
-    int      src_y, src_yc;
 
     /* Source buffers. Each of OV0_VID_BUF0_BASE_ADRS to
        OV0_VID_BUF5_BASE_ADRS holds in [25:4] the address of the octword
@@ -848,10 +842,9 @@ rage128_overlay_draw(svga_t *svga, int displine)
        pitch in bytes in bits 25:4; bits 3:0 are reserved and a pitch is
        a whole number of octwords (Multimedia supplement:
        OV0_VID_BUF_PITCH0_VALUE). The mask keeps the field at its byte
-       position, so the row address math below adds it directly. */
+       position, a whole number of octwords. */
     uint32_t pitch0 = OV0_ACT(dev, RAGE128_OV0_VID_BUF_PITCH0_VALUE) & 0x03fffff0u;
     uint32_t pitch1 = OV0_ACT(dev, RAGE128_OV0_VID_BUF_PITCH1_VALUE) & 0x03fffff0u;
-    uint32_t base_y, base_u, base_v;
 
     /* Color adjust (Multimedia supplement: OV0_COLOUR_CNTL).
        OV0_BRIGHTNESS [6:0] is a signed offset added to Y, and
@@ -862,15 +855,6 @@ rage128_overlay_draw(svga_t *svga, int displine)
     int      sat_u  = (colour >> 8) & 0x1f;
     int      sat_v  = (colour >> 16) & 0x1f;
 
-    uint32_t key_cntl  = OV0_ACT(dev, RAGE128_OV0_KEY_CNTL);
-    uint32_t vkey_fn   = key_cntl & RAGE128_OV0_VIDEO_KEY_FN_MASK;
-    uint32_t gkey_fn   = (key_cntl & RAGE128_OV0_GRAPHIC_KEY_FN_MASK) >> RAGE128_OV0_GRAPHIC_KEY_FN_SHIFT;
-    uint32_t vkey_clr  = OV0_ACT(dev, RAGE128_OV0_VIDEO_KEY_CLR);
-    uint32_t vkey_msk  = OV0_ACT(dev, RAGE128_OV0_VIDEO_KEY_MSK);
-    uint32_t vmask_rgb = (vkey_msk & 0xff) * 0x010101;
-    int      mix_and   = !!(key_cntl & RAGE128_OV0_CMP_MIX_AND);
-
-    int x1, x2, i;
 
     if (out_row < 0)
         return;
@@ -889,177 +873,86 @@ rage128_overlay_draw(svga_t *svga, int displine)
             return;
     }
 
-    /* Source lines for this output line. The model takes the nearest
-       line; the chip's two- and four-tap filters (OV0_FILTER_CNTL and
-       OV0_FOUR_TAP_COEF_0 to OV0_FOUR_TAP_COEF_4) are not modeled.
-       Subtracting 0x180000 removes the DDX's 1.5-line bias. The
-       accumulator sum stays a 32-bit value, as the register is; the
-       bias comes off it in signed 64-bit arithmetic, and a start below
-       the bias floors at the first line instead of wrapping to a large
-       line number that the upper clamp would turn into the last one.
-       The model clamps to the last active line; the supplement says the
-       chip shows blank lines below the active lines, and above them as
-       set by OV0_P1_BLNK_LN_AT_TOP_M1 (Multimedia supplement:
-       OV0_P1_BLANK_LINES_AT_TOP), which the model does not do. */
-    {
-        uint32_t acc_y = v_acc0_y + (uint32_t) dda_row * v_inc;
-        uint32_t acc_c = v_acc0_c
-            + (uint32_t) dda_row * (v_inc >> ((fmt == RAGE128_OV0_SCALER_SOURCE_YUV9) ? 2 : 1));
-        int64_t  rel_y = (int64_t) acc_y - 0x180000;
-        int64_t  rel_c = (int64_t) acc_c - 0x180000;
-
-        src_y  = (int) ((rel_y < 0 ? 0 : rel_y) >> 20);
-        src_yc = (int) ((rel_c < 0 ? 0 : rel_c) >> 20);
-    }
-    if (src_y > src_h_y - 1)
-        src_y = src_h_y - 1;
-    if (src_yc > src_h_c - 1)
-        src_yc = src_h_c - 1;
-
-    base_y = ((buf0 & 0xfffffff0) + (uint32_t) src_y * ((buf0 & 1) ? pitch1 : pitch0));
-    base_u = ((buf1 & 0xfffffff0) + (uint32_t) src_yc * ((buf1 & 1) ? pitch1 : pitch0));
-    base_v = ((buf2 & 0xfffffff0) + (uint32_t) src_yc * ((buf2 & 1) ? pitch1 : pitch0));
-
-    /* Clip to the active display width in scan pixels. In the doubled
-       320-pixel presentation (rage128_hdbl_shift) svga->hdisp holds the
-       doubled width, so the clip undoes the shift and rage128_hdbl_put
-       applies it when storing. */
-    int sh = rage128_hdbl_shift(dev);
-
-    x1 = dst_x1;
-    x2 = dst_x2;
-    if (x2 > (svga->hdisp >> sh))
-        x2 = svga->hdisp >> sh;
-    if (x1 < 0)
-        x1 = 0;
-    if (x2 <= x1)
-        return;
-
     /* Copy the subpicture registers to the active set once per frame (see
-       the subpicture block above). The subpicture is blended inside the
-       overlay's pixel path. */
+       the subpicture block above). */
     if (dev->subpic.frame_stamp != dev->frame_count) {
         dev->subpic.frame_stamp = dev->frame_count;
         memcpy(dev->subpic.active, dev->subpic.regs, sizeof(dev->subpic.active));
         memcpy(dev->subpic.apal, dev->subpic.pal, sizeof(dev->subpic.apal));
     }
 
-    int sp_on = !!(dev->subpic.active[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_CNTL)]
-                   & RAGE128_SUBPIC_CNTL_DISPLAY_EN);
+    gfx3d_overlay_t      o;
+    const gfx3d_memory_t vram = { svga->vram, vmask + 1u };
+    const int            sh   = rage128_hdbl_shift(dev);
 
-    for (i = 0; i < x2 - x1; i++) {
-        int      sx = p1_x0 + (int) ((h_rel0_y + (uint32_t) i * h_step_y) >> 20);
-        int      hc, sxc_u, sxc_v;
-        uint32_t rgb;
-        uint32_t vpx = 0;
-        int      y, cb, cr;
+    memset(&o, 0, sizeof(o));
+    if (dst_x2 <= dst_x1)
+        return;
+    /* The window in scan pixels: in the doubled 320-pixel presentation
+       (rage128_hdbl_shift) svga->hdisp holds the doubled width, so the
+       clip undoes the shift and each pixel covers two columns. Each output
+       line's DDA row is dda_row, the line within an interlaced field. */
+    o.x       = dst_x1;
+    o.y       = svga->overlay_latch.y;
+    o.width   = (unsigned int) (dst_x2 - dst_x1);
+    o.height  = UINT32_MAX; /* the svga core gates the lines */
+    o.x_shift = (unsigned int) sh;
+    o.y_shift = svga->interlace ? 1 : 0;
 
-        if (sx < 0)
-            sx = 0;
-        if (sx > p1_xe)
-            sx = p1_xe;
-
-        switch (fmt) {
-            case RAGE128_OV0_SCALER_SOURCE_YUV9:
-            case RAGE128_OV0_SCALER_SOURCE_YUV12:
-                hc    = (int) ((h_rel0_c + (uint32_t) i * h_step_c) >> 20);
-                sxc_u = p2_x0 + hc;
-                sxc_v = p3_x0 + hc;
-                if (sxc_u < 0)
-                    sxc_u = 0;
-                if (sxc_u > p2_xe)
-                    sxc_u = p2_xe;
-                if (sxc_v < 0)
-                    sxc_v = 0;
-                if (sxc_v > p3_xe)
-                    sxc_v = p3_xe;
-                y   = vram[(base_y + sx) & vmask];
-                cb  = vram[(base_u + sxc_u) & vmask];
-                cr  = vram[(base_v + sxc_v) & vmask];
-                vpx = ((uint32_t) cr << 16) | ((uint32_t) cb << 8) | y;
-                break;
-            case RAGE128_OV0_SCALER_SOURCE_VYUY422: /* YUY2: Y0 U Y1 V */
-                y   = vram[(base_y + sx * 2) & vmask];
-                cb  = vram[(base_y + (sx & ~1) * 2 + 1) & vmask];
-                cr  = vram[(base_y + (sx & ~1) * 2 + 3) & vmask];
-                vpx = ((uint32_t) cr << 16) | ((uint32_t) cb << 8) | y;
-                break;
-            case RAGE128_OV0_SCALER_SOURCE_YVYU422: /* UYVY: U Y0 V Y1 */
-                y   = vram[(base_y + sx * 2 + 1) & vmask];
-                cb  = vram[(base_y + (sx & ~1) * 2) & vmask];
-                cr  = vram[(base_y + (sx & ~1) * 2 + 2) & vmask];
-                vpx = ((uint32_t) cr << 16) | ((uint32_t) cb << 8) | y;
-                break;
-            case RAGE128_OV0_SCALER_SOURCE_15BPP:
-                {
-                    uint16_t p = vram[(base_y + sx * 2) & vmask]
-                        | ((uint16_t) vram[(base_y + sx * 2 + 1) & vmask] << 8);
-                    vpx = p;
-                    y = cb = cr = 0;
-                    break;
-                }
-            case RAGE128_OV0_SCALER_SOURCE_16BPP:
-                {
-                    uint16_t p = vram[(base_y + sx * 2) & vmask]
-                        | ((uint16_t) vram[(base_y + sx * 2 + 1) & vmask] << 8);
-                    vpx = p;
-                    y = cb = cr = 0;
-                    break;
-                }
-            default:
-                { /* 32BPP */
-                    uint32_t a = (base_y + sx * 4) & vmask;
-                    vpx        = vram[a] | ((uint32_t) vram[(a + 1) & vmask] << 8)
-                        | ((uint32_t) vram[(a + 2) & vmask] << 16)
-                        | ((uint32_t) vram[(a + 3) & vmask] << 24);
-                    y = cb = cr = 0;
-                    break;
-                }
-        }
-
-        switch (fmt) {
-            case RAGE128_OV0_SCALER_SOURCE_15BPP:
-                rgb = video_15to32[vpx & 0xffff];
-                break;
-            case RAGE128_OV0_SCALER_SOURCE_16BPP:
-                rgb = video_16to32[vpx & 0xffff];
-                break;
-            case RAGE128_OV0_SCALER_SOURCE_32BPP:
-                rgb = vpx & 0xffffff;
-                break;
-            default:
-                y = y + bright;
-                if (y < 0)
-                    y = 0;
-                else if (y > 255)
-                    y = 255;
-                cb = 128 + (((cb - 128) * sat_u) >> 4);
-                cr = 128 + (((cr - 128) * sat_v) >> 4);
-                if (sp_on)
-                    subpic_blend(dev, i, out_row, &y, &cb, &cr);
-                rgb = ov0_yuv_to_rgb(y, cb, cr);
-                break;
-        }
-
-        /* The video key compares RGB output after color adjustment and
-           subpicture blending. Replicating OV0_VIDEO_KEY_MSK[7:0] across
-           the three channels excludes alpha and reserved mask bits
-           (Multimedia supplement: OV0_VIDEO_KEY_CLR, OV0_VIDEO_KEY_MSK). */
-        int veq = ((rgb ^ vkey_clr) & vmask_rgb) == 0;
-
-        /* A true mix result shows video over graphics (see ov0_key_fn).
-           The DDX paints its clip region with the key color and sets
-           OV0_KEY_CNTL to 0x50 (R128ResetVideo, R128PutImage), so video
-           shows exactly where the graphics pixel equals the key. The
-           video key uses the same RGB equality for composition and GPU
-           verification. */
-        {
-            int gpass      = ov0_key_fn(gkey_fn, ov0_gfx_key_match(dev, x1 + i));
-            int vpass      = ov0_key_fn(vkey_fn, veq);
-            int show_video = mix_and ? (gpass && vpass) : (gpass || vpass);
-
-            if (show_video)
-                rage128_hdbl_put(line + svga->x_add, sh, x1 + i, rgb);
-        }
+    /* Source pixels and lines: the nearest, the chip's two- and four-tap
+       filters (OV0_FILTER_CNTL and OV0_FOUR_TAP_COEF_0 to
+       OV0_FOUR_TAP_COEF_4) not modeled. The horizontal DDA counts from
+       the group origin and holds at the end field; the vertical takes off
+       the DDX's 1.5-line bias, floors at the first line and holds at the
+       last active one. The supplement says the chip shows blank lines
+       below the active lines, and above them as set by
+       OV0_P1_BLNK_LN_AT_TOP_M1 (Multimedia supplement:
+       OV0_P1_BLANK_LINES_AT_TOP), which the model does not do. Addresses
+       pass through the VRAM mask. */
+    o.source.buffer.offset = buf0 & 0xfffffff0;
+    o.source.buffer.pitch  = (buf0 & 1) ? pitch1 : pitch0;
+    o.source.wrap          = 1;
+    o.src_x                = p1_x0;
+    o.step_x               = (gfx3d_step_t) { h_rel0_y, h_step_y, 1u << 20, p1_xe, 1 };
+    o.step_y               = (gfx3d_step_t) { v_acc0_y - 0x180000u, v_inc, 1u << 20, src_h_y - 1, 1 };
+    switch (fmt) {
+        case RAGE128_OV0_SCALER_SOURCE_15BPP:
+            o.source.format = GFX3D_FMT_ARGB1555;
+            break;
+        case RAGE128_OV0_SCALER_SOURCE_16BPP:
+            o.source.format = GFX3D_FMT_RGB565;
+            break;
+        case RAGE128_OV0_SCALER_SOURCE_32BPP:
+            o.source.format = GFX3D_FMT_ARGB8888;
+            break;
+        case RAGE128_OV0_SCALER_SOURCE_VYUY422: /* YUY2: Y0 U Y1 V */
+            o.source.format = GFX3D_FMT_YUYV;
+            break;
+        case RAGE128_OV0_SCALER_SOURCE_YVYU422: /* UYVY: U Y0 V Y1 */
+            o.source.format = GFX3D_FMT_UYVY;
+            break;
+        default: /* YUV9 and YUV12: the U and V planes on the P23 DDA, each held at its own end */
+            o.source.format     = (fmt == RAGE128_OV0_SCALER_SOURCE_YUV9) ? GFX3D_FMT_YUV410 : GFX3D_FMT_YUV420;
+            o.chroma[0].offset  = buf1 & 0xfffffff0;
+            o.chroma[0].pitch   = (buf1 & 1) ? pitch1 : pitch0;
+            o.chroma[1].offset  = buf2 & 0xfffffff0;
+            o.chroma[1].pitch   = (buf2 & 1) ? pitch1 : pitch0;
+            o.planar_steps      = 1;
+            o.chroma_src_x[0]   = p2_x0;
+            o.chroma_src_x[1]   = p3_x0;
+            o.planar_x[0]       = (gfx3d_step_t) { h_rel0_c, h_step_c, 1u << 20, p2_xe, 1 };
+            o.planar_x[1]       = (gfx3d_step_t) { h_rel0_c, h_step_c, 1u << 20, p3_xe, 1 };
+            o.planar_y          = (gfx3d_step_t) { v_acc0_c - 0x180000u, v_inc >> ((fmt == RAGE128_OV0_SCALER_SOURCE_YUV9) ? 2 : 1),
+                                                   1u << 20, src_h_c - 1, 1 };
+            break;
     }
+    /* YCbCr through OV0_COLOUR_CNTL, the subpicture and the BT.601 matrix
+       (r128_yuv_to_rgb, gfx3d's when the matrix is zero). The
+       programmable matrix in OV0_COL_CONV (RRG: OV0_COL_CONV, p. 3-217 /
+       PDF 235) and the color temperature bit OV0_Y2R_TEMP are not
+       modeled. */
+    o.gains = (gfx3d_video_gains_t) { 1, bright, sat_u, sat_v, 4 };
+    ov0_subpicture(dev, &o.subpicture);
+    ov0_keys(dev, &o.keys);
+    gfx3d_compose_overlay(&vram, &o, svga->displine, buffer32->line[displine] + svga->x_add, 0, svga->hdisp >> sh);
 }

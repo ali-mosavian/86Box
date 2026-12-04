@@ -1738,6 +1738,7 @@ extern void     rage128_dac_mask_apply(rage128_t *dev);
 extern void     rage128_dac_power_state_written(rage128_t *dev, uint8_t old_pmcsr);
 extern void     rage128_vblank_start(svga_t *svga);
 extern void     rage128_hwcursor_draw(svga_t *svga, int displine);
+extern void     rage128_scanout_tile_pos(const rage128_t *dev, uint32_t addr, uint32_t *xb, uint32_t *line);
 extern uint32_t rage128_conv_16to32(svga_t *svga, uint16_t color, uint8_t bpp);
 extern void     rage128_update_banking(rage128_t *dev);
 extern void     rage128_updatemapping(rage128_t *dev);
