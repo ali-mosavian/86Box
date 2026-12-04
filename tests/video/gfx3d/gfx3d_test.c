@@ -7823,12 +7823,14 @@ test_compose_cursor(void)
     uint32_t                  expected[SCAN_LINE];
 
     for (int n = 0; n < 3000; n++) {
-        gfx3d_cursor_t c;
-        const int      left  = scan_range(-SCAN_EDGE, 1);
-        const int      right = scan_range(left, SCAN_LINE - SCAN_EDGE);
-        int            y;
+        gfx3d_cursor_t     c;
+        const unsigned int s     = (n / 4) % 3; /* columns a pixel covers: 1, 2 or 4 */
+        const int          left  = scan_range(-(SCAN_EDGE >> s), 1);
+        const int          right = scan_range(left, (SCAN_LINE - SCAN_EDGE) >> s);
+        int                y;
 
         memset(&c, 0, sizeof(c));
+        c.x_shift = s;
         for (size_t i = 0; i < SCAN; i++)
             scan[i] = (uint8_t) scan_next();
         c.kind          = (gfx3d_cursor_kind_t) (n % 4);
@@ -7861,7 +7863,11 @@ test_compose_cursor(void)
             const int j = y - c.y;
 
             if ((i >= 0) && (i < (int) c.width) && (j >= 0) && (j < (int) c.height))
-                expected[x + SCAN_EDGE] = ref_cursor_pixel(&c, i, j, line[x + SCAN_EDGE]);
+                for (int k = 0; k < (1 << s); k++) {
+                    const int col = x * (1 << s) + k + SCAN_EDGE;
+
+                    expected[col] = ref_cursor_pixel(&c, i, j, line[col]);
+                }
         }
         gfx3d_compose_cursor(&scan_mem, &c, y, line + SCAN_EDGE, left, right);
         if (memcmp(line, expected, sizeof(line))) {
@@ -7944,6 +7950,38 @@ test_cursor_pairs(void)
         CHECK(line[3] == 0x11543210);
         CHECK(line[4] == 0x11abcdef);
     }
+}
+
+/* The ATI Rage 128's cursor over a 320-pixel mode it shows doubled: a pixel covers two columns, each composed from
+   its own d, so an inverting pixel inverts both of two columns that differ. */
+static void
+test_cursor_doubled(void)
+{
+    gfx3d_memory_t scan_mem = { scan, SCAN };
+    gfx3d_cursor_t c;
+    uint32_t       line[12];
+
+    memset(&c, 0, sizeof(c));
+    memset(scan, 0, 64);
+    scan[0]        = 0x30; /* AND: pixels 2 and 3 */
+    scan[1]        = 0x50; /* XOR: pixels 1 and 3 */
+    c.kind         = GFX3D_CURSOR_AND_XOR;
+    c.x            = 1;
+    c.width        = 8;
+    c.height       = 1;
+    c.buffer.pitch = 2;
+    c.colors[0]    = 0x00102030;
+    c.colors[1]    = 0x00405060;
+    c.x_shift      = 1;
+    for (int x = 0; x < 12; x++)
+        line[x] = 0x11000000 | (uint32_t) x;
+    gfx3d_compose_cursor(&scan_mem, &c, 0, line, 1, 5);
+    CHECK((line[0] == 0x11000000) && (line[1] == 0x11000001)); /* pixel 0 of the screen, not the cursor's */
+    CHECK((line[2] == 0x11102030) && (line[3] == 0x11102030)); /* colour 0 */
+    CHECK((line[4] == 0x11405060) && (line[5] == 0x11405060)); /* colour 1 */
+    CHECK((line[6] == 0x11000006) && (line[7] == 0x11000007)); /* the screen */
+    CHECK((line[8] == 0x11fffff7) && (line[9] == 0x11fffff6)); /* the screen inverted, column by column */
+    CHECK(line[10] == 0x1100000a);                             /* right of the clip */
 }
 
 /* The texel an overlay's axis reads at distance i, as gfx3d.h steps a blit source, before it is held and after. */
@@ -8443,6 +8481,7 @@ main(void)
     test_renderer_software();
     test_renderer_fill();
     test_compose_cursor();
+    test_cursor_doubled();
     test_cursor_inverts_and_repeats();
     test_cursor_pairs();
     test_compose_overlay();
