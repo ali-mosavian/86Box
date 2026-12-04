@@ -215,6 +215,7 @@ nv3_pfifo_reset(nv_t *d)
     nv3_fifo_t *f     = &d->nv3.fifo;
     nv3_fifo_t  reset = { 0 };
 
+    timer_disable(&d->dma_event);
     memcpy(reset.cache1_address, f->cache1_address, sizeof(reset.cache1_address));
     memcpy(reset.cache1_data, f->cache1_data, sizeof(reset.cache1_data));
     reset.ramfc = 0x1c00;
@@ -308,7 +309,8 @@ nv3_push_cache1(nv_t *d, uint32_t address, uint32_t data)
 
 /* The DMA pusher takes a word from system memory into CACHE1: a method header, or a method's data. It reads over
    PCI (target 2) or AGP (3), whose page table holds aperture addresses the bridge's GART translates; a VRAM target
-   stops it. Returns whether it did something. */
+   stops it. It looks GET up in its page table, then waits while the bus carries the words it was started on
+   (nv3_push_dma_start). Returns whether it did something. */
 static int
 nv3_push_dma_word(nv_t *d)
 {
@@ -347,6 +349,8 @@ nv3_push_dma_word(nv_t *d)
         f->intr |= NV3_INTR_DMA_PTE;
         return 0;
     }
+    if (timer_is_enabled(&d->dma_event))
+        return 0;
 
     uint8_t bytes[4];
     nv_dma_bus_read(d, (*pte & 0xfffff000u) | (*get & 0xfff), bytes, 4);
@@ -361,6 +365,17 @@ nv3_push_dma_word(nv_t *d)
         *state = (*state & ~0x1ffc1ffcu) | ((count - 1) << 18) | ((method + 4) & 0x1ffc);
     }
     return 1;
+}
+
+/* Started, the pusher takes its words once the bus has carried them: DMA_COUNT bytes through DMA_TARGET. */
+static void
+nv3_push_dma_start(nv_t *d)
+{
+    nv3_fifo_t    *f     = &d->nv3.fifo;
+    const uint32_t bytes = *nv3_dma_register(f, NV3_CACHE1_DMA_COUNT) & ~3u;
+    const uint64_t delay = nv_bus_master(d, *nv3_dma_register(f, NV3_CACHE1_DMA_TARGET) & 3, bytes);
+    if (delay)
+        timer_set_delay_u64(&d->dma_event, delay);
 }
 
 static void
@@ -458,6 +473,13 @@ nv3_pfifo_pull(nv_t *d)
         if (!nv3_pull_cache0(d) && !nv3_pull_cache1(d) && !nv3_push_dma_word(d))
             break;
     nv_pmc_update_irq(d);
+}
+
+/* The DMA timer: the bus has carried the words the pusher was started on. */
+void
+nv3_pfifo_dma_start(void *priv)
+{
+    nv3_pfifo_pull(priv);
 }
 
 static uint32_t
@@ -572,7 +594,11 @@ nv3_pfifo_write_register(nv_t *d, uint32_t reg, uint32_t value)
         return;
     }
     if (reg >= NV3_CACHE1_DMA_STATE && reg <= NV3_CACHE1_PAGE_TABLE) {
-        *nv3_dma_register(f, reg) = value;
+        uint32_t *dma   = nv3_dma_register(f, reg);
+        const int start = reg == NV3_CACHE1_DMA_CONTROL && (value & 1) && !(*dma & 1);
+        *dma            = value;
+        if (start)
+            nv3_push_dma_start(d);
         return;
     }
     switch (reg) {

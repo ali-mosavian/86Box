@@ -880,6 +880,9 @@ dma_pusher_run(unsigned target)
     wr(r, PFIFO_CACHE1_DMA_GET, 0x180);
     wr(r, PFIFO_CACHE1_DMA_COUNT, sizeof(words));
     wr(r, PFIFO_CACHE1_DMA_CTRL, 1);
+    CHECK(rd(r, PFIFO_CACHE1_DMA_GET) == 0x180, "DMA_GET %x before the bus carried the words",
+          rd(r, PFIFO_CACHE1_DMA_GET));
+    nv3_rig_run_to(r, nv3_rig_now(r) + (3 + sizeof(words) / 4) * 30); /* one PCI transaction */
     CHECK(rd(r, PFIFO_CACHE1_DMA_GET) == 0x194, "DMA_GET %x", rd(r, PFIFO_CACHE1_DMA_GET));
     CHECK(rd(r, PFIFO_CACHE1_DMA_COUNT) == 0, "DMA_COUNT %x", rd(r, PFIFO_CACHE1_DMA_COUNT));
     CHECK(!(rd(r, PFIFO_CACHE1_DMA_CTRL) & 1), "the pusher stops");
@@ -898,6 +901,65 @@ static void
 test_pfifo_dma_pusher(void)
 {
     dma_pusher_run(2);
+}
+
+/* The pusher takes the words it was started on once the bus has carried them, at the board's bus and what
+   AGP_COMMAND enables: on the CT6730, AGP transactions queue their requests and wait 3 AGP clocks, then move 4 bytes
+   a clock times the rate; PCI transactions, and an AGP target's with AGP off, move 32 bytes each in 3 clocks plus
+   one a dword, at the AGP clock, or at the PCI clock on the PCI RIVA 128 (the rig's clocks are 15 and 30 ns). 252
+   bytes: 30 colours and a rectangle. Before, the pusher took them as it was started. */
+static void
+test_pfifo_dma_pusher_bus_time(void)
+{
+    static const struct {
+        const char     *name;
+        nv3_rig_board_t board;
+        uint32_t        target, agp_command;
+        uint64_t        ns;
+    } cases[] = {
+        { "AGP 2x",     NV3_RIG_CT6730,  3, 0x00000102, (3 + (252 + 7) / 8) * 15       },
+        { "AGP 1x",     NV3_RIG_CT6730,  3, 0x00000101, (3 + 252 / 4) * 15             },
+        { "AGP off",    NV3_RIG_CT6730,  3, 0x00000002, (8 * 3 + 252 / 4) * 15         },
+        { "PCI target", NV3_RIG_CT6730,  2, 0x00000102, (8 * 3 + 252 / 4) * 15         },
+        { "PCI board",  NV3_RIG_RIVA128, 2, 0,          (8 * 3 + 252 / 4) * 30         },
+    };
+    uint32_t words[63];
+
+    for (unsigned i = 0; i < 60; i += 2) {
+        words[i]     = (1u << 18) | 0x4304;
+        words[i + 1] = 0x5a;
+    }
+    words[60] = (2u << 18) | 0x4400;
+    words[61] = (2u << 16) | 3;
+    words[62] = (1u << 16) | 2;
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        nv3_rig_t *r      = driven(cases[c].board, MB4, 0, 1);
+        uint8_t   *system = nv3_rig_system(r);
+
+        nv3_rig_config_write(r, 0x4c, cases[c].agp_command, 4);
+        method(r, 2, 0, H_RECT);
+        wr(r, PFIFO_CACHE1_PUSH0, 0);
+        for (unsigned i = 0; i < sizeof(words); i++)
+            system[0x4000 + i] = (uint8_t) (words[i / 4] >> (8 * (i % 4)));
+        ramin_write(r, 0x9888, 0x4001);
+        wr(r, PFIFO_CACHE1_PT_INST, 0x9888);
+        wr(r, PFIFO_CACHE1_TLB_TAG, 0xffffffff);
+        wr(r, PFIFO_CACHE1_TLB_PTE, 1);
+        wr(r, PFIFO_CACHE1_DMA_TGT, cases[c].target);
+        wr(r, PFIFO_CACHE1_DMA_ST, 0);
+        wr(r, PFIFO_CACHE1_DMA_GET, 0);
+        wr(r, PFIFO_CACHE1_DMA_COUNT, sizeof(words));
+        const uint64_t start = nv3_rig_now(r);
+        wr(r, PFIFO_CACHE1_DMA_CTRL, 1);
+        nv3_rig_run_to(r, start + cases[c].ns - 1);
+        CHECK(rd(r, PFIFO_CACHE1_DMA_GET) == 0, "%s: DMA_GET %x %llu ns after the start", cases[c].name,
+              rd(r, PFIFO_CACHE1_DMA_GET), (unsigned long long) cases[c].ns - 1);
+        nv3_rig_run_to(r, start + cases[c].ns);
+        CHECK(rd(r, PFIFO_CACHE1_DMA_GET) == sizeof(words), "%s: DMA_GET %x %llu ns after the start",
+              cases[c].name, rd(r, PFIFO_CACHE1_DMA_GET), (unsigned long long) cases[c].ns);
+        CHECK(px8(r, 3, 2) == 0x5a, "%s: the rectangle the packets fill", cases[c].name);
+        nv3_rig_destroy(r);
+    }
 }
 
 static void
@@ -923,6 +985,7 @@ test_pfifo_dma_page_fault(void)
 
     ramin_write(r, 0x9888, 0x4001);
     wr(r, PFIFO_INTR_0, PFIFO_INTR_DMA_PTE);
+    nv3_rig_run_to(r, nv3_rig_now(r) + (3 + 1) * 30); /* the word's PCI transaction */
     CHECK(rd(r, PFIFO_INTR_0) == PFIFO_INTR_DMA_PUSHER, "PFIFO_INTR_0 %08x", rd(r, PFIFO_INTR_0));
     CHECK(rd(r, PFIFO_CACHE1_DMA_GET) == 0x184, "DMA_GET %x", rd(r, PFIFO_CACHE1_DMA_GET));
     CHECK(rd(r, PFIFO_CACHE1_DMA_COUNT) == 0, "DMA_COUNT %x", rd(r, PFIFO_CACHE1_DMA_COUNT));
@@ -2035,6 +2098,7 @@ static const test_t pfifo_tests[] = {
     { "channel switch saves RAMFC", test_pfifo_channel_switch_saves_ramfc },
     { "DMA pusher",                 test_pfifo_dma_pusher                 },
     { "DMA pusher from AGP",        test_pfifo_dma_pusher_agp             },
+    { "DMA pusher bus time",        test_pfifo_dma_pusher_bus_time        },
     { "DMA page fault",             test_pfifo_dma_page_fault             },
     { "page table instance",        test_pfifo_page_table_instance        },
     { "CACHE0 recovery",            test_pfifo_cache0_recovery            },

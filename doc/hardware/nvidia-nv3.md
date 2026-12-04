@@ -218,6 +218,10 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   window waited, and BAR0 and BAR1 cost the CPU nothing. BAR1 gives word and dword accesses handlers of their own,
   so each is one bus access, not its bytes. The mappings' handlers wait; replays call the ones below them. Guest
   timing changed with it on every board.
+- The DMA pusher takes the words it is started on (`DMA_COUNT` bytes) once the bus has carried them: at the PCI
+  clock on the RIVA 128 and 128ZX, at the AGP clock and the rate `AGP_COMMAND` enables on the CT6730
+  ([bus](nvidia-nv15-bus.md#model-choices)). It looks GET up in its page table first, so a missing page faults at
+  once. Before, it took every word as it was started.
 - PGRAPH's work takes a pixel a core clock, and the core runs from MPLL
   (`core_from_mpll`): the BIOSes program no other core PLL (ELSA `1C40Eh`,
   100.2 MHz; Creative's CT6730 `1920Bh`, 95.0 MHz). Before, a fixed
