@@ -14,7 +14,7 @@ int main(void)
         { 0x80000000u, 0x67b87225u }, { 0x01020304u, 0xe5e36fbeu }
     };
     mach64_t *m = calloc(1, sizeof(*m));
-    uint32_t value, challenge;
+    uint32_t value = 0, challenge = 0;
     CHECK(m != NULL);
     if (!m) return 1;
     m->idct = mach64_idct_init();
@@ -25,26 +25,20 @@ int main(void)
     CHECK(mach64_idct_auth_read(m, IDCT_AUTH_STATUS, &value) && value == 8);
     mach64_idct_auth_write(m, IDCT_AUTH_STATUS, 4);
     mach64_idct_auth_write(m, IDCT_AUTH_STATUS, 0);
-    mach64_idct_auth_read(m, IDCT_AUTH_DATA, &challenge);
-    CHECK(challenge == 0x54abc694u);
+    CHECK(mach64_idct_auth_read(m, IDCT_AUTH_DATA, &challenge) && challenge == 0x54abc694u);
     mach64_idct_auth_write(m, IDCT_AUTH_DATA, ati_mia_hash(challenge));
-    mach64_idct_auth_read(m, IDCT_AUTH_STATUS, &value);
-    CHECK(value == 1);
+    CHECK(mach64_idct_auth_read(m, IDCT_AUTH_STATUS, &value) && value == 1);
     mach64_idct_auth_write(m, IDCT_AUTH_DATA, 0x12345678u);
-    mach64_idct_auth_read(m, IDCT_AUTH_STATUS, &value);
-    CHECK(value == 9);
-    mach64_idct_auth_read(m, IDCT_AUTH_DATA, &value);
-    CHECK(value == 0x9f4ece9du);
-    mach64_idct_auth_read(m, IDCT_AUTH_STATUS, &value);
-    CHECK(value == 0x1a);
+    CHECK(mach64_idct_auth_read(m, IDCT_AUTH_STATUS, &value) && value == 9);
+    CHECK(mach64_idct_auth_read(m, IDCT_AUTH_DATA, &value) && value == 0x9f4ece9du);
+    CHECK(mach64_idct_auth_read(m, IDCT_AUTH_STATUS, &value) && value == 0x1a);
     CHECK(m->idct->mia.key == ati_mia_hash(0x9f4ece9du ^ (ati_mia_hash(challenge) & 0x9009000cu)));
     mach64_idct_auth_write(m, IDCT_AUTH_STATUS, 4);
     mach64_idct_auth_write(m, IDCT_AUTH_STATUS, 0);
     CHECK(m->idct->mia.key == 0);
-    mach64_idct_auth_read(m, IDCT_AUTH_DATA, &challenge);
+    CHECK(mach64_idct_auth_read(m, IDCT_AUTH_DATA, &challenge));
     mach64_idct_auth_write(m, IDCT_AUTH_DATA, 0);
-    mach64_idct_auth_read(m, IDCT_AUTH_STATUS, &value);
-    CHECK(value == 0);
+    CHECK(mach64_idct_auth_read(m, IDCT_AUTH_STATUS, &value) && value == 0);
     mach64_idct_reset(m);
     CHECK(m->idct->mia.state == ATI_MIA_RESET && m->idct->count == 0);
 
