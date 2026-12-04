@@ -937,74 +937,101 @@ banshee_updatemapping(banshee_t *banshee)
     mem_mapping_set_addr(&banshee->reg_mapping_high, banshee->memBaseAddr0 + 0xc00000, 20 << 20);
 }
 
-uint32_t
-banshee_conv_16to32(svga_t* svga, uint16_t color, UNUSED(uint8_t bpp))
+/* The desktop as vidProcCfg and the desktop's registers set it, at line y of it from the top of the screen. */
+static void
+banshee_desktop(const banshee_t *banshee, int y, voodoo_desktop_t *desktop)
 {
-    banshee_t *banshee = (banshee_t *) svga->priv;
-    uint32_t ret = 0x00000000;
-    uint16_t src_b = (color & 0x1f) << 3;
-    uint16_t src_g = (color & 0x7e0) >> 3;
-    uint16_t src_r = (color & 0xf800) >> 8;
+    const svga_t *svga  = &banshee->svga;
+    const int     tiled = (banshee->vidProcCfg & VIDPROCCFG_DESKTOP_TILE) != 0;
 
-    if (banshee->vidProcCfg & VIDPROCCFG_DESKTOP_CLUT_SEL) {
-        src_b += 256;
-        src_g += 256;
-        src_r += 256;
-    }
-
-    if (svga->lut_map) {
-        uint8_t b = getcolr(svga->pallook[src_b]);
-        uint8_t g = getcolg(svga->pallook[src_g]);
-        uint8_t r = getcolb(svga->pallook[src_r]);
-        ret = (video_16to32[color] & 0xFF000000) | makecol(r, g, b);
-    } else
-        ret = video_16to32[color];
-
-    return ret;
+    desktop->format = VIDPROCCFG_DESKTOP_PIX_FORMAT;
+    desktop->addr   = banshee->desktop_addr;
+    desktop->pitch  = tiled ? banshee->desktop_stride_tiled : (banshee->vidDesktopOverlayStride & 0x3fff);
+    desktop->tiled  = tiled;
+    desktop->row    = y >> ((banshee->vidProcCfg & VIDPROCCFG_HALF_MODE) ? 1 : 0);
+    desktop->clut   = svga->lut_map ? &svga->pallook[(banshee->vidProcCfg & VIDPROCCFG_DESKTOP_CLUT_SEL) ? 256 : 0] : NULL;
 }
 
+/* The target's row for the display line, from the display's first column; NULL when there is none. */
+static uint32_t *
+banshee_target_line(const svga_t *svga)
+{
+    const int y = svga->displine + svga->y_add;
+
+    if ((y < 0) || (svga->monitor->target_buffer == NULL) || (svga->monitor->target_buffer->line[y] == NULL))
+        return NULL;
+    return &svga->monitor->target_buffer->line[y][svga->x_add];
+}
+
+/* Takes the display line into the lines the core sees drawn. */
+static void
+banshee_line_drawn(svga_t *svga)
+{
+    if (svga->firstline_draw == 2000)
+        svga->firstline_draw = svga->displine;
+    svga->lastline_draw = svga->displine;
+}
+
+/* Whether the desktop's tile at addr is to be drawn: its page changed, or a cursor or the overlay is on the line,
+   which marks the page changed. */
+static int
+banshee_tile_changed(svga_t *svga, uint32_t addr)
+{
+    if (svga->hwcursor_on || svga->overlay_on)
+        svga->changedvram[addr >> 12] = 2;
+    return svga->changedvram[addr >> 12] || svga->fullchange;
+}
+
+/* The desktop at 16 bpp in rows, from the address the core steps from row to row: the line when either of the two
+   pages it starts in changed, a group of 8 pixels past the display as svga_render_16bpp_highres draws it. */
+static void
+banshee_render_16bpp(svga_t *svga)
+{
+    banshee_t       *banshee = (banshee_t *) svga->priv;
+    uint32_t        *p       = banshee_target_line(svga);
+    const int        width   = ((svga->hdisp + svga->scrollcache) / 8 + 1) * 8;
+    voodoo_desktop_t desktop;
+
+    if (!p || !(svga->changedvram[svga->memaddr >> 12] || svga->changedvram[(svga->memaddr >> 12) + 1] || svga->fullchange))
+        return;
+    banshee_line_drawn(svga);
+    banshee_desktop(banshee, 0, &desktop);
+    desktop.addr = svga->memaddr;
+    voodoo_scanout_desktop(banshee->voodoo, &desktop, width, p, 0, width);
+    svga->memaddr = (svga->memaddr + (uint32_t) width * 2) & svga->vram_display_mask;
+}
+
+/* The desktop at 16 bpp in tiles, by its own count of lines: each run of tiles of 64 pixels to be drawn. */
 static void
 banshee_render_16bpp_tiled(svga_t *svga)
 {
-    banshee_t *banshee = (banshee_t *) svga->priv;
-    uint32_t  *p = &(svga->monitor->target_buffer->line[svga->displine + svga->y_add])[svga->x_add];
-    uint32_t   addr;
-    int        drawn = 0;
+    banshee_t       *banshee = (banshee_t *) svga->priv;
+    uint32_t        *p       = banshee_target_line(svga);
+    const int        width   = (svga->hdisp + 63) & ~63;
+    int              from    = -1; /* the first column of a run of tiles to draw */
+    int              drawn   = 0;
+    voodoo_desktop_t desktop;
+    uint32_t         addr;
 
-    if (((svga->displine + svga->y_add) < 0) ||
-        (svga->monitor->target_buffer == NULL) ||
-        (svga->monitor->target_buffer->line[svga->displine + svga->y_add] == NULL))
+    if (!p)
         return;
-
-    if (banshee->vidProcCfg & VIDPROCCFG_HALF_MODE)
-        addr = banshee->desktop_addr + ((banshee->desktop_y >> 1) & 31) * 128 + ((banshee->desktop_y >> 6) * banshee->desktop_stride_tiled);
-    else
-        addr = banshee->desktop_addr + (banshee->desktop_y & 31) * 128 + ((banshee->desktop_y >> 5) * banshee->desktop_stride_tiled);
-
+    banshee_desktop(banshee, banshee->desktop_y, &desktop);
+    addr = desktop.addr + (uint32_t) (desktop.row & 31) * 128 + (uint32_t) (desktop.row >> 5) * desktop.pitch;
     if (addr >= svga->vram_max)
         return;
+    for (int x = 0; x <= width; x += 64, addr += 128 * 32) {
+        const int changed = (x < width) && banshee_tile_changed(svga, addr);
 
-    for (int x = 0; x < svga->hdisp; x += 64) {
-        if (svga->hwcursor_on || svga->overlay_on)
-            svga->changedvram[addr >> 12] = 2;
-        if (svga->changedvram[addr >> 12] || svga->fullchange) {
-            const uint16_t *vram_p = (uint16_t *) &svga->vram[addr & svga->vram_display_mask];
-
-            for (uint8_t xx = 0; xx < 64; xx++)
-                *p++ = banshee_conv_16to32(svga, *vram_p++, 16);
-
+        if (changed && (from < 0))
+            from = x;
+        else if (!changed && (from >= 0)) {
+            voodoo_scanout_desktop(banshee->voodoo, &desktop, width, p, from, x);
+            from  = -1;
             drawn = 1;
-        } else
-            p += 64;
-        addr += 128 * 32;
+        }
     }
-
-    if (drawn) {
-        if (svga->firstline_draw == 2000)
-            svga->firstline_draw = svga->displine;
-        svga->lastline_draw = svga->displine;
-    }
-
+    if (drawn)
+        banshee_line_drawn(svga);
     banshee->desktop_y++;
 }
 
@@ -1104,7 +1131,7 @@ banshee_recalctimings(svga_t *svga)
                 svga->bpp    = 8;
                 break;
             case PIX_FORMAT_RGB565:
-                svga->render = (banshee->vidProcCfg & VIDPROCCFG_DESKTOP_TILE) ? banshee_render_16bpp_tiled : svga_render_16bpp_highres;
+                svga->render = (banshee->vidProcCfg & VIDPROCCFG_DESKTOP_TILE) ? banshee_render_16bpp_tiled : banshee_render_16bpp;
                 svga->bpp    = 16;
                 break;
             case PIX_FORMAT_RGB24:
@@ -2990,7 +3017,6 @@ banshee_overlay_row(const banshee_t *banshee, const svga_t *svga, int displine, 
     const voodoo_t *voodoo   = banshee->voodoo;
     const int       h_scale  = (banshee->vidProcCfg & VIDPROCCFG_H_SCALE_ENABLE) != 0;
     const int       bilinear = (banshee->vidProcCfg & VIDPROCCFG_FILTER_MODE_MASK) == VIDPROCCFG_FILTER_MODE_BILINEAR;
-    const int       tiled    = (banshee->vidProcCfg & VIDPROCCFG_DESKTOP_TILE) != 0;
 
     memset(ov, 0, sizeof(voodoo_overlay_t));
     ov->addr     = svga->overlay_latch.addr;
@@ -3009,11 +3035,7 @@ banshee_overlay_row(const banshee_t *banshee, const svga_t *svga, int displine, 
     ov->key_invert     = (banshee->vidProcCfg & (1 << 6)) != 0;
     ov->key_min        = banshee->vidChromaKeyMin;
     ov->key_max        = banshee->vidChromaKeyMax;
-    ov->desktop_format = VIDPROCCFG_DESKTOP_PIX_FORMAT;
-    ov->desktop_addr   = banshee->desktop_addr;
-    ov->desktop_pitch  = tiled ? banshee->desktop_stride_tiled : (banshee->vidDesktopOverlayStride & 0x3fff);
-    ov->desktop_tiled  = tiled;
-    ov->desktop_row    = (displine - svga->y_add) >> ((banshee->vidProcCfg & VIDPROCCFG_HALF_MODE) ? 1 : 0);
+    banshee_desktop(banshee, displine - svga->y_add, &ov->desktop);
 }
 
 /* The overlay's row through the emulator's own filter of 3dfx's dithered 16-bit output (the dacfilter option), in
@@ -3713,8 +3735,6 @@ banshee_init_common(const device_t *info, const char *fn, const int has_sgram,
     }
     if (tv)
         timer_on_auto(&banshee->vmi_timer, banshee_vmi_period(banshee));
-
-    banshee->svga.conv_16to32 = banshee_conv_16to32;
 
     switch (type) {
         case TYPE_BANSHEE:

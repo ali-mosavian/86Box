@@ -162,6 +162,16 @@ the end of video memory wraps to its start; upstream read on past it. The
 screen filter (the emulator's dither-undo option) still draws in the
 chip. `Voodoo.Gfx3D` holds rows and the CLUT to a model of these rules.
 
+A Banshee's or a Voodoo 3's 16 bpp desktop, in rows or tiles, is gfx3d's
+frame a row at a time: each channel widened by zero low bits and through
+the desktop CLUT (entries 256 on with DESKTOP_CLUT_SEL) as a gamma ramp,
+or bypassing it widened as 86Box's video_16to32. Each channel takes its
+own channel of its entry; upstream took blue from the blue entry's red
+byte and red from the red entry's blue byte, which only grey ramps hid. Lines
+and tiles are drawn when their pages changed, as before. 8, 24 and 32 bpp
+desktops stay on the SVGA core's renderers. `Voodoo.Gfx3D` holds desktop
+rows of each depth to a model.
+
 A Banshee's or a Voodoo 3's hardware cursor is gfx3d's cursor, a row at a
 time: Windows mode as AND and XOR bits, X11 mode as mask and colour bits.
 Its pixels go only inside the display line; upstream's X11 mode drew past
