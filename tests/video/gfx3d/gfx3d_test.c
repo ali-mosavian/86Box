@@ -9016,6 +9016,13 @@ test_compose_frame(void)
         line[0]       = 0x5a5a5a5a;
         gfx3d_compose_frame(&scan_mem, &f, 0, line, 0, 1);
         CHECK(line[0] == 0x5a5a5a5a);
+
+        /* nor does one in a Morton order, which holds no nibbles */
+        f.source.buffer.offset = 3;
+        f.source.buffer.layout = GFX3D_LAYOUT_MORTON;
+        line[0]                = 0x5a5a5a5a;
+        gfx3d_compose_frame(&scan_mem, &f, 0, line, 0, 1);
+        CHECK(line[0] == 0x5a5a5a5a);
     }
 }
 
