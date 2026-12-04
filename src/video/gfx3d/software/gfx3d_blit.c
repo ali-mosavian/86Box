@@ -520,6 +520,20 @@ weighed_texels(const gfx3d_blit_source_t *src, uint32_t a, uint32_t b, uint32_t 
     return out;
 }
 
+/* Each byte of a, b, c and d weighed in one sum, b by fx, c by fy and d by both of 256, rounded once (round_once). */
+static uint32_t
+weighed_once(uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t fx, uint32_t fy)
+{
+    uint32_t out = 0;
+
+    for (unsigned int sh = 0; sh < 32; sh += 8)
+        out |= ((((a >> sh) & 0xff) * (256 - fx) * (256 - fy) + ((b >> sh) & 0xff) * fx * (256 - fy)
+                 + ((c >> sh) & 0xff) * (256 - fx) * fy + ((d >> sh) & 0xff) * fx * fy + 32768)
+                >> 16)
+            << sh;
+    return out;
+}
+
 /* S and K of a surface at pixel i, j of rectangle r, by BYTES or CHANNELS and a filter of 8 bits along x first. A
    plain source, of steps not held, a filter that rounds down and its raw texel for K, samples with that arithmetic
    alone, which the compiler keeps apart from the rest. */
@@ -542,6 +556,8 @@ sample_surface(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t
 
         if (plain)
             c = gfx3d_lerp_argb(gfx3d_lerp_argb(c, texel(b, u1, v), wx), gfx3d_lerp_argb(texel(b, u, v1), texel(b, u1, v1), wx), wy);
+        else if (src->round && src->round_once)
+            c = weighed_once(c, texel(b, u1, v), texel(b, u, v1), texel(b, u1, v1), wx, wy);
         else
             c = weighed_texels(src, weighed_texels(src, c, texel(b, u1, v), wx),
                                weighed_texels(src, texel(b, u, v1), texel(b, u1, v1), wx), wy);
@@ -891,9 +907,10 @@ pixel_bits(const blit_t *b)
     return b->sub ? b->sub : (8 * b->bytes);
 }
 
-/* (s + d) / 2 of a pixel of bits bits in the pieces breaks ends, as GFX3D_BLIT_STORE_AVERAGE says. */
+/* (s + d) / 2, or (s + d + 1) / 2 with round, of a pixel of bits bits in the pieces breaks ends, as
+   GFX3D_BLIT_STORE_AVERAGE says. */
 static uint32_t
-average(uint32_t s, uint32_t d, uint32_t breaks, unsigned int bits)
+average(uint32_t s, uint32_t d, uint32_t breaks, int round, unsigned int bits)
 {
     const uint32_t ends = breaks | (1u << (bits - 1));
     uint32_t       r    = 0;
@@ -903,7 +920,7 @@ average(uint32_t s, uint32_t d, uint32_t breaks, unsigned int bits)
         if ((ends >> i) & 1) {
             const uint64_t m = (UINT64_C(1) << (i + 1 - lo)) - 1;
 
-            r |= (uint32_t) (((((uint64_t) s >> lo) & m) + (((uint64_t) d >> lo) & m)) >> 1) << lo;
+            r |= (uint32_t) (((((uint64_t) s >> lo) & m) + (((uint64_t) d >> lo) & m) + (uint64_t) round) >> 1) << lo;
             lo = i + 1;
         }
     }
@@ -960,7 +977,8 @@ blit_pixel(const blit_t *b, int x, int y, uint32_t p, const sample_t *sample, co
             r = sample->k ^ op->xor_value;
             break;
         case GFX3D_BLIT_STORE_AVERAGE:
-            r = average(b->blends ? blended(b, sample, d, dw, x, y) : sample->s, dw, op->average_breaks, pixel_bits(b));
+            r = average(b->blends ? blended(b, sample, d, dw, x, y) : sample->s, dw, op->average_breaks, op->average_round,
+                        pixel_bits(b));
             break;
         default:
             r = gfx3d_rop3(outcome->rop, p, b->blends ? blended(b, sample, d, dw, x, y) : sample->s, dw);
@@ -1505,7 +1523,7 @@ outcome_store(const blit_t *b, const gfx3d_blit_outcome_t *outcome, uint32_t p, 
             r = k ^ b->op->xor_value;
             break;
         case GFX3D_BLIT_STORE_AVERAGE:
-            r = average(s, d, b->op->average_breaks, pixel_bits(b));
+            r = average(s, d, b->op->average_breaks, b->op->average_round, pixel_bits(b));
             break;
         default:
             r = gfx3d_rop3(outcome->rop, p, s, d);
