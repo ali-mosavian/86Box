@@ -11,7 +11,9 @@
  *          A draw goes into the batch with a copy of its state. When the
  *          batch is flushed, every worker walks the whole batch in the
  *          order it came and draws only its own rows, row y belonging to
- *          worker y % workers. A row's pixels do not depend on the other
+ *          worker y % workers; of a colour buffer that interleaves, to
+ *          worker (y >> log2_interleave) % workers, so that the workers
+ *          share a card's rows. A row's pixels do not depend on the other
  *          rows, so no two workers write the same bytes, no pixel needs a
  *          lock, and every pixel sees the writes it would see drawn one
  *          triangle at a time: the output is the same.
@@ -158,10 +160,8 @@ rows_range(const gfx3d_buffer_t *b, unsigned int bytes, int y0, int y1)
         r.hi = b->offset + gfx3d_morton_bytes(b, bytes);
         return r;
     }
-    if (b->log2_tile_height) {
-        y0 >>= b->log2_tile_height;
-        y1 >>= b->log2_tile_height;
-    }
+    y0   = (int) ((uint32_t) y0 >> (b->log2_interleave + b->log2_tile_height));
+    y1   = (int) ((uint32_t) y1 >> (b->log2_interleave + b->log2_tile_height));
     r.lo = b->offset + (uint64_t) (uint32_t) y0 * b->pitch;
     r.hi = b->offset + ((uint64_t) (uint32_t) y1 + 1) * b->pitch;
     return r;
@@ -235,7 +235,7 @@ texture_range(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, int *other)
     return r;
 }
 
-/* Draws the rows y % rows == row of a draw. */
+/* Draws the rows of row of rows of a draw, as gfx3d_draw_triangle_rows. */
 static void
 draw_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const batch_draw_t *d, unsigned int row, unsigned int rows,
           const gfx3d_compiled_t *compiled)

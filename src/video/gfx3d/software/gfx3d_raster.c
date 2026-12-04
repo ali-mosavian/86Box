@@ -32,7 +32,7 @@ typedef struct draw_t {
     planes_t              planes;
     float                 pixel_center;
     unsigned int          covered;
-    unsigned int          row; /* the rows drawn: y % rows == row */
+    unsigned int          row; /* the rows drawn: the colour buffer's own rows % rows == row */
     unsigned int          rows;
     gfx3d_compiled_t      compiled;
     int                   reports; /* a buffer's memory is told of the bytes written */
@@ -1128,7 +1128,8 @@ draw_span(void *priv, int y, int x0, int x1)
     gfx3d_clip_run_t     runs[2 * GFX3D_MAX_CLIP_RECTS];
     unsigned int         n;
 
-    if ((cx0 >= cx1) || (((unsigned int) y % d->rows) != d->row))
+    if ((cx0 >= cx1) || ((((unsigned int) y >> st->color_buffer.log2_interleave) % d->rows) != d->row)
+        || !gfx3d_buffer_holds_row(&st->color_buffer, y))
         return;
     if (d->counts) {
         d->covered += st->clip_rects ? count_runs(st, y, cx0, cx1) : (unsigned int) (cx1 - cx0);
@@ -1490,7 +1491,8 @@ gfx3d_draw_fixed_spans(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const
         const int                 cx1 = (end < st->clip_right) ? (int) end : st->clip_right;
         unsigned int              n;
 
-        if ((sp->n <= 0) || (cx0 >= cx1) || (sp->y < st->clip_top) || (sp->y >= st->clip_bottom))
+        if ((sp->n <= 0) || (cx0 >= cx1) || (sp->y < st->clip_top) || (sp->y >= st->clip_bottom)
+            || !gfx3d_buffer_holds_row(&st->color_buffer, sp->y))
             continue;
         n = clipped_runs(st, sp->y, cx0, cx1, runs);
         for (unsigned int k = 0; k < n; k++) {
@@ -1553,12 +1555,17 @@ gfx3d_draw_wide_line(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const g
 #define WIDE_AT(f) at.f = start.f + delta.f * (float) t;
         GFX3D_ATTR_FIELDS(WIDE_AT)
 #undef WIDE_AT
-        covered += (unsigned int) (q1 - q0);
-        if (!xm)
-            shade_clipped(mem, st, p, q0, q1, &at, &across, &along);
-        else
+        if (!xm) {
+            if (gfx3d_buffer_holds_row(&st->color_buffer, p)) {
+                covered += (unsigned int) (q1 - q0);
+                shade_clipped(mem, st, p, q0, q1, &at, &across, &along);
+            }
+        } else
             for (int q = q0; q < q1; q++)
-                shade_clipped(mem, st, q, p, p + 1, &at, &along, &across);
+                if (gfx3d_buffer_holds_row(&st->color_buffer, q)) {
+                    covered++;
+                    shade_clipped(mem, st, q, p, p + 1, &at, &along, &across);
+                }
     }
     return covered;
 }
@@ -1665,6 +1672,8 @@ gfx3d_fill_memory(const gfx3d_memory_t *mem, const gfx3d_fill_t *fill)
     const gfx3d_memory_t *fmem = gfx3d_buffer_memory(mem, &fill->buffer);
 
     for (int y = fill->top; y < fill->bottom; y++) {
+        if (!gfx3d_buffer_holds_row(&fill->buffer, y))
+            continue;
         for (int x = fill->left, n; x < fill->right; x += n) {
             n = gfx3d_run(&fill->buffer, x, fill->right, fill->bytes);
             fill_run(fmem, gfx3d_address(&fill->buffer, x, y, fill->bytes), fill->bytes, n, fill->value);

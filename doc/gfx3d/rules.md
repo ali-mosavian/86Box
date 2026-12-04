@@ -1,0 +1,66 @@
+# Chip rules in gfx3d
+
+gfx3d names each rule for what it does. This table names the chips that set the rules only some chips have, and the
+evidence for each. A change that adds such a rule adds its row. "None cited" marks evidence still owed.
+
+`Gfx3D.Boundary` counts what still names a chip in gfx3d itself (`tests/video/gfx3d/gfx3d_boundary.txt`).
+
+## Triangles and spans
+
+| Rule | Does | Chips | Evidence |
+|---|---|---|---|
+| `GFX3D_DITHER_FULL_RANGE` | dithers over the destination's whole range | Voodoo, Banshee, Voodoo 3 | fitted to 86Box's Voodoo renderer's dither tables, no mismatches |
+| `GFX3D_DITHER_FULL_RANGE_GREEN` | as full range, a 5-bit green less 1 where bit 3 is set and bit 6 clear | Rage Pro, 15 and 16 bpp | measured on a real card (ATI driver 5.30, 3DCIF 4.11.1.2692), for 555 and 565 |
+| `GFX3D_DITHER_FIFTEENTHS` | adds t fifteenths of the step less one | 3D Rage, Rage II; Rage Pro other formats | a 4x4 Bayer stand-in: not measured |
+| `dither_subtract` | a blend reads the destination with the dither taken back, whether or not the draw dithers | Voodoo | fitted to the renderer's subtraction tables, no mismatches in the 1920 entries a 16-bit destination reaches |
+| `span_keep_equal` | a blended channel equal to the destination keeps its bits | 3D Rage, 15 and 16 bpp | none cited |
+| `GFX3D_DEPTH_W_FLOAT16` | depth as the W float16 | Voodoo | as 86Box's Voodoo renderer forms, tests and writes it |
+| `GFX3D_FOG_TABLE_W` | fog from a table by the W float16 | Voodoo | as 86Box's Voodoo renderer applies it |
+| `GFX3D_BLEND_PREFOG_COLOR` | a blend factor of the colour before fog | Voodoo | Glide's GR_BLEND_PREFOG_COLOR |
+| `depth_test_constant` | the depth test compares a constant | Voodoo, fbzMode's depth source | zaColor, as 86Box's Voodoo renderer |
+| `alpha_in_depth` | the depth words' low byte holds the destination alpha | Voodoo | as 86Box's Voodoo renderer's alpha planes |
+| `gfx3d_attr_t.w` | a W iterated apart from z | Voodoo | its own W iterator registers (startW, dWdX, dWdY) beside Z's |
+| `GFX3D_PRODUCT_TRUNCATE` | blend products rounded down | Voodoo; 3D Rage, Rage Pro | Glide 3.0 Reference Manual, grAlphaBlendFunction, gives the sum in 255ths; each term truncated as 86Box's Voodoo renderer and both its recompilers do (Voodoo); none cited (ATI) |
+| `GFX3D_BLEND_SUM_ONCE` | a blend's sum rounded once | 3D Rage, Rage Pro; the Mach64 scaler's blend | none cited |
+| `blend_wrap` | a blended channel wraps, not clamped | Rage 128, triangles and blits | Rage 128 SDK Table 6-17 |
+| `dest_zero_extend` | a destination under 8 bits widens with zero bits | Rage 128 | Rage 128 RRG DP_DATATYPE; how the chip widens is not documented |
+| `gfx3d_operand_t.quantize` | an operand weighs by its top 4 bits | Rage Pro composite modulate | fitted to 1352 RGB565 combinations; alpha not measured |
+| `gfx3d_combine_key_t` | drops a pixel on a combiner source's key | Voodoo chroma key and alpha mask; 3D Rage TEX_AMASK_AEN; Rage Pro alpha test | as 86Box's Voodoo renderer tests them (Voodoo); none cited (ATI) |
+| `gfx3d_detail_t` | a detail texture's factor | Voodoo | MAME's Voodoo renderer, no hardware trace |
+| `GFX3D_WRAP_MIRROR_COMPLEMENT` | mirrors by complementing, taps wrap | Voodoo, tLOD's mirror bits | S and T complemented in odd repeats, as 86Box's Voodoo renderer and both its recompilers do; no spec or trace |
+| `gfx3d_parity_t` | levels of one parity hold texels | Voodoo, tLOD's LOD_SPLIT and LOD_ODD | Glide's grTexSource evenOdd (GR_MIPMAPLEVELMASK_EVEN, _ODD) splits a chain between two TMUs |
+| `GFX3D_FILTER_RULE_CELLS` | nearest and linear in 65536ths, scaled by 2^-20 | 3D Rage, Rage Pro | measured on a Rage Pro; the rounding inferred |
+| `weight_bits` (texture) | linear weights of fewer bits | Rage Pro (3 for VQ, 4 for the others); Voodoo (4) | measured on a Rage Pro; 86Box's Voodoo renderer takes 4-bit fractions of S and T, no spec or trace (Voodoo) |
+| `GFX3D_LOD_TRIANGLE_W` | lod of the first vertex plus -log2 w | Rage Pro | measured (3DCIF 4.11.2692); the reciprocal inferred |
+| `GFX3D_LOD_MAX_DERIVATIVE` | lod from the largest derivative | 3D Rage spans | none cited |
+| `GFX3D_MIP_OTHER_ALPHA` | one pass of a two-pass trilinear filter | 3D Rage spans | the Windows 95 ATI Direct3D HAL's trilinear (TEX_BLEND_FCN 3) |
+| `texel_offset` | coordinates offset by a fraction of a texel | NV3 class 17h, CONFIG bits 1:0 | rnndb nv3_3d.xml D3D0 CONFIG INTERPOLATOR lists ZOH_CORNER, ZOH_CENTER, FOH_CENTER, its values unwritten, taken in list order: 0.5 for 0, 0 for 1; checked against the earlier NV3 renderer's 48 D3D0 vectors, not hardware or a driver trace; FOH_CENTER at 0.5 unverified |
+| `gfx3d_fixed_rule_t` | how a span's fixed-point sum reads | 3D Rage spans; the Mach64 scaler's alpha | Mach64 RRG-G02700 ch. 6; the Windows 95 HAL carries a colour outside S.8.12 and back |
+| `gfx3d_draw_spans` | spans a trapezoid engine walks | 3D Rage, Rage Pro trapezoids and 3D lines | Mach64 RRG-G02700 ch. 6; VT/RAGE RRG 4-46; ATI3DCIF 4.03.2510 |
+| `log2_interleave`, `phase` | a buffer holds every 2^n-th row alone; draws and fills leave out the rest, dither and stipple read the screen's row | Voodoo 2, each board of an SLI pair | as 86Box's Voodoo 2 SLI keeps them: the board by initEnable's master/slave bit, screen row y at its row y >> 1; no trace |
+
+## Blits
+
+| Rule | Does | Chips | Evidence |
+|---|---|---|---|
+| `rows_first` | a linear filter along y first | Mach64 scaler | Rage Pro PRG §8.9.1: two lines blended vertically, then horizontally |
+| `weight_bits` (blit) | linear weights of 4 bits | Mach64 scaler | Rage Pro PRG §8.9.1, 4-bit coefficients |
+| `GFX3D_CONVERT_YUV_FILTERED` | filters YUV before it converts | Mach64 scaler | Rage Pro PRG §8.9.1, converted after blending |
+| `key_after_blend` | the source key compares the blended, packed pixel | Mach64 scaler, CLR_CMP_SRC 1 | none cited |
+| `GFX3D_BLIT_STORE_AVERAGE` | (S + D) / 2 in pieces | Mach64 2D mix 17h; Mach64 scaler; Rage 128 MPEG | Mach64 RRG 3-35 and 3-37; ATI DirectDraw driver (macxdd32 4.11); ATI MPEG driver (atimcraa.dll), rounded up |
+| `gfx3d_blit_residual_t` | adds IDCT blocks to a prediction | Rage XL, Rage 128 | XL/XC RRG ALPHA_TST_CNTL 5-19; ATI MPEG drivers (atimcrae.dll, atimcraa.dll) |
+| `gfx3d_blit_select_t` | a mono bit picks each pixel's source and mix | Mach64 2D | none cited; the same form as S3's foreground and background mixes, not used by S3 code |
+| `gfx3d_blit_boundary_t` | polygon fill by a boundary's bits | Mach64 2D | Rage Pro PRG 2-43 |
+| `gfx3d_blit_triples_t` | packed 24 bpp a byte a pixel | Mach64 2D, DST_24_ROT_EN | Rage Pro PRG 4-7 |
+
+## Scan-out
+
+| Rule | Does | Chips | Evidence |
+|---|---|---|---|
+| `GFX3D_CURSOR_PAIRS`, `nibbles` | 2 bits a pixel, or nibbles two to a byte | Mach64 | as the Mach32's (Programmer's Guide 2-49); nibbles none cited |
+| `GFX3D_WIDEN_ZERO` | a 5- or 6-bit channel widened with zero low bits | Voodoo 1 and 2, Banshee, Voodoo 3: 16-bit pixels into the CLUT, and the overlay | as 86Box's Voodoo display indexes the CLUT; no spec or trace |
+| `GFX3D_WIDEN_SCALE` | v * 255 / (2^n - 1), rounded down | Banshee, Voodoo 3: the 16 bpp desktop with the CLUT bypassed | 86Box's video_16to32 table, which the SVGA core's 16 bpp renderer showed it through; no hardware evidence |
+| `GFX3D_CURSOR_MASK_SELECT` | a set mask bit stores colors[select], a clear one keeps the pixel | Banshee, Voodoo 3, the X11 cursor mode | as 86Box's Banshee code; spec not checked |
+| `gfx3d_overlay_keys_t.mix` | which key results show the overlay | Mach64, Rage 128, Banshee, Voodoo 3 | VT/RAGE RRG 5-10; Rage 128 Multimedia supplement and its X driver, function 3 a guess (ati2dvaa.dll); vidProcCfg's chroma-key bits, bit 6 inverting, as 86Box's Banshee code, spec not checked (Banshee, Voodoo 3) |
+| `gfx3d_video_gains_t` | brightness and chroma gains in place of the controls | Rage 128 | Rage 128 Multimedia supplement, OV0_COLOUR_CNTL |
+| `gfx3d_subpicture_t` | a DVD subpicture blended into the overlay | Rage 128 | modelled from driver writes; a captured subtitle decodes; Rage 128 GCS p. 4-4 |

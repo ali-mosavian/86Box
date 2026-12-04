@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="400" viewBox="0 0 1000 400"><defs><marker id="ah9ca3af" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9ca3af"/></marker><marker id="ah4f46e5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4f46e5"/></marker><marker id="ah059669" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#059669"/></marker><marker id="ahea580c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#ea580c"/></marker></defs>
+<rect width="1000" height="400" fill="#ffffff"/>
+<text x="32" y="40" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="20" font-weight="700" fill="#1f2937" text-anchor="start">A pixel</text>
+<text x="32" y="64" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#6b7280" text-anchor="start">gfx3d_shade_span's order. The JIT and the shaders give the same bytes.</text>
+<rect x="32" y="96" width="140" height="76" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="2"/>
+<text x="102" y="122" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#7c2d12" text-anchor="middle">clip · stipple</text>
+<text x="102" y="140" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#6b7280" text-anchor="middle">clip rects, pattern</text>
+<rect x="191.2" y="96" width="140" height="76" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="2"/>
+<text x="261.2" y="122" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#7c2d12" text-anchor="middle">depth · stencil</text>
+<text x="261.2" y="140" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#6b7280" text-anchor="middle">compared; a depth</text>
+<text x="261.2" y="154" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#6b7280" text-anchor="middle">fail drops here</text>
+<text x="261.2" y="168" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#6b7280" text-anchor="middle">without a stencil</text>
+<path d="M172,134 L189.2,134" fill="none" stroke="#9ca3af" stroke-width="1.5" marker-end="url(#ah9ca3af)"/>
+<rect x="350.4" y="96" width="140" height="76" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="2"/>
+<text x="420.4" y="122" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#7c2d12" text-anchor="middle">texture stages</text>
+<text x="420.4" y="140" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#6b7280" text-anchor="middle">LOD, filter, wrap,</text>
+<text x="420.4" y="154" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#6b7280" text-anchor="middle">texel keys</text>
+<path d="M331.2,134 L348.4,134" fill="none" stroke="#9ca3af" stroke-width="1.5" marker-end="url(#ah9ca3af)"/>
+<rect x="509.6" y="96" width="140" height="76" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+<text x="579.6" y="122" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#064e3b" text-anchor="middle">colour</text>
+<text x="579.6" y="140" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#6b7280" text-anchor="middle">combiner, texture</text>
+<text x="579.6" y="154" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#6b7280" text-anchor="middle">function or register</text>
+<text x="579.6" y="168" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#6b7280" text-anchor="middle">combiners</text>
+<path d="M490.4,134 L507.6,134" fill="none" stroke="#9ca3af" stroke-width="1.5" marker-end="url(#ah9ca3af)"/>
+<rect x="668.8" y="96" width="140" height="76" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+<text x="738.8" y="122" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#064e3b" text-anchor="middle">specular · colour op</text>
+<path d="M649.6,134 L666.8,134" fill="none" stroke="#9ca3af" stroke-width="1.5" marker-end="url(#ah9ca3af)"/>
+<rect x="828" y="96" width="140" height="76" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+<text x="898" y="122" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#064e3b" text-anchor="middle">fog</text>
+<text x="898" y="140" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#6b7280" text-anchor="middle">unit or table</text>
+<path d="M808.8,134 L826,134" fill="none" stroke="#9ca3af" stroke-width="1.5" marker-end="url(#ah9ca3af)"/>
+<rect x="32" y="236" width="120" height="76" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="2"/>
+<text x="92" y="262" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#7c2d12" text-anchor="middle">alpha test</text>
+<rect x="168" y="236" width="120" height="76" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="2"/>
+<text x="228" y="262" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#7c2d12" text-anchor="middle">stencil op</text>
+<text x="228" y="280" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#6b7280" text-anchor="middle">writes on a fail</text>
+<text x="228" y="294" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#6b7280" text-anchor="middle">too</text>
+<path d="M152,274 L166,274" fill="none" stroke="#9ca3af" stroke-width="1.5" marker-end="url(#ah9ca3af)"/>
+<rect x="304" y="236" width="120" height="76" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="2"/>
+<text x="364" y="262" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#7c2d12" text-anchor="middle">destination key</text>
+<path d="M288,274 L302,274" fill="none" stroke="#9ca3af" stroke-width="1.5" marker-end="url(#ah9ca3af)"/>
+<rect x="440" y="236" width="120" height="76" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+<text x="500" y="262" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#064e3b" text-anchor="middle">depth write</text>
+<path d="M424,274 L438,274" fill="none" stroke="#9ca3af" stroke-width="1.5" marker-end="url(#ah9ca3af)"/>
+<rect x="576" y="236" width="120" height="76" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+<text x="636" y="262" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#064e3b" text-anchor="middle">blend</text>
+<text x="636" y="280" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#6b7280" text-anchor="middle">factors, op</text>
+<path d="M560,274 L574,274" fill="none" stroke="#9ca3af" stroke-width="1.5" marker-end="url(#ah9ca3af)"/>
+<rect x="712" y="236" width="120" height="76" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+<text x="772" y="262" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#064e3b" text-anchor="middle">dither · reduce</text>
+<text x="772" y="280" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#6b7280" text-anchor="middle">to the format's</text>
+<text x="772" y="294" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#6b7280" text-anchor="middle">bits</text>
+<path d="M696,274 L710,274" fill="none" stroke="#9ca3af" stroke-width="1.5" marker-end="url(#ah9ca3af)"/>
+<rect x="848" y="236" width="120" height="76" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+<text x="908" y="262" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#064e3b" text-anchor="middle">write</text>
+<text x="908" y="280" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#6b7280" text-anchor="middle">through the mask</text>
+<path d="M832,274 L846,274" fill="none" stroke="#9ca3af" stroke-width="1.5" marker-end="url(#ah9ca3af)"/>
+<path d="M898,172 L898,204 L92,204 L92,234" fill="none" stroke="#9ca3af" stroke-width="1.5" marker-end="url(#ah9ca3af)"/>
+<rect x="32" y="334" width="18" height="18" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="2"/>
+<text x="60" y="348" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">can drop the pixel: it writes nothing more (a stencil op still writes its value)</text>
+</svg>

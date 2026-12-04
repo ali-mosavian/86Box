@@ -77,6 +77,8 @@ gfx3d_buffer_span(const gfx3d_buffer_t *b, unsigned int bytes, int x0, int y0, i
         *end   = b->offset + gfx3d_morton_bytes(b, bytes);
         return;
     }
+    y0 = (int) ((uint32_t) y0 >> b->log2_interleave);
+    y1 = (int) ((uint32_t) y1 >> b->log2_interleave);
     if (b->layout == GFX3D_LAYOUT_TILES) {
         *begin = b->offset + ((uint64_t) (uint32_t) y0 >> b->log2_tile_height) * b->pitch;
         *end   = b->offset + (((uint64_t) (uint32_t) y1 >> b->log2_tile_height) + 1) * b->pitch;
