@@ -79,8 +79,9 @@ frame_row(const voodoo_t *voodoo, gfx3d_frame_t *frame, int row, int width, uint
     gfx3d_compose_frame(&mem, frame, row, line, left, right);
 }
 
-void
-voodoo_scanout_line(const voodoo_t *voodoo, int line, int width, uint32_t *p)
+/* Row line of the board's front buffer, width pixels of RGB565 widened by zero low bits and through palette, into p. */
+static void
+front_row(const voodoo_t *voodoo, int line, int width, const uint32_t *palette, uint32_t *p)
 {
     gfx3d_frame_t frame;
 
@@ -90,8 +91,37 @@ voodoo_scanout_line(const voodoo_t *voodoo, int line, int width, uint32_t *p)
     frame.source.buffer.pitch  = (uint32_t) voodoo->row_width;
     frame.source.wrap          = 1;
     frame.widen                = GFX3D_WIDEN_ZERO;
-    frame.palette              = voodoo->clut_ramp;
+    frame.palette              = palette;
     frame_row(voodoo, &frame, line, width, p, 0, width);
+}
+
+void
+voodoo_scanout_line(const voodoo_t *voodoo, int line, int width, uint32_t *p)
+{
+    front_row(voodoo, line, width, voodoo->clut_ramp, p);
+}
+
+void
+voodoo_scanout_texels(const voodoo_t *voodoo, int line, int width, uint32_t *out)
+{
+    front_row(voodoo, line, width, NULL, out);
+}
+
+void
+voodoo_scanout_filtered(const voodoo_t *voodoo, const uint8_t *rgb, int width, uint32_t *p)
+{
+    gfx3d_memory_t own;
+    gfx3d_frame_t  frame;
+
+    memset(&own, 0, sizeof(own));
+    own.base = (uint8_t *) rgb;
+    own.size = (uint32_t) width * 3;
+    memset(&frame, 0, sizeof(frame));
+    frame.source.format        = GFX3D_FMT_RGB888;
+    frame.source.buffer.memory = &own;
+    frame.source.buffer.pitch  = own.size;
+    frame.palette              = voodoo->clut_ramp;
+    frame_row(voodoo, &frame, 0, width, p, 0, width);
 }
 
 void

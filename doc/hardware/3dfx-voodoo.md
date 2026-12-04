@@ -159,8 +159,10 @@ row of RGB565, its channels widened by zero low bits, through the CLUT
 the clutData registers make (33 entries, each 8 values from one to the
 next interpolated, rounding down) as a gamma ramp. A row that runs past
 the end of video memory wraps to its start; upstream read on past it. The
-screen filter (the emulator's dither-undo option) still draws in the
-chip. `Voodoo.Gfx3D` holds rows and the CLUT to a model of these rules.
+screen filter (the emulator's dither-undo option) keeps its maths in the
+chip: it takes the row's pixels the same way but not through the CLUT,
+wrapping too, and its output goes through the CLUT by gfx3d. `Voodoo.Gfx3D`
+holds rows, the filter's texels and the CLUT to a model of these rules.
 
 A Banshee's or a Voodoo 3's 16 bpp desktop, in rows or tiles, is gfx3d's
 frame a row at a time: each channel widened by zero low bits and through
