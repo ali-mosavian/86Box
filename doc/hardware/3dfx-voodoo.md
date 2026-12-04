@@ -232,10 +232,11 @@ of such rows are dropped.
 
 In memory at 16 bpp against upstream's loops: a fill, a scroll and a copy
 take a hundredth to a twentieth of the time, text of 96 by 16 from the
-host 2.6 us against 11.4, a glyph of 8 by 16 0.86 us against 1.14, a line
-of 100 pixels the same. A stretch of one depth is 2 to 5 times slower,
-and an inversion of 2 by 16 twice: gfx3d's paths for those are the next
-to look at.
+host 2.6 us against 11.4, a glyph of 8 by 16 0.86 us against 1.14, a
+stretch of 160 by 120 onto 320 by 240 0.06 ms against 0.94 on gfx3d's
+path for steps that are not 16.16, and a line of 100 pixels the same. An
+inversion of 2 by 16 takes twice as long, and a stretch from 4:2:2,
+which converts a pixel at a time, twice.
 
 A driver decides against the specification where they differ. The
 specification has the direction bits not apply to a stretch, and 3dfx's
