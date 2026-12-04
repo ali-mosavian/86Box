@@ -128,8 +128,12 @@ gfx3d (gfx3d_compose_overlay, _cursor). The overlay:
 - blends YUV with a five-bit multiplier, lines first, U and V at half the
   step, a 50-50 blend where the next sample is two or more on;
 - holds each step for ECP_DIV's 2 or 4 pixels;
+- widens a 15 or 16-bit source by SCALE_PIX_EXPAND (OVERLAY_SCALE_CNTL
+  bit 0, RRG-G02700 5-8): set, "dynamic range correct", each channel's top
+  bits repeated below it; clear, zero low bits. Before, it always repeated;
 - keys the frame buffer's pixel as stored and the scaled pixel, mixed by
-  OVERLAY_CMP_MIX's 16 functions (the GT-B's bit 8).
+  OVERLAY_CMP_MIX's 16 functions (the GT-B's bit 8). The GT-B's video key
+  compares the source's own bits, whichever way it widens.
 
 Source types:
 - YUV9 and YUV12 are planar from the Rage Pro on (PRG-215R3 8.6), their U

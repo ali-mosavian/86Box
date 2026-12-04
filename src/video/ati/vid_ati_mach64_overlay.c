@@ -25,38 +25,27 @@
 
 #include "vid_ati_mach64.h"
 
-/* OVERLAY_SCALE_CNTL (VT/RAGE RRG 5-8): the temperature of the YUV
-   conversion (mach64_y2r()), and pixel and line replication in place of the
+/* OVERLAY_SCALE_CNTL (VT/RAGE RRG 5-8): how a 15 or 16-bit source widens
+   (set, "dynamic range correct", each channel's top bits repeated below
+   it; clear, zero low bits), the temperature of the YUV conversion
+   (mach64_y2r()), and pixel and line replication in place of the
    horizontal and vertical blends. */
-#define SCALE_Y2R_TEMP  (1 << 1)
-#define SCALE_HORZ_MODE (1 << 2)
-#define SCALE_VERT_MODE (1 << 3)
+#define SCALE_PIX_EXPAND (1 << 0)
+#define SCALE_Y2R_TEMP   (1 << 1)
+#define SCALE_HORZ_MODE  (1 << 2)
+#define SCALE_VERT_MODE  (1 << 3)
 
-/* A 15 or 16-bit pixel, or each bit of a mask of them, as the overlay
-   decoders widen it to 24 bits. */
+/* The GT-B's video key or mask, in the source's 15 or 16 bits, as RGB888:
+   each channel's bits at the top of its byte and the low bits clear. The
+   overlay's pixel holds the source's bits there however SCALE_PIX_EXPAND
+   widens it, and the mask leaves out the rest. */
 static uint32_t
-mach64_overlay_rgb888(uint16_t pixel, int format)
+mach64_overlay_rgb888(uint16_t v, int format)
 {
-    uint32_t r = (format == 3) ? ((pixel >> 10) & 0x1f) : ((pixel >> 11) & 0x1f);
-    uint32_t g = (format == 3) ? ((pixel >> 5) & 0x1f) : ((pixel >> 5) & 0x3f);
-    uint32_t b = pixel & 0x1f;
+    const int green = (format == 3) ? 5 : 6;
 
-    r = (r << 3) | (r >> 2);
-    g = (format == 3) ? ((g << 3) | (g >> 2)) : ((g << 2) | (g >> 4));
-    b = (b << 3) | (b >> 2);
-    return (r << 16) | (g << 8) | b;
-}
-
-static uint32_t
-mach64_overlay_mask888(uint16_t mask, int format)
-{
-    uint32_t expanded = 0;
-
-    for (int bit = 0; bit < ((format == 3) ? 15 : 16); bit++) {
-        if (mask & (1 << bit))
-            expanded |= mach64_overlay_rgb888(1 << bit, format);
-    }
-    return expanded;
+    return ((uint32_t) ((v >> (5 + green)) & 0x1f) << 19) | ((uint32_t) ((v >> 5) & ((1u << green) - 1)) << (16 - green))
+        | ((uint32_t) (v & 0x1f) << 3);
 }
 
 /* YUV9 and YUV12 are planar from the Rage Pro on (PRG-215R3 8.6), their U and V planes at
@@ -160,7 +149,7 @@ mach64_overlay_keys(const mach64_t *m, int y, gfx3d_overlay_keys_t *keys)
         mix = (m->overlay_key_cntl & 0x100) ? 0xc : 0x0;
         if ((((m->overlay_key_cntl & 7) == 4) || ((m->overlay_key_cntl & 7) == 5)) && ((m->scaler_format == 3) || (m->scaler_format == 4))) {
             video_clr = mach64_overlay_rgb888(video_clr, m->scaler_format);
-            video_msk = mach64_overlay_mask888(video_msk, m->scaler_format);
+            video_msk = mach64_overlay_rgb888(video_msk, m->scaler_format);
         }
     }
     keys->enable = 1;
@@ -233,6 +222,7 @@ mach64_overlay_draw(svga_t *svga, int displine)
         o.weight_bits          = 5;
         o.halves               = 1;
         o.hold_log2            = (ecp == 3) ? 0 : (unsigned int) ecp;
+        o.widen                = (mach64->overlay_scale_cntl & SCALE_PIX_EXPAND) ? GFX3D_WIDEN_REPEAT : GFX3D_WIDEN_ZERO;
         if (mach64_overlay_planar(mach64)) {
             const unsigned int sh = (mach64->scaler_format == 0x9) ? 2 : 1;
 
