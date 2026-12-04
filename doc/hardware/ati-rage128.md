@@ -646,8 +646,6 @@ Known limits:
   deinterlacing and tiled sources are not modeled.
 - The video input port is not emulated, and extended overscan in VGA
   modes and memory checkerboarding are not modeled.
-- A tiled 24 bpp frame shows the wrong pixels: the svga core's 24 bpp
-  renderer keeps only the low byte of each tiled address.
 - The 16-bit pseudocolor texture type samples as opaque white.
 - The MAXX connector logic and raster lock are modeled from the Windows
   98 driver's use of the pads; the chip documents do not describe them.
