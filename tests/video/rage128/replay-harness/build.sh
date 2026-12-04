@@ -75,6 +75,7 @@ esac
     "$SRC/video/ati/vid_ati_i2c.c" \
     "$SRC/video/ati/vid_ati_idct.c" \
     "$SRC/video/ati/vid_ati_lane.c" \
+    "$SRC/video/ati/vid_ati_pci.c" \
     "$SRC/video/ati/vid_ati_vram.c" \
     -I "$GFX3D" -I "$GFX3D/gpu" -I "$GFX3D/shaders" $GFX3D_SRCS $GFX3D_JIT \
     "$SRC/device/i2c.c" \
