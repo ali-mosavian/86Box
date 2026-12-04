@@ -911,21 +911,16 @@ typedef struct rage128_t {
        as a monitor stretches the low dot clock across the screen; this
        is the renderer the doubling wrapper calls. NULL when not doubled. */
     void (*render_hdbl_base)(svga_t *svga);
-    /* Cache of "the palette is the identity ramp" for the fast scanline
-       path. Every palette write path the device owns sets lut_dirty
-       (PALETTE_DATA writes, VGA port 3C9, and the mode set as a catch-
-       all), and the identity check runs again only then. */
-    int lut_dirty;
-    int lut_identity;
-    /* Per-channel tables, each value already shifted into its place in
-       a 32 bpp pixel, so a non-identity palette costs three loads and
-       two ORs per pixel instead of the svga core's per-pixel call. */
-    uint32_t lut_r[256];
-    uint32_t lut_g[256];
-    uint32_t lut_b[256];
-    int      conv_verify;   /* R128_CONV_VERIFY: compare the fast 16 bpp
-                               line with the svga core's own conversion */
-    uint64_t conv_rows_win; /* rows the fast 16 bpp line served, per window */
+    /* Cache of "the palette is the identity ramp", in which case a frame
+       line goes to gfx3d without it. Every palette write path the device
+       owns sets lut_dirty (PALETTE_DATA writes, VGA port 3C9, and the
+       mode set as a catch-all), and the identity check runs again only
+       then. */
+    int      lut_dirty;
+    int      lut_identity;
+    int      conv_verify;   /* R128_CONV_VERIFY: compare gfx3d's frame line
+                               with the svga core's own renderer */
+    uint64_t conv_rows_win; /* rows the frame line served, per window */
     uint64_t conv_mismatch;
     uint64_t conv_transient;   /* verify: line changed under the compare */
     uint64_t pace_wall_ms_tot; /* wall ms over all windows */
