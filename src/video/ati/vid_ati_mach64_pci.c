@@ -22,62 +22,37 @@
 
 #include "vid_ati_mach64.h"
 
-/* The Rage Pro's AGP capability, the only entry of its list:
-   ID 02h, AGP revision 1.0, then the status register (what the chip can do)
-   and the command register (what the chipset's setup enables). Status
-   gives the 1x and 2x rates and sideband addressing, the "2X (133 MHz)
-   fully pipelined operation and sideband support" of the BL440ZX TPS 1.7;
-   the request queue depth (31:24, here 8) is not in our documents. The
-   command register keeps the rate (1:0), AGP_ENABLE (8), SBA_ENABLE (9)
+/* The capabilities (vid_ati_pci.c). The Rage Pro's AGP, revision 1.0:
+   the status gives the 1x and 2x rates and sideband addressing, the "2X
+   (133 MHz) fully pipelined operation and sideband support" of the BL440ZX
+   TPS 1.7; the request queue depth (31:24, here 8) is not in our documents.
+   The command register keeps the rate (1:0), AGP_ENABLE (8), SBA_ENABLE (9)
    and the request depth (31:24) it is given (AGP Interface Specification
-   1.0, 6.1.4-6.1.5). The rates are the chip's agp_rates: the GD, the AGP
-   1x part (Controller Specifications 2.3.1, table 2-1), offers 1x only. */
-#define RAGEPRO_AGP_CAP    0x50
+   1.0, 6.1.4-6.1.5); the rate field takes the rates the status offers (AGP
+   2.0 6.1.10: unimplemented fields read 0). The rates are the chip's
+   agp_rates: the GD, the AGP 1x part (Controller Specifications 2.3.1,
+   table 2-1), offers 1x only.
+
+   The Rage LT Pro's and Rage XL's power management (LT Pro RRG 6-8, 6-9;
+   XL/XC RRG 6-9, 6-10): D1 and D2 supported (D2 not on the XC), no PME.
+   Neither RRG gives the version field (2:0): the LT Pro's is taken as 1
+   (PCI PM 1.0), the XL's as 2 (PCI PM 1.1), what PCI Rage XL boards
+   report. The PMC is the chip's pci_pmc. */
 #define RAGEPRO_AGP_STATUS 0x07000200
 
-/* The Rage LT Pro's and Rage XL's PCI power management capability (LT
-   Pro RRG 6-8, 6-9; XL/XC RRG 6-9, 6-10): ID 01h, the end of the list, D1
-   and D2 supported (D2 not on the XC), no PME. Neither RRG gives the
-   version field (2:0): the LT Pro's is taken as 1 (PCI PM 1.0), the XL's
-   as 2 (PCI PM 1.1), what PCI Rage XL boards report. The control/status
-   register keeps the power state, 1:0, the only writable field. The
-   PMC is the chip's pci_pmc. */
-#define RAGELT_PM_CAP 0x5c
-
-static uint8_t
-mach64_ragelt_pm_read(const mach64_t *mach64, int off)
+static ati_pci_caps_t
+mach64_pci_caps(const mach64_t *mach64)
 {
-    switch (off) {
-        case 0:
-            return 0x01; /* CAP_ID: power management */
-        case 2 ... 3:
-            return (mach64->chip->pci_pmc >> ((off - 2) * 8)) & 0xff;
-        case 4:
-            return mach64->lt_pmcsr;
-        default:
-            return 0x00;
-    }
-}
+    const uint32_t       rates = mach64->chip->agp_rates;
+    const ati_pci_caps_t caps  = {
+        .agp_rev          = rates ? 0x10 : 0x00,
+        .agp_status       = RAGEPRO_AGP_STATUS | rates,
+        .agp_command      = 0xff000300u | rates,
+        .agp_command_ones = 0,
+        .pmc              = mach64->chip->pci_pmc
+    };
 
-static uint8_t
-mach64_ragepro_agp_read(const mach64_t *mach64, int off)
-{
-    switch (off) {
-        case 0:
-            return 0x02; /* CAP_ID: AGP */
-        case 1:
-            /* NEXT_PTR: the end of the list; the LT Pro's goes on to its
-               power management capability (RRG 6-7). */
-            return mach64->chip->pci_pmc ? RAGELT_PM_CAP : 0x00;
-        case 2:
-            return 0x10; /* AGP revision 1.0 */
-        case 4 ... 7:
-            return ((RAGEPRO_AGP_STATUS | mach64->chip->agp_rates) >> ((off - 4) * 8)) & 0xff;
-        case 8 ... 11:
-            return mach64->pci_regs[RAGEPRO_AGP_CAP + off];
-        default:
-            return 0x00;
-    }
+    return caps;
 }
 
 uint8_t
@@ -174,21 +149,21 @@ mach64_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
                 return mach64->pci_regs[MACH64_PCI_IOCONFIG];
             return mach64->use_block_decoded_io | mach64->io_base;
         case PCI_REG_CAPS_PTR:
-            /* The XL/XC RRG (6-6, 6-8) gives the AGP parts' list, AGP at
-               50h, then power management at 5Ch. The PCI XL has no AGP
-               capability: its list starts at power management. */
-            if (mach64->chip->agp_rates)
-                return RAGEPRO_AGP_CAP;
-            return mach64->chip->pci_pmc ? RAGELT_PM_CAP : 0x00;
-        case RAGEPRO_AGP_CAP ... (RAGEPRO_AGP_CAP + 0x0b):
-            if (mach64->chip->agp_rates)
-                return mach64_ragepro_agp_read(mach64, addr - RAGEPRO_AGP_CAP);
-            return 0x00;
-        case RAGELT_PM_CAP ... (RAGELT_PM_CAP + 7):
-            if (mach64->chip->pci_pmc)
-                return mach64_ragelt_pm_read(mach64, addr - RAGELT_PM_CAP);
-            return 0x00;
+            /* The PCI XL has no AGP capability: its list starts at power
+               management. */
+            {
+                const ati_pci_caps_t caps = mach64_pci_caps(mach64);
+
+                return ati_pci_caps_ptr(&caps);
+            }
         default:
+            {
+                const ati_pci_caps_t caps = mach64_pci_caps(mach64);
+                uint8_t              val;
+
+                if (ati_pci_caps_read(&caps, mach64->pci_regs, addr, &val))
+                    return val;
+            }
             break;
     }
     return 0;
@@ -270,21 +245,6 @@ mach64_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void 
             if (mach64->chip->subsys_alias)
                 mach64->gtb_regs[0x94 + ((addr + 2) & 3)] = val;
             break;
-        case RAGELT_PM_CAP + 4:
-            /* The LT Pro's and XL's power state (D0-D3). */
-            if (mach64->chip->pci_pmc)
-                mach64->lt_pmcsr = val & 0x03;
-            break;
-        case (RAGEPRO_AGP_CAP + 8) ... (RAGEPRO_AGP_CAP + 0x0b):
-            /* The Rage Pro's AGP command register. */
-            if (mach64->chip->agp_rates) {
-                /* The rate field takes the rates the status offers (AGP 2.0
-                   6.1.10: unimplemented fields read 0). */
-                const uint8_t cmd_mask[4] = { mach64->chip->agp_rates, 0x03, 0x00, 0xff };
-
-                mach64->pci_regs[addr] = val & cmd_mask[addr - RAGEPRO_AGP_CAP - 8];
-            }
-            break;
         case MACH64_PCI_IOCONFIG:
             /* Bit 3 turns GENENA's decoding off (VT RRG 7-4). */
             if (mach64->chip->genena)
@@ -294,6 +254,11 @@ mach64_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void 
                 mach64->use_block_decoded_io = val & 0x04;
             break;
         default:
+            {
+                const ati_pci_caps_t caps = mach64_pci_caps(mach64);
+
+                ati_pci_caps_write(&caps, mach64->pci_regs, addr, val);
+            }
             break;
     }
 
