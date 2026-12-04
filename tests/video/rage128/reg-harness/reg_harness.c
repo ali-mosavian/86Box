@@ -11927,6 +11927,113 @@ vectors_snapshot(rage128_t *dev)
     wr(dev, RAGE128_CRTC_GEN_CNTL, gen_save);
 }
 
+/* A reference's sample at byte a of a plane pitch bytes a row, at a half-pel in x and y as xh and yh say: the HAL
+   executor's rounding, (a + b + 1) / 2 one way and (a + b + c + d + 2) / 4 both (RE: atimcraa.dll @b01045b0). */
+static int
+mpeg_ref_fetch(const uint8_t *v, uint32_t m, uint32_t a, uint32_t pitch, int xh, int yh)
+{
+    const int t00 = v[a & m], t10 = v[(a + 1) & m], t01 = v[(a + pitch) & m], t11 = v[(a + pitch + 1) & m];
+
+    if (xh && yh)
+        return (t00 + t10 + t01 + t11 + 2) >> 2;
+    if (xh)
+        return (t00 + t10 + 1) >> 1;
+    if (yh)
+        return (t00 + t01 + 1) >> 1;
+    return t00;
+}
+
+/* Random launches against that arithmetic: a block of 16x16, 16x8, 8x8 or 8x4 of the residual alone, one reference
+   or the average of two, (p + q + 1) / 2, at random half-pel accumulators over random reference bytes, plus the
+   residual of a random DC in each luma block, held to 0-255; and nothing past the block. A reference and a block at
+   times sit at the end of video memory and wrap to its start, as the launch addresses every byte through the mask. */
+static void
+vectors_mpeg_random(rage128_t *dev)
+{
+    static const uint32_t codes[4]    = { 6, 5, 1, 0 }; /* 16x16, 16x8, 8x8, 8x4 */
+    static const uint32_t sizes[4][2] = {
+        { 16, 16 },
+        { 16, 8  },
+        { 8,  8  },
+        { 8,  4  }
+    };
+    const uint32_t m = dev->vram_mask, pitch = 64;
+    const uint32_t ref2  = 0x00280000;
+    uint8_t       *v     = dev->svga.vram;
+    uint32_t       seed  = 0x1234567u;
+    int            wrong = 0;
+    uint32_t       pl[32];
+
+#define MPEG_NEXT() (seed ^= seed << 13, seed ^= seed >> 17, seed ^= seed << 5, seed)
+    wr(dev, RAGE128_SCALE_PITCH, pitch / 8);
+    wr(dev, RAGE128_SECONDARY_SCALE_PITCH, pitch / 8);
+    wr(dev, RAGE128_DST_PITCH, pitch / 8);
+    wr(dev, RAGE128_SEC_TEX_OFFSET(1), ref2);
+    wr(dev, RAGE128_MC_DST_CNTL, 0);
+    for (int n = 0; n < 400; n++) {
+        const uint32_t ref1 = ((n % 4) == 1) ? (m + 1 - 4 * pitch) : 0x00200000;
+        const uint32_t dst  = ((n % 4) == 3) ? (m + 1 - 8 * pitch) : 0x00300000;
+        const int      size = (int) (MPEG_NEXT() % 4);
+        const uint32_t w = sizes[size][0], h = sizes[size][1];
+        const int      pred = (int) (MPEG_NEXT() % 3); /* none, one reference, two */
+        const uint32_t x1 = MPEG_NEXT() % 64, y1 = MPEG_NEXT() % 48;
+        const uint32_t x2 = MPEG_NEXT() % 64, y2 = MPEG_NEXT() % 48;
+        int            dc[4];
+        uint32_t       p = 3;
+
+        wr(dev, RAGE128_PRIM_TEX_OFFSET(0), ref1);
+        for (uint32_t i = 0; i < 64 * pitch; i++) {
+            v[(ref1 + i) & m] = (uint8_t) MPEG_NEXT();
+            v[ref2 + i]       = (uint8_t) MPEG_NEXT();
+        }
+        for (uint32_t i = 0; i < 20 * pitch; i++)
+            v[(dst + i) & m] = 0x5a;
+        for (int b = 0; b < 4; b++)
+            dc[b] = (int) (MPEG_NEXT() % 4096) - 2048;
+        wr(dev, RAGE128_MC_SRC1_CNTL, RAGE128_MC_SRC1_IDCT_EN | ((pred == 2) ? RAGE128_MC_SRC1_SECONDARY_TEX : 0) | (y1 << 16) | x1);
+        wr(dev, RAGE128_MC_SRC2_CNTL, (y2 << 16) | x2);
+        pl[0] = 0; /* mode: inter */
+        pl[1] = 3; /* record: START */
+        pl[2] = (codes[size] << 29) | ((pred == 2) ? (1u << 26) : 0) | (pred ? (1u << 25) : 0) | dst;
+        for (int b = 0; b < 6; b++) { /* the four luma blocks' DC, then their ends, and the chroma's */
+            if (b < 4) {
+                pl[p++] = 1;
+                pl[p++] = 0;
+                pl[p++] = 0;
+                pl[p++] = (uint32_t) (dc[b] & 0xffff) << 16;
+            }
+            pl[p++] = 0;
+        }
+        rage128_mpeg_packet3(dev, 0x31u << 8, pl, p);
+        for (uint32_t y = 0; y < 18; y++)
+            for (uint32_t x = 0; x < 18; x++) {
+                int want = 0x5a;
+
+                if ((x < w) && (y < h)) {
+                    const int r = (int) lrint(dc[(y >= 8) * 2 + (x >= 8)] * 0.125);
+                    int       s = r;
+
+                    if (pred) {
+                        int q = mpeg_ref_fetch(v, m, ref1 + (x1 >> 1) + x + ((y1 >> 1) + y) * pitch, pitch, x1 & 1, y1 & 1);
+
+                        if (pred == 2)
+                            q = (mpeg_ref_fetch(v, m, ref2 + (x2 >> 1) + x + ((y2 >> 1) + y) * pitch, pitch, x2 & 1, y2 & 1) + 1 + q) >> 1;
+                        s = q + r;
+                    }
+                    want = (s < 0) ? 0 : ((s > 255) ? 255 : s);
+                }
+                if (v[(dst + y * pitch + x) & m] != want) {
+                    if (!wrong)
+                        printf("mpeg random %d: %ux%u pred %d at %u, %u: %d, not %d\n", n, w, h, pred, x, y,
+                               v[(dst + y * pitch + x) & m], want);
+                    wrong++;
+                }
+            }
+    }
+#undef MPEG_NEXT
+    check32("mpeg: random launches against the HAL's arithmetic", (uint32_t) wrong, 0);
+}
+
 /* MPEG-2 macroblock assist, PACKET3 op 0x31. Pins the pieces that are RE'd
    rather than documented, so a later edit that gets one wrong stops
    matching: the MC_START_CNTL field split (block size [31:29] through the
@@ -13066,6 +13173,7 @@ run_agp_32mb(void)
     vectors_vertex_page_straddle(dev);
     vectors_rt_geom_key(dev, 0); /* serial reference for the threaded run */
     vectors_mpeg_mb(dev);
+    vectors_mpeg_random(dev);
     vectors_mpeg_gpu_order(dev);
     vectors_3d_line_bresenham(dev);
     vectors_face_fn(dev);
