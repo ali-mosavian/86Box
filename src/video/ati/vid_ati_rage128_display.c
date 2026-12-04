@@ -936,22 +936,27 @@ static void rage128_render_hdbl(svga_t *svga);
 
 /* The frame layer's format for an extended mode's line, by the renderer
    the svga core chose for CRTC_PIX_WIDTH, the one the doubling wrapper
-   calls when columns are doubled; 0 for a line the core draws itself:
-   another depth, its old addressing, a negative width or no DAC
-   lookup. */
+   calls when columns are doubled; 0 for a line the core draws itself: 4
+   bpp, its old addressing, a negative width, no DAC lookup, or a tiled
+   24 bpp frame, whose 64-byte tile rows hold no whole number of
+   pixels. */
 static int
 rage128_frame_format(const rage128_t *dev, gfx3d_format_t *format)
 {
     const svga_t *svga = &dev->svga;
     void (*render)(svga_t *svga);
 
-    if (svga->force_old_addr || ((svga->hdisp + svga->scrollcache) < 0) || !svga->lut_map)
+    if (svga->force_old_addr || (svga->hdisp < 0) || !svga->lut_map)
         return 0;
     render = (dev->svga_render_orig == rage128_render_hdbl) ? dev->render_hdbl_base : dev->svga_render_orig;
-    if (render == svga_render_15bpp_highres)
+    if (render == svga_render_8bpp_clone_highres)
+        *format = GFX3D_FMT_CI8;
+    else if (render == svga_render_15bpp_highres)
         *format = GFX3D_FMT_ARGB1555;
     else if (render == svga_render_16bpp_highres)
         *format = GFX3D_FMT_RGB565;
+    else if ((render == svga_render_24bpp_highres) && !dev->scanout_tiled)
+        *format = GFX3D_FMT_RGB888;
     else if (render == svga_render_32bpp_highres)
         *format = GFX3D_FMT_XRGB8888;
     else
@@ -959,16 +964,46 @@ rage128_frame_format(const rage128_t *dev, gfx3d_format_t *format)
     return 1;
 }
 
+/* The pixels the svga core's renderer for format walks on a line of n:
+   it takes a group of them at a time up to the group that holds pixel n,
+   one pixel at 32 bpp, 4 at 24 bpp and 8 below that, or a dword where
+   remap_required has it fetch each through remap_func (a tiled frame): 4
+   pixels at 8 bpp, 2 at 15 and 16 bpp. */
+static uint32_t
+rage128_frame_walk(gfx3d_format_t format, uint32_t n, int remap)
+{
+    uint32_t group;
+
+    switch (format) {
+        case GFX3D_FMT_CI8:
+            group = remap ? 4 : 8;
+            break;
+        case GFX3D_FMT_ARGB1555:
+        case GFX3D_FMT_RGB565:
+            group = remap ? 2 : 8;
+            break;
+        case GFX3D_FMT_RGB888:
+            group = 4;
+            break;
+        default:
+            group = 1;
+            break;
+    }
+    return (n / group + 1) * group;
+}
+
 /* count pixels of format from scan address addr onto line, each over
-   1 << shift columns, through gfx3d's frame layer: each channel through
-   the palette as the DAC's
-   gamma ramp, 15 and 16 bpp indexing it at the channel's value with zero
-   low bits, the spacing xf86-video-r128's R128LoadPalette loads at those
-   depths (rage128_conv_16to32). A linear frame's pixels follow addr,
-   wrapping at the display mask. A tiled frame's are the 64x16 tiles from
-   the frame's anchor, at the positions the core's walk maps
-   (rage128_scanout_tile_pos): a window for each line it reaches, the
-   next one after scanout_tile_pitch bytes. */
+   1 << shift columns, through gfx3d's frame layer: an 8 bpp index
+   through the palette (DAC_MASK acts only in VGA modes:
+   rage128_dac_mask_apply), a direct colour's channels through it as the
+   DAC's gamma ramp, 15 and 16 bpp indexing it at the channel's value
+   with zero low bits, the spacing xf86-video-r128's R128LoadPalette
+   loads at those depths (rage128_conv_16to32). An identity ramp is left
+   out, which gfx3d draws the same, an index as its grey. A linear
+   frame's pixels follow addr, wrapping at the display mask. A tiled
+   frame's are the 64x16 tiles from the frame's anchor, at the positions
+   the core's walk maps (rage128_scanout_tile_pos): a window for each
+   line it reaches, the next one after scanout_tile_pitch bytes. */
 static void
 rage128_frame_line(const rage128_t *dev, gfx3d_format_t format, uint32_t addr, uint32_t count, int shift, uint32_t *line)
 {
@@ -1007,19 +1042,18 @@ rage128_frame_line(const rage128_t *dev, gfx3d_format_t format, uint32_t addr, u
 /* An extended mode's display line, its pixels drawn by gfx3d
    (rage128_frame_line). The walk stays as the svga core's renderer for
    the depth has it: one remap_func call at line start, the same
-   changed-page test, as many pixels and the same memaddr step. That is
-   one past the scan's width at 32 bpp; below that, rounded up to 8, or
-   to 2 where remap_required has the core take a dword at a time (a tiled
-   frame). Doubled columns (rage128_render_hdbl) scan 320 pixels and show
-   those alone, each over two columns. */
+   changed-page test, as many pixels (rage128_frame_walk over the scan's
+   width; the VGA pel panning it can add is 0 under the hoverride of an
+   extended mode) and the same memaddr step. Doubled columns
+   (rage128_render_hdbl) scan 320 pixels and show those alone, each over
+   two columns. */
 static void
 rage128_render_frame(svga_t *svga, gfx3d_format_t format)
 {
     rage128_t     *dev     = (rage128_t *) svga->priv;
     const int      y       = svga->displine + svga->y_add;
     const int      shift   = rage128_hdbl_shift(dev);
-    const uint32_t n       = (uint32_t) ((svga->hdisp >> shift) + svga->scrollcache);
-    const uint32_t count   = (format == GFX3D_FMT_XRGB8888) ? (n + 1) : svga->remap_required ? ((n & ~1u) + 2) : ((n + 8) & ~7u);
+    const uint32_t count   = rage128_frame_walk(format, (uint32_t) (svga->hdisp >> shift), svga->remap_required);
     const uint32_t step    = count * gfx3d_bytes_per_pixel(format);
     const uint32_t shown   = shift ? (uint32_t) (svga->hdisp >> shift) : count;
     const uint32_t columns = shown << shift;
@@ -1090,8 +1124,8 @@ rage128_render_frame(svga_t *svga, gfx3d_format_t format)
    *_lowres renderers, whose packed-linear path does not double: it
    reads 640 source pixels at a 320-pixel pitch and shows two copies
    side by side. hdisp is 640 for the blit; the wrapped renderer runs at
-   320. 15, 16 and 32 bpp lines go to gfx3d's frame layer instead
-   (rage128_render_frame); this serves the other depths. */
+   320. Lines gfx3d's frame layer draws go there instead
+   (rage128_render_frame); this serves the rest. */
 static void
 rage128_render_hdbl(svga_t *svga)
 {
@@ -1328,13 +1362,13 @@ rage128_render_4bpp_ext(svga_t *svga)
 }
 
 /* Wrapper around the core's line renderer. It sends an extended mode's
-   15, 16 and 32 bpp lines to gfx3d (rage128_render_frame), clears the
-   edge past the active
-   area, and, under R128_SLICE_PROF, adds the time spent to the svga=
-   field of the pace log line. That time includes the scanout fence
-   waits taken inside rage128_scan_remap, so it overlaps the rf= field.
-   svga_recalctimings replaces svga->render on a mode change; the vsync
-   callback installs the wrapper again, as it does the remap wrapper. */
+   lines to gfx3d where it can (rage128_render_frame), clears the edge
+   past the active area, and, under R128_SLICE_PROF, adds the time spent
+   to the svga= field of the pace log line. That time includes the
+   scanout fence waits taken inside rage128_scan_remap, so it overlaps
+   the rf= field. svga_recalctimings replaces svga->render on a mode
+   change; the vsync callback installs the wrapper again, as it does the
+   remap wrapper. */
 static void
 rage128_render_timed(svga_t *svga)
 {
