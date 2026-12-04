@@ -15,6 +15,7 @@ add_executable(mach64_accel_tests
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_mach64_2d_blit.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_mach64_gfx3d.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_lane.c
+    ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_cursor.c
     ${PROJECT_SOURCE_DIR}/tests/video/gfx3d/gfx3d_test_host.c
 )
 target_include_directories(mach64_accel_tests PRIVATE
@@ -85,6 +86,26 @@ target_include_directories(ati_bm_tests PRIVATE
     ${PROJECT_BINARY_DIR}/src/include
 )
 add_test(NAME ATI.BusMaster COMMAND ati_bm_tests)
+
+# The 2 bpp cursor
+add_executable(ati_cursor_tests
+    vid_ati_cursor_test.c
+    ../../../src/video/ati/vid_ati_cursor.c
+    ${PROJECT_SOURCE_DIR}/tests/video/gfx3d/gfx3d_test_host.c
+    ${PROJECT_SOURCE_DIR}/src/thread.cpp
+)
+target_include_directories(ati_cursor_tests PRIVATE
+    ${PROJECT_SOURCE_DIR}/src/include
+    ${PROJECT_SOURCE_DIR}/src/cpu
+    ${PROJECT_BINARY_DIR}/src/include
+    $<TARGET_PROPERTY:gfx3d,INCLUDE_DIRECTORIES>
+)
+target_compile_definitions(ati_cursor_tests PRIVATE $<TARGET_PROPERTY:gfx3d,COMPILE_DEFINITIONS>)
+target_link_libraries(ati_cursor_tests PRIVATE gfx3d Threads::Threads)
+if(UNIX)
+    target_link_libraries(ati_cursor_tests PRIVATE m)
+endif()
+add_test(NAME ATI.Cursor COMMAND ati_cursor_tests)
 
 # The PCI capabilities
 add_executable(ati_pci_tests vid_ati_pci_test.c ../../../src/video/ati/vid_ati_pci.c)
