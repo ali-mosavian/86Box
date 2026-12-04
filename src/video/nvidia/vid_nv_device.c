@@ -508,7 +508,7 @@ nv4_replay_event(void *priv, unsigned id)
     nv_t *d = priv;
     switch (id) {
         case NV4_EVENT_DMA:
-            timer_disable(&d->fifo.dma_timer);
+            timer_disable(&d->dma_event);
             if (d->chip->engines->fifo_timer)
                 d->chip->engines->fifo_timer(d);
             break;
@@ -673,7 +673,7 @@ nv_device_init(const device_t *info, const nv_chip_t *chip)
     d->svga.vsync_callback = nv_vga_vsync;
     d->svga.line_callback  = nv_vga_line;
     d->svga.vblank_start = nv4_vblank_event;
-    timer_add(&d->fifo.dma_timer, nv4_dma_timer, d, 0);
+    timer_add(&d->dma_event, nv4_dma_timer, d, 0);
     timer_add(&d->ptimer_event, nv4_ptimer_timer, d, 0);
     timer_add(&d->graph_event, nv4_graph_timer, d, 0);
     nv_bus_init(d);
@@ -731,7 +731,7 @@ nv_device_reset(void *priv)
     nv_gfx3d_flush(d);
     nv_gfx3d_finish(d);
     nv_gfx3d_texture_cache_clear(d);
-    timer_disable(&d->fifo.dma_timer);
+    timer_disable(&d->dma_event);
     timer_disable(&d->ptimer_event);
     timer_disable(&d->graph_event);
     pci_clear_irq(d->slot, PCI_INTA, &d->irq);
@@ -779,7 +779,7 @@ nv_device_close(void *priv)
     nv_device_dump_vram(d);
     nv_trace_close(d->inputs);
     pci_clear_irq(d->slot, PCI_INTA, &d->irq);
-    timer_disable(&d->fifo.dma_timer);
+    timer_disable(&d->dma_event);
     timer_disable(&d->ptimer_event);
     timer_disable(&d->graph_event);
     if (d->ddc)
