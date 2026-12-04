@@ -8043,6 +8043,22 @@ ref_trunc(int64_t a, int64_t b)
     return a / b; /* C rounds towards 0 */
 }
 
+/* a / b rounded down, b above 0. */
+static int64_t
+ref_floor_div(int64_t a, int64_t b)
+{
+    return (a >= 0) ? (a / b) : -((-a + b - 1) / b);
+}
+
+/* Whether a matrix is all zero, BT.601. */
+static int
+ref_matrix_zero(const gfx3d_yuv_matrix_t *m)
+{
+    static const gfx3d_yuv_matrix_t zero;
+
+    return !memcmp(m, &zero, sizeof(zero));
+}
+
 /* A byte of the scan memory, or none outside it. */
 static int
 ref_scan_byte(int64_t a, int *ok)
@@ -8060,6 +8076,13 @@ ref_planar(gfx3d_format_t f)
     return (f == GFX3D_FMT_YUV420) || (f == GFX3D_FMT_YUV410);
 }
 
+/* A byte of the scan memory, or with wrap modulo its size, or none outside it. */
+static int
+ref_wrapped_byte(int wrap, int64_t a, int *ok)
+{
+    return wrap ? scan[a & (SCAN - 1)] : ref_scan_byte(a, ok);
+}
+
 /* Y (channel 0), U (1) or V (2) of texel u, or of pair u for U and V, of row v. */
 static int
 ref_overlay_byte(const gfx3d_overlay_t *o, int channel, int u, int v, int *ok)
@@ -8071,11 +8094,17 @@ ref_overlay_byte(const gfx3d_overlay_t *o, int channel, int u, int v, int *ok)
 
     if (ref_planar(sf->format)) {
         if (!channel)
-            return ref_scan_byte((int64_t) sf->buffer.offset + (int64_t) v * sf->buffer.pitch + u, ok);
-        return ref_scan_byte((int64_t) o->chroma[channel - 1].offset + (int64_t) (v >> sh) * o->chroma[channel - 1].pitch + ((2 * (int64_t) u) >> sh),
-                             ok);
+            return ref_wrapped_byte(sf->wrap, (int64_t) sf->buffer.offset + (int64_t) v * sf->buffer.pitch + u, ok);
+        return ref_wrapped_byte(sf->wrap,
+                                (int64_t) o->chroma[channel - 1].offset + (int64_t) (v >> sh) * o->chroma[channel - 1].pitch + ((2 * (int64_t) u) >> sh),
+                                ok);
     }
     pair = (int64_t) sf->buffer.offset + (int64_t) v * sf->buffer.pitch + (int64_t) (channel ? (2 * (int64_t) u) : (u & ~1)) * 2;
+    if (sf->wrap) {
+        if (!channel)
+            return scan[(pair + (yuyv ? 0 : 1) + 2 * (u & 1)) & (SCAN - 1)];
+        return scan[(pair + ((channel == 1) ? (yuyv ? 1 : 0) : (yuyv ? 3 : 2))) & (SCAN - 1)];
+    }
     if ((pair < 0) || ((pair + 4) > SCAN)) {
         *ok = 0;
         return 0;
@@ -8108,16 +8137,49 @@ ref_key_matches(const gfx3d_color_key_t *k, uint32_t v)
     }
 }
 
-/* The overlay's pixel (i, j) over screen pixel (x, y) of the line's d; *stores whether it shows. */
+/* Y, U and V (c) with the subpicture blended at overlay pixel i of line j, as gfx3d.h says. */
+static void
+ref_subpicture(const gfx3d_subpicture_t *sp, uint32_t i, uint32_t j, int64_t c[3])
+{
+    const int64_t su = (uint32_t) (sp->x_phase + i * sp->x_step) >> 16;
+    const int64_t sv = (uint32_t) (sp->y_phase + j * sp->y_step) >> 16;
+    int           ok = 1;
+    uint32_t      cc = sp->color_contrast;
+    int           byte;
+    int           cl;
+    int           k;
+    uint32_t      p;
+
+    if ((su < sp->left) || (su > sp->right) || (sv < sp->top) || (sv > sp->bottom))
+        return;
+    byte = ref_wrapped_byte(sp->wrap, (int64_t) sp->pixels.offset + (sv - sp->top) * (int64_t) sp->pixels.pitch + (su >> 2), &ok);
+    if (!ok)
+        return;
+    cl = (byte >> (2 * (su & 3))) & 3;
+    if ((sp->hl_right > sp->hl_left) && (sp->hl_bottom > sp->hl_top) && (su >= sp->hl_left) && (su <= sp->hl_right)
+        && (sv >= sp->hl_top) && (sv <= sp->hl_bottom))
+        cc = sp->highlight;
+    k = (int) ((cc >> (4 * cl)) & 15);
+    if (!k)
+        return;
+    p    = sp->palette[(cc >> (16 + 4 * cl)) & 15];
+    c[0] = ref_trunc(c[0] * (15 - k) + (int64_t) ((p >> 16) & 0xff) * k + 7, 15);
+    c[1] = ref_trunc(c[1] * (15 - k) + (int64_t) ((p >> 8) & 0xff) * k + 7, 15);
+    c[2] = ref_trunc(c[2] * (15 - k) + (int64_t) (p & 0xff) * k + 7, 15);
+}
+
+/* The overlay's pixel (i, j) over screen pixel (x, y) of the line's d; *stores whether it shows. j counts the screen's
+   lines from the overlay's top, the source's row j >> y_shift of them. */
 static uint32_t
 ref_overlay_pixel(const gfx3d_overlay_t *o, int i, int j, int x, int y, uint32_t d, int *stores)
 {
     const gfx3d_surface_t *sf  = &o->source;
     const int              yuv = (sf->format == GFX3D_FMT_YUYV) || (sf->format == GFX3D_FMT_UYVY) || ref_planar(sf->format);
     const int64_t          k   = (int64_t) ((uint32_t) i >> o->hold_log2);
+    const int              row = (int) ((uint32_t) j >> o->y_shift);
     int                    ok  = 1;
     int                    u0  = ref_overlay_texel(&o->step_x, o->src_x, k);
-    int                    v0  = ref_overlay_texel(&o->step_y, o->src_y, j);
+    int                    v0  = ref_overlay_texel(&o->step_y, o->src_y, row);
     int64_t                yy;
     int64_t                uu;
     int64_t                vv;
@@ -8132,7 +8194,8 @@ ref_overlay_pixel(const gfx3d_overlay_t *o, int i, int j, int x, int y, uint32_t
         uint32_t  raw   = 0;
 
         for (int b = 0; b < bytes; b++)
-            raw |= (uint32_t) ref_scan_byte((int64_t) sf->buffer.offset + (int64_t) v0 * sf->buffer.pitch + (int64_t) u0 * bytes + b, &ok) << (8 * b);
+            raw |= (uint32_t) ref_wrapped_byte(sf->wrap, (int64_t) sf->buffer.offset + (int64_t) v0 * sf->buffer.pitch + (int64_t) u0 * bytes + b, &ok)
+                << (8 * b);
         out = gfx3d_unpack_color(sf->format, raw, NULL) & 0xffffff;
     } else {
         int      xt[2][2]; /* [channel is chroma][tap] */
@@ -8163,9 +8226,9 @@ ref_overlay_pixel(const gfx3d_overlay_t *o, int i, int j, int x, int y, uint32_t
             xt[1][1] = xt[0][1] >> 1;
         }
         if (o->filter_y) {
-            v1 = ref_overlay_next(&o->step_y, o->src_y, j);
-            vw = ref_overlay_weight(&o->step_y, j);
-            if (o->halves && ((ref_overlay_texel(&o->step_y, o->src_y, (int64_t) j + 1) - v0) >= 2))
+            v1 = ref_overlay_next(&o->step_y, o->src_y, row);
+            vw = ref_overlay_weight(&o->step_y, row);
+            if (o->halves && ((ref_overlay_texel(&o->step_y, o->src_y, (int64_t) row + 1) - v0) >= 2))
                 vw = 128;
         }
         for (int c = 0; c < 3; c++) {
@@ -8183,10 +8246,43 @@ ref_overlay_pixel(const gfx3d_overlay_t *o, int i, int j, int x, int y, uint32_t
             }
             val[c] = a;
         }
+        if (o->planar_steps && ref_planar(sf->format)) { /* each plane's nearest, at its own steps */
+            const int cy = ref_overlay_texel(&o->planar_y, o->chroma_src_y, row);
+
+            for (int c = 1; c < 3; c++)
+                val[c] = ref_wrapped_byte(sf->wrap,
+                                          (int64_t) o->chroma[c - 1].offset + (int64_t) cy * o->chroma[c - 1].pitch
+                                              + ref_overlay_texel(&o->planar_x[c - 1], o->chroma_src_x[c - 1], k),
+                                          &ok);
+        }
         yy = val[0];
         uu = val[1];
         vv = val[2];
-        if (o->controls.enable) {
+        if (o->gains.enable) {
+            const int64_t l = yy + o->gains.brightness;
+
+            yy = (l < 0) ? 0 : ((l > 255) ? 255 : l);
+            uu = 128 + ref_floor_div((uu - 128) * o->gains.u_gain, (int64_t) 1 << o->gains.shift);
+            vv = 128 + ref_floor_div((vv - 128) * o->gains.v_gain, (int64_t) 1 << o->gains.shift);
+        }
+        if (!o->controls.enable || o->gains.enable) {
+            if (o->subpicture.enable) {
+                int64_t c[3] = { yy, uu, vv };
+
+                ref_subpicture(&o->subpicture, (uint32_t) i, (uint32_t) j, c);
+                yy = c[0];
+                uu = c[1];
+                vv = c[2];
+            }
+            if (ref_matrix_zero(&o->yuv)) {
+                rgb[0] = 298 * (yy - 16) + 409 * (vv - 128) + 128;
+                rgb[1] = 298 * (yy - 16) - 100 * (uu - 128) - 208 * (vv - 128) + 128;
+                rgb[2] = 298 * (yy - 16) + 516 * (uu - 128) + 128;
+            } else {
+                for (int c = 0; c < 3; c++)
+                    rgb[c] = o->yuv.coef[c][0] * yy + o->yuv.coef[c][1] * uu + o->yuv.coef[c][2] * vv + o->yuv.offset[c];
+            }
+        } else {
             const int64_t cb = uu - 128;
             const int64_t cr = vv - 128;
 
@@ -8195,13 +8291,9 @@ ref_overlay_pixel(const gfx3d_overlay_t *o, int i, int j, int x, int y, uint32_t
             vv = ref_trunc(cr * o->controls.cosine + cb * o->controls.sine, 4096);
             for (int c = 0; c < 3; c++)
                 rgb[c] = o->yuv.coef[c][0] * yy + o->yuv.coef[c][1] * uu + o->yuv.coef[c][2] * vv + o->yuv.offset[c];
-        } else {
-            rgb[0] = 298 * (yy - 16) + 409 * (vv - 128) + 128;
-            rgb[1] = 298 * (yy - 16) - 100 * (uu - 128) - 208 * (vv - 128) + 128;
-            rgb[2] = 298 * (yy - 16) + 516 * (uu - 128) + 128;
         }
         for (int c = 0; c < 3; c++) {
-            const int64_t shift = o->controls.enable ? o->yuv.shift : 8;
+            const int64_t shift = ref_matrix_zero(&o->yuv) ? 8 : o->yuv.shift;
             const int64_t q     = (rgb[c] < 0) ? 0 : (rgb[c] >> shift);
 
             rgb[c] = (q > 255) ? 255 : q;
@@ -8213,15 +8305,14 @@ ref_overlay_pixel(const gfx3d_overlay_t *o, int i, int j, int x, int y, uint32_t
     if (o->keys.enable) {
         const gfx3d_overlay_keys_t *kk    = &o->keys;
         const int                   bytes = (int) gfx3d_bytes_per_pixel(kk->frame.format);
-        int64_t                     a     = (int64_t) kk->frame.buffer.offset + (int64_t) y * kk->frame.buffer.pitch + (int64_t) x * bytes;
+        int64_t                     a     = (int64_t) kk->frame.buffer.offset + (int64_t) (y + kk->frame_dy) * kk->frame.buffer.pitch
+            + (int64_t) (x + kk->frame_dx) * bytes;
         uint32_t                    raw   = 0;
         int                         in    = 1;
         int                         g;
 
-        if (kk->frame.wrap)
-            a &= SCAN - 1;
-        for (int b = 0; b < bytes; b++)
-            raw |= (uint32_t) ref_scan_byte(a + b, &in) << (8 * b);
+        for (int b = 0; b < bytes; b++) /* with wrap, each byte modulo the memory's size */
+            raw |= (uint32_t) ref_wrapped_byte(kk->frame.wrap, a + b, &in) << (8 * b);
         g = in && ref_key_matches(&kk->graphics, raw);
         if (!((kk->mix >> (g * 2 + ref_key_matches(&kk->video, out))) & 1))
             return d;
@@ -8313,6 +8404,134 @@ test_overlay_mach64_filter(void)
     CHECK(wrong == 0);
 }
 
+/* The ATI Rage 128's overlay through compose. A source reaching past the end of memory: with wrap 0 it reads
+   nothing there and shows nothing, as NVIDIA's overlays rely on; with wrap its bytes come from the start. Gains with
+   a negative U round down: (100 - 128) * 21 / 16 is -37, not -36. A subpicture of contrast 15 replaces the pixel,
+   one of 5 blends it, and the highlight's word takes over inside its rectangle. Doubled columns each show their
+   pixel. */
+static void
+test_compose_overlay_rage128(void)
+{
+    gfx3d_memory_t  scan_mem = { scan, SCAN };
+    gfx3d_overlay_t o;
+    uint32_t        line[8];
+
+    memset(&o, 0, sizeof(o));
+    memset(scan, 0, SCAN);
+    o.width                = 1;
+    o.height               = 1;
+    o.source.format        = GFX3D_FMT_YUYV;
+    o.source.buffer.offset = SCAN - 2; /* Y0 U at the end, Y1 V at the start */
+    o.source.buffer.pitch  = 64;
+    o.step_x               = (gfx3d_step_t) { 0, 1, 1, INT32_MAX, 0 };
+    o.step_y               = o.step_x;
+    scan[SCAN - 2]         = 100; /* Y */
+    scan[SCAN - 1]         = 100; /* U */
+    scan[1]                = 200; /* V */
+    for (int x = 0; x < 8; x++)
+        line[x] = 0x11000000;
+    gfx3d_compose_overlay(&scan_mem, &o, 0, line, 0, 8);
+    CHECK(line[0] == 0x11000000);
+    o.source.wrap = 1;
+    gfx3d_compose_overlay(&scan_mem, &o, 0, line, 0, 8);
+    CHECK(line[0] == 0x11d53229); /* (100, 100, 200) through BT.601: 213, 50, 41 */
+
+    /* (110, 91, 164) through BT.601: 167, 95, 35 */
+    o.gains = (gfx3d_video_gains_t) { 1, 10, 21, 8, 4 };
+    line[0] = 0x11000000;
+    gfx3d_compose_overlay(&scan_mem, &o, 0, line, 0, 8);
+    CHECK(line[0] == 0x11a75f23);
+
+    /* a grey source under a subpicture of class 1 pixels: entry 3 (Y 235), contrast 15, then 5; the highlight's word
+       inside its rectangle */
+    memset(&o.gains, 0, sizeof(o.gains));
+    scan[SCAN - 2] = scan[SCAN - 1] = scan[1] = 128;
+    o.subpicture.enable                       = 1;
+    o.subpicture.pixels.offset                = 0x100;
+    o.subpicture.pixels.pitch                 = 16;
+    o.subpicture.right                        = 15;
+    o.subpicture.bottom                       = 15;
+    o.subpicture.x_step                       = 1 << 16;
+    o.subpicture.y_step                       = 1 << 16;
+    o.subpicture.palette[3]                   = 0xeb8080;
+    o.subpicture.color_contrast               = (3u << 20) | (15u << 4); /* class 1: entry 3, contrast 15 */
+    scan[0x100]                               = 1;                       /* pixel 0: class 1 */
+    line[0]                                   = 0x11000000;
+    gfx3d_compose_overlay(&scan_mem, &o, 0, line, 0, 8);
+    CHECK(line[0] == 0x11ffffff);
+    o.subpicture.color_contrast = (3u << 20) | (5u << 4); /* Y (128 * 10 + 235 * 5 + 7) / 15 = 164, grey 172 */
+    line[0]                     = 0x11000000;
+    gfx3d_compose_overlay(&scan_mem, &o, 0, line, 0, 8);
+    CHECK(line[0] == 0x11acacac);
+    o.subpicture.highlight = (3u << 20) | (15u << 4);
+    o.subpicture.hl_right  = 2;
+    o.subpicture.hl_bottom = 2;
+    line[0]                = 0x11000000;
+    gfx3d_compose_overlay(&scan_mem, &o, 0, line, 0, 8);
+    CHECK(line[0] == 0x11ffffff);
+
+    /* doubled: one pixel over columns 2 and 3 */
+    memset(&o.subpicture, 0, sizeof(o.subpicture));
+    o.x       = 1;
+    o.x_shift = 1;
+    for (int x = 0; x < 8; x++)
+        line[x] = 0x11000000;
+    gfx3d_compose_overlay(&scan_mem, &o, 0, line, 0, 8);
+    CHECK(line[1] == 0x11000000 && line[2] == 0x11828282 && line[3] == 0x11828282 && line[4] == 0x11000000);
+
+    /* the graphics key reads frame pixel (x + frame_dx, y + frame_dy): only there does the key byte match */
+    o.x_shift                  = 0;
+    o.x                        = 0;
+    o.y                        = 5;
+    o.keys.enable              = 1;
+    o.keys.frame.format        = GFX3D_FMT_CI8;
+    o.keys.frame.buffer.offset = 0x200;
+    o.keys.frame.buffer.pitch  = 16;
+    o.keys.graphics.mode       = GFX3D_KEY_EQUAL;
+    o.keys.graphics.mask       = 0xff;
+    o.keys.graphics.key        = 0x5a;
+    o.keys.mix                 = 0xc; /* where the graphics key matched */
+    o.keys.frame_dx            = 3;
+    o.keys.frame_dy            = -2;
+    scan[0x200 + 3 * 16 + 3]   = 0x5a; /* frame pixel (3, 3), screen pixel (0, 5) */
+    line[0]                    = 0x11000000;
+    gfx3d_compose_overlay(&scan_mem, &o, 5, line, 0, 8);
+    CHECK(line[0] == 0x11828282);
+    o.keys.frame_dx = 2;
+    line[0]         = 0x11000000;
+    gfx3d_compose_overlay(&scan_mem, &o, 5, line, 0, 8);
+    CHECK(line[0] == 0x11000000);
+    o.keys.frame_dx = 3;
+    o.keys.frame_dy = -1;
+    gfx3d_compose_overlay(&scan_mem, &o, 5, line, 0, 8);
+    CHECK(line[0] == 0x11000000);
+
+    /* a frame pixel crossing the end of memory: with wrap its last bytes come from the start, without it no key
+       matches there */
+    o.source.buffer.offset     = 0x800;
+    scan[0x800]                = 128;
+    scan[0x801]                = 128;
+    scan[0x803]                = 128;
+    o.keys.frame.format        = GFX3D_FMT_ARGB8888;
+    o.keys.frame.buffer.offset = SCAN - 2;
+    o.keys.frame.buffer.pitch  = 0;
+    o.keys.frame.wrap          = 1;
+    o.keys.frame_dx            = 0;
+    o.keys.frame_dy            = 0;
+    o.keys.graphics.key        = 0x7f112233;
+    o.keys.graphics.mask       = 0xffffffff;
+    scan[SCAN - 2]             = 0x33;
+    scan[SCAN - 1]             = 0x22;
+    scan[0]                    = 0x11;
+    scan[1]                    = 0x7f;
+    gfx3d_compose_overlay(&scan_mem, &o, 5, line, 0, 8);
+    CHECK(line[0] == 0x11828282);
+    o.keys.frame.wrap = 0;
+    line[0]           = 0x11000000;
+    gfx3d_compose_overlay(&scan_mem, &o, 5, line, 0, 8);
+    CHECK(line[0] == 0x11000000);
+}
+
 /* A step of an overlay's axis: 16.16 or of a random denominator, held at times. */
 static void
 random_overlay_step(gfx3d_step_t *s, int limit)
@@ -8336,12 +8555,14 @@ test_compose_overlay(void)
     uint32_t                    line[SCAN_LINE];
     uint32_t                    expected[SCAN_LINE];
 
-    for (int n = 0; n < 6000; n++) {
-        gfx3d_overlay_t o;
-        const int       left  = scan_range(-SCAN_EDGE, 1);
-        const int       right = scan_range(left, SCAN_LINE - SCAN_EDGE);
-        const int       added = n >= 3000; /* the cases before keep every field gfx3d.h added for the ATI Mach64 zero */
-        int             y;
+    for (int n = 0; n < 9000; n++) {
+        gfx3d_overlay_t    o;
+        const int          added = n >= 3000; /* the cases before keep every field gfx3d.h added for the ATI Mach64 zero */
+        const int          r128  = n >= 6000; /* and those before keep the ATI Rage 128's zero */
+        const unsigned int s     = r128 ? (unsigned int) (scan_next() % 2) : 0;
+        const int          left  = scan_range(-(SCAN_EDGE >> s), 1);
+        const int          right = scan_range(left, (SCAN_LINE - SCAN_EDGE) >> s);
+        int                y;
 
         memset(&o, 0, sizeof(o));
         for (size_t i = 0; i < SCAN; i++)
@@ -8419,6 +8640,53 @@ test_compose_overlay(void)
             o.keys.video.mask          = (scan_next() % 2) ? 0xffffff : 0x808080;
             o.keys.video.key           = scan_next() & 0x808080;
             o.keys.mix                 = (uint8_t) (scan_next() & 15);
+            o.keys.frame_dx            = r128 ? scan_range(-8, 8) : 0;
+            o.keys.frame_dy            = r128 ? scan_range(-8, 8) : 0;
+        }
+        if (r128) {
+            o.x_shift     = s;
+            o.y_shift     = scan_next() % 2;
+            o.source.wrap = scan_next() % 2;
+            if (ref_planar(o.source.format) && (scan_next() % 2)) {
+                o.planar_steps = 1;
+                for (int c = 0; c < 2; c++) {
+                    o.chroma_src_x[c] = scan_range(0, 8);
+                    random_overlay_step(&o.planar_x[c], scan_range(0, 50));
+                }
+                o.chroma_src_y = scan_range(0, 8);
+                random_overlay_step(&o.planar_y, scan_range(0, 50));
+            }
+            if (scan_next() % 2) {
+                o.gains.enable     = 1;
+                o.gains.brightness = scan_range(-64, 64);
+                o.gains.u_gain     = scan_range(0, 32);
+                o.gains.v_gain     = scan_range(0, 32);
+                o.gains.shift      = 4;
+            }
+            if (scan_next() % 2) {
+                gfx3d_subpicture_t *sp = &o.subpicture;
+
+                sp->enable         = 1;
+                sp->pixels.offset  = (uint32_t) scan_range(0, SCAN);
+                sp->pixels.pitch   = (uint32_t) scan_range(1, 64);
+                sp->wrap           = scan_next() % 2;
+                sp->x_phase        = scan_next() % (16u << 16);
+                sp->x_step         = (uint32_t) scan_range(1 << 14, 1 << 17);
+                sp->y_phase        = scan_next() % (16u << 16);
+                sp->y_step         = (uint32_t) scan_range(1 << 14, 1 << 17);
+                sp->left           = scan_range(0, 20);
+                sp->right          = sp->left + scan_range(-2, 60);
+                sp->top            = scan_range(0, 20);
+                sp->bottom         = sp->top + scan_range(-2, 60);
+                sp->color_contrast = scan_next();
+                sp->highlight      = scan_next();
+                sp->hl_left        = scan_range(0, 40);
+                sp->hl_right       = sp->hl_left + scan_range(-4, 30);
+                sp->hl_top         = scan_range(0, 40);
+                sp->hl_bottom      = sp->hl_top + scan_range(-4, 30);
+                for (int e = 0; e < 16; e++)
+                    sp->palette[e] = scan_next() & 0xffffff;
+            }
         }
         memcpy(expected, line, sizeof(line));
         for (int x = left; x < right; x++) {
@@ -8426,12 +8694,14 @@ test_compose_overlay(void)
             const int j = y - o.y;
             int       stores;
 
-            if ((i >= 0) && (i < (int) o.width) && (j >= 0) && (j < (int) o.height)) {
-                const uint32_t p = ref_overlay_pixel(&o, i, j, x, y, line[x + SCAN_EDGE], &stores);
+            if ((i >= 0) && (i < (int) o.width) && (j >= 0) && (j < (int) o.height))
+                for (int c = 0; c < (1 << o.x_shift); c++) {
+                    const int      col = x * (1 << o.x_shift) + c + SCAN_EDGE;
+                    const uint32_t p   = ref_overlay_pixel(&o, i, j, x, y, line[col], &stores);
 
-                if (stores)
-                    expected[x + SCAN_EDGE] = p;
-            }
+                    if (stores)
+                        expected[col] = p;
+                }
         }
         gfx3d_compose_overlay(&scan_mem, &o, y, line + SCAN_EDGE, left, right);
         if (memcmp(line, expected, sizeof(line))) {
@@ -8485,6 +8755,7 @@ main(void)
     test_cursor_inverts_and_repeats();
     test_cursor_pairs();
     test_compose_overlay();
+    test_compose_overlay_rage128();
     test_overlay_mach64_filter();
     test_point();
     test_color_op_and_texel_offset();
