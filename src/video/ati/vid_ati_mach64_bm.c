@@ -269,22 +269,25 @@ mach64_ragepro_gui_master(mach64_t *mach64)
     mach64_ragepro_bm_eol(mach64);
 }
 
-/*
- * The current descriptor's block between the frame buffer and system
- * memory, to the host or from it. The source's low two address bits give
- * the alignment.
- */
+static void
+bm_access(void *priv, uint32_t addr, uint32_t size)
+{
+    mach64_vram_access((mach64_t *) priv, addr, size);
+}
+
+static void
+bm_written(void *priv, uint32_t addr, uint32_t size)
+{
+    mach64_vram_written((mach64_t *) priv, addr, size);
+}
+
+/* The current descriptor's block between the frame buffer and system memory, to the host or from it. */
 static void
 mach64_ragepro_bm_copy(mach64_t *mach64, int to_host)
 {
-    svga_t  *svga  = &mach64->svga;
-    uint32_t count = mach64_ragepro_bm_count(mach64->rp.command);
-    uint32_t fb    = mach64->rp.frame_buf_offset & 0x00ffffff;
-    uint32_t sys   = mach64->rp.system_mem_addr;
-    uint8_t  buf[4096];
+    const ati_bm_t bm = { &mach64->svga, mach64->vram_mask, mach64, bm_access, bm_written, NULL };
+    const uint32_t fb = mach64->rp.frame_buf_offset & 0x00ffffff;
 
-    if (!count)
-        return;
     /* The framebuffer aperture includes the register window. ATIMIAAE
        submits its authentication packets with BUS_MASTER_OP=1, not 3:
        copying those bytes into backing VRAM loses the register writes. */
@@ -292,21 +295,8 @@ mach64_ragepro_bm_copy(mach64_t *mach64, int to_host)
         mach64_ragepro_bm_register_transfer(mach64);
         return;
     }
-    if (to_host) {
-        sys = (sys & ~3) | (fb & 3);
-        mach64_vram_access(mach64, fb, count);
-        for (uint32_t i = 0; i < count; i++)
-            buf[i] = svga->vram[(fb + i) & mach64->vram_mask];
-        dma_bm_write(sys, buf, count, 1);
-    } else {
-        fb = (fb & ~3) | (sys & 3);
-        dma_bm_read(sys, buf, count, 1);
-        mach64_vram_access(mach64, fb, count);
-        for (uint32_t i = 0; i < count; i++)
-            svga->vram[(fb + i) & mach64->vram_mask] = buf[i];
-        ati_mark_changed(svga, mach64->vram_mask, fb, count);
-        mach64_vram_written(mach64, fb, count);
-    }
+    ati_bm_move(&bm, !to_host, fb, mach64->rp.system_mem_addr, mach64_ragepro_bm_count(mach64->rp.command),
+                !!(mach64->rp.command & BM_CMD_HOLD_OFFSET));
 }
 
 /*

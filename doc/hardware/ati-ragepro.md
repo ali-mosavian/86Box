@@ -32,6 +32,11 @@ alpha's top bit pick the blend's source alpha: 00h when it is 0, the
 interpolated alpha when it is 1 (RRG-G03300 5-18). Setting it together
 with TEX_AMASK_AEN is invalid, and the mask then applies alone.
 
+The bus master's FRAME_OFFSET_HOLD (BM_COMMAND bit 30) holds the frame
+buffer offset on a copy too, not only on register runs: each dword goes
+to, or comes from, the same four bytes (PRG-215R3 8.10.2, RRG-G03300
+6-12). The move is shared with the Rage 128 (vid_ati_bm.c).
+
 ## Triangle states without a measurement
 
 No driver trace or card capture shows these. What the emulator does, and

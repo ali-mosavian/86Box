@@ -238,6 +238,18 @@ system_transfers(mach64_t *m)
     mach64_ragepro_blk1_write(m, RP1_BM_SYSTEM_TABLE, 0x100, 4);
     CHECK(!memcmp(m->svga.vram + 0xfffc, test_ram + 0x1000, 4));
     CHECK(!memcmp(m->svga.vram, test_ram + 0x1004, 4));
+
+    /* FRAME_OFFSET_HOLD holds the frame buffer offset on a copy too (PRG-215R3 8.10.2): each dword goes to the same four
+       bytes, and the last stays; to the host, the same four bytes go to each dword. */
+    for (unsigned i = 0; i < 12; i++)
+        test_ram[0x1000 + i] = (uint8_t) (i * 7 + 1);
+    memset(m->svga.vram + 0x3000, 0, 16);
+    descriptor(0x100, 0x3000, 0x1000, BM_CMD_HOLD_OFFSET | BM_CMD_EOL | 12);
+    mach64_ragepro_blk1_write(m, RP1_BM_SYSTEM_TABLE, 0x100, 4);
+    CHECK(!memcmp(m->svga.vram + 0x3000, test_ram + 0x1008, 4) && !m->svga.vram[0x3004]);
+    descriptor(0x100, 0x3000, 0x1100, BM_CMD_HOLD_OFFSET | BM_CMD_EOL | 8);
+    mach64_ragepro_blk1_write(m, RP1_BM_SYSTEM_TABLE, 0x101, 4);
+    CHECK(!memcmp(test_ram + 0x1100, test_ram + 0x1008, 4) && !memcmp(test_ram + 0x1104, test_ram + 0x1008, 4));
 }
 
 static void

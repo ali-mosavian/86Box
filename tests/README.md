@@ -131,6 +131,8 @@ Build `mach64_accel_tests` and `mach64_3d_tests` with `BUILD_TESTING=ON`, then r
 
 `video/ati/vid_ati_lane_test.c` (`ATI.Lane`) checks the gfx3d lane both chips draw through: its span compiler switch, its open and close, and the display pages a write marks, one that wraps past the end of video memory among them.
 
+`video/ati/vid_ati_bm_test.c` (`ATI.BusMaster`) checks the bus master descriptor move both chips share: both directions, the source's byte offset, FRAME_OFFSET_HOLD, a run that wraps past the end of video memory, moves longer than its bounce buffer, the end of system memory, and what the chip is told and the display marked.
+
 # 3dfx Voodoo LOD log2
 
 Build `voodoo_lod_log2_tests` with `BUILD_TESTING=ON`, then run

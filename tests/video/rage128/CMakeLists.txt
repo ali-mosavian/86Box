@@ -37,6 +37,7 @@ set(R128_DEVICE_SOURCES
     ${R128_SRC}/video/ati/vid_ati_rage128_raster.c
     ${R128_SRC}/video/ati/vid_ati_rage128_mem.c
     ${R128_SRC}/video/ati/vid_ati_rage128_gfx3d.c
+    ${R128_SRC}/video/ati/vid_ati_bm.c
     ${R128_SRC}/video/ati/vid_ati_idct.c
     ${R128_SRC}/video/ati/vid_ati_lane.c
     ${R128_SRC}/video/ati/vid_ati_vram.c
