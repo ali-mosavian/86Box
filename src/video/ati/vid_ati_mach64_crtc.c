@@ -25,36 +25,40 @@
 /* CRTC_PIX_WIDTH 4 bpp (CRTC_GEN_CNTL bits 10:8): two pixels in each byte,
    the high nibble first, or the low one first when CRTC_BYTE_PIX_ORDER
    (bit 11) is set (RRG 3-20). The accelerator CRTC reads memory linearly;
-   the VGA planar shifter takes no part. */
+   the VGA planar shifter takes no part. gfx3d draws the line as an I4
+   frame, through a palette whose entry n is the DAC's entry for n under
+   DAC_MASK. */
 static void
 mach64_render_4bpp(svga_t *svga)
 {
-    const mach64_t *mach64   = (mach64_t *) svga->priv;
-    const int       lo_first = !!(mach64->crtc_gen_cntl & (1 << 11));
-    uint32_t       *p;
+    mach64_t      *mach64 = (mach64_t *) svga->priv;
+    const int      y      = svga->displine + svga->y_add;
+    const uint32_t count  = ((uint32_t) svga->hdisp + 1) & ~1u; /* whole bytes */
+    uint32_t       palette[256];                                /* an I4 frame reads entries 0 to 15 */
+    gfx3d_frame_t  f;
 
-    if (((svga->displine + svga->y_add) < 0) ||
-        (svga->monitor->target_buffer == NULL) ||
-        (svga->monitor->target_buffer->line[svga->displine + svga->y_add] == NULL))
+    if ((y < 0) || (svga->monitor->target_buffer == NULL) || (svga->monitor->target_buffer->line[y] == NULL))
         return;
 
     if (!svga->changedvram[svga->memaddr >> 12] && !svga->changedvram[(svga->memaddr >> 12) + 1] && !svga->fullchange)
         return;
 
-    p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
-
     if (svga->firstline_draw == 2000)
         svga->firstline_draw = svga->displine;
     svga->lastline_draw = svga->displine;
 
-    for (int x = 0; x < svga->hdisp; x += 2) {
-        uint8_t dat = svga->vram[svga->memaddr & svga->vram_display_mask];
-
-        p[x]     = svga->map8[(lo_first ? (dat & 0x0f) : (dat >> 4)) & svga->dac_mask];
-        p[x + 1] = svga->map8[(lo_first ? (dat >> 4) : (dat & 0x0f)) & svga->dac_mask];
-        svga->memaddr++;
-    }
-    svga->memaddr &= svga->vram_display_mask;
+    for (uint32_t n = 0; n < 16; n++)
+        palette[n] = svga->map8[n & svga->dac_mask];
+    memset(&f, 0, sizeof(f));
+    f.width                = count;
+    f.height               = 1;
+    f.source.format        = GFX3D_FMT_I4;
+    f.source.wrap          = 1;
+    f.source.lsb_first     = !!(mach64->crtc_gen_cntl & (1 << 11));
+    f.source.buffer.offset = svga->memaddr & svga->vram_display_mask;
+    f.palette              = palette;
+    mach64_gfx3d_compose_frame(mach64->gfx3d, &f, 0, &svga->monitor->target_buffer->line[y][svga->x_add], 0, (int) count);
+    svga->memaddr = (svga->memaddr + count / 2) & svga->vram_display_mask;
 }
 
 /* The accelerator CRTC's border (RRG 3-72 to 3-74): OVR_WID_LEFT (3:0)

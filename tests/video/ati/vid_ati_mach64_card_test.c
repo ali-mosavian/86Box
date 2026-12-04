@@ -820,6 +820,63 @@ reset_timing_tests(void)
     mach64ragepro_device.close(mach64);
 }
 
+/* A 4 bpp line of the accelerator CRTC (CRTC_PIX_WIDTH 1, RRG 3-20): two pixels a byte, the high nibble first, or the
+   low one with CRTC_BYTE_PIX_ORDER (CRTC_GEN_CNTL 11), each through the palette entry DAC_MASK leaves of it; a line
+   of H_DISP 7, 64 pixels, steps 32 bytes. */
+static void
+scanout_4bpp_tests(void)
+{
+    static const struct {
+        uint32_t order;
+        uint8_t  mask;
+        uint8_t  want[4]; /* the palette entries of pixels 0 to 3 */
+    } legs[] = {
+        { 0,        0xff, { 0x1, 0xc, 0x9, 0xa } },
+        { 1u << 11, 0xff, { 0xc, 0x1, 0xa, 0x9 } },
+        { 0,        0x07, { 0x1, 0x4, 0x1, 0x2 } }
+    };
+    static uint32_t pixels[2048];
+    static bitmap_t bitmap;
+
+    for (size_t i = 0; i < (sizeof(legs) / sizeof(legs[0])); i++) {
+        mach64_t *mach64;
+        svga_t   *svga;
+        int       wrong = 0;
+
+        memset(&card_host, 0, sizeof(card_host));
+        card_host.board           = &mach64vt_device;
+        mach64                    = mach64vt_device.init(&mach64vt_device);
+        svga                      = &mach64->svga;
+        mach64->crtc_gen_cntl     = CRTC_ENABLE | (3u << 24) | (BPP_4 << 8) | legs[i].order;
+        mach64->crtc_h_total_disp = (7u << 16) | 20u;
+        mach64_recalctimings(svga);
+        for (int n = 0; n < 16; n++)
+            svga->pallook[n] = 0xff000000u | (uint32_t) (n * 0x0a0b0c); /* no I4 grey */
+        svga->map8                = svga->pallook;
+        svga->dac_mask            = legs[i].mask;
+        svga->vram[0x100]         = 0x1c;
+        svga->vram[0x101]         = 0x9a;
+        bitmap.line[0]            = pixels;
+        monitors[0].target_buffer = &bitmap;
+        svga->displine            = 0;
+        svga->y_add = svga->x_add = 0;
+        svga->fullchange          = 1;
+        svga->memaddr             = 0x100;
+        for (int x = 0; x < 2048; x++)
+            pixels[x] = 0x5a5a5a5au;
+        svga->render(svga);
+        for (int x = 0; x < 4; x++)
+            wrong += pixels[x] != svga->pallook[legs[i].want[x]];
+        wrong += (pixels[4] != svga->pallook[0]) + (pixels[63] != svga->pallook[0]) + (pixels[64] != 0x5a5a5a5au);
+        if (wrong || (svga->memaddr != 0x120)) {
+            printf("FAIL 4 bpp leg %zu: %d pixels wrong (%08x %08x %08x %08x), memaddr %x\n", i, wrong, pixels[0],
+                   pixels[1], pixels[2], pixels[3], svga->memaddr);
+            failures++;
+        }
+        mach64vt_device.close(mach64);
+    }
+}
+
 /* Every board with a 3D engine compiles its triangle pipeline's spans by default, where gfx3d compiles them at all. */
 static void
 recompiler_tests(void)
@@ -871,6 +928,7 @@ main(int argc, char **argv)
     genena_tests();
     reset_timing_tests();
     recompiler_tests();
+    scanout_4bpp_tests();
     printf("Mach64 card: %s\n", failures ? "checks failed" : "all checks passed");
     return failures ? 1 : 0;
 }

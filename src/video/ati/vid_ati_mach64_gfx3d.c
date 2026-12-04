@@ -245,6 +245,12 @@ mach64_gfx3d_blit_line(mach64_gfx3d_t *g, const gfx3d_blit_t *op, const gfx3d_li
 }
 
 void
+mach64_gfx3d_compose_frame(mach64_gfx3d_t *g, const gfx3d_frame_t *frame, int y, uint32_t *line, int left, int right)
+{
+    gfx3d_compose_frame(&g->lane.vram, frame, y, line, left, right);
+}
+
+void
 mach64_gfx3d_compose_overlay(mach64_gfx3d_t *g, const gfx3d_overlay_t *overlay, int y, uint32_t *line, int left, int right)
 {
     gfx3d_compose_overlay(&g->lane.vram, overlay, y, line, left, right);
