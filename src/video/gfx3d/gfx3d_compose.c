@@ -93,7 +93,11 @@ gfx3d_compose_cursor(const gfx3d_memory_t *mem, const gfx3d_cursor_t *cursor, in
     if ((j < 0) || (j >= cursor->height) || !columns(cursor->x, cursor->width, left, right, &x0, &x1))
         return;
     for (int x = x0; x < x1; x++)
-        line[x] = cursor_pixel(src, cursor, x - cursor->x, (int) j, line[x]);
+        for (int k = 0; k < (1 << cursor->x_shift); k++) {
+            const int column = x * (1 << cursor->x_shift) + k;
+
+            line[column] = cursor_pixel(src, cursor, x - cursor->x, (int) j, line[column]);
+        }
 }
 
 /* Whether a key matches the line's pixel d, as a blit's destination key; OFF matches every pixel. */
