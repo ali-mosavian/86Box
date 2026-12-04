@@ -2014,11 +2014,11 @@ begin(gpu_t *v, const gfx3d_state_t *st, const rect_t *reach)
         || !dither_drawable(st) || !combiner_drawable(st)
         || !textures_samplable(st) || st->color_buffer.memory || (uses_depth && st->depth_buffer.memory)
         || !pages_hold(&v->mem, &ctarget) || (uses_depth && !pages_hold(&v->mem, &dtarget))
-        || gfx3d_format_ten_bits(st->color_format))
+        || gfx3d_format_ten_bits(st->color_format) || st->color_buffer.log2_interleave || (uses_depth && st->depth_buffer.log2_interleave))
         /* no stencil that would run in both of a split alpha's draws or that its words do not hold apart, fog
            table, alpha planes read or tested, destination key, constant colour, blend rounding its sum once, dither or
-           combiner the shader has not, nearest keys, split chains, buffers outside video memory, pixels across pages, or
-           a target of 10 bits a channel, whose low bits software clears */
+           combiner the shader has not, nearest keys, split chains, buffers outside video memory, pixels across pages, a
+           target of 10 bits a channel, whose low bits software clears, or buffers of every other row */
         return PATH_REFUSED;
 
     /* colour and depth in the same bytes interleave pixel by pixel, which no device draws */
@@ -2471,7 +2471,8 @@ gpu_fill(void *priv, const gfx3d_fill_t *fill)
 
         if (!s->in_use || rect_empty(&s->valid) || !span_overlaps(&ss, &span))
             continue;
-        if (copy || !gfx3d_same_buffer(&s->buffer, &fill->buffer) || (s->bytes != fill->bytes) || !holds_exactly(s, fill->value))
+        if (copy || fill->buffer.log2_interleave || !gfx3d_same_buffer(&s->buffer, &fill->buffer) || (s->bytes != fill->bytes)
+            || !holds_exactly(s, fill->value))
             return 0;
         copy = s;
     }

@@ -48,6 +48,9 @@ Paths are under `src/video/gfx3d/` unless they say otherwise.
   sets what its registers say.
 - A buffer or texture names its layout: rows, tiles or a Morton order. One outside video memory names its own
   `gfx3d_memory_t`.
+- A buffer in rows or tiles may hold every 2^n-th row alone (`log2_interleave`, `phase`), as each card of a Voodoo 2
+  SLI pair does. Draws and fills leave out the rows it does not hold; dither and stipple still read the screen's row.
+  A host GPU refuses such draws.
 
 ## A pixel
 
@@ -71,8 +74,8 @@ Paths are under `src/video/gfx3d/` unless they say otherwise.
 
 ![Where pixels live](img/memory.svg)
 
-- **Software** draws in place. With threads, row y is worker y % n's, so no pixel needs a lock and the bytes match
-  one thread's. A draw that reads what the batch writes waits for the batch.
+- **Software** draws in place. With threads, row y is worker y % n's (of an interleaved buffer, its own row's), so
+  no pixel needs a lock and the bytes match one thread's. A draw that reads what the batch writes waits for the batch.
 - **A host GPU** keeps copies of the colour and depth that a batch's draws reach within their clip. A copy with
   nothing drawn uploads the rows that changed since its snapshot. A synchronize writes back the rectangle drawn since
   the last one: colour through its written mask, depth whole. A texture is decoded once and checked against the bytes

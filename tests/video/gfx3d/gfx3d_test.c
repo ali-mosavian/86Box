@@ -1191,7 +1191,7 @@ test_paged_memory(void)
 /* A memory with written is told of every byte drawing changes, at the offsets its pages put them, a page at a time,
    on the thread that draws: on the interpreter, in compiled spans, and on four worker threads, whose batch tells
    when it is drawn, a stencil it writes without a depth too, and the bytes of each draw apart from another's far off,
-   not everything between them. */
+   not everything between them; of buffers of every other row, the rows they hold alone. */
 static void
 test_memory_written(void)
 {
@@ -1205,7 +1205,7 @@ test_memory_written(void)
     uint32_t       seed = 4;
 
     on_test_thread = 1;
-    for (int mode = 0; mode < 5; mode++) {
+    for (int mode = 0; mode < 6; mode++) {
         gfx3d_compiled_t code = { NULL, 0 };
         gfx3d_batch_t   *batch;
 
@@ -1227,6 +1227,11 @@ test_memory_written(void)
             st.stencil_ref        = 0x5a;
             st.stencil_write_mask = 0xff;
             st.stencil_pass       = GFX3D_STENCIL_REPLACE;
+        }
+        if (mode == 5) {
+            /* 64 rows of the screen, the odd ones, in 32 rows of each buffer */
+            st.color_buffer.log2_interleave = st.depth_buffer.log2_interleave = 1;
+            st.color_buffer.phase = st.depth_buffer.phase = 1;
         }
         code.fn = ((mode == 1) && jit) ? gfx3d_jit_span(jit, &st) : NULL;
         memcpy(before, paged_ram, sizeof(before));
@@ -1261,6 +1266,12 @@ test_memory_written(void)
         for (uint32_t a = 30 * 128; (mode == 4) && (a < (31 * 128)); a++)
             if (covered[paged_table[a >> PAGED_LOG2] + (a & ((1u << PAGED_LOG2) - 1))]) {
                 CHECK(!"bytes between two draws were told");
+                break;
+            }
+        /* nor the colour past the 32 rows a buffer of every other row holds */
+        for (uint32_t a = 32 * 128; (mode == 5) && (a < (64 * 128)); a++)
+            if (covered[paged_table[a >> PAGED_LOG2] + (a & ((1u << PAGED_LOG2) - 1))]) {
+                CHECK(!"rows a buffer does not hold were told");
                 break;
             }
     }
@@ -2665,6 +2676,16 @@ random_tiles(uint32_t *seed, gfx3d_buffer_t *b)
     b->pitch <<= b->log2_tile_height;
 }
 
+/* Colour and depth buffers of every other row or every fourth, alike, a quarter of the time. */
+static void
+random_interleave(uint32_t *seed, gfx3d_state_t *st)
+{
+    if (next_random(seed) % 4)
+        return;
+    st->color_buffer.log2_interleave = st->depth_buffer.log2_interleave = 1 + next_random(seed) % 2;
+    st->color_buffer.phase = st->depth_buffer.phase = next_random(seed) % (1u << st->color_buffer.log2_interleave);
+}
+
 /* A random unit: one that takes first as it is, weighs first by second, blends from second to first by a stage's
    fraction of a level, as units of stages and colour units are used, or random parts; with a random flip. */
 static gfx3d_unit_t
@@ -2980,6 +3001,7 @@ test_jit_host_matches_interpreter(void)
         st.diffuse_texel       = (next_random(&seed) % 4) == 0;
         random_tiles(&seed, &st.color_buffer);
         random_tiles(&seed, &st.depth_buffer);
+        random_interleave(&seed, &st);
         for (unsigned int i = 0, at = 2 * COMPILED_BUFFER; i < st.textures; i++)
             at = random_texture(&seed, &st.texture[i], at, compiled_palette, &own);
         st.combine = next_random(&seed) & 1;
@@ -6737,6 +6759,236 @@ random_fixed(uint32_t *seed)
     return f;
 }
 
+/* Two buffers of every other row side by side in memory, as the two cards of a pair keep their rows: the same
+   triangles drawn into each through the software renderer, on one thread and four, a fill among them, store what the
+   interpreter stores. */
+static void
+test_renderer_interleaved(void)
+{
+    static uint8_t expected[sizeof(vram)];
+    gfx3d_vertex_t v[16][3];
+    gfx3d_state_t  st[2];
+    gfx3d_fill_t   fill;
+    uint32_t       seed = 0x2468ace;
+
+    for (int p = 0; p < 2; p++) {
+        state_rgb565(&st[p]);
+        st[p].gouraud     = 1;
+        st[p].depth_test  = 1;
+        st[p].depth_write = 1;
+        st[p].depth_func  = GFX3D_CMP_LESS;
+        st[p].color_buffer.offset += (uint32_t) p * PITCH * HEIGHT / 2;
+        st[p].depth_buffer.offset += (uint32_t) p * PITCH * HEIGHT / 2;
+        st[p].color_buffer.log2_interleave = st[p].depth_buffer.log2_interleave = 1;
+        st[p].color_buffer.phase = st[p].depth_buffer.phase = (unsigned int) p;
+    }
+    for (int i = 0; i < 16; i++)
+        for (int k = 0; k < 3; k++) {
+            v[i][k]        = vertex((float) (next_random(&seed) % 40) - 4.0f, (float) (next_random(&seed) % 40) - 4.0f,
+                                    (float) (next_random(&seed) % 1000) / 1000.0f, next_random(&seed));
+            v[i][k].attr.r = (float) (next_random(&seed) % 256);
+        }
+    memset(&fill, 0, sizeof(fill));
+    fill.buffer = st[1].color_buffer;
+    fill.bytes  = 2;
+    fill.left   = 3;
+    fill.top    = 5;
+    fill.right  = 27;
+    fill.bottom = 22;
+    fill.value  = 0x5a5a;
+
+    memset(vram, 0x33, sizeof(vram));
+    for (int i = 0; i < 16; i++) {
+        if (i == 8)
+            gfx3d_fill_memory(&mem, &fill);
+        for (int p = 0; p < 2; p++)
+            gfx3d_draw_triangle(&mem, &st[p], &v[i][0], &v[i][1], &v[i][2], 0.5f);
+    }
+    memcpy(expected, vram, sizeof(vram));
+    for (int threads = 1; threads <= 4; threads += 3) {
+        gfx3d_renderer_t *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+
+        CHECK(renderer != NULL);
+        if (!renderer)
+            return;
+        gfx3d_renderer_set_threads(renderer, threads);
+        memset(vram, 0x33, sizeof(vram));
+        for (int i = 0; i < 16; i++) {
+            if (i == 8)
+                gfx3d_fill(renderer, &fill);
+            for (int p = 0; p < 2; p++)
+                gfx3d_draw(renderer, &st[p], &v[i][0], &v[i][1], &v[i][2], 0.5f);
+        }
+        gfx3d_synchronize(renderer);
+        CHECK(!memcmp(vram, expected, sizeof(vram)));
+        gfx3d_renderer_close(renderer);
+    }
+}
+
+/* Draws a draw of kind (0 triangle, 1 line, 2 wide line, 3 spans, 4 fill) of st into mem; returns the pixels it
+   counts, a fill's 0. */
+static unsigned int
+interleave_draw(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int kind, const gfx3d_vertex_t v[3],
+                const gfx3d_fixed_span_t *spans, unsigned int count, uint32_t value)
+{
+    gfx3d_fill_t fill;
+
+    switch (kind) {
+        case 0:
+            return gfx3d_draw_triangle(mem, st, &v[0], &v[1], &v[2], 0.5f);
+        case 1:
+            return gfx3d_draw_line(mem, st, &v[0], &v[1], 1, 0.5f);
+        case 2:
+            return gfx3d_draw_wide_line(mem, st, &v[0], &v[1], 3.0f, 0.5f);
+        case 3:
+            return gfx3d_draw_fixed_spans(mem, st, spans, count, NULL);
+        default:
+            memset(&fill, 0, sizeof(fill));
+            fill.buffer = st->color_buffer;
+            fill.bytes  = 2;
+            fill.left   = (int) (value % 9);
+            fill.top    = (int) ((value >> 4) % 9);
+            fill.right  = fill.left + 3 + (int) ((value >> 8) % 20);
+            fill.bottom = fill.top + 3 + (int) ((value >> 12) % 20);
+            fill.value  = value >> 16;
+            gfx3d_fill_memory(mem, &fill);
+            return 0;
+    }
+}
+
+/* A buffer of every other row, or every fourth, holds what a buffer of every row holds in the rows of its phase: a
+   triangle, a line, a wide line, spans and a fill drawn into the buffer of each phase, colour and depth interleaved
+   alike, store there just what the same draw stores into those rows of the whole buffer, dithered by the screen's
+   rows, count the pixels of those rows alone, and leave the memory past the buffer's rows as it was. Such a buffer is
+   not the buffer of every row or of another phase, and the rows its workers own are its own rows, every one of them
+   working. */
+static void
+test_interleaved_rows(void)
+{
+    enum { W     = 32,
+           ROWS  = 32,
+           CROW  = W * 2,
+           DEPTH = CROW * ROWS };
+    static uint8_t       start[2 * DEPTH];
+    static uint8_t       whole[2 * DEPTH];
+    static uint8_t       part[2 * DEPTH];
+    const gfx3d_memory_t wmem = { whole, sizeof(whole) };
+    const gfx3d_memory_t pmem = { part, sizeof(part) };
+    uint32_t             seed = 0x1234567;
+
+    for (int n = 0; n < 400; n++) {
+        const unsigned int log2  = 1 + ((n % 7) == 6);
+        const int          kind  = n % 5;
+        const uint32_t     value = next_random(&seed);
+        gfx3d_fixed_span_t spans[12];
+        gfx3d_vertex_t     v[3];
+        gfx3d_state_t      st;
+        unsigned int       counted = 0;
+        unsigned int       covered;
+
+        gfx3d_state_reset(&st);
+        st.color_format        = GFX3D_FMT_RGB565;
+        st.color_buffer.pitch  = CROW;
+        st.depth_buffer.offset = DEPTH;
+        st.depth_buffer.pitch  = CROW;
+        st.depth_test          = (kind != 4);
+        st.depth_write         = (kind != 4);
+        st.depth_func          = GFX3D_CMP_LESS;
+        st.gouraud             = 1;
+        st.dither              = (n & 1) ? GFX3D_DITHER_FULL_RANGE : GFX3D_DITHER_NONE;
+        st.clip_right          = W;
+        st.clip_bottom         = ROWS;
+        if (kind == 3) {
+            st.span_color = (gfx3d_fixed_rule_t) { 16, 9, 8 };
+            st.span_depth = (gfx3d_fixed_rule_t) { 12, 17, 16 };
+        }
+        for (int k = 0; k < 3; k++) {
+            v[k]        = vertex((float) (next_random(&seed) % 40) - 4.0f, (float) (next_random(&seed) % 40) - 4.0f,
+                                 (float) (next_random(&seed) % 1000) / 1000.0f, next_random(&seed));
+            v[k].attr.r = (float) (next_random(&seed) % 256);
+        }
+        for (unsigned int i = 0; i < 12; i++) {
+            spans[i].y = (int) (next_random(&seed) % ROWS);
+            spans[i].x = (int) (next_random(&seed) % W) - 2;
+            spans[i].n = (int) (next_random(&seed) % 20);
+            spans[i].r = random_fixed(&seed);
+            spans[i].g = random_fixed(&seed);
+            spans[i].b = random_fixed(&seed);
+            spans[i].a = random_fixed(&seed);
+            spans[i].z = random_fixed(&seed);
+        }
+        for (size_t i = 0; i < sizeof(start); i++)
+            start[i] = (uint8_t) next_random(&seed);
+        memcpy(whole, start, sizeof(whole));
+        covered = interleave_draw(&wmem, &st, kind, v, spans, 12, value);
+
+        for (unsigned int phase = 0; phase < (1u << log2); phase++) {
+            gfx3d_state_t own  = st;
+            const int     held = ROWS >> log2;
+            int           same = 1;
+
+            own.color_buffer.log2_interleave = own.depth_buffer.log2_interleave = log2;
+            own.color_buffer.phase = own.depth_buffer.phase = phase;
+            memcpy(part, start, sizeof(part));
+            for (int k = 0; k < held; k++) {
+                memcpy(part + k * CROW, start + ((k << log2) + phase) * CROW, CROW);
+                memcpy(part + DEPTH + k * CROW, start + DEPTH + ((k << log2) + phase) * CROW, CROW);
+            }
+            counted += interleave_draw(&pmem, &own, kind, v, spans, 12, value);
+            for (int k = 0; k < held; k++)
+                same = same && !memcmp(part + k * CROW, whole + ((k << log2) + phase) * CROW, CROW)
+                    && !memcmp(part + DEPTH + k * CROW, whole + DEPTH + ((k << log2) + phase) * CROW, CROW);
+            same = same && !memcmp(part + held * CROW, start + held * CROW, DEPTH - held * CROW)
+                && !memcmp(part + DEPTH + held * CROW, start + DEPTH + held * CROW, DEPTH - held * CROW);
+            if (!same) {
+                fprintf(stderr, "interleaved rows %d: kind %d, every %u rows from %u, not the whole buffer's rows\n", n, kind,
+                        1u << log2, phase);
+                failures++;
+                return;
+            }
+        }
+        if (counted != covered) {
+            fprintf(stderr, "interleaved rows %d: kind %d counts %u pixels, the whole buffer %u\n", n, kind, counted, covered);
+            failures++;
+            return;
+        }
+    }
+    {
+        const gfx3d_buffer_t b = { .offset = 100, .pitch = 64, .log2_interleave = 1, .phase = 1 };
+        uint64_t             begin;
+        uint64_t             end;
+        gfx3d_buffer_t       other = b;
+        gfx3d_vertex_t       v[3];
+        gfx3d_state_t        st;
+        unsigned int         owned[2];
+
+        CHECK(gfx3d_address(&b, 3, 7, 2) == (100 + 3 * 64 + 6));
+        CHECK(gfx3d_buffer_holds_row(&b, 7) && !gfx3d_buffer_holds_row(&b, 6));
+        gfx3d_buffer_span(&b, 2, 0, 5, 31, 9, &begin, &end);
+        CHECK((begin == (100 + 2 * 64)) && (end == (100 + 4 * 64 + 64)));
+        other.phase = 0;
+        CHECK(!gfx3d_same_buffer(&b, &other));
+        other.phase           = 1;
+        other.log2_interleave = 2;
+        CHECK(!gfx3d_same_buffer(&b, &other));
+
+        /* two workers share a card's rows: each owns every other row the buffer holds */
+        gfx3d_state_reset(&st);
+        st.color_format       = GFX3D_FMT_RGB565;
+        st.color_buffer       = b;
+        st.color_buffer.pitch = CROW;
+        st.clip_right         = W;
+        st.clip_bottom        = ROWS;
+        v[0]                  = vertex(0.0f, 0.0f, 0.5f, 0);
+        v[1]                  = vertex((float) W, 0.0f, 0.5f, 0);
+        v[2]                  = vertex(0.0f, (float) ROWS, 0.5f, 0);
+        for (unsigned int row = 0; row < 2; row++)
+            owned[row] = gfx3d_draw_triangle_rows(&pmem, &st, &v[0], &v[1], &v[2], 0.5f, row, 2, NULL);
+        CHECK(owned[0] && owned[1]);
+        CHECK((owned[0] + owned[1]) == gfx3d_draw_triangle(&pmem, &st, &v[0], &v[1], &v[2], 0.5f));
+    }
+}
+
 /* Spans draw their sums as the state's rules read them: a channel bits 24:16, 0 where bit 8 of it is set, depth bits
    28:12, 0 where bit 16 of it is set, the sums stepped to second order from the span's first pixel, through the depth
    test, clip and clip rectangles, in the order given; random spans against the words of the rules, in memory and
@@ -8946,8 +9198,10 @@ main(void)
     test_fill_stays_in_memory();
     test_fill_paged();
     test_tiled_buffer();
+    test_interleaved_rows();
     test_renderer_software();
     test_renderer_fill();
+    test_renderer_interleaved();
     test_compose_cursor();
     test_cursor_doubled();
     test_cursor_inverts_and_repeats();

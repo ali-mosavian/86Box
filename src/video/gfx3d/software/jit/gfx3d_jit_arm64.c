@@ -141,10 +141,12 @@ emit_row_range(a64_t *a, const gfx3d_buffer_t *b, unsigned int bytes, int dst, i
                size_t *fallback)
 {
     a64_mov(a, 0, 8, 2); /* y, zero-extended */
+    if (b->log2_interleave)
+        a64_lsr(a, 0, 8, 8, b->log2_interleave); /* the buffer's own row */
     if (b->layout == GFX3D_LAYOUT_TILES) {
         a64_mov_imm(a, 9, 0);
         if (b->log2_tile_height) { /* a ubfx takes a bit or more */
-            a64_ubfx(a, 0, 9, 2, 0, b->log2_tile_height);
+            a64_ubfx(a, 0, 9, 8, 0, b->log2_tile_height);
             a64_lsl(a, 1, 9, 9, b->log2_tile_width);
         }
         a64_lsr(a, 0, 8, 8, b->log2_tile_height);

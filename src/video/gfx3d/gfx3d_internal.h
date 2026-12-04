@@ -95,9 +95,9 @@ typedef struct gfx3d_compiled_t {
 extern int gfx3d_jit_verify_row(gfx3d_span_fn fn, const gfx3d_span_memory_t *mem, const gfx3d_state_t *st, int y, int x0,
                                 int x1, const gfx3d_attr_t *start, const gfx3d_attr_t *dx, const gfx3d_attr_t *dy);
 
-/* As gfx3d_draw_triangle, drawing only the rows y with y % rows == row, each with the compiled span (NULL: the
-   interpreter). A row's pixels do not depend on the rows drawn before it, so the rows' owners together draw what
-   one caller does. A row tells its memory what it wrote; rows drawn on other threads draw in a copy whose written
+/* As gfx3d_draw_triangle, drawing only the rows y whose own row of the colour buffer, y >> its log2_interleave, %
+   rows == row, each with the compiled span (NULL: the interpreter). A row's pixels do not depend on the rows drawn
+   before it, so the rows' owners together draw what one caller does. A row tells its memory what it wrote; rows drawn on other threads draw in a copy whose written
    is NULL, the caller telling on the thread that draws. */
 extern unsigned int gfx3d_draw_triangle_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st,
                                              const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
@@ -110,7 +110,7 @@ extern unsigned int gfx3d_count_triangle(const gfx3d_state_t *st, const gfx3d_ve
 extern unsigned int gfx3d_count_line(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
                                      int last_pixel, float pixel_center);
 
-/* As gfx3d_draw_line, drawing only the rows y with y % rows == row, as gfx3d_draw_triangle_rows. */
+/* As gfx3d_draw_line, drawing only the rows of row of rows, as gfx3d_draw_triangle_rows. */
 extern unsigned int gfx3d_draw_line_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0,
                                          const gfx3d_vertex_t *v1, int last_pixel, float pixel_center, unsigned int row,
                                          unsigned int rows, const gfx3d_compiled_t *compiled);
@@ -538,6 +538,7 @@ static inline int
 gfx3d_same_buffer(const gfx3d_buffer_t *a, const gfx3d_buffer_t *b)
 {
     return (a->offset == b->offset) && (a->pitch == b->pitch) && (a->layout == b->layout) && (a->memory == b->memory)
+        && (a->log2_interleave == b->log2_interleave) && (a->phase == b->phase)
         && ((a->layout != GFX3D_LAYOUT_TILES) || ((a->log2_tile_width == b->log2_tile_width) && (a->log2_tile_height == b->log2_tile_height)))
         && (!gfx3d_layout_morton(a->layout) || ((a->log2_width == b->log2_width) && (a->log2_height == b->log2_height)));
 }
