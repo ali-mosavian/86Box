@@ -1521,7 +1521,8 @@ extern gfx3d_transfers_t gfx3d_transfers(const gfx3d_renderer_t *renderer);
 
 /* Scanout composite: a frame, a video overlay and a hardware cursor over a line of a display as scanout shows it.
    The line's pixels are XRGB8888, line[x] the one at screen column x for left <= x < right, left at or below 0 where
-   the line has a border; each layer stores their low three bytes, keeping the top one. The sources are read from
+   the line has a border. A frame stores its pixels whole, the top byte FFh as 86Box's makecol32 has it; a cursor or
+   an overlay stores the low three bytes, keeping the top one. The sources are read from
    memory as it holds them, which their owner synchronizes once a frame (gfx3d_synchronize_begin, or a guard's CPU
    access). A layer's colour pixel of RGB565 or ARGB1555 widens each channel to 8 bits as its widen says; then, with a
    palette, each channel goes through it as a gamma ramp: red is byte 2 of palette[red], green byte 1 of
