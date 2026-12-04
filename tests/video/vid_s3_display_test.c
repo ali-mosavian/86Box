@@ -1,4 +1,5 @@
-/* S3 911/924 planar BIOS modes and accelerated Windows 3.x 16-color modes. */
+/* S3 911/924 planar BIOS modes, accelerated Windows 3.x 16-color modes and
+   24 bpp lines read through CR31's doubleword mapping. */
 #undef NDEBUG
 #include <assert.h>
 
@@ -264,6 +265,48 @@ test_16color(int chip, int width, int accelerated)
     assert(svga->render == (accelerated ? svga_render_8bpp_highres : s3_render_4bpp_highres));
 }
 
+/* CR31 bit 3 forces doubleword addressing; with the linear aperture off, a
+   24 bpp line is read through that remap, from past the first 256 bytes. */
+static void
+test_24bpp_dword_remap(void)
+{
+    static svga_t        svga;
+    static uint8_t       vram[1 << 20];
+    static uint8_t       changed[257];
+    static uint32_t      pixels[1040];
+    static bitmap_t      bitmap;
+    static const uint8_t dwords[3][4] = {
+        { 0x11, 0x22, 0x33, 0x44 },
+        { 0x55, 0x66, 0x77, 0x88 },
+        { 0x99, 0xaa, 0xbb, 0xcc }
+    };
+    monitor_t monitor = { 0 };
+
+    memset(vram, 0, sizeof(vram));
+    bitmap.line[0]         = pixels;
+    monitor.target_buffer  = &bitmap;
+    svga.monitor           = &monitor;
+    svga.vram              = vram;
+    svga.changedvram       = changed;
+    svga.vram_display_mask = sizeof(vram) - 1;
+    svga.fullchange        = 1;
+    svga.hdisp             = 4;
+    svga.force_dword_mode  = 1;
+    svga_recalc_remap_func(&svga);
+    assert(svga.remap_required);
+
+    svga.memaddr = 0x100;
+    for (int i = 0; i < 3; i++)
+        memcpy(&vram[svga.remap_func(&svga, svga.memaddr + (i * 4))], dwords[i], 4);
+    memset(pixels, 0xff, sizeof(pixels));
+    svga_render_24bpp_highres(&svga);
+    assert(pixels[0] == 0x332211);
+    assert(pixels[1] == 0x665544);
+    assert(pixels[2] == 0x998877);
+    assert(pixels[3] == 0xccbbaa);
+    assert(svga.memaddr == 0x118);
+}
+
 /* Horizontal blanking: an end of 0 that isn't reached before the line wraps blanks until the end of
    the line (a real Trio64V+ shows the first character; ends of 1 and 2 hide the first 2 and 3). The
    CRTC values are those of VBE modes 101h and 103h in BIOSes of the Vision864. */
@@ -374,6 +417,7 @@ test_dac_mask(int chip)
 int
 main(void)
 {
+    test_24bpp_dword_remap();
     static const int dac_mask_chips[] = { S3_86C928, S3_86C928PCI, S3_VISION964, S3_VISION968, S3_VISION864, S3_VISION868,
                                           S3_TRIO32, S3_TRIO64, S3_TRIO64V, S3_TRIO64V2 };
     static const int hblank_chips[] = { S3_86C911, S3_86C924, S3_86C928, S3_86C928PCI, S3_86C801, S3_86C805, S3_86C805I,
