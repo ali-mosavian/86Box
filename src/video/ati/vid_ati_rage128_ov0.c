@@ -946,6 +946,11 @@ rage128_overlay_draw(svga_t *svga, int displine)
                                                    1u << 20, src_h_c - 1, 1 };
             break;
     }
+    /* RGB15 and RGB16 widen each channel as PIX_EXPAND says, the bit the
+       Mach64 family's SCALE_PIX_EXPAND (Mach64 RRG-G02700:
+       OVERLAY_SCALE_CNTL, p. 5-8): set, "dynamic range correct", its top
+       bits repeated below it; clear, zero low bits. */
+    o.widen = (scale & RAGE128_OV0_SCALER_PIX_EXPAND) ? GFX3D_WIDEN_REPEAT : GFX3D_WIDEN_ZERO;
     /* YCbCr through OV0_COLOUR_CNTL, the subpicture and the BT.601 matrix
        (r128_yuv_to_rgb, gfx3d's when the matrix is zero). The
        programmable matrix in OV0_COL_CONV (RRG: OV0_COL_CONV, p. 3-217 /
