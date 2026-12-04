@@ -105,3 +105,4 @@ Paths are under `src/video/gfx3d/` unless they say otherwise.
 | `Gfx3D.vulkan.Validation` | the same under Vulkan's validation layer |
 | `Gfx3D.Backends` | that every backend built has its test |
 | `Gfx3D.Boundary` | against `tests/video/gfx3d/gfx3d_boundary.txt`: lines in gfx3d that name a chip, chip register names in the API, and enum values and fields no test names; a count may fall, never rise |
+| `Gfx3D.Boundary.Chip` | the script's chip mode, which a chip's own table runs over its code (host graphics calls, stores into video memory), on a file of what it counts and what it must not |

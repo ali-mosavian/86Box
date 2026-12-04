@@ -517,12 +517,12 @@ frame_color(const gfx3d_frame_t *f, const frame_colors_t *t, gfx3d_format_t form
     }
 }
 
-/* Stores rgb over the columns pixel x covers. */
+/* Stores rgb, opaque, over the columns pixel x covers. */
 static inline void
 frame_store(uint32_t *line, int x, int covers, uint32_t rgb)
 {
     for (int n = 0; n < covers; n++)
-        line[x * covers + n] = (line[x * covers + n] & 0xff000000) | rgb;
+        line[x * covers + n] = 0xff000000u | rgb;
 }
 
 /* n pixels from p in memory, of format, over pixels x on of the line; inlined for each format, so that the pixel
@@ -535,7 +535,7 @@ frame_pixels(const gfx3d_frame_t *f, const frame_colors_t *t, gfx3d_format_t for
         const uint32_t rgb = frame_color(f, t, format, gfx3d_load_le(p + (size_t) k * bytes, bytes));
 
         if (covers == 1)
-            line[x + k] = (line[x + k] & 0xff000000) | rgb;
+            line[x + k] = 0xff000000u | rgb;
         else
             frame_store(line, x + k, covers, rgb);
     }

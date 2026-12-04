@@ -8906,7 +8906,7 @@ ref_frame_address(const gfx3d_buffer_t *b, int u, int v, int bytes)
 
 /* Frames of each format against a reference from gfx3d.h's words: in rows or tiles, widened either way, through a
    palette or none, with pixels and rows shown twice or four times, partly outside the source's memory or wrapping
-   in it, at random rows of a line with a border, whose top bytes stay. */
+   in it, at random rows of a line with a border; a stored pixel's top byte FFh, the border's as it was. */
 static void
 test_compose_frame(void)
 {
@@ -8973,7 +8973,7 @@ test_compose_frame(void)
             for (int c = 0; c < (1 << s); c++) {
                 const int col = x * (1 << s) + c + SCAN_EDGE;
 
-                expected[col] = (expected[col] & 0xff000000) | ref_layer_color(f.source.format, raw, f.widen, f.palette);
+                expected[col] = 0xff000000u | ref_layer_color(f.source.format, raw, f.widen, f.palette);
             }
         }
         gfx3d_compose_frame(&scan_mem, &f, y, line + SCAN_EDGE, left, right);
