@@ -23,11 +23,16 @@ stores(svga_t *svga, uint32_t a, uint32_t m, uint32_t v)
     svga->vram[a] = v;
     *(uint16_t *) &svga->vram[a] = v;
     svga->vram[(a + 1) & m] = v;
+    svga->vram[((a)) & (m)] = v;
+    *(uint16_t *) &svga->vram[((a) << 1) & m] = v;
     svga->vram[a] |= v;
     memcpy(&svga->vram[a], &v, 4);
     v = svga->vram[(a + 1) & m];
+    v = svga->vram[((a) << 1) & m];
     svga->changedvram[a >> 12] = v;
     if (svga->vram[a] == v)
+        v++;
+    if (svga->vram[((a)) & m] != v)
         v++;
     /* svga->vram[a] = v; */
 }
