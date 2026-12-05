@@ -1,0 +1,904 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Triangle pipeline: the scanout composite, which draws a frame,
+ *          a video overlay and a hardware cursor over a line of a display
+ *          as scanout shows it, pixel by pixel from memory.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#include <stdint.h>
+#include <string.h>
+#include "gfx3d_internal.h"
+
+/* Screen columns x0 <= x < x1 of a layer at column at, width wide, inside left <= x < right; 0 when none. */
+static int
+columns(int at, unsigned int width, int left, int right, int *x0, int *x1)
+{
+    const int64_t end = (int64_t) at + width;
+
+    *x0 = (at > left) ? at : left;
+    *x1 = (int) ((end < right) ? end : right);
+    return *x0 < *x1;
+}
+
+/* A 5-bit channel v widened to 8 as v * 255 / 31, rounding down, or with repeat its top bits repeated below it. */
+static uint32_t
+widen5(uint32_t v, int repeat)
+{
+    return repeat ? ((v << 3) | (v >> 2)) : (v * 255 / 31);
+}
+
+/* A channel of bits bits (5 or 6) widened to 8 as widen says. */
+static inline uint32_t
+widen_channel(uint32_t v, unsigned int bits, gfx3d_widen_t widen)
+{
+    const uint32_t up = v << (8 - bits);
+
+    switch (widen) {
+        case GFX3D_WIDEN_ZERO:
+            return up;
+        case GFX3D_WIDEN_SCALE:
+            return v * 255 / ((1u << bits) - 1);
+        default:
+            return up | (v >> (2 * bits - 8));
+    }
+}
+
+/* An 8-bit channel c (red 2, green 1, blue 0, as its byte) through a palette as a gamma ramp, or as it is without
+   one. */
+static inline uint32_t
+ramp_channel(uint32_t v, unsigned int c, const uint32_t *palette)
+{
+    return palette ? ((palette[v] >> (8 * c)) & 0xff) : v;
+}
+
+/* A layer's pixel raw of format as RGB888: a CI8 index through palette, or a grey of it; a colour's channels widened
+   as widen says, then each through palette. */
+static uint32_t
+layer_color(gfx3d_format_t format, uint32_t raw, gfx3d_widen_t widen, const uint32_t *palette)
+{
+    uint32_t ch[3]; /* blue, green, red */
+
+    switch (format) {
+        case GFX3D_FMT_CI8:
+            return gfx3d_unpack_color(format, raw, palette) & 0xffffff;
+        case GFX3D_FMT_RGB565:
+            ch[2] = widen_channel((raw >> 11) & 31, 5, widen);
+            ch[1] = widen_channel((raw >> 5) & 63, 6, widen);
+            ch[0] = widen_channel(raw & 31, 5, widen);
+            break;
+        case GFX3D_FMT_ARGB1555:
+            ch[2] = widen_channel((raw >> 10) & 31, 5, widen);
+            ch[1] = widen_channel((raw >> 5) & 31, 5, widen);
+            ch[0] = widen_channel(raw & 31, 5, widen);
+            break;
+        default: /* RGB888, XRGB8888 and ARGB8888 */
+            for (unsigned int c = 0; c < 3; c++)
+                ch[c] = (raw >> (8 * c)) & 0xff;
+            break;
+    }
+    return (ramp_channel(ch[2], 2, palette) << 16) | (ramp_channel(ch[1], 1, palette) << 8) | ramp_channel(ch[0], 0, palette);
+}
+
+/* A cursor's pixel (i, j) over d. */
+static uint32_t
+cursor_pixel(const gfx3d_memory_t *mem, const gfx3d_cursor_t *c, int i, int j, uint32_t d)
+{
+    const uint32_t row = gfx3d_address_rows(&c->buffer, 0, j, 1);
+    uint32_t       v;
+    uint32_t       out = 0;
+    unsigned int   bit;
+    uint32_t       and_bit;
+    uint32_t       xor_bit;
+    unsigned int   per;
+
+    switch (c->kind) {
+        case GFX3D_CURSOR_PREMULTIPLIED:
+            v = gfx3d_read_mem(mem, gfx3d_address(&c->buffer, i, j, 4), 4);
+            for (unsigned int sh = 0; sh < 24; sh += 8) {
+                const uint32_t ch = ((v >> sh) & 0xff) + ((d >> sh) & 0xff) * (255 - (v >> 24)) / 255;
+
+                out |= ((ch > 255) ? 255 : ch) << sh;
+            }
+            return (d & 0xff000000) | out;
+        case GFX3D_CURSOR_MASKED:
+            v = gfx3d_read_mem(mem, gfx3d_address(&c->buffer, i, j, 2), 2);
+            for (unsigned int sh = 0; sh < 3; sh++)
+                out |= widen5((v >> (5 * sh)) & 31, c->widen_repeat) << (8 * sh);
+            if (v & 0x8000)
+                return (d & 0xff000000) | out;
+            return (c->inverts && (v & 0x7fff)) ? (d ^ out) : d;
+        case GFX3D_CURSOR_PAIRS: /* AND the high bit, XOR the low */
+            per     = c->nibbles ? 2 : 4;
+            v       = (gfx3d_read_mem(mem, row + (uint32_t) i / per, 1) >> (2 * ((unsigned int) i % per))) & 3;
+            and_bit = v >> 1;
+            xor_bit = v & 1;
+            break;
+        default:
+            bit     = (unsigned int) i;
+            and_bit = (gfx3d_read_mem(mem, row + bit / 8, 1) >> (7 - bit % 8)) & 1;
+            bit += c->width;
+            xor_bit = (gfx3d_read_mem(mem, row + bit / 8, 1) >> (7 - bit % 8)) & 1;
+            break;
+    }
+    if (c->kind == GFX3D_CURSOR_MASK_SELECT) /* the AND bit a mask, the XOR bit the colour's */
+        return and_bit ? ((d & 0xff000000) | (c->colors[xor_bit] & 0xffffff)) : d;
+    if (!and_bit)
+        return (d & 0xff000000) | (c->colors[xor_bit] & 0xffffff);
+    return xor_bit ? (d ^ 0xffffff) : d;
+}
+
+void
+gfx3d_compose_cursor(const gfx3d_memory_t *mem, const gfx3d_cursor_t *cursor, int y, uint32_t *line, int left, int right)
+{
+    const gfx3d_memory_t *src = gfx3d_buffer_memory(mem, &cursor->buffer);
+    const int64_t         j   = (int64_t) y - cursor->y;
+    int                   x0;
+    int                   x1;
+
+    if ((j < 0) || (j >= cursor->height) || !columns(cursor->x, cursor->width, left, right, &x0, &x1))
+        return;
+    for (int x = x0; x < x1; x++)
+        for (int k = 0; k < (1 << cursor->x_shift); k++) {
+            const int column = x * (1 << cursor->x_shift) + k;
+
+            line[column] = cursor_pixel(src, cursor, x - cursor->x, (int) j, line[column]);
+        }
+}
+
+/* Whether a key matches the line's pixel d, as a blit's destination key; OFF matches every pixel. */
+static int
+shows_over(const gfx3d_color_key_t *key, uint32_t d)
+{
+    return (key->mode == GFX3D_KEY_OFF) || gfx3d_color_key_matches(key, d);
+}
+
+/* Whether an overlay shows its source: 4:2:2 pairs, planes of 4:2:0 and 4:1:0, or RGB. */
+static int
+overlay_yuv(gfx3d_format_t f)
+{
+    return (f == GFX3D_FMT_YUYV) || (f == GFX3D_FMT_UYVY) || (f == GFX3D_FMT_YUV420) || (f == GFX3D_FMT_YUV410);
+}
+
+static int
+overlay_rgb_source(gfx3d_format_t f)
+{
+    return (f == GFX3D_FMT_ARGB1555) || (f == GFX3D_FMT_RGB565) || (f == GFX3D_FMT_ARGB8888);
+}
+
+/* Whether a source reads U and V from planes of their own at their own steps. */
+static int
+overlay_planar_steps(const gfx3d_overlay_t *o)
+{
+    return o->planar_steps && ((o->source.format == GFX3D_FMT_YUV420) || (o->source.format == GFX3D_FMT_YUV410));
+}
+
+/* The pair chroma_x steps from: src_x / 2, rounded down. */
+static int
+overlay_pair_origin(const gfx3d_overlay_t *o)
+{
+    return (int) (((int64_t) o->src_x - (o->src_x & 1)) / 2);
+}
+
+/* bytes of memory at a, which lie wholly inside it, or with wrap each modulo its size; ok cleared where they do not. */
+static uint32_t
+overlay_read(const gfx3d_memory_t *m, uint32_t a, unsigned int bytes, int wrap, int *ok)
+{
+    uint32_t v = 0;
+
+    if (wrap && m->size) {
+        for (unsigned int i = 0; i < bytes; i++)
+            v |= gfx3d_read_mem(m, (a + i) & (m->size - 1), 1) << (8 * i);
+        return v;
+    }
+    if ((a >= m->size) || ((m->size - a) < bytes)) {
+        *ok = 0;
+        return 0;
+    }
+    return gfx3d_read_mem(m, a, bytes);
+}
+
+/* floor(a / 2^n). */
+static int32_t
+floor_shift(int64_t a, unsigned int n)
+{
+    return (int32_t) ((a >= 0) ? (a >> n) : -((-a + ((int64_t) 1 << n) - 1) >> n));
+}
+
+/* The subpicture's blend into Y, U and V (c) at column i of overlay line j, as gfx3d_subpicture_t says. */
+static void
+overlay_subpicture(const gfx3d_memory_t *mem, const gfx3d_subpicture_t *sp, uint32_t i, uint32_t j, int32_t c[3])
+{
+    const int             su = (int) ((sp->x_phase + i * sp->x_step) >> 16);
+    const int             sv = (int) ((sp->y_phase + j * sp->y_step) >> 16);
+    const gfx3d_memory_t *m  = gfx3d_buffer_memory(mem, &sp->pixels);
+    uint32_t              cc = sp->color_contrast;
+    int                   ok = 1;
+    uint32_t              entry;
+    int                   n;
+    int                   k;
+
+    if ((su < sp->left) || (su > sp->right) || (sv < sp->top) || (sv > sp->bottom))
+        return;
+    n = (int) (overlay_read(m, gfx3d_address(&sp->pixels, su >> 2, sv - sp->top, 1), 1, sp->wrap, &ok) >> ((su & 3) * 2)) & 3;
+    if (!ok)
+        return;
+    if ((sp->hl_right > sp->hl_left) && (sp->hl_bottom > sp->hl_top) && (su >= sp->hl_left) && (su <= sp->hl_right)
+        && (sv >= sp->hl_top) && (sv <= sp->hl_bottom))
+        cc = sp->highlight;
+    k = (int) (cc >> (4 * n)) & 15;
+    if (!k)
+        return;
+    entry = sp->palette[(cc >> (16 + 4 * n)) & 15];
+    for (int ch = 0; ch < 3; ch++)
+        c[ch] = (c[ch] * (15 - k) + (int32_t) ((entry >> (16 - 8 * ch)) & 0xff) * k + 7) / 15;
+}
+
+/* Y, U and V of overlay pixel i of line j through its gains and subpicture, or its controls, and its matrix to RGB888. */
+static uint32_t
+overlay_rgb(const gfx3d_memory_t *mem, const gfx3d_overlay_t *o, uint32_t i, uint32_t j, int32_t y, int32_t u, int32_t v)
+{
+    const gfx3d_video_controls_t *c = &o->controls;
+    const gfx3d_video_gains_t    *g = &o->gains;
+    int64_t                       cb;
+    int64_t                       cr;
+
+    if (g->enable || !c->enable) {
+        int32_t yuv[3] = { y, u, v };
+
+        if (g->enable) {
+            const int32_t l = y + g->brightness;
+
+            yuv[0] = (l < 0) ? 0 : ((l > 255) ? 255 : l);
+            yuv[1] = 128 + floor_shift((int64_t) (u - 128) * g->u_gain, g->shift);
+            yuv[2] = 128 + floor_shift((int64_t) (v - 128) * g->v_gain, g->shift);
+        }
+        if (o->subpicture.enable)
+            overlay_subpicture(mem, &o->subpicture, i >> o->hold_log2, j, yuv);
+        return gfx3d_yuv_argb(gfx3d_yuv_matrix_of(&o->yuv), 0, yuv[0], yuv[1], yuv[2]) & 0xffffff;
+    }
+    cb = (int64_t) u - 128;
+    cr = (int64_t) v - 128;
+    /* C's division rounds towards 0, as the controls do */
+    y = (int32_t) (((int64_t) y - 16) * c->contrast / 4096 + c->brightness);
+    u = (int32_t) ((cb * c->cosine - cr * c->sine) / 4096);
+    v = (int32_t) ((cr * c->cosine + cb * c->sine) / 4096);
+    return gfx3d_yuv_argb(&o->yuv, 0, y, u, v) & 0xffffff;
+}
+
+/* The bytes of 4:2:2 pair p of row v, its two texels read apart. */
+static uint32_t
+overlay_pair(const gfx3d_memory_t *m, const gfx3d_surface_t *sf, int p, int v, int *ok)
+{
+    const int u = (int) ((uint32_t) p * 2);
+
+    return overlay_read(m, gfx3d_address(&sf->buffer, u, v, 2), 2, sf->wrap, ok)
+        | (overlay_read(m, gfx3d_address(&sf->buffer, (int) ((uint32_t) u | 1u), v, 2), 2, sf->wrap, ok) << 16);
+}
+
+/* Y of texel (u, v). */
+static int32_t
+overlay_luma(const gfx3d_memory_t *m, const gfx3d_overlay_t *o, int u, int v, int *ok)
+{
+    const gfx3d_surface_t *sf = &o->source;
+
+    if ((sf->format == GFX3D_FMT_YUV420) || (sf->format == GFX3D_FMT_YUV410))
+        return (int32_t) overlay_read(m, gfx3d_address(&sf->buffer, u, v, 1), 1, sf->wrap, ok);
+    return (int32_t) gfx3d_pair_luma(sf->format, overlay_pair(m, sf, u >> 1, v, ok), (unsigned int) u & 1);
+}
+
+/* U (index 0) or V (1) of pair p of row v: those of its first pixel. */
+static int32_t
+overlay_chroma(const gfx3d_memory_t *m, const gfx3d_overlay_t *o, int p, int v, unsigned int index, int *ok)
+{
+    const gfx3d_surface_t *sf    = &o->source;
+    const int              shift = (sf->format == GFX3D_FMT_YUV410) ? 2 : 1;
+
+    if ((sf->format == GFX3D_FMT_YUV420) || (sf->format == GFX3D_FMT_YUV410))
+        return (int32_t) overlay_read(m, gfx3d_address(&o->chroma[index], (int) ((uint32_t) p * 2) >> shift, v >> shift, 1), 1,
+                                      sf->wrap, ok);
+    return (int32_t) ((gfx3d_pair_chroma(sf->format, overlay_pair(m, sf, p, v, ok)) >> (8 * index)) & 0xff);
+}
+
+/* An axis's taps at distance k: its texel, and where it filters the next and the next's weight of 256, a half with
+   halves where the next pixel's texel is two or more on. */
+typedef struct overlay_tap_t {
+    int      t;
+    int      t1;
+    uint32_t w;
+} overlay_tap_t;
+
+static overlay_tap_t
+overlay_tap(const gfx3d_overlay_t *o, const gfx3d_step_t *s, int origin, uint32_t k, int filter)
+{
+    overlay_tap_t tap;
+
+    tap.t  = gfx3d_step_texel(s, origin, k);
+    tap.t1 = tap.t;
+    tap.w  = 0;
+    if (filter) {
+        tap.t1 = gfx3d_step_next(s, origin, k);
+        tap.w  = gfx3d_step_weight(s, k);
+        if (o->halves && (((int64_t) gfx3d_step_texel(s, origin, k + 1) - tap.t) >= 2))
+            tap.w = 128;
+    }
+    return tap;
+}
+
+/* a and b weighed by the top weight_bits of w of 256, rounding. */
+static int32_t
+overlay_weigh(const gfx3d_overlay_t *o, int32_t a, int32_t b, uint32_t w)
+{
+    const unsigned int n = (o->weight_bits && (o->weight_bits < 8)) ? o->weight_bits : 8;
+    const int32_t      f = (int32_t) (w >> (8 - n));
+
+    return (a * ((1 << n) - f) + b * f + (1 << (n - 1))) >> n;
+}
+
+/* The RGB888 of an RGB source's texel (u, v). */
+static uint32_t
+overlay_color(const gfx3d_memory_t *m, const gfx3d_overlay_t *o, int u, int v, int *ok)
+{
+    const gfx3d_surface_t *sf    = &o->source;
+    const unsigned int     bytes = gfx3d_bytes_per_pixel(sf->format);
+
+    return layer_color(sf->format, overlay_read(m, gfx3d_address(&sf->buffer, u, v, bytes), bytes, sf->wrap, ok), o->widen,
+                       o->palette);
+}
+
+/* Channel c of texel t (pair t for U and V) of row v: Y (0), U (1) or V (2) of a YUV source, red (0), green (1) or
+   blue (2) of an RGB one. */
+static int32_t
+overlay_texel(const gfx3d_memory_t *m, const gfx3d_overlay_t *o, unsigned int channel, int t, int v, int *ok)
+{
+    if (!overlay_yuv(o->source.format))
+        return (int32_t) ((overlay_color(m, o, t, v, ok) >> (16 - 8 * channel)) & 0xff);
+    return channel ? overlay_chroma(m, o, t, v, channel - 1, ok) : overlay_luma(m, o, t, v, ok);
+}
+
+/* Channel c of the source at taps x and y: between the rows first, then along x. */
+static int32_t
+overlay_value(const gfx3d_memory_t *m, const gfx3d_overlay_t *o, unsigned int channel, const overlay_tap_t *x,
+              const overlay_tap_t *y, int *ok)
+{
+    int32_t a = overlay_texel(m, o, channel, x->t, y->t, ok);
+    int32_t b;
+
+    if (y->w)
+        a = overlay_weigh(o, a, overlay_texel(m, o, channel, x->t, y->t1, ok), y->w);
+    if (!x->w)
+        return a;
+    b = overlay_texel(m, o, channel, x->t1, y->t, ok);
+    if (y->w)
+        b = overlay_weigh(o, b, overlay_texel(m, o, channel, x->t1, y->t1, ok), y->w);
+    return overlay_weigh(o, a, b, x->w);
+}
+
+/* The overlay's RGB888 at pixel i of line j, k = i >> hold_log2 along its row x and its row taps y of row index row;
+   0 where a texel it reads lies outside memory. m is the source's memory, mem the memory composed from. */
+static int
+overlay_sample(const gfx3d_memory_t *mem, const gfx3d_memory_t *m, const gfx3d_overlay_t *o, uint32_t i, uint32_t k, uint32_t j,
+               uint32_t row, const overlay_tap_t *y, uint32_t *rgb)
+{
+    const gfx3d_surface_t *sf = &o->source;
+    const int              yuv = overlay_yuv(sf->format);
+    const overlay_tap_t    x   = overlay_tap(o, &o->step_x, o->src_x, k, o->filter_x);
+    overlay_tap_t          c;
+    int                    ok  = 1;
+    int32_t                luma;
+    int32_t                u;
+    int32_t                v;
+
+    if (!yuv && !x.w && !y->w) { /* the nearest texel, its colour */
+        *rgb = overlay_color(m, o, x.t, y->t, &ok);
+        return ok;
+    }
+    if (!yuv) {
+        *rgb = 0;
+        for (unsigned int channel = 0; channel < 3; channel++)
+            *rgb |= (uint32_t) overlay_value(m, o, channel, &x, y, &ok) << (16 - 8 * channel);
+        return ok;
+    }
+    if (o->chroma_x.denominator) /* the pairs at steps of their own */
+        c = overlay_tap(o, &o->chroma_x, overlay_pair_origin(o), k, o->filter_x);
+    else {
+        c.t  = x.t >> 1;
+        c.t1 = x.t1 >> 1;
+        c.w  = 0;
+    }
+    luma = overlay_value(m, o, 0, &x, y, &ok);
+    if (overlay_planar_steps(o)) {
+        const int cy = gfx3d_step_texel(&o->planar_y, o->chroma_src_y, row);
+        int32_t   uv[2];
+
+        for (unsigned int p = 0; p < 2; p++)
+            uv[p] = (int32_t) overlay_read(m, gfx3d_address(&o->chroma[p], gfx3d_step_texel(&o->planar_x[p], o->chroma_src_x[p], k), cy, 1), 1,
+                                           sf->wrap, &ok);
+        u = uv[0];
+        v = uv[1];
+    } else {
+        u = overlay_value(m, o, 1, &c, y, &ok);
+        v = overlay_value(m, o, 2, &c, y, &ok);
+    }
+    *rgb = overlay_rgb(mem, o, i, j, luma, u, v);
+    return ok;
+}
+
+/* An axis's four taps at distance k with kernels: their texels and phase. */
+typedef struct overlay_taps_t {
+    int          t[4];
+    unsigned int phase;
+} overlay_taps_t;
+
+static overlay_taps_t
+overlay_taps(const gfx3d_step_t *s, int origin, uint32_t k, unsigned int spacing)
+{
+    const int64_t  n = gfx3d_step_place(s, k) - 1;
+    overlay_taps_t taps;
+
+    taps.phase = gfx3d_step_weight(s, k) >> 5;
+    for (int t = 0; t < 4; t++)
+        taps.t[t] = gfx3d_step_hold(s, origin + (n + t) * ((int64_t) 1 << spacing));
+    return taps;
+}
+
+/* floor((s + 16) / 32) clamped to 0 to 255. */
+static int32_t
+overlay_kernel_round(int64_t s)
+{
+    const int32_t v = floor_shift(s + 16, 5);
+
+    return (v < 0) ? 0 : ((v > 255) ? 255 : v);
+}
+
+/* What a column of the source gives: Y, U and V of a pair, the channels of an RGB texel, or U or V of its plane. */
+typedef enum overlay_plane_t {
+    OVERLAY_PLANE_Y,
+    OVERLAY_PLANE_UV,
+    OVERLAY_PLANE_RGB,
+    OVERLAY_PLANE_U,
+    OVERLAY_PLANE_V
+} overlay_plane_t;
+
+#define OVERLAY_COLUMNS 64
+
+/* Column t of a plane filtered along y, and whether the texels it read lie inside memory. */
+typedef struct overlay_column_t {
+    int     filled;
+    int     t;
+    int     ok;
+    int32_t v[3];
+} overlay_column_t;
+
+/* A plane's columns filtered along y at rows of weights w, for the line's pixels to look up again. */
+typedef struct overlay_columns_t {
+    overlay_plane_t  plane;
+    unsigned int     spacing;
+    int              rows[4];
+    const int8_t    *w;
+    overlay_column_t c[OVERLAY_COLUMNS];
+} overlay_columns_t;
+
+static unsigned int
+overlay_plane_values(overlay_plane_t plane)
+{
+    return (plane == OVERLAY_PLANE_RGB) ? 3 : ((plane == OVERLAY_PLANE_UV) ? 2 : 1);
+}
+
+/* The values of texel (or pair) t of row v. */
+static void
+overlay_plane_texel(const gfx3d_memory_t *m, const gfx3d_overlay_t *o, overlay_plane_t plane, int t, int v, int32_t out[3],
+                    int *ok)
+{
+    switch (plane) {
+        case OVERLAY_PLANE_RGB:
+            {
+                const uint32_t c = overlay_color(m, o, t, v, ok);
+
+                for (unsigned int ch = 0; ch < 3; ch++)
+                    out[ch] = (int32_t) ((c >> (16 - 8 * ch)) & 0xff);
+                break;
+            }
+        case OVERLAY_PLANE_UV:
+            out[0] = overlay_texel(m, o, 1, t, v, ok);
+            out[1] = overlay_texel(m, o, 2, t, v, ok);
+            break;
+        case OVERLAY_PLANE_U:
+        case OVERLAY_PLANE_V:
+            {
+                const gfx3d_buffer_t *b = &o->chroma[plane - OVERLAY_PLANE_U];
+
+                out[0] = (int32_t) overlay_read(m, gfx3d_address(b, t, v, 1), 1, o->source.wrap, ok);
+                break;
+            }
+        default:
+            out[0] = overlay_texel(m, o, 0, t, v, ok);
+            break;
+    }
+}
+
+/* Column t of a plane filtered along y, from its cache or read and filtered into it. */
+static const int32_t *
+overlay_column(const gfx3d_memory_t *m, const gfx3d_overlay_t *o, overlay_columns_t *cols, int t, int *ok)
+{
+    const unsigned int n = overlay_plane_values(cols->plane);
+    overlay_column_t  *c = &cols->c[((uint32_t) t >> cols->spacing) % OVERLAY_COLUMNS];
+
+    if (!c->filled || (c->t != t)) {
+        int64_t s[3] = { 0, 0, 0 };
+
+        c->filled = 1;
+        c->t      = t;
+        c->ok     = 1;
+        for (unsigned int r = 0; r < 4; r++) {
+            int32_t texel[3];
+
+            if (!cols->w[r])
+                continue;
+            overlay_plane_texel(m, o, cols->plane, t, cols->rows[r], texel, &c->ok);
+            for (unsigned int ch = 0; ch < n; ch++)
+                s[ch] += (int64_t) cols->w[r] * texel[ch];
+        }
+        for (unsigned int ch = 0; ch < n; ch++)
+            c->v[ch] = overlay_kernel_round(s[ch]);
+    }
+    if (!c->ok)
+        *ok = 0;
+    return c->v;
+}
+
+/* A plane's values at x taps x of weights w, the columns filtered along y first. */
+static void
+overlay_kernel_value(const gfx3d_memory_t *m, const gfx3d_overlay_t *o, overlay_columns_t *cols, const overlay_taps_t *x,
+                     const int8_t *w, int32_t out[3], int *ok)
+{
+    const unsigned int n    = overlay_plane_values(cols->plane);
+    int64_t            s[3] = { 0, 0, 0 };
+
+    for (unsigned int t = 0; t < 4; t++) {
+        const int32_t *v;
+
+        if (!w[t])
+            continue;
+        v = overlay_column(m, o, cols, x->t[t], ok);
+        for (unsigned int ch = 0; ch < n; ch++)
+            s[ch] += (int64_t) w[t] * v[ch];
+    }
+    for (unsigned int ch = 0; ch < n; ch++)
+        out[ch] = overlay_kernel_round(s[ch]);
+}
+
+/* The line's columns of the overlay's planes with kernels: Y or RGB, and U and V, or U and V apart. */
+typedef struct overlay_kernel_line_t {
+    overlay_columns_t luma;
+    overlay_columns_t chroma[2];
+} overlay_kernel_line_t;
+
+static void
+overlay_columns_init(overlay_columns_t *cols, overlay_plane_t plane, unsigned int spacing, const overlay_taps_t *rows,
+                     const int8_t (*kernel)[4])
+{
+    memset(cols->c, 0, sizeof(cols->c));
+    cols->plane   = plane;
+    cols->spacing = spacing;
+    cols->w       = kernel[rows->phase];
+    memcpy(cols->rows, rows->t, sizeof(cols->rows));
+}
+
+static void
+overlay_kernel_line_init(overlay_kernel_line_t *l, const gfx3d_overlay_t *o, uint32_t row)
+{
+    const gfx3d_overlay_kernels_t *kn   = o->kernels;
+    const overlay_taps_t           rows = overlay_taps(&o->step_y, o->src_y, row, 0);
+
+    if (!overlay_yuv(o->source.format)) {
+        overlay_columns_init(&l->luma, OVERLAY_PLANE_RGB, kn->x_spacing_log2[0], &rows, kn->taps[1][0]);
+        return;
+    }
+    overlay_columns_init(&l->luma, OVERLAY_PLANE_Y, kn->x_spacing_log2[0], &rows, kn->taps[1][0]);
+    if (overlay_planar_steps(o)) {
+        const overlay_taps_t chroma_rows = overlay_taps(&o->planar_y, o->chroma_src_y, row, 0);
+
+        for (unsigned int p = 0; p < 2; p++)
+            overlay_columns_init(&l->chroma[p], (overlay_plane_t) (OVERLAY_PLANE_U + p), kn->x_spacing_log2[1], &chroma_rows,
+                                 kn->taps[1][1]);
+    } else
+        overlay_columns_init(&l->chroma[0], OVERLAY_PLANE_UV, kn->x_spacing_log2[1], &rows, kn->taps[1][1]);
+}
+
+/* The overlay's RGB888 at pixel i of line j, k = i >> hold_log2, through its kernels; 0 where a texel it reads lies
+   outside memory. */
+static int
+overlay_kernel_sample(const gfx3d_memory_t *mem, const gfx3d_memory_t *m, const gfx3d_overlay_t *o, uint32_t i, uint32_t k,
+                      uint32_t j, overlay_kernel_line_t *l, uint32_t *rgb)
+{
+    const gfx3d_overlay_kernels_t *kn = o->kernels;
+    const overlay_taps_t           x  = overlay_taps(&o->step_x, o->src_x, k, kn->x_spacing_log2[0]);
+    int                            ok = 1;
+    int32_t                        luma[3];
+    int32_t                        uv[3];
+
+    overlay_kernel_value(m, o, &l->luma, &x, kn->taps[0][0][x.phase], luma, &ok);
+    if (!overlay_yuv(o->source.format)) {
+        *rgb = ((uint32_t) luma[0] << 16) | ((uint32_t) luma[1] << 8) | (uint32_t) luma[2];
+        return ok;
+    }
+    if (overlay_planar_steps(o)) {
+        for (unsigned int p = 0; p < 2; p++) {
+            const overlay_taps_t c = overlay_taps(&o->planar_x[p], o->chroma_src_x[p], k, kn->x_spacing_log2[1]);
+
+            overlay_kernel_value(m, o, &l->chroma[p], &c, kn->taps[0][1][c.phase], &uv[p], &ok);
+        }
+    } else {
+        overlay_taps_t c = x;
+
+        if (o->chroma_x.denominator)
+            c = overlay_taps(&o->chroma_x, overlay_pair_origin(o), k, kn->x_spacing_log2[1]);
+        else
+            for (unsigned int t = 0; t < 4; t++)
+                c.t[t] = x.t[t] >> 1;
+        overlay_kernel_value(m, o, &l->chroma[0], &c, kn->taps[0][1][c.phase], uv, &ok);
+    }
+    *rgb = overlay_rgb(mem, o, i, j, luma[0], uv[0], uv[1]);
+    return ok;
+}
+
+/* Whether the overlay shows over screen pixel (x, y), the line's pixel d, its own pixel rgb: by its key, or by its
+   keys' mix. */
+static int
+overlay_shows(const gfx3d_memory_t *mem, const gfx3d_overlay_t *o, int x, int y, uint32_t d, uint32_t rgb)
+{
+    const gfx3d_overlay_keys_t *k = &o->keys;
+    int                         g = 0;
+
+    if (!k->enable)
+        return shows_over(&o->key, d);
+    if (k->graphics.mode != GFX3D_KEY_OFF) {
+        const gfx3d_memory_t *fm    = gfx3d_buffer_memory(mem, &k->frame.buffer);
+        const unsigned int    bytes = gfx3d_bytes_per_pixel(k->frame.format);
+        int                   ok    = 1;
+        const uint32_t        raw   = overlay_read(fm, gfx3d_address(&k->frame.buffer, x + k->frame_dx, y + k->frame_dy, bytes), bytes,
+                                                   k->frame.wrap, &ok);
+
+        g = ok && gfx3d_color_key_matches(&k->graphics, raw);
+    }
+    return (k->mix >> (g * 2 + ((k->video.mode != GFX3D_KEY_OFF) && gfx3d_color_key_matches(&k->video, rgb)))) & 1;
+}
+
+void
+gfx3d_compose_overlay(const gfx3d_memory_t *mem, const gfx3d_overlay_t *overlay, int y, uint32_t *line, int left,
+                      int right)
+{
+    const gfx3d_surface_t *sf     = &overlay->source;
+    const gfx3d_memory_t  *src    = gfx3d_buffer_memory(mem, &sf->buffer);
+    const int64_t          j      = (int64_t) y - overlay->y;
+    const int              covers = 1 << overlay->x_shift;
+    uint32_t               r;
+    overlay_tap_t          row;
+    overlay_kernel_line_t  kernel_line;
+    int                    x0;
+    int                    x1;
+
+    if ((j < 0) || (j >= overlay->height) || (!overlay_yuv(sf->format) && !overlay_rgb_source(sf->format))
+        || !columns(overlay->x, overlay->width, left, right, &x0, &x1))
+        return;
+    r   = (uint32_t) j >> overlay->y_shift;
+    row = overlay_tap(overlay, &overlay->step_y, overlay->src_y, r, overlay->filter_y);
+    if (overlay->kernels)
+        overlay_kernel_line_init(&kernel_line, overlay, r);
+    for (int x = x0; x < x1; x++) {
+        const uint32_t i       = (uint32_t) x - (uint32_t) overlay->x;
+        int            sampled = -1; /* when a column first needs it */
+        uint32_t       rgb     = 0;
+
+        for (int n = 0; n < covers; n++) {
+            uint32_t *d = &line[x * covers + n];
+
+            if (!overlay->keys.enable && !shows_over(&overlay->key, *d))
+                continue;
+            if (sampled < 0)
+                sampled = overlay->kernels
+                    ? overlay_kernel_sample(mem, src, overlay, i, i >> overlay->hold_log2, (uint32_t) j, &kernel_line, &rgb)
+                    : overlay_sample(mem, src, overlay, i, i >> overlay->hold_log2, (uint32_t) j, r, &row, &rgb);
+            if (sampled && overlay_shows(mem, overlay, x, y, *d, rgb))
+                *d = (*d & 0xff000000) | rgb;
+        }
+    }
+}
+
+/* Whether a frame shows its source: one of whole pixels and a colour or an index, or I4. */
+static int
+frame_source(gfx3d_format_t f)
+{
+    return (f == GFX3D_FMT_CI8) || (f == GFX3D_FMT_RGB565) || (f == GFX3D_FMT_ARGB1555) || (f == GFX3D_FMT_RGB888)
+        || (f == GFX3D_FMT_XRGB8888) || (f == GFX3D_FMT_ARGB8888) || (f == GFX3D_FMT_I4);
+}
+
+/* A frame's colours ahead of a line: those of each value of a 5- or 6-bit channel of RGB565 and ARGB1555, as
+   layer_color makes them. */
+typedef struct frame_colors_t {
+    uint32_t channel[3][64]; /* red, green and blue */
+} frame_colors_t;
+
+static void
+frame_colors(const gfx3d_frame_t *f, frame_colors_t *t)
+{
+    const unsigned int green = (f->source.format == GFX3D_FMT_RGB565) ? 6 : 5;
+
+    for (uint32_t v = 0; v < 64; v++) {
+        t->channel[0][v] = ramp_channel(widen_channel(v & 31, 5, f->widen), 2, f->palette) << 16;
+        t->channel[1][v] = ramp_channel(widen_channel(v & ((1u << green) - 1), green, f->widen), 1, f->palette) << 8;
+        t->channel[2][v] = ramp_channel(widen_channel(v & 31, 5, f->widen), 0, f->palette);
+    }
+}
+
+/* The RGB888 of a frame's pixel raw of format: by the channels' colours for RGB565 and ARGB1555, else as
+   layer_color. */
+__attribute__((always_inline)) static inline uint32_t
+frame_color(const gfx3d_frame_t *f, const frame_colors_t *t, gfx3d_format_t format, uint32_t raw)
+{
+    switch (format) {
+        case GFX3D_FMT_RGB565:
+            return t->channel[0][(raw >> 11) & 31] | t->channel[1][(raw >> 5) & 63] | t->channel[2][raw & 31];
+        case GFX3D_FMT_ARGB1555:
+            return t->channel[0][(raw >> 10) & 31] | t->channel[1][(raw >> 5) & 31] | t->channel[2][raw & 31];
+        default:
+            return layer_color(format, raw, f->widen, f->palette);
+    }
+}
+
+/* Stores rgb, opaque, over the columns pixel x covers. */
+static inline void
+frame_store(uint32_t *line, int x, int covers, uint32_t rgb)
+{
+    for (int n = 0; n < covers; n++)
+        line[x * covers + n] = 0xff000000u | rgb;
+}
+
+/* n pixels from p in memory, of format, over pixels x on of the line; inlined for each format, so that the pixel
+   loop decides nothing. */
+__attribute__((always_inline)) static inline void
+frame_pixels(const gfx3d_frame_t *f, const frame_colors_t *t, gfx3d_format_t format, unsigned int bytes, const uint8_t *p,
+             int n, uint32_t *line, int x, int covers)
+{
+    for (int k = 0; k < n; k++) {
+        const uint32_t rgb = frame_color(f, t, format, gfx3d_load_le(p + (size_t) k * bytes, bytes));
+
+        if (covers == 1)
+            line[x + k] = 0xff000000u | rgb;
+        else
+            frame_store(line, x + k, covers, rgb);
+    }
+}
+
+/* A run of n pixels of the frame's from p over pixels x on of the line. */
+static void
+frame_run(const gfx3d_frame_t *f, const frame_colors_t *t, const uint8_t *p, int n, uint32_t *line, int x, int covers)
+{
+    switch (f->source.format) {
+        case GFX3D_FMT_RGB565:
+            if (covers == 1)
+                frame_pixels(f, t, GFX3D_FMT_RGB565, 2, p, n, line, x, 1);
+            else
+                frame_pixels(f, t, GFX3D_FMT_RGB565, 2, p, n, line, x, covers);
+            break;
+        case GFX3D_FMT_ARGB1555:
+            frame_pixels(f, t, GFX3D_FMT_ARGB1555, 2, p, n, line, x, covers);
+            break;
+        case GFX3D_FMT_CI8:
+            frame_pixels(f, t, GFX3D_FMT_CI8, 1, p, n, line, x, covers);
+            break;
+        case GFX3D_FMT_RGB888:
+            frame_pixels(f, t, GFX3D_FMT_RGB888, 3, p, n, line, x, covers);
+            break;
+        default:
+            frame_pixels(f, t, f->source.format, 4, p, n, line, x, covers);
+            break;
+    }
+}
+
+/* Where n bytes from a frame source's address addr lie as they are in memory, with its wrap; NULL in paged memory or
+   where they leave it. */
+static inline const uint8_t *
+frame_span(const gfx3d_memory_t *src, const gfx3d_surface_t *sf, uint32_t addr, uint64_t n)
+{
+    const uint32_t at = (sf->wrap && src->size) ? (addr & (src->size - 1)) : addr;
+
+    if (src->pages || (at >= src->size) || (((uint64_t) src->size - at) < n))
+        return NULL;
+    return gfx3d_memory_ptr(src, at);
+}
+
+/* The colour of an I4 frame's pixel u from its byte: the top nibble of an even u and the low one of an odd, or the
+   other way round with lsb_first, through the palette, or without one as its grey, times 11h. */
+static inline uint32_t
+frame_nibble(const gfx3d_frame_t *f, uint32_t byte, int u)
+{
+    const uint32_t n = (byte >> (((u & 1) == !!f->source.lsb_first) ? 4 : 0)) & 15;
+
+    return f->palette ? f->palette[n] : (n * 0x111111u);
+}
+
+/* An I4 frame's pixels x0 to x1 of source row v, two a byte; the bytes that follow one another in memory, inside
+   it, read from it as they lie. */
+static void
+frame_nibbles(const gfx3d_memory_t *src, const gfx3d_frame_t *f, int v, uint32_t *line, int x0, int x1, int covers)
+{
+    const gfx3d_surface_t *sf = &f->source;
+
+    for (int x = x0; x < x1;) {
+        const int      u    = (int) ((uint32_t) f->src_x + ((uint32_t) x - (uint32_t) f->x));
+        const int      b    = floor_shift(u, 1);
+        const uint32_t addr = gfx3d_address(&sf->buffer, b, v, 1);
+        const int      run  = gfx3d_run(&sf->buffer, b, floor_shift((int64_t) u + (x1 - x) - 1, 1) + 1, 1);
+        const uint8_t *p    = (run > 1) ? frame_span(src, sf, addr, (uint64_t) run) : NULL;
+        int            n    = 1;
+        int            ok   = 1;
+        uint32_t       raw;
+
+        if (p) {
+            n = run * 2 - (u & 1);
+            if (n > (x1 - x))
+                n = x1 - x;
+            for (int k = 0; k < n; k++)
+                frame_store(line, x + k, covers, frame_nibble(f, p[((u & 1) + k) >> 1], u + k));
+        } else {
+            raw = overlay_read(src, addr, 1, sf->wrap, &ok);
+            if (ok)
+                frame_store(line, x, covers, frame_nibble(f, raw, u));
+        }
+        x += n;
+    }
+}
+
+void
+gfx3d_compose_frame(const gfx3d_memory_t *mem, const gfx3d_frame_t *frame, int y, uint32_t *line, int left, int right)
+{
+    const gfx3d_surface_t *sf     = &frame->source;
+    const gfx3d_memory_t  *src    = gfx3d_buffer_memory(mem, &sf->buffer);
+    const unsigned int     bytes  = gfx3d_bytes_per_pixel(sf->format);
+    const int64_t          j      = (int64_t) y - frame->y;
+    const int              covers = 1 << frame->x_shift;
+    frame_colors_t         colors;
+    int                    v;
+    int                    x0;
+    int                    x1;
+
+    if ((j < 0) || (j >= frame->height) || !frame_source(sf->format) || !columns(frame->x, frame->width, left, right, &x0, &x1))
+        return;
+    if ((sf->format == GFX3D_FMT_RGB565) || (sf->format == GFX3D_FMT_ARGB1555))
+        frame_colors(frame, &colors);
+    v = (int) ((uint32_t) frame->src_y + ((uint32_t) j >> frame->y_shift));
+    if (sf->format == GFX3D_FMT_I4) {
+        if (!gfx3d_layout_morton(sf->buffer.layout))
+            frame_nibbles(src, frame, v, line, x0, x1, covers);
+        return;
+    }
+    for (int x = x0; x < x1;) {
+        const int      u    = (int) ((uint32_t) frame->src_x + ((uint32_t) x - (uint32_t) frame->x));
+        const uint32_t addr = gfx3d_address(&sf->buffer, u, v, bytes);
+        const int      run  = gfx3d_run(&sf->buffer, u, u + (x1 - x), bytes);
+        const uint8_t *p    = (run > 1) ? frame_span(src, sf, addr, (uint64_t) run * bytes) : NULL;
+        int            ok   = 1;
+        uint32_t       raw;
+
+        /* the pixels that follow one another in memory, inside it, read from it as they lie */
+        if (p) {
+            frame_run(frame, &colors, p, run, line, x, covers);
+            x += run;
+            continue;
+        }
+        raw = overlay_read(src, addr, bytes, sf->wrap, &ok);
+        if (ok)
+            frame_store(line, x, covers, frame_color(frame, &colors, sf->format, raw));
+        x++;
+    }
+}
