@@ -898,8 +898,9 @@
    into OV0_H_INC: it computes h_inc = (src_w << (12 + ecp_div)) /
    drw_w and halves it, raising OV0_STEP_BY, while it is 2.0 or more
    (xf86-video-r128 r128_video.c R128ECP and R128DisplayVideo422). The
-   source step per output pixel is therefore (H_INC << (STEP_BY - 1)) >>
-   ECP_DIV. */
+   scaler makes one output pixel per ECP clock, so the source step per
+   ECP clock is H_INC << (STEP_BY - 1), and each output repeats across
+   2^ECP_DIV screen pixels. */
 #define RAGE128_ECP_DIV_SHIFT 8
 
 /* Surface translation and AGP control (RRG: SURFACE_DELAY to

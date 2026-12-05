@@ -697,11 +697,12 @@ rage128_overlay_draw(svga_t *svga, int displine)
        makes one output pixel per ECP clock, and ECP_DIV sets how many
        screen pixels each one is repeated across (RRG: VCLK_ECP_CNTL,
        p. 3-95 / PDF 113), so the DDX multiplies H_INC by 2^ECP_DIV
-       (R128DisplayVideo422). The model computes every screen pixel
-       instead of repeating, so its .20 step per screen pixel is
-       (H_INC << (STEP_BY - 1)) << (8 - ECP_DIV). At 1:1 with ECP_DIV 0
-       the DDX writes H_INC 0x1000 and STEP_BY 1, which gives 0x100000,
-       1.0. */
+       (R128DisplayVideo422). The .20 step per output is
+       (H_INC << (STEP_BY - 1)) << 8, and each output is held for
+       2^ECP_DIV screen pixels (hold_log2 below), the ECP clocks counted
+       from the window's first pixel, which is modeled. At 1:1 with
+       ECP_DIV 0 the DDX writes H_INC 0x1000 and STEP_BY 1, which gives
+       0x100000, 1.0. */
     uint32_t h_inc_reg = OV0_ACT(dev, RAGE128_OV0_H_INC);
     uint32_t step_reg  = OV0_ACT(dev, RAGE128_OV0_STEP_BY);
     uint32_t v_inc     = OV0_ACT(dev, RAGE128_OV0_V_INC); /* .20 */
@@ -721,8 +722,8 @@ rage128_overlay_draw(svga_t *svga, int displine)
         step_y = 1;
     if (step_c < 1)
         step_c = 1;
-    step_y += 8 - ecp_div - 1;
-    step_c += 8 - ecp_div - 1;
+    step_y += 8 - 1;
+    step_c += 8 - 1;
     h_step_y = h_inc_y << step_y;
     h_step_c = h_inc_c << step_c;
 
@@ -896,8 +897,9 @@ rage128_overlay_draw(svga_t *svga, int displine)
     o.y       = svga->overlay_latch.y;
     o.width   = (unsigned int) (dst_x2 - dst_x1);
     o.height  = UINT32_MAX; /* the svga core gates the lines */
-    o.x_shift = (unsigned int) sh;
-    o.y_shift = svga->interlace ? 1 : 0;
+    o.x_shift   = (unsigned int) sh;
+    o.y_shift   = svga->interlace ? 1 : 0;
+    o.hold_log2 = (unsigned int) ecp_div;
 
     /* Source pixels and lines: the nearest, the chip's two- and four-tap
        filters (OV0_FILTER_CNTL and OV0_FOUR_TAP_COEF_0 to
