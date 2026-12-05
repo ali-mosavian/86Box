@@ -350,7 +350,7 @@ environment switches:
 | --- | --- |
 | `NV15_GFX3D` | The gfx3d backend: `software`, `vulkan`, `metal` or `opengl`. Unset, gfx3d picks the host GPU; recorded or replayed inputs draw in software. A board's `gpu` option off also draws in software. |
 | `NV4_TRACE` (or `NV3_TRACE`) | Logs register writes, the first register reads, methods, traps and context switches, the interrupt line's changes, and the chip's trace registers as the board closes; `errors` logs refused methods only. |
-| `BOX_VIDEO_TRACE=1` | Logs every bus access and turns off the fast paths that bypass the log. |
+| `BOX_VIDEO_TRACE=1` | Logs every bus access and turns off the fast paths that bypass the log. The PCI, AGP and INT 10h lines need a build configured with `-DGPU_TRACING=ON`. |
 | `NV_VRAM_DUMP` (or `NV3_VRAM_DUMP`) | Writes video memory to the named file as the board closes. |
 | `NV_TRACE_RECORD`, `NV_TRACE_REPLAY` | Record a board's host and device inputs under a prefix, or replay them and check the device's digests. |
 | `NV_TRACE_REBASELINE` | On replay: writes the device inputs again under this prefix, with this emulator's digests. |

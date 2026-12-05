@@ -79,6 +79,10 @@ if(GDBSTUB)
     target_sources(86Box PRIVATE gdbstub.c)
 endif()
 
+if(GPU_TRACING)
+    add_compile_definitions(USE_GPU_TRACING)
+endif()
+
 if(AUTOMATION)
     add_compile_definitions(USE_AUTOMATION)
     target_sources(86Box PRIVATE automation.c)

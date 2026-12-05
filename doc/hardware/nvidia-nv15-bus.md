@@ -1351,7 +1351,8 @@ VRAM readback. Probes for this chapter:
 `BOX_VIDEO_TRACE=1` logs PCI configuration accesses by byte lane, 440BX
 aperture and GART activity, BAR0, BAR1 and RMA accesses, DMA, interrupt
 edges, and software INT 10h calls with their returns. Far calls into the
-ROM need a debugger.
+ROM need a debugger. The PCI, AGP and INT 10h lines need a build configured
+with `-DGPU_TRACING=ON`.
 
 ## Model choices
 
