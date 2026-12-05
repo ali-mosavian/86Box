@@ -88,6 +88,8 @@ mach64_recalctimings(svga_t *svga)
 {
     mach64_t *mach64 = (mach64_t *) svga->priv;
 
+    svga->adv_flags &= ~FLAG_NO_SHIFT3;
+
     if (((mach64->crtc_gen_cntl >> 24) & 3) == 3) {
         /* CRTC_INTERLACE_EN (CRTC_GEN_CNTL bit 1): the vertical registers
            count the lines of the whole frame, and each field scans half of
@@ -141,9 +143,17 @@ mach64_recalctimings(svga_t *svga)
 
         switch ((mach64->crtc_gen_cntl >> 8) & 7) {
             case BPP_4:
+                /* CRTC_PITCH counts 8 pixels, 4 bytes here: an odd pitch is
+                   a line of a whole number of dwords but not of qwords, so
+                   the start and the pitch are counted in bytes. (svga's
+                   interlaced odd field then starts two lines down, not one:
+                   interlace at 4 bpp is not modelled.) */
                 svga->render = mach64_render_4bpp;
                 svga->hdisp <<= 3;
                 svga->bpp = 4;
+                svga->adv_flags |= FLAG_NO_SHIFT3;
+                svga->rowoffset     = (mach64->crtc_off_pitch >> 22) << 2;
+                svga->memaddr_latch = (mach64->crtc_off_pitch & 0xfffff) * 8;
                 break;
             case BPP_8:
                 if (mach64->chip->dac == MACH64_DAC_INTERNAL)
@@ -364,7 +374,7 @@ mach64_vsync(svga_t *svga)
         mach64_vram_access_all(mach64);
         return;
     }
-    mach64_vram_access(mach64, svga->memaddr, ((uint32_t) svga->dispend << svga->interlace) * ((uint32_t) svga->rowoffset << 3));
+    mach64_vram_access(mach64, svga->memaddr, ((uint32_t) svga->dispend << svga->interlace) * mach64_crtc_line_bytes(svga));
     if (svga->hwcursor.ena)
         mach64_vram_access(mach64, svga->hwcursor.addr, 64 * 16);
     if (svga->overlay.ena)
