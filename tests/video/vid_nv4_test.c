@@ -2306,6 +2306,40 @@ test_3d_dma_texture_cache(void)
     nv3_rig_destroy(r);
 }
 
+/* A DMA texture in system memory is read over the bus as triangles sample it: a texel a pixel, as many bytes as the
+   texture has at most, from this PCI object a PCI transaction at the AGP clock (15 ns). The 1x1 texture under the
+   512-pixel triangle reads its 2 bytes in 4 clocks; a 64x64 one under an 8-pixel triangle reads 16 of its 8 KB in 7.
+   Before, sampling took no bus time. */
+static void
+test_3d_dma_texture_bus_time(void)
+{
+    static const float corners[3][2] = { { 8, 8 }, { 12, 8 }, { 8, 12 } };
+    nv3_rig_t         *r = nv4_3d_setup(0x54);
+
+    nv4_system_object(r);
+    nv4_method(r, 1, 0x184, H_SYSTEM);
+    nv4_method(r, 1, 0x304, 0);
+    nv4_method(r, 1, 0x308, 0x00001501); /* DMA A, R5G6B5, one level, 1x1 */
+    nv4_method(r, 1, 0x310, 1);          /* decal */
+    const uint64_t start = nv3_rig_now(r);
+    nv4_d3d_triangle(r, 0x314, 8, 0x600);
+    CHECK(nv3_rig_bus_free(r) == start + (3 + 1) * 15, "1x1: the bus free %llu ns on",
+          (unsigned long long) (nv3_rig_bus_free(r) - start));
+    nv4_method(r, 1, 0x308, 0x00661501); /* 64x64 */
+    for (unsigned v = 0; v < 3; v++) {
+        const uint32_t base = 0x400 + v * 32;
+        nv4_method(r, 1, base, f32(corners[v][0]));
+        nv4_method(r, 1, base + 4, f32(corners[v][1]));
+        nv4_method(r, 1, base + 8, f32(0.5f));
+        nv4_method(r, 1, base + 12, f32(1.0f));
+        nv4_method(r, 1, base + 16, 0xffff0000);
+    }
+    nv4_method(r, 1, 0x600, 0x210);
+    CHECK(nv3_rig_bus_free(r) == start + (3 + 1 + 3 + 16 / 4) * 15, "64x64: the bus free %llu ns on",
+          (unsigned long long) (nv3_rig_bus_free(r) - start));
+    nv3_rig_destroy(r);
+}
+
 /* The time PGRAPH stays busy (STATUS bit 0) after class 54h's triangle on `board`, its core and memory clocks set as
    its BIOS sets them, in ns. */
 static uint64_t
@@ -4258,6 +4292,29 @@ test_3d_celsius_draws_without_state(void)
     }
 }
 
+/* Celsius reads its vertex arrays over the bus: from this PCI object, each array vertex's position, three floats, is a
+   PCI transaction of 6 AGP clocks (15 ns). Before, the reads took no bus time. */
+static void
+test_3d_vertex_array_bus_time(void)
+{
+    if (tnt->board < NV3_RIG_GEFORCE256)
+        return; /* the NV10 family */
+    nv3_rig_t *r = nv4_2d_setup(4, tnt->board >= NV3_RIG_GEFORCE2 ? 0x96 : 0x56, 0);
+
+    nv4_system_object(r);
+    nv4_method(r, 1, 0x18c, H_SYSTEM); /* VERTEX_DMA */
+    nv4_method(r, 1, 0xd00, 0x100);    /* positions from 100h */
+    nv4_method(r, 1, 0xd04, 0xc32);    /* three floats, 12 bytes apart */
+    nv4_method(r, 1, 0x17fc, 5);       /* triangles */
+    const uint64_t start = nv3_rig_now(r);
+    nv4_method(r, 1, 0x1400, 0x02000000); /* vertices 0 to 2 */
+    nv4_method(r, 1, 0x17fc, 0);
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270), "CACHE1 PUT %03x GET %03x", rd(r, 0x3210), rd(r, 0x3270));
+    CHECK(nv3_rig_bus_free(r) == start + 3 * (3 + 12 / 4) * 15, "the bus free %llu ns on",
+          (unsigned long long) (nv3_rig_bus_free(r) - start));
+    nv3_rig_destroy(r);
+}
+
 /* NV15's blit 9Fh never waits on a value. FLIP_SET_READ, FLIP_SET_WRITE and FLIP_MAX (120h-128h) take 0-7; from 8 it
    is a data error under DEBUG_3 bit 20, and the low three bits are stored all the same (envytools' MthdFlipSet).
    010Ch and FLIP_HEAD_INCR_READ (134h) for a head the chip lacks are taken without effect, and FLIP_WAIT (130h) does
@@ -5403,6 +5460,7 @@ static const test_t threed_tests[] = {
     { "D3D methods",         test_3d_d3d_methods         },
     { "Celsius state methods", test_3d_celsius_state_methods },
     { "Celsius draws without state", test_3d_celsius_draws_without_state },
+    { "vertex array bus time", test_3d_vertex_array_bus_time },
     { "held across methods", test_3d_held_across_methods },
     { "held across images",  test_3d_held_across_images  },
     { "held across scaled images", test_3d_held_across_scaled_images },
@@ -5413,6 +5471,7 @@ static const test_t threed_tests[] = {
     { "held across M2MF", test_3d_held_across_m2mf },
     { "held DMA textures", test_3d_held_dma_textures },
     { "DMA texture cache", test_3d_dma_texture_cache },
+    { "DMA texture bus time", test_3d_dma_texture_bus_time },
     { "texture map", test_3d_texture_map },
     { "busy time", test_3d_busy_time },
     { "Celsius logic op", test_3d_celsius_logic_op },

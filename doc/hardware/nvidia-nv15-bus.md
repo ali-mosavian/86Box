@@ -1379,8 +1379,10 @@ these choices where no NV15 measurement exists:
   2.6 µs at PCI 33 MHz. Replays stay bit-exact: only the time the pusher starts changed.
 - PGRAPH's transfers to and from system memory take the same bus, after the pusher's: M2MF copies, a transfer each
   way for each group of bytes moved at once (up to 64 KB); palette entries and scaled-image rows read through DMA;
-  16-byte notifiers. They delay the pusher's next fetch, not PGRAPH. Before, they took no bus time. DMA textures and Celsius vertex arrays
-  take none: the card reads only what a draw samples or indexes, which the model does not track.
+  16-byte notifiers. They delay the pusher's next fetch, not PGRAPH. Before, they took no bus time.
+- A draw reads the texels it samples from a DMA texture in system memory, one transfer a texture: a texel a pixel of
+  the triangle's area inside the clip (a point's size squared, a line's length by its width), the texture's bytes at
+  most. Celsius reads each array attribute of a vertex as one transfer. Before, neither took bus time.
 - PCI: COMMAND resets to `0003h` and keeps only bits 2:0. STATUS is
   read-only. The ROM BAR resets to `000C0001h` (enabled at `C0000h`).
   MIN_GNT and MAX_LAT read 0. Subsystem IDs always come from ROM `54h`.

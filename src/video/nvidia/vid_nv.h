@@ -677,6 +677,12 @@ typedef struct {
     nv_gfx3d_staged_t *staged;
 } nv_gfx3d_cached_t;
 
+/* The DMA texture a texture unit fetched last, and the DMA target it came from (NV_DMA_TARGET_*). */
+typedef struct {
+    const gfx3d_memory_t *memory;
+    unsigned              target;
+} nv_gfx3d_fetched_t;
+
 #define NV_GFX3D_CACHED       64
 #define NV_GFX3D_CACHED_BYTES (64u << 20)
 
@@ -691,6 +697,7 @@ typedef struct {
     nv_gfx3d_run_t    run;
     nv_gfx3d_run_vram_t run_vram[2]; /* for colour rows, for depth rows */
     nv_gfx3d_staged_t *staged[2], *fetch; /* each texture unit's DMA texture, and the bytes fetched last */
+    nv_gfx3d_fetched_t fetched[2];         /* where each texture unit's DMA texture came from */
     uint64_t           staged_id;
     nv_gfx3d_staged_t **retired; /* DMA textures that held draws may still sample */
     unsigned          retired_count, retired_capacity;
@@ -1315,11 +1322,13 @@ void nv_gfx3d_blit(const nv_t *d, const gfx3d_blit_t *op);
 void nv_gfx3d_blit_line(const nv_t *d, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk);
 void nv_gfx3d_blit_triangle(const nv_t *d, const gfx3d_blit_t *op, const gfx3d_vertex_t vertices[3]);
 void nv_gfx3d_note_target(nv_t *d, const nv4_triangle_target_t *target);
-gfx3d_coverage_t nv_gfx3d_draw(const nv_t *d, const gfx3d_state_t *state, const gfx3d_vertex_t vertices[3],
+gfx3d_coverage_t nv_gfx3d_draw(nv_t *d, const gfx3d_state_t *state, const gfx3d_vertex_t vertices[3],
                                float pixel_center);
+uint64_t nv_gfx3d_triangle_pixels(const gfx3d_state_t *state, const gfx3d_vertex_t vertices[3]);
 uint8_t *nv_gfx3d_texture_fetch(nv_t *d, uint32_t size);
 void nv_gfx3d_charge_draw(nv_t *d, const gfx3d_state_t *state, gfx3d_coverage_t covered);
 const gfx3d_memory_t *nv_gfx3d_texture_staged(nv_t *d, unsigned unit, uint32_t size, uint64_t *id);
+void nv_gfx3d_texture_from(nv_t *d, unsigned unit, const gfx3d_memory_t *memory, unsigned target);
 nv_gfx3d_cached_t *nv_gfx3d_texture_cache(nv_t *d, uint32_t instance, uint32_t offset, uint32_t bytes);
 const gfx3d_memory_t *nv_gfx3d_texture_cached(nv_t *d, nv_gfx3d_cached_t *cached, uint32_t size, uint64_t *id);
 void nv_gfx3d_texture_cache_clear(nv_t *d);

@@ -472,14 +472,47 @@ nv_gfx3d_note_target(nv_t *d, const nv4_triangle_target_t *target)
     };
 }
 
-/* Draws a triangle of `state` through the renderer, in order with 2D, and returns what it covers. */
+/* The pixels of a triangle with `vertices` inside `state`'s clip: its area, at most its bounds there. */
+uint64_t
+nv_gfx3d_triangle_pixels(const gfx3d_state_t *state, const gfx3d_vertex_t vertices[3])
+{
+    const gfx3d_vertex_t *v     = vertices;
+    const double          x0    = MAX((double) state->clip_left, (double) MIN(v[0].x, MIN(v[1].x, v[2].x)));
+    const double          x1    = MIN((double) state->clip_right, (double) MAX(v[0].x, MAX(v[1].x, v[2].x)));
+    const double          y0    = MAX((double) state->clip_top, (double) MIN(v[0].y, MIN(v[1].y, v[2].y)));
+    const double          y1    = MIN((double) state->clip_bottom, (double) MAX(v[0].y, MAX(v[1].y, v[2].y)));
+    const float           cross = (v[1].x - v[0].x) * (v[2].y - v[0].y) - (v[2].x - v[0].x) * (v[1].y - v[0].y);
+    const double          area  = fabsf(cross) * 0.5;
+    const double          box   = MAX(0.0, x1 - x0) * MAX(0.0, y1 - y0);
+    return (uint64_t) ceil(MIN(area, box));
+}
+
+/* Charges the bus time of the texels a draw of `state` over `pixels` pixels samples from the DMA textures its units
+   fetched from system memory: a texel a pixel from each, as many bytes as the texture has at most. The card reads the
+   texels it samples, not the texture. */
+static void
+nv_gfx3d_charge_texels(nv_t *d, const gfx3d_state_t *state, uint64_t pixels)
+{
+    const unsigned units = MIN(state->textures, sizeof(d->gfx3d.fetched) / sizeof(d->gfx3d.fetched[0]));
+    for (unsigned unit = 0; unit < units; unit++) {
+        const nv_gfx3d_fetched_t *fetched = &d->gfx3d.fetched[unit];
+        if (!fetched->memory || state->texture[unit].memory != fetched->memory)
+            continue;
+        const uint64_t sampled = pixels * gfx3d_bytes_per_pixel(state->texture[unit].format);
+        nv_bus_master(d, fetched->target, (uint32_t) MIN(sampled, (uint64_t) fetched->memory->size));
+    }
+}
+
+/* Draws a triangle of `state` through the renderer, in order with 2D, charges the bus time of the texels it samples
+   from system memory, and returns what it covers. */
 gfx3d_coverage_t
-nv_gfx3d_draw(const nv_t *d, const gfx3d_state_t *state, const gfx3d_vertex_t vertices[3], float pixel_center)
+nv_gfx3d_draw(nv_t *d, const gfx3d_state_t *state, const gfx3d_vertex_t vertices[3], float pixel_center)
 {
     const gfx3d_coverage_t covered = gfx3d_draw(d->gfx3d.renderer, state, &vertices[0], &vertices[1], &vertices[2],
                                                 pixel_center);
     if (d->gfx3d.holds)
         gfx3d_guard_drew_triangle(d->gfx3d.guard, state, &vertices[0], &vertices[1], &vertices[2]);
+    nv_gfx3d_charge_texels(d, state, nv_gfx3d_triangle_pixels(state, vertices));
     return covered;
 }
 
@@ -556,6 +589,14 @@ const gfx3d_memory_t *
 nv_gfx3d_texture_staged(nv_t *d, unsigned unit, uint32_t size, uint64_t *id)
 {
     return nv_gfx3d_stage(&d->gfx3d, &d->gfx3d.staged[unit], size, id);
+}
+
+/* Texture unit `unit`'s DMA texture is `memory`, fetched from DMA target `target`: draws that sample it read it from
+   there. */
+void
+nv_gfx3d_texture_from(nv_t *d, unsigned unit, const gfx3d_memory_t *memory, unsigned target)
+{
+    d->gfx3d.fetched[unit] = (nv_gfx3d_fetched_t) { memory, target };
 }
 
 static void
@@ -780,6 +821,7 @@ nv_gfx3d_celsius(nv_t *d, int batches, const gfx3d_state_t *state, const nv_gfx3
                 const float half = primitive->size * 0.5f;
                 gfx3d_guard_drew(gfx3d->guard, state, (int) floorf(v->y - half) - 1, (int) ceilf(v->y + half) + 1);
             }
+            nv_gfx3d_charge_texels(d, state, (uint64_t) ceilf(primitive->size * primitive->size));
             fragments += covered.fragments;
             covered = nv_gfx3d_weigh(d, state, covered);
             if (batches && nv_gfx3d_run_apart(state, texels)) {
@@ -792,8 +834,10 @@ nv_gfx3d_celsius(nv_t *d, int batches, const gfx3d_state_t *state, const nv_gfx3
         case NV10_CELSIUS_LINE:
             nv_gfx3d_complete(gfx3d);
             if (primitive->count) {
-                now = gfx3d_wide_line(gfx3d->renderer, state, &primitive->vertex[0][0], &primitive->vertex[0][1],
-                                      primitive->size, 0.5f);
+                const gfx3d_vertex_t *v = primitive->vertex[0];
+                now = gfx3d_wide_line(gfx3d->renderer, state, &v[0], &v[1], primitive->size, 0.5f);
+                nv_gfx3d_charge_texels(d, state, (uint64_t) ceilf(hypotf(v[1].x - v[0].x, v[1].y - v[0].y) *
+                                                                  primitive->size));
                 fragments += now.fragments;
                 now = nv_gfx3d_weigh(d, state, now);
             }

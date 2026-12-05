@@ -71,6 +71,7 @@ STUB(int, nv_dma_read, (nv_t * d, const nv_dma_t *dma, uint64_t o, uint8_t *dest
 STUB(unsigned, nv_dma_span, (nv_t * d, const nv_dma_t *dma, uint64_t o, int w, uint32_t *a), 0)
 STUB(const uint8_t *, nv_dma_system_ptr, (const nv_t *d, uint32_t a, unsigned l), NULL)
 STUB(int, nv_gfx3d_deferred, (const nv_t *d), 0)
+STUB(uint64_t, nv_bus_master, (nv_t * d, unsigned t, uint32_t b), 0)
 static uint8_t        fetched[65536];
 static gfx3d_memory_t staged = { fetched, sizeof(fetched) };
 STUB(uint8_t *, nv_gfx3d_texture_fetch, (nv_t * d, uint32_t size), fetched)

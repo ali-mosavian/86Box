@@ -184,28 +184,30 @@ nv_dma_unchanged(nv_t *d, const nv_dma_t *dma, uint32_t offset, const uint8_t *k
    kept across draws, its identity too, while the RAM it came from reads the same: XP's 72.14 draws 3DMark2000's
    textures from AGP memory 42.9M times, and 0.67% of them had changed. While a trace records or replays the board's
    inputs, or BOX_VIDEO_TRACE logs its bus reads, every draw fetches. The fetch takes no bus time: the card reads only
-   the texels a draw samples, which depends on its pixels. NULL when the object does not cover the bytes or there is
-   no memory. */
+   the texels a draw samples, which the draw charges (nv_gfx3d_texture_from). NULL when the object does not cover the
+   bytes or there is no memory. */
 const gfx3d_memory_t *
 nv_dma_texture(nv_t *d, unsigned unit, uint32_t instance, uint32_t offset, uint32_t bytes, uint64_t *id)
 {
-    nv_dma_t           object;
-    nv_gfx3d_cached_t *cached = NULL;
+    nv_dma_t              object;
+    nv_gfx3d_cached_t    *cached = NULL;
+    const gfx3d_memory_t *memory;
 
     if (!nv_dma_load(d, instance, &object))
         return NULL;
     if (!d->inputs && !d->trace_bus && object.target)
         cached = nv_gfx3d_texture_cache(d, instance, offset, bytes);
     if (cached && cached->staged && nv_dma_unchanged(d, &object, offset, cached->staged->bytes, bytes)) {
-        *id = cached->staged->id;
-        return &cached->staged->memory;
+        *id    = cached->staged->id;
+        memory = &cached->staged->memory;
+    } else {
+        uint8_t *fetch = nv_gfx3d_texture_fetch(d, bytes);
+        if (!fetch || !nv_dma_copy(d, &object, offset, fetch, bytes))
+            return NULL;
+        memory = cached ? nv_gfx3d_texture_cached(d, cached, bytes, id) : nv_gfx3d_texture_staged(d, unit, bytes, id);
     }
-    uint8_t *fetch = nv_gfx3d_texture_fetch(d, bytes);
-    if (!fetch)
-        return NULL;
-    if (!nv_dma_copy(d, &object, offset, fetch, bytes))
-        return NULL;
-    return cached ? nv_gfx3d_texture_cached(d, cached, bytes, id) : nv_gfx3d_texture_staged(d, unit, bytes, id);
+    nv_gfx3d_texture_from(d, unit, memory, object.target);
+    return memory;
 }
 
 int

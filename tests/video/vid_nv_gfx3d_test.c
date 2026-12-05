@@ -7,8 +7,8 @@
  *          This file is part of the 86Box distribution.
  *
  *          Tests of the NVIDIA NV4 to NV15 renderer bridge: the backend a
- *          chip's renderer draws on, and when Celsius drawing charges its
- *          PGRAPH time.
+ *          chip's renderer draws on, when Celsius drawing charges its
+ *          PGRAPH time, and the bus time of the texels it samples.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -30,7 +30,9 @@
 
 static int failures;
 
-extern int nv_test_dma_active;
+extern int      nv_test_dma_active;
+extern unsigned nv_test_bus_transfers;
+extern uint64_t nv_test_bus_bytes;
 
 /* The PGRAPH time charged: how often, and the core cycles and bytes in all. */
 static unsigned charges;
@@ -325,6 +327,59 @@ test_charge_pipes(void)
           (unsigned long long) nv15_two);
 }
 
+/* A DMA texture in system memory is read over the bus as draws sample it: a texel a pixel, as many bytes as the
+   texture has at most. Of an R5G6B5 texture, the 32-pixel triangle's 512 pixels read 1 KB, the 4-pixel point's 16
+   read 32 bytes and the 2-pixel-wide line 10 long reads 40; a 512-byte texture under the triangle reads its 512. A
+   texture in VRAM, or one the unit did not fetch, reads none. Before, sampling took no bus time. */
+static void
+test_texels_over_the_bus(void)
+{
+    static uint8_t              bytes[4096];
+    static const gfx3d_memory_t texture = { bytes, sizeof(bytes) }, small = { bytes, 512 };
+    const nv10_celsius_primitive_t tri = triangle(32.0f);
+    nv10_celsius_primitive_t       point = triangle(0.0f), line = triangle(0.0f);
+    point.kind = NV10_CELSIUS_POINT;
+    point.size = 4.0f;
+    point.vertex[0][0].x = point.vertex[0][0].y = 16.0f;
+    line.kind = NV10_CELSIUS_LINE;
+    line.size = 2.0f;
+    line.vertex[0][1].x = 6.0f;
+    line.vertex[0][1].y = 8.0f;
+    const struct {
+        const nv10_celsius_primitive_t *primitive;
+        const gfx3d_memory_t           *memory, *fetched;
+        unsigned                        target;
+        uint64_t                        bytes;
+        const char                     *what;
+    } cases[] = {
+        { &tri,   &texture, &texture, NV_DMA_TARGET_AGP,  1024, "triangle"                       },
+        { &point, &texture, &texture, NV_DMA_TARGET_AGP,  32,   "point"                          },
+        { &line,  &texture, &texture, NV_DMA_TARGET_PCI,  40,   "line"                           },
+        { &tri,   &small,   &small,   NV_DMA_TARGET_AGP,  512,  "triangle over a small texture"  },
+        { &tri,   &texture, &texture, NV_DMA_TARGET_VRAM, 0,    "texture in VRAM"                },
+        { &tri,   &texture, &small,   NV_DMA_TARGET_AGP,  0,    "texture the unit did not fetch" },
+    };
+    const nv_gfx3d_texels_t texels = { 0 };
+
+    nv_test_dma_active = 0;
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        nv_t         *d = open_chip();
+        gfx3d_state_t st;
+        target_state(&st);
+        st.textures = 1;
+        st.texture[0].format = GFX3D_FMT_RGB565;
+        st.texture[0].memory = cases[c].memory;
+        nv_gfx3d_texture_from(d, 0, cases[c].fetched, cases[c].target);
+        nv_test_bus_transfers = 0;
+        nv_test_bus_bytes = 0;
+        nv_gfx3d_celsius(d, nv_gfx3d_celsius_begin(d, 1), &st, &texels, cases[c].primitive);
+        CHECK(nv_test_bus_bytes == cases[c].bytes && nv_test_bus_transfers == (cases[c].bytes ? 1u : 0u),
+              "%s: %u transfers, %llu bytes", cases[c].what, nv_test_bus_transfers,
+              (unsigned long long) nv_test_bus_bytes);
+        close_chip(d);
+    }
+}
+
 int
 main(void)
 {
@@ -334,6 +389,7 @@ main(void)
     test_batch_tiled();
     test_reopen();
     test_charge_pipes();
+    test_texels_over_the_bus();
     if (failures)
         fprintf(stderr, "%d failures\n", failures);
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
