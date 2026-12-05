@@ -566,6 +566,42 @@ gdc6_tests(void)
     mach64vt_device.close(mach64);
 }
 
+/* The 113-49801-101 Rage Pro BIOSes write MEM_SIZE 0Bh (8 MB) at POST
+   without sizing the memory, and their VBE functions take it: with either,
+   the card has 8 MB whatever the memory option says, their entries' limits
+   holding it from below and above. Another BIOS keeps the option. */
+static void
+bios_memory_tests(void)
+{
+    static const struct {
+        const char *bios;
+        int         option;
+        uint32_t    mb;
+        uint8_t     size; /* MEM_SIZE */
+    } legs[] = {
+        { "113_49801_101_2000", 2,  8, 0xb },
+        { "113_49801_101_1998", 4,  8, 0xb },
+        { "113_49801_101_2000", 16, 8, 0xb },
+        { "turbo_3_091",        2,  2, 0x3 },
+    };
+
+    for (size_t i = 0; i < (sizeof(legs) / sizeof(legs[0])); i++) {
+        mach64_t *mach64;
+
+        memset(&card_host, 0, sizeof(card_host));
+        card_host.board  = &mach64ragepro_device;
+        card_host.bios   = legs[i].bios;
+        card_host.memory = legs[i].option;
+        mach64           = mach64ragepro_device.init(&mach64ragepro_device);
+        if ((mach64->vram_size != legs[i].mb) || ((mach64->mem_cntl & 0xf) != legs[i].size)) {
+            printf("FAIL %s with %d MB chosen: %u MB, MEM_SIZE %xh, not %u MB and %xh\n", legs[i].bios, legs[i].option,
+                   mach64->vram_size, mach64->mem_cntl & 0xf, legs[i].mb, legs[i].size);
+            failures++;
+        }
+        mach64ragepro_device.close(mach64);
+    }
+}
+
 /* BUS_HOST_ERR_INT (BUS_CNTL 23) reads its status, a written 1
    acknowledges it and a 0 leaves it, and with BUS_HOST_ERR_INT_EN (22) it
    holds INTA (RRG-G02700 4-8). */
@@ -1261,6 +1297,7 @@ main(int argc, char **argv)
     mem_size_tests();
     lt_second_crtc_tests();
     gdc6_tests();
+    bios_memory_tests();
     pci_40h_tests();
     aperture_register_tests();
     genena_tests();

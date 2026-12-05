@@ -260,6 +260,11 @@ ragepro_gp_chip_init(const device_t *info)
     return ragepro_board_init(info, &ragepro_gp_chip, "mach64ragepro_pci.nvr");
 }
 
+/* The 113-49801-101 BIOSes do not size the memory at POST: they write
+   MEM_SIZE 0Bh (8 MB, from 50EEh) whatever is fitted, and their VBE
+   functions take that, so the card has 8 MB with either of them. */
+#define RAGEPRO_BIOS_8MB (BIOS_LIMIT_MIN_MEMORY | BIOS_LIMIT_MAX_MEMORY | (8 << 8) | 8)
+
 /* The 3D Rage Pro AGP card. */
 static const device_config_t mach64ragepro_config[] = {
     {
@@ -288,6 +293,7 @@ static const device_config_t mach64ragepro_config[] = {
                 .files_no      = 1,
                 .local         = 4,
                 .size          = 32768,
+                .flags         = RAGEPRO_BIOS_8MB,
                 .files         = { BIOS_RAGEPRO_49801_2000_PATH, "" }
             },
             {
@@ -297,6 +303,7 @@ static const device_config_t mach64ragepro_config[] = {
                 .files_no      = 1,
                 .local         = 4,
                 .size          = 32768,
+                .flags         = RAGEPRO_BIOS_8MB,
                 .files         = { BIOS_RAGEPRO_49801_1998_PATH, "" }
             },
             {
