@@ -1370,8 +1370,9 @@ these choices where no NV15 measurement exists:
   their own, so each is one bus access, not its bytes. The mappings' handlers wait; replays call the ones below
   them. Guest timing changed with it on every board.
 - The DMA pusher takes the words a PUT write posts once the bus has carried them, timed as a bus master on the
-  board's bus. AGP transactions, at the rate `AGP_COMMAND` enables, queue their requests: a transfer waits 3 AGP
-  clocks, then moves 4 bytes a clock times the rate. PCI transactions, and an AGP target's with AGP off, move 32
+  board's bus. AGP transactions, at the rate `AGP_COMMAND` enables, pipeline their requests: a transfer's data come 3
+  AGP clocks after its request, or after the data already on the bus if those end later, then move 4 bytes a clock
+  times the rate. PCI transactions, and an AGP target's with AGP off, move 32
   bytes each (the fetch size NVIDIA's Windows 98 drivers set in `DMA_FETCH`) in 3 clocks plus one a dword; on an AGP
   board at the AGP clock. The 3 clocks are 86Box's count for an access that does not burst. PUT writes share the bus,
   one after another. Before, the pusher started 2 µs after any PUT write: 256 bytes now take 0.53 µs at AGP 2x and

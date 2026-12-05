@@ -62,31 +62,39 @@ nv_bus_agp_rate(const nv_t *d)
     return (rate & 4) ? 4 : (rate & 2) ? 2 : 1;
 }
 
-/* The bus clocks of a transfer of `bytes` through DMA target `target`. An AGP target's requests queue, so the transfer
-   waits for the first and its data follow at the rate; a PCI target, or an AGP one with AGP off, takes a PCI
-   transaction for each NV_BUS_PCI_REQUEST bytes. */
-static uint64_t
-nv_bus_master_clocks(const nv_t *d, unsigned target, uint32_t bytes)
+/* The bus clocks of a transfer of `bytes` through DMA target `target`: `latency` from its request to its first data,
+   and `busy` while it holds the bus. AGP pipelines requests: the data wait for theirs, then follow at the rate, while
+   the bus carries other data. A PCI target, or an AGP one with AGP off, holds the bus for a PCI transaction of each
+   NV_BUS_PCI_REQUEST bytes. */
+static void
+nv_bus_master_clocks(const nv_t *d, unsigned target, uint32_t bytes, uint64_t *latency, uint64_t *busy)
 {
     const unsigned rate = target == NV_DMA_TARGET_AGP ? nv_bus_agp_rate(d) : 0;
-    if (rate)
-        return NV_BUS_SETUP_CLOCKS + ((uint64_t) bytes + 4 * rate - 1) / (4 * rate);
+    if (rate) {
+        *latency = NV_BUS_SETUP_CLOCKS;
+        *busy    = ((uint64_t) bytes + 4 * rate - 1) / (4 * rate);
+        return;
+    }
     const uint64_t requests = ((uint64_t) bytes + NV_BUS_PCI_REQUEST - 1) / NV_BUS_PCI_REQUEST;
-    return requests * NV_BUS_SETUP_CLOCKS + ((uint64_t) bytes + 3) / 4;
+    *latency                = 0;
+    *busy                   = requests * NV_BUS_SETUP_CLOCKS + ((uint64_t) bytes + 3) / 4;
 }
 
-/* The card moves `bytes` between itself and system memory through DMA target `target`, as a bus master: after the
-   transfers before it, at the bus the board sits on (PCI clock, or AGP clock with AGP_COMMAND's rate). Returns the
-   delay, in timer units, until its last byte has moved; 0 for video memory, which takes no bus. */
+/* The card moves `bytes` between itself and system memory through DMA target `target`, as a bus master, requested
+   now: at the bus the board sits on (PCI clock, or AGP clock with AGP_COMMAND's rate), its data after the transfers
+   before it. Returns the delay, in timer units, until its last byte has moved; 0 for video memory, which takes no
+   bus. */
 uint64_t
 nv_bus_master(nv_t *d, unsigned target, uint32_t bytes)
 {
     if (target < NV_DMA_TARGET_PCI || !bytes)
         return 0;
-    const double   clock  = d->chip->pci_agp_version ? agp_timing : pci_timing;
-    const uint64_t clocks = (uint64_t) ceil((double) nv_bus_master_clocks(d, target, bytes) * clock);
-    const uint64_t start  = (int64_t) (d->bus_free - tsc) > 0 ? d->bus_free : tsc;
-    d->bus_free           = start + clocks;
+    uint64_t latency, busy;
+    nv_bus_master_clocks(d, target, bytes, &latency, &busy);
+    const double   clock = d->chip->pci_agp_version ? agp_timing : pci_timing;
+    const uint64_t first = tsc + (uint64_t) ceil((double) latency * clock);
+    const uint64_t start = (int64_t) (d->bus_free - first) > 0 ? d->bus_free : first;
+    d->bus_free          = start + (uint64_t) ceil((double) busy * clock);
     // A relative timer delay is a signed 32:32 count of CPU clocks.
     const uint64_t ahead = d->bus_free - tsc;
     return ahead < (1ull << 30) ? ahead << 32 : 1ull << 62;
