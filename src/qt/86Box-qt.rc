@@ -52,18 +52,17 @@
 // Icon with lowest ID value placed first to ensure application icon
 // remains consistent on all systems.
 // defining the icons depending on the build status
-// (the four files hold the same drawing for now)
 #ifdef RELEASE_BUILD
-/* Beigebox icon (release builds) */
+/* Beigebox icon (green readout for release builds) */
  10                     ICON    DISCARDABLE     ICON_PATH "icons/86Box-green.ico"
 #elif BETA_BUILD
-/* Beigebox icon (beta builds) */
+/* Beigebox icon (yellow readout for beta builds) */
  10                     ICON    DISCARDABLE     ICON_PATH "icons/86Box-yellow.ico"
 #elif ALPHA_BUILD
-/* Beigebox icon (alpha builds) */
+/* Beigebox icon (red readout for alpha builds) */
  10                     ICON    DISCARDABLE     ICON_PATH "icons/86Box-red.ico"
 #else
-/* Beigebox icon (builds of branches and from git) */
+/* Beigebox icon (gray readout for builds of branches and from git) */
  10                     ICON    DISCARDABLE     ICON_PATH "icons/86Box-gray.ico"
 #endif
 
