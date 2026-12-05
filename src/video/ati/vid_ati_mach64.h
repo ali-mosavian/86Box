@@ -868,6 +868,7 @@ uint32_t mach64_conv_16to32(svga_t* svga, uint16_t color, uint8_t bpp);
 void     mach64_pll_write(mach64_t *mach64, uint32_t addr, uint8_t val);
 void     mach64_pll_gen_test_written(mach64_t *mach64);
 void     mach64_vt_pll_reset(mach64_t *mach64);
+double   mach64_pll_vga_clock(const mach64_t *mach64);
 
 /* The hardware cursor (vid_ati_mach64_cursor.c). */
 void     mach64_int_hwcursor_draw(svga_t *svga, int displine);

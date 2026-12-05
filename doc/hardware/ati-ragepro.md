@@ -14,6 +14,10 @@ driver sets every mode clock this way. For 640x480 it writes reference 31,
 feedback 437 and post divider 8, which gives 25.23 MHz. EXT_VPLL_UPDATE
 (1Ch bit 3) reads back clear at once; the driver polls it.
 
+The VGA CRTC's clocks take the extended VPLL only with EXT_VPLL_VGA_EN
+(19h bit 3). Without it, a VGA mode's VCLK keeps its own dividers, such as
+the VCLK2 the BIOS programs for its 132-column modes.
+
 ## Boards
 
 The PCI Rage Pro board defaults to 8 MB, as the AGP board does. A game

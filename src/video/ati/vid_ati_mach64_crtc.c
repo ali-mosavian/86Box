@@ -253,7 +253,7 @@ mach64_recalctimings(svga_t *svga)
                3:2 pick; CLOCK_SEL picks it only outside VGA modes (VT/RAGE
                RRG 4-38). A clock nothing has programmed keeps the last
                timing. */
-            const double freq = mach64->pll_freq[(svga->miscout >> 2) & 3];
+            const double freq = mach64_pll_vga_clock(mach64);
 
             if (freq > 0.0)
                 svga->clock = (cpuclock * (double) (1ULL << 32)) / freq;
