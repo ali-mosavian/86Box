@@ -191,19 +191,12 @@ held_place(const gfx3d_step_t *s, int origin, int64_t i)
     return (int64_t) origin + floor_quotient(held_accumulated(s, i), s->denominator ? s->denominator : 1, &left);
 }
 
-/* Texel t held to 0 to the axis's limit. */
-static int
-held_texel(const gfx3d_step_t *s, int64_t t)
-{
-    return (t < 0) ? 0 : ((t > s->limit) ? s->limit : (int) t);
-}
-
 /* The texel a held axis reads at distance i, out of line, so the paths that look a row's texel up keep their code as
    small as an axis that is not held makes it. */
 __attribute__((noinline)) static int
 held_texel_at(const gfx3d_step_t *s, int origin, int64_t i)
 {
-    return held_texel(s, held_place(s, origin, i));
+    return gfx3d_step_hold(s, held_place(s, origin, i));
 }
 
 /* The texel an axis reads at distance i from the rectangle's edge, before it when i is negative: a held axis's
@@ -227,7 +220,7 @@ held_next(const gfx3d_step_t *s, int origin, int64_t i)
 {
     const int64_t t = held_place(s, origin, i);
 
-    return held_texel(s, (t < s->limit) ? (t + 1) : t);
+    return gfx3d_step_hold(s, (t < s->limit) ? (t + 1) : t);
 }
 
 /* The weight of 256 a linear filter gives the next texel at distance i from the rectangle's edge, when the axis is
