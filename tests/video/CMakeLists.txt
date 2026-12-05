@@ -124,6 +124,8 @@ if(BUILD_TESTING)
     )
     add_test(NAME OGC.DEB COMMAND ogc_deb_tests)
 
+    add_subdirectory(gfx3d)
+
     # The Voodoo LOD test includes the renderer it tests.
     add_executable(voodoo_lod_log2_tests vid_voodoo_lod_log2_test.c)
     target_include_directories(voodoo_lod_log2_tests PRIVATE

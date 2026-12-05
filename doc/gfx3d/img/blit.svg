@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="300" viewBox="0 0 1000 300"><defs><marker id="ah9ca3af" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9ca3af"/></marker><marker id="ah4f46e5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4f46e5"/></marker><marker id="ah059669" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#059669"/></marker><marker id="ahea580c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#ea580c"/></marker></defs>
+<rect width="1000" height="300" fill="#ffffff"/>
+<text x="32" y="40" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="20" font-weight="700" fill="#1f2937" text-anchor="start">A blit pixel</text>
+<text x="32" y="64" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#6b7280" text-anchor="start">gfx3d_blit_t: P, S and D, then an outcome chosen by two keys. Lines and triangles walk the same way.</text>
+<rect x="32" y="96" width="250" height="50" rx="10" fill="#eef2ff" stroke="#4f46e5" stroke-width="2"/>
+<text x="52" y="127" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#312e81" text-anchor="start">P</text>
+<text x="80" y="126" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">pattern: solid, mono, colour</text>
+<path d="M282,121 L316,121" fill="none" stroke="#9ca3af" stroke-width="1.5" marker-end="url(#ah9ca3af)"/>
+<rect x="32" y="158" width="250" height="50" rx="10" fill="#eef2ff" stroke="#4f46e5" stroke-width="2"/>
+<text x="52" y="189" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#312e81" text-anchor="start">S</text>
+<text x="80" y="188" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">solid, surface, mono, gradient</text>
+<path d="M282,183 L316,183" fill="none" stroke="#9ca3af" stroke-width="1.5" marker-end="url(#ah9ca3af)"/>
+<rect x="32" y="220" width="250" height="50" rx="10" fill="#eef2ff" stroke="#4f46e5" stroke-width="2"/>
+<text x="52" y="251" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#312e81" text-anchor="start">D</text>
+<text x="80" y="250" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">the destination's pixel</text>
+<path d="M282,245 L316,245" fill="none" stroke="#9ca3af" stroke-width="1.5" marker-end="url(#ah9ca3af)"/>
+<rect x="318" y="96" width="170" height="174" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="2"/>
+<text x="334" y="122" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#7c2d12" text-anchor="start">tests</text>
+<text x="334" y="146" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">clip rects</text>
+<text x="334" y="170" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">depth test</text>
+<text x="334" y="194" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">source key on K</text>
+<text x="334" y="218" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">destination key on D</text>
+<path d="M488,183 L518,183" fill="none" stroke="#9ca3af" stroke-width="1.5" marker-end="url(#ah9ca3af)"/>
+<rect x="520" y="96" width="250" height="174" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+<text x="536" y="122" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#064e3b" text-anchor="start">outcome</text>
+<text x="754" y="122" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#059669" text-anchor="end" font-style="italic">[src key][dst key]</text>
+<text x="536" y="146" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">rop3(P, S, D)</text>
+<text x="548" y="166" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#6b7280" text-anchor="start">S blended with D first</text>
+<text x="536" y="190" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">nothing</text>
+<text x="536" y="212" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">K ^ xor_value</text>
+<text x="536" y="234" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">average (S + D) / 2</text>
+<path d="M770,183 L800,183" fill="none" stroke="#9ca3af" stroke-width="1.5" marker-end="url(#ah9ca3af)"/>
+<rect x="802" y="96" width="166" height="174" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+<text x="818" y="122" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#064e3b" text-anchor="start">store</text>
+<text x="818" y="146" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">result key</text>
+<text x="818" y="170" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">clear, set bits</text>
+<text x="818" y="194" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">write mask</text>
+<text x="818" y="218" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#6b7280" text-anchor="start">into D</text>
+</svg>

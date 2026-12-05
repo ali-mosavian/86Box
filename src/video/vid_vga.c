@@ -68,25 +68,7 @@ vga_out(uint16_t addr, uint8_t val, void *priv)
             svga->crtcreg = val & 0x3f;
             return;
         case 0x3D5:
-            if (svga->crtcreg & 0x20)
-                return;
-            if ((svga->crtcreg < 7) && (svga->crtc[0x11] & 0x80))
-                return;
-            if ((svga->crtcreg == 7) && (svga->crtc[0x11] & 0x80))
-                val = (svga->crtc[7] & ~0x10) | (val & 0x10);
-            old                       = svga->crtc[svga->crtcreg];
-            svga->crtc[svga->crtcreg] = val;
-            if (old != val) {
-                if (svga->crtcreg < 0xe || svga->crtcreg > 0x10) {
-                    if ((svga->crtcreg == 0xc) || (svga->crtcreg == 0xd)) {
-                        svga->fullchange = 3;
-                        svga->memaddr_latch   = ((svga->crtc[0xc] << 8) | svga->crtc[0xd]) + ((svga->crtc[8] & 0x60) >> 5);
-                    } else {
-                        svga->fullchange = changeframecount;
-                        svga_recalctimings(svga);
-                    }
-                }
-            }
+            svga_crtc_write(svga, val);
             break;
 
         default:
@@ -129,21 +111,7 @@ vga_in(uint16_t addr, void *priv)
             temp = svga->crtcreg;
             break;
         case 0x3D5:
-            switch (svga->crtcreg) {
-                default:
-                    break;
-                case 0x00 ... 0x1f:
-                    temp = svga->crtc[svga->crtcreg];
-                    break;
-                case 0x22:
-                    temp = svga->latch.b[svga->gdcreg[0x04] & 0x03];
-                    break;
-                case 0x24:
-                    /* TODO: Palette Address Source in bit 2. */
-                    temp = (svga->attrff & 0x01) |
-                           ((svga->attraddr & 0x1f) << 3);
-                    break;
-            }
+            temp = svga_crtc_read(svga);
             break;
         default:
             temp = svga_in(addr, svga);
