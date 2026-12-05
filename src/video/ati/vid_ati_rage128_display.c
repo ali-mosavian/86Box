@@ -1115,6 +1115,7 @@ rage128_render_frame(svga_t *svga, gfx3d_format_t format, int shift)
             else if (pw)
                 dev->conv_transient++;
             else if (dev->conv_mismatch++ < 8) {
+#ifndef RELEASE_BUILD
                 uint32_t nd = 0, x0 = columns, x1 = 0;
 
                 for (uint32_t x = 0; x < columns; x++)
@@ -1125,6 +1126,7 @@ rage128_render_frame(svga_t *svga, gfx3d_format_t format, int shift)
                         x1 = x;
                     }
                 pclog("RAGE128 frame: MISMATCH row=%d base=%08x diff=%u x=%u..%u\n", svga->displine, base, nd, x0, x1);
+#endif
             }
         } else
             dev->conv_rows_win++;
@@ -2186,9 +2188,11 @@ rage128_recalctimings(svga_t *svga)
     /* 320 pixels wide with 400 or more lines (double scan): show each
        pixel twice to keep the picture's shape (rage128_render_hdbl
        above). Setting hdisp to 640 also keeps the svga core's own
-       320-to-640 handling from switching to its lowres renderers. */
+       320-to-640 handling from switching to its lowres renderers. With
+       the emulator's pixel and line doubling disabled the mode is drawn
+       320 wide. */
     dev->render_hdbl_base = NULL;
-    if ((svga->hdisp == 320) && (svga->dispend >= 400)
+    if (!disable_doubling && (svga->hdisp == 320) && (svga->dispend >= 400)
         && (svga->render != svga_render_blank)) {
         dev->render_hdbl_base = svga->render;
         svga->render          = rage128_render_hdbl;
