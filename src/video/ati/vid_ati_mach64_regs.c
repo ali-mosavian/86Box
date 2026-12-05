@@ -23,12 +23,13 @@
 
 #include "vid_ati_mach64.h"
 
-/* Whether DAC_CNTL carries the DDC lines (bits 24-29): not on the GX, which
-   has none, nor on the VT3, whose DDC is on GP_IO. */
+/* Whether DAC_CNTL carries the DDC lines (bits 24-29): on the CT, VT and
+   3D Rage alone. The GX has none; on the VT3 and from the GT-B (3D Rage II
+   to LT Pro) they are on GP_IO or LT_GIO. */
 static int
 mach64_dac_cntl_ddc(const mach64_t *mach64)
 {
-    return (mach64->chip->ddc != MACH64_DDC_NONE) && (mach64->chip->ddc != MACH64_DDC_GP_IO_VT3);
+    return mach64->chip->ddc == MACH64_DDC_DAC_CNTL;
 }
 
 /* A byte of OVERLAY_Y_X_START or _END was written. Bit 31 of either, on the
