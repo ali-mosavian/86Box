@@ -408,8 +408,8 @@ msgstr "&Hjälp"
 msgid "&Documentation…"
 msgstr "&Dokumentation…"
 
-msgid "&About 86Box…"
-msgstr "&Om 86Box…"
+msgid "&About %1…"
+msgstr "&Om %1…"
 
 msgid "&New image…"
 msgstr "&Ny avbildning…"
@@ -1458,8 +1458,8 @@ msgstr "Flux-avbildningar"
 msgid "Are you sure you want to hard reset the emulated machine?"
 msgstr "Är du säker på att du vill göra en hård omstart av den emulerade maskinen?"
 
-msgid "Are you sure you want to exit 86Box?"
-msgstr "Är du säker på att du vill avsluta 86Box?"
+msgid "Are you sure you want to exit %1?"
+msgstr "Är du säker på att du vill avsluta %1?"
 
 msgid "Unable to initialize Ghostscript. %1 is required for automatic conversion of PostScript files to PDF.\n\nAny documents sent to the generic PostScript printer will be saved as PostScript (.ps) files."
 msgstr "Ej möjligt att initialisera Ghostscript. %1 krävs för automatisk omvandling av PostScript-filer till PDF.\n\nAlla dokument som skickats till den allmänna PostScript-skrivaren kommer att sparas som PostScript-filer (.ps)."
@@ -1536,8 +1536,8 @@ msgstr "Inga ROM-avbildningar hittades"
 msgid "Unsupported Hardware"
 msgstr "Maskinvara som inte stöds"
 
-msgid "Hardware in this machine profile is not supported by this current build of 86Box."
-msgstr "Maskinvara i denna maskinprofil stöds inte av denna version av 86Box."
+msgid "Hardware in this machine profile is not supported by this current build of %1."
+msgstr "Maskinvara i denna maskinprofil stöds inte av denna version av %1."
 
 msgid "(and %i others)"
 msgstr "(och %i andra)"
@@ -1645,8 +1645,20 @@ msgstr "Spara"
 msgid "About %1"
 msgstr "Om %1"
 
-msgid "An emulator of old computers\n\nAuthors: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, skiretic, TC1995, Dizzy, Clara, Hinoserm, win2kgamer, wnt50, lemondrops, Lili, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, and others.\n\nUsing the 808x CPU core by Daniel Balsom (gloriouscow) and reenigne and the Vx0 CPU core by Daniel Balsom (gloriouscow).\n\nWith previous core contributions from Sarah Walker, leilei, JohnElliott, greatpsycho, and others.\n\nReleased under the GNU General Public License version 2 or later. See LICENSE for more information."
-msgstr "En emulator av gamla datorer\n\nUpphovsmän: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, skiretic, TC1995, Dizzy, Clara, Hinoserm, win2kgamer, wnt50, lemondrops, Lili, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, med flera.\n\nAnvänder 808x-CPU-kärnan av Daniel Balsom (gloriouscow) och reenigne samt Vx0-CPU-kärnan av Daniel Balsom (gloriouscow).\n\nMed tidigare grundbidrag från Sarah Walker, leilei, JohnElliott, greatpsycho, med flera.\n\nSläppt under GNU General Public License upplaga 2 eller senare. Se LICENSE för mer information."
+msgid "An emulator of old computers"
+msgstr "En emulator av gamla datorer"
+
+msgid "Based on 86Box by %1, and others."
+msgstr ""
+
+msgid "Using the 808x CPU core by Daniel Balsom (gloriouscow) and reenigne and the Vx0 CPU core by Daniel Balsom (gloriouscow)."
+msgstr "Använder 808x-CPU-kärnan av Daniel Balsom (gloriouscow) och reenigne samt Vx0-CPU-kärnan av Daniel Balsom (gloriouscow)."
+
+msgid "With previous core contributions from Sarah Walker, leilei, JohnElliott, greatpsycho, and others."
+msgstr "Med tidigare grundbidrag från Sarah Walker, leilei, JohnElliott, greatpsycho, med flera."
+
+msgid "Released under the GNU General Public License version 2 or later. See LICENSE for more information."
+msgstr "Släppt under GNU General Public License upplaga 2 eller senare. Se LICENSE för mer information."
 
 msgid "Hardware not available"
 msgstr "Maskinvara ej tillgänglig"
@@ -1921,8 +1933,8 @@ msgstr "Välj mapp"
 msgid "Choose configuration file"
 msgstr "Välj konfigurationsfil"
 
-msgid "86Box configuration files (86box.cfg)"
-msgstr "86Box konfigurationsfiler (86box.cfg)"
+msgid "%1 configuration files (86box.cfg)"
+msgstr "%1 konfigurationsfiler (86box.cfg)"
 
 msgid "Configuration read failed"
 msgstr "Kunde inte läsa konfiguration"
@@ -1978,8 +1990,8 @@ msgstr "Guiden Lägg till nytt system"
 msgid "Introduction"
 msgstr "Introduktion"
 
-msgid "This will help you add a new system to 86Box."
-msgstr "Detta kommer att hjälpa dig lägga till ett nytt system till 86Box."
+msgid "This will help you add a new system to %1."
+msgstr "Detta kommer att hjälpa dig lägga till ett nytt system till %1."
 
 msgid "New configuration"
 msgstr "Ny konfiguration"
@@ -2134,8 +2146,8 @@ msgstr "Varning"
 msgid "&Kill"
 msgstr "&Döda"
 
-msgid "Killing a virtual machine can cause data loss. Only do this if the 86Box process gets stuck.\n\nDo you really wish to kill the virtual machine \"%1\"?"
-msgstr "Att döda en virtuell maskin kan orsaka dataförlust. Gör detta endast om 86Box-processen hänger sig.\n\nVill du verkligen döda virtuella maskinen \"%1\"?"
+msgid "Killing a virtual machine can cause data loss. Only do this if the %1 process gets stuck.\n\nDo you really wish to kill the virtual machine \"%2\"?"
+msgstr "Att döda en virtuell maskin kan orsaka dataförlust. Gör detta endast om %1-processen hänger sig.\n\nVill du verkligen döda virtuella maskinen \"%2\"?"
 
 msgid "&Delete"
 msgstr "&Ta bort"
@@ -2627,8 +2639,8 @@ msgstr "<html><head/><body><p>Vid val av medieavbildningar (CD-ROM, diskett, osv
 msgid "This machine might have been moved or copied."
 msgstr "Denna maskin kan ha flyttats eller kopierats."
 
-msgid "In order to ensure proper networking functionality, 86Box needs to know if this machine was moved or copied.\n\nSelect \"I Copied It\" if you are not sure."
-msgstr "För att säkerställa korrekt funktionalitet av nätverk så behöver 86Box veta om denna maskin har flyttats eller kopierats.\n\nVälj \"Jag kopierade den\" om du är osäker."
+msgid "In order to ensure proper networking functionality, %1 needs to know if this machine was moved or copied.\n\nSelect \"I Copied It\" if you are not sure."
+msgstr "För att säkerställa korrekt funktionalitet av nätverk så behöver %1 veta om denna maskin har flyttats eller kopierats.\n\nVälj \"Jag kopierade den\" om du är osäker."
 
 msgid "I Moved It"
 msgstr "Jag flyttade den"
@@ -2636,8 +2648,8 @@ msgstr "Jag flyttade den"
 msgid "I Copied It"
 msgstr "Jag kopierade den"
 
-msgid "86Box Monitor #%1"
-msgstr "86Box skärm #%1"
+msgid "%1 Monitor #%2"
+msgstr "%1 skärm #%2"
 
 msgid "MiB"
 msgstr "MiB"
@@ -4343,10 +4355,8 @@ msgstr ""
 "%s\n"
 "Vill du binda dem nu?"
 
-msgid "VFIO: Administrator rights are required to give 86Box access to the passed-through devices. Continue?"
-msgstr ""
-"VFIO: Administratörsrättigheter krävs för att ge 86Box tillgång till "
-"vidarebefordrade enheter. Fortsätt?"
+msgid "VFIO: Administrator rights are required to give %1 access to the passed-through devices. Continue?"
+msgstr "VFIO: Administratörsrättigheter krävs för att ge %1 tillgång till vidarebefordrade enheter. Fortsätt?"
 
 msgid "These devices were not selected, but share an IOMMU group with a selected device, so they will be bound as well:"
 msgstr ""

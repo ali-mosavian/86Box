@@ -726,16 +726,16 @@ update_mouse_msg(void)
     if (cp) /* remove parentheses */
         *(cp - 1) = '\0';
     snprintf(mouse_msg[0], sizeof(mouse_msg[0]), "%s v%s - %%i%%%% - %s - %s/%s - %s",
-             EMU_NAME, EMU_VERSION_FULL, machine_getname(machine), cpufamily, cpu_s->name,
+             EMU_DISPLAY_NAME, EMU_VERSION_FULL, machine_getname(machine), cpufamily, cpu_s->name,
              "Click to capture mouse");
     snprintf(mouse_msg[1], sizeof(mouse_msg[1]), "%s v%s - %%i%%%% - %s - %s/%s - %s",
-             EMU_NAME, EMU_VERSION_FULL, machine_getname(machine), cpufamily, cpu_s->name,
+             EMU_DISPLAY_NAME, EMU_VERSION_FULL, machine_getname(machine), cpufamily, cpu_s->name,
              release_msg);
     snprintf(mouse_msg[2], sizeof(mouse_msg[2]), "%s v%s - %%i%%%% - %s - %s/%s",
-             EMU_NAME, EMU_VERSION_FULL, machine_getname(machine), cpufamily, cpu_s->name);
+             EMU_DISPLAY_NAME, EMU_VERSION_FULL, machine_getname(machine), cpufamily, cpu_s->name);
 }
 
-char    sdl_win_title[512] = EMU_NAME;
+char    sdl_win_title[512] = EMU_DISPLAY_NAME;
 SDL_Mutex *titlemtx           = NULL;
 
 void

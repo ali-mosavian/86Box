@@ -189,6 +189,8 @@ private slots:
     void on_actionCGA_composite_settings_triggered();
 
 private:
+    void showDisplayName();
+
     Ui::MainWindow                *ui;
     std::unique_ptr<MachineStatus> status;
     std::shared_ptr<MediaMenu>     mm;

@@ -477,10 +477,7 @@ MainWindow::MainWindow(QWidget *parent)
     this->setWindowFlag(Qt::WindowMaximizeButtonHint, vid_resize == 1);
     this->setWindowFlag(Qt::WindowFullscreenButtonHint, vid_resize == 1);
 
-    QString vmname(vm_name);
-    if (vmname.at(vmname.size() - 1) == '"' || vmname.at(vmname.size() - 1) == '\'')
-        vmname.truncate(vmname.size() - 1);
-    this->setWindowTitle(QString("%1 - %2 %3").arg(vmname, EMU_NAME, EMU_VERSION_FULL));
+    showDisplayName();
 
     connect(this, &MainWindow::forceInterpretationCompleted, this, [this]() {
         const auto fi_icon      = cpu_force_interpreter ? QIcon(":/menuicons/qt/icons/recompiler.ico") : QIcon(":/menuicons/qt/icons/interpreter.ico");
@@ -1153,7 +1150,7 @@ MainWindow::closeEvent(QCloseEvent *event)
     skip_exit_confirmation       = false;
 
     if (!skip_confirmation && confirm_exit && confirm_exit_cmdl && cpu_thread_run) {
-        QMessageBox questionbox(QMessageBox::Icon::Question, "86Box", tr("Are you sure you want to exit 86Box?"), QMessageBox::Yes | QMessageBox::No, this);
+        QMessageBox questionbox(QMessageBox::Icon::Question, EMU_DISPLAY_NAME, tr("Are you sure you want to exit %1?").arg(EMU_DISPLAY_NAME), QMessageBox::Yes | QMessageBox::No, this);
         auto        chkbox = new QCheckBox(tr("Don't show this message again"));
         questionbox.setCheckBox(chkbox);
         chkbox->setChecked(!confirm_exit);
@@ -1369,7 +1366,7 @@ MainWindow::initRendererMonitorSlot(int monitor_index)
         secondaryRenderer->setWindowFlags(Qt::CustomizeWindowHint | Qt::WindowTitleHint | Qt::WindowCloseButtonHint);
         /* Without a maximize button, Windows maximizes the window over the taskbar. */
         secondaryRenderer->setWindowFlag(Qt::WindowMaximizeButtonHint, vid_resize == 1);
-        secondaryRenderer->setWindowTitle(QObject::tr("86Box Monitor #%1").arg(monitor_index + 1));
+        secondaryRenderer->setWindowTitle(QObject::tr("%1 Monitor #%2").arg(EMU_DISPLAY_NAME).arg(monitor_index + 1));
         secondaryRenderer->setContextMenuPolicy(Qt::PreventContextMenu);
 
         for (int i = 0; i < this->actions().size(); i++) {
@@ -1491,7 +1488,7 @@ void
 MainWindow::on_actionHard_Reset_triggered()
 {
     if (confirm_reset) {
-        QMessageBox questionbox(QMessageBox::Icon::Question, EMU_NAME, tr("Are you sure you want to hard reset the emulated machine?"), QMessageBox::Yes | QMessageBox::No, this);
+        QMessageBox questionbox(QMessageBox::Icon::Question, EMU_DISPLAY_NAME, tr("Are you sure you want to hard reset the emulated machine?"), QMessageBox::Yes | QMessageBox::No, this);
         const auto  chkbox = new QCheckBox(tr("Don't show this message again"));
         questionbox.setCheckBox(chkbox);
         chkbox->setChecked(!confirm_reset);
@@ -2149,7 +2146,7 @@ MainWindow::showMessage_(int flags, const QString &header, const QString &messag
         if (flags & (MBX_ERROR | MBX_FATAL))
             defaultheader = (flags & MBX_FATAL) ? tr("Fatal error") : tr("Error");
         else
-            defaultheader = EMU_NAME;
+            defaultheader = EMU_DISPLAY_NAME;
     }
     QMessageBox box(QMessageBox::Information, (defaultheader.isEmpty() ? header : defaultheader), message, QMessageBox::Ok, this);
 
@@ -2509,6 +2506,18 @@ void
 MainWindow::on_actionAbout_Qt_triggered()
 {
     QApplication::aboutQt();
+}
+
+/* Puts the shown name into the texts the UI file leaves a %1 in. Call once
+   after each setupUi or retranslateUi. */
+void
+MainWindow::showDisplayName()
+{
+    QString vmname(vm_name);
+    if (vmname.at(vmname.size() - 1) == '"' || vmname.at(vmname.size() - 1) == '\'')
+        vmname.truncate(vmname.size() - 1);
+    setWindowTitle(QString("%1 - %2 %3").arg(vmname, EMU_DISPLAY_NAME, EMU_VERSION_FULL));
+    ui->actionAbout_86Box->setText(ui->actionAbout_86Box->text().arg(EMU_DISPLAY_NAME));
 }
 
 void
@@ -2992,10 +3001,7 @@ MainWindow::applyGlobalPreferences()
     Preferences::loadTranslators(QCoreApplication::instance());
     Preferences::reloadStrings();
     ui->retranslateUi(this);
-    QString vmname(vm_name);
-    if (vmname.at(vmname.size() - 1) == '"' || vmname.at(vmname.size() - 1) == '\'')
-        vmname.truncate(vmname.size() - 1);
-    setWindowTitle(QString("%1 - %2 %3").arg(vmname, EMU_NAME, EMU_VERSION_FULL));
+    showDisplayName();
     QString msg = status->getMessage();
     status.reset(new MachineStatus(this));
     refreshMediaMenu();
@@ -3271,7 +3277,7 @@ void
 MainWindow::on_actionPower_off_triggered()
 {
     if (confirm_exit && confirm_exit_cmdl) {
-        QMessageBox questionbox(QMessageBox::Icon::Warning, EMU_NAME, tr("Powering off the emulated machine may cause data loss. Are you sure you want to continue?"), QMessageBox::Yes | QMessageBox::No, this);
+        QMessageBox questionbox(QMessageBox::Icon::Warning, EMU_DISPLAY_NAME, tr("Powering off the emulated machine may cause data loss. Are you sure you want to continue?"), QMessageBox::Yes | QMessageBox::No, this);
         questionbox.setDefaultButton(QMessageBox::No);
         questionbox.exec();
         if (questionbox.result() != QMessageBox::Yes)

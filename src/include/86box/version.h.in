@@ -18,9 +18,13 @@
 #define _LSTR(s) L ## s
 #define LSTR(s) _LSTR(s)
 
-/* Version info. */
+/* Version info. EMU_NAME names the program's files and folders and is what
+   the emulated hardware reports to guests; EMU_DISPLAY_NAME is shown to the
+   user. */
 #define EMU_NAME    "@CMAKE_PROJECT_NAME@"
 #define EMU_NAME_W  LSTR(EMU_NAME)
+#define EMU_DISPLAY_NAME   "@EMU_DISPLAY_NAME@"
+#define EMU_DISPLAY_NAME_W LSTR(EMU_DISPLAY_NAME)
 
 #define EMU_VERSION       "@CMAKE_PROJECT_VERSION@"
 #define EMU_VERSION_W     LSTR(EMU_VERSION)
