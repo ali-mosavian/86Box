@@ -170,8 +170,8 @@ mach64_overlay_keys(const mach64_t *m, int y, gfx3d_overlay_keys_t *keys)
             break;
     }
     /* the frame's row y as the screen's: the display line less the border */
-    keys->frame.buffer.pitch  = svga->rowoffset * 8;
-    keys->frame.buffer.offset = svga->memaddr_latch * 4 + (uint32_t) (y - svga->y_add - m->overlay_line) * keys->frame.buffer.pitch;
+    keys->frame.buffer.pitch  = mach64_crtc_line_bytes(svga);
+    keys->frame.buffer.offset = mach64_crtc_start_bytes(svga) + (uint32_t) (y - svga->y_add - m->overlay_line) * keys->frame.buffer.pitch;
     keys->frame.wrap          = 1;
     mach64_overlay_key((m->overlay_key_cntl >> 4) & 5, m->overlay_graphics_key_clr, m->overlay_graphics_key_msk & 0xffffff, &keys->graphics);
     mach64_overlay_key(video_fn, video_clr, video_msk, &keys->video);

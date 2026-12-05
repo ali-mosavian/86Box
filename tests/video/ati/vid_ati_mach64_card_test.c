@@ -1165,6 +1165,50 @@ scanout_4bpp_tests(void)
     }
 }
 
+/* The accelerator CRTC's line is CRTC_PITCH units of 8 pixels, and it starts CRTC_OFFSET qwords in (RRG 3-23). At 4 bpp
+   a unit is 4 bytes, so an odd pitch is a whole number of dwords but not of qwords: svga counts that line and its start
+   in bytes (FLAG_NO_SHIFT3), the other depths in qwords. */
+static void
+crtc_pitch_tests(void)
+{
+    static const struct {
+        uint32_t    bpp;
+        uint32_t    line; /* bytes, for a pitch of 5 */
+        const char *name;
+    } legs[] = {
+        { BPP_4,  5 * 4,  "4 bpp"  },
+        { BPP_8,  5 * 8,  "8 bpp"  },
+        { BPP_16, 5 * 16, "16 bpp" },
+    };
+    mach64_t *mach64;
+    svga_t   *svga;
+
+    memset(&card_host, 0, sizeof(card_host));
+    card_host.board = &mach64vt_device;
+    mach64          = mach64vt_device.init(&mach64vt_device);
+    svga            = &mach64->svga;
+    for (size_t i = 0; i < (sizeof(legs) / sizeof(legs[0])); i++) {
+        uint32_t line;
+        uint32_t start;
+
+        mach64->crtc_gen_cntl  = CRTC_ENABLE | (3u << 24) | (legs[i].bpp << 8);
+        mach64->crtc_off_pitch = (5u << 22) | 3; /* pitch 5, offset 3 qwords */
+        mach64_recalctimings(svga);
+        line  = (svga->adv_flags & FLAG_NO_SHIFT3) ? (uint32_t) svga->rowoffset : ((uint32_t) svga->rowoffset << 3);
+        start = (svga->adv_flags & FLAG_NO_SHIFT3) ? svga->memaddr_latch : (svga->memaddr_latch << 2);
+        if ((line != legs[i].line) || (start != 24)) {
+            printf("FAIL %s: a line of %u bytes from byte %u, not %u from 24\n", legs[i].name, line, start, legs[i].line);
+            failures++;
+        }
+        if ((mach64_crtc_line_bytes(svga) != line) || (mach64_crtc_start_bytes(svga) != start)) {
+            printf("FAIL %s: the card takes a line of %u bytes from byte %u, svga %u from %u\n", legs[i].name,
+                   mach64_crtc_line_bytes(svga), mach64_crtc_start_bytes(svga), line, start);
+            failures++;
+        }
+    }
+    mach64vt_device.close(mach64);
+}
+
 /* Every board with a 3D engine compiles its triangle pipeline's spans by default, where gfx3d compiles them at all. */
 static void
 recompiler_tests(void)
@@ -1224,6 +1268,7 @@ main(int argc, char **argv)
     status_poll_tests();
     recompiler_tests();
     scanout_4bpp_tests();
+    crtc_pitch_tests();
     printf("Mach64 card: %s\n", failures ? "checks failed" : "all checks passed");
     return failures ? 1 : 0;
 }
