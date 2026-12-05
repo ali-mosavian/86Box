@@ -108,6 +108,8 @@ device_get_config_bios(const char *name)
 {
     const device_config_t *c = config_of(card_host.board, name);
 
+    if (card_host.bios && !strcmp(name, "bios_ver"))
+        return card_host.bios;
     return c ? c->default_string : NULL;
 }
 
@@ -125,6 +127,27 @@ device_get_bios_local(const device_t *dev, const char *internal_name)
     const device_config_bios_t *b = internal_name ? bios_of(dev, internal_name) : NULL;
 
     return b ? b->local : 0;
+}
+
+uint64_t
+device_get_bios_flags(const device_t *dev, const char *internal_name)
+{
+    const device_config_bios_t *b = internal_name ? bios_of(dev, internal_name) : NULL;
+
+    return b ? b->flags : 0;
+}
+
+/* As video.c's: the memory within a BIOS's limits. */
+void
+video_clamp_vram(const uint64_t bios_flags, int *vram)
+{
+    const int min_ram = (int) (bios_flags & 0xff);
+    const int max_ram = (int) ((bios_flags >> 8) & 0xff);
+
+    if ((bios_flags & BIOS_LIMIT_MIN_MEMORY) && (*vram < min_ram))
+        *vram = min_ram;
+    if ((bios_flags & BIOS_LIMIT_MAX_MEMORY) && (*vram > max_ram))
+        *vram = max_ram;
 }
 
 void *

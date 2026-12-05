@@ -231,8 +231,14 @@ mach64_device_init(const device_t *info, const mach64_chip_t *chip)
     mach64->ati_io[1] = 0x81;
     if (!info->config)
         mach64->vram_size = 4;
-    else
-        mach64->vram_size = device_get_config_int("memory");
+    else {
+        /* The memory option, within the limits the board's BIOS entry
+           states for a BIOS that sets the size at POST itself. */
+        int vram = device_get_config_int("memory");
+
+        video_clamp_vram(device_get_bios_flags(info, device_get_config_bios("bios_ver")), &vram);
+        mach64->vram_size = (uint32_t) vram;
+    }
     mach64->vram_mask = (mach64->vram_size << 20) - 1;
     mach64->io_base = 0; /* PCI 40h select: 0 = 2ECh */
 
