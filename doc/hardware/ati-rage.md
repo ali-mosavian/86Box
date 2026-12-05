@@ -248,8 +248,9 @@ The Rage IIC's is in [ati-rage2c.md](ati-rage2c.md).
     alpha blending.
   - With Forsaken, it keys black RGB565 and ARGB1555 textures with
     CLR_CMP_CLR 0 and CLR_CMP_MASK FFFFh.
-- **3D WinBench 98** times a Z-buffer clear. With no engine timing it
-  reported 7600 Mpixels/s.
+- **3D WinBench 98** times a Z-buffer clear. The engine's timing is not
+  modelled (a guest spinning on GUI_STAT drains the FIFO instead), so it
+  reports about 7600 Mpixels/s.
 
 ### Driver bugs
 
