@@ -113,7 +113,10 @@ that measures the emulation speed at a vertical sync once at least 250 ms
 of wall time has passed, and logs it when `RAGE128_LOG` is on. In VGA mode the core's own timings drive the
 display; in extended mode this file derives the core's timings, pixel
 format and scan address from the chip's CRTC registers, including
-interlaced and double-scanned modes and tiled scanout. The 256-entry
+interlaced and double-scanned modes and tiled scanout. The pixel clock
+is the bus clock (PCICLK, the reset source) or the PPLL, through the
+selected post divider; a PLL divider below its minimum stops its clock,
+and the internal clocks the test counter can select are counted. The 256-entry
 palette stays in the pixel path at every depth, which is how gamma ramps
 reach 15 and 16 bpp modes. 4 to 32 bpp lines, linear or tiled, doubled
 or not, are drawn by gfx3d's frame layer through the palette; 24 bpp
