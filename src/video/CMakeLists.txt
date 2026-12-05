@@ -365,3 +365,6 @@ if(RDV2X_FOUNDATION)
         endif()
     endif()
 endif()
+
+# NVIDIA RIVA 128 to GeForce2
+add_subdirectory(nvidia)

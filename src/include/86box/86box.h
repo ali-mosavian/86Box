@@ -305,6 +305,20 @@ extern void always_log(const char *fmt, ...) __attribute__ ((format (printf, 1, 
 extern void fatal(const char *fmt, ...) __attribute__ ((noreturn, format (printf, 1, 2)));
 extern void warning(const char *fmt, ...) __attribute__ ((format (printf, 1, 2)));
 
+#ifdef USE_GPU_TRACING
+/* Set when BOX_VIDEO_TRACE is: the core logs PCI configuration, the AGP aperture and INT 10h calls for graphics
+   bring-up. Built only with the GPU_TRACING option. */
+extern int gpu_trace;
+#    define gpu_trace_log(...)           \
+        do {                             \
+            if (gpu_trace)               \
+                always_log(__VA_ARGS__); \
+        } while (0)
+#else
+#    define gpu_trace          0
+#    define gpu_trace_log(...) ((void) 0)
+#endif
+
 /* Keep the callable logging ABI, but omit diagnostic argument evaluation in
    release callers. The logger implementation still supplies the no-op symbols. */
 #if defined(RELEASE_BUILD) && !defined(PCLOG_IMPLEMENTATION) && !defined(pclog) && !defined(pclog_ex)

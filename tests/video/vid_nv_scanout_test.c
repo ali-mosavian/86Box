@@ -1,0 +1,302 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Tests of the NVIDIA NV10 and NV15 hardware cursor and video
+ *          overlay against oracle vectors. Each vector programs the
+ *          cursor or PVIDEO registers, latches them as scanout does, and
+ *          composes one display line over a video memory and a line
+ *          seeded from a number, VRAM read through an aperture tile map
+ *          or not; it holds a digest of the line's colors after.
+ *
+ *          The vectors (nv_scanout_vectors.h) were recorded from the code
+ *          that composed each pixel itself, before the cursor and the
+ *          overlay moved onto gfx3d's scanout composite: A1R5G5B5 and
+ *          premultiplied A8R8G8B8 cursors of 32 and 64 pixels at every
+ *          edge of the line, and YUYV and UYVY overlays at their scales,
+ *          source points, limits, colour keys, BT.601 and BT.709 and
+ *          video controls. Composition keeps the line's top byte, which
+ *          the digests leave out.
+ */
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <86box/86box.h>
+#include "../../src/video/nvidia/vid_nv.h"
+
+#define VRAM_SIZE (1u << 20)
+#define LINE_W    1024
+
+enum {
+    SCANOUT_CURSOR,
+    SCANOUT_OVERLAY,
+    SCANOUTS
+};
+
+static const char *const scanout_names[SCANOUTS] = { "cursor", "overlay" };
+
+/* One composed line. run() names the parameters p of each kind. */
+typedef struct {
+    uint8_t  kind;
+    uint32_t world; /* seed of VRAM, its aperture tile map and the line */
+    int64_t  p[20];
+    uint64_t line; /* digest of the line's colors after */
+} nv_scanout_vector_t;
+
+#include "nv_scanout_vectors.h"
+
+static uint8_t   vram[VRAM_SIZE];
+static uint8_t   changed[VRAM_SIZE >> 12];
+static uint32_t  blocks[2 * VRAM_SIZE / NV10_TILE_BLOCK];
+static uint32_t  line[LINE_W];
+static bitmap_t  target;
+static monitor_t monitor;
+static nv_t      nv;
+uint32_t        *video_15to32;
+
+static const nv_chip_t chip = { .vram_size = VRAM_SIZE, .cursor = 1, .cursor_argb = 1, .pvideo = &nv10_pvideo };
+
+int
+nv_pmc_enabled(const nv_t *d, uint32_t engine)
+{
+    (void) d;
+    (void) engine;
+    return 1;
+}
+
+void
+nv_pmc_update_irq(nv_t *d)
+{
+    (void) d;
+}
+
+void
+nv10_pgraph_charge(nv_t *d, uint64_t core_cycles, uint64_t bytes)
+{
+    (void) d;
+    (void) core_cycles;
+    (void) bytes;
+}
+
+/* The NV10 cursor neither lies in instance memory nor redraws on a move. */
+uint32_t
+nv_ramin_address(const nv_t *d, uint32_t offset)
+{
+    (void) d;
+    return offset;
+}
+
+void
+nv_vga_recalctimings(nv_t *d)
+{
+    (void) d;
+}
+
+int
+nv10_pfb_graph_aliased(const nv_t *d)
+{
+    (void) d;
+    return 0;
+}
+
+static uint64_t
+next64(uint64_t *state)
+{
+    uint64_t z = (*state += 0x9e3779b97f4a7c15ull);
+
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+    return z ^ (z >> 31);
+}
+
+static uint32_t
+next32(uint64_t *state)
+{
+    return (uint32_t) next64(state);
+}
+
+/* The 15 to 32-bit table the display keeps, as video.c makes it. */
+static uint32_t
+calc_15to32(int c)
+{
+    const int b = c & 31;
+    const int g = (c >> 5) & 31;
+    const int r = (c >> 10) & 31;
+
+    return (uint32_t) (int) ((double) b / 31.0 * 255.0) | ((uint32_t) (int) ((double) g / 31.0 * 255.0) << 8)
+        | ((uint32_t) (int) ((double) r / 31.0 * 255.0) << 16) | 0xff000000u;
+}
+
+/* VRAM, an aperture tile map half of the time, and the line, from a seed. */
+static void
+seed_world(uint32_t seed)
+{
+    uint64_t state = seed;
+
+    for (uint32_t i = 0; i < VRAM_SIZE; i += 8) {
+        const uint64_t value = next64(&state);
+
+        memcpy(vram + i, &value, 8);
+    }
+    for (uint32_t i = 0; i < VRAM_SIZE / NV10_TILE_BLOCK; i++)
+        blocks[i] = i * NV10_TILE_BLOCK;
+    nv.fb_map.active = next32(&state) & 1;
+    if (nv.fb_map.active)
+        for (uint32_t i = VRAM_SIZE / NV10_TILE_BLOCK - 1; i > 0; i--) {
+            const uint32_t j = next32(&state) % (i + 1);
+            const uint32_t t = blocks[i];
+
+            blocks[i] = blocks[j];
+            blocks[j] = t;
+        }
+    for (unsigned x = 0; x < LINE_W; x++)
+        line[x] = next32(&state);
+}
+
+static uint64_t
+digest(void)
+{
+    uint64_t hash = 0xcbf29ce484222325ull;
+
+    for (unsigned x = 0; x < LINE_W; x++)
+        hash = (hash ^ (line[x] & 0xffffff)) * 0x100000001b3ull;
+    return hash;
+}
+
+/* Composes a vector's line. */
+static void
+run(const nv_scanout_vector_t *v)
+{
+    const int64_t *p     = v->p;
+    uint64_t       state = v->world ^ 0x5ca1ab1eu;
+    svga_t        *svga  = &nv.svga;
+
+    target.w = (int) p[1];
+    target.h = 2048;
+    switch (v->kind) {
+        case SCANOUT_CURSOR:
+            /* config 0, offset 2, position 3, width of the line 1, x_add 4, hdisp 5, rows left 6, line 7 */
+            svga->x_add = (int) p[4];
+            svga->hdisp = (int) p[5];
+            nv10_cursor_write(&nv, NV10_CURSOR_OFFSET, (uint32_t) p[2]);
+            nv10_cursor_write(&nv, NV10_CURSOR_POSITION, (uint32_t) p[3]);
+            nv10_cursor_write(&nv, NV10_CURSOR_CONFIG, (uint32_t) p[0]);
+            svga->hwcursor_latch = svga->hwcursor;
+            svga->hwcursor_on    = (int) p[6];
+            nv10_cursor_draw(svga, (int) p[7]);
+            break;
+        case SCANOUT_OVERLAY:
+            /* registers 0, 2-12 (PVIDEO_LIMIT to PVIDEO_FORMAT, PVIDEO_BASE in 0), width of the line 1, key 13,
+               x_add 14, y_add 15, hdisp 16, line 17, pixels keyed 18 in 256ths */
+            nv10_pvideo_reset(&nv);
+            for (unsigned reg = 0; reg < PVIDEO_REG_COUNT; reg++)
+                nv10_pvideo_write(&nv, NV10_PVIDEO_BASE + reg * 8, (uint32_t) p[reg ? reg + 1 : 0]);
+            nv10_pvideo_write(&nv, NV10_PVIDEO_COLOR_KEY, (uint32_t) p[13]);
+            nv10_pvideo_write(&nv, NV10_PVIDEO_BUFFER, 1);
+            nv10_pvideo_latch(&nv);
+            svga->overlay_latch = svga->overlay;
+            svga->x_add         = (int) p[14];
+            svga->y_add         = (int) p[15];
+            svga->hdisp         = (int) p[16];
+            for (unsigned x = 0; x < LINE_W; x++)
+                if ((next32(&state) & 255) < p[18])
+                    line[x] = (line[x] & 0xff000000u) | ((uint32_t) p[13] & 0xffffff);
+            nv10_pvideo_draw(svga, (int) p[17]);
+            break;
+        default:
+            break;
+    }
+}
+
+uint32_t
+svga_lookup_lut_ram(svga_t *svga, uint32_t val) /* as vid_svga_render.c's, without a palette */
+{
+    (void) svga;
+    return val;
+}
+
+static uint32_t
+conv_16to32(svga_t *svga, uint16_t color, uint8_t bpp)
+{
+    (void) svga;
+    return bpp == 16 && color == 0xf81f ? 0xfff800f8u : 0;
+}
+
+/* Drivers give PVIDEO_COLOR_KEY as a raw pixel of the screen: F81Fh at 16 bpp, where it matched no pixel shown. */
+static unsigned
+key_16bpp(void)
+{
+    svga_t *svga = &nv.svga;
+
+    svga->bpp          = 16;
+    svga->conv_16to32  = conv_16to32;
+    nv10_pvideo_reset(&nv);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_BASE + PVIDEO_LIMIT * 8, VRAM_SIZE - 1);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_BASE + PVIDEO_SIZE_IN * 8, 0x00080008);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_BASE + PVIDEO_DS_DX * 8, 1u << 20);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_BASE + PVIDEO_DT_DY * 8, 1u << 20);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_BASE + PVIDEO_SIZE_OUT * 8, 0x00080008);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_BASE + PVIDEO_FORMAT * 8, NV10_PVIDEO_FORMAT_KEY | 16);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_COLOR_KEY, 0xf81f);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_BUFFER, 1);
+    nv10_pvideo_latch(&nv);
+    svga->bpp = 0;
+    return nv.pvideo.composite.key.key != 0xf800f8;
+}
+
+static void
+attach(void)
+{
+    video_15to32 = malloc(65536 * sizeof(uint32_t));
+    for (int c = 0; c < 65536; c++)
+        video_15to32[c] = calc_15to32(c & 0x7fff);
+    nv.chip               = &chip;
+    nv.svga.priv          = &nv;
+    nv.svga.vram          = vram;
+    nv.svga.vram_mask     = VRAM_SIZE - 1;
+    nv.svga.changedvram   = changed;
+    nv.svga.monitor       = &monitor;
+    nv.fb_map.blocks      = blocks;
+    nv.graph_map.blocks   = blocks + VRAM_SIZE / NV10_TILE_BLOCK;
+    monitor.target_buffer = &target;
+    for (unsigned y = 0; y < sizeof(target.line) / sizeof(target.line[0]); y++)
+        target.line[y] = line;
+    for (uint32_t i = 0; i < VRAM_SIZE / NV10_TILE_BLOCK; i++)
+        nv.graph_map.blocks[i] = i * NV10_TILE_BLOCK;
+}
+
+int
+main(void)
+{
+    const unsigned count              = sizeof(nv_scanout_vectors) / sizeof(nv_scanout_vectors[0]);
+    unsigned       cases[SCANOUTS]    = { 0 };
+    unsigned       failures[SCANOUTS] = { 0 };
+    unsigned       failed             = 0;
+
+    attach();
+    for (unsigned i = 0; i < count; i++) {
+        const nv_scanout_vector_t *v = &nv_scanout_vectors[i];
+
+        seed_world(v->world);
+        run(v);
+        cases[v->kind]++;
+        if (digest() != v->line) {
+            if (failures[v->kind]++ < 5)
+                fprintf(stderr, "vector %u (%s): the line differs\n", i, scanout_names[v->kind]);
+            failed++;
+        }
+    }
+    if (key_16bpp()) {
+        fprintf(stderr, "a 16 bpp color key is %06x\n", nv.pvideo.composite.key.key);
+        failed++;
+    }
+    for (unsigned kind = 0; kind < SCANOUTS; kind++)
+        printf("%-8s %4u vectors, %u failed\n", scanout_names[kind], cases[kind], failures[kind]);
+    return failed ? EXIT_FAILURE : EXIT_SUCCESS;
+}

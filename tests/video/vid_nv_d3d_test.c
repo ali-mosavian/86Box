@@ -1,0 +1,586 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Tests of the NVIDIA NV4 Direct3D classes 54h and 55h on gfx3d:
+ *          the gfx3d state their methods translate to, class 55h's two
+ *          combiner stages on the register combiner, and translating
+ *          again only when a method changed the state.
+ */
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <86box/86box.h>
+#include "../../src/video/nvidia/vid_nv.h"
+
+#define CHECK(cond, ...)                                    \
+    do {                                                    \
+        if (!(cond)) {                                      \
+            fprintf(stderr, "%s:%d: ", __FILE__, __LINE__); \
+            fprintf(stderr, __VA_ARGS__);                   \
+            fputc('\n', stderr);                            \
+            failures++;                                     \
+        }                                                   \
+    } while (0)
+
+static int failures;
+
+/* What the class reaches besides gfx3d: a 64 x 64 target and textures at 4096, and the draws it makes. */
+static uint32_t       surface_format = 5 << 8;
+static uint32_t       object[5]      = { 0x02000000 };
+static gfx3d_state_t  drawn;
+static unsigned       draws;
+static uint8_t        vram[1 << 16];
+static gfx3d_memory_t memory = { vram, sizeof(vram) };
+
+void
+pclog(const char *fmt, ...)
+{
+    (void) fmt;
+}
+
+uint32_t
+nv_ramin_readl(nv_t *d, uint32_t offset)
+{
+    (void) d;
+    (void) offset;
+    return 0;
+}
+
+void
+nv_bind_dma_aligned(nv_t *d, unsigned subchannel, unsigned slot, unsigned expected, uint32_t instance)
+{
+    (void) d;
+    (void) subchannel;
+    (void) slot;
+    (void) expected;
+    (void) instance;
+}
+
+void
+nv_bind_surface_3d(nv_t *d, unsigned subchannel, int nv10, uint32_t instance)
+{
+    (void) d;
+    (void) subchannel;
+    (void) nv10;
+    (void) instance;
+}
+
+void
+nv_pgraph_data_error(nv_t *d)
+{
+    (void) d;
+}
+
+uint32_t *
+nv_pgraph_object(nv_t *d, unsigned subchannel)
+{
+    (void) d;
+    (void) subchannel;
+    return object;
+}
+
+uint32_t
+nv_surface_formats(const nv_t *d)
+{
+    (void) d;
+    return surface_format;
+}
+
+void
+nv_ctx_clip_3d(const nv_t *d, int32_t clip[4])
+{
+    (void) d;
+    clip[0] = clip[1] = 0;
+    clip[2] = clip[3] = 64;
+}
+
+int
+nv_target_surfaces(const nv_t *d, unsigned color_bytes, unsigned depth_bytes, const int32_t clip[4],
+                   nv4_triangle_target_t *target)
+{
+    (void) d;
+    (void) depth_bytes;
+    memset(target, 0, sizeof(*target));
+    target->color_pitch = 64 * color_bytes;
+    target->depth_offset = 32768;
+    target->depth_pitch = 64 * color_bytes;
+    target->color_format = (surface_format >> 8) & 15;
+    target->left = clip[0];
+    target->top = clip[1];
+    target->right = clip[2];
+    target->bottom = clip[3];
+    return 1;
+}
+
+/* With dma_texture set, the texture's DMA object lies in system memory (`system`), as XP's in-box TNT driver puts
+   Direct3D textures in a paged PCI object when AGP is not available; as the real nv_target_texture, such a texture
+   needs a target that takes DMA textures. */
+static int     dma_texture;
+static uint8_t system_memory[4096];
+static uint8_t fetched[4096];
+
+int
+nv_target_texture(nv_t *d, unsigned subchannel, unsigned unit, unsigned binding, uint32_t offset,
+                  nv4_triangle_target_t *target)
+{
+    (void) d;
+    (void) subchannel;
+    (void) binding;
+    if (dma_texture) {
+        if (!target->dma_textures)
+            return 0;
+        target->texture_offset[unit] = offset;
+        target->texture_bytes[unit] = sizeof(system_memory) - offset;
+        target->texture_dma[unit] = 0x14b8;
+        return 1;
+    }
+    target->texture_offset[unit] = 16384 + offset;
+    target->texture_bytes[unit] = 16384;
+    return 1;
+}
+
+int
+nv_dma_load(nv_t *d, unsigned instance, nv_dma_t *dma)
+{
+    (void) d;
+    memset(dma, 0, sizeof(*dma));
+    dma->object = instance << 4;
+    dma->target = 2;
+    return instance == 0x14b8;
+}
+
+int
+nv_dma_read(nv_t *d, const nv_dma_t *dma, uint64_t offset, uint8_t *dest, unsigned size)
+{
+    (void) d;
+    (void) dma;
+    if (offset + size > sizeof(system_memory))
+        return 0;
+    memcpy(dest, system_memory + offset, size);
+    return 1;
+}
+
+void
+nv_gfx3d_note_target(nv_t *d, const nv4_triangle_target_t *target)
+{
+    (void) d;
+    (void) target;
+}
+
+gfx3d_coverage_t
+nv_gfx3d_draw(nv_t *d, const gfx3d_state_t *state, const gfx3d_vertex_t vertices[3], float pixel_center)
+{
+    const gfx3d_coverage_t none = { 0, 0 };
+    (void) d;
+    drawn = *state;
+    draws++;
+    gfx3d_draw_triangle(&memory, state, &vertices[0], &vertices[1], &vertices[2], pixel_center);
+    return none;
+}
+
+void
+nv_gfx3d_charge_draw(nv_t *d, const gfx3d_state_t *state, gfx3d_coverage_t covered)
+{
+    (void) d;
+    (void) state;
+    (void) covered;
+}
+
+/* NV3's class 17h shares the file; these tests do not draw with it. */
+static uint32_t nv3_registers[0x800];
+
+uint32_t
+nv3_pgraph_get(const nv_t *d, uint32_t reg)
+{
+    (void) d;
+    return nv3_registers[(reg & 0x1fff) >> 2];
+}
+
+uint32_t *
+nv3_pgraph_reg(nv_t *d, uint32_t reg)
+{
+    (void) d;
+    return &nv3_registers[(reg & 0x1fff) >> 2];
+}
+
+int
+nv3_prep_draw(nv_t *d, uint32_t required, int noclip, uint32_t clear_after)
+{
+    (void) d;
+    (void) required;
+    (void) noclip;
+    (void) clear_after;
+    return 0;
+}
+
+nv_2d_rect_t
+nv3_clip_bounds(const nv_t *d, int canvas_only)
+{
+    (void) d;
+    (void) canvas_only;
+    return (nv_2d_rect_t) { 0, 0, 0, 0 };
+}
+
+nv3_dma_t
+nv3_dma_object(nv_t *d, uint32_t instance)
+{
+    (void) d;
+    return (nv3_dma_t) { .instance = instance };
+}
+
+int
+nv3_dma_translate(nv_t *d, const nv3_dma_t *dma, uint32_t offset, int write, uint32_t *address, int *vram)
+{
+    (void) d;
+    (void) dma;
+    (void) offset;
+    (void) write;
+    (void) address;
+    (void) vram;
+    return 0;
+}
+
+unsigned
+nv3_dma_target(const nv3_dma_t *dma)
+{
+    (void) dma;
+    return NV_DMA_TARGET_VRAM;
+}
+
+void
+nv3_dma_read(nv_t *d, const nv3_dma_t *dma, uint32_t offset, uint8_t *dest, uint32_t size)
+{
+    (void) d;
+    (void) dma;
+    (void) offset;
+    memset(dest, 0, size);
+}
+
+uint64_t
+nv_gfx3d_triangle_pixels(const gfx3d_state_t *state, const gfx3d_vertex_t vertices[3])
+{
+    (void) state;
+    (void) vertices;
+    return 0;
+}
+
+void
+nv3_pgraph_charge(nv_t *d, uint64_t engine_cycles, uint64_t vram_bytes, uint32_t unit)
+{
+    (void) d;
+    (void) engine_cycles;
+    (void) vram_bytes;
+    (void) unit;
+}
+
+uint8_t *
+nv_gfx3d_texture_fetch(nv_t *d, uint32_t size)
+{
+    (void) d;
+    return size <= sizeof(fetched) ? fetched : NULL;
+}
+
+const gfx3d_memory_t *
+nv_gfx3d_texture_staged(nv_t *d, unsigned unit, uint32_t size, uint64_t *id)
+{
+    static gfx3d_memory_t staged;
+    (void) d;
+    (void) unit;
+    staged = (gfx3d_memory_t) { fetched, size };
+    *id = 1;
+    return &staged;
+}
+
+void
+nv_gfx3d_texture_from(nv_t *d, unsigned unit, const gfx3d_memory_t *memory, unsigned target)
+{
+    (void) d;
+    (void) unit;
+    (void) memory;
+    (void) target;
+}
+
+/* The DMA texture fetch, uncached, through the stubs above. */
+const gfx3d_memory_t *
+nv_dma_texture(nv_t *d, unsigned unit, uint32_t instance, uint32_t offset, uint32_t bytes, uint64_t *id)
+{
+    nv_dma_t object;
+    uint8_t *fetch = nv_gfx3d_texture_fetch(d, bytes);
+
+    if (!fetch || !nv_dma_load(d, instance, &object) || !nv_dma_read(d, &object, offset, fetch, bytes))
+        return NULL;
+    return nv_gfx3d_texture_staged(d, unit, bytes, id);
+}
+
+static uint32_t
+float_word(float value)
+{
+    uint32_t word;
+    memcpy(&word, &value, sizeof(word));
+    return word;
+}
+
+/* Every field of CONTROL, BLEND and a texture's FORMAT and FILTER, on a R5G6B5 target. */
+static void
+test_translate_dx5(void)
+{
+    nv4_triangle_state_t state;
+    nv_d3d_draw_t draw;
+    memset(&state, 0, sizeof(state));
+    state.control = 0x80 | (5u << 8) | 0x1000 | 0x4000 | (4u << 16) | 0x400000 | 0x1000000 | (1u << 20);
+    state.blend = 2 | (1u << 6) | 0x100 | 0x1000 | 0x10000 | 0x100000 | (5u << 24) | (6u << 28);
+    state.fog = 0xff123456;
+    state.texture[0].format = 1 | (6u << 8) | (3u << 12) | (3u << 16) | (2u << 20) | (2u << 24) | (3u << 28);
+    state.texture[0].filter = (0xf0u << 16) | (5u << 24) | (2u << 28);
+    CHECK(nv_d3d_translate(&state, 5, 1, 0, &draw), "a DX5 state draws");
+    const gfx3d_state_t *st = &draw.state;
+    CHECK(st->color_format == GFX3D_FMT_RGB565 && st->depth_bits == 16, "format %d depth %u", st->color_format,
+          st->depth_bits);
+    CHECK(st->alpha_test && st->alpha_ref == 0x80 && st->alpha_func == GFX3D_CMP_GREATER, "alpha test");
+    CHECK(st->depth_test && st->depth_write && st->depth_func == GFX3D_CMP_LESS_EQUAL, "depth");
+    CHECK(st->dither && !st->gouraud && st->perspective && st->specular && st->fog && st->fog_color == 0x123456,
+          "shading");
+    CHECK(st->blend && st->blend_src == GFX3D_BLEND_SRC_ALPHA && st->blend_dst == GFX3D_BLEND_INV_SRC_ALPHA, "blend");
+    CHECK(st->textures == 1 && st->texture_function == GFX3D_TEX_MODULATE && !st->register_combine, "texture");
+    const gfx3d_texture_t *t = &st->texture[0];
+    CHECK(t->format == GFX3D_FMT_ARGB8888 && t->log2_width == 3 && t->log2_height == 2 && t->levels == 3,
+          "texture format %d %ux%u, %u levels", t->format, t->log2_width, t->log2_height, t->levels);
+    CHECK(t->layout == GFX3D_LAYOUT_COMPACT_MORTON && t->wrap_s == GFX3D_WRAP_MIRROR && t->wrap_t == GFX3D_WRAP_CLAMP,
+          "texture layout and wraps");
+    CHECK(t->min_filter == GFX3D_FILTER_NEAREST && t->mag_filter == GFX3D_FILTER_LINEAR &&
+          t->mip_filter == GFX3D_MIP_LINEAR && t->lod_bias == -1.0f, "texture filters");
+    CHECK(draw.texture_bytes[0] == (32 + 8 + 2) * 4 && draw.texture_offset[0][1] == 128 && draw.texture_offset[0][2] == 160,
+          "texture levels: %u bytes", draw.texture_bytes[0]);
+    CHECK(t->key[0].func == GFX3D_CMP_NEVER, "no color key");
+
+    state.blend = (state.blend & ~15u) | 9;
+    CHECK(!nv_d3d_translate(&state, 5, 1, 0, &draw), "texture function 9 does not draw");
+    CHECK(nv_d3d_translate(&state, 5, 0, 0, &draw), "untextured, the texture function does not matter");
+    CHECK(!nv_d3d_translate(&state, 1, 0, 0, &draw), "color format 1 does not draw");
+    CHECK(nv_d3d_translate(&state, 0xc, 0, 0, &draw) && draw.state.depth_bits == 24 &&
+          draw.state.color_format == GFX3D_FMT_ARGB8888, "A8R8G8B8 draws with 24-bit depth");
+}
+
+/* FORMAT bit 2 keys texels equal to COLOR_KEY_VALUE in the texture's format, which nothing past its bytes matches. */
+static void
+test_color_key(void)
+{
+    nv4_triangle_state_t state;
+    nv_d3d_draw_t draw;
+    memset(&state, 0, sizeof(state));
+    state.blend = 2;
+    state.texture[0].format = 4 | (5u << 8);
+    state.key = 0xf81f;
+    CHECK(nv_d3d_translate(&state, 5, 1, 0, &draw), "keyed texture draws");
+    CHECK(draw.state.texture[0].key[0].func == GFX3D_CMP_EQUAL && draw.state.texture[0].key[0].key == 0xffff00ff,
+          "R5G6B5 key %08x", draw.state.texture[0].key[0].key);
+    state.key = 0x1f81f;
+    nv_d3d_translate(&state, 5, 1, 0, &draw);
+    CHECK(draw.state.texture[0].key[0].func == GFX3D_CMP_NEVER, "a key past 16 bits never matches");
+}
+
+/* Class 55h's combiner on the register combiner, its write mask, and STENCIL_FUNC that it does not draw. */
+static void
+test_translate_dx6(void)
+{
+    nv4_triangle_state_t state;
+    nv_d3d_draw_t draw;
+    memset(&state, 0, sizeof(state));
+    state.combine_color[0] = (5u << 2) | ((3u << 2) << 8) | ((2u << 2 | 1) << 16) | ((4u << 2 | 2) << 24) | (7u << 29);
+    state.combine_alpha[1] = (4u << 2) | (3u << 29);
+    state.combine_constant = 0x80402010;
+    state.control = (0xau << 26);
+    state.texture[1].format = 2 | (5u << 8);
+    CHECK(nv_d3d_translate(&state, 5, 2, 1, &draw), "a DX6 state draws");
+    const gfx3d_register_combiner_t *rc = &draw.state.register_combiner;
+    CHECK(draw.state.register_combine && rc->precision == GFX3D_RC_UNSIGNED && rc->stages == 2, "two unsigned stages");
+    CHECK(rc->stage[0].rgb.a.reg == GFX3D_RC_TEXTURE0 && rc->stage[0].rgb.b.reg == GFX3D_RC_PRIMARY &&
+          rc->stage[0].rgb.c.reg == GFX3D_RC_CONSTANT0 && rc->stage[0].rgb.c.mapping == GFX3D_RC_UNSIGNED_INVERT &&
+          rc->stage[0].rgb.d.reg == GFX3D_RC_PRIMARY && rc->stage[0].rgb.d.alpha, "stage 0 operands");
+    CHECK(rc->stage[0].rgb.scale == GFX3D_RC_SCALE_TWO && rc->stage[0].rgb.bias && rc->stage[0].rgb.sum_out == GFX3D_RC_SPARE0,
+          "stage 0 operation");
+    CHECK(rc->stage[1].alpha.a.reg == GFX3D_RC_SPARE0 && rc->stage[1].alpha.a.alpha && rc->stage[1].alpha.scale == GFX3D_RC_SCALE_FOUR,
+          "stage 1 reads the result so far");
+    CHECK(rc->constant[0] == 0x80402010, "constant");
+    CHECK(draw.state.color_write_mask == 0xf81f, "R and B written: %08x", draw.state.color_write_mask);
+    CHECK(draw.state.textures == 2 && draw.state.texture[0].memory && draw.state.texture[1].format == GFX3D_FMT_RGB565,
+          "unit 1 alone keeps its stage, unit 0 reads 0");
+    state.stencil_func = 1;
+    CHECK(nv_d3d_translate(&state, 5, 2, 1, &draw) < 0, "the model does not draw a stencil test");
+}
+
+/* The combiner of NV4's two stages, channel by channel: (a * b + c * d + 127) / 255, less 128 and scaled as the
+   operation says, held to 0 to 255. */
+static uint32_t
+reference_combiner(const uint32_t alpha[2], const uint32_t color[2], uint32_t constant, uint32_t primary, uint32_t tex0,
+                   uint32_t tex1)
+{
+    uint32_t sources[7] = { 0, 0, constant, primary, primary, tex0, tex1 };
+    for (unsigned stage = 0; stage < 2; stage++) {
+        uint32_t out = 0;
+        for (unsigned channel = 0; channel < 4; channel++) {
+            const uint32_t word = channel == 3 ? alpha[stage] : color[stage];
+            const unsigned shift = channel == 3 ? 24 : 16 - 8 * channel;
+            int values[4];
+            for (unsigned i = 0; i < 4; i++) {
+                const unsigned operand = (word >> (i * 8)) & (i == 3 ? 31 : 255);
+                const unsigned source = operand >> 2;
+                const uint32_t value = (source < 7 ? sources[source] : 0) ^ ((operand & 1) ? 0xffffffffu : 0);
+                values[i] = (channel == 3 || (operand & 2)) ? value >> 24 : (value >> shift) & 255;
+            }
+            const unsigned operation = word >> 29;
+            const int bias = (operation == 4 || operation == 7) ? -128 : 0;
+            const int scale = operation == 3 ? 4 : (operation == 2 || operation == 7) ? 2 : 1;
+            int sum = (values[0] * values[1] + values[2] * values[3] + 127) / 255;
+            sum = (sum + bias) * scale;
+            out |= (uint32_t) (sum < 0 ? 0 : sum > 255 ? 255 : sum) << shift;
+        }
+        sources[4] = out;
+    }
+    return sources[4];
+}
+
+static uint32_t
+next(uint32_t *seed)
+{
+    *seed ^= *seed << 13;
+    *seed ^= *seed >> 17;
+    *seed ^= *seed << 5;
+    return *seed;
+}
+
+/* Pixels of random combiner programs on 1x1 textures match the reference. */
+static void
+test_combiner_pixels(void)
+{
+    uint32_t seed = 0x2545f491;
+    unsigned differ = 0;
+    for (unsigned i = 0; i < 2000; i++) {
+        nv4_triangle_state_t state;
+        nv_d3d_draw_t draw;
+        memset(&state, 0, sizeof(state));
+        for (unsigned stage = 0; stage < 2; stage++) {
+            state.combine_alpha[stage] = next(&seed);
+            state.combine_color[stage] = next(&seed);
+        }
+        state.combine_constant = next(&seed);
+        state.texture[0].format = state.texture[1].format = 6u << 8;
+        state.control = 0x3cu << 24;
+        if (!nv_d3d_translate(&state, 0xc, 3, 1, &draw))
+            continue;
+        const uint32_t primary = next(&seed), tex0 = next(&seed), tex1 = next(&seed);
+        memcpy(&vram[16384], &tex0, 4);
+        memcpy(&vram[16388], &tex1, 4);
+        gfx3d_state_t *st = &draw.state;
+        st->color_buffer.pitch = 256;
+        st->clip_right = st->clip_bottom = 4;
+        st->texture[0].level_offset[0] = 16384;
+        st->texture[1].level_offset[0] = 16388;
+        gfx3d_vertex_t v[3];
+        memset(v, 0, sizeof(v));
+        for (unsigned k = 0; k < 3; k++) {
+            v[k].attr.r = (primary >> 16) & 255;
+            v[k].attr.g = (primary >> 8) & 255;
+            v[k].attr.b = primary & 255;
+            v[k].attr.a = primary >> 24;
+            v[k].attr.tex[0] = v[k].attr.tex[1] = (gfx3d_coord_t) { 0.5f, 0.5f, 1.0f };
+        }
+        v[1].x = 4.0f;
+        v[2].y = 4.0f;
+        memset(vram, 0, 1024);
+        gfx3d_draw_triangle(&memory, st, &v[0], &v[1], &v[2], 0.5f);
+        uint32_t pixel;
+        memcpy(&pixel, vram, 4);
+        const uint32_t expected = reference_combiner(state.combine_alpha, state.combine_color, state.combine_constant,
+                                                     primary, tex0, tex1);
+        if (pixel != expected && differ++ < 5)
+            CHECK(0, "program %u: %08x, expected %08x", i, pixel, expected);
+    }
+    CHECK(!differ, "%u combiner pixels differ", differ);
+}
+
+/* A draw method translates the state once, again only after a method changed it or the target's format changed. */
+static void
+test_translate_once(void)
+{
+    nv_t *d = calloc(1, sizeof(nv_t));
+    const nv_class_t *cls = &nv_d3d5_class;
+    const float corners[3][2] = { { 0, 0 }, { 32, 0 }, { 0, 32 } };
+    for (unsigned v = 0; v < 3; v++) {
+        cls->method(d, cls, 0, 0, 0x400 + v * 32, float_word(corners[v][0]));
+        cls->method(d, cls, 0, 0, 0x404 + v * 32, float_word(corners[v][1]));
+    }
+    cls->method(d, cls, 0, 0, 0x314, 0x40u | (1u << 20)); /* ALPHA_REF 40h, no culling */
+    draws = 0;
+    CHECK(cls->method(d, cls, 0, 0, 0x600, 0x210) == 1 && draws == 1 && drawn.alpha_ref == 0x40, "first draw");
+    /* behind the methods' back: the translation stays as it was */
+    d->graph.d3d.channel[0].control = 0x50u | (1u << 20);
+    cls->method(d, cls, 0, 0, 0x600, 0x210);
+    CHECK(draws == 2 && drawn.alpha_ref == 0x40, "no method changed the state: alpha ref %02x", drawn.alpha_ref);
+    cls->method(d, cls, 0, 0, 0x420, float_word(1.0f));
+    cls->method(d, cls, 0, 0, 0x600, 0x210);
+    CHECK(drawn.alpha_ref == 0x40, "a vertex is not state");
+    cls->method(d, cls, 0, 0, 0x314, 0x60u | (1u << 20));
+    cls->method(d, cls, 0, 0, 0x600, 0x210);
+    CHECK(drawn.alpha_ref == 0x60, "CONTROL translates again: alpha ref %02x", drawn.alpha_ref);
+    d->graph.d3d.channel[0].control = 0x70u | (1u << 20);
+    surface_format = 0xc << 8;
+    cls->method(d, cls, 0, 0, 0x600, 0x210);
+    CHECK(drawn.alpha_ref == 0x70 && drawn.color_format == GFX3D_FMT_ARGB8888, "a new target format translates again");
+    surface_format = 5 << 8;
+    free(d);
+}
+
+/* A class 54h triangle whose texture comes through a DMA object in system memory draws its texels. */
+static void
+test_dma_texture(void)
+{
+    nv_t *d = calloc(1, sizeof(nv_t));
+    const nv_class_t *cls = &nv_d3d5_class;
+    const float corners[3][2] = { { 0, 0 }, { 8, 0 }, { 0, 8 } };
+    const uint32_t texel = 0xff00ff00;
+    memcpy(system_memory + 0x200, &texel, sizeof(texel));
+    memset(vram, 0, 64 * 64 * 4);
+    surface_format = 0xc << 8;
+    dma_texture = 1;
+    for (unsigned v = 0; v < 3; v++) {
+        cls->method(d, cls, 0, 0, 0x400 + v * 32, float_word(corners[v][0]));
+        cls->method(d, cls, 0, 0, 0x404 + v * 32, float_word(corners[v][1]));
+        cls->method(d, cls, 0, 0, 0x40c + v * 32, float_word(1.0f));
+        cls->method(d, cls, 0, 0, 0x418 + v * 32, float_word(0.5f));
+        cls->method(d, cls, 0, 0, 0x41c + v * 32, float_word(0.5f));
+    }
+    cls->method(d, cls, 0, 0, 0x304, 0x200);
+    cls->method(d, cls, 0, 0, 0x308, 1 | (6u << 8) | (1u << 12)); /* DMA A, A8R8G8B8, 1x1 */
+    cls->method(d, cls, 0, 0, 0x310, 1);                           /* DECAL */
+    cls->method(d, cls, 0, 0, 0x314, 1u << 20);                    /* no culling */
+    draws = 0;
+    CHECK(cls->method(d, cls, 0, 0, 0x600, 0x210) == 1 && draws == 1, "the triangle draws: %u", draws);
+    uint32_t pixel;
+    memcpy(&pixel, &vram[(1 * 64 + 1) * 4], sizeof(pixel));
+    CHECK((pixel & 0xffffff) == 0x00ff00, "pixel %08x", pixel);
+    dma_texture = 0;
+    surface_format = 5 << 8;
+    free(d);
+}
+
+int
+main(void)
+{
+    test_translate_dx5();
+    test_color_key();
+    test_translate_dx6();
+    test_combiner_pixels();
+    test_translate_once();
+    test_dma_texture();
+    if (failures)
+        fprintf(stderr, "%d failures\n", failures);
+    return failures ? EXIT_FAILURE : EXIT_SUCCESS;
+}

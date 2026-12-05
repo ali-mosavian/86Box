@@ -146,6 +146,7 @@ option(SOUNDCANVAS  "Sound Canvas (CLAP)"                                       
 option(VNC          "VNC renderer"                                               OFF)
 option(MINITRACE    "Enable Chrome tracing using the modified minitrace library" OFF)
 option(GDBSTUB      "Enable GDB stub server for debugging"                       OFF)
+option(GPU_TRACING  "Log PCI, AGP and INT 10h under BOX_VIDEO_TRACE"             OFF)
 option(AUTOMATION   "Enable the automation control socket"                       OFF)
 option(DISASM       "Disassembler in the memory viewer (Zydis)"                   ON)
 option(DEV_BRANCH   "Development branch"                                         OFF)

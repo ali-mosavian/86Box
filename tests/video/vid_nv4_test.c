@@ -1,0 +1,5550 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Tests of the RIVA TNT (NV4), RIVA TNT2 (NV5), GeForce 256
+ *          (NV10) and GeForce2 GTS (NV15) at register level, through the
+ *          rig in vid_nv3_rig.h with Creative's TNT board, ASUS's TNT2
+ *          Ultra, ASUS's GeForce 256 or ASUS's GeForce2 GTS: what their
+ *          BIOSes and NVIDIA's drivers program, as their traces show it.
+ *
+ *          Run as nv4_tests [tnt2|geforce256|geforce2] [group [test]]: the board name picks that board, a group name
+ *          (card, pfifo, 2d, 3d, display) one group, and a test name one test of it; without, every test on the
+ *          TNT.
+ */
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "vid_nv3_driver.h"
+
+#define CHECK(cond, ...)                                    \
+    do {                                                    \
+        if (!(cond)) {                                      \
+            fprintf(stderr, "%s:%d: ", __FILE__, __LINE__); \
+            fprintf(stderr, __VA_ARGS__);                   \
+            fputc('\n', stderr);                            \
+            failures++;                                     \
+        }                                                   \
+    } while (0)
+
+static int failures;
+/* Set by a test that cannot run here; main reports it skipped. */
+static int skipped;
+
+/* What a board's identity tests expect: its PMC_BOOT_0 and the chip nouveau takes it for, PFB_BOOT_0 at reset and as
+   its BIOS writes it, the straps, and the AGP capability with its AGP_STATUS. */
+typedef struct {
+    const char     *name;
+    nv3_rig_board_t board;
+    uint32_t        pmc_boot_0;
+    unsigned        nouveau_chipset;
+    uint32_t        pfb_boot_reset, pfb_boot_bios;
+    uint32_t        straps;
+    uint16_t        pci_status;
+    uint32_t        agp_capability, agp_status;
+    uint32_t        ctx_control; /* PGRAPH_CTX_CONTROL */
+    uint32_t        surface2d;   /* an object's first word: its 2D surface is bound */
+    uint32_t        context_methods, operation_method; /* DEBUG_3 bits under which PGRAPH runs them; 0: never */
+    uint32_t        error_intr, error_status; /* PGRAPH_INTR and NSTATUS of an illegal method */
+} tnt_board_t;
+
+static const tnt_board_t boards[] = {
+    /* Creative's TNT: TSMC, revision 04h; straps and AGP 1.0 from the TNT datasheet (see vid_nv4.c) */
+    { "tnt", NV3_RIG_TNT, 0x20044000, 4, 0x17, 0x1f, 0x5bf, 0x0230, 0x00100002, 0x04000203, 0x400170, 0x01000000,
+      0, 0, 1, 0x4000 },
+    /* ASUS's TNT2 Ultra: revision 11h; straps and AGP 2.0 from the TNT2 datasheet, STATUS from a TNT2 Ultra's lspci
+       (see vid_nv5.c) */
+    { "tnt2", NV3_RIG_TNT2, 0x20114000, 5, 0x14, 0x24, 0xd783, 0x02b0, 0x00200002, 0x1f000207, 0x400170,
+      0x01000000, 0x20000000, 0x40000000, 1, 0x4000 },
+    /* ASUS's GeForce 256: revision 10h, AGP 2.0 with fast writes (see vid_nv10.c and nvidia-nv10.md) */
+    { "geforce256", NV3_RIG_GEFORCE256, 0x01000010, 0x10, 0x1c, 0x1c, 0, 0x02b0, 0x00200002, 0x1f000017,
+      0x400144, 0x02000000, 0x20000000, 0x40000000, 0x00100000, 0x04000000 },
+    /* ASUS's GeForce2 GTS: revision A3h, the GeForce 256's PGRAPH layout (see vid_nv15.c and nvidia-nv15-bus.md) */
+    { "geforce2", NV3_RIG_GEFORCE2, 0x015000a3, 0x15, 0x1c, 0x1c, 0, 0x02b0, 0x00200002, 0x1f000017,
+      0x400144, 0x02000000, 0x20000000, 0x40000000, 0x00100000, 0x04000000 }
+};
+
+static const tnt_board_t *tnt = &boards[0];
+
+static int charging; /* tnt_rig's board charges PGRAPH's busy time */
+
+static nv3_rig_t *
+tnt_rig(void)
+{
+    return charging ? nv3_rig_create_charging(tnt->board) : nv3_rig_create(tnt->board, 0, 0);
+}
+
+/* Card */
+
+/* 86Box prices host accesses to video memory by the board's bus: in PCI clocks for PCI boards, in AGP clocks (66 MHz)
+   for AGP ones (VIDEO_AGP, as its other AGP cards). Every NV4-family board here is AGP. XP's in-box miniport clears
+   4 MB through the banked A0000 window with byte writes at start-up; at PCI clocks that took twice as long. */
+static void
+test_card_bus_timing(void)
+{
+    nv3_rig_t *r = tnt_rig();
+
+    CHECK(nv3_rig_agp_timings(r), "%s: PCI access timings on an AGP board", tnt->name);
+    nv3_rig_destroy(r);
+}
+
+
+/* A host access to BAR0 or BAR1 waits for the bus once, for its size, at the timings 86Box works out from the
+   board's, as svga charges 86Box's other cards: a dword through BAR1 is one access, not four bytes. */
+static void
+test_card_bus_wait(void)
+{
+    static const nv3_rig_bus_t bus = { .read_b  = 11, .read_w  = 13, .read_l  = 17,
+                                       .write_b = 3,  .write_w = 5,  .write_l = 7 };
+    static const uint32_t offset[] = { 0x700100, 0x100000 }; /* BAR0 instance memory, BAR1 video memory */
+    nv3_rig_t            *r        = tnt_rig();
+
+    nv3_rig_set_bus(r, &bus);
+    for (unsigned bar = 0; bar < 2; bar++)
+        for (unsigned size = 1; size <= 4; size *= 2) {
+            const int read_timing  = size == 4 ? bus.read_l : size == 2 ? bus.read_w : bus.read_b;
+            const int write_timing = size == 4 ? bus.write_l : size == 2 ? bus.write_w : bus.write_b;
+            const int read_clocks  = nv3_rig_bus_wait(r, bar, 0, offset[bar], size);
+            const int write_clocks = nv3_rig_bus_wait(r, bar, 1, offset[bar], size);
+            CHECK(read_clocks == read_timing && write_clocks == write_timing,
+                  "%s: BAR%u %u-byte read and write wait %d and %d clocks, not %d and %d", tnt->name, bar, size,
+                  read_clocks, write_clocks, read_timing, write_timing);
+        }
+    nv3_rig_destroy(r);
+}
+
+/* The TNT BIOS's memory sizing (C000:75AEh) writes PFB_BOOT_0 = 1Fh (RAM_TYPE 3, 128 bits wide, 16 MB), the TNT2
+   Ultra's (ROM 592h) 24h (32 MB, 128 bits wide, from its table for memory type strap 0), checks a pattern in video
+   memory and writes the result back; the drivers read what it left. NVIDIA's nv4ref.h marks PFB_BOOT_0 read-write. */
+static void
+test_card_bios_memory_config(void)
+{
+    nv3_rig_t *r = tnt_rig();
+
+    CHECK(rd(r, PFB_BOOT_0) == tnt->pfb_boot_reset, "PFB_BOOT_0 at reset %08x", rd(r, PFB_BOOT_0));
+    wr(r, PFB_BOOT_0, tnt->pfb_boot_bios);
+    CHECK(rd(r, PFB_BOOT_0) == tnt->pfb_boot_bios, "PFB_BOOT_0 keeps the BIOS's %02xh: %08x", tnt->pfb_boot_bios,
+          rd(r, PFB_BOOT_0));
+    nv3_rig_destroy(r);
+}
+
+/* The RIVA TNT datasheet (NVIDIA, 1997-98): straps on TVD[10:0], bit 5 AGP; with it, STATUS has CAP_LIST, the
+   66 MHz bit follows strap bit 0, and an AGP 1.0 capability at 44h ends the list, with RQ 4. riva_hw.c takes the
+   memory width from strap bit 4. The RIVA TNT2 datasheet (0.24, 1998): straps on TVD[10:0] and MPD[6:4] in another
+   layout, bits 10:9 the AGP rates and sideband; CAP_PTR 60h, power management chained to an AGP 2.0 capability at
+   44h, RQ 32. NVIDIA's resource managers (Detonator 3.68 for Win9x, XP's in-box 5.6.7.3) take the
+   bus as AGP only when PBUS 1860h, PCI 60h, has 44h in bits 15:8: the next pointer of a capability at 60h, power
+   management, as on NV10. Without it both ran the TNT as a PCI card: DxDiag "AGP Texture Acceleration: Not
+   Available", Quake III "RIVA TNT/PCI". */
+static void
+test_card_agp(void)
+{
+    nv3_rig_t *r = tnt_rig();
+
+    CHECK(rd(r, PEXTDEV_STRAPS) == tnt->straps, "straps %08x", rd(r, PEXTDEV_STRAPS));
+    CHECK(nv3_rig_config_read(r, 0x06, 2) == tnt->pci_status, "STATUS %04x", nv3_rig_config_read(r, 0x06, 2));
+    CHECK(nv3_rig_config_read(r, 0x34, 1) == 0x60, "capability pointer %02x", nv3_rig_config_read(r, 0x34, 1));
+    CHECK((nv3_rig_config_read(r, 0x60, 4) & 0xffff) == 0x4401, "power management, then AGP: %08x",
+          nv3_rig_config_read(r, 0x60, 4));
+    CHECK((rd(r, 0x1860) & 0xff00) == 0x4400, "PBUS 1860h %08x: the drivers' AGP test", rd(r, 0x1860));
+    CHECK(nv3_rig_config_read(r, 0x44, 4) == tnt->agp_capability, "AGP capability, last in the list: %08x",
+          nv3_rig_config_read(r, 0x44, 4));
+    CHECK(nv3_rig_config_read(r, 0x48, 4) == tnt->agp_status, "AGP_STATUS %08x", nv3_rig_config_read(r, 0x48, 4));
+    nv3_rig_config_write(r, 0x4c, 0x04000302, 4);
+    CHECK(nv3_rig_config_read(r, 0x4c, 4) == 0x04000302, "AGP_COMMAND %08x", nv3_rig_config_read(r, 0x4c, 4));
+    nv3_rig_destroy(r);
+}
+
+/* NVIDIA's nv4ref.h: PMC_BOOT_0 bits 31:28 are the foundry, TSMC (2) on the TNT, bits 23:20 the mask revision (A) and
+   15:12 the architecture (4); bits 23:16 are the PCI revision (04h on the TNT, 11h on this TNT2 Ultra, 20154000h
+   read on a revision 15h TNT2). nouveau takes (BOOT_0 & FF00FFF0h) == 20004000h as an NV04 with mask revision 0, and
+   as an NV05 with any other. */
+static void
+test_card_boot_0(void)
+{
+    nv3_rig_t     *r      = tnt_rig();
+    const uint32_t boot_0 = rd(r, PMC_BOOT_0);
+
+    CHECK(boot_0 == tnt->pmc_boot_0, "PMC_BOOT_0 %08x", boot_0);
+    CHECK((boot_0 & 0xff00fff0) == 0x20004000 && (boot_0 & 0x00f00000 ? 5u : 4u) == tnt->nouveau_chipset,
+          "nouveau's NV%02u test fails on %08x", tnt->nouveau_chipset, boot_0);
+    nv3_rig_destroy(r);
+}
+
+/* NVIDIA's nv4ref.h: PMC_INTR_0 bit 31 SOFTWARE is read-write, and PMC_INTR_EN_0 = 2 (INTA_SOFTWARE) lets it reach
+   INTA. NVIDIA's Linux 71.86 resource manager checks the interrupt line that way at start-up: INTR_EN 2, then
+   INTR_0 = 80000000h, and expects an interrupt. */
+static void
+test_card_software_interrupt(void)
+{
+    nv3_rig_t *r = tnt_rig();
+
+    wr(r, PMC_ENABLE, 0xffffffff);
+    wr(r, PMC_INTR_EN_0, 2);
+    wr(r, PMC_INTR_0, 0x80000000);
+    CHECK(rd(r, PMC_INTR_0) == 0x80000000, "PMC_INTR_0 %08x", rd(r, PMC_INTR_0));
+    CHECK(nv3_rig_irq(r), "the software interrupt reaches INTA");
+    wr(r, PMC_INTR_0, 0);
+    CHECK(!nv3_rig_irq(r) && !rd(r, PMC_INTR_0), "cleared: INTA %d, PMC_INTR_0 %08x", nv3_rig_irq(r), rd(r, PMC_INTR_0));
+    nv3_rig_destroy(r);
+}
+
+/* PGRAPH DEBUG_0 to DEBUG_4 (400080h-400090h) keep the bits envytools' register test finds writable on each chip
+   (hwtest pgraph_state.cc, DEBUG_A to DEBUG_E): NV5's context and operation methods (DEBUG_3 bits 29 and 30) and
+   NV10's alternative class IDs (DEBUG_3 bit 16) among them. The TNT and TNT2 have no DEBUG_4; on the NV10 family
+   DEBUG_0 keeps nothing (it only resets) and DEBUG_1 stores a write's bits 30 and 31 swapped. On the TNT and TNT2 a
+   DEBUG_0 write with bit 0 or 4 resets the surfaces (offset, base, pitch and swizzle 0, the limit the offset mask) and
+   one with bit 0 or 1 the valid bits (400508h). nouveau and NVIDIA's drivers write the DEBUG registers when they set
+   PGRAPH up (DEBUG_3 F5DE0830h on the NV10 family). Before, only DEBUG_3 was kept and the others read 0. */
+static void
+test_card_pgraph_debug(void)
+{
+    static const uint32_t masks[][5] = {
+        { 0x1337f000, 0x72113101, 0x11d7fff1, 0x11ffff33, 0 },          /* TNT */
+        { 0x1337f000, 0xf2ffb701, 0x11d7fff1, 0xfbffff73, 0 },          /* TNT2 */
+        { 0,          0xfe11f701, 0xffffffff, 0xfffffc70, 0x00ffffff }, /* GeForce 256 */
+        { 0,          0xfe11f701, 0xffffffff, 0xffffff78, 0x00ffffff }  /* GeForce2 GTS */
+    };
+    const uint32_t *mask    = masks[tnt->board - NV3_RIG_TNT];
+    const int       celsius = tnt->board >= NV3_RIG_GEFORCE256;
+    nv3_rig_t      *r       = tnt_rig();
+
+    wr(r, PMC_ENABLE, 0xffffffff);
+    for (unsigned i = 0; i < 5; i++) {
+        wr(r, 0x400080 + 4 * i, 0xffffffff);
+        CHECK(rd(r, 0x400080 + 4 * i) == mask[i], "DEBUG_%u: all ones read back %08x, not %08x", i,
+              rd(r, 0x400080 + 4 * i), mask[i]);
+    }
+    wr(r, 0x40008c, 0xf5de0830);
+    CHECK(rd(r, 0x40008c) == (0xf5de0830 & mask[3]), "DEBUG_3: F5DE0830h read back %08x", rd(r, 0x40008c));
+    wr(r, 0x400084, 0x40000000);
+    CHECK(rd(r, 0x400084) == (celsius ? 0x80000000u : 0x40000000u), "DEBUG_1: 40000000h read back %08x",
+          rd(r, 0x400084));
+    if (!celsius) {
+        const uint32_t limit = tnt->board == NV3_RIG_TNT ? 0x00ffffff : 0x01ffffff;
+
+        wr(r, 0x400640, 0x1000);
+        wr(r, 0x400658, 0x2000);
+        wr(r, 0x400670, 0x100);
+        wr(r, 0x400684, 0x3fff);
+        wr(r, 0x400508, 0xf);
+        wr(r, 0x400080, 0x10);
+        CHECK(!rd(r, 0x400640) && !rd(r, 0x400658) && !rd(r, 0x400670) && rd(r, 0x400684) == limit &&
+                  rd(r, 0x400508) == 0xf,
+              "DEBUG_0 bit 4: offset %08x base %08x pitch %08x limit %08x valid %08x", rd(r, 0x400640),
+              rd(r, 0x400658), rd(r, 0x400670), rd(r, 0x400684), rd(r, 0x400508));
+        wr(r, 0x400670, 0x100);
+        wr(r, 0x400080, 0x2);
+        CHECK(!rd(r, 0x400508) && rd(r, 0x400670) == 0x100, "DEBUG_0 bit 1: valid %08x pitch %08x", rd(r, 0x400508),
+              rd(r, 0x400670));
+    }
+    nv3_rig_destroy(r);
+}
+
+/* A warm restart (XP's Start > Restart) resets the chipset, which asserts PCIRST#: the board starts from its power-on
+   state. */
+static void
+test_card_reset(void)
+{
+    nv3_rig_t *r = tnt_rig();
+
+    wr(r, PMC_ENABLE, 0xffffffff);
+    wr(r, 0x680600, 0x00101100);  /* PRAMDAC_GENERAL_CONTROL: 8-bit DAC, RGB565 */
+    wr(r, 0x600804, 2);           /* PCRTC_CONFIG */
+    wr(r, 0x400720, 0);           /* PGRAPH_FIFO: method access off */
+    wr(r, 0x002500, 1);           /* PFIFO_CACHES */
+    crtc_write(r, 0x28, 0x03);    /* 32 bpp extended scanout */
+    crtc_write(r, 0x1a, 0xc4);    /* syncs off */
+    nv3_rig_reset(r);
+    CHECK(rd(r, PMC_ENABLE) == 0 && rd(r, 0x680600) == 0 && rd(r, 0x600804) == 0,
+          "PMC_ENABLE %08x, GENERAL_CONTROL %08x, PCRTC_CONFIG %08x", rd(r, PMC_ENABLE), rd(r, 0x680600),
+          rd(r, 0x600804));
+    wr(r, PMC_ENABLE, 0xffffffff);
+    CHECK(rd(r, 0x400720) == 1 && rd(r, 0x002500) == 0, "PGRAPH_FIFO %08x, PFIFO_CACHES %08x", rd(r, 0x400720),
+          rd(r, 0x002500));
+    CHECK(crtc_read(r, 0x28) == 0 && crtc_read(r, 0x1a) == 0, "CR28 %02x, CR1A %02x", crtc_read(r, 0x28),
+          crtc_read(r, 0x1a));
+    nv3_rig_destroy(r);
+}
+
+/* PFIFO */
+
+#define NV4_PFIFO_CACHES        0x002500u
+#define NV4_PFIFO_CACHE1_PUSH0  0x003200u
+#define NV4_PFIFO_CACHE1_PUSH1  0x003204u
+#define NV4_PFIFO_CACHE1_DMA_CTL 0x003230u
+
+/* XP's in-box resource manager (nv4_mini.sys 5.6.7.3) loads channel 15 as a PIO channel by hand with the caches
+   off: PUSH1 = 0Fh, then DMA_CTL = 0, and polls DMA_CTL for bit 31 (VALID), 250,000 times over about 6 s, before it
+   enables PFIFO and its interrupts. */
+static void
+test_pfifo_pio_channel_dma_ctl_valid(void)
+{
+    nv3_rig_t *r = tnt_rig();
+
+    wr(r, PMC_ENABLE, 0xffffffff);
+    wr(r, NV4_PFIFO_CACHES, 0);
+    wr(r, NV4_PFIFO_CACHE1_PUSH0, 0);
+    wr(r, NV4_PFIFO_CACHE1_PUSH1, 0x0f);
+    wr(r, NV4_PFIFO_CACHE1_DMA_CTL, 0);
+    CHECK(rd(r, NV4_PFIFO_CACHE1_DMA_CTL) & 0x80000000u, "a PIO channel's DMA_CTL reads VALID: %08x",
+          rd(r, NV4_PFIFO_CACHE1_DMA_CTL));
+    nv3_rig_destroy(r);
+}
+
+/* Channel 0 in DMA mode, as nouveau and xf86-video-nv set one up: RAMHT at PRAMIN 10000h with handle 1004h a ROP
+   object, and the pushbuffer a linear object (flags `flags`, its page table entry `pte`) over 4 KB of system memory at
+   1000h holding `count` words. The board masters the bus; PUT is still 0. */
+static void
+dma_channel(nv3_rig_t *r, uint32_t flags, uint32_t pte, const uint32_t *words, unsigned count)
+{
+    uint8_t *system = nv3_rig_system(r);
+
+    nv3_rig_config_write(r, 0x04, 0x0007, 2);
+    wr(r, PMC_ENABLE, 0xffffffff);
+    wr(r, 0x2210, 0x03020100);
+    const unsigned slot = (0x1004 & 0x7ff) ^ (0x1004 >> 11); /* RAMHT's hash: 11-bit chunks of the handle, channel 0 */
+    wr(r, 0x700000 + 0x10000 + slot * 8, 0x1004);
+    wr(r, 0x700000 + 0x10000 + slot * 8 + 4, 0x80000000u | (1u << 16) | (0x14800 >> 4));
+    wr(r, 0x700000 + 0x14800, 0x43);
+    wr(r, 0x700000 + 0x14900, flags);
+    wr(r, 0x700000 + 0x14904, 0xfff);
+    wr(r, 0x700000 + 0x14908, pte);
+    wr(r, 0x700000 + 0x1490c, pte);
+    for (unsigned i = 0; i < count * 4; i++)
+        system[0x1000 + i] = (uint8_t) (words[i / 4] >> (8 * (i % 4)));
+    wr(r, tnt->ctx_control, 0x10010000);
+    wr(r, 0x400720, 1);
+    wr(r, 0x2504, 1);
+    wr(r, NV4_PFIFO_CACHE1_PUSH1, 0x100);
+    wr(r, 0x322c, 0x1490);
+    wr(r, 0x3220, 1);
+    wr(r, 0x3250, 1);
+    wr(r, NV4_PFIFO_CACHE1_PUSH0, 1);
+    wr(r, NV4_PFIFO_CACHES, 1);
+}
+
+/* nouveau (Linux 2.6.32 and 3.2) and xf86-video-nv write a linear pushbuffer object's PTE with bit 1 (writable) and bit
+   0 (present) clear, and their DMA channels run on the hardware: the pusher reads a linear object without looking at
+   the present bit. Here the channel binds the ROP object and sets its ROP from a PCI pushbuffer. */
+static void
+test_pfifo_linear_pushbuffer_pte(void)
+{
+    nv3_rig_t     *r       = tnt_rig();
+    const uint32_t words[] = { 0x00040000, 0x1004, 0x00040300, 0xab };
+
+    dma_channel(r, 0x0002303d, 0x00001002, words, 4); /* PCI, page table present, linear; PTE as nouveau writes it */
+    wr(r, 0x800040, 16);
+    nv3_rig_run_to(r, nv3_rig_now(r) + 1000000);
+    CHECK(!(rd(r, 0x2100) & 0x00010000), "PFIFO_INTR %08x: DMA_PTE", rd(r, 0x2100));
+    CHECK(rd(r, 0x3244) == 16, "DMA_GET %x", rd(r, 0x3244));
+    CHECK(rd(r, 0x400604) == 0xab, "ROP %02x", rd(r, 0x400604));
+    nv3_rig_destroy(r);
+}
+
+/* 256 bytes of pushbuffer: the ROP object's bind, then 31 ROPs, the last 3Eh. */
+#define PUSH_WORDS 64
+
+static void
+rop_pushbuffer(uint32_t *words)
+{
+    words[0] = 0x00040000;
+    words[1] = 0x1004;
+    for (unsigned i = 2; i < PUSH_WORDS; i += 2) {
+        words[i]     = 0x00040300;
+        words[i + 1] = i;
+    }
+}
+
+/* The pusher takes the words a PUT write posts once the bus has carried them, at the board's bus and what AGP_COMMAND
+   enables. AGP transactions queue their requests: a transfer waits 3 AGP clocks, then moves 4 bytes a clock times the
+   rate. PCI transactions, and an AGP target's with AGP off, move 32 bytes each in 3 clocks plus one a dword (the rig's
+   AGP clock is 15 ns). Before, the pusher started 2 us after any PUT write. */
+static void
+test_pfifo_pushbuffer_bus_time(void)
+{
+    static const struct {
+        const char *name;
+        uint32_t    flags, agp_command, rates; /* rates: the AGP_STATUS rates the case needs */
+        uint64_t    ns;
+    } cases[] = {
+        { "AGP 4x",     0x0003303d, 0x00000104, 4, (3 + 256 / 16) * 15     },
+        { "AGP 2x",     0x0003303d, 0x00000102, 2, (3 + 256 / 8) * 15      },
+        { "AGP 1x",     0x0003303d, 0x00000101, 1, (3 + 256 / 4) * 15      },
+        { "AGP off",    0x0003303d, 0x00000002, 0, (8 * 3 + 256 / 4) * 15 },
+        { "PCI target", 0x0002303d, 0x00000102, 0, (8 * 3 + 256 / 4) * 15 },
+    };
+    uint32_t words[PUSH_WORDS];
+
+    rop_pushbuffer(words);
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        if ((tnt->agp_status & cases[c].rates) != cases[c].rates)
+            continue;
+        nv3_rig_t *r = tnt_rig();
+        nv3_rig_config_write(r, 0x4c, cases[c].agp_command, 4);
+        dma_channel(r, cases[c].flags, 0x00001003, words, PUSH_WORDS);
+        const uint64_t put = nv3_rig_now(r);
+        wr(r, 0x800040, sizeof(words));
+        nv3_rig_run_to(r, put + cases[c].ns - 1);
+        CHECK(rd(r, 0x3244) == 0, "%s: DMA_GET %x %llu ns after PUT", cases[c].name, rd(r, 0x3244),
+              (unsigned long long) cases[c].ns - 1);
+        nv3_rig_run_to(r, put + cases[c].ns);
+        CHECK(rd(r, 0x3244) == sizeof(words), "%s: DMA_GET %x %llu ns after PUT", cases[c].name, rd(r, 0x3244),
+              (unsigned long long) cases[c].ns);
+        CHECK(rd(r, 0x400604) == 0x3e, "%s: ROP %02x", cases[c].name, rd(r, 0x400604));
+        nv3_rig_destroy(r);
+    }
+}
+
+/* PUT writes share the bus, one transfer after another; AGP pipelines their requests. At AGP 2x, 128 bytes take 3 AGP
+   clocks before their data and 16 for them. A second PUT while the first's words are on the bus queues its requests,
+   its 3 clocks hidden behind the first's data: the pusher has all 256 bytes 3 + 16 + 16 clocks after the first write.
+   A PUT once the bus is idle waits the 3 clocks again. Before, a queued PUT waited them too. */
+static void
+test_pfifo_pushbuffer_bus_shared(void)
+{
+    for (unsigned idle = 0; idle < 2; idle++) {
+        nv3_rig_t     *r  = tnt_rig();
+        uint32_t       words[PUSH_WORDS];
+        const uint64_t ns = idle ? (3 + 128 / 8) * 15 : (3 + 2 * 128 / 8) * 15;
+
+        rop_pushbuffer(words);
+        nv3_rig_config_write(r, 0x4c, 0x00000102, 4);
+        dma_channel(r, 0x0003303d, 0x00001003, words, PUSH_WORDS);
+        const uint64_t first = nv3_rig_now(r);
+        wr(r, 0x800040, 128);
+        if (idle)
+            nv3_rig_run_to(r, first + (3 + 128 / 8) * 15);
+        const uint64_t put = idle ? nv3_rig_now(r) : first;
+        wr(r, 0x800040, 256);
+        nv3_rig_run_to(r, put + ns - 1);
+        CHECK(rd(r, 0x3244) < 256, "%s: DMA_GET %x %llu ns on", idle ? "idle" : "queued", rd(r, 0x3244),
+              (unsigned long long) ns - 1);
+        nv3_rig_run_to(r, put + ns);
+        CHECK(rd(r, 0x3244) == 256, "%s: DMA_GET %x %llu ns on", idle ? "idle" : "queued", rd(r, 0x3244),
+              (unsigned long long) ns);
+        nv3_rig_destroy(r);
+    }
+}
+
+/* 2D, set up as the TNT probes (nv4_bios_smoke.asm) set it up, through PIO on channel 0: RAMHT at PRAMIN 10000h
+   (03020100h: 2K entries), a DMA object over the first 64 KB of video memory, a class 42 surface pair and the
+   drawing object, their instances at PRAMIN 14xxxh. */
+
+#define NV4_PRAMIN       0x700000u
+#define NV4_RAMHT        0x10000u
+#define NV4_USER         0x800000u
+#define H_SURFACE        0x1001u
+#define H_VRAM           0x1002u
+#define H_DRAW           0x1003u
+#define SURFACE_PITCH    256u
+
+static void
+nv4_ramht(nv3_rig_t *r, uint32_t handle, uint32_t instance)
+{
+    const unsigned bits = 11;
+    unsigned       index = 0;
+
+    for (uint32_t chunk = handle; chunk; chunk >>= bits)
+        index ^= chunk & ((1u << bits) - 1);
+    wr(r, NV4_PRAMIN + NV4_RAMHT + index * 8, handle);
+    wr(r, NV4_PRAMIN + NV4_RAMHT + index * 8 + 4, 0x80000000u | (1u << 16) | (instance >> 4));
+}
+
+static void
+nv4_method(nv3_rig_t *r, unsigned subchannel, uint32_t method, uint32_t data)
+{
+    wr(r, NV4_USER + (subchannel << 13) + method, data);
+}
+
+/* A drawing object's first word, bit 24 (2D surface bound) as the board's. */
+static uint32_t
+object_word(uint32_t word)
+{
+    return word & 0x01000000 ? (word & ~0x01000000u) | tnt->surface2d : word;
+}
+
+/* Timeslicing, on the GeForce2 GTS. NVIDIA's XP drivers draw Direct3D on channel 1 a frame ahead: each frame ends in
+   FLIP_INCR_WRITE and FLIP_WAIT (class 96h, 12Ch and 130h), which hold the channel until the resource manager's
+   vblank flip advances the read index (40071Ch). Channel 1 never runs dry, so the resource manager's channel 30,
+   which completes the watchdog's notifier, has to get CACHE1 by timeslice; when it did not, ForceWare 71.89's watchdog
+   reset the channel every 8 to 9 s and NFS III's menus went black.
+
+   Channel A (0) here: a class 96h object, FLIP_SET_READ 0, FLIP_SET_WRITE 0, FLIP_MAX 2, FLIP_WAIT (held), 200 NOPs,
+   FLIP_INCR_WRITE, FLIP_WAIT (held again), 200 NOPs. Channel B (1) waits with a JUMP to its PUT. Both pushbuffers in
+   system memory at 1000h, A at offset 0, B at 1800h. */
+
+#define TS_PUSHBUFFER 0x1000u
+#define TS_B          0x1800u
+#define TS_RAMFC      0x12000u
+
+static unsigned
+ts_words(uint32_t *w)
+{
+    unsigned n = 0;
+
+    w[n++] = 0x00040000; /* subchannel 0, method 0: bind */
+    w[n++] = 0x1005;
+    w[n++] = 0x000c0120; /* FLIP_SET_READ 0, FLIP_SET_WRITE 0, FLIP_MAX 2 */
+    w[n++] = 0;
+    w[n++] = 0;
+    w[n++] = 2;
+    w[n++] = 0x00040130; /* FLIP_WAIT: write == read, held */
+    w[n++] = 0;
+    w[n++] = 0x40000000u | (200u << 18) | 0x100; /* 200 NOPs, non-increasing */
+    for (unsigned i = 0; i < 200; i++)
+        w[n++] = 0;
+    w[n++] = 0x0004012c; /* FLIP_INCR_WRITE */
+    w[n++] = 0;
+    w[n++] = 0x00040130; /* FLIP_WAIT: held until the next flip */
+    w[n++] = 0;
+    w[n++] = 0x40000000u | (200u << 18) | 0x100;
+    for (unsigned i = 0; i < 200; i++)
+        w[n++] = 0;
+    return n;
+}
+
+/* Channel A held on FLIP_WAIT with more than CACHE1 holds behind it, the drivers' DMA_TIMESLICE, and with `other`
+   channel B pending too. Returns A's PUT. */
+static uint32_t
+ts_setup(nv3_rig_t *r, int other)
+{
+    uint8_t *system = nv3_rig_system(r);
+    uint32_t w[512];
+    const unsigned n = ts_words(w);
+
+    for (unsigned i = 0; i < n * 4; i++)
+        system[TS_PUSHBUFFER + i] = (uint8_t) (w[i / 4] >> (8 * (i % 4)));
+    const uint32_t jump = 0x20000000u | (TS_B + 4);
+    for (unsigned i = 0; i < 4; i++)
+        system[TS_PUSHBUFFER + TS_B + i] = (uint8_t) (jump >> (8 * i));
+    nv3_rig_config_write(r, 0x04, 0x0007, 2);
+    wr(r, PMC_ENABLE, 0xffffffff);
+    wr(r, 0x2210, 0x03020100);
+    wr(r, 0x2214, TS_RAMFC >> 8);
+    wr(r, 0x2044, 0x0101ffff); /* as NVIDIA's drivers and nouveau write it */
+    nv4_ramht(r, 0x1005, 0x14800);
+    wr(r, NV4_PRAMIN + 0x14800, 0x96);
+    wr(r, NV4_PRAMIN + 0x14900, 0x0002303d); /* PCI, linear */
+    wr(r, NV4_PRAMIN + 0x14904, 0x1fff);
+    wr(r, NV4_PRAMIN + 0x14908, 0x00001003);
+    wr(r, NV4_PRAMIN + TS_RAMFC + 32 + 4, TS_B); /* channel 1's RAMFC: GET, the pushbuffer object */
+    wr(r, NV4_PRAMIN + TS_RAMFC + 32 + 12, 0x1490);
+    wr(r, tnt->ctx_control, 0x10010000);
+    wr(r, 0x400720, 1);
+    wr(r, 0x2504, 3);
+    wr(r, NV4_PFIFO_CACHE1_PUSH1, 0x100);
+    wr(r, 0x322c, 0x1490);
+    wr(r, 0x3220, 1);
+    wr(r, 0x3250, 1);
+    wr(r, NV4_PFIFO_CACHE1_PUSH0, 1);
+    wr(r, NV4_PFIFO_CACHES, 1);
+    wr(r, NV4_USER + 0x40, n * 4);
+    nv3_rig_run_to(r, nv3_rig_now(r) + 1000000);
+    if (other)
+        wr(r, NV4_USER + 0x10000 + 0x40, TS_B + 4);
+    nv3_rig_run_to(r, nv3_rig_now(r) + 10000000); /* past the 4.2 ms slice */
+    return n * 4;
+}
+
+static void
+test_pfifo_timeslice_flip_wait(void)
+{
+    if (tnt->board != NV3_RIG_GEFORCE2)
+        return; /* the flip methods are NV15's */
+    nv3_rig_t     *r   = tnt_rig();
+    const uint32_t put = ts_setup(r, 1);
+
+    CHECK((rd(r, 0x3204) & 0x11f) == 0x100 && rd(r, 0x400704) == 0x130, "A held on FLIP_WAIT: PUSH1 %03x, trapped %08x",
+          rd(r, 0x3204), rd(r, 0x400704));
+    wr(r, 0x40071c, 2); /* the resource manager's vblank flip */
+    nv3_rig_run_to(r, nv3_rig_now(r) + 1000000);
+    CHECK((rd(r, 0x3204) & 0x11f) == 0x101 && rd(r, 0x3244) == TS_B + 4, "channel 1 got CACHE1 and ran: PUSH1 %03x, GET %x",
+          rd(r, 0x3204), rd(r, 0x3244));
+    const uint32_t saved = rd(r, NV4_PRAMIN + TS_RAMFC + 4);
+    CHECK(saved > 0 && saved < put, "channel 0 kept its place: RAMFC GET %x of PUT %x", saved, put);
+    wr(r, NV4_USER + 0x40, put); /* channel 0's next PUT write brings it back */
+    nv3_rig_run_to(r, nv3_rig_now(r) + 1000000);
+    CHECK((rd(r, 0x3204) & 0x11f) == 0x100 && rd(r, 0x3244) > saved, "channel 0 resumed: PUSH1 %03x, GET %x",
+          rd(r, 0x3204), rd(r, 0x3244));
+    nv3_rig_destroy(r);
+}
+
+/* With one channel busy nothing changes: the pusher keeps fetching past the slice and no switch happens. */
+static void
+test_pfifo_timeslice_one_channel(void)
+{
+    if (tnt->board != NV3_RIG_GEFORCE2)
+        return;
+    nv3_rig_t     *r   = tnt_rig();
+    const uint32_t put = ts_setup(r, 0);
+    const uint32_t held = rd(r, 0x3244);
+
+    wr(r, 0x40071c, 2);
+    nv3_rig_run_to(r, nv3_rig_now(r) + 1000000);
+    CHECK((rd(r, 0x3204) & 0x11f) == 0x100 && rd(r, 0x3244) > held && rd(r, 0x3244) < put &&
+              rd(r, 0x400704) == 0x130,
+          "channel 0 fetched on to the next FLIP_WAIT: PUSH1 %03x, GET %x (held at %x, PUT %x), trapped %08x",
+          rd(r, 0x3204), rd(r, 0x3244), held, put, rd(r, 0x400704));
+    CHECK(!rd(r, NV4_PRAMIN + TS_RAMFC + 4), "no switch: channel 0's RAMFC GET %x", rd(r, NV4_PRAMIN + TS_RAMFC + 4));
+    nv3_rig_destroy(r);
+}
+
+/* A PIO channel 0 with a surface pair of `format` (class 42 method 300h) at 0, SURFACE_PITCH bytes a row, on
+   subchannel 0, and the object of instance words draw0/draw1 on subchannel 1. */
+static nv3_rig_t *
+nv4_2d_setup(uint32_t format, uint32_t draw0, uint32_t draw1)
+{
+    nv3_rig_t *r = tnt_rig();
+
+    wr(r, PMC_ENABLE, 0xffffffff);
+    wr(r, 0x2210, 0x03020100);
+    wr(r, 0x2504, 0);
+    wr(r, NV4_PFIFO_CACHE1_PUSH1, 0);
+    wr(r, NV4_PFIFO_CACHE1_PUSH0, 1);
+    wr(r, 0x3250, 1);
+    wr(r, NV4_PFIFO_CACHES, 1);
+    wr(r, tnt->ctx_control, 0x10010000);
+    wr(r, 0x400720, 1);
+    nv4_ramht(r, H_VRAM, 0x14730);
+    wr(r, NV4_PRAMIN + 0x14730, 0x0000303d);
+    wr(r, NV4_PRAMIN + 0x14734, 0xffff);
+    wr(r, NV4_PRAMIN + 0x14738, 3);
+    nv4_ramht(r, H_SURFACE, 0x14770);
+    wr(r, NV4_PRAMIN + 0x14770, 0x42);
+    nv4_ramht(r, H_DRAW, 0x147e0);
+    wr(r, NV4_PRAMIN + 0x147e0, object_word(draw0));
+    wr(r, NV4_PRAMIN + 0x147e4, draw1);
+    nv4_method(r, 0, 0, H_SURFACE);
+    nv4_method(r, 0, 0x184, H_VRAM);
+    nv4_method(r, 0, 0x188, H_VRAM);
+    nv4_method(r, 0, 0x300, format);
+    nv4_method(r, 0, 0x304, SURFACE_PITCH << 16 | SURFACE_PITCH);
+    nv4_method(r, 0, 0x308, 0);
+    nv4_method(r, 0, 0x30c, 0);
+    nv4_method(r, 1, 0, H_DRAW);
+    /* NVIDIA's drivers and nouveau let PGRAPH run the context and operation methods where it can (DEBUG_3 bits 29
+       and 30: F5DE0830h on the NV10 family, FAD4FF31h on the TNT2). */
+    wr(r, 0x40008c, tnt->context_methods | tnt->operation_method);
+    return r;
+}
+
+static uint32_t
+vram32(nv3_rig_t *r, uint32_t address)
+{
+    const uint8_t *bytes = nv3_rig_vram(r);
+
+    return bytes[address] | (bytes[address + 1] << 8) | (bytes[address + 2] << 16) | ((uint32_t) bytes[address + 3] << 24);
+}
+
+static void
+put32(nv3_rig_t *r, uint32_t address, uint32_t value)
+{
+    memcpy(nv3_rig_vram(r) + address, &value, 4);
+}
+
+/* XP's in-box nv4_disp at 32 bpp draws images from the CPU with class 61, X8R8G8B8 (instance word 1 0E00h) into an
+   X8R8G8B8 surface pair (SURFACE_FORMAT 77h); the TNT does 32-bit 2D. */
+static void
+test_2d_ifc_xrgb_into_32_bit(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(6, 0x01018061, 0x0e00);
+
+    nv4_method(r, 1, 0x304, 0x00010002);
+    nv4_method(r, 1, 0x308, 0x00010002);
+    nv4_method(r, 1, 0x30c, 0x00010002);
+    nv4_method(r, 1, 0x400, 0x00ff8040);
+    nv4_method(r, 1, 0x404, 0x00102030);
+    CHECK((vram32(r, SURFACE_PITCH + 8) & 0xffffff) == 0xff8040 && (vram32(r, SURFACE_PITCH + 12) & 0xffffff) == 0x102030,
+          "pixels %08x %08x", vram32(r, SURFACE_PITCH + 8), vram32(r, SURFACE_PITCH + 12));
+    CHECK(vram32(r, SURFACE_PITCH + 4) == 0 && vram32(r, SURFACE_PITCH + 16) == 0, "neighbours %08x %08x",
+          vram32(r, SURFACE_PITCH + 4), vram32(r, SURFACE_PITCH + 16));
+    nv3_rig_destroy(r);
+}
+
+/* Detonator 3.68 draws its 8 bpp desktop's images (the GeForce 256's Welcome window, traced) with class 61, X8R8G8B8 words
+   (format word 0E00h) that carry four pixels each into a Y8 surface. */
+static void
+test_2d_ifc_y8(void)
+{
+    nv3_rig_t     *r    = nv4_2d_setup(1, 0x01018061, 0x0e00);
+    const uint8_t *vram = nv3_rig_vram(r);
+
+    nv4_method(r, 1, 0x304, 0x00010004);
+    nv4_method(r, 1, 0x308, 0x00010007);
+    nv4_method(r, 1, 0x30c, 0x00010008);
+    nv4_method(r, 1, 0x400, 0x04030201);
+    nv4_method(r, 1, 0x404, 0x08070605);
+    vram = nv3_rig_vram(r);
+    CHECK(vram[SURFACE_PITCH + 4] == 1 && vram[SURFACE_PITCH + 7] == 4 && vram[SURFACE_PITCH + 10] == 7,
+          "pixels %02x %02x %02x", vram[SURFACE_PITCH + 4], vram[SURFACE_PITCH + 7], vram[SURFACE_PITCH + 10]);
+    CHECK(!vram[SURFACE_PITCH + 3] && !vram[SURFACE_PITCH + 11], "neighbours %02x %02x", vram[SURFACE_PITCH + 3],
+          vram[SURFACE_PITCH + 11]);
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270), "CACHE1 PUT %03x GET %03x", rd(r, 0x3210), rd(r, 0x3270));
+    nv3_rig_destroy(r);
+}
+
+/* The blit (class 5F) moves 32-bit pixels in an X8R8G8B8 surface pair. */
+static void
+test_2d_blit_32_bit(void)
+{
+    nv3_rig_t *r    = nv4_2d_setup(6, 0x0101805f, 0);
+    uint8_t   *vram = nv3_rig_vram(r);
+
+    for (unsigned i = 0; i < 8; i++)
+        vram[i] = (uint8_t) (0x11 * (i + 1));
+    nv4_method(r, 1, 0x300, 0x00000000);
+    nv4_method(r, 1, 0x304, 0x00020004);
+    nv4_method(r, 1, 0x308, 0x00010002);
+    CHECK(vram32(r, 2 * SURFACE_PITCH + 16) == 0x44332211 && vram32(r, 2 * SURFACE_PITCH + 20) == 0x88776655,
+          "copied %08x %08x", vram32(r, 2 * SURFACE_PITCH + 16), vram32(r, 2 * SURFACE_PITCH + 20));
+    CHECK(vram32(r, 2 * SURFACE_PITCH + 24) == 0, "past the copy %08x", vram32(r, 2 * SURFACE_PITCH + 24));
+    nv3_rig_destroy(r);
+}
+
+/* GDI's monochrome expansion (class 4A, XP's text) of X8R8G8B8 colours into a 32-bit surface. */
+static void
+test_2d_gdi_mono_32_bit(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(6, 0x0101804a, 0x0e01);
+
+    nv4_method(r, 1, 0x7ec, 0);
+    nv4_method(r, 1, 0x7f0, 0x00640064);
+    nv4_method(r, 1, 0x7f4, 0x00336699);
+    nv4_method(r, 1, 0x7f8, 0x00010008);
+    nv4_method(r, 1, 0x7fc, 0x00010000);
+    nv4_method(r, 1, 0x800, 0xffffffff);
+    CHECK((vram32(r, SURFACE_PITCH) & 0xffffff) == 0x336699 && (vram32(r, SURFACE_PITCH + 28) & 0xffffff) == 0x336699,
+          "glyph row %08x .. %08x", vram32(r, SURFACE_PITCH), vram32(r, SURFACE_PITCH + 28));
+    CHECK(vram32(r, SURFACE_PITCH + 32) == 0, "past the glyph %08x", vram32(r, SURFACE_PITCH + 32));
+    nv3_rig_destroy(r);
+}
+
+static uint16_t
+vram16_at(nv3_rig_t *r, uint32_t address)
+{
+    const uint8_t *bytes = nv3_rig_vram(r);
+
+    return (uint16_t) (bytes[address] | (bytes[address + 1] << 8));
+}
+
+/* Detonator 3.68's 16-bit desktop draws lines with class 5C: colour (304h), then a point pair (400h, 404h). */
+static void
+test_2d_line(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(4, 0x0101805c, 0x0c00);
+
+    nv4_method(r, 1, 0x304, 0xf800);
+    nv4_method(r, 1, 0x400, 0x00010000);
+    nv4_method(r, 1, 0x404, 0x00010004);
+    CHECK(vram16_at(r, SURFACE_PITCH) == 0xf800 && vram16_at(r, SURFACE_PITCH + 6) == 0xf800, "line %04x .. %04x",
+          vram16_at(r, SURFACE_PITCH), vram16_at(r, SURFACE_PITCH + 6));
+    CHECK(vram16_at(r, SURFACE_PITCH + 10) == 0 && vram16_at(r, 0) == 0, "around the line %04x %04x",
+          vram16_at(r, SURFACE_PITCH + 10), vram16_at(r, 0));
+    nv3_rig_destroy(r);
+}
+
+/* Class 5Eh has sixteen POINT/SIZE pairs, at 400h + 8i and 404h + 8i. The slots with i odd (408h, 418h, ... 47Ch) are
+   rectangles too, and must not stay in CACHE1. */
+static void
+test_2d_rectangle_slots(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(4, 0x0101805e, 0x0c00);
+
+    nv4_method(r, 1, 0x304, 0xf800);
+    nv4_method(r, 1, 0x408, 0x00010002); /* slot 1: 1x1 at (2, 1) */
+    nv4_method(r, 1, 0x40c, 0x00010001);
+    nv4_method(r, 1, 0x478, 0x00020004); /* slot 15: 2x1 at (4, 2) */
+    nv4_method(r, 1, 0x47c, 0x00010002);
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270), "CACHE1 PUT %03x GET %03x", rd(r, 0x3210), rd(r, 0x3270));
+    CHECK(vram16_at(r, SURFACE_PITCH + 4) == 0xf800, "slot 1 pixel %04x", vram16_at(r, SURFACE_PITCH + 4));
+    CHECK(vram16_at(r, 2 * SURFACE_PITCH + 8) == 0xf800 && vram16_at(r, 2 * SURFACE_PITCH + 10) == 0xf800,
+          "slot 15 pixels %04x %04x", vram16_at(r, 2 * SURFACE_PITCH + 8), vram16_at(r, 2 * SURFACE_PITCH + 10));
+    CHECK(vram16_at(r, 2 * SURFACE_PITCH + 12) == 0 && vram16_at(r, SURFACE_PITCH + 6) == 0, "around %04x %04x",
+          vram16_at(r, 2 * SURFACE_PITCH + 12), vram16_at(r, SURFACE_PITCH + 6));
+    nv3_rig_destroy(r);
+}
+
+/* XP's in-box driver at 32 bpp also uploads A8R8G8B8 images (class 61 format word 0D00h) into an A8R8G8B8 surface
+   pair (class 42 format 10, SURFACE_FORMAT CCh). */
+static void
+test_2d_ifc_argb_into_argb(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(10, 0x01018061, 0x0d00);
+
+    nv4_method(r, 1, 0x304, 0x00010001);
+    nv4_method(r, 1, 0x308, 0x00010001);
+    nv4_method(r, 1, 0x30c, 0x00010001);
+    nv4_method(r, 1, 0x400, 0x80ff8040);
+    CHECK(vram32(r, SURFACE_PITCH + 4) == 0x80ff8040, "pixel %08x", vram32(r, SURFACE_PITCH + 4));
+    nv3_rig_destroy(r);
+}
+
+/* NVIDIA's 29.57 for XP sends an image to the screen, as 3DMark2000's CPU speed test loads, through NV4's stretched
+   image from the CPU (class 76h): COLOR_FORMAT 1 (R5G6B5), SIZE_IN 1024x768, DX_DU and DY_DV 1.0 in 12.20, a clip,
+   POINT_12D4, then the pixels two to a word. Refused, SIZE_IN stayed in CACHE1, the pushbuffer stopped, and the
+   resource manager spun for good in nvHalFifoIdleChannel_NV04 waiting for CACHE1_DMA_PUSH to empty. */
+static void
+test_2d_stretched_image(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(4, 0x01018076, 0);
+
+    nv4_method(r, 1, 0x300, 1);          /* R5G6B5 */
+    nv4_method(r, 1, 0x304, 0x00020002); /* 2x2 */
+    nv4_method(r, 1, 0x308, 0x00100000);
+    nv4_method(r, 1, 0x30c, 0x00100000);
+    nv4_method(r, 1, 0x310, 0);
+    nv4_method(r, 1, 0x314, 0x00400040);
+    nv4_method(r, 1, 0x318, 0x00400030); /* x 3, y 4 */
+    nv4_method(r, 1, 0x400, 0x07e0f800);
+    nv4_method(r, 1, 0x404, 0xffff001f);
+    const uint32_t row = 4 * SURFACE_PITCH + 3 * 2;
+    CHECK(vram16_at(r, row) == 0xf800 && vram16_at(r, row + 2) == 0x07e0 && vram16_at(r, row + SURFACE_PITCH) == 0x001f &&
+              vram16_at(r, row + SURFACE_PITCH + 2) == 0xffff,
+          "pixels %04x %04x / %04x %04x, CACHE1 PUT %03x GET %03x", vram16_at(r, row), vram16_at(r, row + 2),
+          vram16_at(r, row + SURFACE_PITCH), vram16_at(r, row + SURFACE_PITCH + 2), rd(r, 0x3210), rd(r, 0x3270));
+    nv3_rig_destroy(r);
+}
+
+/* Detonator 30.82 for Win9x at 8 bpp draws its desktop through the stretched image (class 76h) too: COLOR_FORMAT 5
+   (X8R8G8B8) into a Y8 surface pair, four 8-bit pixels a word, as class 61 takes them. Refused at the first pixels,
+   the FIFO stopped and the 1024x768x8 desktop stayed black. */
+static void
+test_2d_stretched_image_y8(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(1, 0x01018076, 0);
+
+    nv4_method(r, 1, 0x300, 5);          /* X8R8G8B8 */
+    nv4_method(r, 1, 0x304, 0x00010004); /* 4x1 */
+    nv4_method(r, 1, 0x308, 0x00100000);
+    nv4_method(r, 1, 0x30c, 0x00100000);
+    nv4_method(r, 1, 0x310, 0);
+    nv4_method(r, 1, 0x314, 0x00400040);
+    nv4_method(r, 1, 0x318, 0x00400030); /* x 3, y 4 */
+    nv4_method(r, 1, 0x400, 0x44332211);
+    const uint8_t *vram = nv3_rig_vram(r);
+    const uint32_t row = 4 * SURFACE_PITCH + 3;
+    CHECK(vram[row] == 0x11 && vram[row + 1] == 0x22 && vram[row + 2] == 0x33 && vram[row + 3] == 0x44,
+          "pixels %02x %02x %02x %02x, CACHE1 PUT %03x GET %03x", vram[row], vram[row + 1], vram[row + 2], vram[row + 3],
+          rd(r, 0x3210), rd(r, 0x3270));
+    nv3_rig_destroy(r);
+}
+
+/* Xv on the blitter: NVIDIA's Linux 71.86 ("NV05 Video Blitter") and nouveau ("NV Video Blitter") draw each picture
+   with the scaled image from memory, NV4's class 77h, from 4:2:2 pixels (COLOR_FORMAT 5: Y0 U Y1 V, object word 1
+   1200h; 6: U Y0 V Y1) in a DMA object, into the desktop's linear surface pair, bilinear, centre origin, at 1/2 a
+   texel a pixel. Refused at its point (40Ch), CACHE1 stopped and X hung. */
+static void
+test_2d_scaled_yuv(void)
+{
+    static const struct {
+        uint32_t color_format;
+        uint8_t  pixels[8]; /* two white pixels, two red ones */
+    } sources[] = {
+        { 5, { 235, 128, 235, 128, 81, 90, 81, 240 } },
+        { 6, { 128, 235, 128, 235, 90, 81, 240, 81 } }
+    };
+
+    for (unsigned i = 0; i < sizeof(sources) / sizeof(sources[0]); i++) {
+        nv3_rig_t *r = nv4_2d_setup(6, 0x01018077, 0x1200);
+
+        wr(r, NV4_PRAMIN + 0x147e8, 0x1473); /* DMA object A: the source */
+        nv4_method(r, 1, 0, H_DRAW);
+        memcpy(nv3_rig_vram(r) + 0x8000, sources[i].pixels, sizeof(sources[i].pixels));
+        nv4_method(r, 1, 0x300, sources[i].color_format);
+        nv4_method(r, 1, 0x308, 0);
+        nv4_method(r, 1, 0x30c, 0x00400040);
+        nv4_method(r, 1, 0x310, 0x00010002); /* x 2, y 1 */
+        nv4_method(r, 1, 0x314, 0x00010008); /* 8x1 */
+        nv4_method(r, 1, 0x318, 0x00080000);
+        nv4_method(r, 1, 0x31c, 0x00100000);
+        nv4_method(r, 1, 0x400, 0x00010004);
+        nv4_method(r, 1, 0x404, 0x01010008);
+        nv4_method(r, 1, 0x408, 0x8000);
+        nv4_method(r, 1, 0x40c, 0);
+        const uint32_t row = SURFACE_PITCH + 8;
+        CHECK((vram32(r, row) & 0xffffff) == 0xffffff && (vram32(r, row + 8) & 0xffffff) == 0xffffff &&
+                  (vram32(r, row + 20) & 0xfe0000) == 0xfe0000 && (vram32(r, row + 20) & 0x00fcfc) == 0 &&
+                  (vram32(r, row + 28) & 0xfe0000) == 0xfe0000 && vram32(r, row + 32) == 0 && vram32(r, row - 4) == 0,
+              "format %u: %08x %08x %08x %08x, CACHE1 PUT %03x GET %03x", sources[i].color_format, vram32(r, row),
+              vram32(r, row + 8), vram32(r, row + 20), vram32(r, row + 28), rd(r, 0x3210), rd(r, 0x3270));
+        nv3_rig_destroy(r);
+    }
+}
+
+/* NVIDIA's Linux 71.86 on the GeForce 256 and the GeForce2 GTS draws X's pictures through NV5's scaled image from
+   memory (class 63h) and sets its colour conversion (02FCh) first (traced: method 2FCh data 0, then a stall while it
+   was refused). */
+static void
+test_2d_scaled_63(void)
+{
+    if (tnt->board < NV3_RIG_GEFORCE256)
+        return; /* NV5's class: the TNT2 here takes no 63h (not modelled) */
+    nv3_rig_t *r = nv4_2d_setup(6, 0x01018063, 0x0e00);
+
+    wr(r, NV4_PRAMIN + 0x147e8, 0x1473); /* DMA object A: the source */
+    nv4_method(r, 1, 0, H_DRAW);
+    put32(r, 0x8000, 0x00123456);
+    put32(r, 0x8004, 0x00abcdef);
+    nv4_method(r, 1, 0x2fc, 0);
+    nv4_method(r, 1, 0x300, 4);           /* X8R8G8B8 */
+    nv4_method(r, 1, 0x308, 0);
+    nv4_method(r, 1, 0x30c, 0x00400040);
+    nv4_method(r, 1, 0x310, 0x00010002); /* x 2, y 1 */
+    nv4_method(r, 1, 0x314, 0x00010002); /* 2x1 */
+    nv4_method(r, 1, 0x318, 0x00100000);
+    nv4_method(r, 1, 0x31c, 0x00100000);
+    nv4_method(r, 1, 0x400, 0x00010002);
+    nv4_method(r, 1, 0x404, 0x00020008); /* pitch 8, corner origin, point sampled */
+    nv4_method(r, 1, 0x408, 0x8000);
+    nv4_method(r, 1, 0x40c, 0);
+    CHECK((vram32(r, SURFACE_PITCH + 8) & 0xffffff) == 0x123456 && (vram32(r, SURFACE_PITCH + 12) & 0xffffff) == 0xabcdef,
+          "pixels %08x %08x, CACHE1 PUT %03x GET %03x", vram32(r, SURFACE_PITCH + 8), vram32(r, SURFACE_PITCH + 12),
+          rd(r, 0x3210), rd(r, 0x3270));
+    nv3_rig_destroy(r);
+}
+
+/* Win98's Detonator 3.68 and 30.82 and NVIDIA's 71.84 scale a YUY2 overlay's rows through the DVD subpicture (class 38h)
+   into the buffer the overlay shows: input and output YUYV, the columns one to one, the overlay picture of format 3
+   (TRANSPARENT), which has nothing to blend. The three step the rows and place the input's point differently. Refused
+   at its output point (300h), CACHE1 stopped: 3.68 and 30.82 hung while an overlay showed, and 71.84's window stayed
+   black. A constant input gives a constant output whatever the filter; an overlay picture of another format stays
+   refused. NV10's class 88h has the same methods (envytools' pgraph_class_sifm.cc) with an output pitch a multiple of
+   64; it took only its binds before. */
+static void
+test_2d_dvd_transparent(void)
+{
+    static const struct {
+        uint32_t dv_dy, point, overlay_format;
+    } draws[] = {
+        { 0x055550, 0x00000000, 3 }, { 0x06db6d, 0xfff8fff8, 3 }, { 0x06db6d, 0xfffcfff8, 3 }, { 0x06db6d, 0, 1 }
+    };
+    static const uint8_t classes[] = { 0x38, 0x88 };
+
+    for (unsigned c = 0; c < sizeof(classes) / sizeof(classes[0]); c++) {
+        const uint32_t pitch = classes[c] == 0x88 ? 0x40 : 0x20;
+
+        if (classes[c] == 0x88 && tnt->board < NV3_RIG_GEFORCE256)
+            continue; /* NV10's class */
+        for (unsigned i = 0; i < sizeof(draws) / sizeof(draws[0]); i++) {
+            nv3_rig_t *r = nv4_2d_setup(6, 0x01000000 | classes[c], 0);
+            unsigned   wrong = 0;
+
+            for (unsigned at = 0; at < 4 * 0x20; at += 4) /* 4x4 at 4000h, the rest of each row as far as the pitch */
+                put32(r, 0x4000 + at, 0xf051a551);
+            for (unsigned at = 0; at < 10 * pitch; at += 4)
+                put32(r, 0x6000 + at, 0x11223344);
+            nv4_method(r, 1, 0x184, H_VRAM);
+            nv4_method(r, 1, 0x188, H_VRAM);
+            nv4_method(r, 1, 0x18c, H_VRAM);
+            nv4_method(r, 1, 0x300, 0);
+            nv4_method(r, 1, 0x304, 0x00080004); /* 4x8 */
+            nv4_method(r, 1, 0x308, 0x00010000 | pitch);
+            nv4_method(r, 1, 0x30c, 0x6000);
+            nv4_method(r, 1, 0x310, 0x100000);
+            nv4_method(r, 1, 0x314, draws[i].dv_dy);
+            nv4_method(r, 1, 0x318, 0x00040004); /* 4x4 */
+            nv4_method(r, 1, 0x31c, 0x00010020);
+            nv4_method(r, 1, 0x320, 0x4000);
+            nv4_method(r, 1, 0x324, draws[i].point);
+            nv4_method(r, 1, 0x328, 0x100000);
+            nv4_method(r, 1, 0x32c, draws[i].dv_dy);
+            nv4_method(r, 1, 0x330, 0x00040004);
+            nv4_method(r, 1, 0x334, draws[i].overlay_format << 16 | 0x20);
+            nv4_method(r, 1, 0x338, 0x4000);
+            nv4_method(r, 1, 0x33c, 0);
+            for (unsigned y = 0; y < 10; y++)
+                for (unsigned x = 0; x < pitch / 4; x++) {
+                    const uint32_t expected = draws[i].overlay_format == 3 && y < 8 && x < 2 ? 0xf051a551 : 0x11223344;
+                    wrong += vram32(r, 0x6000 + y * pitch + x * 4) != expected;
+                }
+            CHECK(!wrong, "class %02x draw %u: %u words wrong, the first %08x, the last row's %08x", classes[c], i, wrong,
+                  vram32(r, 0x6000), vram32(r, 0x6000 + 7 * pitch));
+            CHECK((rd(r, 0x3210) != rd(r, 0x3270)) == (draws[i].overlay_format != 3),
+                  "class %02x draw %u: CACHE1 PUT %03x GET %03x", classes[c], i, rd(r, 0x3210), rd(r, 0x3270));
+            nv3_rig_destroy(r);
+        }
+    }
+}
+
+/* From NV5 on PGRAPH runs the methods that bind a 2D object's surface and context objects with DEBUG_3 bit 29 set,
+   and its operation with bit 30 set (envytools' MthdCtx* and MthdOperation); with the bit clear they raise the
+   illegal-method error, and the TNT has no such methods. nouveau and NVIDIA's 71.86 set both bits, xf86-video-nv bit
+   30 alone (4004FF31h) before its SIFM operation (class 77h, 304h), and neither nv nor Debian 6's nouveau handles the
+   interrupt. nouveau (Linux 3.2) sends class 4Ah and 5Fh's on the GeForce 256 with both bits set. Before, the
+   GeForce 256 and GeForce2 GTS ran them whatever DEBUG_3 held. */
+static void
+test_2d_context_methods(void)
+{
+    static const uint32_t debug_3[] = { 0, 0xf0d4ff31, 0x4004ff31 };
+
+    for (unsigned i = 0; i < sizeof(debug_3) / sizeof(debug_3[0]); i++) {
+        const int  context   = (debug_3[i] & tnt->context_methods) != 0;
+        const int  operation = (debug_3[i] & tnt->operation_method) != 0;
+        nv3_rig_t *r         = nv4_2d_setup(6, 0x0000004a, 0x0e01);
+
+        nv4_ramht(r, 0x1004, 0x14800);
+        wr(r, NV4_PRAMIN + 0x14800, 0x44);
+        wr(r, 0x40008c, debug_3[i]);
+        nv4_method(r, 1, 0x198, H_SURFACE);
+        CHECK(((rd(r, 0x400100) & tnt->error_intr) == 0) == context, "DEBUG_3 %08x: SURFACE leaves INTR %08x", debug_3[i],
+              rd(r, 0x400100));
+        if (context) {
+            nv4_method(r, 1, 0x188, 0x1004);
+            nv4_method(r, 1, 0x2fc, 3);
+            CHECK(rd(r, NV4_PRAMIN + 0x147e0) == 0x0a01804a, "object word A %08x", rd(r, NV4_PRAMIN + 0x147e0));
+            nv4_method(r, 1, 0x3fc, 0x336699);
+            nv4_method(r, 1, 0x400, 0x00020001); /* x 2, y 1 */
+            nv4_method(r, 1, 0x404, 0x00010001);
+            CHECK((vram32(r, SURFACE_PITCH + 8) & 0xffffff) == 0x336699, "pixel %08x", vram32(r, SURFACE_PITCH + 8));
+        }
+        nv3_rig_destroy(r);
+
+        r = nv4_2d_setup(6, 0x01000077, 0x1200);
+        wr(r, 0x40008c, debug_3[i]);
+        nv4_method(r, 1, 0x304, 3);
+        CHECK(((rd(r, 0x400100) & tnt->error_intr) == 0) == operation, "DEBUG_3 %08x: OPERATION leaves INTR %08x",
+              debug_3[i], rd(r, 0x400100));
+        CHECK(!operation || rd(r, NV4_PRAMIN + 0x147e0) == object_word(0x01018077), "SIFM word A %08x",
+              rd(r, NV4_PRAMIN + 0x147e0));
+        nv3_rig_destroy(r);
+    }
+}
+
+/* xf86-video-nv patches its objects' 2D surface in with bit 24 of the first word on every chip from the TNT on, the
+   GeForce 256 too (0100804Ah, class 4Ah; traced); NV5's and later chips' own bind sets bit 25. Either bit binds it. */
+static void
+test_2d_surface_patched(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(6, 0, 0x0e02);
+
+    wr(r, NV4_PRAMIN + 0x147e0, 0x0101804a);
+    nv4_method(r, 1, 0, H_DRAW);
+    nv4_method(r, 1, 0x3fc, 0x336699);
+    nv4_method(r, 1, 0x400, 0x00020001); /* x 2, y 1 */
+    nv4_method(r, 1, 0x404, 0x00010001);
+    CHECK((vram32(r, SURFACE_PITCH + 8) & 0xffffff) == 0x336699, "pixel %08x", vram32(r, SURFACE_PITCH + 8));
+    nv3_rig_destroy(r);
+}
+
+/* ... and clears with GDI rectangles (class 4A, colour format word 0C01h; points and sizes x in the high half) into a
+   Y32 surface pair (class 42 format 11, SURFACE_FORMAT DDh). */
+static void
+test_2d_gdi_rect_y32(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(11, 0x0101804a, 0x0c01);
+
+    nv4_method(r, 1, 0x3fc, 0x12345678);
+    nv4_method(r, 1, 0x400, 0x00020001); /* x 2, y 1 */
+    nv4_method(r, 1, 0x404, 0x00010001);
+    CHECK(vram32(r, SURFACE_PITCH + 8) == 0x12345678, "pixel %08x", vram32(r, SURFACE_PITCH + 8));
+    CHECK(vram32(r, SURFACE_PITCH + 12) == 0 && vram32(r, SURFACE_PITCH + 4) == 0, "around %08x %08x",
+          vram32(r, SURFACE_PITCH + 4), vram32(r, SURFACE_PITCH + 12));
+    nv3_rig_destroy(r);
+}
+
+/* XP's in-box driver at 32 bpp also draws indexed images (class 60) with an A8R8G8B8 palette (format word 0D00h)
+   into R5G6B5 surfaces. */
+static void
+test_2d_indexed_argb_palette_into_565(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(4, 0x01018060, 0x0d00);
+
+    wr(r, NV4_PRAMIN + 0x147e8, 0x1473); /* the palette's DMA object: the VRAM one */
+    nv4_method(r, 1, 0, H_DRAW);           /* bound again, with it */
+    const uint32_t palette[] = { 0x00ffffff, 0x00ff0000, 0x0000ff00, 0x000000ff };
+    uint8_t       *vram      = nv3_rig_vram(r);
+    for (unsigned i = 0; i < 16; i++)
+        vram[0x8000 + i] = (uint8_t) (palette[i / 4] >> (8 * (i % 4)));
+    nv4_method(r, 1, 0x3ec, 0);
+    nv4_method(r, 1, 0x3f0, 0x8000);
+    nv4_method(r, 1, 0x3f4, 0x00010000);
+    nv4_method(r, 1, 0x3f8, 0x00010004);
+    nv4_method(r, 1, 0x3fc, 0x00010004);
+    nv4_method(r, 1, 0x400, 0x03020100);
+    CHECK(vram16_at(r, SURFACE_PITCH) == 0xffff && vram16_at(r, SURFACE_PITCH + 2) == 0xf800 &&
+              vram16_at(r, SURFACE_PITCH + 4) == 0x07e0 && vram16_at(r, SURFACE_PITCH + 6) == 0x001f,
+          "pixels %04x %04x %04x %04x", vram16_at(r, SURFACE_PITCH), vram16_at(r, SURFACE_PITCH + 2),
+          vram16_at(r, SURFACE_PITCH + 4), vram16_at(r, SURFACE_PITCH + 6));
+    nv3_rig_destroy(r);
+}
+
+/* NV5 reuses classes 64h-66h for images: 60h's, 61h's and 76h's methods (envytools' pgraph.cc and
+   pgraph_class_ifc.cc). From NV10 on they also take a colour conversion (MthdDither, chipset 10h and later: 3E0h on
+   64h, 2F8h on 65h and 66h), which object word A keeps in bits 21:20 as the value + 1, whatever DEBUG_3 holds; on the
+   TNT2 the method is not the class's and raises the illegal-method error. Before, the TNT2 took only their format
+   methods, and their pixels stayed in CACHE1; then it ran the conversion under DEBUG_3 bit 30. */
+static void
+test_2d_nv5_images(void)
+{
+    static const struct {
+        uint32_t word0, word1, conversion;
+        unsigned format;
+    } classes[] = {
+        { 0x01018064, 0x0d00, 0x3e0, 4 }, /* 60h's indexed image, A8R8G8B8 palette into R5G6B5 */
+        { 0x01018065, 0x0e00, 0x2f8, 6 }, /* 61h's image, X8R8G8B8 into X8R8G8B8 */
+        { 0x01018066, 0, 0x2f8, 4 },      /* 76h's stretched image, R5G6B5 into R5G6B5 */
+    };
+
+    if (tnt->board < NV3_RIG_TNT2)
+        return; /* the TNT's 64h-66h are operation classes */
+    for (unsigned c = 0; c < sizeof(classes) / sizeof(classes[0]); c++) {
+        nv3_rig_t *r = nv4_2d_setup(classes[c].format, classes[c].word0, classes[c].word1);
+        uint32_t   got[2];
+
+        if (tnt->board == NV3_RIG_TNT2) {
+            wr(r, 0x40008c, 0x4004ff31);
+            nv4_method(r, 1, classes[c].conversion, 1);
+            CHECK((rd(r, 0x400100) & tnt->error_intr) && rd(r, 0x400108) == 0x40 && rd(r, 0x3210) == rd(r, 0x3270),
+                  "class %02x: the conversion leaves INTR %08x NSOURCE %08x, CACHE1 PUT %03x GET %03x",
+                  classes[c].word0 & 0xff, rd(r, 0x400100), rd(r, 0x400108), rd(r, 0x3210), rd(r, 0x3270));
+            nv3_rig_destroy(r);
+            r = nv4_2d_setup(classes[c].format, classes[c].word0, classes[c].word1);
+        } else {
+            wr(r, 0x40008c, 0);
+            nv4_method(r, 1, classes[c].conversion, 1); /* TRUNCATE */
+            CHECK(rd(r, NV4_PRAMIN + 0x147e0) == (object_word(classes[c].word0) | 0x200000),
+                  "class %02x: word A %08x after the conversion", classes[c].word0 & 0xff,
+                  rd(r, NV4_PRAMIN + 0x147e0));
+            wr(r, 0x40008c, tnt->context_methods | tnt->operation_method);
+        }
+        if (c == 0) {
+            wr(r, NV4_PRAMIN + 0x147e8, 0x1473); /* the palette's DMA object: the VRAM one */
+            nv4_method(r, 1, 0, H_DRAW);
+            put32(r, 0x8000, 0x00ff0000);
+            put32(r, 0x8004, 0x0000ff00);
+            nv4_method(r, 1, 0x3ec, 0);
+            nv4_method(r, 1, 0x3f0, 0x8000);
+            nv4_method(r, 1, 0x3f4, 0x00010001); /* x 1, y 1 */
+            nv4_method(r, 1, 0x3f8, 0x00010002);
+            nv4_method(r, 1, 0x3fc, 0x00010002);
+            nv4_method(r, 1, 0x400, 0x0100);
+            got[0] = vram16_at(r, SURFACE_PITCH + 2);
+            got[1] = vram16_at(r, SURFACE_PITCH + 4);
+            CHECK(got[0] == 0xf800 && got[1] == 0x07e0, "class 64: pixels %04x %04x, CACHE1 PUT %03x GET %03x", got[0],
+                  got[1], rd(r, 0x3210), rd(r, 0x3270));
+        } else if (c == 1) {
+            nv4_method(r, 1, 0x304, 0x00010002);
+            nv4_method(r, 1, 0x308, 0x00010002);
+            nv4_method(r, 1, 0x30c, 0x00010002);
+            nv4_method(r, 1, 0x400, 0x00ff8040);
+            nv4_method(r, 1, 0x404, 0x00102030);
+            got[0] = vram32(r, SURFACE_PITCH + 8) & 0xffffff;
+            got[1] = vram32(r, SURFACE_PITCH + 12) & 0xffffff;
+            CHECK(got[0] == 0xff8040 && got[1] == 0x102030, "class 65: pixels %06x %06x, CACHE1 PUT %03x GET %03x",
+                  got[0], got[1], rd(r, 0x3210), rd(r, 0x3270));
+        } else {
+            nv4_method(r, 1, 0x300, 1);          /* R5G6B5 */
+            nv4_method(r, 1, 0x304, 0x00010002); /* 2x1 */
+            nv4_method(r, 1, 0x308, 0x00100000);
+            nv4_method(r, 1, 0x30c, 0x00100000);
+            nv4_method(r, 1, 0x310, 0);
+            nv4_method(r, 1, 0x314, 0x00400040);
+            nv4_method(r, 1, 0x318, 0x00100030); /* x 3, y 1 */
+            nv4_method(r, 1, 0x400, 0x07e0f800);
+            got[0] = vram16_at(r, SURFACE_PITCH + 6);
+            got[1] = vram16_at(r, SURFACE_PITCH + 8);
+            CHECK(got[0] == 0xf800 && got[1] == 0x07e0, "class 66: pixels %04x %04x, CACHE1 PUT %03x GET %03x", got[0],
+                  got[1], rd(r, 0x3210), rd(r, 0x3270));
+        }
+        nv3_rig_destroy(r);
+    }
+}
+
+#define H_CTX_ROP     0x1004u
+#define H_CTX_PATTERN 0x1005u
+
+/* A ROP object (class 43) on subchannel 2 set to `rop`, and a monochrome 8x8 pattern (class 44) on subchannel 3,
+   every bit set, colour 1 `color`. */
+static void
+nv4_2d_pattern_rop(nv3_rig_t *r, uint32_t rop, uint32_t color)
+{
+    nv4_ramht(r, H_CTX_ROP, 0x14800);
+    wr(r, NV4_PRAMIN + 0x14800, 0x43);
+    nv4_ramht(r, H_CTX_PATTERN, 0x14810);
+    wr(r, NV4_PRAMIN + 0x14810, 0x44);
+    wr(r, NV4_PRAMIN + 0x14814, 0x0001);
+    nv4_method(r, 2, 0, H_CTX_ROP);
+    nv4_method(r, 2, 0x300, rop);
+    nv4_method(r, 3, 0, H_CTX_PATTERN);
+    nv4_method(r, 3, 0x304, 1);
+    nv4_method(r, 3, 0x308, 0);
+    nv4_method(r, 3, 0x30c, 1);
+    nv4_method(r, 3, 0x310, 0);
+    nv4_method(r, 3, 0x314, color);
+    nv4_method(r, 3, 0x318, 0xffffffff);
+    nv4_method(r, 3, 0x31c, 0xffffffff);
+}
+
+/* Detonator 3.68's 32-bit desktop fills GDI rectangles (class 4A, operation ROP_AND) with pattern ROPs into an
+   X8R8G8B8 surface pair. */
+static void
+test_2d_gdi_pattern_rop_32_bit(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(6, 0x0100804a, 0x0e01);
+
+    nv4_2d_pattern_rop(r, 0xf0, 0x00445566);
+    nv4_method(r, 1, 0x3fc, 0x00112233);
+    nv4_method(r, 1, 0x400, 0x00020001);
+    nv4_method(r, 1, 0x404, 0x00010001);
+    CHECK((vram32(r, SURFACE_PITCH + 8) & 0xffffff) == 0x445566, "PATCOPY pixel %08x", vram32(r, SURFACE_PITCH + 8));
+    nv3_rig_destroy(r);
+}
+
+/* ... and blits with them: DSTINVERT is no pattern ROP, but PATINVERT (5Ah) is. */
+static void
+test_2d_blit_pattern_rop_32_bit(void)
+{
+    nv3_rig_t *r    = nv4_2d_setup(6, 0x0100805f, 0);
+    uint8_t   *vram = nv3_rig_vram(r);
+
+    nv4_2d_pattern_rop(r, 0x5a, 0x00ffffff);
+    vram[2 * SURFACE_PITCH + 16] = 0x0f;
+    nv4_method(r, 1, 0x300, 0x00000000);
+    nv4_method(r, 1, 0x304, 0x00020004);
+    nv4_method(r, 1, 0x308, 0x00010001);
+    CHECK((vram32(r, 2 * SURFACE_PITCH + 16) & 0xffffff) == 0xfffff0, "PATINVERT pixel %08x",
+          vram32(r, 2 * SURFACE_PITCH + 16));
+    nv3_rig_destroy(r);
+}
+
+/* XP's in-box driver and 72.14 (and Win98's 30.82 and 71.84) draw a horizontal dashed pen as class 5C lines (operation
+   ROP_AND, ROP CCh) through a 64x1 monochrome pattern (class 44 at A8R8G8B8): a colour of alpha 0 stores nothing. With
+   it stored, horizontal dashes came out solid. The bits are XP's dash pattern. */
+static void
+test_2d_pattern_transparent(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(6, 0x0100805c, 0x0e00);
+
+    for (unsigned i = 0; i < 4 * 64; i++)
+        nv3_rig_vram(r)[SURFACE_PITCH + i] = 0x11;
+    nv4_ramht(r, H_CTX_ROP, 0x14800);
+    wr(r, NV4_PRAMIN + 0x14800, 0x43);
+    nv4_ramht(r, H_CTX_PATTERN, 0x14810);
+    wr(r, NV4_PRAMIN + 0x14810, 0x44);
+    wr(r, NV4_PRAMIN + 0x14814, 0x0002);
+    nv4_method(r, 2, 0, H_CTX_ROP);
+    nv4_method(r, 2, 0x300, 0xcc);
+    nv4_method(r, 3, 0, H_CTX_PATTERN);
+    nv4_method(r, 3, 0x300, 3);          /* A8R8G8B8 */
+    nv4_method(r, 3, 0x304, 2);
+    nv4_method(r, 3, 0x308, 1);          /* 64x1 */
+    nv4_method(r, 3, 0x30c, 1);
+    nv4_method(r, 3, 0x310, 0x00000000); /* alpha 0 */
+    nv4_method(r, 3, 0x314, 0xff008000);
+    nv4_method(r, 3, 0x318, 0xc0ffffc0);
+    nv4_method(r, 3, 0x31c, 0xffc0ffff);
+    nv4_method(r, 1, 0x304, 0x00008000);
+    nv4_method(r, 1, 0x480, 0);
+    nv4_method(r, 1, 0x484, 1);
+    nv4_method(r, 1, 0x488, 64);
+    nv4_method(r, 1, 0x48c, 1);
+    CHECK(vram32(r, SURFACE_PITCH + 4 * 8) == 0x00008000 || (vram32(r, SURFACE_PITCH + 4 * 8) & 0xffffff) == 0x008000,
+          "set bit 8 %08x", vram32(r, SURFACE_PITCH + 4 * 8));
+    CHECK(vram32(r, SURFACE_PITCH) == 0x11111111, "clear bit 0 stores nothing %08x", vram32(r, SURFACE_PITCH));
+    CHECK(vram32(r, SURFACE_PITCH + 4 * 24) == 0x11111111, "clear bit 24 stores nothing %08x",
+          vram32(r, SURFACE_PITCH + 4 * 24));
+
+    nv4_method(r, 3, 0x310, 0xff000000); /* opaque: the ROP reads no pattern, so every pixel is the source */
+    nv4_method(r, 1, 0x480, 0);
+    nv4_method(r, 1, 0x484, 1);
+    nv4_method(r, 1, 0x488, 64);
+    nv4_method(r, 1, 0x48c, 1);
+    CHECK((vram32(r, SURFACE_PITCH) & 0xffffff) == 0x008000, "an opaque pattern %08x", vram32(r, SURFACE_PITCH));
+    nv3_rig_destroy(r);
+}
+
+/* Into Y8 the alpha is bits 15-8 of the colour: XP's in-box driver and 72.14 write 0000FF02h for an opaque pen and 0 for
+   the gaps; Win98's 30.82 and 71.84 write 0202FF02h and FF0000FBh for a transparent background, FF00FFFBh for an opaque
+   one. 71.84 leaves 0000FF00h in colour 1 as it goes on to solid lines, which stay solid: the pattern test that
+   follows. */
+static void
+test_2d_pattern_y8_transparent(void)
+{
+    static const struct {
+        uint32_t color[2];
+        uint8_t  stored[3]; /* at pixels 0, 8 and 24: pattern bits 0, 1 and 0 */
+    } cases[] = {
+        { { 0x00000000, 0x0000ff02 }, { 0, 1, 0 } }, /* XP's dashes */
+        { { 0x0202ff02, 0xff0000fb }, { 1, 0, 1 } }, /* 71.84's, transparent background */
+        { { 0x0202ff02, 0xff00fffb }, { 1, 1, 1 } }, /* opaque background */
+        { { 0x0202ff02, 0x0000ff00 }, { 1, 1, 1 } }, /* what 71.84 leaves for solid lines */
+    };
+
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        nv3_rig_t     *r    = nv4_2d_setup(1, 0x0100805c, 0x0e00);
+        const uint8_t *vram = nv3_rig_vram(r);
+
+        memset(nv3_rig_vram(r) + SURFACE_PITCH, 0x11, 64);
+        nv4_ramht(r, H_CTX_ROP, 0x14800);
+        wr(r, NV4_PRAMIN + 0x14800, 0x43);
+        nv4_ramht(r, H_CTX_PATTERN, 0x14810);
+        wr(r, NV4_PRAMIN + 0x14810, 0x44);
+        wr(r, NV4_PRAMIN + 0x14814, 0x0002);
+        nv4_method(r, 2, 0, H_CTX_ROP);
+        nv4_method(r, 2, 0x300, 0xcc);
+        nv4_method(r, 3, 0, H_CTX_PATTERN);
+        nv4_method(r, 3, 0x300, 3);
+        nv4_method(r, 3, 0x304, 2);
+        nv4_method(r, 3, 0x308, 1);
+        nv4_method(r, 3, 0x30c, 1);
+        nv4_method(r, 3, 0x310, cases[c].color[0]);
+        nv4_method(r, 3, 0x314, cases[c].color[1]);
+        nv4_method(r, 3, 0x318, 0xc0ffffc0);
+        nv4_method(r, 3, 0x31c, 0xffc0ffff);
+        nv4_method(r, 1, 0x304, 0x000000ab);
+        nv4_method(r, 1, 0x400, 0x00010000);
+        nv4_method(r, 1, 0x404, 0x00010040);
+        for (unsigned i = 0; i < 3; i++) {
+            const unsigned x = i * 8 + (i == 2 ? 8 : 0);
+            CHECK((vram[SURFACE_PITCH + x] == 0xab) == cases[c].stored[i], "case %u: pixel %u %02x", c, x,
+                  vram[SURFACE_PITCH + x]);
+        }
+        nv3_rig_destroy(r);
+    }
+}
+
+/* At 8 bpp 71.84 leaves 0000FF00h in colour 1 after a dashed line and draws solid lines with ROP CCh. They stay solid. */
+static void
+test_2d_pattern_y8(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(1, 0x0100805c, 0x0e00);
+    const uint8_t *vram = nv3_rig_vram(r);
+
+    nv4_ramht(r, H_CTX_ROP, 0x14800);
+    wr(r, NV4_PRAMIN + 0x14800, 0x43);
+    nv4_ramht(r, H_CTX_PATTERN, 0x14810);
+    wr(r, NV4_PRAMIN + 0x14810, 0x44);
+    wr(r, NV4_PRAMIN + 0x14814, 0x0002);
+    nv4_method(r, 2, 0, H_CTX_ROP);
+    nv4_method(r, 2, 0x300, 0xcc);
+    nv4_method(r, 3, 0, H_CTX_PATTERN);
+    nv4_method(r, 3, 0x300, 3);
+    nv4_method(r, 3, 0x304, 2);
+    nv4_method(r, 3, 0x308, 1);
+    nv4_method(r, 3, 0x30c, 1);
+    nv4_method(r, 3, 0x310, 0x0202ff02);
+    nv4_method(r, 3, 0x314, 0x0000ff00);
+    nv4_method(r, 3, 0x318, 0xfc030000);
+    nv4_method(r, 3, 0x31c, 0xfc030000);
+    nv4_method(r, 1, 0x304, 0x000000ab);
+    nv4_method(r, 1, 0x400, 0x00010000);
+    nv4_method(r, 1, 0x404, 0x00010040);
+    for (unsigned i = 0; i < 64; i++)
+        CHECK(vram[SURFACE_PITCH + i] == 0xab, "pixel %u %02x", i, vram[SURFACE_PITCH + i]);
+    nv3_rig_destroy(r);
+}
+
+/* rivafb 0.9.2a (Linux 2.4.18) sets its pattern through the NV1-style class 18 on the TNT: shape (308h), colours
+   (310h, 314h) and bitmap (318h, 31Ch), which a pattern ROP then draws. */
+static void
+test_2d_nv1_pattern(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(4, 0x0100804a, 0x0c01);
+
+    nv4_ramht(r, H_CTX_ROP, 0x14800);
+    wr(r, NV4_PRAMIN + 0x14800, 0x43);
+    nv4_ramht(r, H_CTX_PATTERN, 0x14810);
+    wr(r, NV4_PRAMIN + 0x14810, 0x01008018);
+    wr(r, NV4_PRAMIN + 0x14814, 0x0202);
+    nv4_method(r, 2, 0, H_CTX_ROP);
+    nv4_method(r, 2, 0x300, 0xf0);
+    nv4_method(r, 3, 0, H_CTX_PATTERN);
+    nv4_method(r, 3, 0x308, 0);
+    nv4_method(r, 3, 0x310, 0);
+    nv4_method(r, 3, 0x314, 0xffffffff);
+    nv4_method(r, 3, 0x318, 0xffffffff);
+    nv4_method(r, 3, 0x31c, 0xffffffff);
+    nv4_method(r, 1, 0x3fc, 0);
+    nv4_method(r, 1, 0x400, 0x00020001);
+    nv4_method(r, 1, 0x404, 0x00010001);
+    CHECK(vram16_at(r, SURFACE_PITCH + 4) == 0xffff, "PATCOPY pixel %04x", vram16_at(r, SURFACE_PITCH + 4));
+    nv3_rig_destroy(r);
+}
+
+/* XFree86 3.3.6's riva driver (XF86_SVGA) and rivafb draw the TNT's and TNT2's rectangles and text with NV3's GDI class
+   4Bh, objects as their riva_tbl.h gives them (word 0 0100804Bh, word 1 0C02h: R5G6B5, the lowest bit first). Refused at
+   its first colour (3FCh), the FIFO stopped: X came up and drew no window, and rivafb spun on the FIFO's free count. */
+static void
+test_2d_nv3_gdi(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(4, 0x0100804b, 0x0c02);
+
+    nv4_ramht(r, H_CTX_ROP, 0x14800);
+    wr(r, NV4_PRAMIN + 0x14800, 0x43);
+    nv4_method(r, 2, 0, H_CTX_ROP);
+    nv4_method(r, 2, 0x300, 0xcc);
+    nv4_method(r, 1, 0x3fc, 0xf800);      /* A: a rectangle at x 2, y 1, 2x1 */
+    nv4_method(r, 1, 0x500, 0x00020001);
+    nv4_method(r, 1, 0x504, 0x00020001);
+    nv4_method(r, 1, 0x7f4, 0x00020000);  /* B: 0,2 to 4,4 inside 1,2 to 64,64 */
+    nv4_method(r, 1, 0x7f8, 0x00400040);
+    nv4_method(r, 1, 0x7fc, 0x07e0);
+    nv4_method(r, 1, 0x800, 0x00020001);
+    nv4_method(r, 1, 0x804, 0x00040003);
+    nv4_method(r, 1, 0xbec, 0);           /* C: the set bits of 8x1 at 0,5 */
+    nv4_method(r, 1, 0xbf0, 0x00400040);
+    nv4_method(r, 1, 0xbf4, 0x001f);
+    nv4_method(r, 1, 0xbf8, 0x00010008);
+    nv4_method(r, 1, 0xbfc, 0x00050000);
+    nv4_method(r, 1, 0xc00, 0x05);
+    nv4_method(r, 1, 0xfe8, 0);           /* D: 8 bits a row in, 3x2 out at 0,6 */
+    nv4_method(r, 1, 0xfec, 0x00400040);
+    nv4_method(r, 1, 0xff0, 0x8410);
+    nv4_method(r, 1, 0xff4, 0x00020008);
+    nv4_method(r, 1, 0xff8, 0x00020003);
+    nv4_method(r, 1, 0xffc, 0x00060000);
+    nv4_method(r, 1, 0x1000, 0xfff2);
+    nv4_method(r, 1, 0x13e4, 0);          /* E: both colours, 8 bits a row in, 3x1 out at 0,8 */
+    nv4_method(r, 1, 0x13e8, 0x00400040);
+    nv4_method(r, 1, 0x13ec, 0x1111);
+    nv4_method(r, 1, 0x13f0, 0x2222);
+    nv4_method(r, 1, 0x13f4, 0x00010008);
+    nv4_method(r, 1, 0x13f8, 0x00010003);
+    nv4_method(r, 1, 0x13fc, 0x00080000);
+    nv4_method(r, 1, 0x1400, 0xf2);
+    CHECK(vram16_at(r, SURFACE_PITCH + 4) == 0xf800 && vram16_at(r, SURFACE_PITCH + 6) == 0xf800 &&
+              !vram16_at(r, SURFACE_PITCH + 2) && !vram16_at(r, SURFACE_PITCH + 8),
+          "A %04x %04x", vram16_at(r, SURFACE_PITCH + 4), vram16_at(r, SURFACE_PITCH + 6));
+    CHECK(vram16_at(r, 2 * SURFACE_PITCH + 2) == 0x07e0 && vram16_at(r, 3 * SURFACE_PITCH + 4) == 0x07e0 &&
+              !vram16_at(r, 2 * SURFACE_PITCH) && !vram16_at(r, 2 * SURFACE_PITCH + 6),
+          "B %04x %04x", vram16_at(r, 2 * SURFACE_PITCH + 2), vram16_at(r, 3 * SURFACE_PITCH + 4));
+    CHECK(vram16_at(r, 5 * SURFACE_PITCH) == 0x001f && !vram16_at(r, 5 * SURFACE_PITCH + 2) &&
+              vram16_at(r, 5 * SURFACE_PITCH + 4) == 0x001f,
+          "C %04x %04x", vram16_at(r, 5 * SURFACE_PITCH), vram16_at(r, 5 * SURFACE_PITCH + 4));
+    CHECK(!vram16_at(r, 6 * SURFACE_PITCH) && vram16_at(r, 6 * SURFACE_PITCH + 2) == 0x8410 &&
+              !vram16_at(r, 6 * SURFACE_PITCH + 8) && vram16_at(r, 7 * SURFACE_PITCH + 4) == 0x8410 &&
+              !vram16_at(r, 7 * SURFACE_PITCH + 6),
+          "D %04x %04x", vram16_at(r, 6 * SURFACE_PITCH + 2), vram16_at(r, 7 * SURFACE_PITCH + 4));
+    CHECK(vram16_at(r, 8 * SURFACE_PITCH) == 0x1111 && vram16_at(r, 8 * SURFACE_PITCH + 2) == 0x2222 &&
+              vram16_at(r, 8 * SURFACE_PITCH + 4) == 0x1111 && !vram16_at(r, 8 * SURFACE_PITCH + 6),
+          "E %04x %04x %04x", vram16_at(r, 8 * SURFACE_PITCH), vram16_at(r, 8 * SURFACE_PITCH + 2),
+          vram16_at(r, 8 * SURFACE_PITCH + 4));
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270), "CACHE1 PUT %03x GET %03x", rd(r, 0x3210), rd(r, 0x3270));
+    nv3_rig_destroy(r);
+
+    /* rivafb's 8 bpp console: word 1 0302h (X24Y8) into a Y8 surface pair */
+    r = nv4_2d_setup(1, 0x0100804b, 0x0302);
+    nv4_ramht(r, H_CTX_ROP, 0x14800);
+    wr(r, NV4_PRAMIN + 0x14800, 0x43);
+    nv4_method(r, 2, 0, H_CTX_ROP);
+    nv4_method(r, 2, 0x300, 0xcc);
+    nv4_method(r, 1, 0x3fc, 0x5a);
+    nv4_method(r, 1, 0x400, 0x00020001);
+    nv4_method(r, 1, 0x404, 0x00020001);
+    nv4_method(r, 1, 0x13e4, 0);
+    nv4_method(r, 1, 0x13e8, 0x00400040);
+    nv4_method(r, 1, 0x13ec, 0x11);
+    nv4_method(r, 1, 0x13f0, 0x22);
+    nv4_method(r, 1, 0x13f4, 0x00010008);
+    nv4_method(r, 1, 0x13f8, 0x00010003);
+    nv4_method(r, 1, 0x13fc, 0x00080000);
+    nv4_method(r, 1, 0x1400, 0xf2);
+    const uint8_t *vram = nv3_rig_vram(r);
+    CHECK(vram[SURFACE_PITCH + 2] == 0x5a && vram[SURFACE_PITCH + 3] == 0x5a && !vram[SURFACE_PITCH + 4],
+          "Y8 rectangle %02x %02x", vram[SURFACE_PITCH + 2], vram[SURFACE_PITCH + 3]);
+    CHECK(vram[8 * SURFACE_PITCH] == 0x11 && vram[8 * SURFACE_PITCH + 1] == 0x22 && vram[8 * SURFACE_PITCH + 2] == 0x11 &&
+              !vram[8 * SURFACE_PITCH + 3],
+          "Y8 bitmap %02x %02x %02x", vram[8 * SURFACE_PITCH], vram[8 * SURFACE_PITCH + 1], vram[8 * SURFACE_PITCH + 2]);
+    nv3_rig_destroy(r);
+
+    /* ... and at depth 15, word 1 0902h (X17R5G5B5) into an X1R5G5B5 pair (class 42 format 2) */
+    r = nv4_2d_setup(2, 0x0100804b, 0x0902);
+    nv4_ramht(r, H_CTX_ROP, 0x14800);
+    wr(r, NV4_PRAMIN + 0x14800, 0x43);
+    nv4_method(r, 2, 0, H_CTX_ROP);
+    nv4_method(r, 2, 0x300, 0xcc);
+    nv4_method(r, 1, 0x3fc, 0x7c1f);
+    nv4_method(r, 1, 0x400, 0x00020001);
+    nv4_method(r, 1, 0x404, 0x00010001);
+    CHECK(vram16_at(r, SURFACE_PITCH + 4) == 0x7c1f && !vram16_at(r, SURFACE_PITCH + 6), "X1R5G5B5 rectangle %04x",
+          vram16_at(r, SURFACE_PITCH + 4));
+    nv3_rig_destroy(r);
+}
+
+/* ... and NV3's surface classes: 58h the 2D destination, 59h its source, 5Ah the colour and 5Bh the zeta surface. Utah-GLX
+   sets its back and depth buffers' offsets with 5Ah and 5Bh (30Ch); refused, its glxgears stopped the FIFO. */
+static void
+test_2d_nv3_surfaces(void)
+{
+    for (unsigned i = 0; i < 4; i++) {
+        nv3_rig_t *r = nv4_2d_setup(4, 0x58 + i, 0);
+
+        nv4_method(r, 1, 0x308, 0x400);
+        nv4_method(r, 1, 0x30c, 0x12340);
+        CHECK(rd(r, 0x400640 + 4 * i) == 0x12340 && rd(r, 0x400670 + 4 * i) == 0x400, "class %02x: offset %08x, pitch %08x",
+              0x58 + i, rd(r, 0x400640 + 4 * i), rd(r, 0x400670 + 4 * i));
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270), "class %02x: CACHE1 PUT %03x GET %03x", 0x58 + i, rd(r, 0x3210), rd(r, 0x3270));
+        nv3_rig_destroy(r);
+    }
+}
+
+/* Their FORMAT method (300h) takes four values, which store internal codes 1h (Y8), 2h (X1R5G5B5_Z1R5G5B5), 6h (Y16)
+   and 7h (X8R8G8B8_Z8R8G8B8) in the surface's own four bits of 400724h. */
+static void
+test_2d_nv3_surface_format(void)
+{
+    static const uint32_t values[] = { 0x01010000, 0x01000000, 0x01010001, 0x00000001 };
+    static const uint32_t codes[]  = { 1, 2, 6, 7 };
+
+    for (unsigned i = 0; i < 4; i++)
+        for (unsigned v = 0; v < 4; v++) {
+            nv3_rig_t     *r      = nv4_2d_setup(4, 0x58 + i, 0);
+            const uint32_t before = rd(r, 0x400724);
+
+            nv4_method(r, 1, 0x300, values[v]);
+            CHECK(rd(r, 0x3210) == rd(r, 0x3270), "class %02x value %08x: CACHE1 PUT %03x GET %03x", 0x58 + i, values[v],
+                  rd(r, 0x3210), rd(r, 0x3270));
+            CHECK(rd(r, 0x400724) == ((before & ~(0xfu << 4 * i)) | codes[v] << 4 * i),
+                  "class %02x value %08x: 400724h %08x, was %08x", 0x58 + i, values[v], rd(r, 0x400724), before);
+            nv3_rig_destroy(r);
+        }
+}
+
+/* Detonator 3.68's 8-bit desktop draws lines (class 5C, colour format word 0E00h, X8R8G8B8) into a Y8 surface pair
+   (class 42 format 1): the colour's low byte. */
+static void
+test_2d_line_y8(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(1, 0x0101805c, 0x0e00);
+
+    nv4_method(r, 1, 0x304, 0x000000ab);
+    nv4_method(r, 1, 0x400, 0x00010000);
+    nv4_method(r, 1, 0x404, 0x00010004);
+    const uint8_t *vram = nv3_rig_vram(r);
+    CHECK(vram[SURFACE_PITCH] == 0xab && vram[SURFACE_PITCH + 3] == 0xab, "line %02x .. %02x", vram[SURFACE_PITCH],
+          vram[SURFACE_PITCH + 3]);
+    CHECK(vram[SURFACE_PITCH + 5] == 0, "past the line %02x", vram[SURFACE_PITCH + 5]);
+    nv3_rig_destroy(r);
+}
+
+/* Detonator 3.68 draws a rounded rectangle's outline with class 5C as a pair (400h, 404h) and then
+   polyline points from 500h on, wrapping from 57Ch to 500h: each point draws from the one before, the first one from
+   the pair's end. Not taken, the points stayed in CACHE1 and the driver waited for its notify for good. */
+static void
+test_2d_polyline(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(1, 0x0101805c, 0x0e00);
+    const uint8_t *vram = nv3_rig_vram(r);
+
+    nv4_method(r, 1, 0x304, 0x000000ab);
+    nv4_method(r, 1, 0x400, 0x00010001);
+    nv4_method(r, 1, 0x404, 0x00010005);
+    nv4_method(r, 1, 0x500, 0x00050005);
+    CHECK(vram[1 * SURFACE_PITCH + 5] == 0xab && vram[4 * SURFACE_PITCH + 5] == 0xab, "from the pair's end %02x .. %02x",
+          vram[1 * SURFACE_PITCH + 5], vram[4 * SURFACE_PITCH + 5]);
+    CHECK(vram[5 * SURFACE_PITCH + 5] == 0, "the end is left out %02x", vram[5 * SURFACE_PITCH + 5]);
+    nv4_method(r, 1, 0x504, 0x00050009);
+    CHECK(vram[5 * SURFACE_PITCH + 5] == 0xab && vram[5 * SURFACE_PITCH + 8] == 0xab, "from the point before %02x .. %02x",
+          vram[5 * SURFACE_PITCH + 5], vram[5 * SURFACE_PITCH + 8]);
+    for (unsigned i = 2; i < 32; i++)
+        nv4_method(r, 1, 0x500 + 4 * i, 0x00050000 | (8 + i));
+    nv4_method(r, 1, 0x500, 0x00080027);
+    CHECK(vram[5 * SURFACE_PITCH + 38] == 0xab && vram[6 * SURFACE_PITCH + 39] == 0xab, "wrapped %02x, %02x",
+          vram[5 * SURFACE_PITCH + 38], vram[6 * SURFACE_PITCH + 39]);
+    nv3_rig_destroy(r);
+}
+
+/* XP's Detonator 6.50 draws a polyline with class 5C's 32-bit points (580h the x, 584h the y, which draws), on from a
+   pair's end too. Not taken, XP's driver stopped and Windows ended in a stop error. */
+static void
+test_2d_polyline32(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(1, 0x0101805c, 0x0e00);
+    const uint8_t *vram = nv3_rig_vram(r);
+
+    nv4_method(r, 1, 0x304, 0x000000ab);
+    nv4_method(r, 1, 0x400, 0x00010001);
+    nv4_method(r, 1, 0x404, 0x00010005);
+    nv4_method(r, 1, 0x580, 5);
+    nv4_method(r, 1, 0x584, 5);
+    CHECK(vram[1 * SURFACE_PITCH + 5] == 0xab && vram[4 * SURFACE_PITCH + 5] == 0xab, "from the pair's end %02x .. %02x",
+          vram[1 * SURFACE_PITCH + 5], vram[4 * SURFACE_PITCH + 5]);
+    nv4_method(r, 1, 0x588, 9);
+    nv4_method(r, 1, 0x58c, 5);
+    CHECK(vram[5 * SURFACE_PITCH + 5] == 0xab && vram[5 * SURFACE_PITCH + 8] == 0xab, "from the point before %02x .. %02x",
+          vram[5 * SURFACE_PITCH + 5], vram[5 * SURFACE_PITCH + 8]);
+    nv3_rig_destroy(r);
+}
+
+/* The solid-shape forms envytools' hwtest gives classes 5Ch and 5Dh (pgraph_class_solid.cc) beside the 16-bit ones:
+   5Ch's CPOLYLINE (600h + 8i the color, 604h + 8i the point it draws to); 5Dh's TRIANGLE32 (320h-334h, X then Y of three
+   vertices, 334h draws), its 32-bit mesh (480h + 8i X, 484h + 8i Y, which draws), CTRIANGLE (500h + 10h·i the color,
+   then three points) and the colored mesh (580h + 8i the color, 584h + 8i the point). A mesh vertex replaces the
+   oldest of the three. Before, each of them stayed in CACHE1 and the channel stopped. */
+static void
+test_2d_solid_shape_forms(void)
+{
+    nv3_rig_t     *r    = nv4_2d_setup(1, 0x0101805c, 0x0e00);
+    const uint8_t *vram = nv3_rig_vram(r);
+
+    nv4_method(r, 1, 0x304, 0x000000ab);
+    nv4_method(r, 1, 0x400, 0x00010001);
+    nv4_method(r, 1, 0x404, 0x00010005);
+    nv4_method(r, 1, 0x600, 0x000000cd);
+    nv4_method(r, 1, 0x604, 0x00050005);
+    nv4_method(r, 1, 0x608, 0x000000ef);
+    nv4_method(r, 1, 0x60c, 0x00050009);
+    CHECK(!rd(r, 0x400100) && rd(r, 0x3210) == rd(r, 0x3270), "CPOLYLINE: INTR %08x PUT %03x GET %03x",
+          rd(r, 0x400100), rd(r, 0x3210), rd(r, 0x3270));
+    CHECK(vram[1 * SURFACE_PITCH + 2] == 0xab && vram[2 * SURFACE_PITCH + 5] == 0xcd &&
+              vram[4 * SURFACE_PITCH + 5] == 0xcd && vram[5 * SURFACE_PITCH + 6] == 0xef &&
+              vram[5 * SURFACE_PITCH + 8] == 0xef,
+          "CPOLYLINE %02x, %02x .. %02x, %02x .. %02x", vram[1 * SURFACE_PITCH + 2], vram[2 * SURFACE_PITCH + 5],
+          vram[4 * SURFACE_PITCH + 5], vram[5 * SURFACE_PITCH + 6], vram[5 * SURFACE_PITCH + 8]);
+    nv3_rig_destroy(r);
+
+    r    = nv4_2d_setup(1, 0x0101805d, 0x0e00);
+    vram = nv3_rig_vram(r);
+    /* (20, -65526) to (30, 30) and (20, 30): rows 0 to 29 from x = 20; at 16 bits the first vertex is (20, 10). */
+    nv4_method(r, 1, 0x304, 0x00000011);
+    nv4_method(r, 1, 0x320, 20);
+    nv4_method(r, 1, 0x324, (uint32_t) -65526);
+    nv4_method(r, 1, 0x328, 30);
+    nv4_method(r, 1, 0x32c, 30);
+    nv4_method(r, 1, 0x330, 20);
+    nv4_method(r, 1, 0x334, 30);
+    /* The mesh's (25, 40) replaces the first vertex: (30, 30), (20, 30), (25, 40). */
+    nv4_method(r, 1, 0x304, 0x00000022);
+    nv4_method(r, 1, 0x480, 25);
+    nv4_method(r, 1, 0x484, 40);
+    nv4_method(r, 1, 0x500, 0x00000033);
+    nv4_method(r, 1, 0x504, 0x00000028);
+    nv4_method(r, 1, 0x508, 0x00000032);
+    nv4_method(r, 1, 0x50c, 0x000a0028);
+    nv4_method(r, 1, 0x510, 0x00000044);
+    nv4_method(r, 1, 0x514, 0x0000003c);
+    nv4_method(r, 1, 0x518, 0x00000046);
+    nv4_method(r, 1, 0x51c, 0x000a003c);
+    /* (70, 10) replaces (60, 0): the square's lower right half. */
+    nv4_method(r, 1, 0x580, 0x00000055);
+    nv4_method(r, 1, 0x584, 0x000a0046);
+    CHECK(!rd(r, 0x400100) && rd(r, 0x3210) == rd(r, 0x3270), "5Dh: INTR %08x PUT %03x GET %03x", rd(r, 0x400100),
+          rd(r, 0x3210), rd(r, 0x3270));
+    CHECK(vram[2 * SURFACE_PITCH + 25] == 0x11 && vram[28 * SURFACE_PITCH + 21] == 0x11,
+          "TRIANGLE32 %02x %02x", vram[2 * SURFACE_PITCH + 25], vram[28 * SURFACE_PITCH + 21]);
+    CHECK(vram[32 * SURFACE_PITCH + 25] == 0x22 && !vram[38 * SURFACE_PITCH + 21], "TRIMESH32 %02x %02x",
+          vram[32 * SURFACE_PITCH + 25], vram[38 * SURFACE_PITCH + 21]);
+    CHECK(vram[2 * SURFACE_PITCH + 42] == 0x33 && vram[2 * SURFACE_PITCH + 62] == 0x44, "CTRIANGLE %02x %02x",
+          vram[2 * SURFACE_PITCH + 42], vram[2 * SURFACE_PITCH + 62]);
+    CHECK(vram[8 * SURFACE_PITCH + 68] == 0x55 && vram[8 * SURFACE_PITCH + 60] == 0x44, "CTRIMESH %02x %02x",
+          vram[8 * SURFACE_PITCH + 68], vram[8 * SURFACE_PITCH + 60]);
+    nv3_rig_destroy(r);
+}
+
+/* xf86-video-nv 2.1.17's NV4 setup binds no DMA object to its class 42 surfaces (no 184h or 188h): it writes
+   CTX_VALID (400710h) = FFFFFFFFh and relies on the surfaces' reset state. NVIDIA's nv4ref.h resets BBASE to 0 and
+   BLIMIT's TYPE to NULL, no limit. Its first draw is a 1024x768 GDI clear at 32 bpp, 4096 bytes a row. */
+static void
+test_2d_unbound_surfaces(void)
+{
+    nv3_rig_t *r = tnt_rig();
+
+    CHECK(rd(r, 0x400684) & 0x80000000u, "BLIMIT0 at reset %08x: TYPE_NULL", rd(r, 0x400684));
+    wr(r, PMC_ENABLE, 0xffffffff);
+    wr(r, 0x2210, 0x03020100);
+    wr(r, 0x2504, 0);
+    wr(r, NV4_PFIFO_CACHE1_PUSH1, 0);
+    wr(r, NV4_PFIFO_CACHE1_PUSH0, 1);
+    wr(r, 0x3250, 1);
+    wr(r, NV4_PFIFO_CACHES, 1);
+    wr(r, 0x400170, 0x10010100);
+    wr(r, 0x400710, 0xffffffff);
+    wr(r, 0x400720, 1);
+    nv4_ramht(r, 0x80000010, 0x12010);
+    wr(r, NV4_PRAMIN + 0x12010, 0x01008042);
+    wr(r, NV4_PRAMIN + 0x12018, 0x12001200);
+    nv4_ramht(r, 0x80000016, 0x12070);
+    wr(r, NV4_PRAMIN + 0x12070, object_word(0x0101804a));
+    wr(r, NV4_PRAMIN + 0x12074, 0x00000e02);
+    nv4_method(r, 0, 0, 0x80000010);
+    nv4_method(r, 0, 0x300, 6);
+    nv4_method(r, 0, 0x304, 0x10001000);
+    nv4_method(r, 0, 0x308, 0);
+    nv4_method(r, 0, 0x30c, 0);
+    nv4_method(r, 6, 0, 0x80000016);
+    nv4_method(r, 6, 0x3fc, 0x00123456);
+    nv4_method(r, 6, 0x400, 0);
+    nv4_method(r, 6, 0x404, 0x04000300);
+    CHECK(vram32(r, 0) == 0x00123456 && vram32(r, 767 * 4096 + 1023 * 4) == 0x00123456, "cleared %08x .. %08x",
+          vram32(r, 0), vram32(r, 767 * 4096 + 1023 * 4));
+    nv3_rig_destroy(r);
+}
+
+/* PBUS mirrors PCI configuration space at 1800h: XP's in-box resource manager reads the AGP capability at 1844h and
+   AGP_STATUS at 1848h through it and writes AGP_COMMAND at 184Ch; reading 0 there, it ran the board without AGP. */
+static void
+test_card_pbus_agp_mirror(void)
+{
+    nv3_rig_t *r = tnt_rig();
+
+    CHECK(rd(r, 0x1844) == tnt->agp_capability, "AGP capability through PBUS %08x", rd(r, 0x1844));
+    CHECK(rd(r, 0x1848) == tnt->agp_status, "AGP_STATUS through PBUS %08x", rd(r, 0x1848));
+    wr(r, 0x184c, 0x1f000302);
+    CHECK(nv3_rig_config_read(r, 0x4c, 4) == 0x1f000302, "AGP_COMMAND written through PBUS %08x",
+          nv3_rig_config_read(r, 0x4c, 4));
+    nv3_rig_destroy(r);
+}
+
+/* 3D */
+
+#define H_SURFACE_3D 0x1006u
+
+static uint32_t
+f32(float value)
+{
+    uint32_t bits;
+
+    memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+/* nv4_2d_setup's channel with an object of class `id` (54h or 55h) on subchannel 1, drawing into a class 53 surface
+   pair on subchannel 2: R5G6B5 colour at 0, 64x64, 128 bytes a row, no Z. */
+static nv3_rig_t *
+nv4_3d_setup(uint32_t id)
+{
+    nv3_rig_t *r = nv4_2d_setup(4, 0x01000000u | id, 0);
+
+    nv4_ramht(r, H_SURFACE_3D, 0x14800);
+    wr(r, NV4_PRAMIN + 0x14800, 0x53);
+    nv4_method(r, 2, 0, H_SURFACE_3D);
+    nv4_method(r, 2, 0x184, H_VRAM);
+    nv4_method(r, 2, 0x188, H_VRAM);
+    nv4_method(r, 2, 0x300, 0x00000103);
+    nv4_method(r, 2, 0x304, 0x00400040);
+    nv4_method(r, 2, 0x308, 0x00800080);
+    nv4_method(r, 2, 0x30c, 0);
+    nv4_method(r, 2, 0x310, 0x2000);
+    nv4_method(r, 1, 0x18c, H_SURFACE_3D);
+    return r;
+}
+
+/* A class 54h triangle from (8, 8) to (40, 8) and (8, 40), red, on subchannel 1 of nv4_3d_setup's channel: the
+   object of class `id` with its CONTROL method at `control`, `words` words a vertex and its draw method at `draw`. */
+static void
+nv4_d3d_triangle(nv3_rig_t *r, uint32_t control, uint32_t words, uint32_t draw)
+{
+    static const float corners[3][2] = { { 8, 8 }, { 40, 8 }, { 8, 40 } };
+
+    nv4_method(r, 1, control, 0x00100000);
+    for (unsigned v = 0; v < 3; v++) {
+        const uint32_t base = 0x400 + v * words * 4;
+        nv4_method(r, 1, base, f32(corners[v][0]));
+        nv4_method(r, 1, base + 4, f32(corners[v][1]));
+        nv4_method(r, 1, base + 8, f32(0.5f));
+        nv4_method(r, 1, base + 12, f32(1.0f));
+        nv4_method(r, 1, base + 16, 0xffff0000);
+    }
+    nv4_method(r, 1, draw, 0x210);
+}
+
+/* Utah-GLX leaves the 3D clip open (16384x16384) over surfaces that end sooner: their rows past the limit draw nothing.
+   Refused for the clip, the first triangle stopped the FIFO. */
+static void
+test_3d_open_clip(void)
+{
+    nv3_rig_t *r = nv4_3d_setup(0x54);
+
+    nv4_method(r, 2, 0x304, 0x40004000);
+    nv4_d3d_triangle(r, 0x314, 8, 0x600);
+    const uint8_t *vram = nv3_rig_vram(r);
+    CHECK((vram[12 * 128 + 16 * 2] | vram[12 * 128 + 16 * 2 + 1] << 8) == 0xf800, "pixel %04x",
+          vram[12 * 128 + 16 * 2] | vram[12 * 128 + 16 * 2 + 1] << 8);
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270), "CACHE1 PUT %03x GET %03x", rd(r, 0x3210), rd(r, 0x3270));
+    nv3_rig_destroy(r);
+}
+
+/* The GeForce 256 has the TNT's triangle classes under its own numbers too: 94h (D3D5) and 95h (D3D6) beside 54h and 55h
+   (envytools' hardware test). Utah-GLX (Debian 3.0) creates 94h on the GeForce 256 and its first method (300h) was
+   refused: glxgears stopped at a black window. 94h draws nv4_d3d_triangle's red triangle; 95h, whose combiners are
+   left at zero, takes the same methods. The GeForce2 GTS has both too. */
+static void
+test_3d_nv10_triangle_classes(void)
+{
+    static const struct {
+        uint32_t id, control, words, draw;
+    } classes[] = {
+        { 0x94, 0x314, 8,  0x600 },
+        { 0x95, 0x33c, 10, 0x540 }
+    };
+    if (tnt->board != NV3_RIG_GEFORCE256 && tnt->board != NV3_RIG_GEFORCE2)
+        return; /* the NV10 family's numbers */
+    for (unsigned c = 0; c < 2; c++) {
+        nv3_rig_t *r = nv4_3d_setup(classes[c].id);
+
+        if (classes[c].id == 0x94)
+            nv4_method(r, 1, 0x300, 0); /* COLOR_KEY, as Utah-GLX sends it */
+        nv4_d3d_triangle(r, classes[c].control, classes[c].words, classes[c].draw);
+        const uint8_t *vram = nv3_rig_vram(r);
+        const unsigned pixel = vram[12 * 128 + 16 * 2] | vram[12 * 128 + 16 * 2 + 1] << 8;
+        CHECK((pixel == 0xf800 || classes[c].id == 0x95) && rd(r, 0x3210) == rd(r, 0x3270),
+              "class %02x: pixel %04x, CACHE1 PUT %03x GET %03x",
+              classes[c].id, pixel, rd(r, 0x3210), rd(r, 0x3270));
+        nv3_rig_destroy(r);
+    }
+}
+
+#define H_TEXTURE_DMA 0x100du
+#define H_SURFACE_93  0x100eu
+
+/* The triangle classes' methods never wait (envytools' hwtest pgraph_class_d3d56.cc; the NV10 family's 54h, 55h, 94h
+   and 95h, pgraph_class_emu_d3d56.cc). A texture DMA object whose limit does not end on FFh is bound and is a
+   protection error (MthdDmaGrobj). A 3D surface object of the wrong class is a data error under DEBUG_3 bit 23
+   (MthdCtxSurf3D); without the bit it binds, though the TNT marks only a 53h bound, and the NV10 family's 94h and 95h
+   take its 93h. A value a state method does not take is a data error under DEBUG_3 bit 20, taken all the same. A draw
+   without a 3D surface bound is taken and draws nothing, as is a 55h triangle naming a vertex past its eight. Before,
+   a bind, an offset or such a draw stayed in CACHE1, and the state methods raised nothing. */
+static void
+test_3d_d3d_methods(void)
+{
+    const uint32_t data = 1u << 20, dma = 1u << 23;
+    const int      tnt4 = tnt->board == NV3_RIG_TNT;
+    const struct {
+        uint32_t    id, checks, method, value;
+        uint32_t    nsource, word, mask, expected;
+        int         first_board;
+        const char *what;
+    } cases[] = {
+        { 0x54, data | dma, 0x184, H_TEXTURE_DMA, 4, 8, 0xffff, 0x1488, NV3_RIG_TNT, "54h DMA A, limit 1000h" },
+        { 0x55, data | dma, 0x188, H_TEXTURE_DMA, 4, 8, 0xffff0000u, 0x14880000u, NV3_RIG_TNT, "55h DMA B, limit 1000h" },
+        { 0x54, data | dma, 0x18c, H_SURFACE, 2, 0, 1u << 25, 1u << 25, NV3_RIG_TNT, "54h 3D surface 42h, DMA_CHECK" },
+        { 0x54, data, 0x18c, H_SURFACE, 0, 0, 1u << 25, tnt4 ? 0 : 1u << 25, NV3_RIG_TNT, "54h 3D surface 42h" },
+        { 0x94, data | dma, 0x18c, H_SURFACE_93, 0, 0, 1u << 25, 1u << 25, NV3_RIG_GEFORCE256, "94h 3D surface 93h" },
+        { 0x54, data | dma, 0x18c, H_SURFACE_93, 2, 0, 0, 0, NV3_RIG_GEFORCE256, "54h 3D surface 93h" },
+        { 0x54, data, 0x304, 0x80, 2, 0, 0, 0, NV3_RIG_TNT, "54h TEXTURE_OFFSET 80h" },
+        { 0x54, data, 0x308, 0, 2, 0, 0, 0, NV3_RIG_TNT, "54h TEXTURE_FORMAT 0" },
+        { 0x54, data, 0x30c, 0, 2, 0, 0, 0, NV3_RIG_TNT, "54h TEXTURE_FILTER 0" },
+        { 0x54, data, 0x310, 0, 2, 0, 0, 0, NV3_RIG_TNT, "54h BLEND 0" },
+        { 0x54, data, 0x314, 0x00100000, 2, 0, 0, 0, NV3_RIG_TNT, "54h CONTROL 100000h" },
+        { 0x55, data, 0x30c, 0x1, 2, 0, 0, 0, NV3_RIG_TNT, "55h TEXTURE_1_OFFSET 1" },
+        { 0x55, data, 0x320, 0, 2, 0, 0, 0, NV3_RIG_TNT, "55h COMBINE_0_ALPHA 0" },
+        { 0x55, data, 0x340, 0xe, 2, 0, 0, 0, NV3_RIG_TNT, "55h STENCIL_FUNC Eh" },
+        { 0x55, data, 0x344, 0, 2, 0, 0, 0, NV3_RIG_TNT, "55h STENCIL_OP 0" },
+        { 0x55, data, 0x33c, 0x40180800, 0, 0, 0, 0, NV3_RIG_TNT, "55h CONTROL 40180800h" },
+    };
+
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        if (tnt->board < cases[c].first_board)
+            continue;
+        nv3_rig_t *r = nv4_3d_setup(cases[c].id);
+
+        nv4_ramht(r, H_TEXTURE_DMA, 0x14880);
+        wr(r, NV4_PRAMIN + 0x14880, 0x00003002);
+        wr(r, NV4_PRAMIN + 0x14884, 0x1000);
+        wr(r, NV4_PRAMIN + 0x14888, 3);
+        nv4_ramht(r, H_SURFACE_93, 0x148c0);
+        wr(r, NV4_PRAMIN + 0x148c0, 0x93);
+        wr(r, 0x40008c, rd(r, 0x40008c) | cases[c].checks);
+        nv4_method(r, 1, cases[c].method, cases[c].value);
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270), "%s: CACHE1 PUT %03x GET %03x", cases[c].what, rd(r, 0x3210),
+              rd(r, 0x3270));
+        CHECK(rd(r, 0x400108) == cases[c].nsource, "%s: NSOURCE %08x", cases[c].what, rd(r, 0x400108));
+        CHECK((rd(r, NV4_PRAMIN + 0x147e0 + cases[c].word) & cases[c].mask) == cases[c].expected, "%s: word %u %08x",
+              cases[c].what, cases[c].word / 4, rd(r, NV4_PRAMIN + 0x147e0 + cases[c].word));
+        if (cases[c].method == 0x33c) {
+            nv4_method(r, 1, 0x540, 0x098);
+            CHECK(rd(r, 0x3210) == rd(r, 0x3270) && !rd(r, 0x400100), "55h draw of vertices 8, 9 and 0: CACHE1 PUT "
+                  "%03x GET %03x, INTR %08x", rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400100));
+        }
+        nv3_rig_destroy(r);
+    }
+
+    nv3_rig_t *r = nv4_2d_setup(4, 0x01000000u | 0x54, 0);
+    nv4_d3d_triangle(r, 0x314, 8, 0x600);
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270) && !rd(r, 0x400100), "54h draw, no 3D surface: CACHE1 PUT %03x GET %03x, "
+          "INTR %08x", rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400100));
+    nv3_rig_destroy(r);
+}
+
+/* Holds r's drawing as on a host GPU; where the renderer cannot hold, destroys r, marks the test skipped and returns
+   0. */
+static int
+nv4_hold(nv3_rig_t *r)
+{
+    if (nv3_rig_hold_drawing(r))
+        return 1;
+    nv3_rig_destroy(r);
+    skipped = 1;
+    return 0;
+}
+
+/* On a host GPU the Direct3D classes' state, vertex and draw methods leave VRAM with the renderer: each one that gave
+   it back waited for the GPU and copied colour and depth back (49 times slower glxgears under NVIDIA 71.86); CPU and
+   scanout reads synchronize their own bytes. */
+static void
+test_3d_held_across_methods(void)
+{
+    static const struct {
+        uint32_t id, control, words, draw;
+    } classes[] = {
+        { 0x54, 0x314, 8,  0x600 },
+        { 0x55, 0x33c, 10, 0x540 }
+    };
+
+    for (unsigned c = 0; c < sizeof(classes) / sizeof(classes[0]); c++) {
+        nv3_rig_t *r = nv4_3d_setup(classes[c].id);
+
+        if (!nv4_hold(r))
+            return;
+        nv4_d3d_triangle(r, classes[c].control, classes[c].words, classes[c].draw);
+        CHECK(nv3_rig_holding(r), "class %02x: the triangle is not held", classes[c].id);
+        nv4_method(r, 1, 0x400, f32(9.0f));
+        CHECK(nv3_rig_holding(r), "class %02x: a vertex method gave VRAM back", classes[c].id);
+        nv4_method(r, 1, classes[c].control, 0x00100000);
+        CHECK(nv3_rig_holding(r), "class %02x: a state method gave VRAM back", classes[c].id);
+        nv4_method(r, 1, classes[c].draw, 0x210);
+        CHECK(nv3_rig_holding(r), "class %02x: a draw method gave VRAM back", classes[c].id);
+        if (classes[c].id == 0x54) {
+            const uint8_t *vram = nv3_rig_vram(r);
+            CHECK((vram[12 * 128 + 16 * 2] | vram[12 * 128 + 16 * 2 + 1] << 8) == 0xf800 && !nv3_rig_holding(r),
+                  "a read sees %04x, held %d", vram[12 * 128 + 16 * 2] | vram[12 * 128 + 16 * 2 + 1] << 8,
+                  nv3_rig_holding(r));
+        }
+        nv3_rig_destroy(r);
+    }
+}
+
+#define H_HELD_2D 0x1007u
+
+/* nv4_3d_setup's channel holding a class 54h triangle, with an object of instance words word0/word1 on subchannel 3
+   that draws into the class 42 surface pair (R5G6B5, SURFACE_PITCH bytes a row, at 0); NULL where drawing cannot be
+   held (nv4_hold). */
+static nv3_rig_t *
+nv4_held_setup(uint32_t word0, uint32_t word1)
+{
+    nv3_rig_t *r = nv4_3d_setup(0x54);
+
+    if (!nv4_hold(r))
+        return NULL;
+    nv4_ramht(r, H_HELD_2D, 0x14840);
+    wr(r, NV4_PRAMIN + 0x14840, object_word(word0));
+    wr(r, NV4_PRAMIN + 0x14844, word1);
+    nv4_method(r, 3, 0, H_HELD_2D);
+    nv4_d3d_triangle(r, 0x314, 8, 0x600);
+    return r;
+}
+
+/* Sends `count` methods of {method, data} on subchannel 3; returns 0 when drawing was not held before them or one
+   gave VRAM back, the first such method in `gave_back` (0: none was held). */
+static int
+nv4_held_through(nv3_rig_t *r, const uint32_t (*methods)[2], unsigned count, uint32_t *gave_back)
+{
+    int held = nv3_rig_holding(r);
+
+    *gave_back = 0;
+    for (unsigned i = 0; i < count; i++) {
+        nv4_method(r, 3, methods[i][0], methods[i][1]);
+        if (held && !nv3_rig_holding(r)) {
+            *gave_back = methods[i][0];
+            held = 0;
+        }
+    }
+    return held;
+}
+
+/* XP's and the Detonators' desktops send their icons and glyphs as images from the CPU (classes 61h and 60h), a method
+   a dword; on a host GPU each one that gave VRAM back waited for the GPU. They draw only through gfx3d, so none
+   needs to. */
+static void
+test_3d_held_across_images(void)
+{
+    static const uint32_t image[][2] = {
+        { 0x304, 0x00640002 }, { 0x308, 0x00010002 }, { 0x30c, 0x00010002 }, { 0x400, 0x00ff0000 }, { 0x404, 0x0000ff00 }
+    };
+    static const uint32_t indexed[][2] = { { 0x3ec, 0 }, { 0x3f4, 0x00640002 }, { 0x3f8, 0x00010004 } };
+    nv3_rig_t *r = nv4_held_setup(0x01018061, 0x0e00);
+    uint32_t   gave_back;
+
+    if (!r)
+        return;
+    CHECK(nv4_held_through(r, image, 5, &gave_back), "class 61: method %03x gave VRAM back", gave_back);
+    CHECK(vram16_at(r, 100 * SURFACE_PITCH + 4) == 0xf800 && vram16_at(r, 100 * SURFACE_PITCH + 6) == 0x07e0,
+          "image %04x %04x", vram16_at(r, 100 * SURFACE_PITCH + 4), vram16_at(r, 100 * SURFACE_PITCH + 6));
+    nv3_rig_destroy(r);
+    r = nv4_held_setup(0x01018060, 0x0d00);
+    CHECK(nv4_held_through(r, indexed, 3, &gave_back), "class 60: method %03x gave VRAM back", gave_back);
+    nv3_rig_destroy(r);
+}
+
+/* The TNT's drivers upload textures with the scaled image from memory (class 77h) into swizzled surfaces; its state
+   methods, like its upload, need nothing back from a host GPU: the upload reads its source through the DMA engine,
+   which synchronizes, and draws through gfx3d. */
+static void
+test_3d_held_across_scaled_images(void)
+{
+    static const uint32_t scaled[][2] = {
+        { 0x308, 0x00640000 }, { 0x30c, 0x00100010 }, { 0x310, 0x00640000 }, { 0x314, 0x00100010 },
+        { 0x318, 0x00100000 }, { 0x31c, 0x00100000 }, { 0x400, 0x00100010 }, { 0x404, 0x01010040 },
+        { 0x408, 0x8000 }
+    };
+    nv3_rig_t *r = nv4_held_setup(0x0101c077, 0x0a00);
+    uint32_t   gave_back;
+
+    if (!r)
+        return;
+    CHECK(nv4_held_through(r, scaled, sizeof(scaled) / sizeof(scaled[0]), &gave_back),
+          "class 77: method %03x gave VRAM back", gave_back);
+    nv3_rig_destroy(r);
+}
+
+/* Detonator 3.68 draws its desktop's lines with class 5Ch, and triangles come through class 5Dh; both draw only
+   through gfx3d, so on a host GPU none of their methods needs VRAM back. */
+static void
+test_3d_held_across_lines_and_triangles(void)
+{
+    static const uint32_t line[][2] = { { 0x304, 0x07e0 }, { 0x400, 0x00640000 }, { 0x404, 0x00640004 } };
+    static const uint32_t triangle[][2] = {
+        { 0x304, 0x001f }, { 0x310, 0x00700000 }, { 0x314, 0x00700008 }, { 0x318, 0x00780000 }
+    };
+    nv3_rig_t *r = nv4_held_setup(0x0101805c, 0x0c00);
+    uint32_t   gave_back;
+
+    if (!r)
+        return;
+    CHECK(nv4_held_through(r, line, 3, &gave_back), "class 5C: method %03x gave VRAM back", gave_back);
+    CHECK(vram16_at(r, 100 * SURFACE_PITCH) == 0x07e0 && vram16_at(r, 100 * SURFACE_PITCH + 6) == 0x07e0,
+          "line %04x .. %04x", vram16_at(r, 100 * SURFACE_PITCH), vram16_at(r, 100 * SURFACE_PITCH + 6));
+    nv3_rig_destroy(r);
+    r = nv4_held_setup(0x0101805d, 0x0c00);
+    CHECK(nv4_held_through(r, triangle, 4, &gave_back), "class 5D: method %03x gave VRAM back", gave_back);
+    CHECK(vram16_at(r, 0x71 * SURFACE_PITCH + 2) == 0x001f, "triangle %04x", vram16_at(r, 0x71 * SURFACE_PITCH + 2));
+    nv3_rig_destroy(r);
+}
+
+/* NV10's texture from CPU class (7Bh) draws its texels through gfx3d: on a host GPU none of its methods needs VRAM
+   back. */
+static void
+test_3d_held_across_texture_from_cpu(void)
+{
+    static const uint32_t tfc[][2] = { { 0x300, 1 }, { 0x300, 4 } };
+    if (tnt->board < NV3_RIG_GEFORCE256)
+        return; /* NV10's class */
+    nv3_rig_t *r = nv4_held_setup(0x0101807b, 0);
+    uint32_t   gave_back;
+
+    if (!r)
+        return;
+    CHECK(nv4_held_through(r, tfc, 2, &gave_back), "class 7B: method %03x gave VRAM back", gave_back);
+    nv3_rig_destroy(r);
+}
+
+#define H_SWIZZLED 0x100cu
+
+/* NV10's texture from CPU (7Bh) stores its texels as given into a swizzled surface (52h) or a surface pair (62h) of the
+   same texel size: COLOR_FORMAT 1-5 (R5G6B5, A1R5G5B5, X1R5G5B5, A8R8G8B8, X8R8G8B8) into any 16- or 32-bit surface
+   format. NVIDIA's XP 6.50 OpenGL driver uploads Quake III's textures as A8R8G8B8 into an A8R8G8B8 swizzled surface
+   (NV4_TRACE: object word B 18C70D00h, surface format 0Ch); refused, the game stayed at a white screen. One pair fills
+   row 0 of a 4x2 swizzled surface: texels (0, 0) and (1, 0) are its first two. */
+static void
+test_2d_texture_from_cpu_formats(void)
+{
+    static const struct {
+        uint32_t color_format, surface_format, texels[2];
+        unsigned bytes;
+    } cases[] = {
+        { 4, 0xa, { 0x11223344, 0x55667788 }, 4 }, /* A8R8G8B8 into A8R8G8B8 */
+        { 5, 6, { 0x00abcdef, 0x00123456 }, 4 },   /* X8R8G8B8 into X8R8G8B8_Z8R8G8B8 */
+        { 2, 2, { 0x80017c1f, 0x83e0fc00 }, 2 },   /* A1R5G5B5 into X1R5G5B5_Z1R5G5B5 */
+        { 1, 4, { 0x07e0f800, 0xffff001f }, 2 },   /* R5G6B5 into R5G6B5 */
+    };
+    if (tnt->board != NV3_RIG_GEFORCE256)
+        return; /* NV10's class */
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        nv3_rig_t *r = nv4_2d_setup(4, 0x0000c07b, 0);
+
+        nv4_ramht(r, H_SWIZZLED, 0x14850);
+        wr(r, NV4_PRAMIN + 0x14850, 0x52);
+        nv4_method(r, 2, 0, H_SWIZZLED);
+        nv4_method(r, 2, 0x184, H_VRAM);
+        nv4_method(r, 2, 0x300, cases[c].surface_format | (2u << 16) | (1u << 24));
+        nv4_method(r, 2, 0x304, 0x8000);
+        nv4_method(r, 1, 0x184, H_SWIZZLED);
+        nv4_method(r, 1, 0x300, cases[c].color_format);
+        nv4_method(r, 1, 0x304, 0);
+        nv4_method(r, 1, 0x308, 0x00010000 | (8 / cases[c].bytes));
+        nv4_method(r, 1, 0x30c, (8 / cases[c].bytes) << 16);
+        nv4_method(r, 1, 0x310, 0x00010000);
+        nv4_method(r, 1, 0x400, cases[c].texels[0]);
+        nv4_method(r, 1, 0x404, cases[c].texels[1]);
+        const uint32_t want0 = cases[c].bytes == 4 ? cases[c].texels[0] : cases[c].texels[0] & 0xffff;
+        const uint32_t want1 = cases[c].bytes == 4 ? cases[c].texels[1] : cases[c].texels[0] >> 16;
+        const uint32_t got0 = cases[c].bytes == 4 ? vram32(r, 0x8000) : vram16_at(r, 0x8000);
+        const uint32_t got1 = cases[c].bytes == 4 ? vram32(r, 0x8004) : vram16_at(r, 0x8002);
+        CHECK(got0 == want0 && got1 == want1 && rd(r, 0x3210) == rd(r, 0x3270),
+              "format %u into %u: texels %08x %08x, CACHE1 PUT %03x GET %03x", cases[c].color_format,
+              cases[c].surface_format, got0, got1, rd(r, 0x3210), rd(r, 0x3270));
+        nv3_rig_destroy(r);
+    }
+}
+
+/* The surface classes set where later drawing goes and the swizzled surface of a texture upload (52h); what is
+   already held drew with its own surfaces, so on a host GPU none of their methods needs VRAM back. */
+static void
+test_3d_held_across_surfaces(void)
+{
+    static const uint32_t swizzled[][2] = { { 0x184, H_VRAM }, { 0x300, 0x04040004 }, { 0x304, 0x8000 } };
+    static const uint32_t surfaces[][2] = {
+        { 0x184, H_VRAM }, { 0x300, 0x00000103 }, { 0x304, 0x00400040 }, { 0x308, 0x00800080 }, { 0x30c, 0x4000 }
+    };
+    nv3_rig_t *r = nv4_held_setup(0x52, 0);
+    uint32_t   gave_back;
+
+    if (!r)
+        return;
+    CHECK(nv4_held_through(r, swizzled, 3, &gave_back), "class 52: method %03x gave VRAM back", gave_back);
+    nv3_rig_destroy(r);
+    r = nv4_held_setup(0x53, 0);
+    CHECK(nv4_held_through(r, surfaces, 5, &gave_back), "class 53: method %03x gave VRAM back", gave_back);
+    nv3_rig_destroy(r);
+}
+
+/* The context classes (ROP 43h, patterns 44h and 18h, chroma key 57h, beta 72h) set state later drawing combines
+   with; on a host GPU none of their methods needs VRAM back. */
+static void
+test_3d_held_across_contexts(void)
+{
+    static const struct {
+        uint32_t word0, word1;
+        unsigned count;
+        uint32_t methods[6][2];
+    } contexts[] = {
+        { 0x43, 0, 1, { { 0x300, 0xcc } } },
+        { 0x44, 2, 6, { { 0x300, 3 }, { 0x304, 1 }, { 0x308, 0 }, { 0x30c, 1 }, { 0x310, 0x00ff0000 }, { 0x318, 0xaa55aa55 } } },
+        { 0x18, 2, 3, { { 0x308, 0 }, { 0x314, 0x0000ff00 }, { 0x31c, 0x55aa55aa } } },
+        { 0x57, 0, 2, { { 0x300, 1 }, { 0x304, 0x00123456 } } },
+        { 0x72, 0, 1, { { 0x300, 0x7f7f7f7f } } },
+    };
+
+    for (unsigned c = 0; c < sizeof(contexts) / sizeof(contexts[0]); c++) {
+        nv3_rig_t *r = nv4_held_setup(contexts[c].word0, contexts[c].word1);
+        uint32_t   gave_back;
+
+        if (!r)
+            return;
+        CHECK(nv4_held_through(r, contexts[c].methods, contexts[c].count, &gave_back),
+              "class %02x: method %03x gave VRAM back", contexts[c].word0, gave_back);
+        nv3_rig_destroy(r);
+    }
+}
+
+#define H_SYSTEM      0x1008u
+#define H_IN_TRIANGLE 0x1009u
+#define H_COPY_BLIT   0x100au
+
+/* H_SYSTEM, a PCI DMA object over the first 64 KB of system memory, and the card a bus master. */
+static void
+nv4_system_object(nv3_rig_t *r)
+{
+    nv3_rig_config_write(r, 0x04, 0x0007, 2);
+    nv4_ramht(r, H_SYSTEM, 0x14880);
+    wr(r, NV4_PRAMIN + 0x14880, 0x0002303d); /* PCI, linear */
+    wr(r, NV4_PRAMIN + 0x14884, 0xffff);
+    wr(r, NV4_PRAMIN + 0x14888, 3);
+}
+
+/* nv4_held_setup's channel with an M2MF object (class 39h) on subchannel 3, a DMA object over the first 64 KB of
+   system memory and one whose bytes start at row 12 of the held triangle's surface (its notifier slot 1 under the
+   triangle from x = 8), and the card a bus master. */
+static nv3_rig_t *
+nv4_held_m2mf_setup(void)
+{
+    nv3_rig_t *r = nv4_held_setup(0x39, 0);
+
+    if (!r)
+        return NULL;
+    nv4_system_object(r);
+    nv4_ramht(r, H_IN_TRIANGLE, 0x148c0);
+    wr(r, NV4_PRAMIN + 0x148c0, ((12 * 128) << 20) | 0x303d); /* VRAM, linear, from row 12 */
+    wr(r, NV4_PRAMIN + 0x148c4, 0xff);
+    wr(r, NV4_PRAMIN + 0x148c8, 3);
+    return r;
+}
+
+/* M2MF moves bytes between VRAM and system memory through gfx3d copies, and writes its notifier itself. On a host GPU
+   its methods keep VRAM with the renderer: a copy out of VRAM sees the held triangle, a copy into VRAM is what a later
+   blit reads, and the notifier, written after the triangle drew under it, keeps its bytes. */
+static void
+test_3d_held_across_m2mf(void)
+{
+    const uint32_t out[][2] = {
+        { 0x180, H_IN_TRIANGLE }, { 0x184, H_VRAM }, { 0x188, H_SYSTEM }, { 0x30c, 12 * 128 + 16 * 2 },
+        { 0x310, 0x100 }, { 0x314, 128 }, { 0x318, 128 }, { 0x31c, 4 }, { 0x320, 1 }, { 0x324, 0x101 }
+    };
+    const uint32_t in[][2] = {
+        { 0x180, H_IN_TRIANGLE }, { 0x184, H_SYSTEM }, { 0x188, H_VRAM }, { 0x30c, 0x200 }, { 0x310, 120 * SURFACE_PITCH },
+        { 0x314, 4 }, { 0x318, SURFACE_PITCH }, { 0x31c, 4 }, { 0x320, 1 }, { 0x324, 0x101 }
+    };
+    nv3_rig_t *r = nv4_held_m2mf_setup();
+    uint32_t   gave_back;
+
+    if (!r)
+        return;
+    uint8_t *system = nv3_rig_system(r);
+    CHECK(nv4_held_through(r, out, sizeof(out) / sizeof(out[0]), &gave_back), "class 39 out: method %03x gave VRAM back",
+          gave_back);
+    nv4_method(r, 3, 0x328, 0);
+    CHECK((system[0x100] | system[0x101] << 8) == 0xf800 && (system[0x102] | system[0x103] << 8) == 0xf800,
+          "copied out %02x%02x %02x%02x", system[0x101], system[0x100], system[0x103], system[0x102]);
+    nv3_rig_destroy(r);
+
+    r = nv4_held_m2mf_setup();
+    system = nv3_rig_system(r);
+    system[0x200] = system[0x202] = 0x1f;
+    nv4_ramht(r, H_COPY_BLIT, 0x14900);
+    wr(r, NV4_PRAMIN + 0x14900, object_word(0x0101805f));
+    nv4_method(r, 4, 0, H_COPY_BLIT);
+    CHECK(nv4_held_through(r, in, sizeof(in) / sizeof(in[0]), &gave_back), "class 39 in: method %03x gave VRAM back",
+          gave_back);
+    nv4_method(r, 3, 0x328, 0);
+    nv4_method(r, 4, 0x300, 0x00780000);
+    nv4_method(r, 4, 0x304, 0x00790000);
+    nv4_method(r, 4, 0x308, 0x00010002);
+    CHECK(vram16_at(r, 121 * SURFACE_PITCH) == 0x001f && vram16_at(r, 121 * SURFACE_PITCH + 2) == 0x001f,
+          "a blit of the bytes copied in reads %04x %04x", vram16_at(r, 121 * SURFACE_PITCH),
+          vram16_at(r, 121 * SURFACE_PITCH + 2));
+    CHECK(!vram16_at(r, 12 * 128 + 16 + 14), "notifier status %04x under the triangle", vram16_at(r, 12 * 128 + 16 + 14));
+    nv3_rig_destroy(r);
+}
+
+/* NVIDIA 72.14 on XP keeps NFS III's menu textures in AGP memory and changes texture between draws. Each held draw
+   samples the DMA texture it was drawn with. Before, the last texture fetched replaced it, which garbled the menus. */
+static void
+test_3d_held_dma_textures(void)
+{
+    static const float corners[2][3][2] = { { { 8, 8 }, { 40, 8 }, { 8, 40 } }, { { 48, 8 }, { 60, 8 }, { 48, 20 } } };
+    nv3_rig_t *r = nv4_3d_setup(0x54);
+    uint8_t   *system = nv3_rig_system(r);
+
+    if (!nv4_hold(r))
+        return;
+    nv3_rig_config_write(r, 0x04, 0x0007, 2);
+    nv4_ramht(r, H_SYSTEM, 0x14880);
+    wr(r, NV4_PRAMIN + 0x14880, 0x0002303d); /* PCI, linear */
+    wr(r, NV4_PRAMIN + 0x14884, 0xffff);
+    wr(r, NV4_PRAMIN + 0x14888, 3);
+    system[0x000] = 0x1f; /* R5G6B5 blue */
+    system[0x001] = 0x00;
+    system[0x100] = 0xe0; /* green */
+    system[0x101] = 0x07;
+    nv4_method(r, 1, 0x184, H_SYSTEM);
+    nv4_method(r, 1, 0x308, 0x00001501); /* DMA A, R5G6B5, one level, 1x1 */
+    nv4_method(r, 1, 0x310, 1);          /* decal */
+    nv4_method(r, 1, 0x314, 0x00100000);
+    for (unsigned t = 0; t < 2; t++) {
+        nv4_method(r, 1, 0x304, t * 0x100);
+        for (unsigned v = 0; v < 3; v++) {
+            const uint32_t base = 0x400 + v * 32;
+            nv4_method(r, 1, base, f32(corners[t][v][0]));
+            nv4_method(r, 1, base + 4, f32(corners[t][v][1]));
+            nv4_method(r, 1, base + 8, f32(0.5f));
+            nv4_method(r, 1, base + 12, f32(1.0f));
+            nv4_method(r, 1, base + 16, 0xffff0000);
+        }
+        nv4_method(r, 1, 0x600, 0x210);
+        CHECK(nv3_rig_holding(r), "triangle %u is not held", t);
+    }
+    CHECK(vram16_at(r, 12 * 128 + 12 * 2) == 0x001f && vram16_at(r, 10 * 128 + 50 * 2) == 0x07e0,
+          "triangles %04x %04x", vram16_at(r, 12 * 128 + 12 * 2), vram16_at(r, 10 * 128 + 50 * 2));
+    nv3_rig_destroy(r);
+}
+
+/* XP's 72.14 keeps 3DMark2000's textures in AGP memory and draws each of them many times, mostly unchanged. A DMA
+   texture in system memory keeps its identity, and the renderer its copy, while its RAM reads the same: drawn again
+   after another texture, it is not given to the renderer anew; rewritten, it is, and the next draw samples it as
+   written. */
+static void
+test_3d_dma_texture_cache(void)
+{
+    static const float    corners[4][3][2] = { { { 8, 8 }, { 40, 8 }, { 8, 40 } }, { { 48, 8 }, { 60, 8 }, { 48, 20 } },
+                                               { { 8, 44 }, { 20, 44 }, { 8, 56 } },
+                                               { { 48, 44 }, { 60, 44 }, { 48, 56 } } };
+    static const uint32_t texture[4]       = { 0x200, 0x300, 0x200, 0x200 }; /* A, B, A, then A rewritten */
+    static const uint16_t blue = 0x001f, green = 0x07e0, red = 0xf800;
+    nv3_rig_t            *r = nv4_3d_setup(0x54);
+    uint64_t              stagings[4];
+
+    nv3_rig_config_write(r, 0x04, 0x0007, 2);
+    nv4_ramht(r, H_SYSTEM, 0x14880);
+    wr(r, NV4_PRAMIN + 0x14880, 0x0002303d); /* PCI, linear */
+    wr(r, NV4_PRAMIN + 0x14884, 0xffff);
+    wr(r, NV4_PRAMIN + 0x14888, 3);
+    nv3_rig_system_write(r, 0x200, &blue, sizeof(blue));
+    nv3_rig_system_write(r, 0x300, &green, sizeof(green));
+    nv4_method(r, 1, 0x184, H_SYSTEM);
+    nv4_method(r, 1, 0x308, 0x00001501); /* DMA A, R5G6B5, one level, 1x1 */
+    nv4_method(r, 1, 0x310, 1);          /* decal */
+    nv4_method(r, 1, 0x314, 0x00100000);
+    for (unsigned t = 0; t < 4; t++) {
+        if (t == 3)
+            nv3_rig_system_write(r, 0x200, &red, sizeof(red));
+        nv4_method(r, 1, 0x304, texture[t]);
+        for (unsigned v = 0; v < 3; v++) {
+            const uint32_t base = 0x400 + v * 32;
+            nv4_method(r, 1, base, f32(corners[t][v][0]));
+            nv4_method(r, 1, base + 4, f32(corners[t][v][1]));
+            nv4_method(r, 1, base + 8, f32(0.5f));
+            nv4_method(r, 1, base + 12, f32(1.0f));
+            nv4_method(r, 1, base + 16, 0xffff0000);
+        }
+        nv4_method(r, 1, 0x600, 0x210);
+        stagings[t] = nv3_rig_texture_stagings(r);
+    }
+    CHECK(stagings[1] > stagings[0], "the second texture was not given to the renderer");
+    CHECK(stagings[2] == stagings[1], "the unchanged first texture was given to the renderer again after the second");
+    CHECK(stagings[3] > stagings[2], "the rewritten texture was not given to the renderer again");
+    CHECK(vram16_at(r, 12 * 128 + 12 * 2) == blue && vram16_at(r, 10 * 128 + 50 * 2) == green &&
+              vram16_at(r, 46 * 128 + 10 * 2) == blue && vram16_at(r, 46 * 128 + 50 * 2) == red,
+          "triangles %04x %04x %04x %04x", vram16_at(r, 12 * 128 + 12 * 2), vram16_at(r, 10 * 128 + 50 * 2),
+          vram16_at(r, 46 * 128 + 10 * 2), vram16_at(r, 46 * 128 + 50 * 2));
+    nv3_rig_destroy(r);
+}
+
+/* A DMA texture in system memory is read over the bus as triangles sample it: a texel a pixel, as many bytes as the
+   texture has at most, from this PCI object a PCI transaction at the AGP clock (15 ns). The 1x1 texture under the
+   512-pixel triangle reads its 2 bytes in 4 clocks; a 64x64 one under an 8-pixel triangle reads 16 of its 8 KB in 7.
+   Before, sampling took no bus time. */
+static void
+test_3d_dma_texture_bus_time(void)
+{
+    static const float corners[3][2] = { { 8, 8 }, { 12, 8 }, { 8, 12 } };
+    nv3_rig_t         *r = nv4_3d_setup(0x54);
+
+    nv4_system_object(r);
+    nv4_method(r, 1, 0x184, H_SYSTEM);
+    nv4_method(r, 1, 0x304, 0);
+    nv4_method(r, 1, 0x308, 0x00001501); /* DMA A, R5G6B5, one level, 1x1 */
+    nv4_method(r, 1, 0x310, 1);          /* decal */
+    const uint64_t start = nv3_rig_now(r);
+    nv4_d3d_triangle(r, 0x314, 8, 0x600);
+    CHECK(nv3_rig_bus_free(r) == start + (3 + 1) * 15, "1x1: the bus free %llu ns on",
+          (unsigned long long) (nv3_rig_bus_free(r) - start));
+    nv4_method(r, 1, 0x308, 0x00661501); /* 64x64 */
+    for (unsigned v = 0; v < 3; v++) {
+        const uint32_t base = 0x400 + v * 32;
+        nv4_method(r, 1, base, f32(corners[v][0]));
+        nv4_method(r, 1, base + 4, f32(corners[v][1]));
+        nv4_method(r, 1, base + 8, f32(0.5f));
+        nv4_method(r, 1, base + 12, f32(1.0f));
+        nv4_method(r, 1, base + 16, 0xffff0000);
+    }
+    nv4_method(r, 1, 0x600, 0x210);
+    CHECK(nv3_rig_bus_free(r) == start + (3 + 1 + 3 + 16 / 4) * 15, "64x64: the bus free %llu ns on",
+          (unsigned long long) (nv3_rig_bus_free(r) - start));
+    nv3_rig_destroy(r);
+}
+
+/* The time PGRAPH stays busy (STATUS bit 0) after class 54h's triangle on `board`, its core and memory clocks set as
+   its BIOS sets them, in ns. */
+static uint64_t
+nv4_3d_busy_ns(nv3_rig_board_t board, uint32_t nvpll, uint32_t mpll)
+{
+    const tnt_board_t *saved = tnt;
+    tnt      = board == NV3_RIG_TNT2 ? &boards[1] : &boards[0];
+    charging = 1;
+    nv3_rig_t *r = nv4_3d_setup(0x54);
+    charging = 0;
+    tnt      = saved;
+    wr(r, 0x680500, nvpll);
+    wr(r, 0x680504, mpll);
+    const uint64_t start = nv3_rig_now(r);
+    nv4_d3d_triangle(r, 0x314, 8, 0x600);
+    uint64_t now = start;
+    while ((rd(r, 0x400700) & 1) && now - start < 1000000)
+        nv3_rig_run_to(r, now += 10);
+    nv3_rig_destroy(r);
+    return now - start;
+}
+
+/* The TNT and the TNT2 draw two pixels a core clock (two pipelines), from the core clock their BIOS programs: Creative's
+   TNT BIOS writes NVPLL 17809h (90 MHz) and MPLL 1A30Ah (110 MHz), ASUS's TNT2 Ultra BIOS 12502h (124.875 MHz) and
+   6409h (150 MHz). The same triangle, untextured into R5G6B5 with no depth, is bound by the core: the TNT2 takes
+   90/124.875 of the TNT's time. The chips have the charge off (graph_busy 0; doc/hardware/nvidia-nv5.md): the rig
+   turns it on. */
+static void
+test_3d_busy_time(void)
+{
+    const uint64_t tnt_ns = nv4_3d_busy_ns(NV3_RIG_TNT, 0x00017809, 0x0001a30a);
+    const uint64_t tnt2_ns = nv4_3d_busy_ns(NV3_RIG_TNT2, 0x00012502, 0x00006409);
+    const double ratio = (double) tnt2_ns / (double) tnt_ns;
+    CHECK(tnt_ns > 1000 && tnt_ns < 10000, "the TNT's triangle kept PGRAPH busy %llu ns", (unsigned long long) tnt_ns);
+    CHECK(ratio > 0.70 && ratio < 0.74, "TNT2 %llu ns against TNT %llu ns: %.3f, not 90/124.875",
+          (unsigned long long) tnt2_ns, (unsigned long long) tnt_ns, ratio);
+}
+
+/* The TNT, the TNT2 and the GeForce 256 leave drawing time off (graph_busy 0; doc/hardware/nvidia-nv5.md): with it on,
+   a busy PGRAPH held back only notifiers and WAIT_IDLE, so a guest queued drawing faster than the card could. On the
+   GeForce 256, 3DMark2000's fill-rate test (XP, 6.50) then stopped changing for about 230 emulated s, and nouveau
+   (Linux 2.6.32) at X's exit logged "PGRAPH idle timed out with status 0x00000001" and oopsed in its context switch.
+   A rectangle drawn at the BIOS's clocks leaves PGRAPH_STATUS idle. */
+static void
+test_2d_drawing_untimed(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(11, 0x0101804a, 0x0c01);
+
+    wr(r, 0x680500, 0x0001a009); /* ASUS's GeForce 256 BIOS: NVPLL 120 MHz, MPLL 166 MHz */
+    wr(r, 0x680504, 0x00007b0a);
+    nv4_method(r, 1, 0x3fc, 0x12345678);
+    nv4_method(r, 1, 0x400, 0);
+    nv4_method(r, 1, 0x404, 0x00400040);
+    CHECK(vram32(r, 0) == 0x12345678, "pixel %08x", vram32(r, 0));
+    CHECK(rd(r, 0x400700) == 0, "PGRAPH_STATUS %08x after a 64x64 rectangle", rd(r, 0x400700));
+    nv3_rig_destroy(r);
+}
+
+/* BLEND's texture map (bits 3-0) is Direct3D 5's TEXTUREMAPBLEND: 1 DECAL and 7 COPY take the texel's colour and
+   alpha, 2 MODULATE multiplies the colours and takes the texel's alpha, 3 DECALALPHA blends the vertex colour towards
+   the texel by its alpha and keeps the vertex alpha, 4 MODULATEALPHA multiplies both, 5 DECALMASK and 6 MODULATEMASK
+   pick by the texel's mask bit and keep the vertex alpha, 8 ADD adds the colours and keeps the vertex alpha. Each case
+   draws over grey with SRCALPHA/INVSRCALPHA blending, so the pixel shows the alpha too. 3DMark2000 draws its smoke
+   puffs with DECAL, A4R4G4B4 texels fading in alpha over an opaque vertex colour: with the vertex alpha, each puff
+   drew as an opaque square. The model ignores the mask: those cases use a texel with its mask bit set. */
+static void
+test_3d_texture_map(void)
+{
+    static const float corners[3][2] = { { 8, 8 }, { 40, 8 }, { 8, 40 } };
+    enum { BLUE = 0xf00f, CLEAR_BLUE = 0x000f };                           /* A4R4G4B4 texels: opaque, alpha 0 */
+    enum { RED_CLEAR = 0x00ff0000, RED = 0xffff0000, WHITE = 0xffffffff }; /* vertex colours */
+    static const struct {
+        uint32_t map;
+        uint16_t texel;
+        uint32_t vertex;
+        uint16_t pixel; /* R5G6B5 over grey 8410h */
+    } cases[] = {
+        { 1, BLUE, RED_CLEAR, 0x001f }, { 1, CLEAR_BLUE, RED, 0x8410 }, /* DECAL: Ct, At */
+        { 2, BLUE, WHITE, 0x001f },     { 2, CLEAR_BLUE, RED, 0x8410 }, /* MODULATE: Ct x Cv, At */
+        { 3, BLUE, RED_CLEAR, 0x8410 }, { 3, CLEAR_BLUE, RED, 0xf800 }, /* DECALALPHA: Cv + (Ct - Cv) x At, Av */
+        { 4, BLUE, WHITE, 0x001f },     { 4, BLUE, RED_CLEAR, 0x8410 }, /* MODULATEALPHA: Ct x Cv, At x Av */
+        { 5, BLUE, RED, 0x001f },       { 5, BLUE, RED_CLEAR, 0x8410 }, /* DECALMASK, mask set: Ct, Av */
+        { 6, BLUE, WHITE, 0x001f },     { 6, BLUE, RED_CLEAR, 0x8410 }, /* MODULATEMASK, mask set: Ct x Cv, Av */
+        { 7, BLUE, RED_CLEAR, 0x001f }, { 7, CLEAR_BLUE, RED, 0x8410 }, /* COPY: Ct, At */
+        { 8, BLUE, RED, 0xf81f },       { 8, BLUE, RED_CLEAR, 0x8410 }, /* ADD: Ct + Cv, Av */
+        { 8, CLEAR_BLUE, RED, 0xf81f },
+    };
+
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        nv3_rig_t *r      = nv4_3d_setup(0x54);
+        uint8_t   *system = nv3_rig_system(r);
+        uint8_t   *vram   = nv3_rig_vram(r);
+
+        for (unsigned i = 0; i < 64 * 128; i += 2) {
+            vram[i]     = 0x10; /* R5G6B5 grey */
+            vram[i + 1] = 0x84;
+        }
+        nv3_rig_config_write(r, 0x04, 0x0007, 2);
+        nv4_ramht(r, H_SYSTEM, 0x14880);
+        wr(r, NV4_PRAMIN + 0x14880, 0x0002303d); /* PCI, linear */
+        wr(r, NV4_PRAMIN + 0x14884, 0xffff);
+        wr(r, NV4_PRAMIN + 0x14888, 3);
+        system[0] = cases[c].texel & 0xff;
+        system[1] = cases[c].texel >> 8;
+        nv4_method(r, 1, 0x184, H_SYSTEM);
+        nv4_method(r, 1, 0x304, 0);
+        nv4_method(r, 1, 0x308, 0x000014a1);                /* DMA A, A4R4G4B4, one level, 1x1 */
+        nv4_method(r, 1, 0x310, 0x651001a0 | cases[c].map); /* alpha blend SRCALPHA/INVSRCALPHA */
+        nv4_method(r, 1, 0x314, 0x00100000);
+        for (unsigned v = 0; v < 3; v++) {
+            const uint32_t base = 0x400 + v * 32;
+            nv4_method(r, 1, base, f32(corners[v][0]));
+            nv4_method(r, 1, base + 4, f32(corners[v][1]));
+            nv4_method(r, 1, base + 8, f32(0.5f));
+            nv4_method(r, 1, base + 12, f32(1.0f));
+            nv4_method(r, 1, base + 16, cases[c].vertex);
+        }
+        nv4_method(r, 1, 0x600, 0x210);
+        CHECK(vram16_at(r, 12 * 128 + 12 * 2) == cases[c].pixel, "map %u, texel %04x, vertex %08x: %04x, not %04x",
+              cases[c].map, cases[c].texel, cases[c].vertex, vram16_at(r, 12 * 128 + 12 * 2), cases[c].pixel);
+        nv3_rig_destroy(r);
+    }
+}
+
+/* nouveau's NV04 PGRAPH init never writes PGRAPH_FIFO (400720h): it takes method access as reset leaves it,
+   enabled (NVIDIA's nv4ref.h). With access off at reset its kernel channel's first method waited in CACHE1 for good,
+   126 methods filled the cache, and fbcon logged a GPU lockup. */
+static void
+test_2d_fifo_access_at_reset(void)
+{
+    nv3_rig_t *r = tnt_rig();
+
+    CHECK(rd(r, 0x400720) == 1, "PGRAPH_FIFO at reset %08x", rd(r, 0x400720));
+    nv3_rig_destroy(r);
+}
+
+/* Whether the object on subchannel 1 raised an illegal-method error, with FIFO access off and the method taken; then
+   acknowledges it as a driver does. */
+static int
+nv4_illegal_raised(nv3_rig_t *r)
+{
+    const int raised = rd(r, 0x400100) == tnt->error_intr && rd(r, 0x400108) == 0x40 &&
+                       rd(r, 0x400104) == tnt->error_status && rd(r, 0x400720) == 0 && rd(r, 0x3210) == rd(r, 0x3270);
+    wr(r, 0x400108, rd(r, 0x400108));
+    wr(r, 0x400104, rd(r, 0x400104));
+    wr(r, 0x400100, rd(r, 0x400100));
+    wr(r, 0x400720, 1);
+    return raised;
+}
+
+/* The classes each chip has, from envytools' hardware tests (nv04_pgraph.cc test_invalid_class, pgraph.cc's class
+   lists, pgraph_class_op.cc). The TNT alone has the patchcord operation classes 10h, 11h, 13h and 15h, and 64h-67h,
+   which the TNT2 reuses for images; 67h comes back on the NV10 family. Their methods are NOP, NOTIFY and the notifier
+   DMA; 200h and the next one or two (the former patchcord outputs) raise MISSING_HW (PGRAPH_INTR bit 4) with FIFO
+   access off; any other method is illegal. The NV3 D3D0 class 48h is on every chip but the GeForce2 GTS; NV10's
+   62h, 7Bh and 89h are on neither the TNT nor the TNT2. */
+static void
+test_2d_hw_class_lists(void)
+{
+    enum { SKIP, ABSENT, OP2, OP3 };
+    static const struct {
+        uint8_t id, kind[4]; /* TNT, TNT2, GeForce 256, GeForce2 GTS */
+    } classes[] = {
+        { 0x10, { OP2, ABSENT, ABSENT, ABSENT } }, { 0x11, { OP3, ABSENT, ABSENT, ABSENT } },
+        { 0x13, { OP3, ABSENT, ABSENT, ABSENT } }, { 0x15, { OP2, ABSENT, ABSENT, ABSENT } },
+        { 0x64, { OP2, SKIP, SKIP, SKIP } },       { 0x65, { OP2, SKIP, SKIP, SKIP } },
+        { 0x66, { OP3, SKIP, SKIP, SKIP } },       { 0x67, { OP3, ABSENT, SKIP, SKIP } },
+        { 0x48, { SKIP, SKIP, SKIP, ABSENT } },    { 0x62, { ABSENT, ABSENT, SKIP, SKIP } },
+        { 0x7b, { ABSENT, ABSENT, SKIP, SKIP } },  { 0x89, { ABSENT, ABSENT, SKIP, SKIP } }
+    };
+    const unsigned board = tnt->board == NV3_RIG_TNT ? 0 : tnt->board == NV3_RIG_TNT2 ? 1 : tnt->board == NV3_RIG_GEFORCE256 ? 2 : 3;
+
+    for (unsigned c = 0; c < sizeof(classes) / sizeof(classes[0]); c++) {
+        const unsigned kind = classes[c].kind[board];
+        if (kind == SKIP)
+            continue;
+        nv3_rig_t *r = nv4_2d_setup(4, classes[c].id, 0);
+        if (kind == ABSENT) {
+            nv4_method(r, 1, 0x104, 0);
+            CHECK(nv4_illegal_raised(r), "class %02x: NOTIFY of an absent class, INTR %08x", classes[c].id, rd(r, 0x400100));
+            nv3_rig_destroy(r);
+            continue;
+        }
+        const unsigned missing = kind == OP3 ? 3 : 2;
+        nv4_method(r, 1, 0x180, H_VRAM);
+        CHECK(!rd(r, 0x400100) && rd(r, 0x3210) == rd(r, 0x3270), "class %02x: notifier DMA, INTR %08x PUT %03x GET %03x",
+              classes[c].id, rd(r, 0x400100), rd(r, 0x3210), rd(r, 0x3270));
+        for (unsigned m = 0; m < missing; m++) {
+            nv4_method(r, 1, 0x200 + 4 * m, 0);
+            CHECK(rd(r, 0x400100) == 0x10 && !rd(r, 0x400108) && !rd(r, 0x400720) && rd(r, 0x3210) == rd(r, 0x3270),
+                  "class %02x method %03x: INTR %08x NSOURCE %08x FIFO %08x", classes[c].id, 0x200 + 4 * m,
+                  rd(r, 0x400100), rd(r, 0x400108), rd(r, 0x400720));
+            wr(r, 0x400100, rd(r, 0x400100));
+            wr(r, 0x400720, 1);
+        }
+        nv4_method(r, 1, 0x200 + 4 * missing, 0);
+        CHECK(nv4_illegal_raised(r), "class %02x: method %03x past the missing ones", classes[c].id, 0x200 + 4 * missing);
+        nv4_method(r, 1, 0x184, H_VRAM);
+        CHECK(nv4_illegal_raised(r), "class %02x: method 184h", classes[c].id);
+        nv3_rig_destroy(r);
+    }
+}
+
+/* WAIT_FOR_IDLE (0108h) of the NV10 family's 62h, 7Bh, 88h, 89h, 8Ah and NV15's 9Fh takes any value (envytools'
+   MthdSync, outside the synchronising mode of DEBUG_3 bit 12). The model took only 0, and nothing on 62h or 9Fh: the
+   method stayed in CACHE1. */
+static void
+test_2d_wait_for_idle(void)
+{
+    static const uint8_t classes[] = { 0x62, 0x7b, 0x88, 0x89, 0x8a, 0x9f };
+
+    if (tnt->board < NV3_RIG_GEFORCE256)
+        return; /* NV10 and later */
+    for (unsigned c = 0; c < sizeof(classes) / sizeof(classes[0]); c++) {
+        if (classes[c] == 0x9f && tnt->board < NV3_RIG_GEFORCE2)
+            continue;
+        for (uint32_t value = 0; value < 2; value++) {
+            nv3_rig_t *r = nv4_2d_setup(4, classes[c], 0);
+
+            nv4_method(r, 1, 0x108, value);
+            CHECK(!rd(r, 0x400100) && rd(r, 0x3210) == rd(r, 0x3270), "class %02x, value %u: INTR %08x PUT %03x GET %03x",
+                  classes[c], value, rd(r, 0x400100), rd(r, 0x3210), rd(r, 0x3270));
+            nv3_rig_destroy(r);
+        }
+    }
+}
+
+/* The NV10 family's alternative class IDs (envytools' nv04_pgraph_prep_mthd and nvhw/pgraph_class.c): with DEBUG_3
+   bit 16 set, 85h, 82h, 67h, 87h and 79h are the classes 56h, 62h, 63h, 89h and 7Bh, and a 2D object binds an 82h
+   surface pair where it bound a 62h one. An ID the bit does not select takes no methods, as a class the chip lacks
+   (inferred: envytools gives it no class behaviour, and its method tests send the selected ID). nouveau and NVIDIA's
+   drivers leave the bit clear. Before, the alternative IDs were classes the model lacked, whose methods past NOTIFY
+   stayed in CACHE1. */
+static void
+test_2d_alt_class_ids(void)
+{
+    static const uint8_t pairs[][2] = { { 0x56, 0x85 }, { 0x62, 0x82 }, { 0x63, 0x67 }, { 0x89, 0x87 }, { 0x7b, 0x79 } };
+
+    if (tnt->board < NV3_RIG_GEFORCE256)
+        return; /* NV10 and later */
+    for (unsigned alt = 0; alt < 2; alt++) {
+        for (unsigned p = 0; p < sizeof(pairs) / sizeof(pairs[0]); p++) {
+            for (unsigned which = 0; which < 2; which++) {
+                nv3_rig_t *r = nv4_2d_setup(4, pairs[p][which], 0);
+
+                wr(r, 0x40008c, (alt << 16) | tnt->context_methods | tnt->operation_method);
+                nv4_method(r, 1, 0x180, H_VRAM);
+                if (which == alt)
+                    CHECK(!rd(r, 0x400100) && rd(r, 0x3210) == rd(r, 0x3270),
+                          "bit 16 %u: class %02x takes its notifier DMA, INTR %08x PUT %03x GET %03x", alt,
+                          pairs[p][which], rd(r, 0x400100), rd(r, 0x3210), rd(r, 0x3270));
+                else
+                    CHECK(nv4_illegal_raised(r), "bit 16 %u: class %02x, not selected, raises no error", alt,
+                          pairs[p][which]);
+                nv3_rig_destroy(r);
+            }
+        }
+    }
+    nv3_rig_t *r = nv4_2d_setup(6, 0x0000004a, 0x0e01);
+
+    wr(r, NV4_PRAMIN + 0x14770, 0x82);
+    wr(r, 0x40008c, (1u << 16) | tnt->context_methods | tnt->operation_method);
+    nv4_method(r, 1, 0x198, H_SURFACE);
+    CHECK(!rd(r, 0x400100) && rd(r, 0x3210) == rd(r, 0x3270) && (rd(r, NV4_PRAMIN + 0x147e0) & 0x02000000),
+          "an 82h surface pair: INTR %08x PUT %03x GET %03x word A %08x", rd(r, 0x400100), rd(r, 0x3210), rd(r, 0x3270),
+          rd(r, NV4_PRAMIN + 0x147e0));
+    nv3_rig_destroy(r);
+}
+
+/* A class the chip does not have: envytools' hardware test (nv04_pgraph.cc, test_invalid_class) finds that any method of
+   it but the bind raises an error with NSOURCE ILLEGAL_MTHD and turns PGRAPH's FIFO access off, PGRAPH_INTR bit 20 and
+   NSTATUS bit 26 on the NV10 family, bit 0 and bit 14 before. Linux 2.6.32's nouveau creates class 9Fh (NV15 and later)
+   on the GeForce 256; its handler, as 3.2's, logs the error and turns access back on, and PGRAPH goes on with the next
+   method. Before, the method stayed in CACHE1 for good. */
+static void
+test_2d_absent_class(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(4, 0x0000009f, 0);
+
+    nv4_method(r, 1, 0x19c, H_SURFACE);
+    CHECK(rd(r, 0x400100) == tnt->error_intr && rd(r, 0x400108) == 0x40 && rd(r, 0x400104) == tnt->error_status &&
+              rd(r, 0x400720) == 0,
+          "INTR %08x NSOURCE %08x NSTATUS %08x FIFO %08x", rd(r, 0x400100), rd(r, 0x400108), rd(r, 0x400104),
+          rd(r, 0x400720));
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270), "CACHE1 PUT %03x GET %03x: the method was taken", rd(r, 0x3210),
+          rd(r, 0x3270));
+    wr(r, 0x400100, rd(r, 0x400100));
+    wr(r, 0x400720, 1);
+    nv4_ramht(r, 0x1004, 0x14800);
+    wr(r, NV4_PRAMIN + 0x14800, 0x43);
+    nv4_method(r, 2, 0, 0x1004);
+    nv4_method(r, 2, 0x300, 0x55);
+    CHECK(rd(r, 0x400604) == 0x55 && rd(r, 0x3210) == rd(r, 0x3270), "after the driver's acknowledge: ROP %02x, PUT %03x GET %03x",
+          rd(r, 0x400604), rd(r, 0x3210), rd(r, 0x3270));
+    nv3_rig_destroy(r);
+}
+
+/* nouveau's NV04 EXA (Debian 7) creates NV1's beta class (12h) and sets BETA_1D31 (300h) to 7F800000h; refused, the
+   method stayed in CACHE1 and its X server stopped there. */
+static void
+test_2d_beta1_class(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(4, 0x00000012, 0);
+
+    nv4_method(r, 1, 0x300, 0x7f800000);
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270), "CACHE1 PUT %03x GET %03x: BETA_1D31 waits", rd(r, 0x3210), rd(r, 0x3270));
+    nv3_rig_destroy(r);
+}
+
+/* A bind of an object of the wrong class (envytools' hwtest nv04_pgraph_set_ctx, MthdCtxSurf2D and MthdDmaNotify):
+   PGRAPH takes it as if the class were right, setting the context word's bound bit or the DMA instance. With DEBUG_3
+   bit 23 (DMA_CHECK_ENABLE) set it raises ERROR with NSOURCE DATA_ERROR and NSTATUS BAD_ARGUMENT instead, with FIFO
+   access off and its context cache left alone; the TNT2 has written the object's word to RAMIN first, the TNT and the
+   NV10 family have not. NVIDIA's drivers set the bit (F5DE0830h on the NV10 family, FAD4FF31h on the TNT2). Before,
+   such a bind stayed in CACHE1. Binds a 42h surface as the notifier and the clip, and a 3Dh DMA object as the 2D
+   surface, of a class 5Ch object; the context binds where PGRAPH runs them (TNT2 under DEBUG_3 bit 29). */
+static void
+test_2d_wrong_class_binds(void)
+{
+    static const struct {
+        uint32_t method, handle;
+        unsigned word;
+        uint32_t mask, bound;
+        int      context;
+    } binds[] = {
+        { 0x180, H_SURFACE, 1, 0xffff0000u, 0x14770u << 12, 0 }, /* notifier: instance 1477h */
+        { 0x184, H_SURFACE, 0, 1u << 13, 1u << 13, 1 },          /* clip */
+        { 0x198, H_VRAM, 0, 1u << 25, 1u << 25, 1 }              /* 2D surface */
+    };
+
+    for (unsigned b = 0; b < sizeof(binds) / sizeof(binds[0]); b++)
+        for (unsigned check = 0; check < 2; check++) {
+            const uint32_t runs   = tnt->context_methods;
+            const int      stored = !check || tnt->board == NV3_RIG_TNT2;
+            nv3_rig_t     *r;
+
+            if (binds[b].context && !tnt->context_methods)
+                continue; /* the TNT raises context binds as software methods */
+            r = nv4_2d_setup(1, 0x0001805c, 0x0c00); /* no 2D surface bound yet */
+            wr(r, 0x40008c, (check ? 1u << 23 : 0) | runs);
+            nv4_method(r, 1, binds[b].method, binds[b].handle);
+            CHECK(rd(r, 0x3210) == rd(r, 0x3270), "bind %03x, check %u: CACHE1 PUT %03x GET %03x", binds[b].method,
+                  check, rd(r, 0x3210), rd(r, 0x3270));
+            CHECK((rd(r, NV4_PRAMIN + 0x147e0 + 4 * binds[b].word) & binds[b].mask) == (stored ? binds[b].bound : 0),
+                  "bind %03x, check %u: object word %u %08x", binds[b].method, check, binds[b].word,
+                  rd(r, NV4_PRAMIN + 0x147e0 + 4 * binds[b].word));
+            if (check)
+                CHECK((rd(r, 0x400100) & tnt->error_intr) && (rd(r, 0x400108) & 2) &&
+                          (rd(r, 0x400104) & tnt->error_status >> 1) && !rd(r, 0x400720),
+                      "bind %03x: INTR %08x NSOURCE %08x NSTATUS %08x access %u", binds[b].method, rd(r, 0x400100),
+                      rd(r, 0x400108), rd(r, 0x400104), rd(r, 0x400720));
+            else
+                CHECK(!rd(r, 0x400100), "bind %03x: INTR %08x", binds[b].method, rd(r, 0x400100));
+            nv3_rig_destroy(r);
+        }
+}
+
+/* A method a class lacks raises the illegal-method error: ERROR on the NV10 family, NOTIFY on the TNT's, with NSOURCE
+   ILLEGAL_MTHD and NSTATUS PROTECTION_FAULT, and FIFO access off; the method is taken (envytools' hwtest
+   ClassInvalidTests: every method below 2000h but 0 and those the class's method tests list). The NV1 input slots
+   at 200h raise MISSING_HW instead (MthdMissing). PM_TRIGGER (140h), a method of every NV10-family class, raises the
+   illegal-method error unless DEBUG_3 bit 15 is set (MthdPmTrigger). Celsius's 72Ch-734h, which NVIDIA's NV10 drivers
+   complete as software methods, are no methods of the class either. Before, methods the model lacked stayed in
+   CACHE1, and 72Ch raised NOTIFY. */
+static void
+test_2d_invalid_methods(void)
+{
+    enum { TAKEN, ILLEGAL, MISSING };
+    const int      nv10    = tnt->board >= NV3_RIG_GEFORCE256;
+    const uint32_t celsius = tnt->board == NV3_RIG_GEFORCE2 ? 0x96 : 0x56;
+    const struct {
+        uint32_t object, method, debug_3;
+        int      expect;
+    } cases[] = {
+        { 0x0101805c, 0x308, 0, ILLEGAL },       /* 5Ch: between COLOR and the vertices */
+        { 0x0101805c, 0x200, 0, MISSING },
+        { 0x0101805c, 0x140, 0, ILLEGAL },
+        { 0x0101805c, 0x140, 1u << 15, nv10 ? TAKEN : ILLEGAL },
+        { 0x0101805c, 0x10c, 0, nv10 ? ILLEGAL : MISSING }, /* PATCH: the TNT family's */
+        { 0x00000043, 0x304, 0, ILLEGAL },       /* ROP: 300h alone */
+        { 0x00000043, 0x184, 0, ILLEGAL },
+        { 0x00000042, 0x2fc, 0, MISSING },       /* 2D surface: 200h-2FCh */
+        { celsius, 0x72c, 0, nv10 ? ILLEGAL : TAKEN },
+        { celsius, 0x1638, 0, nv10 ? ILLEGAL : TAKEN },
+    };
+
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        if ((cases[c].object & 0xff) == celsius && !nv10)
+            continue; /* no Celsius */
+        nv3_rig_t *r = nv4_2d_setup(4, cases[c].object, 0);
+        const char *what = cases[c].expect == TAKEN ? "taken" : cases[c].expect == ILLEGAL ? "illegal" : "missing";
+
+        wr(r, 0x40008c, rd(r, 0x40008c) | cases[c].debug_3);
+        /* PFIFO looks the data of methods 180h-1FCh up in RAMHT */
+        nv4_method(r, 1, cases[c].method, (cases[c].method & 0x1f80) == 0x180 ? H_SURFACE : 0);
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270), "%02x:%04x: CACHE1 PUT %03x GET %03x", cases[c].object & 0xff,
+              cases[c].method, rd(r, 0x3210), rd(r, 0x3270));
+        if (cases[c].expect == ILLEGAL) {
+            CHECK(rd(r, 0x400100) == tnt->error_intr && rd(r, 0x400108) == 0x40 &&
+                      (rd(r, 0x400104) & tnt->error_status) && !rd(r, 0x400720),
+                  "%02x:%04x %s: INTR %08x NSOURCE %08x NSTATUS %08x access %u", cases[c].object & 0xff,
+                  cases[c].method, what, rd(r, 0x400100), rd(r, 0x400108), rd(r, 0x400104), rd(r, 0x400720));
+            /* Acknowledging the error bit clears NSOURCE and NSTATUS, so the next error does not add to them. */
+            wr(r, 0x400100, tnt->error_intr);
+            CHECK(!rd(r, 0x400100) && !rd(r, 0x400108) && !rd(r, 0x400104),
+                  "%02x:%04x acknowledged: INTR %08x NSOURCE %08x NSTATUS %08x", cases[c].object & 0xff,
+                  cases[c].method, rd(r, 0x400100), rd(r, 0x400108), rd(r, 0x400104));
+        } else if (cases[c].expect == MISSING)
+            CHECK(rd(r, 0x400100) == 0x10 && !rd(r, 0x400108) && !rd(r, 0x400720),
+                  "%02x:%04x %s: INTR %08x NSOURCE %08x access %u", cases[c].object & 0xff, cases[c].method, what,
+                  rd(r, 0x400100), rd(r, 0x400108), rd(r, 0x400720));
+        else
+            CHECK(!rd(r, 0x400100) && rd(r, 0x400720), "%02x:%04x %s: INTR %08x access %u", cases[c].object & 0xff,
+                  cases[c].method, what, rd(r, 0x400100), rd(r, 0x400720));
+        nv3_rig_destroy(r);
+    }
+}
+
+/* NOTIFY (104h, envytools' hwtest MthdNotify) never waits. A value above 1 is a data error: with DEBUG_3 bit 20 set it
+   raises DATA_ERROR (NSTATUS BAD_ARGUMENT) and leaves the notifier alone; without, the TNT family arms it by bit 0 and
+   the NV10 family by bits 1:0, below 2 alone. A NOTIFY while one is armed raises DOUBLE_NOTIFY (NSTATUS STATE_IN_USE)
+   whatever DEBUG_3 says. Without a notifier DMA object it raises STATE_INVALID (NSTATUS INVALID_STATE) under DEBUG_3
+   bit 28 on the TNT family or 24 on the NV10 family, and arms it all the same. Each error turns FIFO access off; the
+   method is taken. Before, all three stayed in CACHE1. */
+static void
+test_2d_notify_errors(void)
+{
+    enum { NONE, DATA, DOUBLE, STATE };
+    const int      nv10   = tnt->board >= NV3_RIG_GEFORCE256;
+    const uint32_t notify = nv10 ? 0x400718 : 0x400714;
+    const unsigned shift  = nv10 ? 12 : 0;
+    const uint32_t checks[] = { 0, 1u << 20, 0, nv10 ? 1u << 24 : 1u << 28 }; /* DEBUG_3 bits, by error */
+    const struct {
+        uint32_t    dma, data;
+        int         twice, checked, error, armed;
+        const char *what;
+    } cases[] = {
+        { 0x14730000, 2, 0, 1, DATA, 0, "NOTIFY 2, data checks" },
+        { 0x14730000, 2, 0, 0, NONE, !nv10, "NOTIFY 2" }, /* bit 0 clear arms the TNT's; bits 1:0 = 2 not the NV10's */
+        { 0x14730000, 0, 1, 0, DOUBLE, 1, "NOTIFY twice" },
+        { 0, 0, 0, 1, STATE, 1, "NOTIFY with no notifier, state checks" },
+        { 0, 0, 0, 0, NONE, 1, "NOTIFY with no notifier" },
+    };
+    static const uint32_t nsource[] = { 0, 0x2, 0x1000, 0x800 };
+    static const uint32_t nstatus[] = { 0, 0x2000, 0x800, 0x1000 };
+
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        nv3_rig_t *r     = nv4_2d_setup(4, 0x0101805c, cases[c].dma);
+        const int  error = cases[c].error;
+
+        if (cases[c].checked)
+            wr(r, 0x40008c, rd(r, 0x40008c) | checks[error]);
+        if (cases[c].twice)
+            nv4_method(r, 1, 0x104, cases[c].data);
+        nv4_method(r, 1, 0x104, cases[c].data);
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270), "%s: CACHE1 PUT %03x GET %03x", cases[c].what, rd(r, 0x3210),
+              rd(r, 0x3270));
+        if (error == NONE)
+            CHECK(!rd(r, 0x400100) && rd(r, 0x400720), "%s: INTR %08x access %u", cases[c].what, rd(r, 0x400100),
+                  rd(r, 0x400720));
+        else
+            CHECK(rd(r, 0x400100) == tnt->error_intr && rd(r, 0x400108) == nsource[error] &&
+                      rd(r, 0x400104) == nstatus[error] << shift && !rd(r, 0x400720),
+                  "%s: INTR %08x NSOURCE %08x NSTATUS %08x access %u", cases[c].what, rd(r, 0x400100),
+                  rd(r, 0x400108), rd(r, 0x400104), rd(r, 0x400720));
+        CHECK(((rd(r, notify) >> 16) & 1) == (uint32_t) cases[c].armed, "%s: NOTIFY %08x", cases[c].what,
+              rd(r, notify));
+        nv3_rig_destroy(r);
+    }
+}
+
+/* A notifier armed without a notifier DMA object (NOTIFY with DEBUG_3's state check clear) completes at the next
+   method like any other: the notifier is disarmed and WRITE_AND_AWAKEN raises NOTIFY with NSOURCE NOTIFICATION, but
+   no record is written, as there is nowhere to write it. envytools leaves a completion with no object untested; this
+   is the model's choice. Before, the next method stayed in CACHE1. */
+static void
+test_2d_notify_without_object(void)
+{
+    const uint32_t notify = tnt->board >= NV3_RIG_GEFORCE256 ? 0x400718 : 0x400714;
+    nv3_rig_t     *r      = nv4_2d_setup(4, 0x0101805c, 0);
+
+    nv4_method(r, 1, 0x104, 1);
+    nv4_method(r, 1, 0x100, 0);
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270), "CACHE1 PUT %03x GET %03x", rd(r, 0x3210), rd(r, 0x3270));
+    CHECK(rd(r, 0x400100) == 1 && rd(r, 0x400108) == 1, "INTR %08x NSOURCE %08x", rd(r, 0x400100), rd(r, 0x400108));
+    CHECK(!(rd(r, notify) & 0x10000), "NOTIFY %08x", rd(r, notify));
+    nv3_rig_destroy(r);
+}
+
+/* A fresh object of class `cls`, its second word `word1`, on subchannel 1, DEBUG_3 `checks` added; `method` sent with
+   `data` and taken. */
+static nv3_rig_t *
+ctx_object_method(uint32_t cls, uint32_t word1, uint32_t checks, uint32_t method, uint32_t data)
+{
+    nv3_rig_t *r = nv4_2d_setup(4, cls, word1);
+
+    wr(r, 0x40008c, rd(r, 0x40008c) | checks);
+    nv4_method(r, 1, method, data);
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270), "%02x:%03x %08x: CACHE1 PUT %03x GET %03x", cls, method, data,
+          rd(r, 0x3210), rd(r, 0x3270));
+    return r;
+}
+
+/* The chroma and pattern objects' methods never wait (envytools' MthdCtxFormat, MthdBitmapFormat, MthdPatternShape,
+   MthdPatternSelect, MthdPatternBitmap, MthdChroma and nv04_pgraph_expand_nv01_ctx_color). A value a method does not
+   take is a data error, DATA_ERROR under DEBUG_3 bit 20, and is taken all the same: FORMAT (300h) stores the format
+   its low two bits select, 0 the invalid one, and sets its valid bit (17 on 57h, 20 on 44h) unless it raised; the
+   bitmap format (304h) stores nothing then. The NV1 classes 17h and 18h select X16A8Y8 with 1, and widen their colours
+   by the object's format; with none a colour is a state error (STATE_INVALID under DEBUG_3 bit 28, 24 on the NV10
+   family) and stays as it is. A pattern bitmap reverses each byte's bits for bitmap format 1 alone. Before, a value
+   the model did not take stayed in CACHE1, and class 17h took no methods at all. */
+static void
+test_2d_context_object_formats(void)
+{
+    const int      nv10  = tnt->board >= NV3_RIG_GEFORCE256;
+    const uint32_t valid = nv10 ? 0x400714 : 0x400710;
+    const uint32_t state = nv10 ? 1u << 24 : 1u << 28;
+    const uint32_t data  = 1u << 20;
+    const struct {
+        uint32_t    cls, word1, checks, method, data;
+        uint32_t    nsource, mask, word, valid_bit;
+        int         valid_set;
+        const char *what;
+    } cases[] = {
+        { 0x44, 0, data, 0x300, 0, 2, 0x3f00, 0, 1u << 20, 0, "44h FORMAT 0" },
+        { 0x44, 0, 0, 0x300, 5, 0, 0x3f00, 0x0b00, 1u << 20, 1, "44h FORMAT 5" },
+        { 0x18, 0, 0, 0x300, 1, 0, 0x3f00, 0x0200, 0, 0, "18h FORMAT 1" },
+        { 0x57, 0, data, 0x300, 7, 2, 0x3f00, 0x0d00, 1u << 17, 0, "57h FORMAT 7" },
+        { 0x17, 0, 0, 0x300, 1, 0, 0x3f00, 0x0200, 0, 0, "17h FORMAT 1" },
+        { 0x44, 0, data, 0x304, 3, 2, 3, 0, 1u << 21, 0, "44h bitmap format 3" },
+        { 0x44, 0, 0, 0x304, 3, 0, 3, 3, 1u << 21, 1, "44h bitmap format 3, no checks" },
+        { 0x44, 0, data, 0x30c, 3, 2, 0, 0, 1u << 22, 0, "44h select 3" },
+        { 0x17, 0, state, 0x304, 0x1234, 0x800, 0, 0, 1u << 16, 0, "17h chroma, no format" },
+        { 0x18, 0, state, 0x318, 0x01, 0x800, 0, 0, 1u << 26, 1, "18h bitmap, no bitmap format" },
+        { 0x44, 0, 0, 0x318, 0x01, 0, 0, 0, 0, 0, "44h bitmap, no bitmap format" },
+    };
+
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        nv3_rig_t *r = ctx_object_method(cases[c].cls, cases[c].word1, cases[c].checks, cases[c].method, cases[c].data);
+
+        CHECK(rd(r, 0x400108) == cases[c].nsource && (rd(r, 0x400720) == !cases[c].nsource),
+              "%s: NSOURCE %08x access %u", cases[c].what, rd(r, 0x400108), rd(r, 0x400720));
+        CHECK((rd(r, NV4_PRAMIN + 0x147e4) & cases[c].mask) == cases[c].word, "%s: word 1 %08x", cases[c].what,
+              rd(r, NV4_PRAMIN + 0x147e4));
+        if (cases[c].valid_bit)
+            CHECK(!!(rd(r, valid) & cases[c].valid_bit) == cases[c].valid_set, "%s: valid %08x", cases[c].what,
+                  rd(r, valid));
+        nv3_rig_destroy(r);
+    }
+
+    /* the NV1 classes' colours, widened by the object's format */
+    nv3_rig_t *r = ctx_object_method(0x17, 0x0200, 0, 0x304, 0x1234); /* X16A8Y8 */
+    CHECK(rd(r, 0x400814) == 0x12343434 && (rd(r, valid) & 1u << 16) && (rd(r, 0x400830) >> 24) == 2,
+          "17h chroma X16A8Y8: %08x valid %08x formats %08x", rd(r, 0x400814), rd(r, valid), rd(r, 0x400830));
+    nv3_rig_destroy(r);
+    r = ctx_object_method(0x18, 0x0800, 0, 0x314, 0x8000 | 31 << 10 | 1 << 5 | 2); /* X16A1R5G5B5 */
+    CHECK(rd(r, 0x400804) == 0xfff80810 && (rd(r, valid) & 1u << 25) && ((rd(r, 0x400830) >> 16) & 0xff) == 8,
+          "18h colour 1 X16A1R5G5B5: %08x valid %08x formats %08x", rd(r, 0x400804), rd(r, valid), rd(r, 0x400830));
+    nv3_rig_destroy(r);
+    r = ctx_object_method(0x44, 1, 0, 0x318, 0x01); /* CGA6: each byte's bits reversed */
+    CHECK(rd(r, 0x400808) == 0x80, "44h bitmap, CGA6 order: %08x", rd(r, 0x400808));
+    nv3_rig_destroy(r);
+}
+
+/* The drawing classes' format methods never wait either (envytools' MthdSolidFormat, MthdBitmapFormat, MthdIfcFormat,
+   MthdIndexFormat and MthdSifmFormat). A value outside the class's range is a data error, and its low bits select the
+   format all the same: four on the solid and GDI classes, three on the images, three on the TNT's scaled images and four
+   on the GeForce's, a code without a format giving the invalid one. 4Bh keeps NV1's table (1 X24Y8, 4 X16Y16), and on
+   the TNT2 4Ah's FORMAT also writes the low byte of the context formats. Before, a value the model did not take stayed
+   in CACHE1, and 4Bh's 1 gave X16R5G6B5. */
+static void
+test_2d_format_methods(void)
+{
+    enum { TNT = 1, TNT2 = 2, NV10 = 0xc, ALL = 0xf };
+    const unsigned board = 1u << (tnt->board - NV3_RIG_TNT);
+    const uint32_t data  = 1u << 20;
+    const struct {
+        uint32_t    cls, word1, checks, method, data;
+        uint32_t    nsource, mask, word;
+        unsigned    boards;
+        const char *what;
+    } cases[] = {
+        { 0x4a, 0, 0, 0x300, 1, 0, 0x3f00, 0x0c00, ALL, "4Ah FORMAT 1" },
+        { 0x4a, 0, data, 0x300, 4, 2, 0x3f00, 0, ALL, "4Ah FORMAT 4" },
+        { 0x4b, 0, 0, 0x300, 1, 0, 0x3f00, 0x0300, ALL, "4Bh FORMAT 1" },
+        { 0x4b, 0, data, 0x300, 4, 2, 0x3f00, 0x1100, ALL, "4Bh FORMAT 4" },
+        { 0x5c, 0, data, 0x300, 0x13, 2, 0x3f00, 0x0e00, ALL, "5Ch FORMAT 13h" },
+        { 0x4a, 2, data, 0x304, 0, 2, 3, 2, ALL, "4Ah bitmap format 0" },
+        { 0x4a, 2, 0, 0x304, 5, 0, 3, 1, ALL, "4Ah bitmap format 5, no checks" },
+        { 0x61, 0, data, 0x300, 6, 2, 0x3f00, 0, ALL, "61h FORMAT 6" },
+        { 0x61, 0, data, 0x300, 0xd, 2, 0x3f00, 0x0e00, ALL, "61h FORMAT 0Dh" },
+        { 0x60, 0, 0, 0x3e8, 1, 0, 0x3f00, 0x0a00, ALL, "60h FORMAT 1" },
+        { 0x60, 0, data, 0x3ec, 3, 2, 0, 0, ALL, "60h index format 3" },
+        { 0x7b, 0, 0, 0x300, 5, 0, 0x3f00, 0x0e00, NV10, "7Bh FORMAT 5" },
+        { 0x77, 0, data, 0x300, 8, 2, 0x3f00, 0, TNT | TNT2, "77h FORMAT 8, TNT" },
+        { 0x77, 0, data, 0x300, 8, 2, 0x3f00, 0x0100, NV10, "77h FORMAT 8, GeForce" },
+        { 0x89, 0, 0, 0x300, 9, 0, 0x3f00, 0x1500, NV10, "89h FORMAT 9" },
+        { 0x89, 0, data, 0x300, 0xa, 2, 0x3f00, 0, NV10, "89h FORMAT 0Ah" },
+    };
+
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        if (!(cases[c].boards & board))
+            continue;
+        nv3_rig_t *r = ctx_object_method(cases[c].cls, cases[c].word1, cases[c].checks, cases[c].method, cases[c].data);
+
+        CHECK(rd(r, 0x400108) == cases[c].nsource && (rd(r, 0x400720) == !cases[c].nsource),
+              "%s: NSOURCE %08x access %u", cases[c].what, rd(r, 0x400108), rd(r, 0x400720));
+        CHECK((rd(r, NV4_PRAMIN + 0x147e4) & cases[c].mask) == cases[c].word, "%s: word 1 %08x", cases[c].what,
+              rd(r, NV4_PRAMIN + 0x147e4));
+        nv3_rig_destroy(r);
+    }
+
+    nv3_rig_t *r = ctx_object_method(0x4a, 0, 0, 0x300, 1);
+    CHECK((rd(r, 0x400830) & 0xff) == (board == TNT2 ? 0x0c : 0), "4Ah FORMAT 1: formats %08x", rd(r, 0x400830));
+    nv3_rig_destroy(r);
+}
+
+/* A draw an object sends before it has a destination surface bound and set up, a format or a bitmap format is taken and
+   draws nothing: envytools leaves such draws untested ("XXX test me"), and NVIDIA's drivers set the state first.
+   Before, each stayed in CACHE1. */
+static void
+test_2d_draws_without_state(void)
+{
+    const int nv10 = tnt->board >= NV3_RIG_GEFORCE256;
+    const struct {
+        uint32_t    word0, word1;
+        uint32_t    methods[4][2];
+        const char *what;
+    } cases[] = {
+        { 0x0001805e, 0x0c00, { { 0x304, 0xf800 }, { 0x400, 0 }, { 0x404, 0x00010001 } }, "5Eh, no surface" },
+        { 0x0101805e, 0, { { 0x304, 0xf800 }, { 0x400, 0 }, { 0x404, 0x00010001 } }, "5Eh, no format" },
+        { 0x0101805c, 0, { { 0x304, 0xf800 }, { 0x400, 0 }, { 0x404, 0x00000004 } }, "5Ch, no format" },
+        { 0x0001804a, 0x0c01, { { 0x3fc, 0xf800 }, { 0x400, 0 }, { 0x404, 0x00010001 } }, "4Ah, no surface" },
+        { 0x0101804a, 0x0c00, { { 0x7f4, 0 }, { 0x7f8, 0x00010020 }, { 0x7fc, 0 }, { 0x800, 0xffffffff } },
+          "4Ah, no bitmap format" },
+        { 0x00018061, 0x0a00, { { 0x304, 0 }, { 0x308, 0x00010001 }, { 0x30c, 0x00010001 }, { 0x400, 0xf800 } },
+          "61h, no surface" },
+        { 0x00018060, 0x0a00, { { 0x3f4, 0 }, { 0x3f8, 0x00010001 }, { 0x3fc, 0x00010001 }, { 0x400, 0 } },
+          "60h, no surface" },
+        { 0x00018076, 0x0a00, { { 0x400, 0xf800 } }, "76h, no surface" },
+        { 0x0001805f, 0, { { 0x300, 0 }, { 0x304, 0x00010001 }, { 0x308, 0x00010001 } }, "5Fh, no surfaces" },
+        { 0x00018077, 0x0a00, { { 0x40c, 0 } }, "77h, no surface" },
+        { 0x0001807b, 0x0a00, { { 0x400, 0xf800 }, { 0x404, 0xf800 } }, "7Bh, no surface" },
+    };
+
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        if ((cases[c].word0 & 0xff) == 0x7b && !nv10)
+            continue;
+        nv3_rig_t *r = nv4_2d_setup(4, cases[c].word0, cases[c].word1);
+
+        for (unsigned m = 0; m < 4 && cases[c].methods[m][0]; m++)
+            nv4_method(r, 1, cases[c].methods[m][0], cases[c].methods[m][1]);
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && !rd(r, 0x400100), "%s: CACHE1 PUT %03x GET %03x, INTR %08x",
+              cases[c].what, rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400100));
+        CHECK(!vram16_at(r, 0) && !vram16_at(r, SURFACE_PITCH + 2), "%s: pixels %04x %04x", cases[c].what,
+              vram16_at(r, 0), vram16_at(r, SURFACE_PITCH + 2));
+        nv3_rig_destroy(r);
+    }
+}
+
+/* The surface objects' methods never wait (envytools' MthdDmaSurf, MthdSurf2DFormat, MthdSurf2DPitch, MthdSurfFormat,
+   MthdSurfPitch, MthdSurfOffset, MthdSurfSwzFormat and MthdSurf3DFormat). A value a method does not take is a data
+   error and is taken all the same, masked: FORMAT stores the format its low bits select, 0 for none; PITCH both halves
+   and VALID1 bit 2, with their CTX_VALID bits only when it did not raise; an offset its aligned bits and VALID1 bit 3.
+   A DMA object of the wrong class is a data error under DEBUG_3 bit 23 and leaves its CTX_VALID bit clear; a misaligned
+   base is a protection error (NSOURCE 4; NSTATUS 4000h, 1000000h on the NV10 family), and its base and limit are
+   taken. NV15's 9Eh takes 52h's methods, and its FORMAT selects no format. Before, each stayed in CACHE1. */
+static void
+test_2d_surface_methods(void)
+{
+    const int      nv10  = tnt->board >= NV3_RIG_GEFORCE256;
+    const uint32_t valid = nv10 ? 0x400714 : 0x400710;
+    const uint32_t data  = 1u << 20;
+    const struct {
+        uint32_t    cls, method, value;
+        uint32_t    reg, mask, expected;
+        int         geforce2_only;
+        const char *what;
+    } cases[] = {
+        { 0x42, 0x300, 0, 0x400724, 0xff, 0, 0, "42h FORMAT 0" },
+        { 0x42, 0x300, 0x1c, 0x400724, 0xff, 0, 0, "42h FORMAT 1Ch" },
+        { 0x42, 0x304, 0x00010001, 0x400674, 0xffff, 0, 0, "42h PITCH 00010001h" },
+        { 0x42, 0x308, 0x11, 0x400644, 0xffffffff, 0x10, 0, "42h source offset 11h" },
+        { 0x52, 0x300, 0x00000001, 0x400724, 0xf00000, 0x100000, 0, "52h FORMAT 1, no sizes" },
+        { 0x52, 0x304, 0x21, 0x400654, 0xffffffff, 0x20, 0, "52h offset 21h" },
+        { 0x53, 0x300, 0x00000111, 0x400724, 0xf00, 0x200, 0, "53h FORMAT 111h" },
+        { 0x53, 0x308, 0x00400041, 0x400678, 0xffff, 0x40, 0, "53h PITCH 00400041h" },
+        { 0x58, 0x300, 5, 0x400724, 0xf, 0, 0, "58h FORMAT 5" },
+        { 0x58, 0x308, 0, 0x400670, 0xffff, 0, 0, "58h PITCH 0" },
+        { 0x58, 0x30c, 8, 0x400640, 0xffffffff, 0, 0, "58h offset 8" },
+        { 0x9e, 0x300, 0x0b0b0001, 0x4006a0, 0xffffffff, 0x0b0b0000, 1, "9Eh FORMAT 0B0B0001h" },
+    };
+
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        if (cases[c].geforce2_only && tnt->board != NV3_RIG_GEFORCE2)
+            continue;
+        nv3_rig_t *r = ctx_object_method(cases[c].cls, 0, data, cases[c].method, cases[c].value);
+
+        CHECK(rd(r, 0x400108) == (cases[c].geforce2_only ? 0u : 2u), "%s: NSOURCE %08x", cases[c].what,
+              rd(r, 0x400108));
+        CHECK((rd(r, cases[c].reg) & cases[c].mask) == cases[c].expected, "%s: %06x %08x", cases[c].what,
+              cases[c].reg & 0xffffff, rd(r, cases[c].reg));
+        nv3_rig_destroy(r);
+    }
+
+    // a pitch the pair takes: both pitches, VALID1 bit 2 and their CTX_VALID bits
+    nv3_rig_t *r = ctx_object_method(0x42, 0, data, 0x304, 0x01000040);
+    CHECK(rd(r, 0x400670) == 0x100 && rd(r, 0x400674) == 0x40 && (rd(r, valid) & 0x300) == 0x300 &&
+              (rd(r, 0x400508) & 4),
+          "42h PITCH: %08x %08x valid %08x VALID1 %08x", rd(r, 0x400670), rd(r, 0x400674), rd(r, valid),
+          rd(r, 0x400508));
+    nv3_rig_destroy(r);
+    // one it does not: the CTX_VALID bits clear
+    r = ctx_object_method(0x42, 0, data, 0x304, 0x01000041);
+    CHECK(!(rd(r, valid) & 0x300), "42h PITCH 01000041h: valid %08x", rd(r, valid));
+    nv3_rig_destroy(r);
+
+    // a DMA object of the wrong class, 42h, under DMA_CHECK
+    r = ctx_object_method(0x42, 0, 1u << 23, 0x188, H_SURFACE);
+    CHECK(rd(r, 0x400108) == 2 && !(rd(r, valid) & 1), "42h wrong DMA class: NSOURCE %08x valid %08x",
+          rd(r, 0x400108), rd(r, valid));
+    nv3_rig_destroy(r);
+
+    // a DMA object whose base is 24 bytes off: PGRAPH keeps its bits 4 and up
+    r = nv4_2d_setup(4, 0x42, 0);
+    nv4_ramht(r, 0x1010, 0x14800);
+    wr(r, NV4_PRAMIN + 0x14800, 0x0180303d);
+    wr(r, NV4_PRAMIN + 0x14804, 0xffff);
+    wr(r, NV4_PRAMIN + 0x14808, 3);
+    nv4_method(r, 1, 0x188, 0x1010);
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270), "misaligned DMA: CACHE1 PUT %03x GET %03x", rd(r, 0x3210), rd(r, 0x3270));
+    CHECK(rd(r, 0x400108) == 4 && rd(r, 0x400104) == (nv10 ? 0x1000000u : 0x4000u) && rd(r, 0x400658) == 0x10 &&
+              rd(r, 0x400684) == 0xffff,
+          "misaligned DMA: NSOURCE %08x NSTATUS %08x base %08x limit %08x", rd(r, 0x400108), rd(r, 0x400104),
+          rd(r, 0x400658), rd(r, 0x400684));
+    nv3_rig_destroy(r);
+}
+
+/* OPERATION (envytools' MthdOperation) takes 0-5 and the color conversion (MthdDither) 0-2; another value is a data
+   error, and PGRAPH takes it all the same: OPERATION's bits 2:0 into word A bits 17:15, the conversion's bits 1:0 as 1-3
+   (3 for 3 too) into bits 21:20. The TNT has neither method, the TNT2 no conversion. Before, such a value stayed in
+   CACHE1. */
+static void
+test_2d_operation_values(void)
+{
+    const uint32_t data = 1u << 20;
+    const struct {
+        uint32_t    cls, checks, method, value;
+        uint32_t    nsource, mask, word;
+        int         first_board;
+        const char *what;
+    } cases[] = {
+        { 0x5f, data, 0x2fc, 6, 2, 7u << 15, 6u << 15, NV3_RIG_TNT2, "5Fh OPERATION 6" },
+        { 0x5f, 0, 0x2fc, 9, 0, 7u << 15, 1u << 15, NV3_RIG_TNT2, "5Fh OPERATION 9" },
+        { 0x64, data, 0x3e0, 3, 2, 3u << 20, 3u << 20, NV3_RIG_GEFORCE256, "64h conversion 3" },
+        { 0x64, 0, 0x3e0, 4, 0, 3u << 20, 1u << 20, NV3_RIG_GEFORCE256, "64h conversion 4" },
+    };
+
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        if (tnt->board < cases[c].first_board)
+            continue;
+        nv3_rig_t *r = ctx_object_method(cases[c].cls, 0, cases[c].checks, cases[c].method, cases[c].value);
+
+        CHECK(rd(r, 0x400108) == cases[c].nsource, "%s: NSOURCE %08x", cases[c].what, rd(r, 0x400108));
+        CHECK((rd(r, NV4_PRAMIN + 0x147e0) & cases[c].mask) == cases[c].word, "%s: word A %08x", cases[c].what,
+              rd(r, NV4_PRAMIN + 0x147e0));
+        nv3_rig_destroy(r);
+    }
+}
+
+/* The DVD subpicture's methods never wait (envytools' pgraph_class_sifm.cc). A value a method does not take is a data
+   error under DEBUG_3 bit 20, taken all the same: an odd output x or width, an output format other than 1-2 or a pitch
+   off 32 bytes, an output offset off 32 bytes, an odd or empty size, an input format other than 1-2 or an overlay
+   format other than 1-3. A draw (33Ch) without the output surface bound is taken and draws nothing. Before, the draw
+   stayed in CACHE1 and the other methods raised nothing. */
+static void
+test_2d_dvd_methods(void)
+{
+    const uint32_t data = 1u << 20;
+    const struct {
+        uint32_t    method, value, nsource;
+        const char *what;
+    } cases[] = {
+        { 0x300, 0x00000001, 2, "output point x 1" },
+        { 0x304, 0x00080001, 2, "output size 1x8" },
+        { 0x308, 0x00000020, 2, "output format 0" },
+        { 0x308, 0x00010010, 2, "output pitch 10h" },
+        { 0x30c, 0x00000010, 2, "output offset 10h" },
+        { 0x318, 0x00040003, 2, "input size 3x4" },
+        { 0x31c, 0x00030020, 2, "input format 3" },
+        { 0x334, 0x00040020, 2, "overlay format 4" },
+        { 0x33c, 0, 0, "draw without a surface" },
+    };
+
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        nv3_rig_t *r = ctx_object_method(0x38, 0, data, cases[c].method, cases[c].value);
+
+        CHECK(rd(r, 0x400108) == cases[c].nsource && !(rd(r, 0x400100) & ~tnt->error_intr), "%s: NSOURCE %08x, INTR %08x",
+              cases[c].what, rd(r, 0x400108), rd(r, 0x400100));
+        nv3_rig_destroy(r);
+    }
+}
+
+#define H_BOUND 0x1010u
+
+/* From the TNT2 on, NV3's GDI 4Bh binds NV1's pattern 18h at 184h, the ROP 43h at 188h, the beta 12h at 18Ch and NV3's
+   destination surface 58h at 190h, and takes OPERATION 0-2 at 2FCh (envytools' GdiNv3: MthdCtxPattern, MthdCtxRop,
+   MthdCtxBeta, MthdCtxSurf and MthdOperation, the old forms). A bind sets its bit of word A, 27, 28, 29 or 25; an
+   object of another class is a data error under DEBUG_3 bit 23. OPERATION 3 and above is a data error under bit 20,
+   stored all the same. Before, each of them stayed in CACHE1. */
+static void
+test_2d_nv3_gdi_binds(void)
+{
+    const uint32_t data = 1u << 20, dma = 1u << 23;
+    const struct {
+        uint32_t    method, bound_class, value, nsource, mask, expected;
+        const char *what;
+    } cases[] = {
+        { 0x184, 0x18, H_BOUND, 0, 1u << 27, 1u << 27, "pattern 18h" },
+        { 0x184, 0x44, H_BOUND, 2, 1u << 27, 0, "pattern 44h" },
+        { 0x188, 0x43, H_BOUND, 0, 1u << 28, 1u << 28, "ROP 43h" },
+        { 0x18c, 0x12, H_BOUND, 0, 1u << 29, 1u << 29, "beta 12h" },
+        { 0x190, 0x58, H_BOUND, 0, 1u << 25, 1u << 25, "destination 58h" },
+        { 0x190, 0x59, H_BOUND, 2, 1u << 25, 0, "destination 59h" },
+        { 0x2fc, 0, 2, 0, 7u << 15, 2u << 15, "OPERATION 2" },
+        { 0x2fc, 0, 3, 2, 7u << 15, 3u << 15, "OPERATION 3" },
+    };
+
+    if (tnt->board < NV3_RIG_TNT2)
+        return; /* the TNT's 4Bh has no binds */
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        nv3_rig_t *r = nv4_2d_setup(4, 0x4b, 0);
+
+        nv4_ramht(r, H_BOUND, 0x14940);
+        wr(r, NV4_PRAMIN + 0x14940, cases[c].bound_class);
+        wr(r, 0x40008c, rd(r, 0x40008c) | data | dma);
+        nv4_method(r, 1, cases[c].method, cases[c].value);
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400108) == cases[c].nsource &&
+                  !(rd(r, 0x400100) & ~tnt->error_intr),
+              "%s: CACHE1 PUT %03x GET %03x, NSOURCE %08x, INTR %08x", cases[c].what, rd(r, 0x3210), rd(r, 0x3270),
+              rd(r, 0x400108), rd(r, 0x400100));
+        if (!cases[c].nsource || cases[c].method == 0x2fc)
+            CHECK((rd(r, NV4_PRAMIN + 0x147e0) & cases[c].mask) == cases[c].expected, "%s: word A %08x", cases[c].what,
+                  rd(r, NV4_PRAMIN + 0x147e0));
+        nv3_rig_destroy(r);
+    }
+}
+
+/* NV1's line (1Ch), triangle (1Dh) and rectangle (1Eh), on every NV4- and NV10-family chip (envytools' pgraph.cc):
+   NV4's shape methods, NV1's binds from the TNT2 on (184h clip, 188h pattern 18h, 18Ch ROP, 190h beta, 194h
+   destination surface 58h), OPERATION 0-2 and NV1's FORMAT 1-4, 4 X16Y16 (envytools' Line, Tri and Rect with is_new
+   false). Before, every method past NOTIFY stayed in CACHE1. */
+static void
+test_2d_nv1_solid_classes(void)
+{
+    const struct {
+        uint32_t    cls, method[3], data[3];
+        uint32_t    pixel;
+        const char *what;
+    } draws[] = {
+        { 0x1c, { 0x400, 0x404, 0 }, { 0x00010000, 0x00010004, 0 }, SURFACE_PITCH + 6, "1Ch line" },
+        { 0x1d, { 0x310, 0x314, 0x318 }, { 0, 0x00000004, 0x00040000 }, SURFACE_PITCH + 2, "1Dh triangle" },
+        { 0x1e, { 0x400, 0x404, 0 }, { 0x00010002, 0x00010001, 0 }, SURFACE_PITCH + 4, "1Eh rectangle" },
+    };
+    const uint32_t data = 1u << 20, dma = 1u << 23;
+    const struct {
+        uint32_t    method, bound_class, value, nsource, word, mask, expected;
+        const char *what;
+    } values[] = {
+        { 0x188, 0x18, H_BOUND, 0, 0, 1u << 27, 1u << 27, "pattern 18h" },
+        { 0x188, 0x44, H_BOUND, 2, 0, 0, 0, "pattern 44h" },
+        { 0x194, 0x58, H_BOUND, 0, 0, 1u << 25, 1u << 25, "destination 58h" },
+        { 0x194, 0x42, H_BOUND, 2, 0, 0, 0, "destination 42h" },
+        { 0x2fc, 0, 3, 2, 0, 7u << 15, 3u << 15, "OPERATION 3" },
+        { 0x300, 0, 4, 0, 1, 0x3f00, 0x1100, "FORMAT 4" },
+        { 0x300, 0, 5, 2, 1, 0, 0, "FORMAT 5" },
+    };
+
+    for (unsigned c = 0; c < sizeof(draws) / sizeof(draws[0]); c++) {
+        nv3_rig_t *r = nv4_2d_setup(4, 0x01018000 | draws[c].cls, 0x0c00);
+
+        nv4_method(r, 1, 0x304, 0xf800);
+        for (unsigned m = 0; m < 3 && draws[c].method[m]; m++)
+            nv4_method(r, 1, draws[c].method[m], draws[c].data[m]);
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && vram16_at(r, draws[c].pixel) == 0xf800 && !vram16_at(r, 0x40),
+              "%s: CACHE1 PUT %03x GET %03x, pixel %04x", draws[c].what, rd(r, 0x3210), rd(r, 0x3270),
+              vram16_at(r, draws[c].pixel));
+        nv3_rig_destroy(r);
+    }
+    if (tnt->board < NV3_RIG_TNT2)
+        return; /* the TNT's have no binds */
+    for (unsigned c = 0; c < sizeof(values) / sizeof(values[0]); c++) {
+        nv3_rig_t *r = nv4_2d_setup(4, 0x1c, 0);
+
+        nv4_ramht(r, H_BOUND, 0x14940);
+        wr(r, NV4_PRAMIN + 0x14940, values[c].bound_class);
+        wr(r, 0x40008c, rd(r, 0x40008c) | data | dma);
+        nv4_method(r, 1, values[c].method, values[c].value);
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400108) == values[c].nsource &&
+                  (rd(r, NV4_PRAMIN + 0x147e0 + 4 * values[c].word) & values[c].mask) == values[c].expected,
+              "%s: CACHE1 PUT %03x GET %03x, NSOURCE %08x, word %u %08x", values[c].what, rd(r, 0x3210),
+              rd(r, 0x3270), rd(r, 0x400108), values[c].word, rd(r, NV4_PRAMIN + 0x147e0 + 4 * values[c].word));
+        nv3_rig_destroy(r);
+    }
+}
+
+/* NV1's blit (1Fh), on every NV4- and NV10-family chip (envytools' pgraph.cc): the 5Fh methods, NV1's binds from the
+   TNT2 on (184h chroma 57h, 17h on the NV10 family; 188h clip; 18Ch pattern 18h; 190h ROP; 194h beta; 198h source
+   surface 59h; 19Ch destination surface 58h) and OPERATION 0-2 (envytools' Blit with is_new false). Before, every
+   method past NOTIFY stayed in CACHE1. */
+static void
+test_2d_nv1_blit(void)
+{
+    nv3_rig_t *r    = nv4_2d_setup(6, 0x0101801f, 0);
+    uint8_t   *vram = nv3_rig_vram(r);
+
+    for (unsigned i = 0; i < 8; i++)
+        vram[i] = (uint8_t) (0x11 * (i + 1));
+    nv4_method(r, 1, 0x300, 0x00000000);
+    nv4_method(r, 1, 0x304, 0x00020004);
+    nv4_method(r, 1, 0x308, 0x00010002);
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270) && vram32(r, 2 * SURFACE_PITCH + 16) == 0x44332211 &&
+              vram32(r, 2 * SURFACE_PITCH + 20) == 0x88776655 && !vram32(r, 2 * SURFACE_PITCH + 24),
+          "CACHE1 PUT %03x GET %03x, copied %08x %08x %08x", rd(r, 0x3210), rd(r, 0x3270),
+          vram32(r, 2 * SURFACE_PITCH + 16), vram32(r, 2 * SURFACE_PITCH + 20), vram32(r, 2 * SURFACE_PITCH + 24));
+    nv3_rig_destroy(r);
+    if (tnt->board < NV3_RIG_TNT2)
+        return; /* the TNT's have no binds */
+
+    const uint32_t own_chroma = tnt->board >= NV3_RIG_GEFORCE256 ? 0x17 : 0x57;
+    const struct {
+        uint32_t    method, bound_class, value, nsource, mask, expected;
+        const char *what;
+    } values[] = {
+        { 0x184, own_chroma, H_BOUND, 0, 1u << 12, 1u << 12, "chroma of the chip's NV1 class" },
+        { 0x184, own_chroma ^ 0x40, H_BOUND, 2, 0, 0, "chroma of the other class" },
+        { 0x18c, 0x18, H_BOUND, 0, 1u << 27, 1u << 27, "pattern 18h" },
+        { 0x198, 0x59, H_BOUND, 0, 1u << 26, 1u << 26, "source 59h" },
+        { 0x198, 0x58, H_BOUND, 2, 0, 0, "source 58h" },
+        { 0x19c, 0x58, H_BOUND, 0, 1u << 25, 1u << 25, "destination 58h" },
+        { 0x2fc, 0, 3, 2, 7u << 15, 3u << 15, "OPERATION 3" },
+    };
+    for (unsigned c = 0; c < sizeof(values) / sizeof(values[0]); c++) {
+        r = nv4_2d_setup(6, 0x1f, 0);
+        nv4_ramht(r, H_BOUND, 0x14940);
+        wr(r, NV4_PRAMIN + 0x14940, values[c].bound_class);
+        wr(r, 0x40008c, rd(r, 0x40008c) | (1u << 20) | (1u << 23));
+        nv4_method(r, 1, values[c].method, values[c].value);
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400108) == values[c].nsource &&
+                  (rd(r, NV4_PRAMIN + 0x147e0) & values[c].mask) == values[c].expected,
+              "%s: CACHE1 PUT %03x GET %03x, NSOURCE %08x, word A %08x", values[c].what, rd(r, 0x3210), rd(r, 0x3270),
+              rd(r, 0x400108), rd(r, NV4_PRAMIN + 0x147e0));
+        nv3_rig_destroy(r);
+    }
+}
+
+/* NV1's image from the CPU (21h), on every NV4- and NV10-family chip (envytools' pgraph.cc): 61h's methods with 32
+   pixel words at 400h-47Ch, NV1's binds from the TNT2 on (198h destination surface 58h), OPERATION 0-2 and NV1's
+   FORMAT 1-5, 1 Y8 (envytools' Ifc with is_new false). Y8 pixels come four to a word; in a Y8 surface they land as
+   they are, in R5G6B5 as grey. Before, every method past NOTIFY stayed in CACHE1. */
+static void
+test_2d_nv1_ifc(void)
+{
+    nv3_rig_t     *r    = nv4_2d_setup(1, 0x01018021, 0x0100);
+    const uint8_t *vram = nv3_rig_vram(r);
+
+    nv4_method(r, 1, 0x304, 0x00010004);
+    nv4_method(r, 1, 0x308, 0x00010004);
+    nv4_method(r, 1, 0x30c, 0x00010004);
+    nv4_method(r, 1, 0x400, 0x04030201);
+    vram = nv3_rig_vram(r);
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270) && vram[SURFACE_PITCH + 4] == 1 && vram[SURFACE_PITCH + 7] == 4 &&
+              !vram[SURFACE_PITCH + 3] && !vram[SURFACE_PITCH + 8],
+          "Y8 into Y8: CACHE1 PUT %03x GET %03x, pixels %02x %02x %02x %02x", rd(r, 0x3210), rd(r, 0x3270),
+          vram[SURFACE_PITCH + 3], vram[SURFACE_PITCH + 4], vram[SURFACE_PITCH + 7], vram[SURFACE_PITCH + 8]);
+    nv3_rig_destroy(r);
+
+    r = nv4_2d_setup(4, 0x01018021, 0x0100);
+    nv4_method(r, 1, 0x304, 0x00010002);
+    nv4_method(r, 1, 0x308, 0x00010004);
+    nv4_method(r, 1, 0x30c, 0x00010004);
+    nv4_method(r, 1, 0x400, 0x00ff8000);
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270) && vram16_at(r, SURFACE_PITCH + 4) == 0 &&
+              vram16_at(r, SURFACE_PITCH + 6) == 0x8410 && vram16_at(r, SURFACE_PITCH + 8) == 0xffff,
+          "Y8 into R5G6B5: CACHE1 PUT %03x GET %03x, pixels %04x %04x %04x", rd(r, 0x3210), rd(r, 0x3270),
+          vram16_at(r, SURFACE_PITCH + 4), vram16_at(r, SURFACE_PITCH + 6), vram16_at(r, SURFACE_PITCH + 8));
+    nv3_rig_destroy(r);
+
+    const struct {
+        uint32_t    method, bound_class, value, nsource, word, mask, expected;
+        int         binds;
+        const char *what;
+    } values[] = {
+        { 0x300, 0, 1, 0, 1, 0x3f00, 0x0100, 0, "FORMAT 1" },
+        { 0x300, 0, 5, 0, 1, 0x3f00, 0x0e00, 0, "FORMAT 5" },
+        { 0x300, 0, 6, 2, 1, 0, 0, 0, "FORMAT 6" },
+        { 0x198, 0x58, H_BOUND, 0, 0, 1u << 25, 1u << 25, 1, "destination 58h" },
+        { 0x198, 0x59, H_BOUND, 2, 0, 0, 0, 1, "destination 59h" },
+        { 0x2fc, 0, 3, 2, 0, 7u << 15, 3u << 15, 1, "OPERATION 3" },
+    };
+    for (unsigned c = 0; c < sizeof(values) / sizeof(values[0]); c++) {
+        if (values[c].binds && tnt->board < NV3_RIG_TNT2)
+            continue; /* the TNT's have no binds */
+        r = nv4_2d_setup(4, 0x21, 0);
+        nv4_ramht(r, H_BOUND, 0x14940);
+        wr(r, NV4_PRAMIN + 0x14940, values[c].bound_class);
+        wr(r, 0x40008c, rd(r, 0x40008c) | (1u << 20) | (1u << 23));
+        nv4_method(r, 1, values[c].method, values[c].value);
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400108) == values[c].nsource &&
+                  (rd(r, NV4_PRAMIN + 0x147e0 + 4 * values[c].word) & values[c].mask) == values[c].expected,
+              "%s: CACHE1 PUT %03x GET %03x, NSOURCE %08x, word %u %08x", values[c].what, rd(r, 0x3210),
+              rd(r, 0x3270), rd(r, 0x400108), values[c].word, rd(r, NV4_PRAMIN + 0x147e0 + 4 * values[c].word));
+        nv3_rig_destroy(r);
+    }
+}
+
+/* NV3's stretched image from the CPU (36h), on every NV4- and NV10-family chip (envytools' pgraph.cc): 76h's methods,
+   NV1's binds from the TNT2 on (184h chroma, 188h pattern 18h, 18Ch ROP, 190h beta, 194h destination surface 58h),
+   OPERATION 0-2 and NV1's FORMAT 1-5, 1 Y8 (envytools' Sifc with is_new false). Y8 pixels come four to a word, as in
+   21h. Before, every method past NOTIFY stayed in CACHE1. */
+static void
+test_2d_nv1_sifc(void)
+{
+    for (unsigned surface = 0; surface < 2; surface++) {
+        nv3_rig_t *r = nv4_2d_setup(surface ? 4 : 1, 0x01018036, 0);
+
+        nv4_method(r, 1, 0x300, 1);          /* Y8 */
+        nv4_method(r, 1, 0x304, 0x00010004); /* 4x1 */
+        nv4_method(r, 1, 0x308, 0x00100000);
+        nv4_method(r, 1, 0x30c, 0x00100000);
+        nv4_method(r, 1, 0x310, 0);
+        nv4_method(r, 1, 0x314, 0x00400040);
+        nv4_method(r, 1, 0x318, 0x00400030); /* x 3, y 4 */
+        nv4_method(r, 1, 0x400, 0xff802011);
+        const uint8_t *vram = nv3_rig_vram(r);
+        if (!surface) {
+            const uint32_t row = 4 * SURFACE_PITCH + 3;
+            CHECK(rd(r, 0x3210) == rd(r, 0x3270) && vram[row] == 0x11 && vram[row + 3] == 0xff && !vram[row + 4],
+                  "Y8 into Y8: CACHE1 PUT %03x GET %03x, pixels %02x %02x %02x", rd(r, 0x3210), rd(r, 0x3270),
+                  vram[row], vram[row + 3], vram[row + 4]);
+        } else {
+            const uint32_t row = 4 * SURFACE_PITCH + 3 * 2;
+            CHECK(rd(r, 0x3210) == rd(r, 0x3270) && vram16_at(r, row + 4) == 0x8410 && vram16_at(r, row + 6) == 0xffff,
+                  "Y8 into R5G6B5: CACHE1 PUT %03x GET %03x, pixels %04x %04x", rd(r, 0x3210), rd(r, 0x3270),
+                  vram16_at(r, row + 4), vram16_at(r, row + 6));
+        }
+        nv3_rig_destroy(r);
+    }
+    if (tnt->board < NV3_RIG_TNT2)
+        return; /* the TNT's have no binds */
+
+    const struct {
+        uint32_t    method, bound_class, value, nsource, mask, expected;
+        const char *what;
+    } values[] = {
+        { 0x188, 0x18, H_BOUND, 0, 1u << 27, 1u << 27, "pattern 18h" },
+        { 0x194, 0x58, H_BOUND, 0, 1u << 25, 1u << 25, "destination 58h" },
+        { 0x194, 0x72, H_BOUND, 2, 0, 0, "destination 72h" },
+        { 0x2fc, 0, 3, 2, 7u << 15, 3u << 15, "OPERATION 3" },
+    };
+    for (unsigned c = 0; c < sizeof(values) / sizeof(values[0]); c++) {
+        nv3_rig_t *r = nv4_2d_setup(4, 0x36, 0);
+        nv4_ramht(r, H_BOUND, 0x14940);
+        wr(r, NV4_PRAMIN + 0x14940, values[c].bound_class);
+        wr(r, 0x40008c, rd(r, 0x40008c) | (1u << 20) | (1u << 23));
+        nv4_method(r, 1, values[c].method, values[c].value);
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400108) == values[c].nsource &&
+                  (rd(r, NV4_PRAMIN + 0x147e0) & values[c].mask) == values[c].expected,
+              "%s: CACHE1 PUT %03x GET %03x, NSOURCE %08x, word A %08x", values[c].what, rd(r, 0x3210), rd(r, 0x3270),
+              rd(r, 0x400108), rd(r, NV4_PRAMIN + 0x147e0));
+        nv3_rig_destroy(r);
+    }
+}
+
+/* NV3's scaled image from memory (37h), on every NV4- and NV10-family chip (envytools' pgraph.cc): 77h's methods,
+   NV1's binds from the TNT2 on (188h pattern 18h, 18Ch ROP, 190h beta, 194h destination surface 58h), OPERATION 0-2
+   at 304h and FORMAT 1-6 (envytools' Sifm with is_new false). Before, every method past NOTIFY stayed in CACHE1. */
+static void
+test_2d_nv1_sifm(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(6, 0x01018037, 0x0e00);
+
+    wr(r, NV4_PRAMIN + 0x147e8, 0x1473); /* DMA object A: the source */
+    nv4_method(r, 1, 0, H_DRAW);
+    put32(r, 0x8000, 0x00123456);
+    put32(r, 0x8004, 0x00abcdef);
+    nv4_method(r, 1, 0x300, 4);          /* X8R8G8B8 */
+    nv4_method(r, 1, 0x308, 0);
+    nv4_method(r, 1, 0x30c, 0x00400040);
+    nv4_method(r, 1, 0x310, 0x00010002); /* x 2, y 1 */
+    nv4_method(r, 1, 0x314, 0x00010002); /* 2x1 */
+    nv4_method(r, 1, 0x318, 0x00100000);
+    nv4_method(r, 1, 0x31c, 0x00100000);
+    nv4_method(r, 1, 0x400, 0x00010002);
+    nv4_method(r, 1, 0x404, 0x00020008); /* pitch 8, corner origin, point sampled */
+    nv4_method(r, 1, 0x408, 0x8000);
+    nv4_method(r, 1, 0x40c, 0);
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270) && (vram32(r, SURFACE_PITCH + 8) & 0xffffff) == 0x123456 &&
+              (vram32(r, SURFACE_PITCH + 12) & 0xffffff) == 0xabcdef && !vram32(r, SURFACE_PITCH + 16),
+          "pixels %08x %08x %08x, CACHE1 PUT %03x GET %03x", vram32(r, SURFACE_PITCH + 8),
+          vram32(r, SURFACE_PITCH + 12), vram32(r, SURFACE_PITCH + 16), rd(r, 0x3210), rd(r, 0x3270));
+    nv3_rig_destroy(r);
+
+    const struct {
+        uint32_t    method, bound_class, value, nsource, word, mask, expected;
+        int         binds;
+        const char *what;
+    } values[] = {
+        { 0x300, 0, 6, 0, 1, 0x3f00, 0x1300, 0, "FORMAT 6" },
+        { 0x300, 0, 7, 2, 1, 0, 0, 0, "FORMAT 7" },
+        { 0x188, 0x18, H_BOUND, 0, 0, 1u << 27, 1u << 27, 1, "pattern 18h" },
+        { 0x194, 0x58, H_BOUND, 0, 0, 1u << 25, 1u << 25, 1, "destination 58h" },
+        { 0x194, 0x42, H_BOUND, 2, 0, 0, 0, 1, "destination 42h" },
+        { 0x304, 0, 3, 2, 0, 7u << 15, 3u << 15, 1, "OPERATION 3" },
+    };
+    for (unsigned c = 0; c < sizeof(values) / sizeof(values[0]); c++) {
+        if (values[c].binds && tnt->board < NV3_RIG_TNT2)
+            continue; /* the TNT's have no binds */
+        r = nv4_2d_setup(4, 0x37, 0);
+        nv4_ramht(r, H_BOUND, 0x14940);
+        wr(r, NV4_PRAMIN + 0x14940, values[c].bound_class);
+        wr(r, 0x40008c, rd(r, 0x40008c) | (1u << 20) | (1u << 23));
+        nv4_method(r, 1, values[c].method, values[c].value);
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400108) == values[c].nsource &&
+                  (rd(r, NV4_PRAMIN + 0x147e0 + 4 * values[c].word) & values[c].mask) == values[c].expected,
+              "%s: CACHE1 PUT %03x GET %03x, NSOURCE %08x, word %u %08x", values[c].what, rd(r, 0x3210),
+              rd(r, 0x3270), rd(r, 0x400108), values[c].word, rd(r, NV4_PRAMIN + 0x147e0 + 4 * values[c].word));
+        nv3_rig_destroy(r);
+    }
+}
+
+/* GDI's groups F and G (class 4Ah; envytools' GdiNv4): FONT (FF0h, 17F0h) loads the DMA registers M2MF uses, the
+   offset into 401000h and a glyph's size, 2^n bytes for bits 31:28 n 3-9 (another n a data error), into 401008h, and
+   sets VALID1 bit 22 (MthdFont); G has F's clip and color; a character (1000h + 4i, 1804h + 8i) puts its code into
+   DMA_MISC bits 15:0 (MthdCharXyc, MthdCharCode) and, without the state a draw needs, draws nothing. Before, every
+   method of theirs but F's clip and color stayed in CACHE1. */
+static void
+test_2d_gdi_fonts(void)
+{
+    const uint32_t valid1 = tnt->board >= NV3_RIG_GEFORCE256 ? 0x400714 : 0x400710;
+    const struct {
+        uint32_t    method, data, nsource, address, expected;
+        const char *what;
+    } cases[] = {
+        { 0xff0, 0x30001000, 0, 0x401000, 0x30001000, "F FONT offset" },
+        { 0xff0, 0x30001000, 0, 0x401008, 0x8, "F FONT glyph size" },
+        { 0xff0, 0x30001000, 0, valid1, 1u << 22, "F FONT valid bit" },
+        { 0x17f0, 0xa0000040, 2, 0x401008, 0x140, "G FONT size 10" },
+        { 0x17f0, 0x20000040, 2, 0x401000, 0x20000040, "G FONT size 2" },
+        { 0x17f4, 0x00020001, 0, 0x400568, 0x0001, "G clip" },
+        { 0x17fc, 0x00123456, 0, 0, 0, "G color" },
+        { 0x1800, 0x00040002, 0, 0, 0, "G point" },
+        { 0x1000, 0x00402041, 0, 0x40100c, 0x41, "F character" },
+        { 0x13fc, 0x00402041, 0, 0x40100c, 0x41, "F last character" },
+        { 0x1804, 0x00001234, 0, 0x40100c, 0x1234, "G character" },
+        { 0x1ffc, 0x0000abcd, 0, 0x40100c, 0xabcd, "G last character" },
+    };
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        nv3_rig_t *r = nv4_2d_setup(4, 0x4a, 0);
+
+        wr(r, 0x40008c, rd(r, 0x40008c) | (1u << 20));
+        nv4_method(r, 1, cases[c].method, cases[c].data);
+        const uint32_t value = cases[c].address ? rd(r, cases[c].address) : 0;
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400108) == cases[c].nsource &&
+                  (value & (cases[c].address == valid1 ? 1u << 22 : cases[c].address == 0x40100c ? 0xffff : ~0u)) ==
+                      cases[c].expected,
+              "%s: CACHE1 PUT %03x GET %03x, NSOURCE %08x, %06x %08x", cases[c].what, rd(r, 0x3210), rd(r, 0x3270),
+              rd(r, 0x400108), cases[c].address, value);
+        nv3_rig_destroy(r);
+    }
+}
+
+/* Images from 15-bit pixels: IFC (61h) and SIFC (76h) FORMAT 2 A1R5G5B5 and 3 X1R5G5B5, two to a word, and SIFM (77h)
+   FORMAT 1 and 2, convert by their channels into R5G6B5 and 32-bit surfaces, as 16- and 32-bit pixels do. Before, they
+   stayed in CACHE1 at the first pixels. */
+static void
+test_2d_15_bit_images(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(4, 0x01018061, 0x0600);
+
+    nv4_method(r, 1, 0x304, 0x00010002);
+    nv4_method(r, 1, 0x308, 0x00010002);
+    nv4_method(r, 1, 0x30c, 0x00010002);
+    nv4_method(r, 1, 0x400, 0x83e0fc00);
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270) && vram16_at(r, SURFACE_PITCH + 4) == 0xf800 &&
+              vram16_at(r, SURFACE_PITCH + 6) == 0x07e0,
+          "IFC A1R5G5B5: CACHE1 PUT %03x GET %03x, pixels %04x %04x", rd(r, 0x3210), rd(r, 0x3270),
+          vram16_at(r, SURFACE_PITCH + 4), vram16_at(r, SURFACE_PITCH + 6));
+    nv3_rig_destroy(r);
+
+    r = nv4_2d_setup(6, 0x01018076, 0);
+    nv4_method(r, 1, 0x300, 3);          /* X1R5G5B5 */
+    nv4_method(r, 1, 0x304, 0x00010002); /* 2x1 */
+    nv4_method(r, 1, 0x308, 0x00100000);
+    nv4_method(r, 1, 0x30c, 0x00100000);
+    nv4_method(r, 1, 0x310, 0);
+    nv4_method(r, 1, 0x314, 0x00400040);
+    nv4_method(r, 1, 0x318, 0x00400030); /* x 3, y 4 */
+    nv4_method(r, 1, 0x400, 0x7c00001f);
+    const uint32_t row = 4 * SURFACE_PITCH + 3 * 4;
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270) && (vram32(r, row) & 0xffffff) == 0x0000ff &&
+              (vram32(r, row + 4) & 0xffffff) == 0xff0000,
+          "SIFC X1R5G5B5: CACHE1 PUT %03x GET %03x, pixels %08x %08x", rd(r, 0x3210), rd(r, 0x3270), vram32(r, row),
+          vram32(r, row + 4));
+    nv3_rig_destroy(r);
+
+    r = nv4_2d_setup(6, 0x01018077, 0x0700);
+    wr(r, NV4_PRAMIN + 0x147e8, 0x1473); /* DMA object A: the source */
+    nv4_method(r, 1, 0, H_DRAW);
+    put32(r, 0x8000, 0x7c0003e0);
+    nv4_method(r, 1, 0x308, 0);
+    nv4_method(r, 1, 0x30c, 0x00400040);
+    nv4_method(r, 1, 0x310, 0x00010002); /* x 2, y 1 */
+    nv4_method(r, 1, 0x314, 0x00010002); /* 2x1 */
+    nv4_method(r, 1, 0x318, 0x00100000);
+    nv4_method(r, 1, 0x31c, 0x00100000);
+    nv4_method(r, 1, 0x400, 0x00010002);
+    nv4_method(r, 1, 0x404, 0x00020004); /* pitch 4, corner origin, point sampled */
+    nv4_method(r, 1, 0x408, 0x8000);
+    nv4_method(r, 1, 0x40c, 0);
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270) && (vram32(r, SURFACE_PITCH + 8) & 0xffffff) == 0x00ff00 &&
+              (vram32(r, SURFACE_PITCH + 12) & 0xffffff) == 0xff0000,
+          "SIFM X1R5G5B5: CACHE1 PUT %03x GET %03x, pixels %08x %08x", rd(r, 0x3210), rd(r, 0x3270),
+          vram32(r, SURFACE_PITCH + 8), vram32(r, SURFACE_PITCH + 12));
+    nv3_rig_destroy(r);
+}
+
+/* Bytes per pixel of 2D surface format method value `surface` (1-0Bh). */
+static unsigned
+surface_value_bytes(unsigned surface)
+{
+    return surface == 1 ? 1 : surface <= 5 ? 2 : 4;
+}
+
+enum { PIXEL_R5G6B5, PIXEL_A1R5G5B5, PIXEL_X1R5G5B5, PIXEL_A8R8G8B8, PIXEL_X8R8G8B8 };
+
+/* Image pixel `pixel` of `kind` as surface format method value `surface` stores it: Y8, Y16 and Y32 take the pixel's
+   low bits and a 32-bit RGB surface an A8R8G8B8 pixel's; other pairs convert by channels, a 5- or 6-bit channel
+   widened with its top bits repeated, an 8-bit one cut to its top bits, an X1R5G5B5 pixel's top bit 0, and alpha FFh,
+   an A1R5G5B5 pixel's A bit as 00h or FFh. */
+static uint32_t
+image_stored(unsigned kind, unsigned surface, uint32_t pixel)
+{
+    const int sixteen = kind == PIXEL_R5G6B5 || kind == PIXEL_A1R5G5B5 || kind == PIXEL_X1R5G5B5;
+    unsigned  alpha = 0xff, red, green, blue;
+
+    pixel &= sixteen ? 0xffff : ~0u;
+    if (surface == 1)
+        return pixel & 0xff;
+    if (surface == 5)
+        return pixel & 0xffff;
+    if (surface == 0xb || (kind == PIXEL_A8R8G8B8 && surface >= 6))
+        return pixel;
+    if (kind == PIXEL_R5G6B5) {
+        red = (pixel >> 11) & 31;
+        green = (pixel >> 5) & 63;
+        blue = pixel & 31;
+        red = red << 3 | red >> 2;
+        green = green << 2 | green >> 4;
+        blue = blue << 3 | blue >> 2;
+    } else if (sixteen) {
+        red = (pixel >> 10) & 31;
+        green = (pixel >> 5) & 31;
+        blue = pixel & 31;
+        red = red << 3 | red >> 2;
+        green = green << 3 | green >> 2;
+        blue = blue << 3 | blue >> 2;
+        if (kind == PIXEL_A1R5G5B5)
+            alpha = pixel >> 15 ? 0xff : 0;
+    } else {
+        red = (pixel >> 16) & 0xff;
+        green = (pixel >> 8) & 0xff;
+        blue = pixel & 0xff;
+    }
+    if (surface == 2 || surface == 3)
+        return (red >> 3) << 10 | (green >> 3) << 5 | blue >> 3;
+    if (surface == 4)
+        return (red >> 3) << 11 | (green >> 2) << 5 | blue >> 3;
+    return alpha << 24 | red << 16 | green << 8 | blue;
+}
+
+/* Solid color `color` of FORMAT `format` (1 X16R5G6B5, 2 X17R5G5B5, 3 X8R8G8B8) as surface format method value
+   `surface` stores it: Y8, Y16 and Y32 take the color's low bits, a surface of the color's own layout the color as it
+   is (X1R5G5B5 its top bit too), and other pairs convert by channels as image pixels do. */
+static uint32_t
+solid_stored(unsigned format, unsigned surface, uint32_t color)
+{
+    if (surface == 1)
+        return color & 0xff;
+    if (surface == 5)
+        return color & 0xffff;
+    if (surface == 0xb || (format == 3 && surface >= 6))
+        return color;
+    if (format == 2 && (surface == 2 || surface == 3))
+        return color & 0xffff;
+    return image_stored(format == 1 ? PIXEL_R5G6B5 : format == 2 ? PIXEL_X1R5G5B5 : PIXEL_X8R8G8B8, surface, color);
+}
+
+static uint32_t
+vram_pixel(nv3_rig_t *r, uint32_t address, unsigned bytes)
+{
+    return bytes == 1 ? nv3_rig_vram(r)[address] : bytes == 2 ? vram16_at(r, address) : vram32(r, address);
+}
+
+/* A solid color of every FORMAT (envytools' MthdSolidFormat) draws into every 2D surface format, through the
+   rectangle (5Eh) and GDI's monochrome expansion (4Ah group C) alike. Before, only a color of the surface's own
+   layout, X8R8G8B8 into R5G6B5, X24Y8 and X8R8G8B8 into Y8, X16R5G6B5 into Y16, and X16R5G6B5 and X8R8G8B8 into Y32
+   drew; every other pair stayed in CACHE1 at its first draw. */
+static void
+test_2d_solid_color_formats(void)
+{
+    const uint32_t colors[] = { 0x9a5ac3e7, 0x00f81f07 };
+
+    for (unsigned surface = 1; surface <= 0xb; surface++) {
+        const unsigned bytes = surface_value_bytes(surface);
+        const uint32_t mask = bytes == 4 ? ~0u : (1u << (8 * bytes)) - 1;
+        for (unsigned format = 1; format <= 3; format++) {
+            for (unsigned i = 0; i < 2; i++) {
+                const uint32_t expected = solid_stored(format, surface, colors[i]) & mask;
+                nv3_rig_t     *r = nv4_2d_setup(surface, 0x0101805e, 0);
+
+                nv4_method(r, 1, 0x300, format);
+                nv4_method(r, 1, 0x304, colors[i]);
+                nv4_method(r, 1, 0x400, 0x00010001); /* x 1, y 1 */
+                nv4_method(r, 1, 0x404, 0x00010001); /* 1x1 */
+                const uint32_t pixel = vram_pixel(r, SURFACE_PITCH + bytes, bytes);
+                CHECK(rd(r, 0x3210) == rd(r, 0x3270) && pixel == expected && !vram_pixel(r, SURFACE_PITCH, bytes),
+                      "rectangle, surface %x, FORMAT %u, color %08x: CACHE1 PUT %03x GET %03x, pixel %08x, expected %08x",
+                      surface, format, colors[i], rd(r, 0x3210), rd(r, 0x3270), pixel, expected);
+                nv3_rig_destroy(r);
+
+                r = nv4_2d_setup(surface, 0x0101804a, 0x0001);
+                nv4_method(r, 1, 0x300, format);
+                nv4_method(r, 1, 0x7ec, 0);
+                nv4_method(r, 1, 0x7f0, 0x00640064);
+                nv4_method(r, 1, 0x7f4, colors[i]);
+                nv4_method(r, 1, 0x7f8, 0x00010001); /* 1x1 */
+                nv4_method(r, 1, 0x7fc, 0x00010001); /* x 1, y 1 */
+                nv4_method(r, 1, 0x800, 0xffffffff);
+                const uint32_t glyph = vram_pixel(r, SURFACE_PITCH + bytes, bytes);
+                CHECK(rd(r, 0x3210) == rd(r, 0x3270) && glyph == expected && !vram_pixel(r, SURFACE_PITCH, bytes),
+                      "GDI, surface %x, FORMAT %u, color %08x: CACHE1 PUT %03x GET %03x, pixel %08x, expected %08x",
+                      surface, format, colors[i], rd(r, 0x3210), rd(r, 0x3270), glyph, expected);
+                nv3_rig_destroy(r);
+            }
+        }
+    }
+}
+
+/* Image pixels of every FORMAT draw into every 2D surface format, through IFC (61h), SIFC (76h) and SIFM (77h).
+   Before, only R5G6B5, X8R8G8B8_Z8R8G8B8 and A8R8G8B8 surfaces took colour pixels, Y8 took Y8 and X8R8G8B8 words, and
+   Y32 A8R8G8B8 under SRCCOPY; every other pair stayed in CACHE1 at its first pixels. */
+static void
+test_2d_image_surface_formats(void)
+{
+    /* FORMAT values: IFC and SIFC 1-5; SIFM 7, 1, 2, 3 and 4, in the same order of kinds */
+    static const uint32_t sifm_formats[] = { 7, 1, 2, 3, 4 };
+    const uint32_t        pixels[] = { 0x9a5ac3e7, 0x00f81f07 };
+
+    for (unsigned surface = 1; surface <= 0xb; surface++) {
+        const unsigned bytes = surface_value_bytes(surface);
+        const uint32_t mask = bytes == 4 ? ~0u : (1u << (8 * bytes)) - 1;
+        for (unsigned kind = PIXEL_R5G6B5; kind <= PIXEL_X8R8G8B8; kind++) {
+            for (unsigned i = 0; i < 2; i++) {
+                const uint32_t expected = image_stored(kind, surface, pixels[i]) & mask;
+                nv3_rig_t     *r = nv4_2d_setup(surface, 0x01018061, 0);
+
+                nv4_method(r, 1, 0x300, kind + 1);
+                nv4_method(r, 1, 0x304, 0x00010001); /* x 1, y 1 */
+                nv4_method(r, 1, 0x308, 0x00010001); /* 1x1 */
+                nv4_method(r, 1, 0x30c, 0x00010001);
+                nv4_method(r, 1, 0x400, pixels[i]);
+                uint32_t drawn = vram_pixel(r, SURFACE_PITCH + bytes, bytes);
+                CHECK(rd(r, 0x3210) == rd(r, 0x3270) && drawn == expected && !vram_pixel(r, SURFACE_PITCH, bytes),
+                      "IFC, surface %x, FORMAT %u, pixel %08x: CACHE1 PUT %03x GET %03x, drawn %08x, expected %08x",
+                      surface, kind + 1, pixels[i], rd(r, 0x3210), rd(r, 0x3270), drawn, expected);
+                nv3_rig_destroy(r);
+
+                r = nv4_2d_setup(surface, 0x01018076, 0);
+                nv4_method(r, 1, 0x300, kind + 1);
+                nv4_method(r, 1, 0x304, 0x00010001); /* 1x1 */
+                nv4_method(r, 1, 0x308, 0x00100000);
+                nv4_method(r, 1, 0x30c, 0x00100000);
+                nv4_method(r, 1, 0x310, 0);
+                nv4_method(r, 1, 0x314, 0x00400040);
+                nv4_method(r, 1, 0x318, 0x00100010); /* x 1, y 1 */
+                nv4_method(r, 1, 0x400, pixels[i]);
+                drawn = vram_pixel(r, SURFACE_PITCH + bytes, bytes);
+                CHECK(rd(r, 0x3210) == rd(r, 0x3270) && drawn == expected && !vram_pixel(r, SURFACE_PITCH, bytes),
+                      "SIFC, surface %x, FORMAT %u, pixel %08x: CACHE1 PUT %03x GET %03x, drawn %08x, expected %08x",
+                      surface, kind + 1, pixels[i], rd(r, 0x3210), rd(r, 0x3270), drawn, expected);
+                nv3_rig_destroy(r);
+
+                r = nv4_2d_setup(surface, 0x01018077, 0);
+                wr(r, NV4_PRAMIN + 0x147e8, 0x1473); /* DMA object A: the source */
+                nv4_method(r, 1, 0, H_DRAW);
+                nv4_method(r, 1, 0x300, sifm_formats[kind]);
+                put32(r, 0x8000, pixels[i]);
+                nv4_method(r, 1, 0x308, 0);
+                nv4_method(r, 1, 0x30c, 0x00400040);
+                nv4_method(r, 1, 0x310, 0x00010001); /* x 1, y 1 */
+                nv4_method(r, 1, 0x314, 0x00010001); /* 1x1 */
+                nv4_method(r, 1, 0x318, 0x00100000);
+                nv4_method(r, 1, 0x31c, 0x00100000);
+                nv4_method(r, 1, 0x400, 0x00010001);
+                nv4_method(r, 1, 0x404, 0x00020004); /* pitch 4, corner origin, point sampled */
+                nv4_method(r, 1, 0x408, 0x8000);
+                nv4_method(r, 1, 0x40c, 0);
+                drawn = vram_pixel(r, SURFACE_PITCH + bytes, bytes);
+                CHECK(rd(r, 0x3210) == rd(r, 0x3270) && drawn == expected && !vram_pixel(r, SURFACE_PITCH, bytes),
+                      "SIFM, surface %x, FORMAT %u, pixel %08x: CACHE1 PUT %03x GET %03x, drawn %08x, expected %08x",
+                      surface, sifm_formats[kind], pixels[i], rd(r, 0x3210), rd(r, 0x3270), drawn, expected);
+                nv3_rig_destroy(r);
+            }
+        }
+    }
+}
+
+/* Source pixel `pixel` of surface format method value `source` as a blit stores it into a surface of value
+   `destination`: Y8, Y16 and Y32 destinations, and a Y32 source, take its low bits; a pair of one layout copies it as
+   it is, all the 32-bit RGB formats being one; other pairs convert by channels as image pixels do, a Y8 or Y16
+   source's top byte in every channel. */
+static uint32_t
+blit_stored(unsigned source, unsigned destination, uint32_t pixel)
+{
+    const unsigned bytes = surface_value_bytes(source);
+    const int      rgb555[2] = { source == 2 || source == 3, destination == 2 || destination == 3 };
+
+    pixel &= bytes == 4 ? ~0u : (1u << (8 * bytes)) - 1;
+    if (destination == 1 || destination == 5 || destination == 0xb || source == 0xb ||
+        (bytes == surface_value_bytes(destination) && source != 1 && source != 5 && rgb555[0] == rgb555[1]))
+        return pixel;
+    if (source == 1 || source == 5)
+        return image_stored(PIXEL_X8R8G8B8, destination, (source == 1 ? pixel : pixel >> 8) * 0x010101u);
+    return image_stored(source == 4 ? PIXEL_R5G6B5 : rgb555[0] ? PIXEL_X1R5G5B5 : PIXEL_X8R8G8B8, destination, pixel);
+}
+
+/* A blit (5Fh) copies between surfaces of every pair of 2D formats, its source surface in one format and its
+   destination in another as PGRAPH's SURFACE_FORMAT register (400724h) holds them after an NV1 surface pair (58h,
+   59h) or a context switch; and a Y16 pair takes ROPs. Before, only Y8, R5G6B5, X8R8G8B8_Z8R8G8B8, A8R8G8B8 and Y32
+   pairs of one format were copied, Y16 by unkeyed SRCCOPY only, and every other blit stayed in CACHE1. */
+static void
+test_2d_blit_surface_formats(void)
+{
+    static const uint8_t codes[] = { 0, 1, 2, 3, 5, 6, 7, 0xb, 9, 0xa, 0xc, 0xd }; /* by FORMAT value */
+    const uint32_t       pixels[] = { 0x9a5ac3e7, 0x00f81f07 };
+
+    for (unsigned source = 1; source <= 0xb; source++) {
+        const unsigned source_bytes = surface_value_bytes(source);
+        for (unsigned destination = 1; destination <= 0xb; destination++) {
+            const unsigned bytes = surface_value_bytes(destination);
+            const uint32_t mask = bytes == 4 ? ~0u : (1u << (8 * bytes)) - 1;
+            for (unsigned i = 0; i < 2; i++) {
+                const uint32_t expected = blit_stored(source, destination, pixels[i]) & mask;
+                nv3_rig_t     *r = nv4_2d_setup(destination, 0x0101805f, 0);
+                uint8_t       *vram = nv3_rig_vram(r);
+
+                wr(r, 0x400724, (rd(r, 0x400724) & ~0xffu) | codes[source] << 4 | codes[destination]);
+                for (unsigned b = 0; b < source_bytes; b++)
+                    vram[8 * SURFACE_PITCH + source_bytes + b] = (uint8_t) (pixels[i] >> (8 * b));
+                nv4_method(r, 1, 0x300, 0x00080001); /* from x 1, y 8 */
+                nv4_method(r, 1, 0x304, 0x00010001); /* to x 1, y 1 */
+                nv4_method(r, 1, 0x308, 0x00010001); /* 1x1 */
+                const uint32_t drawn = vram_pixel(r, SURFACE_PITCH + bytes, bytes);
+                CHECK(rd(r, 0x3210) == rd(r, 0x3270) && drawn == expected && !vram_pixel(r, SURFACE_PITCH, bytes) &&
+                          !vram_pixel(r, SURFACE_PITCH + 2 * bytes, bytes),
+                      "blit %x to %x, pixel %08x: CACHE1 PUT %03x GET %03x, drawn %08x, expected %08x", source,
+                      destination, pixels[i], rd(r, 0x3210), rd(r, 0x3270), drawn, expected);
+                nv3_rig_destroy(r);
+            }
+        }
+    }
+
+    nv3_rig_t *r = nv4_2d_setup(5, 0x0100805f, 0);
+    uint8_t   *vram = nv3_rig_vram(r);
+
+    nv4_2d_pattern_rop(r, 0x5a, 0x00ffffff); /* PATINVERT */
+    vram[SURFACE_PITCH + 2] = 0x34;
+    vram[SURFACE_PITCH + 3] = 0x12;
+    nv4_method(r, 1, 0x300, 0x00080001);
+    nv4_method(r, 1, 0x304, 0x00010001);
+    nv4_method(r, 1, 0x308, 0x00010001);
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270) && vram16_at(r, SURFACE_PITCH + 2) == 0xedcb,
+          "Y16 PATINVERT: CACHE1 PUT %03x GET %03x, pixel %04x", rd(r, 0x3210), rd(r, 0x3270),
+          vram16_at(r, SURFACE_PITCH + 2));
+    nv3_rig_destroy(r);
+}
+
+/* The index of pixel (x, y) in a swizzled surface: x's bits at the even positions, y's at the odd. */
+static uint32_t
+swizzled_index(unsigned x, unsigned y)
+{
+    uint32_t index = 0;
+
+    for (unsigned bit = 0; bit < 8; bit++)
+        index |= ((x >> bit) & 1u) << (2 * bit) | ((y >> bit) & 1u) << (2 * bit + 1);
+    return index;
+}
+
+#define SWIZZLED_AT 0xc000u /* a 16x16 A8R8G8B8 swizzled surface, inside the VRAM DMA object's 64 KB */
+
+/* Makes the swizzled surface at SWIZZLED_AT the 2D surface of the object on subchannel 1, through its surface method
+   `method`. The TNT's binds are software methods: there word A takes bit 14 as its resource manager writes it. */
+static void
+bind_swizzled(nv3_rig_t *r, uint32_t method)
+{
+    if (!tnt->context_methods) {
+        wr(r, NV4_PRAMIN + 0x147e0, rd(r, NV4_PRAMIN + 0x147e0) | 0x4000);
+        nv4_method(r, 1, 0, H_DRAW);
+    }
+    nv4_ramht(r, H_SWIZZLED, 0x14850);
+    wr(r, NV4_PRAMIN + 0x14850, 0x52);
+    nv4_method(r, 2, 0, H_SWIZZLED);
+    nv4_method(r, 2, 0x184, H_VRAM);
+    nv4_method(r, 2, 0x300, 0x0a | (4u << 16) | (4u << 24)); /* A8R8G8B8, 16x16 */
+    nv4_method(r, 2, 0x304, SWIZZLED_AT);
+    if (tnt->context_methods)
+        nv4_method(r, 1, method, H_SWIZZLED);
+}
+
+/* An object whose 2D surface is a swizzled one (52h, word A bit 14) draws into it, in its format, whatever the
+   surface pair holds: the indexed images, whose surface method takes a swizzled surface (envytools' SURF2D_SWZOK: 60h
+   and 64h), and the others, which take one when DEBUG_3 bit 23 (DMA_CHECK) is clear and keep it. Each class here draws
+   pixels (1, 1) to (4, 1) into a 16x16 A8R8G8B8 swizzled surface over an R5G6B5 pair. Before, each stayed in CACHE1
+   at its first draw. */
+static void
+test_2d_swizzled_destinations(void)
+{
+    static const uint32_t argb[4] = { 0x80ff0000, 0x4000ff00, 0xc00000ff, 0xff123456 };
+    static const uint16_t rgb565[4] = { 0xf800, 0x07e0, 0x001f, 0x1234 };
+    enum { SOLID, IMAGE, PALETTE, COPY };
+    static const struct {
+        uint32_t word0, word1, surface_method;
+        unsigned board, kind, count;
+        uint32_t methods[11][2];
+    } cases[] = {
+        { 0x0101805e, 0, 0x198, NV3_RIG_TNT, SOLID, 4,
+          { { 0x300, 3 }, { 0x304, 0xff123456 }, { 0x400, 0x00010001 }, { 0x404, 0x00010004 } } },
+        { 0x0101805c, 0, 0x198, NV3_RIG_TNT, SOLID, 4,
+          { { 0x300, 3 }, { 0x304, 0xff123456 }, { 0x400, 0x00010001 }, { 0x404, 0x00010005 } } },
+        { 0x0101804a, 0x0001, 0x198, NV3_RIG_TNT, SOLID, 7,
+          { { 0x300, 3 }, { 0x7ec, 0 }, { 0x7f0, 0x00640064 }, { 0x7f4, 0xff123456 }, { 0x7f8, 0x00010004 },
+            { 0x7fc, 0x00010001 }, { 0x800, 0xffffffff } } },
+        { 0x01018061, 0x0d00, 0x19c, NV3_RIG_TNT, IMAGE, 7,
+          { { 0x304, 0x00010001 }, { 0x308, 0x00010004 }, { 0x30c, 0x00010004 }, { 0x400, 0x80ff0000 },
+            { 0x404, 0x4000ff00 }, { 0x408, 0xc00000ff }, { 0x40c, 0xff123456 } } },
+        { 0x01018060, 0x0d00, 0x1a0, NV3_RIG_TNT, PALETTE, 6,
+          { { 0x3ec, 0 }, { 0x3f0, 0x8000 }, { 0x3f4, 0x00010001 }, { 0x3f8, 0x00010004 }, { 0x3fc, 0x00010004 },
+            { 0x400, 0x03020100 } } },
+        { 0x01018076, 0, 0x198, NV3_RIG_TNT, IMAGE, 11,
+          { { 0x300, 4 }, { 0x304, 0x00010004 }, { 0x308, 0x00100000 }, { 0x30c, 0x00100000 }, { 0x310, 0 },
+            { 0x314, 0x00400040 }, { 0x318, 0x00100010 }, { 0x400, 0x80ff0000 }, { 0x404, 0x4000ff00 },
+            { 0x408, 0xc00000ff }, { 0x40c, 0xff123456 } } },
+        { 0x0101805f, 0, 0x19c, NV3_RIG_TNT, COPY, 3,
+          { { 0x300, 0x00080001 }, { 0x304, 0x00010001 }, { 0x308, 0x00010004 } } },
+        { 0x01018064, 0x0d00, 0x1a0, NV3_RIG_TNT2, PALETTE, 6,
+          { { 0x3ec, 0 }, { 0x3f0, 0x8000 }, { 0x3f4, 0x00010001 }, { 0x3f8, 0x00010004 }, { 0x3fc, 0x00010004 },
+            { 0x400, 0x03020100 } } },
+        { 0x01018065, 0x0d00, 0x19c, NV3_RIG_TNT2, IMAGE, 7,
+          { { 0x304, 0x00010001 }, { 0x308, 0x00010004 }, { 0x30c, 0x00010004 }, { 0x400, 0x80ff0000 },
+            { 0x404, 0x4000ff00 }, { 0x408, 0xc00000ff }, { 0x40c, 0xff123456 } } },
+    };
+    const unsigned around[][2] = { { 0, 1 }, { 5, 1 }, { 1, 0 }, { 1, 2 } };
+    const uint32_t surface = SWIZZLED_AT;
+
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        if (tnt->board < cases[c].board)
+            continue;
+        nv3_rig_t     *r = nv4_2d_setup(4, cases[c].word0, cases[c].word1);
+        uint8_t       *vram = nv3_rig_vram(r);
+        const unsigned cls = cases[c].word0 & 0xff;
+        uint32_t       expected[4];
+
+        for (unsigned i = 0; i < 4; i++) {
+            expected[i] = cases[c].kind == SOLID ? solid_stored(3, 10, argb[3]) :
+                          cases[c].kind == COPY  ? blit_stored(4, 10, rgb565[i]) :
+                                                   argb[i];
+            if (cases[c].kind == PALETTE)
+                put32(r, 0x8000 + 4 * i, argb[i]);
+            if (cases[c].kind == COPY)
+                memcpy(vram + 8 * SURFACE_PITCH + 2 * (1 + i), &rgb565[i], 2);
+        }
+        if (cases[c].kind == PALETTE) {
+            wr(r, NV4_PRAMIN + 0x147e8, 0x1473); /* the palette's DMA object: the VRAM one */
+            nv4_method(r, 1, 0, H_DRAW);
+        }
+        bind_swizzled(r, cases[c].surface_method);
+        for (unsigned m = 0; m < cases[c].count; m++)
+            nv4_method(r, 1, cases[c].methods[m][0], cases[c].methods[m][1]);
+
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270), "class %02x: CACHE1 PUT %03x GET %03x, INTR %08x NSOURCE %08x", cls,
+              rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400100), rd(r, 0x400108));
+        for (unsigned i = 0; i < 4; i++) {
+            const uint32_t got = vram32(r, surface + 4 * swizzled_index(1 + i, 1));
+            CHECK(got == expected[i], "class %02x: pixel (%u, 1) %08x, expected %08x", cls, 1 + i, got, expected[i]);
+        }
+        for (unsigned i = 0; i < 4; i++) {
+            const uint32_t got = vram32(r, surface + 4 * swizzled_index(around[i][0], around[i][1]));
+            CHECK(!got, "class %02x: pixel (%u, %u) %08x", cls, around[i][0], around[i][1], got);
+        }
+        CHECK(!vram16_at(r, SURFACE_PITCH + 2) && !vram16_at(r, SURFACE_PITCH + 8), "class %02x: the pair drawn %04x %04x",
+              cls, vram16_at(r, SURFACE_PITCH + 2), vram16_at(r, SURFACE_PITCH + 8));
+        nv3_rig_destroy(r);
+    }
+}
+
+/* SIFM's PITCH (404h) keeps ORIGIN's bits 17:16 and FILTER's bit 24, the pitch below; another ORIGIN or FILTER is a
+   data error, and so is a pitch from 2000h on 77h and 63h, and on NV3's 37h, which leaves ORIGIN and FILTER as they
+   are (envytools' MthdSifmPitch). ORIGIN 1 samples at the centre of each pixel, any other value at its corner, as
+   NV3's SIFM does. Y8 and AY8 sources (89h's FORMAT 8 and 9) give their byte to every color channel, AY8 to alpha
+   too. A swizzled destination takes any scale, filter, operation and format. A pitch of 0 reads the first row again,
+   and an image of no width or height, a data error at 400h, draws nothing. Before, each of these stayed in CACHE1. */
+static void
+test_2d_sifm_values(void)
+{
+    static const uint32_t xrgb[2] = { 0x00ff0000, 0x0000ff00 };
+    static const uint8_t  luma[2] = { 0x5a, 0xa5 };
+    static const struct {
+        const char *what;
+        uint32_t    cls, format, in_size, pitch, step, out_size;
+        unsigned    board;
+        int         swizzled, column, data_error;
+        uint32_t    expected[4]; /* pixels from (1, 1) on, along the row, or down the column */
+    } cases[] = {
+        { "ORIGIN 1", 0x77, 4, 0x00010002, 0x00010008, 0x80000, 0x00010004, NV3_RIG_TNT, 0, 0, 0,
+          { 0xf800, 0x07e0, 0x07e0, 0x07e0 } },
+        { "ORIGIN 2", 0x77, 4, 0x00010002, 0x00020008, 0x80000, 0x00010004, NV3_RIG_TNT, 0, 0, 0,
+          { 0xf800, 0xf800, 0x07e0, 0x07e0 } },
+        { "ORIGIN 0", 0x77, 4, 0x00010002, 0x00000008, 0x80000, 0x00010004, NV3_RIG_TNT, 0, 0, 1,
+          { 0xf800, 0xf800, 0x07e0, 0x07e0 } },
+        { "ORIGIN 3", 0x77, 4, 0x00010002, 0x00030008, 0x80000, 0x00010004, NV3_RIG_TNT, 0, 0, 1,
+          { 0xf800, 0xf800, 0x07e0, 0x07e0 } },
+        { "FILTER 2", 0x77, 4, 0x00010002, 0x02010008, 0x80000, 0x00010004, NV3_RIG_TNT, 0, 0, 1,
+          { 0xf800, 0x07e0, 0x07e0, 0x07e0 } },
+        { "37h's PITCH", 0x37, 4, 0x00010002, 0x01010008, 0x80000, 0x00010004, NV3_RIG_TNT, 0, 0, 1,
+          { 0xf800, 0xf800, 0x07e0, 0x07e0 } },
+        { "pitch 2000h", 0x77, 4, 0x00010002, 0x00022000, 0x80000, 0x00010004, NV3_RIG_TNT, 0, 0, 1,
+          { 0xf800, 0xf800, 0x07e0, 0x07e0 } },
+        { "Y8", 0x89, 8, 0x00010002, 0x00020002, 0x100000, 0x00010002, NV3_RIG_GEFORCE256, 1, 0, 0,
+          { 0xff5a5a5a, 0xffa5a5a5 } },
+        { "AY8", 0x89, 9, 0x00010002, 0x00020002, 0x100000, 0x00010002, NV3_RIG_GEFORCE256, 1, 0, 0,
+          { 0x5a5a5a5a, 0xa5a5a5a5 } },
+        { "swizzled, scaled", 0x77, 4, 0x00010002, 0x00020008, 0x80000, 0x00010004, NV3_RIG_TNT, 1, 0, 0,
+          { 0xffff0000, 0xffff0000, 0xff00ff00, 0xff00ff00 } },
+        { "pitch 0", 0x77, 4, 0x00020002, 0x00020000, 0x100000, 0x00020001, NV3_RIG_TNT, 0, 1, 0, { 0xf800, 0xf800 } },
+        { "no width", 0x77, 4, 0x00010000, 0x00020008, 0x100000, 0x00010001, NV3_RIG_TNT, 0, 0, 0, { 0 } },
+    };
+
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        if (tnt->board < cases[c].board)
+            continue;
+        const int  luma_source = cases[c].format >= 8;
+        const unsigned count = (cases[c].column ? cases[c].out_size >> 16 : cases[c].out_size & 0xffff);
+        nv3_rig_t *r = nv4_2d_setup(4, 0x01018000 | cases[c].cls, 0);
+
+        wr(r, NV4_PRAMIN + 0x147e8, 0x1473); /* DMA object A: the source */
+        nv4_method(r, 1, 0, H_DRAW);
+        if (cases[c].swizzled)
+            bind_swizzled(r, 0x198);
+        for (unsigned i = 0; i < 2; i++) {
+            if (luma_source)
+                nv3_rig_vram(r)[0x8000 + i] = luma[i];
+            else
+                put32(r, 0x8000 + 4 * i, xrgb[i]);
+        }
+        nv4_method(r, 1, 0x300, cases[c].format);
+        nv4_method(r, 1, 0x308, 0);
+        nv4_method(r, 1, 0x30c, 0x00400040);
+        nv4_method(r, 1, 0x310, 0x00010001); /* x 1, y 1 */
+        nv4_method(r, 1, 0x314, cases[c].out_size);
+        nv4_method(r, 1, 0x318, cases[c].step);
+        nv4_method(r, 1, 0x31c, cases[c].step);
+        nv4_method(r, 1, 0x400, cases[c].in_size);
+        nv4_method(r, 1, 0x404, cases[c].pitch);
+        nv4_method(r, 1, 0x408, 0x8000);
+        nv4_method(r, 1, 0x40c, 0);
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && !(rd(r, 0x400100) & tnt->error_intr),
+              "%s: CACHE1 PUT %03x GET %03x, INTR %08x", cases[c].what, rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400100));
+        for (unsigned i = 0; i < 4; i++) {
+            const unsigned x = 1 + (cases[c].column ? 0 : i);
+            const unsigned y = 1 + (cases[c].column ? i : 0);
+            const uint32_t expected = i < count ? cases[c].expected[i] : 0;
+            const uint32_t got = cases[c].swizzled ? vram32(r, SWIZZLED_AT + 4 * swizzled_index(x, y)) :
+                                                     vram16_at(r, y * SURFACE_PITCH + 2 * x);
+            CHECK(got == expected, "%s: pixel (%u, %u) %08x, expected %08x", cases[c].what, x, y, got, expected);
+        }
+        nv3_rig_destroy(r);
+
+        /* With DEBUG_3 bit 20 the value is a data error, or not. */
+        r = nv4_2d_setup(4, 0x01018000 | cases[c].cls, 0);
+        wr(r, 0x40008c, rd(r, 0x40008c) | (1u << 20));
+        nv4_method(r, 1, 0x400, cases[c].in_size);
+        nv4_method(r, 1, 0x404, cases[c].pitch);
+        const int raised = (rd(r, 0x400100) & tnt->error_intr) && (rd(r, 0x400108) & 2);
+        CHECK(raised == (cases[c].data_error || !(cases[c].in_size & 0xffff)), "%s: INTR %08x NSOURCE %08x",
+              cases[c].what, rd(r, 0x400100), rd(r, 0x400108));
+        nv3_rig_destroy(r);
+    }
+}
+
+#define H_BETA  0x1011u
+#define H_BETA4 0x1012u
+
+/* x * f / 255 rounded to the nearest, half down, as the model weighs a channel. */
+static unsigned
+weighed(unsigned x, unsigned f)
+{
+    return (x * f + 127) / 255;
+}
+
+/* What the model stores for source s over destination d, both A8R8G8B8, under an operation that blends (2, 4 and 5)
+   or under 6 and 7, which keep d. BLEND_AND weighs s by its alpha times beta and d by one less that, its alpha by the
+   weighed alpha; SRCCOPY_PREMULT scales each channel by BETA4's; BLEND_PREMULT adds d weighed by one less the scaled
+   alpha. Each product rounds, and each sum saturates. */
+static uint32_t
+blend_stored(unsigned operation, uint32_t s, uint32_t d, unsigned beta, uint32_t beta4)
+{
+    if (operation > 5)
+        return d;
+    const unsigned alpha = weighed(s >> 24, operation == 2 ? beta : beta4 >> 24);
+    uint32_t       stored = 0;
+
+    for (unsigned shift = 0; shift < 32; shift += 8) {
+        const unsigned channel = (s >> shift) & 0xff;
+        const unsigned source = shift == 24 ? alpha : operation == 2 ? channel : weighed(channel, (beta4 >> shift) & 0xff);
+        const unsigned destination = (d >> shift) & 0xff;
+        const unsigned c = operation == 4 ? source :
+                           operation == 2 ? weighed(source, alpha) + weighed(destination, 255 - alpha) :
+                                            source + weighed(destination, 255 - alpha);
+        stored |= (uint32_t) (c > 255 ? 255 : c) << shift;
+    }
+    return stored;
+}
+
+/* Every 2D draw takes every operation (envytools' MthdOperation: 0-5, bits 2:0 kept). The blending ones, BLEND_AND
+   (2) with NV1's beta (12h), SRCCOPY_PREMULT (4) and BLEND_PREMULT (5) with BETA4 (72h), weigh a solid color as
+   alpha FFh and an image or blit pixel by its own alpha; 6 and 7 leave the destination as it is. Before, a rectangle,
+   line, GDI bitmap or blit under 2, 4 or 5, and an image under 2, stayed in CACHE1. Draws one pixel at (1, 1) of an
+   A8R8G8B8 pair over a destination of alpha 80h. */
+static void
+test_2d_blend_operations(void)
+{
+    static const unsigned operations[] = { 2, 4, 5, 6 };
+    static const struct {
+        const char *what;
+        uint32_t    word0, word1;
+        int         solid, blit, scaled;
+        unsigned    count;
+        uint32_t    methods[12][2];
+    } cases[] = {
+        { "rectangle 5Eh", 0x0100005e, 0x0e00, 1, 0, 0, 3,
+          { { 0x304, 0x00ff8000 }, { 0x400, 0x00010001 }, { 0x404, 0x00010001 } } },
+        { "line 5Ch", 0x0100005c, 0x0e00, 1, 0, 0, 3,
+          { { 0x304, 0x00ff8000 }, { 0x400, 0x00010001 }, { 0x404, 0x00010002 } } },
+        { "GDI bitmap 4Ah", 0x0100004a, 0x0e01, 1, 0, 0, 6,
+          { { 0x7ec, 0 }, { 0x7f0, 0x00640064 }, { 0x7f4, 0x00ff8000 }, { 0x7f8, 0x00010001 }, { 0x7fc, 0x00010001 },
+            { 0x800, 0xffffffff } } },
+        { "IFC 61h", 0x01000061, 0x0d00, 0, 0, 0, 4,
+          { { 0x304, 0x00010001 }, { 0x308, 0x00010001 }, { 0x30c, 0x00010001 }, { 0x400, 0x80ff8040 } } },
+        { "SIFM 77h", 0x01000077, 0, 0, 0, 1, 11,
+          { { 0x300, 3 }, { 0x308, 0 }, { 0x30c, 0x00400040 }, { 0x310, 0x00010001 }, { 0x314, 0x00010001 },
+            { 0x318, 0x100000 }, { 0x31c, 0x100000 }, { 0x400, 0x00010001 }, { 0x404, 0x00010004 }, { 0x408, 0x8000 },
+            { 0x40c, 0 } } },
+        { "blit 5Fh", 0x0100005f, 0, 0, 1, 0, 3,
+          { { 0x300, 0x00080001 }, { 0x304, 0x00010001 }, { 0x308, 0x00010001 } } },
+    };
+    const uint32_t destination = 0x80204060;
+    const uint32_t solid = 0xffff8000; /* X8R8G8B8 00FF8000h, alpha FFh */
+    const uint32_t pixel = 0x80ff8040;
+    const unsigned beta = 0x80;
+    const uint32_t beta4 = 0x80c04020;
+
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        for (unsigned o = 0; o < sizeof(operations) / sizeof(operations[0]); o++) {
+            const unsigned operation = operations[o];
+            nv3_rig_t     *r = nv4_2d_setup(0xa, cases[c].word0 | operation << 15, cases[c].word1);
+            const uint32_t expected = blend_stored(operation, cases[c].solid ? solid : pixel, destination, beta, beta4);
+
+            nv4_ramht(r, H_BETA, 0x14b00);
+            wr(r, NV4_PRAMIN + 0x14b00, 0x12);
+            nv4_ramht(r, H_BETA4, 0x14b40);
+            wr(r, NV4_PRAMIN + 0x14b40, 0x72);
+            nv4_method(r, 2, 0, H_BETA);
+            nv4_method(r, 2, 0x300, beta << 23);
+            nv4_method(r, 3, 0, H_BETA4);
+            nv4_method(r, 3, 0x300, beta4);
+            for (unsigned x = 0; x < 3; x++)
+                put32(r, SURFACE_PITCH + 4 * x, destination);
+            if (cases[c].blit)
+                put32(r, 8 * SURFACE_PITCH + 4, pixel);
+            if (cases[c].scaled) {
+                put32(r, 0x8000, pixel);
+                wr(r, NV4_PRAMIN + 0x147e8, 0x1473); /* DMA object A: the source */
+                nv4_method(r, 1, 0, H_DRAW);
+            }
+            for (unsigned m = 0; m < cases[c].count; m++)
+                nv4_method(r, 1, cases[c].methods[m][0], cases[c].methods[m][1]);
+
+            CHECK(rd(r, 0x3210) == rd(r, 0x3270) && !(rd(r, 0x400100) & tnt->error_intr),
+                  "%s, operation %u: CACHE1 PUT %03x GET %03x, INTR %08x NSOURCE %08x", cases[c].what, operation,
+                  rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400100), rd(r, 0x400108));
+            CHECK(vram32(r, SURFACE_PITCH + 4) == expected, "%s, operation %u: pixel %08x, expected %08x",
+                  cases[c].what, operation, vram32(r, SURFACE_PITCH + 4), expected);
+            CHECK(vram32(r, SURFACE_PITCH) == destination && vram32(r, SURFACE_PITCH + 8) == destination,
+                  "%s, operation %u: around it %08x %08x", cases[c].what, operation, vram32(r, SURFACE_PITCH),
+                  vram32(r, SURFACE_PITCH + 8));
+            nv3_rig_destroy(r);
+        }
+    }
+
+    /* Bitmaps of two rows, MSB first, under BLEND_AND: GDI's group C (3 bits a row, clear bits transparent) and group E
+       (rows of a byte, clear bits the background), set bits 101 over 010. */
+    static const struct {
+        const char *what;
+        unsigned    count;
+        uint32_t    methods[8][2];
+    } bitmaps[] = {
+        { "group C", 6,
+          { { 0x7ec, 0 }, { 0x7f0, 0x00640064 }, { 0x7f4, 0x00ff8000 }, { 0x7f8, 0x00020003 }, { 0x7fc, 0x00010001 },
+            { 0x800, 0x000000a8 } } },
+        { "group E", 8,
+          { { 0xbe4, 0 }, { 0xbe8, 0x00640064 }, { 0xbec, 0x000080ff }, { 0xbf0, 0x00ff8000 }, { 0xbf4, 0x00020003 },
+            { 0xbf8, 0x00020003 }, { 0xbfc, 0x00010001 }, { 0xc00, 0x000040a0 } } },
+    };
+    const uint32_t background = 0xff0080ff;
+
+    for (unsigned b = 0; b < sizeof(bitmaps) / sizeof(bitmaps[0]); b++) {
+        nv3_rig_t *r = nv4_2d_setup(0xa, 0x0100004a | 2u << 15, 0x0e01);
+
+        nv4_ramht(r, H_BETA, 0x14b00);
+        wr(r, NV4_PRAMIN + 0x14b00, 0x12);
+        nv4_method(r, 2, 0, H_BETA);
+        nv4_method(r, 2, 0x300, beta << 23);
+        for (unsigned y = 1; y < 3; y++)
+            for (unsigned x = 0; x < 5; x++)
+                put32(r, y * SURFACE_PITCH + 4 * x, destination);
+        for (unsigned m = 0; m < bitmaps[b].count; m++)
+            nv4_method(r, 1, bitmaps[b].methods[m][0], bitmaps[b].methods[m][1]);
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270), "%s: CACHE1 PUT %03x GET %03x", bitmaps[b].what, rd(r, 0x3210),
+              rd(r, 0x3270));
+        for (unsigned y = 1; y < 3; y++) {
+            for (unsigned x = 0; x < 5; x++) {
+                const int      inside = x >= 1 && x < 4;
+                const int      set = inside && ((x - 1) % 2 == 0) == (y == 1);
+                const uint32_t expected = set ? blend_stored(2, solid, destination, beta, beta4) :
+                                          inside && b == 1 ? blend_stored(2, background, destination, beta, beta4) :
+                                                             destination;
+                CHECK(vram32(r, y * SURFACE_PITCH + 4 * x) == expected, "%s: pixel (%u, %u) %08x, expected %08x",
+                      bitmaps[b].what, x, y, vram32(r, y * SURFACE_PITCH + 4 * x), expected);
+            }
+        }
+        nv3_rig_destroy(r);
+    }
+}
+
+/* Celsius's methods never wait on a value (envytools' pgraph_class_celsius.cc). A state value it does not take, and a
+   state method inside a primitive, is a warning: the method is taken without effect and NOTIFY bits 30:28 keep the
+   first warning's code (1 a value it does not take, 2 one out of range, 4 inside a primitive). WARNING (108h) arms the
+   report, and takes 0-2. VERTEX_DMA (18Ch) and STATE_DMA (190h) of another class are data errors under DEBUG_3 bit 23;
+   a vertex DMA object neither paged nor linear raises PGRAPH_INTR bit 10, and an unaligned one is a protection error.
+   SYNC (110h) takes any value. Before, each of these stayed in CACHE1. */
+static void
+test_3d_celsius_state_methods(void)
+{
+    const uint32_t checks = (1u << 20) | (1u << 23);
+    const int      nv15   = tnt->board >= NV3_RIG_GEFORCE2;
+    const uint32_t cls    = nv15 ? 0x96 : 0x56;
+    const struct {
+        uint32_t    begin, method, value, nsource, intr, notify;
+        int         nv15_only;
+        const char *what;
+    } cases[] = {
+        { 0, 0x108, 2, 0, 0, 0x03000000, 0, "WARNING 2" },
+        { 0, 0x108, 3, 2, 0, 0, 0, "WARNING 3" },
+        { 0, 0x110, 1, 0, 0, 0, 0, "SYNC 1" },
+        { 0, 0x18c, H_VRAM, 0, 0, 0, 0, "VERTEX_DMA 3Dh" },
+        { 0, 0x18c, H_SURFACE, 6, 0x400, 0, 0, "VERTEX_DMA 42h" },
+        { 0, 0x190, H_SURFACE, 2, 0, 0, 0, "STATE_DMA 42h" },
+        { 0, 0x2ac, 5, 0, 0, 0, 0, "TEX_COLOR_KEY" },
+        { 0, 0x2b4, 2, 2, 0, 0, 0, "CLIP_RECT_MODE 2" },
+        { 0, 0x3ec, 0x200, 0, 0, 0x20000000, 0, "POINT_SIZE 200h" },
+        { 0, 0x3f0, 4, 2, 0, 0, 0, "3F0h 4" },
+        { 0, 0x3f4, 2, 2, 0, 0, 0, "FLATSHADE_FIRST 2" },
+        { 0, 0x3f8, 4, 0, 0, 0x10000000, 0, "3F8h 4" },
+        { 0, 0x6f8, 0x3f800000, 0, 0, 0, 0, "POINT_PARAMETER 0" },
+        { 0, 0x17fc, 11, 0, 0, 0x10000000, 0, "BEGIN 11" },
+        { 5, 0x17fc, 5, 0, 0, 0x40000000, 0, "BEGIN inside a primitive" },
+        { 5, 0xcf4, 0, 0, 0, 0x40000000, 0, "CF4h inside a primitive" },
+        { 5, 0x3ec, 8, 0, 0, 0x40000000, 0, "POINT_SIZE inside a primitive" },
+        { 5, 0x17fc, 0, 0, 0, 0, 0, "END" },
+        { 0, 0x114, 1, 0, 0, 0, 1, "114h" },
+        { 0, 0xd44, 0x1600, 0, 0, 0x10000000, 1, "COLOR_LOGIC_OP_OP 1600h" },
+    };
+
+    if (tnt->board < NV3_RIG_GEFORCE256)
+        return; /* the NV10 family */
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        if (cases[c].nv15_only && !nv15)
+            continue;
+        nv3_rig_t *r = nv4_2d_setup(4, cls, 0);
+
+        wr(r, 0x40008c, rd(r, 0x40008c) | checks);
+        if (cases[c].begin)
+            nv4_method(r, 1, 0x17fc, cases[c].begin);
+        nv4_method(r, 1, cases[c].method, cases[c].value);
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400108) == cases[c].nsource &&
+                  (rd(r, 0x400100) & ~tnt->error_intr) == cases[c].intr &&
+                  (rd(r, 0x400718) & 0x73000000) == cases[c].notify,
+              "%s: CACHE1 PUT %03x GET %03x, NSOURCE %08x, INTR %08x, NOTIFY %08x", cases[c].what, rd(r, 0x3210),
+              rd(r, 0x3270), rd(r, 0x400108), rd(r, 0x400100), rd(r, 0x400718));
+        nv3_rig_destroy(r);
+    }
+}
+
+/* Celsius's array and inline draw data without the state to draw it: outside a primitive, without a vertex DMA object,
+   or without a vertex layout the inline stream carries, each is taken and draws nothing (envytools leaves such draws
+   untested; NVIDIA's drivers set the arrays up first). Before, each stayed in CACHE1. */
+static void
+test_3d_celsius_draws_without_state(void)
+{
+    const uint32_t cls = tnt->board >= NV3_RIG_GEFORCE2 ? 0x96 : 0x56;
+    const struct {
+        uint32_t    begin, format, method, value;
+        const char *what;
+    } cases[] = {
+        { 0, 0, 0xe00, 0x00010000, "DRAW_IDX16 outside a primitive" },
+        { 0, 0, 0x1100, 0, "DRAW_IDX32 outside a primitive" },
+        { 0, 0, 0x1400, 0x02000000, "DRAW_ARRAYS outside a primitive" },
+        { 0, 0, 0x1800, 0, "inline word outside a primitive" },
+        { 5, 0xc32, 0xe00, 0x00010000, "DRAW_IDX16 without a vertex DMA object" },
+        { 5, 0xc32, 0x1100, 0, "DRAW_IDX32 without a vertex DMA object" },
+        { 5, 0xc32, 0x1400, 0x02000000, "DRAW_ARRAYS without a vertex DMA object" },
+        { 5, 0, 0x1800, 0, "inline word without a vertex layout" },
+    };
+
+    if (tnt->board < NV3_RIG_GEFORCE256)
+        return; /* the NV10 family */
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        nv3_rig_t *r = nv4_2d_setup(4, cls, 0);
+
+        if (cases[c].format)
+            nv4_method(r, 1, 0xd04, cases[c].format); /* position: three floats, 12 bytes apart */
+        if (cases[c].begin)
+            nv4_method(r, 1, 0x17fc, cases[c].begin);
+        nv4_method(r, 1, cases[c].method, cases[c].value);
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && !rd(r, 0x400100) && !(rd(r, 0x400718) & 0x70000000),
+              "%s: CACHE1 PUT %03x GET %03x, INTR %08x, NOTIFY %08x", cases[c].what, rd(r, 0x3210), rd(r, 0x3270),
+              rd(r, 0x400100), rd(r, 0x400718));
+        nv3_rig_destroy(r);
+    }
+}
+
+/* Celsius reads its vertex arrays over the bus: from this PCI object, each array vertex's position, three floats, is a
+   PCI transaction of 6 AGP clocks (15 ns). Before, the reads took no bus time. */
+static void
+test_3d_vertex_array_bus_time(void)
+{
+    if (tnt->board < NV3_RIG_GEFORCE256)
+        return; /* the NV10 family */
+    nv3_rig_t *r = nv4_2d_setup(4, tnt->board >= NV3_RIG_GEFORCE2 ? 0x96 : 0x56, 0);
+
+    nv4_system_object(r);
+    nv4_method(r, 1, 0x18c, H_SYSTEM); /* VERTEX_DMA */
+    nv4_method(r, 1, 0xd00, 0x100);    /* positions from 100h */
+    nv4_method(r, 1, 0xd04, 0xc32);    /* three floats, 12 bytes apart */
+    nv4_method(r, 1, 0x17fc, 5);       /* triangles */
+    const uint64_t start = nv3_rig_now(r);
+    nv4_method(r, 1, 0x1400, 0x02000000); /* vertices 0 to 2 */
+    nv4_method(r, 1, 0x17fc, 0);
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270), "CACHE1 PUT %03x GET %03x", rd(r, 0x3210), rd(r, 0x3270));
+    CHECK(nv3_rig_bus_free(r) == start + 3 * (3 + 12 / 4) * 15, "the bus free %llu ns on",
+          (unsigned long long) (nv3_rig_bus_free(r) - start));
+    nv3_rig_destroy(r);
+}
+
+/* NV15's blit 9Fh never waits on a value. FLIP_SET_READ, FLIP_SET_WRITE and FLIP_MAX (120h-128h) take 0-7; from 8 it
+   is a data error under DEBUG_3 bit 20, and the low three bits are stored all the same (envytools' MthdFlipSet).
+   010Ch and FLIP_HEAD_INCR_READ (134h) for a head the chip lacks are taken without effect, and FLIP_WAIT (130h) does
+   not look at its data (envytools leaves those untested). Before, all of them stayed in CACHE1. */
+static void
+test_2d_flip_values(void)
+{
+    const uint32_t data = 1u << 20;
+    const struct {
+        uint32_t    method, value, nsource, shift, field;
+        const char *what;
+    } cases[] = {
+        { 0x120, 9, 2, 12, 1, "FLIP_SET_READ 9" },
+        { 0x124, 0xf, 2, 8, 7, "FLIP_SET_WRITE 0Fh" },
+        { 0x128, 8, 2, 16, 0, "FLIP_MAX 8" },
+        { 0x10c, 0, 0, 12, 0, "010Ch" },
+        { 0x134, 1, 0, 12, 0, "FLIP_HEAD_INCR_READ head 1" },
+    };
+
+    if (tnt->board < NV3_RIG_GEFORCE2)
+        return; /* NV15 */
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        nv3_rig_t *r = ctx_object_method(0x9f, 0, data, cases[c].method, cases[c].value);
+
+        CHECK(rd(r, 0x400108) == cases[c].nsource && !(rd(r, 0x400100) & ~tnt->error_intr) &&
+                  ((rd(r, 0x400710) >> cases[c].shift) & 7) == cases[c].field,
+              "%s: NSOURCE %08x, INTR %08x, SURFACE_TYPE %08x", cases[c].what, rd(r, 0x400108), rd(r, 0x400100),
+              rd(r, 0x400710));
+        nv3_rig_destroy(r);
+    }
+
+    nv3_rig_t *r = nv4_2d_setup(4, 0x9f, 0);
+
+    nv4_method(r, 1, 0x120, 1);
+    nv4_method(r, 1, 0x130, 1);
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270) && !rd(r, 0x400100), "FLIP_WAIT 1 with the indices apart: PUT %03x GET %03x",
+          rd(r, 0x3210), rd(r, 0x3270));
+    nv3_rig_destroy(r);
+}
+
+/* M2MF's methods never wait (envytools' pgraph_class_m2mf.cc). BUFFER_NOTIFY takes any value; without its notifier,
+   input and output DMA objects it is a state error (STATE_INVALID under DEBUG_3 bit 28, 24 on the NV10 family) and
+   copies nothing, as binding the output before the input is a state error. A line length from 400000h, a line count
+   from 800h, an increment other than 1, 2 or 4, or from NV5 on a FORMAT bit above 10, is a data error, stored masked
+   all the same. Before, BUFFER_NOTIFY without its objects or with a value above 1 stayed in CACHE1, and the other
+   methods raised nothing. */
+static void
+test_2d_m2mf_methods(void)
+{
+    const int      nv10  = tnt->board >= NV3_RIG_GEFORCE256;
+    const uint32_t data  = 1u << 20;
+    const uint32_t state = nv10 ? 1u << 24 : 1u << 28;
+    const struct {
+        uint32_t    method, value, nsource;
+        const char *what;
+    } cases[] = {
+        { 0x328, 0, 0x800, "BUFFER_NOTIFY 0 without objects" },
+        { 0x328, 3, 0x800, "BUFFER_NOTIFY 3 without objects" },
+        { 0x188, H_VRAM, 0x800, "output before input" },
+        { 0x31c, 0x400000, 2, "LINE_LENGTH_IN 400000h" },
+        { 0x320, 0x800, 2, "LINE_COUNT 800h" },
+        { 0x324, 0x0103, 2, "FORMAT 103h" },
+        { 0x324, 0x10101, tnt->board == NV3_RIG_TNT ? 0 : 2, "FORMAT 10101h" },
+    };
+
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        nv3_rig_t *r = ctx_object_method(0x39, 0, data | state, cases[c].method, cases[c].value);
+
+        CHECK(rd(r, 0x400108) == cases[c].nsource, "%s: NSOURCE %08x", cases[c].what, rd(r, 0x400108));
+        nv3_rig_destroy(r);
+    }
+}
+
+/* The pattern's R5G5B5 colours (44h method 600h, two a word, the low half first) widen each 5-bit component by
+   repeating its top bits, as R5G6B5's do (envytools' MthdPatternColorR5G5B5: x * 21h >> 2). Before, they went through
+   the display's 15-bit table, which rounds x / 31 * 255 down: 16 gave 131, not 132. */
+static void
+test_2d_pattern_r5g5b5(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(4, 0x00000044, 0);
+
+    nv4_method(r, 1, 0x604, 0x7fff0000u | 16 << 10 | 4 << 5 | 30);
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270), "CACHE1 PUT %03x GET %03x", rd(r, 0x3210), rd(r, 0x3270));
+    CHECK(rd(r, 0x400908) == (132u << 16 | 33 << 8 | 247), "colour 2 %06x", rd(r, 0x400908));
+    CHECK(rd(r, 0x40090c) == 0xffffff, "colour 3 %06x", rd(r, 0x40090c));
+    nv3_rig_destroy(r);
+}
+
+/* Hardware never holds a method (envytools' hwtest): it takes it or raises an error; only a few wait, on a condition
+   (WAIT_FOR_IDLE while drawing, FLIP_WAIT while the indices match). Every method 100h-1FFCh of every class 01h-FFh,
+   sent in turn with data 0 to one object of the class, with DEBUG_3 as NVIDIA's drivers write it (10D4FF31h on the
+   TNT, FAD4FF31h on the TNT2, F5DE0830h on the NV10 family; the chip docs), leaves CACHE1 or raises a PGRAPH
+   interrupt. Context methods bind the 2D surface, which most of them refuse. No object has a surface bound, so
+   nothing draws. Before, 9.4k methods on the TNT and up to 20.3k on the GeForce2 stayed in CACHE1. */
+static void
+test_2d_methods_never_wait(void)
+{
+    const uint32_t debug_3 = tnt->board == NV3_RIG_TNT    ? 0x10d4ff31u
+                             : tnt->board == NV3_RIG_TNT2 ? 0xfad4ff31u
+                                                          : 0xf5de0830u;
+    unsigned waits = 0;
+
+    for (unsigned id = 1; id < 0x100; id++) {
+        nv3_rig_t *r = nv4_2d_setup(4, id, 0);
+
+        wr(r, 0x40008c, debug_3);
+        for (uint32_t method = 0x100; method < 0x2000; method += 4) {
+            nv4_method(r, 1, method, (method & 0x1f80) == 0x180 ? H_SURFACE : 0);
+            const uint32_t intr = rd(r, 0x400100);
+            if (intr) {
+                wr(r, 0x400108, rd(r, 0x400108));
+                wr(r, 0x400104, rd(r, 0x400104));
+                wr(r, 0x400100, intr);
+                wr(r, 0x400720, 1);
+            } else if (rd(r, 0x3210) != rd(r, 0x3270)) {
+                if (waits++ < 16)
+                    printf("class %02xh method %04xh waits\n", id, method);
+                nv3_rig_destroy(r);
+                r = nv4_2d_setup(4, id, 0);
+                wr(r, 0x40008c, debug_3);
+            }
+        }
+        nv3_rig_destroy(r);
+    }
+    CHECK(!waits, "%u methods wait", waits);
+}
+
+/* The TNT's PATCH (10Ch, envytools' MthdPatch): 0 with DEBUG_1 bit 8 set clears PATCH_VALID, bit 24 of word A, in the
+   context cache; without the bit, or with 1, it raises MISSING_HW, as the TNT2 does for any value. Unless it raised
+   MISSING_HW, RAMIN's word A takes the cached word's bits 31:25 and PATCH_VALID clear. Before, it stayed in CACHE1. */
+static void
+test_2d_patch(void)
+{
+    static const struct {
+        uint32_t debug_1, data, word;
+        int      missing;
+    } cases[] = {
+        { 1u << 8, 0, 0x0001805c, 0 },
+        { 0, 0, 0x0101805c, 1 },
+        { 1u << 8, 1, 0x0101805c, 1 },
+        { 0, 2, 0x0001805c, 0 },
+    };
+
+    if (tnt->board >= NV3_RIG_GEFORCE256)
+        return; /* no PATCH */
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        nv3_rig_t *r       = nv4_2d_setup(4, 0x0101805c, 0);
+        const int  missing = cases[c].missing || tnt->board == NV3_RIG_TNT2;
+
+        wr(r, 0x400084, cases[c].debug_1);
+        nv4_method(r, 1, 0x10c, cases[c].data);
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400100) == (missing ? 0x10u : 0),
+              "PATCH %u, DEBUG_1 %08x: INTR %08x, CACHE1 PUT %03x GET %03x", cases[c].data, cases[c].debug_1,
+              rd(r, 0x400100), rd(r, 0x3210), rd(r, 0x3270));
+        CHECK(missing || rd(r, NV4_PRAMIN + 0x147e0) == cases[c].word, "PATCH %u, DEBUG_1 %08x: word A %08x",
+              cases[c].data, cases[c].debug_1, rd(r, NV4_PRAMIN + 0x147e0));
+        nv3_rig_destroy(r);
+    }
+}
+
+/* nouveau's NV04 EXA (Debian 7) binds a notifier (180h) to its pattern object (class 44h), as nouveau's class headers
+   give it for the ROP and pattern classes; refused, the method stayed in CACHE1 and X hung. */
+static void
+test_2d_context_notify_bind(void)
+{
+    static const uint32_t classes[] = { 0x43, 0x44, 0x18 };
+
+    for (unsigned c = 0; c < 3; c++) {
+        nv3_rig_t *r = nv4_2d_setup(4, classes[c], 0);
+
+        nv4_method(r, 1, 0x180, H_VRAM);
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270), "class %02x: CACHE1 PUT %03x GET %03x: the notifier bind waits",
+              classes[c], rd(r, 0x3210), rd(r, 0x3270));
+        nv3_rig_destroy(r);
+    }
+}
+
+/* NVIDIA 71.86's glReadPixels on the TNT walks the back buffer bottom-up with M2MF (class 39h): PITCH_IN FFFFFB00h,
+   -1280 bytes a line. The pitch is signed. Taken as 7B00h, every line read 31488 bytes on instead of 1280 back, and
+   Quake III's screenshots came out black with bands of unrelated VRAM. */
+static void
+test_2d_m2mf_negative_pitch(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(4, 0x39, 0);
+    uint8_t   *vram;
+
+    vram = nv3_rig_vram(r);
+    for (unsigned line = 0; line < 3; line++)
+        for (unsigned i = 0; i < 4; i++)
+            vram[0x1000 + line * 0x100 + i] = (uint8_t) (0x10 * (line + 1) + i);
+    nv4_method(r, 1, 0x180, H_VRAM);
+    nv4_method(r, 1, 0x184, H_VRAM);
+    nv4_method(r, 1, 0x188, H_VRAM);
+    nv4_method(r, 1, 0x30c, 0x1200);
+    nv4_method(r, 1, 0x310, 0x2000);
+    nv4_method(r, 1, 0x314, 0xffffff00);
+    nv4_method(r, 1, 0x318, 0x100);
+    nv4_method(r, 1, 0x31c, 4);
+    nv4_method(r, 1, 0x320, 3);
+    nv4_method(r, 1, 0x324, 0x101);
+    nv4_method(r, 1, 0x328, 0);
+    CHECK(vram32(r, 0x2000) == 0x33323130 && vram32(r, 0x2100) == 0x23222120 && vram32(r, 0x2200) == 0x13121110,
+          "lines copied bottom-up %08x %08x %08x", vram32(r, 0x2000), vram32(r, 0x2100), vram32(r, 0x2200));
+    nv3_rig_destroy(r);
+}
+
+#define H_NOTIFY_LINEAR 0x100bu
+
+/* nouveau's NV04 notifier is a linear DMA object over 32 bytes of VRAM whose one PTE, 00040002h, leaves the present
+   bit clear, as its pushbuffer object's does (0a7ed783a5). NOTIFY then NOP completes into it; refusing the PTE, PGRAPH
+   wrote no record and held the next method for good. */
+static void
+test_2d_linear_notifier_pte(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(4, 0x0101804a, 0x0c01);
+    uint8_t   *vram;
+
+    nv4_ramht(r, H_NOTIFY_LINEAR, 0x14a00);
+    wr(r, NV4_PRAMIN + 0x14a00, 0x0000303d);
+    wr(r, NV4_PRAMIN + 0x14a04, 0x1f);
+    wr(r, NV4_PRAMIN + 0x14a08, 0x00040002);
+    wr(r, NV4_PRAMIN + 0x14a0c, 0x00040002);
+    vram = nv3_rig_vram(r);
+    memset(vram + 0x40000, 0xff, 16);
+    nv4_method(r, 1, 0x180, H_NOTIFY_LINEAR);
+    nv4_method(r, 1, 0x104, 0);
+    nv4_method(r, 1, 0x100, 0);
+    nv3_rig_run_to(r, nv3_rig_now(r) + 1000000);
+    vram = nv3_rig_vram(r);
+    CHECK(!vram[0x4000e] && !vram[0x4000f], "notification status %02x%02x", vram[0x4000f], vram[0x4000e]);
+    nv4_method(r, 1, 0x3fc, 0xf800);
+    nv4_method(r, 1, 0x400, 0x00080000); /* x 8, y 0 */
+    nv4_method(r, 1, 0x404, 0x00010001);
+    CHECK(vram16_at(r, 16) == 0xf800, "a rectangle after it %04x", vram16_at(r, 16));
+    nv3_rig_destroy(r);
+}
+
+/* PGRAPH's transfers to and from system memory take the bus, one after another, as the pusher's do: from a PCI object
+   on an AGP board, 32-byte PCI transactions at the AGP clock (15 ns here). M2MF's 256 bytes in, then out, take 88
+   clocks each. Before, they took no bus time. */
+static void
+test_2d_m2mf_bus_time(void)
+{
+    nv3_rig_t     *r  = nv4_2d_setup(4, 0x39, 0);
+    const uint64_t ns = (8 * 3 + 256 / 4) * 15;
+
+    nv4_system_object(r);
+    nv4_method(r, 1, 0x180, H_VRAM);
+    nv4_method(r, 1, 0x184, H_SYSTEM);
+    nv4_method(r, 1, 0x188, H_VRAM);
+    nv4_method(r, 1, 0x30c, 0x1000);
+    nv4_method(r, 1, 0x310, 0x2000);
+    nv4_method(r, 1, 0x314, 256);
+    nv4_method(r, 1, 0x318, 256);
+    nv4_method(r, 1, 0x31c, 256);
+    nv4_method(r, 1, 0x320, 1);
+    nv4_method(r, 1, 0x324, 0x101);
+    const uint64_t start = nv3_rig_now(r);
+    nv4_method(r, 1, 0x328, 0);
+    CHECK(nv3_rig_bus_free(r) == start + ns, "into VRAM: the bus free %llu ns on",
+          (unsigned long long) (nv3_rig_bus_free(r) - start));
+    nv4_method(r, 1, 0x184, H_VRAM);
+    nv4_method(r, 1, 0x188, H_SYSTEM);
+    nv4_method(r, 1, 0x328, 0);
+    CHECK(nv3_rig_bus_free(r) == start + 2 * ns, "out of VRAM: the bus free %llu ns on",
+          (unsigned long long) (nv3_rig_bus_free(r) - start));
+    nv3_rig_destroy(r);
+}
+
+/* An indexed image's palette in system memory: its four pixels read four A8R8G8B8 entries, each a PCI transaction of 4
+   AGP clocks, and draw as they do from VRAM. */
+static void
+test_2d_palette_bus_time(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(4, 0x01018060, 0x0d00);
+    uint8_t   *system;
+
+    nv4_system_object(r);
+    wr(r, NV4_PRAMIN + 0x147e8, 0x1488); /* the palette's DMA object: the system memory one */
+    nv4_method(r, 1, 0, H_DRAW);           /* bound again, with it */
+    const uint32_t palette[] = { 0x00ffffff, 0x00ff0000, 0x0000ff00, 0x000000ff };
+    system                   = nv3_rig_system(r);
+    for (unsigned i = 0; i < 16; i++)
+        system[0x8000 + i] = (uint8_t) (palette[i / 4] >> (8 * (i % 4)));
+    nv4_method(r, 1, 0x3ec, 0);
+    nv4_method(r, 1, 0x3f0, 0x8000);
+    nv4_method(r, 1, 0x3f4, 0x00010000);
+    nv4_method(r, 1, 0x3f8, 0x00010004);
+    nv4_method(r, 1, 0x3fc, 0x00010004);
+    const uint64_t start = nv3_rig_now(r);
+    nv4_method(r, 1, 0x400, 0x03020100);
+    CHECK(vram16_at(r, SURFACE_PITCH) == 0xffff && vram16_at(r, SURFACE_PITCH + 6) == 0x001f, "pixels %04x %04x",
+          vram16_at(r, SURFACE_PITCH), vram16_at(r, SURFACE_PITCH + 6));
+    CHECK(nv3_rig_bus_free(r) == start + 4 * (3 + 1) * 15, "the bus free %llu ns on",
+          (unsigned long long) (nv3_rig_bus_free(r) - start));
+    nv3_rig_destroy(r);
+}
+
+/* A notifier in system memory: NOTIFY, then NOP writes its 16 bytes, a PCI transaction of 7 AGP clocks. */
+static void
+test_2d_notifier_bus_time(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(4, 0x0101804a, 0x0c01);
+
+    nv4_system_object(r);
+    nv3_rig_system(r)[0xf] = 0xff;
+    nv4_method(r, 1, 0x180, H_SYSTEM);
+    nv4_method(r, 1, 0x104, 0);
+    const uint64_t start = nv3_rig_now(r);
+    nv4_method(r, 1, 0x100, 0);
+    CHECK(!nv3_rig_system(r)[0xf], "notification status %02x", nv3_rig_system(r)[0xf]);
+    CHECK(nv3_rig_bus_free(r) == start + (3 + 16 / 4) * 15, "the bus free %llu ns on",
+          (unsigned long long) (nv3_rig_bus_free(r) - start));
+    nv3_rig_destroy(r);
+}
+
+/* A Celsius light's spot methods (0840h + 80h*i: 40h-48h the three spot coefficients, 4Ch-58h the spot direction) land in
+   the pipe as the Celsius chapter maps them: the coefficients in SB[11 + i], SC[4 + i] and SD[3 + i] (70B0h, 7440h and
+   7830h + 10h*i), the direction in transform row 2Ch + i (66C0h + 10h*i), committed by 58h. Before, they stayed in
+   CACHE1. */
+static void
+test_3d_celsius_spot_methods(void)
+{
+    static const uint32_t coefficients[3] = { 0x3f800000, 0xbf000000, 0x40000000 };
+    static const uint32_t direction[4]    = { 0x3f000000, 0x3e800000, 0xbf800000, 0x41200000 };
+    const unsigned        light = 2, base = 0x800 + 0x80 * light;
+
+    if (tnt->board < NV3_RIG_GEFORCE256)
+        return; /* no Celsius */
+    nv3_rig_t *r = nv4_2d_setup(4, tnt->board == NV3_RIG_GEFORCE2 ? 0x96 : 0x56, 0);
+
+    for (unsigned i = 0; i < 3; i++)
+        nv4_method(r, 1, base + 0x40 + 4 * i, coefficients[i]);
+    for (unsigned i = 0; i < 4; i++)
+        nv4_method(r, 1, base + 0x4c + 4 * i, direction[i]);
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270) && !rd(r, 0x400100), "CACHE1 PUT %03x GET %03x, INTR %08x", rd(r, 0x3210),
+          rd(r, 0x3270), rd(r, 0x400100));
+    static const uint32_t slots[3] = { 0x70b0, 0x7440, 0x7830 };
+    for (unsigned i = 0; i < 3; i++) {
+        wr(r, 0x400f50, slots[i] + 0x10 * light);
+        CHECK(rd(r, 0x400f54) == coefficients[i], "spot coefficient %u at pipe %04x: %08x", i, slots[i] + 0x10 * light,
+              rd(r, 0x400f54));
+    }
+    wr(r, 0x400f50, 0x66c0 + 0x10 * light);
+    for (unsigned i = 0; i < 4; i++) {
+        const uint32_t word = rd(r, 0x400f54);
+        CHECK(word == direction[i], "spot direction %u: %08x", i, word);
+    }
+    nv3_rig_destroy(r);
+}
+
+/* COLOR_LOGIC_OP (0D40h, 0D44h) is NV15's Celsius (96h) only: envytools' method tests give it no class 56h method, and an
+   invalid method of a class raises the same illegal-method error as an absent class. Mesa 8.0.5's nouveau_vieux sends
+   0D40h = 0 to class 56h on the GeForce 256 (traced); refused into CACHE1, glxgears drew one frame in 6 s. */
+static void
+test_3d_celsius_logic_op(void)
+{
+    if (tnt->board != NV3_RIG_GEFORCE256)
+        return; /* no Celsius */
+    nv3_rig_t *r = nv4_2d_setup(4, 0x00000056, 0);
+
+    nv4_method(r, 1, 0xd40, 0);
+    CHECK(rd(r, 0x400100) == tnt->error_intr && rd(r, 0x400108) == 0x40 && rd(r, 0x400720) == 0,
+          "INTR %08x NSOURCE %08x FIFO %08x", rd(r, 0x400100), rd(r, 0x400108), rd(r, 0x400720));
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270), "CACHE1 PUT %03x GET %03x: the method was taken", rd(r, 0x3210), rd(r, 0x3270));
+    nv3_rig_destroy(r);
+}
+
+/* NV15's Celsius (96h) has COLOR_LOGIC_OP: 0D40h enables it, 0D44h takes one of the 16 GL operations (1500h CLEAR to
+   150Fh SET), both kept in BLEND (400E80h) bits 16 and 15:12 (envytools). Mesa 8.0.5's nouveau_vieux sends 0D40h = 0
+   in its raster state on the GeForce2 GTS; refused, the method stayed in CACHE1 and glxgears drew one frame in 6 s. */
+static void
+test_3d_celsius96_logic_op(void)
+{
+    if (tnt->board != NV3_RIG_GEFORCE2)
+        return; /* class 96h is NV15's */
+    nv3_rig_t *r = nv4_2d_setup(4, 0x00000096, 0);
+
+    nv4_method(r, 1, 0xd40, 0);
+    nv4_method(r, 1, 0xd44, 0x1506);  /* XOR */
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270) && !rd(r, 0x400100), "CACHE1 PUT %03x GET %03x, INTR %08x", rd(r, 0x3210),
+          rd(r, 0x3270), rd(r, 0x400100));
+    CHECK((rd(r, 0x400e80) & 0x1f000) == 0x6000, "BLEND %08x: logic op XOR, disabled", rd(r, 0x400e80));
+    nv4_method(r, 1, 0xd40, 1);
+    CHECK((rd(r, 0x400e80) & 0x1f000) == 0x16000, "BLEND %08x: logic op XOR, enabled", rd(r, 0x400e80));
+    nv3_rig_destroy(r);
+}
+
+/* 53h's and 93h's CLIP_HORIZONTAL and CLIP_VERTICAL (2F8h, 2FCh: x or y in bits 15:0, the width or height in 31:16,
+   signed on the TNT2) set the clip rectangle as the clip class does (envytools' MthdClipHv): the NV10 family runs
+   them, the TNT2 under DEBUG_3 bit 25, and the TNT has no such methods. Before, the model raised them as software
+   methods on every chip. */
+static void
+test_3d_surface_clip(void)
+{
+    static const uint32_t debug_3[] = { 0, 1u << 25 };
+
+    for (unsigned i = 0; i < sizeof(debug_3) / sizeof(debug_3[0]); i++) {
+        const int  runs = tnt->board >= NV3_RIG_GEFORCE256 || (tnt->board == NV3_RIG_TNT2 && debug_3[i]);
+        nv3_rig_t *r    = nv4_2d_setup(4, 0x00000053, 0);
+
+        wr(r, 0x40008c, rd(r, 0x40008c) | debug_3[i]);
+        nv4_method(r, 1, 0x2f8, 0x00100008); /* x 8, width 16 */
+        if (runs) {
+            nv4_method(r, 1, 0x2fc, 0x00200010); /* y 16, height 32 */
+            CHECK(!rd(r, 0x400100) && rd(r, 0x40053c) == 8 && rd(r, 0x400540) == 16 && rd(r, 0x400544) == 24 &&
+                      rd(r, 0x400548) == 48,
+                  "DEBUG_3 %08x: INTR %08x, clip %u,%u to %u,%u", debug_3[i], rd(r, 0x400100), rd(r, 0x40053c),
+                  rd(r, 0x400540), rd(r, 0x400544), rd(r, 0x400548));
+        } else
+            CHECK(rd(r, 0x400100) == tnt->error_intr && rd(r, 0x400108) == 0x40,
+                  "DEBUG_3 %08x: INTR %08x NSOURCE %08x", debug_3[i], rd(r, 0x400100), rd(r, 0x400108));
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270), "CACHE1 PUT %03x GET %03x", rd(r, 0x3210), rd(r, 0x3270));
+        nv3_rig_destroy(r);
+    }
+}
+
+/* Display */
+
+/* The TNT BIOS's VBE mode 107h (1280x1024, 8 bpp) sets CR25 to 15h: vertical total bit 10 (a total of 1066 lines),
+   vertical retrace start bit 10 and horizontal blank end bit 6. */
+static void
+test_display_extended_timing(void)
+{
+    nv3_rig_t        *r = tnt_rig();
+    nv3_rig_display_t display;
+
+    crtc_write(r, 0x2d, 0x0f);
+    crtc_write(r, 0x25, 0x0f);
+    nv3_rig_display(r, &display);
+    CHECK(display.htotal == 256 + 5 && display.hdisp == 256, "CR2D extends htotal %u and hdisp %u", display.htotal,
+          display.hdisp);
+    CHECK(display.vtotal == 1024 && display.dispend == 1024 && display.vsyncstart == 1024 && display.vblankstart == 1024,
+          "CR25 extends the vertical timings: %u %u %u %u", display.vtotal, display.dispend, display.vsyncstart,
+          display.vblankstart);
+    nv3_rig_destroy(r);
+}
+
+/* Detonator 3.68's Win98 driver shows its cursor through the CRTC on the TNT and the TNT2: an image in video memory at
+   CR2F, CR30 (bit 7 set) and CR31 bits 7:2 (CR31 bit 0 the enable), placed by 680300h. Without it no cursor showed. */
+static void
+test_display_cursor(void)
+{
+    nv3_rig_t         *r = tnt_rig();
+    nv3_rig_display_t  display;
+    uint8_t           *vram = nv3_rig_vram(r);
+    uint32_t           line[16];
+
+    vram[0x4000 + 64 + 0] = 0x1f; /* row 1, column 0: A1R5G5B5 801Fh, opaque blue */
+    vram[0x4000 + 64 + 1] = 0x80;
+    vram[0x4000 + 64 + 2] = 0x00; /* column 1: 7C00h, XOR red */
+    vram[0x4000 + 64 + 3] = 0x7c;
+    crtc_write(r, 0x2f, 0x00);
+    crtc_write(r, 0x30, 0x80);    /* in video memory */
+    crtc_write(r, 0x31, 0x21);    /* 4000h, enabled */
+    wr(r, 0x680300, (9u << 16) | 4u);
+    nv3_rig_display(r, &display);
+    CHECK(display.cursor, "not enabled");
+
+    for (unsigned i = 0; i < 16; i++)
+        line[i] = 0x11111111;
+    nv3_rig_cursor_line(r, 10, line, 16);
+    CHECK((line[4] & 0xffffff) == 0x0000ff, "opaque blue %08x", line[4]);
+    CHECK((line[5] & 0xffffff) == 0xee1111, "XOR red %08x", line[5]);
+    CHECK(line[6] == 0x11111111, "transparent %08x", line[6]);
+
+    crtc_write(r, 0x31, 0x20);
+    nv3_rig_display(r, &display);
+    CHECK(!display.cursor, "disabled");
+
+    crtc_write(r, 0x31, 0x21);
+    nv3_rig_reset(r); /* a warm restart from Windows */
+    nv3_rig_display(r, &display);
+    CHECK(!display.cursor, "shown after a reset");
+    nv3_rig_destroy(r);
+}
+
+/* The GeForce 256's cursor address: Detonator 3.68 writes it to 60080Ch, then CR31 = 01h (enable, the address bits 0),
+   for each new shape (traced); xf86-video-nv and nouveau (Linux 3.2) write it to CR30, CR31 and then CR2F, and
+   600810h = 02000100h, as the TNT's. Both show their 32x32 A1R5G5B5 image. */
+static void
+test_display_cursor_address(void)
+{
+    if (tnt->board != NV3_RIG_GEFORCE256)
+        return; /* the TNT and TNT2 take the CRTC's address only (the "cursor" test) */
+    for (unsigned way = 0; way < 2; way++) {
+        nv3_rig_t        *r = tnt_rig();
+        nv3_rig_display_t display;
+        uint8_t          *vram = nv3_rig_vram(r);
+        uint32_t          line[16];
+        const uint32_t    address = way ? 0x4000 : 0x8800;
+
+        vram[address + 64 + 0] = 0x1f; /* row 1, column 0: A1R5G5B5 801Fh, opaque blue */
+        vram[address + 64 + 1] = 0x80;
+        wr(r, 0x600810, 0x02000100);
+        if (way) { /* nouveau */
+            crtc_write(r, 0x30, 0x80 | (address >> 17));
+            crtc_write(r, 0x31, ((address >> 11) << 2) | 1);
+            crtc_write(r, 0x2f, address >> 24);
+        } else { /* Detonator */
+            wr(r, 0x60080c, address);
+            crtc_write(r, 0x31, 0x01);
+        }
+        wr(r, 0x680300, (9u << 16) | 4u);
+        nv3_rig_display(r, &display);
+        CHECK(display.cursor, "%s: not enabled", way ? "CRTC" : "60080Ch");
+        for (unsigned i = 0; i < 16; i++)
+            line[i] = 0x11111111;
+        nv3_rig_cursor_line(r, 10, line, 16);
+        CHECK((line[4] & 0xffffff) == 0x0000ff && line[5] == 0x11111111, "%s: pixels %08x %08x",
+              way ? "CRTC" : "60080Ch", line[4], line[5]);
+        nv3_rig_destroy(r);
+    }
+}
+
+/* ForceWare 71.89 (XP) draws the GeForce 256's pointer as a 64x64 A8R8G8B8 image: 600810h = 14011101h (bit 12 32-bit
+   pixels, bit 28 blend), the image's address in 60080Ch, CR31 = 00h (traced). The model hid it, and XP had no
+   pointer. 45.23's 32x32 A1R5G5B5 cursor (02000100h) is the "cursor address" test. */
+static void
+test_display_cursor_32bit(void)
+{
+    if (tnt->board != NV3_RIG_GEFORCE256)
+        return; /* the TNT and TNT2 have no 32-bit cursor */
+    nv3_rig_t        *r = tnt_rig();
+    nv3_rig_display_t display;
+    uint8_t          *vram = nv3_rig_vram(r);
+    uint32_t          line[16];
+    const uint32_t    blue = 0xff0000ffu, address = 0x8000;
+
+    memcpy(&vram[address + 256], &blue, 4); /* row 1, column 0: opaque blue; the rest transparent */
+    wr(r, 0x60080c, address);
+    wr(r, 0x600810, 0x14011101);
+    wr(r, 0x680300, (9u << 16) | 4u);
+    nv3_rig_display(r, &display);
+    CHECK(display.cursor, "not enabled");
+    for (unsigned i = 0; i < 16; i++)
+        line[i] = 0x11111111;
+    nv3_rig_cursor_line(r, 10, line, 16);
+    CHECK((line[4] & 0xffffff) == 0x0000ff && line[5] == 0x11111111, "pixels %08x %08x", line[4], line[5]);
+    nv3_rig_destroy(r);
+}
+
+/* NVIDIA's drivers end the horizontal blank at the line's last character, a seven-bit end with bit 6 in CR25 bit 4.
+   XP's in-box 1600x1200 blanks from 199 to 269 (0x10D) in a 270-character line, CR25 bit 4 clear. On six bits the
+   blank ended at 205, and the svga core drew the rest of the line as a 512-pixel left border, past its 2048-pixel
+   lines: Windows' 1600-wide modes lost their right 64 pixels. VGA text's end fits six bits only. */
+static void
+test_display_long_horizontal_blank(void)
+{
+    nv3_rig_t        *r = tnt_rig();
+    nv3_rig_display_t display;
+
+    crtc_write(r, 0x00, 0x5f); /* mode 3 */
+    crtc_write(r, 0x02, 0x55);
+    crtc_write(r, 0x03, 0x81);
+    crtc_write(r, 0x05, 0xbf);
+    nv3_rig_display(r, &display);
+    CHECK(display.hblank_start == 0x55 && display.hblank_end == 0x21 && display.hblank_bits == 6,
+          "VGA blank %x to %x on %u bits", display.hblank_start, display.hblank_end, display.hblank_bits);
+    crtc_write(r, 0x28, 0x02);
+    crtc_write(r, 0x2d, 0x11);
+    crtc_write(r, 0x25, 0x0f);
+    crtc_write(r, 0x00, 0x09);
+    crtc_write(r, 0x01, 0xc7);
+    crtc_write(r, 0x02, 0xc7);
+    crtc_write(r, 0x03, 0x8d);
+    crtc_write(r, 0x05, 0x09);
+    nv3_rig_display(r, &display);
+    CHECK(display.htotal == 270 && display.hblank_start == 0xc7 && display.hblank_end == 0x0d &&
+              display.hblank_bits == 7,
+          "1600x1200 blank %x to %x on %u bits, htotal %u", display.hblank_start, display.hblank_end,
+          display.hblank_bits, display.htotal);
+    nv3_rig_destroy(r);
+}
+
+/* The TNT BIOS's display start (C000:048Eh) puts start address bits 16-20 in CR19 bits 0-4 and bit 21 in CR2D
+   bit 5, next to the offset's bits 8-10 in CR19 bits 5-7. */
+static void
+test_display_start_and_offset(void)
+{
+    nv3_rig_t        *r = tnt_rig();
+    nv3_rig_display_t display;
+
+    crtc_write(r, 0x19, 0xa5);
+    crtc_write(r, 0x2d, 0x20);
+    nv3_rig_display(r, &display);
+    CHECK(display.start_high == 0x250000, "start %08x", display.start_high);
+    CHECK(display.offset_high == 0x500, "offset %08x", display.offset_high);
+    nv3_rig_destroy(r);
+}
+
+/* NVIDIA's drivers (Detonator 71.84 for Win9x, XP's 5.6.7.3 and 72.14) and nouveau write PCRTC_CONFIG = 2 on the
+   TNT, then PCRTC_START: 71.84 puts its desktop at 97000h after DirectDraw's page-flipping test and scans it out from
+   there. nouveau's NV04 define for the same latch is 4. */
+static void
+test_display_pcrtc_config(void)
+{
+    static const uint32_t configs[] = { 1, 2, 4 };
+
+    for (unsigned i = 0; i < 3; i++) {
+        nv3_rig_t        *r = tnt_rig();
+        nv3_rig_display_t display;
+
+        crtc_write(r, 0x28, 2); /* a 16 bpp desktop */
+        wr(r, 0x600804, configs[i]);
+        wr(r, 0x600800, 0x97000);
+        nv3_rig_display(r, &display);
+        CHECK(display.start == 0x97000 / 4, "PCRTC_CONFIG %u: scanout from %08x", configs[i], display.start * 4);
+        CHECK(rd(r, 0x600804) == configs[i], "PCRTC_CONFIG reads %08x", rd(r, 0x600804));
+        nv3_rig_destroy(r);
+    }
+}
+
+/* Detonator 3.68 for Win9x leaves PCRTC_CONFIG at 1 and PCRTC_START at 0 as it hands the board to the VGA's modes, then
+   Windows 98's shutdown splash draws from CR0C 80h (TNT2, traced). Scanout without an extended pixel format starts at
+   the VGA's own start, extended scanout at PCRTC_START. Before, the splash showed the text font at 0. */
+static void
+test_display_vga_start(void)
+{
+    static const uint32_t configs[] = { 1, 2, 4 };
+
+    for (unsigned i = 0; i < 3; i++) {
+        nv3_rig_t        *r = tnt_rig();
+        nv3_rig_display_t display;
+
+        wr(r, 0x600804, configs[i]);
+        wr(r, 0x600800, 0x97000);
+        crtc_write(r, 0x0c, 0x80);
+        crtc_write(r, 0x0d, 0x00);
+        crtc_write(r, 0x28, 0);
+        nv3_rig_display(r, &display);
+        CHECK(display.start == 0x8000 && display.frame_start == 0x20000, "VGA, PCRTC_CONFIG %u: scanout from %08x, frame %x",
+              configs[i], display.start * 4, display.frame_start);
+        crtc_write(r, 0x28, 2);
+        nv3_rig_display(r, &display);
+        CHECK(display.start == 0x97000 / 4, "extended, PCRTC_CONFIG %u: scanout from %08x", configs[i],
+              display.start * 4);
+        crtc_write(r, 0x28, 0);
+        nv3_rig_display(r, &display);
+        CHECK(display.start == 0x8000, "VGA again, PCRTC_CONFIG %u: scanout from %08x", configs[i], display.start * 4);
+        nv3_rig_destroy(r);
+    }
+}
+
+/* The TNT BIOS's write pixel (INT 10h 0Ch) in VBE mode 104h (1024x768, 4 bpp planar) sets CR1D-1E to 2 from line
+   512, 64 KB into each plane, as the RIVA 128's does: the banks count 32 KB of plane address in planar modes too. */
+static void
+test_display_planar_banks(void)
+{
+    nv3_rig_t        *r = tnt_rig();
+    nv3_rig_display_t display;
+
+    nv3_rig_out(r, 0x3c4, 4);
+    nv3_rig_out(r, 0x3c5, 0x06); /* chain 4 off */
+    crtc_write(r, 0x1d, 2);
+    crtc_write(r, 0x1e, 3);
+    nv3_rig_display(r, &display);
+    CHECK(display.write_bank == 0x10000 && display.read_bank == 0x18000, "planar banks at %x and %x",
+          display.write_bank, display.read_bank);
+    nv3_rig_out(r, 0x3c4, 4);
+    nv3_rig_out(r, 0x3c5, 0x0e); /* chain 4 */
+    crtc_write(r, 0x1d, 1);
+    nv3_rig_display(r, &display);
+    CHECK(display.write_bank == 0x8000, "chained bank at %x", display.write_bank);
+    nv3_rig_destroy(r);
+}
+
+/* NVIDIA's nv4ref.h: PRAMDAC_GENERAL_CONTROL bit 20 picks an 8-bit DAC and bit 12 RGB565 for 16-bit scanout. The TNT
+   BIOS writes 00101100h for its 16-bit VBE modes, 00100100h for 32-bit ones and 00000110h for 8-bit ones;
+   Detonator 3.68 loads an 8-bit palette for its 8-bit desktop. */
+static void
+test_display_general_control(void)
+{
+    nv3_rig_t        *r = tnt_rig();
+    nv3_rig_display_t display;
+
+    wr(r, 0x680600, 0x00101100);
+    crtc_write(r, 0x28, 2);
+    nv3_rig_display(r, &display);
+    CHECK(display.dac8 && display.rgb565, "16-bit VBE mode: DAC 8 %d, RGB565 %d", display.dac8, display.rgb565);
+    CHECK(rd(r, 0x680600) == 0x00101100, "GENERAL_CONTROL reads %08x", rd(r, 0x680600));
+    wr(r, 0x680600, 0x00000110);
+    nv3_rig_display(r, &display);
+    CHECK(!display.dac8 && !display.rgb565, "8-bit VBE mode: DAC 8 %d, RGB565 %d", display.dac8, display.rgb565);
+    nv3_rig_destroy(r);
+}
+
+/* What GENERAL_CONTROL bit 4 makes of direct-color pixels. Detonator 3.68, 6.50, 29.57 and 72.14 write
+   00101130h at 16 bpp and 00100130h at 32 (3.68 00101110h once it reads its bits back), load a 256-entry identity and
+   write SetDeviceGammaRamp's ramp to the DAC; XP's RIVA 128 driver sets bits 5:4 with the ramp. Linux's rivafb calls
+   bits 5:4 clear "Truecolor (CLUT cannot be altered)" and sets them for DirectColor; the BIOS's VBE modes leave them
+   clear. xf86-video-nv loads a 5- or 6-bit component's entry at the component widened by repeating its top bits. */
+static void
+test_display_direct_palette(void)
+{
+    nv3_rig_t     *r = tnt_rig();
+    const uint16_t rgb565 = (26 << 11) | (32 << 5) | 4, rgb555 = (26 << 10) | (16 << 5) | 4;
+    for (unsigned ramp = 0; ramp < 2; ramp++) { // the identity, then the negative
+        nv3_rig_out(r, 0x3c8, 0);
+        for (unsigned i = 0; i < 768; i++)
+            nv3_rig_out(r, 0x3c9, ramp ? 255 - i / 3 : i / 3);
+        crtc_write(r, 0x28, 3);
+        wr(r, 0x680600, 0x00100130);
+        CHECK(nv3_rig_shown(r, 0x2040fe) == (ramp ? 0xdfbf01u : 0x2040feu), "32 bpp, ramp %u: %06x", ramp,
+              nv3_rig_shown(r, 0x2040fe));
+        wr(r, 0x680600, 0x00100100);
+        CHECK(nv3_rig_shown(r, 0x2040fe) == 0x2040fe, "32 bpp VBE, ramp %u: %06x", ramp, nv3_rig_shown(r, 0x2040fe));
+        crtc_write(r, 0x28, 2);
+        for (unsigned i = 0; i < 2; i++) {
+            wr(r, 0x680600, i ? 0x00101110 : 0x00101130);
+            CHECK(nv3_rig_shown(r, rgb565) == (ramp ? 0x297ddeu : NV3_RIG_SHOWN_16(rgb565)), "16 bpp, ramp %u: %06x",
+                  ramp, nv3_rig_shown(r, rgb565));
+        }
+        wr(r, 0x680600, 0x00100130);
+        CHECK(nv3_rig_shown(r, rgb555) == (ramp ? 0x297bdeu : NV3_RIG_SHOWN_15(rgb555)), "15 bpp, ramp %u: %06x",
+              ramp, nv3_rig_shown(r, rgb555));
+        wr(r, 0x680600, 0x00101100);
+        CHECK(nv3_rig_shown(r, rgb565) == NV3_RIG_SHOWN_16(rgb565), "16 bpp VBE, ramp %u: %06x", ramp,
+              nv3_rig_shown(r, rgb565));
+        crtc_write(r, 0x28, 1);
+        wr(r, 0x680600, 0x00100130);
+        CHECK(nv3_rig_shown(r, 0x21) == (ramp ? 0xdededeu : 0x212121u), "8 bpp, ramp %u: %06x", ramp,
+              nv3_rig_shown(r, 0x21));
+    }
+    nv3_rig_destroy(r);
+}
+
+/* Scanout converts every 15 or 16 bpp pixel of every frame. With a ramp the colours come from the palette's colours
+   for the depth, worked out once the palette, the depth or GENERAL_CONTROL changes, not again for each pixel. */
+static void
+test_display_direct_palette_table(void)
+{
+    nv3_rig_t *r = tnt_rig();
+    nv3_rig_out(r, 0x3c8, 0);
+    for (unsigned i = 0; i < 768; i++)
+        nv3_rig_out(r, 0x3c9, 255 - i / 3); // the negative
+    crtc_write(r, 0x28, 2);
+    wr(r, 0x680600, 0x00101130);
+    nv3_rig_shown(r, 0);
+    for (unsigned frame = 0; frame < 2; frame++) {
+        const unsigned lookups = nv3_rig_palette_lookups();
+        unsigned       wrong   = 0;
+        for (uint32_t pixel = 0; pixel < 0x10000; pixel++) {
+            const unsigned red = pixel >> 11, green = (pixel >> 5) & 63, blue = pixel & 31;
+            const uint32_t shown = ((255u - ((red << 3) | (red >> 2))) << 16) |
+                                   ((255u - ((green << 2) | (green >> 4))) << 8) | (255u - ((blue << 3) | (blue >> 2)));
+            wrong += nv3_rig_scanout_pixel(r, (uint16_t) pixel) != shown;
+        }
+        CHECK(!wrong, "frame %u: %u pixels wrong", frame, wrong);
+        if (frame)
+            CHECK(nv3_rig_palette_lookups() == lookups, "frame %u: %u palette lookups", frame,
+                  nv3_rig_palette_lookups() - lookups);
+    }
+    // Red 16 widens to entry 84h: its new colour shows at the next pixel, at 16 bpp and then at 15.
+    CHECK(nv3_rig_scanout_pixel(r, 16 << 11) == 0x7bffff, "16 bpp before the write: %06x",
+          nv3_rig_scanout_pixel(r, 16 << 11));
+    nv3_rig_out(r, 0x3c8, 0x84);
+    for (unsigned i = 1; i <= 3; i++)
+        nv3_rig_out(r, 0x3c9, i);
+    CHECK(nv3_rig_scanout_pixel(r, 16 << 11) == 0x01ffff, "16 bpp: %06x", nv3_rig_scanout_pixel(r, 16 << 11));
+    wr(r, 0x680600, 0x00100130);
+    nv3_rig_shown(r, 0);
+    CHECK(nv3_rig_scanout_pixel(r, 16 << 10) == 0x01ffff, "15 bpp: %06x", nv3_rig_scanout_pixel(r, 16 << 10));
+    nv3_rig_destroy(r);
+}
+
+static unsigned
+ar13_read(nv3_rig_t *r)
+{
+    nv3_rig_in(r, 0x3da);
+    nv3_rig_out(r, 0x3c0, 0x33);
+    const unsigned value = nv3_rig_in(r, 0x3c1);
+    nv3_rig_in(r, 0x3da);
+    return value;
+}
+
+static void
+ar13_write(nv3_rig_t *r, uint8_t value)
+{
+    nv3_rig_in(r, 0x3da);
+    nv3_rig_out(r, 0x3c0, 0x33);
+    nv3_rig_out(r, 0x3c0, value);
+}
+
+/* NVIDIA's Linux 71.86 leaves AR13 at 8 from text mode in its 32 bpp mode. The svga core's 32 bpp renderer panned by
+   3 pixels into a left border of 0 and wrote before its line buffer (ASan). Extended scanout (CR28 bits 1:0 set) does
+   not pan by AR13; VGA scanout does, and AR13 reads back what was written. */
+static void
+test_display_extended_pel_panning(void)
+{
+    nv3_rig_t        *r = tnt_rig();
+    nv3_rig_display_t display;
+
+    ar13_write(r, 8);
+    nv3_rig_display(r, &display);
+    CHECK(display.pel_panning == 8, "VGA scanout pans by %u", display.pel_panning);
+    crtc_write(r, 0x28, 3);
+    nv3_rig_display(r, &display);
+    CHECK(display.pel_panning == 0, "32 bpp scanout pans by %u", display.pel_panning);
+    CHECK(ar13_read(r) == 8, "AR13 reads %02x", ar13_read(r));
+    ar13_write(r, 4);
+    nv3_rig_display(r, &display);
+    CHECK(display.pel_panning == 0 && ar13_read(r) == 4, "AR13 4 at 32 bpp: pans by %u, reads %02x",
+          display.pel_panning, ar13_read(r));
+    crtc_write(r, 0x28, 0);
+    nv3_rig_display(r, &display);
+    CHECK(display.pel_panning == 4, "VGA scanout again pans by %u", display.pel_panning);
+    nv3_rig_destroy(r);
+}
+
+/* rivafb (Linux 2.4.18) and xf86-video-nv 2.1.17 (riva_hw.c's SetStartAddress) put the start address in dwords in
+   CR0C/0D, CR19 and CR2D and its low two bits in AR13 ((start & 3) << 1); the TNT BIOS's VBE display start writes AR13
+   the same way at 8 and 16 bpp. Extended scanout starts that many bytes on, (AR13 >> 1) & 3, and still gives the svga
+   core no pel panning, so no renderer writes before its line buffer. 71.86's AR13 of 8 moves nothing. Before, the pan
+   was dropped: the RIVA 128's 16 bpp desktop under Utah-GLX's X server sat a pixel right of where it was set. */
+static void
+test_display_extended_byte_panning(void)
+{
+    static const struct {
+        nv3_rig_board_t kind;
+        uint8_t        depth, ar13;
+        uint32_t       bytes;
+    } cases[] = {
+        { NV3_RIG_RIVA128, 2, 4, 2 }, { NV3_RIG_RIVA128, 1, 6, 3 }, { NV3_RIG_RIVA128, 1, 2, 1 },
+        { NV3_RIG_TNT, 2, 4, 2 },     { NV3_RIG_TNT, 3, 8, 0 },     { NV3_RIG_TNT, 0, 4, 0 },
+    };
+
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        nv3_rig_t        *r = nv3_rig_create(cases[c].kind == NV3_RIG_TNT ? tnt->board : cases[c].kind, 0, 0);
+        nv3_rig_display_t display;
+
+        nv3_rig_out(r, 0x3c4, 0x06); /* the RIVA 128's extended CRTC lock */
+        nv3_rig_out(r, 0x3c5, 0x57);
+        crtc_write(r, 0x0c, 0x12);
+        crtc_write(r, 0x0d, 0x34);
+        crtc_write(r, 0x28, cases[c].depth);
+        ar13_write(r, cases[c].ar13);
+        nv3_rig_display(r, &display);
+        CHECK(display.frame_start == 0x48d0u + cases[c].bytes &&
+                  display.pel_panning == (cases[c].depth ? 0u : cases[c].ar13),
+              "case %u: CR28 %u, AR13 %u: the frame starts at %x, pel panning %u", c, cases[c].depth, cases[c].ar13,
+              display.frame_start, display.pel_panning);
+        nv3_rig_destroy(r);
+    }
+}
+
+/* Windows 98 shows its shutdown splash in a VGA mode of 256 colours, 320x400, which follows the desktop's extended 16
+   or 32 bpp scanout (CR28 bits 1:0 set, then clear; Detonator 3.68, 30.82 and 71.84). Without an extended format the
+   svga core picks the VGA's renderer by 8 bits a pixel. Before, it kept the desktop's depth and drew the splash's
+   bytes as 16 bpp pixels: two copies of it in wrong colours (71.84), or green stripes (3.68). */
+static void
+test_display_vga_depth(void)
+{
+    for (unsigned format = 1; format < 4; format++) {
+        nv3_rig_t *r = tnt_rig();
+
+        crtc_write(r, 0x28, (uint8_t) format);
+        crtc_write(r, 0x28, 0);
+        CHECK(nv3_rig_core_depth(r) == 8, "VGA after format %u: depth %u", format, nv3_rig_core_depth(r));
+        crtc_write(r, 0x28, (uint8_t) format);
+        nv3_rig_reset(r);
+        CHECK(nv3_rig_core_depth(r) == 8, "reset after format %u: depth %u", format, nv3_rig_core_depth(r));
+        nv3_rig_destroy(r);
+    }
+}
+
+/* nouveau's DPMS writes CR1A bits 7:6, the sync disables: 80h standby (no horizontal sync), 40h suspend (no vertical
+   sync), C0h off; for every state but on it also sets SR01 bit 5 (screen off), and for off clears CR17 bit 7. The
+   640x480x16 mode's timings stay. Any sync off puts the svga core in its DPMS state (a black frame), and a screen that
+   is off keeps the mode's width. Before, the core kept the last picture as the CRTC stopped, and with the screen off
+   took the width in character clocks: 80 pixels, a size its DPMS state then kept. */
+static void
+test_display_dpms(void)
+{
+    static const struct {
+        uint8_t sr01, cr17, cr1a;
+    } states[] = { { 0x01, 0xc3, 0x04 }, { 0x21, 0xc3, 0x84 }, { 0x21, 0xc3, 0x44 }, { 0x21, 0x43, 0xc4 } };
+    nv3_rig_t        *r = tnt_rig();
+    nv3_rig_display_t display;
+
+    crtc_write(r, 0x01, 0x4f);
+    crtc_write(r, 0x28, 0x02);
+    for (unsigned i = 0; i < sizeof(states) / sizeof(states[0]); i++) {
+        nv3_rig_out(r, 0x3c4, 1);
+        nv3_rig_out(r, 0x3c5, states[i].sr01);
+        crtc_write(r, 0x17, states[i].cr17);
+        crtc_write(r, 0x1a, states[i].cr1a);
+        nv3_rig_display(r, &display);
+        CHECK(display.dpms == (i != 0) && display.width == 640, "SR01 %02x CR17 %02x CR1A %02x: DPMS %d, %u pixels",
+              states[i].sr01, states[i].cr17, states[i].cr1a, display.dpms, display.width);
+    }
+    nv3_rig_destroy(r);
+}
+
+/* Detonator 6.50 for Windows 2000 leaves CR17 at A3h (word mode) in its 1024x768x32 mode, where 72.14 writes E3h;
+   both show their desktops on a TNT, so extended scanout reads video memory linearly whatever CR17 and CR14 say.
+   Before, the svga core applied word-mode addressing to it: two side-by-side copies of the desktop, lines doubled. */
+static void
+test_display_extended_linear(void)
+{
+    nv3_rig_t        *r = tnt_rig();
+    nv3_rig_display_t display;
+
+    crtc_write(r, 0x17, 0xa3);
+    nv3_rig_display(r, &display);
+    CHECK(!display.linear, "VGA scanout with CR17 A3h addresses linearly");
+    crtc_write(r, 0x28, 0x03);
+    nv3_rig_display(r, &display);
+    CHECK(display.linear, "32 bpp scanout with CR17 A3h does not address linearly");
+    nv3_rig_destroy(r);
+}
+
+/* The video overlay as NVIDIA's Linux 71.86 drives it for Xv: its resource manager starts with both buffers free
+   (OE_STATE 01000000h, SU_STATE 110000h), programs a buffer and hands it over by toggling its SU_STATE bit, sets the
+   OVERLAY bits one read-modify-write at a time, and takes the buffer's end from the interrupt and the OE_STATE bits that
+   changed. Without the overlay its window showed the color key. */
+static void
+test_display_overlay(void)
+{
+    static const uint8_t pictures[2][8] = { { 235, 128, 235, 128, 81, 90, 81, 240 }, { 41, 240, 41, 110, 16, 128, 16, 128 } };
+    nv3_rig_t           *r              = tnt_rig();
+    nv3_rig_display_t    display;
+    uint32_t             line[16];
+
+    wr(r, PMC_ENABLE, 0xffffffff);
+    wr(r, 0x140, 1);
+    crtc_write(r, 0x28, 3); /* the key is a raw pixel of a 32 bpp screen */
+    memcpy(nv3_rig_vram(r) + 0x10000, pictures[0], 8);
+    memcpy(nv3_rig_vram(r) + 0x20000, pictures[1], 8);
+    wr(r, 0x680204, 1);
+    wr(r, 0x680208, 0x110);
+    wr(r, 0x680224, 0);
+    wr(r, 0x680224, 0x01000000);
+    wr(r, 0x680228, 0x00110000);
+    wr(r, 0x68022c, 0);
+    wr(r, 0x680140, 1);
+    wr(r, 0x68028c, 0x10000);
+    wr(r, 0x680280, 0x69);
+    wr(r, 0x680284, 0x3e);
+    wr(r, 0x680288, 0x89);
+    wr(r, 0x68020c, 0x10000);
+    wr(r, 0x680214, 0x10);
+    wr(r, 0x680230, 0x00030002);       /* x 2, y 3 */
+    wr(r, 0x680234, 0x00020008);       /* 8x2 */
+    wr(r, 0x680200, 0x04000400);       /* half a texel a pixel */
+    wr(r, 0x680240, 0x000101fe);
+    wr(r, 0x680244, rd(r, 0x680244) | 0x10);
+    wr(r, 0x680244, rd(r, 0x680244) | 0x100);
+    wr(r, 0x680228, rd(r, 0x680228) ^ 0x10000);
+    wr(r, 0x680244, rd(r, 0x680244) | 1);
+    CHECK(rd(r, 0x680244) == 0x111, "OVERLAY %08x", rd(r, 0x680244));
+    nv3_rig_frame(r);
+    for (unsigned x = 0; x < 16; x++)
+        line[x] = x == 4 ? 0x123456 : 0x0101fe;
+    nv3_rig_overlay_line(r, 3, line, 16);
+    CHECK(line[1] == 0x0101fe && line[2] == 0xffffff && line[4] == 0x123456 && line[6] >> 16 == 0xff &&
+              !(line[6] & 0x00fcfc) && line[10] == 0x0101fe,
+          "line %06x %06x %06x %06x %06x", line[1], line[2], line[4], line[6], line[10]);
+    CHECK(rd(r, 0x680224) == 0 && !nv3_rig_irq(r), "OE_STATE %08x, irq %d before the frame ends", rd(r, 0x680224),
+          nv3_rig_irq(r));
+    nv3_rig_vblank(r, 0, 0);
+    CHECK(rd(r, 0x680224) == 0x00010001 && (rd(r, 0x680100) & 1) && (rd(r, 0x100) & 0x10000) && nv3_rig_irq(r),
+          "OE_STATE %08x, INTR %08x, PMC %08x, irq %d after it", rd(r, 0x680224), rd(r, 0x680100), rd(r, 0x100),
+          nv3_rig_irq(r));
+    wr(r, 0x680100, 1);
+    /* the same picture stays on screen until the other buffer is handed over */
+    nv3_rig_frame(r);
+    line[2] = 0x0101fe;
+    nv3_rig_overlay_line(r, 3, line, 16);
+    CHECK(line[2] == 0xffffff, "the next frame shows %06x", line[2]);
+    nv3_rig_vblank(r, 0, 0);
+    CHECK(rd(r, 0x680224) == 0x00010001, "OE_STATE %08x: nothing new was shown", rd(r, 0x680224));
+    wr(r, 0x680210, 0x20000);
+    wr(r, 0x680218, 0x10);
+    wr(r, 0x680228, rd(r, 0x680228) ^ 0x100000);
+    nv3_rig_frame(r);
+    line[2] = 0x0101fe;
+    nv3_rig_overlay_line(r, 3, line, 16);
+    CHECK((line[2] & 0xff) >= 0xfc && !(line[2] & 0xfcfc00) && rd(r, 0x680224) == 0x01010001, "buffer 1 shows %06x, OE_STATE %08x",
+          line[2], rd(r, 0x680224));
+    nv3_rig_vblank(r, 0, 0);
+    CHECK(rd(r, 0x680224) == 0x01110011, "OE_STATE %08x after buffer 1", rd(r, 0x680224));
+    /* Win98's 3.68 keeps to one buffer: its interrupt handler clears bit 24 before it hands the buffer over again. A frame
+       that starts in between still shows the buffer on screen; with bit 24 read for it, a black frame showed now
+       and then (the other buffer, never programmed). */
+    wr(r, 0x680224, 0x00110011);
+    nv3_rig_frame(r);
+    line[2] = 0x0101fe;
+    nv3_rig_overlay_line(r, 3, line, 16);
+    CHECK((line[2] & 0xff) >= 0xfc && !(line[2] & 0xfcfc00), "OE_STATE bit 24 cleared: %06x", line[2]);
+    wr(r, 0x680224, 0x01110011);
+    /* under a ramp the key matches the pixels of its colour, as the ramp shows them */
+    crtc_write(r, 0x28, 3);
+    wr(r, 0x680600, 0x00100130);
+    nv3_rig_out(r, 0x3c8, 0);
+    for (unsigned i = 0; i < 768; i++)
+        nv3_rig_out(r, 0x3c9, 255 - i / 3);
+    nv3_rig_display(r, &display);
+    nv3_rig_frame(r);
+    line[2] = nv3_rig_shown(r, 0x0101fe);
+    nv3_rig_overlay_line(r, 3, line, 16);
+    CHECK((line[2] & 0xff) >= 0xfc && !(line[2] & 0xfcfc00), "the key under a ramp: %06x", line[2]);
+    wr(r, 0x680600, 0);
+    crtc_write(r, 0x28, 0);
+    nv3_rig_display(r, &display);
+    wr(r, 0x680244, rd(r, 0x680244) & ~1u);
+    nv3_rig_frame(r);
+    line[2] = 0x0101fe;
+    nv3_rig_overlay_line(r, 3, line, 16);
+    CHECK(line[2] == 0x0101fe, "an overlay off shows %06x", line[2]);
+    nv3_rig_destroy(r);
+}
+
+/* The ASUS TNT2 and GeForce2 BIOSes set their 320- and 400-wide VBE modes (10Eh, 10Fh, 130h-136h) with SR01 = 09h,
+   the VGA half dot clock, and a VPLL at half the 640-wide modes' rate: mode 10Eh, CR01 = 27h and CR28 = 2, runs a
+   12.59 MHz pixel clock over 50 characters of 8 pixels, 31.5 kHz. Extended scanout counts 8 pixels a character
+   whatever SR01 says; with 16 the line showed 640 pixels, two rows of the 320-wide picture side by side. */
+static void
+test_display_half_dot_clock(void)
+{
+    nv3_rig_t        *r = tnt_rig();
+    nv3_rig_display_t display;
+
+    nv3_rig_out(r, 0x3c4, 0x01);
+    nv3_rig_out(r, 0x3c5, 0x09);
+    crtc_write(r, 0x01, 0x27);
+    crtc_write(r, 0x17, 0xe3);
+    crtc_write(r, 0x28, 0x02);
+    nv3_rig_display(r, &display);
+    CHECK(display.width == 320, "320x200x16 with SR01 09h shows %u pixels a line", display.width);
+    nv3_rig_destroy(r);
+}
+
+typedef struct {
+    const char *name;
+    void (*run)(void);
+} test_t;
+
+static const test_t card_tests[] = {
+    { "BIOS memory config", test_card_bios_memory_config },
+    { "bus timing",         test_card_bus_timing         },
+    { "bus wait",           test_card_bus_wait           },
+    { "PMC_BOOT_0",         test_card_boot_0             },
+    { "software interrupt", test_card_software_interrupt },
+    { "PGRAPH DEBUG",       test_card_pgraph_debug       },
+    { "reset",              test_card_reset              },
+    { "PBUS AGP mirror",    test_card_pbus_agp_mirror    },
+    { "AGP",                test_card_agp                },
+    { NULL,                 NULL                         }
+};
+
+static const test_t pfifo_tests[] = {
+    { "PIO channel DMA_CTL valid", test_pfifo_pio_channel_dma_ctl_valid },
+    { "linear pushbuffer PTE",     test_pfifo_linear_pushbuffer_pte     },
+    { "pushbuffer bus time",       test_pfifo_pushbuffer_bus_time       },
+    { "pushbuffer bus shared",     test_pfifo_pushbuffer_bus_shared     },
+    { "timeslice FLIP_WAIT",       test_pfifo_timeslice_flip_wait       },
+    { "timeslice one channel",     test_pfifo_timeslice_one_channel     },
+    { NULL,                        NULL                                 }
+};
+
+static const test_t twod_tests[] = {
+    { "IFC X8R8G8B8 into 32 bits", test_2d_ifc_xrgb_into_32_bit },
+    { "IFC into Y8",               test_2d_ifc_y8               },
+    { "blit 32 bits",              test_2d_blit_32_bit          },
+    { "GDI mono 32 bits",          test_2d_gdi_mono_32_bit      },
+    { "line",                      test_2d_line                 },
+    { "rectangle slots",           test_2d_rectangle_slots      },
+    { "IFC A8R8G8B8 into A8R8G8B8", test_2d_ifc_argb_into_argb  },
+    { "GDI rectangle into Y32",    test_2d_gdi_rect_y32         },
+    { "drawing takes no time",     test_2d_drawing_untimed      },
+    { "texture from CPU formats",  test_2d_texture_from_cpu_formats },
+    { "stretched image (class 76)", test_2d_stretched_image     },
+    { "stretched image into Y8", test_2d_stretched_image_y8     },
+    { "scaled image from YUV",   test_2d_scaled_yuv             },
+    { "scaled image (class 63)", test_2d_scaled_63 },
+    { "DVD subpicture",          test_2d_dvd_transparent        },
+    { "DVD methods",             test_2d_dvd_methods            },
+    { "context methods",         test_2d_context_methods        },
+    { "wrong-class binds",       test_2d_wrong_class_binds      },
+    { "invalid methods",         test_2d_invalid_methods        },
+    { "notify errors",           test_2d_notify_errors          },
+    { "methods never wait",      test_2d_methods_never_wait     },
+    { "notify without object",   test_2d_notify_without_object  },
+    { "pattern R5G5B5 colours",  test_2d_pattern_r5g5b5         },
+    { "context object formats",  test_2d_context_object_formats },
+    { "format methods",          test_2d_format_methods         },
+    { "draws without state",     test_2d_draws_without_state    },
+    { "surface methods",         test_2d_surface_methods        },
+    { "operation values",        test_2d_operation_values       },
+    { "PATCH",                   test_2d_patch                  },
+    { "NV5 images",              test_2d_nv5_images             },
+    { "patched surface",           test_2d_surface_patched },
+    { "indexed A8R8G8B8 palette into R5G6B5", test_2d_indexed_argb_palette_into_565 },
+    { "GDI pattern ROP 32 bits",   test_2d_gdi_pattern_rop_32_bit  },
+    { "blit pattern ROP 32 bits",  test_2d_blit_pattern_rop_32_bit },
+    { "NV1 pattern (class 18)",    test_2d_nv1_pattern             },
+    { "transparent pattern",       test_2d_pattern_transparent     },
+    { "transparent pattern on Y8", test_2d_pattern_y8_transparent  },
+    { "opaque pattern on Y8",      test_2d_pattern_y8              },
+    { "NV3 GDI (class 4B)",        test_2d_nv3_gdi                 },
+    { "NV3 surfaces (58h to 5Bh)", test_2d_nv3_surfaces            },
+    { "NV3 surface format",        test_2d_nv3_surface_format      },
+    { "line into Y8",              test_2d_line_y8                 },
+    { "polyline",                  test_2d_polyline                },
+    { "polyline32",                test_2d_polyline32              },
+    { "solid shape forms",         test_2d_solid_shape_forms       },
+    { "unbound surfaces",          test_2d_unbound_surfaces        },
+    { "linear notifier PTE",       test_2d_linear_notifier_pte     },
+    { "FIFO access at reset",      test_2d_fifo_access_at_reset    },
+    { "beta1 class (12h)",         test_2d_beta1_class             },
+    { "absent class",              test_2d_absent_class            },
+    { "hardware class lists",      test_2d_hw_class_lists          },
+    { "alternative class IDs", test_2d_alt_class_ids },
+    { "WAIT_FOR_IDLE",         test_2d_wait_for_idle },
+    { "flip values",           test_2d_flip_values },
+    { "NV3 GDI binds",         test_2d_nv3_gdi_binds },
+    { "NV1 solid classes",     test_2d_nv1_solid_classes },
+    { "NV1 blit",              test_2d_nv1_blit },
+    { "NV1 IFC",               test_2d_nv1_ifc },
+    { "NV1 SIFC",              test_2d_nv1_sifc },
+    { "NV1 SIFM",              test_2d_nv1_sifm },
+    { "GDI fonts",             test_2d_gdi_fonts },
+    { "15-bit images",         test_2d_15_bit_images },
+    { "solid color formats",   test_2d_solid_color_formats },
+    { "image surface formats", test_2d_image_surface_formats },
+    { "blit surface formats", test_2d_blit_surface_formats },
+    { "swizzled destinations", test_2d_swizzled_destinations },
+    { "SIFM values", test_2d_sifm_values },
+    { "blend operations", test_2d_blend_operations },
+    { "context notifier binds",    test_2d_context_notify_bind     },
+    { "M2MF negative pitch",       test_2d_m2mf_negative_pitch     },
+    { "M2MF bus time",             test_2d_m2mf_bus_time           },
+    { "palette bus time",          test_2d_palette_bus_time        },
+    { "notifier bus time",         test_2d_notifier_bus_time       },
+    { "M2MF methods",              test_2d_m2mf_methods            },
+    { NULL,                        NULL                         }
+};
+
+static const test_t threed_tests[] = {
+    { "open clip",           test_3d_open_clip           },
+    { "NV10 triangle classes", test_3d_nv10_triangle_classes },
+    { "D3D methods",         test_3d_d3d_methods         },
+    { "Celsius state methods", test_3d_celsius_state_methods },
+    { "Celsius draws without state", test_3d_celsius_draws_without_state },
+    { "vertex array bus time", test_3d_vertex_array_bus_time },
+    { "held across methods", test_3d_held_across_methods },
+    { "held across images",  test_3d_held_across_images  },
+    { "held across scaled images", test_3d_held_across_scaled_images },
+    { "held across lines and triangles", test_3d_held_across_lines_and_triangles },
+    { "held across texture from CPU", test_3d_held_across_texture_from_cpu },
+    { "held across surfaces", test_3d_held_across_surfaces },
+    { "held across contexts", test_3d_held_across_contexts },
+    { "held across M2MF", test_3d_held_across_m2mf },
+    { "held DMA textures", test_3d_held_dma_textures },
+    { "DMA texture cache", test_3d_dma_texture_cache },
+    { "DMA texture bus time", test_3d_dma_texture_bus_time },
+    { "texture map", test_3d_texture_map },
+    { "busy time", test_3d_busy_time },
+    { "Celsius logic op", test_3d_celsius_logic_op },
+    { "Celsius spot methods", test_3d_celsius_spot_methods },
+    { "Celsius 96h logic op", test_3d_celsius96_logic_op },
+    { "3D surface clip", test_3d_surface_clip },
+    { NULL,                  NULL                        }
+};
+
+static const test_t display_tests[] = {
+    { "extended timing",  test_display_extended_timing  },
+    { "start and offset", test_display_start_and_offset },
+    { "planar banks",     test_display_planar_banks     },
+    { "general control",  test_display_general_control  },
+    { "direct palette",   test_display_direct_palette   },
+    { "direct palette table", test_display_direct_palette_table },
+    { "extended pel panning", test_display_extended_pel_panning },
+    { "PCRTC config",     test_display_pcrtc_config     },
+    { "VGA start",        test_display_vga_start        },
+    { "long horizontal blank", test_display_long_horizontal_blank },
+    { "cursor",           test_display_cursor           },
+    { "cursor address",   test_display_cursor_address },
+    { "32-bit cursor",    test_display_cursor_32bit   },
+    { "DPMS",             test_display_dpms             },
+    { "extended linear",  test_display_extended_linear  },
+    { "extended byte panning", test_display_extended_byte_panning },
+    { "VGA depth", test_display_vga_depth },
+    { "half dot clock",   test_display_half_dot_clock   },
+    { "overlay",          test_display_overlay          },
+    { NULL,               NULL                          }
+};
+
+static const struct {
+    const char   *name;
+    const test_t *tests;
+} groups[] = {
+    { "card",    card_tests    },
+    { "pfifo",   pfifo_tests   },
+    { "2d",      twod_tests    },
+    { "3d",      threed_tests  },
+    { "display", display_tests }
+};
+
+/* nv4_tests [tnt2|geforce256|geforce2] [group [test]] */
+int
+main(int argc, char **argv)
+{
+    int ran = 0;
+
+    for (size_t b = 1; b < sizeof(boards) / sizeof(boards[0]); b++)
+        if (argc > 1 && !strcmp(argv[1], boards[b].name)) {
+            tnt = &boards[b];
+            argc--;
+            argv++;
+            break;
+        }
+    for (size_t g = 0; g < sizeof(groups) / sizeof(groups[0]); g++) {
+        if (argc > 1 && strcmp(argv[1], groups[g].name))
+            continue;
+        for (const test_t *t = groups[g].tests; t->name; t++) {
+            if (argc > 2 && strcmp(argv[2], t->name))
+                continue;
+            const int before = failures;
+            skipped          = 0;
+            t->run();
+            printf("%s %s: %s\n", groups[g].name, t->name,
+                   failures != before ? "FAILED" : skipped ? "skipped, drawing cannot be held here" : "ok");
+            ran++;
+        }
+    }
+    if (!ran) {
+        fprintf(stderr, "no group %s\n", argc > 1 ? argv[1] : "");
+        return 2;
+    }
+    return failures ? EXIT_FAILURE : EXIT_SUCCESS;
+}
