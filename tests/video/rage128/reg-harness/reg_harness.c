@@ -18207,6 +18207,16 @@ vectors_hdbl_compose(rage128_t *dev)
                  leg ? "off" : "engaged");
         check_true(name, (dev->render_hdbl_base != NULL) == !leg
                              && svga->hdisp == 640);
+        if (!leg) {
+            /* With pixel and line doubling disabled in the emulator, the
+               mode stays 320 wide and its own renderer draws it. */
+            disable_doubling = 1;
+            wr(dev, RAGE128_CRTC_GEN_CNTL, rd(dev, RAGE128_CRTC_GEN_CNTL));
+            check_true("cursor: doubling disabled: hdbl off, hdisp 320",
+                       (dev->render_hdbl_base == NULL) && (svga->hdisp == 320));
+            disable_doubling = 0;
+            wr(dev, RAGE128_CRTC_GEN_CNTL, rd(dev, RAGE128_CRTC_GEN_CNTL));
+        }
 
         /* cursor at x=160, no horizontal offset */
         wr(dev, RAGE128_CUR_HORZ_VERT_OFF, 0);
