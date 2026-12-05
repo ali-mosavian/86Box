@@ -257,9 +257,19 @@ typedef struct rage128_t {
            state, which happens at the start of a vertical blank with
            OV0_LOCK clear (Multimedia supplement: OV0_AUTO_FLIP_CNTRL),
            so the compositor reads the buffer number from flip_sel, not
-           from the active register. Both are 0 at reset. */
+           from the active register. Both are 0 at reset. flip_sel is
+           the newest of the submitted fields the scaler keeps for
+           deinterlacing and cur_sel the one before it, in the same
+           format (SDK: Autoflipping and Advanced Deinterlacing, p. 7-25 /
+           PDF 195: Next and Curr). pat_ptr is the deinterlace pattern
+           pointer, the entry of OV0_DEINT_PAT in use (read back in
+           OV0_DEINT_PAT_PNTR), and pat_rst is set after a repeat field,
+           so the next field takes entry 0 (see ov0_take_flip). */
         uint32_t         eof_toggle;
         uint32_t         flip_sel;
+        uint32_t         cur_sel;
+        uint32_t         pat_ptr;
+        int              pat_rst;
         /* Witness for OV0_VBLANK_DURING_LOCK, bit 1 of OV0_REG_LOAD_CNTL.
            The supplement updates that status only when OV0_LOCK goes from
            1 to 0, to 1 when a vertical blank happened while the lock was

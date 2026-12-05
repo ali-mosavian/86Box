@@ -150,17 +150,50 @@ ov0_double_buffered(rage128_t *dev)
    buffer whole at the vertical blank, never part-way down a frame
    (Multimedia supplement: OV0_AUTO_FLIP_CNTRL; SDK: Overlay Autonomous
    Updating, p. 7-12 / PDF 182). A buffer number written without a
-   toggle change switches nothing. */
+   toggle change switches nothing.
+
+   The scaler keeps the last three fields submitted, Next, Curr and
+   Prev, shifting each new one in, and its deinterlace pattern pointer
+   steps once per field to pick one of the up to ten two-bit directives
+   of OV0_DEINT_PAT (SDK: Autoflipping and Advanced Deinterlacing,
+   pp. 7-25-7-26 / PDF 195-196). The pointer wraps to entry 0 after
+   entry OV0_DEINT_PAT_LEN_M1. OV0_DEINT_PAT holds ten entries, so a
+   length field above 9 is modeled as 9. A repeat field resets the
+   pointer: the entry in use still applies to the field that just
+   arrived, and the next field takes entry 0. With the software port
+   selected (OV0_VID_PORT_SELECT 2) every field counts as a repeat field
+   unless OV0_IGNORE_REPEAT_FIELD is set (Multimedia supplement:
+   OV0_AUTO_FLIP_CNTRL). The model has no capture engine, so its fields
+   always come from the register; on ports 0 and 1 they carry no repeat
+   flag, and they are submitted on any port, as the Windows 2000 driver
+   relies on when it flips buffer sets with the port field 0 (RE:
+   ati2dvaa.dll @23af6, @23d5f). Both are modeled. A new field moves the
+   pointer first and is shown with the entry it moves to, which
+   OV0_DEINT_PAT_PNTR then reads; the documents do not say whether the
+   step comes before or after the field is shown, so that order is
+   modeled. */
 static void
 ov0_take_flip(rage128_t *dev)
 {
     uint32_t flip   = OV0_ACT(dev, RAGE128_OV0_AUTO_FLIP_CNTL);
     uint32_t toggle = flip & RAGE128_OV0_SOFT_EOF_TOGGLE;
+    uint32_t len_m1 = OV0_ACT(dev, RAGE128_OV0_DEINTERLACE_PATTERN) >> RAGE128_OV0_DEINT_PAT_LEN_M1_SHIFT;
+    int      repeat = ((flip & RAGE128_OV0_VID_PORT_SELECT_MASK) == RAGE128_OV0_VID_PORT_SOFTWARE)
+        && !(flip & RAGE128_OV0_IGNORE_REPEAT_FIELD);
 
     if (toggle == dev->ov0.eof_toggle)
         return;
     dev->ov0.eof_toggle = toggle;
+    dev->ov0.cur_sel    = dev->ov0.flip_sel;
     dev->ov0.flip_sel   = flip & (RAGE128_OV0_SOFT_BUF_NUM | RAGE128_OV0_SOFT_BUF_ODD);
+
+    if (len_m1 > 9)
+        len_m1 = 9;
+    if (dev->ov0.pat_rst)
+        dev->ov0.pat_ptr = 0;
+    else if (!repeat)
+        dev->ov0.pat_ptr = (dev->ov0.pat_ptr >= len_m1) ? 0 : dev->ov0.pat_ptr + 1;
+    dev->ov0.pat_rst = repeat;
 }
 
 /* Publish block register idx from the shadow set, after an unlocked
@@ -310,8 +343,14 @@ rage128_ov0_reg_read(rage128_t *dev, uint32_t off, uint32_t *val)
         return 1;
     }
 
-    /* Registers read back the programmed (shadow) values. */
+    /* Registers read back the programmed (shadow) values, except the
+       read-only OV0_DEINT_PAT_PNTR, which reports the deinterlace
+       pattern entry in use (Multimedia supplement:
+       OV0_DEINTERLACE_PATTERN). */
     *val = dev->ov0.shadow[RAGE128_OV0_REG(off)];
+    if (off == RAGE128_OV0_DEINTERLACE_PATTERN)
+        *val = (*val & ~RAGE128_OV0_DEINT_PAT_PNTR_MASK)
+            | (dev->ov0.pat_ptr << RAGE128_OV0_DEINT_PAT_PNTR_SHIFT);
     return 1;
 }
 
@@ -829,10 +868,40 @@ rage128_overlay_draw(svga_t *svga, int displine)
        writes the new set's three registers, sets OV0_SOFT_BUF_NUM to 0
        or 3 and toggles OV0_SOFT_EOF_TOGGLE (RE: ati2dvaa.dll @23d5f and
        @23e51), so its new buffer shows whole from the next frame.
-       Deinterlacing (OV0_DEINTERLACE_PATTERN, with the submitted
-       OV0_SOFT_BUF_ODD) and tiled surfaces are not modeled. */
-    int      buf_n = dev->ov0.flip_sel & RAGE128_OV0_SOFT_BUF_NUM;
+       Tiled surfaces are not modeled.
+
+       Deinterlacing picks which kept field is shown. The directive is the
+       entry of OV0_DEINT_PAT the pattern pointer names (see
+       ov0_take_flip). The field is not double buffered (Multimedia
+       supplement: OV0_DEINTERLACE_PATTERN), so a pattern write reaches the
+       active set at once and applies from the next line drawn. The
+       directives: 0 weaves Next with Curr, 1 weaves Curr with Prev, 2 bobs
+       Next and 3 bobs Curr (SDK: Autoflipping and Advanced Deinterlacing,
+       p. 7-26 / PDF 196). The SDK has weave read whole frames from the
+       frame buffer, with even and odd lines already interleaved there
+       (SDK: Autoflipping and Advanced Deinterlacing, p. 7-27 / PDF 197),
+       and documents no line interleave of two field buffers, so directives
+       0 and 1 show Next and Curr as frames. That is modeled; with it,
+       pattern 0, the reset value the DDX leaves in place, shows the newest
+       buffer. The model keeps no Prev record, since no directive it shows
+       reads one. A bobbed field labeled even by OV0_SOFT_BUF_ODD moves
+       down half a source line when OV0_SHIFT_EVEN_DOWN is set, one labeled
+       odd when OV0_SHIFT_ODD_DOWN is set (same SDK page; Multimedia
+       supplement: OV0_AUTO_FLIP_CNTRL). The model starts the vertical
+       accumulators half a luma line earlier for it, which is a quarter
+       line of a planar chroma plane; the chroma amount is modeled. */
+    uint32_t flip  = OV0_ACT(dev, RAGE128_OV0_AUTO_FLIP_CNTL);
+    uint32_t deint = OV0_ACT(dev, RAGE128_OV0_DEINTERLACE_PATTERN) & RAGE128_OV0_DEINT_PAT_MASK;
+    uint32_t dir   = (deint >> (2 * dev->ov0.pat_ptr)) & 3;
+    uint32_t field = (dir & 1) ? dev->ov0.cur_sel : dev->ov0.flip_sel;
+    int      buf_n = (int) (field & RAGE128_OV0_SOFT_BUF_NUM);
     uint32_t buf0, buf1, buf2;
+
+    if ((dir >= 2)
+        && (flip & ((field & RAGE128_OV0_SOFT_BUF_ODD) ? RAGE128_OV0_SHIFT_ODD_DOWN : RAGE128_OV0_SHIFT_EVEN_DOWN))) {
+        v_acc0_y -= 0x80000;
+        v_acc0_c -= 0x40000;
+    }
 
     if (buf_n > 5)
         buf_n = 5;
