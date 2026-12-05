@@ -212,16 +212,32 @@ rage128_3d_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
             MERGE(dev->t3d.sten_ref_mask);
             return 1;
         case RAGE128_PLANE_3D_MASK_C:
-            /* Kept apart from DP_WRITE_MASK. The guide says the value
-               "would be written into DP_WRITE_MASK" (RRG: PLANE_3D_MASK_C,
-               p. 3-260 / PDF 278), but the open-source drivers treat the
-               two as separate registers: linux r128 DRM r128_state.c
-               r128_emit_masks writes both, and Mesa r128 r128_state.c
-               r128UpdateMasks packs glColorMask in framebuffer format into
-               this register while r128DDInitState leaves DP_WRITE_MASK at
-               0xffffffff. Copying one into the other would let a packed
-               16 bpp 3D mask cut planes out of 2D drawing. */
+            /* The guide describes this mask as the value that "would be
+               written into DP_WRITE_MASK" (RRG: PLANE_3D_MASK_C, p. 3-260 /
+               PDF 278), so a write here also loads the 2D write mask. The
+               OpenGL drivers rely on it for a depth clear that keeps the
+               stencil: they set this register to 0x00ffffff, run a 2D
+               solid paint with DP_GUI_MASTER_CNTL GMC_WR_MSK_DIS clear
+               over the 32-bit depth buffer, whose top byte holds the
+               stencil, and then restore it (RE: atioglaa.dll @69005280;
+               the Windows 98 OpenGL driver sends the same sequence in
+               captured traffic).
+
+               The link runs one way only, which is modeled: a write to
+               DP_WRITE_MASK leaves this register alone. The Windows 98
+               Direct3D driver's clear sets DP_WRITE_MASK to the depth or
+               stencil planes and draws later triangles without restoring
+               it, while its plane-mask render state goes only to this
+               register (RE: ati3draa.dll @b00e7f40); one shared mask would
+               drop every color write after a stencil-only clear. linux
+               r128 DRM r128_state.c r128_emit_masks writes DP_WRITE_MASK
+               and then this register, so the 2D engine ends up with the
+               3D value; Mesa r128 r128_state.c r128UpdateMasks packs it
+               in framebuffer format, all planes on being 0x0000ffff at
+               16 bpp, and a 16 bpp 2D operation reads only the low two
+               bytes of DP_WRITE_MASK. */
             MERGE(dev->t3d.plane_3d_mask);
+            MERGE(dev->dp_write_mask);
             return 1;
 
         /* The _C aliases of 2D datapath registers. DST_PITCH_OFFSET_C,
@@ -1367,9 +1383,11 @@ r3d_draw_state_derive(rage128_raster_state_t *rs)
        framebuffer format (Mesa r128 r128_state.c r128UpdateMasks packs
        glColorMask per pixel depth, so all planes on is 0x0000ffff at
        16 bpp). It is applied to the packed pixel, never to the ARGB
-       value. Whether DP_WRITE_MASK also masks 3D writes is
-       not documented (Mesa r128 and the DRM keep it all ones); the model
-       uses PLANE_3D_MASK_C only. */
+       value. DP_WRITE_MASK does not mask 3D writes: a PLANE_3D_MASK_C
+       write loads DP_WRITE_MASK, but a DP_WRITE_MASK write leaves
+       PLANE_3D_MASK_C alone (see the PLANE_3D_MASK_C case in
+       rage128_3d_reg_write), so a Direct3D clear that narrows
+       DP_WRITE_MASK does not mask the triangles drawn after it. */
     ds->wmask = rs->t3d.plane_3d_mask;
     /* TEX_CNTL_C DITHER_EN (bit 8); dithering matters only on the 16 bpp
        targets, which lose bits. Under table dither (SCALE_3D_CNTL
