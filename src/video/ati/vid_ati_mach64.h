@@ -379,8 +379,7 @@ typedef struct mach64_chip_t {
     uint8_t               overlay_lock;     /* OVERLAY_Y_X_START and _END keep bit 31 */
 } mach64_chip_t;
 
-typedef struct mach64_timing_t mach64_timing_t;
-typedef struct mach64_idct_t   mach64_idct_t;
+typedef struct mach64_idct_t mach64_idct_t;
 
 typedef struct mach64_t {
     mem_mapping_t linear_mapping;
@@ -589,6 +588,8 @@ typedef struct mach64_t {
 
     uint64_t blitter_time;
     uint64_t status_time;
+    int      stat_poll_widx; /* the FIFO write index at the last status read */
+    uint8_t  stat_poll_busy; /* that read found the FIFO busy */
 
     uint16_t pci_id;
     uint32_t config_chip_id;
@@ -647,7 +648,6 @@ typedef struct mach64_t {
     mach64_3d_t     *gt3d;        /* 3D engine and scaler, vid_ati_mach64_3d.c */
     mach64_gfx3d_t  *gfx3d;       /* the triangle pipeline and the 2D engine's blits, vid_ati_mach64_gfx3d.c */
     mach64_2d_batch_t *batch2d;     /* the 2D engine's operation as a blit */
-    mach64_timing_t *timing;      /* draw engine timing, vid_ati_mach64_timing.c */
     mach64_idct_t   *idct;        /* the Rage XL's MPEG IDCT, vid_ati_mach64_idct.c */
     int              render_threads; /* threads of the triangle pipeline's software renderer */
     int              recompiler;     /* the "recompiler" option: the triangle pipeline compiles its spans */
@@ -919,31 +919,6 @@ void     mach64_queue(mach64_t *mach64, uint32_t addr, uint32_t val, uint32_t ty
 void     mach64_fifo_thread(void *param);
 void     mach64_wake_fifo_thread(mach64_t *mach64);
 void     mach64_wait_fifo_idle(mach64_t *mach64);
-void     mach64_wait_fifo_entry(mach64_t *mach64, int idx);
-
-/* What a 3D draw takes from the GT-B's memory, for the timing model. */
-typedef struct mach64_3d_work_t {
-    uint32_t pixels;
-    uint32_t rows;
-    uint32_t dst_bits;
-    uint32_t tex_bits;
-    uint32_t texels; /* fetched per pixel */
-    int      z_read;
-    int      z_write;
-    int      dst_read;
-} mach64_3d_work_t;
-
-/* Engine timing (vid_ati_mach64_timing.c). */
-mach64_timing_t *mach64_timing_init(void);
-void             mach64_timing_close(mach64_timing_t *timing);
-void     mach64_timing_reset(mach64_t *mach64);
-void     mach64_timing_entry(mach64_t *mach64, uint32_t idx);
-void     mach64_timing_before_write(mach64_t *mach64);
-void     mach64_timing_after_write(mach64_t *mach64, int queued, int fifo_idx);
-void     mach64_timing_op(mach64_t *mach64, int op);
-void             mach64_timing_3d(mach64_t *mach64, const mach64_3d_work_t *work);
-int              mach64_timing_status(mach64_t *mach64, uint32_t *used, int *busy);
-void     mach64_timing_dump(mach64_t *mach64);
 
 /* The video overlay (vid_ati_mach64_overlay.c). */
 void     mach64_overlay_draw(svga_t *svga, int displine);
@@ -957,8 +932,8 @@ void             mach64_3d_close(mach64_3d_t *ctx);
    blits */
 mach64_gfx3d_t *mach64_gfx3d_init(mach64_t *mach64);
 void            mach64_gfx3d_close(mach64_gfx3d_t *g);
-/* Draws a triangle of vertices in pixels by their centers: the pixels covered, and in *rows the rows it spans. */
-uint32_t         mach64_gfx3d_triangle(mach64_gfx3d_t *g, const gfx3d_state_t *st, const gfx3d_vertex_t v[3], uint32_t *rows);
+/* Draws a triangle of vertices in pixels by their centers: the pixels covered. */
+uint32_t         mach64_gfx3d_triangle(mach64_gfx3d_t *g, const gfx3d_state_t *st, const gfx3d_vertex_t v[3]);
 /* Draws the 3D Rage's scan lines, spans of a span state, in video memory on return, carry its X error diffusion's. */
 /* the 2D engine's blits, as the triangles are drawn */
 void mach64_gfx3d_blit(mach64_gfx3d_t *g, const gfx3d_blit_t *op);
@@ -1161,6 +1136,37 @@ mach64_fifo_depth(const mach64_t *mach64)
         default:
             return 192;
     }
+}
+
+/* The FIFO's entries in use, for a status read. A second status read with
+   no FIFO write since the first is a guest spinning on the status: the
+   FIFO is drained then rather than spending emulated time on the host
+   thread's lag. A single read leaves the engine thread and the CPU
+   running side by side. */
+static inline uint32_t
+mach64_status_fifo_used(mach64_t *mach64)
+{
+    int      ridx = mach64->fifo_read_idx;
+    int      widx = mach64->fifo_write_idx;
+    uint32_t used = (uint32_t) (widx - ridx);
+
+    if (!used) {
+        mach64->stat_poll_busy = 0;
+        return 0;
+    }
+
+    if (!mach64->blitter_busy)
+        mach64_wake_fifo_thread(mach64);
+
+    if (mach64->stat_poll_busy && (mach64->stat_poll_widx == widx)) {
+        mach64_wait_fifo_idle(mach64);
+        mach64->stat_poll_busy = 0;
+        return (uint32_t) (mach64->fifo_write_idx - mach64->fifo_read_idx);
+    }
+
+    mach64->stat_poll_widx = widx;
+    mach64->stat_poll_busy = 1;
+    return used;
 }
 
 /* MEM_BNDRY (MEM_CNTL 17:16): 0, 256K, 512K or 1M, enabled by

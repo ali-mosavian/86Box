@@ -666,36 +666,6 @@ mach64_3d_dst_init(mach64_t *mach64, mach64_3d_dst_t *dst)
     return 1;
 }
 
-/* Tells the engine timing model the pixels and scan lines a draw walked and
-   what each pixel takes from memory. */
-static void
-mach64_3d_report_work(mach64_3d_t *ctx, uint32_t pixels, uint32_t rows)
-{
-    mach64_t        *mach64 = ctx->mach64;
-    uint32_t         cntl   = ctx->regs[SCALE_3D_CNTL >> 2];
-    uint32_t         z_cntl = ctx->regs[Z_CNTL >> 2];
-    int              fcn    = (cntl >> SCALE_3D_FCN_SHIFT) & 3;
-    int              z_test = (z_cntl >> Z_TEST_SHIFT) & 7;
-    int              blend  = (cntl >> TEX_BLEND_FCN) & 3;
-    int              z_on   = (z_cntl & Z_EN) && (((ctx->regs[Z_OFF_PITCH >> 2] >> 22) & 0x3ff) != 0);
-    mach64_3d_work_t work   = { 0 };
-
-    work.pixels   = pixels;
-    work.rows     = rows;
-    work.dst_bits = mach64_3d_bytes_per_pixel(mach64_3d_dst_format(mach64)) * 8;
-    if (fcn == FCN_TEXTURE) {
-        work.tex_bits = mach64_3d_bytes_per_pixel(mach64_3d_src_format(mach64)) * 8;
-        if (cntl & MIP_MAP_DISABLE)
-            work.texels = ((cntl & BILINEAR_TEX_EN) || (blend >= 2)) ? 4 : 1;
-        else
-            work.texels = (blend >= 2) ? 4 : ((blend == 1) ? 2 : ((cntl & BILINEAR_TEX_EN) ? 4 : 1));
-    }
-    work.z_read   = z_on && (z_test != 0) && (z_test != 7);
-    work.z_write  = z_on && !!(z_cntl & Z_MASK);
-    work.dst_read = (((cntl >> ALPHA_FOG_SHIFT) & 3) == ALPHA_FOG_BLEND) || mach64_3d_destination_compare_enabled(mach64->clr_cmp_cntl);
-    mach64_timing_3d(mach64, &work);
-}
-
 /* ---- What gfx3d draws of both engines: the 3D Rage's spans and the Rage Pro's triangles ---- */
 
 /* The comparisons of Z_TEST and the Rage Pro's ALPHA_TEST, by their code. */
@@ -1183,7 +1153,6 @@ mach64_3d_draw_trapezoid(mach64_3d_t *ctx, uint32_t cmd)
     int                  lead_zneg  = !!(mach64->dst_cntl & DST_BRES_SIGN);
     int                  trail_zneg = !!(mach64->dst_cntl & TRAIL_BRES_SIGN);
     int                  initial_steps;
-    uint32_t             walked = 0;
     unsigned int         count  = 0;
     mach64_3d_dst_t      dst;
     gfx3d_state_t        st;
@@ -1249,7 +1218,6 @@ mach64_3d_draw_trapezoid(mach64_3d_t *ctx, uint32_t cmd)
 
         if ((y >= dst.top) && (y <= dst.bottom) && mach64_3d_trapezoid_clip_span(lead, trail, fill_l2r, dst.left, dst.right, &first, &end)) {
             mach64_3d_span_at(p, lead_dir, y, lead, first, end, &ctx->spans[count++]);
-            walked += end - first;
             if (count == MACH64_3D_ROWS)
                 mach64_3d_span_flush(ctx, &st, dst.format, &count);
         }
@@ -1288,9 +1256,6 @@ mach64_3d_draw_trapezoid(mach64_3d_t *ctx, uint32_t cmd)
     ctx->regs[T_Y_INC >> 2]        = p->tyi;
     ctx->regs[T_XINC_START >> 2]   = p->txi;
     ctx->tex_hidden                = TEX_HIDDEN_ALL;
-
-    if (mach64->timing)
-        mach64_3d_report_work(ctx, walked, len);
 }
 
 /*
@@ -1399,9 +1364,6 @@ mach64_3d_draw_line(mach64_3d_t *ctx, uint32_t cmd)
     /* DST_X/Y end on the last pixel of the line, drawn or not: Windows
        chains connected lines from there. */
     mach64->dst_y_x = ((x & 0x1fff) << 16) | (y & 0x7fff);
-
-    if (mach64->timing)
-        mach64_3d_report_work(ctx, len, 0);
 }
 
 /* The registers only the 3D engine and the scaler have. */
@@ -1457,16 +1419,11 @@ mach64_3d_sync(mach64_3d_t *ctx)
 static uint32_t
 mach64_3d_gui_stat(mach64_t *mach64)
 {
-    uint32_t used = mach64->fifo_write_idx - mach64->fifo_read_idx;
+    uint32_t used = mach64_status_fifo_used(mach64);
     uint32_t ret;
-    int      busy;
+    int      busy = (used != 0);
     int      dst_x;
     int      dst_y;
-
-    if (used && !mach64->blitter_busy)
-        mach64_wake_fifo_thread(mach64);
-    if (!mach64_timing_status(mach64, &used, &busy))
-        busy = used || mach64->blitter_busy;
 
     if (!busy)
         mach64_vram_idle(mach64);
@@ -1500,7 +1457,6 @@ mach64_3d_read(mach64_t *mach64, uint32_t addr, uint32_t *val)
     mach64_3d_t *ctx  = mach64->gt3d;
     uint32_t     reg  = addr & 0x3fc;
     uint32_t     used = 0;
-    int          busy = 0;
 
     switch (reg) {
         case GUI_STAT:
@@ -1510,10 +1466,8 @@ mach64_3d_read(mach64_t *mach64, uint32_t addr, uint32_t *val)
             /* On the 3D RAGE FIFO_STAT has a bit for each full
                entry past the first 16, "if there are 23 full entries, then
                bits 6:0 will be set" (RRG-G02700 4-101); the free entries are
-               GUI_STAT's FIFO_CNT. Of the timed FIFO, as the 2D one empties
-               at once. */
-            if (!mach64_timing_status(mach64, &used, &busy))
-                return 0;
+               GUI_STAT's FIFO_CNT. */
+            used = mach64_status_fifo_used(mach64);
             if (mach64->chip->fifo != MACH64_FIFO_48) {
                 /* The IIC/Pro's 16 bits stand for their whole FIFO, a
                    sixteenth of it each, filling from bit 0 (the DRI
@@ -2569,7 +2523,6 @@ mach64_3d_ragepro_triangle(mach64_3d_t *ctx, uint32_t ooa_raw)
     int             fcn;
     int             flat;
     uint32_t        pixels = 0;
-    uint32_t        rows   = 0;
     uint32_t        z_cntl;
     double          a[RPP_COUNT][3];
 
@@ -2721,7 +2674,7 @@ mach64_3d_ragepro_triangle(mach64_3d_t *ctx, uint32_t ooa_raw)
 
         mach64_rp_gfx3d_state(ctx, &tri, &st);
         mach64_rp_gfx3d_vertices(&tri, vx, vy, a, lmi, v);
-        pixels = mach64_gfx3d_triangle(mach64->gfx3d, &st, v, &rows);
+        pixels = mach64_gfx3d_triangle(mach64->gfx3d, &st, v);
     }
     if (mach64->rp.trace > 0) {
         mach64->rp.trace--;
@@ -2732,8 +2685,6 @@ mach64_3d_ragepro_triangle(mach64_3d_t *ctx, uint32_t ooa_raw)
     mach64->rp.pixels += pixels;
     mach64->rp.last_dst   = tri.dst.base;
     mach64->rp.last_pitch = tri.dst.pitch * tri.dst.bpp;
-    if (pixels)
-        mach64_3d_report_work(ctx, pixels, rows);
 }
 
 /*

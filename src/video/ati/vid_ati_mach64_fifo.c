@@ -78,32 +78,6 @@ mach64_fifo_run_one(mach64_t *mach64)
     mach64->blitter_time += plat_timer_read() - start_time;
 }
 
-/* A short wait in a spin loop. */
-static inline void
-mach64_pause(void)
-{
-#if defined(__i386__) || defined(__x86_64__)
-    __builtin_ia32_pause();
-#elif defined(__aarch64__)
-    __asm__ __volatile__("yield");
-#endif
-}
-
-/*
- * Waits until the engine thread has run FIFO entry idx, or the FIFO has
- * emptied under it, running nothing itself: the CPU needs only that entry
- * done, and the engine thread goes on with those after it while the CPU
- * runs again.
- */
-void
-mach64_wait_fifo_entry(mach64_t *mach64, int idx)
-{
-    while (!FIFO_EMPTY && ((int) ((unsigned) mach64->fifo_read_idx - (unsigned) idx) <= 0)) {
-        mach64_wake_fifo_thread(mach64);
-        mach64_pause();
-    }
-}
-
 /* The emulated CPU needs the engine to have taken every queued write (a
    register read, a reset, a full queue): it runs them itself rather than
    waking the FIFO thread and sleeping until it has. A sleep is a whole
@@ -203,28 +177,11 @@ mach64_queue_fifo(mach64_t *mach64, uint32_t addr, uint32_t val, uint32_t type)
  * registers alike, and with FIFO_ADDR_SETUP a dword of the Rage Pro's setup
  * engine. The Rage Pro's bus master settings are followed here, ahead of
  * the FIFO, and a GUI master operation starts here
- * (mach64_ragepro_gui_write). The timing model sees each write as an entry
- * of the chip's own FIFO.
+ * (mach64_ragepro_gui_write).
  */
 void
 mach64_queue(mach64_t *mach64, uint32_t addr, uint32_t val, uint32_t type)
 {
-    int idx;
-
-    if (!mach64->timing) {
-        if (!mach64_has_busmaster(mach64) || (addr & FIFO_ADDR_BLK1) || !mach64_ragepro_gui_write(mach64, addr, val, type))
-            mach64_queue_fifo(mach64, addr, val, type);
-        return;
-    }
-
-    mach64_timing_before_write(mach64);
-    if (mach64_has_busmaster(mach64) && !(addr & FIFO_ADDR_BLK1) && mach64_ragepro_gui_write(mach64, addr, val, type)) {
-        mach64_timing_after_write(mach64, 0, 0);
-        return;
-    }
-    /* The engine adds the operation's cost to this entry when it runs it. */
-    idx = mach64->fifo_write_idx;
-    mach64_timing_entry(mach64, idx);
-    mach64_queue_fifo(mach64, addr, val, type);
-    mach64_timing_after_write(mach64, 1, idx);
+    if (!mach64_has_busmaster(mach64) || (addr & FIFO_ADDR_BLK1) || !mach64_ragepro_gui_write(mach64, addr, val, type))
+        mach64_queue_fifo(mach64, addr, val, type);
 }

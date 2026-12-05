@@ -44,13 +44,13 @@ card_describe(const device_t *board, char *out, size_t size)
         ports = (ports << 16) | card_host.io_ports[i];
     snprintf(out, size,
              "%s: pci %04x chip %08x stat0 %08x mem %08x dac %08x %d MB bus %d%d%d io %d p40 %02x sub %02x%02x%02x%02x "
-             "gen %02x/%02x fixed %04x rom %s/%x nvr %s 3d %d timing %d idct %d board %d bus_cntl %08x pll %08x cursor %d "
+             "gen %02x/%02x fixed %04x rom %s/%x nvr %s 3d %d idct %d board %d bus_cntl %08x pll %08x cursor %d "
              "vblank %s panning %d dac_cursor %d conv %d ramdac %d irq %d ports %llx aux %d",
              board->internal_name, mach64->pci_id, mach64->config_chip_id, mach64->config_stat0, mach64->mem_cntl,
              mach64->dac_cntl, mach64->vram_size, mach64->pci, mach64->vlb, mach64->isa_8bit, mach64->use_block_decoded_io,
              mach64->pci_regs[MACH64_PCI_IOCONFIG], mach64->gtb_regs[0x97], mach64->gtb_regs[0x96], mach64->gtb_regs[0x95],
              mach64->gtb_regs[0x94], mach64->genena, mach64->genvs, mach64->fixed_io, card_host.rom, card_host.rom_size,
-             card_host.nvr, !!mach64->gt3d, !!mach64->timing, !!mach64->idct, mach64->on_board, mach64->bus_cntl, pll,
+             card_host.nvr, !!mach64->gt3d, !!mach64->idct, mach64->on_board, mach64->bus_cntl, pll,
              card_host.svga_dac_cursor, vblank, !!(mach64->svga.adv_flags & FLAG_PANNING_ATI),
              !!mach64->svga.dac_hwcursor_draw, !!mach64->svga.conv_16to32, !!mach64->svga.ramdac, mach64->isa_irq,
              (unsigned long long) ports, !!mach64->aux_mapping.priv);
@@ -800,10 +800,10 @@ genena_tests(void)
     }
 }
 
-/* A card reset empties the FIFO, and its timing model's with it: GUI_STAT
-   reads idle after one, whatever was queued before. */
+/* A card reset empties the FIFO: GUI_STAT reads idle after one, whatever
+   was queued before. */
 static void
-reset_timing_tests(void)
+reset_fifo_tests(void)
 {
     mach64_t *mach64;
 
@@ -812,12 +812,53 @@ reset_timing_tests(void)
     mach64          = mach64ragepro_device.init(&mach64ragepro_device);
     mach64_ext_writel(0x6c4, 0x12345678, mach64); /* DP_FRGD_CLR, left in the FIFO */
     mach64_reset(mach64);
-    tsc += 1000000;
     if (mach64_ext_readl(0x738, mach64) & 1) {
         printf("FAIL GUI_STAT busy after a reset\n");
         failures++;
     }
     mach64ragepro_device.close(mach64);
+}
+
+/* A guest spinning on the engine's status: a status read with no FIFO
+   write since the last one runs what is queued, so it reads the engine
+   idle; a single read leaves the FIFO as it is. The FIFO thread does not
+   run here. */
+static void
+status_poll_tests(void)
+{
+    static const struct {
+        const char     *name;
+        const device_t *board;
+        uint32_t        addr; /* the byte read */
+        uint8_t         mask;
+        uint8_t         busy; /* with one entry queued */
+        uint8_t         idle;
+    } polls[] = {
+        { "VT FIFO_STAT",       &mach64vt_device,      0x710, 0xff, 0x01, 0x00 },
+        { "VT GUI_ACTIVE",      &mach64vt_device,      0x738, 0x01, 0x01, 0x00 },
+        { "VT FIFO count",      &mach64vt_device,      0x73a, 0xff, 31,   32   },
+        { "Rage Pro GUI_STAT",  &mach64ragepro_device, 0x738, 0x01, 0x01, 0x00 },
+        { "Rage Pro FIFO_STAT", &mach64ragepro_device, 0x710, 0xff, 0x01, 0x00 }
+    };
+
+    for (size_t i = 0; i < (sizeof(polls) / sizeof(polls[0])); i++) {
+        mach64_t *mach64;
+        uint8_t   first;
+        uint8_t   second;
+
+        memset(&card_host, 0, sizeof(card_host));
+        card_host.board = polls[i].board;
+        mach64          = polls[i].board->init(polls[i].board);
+        mach64_ext_writel(0x6c4, 0x12345678, mach64); /* DP_FRGD_CLR, left in the FIFO */
+        first  = mach64_ext_readb(polls[i].addr, mach64) & polls[i].mask;
+        second = mach64_ext_readb(polls[i].addr, mach64) & polls[i].mask;
+        if ((first != polls[i].busy) || (second != polls[i].idle) || (mach64->fifo_read_idx != mach64->fifo_write_idx)) {
+            printf("FAIL %s: %02x then %02x, %d queued, not %02x then %02x and none\n", polls[i].name, first, second,
+                   (int) (mach64->fifo_write_idx - mach64->fifo_read_idx), polls[i].busy, polls[i].idle);
+            failures++;
+        }
+        polls[i].board->close(mach64);
+    }
 }
 
 /* A 4 bpp line of the accelerator CRTC (CRTC_PIX_WIDTH 1, RRG 3-20): two pixels a byte, the high nibble first, or the
@@ -926,7 +967,8 @@ main(int argc, char **argv)
     pci_40h_tests();
     aperture_register_tests();
     genena_tests();
-    reset_timing_tests();
+    reset_fifo_tests();
+    status_poll_tests();
     recompiler_tests();
     scanout_4bpp_tests();
     printf("Mach64 card: %s\n", failures ? "checks failed" : "all checks passed");

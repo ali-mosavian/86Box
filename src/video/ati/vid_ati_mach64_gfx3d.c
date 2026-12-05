@@ -267,25 +267,14 @@ mach64_gfx3d_spans(mach64_gfx3d_t *g, const gfx3d_state_t *st, const gfx3d_fixed
 }
 
 uint32_t
-mach64_gfx3d_triangle(mach64_gfx3d_t *g, const gfx3d_state_t *st, const gfx3d_vertex_t v[3], uint32_t *rows)
+mach64_gfx3d_triangle(mach64_gfx3d_t *g, const gfx3d_state_t *st, const gfx3d_vertex_t v[3])
 {
     gfx3d_coverage_t covered;
-    float            y0 = v[0].y;
-    float            y1 = v[0].y;
-    int              top;
-    int              bottom;
 
     gfx3d_guard_take(g->lane.guard);
     covered = gfx3d_draw(g->lane.renderer, st, &v[0], &v[1], &v[2], 0.5f);
     gfx3d_guard_drew_triangle(g->lane.guard, st, &v[0], &v[1], &v[2]);
     gfx3d_guard_give(g->lane.guard);
-    for (int i = 1; i < 3; i++) {
-        y0 = (v[i].y < y0) ? v[i].y : y0;
-        y1 = (v[i].y > y1) ? v[i].y : y1;
-    }
-    top    = (y0 < (float) st->clip_top) ? st->clip_top : (int) y0;
-    bottom = (y1 > (float) st->clip_bottom) ? st->clip_bottom : ((int) y1 + 1);
     g->triangles++;
-    *rows  = (top < bottom) ? (uint32_t) (bottom - top) : 0;
     return covered.fragments;
 }

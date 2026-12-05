@@ -513,7 +513,7 @@ mach64_accel_write_fifo_l(mach64_t *mach64, uint32_t addr, uint32_t val)
    scissors over all of video memory just before its reset, and with those
    writes dropped, the bitmaps it then cached below the screen were clipped
    away and came back black (issue 8188). The reset ends the operation in
-   progress, and on the GT-B empties the modeled FIFO. */
+   progress. */
 void
 mach64_reset_engine(mach64_t *mach64)
 {
@@ -525,10 +525,9 @@ mach64_reset_engine(mach64_t *mach64)
         mach64_rect_pieces(mach64, mach64->accel.row_staged, 1);
         mach64_2d_flush(mach64);
     }
-    mach64->accel.busy = 0;
+    mach64->accel.busy     = 0;
+    mach64->stat_poll_busy = 0;
     thread_release_mutex(mach64->fifo_mutex);
-
-    mach64_timing_reset(mach64);
 }
 
 /* DP_*_PIX_WIDTH: 0 mono, 1 4 bpp, 2 8 bpp, 3 15 bpp, 4 16 bpp, 6 32 bpp (RRG 3-39). */
@@ -795,9 +794,6 @@ mach64_start_fill(mach64_t *mach64)
     mach64->accel.busy       = 1;
     mach64->accel.op         = OP_RECT;
     mach64_2d_begin(mach64, 0);
-
-    if (mach64->timing)
-        mach64_timing_op(mach64, OP_RECT);
 }
 
 static void
@@ -819,9 +815,6 @@ mach64_start_line(mach64_t *mach64)
     mach64->accel.busy = 1;
     mach64->accel.op   = OP_LINE;
     mach64_2d_begin(mach64, 1);
-
-    if (mach64->timing)
-        mach64_timing_op(mach64, OP_LINE);
 }
 
 /* The engine's walk (RRG 3-91..3-94). A rectangle's rows go DST_HEIGHT on from DST_Y, each DST_WIDTH pixels on from
