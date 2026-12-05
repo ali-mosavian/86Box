@@ -199,7 +199,7 @@ floor_shift(int64_t a, unsigned int n)
     return (int32_t) ((a >= 0) ? (a >> n) : -((-a + ((int64_t) 1 << n) - 1) >> n));
 }
 
-/* The subpicture's blend into Y, U and V (c) at overlay pixel i of line j, as gfx3d_subpicture_t says. */
+/* The subpicture's blend into Y, U and V (c) at column i of overlay line j, as gfx3d_subpicture_t says. */
 static void
 overlay_subpicture(const gfx3d_memory_t *mem, const gfx3d_subpicture_t *sp, uint32_t i, uint32_t j, int32_t c[3])
 {
@@ -248,7 +248,7 @@ overlay_rgb(const gfx3d_memory_t *mem, const gfx3d_overlay_t *o, uint32_t i, uin
             yuv[2] = 128 + floor_shift((int64_t) (v - 128) * g->v_gain, g->shift);
         }
         if (o->subpicture.enable)
-            overlay_subpicture(mem, &o->subpicture, i, j, yuv);
+            overlay_subpicture(mem, &o->subpicture, i >> o->hold_log2, j, yuv);
         return gfx3d_yuv_argb(gfx3d_yuv_matrix_of(&o->yuv), 0, yuv[0], yuv[1], yuv[2]) & 0xffffff;
     }
     cb = (int64_t) u - 128;

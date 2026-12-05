@@ -1582,8 +1582,8 @@ typedef struct gfx3d_video_gains_t {
 } gfx3d_video_gains_t;
 
 /* A DVD subpicture blended into a YUV overlay's Y, U and V after its gains and before its matrix, as the ATI Rage
-   128's. Overlay pixel (i, j) takes subpicture pixel su = (x_phase + i * x_step) >> 16, sv = (y_phase + j * y_step) >>
-   16, in 32 bits, and none outside the display area left <= su <= right, top <= sv <= bottom. Its 2 bits are bits
+   128's. Overlay pixel (i, j) takes subpicture pixel su = (x_phase + (i >> hold_log2) * x_step) >> 16, sv = (y_phase +
+   j * y_step) >> 16, in 32 bits, hold_log2 the overlay's, and none outside the display area left <= su <= right, top <= sv <= bottom. Its 2 bits are bits
    2 (su & 3) up of byte su >> 2 of row sv - top of pixels (wrapping modulo the memory's size with wrap): class n.
    The class picks palette entry (color_contrast >> (16 + 4n)) & 15 and contrast k = (color_contrast >> 4n) & 15, from
    highlight instead inside hl_left <= su <= hl_right, hl_top <= sv <= hl_bottom when hl_right > hl_left and

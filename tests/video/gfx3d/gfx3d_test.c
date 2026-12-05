@@ -8457,7 +8457,7 @@ ref_key_matches(const gfx3d_color_key_t *k, uint32_t v)
     }
 }
 
-/* Y, U and V (c) with the subpicture blended at overlay pixel i of line j, as gfx3d.h says. */
+/* Y, U and V (c) with the subpicture blended at column i of overlay line j, as gfx3d.h says. */
 static void
 ref_subpicture(const gfx3d_subpicture_t *sp, uint32_t i, uint32_t j, int64_t c[3])
 {
@@ -8614,7 +8614,7 @@ ref_overlay_pixel(const gfx3d_overlay_t *o, int i, int j, int x, int y, uint32_t
             if (o->subpicture.enable) {
                 int64_t c[3] = { yy, uu, vv };
 
-                ref_subpicture(&o->subpicture, (uint32_t) i, (uint32_t) j, c);
+                ref_subpicture(&o->subpicture, (uint32_t) k, (uint32_t) j, c);
                 yy = c[0];
                 uu = c[1];
                 vv = c[2];
@@ -8814,6 +8814,15 @@ test_compose_overlay_rage128(void)
     line[0]                = 0x11000000;
     gfx3d_compose_overlay(&scan_mem, &o, 0, line, 0, 8);
     CHECK(line[0] == 0x11ffffff);
+
+    /* held: pixel 1 shows the subpicture's column 0 with the sample it repeats, not column 1 (class 0) */
+    o.width     = 2;
+    o.hold_log2 = 1;
+    line[1]     = 0x11000000;
+    gfx3d_compose_overlay(&scan_mem, &o, 0, line, 0, 8);
+    CHECK(line[1] == 0x11ffffff);
+    o.width     = 1;
+    o.hold_log2 = 0;
 
     /* doubled: one pixel over columns 2 and 3 */
     memset(&o.subpicture, 0, sizeof(o.subpicture));
