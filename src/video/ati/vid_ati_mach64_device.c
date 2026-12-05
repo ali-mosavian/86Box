@@ -165,8 +165,10 @@ mach64_reset(void *priv)
 }
 
 /* The card's MEM_CNTL at reset: the GX's MEM_CYC_LNTH 2 and 512K (RRG 3-67),
-   the 3D Rage's memory size as 2 (2 MB) or 3 (4 MB), the GT-B's in 512K units
-   less one. */
+   the 3D Rage's memory size as 2 (2 MB) or 3 (4 MB). From the GT-B, MEM_SIZE
+   counts 512K steps to 4 MB (0-7), 1 MB steps to 8 MB (8-Bh) and 2 MB steps
+   to 16 MB (C-Fh): 2/4/8/16 MB = 3/7/B/F, as the Rage Pro, XL and LT Pro
+   BIOSes decode it for VBE 4F00h when POST does not size the memory. */
 static uint32_t
 mach64_mem_cntl_reset(const mach64_t *mach64)
 {
@@ -176,7 +178,11 @@ mach64_mem_cntl_reset(const mach64_t *mach64)
         case MACH64_MEM_CNTL_GT:
             return (mach64->vram_size == 2) ? 2 : 3;
         case MACH64_MEM_CNTL_GTB:
-            return (mach64->vram_size * 2) - 1;
+            if (mach64->vram_size <= 4)
+                return (mach64->vram_size * 2) - 1;
+            if (mach64->vram_size <= 8)
+                return mach64->vram_size + 3;
+            return 11 + ((mach64->vram_size - 8) / 2);
         default:
             return 0;
     }
