@@ -455,6 +455,32 @@ mem_size_tests(void)
     }
 }
 
+/* With CRTC_RW_SELECT (LCD_GEN_CTRL 27) the Rage LT Pro's accelerator CRTC
+   registers are the second CRTC's, OVR_CLR (block 0, 40h) among them: the
+   BIOS's VBE 4F04h saves and restores both sets. */
+static void
+lt_second_crtc_tests(void)
+{
+    mach64_t *mach64;
+    uint32_t  second;
+    uint32_t  first;
+
+    memset(&card_host, 0, sizeof(card_host));
+    card_host.board = &mach64ragelt_agp_device;
+    mach64          = mach64ragelt_agp_device.init(&mach64ragelt_agp_device);
+    mach64_ext_writeb(0x4a4, RAGELT_LCD_GEN_CTRL, mach64);
+    mach64_ext_writeb(0x4ab, RAGELT_CRTC_RW_SELECT >> 24, mach64);
+    mach64_ext_writel(0x440, 0x12345678, mach64); /* OVR_CLR */
+    second = mach64_ext_readl(0x440, mach64);
+    mach64_ext_writeb(0x4ab, 0, mach64);
+    first = mach64_ext_readl(0x440, mach64);
+    if ((second != 0x12345678) || (first != 0)) {
+        printf("FAIL LT Pro OVR_CLR: %08x under CRTC_RW_SELECT and %08x without, not 12345678 and 0\n", second, first);
+        failures++;
+    }
+    mach64ragelt_agp_device.close(mach64);
+}
+
 /* BUS_HOST_ERR_INT (BUS_CNTL 23) reads its status, a written 1
    acknowledges it and a 0 leaves it, and with BUS_HOST_ERR_INT_EN (22) it
    holds INTA (RRG-G02700 4-8). */
@@ -1093,6 +1119,7 @@ main(int argc, char **argv)
     power_management_tests();
     hicolor_palette_tests();
     mem_size_tests();
+    lt_second_crtc_tests();
     pci_40h_tests();
     aperture_register_tests();
     genena_tests();
