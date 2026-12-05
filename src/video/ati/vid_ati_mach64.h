@@ -241,7 +241,7 @@ typedef enum mach64_mem_cntl_t {
     MACH64_MEM_CNTL_NONE,
     MACH64_MEM_CNTL_GX,
     MACH64_MEM_CNTL_GT, /* 2 and 4 MB as 2 and 3 */
-    MACH64_MEM_CNTL_GTB /* 512K units less one */
+    MACH64_MEM_CNTL_GTB /* MEM_SIZE in 512K, then 1 MB, then 2 MB steps */
 } mach64_mem_cntl_t;
 
 typedef enum mach64_be_regs_t {

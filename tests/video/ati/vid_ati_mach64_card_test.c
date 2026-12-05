@@ -350,7 +350,7 @@ power_management_tests(void)
     } legs[] = {
         { 0x10, 0x50, 1, "standby" },
         { 0x20, 0xa0, 1, "suspend" },
-        { 0x00, 0x00, 0, "on" },
+        { 0x00, 0x00, 0, "on"      },
     };
 
     for (size_t i = 0; i < (sizeof(cards) / sizeof(cards[0])); i++) {
@@ -421,6 +421,38 @@ hicolor_palette_tests(void)
     }
     video_15to32 = video_16to32 = NULL;
     mach64vt_device.close(mach64);
+}
+
+/* MEM_CNTL's MEM_SIZE at power-on, from the GT-B: 512K steps to 4 MB, 1 MB
+   steps to 8 MB and 2 MB steps to 16 MB, so 2, 4, 8 and 16 MB are 3, 7, Bh
+   and Fh. A Rage Pro, XL or LT Pro BIOS that does not size the memory at
+   POST decodes it so for VBE 4F00h. */
+static void
+mem_size_tests(void)
+{
+    static const struct {
+        int     mb;
+        uint8_t size;
+    } sizes[] = {
+        { 2,  0x3 },
+        { 4,  0x7 },
+        { 8,  0xb },
+        { 16, 0xf }
+    };
+
+    for (size_t i = 0; i < (sizeof(sizes) / sizeof(sizes[0])); i++) {
+        mach64_t *mach64;
+
+        memset(&card_host, 0, sizeof(card_host));
+        card_host.board  = &mach64ragepro_device;
+        card_host.memory = sizes[i].mb;
+        mach64           = mach64ragepro_device.init(&mach64ragepro_device);
+        if ((mach64->mem_cntl & 0xf) != sizes[i].size) {
+            printf("FAIL %d MB: MEM_SIZE %xh, not %xh\n", sizes[i].mb, mach64->mem_cntl & 0xf, sizes[i].size);
+            failures++;
+        }
+        mach64ragepro_device.close(mach64);
+    }
 }
 
 /* BUS_HOST_ERR_INT (BUS_CNTL 23) reads its status, a written 1
@@ -1060,6 +1092,7 @@ main(int argc, char **argv)
     dac_power_down_tests();
     power_management_tests();
     hicolor_palette_tests();
+    mem_size_tests();
     pci_40h_tests();
     aperture_register_tests();
     genena_tests();
