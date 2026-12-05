@@ -19,6 +19,10 @@ The BIOS configuration's `local` value stores CFG_MEM_TYPE (4 for SDRAM,
 5 for SGRAM). The selected Rage Pro BIOS determines the memory strap;
 the onboard device retains its SDRAM strap and uses the system BIOS.
 
+With no POST sizing (as with an on-board Rage Pro using the system BIOS),
+the BIOS reads the size from `MEM_CNTL` as the emulator sets it at power-on:
+2, 4, 8 and 16 MB are `3`, `7`, `0Bh` and `0Fh`.
+
 The LT Pro file at ROM repository commit
 `95f1af675dfebdef3bacdbd5dd95fb735d03cdf2` is 59,392 bytes. Its legacy
 ROM header declares 0x74 blocks of 512 bytes, and those bytes sum to zero
