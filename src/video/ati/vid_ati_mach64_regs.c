@@ -706,10 +706,8 @@ mach64_ext_readb(uint32_t addr, void *priv)
                 case 0x310 ... 0x311:
                     /* FIFO_STAT: a '1' for each filled entry of the 16-deep
                        command FIFO (RRG 3-56). */
-                    if (!mach64->blitter_busy)
-                        mach64_wake_fifo_thread(mach64);
                     {
-                        int      n    = FIFO_ENTRIES;
+                        int      n    = (addr & 1) ? FIFO_ENTRIES : (int) mach64_status_fifo_used(mach64);
                         uint32_t bits = (n >= 16) ? 0xffff : ((1u << n) - 1);
 
                         ret = (addr & 1) ? (bits >> 8) : (bits & 0xff);
@@ -745,9 +743,7 @@ mach64_ext_readb(uint32_t addr, void *priv)
                 case 0x338:
                     /* GUI_ACTIVE: the FIFO, or an operation still running --
                        one waiting on host data included (RRG 3-61). */
-                    if (!mach64->blitter_busy)
-                        mach64_wake_fifo_thread(mach64);
-                    ret = (!FIFO_EMPTY || mach64->blitter_busy || mach64->accel.busy) ? 1 : 0;
+                    ret = (mach64_status_fifo_used(mach64) || mach64->accel.busy) ? 1 : 0;
                     break;
                 case 0x339: {
                     /* DSTX/DSTY against the scissors, bits 8-11. */
@@ -765,7 +761,7 @@ mach64_ext_readb(uint32_t addr, void *priv)
                 }
                 case 0x33a:
                     /* The CT's FIFO count; nothing there on the GX (RRG 3-61). */
-                    ret = mach64->chip->gui_ct ? (FIFO_EMPTY ? 32 : 31) : 0;
+                    ret = mach64->chip->gui_ct ? (mach64_status_fifo_used(mach64) ? 31 : 32) : 0;
                     break;
                 default:
                     ret = 0;

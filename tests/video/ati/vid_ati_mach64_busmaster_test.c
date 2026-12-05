@@ -115,11 +115,6 @@ i2c_stop(void *p, uint8_t a)
     (void) a;
 }
 void
-mach64_timing_dump(mach64_t *m)
-{
-    (void) m;
-}
-void
 mach64_3d_ragepro_dump(mach64_t *m)
 {
     (void) m;

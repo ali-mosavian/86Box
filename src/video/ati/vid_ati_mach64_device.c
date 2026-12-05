@@ -151,7 +151,6 @@ mach64_reset(void *priv)
         reset_state[dev->svga.monitor_index]->pci_slot = dev->pci_slot;
 
         *dev = *reset_state[dev->svga.monitor_index];
-        mach64_timing_reset(dev);
         mach64_idct_reset(dev);
         mach64_io_map(dev);
         mach64_vram_access_all(dev);
@@ -198,7 +197,6 @@ mach64_device_rage(mach64_t *mach64)
     mach64->recompiler = device_get_config_int("recompiler");
 #endif
     mach64->gt3d = mach64_3d_init(mach64);
-    mach64->timing         = mach64_timing_init();
     if (mach64->chip->idct)
         mach64->idct = mach64_idct_init();
     if (mach64->chip->busmaster != MACH64_BM_NONE)
@@ -375,7 +373,6 @@ mach64_close(void *priv)
     mach64_gfx3d_close(mach64->gfx3d);
     if (mach64->gt3d) {
         mach64_3d_close(mach64->gt3d);
-        mach64_timing_close(mach64->timing);
         mach64_idct_close(mach64->idct);
     }
 

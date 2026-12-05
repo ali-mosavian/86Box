@@ -39,7 +39,6 @@ add_library(ati OBJECT
     vid_ati_mach64_2d.c
     vid_ati_mach64_2d_blit.c
     vid_ati_mach64_fifo.c
-    vid_ati_mach64_timing.c
     vid_ati_mach64_overlay.c
     vid_ati_mach64_3d.c
     vid_ati_mach64_scaler.c
