@@ -45,9 +45,17 @@ About::About(QWidget *parent)
 #    define DYNAREC_STR "no dynarec"
 #endif
     versioninfo.append(QString(" [%1, %2]").arg(QSysInfo::buildCpuArchitecture(), tr(DYNAREC_STR)));
-    setText(QString("<b>%1 v%2%3</b>").arg(EMU_NAME, EMU_VERSION_FULL, versioninfo));
-    setInformativeText(tr("An emulator of old computers\n\nAuthors: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, skiretic, TC1995, Dizzy, Clara, Hinoserm, win2kgamer, wnt50, lemondrops, Lili, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, and others.\n\nUsing the 808x CPU core by Daniel Balsom (gloriouscow) and reenigne and the Vx0 CPU core by Daniel Balsom (gloriouscow).\n\nWith previous core contributions from Sarah Walker, leilei, JohnElliott, greatpsycho, and others.\n\nReleased under the GNU General Public License version 2 or later. See LICENSE for more information.").replace("\n", "<br>"));
-    setWindowTitle(tr("About %1").arg(EMU_NAME));
+    setText(QString("<b>%1 v%2%3</b>").arg(EMU_DISPLAY_NAME, EMU_VERSION_FULL, versioninfo));
+    const QString     upstreamAuthors = QStringLiteral("Miran Grča (OBattler), RichardG867, Jasmine Iwanek, skiretic, TC1995, Dizzy, Clara, Hinoserm, win2kgamer, wnt50, lemondrops, Lili, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne");
+    const QStringList paragraphs      = {
+        tr("An emulator of old computers"),
+        tr("Based on 86Box by %1, and others.").arg(upstreamAuthors),
+        tr("Using the 808x CPU core by Daniel Balsom (gloriouscow) and reenigne and the Vx0 CPU core by Daniel Balsom (gloriouscow)."),
+        tr("With previous core contributions from Sarah Walker, leilei, JohnElliott, greatpsycho, and others."),
+        tr("Released under the GNU General Public License version 2 or later. See LICENSE for more information."),
+    };
+    setInformativeText(paragraphs.join("\n\n").replace("\n", "<br>"));
+    setWindowTitle(tr("About %1").arg(EMU_DISPLAY_NAME));
     const auto closeButton = addButton("OK", QMessageBox::ButtonRole::AcceptRole);
     setEscapeButton(closeButton);
     const auto webSiteButton = addButton(EMU_SITE, QMessageBox::ButtonRole::HelpRole);

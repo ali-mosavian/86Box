@@ -39,7 +39,7 @@ ui_msgbox_header(int flags, char *header, char *message)
         else if (flags & MBX_ERROR)
             header = "Error";
         else
-            header = EMU_NAME;
+            header = EMU_DISPLAY_NAME;
     }
 
 #ifdef USE_SDL2_LIB

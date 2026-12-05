@@ -409,8 +409,8 @@ msgstr "&Hjelp"
 msgid "&Documentation…"
 msgstr "&Dokumentasjon…"
 
-msgid "&About 86Box…"
-msgstr "&Om 86Box…"
+msgid "&About %1…"
+msgstr "&Om %1…"
 
 msgid "&New image…"
 msgstr "&Ny diskfil…"
@@ -1449,8 +1449,8 @@ msgstr "Flux-diskfiler"
 msgid "Are you sure you want to hard reset the emulated machine?"
 msgstr "Er du sikker på at du vil utføre en hard tilbakestilling på den emulerte maskinen?"
 
-msgid "Are you sure you want to exit 86Box?"
-msgstr "Er du sikker på at du vil avslutte 86Box?"
+msgid "Are you sure you want to exit %1?"
+msgstr "Er du sikker på at du vil avslutte %1?"
 
 msgid "Unable to initialize Ghostscript. %1 is required for automatic conversion of PostScript files to PDF.\n\nAny documents sent to the generic PostScript printer will be saved as PostScript (.ps) files."
 msgstr "Kan ikke initialisere Ghostscript. %1 kreves for automatisk konvertering av PostScript-filer til PDF.\n\nDokumenter sendt til den generiske PostScript-skriveren vil lagres som PostScript (.ps)-filer."
@@ -1527,7 +1527,7 @@ msgstr "Ingen ROM-er funnet"
 msgid "Unsupported Hardware"
 msgstr ""
 
-msgid "Hardware in this machine profile is not supported by this current build of 86Box."
+msgid "Hardware in this machine profile is not supported by this current build of %1."
 msgstr ""
 
 msgid "(and %i others)"
@@ -1626,8 +1626,20 @@ msgstr "Lagre"
 msgid "About %1"
 msgstr "Om %1"
 
-msgid "An emulator of old computers\n\nAuthors: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, skiretic, TC1995, Dizzy, Clara, Hinoserm, win2kgamer, wnt50, lemondrops, Lili, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, and others.\n\nUsing the 808x CPU core by Daniel Balsom (gloriouscow) and reenigne and the Vx0 CPU core by Daniel Balsom (gloriouscow).\n\nWith previous core contributions from Sarah Walker, leilei, JohnElliott, greatpsycho, and others.\n\nReleased under the GNU General Public License version 2 or later. See LICENSE for more information."
-msgstr "En emulator for gamle datamaskiner\n\nForfattere: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, skiretic, TC1995, Dizzy, Clara, Hinoserm, win2kgamer, wnt50, lemondrops, Lili, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne og andre.\n\nBruker 808x-CPU-kjernen av Daniel Balsom (gloriouscow) og reenigne samt Vx0-CPU-kjernen av Daniel Balsom (gloriouscow).\n\nMed tidligere kjernebidrag fra Sarah Walker, leilei, JohnElliott, greatpsycho og andre.\n\nUtgitt under GNU General Public License versjon 2 eller senere. Se LICENSE for mer informasjon."
+msgid "An emulator of old computers"
+msgstr "En emulator for gamle datamaskiner"
+
+msgid "Based on 86Box by %1, and others."
+msgstr ""
+
+msgid "Using the 808x CPU core by Daniel Balsom (gloriouscow) and reenigne and the Vx0 CPU core by Daniel Balsom (gloriouscow)."
+msgstr "Bruker 808x-CPU-kjernen av Daniel Balsom (gloriouscow) og reenigne samt Vx0-CPU-kjernen av Daniel Balsom (gloriouscow)."
+
+msgid "With previous core contributions from Sarah Walker, leilei, JohnElliott, greatpsycho, and others."
+msgstr "Med tidligere kjernebidrag fra Sarah Walker, leilei, JohnElliott, greatpsycho og andre."
+
+msgid "Released under the GNU General Public License version 2 or later. See LICENSE for more information."
+msgstr "Utgitt under GNU General Public License versjon 2 eller senere. Se LICENSE for mer informasjon."
 
 msgid "Hardware not available"
 msgstr "Maskinvare ikke tilgjengelig"
@@ -1893,8 +1905,8 @@ msgstr "Velg mappe"
 msgid "Choose configuration file"
 msgstr "Velg konfigurasjonsfil"
 
-msgid "86Box configuration files (86box.cfg)"
-msgstr "86Box konfigurasjonsfiler (86box.cfg)"
+msgid "%1 configuration files (86box.cfg)"
+msgstr "%1 konfigurasjonsfiler (86box.cfg)"
 
 msgid "Configuration read failed"
 msgstr "Lesing av konfigurasjon mislyktes"
@@ -1948,8 +1960,8 @@ msgstr "Legg til ny system-veiviser"
 msgid "Introduction"
 msgstr "Introduksjon"
 
-msgid "This will help you add a new system to 86Box."
-msgstr "Dette vil hjelpe deg med å legge til et nytt system i 86Box."
+msgid "This will help you add a new system to %1."
+msgstr "Dette vil hjelpe deg med å legge til et nytt system i %1."
 
 msgid "New configuration"
 msgstr "Ny konfigurasjon"
@@ -2104,8 +2116,8 @@ msgstr "Advarsel"
 msgid "&Kill"
 msgstr "&Avslutt prosess"
 
-msgid "Killing a virtual machine can cause data loss. Only do this if the 86Box process gets stuck.\n\nDo you really wish to kill the virtual machine \"%1\"?"
-msgstr "Å avslutte en virtuell maskin kan føre til datatap. Gjør dette kun hvis 86Box-prosessen henger.\n\nVil du virkelig avslutte den virtuelle maskinen \"%1\"?"
+msgid "Killing a virtual machine can cause data loss. Only do this if the %1 process gets stuck.\n\nDo you really wish to kill the virtual machine \"%2\"?"
+msgstr "Å avslutte en virtuell maskin kan føre til datatap. Gjør dette kun hvis %1-prosessen henger.\n\nVil du virkelig avslutte den virtuelle maskinen \"%2\"?"
 
 msgid "&Delete"
 msgstr "&Slett"
@@ -2595,8 +2607,8 @@ msgstr "<html><head/><body><p>Når du velger mediebilder (CD-ROM, diskett osv.),
 msgid "This machine might have been moved or copied."
 msgstr "Denne maskinen kan ha blitt flyttet eller kopiert."
 
-msgid "In order to ensure proper networking functionality, 86Box needs to know if this machine was moved or copied.\n\nSelect \"I Copied It\" if you are not sure."
-msgstr "For å sikre korrekt nettverksfunksjonalitet, må 86Box vite om denne maskinen ble flyttet eller kopiert.\n\nVelg \"Jeg kopierte den\" hvis du er usikker."
+msgid "In order to ensure proper networking functionality, %1 needs to know if this machine was moved or copied.\n\nSelect \"I Copied It\" if you are not sure."
+msgstr "For å sikre korrekt nettverksfunksjonalitet, må %1 vite om denne maskinen ble flyttet eller kopiert.\n\nVelg \"Jeg kopierte den\" hvis du er usikker."
 
 msgid "I Moved It"
 msgstr "Jeg flyttet den"
@@ -2604,8 +2616,8 @@ msgstr "Jeg flyttet den"
 msgid "I Copied It"
 msgstr "Jeg kopierte den"
 
-msgid "86Box Monitor #%1"
-msgstr "86Box-skjerm #%1"
+msgid "%1 Monitor #%2"
+msgstr "%1-skjerm #%2"
 
 msgid "MiB"
 msgstr "MiB"
@@ -4291,7 +4303,7 @@ msgstr ""
 msgid "VFIO: These devices must be bound to vfio-pci, which requires administrator rights:\n\n%s\nBind them now?"
 msgstr ""
 
-msgid "VFIO: Administrator rights are required to give 86Box access to the passed-through devices. Continue?"
+msgid "VFIO: Administrator rights are required to give %1 access to the passed-through devices. Continue?"
 msgstr ""
 
 msgid "These devices were not selected, but share an IOMMU group with a selected device, so they will be bound as well:"

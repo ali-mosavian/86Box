@@ -345,7 +345,7 @@ VMManagerDiscord::buildActivity(VMManagerSystem *system, int others)
             status  = cpu;
             break;
         case Privacy::Minimal:
-            details = tr("Using %1").arg(EMU_NAME);
+            details = tr("Using %1").arg(EMU_DISPLAY_NAME);
             break;
     }
 
@@ -379,7 +379,7 @@ VMManagerDiscord::buildActivity(VMManagerSystem *system, int others)
 #endif
     }
     assets["large_image"] = largeImage;
-    assets["large_text"]  = QStringLiteral(EMU_NAME " " EMU_VERSION_FULL);
+    assets["large_text"]  = QStringLiteral(EMU_DISPLAY_NAME " " EMU_VERSION_FULL);
     if (isRunning(state.status)) {
         assets["small_image"] = QStringLiteral("status-running");
         assets["small_text"]  = tr("Running");
