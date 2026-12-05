@@ -165,6 +165,13 @@ extern uint32_t gfx3d_step_weight(const gfx3d_step_t *s, uint32_t i);
    axis's signed accumulator or of the accumulator modulo 2^32. */
 extern int64_t gfx3d_step_place(const gfx3d_step_t *s, uint32_t i);
 
+/* Texel t of a held axis, held to 0 to the axis's limit. */
+static inline int
+gfx3d_step_hold(const gfx3d_step_t *s, int64_t t)
+{
+    return (t < 0) ? 0 : ((t > s->limit) ? s->limit : (int) t);
+}
+
 /* Moves a line pattern on past pixels walked pixels. */
 extern void gfx3d_line_pattern_advance(gfx3d_line_pattern_t *pattern, uint32_t pixels);
 
