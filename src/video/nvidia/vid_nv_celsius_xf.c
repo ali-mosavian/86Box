@@ -62,27 +62,28 @@ nv10_xf_fog(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *ver
     }
     // Exponential W fog on pretransformed vertices uses the LT distance
     // coefficient and the reciprocal of the incoming RHW.
-    const int exponential_w_fog = (state->tl_mode & 1) && state->fog_source == 2 && (state->fog_mode & ~3u) == 0x0800;
+    const int exponential_w_fog
+        = (state->tl_mode & 1) && state->fog_source == 2 && (state->fog_mode & ~3u) == NV10_3D_FOG_MODE_EXP;
     const float bias = exponential_w_fog ? 1.5f : nv10_xf_float(state->fog_coeff[0]);
     const float scaled = exponential_w_fog ? nv10_xf_float(state->fog_coeff[0]) / position[3] :
                                              distance * nv10_xf_float(state->fog_coeff[1]);
     float factor;
     switch (state->fog_mode) {
-        case 0x2601:
+        case NV10_3D_FOG_MODE_LINEAR:
             factor = (bias - 1.0f) + scaled;
             break;
-        case 0x0800:
-        case 0x0802:
+        case NV10_3D_FOG_MODE_EXP:
+        case NV10_3D_FOG_MODE_EXP_ABS:
             factor = (bias - 1.5f) + exp2f(16.0f * scaled);
             break;
-        case 0x0801:
-        case 0x0803:
+        case NV10_3D_GL_EXP2:
+        case NV10_3D_FOG_MODE_EXP2:
             factor = (bias - 1.5f) + exp2f(-32.0f * scaled * scaled);
             break;
         default:
             return 1.0f;
     }
-    if (state->fog_mode == 0x0802 || state->fog_mode == 0x0803)
+    if (state->fog_mode == NV10_3D_FOG_MODE_EXP_ABS || state->fog_mode == NV10_3D_FOG_MODE_EXP2)
         factor = fabsf(factor);
     if (isfinite(factor))
         return factor;
@@ -341,8 +342,9 @@ nv10_xf_culled(const nv10_celsius_raster_t *state, const gfx3d_vertex_t *first, 
     if (!state->cull_enable)
         return 0;
     const float area = (second->x - first->x) * (third->y - first->y) - (second->y - first->y) * (third->x - first->x);
-    const int front = (area < 0) == (state->front_face == 0x0901);
-    return state->cull_face == 0x0408 || (front ? state->cull_face == 0x0404 : state->cull_face == 0x0405);
+    const int front = (area < 0) == (state->front_face == NV10_3D_FRONT_FACE_CCW);
+    return state->cull_face == NV10_3D_CULL_FACE_FRONT_AND_BACK
+        || (front ? state->cull_face == NV10_3D_CULL_FACE_FRONT : state->cull_face == NV10_3D_CULL_FACE_BACK);
 }
 
 /* Adds a triangle unless it has a vertex that is not finite or the cull state discards it. */
@@ -390,7 +392,7 @@ nv10_celsius_transform(const nv10_celsius_raster_t *state, const nv10_celsius_wi
         memcpy(result->position, position, sizeof(position));
         for (unsigned unit = 0; unit < 2; unit++)
             nv10_xf_texture(state, window, vertex, unit, &result->attr.tex[unit]);
-        const nv10_celsius_vertex_t *lit = state->shade_model == 0x1d00 ?
+        const nv10_celsius_vertex_t *lit = state->shade_model == NV10_3D_SHADE_MODEL_FLAT ?
                                            &vertices[state->provoking_vertex ? 0 : count - 1] : vertex;
         if (!nv10_xf_color(state, lit, &result->attr))
             return -1;

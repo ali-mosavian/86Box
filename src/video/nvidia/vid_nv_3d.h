@@ -7,6 +7,84 @@
 
 #include <stdint.h>
 #include "vid_nv_combiner.h"
+#include "vid_nv_celsius.h"
+
+/* Methods of the 3D surfaces, 53h and 93h. */
+#define NV4_SURFACE_3D_DMA_COLOR       0x184u
+#define NV4_SURFACE_3D_DMA_ZETA        0x188u
+#define NV4_SURFACE_3D_CLIP_HORIZONTAL 0x2f8u
+#define NV4_SURFACE_3D_CLIP_VERTICAL   0x2fcu
+#define NV4_SURFACE_3D_FORMAT          0x300u
+#define NV4_SURFACE_3D_CLIP_SIZE       0x304u
+#define NV4_SURFACE_3D_PITCH           0x308u
+#define NV4_SURFACE_3D_OFFSET_COLOR    0x30cu
+#define NV4_SURFACE_3D_OFFSET_ZETA     0x310u
+
+/* NV4_SURFACE_3D_FORMAT's colors, bits 7:0, and those NV10_3D_RT_FORMAT adds */
+#define NV4_SURFACE_3D_FORMAT_COLOR_X1R5G5B5_Z1R5G5B5     1u
+#define NV4_SURFACE_3D_FORMAT_COLOR_X1R5G5B5_X1R5G5B5     2u
+#define NV4_SURFACE_3D_FORMAT_COLOR_R5G6B5                3u
+#define NV4_SURFACE_3D_FORMAT_COLOR_X8R8G8B8_Z8R8G8B8     4u
+#define NV4_SURFACE_3D_FORMAT_COLOR_X8R8G8B8_X8R8G8B8     5u
+#define NV4_SURFACE_3D_FORMAT_COLOR_X1A7R8G8B8_Z1A7R8G8B8 6u
+#define NV4_SURFACE_3D_FORMAT_COLOR_X1A7R8G8B8_X1A7R8G8B8 7u
+#define NV4_SURFACE_3D_FORMAT_COLOR_A8R8G8B8              8u
+#define NV10_3D_RT_FORMAT_COLOR_B8                        9u
+#define NV10_3D_RT_FORMAT_COLOR_Y16                       0xau
+
+/* Methods of the Direct3D classes 54h (TEXTURED_TRIANGLE) and 55h (MULTITEX_TRIANGLE). Both bind their textures'
+   DMA objects with NV4_GRAPH_DMA_A and NV4_GRAPH_DMA_B, and their 3D surfaces with NV4_TTRI_SURFACES. */
+#define NV4_TTRI_SURFACES          0x18cu
+#define NV4_D3D_STATE              0x300u /* the first state method of either: those up to the vertices */
+#define NV4_TTRI_COLORKEY          0x300u
+#define NV4_TTRI_OFFSET            0x304u
+#define NV4_TTRI_FORMAT            0x308u
+#define NV4_TTRI_FILTER            0x30cu
+#define NV4_TTRI_BLEND             0x310u
+#define NV4_TTRI_CONTROL           0x314u
+#define NV4_TTRI_FOGCOLOR          0x318u
+#define NV4_TTRI_TLVERTEX          0x400u /* 16, 20h bytes each */
+#define NV4_TTRI_DRAWPRIMITIVE     0x600u /* 64 */
+#define NV4_TTRI_DRAWPRIMITIVE_END 0x700u
+#define NV4_MTRI_OFFSET0           0x308u
+#define NV4_MTRI_OFFSET1           0x30cu
+#define NV4_MTRI_FORMAT0           0x310u
+#define NV4_MTRI_FORMAT1           0x314u
+#define NV4_MTRI_FILTER0           0x318u
+#define NV4_MTRI_FILTER1           0x31cu
+#define NV4_MTRI_COMBINE_ALPHA0    0x320u
+#define NV4_MTRI_COMBINE_COLOR0    0x324u
+#define NV4_MTRI_COMBINE_ALPHA1    0x32cu
+#define NV4_MTRI_COMBINE_COLOR1    0x330u
+#define NV4_MTRI_COMBINE_FACTOR    0x334u
+#define NV4_MTRI_BLEND             0x338u
+#define NV4_MTRI_CONTROL0          0x33cu
+#define NV4_MTRI_CONTROL1          0x340u /* the stencil test */
+#define NV4_MTRI_CONTROL2          0x344u /* the stencil operations */
+#define NV4_MTRI_FOGCOLOR          0x348u
+#define NV4_MTRI_TLMTVERTEX        0x400u /* 8, 28h bytes each */
+#define NV4_MTRI_DRAWPRIMITIVE     0x540u /* 48 */
+#define NV4_MTRI_DRAWPRIMITIVE_END 0x600u
+
+/* Methods of NV3's Direct3D class (envytools' NV3_D3D; RAMHT class 17h) */
+#define NV3_D3D_TEXTURE_OFFSET 0x304u
+#define NV3_D3D_TEXTURE_FORMAT 0x308u
+#define NV3_D3D_FILTER         0x30cu
+#define NV3_D3D_FOG_COLOR      0x310u
+#define NV3_D3D_CONFIG         0x314u
+#define NV3_D3D_ALPHA          0x318u
+#define NV3_D3D_TLVERTEX       0x1000u /* 128, 20h bytes each, of these words: */
+
+enum {
+    NV3_D3D_TLVERTEX_SPECULAR = 0x00, /* the fog and the triangles' vertex indices */
+    NV3_D3D_TLVERTEX_COLOR    = 0x04,
+    NV3_D3D_TLVERTEX_SX       = 0x08,
+    NV3_D3D_TLVERTEX_SY       = 0x0c,
+    NV3_D3D_TLVERTEX_SZ       = 0x10,
+    NV3_D3D_TLVERTEX_RHW      = 0x14,
+    NV3_D3D_TLVERTEX_TU       = 0x18,
+    NV3_D3D_TLVERTEX_TV       = 0x1c
+};
 
 /* A Direct3D texture: the OFFSET, FORMAT and FILTER methods. */
 typedef struct {

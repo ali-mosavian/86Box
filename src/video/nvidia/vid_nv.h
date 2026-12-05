@@ -71,6 +71,110 @@ enum {
     NV_FORMAT_SCALED   /* scaled image source format */
 };
 
+/* The format methods of the 2D drawing classes */
+#define NV4_2D_COLOR_FORMAT       0x300u /* COLOR_FORMAT of each but the indexed images */
+#define NV4_GDI_MONOCHROME_FORMAT 0x304u /* 4Ah and 4Bh */
+#define NV4_IIFC_COLOR_FORMAT     0x3e8u
+
+/* Methods of the context objects. The clip, ROP, beta, chroma and pattern methods NV3 has are vid_nv3.h's
+   NV3_CLIP_*, NV3_ROP_ROP, NV3_BETA_BETA_1D31, NV3_CHROMA_COLOR and NV3_PATTERN_*. */
+#define NV4_PATTERN_SELECT             0x30cu
+#define NV4_PATTERN_COLOR_Y8           0x400u /* 16 words, four pixels each */
+#define NV4_PATTERN_COLOR_Y8_END       0x440u
+#define NV4_PATTERN_COLOR_R5G6B5       0x500u /* 32 words, two pixels each */
+#define NV4_PATTERN_COLOR_R5G6B5_END   0x580u
+#define NV4_PATTERN_COLOR_X1R5G5B5     0x600u
+#define NV4_PATTERN_COLOR_X1R5G5B5_END 0x680u
+#define NV4_PATTERN_COLOR_X8R8G8B8     0x700u /* 64 words */
+#define NV4_PATTERN_COLOR_X8R8G8B8_END 0x800u
+#define NV4_BETA4_BETA_FACTOR          0x300u
+
+/* Methods of the 2D surface pairs (42h, 62h) and the swizzled surfaces (52h, 9Eh). */
+#define NV4_SURFACE_2D_DMA_IMAGE_SOURCE 0x184u
+#define NV4_SURFACE_2D_DMA_IMAGE_DESTIN 0x188u
+#define NV4_SURFACE_2D_FORMAT           0x300u
+#define NV4_SURFACE_2D_PITCH            0x304u
+#define NV4_SURFACE_2D_OFFSET_SOURCE    0x308u
+#define NV4_SURFACE_2D_OFFSET_DESTIN    0x30cu
+#define NV4_SURFACE_SWZ_DMA_IMAGE       0x184u
+#define NV4_SURFACE_SWZ_FORMAT          0x300u
+#define NV4_SURFACE_SWZ_OFFSET          0x304u
+
+/* Object classes, by envytools' names (rnndb fifo/nv_object.xml). 64h-67h are operation classes before NV5 and
+   image classes from NV5 on; the _ALT classes are the ones NV10_PGRAPH_DEBUG_3_ALT_CLASSES selects in place of
+   56h, 62h, 63h, 89h and 7Bh. envytools lists 9Eh from NV20 on; NV15 has it too. */
+enum {
+    NV1_DMA_FROM_MEMORY_CLASS    = 0x02,
+    NV1_DMA_TO_MEMORY_CLASS      = 0x03,
+    NV1_OP_CLIP_CLASS            = 0x10,
+    NV1_OP_BLEND_AND_CLASS       = 0x11,
+    NV1_BETA_CLASS               = 0x12,
+    NV1_OP_ROP_AND_CLASS         = 0x13,
+    NV1_OP_CHROMA_CLASS          = 0x15,
+    NV1_CHROMA_CLASS             = 0x17,
+    NV1_PATTERN_CLASS            = 0x18,
+    NV1_CLIP_CLASS               = 0x19,
+    NV1_LIN_CLASS                = 0x1c,
+    NV1_TRI_CLASS                = 0x1d,
+    NV1_RECT_CLASS               = 0x1e,
+    NV1_BLIT_CLASS               = 0x1f,
+    NV1_IFC_CLASS                = 0x21,
+    NV1_NULL_CLASS               = 0x30,
+    NV3_SIFC_CLASS               = 0x36,
+    NV3_SIFM_CLASS               = 0x37,
+    NV4_DVD_SUBPICTURE_CLASS     = 0x38,
+    NV3_M2MF_CLASS               = 0x39,
+    NV3_DMA_IN_MEMORY_CLASS      = 0x3d,
+    NV4_SURFACE_2D_CLASS         = 0x42,
+    NV3_ROP_CLASS                = 0x43,
+    NV4_PATTERN_CLASS            = 0x44,
+    NV4_GDI_CLASS                = 0x4a,
+    NV3_GDI_CLASS                = 0x4b,
+    NV4_SURFACE_SWZ_CLASS        = 0x52,
+    NV4_SURFACE_3D_CLASS         = 0x53,
+    NV4_TEXTURED_TRIANGLE_CLASS  = 0x54,
+    NV4_MULTITEX_TRIANGLE_CLASS  = 0x55,
+    NV10_3D_CLASS                = 0x56,
+    NV4_CHROMA_CLASS             = 0x57,
+    NV3_SURFACE_DST_CLASS        = 0x58,
+    NV3_SURFACE_SRC_CLASS        = 0x59,
+    NV3_SURFACE_COLOR_CLASS      = 0x5a,
+    NV3_SURFACE_ZETA_CLASS       = 0x5b,
+    NV4_LIN_CLASS                = 0x5c,
+    NV4_TRI_CLASS                = 0x5d,
+    NV4_RECT_CLASS               = 0x5e,
+    NV4_BLIT_CLASS               = 0x5f,
+    NV4_INDEX_CLASS              = 0x60,
+    NV4_IFC_CLASS                = 0x61,
+    NV10_SURFACE_2D_CLASS        = 0x62,
+    NV5_SIFM_CLASS               = 0x63,
+    NV1_OP_SRCCOPY_AND_CLASS     = 0x64,
+    NV5_INDEX_CLASS              = 0x64,
+    NV3_OP_SRCCOPY_CLASS         = 0x65,
+    NV5_IFC_CLASS                = 0x65,
+    NV4_OP_SRCCOPY_PREMULT_CLASS = 0x66,
+    NV5_SIFC_CLASS               = 0x66,
+    NV4_OP_BLEND_PREMULT_CLASS   = 0x67,
+    NV5_SIFM_ALT_CLASS           = 0x67,
+    NV4_BETA4_CLASS              = 0x72,
+    NV4_SIFC_CLASS               = 0x76,
+    NV4_SIFM_CLASS               = 0x77,
+    NV10_TEXUPLOAD_ALT_CLASS     = 0x79,
+    NV10_TEXUPLOAD_CLASS         = 0x7b,
+    NV10_SURFACE_2D_ALT_CLASS    = 0x82,
+    NV10_3D_ALT_CLASS            = 0x85,
+    NV10_SIFM_ALT_CLASS          = 0x87,
+    NV10_DVD_SUBPICTURE_CLASS    = 0x88,
+    NV10_SIFM_CLASS              = 0x89,
+    NV10_IFC_CLASS               = 0x8a,
+    NV10_SURFACE_3D_CLASS        = 0x93,
+    NV10_TEXTURED_TRIANGLE_CLASS = 0x94,
+    NV10_MULTITEX_TRIANGLE_CLASS = 0x95,
+    NV15_3D_CLASS                = 0x96,
+    NV15_SURFACE_SWZ_CLASS       = 0x9e,
+    NV15_BLIT_CLASS              = 0x9f
+};
+
 #define NV_CLASS_NOTIFY_DMA     (1u << 0)  /* method 180h binds the notifier DMA object */
 #define NV_CLASS_DMA_A          (1u << 1)  /* method 184h binds DMA object A */
 #define NV_CLASS_CELSIUS        (1u << 2)  /* Celsius 3D: inline vertices and array state */
@@ -919,11 +1023,16 @@ extern const nv_register_block_t *const nv4_bar0[];
 extern const nv_engines_t nv4_engines;
 extern const nv_interrupt_t nv4_pmc_interrupts[];
 extern const nv_interrupt_t nv10_pmc_interrupts[];
-/* The classes every chip from NV4 on has, by envytools' hardware test of invalid classes (hwtest/nv04_pgraph.cc). */
-#define NV4_HW_CLASSES                                                                                                   \
-    0x12, 0x17, 0x18, 0x19, 0x1c, 0x1d, 0x1e, 0x1f, 0x21, 0x36, 0x37, 0x38, 0x39, 0x42, 0x43, 0x44, 0x4a, 0x4b, 0x52, \
-        0x53, 0x54, 0x55, 0x57, 0x58, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x60, 0x61, 0x64, 0x65, 0x66, 0x72, 0x76, \
-        0x77
+/* The classes every chip from NV4 on has, by envytools' hardware test of invalid classes (hwtest/nv04_pgraph.cc).
+   64h-66h are the TNT's operation classes and image classes from the TNT2 on. */
+#define NV4_HW_CLASSES \
+    NV1_BETA_CLASS, NV1_CHROMA_CLASS, NV1_PATTERN_CLASS, NV1_CLIP_CLASS, NV1_LIN_CLASS, NV1_TRI_CLASS,                \
+    NV1_RECT_CLASS, NV1_BLIT_CLASS, NV1_IFC_CLASS, NV3_SIFC_CLASS, NV3_SIFM_CLASS, NV4_DVD_SUBPICTURE_CLASS,          \
+    NV3_M2MF_CLASS, NV4_SURFACE_2D_CLASS, NV3_ROP_CLASS, NV4_PATTERN_CLASS, NV4_GDI_CLASS, NV3_GDI_CLASS,             \
+    NV4_SURFACE_SWZ_CLASS, NV4_SURFACE_3D_CLASS, NV4_TEXTURED_TRIANGLE_CLASS, NV4_MULTITEX_TRIANGLE_CLASS,            \
+    NV4_CHROMA_CLASS, NV3_SURFACE_DST_CLASS, NV3_SURFACE_SRC_CLASS, NV3_SURFACE_COLOR_CLASS, NV3_SURFACE_ZETA_CLASS,  \
+    NV4_LIN_CLASS, NV4_TRI_CLASS, NV4_RECT_CLASS, NV4_BLIT_CLASS, NV4_INDEX_CLASS, NV4_IFC_CLASS, NV5_INDEX_CLASS,    \
+    NV5_IFC_CLASS, NV5_SIFC_CLASS, NV4_BETA4_CLASS, NV4_SIFC_CLASS, NV4_SIFM_CLASS
 extern const uint8_t nv4_hw_classes[], nv5_hw_classes[];
 
 /* vid_nv5.c */

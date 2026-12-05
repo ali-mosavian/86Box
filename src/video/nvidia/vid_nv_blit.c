@@ -10,13 +10,13 @@ static int
 nv_blit_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
     uint32_t *position = d->graph.blit.position;
-    if (method == 0x300 || method == 0x304) {
-        position[method == 0x300 ? 1 : 0] = data;
+    if (method == NV3_BLIT_POINT_IN || method == NV3_BLIT_POINT_OUT) {
+        position[method == NV3_BLIT_POINT_IN ? 1 : 0] = data;
         return 1;
     }
-    if (method == 0x10c && cls->id == 0x9f)
+    if (method == NV15_BLIT_UNK010C && cls->id == NV15_BLIT_CLASS)
         return 1; /* envytools lists 9Fh:010Ch as an untested method without effect; the drivers never send it */
-    if (method != 0x308)
+    if (method != NV3_BLIT_SIZE)
         return 0;
     const uint32_t context_a = nv_pgraph_object(d, subchannel)[0];
     nv_2d_blit_t blit = { .pixel = NULL, .as_copied = 0 };
@@ -80,7 +80,7 @@ nv_blit_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
 }
 
 const nv_class_t nv_blit_class = {
-    .id               = 0x5f,
+    .id               = NV4_BLIT_CLASS,
     .rules            = NV_CLASS_NOTIFY_DMA,
     .gpu_safe         = { 0, 0x1ffc },
     .surface2d_method = 0x19c,
@@ -94,7 +94,7 @@ const nv_class_t nv_blit_class = {
    190h ROP, 194h beta, 198h source surface 59h, 19Ch destination surface 58h) and OPERATION 0-2 (envytools' Blit with
    is_new false). */
 const nv_class_t nv1_blit_class = {
-    .id               = 0x1f,
+    .id               = NV1_BLIT_CLASS,
     .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_NV1_STYLE,
     .gpu_safe         = { 0, 0x1ffc },
     .context          = { 0x184, 0x19c },
@@ -104,7 +104,7 @@ const nv_class_t nv1_blit_class = {
 };
 
 const nv_class_t nv15_blit_class = {
-    .id               = 0x9f,
+    .id               = NV15_BLIT_CLASS,
     .flip_base        = 8,
     .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_FLIP_HEAD | NV_CLASS_WAIT_IDLE,
     .gpu_safe         = { 0, 0x1ffc },

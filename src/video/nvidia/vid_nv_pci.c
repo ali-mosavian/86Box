@@ -4,6 +4,7 @@
  */
 #include <stdint.h>
 #include <stdio.h>
+#include <86box/pci.h>
 #include "vid_nv.h"
 
 uint8_t
@@ -14,7 +15,7 @@ nv_pci_read(int func, int addr, int len, void *priv)
         return 0xff;
     const unsigned alias = d->chip->pci_subsystem_alias;
     if (alias && addr >= alias && addr < alias + 4)
-        return d->pci[0x2c + addr - alias];
+        return d->pci[PCI_REG_SUBVEN_ID_L + addr - alias];
     return d->pci[addr];
 }
 
@@ -76,10 +77,10 @@ void
 nv_pci_capabilities(nv_t *d)
 {
     const nv_chip_t *chip = d->chip;
-    uint8_t         *next = &d->pci[0x34];
+    uint8_t         *next = &d->pci[PCI_REG_CAPS_PTR];
 
-    d->pci[0x06] = chip->pci_status & 0xff;
-    d->pci[0x07] = chip->pci_status >> 8;
+    d->pci[PCI_REG_STATUS_L] = chip->pci_status & 0xff;
+    d->pci[PCI_REG_STATUS_H] = chip->pci_status >> 8;
     if (chip->pci_pm) {
         *next                       = NV10_PCI_PM_CAP;
         d->pci[NV10_PCI_PM_CAP]     = 0x01;
@@ -103,7 +104,7 @@ nv_pci_write(int func, int addr, int len, uint8_t value, void *priv)
         return;
     const unsigned alias = d->chip->pci_subsystem_alias;
     if (alias && addr >= alias && addr < alias + 4) {
-        d->pci[0x2c + addr - alias] = value;
+        d->pci[PCI_REG_SUBVEN_ID_L + addr - alias] = value;
         return;
     }
     if (d->chip->pci_agp_version && addr >= NV10_PCI_AGP_COMMAND && addr < NV10_PCI_AGP_COMMAND + 4) {
@@ -114,14 +115,14 @@ nv_pci_write(int func, int addr, int len, uint8_t value, void *priv)
         return;
     }
     switch (addr) {
-        case 0x04: value &= d->chip->pci_command_mask; break;
-        case 0x13: d->bar[0] = (uint32_t) value << 24; break;
-        case 0x17:
+        case PCI_REG_COMMAND_L: value &= d->chip->pci_command_mask; break;
+        case PCI_REG_BAR0_BYTE3: d->bar[0] = (uint32_t) value << 24; break;
+        case PCI_REG_BAR1_BYTE3:
             value &= (uint8_t) (~(d->chip->bar1_size - 1u) >> 24);
             d->bar[1] = (uint32_t) value << 24;
             break;
-        case 0x30: value &= 1; break;
-        case 0x31: value &= (uint8_t) (~(d->chip->rom_size - 1u) >> 8); break;
+        case PCI_REG_ROM_BAR_BYTE0: value &= 1; break;
+        case PCI_REG_ROM_BAR_BYTE1: value &= (uint8_t) (~(d->chip->rom_size - 1u) >> 8); break;
         case NV4_PCI_ROM_SHADOW:
             if (!d->chip->pci_rom_shadow)
                 return;
@@ -132,14 +133,14 @@ nv_pci_write(int func, int addr, int len, uint8_t value, void *priv)
                 return;
             value &= 3;
             break;
-        case 0x0c:
-        case 0x0d:
+        case PCI_REG_CACHELINE_SIZE:
+        case PCI_REG_LATENCY_TIMER:
             if (!d->chip->pci_latency_timer)
                 return;
             break;
-        case 0x32:
-        case 0x33:
-        case 0x3c:
+        case PCI_REG_ROM_BAR_BYTE2:
+        case PCI_REG_ROM_BAR_BYTE3:
+        case PCI_REG_INT_LINE:
             break;
         default: return;
     }

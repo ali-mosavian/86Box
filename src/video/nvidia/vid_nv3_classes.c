@@ -317,7 +317,7 @@ nv3_translate_rop(unsigned op, uint8_t rop)
     int     sw[3];
     uint8_t result = 0;
 
-    if (op == 0x17)
+    if (op == NV3_OP_SRCCOPY)
         return 0xcc;
     if (op < 8)
         for (int i = 0; i < 3; i++)
@@ -424,7 +424,7 @@ nv3_charge_2d(nv_t *d, uint64_t pixels, unsigned source_bytes)
     if (!pixels || !mask)
         return;
     const uint8_t logic            = nv3_translate_rop(op, (uint8_t) nv3_get(d, NV3_ROP));
-    const int     read_destination = op > 0x17 || ((logic ^ (logic >> 1)) & 0x55);
+    const int     read_destination = op > NV3_OP_SRCCOPY || ((logic ^ (logic >> 1)) & 0x55);
     for (unsigned j = 0; j < 4; j++)
         if (mask & (1u << j))
             bytes += nv3_bytes_of(nv3_surface_format(d, j)) * (read_destination ? 2 : 1);
@@ -473,7 +473,7 @@ nv3_prep_draw(nv_t *d, uint32_t required, int noclip, uint32_t clear_after)
                 if (((mask >> j) & 1) && !(nv3_surface_format(d, j) & 4))
                     bad = 1;
         } else {
-            const int passthru = ((ctx >> 24) & 0x1f) == 0x17 && ((ctx >> 13) & 3) == 0;
+            const int passthru = ((ctx >> 24) & 0x1f) == NV3_OP_SRCCOPY && ((ctx >> 13) & 3) == 0;
             int       fmt = -1, count = 0;
             for (unsigned j = 0; j < 4; j++) {
                 if (((mask >> j) & 1) || (!mask && j == 3)) {
@@ -530,7 +530,7 @@ nv3_draw_setup(nv_t *d, nv3_mode_t source, int alpha, nv3_draw_t *draw)
 {
     const uint32_t ctx   = nv3_context(d);
     const unsigned op    = (ctx >> 24) & 0x1f;
-    const int      blend = op > 0x17;
+    const int      blend = op > NV3_OP_SRCCOPY;
     gfx3d_blit_t   reset;
 
     memset(draw, 0, sizeof(*draw));
@@ -589,12 +589,12 @@ nv3_draw_setup(nv_t *d, nv3_mode_t source, int alpha, nv3_draw_t *draw)
     } else {
         // The source over the destination by the source alpha, times beta or its complement, at 5 bits.
         const uint32_t beta = (nv3_get(d, NV3_BETA) >> 23) & 0xff;
-        if ((op == 0x19 && !beta) || (op == 0x1a && beta == 0xff))
+        if ((op == NV3_OP_BLEND_DS && !beta) || (op == NV3_OP_BLEND_SD && beta == 0xff))
             return 0;
         for (unsigned a = 0; a < 256; a++)
-            draw->alpha_table[a] = (uint8_t) (op == 0x19       ? nv3_blend_factor(a, beta)
-                                                  : op == 0x1a ? nv3_blend_factor(a, 0xff - beta)
-                                                               : a);
+            draw->alpha_table[a] = (uint8_t) (op == NV3_OP_BLEND_DS       ? nv3_blend_factor(a, beta)
+                                                  : op == NV3_OP_BLEND_SD ? nv3_blend_factor(a, 0xff - beta)
+                                                                          : a);
         draw->rop                        = 0xcc;
         draw->pixel.blend.enable         = 1;
         draw->pixel.blend.factor_bits    = 5;
@@ -1318,7 +1318,7 @@ nv3_beta_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
     (void) cls;
     (void) channel;
     (void) subchannel;
-    if (method != 0x300)
+    if (method != NV3_BETA_BETA_1D31)
         return 0;
     *nv3_reg(d, NV3_BETA) = (data & 0x80000000u) ? 0 : data & 0x7f800000u;
     return 1;
@@ -1330,7 +1330,7 @@ nv3_rop_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
     (void) cls;
     (void) channel;
     (void) subchannel;
-    if (method != 0x300)
+    if (method != NV3_ROP_ROP)
         return 0;
     *nv3_reg(d, NV3_ROP) = data & 0xff;
     return 1;
@@ -1343,7 +1343,7 @@ nv3_chroma_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned sub
     (void) cls;
     (void) channel;
     (void) subchannel;
-    if (method != 0x304)
+    if (method != NV3_CHROMA_COLOR)
         return 0;
     *nv3_reg(d, NV3_CHROMA) = nv3_color_register(d, data);
     return 1;
@@ -1358,7 +1358,7 @@ nv3_plane_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subc
     (void) channel;
     (void) subchannel;
     (void) data;
-    return method == 0x304;
+    return method == NV3_PLANE_COLOR;
 }
 
 static int
@@ -1367,9 +1367,9 @@ nv3_clip_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
     (void) cls;
     (void) channel;
     (void) subchannel;
-    if (method != 0x300 && method != 0x304)
+    if (method != NV3_CLIP_POINT && method != NV3_CLIP_SIZE)
         return 0;
-    nv3_set_clip(d, 0, method == 0x300 ? 0 : 2, data);
+    nv3_set_clip(d, 0, method == NV3_CLIP_POINT ? 0 : 2, data);
     return 1;
 }
 
@@ -1381,21 +1381,21 @@ nv3_pattern_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned su
     (void) channel;
     (void) subchannel;
     switch (method) {
-        case 0x308:
+        case NV3_PATTERN_BITMAP_SHAPE:
             *nv3_reg(d, NV3_PATTERN_SHAPE) = data & 3;
             return 1;
-        case 0x310:
-        case 0x314:
+        case NV3_PATTERN_BITMAP_COLOR_0:
+        case NV3_PATTERN_BITMAP_COLOR_1:
             {
                 const nv3_color_t k                     = nv3_expand_color(d, data);
-                const uint32_t    i                     = (method - 0x310) / 4;
+                const uint32_t    i                     = (method - NV3_PATTERN_BITMAP_COLOR_0) / 4;
                 *nv3_reg(d, NV3_PATT_MONO_RGB0 + 8 * i) = (k.r << 20) | (k.g << 10) | k.b;
                 *nv3_reg(d, NV3_PATT_MONO_A0 + 8 * i)   = k.a;
                 return 1;
             }
-        case 0x318:
-        case 0x31c:
-            *nv3_reg(d, NV3_PATT_MONO_BMP0 + (method - 0x318)) = nv3_bit_order(d, data);
+        case NV3_PATTERN_BITMAP_0:
+        case NV3_PATTERN_BITMAP_1:
+            *nv3_reg(d, NV3_PATT_MONO_BMP0 + (method - NV3_PATTERN_BITMAP_0)) = nv3_bit_order(d, data);
             return 1;
         default:
             return 0;
@@ -1413,7 +1413,7 @@ nv3_surface_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned su
     (void) channel;
     (void) subchannel;
     switch (method) {
-        case 0x300:
+        case NV3_SURFACE_FORMAT:
             {
                 uint32_t f = 1;
                 if (data & 1)
@@ -1426,10 +1426,10 @@ nv3_surface_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned su
                 *format          = (*format & ~(0xfu << (4 * s))) | ((f | 4) << (4 * s));
                 return 1;
             }
-        case 0x308:
+        case NV3_SURFACE_PITCH:
             *nv3_reg(d, NV3_SURF_PITCH + 4 * s) = data & 0x1ff0;
             return 1;
-        case 0x30c:
+        case NV3_SURFACE_OFFSET:
             *nv3_reg(d, NV3_SURF_OFFSET + 4 * s) = data & d->chip->surface_offset_mask;
             return 1;
         default:
@@ -1463,11 +1463,11 @@ nv3_rect_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
     (void) cls;
     (void) channel;
     (void) subchannel;
-    if (method == 0x304) {
+    if (method == NV3_RECT_COLOR) {
         nv3_solid_color(d, data);
         return 1;
     }
-    if (method < 0x400 || method >= 0x480)
+    if (method < NV3_RECT_RECTANGLE || method >= NV3_RECT_RECTANGLE_END)
         return 0;
     if (!(method & 4)) {
         nv3_set_vertex(d, 0, nv3_s16(data), nv3_s16(data >> 16));
@@ -1493,15 +1493,15 @@ nv3_point_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subc
     (void) cls;
     (void) channel;
     (void) subchannel;
-    if (method == 0x304) {
+    if (method == NV3_POINT_COLOR) {
         nv3_solid_color(d, data);
         return 1;
     }
-    if (method >= 0x400 && method < 0x480) {
+    if (method >= NV3_POINT_POINT && method < NV3_POINT_POINT32) {
         nv3_set_vertex(d, 0, nv3_s16(data), nv3_s16(data >> 16));
         nv3_set_valid(d, 0x101);
         draw = 1;
-    } else if (method >= 0x480 && method < 0x500) {
+    } else if (method >= NV3_POINT_POINT32 && method < NV3_POINT_CPOINT) {
         nv3_point_t p = nv3_vertex(d, 0);
         if (method & 4)
             p.y = (int32_t) data;
@@ -1510,7 +1510,7 @@ nv3_point_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subc
         nv3_set_vertex(d, 0, p.x, p.y);
         nv3_set_valid(d, (method & 4) ? 0x100 : 0x1);
         draw = (method & 4) != 0;
-    } else if (method >= 0x500 && method < 0x580) {
+    } else if (method >= NV3_POINT_CPOINT && method < NV3_POINT_CPOINT_END) {
         if (!(method & 4))
             nv3_solid_color(d, data);
         else {
@@ -1544,11 +1544,11 @@ nv3_line_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
 
     (void) channel;
     (void) subchannel;
-    if (method == 0x304) {
+    if (method == NV3_LINE_COLOR) {
         nv3_solid_color(d, data);
         return 1;
     }
-    if (method >= 0x400 && method < 0x480) {
+    if (method >= NV3_LINE_LINE && method < NV3_LINE_LINE32) {
         if (!(method & 4)) {
             nv3_first_vertex(d);
             nv3_set_vertex(d, 0, nv3_s16(data), nv3_s16(data >> 16));
@@ -1560,7 +1560,7 @@ nv3_line_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
         nv3_line_pair(d, lin);
         return 1;
     }
-    if (method >= 0x480 && method < 0x500) {
+    if (method >= NV3_LINE_LINE32 && method < NV3_LINE_POLYLINE) {
         const unsigned which = (method >> 2) & 3;
         const unsigned slot  = which >> 1;
         if (!which)
@@ -1576,20 +1576,20 @@ nv3_line_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
             nv3_line_pair(d, lin);
         return 1;
     }
-    if (method < 0x500 || method >= 0x680)
+    if (method < NV3_LINE_POLYLINE || method >= NV3_LINE_CPOLYLINE_END)
         return 0;
     // Polylines: every vertex after the first, or after a pair's end, draws a line from the one before.
     nv3_point_t p;
-    if (d->nv3.graph.line_end && (method < 0x600 || (method & 4))) {
+    if (d->nv3.graph.line_end && (method < NV3_LINE_CPOLYLINE || (method & 4))) {
         const nv3_point_t end = nv3_vertex(d, 1);
         nv3_set_vertex(d, 0, end.x, end.y);
         nv3_set_valid(d, 0x1010 | NV3_VALID_FIRST);
         d->nv3.graph.vertices = 1;
         d->nv3.graph.line_end = 0;
     }
-    if (method < 0x580)
+    if (method < NV3_LINE_POLYLINE32)
         p = (nv3_point_t) { nv3_s16(data), nv3_s16(data >> 16) };
-    else if (method < 0x600) {
+    else if (method < NV3_LINE_CPOLYLINE) {
         const unsigned slot = d->nv3.graph.vertices ? 1 : 0;
         p                   = nv3_vertex(d, slot);
         if (!(method & 4)) {
@@ -1633,12 +1633,12 @@ nv3_triangle_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
     (void) cls;
     (void) channel;
     (void) subchannel;
-    if (method == 0x304) {
+    if (method == NV3_TRI_COLOR) {
         nv3_solid_color(d, data);
         return 1;
     }
-    if (method >= 0x310 && method < 0x31c) {
-        const unsigned slot = (method - 0x310) / 4;
+    if (method >= NV3_TRI_TRIANGLE && method < NV3_TRI_TRIANGLE_END) {
+        const unsigned slot = (method - NV3_TRI_TRIANGLE) / 4;
         if (!slot)
             nv3_first_vertex(d);
         nv3_set_vertex(d, slot, nv3_s16(data), nv3_s16(data >> 16));
@@ -1647,8 +1647,8 @@ nv3_triangle_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
             nv3_triangle_draw(d, 0x210707, 0x0f0f);
         return 1;
     }
-    if (method >= 0x320 && method < 0x338) {
-        const unsigned slot = (method - 0x320) / 8;
+    if (method >= NV3_TRI_TRIANGLE32 && method < NV3_TRI_TRIANGLE32_END) {
+        const unsigned slot = (method - NV3_TRI_TRIANGLE32) / 8;
         const int      is_y = (method & 4) != 0;
         if (!slot && !is_y)
             nv3_first_vertex(d);
@@ -1663,7 +1663,7 @@ nv3_triangle_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
             nv3_triangle_draw(d, 0x210707, 0x0f0f);
         return 1;
     }
-    if (method >= 0x500 && method < 0x580) {
+    if (method >= NV3_TRI_CTRIANGLE && method < NV3_TRI_CTRIMESH) {
         const unsigned k = (method >> 2) & 3;
         if (!k) {
             nv3_solid_color(d, data);
@@ -1678,16 +1678,16 @@ nv3_triangle_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
         return 1;
     }
     nv3_point_t p;
-    if (method >= 0x400 && method < 0x480)
+    if (method >= NV3_TRI_TRIMESH && method < NV3_TRI_TRIMESH32)
         p = (nv3_point_t) { nv3_s16(data), nv3_s16(data >> 16) };
-    else if (method >= 0x480 && method < 0x500) {
+    else if (method >= NV3_TRI_TRIMESH32 && method < NV3_TRI_CTRIANGLE) {
         p = nv3_vertex(d, d->nv3.graph.vertices % 3);
         if (!(method & 4)) {
             nv3_set_vertex(d, d->nv3.graph.vertices % 3, (int32_t) data, p.y);
             return 1;
         }
         p.y = (int32_t) data;
-    } else if (method >= 0x580 && method < 0x600) {
+    } else if (method >= NV3_TRI_CTRIMESH && method < NV3_TRI_CTRIMESH_END) {
         if (!(method & 4)) {
             nv3_solid_color(d, data);
             return 1;
@@ -1723,11 +1723,11 @@ nv3_gdi_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
     (void) cls;
     (void) channel;
     (void) subchannel;
-    if (method == 0x3fc || method == 0x7fc) {
+    if (method == NV3_GDI_COLOR1_A || method == NV3_GDI_COLOR1_B) {
         nv3_solid_color(d, data);
         return 1;
     }
-    if (method >= 0x400 && method < 0x600) {
+    if (method >= NV3_GDI_UNCLIPPED_RECTANGLE_POINT && method < NV3_GDI_UNCLIPPED_RECTANGLE_END) {
         // Type A: unclipped rectangles, X and W in the high half.
         if (!(method & 4)) {
             nv3_set_vertex(d, 0, nv3_s16(data >> 16), nv3_s16(data));
@@ -1743,12 +1743,15 @@ nv3_gdi_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
             nv3_fill_rect(d, p.x, p.y, x1, y1, nv3_clip_bounds(d, 1));
         return 1;
     }
-    if (method == 0x7f4 || method == 0x7f8 || method == 0xbec || method == 0xbf0 || method == 0xfe8 || method == 0xfec || method == 0x13e4 || method == 0x13e8) {
-        const int top_left = method == 0x7f4 || method == 0xbec || method == 0xfe8 || method == 0x13e4;
+    if (method == NV3_GDI_CLIP_POINT0_B || method == NV3_GDI_CLIP_POINT1_B || method == NV3_GDI_CLIP_C_POINT0
+        || method == NV3_GDI_CLIP_C_POINT1 || method == NV3_GDI_CLIP_D_POINT0 || method == NV3_GDI_CLIP_D_POINT1
+        || method == NV3_GDI_CLIP_E_POINT0 || method == NV3_GDI_CLIP_E_POINT1) {
+        const int top_left = method == NV3_GDI_CLIP_POINT0_B || method == NV3_GDI_CLIP_C_POINT0
+            || method == NV3_GDI_CLIP_D_POINT0 || method == NV3_GDI_CLIP_E_POINT0;
         nv3_set_clip(d, 1, top_left ? 0 : 1, data);
         return 1;
     }
-    if (method >= 0x800 && method < 0xa00) {
+    if (method >= NV3_GDI_CLIPPED_RECTANGLE_POINT_0 && method < NV3_GDI_CLIPPED_RECTANGLE_END) {
         // Type B: rectangles from two corners, clipped.
         if (!(method & 4)) {
             nv3_set_vertex(d, 0, nv3_s16(data), nv3_s16(data >> 16));
@@ -1764,31 +1767,31 @@ nv3_gdi_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
         return 1;
     }
     switch (method) {
-        case 0xbf4:
-        case 0xff0:
-        case 0x13f0:
+        case NV3_GDI_COLOR1_C:
+        case NV3_GDI_COLOR1_D:
+        case NV3_GDI_COLOR1_E:
             *nv3_reg(d, NV3_MISC32_1) = data;
             return 1;
-        case 0x13ec:
+        case NV3_GDI_COLOR0_E:
             nv3_color0(d, data);
             return 1;
-        case 0xbf8:
+        case NV3_GDI_SIZE_C:
             image->w_in = image->w_out = (int) (data & 0xffff);
             image->h_in = image->h_out = (int) (data >> 16);
             return 1;
-        case 0xff4:
-        case 0x13f4:
+        case NV3_GDI_SIZE_IN_D:
+        case NV3_GDI_SIZE_IN_E:
             image->w_in = (int) (data & 0xffff);
             image->h_in = (int) (data >> 16);
             return 1;
-        case 0xff8:
-        case 0x13f8:
+        case NV3_GDI_SIZE_OUT_D:
+        case NV3_GDI_SIZE_OUT_E:
             image->w_out = (int) (data & 0xffff);
             image->h_out = (int) (data >> 16);
             return 1;
-        case 0xbfc:
-        case 0xffc:
-        case 0x13fc:
+        case NV3_GDI_POINT_C:
+        case NV3_GDI_POINT_D:
+        case NV3_GDI_POINT_E:
             {
                 image->x = nv3_s16(data);
                 image->y = nv3_s16(data >> 16);
@@ -1796,7 +1799,8 @@ nv3_gdi_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
                 const uint32_t in  = ((uint32_t) image->h_in << 16) | ((uint32_t) image->w_in & 0xffff);
                 const uint32_t out = ((uint32_t) image->h_out << 16) | ((uint32_t) image->w_out & 0xffff);
                 if (nv3_prep_draw(d, 0, 0, 0))
-                    nv3_start_image(d, method == 0x13fc ? NV3_IMAGE_MONO_OPAQUE : NV3_IMAGE_MONO_TRANSPARENT, in, out, 0);
+                    nv3_start_image(d, method == NV3_GDI_POINT_E ? NV3_IMAGE_MONO_OPAQUE : NV3_IMAGE_MONO_TRANSPARENT,
+                                    in, out, 0);
                 else
                     image->kind = NV3_IMAGE_NONE;
                 return 1;
@@ -1804,7 +1808,9 @@ nv3_gdi_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
         default:
             break;
     }
-    if ((method >= 0xc00 && method < 0xe00) || (method >= 0x1000 && method < 0x1200) || (method >= 0x1400 && method < 0x1600)) {
+    if ((method >= NV3_GDI_MONOCHROME_COLOR1_C && method < NV3_GDI_MONOCHROME_COLOR1_C_END)
+        || (method >= NV3_GDI_MONOCHROME_COLOR1_D && method < NV3_GDI_MONOCHROME_COLOR1_D_END)
+        || (method >= NV3_GDI_MONOCHROME_COLOR01_E && method < NV3_GDI_MONOCHROME_COLOR01_E_END)) {
         nv3_image_data(d, data);
         return 1;
     }
@@ -1818,15 +1824,15 @@ nv3_blit_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
     (void) channel;
     (void) subchannel;
     switch (method) {
-        case 0x300:
+        case NV3_BLIT_POINT_IN:
             nv3_set_vertex(d, 0, nv3_s16(data), nv3_s16(data >> 16));
             nv3_set_valid(d, 0x1);
             return 1;
-        case 0x304:
+        case NV3_BLIT_POINT_OUT:
             nv3_set_vertex(d, 1, nv3_s16(data), nv3_s16(data >> 16));
             nv3_set_valid(d, 0x2);
             return 1;
-        case 0x308:
+        case NV3_BLIT_SIZE:
             *nv3_reg(d, NV3_VTX_X + 4 * 2) = data;
             if (nv3_prep_draw(d, 0x3, 0, 0x20ffff))
                 nv3_blit(d);
@@ -1843,7 +1849,7 @@ nv3_image_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subc
 {
     nv3_image_t   *image = &d->nv3.classes.image;
     const int      ifc   = cls->id == NV3_CLASS_IFC;
-    const uint32_t point = ifc ? 0x304 : 0x310;
+    const uint32_t point = ifc ? NV3_IFC_POINT : NV3_BITMAP_POINT;
 
     (void) channel;
     (void) subchannel;
@@ -1864,15 +1870,16 @@ nv3_image_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subc
             nv3_start_image(d, ifc ? NV3_IMAGE_COLOR : NV3_IMAGE_MONO_OPAQUE, data, out, 0);
         return 1;
     }
-    if (!ifc && method == 0x308) {
+    if (!ifc && method == NV3_BITMAP_COLOR0) {
         nv3_color0(d, data);
         return 1;
     }
-    if (!ifc && method == 0x30c) {
+    if (!ifc && method == NV3_BITMAP_COLOR1) {
         *nv3_reg(d, NV3_MISC32_1) = data;
         return 1;
     }
-    if (method >= 0x400 && method < (ifc ? 0x2000u : 0x480u)) {
+    if (method >= (ifc ? NV3_IFC_COLOR : NV3_BITMAP_BITMAP)
+        && method < (ifc ? NV3_IFC_COLOR_END : NV3_BITMAP_BITMAP_END)) {
         nv3_image_data(d, data);
         return 1;
     }
@@ -1888,23 +1895,23 @@ nv3_sifc_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
     (void) channel;
     (void) subchannel;
     switch (method) {
-        case 0x304:
+        case NV3_SIFC_SIZE_IN:
             image->w_in = image->w_out = (int) (data & 0xffff);
             image->h_in = image->h_out = (int) (data >> 16);
             return 1;
-        case 0x308:
+        case NV3_SIFC_DX_DU:
             image->dx_du = (int32_t) data;
             return 1;
-        case 0x30c:
+        case NV3_SIFC_DY_DV:
             image->dy_dv = (int32_t) data;
             return 1;
-        case 0x310:
+        case NV3_SIFC_CLIP_POINT:
             nv3_set_clip(d, 1, 0, data);
             return 1;
-        case 0x314:
+        case NV3_SIFC_CLIP_SIZE:
             nv3_set_clip(d, 1, 2, data);
             return 1;
-        case 0x318:
+        case NV3_SIFC_POINT12D4:
             {
                 image->fx         = nv3_s16(data);
                 image->fy         = nv3_s16(data >> 16);
@@ -1914,7 +1921,7 @@ nv3_sifc_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
                 return 1;
             }
         default:
-            if (method >= 0x400 && method < 0x2000) {
+            if (method >= NV3_SIFC_COLOR && method < NV3_SIFC_COLOR_END) {
                 nv3_image_data(d, data);
                 return 1;
             }
@@ -2222,28 +2229,28 @@ nv3_m2mf_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
     (void) channel;
     (void) subchannel;
     switch (method) {
-        case 0x30c:
+        case NV3_M2MF_OFFSET_IN:
             *nv3_reg(d, NV3_DMA_OFFSET) = data;
             break;
-        case 0x310:
+        case NV3_M2MF_OFFSET_OUT:
             *nv3_reg(d, NV3_DMA_OFFSET + 0x10) = data;
             break;
-        case 0x314:
+        case NV3_M2MF_PITCH_IN:
             *nv3_reg(d, NV3_DMA_PITCH) = (nv3_get(d, NV3_DMA_PITCH) & 0xffff0000u) | (data & 0xffff);
             break;
-        case 0x318:
+        case NV3_M2MF_PITCH_OUT:
             *nv3_reg(d, NV3_DMA_PITCH) = (nv3_get(d, NV3_DMA_PITCH) & 0xffff) | (data << 16);
             break;
-        case 0x31c:
+        case NV3_M2MF_LINE_LENGTH_IN:
             *nv3_reg(d, NV3_MISC24_0) = data & 0xffffff;
             break;
-        case 0x320:
+        case NV3_M2MF_SET_LINE_COUNT:
             *nv3_reg(d, NV3_M2MF_LINE_COUNT) = data & 0x7ff;
             break;
-        case 0x324:
+        case NV3_M2MF_SET_FORMAT:
             *nv3_reg(d, NV3_M2MF_FORMAT) = data & 0x707;
             break;
-        case 0x328:
+        case NV3_M2MF_BUF_NOTIFY:
             *nv3_reg(d, NV3_DMA_OFFSET + 0x20) = data;
             nv3_set_valid(d, 1u << 7);
             if (nv3_prep_draw(d, 0xff, 0, 0))
@@ -2252,7 +2259,7 @@ nv3_m2mf_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
         default:
             return 0;
     }
-    nv3_set_valid(d, 1u << ((method - 0x30c) / 4));
+    nv3_set_valid(d, 1u << ((method - NV3_M2MF_OFFSET_IN) / 4));
     return 1;
 }
 
@@ -2265,16 +2272,16 @@ nv3_itm_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
     (void) channel;
     (void) subchannel;
     switch (method) {
-        case 0x308:
+        case NV3_ITM_POINT:
             t->itm_point = data;
             return 1;
-        case 0x30c:
+        case NV3_ITM_SIZE:
             t->itm_size = data;
             return 1;
-        case 0x310:
+        case NV3_ITM_PITCH:
             t->itm_pitch = data & 0x1fff;
             return 1;
-        case 0x314:
+        case NV3_ITM_OFFSET:
             *nv3_reg(d, NV3_DMA_OFFSET) = data;
             if (nv3_prep_draw(d, 0, 0, 0))
                 nv3_image_to_memory(d);
@@ -2294,34 +2301,34 @@ nv3_sifm_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
     (void) channel;
     (void) subchannel;
     switch (method) {
-        case 0x308:
+        case NV3_SIFM_CLIP_POINT:
             nv3_set_clip(d, 1, 0, data);
             return 1;
-        case 0x30c:
+        case NV3_SIFM_CLIP_SIZE:
             nv3_set_clip(d, 1, 2, data);
             return 1;
-        case 0x310:
+        case NV3_SIFM_OUT_POINT:
             t->out_point = data;
             return 1;
-        case 0x314:
+        case NV3_SIFM_OUT_SIZE:
             t->out_size = data;
             return 1;
-        case 0x318:
+        case NV3_SIFM_DU_DX:
             t->du_dx = data;
             return 1;
-        case 0x31c:
+        case NV3_SIFM_DV_DY:
             t->dv_dy = data;
             return 1;
-        case 0x400:
+        case NV3_SIFM_SIZE:
             t->src_size = data;
             return 1;
-        case 0x404:
+        case NV3_SIFM_FORMAT:
             t->src_pitch = data & 0x1fff;
             return 1;
-        case 0x408:
+        case NV3_SIFM_OFFSET:
             t->src_offset[0] = data;
             return 1;
-        case 0x40c:
+        case NV3_SIFM_POINT:
             if (yuv) {
                 t->src_offset[1] = data;
                 return 1;
@@ -2330,12 +2337,12 @@ nv3_sifm_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
             if (nv3_prep_draw(d, NV3_VALID_OCLIP, 0, 0))
                 nv3_scaled_from_memory(d);
             return 1;
-        case 0x410:
+        case NV3_SIFM_OFFSET_YUV420_2:
             if (!yuv)
                 return 0;
             t->src_offset[2] = data;
             return 1;
-        case 0x414:
+        case NV3_SIFM_POINT_YUV420:
             if (!yuv)
                 return 0;
             t->src_point = data;
@@ -2479,21 +2486,21 @@ nv3_zpoint_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned sub
     (void) cls;
     (void) channel;
     (void) subchannel;
-    if (method == 0x304) {
+    if (method == NV3_ZPOINT_CONFIG) {
         *nv3_reg(d, NV3_D3D0_CONFIG) = data & 0xf77fbdf3u;
         nv3_set_valid(d, 1u << 26);
         return 1;
     }
-    if (method == 0x308) {
+    if (method == NV3_ZPOINT_ALPHA) {
         *nv3_reg(d, NV3_D3D0_ALPHA) = data & 0xfff;
         return 1;
     }
-    if (method == 0x7fc) {
+    if (method == NV3_ZPOINT_POINT) {
         nv3_set_vertex(d, 0, (int16_t) (data & 0xffff), (int16_t) (data >> 16));
         nv3_set_valid(d, 1u << 21);
         return 1;
     }
-    if (method < 0x800 || method >= 0x1000)
+    if (method < NV3_ZPOINT_COLOR || method >= NV3_ZPOINT_COLOR_END)
         return 0;
     if (!(method & 4)) {
         *nv3_reg(d, NV3_MISC32_0) = data;

@@ -517,19 +517,21 @@ nv3_valid_data(uint32_t cls, uint32_t method, uint32_t data)
 {
     switch (cls) {
         case NV3_CLASS_PATTERN:
-            return method != 0x308 || data <= 2;
+            return method != NV3_PATTERN_BITMAP_SHAPE || data <= 2;
         case NV3_CLASS_SURFACE:
-            return method != 0x300 || data == 0x1 || data == 0x01000000 || data == 0x01010000 || data == 0x01010001;
+            return method != NV3_SURFACE_FORMAT || data == NV3_SURFACE_FORMAT_X8R8G8B8_Z8R8G8B8
+                || data == NV3_SURFACE_FORMAT_X1R5G5B5_Z1R5G5B5 || data == NV3_SURFACE_FORMAT_Y8
+                || data == NV3_SURFACE_FORMAT_Y16;
         case NV3_CLASS_D3D0:
-            if (method == 0x308)
+            if (method == NV3_D3D_TEXTURE_FORMAT)
                 return !(data & ~0xff31ffffu) && ((data >> 24) & 0xf) <= 0xb && (data >> 28) <= 0xb;
-            if (method == 0x314)
+            if (method == NV3_D3D_CONFIG)
                 return (data & 3) <= 2 && ((data >> 12) & 3) && ((data >> 16) & 0xf) >= 1 && ((data >> 16) & 0xf) <= 8 && ((data >> 20) & 7) <= 4 && ((data >> 24) & 7) <= 4;
-            if (method == 0x318)
+            if (method == NV3_D3D_ALPHA)
                 return ((data >> 8) & 0xf) >= 1 && ((data >> 8) & 0xf) <= 8;
             return 1;
         case NV3_CLASS_ZPOINT:
-            return method != 0x304 || !(data & 0xffff);
+            return method != NV3_ZPOINT_CONFIG || !(data & 0xffff);
         default:
             return 1;
     }
@@ -608,7 +610,9 @@ nv3_pgraph_submit(nv_t *d, uint32_t channel, unsigned subchannel, uint32_t metho
     }
 
     // The DMA objects of the classes that reach memory, and of a notify, come from the object's instance.
-    if (nv3_bit(d, NV3_DEBUG_1, 16) && instance != nv3_get(d, NV3_CTX_SWITCH_I) && (cls == NV3_CLASS_M2MF || cls == NV3_CLASS_SIFM || cls == NV3_CLASS_ITM || cls == NV3_CLASS_D3D0 || method == 0x104)) {
+    if (nv3_bit(d, NV3_DEBUG_1, 16) && instance != nv3_get(d, NV3_CTX_SWITCH_I)
+        && (cls == NV3_CLASS_M2MF || cls == NV3_CLASS_SIFM || cls == NV3_CLASS_ITM || cls == NV3_CLASS_D3D0
+            || method == NV3_GRAPH_NOTIFY)) {
         const uint32_t word1          = nv_ramin_readl(d, (instance << 4) + 4);
         const uint32_t word2          = nv_ramin_readl(d, (instance << 4) + 8);
         *nv3_reg(d, NV3_CTX_SWITCH_I) = instance;
@@ -619,7 +623,7 @@ nv3_pgraph_submit(nv_t *d, uint32_t channel, unsigned subchannel, uint32_t metho
 
     if (!method)
         return;
-    if (method == 0x104) {
+    if (method == NV3_GRAPH_NOTIFY) {
         nv3_notify_method(d, data);
         return;
     }

@@ -155,64 +155,64 @@ static int
 nv_gdi_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
     nv_gdi_state_t *gdi = &d->graph.gdi;
-    if (method == 0x3fc || method == 0x5fc) {
+    if (method == NV4_GDI_COLOR1_A || method == NV4_GDI_COLOR1_B) {
         nv_shape_set_color(d, data);
         return 1;
     }
     switch (method) {
-        case 0x5f4:
-        case 0x5f8:
-        case 0x7ec:
-        case 0x7f0:
-        case 0xbe4:
-        case 0xbe8:
-        case 0xff4:
-        case 0xff8:
-        case 0x17f4:
-        case 0x17f8:
+        case NV4_GDI_CLIP_B_POINT0:
+        case NV4_GDI_CLIP_B_POINT1:
+        case NV4_GDI_CLIP_C_POINT0:
+        case NV4_GDI_CLIP_C_POINT1:
+        case NV4_GDI_CLIP_E_POINT0:
+        case NV4_GDI_CLIP_E_POINT1:
+        case NV4_GDI_CLIP_F_POINT0:
+        case NV4_GDI_CLIP_F_POINT1:
+        case NV4_GDI_CLIP_G_POINT0:
+        case NV4_GDI_CLIP_G_POINT1:
             nv4_graph_object_clip(gdi, data);
             return 1;
-        case 0xff0:
-        case 0x17f0:
+        case NV4_GDI_FONT_F:
+        case NV4_GDI_FONT_G:
             nv_gdi_font(d, data);
             return 1;
-        case 0xbec:
+        case NV4_GDI_COLOR0_E:
             gdi->background = data;
             return 1;
-        case 0x7f4:
-        case 0xbf0:
-        case 0xffc:
-        case 0x17fc:
+        case NV4_GDI_COLOR1_C:
+        case NV4_GDI_COLOR1_E:
+        case NV4_GDI_COLOR1_F:
+        case NV4_GDI_COLOR1_G:
             gdi->color = data;
             return 1;
-        case 0x7f8:
-        case 0xbf4:
+        case NV4_GDI_SIZE_C:
+        case NV4_GDI_SIZE_IN_E:
             gdi->size = data;
             gdi->bit = 0;
             return 1;
-        case 0xbf8:
+        case NV4_GDI_SIZE_OUT_E:
             gdi->out_size = data;
             return 1;
-        case 0x7fc:
-        case 0xbfc:
+        case NV4_GDI_POINT_C:
+        case NV4_GDI_POINT_E:
             gdi->position = data;
             return 1;
         default:
             break;
     }
-    if (method >= 0x1000 && method < 0x1400)
+    if (method >= NV4_GDI_CHARACTER_COLOR1_F && method < NV4_GDI_CHARACTER_COLOR1_F_END)
         return nv_gdi_character(d, subchannel, data & 0xff);
-    if (method >= 0x1800 && method < 0x2000) {
+    if (method >= NV4_GDI_CHARACTER_COLOR1_G_POINT && method < NV4_GDI_CHARACTER_COLOR1_G_END) {
         if (method & 4)
             return nv_gdi_character(d, subchannel, data);
         gdi->position = data;
         return 1;
     }
-    if (method >= 0x800 && method < 0xa00)
+    if (method >= NV4_GDI_MONOCHROME_COLOR1_C && method < NV4_GDI_MONOCHROME_COLOR1_C_END)
         return nv4_graph_gdi_mono(d, subchannel, data, 0, 0, 0x800, 0x9fc);
-    if (method >= 0xc00 && method < 0xe00)
+    if (method >= NV4_GDI_MONOCHROME_COLOR01_E && method < NV4_GDI_MONOCHROME_COLOR01_E_END)
         return nv4_graph_gdi_mono(d, subchannel, data, 1, 1, 0xc00, 0xdfc);
-    if (method >= 0x400 && method < 0x500) {
+    if (method >= NV4_GDI_UNCLIPPED_RECTANGLE_POINT && method < NV4_GDI_UNCLIPPED_RECTANGLE_END) {
         if (method & 4) {
             const int x = (int16_t) (nv_shape_point(d) >> 16);
             const int y = (int16_t) nv_shape_point(d);
@@ -223,7 +223,7 @@ nv_gdi_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchan
         nv_shape_set_point(d, data);
         return 1;
     }
-    if (method >= 0x600 && method < 0x700) {
+    if (method >= NV4_GDI_CLIPPED_RECTANGLE_POINT_0 && method < NV4_GDI_CLIPPED_RECTANGLE_END) {
         if (!(method & 4)) {
             nv_shape_set_point(d, data);
             return 1;
@@ -249,29 +249,29 @@ nv3_gdi_4b_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned sub
 {
     unsigned as = 0;
 
-    if (method == 0x3fc)
+    if (method == NV3_GDI_COLOR1_A)
         as = method;
-    else if (method >= 0x400 && method < 0x600)
-        as = 0x400 | (method & 4);
-    else if (method >= 0x7f4 && method <= 0x7fc)
+    else if (method >= NV3_GDI_UNCLIPPED_RECTANGLE_POINT && method < NV3_GDI_UNCLIPPED_RECTANGLE_END)
+        as = NV4_GDI_UNCLIPPED_RECTANGLE_POINT | (method & 4);
+    else if (method >= NV3_GDI_CLIP_POINT0_B && method <= NV3_GDI_COLOR1_B)
         as = method - 0x200;
-    else if (method >= 0x800 && method < 0xa00)
-        as = 0x600 | (method & 4);
-    else if (method >= 0xbec && method <= 0xbfc)
+    else if (method >= NV3_GDI_CLIPPED_RECTANGLE_POINT_0 && method < NV3_GDI_CLIPPED_RECTANGLE_END)
+        as = NV4_GDI_CLIPPED_RECTANGLE_POINT_0 | (method & 4);
+    else if (method >= NV3_GDI_CLIP_C_POINT0 && method <= NV3_GDI_POINT_C)
         as = method - 0x400;
-    else if (method >= 0xc00 && method < 0xe00)
+    else if (method >= NV3_GDI_MONOCHROME_COLOR1_C && method < NV3_GDI_MONOCHROME_COLOR1_C_END)
         return nv4_graph_gdi_mono(d, subchannel, data, 0, 0, 0xc00, 0xdfc);
-    else if (method == 0xfe8 || method == 0xfec)
+    else if (method == NV3_GDI_CLIP_D_POINT0 || method == NV3_GDI_CLIP_D_POINT1)
         as = method - 0x7fc;
-    else if (method == 0xff0)
-        as = 0x7f4;
-    else if (method >= 0xff4 && method <= 0xffc)
+    else if (method == NV3_GDI_COLOR1_D)
+        as = NV4_GDI_COLOR1_C;
+    else if (method >= NV3_GDI_SIZE_IN_D && method <= NV3_GDI_POINT_D)
         as = method - 0x400;
-    else if (method >= 0x1000 && method < 0x1200)
+    else if (method >= NV3_GDI_MONOCHROME_COLOR1_D && method < NV3_GDI_MONOCHROME_COLOR1_D_END)
         return nv4_graph_gdi_mono(d, subchannel, data, 0, 1, 0x1000, 0x11fc);
-    else if (method >= 0x13e4 && method <= 0x13fc)
+    else if (method >= NV3_GDI_CLIP_E_POINT0 && method <= NV3_GDI_POINT_E)
         as = method - 0x800;
-    else if (method >= 0x1400 && method < 0x1600)
+    else if (method >= NV3_GDI_MONOCHROME_COLOR01_E && method < NV3_GDI_MONOCHROME_COLOR01_E_END)
         return nv4_graph_gdi_mono(d, subchannel, data, 1, 1, 0x1400, 0x15fc);
     return as ? nv_gdi_method(d, cls, channel, subchannel, as, data) : 0;
 }
@@ -282,10 +282,10 @@ nv_gdi_register_read(nv_t *d, uint32_t addr, int completes)
 {
     const nv_gdi_state_t *gdi = &d->graph.gdi;
     switch (addr) {
-        case 0x560: return gdi->clip_min[0];
-        case 0x564: return gdi->clip_min[1];
-        case 0x568: return gdi->clip_max[0];
-        case 0x56c: return gdi->clip_max[1];
+        case NV3_OCLIP_XMIN: return gdi->clip_min[0];
+        case NV3_OCLIP_YMIN: return gdi->clip_min[1];
+        case NV3_OCLIP_XMAX: return gdi->clip_max[0];
+        case NV3_OCLIP_YMAX: return gdi->clip_max[1];
         default: return 0;
     }
 }
@@ -295,16 +295,16 @@ nv_gdi_register_write(nv_t *d, uint32_t addr, uint32_t value)
 {
     nv_gdi_state_t *gdi = &d->graph.gdi;
     switch (addr) {
-        case 0x560: gdi->clip_min[0] = value & 0xffff; return;
-        case 0x564: gdi->clip_min[1] = value & 0xffff; return;
-        case 0x568: gdi->clip_max[0] = value & 0x3ffff; return;
-        case 0x56c: gdi->clip_max[1] = value & 0x3ffff; return;
+        case NV3_OCLIP_XMIN: gdi->clip_min[0] = value & 0xffff; return;
+        case NV3_OCLIP_YMIN: gdi->clip_min[1] = value & 0xffff; return;
+        case NV3_OCLIP_XMAX: gdi->clip_max[0] = value & 0x3ffff; return;
+        case NV3_OCLIP_YMAX: gdi->clip_max[1] = value & 0x3ffff; return;
         default: return;
     }
 }
 
 const nv_class_t nv_gdi_class = {
-    .id               = 0x4a,
+    .id               = NV4_GDI_CLASS,
     .format           = NV_FORMAT_GDI,
     .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A | NV_CLASS_FORMATS_2D,
     .gpu_safe         = { 0, 0x7e8 },
@@ -317,7 +317,7 @@ const nv_class_t nv_gdi_class = {
 
 /* From NV5 on it binds its context objects at 184h-190h and takes OPERATION; on the TNT those methods are illegal. */
 const nv_class_t nv3_gdi_4b_class = {
-    .id               = 0x4b,
+    .id               = NV3_GDI_CLASS,
     .format           = NV_FORMAT_GDI,
     .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_2D | NV_CLASS_NV1_STYLE,
     .gpu_safe         = { 0, 0xbe8 },

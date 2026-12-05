@@ -138,6 +138,133 @@ enum {
 
 #define NV3_CACHE1_ENTRIES 64 /* at most */
 
+/* Class methods, from the subchannel's base */
+enum {
+    /* Class 01h: beta */
+    NV3_BETA_BETA_1D31 = 0x300,
+    /* Class 02h: ROP */
+    NV3_ROP_ROP = 0x300,
+    /* Class 03h: chroma */
+    NV3_CHROMA_COLOR_FORMAT = 0x300,
+    NV3_CHROMA_COLOR        = 0x304,
+    /* Class 04h: plane mask */
+    NV3_PLANE_COLOR = 0x304,
+    /* Class 05h: clip */
+    NV3_CLIP_POINT = 0x300,
+    NV3_CLIP_SIZE  = 0x304,
+    /* Class 06h: pattern */
+    NV3_PATTERN_COLOR_FORMAT   = 0x300,
+    NV3_PATTERN_BITMAP_FORMAT  = 0x304,
+    NV3_PATTERN_BITMAP_SHAPE   = 0x308,
+    NV3_PATTERN_BITMAP_COLOR_0 = 0x310,
+    NV3_PATTERN_BITMAP_COLOR_1 = 0x314,
+    NV3_PATTERN_BITMAP_0       = 0x318,
+    NV3_PATTERN_BITMAP_1       = 0x31c,
+    /* Class 07h: rectangle */
+    NV3_RECT_COLOR         = 0x304,
+    NV3_RECT_RECTANGLE     = 0x400, /* 16 pairs of point and size */
+    NV3_RECT_RECTANGLE_END = 0x480,
+    /* Class 08h: point */
+    NV3_POINT_COLOR      = 0x304,
+    NV3_POINT_POINT      = 0x400,
+    NV3_POINT_POINT32    = 0x480, /* X and Y */
+    NV3_POINT_CPOINT     = 0x500, /* colour and point */
+    NV3_POINT_CPOINT_END = 0x580,
+    /* Classes 09h and 0Ah: line and lin */
+    NV3_LINE_COLOR         = 0x304,
+    NV3_LINE_LINE          = 0x400, /* pairs of points */
+    NV3_LINE_LINE32        = 0x480, /* pairs of X and Y */
+    NV3_LINE_POLYLINE      = 0x500,
+    NV3_LINE_POLYLINE32    = 0x580,
+    NV3_LINE_CPOLYLINE     = 0x600, /* colour and point */
+    NV3_LINE_CPOLYLINE_END = 0x680,
+    /* Class 0Bh: triangle */
+    NV3_TRI_COLOR          = 0x304,
+    NV3_TRI_TRIANGLE       = 0x310, /* three points */
+    NV3_TRI_TRIANGLE_END   = 0x31c,
+    NV3_TRI_TRIANGLE32     = 0x320, /* three X and Y */
+    NV3_TRI_TRIANGLE32_END = 0x338,
+    NV3_TRI_TRIMESH        = 0x400,
+    NV3_TRI_TRIMESH32      = 0x480,
+    NV3_TRI_CTRIANGLE      = 0x500, /* colour and three points */
+    NV3_TRI_CTRIMESH       = 0x580, /* colour and point */
+    NV3_TRI_CTRIMESH_END   = 0x600,
+    /* Class 0Dh: memory to memory format; LINE_COUNT and FORMAT spelt apart from the registers they set */
+    NV3_M2MF_OFFSET_IN      = 0x30c,
+    NV3_M2MF_OFFSET_OUT     = 0x310,
+    NV3_M2MF_PITCH_IN       = 0x314,
+    NV3_M2MF_PITCH_OUT      = 0x318,
+    NV3_M2MF_LINE_LENGTH_IN = 0x31c,
+    NV3_M2MF_SET_LINE_COUNT = 0x320,
+    NV3_M2MF_SET_FORMAT     = 0x324,
+    NV3_M2MF_BUF_NOTIFY     = 0x328,
+    /* Class 0Eh: scaled image from memory */
+    NV3_SIFM_CLIP_POINT      = 0x308,
+    NV3_SIFM_CLIP_SIZE       = 0x30c,
+    NV3_SIFM_OUT_POINT       = 0x310,
+    NV3_SIFM_OUT_SIZE        = 0x314,
+    NV3_SIFM_DU_DX           = 0x318,
+    NV3_SIFM_DV_DY           = 0x31c,
+    NV3_SIFM_SIZE            = 0x400,
+    NV3_SIFM_FORMAT          = 0x404,
+    NV3_SIFM_OFFSET          = 0x408,
+    NV3_SIFM_POINT           = 0x40c, /* in YUV 4:2:0 the second plane's offset */
+    NV3_SIFM_OFFSET_YUV420_2 = 0x410, /* the third plane's */
+    NV3_SIFM_POINT_YUV420    = 0x414,
+    /* Class 10h: blit */
+    NV3_BLIT_POINT_IN  = 0x300,
+    NV3_BLIT_POINT_OUT = 0x304,
+    NV3_BLIT_SIZE      = 0x308,
+    /* Class 11h: image from CPU */
+    NV3_IFC_POINT     = 0x304,
+    NV3_IFC_COLOR     = 0x400,
+    NV3_IFC_COLOR_END = 0x2000,
+    /* Class 12h: bitmap */
+    NV3_BITMAP_COLOR0     = 0x308, /* held in BITMAP_COLOR_0 */
+    NV3_BITMAP_COLOR1     = 0x30c,
+    NV3_BITMAP_POINT      = 0x310,
+    NV3_BITMAP_BITMAP     = 0x400,
+    NV3_BITMAP_BITMAP_END = 0x480,
+    /* Class 14h: image to memory */
+    NV3_ITM_POINT  = 0x308,
+    NV3_ITM_SIZE   = 0x30c,
+    NV3_ITM_PITCH  = 0x310,
+    NV3_ITM_OFFSET = 0x314,
+    /* Class 15h: stretched image from CPU */
+    NV3_SIFC_SIZE_IN    = 0x304,
+    NV3_SIFC_DX_DU      = 0x308,
+    NV3_SIFC_DY_DV      = 0x30c,
+    NV3_SIFC_CLIP_POINT = 0x310,
+    NV3_SIFC_CLIP_SIZE  = 0x314,
+    NV3_SIFC_POINT12D4  = 0x318,
+    NV3_SIFC_COLOR      = 0x400,
+    NV3_SIFC_COLOR_END  = 0x2000,
+    /* Class 18h: Z point */
+    NV3_ZPOINT_CONFIG    = 0x304,
+    NV3_ZPOINT_ALPHA     = 0x308,
+    NV3_ZPOINT_POINT     = 0x7fc,
+    NV3_ZPOINT_COLOR     = 0x800, /* 256 pairs of colour and zeta */
+    NV3_ZPOINT_COLOR_END = 0x1000,
+    /* Class 1Ch: surface; on the TNT and later, classes 58h-5Bh with a DMA object */
+    NV3_SURFACE_DMA    = 0x184,
+    NV3_SURFACE_FORMAT = 0x300,
+    NV3_SURFACE_PITCH  = 0x308,
+    NV3_SURFACE_OFFSET = 0x30c
+};
+
+/* NV3_SURFACE_FORMAT's values */
+#define NV3_SURFACE_FORMAT_Y8                0x01010000u
+#define NV3_SURFACE_FORMAT_X1R5G5B5_Z1R5G5B5 0x01000000u
+#define NV3_SURFACE_FORMAT_Y16               0x01010001u
+#define NV3_SURFACE_FORMAT_X8R8G8B8_Z8R8G8B8 0x00000001u
+
+/* CTX_SWITCH operations, bits 28-24 */
+enum {
+    NV3_OP_SRCCOPY  = 0x17,
+    NV3_OP_BLEND_DS = 0x19,
+    NV3_OP_BLEND_SD = 0x1a
+};
+
 /* vid_nv3_pfifo.c: the caches, the error log in RAMRO and the channel contexts in RAMFC, the DMA pusher feeding
    CACHE1. CACHE1's pointers are Gray codes. */
 typedef struct {

@@ -57,8 +57,8 @@ nv_pramdac_video_pending(const nv_t *d)
 uint32_t
 nv_pramdac_read(nv_t *d, uint32_t addr, int completes)
 {
-    if (addr >= 0x680500 && addr < 0x680510)
-        return d->pll[(addr - 0x680500) / 4];
+    if (addr >= NV3_PRAMDAC_NVPLL_COEFF && addr < NV3_PRAMDAC_PLL_END)
+        return d->pll[(addr - NV3_PRAMDAC_NVPLL_COEFF) / 4];
     if (d->chip->pramdac_video_intr && addr == NV3_PRAMDAC_VIDEO_INTR)
         return d->pramdac_video_intr;
     if (d->chip->pramdac_video_intr && addr == NV3_PRAMDAC_VIDEO_INTR_ENABLE)
@@ -76,12 +76,12 @@ nv_pramdac_read(nv_t *d, uint32_t addr, int completes)
 void
 nv_pramdac_write(nv_t *d, uint32_t addr, uint32_t value)
 {
-    if (addr >= 0x680500 && addr < 0x680510) {
+    if (addr >= NV3_PRAMDAC_NVPLL_COEFF && addr < NV3_PRAMDAC_PLL_END) {
         // PTIMER counts the PLL of NVCLK, or of MCLK.
-        const uint32_t timer_pll = 0x680500 + (d->chip->ptimer_memory_clock ? 4 : 0);
+        const uint32_t timer_pll = NV3_PRAMDAC_NVPLL_COEFF + (d->chip->ptimer_memory_clock ? 4 : 0);
         if (addr == timer_pll)
             nv_ptimer_update(d);
-        d->pll[(addr - 0x680500) / 4] = value;
+        d->pll[(addr - NV3_PRAMDAC_NVPLL_COEFF) / 4] = value;
         if (addr == timer_pll)
             nv_ptimer_schedule(d);
         nv_vga_recalctimings(d);

@@ -30,7 +30,7 @@ nv4_graph_m2mf_transfer(nv_t *d, unsigned subchannel, uint32_t data)
     }
     if (!nv_m2mf_increments_valid(m2mf->format))
         return 1;
-    if (m2mf->format != 0x0101)
+    if (m2mf->format != (NV4_M2MF_FORMAT_INPUT_INC_1 | NV4_M2MF_FORMAT_OUTPUT_INC_1))
         return 0;
     const uint32_t instances = object[2];
     const nv_2d_copy_t copy = {
@@ -55,13 +55,13 @@ uint32_t
 nv_m2mf_register_read(nv_t *d, uint32_t addr, int completes)
 {
     const nv_m2mf_state_t *copy = &d->graph.m2mf;
-    if (addr < 0x1000)
+    if (addr < NV4_PGRAPH_DMA_START_0)
         return copy->pitch[0] | (copy->pitch[1] << 16);
     switch (addr) {
-        case 0x1000: return copy->offset[0];
-        case 0x1004: return copy->offset[1];
-        case 0x1008: return copy->width;
-        case 0x100c: return copy->rows | ((copy->format & 7) << 16) | ((copy->format & 0x700) << 12);
+        case NV4_PGRAPH_DMA_START_0: return copy->offset[0];
+        case NV4_PGRAPH_DMA_START_1: return copy->offset[1];
+        case NV4_PGRAPH_DMA_LENGTH: return copy->width;
+        case NV4_PGRAPH_DMA_MISC: return copy->rows | ((copy->format & 7) << 16) | ((copy->format & 0x700) << 12);
         default: return 0;
     }
 }
@@ -70,16 +70,16 @@ void
 nv_m2mf_register_write(nv_t *d, uint32_t addr, uint32_t value)
 {
     nv_m2mf_state_t *copy = &d->graph.m2mf;
-    if (addr < 0x1000) {
+    if (addr < NV4_PGRAPH_DMA_START_0) {
         copy->pitch[0] = value & 0xffff;
         copy->pitch[1] = value >> 16;
         return;
     }
     switch (addr) {
-        case 0x1000: copy->offset[0] = value; return;
-        case 0x1004: copy->offset[1] = value; return;
-        case 0x1008: copy->width = value & 0x3fffff; return;
-        case 0x100c:
+        case NV4_PGRAPH_DMA_START_0: copy->offset[0] = value; return;
+        case NV4_PGRAPH_DMA_START_1: copy->offset[1] = value; return;
+        case NV4_PGRAPH_DMA_LENGTH: copy->width = value & 0x3fffff; return;
+        case NV4_PGRAPH_DMA_MISC:
             copy->rows = value & 0xffff;
             copy->format = ((value >> 16) & 7) | ((value >> 12) & 0x700);
             return;
@@ -94,34 +94,34 @@ nv_m2mf_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
 {
     nv_m2mf_state_t *copy = &d->graph.m2mf;
     switch (method) {
-        case 0x184: nv_bind_dma(d, subchannel, NV_BIND_DMA_A_WORD, 2, data); return 1;
-        case 0x188:
+        case NV4_M2MF_DMA_BUFFER_IN: nv_bind_dma(d, subchannel, NV_BIND_DMA_A_WORD, 2, data); return 1;
+        case NV4_M2MF_DMA_BUFFER_OUT:
             nv_bind_dma(d, subchannel, NV_BIND_DMA_B, 3, data);
             if (!(nv_pgraph_object(d, subchannel)[2] & 0xffff))
                 nv_pgraph_state_error(d);
             return 1;
-        case 0x30c: copy->offset[0] = data; return 1;
-        case 0x310: copy->offset[1] = data; return 1;
+        case NV4_M2MF_OFFSET_IN: copy->offset[0] = data; return 1;
+        case NV4_M2MF_OFFSET_OUT: copy->offset[1] = data; return 1;
         // The pitches are signed: NVIDIA's Linux 71.86 reads OpenGL's back buffer bottom-up with PITCH_IN -1280.
         // envytools' MthdM2mfPitch makes a value past 7FFFh a data error; the model raises none for it.
-        case 0x314: copy->pitch[0] = data & 0xffff; return 1;
-        case 0x318: copy->pitch[1] = data & 0xffff; return 1;
-        case 0x31c:
+        case NV4_M2MF_PITCH_IN: copy->pitch[0] = data & 0xffff; return 1;
+        case NV4_M2MF_PITCH_OUT: copy->pitch[1] = data & 0xffff; return 1;
+        case NV4_M2MF_LINE_LENGTH_IN:
             if (data >= 0x400000)
                 nv_pgraph_data_error(d);
             copy->width = data & 0x3fffff;
             return 1;
-        case 0x320:
+        case NV4_M2MF_LINE_COUNT:
             if (data >= 0x800)
                 nv_pgraph_data_error(d);
             copy->rows = data & 0x7ff;
             return 1;
-        case 0x324:
+        case NV4_M2MF_FORMAT:
             if (!nv_m2mf_increments_valid(data) || (data & d->chip->graph_m2mf_format_reserved))
                 nv_pgraph_data_error(d);
             copy->format = data & 0x707;
             return 1;
-        case 0x328: return nv4_graph_m2mf_transfer(d, subchannel, data);
+        case NV4_M2MF_BUF_NOTIFY: return nv4_graph_m2mf_transfer(d, subchannel, data);
         default: return 0;
     }
 }
@@ -129,7 +129,7 @@ nv_m2mf_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
 /* A transfer copies through gfx3d, and its notifier store synchronizes and tells the guard: on a host GPU no method
    gives VRAM back. */
 const nv_class_t nv_m2mf_class = {
-    .id       = 0x39,
+    .id       = NV3_M2MF_CLASS,
     .rules    = NV_CLASS_NOTIFY_DMA,
     .gpu_safe = { 0, 0x1ffc },
     .method   = nv_m2mf_method

@@ -85,7 +85,7 @@ nv_pgraph_method_kind(const nv_t *d, unsigned id, const nv_class_t *cls, unsigne
         [NV_METHOD_PATCH]     = 0
     };
     if (cls->rules & NV_CLASS_ABSENT)
-        return method == 0x100 ? NV_METHOD_HARDWARE : NV_METHOD_ILLEGAL;
+        return method == NV4_GRAPH_NOP ? NV_METHOD_HARDWARE : NV_METHOD_ILLEGAL;
     if (!d->chip->graph_methods)
         return NV_METHOD_HARDWARE;
     const nv_method_list_t *list = &d->chip->graph_methods[nv_pgraph_class_id(d, id)];
@@ -227,7 +227,8 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
     }
 
     const unsigned method = entry & 0x1ffc;
-    const int complete_notify = (graph->notify & NV4_NOTIFY_ARMED) && method && method != 0x104 && method != 0x180;
+    const int complete_notify = (graph->notify & NV4_NOTIFY_ARMED) && method && method != NV3_GRAPH_NOTIFY &&
+                                method != NV4_GRAPH_DMA_NOTIFY;
     nv_notifier_t notifier;
     int handled;
     if (complete_notify) {
@@ -238,13 +239,15 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
             return 0;
         nv_dma_notifier_address(d, nv_pgraph_object(d, subchannel)[1] >> 16, 0, &notifier);
     }
-    const int notify_method = method == 0x104 || method == 0x100;
+    const int notify_method = method == NV3_GRAPH_NOTIFY || method == NV4_GRAPH_NOP;
     const unsigned class_id = nv_pgraph_object(d, subchannel)[0] & 0xff;
     const nv_class_t *cls = nv_pgraph_class(d, class_id);
     const int celsius = cls->rules & NV_CLASS_CELSIUS;
-    const int array_read = celsius && ((method >= 0xe00 && method < 0x1000) ||
-                         (method >= 0x1100 && method < 0x1200) || (method >= 0x1400 && method < 0x1600));
-    if (nv_gfx3d_active(d) && (method < 0x200 || !celsius || array_read)) {
+    const int array_read = celsius &&
+                           ((method >= NV10_3D_VTXBUF_ELEMENT_U16 && method < NV10_3D_VTXBUF_ELEMENT_U16_END) ||
+                            (method >= NV10_3D_VTXBUF_ELEMENT_U32 && method < NV10_3D_VTXBUF_ELEMENT_U32_END) ||
+                            (method >= NV10_3D_VTXBUF_BATCH && method < NV10_3D_VTXBUF_BATCH_END));
+    if (nv_gfx3d_active(d) && (method < NV4_GRAPH_CONTEXTS_END || !celsius || array_read)) {
         if (!complete_notify && !notify_method)
             nv_gfx3d_flush(d);
         const int bind = method == 0;
@@ -271,19 +274,19 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
         // PM_TRIGGER signals the performance counters, which PGRAPH's state does not include (envytools' MthdPmTrigger).
     } else if (kind == NV_METHOD_PATCH) {
         nv4_bind_patch(d, subchannel, data);
-    } else if (method == 0x104 && class_id) {
+    } else if (method == NV3_GRAPH_NOTIFY && class_id) {
         nv_pgraph_notify(d, subchannel, data);
-    } else if (method == 0x100 && class_id) {
+    } else if (method == NV4_GRAPH_NOP && class_id) {
         // Nop has no work. It still completes an armed notifier.
-    } else if ((cls->flip_base && method >= 0x120 && method <= 0x130) ||
-               ((cls->rules & NV_CLASS_FLIP_HEAD) && method == 0x134)) {
+    } else if ((cls->flip_base && method >= NV15_GRAPH_FLIP_SET_READ && method <= NV15_GRAPH_FLIP_WAIT) ||
+               ((cls->rules & NV_CLASS_FLIP_HEAD) && method == NV15_GRAPH_FLIP_CRTC_INCR_READ)) {
         if (!nv_surface_flip_method(d, cls->flip_base, method, data))
             return 0;
-    } else if (method == 0x180 && (cls->rules & NV_CLASS_NOTIFY_DMA)) {
+    } else if (method == NV4_GRAPH_DMA_NOTIFY && (cls->rules & NV_CLASS_NOTIFY_DMA)) {
         nv_bind_dma(d, subchannel, NV_BIND_NOTIFIER, 3, data);
-    } else if (method == 0x184 && (cls->rules & NV_CLASS_DMA_A)) {
+    } else if (method == NV4_GRAPH_DMA_A && (cls->rules & NV_CLASS_DMA_A)) {
         nv_bind_dma(d, subchannel, NV_BIND_DMA_A, 2, data);
-    } else if ((cls->rules & NV_CLASS_WAIT_IDLE) && method == 0x108) {
+    } else if ((cls->rules & NV_CLASS_WAIT_IDLE) && method == NV10_GRAPH_WAIT_FOR_IDLE) {
         // WAIT_FOR_IDLE takes any value (envytools' MthdSync).
         if (timer_is_enabled(&d->graph_event))
             return 0;
@@ -352,7 +355,7 @@ int
 nv10_pgraph_inline_vertex(nv_t *d, uint32_t entry)
 {
     const unsigned subchannel = (entry >> 13) & 7;
-    return (entry & 0x1ffc) >= 0x1800 &&
+    return (entry & 0x1ffc) >= NV10_3D_VTXBUF_DATA &&
            (nv_pgraph_class(d, nv_pgraph_object(d, subchannel)[0] & 0xff)->rules & NV_CLASS_CELSIUS);
 }
 
@@ -542,7 +545,7 @@ nv4_graph_context_register(nv_t *d, uint32_t addr, uint32_t *mask)
             *mask = 0xffff;
         return &graph->current[field];
     }
-    if (addr >= cache && addr < 0x200) {
+    if (addr >= cache && addr < NV4_PGRAPH_CTX_CACHE_END) {
         const unsigned field = (addr - cache) >> 5;
         if (field == 3)
             *mask = 0xffff;
@@ -571,22 +574,22 @@ nv_pgraph_read(nv_t *d, uint32_t addr, int completes)
     if (addr == d->chip->graph_status + 8)
         return graph->notify;
     switch (addr) {
-        case 0x080:
-        case 0x084:
-        case 0x088:
-        case 0x08c:
-        case 0x090: return graph->debug[(addr - 0x080) >> 2];
-        case 0x100: return graph->intr;
-        case 0x104: return graph->status;
-        case 0x108: return graph->source;
-        case 0x140: return graph->intr_enable;
-        case 0x508: return graph->vertex_valid;
-        case 0x700: return d->chip->graph_busy && timer_is_enabled(&d->graph_event) ? NV10_PGRAPH_BUSY : 0;
-        case 0x704: return graph->trap_addr;
-        case 0x708: return graph->trap_data;
-        case 0x720: return graph->access;
-        case 0x764: return stage ? graph->fifo_stage_method : 0;
-        case 0x768: return stage ? graph->fifo_stage_data : 0;
+        case NV3_DEBUG_0:
+        case NV3_DEBUG_1:
+        case NV3_DEBUG_2:
+        case NV3_DEBUG_3:
+        case NV10_PGRAPH_DEBUG_4: return graph->debug[(addr - NV3_DEBUG_0) >> 2];
+        case NV3_INTR: return graph->intr;
+        case NV4_PGRAPH_NSTATUS: return graph->status;
+        case NV4_PGRAPH_NSOURCE: return graph->source;
+        case NV3_INTR_ENABLE: return graph->intr_enable;
+        case NV3_VALID: return graph->vertex_valid;
+        case NV4_PGRAPH_STATUS: return d->chip->graph_busy && timer_is_enabled(&d->graph_event) ? NV10_PGRAPH_BUSY : 0;
+        case NV4_PGRAPH_TRAPPED_ADDR: return graph->trap_addr;
+        case NV4_PGRAPH_TRAPPED_DATA: return graph->trap_data;
+        case NV4_PGRAPH_FIFO_ACCESS: return graph->access;
+        case NV10_PGRAPH_FFINTFC_ST2: return stage ? graph->fifo_stage_method : 0;
+        case NV10_PGRAPH_FFINTFC_ST2_DL: return stage ? graph->fifo_stage_data : 0;
         default: return 0;
     }
 }
@@ -637,14 +640,14 @@ nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
         return;
     }
     switch (addr) {
-        case 0x080:
-        case 0x084:
-        case 0x088:
-        case 0x08c:
-        case 0x090:
-            nv_pgraph_write_debug(d, (addr - 0x080) >> 2, value);
+        case NV3_DEBUG_0:
+        case NV3_DEBUG_1:
+        case NV3_DEBUG_2:
+        case NV3_DEBUG_3:
+        case NV10_PGRAPH_DEBUG_4:
+            nv_pgraph_write_debug(d, (addr - NV3_DEBUG_0) >> 2, value);
             return;
-        case 0x100:
+        case NV3_INTR:
             graph->intr &= ~value;
             /* Acknowledging NOTIFY or the error bit (bit 20 on the NV10 family) clears the reason, so the next error
                does not add to it. Not settled by hardware tests: envytools leaves NSOURCE alone. */
@@ -653,19 +656,19 @@ nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
                 graph->source = 0;
             }
             break;
-        case 0x140: graph->intr_enable = value & chip->graph_intr_mask; break;
-        case 0x508: graph->vertex_valid = value & 0xf07fffff; return;
-        case 0x71c:
+        case NV3_INTR_ENABLE: graph->intr_enable = value & chip->graph_intr_mask; break;
+        case NV3_VALID: graph->vertex_valid = value & 0xf07fffff; return;
+        case NV15_PGRAPH_FLIP_INCREMENT:
             if (!chip->graph_flip || !(value & 3))
                 return;
             nv_surface_flip_increment(d, value);
             break;
-        case 0x720: graph->access = value & 1; break;
-        case 0x764:
+        case NV4_PGRAPH_FIFO_ACCESS: graph->access = value & 1; break;
+        case NV10_PGRAPH_FFINTFC_ST2:
             if (chip->graph_fifo_stage)
                 graph->fifo_stage_method = value & 0x3ff71ffc;
             return;
-        case 0x768:
+        case NV10_PGRAPH_FFINTFC_ST2_DL:
             if (chip->graph_fifo_stage)
                 graph->fifo_stage_data = value;
             return;

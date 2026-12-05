@@ -46,7 +46,7 @@ nv10_tfc_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
     nv_tfc_state_t *tfc = &d->graph.tfc;
     nv_2d_cursor_t *cursor = nv_image_cursor(d);
     // The class's state cannot change while it holds packets: anything else settles them first.
-    if (method >= 0x400 && tfc->held_packets) {
+    if (method >= NV10_TFC_COLOR && tfc->held_packets) {
         if (!(method & 4)) {
             tfc->low = data;
             return 1;
@@ -54,19 +54,19 @@ nv10_tfc_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
         return nv10_tfc_hold(d, tfc->low | ((uint64_t) data << 32));
     }
     switch (method) {
-        case 0x304:
+        case NV10_TFC_POINT:
             cursor->point = data;
             return 1;
-        case 0x308:
+        case NV10_TFC_SIZE:
             cursor->in_size = data;
             cursor->column = cursor->row = 0;
             return 1;
-        case 0x30c:
-        case 0x310:
-            tfc->clip[(method - 0x30c) >> 2] = data;
+        case NV10_TFC_CLIP_HORIZONTAL:
+        case NV10_TFC_CLIP_VERTICAL:
+            tfc->clip[(method - NV10_TFC_CLIP_HORIZONTAL) >> 2] = data;
             return 1;
         default:
-            if (method < 0x400)
+            if (method < NV10_TFC_COLOR)
                 return 0;
             break;
     }
@@ -78,9 +78,10 @@ nv10_tfc_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
     // Texels are stored as given: COLOR_FORMAT R5G6B5, A1R5G5B5, X1R5G5B5 (codes Ah, 6, 7) carry 16 bits, A8R8G8B8 and
     // X8R8G8B8 (Dh, Eh) 32, into a surface of Y8, a 16-bit format (2, 3, 5, 6) or a 32-bit one (7, 9-Dh).
     static const uint8_t surface_bytes[16] = { 0, 1, 2, 2, 0, 2, 2, 4, 0, 4, 4, 4, 4, 4, 0, 0 };
-    const unsigned source_bytes = (format == 0xa || format == 6 || format == 7) ? 2
-                                  : (format == 0xd || format == 0xe)            ? 4
-                                                                                : 0;
+    const unsigned source_bytes =
+        (format == NV_COLOR_R5G6B5 || format == NV_COLOR_A1R5G5B5 || format == NV_COLOR_X1R5G5B5) ? 2
+        : (format == NV_COLOR_A8R8G8B8 || format == NV_COLOR_X8R8G8B8)                            ? 4
+                                                                                                    : 0;
     const unsigned dest_bytes = surface_bytes[surface_format];
     const unsigned validity = swizzled ? 0x20 : 0x101;
     if (!nv_ctx_can_draw(d, context_a, 0x02000000, validity, format))
@@ -121,7 +122,7 @@ nv10_tfc_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
 
 /* Texels draw only through gfx3d: on a host GPU no method gives VRAM back. */
 const nv_class_t nv10_tfc_class = {
-    .id                = 0x7b,
+    .id                = NV10_TEXUPLOAD_CLASS,
     .format            = NV_FORMAT_UPLOAD,
     .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_WAIT_IDLE | NV_CLASS_SWIZZLED,
     .gpu_safe          = { 0, 0x1ffc },

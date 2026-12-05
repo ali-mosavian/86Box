@@ -86,6 +86,9 @@
 #define NV10_PCI_PM_CAP 0x60u
 #define NV10_PCI_PM_CONTROL 0x64u
 #define NV3_PRAMDAC_VIDEO_INTR 0x680100u
+#define NV3_PRAMDAC_NVPLL_COEFF 0x680500u /* NVPLL, MPLL, VPLL, then PLL_COEFF_SELECT */
+#define NV3_PRAMDAC_PLL_END 0x680510u
+#define NV3_PEXTDEV_BOOT_0 0x101000u /* the boot straps */
 #define NV3_PRAMDAC_VIDEO_INTR_ENABLE 0x680140u
 #define NV10_PRAMDAC_GENERAL 0x680600u
 #define NV10_PRAMDAC_PALETTE 0x00000010u
@@ -133,5 +136,161 @@
 #define NV10_PVIDEO_FORMAT_YUYV 0x10000u
 #define NV10_PVIDEO_FORMAT_KEY 0x100000u
 #define NV10_PVIDEO_FORMAT_BT709 0x1000000u
+
+/* PMC registers, BAR0 offsets */
+#define NV3_PMC_BOOT_0 0x0u
+#define NV3_PMC_INTR 0x100u
+#define NV3_PMC_INTR_ENABLE 0x140u
+#define NV3_PMC_INTR_LINE 0x160u
+#define NV3_PMC_ENABLE 0x200u
+
+/* PTIMER registers, BAR0 offsets */
+#define NV3_PTIMER_INTR 0x9100u
+#define NV3_PTIMER_INTR_ENABLE 0x9140u
+#define NV3_PTIMER_CLOCK_DIV 0x9200u
+#define NV3_PTIMER_CLOCK_MUL 0x9210u
+#define NV3_PTIMER_TIME_LOW 0x9400u
+#define NV3_PTIMER_TIME_HIGH 0x9410u
+#define NV3_PTIMER_ALARM 0x9420u
+
+/* PFB registers, BAR0 offsets */
+#define NV3_PFB_BOOT_0 0x100000u
+#define NV3_PFB_CONFIG_0 0x100200u
+#define NV3_PFB_CONFIG_1 0x100204u
+#define NV10_PFB_CSTATUS 0x10020cu /* the VRAM size in bytes */
+
+/* PCRTC registers, BAR0 offsets */
+#define NV4_PCRTC_INTR 0x600100u
+#define NV4_PCRTC_INTR_ENABLE 0x600140u
+#define NV4_PCRTC_START 0x600800u
+#define NV4_PCRTC_CONFIG 0x600804u
+#define NV4_PCRTC_RASTER 0x600808u
+
+/* PFIFO registers, BAR0 offsets */
+#define NV4_PFIFO_DELAY 0x2040u
+#define NV4_PFIFO_DMA_TIMESLICE 0x2044u
+#define NV4_PFIFO_PIO_TIMESLICE 0x2048u
+#define NV4_PFIFO_TIMESLICE 0x204cu
+#define NV4_PFIFO_DEBUG_0 0x2080u
+#define NV4_PFIFO_INTR 0x2100u
+#define NV4_PFIFO_INTR_ENABLE 0x2140u
+#define NV4_PFIFO_RAMHT 0x2210u
+#define NV4_PFIFO_RAMFC 0x2214u
+#define NV4_PFIFO_RAMRO 0x2218u
+#define NV4_PFIFO_RUNOUT_STATUS 0x2400u
+#define NV4_PFIFO_CACHES 0x2500u
+#define NV4_PFIFO_CHANNEL_MODE 0x2504u
+#define NV4_PFIFO_CHANNEL_DMA_PENDING 0x2508u
+#define NV4_PFIFO_CACHE1_PUSH0 0x3200u
+#define NV4_PFIFO_CACHE1_PUSH1 0x3204u
+#define NV4_PFIFO_CACHE1_PUT 0x3210u
+#define NV4_PFIFO_CACHE1_STATUS 0x3214u
+#define NV4_PFIFO_CACHE1_DMA_PUSH 0x3220u
+#define NV4_PFIFO_CACHE1_DMA_FETCH 0x3224u
+#define NV4_PFIFO_CACHE1_DMA_STATE 0x3228u
+#define NV4_PFIFO_CACHE1_DMA_INSTANCE 0x322cu
+#define NV4_PFIFO_CACHE1_DMA_CTL 0x3230u
+#define NV4_PFIFO_CACHE1_DMA_LIMIT 0x3234u
+#define NV4_PFIFO_CACHE1_DMA_TLB_PTE 0x323cu
+#define NV4_PFIFO_CACHE1_DMA_PUT 0x3240u
+#define NV4_PFIFO_CACHE1_DMA_GET 0x3244u
+#define NV10_PFIFO_CACHE1_REF 0x3248u
+#define NV4_PFIFO_CACHE1_PULL0 0x3250u
+#define NV4_PFIFO_CACHE1_PULL1 0x3254u
+#define NV4_PFIFO_CACHE1_HASH 0x3258u
+#define NV4_PFIFO_CACHE1_GET 0x3270u
+#define NV4_PFIFO_CACHE1_ENGINE 0x3280u
+
+/* FIFO user registers, from each subchannel's window in a channel's page */
+#define NV4_PFIFO_USER_FREE 0x10u
+#define NV4_PFIFO_USER_DMA_PUT 0x40u
+#define NV4_PFIFO_USER_DMA_GET 0x44u
+#define NV10_PFIFO_USER_REF 0x48u
+
+/* Pushbuffer commands, under their masks */
+#define NV4_PFIFO_CMD_JUMP 0x20000000u
+#define NV10_PFIFO_CMD_NON_INCREASING 0x40000000u
+
+/* PGRAPH registers, from 400000h. vid_nv3.h names those NV3 has at the same place (NV3_DEBUG_0, NV3_INTR, ...). */
+#define NV10_PGRAPH_DEBUG_4 0x090u
+#define NV4_PGRAPH_NSTATUS 0x104u
+#define NV4_PGRAPH_NSOURCE 0x108u
+#define NV4_PGRAPH_CTX_CACHE_END 0x200u /* the end of the CTX_CACHE arrays */
+#define NV4_PGRAPH_STATUS 0x700u
+#define NV4_PGRAPH_TRAPPED_ADDR 0x704u
+#define NV4_PGRAPH_TRAPPED_DATA 0x708u
+#define NV15_PGRAPH_FLIP_INCREMENT 0x71cu /* advances the flip read indices; no public name */
+#define NV4_PGRAPH_FIFO_ACCESS 0x720u
+#define NV10_PGRAPH_FFINTFC_ST2 0x764u    /* the staged method */
+#define NV10_PGRAPH_FFINTFC_ST2_DL 0x768u /* its data */
+
+/* Methods of every object, and those PFIFO takes itself */
+#define NV10_SUBCHAN_REF_CNT 0x50u   /* PFIFO sets the channel's REF */
+#define NV4_PFIFO_METHODS_END 0x100u /* methods below it are PFIFO's: the bind at 0 and REF_CNT */
+#define NV4_GRAPH_NOP 0x100u
+#define NV3_GRAPH_NOTIFY 0x104u
+#define NV10_GRAPH_WAIT_FOR_IDLE 0x108u
+#define NV15_GRAPH_FLIP_SET_READ 0x120u /* the first of the flip methods */
+#define NV15_GRAPH_FLIP_SET_WRITE 0x124u
+#define NV15_GRAPH_FLIP_MAX 0x128u
+#define NV15_GRAPH_FLIP_INCR_WRITE 0x12cu
+#define NV15_GRAPH_FLIP_WAIT 0x130u     /* the last of those a class's flip_base takes */
+#define NV15_GRAPH_FLIP_CRTC_INCR_READ 0x134u
+#define NV4_GRAPH_CONTEXTS 0x180u /* 180h-1FCh bind objects by handle; PFIFO looks them up in RAMHT */
+#define NV4_GRAPH_CONTEXTS_END 0x200u
+#define NV4_GRAPH_DMA_NOTIFY 0x180u
+#define NV4_GRAPH_DMA_A 0x184u
+#define NV4_GRAPH_DMA_B 0x188u
+
+/* Celsius methods that read vertex arrays or carry inline vertices */
+#define NV10_3D_VTXBUF_ELEMENT_U16 0xe00u
+#define NV10_3D_VTXBUF_ELEMENT_U16_END 0x1000u
+#define NV10_3D_VTXBUF_ELEMENT_U32 0x1100u
+#define NV10_3D_VTXBUF_ELEMENT_U32_END 0x1200u
+#define NV10_3D_VTXBUF_BATCH 0x1400u
+#define NV10_3D_VTXBUF_BATCH_END 0x1600u
+#define NV10_3D_VTXBUF_DATA 0x1800u /* inline vertex words, to the end of the subchannel */
+
+/* PGRAPH's context object and surface registers, from 400000h. The clip object's vertex is VTX_X[13] and VTX_Y[13]
+   (vid_nv3.h's NV3_VTX_X and NV3_VTX_Y), its rectangle NV3_UCLIP_*. */
+#define NV4_PGRAPH_BITMAP_MONO_COLOR0   0x600u
+#define NV4_PGRAPH_ROP                  0x604u
+#define NV4_PGRAPH_BETA1                0x608u
+#define NV4_PGRAPH_BETA4                0x60cu
+#define NV4_PGRAPH_SURF_OFFSET          0x640u /* six */
+#define NV4_PGRAPH_SURF_BASE            0x658u /* six */
+#define NV4_PGRAPH_SURF_PITCH           0x670u /* five */
+#define NV4_PGRAPH_SURF_LIMIT           0x684u /* six */
+#define NV4_PGRAPH_SURF_SWIZZLE0        0x69cu
+#define NV4_PGRAPH_SURF_SWIZZLE1        0x6a0u
+#define NV4_PGRAPH_SURF_FORMAT          0x724u
+#define NV4_PGRAPH_PATTERN_MONO_COLOR0  0x800u
+#define NV4_PGRAPH_PATTERN_MONO_COLOR1  0x804u
+#define NV4_PGRAPH_PATTERN_MONO_BITMAP0 0x808u
+#define NV4_PGRAPH_PATTERN_MONO_BITMAP1 0x80cu
+#define NV4_PGRAPH_PATTERN_CONFIG       0x810u
+#define NV4_PGRAPH_CHROMA               0x814u
+#define NV4_PGRAPH_CTX_FORMAT           0x830u
+#define NV4_PGRAPH_PATTERN_COLOR        0x900u /* 64 */
+#define NV4_PGRAPH_PATTERN_COLOR_END    0xa00u
+
+/* PGRAPH's M2MF DMA registers, offsets in PGRAPH: what class 39h's methods and GDI's fonts load. */
+#define NV4_PGRAPH_DMA_START_0 0x1000u /* input offset */
+#define NV4_PGRAPH_DMA_START_1 0x1004u /* output offset */
+#define NV4_PGRAPH_DMA_LENGTH  0x1008u /* line length */
+#define NV4_PGRAPH_DMA_MISC    0x100cu /* line count, input and output formats */
+
+/* SURFACE_FORMAT color codes (envytools' NV4_PGRAPH_SURF_FORMAT), named after the surface formats that set them */
+#define NV4_PGRAPH_SURF_FORMAT_Y8                    1u
+#define NV4_PGRAPH_SURF_FORMAT_X1R5G5B5_Z1R5G5B5     2u
+#define NV4_PGRAPH_SURF_FORMAT_X1R5G5B5_X1R5G5B5     3u
+#define NV4_PGRAPH_SURF_FORMAT_R5G6B5                5u
+#define NV4_PGRAPH_SURF_FORMAT_Y16                   6u
+#define NV4_PGRAPH_SURF_FORMAT_X8R8G8B8_Z8R8G8B8     7u
+#define NV4_PGRAPH_SURF_FORMAT_X1A7R8G8B8_Z1A7R8G8B8 9u
+#define NV4_PGRAPH_SURF_FORMAT_X1A7R8G8B8_X1A7R8G8B8 0xau
+#define NV4_PGRAPH_SURF_FORMAT_X8R8G8B8_X8R8G8B8     0xbu
+#define NV4_PGRAPH_SURF_FORMAT_A8R8G8B8              0xcu
+#define NV4_PGRAPH_SURF_FORMAT_Y32                   0xdu
 
 #endif

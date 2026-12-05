@@ -42,9 +42,12 @@ const nv_register_block_t *const nv10_bar0[] = {
 /* The classes the GeForce 256 has (envytools' hardware test of invalid classes, nv04_pgraph.cc test_invalid_class);
    the GeForce2 GTS adds 96h, 9Eh and 9Fh. */
 #define NV10_HW_CLASSES \
-    NV4_HW_CLASSES, 0x56, 0x62, 0x63, 0x67, 0x79, 0x7b, 0x82, 0x85, 0x87, 0x88, 0x89, 0x8a, 0x93, 0x94, 0x95
+    NV4_HW_CLASSES, NV10_3D_CLASS, NV10_SURFACE_2D_CLASS, NV5_SIFM_CLASS, NV5_SIFM_ALT_CLASS,                         \
+    NV10_TEXUPLOAD_ALT_CLASS, NV10_TEXUPLOAD_CLASS, NV10_SURFACE_2D_ALT_CLASS, NV10_3D_ALT_CLASS,                     \
+    NV10_SIFM_ALT_CLASS, NV10_DVD_SUBPICTURE_CLASS, NV10_SIFM_CLASS, NV10_IFC_CLASS, NV10_SURFACE_3D_CLASS,           \
+    NV10_TEXTURED_TRIANGLE_CLASS, NV10_MULTITEX_TRIANGLE_CLASS
 const uint8_t nv10_hw_classes[] = { NV10_HW_CLASSES, 0 };
-const uint8_t nv15_hw_classes[] = { NV10_HW_CLASSES, 0x96, 0x9e, 0x9f, 0 };
+const uint8_t nv15_hw_classes[] = { NV10_HW_CLASSES, NV15_3D_CLASS, NV15_SURFACE_SWZ_CLASS, NV15_BLIT_CLASS, 0 };
 
 /* NV10 classes. */
 static const nv_class_t *const nv10_classes[] = {

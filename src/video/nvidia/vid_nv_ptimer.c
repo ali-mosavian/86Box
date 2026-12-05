@@ -93,21 +93,21 @@ uint32_t
 nv_ptimer_read(nv_t *d, uint32_t addr, int completes)
 {
     switch (addr) {
-        case 0x9100:
+        case NV3_PTIMER_INTR:
             // A timer that wakes only for an enabled interrupt sees a passed alarm when read.
             if (d->chip->ptimer_wake_on_enable)
                 nv_ptimer_update(d);
             return d->ptimer_intr;
-        case 0x9140: return d->ptimer_intr_enable;
-        case 0x9200: return d->ptimer_div;
-        case 0x9210: return d->ptimer_mul;
-        case 0x9400:
+        case NV3_PTIMER_INTR_ENABLE: return d->ptimer_intr_enable;
+        case NV3_PTIMER_CLOCK_DIV: return d->ptimer_div;
+        case NV3_PTIMER_CLOCK_MUL: return d->ptimer_mul;
+        case NV3_PTIMER_TIME_LOW:
             nv_ptimer_update(d);
             return (uint32_t) (d->ptimer_ticks << 5);
-        case 0x9410:
+        case NV3_PTIMER_TIME_HIGH:
             nv_ptimer_update(d);
             return (uint32_t) (d->ptimer_ticks >> 27);
-        case 0x9420: return d->ptimer_alarm;
+        case NV3_PTIMER_ALARM: return d->ptimer_alarm;
         default: return 0;
     }
 }
@@ -116,13 +116,13 @@ void
 nv_ptimer_write(nv_t *d, uint32_t addr, uint32_t value)
 {
     switch (addr) {
-        case 0x9100:
+        case NV3_PTIMER_INTR:
             nv_ptimer_update(d);
             d->ptimer_intr &= ~value;
             nv_ptimer_schedule(d);
             nv_pmc_update_irq(d);
             break;
-        case 0x9140:
+        case NV3_PTIMER_INTR_ENABLE:
             if (d->chip->ptimer_wake_on_enable)
                 nv_ptimer_update(d);
             d->ptimer_intr_enable = value & 1;
@@ -130,27 +130,27 @@ nv_ptimer_write(nv_t *d, uint32_t addr, uint32_t value)
                 nv_ptimer_schedule(d);
             nv_pmc_update_irq(d);
             break;
-        case 0x9200:
+        case NV3_PTIMER_CLOCK_DIV:
             nv_ptimer_update(d);
             d->ptimer_div = value & 0xffff;
             nv_ptimer_schedule(d);
             break;
-        case 0x9210:
+        case NV3_PTIMER_CLOCK_MUL:
             nv_ptimer_update(d);
             d->ptimer_mul = value & 0xffff;
             nv_ptimer_schedule(d);
             break;
-        case 0x9400:
+        case NV3_PTIMER_TIME_LOW:
             nv_ptimer_update(d);
             d->ptimer_ticks = (d->ptimer_ticks & ~(uint64_t) NV4_PTIMER_LOW_MASK) | (value >> 5);
             nv_ptimer_schedule(d);
             break;
-        case 0x9410:
+        case NV3_PTIMER_TIME_HIGH:
             nv_ptimer_update(d);
             d->ptimer_ticks = (d->ptimer_ticks & NV4_PTIMER_LOW_MASK) | (((uint64_t) value << 27) & NV4_PTIMER_MASK);
             nv_ptimer_schedule(d);
             break;
-        case 0x9420:
+        case NV3_PTIMER_ALARM:
             nv_ptimer_update(d);
             d->ptimer_alarm = value & ~31u;
             nv_ptimer_schedule(d);

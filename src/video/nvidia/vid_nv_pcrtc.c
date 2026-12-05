@@ -51,11 +51,11 @@ uint32_t
 nv_pcrtc_read(nv_t *d, uint32_t addr, int completes)
 {
     switch (addr) {
-        case 0x600100: return d->pcrtc_intr;
-        case 0x600140: return d->pcrtc_intr_enable;
-        case 0x600800: return d->pcrtc_start;
-        case 0x600804: return d->pcrtc_config;
-        case 0x600808: {
+        case NV4_PCRTC_INTR: return d->pcrtc_intr;
+        case NV4_PCRTC_INTR_ENABLE: return d->pcrtc_intr_enable;
+        case NV4_PCRTC_START: return d->pcrtc_start;
+        case NV4_PCRTC_CONFIG: return d->pcrtc_config;
+        case NV4_PCRTC_RASTER: {
             const int line = d->svga.vc;
             const int blank = line >= d->svga.vblankstart && line < d->svga.vblankend;
             return (line & 0x7ff) | (blank ? 0x10000 : 0);
@@ -68,21 +68,21 @@ void
 nv_pcrtc_write(nv_t *d, uint32_t addr, uint32_t value)
 {
     switch (addr) {
-        case 0x600100:
+        case NV4_PCRTC_INTR:
             d->pcrtc_intr &= ~value;
             nv_pmc_update_irq(d);
             break;
-        case 0x600140:
+        case NV4_PCRTC_INTR_ENABLE:
             d->pcrtc_intr_enable = value & 1;
             nv_pmc_update_irq(d);
             break;
-        case 0x600800:
+        case NV4_PCRTC_START:
             d->pcrtc_start = value & d->svga.vram_mask & ~3u;
             if (nv_pcrtc_selects_start(d))
                 nv_pcrtc_scanout_latch(d);
             nv_trace_checkpoint(d->inputs);
             break;
-        case 0x600804:
+        case NV4_PCRTC_CONFIG:
             // Celsius moves the HSYNC start-address selection from bit 2 to bit 1.
             d->pcrtc_config = value & d->chip->pcrtc_config_mask;
             nv_pcrtc_scanout_latch(d);

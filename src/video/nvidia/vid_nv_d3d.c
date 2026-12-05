@@ -20,9 +20,9 @@ static const gfx3d_memory_t nv_d3d_zero_texture = { nv_d3d_zero_texel, sizeof(nv
 static int
 nv_d3d_bind(nv_t *d, const nv_class_t *cls, unsigned subchannel, unsigned method, uint32_t instance)
 {
-    if (method == 0x184 || method == 0x188)
-        nv_bind_dma_aligned(d, subchannel, method == 0x184 ? NV_BIND_DMA_A : NV_BIND_DMA_B, 2, instance);
-    else if (method == 0x18c)
+    if (method == NV4_GRAPH_DMA_A || method == NV4_GRAPH_DMA_B)
+        nv_bind_dma_aligned(d, subchannel, method == NV4_GRAPH_DMA_A ? NV_BIND_DMA_A : NV_BIND_DMA_B, 2, instance);
+    else if (method == NV4_TTRI_SURFACES)
         nv_bind_surface_3d(d, subchannel, cls->id >= 0x80, instance);
     else
         return 0;
@@ -205,14 +205,14 @@ nv_d3d_translate(const nv4_triangle_state_t *state, uint32_t color_format, unsig
     gfx3d_state_t *st = &draw->state;
     gfx3d_state_reset(st);
     switch (color_format) {
-        case 2:
-        case 3: st->color_format = GFX3D_FMT_XRGB1555; break;
-        case 5: st->color_format = GFX3D_FMT_RGB565; break;
-        case 7:
-        case 0xb: st->color_format = GFX3D_FMT_XRGB8888; break;
-        case 0xc: st->color_format = GFX3D_FMT_ARGB8888; break;
-        case 9:
-        case 0xa: return -1;
+        case NV4_PGRAPH_SURF_FORMAT_X1R5G5B5_Z1R5G5B5:
+        case NV4_PGRAPH_SURF_FORMAT_X1R5G5B5_X1R5G5B5: st->color_format = GFX3D_FMT_XRGB1555; break;
+        case NV4_PGRAPH_SURF_FORMAT_R5G6B5: st->color_format = GFX3D_FMT_RGB565; break;
+        case NV4_PGRAPH_SURF_FORMAT_X8R8G8B8_Z8R8G8B8:
+        case NV4_PGRAPH_SURF_FORMAT_X8R8G8B8_X8R8G8B8: st->color_format = GFX3D_FMT_XRGB8888; break;
+        case NV4_PGRAPH_SURF_FORMAT_A8R8G8B8: st->color_format = GFX3D_FMT_ARGB8888; break;
+        case NV4_PGRAPH_SURF_FORMAT_X1A7R8G8B8_Z1A7R8G8B8:
+        case NV4_PGRAPH_SURF_FORMAT_X1A7R8G8B8_X1A7R8G8B8: return -1;
         default: return 0;
     }
     st->alpha_ref = state->control & 255;
@@ -427,38 +427,38 @@ nv_d3d5_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
     nv4_triangle_state_t *state = &d->graph.d3d.channel[channel];
     if (nv_d3d_bind(d, cls, subchannel, method, data))
         return 1;
-    if (method >= 0x300 && method < 0x400)
+    if (method >= NV4_D3D_STATE && method < NV4_TTRI_TLVERTEX)
         d->graph.d3d.draw[channel].current = 0;
     switch (method) {
-        case 0x300: state->key = data; return 1;
-        case 0x304:
+        case NV4_TTRI_COLORKEY: state->key = data; return 1;
+        case NV4_TTRI_OFFSET:
             nv_d3d_check(d, !(data & 0xff));
             state->texture[0].offset = data;
             return 1;
-        case 0x308:
+        case NV4_TTRI_FORMAT:
             nv_d3d_check(d, nv_d3d_format_valid(data, 1));
             state->texture[0].format = data;
             return 1;
-        case 0x30c:
+        case NV4_TTRI_FILTER:
             nv_d3d_check(d, nv_d3d_filter_valid(data));
             state->texture[0].filter = data;
             return 1;
-        case 0x310:
+        case NV4_TTRI_BLEND:
             nv_d3d_check(d, nv_d3d_blend_valid(data, 1));
             state->blend = data;
             return 1;
-        case 0x314:
+        case NV4_TTRI_CONTROL:
             nv_d3d_check(d, nv_d3d_control_valid(data, 1));
             state->control = data;
             return 1;
-        case 0x318: state->fog = data; return 1;
+        case NV4_TTRI_FOGCOLOR: state->fog = data; return 1;
         default: break;
     }
-    if (method >= 0x400 && method < 0x600) {
-        state->vertex[(method - 0x400) >> 5][(method >> 2) & 7] = data;
+    if (method >= NV4_TTRI_TLVERTEX && method < NV4_TTRI_DRAWPRIMITIVE) {
+        state->vertex[(method - NV4_TTRI_TLVERTEX) >> 5][(method >> 2) & 7] = data;
         return 1;
     }
-    if (method >= 0x600 && method < 0x700)
+    if (method >= NV4_TTRI_DRAWPRIMITIVE && method < NV4_TTRI_DRAWPRIMITIVE_END)
         return nv4_graph_draw_triangles(d, channel, subchannel, 0, data);
     return 0;
 }
@@ -470,60 +470,61 @@ nv_d3d6_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
     nv4_triangle_state_t *state = &d->graph.d3d.channel[channel];
     if (nv_d3d_bind(d, cls, subchannel, method, data))
         return 1;
-    if (method >= 0x300 && method < 0x400)
+    if (method >= NV4_D3D_STATE && method < NV4_MTRI_TLMTVERTEX)
         d->graph.d3d.draw[channel].current = 0;
     switch (method) {
-        case 0x308:
-        case 0x30c:
+        case NV4_MTRI_OFFSET0:
+        case NV4_MTRI_OFFSET1:
             nv_d3d_check(d, !(data & 0xff));
-            state->texture[(method - 0x308) >> 2].offset = data;
+            state->texture[(method - NV4_MTRI_OFFSET0) >> 2].offset = data;
             return 1;
-        case 0x310:
-        case 0x314:
+        case NV4_MTRI_FORMAT0:
+        case NV4_MTRI_FORMAT1:
             nv_d3d_check(d, nv_d3d_format_valid(data, 0));
-            state->texture[(method - 0x310) >> 2].format = data;
+            state->texture[(method - NV4_MTRI_FORMAT0) >> 2].format = data;
             return 1;
-        case 0x318:
-        case 0x31c:
+        case NV4_MTRI_FILTER0:
+        case NV4_MTRI_FILTER1:
             nv_d3d_check(d, nv_d3d_filter_valid(data));
-            state->texture[(method - 0x318) >> 2].filter = data;
+            state->texture[(method - NV4_MTRI_FILTER0) >> 2].filter = data;
             return 1;
-        case 0x320:
-        case 0x32c:
-            nv_d3d_check(d, nv_d3d_combine_valid(data, method == 0x32c, cls->id));
-            state->combine_alpha[method == 0x32c] = data;
+        case NV4_MTRI_COMBINE_ALPHA0:
+        case NV4_MTRI_COMBINE_ALPHA1:
+            nv_d3d_check(d, nv_d3d_combine_valid(data, method == NV4_MTRI_COMBINE_ALPHA1, cls->id));
+            state->combine_alpha[method == NV4_MTRI_COMBINE_ALPHA1] = data;
             return 1;
-        case 0x324:
-        case 0x330:
-            nv_d3d_check(d, nv_d3d_combine_valid(data, method == 0x330, cls->id));
-            state->combine_color[method == 0x330] = data;
+        case NV4_MTRI_COMBINE_COLOR0:
+        case NV4_MTRI_COMBINE_COLOR1:
+            nv_d3d_check(d, nv_d3d_combine_valid(data, method == NV4_MTRI_COMBINE_COLOR1, cls->id));
+            state->combine_color[method == NV4_MTRI_COMBINE_COLOR1] = data;
             return 1;
-        case 0x334: state->combine_constant = data; return 1;
-        case 0x338:
+        case NV4_MTRI_COMBINE_FACTOR: state->combine_constant = data; return 1;
+        case NV4_MTRI_BLEND:
             nv_d3d_check(d, nv_d3d_blend_valid(data, 0));
             state->blend = data;
             return 1;
-        case 0x33c:
+        case NV4_MTRI_CONTROL0:
             nv_d3d_check(d, nv_d3d_control_valid(data, 0));
             state->control = data;
             return 1;
-        case 0x340:
+        case NV4_MTRI_CONTROL1:
             nv_d3d_check(d, nv_d3d_stencil_func_valid(data));
             state->stencil_func = data;
             return 1;
-        case 0x344:
+        case NV4_MTRI_CONTROL2:
             nv_d3d_check(d, nv_d3d_stencil_op_valid(data));
             state->stencil_operation = data;
             return 1;
-        case 0x348: state->fog = data; return 1;
+        case NV4_MTRI_FOGCOLOR: state->fog = data; return 1;
         default: break;
     }
-    if (method >= 0x400 && method < 0x540) {
-        const unsigned word = (method - 0x400) >> 2;
+    if (method >= NV4_MTRI_TLMTVERTEX && method < NV4_MTRI_DRAWPRIMITIVE) {
+        const unsigned word = (method - NV4_MTRI_TLMTVERTEX) >> 2;
         state->vertex[word / 10][word % 10] = data;
         return 1;
     }
-    return method >= 0x540 && method < 0x600 && nv4_graph_draw_triangles(d, channel, subchannel, 1, data);
+    return method >= NV4_MTRI_DRAWPRIMITIVE && method < NV4_MTRI_DRAWPRIMITIVE_END &&
+           nv4_graph_draw_triangles(d, channel, subchannel, 1, data);
 }
 
 /* With NV4_TRACE=errors, after a refused method: the channel's texture, control and blend state, and the DMA objects
@@ -547,7 +548,7 @@ nv_d3d_report(nv_t *d, unsigned channel, unsigned subchannel, unsigned method)
 /* No method of either class needs VRAM back from a host GPU: binds read instance memory through its barrier, a DMA
    texture in VRAM synchronizes its bytes as it is fetched, and CPU and scanout reads synchronize their own. */
 const nv_class_t nv_d3d5_class = {
-    .id       = 0x54,
+    .id       = NV4_TEXTURED_TRIANGLE_CLASS,
     .rules    = NV_CLASS_NOTIFY_DMA,
     .gpu_safe = { 0, 0x1ffc },
     .method   = nv_d3d5_method,
@@ -555,7 +556,7 @@ const nv_class_t nv_d3d5_class = {
 };
 
 const nv_class_t nv_d3d6_class = {
-    .id       = 0x55,
+    .id       = NV4_MULTITEX_TRIANGLE_CLASS,
     .rules    = NV_CLASS_NOTIFY_DMA,
     .gpu_safe = { 0, 0x1ffc },
     .method   = nv_d3d6_method,
@@ -564,7 +565,7 @@ const nv_class_t nv_d3d6_class = {
 
 /* NV10 has both classes under its own numbers too (envytools' hardware test): 94h is 54h, 95h is 55h. */
 const nv_class_t nv10_d3d5_class = {
-    .id       = 0x94,
+    .id       = NV10_TEXTURED_TRIANGLE_CLASS,
     .rules    = NV_CLASS_NOTIFY_DMA,
     .gpu_safe = { 0, 0x1ffc },
     .method   = nv_d3d5_method,
@@ -572,7 +573,7 @@ const nv_class_t nv10_d3d5_class = {
 };
 
 const nv_class_t nv10_d3d6_class = {
-    .id       = 0x95,
+    .id       = NV10_MULTITEX_TRIANGLE_CLASS,
     .rules    = NV_CLASS_NOTIFY_DMA,
     .gpu_safe = { 0, 0x1ffc },
     .method   = nv_d3d6_method,
@@ -923,60 +924,60 @@ nv3_d3d0_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
     (void) channel;
     (void) subchannel;
     switch (method) {
-        case 0x304:
+        case NV3_D3D_TEXTURE_OFFSET:
             *nv3_pgraph_reg(d, NV3_DMA_OFFSET) = data;
             *valid |= 1u << 23;
             return 1;
-        case 0x308:
+        case NV3_D3D_TEXTURE_FORMAT:
             *nv3_pgraph_reg(d, NV3_MISC32_0) = data;
             *valid |= 1u << 24;
             return 1;
-        case 0x30c:
+        case NV3_D3D_FILTER:
             *nv3_pgraph_reg(d, NV3_MISC32_1) = data;
             *valid |= 1u << 25;
             return 1;
-        case 0x310:
+        case NV3_D3D_FOG_COLOR:
             *nv3_pgraph_reg(d, NV3_MISC24_0) = data & 0xffffff;
             *valid |= 1u << 27;
             return 1;
-        case 0x314:
+        case NV3_D3D_CONFIG:
             *nv3_pgraph_reg(d, NV3_D3D0_CONFIG) = data & 0xf77fbdf3u;
             *valid |= 1u << 26;
             return 1;
-        case 0x318:
+        case NV3_D3D_ALPHA:
             *nv3_pgraph_reg(d, NV3_D3D0_ALPHA) = data & 0xfff;
             return 1;
         default:
             break;
     }
-    if (method < 0x1000)
+    if (method < NV3_D3D_TLVERTEX)
         return 0;
 
     // A vertex's words, the last of which stores it into its slot and draws.
     const unsigned word = method & 0x1c;
     const unsigned slot = nv3_pgraph_get(d, NV3_TLV_FOG_TRI) & 15;
     const int      size = (int) (nv3_pgraph_get(d, NV3_MISC32_0) >> 28);
-    if (word != 0x00 && word != 0x1c)
+    if (word != NV3_D3D_TLVERTEX_SPECULAR && word != NV3_D3D_TLVERTEX_TV)
         *valid &= ~(1u << slot);
     switch (word) {
-        case 0x00:
+        case NV3_D3D_TLVERTEX_SPECULAR:
             *nv3_pgraph_reg(d, NV3_TLV_FOG_TRI) = data;
             *valid                              = (*valid & ~NV3_D3D_VALID_TLV) | (1u << 16);
             break;
-        case 0x04:
+        case NV3_D3D_TLVERTEX_COLOR:
             *nv3_pgraph_reg(d, NV3_TLV_COLOR) = (nv3_pgraph_get(d, NV3_TLV_COLOR) & 0x80000000u) | (data & 0xffffff) |
                                                 ((data >> 1) & 0x7f000000u);
             *valid |= 1u << 17;
             break;
-        case 0x08:
+        case NV3_D3D_TLVERTEX_SX:
             *nv3_pgraph_reg(d, NV3_TLV_XY) = (nv3_pgraph_get(d, NV3_TLV_XY) & 0xffff0000u) | nv3_d3d_xy(data);
             *valid |= 1u << 21;
             break;
-        case 0x0c:
+        case NV3_D3D_TLVERTEX_SY:
             *nv3_pgraph_reg(d, NV3_TLV_XY) = (nv3_pgraph_get(d, NV3_TLV_XY) & 0xffff) | (nv3_d3d_xy(data) << 16);
             *valid |= 1u << 20;
             break;
-        case 0x10: {
+        case NV3_D3D_TLVERTEX_SZ: {
             const uint32_t z                  = nv3_d3d_z(data);
             *nv3_pgraph_reg(d, NV3_TLV_Z)     = z & 0xffff;
             *nv3_pgraph_reg(d, NV3_TLV_RHW)   = (nv3_pgraph_get(d, NV3_TLV_RHW) & 0x1ffffff) | (((z >> 16) & 0x7f) << 25);
@@ -984,11 +985,11 @@ nv3_d3d0_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
             *valid |= 1u << 19;
             break;
         }
-        case 0x14:
+        case NV3_D3D_TLVERTEX_RHW:
             *nv3_pgraph_reg(d, NV3_TLV_RHW) = (nv3_pgraph_get(d, NV3_TLV_RHW) & 0xfe000000u) | ((data >> 6) & 0x1ffffff);
             *valid |= 1u << 18;
             break;
-        case 0x18:
+        case NV3_D3D_TLVERTEX_TU:
             *nv3_pgraph_reg(d, NV3_TLV_UV) = (nv3_pgraph_get(d, NV3_TLV_UV) & 0xffff0000u) | nv3_d3d_uv(data, size);
             *valid |= 1u << 22;
             break;
