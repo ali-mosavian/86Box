@@ -60,7 +60,7 @@ const mach64_chip_t ragexl_chip = {
     .vblank_bit2_int  = 1,
     .lcd_regs         = 1,
     .lt_crtc2         = 0,
-    .lt_pm            = 0,
+    .lt_pm            = 1,
     /* Clock */
     .pll              = MACH64_PLL_VTB,
     .ext_vpll         = 1,
