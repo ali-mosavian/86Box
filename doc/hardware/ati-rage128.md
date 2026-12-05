@@ -17,8 +17,9 @@ offered only on arm64 and x86-64 hosts) and the GPU renderer (off by
 default). A Rage Fury Pro
 or Xpert 128 added as a second video card is strapped as "not the system
 VGA controller": it decodes no legacy VGA I/O or memory and the driver
-reaches it through its PCI apertures only. The MAXX's first chip always
-decodes VGA.
+reaches it through its PCI apertures only. The Rage Fury MAXX follows
+the same rule: as the first video card its first chip decodes VGA, as a
+second video card neither chip does.
 
 ## Supplied ROMs
 
