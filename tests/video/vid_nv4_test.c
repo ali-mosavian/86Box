@@ -402,26 +402,35 @@ test_pfifo_pushbuffer_bus_time(void)
     }
 }
 
-/* PUT writes share the bus: the words of the second follow the first's, so the pusher has them all two transfers
-   after the first write (AGP 2x, 128 bytes each: 3 + 16 AGP clocks), and not before. */
+/* PUT writes share the bus, one transfer after another; AGP pipelines their requests. At AGP 2x, 128 bytes take 3 AGP
+   clocks before their data and 16 for them. A second PUT while the first's words are on the bus queues its requests,
+   its 3 clocks hidden behind the first's data: the pusher has all 256 bytes 3 + 16 + 16 clocks after the first write.
+   A PUT once the bus is idle waits the 3 clocks again. Before, a queued PUT waited them too. */
 static void
 test_pfifo_pushbuffer_bus_shared(void)
 {
-    nv3_rig_t *r = tnt_rig();
-    uint32_t   words[PUSH_WORDS];
-    const uint64_t ns = 2 * (3 + 128 / 8) * 15;
+    for (unsigned idle = 0; idle < 2; idle++) {
+        nv3_rig_t     *r  = tnt_rig();
+        uint32_t       words[PUSH_WORDS];
+        const uint64_t ns = idle ? (3 + 128 / 8) * 15 : (3 + 2 * 128 / 8) * 15;
 
-    rop_pushbuffer(words);
-    nv3_rig_config_write(r, 0x4c, 0x00000102, 4);
-    dma_channel(r, 0x0003303d, 0x00001003, words, PUSH_WORDS);
-    const uint64_t put = nv3_rig_now(r);
-    wr(r, 0x800040, 128);
-    wr(r, 0x800040, 256);
-    nv3_rig_run_to(r, put + ns - 1);
-    CHECK(rd(r, 0x3244) < 256, "DMA_GET %x %llu ns after the first PUT", rd(r, 0x3244), (unsigned long long) ns - 1);
-    nv3_rig_run_to(r, put + ns);
-    CHECK(rd(r, 0x3244) == 256, "DMA_GET %x %llu ns after the first PUT", rd(r, 0x3244), (unsigned long long) ns);
-    nv3_rig_destroy(r);
+        rop_pushbuffer(words);
+        nv3_rig_config_write(r, 0x4c, 0x00000102, 4);
+        dma_channel(r, 0x0003303d, 0x00001003, words, PUSH_WORDS);
+        const uint64_t first = nv3_rig_now(r);
+        wr(r, 0x800040, 128);
+        if (idle)
+            nv3_rig_run_to(r, first + (3 + 128 / 8) * 15);
+        const uint64_t put = idle ? nv3_rig_now(r) : first;
+        wr(r, 0x800040, 256);
+        nv3_rig_run_to(r, put + ns - 1);
+        CHECK(rd(r, 0x3244) < 256, "%s: DMA_GET %x %llu ns on", idle ? "idle" : "queued", rd(r, 0x3244),
+              (unsigned long long) ns - 1);
+        nv3_rig_run_to(r, put + ns);
+        CHECK(rd(r, 0x3244) == 256, "%s: DMA_GET %x %llu ns on", idle ? "idle" : "queued", rd(r, 0x3244),
+              (unsigned long long) ns);
+        nv3_rig_destroy(r);
+    }
 }
 
 /* 2D, set up as the TNT probes (nv4_bios_smoke.asm) set it up, through PIO on channel 0: RAMHT at PRAMIN 10000h
