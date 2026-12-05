@@ -18919,6 +18919,101 @@ vectors_frame_scanout(rage128_t *dev)
     wr(dev, RAGE128_DAC_CNTL, dac_save);
 }
 
+/* The scaler makes one output pixel per ECP clock and repeats it
+   across the 2^ECP_DIV screen pixels of that clock (RRG: VCLK_ECP_CNTL,
+   p. 3-95 / PDF 113), so the drivers scale H_INC by 2^ECP_DIV. A 1:1
+   window at ECP_DIV 1 has P1 H_INC 0x2000 (2.0 per ECP clock): screen
+   pixels 2k and 2k + 1 both show source pixel 2k. ECP_DIV 0 at H_INC
+   0x1000 is the control. The source is a YUY2 luma ramp, Y = 16 + 8 x,
+   under neutral chroma, so every source pixel has its own color (upstream
+   86Box 5a879f683e's legs 12 and 13). */
+static void
+vectors_ov0_ecp(rage128_t *dev)
+{
+    svga_t        *svga     = &dev->svga;
+    uint32_t       gen_save = rd(dev, RAGE128_CRTC_GEN_CNTL);
+    uint32_t       ext_save = rd(dev, RAGE128_CRTC_EXT_CNTL);
+    uint32_t       htd_save = rd(dev, RAGE128_CRTC_H_TOTAL_DISP);
+    uint32_t       vtd_save = rd(dev, RAGE128_CRTC_V_TOTAL_DISP);
+    uint32_t       ecp_save = dev->pll_regs[RAGE128_PLL_VCLK_ECP_CNTL];
+    uint32_t       ref[16];
+    bitmap_t      *bm;
+    uint32_t      *p;
+
+    wr(dev, RAGE128_CRTC_EXT_CNTL, ext_save & ~RAGE128_CRTC_DISPLAY_DIS);
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++) {
+            svga->vram[0x502000 + y * 32 + x * 2]     = (uint8_t) (16 + 8 * x);
+            svga->vram[0x502000 + y * 32 + x * 2 + 1] = 0x80;
+        }
+    wr(dev, RAGE128_CRTC_H_TOTAL_DISP, (79u << 16) | 90u);
+    wr(dev, RAGE128_CRTC_V_TOTAL_DISP, (479u << 16) | 524u);
+    wr(dev, RAGE128_CRTC_PITCH, 80);
+    wr(dev, RAGE128_CRTC_OFFSET, 0);
+    wr(dev, RAGE128_CRTC_GEN_CNTL,
+       (gen_save & ~((7u << RAGE128_CRTC_PIX_WIDTH_SHIFT) | RAGE128_CRTC_DISP_REQ_EN_B))
+           | (4u << RAGE128_CRTC_PIX_WIDTH_SHIFT) | RAGE128_CRTC_EXT_DISP_EN | RAGE128_CRTC_EN);
+    wr(dev, RAGE128_OV0_REG_LOAD_CNTL, 0);
+    wr(dev, RAGE128_OV0_AUTO_FLIP_CNTL, 0);
+    wr(dev, RAGE128_OV0_VID_BUF0_BASE_ADRS, 0x00502000);
+    wr(dev, RAGE128_OV0_VID_BUF_PITCH0_VALUE, 32);
+    wr(dev, RAGE128_OV0_STEP_BY, 0x0101);
+    wr(dev, RAGE128_OV0_V_INC, 0x100000);
+    wr(dev, RAGE128_OV0_P1_V_ACCUM_INIT, 0x00200000);
+    wr(dev, RAGE128_OV0_P23_V_ACCUM_INIT, 0);
+    wr(dev, RAGE128_OV0_P1_H_ACCUM_INIT, 0x30000000);
+    wr(dev, RAGE128_OV0_P23_H_ACCUM_INIT, 0x30000000);
+    wr(dev, RAGE128_OV0_P1_BLANK_LINES_AT_TOP, 0x000f0fff);
+    wr(dev, RAGE128_OV0_P23_BLANK_LINES_AT_TOP, 0x000f07ff);
+    wr(dev, RAGE128_OV0_P1_X_START_END, 0x0f);
+    wr(dev, RAGE128_OV0_P2_X_START_END, 0x07);
+    wr(dev, RAGE128_OV0_P3_X_START_END, 0x07);
+    wr(dev, RAGE128_OV0_COLOUR_CNTL, 0x00101000);
+    wr(dev, RAGE128_OV0_KEY_CNTL, 0x11);
+    wr(dev, RAGE128_OV0_Y_X_START, 0);
+    wr(dev, RAGE128_OV0_Y_X_END, (15u << 16) | 15u);
+    wr(dev, RAGE128_OV0_SCALE_CNTL,
+       RAGE128_OV0_SCALER_ENABLE | (RAGE128_OV0_SCALER_SOURCE_VYUY422 << RAGE128_OV0_SCALER_FORMAT_SHIFT));
+
+    bm = target_alloc(svga, 2048, 8);
+    p  = bm->line[0];
+    svga->y_add = svga->x_add = 0;
+    for (int ecp = 0; ecp < 2; ecp++) {
+        int ok = 1;
+
+        dev->pll_regs[RAGE128_PLL_VCLK_ECP_CNTL] = (ecp_save & ~(3u << RAGE128_ECP_DIV_SHIFT))
+            | ((uint32_t) ecp << RAGE128_ECP_DIV_SHIFT);
+        wr(dev, RAGE128_OV0_H_INC, ((0x0800u << ecp) << 16) | (0x1000u << ecp));
+        svga->displine      = 0;
+        svga->overlay_latch = svga->overlay;
+        memset(p, 0, 64 * sizeof(uint32_t));
+        rage128_overlay_draw(svga, 0);
+        for (int x = 0; x < 16; x++) {
+            if (!ecp) {
+                ref[x] = p[x];
+                ok     = ok && (!x || (p[x] != p[x - 1]));
+            } else
+                ok = ok && (p[x] == ref[(x >> 1) << 1]);
+            if (!ok) {
+                printf("  ov0 ecp: ECP_DIV %d x=%d got %08x\n", ecp, x, p[x]);
+                break;
+            }
+        }
+        check_true(ecp ? "ov0 ecp: ECP_DIV 1, H_INC 0x2000 -> one output per ECP clock, repeated"
+                       : "ov0 ecp: ECP_DIV 0, H_INC 0x1000 -> a source pixel per screen pixel",
+                   ok);
+    }
+    dev->pll_regs[RAGE128_PLL_VCLK_ECP_CNTL] = ecp_save;
+    target_free(svga, bm);
+    wr(dev, RAGE128_OV0_SCALE_CNTL, 0);
+    wr(dev, RAGE128_OV0_KEY_CNTL, 0);
+    wr(dev, RAGE128_OV0_COLOUR_CNTL, 0);
+    wr(dev, RAGE128_CRTC_H_TOTAL_DISP, htd_save);
+    wr(dev, RAGE128_CRTC_V_TOTAL_DISP, vtd_save);
+    wr(dev, RAGE128_CRTC_GEN_CNTL, gen_save);
+    wr(dev, RAGE128_CRTC_EXT_CNTL, ext_save);
+}
+
 /* OV0_Y_X_END names the last pixel and line of the modeled window.
    START 0x000000a0 and END 0x00ef013f cover (160,0)-(319,239) in the
    320x240 doubled mode. OV0_P1_BLANK_LINES_AT_TOP is src_h - 1 = 239;
@@ -26334,6 +26429,7 @@ run_lanegap(void)
     vectors_frame_scanout(dev);
     vectors_cursor_interlace(dev);
     vectors_ov0_end_inclusive(dev);
+    vectors_ov0_ecp(dev);
     vectors_rtt_staged(dev);
     vectors_2d_argb4444(dev);
     vectors_2d_lane_fills(dev);
