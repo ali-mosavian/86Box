@@ -1,0 +1,63 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Line icon for the Qt Quick UI, drawn from the SVGs in
+ *          quick/icons in any color.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#ifndef QT_QUICK_ICON_HPP
+#define QT_QUICK_ICON_HPP
+
+#include <QColor>
+#include <QQuickPaintedItem>
+#include <QSvgRenderer>
+#include <QtQml/qqmlregistration.h>
+
+/* Draws one of the line icons in quick/icons, in any color. The files give
+   the shapes on a 24 unit grid; the Icon sets how they are stroked. */
+class Icon : public QQuickPaintedItem {
+    Q_OBJECT
+    QML_ELEMENT
+
+    Q_PROPERTY(QString name READ name WRITE setName NOTIFY nameChanged)
+    Q_PROPERTY(QColor color READ color WRITE setColor NOTIFY colorChanged)
+    Q_PROPERTY(bool small READ small WRITE setSmall NOTIFY smallChanged)
+
+public:
+    explicit Icon(QQuickItem *parent = nullptr);
+
+    QString name() const { return iconName; }
+    void    setName(const QString &name);
+    QColor  color() const { return iconColor; }
+    void    setColor(const QColor &color);
+    bool    small() const { return isSmall; }
+    void    setSmall(bool small);
+
+    void paint(QPainter *painter) override;
+
+    /* Whether an icon of that name exists */
+    Q_INVOKABLE static bool exists(const QString &name);
+
+signals:
+    void nameChanged();
+    void colorChanged();
+    void smallChanged();
+
+private:
+    void reload();
+
+    QString      iconName;
+    QColor       iconColor = Qt::black;
+    bool         isSmall   = false;
+    QSvgRenderer renderer;
+};
+
+#endif
