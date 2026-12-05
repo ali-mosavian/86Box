@@ -378,6 +378,51 @@ power_management_tests(void)
     }
 }
 
+/* From the VT, 15 and 16 bpp go through the palette: each component
+   through its own channel of the entry it indexes, red through the red,
+   blue through the blue, as VBE 4F09h loads them apart. */
+static void
+hicolor_palette_tests(void)
+{
+    static uint32_t conv15[0x10000];
+    static uint32_t conv16[0x10000];
+    static const struct {
+        uint8_t     bpp;
+        uint16_t    color;
+        int         r; /* the entries each component indexes */
+        int         g;
+        int         b;
+        const char *name;
+    } legs[] = {
+        { 15, (3 << 10) | (5 << 5) | 7, 3 << 3, 5 << 3, 7 << 3, "15 bpp" },
+        { 16, (3 << 11) | (5 << 5) | 7, 3 << 3, 5 << 2, 7 << 3, "16 bpp" },
+    };
+    mach64_t *mach64;
+    svga_t   *svga;
+
+    memset(&card_host, 0, sizeof(card_host));
+    card_host.board = &mach64vt_device;
+    mach64          = mach64vt_device.init(&mach64vt_device);
+    svga            = &mach64->svga;
+    video_15to32    = conv15;
+    video_16to32    = conv16;
+    svga->lut_map   = 1;
+    for (int n = 0; n < 256; n++)
+        svga->pallook[n] = makecol(n ^ 0x55, n ^ 0xaa, n ^ 0x0f); /* no entry grey */
+    for (size_t i = 0; i < (sizeof(legs) / sizeof(legs[0])); i++) {
+        const uint32_t got  = svga->conv_16to32(svga, legs[i].color, legs[i].bpp);
+        const uint32_t want = makecol(getcolr(svga->pallook[legs[i].r]), getcolg(svga->pallook[legs[i].g]),
+                                      getcolb(svga->pallook[legs[i].b]));
+
+        if ((got & 0xffffff) != (want & 0xffffff)) {
+            printf("FAIL %s through the palette: %06x, not %06x\n", legs[i].name, got & 0xffffff, want & 0xffffff);
+            failures++;
+        }
+    }
+    video_15to32 = video_16to32 = NULL;
+    mach64vt_device.close(mach64);
+}
+
 /* BUS_HOST_ERR_INT (BUS_CNTL 23) reads its status, a written 1
    acknowledges it and a 0 leaves it, and with BUS_HOST_ERR_INT_EN (22) it
    holds INTA (RRG-G02700 4-8). */
@@ -1014,6 +1059,7 @@ main(int argc, char **argv)
     vga_retrace_interrupt_tests();
     dac_power_down_tests();
     power_management_tests();
+    hicolor_palette_tests();
     pci_40h_tests();
     aperture_register_tests();
     genena_tests();
