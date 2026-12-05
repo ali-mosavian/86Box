@@ -42,6 +42,10 @@ From the CT on, the sequencer index at 3C4h is 3 bits wide (RRG-G02700
 10-25). The DAC state at 3C7h reads bit 0 alone: 1 after a write to 3C7h,
 0 after one to 3C8h (10-29).
 
+The card handles GDC 6 itself, for its memory map. A change of bit 0,
+graphics or alphanumeric, recalculates the timings, as the VGA core does,
+so the renderer follows it.
+
 ## CRTC
 
 From the CT on, the VGA shares the accelerator's CRTC. CRTC_ENABLE

@@ -481,6 +481,38 @@ lt_second_crtc_tests(void)
     mach64ragelt_agp_device.close(mach64);
 }
 
+/* GDC 6 bit 0, graphics or alphanumeric, picks the renderer: a change of
+   it recalculates the timings, as the VGA core's own GDC write does. The
+   memory map (3:2) alone does not. */
+static void
+gdc6_tests(void)
+{
+    static const struct {
+        uint8_t     val;
+        int         recalcs;
+        const char *name;
+    } legs[] = {
+        { 0x01, 1, "graphics"       },
+        { 0x05, 0, "the memory map" },
+        { 0x04, 1, "alphanumeric"   },
+    };
+    mach64_t *mach64;
+
+    memset(&card_host, 0, sizeof(card_host));
+    card_host.board      = &mach64vt_device;
+    mach64               = mach64vt_device.init(&mach64vt_device);
+    mach64->svga.gdcaddr = 6;
+    for (size_t i = 0; i < (sizeof(legs) / sizeof(legs[0])); i++) {
+        card_host.recalcs = 0;
+        mach64_out(0x3cf, legs[i].val, mach64);
+        if (card_host.recalcs != legs[i].recalcs) {
+            printf("FAIL GDC 6 %s: %d recalculations, not %d\n", legs[i].name, card_host.recalcs, legs[i].recalcs);
+            failures++;
+        }
+    }
+    mach64vt_device.close(mach64);
+}
+
 /* BUS_HOST_ERR_INT (BUS_CNTL 23) reads its status, a written 1
    acknowledges it and a 0 leaves it, and with BUS_HOST_ERR_INT_EN (22) it
    holds INTA (RRG-G02700 4-8). */
@@ -1130,6 +1162,7 @@ main(int argc, char **argv)
     hicolor_palette_tests();
     mem_size_tests();
     lt_second_crtc_tests();
+    gdc6_tests();
     pci_40h_tests();
     aperture_register_tests();
     genena_tests();
