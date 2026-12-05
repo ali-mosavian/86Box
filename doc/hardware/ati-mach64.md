@@ -78,9 +78,10 @@ which is 7AECh at the 2ECh base (RRG-G02700 4-4).
 
 ## DDC
 
-The CT, VT and 3D Rage drive the DDC lines from DAC_CNTL bits 24-29. The
-GX has no DDC there, and a write to those bits leaves the bus alone. The
-VT3's DDC is on GP_IO instead.
+The CT, VT and 3D Rage drive and read the DDC lines through DAC_CNTL bits
+24-29. The GX has no DDC there, and a write to those bits leaves the bus
+alone. The VT3's DDC is on GP_IO instead, and from the 3D Rage II on it is
+on GP_IO or LT_GIO: DAC_CNTL keeps those bits as written.
 
 ## Draw engine
 
