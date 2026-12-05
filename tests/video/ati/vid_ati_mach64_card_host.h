@@ -36,6 +36,7 @@ typedef struct card_host_t {
     int             recalcs;   /* the times the VGA core recalculated the timings */
     int             render_threads; /* the board's render_threads; 0: its default */
     int             memory;         /* the board's memory in MB; 0: its default */
+    const char     *bios;           /* the board's bios_ver; NULL: its default */
     int             agp_plain; /* bus memory is plain, as agp_shift bytes on in it */
     uint32_t        agp_shift;
     uint8_t         system_memory[0x10000]; /* what the bus master reads and writes, from bus address 0 */
