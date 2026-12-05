@@ -770,6 +770,8 @@
 #define RAGE128_OV0_SCALE_CNTL                 0x0420
 #define RAGE128_OV0_SCALER_PIX_EXPAND                0x00000001
 #define RAGE128_OV0_SCALER_Y2R_TEMP                  0x00000002
+#define RAGE128_OV0_SCALER_HORZ_PICK_NEAREST         0x00000004 /* horizontal filter phase 0 */
+#define RAGE128_OV0_SCALER_VERT_PICK_NEAREST         0x00000008 /* vertical filter phase 0 */
 #define RAGE128_OV0_SCALER_SIGNED_UV                 0x00000010
 #define RAGE128_OV0_SCALER_SURFAC_FORMAT             0x00000f00
 #define RAGE128_OV0_SCALER_FORMAT_SHIFT              8

@@ -25,9 +25,10 @@
  *          document gives the subpicture register layout; it is modeled
  *          from what the driver writes.
  *
- *          The compositor is a model, not the chip's datapath: it takes
- *          the nearest source pixel and line, where the chip filters with
- *          two- and four-tap filters.
+ *          The compositor is a model, not the chip's datapath: it runs
+ *          the chip's two- and four-tap filters on the documented phase
+ *          and coefficient layout, with the rounding and the hard-coded
+ *          coefficients, which no document gives, modeled.
  *
  *          Relevant literature:
  *
@@ -582,6 +583,105 @@ ov0_h_accum_init(uint32_t reg, uint32_t int_mask)
     return (((reg >> 28) & int_mask) << 20) | (reg & 0x000f8000);
 }
 
+/* Hard-coded filter coefficients, in the layout of OV0_FOUR_TAP_COEF_0
+   to OV0_FOUR_TAP_COEF_4. The chip has a built-in set suitable for
+   upscaling that OV0_FILTER_CNTL can pick per filter in place of the
+   programmable one (Multimedia supplement: OV0_FILTER_CNTL; SDK:
+   Calculating the Filter Coefficients, p. 7-22 / PDF 192), but no
+   document gives its values. The model uses ATI's own upscaling set,
+   the one its drivers program for scale ratios of 1:1 and up: a
+   truncated sinc that is the identity at phase 0. */
+static const uint32_t ov0_hc_coef[5] = {
+    0x00002000, 0x00051d0e, 0x0f091b0d, 0x0e0e180c, 0x0d13130d
+};
+
+/* The eight phases of one of the four filters: which is 0 for
+   horizontal luma, 1 horizontal chroma, 2 vertical luma and 3 vertical
+   chroma, the bit order of OV0_FILTER_CNTL, whose bit set selects the
+   hard-coded coefficients over the programmable ones (Multimedia
+   supplement: OV0_FILTER_CNTL). A phase is the position of the output
+   pixel between the second and third of the four source pixels, in
+   eighths. Register n holds phase n for phases 0 to 4, and phases 5, 6
+   and 7 are the mirror images of phases 3, 2 and 1, so no register holds
+   them; the coefficients of a phase add up to 32 (SDK: Calculating the
+   Filter Coefficients, p. 7-22 / PDF 192). The first and fourth taps are
+   4-bit fields and the middle two 7-bit fields (Multimedia supplement:
+   OV0_FOUR_TAP_COEF_0). The outer taps of ATI's sets are negative and
+   their phase sums reach 32 only as two's complement, so the model reads
+   the outer fields as signed and the middle ones as unsigned. With
+   nearest, every phase takes phase 0's taps (see rage128_overlay_draw). */
+static void
+ov0_kernel(const uint32_t coef[5], uint32_t filt_cntl, int which, int nearest, int8_t k[8][4])
+{
+    const uint32_t *c = (filt_cntl & (1u << which)) ? ov0_hc_coef : coef;
+
+    for (int p = 0; p < 5; p++) {
+        k[p][0] = (int8_t) (((int) (c[p] & 0xf) ^ 8) - 8);
+        k[p][1] = (int8_t) ((c[p] >> 8) & 0x7f);
+        k[p][2] = (int8_t) ((c[p] >> 16) & 0x7f);
+        k[p][3] = (int8_t) (((int) ((c[p] >> 24) & 0xf) ^ 8) - 8);
+    }
+    for (int p = 5; p < 8; p++)
+        for (int t = 0; t < 4; t++)
+            k[p][t] = k[8 - p][3 - t];
+    for (int p = 1; nearest && (p < 8); p++)
+        memcpy(k[p], k[0], sizeof(k[0]));
+}
+
+/* The two-tap vertical filter, a linear blend of two lines (SDK: Setting
+   up the Horizontal Accumulator, p. 7-18 / PDF 188), as the second and
+   third of four taps: 32 - 4f and 4f at phase f, so that both filters
+   work in 32nds. Its phase resolution is not documented; eighths are
+   modeled. With nearest, every phase is phase 0. */
+static void
+ov0_blend(int nearest, int8_t k[8][4])
+{
+    for (int f = 0; f < 8; f++) {
+        const int g = nearest ? 0 : f;
+
+        k[f][0] = 0;
+        k[f][1] = (int8_t) (32 - 4 * g);
+        k[f][2] = (int8_t) (4 * g);
+        k[f][3] = 0;
+    }
+}
+
+/* The frame's four filters. OV0_P1_H_STEP_BY 0 selects the four-tap
+   vertical filter for the P1 plane and OV0_P23_H_STEP_BY 0 for the
+   chroma planes, the two-tap blend otherwise (Multimedia supplement:
+   OV0_STEP_BY); the chroma of a packed surface sits in the same words as
+   its luma, so it takes the luma lines and P1's choice, weighted by the
+   chroma vertical kernel. Horizontally both filters are four-tap.
+   OV0_HORZ_PICK_NEAREST and OV0_VERT_PICK_NEAREST, bits 2 and 3 of
+   OV0_SCALE_CNTL, fix the horizontal and the vertical filter phase
+   (H_ALPHA, V_ALPHA) at 0 (Multimedia supplement: OV0_SCALE_CNTL). The
+   accumulators still step, so each output takes the phase-0 taps at its
+   position's integer part: with HORZ_PICK_NEAREST set the guide starts
+   the horizontal accumulator at 3.0 plus half a step instead of 2.5 plus
+   half a step, so that dropping the fraction lands on the nearest source
+   pixel (SDK: Setting up the Horizontal Accumulator, p. 7-19 / PDF 189). */
+static void
+ov0_kernels(rage128_t *dev, uint32_t scale, int four_y, int four_c, gfx3d_overlay_kernels_t *k)
+{
+    const uint32_t filt   = OV0_ACT(dev, RAGE128_OV0_FILTER_CNTL) & 0xf;
+    const int      h_near = !!(scale & RAGE128_OV0_SCALER_HORZ_PICK_NEAREST);
+    const int      v_near = !!(scale & RAGE128_OV0_SCALER_VERT_PICK_NEAREST);
+    uint32_t       coef[5];
+
+    for (int n = 0; n < 5; n++)
+        coef[n] = OV0_ACT(dev, RAGE128_OV0_FOUR_TAP_COEF_0 + 4 * n);
+    ov0_kernel(coef, filt, 0, h_near, k->taps[0][0]);
+    ov0_kernel(coef, filt, 1, h_near, k->taps[0][1]);
+    if (four_y)
+        ov0_kernel(coef, filt, 2, v_near, k->taps[1][0]);
+    else
+        ov0_blend(v_near, k->taps[1][0]);
+    if (four_c)
+        ov0_kernel(coef, filt, 3, v_near, k->taps[1][1]);
+    else
+        ov0_blend(v_near, k->taps[1][1]);
+}
+
 /* Graphics key: the model compares the framebuffer pixel as stored,
    ahead of the palette and DAC. The DDX sets OV0_GRAPHICS_KEY_MSK to
    (1 << depth) - 1 (R128ResetVideo), a mask that fits the stored pixel,
@@ -732,64 +832,50 @@ rage128_overlay_draw(svga_t *svga, int displine)
        OV0_P23_H_INC [29:16] for chroma, each a 2.12 number. OV0_STEP_BY
        holds OV0_P1_H_STEP_BY [2:0] and OV0_P23_H_STEP_BY [10:8]; a code
        n of 1 or more decimates the source by 2^(n - 1) ahead of the H_INC
-       scaler (Multimedia supplement: OV0_H_INC, OV0_STEP_BY). The scaler
-       makes one output pixel per ECP clock, and ECP_DIV sets how many
-       screen pixels each one is repeated across (RRG: VCLK_ECP_CNTL,
-       p. 3-95 / PDF 113), so the DDX multiplies H_INC by 2^ECP_DIV
-       (R128DisplayVideo422). The .20 step per output is
-       (H_INC << (STEP_BY - 1)) << 8, and each output is held for
-       2^ECP_DIV screen pixels (hold_log2 below), the ECP clocks counted
-       from the window's first pixel, which is modeled. At 1:1 with
-       ECP_DIV 0 the DDX writes H_INC 0x1000 and STEP_BY 1, which gives
-       0x100000, 1.0. */
+       scaler, and 0 steps as 1 does (Multimedia supplement: OV0_H_INC,
+       OV0_STEP_BY). So the .20 step per output is H_INC << 8 in the
+       pixels the decimation leaves, every 2^dsh source pixel, the filter
+       taps 2^dsh source pixels apart. The scaler makes one output pixel
+       per ECP clock, and ECP_DIV sets how many screen pixels each one is
+       repeated across (RRG: VCLK_ECP_CNTL, p. 3-95 / PDF 113), so the DDX
+       multiplies H_INC by 2^ECP_DIV (R128DisplayVideo422); each output is
+       held for 2^ECP_DIV screen pixels (hold_log2 below), the ECP clocks
+       counted from the window's first pixel, which is modeled. At 1:1
+       with ECP_DIV 0 the DDX writes H_INC 0x1000 and STEP_BY 1, which
+       gives 0x100000, 1.0. Bits of either register outside the documented
+       fields are reserved and take no part. */
     uint32_t h_inc_reg = OV0_ACT(dev, RAGE128_OV0_H_INC);
     uint32_t step_reg  = OV0_ACT(dev, RAGE128_OV0_STEP_BY);
     uint32_t v_inc     = OV0_ACT(dev, RAGE128_OV0_V_INC); /* .20 */
     int      ecp_div   = (dev->pll_regs[RAGE128_PLL_VCLK_ECP_CNTL] >> RAGE128_ECP_DIV_SHIFT) & 3;
-    uint32_t h_inc_y   = h_inc_reg & 0x3fff;
-    uint32_t h_inc_c   = (h_inc_reg >> 16) & 0x3fff;
-    int      step_y    = step_reg & 7;
-    int      step_c    = (step_reg >> 8) & 7;
-    uint32_t h_step_y, h_step_c;
-
-    /* The two shifts fold into one count. STEP_BY 0 steps by 1, the same
-       as 1 (Multimedia supplement: OV0_STEP_BY), so it is raised to 1.
-       The three-bit code keeps the count at 14 or less, so the shifted
-       14-bit H_INC field stays within 32 bits. Bits of either register
-       outside the documented fields are reserved and take no part. */
-    if (step_y < 1)
-        step_y = 1;
-    if (step_c < 1)
-        step_c = 1;
-    step_y += 8 - 1;
-    step_c += 8 - 1;
-    h_step_y = h_inc_y << step_y;
-    h_step_c = h_inc_c << step_c;
+    uint32_t h_step_y  = (h_inc_reg & 0x3fff) << 8;
+    uint32_t h_step_c  = ((h_inc_reg >> 16) & 0x3fff) << 8;
+    int      four_y    = (step_reg & 7) == 0;
+    int      four_c    = ((step_reg >> 8) & 7) == 0;
+    int      dsh_y     = ((step_reg & 7) > 1) ? (int) (step_reg & 7) - 1 : 0;
+    int      dsh_c     = (((step_reg >> 8) & 7) > 1) ? (int) ((step_reg >> 8) & 7) - 1 : 0;
 
     /* Horizontal DDA starts. The drivers load OV0_P1_H_ACCUM_INIT and
-       OV0_P23_H_ACCUM_INIT with 2.5 plus half a source step, the start
-       the chip's four-tap filter wants, plus the first source pixel's
-       position inside its fetch group and the fraction of the source
-       left edge (SDK: Setting up the Horizontal Accumulator, p. 7-19 /
-       PDF 189). The DDX does the same: it keeps the two low integer bits
-       of the luma left edge and the low integer bit of the chroma left
-       edge in the start (R128DisplayVideo422, R128DisplayVideo420). The
-       model takes the nearest pixel instead, so it subtracts the 2.5
-       plus half a step; what remains counts whole source pixels from
-       the first pixel of the fetch group, so at 1:1 output pixel 0
-       lands on the first source pixel. */
-    uint32_t h_acc0_y = ov0_h_accum_init(OV0_ACT(dev, RAGE128_OV0_P1_H_ACCUM_INIT), 0xf);
-    uint32_t h_acc0_c = ov0_h_accum_init(OV0_ACT(dev, RAGE128_OV0_P23_H_ACCUM_INIT), 0x7);
-    /* The register keeps only bits [19:11] of the DDX's 16.16 start, so
-       the bias is cut to the same bits before it is subtracted. At full
-       precision the bias can exceed the start recovered from the
-       register, by the low bits of H_INC, and the unsigned difference
-       would wrap. The floor at 0 covers a driver that programs a start
-       below 2.5 plus half a step. */
-    uint32_t h_bias_y = ((0x28000 + (h_inc_y << 3)) & 0xff800) << 4;
-    uint32_t h_bias_c = ((0x28000 + (h_inc_c << 3)) & 0xff800) << 4;
-    uint32_t h_rel0_y = (h_acc0_y > h_bias_y) ? h_acc0_y - h_bias_y : 0;
-    uint32_t h_rel0_c = (h_acc0_c > h_bias_c) ? h_acc0_c - h_bias_c : 0;
+       OV0_P23_H_ACCUM_INIT with 2.5 plus half a source step, plus the
+       first source pixel's position inside its fetch group and the
+       fraction of the source left edge (SDK: Setting up the Horizontal
+       Accumulator, p. 7-19 / PDF 189). The DDX does the same: it keeps
+       the two low integer bits of the luma left edge and the low integer
+       bit of the chroma left edge in the start (R128DisplayVideo422,
+       R128DisplayVideo420). The integer part is the number of source
+       pixels shifted into the four-tap filter before the first output
+       pixel (Multimedia supplement: OV0_P1_H_ACCUM_INIT), and the filter
+       interpolates between its second and third taps (SDK: Calculating
+       the Filter Coefficients, p. 7-22 / PDF 192). With three pixels in,
+       the second tap holds the first pixel of the fetch group, so the
+       accumulator less 3.0 is the output pixel's position in source
+       pixels from that pixel: the drivers' 1:1 start of 3.0 puts output
+       pixel 0 on it at phase 0, and their 2.5 plus half a step centers
+       each output pixel on the source. The model keeps that difference
+       signed; a start below 3.0 reaches taps left of the group, which
+       the fetch holds at the plane's first pixel. */
+    uint32_t h_rel0_y = ov0_h_accum_init(OV0_ACT(dev, RAGE128_OV0_P1_H_ACCUM_INIT), 0xf) - 0x300000u;
+    uint32_t h_rel0_c = ov0_h_accum_init(OV0_ACT(dev, RAGE128_OV0_P23_H_ACCUM_INIT), 0x7) - 0x300000u;
 
     /* The first source pixel within the line's first octword (16 bytes)
        is OV0_P1_X_START [19:16], and the last is OV0_P1_X_END [10:0],
@@ -837,9 +923,16 @@ rage128_overlay_draw(svga_t *svga, int displine)
        register reads as a .20 value. The DDX loads OV0_P1_V_ACCUM_INIT
        with the source-top fraction plus 1.5 lines (R128DisplayVideo420);
        the integer part is the number of lines the chip loads into its
-       line buffers before the first output line (Multimedia supplement:
-       OV0_P1_V_ACCUM_INIT). OV0_P1_ACTIVE_LINES_M1 [27:16] is the source
-       height minus one. Planar chroma has its own start in the P23
+       line buffers before the first output line, and the fraction is the
+       blend of source lines for it (Multimedia supplement:
+       OV0_P1_V_ACCUM_INIT). The four-tap filter interpolates between its
+       second and third lines, so with three lines in, the line the
+       accumulator less 3.0 names is the second tap; the two-tap blend,
+       with two lines in, takes the accumulator less 2.0. This rule is
+       modeled on the documented horizontal start (see above). At the
+       DDX's 1.5 lines each output line of a 1:1 image falls halfway
+       between two source lines. OV0_P1_ACTIVE_LINES_M1 [27:16] is the
+       source height minus one. Planar chroma has its own start in the P23
        registers, the way the DDX programs them, and steps at the rate the
        format subsamples it by: half the luma rate for YUV12 (4:2:0), a
        quarter for YUV9 (4:1:0, a sample per 4 x 4 pixels). */
@@ -970,22 +1063,33 @@ rage128_overlay_draw(svga_t *svga, int displine)
     o.y_shift   = svga->interlace ? 1 : 0;
     o.hold_log2 = (unsigned int) ecp_div;
 
-    /* Source pixels and lines: the nearest, the chip's two- and four-tap
-       filters (OV0_FILTER_CNTL and OV0_FOUR_TAP_COEF_0 to
-       OV0_FOUR_TAP_COEF_4) not modeled. The horizontal DDA counts from
-       the group origin and holds at the end field; the vertical takes off
-       the DDX's 1.5-line bias, floors at the first line and holds at the
-       last active one. The supplement says the chip shows blank lines
-       below the active lines, and above them as set by
-       OV0_P1_BLNK_LN_AT_TOP_M1 (Multimedia supplement:
-       OV0_P1_BLANK_LINES_AT_TOP), which the model does not do. Addresses
-       pass through the VRAM mask. */
-    o.source.buffer.offset = buf0 & 0xfffffff0;
-    o.source.buffer.pitch  = (buf0 & 1) ? pitch1 : pitch0;
-    o.source.wrap          = 1;
-    o.src_x                = p1_x0;
-    o.step_x               = (gfx3d_step_t) { h_rel0_y, h_step_y, 1u << 20, p1_xe, 1 };
-    o.step_y               = (gfx3d_step_t) { v_acc0_y - 0x180000u, v_inc, 1u << 20, src_h_y - 1, 1 };
+    /* Source pixels and lines through the frame's filters (ov0_kernels):
+       the vertical filter runs first, over every source column of the
+       planes in use, and the horizontal one then reads four taps per
+       output pixel from those (SDK: Calculating the Filter Coefficients,
+       p. 7-22 / PDF 192). The sum of 32nds is rounded to nearest and
+       clamped to a byte; the rounding inside the chip's filters is not
+       documented and is modeled. RGB sources filter each 8-bit channel
+       with the P1 position and kernels, 15 and 16 bpp pixels widened
+       first. The horizontal taps count from the group origin and hold at
+       the end field; the vertical ones hold at the first and the last
+       active line. The supplement says the chip shows blank lines below
+       the active lines, and above them as set by OV0_P1_BLNK_LN_AT_TOP_M1
+       (Multimedia supplement: OV0_P1_BLANK_LINES_AT_TOP), which the model
+       does not do. Addresses pass through the VRAM mask. */
+    gfx3d_overlay_kernels_t kernels;
+    const int               planar = (fmt == RAGE128_OV0_SCALER_SOURCE_YUV9) || (fmt == RAGE128_OV0_SCALER_SOURCE_YUV12);
+
+    ov0_kernels(dev, scale, four_y, planar ? four_c : four_y, &kernels);
+    kernels.x_spacing_log2[0] = (unsigned int) dsh_y;
+    kernels.x_spacing_log2[1] = (unsigned int) (planar ? dsh_c : dsh_y);
+    o.kernels                 = &kernels;
+    o.source.buffer.offset    = buf0 & 0xfffffff0;
+    o.source.buffer.pitch     = (buf0 & 1) ? pitch1 : pitch0;
+    o.source.wrap             = 1;
+    o.src_x                   = p1_x0;
+    o.step_x                  = (gfx3d_step_t) { h_rel0_y, h_step_y, 1u << 20, p1_xe, 1 };
+    o.step_y                  = (gfx3d_step_t) { v_acc0_y - (four_y ? 0x300000u : 0x200000u), v_inc, 1u << 20, src_h_y - 1, 1 };
     switch (fmt) {
         case RAGE128_OV0_SCALER_SOURCE_15BPP:
             o.source.format = GFX3D_FMT_ARGB1555;
@@ -997,10 +1101,11 @@ rage128_overlay_draw(svga_t *svga, int displine)
             o.source.format = GFX3D_FMT_ARGB8888;
             break;
         case RAGE128_OV0_SCALER_SOURCE_VYUY422: /* YUY2: Y0 U Y1 V */
-            o.source.format = GFX3D_FMT_YUYV;
-            break;
         case RAGE128_OV0_SCALER_SOURCE_YVYU422: /* UYVY: U Y0 V Y1 */
-            o.source.format = GFX3D_FMT_UYVY;
+            /* One Cb and one Cr per two luma pixels, sited with the even
+               pixel, so the chroma position is half the luma position. */
+            o.source.format = (fmt == RAGE128_OV0_SCALER_SOURCE_VYUY422) ? GFX3D_FMT_YUYV : GFX3D_FMT_UYVY;
+            o.chroma_x      = (gfx3d_step_t) { h_rel0_y, h_step_y, 1u << 21, p1_xe >> 1, 1 };
             break;
         default: /* YUV9 and YUV12: the U and V planes on the P23 DDA, each held at its own end */
             o.source.format     = (fmt == RAGE128_OV0_SCALER_SOURCE_YUV9) ? GFX3D_FMT_YUV410 : GFX3D_FMT_YUV420;
@@ -1013,8 +1118,8 @@ rage128_overlay_draw(svga_t *svga, int displine)
             o.chroma_src_x[1]   = p3_x0;
             o.planar_x[0]       = (gfx3d_step_t) { h_rel0_c, h_step_c, 1u << 20, p2_xe, 1 };
             o.planar_x[1]       = (gfx3d_step_t) { h_rel0_c, h_step_c, 1u << 20, p3_xe, 1 };
-            o.planar_y          = (gfx3d_step_t) { v_acc0_c - 0x180000u, v_inc >> ((fmt == RAGE128_OV0_SCALER_SOURCE_YUV9) ? 2 : 1),
-                                                   1u << 20, src_h_c - 1, 1 };
+            o.planar_y          = (gfx3d_step_t) { v_acc0_c - (four_c ? 0x300000u : 0x200000u),
+                                                   v_inc >> ((fmt == RAGE128_OV0_SCALER_SOURCE_YUV9) ? 2 : 1), 1u << 20, src_h_c - 1, 1 };
             break;
     }
     /* RGB15 and RGB16 widen each channel as PIX_EXPAND says, the bit the
