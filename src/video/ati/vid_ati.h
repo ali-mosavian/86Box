@@ -1,0 +1,201 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          The blocks the ATI Mach64 and Rage 128 share, grouped by the
+ *          file each is in.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#ifndef VIDEO_ATI_H
+#define VIDEO_ATI_H
+
+#include <stdint.h>
+#include <86box/gfx3d.h>
+
+struct svga_t;
+
+/* vid_ati_idct.c: the MPEG-2 IDCT and the DVD decoder's authentication
+   port, the Rage XL's and the Rage 128's. */
+
+/* The port's states. STATUS reads 8 in the first two, then 1, 9 and 1Ah,
+   and 0 after a wrong answer. */
+typedef enum ati_mia_state_t {
+    ATI_MIA_RESET,     /* the challenge not yet read */
+    ATI_MIA_CHALLENGE, /* the challenge read, its response awaited */
+    ATI_MIA_ACK,       /* the response taken, the host's key awaited */
+    ATI_MIA_RESPONSE,  /* the key's response ready on DATA */
+    ATI_MIA_ARMED,     /* that read back: the session is live */
+    ATI_MIA_FAILED
+} ati_mia_state_t;
+
+typedef struct ati_mia_t {
+    ati_mia_state_t state;
+    int             reset_armed; /* 4 written to STATUS: a 0 next resets the port */
+    uint32_t        seq;         /* the challenges' counter, 0 at power-on */
+    uint32_t        challenge;
+    uint32_t        response;      /* the host's response to the challenge */
+    uint32_t        host_response; /* H of the host's key */
+    uint32_t        key;           /* the running scramble key, 0 until armed */
+} ati_mia_t;
+
+extern const uint8_t ati_idct_scan[2][64]; /* zigzag, alternate: raster index of scan position n */
+
+void     ati_idct_init(void);
+void     ati_idct(int16_t *block);
+uint32_t ati_mia_hash(uint32_t v);
+uint32_t ati_mia_step(uint32_t key);
+uint32_t ati_mia_status(const ati_mia_t *mia);
+void     ati_mia_write_status(ati_mia_t *mia, uint32_t val);
+uint32_t ati_mia_read(ati_mia_t *mia);
+void     ati_mia_write(ati_mia_t *mia, uint32_t val);
+uint32_t ati_mia_descramble(ati_mia_t *mia, uint32_t runs);
+
+static inline int
+ati_mia_armed(const ati_mia_t *mia)
+{
+    return mia->state == ATI_MIA_ARMED;
+}
+
+/* vid_ati_lane.c: the lane the engines draw through gfx3d with. */
+
+/* Whether gfx3d compiles spans on this host (a span compiler for x86-64 and
+   arm64), so the 3D boards offer their "recompiler" option on exactly the
+   hosts that can act on it. */
+#if defined(__aarch64__) || defined(_M_ARM64) || defined(__x86_64__) || defined(_M_X64)
+#    define ATI_HAVE_RECOMPILER 1
+/* clang-format off */
+#    define ATI_RECOMPILER_CONFIG          \
+    {                                      \
+        .name           = "recompiler",    \
+        .description    = "Dynamic recompiler", \
+        .type           = CONFIG_BINARY,   \
+        .default_string = NULL,            \
+        .default_int    = 1,               \
+        .file_filter    = NULL,            \
+        .spinner        = { 0 },           \
+        .selection      = { { 0 } },       \
+        .bios           = { { 0 } }        \
+    },
+/* clang-format on */
+#else
+#    define ATI_HAVE_RECOMPILER 0
+#    define ATI_RECOMPILER_CONFIG
+#endif
+
+/* A renderer over video memory, and the guard of the CPU's accesses to what
+   it holds back. */
+typedef struct ati_lane_t {
+    gfx3d_memory_t    vram;
+    gfx3d_renderer_t *renderer;
+    gfx3d_guard_t    *guard;
+} ati_lane_t;
+
+/* The span compiler's mode: the VM's "recompiler" option, which the
+   environment variable env (0, 1 or "verify"), a developer's switch,
+   overrides. */
+gfx3d_jit_mode_t ati_lane_jit_mode(const char *env, int recompiler);
+
+/* Opens the lane over size bytes of vram on backend, drawing on threads with
+   jit; the guard tells drawn(priv) the colour bytes drawn. 0 without
+   memory. */
+int  ati_lane_open(ati_lane_t *lane, uint8_t *vram, uint32_t size, gfx3d_backend_t backend, int threads,
+                   gfx3d_jit_mode_t jit, gfx3d_drawn_t drawn, void *priv);
+void ati_lane_close(ati_lane_t *lane);
+
+/* Before the CPU reads or writes size bytes at addr of video memory, and
+   after it wrote them. */
+void ati_lane_access(ati_lane_t *lane, uint32_t addr, uint32_t size);
+void ati_lane_written(ati_lane_t *lane, uint32_t addr, uint32_t size);
+
+/* vid_ati_bm.c: a bus master descriptor's bytes between video memory and
+   system memory. */
+typedef struct ati_bm_t {
+    struct svga_t *svga;
+    uint32_t       vram_mask;
+    void          *priv;
+    /* before the bus master reads or writes video memory, and after it wrote
+       it */
+    void (*access)(void *priv, uint32_t addr, uint32_t size);
+    void (*written)(void *priv, uint32_t addr, uint32_t size);
+    /* a read of system memory; NULL: dma_bm_read's */
+    void (*read)(void *priv, uint32_t addr, uint8_t *buf, uint32_t size);
+} ati_bm_t;
+
+/* count bytes at sys of system memory to fb of video memory, or the other
+   way, every dword to or from the same four bytes of video memory with
+   hold. */
+void ati_bm_move(const ati_bm_t *bm, int to_fb, uint32_t fb, uint32_t sys, uint32_t count, int hold);
+
+/* vid_ati_cursor.c: the 2 bpp hardware cursor, a display line of it at a
+   time from svga's latch. */
+typedef struct ati_cursor_t {
+    gfx3d_cursor_kind_t kind;      /* PAIRS (Mach64) or AND_XOR (Rage 128) */
+    int                 nibbles;   /* PAIRS: two pixels to a byte */
+    uint32_t            row;       /* bytes a row */
+    uint32_t            colors[2]; /* XRGB8888 */
+    int                 right;     /* nothing shows at or right of this screen pixel */
+    unsigned int        x_shift;   /* each pixel shown 2^x_shift times */
+    uint32_t            vram_mask;
+    int                 fields; /* interlaced: a field shows every other row */
+    int                 hold;   /* the next line shows this row again */
+} ati_cursor_t;
+
+void ati_cursor_draw(struct svga_t *svga, const ati_cursor_t *cur, int displine);
+
+/* vid_ati_i2c.c: the I2C engine's buffer and transfers. All zero: an empty
+   buffer and no slave held. */
+#define ATI_I2C_BUF_SIZE 16
+
+typedef struct ati_i2c_t {
+    uint8_t buf[ATI_I2C_BUF_SIZE];
+    uint8_t rptr;    /* where the next byte read or sent comes from */
+    uint8_t wptr;    /* where the next byte written or received goes */
+    uint8_t slave;   /* the 7-bit address of the slave held */
+    void   *held_on; /* the bus it is held on; NULL: none */
+} ati_i2c_t;
+
+/* The slave released and the buffer emptied. */
+void    ati_i2c_reset(ati_i2c_t *i2c);
+void    ati_i2c_push(ati_i2c_t *i2c, uint8_t b);
+uint8_t ati_i2c_pop(ati_i2c_t *i2c);
+/* A stop to the slave held, if any. */
+void ati_i2c_release(ati_i2c_t *i2c);
+/* A transfer on bus: naddr address bytes, then ndata data bytes sent or,
+   with receive, received; start before, stop after. 1 when it ends done, 0
+   when a byte is not acknowledged. */
+int ati_i2c_transfer(ati_i2c_t *i2c, void *bus, int start, int stop, int receive, unsigned int naddr,
+                     unsigned int ndata);
+
+/* vid_ati_pci.c: the PCI capability list, AGP at 50h and power management
+   at 5Ch. The writable registers are kept in a chip's configuration space,
+   AGP_COMMAND at 58h and PMCSR at 60h. */
+#define ATI_PCI_AGP_CAP 0x50
+#define ATI_PCI_PM_CAP  0x5c
+
+typedef struct ati_pci_caps_t {
+    uint8_t  agp_rev;          /* the AGP capability's revision byte; 0: none */
+    uint32_t agp_status;       /* AGP_STATUS */
+    uint32_t agp_command;      /* AGP_COMMAND's writable bits */
+    uint32_t agp_command_ones; /* and those that read 1 */
+    uint16_t pmc;              /* the power management capability's PMC; 0: none */
+} ati_pci_caps_t;
+
+/* CAPABILITIES_PTR. */
+uint8_t ati_pci_caps_ptr(const ati_pci_caps_t *caps);
+/* A configuration read or write of addr: 1 when the capabilities answer
+   it. */
+int ati_pci_caps_read(const ati_pci_caps_t *caps, const uint8_t *regs, int addr, uint8_t *val);
+int ati_pci_caps_write(const ati_pci_caps_t *caps, uint8_t *regs, int addr, uint8_t val);
+
+/* vid_ati_vram.c: the pages of len bytes at addr of video memory changed
+   for the display. */
+void ati_mark_changed(struct svga_t *svga, uint32_t vram_mask, uint32_t addr, uint32_t len);
+
+#endif /*VIDEO_ATI_H*/

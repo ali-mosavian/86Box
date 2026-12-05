@@ -1,0 +1,270 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          ATI mach64 PCI configuration space, with the Rage Pro's AGP and
+ *          the Rage LT Pro's and Rage XL's power management capabilities.
+ *
+ * Authors: Sarah Walker, <https://pcem-emulator.co.uk/>
+ *          Miran Grca, <mgrca8@gmail.com>
+ *          Connor Hyde, <mario64crashed@gmail.com> <https://starfrost.net>
+ *          Avastrap2, <https://github.com/Avastrap2>
+ *
+ *          Copyright 2008-2019 Sarah Walker.
+ *          Copyright 2016-2019 Miran Grca.
+ *          Copyright 2026 Connor Hyde.
+ *          Copyright 2026 Avastrap2.
+ */
+
+#include "vid_ati_mach64.h"
+
+/* The capabilities (vid_ati_pci.c). The Rage Pro's AGP, revision 1.0:
+   the status gives the 1x and 2x rates and sideband addressing, the "2X
+   (133 MHz) fully pipelined operation and sideband support" of the BL440ZX
+   TPS 1.7; the request queue depth (31:24, here 8) is not in our documents.
+   The command register keeps the rate (1:0), AGP_ENABLE (8), SBA_ENABLE (9)
+   and the request depth (31:24) it is given (AGP Interface Specification
+   1.0, 6.1.4-6.1.5); the rate field takes the rates the status offers (AGP
+   2.0 6.1.10: unimplemented fields read 0). The rates are the chip's
+   agp_rates: the GD, the AGP 1x part (Controller Specifications 2.3.1,
+   table 2-1), offers 1x only.
+
+   The Rage LT Pro's and Rage XL's power management (LT Pro RRG 6-8, 6-9;
+   XL/XC RRG 6-9, 6-10): D1 and D2 supported (D2 not on the XC), no PME.
+   Neither RRG gives the version field (2:0): the LT Pro's is taken as 1
+   (PCI PM 1.0), the XL's as 2 (PCI PM 1.1), what PCI Rage XL boards
+   report. The PMC is the chip's pci_pmc. */
+#define RAGEPRO_AGP_STATUS 0x07000200
+
+static ati_pci_caps_t
+mach64_pci_caps(const mach64_t *mach64)
+{
+    const uint32_t       rates = mach64->chip->agp_rates;
+    const ati_pci_caps_t caps  = {
+        .agp_rev          = rates ? 0x10 : 0x00,
+        .agp_status       = RAGEPRO_AGP_STATUS | rates,
+        .agp_command      = 0xff000300u | rates,
+        .agp_command_ones = 0,
+        .pmc              = mach64->chip->pci_pmc
+    };
+
+    return caps;
+}
+
+uint8_t
+mach64_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
+{
+    const mach64_t *mach64 = (mach64_t *) priv;
+
+    switch (addr) {
+        case PCI_REG_VENDOR_ID_L:
+            return 0x02; /*ATi*/
+        case PCI_REG_VENDOR_ID_H:
+            return 0x10;
+        case PCI_REG_DEVICE_ID_L:
+            return mach64->pci_id & 0xff;
+        case PCI_REG_DEVICE_ID_H:
+            return mach64->pci_id >> 8;
+        case PCI_REG_COMMAND:
+            return mach64->pci_regs[PCI_REG_COMMAND]; /*Respond to IO and memory accesses*/
+        case PCI_REG_STATUS_L:
+            /* Both AGP boards are 66 MHz capable. Only the Pro has an AGP
+               capability list; the IIC uses PCI transfers on the AGP bus.
+               The Rage XL has a capability list and is fast back-to-back
+               capable (XL/XC RRG 6-2). */
+            return mach64->chip->pci_status;
+        case PCI_REG_STATUS_H:
+            return 1 << 1; /*Medium DEVSEL timing*/
+        case PCI_REG_REVISION:
+            /* The ASIC ID, CONFIG_CHIP_ID 31:24 (VT/RAGE RRG 7-2, 4-17). */
+            return mach64->config_chip_id >> 24;
+        case PCI_REG_PROG_IF:
+            return 0; /*Programming interface*/
+        case PCI_REG_SUBCLASS:
+            /* VGA-compatible display controller; CFG_CHIP_CLASS "00h -
+               (80h when VGA disabled)" (VT/RAGE RRG 4-17). ATI's M64DIAG
+               looks for 03h/00h, or 80h with the VGA off. */
+            if (!mach64_vga_enabled(mach64))
+                return 0x80;
+            return 0x00;
+        case PCI_REG_CLASS:
+            return 0x03;
+        case PCI_REG_BAR0_BYTE0:
+            return 0x00; /*Linear frame buffer address*/
+        case PCI_REG_BAR0_BYTE1:
+            return 0x00;
+        case PCI_REG_BAR0_BYTE2:
+            return mach64->linear_base >> 16;
+        case PCI_REG_BAR0_BYTE3:
+            return mach64->linear_base >> 24;
+        case PCI_REG_BAR1_BYTE0:
+            if (mach64->chip->block_io)
+                return 0x01; /*Block decoded IO address*/
+            return 0x00;
+        case PCI_REG_BAR1_BYTE1:
+            if (mach64->chip->block_io)
+                return mach64_block_io(mach64) >> 8;
+            return 0x00;
+        case PCI_REG_BAR1_BYTE2:
+            if (mach64->chip->block_io)
+                return mach64_block_io(mach64) >> 16;
+            return 0x00;
+        case PCI_REG_BAR1_BYTE3:
+            if (mach64->chip->block_io)
+                return mach64_block_io(mach64) >> 24;
+            return 0x00;
+        case PCI_REG_BAR2_BYTE0 ... PCI_REG_BAR2_BYTE3:
+            /* The auxiliary register aperture, 4K (mach64_updatemapping). */
+            if (mach64->chip->aux_aperture)
+                return mach64->aux_base >> ((addr & 3) * 8);
+            return 0x00;
+        case PCI_REG_ROM_BAR_BYTE0:
+            return (mach64->on_board) ? 0 : (mach64->pci_regs[0x30] & 0x01); /*BIOS ROM address*/
+        case PCI_REG_ROM_BAR_BYTE1:
+            return (mach64->on_board) ? 0 : mach64_rom_bar_byte1(mach64);
+        case PCI_REG_ROM_BAR_BYTE2:
+            return (mach64->on_board) ? 0 : mach64->pci_regs[0x32];
+        case PCI_REG_ROM_BAR_BYTE3:
+            return (mach64->on_board) ? 0 : mach64->pci_regs[0x33];
+        case 0x2c ... 0x2f:
+        case 0x4c ... 0x4f:
+            /* The Rage XL's subsystem IDs are CONFIG_STAT1 (block 0
+               25h): SUBSYS_VEN_ID in 31:16, SUBSYS_DEV_ID in 15:0, read from
+               the card's ROM after the PCI reset, or written by a system
+               BIOS through the alias at 4Ch (XL/XC RRG 4-36; Controller
+               Specifications 3.10.2). */
+            if (mach64->chip->subsys_alias)
+                return mach64->gtb_regs[0x94 + ((addr + 2) & 3)];
+            return 0x00;
+        case PCI_REG_INT_LINE:
+            return mach64->int_line;
+        case PCI_REG_INT_PIN:
+            return PCI_INTA;
+        case MACH64_PCI_IOCONFIG:
+            if (mach64->chip->genena)
+                return mach64->pci_regs[MACH64_PCI_IOCONFIG];
+            return mach64->use_block_decoded_io | mach64->io_base;
+        case PCI_REG_CAPS_PTR:
+            /* The PCI XL has no AGP capability: its list starts at power
+               management. */
+            {
+                const ati_pci_caps_t caps = mach64_pci_caps(mach64);
+
+                return ati_pci_caps_ptr(&caps);
+            }
+        default:
+            {
+                const ati_pci_caps_t caps = mach64_pci_caps(mach64);
+                uint8_t              val;
+
+                if (ati_pci_caps_read(&caps, mach64->pci_regs, addr, &val))
+                    return val;
+            }
+            break;
+    }
+    return 0;
+}
+
+void
+mach64_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void *priv)
+{
+    mach64_t *mach64 = (mach64_t *) priv;
+
+    // Addresses that DON'T need to
+    bool dont_remap_io = (addr == PCI_REG_COMMAND // controls the mapping so we don't use the default behaviour
+    || addr == PCI_REG_BAR0_BYTE2
+    || addr == PCI_REG_BAR0_BYTE3
+    || (addr >= PCI_REG_ROM_BAR_BYTE0 && addr <= PCI_REG_ROM_BAR_BYTE3));
+
+    if (!dont_remap_io
+    && (mach64->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_IO))
+    {
+        mach64_io_unmap(mach64);
+    }
+
+    switch (addr) {
+        case PCI_REG_COMMAND:
+            /* I/O and memory enables; the VT and 3D Rage have no bus
+               master, "Always 0" (VT/RAGE RRG 7-1). */
+            mach64->pci_regs[PCI_REG_COMMAND] = val & mach64->chip->pci_command_mask;
+            if (val & PCI_COMMAND_IO)
+                mach64_io_map(mach64);
+            else
+                mach64_io_unmap(mach64);
+            mach64_updatemapping(mach64);
+            break;
+        case PCI_REG_BAR0_BYTE2:
+            if (mach64->chip->config_ct)
+                val = 0;
+            mach64->linear_base = (mach64->linear_base & 0xff000000) | ((val & 0x80) << 16);
+            mach64_updatemapping(mach64);
+            break;
+        case PCI_REG_BAR0_BYTE3:
+            mach64->linear_base = (mach64->linear_base & 0x800000) | (val << 24);
+            mach64_updatemapping(mach64);
+            break;
+        case PCI_REG_BAR1_BYTE1:
+            if (mach64->chip->block_io)
+                mach64->block_decoded_io = (mach64->block_decoded_io & 0xffff00ff) | (val << 8);
+            break;
+        case PCI_REG_BAR1_BYTE2:
+            if (mach64->chip->block_io)
+                mach64->block_decoded_io = (mach64->block_decoded_io & 0xff00ffff) | (val << 16);
+            break;
+        case PCI_REG_BAR1_BYTE3:
+            if (mach64->chip->block_io)
+                mach64->block_decoded_io = (mach64->block_decoded_io & 0x00ffffff) | (val << 24);
+            break;
+        case PCI_REG_BAR2_BYTE0 ... PCI_REG_BAR2_BYTE3:
+            if (mach64->chip->aux_aperture) {
+                const int shift = (addr & 3) * 8;
+
+                mach64->aux_base = ((mach64->aux_base & ~(0xffu << shift)) | (val << shift)) & 0xfffff000;
+                /* Moved with the last byte: configuration writes come a byte
+                   at a time, and the halves of a sizing probe are no address. */
+                if (addr == PCI_REG_BAR2_BYTE3)
+                    mach64_updatemapping(mach64);
+            }
+            break;
+        case PCI_REG_ROM_BAR_BYTE0 ... PCI_REG_ROM_BAR_BYTE3:
+            if (mach64->on_board)
+                return;
+            mach64->pci_regs[addr] = val;
+            mach64_update_rom(mach64);
+            return;
+        case PCI_REG_INT_LINE:
+            mach64->int_line = val;
+            break;
+        case 0x4c ... 0x4f:
+            /* The Rage XL's and LT Pro's writable alias of the
+               subsystem IDs. */
+            if (mach64->chip->subsys_alias)
+                mach64->gtb_regs[0x94 + ((addr + 2) & 3)] = val;
+            break;
+        case MACH64_PCI_IOCONFIG:
+            /* Bit 3 turns GENENA's decoding off (VT RRG 7-4). */
+            if (mach64->chip->genena)
+                mach64->pci_regs[MACH64_PCI_IOCONFIG] = val & 0x0f;
+            mach64->io_base = val & 0x03;
+            if (mach64->chip->block_io)
+                mach64->use_block_decoded_io = val & 0x04;
+            break;
+        default:
+            {
+                const ati_pci_caps_t caps = mach64_pci_caps(mach64);
+
+                ati_pci_caps_write(&caps, mach64->pci_regs, addr, val);
+            }
+            break;
+    }
+
+    if (!dont_remap_io
+    && (mach64->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_IO))
+    {
+        mach64_io_map(mach64);
+    }
+}

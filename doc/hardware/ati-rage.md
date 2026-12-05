@@ -114,10 +114,162 @@ plays and returns to the visible registration dialog. The subsequent movie
 plays inside the VAIO interface with the surrounding controls visible, and
 the Exit controls return to the Windows desktop.
 
+## PCI
+
+The 3D Rage has no bus master. Its PCI COMMAND bus master enable is
+"Always 0" (RRG-G02700 7-1), as on the VT.
+
+## Draw engine
+
+The DP_PIX_WIDTH fields are 4 bits wide from the 3D Rage on (RRG-G02700
+4-92). The engine draws Y8 (8) as bytes, and YUV422 (11) and aYUV444 (14)
+as dwords. The Rage Pro adds more formats.
+
+The scaler's two packed YUV 422 types store a pixel pair as Y0 U Y1 V
+(type 11, VYUY) or U Y0 V Y1 (type 12, YVYU), from the low byte up
+(PRG-215R3 8-7). This holds both as a source and as a destination.
+
+CLR_CMP_SRC is 2 bits wide from the 3D Rage on (RRG-G02700 4-100). Value 2
+keys on the texel or scaler source. A 2D pixel has neither, so its compares
+are false and it is drawn. Value 3 is reserved and draws the same way.
+
+SRC_8x8x8_BRUSH (SRC_CNTL bit 5) tiles an 8 bpp linear source as an 8x8
+brush. The Rage II, the VT-B and the Rage Pro have it (RRG-G03300 5-20 and
+5.2.2). The 3D Rage lacks the bit and reads the source linearly.
+
+DP_SET_GUI_ENGINE (0_BF) sets up the engine in one write. The Rage II has
+it, and ATI's Rage II+ Windows 95 driver writes it before each fill. The
+3D Rage has no such register (RRG-G02700) and ignores the write.
+
+COLOR_OVERRIDE (SCALE_3D_CNTL bit 13) works only with TEX_MAP_AEN
+(RRG-G02700 6-5). The colour interpolators replace the texel's colour, and
+the texel gives only its alpha. On the Rage Pro the same bit is
+ALPHA_BLEND_SAT.
+
+## Drawing
+
+The engine's trapezoids and 3D lines go through gfx3d's spans: the edges
+are walked here, and each scan line goes to gfx3d with its interpolators at
+its first pixel in the chip's own fixed point. Colour reads S.8.12 and depth
+S.16.12, a field 0 where its top bit is set. S and T are second order, and
+the level of detail comes from the largest derivative. Spans draw on the
+emulation thread; the render threads option sets the Rage Pro's triangles.
+
+Drawing the old row code and the spans on 24,000 random register states
+leaves these differences:
+- A Y8 destination packs as gfx3d's Y8, 77/151/28, not 77/150/29. A
+  pseudo-colour destination blends with its RGB332 value, not the DAC
+  palette's. The Rage Pro does the same.
+- A texel key with bits above the texel's width matches on its low bits.
+  The old code never matched one.
+- With DP_SRC's constant colour, a destination colour key and X error
+  diffusion together, a pixel the key hides does not carry the diffusion on.
+
+The front-end scaler draws a rectangle as one gfx3d blit, on every chip that
+has it:
+- the accumulators are held steps;
+- the filter weighs by 4 bits, between the lines first;
+- YUV is filtered before conversion;
+- CLR_CMP and DP_MIX are keys and outcomes;
+- the dither is the engine's reduction, on the spans' carry;
+- the iterated alpha reads through its register's field;
+- the Rage XL's IDCT residual is staged by pixel.
+
+The old per-pixel scaler and the blit were drawn on 20,000 random register
+states (3D Rage II+, Rage Pro, Rage XL with the IDCT). These differences are
+left:
+- An accumulator below 0 makes both filter taps the edge pixel; the old code
+  weighed in the next one. An odd pixel at the left edge takes its pair's
+  chroma, so it is affected too.
+- A pseudo-colour destination under a blend is read as RGB332, as the spans
+  read it.
+- An intra IDCT draw ignores the source's alpha mask.
+- With TEX_BLEND_FCN 3 under a blend and TEX_AMASK_AEN, the alpha is the
+  filtered one; the old code took the nearest pixel's.
+- Two old bugs are fixed:
+  - the old code read a packed 24 bpp destination as 0, so the write mask
+    lost D's bits;
+  - DP_MIX 17h at 32 bpp lost the carry out of the top byte.
+
+## Driver behaviour
+
+What guest software does with the 3D Rage and Rage II, by OS and program.
+The Rage IIC's is in [ati-rage2c.md](ati-rage2c.md).
+
+- **Windows 95, Sony PCV-90 recovery CD driver** (June 1996, 3D Rage).
+  - It programs the original GT's legacy video buffer registers. On a
+    Rage II that leaves the scaler's own buffers unset.
+  - Before a mode switch it sets CRTC_DISPLAY_DIS, then turns the display
+    on again with VGA ATTRX bit 5 (traced).
+  - See [PCV-90 recovery reproduction](#pcv-90-recovery-reproduction).
+- **Windows 98, Rage II driver 4.10.2420** (`w82420en.exe`). See [Rage II
+  ATI3DCIF drivers](#rage-ii-ati3dcif-drivers). MechWarrior 2's ATI 3D
+  Rage edition draws through ATI3DCIF at 512x384, and writes the
+  trapezoid Bresenham ERR, INC and DEC fields sign-extended (captured
+  stream).
+- **Windows XP, Rage II driver.** Around its BIOS calls it saves and
+  restores the VGA attribute registers, which leaves ATTRX bit 5 clear. It
+  then writes CRTC_GEN_CNTL back as it read it (traced; the desktop
+  blanked).
+- **Windows 95, Rage II+ driver.**
+  - It writes DP_SET_GUI_ENGINE before each fill, which opens the scissors
+    with SC_RIGHT 1FFFh: it needs the 14-bit scissors.
+  - It uses the register copy in the top 4K of the big-endian aperture. If
+    that window reads as memory, it rejects the card ("The adapter type is
+    incorrect").
+  - ATI's 5.24 driver, which lists the IIC, draws disabled text at 15 bpp
+    through DP_FRGD_CLR_MIX and DP_FRGD_BKGD_CLR.
+- **Windows NT 3.5, Rage II+ driver.** It opens the scissors over all of
+  video memory just before a GEN_GUI_EN engine reset, then caches bitmaps
+  below the visible screen (86Box issue 8188).
+- **ARS2D, the Rage II+ BIOS.**
+  - It sizes its SGRAM by toggling EXT_MEM_CNTL bit 29 and reading it
+    back. POST stalls if the write is lost.
+  - It sets GENENA and GENVS before it uses the VGA ports.
+  - ATI's software bit-bangs I2C on GP_IO: the clock on pin B or A, the
+    data on pin 4 or C, each direction bit 16 above its data bit.
+- **Windows 95, ATI Direct3D HAL (GT, GT-B).**
+  - Before its first draw it waits for more than 32 free entries in
+    GUI_STAT, and it reads GUI_STAT's scissor bits while it sets up.
+  - It sets up trapezoids through the write-only DST_Y_X alias at 134h.
+  - It draws a triangle's second trapezoid with a new TRAIL_X, and leaves
+    DST_Y_X and the interpolators where the first trapezoid ended.
+  - It draws wireframe edges and points as 3D lines: DP_SRC foreground 5
+    with SCALE_3D_FCN 2 or 3. Their Bresenham terms are in accumulator
+    form. A line chain starts each line from DST_X/Y as the last pixel
+    left them.
+  - It passes Direct3D texture coordinates without a half-texel bias. On
+    Final Reality's neon entrance, T 0 of a wrapping map blends its last
+    and first rows equally.
+  - It repeats the smallest mip map's offset in every smaller level's
+    TEX_n_OFF.
+  - Its alpha-mask pass switches DP_FRGD_SRC to 3D data, with DP_MONO_SRC
+    always one. Its two-pass trilinear filter uses TEX_BLEND_FCN 3 with
+    alpha blending.
+  - With Forsaken, it keys black RGB565 and ARGB1555 textures with
+    CLR_CMP_CLR 0 and CLR_CMP_MASK FFFFh.
+- **3D WinBench 98** times a Z-buffer clear. The engine's timing is not
+  modelled (a guest spinning on GUI_STAT drains the FIFO instead), so it
+  reports about 7600 Mpixels/s.
+
+### Driver bugs
+
+The Direct3D HAL depends on behaviour the guide does not document:
+- It draws the second trapezoid on the live S/T state without rewriting
+  it. This needs 5 fraction bits hidden beyond the register fields.
+- It leaves a positive starting Bresenham error, and START can lie
+  outside the triangle. Both need the fields to wrap; ATI3DCIF 4.03.2510
+  takes these steps in software for older chips. Its set-up can likewise
+  carry a colour interpolator outside its S.8.12 field and back.
+- It gives a shared edge that only one side may draw the same lead and
+  trail, and needs that span to be empty.
+- Its multipass filters set TEX_BLEND_FCN 2 or 3 without BILINEAR_TEX_EN,
+  and need nothing drawn while magnifying.
+
 ## Validation
 
 The Mach64 accelerator tests cover the original GT overlay as well as VT2
-and GT-B. The 3D suite runs against both GT and GT-B (2202 draw cases).
+and GT-B. The 3D suite runs against both GT and GT-B (2216 draw cases).
 Standalone cards have also reached the PCV-90 BIOS screen, with PCI revision
 40/9a and the auxiliary BAR absent/present respectively. Headless startup
 has been verified with the Qt 5 static Windows build. Live MMIO checks

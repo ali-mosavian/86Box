@@ -1,0 +1,2239 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          ATI Rage 128 Pro -- shared device state and prototypes.
+ *
+ *          The device state struct every block of the card works on, the
+ *          inline helpers more than one block needs (card address
+ *          routing, the tile transform, the command ring size), and the
+ *          entry points each block's file exports to the others.
+ *
+ *          Terms used below: the "CPU thread" is 86Box's emulation
+ *          thread, which runs the guest's register accesses; the "CCE
+ *          thread" runs the command processor (vid_ati_rage128_pm4.c).
+ *          3D drawing goes through the triangle pipeline lane
+ *          (vid_ati_rage128_gfx3d.c), which hands it to gfx3d's
+ *          software renderer or a host GPU backend.
+ *
+ *          Relevant literature:
+ *
+ *          [1] ATI Technologies, "RAGE 128 PRO Register Reference Guide",
+ *              RRG-G04500-C Rev 1.01, January 2000. Cited below as
+ *              "RRG: <register>, p. <printed page> / PDF <viewer page>".
+ *
+ *          [2] ATI Technologies, "RAGE 128 Software Development Guide",
+ *              SDK-G04000 Rev 0.01, August 1999. Cited as "SDK: ...".
+ *
+ *          [3] ATI Technologies, "RAGE 128 Register Reference Supplement:
+ *              Registers for CCE 3D Packets", 1999. Cited by its title
+ *              and register; it has no page numbers.
+ *
+ *          [4] ATI Technologies, "RAGE 128 Register Reference Supplement:
+ *              Multimedia Registers", 1999. Cited the same way.
+ *
+ *          [5] ATI Technologies, "Rage 128 Register Reference Supplement:
+ *              Bus Master Registers", 1999. Cited the same way.
+ *
+ * Authors: skiretic.
+ *
+ *          Copyright 2026 skiretic.
+ */
+#ifndef VIDEO_ATI_RAGE128_H
+#define VIDEO_ATI_RAGE128_H
+
+#include <stdatomic.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+#include <86box/device.h>
+#include <86box/mem.h>
+#include <86box/rom.h>
+#include <86box/thread.h>
+#include <86box/timer.h>
+#include <86box/vid_svga.h>
+#include <86box/gfx3d.h>
+#include "vid_ati.h"
+
+/* The emulator's render thread option supports counts from 1 to 4. */
+#define RAGE128_MAX_RENDER_THREADS 4
+
+extern int rage128_do_log;
+
+void rage128_log(const char *fmt, ...);
+
+/* One queued MPEG-2 motion-compensation launch: a copy of the MC control
+   registers taken at the MC_START_CNTL write that launched it. Launches
+   wait in a queue because the residual they add is complete only after
+   the macroblock's sixth 8x8 block has been transformed. */
+typedef struct rage128_mc_cmd_t {
+    uint32_t x1, y1; /* SRC1 half-pel accumulators           */
+    uint32_t adj1, idct_en, sec_tex;
+    uint32_t x2, y2, adj2; /* SRC2, second reference               */
+    uint32_t dx, dy, adjd; /* DST position within the surface      */
+    uint32_t slot1;        /* reference slot indices               */
+    int32_t  slot2;        /* -1 = no second reference             */
+    uint32_t dst_addr, pred, w, h;
+} rage128_mc_cmd_t;
+
+/* Monotonic nanosecond clock for every profiling timestamp (the GPU
+   backend's prof_now is this function). Some probes stamp an access path
+   that takes under 100 ns several times, so the clock must cost far less
+   than the path it measures. On macOS it reads the raw uptime counter,
+   mach_absolute_time, and scales it to nanoseconds itself with the
+   timebase ratio numer/denom (125/3 for the 24 MHz counter of Apple
+   silicon). clock_gettime_nsec_np on the raw uptime clock returns the
+   same values, but it fetches the timebase and converts on every read;
+   in a profiled Quake 3 run a third of the clock's samples were in that
+   conversion. Measured in a tight loop on an M1 Pro: about 10 ns per
+   read this way, 11 ns through clock_gettime_nsec_np and 21 ns through
+   clock_gettime(CLOCK_MONOTONIC).
+   The timebase is cached in one 64-bit word (numer in the high half,
+   denom in the low half), so a thread reads either 0, and fetches the
+   timebase itself, or both halves at once. Each file that includes this
+   header has its own copy of the cache.
+   The two mach functions are declared here instead of including
+   <mach/mach_time.h>, because its type headers collide with 86Box macros
+   that most device files define before this header (cpu.h `cycles`,
+   plat.h `fallthrough`, thread.h `thread_t`). Both declarations match
+   the macOS SDK's (kern_return_t is int; the struct tag is the SDK's
+   own, left incomplete here, and holds numer then denom as two
+   uint32_t), so a file that also includes the real header still
+   compiles. */
+#ifdef __APPLE__
+struct mach_timebase_info;
+extern uint64_t mach_absolute_time(void);
+extern int      mach_timebase_info(struct mach_timebase_info *info);
+#endif
+
+static inline uint64_t
+rage128_now_ns(void)
+{
+#ifdef __APPLE__
+    static _Atomic uint64_t tb_pack;
+    uint64_t                tb = atomic_load_explicit(&tb_pack, memory_order_relaxed);
+
+    if (__builtin_expect(tb == 0, 0)) {
+        uint32_t info[2] = { 0, 1 }; /* numer, denom */
+
+        mach_timebase_info((struct mach_timebase_info *) (void *) info);
+        tb = ((uint64_t) info[0] << 32) | info[1];
+        atomic_store_explicit(&tb_pack, tb, memory_order_relaxed);
+    }
+    return mach_absolute_time() * (tb >> 32) / (uint32_t) tb;
+#else
+    struct timespec ts;
+
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t) ts.tv_sec * 1000000000ull + (uint64_t) ts.tv_nsec;
+#endif
+}
+
+/* Entries of the texture staging table (rage128_t tex_stage). */
+#define R128_TEX_BATCH_ENTS 256u
+
+/* A Rage 128 chip: the identity it reports and the optional blocks its
+   die carries. The table is rage128_chips in vid_ati_rage128.c. */
+#define RAGE128_FEAT_TMDS (1u << 0) /* flat panel and TMDS transmitter registers */
+typedef struct rage128_chip_t {
+    uint16_t device_id;   /* PCI DEVICE_ID */
+    uint32_t cfg_ati_rev; /* CONFIG_CNTL.CFG_ATI_REV_ID, in place */
+    uint32_t features;    /* RAGE128_FEAT_* */
+} rage128_chip_t;
+
+/* A board: the chip it carries, its video BIOS and its reference
+   oscillator. device_t.local indexes rage128_boards. */
+typedef struct rage128_board_t {
+    const rage128_chip_t *chip;
+    const char           *rom_path;
+    double                ref_freq_hz;
+} rage128_board_t;
+enum {
+    RAGE128_BOARD_FURY_PRO = 0, /* Rage Fury Pro, AGP */
+    RAGE128_BOARD_XPERT128_PCI, /* Xpert 128, PCI */
+    RAGE128_BOARD_FURY_MAXX     /* Rage Fury MAXX, AGP (vid_ati_rage128_maxx.c) */
+};
+extern const rage128_board_t rage128_boards[];
+
+typedef struct rage128_t {
+    svga_t svga;
+    rom_t  bios_rom;
+
+    mem_mapping_t lfb_mapping;  /* BAR0 linear framebuffer        */
+    mem_mapping_t agp_mapping;  /* BAR0 upper half: AGP image      */
+    mem_mapping_t mmio_mapping; /* BAR2 register block             */
+
+    uint8_t pci_regs[256];
+    uint8_t pci_slot;
+
+    uint32_t lfb_base;
+    uint32_t mmio_base;
+    uint32_t io_base;
+    uint32_t io_mapped; /* I/O BAR window installed at this base, 0 if none */
+    uint32_t mm_index;  /* MM_INDEX: register pointer for the indexed
+                           MM_INDEX / MM_DATA access through I/O or MMIO */
+
+    int vga_disabled; /* VGA_DISABLE board strap (CONFIG_XSTRAP bit 0, RRG:
+                         CONFIG_XSTRAP, p. 3-11 / PDF 29): a board built as
+                         a secondary card powers up with the whole legacy
+                         VGA decode off */
+    int has_bios_rom; /* a flash ROM sits behind the chip's ROM interface;
+                         with none, the expansion ROM BAR (PCI config 0x30)
+                         reads back as zero, which says "no ROM" */
+
+    uint32_t bios_scratch[4]; /* BIOS_0_SCRATCH to BIOS_3_SCRATCH: scratch
+                                 memory for the video BIOS (RRG:
+                                 BIOS_0_SCRATCH, p. 3-85 / PDF 103) */
+
+    /* Chip core configuration registers (vid_ati_rage128.c). Their
+       defaults and read-only bits follow the guide, with the cites next
+       to the defines in vid_ati_rage128_regs.h. */
+    uint32_t bus_cntl;
+    uint32_t bus_cntl1;
+    uint32_t config_cntl;
+    uint32_t gen_reset_cntl;
+    uint32_t config_memsize;
+    uint32_t test_debug_cntl;
+    uint32_t test_debug_mux;
+    uint32_t hw_debug;
+    uint32_t host_path_cntl;
+    uint32_t mem_cntl;
+    uint32_t ext_mem_cntl;
+    uint32_t mem_addr_config;
+    uint32_t mem_intf_cntl;
+    uint32_t mem_str_cntl;
+    uint32_t mem_init_lat_timer;
+    uint32_t mem_sdram_mode_reg;
+    uint32_t pad_ctlr_strength;
+    uint32_t pc_misc_ctl;
+    uint32_t videomux_cntl;
+    uint32_t surface_delay;
+    /* The four SURFACE windows that translate CPU aperture addresses into
+       tiled memory, 0x0B04-0x0B3C (RRG: SURFACE0_LOWER_BOUND, p. 3-225 /
+       PDF 243). A window is on when its SURFn_PITCHSEL is nonzero (RRG:
+       SURFACE0_INFO, p. 3-228 / PDF 246). The guide gives the fields but
+       no description of the translation; the model routes an access
+       inside an enabled window
+       through r128_tile_off, so the CPU sees memory in the same layout
+       the tiled 2D, 3D and scanout paths use. surf_xlate_on is set while
+       any window is on, so the aperture handlers skip the window search
+       with one test when none is. */
+    uint32_t surf_lower[4];
+    uint32_t surf_upper[4];
+    uint32_t surf_info[4];
+    int      surf_xlate_on;
+    /* OV0 hardware video overlay (vid_ati_rage128_ov0.c). The block's 64
+       dwords (0x0400-0x04FF) are stored twice: shadow holds the last
+       write and is what reads return, active is what the compositor
+       uses. Drivers update the overlay by setting OV0_LOCK in
+       OV0_REG_LOAD_CNTL, writing the set and clearing the lock (SDK:
+       Autonomous Update, p. 7-24 / PDF 194; xf86-video-r128 r128_video.c
+       R128DisplayVideo422). While the lock is held, writes go to shadow
+       only. A register reaches active in two parts: the bits outside its
+       double-buffered fields move at the write, or at the unlock for a
+       write made under the lock; the double-buffered fields move at the
+       next vertical blank while the lock is clear and
+       OV0_DOUBLE_BUFFER_REGS is set in OV0_SCALE_CNTL, and at the write
+       or the unlock like the other bits while it is clear (Multimedia
+       supplement: OV0_REG_LOAD_CNTL, OV0_SCALE_CNTL). pending has one
+       bit per dword of the block for a register whose double-buffered
+       fields the vertical blank commit still has to take; it is atomic
+       because the display callback that commits and the register traffic
+       that queues can run on different threads. */
+    struct {
+        uint32_t         shadow[64];
+        uint32_t         active[64];
+        _Atomic uint64_t pending;
+        /* The scaler's internal copy of OV0_SOFT_EOF_TOGGLE (bit 6 of
+           OV0_AUTO_FLIP_CNTRL, held at that bit position) and the field
+           description it took when that copy last changed state:
+           OV0_SOFT_BUF_NUM in bits [2:0] and OV0_SOFT_BUF_ODD in bit 4.
+           The supplement says the buffer number and the odd flag are
+           ignored until the internal, double-buffered toggle changes
+           state, which happens at the start of a vertical blank with
+           OV0_LOCK clear (Multimedia supplement: OV0_AUTO_FLIP_CNTRL),
+           so the compositor reads the buffer number from flip_sel, not
+           from the active register. Both are 0 at reset. flip_sel is
+           the newest of the submitted fields the scaler keeps for
+           deinterlacing and cur_sel the one before it, in the same
+           format (SDK: Autoflipping and Advanced Deinterlacing, p. 7-25 /
+           PDF 195: Next and Curr). pat_ptr is the deinterlace pattern
+           pointer, the entry of OV0_DEINT_PAT in use (read back in
+           OV0_DEINT_PAT_PNTR), and pat_rst is set after a repeat field,
+           so the next field takes entry 0 (see ov0_take_flip). */
+        uint32_t         eof_toggle;
+        uint32_t         flip_sel;
+        uint32_t         cur_sel;
+        uint32_t         pat_ptr;
+        int              pat_rst;
+        /* Witness for OV0_VBLANK_DURING_LOCK, bit 1 of OV0_REG_LOAD_CNTL.
+           The supplement updates that status only when OV0_LOCK goes from
+           1 to 0, to 1 when a vertical blank happened while the lock was
+           held (Multimedia supplement: OV0_REG_LOAD_CNTL). vblank_seq
+           counts vertical blank starts, lock_vblank_seq holds the count
+           at the lock's rising edge, and vblank_during_lock is the status
+           latched at its falling edge, which reads return until the next
+           falling edge. The counter is atomic because the display callback
+           and the register traffic can run on different threads. It is a
+           separate counter, not frame_count or the guest-clearable
+           CRTC_VBLANK_SAVE flag, so neither a frame-count consumer nor a
+           guest clearing CRTC_STATUS can disturb the witness. */
+        atomic_uint vblank_seq;
+        uint32_t    lock_vblank_seq;
+        uint32_t    vblank_during_lock;
+        /* OV0_FLIP, the overlay's signal to the GUI engine, held as
+           flip_low = the signal is low. An unlock goes low when
+           OV0_STALL_GUI_UNTIL_FLIP was set under the lock (stall_armed),
+           and the vertical blank that flips the registers sets it high
+           again; WAIT_UNTIL EVENT_OV0_FLIP stalls the command FIFO while
+           it is low (RRG: WAIT_UNTIL, p. 3-239 / PDF 257). flip_low is
+           atomic because the CCE thread tests it. */
+        int        stall_armed;
+        atomic_int flip_low;
+    } ov0;
+    uint32_t ov0_reg_load_cntl; /* OV0_REG_LOAD_CNTL (0x0410), the overlay
+                                   load lock; the read-only OV0_LOCK_READBACK
+                                   (bit 3) and OV0_VBLANK_DURING_LOCK (bit 1)
+                                   are never stored, reads synthesize them */
+    /* DVD subpicture block (vid_ati_rage128_ov0.c). Registers keep what
+       was written and read it back (only the new-frame strobe,
+       RAGE128_SUBPIC_CNTL_NEW_FRAME, reads as 0): the DVD driver's
+       subpicture parser
+       read-modify-writes them and would lose the display enable
+       otherwise. The palette RAM sits behind the index / data pair at
+       0x057c / 0x0580. */
+    struct {
+        uint32_t regs[19]; /* 0x0540-0x0588 as written; reads return these */
+        uint32_t pal[16];
+        /* Copy of regs and pal the compositor draws from, refreshed once
+           per scanout frame. The driver double-buffers the subpicture
+           pixel data and switches buffers in the middle of a scan, so
+           reading the live registers on every line tears the subtitle. */
+        uint32_t active[19];
+        uint32_t apal[16];
+        uint32_t frame_stamp; /* frame_count of the last commit */
+    } subpic;
+    uint32_t agp_cntl_b;
+    uint32_t agp_base; /* AGP_BASE (0x170): physical base of the AGP
+                          aperture; an engine address in the upper 32 MB
+                          of card space goes to the bus as AGP_BASE plus
+                          its low 25 bits (RRG: DST_OFFSET, p. 3-137 /
+                          PDF 155) */
+    uint32_t agp_cntl; /* AGP_CNTL 0x174 */
+    uint32_t gui_debug0;
+    uint32_t pc_gui_mode;
+    uint32_t bm_chunk_val[2];
+    /* Descriptor-list bus master (vid_ati_rage128_bm.c). bm_buf holds
+       BM_VIP0_BUF to BM_VIP3_BUF, bm_vidcap BM_VIDCAP_BUF0 to
+       BM_VIDCAP_BUF2 and BM_VIDCAP_ACTIVE, bm_gui BM_GUI. A ring packet
+       can write these registers on the CCE thread, so every stored value
+       is an atomic. A start written by a packet is not run there: its
+       register value goes to bm_pend_val and its channel bit to
+       bm_pend_mask, and the CPU thread runs it (rage128_bm_sync).
+       bm_kicks, bm_logged and bm_running (set while a list runs) belong
+       to the CPU thread. */
+    atomic_uint bm_buf[4];
+    atomic_uint bm_vidcap[4];
+    atomic_uint bm_gui;
+    atomic_uint bm_pend_val[4];
+    atomic_uint bm_pend_mask;
+    uint32_t    bm_kicks;
+    uint32_t    bm_logged;
+    int         bm_running;
+
+    /* Display block: PLL register file (vid_ati_rage128_display.c). */
+    uint32_t pll_regs[0x20];      /* PLL_ADDR is 5 bits; defined 0x01-0x13 */
+    uint32_t clock_cntl_index;    /* PLL_ADDR / PLL_WR_EN / PPLL_DIV_SEL  */
+    int      ppll_update_pending; /* PPLL_ATOMIC_UPDATE_R state           */
+    uint32_t ppll_work[5];        /* working PPLL_REF_DIV + PPLL_DIV_0..3 the
+                                     clock computation consumes; reloaded from
+                                     pll_regs at the atomic-update boundary   */
+    uint64_t pll_test_zero_tsc;   /* tsc when PLL_TEST_CNTL.TEST_COUNT was written */
+    uint8_t  pll_test_count_base; /* TEST_COUNT value at that write       */
+    double   pll_test_acc;        /* free-running ticks observed across register
+                                     accesses (fractional: per-access credit
+                                     scales with the test clock); see
+                                     rage128_pll_test_count                 */
+
+    /* Display block: CRTC / DAC / palette state. */
+    uint32_t crtc_gen_cntl;
+    uint32_t crtc_ext_cntl;
+    /* VGA_BLINK_RATE pacing: fractional accumulator plus the synthesized
+       core blink step (see rage128_vblank_start). */
+    uint32_t vga_blink_acc;
+    uint32_t vga_blink_step;
+    uint32_t bank_w[2]; /* VGA aperture banking: VRAM offsets of the
+                           A0000-A7FFF and A8000-AFFFF halves. With
+                           paging on they are the MEM_VGA_WP_SEL /
+                           MEM_VGA_RP_SEL page numbers times the page
+                           size, 8 KB, or 32 KB when
+                           CRTC_EXT_CNTL.VGA_ATI_LINEAR is set (the
+                           VBIOS VBE window handler programs pages
+                           for either size; RE:
+                           Rage128progl_zerostate.VBI @c000:45a6);
+                           with paging off, 0 and 0x8000. */
+    uint32_t bank_r[2];
+    uint32_t dac_cntl; /* bits 23:0 (bit 7, the read-only
+                          DAC_CMP_OUTPUT, kept clear); the DAC_MASK
+                          field [31:24] lives in dac_mask_prog */
+    /* DAC_MASK as programmed. svga->dac_mask is the mask in effect, which
+       is 0xff while the extended display path is on, because the guide
+       gives the mask effect in VGA modes only (RRG: DAC_CNTL, p. 3-125 /
+       PDF 143). Reads of 3C6 and DAC_CNTL need the programmed value, so it
+       is kept here. */
+    uint8_t  dac_mask_prog;
+    uint32_t crtc_h_total_disp;
+    uint32_t crtc_h_sync_strt_wid;
+    uint32_t crtc_v_total_disp;
+    uint32_t crtc_v_disp_active; /* CRTC_V_DISP [10:0] the extended raster
+                                    runs on. Copied from CRTC_V_TOTAL_DISP
+                                    when an MMIO write changes that field
+                                    and when CRTC_EXT_DISP_EN turns on; a
+                                    write to VGA CRTC[07] or [12] changes
+                                    only the value CRTC_V_TOTAL_DISP reads
+                                    back. */
+    uint32_t    crtc_v_sync_strt_wid;
+    uint32_t    crtc_vline;  /* CRTC_VLINE_CRNT_VLINE[10:0] compare  */
+    pc_timer_t  vline_timer; /* fires at the compare line, re-armed per frame */
+    uint32_t    crtc_gui_trig_vline;
+    atomic_int  vline_in_window; /* CRTC_GUI_TRIG_VLINE[31] as published per scanline */
+    atomic_uint vline_rise_seq;  /* window entries: WAIT_UNTIL EVENT_RE_CRTC_VLINE */
+    atomic_uint vline_fall_seq;  /* window exits:   WAIT_UNTIL EVENT_FE_CRTC_VLINE */
+    uint32_t    crtc_debug;
+    uint32_t    crtc_offset;         /* [24:0] display base, bytes           */
+    uint32_t    crtc_offset_latched; /* base the CRTC scans out (vblank latch) */
+    uint32_t    scanout_seed_base;   /* byte base [24:0] the svga core's scan of
+                                        this frame started from (CPU thread
+                                        only). Each fetch is offset by
+                                        crtc_offset_latched minus this value, so
+                                        a flip taken mid-frame moves the lines
+                                        still to come without any thread
+                                        changing the core's live scan state.
+                                        This is the CRTC_OFFSET_FLIP_CNTL = 1
+                                        case, a new offset taken at a
+                                        horizontal blank (RRG: CRTC_OFFSET_CNTL,
+                                        p. 3-72 / PDF 90). */
+    uint32_t (*scan_remap_orig)(struct svga_t *svga, uint32_t in_addr);
+    /* remap_func the svga core chose; the
+       device's wrapper adds the fetch offset
+       above on top of it. */
+    int scanout_tiled;               /* this frame scans through the tile
+                                        transform (CRTC_TILE_EN, set up once per
+                                        frame at vsync). CPU thread only. */
+    uint32_t scanout_tile_pitch;     /* surface pitch in bytes               */
+    uint32_t scanout_tile_line;      /* start pixel's line within its tile
+                                        (CRTC_TILE_LINE & 15)                */
+    uint32_t scanout_tile_xin;       /* start pixel's byte within its 64-byte
+                                        tile column (base & 63)              */
+    uint32_t scanout_tile_c0;        /* byte address of the top-left of the
+                                        start pixel's tile: the anchor every
+                                        fetch offsets from via r128_tile_off */
+    uint32_t crtc_offset_cntl;       /* tile control bits                    */
+    uint32_t crtc_tile_line_latched; /* CRTC_TILE_LINE [4:0] as the CRTC
+                                        shows it. CRTC_OFFSET_LOCK holds
+                                        CRTC_OFFSET and CRTC_TILE_LINE
+                                        together, so the line is taken
+                                        with the offset at the flip point
+                                        and the programmed value waits in
+                                        crtc_offset_cntl (RRG:
+                                        CRTC_OFFSET_CNTL, p. 3-71 / PDF 89) */
+    uint32_t crtc_pitch;             /* [9:0] pixels / 8                     */
+    uint32_t cur_offset;             /* hardware cursor image address        */
+    uint32_t cur_horz_vert_posn;     /* cursor screen position               */
+    uint32_t cur_horz_vert_off;      /* cursor edge offsets                  */
+    uint32_t cur_offset_act;         /* copies the display draws from; they  */
+    uint32_t cur_posn_act;           /* are refreshed from the programmed    */
+    uint32_t cur_hvoff_act;          /* values while the lock is not held    */
+    int      cur_lock;               /* CUR_LOCK: one flag, readable as bit
+                                        31 of all three cursor registers; it
+                                        holds CUR_OFFSET, CUR_HORZ_VERT_POSN
+                                        and CUR_HORZ_VERT_OFF so a multi-write
+                                        update shows at once (RRG:
+                                        CUR_OFFSET, p. 3-81 / PDF 99) */
+    uint32_t cur_clr0;               /* cursor color 0, 24bpp                */
+    uint32_t cur_clr1;               /* cursor color 1, 24bpp                */
+    uint32_t ovr_clr;
+    uint32_t ovr_wid_left_right;
+    uint32_t ovr_wid_top_bottom;
+    uint32_t ovr_left; /* left and top border widths in pixels. */
+    uint32_t ovr_top;  /* The svga core splits a border total
+                          evenly between the two sides, while the
+                          card programs each edge on its own, so
+                          these are set again at each vsync.    */
+    uint32_t dac_ext_cntl;
+    /* Flat panel and TMDS transmitter registers (RAGE128_FEAT_TMDS),
+       held as written: the boards have no panel connector, so nothing
+       is scanned out through them. */
+    uint32_t fp_crtc_h_total_disp;
+    uint32_t fp_crtc_v_total_disp;
+    uint32_t fp_gen_cntl;
+    uint32_t fp_panel_cntl;
+    uint32_t fp_horz_stretch;
+    uint32_t fp_vert_stretch;
+    uint32_t tmds_transmitter_cntl;
+    uint32_t fp_h_sync_strt_wid;
+    uint32_t fp_v_sync_strt_wid;
+    /* Last stage, the analog DAC. While dac_const_on is set the composed
+       output is replaced by dac_const_color (black for DAC_PDWN, the
+       forced color for DAC_FORCE_DATA_EN), which is why the cursor and
+       overlay are not drawn then. */
+    int      dac_const_on;
+    uint32_t dac_const_color;
+    int      dac_blank_frame; /* extended-mode blank held all frame: the
+                                 CRC's "not blank" excludes every pixel  */
+    int      dac_crc_state;   /* 0 idle, 1 armed, 2 running (one field) */
+    uint32_t dac_crc_sig;     /* DAC_CRC_SIG[23:0], latched at completion */
+    uint32_t dda_config;
+    uint32_t dda_on_off;
+    uint32_t vga_dda_config;
+    uint32_t vga_dda_on_off;
+    uint32_t mem_vga_wp_sel;      /* VGA aperture write-bank pages        */
+    uint32_t mem_vga_rp_sel;      /* VGA aperture read-bank pages         */
+    uint32_t palette_index;       /* [7:0] write index, [23:16] read index */
+    uint32_t frame_count;         /* CRTC_CRNT_FRAME[20:0]                */
+    uint32_t snapshot_vh_counts;  /* SNAPSHOT_VH_COUNTS latched capture   */
+    uint32_t snapshot_f_count;    /* SNAPSHOT_F_COUNT latched capture     */
+    uint32_t n_vif_count;         /* N_VIF_COUNT [9:0] + [31] genlock sel */
+    uint32_t snapshot_vif_cntl;   /* SNAPSHOT_VIF_COUNT control [25:24]   */
+    int      crtc_offset_pending; /* CRTC_GUI_TRIG_OFFSET, bit 30: a new
+                                     offset is written but not yet shown */
+    int crtc_offset_hblank;       /* CRTC_OFFSET_FLIP_CNTL = 1: take the
+                                     new offset at the next hblank        */
+    int crtc_offset_lock;         /* CRTC_OFFSET_LOCK, bit 31; both bits
+                                     read back through CRTC_OFFSET and
+                                     CRTC_OFFSET_CNTL (RRG: CRTC_OFFSET,
+                                     pp. 3-70-3-71 / PDF 88-89)          */
+    int vblank_save;              /* CRTC_STATUS[1] sticky vblank         */
+
+    /* Interrupt controller (GEN_INT_CNTL/STATUS 0x0040/0x0044). Packets
+       write both registers on the CCE thread while the CPU thread latches
+       events into the status, so both are atomic. Only the CPU thread
+       drives INTA; a change made on the CCE thread marks the line stale
+       and the CPU thread brings it up to date. */
+    atomic_uint gen_int_cntl;   /* enable mask                          */
+    atomic_uint gen_int_status; /* latched events (write 1 to ack)      */
+    atomic_int  gen_int_stale;  /* INTA not yet re-evaluated after a
+                                   change made on the CCE thread        */
+    atomic_uint disp_defer;     /* display work a packet requested on the
+                                   CCE thread, for the CPU thread to run */
+    uint8_t     irq_state;      /* PCI INTA assert shadow (pci_set_irq) */
+
+    /* For each register-file dword, the block whose handler takes a
+       write to it, found at the first write (0 until then). */
+    atomic_uchar reg_wr_blk[0x4000 >> 2];
+    /* For each register-file dword, set once a read found no block that
+       decodes it (CPU thread only). */
+    uint8_t reg_rd_none[0x4000 >> 2];
+
+    /* 2D GUI engine context (vid_ati_rage128_2d.c). Registers hold the
+       packed spec encodings; the executors decode on use. */
+    uint32_t dp_gui_master_cntl;
+    uint32_t dp_brush_frgd_clr;
+    uint32_t dp_brush_bkgd_clr;
+    uint32_t brush_yx;             /* anchor: x [4:0] / y [12:8] added to the screen
+                                      coordinate of the 8x8 pattern; [20:16] the 32x1
+                                      line-pattern phase, written back under POLY_LINE */
+    uint32_t brush_data[64];       /* BRUSH_DATA0..63, the brush pattern in the
+                                      layout of the brush packet: dwords 0-1 =
+                                      8x8 mono pattern (byte n = row n); the
+                                      low byte of dword 0 the 8x1 or 1x8 mono
+                                      pattern; dwords 0-31 the 32x32 mono
+                                      brush (dword n = row n, its low byte the
+                                      leftmost 8 pixels; the bit order inside
+                                      each byte follows DP_BYTE_PIX_ORDER); the
+                                      color patterns' pixels from dword 0 on */
+    uint8_t brush_tile[8 * 8 * 4]; /* an 8x1, 1x8 or 24 bpp brush expanded to the
+                                      8x8 mono rows or color tile it repeats as */
+    uint32_t dp_src_frgd_clr;
+    uint32_t dp_src_bkgd_clr;
+    uint32_t dp_cntl;
+    uint32_t dp_datatype;
+    uint32_t dp_mix;
+    uint32_t dp_write_mask;
+    uint32_t clr_cmp_clr_src;
+    uint32_t clr_cmp_clr_dst;
+    uint32_t clr_cmp_cntl;
+    uint32_t clr_cmp_mask;
+    uint32_t aux_sc_cntl;
+    uint32_t aux_sc_rect[3][4]; /* AUX1-3 x {LEFT,RIGHT,TOP,BOTTOM}, 0x1664-0x1690 */
+    uint32_t default_offset;
+    uint32_t default_pitch;
+    uint32_t default_sc_bottom_right;
+    uint32_t sc_top_left;
+    uint32_t sc_bottom_right;
+    uint32_t src_offset; /* bytes */
+    uint32_t src_pitch;  /* pixels */
+    uint32_t dst_offset; /* bytes */
+    uint32_t dst_pitch;  /* pixels */
+    /* The plain SRC_PITCH / DST_PITCH registers as written (pitch [9:0]
+       in units of 8 pixels, tile bit [16], and for DST also DST_PITCH_ADJ
+       [18:17], RRG: DST_PITCH, p. 3-138 / PDF 156). A write to the packed
+       SRC_PITCH_OFFSET / DST_PITCH_OFFSET forms updates them too, so both
+       forms read back from one place. */
+    uint32_t src_pitch_reg;
+    uint32_t dst_pitch_reg;
+    /* Source scissor (right and bottom only; there is no left/top pair). */
+    uint32_t src_sc_right;
+    uint32_t src_sc_bottom;
+    /* Values for 2D operations started by a register write (the XFree86
+       and Linux 2D path): the driver sets these, then a write to
+       DST_WIDTH_HEIGHT, DST_HEIGHT_WIDTH or another register that carries
+       the size starts the operation (rage128_2d_gui_op in
+       vid_ati_rage128_2d.c). */
+    int32_t  gui_dst_x;
+    int32_t  gui_dst_y;
+    int32_t  gui_src_x;
+    int32_t  gui_src_y;
+    uint32_t gui_dst_w; /* DST_WIDTH latch, 13:0 */
+    uint32_t gui_dst_h; /* DST_HEIGHT latch, 13:0 */
+    /* Bresenham line registers (the X server's 2D line path; see
+       rage128_2d_bres_line). ERR, INC and DEC are 20-bit signed, LNTH is
+       14 bits. */
+    uint32_t bres_err;
+    uint32_t bres_inc;
+    uint32_t bres_dec;
+    uint32_t bres_lnth;
+    /* Color gradient for a 2D fill started with DP_GUI_MASTER_CNTL bit 27
+       (GMC_3D_FCN_EN) set. The nine registers at 0x1a40-0x1a60 are not
+       named in the guides; the Windows 2000 display driver's gradient
+       fill writes them as one burst, per channel a slope along x, a
+       slope along y and a start value, all 8.16 fixed point (RE:
+       ati2dvaa.dll @00021f28). */
+    uint32_t grad_start[3];   /* start R, G, B: 0x1a48 / 0x1a54 / 0x1a60 */
+    int32_t  grad_slope_x[3]; /* signed per-pixel x slope: 0x1a40 / 0x1a4c / 0x1a58 */
+    int32_t  grad_slope_y[3]; /* signed per-pixel y slope: 0x1a44 / 0x1a50 / 0x1a5c */
+    int      grad_valid;      /* a burst was written since DP_GUI_MASTER_CNTL
+                                 was last loaded with bit 27 clear */
+    /* The scaler's interpolator alpha, the source alpha of a scaler
+       alpha blend whose ALPHA_LIGHT_FN is copy input. The three
+       registers at 0x1a88-0x1a90 are not named in the guides. The
+       Windows 2000 display driver's AlphaBlend writes them before each
+       blended stretch as (0, 0, constant alpha << 16) (RE: ati2dvaa.dll
+       @00010839). They are modeled with the layout of the color gradient
+       above: a slope along x, a slope along y and a start value, 8.16
+       fixed point. */
+    int32_t  alpha_slope_x; /* 0x1a88 */
+    int32_t  alpha_slope_y; /* 0x1a8c */
+    uint32_t alpha_start;   /* 0x1a90 */
+    uint32_t gui_scratch[6];
+    uint32_t scale_scr_height_width;
+    /* The front-end scaler's register-started stretch (0x1998 and
+       0x19a0-0x19b4, as written; the write to SCALE_DST_HEIGHT_WIDTH
+       starts it). SCALE_PITCH (0x199c) is the motion-compensation
+       block's mc.scale_pitch. */
+    uint32_t scale_offset_0;
+    uint32_t scale_x_inc;
+    uint32_t scale_y_inc;
+    uint32_t scale_hacc;
+    uint32_t scale_vacc;
+    uint32_t scale_dst_x_y;
+    uint32_t scale_dst_height_width;
+    uint32_t scl_palette[256]; /* 2D scaler palette, loaded by the
+                                  LOAD_PALETTE packet (0x2c; SDK:
+                                  LOAD_PALETTE, p. F-46 / PDF 336) as
+                                  0x00RRGGBB entries. The Windows 98
+                                  driver lowers each channel by 4/2/4
+                                  first, so the truncating pack to the
+                                  destination format rounds (RE:
+                                  ati2drau.drv @0004:5373). An 8 bpp
+                                  stretch source reads its colors here. */
+
+    /* Engine time for ops started by CPU register writes (see the
+       engine time comment in vid_ati_rage128_2d.c). All of it is in
+       emulated time, CPU cycles times 256, and belongs to the CPU
+       thread. eng_done is when the engine finishes the work accepted so
+       far. eng_fifo_pop holds, oldest first from eng_fifo_head, when
+       each of the eng_fifo_n register writes still waiting in the
+       64-entry command FIFO leaves it. eng_idle_due is set while a
+       busy-to-idle event is owed at eng_done. eng_seen is the last
+       time read, to notice a clock that was set back. */
+    uint64_t eng_done;
+    uint64_t eng_seen;
+    uint64_t eng_fifo_pop[64];
+    uint32_t eng_fifo_head;
+    uint32_t eng_fifo_n;
+    int      eng_idle_due;
+    /* Host-data stream started by a register write, the path the XFree86
+       XAA driver uses for color expansion. A register-triggered op whose
+       DP_GUI_MASTER_CNTL source field DP_SRC_SOURCE is 3 or 4 (data
+       through HOST_DATA; RRG: DP_GUI_MASTER_CNTL, p. 3-174 / PDF 192)
+       records the destination rectangle, the source and the source
+       datatype here. The raster dwords then arrive through HOST_DATA0-7
+       (0x17c0-0x17dc) and HOST_DATA_LAST (0x17e0); each row is painted
+       once its data is in, and the HOST_DATA_LAST write ends the op
+       (RRG: HOST_DATA_LAST, p. 3-153 / PDF 171). hostdata_buf holds the
+       data not painted yet, from the first bit of row hostdata_row:
+       hostdata_nbits bits in stream order, bytes in memory order and
+       bits within a byte in the op's DP_BYTE_PIX_ORDER. */
+    int      hostdata_active;
+    int      hostdata_x, hostdata_y, hostdata_w, hostdata_h;
+    int      hostdata_src;
+    int      hostdata_srcdt;
+    int      hostdata_lsb;
+    int      hostdata_row;
+    uint32_t hostdata_rowbits;
+    uint32_t hostdata_nbits;
+    uint32_t hostdata_cap;
+    uint8_t *hostdata_buf;
+
+    /* PM4/CCE command processor (vid_ati_rage128_pm4.c). */
+    uint32_t pm4_buffer_offset;
+    uint32_t pm4_buffer_cntl;
+    uint32_t pm4_wm_cntl;
+    uint32_t pm4_rptr_addr;
+    uint32_t pm4_rptr;
+    uint32_t pm4_wptr;
+    uint32_t pm4_wptr_delay;
+    uint32_t pm4_vc_debug_config;
+    uint32_t pm4_microcode_addr;
+    /* The CCE microcode RAM, 256 entries of a 5-bit high and a 32-bit
+       low half, and its read address. The packets run as C code, so the
+       contents only read back. Kept through every reset; zero at power-on. */
+    uint32_t pm4_microcode[256][2];
+    uint32_t pm4_microcode_raddr;
+    uint32_t pm4_micro_cntl;
+    uint32_t pm4_iw_indoff;    /* indirect buffer bus address */
+    uint32_t pm4_iw_indsize;   /* indirect buffer dwords; write fires the fetch */
+    uint32_t pm4_fifo_data[2]; /* PM4_FIFO_DATA_EVEN/ODD latches (PIO ingress) */
+    uint32_t pci_gart_page;
+    int      pm4_ind_busy; /* an indirect buffer is being walked (walks do
+                              not nest); it also keeps a CPU-thread INDSIZE
+                              write off the shared ind_pl payload buffer */
+    int pm4_ind_pending;   /* INDSIZE was written while a walk ran (by a
+                              packet of that walk); the walk, when done,
+                              starts on the newly written pair */
+
+    /* Ring packet framing kept across pump calls, so the indirect-buffer
+       submit recognizer below only ever matches a packet header. */
+    uint32_t pump_frame_rem; /* payload dwords the open packet still owes */
+    uint32_t pump_ib_state;  /* 1 = saw the header of a type-0 packet that
+                                writes PM4_IW_INDOFF and PM4_IW_INDSIZE,
+                                2 = saw its address dword */
+    uint32_t pump_ib_addr;
+    /* The first two body dwords of a 3D_RNDR_GEN_PRIM: pump_t3_pos is 1
+       once its header is seen and 2 once VC_FORMAT is, and 0 otherwise,
+       including for the vertices after VC_CNTL; pump_t3_fmt keeps
+       VC_FORMAT. The packet's length is known only at VC_CNTL, and the
+       framer must end it where the executor does (see
+       rage128_3d_gen_prim_dwords). */
+    uint32_t pump_t3_pos;
+    uint32_t pump_t3_fmt;
+    uint32_t pump_stall_live; /* submits whose body found no FIFO room
+                                 behind a flip stall and is read live */
+
+    /* CCE execution thread (vid_ati_rage128_pm4.c). The CPU thread copies
+       ring dwords into this FIFO inside the device when the guest writes
+       the ring's write pointer (the pump); the CCE thread parses and runs
+       them, so a draw does not run inside the guest's MMIO write. */
+    uint32_t   *cce_fifo;      /* RAGE128_CCE_FIFO_DWORDS dwords */
+    atomic_uint cce_fifo_rd;   /* consumer index (CCE thread)    */
+    atomic_uint cce_fifo_wr;   /* producer index (CPU thread)    */
+    uint32_t   *cce_fifo_rptr; /* one per cce_fifo slot: the ring read pointer
+                                  just past this dword (0xffffffff = a dword
+                                  injected by an MMIO write, no ring advance).
+                                  It turns executor progress back into a ring
+                                  pointer, so the read pointer reported to the
+                                  host counts dwords executed, not fetched.   */
+    uint8_t *cce_fifo_tag;     /* one per cce_fifo slot: 0 = ring or injected
+                                  dword, 1 = indirect-buffer body copied in by
+                                  the pump, 2 = RAGE128_CCE_TAG_LIVE below.
+                                  The tag moves with its dword, so an aborted
+                                  packet cannot leave the indirect walker and
+                                  the stream disagreeing about which dwords
+                                  are body.                                  */
+#define RAGE128_CCE_TAG_IB 1
+/* Set on a submit packet's size dword when the body found no FIFO room
+   behind a flip stall. The walker then reads the body from guest memory,
+   and this tag marks that as expected rather than a lost copy. */
+#define RAGE128_CCE_TAG_LIVE 2
+/* Size of the three arrays above, the FIFO between the pump (CPU thread)
+   and the executor (CCE thread). 2^19 dwords is 2 MB, twice the 1 MB ring
+   of the SDK's example setup (SDK: Load the CCE Registers, p. 5-5 /
+   PDF 101); the pump copies a larger ring through it in pieces. */
+#define RAGE128_CCE_FIFO_DWORDS (1u << 19)
+#define RAGE128_CCE_FIFO_MASK   (RAGE128_CCE_FIFO_DWORDS - 1)
+    atomic_uint cce_retire_rptr;  /* ring read pointer the executor has finished
+                                     executing up to                              */
+    uint32_t cce_retire_pending;  /* read pointer of the dwords popped so far for
+                                the current packet; owned by the CCE thread.
+                                The CPU thread stores it after packet work
+                                is drained (device reset, DL_RPTR write) or
+                                with the executor parked (GUI reset). It is
+                                copied to cce_retire_rptr only after the packet has run,
+                                so a type-3 draw is not reported complete
+                                before it has been drawn.                     */
+    atomic_uint cce_retire_done; /* cce_retire_pending at the end of the last
+                                     packet that has finished. The CCE thread
+                                     advances it and CPU reset paths store it.
+                                     Atomic accesses cover idle retirement
+                                     passes that can follow a drain.              */
+    uint32_t cce_retire_hold;     /* While the 3D lane holds a deferred
+                                     batch, the retire pointer published is this
+                                     value, the position before the packet that
+                                     queued the oldest draw not yet drawn, so the
+                                     host's read-pointer copy never reports a draw
+                                     done before its pixels are in memory. A
+                                     modeled boundary: it can lag a little when a
+                                     batch is drawn and a new one starts inside
+                                     the same packet. CCE thread.                 */
+    atomic_int cce_retire_held;   /* 1 while cce_retire_hold is what is published;
+                                     atomic because a drain permits idle
+                                     retirement passes during CPU reset stores.   */
+    uint32_t cce_scratch_pend[6]; /* GUI_SCRATCH_REG0-5 values written by the
+                                     command stream behind a deferred 3D
+                                     batch; they become readable when the batch
+                                     is flushed, as the chip's in-order write
+                                     lands after the draw. Bit n of the mask
+                                     marks a pending value. Read and written
+                                     under raster_flush_mtx, except in a GUI
+                                     reset, which drops the mask with the
+                                     executor parked.                             */
+    uint32_t cce_scratch_pend_mask;
+    uint8_t  cce_pop_tag;         /* tag of the last ring dword popped; CCE thread */
+    uint32_t cce_shadow_last;     /* last read pointer written to the host's
+                                     read-pointer copy; CPU (submit) thread    */
+    uint32_t  *cce_pl;            /* type-3 payload, ring executor  */
+    uint32_t  *ind_pl;            /* type-3 payload, indirect parse */
+    atomic_int cce_executing;     /* CCE thread is inside a pass of its loop,
+                                     whether or not the pass finds a packet */
+    atomic_int cce_work;          /* CCE thread has taken work off the FIFO and
+                                     has not yet reported the engine idle for it.
+                                     Set before the first pop, cleared where the
+                                     thread runs out of work. The status
+                                     registers read this, not cce_executing, so
+                                     a wake that brings no work reads idle */
+    atomic_int cce_starved;       /* CCE thread is blocked waiting for more FIFO
+                                     dwords: lets the drain wait tell a packet
+                                     that can never complete from one still running
+                                     (also used by the replay harness) */
+    atomic_int cce_hung;          /* an indirect-buffer chain was found to never
+                                     end: the engine reads busy and the executor
+                                     stays parked until the next engine reset */
+    atomic_int cce_batch_pending; /* the 3D lane holds primitives not yet in
+                                 memory. Keeps PM4_STAT busy in the gap
+                                 after a packet ends (cce_executing is 0)
+                                 and before the flush, so a status poll
+                                 does not read idle while the lane still
+                                 owes pixels (rage128_gfx3d_deferred).      */
+    atomic_int cce_batch_flushing; /* a flush has taken the pending batch and
+                                 has not finished: set before the lane's
+                                 draws land, cleared once the staged surfaces are
+                                 written back to the guest and the scratch
+                                 fences are visible. Keeps the status
+                                 registers busy after cce_batch_pending
+                                 drops. Written only by the flush, under
+                                 raster_flush_mtx; queuing a primitive does
+                                 not touch it                               */
+    atomic_int cce_drain_req;     /* CPU thread is waiting for idle */
+    atomic_int cce_flip_stalled;  /* executor is inside a WAIT_UNTIL flip stall */
+    atomic_int cce_abort;         /* dead bus or engine reset: drop the current
+                                     packet */
+    atomic_int cce_parked;        /* executor saw cce_abort and stopped. It then
+                                     touches neither cce_fifo_rd nor the retire
+                                     pointers, so the CPU thread's reset stores
+                                     cannot race it. cce_executing does not tell
+                                     that, since it also drops between packets. */
+    atomic_int cce_walk_hold;     /* CPU thread is walking an indirect buffer it
+                                     was handed by a direct PM4_IW_INDSIZE
+                                     write, and queues primitives itself. The
+                                     executor loads this at the top of every
+                                     pass and starts none while it is set (see
+                                     rage128_pm4_walk_hold in
+                                     vid_ati_rage128_pm4.c). Written by the CPU
+                                     thread only */
+    atomic_int gui_idle_event;    /* engine went from busy to idle since the last
+                                     check; turned into GEN_INT_STATUS bit 19 on
+                                     the CPU thread only */
+    int         cce_thread_run;
+    thread_t   *cce_thread;
+    const char *cap_tag;       /* multi-chip board: "-<tag>" appended to the
+                                  RAGE128_CAPTURE path so the chips do not
+                                  write one file; NULL on a single chip */
+    int cap_pipe;              /* cap_file is a zstd process opened with popen
+                                  (path ends in .zst): close it with pclose,
+                                  not fclose */
+    FILE *cap_file;            /* RAGE128_CAPTURE command-stream capture; NULL
+                                  = off. Text records, one per line, in the
+                                  order they happen (each fprintf call is
+                                  atomic across threads):
+                                    D <dword>          ring dword consumed
+                                    J <dword>          MMIO-injected dword consumed
+                                    I <addr> <val>     device bus read (indirect/vertex)
+                                    B <addr> <len> <hex> bus data with payload: a
+                                                       gathered block (texture level,
+                                                       staged span, blit source) or a
+                                                       run of contiguous dword reads
+                                    W <addr> <len>     device bus write, address only
+                                    R <off> <val> <mask> direct CPU register write
+                                    X <vm> <len>       block bus read without
+                                                       payload; this code does
+                                                       not write it, the replay
+                                                       harness still reads it  */
+    atomic_int cap_recs;       /* records written, for the periodic flush */
+    event_t   *cce_wake_event; /* work queued                   */
+    event_t   *cce_idle_event; /* FIFO drained + engine idle    */
+    event_t   *cce_flip_event; /* vsync consumed a pending flip */
+    event_t   *cce_hold_event; /* cce_walk_hold dropped, a reset
+                                  pulse, or the thread closing  */
+    pc_timer_t cce_pump_timer; /* resumes ring->FIFO copy       */
+
+    /* Emulation speed window, kept by the display block: at each vsync,
+       once at least 250 ms of wall time have passed, emulated time over
+       that window is compared with wall time and logged as the
+       emulation speed. The totals give the run's average at close. */
+    uint64_t pace_emu_us_tot; /* emulated us over all windows */
+    /* Time the CPU thread spends waiting for the engine to go idle inside
+       a CRTC_OFFSET flip write, the per-frame present barrier for clients
+       that flip without a WAIT_UNTIL (the Quake III driver does). Summed
+       per pace window and cleared with it; CPU thread only. */
+    uint64_t flip_stall_ns;
+    /* Wall time the emulation thread spends per pace window outside guest
+       execution in a 3D program. All CPU-thread-only and cleared by the
+       pace window. The slices overlap and are kept cheap: mmr / mmw
+       include whatever the register access sets off (the ring pump behind
+       a WPTR write, an engine wait inside a read); pump_win is the
+       timer-driven pump only; svga_win, the scanline render slice,
+       includes the scanout read fences that rf= also reports.
+       mmr / mmw are timed only with R128_MMIO_PROF (mmio_prof): a guest
+       that spins on a status register reads MMIO millions of times a
+       second, and two clock reads per access cost more than the handler
+       they time. pump / svga / svgap are timed only with R128_SLICE_PROF
+       (slice_prof): svga_poll runs about twice per scanline and the
+       render wrapper once per line, and timing them all the time cost
+       about 0.9% of the emulation thread in a release build running
+       Quake III. All five are printed and nothing else reads them, so
+       they stay 0 when their option is off. */
+    int      mmio_prof;
+    int      slice_prof;
+    uint64_t pump_win_ns;
+    uint64_t mmr_win_ns;
+    uint64_t mmw_win_ns;
+    uint64_t lfbw_win_ns; /* cpu-barrier store path: quiesce+flush */
+    uint64_t svga_win_ns;
+    uint64_t svgap_win_ns; /* whole svga_poll slice; svga_win is its
+                              render sub-slice */
+    void (*svga_render_orig)(svga_t *svga);
+    /* Extended modes 320 pixels wide are shown with every pixel doubled,
+       as a monitor stretches the low dot clock across the screen; this
+       is the renderer the doubling wrapper calls. NULL when not doubled. */
+    void (*render_hdbl_base)(svga_t *svga);
+    /* Cache of "the palette is the identity ramp", in which case a frame
+       line goes to gfx3d without it. Every palette write path the device
+       owns sets lut_dirty (PALETTE_DATA writes, VGA port 3C9, and the
+       mode set as a catch-all), and the identity check runs again only
+       then. */
+    int      lut_dirty;
+    int      lut_identity;
+    int      conv_verify;   /* R128_CONV_VERIFY: compare gfx3d's frame line
+                               with the svga core's own renderer */
+    uint64_t conv_rows_win; /* rows the frame line served, per window */
+    uint64_t conv_mismatch;
+    uint64_t conv_transient;   /* verify: line changed under the compare */
+    uint64_t pace_wall_ms_tot; /* wall ms over all windows */
+    uint32_t pace_wall_ms_last;
+    uint64_t pace_tsc_last;
+
+    /* 3D engine register context (vid_ati_rage128_3d.c). Registers hold
+       the values as written and are decoded where they are used. */
+    struct rage128_t3d_ctx {
+        uint32_t fpu_setup; /* PM4_VC_FPU_SETUP (0x71c): FRONT_DIR [0],
+                               BACKFACE_CULLING_FN [2:1],
+                               FRONTFACE_CULLING_FN [4:3] (Registers for
+                               CCE 3D Packets, PM4_VC_FPU_SETUP). The
+                               face function applies to every triangle of
+                               every vertex walk, the inline ring walk of
+                               3D_RNDR_GEN_PRIM included
+                               (r3d_vc_face_draw): the triangle is culled,
+                               drawn as points or lines, or drawn solid,
+                               and bit 18 set draws every triangle solid.
+                               The Windows 98 Direct3D driver culls on
+                               the CPU and sets that bit, so both
+                               windings reach the rasterizer. */
+        uint32_t scale_3d_cntl;
+        uint32_t scale_3d_datatype;
+        uint32_t composite_shadow_id;
+        uint32_t clr_cmp_clr_3d;
+        uint32_t clr_cmp_msk_3d;
+        uint32_t setup_cntl;
+        uint32_t setup_cntl_pm4;
+        uint32_t window_xy_offset;
+        uint32_t z_offset;
+        uint32_t z_pitch;
+        uint32_t z_sten_cntl;
+        uint32_t tex_cntl;
+        uint32_t misc_3d_state_cntl;
+        uint32_t tex_clr_cmp_clr;
+        uint32_t tex_clr_cmp_msk;
+        uint32_t fog_color;
+        uint32_t prim_tex_cntl;
+        uint32_t prim_tex_combine_cntl;
+        uint32_t tex_size_pitch;
+        uint32_t prim_tex_offset[11];
+        uint32_t sec_tex_cntl;
+        uint32_t sec_tex_combine_cntl;
+        uint32_t sec_tex_offset[11];
+        uint32_t constant_color;
+        uint32_t prim_tex_border_color;
+        uint32_t sec_tex_border_color;
+        uint32_t sten_ref_mask;
+        uint32_t plane_3d_mask;
+        uint32_t tex_palette[256]; /* palette of 8-bit color-index textures
+                                      (datatype 2), stored as ARGB8888 with
+                                      alpha 0xff. It sits in t3d so each draw
+                                      copies it with the rest of the texture
+                                      state, and a deferred draw never reads
+                                      it while the next upload changes it. */
+        uint8_t fog_table[256];    /* 8-bit fog factors (255 = no fog), used
+                                      while FOG_TABLE_EN (bit 14 of
+                                      MISC_3D_STATE_CNTL_REG; RRG:
+                                      MISC_3D_STATE_CNTL_REG, p. 3-257 / PDF 275)
+                                      is set. In t3d so each draw copies it. */
+    } t3d;
+    uint32_t fog_table_wr_index; /* FOG_TABLE_DATA write pointer, which
+                                    advances on each write; only used while
+                                    uploading, so draws do not copy it. */
+    /* A 3D_RNDR_GEN_INDX_PRIM draw whose vertex count (the NUM field of
+       VC_CNTL) needs more index dwords than its own packet carried. It
+       waits here while NEXT_VERTEX_BUNDLE packets, which continue the
+       previous indexed draw, supply the rest (SDK: 3D_RNDR_GEN_INDX_PRIM,
+       p. F-57 / PDF 347; SDK: NEXT_VERTEX_BUNDLE, p. F-59 / PDF 349). idx
+       has the layout of a 0x23 packet payload
+       (four leading dwords, then the index pairs), so the draw code runs
+       over it unchanged. Draws do not copy it: nothing is drawn until the
+       last index has arrived. */
+    struct rage128_vc_bundle {
+        int       pending;
+        uint32_t  base, fmt, stride, prim, num;
+        uint32_t  have; /* index dwords collected so far */
+        uint32_t *idx;  /* 4 + 32768 dwords: NUM reaches 65535 */
+    } vc_bundle;
+    /* Texture palette upload. The guide does not describe these
+       registers; the offsets come from the Windows 98 Direct3D driver's
+       palette uploads: RAGE128_TEX_PALETTE_INDEX (0x1968) sets the write
+       pointer and each RAGE128_TEX_PALETTE_DATA (0x196c) write stores one
+       entry and advances it. */
+    uint32_t tex_pal_wr_index; /* palette write pointer; only used while
+                                  uploading, so draws do not copy it */
+    uint32_t tex_pal_gen;      /* incremented on each palette data write, so
+                                  the GPU backend can tell two draws' palette
+                                  copies are identical without comparing them
+                                  (equal number = same contents) */
+    uint32_t r3d_draw_seq;     /* incremented by each draw's state capture,
+                                  so the GPU backend can tell that two
+                                  primitives belong to the same draw and
+                                  reuse what it derived from the state once */
+
+    void    *i2c;        /* GPIO_MONID bit-banged DDC I2C bus */
+    void    *ddc;        /* DDC EDID EEPROM attached to that bus */
+    uint32_t gpio_monid; /* MONID pad A/EN/MASK latch (Y reads live) */
+
+    /* AMC connector pads (AMCGPIO_MASK/A/EN latches; Y reads live).
+       amcgpio_in = pin levels driven from outside for pads this chip
+       does not drive (0 = nothing attached); amcgpio_notify fires after
+       each latch write so a board wired to the pads can see edges. */
+    uint32_t amcgpio_mask;
+    uint32_t amcgpio_a;
+    uint32_t amcgpio_en;
+    uint32_t amcgpio_in;
+    void (*amcgpio_notify)(struct rage128_t *dev, void *priv);
+    void *amcgpio_priv;
+
+    /* Hardware-assisted I2C master (vid_ati_rage128_i2c.c). Every field
+       is read and written under i2c_mtx: a ring packet can write these
+       registers from the CCE thread while the CPU polls them. mm_i2c is
+       the master's own bus, separate from the DDC bus in i2c above. */
+    uint32_t  i2c_cntl_0;
+    uint32_t  i2c_cntl_1;
+    ati_i2c_t i2c_engine; /* the buffer and the slave a transfer left addressed (vid_ati_i2c.c) */
+    void     *mm_i2c;
+    mutex_t *i2c_mtx;
+
+    /* VIP host port (vid_ati_rage128_vip.c). Every field is read and
+       written under vip_mtx, for the same reason as the I2C master's.
+       vip_slave[n] is the device a board fits at VIP slave address n,
+       NULL for an empty slot; vip_hung is set while a register cycle to
+       an empty slot runs with no time-out. */
+    uint32_t                          viph_reg_addr;
+    uint32_t                          viph_reg_data;
+    uint32_t                          viph_ch_data[4];
+    uint32_t                          viph_ch_addr[4];
+    uint32_t                          viph_ch_sbcnt[4];
+    uint32_t                          viph_ch_abcnt[4];
+    uint32_t                          viph_control;
+    uint32_t                          viph_dv_lat;
+    uint32_t                          viph_dma_chunk;
+    uint32_t                          viph_dv_int;
+    uint32_t                          viph_timeout_stat;
+    int                               vip_hung;
+    const struct rage128_vip_slave_t *vip_slave[4];
+    mutex_t                          *vip_mtx;
+
+    /* Video capture ports (vid_ati_rage128_cap.c): VID_BUFFER_CONTROL,
+       CAP_INT_CNTL and each port's 24 registers, held as written. */
+    uint32_t vid_buffer_control;
+    uint32_t cap_int_cntl;
+    uint32_t cap_port[2][24];
+
+    const rage128_chip_t *chip; /* this chip's identity and blocks */
+    uint16_t              pci_device_id;
+    uint16_t pci_subsys_vendor; /* ADAPTER_ID (PCI config 0x2c): set from the ROM
+                                   straps at reset, then by any write to the
+                                   ADAPTER_ID_W alias at 0x4c */
+    uint16_t pci_subsys_id;
+    uint32_t subsys_strap; /* vendor | id << 16 that a board supplies to a chip
+                              with no flash of its own; 0 = read them from the
+                              ROM, or with no ROM use 0x1002 and the device id */
+    int is_agp;            /* board bus: DEVICE_AGP flag at init; selects slot
+                              type, cap chain, ROM image, and ref oscillator */
+    double   ref_freq_hz;  /* XTALIN: 27.0 MHz (AGP board) / 29.5 MHz (PCI) */
+    int      vram_size;    /* bytes */
+    uint32_t vram_mask;
+
+    int   render_threads; /* emulator render thread option (1-4) */
+    void *gfx3d;          /* the triangle pipeline lane, NULL = none
+                             (vid_ati_rage128_gfx3d.c)                  */
+    int   gfx3d_gpu;      /* the lane draws on a host GPU: the CPU side
+                             synchronizes its accesses to video memory
+                             with it (rage128_vram_reads)               */
+    /* Serializes rage128_raster_flush. Both the CCE executor and the CPU
+       thread reach a flush, and no state either can read proves the other
+       is not inside one: cce_executing is 0 from the wake signal until the
+       executor stores it, so a drain can leave and flush while the woken
+       executor is on its way to the same flush. Created before the
+       executor thread exists. */
+    mutex_t *raster_flush_mtx;
+    /* Taken ahead of raster_flush_mtx by rage128_flush_lock, so the CPU
+       thread can answer a write-back hand-off while it waits for a flush
+       on the packet thread to end instead of sleeping on the mutex.
+       0 = free, 1 = taken; raster_flush_waiters counts the threads
+       waiting for it, and raster_flush_free is set when it drops while
+       one waits. */
+    atomic_int raster_flush_claim;
+    atomic_int raster_flush_waiters;
+    event_t   *raster_flush_free;
+    int      jit_enabled;      /* "recompiler" config option (per-VM cfg)    */
+
+    /* Staging for texture levels in AGP memory. The lane draws on threads
+       that may not use the bus, and the AGP bus read path (dma_bm_read)
+       is not thread-safe, so a level that lies in the AGP half of card
+       space (r128_card_is_agp) is copied into this arena on the submit
+       thread when the draw state is captured, detiled when the transform
+       covers its tile mode, and the lane reads the copy. When the lane
+       holds draws back (rage128_gfx3d_defers) the arena is reset only in
+       rage128_raster_flush, after the draws have landed, so its base
+       never moves while a batch is in flight; otherwise every capture
+       starts it empty. Submit thread only: a flush on another thread runs
+       while the executor is idle. */
+    struct rage128_tex_stage {
+        uint8_t *arena; /* byte arena, allocated on first use         */
+        uint32_t cap;   /* allocated bytes                            */
+        uint32_t used;  /* bytes handed out; reset with the arena      */
+        uint32_t gen;   /* batch number; incremented at each reset    */
+        /* The levels staged for the batch whose gen they carry. */
+        uint32_t pde_count;
+        struct rage128_tex_ent {
+            uint32_t vm_base;   /* texture offset register value as
+                                   written, mode bits included (key)      */
+            uint32_t len;       /* byte length of the staged level (key)  */
+            uint32_t tbpp;      /* 2 or 4 (key)                           */
+            uint32_t tiled_pb;  /* untiling pitch, 0 = linear (key: two
+                                   shapes of equal byte length lay the
+                                   arena out differently)                 */
+            uint32_t arena_off; /* byte offset into arena                 */
+            uint32_t gen;       /* gen when it was staged                 */
+        } pde[R128_TEX_BATCH_ENTS];
+    } tex_stage;
+
+    /* Per-draw cache of decoded vertices for the indexed vertex walk over
+       system memory: each distinct source index is read from the bus and
+       decoded by VC_FORMAT once per draw instead of once per triangle
+       that uses it. An entry is valid only if its tag equals the draw
+       number `cur`, so nothing is cleared between draws. SUBMIT-THREAD
+       ONLY (the same rule as tex_stage). */
+    struct rage128_vtx_cache {
+        struct r3d_vtx_t *v;   /* decoded vertex per source index      */
+        uint32_t         *gen; /* generation tag per entry; 0 = never  */
+        uint32_t          cap; /* entries allocated                    */
+        uint32_t          cur; /* current draw generation; starts at 1 */
+    } vtx_cache;
+
+    /* Staging for a surface the engine reads and writes (one per kind of
+       surface) that is either in AGP memory or tiled. Workers cannot use
+       the bus, and svga.vram[addr & vram_mask] would fold an AGP card
+       address onto local VRAM, so the surface bytes are read on the
+       submit thread at capture, read and written by the draw in the
+       arena, and written back at the batch barrier (rage128_raster_flush;
+       in serial mode the arena is reused at capture). rb_guard_rt allows
+       one such surface per batch. s2d_dst and s2d_src hold the short-lived
+       per-operation windows of the 2D engine (r128_surf_map) and are never
+       in use across a batch. */
+    struct rage128_span_stage {
+        uint8_t *arena;  /* allocated on first use; holds the bytes from vm  */
+        uint32_t cap;    /* allocated bytes (grown in powers of two)         */
+        uint32_t vm;     /* card address of the staged surface (bit 25 set
+                            for AGP), or the linear-image card address of a
+                            tiled window                                    */
+        uint32_t len;    /* staged byte length                               */
+        int      active; /* 1 = a staged surface waits for write-back        */
+        /* Tiled window: the arena holds the untiled linear image of
+           [vm, vm+len), and reads and write-backs go through the 64-byte
+           by 16-line tile transform at (tbase, tpitch). Zero for linear
+           staging. */
+        uint32_t tiled;
+        uint32_t tbase, tpitch;
+        /* Copy of the staged bytes taken when they were read in. The
+           write-back stores only bytes the engine changed from this copy,
+           so a guest store into staged bytes the engine did not write is
+           not overwritten. Real memory has no staging copy, so such a
+           store simply stays; the model keeps the same result.
+           shadow_ok 0 = no copy (allocation failed), and the whole range
+           is written back. */
+        uint8_t *shadow;
+        uint32_t shadow_cap;
+        int      shadow_ok;
+    } z_stage;
+    struct rage128_span_stage c_stage; /* 3D color/render target  */
+    struct rage128_span_stage s2d_dst; /* 2D dst window scratch   */
+    struct rage128_span_stage s2d_src; /* 2D src window scratch   */
+    /* Write-back hand-off (rage128_pm4_wb_handoff): the packet thread
+       posts a stage in cce_wb_req and sleeps on cce_wb_event until the
+       CPU thread has written it to guest memory and set cce_wb_done, or
+       until the device's close sets cce_wb_closing. */
+    _Atomic(struct rage128_span_stage *) cce_wb_req;
+    atomic_int                           cce_wb_done;
+    atomic_int                           cce_wb_closing;
+    event_t                             *cce_wb_event;
+    /* A CONFIG_CNTL write made by the packet thread, handed to the CPU
+       thread the same way (rage128_pm4_cfg_handoff): cce_cfg_req is set
+       while cce_cfg_val and cce_cfg_mask hold a write the CPU thread has
+       not taken yet. The wait shares cce_wb_done and cce_wb_event, since
+       the packet thread posts one hand-off at a time. */
+    atomic_int                           cce_cfg_req;
+    uint32_t                             cce_cfg_val;
+    uint32_t                             cce_cfg_mask;
+
+    /* R128_GPU_2D=verify comparison for queued 2D operations whose
+       result the CPU works out (keyed blit, stretch, line, gradient):
+       the GPU result is saved, the destination's earlier contents put
+       back, the operation's own CPU walk run again, and the two results
+       compared byte for byte at the end of the operation. Only one
+       operation is checked at a time (the 2D engine is synchronous). */
+    struct rage128_2d_vq {
+        uint8_t *pre; /* dst contents before the operation; the
+                         GPU result follows at +rows*rowlen    */
+        uint32_t addr, pitch, rowlen, rows;
+        int      op;    /* qskip/qdone table index               */
+        int      armed; /* GPU result saved, compare at the end  */
+    } vq2d;
+
+    /* MPEG-2 macroblock assist (vid_ati_rage128_mpeg.c). The four MC
+       control registers persist between packets -- a packet is a list of
+       writes to them -- so the decoded fields live here, not per packet. */
+    struct {
+        uint32_t tex_off[11]; /* 0x1840..0x1868: src1 reference slots 0-10 */
+        uint32_t sec_off[11]; /* 0x1880..0x18a8: slot 11, then src2 0-5    */
+        uint32_t tex_cntl;
+        uint32_t scale_pitch;     /* 0x199c, bytes >> 3 */
+        uint32_t sec_scale_pitch; /* 0x1980, bytes >> 3 */
+        uint32_t src1_cntl, src2_cntl, dst_cntl, start_cntl;
+        uint32_t x1, y1, adj1, idct_en, sec_tex;
+        uint32_t x2, y2, adj2;
+        uint32_t dx, dy, adjd;
+
+        int     intra, alt_scan, rowperm, cperm; /* current packet mode */
+        int     blk, pos, dirty;                 /* block / scan position */
+        int16_t blk_data[6][64];                 /* coefficients, then pixels */
+        int16_t resid[32][16];                   /* assembled residual rows */
+
+        rage128_mc_cmd_t cmd[6];
+        int              ncmd;
+
+        /* M2IA authentication port (0x1f88 / 0x1f8c), which the guides
+           do not describe (vid_ati_idct.c), and the coefficient scramble
+           a completed session turns on. */
+        ati_mia_t mia;
+        uint32_t  m2ia_w88, m2ia_w8c; /* STATUS and DATA as written, for byte writes */
+    } mc;
+} rage128_t;
+
+/* Card address routing, shared by every engine that masters memory (2D
+   source and destination, 3D color, Z and texture, CCE fetch). An engine
+   offset is a byte address in one flat 64 MB card space split at 32 MB by
+   bit 25: below is local VRAM, above is AGP system memory, reached
+   through the active GART (rage128_pm4_bus_read_block and
+   rage128_pm4_bus_write_block). The split comes from the chip: the
+   read-only AGP_APER_OFFSET holds 0x2000000 with bits 24:0 hardwired to
+   zero (RRG: AGP_APER_OFFSET, p. 3-187 / PDF 205), and DST_OFFSET says
+   "the lower 32MB maps to frame buffer, the upper 32MB to AGP_BASE +
+   DST_OFFSET(24:0)" (RRG: DST_OFFSET, p. 3-137 / PDF 155). Scanout and
+   the hardware cursor are the exception only because their offset
+   registers are 25 bits wide and cannot reach the AGP half. */
+#define R128_CARD_AGP_HALF 0x02000000u
+
+static inline int
+r128_card_is_agp(uint32_t card_addr)
+{
+    return (card_addr & R128_CARD_AGP_HALF) != 0;
+}
+
+/* Whether card bytes [lo, lo + len) lie wholly in local memory, below
+   the 32 MB boundary of the 64 MB card space: the interval test, not
+   bit 25 of its two ends, since a span longer than 32 MB can start and
+   end with the bit clear and still run through the AGP half. */
+static inline int
+r128_card_span_local(uint32_t lo, uint32_t len)
+{
+    const uint32_t off = lo & (2u * R128_CARD_AGP_HALF - 1u);
+
+    return (off < R128_CARD_AGP_HALF) && (((uint64_t) off + len) <= R128_CARD_AGP_HALF);
+}
+
+/* Column rule for compositing when a 320-pixel mode is shown doubled.
+   Graphics, hardware cursor and overlay leave the chip as one pixel
+   stream to the DAC (RRG: DAC_CNTL, p. 3-125 / PDF 143, DAC_CRC_EN), and
+   the cursor position is given in those same screen pixels (RRG:
+   CUR_HORZ_VERT_POSN, pp. 3-81-3-82 / PDF 99-100). So the cursor and the
+   overlay stretch with the graphics, and scan pixel x covers output
+   columns x << shift to (x << shift) + (1 << shift) - 1. */
+static inline int
+rage128_hdbl_shift(const rage128_t *dev)
+{
+    return dev->render_hdbl_base != NULL;
+}
+
+static inline void
+rage128_hdbl_put(uint32_t *line, int shift, int x, uint32_t rgb)
+{
+    for (int k = 0; k < (1 << shift); k++)
+        line[(x << shift) + k] = rgb;
+}
+
+/* The tile transform, shared by every user of tiled memory (3D color, Z
+   and texture, the 2D DST_TILE / SRC_TILE surfaces, tiled scanout). A
+   tile is 64 bytes by 16 lines, 1 KB, stored row by row: byte (xb, y) of
+   the linear image, at pitch_b bytes per row, lands at
+   16 * pitch_b * (y DIV 16) + 1K * (xb DIV 64) + 64 * (y MOD 16) +
+   (xb MOD 64) from the surface base. This is the guide's CRTC_OFFSET
+   formula (RRG: CRTC_OFFSET, p. 3-70 / PDF 88); the guide prints its
+   third term as 64 * (start line DIV 16), but its own example on the same
+   page (line 3 starts at 0xC0) shows MOD is meant. The guide requires
+   the pitch to be a multiple of 64 bytes (RRG: CRTC_PITCH, p. 3-74 /
+   PDF 92) and the packed offsets are 32-byte aligned; the transform
+   itself needs neither. */
+static inline uint32_t
+r128_tile_off(uint32_t xb, uint32_t y, uint32_t pitch_b)
+{
+    return 16u * pitch_b * (y >> 4) + ((y & 15u) << 6) + ((xb >> 6) << 10) + (xb & 63u);
+}
+
+/* Tile-row bounds. The rows of a tiled surface are spread across whole
+   tile rows (16 lines each), so the bytes the transform can produce for
+   rows [y0, y1] (inclusive) are the tile rows that contain them: from the
+   start of y0's tile row to the end of y1's. The 64-bit forms cannot
+   overflow on a large pitch times row count; the 32-bit forms keep the
+   low 32 bits, which is the value their callers expect. */
+static inline uint64_t
+r128_tile_row_start64(uint32_t y0, uint64_t pitch_b)
+{
+    return 16ull * pitch_b * (y0 >> 4);
+}
+
+static inline uint64_t
+r128_tile_rows_bytes64(uint32_t y1, uint64_t pitch_b)
+{
+    return 16ull * pitch_b * ((y1 >> 4) + 1u);
+}
+
+static inline uint32_t
+r128_tile_row_start(uint32_t y0, uint32_t pitch_b)
+{
+    return (uint32_t) r128_tile_row_start64(y0, pitch_b);
+}
+
+static inline uint32_t
+r128_tile_rows_bytes(uint32_t y1, uint32_t pitch_b)
+{
+    return (uint32_t) r128_tile_rows_bytes64(y1, pitch_b);
+}
+
+/* Row stride of a surface whose tile bit is honored: whole 64-byte tile
+   columns, with any remainder below one column dropped. The Windows 98
+   Direct3D driver (version 4.12) tiles its Z surface with pitch field
+   129 (2064 bytes at 16 bpp) over memory laid out at 2048 bytes per row
+   and clears it through the 2D engine, so both engines must use 2048.
+   That driver case was observed; dropping the remainder in general
+   follows the guide's rule that a tiled pitch is a multiple of the
+   64-byte tile width (RRG: CRTC_PITCH, p. 3-74 / PDF 92), and no test on
+   a real chip backs it. A pitch under one column is never tiled
+   (r128_tiled_ok) and keeps its exact stride, as does any untiled
+   surface. */
+static inline uint32_t
+r128_tile_stride(uint32_t pitch_b, int tile_bit)
+{
+    uint32_t tb = pitch_b & ~63u;
+
+    return (tile_bit && tb) ? tb : pitch_b;
+}
+
+/* A surface's tile bit is honored only for a pitch the transform is
+   defined for, a nonzero multiple of 64 bytes (the guide requires that of
+   a tiled pitch; with any other pitch the transform maps some bytes of
+   different rows to the same place). Any other
+   surface stays linear. Callers pass the stride the surface is addressed
+   at, r128_tile_stride for a tiled one. The 2D and 3D code both use this
+   test so the two engines decide alike. */
+static inline int
+r128_tiled_ok(uint32_t tile_bit, uint32_t pitch_b)
+{
+    return tile_bit && pitch_b && !(pitch_b & 63u);
+}
+
+/* YCbCr (video range, BT.601) to RGB888, the one integer matrix used by
+   both the OV0 scaler and the YUV texture datatypes; callers OR in their
+   own alpha byte. The guides do not document either converter's matrix,
+   or whether the texture unit's matches the overlay's, so both use this
+   standard one rather than two guesses. */
+static inline uint32_t
+r128_yuv_to_rgb(int y, int cb, int cr)
+{
+    int c = y - 16;
+    int d = cb - 128;
+    int e = cr - 128;
+    int r = (298 * c + 409 * e + 128) >> 8;
+    int g = (298 * c - 100 * d - 208 * e + 128) >> 8;
+    int b = (298 * c + 516 * d + 128) >> 8;
+
+    if (r < 0)
+        r = 0;
+    else if (r > 255)
+        r = 255;
+    if (g < 0)
+        g = 0;
+    else if (g > 255)
+        g = 255;
+    if (b < 0)
+        b = 0;
+    else if (b > 255)
+        b = 255;
+    return ((uint32_t) r << 16) | ((uint32_t) g << 8) | (uint32_t) b;
+}
+
+/* vid_ati_rage128_3d.c: byte size of one mip level */
+extern uint32_t r3d_level_bytes(uint32_t dt, uint32_t s3tc, uint32_t lw,
+                                uint32_t lh);
+
+/* A resolved surface window for the synchronous (2D) engines. Local
+   VRAM: the plain svga.vram[a & vram_mask] access (rel 0, mask
+   vram_mask). AGP or tiled: a staged copy in an arena; mask is a
+   power-of-two bound so a stray index cannot leave the arena. */
+typedef struct r128_surf_t {
+    uint8_t                   *base; /* backing bytes                        */
+    uint32_t                   rel;  /* card address of base[0]              */
+    uint32_t                   mask; /* wrap bound applied to (addr - rel)   */
+    struct rage128_span_stage *st;   /* staged backing store, NULL = local   */
+    /* a local window's VRAM bytes, [wlo, wlo + wlen), marked host-newer
+       for the GPU backend's mirror when a read-write window is committed;
+       wlen 0 for a staged window, whose write-back marks its own stores */
+    uint32_t wlo, wlen;
+} r128_surf_t;
+
+static inline uint8_t *
+r128_surf_at(const r128_surf_t *s, uint32_t card_addr)
+{
+    return &s->base[(card_addr - s->rel) & s->mask];
+}
+
+/* A contiguous run of `len` bytes starting at card_addr, or NULL when the
+   run would wrap the backing bound (local VRAM near vram_mask, or a staged
+   arena edge). Fast-path 2D executors use it to bulk-copy/fill a row only
+   when every byte maps monotonically; otherwise they fall to the per-byte
+   walk that honors the wrap. */
+static inline uint8_t *
+r128_surf_run(const r128_surf_t *s, uint32_t card_addr, uint32_t len)
+{
+    uint32_t idx = (card_addr - s->rel) & s->mask;
+
+    if ((uint64_t) idx + len > (uint64_t) s->mask + 1u)
+        return NULL;
+    return &s->base[idx];
+}
+
+/* Unified resolver primitives (vid_ati_rage128_mem.c). All are
+   submit/CPU-thread only (they reach the bus helpers). */
+extern int  r128_span_stage_acquire(rage128_t *dev, struct rage128_span_stage *st,
+                                    uint32_t vm, uint32_t extent);
+extern int  r128_span_stage_acquire_tiled(rage128_t                 *dev,
+                                          struct rage128_span_stage *st,
+                                          uint32_t tbase, uint32_t tpitch,
+                                          uint32_t extent);
+extern void r128_span_stage_writeback(rage128_t *dev, struct rage128_span_stage *st);
+extern void r128_span_stage_push(rage128_t *dev, struct rage128_span_stage *st);
+/* A write-back's changed runs, copied out of a staging so the CPU thread
+   can store them after the staging's owner has gone on
+   (vid_ati_rage128_mem.c r128_span_stage_take). run holds nruns pairs of
+   arena offset and length; data holds their bytes back to back. */
+typedef struct r128_stage_job_t {
+    uint32_t  vm, len, tbase, tpitch;
+    uint32_t  tiled;
+    uint32_t  nruns;
+    uint32_t *run;
+    uint8_t  *data;
+} r128_stage_job_t;
+extern int  r128_span_stage_take(struct rage128_span_stage *st, r128_stage_job_t *job);
+extern void r128_stage_job_write(rage128_t *dev, r128_stage_job_t *job);
+extern int  r128_surf_map(rage128_t *dev, r128_surf_t *s, struct rage128_span_stage *st,
+                          uint32_t lo, uint32_t len);
+extern int  r128_surf_map_tiled(rage128_t *dev, r128_surf_t *s,
+                                struct rage128_span_stage *st, uint32_t tbase,
+                                uint32_t tpitch, uint32_t lo, uint32_t len);
+extern int  r128_card_copy_tiled(rage128_t *dev, uint32_t tbase, uint32_t tpitch,
+                                 uint32_t lin, uint8_t *buf, uint32_t len, int dir);
+extern void r128_surf_commit(rage128_t *dev, r128_surf_t *s);
+extern void r128_surf_release(r128_surf_t *s);
+
+/* "This mip slot is VRAM-resident, sample svga.vram & vram_mask". */
+#define R128_TEX_STAGE_NONE 0xffffffffu
+
+/* One decoded vertex: the FTLVERTEX fields that VC_FORMAT can select
+   (SDK: FTLVERTEX, p. F-51 / PDF 341), with absent fields given their
+   defaults. Shared by the 3D assembler (vid_ati_rage128_3d.c), the
+   primitive submission (vid_ati_rage128_raster.c) and the lane. */
+typedef struct r3d_vtx_t {
+    float    x, y, z, rhw;
+    uint32_t diffuse; /* ARGB */
+    uint32_t spec;    /* fog factor [31:24], specular R, G, B [23:0] */
+    float    s, t;
+    float    s2, t2;
+    float    rhw2; /* second texcoord-set reciprocal-w (VC_FORMAT RHW2 0x200) */
+} r3d_vtx_t;
+
+/* PRIM_TEXTURE_COMBINE_CNTL_C / SEC_TEX_COMBINE_CNTL_C fields, decoded once
+   per draw (the bit layout is given where they are decoded, in
+   r3d_comb_crack). */
+typedef struct r3d_comb_desc_t {
+    uint32_t comb, fmsb, cfac, ifac;
+    uint32_t comba, afac, ifaca;
+} r3d_comb_desc_t;
+
+/* Per-stage sampler constants, decoded once per draw. */
+typedef struct r3d_stage_hdr_t {
+    uint32_t tsp;              /* TEX_SIZE_PITCH_C halfword for this stage */
+    uint32_t clamp_s, clamp_t; /* named around the cpu.h cs/ds macros */
+    uint32_t dt, s3tc;
+    uint32_t aone; /* Alpha-bearing texture with TEX_MAP_AEN
+                      (SCALE_3D_CNTL bit 30) clear: the
+                      texel's alpha reads as 0xff
+                      (Registers for CCE 3D Packets,
+                      SCALE_3D_CNTL) */
+    uint32_t border;
+    uint32_t minb, mag;
+    int      mipdis, top;
+} r3d_stage_hdr_t;
+
+/* Flat per-draw state: every decoded register field the lane translates,
+   computed once per draw. It must depend only on the captured registers
+   (no pointers, no device state, padding zeroed with memset), so
+   comparing captures with memcmp, as the lane does to reuse a
+   translation (state_of), stays valid. What
+   each field means, and where that comes from, is given where it is
+   computed (r3d_draw_state_derive in vid_ati_rage128_3d.c). */
+typedef struct rage128_draw_state_t {
+    /* destination */
+    int      draw_ok; /* dst datatype has a decoder; 0 = reject */
+    uint32_t dst_dt;
+    int      bpp;
+    uint32_t wmask; /* PLANE_3D_MASK_C raw bit-plane mask */
+    int      dither;
+    int      stip_en; /* brush type 9, the 32x32 mono pattern
+                         with clear bits left alone (RRG:
+                         DP_DATATYPE, p. 3-169 / PDF 187): a
+                         polygon stipple that drops fragments
+                         on clear bits                       */
+    int c_tiled;      /* dst tile bit: tiled addressing of the
+                         color target, when it was not staged
+                         untiled                             */
+    int aux_on;
+    /* aux scissors, enabled rectangles only (disabled ones stay zero so
+       equal states compare equal): enable and mode bits as in
+       AUX_SC_CNTL; coordinates sign-extended from 14 bits, inclusive */
+    uint32_t aux_cntl;
+    int32_t  aux_x0[3], aux_x1[3], aux_y0[3], aux_y1[3];
+    int      sx0, sy0, sx1, sy1; /* scissor, inclusive */
+    /* subpixel format / window offset */
+    float subf;
+    int   rnd; /* FPU_ROUND_EN, PM4_VC_FPU_SETUP bit 15:
+                  round, not truncate, float to int */
+    int32_t slim;
+    int32_t woxi, woyi; /* WINDOW_XY_OFFSET, subunits */
+    /* depth + stencil */
+    int      z_en, z_wr;
+    uint32_t zfn;
+    int      zbpp;
+    int      zshift;
+    uint32_t zrowpx;
+    int      z_tiled; /* Z_PITCH_C bit 16: tiled Z addressing,
+                         when Z was not staged untiled      */
+    int      sten_on;
+    uint32_t sfn, sfail_op, zpass_op, zfail_op;
+    uint32_t sref, svmask, swmask;
+    int      sshift;
+    /* shade */
+    int solid_on; /* PM4_COLOR_FCN 0: every vertex takes
+                     CONSTANT_COLOR_C (cc) */
+    int flat_on;  /* replicate flat_src's vertex color */
+    int flat_src; /* provoking vertex index 0/1/2 */
+    /* texture stages */
+    int tex_en, sec_en;
+    int   premult, do_persp;
+    int   sec_persp_diff; /* the secondary stage's perspective enable
+                             (SEC_TEX_CNTL_C SEC_TEX_PERSPECTIVE_DIS,
+                             bit 14, clear) differs from do_persp; 0,
+                             both stages alike, is how every driver
+                             seen programs them and what a zeroed
+                             state means. 0 when the stage is off  */
+    int   sel_w;          /* SEC_SRC_SEL_W (SEC_TEX_CNTL_C bit 15): the
+                             secondary stage's W is the vertex rhw2,
+                             not rhw; 0 when the stage is off       */
+    int   need_lod, need_lod2;
+    float lod_bias;
+    int   sec_sel;                    /* stage 1 samples the second set:
+                                         SEC_SRC_SEL_ST (SEC_TEX_CNTL_C
+                                         bit 0)                          */
+    int             wrap_s0, wrap_t0; /* cylindrical wrap of the coordinates */
+    int             wrap_s1, wrap_t1; /* stage 0 / stage 1 samples          */
+    r3d_stage_hdr_t sh[2];
+    r3d_comb_desc_t comb[2];
+    /* chroma keys, permuted into converted-texel space */
+    int      ck3d_on, ckc_on;
+    uint32_t ckfn;
+    uint32_t ck3d_clr, ck3d_msk, ckc_clr, ckc_msk;
+    /* specular / fog */
+    int   spec_en;
+    int   fog_en, fog_table_en;
+    /* alpha test */
+    int      atest_en;
+    uint32_t atest_fn, atest_ref;
+    /* alpha blend */
+    int      alpha_en;
+    uint32_t bsrc, bdst, bfcn;
+    /* Texture lighting (TEX_CNTL_C TEX_LIGHT_FN [17:14], ALPHA_LIGHT_FN
+       [20:18]; Registers for CCE 3D Packets, TEX_CNTL_C), plus bit 6,
+       which the supplement lists as reserved and the model reads as the
+       function's high bit. It is a third combine after the texture
+       stages: its "texel" is the stage output and its input is the
+       iterated vertex color. lcomb is its combine descriptor, and
+       light_on turns the pass on in every lane. */
+    r3d_comb_desc_t lcomb;
+    uint8_t         light_on;
+} rage128_draw_state_t;
+
+/* Per-draw copy of the 3D engine state. The lane translates a primitive
+   from the engine state as it was when the primitive was submitted, not
+   the engine's current state. This holds exactly the register state the
+   lane reads (the whole 3D context plus the 2D datapath fields it uses).
+   VRAM and textures are not copied; a draw that reads what an earlier
+   draw of the same batch wrote (render to texture) is ordered by
+   gfx3d's batch, not by copying the surface. */
+
+typedef struct rage128_raster_state_t {
+    struct rage128_t3d_ctx t3d;
+    uint32_t               dst_offset;
+    uint32_t               dst_pitch;
+    uint32_t               dst_tiled; /* dst tile bit at capture (bit 31 of
+                                         the packed form, bit 16 of the
+                                         plain DST_PITCH; both are kept in
+                                         dst_pitch_reg bit 16) */
+    uint32_t dp_datatype;
+    uint32_t sc_top_left;
+    uint32_t sc_bottom_right;
+    uint32_t aux_sc_cntl; /* aux scissors at submit */
+    uint32_t aux_sc_rect[3][4];
+    /* 32x32 polygon stipple rows, copied at capture when the brush type
+       selects the stipple (all zero otherwise, so equal states still
+       compare equal). Row = dst y & 31, bit 31 = leftmost pixel. */
+    uint32_t stipple[32];
+    uint32_t dst_bpp; /* dst bytes per pixel, computed at capture */
+    /* Byte offset of each mip slot in the texture staging arena
+       (R128_TEX_STAGE_NONE = the slot is read from svga.vram &
+       vram_mask). Plain integers, so the memcmp in state_of stays
+       valid; the lane reads them in dev->tex_stage.arena, which does not
+       move during a batch. */
+    uint32_t prim_stage_off[11];
+    uint32_t sec_stage_off[11];
+    /* 1 = this draw's Z buffer is staged in dev->z_stage.arena (index
+       zaddr - t3d.z_offset) because it is in AGP memory, which the
+       rasterizer cannot read directly; 0 = Z is read and written in
+       svga.vram & vram_mask. Only AGP residence stages a Z or color
+       surface (r3d_plan_zbuffer, r3d_plan_cbuffer); a tiled surface in
+       local memory is addressed in place through the tile transform.
+       A plain int for the same reason as the stage offsets above. */
+    int z_staged;
+    /* Same flag for the color target, staged in dev->c_stage.arena
+       (index daddr - dst_offset). */
+    int c_staged;
+    /* 1 = that staged AGP surface is tiled and its copy is detiled: the
+       arena holds the linear image, so every lane addresses it
+       linearly. 0 for a linear surface and for any tiled surface that
+       is not staged; a tiled surface then goes through the tile
+       transform (c_tiled / z_tiled). */
+    int z_detiled;
+    int c_detiled;
+    /* An AGP color, Z or texture staging failed (dead bus or out of
+       memory). A failed AGP read cannot turn into an access to local
+       VRAM, so the submit functions drop the draw instead of using the
+       svga.vram & vram_mask path. */
+    int stage_dead;
+    /* Flat per-draw decode of the fields above (r3d_draw_state_derive). */
+    rage128_draw_state_t d;
+} rage128_raster_state_t;
+
+/* Defined in vid_ati_rage128_3d.c (uses the texture-addressing helpers).
+   Non-const dev: capture writes the staging arena, always on the
+   submit thread. */
+extern void rage128_raster_state_capture(rage128_t *dev, rage128_raster_state_t *rs);
+/* Staging helpers (vid_ati_rage128_pm4.c / vid_ati_rage128_raster.c). */
+extern int rage128_pm4_bus_read_block(rage128_t *dev, uint32_t vm, uint8_t *dst, uint32_t len);
+/* Record a block of bytes the device read from the bus as a B record of
+   the command-stream capture, so a replay serves the same read. */
+extern void rage128_cap_bus_block(rage128_t *dev, uint32_t bus_addr, const uint8_t *src,
+                                  uint32_t len);
+/* Command-stream scratch writes held behind a deferred batch
+   (vid_ati_rage128_pm4.c): hold one, apply them once the batch has been
+   drawn, or drop them with an abandoned batch. */
+extern int  rage128_pm4_scratch_hold(rage128_t *dev, uint32_t n, uint32_t val, uint32_t mask);
+extern void rage128_pm4_scratch_apply(rage128_t *dev);
+extern void rage128_pm4_scratch_drop(rage128_t *dev);
+/* Device writes to guest memory, the write-back counterpart of the
+   staging reads, and the hand-off that brings a packet-thread write-back
+   to the CPU thread (vid_ati_rage128_pm4.c). rage128_pm4_bus_write_block
+   runs on the CPU thread only. rage128_pm4_wb_service is called by the
+   CPU thread wherever it can answer a pending hand-off. The flush lock
+   pair brackets every rage128_raster_flush and every other user of
+   raster_flush_mtx. */
+extern int  rage128_pm4_bus_write_block(rage128_t *dev, uint32_t vm, const uint8_t *src, uint32_t len);
+extern int  rage128_pm4_wb_handoff(rage128_t *dev, struct rage128_span_stage *st);
+extern void rage128_pm4_wb_service(rage128_t *dev);
+/* The CONFIG_CNTL write: the packet thread hands it to the CPU thread
+   with rage128_pm4_cfg_handoff, and the CPU thread makes it with
+   rage128_config_cntl_write (vid_ati_rage128.c). */
+extern int  rage128_pm4_cfg_handoff(rage128_t *dev, uint32_t val, uint32_t mask);
+extern void rage128_config_cntl_write(rage128_t *dev, uint32_t val, uint32_t mask);
+extern void rage128_flush_lock(rage128_t *dev);
+extern void rage128_flush_unlock(rage128_t *dev);
+#ifdef REG_HARNESS
+extern _Atomic(void (*)(rage128_t *dev, struct rage128_span_stage *st)) rage128_harness_wb_hook;
+extern atomic_int rage128_harness_take_nomem;
+#endif
+
+/* Legacy VGA passthrough (vid_ati_rage128_vga.c). */
+extern uint8_t rage128_vga_in(uint16_t addr, void *priv);
+extern void    rage128_vga_out(uint16_t addr, uint8_t val, void *priv);
+
+/* Display block: PLL / CRTC / DAC / palette / scanout
+   (vid_ati_rage128_display.c). */
+extern int      rage128_display_reg_read(rage128_t *dev, uint32_t off, uint32_t *val);
+extern int      rage128_display_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask);
+extern void     rage128_display_reset(rage128_t *dev);
+extern void     rage128_recalctimings(svga_t *svga);
+extern void     rage128_dac_mask_apply(rage128_t *dev);
+extern void     rage128_dac_power_state_written(rage128_t *dev, uint8_t old_pmcsr);
+extern void     rage128_vblank_start(svga_t *svga);
+extern void     rage128_hwcursor_draw(svga_t *svga, int displine);
+extern void     rage128_scanout_tile_pos(const rage128_t *dev, uint32_t addr, uint32_t *xb, uint32_t *line);
+extern uint32_t rage128_conv_16to32(svga_t *svga, uint16_t color, uint8_t bpp);
+extern void     rage128_update_banking(rage128_t *dev);
+extern void     rage128_updatemapping(rage128_t *dev);
+extern void     rage128_vsync_callback(svga_t *svga);
+extern void     rage128_crtc_offset_hblank_tick(rage128_t *dev);
+extern void     rage128_gui_trig_vline_tick(rage128_t *dev);
+extern void     rage128_conv_close(rage128_t *dev);
+extern void     rage128_vline_timer(void *priv);
+extern void     rage128_gen_int_update(rage128_t *dev);
+extern void     rage128_gen_int_sync(rage128_t *dev);
+extern void     rage128_display_sync(rage128_t *dev);
+extern void     rage128_gen_int_vblank(rage128_t *dev);
+extern void     rage128_gen_int_vsync(rage128_t *dev);
+
+/* OV0 hardware video overlay window and front-end scaler
+   (vid_ati_rage128_ov0.c); its entry points follow the MPEG-2 ones. */
+/* vid_ati_rage128_mpeg.c: MPEG-2 macroblock assist (PACKET3 op 0x31). */
+extern int  rage128_mpeg_reg_read(rage128_t *dev, uint32_t off, uint32_t *val);
+extern int  rage128_mpeg_reg_write(rage128_t *dev, uint32_t off, uint32_t val,
+                                   uint32_t mask);
+extern int  rage128_mpeg_packet3(rage128_t *dev, uint32_t hdr, const uint32_t *pl,
+                                 uint32_t count);
+extern void rage128_mpeg_reset(rage128_t *dev);
+
+/* vid_ati_rage128_bm.c: descriptor-list bus master. */
+extern void rage128_bm_reset(rage128_t *dev);
+extern void rage128_bm_sync(rage128_t *dev);
+extern int  rage128_bm_reg_read(rage128_t *dev, uint32_t off, uint32_t *val);
+extern int  rage128_bm_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask);
+
+/* vid_ati_rage128_vip.c: VIP host port. A slave a board fits on the
+   VIP bus, such as a Rage Theater. Each call is one bus cycle to the
+   slave at reg, the 12-bit register address or FIFO port, and returns 1
+   when the slave answers, 0 when it does not, which the host port
+   treats as no answer: a time-out. */
+typedef struct rage128_vip_slave_t {
+    void *priv;
+    int (*reg_read)(void *priv, uint16_t reg, uint32_t *val);
+    int (*reg_write)(void *priv, uint16_t reg, uint32_t val);
+    int (*fifo_read)(void *priv, uint16_t port, uint32_t *val);
+    int (*fifo_write)(void *priv, uint16_t port, uint32_t val);
+} rage128_vip_slave_t;
+extern void rage128_vip_init(rage128_t *dev);
+extern void rage128_vip_close(rage128_t *dev);
+extern void rage128_vip_reset(rage128_t *dev);
+extern void rage128_vip_attach(rage128_t *dev, int slot, const rage128_vip_slave_t *slave);
+extern int  rage128_vip_reg_read(rage128_t *dev, uint32_t off, uint32_t *val);
+extern int  rage128_vip_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask);
+
+/* vid_ati_rage128_cap.c: video capture ports. */
+extern void rage128_cap_reset(rage128_t *dev);
+extern int  rage128_cap_reg_read(rage128_t *dev, uint32_t off, uint32_t *val);
+extern int  rage128_cap_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask);
+
+/* vid_ati_rage128_i2c.c: hardware-assisted I2C master. */
+extern void rage128_i2c_init(rage128_t *dev);
+extern void rage128_i2c_close(rage128_t *dev);
+extern void rage128_i2c_reset(rage128_t *dev);
+extern int  rage128_i2c_reg_read(rage128_t *dev, uint32_t off, uint32_t *val);
+extern int  rage128_i2c_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask);
+
+extern int  rage128_ov0_reg_read(rage128_t *dev, uint32_t off, uint32_t *val);
+extern int  rage128_ov0_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask);
+extern void rage128_ov0_reset(rage128_t *dev);
+extern void rage128_ov0_update(rage128_t *dev);
+extern void rage128_ov0_vblank(rage128_t *dev);
+extern int  rage128_subpic_reg_read(rage128_t *dev, uint32_t off, uint32_t *val);
+extern int  rage128_subpic_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask);
+extern void rage128_overlay_draw(svga_t *svga, int displine);
+
+/* One chip of a board (vid_ati_rage128.c). A single-chip board is the
+   device itself; a multi-chip board (vid_ati_rage128_maxx.c) builds each
+   chip with its own straps and forwards the device hooks to both. */
+typedef struct rage128_chip_cfg_t {
+    int      vga_disabled; /* VGA_DISABLE strap: no legacy VGA decode */
+    uint32_t subsys_strap; /* subsystem vendor | id << 16 the board supplies to a
+                              chip with no flash; 0 = the chip reads its own ROM */
+    const char *rom_path;  /* expansion ROM image; NULL = no flash on this
+                              chip, so it advertises no expansion ROM */
+    const char *cap_tag;   /* suffix for this chip's RAGE128_CAPTURE file */
+} rage128_chip_cfg_t;
+extern rage128_t            *rage128_chip_init(const device_t *info, const rage128_chip_cfg_t *cfg);
+extern void                  rage128_chip_close(rage128_t *dev);
+extern void                  rage128_chip_reset(rage128_t *dev);
+extern void                  rage128_chip_speed_changed(rage128_t *dev);
+extern void                  rage128_chip_force_redraw(rage128_t *dev);
+extern const device_config_t rage128_config[];
+
+/* Central register file (vid_ati_rage128.c) -- entry for the PM4 packet
+   type-0 path so packets reach every block's registers. */
+extern void rage128_reg_poke(rage128_t *dev, uint32_t off, uint32_t val);
+/* AMCGPIO_Y as the pins read now (chip-driven pads show A, the rest
+   show amcgpio_in); a board on the pads reads the other chip through it. */
+extern uint32_t rage128_amcgpio_pins(const rage128_t *dev);
+
+/* 2D GUI engine (vid_ati_rage128_2d.c). */
+extern int rage128_2d_reg_read(rage128_t *dev, uint32_t off, uint32_t *val);
+extern int rage128_2d_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask);
+extern int rage128_aux_sc_pass(uint32_t cntl, const uint32_t rect[3][4], int x, int y);
+
+/* 14-bit signed coordinate field (S.14.0), shared by the 2D clippers and
+   the 3D draw-state capture. */
+static inline int
+rage128_sx14(uint32_t v)
+{
+    return ((int32_t) ((v & 0x3fff) << 18)) >> 18;
+}
+extern void rage128_2d_packet3(rage128_t *dev, uint32_t hdr, const uint32_t *pl, uint32_t count);
+extern void rage128_2d_set_pitch_offset(rage128_t *dev, int is_dst, uint32_t val);
+extern void rage128_2d_reset(rage128_t *dev);
+/* Engine time of register-started ops (vid_ati_rage128_2d.c): the GUI_STAT
+   value it gives, 1 while it is busy, the hook for a CPU write to a
+   FIFO'd register, the check that raises a due busy-to-idle event, and
+   the reset. CPU thread only. */
+extern uint32_t rage128_2d_eng_stat(rage128_t *dev);
+extern int      rage128_2d_eng_busy(rage128_t *dev);
+extern void     rage128_2d_eng_fifo_write(rage128_t *dev);
+extern void     rage128_2d_eng_poll(rage128_t *dev);
+extern void     rage128_2d_eng_reset(rage128_t *dev);
+/* MCLK, the engine clock, in Hz (vid_ati_rage128_display.c). */
+extern double rage128_mclk_hz(const rage128_t *dev);
+
+/* PM4/CCE command processor (vid_ati_rage128_pm4.c). */
+extern int  rage128_pm4_reg_read(rage128_t *dev, uint32_t off, uint32_t *val);
+extern int  rage128_pm4_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask);
+extern int  rage128_pm4_bus_read(rage128_t *dev, uint32_t bus_addr, uint32_t *val);
+
+/* One resolved page of a bus-mastered stream: the translation every
+   dword of a 4 KB page shares, held in a caller's local variable for one
+   transfer. n is 0 until the first read resolves it; a caller sets n to
+   0 to drop it. rage128_pm4_span_read reads the next dword from it, or
+   resolves again when the address is not the one the span expects. */
+typedef struct r128_bus_span {
+    uint32_t       next; /* bus address of the next dword               */
+    uint32_t       n;    /* dwords left in the page from next, 0 = none */
+    const uint8_t *p;    /* host bytes at next, NULL = read per dword   */
+    uint32_t       phys; /* table mode: physical address of next        */
+    int            mode; /* 0 aperture, 1 on-chip table, 2 misaligned   */
+} r128_bus_span_t;
+extern int  rage128_pm4_span_read(rage128_t *dev, r128_bus_span_t *sp, uint32_t bus_addr, uint32_t *val);
+extern void rage128_pm4_reset(rage128_t *dev);
+extern void rage128_pm4_thread_init(rage128_t *dev);
+extern void rage128_pm4_thread_close(rage128_t *dev);
+extern void rage128_pm4_drain_wait(rage128_t *dev);
+extern int  rage128_pm4_bus_master_ok(rage128_t *dev);
+extern void rage128_pm4_kick(rage128_t *dev);
+extern void rage128_pm4_gui_reset(rage128_t *dev);
+extern void rage128_raster_abandon(rage128_t *dev);
+extern void rage128_pm4_flip_notify(rage128_t *dev);
+extern int  rage128_pm4_enqueue_write(rage128_t *dev, uint32_t off, uint32_t val);
+extern int  rage128_pm4_fifo_data_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask);
+
+/* Set on the CCE thread only; lets the register dispatch tell engine
+   pokes coming from the packet executor apart from direct CPU access. */
+extern _Thread_local int rage128_on_cce_thread;
+
+/* Per-thread state for the command-stream capture. Both flags must be
+   thread-local: the device-wide pm4_ind_busy is seen by both threads, so
+   using it would make the CPU thread's ring pump record its fetches as
+   execution while the CCE thread parses, and make a CCE parse hide real
+   CPU register writes. rage128_in_indirect means "this thread is inside
+   an indirect-buffer parse"; its private partner rage128_ring_fetch
+   (vid_ati_rage128_pm4.c) marks the pump's own ring reads, which stay
+   unrecorded even when the pump runs from inside a CPU-thread parse. */
+extern _Thread_local int rage128_in_indirect;
+
+/* Hand capture records to the OS every 1024 records. The failures worth
+   capturing usually hang the guest, so the file is often never closed
+   cleanly, and whatever is still in stdio's buffer then is the part that
+   mattered. Flushing limits the loss to under 1024 records; data passed
+   to write(2) survives a forced quit of the process, so no fsync is
+   needed. */
+static inline void
+rage128_cap_tick(rage128_t *dev)
+{
+    if ((atomic_fetch_add(&dev->cap_recs, 1) & 0x3ff) == 0x3ff)
+        fflush(dev->cap_file);
+}
+
+/* Ring size in dwords, minus 1. PM4_BUFFER_CNTL_SIZE, the low 6 bits of
+   PM4_BUFFER_CNTL, is log2 of the ring size in dwords minus 1, and the
+   size is a power of two of at least 2 dwords (SDK: Load the CCE
+   Registers, p. 5-5 / PDF 101), so 0 is a 2-dword ring. The CCE 3D
+   supplement states the same field as log2 of the size in qwords, which
+   is the same value, but gives a 256-dword minimum (Registers for CCE 3D
+   Packets, PM4_BUFFER_CNTL); the mask applies the formula to every value.
+   Values past 30 exceed the 32-bit pointers; the mask keeps the low 32
+   bits. */
+static inline uint32_t
+rage128_pm4_ring_mask(rage128_t *dev)
+{
+    uint32_t l2 = dev->pm4_buffer_cntl & 0x3f;
+
+    return (uint32_t) ((2ull << l2) - 1);
+}
+
+/* rage128_pm4_vm_addr turns a CCE address in the chip's virtual memory
+   space (the PM4_BUFFER_OFFSET ring base, the vertex array base of an
+   indexed draw) into the bus address rage128_pm4_bus_read uses. With the
+   AGP aperture in use the result is AGP_BASE plus bits 24:0, as for the
+   upper half of card space (RRG: DST_OFFSET, p. 3-137 / PDF 155); bit 25
+   (R128_AGP_OFFSET in the Linux DRM) is what marks that half, and the
+   Linux DRM writes the ring base as ring_start | R128_AGP_OFFSET (linux
+   r128 DRM r128_cce.c r128_cce_init_ring_buffer). With the PCI GART in
+   use the value is a GART bus offset that rage128_pm4_bus_read looks up
+   in the on-chip table, so it passes through unchanged.
+   PM4_IW_INDOFF goes through the same function. The Windows 98
+   Direct3D driver has been observed writing it relative to the aperture
+   (AGP_BASE must be added), while the Linux DRM writes the absolute
+   buf->bus_address (linux r128 DRM r128_state.c
+   r128_cce_dispatch_indirect). One
+   resolver serves both: AGP_BASE is 32 MB aligned and those buffers lie
+   in the aperture's first 32 MB, so AGP_BASE + (absolute & 0x01ffffff)
+   equals the absolute address. */
+/* Whether a CCE bus access goes through the on-chip PCI GART table.
+   PCI_GART_PAGE bit 0 = 0 turns the table on. On an AGP board that alone
+   is not enough: the chip masters through the chipset's AGP aperture
+   unless BM_CHUNK_0_VAL forces its PM4 reads, or every transfer, onto the
+   PCI bus (SDK: RAGE 128 PCI GART, p. 2-24 / PDF 40; Bus Master Registers,
+   BM_CHUNK_0_VAL). A PCI board has no aperture path, so there the table
+   bit decides alone. */
+#define RAGE128_BM_PTR_FORCE_TO_PCI    (1u << 21)
+#define RAGE128_BM_PM4_RD_FORCE_TO_PCI (1u << 22)
+#define RAGE128_BM_GLOBAL_FORCE_TO_PCI (1u << 23)
+static inline int
+rage128_gart_walk(rage128_t *dev)
+{
+    if (dev->pci_gart_page & 1)
+        return 0;
+    if (!dev->is_agp)
+        return 1;
+    return !!(dev->bm_chunk_val[0]
+              & (RAGE128_BM_PM4_RD_FORCE_TO_PCI | RAGE128_BM_GLOBAL_FORCE_TO_PCI));
+}
+
+static inline uint32_t
+rage128_pm4_vm_addr(rage128_t *dev, uint32_t vm)
+{
+    if (!rage128_gart_walk(dev)) /* AGP aperture (PCI GART disabled or not forced) */
+        return dev->agp_base + (vm & 0x01ffffffu);
+    return vm; /* PCI GART bus offset: bus_read walks the on-chip table */
+}
+
+/* The CCE reads the ring by bus mastering only while it runs, that is
+   while PM4_BUFFER_CNTL_FIFO_MODE (bits 31:28) selects a bus-master mode
+   rather than 0, the non-CCE mode (Registers for CCE 3D Packets,
+   PM4_BUFFER_CNTL). The Linux DRM's stop path clears the mode before it
+   touches the pointers: r128_do_cce_stop writes R128_PM4_NONPM4, and the
+   engine reset that r128_cce_stop runs next zeroes WPTR and then RPTR
+   (linux r128 DRM r128_cce.c r128_do_cce_stop, r128_do_cce_reset). So
+   while the ring is being reset the engine is stopped, and a moment where
+   rptr != wptr reads as idle instead of as a nearly full ring, which
+   would fetch the whole uninitialized ring as commands (seen when
+   switching virtual terminals under X).
+
+   The test does not also require the PM4_MICRO_FREERUN bit of
+   PM4_MICRO_CNTL. The Linux DRM sets that bit at start (r128_do_cce_start),
+   and so does the Windows 98 driver, but the Windows 2000 miniport has
+   been observed loading the CCE microcode and starting the ring in mode 2
+   (R128_PM4_192BM) without ever setting it; requiring it stopped that
+   ring (black screen). The drivers observed all clear the mode on stop,
+   so the protection above still holds.
+
+   Only the even modes 2, 4, 6 and 8 bus-master the command stream; modes
+   1, 3, 5, 7 and 15 take it by PIO through PM4_FIFO_DATA_EVEN / ODD
+   (rage128_pm4_pio), so the ring fetch must stay off there (mode list in
+   Registers for CCE 3D Packets, PM4_BUFFER_CNTL; xf86-video-r128 defines
+   R128_PM4_192PIO to R128_PM4_64PIO_64VCPIO_64INDPIO). */
+static inline int
+rage128_pm4_ring_bm(rage128_t *dev)
+{
+    uint32_t mode = dev->pm4_buffer_cntl >> 28;
+
+    return mode != 0 && mode <= 8 && (mode & 1) == 0;
+}
+
+/* PIO modes 1, 3, 5, 7 and 15: the host writes the packets into the CCE
+   FIFO itself through PM4_FIFO_DATA_EVEN / ODD (SDK: Load the CCE
+   Registers, p. 5-6 / PDF 102; SDK: Ring Buffer Server, p. 5-13 /
+   PDF 109). */
+static inline int
+rage128_pm4_pio(rage128_t *dev)
+{
+    uint32_t mode = dev->pm4_buffer_cntl >> 28;
+
+    return mode == 15 || (mode <= 7 && (mode & 1));
+}
+
+/* CCE FIFO dwords a mode gives the command packet stream: 192 in modes 1
+   and 2, 128 in 3 and 4, 64 in 5 to 8 and 15 (Registers for CCE 3D
+   Packets, PM4_BUFFER_CNTL_FIFO_MODE; linux r128 DRM r128_cce.c
+   r128_do_init_cce, cce_fifo_size). Mode 0, the non-CCE mode, has no
+   packet region (cce_fifo_size 0), and the reserved modes 9 to 14 list
+   none. */
+static inline uint32_t
+rage128_pm4_fifo_dwords(rage128_t *dev)
+{
+    switch (dev->pm4_buffer_cntl >> 28) {
+        case 1:
+        case 2:
+            return 192;
+        case 3:
+        case 4:
+            return 128;
+        case 5:
+        case 6:
+        case 7:
+        case 8:
+        case 15:
+            return 64;
+        default:
+            return 0;
+    }
+}
+
+/* Engine has queued or in-flight work (any thread may ask). This is what
+   the status registers report as PM4_BUSY, "State of PROMO_4 engine" (RRG:
+   GUI_STAT, p. 3-244 / PDF 262). It has no term for the CCE thread being
+   awake: that thread also runs a pass of its loop when a wake brings no
+   work, and the chip's engine is idle then. The FIFO pointers are loaded
+   before cce_work, because the thread sets cce_work before the pop that
+   can empty the FIFO: a reader that finds the FIFO empty then sees the
+   flag. In the same way cce_batch_pending is loaded before
+   cce_batch_flushing: the flush sets the second before it clears the
+   first, so a reader that finds no batch pending because a flush has
+   just taken it then sees the flush still under way, until the batch is
+   in guest memory. The unfetched-ring term is gated on the engine
+   running: a stopped CCE will never fetch [rptr,wptr), so during a ring
+   reset (rptr transiently != wptr while stopped) the engine is idle, not
+   busy. */
+static inline int
+rage128_pm4_busy(rage128_t *dev)
+{
+    return (atomic_load(&dev->cce_fifo_rd) != atomic_load(&dev->cce_fifo_wr))
+        || atomic_load(&dev->cce_work)
+        || atomic_load(&dev->cce_hung)
+        || atomic_load(&dev->cce_batch_pending)
+        || atomic_load(&dev->cce_batch_flushing)
+        || (rage128_pm4_ring_bm(dev)
+            && dev->pm4_rptr != (dev->pm4_wptr & rage128_pm4_ring_mask(dev)));
+}
+
+/* The engine is busy or the CCE thread is inside a pass (any thread may
+   ask). The drain wait and the GPU backend ask this before they touch
+   engine state from another thread. A pass that pops nothing can still
+   have things to do: it draws a batch the CPU thread left queued,
+   writes staged surfaces back, releases the retire pointer and answers
+   a scanout request of the GPU backend. While it draws a queued batch
+   the status registers read busy as well, through cce_batch_pending
+   and then cce_batch_flushing, until the batch's write-back has ended;
+   in the other cases they read idle. The test is a snapshot, not a
+   lock: a wake already set can bring the CCE thread into a pass right
+   after it reads 0, so the callers that then flush rely on
+   raster_flush_mtx, and on the lane's guard, which takes every thread
+   through the renderer one at a time, to keep two flushes apart. */
+static inline int
+rage128_pm4_active(rage128_t *dev)
+{
+    return rage128_pm4_busy(dev) || atomic_load(&dev->cce_executing);
+}
+
+/* 3D engine (vid_ati_rage128_3d.c). rage128_3d_packet3 returns 1 when the
+   opcode belongs to the 3D block (handled or knowingly skipped), 0 to fall
+   back to the 2D dispatcher. */
+/* Replay-harness hook, called each drain-wait iteration: 1 = fed the
+   executor, re-check; 2 = nothing left for this packet, abort it. NULL in
+   production. */
+extern int (*rage128_harness_drain_hook)(rage128_t *dev);
+/* Register harness only: called by the executor when it runs out of
+   work, before its idle flush, so a test can sample the engine there. */
+extern _Atomic(void (*)(rage128_t *dev)) rage128_harness_idle_hook;
+extern int  rage128_3d_reg_read(rage128_t *dev, uint32_t off, uint32_t *val);
+extern int  rage128_3d_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask);
+extern int  rage128_3d_packet3(rage128_t *dev, uint32_t hdr, const uint32_t *pl, uint32_t count);
+/* Body dwords a 3D_RNDR_GEN_PRIM takes, from its VC_FORMAT and VC_CNTL
+   and the header's body length: the one rule the executor, the
+   indirect-buffer walk and the ring pump's framer all use. */
+extern uint32_t rage128_3d_gen_prim_dwords(uint32_t fmt, uint32_t cntl, uint32_t count);
+extern void rage128_3d_reset(rage128_t *dev);
+/* Write a staged Z or color buffer (AGP, or tiled) back to card or guest
+   memory. Safe to call again. SUBMIT-THREAD ONLY, at the batch barrier. */
+extern void rage128_z_stage_writeback(rage128_t *dev);
+extern void rage128_c_stage_writeback(rage128_t *dev);
+
+/* Row bytes of a level lw texels wide of datatype dt, for the formats the tile transform covers; 0 for the others. */
+extern uint32_t r3d_level_pitch_b(uint32_t dt, uint32_t lw);
+/* Cylindrical wrap of one coordinate over a triangle's vertices: raw coordinates u, and each vertex's stored
+   interpolant o moved by its period p where the triangle crosses the seam. */
+extern void r3d_cyl_wrap(float u0, float u1, float u2, float p0, float p1, float p2, float *o0, float *o1, float *o2);
+
+/* A vertex's window position in subpixel units of the draw's subpixel
+   format: snapped, then moved by the window offset. */
+extern void rage128_3d_position(const rage128_draw_state_t *state, const r3d_vtx_t *v, int32_t *x, int32_t *y);
+
+/* Primitive submission (vid_ati_rage128_raster.c). The 3D assembler
+   submits primitives with the state captured at submit, and the lane
+   below draws them. rage128_raster_flush puts what the lane holds into
+   memory and must run before anything depends on the drawn pixels
+   (present, a 2D operation on the surface, a change of render target,
+   an engine drain). */
+extern void rage128_raster_submit_tri(rage128_t *dev, const rage128_raster_state_t *rs,
+                                      const r3d_vtx_t *a, const r3d_vtx_t *b, const r3d_vtx_t *c);
+extern void rage128_raster_submit_line(rage128_t *dev, const rage128_raster_state_t *rs,
+                                       const r3d_vtx_t *a, const r3d_vtx_t *b);
+extern void rage128_raster_submit_point(rage128_t *dev, const rage128_raster_state_t *rs,
+                                        const r3d_vtx_t *v);
+extern void rage128_raster_flush(rage128_t *dev);
+
+/* The triangle pipeline lane (vid_ati_rage128_gfx3d.c), which draws every
+   triangle, line and point. With more than one render thread, or on a
+   host GPU, its draws can wait outside VRAM until
+   rage128_gfx3d_synchronize, which rage128_raster_flush runs.
+   rage128_gfx3d_deferred holds while a draw waits there or while a draw
+   into a staged color or Z target waits for the flush's write-back;
+   rage128_gfx3d_defers holds when the lane's draws can wait at all, so
+   the capture keeps what they read until the flush. */
+extern void rage128_gfx3d_init(rage128_t *dev);
+extern void rage128_gfx3d_close(rage128_t *dev);
+extern void rage128_gfx3d_tri(rage128_t *dev, const rage128_raster_state_t *rs,
+                              const r3d_vtx_t *a, const r3d_vtx_t *b, const r3d_vtx_t *c);
+extern void rage128_gfx3d_line(rage128_t *dev, const rage128_raster_state_t *rs,
+                               const r3d_vtx_t *a, const r3d_vtx_t *b);
+extern void rage128_gfx3d_point(rage128_t *dev, const rage128_raster_state_t *rs, const r3d_vtx_t *p);
+extern int  rage128_gfx3d_deferred(const rage128_t *dev);
+extern int  rage128_gfx3d_defers(const rage128_t *dev);
+extern void rage128_gfx3d_synchronize(rage128_t *dev);
+/* A 2D operation (vid_ati_rage128_2d.c) drawn by the lane's renderer, in
+   order with its draws: the color bytes it changes in video memory are
+   marked for the display once they are there, and the engine reads busy
+   while the lane holds it. */
+extern void rage128_gfx3d_blit(rage128_t *dev, const gfx3d_blit_t *op);
+/* ALPHA_BLND_SRC, ALPHA_BLND_DST and ALPHA_COMB_FCN as gfx3d's blend
+   (SDK: Table 6-17, p. 6-49 / PDF 161), for the 3D raster and the
+   scaler alike: a channel wraps without the clamp. */
+extern void rage128_gfx3d_blend(uint32_t bsrc, uint32_t bdst, uint32_t bfcn, gfx3d_blend_t *src, gfx3d_blend_t *dst,
+                                gfx3d_blend_op_t *op, int *wrap);
+/* The texture lighting alpha function ALPHA_LIGHT_FN of the texel alpha
+   At and the input alpha Ai, whose codes 0-7 are COMB_FCN_ALPHA's
+   (CCE 3D supplement, TEX_CNTL_C): 0 and 1 At, 2 Ai, 3 Ai * At, 4 and 5
+   that times 2 and 4, 6 Ai + At, 7 Ai + At less a half. */
+extern gfx3d_combine_t rage128_gfx3d_light_alpha(uint32_t code);
+/* A 2D line drawn so, its pattern's position left past the walk. */
+extern void rage128_gfx3d_blit_line(rage128_t *dev, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
+                                    gfx3d_line_pattern_t *pattern);
+/* A surface pitch bytes a row apart, or tiled in 64-byte by 16-row tiles
+   (r128_tile_off), at offset in the memory it lies in. */
+extern gfx3d_buffer_t rage128_gfx3d_buffer(uint32_t offset, uint32_t pitch, int tiled);
+/* The CPU, the scanout, the 2D engine or a bus master reads [offset,
+   offset + size) of video memory next, or writes it: what the lane drew
+   over it on a host GPU goes into video memory first. Any thread. */
+extern void rage128_gfx3d_cpu_access(rage128_t *dev, uint32_t offset, uint32_t size);
+/* Video memory [offset, offset + size) changed other than by the lane;
+   called after the store. Any thread. */
+extern void rage128_gfx3d_cpu_written(rage128_t *dev, uint32_t offset, uint32_t size);
+
+/* GPU mode: the "gpu_raster" device option, which the R128_GPU
+   environment variable overrides (0 = off, any other value = on), draws
+   the gfx3d lane on a host GPU (vid_ati_rage128_gfx3d.c). Device init
+   only: the option is read through the device context. */
+extern int rage128_gpu_mode(void);
+
+/* The CPU side reads or writes video memory [addr, addr + len) next:
+   what the gfx3d lane drew over it on a host GPU goes into video memory
+   first (rage128_gfx3d_cpu_access). */
+static inline void
+rage128_vram_reads(rage128_t *dev, uint32_t addr, uint32_t len)
+{
+    if (dev->gfx3d_gpu)
+        rage128_gfx3d_cpu_access(dev, addr, len);
+}
+
+/* Local bytes [lo, lo+len) of svga.vram have been stored to by something
+   other than the gfx3d lane; called after the store, from any thread. The
+   lane on a host GPU takes them in (rage128_gfx3d_cpu_written). len wraps
+   through vram_mask, as the changedvram walks do; a store that wraps
+   tells the lane all of VRAM (ati_lane_written). */
+static inline void
+rage128_vram_written(rage128_t *dev, uint32_t lo, uint32_t len)
+{
+    if (dev->gfx3d_gpu)
+        rage128_gfx3d_cpu_written(dev, lo, len);
+}
+
+/* Every byte: for a store whose resolved address is not known to the
+   device (the svga core's planar and banked paths). */
+static inline void
+rage128_vram_written_all(rage128_t *dev)
+{
+    if (dev->gfx3d_gpu)
+        rage128_gfx3d_cpu_written(dev, 0, (uint32_t) dev->vram_size);
+}
+
+#endif /*VIDEO_ATI_RAGE128_H*/

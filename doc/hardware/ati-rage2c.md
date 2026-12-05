@@ -117,6 +117,35 @@ The bus-master tests exercise DMA enable gates, partial writes, both system
 transfer directions, chains, dirty tracking, end-of-list status, and GUI
 register packets split across descriptors, for both IIC and Pro.
 
+## Driver behaviour
+
+- **Windows 98, ATI 5.30-C9W-WEB.**
+  - Its INF matches PCI 4756h and AGP 475Ah and 4757h, and the driver
+    recognises both the GV and the GZ.
+  - It waits for 128 free entries in GUI_STAT. With a 48-entry FIFO it
+    stalled in the first Direct3D probe, with EAX = 48 and ECX = 128.
+  - Its Direct3D HAL reports no AGP texture memory on the AGP board.
+  - 3DMark 99 Max names the board "RAGE IIC AGP".
+- **Windows 98, IIC and Rage Pro drivers.** They test the bus master at
+  start-up: one 256-byte system-to-frame-buffer descriptor to offset 0,
+  then they check offset 0. If the data did not arrive, they set
+  BUS_MASTER_DIS for good.
+- **Midway TouchMaster II** (an embedded Linux system on the IIC and the
+  Pro).
+  - Its kernel attaches only to PCI ID 4756h, the GV.
+  - Version 3.0x keeps images above 4 MB of video memory, so it needs
+    8 MB.
+  - Its display server sets SC_LEFT_RIGHT to 1FFF3FFFh, which needs the
+    14-bit scissors.
+  - It fades ARGB1555 images through the scaler's ALPHA_START with
+    TEX_AMASK_AEN set, and masks its 1555 glyphs the same way.
+  - Its diag tool accepts only the Rage Pro AGP (4742h).
+
+### Driver bugs
+
+- TouchMaster II hard-codes the block I/O base D800h instead of reading
+  BAR1. It works only where the system BIOS puts the BAR there.
+
 ## References
 
 - [ATI RAGE PRO and Derivatives Programmer's Guide, PRG-215R3-00-10](https://old.vgamuseum.info/images/stories/doc/ati/prg-215r3-00-10_rage_pro_and_derivatives_programmers_guide_mar00.pdf),
