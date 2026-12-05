@@ -177,9 +177,12 @@ the subpicture registers, which no public document lays out, are modeled
 from what ATI's Windows driver writes. The compositor is a model of the
 result, not of the chip's datapath: it takes the nearest source pixel
 and line, where the chip filters with two- and four-tap filters. The
-filter coefficients, the programmable color conversion matrix, the
-deinterlacing pattern and tiled source surfaces are not modeled. The
-scaler makes one output per ECP clock, held for 2^ECP_DIV screen pixels
+filter coefficients, the programmable color conversion matrix and tiled
+source surfaces are not modeled. The deinterlace pattern picks the field
+shown: its pointer steps once per submitted field, weave shows Next or
+Curr as a frame, and bob shows a field, moved down half a line by the
+SHIFT bits; weaving two field buffers line by line is not documented and
+not modeled. The scaler makes one output per ECP clock, held for 2^ECP_DIV screen pixels
 (RRG: VCLK_ECP_CNTL); the subpicture still steps once per screen pixel.
 Each line composes through gfx3d (gfx3d_compose_overlay): the chip's DDAs
 become steps held at the X_START_END ends, OV0_COLOUR_CNTL the gains, the
@@ -658,9 +661,9 @@ Known limits:
   fetch happens at the write-pointer write.
 - The CCE microcode RAM is not modeled; packets run as C code.
 - Setup driven by CPU writes of the 3D vertex registers is not modeled.
-- The overlay takes the nearest source sample; its filters, color matrix,
-  deinterlacing and tiled sources are not modeled, and the subpicture
-  steps once per screen pixel, not per ECP clock.
+- The overlay takes the nearest source sample; its filters, color matrix
+  and tiled sources are not modeled, and the subpicture steps once per
+  screen pixel, not per ECP clock.
 - The video input port is not emulated, and extended overscan in VGA
   modes and memory checkerboarding are not modeled.
 - The 16-bit pseudocolor texture type samples as opaque white.

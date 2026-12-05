@@ -20937,6 +20937,206 @@ vectors_ov0_flip_at_vblank(rage128_t *dev)
     target_free(svga, bm);
 }
 
+/* Field submissions and the deinterlace pattern (Multimedia supplement:
+   OV0_AUTO_FLIP_CNTRL, OV0_DEINTERLACE_PATTERN; SDK: Autoflipping and
+   Advanced Deinterlacing, p. 7-25 / PDF 195; SDK: Autoflipping and
+   Advanced Deinterlacing, p. 7-26 / PDF 196; SDK: Autoflipping and
+   Advanced Deinterlacing, p. 7-27 / PDF 197). The
+   scaler keeps the last three submitted fields (Next, Curr, Prev); the
+   pattern pointer steps once per submitted field and picks a two-bit
+   directive: 0 weave Next with Curr, 1 weave Curr with Prev, 2 bob
+   Next, 3 bob Curr. A bobbed field labeled even moves down half a
+   source line with OV0_SHIFT_EVEN_DOWN, one labeled odd with
+   OV0_SHIFT_ODD_DOWN. Buffer 0 and buffer 3 hold eight 32 bpp lines
+   whose green (buffer 0) or red (buffer 3) channel steps by 0x20 per
+   line, so a pixel names the buffer and the line it came from. The
+   overlay takes the nearest source line, so with the DDX's start of 1.5
+   lines a half-line shift shows output row r the line at r - 0.5 rounded
+   down (upstream 86Box 53341e7938 checks the two-tap blend there). */
+/* Submit one field: write its description with OV0_SOFT_EOF_TOGGLE
+   changed from the scaler's copy, then run the vertical blank that
+   takes it. */
+static void
+ov0d_submit(rage128_t *dev, uint32_t flip)
+{
+    uint32_t toggle = dev->ov0.eof_toggle ^ RAGE128_OV0_SOFT_EOF_TOGGLE;
+
+    wr(dev, RAGE128_OV0_AUTO_FLIP_CNTL, flip | toggle);
+    rage128_vblank_start(&dev->svga);
+}
+
+/* The pattern entry in use, from OV0_DEINT_PAT_PNTR. */
+static uint32_t
+ov0d_pntr(rage128_t *dev)
+{
+    return (rd(dev, RAGE128_OV0_DEINTERLACE_PATTERN) & RAGE128_OV0_DEINT_PAT_PNTR_MASK)
+        >> RAGE128_OV0_DEINT_PAT_PNTR_SHIFT;
+}
+
+static void
+vectors_ov0_deinterlace(rage128_t *dev)
+{
+    svga_t        *svga     = &dev->svga;
+    uint32_t       gen_save = rd(dev, RAGE128_CRTC_GEN_CNTL);
+    const uint32_t scale_db = RAGE128_OV0_SCALER_ENABLE
+        | (RAGE128_OV0_SCALER_SOURCE_32BPP << RAGE128_OV0_SCALER_FORMAT_SHIFT)
+        | RAGE128_OV0_SCALER_DOUBLE_BUFFER;
+    const uint32_t port   = RAGE128_OV0_VID_PORT_SOFTWARE;
+    const uint32_t sw     = port | RAGE128_OV0_IGNORE_REPEAT_FIELD;
+    const uint32_t odd    = RAGE128_OV0_SOFT_BUF_ODD;
+    const uint32_t sh_even = RAGE128_OV0_SHIFT_EVEN_DOWN, sh_odd = RAGE128_OV0_SHIFT_ODD_DOWN;
+    const uint32_t b0row1 = 0x002010, b3row1 = 0x200020;
+    bitmap_t      *bm;
+    char           name[128];
+
+    wr(dev, RAGE128_CRTC_H_TOTAL_DISP, (7u << 16) | 20u);
+    wr(dev, RAGE128_CRTC_PITCH, 8);
+    wr(dev, RAGE128_CRTC_GEN_CNTL,
+       (gen_save & ~((7u << RAGE128_CRTC_PIX_WIDTH_SHIFT)
+                     | RAGE128_CRTC_DISP_REQ_EN_B))
+           | (4u << RAGE128_CRTC_PIX_WIDTH_SHIFT)
+           | RAGE128_CRTC_EXT_DISP_EN | RAGE128_CRTC_EN);
+
+    for (int r = 0; r < 8; r++) {
+        for (int x = 0; x < 64; x++) {
+            *(uint32_t *) &svga->vram[0x500000 + r * 256 + x * 4] = ((0x20u * r) << 8) | 0x10;
+            *(uint32_t *) &svga->vram[0x540000 + r * 256 + x * 4] = ((0x20u * r) << 16) | 0x20;
+        }
+    }
+
+    wr(dev, RAGE128_OV0_REG_LOAD_CNTL, 0);
+    wr(dev, RAGE128_OV0_SCALE_CNTL, 0);
+    wr(dev, RAGE128_OV0_AUTO_FLIP_CNTL, dev->ov0.eof_toggle);
+    wr(dev, RAGE128_OV0_DEINTERLACE_PATTERN, 0);
+    wr(dev, RAGE128_OV0_VID_BUF0_BASE_ADRS, 0x00500000);
+    wr(dev, RAGE128_OV0_VID_BUF3_BASE_ADRS, 0x00540000);
+    wr(dev, RAGE128_OV0_VID_BUF_PITCH0_VALUE, 256);
+    wr(dev, RAGE128_OV0_Y_X_START, 0);
+    wr(dev, RAGE128_OV0_Y_X_END, (7u << 16) | 63);
+    wr(dev, RAGE128_OV0_H_INC, (0x0800u << 16) | 0x1000u);
+    wr(dev, RAGE128_OV0_STEP_BY, 0x0101);
+    wr(dev, RAGE128_OV0_V_INC, 0x100000);
+    wr(dev, RAGE128_OV0_P1_V_ACCUM_INIT, 0x00180000);
+    wr(dev, RAGE128_OV0_P23_V_ACCUM_INIT, 0x00180000);
+    wr(dev, RAGE128_OV0_P1_H_ACCUM_INIT, 0x30000000);
+    wr(dev, RAGE128_OV0_P23_H_ACCUM_INIT, 0x30000000);
+    wr(dev, RAGE128_OV0_P1_BLANK_LINES_AT_TOP, 7u << 16);
+    wr(dev, RAGE128_OV0_P23_BLANK_LINES_AT_TOP, 3u << 16);
+    wr(dev, RAGE128_OV0_P1_X_START_END, 63);
+    wr(dev, RAGE128_OV0_P2_X_START_END, 31);
+    wr(dev, RAGE128_OV0_P3_X_START_END, 31);
+    wr(dev, RAGE128_OV0_COLOUR_CNTL, 0);
+    wr(dev, RAGE128_OV0_KEY_CNTL, 0x11); /* video everywhere */
+    wr(dev, RAGE128_OV0_SCALE_CNTL, scale_db);
+    rage128_vblank_start(svga);
+
+    bm = target_alloc(svga, 2048, 8);
+    svga->y_add = svga->x_add = 0;
+    svga->overlay_latch.y = 0;
+    svga->memaddr = svga->memaddr_backup = 0;
+
+    /* Bob Curr shows the previous submission, bob Next the
+       newest. */
+    wr(dev, RAGE128_OV0_DEINTERLACE_PATTERN, 0x900fffffu);
+    ov0d_submit(dev, sw | 0);
+    ov0d_submit(dev, sw | 3);
+    check32("ov0 deint: bob Curr (0xFFFFF) shows the previous field, buffer 0",
+            ov_vblank_pixel(dev, bm->line[1], 1), b0row1);
+    wr(dev, RAGE128_OV0_DEINTERLACE_PATTERN, 0x900aaaaau);
+    check32("ov0 deint: bob Next (0xAAAAA) shows the newest field, buffer 3",
+            ov_vblank_pixel(dev, bm->line[1], 1), b3row1);
+
+    /* The half-line shift of a bobbed field, by its label. */
+    ov0d_submit(dev, sw | sh_even | 0);
+    check32("ov0 deint: SHIFT_EVEN_DOWN, even field: row 0 clamps to line 0",
+            ov_vblank_pixel(dev, bm->line[0], 0), 0x000010);
+    check32("ov0 deint: SHIFT_EVEN_DOWN, even field: row 1 shows line 0",
+            ov_vblank_pixel(dev, bm->line[1], 1), 0x000010);
+    check32("ov0 deint: SHIFT_EVEN_DOWN, even field: row 2 shows line 1",
+            ov_vblank_pixel(dev, bm->line[2], 2), b0row1);
+    ov0d_submit(dev, sw | sh_even | odd | 0);
+    check32("ov0 deint: SHIFT_EVEN_DOWN does not move an odd field",
+            ov_vblank_pixel(dev, bm->line[1], 1), b0row1);
+    ov0d_submit(dev, sw | sh_odd | odd | 0);
+    check32("ov0 deint: SHIFT_ODD_DOWN moves an odd field half a line",
+            ov_vblank_pixel(dev, bm->line[1], 1), 0x000010);
+    wr(dev, RAGE128_OV0_DEINTERLACE_PATTERN, 0x90000000u);
+    ov0d_submit(dev, sw | sh_even | 0);
+    check32("ov0 deint: weave (pattern 0) ignores SHIFT_EVEN_DOWN",
+            ov_vblank_pixel(dev, bm->line[1], 1), b0row1);
+
+    /* The pointer steps once per field and reads back in
+       OV0_DEINT_PAT_PNTR; with 0xEEEEE (3232...) and buffers alternating
+       the display holds one field: entry 0 bobs the newest (buffer 3),
+       entry 1 bobs the one before it (buffer 3 again), and so on. A
+       repeat field (software port, OV0_IGNORE_REPEAT_FIELD clear) first
+       sends the pointer back to entry 0. */
+    wr(dev, RAGE128_OV0_DEINTERLACE_PATTERN, 0x900eeeeeu);
+    ov0d_submit(dev, port | 0);
+    for (int n = 0; n < 4; n++) {
+        ov0d_submit(dev, sw | ((n & 1) ? 0 : 3));
+        snprintf(name, sizeof(name), "ov0 deint: 0xEEEEE field %d: OV0_DEINT_PAT_PNTR", n);
+        check32(name, ov0d_pntr(dev), (uint32_t) n);
+        snprintf(name, sizeof(name), "ov0 deint: 0xEEEEE field %d holds buffer 3", n);
+        check32(name, ov_vblank_pixel(dev, bm->line[1], 1), b3row1);
+    }
+    wr(dev, RAGE128_OV0_DEINTERLACE_PATTERN, 0x9f0eeeeeu);
+    check32("ov0 deint: OV0_DEINT_PAT_PNTR is read-only",
+            rd(dev, RAGE128_OV0_DEINTERLACE_PATTERN), 0x930eeeeeu);
+    wr(dev, RAGE128_OV0_DEINTERLACE_PATTERN, 0x100eeeeeu);
+    rage128_vblank_start(svga); /* the length field is double buffered */
+    ov0d_submit(dev, port | 0);
+    for (int n = 0; n < 3; n++) {
+        ov0d_submit(dev, sw | 0);
+        snprintf(name, sizeof(name), "ov0 deint: LEN_M1 1 field %d: pointer wraps", n);
+        check32(name, ov0d_pntr(dev), (uint32_t) (n & 1));
+    }
+    /* OV0_DEINT_PAT holds ten entries: a length field of 15 is modeled
+       as 9, so eleven fields run the pointer 0 to 9 and back to 0. */
+    wr(dev, RAGE128_OV0_DEINTERLACE_PATTERN, 0xf00eeeeeu);
+    rage128_vblank_start(svga);
+    ov0d_submit(dev, port | 0);
+    for (int n = 0; n < 11; n++) {
+        ov0d_submit(dev, sw | 0);
+        snprintf(name, sizeof(name), "ov0 deint: LEN_M1 15 field %d: pointer %d", n, n % 10);
+        check32(name, ov0d_pntr(dev), (uint32_t) (n % 10));
+    }
+
+    /* On the software port every field is a repeat field unless
+       OV0_IGNORE_REPEAT_FIELD is set, so the pointer stays on entry 0. */
+    wr(dev, RAGE128_OV0_DEINTERLACE_PATTERN, 0x900eeeeeu);
+    for (int n = 0; n < 3; n++)
+        ov0d_submit(dev, port | 0);
+    check32("ov0 deint: software port repeat fields keep the pointer on entry 0",
+            ov0d_pntr(dev), 0);
+    ov0d_submit(dev, port | 3);
+    check32("ov0 deint: entry 0 (bob Next) shows each new field",
+            ov_vblank_pixel(dev, bm->line[1], 1), b3row1);
+
+    /* Pattern 0, the reset value the DDX keeps: every field is shown
+       as a frame from the newest buffer, as before any deinterlacing.
+       0x11111 starts on directive 1, the Curr field as a frame. */
+    wr(dev, RAGE128_OV0_DEINTERLACE_PATTERN, 0);
+    rage128_vblank_start(svga);
+    ov0d_submit(dev, sw | 0);
+    ov0d_submit(dev, sw | 3);
+    check32("ov0 deint: pattern 0 shows the newest field", ov_vblank_pixel(dev, bm->line[1], 1), b3row1);
+    check32("ov0 deint: pattern 0 row 2", ov_vblank_pixel(dev, bm->line[2], 2), 0x400020);
+    wr(dev, RAGE128_OV0_DEINTERLACE_PATTERN, 0x90011111u);
+    ov0d_submit(dev, port | 0); /* repeat: next field takes entry 0 */
+    ov0d_submit(dev, sw | 3);
+    check32("ov0 deint: 0x11111 entry 0 weaves Curr and Prev: the Curr buffer",
+            ov_vblank_pixel(dev, bm->line[1], 1), b0row1);
+
+    wr(dev, RAGE128_OV0_DEINTERLACE_PATTERN, 0);
+    ov0d_submit(dev, 0);
+    wr(dev, RAGE128_OV0_VID_BUF3_BASE_ADRS, 0);
+    wr(dev, RAGE128_OV0_SCALE_CNTL, 0);
+    wr(dev, RAGE128_OV0_KEY_CNTL, 0);
+    wr(dev, RAGE128_CRTC_GEN_CNTL, gen_save);
+    target_free(svga, bm);
+}
+
 /* OV0_VID_BUF_PITCH0_VALUE and OV0_VID_BUF_PITCH1_VALUE hold the buffer
    pitch in bits 25:4, in bytes, with bits 3:0 reserved (Multimedia
    supplement: OV0_VID_BUF_PITCH0_VALUE). A 32 bpp source with
@@ -26459,6 +26659,7 @@ run_lanegap(void)
     vectors_ov0_gfx_key_32bpp(dev);
     vectors_ov0_vblank_commit(dev);
     vectors_ov0_flip_at_vblank(dev);
+    vectors_ov0_deinterlace(dev);
     vectors_ov0_pitch_field(dev);
     vectors_ov0_pix_expand(dev);
     vectors_ov0_window_fields(dev);
