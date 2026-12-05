@@ -19,6 +19,13 @@ feedback 437 and post divider 8, which gives 25.23 MHz. EXT_VPLL_UPDATE
 The PCI Rage Pro board defaults to 8 MB, as the AGP board does. A game
 at 32 bpp, such as Need for Speed III, needs more than 4 MB.
 
+## Power management
+
+The LT Pro and the XL have POWER_MANAGEMENT (LCD index 8). With
+PWR_MGT_ON, STANDBY_NOW (bit 28) or SUSPEND_NOW (bit 29) turns the display
+off, and PWR_MGT_STATUS (31:30) reads 1 or 2. Both BIOSes' VBE 4F10h code
+sets the bits in LCD_DATA's top byte and waits on the status there.
+
 ## Draw engine
 
 SRC_8x8x8_BRUSH tiles an 8 bpp linear source as an 8x8 brush

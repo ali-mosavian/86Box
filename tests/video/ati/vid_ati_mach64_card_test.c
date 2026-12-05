@@ -329,6 +329,55 @@ dac_power_down_tests(void)
     }
 }
 
+/* POWER_MANAGEMENT (LCD index 8) on the Rage LT Pro and the Rage XL, as
+   both BIOSes' VBE 4F10h code uses it through LCD_DATA's top byte: with
+   PWR_MGT_ON (0), STANDBY_NOW (28) and SUSPEND_NOW (29) read back in
+   PWR_MGT_STATUS (31:30) as 1 and 2, and the display is off in either. */
+static void
+power_management_tests(void)
+{
+    static const struct {
+        const device_t *board;
+        const char     *name;
+    } cards[] = {
+        BOARD(mach64ragexl_pci_device), BOARD(mach64ragelt_agp_device)
+    };
+    static const struct {
+        uint8_t     now;    /* LCD_DATA 31:24 written */
+        uint8_t     status; /* and read */
+        int         off;
+        const char *state;
+    } legs[] = {
+        { 0x10, 0x50, 1, "standby" },
+        { 0x20, 0xa0, 1, "suspend" },
+        { 0x00, 0x00, 0, "on" },
+    };
+
+    for (size_t i = 0; i < (sizeof(cards) / sizeof(cards[0])); i++) {
+        mach64_t *mach64;
+
+        memset(&card_host, 0, sizeof(card_host));
+        card_host.board = cards[i].board;
+        mach64          = cards[i].board->init(cards[i].board);
+        mach64->crtc_gen_cntl |= CRTC_ENABLE; /* out of reset, as the BIOS leaves it */
+        mach64_ext_writeb(0x4a4, RAGELT_LCD_POWER_MANAGEMENT, mach64);
+        mach64_ext_writeb(0x4a8, RAGELT_PWR_MGT_ON, mach64);
+        for (size_t j = 0; j < (sizeof(legs) / sizeof(legs[0])); j++) {
+            uint8_t status;
+
+            mach64_ext_writeb(0x4ab, legs[j].now, mach64);
+            status = mach64_ext_readb(0x4ab, mach64);
+            if ((status != legs[j].status) || (mach64->svga.dpms != legs[j].off)) {
+                printf("FAIL %s %s: LCD_DATA 31:24 %02x and the display %s, not %02x and %s\n", cards[i].name,
+                       legs[j].state, status, mach64->svga.dpms ? "off" : "on", legs[j].status,
+                       legs[j].off ? "off" : "on");
+                failures++;
+            }
+        }
+        cards[i].board->close(mach64);
+    }
+}
+
 /* BUS_HOST_ERR_INT (BUS_CNTL 23) reads its status, a written 1
    acknowledges it and a 0 leaves it, and with BUS_HOST_ERR_INT_EN (22) it
    holds INTA (RRG-G02700 4-8). */
@@ -964,6 +1013,7 @@ main(int argc, char **argv)
     bus_error_ack_tests();
     vga_retrace_interrupt_tests();
     dac_power_down_tests();
+    power_management_tests();
     pci_40h_tests();
     aperture_register_tests();
     genena_tests();

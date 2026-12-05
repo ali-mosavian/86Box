@@ -193,9 +193,9 @@ typedef struct fifo_entry_t {
 #define RAGELT_CRTC_RW_SELECT        (1u << 27)
 #define RAGELT_SHADOW_RW_EN          (1u << 31)
 #define RAGELT_PWR_MGT_ON            (1u << 0)
-#define RAGELT_STANDBY_NOW           (1u << 27)
-#define RAGELT_SUSPEND_NOW           (1u << 28)
-#define RAGELT_PWR_MGT_STATUS        (3u << 29)
+#define RAGELT_STANDBY_NOW           (1u << 28)
+#define RAGELT_SUSPEND_NOW           (1u << 29)
+#define RAGELT_PWR_MGT_STATUS        (3u << 30)
 
 /* The Rage XL's DDC is on MONID1/MONID2, GPIO_15 and GPIO_16 of
    LT_GIO (LCD index 7, XL/XC RRG 8-13; MONID(3:0) are GPIO(17:14), Controller
@@ -347,7 +347,7 @@ typedef struct mach64_chip_t {
     uint8_t               vblank_bit2_int;  /* CRTC_VBLANK_BIT2_INT, CRTC_INT_CNTL 31 */
     uint8_t               lcd_regs;         /* LCD_INDEX and LCD_DATA */
     uint8_t               lt_crtc2;         /* the Rage LT Pro's shadow and second CRTC registers */
-    uint8_t               lt_pm;            /* the Rage LT Pro's POWER_MANAGEMENT */
+    uint8_t               lt_pm;            /* POWER_MANAGEMENT, the Rage LT Pro's and XL's */
 
     /* Clock */
     mach64_pll_t          pll;              /* the pixel clocks' source */

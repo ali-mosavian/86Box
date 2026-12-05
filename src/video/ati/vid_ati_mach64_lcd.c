@@ -65,10 +65,13 @@ mach64_lt_vga_shadowed(const mach64_t *mach64, uint8_t index)
     }
 }
 
-/* POWER_MANAGEMENT (LCD index 8, RRG 8-16): with PWR_MGT_ON, STANDBY_NOW and
-   SUSPEND_NOW put the chip in standby or suspend at once; PWR_MGT_STATUS
-   (30:29, read only) says which, and the display is off in either. The
-   timers, pins and the keyboard snoop are not emulated. */
+/* POWER_MANAGEMENT (LCD index 8, RRG 8-16), on the Rage LT Pro and the
+   Rage XL: with PWR_MGT_ON, STANDBY_NOW (28) and SUSPEND_NOW (29) put the
+   chip in standby or suspend at once; PWR_MGT_STATUS (31:30, read only)
+   says which (1 standby, 2 suspend), and the display is off in either. The
+   VBE 4F10h code of both BIOSes sets the bits in LCD_DATA's top byte and
+   waits on the status there. The timers, pins and the keyboard snoop are
+   not emulated. */
 uint32_t
 mach64_lt_pm_status(const mach64_t *mach64)
 {
@@ -77,8 +80,8 @@ mach64_lt_pm_status(const mach64_t *mach64)
     if (!(pm & RAGELT_PWR_MGT_ON))
         return 0;
     if (pm & RAGELT_SUSPEND_NOW)
-        return 2u << 29;
+        return 2u << 30;
     if (pm & RAGELT_STANDBY_NOW)
-        return 1u << 29;
+        return 1u << 30;
     return 0;
 }
