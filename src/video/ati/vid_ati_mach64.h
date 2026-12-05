@@ -864,6 +864,21 @@ void     mach64_vsync(svga_t *svga);
 void     mach64_update_dpms(mach64_t *mach64);
 uint32_t mach64_conv_16to32(svga_t* svga, uint16_t color, uint8_t bpp);
 
+/* The accelerator CRTC's line and its start in bytes, as svga steps them:
+   rowoffset counts qwords and memaddr_latch dwords, or both bytes under
+   FLAG_NO_SHIFT3 (4 bpp). */
+static inline uint32_t
+mach64_crtc_line_bytes(const svga_t *svga)
+{
+    return (svga->adv_flags & FLAG_NO_SHIFT3) ? (uint32_t) svga->rowoffset : ((uint32_t) svga->rowoffset << 3);
+}
+
+static inline uint32_t
+mach64_crtc_start_bytes(const svga_t *svga)
+{
+    return (svga->adv_flags & FLAG_NO_SHIFT3) ? svga->memaddr_latch : (svga->memaddr_latch << 2);
+}
+
 /* The PLL (vid_ati_mach64_pll.c). */
 void     mach64_pll_write(mach64_t *mach64, uint32_t addr, uint8_t val);
 void     mach64_pll_gen_test_written(mach64_t *mach64);

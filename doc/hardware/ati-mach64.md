@@ -75,6 +75,11 @@ From the VT on, 15 and 16 bpp pixels go through the palette, each
 component through its own channel: red through red, blue through blue.
 VBE 4F09h loads the channels apart.
 
+A line of the accelerator CRTC is CRTC_PITCH units of 8 pixels. At 4 bpp
+a unit is 4 bytes, so an odd pitch is a whole number of dwords but not of
+qwords; the line and its start are counted in bytes there. Interlace at
+4 bpp is not modelled.
+
 ## GP_IO
 
 From the VT on, GP_IO (block 0, 1Eh) also answers at sparse I/O select 1Eh,
