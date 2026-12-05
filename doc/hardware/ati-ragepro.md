@@ -194,6 +194,8 @@ palette, VQ and LT Pro display-control sequences in full.
     the data, the reverse of the XL.
   - The full 64K flash image does a one-shot power-on set-up that the
     shadow dump has already dropped.
+  - VBE 4F04h saves and restores both CRTCs' registers, OVR_CLR among
+    them, the second CRTC's through CRTC_RW_SELECT.
 - **Windows 98 SE, ATI J5.30.1-B02** (4.13.1.2655). The Display
   Properties ATI pages alternate CI8 palette-cache uploads with
   scaler-expanded GDI bitmaps. They write the SCALE_OFF_ACC alias (block 0

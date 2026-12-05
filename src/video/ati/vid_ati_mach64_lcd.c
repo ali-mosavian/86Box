@@ -25,8 +25,9 @@
 /*
  * The Rage LT Pro's shadow and second CRTC registers (LT Pro RRG
  * 4-33..4-37, LCD_GEN_CTRL 8-4). With CRTC_RW_SELECT the accelerator CRTC's
- * timing, VLINE, OFF_PITCH and overscan width registers are the second
- * CRTC's; with SHADOW_RW_EN the five timing registers (00h-13h) and the
+ * timing, VLINE, OFF_PITCH, overscan colour and overscan width registers
+ * are the second CRTC's (the BIOS's VBE 4F04h saves and restores both
+ * sets); with SHADOW_RW_EN the five timing registers (00h-13h) and the
  * VGA CRTC's timing registers are the panel's shadow copies. Both are kept
  * as written: the second CRTC and the panel are not displayed (CRT only),
  * and the CRT is timed from the normal registers, as with a CRT and no
@@ -38,7 +39,7 @@ mach64_lt_crtc_reg(mach64_t *mach64, uint32_t reg)
     const uint32_t gen = mach64->lcd_regs[RAGELT_LCD_GEN_CTRL];
 
     if (gen & RAGELT_CRTC_RW_SELECT) {
-        if ((reg < 0x18) || ((reg & 0xfc) == 0x44) || ((reg & 0xfc) == 0x48))
+        if ((reg < 0x18) || ((reg & 0xfc) == 0x40) || ((reg & 0xfc) == 0x44) || ((reg & 0xfc) == 0x48))
             return &mach64->lt_crtc2[reg >> 2];
     } else if ((gen & RAGELT_SHADOW_RW_EN) && (reg < 0x14))
         return &mach64->lt_shadow[reg >> 2];
