@@ -1582,8 +1582,8 @@ typedef struct gfx3d_video_gains_t {
 } gfx3d_video_gains_t;
 
 /* A DVD subpicture blended into a YUV overlay's Y, U and V after its gains and before its matrix, as the ATI Rage
-   128's. Overlay pixel (i, j) takes subpicture pixel su = (x_phase + i * x_step) >> 16, sv = (y_phase + j * y_step) >>
-   16, in 32 bits, and none outside the display area left <= su <= right, top <= sv <= bottom. Its 2 bits are bits
+   128's. Overlay pixel (i, j) takes subpicture pixel su = (x_phase + (i >> hold_log2) * x_step) >> 16, sv = (y_phase +
+   j * y_step) >> 16, in 32 bits, hold_log2 the overlay's, and none outside the display area left <= su <= right, top <= sv <= bottom. Its 2 bits are bits
    2 (su & 3) up of byte su >> 2 of row sv - top of pixels (wrapping modulo the memory's size with wrap): class n.
    The class picks palette entry (color_contrast >> (16 + 4n)) & 15 and contrast k = (color_contrast >> 4n) & 15, from
    highlight instead inside hl_left <= su <= hl_right, hl_top <= sv <= hl_bottom when hl_right > hl_left and
@@ -1616,6 +1616,14 @@ typedef struct gfx3d_overlay_keys_t {
     int               frame_dy; /* the frame's row of the screen line, less the line */
 } gfx3d_overlay_keys_t;
 
+/* An overlay's four-tap filters, in place of its two-tap ones. taps[a][p][f][t] weighs tap t of axis a (0 x, 1 y) for
+   plane p (0: Y, or each channel of an RGB source; 1: U and V) at phase f, in 32nds, signed. A plane's x taps lie
+   2^x_spacing_log2[p] texels apart, its x step counting in those units; y taps are rows one apart. */
+typedef struct gfx3d_overlay_kernels_t {
+    int8_t       taps[2][2][8][4];
+    unsigned int x_spacing_log2[2];
+} gfx3d_overlay_kernels_t;
+
 /* An overlay window of width x height pixels at screen pixel (x, y). Its pixel (i, j) shows the source's texel
    (src_x + x step at i, src_y + y step at j), steps as a blit source's, or with hold_log2 the x step's at distance
    i >> hold_log2, each sample shown for 2^hold_log2 pixels, through the controls and matrix (Y, U and V of a 4:2:2 source as a blit converts
@@ -1632,6 +1640,16 @@ typedef struct gfx3d_overlay_keys_t {
      next pixel along the axis is two or more on.
    - With planar_steps a YUV420 or YUV410 source reads plane k's U or V nearest, at (chroma_src_x[k] + planar_x[k]'s
      step at i, chroma_src_y + planar_y's at j), in place of (u >> 1, v >> 1) or (u >> 2, v >> 2).
+   - With kernels, filter_x, filter_y, weight_bits and halves are ignored and each axis filters with four taps. At
+     distance k (i >> hold_log2 along x, the source row along y) an axis places n = acc / denominator, as its step
+     places a texel before origin and hold, at phase f = (acc mod denominator) * 8 / denominator, so an exact place
+     is phase 0. Tap t, 0 to 3, reads texel origin + ((n - 1 + t) << spacing) held to 0 to limit (spacing 0 along
+     y); a tap of weight 0 reads nothing. A weighted sum s gives floor((s + 16) / 32), a negative s rounding down,
+     clamped to 0 to 255: along y for each x tap's column, then along x over those. Y, or each channel of an RGB
+     source, takes plane 0 on step_x and step_y. U and V take plane 1: of a YUV420 or YUV410 source with
+     planar_steps on planar_x[0] or [1] and planar_y from chroma_src_x and chroma_src_y; else on Y's rows along y,
+     and along x on chroma_x from src_x / 2 when its denominator is not 0, or at each Y tap's pair, texel >> 1, and
+     Y's phase.
    - A source with wrap reads its texels and planes modulo its memory's size, a power of two.
    - Pixel i covers line columns ((x + i) << x_shift) to ((x + i + 1) << x_shift) - 1, each from its own d; x, width,
      left, right and the keys' positions are in pixels. The source row j is (y - overlay y) >> y_shift, as an
@@ -1664,6 +1682,7 @@ typedef struct gfx3d_overlay_t {
     gfx3d_subpicture_t     subpicture;
     gfx3d_widen_t          widen;      /* RGB sources */
     const uint32_t        *palette;    /* RGB sources: 256 XRGB8888 entries; NULL: none */
+    const gfx3d_overlay_kernels_t *kernels;    /* NULL: filter_x and filter_y */
 } gfx3d_overlay_t;
 
 /* A frame window of width x height pixels at screen pixel (x, y): its pixel (i, j) shows the source's pixel (src_x

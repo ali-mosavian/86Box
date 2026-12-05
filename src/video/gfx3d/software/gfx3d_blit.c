@@ -343,6 +343,16 @@ gfx3d_step_weight(const gfx3d_step_t *s, uint32_t i)
     return weight_at(s, i);
 }
 
+int64_t
+gfx3d_step_place(const gfx3d_step_t *s, uint32_t i)
+{
+    int64_t left;
+
+    if (!s->clamp)
+        return (int64_t) plain_texel(s, 0, i) & 0xffffffff;
+    return floor_quotient(held_accumulated(s, i), s->denominator ? s->denominator : 1, &left);
+}
+
 /* Whether an axis reads one texel after another. */
 static int
 unit_step(const gfx3d_step_t *s)
