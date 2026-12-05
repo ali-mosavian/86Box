@@ -215,6 +215,7 @@ svga_close(svga_t *svga)
 void
 svga_recalctimings(UNUSED(svga_t *svga))
 {
+    card_host.recalcs++;
 }
 
 /* As svga's: CR11 bit 4 clear holds the retrace interrupt clear, bit 5

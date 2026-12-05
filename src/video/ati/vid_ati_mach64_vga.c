@@ -287,6 +287,10 @@ mach64_out(uint16_t addr, uint8_t val, void *priv)
                 svga->gdcreg[6] = val;
                 if ((svga->gdcreg[6] & 0xc) != (old_val & 0xc))
                     mach64_updatemapping(mach64);
+                /* Graphics or alphanumeric (bit 0) picks the renderer, as
+                   in svga_out(). */
+                if ((svga->gdcreg[6] ^ old_val) & 1)
+                    svga_recalctimings(svga);
                 return;
             }
             break;
