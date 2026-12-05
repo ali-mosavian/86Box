@@ -241,8 +241,13 @@ bus). Every submitted primitive carries a snapshot of the engine state
 it was submitted under, and a flat decode of every register field the
 3D pipeline uses is derived from that snapshot. Setup driven by CPU
 writes of the vertex registers is not modeled, since every driver seen
-submits 3D work through packets. `vid_ati_rage128_raster.c` submits each
-primitive, and `vid_ati_rage128_gfx3d.c` translates the decoded state
+submits 3D work through packets. A PLANE_3D_MASK_C write also loads
+DP_WRITE_MASK, as the guide says, so the OpenGL drivers' depth clear keeps
+the stencil byte; a DP_WRITE_MASK write leaves the 3D mask alone, which is
+modeled from the Windows 98 Direct3D driver's clears. Rows of a 3D target
+past the end of local memory are dropped; whether the chip wraps them is
+not documented, and no driver seen draws there.
+`vid_ati_rage128_raster.c` submits each primitive, and `vid_ati_rage128_gfx3d.c` translates the decoded state
 onto gfx3d, the triangle pipeline the emulator's 3D cards share: two
 texture stages (4 and 8 bpp palette, ARGB 1555, RGB 565, ARGB 8888,
 ARGB 4444, 24-bit RGB, RGB 332, 8-bit gray, packed YUV 422, AYUV 444
