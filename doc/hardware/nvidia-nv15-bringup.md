@@ -62,6 +62,8 @@ The register map, architecture and programming sequences are in the
 - `BOX_VIDEO_TRACE=1` enables all taps from power-on and turns off DMA
   and AGP fast paths so nothing bypasses the log. `NV4_TRACE=1` adds
   every register, CACHE1, RAMFC and context event for short runs.
+- The PCI, AGP and INT 10h taps are core code, built only when CMake is
+  configured with `-DGPU_TRACING=ON`. The board's own taps are always built.
 - INT 10h returns are matched to calls by CS:EIP and SS:SP. Far calls
   into the ROM are not traced; use the debugger.
 - `tests/video/nv4_bios_smoke.py` boots the real VBIOS with a small test

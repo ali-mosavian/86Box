@@ -157,6 +157,9 @@ char       asset_path[1024] = { '\0' };     /* (O) full path to assets */
 rom_path_t asset_paths      = { "", NULL }; /* (O) full paths to assets */
 char       log_path[1024]   = { '\0' };     /* (O) full path of logfile */
 char       vm_name[1024]    = { '\0' };     /* (O) display name of the VM */
+#ifdef USE_GPU_TRACING
+int gpu_trace = 0; /* (O) BOX_VIDEO_TRACE: log PCI, AGP and INT 10h */
+#endif
 int      do_nothing                             = 0;
 int      dump_missing                           = 0;
 int      clear_cmos                             = 0;
@@ -921,6 +924,10 @@ pc_init(int argc, char *argv[])
     int              c;
     int              lvmp = 0;
     int lang_init = 0;
+
+#ifdef USE_GPU_TRACING
+    gpu_trace = getenv("BOX_VIDEO_TRACE") != NULL;
+#endif
 
     /* Grab the executable's full path. */
     plat_get_exe_name(exe_path, sizeof(exe_path) - 1);
