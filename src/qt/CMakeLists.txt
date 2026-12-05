@@ -822,6 +822,19 @@ foreach(po_file ${po_files})
     list(APPEND QM_FILES "${po_file}")
 endforeach()
 
+# The Qt Quick UI. It grows beside the widget UI until it can replace it.
+if(QUICK_UI)
+    find_package(Qt6 COMPONENTS Qml Quick QuickControls2 Svg REQUIRED)
+    add_subdirectory(quick)
+    target_sources(ui PRIVATE qt_quick.cpp qt_quick.hpp)
+    target_compile_definitions(plat PRIVATE USE_QUICK_UI)
+    target_link_libraries(ui PRIVATE bbquick bbquickplugin Qt6::Qml Qt6::Quick)
+    if(QT_STATIC)
+        # A static Qt needs the QML modules the UI imports linked in
+        qt_import_qml_plugins(86Box)
+    endif()
+endif()
+
 configure_file(qt_translations.qrc.in ${CMAKE_CURRENT_BINARY_DIR}/qt_translations.qrc)
 target_sources(ui PRIVATE ${QM_FILES} ${CMAKE_CURRENT_BINARY_DIR}/qt_translations.qrc)
 

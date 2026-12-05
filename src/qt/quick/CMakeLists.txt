@@ -1,0 +1,120 @@
+#
+# 86Box    A hypervisor and IBM PC system emulator that specializes in
+#          running old operating systems and software designed for IBM
+#          PC systems and compatibles from 1981 through fairly recent
+#          system designs based on the PCI bus.
+#
+#          This file is part of the 86Box distribution.
+#
+#          CMake build script for Beigebox.Ui, the QML module with the
+#          theme and the base controls of the Qt Quick UI.
+#
+# Authors: Ali Mosavian
+#
+#          Copyright 2026 Ali Mosavian.
+#
+
+qt_add_library(bbquick STATIC)
+
+set_source_files_properties(Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+
+# Every QML file here imports Beigebox.Ui by name: Qt 6.4 shows a module's C++
+# types (Icon, BoxShadow, Appearance) to the module's own QML only that way.
+
+qt_add_qml_module(bbquick
+    URI Beigebox.Ui
+    VERSION 1.0
+    RESOURCE_PREFIX /qt/qml
+    OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/Beigebox/Ui
+    # Its C++ types build on Qt Quick's
+    DEPENDENCIES QtQuick
+    QML_FILES
+        Theme.qml
+        Label.qml
+        SectionLabel.qml
+        FocusRing.qml
+        KeyHint.qml
+        Tag.qml
+        Status.qml
+        ButtonFrame.qml
+        Button.qml
+        LinkButton.qml
+        TextField.qml
+        Segmented.qml
+        CheckBox.qml
+        RadioButton.qml
+        PopoverFrame.qml
+        Popover.qml
+        ItemContent.qml
+        ListItem.qml
+        Pick.qml
+        MenuItem.qml
+        MenuSeparator.qml
+        MenuSection.qml
+        Menu.qml
+        PopupFade.qml
+        Entries.js
+        Gallery.qml
+    SOURCES
+        qt_quick_appearance.cpp
+        qt_quick_appearance.hpp
+        qt_quick_boxshadow.cpp
+        qt_quick_boxshadow.hpp
+        qt_quick_colorscheme.cpp
+        qt_quick_colorscheme.hpp
+        qt_quick_engine.cpp
+        qt_quick_engine.hpp
+        qt_quick_icon.cpp
+        qt_quick_icon.hpp
+        qt_quick_snapshot.cpp
+        qt_quick_snapshot.hpp
+    RESOURCES
+        fonts/IBMPlexSans-Regular.ttf
+        fonts/IBMPlexSans-Medium.ttf
+        fonts/IBMPlexSans-SemiBold.ttf
+        fonts/IBMPlexMono-Regular.ttf
+        fonts/IBMPlexMono-Medium.ttf
+        fonts/OFL.txt
+        icons/alert.svg
+        icons/back.svg
+        icons/camera.svg
+        icons/cd.svg
+        icons/check.svg
+        icons/copy.svg
+        icons/download.svg
+        icons/down.svg
+        icons/eject.svg
+        icons/expand.svg
+        icons/floppy.svg
+        icons/folder.svg
+        icons/grid.svg
+        icons/hdd.svg
+        icons/keyboard.svg
+        icons/list.svg
+        icons/more.svg
+        icons/mouse.svg
+        icons/net.svg
+        icons/next.svg
+        icons/off.svg
+        icons/pause.svg
+        icons/pencil.svg
+        icons/play.svg
+        icons/plus.svg
+        icons/power.svg
+        icons/restart.svg
+        icons/right.svg
+        icons/search.svg
+        icons/shrink.svg
+        icons/sliders.svg
+        icons/star.svg
+        icons/table.svg
+        icons/tag.svg
+        icons/trash.svg
+        icons/undo.svg
+        icons/volume.svg
+        icons/x.svg
+)
+
+target_include_directories(bbquick PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+# Its headers use Qt Quick and Qt Svg types
+target_link_libraries(bbquick PUBLIC Qt6::Qml Qt6::Quick Qt6::Svg PRIVATE Qt6::QuickControls2)

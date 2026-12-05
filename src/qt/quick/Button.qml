@@ -1,0 +1,83 @@
+// A button. kind: "default", "primary" (one per view, the main action) or "quiet"
+// (no box until hovered). size: "small", "regular" or "large". With an iconName
+// and no text it is a square icon button; give it Accessible.name then.
+import QtQuick
+import QtQuick.Templates as T
+import Beigebox.Ui
+
+T.Button {
+    id: control
+
+    property string kind: "default"
+    property string size: "regular"
+    property string iconName: ""
+    // A key shown after the text, such as "Enter"
+    property string hint: ""
+
+    readonly property bool iconOnly: text === "" && iconName !== ""
+    readonly property bool primary: kind === "primary"
+    readonly property int boxHeight: size === "small" ? Theme.controlHeightSmall
+                                   : size === "large" ? Theme.controlHeightLarge : Theme.controlHeight
+    readonly property color foreground: primary ? Theme.accentOn
+                                      : (kind === "quiet" && !hovered && !down) ? Theme.fg2 : Theme.fg
+
+    implicitWidth: iconOnly ? boxHeight : implicitContentWidth + leftPadding + rightPadding
+    implicitHeight: boxHeight
+    padding: 0
+    leftPadding: iconOnly ? 0 : size === "small" ? 8 : size === "large" ? 16 : 12
+    rightPadding: leftPadding
+    spacing: 6
+    hoverEnabled: true
+    focusPolicy: Qt.StrongFocus
+    opacity: enabled ? 1 : Theme.disabledOpacity
+
+    font.family: Theme.sans
+    font.pixelSize: size === "small" ? Theme.smallSize : size === "large" ? Theme.largeSize : Theme.textSize
+    font.weight: primary ? Theme.weightSemiBold : Theme.weightMedium
+
+    Accessible.name: text
+
+    contentItem: Item {
+        implicitWidth: row.implicitWidth
+        implicitHeight: row.implicitHeight
+
+        Row {
+            id: row
+
+            anchors.centerIn: parent
+            spacing: control.spacing
+
+            Icon {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: control.iconName !== ""
+                name: control.iconName
+                small: control.size === "small"
+                color: control.foreground
+            }
+
+            Label {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: text !== ""
+                text: control.text
+                font.pixelSize: control.font.pixelSize
+                font.weight: control.font.weight
+                color: control.foreground
+            }
+
+            KeyHint {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: control.hint !== ""
+                text: control.hint
+                overAccent: control.primary
+            }
+        }
+    }
+
+    background: ButtonFrame {
+        implicitWidth: control.boxHeight
+        implicitHeight: control.boxHeight
+        radius: control.size === "small" ? Theme.radiusControl : Theme.radius
+        control: control
+        kind: control.kind
+    }
+}

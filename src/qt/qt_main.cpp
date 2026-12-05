@@ -88,6 +88,9 @@ extern "C" {
 #include "qt_defs.hpp"
 #include "qt_mainwindow.hpp"
 #include "qt_preferences.hpp"
+#ifdef USE_QUICK_UI
+#    include "qt_quick.hpp"
+#endif
 #include "qt_settings.hpp"
 #include "cocoa_mouse.hpp"
 #include "qt_styleoverride.hpp"
@@ -575,6 +578,12 @@ main(int argc, char *argv[])
 #    ifdef Q_OS_UNIX
     app.setDesktopFileName("net.86box.86Box");
 #    endif
+#endif
+
+#ifdef USE_QUICK_UI
+    /* Developer switch: show the gallery of the Qt Quick controls instead */
+    if (qEnvironmentVariableIsSet("BEIGEBOX_UI_GALLERY"))
+        return quick::runGallery();
 #endif
 
     if (!pc_init_roms()) {

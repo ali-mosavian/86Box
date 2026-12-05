@@ -25,3 +25,7 @@ endif()
 add_subdirectory(utils)
 add_subdirectory(pcmcia)
 add_subdirectory(scripts)
+# The Qt Quick UI's theme and base controls
+if(BUILD_TESTING AND QUICK_UI)
+    add_subdirectory(qt)
+endif()
