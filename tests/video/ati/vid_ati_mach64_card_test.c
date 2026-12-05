@@ -201,6 +201,59 @@ ext_vpll_tests(void)
     }
 }
 
+/* The extended VPLL clocks the VGA CRTC's modes only with EXT_VPLL_VGA_EN
+   (PLL 19h bit 3, LT Pro RRG EXT_VPLL_CNTL): without it a VGA mode on VCLK2
+   takes VCLK2's own dividers, while the accelerator CRTC's VCLK2 takes the
+   extended ones. */
+static void
+ext_vpll_vga_tests(void)
+{
+    static const struct {
+        const device_t *board;
+        const char     *name;
+    } pros[] = {
+        BOARD(mach64ragepro_device), BOARD(mach64ragexl_pci_device), BOARD(mach64ragelt_agp_device)
+    };
+    extern double cpuclock;
+
+    for (size_t i = 0; i < (sizeof(pros) / sizeof(pros[0])); i++) {
+        for (int vga_en = 0; vga_en < 2; vga_en++) {
+            mach64_t *mach64;
+            double    ext;
+            double    own;
+            double    want;
+            double    got;
+
+            memset(&card_host, 0, sizeof(card_host));
+            card_host.board = pros[i].board;
+            mach64          = pros[i].board->init(pros[i].board);
+            ext             = (mach64->chip->pll_ref_hz * 437.0) / (31.0 * 2.0);
+            own             = (mach64->chip->pll_ref_hz * 2.0 * 0xa0) / (33.0 * 2.0);
+            want            = vga_en ? ext : own;
+            pll_write(mach64, 0x02, 33);                   /* PLL_REF_DIV */
+            pll_write(mach64, 0x05, 0x03);                 /* PLL_VCLK_CNTL: VCLK from the PLL */
+            pll_write(mach64, 0x06, 0x10);                 /* VCLK_POST_DIV: VCLK2 by 2 */
+            pll_write(mach64, 0x09, 0xa0);                 /* VCLK2_FB_DIV */
+            pll_write(mach64, 0x19, vga_en ? 0x0c : 0x04); /* EXT_VPLL_EN, and EXT_VPLL_VGA_EN */
+            pll_write(mach64, 0x1a, 31);
+            pll_write(mach64, 0x1b, 437 & 0xff);
+            pll_write(mach64, 0x1c, (437 >> 8) << 4);
+            mach64->crtc_gen_cntl = 0; /* VGA mode */
+            mach64->svga.miscout  = 0x0b;
+            mach64->svga.clock    = 0;
+            mach64_recalctimings(&mach64->svga);
+            got = (mach64->svga.clock > 0.0) ? (cpuclock * (double) (1ULL << 32)) / mach64->svga.clock : 0.0;
+            if ((got < (want - 1.0)) || (got > (want + 1.0)) || (mach64->pll_freq[2] < (ext - 1.0)) || (mach64->pll_freq[2] > (ext + 1.0))) {
+                printf("FAIL %s, EXT_VPLL_VGA_EN %d: a VGA mode on VCLK2 runs at %.0f Hz and the accelerator's VCLK2 at %.0f, "
+                       "not %.0f and %.0f\n",
+                       pros[i].name, vga_en, got, mach64->pll_freq[2], want, ext);
+                failures++;
+            }
+            pros[i].board->close(mach64);
+        }
+    }
+}
+
 /* The 4K auxiliary register aperture at BAR2, from the VT-B on: the X
    driver turns BUS_APER_REG_DIS on for the 264VTB and later and then takes
    the registers from BAR2 alone (xf86-video-mach64 atimach64.c,
@@ -1145,6 +1198,7 @@ main(int argc, char **argv)
     board_tests();
     ext_vpll_tests();
     vga_clock_tests();
+    ext_vpll_vga_tests();
     aux_aperture_tests();
     pci_command_tests();
     gp_io_sparse_tests();
