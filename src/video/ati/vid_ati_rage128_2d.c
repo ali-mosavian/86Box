@@ -1491,6 +1491,18 @@ rage128_2d_scale_block(rage128_t *dev, const uint32_t *b)
     return 1;
 }
 
+/* Bits per row of mono host data whose rows start on a byte boundary:
+   the width rounded up to 8. This is the layout of DP_SRC_SOURCE 4,
+   "loaded thru hosdata (linear trajectory & byte-aligned)" (RRG:
+   DP_MIX, p. 3-171 / PDF 189): rows back to back, each padded to a
+   byte, with a dword pad only at the end of the data. The 0x94 packet
+   and the register-started host-data op both read it. */
+static uint32_t
+rage128_2d_mono_byte_row_bits(int w)
+{
+    return ((uint32_t) w + 7) & ~7u;
+}
+
 /* Mono expansion: set bits paint the source foreground color; clear
    bits paint the source background or are left alone, by
    GMC_SRC_DATATYPE (0 = foreground and background, 1 = foreground and
@@ -2336,11 +2348,13 @@ pkt3_hostdata_blt(rage128_t *dev, int cntl, const uint32_t *pl, uint32_t count)
            DP_GUI_MASTER_CNTL, p. 3-174 / PDF 192). Here the count
            slot is the number of packed dwords, as the 920 x 20 case
            above shows (575 dwords). */
+        uint32_t rowbits = rage128_2d_mono_byte_row_bits(w);
+
         if (count - p < nd
-            || (uint64_t) nd * 4 < (uint64_t) ((((uint32_t) w + 7) & ~7u) / 8) * (uint32_t) h)
+            || (uint64_t) nd * 4 < (uint64_t) (rowbits / 8) * (uint32_t) h)
             return 0;
         rage128_2d_mono_rect(dev, x, y, w, h, (const uint8_t *) &pl[p],
-                             ((uint32_t) w + 7) & ~7u, bpat, bcol, bmono_la);
+                             rowbits, bpat, bcol, bmono_la);
     }
     return 1;
 }
@@ -2942,8 +2956,10 @@ rage128_2d_bit_put(uint8_t *b, uint32_t k, int lsb, int v)
    version, R128SubsequentScanlineCPUToScreenColorExpandFill), so each
    of its rows ends on a dword and the stream gives the same bits as
    rows padded to a dword boundary. Source 4 adds "byte-aligned" to the
-   same text; its mono rows are padded to a dword boundary, which is
-   modeled, not documented. Color pixels are in the destination format,
+   same text: each mono row starts on a byte boundary, the layout the
+   0x94 packet reads (rage128_2d_mono_byte_row_bits). Sources 5 to 7 are
+   not documented; their mono rows are padded to a dword boundary, which
+   is modeled. Color pixels are in the destination format,
    rows of exactly w * bpp bytes back to back, as in the packet. A row
    is drawn once all of it is in (the pixels of a row still arriving
    wait: modeled); at the end of the data, last set, a color row that
@@ -3335,13 +3351,16 @@ rage128_2d_gui_op_run(rage128_t *dev, int w, int h)
         dev->hostdata_row    = 0;
         dev->hostdata_nbits  = 0;
         /* bits per row: color w * bpp bytes; mono w bits for the
-           source-3 stream, the width padded to a dword for source 4 */
+           source-3 stream, the width padded to a byte for source 4 and
+           to a dword otherwise */
         if (w <= 0)
             dev->hostdata_rowbits = 0;
         else if (dev->hostdata_srcdt == 3)
             dev->hostdata_rowbits = (uint32_t) w * bpp * 8;
         else if (src == 3)
             dev->hostdata_rowbits = (uint32_t) w;
+        else if (src == 4)
+            dev->hostdata_rowbits = rage128_2d_mono_byte_row_bits(w);
         else
             dev->hostdata_rowbits = ((uint32_t) w + 31) & ~31u;
         /* room for one row and the dword that completes it */
