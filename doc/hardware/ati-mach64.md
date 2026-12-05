@@ -67,6 +67,10 @@ From the CT on, a VGA mode's dot clock is the PLL's VCLK that GENMO bits
 3:2 select (RRG-G02700 4-38). The BIOS's 132-column modes program VCLK2
 for it. Until the BIOS sets up the PLL, VCLK_SRC_SEL picks the bus clock.
 
+From the VT on, 15 and 16 bpp pixels go through the palette, each
+component through its own channel: red through red, blue through blue.
+VBE 4F09h loads the channels apart.
+
 ## GP_IO
 
 From the VT on, GP_IO (block 0, 1Eh) also answers at sparse I/O select 1Eh,
