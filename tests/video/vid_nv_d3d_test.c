@@ -175,7 +175,7 @@ nv_gfx3d_note_target(nv_t *d, const nv4_triangle_target_t *target)
 }
 
 gfx3d_coverage_t
-nv_gfx3d_draw(const nv_t *d, const gfx3d_state_t *state, const gfx3d_vertex_t vertices[3], float pixel_center)
+nv_gfx3d_draw(nv_t *d, const gfx3d_state_t *state, const gfx3d_vertex_t vertices[3], float pixel_center)
 {
     const gfx3d_coverage_t none = { 0, 0 };
     (void) d;
@@ -247,6 +247,13 @@ nv3_dma_translate(nv_t *d, const nv3_dma_t *dma, uint32_t offset, int write, uin
     return 0;
 }
 
+unsigned
+nv3_dma_target(const nv3_dma_t *dma)
+{
+    (void) dma;
+    return NV_DMA_TARGET_VRAM;
+}
+
 void
 nv3_dma_read(nv_t *d, const nv3_dma_t *dma, uint32_t offset, uint8_t *dest, uint32_t size)
 {
@@ -254,6 +261,14 @@ nv3_dma_read(nv_t *d, const nv3_dma_t *dma, uint32_t offset, uint8_t *dest, uint
     (void) dma;
     (void) offset;
     memset(dest, 0, size);
+}
+
+uint64_t
+nv_gfx3d_triangle_pixels(const gfx3d_state_t *state, const gfx3d_vertex_t vertices[3])
+{
+    (void) state;
+    (void) vertices;
+    return 0;
 }
 
 void
@@ -281,6 +296,15 @@ nv_gfx3d_texture_staged(nv_t *d, unsigned unit, uint32_t size, uint64_t *id)
     staged = (gfx3d_memory_t) { fetched, size };
     *id = 1;
     return &staged;
+}
+
+void
+nv_gfx3d_texture_from(nv_t *d, unsigned unit, const gfx3d_memory_t *memory, unsigned target)
+{
+    (void) d;
+    (void) unit;
+    (void) memory;
+    (void) target;
 }
 
 /* The DMA texture fetch, uncached, through the stubs above. */

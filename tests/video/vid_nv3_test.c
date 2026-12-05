@@ -1865,6 +1865,29 @@ test_d3d0_texture_dma_pages(void)
     nv3_rig_destroy(r);
 }
 
+/* A texture in system memory is read over the bus as the triangle samples it: a texel a pixel, as many bytes as the
+   texture has at most. The 1x1 texture under the 392-pixel triangle reads its 2 bytes, a PCI transaction of 4 clocks
+   (30 ns) on the RIVA 128. Before, sampling took no bus time. */
+static void
+test_d3d0_texture_bus_time(void)
+{
+    nv3_rig_t *r      = d3d_setup(0, 0, 0);
+    uint8_t   *system = nv3_rig_system(r);
+
+    ramin_write(r, 0x3600, 0x02010000); /* PCI, through a page table */
+    ramin_write(r, 0x3604, 0xfff);
+    ramin_write(r, 0x3608, 0x4003);
+    system[0x4000] = 0x1f; /* opaque blue */
+    system[0x4001] = 0x80;
+    method(r, 0, 0x304, 0);
+    const uint64_t start = nv3_rig_now(r);
+    d3d_vertices(r, 0, 0, 0xffffffff, 0.5f, 1.0f);
+    CHECK(px16(r, 6, 6) == 0x001f, "texel %04x", px16(r, 6, 6));
+    CHECK(nv3_rig_bus_free(r) == start + (3 + 1) * 30, "the bus free %llu ns on",
+          (unsigned long long) (nv3_rig_bus_free(r) - start));
+    nv3_rig_destroy(r);
+}
+
 static void
 test_d3d0_texel_origin(void)
 {
@@ -2179,6 +2202,7 @@ static const test_t d3d0_tests[] = {
     { "fog byte",                           test_d3d0_fog_byte                       },
     { "Morton texels",                      test_d3d0_morton_texels                  },
     { "texture DMA pages",                  test_d3d0_texture_dma_pages              },
+    { "texture bus time",                   test_d3d0_texture_bus_time               },
     { "texel origin",                       test_d3d0_texel_origin                   },
     { "coordinates weighted once",          test_d3d0_coordinates_weighted_once      },
     { "texture times vertex alpha",         test_d3d0_texture_times_vertex_alpha     },

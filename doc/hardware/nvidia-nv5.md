@@ -170,7 +170,8 @@ The video overlay is the TNT's ([NV4](nvidia-nv4.md#video-overlay)).
   rate `AGP_COMMAND` enables ([bus](nvidia-nv15-bus.md#model-choices)). Before, it started 2 µs after any PUT
   write. Replays stay bit-exact: only the time the pusher starts changed.
 - PGRAPH's M2MF copies, palette and scaled-image reads and notifiers in system memory take the same bus, after the
-  pusher's. Before, they took no bus time. DMA textures take none.
+  pusher's. Before, they took no bus time. A DMA texture there takes a texel a pixel of each triangle, its bytes at
+  most ([bus](nvidia-nv15-bus.md#model-choices)); before, none.
 - PGRAPH runs the 2D classes' context binds (the surface, pattern, ROP, beta,
   clip and chroma methods) itself while `DEBUG_3` (`40008Ch`) bit 29 is set,
   and their operation method while bit 30 is (the per-class method tables,

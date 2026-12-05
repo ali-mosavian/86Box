@@ -458,6 +458,8 @@ nv10_graph_celsius_vertex(nv_t *d, unsigned subchannel, nv10_celsius_t *celsius,
     return nv10_graph_submit_vertex(d, subchannel, celsius, &celsius->vertex);
 }
 
+/* `fields` fields of `field_bytes` bytes at `offset` in vertex DMA object `dma`, into `result`; from system memory they
+   take the bus as one transfer. 0 when the object does not cover them. */
 static int
 nv10_graph_vertex_read(nv_t *d, const nv_dma_t *dma, uint64_t offset,
                       unsigned fields, unsigned field_bytes, uint32_t *result)
@@ -492,6 +494,7 @@ nv10_graph_vertex_read(nv_t *d, const nv_dma_t *dma, uint64_t offset,
         }
         i += length;
     }
+    nv_bus_master(d, dma->target, bytes);
     return 1;
 }
 

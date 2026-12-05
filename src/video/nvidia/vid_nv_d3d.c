@@ -750,8 +750,7 @@ nv3_d3d_translate(nv3_d3d_t *d3d)
 }
 
 /* The texels of the texture through the texture DMA object: video memory in place where the object maps them there
-   in one run, else fetched through it. The fetch takes no bus time, as NV4's DMA textures (nv_dma_texture). 0 when
-   there is no memory for them. */
+   in one run, else fetched through it, as NV4's DMA textures (nv_dma_texture). 0 when there is no memory for them. */
 static int
 nv3_d3d_texels(nv_t *d, gfx3d_texture_t *texture)
 {
@@ -781,6 +780,7 @@ nv3_d3d_texels(nv_t *d, gfx3d_texture_t *texture)
         return 0;
     nv3_dma_read(d, &dma, base, bytes, total);
     texture->memory = nv_gfx3d_texture_staged(d, 0, total, &texture->memory_id);
+    nv_gfx3d_texture_from(d, 0, texture->memory, nv3_dma_target(&dma));
     for (unsigned level = 0; level < texture->levels; level++)
         texture->level_offset[level] = d3d->level_offset[level];
     return 1;
@@ -825,14 +825,7 @@ nv3_d3d_state(nv_t *d, nv_2d_rect_t bounds)
 static void
 nv3_d3d_draw(nv_t *d, const gfx3d_state_t *st, const gfx3d_vertex_t v[3])
 {
-    const double x0 = MAX((double) st->clip_left, (double) MIN(v[0].x, MIN(v[1].x, v[2].x)));
-    const double x1 = MIN((double) st->clip_right, (double) MAX(v[0].x, MAX(v[1].x, v[2].x)));
-    const double y0 = MAX((double) st->clip_top, (double) MIN(v[0].y, MIN(v[1].y, v[2].y)));
-    const double y1 = MIN((double) st->clip_bottom, (double) MAX(v[0].y, MAX(v[1].y, v[2].y)));
-    const float  cross = (v[1].x - v[0].x) * (v[2].y - v[0].y) - (v[2].x - v[0].x) * (v[1].y - v[0].y);
-    const double area  = fabsf(cross) * 0.5;
-    const double box   = MAX(0.0, x1 - x0) * MAX(0.0, y1 - y0);
-    const uint64_t pixels = (uint64_t) ceil(MIN(area, box));
+    const uint64_t pixels = nv_gfx3d_triangle_pixels(st, v);
     unsigned       bytes  = st->color_write_mask ? gfx3d_bytes_per_pixel(st->color_format) * 2 : 0;
 
     bytes += 2 * ((st->depth_test ? 1 : 0) + (st->depth_write ? 1 : 0)) + gfx3d_bytes_per_pixel(st->texture[0].format);
