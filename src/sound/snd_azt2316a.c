@@ -166,6 +166,7 @@
 #include <86box/snd_sb.h>
 #include <86box/plat_unused.h>
 #include <86box/log.h>
+#include <86box/filters.h>
 
 #ifdef ENABLE_AZTECH_LOG
 int aztech_do_log = ENABLE_AZTECH_LOG;
@@ -235,6 +236,8 @@ typedef struct azt2316a_t {
     mpu_t   *mpu;
 
     sb_t *sb;
+
+    void *src_wss;
 
     void * log; /* New logging system */
 } azt2316a_t;
@@ -1475,12 +1478,12 @@ azt2316a_record_aa_step(ad1848_t *ad1848, int ch, double x)
 }
 
 static void
-azt2316a_put_buffer(int16_t *buffer, int len, void *priv)
+azt2316a_put_buffer(int16_t *host, int16_t *line, int len, void *priv)
 {
     azt2316a_t *azt2316a = (azt2316a_t *) priv;
 
     /* divisor is rate capture device opened at*/
-    const int cap_rate = al_capture_get_rate();
+    const int cap_rate = sound_backend_input_get_rate();
     const int denom    = (cap_rate > 0) ? cap_rate : SOUND_FREQ;
     int rate = 0;
     if (azt2316a->ad1848.regs[9] & 0x02)
@@ -1540,18 +1543,18 @@ azt2316a_put_buffer(int16_t *buffer, int len, void *priv)
         gain_r = azt2316a->ad1848.regs[1] & 0x0f;
 
         sel_l_mic   = (((azt2316a->ad1848.regs[0] & 0xc0) == 0x80) ? 1 : 0);
-        sel_l_linel = (((azt2316a->ad1848.regs[0] & 0xc0) == 0x40) ? 1 : 0);
+        sel_l_linel = (((azt2316a->ad1848.regs[0] & 0xc0) == 0x00) ? 1 : 0);
 
         sel_r_mic   = (((azt2316a->ad1848.regs[1] & 0xc0) == 0x80) ? 1 : 0);
-        sel_r_liner = (((azt2316a->ad1848.regs[1] & 0xc0) == 0x40) ? 1 : 0);
+        sel_r_liner = (((azt2316a->ad1848.regs[1] & 0xc0) == 0x00) ? 1 : 0);
     }
 
     for (c = 0; c < len * 2; c += 2) {
-        const int32_t cap_l = (int32_t) buffer[c];
-        const int32_t cap_r = (int32_t) buffer[c + 1];
+        const int32_t cap_l = (int32_t) line[c];
+        const int32_t cap_r = (int32_t) line[c + 1];
 
-        /* mic is the mono sum of line-in. truncating division for dc symmetry */
-        const int32_t mic = (cap_l + cap_r) / 2;
+        /* mic is the host's input, mixed to mono. truncating division for dc symmetry */
+        const int32_t mic = ((int32_t) host[c] + (int32_t) host[c + 1]) / 2;
 
         int32_t mix_l = (mic * sel_l_mic) + (cap_l * sel_l_linel);
         int32_t mix_r = (mic * sel_r_mic) + (cap_r * sel_r_liner);
@@ -1614,10 +1617,14 @@ azt2316a_get_buffer(int32_t *buffer, uint16_t len, void *priv)
 {
     azt2316a_t *azt2316a = (azt2316a_t *) priv;
 
+    sound_source_set_rate(azt2316a->src_wss, (azt2316a->ad1848.enable && azt2316a->ad1848.freq > 0) ? (double) azt2316a->ad1848.freq : 0.0);
+
     /* wss part */
     ad1848_update(&azt2316a->ad1848);
-    for (uint16_t c = 0; c < len * 2; c++)
-        buffer[c] += (azt2316a->ad1848.buffer[c] / 2);
+    for (int c = 0; c < len * 2; c += 2) {
+        buffer[c] += (int32_t) (low_fir_ad1848(0, (double) azt2316a->ad1848.buffer[c]));
+        buffer[c + 1] += (int32_t) (low_fir_ad1848(1, (double) azt2316a->ad1848.buffer[c + 1]));
+    }
 
     azt2316a->ad1848.pos = 0;
 }
@@ -1629,6 +1636,16 @@ azt2316a_get_sbpro_buffer(int32_t *buffer, uint16_t len, void *priv)
 
     /* sbprov2 part */
     sb_get_buffer_sbpro(buffer, len, azt2316a->sb);
+}
+
+static void
+azt2316a_add_music_source(azt2316a_t *azt2316a)
+{
+    sb_t *sb = azt2316a->sb;
+
+    sb->src_music = sound_source_add_stream(I_MUSIC, sb_get_music_buffer_sbpro, sb);
+    if (sb->opl.set_clock != NULL)
+        sb->opl.set_clock(sb->opl.priv, sound_source_get_pos_ptr(sb->src_music));
 }
 
 static void *
@@ -2071,20 +2088,24 @@ azt_init(const device_t *info)
     io_sethandler(azt2316a->cur_addr + 4, 0x0002, sb_ct1345_mixer_read, NULL, NULL, sb_ct1345_mixer_write, NULL, NULL, azt2316a->sb);
 
     azt2316a_create_config_word(azt2316a);
-    sound_add_handler(azt2316a_get_buffer, azt2316a);
-    sound_add_handler(azt2316a_get_sbpro_buffer, azt2316a);
-    sound_in_add_handler(azt2316a_put_buffer, azt2316a);
+    azt2316a->src_wss        = sound_source_add_stream(I_NORMAL, azt2316a_get_buffer, azt2316a);
+    sound_source_set_label(azt2316a->src_wss, "WSS");
+    azt2316a->ad1848.clock   = sound_source_get_pos_ptr(azt2316a->src_wss);
+    azt2316a->sb->src_snd    = sound_source_add_stream(I_NORMAL, azt2316a_get_sbpro_buffer, azt2316a);
+    sound_source_set_label(azt2316a->sb->src_snd, "Sound Blaster");
+    azt2316a->sb->dsp.clock  = sound_source_get_pos_ptr(azt2316a->sb->src_snd);
+    sound_in_add_split_handler(azt2316a_put_buffer, azt2316a);
     sound_in_start_input();
 
     if ((azt2316a->type == SB_SUBTYPE_CLONE_AZT2316A_0X11) || (azt2316a->type == SB_SUBTYPE_CLONE_AZT2316R_0X12)) {
         if (azt2316a->sb->opl_enabled)
-            music_add_handler(sb_get_music_buffer_sbpro, azt2316a->sb);
+            azt2316a_add_music_source(azt2316a);
     }
     else {
         if (azt2316a->sb->opl_enabled) {
             azt2316a->sb->opl_mixer = azt2316a;
             azt2316a->sb->opl_mix = azt1605_filter_opl;
-            music_add_handler(sb_get_music_buffer_sbpro, azt2316a->sb);
+            azt2316a_add_music_source(azt2316a);
         }
     }
 
@@ -2282,6 +2303,7 @@ azt_close(void *priv)
         }
     }
 
+    sound_source_remove(azt2316a->src_wss);
     sb_close(azt2316a->sb);
 
     free(azt2316a->mpu);

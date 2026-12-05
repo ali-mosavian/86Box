@@ -37,9 +37,9 @@
 #include <86box/nmi.h>
 #include <86box/gameport.h>
 #include <86box/pic.h>
+#include <86box/timer.h>
 #include <86box/sound.h>
 #include "cpu.h"
-#include <86box/timer.h>
 #include <86box/snd_ad1848.h>
 #include <86box/snd_sb.h>
 #include <86box/snd_sb_dsp.h>
@@ -143,6 +143,9 @@ typedef struct ics2101_t {
 typedef struct gus_t {
     int reset;
 
+    void       *src_snd;
+    const int  *clock;
+
     int      global;
     uint32_t addr;
     uint32_t dmaaddr;
@@ -180,6 +183,9 @@ typedef struct gus_t {
 
     int32_t out_l;
     int32_t out_r;
+    int32_t prev_l;      /* the GF1 sample before out_l/out_r */
+    int32_t prev_r;
+    double  resamp_pos;  /* position between prev and out, in GF1 samples */
 
     int16_t buffer[2][SOUNDBUFLEN];
     int     pos;
@@ -2296,22 +2302,50 @@ gus_poll_timer_2(void *priv)
     gus_update_int_status(gus);
 }
 
+/* The models that run fixed-rate filters stay at the host rate. */
+static int
+gus_follows_rate(const gus_t *gus)
+{
+    return ((gus->type <= GUS_CLASSIC_37) && !gus->daughter) || (gus->type == GUS_EXTREME)
+           || (gus->type == GUS_VIPERMAX);
+}
+
 static void
 gus_update(gus_t *gus)
 {
-    for (; gus->pos < sound_pos_global; gus->pos++) {
-        if (gus->out_l < -32768)
+    /* The GF1 rate follows the voice count, but the host stream stays at a fixed
+       rate: resample linearly instead of reopening the backend stream, which drops
+       audio. The position runs off the output rate, so a late GF1 sample only holds. */
+    const int    follow = gus_follows_rate(gus);
+    const double step   = follow ? (((double) TIMER_USEC * 1000000.0) / (double) gus->samp_latch)
+                                   / (double) sound_source_get_rate(gus->src_snd) : 0.0;
+
+    for (; gus->pos < SOUND_CLOCK(gus->clock, sound_pos_global); gus->pos++) {
+        double l = gus->out_l;
+        double r = gus->out_r;
+
+        if (follow) {
+            const double t = (gus->resamp_pos < 1.0) ? gus->resamp_pos : 1.0;
+
+            l = gus->prev_l + (l - gus->prev_l) * t;
+            r = gus->prev_r + (r - gus->prev_r) * t;
+            gus->resamp_pos += step;
+            if (gus->resamp_pos > 2.0)
+                gus->resamp_pos = 2.0;
+        }
+
+        if (l < -32768.0)
             gus->buffer[0][gus->pos] = -32768;
-        else if (gus->out_l > 32767)
+        else if (l > 32767.0)
             gus->buffer[0][gus->pos] = 32767;
         else
-            gus->buffer[0][gus->pos] = gus->out_l;
-        if (gus->out_r < -32768)
+            gus->buffer[0][gus->pos] = (int16_t) l;
+        if (r < -32768.0)
             gus->buffer[1][gus->pos] = -32768;
-        else if (gus->out_r > 32767)
+        else if (r > 32767.0)
             gus->buffer[1][gus->pos] = 32767;
         else
-            gus->buffer[1][gus->pos] = gus->out_r;
+            gus->buffer[1][gus->pos] = (int16_t) r;
     }
 }
 
@@ -2350,6 +2384,13 @@ gus_poll_wave(void *priv)
         timer_advance_u64(&gus->samp_timer, sound_poll_offset_delay(&gus->samp_timer, gus->samp_latch));
     } else
         timer_advance_u64(&gus->samp_timer, gus->samp_latch);
+
+    gus->prev_l = gus->out_l;
+    gus->prev_r = gus->out_r;
+    if (gus->resamp_pos >= 1.0)
+        gus->resamp_pos -= 1.0;
+    else
+        gus->resamp_pos = 0.0;
 
     gus->out_l = gus->out_r = 0;
 
@@ -2797,12 +2838,12 @@ gus_record_aa_step(gus_t *gus, int ch, double x)
 }
 
 static void
-gus_put_buffer(int16_t *buffer, int len, void *priv)
+gus_put_buffer(int16_t *host, int16_t *line, int len, void *priv)
 {
     gus_t                *gus = (gus_t *) priv;
 
     /* divisor is rate capture device opened at*/
-    const int cap_rate = al_capture_get_rate();
+    const int cap_rate = sound_backend_input_get_rate();
     const int denom    = (cap_rate > 0) ? cap_rate : SOUND_FREQ;
     const int rate = gus->adc_freq;
 
@@ -2854,11 +2895,11 @@ gus_put_buffer(int16_t *buffer, int len, void *priv)
     sel_l_linel = sel_r_liner = !(gus->latch_enable & 0x01) ? 1 : 0;
 
     for (c = 0; c < len * 2; c += 2) {
-        const int32_t cap_l = (int32_t) buffer[c];
-        const int32_t cap_r = (int32_t) buffer[c + 1];
+        const int32_t cap_l = (int32_t) line[c];
+        const int32_t cap_r = (int32_t) line[c + 1];
 
-        /* mic is the mono sum of line-in. truncating division for dc symmetry */
-        const int32_t mic = (cap_l + cap_r) / 2;
+        /* mic is the host's input, mixed to mono. truncating division for dc symmetry */
+        const int32_t mic = ((int32_t) host[c] + (int32_t) host[c + 1]) / 2;
 
         int32_t mix_l = (mic * sel_l_mic) + (cap_l * sel_l_linel);
         int32_t mix_r = (mic * sel_r_mic) + (cap_r * sel_r_liner);
@@ -2943,12 +2984,12 @@ iw_record_aa_step(ad1848_t *ad1848, int ch, double x)
 }
 
 static void
-iw_put_buffer(int16_t *buffer, int len, void *priv)
+iw_put_buffer(int16_t *host, int16_t *line, int len, void *priv)
 {
     gus_t                *gus = (gus_t *) priv;
 
     /* divisor is rate capture device opened at*/
-    const int cap_rate = al_capture_get_rate();
+    const int cap_rate = sound_backend_input_get_rate();
     const int denom    = (cap_rate > 0) ? cap_rate : SOUND_FREQ;
     int rate = 0;
     if (gus->ad1848.iw_mode3)
@@ -3006,17 +3047,18 @@ iw_put_buffer(int16_t *buffer, int len, void *priv)
 
         sel_r_mic   = (((gus->ad1848.regs[1] & 0xc0) == 0x80) ? 1 : 0);
         sel_r_liner = (((gus->ad1848.regs[1] & 0xc0) == 0x00) ? 1 : 0);
-    } else { /* GUS MAX drivers only have recording gain control */
-        sel_l_linel = 1;
-        sel_r_liner = 1;
+    } else { /* GUS MAX drivers only have recording gain control; the
+                inputs are switched by the GF1 mix control, as on the GUS */
+        sel_l_mic   = sel_r_mic = (gus->latch_enable & 0x04) ? 1 : 0;
+        sel_l_linel = sel_r_liner = !(gus->latch_enable & 0x01) ? 1 : 0;
     }
 
     for (c = 0; c < len * 2; c += 2) {
-        const int32_t cap_l = (int32_t) buffer[c];
-        const int32_t cap_r = (int32_t) buffer[c + 1];
+        const int32_t cap_l = (int32_t) line[c];
+        const int32_t cap_r = (int32_t) line[c + 1];
 
-        /* mic is the mono sum of line-in. truncating division for dc symmetry */
-        const int32_t mic = (cap_l + cap_r) / 2;
+        /* mic is the host's input, mixed to mono. truncating division for dc symmetry */
+        const int32_t mic = ((int32_t) host[c] + (int32_t) host[c + 1]) / 2;
 
         int32_t mix_l = (mic * sel_l_mic) + (cap_l * sel_l_linel);
         int32_t mix_r = (mic * sel_r_mic) + (cap_r * sel_r_liner);
@@ -3089,8 +3131,8 @@ gus_get_buffer(int32_t *buffer, uint16_t len, void *priv)
             temp_r = (double) gus->buffer[1][c >> 1];
             if (gus->type == GUS_MAX || gus->daughter) {
                 if ((gus->max_ctrl || gus->daughter) && !gf1_mute) {
-                    buffer[c]     += (int32_t) (gus->ad1848.buffer[c] / 2);
-                    buffer[c + 1] += (int32_t) (gus->ad1848.buffer[c + 1] / 2);
+                    buffer[c]     += (int32_t) (low_fir_ad1848(0, (double) (gus->ad1848.buffer[c]))) / 2;
+                    buffer[c + 1] += (int32_t) (low_fir_ad1848(1, (double) (gus->ad1848.buffer[c + 1]))) / 2;
                 }
                 ad1848_filter_channel(&gus->ad1848, AD1848_AUX1, &temp_l, &temp_r);
             } else
@@ -3103,8 +3145,8 @@ gus_get_buffer(int32_t *buffer, uint16_t len, void *priv)
             temp_l = (double) gus->buffer[0][c >> 1];
             temp_r = (double) gus->buffer[1][c >> 1];
             ad1848_filter_channel(&gus->ad1848, AD1848_AUX1, &temp_l, &temp_r);
-            temp_l += (gus->ad1848.buffer[c] / 16);
-            temp_r += (gus->ad1848.buffer[c + 1] / 16);
+            temp_l += (low_fir_ad1848(0, (double) (gus->ad1848.buffer[c]))) / 16;
+            temp_r += (low_fir_ad1848(1, (double) (gus->ad1848.buffer[c + 1]))) / 16;
             if (gus->ad1848.regs[25] & 0x80)
                 temp_l = 0;
             else
@@ -3762,14 +3804,16 @@ gus_init(UNUSED(const device_t *info))
     timer_add(&gus->timer_2, gus_poll_timer_2, gus, 1);
     timer_add(&gus->sample_timer, gus_input_poll, gus, 0);
 
-    sound_add_handler(gus_get_buffer, gus);
+    gus->src_snd   = sound_source_add_stream(I_NORMAL, gus_get_buffer, gus);
+    gus->clock     = sound_source_get_pos_ptr(gus->src_snd);
+    gus->ad1848.clock = gus->clock;
     if (gus->type == GUS_MAX) {
-        sound_in_add_handler(iw_put_buffer, gus);
+        sound_in_add_split_handler(iw_put_buffer, gus);
         sound_in_start_input();
     } else if (gus->type <= GUS_CLASSIC_37) {
-        sound_in_add_handler(gus_put_buffer, gus);
+        sound_in_add_split_handler(gus_put_buffer, gus);
         if (gus->daughter)
-            sound_in_add_handler(iw_put_buffer, gus);
+            sound_in_add_split_handler(iw_put_buffer, gus);
         sound_in_start_input();
     }
 
@@ -3834,8 +3878,11 @@ gus_extreme_init(UNUSED(const device_t *info))
 
     gus->ess->mixer_enabled = 1;
     gus->ess->mixer_ess.regs[0x40] = 0x02;
-    sound_add_handler(sb_get_buffer_ess, gus->ess);
-    music_add_handler(sb_get_music_buffer_ess, gus->ess);
+    gus->ess->src_snd   = sound_source_add_stream(I_NORMAL, sb_get_buffer_ess, gus->ess);
+    gus->ess->dsp.clock = sound_source_get_pos_ptr(gus->ess->src_snd);
+    gus->ess->src_music = sound_source_add_stream(I_MUSIC, sb_get_music_buffer_ess, gus->ess);
+    if (gus->ess->opl.set_clock != NULL)
+        gus->ess->opl.set_clock(gus->ess->opl.priv, sound_source_get_pos_ptr(gus->ess->src_music));
     sound_set_cd_audio_filter(ess_filter_cd_audio, gus->ess);
 
     /* Filter is always enabled on ES1688 */
@@ -3894,8 +3941,9 @@ gus_extreme_init(UNUSED(const device_t *info))
 
     ess_calc_input_gains();
 
-    sound_add_handler(gus_extreme_get_buffer, gus);
-    sound_in_add_handler(ess_put_buffer, gus->ess);
+    gus->src_snd = sound_source_add_stream(I_NORMAL, gus_extreme_get_buffer, gus);
+    gus->clock   = sound_source_get_pos_ptr(gus->src_snd);
+    sound_in_add_split_handler(ess_put_buffer, gus->ess);
     sound_in_start_input();
 
     gus->gameport = gameport_add(&gameport_pnp_1io_device);
@@ -4068,8 +4116,10 @@ gus_pnp_init(const device_t *info)
     timer_add(&gus->timer_2, gus_poll_timer_2, gus, 1);
     timer_add(&gus->sample_timer, gus_input_poll, gus, 0);
 
-    sound_add_handler(gus_get_buffer, gus);
-    sound_in_add_handler(iw_put_buffer, gus);
+    gus->src_snd   = sound_source_add_stream(I_NORMAL, gus_get_buffer, gus);
+    gus->clock     = sound_source_get_pos_ptr(gus->src_snd);
+    gus->ad1848.clock = gus->clock;
+    sound_in_add_split_handler(iw_put_buffer, gus);
     sound_in_start_input();
 
     if (device_get_config_int("receive_input"))
@@ -4153,6 +4203,12 @@ void
 gus_close(void *priv)
 {
     gus_t *gus = (gus_t *) priv;
+
+    sound_source_remove(gus->src_snd);
+    if (gus->ess != NULL) {
+        sound_source_remove(gus->ess->src_snd);
+        sound_source_remove(gus->ess->src_music);
+    }
 
     if (gus->log != NULL) {
         log_close(gus->log);
@@ -4513,7 +4569,7 @@ static const device_config_t gus_vipermax_config[] = {
     },
     {
         .name           = "enable_ide",
-        .description    = "Enable IDE (Secondary Channel)",
+        .description    = "Enable IDE (secondary channel)",
         .type           = CONFIG_BINARY,
         .default_string = NULL,
         .default_int    = 0,
@@ -4550,7 +4606,7 @@ static const device_config_t gus_vipermax_config[] = {
 static const device_config_t gus_extreme_config[] = {
     {
         .name           = "enable_ide",
-        .description    = "Enable IDE (Secondary Channel)",
+        .description    = "Enable IDE (secondary channel)",
         .type           = CONFIG_BINARY,
         .default_string = NULL,
         .default_int    = 0,

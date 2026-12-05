@@ -3,6 +3,12 @@
 
 #include <QWidget>
 
+#include <vector>
+
+extern "C" {
+#include <86box/tv_station.h>
+}
+
 #define VIDEOCARD_MAX 2
 
 namespace Ui {
@@ -10,6 +16,7 @@ class SettingsDisplay;
 }
 
 class SettingsCompleter;
+struct _device_;
 
 class SettingsDisplay : public QWidget {
     Q_OBJECT
@@ -54,6 +61,8 @@ private slots:
 
     void on_pushButtonExportDefault_clicked();
 
+    void on_pushButtonTVStations_clicked();
+
 private:
     Ui::SettingsDisplay *ui;
 
@@ -72,7 +81,18 @@ private:
 
     QString previousEDIDPath;
 
+    void configureVideoDevice(const _device_ *device, int slot, int instance);
+    void updateVideoInputVisibility();
+    int  selectedCaptureCard() const;
+    void updateVideoInputControls();
+    void updateVideoInputStatus();
+    void updateVideoInputRfChannels(int channel);
+    int  selectedVideoInputRfChannel() const;
+
     void updateDisplay();
+
+    std::vector<tv_station_t> tvStations;
+    bool                      tvStationsChanged() const;
 
     int cga_hue, cga_saturation, cga_sharpness, cga_brightness, cga_contrast;
 
