@@ -161,6 +161,9 @@ extern void gfx3d_blit_triangle_footprint(const gfx3d_blit_t *op, const gfx3d_ve
 extern int      gfx3d_step_texel(const gfx3d_step_t *s, int origin, uint32_t i);
 extern int      gfx3d_step_next(const gfx3d_step_t *s, int origin, uint32_t i);
 extern uint32_t gfx3d_step_weight(const gfx3d_step_t *s, uint32_t i);
+/* The quotient an axis places at distance i, before its origin and hold: acc / denominator rounded down, of a held
+   axis's signed accumulator or of the accumulator modulo 2^32. */
+extern int64_t gfx3d_step_place(const gfx3d_step_t *s, uint32_t i);
 
 /* Moves a line pattern on past pixels walked pixels. */
 extern void gfx3d_line_pattern_advance(gfx3d_line_pattern_t *pattern, uint32_t pixels);
