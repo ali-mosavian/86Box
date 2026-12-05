@@ -136,6 +136,7 @@ opIRET_186(UNUSED(uint32_t fetchdat))
         cycles -= timing_iret_rm;
     }
     flags_extract();
+    x86_video_int10_return();
     nmi_enable = 1;
     rf_flag_no_clear = 1;
     CPU_BLOCK_END();
@@ -176,6 +177,7 @@ opIRET_286(UNUSED(uint32_t fetchdat))
         cycles -= timing_iret_rm;
     }
     flags_extract();
+    x86_video_int10_return();
     nmi_enable = 1;
     rf_flag_no_clear = 1;
     CPU_BLOCK_END();
@@ -244,6 +246,7 @@ opIRET(UNUSED(uint32_t fetchdat))
         }
     }
     flags_extract();
+    x86_video_int10_return();
     nmi_enable = 1;
     rf_flag_no_clear = 1;
     CPU_BLOCK_END();
@@ -287,6 +290,7 @@ opIRETD(UNUSED(uint32_t fetchdat))
         cycles -= timing_iret_rm;
     }
     flags_extract();
+    x86_video_int10_return();
     nmi_enable = 1;
     rf_flag_no_clear = 1;
     CPU_BLOCK_END();
