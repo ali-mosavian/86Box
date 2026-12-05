@@ -1,0 +1,324 @@
+chip	image	test	result	run
+nv3-pci	nv3-win98-nv337	desktop	pass	eb3-w98p-d2
+nv3-pci	nv3-win98-nv337	dxdiag	pass	eb3-w98p-dx
+nv3-pci	nv3-win98-nv337	3dmark	879 3D marks	eb3-w98p-mark
+nv3-pci	nv3-win98-nv337	nfs3	full lap	eb3-w98p-lap2
+nv3-pci	nv3-win98-nv337	quake3	23.1 fps	eb3-w98p-q3
+nv3-pci	nv3-xp-inbox	desktop	pass	eb3-xpp-s3
+nv3-pci	nv3-xp-inbox	dxdiag	DirectDraw pass; Direct3D not available (driver)	eb3-xpp-ses
+nv3-pci	nv3-xp-inbox	quake3	N/A (driver)	eb3-xpp-ses
+nv3-pci	nv3-xp-inbox-dxjun2010	desktop	pass	eb3-xjp-ses
+nv3-pci	nv3-xp-inbox-dxjun2010	dxdiag	DirectDraw pass; Direct3D not available (driver)	eb3-xjp-ses
+nv3-pci	nv3-xp-inbox-dxjun2010	quake3	N/A (driver)	eb3-xjp-ses
+nv3-ct6730	nv3-win98-nv337	desktop	pass	eb3-w98c-d2
+nv3-ct6730	nv3-win98-nv337	dxdiag	pass	eb3-w98c-dx
+nv3-ct6730	nv3-win98-nv337	3dmark	687 3D marks	eb3-w98c-mark
+nv3-ct6730	nv3-win98-nv337	nfs3	full lap	eb3-w98c-lap2
+nv3-ct6730	nv3-win98-nv337	quake3	23.1 fps	eb3-w98c-q3
+nv3-ct6730	nv3-xp-inbox	desktop	pass	eb3-xpc-s3
+nv3-ct6730	nv3-xp-inbox	dxdiag	DirectDraw pass; Direct3D not available (driver)	eb3-xpc-ses
+nv3-ct6730	nv3-xp-inbox	quake3	N/A (driver)	eb3-xpc-ses
+nv3-ct6730	nv3-xp-inbox-dxjun2010	desktop	pass	eb3-xjc-ses
+nv3-ct6730	nv3-xp-inbox-dxjun2010	dxdiag	DirectDraw pass; Direct3D not available (driver)	eb3-xjc-ses
+nv3-ct6730	nv3-xp-inbox-dxjun2010	quake3	N/A (driver)	eb3-xjc-ses
+nv4	nv4-win98-7184	desktop	pass	eb4-w7184-d2
+nv4	nv4-win98-7184	dxdiag	pass	eb4-w7184-dx
+nv4	nv4-win98-7184	3dmark	N/A (driver)	eb4-w7184-mark
+nv4	nv4-win98-7184	nfs3	N/A (driver)	eb4-w7184-nfs
+nv4	nv4-win98-7184	quake3	32.7 fps	eb4-w7184-q3
+nv4	nv4-win98-det368	desktop	pass	eb4-w368-d2
+nv4	nv4-win98-det368	dxdiag	pass	eb4-w368-dx
+nv4	nv4-win98-det368	3dmark	1166 3D marks	eb4-w368-mark
+nv4	nv4-win98-det368	nfs3	full lap	eb4-w368-lap
+nv4	nv4-win98-det368	quake3	41.8 fps	eb4-w368-q3
+nv4	nv4-xp-2957	desktop	pass	eb4-x2957
+nv4	nv4-xp-2957	dxdiag	pass	eb4-x2957
+nv4	nv4-xp-2957	3dmark	1127 3D marks	eb4-x2957
+nv4	nv4-xp-2957	nfs3	full lap	eb4-x2957-lap
+nv4	nv4-xp-2957	quake3	43.5 fps	eb4-x2957
+nv4	nv4-xp-2957-dxjun2010	desktop	pass	eb4-x2957-jun
+nv4	nv4-xp-2957-dxjun2010	dxdiag	pass	eb4-x2957-jun
+nv4	nv4-xp-2957-dxjun2010	3dmark	1128 3D marks	eb4-x2957-jun
+nv4	nv4-xp-2957-dxjun2010	quake3	43.5 fps	eb4-x2957-jun
+nv4	nv4-xp-6177	desktop	pass	eb4-x6177
+nv4	nv4-xp-6177	dxdiag	pass	eb4-x6177
+nv4	nv4-xp-6177	3dmark	1117 3D marks	eb4-x6177
+nv4	nv4-xp-6177	nfs3	full lap	eb4-x6177-lap
+nv4	nv4-xp-6177	quake3	33.0 fps	eb4-x6177
+nv4	nv4-xp-6177-dxjun2010	desktop	pass	eb4-x6177-jun
+nv4	nv4-xp-6177-dxjun2010	dxdiag	pass	eb4-x6177-jun
+nv4	nv4-xp-6177-dxjun2010	3dmark	1117 3D marks	eb4-x6177-jun
+nv4	nv4-xp-6177-dxjun2010	quake3	33.0 fps	eb4-x6177-jun
+nv4	nv4-xp-650	desktop	pass	eb4-x650
+nv4	nv4-xp-650	dxdiag	pass	eb4-x650
+nv4	nv4-xp-650	3dmark	1139 3D marks	eb4-x650
+nv4	nv4-xp-650	nfs3	full lap	eb4-x650-lap
+nv4	nv4-xp-650	quake3	41.4 fps	eb4-x650
+nv4	nv4-xp-650-dxjun2010	desktop	pass	eb4-x650-jun
+nv4	nv4-xp-650-dxjun2010	dxdiag	pass	eb4-x650-jun
+nv4	nv4-xp-650-dxjun2010	3dmark	1139 3D marks	eb4-x650-jun
+nv4	nv4-xp-650-dxjun2010	quake3	41.4 fps	eb4-x650-jun
+nv4	nv4-xp-7214	desktop	pass	eb4-x7214
+nv4	nv4-xp-7214	dxdiag	pass	eb4-x7214
+nv4	nv4-xp-7214	3dmark	1116 3D marks	eb4-x7214
+nv4	nv4-xp-7214	quake3	32.5 fps	eb4-x7214
+nv4	nv4-xp-7214-dxjun2010	desktop	pass	eb4-x7214-jun
+nv4	nv4-xp-7214-dxjun2010	dxdiag	pass	eb4-x7214-jun
+nv4	nv4-xp-7214-dxjun2010	3dmark	1117 3D marks	eb4-x7214-jun
+nv4	nv4-xp-7214-dxjun2010	quake3	32.6 fps	eb4-x7214-jun
+nv4	nv4-xp-inbox	desktop	pass	eb4-xinbox
+nv4	nv4-xp-inbox	dxdiag	pass	eb4-xinbox
+nv4	nv4-xp-inbox	3dmark	1122 3D marks	eb4-xinbox
+nv4	nv4-xp-inbox	nfs3	full lap	eb4-xinbox-lap
+nv4	nv4-xp-inbox	quake3	N/A (driver)	eb4-xinbox
+nv4	nv4-xp-inbox-dxjun2010	desktop	pass	eb4-xinbox-jun
+nv4	nv4-xp-inbox-dxjun2010	dxdiag	pass	eb4-xinbox-jun
+nv4	nv4-xp-inbox-dxjun2010	3dmark	1122 3D marks	eb4-xinbox-jun
+nv4	nv4-xp-inbox-dxjun2010	quake3	N/A (driver)	eb4-xinbox-jun
+nv5	nv5-win98-3082	desktop	pass	eb5-w3082-d2
+nv5	nv5-win98-3082	dxdiag	pass	eb5-w3082-dx
+nv5	nv5-win98-3082	3dmark	1152 3D marks	eb5-w3082-mark
+nv5	nv5-win98-3082	nfs3	full lap	eb5-w3082-lap
+nv5	nv5-win98-3082	quake3	43.8 fps	eb5-w3082-q3
+nv5	nv5-win98-7184	desktop	pass	eb5-w7184-d2
+nv5	nv5-win98-7184	dxdiag	pass	eb5-w7184-dx
+nv5	nv5-win98-7184	3dmark	N/A (driver)	eb5-w7184-mark
+nv5	nv5-win98-7184	nfs3	N/A (driver)	eb5-w7184-nfs
+nv5	nv5-win98-7184	quake3	33.2 fps	eb5-w7184-q3
+nv5	nv5-win98-det368	desktop	pass	eb5-w368-d2
+nv5	nv5-win98-det368	dxdiag	pass	eb5-w368-dx
+nv5	nv5-win98-det368	3dmark	1165 3D marks	eb5-w368-mark
+nv5	nv5-win98-det368	nfs3	full lap	eb5-w368-lap
+nv5	nv5-win98-det368	quake3	42.8 fps	eb5-w368-q3
+nv5	nv5-xp-2957	desktop	pass	eb5-x2957
+nv5	nv5-xp-2957	dxdiag	pass	eb5-x2957
+nv5	nv5-xp-2957	3dmark	1129 3D marks	eb5-x2957
+nv5	nv5-xp-2957	nfs3	full lap	eb5-x2957-lap
+nv5	nv5-xp-2957	quake3	43.6 fps	eb5-x2957
+nv5	nv5-xp-2957-dxjun2010	desktop	pass	eb5-x2957-jun
+nv5	nv5-xp-2957-dxjun2010	dxdiag	pass	eb5-x2957-jun
+nv5	nv5-xp-2957-dxjun2010	3dmark	1129 3D marks	eb5-x2957-jun
+nv5	nv5-xp-2957-dxjun2010	nfs3	full lap	eb5-x2957-jun-lap
+nv5	nv5-xp-2957-dxjun2010	quake3	43.6 fps	eb5-x2957-jun
+nv5	nv5-xp-4523	desktop	pass	eb5-x4523
+nv5	nv5-xp-4523	dxdiag	pass	eb5-x4523
+nv5	nv5-xp-4523	3dmark	1125 3D marks	eb5-x4523
+nv5	nv5-xp-4523	nfs3	full lap	eb5-x4523-lap
+nv5	nv5-xp-4523	quake3	43.0 fps	eb5-x4523
+nv5	nv5-xp-650	desktop	pass	eb5-x650
+nv5	nv5-xp-650	dxdiag	pass	eb5-x650
+nv5	nv5-xp-650	3dmark	1138 3D marks	eb5-x650
+nv5	nv5-xp-650	nfs3	full lap	eb5-x650-lap
+nv5	nv5-xp-650	quake3	41.4 fps	eb5-x650
+nv5	nv5-xp-650-dxjun2010	desktop	pass	eb5-x650-jun
+nv5	nv5-xp-650-dxjun2010	dxdiag	pass	eb5-x650-jun-dg2
+nv5	nv5-xp-650-dxjun2010	3dmark	1130 3D marks; crashed 1 of 3 full sessions (open)	eb5-x650-jun-t2b
+nv5	nv5-xp-650-dxjun2010	nfs3	full lap	eb5-x650-jun-lap
+nv5	nv5-xp-650-dxjun2010	quake3	41.4 fps	eb5-x650-jun
+nv5	nv5-xp-7214	desktop	pass	eb5-x7214
+nv5	nv5-xp-7214	dxdiag	pass	eb5-x7214
+nv5	nv5-xp-7214	3dmark	1117 3D marks	eb5-x7214
+nv5	nv5-xp-7214	quake3	32.9 fps	eb5-x7214
+nv5	nv5-xp-7214-dxjun2010	desktop	pass	eb5-x7214-jun
+nv5	nv5-xp-7214-dxjun2010	dxdiag	pass	eb5-x7214-jun
+nv5	nv5-xp-7214-dxjun2010	3dmark	1119 3D marks	eb5-x7214-jun
+nv5	nv5-xp-7214-dxjun2010	quake3	32.9 fps	eb5-x7214-jun
+nv5	nv5-xp-inbox	desktop	pass	eb5-xinbox
+nv5	nv5-xp-inbox	dxdiag	pass	eb5-xinbox
+nv5	nv5-xp-inbox	3dmark	1122 3D marks	eb5-xinbox
+nv5	nv5-xp-inbox	nfs3	full lap	eb5-xinbox-lap
+nv5	nv5-xp-inbox	quake3	N/A (driver)	eb5-xinbox
+nv5	nv5-xp-inbox-dxjun2010	desktop	pass	eb5-xinbox-jun
+nv5	nv5-xp-inbox-dxjun2010	dxdiag	pass	eb5-xinbox-jun
+nv5	nv5-xp-inbox-dxjun2010	3dmark	1121 3D marks	eb5-xinbox-jun
+nv5	nv5-xp-inbox-dxjun2010	nfs3	full lap	eb5-xinbox-jun-lap
+nv5	nv5-xp-inbox-dxjun2010	quake3	N/A (driver)	eb5-xinbox-jun
+nv10	nv10-win98-4523	desktop	pass	gc-d2-w98-4523
+nv10	nv10-win98-4523	dxdiag	pass	w-gc4523-dx
+nv10	nv10-win98-4523	3dmark	3199 3D marks	w-gc4523-mark
+nv10	nv10-win98-4523	nfs3	full lap	gc-l-w98-4523
+nv10	nv10-win98-4523	quake3	73.6 fps	gc-q-w98-4523
+nv10	nv10-win98-7184	desktop	pass	gc-d2-w98-7184
+nv10	nv10-win98-7184	dxdiag	pass	w-gc7184-dx
+nv10	nv10-win98-7184	3dmark	N/A (driver)	w-gc7184-mark
+nv10	nv10-win98-7184	nfs3	N/A (driver)	gc-l-w98-7184
+nv10	nv10-win98-7184	quake3	75.7 fps	gc-q-w98-7184
+nv10	nv10-win98-det368	desktop	pass	gc-d2-w98-368
+nv10	nv10-win98-det368	dxdiag	pass	w-gc368-dx
+nv10	nv10-win98-det368	3dmark	3483 3D marks	w-gc368-mark
+nv10	nv10-win98-det368	nfs3	full lap	gc-l-w98-368
+nv10	nv10-win98-det368	quake3	67.8 fps	gc-q-w98-368
+nv10	nv10-xp-4523	desktop	pass	gc-s3-4523
+nv10	nv10-xp-4523	dxdiag	pass	gc-x-4523
+nv10	nv10-xp-4523	3dmark	2898 3D marks	gc-x-4523
+nv10	nv10-xp-4523	nfs3	full lap	gc-lx-4523
+nv10	nv10-xp-4523	quake3	70.3 fps	gc-x-4523
+nv10	nv10-xp-4523-dxjun2010	desktop	pass	gc-s3-4523-jun
+nv10	nv10-xp-4523-dxjun2010	dxdiag	pass	gc-x-4523-jun
+nv10	nv10-xp-4523-dxjun2010	3dmark	2898 3D marks	gc-x-4523-jun
+nv10	nv10-xp-4523-dxjun2010	nfs3	full lap	gc-lx-4523-jun
+nv10	nv10-xp-4523-dxjun2010	quake3	70.3 fps	gc-x-4523-jun
+nv10	nv10-xp-650	desktop	pass	gc-s3-650
+nv10	nv10-xp-650	dxdiag	pass	gc-x-650
+nv10	nv10-xp-650	3dmark	3227 3D marks	gc-x-650
+nv10	nv10-xp-650	nfs3	full lap	gc-lx-650
+nv10	nv10-xp-650	quake3	61.6 fps	gc-x-650
+nv10	nv10-xp-650-dxjun2010	desktop	pass	gc-s3-650-jun
+nv10	nv10-xp-650-dxjun2010	dxdiag	pass	gc-x-650-jun
+nv10	nv10-xp-650-dxjun2010	3dmark	3223 3D marks	gc-x-650-jun
+nv10	nv10-xp-650-dxjun2010	nfs3	full lap	gc-lx-650-jun
+nv10	nv10-xp-650-dxjun2010	quake3	61.6 fps	gc-x-650-jun
+nv10	nv10-xp-7189	desktop	pass	gc-s3-7189
+nv10	nv10-xp-7189	dxdiag	pass	gc-x-7189
+nv10	nv10-xp-7189	3dmark	2789 3D marks	gc-x-7189
+nv10	nv10-xp-7189	nfs3	full lap	gc-lx-7189
+nv10	nv10-xp-7189	quake3	71.4 fps	gc-x-7189d3
+nv10	nv10-xp-7189-dxjun2010	desktop	pass	gc-s3-7189-jun
+nv10	nv10-xp-7189-dxjun2010	dxdiag	pass	gc-x-7189-jun
+nv10	nv10-xp-7189-dxjun2010	3dmark	2789 3D marks	gc-x-7189-jun
+nv10	nv10-xp-7189-dxjun2010	nfs3	full lap	gc-lx-7189-jun
+nv10	nv10-xp-7189-dxjun2010	quake3	71.5 fps	gc-x-7189d3-jun
+nv10	nv10-xp-inbox	desktop	pass	gc-s3-inbox
+nv10	nv10-xp-inbox	dxdiag	pass	gc-x-inbox
+nv10	nv10-xp-inbox	3dmark	2854 3D marks	gc-x-inbox
+nv10	nv10-xp-inbox	nfs3	full lap	gc-lx-inbox
+nv10	nv10-xp-inbox	quake3	N/A (driver)	gc-x-inbox
+nv10	nv10-xp-inbox-dxjun2010	desktop	pass	gc-s3-inbox-jun
+nv10	nv10-xp-inbox-dxjun2010	dxdiag	pass	gc-x-inbox-jun
+nv10	nv10-xp-inbox-dxjun2010	3dmark	2855 3D marks	gc-x-inbox-jun
+nv10	nv10-xp-inbox-dxjun2010	nfs3	full lap	gc-lx-inbox-jun
+nv10	nv10-xp-inbox-dxjun2010	quake3	N/A (driver)	gc-x-inbox-jun
+nv15	nv15-win98-4523	desktop	pass	gc-d2-w98-4523
+nv15	nv15-win98-4523	dxdiag	pass	w-gc4523-dx
+nv15	nv15-win98-4523	3dmark	3196 3D marks	w-gc4523-mark
+nv15	nv15-win98-4523	nfs3	full lap	gc-l-w98-4523
+nv15	nv15-win98-4523	quake3	73.4 fps	gc-q-w98-4523
+nv15	nv15-win98-7184	desktop	pass	gc-d2-w98-7184
+nv15	nv15-win98-7184	dxdiag	pass	w-gc7184-dx
+nv15	nv15-win98-7184	3dmark	N/A (driver)	w-gc7184-mark
+nv15	nv15-win98-7184	nfs3	N/A (driver)	gc-l-w98-7184
+nv15	nv15-win98-7184	quake3	75.6 fps	gc-q-w98-7184
+nv15	nv15-win98-det532	desktop	pass	gc-d2-w98-532
+nv15	nv15-win98-det532	dxdiag	pass	w-gc532-dx
+nv15	nv15-win98-det532	3dmark	3542 3D marks	w-gc532-mark
+nv15	nv15-win98-det532	nfs3	full lap	gc-l-w98-532
+nv15	nv15-win98-det532	quake3	73.8 fps	gc-q-w98-532
+nv15	nv15-xp-4523	desktop	pass	gc-s3-4523
+nv15	nv15-xp-4523	dxdiag	pass	gc-x-4523
+nv15	nv15-xp-4523	3dmark	2892 3D marks	gc-x-4523
+nv15	nv15-xp-4523	nfs3	full lap	gc-lx-4523
+nv15	nv15-xp-4523	quake3	70.7 fps	gc-x-4523
+nv15	nv15-xp-4523-dxjun2010	desktop	pass	gc-s3-4523-jun
+nv15	nv15-xp-4523-dxjun2010	dxdiag	pass	gc-x-4523-jun
+nv15	nv15-xp-4523-dxjun2010	3dmark	2888 3D marks	gc-x-4523-jun
+nv15	nv15-xp-4523-dxjun2010	nfs3	full lap	gc-lx-4523-jun
+nv15	nv15-xp-4523-dxjun2010	quake3	70.7 fps	gc-x-4523-jun
+nv15	nv15-xp-650	desktop	pass	gc-s3-650
+nv15	nv15-xp-650	dxdiag	pass	gc-x-650
+nv15	nv15-xp-650	3dmark	3226 3D marks	gc-x-650
+nv15	nv15-xp-650	nfs3	full lap	gc-lx-650
+nv15	nv15-xp-650	quake3	61.8 fps; desktop froze after quitting, 1 of 2 sessions (open)	gc-x-650
+nv15	nv15-xp-650-dxjun2010	desktop	pass	gc-s3-650-jun
+nv15	nv15-xp-650-dxjun2010	dxdiag	pass	gc-x-650-jun
+nv15	nv15-xp-650-dxjun2010	3dmark	3222 3D marks	gc-x-650-jun
+nv15	nv15-xp-650-dxjun2010	nfs3	full lap	gc-lx-650-jun
+nv15	nv15-xp-650-dxjun2010	quake3	61.8 fps	gc-x-650-jun
+nv15	nv15-xp-7189	desktop	pass	gc-s3-7189
+nv15	nv15-xp-7189	dxdiag	pass	gc-x-7189
+nv15	nv15-xp-7189	3dmark	2781 3D marks	gc-x-7189
+nv15	nv15-xp-7189	nfs3	full lap	gc-lx-7189
+nv15	nv15-xp-7189	quake3	71.6 fps	gc-x-7189d3
+nv15	nv15-xp-7189-dxjun2010	desktop	pass	gc-s3-7189-jun
+nv15	nv15-xp-7189-dxjun2010	dxdiag	pass	gc-x-7189-jun
+nv15	nv15-xp-7189-dxjun2010	3dmark	2781 3D marks	gc-x-7189-jun
+nv15	nv15-xp-7189-dxjun2010	nfs3	full lap	gc-lx-7189-jun
+nv15	nv15-xp-7189-dxjun2010	quake3	71.5 fps	gc-x-7189d3-jun
+nv15	nv15-xp-inbox	desktop	pass	gc-s3-inbox
+nv15	nv15-xp-inbox	dxdiag	pass	gc-x-inbox
+nv15	nv15-xp-inbox	3dmark	2851 3D marks	gc-x-inbox
+nv15	nv15-xp-inbox	nfs3	full lap	gc-lx-inbox
+nv15	nv15-xp-inbox	quake3	N/A (driver)	gc-x-inbox
+nv15	nv15-xp-inbox-dxjun2010	desktop	pass	gc-s3-inbox-jun
+nv15	nv15-xp-inbox-dxjun2010	dxdiag	pass	gc-x-inbox-jun
+nv15	nv15-xp-inbox-dxjun2010	3dmark	2853 3D marks	gc-x-inbox-jun
+nv15	nv15-xp-inbox-dxjun2010	nfs3	full lap	gc-lx-inbox-jun
+nv15	nv15-xp-inbox-dxjun2010	quake3	N/A (driver)	gc-x-inbox-jun
+nv3-pci	linux-squeeze-open/open-nv3	linux	pass	eb3-lxp-open
+nv3-pci	linux-squeeze-open/open-nv3-lowdepth	linux	pass	eb3-lxp-low
+nv3-pci	linux-woody-utahglx/g-woody	linux	q3 6.8 fps	eb3-lxp-wq3
+nv3-pci	linux-woody-utahglx/woody-fb	linux	pass	eb3-lxp-wfb
+nv3-pci	linux-woody-utahglx/woody-gltrace	linux	glxgears 340 fps	eb3-lxp-wgl
+nv3-pci	linux-woody-utahglx/woody-x	linux	glxgears 360 fps	eb3-lxp-wx
+nv3-ct6730	linux-squeeze-open/open-nv3	linux	pass	eb3-lxc-open
+nv3-ct6730	linux-squeeze-open/open-nv3-lowdepth	linux	pass	eb3-lxc-low
+nv3-ct6730	linux-woody-utahglx/g-woody	linux	q3 16.2 fps	eb3-lxc-wq3
+nv3-ct6730	linux-woody-utahglx/woody-fb	linux	pass	eb3-lxc-wfb
+nv3-ct6730	linux-woody-utahglx/woody-gltrace	linux	glxgears 320 fps	eb3-lxc-wgl
+nv3-ct6730	linux-woody-utahglx/woody-x	linux	glxgears 340 fps	eb3-lxc-wx
+nv4	linux-lenny-nv71/g-lenny	linux	q3 45.7 fps	eb4-lx-leq3
+nv4	linux-lenny-nv71/g-lenny-et	linux	et 23.2 fps	eb4-lx-leet
+nv4	linux-lenny-nv71/nv5-xv-lenny	linux	Xv YUY2 56.5 fps, Xv YV12 44.9 fps	eb4-lx-xvle
+nv4	linux-lenny-nv71/nvidia-lenny	linux	pass	eb4-lx-le
+nv4	linux-squeeze-open/nouveau	linux	N/A (driver)	eb4-lx-sqnv
+nv4	linux-squeeze-open/nv4-nv	linux	pass	eb4-lx-nv
+nv4	linux-squeeze-open/nv4-vesa	linux	pass	eb4-lx-vesa
+nv4	linux-squeeze-open/nv5-xv-squeeze	linux	Xv YUY2 55.1 fps, Xv YV12 44.3 fps	eb4-lx-xvsq
+nv4	linux-squeeze-open/nvidiafb	linux	pass	eb4-lx-nvfb
+nv4	linux-squeeze-open/open-nv4	linux	pass	eb4-lx-open
+nv4	linux-wheezy-nouveau/g-wheezy	linux	q3 28.3 fps	eb4-lx-whq3
+nv4	linux-wheezy-nouveau/g-wheezy-et	linux	et 14.3 fps	eb4-lx-whet
+nv4	linux-wheezy-nouveau/nv5-xv-wheezy	linux	Xv YUY2 54.5 fps, Xv YV12 42.9 fps	eb4-lx-xvwh
+nv4	linux-wheezy-nouveau/wheezy-nouveau	linux	pass	eb4-lx-wh
+nv4	linux-woody-utahglx/g-woody	linux	q3 22.2 fps	eb4-lx-wq3
+nv4	linux-woody-utahglx/woody-fb	linux	pass	eb4-lx-wfb
+nv4	linux-woody-utahglx/woody-gltrace	linux	glxgears 740 fps	eb4-lx-wgl
+nv4	linux-woody-utahglx/woody-x	linux	glxgears 760 / 60 fps	eb4-lx-wx
+nv5	linux-lenny-nv71/g-lenny	linux	q3 46.1 fps	eb5-lx-leq3
+nv5	linux-lenny-nv71/g-lenny-et	linux	et 23.3 fps	eb5-lx-leet
+nv5	linux-lenny-nv71/nv5-xv-lenny	linux	Xv YUY2 56.9 fps, Xv YV12 45.3 fps	eb5-lx-xvle
+nv5	linux-lenny-nv71/nvidia-lenny	linux	pass	eb5-lx-le
+nv5	linux-squeeze-open/nouveau	linux	pass	eb5-lx-sqnv
+nv5	linux-squeeze-open/nv5-xv-squeeze	linux	Xv YUY2 54.7 fps, Xv YV12 44.0 fps	eb5-lx-xvsq
+nv5	linux-squeeze-open/nvidiafb	linux	pass	eb5-lx-nvfb
+nv5	linux-squeeze-open/open-nv5	linux	pass	eb5-lx-open
+nv5	linux-wheezy-nouveau/g-wheezy	linux	q3 28.3 fps	eb5-lx-whq3
+nv5	linux-wheezy-nouveau/g-wheezy-et	linux	et 14.4 fps	eb5-lx-whet
+nv5	linux-wheezy-nouveau/nv5-xv-wheezy	linux	Xv YUY2 54.4 fps, Xv YV12 42.9 fps	eb5-lx-xvwh
+nv5	linux-wheezy-nouveau/wheezy-nouveau	linux	pass	eb5-lx-wh
+nv5	linux-woody-utahglx/g-woody	linux	q3 22.2 fps	eb5-lx-wq3
+nv5	linux-woody-utahglx/woody-fb	linux	pass	eb5-lx-wfb
+nv5	linux-woody-utahglx/woody-gltrace	linux	glxgears 740 fps	eb5-lx-wgl
+nv5	linux-woody-utahglx/woody-x	linux	glxgears 760 / 60 fps	eb5-lx-wx
+nv10	linux-lenny-nv71/g-lenny	linux	q3 103.7 fps	n10-gc-le-q3
+nv10	linux-lenny-nv71/g-lenny-et	linux	et 86.3 fps	n10-gc-le-et
+nv10	linux-lenny-nv71/nv5-xv-lenny	linux	Xv YUY2 56.3 fps, Xv YV12 44.8 fps	n10-gc-xv-lenny
+nv10	linux-lenny-nv71/nvidia-lenny	linux	pass	n10-gc-le-tr
+nv10	linux-squeeze-open/n10-nouveau-oops	linux	pass	n10-gc-sq-nouveau
+nv10	linux-squeeze-open/n10-xv-squeeze-nouveau	linux	Xv YUY2 54.0 fps, Xv YV12 41.1 fps	n10-gc-xv-sqn
+nv10	linux-squeeze-open/nv5-xv-squeeze	linux	Xv YUY2 54.6 fps, Xv YV12 44.0 fps	n10-gc-xv-squeeze
+nv10	linux-squeeze-open/nvidiafb	linux	pass	n10-gc-nvidiafb
+nv10	linux-squeeze-open/open-nv5	linux	pass	n10-gc-sq-open
+nv10	linux-wheezy-nouveau/n10-g-wheezy-d24	linux	q3 52.8 fps	n10-gc-wh-q3
+nv10	linux-wheezy-nouveau/n10-g-wheezy-et-d24	linux	et 31.9 fps	n10-gc-wh-et
+nv10	linux-wheezy-nouveau/nv5-xv-wheezy	linux	Xv YUY2 54.5 fps, Xv YV12 42.9 fps	n10-gc-xv-wheezy
+nv10	linux-wheezy-nouveau/wheezy-nouveau	linux	pass	n10-gc-wh-tr
+nv10	linux-woody-utahglx/g-woody	linux	q3 22.3 fps	n10-gc-woody-q3
+nv10	linux-woody-utahglx/g-woody-et	linux	N/A (driver)	n10-gc-woody-et
+nv10	linux-woody-utahglx/woody-fb	linux	pass	n10-gc-woody-fb
+nv10	linux-woody-utahglx/woody-x	linux	glxgears 740 / 60 fps	n10-gc-woody-x
+nv15	linux-lenny-nv71/g-lenny	linux	q3 103.7 fps	n15-gc-le-q3
+nv15	linux-lenny-nv71/g-lenny-et	linux	et 85.3 fps	n15-gc-le-et
+nv15	linux-lenny-nv71/nv5-xv-lenny	linux	Xv YUY2 56.3 fps, Xv YV12 44.8 fps	n15-gc-xv-lenny
+nv15	linux-lenny-nv71/nvidia-lenny	linux	pass	n15-gc-le-tr
+nv15	linux-squeeze-open/n10-nouveau-oops	linux	pass	n15-gc-sq-nouveau
+nv15	linux-squeeze-open/n10-xv-squeeze-nouveau	linux	Xv YUY2 54.0 fps, Xv YV12 41.1 fps	n15-gc-xv-sqn
+nv15	linux-squeeze-open/nv5-xv-squeeze	linux	Xv YUY2 54.9 fps, Xv YV12 43.9 fps	n15-gc-xv-squeeze
+nv15	linux-squeeze-open/nvidiafb	linux	pass	n15-gc-nvidiafb
+nv15	linux-squeeze-open/open-nv5	linux	pass	n15-gc-sq-open
+nv15	linux-wheezy-nouveau/n10-g-wheezy-d24	linux	q3 52.9 fps	n15-gc-wh-q3
+nv15	linux-wheezy-nouveau/n10-g-wheezy-et-d24	linux	et 31.9 fps	n15-gc-wh-et
+nv15	linux-wheezy-nouveau/nv5-xv-wheezy	linux	Xv YUY2 54.4 fps, Xv YV12 42.9 fps	n15-gc-xv-wheezy
+nv15	linux-wheezy-nouveau/wheezy-nouveau	linux	pass	n15-gc-wh-tr
+nv15	linux-woody-utahglx/g-woody	linux	N/A (driver)	n15-gc-woody-q3
+nv15	linux-woody-utahglx/woody-fb	linux	pass	n15-gc-woody-fb
+nv15	linux-woody-utahglx/woody-x	linux	glxgears 60 / 60 fps	n15-gc-woody-x
