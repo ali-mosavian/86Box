@@ -175,17 +175,25 @@ register from this block; the field layouts come from the Multimedia
 Registers supplement and from what xf86-video-r128 writes for Xv, and
 the subpicture registers, which no public document lays out, are modeled
 from what ATI's Windows driver writes. The compositor is a model of the
-result, not of the chip's datapath: it takes the nearest source pixel
-and line, where the chip filters with two- and four-tap filters. The
-filter coefficients, the programmable color conversion matrix and tiled
-source surfaces are not modeled. The deinterlace pattern picks the field
-shown: its pointer steps once per submitted field, weave shows Next or
-Curr as a frame, and bob shows a field, moved down half a line by the
-SHIFT bits; weaving two field buffers line by line is not documented and
-not modeled. The scaler makes one output per ECP clock, held for 2^ECP_DIV screen pixels
-(RRG: VCLK_ECP_CNTL); the subpicture still steps once per screen pixel.
-Each line composes through gfx3d (gfx3d_compose_overlay): the chip's DDAs
-become steps held at the X_START_END ends, OV0_COLOUR_CNTL the gains, the
+result, not of the chip's datapath. It runs the chip's filters: four-tap
+horizontally, four-tap or a two-tap blend vertically by OV0_STEP_BY,
+eight phases from OV0_FOUR_TAP_COEF_0 to 4 or the hard-coded set
+OV0_FILTER_CNTL picks, the vertical filter first. Packed 4:2:2 chroma
+takes the chroma kernels on the luma lines, at half the luma position
+and with the luma decimation; planar chroma has its own steps and
+STEP_BY code. The rounding and the hard-coded coefficients are not
+documented; the model rounds to nearest and takes ATI's own upscaling
+set. The pick-nearest bits of OV0_SCALE_CNTL fix a direction's phase at
+0. The programmable color conversion matrix and tiled source surfaces
+are not modeled. The deinterlace pattern picks the field shown: its
+pointer steps once per submitted field, weave shows Next or Curr as a
+frame, and bob shows a field, moved down half a line by the SHIFT bits;
+weaving two field buffers line by line is not documented and not
+modeled. The scaler makes one output per ECP clock, held for
+2^ECP_DIV screen pixels (RRG: VCLK_ECP_CNTL), and the subpicture steps
+with it. Each line composes through gfx3d (gfx3d_compose_overlay): the
+chip's DDAs become steps held at the X_START_END ends, the filters
+gfx3d's four-tap kernels, OV0_COLOUR_CNTL the gains, the
 key functions and OV0_CMP_MIX a truth table, and the subpicture registers
 gfx3d's subpicture. 15 and 16 bpp sources widen by OV0_SCALE_CNTL's
 PIX_EXPAND, the Mach64 family's SCALE_PIX_EXPAND (Mach64 RRG-G02700 5-8):
@@ -661,9 +669,9 @@ Known limits:
   fetch happens at the write-pointer write.
 - The CCE microcode RAM is not modeled; packets run as C code.
 - Setup driven by CPU writes of the 3D vertex registers is not modeled.
-- The overlay takes the nearest source sample; its filters, color matrix
-  and tiled sources are not modeled, and the subpicture steps once per
-  screen pixel, not per ECP clock.
+- The overlay's color matrix and tiled sources are not modeled, and its
+  filters' rounding and hard-coded coefficients are modeled, not
+  documented.
 - The video input port is not emulated, and extended overscan in VGA
   modes and memory checkerboarding are not modeled.
 - The 16-bit pseudocolor texture type samples as opaque white.
