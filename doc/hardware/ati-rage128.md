@@ -121,7 +121,8 @@ tiled, whose 64-byte tile rows hold no whole number of pixels, still uses
 the core's renderer. The 64x64 hardware cursor uses the image format the Software Development
 Guide gives, gfx3d's AND_XOR, and is composed through gfx3d by the block it shares with the Mach64
 (vid_ati_cursor.c), each pixel over two columns in the doubled
-320-pixel modes. A page flip through the
+320-pixel modes. Those modes are drawn 320 wide when the emulator's pixel
+and line doubling is disabled. A page flip through the
 CRTC offset register is latched at the flip point, with the offset lock
 honored. The monitor DDC channel is bit-banged through the monitor id
 GPIO register, so the driver reads the monitor's mode list from its EDID.
