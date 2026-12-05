@@ -445,11 +445,8 @@ overlay_taps(const gfx3d_step_t *s, int origin, uint32_t k, unsigned int spacing
     overlay_taps_t taps;
 
     taps.phase = gfx3d_step_weight(s, k) >> 5;
-    for (int t = 0; t < 4; t++) {
-        const int64_t texel = origin + (n + t) * ((int64_t) 1 << spacing);
-
-        taps.t[t] = (texel < 0) ? 0 : ((texel > s->limit) ? s->limit : (int) texel);
-    }
+    for (int t = 0; t < 4; t++)
+        taps.t[t] = gfx3d_step_hold(s, origin + (n + t) * ((int64_t) 1 << spacing));
     return taps;
 }
 
