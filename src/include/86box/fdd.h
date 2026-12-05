@@ -21,6 +21,8 @@
 #ifndef EMU_FDD_H
 #define EMU_FDD_H
 
+#include <86box/timer.h>
+
 #define FDD_NUM              8
 #define FLOPPY_IMAGE_HISTORY 10
 #define SEEK_RECALIBRATE     (-999)
@@ -44,14 +46,15 @@ extern void fdd_forced_seek(void *priv, int track_diff);
 extern void fdd_seek(void *priv, int track_diff);
 extern int  fdd_track0(void *priv);
 extern int  fdd_index(void *priv);
-extern int  fdd_get_type_max_track(int type);
 extern int  fdd_getrpm(void *priv);
+extern int  fdd_supports_360_rpm(void *priv);
+extern int  fdd_get_type_max_track(int type);
 extern void fdd_set_densel(int bus, int densel);
 extern int  fdd_can_read_medium(void *priv);
 extern int  fdd_doublestep_40(void *priv);
 extern int  fdd_is_pcjx_360(void *priv);
+extern int  fdd_type_is_525(int type);
 extern int  fdd_is_525(void *priv);
-extern int  fdd_supports_360_rpm(void *priv);
 extern int  fdd_is_dd(void *priv);
 extern int  fdd_is_hd(void *priv);
 extern int  fdd_is_ed(void *priv);
@@ -148,10 +151,12 @@ typedef struct fdd_ctrl_t {
     uint8_t     (*get_swwp)(void *priv);
     /* Chip configuration the mechanical paths branch on. */
     int         (*is_pcjx)(void *priv);
+    int         (*is_pc98)(void *priv);
     int         (*is_ibm5140)(void *priv);
     int         (*is_interface_gated)(void *priv);
     void        (*seek_complete_interrupt)(void *priv, int drive);
     void        (*diskchange_interrupt)(void *priv, int drive);
+    void        (*media_removed)(void *priv, int drive);
 
     /* ---- Flux side ------------------------------------------------ */
     int         (*get_bit_rate)(void *priv);
@@ -281,6 +286,9 @@ typedef struct fdd_drive_t {
 
     pc_timer_t         poll_time;
     pc_timer_t         seek_timer;
+    pc_timer_t         ready_timer;
+    int                ready_spinup;
+    int                notfound;
 
     int                type;
     int                track;
@@ -289,7 +297,7 @@ typedef struct fdd_drive_t {
     int                turbo;
     int                check_bpb;
     int                seek_in_progress;
-    int                driveloader;
+    void             (*image_close)(void *priv);
     int                folder_image;
     int                audio_profile;
     /*
@@ -372,6 +380,7 @@ extern void fdd_boot_status_reset(void);
 extern int fdd_is_post_complete(void);
 
 extern int      motorspin;
+extern int      fdd_is_ready(void *priv);
 
 extern int swwp;
 extern int disable_write;

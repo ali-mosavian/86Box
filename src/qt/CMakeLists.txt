@@ -168,6 +168,9 @@ add_library(ui STATIC
     qt_preferencesemulator.cpp
     qt_preferencesemulator.hpp
     qt_preferencesemulator.ui
+    qt_preferencessound.cpp
+    qt_preferencessound.hpp
+    qt_preferencessound.ui
     qt_preferencesinput.cpp
     qt_preferencesinput.hpp
     qt_preferencesinput.ui
@@ -196,6 +199,9 @@ add_library(ui STATIC
     qt_settingsnetwork.cpp
     qt_settingsnetwork.hpp
     qt_settingsnetwork.ui
+
+    qt_slirpforwardingdialog.cpp
+    qt_slirpforwardingdialog.hpp
     qt_settingsports.cpp
     qt_settingsports.hpp
     qt_settingsports.ui
@@ -260,6 +266,12 @@ add_library(ui STATIC
     qt_soundgain.cpp
     qt_soundgain.ui
 
+    qt_fmradiodialog.hpp
+    qt_fmradiodialog.cpp
+
+    qt_tvstationsdialog.hpp
+    qt_tvstationsdialog.cpp
+
     qt_midilcd.hpp
     qt_midilcd.cpp
 
@@ -267,6 +279,8 @@ add_library(ui STATIC
     qt_styleoverride.hpp
     qt_util.hpp
     qt_util.cpp
+    qt_video_input.hpp
+    qt_video_input.cpp
 
     qt_unixmanagerfilter.cpp
     qt_unixmanagerfilter.hpp
@@ -274,9 +288,17 @@ add_library(ui STATIC
     qt_vulkanwindowrenderer.hpp
     qt_vulkanwindowrenderer.cpp
 
+    qt_pcidevicelist.hpp
+    qt_pcidevicelist.cpp
+    qt_pcidevicelist.ui
+
     qt_mcadevicelist.hpp
     qt_mcadevicelist.cpp
     qt_mcadevicelist.ui
+
+    qt_eisadevicelist.hpp
+    qt_eisadevicelist.cpp
+    qt_eisadevicelist.ui
 
     qt_memoryviewer.hpp
     qt_memoryviewer.cpp
@@ -351,6 +373,10 @@ set(OSD_DIR ${CMAKE_SOURCE_DIR}/src/osd)
 find_path(Vulkan_INCLUDE_DIRS NAMES vulkan/vulkan.h)
 if(NOT Vulkan_INCLUDE_DIRS)
     message(FATAL_ERROR "Vulkan headers (vulkan/vulkan.h) not found")
+endif()
+
+if(RDV2X_DEBUG_MENU AND RDV2X_FOUNDATION AND RDV2X_REGISTER_RESEARCH_CARDS)
+    target_compile_definitions(ui PRIVATE RDV2X_DEBUG_MENU)
 endif()
 
 add_library(osd_backend OBJECT ${OSD_DIR}/imgui/imgui_impl_opengl3.cpp ${OSD_DIR}/imgui/imgui_impl_vulkan.cpp)
@@ -545,7 +571,16 @@ if(WIN32)
         else()
             set(QT_WINDOWS_STYLE_PLUGIN Qt${QT_MAJOR}::QWindowsVistaStylePlugin)
         endif()
-        qt_import_plugins(plat INCLUDE Qt${QT_MAJOR}::QWindowsIntegrationPlugin Qt${QT_MAJOR}::QICOPlugin ${QT_WINDOWS_STYLE_PLUGIN})
+        set(QT_IMAGE_PLUGINS Qt${QT_MAJOR}::QICOPlugin)
+        if(TARGET Qt${QT_MAJOR}::QGifPlugin)
+            list(APPEND QT_IMAGE_PLUGINS Qt${QT_MAJOR}::QGifPlugin)
+            target_compile_definitions(ui PRIVATE HAVE_QT_GIF_PLUGIN)
+        endif()
+        if(TARGET Qt${QT_MAJOR}::QJpegPlugin)
+            list(APPEND QT_IMAGE_PLUGINS Qt${QT_MAJOR}::QJpegPlugin)
+            target_compile_definitions(ui PRIVATE HAVE_QT_JPEG_PLUGIN)
+        endif()
+        qt_import_plugins(plat INCLUDE Qt${QT_MAJOR}::QWindowsIntegrationPlugin ${QT_IMAGE_PLUGINS} ${QT_WINDOWS_STYLE_PLUGIN})
         if(AUTOMATION)
             # Headless automation selects QT_QPA_PLATFORM=offscreen. Static
             # Windows builds must import it explicitly, like the native QPA.

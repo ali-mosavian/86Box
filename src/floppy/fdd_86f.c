@@ -813,6 +813,20 @@ d86f_get_encoding(void *priv)
     return (d86f_track_flags(drv) & 0x18) >> 3;
 }
 
+static int
+d86f_use_turbo(fdd_drive_t *drv, const d86f_t *dev)
+{
+    if (!fdd_get_turbo(drv) || (dev->version != 0x0063) ||
+        (dev->state == STATE_SECTOR_NOT_FOUND))
+        return 0;
+
+    /* PC-98 loaders such as MEG-DOS use consecutive READ ID commands to
+       observe the sector IDs passing the head. Use the track decoder and
+       its bit timing instead of returning the last cached sector ID. */
+    return ((dev->state != STATE_0A_FIND_ID) && (dev->state != STATE_0A_READ_ID)) ||
+           !drv->ctrl->is_pc98(drv->ctrl_priv);
+}
+
 uint64_t
 d86f_byteperiod(void *priv)
 {
@@ -821,8 +835,7 @@ d86f_byteperiod(void *priv)
 
     uint64_t     ret = 32ULL * TIMER_USEC;
 
-    if (!fdd_get_turbo(drv) || (dev->version != 0x0063) ||
-        (dev->state == STATE_SECTOR_NOT_FOUND)) {
+    if (!d86f_use_turbo(drv, dev)) {
         const double dusec = (double) TIMER_USEC;
         double       p     = 2.0;
 
@@ -1350,17 +1363,19 @@ d86f_find_address_mark_fm(void *priv, const int side, find_t *find,
         find->sync_marks = find->bits_obtained = find->bytes_obtained = 0;
         find->sync_pos                                                = 0xffffffff;
         if (ignore_other_am & 1) {
+            const int scan       = (dev->state == STATE_11_FIND_DATA);
+            const int read_track = (dev->state == STATE_02_FIND_DATA);
             /* Skip mode, let's go back to finding ID. */
             drv->ctrl->set_wrong_am(drv->ctrl_priv);
             dev->data_find.sync_marks = dev->data_find.bits_obtained  =
                                         dev->data_find.bytes_obtained = 0;
             dev->error_condition                                      = 0;
             dev->state                                                = STATE_IDLE;
-            if (dev->state == STATE_02_READ_DATA)
+            if (read_track)
                 drv->ctrl->track_finishread(drv->ctrl_priv, dev->error_condition);
-            else if (dev->state == STATE_11_SCAN_DATA)
+            else if (scan)
                 drv->ctrl->sector_finishcompare(drv->ctrl_priv, (dev->satisfying_bytes ==
-                                         ((128 << ((uint32_t) dev->last_sector.id.n)) - 1)) ? 1 : 0);
+                                         (128 << ((uint32_t) dev->last_sector.id.n))) ? 1 : 0);
             else
                 drv->ctrl->sector_finishread(drv->ctrl_priv);
         } else {
@@ -1451,17 +1466,19 @@ d86f_find_address_mark_mfm(void *priv, const int side, find_t *find,
             find->sync_marks = find->bits_obtained = find->bytes_obtained = 0;
             find->sync_pos                                                = 0xffffffff;
             if (ignore_other_am & 1) {
+                const int scan       = (dev->state == STATE_11_FIND_DATA);
+                const int read_track = (dev->state == STATE_02_FIND_DATA);
                 /* Skip mode, let's go back to finding ID. */
                 drv->ctrl->set_wrong_am(drv->ctrl_priv);
                 dev->data_find.sync_marks = dev->data_find.bits_obtained  =
                                             dev->data_find.bytes_obtained = 0;
-                dev->error_condition                                                                     = 0;
-                dev->state                                                                               = STATE_IDLE;
-                if (dev->state == STATE_02_READ_DATA)
+                dev->error_condition                                      = 0;
+                dev->state                                                = STATE_IDLE;
+                if (read_track)
                     drv->ctrl->track_finishread(drv->ctrl_priv, dev->error_condition);
-                else if (dev->state == STATE_11_SCAN_DATA)
+                else if (scan)
                     drv->ctrl->sector_finishcompare(drv->ctrl_priv, (dev->satisfying_bytes ==
-                                             ((128 << ((uint32_t) dev->last_sector.id.n)) - 1)) ? 1 : 0);
+                                             (128 << ((uint32_t) dev->last_sector.id.n))) ? 1 : 0);
                 else
                     drv->ctrl->sector_finishread(drv->ctrl_priv);
             } else {
@@ -1744,18 +1761,20 @@ d86f_read_sector_data(void *priv, const int side)
                     drv->ctrl->track_finishread(drv->ctrl_priv, dev->error_condition);
                 } else {
                     /* CRC is valid. */
+                    const int scan       = (dev->state == STATE_11_SCAN_DATA);
+                    const int read_track = (dev->state == STATE_02_READ_DATA);
                     d86f_log("86F: Data CRC OK: %04X == %04X (%08X)\n",
                              dev->track_crc.word, dev->calc_crc.word,
                              dev->last_sector.dword);
                     dev->data_find.sync_marks = dev->data_find.bits_obtained  =
                                                 dev->data_find.bytes_obtained = 0;
-                    dev->error_condition                                                                     = 0;
-                    dev->state                                                                               = STATE_IDLE;
-                    if (dev->state == STATE_02_READ_DATA)
+                    dev->error_condition                                      = 0;
+                    dev->state                                                = STATE_IDLE;
+                    if (read_track)
                         drv->ctrl->track_finishread(drv->ctrl_priv, dev->error_condition);
-                    else if (dev->state == STATE_11_SCAN_DATA)
+                    else if (scan)
                         drv->ctrl->sector_finishcompare(drv->ctrl_priv, (dev->satisfying_bytes ==
-                                                 ((128 << ((uint32_t) dev->last_sector.id.n)) - 1)) ? 1 : 0);
+                                                 (128 << ((uint32_t) dev->last_sector.id.n))) ? 1 : 0);
                     else
                         drv->ctrl->sector_finishread(drv->ctrl_priv);
                 }
@@ -2385,12 +2404,14 @@ d86f_turbo_read(void *priv, const int side)
 #ifdef ENABLE_D86F_LOG
             d86f_log("86F: Data CRC OK in turbo mode\n");
 #endif
+            const int scan = (dev->state == STATE_11_SCAN_DATA);
+
             dev->error_condition = 0;
             dev->state           = STATE_IDLE;
-            if (dev->state == STATE_11_SCAN_DATA)
+            if (scan)
                 drv->ctrl->sector_finishcompare(drv->ctrl_priv,
                                          (dev->satisfying_bytes ==
-                                          ((128 << ((uint32_t) dev->last_sector.id.n)) - 1)) ? 1 : 0);
+                                          (128 << ((uint32_t) dev->last_sector.id.n))) ? 1 : 0);
             else
                 drv->ctrl->sector_finishread(drv->ctrl_priv);
         }
@@ -2404,7 +2425,7 @@ d86f_turbo_write(void *priv, const int side)
     d86f_t *     dev = (d86f_t *) drv->d86f_priv;
     uint8_t      dat = 0;
 
-    dat = d86f_get_data(drv, 1);
+    dat = d86f_get_data(drv, 0);
     drv->d86f_handler.write_data(drv, side, dev->turbo_pos, dat);
 
     dev->turbo_pos++;
@@ -2687,8 +2708,7 @@ d86f_poll(void *priv)
        Do normal poll if DENSEL is wrong, because Windows 95 is very strict about
        timings there.
      */
-    if (fdd_get_turbo(drv) && (dev->version == 0x0063) &&
-        (dev->state != STATE_SECTOR_NOT_FOUND)) {
+    if (d86f_use_turbo(drv, dev)) {
         d86f_turbo_poll(drv, side);
         return;
     }
@@ -3808,11 +3828,8 @@ d86f_load(void *priv, char *fn)
     dev->fp = plat_fopen(fn, "rb+");
     if (!dev->fp) {
         dev->fp = plat_fopen(fn, "rb");
-        if (!dev->fp) {
-            memset(drv->image_path, 0, sizeof(drv->image_path));
-            free(dev);
-            return;
-        }
+        if (!dev->fp)
+            goto fail;
         drv->writeprot = 1;
     }
 
@@ -3827,20 +3844,13 @@ d86f_load(void *priv, char *fn)
 
     if (len < 16) {
         /* File is WAY too small, abort. */
-        fclose(dev->fp);
-        dev->fp = NULL;
-        memset(drv->image_path, 0, sizeof(drv->image_path));
-        free(dev);
-        return;
+        goto fail;
     }
 
     if ((magic != 0x46423638) && (magic != 0x66623638)) {
         /* File is not of the valid format, abort. */
         d86f_log("86F: Unrecognized magic bytes: %08X\n", magic);
-        fclose(dev->fp);
-        memset(drv->image_path, 0, sizeof(drv->image_path));
-        free(dev);
-        return;
+        goto fail;
     }
 
     if (fread(&(dev->version), 1, 2, dev->fp) != 2)
@@ -3860,17 +3870,17 @@ d86f_load(void *priv, char *fn)
                      dev->version >> 8, dev->version & 0xff);
         }
 #endif
-        fclose(dev->fp);
-        dev->fp = NULL;
-        memset(drv->image_path, 0, sizeof(drv->image_path));
-        free(dev);
-        return;
+        goto fail;
     } else {
         d86f_log("86F: Recognized file version: %i.%02i\n",
                  dev->version >> 8, dev->version & 0xff);
     }
 
     (void) !fread(&(dev->disk_flags), 2, 1, dev->fp);
+
+    /* Size/surface helpers must read this native image's flags, rather
+     * than the empty proxy handlers installed by unregister(). */
+    d86f_register_86f(drv);
 
     if (d86f_has_surface_desc(drv)) {
         for (uint8_t i = 0; i < 2; i++)
@@ -3886,31 +3896,19 @@ d86f_load(void *priv, char *fn)
 
     if (len < 51052) {
         /* File too small, abort. */
-        fclose(dev->fp);
-        dev->fp = NULL;
-        memset(drv->image_path, 0, sizeof(drv->image_path));
-        free(dev);
-        return;
+        goto fail;
     }
 
     if (dev->disk_flags & 0x100) {
         /* Zoned disk. */
         d86f_log("86F: Disk is zoned (Apple or Sony)\n");
-        fclose(dev->fp);
-        dev->fp = NULL;
-        memset(drv->image_path, 0, sizeof(drv->image_path));
-        free(dev);
-        return;
+        goto fail;
     }
 
     if (dev->disk_flags & 0x600) {
         /* Zone type is not 0 but the disk is fixed-RPM. */
         d86f_log("86F: Disk is fixed-RPM but zone type is not 0\n");
-        fclose(dev->fp);
-        dev->fp = NULL;
-        memset(drv->image_path, 0, sizeof(drv->image_path));
-        free(dev);
-        return;
+        goto fail;
     }
 
     if (!drv->writeprot)
@@ -3921,6 +3919,8 @@ d86f_load(void *priv, char *fn)
         dev->fp = NULL;
 
         dev->fp = plat_fopen(fn, "rb");
+        if (!dev->fp)
+            goto fail;
     }
 
     /* OK, set the drive data, other code needs it. */
@@ -3933,23 +3933,13 @@ d86f_load(void *priv, char *fn)
     if (!(dev->track_offset[0])) {
         /* File has no track 0 side 0, abort. */
         d86f_log("86F: No Track 0 side 0\n");
-        fclose(dev->fp);
-        dev->fp = NULL;
-        memset(drv->image_path, 0, sizeof(drv->image_path));
-        free(dev);
-        drv->d86f_priv = NULL;
-        return;
+        goto fail;
     }
 
     if ((d86f_get_sides(drv) == 2) && !(dev->track_offset[1])) {
         /* File is 2-sided but has no track 0 side 1, abort. */
         d86f_log("86F: No Track 0 side 1\n");
-        fclose(dev->fp);
-        dev->fp = NULL;
-        memset(drv->image_path, 0, sizeof(drv->image_path));
-        free(dev);
-        drv->d86f_priv = NULL;
-        return;
+        goto fail;
     }
 
     /* Load track 0 flags as default. */
@@ -4024,7 +4014,14 @@ d86f_load(void *priv, char *fn)
     fdd_format_set(drv, &ops);
 
     d86f_log("86F: Disk does%s have surface description data\n",
-             d86f_has_surface_desc(drive) ? "" : " not");
+             d86f_has_surface_desc(drv) ? "" : " not");
+    return;
+
+fail:
+    d86f_close(drv);
+    d86f_destroy(drv);
+    memset(drv->image_path, 0, sizeof(drv->image_path));
+    drv->empty = 1;
 }
 
 void
@@ -4052,7 +4049,9 @@ d86f_close(void *priv)
     memcpy(temp_file_name, drv->id ? nvr_path("TEMP$$$1.$$$") :
                                      nvr_path("TEMP$$$0.$$$"), 26);
 
-    if (d86f_has_surface_desc(drv)) {
+    {
+        /* Release owned allocations even if the format handlers have
+         * already been unregistered or loading stopped part way through. */
         for (uint8_t i = 0; i < 2; i++) {
             if (dev->track_surface_data[i]) {
                 free(dev->track_surface_data[i]);
@@ -4105,7 +4104,7 @@ d86f_destroy(void *priv)
     if (dev == NULL)
         return;
 
-    if (d86f_has_surface_desc(drv)) {
+    {
         for (uint8_t i = 0; i < 2; i++) {
             if (dev->track_surface_data[i]) {
                 free(dev->track_surface_data[i]);
@@ -4129,5 +4128,5 @@ d86f_destroy(void *priv)
     free(drv->d86f_priv);
     drv->d86f_priv = NULL;
 
-    drv->d86f_handler.read_data = NULL;
+    memset(&drv->d86f_handler, 0, sizeof(drv->d86f_handler));
 }

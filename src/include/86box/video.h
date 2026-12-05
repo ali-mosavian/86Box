@@ -311,6 +311,8 @@ extern void video_blit_memtoscreen_monitor(int x, int y, int w, int h, int monit
 extern void video_blit_complete_monitor(int monitor_index);
 extern void video_wait_for_blit_monitor(int monitor_index);
 extern void video_wait_for_buffer_monitor(int monitor_index);
+/* Asynchronous producers must finish writing before this monitor's bitmap is freed. */
+extern void video_set_target_release_monitor(int monitor_index, void (*release)(void *), void *opaque);
 
 extern int video_6845_get_hsync_delay(const uint8_t *crtc, int hsync_width);
 
@@ -474,6 +476,13 @@ extern const device_t gd5436_onboard_pci_device;
 extern const device_t gd5436_onboard_pci_ics_device;
 extern const device_t gd5440_pci_device;
 extern const device_t gd5440_onboard_pci_device;
+enum {
+    CL_CAPTURE_NONE,
+    CL_CAPTURE_VPX3225D,
+    CL_CAPTURE_PX4072,
+    CL_CAPTURE_DIRECT
+};
+
 extern const device_t gd5446_pci_device;
 extern const device_t gd5480_pci_device;
 
@@ -490,6 +499,10 @@ extern const device_t cga_pravetz_device;
 extern const device_t compaq_cga_device;
 extern const device_t compaq_cga_2_device;
 extern const device_t compaq_plasma_device;
+
+/* Compaq QVision */
+extern const device_t compaq_qvision_1024e_device;
+extern const device_t compaq_qvision_1024i_device;
 
 /* Olivetti OGC */
 extern const device_t ogc_device;
@@ -524,6 +537,7 @@ extern const device_t genius_device;
 extern const device_t hercules_device;
 extern const device_t herculesplus_device;
 extern const device_t incolor_device;
+extern const device_t gb1024_device;
 
 /* Headland GC-2xx/HT-2xx */
 extern const device_t g2_gc205_device;
@@ -540,6 +554,9 @@ extern const device_t pgc_device;
 
 /* Matrox MGA */
 extern const device_t millennium_device;
+extern const device_t mga_impression_plus_isa_device;
+extern const device_t mga_impression_plus_vlb_device;
+extern const device_t mga_impression_plus_pci_device;
 extern const device_t mystique_device;
 extern const device_t mystique_220_device;
 extern const device_t millennium_ii_device;
@@ -627,6 +644,10 @@ extern const device_t s3_virge_375_onboard_pci_device;
 extern const device_t s3_virge_gx_pci_device;
 extern const device_t s3_virge_gx2_pci_device;
 extern const device_t s3_virge_gx2_agp_device;
+
+/* S3 Savage4 */
+extern const device_t s3_savage4_pci_device;
+extern const device_t s3_savage4_agp_device;
 extern const device_t s3_trio3d2x_pci_device;
 extern const device_t s3_trio3d2x_agp_device;
 

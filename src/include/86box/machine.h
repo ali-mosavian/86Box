@@ -523,6 +523,12 @@ enum {
 };
 
 extern void            machine_common_init(const machine_t *);
+extern int             machine_pc9801vx_init(const machine_t *);
+extern int             machine_pc9801bx4_init(const machine_t *);
+#ifdef EMU_DEVICE_H
+extern const device_t pc9801vx_device;
+extern const device_t pc9801bx4_device;
+#endif
 extern void            machine_common_init_ex(const machine_t *, uint32_t flags);
 extern int             machine_ibm5140_init(const machine_t *);
 #ifdef EMU_DEVICE_H
@@ -684,6 +690,10 @@ extern int             machine_at_svc386sxp1_init(const machine_t *);
 
 /* OPTi 291 */
 extern int             machine_at_awardsx_init(const machine_t *);
+#ifdef EMU_DEVICE_H
+extern const device_t  golf_device;
+#endif
+extern int             machine_at_golf_init(const machine_t *);
 
 /* SCAMP */
 extern int             machine_at_cmdsl386sx25_init(const machine_t *);
@@ -1252,6 +1262,10 @@ extern int             machine_at_d823_init(const machine_t *);
 extern const device_t  td3_device;
 #endif
 extern int             machine_at_td3_init(const machine_t *);
+#ifdef EMU_DEVICE_H
+extern const device_t  m5pe_device;
+#endif
+extern int             machine_at_m5pe_init(const machine_t *);
 
 /* m_at_socket7.c */
 /* i430HX */
@@ -1498,6 +1512,10 @@ extern const device_t  lx6_device;
 #endif
 extern int             machine_at_lx6_init(const machine_t *);
 #ifdef EMU_DEVICE_H
+extern const device_t  qdilegendv_device;
+#endif
+extern int             machine_at_qdilegendv_init(const machine_t *);
+#ifdef EMU_DEVICE_H
 extern const device_t  bravomst6233_device;
 #endif
 extern int             machine_at_bravomst6233_init(const machine_t *);
@@ -1656,7 +1674,12 @@ extern int             machine_at_p6bat_init(const machine_t *);
 
 /* m_at_slot2.c */
 /* i440GX */
+#ifdef EMU_DEVICE_H
+extern const device_t  gxbm_device;
+#endif
+extern int             machine_at_gxbm_init(const machine_t *);
 extern int             machine_at_6gxu_init(const machine_t *);
+extern int             machine_at_s2dg2_init(const machine_t *);
 #ifdef EMU_DEVICE_H
 extern const device_t  s2dge_device;
 #endif

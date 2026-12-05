@@ -17,11 +17,14 @@
 #include <QMessageBox>
 #include <QStringBuilder>
 #include <QLineEdit>
+#include <QSignalBlocker>
 
 #include <cstdint>
 
 extern "C" {
 #include <86box/86box.h>
+#include <86box/ini.h>
+#include <86box/config.h>
 #include <86box/device.h>
 #include <86box/machine.h>
 #include <86box/video.h>
@@ -30,6 +33,9 @@ extern "C" {
 #include <86box/vid_xga_device.h>
 #include <86box/vid_ps55da2.h>
 #include <86box/vid_ddc.h>
+#include <86box/vid_capture.h>
+#include <86box/vid_video_input.h>
+#include <86box/tv_station.h>
 }
 
 #include "qt_deviceconfig.hpp"
@@ -41,6 +47,8 @@ extern "C" {
 #include "qt_util.hpp"
 #include "qt_defs.hpp"
 #include "qt_settingsinput.hpp"
+#include "qt_video_input.hpp"
+#include "qt_tvstationsdialog.hpp"
 
 SettingsDisplay::SettingsDisplay(QWidget *parent)
     : QWidget(parent)
@@ -89,6 +97,101 @@ SettingsDisplay::SettingsDisplay(QWidget *parent)
     ui->checkBoxContrast->setChecked(vid_cga_contrast);
 
     ui->checkBoxInverted->setChecked(invert_display);
+    ui->checkBoxNoDoubling->setChecked(disable_doubling);
+
+    ui->radioButtonDefault->setChecked(monitor_edid == 0);
+    ui->radioButtonCustom->setChecked(monitor_edid == 1);
+    ui->lineEditCustomEDID->setFileName(monitor_edid_path);
+    ui->lineEditCustomEDID->setEnabled(monitor_edid == 1);
+    previousEDIDPath = ui->lineEditCustomEDID->fileName();
+
+    ui->checkBoxVoodoo->setChecked(voodoo_enabled);
+    ui->checkBoxPowerVR->setChecked(powervr_enabled);
+    ui->checkBox8514->setChecked(ibm8514_standalone_enabled);
+    ui->checkBoxXga->setChecked(xga_standalone_enabled);
+    ui->checkBoxDa2->setChecked(da2_standalone_enabled);
+
+    ui->comboBoxCaptureCard->addItem(tr("None"), CAPTURE_CARD_NONE);
+    for (int card = CAPTURE_CARD_NONE + 1; card < CAPTURE_CARD_COUNT; ++card) {
+        const device_t *device = capture_card_get_device(card);
+        ui->comboBoxCaptureCard->addItem(DeviceConfig::DeviceName(device, device->internal_name, 0), card);
+    }
+    ui->comboBoxCaptureCard->setCurrentIndex(ui->comboBoxCaptureCard->findData(capture_card_type));
+    connect(ui->comboBoxCaptureCard, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &SettingsDisplay::updateVideoInputVisibility);
+
+    ui->comboBoxVideoInputMode->addItem(tr("Off"), VIDEO_INPUT_OFF);
+    ui->comboBoxVideoInputMode->addItem(tr("Test pattern"), VIDEO_INPUT_PATTERN);
+    ui->comboBoxVideoInputMode->addItem(tr("Image"), VIDEO_INPUT_IMAGE);
+    ui->comboBoxVideoInputMode->addItem(tr("Local video"), VIDEO_INPUT_FILE);
+    ui->comboBoxVideoInputMode->addItem(tr("Raw YUYV file"), VIDEO_INPUT_RAW);
+    ui->comboBoxVideoInputMode->addItem(tr("Network stream"), VIDEO_INPUT_STREAM);
+    const int modeIdx = ui->comboBoxVideoInputMode->findData(video_input_mode);
+    ui->comboBoxVideoInputMode->setCurrentIndex(modeIdx >= 0 ? modeIdx : 0);
+
+    const struct {
+        QString name;
+        video_input_standard_t standard;
+    } standards[] = {
+        { tr("NTSC-M"), VIDEO_INPUT_NTSC_M },
+        { tr("NTSC-Japan (NTSC-M-JP)"), VIDEO_INPUT_NTSC_M_JP },
+        { tr("NTSC-KR"), VIDEO_INPUT_NTSC_KR },
+        { tr("PAL-B"), VIDEO_INPUT_PAL_B },
+        { tr("PAL-G"), VIDEO_INPUT_PAL_G },
+        { tr("PAL-H"), VIDEO_INPUT_PAL_H },
+        { tr("PAL-I"), VIDEO_INPUT_PAL_I },
+        { tr("PAL-D"), VIDEO_INPUT_PAL_D },
+        { tr("PAL-M"), VIDEO_INPUT_PAL_M },
+        { tr("PAL-N"), VIDEO_INPUT_PAL_N },
+        { tr("PAL-Nc"), VIDEO_INPUT_PAL_NC },
+        { tr("PAL-60"), VIDEO_INPUT_PAL_60 },
+        { tr("SECAM-B"), VIDEO_INPUT_SECAM_B },
+        { tr("SECAM-G"), VIDEO_INPUT_SECAM_G },
+        { tr("SECAM-H"), VIDEO_INPUT_SECAM_H },
+        { tr("SECAM-D"), VIDEO_INPUT_SECAM_D },
+        { tr("SECAM-K"), VIDEO_INPUT_SECAM_K },
+        { tr("SECAM-L"), VIDEO_INPUT_SECAM_L },
+        { tr("SECAM-Lc"), VIDEO_INPUT_SECAM_LC },
+    };
+    for (const auto &entry : standards) {
+        const double rate = video_input_standard_is_50hz(entry.standard) ? 50.0 : 59.94;
+        const QString label = tr("%1 (%L2 fields/s)").arg(entry.name).arg(rate);
+        ui->comboBoxVideoInputStandard->addItem(label, entry.standard);
+    }
+    const int stdIdx = ui->comboBoxVideoInputStandard->findData(video_input_standard);
+    ui->comboBoxVideoInputStandard->setCurrentIndex(stdIdx >= 0 ? stdIdx : 0);
+    updateVideoInputRfChannels(video_input_rf_channel);
+
+    QStringList imageExts = qt_video_input_supported_image_extensions();
+    if (imageExts.isEmpty())
+        imageExts = QStringList{ QStringLiteral("png"), QStringLiteral("jpg"), QStringLiteral("jpeg"), QStringLiteral("bmp"), QStringLiteral("gif") };
+    ui->fileFieldVideoInputImage->setFilter(tr("Images") % util::DlgFilter(imageExts) % tr("All files") % util::DlgFilter({ QStringLiteral("*") }, true));
+
+    ui->fileFieldVideoInputImage->setFileName(QString::fromUtf8(video_input_image));
+    ui->fileFieldVideoInputFile->setFileName(QString::fromUtf8(video_input_file));
+    ui->lineEditVideoInputUrl->setText(QString::fromUtf8(video_input_url));
+    ui->labelVideoInputStatus->setStyleSheet(QStringLiteral("color: #c62828;"));
+
+    connect(ui->comboBoxVideoInputMode, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
+        updateVideoInputControls();
+    });
+    connect(ui->comboBoxVideoInputStandard, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
+        /* Keep the channel number when the new standard's plan has it. */
+        updateVideoInputRfChannels(ui->comboBoxVideoInputRfChannel->currentData().toInt());
+        updateVideoInputStatus();
+    });
+    connect(ui->fileFieldVideoInputImage, &FileField::fileSelected, this, [this](const QString &) { updateVideoInputStatus(); });
+    connect(ui->fileFieldVideoInputImage, &FileField::fileTextEntered, this, [this](const QString &) { updateVideoInputStatus(); });
+    connect(ui->fileFieldVideoInputFile, &FileField::fileSelected, this, [this](const QString &) { updateVideoInputStatus(); });
+    connect(ui->fileFieldVideoInputFile, &FileField::fileTextEntered, this, [this](const QString &) { updateVideoInputStatus(); });
+    connect(ui->lineEditVideoInputUrl, &QLineEdit::textChanged, this, [this](const QString &) { updateVideoInputStatus(); });
+
+    tvStations.assign(tv_stations, tv_stations + tv_station_count);
+    ui->pushButtonTVStations->setToolTip(
+        tr("Virtual TV stations received by emulated TV tuners,\n"
+           "such as the ones on the 3dfx Voodoo3 3500 TV and Bt848 cards."));
+
+    updateVideoInputControls();
 
     onCurrentMachineChanged(machine);
 }
@@ -106,6 +209,8 @@ SettingsDisplay::changed()
 {
     int has_changed  = 0;
     int soft_changed = 0;
+
+    has_changed  |= (capture_card_type != selectedCaptureCard());
 
     has_changed  |= (gfxcard[0]                 != ui->comboBoxVideo->currentData().toInt());
     for (uint8_t i = 1; i < GFXCARD_MAX; i++)
@@ -135,9 +240,20 @@ SettingsDisplay::changed()
     soft_changed |= (vid_cga_contrast               != (ui->checkBoxContrast->isChecked() ? 1 : 0));
 
     soft_changed |= (invert_display                 != (ui->checkBoxInverted->isChecked() ? 1 : 0));
+    soft_changed |= (disable_doubling               != (ui->checkBoxNoDoubling->isChecked() ? 1 : 0));
 
-    return has_changed ? (SETTINGS_CHANGED | SETTINGS_REQUIRE_HARD_RESET) :
-                         (soft_changed ? SETTINGS_CHANGED : 0);
+    int changed = has_changed ? (SETTINGS_CHANGED | SETTINGS_REQUIRE_HARD_RESET) :
+                                (soft_changed ? SETTINGS_CHANGED : 0);
+    if (ui->comboBoxVideoInputMode->currentData().toInt() != video_input_mode ||
+        ui->comboBoxVideoInputStandard->currentData().toInt() != video_input_standard ||
+        ui->comboBoxVideoInputRfChannel->currentData().toInt() !=
+            video_input_rf_channel_for(video_input_standard, video_input_rf_channel) ||
+        ui->fileFieldVideoInputImage->fileName() != QString::fromUtf8(video_input_image) ||
+        ui->fileFieldVideoInputFile->fileName() != QString::fromUtf8(video_input_file) ||
+        ui->lineEditVideoInputUrl->text() != QString::fromUtf8(video_input_url) || tvStationsChanged()) {
+        changed |= SETTINGS_VIDEO_INPUT_CHANGED;
+    }
+    return changed;
 }
 
 void
@@ -152,9 +268,46 @@ SettingsDisplay::save(int soft)
     vid_cga_contrast = ui->checkBoxContrast->isChecked() ? 1 : 0;
 
     invert_display = ui->checkBoxInverted->isChecked() ? 1 : 0;
+    disable_doubling = ui->checkBoxNoDoubling->isChecked() ? 1 : 0;
+
+    const int        newMode     = ui->comboBoxVideoInputMode->currentData().toInt();
+    const int        newStandard = ui->comboBoxVideoInputStandard->currentData().toInt();
+    const QByteArray newImage    = ui->fileFieldVideoInputImage->fileName().toUtf8();
+    const QByteArray newFile     = ui->fileFieldVideoInputFile->fileName().toUtf8();
+    const QByteArray newUrl      = ui->lineEditVideoInputUrl->text().toUtf8();
+
+    const bool videoInputChanged = (newMode != video_input_mode) ||
+                                   (newStandard != video_input_standard) ||
+                                   (newImage != video_input_image) ||
+                                   (newFile != video_input_file) ||
+                                   (newUrl != video_input_url);
+
+    video_input_mode       = newMode;
+    video_input_standard   = newStandard;
+    /* The tuners read the channel as they go: no source restart. */
+    video_input_rf_channel = selectedVideoInputRfChannel();
+    video_input_configured = 1;
+    strncpy(video_input_image, newImage.constData(), sizeof(video_input_image) - 1);
+    video_input_image[sizeof(video_input_image) - 1] = '\0';
+    strncpy(video_input_file, newFile.constData(), sizeof(video_input_file) - 1);
+    video_input_file[sizeof(video_input_file) - 1] = '\0';
+    strncpy(video_input_url, newUrl.constData(), sizeof(video_input_url) - 1);
+    video_input_url[sizeof(video_input_url) - 1] = '\0';
+
+    if (soft && videoInputChanged)
+        video_input_apply();
+
+    if (tvStationsChanged()) {
+        tv_station_count = 0;
+        for (const auto &station : tvStations)
+            tv_stations[tv_station_count++] = station;
+        tv_station_apply();
+    }
 
     if (soft)
         goto end;
+
+    capture_card_type = selectedCaptureCard();
 
     // TODO
 #if 0
@@ -187,6 +340,7 @@ SettingsDisplay::onCurrentMachineChanged(int machineId)
 {
     // win_settings_video_proc, WM_INITDIALOG
     this->machineId   = machineId;
+    ui->groupBoxCaptureCard->setVisible(machine_has_bus(machineId, MACHINE_BUS_PCI) > 0);
     auto curVideoCard = videoCard[0];
 
     fillingVideo = true;
@@ -239,16 +393,119 @@ SettingsDisplay::onCurrentMachineChanged(int machineId)
     ui->comboBoxVideo->setCurrentIndex(selectedRow);
     fillingVideo = false;
     on_comboBoxVideo_currentIndexChanged(ui->comboBoxVideo->currentIndex());
-    // TODO
-    for (uint8_t i = 1; i < GFXCARD_MAX; i++)
-        if (gfxcard[i] == 0)
-            ui->pushButtonConfigureVideoSecondary->setEnabled(false);
+}
 
-    ui->radioButtonDefault->setChecked(monitor_edid == 0);
-    ui->radioButtonCustom->setChecked(monitor_edid == 1);
-    ui->lineEditCustomEDID->setFileName(monitor_edid_path);
-    ui->lineEditCustomEDID->setEnabled(monitor_edid == 1);
-    previousEDIDPath = ui->lineEditCustomEDID->fileName();
+void
+SettingsDisplay::configureVideoDevice(const _device_ *device, int slot, int instance)
+{
+    gfxcard_cfg_changed[slot] |= DeviceConfig::ConfigureDevice(device, instance);
+    updateVideoInputVisibility();
+}
+
+void
+SettingsDisplay::updateVideoInputVisibility()
+{
+    const bool capable = selectedCaptureCard() != CAPTURE_CARD_NONE ||
+                         video_input_vm_is_capable(machineId, videoCard[0], videoCard[1]);
+    ui->groupBoxVideoInput->setVisible(capable);
+}
+
+int
+SettingsDisplay::selectedCaptureCard() const
+{
+    return machine_has_bus(machineId, MACHINE_BUS_PCI) > 0 ?
+           ui->comboBoxCaptureCard->currentData().toInt() : CAPTURE_CARD_NONE;
+}
+
+void
+SettingsDisplay::updateVideoInputControls()
+{
+    const int mode = ui->comboBoxVideoInputMode->currentData().toInt();
+    const bool off    = (mode == VIDEO_INPUT_OFF);
+    const bool image  = (mode == VIDEO_INPUT_IMAGE);
+    const bool file   = (mode == VIDEO_INPUT_FILE);
+    const bool raw    = (mode == VIDEO_INPUT_RAW);
+    const bool stream = (mode == VIDEO_INPUT_STREAM);
+
+    /* The stations use the standard's channel plan; the video input's own
+       RF channel is only for when there are none. */
+    ui->labelVideoInputStandard->setVisible(!off || !tvStations.empty());
+    ui->comboBoxVideoInputStandard->setVisible(!off || !tvStations.empty());
+    ui->labelVideoInputRfChannel->setVisible(!off && tvStations.empty());
+    ui->comboBoxVideoInputRfChannel->setVisible(!off && tvStations.empty());
+    ui->labelVideoInputImage->setVisible(image);
+    ui->fileFieldVideoInputImage->setVisible(image);
+    ui->labelVideoInputFile->setVisible(file || raw);
+    ui->fileFieldVideoInputFile->setVisible(file || raw);
+    if (raw)
+        ui->fileFieldVideoInputFile->setFilter(tr("Raw YUYV video") % util::DlgFilter({ "yuv", "raw" }) % tr("All files") % util::DlgFilter({ "*" }, true));
+    else
+        ui->fileFieldVideoInputFile->setFilter(tr("Video files") % util::DlgFilter({ QStringLiteral("mp4"), QStringLiteral("mkv"), QStringLiteral("avi"), QStringLiteral("mov"), QStringLiteral("webm"), QStringLiteral("mpg"), QStringLiteral("mpeg"), QStringLiteral("m4v"), QStringLiteral("wmv"), QStringLiteral("ts"), QStringLiteral("gif") }) % tr("All files") % util::DlgFilter({ QStringLiteral("*") }, true));
+    ui->labelVideoInputUrl->setVisible(stream);
+    ui->lineEditVideoInputUrl->setVisible(stream);
+
+    updateVideoInputStatus();
+}
+
+void
+SettingsDisplay::updateVideoInputRfChannels(int channel)
+{
+    const int                    standard = ui->comboBoxVideoInputStandard->currentData().toInt();
+    const video_input_rf_plan_t *plan     = video_input_rf_plan(standard);
+
+    channel = video_input_rf_channel_for(standard, channel);
+    ui->comboBoxVideoInputRfChannel->blockSignals(true);
+    ui->comboBoxVideoInputRfChannel->clear();
+    for (int ch = plan->first; ch <= plan->last; ch++) {
+        const double  mhz  = video_input_rf_channel_hz(standard, ch) / 1000000.0;
+        const QString name = plan->prefix[0] ? QString::fromLatin1(plan->prefix) + QString::number(ch) :
+                                               tr("Channel %1").arg(ch);
+        ui->comboBoxVideoInputRfChannel->addItem(tr("%1 (%L2 MHz)").arg(name).arg(mhz, 0, 'f', 2), ch);
+    }
+    ui->comboBoxVideoInputRfChannel->setCurrentIndex(ui->comboBoxVideoInputRfChannel->findData(channel));
+    ui->comboBoxVideoInputRfChannel->blockSignals(false);
+}
+
+/* The channel to save: 0 for the plan's default, so a standard change keeps the default. */
+int
+SettingsDisplay::selectedVideoInputRfChannel() const
+{
+    const int standard = ui->comboBoxVideoInputStandard->currentData().toInt();
+    const int channel  = ui->comboBoxVideoInputRfChannel->currentData().toInt();
+
+    return (channel == video_input_rf_plan(standard)->def) ? 0 : channel;
+}
+
+void
+SettingsDisplay::updateVideoInputStatus()
+{
+    const int mode = ui->comboBoxVideoInputMode->currentData().toInt();
+    if (mode == VIDEO_INPUT_OFF) {
+        ui->labelVideoInputStatus->clear();
+        ui->labelVideoInputStatus->setVisible(false);
+        return;
+    }
+
+    const QByteArray image  = ui->fileFieldVideoInputImage->fileName().toUtf8();
+    const QByteArray file   = ui->fileFieldVideoInputFile->fileName().toUtf8();
+    const QByteArray url    = ui->lineEditVideoInputUrl->text().toUtf8();
+
+    video_input_config_t cfg{};
+    cfg.mode        = mode;
+    cfg.standard    = ui->comboBoxVideoInputStandard->currentData().toInt();
+    cfg.image_path  = image.constData();
+    cfg.file_path   = file.constData();
+    cfg.stream_url  = url.constData();
+    cfg.ffmpeg_path = video_input_ffmpeg;
+
+    char err[256] = {};
+    if (video_input_validate_config(&cfg, err, sizeof(err))) {
+        ui->labelVideoInputStatus->clear();
+        ui->labelVideoInputStatus->setVisible(false);
+    } else {
+        ui->labelVideoInputStatus->setText(QString::fromUtf8(err));
+        ui->labelVideoInputStatus->setVisible(true);
+    }
 }
 
 void
@@ -258,9 +515,9 @@ SettingsDisplay::on_pushButtonConfigureVideo_clicked()
     auto *device    = video_card_getdevice(videoCard);
     if (videoCard == VID_INTERNAL) {
         device = machine_get_vid_device(machineId);
-        gfxcard_cfg_changed[0] |= DeviceConfig::ConfigureDevice(device);
+        configureVideoDevice(device, 0, 0);
     } else
-        gfxcard_cfg_changed[0] |= DeviceConfig::ConfigureDevice(device, 1);
+        configureVideoDevice(device, 0, 1);
 }
 
 void
@@ -318,9 +575,9 @@ SettingsDisplay::on_comboBoxVideo_currentIndexChanged(int index)
     else
         ui->pushButtonConfigureVideo->setEnabled(video_card_has_config(videoCard[0]) > 0);
     bool machineHasPci = machine_has_bus(machineId, MACHINE_BUS_PCI) > 0;
-    ui->pushButtonConfigureVoodoo->setEnabled(machineHasPci && ui->checkBoxVoodoo->isChecked());
     ui->checkBoxPowerVR->setEnabled(machineHasPci);
-    ui->checkBoxPowerVR->setChecked(powervr_enabled && machineHasPci);
+    if (!machineHasPci)
+        ui->checkBoxPowerVR->setChecked(false);
     ui->pushButtonConfigurePowerVR->setEnabled(machineHasPci && ui->checkBoxPowerVR->isChecked());
 
     bool machineHasIsa16 = machine_has_bus(machineId, MACHINE_BUS_ISA16) > 0;
@@ -335,21 +592,25 @@ SettingsDisplay::on_comboBoxVideo_currentIndexChanged(int index)
     bool machineSupportsDa2  = (machineHasMca && device_available(&ps55da2_device) && !videoCardHasDa2);
 
     ui->checkBox8514->setEnabled(machineSupports8514);
-    ui->checkBox8514->setChecked(ibm8514_standalone_enabled && machineSupports8514);
+    if (!machineSupports8514)
+        ui->checkBox8514->setChecked(false);
 
     ui->pushButtonConfigure8514->setEnabled(ui->checkBox8514->isEnabled() && ui->checkBox8514->isChecked());
 
     ui->checkBoxXga->setEnabled(machineSupportsXga);
-    ui->checkBoxXga->setChecked(xga_standalone_enabled && machineSupportsXga);
+    if (!machineSupportsXga)
+        ui->checkBoxXga->setChecked(false);
 
     ui->checkBoxDa2->setEnabled(machineSupportsDa2);
-    ui->checkBoxDa2->setChecked(da2_standalone_enabled && machineSupportsDa2);
+    if (!machineSupportsDa2)
+        ui->checkBoxDa2->setChecked(false);
 
     ui->pushButtonConfigureXga->setEnabled(ui->checkBoxXga->isEnabled() && ui->checkBoxXga->isChecked());
     ui->pushButtonConfigureDa2->setEnabled(ui->checkBoxDa2->isEnabled() && ui->checkBoxDa2->isChecked());
 
     scSecondary->removeRows();
 
+    QSignalBlocker secondarySignals(ui->comboBoxVideoSecondary);
     ui->comboBoxVideoSecondary->clear();
     Models::Batch secondaryRows(ui->comboBoxVideoSecondary->model());
     secondaryRows.add(QObject::tr("None"), 0);
@@ -389,13 +650,12 @@ SettingsDisplay::on_comboBoxVideo_currentIndexChanged(int index)
         }
     }
     secondaryRows.commit();
-    ui->comboBoxVideoSecondary->setCurrentIndex(selectedSecondaryRow);
+    if (machine_has_flags(machineId, MACHINE_VIDEO_ONLY) && !machine_has_flags(machineId, MACHINE_VIDEO_EXT))
+        selectedSecondaryRow = 0;
 
-    if ((videoCard[1] == 0) || ((machine_has_flags(machineId, MACHINE_VIDEO_ONLY) > 0) &&
-                                !machine_has_flags(machineId, MACHINE_VIDEO_EXT))) {
-        ui->comboBoxVideoSecondary->setCurrentIndex(0);
-        ui->pushButtonConfigureVideoSecondary->setEnabled(false);
-    }
+    ui->comboBoxVideoSecondary->setCurrentIndex(selectedSecondaryRow);
+    secondarySignals.unblock();
+    on_comboBoxVideoSecondary_currentIndexChanged(ui->comboBoxVideoSecondary->currentIndex());
 
     // Is the currently selected video card a voodoo?
     if (ui->comboBoxVideo->currentText().contains(voodooRegex)) {
@@ -414,13 +674,16 @@ SettingsDisplay::on_comboBoxVideo_currentIndexChanged(int index)
         ui->checkBoxVoodoo->setDisabled(true);
     } else {
         ui->checkBoxVoodoo->setEnabled(machineHasPci);
-        if (machineHasPci) {
-            ui->checkBoxVoodoo->setChecked(voodoo_enabled);
-        }
+        if (!machineHasPci)
+            ui->checkBoxVoodoo->setChecked(false);
     }
+
+    ui->pushButtonConfigureVoodoo->setEnabled(machineHasPci && ui->checkBoxVoodoo->isChecked());
 
     if (Settings::settings->input != nullptr)
         Settings::settings->input->onCurrentMachineChanged(machineId);
+
+    updateVideoInputVisibility();
 }
 
 bool
@@ -466,13 +729,14 @@ SettingsDisplay::on_comboBoxVideoSecondary_currentIndexChanged(int index)
     }
     videoCard[1] = ui->comboBoxVideoSecondary->currentData().toInt();
     ui->pushButtonConfigureVideoSecondary->setEnabled(index != 0 && video_card_has_config(videoCard[1]) > 0);
+    updateVideoInputVisibility();
 }
 
 void
 SettingsDisplay::on_pushButtonConfigureVideoSecondary_clicked()
 {
     auto *device = video_card_getdevice(ui->comboBoxVideoSecondary->currentData().toInt());
-    gfxcard_cfg_changed[1] |= DeviceConfig::ConfigureDevice(device, 2);
+    configureVideoDevice(device, 1, 2);
 }
 
 void
@@ -504,5 +768,29 @@ SettingsDisplay::on_pushButtonExportDefault_clicked()
             file.close();
             free(bytes);
         }
+    }
+}
+
+bool
+SettingsDisplay::tvStationsChanged() const
+{
+    if (tvStations.size() != static_cast<size_t>(tv_station_count))
+        return true;
+    for (size_t i = 0; i < tvStations.size(); ++i) {
+        const tv_station_t &a = tvStations[i];
+        const tv_station_t &b = tv_stations[i];
+        if (a.channel != b.channel || a.source != b.source || strcmp(a.name, b.name) || strcmp(a.path, b.path))
+            return true;
+    }
+    return false;
+}
+
+void
+SettingsDisplay::on_pushButtonTVStations_clicked()
+{
+    TVStationsDialog dialog(tvStations, ui->comboBoxVideoInputStandard->currentData().toInt(), this);
+    if (dialog.exec() == QDialog::Accepted) {
+        tvStations = dialog.stations();
+        updateVideoInputControls();
     }
 }
