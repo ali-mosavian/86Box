@@ -57,11 +57,11 @@ static int
 nv_dvd_bind(nv_t *d, const nv_class_t *cls, unsigned subchannel, unsigned method, uint32_t data)
 {
     switch (method) {
-        case 0x184:
-        case 0x188:
-            nv_bind_dma(d, subchannel, method == 0x184 ? NV_BIND_DMA_B : NV_BIND_DMA_A, 2, data);
+        case NV4_DVD_DMA_OVERLAY:
+        case NV4_DVD_DMA_IMAGEIN:
+            nv_bind_dma(d, subchannel, method == NV4_DVD_DMA_OVERLAY ? NV_BIND_DMA_B : NV_BIND_DMA_A, 2, data);
             return 1;
-        case 0x18c:
+        case NV4_DVD_DMA_IMAGEOUT:
             nv_surface_bind(d, 4, 3, (cls->rules & NV_CLASS_ALIGN64) ? 63 : 31, data);
             return 1;
         default:
@@ -91,7 +91,8 @@ static int
 nv_dvd_format_valid(const nv_class_t *cls, int overlay, uint32_t value)
 {
     const unsigned format = value >> 16;
-    return format && format <= (overlay ? 3u : 2u) && !((value & 0xe000) && (cls->id == 0x38 || overlay));
+    return format && format <= (overlay ? 3u : 2u)
+        && !((value & 0xe000) && (cls->id == NV4_DVD_SUBPICTURE_CLASS || overlay));
 }
 
 /* The values PGRAPH takes without a data error (envytools' hwtest pgraph_class_sifm.cc and MthdSurfOffset); it stores
@@ -102,57 +103,60 @@ nv_dvd_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchan
     nv_dvd_state_t *dvd = &d->graph.dvd;
 
     switch (method) {
-        case 0x300: /* an even x */
+        case NV4_DVD_IMAGEOUT_POINT: /* an even x */
             nv_dvd_check(d, !(data & 1));
             dvd->out_point = data;
             return 1;
-        case 0x304: /* an even width */
+        case NV4_DVD_IMAGEOUT_SIZE: /* an even width */
             nv_dvd_check(d, !(data & 1));
             dvd->out_size = data;
             return 1;
-        case 0x308: /* a color format 1-2 and a nonzero pitch, aligned to 32 bytes on 38h, 64 on 88h */
+        case NV4_DVD_IMAGEOUT_FORMAT: /* a color format 1-2, a nonzero pitch, aligned to 32 bytes on 38h, 64 on 88h */
             nv_dvd_check(d, (data >> 16) >= 1 && (data >> 16) <= 2 && (data & 0xffff) &&
-                            !(data & (cls->id == 0x88 ? 0x3fu : 0xe01fu)));
+                            !(data & (cls->id == NV10_DVD_SUBPICTURE_CLASS ? 0x3fu : 0xe01fu)));
             dvd->out_format = data;
             return 1;
-        case 0x30c: /* aligned to 32 bytes */
+        case NV4_DVD_IMAGEOUT_OFFSET: /* aligned to 32 bytes */
             nv_dvd_check(d, !(data & 0x1f));
             dvd->out_offset = data;
             return 1;
-        case 0x310: dvd->in_du_dx = data; return 1;
-        case 0x314: dvd->in_dv_dy = data; return 1;
-        case 0x318:
-        case 0x330:
+        case NV4_DVD_IMAGEIN_DELTA_DU_DX: dvd->in_du_dx = data; return 1;
+        case NV4_DVD_IMAGEIN_DELTA_DV_DY: dvd->in_dv_dy = data; return 1;
+        case NV4_DVD_IMAGEIN_SIZE:
+        case NV4_DVD_OVERLAY_SIZE:
             nv_dvd_check(d, nv_dvd_size_valid(data));
-            if (method == 0x318)
+            if (method == NV4_DVD_IMAGEIN_SIZE)
                 dvd->in_size = data;
             return 1;
-        case 0x31c:
-        case 0x334:
-            nv_dvd_check(d, nv_dvd_format_valid(cls, method == 0x334, data));
-            if (method == 0x31c)
+        case NV4_DVD_IMAGEIN_FORMAT:
+        case NV4_DVD_OVERLAY_FORMAT:
+            nv_dvd_check(d, nv_dvd_format_valid(cls, method == NV4_DVD_OVERLAY_FORMAT, data));
+            if (method == NV4_DVD_IMAGEIN_FORMAT)
                 dvd->in_format = data;
             else
                 dvd->overlay_format = data;
             return 1;
-        case 0x320: dvd->in_offset = data; return 1;
-        case 0x324: dvd->in_point = data; return 1;
-        case 0x328: case 0x32c: case 0x338: return 1; /* the overlay picture, which nothing is blended from */
-        case 0x33c: return nv_dvd_draw(d, subchannel);
+        case NV4_DVD_IMAGEIN_OFFSET: dvd->in_offset = data; return 1;
+        case NV4_DVD_IMAGEIN_POINT: dvd->in_point = data; return 1;
+        case NV4_DVD_OVERLAY_DELTA_DU_DX:
+        case NV4_DVD_OVERLAY_DELTA_DV_DY:
+        case NV4_DVD_OVERLAY_OFFSET:
+            return 1; /* the overlay picture, which nothing is blended from */
+        case NV4_DVD_OVERLAY_POINT: return nv_dvd_draw(d, subchannel);
         default: return nv_dvd_bind(d, cls, subchannel, method, data);
     }
 }
 
 /* The source is read through the DMA engine, as class 77h's. */
 const nv_class_t nv_dvd_class = {
-    .id     = 0x38,
+    .id     = NV4_DVD_SUBPICTURE_CLASS,
     .rules  = NV_CLASS_NOTIFY_DMA,
     .method = nv_dvd_method
 };
 
 /* NV10's: 38h's methods, WAIT_FOR_IDLE and the NV10 surface alignment (envytools' pgraph_class_sifm.cc). */
 const nv_class_t nv10_dvd_class = {
-    .id     = 0x88,
+    .id     = NV10_DVD_SUBPICTURE_CLASS,
     .rules  = NV_CLASS_NOTIFY_DMA | NV_CLASS_ALIGN64 | NV_CLASS_WAIT_IDLE,
     .method = nv_dvd_method
 };

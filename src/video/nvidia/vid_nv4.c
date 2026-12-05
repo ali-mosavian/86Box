@@ -86,7 +86,8 @@ const nv_class_t *const nv5_classes[] = {
 
 /* The classes the TNT and the TNT2 have, from envytools' hardware test of invalid classes (nv04_pgraph.cc,
    test_invalid_class): the TNT alone has the patchcord operations 10h, 11h, 13h, 15h and 67h. */
-const uint8_t nv4_hw_classes[] = { NV4_HW_CLASSES, 0x10, 0x11, 0x13, 0x15, 0x67, 0 };
+const uint8_t nv4_hw_classes[] = { NV4_HW_CLASSES,       NV1_OP_CLIP_CLASS,          NV1_OP_BLEND_AND_CLASS,
+                                   NV1_OP_ROP_AND_CLASS, NV1_OP_CHROMA_CLASS,        NV4_OP_BLEND_PREMULT_CLASS, 0 };
 const uint8_t nv5_hw_classes[] = { NV4_HW_CLASSES, 0 };
 
 /* Creative's AGP TNT. Straps (the TNT datasheet's TVD[10:0], NVIDIA's nv4ref.h): 66 MHz bus, subsystem IDs from the

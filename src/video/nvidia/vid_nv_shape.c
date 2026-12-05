@@ -100,26 +100,28 @@ static int
 nv_shape_line_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
     nv_shape_state_t *shape = &d->graph.shape;
-    if (method == 0x304) {
+    if (method == NV3_LINE_COLOR) {
         shape->color = data;
         return 1;
     }
-    if (method >= 0x480 && method < 0x500) {
+    if (method >= NV3_LINE_LINE32 && method < NV3_LINE_POLYLINE) {
         const unsigned coordinate = (method >> 2) & 3;
         if (coordinate == 3)
             return nv_graph_draw_line(d, cls, subchannel, shape->line[0], shape->line[1], shape->line[2], (int32_t) data);
         shape->line[coordinate] = data;
         return 1;
     }
-    if (method >= 0x600 && method < 0x680 && !(method & 4)) { // CPOLYLINE: each point's color
+    // CPOLYLINE: each point's color
+    if (method >= NV3_LINE_CPOLYLINE && method < NV3_LINE_CPOLYLINE_END && !(method & 4)) {
         shape->color = data;
         return 1;
     }
     // POLYLINE and CPOLYLINE: on from the last line's end
-    if ((method >= 0x500 && method < 0x580) || (method >= 0x600 && method < 0x680))
+    if ((method >= NV3_LINE_POLYLINE && method < NV3_LINE_POLYLINE32)
+        || (method >= NV3_LINE_CPOLYLINE && method < NV3_LINE_CPOLYLINE_END))
         return nv_graph_draw_line(d, cls, subchannel, shape->line_end[0], shape->line_end[1],
                                   (int16_t) data, (int16_t) (data >> 16));
-    if (method >= 0x580 && method < 0x600) { // POLYLINE32
+    if (method >= NV3_LINE_POLYLINE32 && method < NV3_LINE_CPOLYLINE) { // POLYLINE32
         if (!(method & 4)) {
             shape->line[0] = (int32_t) data;
             return 1;
@@ -127,7 +129,7 @@ nv_shape_line_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned 
         return nv_graph_draw_line(d, cls, subchannel, shape->line_end[0], shape->line_end[1], shape->line[0],
                                   (int32_t) data);
     }
-    if (method < 0x400 || method >= 0x480)
+    if (method < NV3_LINE_LINE || method >= NV3_LINE_LINE32)
         return 0;
     if (!(method & 4)) {
         shape->point = data;
@@ -172,13 +174,14 @@ nv_shape_triangle_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsig
 {
     nv_shape_state_t *shape = &d->graph.shape;
     unsigned          vertex;
-    if (method == 0x304 || (method >= 0x500 && method < 0x580 && !(method & 0xc)) ||
-        (method >= 0x580 && method < 0x600 && !(method & 4))) {
+    if (method == NV3_TRI_COLOR || (method >= NV3_TRI_CTRIANGLE && method < NV3_TRI_CTRIMESH && !(method & 0xc)) ||
+        (method >= NV3_TRI_CTRIMESH && method < NV3_TRI_CTRIMESH_END && !(method & 4))) {
         shape->color = data;
         return 1;
     }
-    if ((method >= 0x320 && method < 0x338) || (method >= 0x480 && method < 0x500)) {
-        vertex = method < 0x338 ? (method - 0x320) >> 3 : NV_SHAPE_MESH;
+    if ((method >= NV3_TRI_TRIANGLE32 && method < NV3_TRI_TRIANGLE32_END)
+        || (method >= NV3_TRI_TRIMESH32 && method < NV3_TRI_CTRIANGLE)) {
+        vertex = method < NV3_TRI_TRIANGLE32_END ? (method - NV3_TRI_TRIANGLE32) >> 3 : NV_SHAPE_MESH;
         const unsigned slot = vertex == NV_SHAPE_MESH ? shape->next_vertex : vertex;
         if (!(method & 4)) {
             shape->x[slot] = (int32_t) data;
@@ -186,11 +189,12 @@ nv_shape_triangle_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsig
         }
         return nv_shape_triangle_vertex(d, cls, subchannel, vertex, shape->x[slot], (int32_t) data);
     }
-    if (method >= 0x310 && method < 0x31c)
-        vertex = (method - 0x310) >> 2;
-    else if (method >= 0x500 && method < 0x580)
+    if (method >= NV3_TRI_TRIANGLE && method < NV3_TRI_TRIANGLE_END)
+        vertex = (method - NV3_TRI_TRIANGLE) >> 2;
+    else if (method >= NV3_TRI_CTRIANGLE && method < NV3_TRI_CTRIMESH)
         vertex = ((method >> 2) & 3) - 1;
-    else if ((method >= 0x400 && method < 0x480) || (method >= 0x580 && method < 0x600))
+    else if ((method >= NV3_TRI_TRIMESH && method < NV3_TRI_TRIMESH32)
+             || (method >= NV3_TRI_CTRIMESH && method < NV3_TRI_CTRIMESH_END))
         vertex = NV_SHAPE_MESH;
     else
         return 0;
@@ -201,11 +205,11 @@ static int
 nv_shape_rectangle_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
     nv_shape_state_t *shape = &d->graph.shape;
-    if (method == 0x304) {
+    if (method == NV3_RECT_COLOR) {
         shape->color = data;
         return 1;
     }
-    if (method < 0x400 || method >= 0x480) // sixteen POINT/SIZE pairs at 400h + 8i
+    if (method < NV3_RECT_RECTANGLE || method >= NV3_RECT_RECTANGLE_END) // sixteen POINT/SIZE pairs at 400h + 8i
         return 0;
     if (!(method & 4)) {
         shape->point = data;
@@ -221,7 +225,7 @@ nv_shape_rectangle_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsi
 }
 
 const nv_class_t nv4_line_class = {
-    .id               = 0x5c,
+    .id               = NV4_LIN_CLASS,
     .format           = NV_FORMAT_SOLID,
     .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_2D,
     .gpu_safe         = { 0, 0x1ffc },
@@ -233,7 +237,7 @@ const nv_class_t nv4_line_class = {
 };
 
 const nv_class_t nv10_line_class = {
-    .id                = 0x5c,
+    .id                = NV4_LIN_CLASS,
     .format            = NV_FORMAT_SOLID,
     .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_2D,
     .gpu_safe          = { 0, 0x1ffc },
@@ -245,7 +249,7 @@ const nv_class_t nv10_line_class = {
 };
 
 const nv_class_t nv4_triangle_class = {
-    .id               = 0x5d,
+    .id               = NV4_TRI_CLASS,
     .format           = NV_FORMAT_SOLID,
     .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_2D,
     .gpu_safe         = { 0, 0x1ffc },
@@ -257,7 +261,7 @@ const nv_class_t nv4_triangle_class = {
 };
 
 const nv_class_t nv10_triangle_class = {
-    .id                = 0x5d,
+    .id                = NV4_TRI_CLASS,
     .format            = NV_FORMAT_SOLID,
     .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_2D,
     .gpu_safe          = { 0, 0x1ffc },
@@ -269,7 +273,7 @@ const nv_class_t nv10_triangle_class = {
 };
 
 const nv_class_t nv4_rect_class = {
-    .id               = 0x5e,
+    .id               = NV4_RECT_CLASS,
     .format           = NV_FORMAT_SOLID,
     .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_2D,
     .solid            = NV_SOLID_Y32_PITCH,
@@ -282,7 +286,7 @@ const nv_class_t nv4_rect_class = {
 };
 
 const nv_class_t nv10_rect_class = {
-    .id                = 0x5e,
+    .id                = NV4_RECT_CLASS,
     .format            = NV_FORMAT_SOLID,
     .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_2D,
     .solid             = NV_SOLID_Y32_PITCH,
@@ -298,7 +302,7 @@ const nv_class_t nv10_rect_class = {
    NV4 decoders with NV1's binds (clip, NV1 pattern 18h, ROP, beta and NV3's destination 58h at 184h-194h; none on the
    TNT), OPERATION 0-2 and NV1's solid formats. */
 const nv_class_t nv1_line_class = {
-    .id               = 0x1c,
+    .id               = NV1_LIN_CLASS,
     .format           = NV_FORMAT_SOLID,
     .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_2D | NV_CLASS_NV1_STYLE,
     .gpu_safe         = { 0, 0x1ffc },
@@ -309,7 +313,7 @@ const nv_class_t nv1_line_class = {
 };
 
 const nv_class_t nv1_triangle_class = {
-    .id               = 0x1d,
+    .id               = NV1_TRI_CLASS,
     .format           = NV_FORMAT_SOLID,
     .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_2D | NV_CLASS_NV1_STYLE,
     .gpu_safe         = { 0, 0x1ffc },
@@ -320,7 +324,7 @@ const nv_class_t nv1_triangle_class = {
 };
 
 const nv_class_t nv1_rect_class = {
-    .id               = 0x1e,
+    .id               = NV1_RECT_CLASS,
     .format           = NV_FORMAT_SOLID,
     .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_2D | NV_CLASS_NV1_STYLE,
     .solid            = NV_SOLID_Y32_PITCH,

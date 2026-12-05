@@ -250,10 +250,10 @@ nv_pfb_read(nv_t *d, uint32_t addr, int completes)
     if (d->chip->tiling && tile_offset < NV10_TILE_COUNT * 16)
         return nv10_pfb_tile_read(d->fb_tile, tile_offset);
     switch (addr) {
-        case 0x100000: return d->fb_boot;
-        case 0x100200: return d->fb_config[0];
-        case 0x100204: return d->fb_config[1];
-        case 0x10020c: return d->chip->pfb_cstatus ? d->chip->vram_size : 0;
+        case NV3_PFB_BOOT_0: return d->fb_boot;
+        case NV3_PFB_CONFIG_0: return d->fb_config[0];
+        case NV3_PFB_CONFIG_1: return d->fb_config[1];
+        case NV10_PFB_CSTATUS: return d->chip->pfb_cstatus ? d->chip->vram_size : 0;
         case NV10_PFB_REFCTRL: return d->fb_refctrl;
         default: return 0;
     }
@@ -269,11 +269,11 @@ nv_pfb_write(nv_t *d, uint32_t addr, uint32_t value)
         return;
     }
     switch (addr) {
-        case 0x100000:
+        case NV3_PFB_BOOT_0:
             if (d->chip->pfb_boot_writable)
                 d->fb_boot = value;
             break;
-        case 0x100200:
+        case NV3_PFB_CONFIG_0:
             if (d->fb_config[0] != value) {
                 d->fb_config[0] = value;
                 if (d->chip->tiling) {
@@ -282,7 +282,7 @@ nv_pfb_write(nv_t *d, uint32_t addr, uint32_t value)
                 }
             }
             break;
-        case 0x100204: d->fb_config[1] = value; break;
+        case NV3_PFB_CONFIG_1: d->fb_config[1] = value; break;
         case NV10_PFB_REFCTRL:
             if (d->chip->pfb_refctrl)
                 d->fb_refctrl = value & NV10_PFB_AUTO_REFRESH;

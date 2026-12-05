@@ -295,4 +295,149 @@ void nv_2d_stretch_bytes(const nv_2d_stretch_t *stretch, const nv_2d_cursor_t *c
 void nv_2d_texels_bytes(const nv_2d_texels_t *texels, const nv_2d_cursor_t *cursor, uint64_t count,
                         uint32_t *begin, uint32_t *end);
 
+/* Class 4Ah, GDI rectangle and text: groups A to G. An _END is the first method past its array. */
+#define NV4_GDI_COLOR1_A                  0x3fcu
+#define NV4_GDI_UNCLIPPED_RECTANGLE_POINT 0x400u /* 32 point and size pairs */
+#define NV4_GDI_UNCLIPPED_RECTANGLE_END   0x500u
+#define NV4_GDI_CLIP_B_POINT0             0x5f4u
+#define NV4_GDI_CLIP_B_POINT1             0x5f8u
+#define NV4_GDI_COLOR1_B                  0x5fcu
+#define NV4_GDI_CLIPPED_RECTANGLE_POINT_0 0x600u /* 32 pairs of corners */
+#define NV4_GDI_CLIPPED_RECTANGLE_END     0x700u
+#define NV4_GDI_CLIP_C_POINT0             0x7ecu
+#define NV4_GDI_CLIP_C_POINT1             0x7f0u
+#define NV4_GDI_COLOR1_C                  0x7f4u
+#define NV4_GDI_SIZE_C                    0x7f8u
+#define NV4_GDI_POINT_C                   0x7fcu
+#define NV4_GDI_MONOCHROME_COLOR1_C       0x800u
+#define NV4_GDI_MONOCHROME_COLOR1_C_END   0xa00u
+#define NV4_GDI_CLIP_E_POINT0             0xbe4u
+#define NV4_GDI_CLIP_E_POINT1             0xbe8u
+#define NV4_GDI_COLOR0_E                  0xbecu
+#define NV4_GDI_COLOR1_E                  0xbf0u
+#define NV4_GDI_SIZE_IN_E                 0xbf4u
+#define NV4_GDI_SIZE_OUT_E                0xbf8u
+#define NV4_GDI_POINT_E                   0xbfcu
+#define NV4_GDI_MONOCHROME_COLOR01_E      0xc00u
+#define NV4_GDI_MONOCHROME_COLOR01_E_END  0xe00u
+#define NV4_GDI_FONT_F                    0xff0u
+#define NV4_GDI_CLIP_F_POINT0             0xff4u
+#define NV4_GDI_CLIP_F_POINT1             0xff8u
+#define NV4_GDI_COLOR1_F                  0xffcu
+#define NV4_GDI_CHARACTER_COLOR1_F        0x1000u
+#define NV4_GDI_CHARACTER_COLOR1_F_END    0x1400u
+#define NV4_GDI_FONT_G                    0x17f0u
+#define NV4_GDI_CLIP_G_POINT0             0x17f4u
+#define NV4_GDI_CLIP_G_POINT1             0x17f8u
+#define NV4_GDI_COLOR1_G                  0x17fcu
+#define NV4_GDI_CHARACTER_COLOR1_G_POINT  0x1800u /* 256 point and index pairs */
+#define NV4_GDI_CHARACTER_COLOR1_G_END    0x2000u
+
+/* Class 4Bh, NV3's GDI rectangle and text: groups A to E, D a transparent bitmap with a size drawn. */
+#define NV3_GDI_COLOR1_A                  0x3fcu
+#define NV3_GDI_UNCLIPPED_RECTANGLE_POINT 0x400u /* 64 point and size pairs */
+#define NV3_GDI_UNCLIPPED_RECTANGLE_END   0x600u
+#define NV3_GDI_CLIP_POINT0_B             0x7f4u
+#define NV3_GDI_CLIP_POINT1_B             0x7f8u
+#define NV3_GDI_COLOR1_B                  0x7fcu
+#define NV3_GDI_CLIPPED_RECTANGLE_POINT_0 0x800u /* 64 pairs of corners */
+#define NV3_GDI_CLIPPED_RECTANGLE_END     0xa00u
+#define NV3_GDI_CLIP_C_POINT0             0xbecu
+#define NV3_GDI_CLIP_C_POINT1             0xbf0u
+#define NV3_GDI_COLOR1_C                  0xbf4u
+#define NV3_GDI_SIZE_C                    0xbf8u
+#define NV3_GDI_POINT_C                   0xbfcu
+#define NV3_GDI_MONOCHROME_COLOR1_C       0xc00u
+#define NV3_GDI_MONOCHROME_COLOR1_C_END   0xe00u
+#define NV3_GDI_CLIP_D_POINT0             0xfe8u
+#define NV3_GDI_CLIP_D_POINT1             0xfecu
+#define NV3_GDI_COLOR1_D                  0xff0u
+#define NV3_GDI_SIZE_IN_D                 0xff4u
+#define NV3_GDI_SIZE_OUT_D                0xff8u
+#define NV3_GDI_POINT_D                   0xffcu
+#define NV3_GDI_MONOCHROME_COLOR1_D       0x1000u
+#define NV3_GDI_MONOCHROME_COLOR1_D_END   0x1200u
+#define NV3_GDI_CLIP_E_POINT0             0x13e4u
+#define NV3_GDI_CLIP_E_POINT1             0x13e8u
+#define NV3_GDI_COLOR0_E                  0x13ecu
+#define NV3_GDI_COLOR1_E                  0x13f0u
+#define NV3_GDI_SIZE_IN_E                 0x13f4u
+#define NV3_GDI_SIZE_OUT_E                0x13f8u
+#define NV3_GDI_POINT_E                   0x13fcu
+#define NV3_GDI_MONOCHROME_COLOR01_E      0x1400u
+#define NV3_GDI_MONOCHROME_COLOR01_E_END  0x1600u
+
+/* Class 39h, memory to memory format. */
+#define NV4_M2MF_DMA_BUFFER_IN       0x184u
+#define NV4_M2MF_DMA_BUFFER_OUT      0x188u
+#define NV4_M2MF_OFFSET_IN           0x30cu
+#define NV4_M2MF_OFFSET_OUT          0x310u
+#define NV4_M2MF_PITCH_IN            0x314u
+#define NV4_M2MF_PITCH_OUT           0x318u
+#define NV4_M2MF_LINE_LENGTH_IN      0x31cu
+#define NV4_M2MF_LINE_COUNT          0x320u
+#define NV4_M2MF_FORMAT              0x324u
+#define NV4_M2MF_FORMAT_INPUT_INC_1  0x001u
+#define NV4_M2MF_FORMAT_OUTPUT_INC_1 0x100u
+#define NV4_M2MF_BUF_NOTIFY          0x328u
+
+/* Class 9Fh, the GeForce2's blit; its other methods are NV3_BLIT_*'s. */
+#define NV15_BLIT_UNK010C 0x10cu /* envytools: untested, no effect seen */
+
+/* Classes 38h and 88h, DVD subpicture. */
+#define NV4_DVD_DMA_OVERLAY         0x184u
+#define NV4_DVD_DMA_IMAGEIN         0x188u
+#define NV4_DVD_DMA_IMAGEOUT        0x18cu
+#define NV4_DVD_IMAGEOUT_POINT      0x300u
+#define NV4_DVD_IMAGEOUT_SIZE       0x304u
+#define NV4_DVD_IMAGEOUT_FORMAT     0x308u
+#define NV4_DVD_IMAGEOUT_OFFSET     0x30cu
+#define NV4_DVD_IMAGEIN_DELTA_DU_DX 0x310u
+#define NV4_DVD_IMAGEIN_DELTA_DV_DY 0x314u
+#define NV4_DVD_IMAGEIN_SIZE        0x318u
+#define NV4_DVD_IMAGEIN_FORMAT      0x31cu
+#define NV4_DVD_IMAGEIN_OFFSET      0x320u
+#define NV4_DVD_IMAGEIN_POINT       0x324u
+#define NV4_DVD_OVERLAY_DELTA_DU_DX 0x328u
+#define NV4_DVD_OVERLAY_DELTA_DV_DY 0x32cu
+#define NV4_DVD_OVERLAY_SIZE        0x330u
+#define NV4_DVD_OVERLAY_FORMAT      0x334u
+#define NV4_DVD_OVERLAY_OFFSET      0x338u
+#define NV4_DVD_OVERLAY_POINT       0x33cu
+
+/* Scaled image from memory: classes 37h, 77h, 63h and 89h. */
+#define NV4_SIFM_CLIP_POINT 0x308u
+#define NV4_SIFM_CLIP_SIZE  0x30cu
+#define NV4_SIFM_OUT_POINT  0x310u
+#define NV4_SIFM_OUT_SIZE   0x314u
+#define NV4_SIFM_DU_DX      0x318u
+#define NV4_SIFM_DV_DY      0x31cu
+#define NV4_SIFM_SIZE       0x400u
+#define NV4_SIFM_FORMAT     0x404u
+#define NV4_SIFM_OFFSET     0x408u
+#define NV4_SIFM_POINT      0x40cu
+
+/* Stretched image from the CPU: classes 36h, 76h and 66h. */
+#define NV4_SIFC_SIZE_IN    0x304u
+#define NV4_SIFC_DX_DU      0x308u
+#define NV4_SIFC_DY_DV      0x30cu
+#define NV4_SIFC_CLIP_POINT 0x310u
+#define NV4_SIFC_CLIP_SIZE  0x314u
+#define NV4_SIFC_POINT12D4  0x318u
+#define NV4_SIFC_COLOR      0x400u /* the pixel words from here */
+
+/* Image from the CPU: classes 21h, 61h, 65h and 8Ah, and the indexed 60h and 64h (IIFC), one method switch. */
+#define NV4_IFC_POINT         0x304u
+#define NV4_IFC_COLOR         0x400u /* the pixel or index words from here, on either */
+#define NV4_IIFC_INDEX_FORMAT 0x3ecu
+#define NV4_IIFC_LUT_OFFSET   0x3f0u
+#define NV4_IIFC_POINT        0x3f4u
+
+/* Class 7Bh, texture from the CPU. */
+#define NV10_TFC_POINT           0x304u
+#define NV10_TFC_SIZE            0x308u
+#define NV10_TFC_CLIP_HORIZONTAL 0x30cu
+#define NV10_TFC_CLIP_VERTICAL   0x310u
+#define NV10_TFC_COLOR           0x400u /* the texel words from here, in pairs */
+
 #endif

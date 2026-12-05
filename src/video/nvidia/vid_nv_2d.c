@@ -965,10 +965,10 @@ nv_2d_scaled_format(unsigned format)
     switch (format) {
         case NV_COLOR_A1R5G5B5: return GFX3D_FMT_ARGB1555;
         case NV_COLOR_X1R5G5B5: return GFX3D_FMT_XRGB1555;
-        case 0xa: return GFX3D_FMT_RGB565;
-        case 0xe: return GFX3D_FMT_XRGB8888;
-        case 0x12: return GFX3D_FMT_YUYV;
-        case 0x13: return GFX3D_FMT_UYVY;
+        case NV_COLOR_R5G6B5: return GFX3D_FMT_RGB565;
+        case NV_COLOR_X8R8G8B8: return GFX3D_FMT_XRGB8888;
+        case NV_COLOR_V8YB8U8YA8: return GFX3D_FMT_YUYV;
+        case NV_COLOR_YB8V8YA8U8: return GFX3D_FMT_UYVY;
         case NV_COLOR_Y8: return GFX3D_FMT_Y8;
         // AY8's byte is alpha as well as Y, by its name; no source documents it
         case NV_COLOR_AY8: return GFX3D_FMT_I8;

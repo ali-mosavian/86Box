@@ -868,12 +868,12 @@ static int
 nv_gfx3d_surface_format(unsigned format)
 {
     switch (format) {
-        case 2:
-        case 3: return GFX3D_FMT_XRGB1555;
-        case 5: return GFX3D_FMT_RGB565;
-        case 7:
-        case 0xb: return GFX3D_FMT_XRGB8888;
-        case 0xc: return GFX3D_FMT_ARGB8888;
+        case NV4_PGRAPH_SURF_FORMAT_X1R5G5B5_Z1R5G5B5:
+        case NV4_PGRAPH_SURF_FORMAT_X1R5G5B5_X1R5G5B5: return GFX3D_FMT_XRGB1555;
+        case NV4_PGRAPH_SURF_FORMAT_R5G6B5: return GFX3D_FMT_RGB565;
+        case NV4_PGRAPH_SURF_FORMAT_X8R8G8B8_Z8R8G8B8:
+        case NV4_PGRAPH_SURF_FORMAT_X8R8G8B8_X8R8G8B8: return GFX3D_FMT_XRGB8888;
+        case NV4_PGRAPH_SURF_FORMAT_A8R8G8B8: return GFX3D_FMT_ARGB8888;
         default: return -1;
     }
 }

@@ -54,11 +54,11 @@ uint32_t
 nv_pmc_read(nv_t *d, uint32_t addr, int completes)
 {
     switch (addr) {
-        case 0: return d->chip->pmc_boot;
-        case 0x0100: return nv4_pmc_intr(d);
-        case 0x0140: return d->pmc_intr_enable;
-        case 0x0160: return d->chip->pmc_intr_line ? !nv4_pmc_asserted(d) : 0;
-        case 0x0200: return d->pmc_enable;
+        case NV3_PMC_BOOT_0: return d->chip->pmc_boot;
+        case NV3_PMC_INTR: return nv4_pmc_intr(d);
+        case NV3_PMC_INTR_ENABLE: return d->pmc_intr_enable;
+        case NV3_PMC_INTR_LINE: return d->chip->pmc_intr_line ? !nv4_pmc_asserted(d) : 0;
+        case NV3_PMC_ENABLE: return d->pmc_enable;
         default: return 0;
     }
 }
@@ -68,17 +68,17 @@ nv_pmc_write(nv_t *d, uint32_t addr, uint32_t value)
 {
     const nv_engines_t *engines = d->chip->engines;
     switch (addr) {
-        case 0x0100:
+        case NV3_PMC_INTR:
             if (d->chip->pmc_soft_intr) {
                 d->pmc_soft_intr = value & 0x80000000u;
                 nv_pmc_update_irq(d);
             }
             break;
-        case 0x0140:
+        case NV3_PMC_INTR_ENABLE:
             d->pmc_intr_enable = value & 3;
             nv_pmc_update_irq(d);
             break;
-        case 0x0200: {
+        case NV3_PMC_ENABLE: {
             nv_ptimer_update(d);
             const uint32_t disabled = d->pmc_enable & ~value;
             d->pmc_enable = value;

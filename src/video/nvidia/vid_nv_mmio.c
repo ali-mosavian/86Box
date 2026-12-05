@@ -11,13 +11,13 @@
 static uint32_t
 nv4_pextdev_read(nv_t *d, uint32_t addr, int completes)
 {
-    return addr == 0x101000 ? d->strap : 0;
+    return addr == NV3_PEXTDEV_BOOT_0 ? d->strap : 0;
 }
 
 static void
 nv4_pextdev_write(nv_t *d, uint32_t addr, uint32_t value)
 {
-    if (addr == 0x101000 && d->chip->strap_override)
+    if (addr == NV3_PEXTDEV_BOOT_0 && d->chip->strap_override)
         d->strap = value;
 }
 

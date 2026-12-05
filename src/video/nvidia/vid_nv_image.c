@@ -134,15 +134,15 @@ nv_image_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
 {
     nv_image_state_t *state = &d->graph.image;
     const int indexed = cls->rules & NV_CLASS_INDEXED;
-    const unsigned geometry = indexed ? 0x3f4 : 0x304;
-    if (indexed && method == 0x3ec) {
+    const unsigned geometry = indexed ? NV4_IIFC_POINT : NV4_IFC_POINT;
+    if (indexed && method == NV4_IIFC_INDEX_FORMAT) {
         // INDEX_FORMAT (envytools' MthdIndexFormat): above 1 is a data error, and bit 0 is taken all the same
         if (data > 1)
             nv_pgraph_data_error(d);
         state->index_format = data & 1;
         return 1;
     }
-    if (indexed && method == 0x3f0) {
+    if (indexed && method == NV4_IIFC_LUT_OFFSET) {
         state->palette_offset = data;
         return 1;
     }
@@ -158,7 +158,7 @@ nv_image_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
             state->cursor.column = state->cursor.row = 0;
             return 1;
         default:
-            if (method < 0x400)
+            if (method < NV4_IFC_COLOR)
                 return 0;
             break;
     }
@@ -203,17 +203,17 @@ nv_image_stretched_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsi
 {
     nv_stretched_image_t *image = &d->graph.image.stretched;
     switch (method) {
-        case 0x304: image->cursor.in_size = data; return 1;
-        case 0x308: image->dx_du = data; return 1;
-        case 0x30c: image->dy_dv = data; return 1;
-        case 0x310: image->clip_point = data; return 1;
-        case 0x314: image->clip_size = data; return 1;
-        case 0x318:
+        case NV4_SIFC_SIZE_IN: image->cursor.in_size = data; return 1;
+        case NV4_SIFC_DX_DU: image->dx_du = data; return 1;
+        case NV4_SIFC_DY_DV: image->dy_dv = data; return 1;
+        case NV4_SIFC_CLIP_POINT: image->clip_point = data; return 1;
+        case NV4_SIFC_CLIP_SIZE: image->clip_size = data; return 1;
+        case NV4_SIFC_POINT12D4:
             image->cursor.point = data;
             image->cursor.column = image->cursor.row = 0;
             return 1;
         default:
-            if (method < 0x400)
+            if (method < NV4_SIFC_COLOR)
                 return 0;
             break;
     }
@@ -263,7 +263,7 @@ nv_image_stretched_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsi
    18h, 18Ch ROP, 190h beta, 194h destination surface 58h), OPERATION 0-2 and NV1's FORMAT, Y8 at 1 (envytools' Sifc
    with is_new false). */
 const nv_class_t nv1_sifc_class = {
-    .id               = 0x36,
+    .id               = NV3_SIFC_CLASS,
     .format           = NV_FORMAT_UPLOAD,
     .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_NV1_STYLE,
     .gpu_safe         = { 0, 0x1ffc },
@@ -277,7 +277,7 @@ const nv_class_t nv1_sifc_class = {
    method of theirs gives VRAM back. */
 /* Class 60: NV10's palette formats on a chip whose 2D takes NV10's formats. */
 const nv_class_t nv_iifc_class = {
-    .id               = 0x60,
+    .id               = NV4_INDEX_CLASS,
     .format           = NV_FORMAT_INDEXED,
     .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A | NV_CLASS_INDEXED | NV_CLASS_FORMATS_2D | NV_CLASS_SWIZZLED,
     .gpu_safe         = { 0, 0x1ffc },
@@ -291,7 +291,7 @@ const nv_class_t nv_iifc_class = {
 /* NV5's indexed image from the CPU, which NV10 and NV15 keep: class 60h's methods and a colour conversion at 3E0h
    (envytools' pgraph_class_ifc.cc). The TNT has an operation class under this ID. */
 const nv_class_t nv5_iifc64_class = {
-    .id                = 0x64,
+    .id                = NV5_INDEX_CLASS,
     .format            = NV_FORMAT_INDEXED,
     .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A | NV_CLASS_INDEXED | NV_CLASS_NATIVE_IFC | NV_CLASS_SWIZZLED,
     .gpu_safe          = { 0, 0x1ffc },
@@ -304,7 +304,7 @@ const nv_class_t nv5_iifc64_class = {
 };
 
 const nv_class_t nv_ifc_class = {
-    .id               = 0x61,
+    .id               = NV4_IFC_CLASS,
     .format           = NV_FORMAT_UPLOAD,
     .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_2D,
     .gpu_safe         = { 0, 0x1ffc },
@@ -319,7 +319,7 @@ const nv_class_t nv_ifc_class = {
    chroma, 188h clip, 18Ch pattern 18h, 190h ROP, 194h beta, 198h destination surface 58h), OPERATION 0-2 and NV1's
    FORMAT, Y8 at 1 (envytools' Ifc with is_new false). */
 const nv_class_t nv1_ifc_class = {
-    .id               = 0x21,
+    .id               = NV1_IFC_CLASS,
     .format           = NV_FORMAT_UPLOAD,
     .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_2D | NV_CLASS_NV1_STYLE,
     .gpu_safe         = { 0, 0x1ffc },
@@ -331,7 +331,7 @@ const nv_class_t nv1_ifc_class = {
 
 /* NV5's image from the CPU, which NV10 and NV15 keep: class 61h's methods and a colour conversion at 2F8h. */
 const nv_class_t nv5_ifc65_class = {
-    .id                = 0x65,
+    .id                = NV5_IFC_CLASS,
     .format            = NV_FORMAT_UPLOAD,
     .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_NATIVE_IFC,
     .gpu_safe          = { 0, 0x1ffc },
@@ -344,7 +344,7 @@ const nv_class_t nv5_ifc65_class = {
 };
 
 const nv_class_t nv10_ifc8a_class = {
-    .id                = 0x8a,
+    .id                = NV10_IFC_CLASS,
     .format            = NV_FORMAT_UPLOAD,
     .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_NATIVE_IFC | NV_CLASS_WAIT_IDLE | NV_CLASS_PAIRED,
     .gpu_safe          = { 0, 0x1ffc },
@@ -359,7 +359,7 @@ const nv_class_t nv10_ifc8a_class = {
 /* NV5's stretched image from the CPU, which NV10 and NV15 keep: class 76h's methods and a colour conversion at
    2F8h. */
 const nv_class_t nv5_sifc66_class = {
-    .id                = 0x66,
+    .id                = NV5_SIFC_CLASS,
     .format            = NV_FORMAT_UPLOAD,
     .rules             = NV_CLASS_NOTIFY_DMA,
     .gpu_safe          = { 0, 0x1ffc },
@@ -373,7 +373,7 @@ const nv_class_t nv5_sifc66_class = {
 
 /* NV4's stretched image from the CPU: NV5's class 66h without its colour conversion. */
 const nv_class_t nv_sifc76_class = {
-    .id               = 0x76,
+    .id               = NV4_SIFC_CLASS,
     .format           = NV_FORMAT_UPLOAD,
     .rules            = NV_CLASS_NOTIFY_DMA,
     .gpu_safe         = { 0, 0x1ffc },

@@ -44,12 +44,12 @@ nv10_celsius_stencil_op(uint32_t value)
 {
     switch (value) {
         case 0: return GFX3D_STENCIL_ZERO;
-        case 0x150a: return GFX3D_STENCIL_INVERT;
-        case 0x1e01: return GFX3D_STENCIL_REPLACE;
-        case 0x1e02: return GFX3D_STENCIL_INCR_SAT;
-        case 0x1e03: return GFX3D_STENCIL_DECR_SAT;
-        case 0x8507: return GFX3D_STENCIL_INCR_WRAP;
-        case 0x8508: return GFX3D_STENCIL_DECR_WRAP;
+        case NV10_3D_STENCIL_OP_FAIL_INVERT: return GFX3D_STENCIL_INVERT;
+        case NV10_3D_STENCIL_OP_FAIL_REPLACE: return GFX3D_STENCIL_REPLACE;
+        case NV10_3D_STENCIL_OP_FAIL_INCR: return GFX3D_STENCIL_INCR_SAT;
+        case NV10_3D_STENCIL_OP_FAIL_DECR: return GFX3D_STENCIL_DECR_SAT;
+        case NV10_3D_STENCIL_OP_FAIL_INCR_WRAP: return GFX3D_STENCIL_INCR_WRAP;
+        case NV10_3D_STENCIL_OP_FAIL_DECR_WRAP: return GFX3D_STENCIL_DECR_WRAP;
         default: return GFX3D_STENCIL_KEEP;
     }
 }
@@ -76,19 +76,19 @@ nv10_celsius_texture(const nv10_celsius_texture_t *texture, gfx3d_texture_t *out
     switch (format) {
         case 0:
         case 1:
-        case 0x13: out->format = GFX3D_FMT_Y8; break;
+        case NV10_3D_TEX_FORMAT_FORMAT_I8_RECT: out->format = GFX3D_FMT_Y8; break;
         case 2:
-        case 0x10: out->format = GFX3D_FMT_ARGB1555; break;
+        case NV10_3D_TEX_FORMAT_FORMAT_A1R5G5B5_RECT: out->format = GFX3D_FMT_ARGB1555; break;
         case 3: out->format = GFX3D_FMT_XRGB1555; break;
         case 4: out->format = GFX3D_FMT_ARGB4444; break;
         case 5:
-        case 0x11: out->format = GFX3D_FMT_RGB565; break;
+        case NV10_3D_TEX_FORMAT_FORMAT_R5G6B5_RECT: out->format = GFX3D_FMT_RGB565; break;
         case 6:
-        case 0x12: out->format = GFX3D_FMT_ARGB8888; break;
+        case NV10_3D_TEX_FORMAT_FORMAT_A8R8G8B8_RECT: out->format = GFX3D_FMT_ARGB8888; break;
         case 7: out->format = GFX3D_FMT_XRGB8888; break;
-        case 0xc: out->format = GFX3D_FMT_DXT1; block = 8; break;
-        case 0xe: out->format = GFX3D_FMT_DXT3; block = 16; break;
-        case 0xf: out->format = GFX3D_FMT_DXT5; block = 16; break;
+        case NV10_3D_TEX_FORMAT_FORMAT_DXT1: out->format = GFX3D_FMT_DXT1; block = 8; break;
+        case NV10_3D_TEX_FORMAT_FORMAT_DXT3: out->format = GFX3D_FMT_DXT3; block = 16; break;
+        case NV10_3D_TEX_FORMAT_FORMAT_DXT5: out->format = GFX3D_FMT_DXT5; block = 16; break;
         default: return 0;
     }
     out->log2_width = (texture->format >> 16) & 15;
@@ -104,7 +104,7 @@ nv10_celsius_texture(const nv10_celsius_texture_t *texture, gfx3d_texture_t *out
     out->lod_bias = (int8_t) (texture->filter >> 8) / 16.0f;
     const unsigned texel = gfx3d_bytes_per_pixel(out->format);
     size[0] = size[1] = 1.0f;
-    if (format >= 0x10) {
+    if (format >= NV10_3D_TEX_FORMAT_FORMAT_A1R5G5B5_RECT) {
         const unsigned pitch = texture->control_b >> 16;
         out->clamp_width = texture->size >> 16;
         out->clamp_height = texture->size & 0xffff;
@@ -151,10 +151,10 @@ nv10_celsius_translate(const nv10_celsius_raster_t *raster, uint32_t color_forma
     gfx3d_state_t *st = &draw->state;
     gfx3d_state_reset(st);
     switch (color_format) {
-        case 5: st->color_format = GFX3D_FMT_RGB565; break;
-        case 7:
-        case 0xb: st->color_format = GFX3D_FMT_XRGB8888; break;
-        case 0xc: st->color_format = GFX3D_FMT_ARGB8888; break;
+        case NV4_PGRAPH_SURF_FORMAT_R5G6B5: st->color_format = GFX3D_FMT_RGB565; break;
+        case NV4_PGRAPH_SURF_FORMAT_X8R8G8B8_Z8R8G8B8:
+        case NV4_PGRAPH_SURF_FORMAT_X8R8G8B8_X8R8G8B8: st->color_format = GFX3D_FMT_XRGB8888; break;
+        case NV4_PGRAPH_SURF_FORMAT_A8R8G8B8: st->color_format = GFX3D_FMT_ARGB8888; break;
         default: return 0;
     }
     st->depth_test = raster->depth_enable != 0;
@@ -296,7 +296,7 @@ nv10_graph_draw_primitive(nv_t *d, unsigned subchannel, nv10_celsius_t *celsius,
 {
     const nv10_celsius_raster_t *raster = &celsius->raster;
     const unsigned format = (nv_surface_formats(d) >> 8) & 15;
-    const unsigned color_bytes = format == 5 ? 2 : 4;
+    const unsigned color_bytes = format == NV4_PGRAPH_SURF_FORMAT_R5G6B5 ? 2 : 4;
     // NV10 and NV15 derive depth precision from the color surface format.
     const unsigned depth_bits = color_bytes == 2 ? 16 : 24;
     const int stencil = depth_bits == 24 && (raster->raster_enables & NV10_CELSIUS_STENCIL_ENABLE);
@@ -671,10 +671,10 @@ nv10_celsius_blend_factor(uint32_t value)
 {
     if (value <= 1)
         return value;
-    if (value >= 0x300 && value <= 0x308)
-        return value - 0x300 + 2;
-    if (value >= 0x8001 && value <= 0x8004)
-        return value - 0x8001 + 12;
+    if (value >= NV10_3D_BLEND_FUNC_SRC_SRC_COLOR && value <= NV10_3D_BLEND_FUNC_SRC_SRC_ALPHA_SATURATE)
+        return value - NV10_3D_BLEND_FUNC_SRC_SRC_COLOR + 2;
+    if (value >= NV10_3D_BLEND_FUNC_SRC_CONSTANT_COLOR && value <= NV10_3D_BLEND_FUNC_SRC_ONE_MINUS_CONSTANT_ALPHA)
+        return value - NV10_3D_BLEND_FUNC_SRC_CONSTANT_COLOR + 12;
     return 1;
 }
 
@@ -763,10 +763,11 @@ nv10_celsius_bind_dma(nv_t *d, nv10_celsius_t *celsius, int vertex, uint32_t ins
 {
     const uint32_t flags     = nv_ramin_readl(d, instance << 4);
     const unsigned dma_class = flags & 0xfff;
-    if (dma_class != 0x30 && dma_class != 0x3d && dma_class != (vertex ? 2u : 3u) &&
-        (d->graph.debug[3] & NV4_PGRAPH_DEBUG_3_DMA_CHECK))
+    if (dma_class != NV1_NULL_CLASS && dma_class != NV3_DMA_IN_MEMORY_CLASS
+        && dma_class != (vertex ? NV1_DMA_FROM_MEMORY_CLASS : NV1_DMA_TO_MEMORY_CLASS)
+        && (d->graph.debug[3] & NV4_PGRAPH_DEBUG_3_DMA_CHECK))
         nv_pgraph_error(d, NV4_PGRAPH_DATA_ERROR);
-    if (vertex && dma_class != 0x30) {
+    if (vertex && dma_class != NV1_NULL_CLASS) {
         if (!(flags & 0x3000)) {
             d->graph.intr |= NV10_PGRAPH_TLB_PRESENT_VTX;
             d->graph.access = 0;
@@ -774,7 +775,7 @@ nv10_celsius_bind_dma(nv_t *d, nv10_celsius_t *celsius, int vertex, uint32_t ins
         if (nv_dma_unaligned(d, instance))
             nv_pgraph_error(d, NV4_PGRAPH_PROTECTION_ERROR);
     }
-    *(vertex ? &celsius->vertex_dma : &celsius->state_dma) = dma_class == 0x30 ? 0 : instance & 0xffff;
+    *(vertex ? &celsius->vertex_dma : &celsius->state_dma) = dma_class == NV1_NULL_CLASS ? 0 : instance & 0xffff;
 }
 
 /* A state method marked W in the Celsius chapter, with `code` warning 1 or 2 for a value it does not take: inside a
@@ -794,15 +795,15 @@ nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
     nv10_celsius_t *celsius = &d->graph.celsius.channel[channel];
     nv10_celsius_raster_t *raster = &celsius->raster;
 
-    if (method >= 0x1800)
+    if (method >= NV10_3D_VTXBUF_DATA)
         return nv10_graph_celsius_inline(d, subchannel, celsius, data);
-    if (method >= 0x200 && method < 0x400)
+    if (method >= NV10_3D_RT_HORIZ && method < NV10_3D_MODELVIEW_MATRIX)
         celsius->draw.current = 0;
 
-    if (method >= 0x218 && method < 0x258) {
+    if (method >= NV10_3D_TEX_OFFSET && method < NV10_3D_TEX_END) {
         static const uint8_t bundle_word[] = { 0, 2, 3, 4, 5, 6, 7, 1 };
         nv10_celsius_texture_t *texture = &raster->texture[(method >> 2) & 1];
-        const unsigned word = bundle_word[(method - 0x218) >> 3];
+        const unsigned word = bundle_word[(method - NV10_3D_TEX_OFFSET) >> 3];
         uint32_t mask;
         uint32_t *reg = nv10_celsius_texture_word(texture, word, &mask);
         if (word == 0)
@@ -810,16 +811,16 @@ nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
         *reg = data & mask;
         return 1;
     }
-    if (method >= 0x260 && method < 0x290) {
+    if (method >= NV10_3D_RC_IN_ALPHA && method < NV10_3D_RC_END) {
         nv10_combiner_t *combiner = &raster->combiner;
         uint32_t mask;
-        uint32_t *reg = nv10_celsius_combiner_word(combiner, (method - 0x260) >> 2, &mask);
+        uint32_t *reg = nv10_celsius_combiner_word(combiner, (method - NV10_3D_RC_IN_ALPHA) >> 2, &mask);
         *reg = data & mask;
         combiner->enabled = 1;
         return 1;
     }
-    if (method >= 0xd00 && method < 0xd40) {
-        const unsigned attr = (method - 0xd00) >> 3;
+    if (method >= NV10_3D_VTXBUF_OFFSET && method < NV10_3D_VTXBUF_END) {
+        const unsigned attr = (method - NV10_3D_VTXBUF_OFFSET) >> 3;
         if (method & 4) {
             celsius->vertex_format[attr] = data & 0x0100fc77;
             nv10_celsius_vertex_layout(celsius);
@@ -829,12 +830,12 @@ nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
         }
         return 1;
     }
-    if (method >= 0xe00 && method < 0x1000)
+    if (method >= NV10_3D_VTXBUF_ELEMENT_U16 && method < NV10_3D_VTXBUF_ELEMENT_U16_END)
         return nv10_celsius_array_vertex(d, subchannel, celsius, data & 0xffff) &&
                nv10_celsius_array_vertex(d, subchannel, celsius, data >> 16);
-    if (method >= 0x1100 && method < 0x1200)
+    if (method >= NV10_3D_VTXBUF_ELEMENT_U32 && method < NV10_3D_VTXBUF_ELEMENT_U32_END)
         return nv10_celsius_array_vertex(d, subchannel, celsius, data);
-    if (method >= 0x1400 && method < 0x1600) {
+    if (method >= NV10_3D_VTXBUF_BATCH && method < NV10_3D_VTXBUF_BATCH_END) {
         const unsigned first = data & 0xffff;
         const unsigned count = (data >> 24) + 1;
         for (unsigned i = 0; i < count; i++) {
@@ -843,7 +844,7 @@ nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
         }
         return 1;
     }
-    if (method >= 0x400 && method < 0x500) {
+    if (method >= NV10_3D_MODELVIEW_MATRIX && method < NV10_3D_PROJECTION_MATRIX) {
         const unsigned word = (method & 0x3f) >> 2;
         const unsigned matrix = (method >> 6) & 1;
         if (method & 0x80)
@@ -852,125 +853,128 @@ nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
             raster->modelview[matrix][word] = data;
         return 1;
     }
-    if (method >= 0x3c0 && method < 0x3e0) {
-        const unsigned index = (method - 0x3c0) >> 2;
+    if (method >= NV10_3D_TEX_GEN_MODE && method < NV10_3D_TEX_GEN_MODE_END) {
+        const unsigned index = (method - NV10_3D_TEX_GEN_MODE) >> 2;
         raster->texgen_mode[index >> 2][index & 3] = data;
         return 1;
     }
-    if (method >= 0x600 && method < 0x680) {
-        const unsigned index = (method - 0x600) >> 2;
+    if (method >= NV10_3D_TEX_GEN_COEFF && method < NV10_3D_TEX_GEN_COEFF_END) {
+        const unsigned index = (method - NV10_3D_TEX_GEN_COEFF) >> 2;
         raster->texgen_coeff[index >> 4][index & 15] = data;
         return 1;
     }
-    if (method >= 0x680 && method <= 0x688) {
-        raster->fog_coeff[(method - 0x680) >> 2] = data;
+    if (method >= NV10_3D_FOG_COEFF(0) && method <= NV10_3D_FOG_COEFF(2)) {
+        raster->fog_coeff[(method - NV10_3D_FOG_COEFF(0)) >> 2] = data;
         return 1;
     }
-    if (method >= 0x6a0 && method < 0x6b8) {
-        raster->shininess[(method - 0x6a0) >> 2] = data;
+    if (method >= NV10_3D_MATERIAL_SHININESS && method < NV10_3D_MATERIAL_SHININESS_END) {
+        raster->shininess[(method - NV10_3D_MATERIAL_SHININESS) >> 2] = data;
         return 1;
     }
-    if (method >= 0x6c4 && method <= 0x6cc) {
-        raster->scene_ambient[(method - 0x6c4) >> 2] = data;
+    if (method >= NV10_3D_LIGHT_MODEL_AMBIENT_R && method <= NV10_3D_LIGHT_MODEL_AMBIENT_B) {
+        raster->scene_ambient[(method - NV10_3D_LIGHT_MODEL_AMBIENT_R) >> 2] = data;
         return 1;
     }
-    if (method >= 0x800 && method < 0xc00) {
-        nv10_celsius_light_t *light = &raster->light[(method - 0x800) >> 7];
+    if (method >= NV10_3D_LIGHT && method < NV10_3D_LIGHT_END) {
+        nv10_celsius_light_t *light = &raster->light[(method - NV10_3D_LIGHT) >> 7];
         const unsigned offset = method & 0x7f;
-        if (offset < 0xc) {
+        if (offset < NV10_3D_LIGHT_DIFFUSE) {
             light->ambient[offset >> 2] = data;
             return 1;
         }
-        if (offset < 0x18) {
-            light->diffuse[(offset - 0xc) >> 2] = data;
+        if (offset < NV10_3D_LIGHT_SPECULAR) {
+            light->diffuse[(offset - NV10_3D_LIGHT_DIFFUSE) >> 2] = data;
             return 1;
         }
-        if (offset < 0x24) {
-            light->specular[(offset - 0x18) >> 2] = data;
+        if (offset < NV10_3D_LIGHT_LOCAL_RANGE) {
+            light->specular[(offset - NV10_3D_LIGHT_SPECULAR) >> 2] = data;
             return 1;
         }
-        if (offset == 0x24) {
+        if (offset == NV10_3D_LIGHT_LOCAL_RANGE) {
             light->local_range = data;
             return 1;
         }
-        if (offset >= 0x28 && offset < 0x34) {
-            light->half_vector[(offset - 0x28) >> 2] = data;
+        if (offset >= NV10_3D_LIGHT_HALF_VECTOR && offset < NV10_3D_LIGHT_DIRECTION) {
+            light->half_vector[(offset - NV10_3D_LIGHT_HALF_VECTOR) >> 2] = data;
             return 1;
         }
-        if (offset >= 0x34 && offset < 0x40) {
-            light->direction[(offset - 0x34) >> 2] = data;
+        if (offset >= NV10_3D_LIGHT_DIRECTION && offset < NV10_3D_LIGHT_SPOT_CUTOFF) {
+            light->direction[(offset - NV10_3D_LIGHT_DIRECTION) >> 2] = data;
             return 1;
         }
-        if (offset >= 0x40 && offset < 0x4c) {
-            light->spot[(offset - 0x40) >> 2] = data;
+        if (offset >= NV10_3D_LIGHT_SPOT_CUTOFF && offset < NV10_3D_LIGHT_SPOT_DIRECTION) {
+            light->spot[(offset - NV10_3D_LIGHT_SPOT_CUTOFF) >> 2] = data;
             return 1;
         }
-        if (offset >= 0x4c && offset < 0x5c) {
+        if (offset >= NV10_3D_LIGHT_SPOT_DIRECTION && offset < NV10_3D_LIGHT_POSITION) {
             // The spot direction goes to its transform row as a whole, on its last word.
-            const unsigned component = (offset - 0x4c) >> 2;
+            const unsigned component = (offset - NV10_3D_LIGHT_SPOT_DIRECTION) >> 2;
             celsius->spot_direction_staging[component] = data;
             if (component == 3)
                 memcpy(light->spot_direction, celsius->spot_direction_staging, sizeof(light->spot_direction));
             return 1;
         }
-        if (offset >= 0x5c && offset < 0x68) {
-            const unsigned component = (offset - 0x5c) >> 2;
+        if (offset >= NV10_3D_LIGHT_POSITION && offset < NV10_3D_LIGHT_ATTENUATION) {
+            const unsigned component = (offset - NV10_3D_LIGHT_POSITION) >> 2;
             celsius->light_position_staging[component] = data;
             if (component == 2)
                 memcpy(light->position, celsius->light_position_staging, sizeof(light->position));
             return 1;
         }
-        if (offset >= 0x68 && offset < 0x74) {
+        if (offset >= NV10_3D_LIGHT_ATTENUATION && offset < NV10_3D_LIGHT_ATTENUATION_END) {
             // Positional lights use the same vector slot as the distant half vector.
-            light->half_vector[(offset - 0x68) >> 2] = data;
+            light->half_vector[(offset - NV10_3D_LIGHT_ATTENUATION) >> 2] = data;
             return 1;
         }
         return 0;
     }
-    if (method >= 0x3a8 && method <= 0x3b4) {
-        raster->material_factor[(method - 0x3a8) >> 2] = data;
+    if (method >= NV10_3D_MATERIAL_FACTOR_R && method <= NV10_3D_MATERIAL_FACTOR_A) {
+        raster->material_factor[(method - NV10_3D_MATERIAL_FACTOR_R) >> 2] = data;
         return 1;
     }
-    if (method >= 0x540 && method < 0x5c0) {
-        const unsigned word = (method - 0x540) >> 2;
+    if (method >= NV10_3D_TEX_MATRIX && method < NV10_3D_TEX_MATRIX_END) {
+        const unsigned word = (method - NV10_3D_TEX_MATRIX) >> 2;
         raster->texture_matrix[word >> 4][word & 15] = data;
         return 1;
     }
-    if (method >= 0x360 && method <= 0x378) {
-        raster->stencil[(method - 0x360) >> 2] = data;
+    if (method >= NV10_3D_STENCIL_MASK && method <= NV10_3D_STENCIL_OP_ZPASS) {
+        raster->stencil[(method - NV10_3D_STENCIL_MASK) >> 2] = data;
         return 1;
     }
-    if ((method >= 0xc50 && method <= 0xc68) || (method >= 0xc70 && method <= 0xc88)) {
+    if ((method >= NV10_3D_VERTEX_COL_4F_R && method <= NV10_3D_VERTEX_COL_3F_B)
+        || (method >= NV10_3D_VERTEX_COL2_4F_R && method <= NV10_3D_VERTEX_COL2_3F_B)) {
         const unsigned component = (method & 0xf) >> 2;
         const unsigned shift = component * 8;
-        uint32_t *color = method < 0xc70 ? &celsius->vertex.color : &celsius->vertex.secondary;
+        uint32_t *color = method < NV10_3D_VERTEX_COL2_4F_R ? &celsius->vertex.color : &celsius->vertex.secondary;
         *color = (*color & ~(0xffu << shift)) | (nv10_vertex_color_byte(data) << shift);
-        if (method == 0xc68)
+        if (method == NV10_3D_VERTEX_COL_3F_B)
             *color |= 0xff000000u;
         return 1;
     }
-    if ((method >= 0xca0 && method <= 0xcac) || (method >= 0xcc8 && method <= 0xcd4)) {
-        const unsigned unit = method >= 0xcc8;
-        const unsigned component = (method - (unit ? 0xcc8 : 0xca0)) >> 2;
+    if ((method >= NV10_3D_VERTEX_TX0_4F_S && method <= NV10_3D_VERTEX_TX0_4F_Q)
+        || (method >= NV10_3D_VERTEX_TX1_4F_S && method <= NV10_3D_VERTEX_TX1_4F_Q)) {
+        const unsigned unit = method >= NV10_3D_VERTEX_TX1_4F_S;
+        const unsigned component = (method - (unit ? NV10_3D_VERTEX_TX1_4F_S : NV10_3D_VERTEX_TX0_4F_S)) >> 2;
         celsius->vertex.texture[unit][component] = data;
         return 1;
     }
-    if ((method >= 0xc90 && method <= 0xc94) || (method >= 0xcb8 && method <= 0xcbc)) {
-        const unsigned unit = method >= 0xcb8;
-        const unsigned component = (method - (unit ? 0xcb8 : 0xc90)) >> 2;
+    if ((method >= NV10_3D_VERTEX_TX0_2F_S && method <= NV10_3D_VERTEX_TX0_2F_T)
+        || (method >= NV10_3D_VERTEX_TX1_2F_S && method <= NV10_3D_VERTEX_TX1_2F_T)) {
+        const unsigned unit = method >= NV10_3D_VERTEX_TX1_2F_S;
+        const unsigned component = (method - (unit ? NV10_3D_VERTEX_TX1_2F_S : NV10_3D_VERTEX_TX0_2F_S)) >> 2;
         celsius->vertex.texture[unit][component] = data;
         celsius->vertex.texture[unit][2] = 0;
         celsius->vertex.texture[unit][3] = 0x3f800000;
         return 1;
     }
-    if (method >= 0xc30 && method <= 0xc38) {
-        celsius->vertex.normal[(method - 0xc30) >> 2] = data;
+    if (method >= NV10_3D_VERTEX_NOR_3F_X && method <= NV10_3D_VERTEX_NOR_3F_Z) {
+        celsius->vertex.normal[(method - NV10_3D_VERTEX_NOR_3F_X) >> 2] = data;
         return 1;
     }
-    if (method == 0xc40 || method == 0xc44) {
+    if (method == NV10_3D_VERTEX_NOR_3I_XY || method == NV10_3D_VERTEX_NOR_3I_Z) {
         // VERTEX_NOR_3I (envytools' MthdCelsiusVtxAttrNShort): normalized shorts, x and y, then z in the low half.
         uint32_t *normal = celsius->vertex.normal;
-        if (method == 0xc44) {
+        if (method == NV10_3D_VERTEX_NOR_3I_Z) {
             normal[2] = nv10_celsius_nshort_float(data);
             return 1;
         }
@@ -978,11 +982,13 @@ nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
         normal[1] = nv10_celsius_nshort_float(data >> 16);
         return 1;
     }
-    if (method == 0xc98 || method == 0xcb0 || method == 0xcb4 || method == 0xcc0 || method == 0xcd8 || method == 0xcdc) {
+    if (method == NV10_3D_VERTEX_TX0_2I || method == NV10_3D_VERTEX_TX0_4I_ST || method == NV10_3D_VERTEX_TX0_4I_RQ
+        || method == NV10_3D_VERTEX_TX1_2I || method == NV10_3D_VERTEX_TX1_4I_ST
+        || method == NV10_3D_VERTEX_TX1_4I_RQ) {
         // VERTEX_TXn_2I and _4I (envytools' MthdCelsiusVtxAttrShort): shorts, s and t, then r and q; the first word
         // sets r to 0 and q to 1.
-        uint32_t      *texture = celsius->vertex.texture[method >= 0xcc0];
-        const unsigned first   = method == 0xcb4 || method == 0xcdc ? 2 : 0;
+        uint32_t      *texture = celsius->vertex.texture[method >= NV10_3D_VERTEX_TX1_2I];
+        const unsigned first   = method == NV10_3D_VERTEX_TX0_4I_RQ || method == NV10_3D_VERTEX_TX1_4I_RQ ? 2 : 0;
         texture[first]         = nv10_celsius_short_float(d, data);
         texture[first + 1]     = nv10_celsius_short_float(d, data >> 16);
         if (!first) {
@@ -991,10 +997,11 @@ nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
         }
         return 1;
     }
-    if ((method >= 0xc10 && method <= 0xc14) || (method >= 0xc28 && method <= 0xc2c)) {
+    if ((method >= NV10_3D_VERTEX_POS_3I_XY && method <= NV10_3D_VERTEX_POS_3I_Z)
+        || (method >= NV10_3D_VERTEX_POS_4I_XY && method <= NV10_3D_VERTEX_POS_4I_ZW)) {
         // VERTEX_POS_3I and _4I (rnndb; envytools leaves them untested): shorts, x and y, then z (and w); the last
         // word sends the vertex, as the float forms do.
-        const unsigned last  = method >= 0xc28 ? 3 : 2;
+        const unsigned last  = method >= NV10_3D_VERTEX_POS_4I_XY ? 3 : 2;
         const unsigned first = method & 4 ? 2 : 0;
         for (unsigned half = 0; half < 2 && first + half <= last; half++) {
             const uint32_t value = nv10_celsius_short_float(d, data >> (16 * half));
@@ -1003,200 +1010,200 @@ nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
         }
         return 1;
     }
-    if (method >= 0x500 && method < 0x540) {
-        raster->projection[(method - 0x500) >> 2] = data;
+    if (method >= NV10_3D_PROJECTION_MATRIX && method < NV10_3D_PROJECTION_MATRIX_END) {
+        raster->projection[(method - NV10_3D_PROJECTION_MATRIX) >> 2] = data;
         return 1;
     }
-    if (method >= 0x68c && method < 0x69c) {
-        raster->fog_plane[(method - 0x68c) >> 2] = data;
+    if (method >= NV10_3D_FOG_PLANE && method < NV10_3D_FOG_PLANE_END) {
+        raster->fog_plane[(method - NV10_3D_FOG_PLANE) >> 2] = data;
         return 1;
     }
-    if (method >= 0x718 && method < 0x728) {
-        celsius->eye_position[(method - 0x718) >> 2] = data;
+    if (method >= NV10_3D_LIGHT_EYE_POSITION && method < NV10_3D_LIGHT_EYE_POSITION_END) {
+        celsius->eye_position[(method - NV10_3D_LIGHT_EYE_POSITION) >> 2] = data;
         return 1;
     }
-    if (method >= 0x6e8 && method < 0x6f8) {
-        raster->viewport_translate[(method - 0x6e8) >> 2] = data;
+    if (method >= NV10_3D_VIEWPORT_TRANSLATE && method < NV10_3D_VIEWPORT_TRANSLATE_END) {
+        raster->viewport_translate[(method - NV10_3D_VIEWPORT_TRANSLATE) >> 2] = data;
         return 1;
     }
-    if (method >= 0xc00 && method <= 0xc08)
-        return nv10_graph_celsius_vertex(d, subchannel, celsius, (method - 0xc00) >> 2, 2, data);
-    if (method >= 0xc18 && method <= 0xc24)
-        return nv10_graph_celsius_vertex(d, subchannel, celsius, (method - 0xc18) >> 2, 3, data);
-    if (method >= 0x2c0 && method < 0x300) {
-        const unsigned index = (method - 0x2c0) >> 2;
+    if (method >= NV10_3D_VERTEX_POS_3F_X && method <= NV10_3D_VERTEX_POS_3F_Z)
+        return nv10_graph_celsius_vertex(d, subchannel, celsius, (method - NV10_3D_VERTEX_POS_3F_X) >> 2, 2, data);
+    if (method >= NV10_3D_VERTEX_POS_4F_X && method <= NV10_3D_VERTEX_POS_4F_W)
+        return nv10_graph_celsius_vertex(d, subchannel, celsius, (method - NV10_3D_VERTEX_POS_4F_X) >> 2, 3, data);
+    if (method >= NV10_3D_VIEWPORT_CLIP_HORIZ && method < NV10_3D_VIEWPORT_CLIP_END) {
+        const unsigned index = (method - NV10_3D_VIEWPORT_CLIP_HORIZ) >> 2;
         celsius->viewport_clip[index >> 3][index & 7] = data & 0x0fff0fff;
         return 1;
     }
 
-    if (method >= 0x6f8 && method <= 0x714) {
+    if (method >= NV10_3D_POINT_PARAMETER(0) && method <= NV10_3D_POINT_PARAMETER(7)) {
         if (nv10_celsius_state_ok(d, celsius, 0))
-            celsius->point_parameter[(method - 0x6f8) >> 2] = data;
+            celsius->point_parameter[(method - NV10_3D_POINT_PARAMETER(0)) >> 2] = data;
         return 1;
     }
 
     switch (method) {
-        case 0x108:
+        case NV10_3D_WARNING:
             nv_pgraph_warning_method(d, subchannel, data);
             return 1;
-        case 0x110: /* SYNC takes any value (envytools' MthdSync) */
-        case 0x114: /* 96h: no known effect; envytools leaves it untested, and the drivers never send it */
+        case NV10_3D_SYNC: /* SYNC takes any value (envytools' MthdSync) */
+        case NV15_3D_UNK0114: /* 96h: no known effect; envytools leaves it untested, and the drivers never send it */
             return 1;
-        case 0x184:
-        case 0x188:
-            nv_bind_dma(d, subchannel, method == 0x184 ? NV_BIND_DMA_A : NV_BIND_DMA_B, 2, data);
+        case NV4_GRAPH_DMA_A:
+        case NV4_GRAPH_DMA_B:
+            nv_bind_dma(d, subchannel, method == NV4_GRAPH_DMA_A ? NV_BIND_DMA_A : NV_BIND_DMA_B, 2, data);
             return 1;
-        case 0x18c:
-        case 0x190:
-            nv10_celsius_bind_dma(d, celsius, method == 0x18c, data);
+        case NV10_3D_DMA_VTXBUF:
+        case NV10_3D_DMA_STATE:
+            nv10_celsius_bind_dma(d, celsius, method == NV10_3D_DMA_VTXBUF, data);
             return 1;
-        case 0x194:
-        case 0x198:
-            nv_surface_bind(d, method == 0x194 ? 2 : 3, 0, 63, data);
+        case NV10_3D_DMA_COLOR:
+        case NV10_3D_DMA_ZETA:
+            nv_surface_bind(d, method == NV10_3D_DMA_COLOR ? 2 : 3, 0, 63, data);
             return 1;
-        case 0x200:
-        case 0x204: {
-            const unsigned axis = (method - 0x200) >> 2;
+        case NV10_3D_RT_HORIZ:
+        case NV10_3D_RT_VERT: {
+            const unsigned axis = (method - NV10_3D_RT_HORIZ) >> 2;
             const int origin = (int16_t) data;
             celsius->target_clip[axis] = origin;
             celsius->target_clip[axis + 2] = origin + (data >> 16);
             return 1;
         }
-        case 0x208:
+        case NV10_3D_RT_FORMAT:
             nv_surface_3d_format(d, 1, data);
             return 1;
-        case 0x20c:
+        case NV10_3D_RT_PITCH:
             nv_surface_pitch_pair(d, 2, 3, 1, data);
             return 1;
-        case 0x210:
-        case 0x214:
-            nv_surface_offset(d, method == 0x210 ? 2 : 3, 63, data);
+        case NV10_3D_COLOR_OFFSET:
+        case NV10_3D_ZETA_OFFSET:
+            nv_surface_offset(d, method == NV10_3D_COLOR_OFFSET ? 2 : 3, 63, data);
             return 1;
-        case 0x290:
+        case NV10_3D_CONFIG:
             celsius->config = data & 0x01111101;
             return 1;
-        case 0x294: raster->light_model = data & 0x10007; return 1;
-        case 0x298: raster->color_material = data & 0xf; return 1;
-        case 0x29c: raster->fog_mode = data; return 1;
-        case 0x2a0: raster->fog_source = data; return 1;
-        case 0x2a4: raster->fog_enable = data & 1; return 1;
-        case 0x2a8: raster->fog_color = data; return 1;
-        case 0x2ac:
-        case 0x2b0:
+        case NV10_3D_LIGHT_MODEL: raster->light_model = data & 0x10007; return 1;
+        case NV10_3D_COLOR_MATERIAL: raster->color_material = data & 0xf; return 1;
+        case NV10_3D_FOG_MODE: raster->fog_mode = data; return 1;
+        case NV10_3D_FOG_COORD: raster->fog_source = data; return 1;
+        case NV10_3D_FOG_ENABLE: raster->fog_enable = data & 1; return 1;
+        case NV10_3D_FOG_COLOR: raster->fog_color = data; return 1;
+        case NV10_3D_TEX_COLOR_KEY(0):
+        case NV10_3D_TEX_COLOR_KEY(1):
             if (nv10_celsius_state_ok(d, celsius, 0))
-                celsius->texture_color_key[(method - 0x2ac) >> 2] = data;
+                celsius->texture_color_key[(method - NV10_3D_TEX_COLOR_KEY(0)) >> 2] = data;
             return 1;
-        case 0x2b4:
+        case NV10_3D_VIEWPORT_CLIP_MODE:
             if (nv_pgraph_data_valid(d, data < 2))
                 celsius->viewport_clip_mode = data & 1;
             return 1;
-        case 0x300: raster->alpha_enable = data & 1; return 1;
-        case 0x304:
+        case NV10_3D_ALPHA_FUNC_ENABLE: raster->alpha_enable = data & 1; return 1;
+        case NV10_3D_BLEND_FUNC_ENABLE:
             raster->blend = (raster->blend & ~NV10_CELSIUS_BLEND_ENABLE) |
                             ((data & 1) ? NV10_CELSIUS_BLEND_ENABLE : 0);
             return 1;
-        case 0x308: raster->cull_enable = data & 1; return 1;
-        case 0x30c: raster->depth_enable = data & 1; return 1;
-        case 0x310: raster->dither = data & 1; return 1;
-        case 0x314: raster->lighting = data & 1; return 1;
-        case 0x318:
-        case 0x31c:
-        case 0x320:
-        case 0x324:
-        case 0x328:
-        case 0x32c:
-        case 0x330:
-        case 0x334:
-        case 0x338: {
-            const unsigned bit = (method - 0x318) >> 2;
+        case NV10_3D_CULL_FACE_ENABLE: raster->cull_enable = data & 1; return 1;
+        case NV10_3D_DEPTH_TEST_ENABLE: raster->depth_enable = data & 1; return 1;
+        case NV10_3D_DITHER_ENABLE: raster->dither = data & 1; return 1;
+        case NV10_3D_LIGHTING_ENABLE: raster->lighting = data & 1; return 1;
+        case NV10_3D_POINT_PARAMETERS_ENABLE:
+        case NV10_3D_POINT_SMOOTH_ENABLE:
+        case NV10_3D_LINE_SMOOTH_ENABLE:
+        case NV10_3D_POLYGON_SMOOTH_ENABLE:
+        case NV10_3D_VERTEX_WEIGHT_ENABLE:
+        case NV10_3D_STENCIL_ENABLE:
+        case NV10_3D_POLYGON_OFFSET_POINT_ENABLE:
+        case NV10_3D_POLYGON_OFFSET_LINE_ENABLE:
+        case NV10_3D_POLYGON_OFFSET_FILL_ENABLE: {
+            const unsigned bit = (method - NV10_3D_POINT_PARAMETERS_ENABLE) >> 2;
             raster->raster_enables = (raster->raster_enables & ~(1u << bit)) | ((data & 1) << bit);
             return 1;
         }
-        case 0x33c: raster->alpha_func = data; return 1;
-        case 0x340: raster->alpha_ref = data & 0xff; return 1;
-        case 0x344:
-        case 0x348: {
-            const unsigned shift = method - 0x340;
+        case NV10_3D_ALPHA_FUNC_FUNC: raster->alpha_func = data; return 1;
+        case NV10_3D_ALPHA_FUNC_REF: raster->alpha_ref = data & 0xff; return 1;
+        case NV10_3D_BLEND_FUNC_SRC:
+        case NV10_3D_BLEND_FUNC_DST: {
+            const unsigned shift = method - NV10_3D_BLEND_FUNC_SRC + 4; /* BLEND bits 7:4, then 11:8 */
             raster->blend = (raster->blend & ~(15u << shift)) | (nv10_celsius_blend_factor(data) << shift);
             return 1;
         }
-        case 0x34c: raster->blend_color = data; return 1;
-        case 0xd40: /* COLOR_LOGIC_OP_ENABLE: class 96h only, 56h lists it as illegal */
+        case NV10_3D_BLEND_COLOR: raster->blend_color = data; return 1;
+        case NV15_3D_COLOR_LOGIC_OP_ENABLE: /* COLOR_LOGIC_OP_ENABLE: class 96h only, 56h lists it as illegal */
             if (nv10_celsius_state_ok(d, celsius, data > 1))
                 raster->blend = (raster->blend & ~NV15_CELSIUS_LOGIC_OP_ENABLE) | (data ? NV15_CELSIUS_LOGIC_OP_ENABLE : 0);
             return 1;
-        case 0xd44: /* COLOR_LOGIC_OP_OP: GL's CLEAR (1500h) to SET (150Fh) */
-            if (nv10_celsius_state_ok(d, celsius, (data & ~15u) != 0x1500))
+        case NV15_3D_COLOR_LOGIC_OP_OP: /* COLOR_LOGIC_OP_OP: GL's CLEAR (1500h) to SET (150Fh) */
+            if (nv10_celsius_state_ok(d, celsius, (data & ~15u) != NV15_3D_COLOR_LOGIC_OP_OP_CLEAR))
                 raster->blend = (raster->blend & ~(15u << NV15_CELSIUS_LOGIC_OP_SHIFT)) |
                                 ((data & 15) << NV15_CELSIUS_LOGIC_OP_SHIFT);
             return 1;
-        case 0x350: {
+        case NV10_3D_BLEND_EQUATION: {
             static const uint8_t equations[] = { NV10_CELSIUS_BLEND_ADD, 3, 4, 7, 0, 1 };
-            const unsigned index = data - 0x8006;
+            const unsigned index = data - NV10_3D_BLEND_EQUATION_FUNC_ADD;
             raster->blend = (raster->blend & ~7u) | (index < sizeof(equations) ? equations[index] : 7);
             return 1;
         }
-        case 0x354: raster->depth_func = data; return 1;
-        case 0x358: raster->color_mask = data & 0x01010101; return 1;
-        case 0x35c: raster->depth_write = data & 1; return 1;
-        case 0x37c: raster->shade_model = data; return 1;
-        case 0x380: raster->line_width = data & 0xff; return 1;
-        case 0x384:
-        case 0x388:
-            raster->polygon_offset[(method - 0x384) >> 2] = data;
+        case NV10_3D_DEPTH_FUNC: raster->depth_func = data; return 1;
+        case NV10_3D_COLOR_MASK: raster->color_mask = data & 0x01010101; return 1;
+        case NV10_3D_DEPTH_WRITE_ENABLE: raster->depth_write = data & 1; return 1;
+        case NV10_3D_SHADE_MODEL: raster->shade_model = data; return 1;
+        case NV10_3D_LINE_WIDTH: raster->line_width = data & 0xff; return 1;
+        case NV10_3D_POLYGON_OFFSET_FACTOR:
+        case NV10_3D_POLYGON_OFFSET_UNITS:
+            raster->polygon_offset[(method - NV10_3D_POLYGON_OFFSET_FACTOR) >> 2] = data;
             return 1;
-        case 0x38c:
-        case 0x390:
-            raster->polygon_mode[(method - 0x38c) >> 2] = data;
+        case NV10_3D_POLYGON_MODE_FRONT:
+        case NV10_3D_POLYGON_MODE_BACK:
+            raster->polygon_mode[(method - NV10_3D_POLYGON_MODE_FRONT) >> 2] = data;
             return 1;
-        case 0x394:
-        case 0x398:
-            raster->depth_range[(method - 0x394) >> 2] = data;
+        case NV10_3D_DEPTH_RANGE_NEAR:
+        case NV10_3D_DEPTH_RANGE_FAR:
+            raster->depth_range[(method - NV10_3D_DEPTH_RANGE_NEAR) >> 2] = data;
             return 1;
-        case 0x39c: raster->cull_face = data; return 1;
-        case 0x3a0: raster->front_face = data; return 1;
-        case 0x3a4: raster->normalize = data & 1; return 1;
-        case 0x3b8: raster->specular = data & 1; return 1;
-        case 0x3bc: raster->lights = data & 0xffff; return 1;
-        case 0x3e0:
-        case 0x3e4:
-            raster->texture_matrix_enable[(method - 0x3e0) >> 2] = data & 1;
+        case NV10_3D_CULL_FACE: raster->cull_face = data; return 1;
+        case NV10_3D_FRONT_FACE: raster->front_face = data; return 1;
+        case NV10_3D_NORMALIZE_ENABLE: raster->normalize = data & 1; return 1;
+        case NV10_3D_SEPARATE_SPECULAR_ENABLE: raster->specular = data & 1; return 1;
+        case NV10_3D_ENABLED_LIGHTS: raster->lights = data & 0xffff; return 1;
+        case NV10_3D_TEX_MATRIX_ENABLE(0):
+        case NV10_3D_TEX_MATRIX_ENABLE(1):
+            raster->texture_matrix_enable[(method - NV10_3D_TEX_MATRIX_ENABLE(0)) >> 2] = data & 1;
             return 1;
-        case 0x3e8: raster->tl_mode = data & 7; return 1;
-        case 0x3ec:
+        case NV10_3D_VIEW_MATRIX_ENABLE: raster->tl_mode = data & 7; return 1;
+        case NV10_3D_POINT_SIZE:
             if (nv10_celsius_state_ok(d, celsius, data >= 0x200 ? 2 : 0))
                 raster->point_size = data;
             return 1;
-        case 0x3f0:
-        case 0x3f4: {
+        case NV10_3D_UNK03F0:
+        case NV10_3D_PROVOKING_VERTEX: {
             // A value past 3 (3F0h) or 1 (3F4h) is a data error, stored masked unless it raised.
-            const uint32_t mask  = method == 0x3f0 ? 3 : 1;
+            const uint32_t mask  = method == NV10_3D_UNK03F0 ? 3 : 1;
             const int      valid = nv_pgraph_data_valid(d, data <= mask);
             if (nv10_celsius_state_ok(d, celsius, 0) && valid)
-                *(method == 0x3f0 ? &celsius->raster_control : &raster->provoking_vertex) = data & mask;
+                *(method == NV10_3D_UNK03F0 ? &celsius->raster_control : &raster->provoking_vertex) = data & mask;
             return 1;
         }
-        case 0x3f8:
+        case NV10_3D_UNK03F8:
             if (nv10_celsius_state_ok(d, celsius, data > 3))
                 celsius->raster_3f8 = data;
             return 1;
-        case 0xc6c: celsius->vertex.color = data; return 1;
-        case 0xc8c: celsius->vertex.secondary = data; return 1;
-        case 0xce0: celsius->vertex.fog = data; return 1;
-        case 0xce4: celsius->vertex.weight = data; return 1;
-        case 0xcec: celsius->edge_flag = data & 1; return 1;
-        case 0xcf0: /* VTXBUF_VALIDATE */
-        case 0xcf4: /* envytools' unkcf4 */
+        case NV10_3D_VERTEX_COL_4I: celsius->vertex.color = data; return 1;
+        case NV10_3D_VERTEX_COL2_3I: celsius->vertex.secondary = data; return 1;
+        case NV10_3D_VERTEX_FOG_1F: celsius->vertex.fog = data; return 1;
+        case NV10_3D_VERTEX_WGH_1F: celsius->vertex.weight = data; return 1;
+        case NV10_3D_EDGEFLAG_ENABLE: celsius->edge_flag = data & 1; return 1;
+        case NV10_3D_VTXBUF_VALIDATE:
+        case NV10_3D_UNK0CF4: /* envytools' unkcf4 */
             nv10_celsius_state_ok(d, celsius, 0);
             return 1;
-        case 0xcf8:
-        case 0xcfc:
+        case NV10_3D_XF_NOP:
+        case NV10_3D_XF_SYNC:
             celsius->transform_latch = data;
             return 1;
-        case 0xdfc:
-        case 0x10fc:
-        case 0x13fc:
-        case 0x17fc: {
+        case NV10_3D_VERTEX_BEGIN_END:
+        case NV10_3D_VTXBUF_ELEMENT_U32_BEGIN_END:
+        case NV10_3D_VTXBUF_BEGIN_END:
+        case NV10_3D_VTXBUF_DATA_BEGIN_END: {
             // A type past 10 warns 1, a BEGIN inside a primitive 4 (envytools' MthdCelsiusBeginEnd).
             const unsigned code = (data > NV10_PRIMITIVE_POLYGON ? 1 : 0) | (celsius->primitive && (data & 0xf) ? 4 : 0);
             if (code) {
@@ -1228,7 +1235,7 @@ static uint32_t *
 nv10_celsius_texture_register(nv_t *d, uint32_t addr, uint32_t *mask)
 {
     nv10_celsius_texture_t *texture = &nv10_celsius_current(d)->raster.texture[(addr >> 2) & 1];
-    return nv10_celsius_texture_word(texture, (addr - 0xe00) >> 3, mask);
+    return nv10_celsius_texture_word(texture, (addr - NV10_PGRAPH_TEX_OFFSET) >> 3, mask);
 }
 
 static uint32_t *
@@ -1236,44 +1243,45 @@ nv10_celsius_pipe_word(nv_t *d)
 {
     nv10_celsius_t *celsius = nv10_celsius_current(d);
     const unsigned address = d->graph.celsius.pipe_address;
-    if (address < 0x40) {
+    if (address < NV10_PIPE_VTXBUF_END) {
         const unsigned attribute = address >> 3;
         return address & 4 ? &celsius->vertex_format[attribute] : &celsius->vertex_offset[attribute];
     }
-    if (address == 0x40)
+    if (address == NV10_PIPE_PRIMITIVE)
         return &celsius->primitive;
-    if (address == 0x44)
+    if (address == NV10_PIPE_EDGE_FLAG)
         return &celsius->edge_flag;
-    if (address == 0x48)
+    if (address == NV10_PIPE_VERTEX_CONTROL)
         return &celsius->pipe_vertex_control;
-    if (address == 0x4c)
+    if (address == NV10_PIPE_VERTEX_STATE)
         return &celsius->pipe_vertex_state;
-    if (address == 0x653c)
+    if (address == NV10_PIPE_VERTEX_COMPONENTS)
         return &celsius->pipe_vertex_components;
-    if (address >= 0x6640 && address < 0x66c0 && (address & 0xf) < 12)
-        return &celsius->raster.light[(address - 0x6640) >> 4].position[(address & 0xf) >> 2];
-    if (address >= 0x6830 && address < 0x6a6c && (address - 0x6830) % 0x50 < 12)
-        return &celsius->raster.light[(address - 0x6830) / 0x50].half_vector[(address & 0xf) >> 2];
-    if (address >= 0x66c0 && address < 0x6740)
-        return &celsius->raster.light[(address - 0x66c0) >> 4].spot_direction[(address & 0xf) >> 2];
-    if (address >= 0x70b0 && address < 0x7130 && !(address & 0xf))
-        return &celsius->raster.light[(address - 0x70b0) >> 4].spot[0];
-    if (address >= 0x7440 && address < 0x74c0 && !(address & 0xf))
-        return &celsius->raster.light[(address - 0x7440) >> 4].spot[1];
-    if (address >= 0x7830 && address < 0x78b0 && !(address & 0xf))
-        return &celsius->raster.light[(address - 0x7830) >> 4].spot[2];
-    if (address == 0x6c10)
+    if (address >= NV10_PIPE_LIGHT_POSITION && address < NV10_PIPE_LIGHT_POSITION_END && (address & 0xf) < 12)
+        return &celsius->raster.light[(address - NV10_PIPE_LIGHT_POSITION) >> 4].position[(address & 0xf) >> 2];
+    if (address >= NV10_PIPE_HALF_VECTOR && address < NV10_PIPE_HALF_VECTOR_END
+        && (address - NV10_PIPE_HALF_VECTOR) % 0x50 < 12)
+        return &celsius->raster.light[(address - NV10_PIPE_HALF_VECTOR) / 0x50].half_vector[(address & 0xf) >> 2];
+    if (address >= NV10_PIPE_SPOT_DIRECTION && address < NV10_PIPE_SPOT_DIRECTION_END)
+        return &celsius->raster.light[(address - NV10_PIPE_SPOT_DIRECTION) >> 4].spot_direction[(address & 0xf) >> 2];
+    if (address >= NV10_PIPE_SPOT_CUTOFF_0 && address < NV10_PIPE_SPOT_CUTOFF_0_END && !(address & 0xf))
+        return &celsius->raster.light[(address - NV10_PIPE_SPOT_CUTOFF_0) >> 4].spot[0];
+    if (address >= NV10_PIPE_SPOT_CUTOFF_1 && address < NV10_PIPE_SPOT_CUTOFF_1_END && !(address & 0xf))
+        return &celsius->raster.light[(address - NV10_PIPE_SPOT_CUTOFF_1) >> 4].spot[1];
+    if (address >= NV10_PIPE_SPOT_CUTOFF_2 && address < NV10_PIPE_SPOT_CUTOFF_2_END && !(address & 0xf))
+        return &celsius->raster.light[(address - NV10_PIPE_SPOT_CUTOFF_2) >> 4].spot[2];
+    if (address == NV10_PIPE_LIGHT_RANGE_SCALE)
         return &celsius->raster.light_range_scale;
-    if (address >= 0x7030 && address <= 0x70a0 && !(address & 0xf))
-        return &celsius->raster.light[(address - 0x7030) >> 4].local_range;
-    if (address >= 0x6740 && address < 0x6750)
-        return &celsius->eye_position[(address - 0x6740) >> 2];
-    if (address >= 0x6780 && address < 0x6790)
-        return &celsius->raster.fog_plane[(address - 0x6780) >> 2];
-    if (address >= 0x6790 && address < 0x67a0)
-        return &celsius->raster.viewport_translate[(address - 0x6790) >> 2];
-    if (address >= 0x6a80 && address < 0x6a8c)
-        return &celsius->raster.distant_eye[(address - 0x6a80) >> 2];
+    if (address >= NV10_PIPE_LOCAL_RANGE(0) && address <= NV10_PIPE_LOCAL_RANGE(7) && !(address & 0xf))
+        return &celsius->raster.light[(address - NV10_PIPE_LOCAL_RANGE(0)) >> 4].local_range;
+    if (address >= NV10_PIPE_EYE_POSITION && address < NV10_PIPE_EYE_POSITION_END)
+        return &celsius->eye_position[(address - NV10_PIPE_EYE_POSITION) >> 2];
+    if (address >= NV10_PIPE_FOG_PLANE && address < NV10_PIPE_FOG_PLANE_END)
+        return &celsius->raster.fog_plane[(address - NV10_PIPE_FOG_PLANE) >> 2];
+    if (address >= NV10_PIPE_VIEWPORT_TRANSLATE && address < NV10_PIPE_VIEWPORT_TRANSLATE_END)
+        return &celsius->raster.viewport_translate[(address - NV10_PIPE_VIEWPORT_TRANSLATE) >> 2];
+    if (address >= NV10_PIPE_DISTANT_EYE && address < NV10_PIPE_DISTANT_EYE_END)
+        return &celsius->raster.distant_eye[(address - NV10_PIPE_DISTANT_EYE) >> 2];
     return NULL;
 }
 
@@ -1281,7 +1289,7 @@ static uint32_t *
 nv10_celsius_clip_word(nv_t *d, uint32_t addr, uint32_t *mask)
 {
     // Celsius 0200h/0204h keep the target clip here: X and Y minimum, then maximum.
-    const unsigned field = (addr - 0x550) >> 2;
+    const unsigned field = (addr - NV10_PGRAPH_TARGET_CLIP) >> 2;
     *mask = field < 2 ? 0xffff : 0x3ffff;
     return (uint32_t *) &nv10_celsius_current(d)->target_clip[field];
 }
@@ -1293,16 +1301,16 @@ uint32_t
 nv10_celsius_register_read(nv_t *d, uint32_t addr, int completes)
 {
     uint32_t mask;
-    if (addr >= 0x550 && addr < 0x560)
+    if (addr >= NV10_PGRAPH_TARGET_CLIP && addr < NV10_PGRAPH_TARGET_CLIP_END)
         return *nv10_celsius_clip_word(d, addr, &mask);
-    if (addr >= 0xe00 && addr < 0xe40)
+    if (addr >= NV10_PGRAPH_TEX_OFFSET && addr < NV10_PGRAPH_TEX_END)
         return *nv10_celsius_texture_register(d, addr, &mask);
-    if (addr >= 0xe40 && addr < 0xe70)
+    if (addr >= NV10_PGRAPH_COMBINER0_IN_ALPHA && addr < NV10_PGRAPH_COMBINER_END)
         return *nv10_celsius_combiner_word(&nv10_celsius_current(d)->raster.combiner,
-                                           (addr - 0xe40) >> 2, &mask);
+                                           (addr - NV10_PGRAPH_COMBINER0_IN_ALPHA) >> 2, &mask);
     switch (addr) {
-        case 0xe80: return nv10_celsius_current(d)->raster.blend;
-        case 0xe84: return nv10_celsius_current(d)->raster.blend_color;
+        case NV10_PGRAPH_BLEND: return nv10_celsius_current(d)->raster.blend;
+        case NV10_PGRAPH_BLEND_COLOR: return nv10_celsius_current(d)->raster.blend_color;
         case NV10_PGRAPH_CELSIUS_DMA: {
             const nv10_celsius_t *state = nv10_celsius_current(d);
             return state->vertex_dma | ((uint32_t) state->state_dma << 16);
@@ -1325,29 +1333,29 @@ nv10_celsius_register_write(nv_t *d, uint32_t addr, uint32_t value)
     nv10_celsius_state_t *celsius = &d->graph.celsius;
     uint32_t mask;
     nv10_celsius_current(d)->draw.current = 0;
-    if (addr >= 0x550 && addr < 0x560) {
+    if (addr >= NV10_PGRAPH_TARGET_CLIP && addr < NV10_PGRAPH_TARGET_CLIP_END) {
         uint32_t *word = nv10_celsius_clip_word(d, addr, &mask);
         *word = value & mask;
         return;
     }
-    if (addr >= 0xe00 && addr < 0xe40) {
+    if (addr >= NV10_PGRAPH_TEX_OFFSET && addr < NV10_PGRAPH_TEX_END) {
         uint32_t *reg = nv10_celsius_texture_register(d, addr, &mask);
         *reg = value & mask;
         return;
     }
-    if (addr >= 0xe40 && addr < 0xe70) {
+    if (addr >= NV10_PGRAPH_COMBINER0_IN_ALPHA && addr < NV10_PGRAPH_COMBINER_END) {
         nv10_combiner_t *combiner = &nv10_celsius_current(d)->raster.combiner;
-        uint32_t *reg = nv10_celsius_combiner_word(combiner, (addr - 0xe40) >> 2, &mask);
+        uint32_t *reg = nv10_celsius_combiner_word(combiner, (addr - NV10_PGRAPH_COMBINER0_IN_ALPHA) >> 2, &mask);
         *reg = value & mask;
         if (*reg)
             combiner->enabled = 1;
         return;
     }
     switch (addr) {
-        case 0xe80:
+        case NV10_PGRAPH_BLEND:
             nv10_celsius_current(d)->raster.blend = value & d->chip->celsius_blend_mask;
             return;
-        case 0xe84:
+        case NV10_PGRAPH_BLEND_COLOR:
             nv10_celsius_current(d)->raster.blend_color = value;
             return;
         case NV10_PGRAPH_CELSIUS_DMA: {
@@ -1363,7 +1371,7 @@ nv10_celsius_register_write(nv_t *d, uint32_t addr, uint32_t value)
             uint32_t *word = nv10_celsius_pipe_word(d);
             if (word)
                 *word = value;
-            if (celsius->pipe_address < 0x40 && (celsius->pipe_address & 4))
+            if (celsius->pipe_address < NV10_PIPE_VTXBUF_END && (celsius->pipe_address & 4))
                 nv10_celsius_vertex_layout(nv10_celsius_current(d));
             celsius->pipe_address += 4;
             return;
@@ -1378,25 +1386,25 @@ nv10_celsius_report(nv_t *d, unsigned channel, unsigned subchannel, unsigned met
 {
     const nv10_celsius_t *state = &d->graph.celsius.channel[channel];
     const uint32_t *fmt = state->vertex_format;
-    if (method >= 0x1800)
+    if (method >= NV10_3D_VTXBUF_DATA)
         pclog("NV10 CELSIUS INLINE primitive=%u word=%u/%u format=%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x\n",
               state->primitive, state->inline_words, state->inline_vertex_words,
               fmt[0], fmt[1], fmt[2], fmt[3], fmt[4], fmt[5], fmt[6], fmt[7]);
 }
 
 const nv_class_t nv10_celsius_class = {
-    .id       = 0x56,
+    .id       = NV10_3D_CLASS,
     .rules    = NV_CLASS_NOTIFY_DMA | NV_CLASS_CELSIUS,
-    .gpu_safe = { 0x18c, 0x190 },
+    .gpu_safe = { NV10_3D_DMA_VTXBUF, NV10_3D_DMA_STATE },
     .method   = nv10_celsius_method,
     .report   = nv10_celsius_report
 };
 
 const nv_class_t nv15_celsius_class = {
-    .id        = 0x96,
+    .id        = NV15_3D_CLASS,
     .flip_base = 20,
     .rules     = NV_CLASS_NOTIFY_DMA | NV_CLASS_CELSIUS,
-    .gpu_safe  = { 0x18c, 0x190 },
+    .gpu_safe  = { NV10_3D_DMA_VTXBUF, NV10_3D_DMA_STATE },
     .method    = nv10_celsius_method,
     .report    = nv10_celsius_report
 };

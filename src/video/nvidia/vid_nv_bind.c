@@ -86,8 +86,9 @@ void
 nv_bind_dma(nv_t *d, unsigned subchannel, unsigned slot, unsigned expected, uint32_t instance)
 {
     const unsigned dma_class = nv_ramin_readl(d, instance << 4) & 0xfff;
-    const int      wrong     = dma_class != expected && dma_class != 0x3d && dma_class != 0x30;
-    if (dma_class == 0x30)
+    const int      wrong     = dma_class != expected && dma_class != NV3_DMA_IN_MEMORY_CLASS
+                            && dma_class != NV1_NULL_CLASS;
+    if (dma_class == NV1_NULL_CLASS)
         instance = 0;
 
     switch (slot) {
@@ -122,9 +123,10 @@ void
 nv_bind_dma_aligned(nv_t *d, unsigned subchannel, unsigned slot, unsigned expected, uint32_t instance)
 {
     const unsigned dma_class = nv_ramin_readl(d, instance << 4) & 0xfff;
-    const int      null      = dma_class == 0x30;
+    const int      null      = dma_class == NV1_NULL_CLASS;
     nv_bind_dma(d, subchannel, slot, expected, instance);
-    if (nv_dma_faults(d, null, !null && dma_class != 0x3d && dma_class != expected) && nv_dma_unaligned(d, instance))
+    if (nv_dma_faults(d, null, !null && dma_class != NV3_DMA_IN_MEMORY_CLASS && dma_class != expected)
+        && nv_dma_unaligned(d, instance))
         nv_pgraph_error(d, NV4_PGRAPH_PROTECTION_ERROR);
 }
 
@@ -132,7 +134,9 @@ nv_bind_dma_aligned(nv_t *d, unsigned subchannel, unsigned slot, unsigned expect
 static int
 nv_bind_swizzled(nv_t *d, unsigned surface_class)
 {
-    return surface_class == 0x52 || (surface_class == 0x9e && !(nv_pgraph_class(d, 0x9e)->rules & NV_CLASS_ABSENT));
+    return surface_class == NV4_SURFACE_SWZ_CLASS
+        || (surface_class == NV15_SURFACE_SWZ_CLASS
+            && !(nv_pgraph_class(d, NV15_SURFACE_SWZ_CLASS)->rules & NV_CLASS_ABSENT));
 }
 
 /* The 3D surface object of 54h and 55h (envytools' MthdCtxSurf3D): 53h, NULL, or for the NV10 family's 94h and 95h
@@ -143,9 +147,10 @@ void
 nv_bind_surface_3d(nv_t *d, unsigned subchannel, int nv10, uint32_t instance)
 {
     const unsigned surface_class = nv_ramin_readl(d, instance << 4) & 0xfff;
-    const int      wrong = surface_class != 0x30 && surface_class != 0x53 && !(nv10 && surface_class == 0x93);
+    const int      wrong = surface_class != NV1_NULL_CLASS && surface_class != NV4_SURFACE_3D_CLASS
+                    && !(nv10 && surface_class == NV10_SURFACE_3D_CLASS);
     if (d->chip->graph_surface3d_53_only) {
-        const uint32_t bound = surface_class == 0x53 ? 0x02000000u : 0;
+        const uint32_t bound = surface_class == NV4_SURFACE_3D_CLASS ? 0x02000000u : 0;
         if (wrong && (d->graph.debug[3] & NV4_PGRAPH_DEBUG_3_DMA_CHECK)) {
             nv_pgraph_error(d, NV4_PGRAPH_DATA_ERROR);
             nv_bind_cache(d, subchannel, 0, 0x02000000u, bound);
@@ -154,7 +159,8 @@ nv_bind_surface_3d(nv_t *d, unsigned subchannel, int nv10, uint32_t instance)
         return;
     }
     nv_bind_checked(d, subchannel, wrong, 0, 0x02004000u,
-                    (surface_class != 0x30 ? 0x02000000u : 0) | (nv_bind_swizzled(d, surface_class) ? 0x4000u : 0));
+                    (surface_class != NV1_NULL_CLASS ? 0x02000000u : 0)
+                        | (nv_bind_swizzled(d, surface_class) ? 0x4000u : 0));
 }
 
 /* NV10 patches the 2D surface an object draws to: 42h, NV10's surface pair (62h, or 82h under the alternative class
@@ -163,13 +169,15 @@ void
 nv10_bind_surface_2d(nv_t *d, unsigned subchannel, int swizzled, uint32_t instance)
 {
     const unsigned surface_class = nv_ramin_readl(d, instance << 4) & 0xfff;
-    const unsigned pair_class = d->graph.debug[3] & NV10_PGRAPH_DEBUG_3_ALT_CLASSES ? 0x82 : 0x62;
+    const unsigned pair_class    = d->graph.debug[3] & NV10_PGRAPH_DEBUG_3_ALT_CLASSES ? NV10_SURFACE_2D_ALT_CLASS
+                                                                                       : NV10_SURFACE_2D_CLASS;
     const int      swizzling = nv_bind_swizzled(d, surface_class);
     const int      pair = surface_class == pair_class && !(nv_pgraph_class(d, surface_class)->rules & NV_CLASS_ABSENT);
-    const int      wrong = (surface_class != 0x30 && surface_class != 0x42 && !pair && !swizzling) ||
-                      (swizzling && !swizzled);
+    const int      wrong = (surface_class != NV1_NULL_CLASS && surface_class != NV4_SURFACE_2D_CLASS && !pair
+                            && !swizzling)
+                    || (swizzling && !swizzled);
     nv_bind_checked(d, subchannel, wrong, 0, 0x02004000u,
-                    (surface_class != 0x30 ? 0x02000000u : 0) | (swizzling ? 0x4000u : 0));
+                    (surface_class != NV1_NULL_CLASS ? 0x02000000u : 0) | (swizzling ? 0x4000u : 0));
 }
 
 /* NV10 patches the chroma, pattern, ROP, beta or clip object a 2D object uses, or an NV3 surface (envytools'
@@ -178,14 +186,17 @@ nv10_bind_surface_2d(nv_t *d, unsigned subchannel, int swizzled, uint32_t instan
 void
 nv10_bind_context(nv_t *d, unsigned subchannel, unsigned slot, uint32_t instance)
 {
-    static const uint8_t classes[] = { 0x57, 0x44, 0x43, 0x12, 0x72, 0x19, 0x18, 0x58, 0x59, 0 };
+    static const uint8_t classes[] = { NV4_CHROMA_CLASS,  NV4_PATTERN_CLASS,     NV3_ROP_CLASS,
+                                       NV1_BETA_CLASS,    NV4_BETA4_CLASS,       NV1_CLIP_CLASS,
+                                       NV1_PATTERN_CLASS, NV3_SURFACE_DST_CLASS, NV3_SURFACE_SRC_CLASS, 0 };
     static const uint32_t masks[] = { 1u << 12, 1u << 27, 1u << 28, 1u << 29, 1u << 30, 1u << 13, 1u << 27, 1u << 25,
                                       1u << 26, 1u << 12 };
     const unsigned object_class = nv_ramin_readl(d, instance << 4) & 0xfff;
     const unsigned expected = slot == NV1_2D_CHROMA ? d->chip->graph_nv1_chroma : classes[slot];
     const uint32_t swizzle = slot == NV3_2D_DST ? 0x4000u : 0;
-    nv_bind_checked(d, subchannel, object_class != 0x30 && object_class != expected, 0, masks[slot] | swizzle,
-                    (object_class != 0x30 ? masks[slot] : 0) | (nv_bind_swizzled(d, object_class) ? swizzle : 0));
+    nv_bind_checked(d, subchannel, object_class != NV1_NULL_CLASS && object_class != expected, 0, masks[slot] | swizzle,
+                    (object_class != NV1_NULL_CLASS ? masks[slot] : 0)
+                        | (nv_bind_swizzled(d, object_class) ? swizzle : 0));
 }
 
 /* OPERATION, with `operations` values, or else (0) the color conversion, of a 2D object (envytools' MthdOperation
