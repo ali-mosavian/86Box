@@ -384,9 +384,13 @@ traces, or the open drivers' source.
 - The mode set writes CR12 and reads it back through CRTC_V_DISP before
   the extended-to-VGA hand-off, which clears CRTC_EXT_DISP_EN (RE
   c000:50cf, c000:64d0).
-- POST changes only MEM_ADDR_CONFIG's MEM_BUS_WIDTH (the Xpert 128 PCI
-  BIOS clears bit 8). It never writes CONFIG_MEMSIZE. It programs MCLK to
-  120 MHz.
+- On the AGP boards POST changes only MEM_ADDR_CONFIG's MEM_BUS_WIDTH.
+  The Xpert 128 PCI BIOS sizes memory: it sets MEM_BUS_WIDTH and keeps
+  the first 128-bit geometry whose pattern test passes (RE c000:7df2).
+  Its ROM image does not run the sizer, so the reset value is that row:
+  0003012Ch with 32 MB, 00020102h with 16 MB. With the 64-bit value the
+  Windows 98 driver set 1920x1200 at 32 bpp with a 1600-wide CRTC. POST
+  never writes CONFIG_MEMSIZE. It programs MCLK to 120 MHz.
 - POST sets up the VIP port (VIPH_CONTROL 0C40h, VIPH_TIMEOUT_STAT 0C50h,
   the register port at 80h/84h) and reads each slave's register 0 for the
   Rage Theater's ID (RE c000:9438).
