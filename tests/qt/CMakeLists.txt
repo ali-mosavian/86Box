@@ -35,10 +35,10 @@ add_test(NAME DeviceStrip.Base COMMAND device_strip_tests)
 set_tests_properties(DeviceStrip.Base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
 
 # The running machine's devices without the emulator: used-lately lists,
-# blank images, drive menus, lights and reading the indicators
+# blank images, drive menus, lights, reading the indicators and disk sets
 add_executable(machine_devices_tests machine_devices_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_devicemenus.cpp
     ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_history.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_images.cpp
-    ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_lights.cpp
+    ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_lights.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_disksets.cpp
     ${CMAKE_SOURCE_DIR}/src/utils/random.c ${CMAKE_SOURCE_DIR}/tests/utils/plat_file_stubs.cpp)
 target_include_directories(machine_devices_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include
     ${CMAKE_BINARY_DIR}/src/include)

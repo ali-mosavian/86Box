@@ -475,6 +475,93 @@ TEST_F(DeviceStrip, RightClickOpensOnlyTheMenu)
     EXPECT_TRUE(shown.contains(QStringLiteral("Open Hardware at this disk"))) << qPrintable(shown.join(QStringLiteral(", ")));
 }
 
+/* Drive A: holding the second of three setup disks */
+void
+holdSet(StaticDevices *devices, bool hasNext = true)
+{
+    const auto disk = [](const char *text, const char *state) {
+        return QVariantMap {
+            { QStringLiteral("text"),  QString::fromUtf8(text)                               },
+            { QStringLiteral("file"),  QStringLiteral("/m/setup/") + QString::fromUtf8(text) },
+            { QStringLiteral("state"), QString::fromUtf8(state)                              }
+        };
+    };
+    devices->change(0, {
+                           { QStringLiteral("image"),   QStringLiteral("Disk 2 of 3")                                                                                                                                                                                                                                                        },
+                           { QStringLiteral("opens"),   Devices::BySet                                                                                                                                                                                                                                                                       },
+                           { QStringLiteral("diskSet"), QVariantMap { { QStringLiteral("name"), QStringLiteral("setup") }, { QStringLiteral("at"), 1 }, { QStringLiteral("hasNext"), hasNext }, { QStringLiteral("disks"), QVariantList { disk("DISK1.IMG", "done"), disk("DISK2.IMG", "in"), disk("DISK3.IMG", hasNext ? "next" : "") } } } }
+    });
+}
+
+TEST_F(DeviceStrip, DiskSetOpensOnAClickAndItsMenuOnRightClick)
+{
+    open();
+    holdSet(devices);
+    settle();
+    QSignalSpy invoked(devices, &StaticDevices::invoked);
+
+    click(button(QStringLiteral("A: Disk 2 of 3")));
+    QStringList shown = texts(overlay());
+    for (const char *text : { "setup, 3 disks", "DISK1.IMG", "Done", "In the drive", "Next", "Next disk", "Eject", "Add images…" })
+        EXPECT_TRUE(shown.contains(QString::fromUtf8(text))) << text << " in " << qPrintable(shown.join(QStringLiteral(", ")));
+
+    /* A disk of the list goes in with a click */
+    QQuickItem *third = find(overlay(), [](const QQuickItem *item) {
+        return item->inherits("QQuickItemDelegate") && (item->property("text").toString() == QStringLiteral("DISK3.IMG"));
+    });
+    click(third);
+    ASSERT_EQ(invoked.count(), 1);
+    EXPECT_EQ(invoked.at(0).at(1).toString(), QStringLiteral("setDisk"));
+    EXPECT_EQ(invoked.at(0).at(2).toMap().value(QStringLiteral("disk")).toInt(), 2);
+    QTest::keyClick(window, Qt::Key_Escape);
+    waitClosed();
+
+    click(button(QStringLiteral("A: Disk 2 of 3")), Qt::RightButton);
+    shown = texts(overlay());
+    EXPECT_TRUE(shown.contains(QStringLiteral("Insert an image…"))) << qPrintable(shown.join(QStringLiteral(", ")));
+    EXPECT_FALSE(shown.contains(QStringLiteral("Add images…"))) << qPrintable(shown.join(QStringLiteral(", ")));
+}
+
+TEST_F(DeviceStrip, NextDiskBesideTheDriveAndOnCtrlPageDown)
+{
+    open();
+    holdSet(devices);
+    settle();
+    QSignalSpy invoked(devices, &StaticDevices::invoked);
+
+    click(button(QStringLiteral("Next disk")));
+    ASSERT_EQ(invoked.count(), 1);
+    EXPECT_EQ(invoked.at(0).at(0).toInt(), 0);
+    EXPECT_EQ(invoked.at(0).at(1).toString(), QStringLiteral("nextDisk"));
+
+    QTest::keyClick(window, Qt::Key_PageDown, Qt::ControlModifier);
+    ASSERT_EQ(invoked.count(), 2);
+    EXPECT_EQ(invoked.at(1).at(1).toString(), QStringLiteral("nextDisk"));
+
+    /* At the last disk there is no next one */
+    holdSet(devices, false);
+    settle();
+    EXPECT_EQ(button(QStringLiteral("Next disk")), nullptr);
+    QTest::keyClick(window, Qt::Key_PageDown, Qt::ControlModifier);
+    EXPECT_EQ(invoked.count(), 2);
+}
+
+TEST_F(DeviceStrip, SeveralDroppedImagesMakeASet)
+{
+    open();
+    QSignalSpy         invoked(devices, &StaticDevices::invoked);
+    const QVariantList files { QUrl(QStringLiteral("file:///m/setup/DISK1.IMG")), QUrl(QStringLiteral("file:///m/setup/DISK2.IMG")) };
+
+    QVariant done;
+    ASSERT_TRUE(QMetaObject::invokeMethod(strip, "dropFiles", Q_RETURN_ARG(QVariant, done), Q_ARG(QVariant, files)));
+    EXPECT_TRUE(done.toBool());
+    ASSERT_EQ(invoked.count(), 1);
+    /* The empty B: takes them */
+    EXPECT_EQ(invoked.at(0).at(0).toInt(), 1);
+    EXPECT_EQ(invoked.at(0).at(1).toString(), QStringLiteral("diskSet"));
+    EXPECT_EQ(invoked.at(0).at(2).toMap().value(QStringLiteral("files")).toList().size(), 2);
+}
+
 TEST_F(DeviceStrip, DropReachesInsertOfADriveThatTakesIt)
 {
     open();

@@ -154,12 +154,56 @@ action(const QString &id, const QString &text, const QString &iconName = {})
     return DeviceMenus::entry(id, text, iconName);
 }
 
+/* Disk sets are kept in the machine's configuration, in a section of
+   their own */
+const char *const SetsSection = "Disk sets";
+
+QString
+readSetting(const QString &key)
+{
+    static char         none[]  = "";
+    const ini_section_t section = ini_find_section(config_get_ini(), SetsSection);
+    return section ? QString::fromUtf8(ini_section_get_string(section, key.toUtf8().constData(), none)) : QString();
+}
+
+void
+writeSetting(const QString &key, const QString &value)
+{
+    const ini_section_t section = ini_find_or_create_section(config_get_ini(), SetsSection);
+    if (value.isEmpty())
+        ini_section_delete_var(section, key.toUtf8().constData());
+    else
+        ini_section_set_string(section, key.toUtf8().constData(), value.toUtf8().constData());
+    ini_delete_section_if_empty(config_get_ini(), section);
+}
+
+/* An image's file in full, without wp://, for comparing two images */
+QString
+fullFile(const QString &image)
+{
+    const QString file = MediaHistory::fileOf(image);
+    return file.isEmpty() ? file : QFileInfo(machineFile(file)).absoluteFilePath();
+}
+
+QStringList
+filesOf(const QVariant &files)
+{
+    QStringList result;
+    for (const QVariant &file : files.toList()) {
+        const QString path = Devices::pathOf(file);
+        if (!path.isEmpty())
+            result.append(fullFile(path));
+    }
+    return result;
+}
+
 } // namespace
 
 MachineDevices::MachineDevices(QObject *parent)
     : Devices(parent)
     , indicators(readIndicator)
     , machineSound(new MachineSound(this))
+    , sets(readSetting, writeSetting)
 {
     machineStatusListen(this);
     setSound(machineSound);
@@ -260,6 +304,40 @@ MachineDevices::driveRow(const Source &source) const
     state.writeProtected        = !image.isEmpty() && kind.writeProtected(drive);
     state.history               = kind.history(drive).images();
     const QString detail        = file.isEmpty() ? held.name : file;
+    const QString id            = QStringLiteral("%1:%2").arg(kind.id).arg(drive);
+    QString       shown         = image.startsWith(QStringLiteral("ioctl://")) ? image.mid(8)
+                      : image.isEmpty()                                        ? held.shown
+                                                                               : QFileInfo(file).completeBaseName();
+    QString       tip           = tr("%1, %2").arg(title, detail.isEmpty() ? tr("empty") : detail);
+
+    /* A set of disks shows which of them is in the drive */
+    const DiskSets::Set set = sets.of(id);
+    QVariantMap         diskSet;
+    if (set.valid()) {
+        const bool   in = !image.isEmpty() && (set.at >= 0) && (fullFile(image) == fullFile(set.images.at(set.at)));
+        QVariantList disks;
+        for (int disk = 0; disk < set.images.size(); disk++) {
+            const QString state = ((disk < set.at) || ((disk == set.at) && !in)) ? QStringLiteral("done")
+                : (disk == set.at)                                               ? QStringLiteral("in")
+                : (disk == set.at + 1)                                           ? QStringLiteral("next")
+                                                                                 : QString();
+            disks.append(QVariantMap {
+                { QStringLiteral("text"),  QFileInfo(set.images.at(disk)).fileName() },
+                { QStringLiteral("file"),  set.images.at(disk)                       },
+                { QStringLiteral("state"), state                                     },
+            });
+        }
+        diskSet = {
+            { QStringLiteral("name"),    set.name      },
+            { QStringLiteral("at"),      set.at        },
+            { QStringLiteral("hasNext"), set.hasNext() },
+            { QStringLiteral("disks"),   disks         },
+        };
+        if (in) {
+            shown = tr("Disk %1 of %2").arg(set.at + 1).arg(set.images.size());
+            tip   = tr("%1, disk %2 of %3, %4").arg(title).arg(set.at + 1).arg(set.images.size()).arg(file);
+        }
+    }
 
     int mark = Devices::NoMark;
     if (state.writeProtected)
@@ -269,21 +347,22 @@ MachineDevices::driveRow(const Source &source) const
     const int light = state.empty ? Devices::Empty : lightOf(source.flags & ~IND_EMPTY);
 
     return {
-        { QStringLiteral("id"), QStringLiteral("%1:%2").arg(kind.id).arg(drive) },
+        { QStringLiteral("id"), id },
         { QStringLiteral("kind"), kind.id },
         { QStringLiteral("place"), kind.port ? Devices::Port : Devices::Drive },
         { QStringLiteral("label"), label },
         { QStringLiteral("title"), title },
-        { QStringLiteral("image"), image.startsWith(QStringLiteral("ioctl://")) ? image.mid(8) : image.isEmpty() ? held.shown
-                                                                                                                 : QFileInfo(file).completeBaseName() },
+        { QStringLiteral("image"), shown },
         { QStringLiteral("detail"), detail },
         { QStringLiteral("iconName"), kind.iconName },
         { QStringLiteral("light"), light },
         { QStringLiteral("mark"), mark },
         { QStringLiteral("status"), DeviceMenus::word(light) },
-        { QStringLiteral("tip"), tr("%1, %2").arg(title, detail.isEmpty() ? tr("empty") : detail) },
+        { QStringLiteral("tip"), tip },
         { QStringLiteral("menu"), DeviceMenus::driveMenu(kind.menu, state) },
         { QStringLiteral("accepts"), kind.accepts },
+        { QStringLiteral("opens"), set.valid() ? Devices::BySet : Devices::ByMenu },
+        { QStringLiteral("diskSet"), diskSet },
     };
 }
 
@@ -538,10 +617,29 @@ MachineDevices::invoke(int row, const QString &entry, const QVariantMap &args)
     switch (source.type) {
         case Source::DriveRow:
             {
-                const DriveKind &kind  = driveKinds()[source.kind];
-                const int        drive = source.index;
-                if ((entry == QStringLiteral("insert")) || (entry == QStringLiteral("folder")) || (entry == QStringLiteral("host"))
-                    || (entry == QStringLiteral("history"))) {
+                const DriveKind &kind   = driveKinds()[source.kind];
+                const int        drive  = source.index;
+                const QString    id     = QStringLiteral("%1:%2").arg(kind.id).arg(drive);
+                const QString    before = kind.image(drive);
+                if (entry == QStringLiteral("diskSet")) {
+                    const QStringList files = filesOf(args.value(QStringLiteral("files")));
+                    if (files.size() > 1)
+                        sets.make(id, files);
+                    if (!files.isEmpty())
+                        problem = insertImage(kind, drive, files.first());
+                } else if (entry == QStringLiteral("nextDisk")) {
+                    const QString next = sets.next(id);
+                    if (!next.isEmpty())
+                        problem = insertImage(kind, drive, next);
+                } else if (entry == QStringLiteral("setDisk")) {
+                    const QString disk = sets.of(id).images.value(args.value(QStringLiteral("disk")).toInt());
+                    if (!disk.isEmpty())
+                        problem = insertImage(kind, drive, disk);
+                } else if (entry == QStringLiteral("addImages")) {
+                    sets.add(id, filesOf(args.value(QStringLiteral("files"))));
+                    config_save();
+                } else if ((entry == QStringLiteral("insert")) || (entry == QStringLiteral("folder")) || (entry == QStringLiteral("host"))
+                           || (entry == QStringLiteral("history"))) {
                     if (!file.isEmpty())
                         problem = insertImage(kind, drive, file);
                 } else if (entry == QStringLiteral("insertProtected")) {
@@ -563,6 +661,12 @@ MachineDevices::invoke(int row, const QString &entry, const QVariantMap &args)
                     return;
                 } else if (kind.act) {
                     problem = kind.act(drive, entry, args);
+                }
+                /* Another image in the drive ends its set */
+                const QString now = kind.image(drive);
+                if (!now.isEmpty() && (now != before)) {
+                    sets.follow(id, fullFile(now));
+                    config_save();
                 }
                 break;
             }
@@ -652,8 +756,10 @@ MachineDevices::madeImage(bool ok, const QString &file)
         const int        drive   = sources[row].index;
         MediaHistory     history = kind.history(drive);
         const QString    problem = kind.insertMade ? kind.insertMade(drive, making.entry, making.values, file) : kind.mount(drive, file);
-        if (!kind.image(drive).isEmpty())
+        if (!kind.image(drive).isEmpty()) {
             history.add(kind.image(drive));
+            sets.follow(QStringLiteral("%1:%2").arg(kind.id).arg(drive), fullFile(kind.image(drive)));
+        }
         config_save();
         refreshRow(row);
         if (!problem.isEmpty()) {

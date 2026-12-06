@@ -17,6 +17,7 @@
 #include <gtest/gtest.h>
 
 #include "qt_machine_devicemenus.hpp"
+#include "qt_machine_disksets.hpp"
 #include "qt_machine_history.hpp"
 #include "qt_machine_images.hpp"
 #include "qt_machine_lights.hpp"
@@ -39,6 +40,21 @@ extern "C" {
 }
 
 namespace {
+
+/* Settings in memory, as the configuration keeps them */
+struct Settings {
+    QMap<QString, QString> values;
+    DiskSets               sets { [this](const QString &key) { return values.value(key); },
+                    [this](const QString &key, const QString &value) {
+                        if (value.isEmpty())
+                            values.remove(key);
+                        else
+                            values.insert(key, value);
+                    } };
+};
+
+const QStringList setupDisks { "/m/Windows 3.1 setup/DISK1.IMG", "/m/Windows 3.1 setup/DISK2.IMG",
+                               "/m/Windows 3.1 setup/DISK3.IMG" };
 
 /* Ten slots in memory, as the configuration keeps them */
 struct Slots {
@@ -195,6 +211,82 @@ TEST(MediaHistory, ClearEmptiesEverySlot)
     EXPECT_TRUE(kept.history.images().isEmpty());
     for (const QString &slot : kept.slot)
         EXPECT_TRUE(slot.isEmpty());
+}
+
+TEST(DiskSets, KeepsTheDisksInOrderNamedAfterTheirFolder)
+{
+    Settings settings;
+    settings.sets.make("floppy:0", setupDisks);
+
+    const DiskSets::Set set = settings.sets.of("floppy:0");
+    EXPECT_EQ(set.images, setupDisks);
+    EXPECT_EQ(set.name, "Windows 3.1 setup");
+    EXPECT_EQ(set.at, 0);
+    EXPECT_EQ(settings.values.value("floppy_0_disk_02"), setupDisks[1]);
+    EXPECT_FALSE(settings.sets.of("floppy:1").valid());
+}
+
+TEST(DiskSets, OneImageMakesNoSet)
+{
+    Settings settings;
+    settings.sets.make("floppy:0", { setupDisks[0] });
+    EXPECT_FALSE(settings.sets.of("floppy:0").valid());
+    EXPECT_TRUE(settings.values.isEmpty());
+}
+
+TEST(DiskSets, NextGivesTheFollowingDiskUntilTheLast)
+{
+    Settings settings;
+    settings.sets.make("floppy:0", setupDisks);
+
+    EXPECT_EQ(settings.sets.next("floppy:0"), setupDisks[1]);
+    EXPECT_EQ(settings.sets.next("floppy:0"), setupDisks[2]);
+    EXPECT_FALSE(settings.sets.of("floppy:0").hasNext());
+    EXPECT_EQ(settings.sets.next("floppy:0"), QString());
+    EXPECT_EQ(settings.sets.of("floppy:0").at, 2);
+}
+
+TEST(DiskSets, FollowsADiskOfTheSetAndEndsOnAnother)
+{
+    Settings settings;
+    settings.sets.make("floppy:0", setupDisks);
+
+    settings.sets.follow("floppy:0", setupDisks[2]);
+    EXPECT_EQ(settings.sets.of("floppy:0").at, 2);
+    /* Write-protected, it is the same disk */
+    settings.sets.follow("floppy:0", "wp://" + setupDisks[1]);
+    EXPECT_EQ(settings.sets.of("floppy:0").at, 1);
+
+    settings.sets.follow("floppy:0", "/m/games/KEEN.IMG");
+    EXPECT_FALSE(settings.sets.of("floppy:0").valid());
+    EXPECT_TRUE(settings.values.isEmpty()) << qPrintable(settings.values.keys().join(", "));
+}
+
+TEST(DiskSets, AddPutsNewImagesAtTheEndOnce)
+{
+    Settings settings;
+    settings.sets.make("floppy:0", setupDisks.mid(0, 2));
+    settings.sets.next("floppy:0");
+
+    settings.sets.add("floppy:0", { setupDisks[1], setupDisks[2] });
+
+    const DiskSets::Set set = settings.sets.of("floppy:0");
+    EXPECT_EQ(set.images, setupDisks);
+    EXPECT_EQ(set.at, 1);
+}
+
+TEST(DiskSets, EndingRemovesEverySetting)
+{
+    Settings settings;
+    settings.sets.make("floppy:0", setupDisks);
+    settings.sets.make("cd:0", setupDisks.mid(0, 2));
+
+    settings.sets.end("floppy:0");
+
+    EXPECT_FALSE(settings.sets.of("floppy:0").valid());
+    EXPECT_TRUE(settings.sets.of("cd:0").valid());
+    for (const QString &key : settings.values.keys())
+        EXPECT_TRUE(key.startsWith("cd_0_")) << qPrintable(key);
 }
 
 TEST(ImageWriter, PlainFloppyIsItsSizeWithABootSector)

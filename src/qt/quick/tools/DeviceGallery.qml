@@ -21,6 +21,7 @@ Window {
 
     // What N opens, in turn
     readonly property var openings: [
+        () => main.activate(0, main.itemOf(0)),
         () => main.openMenu(0, main.itemOf(0)),
         () => main.openMenu(2, main.itemOf(2)),
         () => main.openMenu(4, main.itemOf(4)),

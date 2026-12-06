@@ -46,6 +46,9 @@ class DeviceRows;
      menu      its menu entries, below
      opens     what a click does, an Openings value
      accepts   name patterns of the images it takes, such as "*.img"
+     diskSet   a drive's set of disks, such as six setup floppies, or
+               empty: { name, at, hasNext, disks [{ text, file, state }] },
+               state "done", "in" (in the drive), "next" or ""
 
    A menu entry is a map:
      id        what invoke() is called with
@@ -63,6 +66,10 @@ class DeviceRows;
                { file }, with filters), a "folder" ({ file }), an "image"
                to make (imageForm and makeImage), or "confirm" (confirm
                is the question)
+
+   The strip also invokes, on a drive: diskSet with { files } to make a
+   set of several dropped images and put the first in, nextDisk, setDisk
+   with { disk } and addImages with { files }.
 
    imageForm gives the new image dialog as data: { title, text, action,
    fields }, each field { id, kind (name, pick, segmented, number, check,
@@ -105,6 +112,7 @@ public:
         Menu,
         Opens,
         Accepts,
+        DiskSet,
     };
     Q_ENUM(Role)
 
@@ -152,6 +160,8 @@ public:
         BySound,
         /* A click invokes its menu's first entry; right-click opens the menu */
         ByFirstEntry,
+        /* A click opens its disk set; right-click opens the menu */
+        BySet,
     };
     Q_ENUM(Openings)
 

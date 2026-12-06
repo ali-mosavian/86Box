@@ -5,8 +5,10 @@
 // then the right side thins and devices fold into "more", from the last.
 // Two network cards or more fold first and leave one network icon, which
 // goes just before the drives.
-// It holds the devices' menus, the device list, the new image dialog, the
-// sound panel and the MIDI display, and takes dropped images.
+// A drive holding a set of disks has Next disk beside it, also on Ctrl
+// PgDn. It holds the devices' menus, the device list, the disk sets, the
+// new image dialog, the sound panel and the MIDI display, and takes
+// dropped images: several dropped on a drive make a set.
 import QtQuick
 import QtQuick.Templates as T
 import Beigebox.Ui
@@ -26,10 +28,13 @@ Rectangle {
     property url dragged: ""
     // The row whose menu or panel is open, or -1
     property int openRow: -1
+    // The first drive whose disk set has a next disk, for Ctrl PgDn, or -1
+    property int nextDiskRow: -1
     // Where each row goes: its mode ("full", "compact", "folded" or
-    // "hidden"; "summed" for network cards behind the one network icon)
-    // and x, where "more", that icon and the separators go
-    property var plan: ({ "modes": [], "xs": [], "more": -1, "summary": -1, "folded": 0, "seps": [] })
+    // "hidden"; "summed" for network cards behind the one network icon;
+    // "plain" for a drive in full without its Next disk)
+    // and x, where "more", that icon, Next disk and the separators go
+    property var plan: ({ "modes": [], "xs": [], "more": -1, "summary": -1, "folded": 0, "seps": [], "nexts": [] })
     // The network cards together: the busiest card's light, Unplugged when
     // every cable is out, and a tip
     property int networkLight: Devices.NoLight
@@ -39,7 +44,7 @@ Rectangle {
     readonly property alias midiDisplay: midiDisplay
     readonly property alias moreItem: moreButton
     readonly property alias networkItem: networkSummary
-    readonly property bool popupOpen: menu.opened || list.opened || sound.opened || imageDialog.opened
+    readonly property bool popupOpen: menu.opened || list.opened || sound.opened || imageDialog.opened || diskSet.opened
 
     // The user wants to change a part in Hardware, named by a row's id
     signal hardwareWanted(string part)
@@ -77,6 +82,21 @@ Rectangle {
         return row >= 0 && devices.insert(row, file)
     }
 
+    // Several files make a set of disks in the first drive that takes them
+    function dropFiles(files) {
+        if (files.length < 2)
+            return files.length === 1 && dropFile(files[0])
+        return dropSet(firstTaking(files[0]), files)
+    }
+
+    function dropSet(row, files) {
+        if (row < 0 || !devices.accepts(row, files[0]))
+            return false
+        devices.invoke(row, "diskSet", { "files": files })
+        return true
+    }
+
+
     function firstTaking(file) {
         let found = -1
         for (let i = 0; devices && i < devices.count; i++) {
@@ -92,7 +112,7 @@ Rectangle {
 
     // Closes its menus, panels and dialogs, such as when the machine stops
     function closeAll() {
-        for (const popup of [menu, list, sound, imageDialog, confirm, notice])
+        for (const popup of [menu, list, sound, imageDialog, confirm, notice, diskSet])
             popup.close()
     }
 
@@ -102,10 +122,13 @@ Rectangle {
         return slot && slot.item ? slot.item : strip
     }
 
-    // What a click on a row does: its menu, the sound panel or its first entry
+    // What a click on a row does: its menu, the sound panel, its disk set
+    // or its first entry
     function activate(row, item) {
         const device = devices.row(row)
-        if (device.opens === Devices.BySound) {
+        if (device.opens === Devices.BySet) {
+            openSet(row, item)
+        } else if (device.opens === Devices.BySound) {
             openRow = row
             popAbove(sound, item, 0)
         } else if (device.opens === Devices.ByFirstEntry) {
@@ -123,6 +146,22 @@ Rectangle {
         menu.entries = devices.row(row).menu
         openRow = row
         menu.popup(item, 0, -menu.implicitHeight - 4)
+    }
+
+    function openSet(row, item) {
+        list.close()
+        diskSet.row = row
+        diskSet.device = devices.row(row)
+        openRow = row
+        popAbove(diskSet, item, 0)
+    }
+
+    // Asks for more images for a drive's set
+    function addImages(row) {
+        const device = devices.row(row)
+        filePicker.open({ "mode": "files", "title": qsTr("Add images"),
+                          "filters": [qsTr("Disk images (%1)").arg(device.accepts.join(" "))] },
+                        files => devices.invoke(row, "addImages", { "files": files }))
     }
 
     function openList(item) {
@@ -198,7 +237,7 @@ Rectangle {
     // middle its room
     function measure(rows, modes) {
         const gap = 4, margin = 8, sepWidth = 9
-        const xs = new Array(rows.length).fill(0), seps = []
+        const xs = new Array(rows.length).fill(0), seps = [], nexts = []
         const folded = modes.filter(mode => mode === "folded" || mode === "summed").length
         let x = margin, last = -1, more = -1, summary = -1
 
@@ -229,6 +268,10 @@ Rectangle {
             sep(cls)
             xs[i] = x
             x += (modes[i] === "compact" ? rows[i].compact : rows[i].full) + gap
+            if (rows[i].next && modes[i] === "full") {
+                nexts.push({ "row": i, "x": x })
+                x += nextMeasure.implicitWidth + gap
+            }
         }
         if (folded > 0 && more < 0) {
             sep(2)
@@ -254,7 +297,7 @@ Rectangle {
 
         return { "fits": leftEnd + middleWidth + 16 <= right, "plan": { "modes": modes, "xs": xs, "more": more,
                                                                           "summary": summary, "folded": folded, "seps": seps,
-                                                                          "middle": leftEnd, "right": right } }
+                                                                          "nexts": nexts, "middle": leftEnd, "right": right } }
     }
 
     function relayout() {
@@ -264,7 +307,7 @@ Rectangle {
             if (!slot || !slot.item)
                 return
             rows.push({ "full": slot.item.fullWidth, "compact": slot.item.compactWidth, "place": slot.place,
-                        "light": slot.light })
+                        "light": slot.light, "next": slot.hasNext })
         }
 
         const modes = rows.map(() => "full")
@@ -295,6 +338,10 @@ Rectangle {
         }
         if (cards.length > 0)
             steps.push(cards.map(i => [i, "folded"]))
+        // Next disk goes before its drive does; Ctrl PgDn still works
+        const nexts = rows.map((row, i) => row.next ? i : -1).filter(i => i >= 0)
+        if (nexts.length > 0)
+            steps.push(nexts.map(i => [i, "plain"]))
         for (let i = rows.length - 1; i >= 0; i--) {
             if (placeClass(rows[i].place) === 0)
                 steps.push([[i, "folded"]])
@@ -308,6 +355,7 @@ Rectangle {
             result = measure(rows, modes)
         }
         plan = result.plan
+        nextDiskRow = rows.findIndex(row => row.next)
         sumNetwork()
     }
 
@@ -330,16 +378,18 @@ Rectangle {
                 readonly property int place: model.place
                 readonly property int light: model.light
                 readonly property int mark: model.mark
+                readonly property bool hasNext: !!(model.diskSet && model.diskSet.hasNext)
                 readonly property string mode: strip.plan.modes[index] || "full"
                 readonly property bool takes: strip.dragged.toString() !== "" && strip.devices.accepts(index, strip.dragged)
 
                 x: strip.plan.xs[index] || 0
                 anchors.verticalCenter: parent.verticalCenter
-                visible: mode === "full" || mode === "compact"
+                visible: mode === "full" || mode === "compact" || mode === "plain"
                 sourceComponent: place === Devices.Keyboard || place === Devices.Board ? keyLight : button
                 onLoaded: strip.scheduleLayout()
                 onLightChanged: if (place === Devices.Network) strip.sumNetwork()
                 onMarkChanged: if (place === Devices.Network) strip.sumNetwork()
+                onHasNextChanged: strip.scheduleLayout()
 
                 Connections {
                     target: slot.item
@@ -452,6 +502,33 @@ Rectangle {
             }
         }
 
+        // Next disk beside each drive whose set has one more
+        Repeater {
+            model: strip.plan.nexts
+
+            delegate: Button {
+                required property var modelData
+
+                x: modelData.x
+                anchors.verticalCenter: parent.verticalCenter
+                size: "small"
+                iconName: "next"
+                text: qsTr("Next disk")
+                hint: qsTr("Ctrl PgDn")
+                onClicked: strip.devices.invoke(modelData.row, "nextDisk", {})
+            }
+        }
+
+        Button {
+            id: nextMeasure
+
+            visible: false
+            size: "small"
+            iconName: "next"
+            text: qsTr("Next disk")
+            hint: qsTr("Ctrl PgDn")
+        }
+
         // The network cards folded into "more", as one icon; a click lists
         // every device, the cards among them
         DeviceButton {
@@ -489,6 +566,12 @@ Rectangle {
         }
     }
 
+    Shortcut {
+        sequence: "Ctrl+PgDown"
+        enabled: strip.devices !== null && strip.nextDiskRow >= 0
+        onActivated: strip.devices.invoke(strip.nextDiskRow, "nextDisk", {})
+    }
+
     DropArea {
         anchors.fill: parent
         keys: ["text/uri-list"]
@@ -501,7 +584,9 @@ Rectangle {
             const slot = lane.childAt(drop.x, drop.y)
             const row = slot && slot.index !== undefined && strip.devices.accepts(slot.index, drop.urls[0]) ? slot.index
                       : strip.firstTaking(drop.urls[0])
-            if (row >= 0 && strip.devices.insert(row, drop.urls[0]))
+            const done = drop.urls.length > 1 ? strip.dropSet(row, drop.urls)
+                                              : row >= 0 && strip.devices.insert(row, drop.urls[0])
+            if (done)
                 drop.accept()
         }
     }
@@ -524,8 +609,31 @@ Rectangle {
 
         devices: strip.devices
         dragged: strip.dragged
+        onActivated: (row, item) => strip.activate(row, item)
         onMenuRequested: (row, item) => strip.openMenu(row, item)
         onDropped: (row, file) => strip.devices.insert(row, file)
+    }
+
+    DiskSetPopover {
+        id: diskSet
+
+        property int row: -1
+
+        onNextDisk: strip.devices.invoke(row, "nextDisk", {})
+        onEject: strip.devices.invoke(row, "eject", {})
+        onPick: disk => strip.devices.invoke(row, "setDisk", { "disk": disk })
+        onAddImages: strip.addImages(row)
+        onClosed: strip.openRow = -1
+
+        // The set changes as disks go in
+        Connections {
+            target: strip.devices ? strip.devices.rows : null
+            enabled: diskSet.opened
+
+            function onDataChanged() {
+                diskSet.device = strip.devices.row(diskSet.row)
+            }
+        }
     }
 
     SoundPopover {

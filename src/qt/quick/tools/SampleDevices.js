@@ -174,9 +174,20 @@ function network(index, card, connected) {
              "tip": "Network " + (index + 1) + ": " + (connected ? "connected" : "unplugged"), "menu": networkMenu(card, connected) }
 }
 
+// Six setup floppies with the second in drive A:
+function setupSet() {
+    const disks = []
+    for (let i = 1; i <= 6; i++)
+        disks.push({ "text": "DISK" + i + ".IMG", "file": "/home/ana/Setup/Windows 3.1/DISK" + i + ".IMG",
+                     "state": i === 1 ? "done" : i === 2 ? "in" : i === 3 ? "next" : "" })
+    return { "image": "Disk 2 of 6", "opens": 3, "detail": "DISK2.IMG", "tip": "A: Floppy, disk 2 of 6, DISK2.IMG",
+             "diskSet": { "name": "Windows 3.1 setup", "at": 1, "hasNext": true, "disks": disks } }
+}
+
 function simple() {
     return [
-        drive("floppy:0", "A:", "Floppy", "floppy", "DISK1.IMG", 2, { "title": "A: Floppy", "menu": floppyMenu(true, false) }),
+        drive("floppy:0", "A:", "Floppy", "floppy", "DISK2.IMG", 2,
+              Object.assign({ "title": "A: Floppy", "menu": floppyMenu(true, false) }, setupSet())),
         drive("cd:0", "D:", "CD-ROM", "cd", "", 1, { "title": "D: CD-ROM", "menu": cdMenu(false, true), "accepts": ["*.iso", "*.cue"] }),
         { "id": "hdd:ide", "kind": "bus", "place": 1, "label": "C:", "title": "IDE", "iconName": "hdd", "light": 2,
           "detail": "C: win98.vhd · 2 GB", "status": "Idle", "opens": 2, "menu": hddMenu, "tip": "Hard disk C:, idle" },
@@ -187,7 +198,8 @@ function simple() {
 
 function many() {
     return [
-        drive("floppy:0", "A:", "Floppy", "floppy", "DISK2.IMG", 2, { "title": "A: Floppy", "menu": floppyMenu(true, false) }),
+        drive("floppy:0", "A:", "Floppy", "floppy", "DISK2.IMG", 2,
+              Object.assign({ "title": "A: Floppy", "menu": floppyMenu(true, false) }, setupSet())),
         drive("floppy:1", "B:", "Floppy", "floppy", "", 1, { "title": "B: Floppy", "menu": floppyMenu(false, false) }),
         drive("cd:0", "D:", "CD-ROM", "cd", "WIN98SE", 3, { "title": "D: CD-ROM", "detail": "WIN98SE.ISO",
               "menu": cdMenu(true, true), "accepts": ["*.iso", "*.cue"] }),

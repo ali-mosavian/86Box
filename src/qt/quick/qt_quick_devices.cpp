@@ -60,6 +60,8 @@ public:
             case Devices::Menu:
             case Devices::Accepts:
                 return QVariantList();
+            case Devices::DiskSet:
+                return QVariantMap();
             default:
                 return QString();
         }

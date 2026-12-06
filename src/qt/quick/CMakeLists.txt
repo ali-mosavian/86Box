@@ -204,6 +204,7 @@ qt_target_qml_sources(bbquick
         machine/FilePicker.qml
         machine/NewImageDialog.qml
         machine/SoundPopover.qml
+        machine/DiskSetPopover.qml
         machine/MidiDisplay.qml
         machine/DeviceStrip.qml
         # The developer window that shows them on sample machines

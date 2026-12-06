@@ -12,6 +12,8 @@ Popover {
     // While a file is dragged over the window: its URL
     property url dragged: ""
 
+    // A click or Enter, as a click in the strip; the menu key or right-click
+    signal activated(int row, Item item)
     signal menuRequested(int row, Item item)
     signal dropped(int row, url file)
 
@@ -96,10 +98,17 @@ Popover {
                         highlighted: hovered || activeFocus
                         Accessible.name: device.tip !== "" ? device.tip : device.title
 
-                        onClicked: root.menuRequested(modelData, entry)
-                        Keys.onReturnPressed: root.menuRequested(modelData, entry)
-                        Keys.onEnterPressed: root.menuRequested(modelData, entry)
+                        onClicked: root.activated(modelData, entry)
+                        Keys.onReturnPressed: root.activated(modelData, entry)
+                        Keys.onEnterPressed: root.activated(modelData, entry)
                         Keys.onMenuPressed: root.menuRequested(modelData, entry)
+
+                        // Takes the right button, which would click the row too
+                        MouseArea {
+                            anchors.fill: parent
+                            acceptedButtons: Qt.RightButton
+                            onClicked: root.menuRequested(entry.modelData, entry)
+                        }
 
                         Connections {
                             target: root.devices.rows

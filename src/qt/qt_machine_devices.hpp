@@ -20,6 +20,7 @@
 #ifndef QT_MACHINE_DEVICES_HPP
 #define QT_MACHINE_DEVICES_HPP
 
+#include "qt_machine_disksets.hpp"
 #include "qt_machine_images.hpp"
 #include "qt_machine_lights.hpp"
 #include "qt_quick_devices.hpp"
@@ -83,6 +84,7 @@ private:
     int             refreshRate  = 0;
     MachineSound *machineSound = nullptr;
     ImageJob      job;
+    DiskSets        sets;
     struct {
         int         row = -1;
         QString     entry;
