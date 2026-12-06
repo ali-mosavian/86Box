@@ -127,6 +127,8 @@ ColumnLayout {
                             readonly property var value: root.rows[line.index][modelData.key]
 
                             width: root.widthOf(modelData)
+                            // Short cells, as tick boxes, on the row's middle
+                            anchors.verticalCenter: parent.verticalCenter
                             sourceComponent: modelData.kind === "check" ? checkCell : modelData.kind === "choice" ? choiceCell : textCell
                         }
                     }

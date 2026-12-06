@@ -112,7 +112,7 @@ public:
             field("more", "fold", "More"),
             field("kind", "tiles", "Kind", { { "fold", "more" }, { "value", "hdd" }, { "choices", QVariantList { QVariantMap { { "value", "hdd" }, { "text", "Hard disk" }, { "iconName", "hdd" } } } } }
                ),
-            field("ports", "list", "Ports", { { "value", QVariantList { QVariantMap { { "port", 80 } } } }, { "columns", QVariantList { QVariantMap { { "key", "port" }, { "label", "Port" }, { "kind", "number" }, { "width", 300 } }, QVariantMap { { "key", "name" }, { "label", "Service" }, { "width", 400 } } } }, { "addText", "Add a port" } }
+            field("ports", "list", "Ports", { { "value", QVariantList { QVariantMap { { "port", 80 }, { "on", true } } } }, { "columns", QVariantList { QVariantMap { { "key", "port" }, { "label", "Port" }, { "kind", "number" }, { "width", 300 } }, QVariantMap { { "key", "name" }, { "label", "Service" }, { "width", 400 } }, QVariantMap { { "key", "on" }, { "label", "On" }, { "kind", "check" }, { "width", 40 } } } }, { "addText", "Add a port" } }
                ),
             field("postcard", "item", "POST card", { { "help", "Shows the BIOS's codes" } }
                ),
@@ -131,6 +131,7 @@ public:
     }
 
     using Form::setBusy;
+    using Form::setCancellable;
     using Form::setProgress;
 
     QList<QPair<QString, QVariant>> edits;
@@ -536,6 +537,23 @@ TEST_F(HardwareUi, AListFitsItsColumnsInTheForm)
     EXPECT_LE(head->mapToScene(QPointF(head->width(), 0)).x(), list->mapToScene(QPointF(list->width(), 0)).x());
 }
 
+/* Every cell of a table row sits on the row's middle line */
+TEST_F(HardwareUi, AListRowsCellsShareTheirMiddle)
+{
+    QQuickWindow *quick = open();
+    ASSERT_NE(quick, nullptr);
+
+    QMetaObject::invokeMethod(window.get(), "act", Q_ARG(QVariant, QStringLiteral("card")), Q_ARG(QVariant, QStringLiteral("options")));
+    settle(quick);
+    QQuickItem *list = findItem(quick->contentItem(), [](const QQuickItem *i) { return QString::fromLatin1(i->metaObject()->className()).startsWith(QLatin1String("ListField")); });
+    ASSERT_NE(list, nullptr);
+    QQuickItem *port = findItem(list, [](const QQuickItem *i) { return i->inherits("QQuickTextInput") && (i->property("text").toString() == QLatin1String("80")); });
+    QQuickItem *on   = findItem(list, [](const QQuickItem *i) { return QString::fromLatin1(i->metaObject()->className()).startsWith(QLatin1String("CheckBox")) && i->property("checked").toBool(); });
+    ASSERT_NE(port, nullptr);
+    ASSERT_NE(on, nullptr);
+    EXPECT_NEAR(port->mapToScene(QPointF(0, port->height() / 2)).y(), on->mapToScene(QPointF(0, on->height() / 2)).y(), 1);
+}
+
 /* The page deletes a form once it finishes, while its dialog still closes */
 TEST_F(HardwareUi, AFormDeletedAsItsDialogClosesLeavesNoComplaint)
 {
@@ -550,6 +568,24 @@ TEST_F(HardwareUi, AFormDeletedAsItsDialogClosesLeavesNoComplaint)
     settle(quick);
     QTest::qWait(400);
     EXPECT_EQ(hardware.form, nullptr);
+}
+
+/* A form with nothing to cancel, as Add a device whose cards go in at
+   once, takes Escape as its main button */
+TEST_F(HardwareUi, EscapeFinishesAFormThatCannotBeCancelled)
+{
+    QQuickWindow *quick = open();
+    ASSERT_NE(quick, nullptr);
+
+    QMetaObject::invokeMethod(window.get(), "act", Q_ARG(QVariant, QStringLiteral("card")), Q_ARG(QVariant, QStringLiteral("options")));
+    ASSERT_NE(hardware.form, nullptr);
+    hardware.form->setCancellable(false);
+    quick->requestActivate();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(quick));
+    settle(quick);
+    QTest::keyClick(quick, Qt::Key_Escape);
+    /* Closed once its closing transition ends */
+    EXPECT_TRUE(QTest::qWaitFor([this] { return hardware.form->accepted == 1; }, 2000));
 }
 
 TEST_F(HardwareUi, ABusyFormShowsOnlyItsProgress)

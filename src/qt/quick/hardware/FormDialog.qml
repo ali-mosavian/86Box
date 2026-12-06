@@ -38,7 +38,9 @@ Dialog {
     width: Math.min(600, parent ? parent.width - 48 : 600)
     title: form ? (form.busy ? form.busyTitle : form.title) : ""
     text: form ? (form.busy ? form.busyText : form.subtitle) : ""
-    closePolicy: form && (form.busy || !form.cancellable) ? T.Popup.NoAutoClose : T.Popup.CloseOnEscape
+    // Escape cancels, or on a form with nothing to cancel (its changes are
+    // made at once) finishes it
+    closePolicy: form && (form.busy || (!form.cancellable && !form.acceptable)) ? T.Popup.NoAutoClose : T.Popup.CloseOnEscape
     footerLine: !!form && !form.busy
 
     onAboutToShow: {
@@ -46,8 +48,14 @@ Dialog {
         openFolds = {}
         finished = false
     }
-    onClosed: if (form && !finished)
-        form.cancel()
+    onClosed: {
+        if (!form || finished)
+            return
+        if (form.cancellable)
+            form.cancel()
+        else
+            form.accept()
+    }
 
     Connections {
         target: root.form
