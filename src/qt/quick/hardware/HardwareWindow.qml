@@ -82,14 +82,18 @@ Window {
         }
     }
 
+    // The section whose heading passed the top last, else the first; at the
+    // page's end the last, whose heading may never reach the top
     function followScroll() {
-        let current = currentSection
+        const atEnd = page.contentY >= page.contentHeight - page.height - 1
+        let current = ""
         for (let i = 0; i < rows.count; i++) {
             const entry = rows.itemAt(i)
-            if (entry && entry.heads && entry.visible && entry.y + body.y <= page.contentY + 40)
+            if (entry && entry.heads && entry.visible && (current === "" || atEnd || entry.y + body.y <= page.contentY + 40))
                 current = entry.field.section
         }
-        currentSection = current
+        if (current !== "")
+            currentSection = current
     }
 
     // A row's button or link: opens the dialog it asks for, if any. A
@@ -269,6 +273,7 @@ Window {
             Flickable {
                 id: page
 
+                objectName: "page"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 contentHeight: body.y + body.implicitHeight + 40

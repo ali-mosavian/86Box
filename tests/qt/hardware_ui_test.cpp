@@ -397,6 +397,31 @@ TEST_F(HardwareUi, TheLastSectionIsCurrentOnceItsLinkIsPressed)
     EXPECT_EQ(window->property("currentSection").toString(), QStringLiteral("sound"));
 }
 
+/* Scrolled to the page's end, the last section is current, though its
+   heading cannot reach the top; back at the top, the first is */
+TEST_F(HardwareUi, TheLastSectionIsCurrentAtThePagesEnd)
+{
+    QQuickWindow *quick = open();
+    ASSERT_NE(quick, nullptr);
+
+    /* Short enough to scroll, too tall for the last heading to reach the top */
+    quick->resize(quick->width(), 500);
+    settle(quick);
+    QQuickItem *page = named(quick->contentItem(), QStringLiteral("page"));
+    ASSERT_NE(page, nullptr);
+    const double end = page->property("contentHeight").toDouble() - page->height();
+    ASSERT_GT(end, 0);
+    page->setProperty("contentY", end);
+    settle(quick);
+    EXPECT_EQ(window->property("currentSection").toString(), QStringLiteral("sound"));
+
+    /* In one jump, as Home does */
+    window->setProperty("currentSection", QStringLiteral("sound"));
+    page->setProperty("contentY", 0);
+    settle(quick);
+    EXPECT_EQ(window->property("currentSection").toString(), QStringLiteral("system"));
+}
+
 TEST_F(HardwareUi, AnAddedPartHasItsLinksUnderItsNameAndItsOptionsLeftOfItsList)
 {
     QQuickWindow *quick = open();
