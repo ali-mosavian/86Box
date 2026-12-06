@@ -43,6 +43,18 @@ ColumnLayout {
         return how ? Object.assign({ label: column.label || "", value: rows[row][column.key], folder: root.field.folder }, how) : null
     }
 
+    // A text cell's placeholder: one by another cell of the row
+    // (placeholders.by and its texts), else the column's own
+    function placeholderOf(column, row) {
+        const by = column.placeholders
+        if (by && row >= 0 && row < rows.length) {
+            const text = (by.texts || {})[String(rows[row][by.by])]
+            if (text !== undefined)
+                return text
+        }
+        return column.placeholder || ""
+    }
+
     signal edited(var value)
     signal acted(string action)
 
@@ -176,7 +188,7 @@ ColumnLayout {
                             Layout.fillWidth: true
                             enabled: root.editable && textRow.column.enabled !== false
                             text: shown
-                            placeholderText: textRow.column.placeholder || ""
+                            placeholderText: root.placeholderOf(textRow.column, line.index)
                             font.family: textRow.column.mono ? Theme.mono : Theme.sans
                             validator: textRow.column.kind === "number" ? whole : null
                             Component.onCompleted: if (root.focusRow === line.index && textRow.cell.index === 0) {

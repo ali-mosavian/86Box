@@ -543,6 +543,20 @@ namespace {
         return tr("Sound files (*.mp3 *.ogg *.oga *.opus *.flac *.wav *.m4a *.aac *.wma)");
     }
 
+    /* What a station list's path cell says while empty, by the row's
+       source */
+    QVariantMap
+    placeholdersBySource(const QList<QPair<int, QString>> &sources)
+    {
+        QVariantMap texts;
+        for (const auto &source : sources)
+            texts.insert(QString::number(source.first), source.second);
+        return {
+            { QStringLiteral("by"),    QStringLiteral("source") },
+            { QStringLiteral("texts"), texts                    }
+        };
+    }
+
     /* What Choose… picks in a station list's path cell: a file of these
        kinds on the rows whose source is one of these, under the source's
        name */
@@ -984,6 +998,13 @@ namespace {
             source.insert(QStringLiteral("choices"), choiceMaps(fmSources()));
             QVariantMap path = column(QStringLiteral("path"), tr("File, address or tone"), QStringLiteral("text"), 300, QString());
             path.insert(QStringLiteral("placeholder"), tr("A file, a stream address, or a tone in Hz"));
+            /* As the old dialog, by the station's programme */
+            path.insert(QStringLiteral("placeholders"), placeholdersBySource({
+                                                            { FM_RADIO_SOURCE_FILE,        tr("Audio or video file")                                 },
+                                                            { FM_RADIO_SOURCE_STREAM,      tr("Stream address: http://, https:// or rtp://…")      },
+                                                            { FM_RADIO_SOURCE_VIDEO_INPUT, tr("Not needed: the video input's sound, set in Display") },
+                                                            { FM_RADIO_SOURCE_TONE,        tr("Tone in Hz, 1000 when empty")                         },
+            }));
             /* Sound from a video file too */
             path.insert(QStringLiteral("choose"), chooseBySource(fmSources(), {
                                                                                   { FM_RADIO_SOURCE_FILE, { audioFilter(), videoFilter() } }

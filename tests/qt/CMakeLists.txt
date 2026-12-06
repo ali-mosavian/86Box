@@ -175,11 +175,12 @@ target_link_libraries(hardware_ui_tests PRIVATE bbquick bbquickplugin Qt6::Gui Q
 add_test(NAME HardwareUi.Base COMMAND hardware_ui_tests)
 set_tests_properties(HardwareUi.Base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
 
-# A list field's tick cells, half ticked for a row taken along
-add_executable(hardware_listcheck_tests hardware_listcheck_test.cpp)
-target_link_libraries(hardware_listcheck_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test GTest::gtest)
-add_test(NAME HardwareListCheck.Base COMMAND hardware_listcheck_tests)
-set_tests_properties(HardwareListCheck.Base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+# A list field's cells: half ticked for a row taken along, a placeholder
+# that follows another cell
+add_executable(hardware_list_tests machine_ui_main.cpp hardware_listcheck_test.cpp hardware_listplaceholder_test.cpp)
+target_link_libraries(hardware_list_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test GTest::gtest)
+add_test(NAME HardwareList.Base COMMAND hardware_list_tests)
+set_tests_properties(HardwareList.Base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
 
 # Making disk images for the Hardware page, and the size a new one starts
 # at, with the real image code

@@ -50,7 +50,9 @@
                   list       a table of rows: columns name each cell's
                              key, label, kind and choices; value holds the
                              rows as maps; selected is the row picked; a
-                             check cell holding "partial" is half ticked
+                             check cell holding "partial" is half ticked; a
+                             column's placeholders (by, texts) give a text
+                             cell's placeholder by another cell of its row
                   item       a thing to add: label, help, and an Add
                              button, or added with its count
                   button     an action: text is the button's
