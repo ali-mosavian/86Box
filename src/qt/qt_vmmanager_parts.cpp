@@ -56,6 +56,18 @@ tagged(const QString &name, const QStringList &items)
     return { name, names.join(QStringLiteral(", ")), tags.join(QStringLiteral(", ")) };
 }
 
+std::optional<Part>
+taggedIfAny(const QString &name, const QStringList &items, const QStringList &noneWords)
+{
+    QStringList named;
+    for (const QString &item : items)
+        if (const QString trimmed = item.trimmed(); !trimmed.isEmpty() && !noneWords.contains(trimmed))
+            named.append(trimmed);
+    if (named.isEmpty())
+        return std::nullopt;
+    return tagged(name, named);
+}
+
 QString
 speed(const QString &cpuName)
 {

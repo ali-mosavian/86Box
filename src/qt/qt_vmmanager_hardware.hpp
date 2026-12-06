@@ -54,7 +54,8 @@ MachineParts::Part part(const Source &source, Kind kind);
 /* The parts whose ROMs the emulator does not find, by name: the board and
    the cards it would otherwise swap or leave out */
 QStringList missingRoms(const Source &source);
-/* Every part, as maps of name, value and detail */
+/* Every part, as maps of name, value and detail: every kind, then those the
+   machine has of the rest, such as controllers, ports and ISA cards */
 QVariantList hardware(const Source &source);
 /* Every part's value by a key for code: "board", "processor", "memory",
    "graphics", "sound", "network", "input" */

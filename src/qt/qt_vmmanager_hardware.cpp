@@ -94,6 +94,32 @@ namespace {
         { Kind::Input,     "input"     },
     };
 
+    /* The parts shown only when the machine has one, after every kind, and
+       the description's lists they are read from */
+    const struct {
+        const char *name;
+        Display     from;
+    } shownIfAny[] = {
+        { QT_TRANSLATE_NOOP("MachineHardware", "Controllers"),    Display::StorageController },
+        { QT_TRANSLATE_NOOP("MachineHardware", "SCSI"),           Display::SCSIController    },
+        { QT_TRANSLATE_NOOP("MachineHardware", "Tape"),           Display::Tape              },
+        { QT_TRANSLATE_NOOP("MachineHardware", "MIDI out"),       Display::MidiOut           },
+        { QT_TRANSLATE_NOOP("MachineHardware", "Tablet"),         Display::Tablet            },
+        { QT_TRANSLATE_NOOP("MachineHardware", "Joystick"),       Display::Joystick          },
+        { QT_TRANSLATE_NOOP("MachineHardware", "Serial ports"),   Display::Serial            },
+        { QT_TRANSLATE_NOOP("MachineHardware", "Parallel ports"), Display::Parallel          },
+        { QT_TRANSLATE_NOOP("MachineHardware", "ISA RTC"),        Display::IsaRtc            },
+        { QT_TRANSLATE_NOOP("MachineHardware", "RAM cards"),      Display::IsaMem            },
+        { QT_TRANSLATE_NOOP("MachineHardware", "ROM cards"),      Display::IsaRom            },
+    };
+
+    /* The words the description says a part has no device in: its own, and
+       those of the device names */
+    QStringList noneWords()
+    {
+        return { QStringLiteral("None"), VMManagerSystem::tr("None"), QCoreApplication::translate("DeviceConfig", "None") };
+    }
+
     /* The board's name in the machine table, or its internal name when the
        table has no such board */
     QString boardName(const Source &source)
@@ -210,6 +236,11 @@ hardware(const Source &source)
     QVariantList list;
     for (const auto &item : everyKind)
         list.append(part(source, item.kind).toMap());
+    for (const auto &item : shownIfAny) {
+        const QStringList items = source.display.value(item.from).split(VMManagerSystem::listSeparator, Qt::SkipEmptyParts);
+        if (const auto shown = MachineParts::taggedIfAny(tr(item.name), items, noneWords()))
+            list.append(shown->toMap());
+    }
     return list;
 }
 
