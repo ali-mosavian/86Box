@@ -17,9 +17,11 @@ Rectangle {
     property string view: "list"
 
     // The user opened a machine with a double click, asked for its menu with
-    // a right click (at a point in the window), or picked what to show
+    // a right click (at a point in the window), or for the library's with
+    // one on no machine, or picked what to show
     signal opened(string id)
     signal menuRequested(string id, point at)
+    signal libraryMenuRequested(point at)
     signal shownStatePicked(int shownState)
     signal viewPicked(string view)
 
@@ -152,6 +154,16 @@ Rectangle {
 
             Accessible.role: Accessible.List
             Accessible.name: qsTr("Machines")
+
+            // Space with no machine: the rows take their own right clicks
+            TapHandler {
+                acceptedButtons: Qt.RightButton
+                onTapped: eventPoint => {
+                    const at = list.mapFromItem(null, eventPoint.scenePosition)
+                    if (!list.itemAt(at.x + list.contentX, at.y + list.contentY))
+                        root.libraryMenuRequested(eventPoint.scenePosition)
+                }
+            }
 
             onCurrentIndexChanged: {
                 if (currentIndex >= 0)

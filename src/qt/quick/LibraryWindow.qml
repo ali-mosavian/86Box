@@ -367,6 +367,7 @@ Window {
                     view: window.view
                     onOpened: id => window.library.start(id)
                     onMenuRequested: (id, at) => machineMenu.popup(at.x, at.y)
+                    onLibraryMenuRequested: at => libraryMenu.popup(at.x, at.y)
                     onShownStatePicked: shownState => window.shownState = shownState
                     onViewPicked: view => window.view = view
                 }
@@ -554,6 +555,19 @@ Window {
 
         commands: commands
         machine: window.picked
+    }
+
+    // The library's own commands, where the user right-clicks no machine
+    Menu {
+        id: libraryMenu
+
+        CommandItem {
+            command: commands.newMachine
+        }
+
+        CommandItem {
+            command: commands.importMachines
+        }
     }
 
     RenameDialog {

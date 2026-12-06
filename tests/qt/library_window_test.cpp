@@ -563,6 +563,36 @@ TEST_F(LibraryWindow, AFailedUpdateCheckShowsInTheFoot)
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
+/* A right click on the list's empty space offers a new machine; on a
+   machine, its own menu */
+TEST_F(LibraryWindow, ARightClickOnEmptySpaceOffersANewMachine)
+{
+    library.add(machine("a", "Alpha"));
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+
+    QQuickItem *list = typeItem(window, "MachineList");
+    ASSERT_NE(list, nullptr);
+    const QPoint below = list->mapToScene(QPointF(list->width() / 2, list->height() - 40)).toPoint();
+    QTest::mouseClick(window, Qt::RightButton, {}, below);
+    settle(window);
+    QQuickItem *item = menuItem(window, QStringLiteral("New machine…"));
+    ASSERT_NE(item, nullptr);
+    EXPECT_NE(menuItem(window, QStringLiteral("Bring in machines…")), nullptr);
+    EXPECT_EQ(menuItem(window, QStringLiteral("Rename")), nullptr);
+    clickItem(window, item);
+    settle(window);
+    /* The new machine dialog asks what to start from */
+    EXPECT_TRUE(QTest::qWaitFor([&] { return !menuItem(window, QStringLiteral("New machine…")); }, 2000));
+    EXPECT_FALSE(popupTexts(window).isEmpty());
+    escape(window);
+
+    ASSERT_TRUE(openMenu(window, QStringLiteral("Alpha")));
+    EXPECT_NE(menuItem(window, QStringLiteral("Rename")), nullptr);
+    EXPECT_EQ(menuItem(window, QStringLiteral("Bring in machines…")), nullptr);
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
 int
 main(int argc, char **argv)
 {
