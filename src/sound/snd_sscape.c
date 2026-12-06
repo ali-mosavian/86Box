@@ -1941,7 +1941,7 @@ sscape_init(UNUSED(const device_t *info))
 
     dev->src_snd      = sound_source_add_stream(I_NORMAL, sscape_get_buffer, dev);
     dev->ad1848.clock = sound_source_get_pos_ptr(dev->src_snd);
-    sound_source_set_label(dev->src_snd, "Codec");
+    sound_source_set_label(dev->src_snd, "Digital audio");
     dev->src_otto = sound_source_add_stream(I_NORMAL, sscape_get_buffer_otto, dev);
     sound_source_set_label(dev->src_otto, "Wavetable");
     sound_source_set_rate(dev->src_otto, (double) dev->otto_rate);

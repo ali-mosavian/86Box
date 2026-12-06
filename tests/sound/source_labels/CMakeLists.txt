@@ -1,0 +1,12 @@
+# The names the sound sources show in every UI
+cmake_minimum_required(VERSION 3.16)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    project(source_label_tests C)
+    enable_testing()
+endif()
+add_executable(source_label_tests ../source_labels_test.c)
+target_include_directories(source_label_tests PRIVATE ../../../src/include ${CMAKE_BINARY_DIR}/src/include)
+target_compile_features(source_label_tests PRIVATE c_std_11)
+target_link_libraries(source_label_tests PRIVATE m)
+add_test(NAME sound_source_labels COMMAND source_label_tests)
+set_tests_properties(sound_source_labels PROPERTIES TIMEOUT 5)

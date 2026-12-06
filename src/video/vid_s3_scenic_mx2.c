@@ -1663,7 +1663,7 @@ scenic_mx2_init(const scenic_mx2_host_t *host, int isa_irq, int digitizer)
 
     dev->snd_src = sound_source_add_stream(I_NORMAL, mx2_get_buffer, dev);
     if (dev->snd_src)
-        sound_source_set_label(dev->snd_src, "S3 Scenic/MX2");
+        sound_source_set_label(dev->snd_src, "Digital audio");
 
     return dev;
 }

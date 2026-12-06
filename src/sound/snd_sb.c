@@ -5310,7 +5310,7 @@ static void
 sb_add_snd_source(sb_t *sb, void (*get_buffer)(int32_t *buffer, uint16_t len, void *priv))
 {
     sb->src_snd   = sound_source_add_stream(I_NORMAL, get_buffer, sb);
-    sound_source_set_label(sb->src_snd, "Sound Blaster");
+    sound_source_set_label(sb->src_snd, "Digital audio");
     sb->dsp.clock = sound_source_get_pos_ptr(sb->src_snd);
 
     /* The mixers with a Line In volume play it, on a stream of their own:
@@ -5329,7 +5329,7 @@ static void
 sb_add_dac2_source(sb_t *sb)
 {
     sb->src_dac2   = sound_source_add_stream(I_NORMAL, sb_get_buffer_ess_dac2, sb);
-    sound_source_set_label(sb->src_dac2, "DAC2");
+    sound_source_set_label(sb->src_dac2, "Digital audio");
     sb->dac2_clock = sound_source_get_pos_ptr(sb->src_dac2);
 }
 
@@ -5337,7 +5337,7 @@ static void
 sb_add_cms_source(sb_t *sb, void (*get_buffer)(int32_t *buffer, uint16_t len, void *priv))
 {
     sb->src_cms   = sound_source_add_stream(I_NORMAL, get_buffer, sb);
-    sound_source_set_label(sb->src_cms, "CMS");
+    sound_source_set_label(sb->src_cms, "Game Blaster music");
     sb->cms.clock = sound_source_get_pos_ptr(sb->src_cms);
 }
 
