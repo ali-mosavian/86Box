@@ -71,6 +71,16 @@ TEST_F(MachineWindowTest, ShowsTheMachineAndItsFrames)
     EXPECT_EQ(picture.pixelColor(picture.width() / 2, picture.height() / 2), QColor(200, 0, 0));
 }
 
+TEST_F(MachineWindowTest, NoSpeedShowsBeforeItIsMeasured)
+{
+    // Such as while a message holds the machine as it starts
+    machine.percent = -1;
+    emit              machine.speedChanged();
+    const QStringList shown = texts();
+    EXPECT_FALSE(shown.contains("-1%")) << shown.join(", ").toStdString();
+    EXPECT_TRUE(shown.contains("MS-DOS 6.22"));
+}
+
 TEST_F(MachineWindowTest, TheMachineHasTheKeyboardFromTheStart)
 {
     window->requestActivate();

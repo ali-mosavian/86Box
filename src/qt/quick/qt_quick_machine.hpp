@@ -195,7 +195,7 @@ class Machine : public QObject {
        Hardware page", or empty when that isn't known */
     Q_PROPERTY(QString onTop READ onTop NOTIFY runStateChanged)
     Q_PROPERTY(bool canPause READ canPause NOTIFY runStateChanged)
-    /* Speed in percent of the real machine's */
+    /* Speed in percent of the real machine's, or -1 before it is measured */
     Q_PROPERTY(int speed READ speed NOTIFY speedChanged)
     Q_PROPERTY(bool fastForward READ fastForward NOTIFY runStateChanged)
     Q_PROPERTY(bool canFastForward READ canFastForward NOTIFY runStateChanged)
