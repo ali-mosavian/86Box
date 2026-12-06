@@ -30,7 +30,9 @@
 #include <QColor>
 #include <QDeadlineTimer>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
+#include <QFileInfo>
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QImage>
@@ -1718,6 +1720,30 @@ TEST(Translations, EveryPluralHasItsEnglishForms)
         EXPECT_FALSE(ids.isEmpty()) << language;
         for (const QString &text : texts)
             EXPECT_TRUE(ids.contains(text)) << language << ": " << qPrintable(text);
+    }
+}
+
+/* The Qt Quick UI shows "Change…" with the ellipsis character, as the
+   boards do, never three full stops */
+TEST(Translations, ShownTextsEndInAnEllipsisNotThreeDots)
+{
+    const QDir        source(QStringLiteral(QT_UI_SOURCE_DIR));
+    QStringList       files;
+    const QStringList kinds { QStringLiteral("*.cpp"), QStringLiteral("*.qml"), QStringLiteral("*.js") };
+    for (QDirIterator it(source.filePath(QStringLiteral("quick")), kinds, QDir::Files, QDirIterator::Subdirectories); it.hasNext();)
+        files << it.next();
+    for (const QString &name : source.entryList({ QStringLiteral("qt_hardware_*.cpp"), QStringLiteral("qt_quick*.cpp") }, QDir::Files))
+        files << source.filePath(name);
+    EXPECT_GT(files.size(), 20);
+
+    const QRegularExpression shown(QStringLiteral(R"re(\b(?:qsTr|tr)\("((?:[^"\\]|\\.)*)")re"));
+    for (const QString &name : std::as_const(files)) {
+        QFile file(name);
+        ASSERT_TRUE(file.open(QIODevice::ReadOnly)) << qPrintable(name);
+        for (auto match = shown.globalMatch(QString::fromUtf8(file.readAll())); match.hasNext();) {
+            const QString text = match.next().captured(1);
+            EXPECT_FALSE(text.contains(QStringLiteral("..."))) << qPrintable(QFileInfo(name).fileName()) << ": " << qPrintable(text);
+        }
     }
 }
 
