@@ -96,4 +96,28 @@ if(BUILD_TESTING)
     gtest_discover_tests(usb_lights_tests)
 endif()
 
+# The mass-storage transport: which of its stages read or write the medium
+if(BUILD_TESTING)
+    add_executable(usb_msd_tests
+        usb_msd_test.cpp
+        ../../src/usb_msd.c
+    )
+    target_include_directories(usb_msd_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    target_compile_options(usb_msd_tests PRIVATE
+        $<$<COMPILE_LANG_AND_ID:C,GNU,Clang,AppleClang>:-ffunction-sections;-fdata-sections>
+        $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-ffunction-sections;-fdata-sections>
+    )
+    target_link_options(usb_msd_tests PRIVATE
+        $<$<PLATFORM_ID:Darwin>:-Wl,-dead_strip>
+        $<$<AND:$<NOT:$<PLATFORM_ID:Darwin>>,$<CXX_COMPILER_ID:GNU,Clang>>:-Wl,--gc-sections>
+    )
+    target_link_libraries(usb_msd_tests PRIVATE GTest::gtest_main)
+    include(GoogleTest)
+    gtest_discover_tests(usb_msd_tests)
+endif()
+
 add_subdirectory(modem)

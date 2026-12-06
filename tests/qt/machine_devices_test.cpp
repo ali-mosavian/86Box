@@ -539,6 +539,16 @@ TEST(DeviceMenus, LightsFromIndicatorFlags)
     EXPECT_EQ(DeviceMenus::word(Devices::Reading), "Reading");
 }
 
+/* A USB port's traffic has no direction: it shows as activity, in a light
+   and word of its own, unless a medium behind it says it reads or writes */
+TEST(DeviceMenus, PlainActivityIsNeitherReadingNorWriting)
+{
+    EXPECT_EQ(DeviceMenus::light(IND_ACTIVE), Devices::Active);
+    EXPECT_EQ(DeviceMenus::word(Devices::Active), "Active");
+    EXPECT_EQ(DeviceMenus::light(IND_ACTIVE | IND_READ), Devices::Reading);
+    EXPECT_EQ(DeviceMenus::light(IND_ACTIVE | IND_WRITE), Devices::Writing);
+}
+
 /* Indicators as the emulator keeps them: taking clears the activity */
 struct FakeIndicators {
     uint32_t        flags[2] {};
@@ -621,7 +631,7 @@ TEST(IndicatorLights, UsbActivityShowsOnlyWhileItIsOn)
     EXPECT_EQ(fake.lights.flags(0), uint32_t(IND_READ));
 
     fake.lights.hideActivity(IND_USB, true);
-    fake.flags[0] = IND_WRITE;
+    fake.flags[0] = IND_WRITE | IND_ACTIVE;
     fake.flags[1] = IND_READ;
     fake.lights.poll();
     EXPECT_EQ(fake.lights.flags(0), 0u);

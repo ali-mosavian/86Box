@@ -185,6 +185,8 @@ DeviceMenus::light(uint32_t flags)
         return Devices::Writing;
     if (flags & IND_READ)
         return Devices::Reading;
+    if (flags & IND_ACTIVE)
+        return Devices::Active;
     if (flags & IND_EMPTY)
         return Devices::Empty;
     return Devices::Idle;
@@ -206,6 +208,8 @@ DeviceMenus::word(int light)
             return tr("Reading");
         case Devices::Writing:
             return tr("Writing");
+        case Devices::Active:
+            return tr("Active");
         case Devices::Idle:
             return tr("Idle");
         default:

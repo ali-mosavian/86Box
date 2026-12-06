@@ -1,6 +1,7 @@
 // A device's light, from Devices' Lights: a hollow ring when empty, a grey
-// dot when idle, a lit round dot when reading and a lit square when
-// writing. Nothing for a device without one.
+// dot when idle, a lit round dot when reading, a lit square when writing,
+// and a dot in the accent when busy in no direction that can be told, as a
+// USB port's traffic. Nothing for a device without one.
 import QtQuick
 import Beigebox.Ui
 
@@ -23,6 +24,7 @@ Item {
         color: root.lit ? Theme.ok
              : root.light === Devices.Reading ? Theme.warn
              : root.light === Devices.Writing ? Theme.bad
+             : root.light === Devices.Active ? Theme.accent
              : root.light === Devices.Empty ? "transparent" : Theme.line2
         border.width: root.light === Devices.Empty && !root.lit ? 1.5 : 0
         border.color: Theme.line2

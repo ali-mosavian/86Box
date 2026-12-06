@@ -305,6 +305,9 @@ usb_msd_data_in(usb_dev_t *usb, int ep, uint8_t *buf, int maxlen)
                 n = maxlen;
             memcpy(buf, dev->buf + dev->host_pos, n);
             dev->host_pos += n;
+            /* The unit's data is what its port shows as a read */
+            if (n > 0)
+                usb_activity_medium(usb, 0);
             if (dev->host_pos >= dev->dev_len) {
                 usb_msd_close_command(dev, dev->status != CSW_PHASE_ERROR);
                 /* Less than the host asked for: the data may end in a short
@@ -352,6 +355,9 @@ usb_msd_data_out(usb_dev_t *usb, int ep, const uint8_t *buf, int len)
                 if (n > (uint32_t) len)
                     n = len;
                 memcpy(dev->buf + dev->host_pos, buf, n);
+                /* Data the unit takes is what its port shows as a write */
+                if (n > 0)
+                    usb_activity_medium(usb, 1);
             }
             dev->host_pos += len;
             if (dev->host_pos >= dev->host_len) {

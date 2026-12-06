@@ -21,11 +21,13 @@
 #include "qt_quick_engine.hpp"
 #include "qt_quick_staticdevices.hpp"
 
+#include <QColor>
 #include <QGuiApplication>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QSet>
 #include <QSignalSpy>
 #include <QTest>
 #include <QtQml/QQmlExtensionPlugin>
@@ -803,6 +805,24 @@ TEST_F(DeviceStrip, LightChangesShowInPlace)
     QQuickItem *a = button(QStringLiteral("A: NEW.IMG"));
     ASSERT_NE(a, nullptr);
     EXPECT_EQ(a->property("light").toInt(), int(Devices::Writing));
+}
+
+/* Each light has a look of its own, as each has a word: plain activity
+   looks like neither a read nor a write, nor like idle */
+TEST_F(DeviceStrip, EachLightLooksItsOwn)
+{
+    open(1100, "    property alias probe: probe\n    DeviceLight { id: probe }\n");
+    auto *probe = root->property("probe").value<QQuickItem *>();
+    ASSERT_NE(probe, nullptr);
+    const QQuickItem *dot = probe->childItems().value(0);
+    ASSERT_NE(dot, nullptr);
+
+    QSet<QString> looks;
+    for (const int light : { Devices::Idle, Devices::Reading, Devices::Writing, Devices::Active }) {
+        probe->setProperty("light", light);
+        looks.insert(QStringLiteral("%1 %2").arg(dot->property("color").value<QColor>().name()).arg(dot->property("radius").toReal()));
+    }
+    EXPECT_EQ(looks.size(), 4);
 }
 
 TEST_F(DeviceStrip, NewImageDialogSendsWhatWasFilledIn)

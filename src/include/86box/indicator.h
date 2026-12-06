@@ -7,15 +7,15 @@
  *          This file is part of the 86Box distribution.
  *
  *          Status indicators: the per-device state shown on the status
- *          bar (medium present, write protection, read and write
- *          access).
+ *          bar (medium present, write protection, and access: reads,
+ *          writes, or use in no direction that can be told).
  *
  *          The core owns the state; devices set it from any thread and
  *          frontends only read it. A change of IND_EMPTY or
  *          IND_WRITE_PROTECT is announced with
  *          ui_notify(UI_NOTIFY_INDICATORS); frontends react on their UI
  *          thread and read the state with indicator_get(). Access
- *          (IND_READ, IND_WRITE) is not announced: it changes far too
+ *          (IND_ACCESS) is not announced: it changes far too
  *          often, so frontends poll it on a timer, and may clear it with
  *          indicator_take() once shown to make a short burst visible.
  *
@@ -61,10 +61,11 @@ typedef enum {
     IND_WRITE_PROTECT = 1 << 1, /**< Medium is write protected. */
     IND_READ          = 1 << 2, /**< Read since last cleared. */
     IND_WRITE         = 1 << 3, /**< Written since last cleared. */
+    IND_ACTIVE        = 1 << 4, /**< Used since last cleared, in no direction that can be told: a USB port's traffic. */
 } indicator_flag_t;
 
-/** @brief Both access flags, IND_READ and IND_WRITE. */
-#define IND_ACCESS (IND_READ | IND_WRITE)
+/** @brief Every access flag: IND_READ, IND_WRITE and IND_ACTIVE. */
+#define IND_ACCESS (IND_READ | IND_WRITE | IND_ACTIVE)
 
 /**
  * @brief Takes the initial state of every indicator from the devices.
