@@ -43,10 +43,14 @@ extern "C" {
 #include <86box/86box.h>
 #include <86box/config.h>
 #include <86box/plat.h>
+#include <86box/renderdefs.h>
 #include <86box/runctl.h>
 #include <86box/version.h>
 #include <86box/video.h>
 #include <86box/vid_video_input.h>
+#ifdef USE_VNC
+#    include <86box/vnc.h>
+#endif
 
 void qt_blit(int x, int y, int w, int h, int monitor_index);
 
@@ -153,9 +157,7 @@ MachineWindowHost::open()
     running          = std::make_unique<EmulatorMachine>(&queue);
     live             = running.get();
     videoInputFfmpeg = video_input_ffmpeg;
-    /* The frames come to the window; the VNC server is the widget
-       window's */
-    video_setblit(qt_blit);
+    applyRenderer();
 
     window = quick::loadWindow(&engine, "MachineWindow",
                                {
@@ -263,6 +265,7 @@ MachineWindowHost::settingsSaved(Saved what)
 {
     switch (what) {
         case Saved::MachineSettings:
+            applyRenderer();
             emit configurationChanged();
             break;
         case Saved::GlobalSettings:
@@ -270,6 +273,30 @@ MachineWindowHost::settingsSaved(Saved what)
             emit globalConfigurationChanged();
             break;
     }
+}
+
+void
+MachineWindowHost::applyRenderer()
+{
+#ifdef USE_VNC
+    /* The VNC renderer sends the frames to its server instead; the machine
+       starts paused until a client connects */
+    const bool vnc = vid_api == RENDERER_VNC;
+    if (vnc == vncServing)
+        return;
+    startblit();
+    if (vnc)
+        vncServing = vnc_init(nullptr);
+    else {
+        vnc_close();
+        vncServing = false;
+    }
+    if (!vncServing)
+        video_setblit(qt_blit);
+    endblit();
+#else
+    video_setblit(qt_blit);
+#endif
 }
 
 void

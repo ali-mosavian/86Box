@@ -98,6 +98,9 @@ private:
     void showMessagesAlone();
     void placeWindow();
     void keepPlace();
+    /* Where the frames go: to the window, or to the VNC server when that is
+       the renderer */
+    void applyRenderer();
     void startInFullScreen();
 
     EmulatorMessages                 queue;
@@ -110,6 +113,8 @@ private:
     std::atomic<StripSink *>       stripSink;
     /* The FFmpeg the video input runs with */
     QByteArray videoInputFfmpeg;
+    /* Whether the frames go to the VNC server */
+    bool vncServing = false;
     /* Last, so its windows go before the machine and the messages they
        show */
     QQmlApplicationEngine engine;
