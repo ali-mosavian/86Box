@@ -17,6 +17,8 @@
 
 #include <QRegularExpression>
 
+#include <algorithm>
+
 namespace MachineParts {
 
 QVariantMap
@@ -57,4 +59,20 @@ speed(const QString &cpuName)
     return cpuName.section(QLatin1Char('/'), 0, 0).section(QStringLiteral(" ("), 0, 0).trimmed();
 }
 
+QStringList
+partsMissingRoms(const Config &config, const QList<RomSlot> &romSlots)
+{
+    QStringList parts;
+    for (const RomSlot &slot : romSlots) {
+        const auto section = config.value(slot.section);
+        const bool missing = std::any_of(slot.keys.cbegin(), slot.keys.cend(), [&](const QString &key) {
+            const QString device = section.value(key);
+            return !device.isEmpty() && (device != QStringLiteral("none")) && (device != QStringLiteral("internal"))
+                && !slot.found(device.toUtf8());
+        });
+        if (missing && !parts.contains(slot.part))
+            parts.append(slot.part);
+    }
+    return parts;
+}
 }

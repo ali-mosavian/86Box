@@ -144,6 +144,28 @@ TEST(MachineParts, SpeedComesFromTheCpuName)
     EXPECT_EQ(MachineParts::speed(QStringLiteral("4.77")), QStringLiteral("4.77"));
 }
 
+/* A part misses ROMs when a device its keys name is not found, said once
+   however many of its devices miss theirs. "none", "internal" and keys
+   not there name no device. */
+TEST(MachineParts, FindsThePartsMissingRoms)
+{
+    const MachineParts::Config config {
+        { "Machine", { { "machine", "board" } }                                                   },
+        { "Video",   { { "gfxcard", "card-without-rom" }, { "gfxcard_2", "second-without-rom" } } },
+        { "Sound",   { { "sndcard", "none" }, { "sndcard2", "sound-without-rom" } }               },
+        { "Network", { { "net_01_card", "internal" } }                                            },
+    };
+    const auto                         found = [](const QByteArray &device) { return device == "board"; };
+    const QList<MachineParts::RomSlot> romSlots {
+        { QStringLiteral("Board"),    QStringLiteral("Machine"), { QStringLiteral("machine") },                                                         found },
+        { QStringLiteral("Graphics"), QStringLiteral("Video"),   { QStringLiteral("gfxcard"), QStringLiteral("gfxcard_2") },                            found },
+        { QStringLiteral("Sound"),    QStringLiteral("Sound"),   { QStringLiteral("sndcard"), QStringLiteral("sndcard2"), QStringLiteral("sndcard3") }, found },
+        { QStringLiteral("Network"),  QStringLiteral("Network"), { QStringLiteral("net_01_card"), QStringLiteral("net_02_card") },                      found },
+    };
+
+    EXPECT_EQ(MachineParts::partsMissingRoms(config, romSlots), QStringList({ QStringLiteral("Graphics"), QStringLiteral("Sound") }));
+}
+
 /* A set is known by its machines folder, in the folder picked or in one
    folder down, such as an archive's top folder */
 TEST(RomFolder, FindsTheSetInTheFolderOrOneInside)

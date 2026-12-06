@@ -27,6 +27,7 @@
 
 #include <QDesktopServices>
 #include <QFileDialog>
+#include <QLocale>
 #include <QUrl>
 
 extern "C" {
@@ -100,8 +101,9 @@ checks(const VMManagerSystem *system)
 {
     QVariantList list;
 
-    const bool romThere = MachineHardware::board(Source::of(system)).available;
-    list.append(check(romThere, romThere ? VMManagerLibrary::tr("Board ROM present") : VMManagerLibrary::tr("Board ROM missing"),
+    const QStringList noRom = MachineHardware::missingRoms(Source::of(system));
+    list.append(check(noRom.isEmpty(),
+                      noRom.isEmpty() ? VMManagerLibrary::tr("ROMs present") : VMManagerLibrary::tr("ROM missing for %1").arg(QLocale().createSeparatedList(noRom)),
                       VMManagerLibrary::tr("ROM missing"), VMManagerLibrary::tr("%1 is missing a ROM").arg(system->displayName)));
 
     const auto drives  = drivesOf(system);

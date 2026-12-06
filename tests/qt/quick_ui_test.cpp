@@ -230,8 +230,8 @@ machine(const QString &id, const QString &name, const QVariantMap &more = {})
         { "detail", "2.0 GB"    }
     };
     const QVariantMap rom {
-        { "ok",   true                },
-        { "text", "Board ROM present" }
+        { "ok",   true           },
+        { "text", "ROMs present" }
     };
 
     QVariantMap machine {
@@ -787,7 +787,7 @@ TEST_F(QuickUi, LibraryShowsEveryMachineAndThePickedOneInFull)
     window->setProperty("selectedId", QStringLiteral("b"));
     settle(window);
     const QStringList texts = shownTexts(window);
-    for (const char *text : { "First", "Yesterday", "Second", "ROM missing", "Board ROM present", "Second board", "i440BX", "128 MB", "Hard disk",
+    for (const char *text : { "First", "Yesterday", "Second", "ROM missing", "ROMs present", "Second board", "i440BX", "128 MB", "Hard disk",
                               "Second is missing a ROM" })
         EXPECT_TRUE(texts.contains(QString::fromUtf8(text))) << text;
     EXPECT_FALSE(texts.contains(QStringLiteral("S3 Trio64")));
