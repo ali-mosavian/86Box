@@ -160,11 +160,13 @@ private:
         QVariantMap  status;
         QVariantList actions;
         QVariantList fieldValues;
+        /* The values it takes, which can follow another row's value */
+        QVariantList choices;
 
         bool operator==(const Shown &other) const
         {
             return (value == other.value) && (enabled == other.enabled) && (status == other.status) && (actions == other.actions)
-                && (fieldValues == other.fieldValues);
+                && (fieldValues == other.fieldValues) && (choices == other.choices);
         }
     };
 

@@ -96,6 +96,7 @@ PreferenceModel::read(const Preference &preference) const
         preference.status ? preference.status() : QVariantMap(),
         preference.actions ? translatedActions(preference.actions()) : QVariantList(),
         numbers,
+        preference.choices ? preference.choices() : QVariantList(),
     };
 }
 
@@ -125,7 +126,7 @@ PreferenceModel::data(const QModelIndex &index, int role) const
         case Kind:
             return int(preference.kind);
         case Choices:
-            return preference.choices ? preference.choices() : QVariantList();
+            return now.choices;
         case Value:
             return now.value;
         case DefaultValue:
@@ -149,9 +150,8 @@ PreferenceModel::data(const QModelIndex &index, int role) const
         case Search:
             {
                 QStringList texts { translated(preference.label), translated(preference.detail) };
-                if (preference.choices)
-                    for (const QVariant &choice : preference.choices())
-                        texts << choice.toMap().value(QStringLiteral("text")).toString();
+                for (const QVariant &choice : now.choices)
+                    texts << choice.toMap().value(QStringLiteral("text")).toString();
                 return texts.join(QLatin1Char('\n'));
             }
         default:
@@ -259,13 +259,16 @@ PreferenceModel::reload()
         if (now == shown.at(i))
             continue;
         shown[i] = now;
-        emit dataChanged(index(i), index(i), { Value, Enabled, DisabledNote, Status, Actions, FieldValues });
+        emit dataChanged(index(i), index(i), { Value, Enabled, DisabledNote, Status, Actions, FieldValues, Choices, Search });
     }
 }
 
 void
 PreferenceModel::retranslate()
 {
+    /* What a row shows keeps its texts translated */
+    for (int i = 0; i < table.size(); i++)
+        shown[i] = read(table.at(i));
     if (!table.isEmpty())
         emit dataChanged(index(0), index(int(table.size()) - 1));
 }
