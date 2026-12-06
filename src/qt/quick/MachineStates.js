@@ -1,6 +1,6 @@
 // A machine's state, a Library.MachineState, in a word or two, and how a
 // status shows it; empty for a machine that is off.
-// MachineStatus and MachineDetail show them.
+// MachineStatus, MachineDetail and MachineFilter show them.
 // Not a library: it reads Library from the imports of the file importing it.
 
 function words(state) {

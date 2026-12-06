@@ -23,7 +23,8 @@ Window {
     // "list", with the picked machine's details, or "table"; and whether
     // both show only the running machines
     property string view: "list"
-    property bool runningOnly: false
+    // The state of the machines shown, a Library.MachineState, or -1 for all
+    property int shownState: -1
     // Preferences show in place of the machines
     property bool showingPreferences: false
 
@@ -300,11 +301,11 @@ Window {
                     Layout.fillHeight: true
                     Layout.preferredWidth: 408
                     library: window.library
-                    runningOnly: window.runningOnly
+                    shownState: window.shownState
                     view: window.view
                     onOpened: id => window.library.start(id)
                     onMenuRequested: (id, at) => machineMenu.popup(at.x, at.y)
-                    onRunningOnlyPicked: runningOnly => window.runningOnly = runningOnly
+                    onShownStatePicked: shownState => window.shownState = shownState
                     onViewPicked: view => window.view = view
                 }
 
@@ -322,12 +323,12 @@ Window {
 
                 library: window.library
                 currentId: window.selectedId
-                runningOnly: window.runningOnly
+                shownState: window.shownState
                 view: window.view
                 onCurrentPicked: id => list.selectedId = id
                 onOpened: id => window.library.start(id)
                 onMenuRequested: (id, at) => machineMenu.popup(at.x, at.y)
-                onRunningOnlyPicked: runningOnly => window.runningOnly = runningOnly
+                onShownStatePicked: shownState => window.shownState = shownState
                 onViewPicked: view => window.view = view
                 onRemoveRequested: ids => window.askToRemove(ids)
             }

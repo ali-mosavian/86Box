@@ -80,6 +80,28 @@ menuItem(QQuickWindow *window, const QString &text)
     return findItem(window->contentItem(), itemWith("QQuickMenuItem", "text", text));
 }
 
+/* The first visible item made from a QML type, or null */
+QQuickItem *
+typeItem(QQuickWindow *window, const char *type)
+{
+    const QByteArray name(type);
+    return findItem(window->contentItem(), [&name](const QQuickItem *item) {
+        return QByteArray(item->metaObject()->className()).startsWith(name + "_QMLTYPE");
+    });
+}
+
+/* Which of the machines named the window shows */
+QStringList
+machinesShown(QQuickWindow *window, const QStringList &names)
+{
+    QStringList       shown;
+    const QStringList texts = shownTexts(window);
+    for (const QString &name : names)
+        if (texts.contains(name))
+            shown << name;
+    return shown;
+}
+
 class LibraryWindow : public ::testing::Test {
 protected:
     void SetUp() override
@@ -197,6 +219,48 @@ TEST_F(LibraryWindow, AWaitingMachineOffersOnlyWhatItCanTake)
     for (const char *text : { "Change its hardware", "Pause", "Restart", "Turn off now" })
         EXPECT_FALSE(found.contains(QString::fromUtf8(text))) << text;
     EXPECT_TRUE(found.contains(QStringLiteral("Rename")));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* The filter counts the machines in each state, and shows those in the one
+   picked; paused and waiting have a segment only while a machine is so, or
+   while picked */
+TEST_F(LibraryWindow, TheFilterCountsEachStateAndShowsItsMachines)
+{
+    library.add(machine("a", "Alpha"));
+    library.add(machine("b", "Beta", withStatus(Library::Running)));
+    library.add(machine("c", "Gamma", withStatus(Library::Paused)));
+    library.add(machine("d", "Delta", withStatus(Library::Waiting)));
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+    const QStringList names { "Alpha", "Beta", "Gamma", "Delta" };
+
+    QQuickItem *filter = typeItem(window, "MachineFilter");
+    ASSERT_NE(filter, nullptr);
+    EXPECT_EQ(shownTexts(filter), QStringList({ "All", "4", "Running", "1", "Paused", "1", "Waiting", "1" }));
+    /* All four fit beside the view toggle */
+    QQuickItem *toggle = typeItem(window, "ViewToggle");
+    ASSERT_NE(toggle, nullptr);
+    EXPECT_LE(filter->mapToScene(QPointF(filter->width(), 0)).x(), toggle->mapToScene(QPointF()).x());
+
+    /* Picks a segment of the filter; says which machines show */
+    const auto pick = [&](const char *text) {
+        EXPECT_TRUE(clickText(window, QString::fromUtf8(text), typeItem(window, "MachineFilter"))) << text;
+        settle(window);
+        return machinesShown(window, names);
+    };
+    EXPECT_EQ(pick("Paused"), QStringList({ "Gamma" }));
+    EXPECT_EQ(pick("Waiting"), QStringList({ "Delta" }));
+    EXPECT_EQ(pick("Running"), QStringList({ "Beta" }));
+
+    /* Once nothing is paused, its segment goes; the one picked stays */
+    QAbstractItemModel *machines = library.machines();
+    machines->setData(machines->index(2, 0), Library::Running, Library::Status);
+    machines->setData(machines->index(1, 0), Library::Off, Library::Status);
+    machines->setData(machines->index(3, 0), Library::Off, Library::Status);
+    settle(window);
+    EXPECT_EQ(shownTexts(typeItem(window, "MachineFilter")), QStringList({ "All", "4", "Running", "1" }));
+    EXPECT_EQ(machinesShown(window, names), QStringList({ "Gamma" }));
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
