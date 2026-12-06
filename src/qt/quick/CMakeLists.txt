@@ -45,7 +45,9 @@ qt_add_qml_module(bbquick
         NumberField.qml
         Segmented.qml
         CheckBox.qml
+        RadioMark.qml
         RadioButton.qml
+        Slider.qml
         PopoverFrame.qml
         Popover.qml
         ItemContent.qml
@@ -54,6 +56,7 @@ qt_add_qml_module(bbquick
         MenuItem.qml
         MenuSeparator.qml
         MenuSection.qml
+        MenuControl.qml
         Menu.qml
         PopupFade.qml
         MachineStatus.qml
@@ -79,11 +82,13 @@ qt_add_qml_module(bbquick
         TopBar.qml
         FootBar.qml
         Dialog.qml
+        Fold.qml
         RenameDialog.qml
         NewMachineDialog.qml
         ProgressBar.qml
         RomSetBanner.qml
         SetupCard.qml
+        ChoiceCard.qml
         FirstRun.qml
         LibraryWindow.qml
         Entries.js
@@ -99,16 +104,31 @@ qt_add_qml_module(bbquick
         qt_quick_engine.hpp
         qt_quick_format.cpp
         qt_quick_format.hpp
+        qt_quick_framesource.cpp
+        qt_quick_framesource.hpp
+        qt_quick_guestinput.hpp
+        qt_quick_guestscreen.cpp
+        qt_quick_guestscreen.hpp
         qt_quick_icon.cpp
         qt_quick_icon.hpp
         qt_quick_library.cpp
         qt_quick_library.hpp
+        qt_quick_machine.cpp
+        qt_quick_machine.hpp
+        qt_quick_machinelog.cpp
+        qt_quick_machinelog.hpp
+        qt_quick_messages.cpp
+        qt_quick_messages.hpp
         qt_quick_modelrow.cpp
         qt_quick_modelrow.hpp
         qt_quick_romset.cpp
         qt_quick_romset.hpp
+        qt_quick_screenfit.cpp
+        qt_quick_screenfit.hpp
         qt_quick_screenpicture.cpp
         qt_quick_screenpicture.hpp
+        qt_quick_screenpipeline.cpp
+        qt_quick_screenpipeline.hpp
         qt_quick_snapshot.cpp
         qt_quick_snapshot.hpp
         qt_quick_sortfiltermodel.cpp
@@ -124,20 +144,27 @@ qt_add_qml_module(bbquick
         fonts/OFL.txt
         icons/alert.svg
         icons/back.svg
+        icons/bolt.svg
         icons/camera.svg
         icons/cd.svg
         icons/check.svg
+        icons/chip.svg
+        icons/code.svg
         icons/copy.svg
         icons/download.svg
         icons/down.svg
         icons/eject.svg
         icons/expand.svg
+        icons/external.svg
         icons/floppy.svg
         icons/folder.svg
         icons/grid.svg
         icons/hdd.svg
+        icons/help.svg
+        icons/info.svg
         icons/keyboard.svg
         icons/list.svg
+        icons/monitor.svg
         icons/more.svg
         icons/mouse.svg
         icons/net.svg
@@ -148,6 +175,8 @@ qt_add_qml_module(bbquick
         icons/play.svg
         icons/plus.svg
         icons/power.svg
+        icons/printer.svg
+        icons/rec.svg
         icons/restart.svg
         icons/right.svg
         icons/search.svg
@@ -157,9 +186,58 @@ qt_add_qml_module(bbquick
         icons/table.svg
         icons/tag.svg
         icons/trash.svg
+        icons/tv.svg
         icons/undo.svg
         icons/volume.svg
+        icons/windows.svg
         icons/x.svg
+)
+
+# The running machine's window, its dialogs and its messages
+qt_target_qml_sources(bbquick
+    QML_FILES
+        machine/DetailsText.qml
+        machine/MessageCard.qml
+        machine/MessageDialog.qml
+        machine/MessageWindow.qml
+        machine/BarSeparator.qml
+        machine/RunStatus.qml
+        machine/RunButtons.qml
+        machine/DeviceStrip.qml
+        machine/MachineBarContent.qml
+        machine/MachineBar.qml
+        machine/MouseHint.qml
+        machine/PictureSize.qml
+        machine/MachineFootBar.qml
+        machine/Pill.qml
+        machine/PausePill.qml
+        machine/Toast.qml
+        machine/Notices.qml
+        machine/ScreenshotCard.qml
+        machine/ScreenArea.qml
+        machine/PowerMenu.qml
+        machine/SendKeysMenu.qml
+        machine/SizeRow.qml
+        machine/PixelsRow.qml
+        machine/KeepShapeItem.qml
+        machine/ShapeRow.qml
+        machine/SizeMenu.qml
+        machine/ScreensMenu.qml
+        machine/ScreenMenu.qml
+        machine/InputMenu.qml
+        machine/ToolsMenu.qml
+        machine/MoreMenu.qml
+        machine/ScreenViewMenu.qml
+        machine/CloseDialog.qml
+        machine/ConfirmDialog.qml
+        machine/ExactSizeDialog.qml
+        machine/CompositeDialog.qml
+        machine/LogPanel.qml
+        machine/FullScreenBar.qml
+        machine/FullScreenHints.qml
+        machine/WindowHug.qml
+        machine/ScreenWindow.qml
+        machine/MachineWindow.qml
 )
 
 target_include_directories(bbquick PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -170,7 +248,6 @@ target_link_libraries(bbquick PUBLIC Qt6::Qml Qt6::Quick Qt6::Svg PRIVATE Qt6::Q
 qt_target_qml_sources(bbquick
     QML_FILES
         PageAnchor.qml
-        Slider.qml
         preferences/PathPicker.qml
         preferences/PreferenceRow.qml
         preferences/ShortcutRow.qml
@@ -205,8 +282,6 @@ qt_target_qml_sources(bbquick
         tools/SlotRow.qml
         tools/SlotListWindow.qml
     RESOURCES
-        icons/chip.svg
-        icons/code.svg
         icons/up.svg
 )
 target_sources(bbquick PRIVATE

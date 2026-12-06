@@ -143,7 +143,7 @@ Window {
 
                         Layout.preferredWidth: 132
                         Layout.leftMargin: -4
-                        suffix: "h"
+                        unit: "h"
                         text: view.addressText(view.address)
                         font.family: Theme.mono
                         font.pixelSize: Theme.smallSize
@@ -470,7 +470,7 @@ Window {
                     id: fromField
 
                     Layout.fillWidth: true
-                    suffix: "h"
+                    unit: "h"
                     font.family: Theme.mono
                     font.pixelSize: Theme.smallSize
                     Accessible.name: qsTr("From")
@@ -486,7 +486,7 @@ Window {
                     id: lengthField
 
                     Layout.fillWidth: true
-                    suffix: qsTr("h bytes")
+                    unit: qsTr("h bytes")
                     font.family: Theme.mono
                     font.pixelSize: Theme.smallSize
                     Accessible.name: qsTr("Length")

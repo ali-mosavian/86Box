@@ -1,0 +1,126 @@
+// The More menu of the machine's window: its hardware and folder; the first
+// screen's size, pixels and shape; volume and fast forward; submenus for the
+// screen, the mouse and keyboard, tools, and help. Every entry of the old
+// window's menus has its place here, in the bars or in Preferences.
+import QtQuick
+import Beigebox.Ui
+
+Menu {
+    id: root
+
+    property Machine machine
+    property string productName: ""
+
+    signal exactSizeRequested
+    signal compositeRequested
+    signal logRequested
+
+    readonly property MachineScreen screen: machine && machine.screens.length > 0 ? machine.screens[0] : null
+
+    function keys(name) {
+        return machine ? (machine.keys[name] || "") : ""
+    }
+
+    MenuItem {
+        iconName: "sliders"
+        text: qsTr("Change hardware…")
+        hint: root.keys("hardware")
+        onTriggered: root.machine.openHardware()
+    }
+
+    MenuItem {
+        iconName: "folder"
+        text: qsTr("Open its folder")
+        onTriggered: root.machine.openMachineFolder()
+    }
+
+    MenuSeparator {}
+
+    SizeRow {
+        screen: root.screen
+    }
+
+    PixelsRow {
+        screen: root.screen
+    }
+
+    KeepShapeItem {
+        screen: root.screen
+    }
+
+    ShapeRow {
+        screen: root.screen
+    }
+
+    MenuSeparator {}
+
+    MenuControl {
+        iconName: "volume"
+        text: qsTr("Volume")
+
+        Slider {
+            width: 110
+            value: root.machine ? root.machine.volume : 0
+            onMoved: root.machine.volume = value
+            Accessible.name: qsTr("Volume")
+        }
+    }
+
+    MenuItem {
+        checkable: true
+        ticked: root.machine !== null && root.machine.fastForward
+        text: qsTr("Fast forward")
+        hint: root.keys("fast_forward")
+        enabled: root.machine !== null && root.machine.canFastForward
+        onTriggered: root.machine.setFastForward(!ticked)
+    }
+
+    MenuSeparator {}
+
+    ScreenMenu {
+        machine: root.machine
+        screen: root.screen
+        onExactSizeRequested: root.exactSizeRequested()
+        onCompositeRequested: root.compositeRequested()
+    }
+
+    InputMenu {
+        machine: root.machine
+    }
+
+    ToolsMenu {
+        machine: root.machine
+        onLogRequested: root.logRequested()
+    }
+
+    MenuSeparator {}
+
+    MenuItem {
+        iconName: "sliders"
+        text: qsTr("Preferences…")
+        onTriggered: root.machine.openPreferences()
+    }
+
+    Menu {
+        title: qsTr("Help and About")
+        iconName: "help"
+
+        MenuItem {
+            iconName: "external"
+            text: qsTr("Documentation")
+            onTriggered: root.machine.openDocumentation()
+        }
+
+        MenuItem {
+            iconName: "download"
+            text: qsTr("Check for updates…")
+            onTriggered: root.machine.checkForUpdates()
+        }
+
+        MenuItem {
+            iconName: "info"
+            text: qsTr("About %1").arg(root.productName)
+            onTriggered: root.machine.openAbout()
+        }
+    }
+}

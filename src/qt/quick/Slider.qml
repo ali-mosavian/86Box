@@ -1,6 +1,7 @@
-// A value along a track, dragged or stepped with the arrow keys, such as the
-// mouse speed. committed() says the user settled on a value: on letting go,
-// or at once for a key. A base control; Preferences rows use it.
+// A value picked along a line by dragging its knob or with the arrow keys,
+// such as a volume or the mouse speed. committed() says the user settled on
+// a value: on letting go, or at once for a key. Preferences rows, the
+// machine's volume and the composite colours use it.
 import QtQuick
 import QtQuick.Templates as T
 import Beigebox.Ui
@@ -18,25 +19,26 @@ T.Slider {
     focusPolicy: Qt.StrongFocus
     opacity: enabled ? 1 : Theme.disabledOpacity
 
+    Accessible.role: Accessible.Slider
+
     onPressedChanged: if (!pressed) committed(value)
     // A key moves it without a press
     onMoved: if (!pressed) committed(value)
 
     background: Item {
-        implicitWidth: 180
-        implicitHeight: 16
-
         Rectangle {
-            y: (parent.height - height) / 2
-            width: parent.width
+            x: 0
+            y: (control.height - height) / 2
+            width: control.width
             height: 4
             radius: 2
             color: Theme.line2
         }
 
         Rectangle {
-            y: (parent.height - height) / 2
-            width: control.visualPosition * parent.width
+            x: 0
+            y: (control.height - height) / 2
+            width: control.visualPosition * control.width
             height: 4
             radius: 2
             color: Theme.accentFill
@@ -44,7 +46,7 @@ T.Slider {
     }
 
     handle: Rectangle {
-        x: control.visualPosition * (control.availableWidth) - width / 2
+        x: control.visualPosition * (control.width - width)
         y: (control.height - height) / 2
         width: 16
         height: 16

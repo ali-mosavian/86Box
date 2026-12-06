@@ -19,9 +19,15 @@
 #ifndef QT_QUICK_HPP
 #define QT_QUICK_HPP
 
+#include <QByteArray>
 #include <QString>
+#include <QVariantMap>
 
 #include <functional>
+
+class QQmlApplicationEngine;
+class QQmlEngine;
+class QQuickWindow;
 
 namespace quick {
 
@@ -32,6 +38,14 @@ int runGallery();
 /* Shows the library of machines, the VM manager's window, and runs until it
    is closed. Returns the exit code for main(). */
 int runLibrary();
+
+/* Loads a window by its type in Beigebox.Ui into the engine, with initial
+   values for its properties. Returns it, or null when it can't be loaded. */
+QQuickWindow *loadWindow(QQmlApplicationEngine *engine, const QByteArray &type, const QVariantMap &properties = {});
+
+/* Takes the global settings again after they were read again, such as the
+   language and the color scheme, for the engine's windows */
+void applySettings(QQmlEngine *engine);
 
 /* Opens Preferences in a window of its own, for a machine's process: a
    machine window's More menu calls it, in the running app. Each change is

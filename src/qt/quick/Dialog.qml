@@ -14,6 +14,8 @@ Popover {
     default property alias content: body.data
     // Buttons, the main one last
     property alias buttons: buttonRow.data
+    // What goes at the footer's start, such as a "Don't ask again" tick
+    property alias footerStart: startRow.data
 
     parent: T.Overlay.overlay
     anchors.centerIn: parent
@@ -60,6 +62,12 @@ Popover {
             Layout.fillWidth: true
             Layout.topMargin: 6
             spacing: 8
+
+            Row {
+                id: startRow
+
+                spacing: 8
+            }
 
             Item {
                 Layout.fillWidth: true

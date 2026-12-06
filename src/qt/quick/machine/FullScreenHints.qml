@@ -1,0 +1,44 @@
+// The keys for the full-screen bar, on a pill under it at the bottom of the
+// picture: shown by the mouse, how it hides and what frees the mouse; with
+// the keyboard on it, how to walk it and give the keyboard back.
+import QtQuick
+import Beigebox.Ui
+
+Pill {
+    id: root
+
+    property Machine machine
+    // Whether the keyboard is on the bar
+    property bool keyboard: false
+
+    function keys(name) {
+        return machine ? (machine.keys[name] || "") : ""
+    }
+
+    spacing: 14
+
+    Label {
+        anchors.verticalCenter: parent.verticalCenter
+        visible: !root.keyboard
+        text: qsTr("The bar hides when the mouse leaves the top edge.")
+        font.pixelSize: Theme.smallSize
+        color: Theme.fg2
+    }
+
+    KeyHints {
+        anchors.verticalCenter: parent.verticalCenter
+        hints: {
+            const shown = []
+            if (!root.keyboard) {
+                if (root.machine && root.machine.mouseCaptured && root.keys("release_mouse") !== "")
+                    shown.push({ key: root.keys("release_mouse"), text: qsTr("frees the mouse") })
+                return shown
+            }
+            if (root.keys("toggle_osd") !== "")
+                shown.push({ key: root.keys("toggle_osd"), text: qsTr("shows the bar and moves the keyboard to it") })
+            shown.push({ key: [qsTr("Tab"), "←", "→"], text: qsTr("move along it") })
+            shown.push({ key: qsTr("Esc"), text: qsTr("gives the keyboard back to the machine") })
+            return shown
+        }
+    }
+}

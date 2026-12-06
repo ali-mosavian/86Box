@@ -1,0 +1,334 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          GuestScreen: placing and drawing a monitor's frames, and passing
+ *          on the input aimed at them.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#include "qt_quick_guestscreen.hpp"
+
+#include <QKeyEvent>
+#include <QQuickWindow>
+#include <QSGImageNode>
+#include <QSGRendererInterface>
+
+#include <cmath>
+#include <memory>
+
+#include "qt_quick_screenpipeline.hpp"
+
+namespace {
+
+/* The node that draws the picture: it owns the pipeline, so both go
+   together on the render thread */
+class ScreenNode : public QSGNode {
+public:
+    explicit ScreenNode(QQuickWindow *window)
+        : pipeline(ScreenPipeline::make(window->rendererInterface()->graphicsApi()))
+    {
+    }
+
+    std::unique_ptr<ScreenPipeline> pipeline;
+    QSGImageNode                   *image = nullptr;
+    qint64                          shown = 0;
+};
+
+}
+
+GuestScreen::GuestScreen(QQuickItem *parent)
+    : QQuickItem(parent)
+{
+    setFlag(ItemHasContents);
+    setAcceptedMouseButtons(Qt::AllButtons);
+    setAcceptHoverEvents(true);
+    setActiveFocusOnTab(true);
+    connect(this, &QQuickItem::smoothChanged, this, &QQuickItem::update);
+}
+
+void
+GuestScreen::setSource(FrameSource *source)
+{
+    if (frames == source)
+        return;
+    if (frames)
+        disconnect(frames, nullptr, this, nullptr);
+    frames = source;
+    if (frames) {
+        /* frameReady comes on the emulator's thread; update() is for this one */
+        connect(frames, &FrameSource::frameReady, this, &QQuickItem::update, Qt::QueuedConnection);
+        connect(frames, &FrameSource::sizeChanged, this, &GuestScreen::replace, Qt::QueuedConnection);
+        connect(frames, &FrameSource::pictureWanted, this, &GuestScreen::answerPicture);
+    }
+    replace();
+    update();
+    emit sourceChanged();
+}
+
+void
+GuestScreen::setInput(GuestInput *input)
+{
+    if (guestInput == input)
+        return;
+    guestInput = input;
+    emit inputChanged();
+}
+
+void
+GuestScreen::setFill(ScreenFit::Fill fill)
+{
+    if (fillMode == fill)
+        return;
+    fillMode = fill;
+    replace();
+    emit fillChanged();
+}
+
+void
+GuestScreen::setShape(qreal shape)
+{
+    if (qFuzzyCompare(shapeRatio, shape))
+        return;
+    shapeRatio = shape;
+    replace();
+    emit shapeChanged();
+}
+
+void
+GuestScreen::setSnap(int snap)
+{
+    if (snapPixels == snap)
+        return;
+    snapPixels = snap;
+    replace();
+    emit snapChanged();
+}
+
+qreal
+GuestScreen::pixelRatio() const
+{
+    return window() ? window()->effectiveDevicePixelRatio() : 1.0;
+}
+
+QRectF
+GuestScreen::placeFrame(const QSize &frame) const
+{
+    const qreal ratio = pixelRatio();
+    const QSize area(int(std::round(width() * ratio)), int(std::round(height() * ratio)));
+    const QRect placed = ScreenFit::place(area, frame, fillMode, shapeRatio, snapPixels);
+    return QRectF(placed.x() / ratio, placed.y() / ratio, placed.width() / ratio, placed.height() / ratio);
+}
+
+void
+GuestScreen::replace()
+{
+    const QRectF placed = frames ? placeFrame(frames->size()) : QRectF();
+    if (placed != picture) {
+        picture = placed;
+        update();
+        emit pictureRectChanged();
+    }
+    if (frames && !picture.isEmpty())
+        frames->setShownSize(picture.size());
+}
+
+QImage
+GuestScreen::grabPicture()
+{
+    if (!frames)
+        return {};
+    const QImage frame = frames->frame();
+    if (frame.isNull())
+        return frame;
+    const QRectF placed = placeFrame(frame.size());
+    const qreal  ratio  = pixelRatio();
+    const QSize  size(int(std::round(placed.width() * ratio)), int(std::round(placed.height() * ratio)));
+    return frame.scaled(size, Qt::IgnoreAspectRatio, smooth() ? Qt::SmoothTransformation : Qt::FastTransformation);
+}
+
+void
+GuestScreen::answerPicture(int tag)
+{
+    if (frames)
+        frames->takePicture(grabPicture(), tag);
+}
+
+QSGNode *
+GuestScreen::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
+{
+    auto *node = static_cast<ScreenNode *>(old);
+    if (!frames || !window()) {
+        delete node;
+        return nullptr;
+    }
+    if (!node)
+        node = new ScreenNode(window());
+
+    const QImage frame  = frames->frame();
+    const bool   fresh  = !frame.isNull() && frame.cacheKey() != node->shown;
+    const QRectF placed = frame.isNull() ? picture : placeFrame(frame.size());
+    const qreal  ratio  = pixelRatio();
+    const QSize  target(int(std::round(placed.width() * ratio)), int(std::round(placed.height() * ratio)));
+
+    node->pipeline->prepare(window(), fresh ? frame : QImage(), target, smooth());
+    if (fresh)
+        node->shown = frame.cacheKey();
+
+    QSGTexture *texture = node->pipeline->texture();
+    if (!texture) {
+        if (node->image) {
+            node->removeChildNode(node->image);
+            delete node->image;
+            node->image = nullptr;
+        }
+        return node;
+    }
+    const bool added = !node->image;
+    if (added) {
+        node->image = window()->createImageNode();
+        node->image->setOwnsTexture(false);
+    }
+    node->image->setTexture(texture);
+    node->image->setRect(placed);
+    node->image->setFiltering(smooth() && node->pipeline->scaledByScene() ? QSGTexture::Linear : QSGTexture::Nearest);
+    /* Only with its texture: a renderer may draw a node the moment it joins */
+    if (added)
+        node->appendChildNode(node->image);
+    return node;
+}
+
+void
+GuestScreen::geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry)
+{
+    QQuickItem::geometryChange(newGeometry, oldGeometry);
+    if (newGeometry.size() != oldGeometry.size())
+        replace();
+}
+
+void
+GuestScreen::itemChange(ItemChange change, const ItemChangeData &value)
+{
+    QQuickItem::itemChange(change, value);
+    if (change == ItemDevicePixelRatioHasChanged || change == ItemSceneChange)
+        replace();
+}
+
+bool
+GuestScreen::event(QEvent *event)
+{
+    if (event->type() == QEvent::ShortcutOverride && guestInput
+        && guestInput->takesShortcut(static_cast<QKeyEvent *>(event))) {
+        event->accept();
+        return true;
+    }
+    return QQuickItem::event(event);
+}
+
+void
+GuestScreen::keyPressEvent(QKeyEvent *event)
+{
+    event->setAccepted(guestInput && guestInput->key(event));
+}
+
+void
+GuestScreen::keyReleaseEvent(QKeyEvent *event)
+{
+    event->setAccepted(guestInput && guestInput->key(event));
+}
+
+void
+GuestScreen::focusOutEvent(QFocusEvent *event)
+{
+    if (guestInput)
+        guestInput->keyboardLost();
+    QQuickItem::focusOutEvent(event);
+}
+
+bool
+GuestScreen::sendPointer(GuestPointer::Kind kind, const QPointF &at, Qt::MouseButton button,
+                         Qt::MouseButtons buttons, Qt::KeyboardModifiers modifiers)
+{
+    if (!guestInput)
+        return false;
+    GuestPointer pointer;
+    pointer.kind      = kind;
+    pointer.source    = frames;
+    pointer.item      = this;
+    pointer.position  = picture.isEmpty() ? QPointF()
+                                          : QPointF((at.x() - picture.x()) / picture.width(),
+                                                    (at.y() - picture.y()) / picture.height());
+    pointer.windowPosition = mapToScene(at);
+    pointer.button         = button;
+    pointer.buttons        = buttons;
+    pointer.modifiers      = modifiers;
+    return guestInput->pointer(pointer);
+}
+
+void
+GuestScreen::mousePressEvent(QMouseEvent *event)
+{
+    /* A click on the screen gives it the keyboard */
+    if (!hasActiveFocus())
+        forceActiveFocus(Qt::MouseFocusReason);
+    sendPointer(GuestPointer::Press, event->position(), event->button(), event->buttons(), event->modifiers());
+    /* Taken either way, so the release comes here too */
+    event->accept();
+}
+
+void
+GuestScreen::mouseReleaseEvent(QMouseEvent *event)
+{
+    sendPointer(GuestPointer::Release, event->position(), event->button(), event->buttons(), event->modifiers());
+    event->accept();
+}
+
+void
+GuestScreen::mouseMoveEvent(QMouseEvent *event)
+{
+    event->setAccepted(sendPointer(GuestPointer::Move, event->position(), Qt::NoButton, event->buttons(),
+                                   event->modifiers()));
+}
+
+void
+GuestScreen::hoverEnterEvent(QHoverEvent *event)
+{
+    sendPointer(GuestPointer::Enter, event->position(), Qt::NoButton, Qt::NoButton, event->modifiers());
+}
+
+void
+GuestScreen::hoverMoveEvent(QHoverEvent *event)
+{
+    sendPointer(GuestPointer::Move, event->position(), Qt::NoButton, Qt::NoButton, event->modifiers());
+}
+
+void
+GuestScreen::hoverLeaveEvent(QHoverEvent *event)
+{
+    sendPointer(GuestPointer::Leave, event->position(), Qt::NoButton, Qt::NoButton, event->modifiers());
+}
+
+void
+GuestScreen::wheelEvent(QWheelEvent *event)
+{
+    if (!guestInput) {
+        event->ignore();
+        return;
+    }
+    GuestPointer pointer;
+    pointer.kind       = GuestPointer::Wheel;
+    pointer.source     = frames;
+    pointer.item       = this;
+    pointer.buttons    = event->buttons();
+    pointer.modifiers  = event->modifiers();
+    pointer.windowPosition = mapToScene(event->position());
+    pointer.angleDelta     = event->angleDelta();
+    pointer.inverted       = event->inverted();
+    event->setAccepted(guestInput->pointer(pointer));
+}

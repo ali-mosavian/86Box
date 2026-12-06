@@ -1,0 +1,364 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          EmulatorInput: the user's keys and pointer for the emulated
+ *          keyboard, mouse and tablet.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#include "qt_machine_input.hpp"
+
+#include <QCursor>
+#include <QGuiApplication>
+#include <QKeyEvent>
+#include <QQuickWindow>
+
+#include "qt_machine_frames.hpp"
+
+#if defined __unix__ && !defined __HAIKU__
+#    include "evdev_keyboard.hpp"
+#    ifdef XKBCOMMON
+#        include "xkbcommon_keyboard.hpp"
+#    endif
+#endif
+
+extern "C" {
+#include <86box/86box.h>
+#include <86box/device.h>
+#include <86box/keyboard.h>
+#include <86box/machine.h>
+#include <86box/mouse.h>
+#include <86box/plat.h>
+#include <86box/runctl.h>
+}
+
+namespace {
+
+constexpr uint16_t leftAlt  = 0x38;
+constexpr uint16_t rightAlt = 0x138;
+
+/* The key's scan code in the AT set the emulator takes, from the host's
+   own code for it */
+uint32_t
+hostScanCode(const QKeyEvent *event)
+{
+#if defined Q_OS_WINDOWS
+    return event->nativeScanCode() & 0xffff;
+#elif defined __unix__ && !defined __HAIKU__
+#    ifdef XKBCOMMON
+    if (xkbcommon_keymap)
+        return xkbcommon_translate(event->nativeScanCode());
+#    endif
+    return evdev_translate(event->nativeScanCode() - 8);
+#else
+    /* macOS and Haiku keep the widget window until their keys come here */
+    Q_UNUSED(event);
+    return 0;
+#endif
+}
+
+}
+
+void
+EmulatorKeyboard::input(bool down, uint16_t code)
+{
+    keyboard_input(down, code);
+}
+
+void
+EmulatorKeyboard::send(uint8_t byte)
+{
+    keyboard_send(byte);
+}
+
+bool
+EmulatorKeyboard::held(uint16_t code) const
+{
+    return keyboard_recv_ui(code);
+}
+
+KeyRules
+EmulatorKeyboard::rules()
+{
+    KeyRules rules;
+    rules.passThrough        = machine_has_bus(machine, MACHINE_PC98) > 0;
+    rules.rightCtrlIsLeftAlt = rctrl_is_lalt;
+    rules.breakCodesAllowed  = mouse_capture || !kbd_req_capture || (video_fullscreen && !fullscreen_ui_visible);
+    return rules;
+}
+
+EmulatorInput::EmulatorInput(QObject *parent)
+    : GuestInput(parent)
+    , grab(PointerGrab::make())
+{
+    reloadShortcuts();
+}
+
+EmulatorInput::~EmulatorInput()
+{
+    setCaptured(false);
+}
+
+void
+EmulatorInput::reloadShortcuts()
+{
+    QList<Accelerator> table;
+    for (const accelKey &accelerator : acc_keys)
+        table.append({ QString::fromUtf8(accelerator.name), QString::fromUtf8(accelerator.seq) });
+    commandKeys.setTable(table);
+}
+
+void
+EmulatorInput::watch(QWindow *window)
+{
+    windows.append(window);
+    window->installEventFilter(this);
+}
+
+bool
+EmulatorInput::keysToGuest() const
+{
+    /* A paused machine takes no keys: they go to the window, where Space
+       resumes it */
+    return !blocked && (runctl_state() != RUN_PAUSED) && (!kbd_req_capture || mouse_capture);
+}
+
+bool
+EmulatorInput::key(QKeyEvent *event)
+{
+    const bool down = event->type() == QEvent::KeyPress;
+
+    /* Pause with both Alt keys held pauses the machine, as on the widget
+       window */
+    if (!down && (event->key() == Qt::Key_Pause) && keyboard.held(leftAlt) && keyboard.held(rightAlt))
+        runctl_toggle_pause();
+
+    /* A held key repeats its press, as a real keyboard does; its releases
+       are Qt's own */
+    if (!down && event->isAutoRepeat())
+        return true;
+    if (!keysToGuest())
+        return false;
+
+    sendKey(keyboard, down, hostScanCode(event), EmulatorKeyboard::rules());
+    return true;
+}
+
+bool
+EmulatorInput::takesShortcut(QKeyEvent *event)
+{
+    /* The window's own keys, such as F10 for a menu, are the guest's while
+       it has the keyboard */
+    return keysToGuest() && commandKeys.command(event).isEmpty();
+}
+
+void
+EmulatorInput::keyboardLost()
+{
+    keyboard_all_up();
+}
+
+bool
+EmulatorInput::eventFilter(QObject *watched, QEvent *event)
+{
+    const QEvent::Type type = event->type();
+    if (blocked || ((type != QEvent::KeyPress) && (type != QEvent::ShortcutOverride)))
+        return GuestInput::eventFilter(watched, event);
+
+    auto *press = static_cast<QKeyEvent *>(event);
+    /* The keys that free the mouse, while it is held */
+    QString command = (mouse_capture && commandKeys.gives(press, QStringLiteral("release_mouse")))
+        ? QStringLiteral("release_mouse")
+        : commandKeys.command(press);
+    if (command.isEmpty())
+        return GuestInput::eventFilter(watched, event);
+
+    /* The command's keys never reach the guest or the window's shortcuts */
+    event->accept();
+    if ((type == QEvent::KeyPress) && !press->isAutoRepeat()) {
+        if (command == QLatin1String("release_mouse")) {
+            keyboard_all_up();
+            setCaptured(false);
+        } else
+            emit commandTriggered(command);
+    }
+    return true;
+}
+
+bool
+EmulatorInput::captured() const
+{
+    return mouse_capture;
+}
+
+void
+EmulatorInput::setCaptured(bool on)
+{
+    if (bool(mouse_capture) == on)
+        return;
+
+    if (on) {
+        QWindow *window = lastScreen && lastScreen->window() ? static_cast<QWindow *>(lastScreen->window()) : windows.value(0).data();
+        if (!window)
+            return;
+        mouse_capture = 1;
+        held          = window;
+        QGuiApplication::setOverrideCursor(Qt::BlankCursor);
+        grab->capture(window);
+    } else {
+        mouse_capture = 0;
+        grab->release();
+        held = nullptr;
+        while (QGuiApplication::overrideCursor())
+            QGuiApplication::restoreOverrideCursor();
+    }
+    updateCursor();
+    emit capturedChanged();
+}
+
+void
+EmulatorInput::setBlocked(bool on)
+{
+    if (blocked == on)
+        return;
+    blocked = on;
+    if (on) {
+        wasCaptured = mouse_capture;
+        setCaptured(false);
+        keyboard_all_up();
+    } else if (wasCaptured) {
+        wasCaptured = false;
+        setCaptured(true);
+    }
+}
+
+void
+EmulatorInput::updateCursor()
+{
+    if (!lastScreen)
+        return;
+    if (mouse_capture || !proximity || !tablet_type || !mouse_input_mode) {
+        lastScreen->unsetCursor();
+        return;
+    }
+    if (mouse_input_mode == 2) {
+        lastScreen->setCursor(Qt::CrossCursor);
+        return;
+    }
+    /* A touch screen shows where it is touched; a pen or puck shows only
+       what the guest draws */
+    const device_t *tablet = tablet_get_device(tablet_type);
+    const bool      touch  = (tablet == &mouse_mtouch_device) || (tablet == &mouse_ibm7690_touch_device) || (tablet == &mouse_elo_device);
+    lastScreen->setCursor((tablet && !touch) ? Qt::BlankCursor : Qt::ArrowCursor);
+}
+
+int
+EmulatorInput::screenOf(const GuestPointer &event) const
+{
+    const auto *frames = qobject_cast<const MonitorFrames *>(event.source);
+    return frames ? frames->monitor() : 0;
+}
+
+void
+EmulatorInput::place(const GuestPointer &event)
+{
+    /* The tablet's position, in the picture */
+    if ((screenOf(event) > 0) && (mouse_input_mode < 1))
+        return;
+    mouse_x_abs = qBound(0.0, event.position.x(), 1.0);
+    mouse_y_abs = qBound(0.0, event.position.y(), 1.0);
+    if ((screenOf(event) == 0) || !mouse_tablet_in_proximity)
+        mouse_tablet_in_proximity = proximity;
+}
+
+void
+EmulatorInput::buttons(const GuestPointer &event, bool down)
+{
+    if (!mouse_capture && (mouse_input_mode < 1))
+        return;
+    /* Another screen than the first takes buttons only as a tablet */
+    if ((screenOf(event) > 0) && ((mouse_input_mode < 1) || !proximity))
+        return;
+    const int button = int(event.button);
+    mouse_set_buttons_ex(down ? (mouse_get_buttons_ex() | button) : (mouse_get_buttons_ex() & ~button));
+}
+
+bool
+EmulatorInput::pointer(const GuestPointer &event)
+{
+    if (event.item)
+        lastScreen = event.item;
+
+    switch (event.kind) {
+        case GuestPointer::Enter:
+            proximity                 = screenOf(event) + 1;
+            mouse_tablet_in_proximity = proximity;
+            updateCursor();
+            return true;
+
+        case GuestPointer::Leave:
+            proximity                 = 0;
+            mouse_tablet_in_proximity = 0;
+            updateCursor();
+            if (mouse_capture && held)
+                grab->left(held);
+            return true;
+
+        case GuestPointer::Move:
+            place(event);
+            if (mouse_capture && held)
+                return grab->moved(held, event.windowPosition.toPoint());
+            return mouse_input_mode >= 1;
+
+        case GuestPointer::Press:
+            if (event.button == Qt::LeftButton)
+                leftDown = true;
+            /* A button that frees the mouse is not the guest's */
+            if (mouse_capture && (event.button & mouse_get_release_buttons()))
+                return true;
+            if (!grab->takesButtons())
+                buttons(event, true);
+            return true;
+
+        case GuestPointer::Release:
+            {
+                const bool wasDown = leftDown;
+                if (event.button == Qt::LeftButton)
+                    leftDown = false;
+                /* A click captures the mouse, for a mouse or for the keys */
+                if (!dopause && (event.button == Qt::LeftButton) && !mouse_capture && wasDown
+                    && (kbd_req_capture || (mouse_get_buttons() != 0)) && (mouse_input_mode == 0)) {
+                    setCaptured(true);
+                    return true;
+                }
+                if (mouse_capture && (event.button & mouse_get_release_buttons())) {
+                    mouse_set_buttons_ex(mouse_get_buttons_ex() & ~int(event.button));
+                    setCaptured(false);
+                    return true;
+                }
+                if (!grab->takesButtons())
+                    buttons(event, false);
+                return true;
+            }
+
+        case GuestPointer::Wheel:
+            if (!mouse_capture && (mouse_input_mode < 1))
+                return false;
+            if (event.inverted) {
+                mouse_set_z(-short(event.angleDelta.y()));
+                mouse_set_w(-short(event.angleDelta.x()));
+            } else {
+                mouse_set_z(short(event.angleDelta.y()));
+                mouse_set_w(short(event.angleDelta.x()));
+            }
+            return true;
+    }
+    return false;
+}

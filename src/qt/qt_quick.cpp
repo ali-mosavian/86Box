@@ -138,34 +138,6 @@ namespace {
             new SnapshotKey(window, folder, type);
     }
 
-    /* Loads a window by its type in Beigebox.Ui, with initial values for
-       its properties, and returns it, or null when it could not be loaded.
-       Importing the module by name registers its C++ types. */
-    QQuickWindow *
-    loadWindow(QQmlApplicationEngine *engine, const QByteArray &type, const QVariantMap &properties = {})
-    {
-        setupEngine(engine);
-        engine->setInitialProperties(properties);
-        engine->loadData("import Beigebox.Ui\n" + type + " {}\n");
-
-        auto *window = qobject_cast<QQuickWindow *>(engine->rootObjects().value(0));
-        if (window)
-            snapshotOnKey(window, QString::fromLatin1(type));
-        return window;
-    }
-
-    /* Makes the app and an engine's windows take the global settings in
-       memory: the translations, the language and the color scheme */
-    void
-    applySettings(QQmlEngine *engine)
-    {
-        Preferences::loadTranslators(QCoreApplication::instance());
-        Preferences::reloadStrings();
-        applyLanguage();
-        ColorSchemeSetting::instance()->refresh();
-        engine->retranslate();
-    }
-
     /* Keeps the engine's windows and what follows the machines in step with
        the global settings when they change */
     void
@@ -305,6 +277,32 @@ namespace {
         shown->show();
         shown->requestActivate();
     }
+}
+
+QQuickWindow *
+loadWindow(QQmlApplicationEngine *engine, const QByteArray &type, const QVariantMap &properties)
+{
+    /* Importing the module by name registers its C++ types */
+    setupEngine(engine);
+    engine->setInitialProperties(properties);
+    const qsizetype loaded = engine->rootObjects().size();
+    engine->loadData("import Beigebox.Ui\n" + type + " {}\n");
+
+    const QList<QObject *> roots  = engine->rootObjects();
+    auto                  *window = roots.size() > loaded ? qobject_cast<QQuickWindow *>(roots.last()) : nullptr;
+    if (window)
+        snapshotOnKey(window, QString::fromLatin1(type));
+    return window;
+}
+
+void
+applySettings(QQmlEngine *engine)
+{
+    Preferences::loadTranslators(QCoreApplication::instance());
+    Preferences::reloadStrings();
+    applyLanguage();
+    ColorSchemeSetting::instance()->refresh();
+    engine->retranslate();
 }
 
 int

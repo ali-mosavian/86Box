@@ -14,8 +14,6 @@ TextField {
     property int from: 0
     property int to: 99999
     property int stepSize: 1
-    // Such as "fps" or "px"
-    property string unit: ""
 
     // The user typed or stepped to a new number, within from and to
     signal valueModified(int value)
@@ -44,7 +42,6 @@ TextField {
     }
 
     implicitWidth: 96
-    suffix: unit
     inputMethodHints: from < 0 ? Qt.ImhFormattedNumbersOnly : Qt.ImhDigitsOnly
     validator: RegularExpressionValidator {
         regularExpression: control.from < 0 ? /-?[0-9]{0,9}/ : /[0-9]{0,9}/

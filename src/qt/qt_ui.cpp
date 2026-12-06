@@ -35,6 +35,7 @@
 
 #include "qt_mainwindow.hpp"
 #include "qt_machinestatus.hpp"
+#include "qt_machine_host.hpp"
 
 MainWindow *main_window = nullptr;
 
@@ -84,6 +85,11 @@ plat_delay_ms(uint32_t count)
 void
 ui_emu_status(int speed_percent)
 {
+    if (MachineHost *host = MachineHost::current()) {
+        host->speedChanged();
+        return;
+    }
+
     QString str = QString::number(speed_percent);
     if ((mouse_type == MOUSE_TYPE_NONE) || (mouse_input_mode >= 1))
         str += QStringLiteral("%");
@@ -101,12 +107,20 @@ ui_emu_status(int speed_percent)
 void
 ui_hard_reset_completed()
 {
+    if (MachineHost *host = MachineHost::current()) {
+        host->hardResetCompleted();
+        return;
+    }
     emit main_window->hardResetCompleted();
 }
 
 extern "C" void
 qt_blit(int x, int y, int w, int h, int monitor_index)
 {
+    if (MachineHost *host = MachineHost::current()) {
+        host->blit(x, y, w, h, monitor_index);
+        return;
+    }
     main_window->blitToWidget(x, y, w, h, monitor_index);
 }
 
@@ -126,6 +140,10 @@ plat_resize_request(int w, int h, int monitor_index)
 void
 plat_resize(int w, int h, int monitor_index)
 {
+    if (MachineHost *host = MachineHost::current()) {
+        host->resize(w, h, monitor_index);
+        return;
+    }
     if (monitor_index >= 1)
         main_window->resizeContentsMonitor(w, h, monitor_index);
     else
@@ -141,6 +159,11 @@ plat_mouse_capture(int on)
 {
     if (!kbd_req_capture && (mouse_type == MOUSE_TYPE_NONE) && !machine_has_mouse())
         return;
+
+    if (MachineHost *host = MachineHost::current()) {
+        host->captureMouse(on > 0);
+        return;
+    }
 
     main_window->setMouseCapture(on > 0 ? true : false);
 
@@ -170,6 +193,9 @@ ui_msgbox_header(int flags, char *header, char *message)
 {
     const auto hdr = QString::fromUtf8(header);
     const auto msg = QString::fromUtf8(message);
+
+    if (MachineHost *host = MachineHost::current())
+        return host->box(flags, hdr, msg);
 
     if (flags & MBX_QUESTION_YN) {
         const auto ask = [flags, hdr, msg]() {
@@ -225,6 +251,9 @@ ui_confirm_unsupported_hardware(const ui_unsupported_hardware_t *items, int coun
     if (count <= 0)
         return 1;
 
+    if (MachineHost *host = MachineHost::current())
+        return host->confirmUnsupported(items, count, machine_missing);
+
     QString message = QString::fromUtf8(plat_get_string(STRING_UNSUPPORTED_TEXT)) + QStringLiteral("\n\n");
     /* Show six names in full; for larger lists show five and the remainder. */
     const int listed = count <= 6 ? count : 5;
@@ -246,6 +275,10 @@ ui_confirm_unsupported_hardware(const ui_unsupported_hardware_t *items, int coun
 void
 ui_init_monitor(int monitor_index)
 {
+    if (MachineHost *host = MachineHost::current()) {
+        host->monitorAdded(monitor_index);
+        return;
+    }
     if (QThread::currentThread() == main_window->thread()) {
         emit main_window->initRendererMonitor(monitor_index);
     } else
@@ -255,6 +288,10 @@ ui_init_monitor(int monitor_index)
 void
 ui_deinit_monitor(int monitor_index)
 {
+    if (MachineHost *host = MachineHost::current()) {
+        host->monitorRemoved(monitor_index);
+        return;
+    }
     if (QThread::currentThread() == main_window->thread()) {
         emit main_window->destroyRendererMonitor(monitor_index);
     } else
@@ -306,6 +343,11 @@ ui_progress_style_bar(QProgressDialog *dlg)
 void
 ui_progress_wait(const char *message, int total, int (*poll)(void *arg), void *arg)
 {
+    if (MachineHost *host = MachineHost::current()) {
+        host->wait(QString::fromUtf8(message), total, poll, arg);
+        return;
+    }
+
     /* Off the UI thread the event loop is alive; this thread polls and
        publishes, a queued closure on the UI thread paints the dialog. */
     if (main_window == nullptr || QThread::currentThread() != main_window->thread()) {
@@ -409,7 +451,10 @@ ui_sb_update_text()
     else
         msg = sb_buguitext + QStringLiteral("    ") + sb_text;
 
-    emit main_window->statusBarMessage(msg);
+    if (MachineHost *host = MachineHost::current())
+        host->strip()->textChanged(msg);
+    else
+        emit main_window->statusBarMessage(msg);
 }
 
 void
@@ -429,13 +474,19 @@ ui_sb_set_text(char *str)
 void
 ui_sb_update_tip(int arg)
 {
-    main_window->updateStatusBarTip(arg);
+    if (MachineHost *host = MachineHost::current())
+        host->strip()->tipChanged(arg);
+    else
+        main_window->updateStatusBarTip(arg);
 }
 
 void
 ui_sb_update_panes()
 {
-    main_window->updateStatusBarPanes();
+    if (MachineHost *host = MachineHost::current())
+        host->strip()->devicesChanged();
+    else
+        main_window->updateStatusBarPanes();
 }
 
 void

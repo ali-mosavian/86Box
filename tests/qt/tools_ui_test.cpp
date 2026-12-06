@@ -139,7 +139,7 @@ TEST_F(MemoryWindowUi, GoesToAnAddressAndSelectsAByte)
     ASSERT_NE(window, nullptr);
 
     QQuickItem *address = findItem(window->contentItem(), [](const QQuickItem *item) {
-        return QByteArray(item->metaObject()->className()).contains("TextField") && (item->property("suffix").toString() == QStringLiteral("h"));
+        return QByteArray(item->metaObject()->className()).contains("TextField") && (item->property("unit").toString() == QStringLiteral("h"));
     });
     ASSERT_NE(address, nullptr);
     address->forceActiveFocus();
