@@ -35,10 +35,6 @@ int runGallery();
    is closed. Returns the exit code for main(). */
 int runLibrary();
 
-/* Developer switch: with BEIGEBOX_UI_STRIP set, shows the running
-   machine's device strip in a window of its own */
-void showDeviceStrip();
-
 /* Loads a window by its type in Beigebox.Ui into the engine, with initial
    values for its properties. Returns it, or null when it can't be loaded. */
 QQuickWindow *loadWindow(QQmlApplicationEngine *engine, const QByteArray &type, const QVariantMap &properties = {});

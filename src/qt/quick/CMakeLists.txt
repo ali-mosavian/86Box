@@ -217,7 +217,7 @@ qt_add_qml_module(bbquick
 
 # The running machine's window parts: the device strip with its menus,
 # device list, new image dialog, sound panel and MIDI display, and the
-# developer window that shows them
+# developer gallery that shows them
 qt_target_qml_sources(bbquick
     QML_FILES
         machine/DeviceLight.qml
@@ -233,7 +233,7 @@ qt_target_qml_sources(bbquick
         machine/DeviceStrip.qml
         # The developer window that shows them on sample machines
         tools/SampleDevices.js
-        tools/DeviceGallery.qml tools/DeviceStripWindow.qml
+        tools/DeviceGallery.qml
 )
 
 # The running machine's window, its dialogs and its messages

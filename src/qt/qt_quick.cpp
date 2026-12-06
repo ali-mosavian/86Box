@@ -17,8 +17,6 @@
  */
 #include "qt_quick.hpp"
 
-#include "qt_machine_devices.hpp"
-
 #include "qt_preferences.hpp"
 #include "qt_quick_colorscheme.hpp"
 #include "qt_quick_engine.hpp"
@@ -170,20 +168,6 @@ runGallery()
         return 1;
 
     return QApplication::exec();
-}
-
-void
-showDeviceStrip()
-{
-    if (!qEnvironmentVariableIsSet("BEIGEBOX_UI_STRIP"))
-        return;
-
-    /* Lives as long as the machine */
-    auto       *engine  = new QQmlApplicationEngine(QApplication::instance());
-    auto       *devices = new MachineDevices(engine);
-    QVariantMap properties;
-    properties.insert(QStringLiteral("machineDevices"), QVariant::fromValue<QObject *>(devices));
-    loadWindow(engine, "DeviceStripWindow", properties);
 }
 
 int
