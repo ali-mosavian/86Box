@@ -58,7 +58,7 @@ class Library : public QObject {
     /* Whether it is still looking for machines */
     Q_PROPERTY(bool searching READ searching NOTIFY searchingChanged)
     /* Whether remove() moves a machine's folder to the trash, not deleting it */
-    Q_PROPERTY(bool removesToTrash READ removesToTrash NOTIFY removesToTrashChanged)
+    Q_PROPERTY(bool removesToTrash READ removesToTrash NOTIFY settingsChanged)
     /* The machine picked last, kept for the next time the window opens */
     Q_PROPERTY(QString lastSelectedId READ lastSelectedId WRITE setLastSelectedId NOTIFY lastSelectedIdChanged)
     /* Ready-made machines to start with, one row per setup with the
@@ -160,9 +160,8 @@ public:
 signals:
     void searchingChanged();
     /* The global settings changed, here or in a machine's window, such as
-       the machine window's keys */
+       the machine window's keys or whether removing goes to the trash */
     void settingsChanged();
-    void removesToTrashChanged();
     void lastSelectedIdChanged();
     /* An action made a machine, such as a copy, for the window to select */
     void added(const QString &id);

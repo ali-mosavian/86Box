@@ -169,7 +169,7 @@ public:
     QAbstractItemModel *machines() const override { return const_cast<QStandardItemModel *>(&rows); }
     QAbstractItemModel *setups() const override { return const_cast<QStandardItemModel *>(&setupRows); }
     bool                searching() const override { return false; }
-    bool                removesToTrash() const override { return true; }
+    bool                removesToTrash() const override { return toTrash; }
     QString             lastSelectedId() const override { return last; }
     void                setLastSelectedId(const QString &id) override
     {
@@ -212,6 +212,7 @@ public:
     QStringList asked;
     QString     last;
     QVariantMap commandKeys;
+    bool        toTrash = true;
 
 private:
     /* The name in a model's row with that id, or nothing */
@@ -1307,6 +1308,33 @@ TEST_F(QuickUi, LibraryKeysDoWhatTheirHintsSay)
     EXPECT_EQ(outsideTheirPopup(window), QStringList());
     EXPECT_FALSE(library.asked.contains(QStringLiteral("remove a")));
 
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* Removing says what happens to the folder as the settings say now, also
+   when they change with the question open */
+TEST_F(QuickUi, LibraryRemoveTakesAChangedSettingAtOnce)
+{
+    FakeLibrary library;
+    library.add(machine("a", "First"));
+
+    QQmlEngine engine;
+    const auto object = openLibrary(engine, library);
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    window->requestActivate();
+
+    QTest::keyClick(window, Qt::Key_Delete);
+    settle(window);
+    const QString trash   = QStringLiteral("Its folder, with its disks and screenshots, goes to the trash.");
+    const QString deleted = QStringLiteral("Its folder, with its disks and screenshots, is deleted. This cannot be undone.");
+    EXPECT_TRUE(shownTexts(window).contains(trash));
+
+    library.toTrash = false;
+    emit library.settingsChanged();
+    settle(window);
+    EXPECT_TRUE(shownTexts(window).contains(deleted)) << qPrintable(shownTexts(window).join(", "));
+    EXPECT_FALSE(shownTexts(window).contains(trash));
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
