@@ -14,6 +14,7 @@
  *          Copyright 2026 Ali Mosavian.
  */
 #include "qt_hardware_table.hpp"
+#include "qt_hardware_words.hpp"
 
 #include <QCoreApplication>
 
@@ -75,7 +76,7 @@ QString
 busName(const device_t *device)
 {
     const char *bus = device ? device_get_bus_name(device) : nullptr;
-    return bus ? QString::fromUtf8(bus) : QString();
+    return bus ? busWords(QString::fromUtf8(bus)) : QString();
 }
 
 parts::Choices

@@ -17,6 +17,7 @@
 #include "qt_hardware_table.hpp"
 
 #include "qt_hardware_fieldform.hpp"
+#include "qt_hardware_words.hpp"
 
 #include <QCollator>
 #include <QCoreApplication>
@@ -100,12 +101,13 @@ namespace {
     boardHelp(int m)
     {
         QStringList kinds;
+        /* Named as device_get_bus_name() names them, then put in words */
         const struct {
             uintptr_t   bus;
             const char *name;
         } buses[] = {
             { MACHINE_BUS_ISA,  "ISA"   },
-            { MACHINE_BUS_CBUS, "C-Bus" },
+            { MACHINE_BUS_CBUS, "C-BUS" },
             { MACHINE_BUS_MCA,  "MCA"   },
             { MACHINE_BUS_EISA, "EISA"  },
             { MACHINE_BUS_VLB,  "VLB"   },
@@ -114,7 +116,7 @@ namespace {
         };
         for (const auto &bus : buses) {
             if (machine_has_bus(m, bus.bus))
-                kinds << QString::fromLatin1(bus.name);
+                kinds << busWords(QString::fromLatin1(bus.name));
         }
         if (kinds.isEmpty())
             return tr("%1. No slots for cards.").arg(typeName(m));

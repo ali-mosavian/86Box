@@ -121,7 +121,8 @@ void build(Table &table, Host &host);
 /* A device's name as the old dialogs showed it: "None" and "Internal
    device" for those entries */
 QString deviceName(const device_t *device, const char *internalName = nullptr);
-/* The bus a card sits on, as a group of a list ("ISA", "PCI", ...) */
+/* The bus a card sits on in words, as a group of a list ("16-bit ISA",
+   "PCI", ...) */
 QString busName(const device_t *device);
 
 /* One of the emulator's device lists, walked until the internal name is
