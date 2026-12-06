@@ -32,7 +32,7 @@ set_tests_properties(QuickUi.Base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscr
 add_executable(machine_ui_tests machine_ui_main.cpp machine_screen_test.cpp machine_messages_test.cpp machine_window_test.cpp
     machine_keys_test.cpp machine_shortcuts_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_keys.cpp
     ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_shortcuts.cpp)
-target_include_directories(machine_ui_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt)
+target_include_directories(machine_ui_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include)
 target_link_libraries(machine_ui_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test GTest::gtest)
 add_test(NAME MachineUi.Base COMMAND machine_ui_tests)
 set_tests_properties(MachineUi.Base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
@@ -96,6 +96,13 @@ target_include_directories(preferences_table_tests PRIVATE ${CMAKE_SOURCE_DIR}/s
 target_link_options(preferences_table_tests PRIVATE -Wl,--gc-sections)
 target_link_libraries(preferences_table_tests PRIVATE bbquick global_config_harness Qt6::Core GTest::gtest)
 add_test(NAME Preferences.GlobalSettings COMMAND preferences_table_tests)
+
+# The emulator's bindings as a machine's window takes them
+add_executable(machine_commands_tests machine_commands_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_shortcuts.cpp)
+target_include_directories(machine_commands_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include)
+target_link_options(machine_commands_tests PRIVATE -Wl,--gc-sections)
+target_link_libraries(machine_commands_tests PRIVATE global_config_harness Qt6::Gui GTest::gtest GTest::gtest_main)
+add_test(NAME MachineUi.Commands COMMAND machine_commands_tests)
 
 # The Preferences window, drawn offscreen over preferences in memory
 add_executable(preferences_ui_tests preferences_ui_test.cpp)

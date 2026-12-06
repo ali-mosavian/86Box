@@ -17,6 +17,10 @@
 
 #include <QKeyEvent>
 
+extern "C" {
+#include <86box/86box.h>
+}
+
 MachineShortcuts::MachineShortcuts(const QList<Accelerator> &table)
 {
     setTable(table);
@@ -28,6 +32,19 @@ MachineShortcuts::setTable(const QList<Accelerator> &table)
     entries.clear();
     for (const Accelerator &accelerator : table)
         entries.append({ accelerator.name, QKeySequence(accelerator.keys, QKeySequence::PortableText) });
+}
+
+QList<Accelerator>
+MachineShortcuts::machineWindowTable(const accelKey *table, int count)
+{
+    /* The Library's keys, such as the command palette's, go to the program
+       in the machine */
+    QList<Accelerator> taken;
+    for (int at = 0; at < count; at++) {
+        if (table[at].where != ACCEL_LIBRARY)
+            taken.append({ QString::fromUtf8(table[at].name), QString::fromUtf8(table[at].seq) });
+    }
+    return taken;
 }
 
 bool
