@@ -117,4 +117,56 @@ number(const parts::Draft &draft, const QString &key)
     return ok ? value : -1;
 }
 
+QVariantMap
+button(const QString &key, const QString &text)
+{
+    return {
+        { QStringLiteral("key"),  key  },
+        { QStringLiteral("text"), text }
+    };
+}
+
+QVariantMap
+actionsOf(const QString &key, const QString &text)
+{
+    return {
+        { QStringLiteral("actions"), QVariantList { button(key, text) } }
+    };
+}
+
+QVariantList
+choiceMaps(const parts::Choices &choices)
+{
+    QVariantList maps;
+    for (const parts::Choice &choice : choices)
+        maps.append(choice.map());
+    return maps;
+}
+
+QVariantMap
+column(const QString &key, const QString &label, const QString &kind, int width, const QVariant &byDefault)
+{
+    QVariantMap map {
+        { QStringLiteral("key"),   key   },
+        { QStringLiteral("label"), label },
+        { QStringLiteral("kind"),  kind  },
+        { QStringLiteral("width"), width }
+    };
+    if (byDefault.isValid())
+        map.insert(QStringLiteral("byDefault"), byDefault);
+    return map;
+}
+
+QVariantMap
+listField(const QString &key, const QVariantList &rows, const QVariantList &columns, const QString &addText, const QString &empty)
+{
+    return {
+        { QStringLiteral("key"),     key                    },
+        { QStringLiteral("kind"),    QStringLiteral("list") },
+        { QStringLiteral("value"),   rows                   },
+        { QStringLiteral("columns"), columns                },
+        { QStringLiteral("addText"), addText                },
+        { QStringLiteral("empty"),   empty                  }
+    };
+}
 }

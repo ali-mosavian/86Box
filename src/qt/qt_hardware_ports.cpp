@@ -17,6 +17,7 @@
 #include "qt_hardware_table.hpp"
 
 #include "qt_hardware_fieldform.hpp"
+#include "qt_hardware_forwarding.hpp"
 
 #include <QCoreApplication>
 #ifdef USE_VFIO
@@ -897,7 +898,7 @@ namespace {
     }
 
     void
-    addSocket(Table &table, int s)
+    addSocket(Table &table, Host &host, int s)
     {
         const QString cardKey = QStringLiteral("pcmcia.card.%1").arg(s);
         const QString netKey  = QStringLiteral("pcmcia.net.%1").arg(s);
@@ -923,19 +924,26 @@ namespace {
         net.byDefault = NET_TYPE_SLIRP;
         table.parts.add(net);
 
-        Part host(hostKey, otherSection, QStringLiteral("choice"), tr("Interface"));
-        host.read    = [s] { return QString::fromUtf8(pcmcia_net_host[s]); };
-        host.write   = [s](const QVariant &v) { snprintf(pcmcia_net_host[s], sizeof(pcmcia_net_host[s]), "%s", v.toString().toUtf8().constData()); };
-        host.choices = [](const Draft &) { return hostChoices(); };
-        host.shown   = [s, netKey](const Draft &draft) {
+        /* The sockets follow the network cards in the emulator's numbering
+           of the forwarding rules */
+        addForwarding(table, host, QStringLiteral("pcmcia.forwarding.%1").arg(s), otherSection, NET_CARD_MAX + s,
+                      tr("PC Card in socket %1").arg(QChar(QLatin1Char('A').unicode() + s)), [s, netKey](const Draft &draft) {
+                          return pcCardNetwork(draft, s) && (number(draft, netKey) == NET_TYPE_SLIRP);
+                      });
+
+        Part iface(hostKey, otherSection, QStringLiteral("choice"), tr("Interface"));
+        iface.read    = [s] { return QString::fromUtf8(pcmcia_net_host[s]); };
+        iface.write   = [s](const QVariant &v) { snprintf(pcmcia_net_host[s], sizeof(pcmcia_net_host[s]), "%s", v.toString().toUtf8().constData()); };
+        iface.choices = [](const Draft &) { return hostChoices(); };
+        iface.shown   = [s, netKey](const Draft &draft) {
             return pcCardNetwork(draft, s) && (number(draft, netKey) == NET_TYPE_PCAP);
         };
         /* The interface stays as it is until the card uses one */
-        const auto shown = host.shown;
-        host.fit         = [shown](const Draft &draft, const QVariant &wish) {
+        const auto shown = iface.shown;
+        iface.fit        = [shown](const Draft &draft, const QVariant &wish) {
             return shown(draft) ? fitChoice(hostChoices(), wish) : wish;
         };
-        table.parts.add(host);
+        table.parts.add(iface);
     }
 
 }
@@ -1103,7 +1111,7 @@ addOther(Table &table, Host &host)
     };
     table.parts.add(pcmcia);
     for (int s = 0; s < PCMCIA_SOCKETS; s++)
-        addSocket(table, s);
+        addSocket(table, host, s);
 }
 
 }

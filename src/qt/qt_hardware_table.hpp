@@ -140,6 +140,17 @@ parts::Choices deviceChoices(const DeviceList &list, const std::function<bool(in
 /* A value of the draft as an int, -1 when missing */
 int number(const parts::Draft &draft, const QString &key);
 
+/* A row's button or link: what it does and its text */
+QVariantMap button(const QString &key, const QString &text);
+/* A row's button that opens a dialog, as the part's extras */
+QVariantMap actionsOf(const QString &key, const QString &text);
+/* Choices as the maps a list field's choice column takes */
+QVariantList choiceMaps(const parts::Choices &choices);
+/* A column of a list field: key, heading, kind of cell, width */
+QVariantMap column(const QString &key, const QString &label, const QString &kind, int width, const QVariant &byDefault = {});
+/* A list field of a form: its rows, columns, Add button and what it says
+   when empty */
+QVariantMap listField(const QString &key, const QVariantList &rows, const QVariantList &columns, const QString &addText, const QString &empty);
 }
 
 #endif

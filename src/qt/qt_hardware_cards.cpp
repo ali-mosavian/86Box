@@ -16,6 +16,7 @@
  */
 #include "qt_hardware_table.hpp"
 #include "qt_hardware_fieldform.hpp"
+#include "qt_hardware_forwarding.hpp"
 
 #include <QCoreApplication>
 #include <QFile>
@@ -166,66 +167,12 @@ namespace {
     }
 
     QVariantMap
-    button(const QString &key, const QString &text)
-    {
-        return {
-            { QStringLiteral("key"),  key  },
-            { QStringLiteral("text"), text }
-        };
-    }
-
-    QVariantMap
-    actionsOf(const QString &key, const QString &text)
-    {
-        return {
-            { QStringLiteral("actions"), QVariantList { button(key, text) } }
-        };
-    }
-
-    QVariantList
-    choiceMaps(const Choices &choices)
-    {
-        QVariantList maps;
-        for (const Choice &choice : choices)
-            maps.append(choice.map());
-        return maps;
-    }
-
-    /* A column of a list field */
-    QVariantMap
-    column(const QString &key, const QString &label, const QString &kind, int width, const QVariant &byDefault = {})
-    {
-        QVariantMap map {
-            { QStringLiteral("key"),   key   },
-            { QStringLiteral("label"), label },
-            { QStringLiteral("kind"),  kind  },
-            { QStringLiteral("width"), width }
-        };
-        if (byDefault.isValid())
-            map.insert(QStringLiteral("byDefault"), byDefault);
-        return map;
-    }
-
-    QVariantMap
     note(const QString &key, const QString &text)
     {
         return {
             { QStringLiteral("key"),   key                    },
             { QStringLiteral("kind"),  QStringLiteral("note") },
             { QStringLiteral("label"), text                   }
-        };
-    }
-
-    QVariantMap
-    listField(const QString &key, const QVariantList &rows, const QVariantList &columns, const QString &addText, const QString &empty)
-    {
-        return {
-            { QStringLiteral("key"),     key                    },
-            { QStringLiteral("kind"),    QStringLiteral("list") },
-            { QStringLiteral("value"),   rows                   },
-            { QStringLiteral("columns"), columns                },
-            { QStringLiteral("addText"), addText                },
-            { QStringLiteral("empty"),   empty                  }
         };
     }
 
@@ -1152,133 +1099,6 @@ namespace {
         copyText(conf.host_dev_name, host.isEmpty() ? QStringLiteral("none") : host);
     }
 
-    QByteArray
-    forwardingSection(int nic)
-    {
-        char name[40];
-        snprintf(name, sizeof(name), NET_SLIRP_FWD_SECTION, nic + 1);
-        return QByteArray(name);
-    }
-
-    QVariantMap
-    forwardingRule(const QString &protocol, int external, int internal)
-    {
-        return {
-            { QStringLiteral("protocol"), protocol },
-            { QStringLiteral("external"), external },
-            { QStringLiteral("internal"), internal }
-        };
-    }
-
-    /* The rules as the old dialog read them, the way net_slirp.c does: a
-       rule with one port set forwards it to itself, and the list ends at
-       the first index with no ports */
-    QVariantList
-    forwardingNow(int nic)
-    {
-        const QByteArray section = forwardingSection(nic);
-        char             tcp[]   = "tcp";
-        QVariantList     rules;
-        for (int i = 0; i < NET_SLIRP_FWD_MAX; i++) {
-            const QByteArray protocolKey = QByteArray::number(i) + "_protocol";
-            const QByteArray externalKey = QByteArray::number(i) + "_external";
-            const QByteArray internalKey = QByteArray::number(i) + "_internal";
-            const bool       udp         = !strcmp(config_get_string(section.constData(), protocolKey.constData(), tcp), "udp");
-            int              external    = config_get_int(section.constData(), externalKey.constData(), 0);
-            int              internal    = config_get_int(section.constData(), internalKey.constData(), 0);
-            if ((external <= 0) && (internal <= 0))
-                break;
-            if (external <= 0)
-                external = internal;
-            else if (internal <= 0)
-                internal = external;
-            rules.append(forwardingRule(udp ? QStringLiteral("udp") : QStringLiteral("tcp"), external, internal));
-        }
-        return rules;
-    }
-
-    /* Rewrites the section, so removed rules and any past a gap go */
-    void
-    writeForwarding(int nic, const QVariantList &rules)
-    {
-        const QByteArray section = forwardingSection(nic);
-        for (int i = 0; i < NET_SLIRP_FWD_MAX; i++) {
-            config_delete_var(section.constData(), (QByteArray::number(i) + "_protocol").constData());
-            config_delete_var(section.constData(), (QByteArray::number(i) + "_external").constData());
-            config_delete_var(section.constData(), (QByteArray::number(i) + "_internal").constData());
-        }
-        for (int i = 0; i < std::min(int(rules.size()), NET_SLIRP_FWD_MAX); i++) {
-            const QVariantMap rule = rules[i].toMap();
-            config_set_string(section.constData(), (QByteArray::number(i) + "_protocol").constData(),
-                              (rule.value(QStringLiteral("protocol")).toString() == QLatin1String("udp")) ? "udp" : "tcp");
-            config_set_int(section.constData(), (QByteArray::number(i) + "_external").constData(), rule.value(QStringLiteral("external")).toInt());
-            config_set_int(section.constData(), (QByteArray::number(i) + "_internal").constData(), rule.value(QStringLiteral("internal")).toInt());
-        }
-        if (rules.isEmpty()) {
-            if (ini_section_t found = config_find_section(section.constData()))
-                ini_delete_section_if_empty(config_get_ini(), found);
-        }
-    }
-
-    QVariantList
-    forwardingFrom(const QVariantList &rows)
-    {
-        QVariantList rules;
-        for (const QVariant &row : rows) {
-            const QVariantMap map = row.toMap();
-            rules.append(forwardingRule((map.value(QStringLiteral("protocol")).toString() == QLatin1String("udp")) ? QStringLiteral("udp") : QStringLiteral("tcp"),
-                                        map.value(QStringLiteral("external")).toInt(), map.value(QStringLiteral("internal")).toInt()));
-        }
-        return rules;
-    }
-
-    /* Port forwarding…: ports of this computer that lead into the machine */
-    Form *
-    forwardingForm(Host &host, int nic)
-    {
-        const QString     key = netKey(nic, "forwarding");
-        const QVariantMap values {
-            { QStringLiteral("rules"), host.draft().value(key).toList() }
-        };
-
-        auto fields = [](const QVariantMap &values) {
-            QVariantMap protocol = column(QStringLiteral("protocol"), tr("Protocol"), QStringLiteral("choice"), 100, QStringLiteral("tcp"));
-            protocol.insert(QStringLiteral("choices"), choiceMaps({
-                                                           { QStringLiteral("tcp"), tr("TCP") },
-                                                           { QStringLiteral("udp"), tr("UDP") }
-            }));
-            QVariantMap external = column(QStringLiteral("external"), tr("Port of this computer"), QStringLiteral("number"), 150, 8080);
-            QVariantMap internal = column(QStringLiteral("internal"), tr("Port of the machine"), QStringLiteral("number"), 150, 80);
-            for (QVariantMap *port : { &external, &internal }) {
-                port->insert(QStringLiteral("min"), 1);
-                port->insert(QStringLiteral("max"), 65535);
-            }
-            return QList<QVariantMap> {
-                listField(QStringLiteral("rules"), values.value(QStringLiteral("rules")).toList(), { protocol, external, internal }, tr("Add a port"), tr("No ports lead into the machine."))
-            };
-        };
-        auto keep = [&host, key](const QVariantMap &values) {
-            host.set(key, forwardingFrom(values.value(QStringLiteral("rules")).toList()));
-            return QString();
-        };
-
-        auto *form = new FieldForm(tr("Port forwarding"), tr("Network card %1").arg(nic + 1), values, fields, keep, host.owner());
-        form->setCheck([](const QVariantMap &values) {
-            const QVariantList rules = forwardingFrom(values.value(QStringLiteral("rules")).toList());
-            if (rules.size() > NET_SLIRP_FWD_MAX)
-                return tr("Up to %1 ports.").arg(NET_SLIRP_FWD_MAX);
-            for (const QVariant &rule : rules) {
-                for (const char *port : { "external", "internal" }) {
-                    const int number = rule.toMap().value(QLatin1String(port)).toInt();
-                    if ((number < 1) || (number > 65535))
-                        return tr("Ports go from 1 to 65535.");
-                }
-            }
-            return QString();
-        });
-        return form;
-    }
-
     QString
     connectionHelp(int type)
     {
@@ -2113,18 +1933,8 @@ addNetwork(Table &table, Host &host)
         frames.help = [](const Draft &) { return tr("Receive IPv4 and ARP as 802.3 LLC/SNAP. For some very old network software."); };
         table.parts.add(frames);
 
-        Part forwarding(netKey(i, "forwarding"), section, QStringLiteral("summary"), tr("Port forwarding"));
-        forwarding.byDefault = QVariantList();
-        forwarding.read      = [i] { return forwardingNow(i); };
-        forwarding.write     = [i](const QVariant &v) { writeForwarding(i, v.toList()); };
-        forwarding.shown     = [plugged, i](const Draft &draft) { return plugged(draft) && (connectionOf(draft, i) == NET_TYPE_SLIRP); };
-        forwarding.help      = [key = forwarding.key](const Draft &draft) {
-            const int n = int(draft.value(key).toList().size());
-            return n ? tr("%n port(s) of this computer lead into the machine.", n) : tr("No ports of this computer lead into the machine.");
-        };
-        forwarding.extras = [](const Draft &) { return actionsOf(QStringLiteral("edit"), tr("Port forwarding…")); };
-        table.parts.add(forwarding);
-        table.actions.insert(forwarding.key, [&host, i](const QString &) -> Form * { return forwardingForm(host, i); });
+        addForwarding(table, host, netKey(i, "forwarding"), section, i, tr("Network card %1").arg(i + 1),
+                      [plugged, i](const Draft &draft) { return plugged(draft) && (connectionOf(draft, i) == NET_TYPE_SLIRP); });
     }
     addSlotButton(table, host, cards, section, tr("Add a network card"), stored);
 }
