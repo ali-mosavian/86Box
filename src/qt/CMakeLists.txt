@@ -827,6 +827,9 @@ foreach(po_file ${po_files})
     list(APPEND QM_FILES "${po_file}")
 endforeach()
 
+# The emulator's status bar hooks, which reach the device strip when there is one
+target_sources(ui PRIVATE qt_machine_statusbar.cpp qt_machine_statusbar.hpp)
+
 # The Qt Quick UI. It grows beside the widget UI until it can replace it.
 if(QUICK_UI)
     find_package(Qt6 COMPONENTS Qml Quick QuickControls2 Svg REQUIRED)
@@ -836,7 +839,8 @@ if(QUICK_UI)
         qt_vmmanager_setups.cpp qt_vmmanager_setups.hpp
         qt_userromset.cpp qt_userromset.hpp qt_romfolder.cpp qt_romfolder.hpp
         qt_machine_devicemenus.cpp qt_machine_devicemenus.hpp qt_machine_history.cpp qt_machine_history.hpp
-        qt_machine_images.cpp qt_machine_images.hpp)
+        qt_machine_images.cpp qt_machine_images.hpp qt_machine_drives.cpp qt_machine_drives.hpp
+        qt_machine_devices.cpp qt_machine_devices.hpp qt_machine_sound.cpp qt_machine_sound.hpp)
     # The ready-made setups: a configuration and a picture each
     qt_add_resources(ui "setups" PREFIX "/setups" BASE setups FILES
         setups/ibmpc.cfg setups/ibmpc.svg

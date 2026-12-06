@@ -101,7 +101,7 @@ DeviceMenus::driveMenu(const Drive &drive, const State &state)
     if (has(HostDrive) && !state.hostDrives.isEmpty()) {
         QVariantList hosts;
         for (const QString &host : state.hostDrives)
-            hosts.append(entry(QStringLiteral("host"), host, {
+            hosts.append(entry(QStringLiteral("host"), QString(host).remove(QStringLiteral("ioctl://")), {
             },
                                { { QStringLiteral("mono"), true }, { QStringLiteral("args"), QVariantMap { { QStringLiteral("file"), host } } } }));
         making.append(QVariantMap {

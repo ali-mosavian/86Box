@@ -1,0 +1,48 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          MachineSound, the running machine's sound for the sound panel
+ *          and the MIDI display: mute, the master volume, each source's
+ *          gain, the MIDI output and the synth's screen.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#ifndef QT_MACHINE_SOUND_HPP
+#define QT_MACHINE_SOUND_HPP
+
+#include "qt_quick_sound.hpp"
+
+class MachineSound : public Sound {
+    Q_OBJECT
+
+public:
+    explicit MachineSound(QObject *parent = nullptr);
+
+    /* Reads everything again from the emulator */
+    void refresh();
+    /* Reads the synth's screen; cheap when it has not changed */
+    void refreshDisplay();
+
+    void setMuted(bool muted) override;
+    void setVolume(int gain) override;
+    void setMidiDevice(int device) override;
+    void setDisplayShown(bool shown) override;
+    void setGain(int source, int gain) override;
+    void restartMidi() override;
+    void sendMidi(int command) override;
+
+private:
+    void switchMidi(int device);
+
+    QList<int> midiIds;
+    quint32    displaySerial = 0;
+};
+
+#endif

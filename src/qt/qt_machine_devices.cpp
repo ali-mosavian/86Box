@@ -1,0 +1,613 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          MachineDevices, the running machine's devices for the device
+ *          strip, over the drive descriptors and the emulator's state.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#include "qt_machine_devices.hpp"
+
+#include "qt_machine_devicemenus.hpp"
+#include "qt_machine_drives.hpp"
+#include "qt_machine_sound.hpp"
+#include "qt_machine_statusbar.hpp"
+
+#include <QFile>
+#include <QFileInfo>
+
+extern "C" {
+#include <86box/86box.h>
+#include <86box/ini.h>
+#include <86box/config.h>
+#include <86box/device.h>
+#include <86box/timer.h>
+#include <86box/board_led.h>
+#include <86box/hdd.h>
+#include <86box/hdc.h>
+#include <86box/indicator.h>
+#include <86box/keyboard.h>
+#include <86box/machine.h>
+#include <86box/network.h>
+#include <86box/scsi.h>
+#include <86box/video.h>
+#include <86box/cpu_events.h>
+}
+
+namespace {
+
+/* The lights are read this often while the strip is shown, as the widget
+   status bar did */
+constexpr int LightsInterval = 75;
+
+struct HardDiskBus {
+    int         bus;
+    const char *name;
+};
+
+const HardDiskBus hardDiskBuses[] = {
+    { HDD_BUS_MFM,   "MFM"   },
+    { HDD_BUS_SASI,  "SASI"  },
+    { HDD_BUS_ESDI,  "ESDI"  },
+    { HDD_BUS_XTA,   "XTA"   },
+    { HDD_BUS_IDE,   "IDE"   },
+    { HDD_BUS_ATAPI, "ATAPI" },
+    { HDD_BUS_SCSI,  "SCSI"  },
+};
+
+/* The keyboard's lights, in keyboard_get_states' order */
+const char *const keyNames[] = { QT_TRANSLATE_NOOP("MachineDevices", "Caps"), QT_TRANSLATE_NOOP("MachineDevices", "Num"),
+                                 QT_TRANSLATE_NOOP("MachineDevices", "Scroll") };
+
+bool
+busShown(int bus)
+{
+    bool hasDisk = false;
+    for (int i = 0; i < HDD_NUM; i++)
+        hasDisk = hasDisk || (hdd[i].bus_type == bus);
+    if (!hasDisk)
+        return false;
+
+    const QString hdc = QString::fromUtf8(hdc_get_internal_name(hdc_current[0]));
+    switch (bus) {
+        case HDD_BUS_MFM:
+            return machine_has_flags(machine, MACHINE_MFM) || hdc.startsWith(QStringLiteral("st506"));
+        case HDD_BUS_SASI:
+            {
+                bus_owner_t owner;
+                return hdc_plan(&owner, HDD_BUS_SASI, machine, hdc_current);
+            }
+        case HDD_BUS_ESDI:
+            return machine_has_flags(machine, MACHINE_ESDI) || hdc.startsWith(QStringLiteral("esdi"));
+        case HDD_BUS_XTA:
+            return machine_has_flags(machine, MACHINE_XTA) || hdc.startsWith(QStringLiteral("xta"));
+        case HDD_BUS_IDE:
+        case HDD_BUS_ATAPI:
+            return machine_has_flags(machine, MACHINE_IDE_QUAD) || other_ide_present || hdc.startsWith(QStringLiteral("xtide"))
+                || hdc.startsWith(QStringLiteral("jride")) || hdc.startsWith(QStringLiteral("mcide")) || hdc.startsWith(QStringLiteral("ide"));
+        case HDD_BUS_SCSI:
+            return true;
+        default:
+            return false;
+    }
+}
+
+/* The first disk on a bus, its file and size */
+QString
+busDetail(int bus)
+{
+    QStringList disks;
+    for (int i = 0; i < HDD_NUM; i++) {
+        if ((hdd[i].bus_type != bus) || !hdd[i].fn[0])
+            continue;
+        const quint64 megabytes = (quint64(hdd[i].tracks) * hdd[i].hpc * hdd[i].spt * 512) >> 20;
+        const QString size      = (megabytes >= 1024) ? MachineDevices::tr("%1 GB").arg(megabytes / 1024)
+                                                      : MachineDevices::tr("%1 MB").arg(megabytes);
+        disks.append(QStringLiteral("%1 · %2").arg(QFileInfo(QString::fromUtf8(hdd[i].fn)).fileName(), size));
+    }
+    return disks.join(QStringLiteral(", "));
+}
+
+/* A light from flags that may be latched; a drive without a medium is empty */
+int
+lightOf(uint32_t flags)
+{
+    return DeviceMenus::light(flags);
+}
+
+QVariantMap
+action(const QString &id, const QString &text, const QString &iconName = {})
+{
+    return DeviceMenus::entry(id, text, iconName);
+}
+
+} // namespace
+
+MachineDevices::MachineDevices(QObject *parent)
+    : Devices(parent)
+    , machineSound(new MachineSound(this))
+{
+    machineStatusListen(this);
+    setSound(machineSound);
+    lights.setInterval(LightsInterval);
+    connect(&lights, &QTimer::timeout, this, &MachineDevices::poll);
+    connect(machineSound, &Sound::mutedChanged, this, [this] {
+        for (int i = 0; i < sources.size(); i++) {
+            if (sources[i].type == Source::Sound)
+                refreshRow(i);
+        }
+    });
+    connect(&job, &ImageJob::progress, this, [this](qint64 done, qint64 maximum) {
+        setMaking(true, (maximum > 0) ? qreal(done) / qreal(maximum) : -1, makingText());
+    });
+    connect(&job, &ImageJob::finished, this, &MachineDevices::madeImage);
+    refresh();
+}
+
+MachineDevices::~MachineDevices()
+{
+    machineStatusListen(nullptr);
+}
+
+void
+MachineDevices::refresh()
+{
+    sources.clear();
+    const QList<DriveKind> &kinds = driveKinds();
+    for (int k = 0; k < kinds.size(); k++) {
+        const QList<int> drives = kinds[k].present();
+        for (int drive : drives)
+            sources.append(Source { Source::DriveRow, k, drive, int(drives.size()) });
+    }
+    for (const HardDiskBus &bus : hardDiskBuses) {
+        if (busShown(bus.bus))
+            sources.append(Source { Source::Bus, bus.bus, bus.bus });
+    }
+    for (int i = 0; i < NET_CARD_MAX; i++) {
+        if (network_dev_available(i))
+            sources.append(Source { Source::Network, -1, i });
+    }
+    sources.append(Source { Source::Sound });
+    for (int i = 0; i < board_led_count(); i++)
+        sources.append(Source { Source::Led, -1, i, board_led_count() });
+    for (int k = 0; k < int(std::size(keyNames)); k++)
+        sources.append(Source { Source::Key, k, k });
+    if (cpu_use_dynarec)
+        sources.append(Source { Source::Cpu });
+    sources.append(Source { Source::Screen });
+
+    QVariantList rows;
+    for (Source &source : sources) {
+        if (source.type == Source::DriveRow)
+            source.flags = indicator_get(indicator_kind_t(kinds[source.kind].indicator), source.index);
+        rows.append(rowOf(source));
+    }
+    setRows(rows);
+    machineSound->refresh();
+}
+
+QVariantMap
+MachineDevices::driveRow(const Source &source) const
+{
+    const DriveKind &kind  = driveKinds()[source.kind];
+    const int        drive = source.index;
+    const QString    image = kind.image(drive);
+    const QString    file  = QFileInfo(MediaHistory::fileOf(image)).fileName();
+    const QString    label = kind.label(drive, source.count);
+    const QString    title = kind.title(drive, source.count);
+
+    DeviceMenus::State state = kind.state ? kind.state(drive) : DeviceMenus::State {};
+    state.empty              = image.isEmpty();
+    state.writeProtected     = !state.empty && kind.writeProtected(drive);
+    state.history            = kind.history(drive).images();
+
+    int mark = Devices::NoMark;
+    if (state.writeProtected)
+        mark = Devices::WriteProtected;
+    else if (!state.empty && (kind.menu.features & DeviceMenus::Deck))
+        mark = state.recording ? Devices::Recording : Devices::Playing;
+    const int light = state.empty ? Devices::Empty : lightOf(source.flags & ~IND_EMPTY);
+
+    return {
+        { QStringLiteral("id"), QStringLiteral("%1:%2").arg(kind.id).arg(drive) },
+        { QStringLiteral("kind"), kind.id },
+        { QStringLiteral("place"), Devices::Drive },
+        { QStringLiteral("label"), label },
+        { QStringLiteral("title"), title },
+        { QStringLiteral("image"), image.startsWith(QStringLiteral("ioctl://")) ? image.mid(8) : QFileInfo(file).completeBaseName() },
+        { QStringLiteral("detail"), file },
+        { QStringLiteral("iconName"), kind.iconName },
+        { QStringLiteral("light"), light },
+        { QStringLiteral("mark"), mark },
+        { QStringLiteral("status"), DeviceMenus::word(light) },
+        { QStringLiteral("tip"), tr("%1, %2").arg(title, file.isEmpty() ? tr("empty") : file) },
+        { QStringLiteral("menu"), DeviceMenus::driveMenu(kind.menu, state) },
+        { QStringLiteral("accepts"), kind.accepts },
+    };
+}
+
+QVariantMap
+MachineDevices::rowOf(const Source &source) const
+{
+    switch (source.type) {
+        case Source::DriveRow:
+            return driveRow(source);
+        case Source::Bus:
+            {
+                const QString name  = QString::fromLatin1(std::find_if(std::begin(hardDiskBuses), std::end(hardDiskBuses),
+                                                                       [&source](const HardDiskBus &bus) { return bus.bus == source.kind; })
+                                                              ->name);
+                const int     light = lightOf(source.flags & ~IND_EMPTY);
+                return {
+                    { QStringLiteral("id"), QStringLiteral("hdd:%1").arg(name.toLower()) },
+                    { QStringLiteral("kind"), QStringLiteral("bus") },
+                    { QStringLiteral("place"), Devices::Disk },
+                    { QStringLiteral("label"), name },
+                    { QStringLiteral("title"), tr("%1 hard disks").arg(name) },
+                    { QStringLiteral("iconName"), QStringLiteral("hdd") },
+                    { QStringLiteral("detail"), busDetail(source.kind) },
+                    { QStringLiteral("light"), light },
+                    { QStringLiteral("status"), DeviceMenus::word(light) },
+                    { QStringLiteral("opens"), Devices::ByFirstEntry },
+                    { QStringLiteral("tip"), tr("%1 hard disks, %2").arg(name, DeviceMenus::word(light).toLower()) },
+                    { QStringLiteral("menu"), QVariantList { action(QStringLiteral("hardware"), tr("Open Hardware at the hard disks"), QStringLiteral("sliders")) } }
+                };
+            }
+        case Source::Network:
+            {
+                const int       card      = source.index;
+                const bool      connected = network_is_connected(card);
+                const device_t *device    = network_card_getdevice(net_cards_conf[card].device_num);
+                const QString   name      = device ? QString::fromUtf8(device->name) : QString();
+                const QString   title     = tr("Network %1").arg(card + 1);
+                int             light     = Devices::NoLight;
+                if (connected)
+                    light = (source.flags & (IND_READ | IND_WRITE)) ? lightOf(source.flags) : Devices::Idle;
+                QVariantMap disconnect = DeviceMenus::entry(QStringLiteral("disconnect"), tr("Cable unplugged"), {
+                },
+                                                            { { QStringLiteral("kind"), QStringLiteral("radio") }, { QStringLiteral("checked"), !connected }, { QStringLiteral("subtext"), tr("The machine sees the link go down.") } });
+                return {
+                    { QStringLiteral("id"),       QStringLiteral("net:%1").arg(card)                                              },
+                    { QStringLiteral("kind"),     QStringLiteral("network")                                                       },
+                    { QStringLiteral("place"),    Devices::Network                                                                },
+                    { QStringLiteral("title"),    title                                                                           },
+                    { QStringLiteral("iconName"), QStringLiteral("net")                                                           },
+                    { QStringLiteral("detail"),   name                                                                            },
+                    { QStringLiteral("light"),    light                                                                           },
+                    { QStringLiteral("mark"),     connected ? Devices::NoMark : Devices::Unplugged                                },
+                    { QStringLiteral("status"),   connected ? tr("Connected") : tr("Unplugged")                                   },
+                    { QStringLiteral("tip"),      connected ? tr("%1: connected").arg(title) : tr("%1: unplugged").arg(title)     },
+                    { QStringLiteral("menu"),
+                     QVariantList { QVariantMap { { QStringLiteral("kind"), QStringLiteral("header") }, { QStringLiteral("text"), name } },
+                                     DeviceMenus::entry(QStringLiteral("connect"), tr("Cable plugged in"), {},
+                                                        { { QStringLiteral("kind"), QStringLiteral("radio") },
+                                                          { QStringLiteral("checked"), connected } }),
+                                     disconnect, DeviceMenus::separator(),
+                                     action(QStringLiteral("hardware"), tr("Change in Hardware…"), QStringLiteral("sliders")) } }
+                };
+            }
+        case Source::Sound:
+            {
+                const bool muted = machineSound->muted();
+                return {
+                    { QStringLiteral("id"),       QStringLiteral("sound")                                   },
+                    { QStringLiteral("kind"),     QStringLiteral("sound")                                   },
+                    { QStringLiteral("place"),    Devices::Audio                                            },
+                    { QStringLiteral("title"),    tr("Sound")                                               },
+                    { QStringLiteral("iconName"), muted ? QStringLiteral("mute") : QStringLiteral("volume") },
+                    { QStringLiteral("mark"),     muted ? Devices::Muted : Devices::NoMark                  },
+                    { QStringLiteral("opens"),    Devices::BySound                                          },
+                    { QStringLiteral("tip"),      muted ? tr("Sound, muted") : tr("Sound")                  }
+                };
+            }
+        case Source::Led:
+            {
+                const QString label = (source.count > 1) ? tr("LED %1").arg(source.index + 1) : tr("LED");
+                return {
+                    { QStringLiteral("id"),    QStringLiteral("led:%1").arg(source.index) },
+                    { QStringLiteral("kind"),  QStringLiteral("led")                      },
+                    { QStringLiteral("place"), Devices::Board                             },
+                    { QStringLiteral("label"), label                                      },
+                    { QStringLiteral("lit"),   source.flags != 0                          },
+                    { QStringLiteral("tip"),   tr("The board's %1").arg(label)            }
+                };
+            }
+        case Source::Key:
+            {
+                const QString name = tr(keyNames[source.kind]);
+                return {
+                    { QStringLiteral("id"),    QStringLiteral("key:%1").arg(source.kind) },
+                    { QStringLiteral("kind"),  QStringLiteral("keyboard")                },
+                    { QStringLiteral("place"), Devices::Keyboard                         },
+                    { QStringLiteral("label"), name                                      },
+                    { QStringLiteral("lit"),   source.flags != 0                         },
+                    { QStringLiteral("tip"),   tr("%1 Lock").arg(name)                   }
+                };
+            }
+        case Source::Cpu:
+            {
+                const bool forced = cpu_force_interpreter;
+                return {
+                    { QStringLiteral("id"),       QStringLiteral("cpu")                                                                                                                                                                                 },
+                    { QStringLiteral("kind"),     QStringLiteral("cpu")                                                                                                                                                                                 },
+                    { QStringLiteral("place"),    Devices::Cpu                                                                                                                                                                                          },
+                    { QStringLiteral("label"),    forced ? tr("Slow CPU") : tr("Fast CPU")                                                                                                                                                              },
+                    { QStringLiteral("iconName"), forced ? QStringLiteral("chip") : QStringLiteral("bolt")                                                                                                                                              },
+                    { QStringLiteral("mark"),     forced ? Devices::Forced : Devices::NoMark                                                                                                                                                            },
+                    { QStringLiteral("tip"),      forced ? tr("Fast CPU mode: off") : tr("Fast CPU mode: on")                                                                                                                                           },
+                    { QStringLiteral("menu"),     QVariantList { DeviceMenus::entry(QStringLiteral("interpreter"), tr("Force the slow CPU mode"), {}, { { QStringLiteral("kind"), QStringLiteral("check") }, { QStringLiteral("checked"), forced } }) } }
+                };
+            }
+        case Source::Screen:
+            {
+                const QString size   = QStringLiteral("%1 × %2").arg(monitors[0].mon_xsize).arg(monitors[0].mon_ysize);
+                const bool    asleep = monitors[0].mon_dpms;
+                return {
+                    { QStringLiteral("id"),    QStringLiteral("screen")                                                  },
+                    { QStringLiteral("kind"),  QStringLiteral("screen")                                                  },
+                    { QStringLiteral("place"), Devices::Screen                                                           },
+                    { QStringLiteral("label"), asleep ? tr("Asleep") : size                                              },
+                    { QStringLiteral("mark"),  asleep ? Devices::Asleep : Devices::NoMark                                },
+                    { QStringLiteral("tip"),   asleep ? tr("The screen is asleep") : tr("The screen shows %1").arg(size) }
+                };
+            }
+    }
+    return {};
+}
+
+void
+MachineDevices::refreshRow(int row)
+{
+    if ((row >= 0) && (row < sources.size()))
+        updateRow(row, rowOf(sources[row]));
+}
+
+void
+MachineDevices::poll()
+{
+    const QList<DriveKind> &kinds = driveKinds();
+    uint8_t                 keys[4] {};
+    keyboard_get_states(&keys[0], &keys[1], &keys[2], &keys[3]);
+
+    for (int row = 0; row < sources.size(); row++) {
+        Source        &source = sources[row];
+        const uint32_t before = source.flags;
+        switch (source.type) {
+            case Source::DriveRow:
+                {
+                    const DriveKind &kind = kinds[source.kind];
+                    source.flags          = kind.latched ? indicator_take(indicator_kind_t(kind.indicator), source.index, IND_ACCESS)
+                                                         : indicator_get(indicator_kind_t(kind.indicator), source.index);
+                    /* A medium going in or out, or its protection changing, changes the menu */
+                    if ((before ^ source.flags) & (IND_EMPTY | IND_WRITE_PROTECT)) {
+                        refreshRow(row);
+                        continue;
+                    }
+                    break;
+                }
+            case Source::Bus:
+                source.flags = indicator_take(IND_HDD, source.index, IND_ACCESS);
+                break;
+            case Source::Network:
+                source.flags = indicator_get(IND_NETWORK, source.index) | (network_is_connected(source.index) ? 0x100 : 0);
+                break;
+            case Source::Led:
+                source.flags = board_led_get(source.index);
+                break;
+            case Source::Key:
+                source.flags = keys[source.kind];
+                break;
+            case Source::Cpu:
+                source.flags = cpu_force_interpreter;
+                break;
+            case Source::Screen:
+                source.flags = (uint32_t(monitors[0].mon_xsize) << 17) ^ (uint32_t(monitors[0].mon_ysize) << 1) ^ (monitors[0].mon_dpms ? 1 : 0);
+                break;
+            default:
+                break;
+        }
+        if (source.flags != before)
+            refreshRow(row);
+    }
+    machineSound->refreshDisplay();
+}
+
+void
+MachineDevices::watchingSet(bool watching)
+{
+    if (watching) {
+        refresh();
+        lights.start();
+    } else {
+        lights.stop();
+    }
+}
+
+void
+MachineDevices::setEmulatorText(const QString &source, const QString &text)
+{
+    texts.insert(source, text);
+    QStringList shown;
+    for (const QString &value : std::as_const(texts)) {
+        if (!value.isEmpty())
+            shown.append(value);
+    }
+    setStatusText(shown.join(QStringLiteral("    ")));
+}
+
+QString
+MachineDevices::mountImage(const DriveKind &kind, int drive, const QString &image)
+{
+    MediaHistory  history = kind.history(drive);
+    const QString problem = kind.mount(drive, image);
+    const QString now     = kind.image(drive);
+    if (!now.isEmpty())
+        history.add(now);
+    config_save();
+    return problem;
+}
+
+void
+MachineDevices::ejectImage(const DriveKind &kind, int drive)
+{
+    MediaHistory  history = kind.history(drive);
+    const QString was     = kind.image(drive);
+    kind.eject(drive);
+    if (!was.isEmpty())
+        history.add(was);
+    config_save();
+}
+
+void
+MachineDevices::invoke(int row, const QString &entry, const QVariantMap &args)
+{
+    if ((row < 0) || (row >= sources.size()))
+        return;
+
+    const Source &source = sources[row];
+    const QString file   = pathOf(args.value(QStringLiteral("file")));
+    QString       problem;
+    switch (source.type) {
+        case Source::DriveRow:
+            {
+                const DriveKind &kind  = driveKinds()[source.kind];
+                const int        drive = source.index;
+                if ((entry == QStringLiteral("insert")) || (entry == QStringLiteral("folder")) || (entry == QStringLiteral("host"))
+                    || (entry == QStringLiteral("history"))) {
+                    if (!file.isEmpty())
+                        problem = mountImage(kind, drive, file);
+                } else if (entry == QStringLiteral("insertProtected")) {
+                    if (!file.isEmpty())
+                        problem = mountImage(kind, drive, QStringLiteral("wp://") + MediaHistory::fileOf(file));
+                } else if (entry == QStringLiteral("protect")) {
+                    const QString image = kind.image(drive);
+                    if (!image.isEmpty())
+                        problem = mountImage(kind, drive, image.startsWith(QStringLiteral("wp://")) ? image.mid(5) : QStringLiteral("wp://") + image);
+                } else if (entry == QStringLiteral("eject")) {
+                    ejectImage(kind, drive);
+                } else if (entry == QStringLiteral("clearHistory")) {
+                    for (const Source &other : std::as_const(sources)) {
+                        if (other.type == Source::DriveRow)
+                            driveKinds()[other.kind].history(other.index).clear();
+                    }
+                    config_save();
+                    refresh();
+                    return;
+                } else if (kind.act) {
+                    problem = kind.act(drive, entry, args);
+                }
+                break;
+            }
+        case Source::Bus:
+            emit hardwareWanted(QStringLiteral("disks"));
+            return;
+        case Source::Network:
+            if (entry == QStringLiteral("hardware")) {
+                emit hardwareWanted(QStringLiteral("network"));
+                return;
+            }
+            network_connect(source.index, entry == QStringLiteral("connect"));
+            config_save();
+            break;
+        case Source::Cpu:
+            cpu_force_interpreter ^= 1;
+            break;
+        default:
+            return;
+    }
+    refreshRow(row);
+    if (!problem.isEmpty())
+        emit this->problem(problem);
+}
+
+bool
+MachineDevices::insert(int row, const QUrl &file)
+{
+    if (!accepts(row, file))
+        return false;
+    invoke(row, QStringLiteral("insert"), {
+                                              { QStringLiteral("file"), file }
+    });
+    return true;
+}
+
+QVariantMap
+MachineDevices::imageForm(int row, const QString &entry)
+{
+    if ((row < 0) || (row >= sources.size()) || (sources[row].type != Source::DriveRow))
+        return {};
+    const DriveKind &kind = driveKinds()[sources[row].kind];
+    return kind.form ? kind.form(sources[row].index, entry) : QVariantMap {};
+}
+
+void
+MachineDevices::makeImage(int row, const QString &entry, const QVariantMap &values)
+{
+    if ((row < 0) || (row >= sources.size()) || (sources[row].type != Source::DriveRow) || job.busy())
+        return;
+
+    const DriveKind &kind = driveKinds()[sources[row].kind];
+    QString          file = machineFile(values.value(QStringLiteral("name")).toString().trimmed());
+    if (file.isEmpty() || !kind.make)
+        return;
+
+    const ImageJob::Work work = kind.make(sources[row].index, entry, values, file);
+    if (QFile::exists(file)) {
+        emit problem(tr("A file named %1 is already there. Choose another name.").arg(QFileInfo(file).fileName()));
+        emit made(false);
+        return;
+    }
+
+    making.row       = row;
+    making.entry     = entry;
+    making.values    = values;
+    making.cancelled = false;
+    if (!work) {
+        madeImage(true, file);
+        return;
+    }
+    setMaking(true, 0, QFileInfo(file).fileName());
+    job.start(file, work);
+}
+
+void
+MachineDevices::madeImage(bool ok, const QString &file)
+{
+    setMaking(false);
+    const int row = making.row;
+    making.row    = -1;
+    if ((row < 0) || (row >= sources.size()))
+        return;
+
+    if (ok) {
+        const DriveKind &kind    = driveKinds()[sources[row].kind];
+        const int        drive   = sources[row].index;
+        MediaHistory     history = kind.history(drive);
+        const QString    problem = kind.insertMade ? kind.insertMade(drive, making.entry, making.values, file) : kind.mount(drive, file);
+        if (!kind.image(drive).isEmpty())
+            history.add(kind.image(drive));
+        config_save();
+        refreshRow(row);
+        if (!problem.isEmpty()) {
+            emit this->problem(problem);
+            ok = false;
+        }
+    } else if (!making.cancelled) {
+        emit problem(tr("The image could not be written. Choose a folder you can write to."));
+    }
+    emit made(ok);
+}
+
+void
+MachineDevices::cancelMaking()
+{
+    making.cancelled = true;
+    job.cancel();
+}

@@ -38,10 +38,6 @@
 
 MainWindow *main_window = nullptr;
 
-static QString sb_text;
-static QString sb_buguitext;
-static QString sb_mt32lcdtext;
-
 extern "C" {
 
 #include "86box/86box.h"
@@ -388,70 +384,4 @@ ui_progress_wait(const char *message, int total, int (*poll)(void *arg), void *a
         QThread::msleep(16);
     }
 }
-
-/* The MT-32 LCD is an emulated display, so it takes the label alone. The
-   diagnostic-card slot and the status slot share it instead: a card the user
-   explicitly enabled must stay readable while a device posts progress, and
-   the card goes first so its field does not shift as the status text comes
-   and goes. The join is a plain run of spaces: a glyph would read as part of
-   one field or the other, and the label is plain text so the run survives. */
-void
-ui_sb_update_text()
-{
-    QString msg;
-
-    if (!sb_mt32lcdtext.isEmpty())
-        msg = sb_mt32lcdtext;
-    else if (sb_buguitext.isEmpty())
-        msg = sb_text;
-    else if (sb_text.isEmpty())
-        msg = sb_buguitext;
-    else
-        msg = sb_buguitext + QStringLiteral("    ") + sb_text;
-
-    emit main_window->statusBarMessage(msg);
-}
-
-void
-ui_sb_mt32lcd(char *str)
-{
-    sb_mt32lcdtext = QString(str);
-    ui_sb_update_text();
-}
-
-void
-ui_sb_set_text(char *str)
-{
-    sb_text = str;
-    ui_sb_update_text();
-}
-
-void
-ui_sb_update_tip(int arg)
-{
-    main_window->updateStatusBarTip(arg);
-}
-
-void
-ui_sb_update_panes()
-{
-    main_window->updateStatusBarPanes();
-}
-
-void
-ui_sb_bugui(char *str)
-{
-    sb_buguitext = str;
-    ui_sb_update_text();
-}
-
-void
-ui_sb_set_ready(int ready)
-{
-    if (ready == 0) {
-        ui_sb_bugui(nullptr);
-        ui_sb_set_text(nullptr);
-    }
-}
-
 }
