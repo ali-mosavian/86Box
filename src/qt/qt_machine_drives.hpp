@@ -40,7 +40,14 @@ struct DriveKind {
     int                indicator = -1;
     bool               latched   = false;
     QString            iconName;
+    /* What it takes, dropped or chosen, and of those the ones it reads only
+       as a plain dump of a disk's sectors under a name any drive's dump
+       may have, such as img or bin, or as an archive made into a disk. A
+       file dropped on no drive in particular goes first to a drive whose
+       own image it is: a .bin to the CD, which reads it as a disc image,
+       before a floppy drive. */
     QStringList        accepts;
+    QStringList        dumps;
     DeviceMenus::Drive menu;
 
     std::function<QList<int>()>            present;

@@ -46,6 +46,10 @@ class DeviceRows;
      menu      its menu entries, below
      opens     what a click does, an Openings value
      accepts   name patterns of the images it takes, such as "*.img"
+     dumps     those of them it reads only as a plain dump of a disk's
+               sectors, such as "*.bin" on a floppy drive, or as an
+               archive made into a disk; a file dropped on no drive in
+               particular goes first to a drive whose own image it is
      diskSet   a drive's set of disks, such as six setup floppies, or
                empty: { name, at, hasNext, disks [{ text, file, state }] },
                state "done", "in" (in the drive), "next" or ""
@@ -112,6 +116,7 @@ public:
         Menu,
         Opens,
         Accepts,
+        Dumps,
         DiskSet,
     };
     Q_ENUM(Role)
@@ -189,6 +194,10 @@ public:
     Q_INVOKABLE int         find(const QString &id) const;
     /* Whether a row takes a file, by its name and the row's patterns */
     Q_INVOKABLE bool accepts(int row, const QUrl &file) const;
+    /* The row a file dropped on no drive in particular goes to, or -1: a
+       drive whose own image it is, full or not, before one that reads it
+       only as a dump; of those, an empty one first, then the first */
+    Q_INVOKABLE int driveFor(const QUrl &file) const;
 
     /* Does a menu entry of a row, with what was asked for it */
     Q_INVOKABLE virtual void invoke(int row, const QString &entry, const QVariantMap &args = {}) = 0;

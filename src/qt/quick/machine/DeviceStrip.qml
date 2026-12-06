@@ -96,18 +96,19 @@ Rectangle {
     onWidthChanged: scheduleLayout()
     onMiddleWidthChanged: scheduleLayout()
 
-    // Puts a file in the first drive that takes it, an empty one first;
+    // Puts a file in the drive Devices.driveFor picks: one whose own image
+    // it is, before one that reads it only as a dump, an empty one first;
     // for a drop anywhere on the window. False when no drive takes it.
     function dropFile(file) {
-        const row = firstTaking(file)
+        const row = driveFor(file)
         return row >= 0 && devices.insert(row, file)
     }
 
-    // Several files make a set of disks in the first drive that takes them
+    // Several files make a set of disks in the drive the first goes to
     function dropFiles(files) {
         if (files.length < 2)
             return files.length === 1 && dropFile(files[0])
-        return dropSet(firstTaking(files[0]), files)
+        return dropSet(driveFor(files[0]), files)
     }
 
     function dropSet(row, files) {
@@ -117,18 +118,8 @@ Rectangle {
         return true
     }
 
-
-    function firstTaking(file) {
-        let found = -1
-        for (let i = 0; devices && i < devices.count; i++) {
-            if (!devices.accepts(i, file))
-                continue
-            if (devices.row(i).light === Devices.Empty)
-                return i
-            if (found < 0)
-                found = i
-        }
-        return found
+    function driveFor(file) {
+        return devices ? devices.driveFor(file) : -1
     }
 
     // Closes its menus, panels and dialogs, such as when the machine stops
@@ -680,7 +671,7 @@ Rectangle {
                 return
             const slot = lane.childAt(drop.x, drop.y)
             const row = slot && slot.index !== undefined && strip.devices.accepts(slot.index, drop.urls[0]) ? slot.index
-                      : strip.firstTaking(drop.urls[0])
+                      : strip.driveFor(drop.urls[0])
             const done = drop.urls.length > 1 ? strip.dropSet(row, drop.urls)
                                               : row >= 0 && strip.devices.insert(row, drop.urls[0])
             if (done)

@@ -78,11 +78,11 @@ const QByteArray machineRows = R"(
     ]
     readonly property var machine: [
         { "id": "floppy:0", "kind": "floppy", "place": Devices.Drive, "label": "A:", "title": "A: Floppy", "image": "DISK1.IMG",
-          "light": Devices.Idle, "status": "Idle", "accepts": ["*.img"], "menu": floppyMenu },
+          "light": Devices.Idle, "status": "Idle", "accepts": ["*.img", "*.bin"], "dumps": ["*.img", "*.bin"], "menu": floppyMenu },
         { "id": "floppy:1", "kind": "floppy", "place": Devices.Drive, "label": "B:", "title": "B: Floppy",
-          "light": Devices.Empty, "status": "Empty", "accepts": ["*.img"], "menu": floppyMenu },
+          "light": Devices.Empty, "status": "Empty", "accepts": ["*.img", "*.bin"], "dumps": ["*.img", "*.bin"], "menu": floppyMenu },
         { "id": "cd:0", "kind": "cd", "place": Devices.Drive, "label": "D:", "title": "D: CD-ROM", "image": "WIN98SE",
-          "light": Devices.Reading, "status": "Reading", "accepts": ["*.iso"], "menu": [{ "id": "eject", "text": "Eject" }] },
+          "light": Devices.Reading, "status": "Reading", "accepts": ["*.iso", "*.bin"], "menu": [{ "id": "eject", "text": "Eject" }] },
         { "id": "hdd:ide", "kind": "bus", "place": Devices.Disk, "label": "IDE", "title": "IDE", "iconName": "hdd",
           "light": Devices.Idle, "status": "Idle", "opens": Devices.ByFirstEntry,
           "menu": [{ "id": "hardware", "text": "Open Hardware at this disk" }] },
@@ -840,6 +840,30 @@ TEST_F(DeviceStrip, DropReachesInsertOfADriveThatTakesIt)
     EXPECT_EQ(inserted.count(), 1);
 }
 
+/* A file dropped on no drive in particular goes to a drive that takes it
+   as an image of its own before one that reads it only as a plain dump: a
+   .bin goes to the CD, though B: is empty. Dropped on A:, it goes there. */
+TEST_F(DeviceStrip, ADropGoesFirstToADriveWhoseOwnImageItIs)
+{
+    open();
+    QSignalSpy  inserted(devices, &StaticDevices::inserted);
+    const QUrl  game(QStringLiteral("file:///images/GAME.BIN"));
+    QVariant    result;
+    QQuickItem *a = button(QStringLiteral("A: DISK1.IMG"));
+    ASSERT_NE(a, nullptr);
+
+    QMetaObject::invokeMethod(strip, "dropFile", Q_RETURN_ARG(QVariant, result), Q_ARG(QVariant, game));
+    EXPECT_TRUE(result.toBool());
+    ASSERT_EQ(inserted.count(), 1);
+    EXPECT_EQ(inserted.at(0).at(0).toInt(), 2);
+
+    QMimeData data;
+    data.setUrls({ game });
+    EXPECT_TRUE(dropAt(middleOf(a), data));
+    ASSERT_EQ(inserted.count(), 2);
+    EXPECT_EQ(inserted.at(1).at(0).toInt(), 0);
+}
+
 /* A drop leaves no tip under a pointer that has not moved since; the tip
    shows again once it does */
 TEST_F(DeviceStrip, NoTipComesUpAfterADropUntilThePointerMoves)
@@ -1128,6 +1152,39 @@ TEST(Devices, RowsHaveEveryRoleAndAcceptByPattern)
     EXPECT_TRUE(devices.accepts(0, QUrl::fromLocalFile("/a/b.86F")));
     EXPECT_FALSE(devices.accepts(0, QUrl("file:///a/b.iso")));
     EXPECT_FALSE(devices.accepts(1, QUrl("file:///a/b.img")));
+}
+
+/* A file dropped anywhere goes to a drive that takes it as an image of its
+   own, full or not, before one that reads it only as a plain dump; among
+   those, an empty one first, then the first */
+TEST(Devices, ADropGoesToADriveWhoseOwnImageItIsThenAnEmptyOne)
+{
+    StaticDevices     devices;
+    const QStringList dumps { "*.img", "*.bin" };
+    const QStringList disc { "*.iso", "*.bin" };
+    const auto        row = [](const char *id, Devices::Lights light, const QStringList &accepts, const QStringList &dumps = {}) {
+        return QVariantMap {
+                   { "id",      id         },
+                   { "light",   int(light) },
+                   { "accepts", accepts    },
+                   { "dumps",   dumps      }
+        };
+    };
+    const QVariantMap a = row("floppy:0", Devices::Idle, dumps, dumps);
+    const QVariantMap b = row("floppy:1", Devices::Empty, dumps, dumps);
+    const QVariantMap d = row("cd:0", Devices::Idle, disc);
+
+    devices.setList({ a, b, d, row("cd:1", Devices::Empty, disc) });
+    EXPECT_EQ(devices.driveFor(QUrl("file:///a/GAME.BIN")), 3);
+    EXPECT_EQ(devices.driveFor(QUrl("file:///a/disk.img")), 1);
+    EXPECT_EQ(devices.driveFor(QUrl("file:///a/game.iso")), 3);
+    EXPECT_EQ(devices.driveFor(QUrl("file:///a/notes.txt")), -1);
+    EXPECT_EQ(devices.driveFor(QUrl()), -1);
+
+    devices.setList({ a, b, d, row("cd:1", Devices::Reading, disc) });
+    EXPECT_EQ(devices.driveFor(QUrl("file:///a/GAME.BIN")), 2);
+    devices.setList({ a, b });
+    EXPECT_EQ(devices.driveFor(QUrl("file:///a/GAME.BIN")), 1);
 }
 
 TEST(Sound, GainsInPercentAndBounds)

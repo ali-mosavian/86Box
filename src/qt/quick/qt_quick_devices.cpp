@@ -21,6 +21,8 @@
 #include <QMetaEnum>
 #include <QRegularExpression>
 
+#include <algorithm>
+
 /* The rows of a Devices, as maps keyed by the roles' names. A missing role
    reads as its empty value, so QML delegates always get the type they
    expect. */
@@ -59,6 +61,7 @@ public:
                 return false;
             case Devices::Menu:
             case Devices::Accepts:
+            case Devices::Dumps:
                 return QVariantList();
             case Devices::DiskSet:
                 return QVariantMap();
@@ -126,6 +129,20 @@ public:
 };
 
 namespace {
+
+/* The patterns, such as "*.img", that a file's name matches, in any case */
+QStringList
+matching(const QVariantList &patterns, const QString &name)
+{
+    QStringList found;
+    for (const QVariant &pattern : patterns) {
+        const QRegularExpression match(QRegularExpression::wildcardToRegularExpression(pattern.toString()),
+                                       QRegularExpression::CaseInsensitiveOption);
+        if (match.match(name).hasMatch())
+            found.append(pattern.toString());
+    }
+    return found;
+}
 
 /* Each role's QML name is its enum name, starting in lower case */
 QHash<int, QByteArray>
@@ -223,14 +240,34 @@ Devices::accepts(int row, const QUrl &file) const
     if (name.isEmpty())
         return false;
 
-    const QVariantList patterns = DeviceRows::valueOf(list->rows.at(row), Accepts).toList();
-    for (const QVariant &pattern : patterns) {
-        const QRegularExpression match(QRegularExpression::wildcardToRegularExpression(pattern.toString()),
-                                       QRegularExpression::CaseInsensitiveOption);
-        if (match.match(name).hasMatch())
-            return true;
+    return !matching(DeviceRows::valueOf(list->rows.at(row), Accepts).toList(), name).isEmpty();
+}
+
+int
+Devices::driveFor(const QUrl &file) const
+{
+    const QString name = QFileInfo(pathOf(file)).fileName();
+    if (name.isEmpty())
+        return -1;
+
+    /* Its own image counts most, then being empty */
+    int found = -1;
+    int best  = 0;
+    for (int row = 0; row < list->rows.size(); row++) {
+        const QVariantMap &each  = list->rows.at(row);
+        const QStringList  takes = matching(DeviceRows::valueOf(each, Accepts).toList(), name);
+        if (takes.isEmpty())
+            continue;
+        const QVariantList dumps = DeviceRows::valueOf(each, Dumps).toList();
+        const bool         own   = std::any_of(takes.begin(), takes.end(), [&dumps](const QString &pattern) { return !dumps.contains(pattern); });
+        const bool         empty = DeviceRows::valueOf(each, Light).toInt() == Empty;
+        const int          score = 1 + (own ? 2 : 0) + (empty ? 1 : 0);
+        if (score > best) {
+            found = row;
+            best  = score;
+        }
     }
-    return false;
+    return found;
 }
 
 QString

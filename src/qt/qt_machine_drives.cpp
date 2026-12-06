@@ -512,8 +512,10 @@ floppyKind()
     kind.id              = QStringLiteral("floppy");
     kind.indicator       = IND_FLOPPY;
     kind.iconName        = QStringLiteral("floppy");
-    kind.accepts         = patterns({ "86f", "dsk", "flp", "im?", "img", "*fd?", "td0", "cqm", "cq", "mfm", "json", "d88", "hdm", "xdf", "dmf" })
-        + archivePatterns();
+    /* As the old chooser took them, and CQ, which the core reads too */
+    kind.dumps   = patterns({ "bin", "im?" }) + archivePatterns();
+    kind.accepts = patterns({ "0??", "1??", "??0", "86f", "cq", "cq?", "d??", "flp", "hdm", "json", "td0", "*fd?", "mfm", "xdf" })
+        + kind.dumps;
     kind.menu.insertText = Words::tr("Insert a disk image…");
     kind.menu.iconName   = QStringLiteral("floppy");
     kind.menu.features   = DeviceMenus::InsertProtected | DeviceMenus::NewImage | DeviceMenus::Folder | DeviceMenus::HostDrive
@@ -608,8 +610,11 @@ cdromKind()
     kind.indicator       = IND_CDROM;
     kind.latched         = true;
     kind.iconName        = QStringLiteral("cd");
-    kind.accepts         = patterns({ "iso", "cue", "toc", "ccd", "mds", "mdx", "b5t", "b6t", "nrg", "aaruf", "aaruformat", "aif", "chd" })
-        + archivePatterns();
+    /* A .bin is a raw disc image, which the core reads by its sectors'
+       size; the old chooser left it out */
+    kind.dumps   = archivePatterns();
+    kind.accepts = patterns({ "iso", "bin", "cue", "toc", "ccd", "mds", "mdx", "b5t", "b6t", "nrg", "aaruf", "aaruformat", "aif", "chd" })
+        + kind.dumps;
     kind.menu.insertText = Words::tr("Insert a disc image…");
     kind.menu.iconName   = QStringLiteral("cd");
     kind.menu.features   = DeviceMenus::Folder | DeviceMenus::HostDrive | DeviceMenus::BlankDisc | DeviceMenus::CdAudio | DeviceMenus::History;
@@ -706,7 +711,8 @@ rdiskKind()
     kind.indicator       = IND_RDISK;
     kind.latched         = true;
     kind.iconName        = QStringLiteral("zip");
-    kind.accepts         = patterns({ "im?", "img", "rdi", "zdi" }) + archivePatterns();
+    kind.dumps           = patterns({ "im?" }) + archivePatterns();
+    kind.accepts         = patterns({ "rdi", "sdi", "zdi" }) + kind.dumps;
     kind.menu.insertText = Words::tr("Insert a disk image…");
     kind.menu.iconName   = QStringLiteral("zip");
     kind.menu.features   = DeviceMenus::InsertProtected | DeviceMenus::NewImage | DeviceMenus::Folder | DeviceMenus::ProtectToggle
@@ -779,7 +785,8 @@ moKind()
     kind.indicator       = IND_MO;
     kind.latched         = true;
     kind.iconName        = QStringLiteral("mo");
-    kind.accepts         = patterns({ "im?", "img", "mdi" }) + archivePatterns();
+    kind.dumps           = patterns({ "im?" }) + archivePatterns();
+    kind.accepts         = patterns({ "mdi" }) + kind.dumps;
     kind.menu.insertText = Words::tr("Insert a disk image…");
     kind.menu.iconName   = QStringLiteral("mo");
     kind.menu.features   = DeviceMenus::InsertProtected | DeviceMenus::NewImage | DeviceMenus::Folder | DeviceMenus::ProtectToggle
@@ -925,7 +932,8 @@ mdKind()
     kind.indicator       = IND_MD;
     kind.latched         = true;
     kind.iconName        = QStringLiteral("mo");
-    kind.accepts         = patterns({ "img", "mdi" });
+    kind.dumps           = patterns({ "img" });
+    kind.accepts         = patterns({ "mdi" }) + kind.dumps;
     kind.menu.insertText = Words::tr("Insert a disc image…");
     kind.menu.iconName   = QStringLiteral("mo");
     kind.menu.features   = DeviceMenus::InsertProtected | DeviceMenus::NewImage | DeviceMenus::ProtectToggle | DeviceMenus::History;

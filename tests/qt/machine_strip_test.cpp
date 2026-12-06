@@ -305,6 +305,44 @@ TEST_F(MachineStripTest, DrivesTakeEveryArchiveTheOldMenuTook)
     }
 }
 
+/* The drives take every type their old chooser took, dropped on them or
+   chosen: the floppy's numbered, d?? and cq? images and plain .bin dumps,
+   the removable disk's .sdi. The CD takes a .bin as a disc image of its
+   own; the floppy, and any other drive, reads one only as a plain dump. */
+TEST_F(MachineStripTest, DrivesTakeEveryTypeTheirOldChooserTook)
+{
+    const QList<std::pair<const char *, QStringList>> old {
+        { "floppy", { "0??", "1??", "??0", "86f", "bin", "cq?", "d??", "flp", "hdm", "im?", "json", "td0", "*fd?", "mfm", "xdf" } },
+        { "cd",     { "iso", "cue", "toc", "ccd", "mds", "mdx", "b5t", "b6t", "nrg", "aaruf", "aaruformat", "aif", "chd" }        },
+        { "rdisk",  { "im?", "rdi", "sdi", "zdi" }                                                                                },
+        { "mo",     { "im?", "mdi" }                                                                                              },
+        { "usb",    { "img", "ima", "bin", "raw" }                                                                                },
+    };
+    for (const auto &[id, suffixes] : old) {
+        const DriveKind *kind = driveKind(QLatin1String(id));
+        ASSERT_NE(kind, nullptr) << id;
+        const QStringList chosen = kind->menu.filters.first().split(QRegularExpression(QStringLiteral("[ ()]")));
+        for (const QString &suffix : suffixes) {
+            const QString pattern = QStringLiteral("*.") + suffix;
+            EXPECT_TRUE(kind->accepts.contains(pattern)) << id << " " << qPrintable(pattern);
+            EXPECT_TRUE(chosen.contains(pattern)) << id << " " << qPrintable(pattern);
+        }
+    }
+
+    cdrom[0].bus_type  = CDROM_BUS_SCSI;
+    other_scsi_present = 1;
+    devices->refresh();
+    const int cd = devices->find(QStringLiteral("cd:0"));
+    ASSERT_GE(cd, 0);
+    const QVariantMap row = devices->row(cd);
+    other_scsi_present    = 0;
+    EXPECT_TRUE(devices->accepts(cd, QUrl::fromLocalFile(QStringLiteral("/discs/GAME.BIN"))));
+    EXPECT_FALSE(row.value(QStringLiteral("dumps")).toStringList().contains(QStringLiteral("*.bin")));
+    EXPECT_TRUE(row.value(QStringLiteral("dumps")).toStringList().contains(QStringLiteral("*.zip")));
+    for (const char *id : { "floppy", "usb", "pccard" })
+        EXPECT_TRUE(driveKind(QLatin1String(id))->dumps.contains(QStringLiteral("*.bin"))) << id;
+}
+
 /* A drive shows an archive's name without the whole of its suffix, such
    as .tar.gz, and an image's without its last one */
 TEST_F(MachineStripTest, DriveNamesAnArchiveWithoutItsWholeSuffix)

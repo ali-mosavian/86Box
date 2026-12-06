@@ -256,8 +256,9 @@ Window {
         interval: 1500
     }
 
-    // Images dropped anywhere go in the first drive that takes them; the
-    // strip takes those dropped on a drive itself
+    // Images dropped anywhere go in the drive the strip picks, one whose
+    // own image they are first; the strip takes those dropped on a drive
+    // itself
     DropArea {
         anchors.fill: parent
         keys: ["text/uri-list"]

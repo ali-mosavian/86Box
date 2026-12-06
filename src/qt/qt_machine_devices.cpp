@@ -434,6 +434,7 @@ MachineDevices::driveRow(const Source &source) const
         { QStringLiteral("tip"), tip },
         { QStringLiteral("menu"), DeviceMenus::driveMenu(kind.menu, state) },
         { QStringLiteral("accepts"), kind.accepts },
+        { QStringLiteral("dumps"), kind.dumps },
         { QStringLiteral("opens"), set.valid() ? Devices::BySet : Devices::ByMenu },
         { QStringLiteral("diskSet"), diskSet },
     };
