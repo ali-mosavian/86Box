@@ -29,26 +29,8 @@ Rectangle {
         anchors.rightMargin: 12
         spacing: 16
 
-        Repeater {
-            model: root.hints
-
-            delegate: Row {
-                required property var modelData
-
-                spacing: 6
-
-                KeyHint {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: parent.modelData.key
-                }
-
-                Label {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: parent.modelData.text
-                    font.pixelSize: Theme.smallSize
-                    color: Theme.fg3
-                }
-            }
+        KeyHints {
+            hints: root.hints
         }
 
         Item {

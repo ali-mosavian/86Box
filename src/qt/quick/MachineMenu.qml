@@ -5,62 +5,45 @@ import Beigebox.Ui
 Menu {
     id: root
 
-    required property Library library
+    required property LibraryCommands commands
     // The machine, as its row in library.machines holds it
     property var machine: ({})
 
-    // The user asked to remove it; the window asks to be sure
-    signal removeRequested(string id)
-
-    readonly property bool off: machine.status === Library.Off
-
-    MenuItem {
-        text: root.off ? qsTr("Start") : qsTr("Show window")
-        iconName: "play"
-        hint: "Enter"
+    CommandItem {
+        command: root.commands.start
+        machine: root.machine
         font.weight: Theme.weightSemiBold
-        onTriggered: root.library.start(root.machine.id)
     }
 
-    MenuItem {
-        text: qsTr("Change its hardware")
-        iconName: "sliders"
-        hint: "Ctrl E"
-        onTriggered: root.library.editHardware(root.machine.id)
+    CommandItem {
+        command: root.commands.editHardware
+        machine: root.machine
     }
 
     MenuSeparator {}
 
-    MenuItem {
-        text: qsTr("Duplicate")
-        iconName: "copy"
-        hint: "Ctrl D"
-        onTriggered: root.library.duplicate(root.machine.id)
+    CommandItem {
+        command: root.commands.duplicate
+        machine: root.machine
     }
 
     MenuSeparator {}
 
-    MenuItem {
-        text: qsTr("Open its folder")
-        iconName: "folder"
-        onTriggered: root.library.openFolder(root.machine.id)
+    CommandItem {
+        command: root.commands.openFolder
+        machine: root.machine
     }
 
-    MenuItem {
-        text: qsTr("Screenshots")
-        iconName: "camera"
+    CommandItem {
+        command: root.commands.openScreenshots
+        machine: root.machine
         detail: root.machine.screenshots > 0 ? root.machine.screenshots : ""
-        onTriggered: root.library.openScreenshots(root.machine.id)
     }
 
     MenuSeparator {}
 
-    MenuItem {
-        text: qsTr("Remove…")
-        iconName: "trash"
-        hint: "Del"
-        danger: true
-        enabled: root.off
-        onTriggered: root.removeRequested(root.machine.id)
+    CommandItem {
+        command: root.commands.remove
+        machine: root.machine
     }
 }

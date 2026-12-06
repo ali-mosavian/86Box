@@ -25,6 +25,7 @@
 #include "qt_quick_modelrow.hpp"
 #include "qt_quick_romset.hpp"
 #include "qt_quick_sortfiltermodel.hpp"
+#include "qt_quick_textsearch.hpp"
 
 #include <QColor>
 #include <QDeadlineTimer>
@@ -33,6 +34,7 @@
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QImage>
+#include <QJSEngine>
 #include <QPainter>
 #include <QPalette>
 #include <QQmlComponent>
@@ -293,6 +295,17 @@ QStringList
 shownTexts(QQuickWindow *window)
 {
     return shownTexts(window->contentItem());
+}
+
+/* The texts the popups open over a window show */
+QStringList
+popupTexts(QQuickWindow *window)
+{
+    QStringList texts;
+    for (QQuickItem *item : window->contentItem()->childItems())
+        if (item->inherits("QQuickOverlay"))
+            texts << shownTexts(item);
+    return texts;
 }
 
 /* The items that reach past the right edge of the layout they are in, in
@@ -888,6 +901,52 @@ TEST_F(QuickUi, SortFilterModelSortsByAnEntryOfAMapAndNumbersInNames)
     EXPECT_EQ(names(), QStringList({ "Machine 9", "Machine 100", "Machine 10" }));
 }
 
+/* A text matches a search when it holds every word, in any case and order */
+TEST_F(QuickUi, TextSearchMatchesEveryWordInAnyCase)
+{
+    const QString text = QStringLiteral("Windows 98 SE gaming\nPentium III 600");
+
+    for (const char *search : { "", "  ", "98", "pentium 98", "GAMING  iii" })
+        EXPECT_TRUE(TextSearch::matches(text, QString::fromUtf8(search))) << search;
+    for (const char *search : { "95", "98 amd" })
+        EXPECT_FALSE(TextSearch::matches(text, QString::fromUtf8(search))) << search;
+
+    const QVariantMap parts {
+        { "processor", "Pentium III 600"  },
+        { "sound",     "Sound Blaster 16" },
+    };
+    EXPECT_EQ(TextSearch::textOf(QVariantList { "Gaming", parts }), QStringLiteral("Gaming\nPentium III 600\nSound Blaster 16"));
+
+    /* As QML gives them */
+    QJSEngine      script;
+    const QJSValue values = script.evaluate(QStringLiteral("['Gaming', { processor: 'Pentium III 600', sound: 'Sound Blaster 16' }]"));
+    EXPECT_EQ(TextSearch::textOf(QVariant::fromValue(values)), QStringLiteral("Gaming\nPentium III 600\nSound Blaster 16"));
+}
+
+/* A search keeps the rows whose search roles together hold its words */
+TEST_F(QuickUi, SortFilterModelKeepsTheRowsTheSearchFinds)
+{
+    FakeLibrary library;
+    library.add(machine("a", "Alpha", tableValues("Pentium II 450", 128 << 20, 1)));
+    library.add(machine("b", "Beta", tableValues("486DX2 66", 16 << 20, 1)));
+
+    SortFilterModel model;
+    model.setSourceModel(library.machines());
+    model.setSearchRoleNames({ QStringLiteral("name"), QStringLiteral("parts") });
+    auto found = [&model](const char *search) {
+        model.setSearchText(QString::fromUtf8(search));
+        QStringList names;
+        for (int row = 0; row < model.count(); row++)
+            names << model.get(row, QStringLiteral("name")).toString();
+        return names;
+    };
+
+    EXPECT_EQ(found("pentium alpha"), QStringList({ "Alpha" }));
+    EXPECT_EQ(found("blaster"), QStringList({ "Alpha", "Beta" }));
+    EXPECT_EQ(found("pentium beta"), QStringList());
+    EXPECT_EQ(found(""), QStringList({ "Alpha", "Beta" }));
+}
+
 /* A model row follows its machine by key as the list sorts and changes, and
    is empty once the machine is gone */
 TEST_F(QuickUi, ModelRowFollowsItsKey)
@@ -1161,6 +1220,73 @@ TEST_F(QuickUi, LibraryKeepsTheRunningFilterAcrossViews)
     EXPECT_EQ(pick(text("All")), QStringList({ "Alpha", "Beta" }));
     EXPECT_EQ(pick(text("Running")), QStringList({ "Beta" }));
     EXPECT_EQ(pick(icon("list")), QStringList({ "Beta" }));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* The palette finds machines, what to do with one and new machines by the
+   words typed, and runs the row the keys are on. While it is open the
+   window's keys wait. */
+TEST_F(QuickUi, CommandPaletteRunsWhatTheSearchFinds)
+{
+    FakeLibrary library;
+    library.add(machine("a", "Windows 98 SE gaming", tableValues("Pentium III 600", 256 << 20, 2)));
+    library.add(machine("b", "Windows XP", tableValues("Pentium III 800", 512 << 20, 1)));
+    library.addSetup(setup("win98", "Windows 98 with 3D", 1999));
+    library.last = QStringLiteral("b");
+
+    QQmlEngine engine;
+    const auto object = openLibrary(engine, library);
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    window->requestActivate();
+
+    /* Opens the palette and types a search; says what the palette shows */
+    const auto search = [window](const char *words) {
+        QTest::keyClick(window, Qt::Key_K, Qt::ControlModifier);
+        for (const char *key = words; *key; key++)
+            QTest::keyClick(window, *key);
+        settle(window);
+        return popupTexts(window);
+    };
+    /* Presses a key in the palette; says whether it is still open */
+    const auto press = [window](Qt::Key key, Qt::KeyboardModifiers modifiers = {}) {
+        QTest::keyClick(window, key, modifiers);
+        settle(window);
+        return !popupTexts(window).isEmpty();
+    };
+    /* Presses a key that closes the palette; says whether it faded out */
+    const auto pressToClose = [window](Qt::Key key) {
+        QTest::keyClick(window, key);
+        return QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000);
+    };
+
+    const QStringList texts = search("98");
+    for (const char *text : { "Machines", "Windows 98 SE gaming", "Start", "Do something with Windows 98 SE gaming", "Change its hardware",
+                              "Duplicate", "Open its folder", "Remove…", "New machine", "New machine from the setup \"Windows 98 with 3D\"" })
+        EXPECT_TRUE(texts.contains(QString::fromUtf8(text))) << text;
+    EXPECT_FALSE(texts.contains(QStringLiteral("Windows XP")));
+    EXPECT_EQ(overflowing(window->contentItem()), QStringList());
+    EXPECT_TRUE(press(Qt::Key_D, Qt::ControlModifier));
+    EXPECT_TRUE(pressToClose(Qt::Key_Return));
+    EXPECT_EQ(library.asked, QStringList({ "start a" }));
+
+    /* With no machine found, the commands are the picked machine's */
+    search("dup");
+    EXPECT_TRUE(pressToClose(Qt::Key_Return));
+    search("98 gaming");
+    EXPECT_TRUE(press(Qt::Key_Down));
+    EXPECT_TRUE(pressToClose(Qt::Key_Return));
+    search("setup 3d");
+    EXPECT_TRUE(pressToClose(Qt::Key_Return));
+    EXPECT_EQ(library.asked, QStringList({ "start a", "duplicate b", "editHardware a", "customise win98" }));
+
+    EXPECT_TRUE(search("nothing like it").contains(QStringLiteral("Nothing matches \"nothing like it\"")));
+    EXPECT_TRUE(pressToClose(Qt::Key_Escape));
+
+    /* The field in the top bar opens it too */
+    ASSERT_TRUE(clickText(window, QStringLiteral("Search machines, parts and commands")));
+    settle(window);
+    EXPECT_TRUE(popupTexts(window).contains(QStringLiteral("Do something with Windows XP")));
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 

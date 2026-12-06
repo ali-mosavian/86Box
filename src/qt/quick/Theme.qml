@@ -56,6 +56,7 @@ QtObject {
     readonly property int smallLineHeight: 16
     readonly property int tinySize: 11       // section labels, keys and counts
     readonly property int largeSize: 14      // big buttons, machine names
+    readonly property int searchSize: 15     // the command palette's field
     readonly property int titleSize: 16      // page and dialog titles
     readonly property int headingSize: 22    // the selected machine's name
     readonly property int displaySize: 26    // first-run heading

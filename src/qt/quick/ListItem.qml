@@ -11,6 +11,8 @@ T.ItemDelegate {
     property bool reserveIcon: false
     property bool mono: false
     property string detail: ""
+    // The keys that do the same, such as "Ctrl D"
+    property string hint: ""
     property bool detailMono: false
     property bool selected: false
     // Dims the text, for rows that are done or out of reach
@@ -44,6 +46,7 @@ T.ItemDelegate {
         detail: control.detail
         detailMono: control.detailMono
         detailColor: control.detailColor
+        hint: control.hint
         trailingIcon: control.tickSelected && control.selected ? "check" : ""
         reserveTrailing: control.tickSelected
     }

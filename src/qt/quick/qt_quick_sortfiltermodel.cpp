@@ -14,6 +14,8 @@
  */
 #include "qt_quick_sortfiltermodel.hpp"
 
+#include "qt_quick_textsearch.hpp"
+
 SortFilterModel::SortFilterModel(QObject *parent)
     : QSortFilterProxyModel(parent)
 {
@@ -97,6 +99,28 @@ SortFilterModel::setInvertFilter(bool invert)
     emit invertFilterChanged();
 }
 
+void
+SortFilterModel::setSearchText(const QString &text)
+{
+    if (text == search)
+        return;
+
+    search = text;
+    invalidateFilter();
+    emit searchTextChanged();
+}
+
+void
+SortFilterModel::setSearchRoleNames(const QStringList &names)
+{
+    if (names == searchNames)
+        return;
+
+    searchNames = names;
+    apply();
+    emit searchRoleNamesChanged();
+}
+
 int
 SortFilterModel::indexOf(const QString &name, const QVariant &value) const
 {
@@ -124,11 +148,14 @@ SortFilterModel::get(int row, const QString &name) const
 bool
 SortFilterModel::filterAcceptsRow(int sourceRow, const QModelIndex &sourceParent) const
 {
-    if (filterRole() < 0)
-        return true;
+    const QModelIndex row = sourceModel()->index(sourceRow, 0, sourceParent);
+    if ((filterRole() >= 0) && ((sourceModel()->data(row, filterRole()) == wanted) == isInverted))
+        return false;
 
-    const bool matches = sourceModel()->data(sourceModel()->index(sourceRow, 0, sourceParent), filterRole()) == wanted;
-    return matches != isInverted;
+    QStringList texts;
+    for (const int number : searchRoles)
+        texts << TextSearch::textOf(sourceModel()->data(row, number));
+    return TextSearch::matches(texts.join(QLatin1Char('\n')), search);
 }
 
 bool
@@ -162,6 +189,10 @@ SortFilterModel::apply()
 {
     setFilterRole(role(filterName));
     setSortRole(role(sortName));
+    searchRoles.clear();
+    for (const QString &name : searchNames)
+        if (const int number = role(name); number >= 0)
+            searchRoles << number;
     invalidateFilter();
 
     /* Column -1 keeps the source's order */

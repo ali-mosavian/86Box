@@ -10,6 +10,7 @@ RowLayout {
     property url picture
     property size pictureSize: Qt.size(64, 48)
     property string name: ""
+    property int nameSize: Theme.largeSize
     property string spec: ""
     // The color of the parts line; a selected row lifts it to fg2
     property color dim: Theme.fg3
@@ -39,7 +40,7 @@ RowLayout {
             Label {
                 Layout.fillWidth: true
                 text: root.name
-                font.pixelSize: Theme.largeSize
+                font.pixelSize: root.nameSize
                 font.weight: Theme.weightSemiBold
                 lineHeight: 20
                 lineHeightMode: Text.FixedHeight
