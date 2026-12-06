@@ -589,7 +589,8 @@ cdromKind()
     kind.indicator       = IND_CDROM;
     kind.latched         = true;
     kind.iconName        = QStringLiteral("cd");
-    kind.accepts         = patterns({ "iso", "cue", "toc", "ccd", "mds", "mdx", "b5t", "b6t", "nrg", "aaruf", "aaruformat", "aif", "chd" });
+    kind.accepts         = patterns({ "iso", "cue", "toc", "ccd", "mds", "mdx", "b5t", "b6t", "nrg", "aaruf", "aaruformat", "aif", "chd",
+                                      "zip", "7z" });
     kind.menu.insertText = Words::tr("Insert a disc image…");
     kind.menu.iconName   = QStringLiteral("cd");
     kind.menu.features   = DeviceMenus::Folder | DeviceMenus::HostDrive | DeviceMenus::BlankDisc | DeviceMenus::CdAudio | DeviceMenus::History;

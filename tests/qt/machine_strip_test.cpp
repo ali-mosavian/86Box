@@ -44,6 +44,7 @@ extern "C" {
 #include <86box/device.h>
 #include <86box/timer.h>
 #include <86box/cassette.h>
+#include <86box/cdrom.h>
 #include <86box/hdd.h>
 #include <86box/indicator.h>
 #include <86box/network.h>
@@ -62,6 +63,8 @@ struct BareMachine {
         cassette_enable   = 0;
         cassette_fname[0] = '\0';
         sound_muted       = 0;
+        for (cdrom_t &drive : cdrom)
+            drive.bus_type = 0;
     }
 };
 
@@ -258,6 +261,28 @@ TEST_F(MachineStripTest, MakingOverTheDrivesOwnImageIsRefused)
     ASSERT_EQ(made.count(), 1);
     EXPECT_FALSE(made.at(0).at(0).toBool());
     EXPECT_EQ(QFileInfo(path).size(), 8);
+}
+
+/* A CD drive takes discs in zip and 7z archives, dropped or chosen, as the
+   old chooser's filter did */
+TEST_F(MachineStripTest, CdDrivesTakeArchives)
+{
+    cdrom[0].bus_type  = CDROM_BUS_SCSI;
+    other_scsi_present = 1;
+    devices->refresh();
+    other_scsi_present = 0;
+    const int row      = devices->find(QStringLiteral("cd:0"));
+    ASSERT_GE(row, 0);
+
+    for (const char *name : { "game.iso", "game.zip", "game.7z" })
+        EXPECT_TRUE(devices->accepts(row, QUrl::fromLocalFile(QStringLiteral("/discs/") + QLatin1String(name)))) << name;
+    QStringList filters;
+    for (const QVariant &entry : devices->row(row).value(QStringLiteral("menu")).toList()) {
+        if (entry.toMap().value(QStringLiteral("id")).toString() == QStringLiteral("insert"))
+            filters = entry.toMap().value(QStringLiteral("filters")).toStringList();
+    }
+    ASSERT_FALSE(filters.isEmpty());
+    EXPECT_TRUE(filters.join(QLatin1Char(' ')).contains(QStringLiteral("*.zip *.7z"))) << qPrintable(filters.join(QLatin1Char(' ')));
 }
 
 /* Fast forward plays no sound: the sound row greys, as the old icon did,
