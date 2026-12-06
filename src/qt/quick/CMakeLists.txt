@@ -44,7 +44,9 @@ qt_add_qml_module(bbquick
         TextField.qml
         Segmented.qml
         CheckBox.qml
+        RadioMark.qml
         RadioButton.qml
+        Slider.qml
         PopoverFrame.qml
         Popover.qml
         ItemContent.qml
@@ -53,6 +55,7 @@ qt_add_qml_module(bbquick
         MenuItem.qml
         MenuSeparator.qml
         MenuSection.qml
+        MenuControl.qml
         Menu.qml
         PopupFade.qml
         MachineStatus.qml
@@ -84,6 +87,7 @@ qt_add_qml_module(bbquick
         ProgressBar.qml
         RomSetBanner.qml
         SetupCard.qml
+        ChoiceCard.qml
         FirstRun.qml
         LibraryWindow.qml
         Entries.js
@@ -108,6 +112,10 @@ qt_add_qml_module(bbquick
         qt_quick_icon.hpp
         qt_quick_library.cpp
         qt_quick_library.hpp
+        qt_quick_machine.cpp
+        qt_quick_machine.hpp
+        qt_quick_machinelog.cpp
+        qt_quick_machinelog.hpp
         qt_quick_messages.cpp
         qt_quick_messages.hpp
         qt_quick_modelrow.cpp
@@ -191,6 +199,43 @@ qt_target_qml_sources(bbquick
         machine/MessageCard.qml
         machine/MessageDialog.qml
         machine/MessageWindow.qml
+        machine/BarSeparator.qml
+        machine/RunStatus.qml
+        machine/RunButtons.qml
+        machine/DeviceStrip.qml
+        machine/MachineBarContent.qml
+        machine/MachineBar.qml
+        machine/MouseHint.qml
+        machine/PictureSize.qml
+        machine/MachineFootBar.qml
+        machine/Pill.qml
+        machine/PausePill.qml
+        machine/Toast.qml
+        machine/Notices.qml
+        machine/ScreenshotCard.qml
+        machine/ScreenArea.qml
+        machine/PowerMenu.qml
+        machine/SendKeysMenu.qml
+        machine/SizeRow.qml
+        machine/PixelsRow.qml
+        machine/KeepShapeItem.qml
+        machine/ShapeRow.qml
+        machine/SizeMenu.qml
+        machine/ScreensMenu.qml
+        machine/ScreenMenu.qml
+        machine/InputMenu.qml
+        machine/ToolsMenu.qml
+        machine/MoreMenu.qml
+        machine/ScreenViewMenu.qml
+        machine/CloseDialog.qml
+        machine/ConfirmDialog.qml
+        machine/ExactSizeDialog.qml
+        machine/CompositeDialog.qml
+        machine/LogPanel.qml
+        machine/FullScreenBar.qml
+        machine/FullScreenHints.qml
+        machine/ScreenWindow.qml
+        machine/MachineWindow.qml
 )
 
 target_include_directories(bbquick PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

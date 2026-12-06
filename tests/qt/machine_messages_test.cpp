@@ -19,7 +19,9 @@
 #include "qstring_print.hpp"
 #include "qt_quick_messages.hpp"
 
+#include <QClipboard>
 #include <QDeadlineTimer>
+#include <QGuiApplication>
 #include <QThread>
 #include <QTimer>
 
@@ -205,9 +207,10 @@ TEST(MessageWindow, AFatalErrorShowsItsDetails)
     settle(window);
     const QStringList texts = shownTexts(window);
     EXPECT_TRUE(texts.contains("Fatal: unknown opcode")) << texts.join(", ").toStdString();
-    EXPECT_TRUE(texts.contains("Copy details"));
     // No log to show in a window of its own
     EXPECT_FALSE(texts.contains("Open the log"));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Copy")));
+    EXPECT_EQ(QGuiApplication::clipboard()->text(), content.details);
 }
 
 TEST(MessageWindow, AnErrorFoldsItsDetailsAway)

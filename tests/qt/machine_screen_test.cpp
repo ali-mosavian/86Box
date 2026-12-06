@@ -16,6 +16,7 @@
  */
 #include <gtest/gtest.h>
 
+#include "machine_fakes.hpp"
 #include "qstring_print.hpp"
 #include "qt_quick_framesource.hpp"
 #include "qt_quick_guestinput.hpp"
@@ -33,53 +34,6 @@
 #include <vector>
 
 namespace {
-
-/* Frames drawn in one color each, as a monitor's blit would draw them */
-class PaintedFrames : public FrameSource {
-public:
-    const uchar *draw(const QSize &size, QRgb color)
-    {
-        QImage &frame = backFrame(size);
-        frame.fill(color);
-        const uchar *bits = frame.constBits();
-        publish();
-        return bits;
-    }
-
-    QList<QSizeF> shownSizes;
-
-protected:
-    void shownSizeChanged(const QSizeF &size) override { shownSizes << size; }
-};
-
-/* Keeps what a screen passed on */
-class RecordedInput : public GuestInput {
-public:
-    bool key(QKeyEvent *event) override
-    {
-        keys << event->key();
-        return true;
-    }
-    bool takesShortcut(QKeyEvent *) override { return true; }
-    bool pointer(const GuestPointer &event) override
-    {
-        pointers.push_back(event);
-        return true;
-    }
-    void keyboardLost() override { lost++; }
-
-    QList<int>                keys;
-    std::vector<GuestPointer> pointers;
-    int                       lost = 0;
-
-    const GuestPointer *last(GuestPointer::Kind kind) const
-    {
-        for (auto it = pointers.rbegin(); it != pointers.rend(); ++it)
-            if (it->kind == kind)
-                return &*it;
-        return nullptr;
-    }
-};
 
 using ScreenFit::place;
 
@@ -263,6 +217,23 @@ protected:
     RecordedInput input;
     QImage        shot;
 };
+
+TEST(GuestScreen, ShowsAFirstFrameThatComesAfterItWasDrawnEmpty)
+{
+    QQuickWindow  window;
+    PaintedFrames frames;
+    window.resize(200, 100);
+    auto *screen = new GuestScreen(window.contentItem());
+    screen->setSize({ 200, 100 });
+    screen->setSource(&frames);
+    window.show();
+    QCoreApplication::processEvents();
+    window.grabWindow();
+    frames.draw({ 100, 50 }, qRgb(0, 0, 255));
+    QCoreApplication::processEvents();
+    const QImage shot = window.grabWindow();
+    EXPECT_EQ(QColor(shot.pixel(100, 50)), QColor(Qt::blue));
+}
 
 TEST_F(GuestScreenTest, StretchesTheFrameOverItself)
 {

@@ -190,14 +190,17 @@ GuestScreen::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
         }
         return node;
     }
-    if (!node->image) {
+    const bool added = !node->image;
+    if (added) {
         node->image = window()->createImageNode();
         node->image->setOwnsTexture(false);
-        node->appendChildNode(node->image);
     }
     node->image->setTexture(texture);
     node->image->setRect(placed);
     node->image->setFiltering(smooth() && node->pipeline->scaledByScene() ? QSGTexture::Linear : QSGTexture::Nearest);
+    /* Only with its texture: a renderer may draw a node the moment it joins */
+    if (added)
+        node->appendChildNode(node->image);
     return node;
 }
 

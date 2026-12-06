@@ -1,0 +1,319 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Tests of the machine's window on a fake machine, offscreen:
+ *          its bars, frames, pausing, closing, messages, menus, notices,
+ *          narrow widths and other screens.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#include <gtest/gtest.h>
+
+#include "machine_fakes.hpp"
+#include "machine_ui_helpers.hpp"
+#include "qstring_print.hpp"
+
+#include <QGuiApplication>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+
+using namespace machineui;
+
+namespace {
+
+class MachineWindowTest : public ::testing::Test {
+protected:
+    void SetUp() override { open(); }
+
+    void open()
+    {
+        object = create(engine, "MachineWindow {}\n", {
+                                                          { "machine",     QVariant::fromValue<QObject *>(&machine) },
+                                                          { "productName", QStringLiteral("Beigebox")               }
+        });
+        window = qobject_cast<QQuickWindow *>(object.get());
+        ASSERT_NE(window, nullptr);
+        window->show();
+        settle(window);
+    }
+
+    QStringList texts()
+    {
+        settle(window);
+        return shownTexts(window);
+    }
+
+    void TearDown() override { EXPECT_TRUE(complaints().isEmpty()) << complaints().join("\n").toStdString(); }
+
+    Complaints               collecting;
+    FakeMachine              machine;
+    QQmlEngine               engine;
+    std::unique_ptr<QObject> object;
+    QQuickWindow            *window = nullptr;
+};
+
+}
+
+TEST_F(MachineWindowTest, ShowsTheMachineAndItsFrames)
+{
+    static_cast<PaintedFrames *>(machine.screen()->frames())->draw({ 640, 480 }, qRgb(200, 0, 0));
+    const QStringList shown = texts();
+    for (const char *text : { "MS-DOS 6.22", "100%", "Pause", "Ctrl+Alt+Del", "Send keys", "Power", "640 × 480" })
+        EXPECT_TRUE(shown.contains(QString::fromUtf8(text))) << text << ": " << shown.join(", ").toStdString();
+    const QImage picture = window->grabWindow();
+    EXPECT_EQ(picture.pixelColor(picture.width() / 2, picture.height() / 2), QColor(200, 0, 0));
+}
+
+TEST_F(MachineWindowTest, PausedByHandOffersResume)
+{
+    machine.reason = Machine::ByUser;
+    emit              machine.runStateChanged();
+    const QStringList shown = texts();
+    EXPECT_TRUE(shown.contains("Paused"));
+    EXPECT_TRUE(shown.contains("The screen is frozen as it was. No time passes inside."));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Resume")));
+    EXPECT_TRUE(machine.calls.contains("paused:false")) << machine.calls.join(", ").toStdString();
+}
+
+TEST_F(MachineWindowTest, PausedInTheBackgroundSaysWhyAndWhereToChangeIt)
+{
+    QSignalSpy preferences(&machine, &Machine::preferencesRequested);
+    machine.reason = Machine::InBackground;
+    emit machine.runStateChanged();
+    EXPECT_TRUE(texts().contains("while Beigebox is in the background"));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Change")));
+    EXPECT_EQ(preferences.count(), 1);
+}
+
+TEST_F(MachineWindowTest, ClosingAsksWhatHappensToTheMachine)
+{
+    machine.step = Machine::CloseAsks;
+    window->close();
+    EXPECT_TRUE(texts().contains("MS-DOS 6.22 is still running"));
+    EXPECT_TRUE(window->isVisible());
+    EXPECT_TRUE(machine.calls.contains("dialogOpen:true"));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Pause it")));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Always do this for this machine")));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Close window")));
+    settle(window);
+    EXPECT_TRUE(machine.calls.contains(QStringLiteral("close:%1,1").arg(int(Machine::PauseIt)))) << machine.calls.join(", ").toStdString();
+    EXPECT_TRUE(machine.calls.contains("dialogOpen:false"));
+}
+
+TEST_F(MachineWindowTest, ClosingWhileTheMouseIsCapturedSaysHowToFreeIt)
+{
+    machine.step = Machine::CloseRefused;
+    window->close();
+    const QStringList shown = texts();
+    EXPECT_TRUE(shown.contains("Press")) << shown.join(", ").toStdString();
+    EXPECT_TRUE(shown.contains("Ctrl End"));
+    EXPECT_TRUE(shown.contains("to free the mouse, then close the window."));
+    EXPECT_TRUE(window->isVisible());
+}
+
+TEST_F(MachineWindowTest, ClosesWhenTheMachineIsTakenCareOf)
+{
+    emit machine.windowCloseRequested();
+    settle(window);
+    EXPECT_FALSE(window->isVisible());
+}
+
+TEST_F(MachineWindowTest, ShowsTheEmulatorsMessages)
+{
+    MessageContent content;
+    content.kind    = MessageContent::Error;
+    content.title   = QStringLiteral("The disk image can't be opened");
+    content.details = QStringLiteral("cdrom_image: bad header");
+    machine.shown.post(content);
+    const QStringList shown = texts();
+    EXPECT_TRUE(shown.contains("The disk image can't be opened"));
+    EXPECT_TRUE(shown.contains("OK"));
+}
+
+TEST_F(MachineWindowTest, MoreTicksFastForward)
+{
+    ASSERT_TRUE(clickIcon(window, QStringLiteral("more")));
+    const QStringList shown = texts();
+    for (const char *text : { "Change hardware…", "Keep the 4:3 shape", "Fast forward", "Ctrl F12", "Screen", "Tools" })
+        EXPECT_TRUE(shown.contains(QString::fromUtf8(text))) << text << ": " << shown.join(", ").toStdString();
+    EXPECT_FALSE(shown.contains("Its own"));
+    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Fast forward")));
+    EXPECT_TRUE(machine.calls.contains("fastForward:true"));
+}
+
+TEST_F(MachineWindowTest, AMonitorWithAShapeOfItsOwnGetsThreeChoices)
+{
+    machine.screen()->showPicture(false, MachineScreen::Tube, QStringLiteral("5:4"));
+    ASSERT_TRUE(clickIcon(window, QStringLiteral("more")));
+    const QStringList shown = texts();
+    EXPECT_TRUE(shown.contains("Its own"));
+    EXPECT_FALSE(shown.contains("Keep the 4:3 shape"));
+    ASSERT_TRUE(clickText(window, QStringLiteral("As drawn")));
+    EXPECT_EQ(machine.screen()->shape(), MachineScreen::AsDrawn);
+}
+
+TEST_F(MachineWindowTest, TheSizeRowScalesTheScreen)
+{
+    ASSERT_TRUE(clickIcon(window, QStringLiteral("more")));
+    ASSERT_TRUE(clickText(window, QStringLiteral("2×")));
+    EXPECT_EQ(machine.screen()->sizing(), MachineScreen::Scaled);
+    EXPECT_EQ(machine.screen()->scale(), 3);
+    EXPECT_FALSE(machine.screen()->resizable());
+}
+
+TEST_F(MachineWindowTest, RestartAsksFirstUnlessToldNotTo)
+{
+    ASSERT_TRUE(clickText(window, QStringLiteral("Power")));
+    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Restart")));
+    EXPECT_TRUE(texts().contains("Restart MS-DOS 6.22?"));
+    EXPECT_FALSE(machine.calls.contains("restart"));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Don't ask again")));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Restart")));
+    EXPECT_TRUE(machine.calls.contains("restart"));
+    EXPECT_FALSE(machine.confirmRestart());
+}
+
+TEST_F(MachineWindowTest, CarriesOutTheAppsCommands)
+{
+    emit machine.commandTriggered(QStringLiteral("pause"));
+    emit machine.commandTriggered(QStringLiteral("copy_raw_screenshot"));
+    emit machine.commandTriggered(QStringLiteral("send_ctrl_alt_esc"));
+    EXPECT_EQ(machine.calls, QStringList({ "paused:true", "screenshot:1,1,0", "sendKeys:ctrl_alt_esc" }));
+}
+
+TEST_F(MachineWindowTest, ShowsTheEmulatorsNotices)
+{
+    emit              machine.notice(QStringLiteral("Mouse captured. %1 frees it."), QStringLiteral("Ctrl End"), QStringLiteral("mouse"));
+    const QStringList shown = texts();
+    EXPECT_TRUE(shown.contains("Mouse captured.")) << shown.join(", ").toStdString();
+    EXPECT_TRUE(shown.contains("frees it."));
+}
+
+TEST_F(MachineWindowTest, ASavedScreenshotShowsItsCard)
+{
+    QTemporaryDir folder;
+    const QString file = folder.filePath(QStringLiteral("msdos622-0015.png"));
+    QImage        picture(64, 48, QImage::Format_RGB32);
+    picture.fill(Qt::blue);
+    ASSERT_TRUE(picture.save(file));
+    emit              machine.screenshotTaken(file, 0);
+    const QStringList shown = texts();
+    EXPECT_TRUE(shown.contains("Screenshot saved"));
+    EXPECT_TRUE(shown.contains("msdos622-0015.png"));
+    EXPECT_NE(findItem(window->contentItem(), itemWith("QQuickItem", "name", QStringLiteral("check"))), nullptr);
+    ASSERT_TRUE(clickText(window, QStringLiteral("Copy")));
+    EXPECT_TRUE(machine.calls.contains("copyPicture:" + file));
+}
+
+TEST_F(MachineWindowTest, ANarrowWindowKeepsEveryButton)
+{
+    window->setWidth(1200);
+    EXPECT_TRUE(texts().contains("Send keys"));
+    window->setWidth(560);
+    QStringList shown = texts();
+    EXPECT_FALSE(shown.contains("Send keys"));
+    window->setWidth(qMax(window->minimumWidth(), 300));
+    shown = texts();
+    EXPECT_FALSE(shown.contains("Power"));
+    EXPECT_FALSE(shown.contains("Pause"));
+    EXPECT_TRUE(shown.contains("Ctrl+Alt+Del"));
+    for (const char *icon : { "grid", "pause", "keyboard", "camera", "expand", "power", "more" })
+        EXPECT_NE(findItem(window->contentItem(), itemWith("QQuickItem", "name", QString::fromLatin1(icon))), nullptr) << icon;
+    // What the buttons need, with the name at its shortest
+    EXPECT_GT(window->minimumWidth(), 300);
+    EXPECT_LT(window->minimumWidth(), 520);
+}
+
+TEST_F(MachineWindowTest, TheLogShowsEverythingOrTheProblems)
+{
+    machine.lines.add(QStringLiteral("Machine started\n"));
+    machine.lines.markProblem(QStringLiteral("IRQ 5 is also used by LPT2"), MachineLog::Warning);
+    ASSERT_TRUE(clickIcon(window, QStringLiteral("more")));
+    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Tools")));
+    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Log")));
+    QStringList shown = texts();
+    EXPECT_TRUE(shown.contains("Machine started")) << shown.join(", ").toStdString();
+    EXPECT_TRUE(shown.contains("IRQ 5 is also used by LPT2"));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Problems")));
+    shown = texts();
+    EXPECT_FALSE(shown.contains("Machine started"));
+    EXPECT_TRUE(shown.contains("IRQ 5 is also used by LPT2"));
+}
+
+TEST_F(MachineWindowTest, InFullScreenTheBarComesWithItsKeys)
+{
+    machine.shortcuts.insert(QStringLiteral("toggle_osd"), QStringLiteral("Ctrl Alt M"));
+    machine.setFullScreen(true);
+    QStringList shown = texts();
+    EXPECT_FALSE(shown.contains("Send keys")) << shown.join(", ").toStdString();
+    emit machine.commandTriggered(QStringLiteral("toggle_osd"));
+    shown = texts();
+    EXPECT_TRUE(shown.contains("Leave full screen")) << shown.join(", ").toStdString();
+    EXPECT_TRUE(shown.contains("gives the keyboard back to the machine"));
+    EXPECT_FALSE(shown.contains("Log"));
+    QTest::keyClick(window, Qt::Key_Escape);
+    EXPECT_FALSE(texts().contains("Leave full screen"));
+    emit machine.commandTriggered(QStringLiteral("toggle_osd"));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Leave full screen")));
+    EXPECT_FALSE(machine.fullScreen());
+}
+
+TEST_F(MachineWindowTest, AnExactSizeIsTypedIn)
+{
+    ASSERT_TRUE(clickIcon(window, QStringLiteral("more")));
+    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Screen")));
+    ASSERT_TRUE(QTest::qWaitFor([this] { return shownTexts(window).contains("Other sizes"); }, 1000)) << texts().join(", ").toStdString();
+    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Other sizes")));
+    ASSERT_TRUE(QTest::qWaitFor([this] { return shownTexts(window).contains("An exact size…"); }, 1000)) << texts().join(", ").toStdString();
+    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("An exact size…")));
+    EXPECT_TRUE(texts().contains("The picture is drawn at exactly this size."));
+    QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+    for (const char digit : { '8', '0', '0' })
+        QTest::keyClick(window, digit);
+    QTest::keyClick(window, Qt::Key_Tab);
+    QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+    for (const char digit : { '6', '0', '0' })
+        QTest::keyClick(window, digit);
+    ASSERT_TRUE(clickText(window, QStringLiteral("Lock the window to this size")));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Use this size")));
+    EXPECT_EQ(machine.screen()->sizing(), MachineScreen::Exact);
+    EXPECT_EQ(machine.screen()->exactSize(), QSize(800, 600));
+    EXPECT_FALSE(machine.screen()->resizable());
+}
+
+TEST(MachineWindowScreens, AnotherScreenOpensInItsOwnWindow)
+{
+    Complaints  collecting;
+    FakeMachine machine(2);
+    QQmlEngine  engine;
+    auto        object = create(engine, "MachineWindow {}\n", {
+                                                           { "machine",     QVariant::fromValue<QObject *>(&machine) },
+                                                           { "productName", QStringLiteral("Beigebox")               }
+    });
+    auto       *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    window->show();
+    settle(window);
+    EXPECT_TRUE(shownTexts(window).contains("2 screens"));
+    machine.screen(1)->setShown(true);
+    settle(window);
+    QQuickWindow *other = nullptr;
+    for (QWindow *each : QGuiApplication::topLevelWindows())
+        if (each->isVisible() && each->title() == QStringLiteral("MS-DOS 6.22 · Screen 2"))
+            other = qobject_cast<QQuickWindow *>(each);
+    ASSERT_NE(other, nullptr);
+    settle(other);
+    EXPECT_TRUE(shownTexts(other).contains("Drives, sound and power are in the main window."));
+    // Its close button only hides it
+    other->close();
+    settle(window);
+    EXPECT_FALSE(machine.screen(1)->shown());
+    EXPECT_TRUE(complaints().isEmpty()) << complaints().join("\n").toStdString();
+}

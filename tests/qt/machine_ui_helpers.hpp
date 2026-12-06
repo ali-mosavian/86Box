@@ -45,7 +45,8 @@ complaints()
 inline void
 collect(QtMsgType type, const QMessageLogContext &, const QString &message)
 {
-    if (type != QtDebugMsg && type != QtInfoMsg)
+    // The offscreen platform can't keep a window's size limits, and says so
+    if (type != QtDebugMsg && type != QtInfoMsg && !message.contains(QLatin1String("propagateSizeHints")))
         complaints() << message;
 }
 
@@ -76,12 +77,27 @@ create(QQmlEngine &engine, const QByteArray &qml, const QVariantMap &properties 
     return object;
 }
 
-/* Lets a window lay itself out and draw */
+/* Whether the popups over a window are done fading in or out */
+inline bool
+popupsSettled(QQuickWindow *window)
+{
+    for (QQuickItem *item : window->contentItem()->childItems()) {
+        if (!item->inherits("QQuickOverlay"))
+            continue;
+        for (QQuickItem *popup : item->childItems())
+            if (popup->inherits("QQuickPopupItem") && popup->isVisible() && popup->opacity() < 1)
+                return false;
+    }
+    return true;
+}
+
+/* Lets a window lay itself out and draw, and its popups fade in or out */
 inline void
 settle(QQuickWindow *window)
 {
     QCoreApplication::processEvents();
     window->grabWindow();
+    QTest::qWaitFor([window] { return popupsSettled(window); }, 2000);
     QCoreApplication::processEvents();
 }
 

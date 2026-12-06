@@ -23,6 +23,11 @@ FocusScope {
     readonly property bool fatal: kind === Message.Fatal
     readonly property string details: message ? message.details : ""
 
+    function copyDetails() {
+        if (messages)
+            messages.copy(details)
+    }
+
     function answer(choice) {
         if (message && choice >= 0)
             message.choose(choice)
@@ -161,6 +166,7 @@ FocusScope {
             DetailsText {
                 width: parent.width
                 text: root.details
+                onCopyRequested: root.copyDetails()
             }
         }
 
@@ -168,6 +174,7 @@ FocusScope {
             Layout.fillWidth: true
             visible: root.details !== "" && root.fatal
             text: root.details
+            onCopyRequested: root.copyDetails()
         }
 
         RowLayout {
@@ -177,13 +184,6 @@ FocusScope {
 
             Row {
                 spacing: 8
-
-                Button {
-                    visible: root.details !== ""
-                    kind: "quiet"
-                    text: qsTr("Copy details")
-                    onClicked: if (root.messages) root.messages.copy(root.details)
-                }
 
                 Button {
                     visible: root.fatal && root.canShowLog
