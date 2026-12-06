@@ -13,6 +13,9 @@ Item {
     // Whether to use the system's chooser; false asks for a typed path
     property bool systemChoosers: Qt.platform.os === "windows" || Qt.platform.os === "osx"
                                   || loads("import QtQml\nimport Qt.labs.folderlistmodel\nQtObject {}")
+    // Whether a chooser is up; the window gives the keys back once it goes
+    readonly property bool asking: typed.visible || systemAsking
+    property bool systemAsking: false
 
     // request: { mode: "open", "files" (several), "save" or "folder", title,
     // filters, name, folder (the path to start in) }; done gets the chosen
@@ -25,11 +28,16 @@ Item {
         }
 
         dialog.accepted.connect(() => {
+            systemAsking = false
             done(request.mode === "folder" ? dialog.selectedFolder
                  : request.mode === "files" ? dialog.selectedFiles : dialog.selectedFile)
             dialog.destroy()
         })
-        dialog.rejected.connect(() => dialog.destroy())
+        dialog.rejected.connect(() => {
+            systemAsking = false
+            dialog.destroy()
+        })
+        systemAsking = true
         dialog.open()
     }
 

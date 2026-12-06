@@ -40,11 +40,16 @@ disk(const char *file, const char *state)
     };
 }
 
-/* A floppy drive with the first of two disks, a CD drive, the sound and
-   the picture's size */
+/* A floppy drive with the first of two disks, a CD drive that asks for
+   its images, the sound and the picture's size */
 QVariantList
 machineRows()
 {
+    const QVariantMap insert {
+        { QStringLiteral("id"),   QStringLiteral("insert")                 },
+        { QStringLiteral("text"), QStringLiteral("Insert a disc image…") },
+        { QStringLiteral("ask"),  QStringLiteral("open")                   }
+    };
     const QVariantList eject {
         QVariantMap { { QStringLiteral("id"), QStringLiteral("eject") }, { QStringLiteral("text"), QStringLiteral("Eject") } }
     };
@@ -68,7 +73,7 @@ machineRows()
                      { QStringLiteral("image"), QStringLiteral("WIN98SE") },
                      { QStringLiteral("light"), Devices::Idle },
                      { QStringLiteral("accepts"), QStringList { QStringLiteral("*.iso") } },
-                     { QStringLiteral("menu"), eject } },
+                     { QStringLiteral("menu"), QVariantList { insert, eject.first() } } },
         QVariantMap { { QStringLiteral("id"), QStringLiteral("sound") },
                      { QStringLiteral("kind"), QStringLiteral("sound") },
                      { QStringLiteral("place"), Devices::Audio },
@@ -259,6 +264,27 @@ TEST_F(MachineWindowStrip, MoreReachesEveryDeviceWhileTheStripIsHidden)
     QQuickItem *eject = findItem(window->contentItem(), itemWith("QQuickMenuItem", "text", QStringLiteral("Eject")));
     ASSERT_NE(eject, nullptr) << texts().join(", ").toStdString();
     EXPECT_GT(eject->mapToScene({}).y(), 0);
+}
+
+/* A drive's chooser keeps the keys while it is up, and they go back to the
+   guest once it goes, as with the old window's file dialog */
+TEST_F(MachineWindowStrip, TheKeysGoBackToTheGuestAfterTheChooser)
+{
+    QQuickItem *picker = findItem(window->contentItem(), [](const QQuickItem *item) { return item->property("systemChoosers").isValid(); });
+    ASSERT_NE(picker, nullptr);
+    picker->setProperty("systemChoosers", false);
+
+    ASSERT_TRUE(clickText(window, QStringLiteral("D: WIN98SE")));
+    ASSERT_TRUE(texts().contains(QStringLiteral("Insert a disc image…")));
+    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Insert a disc image…")));
+    ASSERT_TRUE(texts().contains(QStringLiteral("Type the file's path."))) << texts().join(", ").toStdString();
+    QTest::keyClick(window, Qt::Key_X);
+    EXPECT_FALSE(machine.recorded.keys.contains(Qt::Key_X));
+
+    ASSERT_TRUE(clickText(window, QStringLiteral("Cancel")));
+    EXPECT_TRUE(gone(QStringLiteral("Type the file's path.")));
+    QTest::keyClick(window, Qt::Key_Y);
+    EXPECT_TRUE(machine.recorded.keys.contains(Qt::Key_Y));
 }
 
 TEST_F(MachineWindowStrip, ANoticeFromTheDevicesLeavesTheKeysWithTheGuest)

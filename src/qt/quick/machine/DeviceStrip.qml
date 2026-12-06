@@ -51,9 +51,10 @@ Rectangle {
     readonly property alias midiDisplay: midiDisplay
     readonly property alias moreItem: moreButton
     readonly property alias networkItem: networkSummary
-    // One of its menus, panels or dialogs, which have the keys, is open
+    // One of its menus, panels, dialogs or choosers, which have the keys,
+    // is open
     readonly property bool popupOpen: menu.opened || list.opened || sound.opened || imageDialog.opened || diskSet.opened
-                                      || confirm.opened
+                                      || confirm.opened || (!!filePicker && filePicker.asking === true)
 
     // The user wants to change a part in Hardware, named by a row's id
     signal hardwareWanted(string part)
