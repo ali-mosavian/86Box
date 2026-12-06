@@ -72,3 +72,13 @@ add_executable(hardware_ui_tests hardware_ui_test.cpp)
 target_link_libraries(hardware_ui_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test GTest::gtest)
 add_test(NAME HardwareUi.Base COMMAND hardware_ui_tests)
 set_tests_properties(HardwareUi.Base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+
+# Making disk images for the Hardware page, with the real image code
+add_executable(hardware_imagemaker_tests hardware_imagemaker_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_hardware_imagemaker.cpp
+    ${CMAKE_SOURCE_DIR}/src/disk/hdd_image.c)
+target_compile_definitions(hardware_imagemaker_tests PRIVATE IS_TEST)
+target_include_directories(hardware_imagemaker_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include
+    ${CMAKE_BINARY_DIR}/src/include)
+set_target_properties(hardware_imagemaker_tests PROPERTIES AUTOMOC ON)
+target_link_libraries(hardware_imagemaker_tests PRIVATE Qt6::Core Qt6::Test minivhd GTest::gtest)
+add_test(NAME HardwareImageMaker.Base COMMAND hardware_imagemaker_tests)
