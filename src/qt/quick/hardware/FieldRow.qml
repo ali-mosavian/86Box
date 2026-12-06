@@ -27,8 +27,10 @@ Item {
     signal acted(string key, string action)
     signal toggled()
 
-    implicitHeight: content.item ? content.item.implicitHeight : 0
-    implicitWidth: content.item ? content.item.implicitWidth : 0
+    // Through the Loader: a Text works out its size only when first asked,
+    // which inside a binding reads as a binding loop
+    implicitHeight: content.implicitHeight
+    implicitWidth: content.implicitWidth
 
     Loader {
         id: content
@@ -346,7 +348,7 @@ Item {
 
     // The field drawn after the control, such as the years beside a date
     component Inline: FieldControl {
-        visible: root.field.inline !== undefined
+        visible: root.field.inline !== undefined && (root.field.inline.kind || "") !== ""
         field: root.field.inline || ({})
         choicesOf: root.choicesOf
         onEdited: value => root.edited(root.field.inline.key, value)

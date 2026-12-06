@@ -143,7 +143,9 @@ public:
     FakeHardware()
     {
         show({
-            field("board", "choice", "Board", { { "section", "system" }, { "value", "a" }, { "text", "Board A" }, { "choices", choiceList({ "Board A", "Board B" }) } }
+            field("board", "choice", "Board", { { "section", "system" }, { "help", "Intel 440BX, Slot 1. One AGP, five PCI and two ISA slots, with a long line of help that has to wrap onto a second line in the row." }, { "value", "a" }, { "text", "Board A" }, { "choices", choiceList({ "Board A", "Board B" }) } }
+               ),
+            field("date", "choice", "Clock: date", { { "section", "system" }, { "value", "today" }, { "text", "Today" }, { "choices", choiceList({ "Today", "Years from today", "A fixed year" }) }, { "inline", QVariantMap { { "key", "year" }, { "kind", QString() } } } }
                ),
             field("cache", "check", "External cache", { { "section", "system" }, { "value", false } }
                ),
@@ -154,6 +156,14 @@ public:
             field("card", "choice", "Sound card", { { "section", "sound" }, { "value", "sb16" }, { "text", "Sound Blaster 16" }, { "help", "ISA." }, { "lazy", true }, { "options", true }, { "removable", true }, { "links", QVariantList { QVariantMap { { "key", "export" }, { "text", "Export…" } } } } }
                ),
             field("addcard", "button", "", { { "section", "sound" }, { "text", "Add a sound card" }, { "help", "Up to four." } }
+               ),
+            field("accuracy", "heading", "Accuracy", { { "section", "sound" } }
+               ),
+            field("slow", "note", "These can make the machine much slower.", { { "section", "sound" }, { "warn", true } }
+               ),
+            field("com1", "port", "COM1", { { "section", "sound" }, { "value", "none" }, { "choices", choiceList({ "None", "Serial mouse" }) }, { "check", QVariantMap { { "key", "com1.on" }, { "kind", "check" }, { "value", true } } } }
+               ),
+            field("hdd.0", "drive", "C: Hard disk", { { "section", "sound" }, { "help", "win98.vhd · 8 GB · IDE 0:0" }, { "mono", true }, { "actions", QVariantList { QVariantMap { { "key", "change" }, { "text", "Change…" } } } }, { "menu", QVariantList { QVariantMap { { "key", "remove" }, { "text", "Remove" } } } } }
                ),
         });
     }
@@ -391,6 +401,23 @@ TEST_F(HardwareUi, AnAddedPartHasItsLinksUnderItsNameAndItsOptionsLeftOfItsList)
     ASSERT_NE(pick, nullptr);
     EXPECT_LT(sliders->mapToScene(QPointF()).x(), pick->mapToScene(QPointF()).x());
     EXPECT_GE(pick->width(), 220);
+}
+
+TEST_F(HardwareUi, AnInlineFieldWithoutAKindTakesNoRoom)
+{
+    QQuickWindow *quick = open();
+    ASSERT_NE(quick, nullptr);
+
+    const auto pickOf = [&](const char *text) {
+        return findItem(quick->contentItem(), [text](const QQuickItem *i) {
+            return (i->objectName() == QLatin1String("pick")) && (i->property("text").toString() == QLatin1String(text));
+        });
+    };
+    QQuickItem *card = pickOf("Sound Blaster 16");
+    QQuickItem *date = pickOf("Today");
+    ASSERT_NE(card, nullptr);
+    ASSERT_NE(date, nullptr);
+    EXPECT_EQ(date->mapToScene(QPointF(date->width(), 0)).x(), card->mapToScene(QPointF(card->width(), 0)).x());
 }
 
 TEST_F(HardwareUi, WhileRunningItListsWhatWaits)
