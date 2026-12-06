@@ -28,6 +28,7 @@
 #include "qt_machine_strip.hpp"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -46,6 +47,7 @@ extern "C" {
 #include <86box/timer.h>
 #include <86box/cassette.h>
 #include <86box/cdrom.h>
+#include <86box/fdd.h>
 #include <86box/hdd.h>
 #include <86box/indicator.h>
 #include <86box/network.h>
@@ -346,6 +348,33 @@ TEST_F(MachineStripTest, NewRemovableDiskOffersEveryTypeTheDrivesFirst)
     EXPECT_TRUE(takes(values.first()));
     EXPECT_FALSE(takes(values.last()));
     EXPECT_EQ(size.value(QStringLiteral("value")).toInt(), rdisk_drive_types[type].default_media);
+}
+
+/* Used-lately images named relative to the machine's folder are found
+   there, write-protected or not, as the old history found them; those gone
+   are left out */
+TEST_F(MachineStripTest, UsedLatelyImagesResolveInTheMachinesFolder)
+{
+    QTemporaryDir dir;
+    ASSERT_TRUE(QDir(dir.path()).mkdir(QStringLiteral("disks")));
+    for (const char *name : { "disks/a.img", "disks/b.img" }) {
+        QFile disk(dir.filePath(QLatin1String(name)));
+        ASSERT_TRUE(disk.open(QIODevice::WriteOnly));
+    }
+    std::snprintf(usr_path, sizeof(usr_path), "%s/", qPrintable(dir.path()));
+    char kept[3][MAX_IMAGE_PATH_LEN] = { "disks/a.img", "wp://disks/b.img", "disks/gone.img" };
+    for (int i = 0; i < 3; i++)
+        drives[0].image_history[i] = kept[i];
+
+    const QStringList images = driveKind(QStringLiteral("floppy"))->history(0).images();
+    for (char *&slot : drives[0].image_history)
+        slot = nullptr;
+    usr_path[0] = '\0';
+
+    ASSERT_EQ(images.size(), 2) << qPrintable(images.join(QStringLiteral(", ")));
+    EXPECT_EQ(QFileInfo(images.at(0)).canonicalFilePath(), QFileInfo(dir.filePath(QStringLiteral("disks/a.img"))).canonicalFilePath());
+    EXPECT_TRUE(images.at(1).startsWith(QStringLiteral("wp://")));
+    EXPECT_EQ(QFileInfo(images.at(1).mid(5)).canonicalFilePath(), QFileInfo(dir.filePath(QStringLiteral("disks/b.img"))).canonicalFilePath());
 }
 
 /* Fast forward plays no sound: the sound row greys, as the old icon did,
