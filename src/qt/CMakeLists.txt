@@ -865,9 +865,17 @@ if(QUICK_UI)
         qt_machine_mouse.cpp qt_machine_mouse.hpp qt_machine_keyboard.cpp qt_machine_keyboard.hpp
         qt_machine_composite.cpp qt_machine_composite.hpp qt_machine_closing.cpp qt_machine_closing.hpp
         qt_machine_files.cpp qt_machine_files.hpp qt_machine_tools.cpp qt_machine_tools.hpp
-        qt_machine_restart.cpp qt_machine_restart.hpp qt_machine_appsettings.cpp qt_machine_appsettings.hpp)
-    if (UNIX AND NOT APPLE AND NOT HAIKU)
-        target_sources(ui PRIVATE qt_machine_xinput2.cpp)
+        qt_machine_restart.cpp qt_machine_restart.hpp qt_machine_appsettings.cpp qt_machine_appsettings.hpp
+        qt_machine_hostinput.hpp)
+    # Each platform's own side of the machine's keys and mouse
+    if (WIN32)
+        target_sources(ui PRIVATE qt_machine_wininput.cpp)
+    elseif (APPLE)
+        target_sources(ui PRIVATE qt_machine_macinput.cpp)
+    elseif (HAIKU)
+        target_sources(ui PRIVATE qt_machine_haikuinput.cpp)
+    else()
+        target_sources(ui PRIVATE qt_machine_unixinput.cpp qt_machine_xinput2.cpp)
     endif()
     # The ready-made setups: a configuration and a picture each
     qt_add_resources(ui "setups" PREFIX "/setups" BASE setups FILES

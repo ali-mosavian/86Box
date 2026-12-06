@@ -23,6 +23,7 @@
 
 #include <memory>
 
+#include "qt_machine_hostinput.hpp"
 #include "qt_machine_keys.hpp"
 #include "qt_machine_pointer.hpp"
 #include "qt_machine_shortcuts.hpp"
@@ -54,6 +55,8 @@ public:
     /* The machine's windows, whose key presses may be the app's commands;
        the first is where the mouse is captured by default */
     void watch(QWindow *window);
+    /* Keys such as Alt+Tab go to the machine's window, or to this computer */
+    void takeSystemKeys(QWindow *window, bool take);
 
     bool captured() const;
     /* Captures or frees the mouse, as plat_mouse_capture() asks */
@@ -80,6 +83,8 @@ protected:
 private:
     /* Whether the keys go to the guest now */
     bool keysToGuest() const;
+    /* And one of its screens has the keyboard, in the window in front */
+    bool guestHasKeyboard() const;
     void buttons(const GuestPointer &event, bool down);
     void place(const GuestPointer &event);
     int  screenOf(const GuestPointer &event) const;
@@ -87,6 +92,7 @@ private:
     EmulatorKeyPort              keyboard;
     MachineShortcuts             commandKeys;
     std::unique_ptr<PointerGrab> grab;
+    std::unique_ptr<HostInput>   host;
     QList<QPointer<QWindow>>     windows;
     QPointer<QWindow>            held;
     QPointer<QQuickItem>         lastScreen;

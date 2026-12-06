@@ -20,6 +20,9 @@
 #include <QThread>
 #include <QTimer>
 
+#include <algorithm>
+#include <iterator>
+
 #include "qt_machine_appsettings.hpp"
 #include "qt_machine_restart.hpp"
 #include "qt_quick.hpp"
@@ -34,10 +37,6 @@
 #            include "xkbcommon_wl_keyboard.hpp"
 #        endif
 #    endif
-#endif
-
-#ifdef WAYLAND
-#    include "wl_mouse.hpp"
 #endif
 
 extern "C" {
@@ -113,13 +112,10 @@ MachineWindowHost::~MachineWindowHost()
 bool
 MachineWindowHost::supported()
 {
-#if defined __unix__ && !defined __HAIKU__ && !defined __APPLE__
-    /* Windows, macOS and Haiku take keys and the mouse their own ways, which
-       only the widget window has so far */
-    return platformIs("xcb") || platformIs("wayland") || platformIs("eglfs");
-#else
-    return false;
-#endif
+    /* The desktops whose keys and mouse the machine's input takes: each
+       platform's own way, in its qt_machine_*input.cpp */
+    static const char *const platforms[] = { "xcb", "wayland", "eglfs", "windows", "cocoa", "haiku" };
+    return std::any_of(std::begin(platforms), std::end(platforms), platformIs);
 }
 
 void
@@ -192,6 +188,8 @@ MachineWindowHost::open()
     connect(scene.machine->closeFlow(), &EmulatorCloseFlow::shuttingDown, this, &MachineWindowHost::keepPlace);
     connect(window, &QWindow::visibleChanged, this, &MachineWindowHost::showMessagesAlone);
     connect(scene.machine.get(), &Machine::fullScreenChanged, this, &MachineWindowHost::applySystemKeys);
+    /* A keyboard grab holds only while the window is the active one */
+    connect(window, &QWindow::activeChanged, this, &MachineWindowHost::applySystemKeys);
 
     placeWindow();
     applySystemKeys();
@@ -308,17 +306,8 @@ MachineWindowHost::applyRenderer()
 void
 MachineWindowHost::applySystemKeys()
 {
-    const bool guestTakes = AppSettings::guestTakesSystemKeys(system_keys, video_fullscreen);
-#ifdef WAYLAND
-    /* The compositor's own shortcuts */
-    if (window && platformIs("wayland")) {
-        if (guestTakes)
-            wl_keyboard_grab(window);
-        else
-            wl_keyboard_ungrab();
-    }
-#endif
-    Q_UNUSED(guestTakes)
+    if (window && scene.machine)
+        scene.machine->emulatorInput()->takeSystemKeys(window, AppSettings::guestTakesSystemKeys(system_keys, video_fullscreen));
 }
 
 void

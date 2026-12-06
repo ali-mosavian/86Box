@@ -22,13 +22,7 @@
 
 #include "qt_machine_appsettings.hpp"
 #include "qt_machine_frames.hpp"
-
-#if defined __unix__ && !defined __HAIKU__
-#    include "evdev_keyboard.hpp"
-#    ifdef XKBCOMMON
-#        include "xkbcommon_keyboard.hpp"
-#    endif
-#endif
+#include "qt_quick_guestscreen.hpp"
 
 extern "C" {
 #include <86box/86box.h>
@@ -44,27 +38,6 @@ namespace {
 
 constexpr uint16_t leftAlt  = 0x38;
 constexpr uint16_t rightAlt = 0x138;
-
-/* The key's scan code in the AT set the emulator takes, from the host's
-   own code for it */
-uint32_t
-hostScanCode(const QKeyEvent *event)
-{
-#if defined Q_OS_WINDOWS
-    return event->nativeScanCode() & 0xffff;
-#elif defined __unix__ && !defined __HAIKU__
-#    ifdef XKBCOMMON
-    if (xkbcommon_keymap)
-        return xkbcommon_translate(event->nativeScanCode());
-#    endif
-    return evdev_translate(event->nativeScanCode() - 8);
-#else
-    /* macOS and Haiku keep the widget window until their keys come here */
-    Q_UNUSED(event);
-    return 0;
-#endif
-}
-
 }
 
 void
@@ -98,6 +71,7 @@ EmulatorKeyPort::rules()
 EmulatorInput::EmulatorInput(QObject *parent)
     : GuestInput(parent)
     , grab(PointerGrab::make())
+    , host(HostInput::make([this] { return guestHasKeyboard(); }))
 {
     reloadShortcuts();
 }
@@ -116,8 +90,26 @@ EmulatorInput::reloadShortcuts()
 void
 EmulatorInput::watch(QWindow *window)
 {
+    if (windows.contains(window))
+        return;
     windows.append(window);
     window->installEventFilter(this);
+    host->watch(window);
+}
+
+void
+EmulatorInput::takeSystemKeys(QWindow *window, bool take)
+{
+    host->takeSystemKeys(window, take);
+}
+
+bool
+EmulatorInput::guestHasKeyboard() const
+{
+    /* One of the machine's screens has the keyboard, in the window in front */
+    const QWindow *focused = QGuiApplication::focusWindow();
+    return keysToGuest() && focused && focused->isActive() && windows.contains(const_cast<QWindow *>(focused))
+        && qobject_cast<GuestScreen *>(QGuiApplication::focusObject());
 }
 
 bool
@@ -144,8 +136,19 @@ EmulatorInput::key(QKeyEvent *event)
         return true;
     if (!keysToGuest())
         return false;
+    /* The platform's own source sent the guest this key already */
+    if (host->sendsKeys())
+        return true;
 
-    sendKey(keyboard, down, hostScanCode(event), EmulatorKeyPort::rules());
+    const HostInput::Key key = host->key(event);
+    if (!key.code)
+        return true;
+    const KeyRules rules = EmulatorKeyPort::rules();
+    if (key.tap) {
+        sendKey(keyboard, true, key.code, rules);
+        sendKey(keyboard, false, key.code, rules);
+    } else
+        sendKey(keyboard, down, key.code, rules);
     return true;
 }
 
@@ -347,16 +350,17 @@ EmulatorInput::pointer(const GuestPointer &event)
             }
 
         case GuestPointer::Wheel:
-            if (!mouse_capture && (mouse_input_mode < 1))
-                return false;
-            if (event.inverted) {
-                mouse_set_z(-short(event.angleDelta.y()));
-                mouse_set_w(-short(event.angleDelta.x()));
-            } else {
-                mouse_set_z(short(event.angleDelta.y()));
-                mouse_set_w(short(event.angleDelta.x()));
+            {
+                if (!mouse_capture && (mouse_input_mode < 1))
+                    return false;
+                /* What holds the mouse reads its wheel too */
+                if (mouse_capture && grab->takesButtons())
+                    return true;
+                const QPoint turn = host->wheel(event.inverted ? -event.angleDelta : event.angleDelta);
+                mouse_set_z(short(turn.y()));
+                mouse_set_w(short(turn.x()));
+                return true;
             }
-            return true;
     }
     return false;
 }
