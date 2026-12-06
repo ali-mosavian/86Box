@@ -31,6 +31,7 @@ int         cpu_pci_speed = 33333333;
 cpu_state_t cpu_state;
 uint64_t    timer_freq;
 uint64_t    tsc;
+uint64_t    TIMER_USEC = 1ULL << 32;
 int         monitor_index_global;
 monitor_t   monitors[MONITORS_NUM];
 uint32_t   *video_15to32;

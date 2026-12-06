@@ -360,6 +360,21 @@ uint16_t ati_vga_port(const struct svga_t *svga, uint16_t addr);
 uint8_t ati_vga_crtc_read(const struct svga_t *svga, uint8_t last);
 void    ati_vga_crtc_write(struct svga_t *svga, uint8_t val, uint8_t last);
 
+/* vid_ati_clock.c: clock generator parts the Rage 128 and the Radeon
+   share. The test counter is PLL_TEST_CNTL's TEST_COUNT [31:24], a
+   free-running 8-bit count of the clock the test mux selects. */
+typedef struct ati_pll_count_t {
+    uint64_t zero_tsc; /* tsc at the restart */
+    double   acc;      /* ticks credited for the reads since */
+    uint8_t  base;     /* the count written at the restart */
+} ati_pll_count_t;
+
+/* A write of the count byte: the count restarts from val. */
+void ati_pll_count_restart(ati_pll_count_t *c, uint8_t val);
+/* One read of the count, counting a clock of hz; masked (PLL_MASK_READ_B)
+   or with no clock it holds. */
+uint8_t ati_pll_count_read(ati_pll_count_t *c, double hz, int masked);
+
 /* vid_ati_vram.c: the pages of len bytes at addr of video memory changed
    for the display. */
 void ati_mark_changed(struct svga_t *svga, uint32_t vram_mask, uint32_t addr, uint32_t len);

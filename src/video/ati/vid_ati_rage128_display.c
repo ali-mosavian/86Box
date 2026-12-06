@@ -422,53 +422,6 @@ rage128_test_clock_hz(const rage128_t *dev)
     }
 }
 
-/* PLL_TEST_CNTL.TEST_COUNT [31:24]. The guide names the field and gives
-   no description (RRG: PLL_TEST_CNTL, p. 3-105 / PDF 123). The video
-   BIOS delay routine uses it as a free-running 8-bit count of the test
-   mux clock: it selects Xtalin on the mux, clears PLL_MASK_READ_B [9],
-   writes 0 to the count byte and polls the byte until it reaches a
-   tick threshold (RE: Rage128progl_zerostate.VBI @c000:6155). The model
-   follows that use: writing the count byte restarts the count, the
-   count advances at the selected clock's rate, and the live value reads
-   back only while PLL_MASK_READ_B is 0. */
-/* Count time credited for each CLOCK_CNTL_DATA access, standing for the
-   bus time of one register transaction (a modeled value). It is kept
-   in seconds so the credit follows the selected test clock: 16 ticks at
-   the AGP board's 27 MHz reference, about 17.5 at the PCI board's
-   29.5 MHz. See rage128_pll_test_count. */
-#define RAGE128_PLL_TEST_ACCESS_S (16.0 / 27000000.0)
-
-static uint8_t
-rage128_pll_test_count(const rage128_t *dev)
-{
-    double   hz;
-    double   elapsed_us;
-    uint64_t ticks;
-
-    if (dev->pll_regs[RAGE128_PLL_TEST_CNTL] & (1 << 9)) /* PLL_MASK_READ_B */
-        return dev->pll_test_count_base;
-
-    hz = rage128_test_clock_hz(dev);
-    if (hz <= 0.0)
-        return dev->pll_test_count_base;
-
-    /* The count is a time term, tsc elapsed since the restart converted
-       at the clock's rate, plus the per-access credit in pll_test_acc.
-       The credit is needed because the Windows 98 driver's PLL
-       calibration writes the restart and reads the count back inside
-       one block of recompiled code, and the emulated tsc does not
-       advance within a block. With the time term alone the count would
-       never move there and the calibration loop would never end.
-       TIMER_USEC is tsc ticks per microsecond in 32.32 fixed point, so
-       the delta is shifted left 32 bits before the divide, the same
-       scaling as rage128_pace_update; the shift is done in 128 bits so
-       a large delta cannot overflow, and the divide stays in floating
-       point so fractions of a microsecond still count at 27 MHz. */
-    elapsed_us = (double) ((unsigned __int128) (tsc - dev->pll_test_zero_tsc) << 32) / (double) TIMER_USEC;
-    ticks      = (uint64_t) (elapsed_us * hz / 1000000.0 + dev->pll_test_acc);
-    return (uint8_t) (dev->pll_test_count_base + ticks);
-}
-
 /* ------------------------------------------------------------------ */
 /* PLL register file (via CLOCK_CNTL_INDEX/DATA).                      */
 /* ------------------------------------------------------------------ */
@@ -490,12 +443,10 @@ rage128_pll_read(rage128_t *dev)
             v = (v & ~RAGE128_PPLL_ATOMIC_UPDATE) | (dev->ppll_update_pending ? RAGE128_PPLL_ATOMIC_UPDATE : 0);
             break;
         case RAGE128_PLL_TEST_CNTL:
-            /* Each readback is one bus access, which earns the count its
-               per-access credit (see RAGE128_PLL_TEST_ACCESS_S). */
-            if (!(dev->pll_regs[RAGE128_PLL_TEST_CNTL] & (1 << 9))
-                && rage128_test_clock_hz(dev) > 0.0)
-                dev->pll_test_acc += RAGE128_PLL_TEST_ACCESS_S * rage128_test_clock_hz(dev);
-            v = (v & 0x00ffffff) | ((uint32_t) rage128_pll_test_count(dev) << 24);
+            /* TEST_COUNT [31:24] counts the test mux clock; it reads back
+               only with PLL_MASK_READ_B [9] clear (vid_ati_clock.c). */
+            v = (v & 0x00ffffff)
+                | ((uint32_t) ati_pll_count_read(&dev->pll_test, rage128_test_clock_hz(dev), !!(v & (1 << 9))) << 24);
             break;
         default:
             break;
@@ -581,12 +532,8 @@ rage128_pll_write(rage128_t *dev, uint32_t val, uint32_t mask)
             rage128_recalctimings_apply(dev);
             return;
         case RAGE128_PLL_TEST_CNTL:
-            if (mask & 0xff000000) {
-                /* Writing the count byte restarts the test counter. */
-                dev->pll_test_count_base = merged >> 24;
-                dev->pll_test_zero_tsc   = tsc;
-                dev->pll_test_acc        = 0;
-            }
+            if (mask & 0xff000000) /* the count byte restarts the count */
+                ati_pll_count_restart(&dev->pll_test, merged >> 24);
             dev->pll_regs[idx] = merged & 0x00ffffff;
             return;
         case RAGE128_PLL_VCLK_ECP_CNTL:
@@ -3011,9 +2958,7 @@ rage128_display_reset(rage128_t *dev)
     dev->pll_regs[RAGE128_PLL_AGP_PLL_CNTL] = 0x7a770000;
     dev->pll_regs[RAGE128_PLL_FCP_CNTL]     = 0x00000404;
     dev->pll_regs[RAGE128_PLL_TEST_CNTL]    = 0x00000200 & 0x00ffffff;
-    dev->pll_test_count_base                = 0;
-    dev->pll_test_zero_tsc                  = tsc;
-    dev->pll_test_acc                       = 0;
+    ati_pll_count_restart(&dev->pll_test, 0);
     /* PLL_MASK_READ_B [9] resets to 1, which hides the live count (RRG:
        PLL_TEST_CNTL, p. 3-105 / PDF 123). */
     dev->pll_regs[RAGE128_PLL_TEST_CNTL] |= (1 << 9);

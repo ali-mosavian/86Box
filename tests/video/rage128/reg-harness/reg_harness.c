@@ -2405,7 +2405,7 @@ tc_expect(double hz, int nreads)
     double acc = 0.0;
 
     for (int i = 0; i < nreads; i++)
-        acc += (16.0 / 27000000.0) * hz; /* RAGE128_PLL_TEST_ACCESS_S */
+        acc += (16.0 / 27000000.0) * hz; /* ATI_PLL_COUNT_ACCESS_S */
     return (uint8_t) (uint64_t) acc;
 }
 
@@ -2653,12 +2653,12 @@ static void
 vectors_test_clock_elapsed(rage128_t *dev)
 {
     uint64_t tsc_save = tsc;
-    uint64_t zero_save = dev->pll_test_zero_tsc;
+    uint64_t zero_save = dev->pll_test.zero_tsc;
     uint32_t index_save = dev->clock_cntl_index;
     uint32_t mux_save = dev->test_debug_mux;
     uint32_t cntl_save = dev->pll_regs[RAGE128_PLL_TEST_CNTL];
-    uint8_t base_save = dev->pll_test_count_base;
-    double acc_save = dev->pll_test_acc;
+    uint8_t base_save = dev->pll_test.base;
+    double acc_save = dev->pll_test.acc;
     const struct {
         const char *name;
         uint64_t zero;
@@ -2694,8 +2694,8 @@ vectors_test_clock_elapsed(rage128_t *dev)
     wr(dev, RAGE128_CLOCK_CNTL_INDEX, RAGE128_PLL_WR_EN | RAGE128_PLL_TEST_CNTL);
     rage128_mmio_writeb(dev->pci.bar[ATI_PCI_REGS] + RAGE128_CLOCK_CNTL_DATA + 3, 7, dev);
     check_true("test-clock: count-byte write restarts time and credit",
-               dev->pll_test_zero_tsc == tsc && dev->pll_test_acc == 0.0
-                   && dev->pll_test_count_base == 7);
+               dev->pll_test.zero_tsc == tsc && dev->pll_test.acc == 0.0
+                   && dev->pll_test.base == 7);
     tsc++;
     got = pll_rd(dev, RAGE128_PLL_TEST_CNTL);
     tc_elapsed_check("restart", got, tc_elapsed_expect(dev, 1, 7, 1));
@@ -2705,11 +2705,11 @@ vectors_test_clock_elapsed(rage128_t *dev)
     tsc += 1000;
     got = pll_rd(dev, RAGE128_PLL_TEST_CNTL);
     tc_elapsed_check("masked reads", got, (7u << 24) | (1 << 9));
-    check_true("test-clock: masked read earns no credit", dev->pll_test_acc == 0.0);
+    check_true("test-clock: masked read earns no credit", dev->pll_test.acc == 0.0);
     wr(dev, RAGE128_CLOCK_CNTL_INDEX, RAGE128_PLL_WR_EN | RAGE128_PLL_TEST_CNTL);
     rage128_mmio_writeb(dev->pci.bar[ATI_PCI_REGS] + RAGE128_CLOCK_CNTL_DATA + 1, 0, dev);
     check_true("test-clock: mask-byte write preserves restart",
-               dev->pll_test_zero_tsc == 5000 && dev->pll_test_count_base == 7);
+               dev->pll_test.zero_tsc == 5000 && dev->pll_test.base == 7);
     got = pll_rd(dev, RAGE128_PLL_TEST_CNTL);
     tc_elapsed_check("unmasked elapsed time", got, tc_elapsed_expect(dev, 1000, 7, 1));
 
@@ -2719,15 +2719,15 @@ vectors_test_clock_elapsed(rage128_t *dev)
     tsc += 1000;
     got = pll_rd(dev, RAGE128_PLL_TEST_CNTL);
     tc_elapsed_check("stopped clock", got, 7u << 24);
-    check_true("test-clock: stopped clock earns no credit", dev->pll_test_acc == 0.0);
+    check_true("test-clock: stopped clock earns no credit", dev->pll_test.acc == 0.0);
 
     tsc = tsc_save;
-    dev->pll_test_zero_tsc = zero_save;
+    dev->pll_test.zero_tsc = zero_save;
     dev->clock_cntl_index = index_save;
     dev->test_debug_mux = mux_save;
     dev->pll_regs[RAGE128_PLL_TEST_CNTL] = cntl_save;
-    dev->pll_test_count_base = base_save;
-    dev->pll_test_acc = acc_save;
+    dev->pll_test.base = base_save;
+    dev->pll_test.acc = acc_save;
 }
 
 /* ------------------------------------------------------------------ */

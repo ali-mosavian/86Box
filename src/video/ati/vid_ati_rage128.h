@@ -341,12 +341,7 @@ typedef struct rage128_t {
     uint32_t ppll_work[5];        /* working PPLL_REF_DIV + PPLL_DIV_0..3 the
                                      clock computation consumes; reloaded from
                                      pll_regs at the atomic-update boundary   */
-    uint64_t pll_test_zero_tsc;   /* tsc when PLL_TEST_CNTL.TEST_COUNT was written */
-    uint8_t  pll_test_count_base; /* TEST_COUNT value at that write       */
-    double   pll_test_acc;        /* free-running ticks observed across register
-                                     accesses (fractional: per-access credit
-                                     scales with the test clock); see
-                                     rage128_pll_test_count                 */
+    ati_pll_count_t pll_test;            /* PLL_TEST_CNTL.TEST_COUNT (vid_ati_clock.c) */
 
     /* Display block: CRTC / DAC / palette state. */
     uint32_t crtc_gen_cntl;
