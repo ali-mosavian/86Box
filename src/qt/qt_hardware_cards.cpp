@@ -1635,7 +1635,7 @@ addSound(Table &table, Host &host)
     }
     addSlotButton(table, host, cards, section, tr("Add a sound card"), stored);
     /* Some cards bring IDE channels of their own */
-    table.parts.add(ideConflictNote(QStringLiteral("sound.ide.conflict"), section));
+    table.parts.add(ideConflictNote(QStringLiteral("sound.ide.conflict"), section, IdeConflicts::SoundCards));
 
     Part fm(QStringLiteral("sound.fm"), section, QStringLiteral("choice"), tr("FM synth"));
     fm.byDefault = 0;

@@ -19,6 +19,7 @@
 
 #include "qt_hardware_disksize.hpp"
 #include "qt_hardware_fieldform.hpp"
+#include "qt_hardware_ideconflicts.hpp"
 #include "qt_hardware_imagemaker.hpp"
 
 #include <QCoreApplication>
@@ -2474,15 +2475,53 @@ madeEmpty(const QString &path)
     return !path.isEmpty() && madeDisks().contains(absolute(path));
 }
 
+namespace {
+
+    /* The sound devices of the draft's machine: the board's own and the
+       cards */
+    QList<const void *>
+    soundDevices(const Draft &draft)
+    {
+        const Inputs        in = inputsOf(draft);
+        QList<const void *> devices;
+        if ((in.snd[0] == SOUND_INTERNAL) && machine_get_snd_device(in.mach))
+            devices.append(machine_get_snd_device(in.mach));
+        for (int i = 0; i < SOUND_CARD_MAX; i++) {
+            if (in.snd[i] > SOUND_INTERNAL)
+                devices.append(sound_card_getdevice(in.snd[i]));
+        }
+        return devices;
+    }
+
+    /* The conflicts a section's warning lists, by index */
+    QList<int>
+    listedConflicts(const Draft &draft, const Owners &o, IdeConflicts which)
+    {
+        QList<QList<const void *>> conflicts;
+        QList<const void *>        all;
+        for (int i = 0; i < o.conflictCount; i++) {
+            QList<const void *> devices { o.conflicts[i].device };
+            for (int board = 0; board < IDE_BUS_MAX; board++) {
+                if (o.conflicts[i].lost & (1u << board))
+                    devices.append(o.owners[board].device);
+            }
+            conflicts.append(devices);
+            all.append(devices);
+        }
+        return ownConflicts(conflicts, (which == IdeConflicts::All) ? all : soundDevices(draft));
+    }
+
+}
+
 parts::Part
-ideConflictNote(const QString &key, const QString &section)
+ideConflictNote(const QString &key, const QString &section, IdeConflicts which)
 {
     parts::Part note(key, section, QStringLiteral("note"));
-    note.shown = [](const Draft &draft) { return ownersOf(draft, HDD_BUS_IDE).conflictCount > 0; };
-    note.label = [](const Draft &draft) {
+    note.shown = [which](const Draft &draft) { return !listedConflicts(draft, ownersOf(draft, HDD_BUS_IDE), which).isEmpty(); };
+    note.label = [which](const Draft &draft) {
         const Owners o = ownersOf(draft, HDD_BUS_IDE);
         QStringList  lines;
-        for (int i = 0; i < o.conflictCount; i++)
+        for (const int i : listedConflicts(draft, o, which))
             lines.append(conflictText(i, o));
         return tr("These IDE controllers need channels another device already has, and will not work: %1.").arg(lines.join(QStringLiteral("; ")));
     };

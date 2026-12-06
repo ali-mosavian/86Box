@@ -46,10 +46,17 @@ struct DriveSlots {
 const QList<DriveSlots> &driveKinds();
 QString                  driveKey(DriveKind kind, int slot);
 
+/* Which IDE conflicts a section's warning lists */
+enum class IdeConflicts {
+    All,
+    SoundCards
+};
+
 /* A warning while IDE controllers, a disk controller's or a sound card's,
    need channels another device already has and will not work, as the old
-   dialog warned at saving */
-parts::Part ideConflictNote(const QString &key, const QString &section);
+   dialog warned at saving: in Storage every one, in Sound those a sound
+   card is in */
+parts::Part ideConflictNote(const QString &key, const QString &section, IdeConflicts which = IdeConflicts::All);
 
 /* Whether the hard disk image there was made in this run, so it is still
    to be partitioned and formatted in the machine */
