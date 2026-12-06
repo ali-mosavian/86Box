@@ -218,12 +218,7 @@ MachineDevices::MachineDevices(QObject *parent)
         }
         refreshPorts();
     });
-    connect(machineSound, &Sound::mutedChanged, this, [this] {
-        for (int i = 0; i < sources.size(); i++) {
-            if (sources[i].type == Source::Sound)
-                refreshRow(i);
-        }
-    });
+    connect(machineSound, &Sound::mutedChanged, this, &MachineDevices::refreshSound);
     connect(&job, &ImageJob::progress, this, [this](qint64 done, qint64 maximum) {
         setMaking(true, (maximum > 0) ? qreal(done) / qreal(maximum) : -1, makingText());
     });
@@ -280,6 +275,25 @@ MachineDevices::refresh()
     }
     setRows(rows);
     machineSound->refresh();
+}
+
+void
+MachineDevices::setSilenced(bool silenced)
+{
+    if (silenced == silent)
+        return;
+
+    silent = silenced;
+    refreshSound();
+}
+
+void
+MachineDevices::refreshSound()
+{
+    for (int i = 0; i < sources.size(); i++) {
+        if (sources[i].type == Source::Sound)
+            refreshRow(i);
+    }
 }
 
 QVariantMap
@@ -426,16 +440,30 @@ MachineDevices::rowOf(const Source &source) const
             }
         case Source::Sound:
             {
+                /* Muted or silent during fast forward, the old icon greyed */
                 const bool muted = machineSound->muted();
+                int        mark  = Devices::NoMark;
+                QString    status;
+                QString    tip = tr("Sound");
+                if (muted) {
+                    mark   = Devices::Muted;
+                    status = tr("Muted");
+                    tip    = tr("Sound, muted");
+                } else if (silent) {
+                    mark   = Devices::Silenced;
+                    status = tr("Silent");
+                    tip    = tr("Sound, silent during fast forward");
+                }
                 return {
                     { QStringLiteral("id"),       QStringLiteral("sound")                                   },
                     { QStringLiteral("kind"),     QStringLiteral("sound")                                   },
                     { QStringLiteral("place"),    Devices::Audio                                            },
                     { QStringLiteral("title"),    tr("Sound")                                               },
                     { QStringLiteral("iconName"), muted ? QStringLiteral("mute") : QStringLiteral("volume") },
-                    { QStringLiteral("mark"),     muted ? Devices::Muted : Devices::NoMark                  },
+                    { QStringLiteral("mark"),     mark                                                      },
+                    { QStringLiteral("status"),   status                                                    },
                     { QStringLiteral("opens"),    Devices::BySound                                          },
-                    { QStringLiteral("tip"),      muted ? tr("Sound, muted") : tr("Sound")                  }
+                    { QStringLiteral("tip"),      tip                                                       }
                 };
             }
         case Source::Led:

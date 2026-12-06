@@ -38,7 +38,9 @@ T.AbstractButton {
         [Devices.Unplugged]: "unplug",
         [Devices.Muted]: "mute",
         [Devices.Asleep]: "monitor",
-        [Devices.Forced]: "chip"
+        [Devices.Forced]: "chip",
+        // Greyed, as the sound during fast forward
+        [Devices.Silenced]: iconName
     })
     readonly property string markIcon: markIcons[mark] || ""
     // These marks take the place of the device's icon

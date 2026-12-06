@@ -151,6 +151,8 @@ public:
         Muted,
         Asleep,
         Forced,
+        /* Its sound is off for now, as during fast forward: the icon greys */
+        Silenced,
     };
     Q_ENUM(Marks)
 

@@ -146,6 +146,28 @@ TEST_F(MachineStripTest, SoundFollowsTheMachine)
     EXPECT_GE(changes, 1);
 }
 
+/* Fast forward plays no sound: the sound row greys, as the old icon did,
+   and a mute still shows as one */
+TEST_F(MachineStripTest, SoundGreysDuringFastForward)
+{
+    const int  row  = devices->find(QStringLiteral("sound"));
+    const auto mark = [this, row] { return devices->row(row).value(QStringLiteral("mark")).toInt(); };
+    ASSERT_GE(row, 0);
+    EXPECT_EQ(mark(), int(Devices::NoMark));
+
+    machine.setFastForward(true);
+    EXPECT_EQ(mark(), int(Devices::Silenced));
+    EXPECT_EQ(devices->row(row).value(QStringLiteral("status")).toString(), QStringLiteral("Silent"));
+
+    devices->sound()->setMuted(true);
+    EXPECT_EQ(mark(), int(Devices::Muted));
+    devices->sound()->setMuted(false);
+    EXPECT_EQ(mark(), int(Devices::Silenced));
+
+    machine.setFastForward(false);
+    EXPECT_EQ(mark(), int(Devices::NoMark));
+}
+
 int
 main(int argc, char **argv)
 {

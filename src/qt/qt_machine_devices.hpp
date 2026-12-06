@@ -43,6 +43,8 @@ public:
     void readLights();
     /* The machine's own line beside the strip, such as a POST code */
     void showStatusText(const QString &text) { setStatusText(text); }
+    /* The machine plays no sound for now, as during fast forward */
+    void setSilenced(bool silenced);
 
     void        invoke(int row, const QString &entry, const QVariantMap &args = {}) override;
     bool        insert(int row, const QUrl &file) override;
@@ -74,6 +76,7 @@ private:
     QVariantMap rowOf(const Source &source) const;
     QVariantMap driveRow(const Source &source) const;
     void        refreshRow(int row);
+    void        refreshSound();
     void        refreshPorts();
     void        madeImage(bool ok, const QString &file);
 
@@ -83,6 +86,7 @@ private:
     IndicatorLights indicators;
     SteadyRate      refreshRate;
     MachineSound *machineSound = nullptr;
+    bool            silent       = false;
     ImageJob      job;
     DiskSets        sets;
     struct {

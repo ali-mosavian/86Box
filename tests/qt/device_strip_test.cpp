@@ -864,6 +864,22 @@ TEST_F(DeviceStrip, SoundPanelMutesAndResetsASource)
     EXPECT_EQ(sound->sources().at(0).toMap().value(QStringLiteral("gain")).toInt(), 0);
 }
 
+/* During fast forward the sound button keeps its icon, greyed */
+TEST_F(DeviceStrip, SilencedSoundKeepsItsIconGreyed)
+{
+    open();
+    QVariantMap silenced;
+    silenced.insert(QStringLiteral("mark"), Devices::Silenced);
+    devices->change(devices->find(QStringLiteral("sound")), silenced);
+    settle();
+    QQuickItem *sound = find(strip, [](const QQuickItem *item) {
+        return item->inherits("QQuickAbstractButton") && item->property("iconName").toString() == QStringLiteral("volume");
+    });
+    ASSERT_TRUE(sound);
+    EXPECT_EQ(sound->property("shownIcon").toString(), QStringLiteral("volume"));
+    EXPECT_TRUE(sound->property("markReplaces").toBool());
+}
+
 /* With None, or System MIDI, there is nothing to restart; with no output
    open, nothing to send a reset to. The old MIDI menu greyed both. */
 TEST_F(DeviceStrip, SoundPanelGreysWhatTheMidiOutputCannotDo)

@@ -27,6 +27,10 @@ MachineStrip::MachineStrip(Machine *machine)
 {
     if (auto *sound = qobject_cast<MachineSound *>(model->sound()))
         sound->follow(machine);
+    /* Fast forward plays no sound */
+    MachineDevices *devices = model;
+    QObject::connect(machine, &Machine::runStateChanged, devices, [devices, machine] { devices->setSilenced(machine->fastForward()); });
+    devices->setSilenced(machine->fastForward());
 }
 
 QObject *
