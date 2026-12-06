@@ -440,6 +440,7 @@ namespace {
             { k::hd,      int(cd.hd_speed)                                       },
             { k::check,   !cd.no_check                                           },
             { k::anySize, !cd.restricted_capacity                                },
+            { k::audio,   cd.sound_on != 0                                       },
         };
     }
 
@@ -473,6 +474,7 @@ namespace {
         cd.hd_speed            = uint8_t(drive.value(k::hd).toInt());
         cd.no_check            = !drive.value(k::check).toBool();
         cd.restricted_capacity = !drive.value(k::anySize).toBool();
+        cd.sound_on            = drive.value(k::audio).toBool() ? 1 : 0;
         cdrom_set_type(i, drive.value(k::type).toInt());
     }
 
@@ -1992,6 +1994,18 @@ namespace {
 
     /* -- CD drives -- */
 
+    /* Whether another CD drive already plays its discs' audio */
+    bool
+    otherCdAudio(const Editor &e, const Draft &draft)
+    {
+        for (int i = 0; i < CDROM_NUM; i++) {
+            const QString key = driveKey(DriveKind::Cd, i);
+            if ((key != e.key()) && draft.value(key).toMap().value(k::audio).toBool())
+                return true;
+        }
+        return false;
+    }
+
     QVariantMap
     cdValues(const Editor &e, const QVariantMap &drive)
     {
@@ -2009,6 +2023,8 @@ namespace {
             { k::hd, 1 },
             { k::check, true },
             { k::anySize, false },
+            /* As the emulator starts: the first drive plays it, others not */
+            { k::audio, !otherCdAudio(e, draft) },
         };
         const int fixed = cdrom_get_speed(type);
         if (fixed != -1)
@@ -2080,6 +2096,12 @@ namespace {
             fields << speedField(k::dvd, tr("DVD speed"), cdrom_get_dvd_speed(type), 16, 17);
         if (cdrom_get_hd_speed(type) != 0)
             fields << speedField(k::hd, (cdrom_drive_types[type].hd_type == 1) ? tr("HD DVD speed") : tr("Blu-ray speed"), cdrom_get_hd_speed(type), 2, 3);
+
+        /* The drive's sound: its discs' audio tracks, which the old media
+           menu muted */
+        QVariantMap audio = checkField(k::audio, tr("Play audio tracks through the sound card"), v.value(k::audio).toBool());
+        audio.insert(QStringLiteral("label"), tr("Disc audio"));
+        fields << audio;
 
         const QString fold = QStringLiteral("unusualFold");
         fields << foldField(fold, tr("For unusual discs"));
@@ -2320,6 +2342,7 @@ namespace {
                               { k::hd,      v.value(k::hd).toInt()                                                   },
                               { k::check,   v.value(k::check).toBool()                                               },
                               { k::anySize, v.value(k::anySize).toBool()                                             },
+                              { k::audio,   v.value(k::audio).toBool()                                               },
                 });
                 return {};
             case DriveKind::Floppy:
