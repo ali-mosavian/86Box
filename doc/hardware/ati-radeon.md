@@ -70,6 +70,15 @@ file and the PLL file; a register no table names keeps what is written.
   for 1 and 5 µs counts. On the Rage 128, code 1 is Xtalin, and its BIOS
   uses the same routine.
 
+- **Memory controller.** MC_STATUS reads 7 (MEM_PWRUP_COMPL_A and _B,
+  MC_IDLE): emulated memory needs no power-up time and nothing queues
+  frame buffer requests yet. Boards read 7 when idle; the BIOS's memory
+  init waits for bits 0 and 1 after each SDRAM reset.
+- **Configuration registers.** CONFIG_MEMSIZE keeps bits 28:24 and reads 0
+  until the BIOS writes the size it found; Linux and X take 0 to mean the
+  BIOS has not run. BIOS_0_SCRATCH to BIOS_7_SCRATCH keep what is
+  written.
+
 ## Driver behaviour
 
 What guest software does with the card, by OS and program. Entries come

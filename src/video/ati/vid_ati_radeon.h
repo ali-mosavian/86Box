@@ -48,13 +48,17 @@
 #define RADEON_CONFIG_MIRROR     0x0f00 /* PCI configuration space, read only */
 #define RADEON_CONFIG_MIRROR_END 0x0fff
 
+#define RADEON_BIOS_0_SCRATCH    0x0010 /* to BIOS_7_SCRATCH at 2Ch */
+#define RADEON_CONFIG_MEMSIZE    0x00f8
 #define RADEON_TEST_DEBUG_MUX    0x0124
+#define RADEON_MC_STATUS         0x0150
 
 /* PLL registers, by index (M6 RRG: CLKIND). */
 #define RADEON_PLL_TEST_CNTL     0x13
 
 #define RADEON_MM_APER           0x80000000 /* MM_INDEX: MM_DATA reaches video memory */
 #define RADEON_MM_ADDR           0x7fffffff
+#define RADEON_CONFIG_MEMSIZE_RW 0x1f000000 /* video memory in 16 MB units [28:24] */
 #define RADEON_PLL_ADDR          0x0000003f /* CLOCK_CNTL_INDEX */
 #define RADEON_PLL_WR_EN         0x00000080
 #define RADEON_PLL_INDEX_RW      0x000003bf /* PLL_ADDR, PLL_WR_EN and PPLL_DIV_SEL */
@@ -90,5 +94,8 @@ typedef struct radeon_t {
 extern const ati_regs_table_t radeon_clock_regs;
 extern const ati_regs_table_t radeon_clock_pll;
 void                          radeon_clock_reset(radeon_t *dev);
+
+/* vid_ati_radeon_mc.c: the memory controller's registers. */
+extern const ati_regs_table_t radeon_mc_regs;
 
 #endif /*VIDEO_ATI_RADEON_H*/

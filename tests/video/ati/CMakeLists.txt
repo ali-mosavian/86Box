@@ -270,6 +270,7 @@ add_executable(ati_radeon_tests
     ${PROJECT_SOURCE_DIR}/tests/video/rage128/reg-harness/host_stubs.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_clock.c
+    ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_mc.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_clock.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_pci.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_regs.c

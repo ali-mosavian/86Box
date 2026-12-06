@@ -169,8 +169,8 @@ radeon_lfb_writel(uint32_t addr, uint32_t val, void *priv)
 }
 
 /* ------------------------------------------------------------------ */
-/* The bus interface's registers: MM_INDEX and the configuration       */
-/* mirror.                                                             */
+/* The bus interface's registers: MM_INDEX, the configuration         */
+/* registers and the configuration mirror.                             */
 /* ------------------------------------------------------------------ */
 /* MM_DATA reaches the register or, with MM_APER set, the video memory
    byte at MM_INDEX's address (M6 RRG: MM_INDEX). The index is a byte
@@ -240,8 +240,22 @@ static const ati_regs_block_t bus_blocks[] = {
     { RADEON_CONFIG_MIRROR, RADEON_CONFIG_MIRROR_END, radeon_mirror_read,  radeon_mirror_write  },
 };
 
+/* BIOS_0_SCRATCH to BIOS_7_SCRATCH are the BIOS's and the drivers'
+   scratch pad (M6 RRG: BIOS_0_SCRATCH, p. 2-389). CONFIG_MEMSIZE reads 0 until the
+   video BIOS has sized video memory and written it (M6 RRG:
+   CONFIG_MEMSIZE, p. 2-6); Linux and xf86-video-ati take 0 for a card the
+   BIOS has not run on. */
 static const ati_regs_def_t bus_defs[] = {
-    { RADEON_MM_INDEX, 0, 0xffffffff },
+    { RADEON_MM_INDEX,            0, 0xffffffff               },
+    { RADEON_BIOS_0_SCRATCH,      0, 0xffffffff               },
+    { RADEON_BIOS_0_SCRATCH + 4,  0, 0xffffffff               },
+    { RADEON_BIOS_0_SCRATCH + 8,  0, 0xffffffff               },
+    { RADEON_BIOS_0_SCRATCH + 12, 0, 0xffffffff               },
+    { RADEON_BIOS_0_SCRATCH + 16, 0, 0xffffffff               },
+    { RADEON_BIOS_0_SCRATCH + 20, 0, 0xffffffff               },
+    { RADEON_BIOS_0_SCRATCH + 24, 0, 0xffffffff               },
+    { RADEON_BIOS_0_SCRATCH + 28, 0, 0xffffffff               },
+    { RADEON_CONFIG_MEMSIZE,      0, RADEON_CONFIG_MEMSIZE_RW },
 };
 
 static const ati_regs_table_t radeon_bus_regs = {
@@ -249,7 +263,7 @@ static const ati_regs_table_t radeon_bus_regs = {
 };
 
 /* The register file and the PLL file, each block's table. */
-static const ati_regs_table_t *const radeon_reg_tables[] = { &radeon_bus_regs, &radeon_clock_regs };
+static const ati_regs_table_t *const radeon_reg_tables[] = { &radeon_bus_regs, &radeon_clock_regs, &radeon_mc_regs };
 static const ati_regs_table_t *const radeon_pll_tables[] = { &radeon_clock_pll };
 
 /* ------------------------------------------------------------------ */

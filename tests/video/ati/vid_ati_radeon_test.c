@@ -2,8 +2,8 @@
    Rage 128 harness's host stubs: the configuration space the board shows,
    the decodes its BARs open, the register file with the MM_INDEX, PLL
    and configuration windows, video memory mirrored across BAR0, the
-   clock generator's test counter (vid_ati_radeon_clock.c), and the
-   trace. */
+   clock generator's test counter (vid_ati_radeon_clock.c), the memory
+   controller's status (vid_ati_radeon_mc.c), and the trace. */
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -187,6 +187,11 @@ register_tests(void)
     wr(RADEON_CLOCK_CNTL_INDEX, 0xffffffff);
     CHECK(rd(RADEON_CLOCK_CNTL_INDEX) == RADEON_PLL_INDEX_RW);
 
+    /* The BIOS scratch registers keep what is written. */
+    for (uint32_t off = RADEON_BIOS_0_SCRATCH; off <= RADEON_BIOS_0_SCRATCH + 28; off += 4)
+        wr(off, 0xa5000000 | off);
+    CHECK(rd(RADEON_BIOS_0_SCRATCH) == 0xa5000010 && rd(RADEON_BIOS_0_SCRATCH + 28) == 0xa500002c);
+
     /* The configuration space at F00h, read only. */
     CHECK(rd(0x0f00) == 0x51591002 && rd(0x0f34) == 0x50 && rd(0x0f10) == LFB + 8);
     wr(0x0f2c, 0);
@@ -252,6 +257,25 @@ clock_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* The memory controller as the video BIOS's memory init waits for it,
+   powered up and idle, and CONFIG_MEMSIZE as POST leaves it: 0 until the
+   BIOS writes the size's high word. */
+static void
+memory_tests(void)
+{
+    open_decoded(NULL);
+    CHECK((rd(RADEON_MC_STATUS) & 3) == 3 && rd(RADEON_MC_STATUS) == 7);
+    wr(RADEON_MC_STATUS, 0);
+    CHECK(rd(RADEON_MC_STATUS) == 7);
+
+    CHECK(rd(RADEON_CONFIG_MEMSIZE) == 0);
+    dev->mmio_mapping.write_w(REGS + RADEON_CONFIG_MEMSIZE + 2, 0x0200, dev);
+    CHECK(rd(RADEON_CONFIG_MEMSIZE) == 0x02000000);
+    wr(RADEON_CONFIG_MEMSIZE, 0xffffffff);
+    CHECK(rd(RADEON_CONFIG_MEMSIZE) == RADEON_CONFIG_MEMSIZE_RW);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* Under BOX_VIDEO_TRACE each access is a line; video memory only with
    "fb" in it. */
 static void
@@ -261,12 +285,14 @@ trace_tests(void)
     cpu_state.pc = 0x0042;
     open_decoded("1");
     nlines = 0;
-    wr(0x0150, 7);
+    wr(0x3ff0, 7); /* an offset no guide names */
     wr(RADEON_CLOCK_CNTL_INDEX, 0x14);
     (void) rd(RADEON_CLOCK_CNTL_DATA);
     dev->lfb_mapping.write_b(LFB, 1, dev);
     dev->svga.video_out(0x3c2, 0x01, dev);
-    CHECK(logged("RADEON MMIO W [c000:00000042] off=0150 size=4 value=00000007 unclaimed\n"));
+    wr(RADEON_BIOS_0_SCRATCH + 4, 0x48); /* declared: no gap */
+    CHECK(logged("RADEON MMIO W [c000:00000042] off=3ff0 size=4 value=00000007 unclaimed\n"));
+    CHECK(logged("RADEON MMIO W [c000:00000042] off=0014 size=4 value=00000048\n"));
     CHECK(logged("RADEON MMIO W [c000:00000042] off=0008 size=4 value=00000014\n"));
     CHECK(logged("RADEON PLL R [c000:00000042] index=14 size=4 value=00000000 unclaimed\n"));
     CHECK(logged("RADEON MMIO R [c000:00000042] off=000c size=4 value=00000000\n"));
@@ -288,6 +314,7 @@ main(void)
     config_tests();
     register_tests();
     clock_tests();
+    memory_tests();
     trace_tests();
     printf("ATI Radeon 7000 PCI: %u failures\n", failures);
     return failures != 0;
