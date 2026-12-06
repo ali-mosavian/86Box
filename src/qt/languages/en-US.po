@@ -54,3 +54,13 @@ msgid "%n breakpoint(s), linear addresses:"
 msgid_plural "%n breakpoints, linear addresses:"
 msgstr[0] "%n breakpoint, linear addresses:"
 msgstr[1] "%n breakpoints, linear addresses:"
+
+msgid "%n image(s) missing"
+msgid_plural "%n images missing"
+msgstr[0] "%n image missing"
+msgstr[1] "%n images missing"
+
+msgid "%n screenshot(s)"
+msgid_plural "%n screenshots"
+msgstr[0] "%n screenshot"
+msgstr[1] "%n screenshots"

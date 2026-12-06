@@ -1,0 +1,52 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          The drives of a machine and the images in them, read
+ *          from its configuration.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#ifndef QT_VMMANAGER_DRIVES_HPP
+#define QT_VMMANAGER_DRIVES_HPP
+
+#include <QDir>
+#include <QHash>
+#include <QList>
+#include <QString>
+
+namespace MachineDrives {
+
+/* A machine's configuration: section, then key, then value */
+using Config = QHash<QString, QHash<QString, QString>>;
+
+struct Drive {
+    /* "hdd", "cd", "floppy" or "removable" */
+    QString kind;
+    /* What the user calls it, numbered when there are more of its kind */
+    QString name;
+    /* The image in it as the configuration names it, empty for none */
+    QString image;
+    /* That image's full path */
+    QString path;
+    /* How much the drive holds, when the configuration says; else 0 */
+    qint64 capacity = 0;
+};
+
+/* The drives a configuration gives a machine: hard disks, CD-ROM drives,
+   floppy drives, then other removable drives. Images named without a folder
+   are in machineDir, as the emulator reads them. */
+QList<Drive> read(const Config &config, const QDir &machineDir);
+
+/* The drives whose image is named but not there */
+QList<Drive> missingImages(const QList<Drive> &drives);
+
+}
+
+#endif

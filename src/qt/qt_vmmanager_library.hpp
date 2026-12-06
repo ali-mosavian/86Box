@@ -1,0 +1,75 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          The VM manager's machines as the Library window shows
+ *          them.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#ifndef QT_VMMANAGER_LIBRARY_HPP
+#define QT_VMMANAGER_LIBRARY_HPP
+
+#include "qt_quick_library.hpp"
+
+#include <QIdentityProxyModel>
+
+class VMManagerModel;
+class VMManagerStore;
+class VMManagerSystem;
+
+/* The VM manager's model with the roles the Library names, each read from
+   the machine's VMManagerSystem */
+class VMManagerRows final : public QIdentityProxyModel {
+    Q_OBJECT
+
+public:
+    explicit VMManagerRows(VMManagerModel *manager, QObject *parent = nullptr);
+
+    QHash<int, QByteArray> roleNames() const override;
+    QVariant               data(const QModelIndex &index, int role) const override;
+
+private:
+    VMManagerModel *manager;
+};
+
+/* The Library on the VM manager's store: its machines and what the window
+   can do with them */
+class VMManagerLibrary final : public Library {
+    Q_OBJECT
+
+public:
+    explicit VMManagerLibrary(VMManagerStore *store, QObject *parent = nullptr);
+
+    QAbstractItemModel *machines() const override { return rows; }
+    bool                searching() const override;
+    bool                removesToTrash() const override;
+    QString             lastSelectedId() const override;
+    void                setLastSelectedId(const QString &id) override;
+
+    void start(const QString &id) override;
+    void editHardware(const QString &id) override;
+    void duplicate(const QString &id) override;
+    void remove(const QString &id) override;
+    void openFolder(const QString &id) override;
+    void openScreenshots(const QString &id) override;
+    void newMachine() override;
+    void importMachines() override;
+
+private:
+    /* The machine with that id, or null after a failure was reported */
+    VMManagerSystem *machine(const QString &id);
+    /* Reports a change that took a while */
+    void finished(VMManagerSystem *system, const QString &error);
+
+    VMManagerStore *store;
+    VMManagerRows  *rows;
+};
+
+#endif

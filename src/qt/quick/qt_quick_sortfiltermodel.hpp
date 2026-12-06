@@ -1,0 +1,80 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          A model sorted and filtered by role names, for QML.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#ifndef QT_QUICK_SORTFILTERMODEL_HPP
+#define QT_QUICK_SORTFILTERMODEL_HPP
+
+#include <QSortFilterProxyModel>
+#include <QtQml/qqmlregistration.h>
+
+/* Sorts and filters another model by its roles, named as QML names them.
+   Without a filter role it keeps every row; without a sort role it keeps
+   the source's order. Strings sort the way people read them. */
+class SortFilterModel : public QSortFilterProxyModel {
+    Q_OBJECT
+    QML_ELEMENT
+
+    Q_PROPERTY(QString sortRoleName READ sortRoleName WRITE setSortRoleName NOTIFY sortRoleNameChanged)
+    Q_PROPERTY(bool descending READ descending WRITE setDescending NOTIFY descendingChanged)
+    /* Keeps the rows whose filter role holds filterValue, or with
+       invertFilter those whose role holds anything else */
+    Q_PROPERTY(QString filterRoleName READ filterRoleName WRITE setFilterRoleName NOTIFY filterRoleNameChanged)
+    Q_PROPERTY(QVariant filterValue READ filterValue WRITE setFilterValue NOTIFY filterValueChanged)
+    Q_PROPERTY(bool invertFilter READ invertFilter WRITE setInvertFilter NOTIFY invertFilterChanged)
+    Q_PROPERTY(int count READ count NOTIFY countChanged)
+
+public:
+    explicit SortFilterModel(QObject *parent = nullptr);
+
+    QString  sortRoleName() const { return sortName; }
+    void     setSortRoleName(const QString &name);
+    bool     descending() const { return isDescending; }
+    void     setDescending(bool descending);
+    QString  filterRoleName() const { return filterName; }
+    void     setFilterRoleName(const QString &name);
+    QVariant filterValue() const { return wanted; }
+    void     setFilterValue(const QVariant &value);
+    bool     invertFilter() const { return isInverted; }
+    void     setInvertFilter(bool invert);
+    int      count() const { return rowCount(); }
+
+    /* The first row whose role holds value, or -1 */
+    Q_INVOKABLE int indexOf(const QString &role, const QVariant &value) const;
+    /* The value of a role in a row */
+    Q_INVOKABLE QVariant get(int row, const QString &role) const;
+
+signals:
+    void sortRoleNameChanged();
+    void descendingChanged();
+    void filterRoleNameChanged();
+    void filterValueChanged();
+    void invertFilterChanged();
+    void countChanged();
+
+protected:
+    bool filterAcceptsRow(int sourceRow, const QModelIndex &sourceParent) const override;
+
+private:
+    /* The number of the role a name stands for in the source, or -1 */
+    int  role(const QString &name) const;
+    void apply();
+
+    QString  sortName;
+    QString  filterName;
+    QVariant wanted;
+    bool     isDescending = false;
+    bool     isInverted   = false;
+};
+
+#endif

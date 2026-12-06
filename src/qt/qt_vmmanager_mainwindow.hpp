@@ -31,7 +31,6 @@ public:
     void startBackgroundDiscovery();
     explicit VMManagerMainWindow(QWidget *parent = nullptr);
     ~VMManagerMainWindow() override;
-    void updateSettings();
 signals:
     void preferencesUpdated();
     void languageUpdated();
@@ -44,6 +43,7 @@ private:
 
     VMManagerMain *vmm;
     void           saveSettings() const;
+    void           applySettings();
     void           showDisplayName();
     QLabel        *statusLeft;
     QLabel        *statusRight;

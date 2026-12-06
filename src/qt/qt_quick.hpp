@@ -21,6 +21,10 @@ namespace quick {
    closed. Returns the exit code for main(). */
 int runGallery();
 
+/* Shows the library of machines, the VM manager's window, and runs until it
+   is closed. Returns the exit code for main(). */
+int runLibrary();
+
 }
 
 #endif

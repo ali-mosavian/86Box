@@ -1,0 +1,107 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          What the Library window needs from the app: the machines,
+ *          and what it can do with them.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#ifndef QT_QUICK_LIBRARY_HPP
+#define QT_QUICK_LIBRARY_HPP
+
+#include <QAbstractItemModel>
+#include <QObject>
+#include <QtQml/qqmlregistration.h>
+
+/* The machines the Library window lists and the actions it offers on them.
+   The window only knows this interface: the app implements it on its machine
+   manager, the tests on fake machines. Actions name a machine by its id. */
+class Library : public QObject {
+    Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("The app gives the window its library")
+
+    /* One row per machine, with the roles below */
+    Q_PROPERTY(QAbstractItemModel *machines READ machines CONSTANT)
+    /* Whether it is still looking for machines */
+    Q_PROPERTY(bool searching READ searching NOTIFY searchingChanged)
+    /* Whether remove() moves a machine's folder to the trash, not deleting it */
+    Q_PROPERTY(bool removesToTrash READ removesToTrash NOTIFY removesToTrashChanged)
+    /* The machine picked last, kept for the next time the window opens */
+    Q_PROPERTY(QString lastSelectedId READ lastSelectedId WRITE setLastSelectedId NOTIFY lastSelectedIdChanged)
+
+public:
+    /* What the machines model holds. Lists hold maps:
+         hardware: { name, value, detail }, one per part, in the order to
+                   show; detail optional and shown dim
+         drives:   { kind ("hdd", "cd", "floppy", "removable"), name, image,
+                     detail }, image empty for an empty drive
+         checks:   { ok, text, problem }, problem a short word for a list
+                   row, set only when not ok */
+    enum Role {
+        Id = Qt::UserRole + 1,
+        Name,
+        Status,
+        LastUsed,
+        Spec,
+        Problem,
+        Screenshot,
+        ScreenshotTime,
+        Screenshots,
+        Notes,
+        Hardware,
+        Drives,
+        Checks,
+    };
+    Q_ENUM(Role)
+
+    enum MachineState {
+        Off,
+        Running,
+        Paused,
+    };
+    Q_ENUM(MachineState)
+
+    /* The QML names of the roles */
+    static QHash<int, QByteArray> roleNames();
+
+    explicit Library(QObject *parent = nullptr);
+
+    virtual QAbstractItemModel *machines() const                     = 0;
+    virtual bool                searching() const                    = 0;
+    virtual bool                removesToTrash() const               = 0;
+    virtual QString             lastSelectedId() const               = 0;
+    virtual void                setLastSelectedId(const QString &id) = 0;
+
+    /* Starts a machine, or shows its window when it runs */
+    Q_INVOKABLE virtual void start(const QString &id) = 0;
+    /* Opens a machine's hardware */
+    Q_INVOKABLE virtual void editHardware(const QString &id) = 0;
+    /* Copies a machine, under a free name next to it */
+    Q_INVOKABLE virtual void duplicate(const QString &id) = 0;
+    /* Deletes a machine and its files; the window asks first */
+    Q_INVOKABLE virtual void remove(const QString &id)          = 0;
+    Q_INVOKABLE virtual void openFolder(const QString &id)      = 0;
+    Q_INVOKABLE virtual void openScreenshots(const QString &id) = 0;
+    Q_INVOKABLE virtual void newMachine()                       = 0;
+    /* Brings in machines from a folder the user picks */
+    Q_INVOKABLE virtual void importMachines() = 0;
+
+signals:
+    void searchingChanged();
+    void removesToTrashChanged();
+    void lastSelectedIdChanged();
+    /* An action made a machine, such as a copy, for the window to select */
+    void added(const QString &id);
+    /* An action failed, in words for the user */
+    void failed(const QString &message);
+};
+
+#endif

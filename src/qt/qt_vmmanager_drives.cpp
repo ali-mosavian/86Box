@@ -1,0 +1,150 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          The drives of a machine and the images in them, read
+ *          from its configuration.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#include "qt_vmmanager_drives.hpp"
+
+#include <QCoreApplication>
+#include <QFileInfo>
+#include <QMap>
+#include <QRegularExpression>
+
+namespace MachineDrives {
+
+namespace {
+
+    /* How a configuration says a drive is there */
+    enum class Presence {
+        /* Its "parameters" end with the bus it is on, "none" for no drive */
+        Bus,
+        /* Its "type" is not "none"; with no type it has the default */
+        Type,
+    };
+
+    /* A kind of drive and where the configuration keeps it. A new kind of
+       drive is one more line here. */
+    struct Family {
+        const char *section;
+        const char *prefix;
+        const char *kind;
+        const char *name;
+        Presence    presence;
+        const char *imageKey;
+        /* Drives there are when the configuration names none */
+        int defaults;
+    };
+
+    const Family families[] = {
+        { "Hard disks",               "hdd",   "hdd",       QT_TRANSLATE_NOOP("MachineDrives", "Hard disk"),       Presence::Bus,  "fn",         0 },
+        { "Floppy and CD-ROM drives", "cdrom", "cd",        QT_TRANSLATE_NOOP("MachineDrives", "CD-ROM"),          Presence::Bus,  "image_path", 0 },
+        { "Floppy and CD-ROM drives", "fdd",   "floppy",    QT_TRANSLATE_NOOP("MachineDrives", "Floppy"),          Presence::Type, "fn",         2 },
+        { "Other removable devices",  "rdisk", "removable", QT_TRANSLATE_NOOP("MachineDrives", "Removable disk"),  Presence::Bus,  "image_path", 0 },
+        { "Other removable devices",  "mo",    "removable", QT_TRANSLATE_NOOP("MachineDrives", "Magneto-optical"), Presence::Bus,  "image_path", 0 },
+    };
+
+    QStringList
+    fields(const QString &value)
+    {
+        QStringList list = value.split(',');
+        for (auto &field : list)
+            field = field.trimmed();
+        return list;
+    }
+
+    /* The drive numbers a section names for a family, in order */
+    QList<int>
+    numbers(const QHash<QString, QString> &section, const Family &family)
+    {
+        const QRegularExpression key(QStringLiteral("^%1_(\\d+)_").arg(QLatin1String(family.prefix)));
+
+        QMap<int, bool> found;
+        for (auto it = section.constBegin(); it != section.constEnd(); ++it) {
+            const auto match = key.match(it.key());
+            if (match.hasMatch())
+                found.insert(match.captured(1).toInt(), true);
+        }
+        for (int number = 1; number <= family.defaults; number++)
+            found.insert(number, true);
+
+        return found.keys();
+    }
+
+    bool
+    present(const QHash<QString, QString> &section, const Family &family, const QString &stem)
+    {
+        if (family.presence == Presence::Type)
+            return section.value(stem + QStringLiteral("type")) != QLatin1String("none");
+
+        const QStringList parameters = fields(section.value(stem + QStringLiteral("parameters")));
+        return !parameters.last().isEmpty() && (parameters.last() != QLatin1String("none"));
+    }
+
+    /* Sectors per track, heads and cylinders give a hard disk's size */
+    qint64
+    capacity(const QHash<QString, QString> &section, const Family &family, const QString &stem)
+    {
+        if (qstrcmp(family.prefix, "hdd") != 0)
+            return 0;
+
+        const QStringList parameters = fields(section.value(stem + QStringLiteral("parameters")));
+        if (parameters.size() < 3)
+            return 0;
+
+        return parameters.at(0).toLongLong() * parameters.at(1).toLongLong() * parameters.at(2).toLongLong() * 512;
+    }
+
+}
+
+QList<Drive>
+read(const Config &config, const QDir &machineDir)
+{
+    QList<Drive> drives;
+
+    for (const Family &family : families) {
+        const auto section = config.value(QLatin1String(family.section));
+        int        count   = 0;
+
+        for (int number : numbers(section, family)) {
+            const QString stem = QStringLiteral("%1_%2_").arg(QLatin1String(family.prefix)).arg(number, 2, 10, QLatin1Char('0'));
+            if (!present(section, family, stem))
+                continue;
+
+            Drive drive;
+            drive.kind     = QLatin1String(family.kind);
+            drive.name     = QCoreApplication::translate("MachineDrives", family.name);
+            drive.image    = section.value(stem + QLatin1String(family.imageKey));
+            drive.capacity = capacity(section, family, stem);
+            if (!drive.image.isEmpty())
+                drive.path = QFileInfo(machineDir, drive.image).absoluteFilePath();
+            if (++count > 1)
+                drive.name = QCoreApplication::translate("MachineDrives", "%1 %2").arg(drive.name).arg(count);
+
+            drives.append(drive);
+        }
+    }
+
+    return drives;
+}
+
+QList<Drive>
+missingImages(const QList<Drive> &drives)
+{
+    QList<Drive> missing;
+    for (const Drive &drive : drives)
+        if (!drive.path.isEmpty() && !QFileInfo::exists(drive.path))
+            missing.append(drive);
+    return missing;
+}
+
+}

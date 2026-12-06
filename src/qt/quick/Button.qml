@@ -1,6 +1,7 @@
 // A button. kind: "default", "primary" (one per view, the main action) or "quiet"
 // (no box until hovered). size: "small", "regular" or "large". With an iconName
-// and no text it is a square icon button; give it Accessible.name then.
+// and no text it is a square icon button; give it Accessible.name then. A
+// trailing icon or a key hint can follow the text.
 import QtQuick
 import QtQuick.Templates as T
 import Beigebox.Ui
@@ -11,6 +12,8 @@ T.Button {
     property string kind: "default"
     property string size: "regular"
     property string iconName: ""
+    // An icon after the text, such as "down" for a button that opens a menu
+    property string trailingIconName: ""
     // A key shown after the text, such as "Enter"
     property string hint: ""
 
@@ -61,6 +64,14 @@ T.Button {
                 text: control.text
                 font.pixelSize: control.font.pixelSize
                 font.weight: control.font.weight
+                color: control.foreground
+            }
+
+            Icon {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: control.trailingIconName !== ""
+                name: control.trailingIconName
+                small: control.size === "small"
                 color: control.foreground
             }
 

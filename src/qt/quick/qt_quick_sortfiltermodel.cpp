@@ -1,0 +1,142 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          A model sorted and filtered by role names, for QML.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#include "qt_quick_sortfiltermodel.hpp"
+
+SortFilterModel::SortFilterModel(QObject *parent)
+    : QSortFilterProxyModel(parent)
+{
+    setSortCaseSensitivity(Qt::CaseInsensitive);
+    setSortLocaleAware(true);
+    setDynamicSortFilter(true);
+
+    /* Role numbers come from the source's role names */
+    connect(this, &QAbstractProxyModel::sourceModelChanged, this, &SortFilterModel::apply);
+    connect(this, &QAbstractItemModel::modelReset, this, &SortFilterModel::apply);
+
+    for (const auto signal : { &QAbstractItemModel::rowsInserted, &QAbstractItemModel::rowsRemoved })
+        connect(this, signal, this, &SortFilterModel::countChanged);
+    connect(this, &QAbstractItemModel::modelReset, this, &SortFilterModel::countChanged);
+    connect(this, &QAbstractItemModel::layoutChanged, this, &SortFilterModel::countChanged);
+}
+
+void
+SortFilterModel::setSortRoleName(const QString &name)
+{
+    if (name == sortName)
+        return;
+
+    sortName = name;
+    apply();
+    emit sortRoleNameChanged();
+}
+
+void
+SortFilterModel::setDescending(bool descending)
+{
+    if (descending == isDescending)
+        return;
+
+    isDescending = descending;
+    apply();
+    emit descendingChanged();
+}
+
+void
+SortFilterModel::setFilterRoleName(const QString &name)
+{
+    if (name == filterName)
+        return;
+
+    filterName = name;
+    apply();
+    emit filterRoleNameChanged();
+}
+
+void
+SortFilterModel::setFilterValue(const QVariant &value)
+{
+    if (value == wanted)
+        return;
+
+    wanted = value;
+    invalidateFilter();
+    emit filterValueChanged();
+}
+
+void
+SortFilterModel::setInvertFilter(bool invert)
+{
+    if (invert == isInverted)
+        return;
+
+    isInverted = invert;
+    invalidateFilter();
+    emit invertFilterChanged();
+}
+
+int
+SortFilterModel::indexOf(const QString &name, const QVariant &value) const
+{
+    const int number = role(name);
+    if (number < 0)
+        return -1;
+
+    for (int row = 0; row < rowCount(); row++)
+        if (data(index(row, 0), number) == value)
+            return row;
+
+    return -1;
+}
+
+QVariant
+SortFilterModel::get(int row, const QString &name) const
+{
+    const int number = role(name);
+    if ((number < 0) || (row < 0) || (row >= rowCount()))
+        return {};
+
+    return data(index(row, 0), number);
+}
+
+bool
+SortFilterModel::filterAcceptsRow(int sourceRow, const QModelIndex &sourceParent) const
+{
+    if (filterRole() < 0)
+        return true;
+
+    const bool matches = sourceModel()->data(sourceModel()->index(sourceRow, 0, sourceParent), filterRole()) == wanted;
+    return matches != isInverted;
+}
+
+int
+SortFilterModel::role(const QString &name) const
+{
+    if (name.isEmpty() || !sourceModel())
+        return -1;
+
+    return roleNames().key(name.toUtf8(), -1);
+}
+
+void
+SortFilterModel::apply()
+{
+    setFilterRole(role(filterName));
+    setSortRole(role(sortName));
+    invalidateFilter();
+
+    /* Column -1 keeps the source's order */
+    sort((sortRole() < 0) ? -1 : 0, isDescending ? Qt::DescendingOrder : Qt::AscendingOrder);
+    emit countChanged();
+}

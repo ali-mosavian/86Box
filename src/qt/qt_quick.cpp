@@ -14,13 +14,23 @@
  */
 #include "qt_quick.hpp"
 
+#include "qt_preferences.hpp"
 #include "qt_quick_colorscheme.hpp"
 #include "qt_quick_engine.hpp"
+#include "qt_quick_snapshot.hpp"
 #include "qt_util.hpp"
+#include "qt_vmmanager_library.hpp"
+#include "qt_vmmanager_store.hpp"
 
 #include <QApplication>
 #include <QQmlApplicationEngine>
+#include <QKeyEvent>
+#include <QQuickWindow>
 #include <QtQml/QQmlExtensionPlugin>
+
+extern "C" {
+#include <86box/version.h>
+}
 
 /* Beigebox.Ui is a static plugin, linked in */
 Q_IMPORT_QML_PLUGIN(Beigebox_UiPlugin)
@@ -48,6 +58,44 @@ namespace {
         bbquick::setupEngine(engine);
     }
 
+    /* Saves a picture of its window on each F12, as <name>-<n>.png. A
+       filter on the window's keys, as a QShortcut only fires in widget
+       windows in a QApplication. */
+    class SnapshotKey final : public QObject {
+    public:
+        SnapshotKey(QQuickWindow *window, const QString &folder, const QString &name)
+            : QObject(window)
+            , name(name)
+        {
+            snapshot.setWindow(window);
+            snapshot.setFolder(folder);
+            window->installEventFilter(this);
+        }
+
+        bool eventFilter(QObject *, QEvent *event) override
+        {
+            if ((event->type() != QEvent::KeyPress) || (static_cast<QKeyEvent *>(event)->key() != Qt::Key_F12))
+                return false;
+
+            snapshot.take(QStringLiteral("%1-%2").arg(name).arg(++taken));
+            return true;
+        }
+
+    private:
+        Snapshot snapshot;
+        QString  name;
+        int      taken = 0;
+    };
+
+    /* Developer switch: with BEIGEBOX_UI_SNAPSHOTS=<folder>, F12 saves a
+       picture of the window there, for scripts that check how it looks */
+    void
+    snapshotOnKey(QQuickWindow *window, const QString &type)
+    {
+        if (const QString folder = qEnvironmentVariable("BEIGEBOX_UI_SNAPSHOTS"); !folder.isEmpty())
+            new SnapshotKey(window, folder, type);
+    }
+
     /* Loads a window by its type in Beigebox.Ui, with initial values for
        its properties. Importing the module by name registers its C++ types. */
     bool
@@ -56,7 +104,27 @@ namespace {
         setupEngine(engine);
         engine->setInitialProperties(properties);
         engine->loadData("import Beigebox.Ui\n" + type + " {}\n");
-        return !engine->rootObjects().isEmpty();
+
+        auto *window = qobject_cast<QQuickWindow *>(engine->rootObjects().value(0));
+        if (!window)
+            return false;
+
+        snapshotOnKey(window, QString::fromLatin1(type));
+        return true;
+    }
+
+    /* Keeps the engine's windows and what follows the machines in step with
+       the global settings when they change */
+    void
+    followSettings(QQmlEngine *engine, VMManagerStore *store)
+    {
+        QObject::connect(store, &VMManagerStore::settingsChanged, engine, [engine, store] {
+            Preferences::loadTranslators(QCoreApplication::instance());
+            Preferences::reloadStrings();
+            store->preferencesChanged();
+            ColorSchemeSetting::instance()->refresh();
+            engine->retranslate();
+        });
     }
 
 }
@@ -71,6 +139,26 @@ runGallery()
     properties.insert(QStringLiteral("snapshotFolder"), qEnvironmentVariable("BEIGEBOX_UI_SNAPSHOTS"));
 
     if (!loadWindow(&engine, "Gallery", properties))
+        return 1;
+
+    return QApplication::exec();
+}
+
+int
+runLibrary()
+{
+    VMManagerStore *store = VMManagerStore::instance();
+    store->load();
+
+    VMManagerLibrary      library(store);
+    QQmlApplicationEngine engine;
+    followSettings(&engine, store);
+
+    QVariantMap properties;
+    properties.insert(QStringLiteral("library"), QVariant::fromValue<QObject *>(&library));
+    properties.insert(QStringLiteral("productName"), QStringLiteral(EMU_DISPLAY_NAME));
+
+    if (!loadWindow(&engine, "LibraryWindow", properties))
         return 1;
 
     return QApplication::exec();

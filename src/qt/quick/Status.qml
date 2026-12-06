@@ -10,8 +10,12 @@ Row {
     property string kind: "neutral"
     // An icon instead of the dot, such as "pause" or "alert"
     property string iconName: ""
+    // Leads with a dot when there is no icon; plain words without it
+    property bool dot: true
+    // The color of a neutral state; a selected row lifts it to fg2
+    property color neutralColor: Theme.fg3
 
-    readonly property color tint: kind === "ok" ? Theme.ok : kind === "warn" ? Theme.warn : kind === "bad" ? Theme.bad : Theme.fg3
+    readonly property color tint: kind === "ok" ? Theme.ok : kind === "warn" ? Theme.warn : kind === "bad" ? Theme.bad : neutralColor
 
     spacing: 6
 
@@ -20,7 +24,7 @@ Row {
 
     Rectangle {
         anchors.verticalCenter: parent.verticalCenter
-        visible: root.iconName === ""
+        visible: root.dot && root.iconName === ""
         width: 8
         height: 8
         radius: 4
