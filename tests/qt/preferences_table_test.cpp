@@ -313,14 +313,14 @@ TEST_F(PreferenceTableTest, AChangeSavesOnlyItsSetting)
     {
         QFile out(file);
         ASSERT_TRUE(out.open(QIODevice::WriteOnly));
-        out.write("[Emulator]\nconfirm_reset = 0\nconfirm_save = 0\n");
+        out.write("[Emulator]\nconfirm_reset = 0\nconfirm_exit = 0\n");
     }
 
     EXPECT_TRUE(preferences->set(QStringLiteral("do_auto_pause"), true));
     EXPECT_EQ(changes, 1);
     EXPECT_EQ(do_auto_pause, 1);
     EXPECT_EQ(saved(QStringLiteral("Emulator/do_auto_pause")), QStringLiteral("1"));
-    EXPECT_EQ(saved(QStringLiteral("Emulator/confirm_save")), QStringLiteral("0"));
+    EXPECT_EQ(saved(QStringLiteral("Emulator/confirm_exit")), QStringLiteral("0"));
 
     /* The same value again changes nothing */
     EXPECT_FALSE(preferences->set(QStringLiteral("do_auto_pause"), true));
