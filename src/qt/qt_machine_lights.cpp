@@ -41,11 +41,17 @@ IndicatorLights::hideActivity(int kind, bool hidden)
         hiddenKinds.append(kind);
 }
 
+void
+IndicatorLights::hideAllActivity(bool hidden)
+{
+    allHidden = hidden;
+}
+
 uint32_t
 IndicatorLights::readShown(const Light &light) const
 {
     const uint32_t flags = read(light.kind, light.index, light.latched);
-    return hiddenKinds.contains(light.kind) ? (flags & ~uint32_t(IND_ACCESS)) : flags;
+    return (allHidden || hiddenKinds.contains(light.kind)) ? (flags & ~uint32_t(IND_ACCESS)) : flags;
 }
 
 void

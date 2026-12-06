@@ -197,6 +197,15 @@ filesOf(const QVariant &files)
     return result;
 }
 
+/* Activity shows as the user has it, as on the widget window's icons:
+   while they update, and USB activity while it is on */
+void
+showActivityAsSet(IndicatorLights &lights)
+{
+    lights.hideAllActivity(!update_icons);
+    lights.hideActivity(IND_USB, !usb_activity);
+}
+
 } // namespace
 
 MachineDevices::MachineDevices(QObject *parent)
@@ -238,7 +247,7 @@ MachineDevices::refresh()
 {
     sources.clear();
     indicators.clear();
-    indicators.hideActivity(IND_USB, !usb_activity);
+    showActivityAsSet(indicators);
     const QList<DriveKind> &kinds = driveKinds();
     for (int k = 0; k < kinds.size(); k++) {
         const QList<int> drives = kinds[k].present();
@@ -541,7 +550,7 @@ MachineDevices::refreshRow(int row)
 void
 MachineDevices::readLights()
 {
-    indicators.hideActivity(IND_USB, !usb_activity);
+    showActivityAsSet(indicators);
     const QList<int> changed = indicators.poll();
     uint8_t          keys[4] {};
     keyboard_get_states(&keys[0], &keys[1], &keys[2], &keys[3]);

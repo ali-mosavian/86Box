@@ -625,6 +625,31 @@ TEST(IndicatorLights, UsbActivityShowsOnlyWhileItIsOn)
     EXPECT_EQ(fake.lights.flags(0), uint32_t(IND_WRITE));
 }
 
+TEST(IndicatorLights, ActivityShowsOnlyWhileTheIconsUpdate)
+{
+    FakeIndicators fake;
+    fake.lights.watch(IND_FLOPPY, 0, false);
+    fake.lights.watch(IND_CDROM, 1, true);
+
+    fake.lights.hideAllActivity(true);
+    fake.flags[0] = IND_READ | IND_EMPTY;
+    fake.flags[1] = IND_WRITE;
+    QList<int> medium;
+    fake.lights.poll(&medium);
+    EXPECT_EQ(fake.lights.flags(0), uint32_t(IND_EMPTY));
+    EXPECT_EQ(fake.lights.flags(1), 0u);
+    /* A disk going out still shows */
+    EXPECT_EQ(medium, QList<int> { 0 });
+    /* Latched activity is still taken */
+    EXPECT_EQ(fake.flags[1], 0u);
+
+    fake.lights.hideAllActivity(false);
+    fake.flags[1] = IND_READ;
+    fake.lights.poll();
+    EXPECT_EQ(fake.lights.flags(0), uint32_t(IND_READ | IND_EMPTY));
+    EXPECT_EQ(fake.lights.flags(1), uint32_t(IND_READ));
+}
+
 /* The rate shows once two seconds agree, as 70 and 71 do */
 TEST(SteadyRate, ShowsARateOnceTwoReadingsAgree)
 {

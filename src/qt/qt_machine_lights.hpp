@@ -41,6 +41,9 @@ public:
        the user has it off. It is still taken, so showing it again shows
        no old activity. */
     void hideActivity(int kind, bool hidden);
+    /* Hides every light's activity, as while the user has the status
+       icons not updating; media and protection still show */
+    void hideAllActivity(bool hidden);
 
     /* Reads every watched light. Answers those that changed; those whose
        medium went in or out, or whose protection changed, go in medium */
@@ -60,6 +63,7 @@ private:
     Read         read;
     QList<Light> lights;
     QList<int>   hiddenKinds;
+    bool         allHidden = false;
 };
 
 #endif
