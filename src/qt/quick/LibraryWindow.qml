@@ -135,23 +135,12 @@ Window {
         removeDialog.open()
     }
 
-    // Turns a running machine off now, asking first as its window does
-    function askToTurnOff(id) {
-        if (!library.confirmsTurnOff) {
-            library.turnOff(id)
-            return
-        }
-        turnOffDialog.machineId = id
-        turnOffDialog.open()
-    }
-
     LibraryCommands {
         id: commands
 
         library: window.library
         onRenameRequested: id => renameDialog.ask(id)
         onRemoveRequested: id => window.askToRemove(id)
-        onTurnOffRequested: id => window.askToTurnOff(id)
         onNewMachineRequested: plan => newMachine.openOn(plan)
     }
 
@@ -513,40 +502,6 @@ Window {
                     removeDialog.close()
                     for (const id of removeDialog.machineIds)
                         window.library.remove(id)
-                }
-            }
-        ]
-    }
-
-    // In the machine window's words
-    Dialog {
-        id: turnOffDialog
-
-        property string machineId: ""
-
-        ModelRow {
-            id: turningOff
-
-            model: window.library.machines
-            keyRole: "id"
-            key: turnOffDialog.machineId
-        }
-
-        title: qsTr("Turn %1 off now?").arg(turningOff.values.name || "")
-        text: qsTr("Like pulling the plug. Work that isn't saved inside the machine is lost.")
-
-        buttons: [
-            Button {
-                kind: "quiet"
-                text: qsTr("Cancel")
-                onClicked: turnOffDialog.close()
-            },
-            Button {
-                kind: "primary"
-                text: qsTr("Turn off now")
-                onClicked: {
-                    turnOffDialog.close()
-                    window.library.turnOff(turnOffDialog.machineId)
                 }
             }
         ]

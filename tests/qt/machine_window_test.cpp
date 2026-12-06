@@ -436,6 +436,26 @@ TEST_F(MachineWindowTest, TheLibraryAsksToShutDownAndTheHiddenWindowComesBack)
     EXPECT_TRUE(machine.calls.contains(QStringLiteral("close:%1,0").arg(int(CloseFlow::ShutDown)))) << machine.calls.join(", ").toStdString();
 }
 
+/* The Library's Turn off now is the window's: the same question, setting
+   and "Don't ask again", in the window, which comes back to ask */
+TEST_F(MachineWindowTest, TheLibrarysTurnOffAsksAsTheWindowsDoes)
+{
+    window->hide();
+    emit machine.commandTriggered(QStringLiteral("turn_off"));
+    settle(window);
+    EXPECT_TRUE(window->isVisible());
+    EXPECT_TRUE(texts().contains("Turn MS-DOS 6.22 off now?"));
+    EXPECT_FALSE(machine.calls.contains("turnOff"));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Don't ask again")));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Turn off now")));
+    EXPECT_TRUE(machine.calls.contains("turnOff")) << machine.calls.join(", ").toStdString();
+    EXPECT_FALSE(machine.closeFlow.confirmTurnOff());
+
+    machine.calls.clear();
+    emit machine.commandTriggered(QStringLiteral("turn_off"));
+    EXPECT_EQ(machine.calls, QStringList({ "turnOff" }));
+}
+
 TEST_F(MachineWindowTest, WithoutAskingTheLibraryShutsItDownAtOnce)
 {
     machine.closeFlow.askTurnOff = false;

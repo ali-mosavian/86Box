@@ -51,7 +51,9 @@ Window {
         nmi: () => machine.tools.sendNmi(),
         exit: () => askToClose(),
         // From the library, which already chose to shut it down
-        shut_down: () => askShutDown()
+        shut_down: () => askShutDown(),
+        // The library's Turn off now, which asks as the window's own does
+        turn_off: () => askTurnOff()
     })
 
     function keys(name) {

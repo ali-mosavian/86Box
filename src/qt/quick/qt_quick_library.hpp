@@ -58,18 +58,12 @@ class Library : public QObject {
     /* Whether it is still looking for machines */
     Q_PROPERTY(bool searching READ searching NOTIFY searchingChanged)
     /* Whether remove() moves a machine's folder to the trash, not deleting it */
-    Q_PROPERTY(bool removesToTrash READ removesToTrash NOTIFY removesToTrashChanged)
+    Q_PROPERTY(bool removesToTrash READ removesToTrash NOTIFY settingsChanged)
     /* The machine picked last, kept for the next time the window opens */
     Q_PROPERTY(QString lastSelectedId READ lastSelectedId WRITE setLastSelectedId NOTIFY lastSelectedIdChanged)
     /* Ready-made machines to start with, one row per setup with the
        SetupRoles roles */
     Q_PROPERTY(QAbstractItemModel *setups READ setups CONSTANT)
-    /* The keys of the machine window's commands, by their names there, for
-       those the Library offers too: { pause: { sequence: "Ctrl+Shift+P",
-       text: "Ctrl Shift P" } }; a command without keys is missing */
-    Q_PROPERTY(QVariantMap keys READ keys NOTIFY settingsChanged)
-    /* Whether Turn off now asks first, as the machine window does */
-    Q_PROPERTY(bool confirmsTurnOff READ confirmsTurnOff NOTIFY settingsChanged)
 
 public:
     /* What the machines model holds. Problem and notice are those of the
@@ -126,15 +120,14 @@ public:
     virtual QString             lastSelectedId() const               = 0;
     virtual void                setLastSelectedId(const QString &id) = 0;
     virtual QAbstractItemModel *setups() const                       = 0;
-    virtual QVariantMap         keys() const                         = 0;
-    virtual bool                confirmsTurnOff() const              = 0;
 
     /* Starts a machine, or shows its window when it runs */
     Q_INVOKABLE virtual void start(const QString &id) = 0;
     /* Opens a machine's hardware */
     Q_INVOKABLE virtual void editHardware(const QString &id) = 0;
     /* On a running machine: pauses it, or resumes it when paused; presses
-       its reset button; sends it Ctrl+Alt+Del; turns it off at once */
+       its reset button; sends it Ctrl+Alt+Del; turns it off now, which
+       its window asks about first as for its own Turn off now */
     Q_INVOKABLE virtual void pauseOrResume(const QString &id)  = 0;
     Q_INVOKABLE virtual void restart(const QString &id)        = 0;
     Q_INVOKABLE virtual void sendCtrlAltDel(const QString &id) = 0;
@@ -161,10 +154,9 @@ public:
 
 signals:
     void searchingChanged();
-    /* The global settings changed, here or in a machine's window: the
-       machine window's keys, and whether Turn off now asks */
+    /* The global settings changed, here or in a machine's window, such as
+       whether removing goes to the trash */
     void settingsChanged();
-    void removesToTrashChanged();
     void lastSelectedIdChanged();
     /* An action made a machine, such as a copy, for the window to select */
     void added(const QString &id);
