@@ -263,6 +263,22 @@ namespace {
             port.read  = [i] { return com_ports[i].device; };
             port.write = [i](const QVariant &v) { com_ports[i].device = v.toInt(); };
         }
+        /* As the old dialog: a device that can be plugged in goes in at
+           once while the port stays on and what it holds can be unplugged */
+        port.applies = [parallel, i, key, onKey](const Draft &draft) {
+            const bool      on        = parallel ? lpt_ports[i].enabled : com_ports[i].enabled;
+            const uint8_t   hotunplug = parallel ? lpt_ports[i].hotunplug : com_ports[i].hotunplug;
+            const device_t *device    = char_get_device(number(draft, key));
+            const bool      plugs     = device && (device->flags & DEVICE_HOTPLUG_IN);
+            return ((draft.value(onKey).toBool() == on) && (hotunplug < CHAR_PORT_NOHOTUNPLUG) && plugs) ? parts::Apply::Live : parts::Apply::Restart;
+        };
+        port.live = [&host, parallel, i](const QVariant &v) {
+            const int device = v.toInt();
+            if (parallel)
+                liveChange(host, [i, device] { lpt_ports[i].device = device; }, lpt_devices_reset);
+            else
+                liveChange(host, [i, device] { com_ports[i].device = device; }, serial_devices_reset);
+        };
         port.choices  = [parallel](const Draft &draft) { return charChoices(draft, parallel); };
         port.editable = [&host, parallel, i, onKey, closed](const Draft &draft) {
             return draft.value(onKey).toBool() && !closed(draft) && portUser(host, draft, parallel, i).isEmpty()

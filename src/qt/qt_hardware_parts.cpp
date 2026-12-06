@@ -196,10 +196,16 @@ Engine::differing(Apply apply) const
 {
     QStringList keys;
     for (const QString &key : differing()) {
-        if (part(key)->apply == apply)
+        if (applies(*part(key)) == apply)
             keys.append(key);
     }
     return keys;
+}
+
+Apply
+Engine::applies(const Part &part) const
+{
+    return part.applies ? part.applies(values) : part.apply;
 }
 
 void
@@ -208,6 +214,16 @@ Engine::write(const QStringList &keys) const
     for (const Part &part : std::as_const(table)) {
         if (part.write && keys.contains(part.key))
             part.write(values.value(part.key));
+    }
+}
+
+void
+Engine::writeLive(const QStringList &keys) const
+{
+    for (const Part &part : std::as_const(table)) {
+        const auto &write = part.live ? part.live : part.write;
+        if (write && keys.contains(part.key))
+            write(values.value(part.key));
     }
 }
 
@@ -306,7 +322,7 @@ Engine::row(const Part &part, bool running) const
             row.insert(it.key(), it.value());
     }
 
-    if (running && part.read && (part.apply == Apply::Restart)) {
+    if (running && part.read && (applies(part) == Apply::Restart)) {
         const QVariant now = part.read();
         if (!same(value, now)) {
             row.insert(QStringLiteral("tag"), tr("After restart"));

@@ -172,7 +172,7 @@ HardwarePage::commit()
     if (running()) {
         /* What changes at once is done; the rest waits for the restart */
         const QStringList live = table.parts.differing(parts::Apply::Live);
-        table.parts.write(live);
+        table.parts.writeLive(live);
         if (!live.isEmpty()) {
             config_save();
             emit configurationSaved();

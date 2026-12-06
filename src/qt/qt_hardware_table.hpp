@@ -121,6 +121,12 @@ void addOther(Table &table, Host &host);
 /* Every section */
 void build(Table &table, Host &host);
 
+/* A setting the old dialog changed without a reset. While the machine
+   runs it changes with the CPU parked and what follows from it is done at
+   once, as the old dialog did; while it is off the value is all. Not for
+   a restart's writes, which park the CPU themselves. */
+void liveChange(Host &host, const std::function<void()> &change, const std::function<void()> &effect = {});
+
 /* A device's name as the old dialogs showed it: "None" and "Internal
    device" for those entries */
 QString deviceName(const device_t *device, const char *internalName = nullptr);

@@ -149,23 +149,6 @@ namespace {
         to[N - 1] = '\0';
     }
 
-    /* A setting the old dialog changed without a reset. While the machine
-       runs it changes with the CPU parked and what follows from it is done
-       at once, as the old dialog did; while it is off the value is all. */
-    void
-    liveChange(Host &host, const std::function<void()> &change, const std::function<void()> &effect = {})
-    {
-        if (!host.running()) {
-            change();
-            return;
-        }
-        runctl_pause_wait(RUN_PAUSE_SYNC);
-        change();
-        if (effect)
-            effect();
-        runctl_resume(RUN_PAUSE_SYNC);
-    }
-
     QVariantMap
     note(const QString &key, const QString &text)
     {

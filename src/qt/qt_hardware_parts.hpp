@@ -77,6 +77,9 @@ struct Part {
        written. */
     std::function<QVariant()>             read;
     std::function<void(const QVariant &)> write;
+    /* Setting it in the running machine for a change done at once, as
+       with the CPU parked and the ports reset after. Without it, write. */
+    std::function<void(const QVariant &)> live;
     /* Its choices given the draft, fitting or not */
     std::function<Choices(const Draft &)> choices;
     /* The value it can hold given the draft, closest to the one wished
@@ -94,6 +97,9 @@ struct Part {
        its parts holds something else */
     QVariant byDefault;
     Apply    apply = Apply::Restart;
+    /* When a change reaches the running machine given the draft, for a
+       part where that depends on the value; without it, apply says */
+    std::function<Apply(const Draft &)> applies;
     /* Its choices are many: rows leave them out, the page asks for them
        when the list opens */
     bool lazy = false;
@@ -126,6 +132,8 @@ public:
     QStringList differing(Apply apply) const;
     /* Writes those parts' draft values to the emulator */
     void write(const QStringList &keys) const;
+    /* Likewise into the running machine, for changes done at once */
+    void writeLive(const QStringList &keys) const;
     /* Takes those parts back to what the emulator holds */
     void forget(const QStringList &keys);
 
@@ -151,6 +159,7 @@ public:
 private:
     QVariant fitted(const Part &part, const QVariant &wish) const;
     bool     editable(const Part &part) const;
+    Apply    applies(const Part &part) const;
 
     QList<Part>         table;
     QHash<QString, int> index;
