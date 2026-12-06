@@ -19,11 +19,15 @@ Item {
 
     // QWINDOWSIZE_MAX: no limit
     readonly property int unlimited: 16777215
-    readonly property bool active: screen !== null && !screen.resizable && !fullScreen && window.visibility === Window.Windowed
-                                   && screen.wantedSize.width > 0 && screen.wantedSize.height > 0
-    readonly property size hugged: active ? Qt.size(Math.max(smallest.width, screen.wantedSize.width),
-                                                    screen.wantedSize.height + Math.round(barsHeight))
-                                          : Qt.size(0, 0)
+    // Whether it hugs the picture whenever the window is a plain one, and
+    // the window's size then: a hidden window takes it before it shows
+    readonly property bool hugs: screen !== null && !screen.resizable && !fullScreen
+                                 && screen.wantedSize.width > 0 && screen.wantedSize.height > 0
+    readonly property size huggingSize: hugs ? Qt.size(Math.max(smallest.width, screen.wantedSize.width),
+                                                       screen.wantedSize.height + Math.round(barsHeight))
+                                             : Qt.size(0, 0)
+    readonly property bool active: hugs && window.visibility === Window.Windowed
+    readonly property size hugged: active ? huggingSize : Qt.size(0, 0)
     readonly property size minimumSize: active ? hugged : smallest
     readonly property size maximumSize: active ? hugged : Qt.size(unlimited, unlimited)
 

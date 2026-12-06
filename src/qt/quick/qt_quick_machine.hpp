@@ -133,6 +133,10 @@ public:
     /* Draws the picture at an exact size; locked, the window can't be
        sized either */
     Q_INVOKABLE virtual void setExactSize(int width, int height, bool locked);
+    /* Where its own window was left: the screen area's place and size in
+       the desktop's pixels, without the bars. Empty when nothing is kept. */
+    Q_INVOKABLE virtual QRect keptPlace() const { return kept; }
+    Q_INVOKABLE virtual void  keepPlace(const QRect &place) { kept = place; }
 
     /* For the implementation */
     void setCard(const QString &card);
@@ -173,6 +177,7 @@ private:
     bool            isShown      = false;
     bool            isFullScreen = false;
     bool            isMaximized  = false;
+    QRect           kept;
     Sizing          sizingMode   = FitWindow;
     int             scaleStep    = 1;
     QSize           exact;

@@ -1,8 +1,9 @@
 // One of the machine's other screens in its own, lighter window: its name
 // and card, a screenshot, full screen and its own size, pixels and shape;
 // drives, sound and power stay in the machine's window. Closing it only
-// hides it; the Screens menu brings it back. MachineWindow makes one for
-// each other screen.
+// hides it; the Screens menu brings it back. It opens where it was left,
+// else beside the machine's window. MachineWindow makes one for each other
+// screen.
 import QtQuick
 import QtQuick.Layouts
 import Beigebox.Ui
@@ -13,8 +14,17 @@ Window {
     property Machine machine
     property MachineScreen screen
     property string productName: ""
-    // Whether the machine's window is shown: this one follows it
+    // The machine's window: this one follows it, and opens beside it
+    property Window host: null
     property bool hostShown: true
+    // Whether the machine's window has hugged its first picture
+    property bool hostSized: true
+    // Set once it has its first place; beside a machine's window that had
+    // yet to take its size, it moves once more when that has
+    property bool placed: false
+    property bool besideUnsized: false
+
+    readonly property bool wanted: screen !== null && screen.shown && hostShown
 
     readonly property int number: screen ? screen.index + 1 : 0
     readonly property real barsHeight: bar.height + foot.height
@@ -23,26 +33,75 @@ Window {
         area.showScreenshot(file)
     }
 
-    function placeBeside(other) {
-        x = other.x + other.width + 16
-        y = other.y
+    function placeBesideHost() {
+        if (host)
+            WindowPlace.placeBeside(root, host)
+    }
+
+    function placeFirst() {
+        if (placed)
+            return
+        // At the size it shows at, so it fits where it goes
+        if (hug.hugs) {
+            width = hug.huggingSize.width
+            height = hug.huggingSize.height
+        }
+        const kept = screen.keptPlace()
+        if (WindowPlace.reachable(kept)) {
+            x = kept.x
+            y = kept.y
+            if (screen.resizable) {
+                width = kept.width
+                height = kept.height + barsHeight
+            }
+        } else {
+            placeBesideHost()
+            besideUnsized = !hostSized
+        }
+        const maximized = screen.maximized
+        placed = true
+        if (maximized)
+            showMaximized()
+    }
+
+    // Kept as it moves and as it is sized, while it is a plain window
+    function keepPlace() {
+        if (placed && visibility === Window.Windowed)
+            screen.keepPlace(Qt.rect(x, y, width, height - barsHeight))
     }
 
     title: machine ? qsTr("%1 · Screen %2").arg(machine.name).arg(number) : ""
     color: Theme.panel
-    visible: screen !== null && screen.shown && hostShown
+    visible: wanted && placed
     width: 640
     height: 480 + barsHeight
+
+    Component.onCompleted: if (wanted) placeFirst()
+    onWantedChanged: if (wanted) placeFirst()
+    onHostSizedChanged: {
+        if (hostSized && besideUnsized) {
+            besideUnsized = false
+            // Once the machine's window has its new size
+            Qt.callLater(placeBesideHost)
+        }
+    }
+    onXChanged: keepPlace()
+    onYChanged: keepPlace()
+    onWidthChanged: keepPlace()
+    onHeightChanged: keepPlace()
 
     onClosing: close => {
         close.accepted = false
         root.screen.shown = false
     }
     onVisibilityChanged: {
-        if (!screen)
+        if (!screen || !placed)
             return
         screen.fullScreen = root.visibility === Window.FullScreen
-        screen.maximized = root.visibility === Window.Maximized
+        // Hidden or minimised, it keeps whether it was maximised
+        if (root.visibility === Window.Windowed || root.visibility === Window.Maximized)
+            screen.maximized = root.visibility === Window.Maximized
+        keepPlace()
     }
 
     minimumWidth: hug.minimumSize.width

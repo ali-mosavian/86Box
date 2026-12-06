@@ -218,14 +218,17 @@ MachineWindowHost::placeWindow()
 void
 MachineWindowHost::keepPlace()
 {
-    if (!window_remember || video_fullscreen || !window || (window->visibility() != QWindow::Windowed))
+    if (!window_remember || video_fullscreen || !window)
         return;
-    window_w = window->width();
-    window_h = window->height() - qRound(window->property("barsHeight").toReal());
-    if (!platformIs("wayland")) {
-        window_x = window->x();
-        window_y = window->y();
+    if (window->visibility() == QWindow::Windowed) {
+        window_w = window->width();
+        window_h = window->height() - qRound(window->property("barsHeight").toReal());
+        if (!platformIs("wayland")) {
+            window_x = window->x();
+            window_y = window->y();
+        }
     }
+    /* With the other screens' windows' places, which they keep as they move */
     config_save();
 }
 

@@ -77,8 +77,10 @@ EmulatorScreen::EmulatorScreen(int monitor, MonitorFrames *frames, EmulatorMachi
     : MachineScreen(monitor, frames, machine)
     , owner(machine)
 {
-    if (monitor > 0)
+    if (monitor > 0) {
         MachineScreen::setShown(show_second_monitors);
+        MachineScreen::setMaximized(window_remember && monitor_settings[monitor].mon_window_maximized);
+    }
     refresh();
 }
 
@@ -104,11 +106,34 @@ void
 EmulatorScreen::setMaximized(bool maximized)
 {
     MachineScreen::setMaximized(maximized);
-    if (index() == 0) {
-        monitor_settings[0].mon_window_maximized = maximized;
-        config_save();
-    }
+    monitor_settings[index()].mon_window_maximized = maximized;
+    config_save();
     place();
+}
+
+QRect
+EmulatorScreen::keptPlace() const
+{
+    const monitor_settings_t &settings = monitor_settings[index()];
+    if (!window_remember || settings.mon_window_w <= 0 || settings.mon_window_h <= 0)
+        return {};
+    return QRect(settings.mon_window_x, settings.mon_window_y, settings.mon_window_w, settings.mon_window_h);
+}
+
+void
+EmulatorScreen::keepPlace(const QRect &place)
+{
+    if (!window_remember)
+        return;
+    /* Saved with the window's place, when the machine's window closes */
+    monitor_settings_t &settings = monitor_settings[index()];
+    settings.mon_window_w        = place.width();
+    settings.mon_window_h        = place.height();
+    /* Wayland places windows itself */
+    if (!QGuiApplication::platformName().contains(QLatin1String("wayland"))) {
+        settings.mon_window_x = place.x();
+        settings.mon_window_y = place.y();
+    }
 }
 
 void

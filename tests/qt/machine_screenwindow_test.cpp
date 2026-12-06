@@ -7,7 +7,7 @@
  *          This file is part of the 86Box distribution.
  *
  *          Tests of a machine's other screen in its own window, on a fake
- *          machine, offscreen: what its bar says.
+ *          machine, offscreen: what its bar says, and where it opens.
  *
  * Authors: Ali Mosavian
  *
@@ -15,9 +15,12 @@
  */
 #include <gtest/gtest.h>
 
+#include <QScreen>
+
 #include "machine_fakes.hpp"
 #include "machine_ui_helpers.hpp"
 #include "qstring_print.hpp"
+#include "qt_quick_windowplace.hpp"
 
 using namespace machineui;
 
@@ -59,4 +62,104 @@ TEST_F(ScreenWindowTest, ShowsTheMachinesNameInFull)
         ASSERT_NE(label, nullptr) << name.toStdString();
         EXPECT_FALSE(label->property("truncated").toBool()) << name.toStdString();
     }
+}
+
+namespace {
+
+/* The machine's window with a second screen, which the tests open */
+class OtherScreenPlaceTest : public ::testing::Test {
+protected:
+    void open()
+    {
+        object = create(engine, "MachineWindow {}\n", {
+                                                          { "machine",     QVariant::fromValue<QObject *>(&machine) },
+                                                          { "productName", QStringLiteral("Beigebox")               }
+        });
+        window = qobject_cast<QQuickWindow *>(object.get());
+        ASSERT_NE(window, nullptr);
+        window->show();
+        settle(window);
+        machine.screen(1)->setShown(true);
+        settle(window);
+        for (QWindow *each : QGuiApplication::topLevelWindows())
+            if (each != window && each->isVisible() && each->title().endsWith(QStringLiteral("Screen 2")))
+                other = qobject_cast<QQuickWindow *>(each);
+        ASSERT_NE(other, nullptr);
+        settle(other);
+    }
+
+    /* Where the other screen's window goes beside the machine's: frame by
+       frame, with the gap between */
+    QPoint beside() const
+    {
+        const QRect frame = window->frameGeometry();
+        return QPoint(frame.right() + 1 + WindowPlace::gap + other->frameMargins().left(), frame.top() + other->frameMargins().top());
+    }
+
+    void TearDown() override { EXPECT_TRUE(complaints().isEmpty()) << complaints().join("\n").toStdString(); }
+
+    Complaints               collecting;
+    FakeMachine              machine { 2 };
+    QQmlEngine               engine;
+    std::unique_ptr<QObject> object;
+    QQuickWindow            *window = nullptr;
+    QQuickWindow            *other  = nullptr;
+};
+
+/* Small windows, so there is room on the right on the offscreen screen */
+void
+makeSmall(MachineScreen *screen, const QSize &size)
+{
+    screen->setWantedSize(size);
+    screen->setScale(1);
+}
+
+}
+
+TEST_F(OtherScreenPlaceTest, OpensWhereItWasLeft)
+{
+    machine.screen(1)->keepPlace(QRect(60, 50, 500, 300));
+    open();
+    EXPECT_EQ(other->position(), QPoint(60, 50));
+    EXPECT_EQ(other->size(), QSize(500, 300 + qRound(other->property("barsHeight").toReal())));
+}
+
+TEST_F(OtherScreenPlaceTest, WithNothingKeptOpensBesideTheMachinesWindow)
+{
+    makeSmall(machine.screen(), QSize(320, 200));
+    makeSmall(machine.screen(1), QSize(200, 150));
+    open();
+    EXPECT_EQ(other->position(), beside());
+    EXPECT_TRUE(window->screen()->availableGeometry().contains(other->geometry()));
+}
+
+TEST_F(OtherScreenPlaceTest, MovesBesideOnceTheMachinesWindowHasItsSize)
+{
+    // The machine hasn't drawn its first picture yet
+    machine.screen()->setScale(1);
+    makeSmall(machine.screen(1), QSize(200, 150));
+    open();
+    machine.screen()->setWantedSize(QSize(320, 200));
+    settle(window);
+    EXPECT_TRUE(QTest::qWaitFor([this] { return other->position() == beside(); }, 1000)) << other->x() << "," << other->y();
+}
+
+TEST_F(OtherScreenPlaceTest, KeepsItsPlaceAsItMoves)
+{
+    open();
+    other->setPosition(40, 30);
+    other->resize(420, 380);
+    settle(other);
+    EXPECT_EQ(machine.screen(1)->keptPlace(), QRect(40, 30, 420, 380 - qRound(other->property("barsHeight").toReal())));
+}
+
+TEST_F(OtherScreenPlaceTest, OpensMaximisedWhenItWasLeftSo)
+{
+    machine.screen(1)->setMaximized(true);
+    open();
+    EXPECT_EQ(other->visibility(), QWindow::Maximized);
+    // Hidden, it still was
+    other->close();
+    settle(window);
+    EXPECT_TRUE(machine.screen(1)->maximized());
 }

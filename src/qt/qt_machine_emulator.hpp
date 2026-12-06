@@ -53,6 +53,8 @@ public:
     void setScale(int scale) override;
     void fitWindow() override;
     void setExactSize(int width, int height, bool locked) override;
+    QRect keptPlace() const override;
+    void  keepPlace(const QRect &place) override;
 
     /* Reads its settings again from the emulator's */
     void refresh();

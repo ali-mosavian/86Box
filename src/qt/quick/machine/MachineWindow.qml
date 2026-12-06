@@ -22,6 +22,9 @@ Window {
     readonly property bool full: machine !== null && machine.fullScreen
     readonly property bool barsShown: !full
     readonly property real barsHeight: (bar.visible ? bar.height : 0) + (foot.visible ? foot.height : 0)
+    // Whether it has its first size: hugging the machine's first picture,
+    // or one the user gives it
+    readonly property bool sized: screen !== null && (screen.resizable || (screen.wantedSize.width > 0 && screen.wantedSize.height > 0))
     // The composite colours are tuned on the moving picture, so that dialog
     // leaves the machine running; the emulator's messages hold it as any
     // dialog does
@@ -453,15 +456,15 @@ Window {
             machine: root.machine
             screen: modelData
             productName: root.productName
+            host: root
             hostShown: root.visible && root.visibility !== Window.Minimized
-
-            Component.onCompleted: placeBeside(root)
+            hostSized: root.sized
 
             Connections {
                 target: other.modelData
 
                 function onBesideRequested() {
-                    other.placeBeside(root)
+                    other.placeBesideHost()
                 }
             }
         }

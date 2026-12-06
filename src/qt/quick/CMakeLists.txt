@@ -133,6 +133,8 @@ qt_add_qml_module(bbquick
         qt_quick_romset.hpp
         qt_quick_screenfit.cpp
         qt_quick_screenfit.hpp
+        qt_quick_windowplace.cpp
+        qt_quick_windowplace.hpp
         qt_quick_screenpicture.cpp
         qt_quick_screenpicture.hpp
         qt_quick_screenpipeline.cpp
