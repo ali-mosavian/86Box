@@ -7,8 +7,8 @@
 #          This file is part of the 86Box distribution.
 #
 #          CMake build script for the tests of the Qt UI, each a ctest
-#          entry: the Qt Quick UI, the VM manager's parts, the downloader
-#          and the user's ROM set.
+#          entry: the Qt Quick UI, the running machine's devices, the VM
+#          manager's parts, the downloader and the user's ROM set.
 #
 # Authors: Ali Mosavian
 #
@@ -33,6 +33,17 @@ add_executable(device_strip_tests device_strip_test.cpp)
 target_link_libraries(device_strip_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test GTest::gtest)
 add_test(NAME DeviceStrip.Base COMMAND device_strip_tests)
 set_tests_properties(DeviceStrip.Base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+
+# The running machine's devices without the emulator: used-lately lists,
+# blank images, drive menus and lights
+add_executable(machine_devices_tests machine_devices_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_devicemenus.cpp
+    ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_history.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_images.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/random.c ${CMAKE_SOURCE_DIR}/tests/utils/plat_file_stubs.cpp)
+target_include_directories(machine_devices_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include
+    ${CMAKE_BINARY_DIR}/src/include)
+set_target_properties(machine_devices_tests PROPERTIES AUTOMOC ON)
+target_link_libraries(machine_devices_tests PRIVATE bbquick Qt6::Core Qt6::Test GTest::gtest)
+add_test(NAME MachineDevices.Base COMMAND machine_devices_tests)
 
 # The VM manager's parts and the ROM folder, which need no emulator
 add_executable(vmmanager_tests vmmanager_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_drives.cpp

@@ -834,7 +834,9 @@ if(QUICK_UI)
     target_sources(ui PRIVATE qt_quick.cpp qt_quick.hpp qt_vmmanager_library.cpp qt_vmmanager_library.hpp
         qt_vmmanager_hardware.cpp qt_vmmanager_hardware.hpp qt_vmmanager_checks.cpp qt_vmmanager_checks.hpp
         qt_vmmanager_setups.cpp qt_vmmanager_setups.hpp
-        qt_userromset.cpp qt_userromset.hpp qt_romfolder.cpp qt_romfolder.hpp)
+        qt_userromset.cpp qt_userromset.hpp qt_romfolder.cpp qt_romfolder.hpp
+        qt_machine_devicemenus.cpp qt_machine_devicemenus.hpp qt_machine_history.cpp qt_machine_history.hpp
+        qt_machine_images.cpp qt_machine_images.hpp)
     # The ready-made setups: a configuration and a picture each
     qt_add_resources(ui "setups" PREFIX "/setups" BASE setups FILES
         setups/ibmpc.cfg setups/ibmpc.svg
