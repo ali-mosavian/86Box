@@ -422,6 +422,22 @@ TEST_F(LibraryWindow, ThePaletteFindsEveryMachineByNotesAndFolder)
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
+/* The detail says where the machine's folder is, and opens it */
+TEST_F(LibraryWindow, TheDetailShowsTheFolder)
+{
+    library.add(machine("a", "Alpha", {
+                                          { "folder", QStringLiteral("/home/user/machines/Alpha") }
+    }));
+    library.last         = QStringLiteral("a");
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+
+    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("/home/user/machines/Alpha")));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Open its folder")));
+    EXPECT_EQ(library.asked, QStringList({ "openFolder a" }));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
 int
 main(int argc, char **argv)
 {

@@ -1,6 +1,6 @@
 // One machine in full: its state, what is wrong with it, its newest screen,
-// its notes, its parts and its drives, with the actions on it. LibraryWindow
-// shows it beside MachineList.
+// its notes, its folder, its parts and its drives, with the actions on it.
+// LibraryWindow shows it beside MachineList.
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -205,6 +205,36 @@ Flickable {
                         text: root.machine.notes || ""
                         color: Theme.fg2
                         wrapMode: Text.Wrap
+                        elide: Text.ElideNone
+                    }
+                }
+
+                // Where its files are
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 12
+                    visible: (root.machine.folder || "") !== ""
+                    spacing: 6
+
+                    // In line with Notes above
+                    SectionHeader {
+                        Layout.leftMargin: 0
+                        Layout.rightMargin: 0
+                        title: qsTr("Folder")
+
+                        LinkButton {
+                            text: root.commands.openFolder.text(root.machine)
+                            font.pixelSize: Theme.smallSize
+                            onClicked: root.commands.openFolder.run(root.machine)
+                        }
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: root.machine.folder || ""
+                        font.pixelSize: Theme.smallSize
+                        color: Theme.fg2
+                        wrapMode: Text.WrapAnywhere
                         elide: Text.ElideNone
                     }
                 }
