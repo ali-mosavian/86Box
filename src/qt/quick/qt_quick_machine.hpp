@@ -150,6 +150,10 @@ signals:
     /* Its window should come to the front, or move beside the first one */
     void raiseRequested();
     void besideRequested();
+    /* Its window's screen area should be this large, once, in the window's
+       pixels: a size the user may change after, such as an exact size that
+       isn't locked */
+    void windowSizeRequested(const QSize &size);
 
 private:
     int             number;

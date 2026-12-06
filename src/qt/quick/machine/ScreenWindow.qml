@@ -76,6 +76,13 @@ Window {
             root.raise()
             root.requestActivate()
         }
+
+        function onWindowSizeRequested(size) {
+            if (root.visibility !== Window.Windowed)
+                root.showNormal()
+            root.width = size.width
+            root.height = size.height + root.barsHeight
+        }
     }
 
     ColumnLayout {
@@ -163,6 +170,7 @@ Window {
 
             Layout.fillWidth: true
             Layout.fillHeight: true
+            focus: true
             machine: root.machine
             screen: root.screen
             productName: root.productName

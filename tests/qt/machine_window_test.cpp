@@ -71,6 +71,14 @@ TEST_F(MachineWindowTest, ShowsTheMachineAndItsFrames)
     EXPECT_EQ(picture.pixelColor(picture.width() / 2, picture.height() / 2), QColor(200, 0, 0));
 }
 
+TEST_F(MachineWindowTest, TheMachineHasTheKeyboardFromTheStart)
+{
+    window->requestActivate();
+    settle(window);
+    QTest::keyClick(window, Qt::Key_Delete);
+    EXPECT_TRUE(machine.recorded.keys.contains(Qt::Key_Delete)) << machine.recorded.keys.size();
+}
+
 TEST_F(MachineWindowTest, PausedByHandOffersResume)
 {
     machine.reason = Machine::ByUser;
@@ -288,6 +296,54 @@ TEST_F(MachineWindowTest, AnExactSizeIsTypedIn)
     EXPECT_FALSE(machine.screen()->resizable());
 }
 
+TEST_F(MachineWindowTest, TheLibraryAsksToShutDownAndTheHiddenWindowComesBack)
+{
+    window->hide();
+    emit machine.commandTriggered(QStringLiteral("shut_down"));
+    settle(window);
+    EXPECT_TRUE(window->isVisible());
+    EXPECT_TRUE(texts().contains("Shut MS-DOS 6.22 down?"));
+    EXPECT_FALSE(machine.calls.contains(QStringLiteral("close:%1,0").arg(int(Machine::ShutDown))));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Shut down")));
+    EXPECT_TRUE(machine.calls.contains(QStringLiteral("close:%1,0").arg(int(Machine::ShutDown)))) << machine.calls.join(", ").toStdString();
+}
+
+TEST_F(MachineWindowTest, WithoutAskingTheLibraryShutsItDownAtOnce)
+{
+    machine.askTurnOff = false;
+    emit machine.commandTriggered(QStringLiteral("shut_down"));
+    EXPECT_TRUE(machine.calls.contains(QStringLiteral("close:%1,0").arg(int(Machine::ShutDown)))) << machine.calls.join(", ").toStdString();
+}
+
+TEST_F(MachineWindowTest, CompositeColoursAreTunedWhileTheMachineRuns)
+{
+    machine.composite << QVariantMap {
+        { "name",     "hue" },
+        { "text",     "Hue" },
+        { "from",     -360  },
+        { "to",       360   },
+        { "value",    0     },
+        { "standard", 0     }
+    };
+    emit machine.hardwareChanged();
+    ASSERT_TRUE(clickIcon(window, QStringLiteral("more")));
+    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Screen")));
+    ASSERT_TRUE(QTest::qWaitFor([this] { return shownTexts(window).contains("Composite colours…"); }, 1000)) << texts().join(", ").toStdString();
+    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Composite colours…")));
+    EXPECT_TRUE(texts().contains("Composite colours"));
+    // The picture changes as the colours do, so the machine keeps running
+    EXPECT_FALSE(machine.calls.contains("dialogOpen:true")) << machine.calls.join(", ").toStdString();
+}
+
+TEST_F(MachineWindowTest, TheWindowTakesASizeTheMachineAsksForOnce)
+{
+    // A size the user may change later, such as an exact size not locked
+    emit machine.screen()->windowSizeRequested(QSize(1024, 700));
+    settle(window);
+    EXPECT_EQ(window->width(), 1024);
+    EXPECT_EQ(window->height(), 700 + qRound(window->property("barsHeight").toReal()));
+}
+
 TEST(MachineWindowScreens, AnotherScreenOpensInItsOwnWindow)
 {
     Complaints  collecting;
@@ -311,6 +367,11 @@ TEST(MachineWindowScreens, AnotherScreenOpensInItsOwnWindow)
     ASSERT_NE(other, nullptr);
     settle(other);
     EXPECT_TRUE(shownTexts(other).contains("Drives, sound and power are in the main window."));
+    // Its screen has the keyboard too
+    other->requestActivate();
+    settle(other);
+    QTest::keyClick(other, Qt::Key_Delete);
+    EXPECT_TRUE(machine.recorded.keys.contains(Qt::Key_Delete));
     // Its close button only hides it
     other->close();
     settle(window);

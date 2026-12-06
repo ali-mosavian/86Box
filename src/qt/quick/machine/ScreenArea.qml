@@ -1,11 +1,12 @@
 // One of the machine's screens in a window: the guest's picture on black,
 // dimmed with the pause notice while paused, the short notices at its
 // bottom and the screenshot card at its top right. MachineWindow and
-// ScreenWindow hold one each.
+// ScreenWindow hold one each. A focus scope: given the focus, the guest's
+// screen in it has the keyboard.
 import QtQuick
 import Beigebox.Ui
 
-Item {
+FocusScope {
     id: root
 
     property Machine machine

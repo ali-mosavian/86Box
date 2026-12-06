@@ -24,7 +24,9 @@ Window {
     readonly property real barsHeight: (bar.visible ? bar.height : 0) + (foot.visible ? foot.height : 0)
     // A window that hugs its picture can't be sized by hand
     readonly property bool hugs: screen !== null && !screen.resizable && root.visibility === Window.Windowed
-    readonly property bool dialogOpen: closeDialog.opened || confirm.opened || exactSize.opened || composite.opened
+    // The composite colours are tuned on the moving picture, so that dialog
+    // leaves the machine running
+    readonly property bool dialogOpen: closeDialog.opened || confirm.opened || exactSize.opened
     readonly property bool menuOpen: moreMenu.opened || powerMenu.opened || sendKeysMenu.opened || screensMenu.opened
 
     // What each of the app's commands does, by its name
@@ -45,7 +47,9 @@ Window {
         mute: () => machine.muted = !machine.muted,
         force_interpretation: () => machine.slowCpu = !machine.slowCpu,
         nmi: () => machine.sendNmi(),
-        exit: () => askToClose()
+        exit: () => askToClose(),
+        // From the library, which already chose to shut it down
+        shut_down: () => askShutDown()
     })
 
     function keys(name) {
@@ -68,13 +72,21 @@ Window {
             closeDialog.open()
             break
         case Machine.CloseConfirms:
-            confirm.ask(qsTr("Shut %1 down?").arg(machine.name),
-                        qsTr("Closing the window shuts the machine down, like its power button. Work that isn't saved inside it is lost."),
-                        qsTr("Shut down"), false, () => machine.close(Machine.ShutDown, false))
+            askShutDown()
             break
         default:
             machine.close(machine.closeAction, false)
         }
+    }
+
+    function askShutDown() {
+        if (!machine.confirmTurnOff) {
+            machine.close(Machine.ShutDown, false)
+            return
+        }
+        confirm.ask(qsTr("Shut %1 down?").arg(machine.name),
+                    qsTr("Closing the window shuts the machine down, like its power button. Work that isn't saved inside it is lost."),
+                    qsTr("Shut down"), false, () => machine.close(Machine.ShutDown, false))
     }
 
     function askRestart() {
@@ -163,6 +175,17 @@ Window {
         when: root.hugs && root.screen.wantedSize.height > 0
         value: root.screen.wantedSize.height + root.barsHeight
         restoreMode: Binding.RestoreNone
+    }
+
+    Connections {
+        target: root.screen
+
+        function onWindowSizeRequested(size) {
+            if (root.visibility !== Window.Windowed)
+                root.showNormal()
+            root.width = Math.max(root.minimumWidth, size.width)
+            root.height = size.height + root.barsHeight
+        }
     }
 
     Connections {
@@ -366,6 +389,12 @@ Window {
         property var whenYes: null
 
         function ask(title, text, action, canStopAsking, yes) {
+            // A question from outside, such as the library's, brings the
+            // window back to be answered
+            if (!root.visible) {
+                root.show()
+                root.requestActivate()
+            }
             confirm.title = title
             confirm.text = text
             confirm.action = action

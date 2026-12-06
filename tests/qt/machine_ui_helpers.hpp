@@ -97,7 +97,8 @@ settle(QQuickWindow *window)
 {
     QCoreApplication::processEvents();
     window->grabWindow();
-    QTest::qWaitFor([window] { return popupsSettled(window); }, 2000);
+    /* Popups still fading after the wait show as they are */
+    static_cast<void>(QTest::qWaitFor([window] { return popupsSettled(window); }, 2000));
     QCoreApplication::processEvents();
 }
 
