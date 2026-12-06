@@ -23,9 +23,7 @@ extern "C" {
 #include <86box/version.h>
 }
 
-QVariantHash VMManagerConfig::generalDefaults = {
-    { "hide_tool_bar",   0 }
-};
+QVariantHash VMManagerConfig::generalDefaults = {};
 
 VMManagerConfig::VMManagerConfig(const ConfigType type, const QString &section)
 {

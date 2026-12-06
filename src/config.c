@@ -169,12 +169,6 @@ load_global_general(void)
         lang_id = plat_language_code(DEFAULT_LANGUAGE);
 
     color_scheme = ini_section_get_int(moved_setting_section(cat, "color_scheme"), "color_scheme", 0);
-
-    p = ini_section_get_string(cat, "ui_style", NULL);
-    if (p != NULL)
-        snprintf(ui_style, sizeof(ui_style), "%s", p);
-    else
-        ui_style[0] = '\0';
 }
 
 static void
@@ -202,7 +196,6 @@ load_global_emulator(void)
 
     confirm_reset = ini_section_get_int(cat, "confirm_reset", 1);
     confirm_exit  = ini_section_get_int(cat, "confirm_exit", 1);
-    confirm_save  = ini_section_get_int(cat, "confirm_save", 1);
 
     vmm_disabled = ini_section_get_int(cat, "vmm_disabled", 0);
 
@@ -599,7 +592,6 @@ load_global_legacy(void)
 
     confirm_reset = ini_section_get_int(cat, "confirm_reset", 1);
     confirm_exit  = ini_section_get_int(cat, "confirm_exit", 1);
-    confirm_save  = ini_section_get_int(cat, "confirm_save", 1);
     color_scheme  = ini_section_get_int(cat, "color_scheme", 0);
 
     inhibit_multimedia_keys = ini_section_get_int(cat, "inhibit_multimedia_keys", 0);
@@ -3795,11 +3787,6 @@ save_global_general(void)
     else
         ini_section_delete_var(cat, "color_scheme");
 
-    if (ui_style[0] != '\0')
-        ini_section_set_string(cat, "ui_style", ui_style);
-    else
-        ini_section_delete_var(cat, "ui_style");
-
     ini_delete_section_if_empty(global, cat);
 }
 
@@ -3836,12 +3823,6 @@ save_global_emulator(void)
         ini_section_set_int(cat, "confirm_exit", confirm_exit);
     else
         ini_section_delete_var(cat, "confirm_exit");
-
-    if (confirm_save != 1)
-        ini_section_set_int(cat, "confirm_save", confirm_save);
-    else
-        ini_section_delete_var(cat, "confirm_save");
-
 
     if (chd_precache_level)
         ini_section_set_int(cat, "chd_precache_level", chd_precache_level);
