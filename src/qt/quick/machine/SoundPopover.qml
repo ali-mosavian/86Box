@@ -58,9 +58,9 @@ Popover {
                 id: volume
 
                 width: 170
+                // The same range as each source's and the More menu's
                 from: root.sound ? root.sound.minGain : -18
-                // As loud as the machine makes it, 100%, at most
-                to: 0
+                to: root.sound ? root.sound.maxGain : 18
                 stepSize: 1
                 snapMode: T.Slider.SnapAlways
                 value: root.sound ? root.sound.volume : 0
@@ -71,7 +71,7 @@ Popover {
 
             Label {
                 anchors.verticalCenter: parent.verticalCenter
-                text: qsTr("%1%").arg(root.sound ? Math.min(100, root.sound.percentOf(volume.value)) : 100)
+                text: qsTr("%1%").arg(root.sound ? root.sound.percentOf(volume.value) : 100)
                 color: Theme.fg2
                 font.pixelSize: Theme.smallSize
             }

@@ -797,6 +797,36 @@ TEST_F(DeviceStrip, SoundPanelMutesAndResetsASource)
     EXPECT_EQ(sound->sources().at(0).toMap().value(QStringLiteral("gain")).toInt(), 0);
 }
 
+/* The panel's volume and each source's gain share one range, the one the
+   More menu's volume has too: -18 to +18 dB, as the old gain dialog had */
+TEST_F(DeviceStrip, SoundPanelSlidersSpanTheWholeGainRange)
+{
+    open();
+    click(find(strip, [](const QQuickItem *item) { return item->property("name").toString() == QStringLiteral("volume"); }));
+    auto     *sound    = devices->sound();
+    const int quietest = sound->property("minGain").toInt();
+    const int loudest  = sound->property("maxGain").toInt();
+    EXPECT_EQ(quietest, -18);
+    EXPECT_EQ(loudest, 18);
+
+    int sliders = 0;
+    find(overlay(), [&](const QQuickItem *item) {
+        if (item->inherits("QQuickSlider") && item->isVisible()) {
+            sliders++;
+            EXPECT_EQ(item->property("from").toInt(), quietest);
+            EXPECT_EQ(item->property("to").toInt(), loudest);
+        }
+        return false;
+    });
+    /* The volume and CD audio */
+    EXPECT_EQ(sliders, 2);
+
+    /* Louder than the machine's own shows as more than 100% */
+    sound->setVolume(6);
+    settle();
+    EXPECT_TRUE(texts(overlay()).contains(QStringLiteral("200%"))) << qPrintable(texts(overlay()).join(QStringLiteral(", ")));
+}
+
 TEST_F(DeviceStrip, ProblemsShowOverTheStrip)
 {
     open();

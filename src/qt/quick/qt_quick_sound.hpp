@@ -62,8 +62,9 @@ public:
     bool         muted() const { return isMuted; }
     int          volume() const { return master; }
     QVariantList sources() const { return list; }
-    int          minGain() const { return -18; }
-    int          maxGain() const { return 18; }
+    /* The emulator's gain range, in dB, for the volume and every source */
+    int          minGain() const;
+    int          maxGain() const;
     QStringList  midiDevices() const { return outputs; }
     int          midiDevice() const { return output; }
     QString      display() const { return synth; }

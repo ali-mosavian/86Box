@@ -120,6 +120,11 @@ extern void            sound_source_reopen_all(void);
 
 extern int  sound_gain;
 
+/* The ends of a machine's master gain and of each source's, in dB: every
+   volume slider's range */
+#define SOUND_GAIN_MIN (-18)
+#define SOUND_GAIN_MAX 18
+
 /* What every machine's output plays at: the machine's own gain in dB,
    muted or not, scaled by the app's volume in percent */
 static inline double
