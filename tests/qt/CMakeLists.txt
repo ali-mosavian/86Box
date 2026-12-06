@@ -66,3 +66,9 @@ add_executable(hardware_parts_tests hardware_parts_test.cpp ${CMAKE_SOURCE_DIR}/
 target_include_directories(hardware_parts_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt)
 target_link_libraries(hardware_parts_tests PRIVATE Qt6::Core GTest::gtest GTest::gtest_main)
 add_test(NAME HardwareParts.Base COMMAND hardware_parts_tests)
+
+# The Hardware page's QML, on a fake Hardware and fake forms
+add_executable(hardware_ui_tests hardware_ui_test.cpp)
+target_link_libraries(hardware_ui_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test GTest::gtest)
+add_test(NAME HardwareUi.Base COMMAND hardware_ui_tests)
+set_tests_properties(HardwareUi.Base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")

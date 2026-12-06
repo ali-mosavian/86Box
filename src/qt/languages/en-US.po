@@ -79,3 +79,13 @@ msgid "%1 is missing %n disk image(s)"
 msgid_plural "%1 is missing %n disk images"
 msgstr[0] "%1 is missing %n disk image"
 msgstr[1] "%1 is missing %n disk images"
+
+msgid "%n change(s) waiting"
+msgid_plural "%n changes waiting"
+msgstr[0] "%n change waiting"
+msgstr[1] "%n changes waiting"
+
+msgid "%n change(s) wait for a restart"
+msgid_plural "%n changes wait for a restart"
+msgstr[0] "%n change waits for a restart"
+msgstr[1] "%n changes wait for a restart"

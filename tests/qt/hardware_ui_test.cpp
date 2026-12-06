@@ -1,0 +1,435 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Tests of the Hardware page's QML, driven offscreen against a
+ *          fake Hardware and fake forms: the page, its sections, folds
+ *          and search, edits reaching the interface, and a form with a
+ *          field of every kind.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#include "qstring_print.hpp"
+#include "qt_quick_colorscheme.hpp"
+#include "qt_quick_engine.hpp"
+#include "qt_quick_fieldlist.hpp"
+#include "qt_quick_form.hpp"
+#include "qt_quick_hardware.hpp"
+
+#include <QGuiApplication>
+#include <QQmlComponent>
+#include <QQmlEngine>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QSignalSpy>
+#include <QTest>
+#include <QtQml/QQmlExtensionPlugin>
+
+#include <gtest/gtest.h>
+
+#include <functional>
+#include <memory>
+
+Q_IMPORT_QML_PLUGIN(Beigebox_UiPlugin)
+
+/* The setting the emulator keeps in 86box.c */
+extern "C" {
+int color_scheme = 0;
+}
+
+namespace {
+
+QStringList complaints;
+
+void
+collectMessages(QtMsgType type, const QMessageLogContext &, const QString &message)
+{
+    if ((type != QtDebugMsg) && (type != QtInfoMsg))
+        complaints << message;
+}
+
+QVariantMap
+field(const QString &key, const QString &kind, const QString &label, const QVariantMap &more = {})
+{
+    QVariantMap f {
+        { "key",   key   },
+        { "kind",  kind  },
+        { "label", label }
+    };
+    for (auto it = more.cbegin(); it != more.cend(); ++it)
+        f.insert(it.key(), it.value());
+    return f;
+}
+
+QVariantList
+choiceList(const QStringList &texts)
+{
+    QVariantList list;
+    for (const QString &text : texts)
+        list << QVariantMap {
+            { "value", text.toLower() },
+            { "text",  text           }
+        };
+    return list;
+}
+
+/* A form with a field of every kind */
+class FakeForm final : public Form {
+public:
+    FakeForm()
+    {
+        setTitle(QStringLiteral("Sound Blaster 16 options"), QStringLiteral("In the first ISA slot"));
+        setResettable(true);
+        show({
+            field("address", "choice", "Address", { { "value", "220h" }, { "choices", choiceList({ "220h", "240h", "260h", "280h" }) } }
+               ),
+            field("rate", "choice", "Rate", { { "value", "44" }, { "choices", choiceList({ "44", "48" }) } }
+               ),
+            field("mode", "segmented", "Mode", { { "value", "a" }, { "choices", choiceList({ "A", "B", "C", "D" }) } }
+               ),
+            field("opl", "check", "Built-in synth", { { "value", true } }
+               ),
+            field("irq", "number", "IRQ", { { "value", 5 }, { "min", 2 }, { "max", 15 } }
+               ),
+            field("chs", "numbers", "Geometry", { { "value", QVariantList { 1024, 16, 63 } }, { "labels", QStringList { "C", "H", "S" } } }
+               ),
+            field("disk", "size", "Size", { { "value", 2048 }, { "units", QVariantList { QVariantMap { { "text", "MB" }, { "factor", 1 } }, QVariantMap { { "text", "GB" }, { "factor", 1024 } } } } }
+               ),
+            field("name", "text", "Name", { { "value", "card" } }
+               ),
+            field("base", "hex", "Base", { { "value", "0220" } }
+               ),
+            field("mac", "mac", "MAC", { { "value", "00:11:22" } }
+               ),
+            field("rom", "file", "ROM", { { "value", "/roms/sb16.bin" } }
+               ),
+            field("more", "fold", "More"),
+            field("kind", "tiles", "Kind", { { "fold", "more" }, { "value", "hdd" }, { "choices", QVariantList { QVariantMap { { "value", "hdd" }, { "text", "Hard disk" }, { "iconName", "hdd" } } } } }
+               ),
+            field("ports", "list", "Ports", { { "value", QVariantList { QVariantMap { { "port", 80 } } } }, { "columns", QVariantList { QVariantMap { { "key", "port" }, { "label", "Port" }, { "kind", "number" } }, QVariantMap { { "key", "name" }, { "label", "Service" } } } }, { "addText", "Add a port" } }
+               ),
+            field("postcard", "item", "POST card", { { "help", "Shows the BIOS's codes" } }
+               ),
+            field("generate", "button", "", { { "text", "Generate" } }
+               ),
+            field("tip", "note", "Takes effect after a restart", { { "warn", true } }
+               ),
+        });
+    }
+
+    void setValue(const QString &key, const QVariant &value) override { edits << qMakePair(key, value); }
+    void accept() override
+    {
+        accepted++;
+        emit finished(true);
+    }
+
+    using Form::setBusy;
+    using Form::setProgress;
+
+    QList<QPair<QString, QVariant>> edits;
+    int                             accepted = 0;
+};
+
+/* A machine with a few parts in two sections */
+class FakeHardware final : public Hardware {
+public:
+    FakeHardware()
+    {
+        show({
+            field("board", "choice", "Board", { { "section", "system" }, { "value", "a" }, { "text", "Board A" }, { "choices", choiceList({ "Board A", "Board B" }) } }
+               ),
+            field("cache", "check", "External cache", { { "section", "system" }, { "value", false } }
+               ),
+            field("timing", "fold", "Timing and accuracy", { { "section", "system" } }
+               ),
+            field("fast", "check", "Fast CPU mode", { { "section", "system" }, { "fold", "timing" }, { "value", false } }
+               ),
+            field("card", "choice", "Sound card", { { "section", "sound" }, { "value", "sb16" }, { "text", "Sound Blaster 16" }, { "lazy", true }, { "options", true } }
+               ),
+            field("addcard", "button", "", { { "section", "sound" }, { "text", "Add a sound card" }, { "help", "Up to four." } }
+               ),
+        });
+    }
+
+    QString      machineName() const override { return QStringLiteral("Windows 98"); }
+    bool         running() const override { return isRunning; }
+    QVariantList sections() const override
+    {
+        return {
+            QVariantMap { { "key", "system" }, { "label", "System" } },
+             QVariantMap { { "key", "sound" },  { "label", "Sound" }  }
+        };
+    }
+    QStringList pending() const override { return waiting; }
+    QString     lastSaved() const override { return saved; }
+    bool        canUndo() const override { return !saved.isEmpty(); }
+
+    void setValue(const QString &key, const QVariant &value) override
+    {
+        edits << qMakePair(key, value);
+        saved = key;
+        emit savedChanged();
+    }
+    QVariantList choices(const QString &, bool all) override { return choiceList(all ? QStringList { "None", "Sound Blaster 16", "AudioPCI" } : QStringList { "None", "Sound Blaster 16" }); }
+    Form        *act(const QString &key, const QString &action) override
+    {
+        acts << key + QLatin1Char(':') + action;
+        if (action != QLatin1String("options"))
+            return nullptr;
+        form = std::make_unique<FakeForm>();
+        return form.get();
+    }
+    void undo() override { acts << QStringLiteral("undo"); }
+    void start() override { acts << QStringLiteral("start"); }
+    void discardPending() override { acts << QStringLiteral("discard"); }
+
+    void run(const QStringList &changes)
+    {
+        isRunning = true;
+        waiting   = changes;
+        emit machineChanged();
+        emit pendingChanged();
+    }
+
+    QList<QPair<QString, QVariant>> edits;
+    QStringList                     acts;
+    std::unique_ptr<FakeForm>       form;
+    bool                            isRunning = false;
+    QStringList                     waiting;
+    QString                         saved;
+};
+
+QStringList
+textsOf(QQuickItem *item)
+{
+    QStringList texts;
+    if (!item->isVisible())
+        return texts;
+    if (item->inherits("QQuickText") && (item->width() > 0) && (item->height() > 0))
+        texts << item->property("text").toString();
+    for (QQuickItem *child : item->childItems())
+        texts << textsOf(child);
+    return texts;
+}
+
+QQuickItem *
+findItem(QQuickItem *item, const std::function<bool(const QQuickItem *)> &wanted)
+{
+    if (!item->isVisible())
+        return nullptr;
+    if (wanted(item))
+        return item;
+    for (QQuickItem *child : item->childItems()) {
+        if (QQuickItem *found = findItem(child, wanted))
+            return found;
+    }
+    return nullptr;
+}
+
+QQuickItem *
+named(QQuickItem *item, const QString &name)
+{
+    return findItem(item, [&name](const QQuickItem *i) { return i->objectName() == name; });
+}
+
+void
+settle(QQuickWindow *window)
+{
+    QCoreApplication::processEvents();
+    window->grabWindow();
+}
+
+void
+click(QQuickWindow *window, const QQuickItem *item)
+{
+    QTest::mouseClick(window, Qt::LeftButton, {}, item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint());
+    settle(window);
+}
+
+class HardwareUi : public ::testing::Test {
+protected:
+    void SetUp() override
+    {
+        complaints.clear();
+        previous     = qInstallMessageHandler(collectMessages);
+        color_scheme = ColorSchemeSetting::Light;
+    }
+
+    void TearDown() override
+    {
+        window.reset();
+        qInstallMessageHandler(previous);
+        EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join(QLatin1Char('\n')));
+    }
+
+    QQuickWindow *open()
+    {
+        bbquick::setupEngine(&engine);
+        QQmlComponent component(&engine);
+        component.setData("import QtQuick\nimport Beigebox.Ui\nHardwareWindow {}\n", QUrl(QStringLiteral("qrc:/test.qml")));
+        window.reset(component.createWithInitialProperties({
+            { "hardware", QVariant::fromValue<QObject *>(&hardware) }
+        }));
+        EXPECT_NE(window, nullptr) << qPrintable(component.errorString());
+        auto *quick = qobject_cast<QQuickWindow *>(window.get());
+        if (quick)
+            settle(quick);
+        return quick;
+    }
+
+    QtMessageHandler         previous = nullptr;
+    FakeHardware             hardware;
+    QQmlEngine               engine;
+    std::unique_ptr<QObject> window;
+};
+
+}
+
+TEST(FieldList, TellsViewsOnlyWhatChanged)
+{
+    FieldList  list;
+    QSignalSpy resets(&list, &QAbstractItemModel::modelReset);
+    QSignalSpy inserted(&list, &QAbstractItemModel::rowsInserted);
+    QSignalSpy removed(&list, &QAbstractItemModel::rowsRemoved);
+    QSignalSpy changed(&list, &QAbstractItemModel::dataChanged);
+
+    list.replace({ field("a", "check", "A"), field("b", "check", "B"), field("c", "check", "C") });
+    EXPECT_EQ(list.count(), 3);
+    inserted.clear();
+
+    list.replace({ field("a", "check", "A"), field("c", "check", "C!"), field("d", "check", "D") });
+    EXPECT_EQ(resets.count(), 0);
+    EXPECT_EQ(removed.count(), 1);
+    EXPECT_EQ(inserted.count(), 1);
+    EXPECT_EQ(changed.count(), 1);
+    EXPECT_EQ(list.field("c").value("label"), QStringLiteral("C!"));
+    EXPECT_EQ(list.at(2).value("key"), QStringLiteral("d"));
+    EXPECT_EQ(list.indexOf("b"), -1);
+
+    /* Kept rows that change their order start the views again */
+    list.replace({ field("d", "check", "D"), field("a", "check", "A") });
+    EXPECT_EQ(resets.count(), 1);
+    EXPECT_EQ(list.count(), 2);
+}
+
+TEST_F(HardwareUi, ShowsTheSectionsAndTheirParts)
+{
+    QQuickWindow *quick = open();
+    ASSERT_NE(quick, nullptr);
+
+    const QStringList texts = textsOf(quick->contentItem());
+    for (const char *text : { "Hardware", "System", "Sound", "Board", "Board A", "External cache", "Timing and accuracy", "Sound card", "Sound Blaster 16", "Add a sound card", "The machine is off, so changes are saved as you make them." })
+        EXPECT_TRUE(texts.contains(QString::fromUtf8(text))) << text;
+
+    /* A fold starts closed */
+    EXPECT_FALSE(texts.contains(QStringLiteral("Fast CPU mode")));
+}
+
+TEST_F(HardwareUi, AnEditReachesTheHardware)
+{
+    QQuickWindow *quick = open();
+    ASSERT_NE(quick, nullptr);
+
+    QQuickItem *check = named(quick->contentItem(), QStringLiteral("check"));
+    ASSERT_NE(check, nullptr);
+    click(quick, check);
+    ASSERT_EQ(hardware.edits.size(), 1);
+    EXPECT_EQ(hardware.edits.first().first, QStringLiteral("cache"));
+    EXPECT_EQ(hardware.edits.first().second, true);
+    EXPECT_TRUE(textsOf(quick->contentItem()).contains(QStringLiteral("Saved: cache")));
+}
+
+TEST_F(HardwareUi, AFoldOpensAndFindLooksInside)
+{
+    QQuickWindow *quick = open();
+    ASSERT_NE(quick, nullptr);
+
+    QQuickItem *fold = findItem(quick->contentItem(), [](const QQuickItem *i) {
+        return i->inherits("QQuickAbstractButton") && (i->property("height").toDouble() == 44);
+    });
+    ASSERT_NE(fold, nullptr);
+    click(quick, fold);
+    EXPECT_TRUE(textsOf(quick->contentItem()).contains(QStringLiteral("Fast CPU mode")));
+    click(quick, fold);
+    EXPECT_FALSE(textsOf(quick->contentItem()).contains(QStringLiteral("Fast CPU mode")));
+
+    window->setProperty("search", QStringLiteral("fast"));
+    settle(quick);
+    const QStringList texts = textsOf(quick->contentItem());
+    EXPECT_TRUE(texts.contains(QStringLiteral("Fast CPU mode")));
+    EXPECT_FALSE(texts.contains(QStringLiteral("Board")));
+    EXPECT_FALSE(texts.contains(QStringLiteral("Sound")));
+}
+
+TEST_F(HardwareUi, WhileRunningItListsWhatWaits)
+{
+    hardware.run({ QStringLiteral("Memory, from 16 MB to 32 MB"), QStringLiteral("Sound card, from A to B") });
+    QQuickWindow *quick = open();
+    ASSERT_NE(quick, nullptr);
+
+    const QStringList texts = textsOf(quick->contentItem());
+    for (const char *text : { "Running", "2 change(s) waiting", "Restart now", "2 change(s) wait for a restart", "Discard both", "Memory, from 16 MB to 32 MB" })
+        EXPECT_TRUE(texts.contains(QString::fromUtf8(text))) << text;
+    EXPECT_FALSE(texts.contains(QStringLiteral("Start")));
+}
+
+TEST_F(HardwareUi, AFormShowsAFieldOfEveryKind)
+{
+    QQuickWindow *quick = open();
+    ASSERT_NE(quick, nullptr);
+
+    QMetaObject::invokeMethod(window.get(), "act", Q_ARG(QVariant, QStringLiteral("card")), Q_ARG(QVariant, QStringLiteral("options")));
+    settle(quick);
+    ASSERT_NE(hardware.form, nullptr);
+    EXPECT_EQ(hardware.acts, QStringList { "card:options" });
+
+    QQuickItem       *overlay = quick->contentItem();
+    const QStringList texts   = textsOf(overlay);
+    for (const char *text : { "Sound Blaster 16 options", "In the first ISA slot", "Address", "220h", "Rate", "44", "48", "Mode", "Built-in synth", "IRQ", "Geometry", "C", "Size", "GB", "Name", "Base", "h", "MAC", "ROM", "Choose…", "More", "Ports", "Port", "Add a port", "POST card", "Add", "Generate", "Takes effect after a restart", "Defaults", "Cancel", "Done" })
+        EXPECT_TRUE(texts.contains(QString::fromUtf8(text))) << text;
+    /* Tiles sit in the closed fold */
+    EXPECT_FALSE(texts.contains(QStringLiteral("Hard disk")));
+
+    for (const char *name : { "pick", "segmented", "check", "number", "size", "text", "hex", "mac", "file" })
+        EXPECT_NE(named(overlay, QString::fromUtf8(name)), nullptr) << name;
+
+    /* An edit and the main button reach the form */
+    QQuickItem *check = findItem(overlay, [](const QQuickItem *i) { return (i->objectName() == QLatin1String("check")) && i->property("checked").toBool(); });
+    ASSERT_NE(check, nullptr);
+    click(quick, check);
+    ASSERT_EQ(hardware.form->edits.size(), 1);
+    EXPECT_EQ(hardware.form->edits.first().first, QStringLiteral("opl"));
+    EXPECT_EQ(hardware.form->edits.first().second, false);
+}
+
+TEST_F(HardwareUi, ABusyFormShowsOnlyItsProgress)
+{
+    QQuickWindow *quick = open();
+    ASSERT_NE(quick, nullptr);
+
+    QMetaObject::invokeMethod(window.get(), "act", Q_ARG(QVariant, QStringLiteral("card")), Q_ARG(QVariant, QStringLiteral("options")));
+    hardware.form->setBusy(true, QStringLiteral("Making winxp.vhd"), QStringLiteral("This takes a while."));
+    hardware.form->setProgress(0.4, QStringLiteral("3.2 of 8 GB"));
+    settle(quick);
+
+    const QStringList texts = textsOf(quick->contentItem());
+    for (const char *text : { "Making winxp.vhd", "This takes a while.", "3.2 of 8 GB" })
+        EXPECT_TRUE(texts.contains(QString::fromUtf8(text))) << text;
+    for (const char *text : { "Cancel", "Done", "Address" })
+        EXPECT_FALSE(texts.contains(QString::fromUtf8(text))) << text;
+}
+
+int
+main(int argc, char **argv)
+{
+    ::testing::InitGoogleTest(&argc, argv);
+    QGuiApplication app(argc, argv);
+    return RUN_ALL_TESTS();
+}

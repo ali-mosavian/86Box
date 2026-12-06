@@ -1,0 +1,437 @@
+// The Hardware page: every part of one machine on one scrolling page, in
+// sections with a list of them at the left and a search at the top. While the
+// machine is off each change is saved at once and can be undone; while it
+// runs, disks change at once and the rest waits for "Restart now". It knows
+// the machine only through a Hardware; qt_quick.cpp opens it.
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Layouts
+import QtQuick.Templates as T
+import QtQuick.Window
+import Beigebox.Ui
+
+Window {
+    id: window
+
+    required property Hardware hardware
+    property string productName: ""
+    property string search: ""
+    // Folds opened or closed by the user, by key
+    property var openFolds: ({})
+    // The section at the top of the page
+    property string currentSection: hardware.sections.length > 0 ? hardware.sections[0].key : ""
+
+    readonly property string needle: search.trim().toLowerCase()
+    readonly property int pendingCount: hardware.pending.length
+
+    function foldOpen(field) {
+        if (openFolds[field.key] !== undefined)
+            return openFolds[field.key]
+        return field.changed === true
+    }
+
+    function toggleFold(field) {
+        const folds = Object.assign({}, openFolds)
+        folds[field.key] = !foldOpen(field)
+        openFolds = folds
+    }
+
+    function matches(field) {
+        if (needle === "")
+            return true
+        if (field.kind === "fold" || field.kind === "heading" || field.kind === "note")
+            return false
+        return [field.label, field.help, field.text, field.tag].some(t => (t || "").toLowerCase().indexOf(needle) >= 0)
+    }
+
+    function shown(field) {
+        if (!matches(field))
+            return false
+        if (needle !== "" || !field.fold)
+            return true
+        return foldOpen(hardware.rows.field(field.fold))
+    }
+
+    function sectionShown(key) {
+        if (needle === "")
+            return true
+        for (let i = 0; i < hardware.rows.count; i++) {
+            const field = hardware.rows.at(i)
+            if (field.section === key && matches(field))
+                return true
+        }
+        return false
+    }
+
+    function sectionLabel(key) {
+        const section = hardware.sections.find(s => s.key === key)
+        return section ? section.label : ""
+    }
+
+    // Scrolls the page to a section's heading
+    function showSection(key) {
+        for (let i = 0; i < rows.count; i++) {
+            const entry = rows.itemAt(i)
+            if (entry && entry.heads && entry.field.section === key) {
+                page.contentY = Math.min(entry.y + body.y, Math.max(0, page.contentHeight - page.height))
+                return
+            }
+        }
+    }
+
+    function followScroll() {
+        let current = currentSection
+        for (let i = 0; i < rows.count; i++) {
+            const entry = rows.itemAt(i)
+            if (entry && entry.heads && entry.visible && entry.y + body.y <= page.contentY + 40)
+                current = entry.field.section
+        }
+        currentSection = current
+    }
+
+    // A row's button: opens the dialog it asks for, if any
+    function act(key, action) {
+        const form = hardware.act(key, action)
+        if (form) {
+            formDialog.form = form
+            formDialog.open()
+        }
+    }
+
+    width: 1100
+    height: 800
+    minimumWidth: 760
+    minimumHeight: 520
+    visible: true
+    color: Theme.bg
+    title: qsTr("%1 hardware").arg(hardware.machineName)
+
+    Connections {
+        target: window.hardware
+
+        function onCloseRequested() {
+            window.close()
+        }
+
+        function onFailed(message) {
+            failure.title = message
+            failure.open()
+        }
+    }
+
+    Shortcut {
+        sequence: "Ctrl+F"
+        onActivated: searchField.forceActiveFocus()
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        spacing: 0
+
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 49
+            color: Theme.panel
+
+            Rectangle {
+                anchors.bottom: parent.bottom
+                width: parent.width
+                height: 1
+                color: Theme.line
+            }
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                anchors.bottomMargin: 1
+                spacing: 12
+
+                Button {
+                    kind: "quiet"
+                    iconName: "back"
+                    text: window.hardware.machineName
+                    onClicked: window.close()
+                }
+
+                Label {
+                    text: qsTr("Hardware")
+                    font.pixelSize: Theme.titleSize
+                    font.weight: Theme.weightSemiBold
+                }
+
+                Item {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Theme.controlHeight
+
+                    TextField {
+                        id: searchField
+
+                        anchors.centerIn: parent
+                        width: Math.min(380, parent.width)
+                        iconName: "search"
+                        hint: activeFocus ? "" : qsTr("Ctrl F")
+                        clearable: true
+                        placeholderText: qsTr("Find a setting or a part")
+                        onTextChanged: window.search = text
+                        Keys.onEscapePressed: clear()
+                    }
+                }
+
+                Status {
+                    visible: window.hardware.running
+                    kind: "ok"
+                    text: qsTr("Running")
+                }
+
+                Tag {
+                    visible: window.hardware.running && window.pendingCount > 0
+                    kind: "wait"
+                    text: qsTr("%n change(s) waiting", "", window.pendingCount)
+                }
+
+                Button {
+                    kind: !window.hardware.running || window.pendingCount > 0 ? "primary" : "default"
+                    iconName: window.hardware.running ? "restart" : "play"
+                    text: window.hardware.running ? qsTr("Restart now") : qsTr("Start")
+                    enabled: !window.hardware.running || window.pendingCount > 0
+                    onClicked: window.hardware.start()
+                }
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: 0
+
+            Rectangle {
+                Layout.preferredWidth: 200
+                Layout.fillHeight: true
+                color: Theme.panel
+
+                Rectangle {
+                    anchors.right: parent.right
+                    width: 1
+                    height: parent.height
+                    color: Theme.line
+                }
+
+                Column {
+                    x: 12
+                    y: 24
+                    width: parent.width - 25
+                    spacing: 2
+
+                    Repeater {
+                        model: window.hardware.sections
+
+                        delegate: T.AbstractButton {
+                            id: link
+
+                            required property var modelData
+                            readonly property bool current: modelData.key === window.currentSection
+
+                            width: parent.width
+                            height: 30
+                            visible: window.sectionShown(modelData.key)
+                            hoverEnabled: true
+                            text: modelData.label
+                            Accessible.role: Accessible.Link
+
+                            contentItem: Label {
+                                leftPadding: 10
+                                verticalAlignment: Text.AlignVCenter
+                                text: link.text
+                                color: link.current || link.hovered ? Theme.fg : Theme.fg2
+                                font.weight: link.current ? Theme.weightSemiBold : Theme.weightRegular
+                            }
+
+                            background: Rectangle {
+                                radius: 6
+                                color: link.current ? Theme.sel : link.hovered ? Theme.hover : "transparent"
+                            }
+
+                            onClicked: window.showSection(modelData.key)
+                        }
+                    }
+                }
+            }
+
+            Flickable {
+                id: page
+
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                contentHeight: body.y + body.implicitHeight + 40
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                onContentYChanged: window.followScroll()
+
+                Column {
+                    id: body
+
+                    x: 40
+                    y: 24
+                    width: Math.min(760, page.width - 80)
+                    spacing: 0
+
+                    // How changes are kept
+                    RowLayout {
+                        width: parent.width
+                        spacing: 12
+
+                        Label {
+                            Layout.fillWidth: true
+                            text: window.hardware.running
+                                ? qsTr("%1 is running. Disks change at once. Every other part changes the next time the machine restarts, and nothing is lost until then.").arg(window.hardware.machineName)
+                                : qsTr("The machine is off, so changes are saved as you make them.")
+                            color: Theme.fg2
+                            wrapMode: Text.Wrap
+                            elide: Text.ElideNone
+                        }
+
+                        Status {
+                            visible: !window.hardware.running && window.hardware.lastSaved !== ""
+                            kind: "ok"
+                            iconName: "check"
+                            dot: false
+                            text: qsTr("Saved: %1").arg(window.hardware.lastSaved)
+                        }
+
+                        Button {
+                            visible: !window.hardware.running
+                            size: "small"
+                            iconName: "undo"
+                            text: qsTr("Undo")
+                            enabled: window.hardware.canUndo
+                            onClicked: window.hardware.undo()
+                        }
+                    }
+
+                    // What waits for a restart
+                    Item {
+                        width: parent.width
+                        height: visible ? waiting.implicitHeight + 16 : 0
+                        visible: window.hardware.running && window.pendingCount > 0
+
+                        Rectangle {
+                            y: 12
+                            width: parent.width
+                            height: waiting.implicitHeight
+                            radius: Theme.radius
+                            color: Theme.warnSoft
+
+                            ColumnLayout {
+                                id: waiting
+
+                                width: parent.width
+                                spacing: 4
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Layout.margins: 12
+                                    Layout.bottomMargin: 0
+                                    spacing: 10
+
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: qsTr("%n change(s) wait for a restart", "", window.pendingCount)
+                                        color: Theme.warn
+                                        font.weight: Theme.weightMedium
+                                    }
+
+                                    LinkButton {
+                                        text: window.pendingCount === 1 ? qsTr("Discard it") : window.pendingCount === 2 ? qsTr("Discard both") : qsTr("Discard all")
+                                        onClicked: window.hardware.discardPending()
+                                    }
+                                }
+
+                                Column {
+                                    Layout.fillWidth: true
+                                    Layout.margins: 12
+                                    Layout.topMargin: 0
+
+                                    Repeater {
+                                        model: window.hardware.pending
+
+                                        delegate: Label {
+                                            required property string modelData
+
+                                            text: modelData
+                                            color: Theme.warn
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Repeater {
+                        id: rows
+
+                        model: window.hardware.rows
+
+                        delegate: Column {
+                            id: entry
+
+                            required property var model
+                            required property int index
+                            readonly property var field: model.field
+                            // The first row of its section heads it
+                            readonly property bool heads: index === 0 || window.hardware.rows.at(index - 1).section !== field.section
+
+                            width: body.width
+
+                            Label {
+                                width: parent.width
+                                visible: entry.heads && window.sectionShown(entry.field.section)
+                                topPadding: 28
+                                bottomPadding: 8
+                                text: window.sectionLabel(entry.field.section)
+                                font.pixelSize: Theme.titleSize
+                                font.weight: Theme.weightSemiBold
+                            }
+
+                            FieldRow {
+                                width: parent.width
+                                field: entry.field
+                                open: window.foldOpen(entry.field)
+                                visible: window.shown(entry.field)
+                                choicesOf: (key, all) => window.hardware.choices(key, all)
+                                onEdited: (key, value) => window.hardware.setValue(key, value)
+                                onActed: (key, action) => window.act(key, action)
+                                onToggled: window.toggleFold(entry.field)
+                            }
+                        }
+                    }
+
+                    Label {
+                        width: parent.width
+                        topPadding: 28
+                        visible: window.needle !== "" && !window.hardware.sections.some(s => window.sectionShown(s.key))
+                        text: qsTr("Nothing matches \"%1\"").arg(window.search.trim())
+                        color: Theme.fg3
+                    }
+                }
+            }
+        }
+    }
+
+    FormDialog {
+        id: formDialog
+    }
+
+    Dialog {
+        id: failure
+
+        buttons: [
+            Button {
+                kind: "primary"
+                text: qsTr("OK")
+                onClicked: failure.close()
+            }
+        ]
+    }
+}

@@ -53,6 +53,8 @@ public:
     Q_INVOKABLE QVariantMap field(const QString &key) const;
     /* The row of a key, or -1 */
     Q_INVOKABLE int indexOf(const QString &key) const;
+    /* The field in a row, or an empty map */
+    Q_INVOKABLE QVariantMap at(int row) const { return ((row >= 0) && (row < fields.size())) ? fields.at(row) : QVariantMap(); }
 
     /* Takes the new rows, telling the views what changed */
     void replace(const QList<QVariantMap> &rows);

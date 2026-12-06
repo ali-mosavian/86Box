@@ -17,10 +17,14 @@
  */
 #include "qt_quick_form.hpp"
 
+#include <QQmlEngine>
+
 Form::Form(QObject *parent)
     : QObject(parent)
     , acceptLabel(tr("Done"))
 {
+    /* The app keeps its forms, though QML gets them from calls */
+    QQmlEngine::setObjectOwnership(this, QQmlEngine::CppOwnership);
 }
 
 void

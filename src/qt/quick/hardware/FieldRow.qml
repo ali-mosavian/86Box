@@ -1,0 +1,385 @@
+// One row of the Hardware page or of a form: a field's label and help with its
+// control, or a heading, a note, a fold or a button. Page rows sit in a line
+// each with their control at the right; form rows put the label in a column
+// at the left (inForm). Edits and buttons go out with the key they are for,
+// as a row can hold a second field: a tick box that turns its part on
+// (check) or a field after its control (inline).
+import QtQuick
+import QtQuick.Layouts
+import QtQuick.Templates as T
+import Beigebox.Ui
+
+Item {
+    id: root
+
+    property var field: ({})
+    property bool inForm: false
+    // Whether its fold is open, for a fold row
+    property bool open: false
+    property var choicesOf: null
+
+    readonly property string kind: field.kind || ""
+    readonly property bool folded: (field.fold || "") !== ""
+    // Form rows other than things to add put their label in a column
+    readonly property bool labelColumn: inForm && kind !== "item"
+
+    signal edited(string key, var value)
+    signal acted(string key, string action)
+    signal toggled()
+
+    implicitHeight: content.item ? content.item.implicitHeight : 0
+    implicitWidth: content.item ? content.item.implicitWidth : 0
+
+    Loader {
+        id: content
+
+        width: root.width
+        sourceComponent: root.kind === "heading" ? heading
+            : root.kind === "note" ? note
+            : root.kind === "fold" ? fold
+            : root.kind === "button" && !root.inForm ? button
+            : root.labelColumn ? formLine : pageLine
+    }
+
+    Component {
+        id: heading
+
+        Label {
+            topPadding: root.inForm ? 10 : 16
+            bottomPadding: 6
+            text: root.field.label || ""
+            font.weight: Theme.weightSemiBold
+        }
+    }
+
+    Component {
+        id: note
+
+        Item {
+            implicitHeight: box.implicitHeight + 12
+            implicitWidth: box.implicitWidth
+
+            Rectangle {
+                id: box
+
+                y: 6
+                width: parent.width
+                implicitHeight: noteText.implicitHeight + 16
+                radius: Theme.radius
+                color: root.field.warn ? Theme.warnSoft : Theme.well
+
+                Label {
+                    id: noteText
+
+                    x: 12
+                    y: 8
+                    width: parent.width - 24
+                    text: root.field.label || root.field.help || ""
+                    color: root.field.warn ? Theme.warn : Theme.fg2
+                    wrapMode: Text.Wrap
+                    elide: Text.ElideNone
+                }
+            }
+        }
+    }
+
+    Component {
+        id: fold
+
+        T.AbstractButton {
+            implicitHeight: 44
+            hoverEnabled: true
+            focusPolicy: Qt.StrongFocus
+            onClicked: root.toggled()
+
+            Accessible.role: Accessible.Button
+            Accessible.name: root.field.label || ""
+
+            Rectangle {
+                width: parent.width
+                height: 1
+                color: Theme.line
+            }
+
+            Row {
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 8
+
+                Icon {
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: root.open ? "down" : "right"
+                    small: true
+                    color: Theme.fg2
+                }
+
+                Label {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.field.label || ""
+                    font.weight: Theme.weightMedium
+                }
+
+                Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: root.field.changed === true && !root.open
+                    width: 6
+                    height: 6
+                    radius: 3
+                    color: Theme.accent
+                    Accessible.name: qsTr("Not as it comes")
+                }
+            }
+        }
+    }
+
+    Component {
+        id: button
+
+        Item {
+            implicitHeight: 52
+
+            Rectangle {
+                width: parent.width
+                height: 1
+                color: Theme.line
+            }
+
+            Row {
+                x: root.folded ? 20 : 0
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 12
+
+                Button {
+                    text: root.field.text || root.field.label || ""
+                    iconName: root.field.iconName || "plus"
+                    enabled: root.field.enabled !== false
+                    onClicked: root.acted(root.field.key, root.field.action || "press")
+                }
+
+                Label {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.field.help || ""
+                    font.pixelSize: Theme.smallSize
+                    color: Theme.fg3
+                }
+            }
+        }
+    }
+
+    // A page row: label and help, then the control and the row's buttons
+    Component {
+        id: pageLine
+
+        Item {
+            implicitHeight: Math.max(52, line.implicitHeight + 16)
+
+            Rectangle {
+                width: parent.width
+                height: 1
+                visible: !root.inForm || root.kind === "item"
+                color: Theme.line
+            }
+
+            // A row that waits for a restart
+            Rectangle {
+                anchors.fill: parent
+                anchors.topMargin: 3
+                anchors.bottomMargin: 2
+                anchors.leftMargin: -10
+                anchors.rightMargin: -10
+                visible: root.field.waiting === true
+                radius: Theme.radius
+                color: "transparent"
+                border.width: 1
+                border.color: Theme.warn
+            }
+
+            RowLayout {
+                id: line
+
+                x: root.folded ? 20 : 0
+                width: parent.width - x
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 16
+
+                Labels {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 160
+                }
+
+                FieldControl {
+                    id: control
+
+                    field: root.field
+                    choicesOf: root.choicesOf
+                    onEdited: value => root.edited(root.field.key, value)
+                    onActed: action => root.acted(root.field.key, action)
+                }
+
+                Inline {}
+
+                RowButtons {}
+            }
+        }
+    }
+
+    // A form row: the label in its column, the control, the help under it
+    Component {
+        id: formLine
+
+        ColumnLayout {
+            spacing: 4
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.minimumHeight: Theme.controlHeight + 8
+                spacing: 12
+
+                Label {
+                    Layout.preferredWidth: 128
+                    Layout.alignment: root.kind === "list" || root.kind === "tiles" ? Qt.AlignTop : Qt.AlignVCenter
+                    Layout.topMargin: root.kind === "list" || root.kind === "tiles" ? 8 : 0
+                    visible: root.kind !== "list" || (root.field.label || "") !== ""
+                    text: root.field.label || ""
+                    color: Theme.fg2
+                    wrapMode: Text.Wrap
+                    elide: Text.ElideNone
+                }
+
+                FieldControl {
+                    Layout.fillWidth: root.kind === "list" || root.kind === "tiles"
+                    field: root.field
+                    choicesOf: root.choicesOf
+                    onEdited: value => root.edited(root.field.key, value)
+                    onActed: action => root.acted(root.field.key, action)
+                }
+
+                Inline {}
+
+                Item {
+                    Layout.fillWidth: root.kind !== "list" && root.kind !== "tiles"
+                }
+            }
+
+            Label {
+                Layout.fillWidth: true
+                Layout.leftMargin: 140
+                visible: (root.field.help || "") !== ""
+                text: root.field.help || ""
+                font.pixelSize: Theme.smallSize
+                font.family: root.field.mono ? Theme.mono : Theme.sans
+                color: root.field.warn ? Theme.warn : Theme.fg3
+                wrapMode: Text.Wrap
+                elide: Text.ElideNone
+            }
+        }
+    }
+
+    // The label, with the tick box that turns the part on where it has one,
+    // its tag, and the help under it
+    component Labels: ColumnLayout {
+        spacing: 2
+
+        RowLayout {
+            spacing: 8
+
+            CheckBox {
+                visible: root.field.check !== undefined
+                enabled: root.field.check !== undefined && root.field.check.enabled !== false
+                checked: root.field.check !== undefined && root.field.check.value === true
+                text: root.field.label || ""
+                font.weight: Theme.weightMedium
+                onToggled: root.edited(root.field.check.key, checked)
+            }
+
+            Label {
+                Layout.fillWidth: (root.field.tag || "") === ""
+                visible: root.field.check === undefined
+                text: root.field.label || ""
+                font.weight: Theme.weightMedium
+                wrapMode: Text.Wrap
+                elide: Text.ElideNone
+            }
+
+            Tag {
+                visible: (root.field.tag || "") !== ""
+                text: root.field.tag || ""
+                kind: root.field.tagKind || "neutral"
+            }
+
+            Item {
+                Layout.fillWidth: (root.field.tag || "") !== "" || root.field.check !== undefined
+            }
+        }
+
+        Label {
+            Layout.fillWidth: true
+            visible: (root.field.help || "") !== ""
+            text: root.field.help || ""
+            mono: root.field.mono === true
+            font.pixelSize: Theme.smallSize
+            color: root.field.warn ? Theme.warn : Theme.fg3
+            wrapMode: Text.Wrap
+            elide: Text.ElideNone
+        }
+    }
+
+    // The field drawn after the control, such as the years beside a date
+    component Inline: FieldControl {
+        visible: root.field.inline !== undefined
+        field: root.field.inline || ({})
+        choicesOf: root.choicesOf
+        onEdited: value => root.edited(root.field.inline.key, value)
+        onActed: action => root.acted(root.field.inline.key, action)
+    }
+
+    // Options, remove and more
+    component RowButtons: Row {
+        spacing: 2
+
+        Button {
+            visible: root.field.options === true
+            kind: "quiet"
+            iconName: "sliders"
+            enabled: root.field.optionsEnabled !== false
+            hint: qsTr("Options")
+            Accessible.name: qsTr("Options of %1").arg(root.field.label || "")
+            onClicked: root.acted(root.field.key, "options")
+        }
+
+        Button {
+            visible: root.field.removable === true
+            kind: "quiet"
+            iconName: "x"
+            Accessible.name: qsTr("Remove %1").arg(root.field.label || "")
+            onClicked: root.acted(root.field.key, "remove")
+        }
+
+        Button {
+            id: more
+
+            visible: (root.field.menu || []).length > 0
+            kind: "quiet"
+            iconName: "more"
+            Accessible.name: qsTr("More for %1").arg(root.field.label || "")
+            onClicked: menu.popup(more, 0, more.height + 4)
+
+            Menu {
+                id: menu
+
+                Instantiator {
+                    model: root.field.menu || []
+                    onObjectAdded: (index, object) => menu.insertItem(index, object)
+                    onObjectRemoved: (index, object) => menu.removeItem(object)
+
+                    delegate: MenuItem {
+                        required property var modelData
+
+                        text: modelData.text
+                        enabled: modelData.enabled !== false
+                        onTriggered: root.acted(root.field.key, modelData.key)
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,6 +1,6 @@
 // A question the user answers before going on, over a dimmed window: a title,
-// a line on what happens, optional content and the buttons. RenameDialog and
-// the window's remove question build on it.
+// a line on what happens, optional content and the buttons. RenameDialog, the
+// window's remove question and the Hardware page's forms build on it.
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Templates as T
@@ -14,6 +14,10 @@ Popover {
     default property alias content: body.data
     // Buttons, the main one last
     property alias buttons: buttonRow.data
+    // Buttons at the left of the foot, such as Defaults
+    property alias leftButtons: leftRow.data
+    // A line over the foot, for long dialogs
+    property bool footerLine: false
 
     parent: T.Overlay.overlay
     anchors.centerIn: parent
@@ -56,10 +60,25 @@ Popover {
             spacing: 6
         }
 
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 1
+            Layout.leftMargin: -root.leftPadding
+            Layout.rightMargin: -root.rightPadding
+            visible: root.footerLine
+            color: Theme.line
+        }
+
         RowLayout {
             Layout.fillWidth: true
-            Layout.topMargin: 6
+            Layout.topMargin: root.footerLine ? 0 : 6
             spacing: 8
+
+            Row {
+                id: leftRow
+
+                spacing: 8
+            }
 
             Item {
                 Layout.fillWidth: true
