@@ -137,6 +137,10 @@ add_library(plat STATIC
 
 add_library(ui STATIC
     qt_ui.cpp
+    qt_machine_host.cpp
+    qt_machine_host.hpp
+    qt_machine_media.cpp
+    qt_machine_media.hpp
 
     qt_mainwindow.cpp
     qt_mainwindow.hpp
@@ -844,6 +848,15 @@ if(QUICK_UI)
         qt_hardware_driveforms.hpp qt_hardware_ports.cpp qt_hardware_deviceform.cpp qt_hardware_deviceform.hpp
         qt_hardware_imagemaker.cpp qt_hardware_imagemaker.hpp qt_hardware_words.cpp qt_hardware_words.hpp
         qt_hardware_disksize.cpp qt_hardware_disksize.hpp qt_hardware_forwarding.cpp qt_hardware_forwarding.hpp)
+    # The running machine's window
+    target_sources(ui PRIVATE qt_machine_window.cpp qt_machine_window.hpp
+        qt_machine_emulator.cpp qt_machine_emulator.hpp qt_machine_frames.cpp qt_machine_frames.hpp
+        qt_machine_input.cpp qt_machine_input.hpp qt_machine_keys.cpp qt_machine_keys.hpp
+        qt_machine_messages.cpp qt_machine_messages.hpp qt_machine_pointer.cpp qt_machine_pointer.hpp
+        qt_machine_shortcuts.cpp qt_machine_shortcuts.hpp)
+    if (UNIX AND NOT APPLE AND NOT HAIKU)
+        target_sources(ui PRIVATE qt_machine_xinput2.cpp)
+    endif()
     # The ready-made setups: a configuration and a picture each
     qt_add_resources(ui "setups" PREFIX "/setups" BASE setups FILES
         setups/ibmpc.cfg setups/ibmpc.svg
@@ -853,6 +866,8 @@ if(QUICK_UI)
         setups/win98.cfg setups/win98.svg
         setups/winxp.cfg setups/winxp.svg)
     target_compile_definitions(plat PRIVATE USE_QUICK_UI)
+    # qt_main opens the machine's Qt Quick window
+    target_link_libraries(plat PRIVATE bbquick)
     target_link_libraries(ui PRIVATE bbquick bbquickplugin Qt6::Qml Qt6::Quick)
     if(QT_STATIC)
         # A static Qt needs the QML modules the UI imports linked in. Qt

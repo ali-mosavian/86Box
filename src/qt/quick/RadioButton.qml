@@ -17,28 +17,14 @@ T.RadioButton {
     font.family: Theme.sans
     font.pixelSize: Theme.textSize
 
-    indicator: Rectangle {
-        implicitWidth: 16
-        implicitHeight: 16
+    indicator: RadioMark {
         x: control.leftPadding
         y: (control.height - height) / 2
-        radius: width / 2
-        color: control.checked ? Theme.accentFill : Theme.surface
-        border.width: 1.5
-        border.color: control.checked ? Theme.accentFill : Theme.fg3
+        checked: control.checked
 
         FocusRing {
             visible: control.visualFocus
             baseRadius: parent.radius
-        }
-
-        Rectangle {
-            anchors.centerIn: parent
-            width: 6
-            height: 6
-            radius: 3
-            visible: control.checked
-            color: Theme.accentOn
         }
     }
 

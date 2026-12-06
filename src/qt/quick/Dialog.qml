@@ -14,8 +14,9 @@ Popover {
     default property alias content: body.data
     // Buttons, the main one last
     property alias buttons: buttonRow.data
-    // Buttons at the left of the foot, such as Defaults
-    property alias leftButtons: leftRow.data
+    // What goes at the footer's start, such as a "Don't ask again" tick
+    // or Defaults
+    property alias footerStart: startRow.data
     // A line over the foot, for long dialogs
     property bool footerLine: false
 
@@ -75,7 +76,7 @@ Popover {
             spacing: 8
 
             Row {
-                id: leftRow
+                id: startRow
 
                 spacing: 8
             }

@@ -78,6 +78,8 @@ extern "C" {
 #include "qt_deviceconfig.hpp"
 #include "qt_mediahistorymanager.hpp"
 #include "qt_mediamenu.hpp"
+#include "qt_machine_host.hpp"
+#include "qt_machine_media.hpp"
 #include "qt_iconindicators.hpp"
 
 std::shared_ptr<MediaMenu> MediaMenu::ptr;
@@ -2386,12 +2388,20 @@ cdrom_mount(uint8_t id, char *fn)
 void
 plat_cdrom_ui_update(uint8_t id, uint8_t reload)
 {
+    if (MachineHost::current()) {
+        MachineMedia::cdromChanged(id);
+        return;
+    }
     emit MediaMenu::ptr->onCdromUpdateUi(id);
 }
 
 void
 rdisk_eject(uint8_t id)
 {
+    if (MachineHost::current()) {
+        MachineMedia::rdiskEject(id);
+        return;
+    }
     MediaMenu::ptr->rdiskEject(id);
 }
 
@@ -2404,12 +2414,20 @@ rdisk_mount(uint8_t id, char *fn, uint8_t wp)
 void
 rdisk_reload(uint8_t id)
 {
+    if (MachineHost::current()) {
+        MachineMedia::rdiskReload(id);
+        return;
+    }
     MediaMenu::ptr->rdiskReloadPrev(id);
 }
 
 void
 mo_eject(uint8_t id)
 {
+    if (MachineHost::current()) {
+        MachineMedia::moEject(id);
+        return;
+    }
     MediaMenu::ptr->moEject(id);
 }
 
@@ -2422,12 +2440,20 @@ mo_mount(uint8_t id, char *fn, uint8_t wp)
 void
 mo_reload(uint8_t id)
 {
+    if (MachineHost::current()) {
+        MachineMedia::moReload(id);
+        return;
+    }
     MediaMenu::ptr->moReloadPrev(id);
 }
 
 void
 tape_eject(uint8_t id)
 {
+    if (MachineHost::current()) {
+        MachineMedia::tapeEject(id);
+        return;
+    }
     MediaMenu::ptr->tapeEject(id);
 }
 
@@ -2440,12 +2466,20 @@ tape_mount(uint8_t id, char *fn, uint8_t wp)
 void
 tape_reload(uint8_t id)
 {
+    if (MachineHost::current()) {
+        MachineMedia::tapeReload(id);
+        return;
+    }
     MediaMenu::ptr->tapeReloadPrev(id);
 }
 
 void
 md_eject(uint8_t id)
 {
+    if (MachineHost::current()) {
+        MachineMedia::mdEject(id);
+        return;
+    }
     MediaMenu::ptr->mdEject(id);
 }
 
@@ -2458,6 +2492,10 @@ md_mount(uint8_t id, char *fn, uint8_t wp)
 void
 md_reload(uint8_t id)
 {
+    if (MachineHost::current()) {
+        MachineMedia::mdReload(id);
+        return;
+    }
     MediaMenu::ptr->mdReloadPrev(id);
 }
 }

@@ -88,10 +88,12 @@ extern "C" {
 #include <memory>
 
 #include "qt_defs.hpp"
+#include "qt_machine_host.hpp"
 #include "qt_mainwindow.hpp"
 #include "qt_preferences.hpp"
 #ifdef USE_QUICK_UI
 #    include "qt_quick.hpp"
+#    include "qt_machine_window.hpp"
 #endif
 #include "qt_settings.hpp"
 #include "qt_signal_quit.hpp"
@@ -488,6 +490,98 @@ main_thread_fn()
 
 static std::thread *main_thread;
 
+/* Runs the machine until its window closes: resets it, starts its thread,
+   then stops it once the app ends. started() runs once it is reset. */
+static int
+runEmulator(QApplication &app, const std::function<void()> &started)
+{
+    QTimer onesec;
+    QObject::connect(&onesec, &QTimer::timeout, &app, [] {
+        pc_onesec();
+    });
+    onesec.setTimerType(Qt::PreciseTimer);
+    onesec.start(1000);
+
+    /* Initialize the rendering window, or fullscreen. */
+    QTimer::singleShot(0, &app, [started] {
+        plat_set_thread_name(nullptr, "qt_thread");
+
+        pc_reset_hard_init();
+        started();
+
+        /* The VNC renderer starts paused until a client connects. */
+#ifdef USE_VNC
+        if (vid_api == RENDERER_VNC)
+            runctl_pause(RUN_PAUSE_REMOTE);
+#endif
+
+        cpu_thread_running = true;
+        runctl_thread_starting();
+        main_thread = new std::thread(main_thread_fn);
+    });
+
+    const auto ret = app.exec();
+    runctl_request_stop();
+    main_thread->join();
+    pc_close(nullptr);
+    endblit();
+    return ret;
+}
+
+#ifdef USE_QUICK_UI
+/* What a VM manager asks of the machine, by the app's command names where
+   the window asks first */
+template <typename Socket>
+static void
+followManager(Socket &socket, EmulatorMachine *machine)
+{
+    QObject::connect(&socket, &Socket::showsettings, machine, &Machine::openHardware);
+    QObject::connect(&socket, &Socket::pause, machine, [machine] { machine->setPaused(!machine->paused()); });
+    QObject::connect(&socket, &Socket::resetVM, machine, [machine] { emit machine->commandTriggered(QStringLiteral("hard_reset")); });
+    QObject::connect(&socket, &Socket::request_shutdown, machine, [machine] { emit machine->commandTriggered(QStringLiteral("shut_down")); });
+    QObject::connect(&socket, &Socket::force_shutdown, machine, [machine] { machine->close(Machine::ShutDown, false); });
+    QObject::connect(&socket, &Socket::ctrlaltdel, machine, [] { pc_send_cad(); });
+}
+
+/* The machine in its Qt Quick window, with the VM managers' sockets */
+static int
+runQuickMachine(QApplication &app, MachineWindowHost &host)
+{
+    if (!host.open())
+        return 1;
+    EmulatorMachine *machine = host.machine();
+
+    UnixManagerSocket socket;
+    if (qgetenv("86BOX_MANAGER_SOCKET").size()) {
+        followManager(socket, machine);
+        host.managerEvents()->installEventFilter(&socket);
+        socket.connectToServer(qgetenv("86BOX_MANAGER_SOCKET"));
+    }
+
+    VMManagerClientSocket manager_socket;
+    if (qgetenv("VMM_86BOX_SOCKET").size()) {
+        manager_socket.IPCConnect(qgetenv("VMM_86BOX_SOCKET"));
+        followManager(manager_socket, machine);
+        QObject::connect(&manager_socket, &VMManagerClientSocket::vmmSupervisedChanged, machine, &EmulatorMachine::setSupervised);
+        QObject::connect(&manager_socket, &VMManagerClientSocket::globalConfigurationReloaded, &host, &MachineWindowHost::applyGlobalSettings);
+        QObject::connect(&host, &MachineWindowHost::pausedChanged, &manager_socket, [&manager_socket](bool paused) {
+            manager_socket.clientRunningStateChanged(paused ? VMManagerProtocol::RunningState::Paused : VMManagerProtocol::RunningState::Running);
+        });
+        host.managerEvents()->installEventFilter(&manager_socket);
+        QObject::connect(&app, &QGuiApplication::applicationStateChanged, &manager_socket, [&manager_socket](Qt::ApplicationState state) {
+            if (state == Qt::ApplicationActive)
+                manager_socket.windowActivated();
+        });
+
+        manager_socket.sendWinIdMessage(host.windowId());
+    }
+
+    const int ret = runEmulator(app, [] {});
+    socket.close();
+    return ret;
+}
+#endif
+
 int
 main(int argc, char *argv[])
 {
@@ -549,9 +643,27 @@ main(int argc, char *argv[])
     keyboard_getkeymap();
 #endif
 
+#ifdef USE_QUICK_UI
+    /* The machine's window is the Qt Quick one where it takes the keys and
+       the mouse; it shows the emulator's messages from the start. Developer
+       switch: the classic window instead. */
+    std::unique_ptr<MachineWindowHost> quickMachine;
+    if (!qEnvironmentVariableIsSet("BEIGEBOX_CLASSIC_UI") && MachineWindowHost::supported()) {
+        quickMachine = std::make_unique<MachineWindowHost>();
+        MachineHost::install(quickMachine.get());
+    }
+#endif
+
     if (!pc_init(argc, argv)) {
         return 0;
     }
+
+#ifdef USE_QUICK_UI
+    /* The library and the gallery have their own windows. The Hardware page
+       alone keeps the machine's, for Start. */
+    if (start_vmm || qEnvironmentVariableIsSet("BEIGEBOX_UI_GALLERY"))
+        quickMachine.reset();
+#endif
 
     qt_video_input_init();
 
@@ -600,6 +712,12 @@ main(int argc, char *argv[])
 #endif
 
     if (!quickManager && !pc_init_roms()) {
+#ifdef USE_QUICK_UI
+        if (quickMachine) {
+            quickMachine->messages()->noRoms();
+            return 6;
+        }
+#endif
         QMessageBox fatalbox(QMessageBox::Icon::Critical, QObject::tr("No ROMs found"),
                              QObject::tr("%1 could not find any usable ROM images.\n\nPlease <a href=\"%2\">download</a> a ROM set and extract it into the \"roms\" directory.").arg(EMU_DISPLAY_NAME, EMU_ROMS_URL),
                              QMessageBox::Ok);
@@ -646,7 +764,22 @@ main(int argc, char *argv[])
     }
 
     // UUID / copy / move detection
-    if (!util::compareUuid()) {
+#ifdef USE_QUICK_UI
+    if (quickMachine && !util::compareUuid()) {
+        switch (quickMachine->messages()->askArrival()) {
+            case EmulatorMessages::Arrival::Copied:
+                util::storeCurrentUuid();
+                util::generateNewMacAdresses();
+                break;
+            case EmulatorMessages::Arrival::Moved:
+                util::storeCurrentUuid();
+                break;
+            default:
+                break;
+        }
+    }
+#endif
+    if (!MachineHost::current() && !util::compareUuid()) {
         QMessageBox movewarnbox;
         movewarnbox.setIcon(QMessageBox::Icon::Warning);
         movewarnbox.setText(QObject::tr("This machine might have been moved or copied."));
@@ -712,7 +845,11 @@ main(int argc, char *argv[])
     }
 
     /* Warn the user about unsupported configs */
-    if (cpu_override) {
+#ifdef USE_QUICK_UI
+    if (quickMachine && cpu_override && !quickMachine->messages()->startUnfilteredCpu())
+        return 0;
+#endif
+    if (!MachineHost::current() && cpu_override) {
         QMessageBox warningbox(QMessageBox::Icon::Warning, QObject::tr("You are loading an unsupported configuration"),
                                QObject::tr("CPU type filtering based on selected machine is disabled for this emulated machine.\n\nThis makes it possible to choose a CPU that is otherwise incompatible with the selected machine. However, you may run into incompatibilities with the machine BIOS or other software.\n\nEnabling this setting is not officially supported and any bug reports filed may be closed as invalid."),
                                QMessageBox::NoButton);
@@ -733,6 +870,11 @@ main(int argc, char *argv[])
     exit_pause();
     timeBeginPeriod(1);
     atexit([]() -> void { timeEndPeriod(1); });
+#endif
+
+#ifdef USE_QUICK_UI
+    if (quickMachine)
+        return runQuickMachine(app, *quickMachine);
 #endif
 
     main_window = new MainWindow();
@@ -852,38 +994,7 @@ main(int argc, char *argv[])
         manager_socket.sendWinIdMessage(main_window->winId());
     }
 
-    // pc_reset_hard_init();
-
-    QTimer onesec;
-    QObject::connect(&onesec, &QTimer::timeout, &app, [] {
-        pc_onesec();
-    });
-    onesec.setTimerType(Qt::PreciseTimer);
-    onesec.start(1000);
-
-    /* Initialize the rendering window, or fullscreen. */
-    QTimer::singleShot(0, &app, [] {
-        plat_set_thread_name(nullptr, "qt_thread");
-
-        pc_reset_hard_init();
-        main_window->updateMouseStrings();
-
-        /* The VNC renderer starts paused until a client connects. */
-#ifdef USE_VNC
-        if (vid_api == RENDERER_VNC)
-            runctl_pause(RUN_PAUSE_REMOTE);
-#endif
-
-        cpu_thread_running = true;
-        runctl_thread_starting();
-        main_thread        = new std::thread(main_thread_fn);
-    });
-
-    const auto ret = app.exec();
-    runctl_request_stop();
-    main_thread->join();
-    pc_close(nullptr);
-    endblit();
+    const auto ret = runEmulator(app, [] { main_window->updateMouseStrings(); });
 
     socket.close();
     return ret;

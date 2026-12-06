@@ -17,6 +17,8 @@ T.MenuItem {
     property bool mono: false
     property bool danger: false
     property bool ticked: false
+    // A checkable item that is one choice of several shows a round mark
+    property bool radio: false
     // Keeps the icon's room when there is no icon, so texts line up
     property bool reserveIcon: checkable
 
@@ -43,6 +45,8 @@ T.MenuItem {
 
     contentItem: ItemContent {
         iconName: control.checkable ? (control.checked ? "check" : "") : control.iconName
+        radio: control.checkable && control.radio
+        radioChecked: control.checked
         iconColor: control.danger ? Theme.bad : control.checkable ? Theme.fg : Theme.fg3
         reserveIcon: control.reserveIcon
         text: control.text

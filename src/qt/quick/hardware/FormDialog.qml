@@ -165,7 +165,7 @@ Dialog {
         elide: Text.ElideNone
     }
 
-    leftButtons: [
+    footerStart: [
         Button {
             visible: !!root.form && root.form.resettable && !root.form.busy
             text: qsTr("Defaults")
