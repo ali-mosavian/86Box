@@ -845,6 +845,11 @@ if(QUICK_UI)
         setups/winxp.cfg setups/winxp.svg)
     # Preferences and About, over the global settings
     target_sources(ui PRIVATE qt_preferences_table.cpp qt_preferences_table.hpp qt_about_updates.cpp qt_about_updates.hpp)
+    # They check Beigebox's own releases whenever the build names where those
+    # are; UPDATE_CHECK stays the widget windows' check of the upstream builds
+    if(NOT EMU_RELEASES_REPOSITORY STREQUAL "")
+        target_compile_definitions(ui PRIVATE APP_UPDATE_CHECK)
+    endif()
     # The developer tools a machine's process opens
     target_sources(ui PRIVATE qt_tools_hold.cpp qt_tools_hold.hpp qt_tools_memory.cpp qt_tools_memory.hpp
         qt_tools_slots.cpp qt_tools_slots.hpp)

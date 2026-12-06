@@ -259,13 +259,12 @@ namespace {
         return new AboutInfo(facts, parent);
     }
 
-    /* The check for a newer version, for builds made to be told of one: the
-       latest release of the repository the build names. None for other
-       builds. */
+    /* The check for a newer version: the latest release of the repository
+       the build names. None for a build that names none. */
     Updates *
     makeUpdates(QObject *parent)
     {
-#ifdef UPDATE_CHECK
+#ifdef APP_UPDATE_CHECK
         auto *config  = new VMManagerConfig(VMManagerConfig::ConfigType::General);
         auto *updates = new AppUpdates(QStringLiteral(EMU_VERSION), QUrl(QStringLiteral(EMU_UPDATES_API_URL)), QUrl(QStringLiteral(EMU_RELEASES_URL)),
                                        config->settings, parent);
