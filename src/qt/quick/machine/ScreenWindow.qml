@@ -117,7 +117,10 @@ Window {
                 Label {
                     Layout.leftMargin: 4
                     Layout.fillWidth: true
-                    Layout.maximumWidth: implicitWidth
+                    // In whole pixels: a layout rounds a fraction down, and
+                    // the name would lose its last letters
+                    Layout.preferredWidth: Math.ceil(implicitWidth)
+                    Layout.maximumWidth: Math.ceil(implicitWidth)
                     text: root.machine ? root.machine.name : ""
                     font.weight: Theme.weightSemiBold
                 }
