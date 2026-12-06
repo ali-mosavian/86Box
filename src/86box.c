@@ -796,8 +796,13 @@ pc_debug_console(void)
         freopen("CONOUT$", "w", stdout);
         freopen("CONOUT$", "w", stderr);
     }
-    if (force_debug && vm_name[0])
-        SetConsoleTitle(vm_name);
+    if (force_debug && vm_name[0]) {
+        /* vm_name is UTF-8; the wide call holds whether or not UNICODE is
+           defined, as it is when Qt is linked in statically */
+        wchar_t title[sizeof(vm_name)];
+        if (MultiByteToWideChar(CP_UTF8, 0, vm_name, -1, title, (int) (sizeof(title) / sizeof(title[0]))) > 0)
+            SetConsoleTitleW(title);
+    }
 }
 #endif
 
