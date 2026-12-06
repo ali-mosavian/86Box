@@ -140,10 +140,7 @@ VMManagerSystem::loadFromCache()
     if (!QFile::exists(vmmIni))
         return cached;
 
-    QSettings settings(vmmIni, QSettings::IniFormat);
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-    settings.setIniCodec("UTF-8");
-#endif
+    QSettings  settings(vmmIni, QSettings::IniFormat);
     const auto groups = settings.childGroups();
     for (const auto &uuid : groups) {
         if (uuid.isEmpty() || uuid == "General")
@@ -179,10 +176,7 @@ VMManagerSystem::cachedConfigPaths()
     if (!QFile::exists(vmmIni))
         return paths;
 
-    QSettings settings(vmmIni, QSettings::IniFormat);
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-    settings.setIniCodec("UTF-8");
-#endif
+    QSettings  settings(vmmIni, QSettings::IniFormat);
     const auto groups = settings.childGroups();
     for (const auto &uuid : groups) {
         if (uuid.isEmpty() || uuid == "General")
@@ -251,9 +245,6 @@ VMManagerSystem::readConfig(const QString &file)
     if (settings.status() != QSettings::NoError)
         qWarning() << "Error loading" << file << " status:" << settings.status();
 
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-    settings.setIniCodec("UTF-8");
-#endif
     // General
     for (const auto &key_name : settings.childKeys()) {
         config_hash["General"][key_name] = settings.value(key_name).toString();
@@ -265,11 +256,7 @@ VMManagerSystem::readConfig(const QString &file)
             QString setting_value;
             // QSettings will interpret lines with commas as QStringList.
             // Check for it and join them back to a string.
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
             if (settings.value(key_name).typeId() == QMetaType::QStringList)
-#else
-            if (settings.value(key_name).type() == QVariant::StringList)
-#endif
                 setting_value = settings.value(key_name).toStringList().join(", ");
             else
                 setting_value = settings.value(key_name).toString();
@@ -337,10 +324,7 @@ VMManagerSystem::saveSettings()
     // Operate on a separate QSettings so we do not disturb the current group.
     const QString mine = normalizedConfigKey(config_file.absoluteFilePath());
     if (!mine.isEmpty()) {
-        QSettings cleanup(config_settings->settings->fileName(), QSettings::IniFormat);
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-        cleanup.setIniCodec("UTF-8");
-#endif
+        QSettings  cleanup(config_settings->settings->fileName(), QSettings::IniFormat);
         const auto groups = cleanup.childGroups();
         for (const auto &other : groups) {
             if (other.isEmpty() || other == "General" || other.compare(uuid, Qt::CaseInsensitive) == 0)
