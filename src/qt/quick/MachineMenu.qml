@@ -23,6 +23,11 @@ Menu {
     MenuSeparator {}
 
     CommandItem {
+        command: root.commands.rename
+        machine: root.machine
+    }
+
+    CommandItem {
         command: root.commands.duplicate
         machine: root.machine
     }

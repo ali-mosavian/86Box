@@ -60,6 +60,7 @@ public:
 
     void start(const QString &id) override;
     void editHardware(const QString &id) override;
+    void rename(const QString &id, const QString &name) override;
     void duplicate(const QString &id) override;
     void remove(const QString &id) override;
     void openFolder(const QString &id) override;

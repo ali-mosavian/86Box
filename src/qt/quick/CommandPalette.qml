@@ -8,7 +8,7 @@ import QtQuick.Layouts
 import QtQuick.Templates as T
 import Beigebox.Ui
 
-T.Popup {
+Popover {
     id: root
 
     required property Library library
@@ -33,22 +33,8 @@ T.Popup {
     x: Math.round((parent.width - width) / 2)
     y: 88
     width: Math.min(640, parent.width - 32)
-    implicitHeight: implicitContentHeight + topPadding + bottomPadding
     padding: 0
     modal: true
-    focus: true
-    closePolicy: T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutside
-
-    T.Overlay.modal: Rectangle {
-        color: Theme.scrim
-    }
-
-    enter: PopupFade {}
-    exit: PopupFade {
-        opening: false
-    }
-
-    background: PopoverFrame {}
 
     onAboutToShow: {
         field.clear()

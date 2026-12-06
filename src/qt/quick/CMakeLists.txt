@@ -75,6 +75,7 @@ qt_add_qml_module(bbquick
         TopBar.qml
         FootBar.qml
         Dialog.qml
+        RenameDialog.qml
         ProgressBar.qml
         RomSetBanner.qml
         SetupCard.qml

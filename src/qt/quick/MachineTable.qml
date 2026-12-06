@@ -24,10 +24,12 @@ FocusScope {
     // The checked machines, by id
     property var checkedIds: []
 
-    // The user moved to a row, opened a machine with a double click, or
-    // picked what to show
+    // The user moved to a row, opened a machine with a double click, asked
+    // for its menu with a right click (at a point in the window), or picked
+    // what to show
     signal currentPicked(string id)
     signal opened(string id)
+    signal menuRequested(string id, point at)
     signal runningOnlyPicked(bool runningOnly)
     signal viewPicked(string view)
     // The user asked to remove the checked machines; the window asks first
@@ -445,6 +447,14 @@ FocusScope {
                         TapHandler {
                             onTapped: row.pick()
                             onDoubleTapped: root.opened(row.id)
+                        }
+
+                        TapHandler {
+                            acceptedButtons: Qt.RightButton
+                            onTapped: eventPoint => {
+                                row.pick()
+                                root.menuRequested(row.id, eventPoint.scenePosition)
+                            }
                         }
 
                         Row {

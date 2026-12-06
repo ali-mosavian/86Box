@@ -106,6 +106,7 @@ Window {
         id: commands
 
         library: window.library
+        onRenameRequested: id => renameDialog.ask(id)
         onRemoveRequested: id => window.askToRemove(id)
     }
 
@@ -114,12 +115,11 @@ Window {
     CommandKeys {
         commands: commands.machineCommands
         machine: window.picked
-        active: window.hasSelection && !palette.visible
+        active: window.hasSelection
     }
 
     CommandKeys {
         commands: commands.libraryCommands
-        active: !palette.visible
     }
 
     Shortcut {
@@ -210,6 +210,7 @@ Window {
                     runningOnly: window.runningOnly
                     view: window.view
                     onOpened: id => window.library.start(id)
+                    onMenuRequested: (id, at) => machineMenu.popup(at.x, at.y)
                     onRunningOnlyPicked: runningOnly => window.runningOnly = runningOnly
                     onViewPicked: view => window.view = view
                 }
@@ -232,6 +233,7 @@ Window {
                 view: window.view
                 onCurrentPicked: id => list.selectedId = id
                 onOpened: id => window.library.start(id)
+                onMenuRequested: (id, at) => machineMenu.popup(at.x, at.y)
                 onRunningOnlyPicked: runningOnly => window.runningOnly = runningOnly
                 onViewPicked: view => window.view = view
                 onRemoveRequested: ids => window.askToRemove(ids)
@@ -286,6 +288,20 @@ Window {
                 text: troubled.count > 0 ? troubled.get(0, "notice") : ""
             }
         }
+    }
+
+    // The picked machine's menu, where the user right-clicks it
+    MachineMenu {
+        id: machineMenu
+
+        commands: commands
+        machine: window.picked
+    }
+
+    RenameDialog {
+        id: renameDialog
+
+        library: window.library
     }
 
     CommandPalette {

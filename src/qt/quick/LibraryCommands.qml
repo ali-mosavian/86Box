@@ -13,7 +13,9 @@ QtObject {
 
     required property Library library
 
-    // The user asked to remove a machine; the window asks to be sure
+    // The user asked to rename a machine, or to remove one; the window asks
+    // for the name, or to be sure
+    signal renameRequested(string id)
     signal removeRequested(string id)
 
     // A command with what it leaves out filled in
@@ -37,6 +39,14 @@ QtObject {
         hint: "Ctrl E",
         sequences: ["Ctrl+E"],
         run: machine => root.library.editHardware(machine.id)
+    })
+
+    readonly property var rename: command({
+        text: () => qsTr("Rename"),
+        iconName: "pencil",
+        hint: "F2",
+        sequences: ["F2"],
+        run: machine => root.renameRequested(machine.id)
     })
 
     readonly property var duplicate: command({
@@ -70,7 +80,7 @@ QtObject {
         run: machine => root.removeRequested(machine.id)
     })
 
-    readonly property var machineCommands: [start, editHardware, duplicate, openFolder, openScreenshots, remove]
+    readonly property var machineCommands: [start, editHardware, rename, duplicate, openFolder, openScreenshots, remove]
 
     // On the library
 

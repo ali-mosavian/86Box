@@ -5,7 +5,7 @@ import QtQuick.Layouts
 import QtQuick.Templates as T
 import Beigebox.Ui
 
-T.Popup {
+Popover {
     id: root
 
     property string title: ""
@@ -19,19 +19,7 @@ T.Popup {
     width: 520
     padding: 20
     modal: true
-    focus: true
     closePolicy: T.Popup.CloseOnEscape
-
-    T.Overlay.modal: Rectangle {
-        color: Theme.scrim
-    }
-
-    enter: PopupFade {}
-    exit: PopupFade {
-        opening: false
-    }
-
-    background: PopoverFrame {}
 
     contentItem: ColumnLayout {
         spacing: 14

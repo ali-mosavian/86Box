@@ -51,6 +51,7 @@
 #include <cmath>
 #include <functional>
 #include <memory>
+#include <string>
 
 Q_IMPORT_QML_PLUGIN(Beigebox_UiPlugin)
 
@@ -171,6 +172,7 @@ public:
 
     void start(const QString &id) override { asked << "start " + id; }
     void editHardware(const QString &id) override { asked << "editHardware " + id; }
+    void rename(const QString &id, const QString &name) override { asked << "rename " + id + " to " + name; }
     void duplicate(const QString &id) override { asked << "duplicate " + id; }
     void remove(const QString &id) override { asked << "remove " + id; }
     void openFolder(const QString &id) override { asked << "openFolder " + id; }
@@ -357,6 +359,32 @@ itemWith(const char *className, const char *property, const QVariant &value)
     return [=](const QQuickItem *item) { return item->inherits(className) && (item->property(property) == value); };
 }
 
+/* Adds the visible texts in an item that reach out of a card */
+void
+addTextsOutside(QQuickItem *item, const QQuickItem *card, QStringList &found)
+{
+    if (!item->isVisible())
+        return;
+    const QRectF shown = item->mapRectToItem(card, QRectF(0, 0, item->width(), item->height()));
+    if (item->inherits("QQuickText") && !QRectF(0, 0, card->width(), card->height()).adjusted(-0.5, -0.5, 0.5, 0.5).contains(shown))
+        found << item->property("text").toString();
+    for (QQuickItem *child : item->childItems())
+        addTextsOutside(child, card, found);
+}
+
+/* The texts in the open popups over a window that reach out of their card */
+QStringList
+outsideTheirPopup(QQuickWindow *window)
+{
+    QStringList found;
+    for (QQuickItem *overlay : window->contentItem()->childItems())
+        if (overlay->inherits("QQuickOverlay"))
+            for (QQuickItem *popup : overlay->childItems())
+                if (popup->inherits("QQuickPopupItem"))
+                    addTextsOutside(popup, popup, found);
+    return found;
+}
+
 /* The visible text item showing text, or null */
 QQuickItem *
 textItem(QQuickItem *item, const QString &text)
@@ -380,11 +408,11 @@ tickedMenuItems(QQuickItem *item)
 
 /* Clicks the middle of an item, if there is one */
 bool
-clickItem(QQuickWindow *window, const QQuickItem *item)
+clickItem(QQuickWindow *window, const QQuickItem *item, Qt::MouseButton button = Qt::LeftButton)
 {
     if (!item)
         return false;
-    QTest::mouseClick(window, Qt::LeftButton, {}, item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint());
+    QTest::mouseClick(window, button, {}, item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint());
     return true;
 }
 
@@ -1039,6 +1067,7 @@ TEST_F(QuickUi, LibraryKeysDoWhatTheirHintsSay)
     QTest::keyClick(window, Qt::Key_Delete);
     settle(window);
     EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("Remove First?")));
+    EXPECT_EQ(outsideTheirPopup(window), QStringList());
     EXPECT_FALSE(library.asked.contains(QStringLiteral("remove a")));
 
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
@@ -1068,6 +1097,73 @@ TEST_F(QuickUi, LibraryFollowsWhatItsActionsDid)
 
     window->close();
     EXPECT_EQ(library.last, QStringLiteral("c"));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* F2 asks for a machine's new name, and Enter gives it; the window's keys
+   wait while the dialog is open */
+TEST_F(QuickUi, LibraryRenamesAMachine)
+{
+    FakeLibrary library;
+    library.add(machine("a", "First"));
+    library.last = QStringLiteral("a");
+
+    QQmlEngine engine;
+    const auto object = openLibrary(engine, library);
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    window->requestActivate();
+
+    QTest::keyClick(window, Qt::Key_F2);
+    settle(window);
+    EXPECT_TRUE(popupTexts(window).contains(QStringLiteral("Rename First")));
+    EXPECT_EQ(outsideTheirPopup(window), QStringList());
+    for (const char key : std::string("Gaming PC"))
+        QTest::keyClick(window, key);
+    QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
+    QTest::keyClick(window, Qt::Key_Return);
+    EXPECT_EQ(library.asked, QStringList({ "rename a to Gaming PC" }));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* A right click on a machine, in the list or the table, picks it and shows
+   what can be done with it */
+TEST_F(QuickUi, LibraryShowsAMachinesMenuOnARightClick)
+{
+    FakeLibrary library;
+    library.add(machine("a", "First"));
+    library.add(machine("b", "Second"));
+    library.last = QStringLiteral("a");
+
+    QQmlEngine engine;
+    const auto object = openLibrary(engine, library);
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+
+    /* Right-clicks a machine's name and picks an item of its menu */
+    const auto pick = [window](const char *name, const char *item) {
+        EXPECT_TRUE(clickItem(window, textItem(window->contentItem(), QString::fromUtf8(name)), Qt::RightButton)) << name;
+        settle(window);
+        const QStringList texts = popupTexts(window);
+        EXPECT_EQ(outsideTheirPopup(window), QStringList());
+        EXPECT_TRUE(clickMenuItem(window, QString::fromUtf8(item))) << item;
+        settle(window);
+        return texts;
+    };
+
+    const QStringList texts = pick("Second", "Rename");
+    for (const char *text : { "Start", "Change its hardware", "Rename", "Duplicate", "Open its folder", "Screenshots", "Remove…" })
+        EXPECT_TRUE(texts.contains(QString::fromUtf8(text))) << text;
+    EXPECT_EQ(window->property("selectedId").toString(), QStringLiteral("b"));
+    EXPECT_TRUE(popupTexts(window).contains(QStringLiteral("Rename Second")));
+    QTest::keyClick(window, Qt::Key_Escape);
+    ASSERT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000));
+
+    window->setProperty("view", QStringLiteral("table"));
+    settle(window);
+    pick("First", "Duplicate");
+    EXPECT_EQ(window->property("selectedId").toString(), QStringLiteral("a"));
+    EXPECT_EQ(library.asked, QStringList({ "duplicate a" }));
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
@@ -1266,6 +1362,7 @@ TEST_F(QuickUi, CommandPaletteRunsWhatTheSearchFinds)
         EXPECT_TRUE(texts.contains(QString::fromUtf8(text))) << text;
     EXPECT_FALSE(texts.contains(QStringLiteral("Windows XP")));
     EXPECT_EQ(overflowing(window->contentItem()), QStringList());
+    EXPECT_EQ(outsideTheirPopup(window), QStringList());
     EXPECT_TRUE(press(Qt::Key_D, Qt::ControlModifier));
     EXPECT_TRUE(pressToClose(Qt::Key_Return));
     EXPECT_EQ(library.asked, QStringList({ "start a" }));
