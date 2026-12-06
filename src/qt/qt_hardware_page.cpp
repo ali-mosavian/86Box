@@ -173,8 +173,10 @@ HardwarePage::commit()
         /* What changes at once is done; the rest waits for the restart */
         const QStringList live = table.parts.differing(parts::Apply::Live);
         table.parts.write(live);
-        if (!live.isEmpty())
+        if (!live.isEmpty()) {
             config_save();
+            emit configurationSaved();
+        }
         emit pendingChanged();
         refresh();
         return;
@@ -190,6 +192,7 @@ HardwarePage::commit()
     } else {
         config_save();
         saved = change.what;
+        emit configurationSaved();
     }
     emit savedChanged();
     refresh();
@@ -311,6 +314,7 @@ HardwarePage::undo()
     }
     table.parts.write(table.parts.differing());
     config_save();
+    emit configurationSaved();
     saved.clear();
     emit savedChanged();
     refresh();

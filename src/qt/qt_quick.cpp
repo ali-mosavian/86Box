@@ -373,10 +373,12 @@ runLibrary()
 }
 
 bool
-runHardware()
+runHardware(const std::function<void()> &saved)
 {
     HardwarePage          page;
     QQmlApplicationEngine engine;
+    if (saved)
+        QObject::connect(&page, &HardwarePage::configurationSaved, &page, saved);
 
     QVariantMap properties;
     properties.insert(QStringLiteral("hardware"), QVariant::fromValue<QObject *>(&page));
@@ -390,13 +392,16 @@ runHardware()
 }
 
 void
-openHardware(RunningMachine *machine)
+openHardware(RunningMachine *machine, const std::function<void()> &saved)
 {
     static QPointer<QQuickWindow> shown;
-    openOwnWindow(shown, "HardwareWindow", [machine](QQmlApplicationEngine *engine) {
+    openOwnWindow(shown, "HardwareWindow", [machine, &saved](QQmlApplicationEngine *engine) {
+        auto *page = new HardwarePage(machine, engine);
+        if (saved)
+            QObject::connect(page, &HardwarePage::configurationSaved, page, saved);
         return QVariantMap {
-            { QStringLiteral("hardware"), QVariant::fromValue<QObject *>(new HardwarePage(machine, engine)) },
-            { QStringLiteral("productName"), QStringLiteral(EMU_DISPLAY_NAME) },
+            { QStringLiteral("hardware"),    QVariant::fromValue<QObject *>(page) },
+            { QStringLiteral("productName"), QStringLiteral(EMU_DISPLAY_NAME)     },
         };
     });
 }

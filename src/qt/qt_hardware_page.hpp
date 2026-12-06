@@ -72,6 +72,12 @@ public:
     /* Machine off: whether Start was pressed, so the caller starts it */
     bool startWanted() const { return wantsStart; }
 
+signals:
+    /* A change was saved to the configuration: one done at once on a
+       running machine, any on one that is off, or an undo. Restarts tell
+       their own. */
+    void configurationSaved();
+
 private:
     /* A device option as it was before a change, to undo it */
     struct OptionBefore {
