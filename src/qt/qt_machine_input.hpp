@@ -29,7 +29,7 @@
 #include "qt_quick_guestinput.hpp"
 
 /* The emulator's keyboard */
-class EmulatorKeyboard final : public KeyboardPort {
+class EmulatorKeyPort final : public KeyboardPort {
 public:
     void input(bool down, uint16_t code) override;
     void send(uint8_t byte) override;
@@ -84,7 +84,7 @@ private:
     void place(const GuestPointer &event);
     int  screenOf(const GuestPointer &event) const;
 
-    EmulatorKeyboard             keyboard;
+    EmulatorKeyPort              keyboard;
     MachineShortcuts             commandKeys;
     std::unique_ptr<PointerGrab> grab;
     QList<QPointer<QWindow>>     windows;

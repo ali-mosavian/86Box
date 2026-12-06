@@ -76,7 +76,7 @@ RowLayout {
         kind: "quiet"
         iconName: root.screenshotTaken ? "check" : "camera"
         Accessible.name: qsTr("Take a screenshot")
-        onClicked: root.machine.screenshot(false, false)
+        onClicked: root.machine.files.screenshot(false, false)
     }
 
     Button {

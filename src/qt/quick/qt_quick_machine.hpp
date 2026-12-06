@@ -25,9 +25,15 @@
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 
+#include "qt_quick_closeflow.hpp"
+#include "qt_quick_compositecolours.hpp"
 #include "qt_quick_framesource.hpp"
 #include "qt_quick_guestinput.hpp"
+#include "qt_quick_machinefiles.hpp"
+#include "qt_quick_machinekeyboard.hpp"
 #include "qt_quick_machinelog.hpp"
+#include "qt_quick_machinemouse.hpp"
+#include "qt_quick_machinetools.hpp"
 #include "qt_quick_messages.hpp"
 #include "qt_quick_screenfit.hpp"
 
@@ -177,7 +183,9 @@ private:
 };
 
 /* The running machine. Each setting is a property; each action an
-   invokable. The app keeps them in the emulator's settings. */
+   invokable. Its parts each have their own: the mouse, the keyboard, the
+   composite colours, closing, its files and its tools. The app keeps them
+   in the emulator's settings. */
 class Machine : public QObject {
     Q_OBJECT
     QML_ELEMENT
@@ -199,67 +207,34 @@ class Machine : public QObject {
     Q_PROPERTY(int speed READ speed NOTIFY speedChanged)
     Q_PROPERTY(bool fastForward READ fastForward NOTIFY runStateChanged)
     Q_PROPERTY(bool canFastForward READ canFastForward NOTIFY runStateChanged)
-    Q_PROPERTY(bool mouseCaptured READ mouseCaptured NOTIFY mouseCapturedChanged)
-    /* Whether the pointer or the keys can be captured at all */
-    Q_PROPERTY(bool canCapture READ canCapture NOTIFY hardwareChanged)
-    /* What follows the keys that release the mouse, in words: "releases
-       it", or with a mouse button that does too, "or the middle button
-       releases it" */
-    Q_PROPERTY(QString releaseHint READ releaseHint NOTIFY hardwareChanged)
     Q_PROPERTY(bool fullScreen READ fullScreen WRITE setFullScreen NOTIFY fullScreenChanged)
     Q_PROPERTY(QList<QObject *> screens READ screenList NOTIFY screensChanged)
     /* Keys of the app's commands by name, as shown, such as { pause: "Ctrl
        Shift P" }; a command without keys is missing */
     Q_PROPERTY(QVariantMap keys READ keys NOTIFY keysChanged)
-    /* The key combinations the user can send: { name, text } */
-    Q_PROPERTY(QVariantList keyCombinations READ keyCombinations CONSTANT)
-
-    // Parts
-    Q_PROPERTY(GuestInput *input READ input CONSTANT)
-    Q_PROPERTY(Messages *messages READ messages CONSTANT)
-    Q_PROPERTY(MachineLog *log READ log CONSTANT)
-    /* The device strip's model, or null while there is none */
-    Q_PROPERTY(QObject *devices READ devices NOTIFY devicesChanged)
-
-    // Composite colours, for a CGA card on a composite monitor
-    Q_PROPERTY(bool hasComposite READ hasComposite NOTIFY hardwareChanged)
-    /* For the composite colours: { name, text, from, to, value, standard }
-       each, standard the value a real monitor starts at */
-    Q_PROPERTY(QVariantList compositeColours READ compositeColours NOTIFY compositeChanged)
+    Q_PROPERTY(PowerButton powerButton READ powerButton NOTIFY hardwareChanged)
 
     // Sound
     Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY soundChanged)
     /* From 0 to 1 */
     Q_PROPERTY(qreal volume READ volume WRITE setVolume NOTIFY soundChanged)
 
-    // Mouse and keyboard
-    Q_PROPERTY(PointerMode pointerMode READ pointerMode WRITE setPointerMode NOTIFY inputChanged)
-    Q_PROPERTY(bool canMouse READ canMouse NOTIFY hardwareChanged)
-    Q_PROPERTY(bool canTablet READ canTablet NOTIFY hardwareChanged)
-    Q_PROPERTY(TabletTool tabletTool READ tabletTool WRITE setTabletTool NOTIFY inputChanged)
-    Q_PROPERTY(bool hasTabletTool READ hasTabletTool NOTIFY hardwareChanged)
-    Q_PROPERTY(bool keysNeedCapture READ keysNeedCapture WRITE setKeysNeedCapture NOTIFY inputChanged)
-    Q_PROPERTY(bool rightCtrlIsLeftAlt READ rightCtrlIsLeftAlt WRITE setRightCtrlIsLeftAlt NOTIFY inputChanged)
-    Q_PROPERTY(bool mouseEveryFrame READ mouseEveryFrame WRITE setMouseEveryFrame NOTIFY inputChanged)
-
-    // Speed and tools
-    Q_PROPERTY(bool slowCpu READ slowCpu WRITE setSlowCpu NOTIFY slowCpuChanged)
-    Q_PROPERTY(bool canSlowCpu READ canSlowCpu NOTIFY hardwareChanged)
-    Q_PROPERTY(bool tracing READ tracing NOTIFY tracingChanged)
-    Q_PROPERTY(bool canTrace READ canTrace CONSTANT)
-    Q_PROPERTY(PowerButton powerButton READ powerButton NOTIFY hardwareChanged)
-    /* The buses whose slots can be listed, such as "PCI" */
-    Q_PROPERTY(QStringList slotBuses READ slotBuses NOTIFY hardwareChanged)
-
     // The window
     Q_PROPERTY(bool topBarShown READ topBarShown WRITE setTopBarShown NOTIFY barsChanged)
     Q_PROPERTY(bool stripShown READ stripShown WRITE setStripShown NOTIFY barsChanged)
-    /* Whether to ask before a restart or turning it off, or before closing
-       when nothing else asks */
-    Q_PROPERTY(bool confirmRestart READ confirmRestart WRITE setConfirmRestart NOTIFY confirmChanged)
-    Q_PROPERTY(bool confirmTurnOff READ confirmTurnOff WRITE setConfirmTurnOff NOTIFY confirmChanged)
-    /* What closing the window does, or Ask */
-    Q_PROPERTY(CloseAction closeAction READ closeAction NOTIFY closeActionChanged)
+
+    // Parts
+    Q_PROPERTY(GuestInput *input READ input CONSTANT)
+    Q_PROPERTY(MachineMouse *mouse READ mouse CONSTANT)
+    Q_PROPERTY(MachineKeyboard *keyboard READ keyboard CONSTANT)
+    Q_PROPERTY(CompositeColours *composite READ composite CONSTANT)
+    Q_PROPERTY(CloseFlow *closing READ closing CONSTANT)
+    Q_PROPERTY(MachineFiles *files READ files CONSTANT)
+    Q_PROPERTY(MachineTools *tools READ tools CONSTANT)
+    Q_PROPERTY(Messages *messages READ messages CONSTANT)
+    Q_PROPERTY(MachineLog *log READ log CONSTANT)
+    /* The device strip's model, or null while there is none */
+    Q_PROPERTY(QObject *devices READ devices NOTIFY devicesChanged)
 
 public:
     enum PauseReason {
@@ -275,20 +250,6 @@ public:
     };
     Q_ENUM(PauseReason)
 
-    enum PointerMode {
-        Mouse,
-        Tablet,
-        /* A tablet, with the pointer a crosshair */
-        TabletCross,
-    };
-    Q_ENUM(PointerMode)
-
-    enum TabletTool {
-        Pen,
-        Puck,
-    };
-    Q_ENUM(TabletTool)
-
     enum PowerButton {
         /* The machine has no power button the emulator can press */
         NoPowerButton,
@@ -298,87 +259,41 @@ public:
     };
     Q_ENUM(PowerButton)
 
-    enum CloseAction {
-        Ask,
-        KeepRunning,
-        PauseIt,
-        ShutDown,
-    };
-    Q_ENUM(CloseAction)
-
-    /* What closing the window needs first */
-    enum CloseStep {
-        /* The machine holds the mouse and keys: they must be freed first */
-        CloseRefused,
-        /* Ask what should happen to the machine */
-        CloseAsks,
-        /* Ask whether to shut it down, as nothing can keep it running */
-        CloseConfirms,
-        /* Do closeAction at once */
-        CloseNow,
-    };
-    Q_ENUM(CloseStep)
-
     explicit Machine(QObject *parent = nullptr);
 
-    virtual QString          name() const       = 0;
-    virtual bool             supervised() const = 0;
-    virtual bool             paused() const     = 0;
-    virtual PauseReason      pausedBy() const   = 0;
-    virtual QString          onTop() const { return {}; }
-    virtual bool             canPause() const         = 0;
-    virtual int              speed() const            = 0;
-    virtual bool             fastForward() const      = 0;
-    virtual bool             canFastForward() const   = 0;
-    virtual bool             mouseCaptured() const    = 0;
-    virtual bool             canCapture() const       = 0;
-    virtual QString          releaseHint() const      = 0;
-    virtual bool             fullScreen() const       = 0;
-    virtual void             setFullScreen(bool full) = 0;
-    virtual QList<QObject *> screenList() const       = 0;
-    virtual QVariantMap      keys() const             = 0;
-    QVariantList             keyCombinations() const;
-    virtual GuestInput      *input() const    = 0;
-    virtual Messages        *messages() const = 0;
-    virtual MachineLog      *log() const      = 0;
-    virtual QObject         *devices() const { return nullptr; }
-    virtual bool             hasComposite() const             = 0;
-    virtual QVariantList     compositeColours() const         = 0;
-    virtual bool             muted() const                    = 0;
-    virtual void             setMuted(bool muted)             = 0;
-    virtual qreal            volume() const                   = 0;
-    virtual void             setVolume(qreal volume)          = 0;
-    virtual PointerMode      pointerMode() const              = 0;
-    virtual void             setPointerMode(PointerMode mode) = 0;
-    virtual bool             canMouse() const                 = 0;
-    virtual bool             canTablet() const                = 0;
-    virtual TabletTool       tabletTool() const               = 0;
-    virtual void             setTabletTool(TabletTool tool)   = 0;
-    virtual bool             hasTabletTool() const            = 0;
-    virtual bool             keysNeedCapture() const          = 0;
-    virtual void             setKeysNeedCapture(bool need)    = 0;
-    virtual bool             rightCtrlIsLeftAlt() const       = 0;
-    virtual void             setRightCtrlIsLeftAlt(bool on)   = 0;
-    virtual bool             mouseEveryFrame() const          = 0;
-    virtual void             setMouseEveryFrame(bool on)      = 0;
-    virtual bool             slowCpu() const                  = 0;
-    virtual void             setSlowCpu(bool slow)            = 0;
-    virtual bool             canSlowCpu() const               = 0;
-    virtual bool             tracing() const                  = 0;
-    virtual bool             canTrace() const                 = 0;
-    virtual PowerButton      powerButton() const              = 0;
-    virtual QStringList      slotBuses() const                = 0;
-    virtual bool             topBarShown() const              = 0;
-    virtual void             setTopBarShown(bool shown)       = 0;
-    virtual bool             stripShown() const               = 0;
-    virtual void             setStripShown(bool shown)        = 0;
-    virtual bool             confirmRestart() const           = 0;
-    virtual void             setConfirmRestart(bool ask)      = 0;
-    virtual bool             confirmTurnOff() const           = 0;
-    virtual void             setConfirmTurnOff(bool ask)      = 0;
-    virtual CloseAction      closeAction() const              = 0;
+    virtual QString           name() const       = 0;
+    virtual bool              supervised() const = 0;
+    virtual bool              paused() const     = 0;
+    virtual PauseReason       pausedBy() const   = 0;
+    virtual QString           onTop() const { return {}; }
+    virtual bool              canPause() const           = 0;
+    virtual int               speed() const              = 0;
+    virtual bool              fastForward() const        = 0;
+    virtual bool              canFastForward() const     = 0;
+    virtual bool              fullScreen() const         = 0;
+    virtual void              setFullScreen(bool full)   = 0;
+    virtual QList<QObject *>  screenList() const         = 0;
+    virtual QVariantMap       keys() const               = 0;
+    virtual PowerButton       powerButton() const        = 0;
+    virtual bool              muted() const              = 0;
+    virtual void              setMuted(bool muted)       = 0;
+    virtual qreal             volume() const             = 0;
+    virtual void              setVolume(qreal volume)    = 0;
+    virtual bool              topBarShown() const        = 0;
+    virtual void              setTopBarShown(bool shown) = 0;
+    virtual bool              stripShown() const         = 0;
+    virtual void              setStripShown(bool shown)  = 0;
+    virtual GuestInput       *input() const              = 0;
+    virtual MachineMouse     *mouse() const              = 0;
+    virtual MachineKeyboard  *keyboard() const           = 0;
+    virtual CompositeColours *composite() const          = 0;
+    virtual CloseFlow        *closing() const            = 0;
+    virtual MachineFiles     *files() const              = 0;
+    virtual MachineTools     *tools() const              = 0;
+    virtual Messages         *messages() const           = 0;
+    virtual MachineLog       *log() const                = 0;
+    virtual QObject          *devices() const { return nullptr; }
 
-    // Running
     Q_INVOKABLE virtual void setPaused(bool paused)  = 0;
     Q_INVOKABLE virtual void setFastForward(bool on) = 0;
     /* Presses the reset button */
@@ -387,45 +302,12 @@ public:
     Q_INVOKABLE virtual void pressPowerButton() = 0;
     /* Like pulling the plug: the machine stops and its window closes */
     Q_INVOKABLE virtual void turnOff() = 0;
-    /* Sends a combination by its name in keyCombinations */
-    Q_INVOKABLE virtual void sendKeys(const QString &name) = 0;
-    /* Types the clipboard's text into the machine, key by key */
-    Q_INVOKABLE virtual void typeClipboard() = 0;
-    Q_INVOKABLE virtual void sendNmi()       = 0;
-    Q_INVOKABLE virtual void releaseMouse()  = 0;
     /* One of the window's own dialogs opened or closed; the machine may
        pause while one is open, as the preferences ask */
     Q_INVOKABLE virtual void setDialogOpen(bool open) = 0;
-
-    // Composite colours
-    Q_INVOKABLE virtual void setComposite(const QString &name, double value) = 0;
-    Q_INVOKABLE virtual void resetComposite()                                = 0;
-    /* Keeps the composite colours as they are now, or goes back to those
-       before the last keep */
-    Q_INVOKABLE virtual void keepComposite()   = 0;
-    Q_INVOKABLE virtual void revertComposite() = 0;
-
-    // Screenshots and tools
-    /* Saves or copies a screenshot of a screen, by its index; raw is the
-       machine's own pixels, before size, shape and effects */
-    Q_INVOKABLE virtual void screenshot(bool raw, bool copy, int screen = 0) = 0;
-    /* Copies a saved picture to the clipboard */
-    Q_INVOKABLE virtual void copyPicture(const QString &file) = 0;
-    Q_INVOKABLE virtual void openScreenshotFolder()           = 0;
-    Q_INVOKABLE virtual void openPrinterFolder()              = 0;
-    Q_INVOKABLE virtual void openMachineFolder()              = 0;
-    Q_INVOKABLE virtual void openLogFile()                    = 0;
-    Q_INVOKABLE virtual bool hasLogFile() const               = 0;
-    Q_INVOKABLE virtual void setTracing(bool on)              = 0;
-    Q_INVOKABLE virtual void openDocumentation()              = 0;
-
-    // Closing
-    Q_INVOKABLE virtual CloseStep closeStep() const = 0;
-    /* Does what closing should do to the machine; remember keeps it for
-       this machine */
-    Q_INVOKABLE virtual void close(CloseAction action, bool remember) = 0;
     /* Goes back to the library, leaving the machine as it is */
-    Q_INVOKABLE virtual void showLibrary() = 0;
+    Q_INVOKABLE virtual void showLibrary()       = 0;
+    Q_INVOKABLE virtual void openDocumentation() = 0;
 
     // Pages that open elsewhere; they only say so
     Q_INVOKABLE void openHardware() { emit hardwareRequested(); }
@@ -442,20 +324,13 @@ signals:
     void supervisedChanged();
     void runStateChanged();
     void speedChanged();
-    void mouseCapturedChanged();
     void hardwareChanged();
     void fullScreenChanged();
     void screensChanged();
     void keysChanged();
     void devicesChanged();
-    void compositeChanged();
     void soundChanged();
-    void inputChanged();
-    void slowCpuChanged();
-    void tracingChanged();
     void barsChanged();
-    void confirmChanged();
-    void closeActionChanged();
 
     /* One of the app's commands, by its keys or from outside, such as
        "pause" or "hard_reset"; the window carries it out */
@@ -464,13 +339,6 @@ signals:
        where the text has %1, such as "Mouse captured. %1 frees it."; an
        icon name, such as "mouse", may lead it. */
     void notice(const QString &text, const QString &keys, const QString &iconName);
-    /* A screenshot of a screen, by its index, was saved to file, or copied
-       when file is empty */
-    void screenshotTaken(const QString &file, int screen);
-    /* The window should close now, the machine taken care of */
-    void windowCloseRequested();
-    /* The window should hide and the machine carry on */
-    void windowHideRequested();
     /* The window should come back and to the front */
     void windowShowRequested();
 

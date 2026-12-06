@@ -143,7 +143,7 @@ TEST_F(MachineWindowTest, PausedInTheBackgroundSaysWhyAndWhereToChangeIt)
 
 TEST_F(MachineWindowTest, ClosingAsksWhatHappensToTheMachine)
 {
-    machine.step = Machine::CloseAsks;
+    machine.closeFlow.kept = CloseFlow::Asks;
     window->close();
     EXPECT_TRUE(texts().contains("MS-DOS 6.22 is still running"));
     EXPECT_TRUE(window->isVisible());
@@ -152,13 +152,13 @@ TEST_F(MachineWindowTest, ClosingAsksWhatHappensToTheMachine)
     ASSERT_TRUE(clickText(window, QStringLiteral("Always do this for this machine")));
     ASSERT_TRUE(clickText(window, QStringLiteral("Close window")));
     settle(window);
-    EXPECT_TRUE(machine.calls.contains(QStringLiteral("close:%1,1").arg(int(Machine::PauseIt)))) << machine.calls.join(", ").toStdString();
+    EXPECT_TRUE(machine.calls.contains(QStringLiteral("close:%1,1").arg(int(CloseFlow::PauseIt)))) << machine.calls.join(", ").toStdString();
     EXPECT_TRUE(machine.calls.contains("dialogOpen:false"));
 }
 
 TEST_F(MachineWindowTest, ClosingWhileTheMouseIsCapturedSaysHowToFreeIt)
 {
-    machine.step = Machine::CloseRefused;
+    machine.closeFlow.kept = CloseFlow::Refused;
     window->close();
     const QStringList shown = texts();
     EXPECT_TRUE(shown.contains("Press")) << shown.join(", ").toStdString();
@@ -169,7 +169,7 @@ TEST_F(MachineWindowTest, ClosingWhileTheMouseIsCapturedSaysHowToFreeIt)
 
 TEST_F(MachineWindowTest, ClosesWhenTheMachineIsTakenCareOf)
 {
-    emit machine.windowCloseRequested();
+    emit machine.closeFlow.windowCloseRequested();
     settle(window);
     EXPECT_FALSE(window->isVisible());
 }
@@ -278,7 +278,7 @@ TEST_F(MachineWindowTest, RestartAsksFirstUnlessToldNotTo)
     ASSERT_TRUE(clickText(window, QStringLiteral("Don't ask again")));
     ASSERT_TRUE(clickText(window, QStringLiteral("Restart")));
     EXPECT_TRUE(machine.calls.contains("restart"));
-    EXPECT_FALSE(machine.confirmRestart());
+    EXPECT_FALSE(machine.closeFlow.confirmRestart());
 }
 
 TEST_F(MachineWindowTest, CarriesOutTheAppsCommands)
@@ -304,7 +304,7 @@ TEST_F(MachineWindowTest, ASavedScreenshotShowsItsCard)
     QImage        picture(64, 48, QImage::Format_RGB32);
     picture.fill(Qt::blue);
     ASSERT_TRUE(picture.save(file));
-    emit              machine.screenshotTaken(file, 0);
+    emit              machine.saved.screenshotTaken(file, 0);
     const QStringList shown = texts();
     EXPECT_TRUE(shown.contains("Screenshot saved"));
     EXPECT_TRUE(shown.contains("msdos622-0015.png"));
@@ -396,29 +396,28 @@ TEST_F(MachineWindowTest, TheLibraryAsksToShutDownAndTheHiddenWindowComesBack)
     settle(window);
     EXPECT_TRUE(window->isVisible());
     EXPECT_TRUE(texts().contains("Shut MS-DOS 6.22 down?"));
-    EXPECT_FALSE(machine.calls.contains(QStringLiteral("close:%1,0").arg(int(Machine::ShutDown))));
+    EXPECT_FALSE(machine.calls.contains(QStringLiteral("close:%1,0").arg(int(CloseFlow::ShutDown))));
     ASSERT_TRUE(clickText(window, QStringLiteral("Shut down")));
-    EXPECT_TRUE(machine.calls.contains(QStringLiteral("close:%1,0").arg(int(Machine::ShutDown)))) << machine.calls.join(", ").toStdString();
+    EXPECT_TRUE(machine.calls.contains(QStringLiteral("close:%1,0").arg(int(CloseFlow::ShutDown)))) << machine.calls.join(", ").toStdString();
 }
 
 TEST_F(MachineWindowTest, WithoutAskingTheLibraryShutsItDownAtOnce)
 {
-    machine.askTurnOff = false;
+    machine.closeFlow.askTurnOff = false;
     emit machine.commandTriggered(QStringLiteral("shut_down"));
-    EXPECT_TRUE(machine.calls.contains(QStringLiteral("close:%1,0").arg(int(Machine::ShutDown)))) << machine.calls.join(", ").toStdString();
+    EXPECT_TRUE(machine.calls.contains(QStringLiteral("close:%1,0").arg(int(CloseFlow::ShutDown)))) << machine.calls.join(", ").toStdString();
 }
 
 TEST_F(MachineWindowTest, CompositeColoursAreTunedWhileTheMachineRuns)
 {
-    machine.composite << QVariantMap {
+    machine.colours.offer(QVariantMap {
         { "name",     "hue" },
         { "text",     "Hue" },
         { "from",     -360  },
         { "to",       360   },
         { "value",    0     },
         { "standard", 0     }
-    };
-    emit machine.hardwareChanged();
+    });
     ASSERT_TRUE(clickIcon(window, QStringLiteral("more")));
     ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Screen")));
     ASSERT_TRUE(QTest::qWaitFor([this] { return shownTexts(window).contains("Composite colours…"); }, 1000)) << texts().join(", ").toStdString();

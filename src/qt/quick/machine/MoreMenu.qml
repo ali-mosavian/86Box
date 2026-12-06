@@ -31,7 +31,7 @@ Menu {
     MenuItem {
         iconName: "folder"
         text: qsTr("Open its folder")
-        onTriggered: root.machine.openMachineFolder()
+        onTriggered: root.machine.files.openMachineFolder()
     }
 
     MenuSeparator {}

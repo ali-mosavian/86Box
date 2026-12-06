@@ -175,7 +175,7 @@ MachineWindowHost::open()
         QEvent event(blocked ? QEvent::WindowBlocked : QEvent::WindowUnblocked);
         QCoreApplication::sendEvent(&blockedEvents, &event);
     });
-    connect(running.get(), &EmulatorMachine::shuttingDown, this, &MachineWindowHost::keepPlace);
+    connect(running->closeFlow(), &EmulatorCloseFlow::shuttingDown, this, &MachineWindowHost::keepPlace);
     connect(window, &QWindow::visibleChanged, this, &MachineWindowHost::showMessagesAlone);
 
     placeWindow();

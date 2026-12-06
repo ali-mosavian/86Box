@@ -11,14 +11,14 @@ Menu {
     property Machine machine
 
     Instantiator {
-        model: root.machine ? root.machine.keyCombinations : []
+        model: root.machine ? root.machine.keyboard.combinations : []
 
         delegate: MenuItem {
             required property var modelData
 
             mono: true
             text: modelData.text
-            onTriggered: root.machine.sendKeys(modelData.name)
+            onTriggered: root.machine.keyboard.send(modelData.name)
         }
 
         onObjectAdded: (index, object) => root.insertItem(index, object)
@@ -30,6 +30,6 @@ Menu {
     MenuItem {
         text: qsTr("Paste as typing")
         hint: root.machine ? (root.machine.keys.paste || "") : ""
-        onTriggered: root.machine.typeClipboard()
+        onTriggered: root.machine.keyboard.typeClipboard()
     }
 }

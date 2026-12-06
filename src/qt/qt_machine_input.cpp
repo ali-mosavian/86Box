@@ -67,25 +67,25 @@ hostScanCode(const QKeyEvent *event)
 }
 
 void
-EmulatorKeyboard::input(bool down, uint16_t code)
+EmulatorKeyPort::input(bool down, uint16_t code)
 {
     keyboard_input(down, code);
 }
 
 void
-EmulatorKeyboard::send(uint8_t byte)
+EmulatorKeyPort::send(uint8_t byte)
 {
     keyboard_send(byte);
 }
 
 bool
-EmulatorKeyboard::held(uint16_t code) const
+EmulatorKeyPort::held(uint16_t code) const
 {
     return keyboard_recv_ui(code);
 }
 
 KeyRules
-EmulatorKeyboard::rules()
+EmulatorKeyPort::rules()
 {
     KeyRules rules;
     rules.passThrough        = machine_has_bus(machine, MACHINE_PC98) > 0;
@@ -147,7 +147,7 @@ EmulatorInput::key(QKeyEvent *event)
     if (!keysToGuest())
         return false;
 
-    sendKey(keyboard, down, hostScanCode(event), EmulatorKeyboard::rules());
+    sendKey(keyboard, down, hostScanCode(event), EmulatorKeyPort::rules());
     return true;
 }
 

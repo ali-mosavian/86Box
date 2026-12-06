@@ -30,22 +30,22 @@ Window {
 
     // What each of the app's commands does, by its name
     readonly property var commands: ({
-        send_ctrl_alt_del: () => machine.sendKeys("ctrl_alt_del"),
-        send_ctrl_alt_esc: () => machine.sendKeys("ctrl_alt_esc"),
+        send_ctrl_alt_del: () => machine.keyboard.send("ctrl_alt_del"),
+        send_ctrl_alt_esc: () => machine.keyboard.send("ctrl_alt_esc"),
         fullscreen: () => machine.fullScreen = !machine.fullScreen,
         toggle_osd: () => showBarKeys(),
         toggle_ui_fullscreen: () => showBarKeys(),
-        screenshot: () => machine.screenshot(false, false),
-        raw_screenshot: () => machine.screenshot(true, false),
-        copy_screenshot: () => machine.screenshot(false, true),
-        copy_raw_screenshot: () => machine.screenshot(true, true),
+        screenshot: () => machine.files.screenshot(false, false),
+        raw_screenshot: () => machine.files.screenshot(true, false),
+        copy_screenshot: () => machine.files.screenshot(false, true),
+        copy_raw_screenshot: () => machine.files.screenshot(true, true),
         fast_forward: () => machine.setFastForward(!machine.fastForward),
-        release_mouse: () => machine.releaseMouse(),
+        release_mouse: () => machine.mouse.release(),
         hard_reset: () => askRestart(),
         pause: () => machine.setPaused(!machine.paused),
         mute: () => machine.muted = !machine.muted,
-        force_interpretation: () => machine.slowCpu = !machine.slowCpu,
-        nmi: () => machine.sendNmi(),
+        force_interpretation: () => machine.tools.slowCpu = !machine.tools.slowCpu,
+        nmi: () => machine.tools.sendNmi(),
         exit: () => askToClose(),
         // From the library, which already chose to shut it down
         shut_down: () => askShutDown()
@@ -63,33 +63,33 @@ Window {
 
     // Closing asks what happens to the machine, unless it is settled
     function askToClose() {
-        switch (machine.closeStep()) {
-        case Machine.CloseRefused:
+        switch (machine.closing.step()) {
+        case CloseFlow.Refused:
             area.notify(qsTr("Press %1 to free the mouse, then close the window."), keys("release_mouse"), "mouse")
             break
-        case Machine.CloseAsks:
+        case CloseFlow.Asks:
             closeDialog.open()
             break
-        case Machine.CloseConfirms:
+        case CloseFlow.Confirms:
             askShutDown()
             break
         default:
-            machine.close(machine.closeAction, false)
+            machine.closing.close(machine.closing.action, false)
         }
     }
 
     function askShutDown() {
-        if (!machine.confirmTurnOff) {
-            machine.close(Machine.ShutDown, false)
+        if (!machine.closing.confirmTurnOff) {
+            machine.closing.close(CloseFlow.ShutDown, false)
             return
         }
         confirm.ask(qsTr("Shut %1 down?").arg(machine.name),
                     qsTr("Closing the window shuts the machine down, like its power button. Work that isn't saved inside it is lost."),
-                    qsTr("Shut down"), false, () => machine.close(Machine.ShutDown, false))
+                    qsTr("Shut down"), false, () => machine.closing.close(CloseFlow.ShutDown, false))
     }
 
     function askRestart() {
-        if (!machine.confirmRestart) {
+        if (!machine.closing.confirmRestart) {
             machine.restart()
             return
         }
@@ -97,13 +97,13 @@ Window {
                     qsTr("This presses its reset button. Work that isn't saved inside the machine is lost."),
                     qsTr("Restart"), true, stopAsking => {
                         if (stopAsking)
-                            machine.confirmRestart = false
+                            machine.closing.confirmRestart = false
                         machine.restart()
                     })
     }
 
     function askTurnOff() {
-        if (!machine.confirmTurnOff) {
+        if (!machine.closing.confirmTurnOff) {
             machine.turnOff()
             return
         }
@@ -111,7 +111,7 @@ Window {
                     qsTr("Like pulling the plug. Work that isn't saved inside the machine is lost."),
                     qsTr("Turn off now"), true, stopAsking => {
                         if (stopAsking)
-                            machine.confirmTurnOff = false
+                            machine.closing.confirmTurnOff = false
                         machine.turnOff()
                     })
     }
@@ -193,17 +193,6 @@ Window {
             area.notify(text, keys, iconName)
         }
 
-        function onScreenshotTaken(file, screen) {
-            if (screen === 0) {
-                area.showScreenshot(file)
-                cameraTick.restart()
-            } else {
-                const window = others.objectAt(screen - 1)
-                if (window)
-                    window.showScreenshot(file)
-            }
-        }
-
         function onFullScreenChanged() {
             // The size limits go first, or the window manager keeps them
             hug.fullScreen = root.machine.fullScreen
@@ -214,6 +203,31 @@ Window {
             root.giveKeysBack()
         }
 
+        function onWindowShowRequested() {
+            root.show()
+            root.raise()
+            root.requestActivate()
+        }
+    }
+
+    Connections {
+        target: root.machine ? root.machine.files : null
+
+        function onScreenshotTaken(file, screen) {
+            if (screen === 0) {
+                area.showScreenshot(file)
+                cameraTick.restart()
+            } else {
+                const window = others.objectAt(screen - 1)
+                if (window)
+                    window.showScreenshot(file)
+            }
+        }
+    }
+
+    Connections {
+        target: root.machine ? root.machine.closing : null
+
         function onWindowCloseRequested() {
             root.leaving = true
             root.close()
@@ -221,12 +235,6 @@ Window {
 
         function onWindowHideRequested() {
             root.hide()
-        }
-
-        function onWindowShowRequested() {
-            root.show()
-            root.raise()
-            root.requestActivate()
         }
     }
 

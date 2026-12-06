@@ -113,10 +113,17 @@ qt_add_qml_module(bbquick
         qt_quick_icon.hpp
         qt_quick_library.cpp
         qt_quick_library.hpp
+        qt_quick_closeflow.hpp
+        qt_quick_compositecolours.hpp
         qt_quick_machine.cpp
         qt_quick_machine.hpp
+        qt_quick_machinefiles.hpp
+        qt_quick_machinekeyboard.cpp
+        qt_quick_machinekeyboard.hpp
         qt_quick_machinelog.cpp
         qt_quick_machinelog.hpp
+        qt_quick_machinemouse.hpp
+        qt_quick_machinetools.hpp
         qt_quick_messages.cpp
         qt_quick_messages.hpp
         qt_quick_modelrow.cpp

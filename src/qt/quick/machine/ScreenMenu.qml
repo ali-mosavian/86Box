@@ -35,7 +35,7 @@ Menu {
         iconName: "tv"
         text: qsTr("Composite colours…")
         subtext: qsTr("Only with a CGA card on a composite monitor.")
-        enabled: root.machine !== null && root.machine.hasComposite
+        enabled: root.machine !== null && root.machine.composite.available
         onTriggered: root.compositeRequested()
     }
 

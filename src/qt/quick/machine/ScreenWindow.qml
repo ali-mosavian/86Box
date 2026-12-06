@@ -143,7 +143,7 @@ Window {
                     kind: "quiet"
                     iconName: "camera"
                     Accessible.name: qsTr("Take a screenshot of screen %1").arg(root.number)
-                    onClicked: root.machine.screenshot(false, false, root.screen.index)
+                    onClicked: root.machine.files.screenshot(false, false, root.screen.index)
                 }
 
                 Button {
