@@ -57,7 +57,8 @@ Popover {
 
                 width: 170
                 from: root.sound ? root.sound.minGain : -18
-                to: root.sound ? root.sound.maxGain : 18
+                // As loud as the machine makes it, 100%, at most
+                to: 0
                 value: root.sound ? root.sound.volume : 0
                 enabled: root.sound && !root.sound.muted
                 onMoved: root.sound.volume = value
@@ -66,7 +67,7 @@ Popover {
 
             Label {
                 anchors.verticalCenter: parent.verticalCenter
-                text: qsTr("%1%").arg(root.sound ? root.sound.percentOf(volume.value) : 100)
+                text: qsTr("%1%").arg(root.sound ? Math.min(100, root.sound.percentOf(volume.value)) : 100)
                 color: Theme.fg2
                 font.pixelSize: Theme.smallSize
             }
@@ -113,13 +114,25 @@ Popover {
                             required property int index
 
                             spacing: 8
-                            height: 30
+                            height: Math.max(30, nameLabel.implicitHeight + 6)
 
+                            // Long names take two lines; the whole name is in the tooltip
                             Label {
+                                id: nameLabel
+
                                 width: 110
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: sourceRow.modelData.name
                                 color: Theme.fg2
+                                wrapMode: Text.Wrap
+                                maximumLineCount: 2
+                                elide: Text.ElideRight
+                                T.ToolTip.visible: nameHover.hovered && nameLabel.truncated
+                                T.ToolTip.text: sourceRow.modelData.name
+
+                                HoverHandler {
+                                    id: nameHover
+                                }
                             }
 
                             Slider {

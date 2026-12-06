@@ -94,6 +94,13 @@ Sound::setDisplayText(const QString &text)
 }
 
 void
+Sound::setDisplayImage(const QImage &image)
+{
+    picture = image;
+    emit displayChanged();
+}
+
+void
 Sound::setDisplayShown(bool show)
 {
     if (show == shown)

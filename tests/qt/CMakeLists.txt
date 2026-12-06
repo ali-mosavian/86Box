@@ -46,6 +46,14 @@ set_target_properties(machine_devices_tests PROPERTIES AUTOMOC ON)
 target_link_libraries(machine_devices_tests PRIVATE bbquick Qt6::Core Qt6::Test GTest::gtest)
 add_test(NAME MachineDevices.Base COMMAND machine_devices_tests)
 
+# The sound panel's view of the machine, on a stand-in for the emulator
+add_executable(machine_sound_tests machine_sound_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_sound.cpp)
+target_include_directories(machine_sound_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include
+    ${CMAKE_BINARY_DIR}/src/include)
+set_target_properties(machine_sound_tests PROPERTIES AUTOMOC ON)
+target_link_libraries(machine_sound_tests PRIVATE bbquick Qt6::Core Qt6::Gui GTest::gtest)
+add_test(NAME MachineSound.Base COMMAND machine_sound_tests)
+
 # The VM manager's parts and the ROM folder, which need no emulator
 add_executable(vmmanager_tests vmmanager_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_drives.cpp
     ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_parts.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_folders.cpp

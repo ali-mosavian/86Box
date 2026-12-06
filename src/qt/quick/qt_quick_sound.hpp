@@ -18,6 +18,7 @@
 #ifndef QT_QUICK_SOUND_HPP
 #define QT_QUICK_SOUND_HPP
 
+#include <QImage>
 #include <QObject>
 #include <QStringList>
 #include <QVariantList>
@@ -42,6 +43,8 @@ class Sound : public QObject {
        the screen's text */
     Q_PROPERTY(QString display READ display WRITE setDisplay NOTIFY displayChanged)
     Q_PROPERTY(QString displayText READ displayText WRITE setDisplayText NOTIFY displayChanged)
+    /* The synth's screen as the machine draws it, null when it does not */
+    Q_PROPERTY(QImage displayImage READ displayImage WRITE setDisplayImage NOTIFY displayChanged)
     Q_PROPERTY(bool displayShown READ displayShown WRITE setDisplayShown NOTIFY displayShownChanged)
 
 public:
@@ -65,6 +68,7 @@ public:
     int          midiDevice() const { return output; }
     QString      display() const { return synth; }
     QString      displayText() const { return screen; }
+    QImage       displayImage() const { return picture; }
     bool         displayShown() const { return shown; }
 
     virtual void setMuted(bool muted);
@@ -74,6 +78,7 @@ public:
     virtual void setMidiDevice(int device);
     void         setDisplay(const QString &synth);
     void         setDisplayText(const QString &text);
+    void         setDisplayImage(const QImage &image);
     virtual void setDisplayShown(bool shown);
 
     /* Sets one source's gain, in dB */
@@ -103,6 +108,7 @@ private:
     int          output = -1;
     QString      synth;
     QString      screen;
+    QImage       picture;
     bool         shown = false;
 };
 

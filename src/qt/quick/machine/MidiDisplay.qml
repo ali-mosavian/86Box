@@ -61,9 +61,20 @@ Popover {
             }
         }
 
+        // The synth's own screen when the machine draws it, else its text
+        PaintedImage {
+            id: lcdImage
+
+            width: parent.width
+            height: width * aspect
+            visible: !empty
+            image: root.sound ? root.sound.displayImage : undefined
+        }
+
         Rectangle {
             width: parent.width
             height: 44
+            visible: lcdImage.empty
             radius: Theme.radiusSmall
             // An LCD's own colors, the same in light and dark
             color: "#1D2A12"

@@ -39,9 +39,15 @@ public:
     void sendMidi(int command) override;
 
 private:
-    void switchMidi(int device);
+    /* An output: the device and, for System MIDI, the host's port */
+    struct Output {
+        int id;
+        int port;
+    };
 
-    QList<int> midiIds;
+    void switchMidi(const Output &output);
+
+    QList<Output> outputs;
     quint32    displaySerial = 0;
 };
 

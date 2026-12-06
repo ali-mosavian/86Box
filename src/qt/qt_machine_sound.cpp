@@ -15,6 +15,10 @@
  */
 #include "qt_machine_sound.hpp"
 
+#include <QImage>
+
+#include <cstring>
+
 extern "C" {
 #include <86box/86box.h>
 #include <86box/ini.h>
@@ -22,6 +26,9 @@ extern "C" {
 #include <86box/device.h>
 #include <86box/midi.h>
 #include <86box/midi_lcd.h>
+#ifdef USE_RTMIDI
+#    include <86box/midi_rtmidi.h>
+#endif
 #include <86box/plat.h>
 #include <86box/runctl.h>
 #include <86box/sound.h>
@@ -65,18 +72,40 @@ MachineSound::refresh()
         });
     setSources(sources);
 
-    /* The outputs that can be used now, without None */
+    /* The outputs that can be used now, without None; System MIDI once
+       for each of the host's ports, as the settings list them */
     QStringList names;
-    midiIds.clear();
+    int         current = -1;
+    outputs.clear();
     for (int id = 1; midi_out_device_get_internal_name(id)[0] != '\0'; id++) {
         const device_t *device = midi_out_device_getdevice(id);
         if (!device || !midi_out_device_available(id))
             continue;
-        midiIds.append(id);
-        names.append(QString::fromUtf8(device->name));
+        const QString name = QString::fromUtf8(device->name);
+#ifdef USE_RTMIDI
+        if (!strcmp(midi_out_device_get_internal_name(id), SYSTEM_MIDI_INTERNAL_NAME)) {
+            const int ports = rtmidi_out_get_num_devs();
+            int       port  = config_get_int(SYSTEM_MIDI_NAME, "midi", 0);
+            if ((port < 0) || (port >= ports))
+                port = 0;
+            for (int i = 0; i < ports; i++) {
+                char host[512] = { 0 };
+                rtmidi_out_get_dev_name(i, host);
+                if ((id == midi_output_device_current) && (i == port))
+                    current = int(outputs.size());
+                outputs.append({ id, i });
+                names.append(tr("%1: %2").arg(name, QString::fromUtf8(host).simplified()));
+            }
+            continue;
+        }
+#endif
+        if (id == midi_output_device_current)
+            current = int(outputs.size());
+        outputs.append({ id, -1 });
+        names.append(name);
     }
     setMidiDevices(names);
-    Sound::setMidiDevice(midiIds.indexOf(midi_output_device_current));
+    Sound::setMidiDevice(current);
     refreshDisplay();
 }
 
@@ -91,6 +120,20 @@ MachineSound::refreshDisplay()
 
     displaySerial = lcd.serial;
     setDisplayText(QString::fromLatin1(lcd.text, int(qstrnlen(lcd.text, sizeof(lcd.text)))));
+
+    /* The synth's screen, drawn as the machine draws it */
+    QImage image;
+    if (lcd.type == MIDI_LCD_SC55) {
+        image = QImage(MIDI_LCD_SC55_WIDTH, MIDI_LCD_SC55_HEIGHT, QImage::Format_RGB32);
+        midi_lcd_sc55_render(reinterpret_cast<uint32_t *>(image.bits()), int(image.bytesPerLine() / 4), &lcd);
+    } else if (lcd.type == MIDI_LCD_MT32) {
+        image            = QImage(MIDI_LCD_MT32_WIDTH, MIDI_LCD_MT32_HEIGHT, QImage::Format_RGB32);
+        auto     *bits   = reinterpret_cast<uint32_t *>(image.bits());
+        const int stride = int(image.bytesPerLine() / 4);
+        midi_lcd_mt32_render_glass(bits, stride, 1);
+        midi_lcd_mt32_render_text(bits, stride, lcd.text);
+    }
+    setDisplayImage(image);
 }
 
 void
@@ -120,11 +163,15 @@ MachineSound::setGain(int source, int gain)
 }
 
 void
-MachineSound::switchMidi(int device)
+MachineSound::switchMidi(const Output &output)
 {
-    const bool changed = device != midi_output_device_current;
+    bool changed = output.id != midi_output_device_current;
+    if (output.port >= 0)
+        changed |= output.port != config_get_int(SYSTEM_MIDI_NAME, "midi", 0);
     runctl_pause_wait(RUN_PAUSE_SYNC);
-    midi_output_device_current = device;
+    midi_output_device_current = output.id;
+    if (output.port >= 0)
+        config_set_int(SYSTEM_MIDI_NAME, "midi", output.port);
     midi_config_changed();
     if (changed)
         config_save();
@@ -134,10 +181,10 @@ MachineSound::switchMidi(int device)
 void
 MachineSound::setMidiDevice(int device)
 {
-    if ((device < 0) || (device >= midiIds.size()) || (device == midiDevice()))
+    if ((device < 0) || (device >= outputs.size()) || (device == midiDevice()))
         return;
 
-    switchMidi(midiIds[device]);
+    switchMidi(outputs[device]);
     Sound::setMidiDevice(device);
     refreshDisplay();
 }
@@ -145,7 +192,7 @@ MachineSound::setMidiDevice(int device)
 void
 MachineSound::restartMidi()
 {
-    switchMidi(midi_output_device_current);
+    switchMidi(outputs.value(midiDevice(), Output { midi_output_device_current, -1 }));
     emit midiRestarted();
 }
 

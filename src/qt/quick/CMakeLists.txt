@@ -109,6 +109,8 @@ qt_add_qml_module(bbquick
         qt_quick_library.hpp
         qt_quick_modelrow.cpp
         qt_quick_modelrow.hpp
+        qt_quick_paintedimage.cpp
+        qt_quick_paintedimage.hpp
         qt_quick_romset.cpp
         qt_quick_romset.hpp
         qt_quick_screenpicture.cpp
