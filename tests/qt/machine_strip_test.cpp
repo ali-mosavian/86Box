@@ -184,8 +184,8 @@ TEST_F(MachineStripTest, HardDisksShowTheirPlaceAndGeometry)
         << qPrintable(bus.value(QStringLiteral("tip")).toString());
 }
 
-/* The network menu opens naming the card and its connection, as the old
-   menu's title did */
+/* The network menu's title names the connection, as the old menu's title
+   did; the card's name, which can be long, goes under it */
 TEST_F(MachineStripTest, NetworkMenuNamesTheConnection)
 {
     stubs::networkCards        = 1;
@@ -195,12 +195,12 @@ TEST_F(MachineStripTest, NetworkMenuNamesTheConnection)
     const auto header = [this, row] { return devices->row(row).value(QStringLiteral("menu")).toList().value(0).toMap(); };
     ASSERT_GE(row, 0);
     EXPECT_EQ(header().value(QStringLiteral("kind")).toString(), QStringLiteral("header"));
-    EXPECT_EQ(header().value(QStringLiteral("text")).toString(), QStringLiteral("Network 1"));
-    EXPECT_EQ(header().value(QStringLiteral("subtext")).toString(), QStringLiteral("Novell NE2000 · SLiRP"));
+    EXPECT_EQ(header().value(QStringLiteral("text")).toString(), QStringLiteral("Network 1 · SLiRP"));
+    EXPECT_EQ(header().value(QStringLiteral("subtext")).toString(), QStringLiteral("Novell NE2000"));
 
     net_cards_conf[0].net_type = NET_TYPE_NLSWITCH;
     devices->refresh();
-    EXPECT_EQ(header().value(QStringLiteral("subtext")).toString(), QStringLiteral("Novell NE2000 · Local Switch"));
+    EXPECT_EQ(header().value(QStringLiteral("text")).toString(), QStringLiteral("Network 1 · Local Switch"));
 }
 
 /* Making an image over a file asks first, as the old flash dialog did,

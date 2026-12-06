@@ -476,9 +476,10 @@ MachineDevices::rowOf(const Source &source) const
                            : device                       ? QString::fromUtf8(device->name)
                                                           : QString();
                 const QString   title     = (socket >= 0) ? tr("Network on card %1").arg(socket + 1) : tr("Network %1").arg(card + 1);
-                /* The menu opens naming the card and its connection */
+                /* The menu's title names the connection, as the old one did;
+                   the card's name, which can be long, goes under it */
                 const QString   linked    = connectionName((socket >= 0) ? pcmcia_net_type[socket] : net_cards_conf[card].net_type);
-                const QString   about     = name.isEmpty() ? linked : tr("%1 · %2").arg(name, linked);
+                const QString   heading   = tr("%1 · %2").arg(title, linked);
                 int             light     = Devices::NoLight;
                 if (connected)
                     light = (source.flags & (IND_READ | IND_WRITE)) ? lightOf(source.flags & ~IND_EMPTY) : Devices::Idle;
@@ -497,7 +498,7 @@ MachineDevices::rowOf(const Source &source) const
                     { QStringLiteral("status"),   connected ? tr("Connected") : tr("Unplugged")                                   },
                     { QStringLiteral("tip"),      connected ? tr("%1: connected").arg(title) : tr("%1: unplugged").arg(title)     },
                     { QStringLiteral("menu"),
-                     QVariantList { QVariantMap { { QStringLiteral("kind"), QStringLiteral("header") }, { QStringLiteral("text"), title }, { QStringLiteral("subtext"), about } },
+                     QVariantList { QVariantMap { { QStringLiteral("kind"), QStringLiteral("header") }, { QStringLiteral("text"), heading }, { QStringLiteral("subtext"), name } },
                                      DeviceMenus::entry(QStringLiteral("connect"), tr("Cable plugged in"), {},
                                                         { { QStringLiteral("kind"), QStringLiteral("radio") },
                                                           { QStringLiteral("checked"), connected } }),
