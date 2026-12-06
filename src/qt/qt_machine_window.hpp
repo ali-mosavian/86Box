@@ -30,6 +30,7 @@
 #include "qt_machine_emulator.hpp"
 #include "qt_machine_host.hpp"
 #include "qt_machine_messages.hpp"
+#include "qt_quick_machinescene.hpp"
 
 class MachineWindowHost final : public QObject, public MachineHost {
     Q_OBJECT
@@ -43,13 +44,13 @@ public:
     static bool supported();
 
     /* For the questions asked before the machine runs */
-    EmulatorMessages *messages() { return &queue; }
+    EmulatorMessages *messages() { return &scene.messages; }
 
     /* Opens the machine's window, before the machine is first reset.
        Returns false when it can't be loaded. */
     bool open();
     /* The machine, once the window is open */
-    EmulatorMachine *machine() const { return running.get(); }
+    EmulatorMachine *machine() const { return scene.machine.get(); }
     /* Gets WindowBlocked and WindowUnblocked as the window's dialogs open
        and close: the managers' event filters go on it */
     QObject *managerEvents() { return &blockedEvents; }
@@ -103,8 +104,6 @@ private:
     void applyRenderer();
     void startInFullScreen();
 
-    EmulatorMessages                 queue;
-    std::unique_ptr<EmulatorMachine> running;
     /* For the blit thread, which may draw before the window is open */
     std::atomic<EmulatorMachine *> live { nullptr };
     QPointer<QQuickWindow>         window;
@@ -115,9 +114,9 @@ private:
     QByteArray videoInputFfmpeg;
     /* Whether the frames go to the VNC server */
     bool vncServing = false;
-    /* Last, so its windows go before the machine and the messages they
-       show */
-    QQmlApplicationEngine engine;
+    /* Last, so it goes first: the windows, then the machine and its
+       messages, before the members above */
+    MachineScene<EmulatorMachine, EmulatorMessages> scene;
 };
 
 #endif
