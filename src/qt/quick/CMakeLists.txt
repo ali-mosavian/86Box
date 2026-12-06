@@ -58,6 +58,7 @@ qt_add_qml_module(bbquick
         MenuControl.qml
         Menu.qml
         PopupFade.qml
+        ScrollIndicator.qml
         MachineStatus.qml
         ScreenRowContent.qml
         MachineRow.qml
