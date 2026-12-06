@@ -172,8 +172,15 @@ public:
         }
     }
 
+    QVariantMap keys() const override { return commandKeys; }
+    bool        confirmsTurnOff() const override { return asksFirst; }
+
     void start(const QString &id) override { asked << "start " + id; }
     void editHardware(const QString &id) override { asked << "editHardware " + id; }
+    void pauseOrResume(const QString &id) override { asked << "pauseOrResume " + id; }
+    void restart(const QString &id) override { asked << "restart " + id; }
+    void sendCtrlAltDel(const QString &id) override { asked << "sendCtrlAltDel " + id; }
+    void turnOff(const QString &id) override { asked << "turnOff " + id; }
     void rename(const QString &id, const QString &name) override { asked << "rename " + id + " to " + name; }
     void remove(const QString &id) override { asked << "remove " + id; }
     void openFolder(const QString &id) override { asked << "openFolder " + id; }
@@ -198,6 +205,8 @@ public:
 
     QStringList asked;
     QString     last;
+    QVariantMap commandKeys;
+    bool        asksFirst = true;
 
 private:
     /* The name in a model's row with that id, or nothing */
@@ -1261,6 +1270,140 @@ TEST_F(QuickUi, LibraryShowsAMachineChangingItsHardware)
     settle(window);
     EXPECT_FALSE(shownTexts(window).contains(QStringLiteral("Remove First?")));
     EXPECT_EQ(library.asked, QStringList());
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* A running or paused machine offers the machine window's Pause or Resume,
+   Ctrl+Alt+Del, Restart and Turn off now, with its keys, in its menu, the
+   palette and by the keys; a machine that is off offers none of them */
+TEST_F(QuickUi, LibraryControlsARunningMachine)
+{
+    QVariantMap running;
+    running.insert("status", Library::Running);
+    QVariantMap paused;
+    paused.insert("status", Library::Paused);
+    const auto keys = [](const char *sequence, const char *text) {
+        return QVariantMap {
+            { "sequence", QString::fromUtf8(sequence) },
+            { "text",     QString::fromUtf8(text)     }
+        };
+    };
+
+    FakeLibrary library;
+    library.add(machine("a", "Alpha", running));
+    library.add(machine("b", "Beta", paused));
+    library.add(machine("c", "Gamma"));
+    library.last        = QStringLiteral("a");
+    library.commandKeys = {
+        { "pause",             keys("Ctrl+Shift+P",   "Ctrl Shift P")   },
+        { "hard_reset",        keys("Ctrl+Shift+F12", "Ctrl Shift F12") },
+        { "send_ctrl_alt_del", keys("Ctrl+F12",       "Ctrl F12")       },
+    };
+
+    QQmlEngine engine;
+    const auto object = openLibrary(engine, library);
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    window->requestActivate();
+    settle(window);
+
+    const QStringList power { "Pause", "Resume", "Ctrl+Alt+Del", "Restart", "Turn off now" };
+    /* Right-clicks a machine; says which of those its menu offers */
+    const auto offered = [window, &power](const char *name) {
+        EXPECT_TRUE(clickItem(window, textItem(window->contentItem(), QString::fromUtf8(name)), Qt::RightButton)) << name;
+        settle(window);
+        QStringList found;
+        for (const QString &text : power)
+            if (popupTexts(window).contains(text))
+                found << text;
+        return found;
+    };
+    const auto pick = [window](const char *item) {
+        EXPECT_TRUE(clickMenuItem(window, QString::fromUtf8(item))) << item;
+        EXPECT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000));
+    };
+    const auto menuItem = [window](const char *text) {
+        return findItem(window->contentItem(), itemWith("QQuickMenuItem", "text", QString::fromUtf8(text)));
+    };
+
+    EXPECT_EQ(offered("Gamma"), QStringList());
+    QTest::keyClick(window, Qt::Key_Escape);
+    ASSERT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000));
+
+    EXPECT_EQ(offered("Alpha"), QStringList({ "Pause", "Ctrl+Alt+Del", "Restart", "Turn off now" }));
+    for (const char *hint : { "Ctrl Shift P", "Ctrl Shift F12", "Ctrl F12" })
+        EXPECT_TRUE(popupTexts(window).contains(QString::fromUtf8(hint))) << hint;
+    pick("Pause");
+
+    /* A paused machine takes no keys, as in its window */
+    EXPECT_EQ(offered("Beta"), QStringList({ "Resume", "Ctrl+Alt+Del", "Restart", "Turn off now" }));
+    ASSERT_NE(menuItem("Ctrl+Alt+Del"), nullptr);
+    EXPECT_FALSE(menuItem("Ctrl+Alt+Del")->isEnabled());
+    pick("Restart");
+    EXPECT_EQ(library.asked, QStringList({ "pauseOrResume a", "restart b" }));
+    library.asked.clear();
+
+    /* Turn off now asks first, as the machine window does */
+    offered("Alpha");
+    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Turn off now")));
+    ASSERT_TRUE(QTest::qWaitFor([&menuItem] { return !menuItem("Turn off now"); }, 2000));
+    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("Turn Alpha off now?")));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Turn off now")));
+    ASSERT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000));
+    EXPECT_EQ(library.asked, QStringList({ "turnOff a" }));
+    library.asked.clear();
+
+    /* The machine window's keys work on the picked machine */
+    QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier);
+    QTest::keyClick(window, Qt::Key_F12, Qt::ControlModifier);
+    QTest::keyClick(window, Qt::Key_F12, Qt::ControlModifier | Qt::ShiftModifier);
+    EXPECT_EQ(library.asked, QStringList({ "pauseOrResume a", "sendCtrlAltDel a", "restart a" }));
+    library.asked.clear();
+
+    /* The palette offers those that apply to the machine it acts on */
+    const auto search = [window](const char *words) {
+        QTest::keyClick(window, Qt::Key_K, Qt::ControlModifier);
+        for (const char *key = words; *key; key++)
+            QTest::keyClick(window, *key);
+        settle(window);
+        const QStringList texts = popupTexts(window);
+        QTest::keyClick(window, Qt::Key_Escape);
+        EXPECT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000));
+        return texts;
+    };
+    const QStringList restart = search("restart");
+    EXPECT_TRUE(restart.contains(QStringLiteral("Restart")));
+    EXPECT_TRUE(restart.contains(QStringLiteral("Ctrl Shift F12")));
+    const QStringList beta = search("beta");
+    EXPECT_TRUE(beta.contains(QStringLiteral("Resume")));
+    EXPECT_FALSE(beta.contains(QStringLiteral("Ctrl+Alt+Del")));
+    const QStringList gamma = search("gamma");
+    for (const QString &text : power)
+        EXPECT_FALSE(gamma.contains(text)) << qPrintable(text);
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* Without asking first, Turn off now turns the machine off at once */
+TEST_F(QuickUi, LibraryTurnsAMachineOffWithoutAskingWhenToldNotTo)
+{
+    QVariantMap running;
+    running.insert("status", Library::Running);
+
+    FakeLibrary library;
+    library.add(machine("a", "Alpha", running));
+    library.last      = QStringLiteral("a");
+    library.asksFirst = false;
+
+    QQmlEngine engine;
+    const auto object = openLibrary(engine, library);
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+
+    ASSERT_TRUE(clickItem(window, textItem(window->contentItem(), QStringLiteral("Alpha")), Qt::RightButton));
+    settle(window);
+    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Turn off now")));
+    ASSERT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000));
+    EXPECT_EQ(library.asked, QStringList({ "turnOff a" }));
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 

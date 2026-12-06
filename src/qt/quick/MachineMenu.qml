@@ -21,6 +21,37 @@ Menu {
         machine: root.machine
     }
 
+    // A running machine's, as its window has them
+    MenuSeparator {
+        visible: root.commands.isOn(root.machine)
+        height: visible ? implicitHeight : 0
+    }
+
+    CommandItem {
+        command: root.commands.pause
+        machine: root.machine
+    }
+
+    CommandItem {
+        command: root.commands.resume
+        machine: root.machine
+    }
+
+    CommandItem {
+        command: root.commands.ctrlAltDel
+        machine: root.machine
+    }
+
+    CommandItem {
+        command: root.commands.restart
+        machine: root.machine
+    }
+
+    CommandItem {
+        command: root.commands.turnOff
+        machine: root.machine
+    }
+
     MenuSeparator {}
 
     CommandItem {

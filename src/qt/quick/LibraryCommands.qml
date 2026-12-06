@@ -2,10 +2,10 @@
 // and the command palette take their commands from here.
 //
 // A command has text(subject), iconName, hint (its keys as shown), sequences
-// (its keys as Shortcut takes them), danger (it loses work), can(subject) and
-// run(subject). The subject of a machine's command is its row in
-// library.machines, of a setup's its row in library.setups, as a map; the
-// library's own commands take none.
+// (its keys as Shortcut takes them), danger (it loses work), shown(subject)
+// (menus leave it out otherwise), can(subject) and run(subject). The subject
+// of a machine's command is its row in library.machines, of a setup's its row
+// in library.setups, as a map; the library's own commands take none.
 import QtQuick
 import Beigebox.Ui
 
@@ -18,13 +18,27 @@ QtObject {
     // for the name, or to be sure
     signal renameRequested(string id)
     signal removeRequested(string id)
+    // The user asked to turn a running machine off now; the window may ask
+    // to be sure
+    signal turnOffRequested(string id)
     // The user asked for a new machine, from what a plan of Library.create
     // starts from, if anything
     signal newMachineRequested(var plan)
 
     // A command with what it leaves out filled in
     function command(fields) {
-        return Object.assign({ iconName: "", hint: "", sequences: [], danger: false, can: () => true }, fields)
+        return Object.assign({ iconName: "", hint: "", sequences: [], danger: false, shown: () => true, can: () => true }, fields)
+    }
+
+    // A command of the machine window, with its keys there by its name there
+    function machineWindowCommand(name, fields) {
+        const keys = root.library.keys[name]
+        return command(Object.assign({ hint: keys ? keys.text : "", sequences: keys ? [keys.sequence] : [] }, fields))
+    }
+
+    // Whether a machine runs, paused or not, as its window's commands need
+    function isOn(machine) {
+        return machine.status === Library.Running || machine.status === Library.Paused
     }
 
     // On a machine
@@ -84,7 +98,53 @@ QtObject {
         run: machine => root.removeRequested(machine.id)
     })
 
-    readonly property var machineCommands: [start, editHardware, rename, duplicate, openFolder, openScreenshots, remove]
+    // On a running machine, in its window's words and keys: its pause
+    // button, its run buttons and its Power menu
+
+    readonly property var pause: machineWindowCommand("pause", {
+        text: () => qsTr("Pause"),
+        iconName: "pause",
+        shown: machine => machine.status === Library.Running,
+        can: machine => machine.status === Library.Running,
+        run: machine => root.library.pauseOrResume(machine.id)
+    })
+
+    readonly property var resume: machineWindowCommand("pause", {
+        text: () => qsTr("Resume"),
+        iconName: "play",
+        shown: machine => machine.status === Library.Paused,
+        can: machine => machine.status === Library.Paused,
+        run: machine => root.library.pauseOrResume(machine.id)
+    })
+
+    // A paused machine takes no keys
+    readonly property var ctrlAltDel: machineWindowCommand("send_ctrl_alt_del", {
+        text: () => "Ctrl+Alt+Del",
+        iconName: "keyboard",
+        shown: machine => root.isOn(machine),
+        can: machine => machine.status === Library.Running,
+        run: machine => root.library.sendCtrlAltDel(machine.id)
+    })
+
+    readonly property var restart: machineWindowCommand("hard_reset", {
+        text: () => qsTr("Restart"),
+        iconName: "restart",
+        shown: machine => root.isOn(machine),
+        can: machine => root.isOn(machine),
+        run: machine => root.library.restart(machine.id)
+    })
+
+    readonly property var turnOff: command({
+        text: () => qsTr("Turn off now"),
+        iconName: "off",
+        danger: true,
+        shown: machine => root.isOn(machine),
+        can: machine => root.isOn(machine),
+        run: machine => root.turnOffRequested(machine.id)
+    })
+
+    readonly property var machineCommands: [start, editHardware, pause, resume, ctrlAltDel, restart, turnOff, rename, duplicate, openFolder,
+        openScreenshots, remove]
 
     // On the library
 

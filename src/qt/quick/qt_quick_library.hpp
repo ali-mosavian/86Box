@@ -64,6 +64,12 @@ class Library : public QObject {
     /* Ready-made machines to start with, one row per setup with the
        SetupRoles roles */
     Q_PROPERTY(QAbstractItemModel *setups READ setups CONSTANT)
+    /* The keys of the machine window's commands, by their names there, for
+       those the Library offers too: { pause: { sequence: "Ctrl+Shift+P",
+       text: "Ctrl Shift P" } }; a command without keys is missing */
+    Q_PROPERTY(QVariantMap keys READ keys CONSTANT)
+    /* Whether Turn off now asks first, as the machine window does */
+    Q_PROPERTY(bool confirmsTurnOff READ confirmsTurnOff CONSTANT)
 
 public:
     /* What the machines model holds. Problem and notice are those of the
@@ -120,11 +126,19 @@ public:
     virtual QString             lastSelectedId() const               = 0;
     virtual void                setLastSelectedId(const QString &id) = 0;
     virtual QAbstractItemModel *setups() const                       = 0;
+    virtual QVariantMap         keys() const                         = 0;
+    virtual bool                confirmsTurnOff() const              = 0;
 
     /* Starts a machine, or shows its window when it runs */
     Q_INVOKABLE virtual void start(const QString &id) = 0;
     /* Opens a machine's hardware */
     Q_INVOKABLE virtual void editHardware(const QString &id) = 0;
+    /* On a running machine: pauses it, or resumes it when paused; presses
+       its reset button; sends it Ctrl+Alt+Del; turns it off at once */
+    Q_INVOKABLE virtual void pauseOrResume(const QString &id)  = 0;
+    Q_INVOKABLE virtual void restart(const QString &id)        = 0;
+    Q_INVOKABLE virtual void sendCtrlAltDel(const QString &id) = 0;
+    Q_INVOKABLE virtual void turnOff(const QString &id)        = 0;
     /* Gives a machine a new name to show; an empty one shows its folder's */
     Q_INVOKABLE virtual void rename(const QString &id, const QString &name) = 0;
     /* Deletes a machine and its files; the window asks first */
