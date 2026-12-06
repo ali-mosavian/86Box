@@ -1,0 +1,97 @@
+# ATI Radeon R100 family graphics cards
+
+One device is listed in the Display settings. It is a bring-up device: it
+shows the board's PCI configuration, maps its apertures and video BIOS,
+and keeps the register file, PLL file and video memory, but it does not
+yet model the chip's blocks. With `BOX_VIDEO_TRACE` set it logs every
+register, PLL, I/O and VGA access, and video memory accesses as well
+when the value contains `fb`.
+
+| Device | Configuration name | Bus | Chip | Video memory |
+| --- | --- | --- | --- | --- |
+| ATI Radeon 7000 PCI | `ati_radeon7000_pci` | PCI | RV100, PCI id 1002:5159 | 32 MB or 64 MB |
+
+## Supplied ROMs
+
+Place the file under `video/ati_radeon/` in an 86Box ROM directory:
+
+| Card | Filename | Dump size | SHA-256 | Subsystem id |
+| --- | --- | --- | --- | --- |
+| ATI Radeon 7000 PCI | `radeon7000_pci.bin` | 131072 bytes | `074c7a46a9954651feba5a7b9724f25d876cc1cc320ab6bea75d62b7414e8b28` | 1002:013B |
+
+The dump is the board's whole 1 Mbit flash ([archive.org, "ATI Radeon
+7000 PCI PC/SUN BIOS"](https://archive.org/details/ati-7000-pci-w-25-p-10-soic-8)).
+Its one image is 45056 bytes, part 113-85534-101, built 2006-06-09. The
+subsystem id is the ROM strap at 74h-77h.
+
+Other R100-family images, for the boards still to add and for comparing
+POST paths. The PLL column is the BIOS's PLL table (MCLK/SCLK in MHz); every image
+gives a 27.00 MHz reference.
+
+| Board | Chip, id | Bus, memory | Part or version | 74h strap | PLL | Size | SHA-256 | Source |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| ATI Radeon 64MB DDR VIVO (7200), retail | R100, 5144 | AGP, DDR with DLL | 113-70702-100 | 1002:001A | 183/183 | 65536 | `16d72ef62942b1555fb9cbda0c2639c2be4176440abf658131901c99248495dd` | TRW |
+| Same board, Dell OEM | R100, 5144 | AGP, DDR with DLL | 113-70703-100 | 1002:001A | 166/166 | 131072 | `4fdc49deed2a28440fed8de52f2f145e0e1de0fe7820f6087f6bf02416d2c135` | TRW |
+| ATI Radeon 7200 32MB SDR | R100, 5144 | AGP, SDR | 113-76808-101 | 1002:0038 | 160/160 | 65535 | `3c50cdde1750b6c1a59553e9eec75767f93d0d453ca290053ce9c6e482bb6a2d` | TRW |
+| ATI All-in-Wonder Radeon 32MB | R100, 5144 | AGP, DDR without DLL | 113-73701-101 | 1002:02AA | 166/166 | 49152 | `90cd6282af1f24cd0c5d7f478734592eaa154a400db8a874863968d30ecf0fad` | TRW |
+| ATI Radeon 7000 PCI, Sun firmware | RV100, 5159 | PCI | 113-8550A-100 | 1002:0908 | none | 131072 | `72c15ba3253165d1b87fd269c54736ad01c0af83eb022a43b39a92f2476d0a2f` | archive.org |
+| CM3 Radeon 7000 64MB PCI | M6, 4C59 | PCI, SDR | VR000.000.006 | 1002:4C59 | 110/120 | 49152 | `f1f8e2d1d3ca9c85975827ca287588bbebf06baf774e9dad0ff6e37a9419b7a4` | TRW |
+| HIS Radeon 7000 DVI 64MB | RV100, 5159 | AGP, DDR with DLL | VR000.000.007.008 | 17AF:2001 | 143/143 | 65536 | `ea70f6342afb7224439e8f1d74f217c9e060842bc5781c38a20797a048eb676d` | TRW |
+| Xpertvision Radeon 7000 64MB | RV100, 5159 | AGP, DDR with DLL | VR000.000.007.008 | 1569:5159 | 143/143 | 45056 | `df95eec606011efb03c4a284d2b0740bfde8ebb05fa9d541371d72225b58e111` | TRW |
+| PowerColor Radeon 7000 (RV6D) | RV100, 5159 | AGP, DDR | B1.002 | 148C:2023 | 143/143 | 49152 | `7e60131abca2cc0641ea6b3b7d61120fa6b6143b9a5b3eb0f177d1fff097389d` | TRW |
+| PowerColor Radeon 7000 Elixir 64MB | RV100, 5159 | AGP, DDR | B8480.11130e | 148C:2072 | 155/155 | 65536 | `6ae6729d63c0df9bead2d610fc84ebc9051a27581c1c3afa17e6734465c5b61c` | TRW |
+| GeCube R7000L-B3 64MB | RV100, 5159 | AGP, DDR | 008.004.020 | 18BC:0010 | 143/150 | 53248 | `630d12a3b599a9e5adf6768f1796188eaf87007fb6e99d4a86048015231938ba` | TRW |
+| Joytech Devil Monster Radeon 7000 | RV100, 5159 | AGP, SDR | VR000.000.006 | 1496:0034 | 155/155 | 65535 | `4f9ecb3fc928a14912772fff52e3e4463c29e72e37230fe07406223ee99e40dc` | TRW |
+| Radeon VE SDR 64MB (unbranded) | RV100, 5159 | AGP, SDR | V1.03 | 1787:0F02 | 130/130 | 53248 | `559b63a966ef274cd148655622774744d3fc892bdc682aa14549af2dad195bf6` | TRW |
+
+TRW is [The Retro Web](https://theretroweb.com/). Notes:
+
+- The two 65535-byte files are one byte short of 64 KB, but each image
+  ends inside the file (45056 and 49152 bytes) and its checksum is right.
+- The Sun image holds Open Firmware FCode only, no x86 code.
+- The CM3 board is sold as a Radeon 7000 but carries a Mobility M6.
+- The RV100 images say "R100PCI" (the ATI PCI board) or "R100AGP" in
+  their ID string.
+
+## Driver behaviour
+
+What guest software does with the card, by OS and program. Entries come
+from bus traces of the guest on the device above (`BOX_VIDEO_TRACE`) and
+disassembly ("RE" and an address).
+
+### Video BIOS (Radeon 7000 PCI, 113-85534-101)
+
+Traced from power-on to the system BIOS's "DISK BOOT FAILURE" on an
+i440BX board.
+
+- It uses the I/O BAR only, never the register BAR. Registers below 100h
+  are reached directly, the rest through MM_INDEX and MM_DATA.
+- Each register access finds the I/O base again (RE c000:5687): it reads
+  the vendor and device id and BAR1 through PCI configuration mechanism
+  1, at the bus and device it stores at 11Eh in its shadow image. If the
+  id does not match it scans the bus. A POST makes about 460,000 such
+  lookups.
+- On entry it writes its ROM segment and 0048h to BIOS_1_SCRATCH
+  (c000:0470).
+- Its delay routine (RE c000:6ef9) counts the reference clock on the PLL
+  test counter. It sets TEST_DEBUG_MUX TEST_CLK0 to 1, clears
+  PLL_TEST_CNTL PLL_MASK_READ_B, writes 0 to TEST_COUNT, and polls
+  TEST_COUNT until it reaches 27 (up to 160 reads) or 135 (up to 800
+  reads). It does this BX times. The thresholds are 1 µs and 5 µs at
+  27 MHz. Linux's `radeon_wait_pll_lock` is the same routine. If the
+  count never moves, each poll times out; POST still completes, after
+  about 117,000 timeouts.
+- It programs the clocks in this order: SCLK_CNTL, MCLK_CNTL,
+  VCLK_ECP_CNTL, PIXCLKS_CNTL, PPLL_REF_DIV (60), X_MPLL_REF_FB_DIV,
+  MPLL_CNTL, XDLL_CNTL, PPLL_CNTL, the MDLL registers, PLL_PWRMGT_CNTL,
+  PPLL_DIV_0 to _3, and CLK_PIN_CNTL.
+- Memory init runs a byte script from ROM offset 3D5h (RE c000:6a10).
+  Opcode 0Fh waits up to 8000h reads for MC_STATUS bits 0 and 1
+  (MEM_PWRUP_COMPL). The other opcodes write SDRAM_MODE_REG. MEM_CNTL,
+  MEM_TIMING_CNTL, MEM_INTF_CNTL, MC_FB_LOCATION (FFFF0000h) and
+  MEM_INIT_LAT_TIMER follow.
+- After sizing video memory it writes CONFIG_MEMSIZE's high word (0200h
+  with 32 MB).
+- It reads the monitor's EDID by bit-banging GPIO_DVI_DDC, not
+  GPIO_VGA_DDC.
+- The system BIOS sets modes 3 and 12h only; POST makes no VBE call.
