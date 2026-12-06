@@ -102,6 +102,26 @@ TEST_F(SlotListTest, ShowsPciCardsAsTheMachineSeesThem)
     EXPECT_EQ(cell(7, SlotList::KindRole), QStringLiteral("Display"));
 }
 
+/* The machine hands PCI functions over in the order the cards were added,
+   with the AGP bridge last; the list goes by bus, device and function */
+TEST_F(SlotListTest, ListsPciCardsInAddressOrder)
+{
+    auto      *fake  = FakeSlots::board();
+    auto      &pci   = fake->cards[MachineSlots::Pci];
+    const auto agp   = pci.takeAt(1);
+    const auto video = pci.takeLast();
+    pci.prepend(video);
+    pci.append(agp);
+    pci.swapItemsAt(3, 4);
+    show(fake);
+    ASSERT_EQ(list.count(), 8);
+
+    QStringList shown;
+    for (int row = 0; row < list.count(); row++)
+        shown << cell(row, SlotList::SlotRole);
+    EXPECT_EQ(shown, (QStringList { "00:00.0", "00:01.0", "00:07.0", "00:07.1", "00:07.2", "00:0B.0", "00:0C.0", "01:00.0" }));
+}
+
 /* The kinds come from the class codes, older cards' too */
 TEST_F(SlotListTest, NamesKindsByClassCode)
 {

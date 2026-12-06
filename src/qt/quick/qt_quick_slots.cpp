@@ -20,6 +20,7 @@
 #include <QGuiApplication>
 
 #include <algorithm>
+#include <tuple>
 
 namespace {
 
@@ -76,6 +77,12 @@ titleOf(int bus, int role)
     }
 }
 
+/* Where a card sits: PCI by bus, device and function, the others by slot */
+bool
+before(const MachineSlots::Card &a, const MachineSlots::Card &b)
+{
+    return std::tie(a.bus, a.device, a.function, a.slot) < std::tie(b.bus, b.device, b.function, b.slot);
+}
 }
 
 bool
@@ -206,6 +213,7 @@ SlotList::refresh()
         setBusy(true);
         return;
     }
+    std::stable_sort(found.begin(), found.end(), before);
     const int before = count();
     if (found != cards) {
         beginResetModel();
