@@ -20,6 +20,7 @@
 #include <QThread>
 #include <QTimer>
 
+#include "qt_machine_restart.hpp"
 #include "qt_quick.hpp"
 
 #if defined __unix__ && !defined __HAIKU__
@@ -86,6 +87,7 @@ MachineWindowHost::MachineWindowHost(QObject *parent)
     , stripSink(&noStrip)
 {
     connect(queue.messages(), &Messages::currentChanged, this, &MachineWindowHost::showMessagesAlone);
+    queue.setRestart(MachineRestart::prepare(), MachineRestart::keepsProcess());
 }
 
 MachineWindowHost::~MachineWindowHost()
@@ -296,7 +298,17 @@ MachineWindowHost::box(int flags, const QString &header, const QString &text)
 bool
 MachineWindowHost::confirmUnsupported(const ui_unsupported_hardware_t *items, int count, bool machineMissing)
 {
-    return queue.confirmUnsupported(items, count, machineMissing);
+    switch (queue.confirmUnsupported(items, count, machineMissing)) {
+        case EmulatorMessages::StartAnswer::Start:
+            return true;
+        case EmulatorMessages::StartAnswer::ChangeHardware:
+            /* Loaded without them, then the hardware alone, as the
+               library's Hardware does */
+            settings_only = 1;
+            return true;
+        default:
+            return false;
+    }
 }
 
 void

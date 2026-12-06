@@ -161,6 +161,15 @@ Messages::current() const
 int
 Messages::ask(const MessageContent &content)
 {
+    const int answer = answerOf(content);
+    if (answer >= 0 && answer < content.choices.size() && content.choices.at(answer).then)
+        content.choices.at(answer).then();
+    return answer;
+}
+
+int
+Messages::answerOf(const MessageContent &content)
+{
     const int fallback = fallbackAnswer(content);
 
     if (QThread::currentThread() == thread()) {

@@ -25,6 +25,8 @@
 #include <QVariantList>
 #include <QtQml/qqmlregistration.h>
 
+#include <functional>
+
 /* One answer to a message */
 struct MessageChoice {
     QString text;
@@ -33,6 +35,9 @@ struct MessageChoice {
     bool quiet = false;
     /* It loses work, such as "Turn off now" */
     bool danger = false;
+    /* What choosing it sets going, on the thread that asked, before ask()
+       returns, such as starting the machine again */
+    std::function<void()> then;
 };
 
 /* What a message says and offers. A message with no choices gets an OK. */
@@ -148,8 +153,9 @@ public:
     Message *current() const;
 
     /* Shows a message and waits for its answer, from any thread; on the GUI
-       thread events go on meanwhile. Returns the choice; a message still
-       open when the messages go gets its Escape answer, else its default. */
+       thread events go on meanwhile. Runs the choice's then, and returns the
+       choice; a message still open when the messages go gets its Escape
+       answer, else its default. */
     int ask(const MessageContent &content);
     /* Shows a message without waiting, from any thread */
     void post(const MessageContent &content);
@@ -166,6 +172,7 @@ signals:
     void currentChanged();
 
 private:
+    int  answerOf(const MessageContent &content);
     void add(Message *message);
     void remove(Message *message);
 

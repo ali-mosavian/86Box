@@ -22,6 +22,8 @@
 #include <QObject>
 
 #include "qt_quick_machinelog.hpp"
+#include <functional>
+
 #include "qt_quick_messages.hpp"
 
 extern "C" {
@@ -39,20 +41,38 @@ public:
     /* What the messages name: the machine, and whether the library runs
        it, so a fatal error can go back there */
     void setMachine(const QString &name, bool supervised);
+    /* How the machine starts again after a fatal error, which offers it.
+       keepsProcess: whether the new start keeps the process, so a library
+       that runs the machine still follows it; when it doesn't, a machine
+       the library runs isn't offered it. */
+    void setRestart(std::function<void()> restart, bool keepsProcess);
     /* The log errors and warnings are marked in */
     void setLog(MachineLog *log);
 
     /* A message box by the emulator's MBX_* flags; for a Yes or No
        question, 1 for Yes. Any thread; a question waits for its answer. */
     int box(int flags, const QString &header, const QString &text);
+    /* What the user chose for a machine with parts this version lacks */
+    enum class StartAnswer {
+        /* Start without them */
+        Start,
+        /* Open its hardware first, without them */
+        ChangeHardware,
+        DontStart,
+    };
     /* Asks whether to start without the hardware this version lacks */
-    bool confirmUnsupported(const ui_unsupported_hardware_t *items, int count, bool machineMissing);
+    StartAnswer confirmUnsupported(const ui_unsupported_hardware_t *items, int count, bool machineMissing);
     /* Shows a wait until poll() reaches total. Any thread; on the GUI
        thread it keeps the window drawn but takes no input meanwhile. */
     void wait(const QString &message, int total, int (*poll)(void *arg), void *arg);
 
     /* What a message box by these flags says and offers */
     MessageContent content(int flags, const QString &header, const QString &text) const;
+    /* What a wait titled so says */
+    static MessageContent waitContent(const QString &title);
+    /* How far a wait is, done of total in elapsed milliseconds, and how
+       long is left once that can be told */
+    static void showProgress(Message *wait, int done, int total, qint64 elapsed);
 
     // Before the machine starts
     /* How the machine came to the folder it is in now */
@@ -73,6 +93,9 @@ private:
     Messages queue;
     QString  machineName;
     bool     supervised = false;
+    /* Starts the machine again; see setRestart() */
+    std::function<void()> restart;
+    bool                  restartKeepsProcess = false;
     /* Set before the emulator's threads run */
     MachineLog *log = nullptr;
 };

@@ -75,6 +75,11 @@ msgid_plural "%n screenshots"
 msgstr[0] "%n screenshot"
 msgstr[1] "%n screenshots"
 
+msgid "About %n minute(s) left"
+msgid_plural "About %n minutes left"
+msgstr[0] "About %n minute left"
+msgstr[1] "About %n minutes left"
+
 msgid "%1 is missing %n disk image(s)"
 msgid_plural "%1 is missing %n disk images"
 msgstr[0] "%1 is missing %n disk image"
