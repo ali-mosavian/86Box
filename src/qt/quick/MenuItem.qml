@@ -32,6 +32,8 @@ T.MenuItem {
     topPadding: subtext !== "" ? 8 : 0
     bottomPadding: topPadding
     hoverEnabled: true
+    // The menu's keys and highlight pass over a hidden item
+    activeFocusOnTab: visible
     opacity: enabled ? 1 : Theme.disabledOpacity
     font.family: Theme.sans
     font.pixelSize: mono ? Theme.smallSize : Theme.textSize

@@ -2,7 +2,7 @@
 // MenuSection; open it with popup() at the pointer or under a button. A menu
 // taller than its window scrolls: a bar at its edge says so, and it ends part
 // way through an item, so the next one peeks out. Hide an item with its height
-// at 0 as well.
+// at 0 as well; the highlight and the arrow keys pass over it.
 import QtQuick
 import QtQuick.Templates as T
 import Beigebox.Ui
@@ -69,15 +69,36 @@ T.Menu {
         }
     }
 
-    function highlightLast() {
-        for (let i = count - 1; i >= 0; i--) {
-            const item = itemAt(i)
-            if (item && item.activeFocusOnTab && item.enabled) {
+    // The keys reach only items shown and enabled, as MenuItem sets
+    function reachable(item) {
+        return item !== null && item.activeFocusOnTab && item.enabled
+    }
+
+    function highlightFirst() {
+        for (let i = 0; i < count; i++) {
+            if (reachable(itemAt(i))) {
                 currentIndex = i
                 return true
             }
         }
         return false
+    }
+
+    function highlightLast() {
+        for (let i = count - 1; i >= 0; i--) {
+            if (reachable(itemAt(i))) {
+                currentIndex = i
+                return true
+            }
+        }
+        return false
+    }
+
+    // A submenu opens on its first enabled item, which may be hidden; the
+    // highlight moves to the first shown, once the items know they show
+    onVisibleChanged: {
+        if (visible && currentIndex >= 0 && !reachable(itemAt(currentIndex)))
+            highlightFirst()
     }
 
     background: PopoverFrame {

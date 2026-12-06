@@ -188,6 +188,50 @@ TEST_F(MachineWindowTest, TheKeysGoBackToTheGuestAfterAnyMenu)
     EXPECT_TRUE(machine.recorded.keys.contains(Qt::Key_Z));
 }
 
+/* A menu's highlight lands on the items it shows, past hidden ones: More's
+   Devices, hidden while the strip shows, and the first items of Help and
+   About, shown only in some builds */
+TEST_F(MachineWindowTest, TheHighlightPassesOverHiddenItems)
+{
+    const auto highlighted = [this] {
+        settle(window);
+        QStringList                             found;
+        const std::function<void(QQuickItem *)> look = [&](QQuickItem *item) {
+            if (!item->isVisible())
+                return;
+            if (item->inherits("QQuickMenuItem") && item->property("highlighted").toBool())
+                found << item->property("text").toString();
+            for (QQuickItem *child : item->childItems())
+                look(child);
+        };
+        look(window->contentItem());
+        return found;
+    };
+    window->requestActivate();
+    settle(window);
+
+    ASSERT_TRUE(clickIcon(window, QStringLiteral("more")));
+    settle(window);
+    QTest::keyClick(window, Qt::Key_Down);
+    EXPECT_EQ(highlighted(), QStringList { QStringLiteral("Change hardware…") });
+    QTest::keyClick(window, Qt::Key_Up);
+    EXPECT_EQ(highlighted(), QStringList { QStringLiteral("Change hardware…") });
+
+    // Without documentation, with and without the update check
+    for (const bool checks : { true, false }) {
+        const QString first = checks ? QStringLiteral("Check for updates…") : QStringLiteral("About Beigebox");
+        machine.checks      = checks;
+        open();
+        window->requestActivate();
+        ASSERT_TRUE(clickIcon(window, QStringLiteral("more")));
+        settle(window);
+        ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Help and About")));
+        EXPECT_TRUE(highlighted().contains(first)) << qPrintable(highlighted().join(", "));
+        QTest::keyClick(window, Qt::Key_Up);
+        EXPECT_TRUE(highlighted().contains(first)) << qPrintable(highlighted().join(", "));
+    }
+}
+
 TEST_F(MachineWindowTest, PausedByHandOffersResume)
 {
     machine.reason = Machine::ByUser;
