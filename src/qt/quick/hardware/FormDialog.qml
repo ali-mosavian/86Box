@@ -81,82 +81,75 @@ Dialog {
         }
     }
 
-    // What it is doing, while busy
-    ColumnLayout {
-        Layout.fillWidth: true
-        visible: !!root.form && root.form.busy
-        spacing: 8
-
-        ProgressBar {
+    above: [
+        // What it is doing, while busy
+        ColumnLayout {
             Layout.fillWidth: true
-            value: root.form ? root.form.progress : -1
-        }
+            visible: !!root.form && root.form.busy
+            spacing: 8
 
-        Label {
+            ProgressBar {
+                Layout.fillWidth: true
+                value: root.form ? root.form.progress : -1
+            }
+
+            Label {
+                Layout.fillWidth: true
+                text: root.form ? root.form.progressText : ""
+                font.pixelSize: Theme.smallSize
+                color: Theme.fg3
+            }
+        },
+        // Disabled when hidden too, so no key reaches it then
+        TextField {
             Layout.fillWidth: true
-            text: root.form ? root.form.progressText : ""
-            font.pixelSize: Theme.smallSize
-            color: Theme.fg3
+            visible: !!root.form && root.form.searchable && !root.form.busy
+            enabled: visible
+            iconName: "search"
+            clearable: true
+            placeholderText: qsTr("Type to find")
+            text: root.search
+            onTextChanged: root.search = text
         }
-    }
+    ]
 
-    // Disabled when hidden too, so no key reaches it then
-    TextField {
-        Layout.fillWidth: true
-        visible: !!root.form && root.form.searchable && !root.form.busy
-        enabled: visible
-        iconName: "search"
-        clearable: true
-        placeholderText: qsTr("Type to find")
-        text: root.search
-        onTextChanged: root.search = text
-    }
-
-    Flickable {
-        id: scroller
+    // The rows, which the Dialog scrolls when they are taller than the
+    // window leaves
+    Column {
+        id: fields
 
         Layout.fillWidth: true
-        Layout.preferredHeight: Math.min(contentHeight, (root.parent ? root.parent.height : 800) - 260)
         visible: !!root.form && !root.form.busy
-        contentHeight: fields.implicitHeight
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
 
-        Column {
-            id: fields
+        Repeater {
+            model: root.form ? root.form.fields : null
 
-            width: scroller.width
+            delegate: FieldRow {
+                id: row
 
-            Repeater {
-                model: root.form ? root.form.fields : null
+                required property var model
 
-                delegate: FieldRow {
-                    id: row
+                // Null too once the form is gone, as the dialog closes
+                readonly property var folder: field.fold && root.form ? root.form.fields.field(field.fold) : null
 
-                    required property var model
-
-                    // Null too once the form is gone, as the dialog closes
-                    readonly property var folder: field.fold && root.form ? root.form.fields.field(field.fold) : null
-
-                    width: fields.width
-                    field: model.field
-                    inForm: true
-                    open: root.foldOpen(field)
-                    visible: root.matches(field) && (!folder || root.foldOpen(folder))
-                        && (root.needle === "" || field.kind === "item")
-                    onEdited: (key, value) => root.form.setValue(key, value)
-                    onActed: (key, action) => root.form.act(key, action)
-                    onToggled: {
-                        const folds = Object.assign({}, root.openFolds)
-                        folds[field.key] = !root.foldOpen(field)
-                        root.openFolds = folds
-                    }
+                width: fields.width
+                field: model.field
+                inForm: true
+                open: root.foldOpen(field)
+                visible: root.matches(field) && (!folder || root.foldOpen(folder))
+                    && (root.needle === "" || field.kind === "item")
+                onEdited: (key, value) => root.form.setValue(key, value)
+                onActed: (key, action) => root.form.act(key, action)
+                onToggled: {
+                    const folds = Object.assign({}, root.openFolds)
+                    folds[field.key] = !root.foldOpen(field)
+                    root.openFolds = folds
                 }
             }
         }
     }
 
-    Label {
+    below: Label {
         Layout.fillWidth: true
         visible: !!root.form && !root.form.busy && root.form.problem !== ""
         text: root.form ? root.form.problem : ""

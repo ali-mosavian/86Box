@@ -783,6 +783,92 @@ TEST_F(QuickUi, PickSearchNarrowsTheList)
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
+/* A dialog taller than its window keeps its title and buttons in the
+   window; what it holds scrolls between them, with a bar at the edge that
+   says so. One that fits shows no bar. */
+TEST_F(QuickUi, DialogTallerThanItsWindowShowsThatItScrolls)
+{
+    QByteArray qml = "Window {\n"
+                     "    property alias tall: tall\n"
+                     "    property alias brief: brief\n"
+                     "    width: 600; height: 400; visible: true\n"
+                     "    Dialog {\n        id: tall\n        title: \"Tall\"\n";
+    for (int i = 1; i <= 30; ++i)
+        qml += "        Label { text: \"Row " + QByteArray::number(i) + "\" }\n";
+    qml += "        buttons: [ Button { text: \"Done\" } ]\n    }\n"
+           "    Dialog {\n        id: brief\n        title: \"Short\"\n"
+           "        Label { text: \"One row\" }\n"
+           "        buttons: [ Button { text: \"Fine\" } ]\n    }\n}\n";
+    QQmlEngine engine;
+    const auto object = create(engine, qml);
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    settle(window);
+
+    /* The visible scroll bar over the window, or null */
+    const auto bar = [window] {
+        QQuickItem *overlay = overlayOf(window);
+        return overlay ? findItem(overlay, [](const QQuickItem *item) { return item->inherits("QQuickScrollIndicator"); }) : nullptr;
+    };
+    /* The bottom of a text's item, in the window */
+    const auto bottomOf = [window](const char *text) {
+        const QQuickItem *item = textItem(overlayOf(window), QString::fromUtf8(text));
+        return item ? item->mapToScene(QPointF(0, item->height())).y() : -1;
+    };
+
+    QMetaObject::invokeMethod(object->property("brief").value<QObject *>(), "open");
+    settle(window);
+    EXPECT_EQ(bar(), nullptr);
+    QMetaObject::invokeMethod(object->property("brief").value<QObject *>(), "close");
+    ASSERT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000));
+
+    QMetaObject::invokeMethod(object->property("tall").value<QObject *>(), "open");
+    settle(window);
+    EXPECT_NE(bar(), nullptr);
+    EXPECT_GT(bottomOf("Done"), 0);
+    EXPECT_LE(bottomOf("Done"), window->height());
+    EXPECT_GE(textItem(overlayOf(window), QStringLiteral("Tall"))->mapToScene(QPointF()).y(), 0);
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* What a dialog hides, over, in or under its content, leaves no gap, and
+   shows when it is shown again */
+TEST_F(QuickUi, DialogLeavesNoGapForWhatItHides)
+{
+    QQmlEngine engine;
+    const auto object = create(engine, "Window {\n"
+                                       "    property alias plain: plain\n"
+                                       "    property alias hiding: hiding\n"
+                                       "    property alias inside: inside\n"
+                                       "    width: 600; height: 400; visible: true\n"
+                                       "    Dialog {\n        id: plain\n        title: \"Plain\"\n"
+                                       "        buttons: [ Button { text: \"Fine\" } ]\n    }\n"
+                                       "    Dialog {\n        id: hiding\n        title: \"Hiding\"\n"
+                                       "        above: Label { visible: false; text: \"Over\" }\n"
+                                       "        Label { id: inside; visible: false; text: \"In\" }\n"
+                                       "        below: Label { visible: false; text: \"Under\" }\n"
+                                       "        buttons: [ Button { text: \"Fine\" } ]\n    }\n}\n");
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    settle(window);
+
+    /* How tall a dialog is when open */
+    const auto heightOf = [window, &object](const char *name) {
+        QObject *dialog = object->property(name).value<QObject *>();
+        QMetaObject::invokeMethod(dialog, "open");
+        settle(window);
+        const qreal height = dialog->property("height").toReal();
+        QMetaObject::invokeMethod(dialog, "close");
+        EXPECT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000));
+        return height;
+    };
+    const qreal plain = heightOf("plain");
+    EXPECT_EQ(heightOf("hiding"), plain);
+    object->property("inside").value<QObject *>()->setProperty("visible", true);
+    EXPECT_GT(heightOf("hiding"), plain);
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
 /* A segmented control moves only to segments it has, and says so */
 TEST_F(QuickUi, SegmentedSelectsOnlyItsSegments)
 {
