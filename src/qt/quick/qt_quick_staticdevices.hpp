@@ -27,6 +27,8 @@ class StaticDevices : public Devices {
     Q_PROPERTY(QVariantList list READ list WRITE setList NOTIFY listChanged)
     /* imageForm's answers, by entry id */
     Q_PROPERTY(QVariantMap forms READ forms WRITE setForms NOTIFY formsChanged)
+    /* imageFolder's answer */
+    Q_PROPERTY(QString startFolder MEMBER folder NOTIFY startFolderChanged)
 
 public:
     explicit StaticDevices(QObject *parent = nullptr);
@@ -41,6 +43,7 @@ public:
     QVariantMap imageForm(int row, const QString &entry) override;
     void        makeImage(int row, const QString &entry, const QVariantMap &values) override;
     void        cancelMaking() override;
+    QString     imageFolder() const override { return folder; }
 
     /* Changes some roles of a row, as an implementation would */
     Q_INVOKABLE void change(int row, const QVariantMap &values);
@@ -51,6 +54,7 @@ public:
 signals:
     void listChanged();
     void formsChanged();
+    void startFolderChanged();
     void invoked(int row, const QString &entry, const QVariantMap &args);
     void inserted(int row, const QString &file);
     void makeAsked(int row, const QString &entry, const QVariantMap &values);
@@ -59,6 +63,7 @@ signals:
 private:
     QVariantList rowList;
     QVariantMap  formMap;
+    QString      folder;
 };
 
 #endif

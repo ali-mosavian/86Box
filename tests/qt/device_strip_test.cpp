@@ -571,6 +571,17 @@ TEST_F(DeviceStrip, ActionsReachInvoke)
     EXPECT_EQ(invoked.at(1).at(2).toMap().value(QStringLiteral("file")).toString(), QStringLiteral("/i/two.img"));
 }
 
+/* Insert an image starts in the folder the devices name, which follows
+   Preferences, as the old chooser did */
+TEST_F(DeviceStrip, ChooserStartsInTheImageFolder)
+{
+    open();
+    devices->setProperty("startFolder", QStringLiteral("/images"));
+    click(button(QStringLiteral("B: Empty")));
+    click(menuItem(QStringLiteral("Insert an image…")));
+    EXPECT_EQ(root->property("asked").toMap().value(QStringLiteral("folder")).toString(), QStringLiteral("/images"));
+}
+
 TEST_F(DeviceStrip, AsksForTheFileBeforeInvoking)
 {
     open();

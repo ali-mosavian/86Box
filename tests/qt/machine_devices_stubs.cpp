@@ -70,6 +70,7 @@ int            keyboard_type   = 0;
 int            sound_muted     = 0;
 int            sound_gain      = 0;
 int            midi_output_device_current;
+int            open_dir_usr_path = 0;
 cpu_events_t   cpu_events;
 hard_disk_t    hdd[HDD_SLOTS];
 netcard_conf_t net_cards_conf[NET_CONF_MAX];

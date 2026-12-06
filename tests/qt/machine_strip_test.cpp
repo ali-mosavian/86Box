@@ -70,6 +70,8 @@ struct BareMachine {
         sound_muted       = 0;
         for (cdrom_t &drive : cdrom)
             drive.bus_type = 0;
+        usr_path[0]       = '\0';
+        open_dir_usr_path = 0;
     }
 };
 
@@ -375,6 +377,29 @@ TEST_F(MachineStripTest, UsedLatelyImagesResolveInTheMachinesFolder)
     EXPECT_EQ(QFileInfo(images.at(0)).canonicalFilePath(), QFileInfo(dir.filePath(QStringLiteral("disks/a.img"))).canonicalFilePath());
     EXPECT_TRUE(images.at(1).startsWith(QStringLiteral("wp://")));
     EXPECT_EQ(QFileInfo(images.at(1).mid(5)).canonicalFilePath(), QFileInfo(dir.filePath(QStringLiteral("disks/b.img"))).canonicalFilePath());
+}
+
+/* The image chooser starts where Preferences say: in the machine's folder,
+   the folder Beigebox was started from, or the one used last */
+TEST_F(MachineStripTest, ImageChooserStartsWherePreferencesSay)
+{
+    QTemporaryDir dir;
+    std::snprintf(usr_path, sizeof(usr_path), "%s/", qPrintable(dir.path()));
+    open_dir_usr_path = 1;
+    EXPECT_EQ(QFileInfo(devices->imageFolder()).canonicalFilePath(), QFileInfo(dir.path()).canonicalFilePath());
+    open_dir_usr_path = 2;
+    EXPECT_EQ(devices->imageFolder(), QDir::currentPath());
+
+    open_dir_usr_path = 0;
+    EXPECT_EQ(devices->imageFolder(), QString());
+    cassette_enable = 1;
+    devices->refresh();
+    const int row = devices->find(QStringLiteral("cassette:0"));
+    ASSERT_GE(row, 0);
+    devices->invoke(row, QStringLiteral("insert"), {
+                                                       { QStringLiteral("file"), QUrl::fromLocalFile(QStringLiteral("/tapes/side a.cas")) }
+    });
+    EXPECT_EQ(devices->imageFolder(), QStringLiteral("/tapes"));
 }
 
 /* Fast forward plays no sound: the sound row greys, as the old icon did,

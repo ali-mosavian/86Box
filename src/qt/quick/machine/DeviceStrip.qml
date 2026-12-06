@@ -199,7 +199,8 @@ Rectangle {
     function trigger(row, entry, args) {
         const ask = entry.ask || ""
         if (ask === "open" || ask === "save" || ask === "folder") {
-            filePicker.open({ "mode": ask, "title": entry.text.replace(/…$/, ""), "filters": entry.filters || [] },
+            filePicker.open({ "mode": ask, "title": entry.text.replace(/…$/, ""), "filters": entry.filters || [],
+                              "folder": devices.imageFolder() },
                             file => devices.invoke(row, entry.id, Object.assign({}, args, { "file": String(file) })))
         } else if (ask === "image") {
             imageDialog.openFor(devices, row, entry.id)

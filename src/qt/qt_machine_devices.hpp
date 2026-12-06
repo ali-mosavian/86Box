@@ -51,6 +51,7 @@ public:
     QVariantMap imageForm(int row, const QString &entry) override;
     void        makeImage(int row, const QString &entry, const QVariantMap &values) override;
     void        cancelMaking() override;
+    QString     imageFolder() const override;
 
 protected:
     void watchingSet(bool watching) override;
@@ -87,6 +88,8 @@ private:
     SteadyRate      refreshRate;
     MachineSound *machineSound = nullptr;
     bool            silent       = false;
+    /* The folder of the image used last, for the chooser */
+    QString         lastFolder;
     ImageJob      job;
     DiskSets        sets;
     struct {

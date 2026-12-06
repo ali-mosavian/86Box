@@ -192,6 +192,9 @@ public:
 
     /* Does a menu entry of a row, with what was asked for it */
     Q_INVOKABLE virtual void invoke(int row, const QString &entry, const QVariantMap &args = {}) = 0;
+    /* The folder the image chooser starts in, as Preferences say; empty
+       for the chooser's own choice */
+    Q_INVOKABLE virtual QString imageFolder() const { return {}; }
     /* Puts a dropped file in a row's drive; false when it does not fit */
     Q_INVOKABLE virtual bool insert(int row, const QUrl &file) = 0;
     /* The new image dialog of an entry with ask "image" */

@@ -19,6 +19,7 @@
 #include "qt_machine_drives.hpp"
 #include "qt_machine_sound.hpp"
 
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 
@@ -323,6 +324,20 @@ MachineDevices::refresh()
     }
     setRows(rows);
     machineSound->refresh();
+}
+
+QString
+MachineDevices::imageFolder() const
+{
+    switch (open_dir_usr_path) {
+        case 1:
+            return QDir::cleanPath(QString::fromUtf8(usr_path));
+        case 2:
+            /* The machine runs in the folder the Library was started from */
+            return QDir::currentPath();
+        default:
+            return lastFolder;
+    }
 }
 
 void
@@ -678,6 +693,8 @@ MachineDevices::invoke(int row, const QString &entry, const QVariantMap &args)
     const Source &source = sources[row];
     const QString file   = pathOf(args.value(QStringLiteral("file")));
     QString       problem;
+    if (!file.isEmpty() && !file.startsWith(QStringLiteral("ioctl://")))
+        lastFolder = QFileInfo(fullFile(file)).absolutePath();
     switch (source.type) {
         case Source::DriveRow:
             {
