@@ -307,6 +307,28 @@ TEST_F(DeviceStrip, FoldedNetworkCardsLeaveOneIconUntilTheDrivesFold)
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join(QStringLiteral("\n")));
 }
 
+/* Where the system has no chooser of its own and Qt's needs a module the
+   machine lacks, Qt 6.4 crashed opening it; the picker asks for a typed
+   path instead */
+TEST_F(DeviceStrip, FilePickerAsksWithoutCrashing)
+{
+    open(1100, "    FilePicker { id: realPicker }\n    property alias realPicker: realPicker\n");
+    QObject *picker = root->property("realPicker").value<QObject *>();
+    ASSERT_NE(picker, nullptr);
+
+    const QVariantMap request {
+        { QStringLiteral("mode"),  QStringLiteral("open")            },
+        { QStringLiteral("title"), QStringLiteral("Insert an image") }
+    };
+    ASSERT_TRUE(QMetaObject::invokeMethod(picker, "open", Q_ARG(QVariant, request), Q_ARG(QVariant, QVariant())));
+    settle();
+
+    if (!picker->property("systemChoosers").toBool()) {
+        const QStringList shown = texts(overlay());
+        EXPECT_TRUE(shown.contains(QStringLiteral("Type the file's path."))) << qPrintable(shown.join(QStringLiteral(", ")));
+    }
+}
+
 TEST_F(DeviceStrip, EmptyDrivesShrinkToTheirLetterFirst)
 {
     open(560);

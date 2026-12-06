@@ -1,12 +1,17 @@
 // Asks for a file or a folder for the device strip: the system's chooser
 // from QtQuick.Dialogs when Qt has that module, else a dialog to type a
 // path in. A window can give the strip another picker with the same open().
+// Where the system has no chooser of its own, Qt draws one that needs
+// Qt.labs.folderlistmodel; Qt 6.4 crashes opening it without that module.
 import QtQuick
 import QtQuick.Layouts
 import Beigebox.Ui
 
 Item {
     id: root
+
+    readonly property bool systemChoosers: Qt.platform.os === "windows" || Qt.platform.os === "osx"
+                                           || loads("import QtQml\nimport Qt.labs.folderlistmodel\nQtObject {}")
 
     // request: { mode: "open", "save" or "folder", title, filters, name };
     // done gets the chosen file's URL or path
@@ -25,7 +30,18 @@ Item {
         dialog.open()
     }
 
+    function loads(source) {
+        try {
+            Qt.createQmlObject(source, root, "FilePicker").destroy()
+            return true
+        } catch (error) {
+            return false
+        }
+    }
+
     function systemDialog(request) {
+        if (!systemChoosers)
+            return null
         const folder = request.mode === "folder"
         let dialog = null
         try {
