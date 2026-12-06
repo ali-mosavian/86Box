@@ -16,8 +16,8 @@
 #include "qt_machine_lights.hpp"
 
 extern "C" {
-#include <86box/86box.h>
 #include <86box/indicator.h>
+#include <86box/plat.h>
 }
 
 IndicatorLights::IndicatorLights(Read read)
@@ -64,8 +64,8 @@ IndicatorLights::clear()
 void
 showActivityAsSet(IndicatorLights &lights)
 {
-    lights.hideAllActivity(!default_update_icons);
-    lights.hideActivity(IND_USB, !show_usb_activity);
+    lights.hideAllActivity(!update_icons);
+    lights.hideActivity(IND_USB, !usb_activity);
 }
 
 QList<int>

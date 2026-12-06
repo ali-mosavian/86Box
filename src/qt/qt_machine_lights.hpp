@@ -66,8 +66,9 @@ private:
     bool         allHidden = false;
 };
 
-/* Shows activity as the user has it in Preferences: every light's while
-   drive lights follow activity, and USB's while it is on */
+/* Shows activity as the machine has it, as the old status bar icons did:
+   every light's while its icons follow activity, and USB's while that is
+   on. The machine takes both from Preferences unless it keeps its own. */
 void showActivityAsSet(IndicatorLights &lights);
 
 #endif

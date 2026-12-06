@@ -666,12 +666,19 @@ TEST(IndicatorLights, ActivityShowsOnlyWhileTheIconsUpdate)
 extern "C" {
 int color_scheme = 0;
 }
+/* The machine's own settings, which follow the app's Preferences unless the
+   machine keeps its own */
+extern "C" {
+int update_icons = 1;
+int usb_activity = 1;
+}
 int default_update_icons = 1;
 int show_usb_activity    = 0;
 
-/* The lights follow Preferences: drive lights follow activity, and USB
-   activity shows only while it is on */
-TEST(IndicatorLights, ActivityShowsAsPreferencesHaveIt)
+/* The lights follow the machine's settings, as the old status bar icons
+   did: drive lights follow activity, and USB activity shows only while it
+   is on. The app's defaults reach them through the machine. */
+TEST(IndicatorLights, ActivityShowsAsTheMachineHasIt)
 {
     FakeIndicators fake;
     fake.lights.watch(IND_FLOPPY, 0, false);
@@ -679,19 +686,22 @@ TEST(IndicatorLights, ActivityShowsAsPreferencesHaveIt)
     fake.flags[0] = IND_READ;
     fake.flags[1] = IND_READ;
 
-    default_update_icons = 1;
-    show_usb_activity    = 0;
+    /* The app's defaults say otherwise; the machine's settings decide */
+    default_update_icons = 0;
+    show_usb_activity    = 1;
+    update_icons         = 1;
+    usb_activity         = 0;
     showActivityAsSet(fake.lights);
     fake.lights.poll();
     EXPECT_EQ(fake.lights.flags(0), uint32_t(IND_READ));
     EXPECT_EQ(fake.lights.flags(1), 0u);
 
-    show_usb_activity = 1;
+    usb_activity = 1;
     showActivityAsSet(fake.lights);
     fake.lights.poll();
     EXPECT_EQ(fake.lights.flags(1), uint32_t(IND_READ));
 
-    default_update_icons = 0;
+    update_icons = 0;
     showActivityAsSet(fake.lights);
     fake.lights.poll();
     EXPECT_EQ(fake.lights.flags(0), 0u);
