@@ -590,10 +590,16 @@ EmulatorMachine::showLibrary()
     emit libraryRequested();
 }
 
+QString
+EmulatorMachine::documentationUrl() const
+{
+    return QStringLiteral(EMU_DOCUMENTATION_URL);
+}
+
 void
 EmulatorMachine::openDocumentation()
 {
-    QDesktopServices::openUrl(QUrl(QStringLiteral(EMU_DOCS_URL)));
+    QDesktopServices::openUrl(QUrl(documentationUrl()));
 }
 
 MonitorFrames *

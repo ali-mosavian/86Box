@@ -115,7 +115,8 @@ public:
     void turnOff() override;
     void setDialogOpen(bool open) override;
     void showLibrary() override;
-    void openDocumentation() override;
+    QString documentationUrl() const override;
+    void    openDocumentation() override;
 
     QObject *devices() const override { return deviceModel; }
     /* The device strip's model, made by the strip */

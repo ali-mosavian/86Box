@@ -29,7 +29,7 @@ Menu {
 
     MenuItem {
         text: qsTr("Paste as typing")
-        hint: root.machine ? (root.machine.keys.paste || "") : ""
+        hint: root.machine ? (root.machine.keys.paste_as_typing || "") : ""
         onTriggered: root.machine.keyboard.typeClipboard()
     }
 }

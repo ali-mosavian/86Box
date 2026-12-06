@@ -131,6 +131,22 @@ TEST_F(MachineWindowTest, PausedByHandOffersResume)
     EXPECT_TRUE(machine.calls.contains("paused:false")) << machine.calls.join(", ").toStdString();
 }
 
+TEST_F(MachineWindowTest, KeyHintsShowTheirBindings)
+{
+    machine.shortcuts.insert(QStringLiteral("pause"), QStringLiteral("Ctrl Shift P"));
+    machine.shortcuts.insert(QStringLiteral("paste_as_typing"), QStringLiteral("Ctrl Shift V"));
+    open();
+    ASSERT_TRUE(clickText(window, QStringLiteral("Send keys")));
+    QStringList shown = texts();
+    EXPECT_TRUE(shown.contains("Ctrl Shift V")) << shown.join(", ").toStdString();
+    QTest::keyClick(window, Qt::Key_Escape);
+    machine.reason = Machine::ByUser;
+    emit machine.runStateChanged();
+    shown = texts();
+    EXPECT_TRUE(shown.contains("Ctrl Shift P")) << shown.join(", ").toStdString();
+    EXPECT_FALSE(shown.contains("Space"));
+}
+
 TEST_F(MachineWindowTest, PausedInTheBackgroundSaysWhyAndWhereToChangeIt)
 {
     QSignalSpy preferences(&machine, &Machine::preferencesRequested);
@@ -138,7 +154,9 @@ TEST_F(MachineWindowTest, PausedInTheBackgroundSaysWhyAndWhereToChangeIt)
     emit machine.runStateChanged();
     EXPECT_TRUE(texts().contains("while Beigebox is in the background"));
     ASSERT_TRUE(clickText(window, QStringLiteral("Change")));
-    EXPECT_EQ(preferences.count(), 1);
+    // At "Pause machines while Beigebox is in the background"
+    ASSERT_EQ(preferences.count(), 1);
+    EXPECT_EQ(preferences.first().value(0).toString(), QStringLiteral("start"));
 }
 
 TEST_F(MachineWindowTest, ClosingAsksWhatHappensToTheMachine)
@@ -200,6 +218,23 @@ TEST_F(MachineWindowTest, MoreTicksFastForward)
     EXPECT_FALSE(shown.contains("Its own"));
     ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Fast forward")));
     EXPECT_TRUE(machine.calls.contains("fastForward:true"));
+}
+
+TEST_F(MachineWindowTest, HelpOffersDocumentationOnlyWhereTheBuildNamesIt)
+{
+    for (const QString &address : { QString(), QStringLiteral("https://docs.example/") }) {
+        machine.docs = address;
+        open();
+        ASSERT_TRUE(clickIcon(window, QStringLiteral("more")));
+        settle(window);
+        ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Help and About")));
+        settle(window);
+        EXPECT_EQ(texts().contains("Documentation"), !address.isEmpty()) << address.toStdString();
+        if (!address.isEmpty()) {
+            ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Documentation")));
+            EXPECT_TRUE(machine.calls.contains("openDocumentation"));
+        }
+    }
 }
 
 TEST_F(MachineWindowTest, AMonitorWithAShapeOfItsOwnGetsThreeChoices)

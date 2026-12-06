@@ -25,7 +25,7 @@ Menu {
     MenuItem {
         iconName: "sliders"
         text: qsTr("Change hardware…")
-        hint: root.keys("hardware")
+        hint: root.keys("change_hardware")
         onTriggered: root.machine.openHardware()
     }
 
@@ -107,7 +107,11 @@ Menu {
         title: qsTr("Help and About")
         iconName: "help"
 
+        // Only once the build names Beigebox's own documentation, as in
+        // the Library
         MenuItem {
+            visible: root.machine !== null && root.machine.documentationUrl !== ""
+            height: visible ? implicitHeight : 0
             iconName: "external"
             text: qsTr("Documentation")
             onTriggered: root.machine.openDocumentation()

@@ -281,6 +281,8 @@ public:
 
     // What the tests change, then announce with the matching signal
     QString     machineName  = QStringLiteral("MS-DOS 6.22");
+    // The documentation the build names, or none
+    QString     docs;
     bool        isSupervised = true;
     PauseReason reason       = NotPaused;
     int         percent      = 100;
@@ -372,7 +374,8 @@ public:
     void turnOff() override { record("turnOff"); }
     void setDialogOpen(bool open) override { record("dialogOpen", open); }
     void showLibrary() override { record("showLibrary"); }
-    void openDocumentation() override { record("openDocumentation"); }
+    QString documentationUrl() const override { return docs; }
+    void    openDocumentation() override { record("openDocumentation"); }
 
     using Machine::fullScreenChanged;
     using Machine::runStateChanged;

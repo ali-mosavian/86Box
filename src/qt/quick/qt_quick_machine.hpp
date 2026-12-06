@@ -200,6 +200,8 @@ class Machine : public QObject {
     /* Whether the library runs it, so it can go back there, and its window
        can close while it carries on */
     Q_PROPERTY(bool supervised READ supervised NOTIFY supervisedChanged)
+    /* The documentation the build names, or empty for none */
+    Q_PROPERTY(QString documentationUrl READ documentationUrl CONSTANT)
 
     // State
     Q_PROPERTY(bool paused READ paused NOTIFY runStateChanged)
@@ -312,11 +314,14 @@ public:
     Q_INVOKABLE virtual void setDialogOpen(bool open) = 0;
     /* Goes back to the library, leaving the machine as it is */
     Q_INVOKABLE virtual void showLibrary()       = 0;
-    Q_INVOKABLE virtual void openDocumentation() = 0;
+    /* The documentation the build names, or empty for none */
+    virtual QString          documentationUrl() const = 0;
+    Q_INVOKABLE virtual void openDocumentation()      = 0;
 
     // Pages that open elsewhere; they only say so
     Q_INVOKABLE void openHardware() { emit hardwareRequested(); }
-    Q_INVOKABLE void openPreferences() { emit preferencesRequested(); }
+    /* At one of its sections first, such as "start", or at the top */
+    Q_INVOKABLE void openPreferences(const QString &section = {}) { emit preferencesRequested(section); }
     Q_INVOKABLE void openScreenEffects() { emit screenEffectsRequested(); }
     Q_INVOKABLE void openMemoryViewer() { emit memoryViewerRequested(); }
     /* The slots of one bus, or of every bus when bus is empty */
@@ -348,7 +353,7 @@ signals:
     void windowShowRequested();
 
     void hardwareRequested();
-    void preferencesRequested();
+    void preferencesRequested(const QString &section);
     void screenEffectsRequested();
     void memoryViewerRequested();
     void slotListRequested(const QString &bus);

@@ -68,7 +68,6 @@ Menu {
     MenuItem {
         iconName: "list"
         text: qsTr("Log")
-        hint: root.keys("log")
         onTriggered: root.logRequested()
     }
 

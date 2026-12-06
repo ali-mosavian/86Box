@@ -583,15 +583,11 @@ runQuickMachine(QApplication &app, MachineWindowHost &host)
     /* Preferences, About and the tools open in this process, with a
        Library or without. After each saved change the machine's window
        takes the settings, and the VM manager passes them on. */
-    const bool managed = !qEnvironmentVariableIsEmpty("VMM_86BOX_SOCKET");
-    AppPages   pages;
-    pages.preferences = [&host, &manager_socket, managed] {
-        quick::openPreferences([&host, &manager_socket, managed] {
-            /* The machine window's after-save entry */
-            host.applyGlobalSettings();
-            if (managed)
-                manager_socket.globalConfigurationChanged();
-        });
+    AppPages pages;
+    pages.preferences = [&host](const QString &section) {
+        /* The machine window's after-save entry; the manager hears of it
+           through the host */
+        quick::openPreferences([&host] { host.settingsSaved(MachineWindowHost::Saved::GlobalSettings); }, section);
     };
     pages.about        = quick::openAbout;
     pages.memoryViewer = quick::openMemoryViewer;
