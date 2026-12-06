@@ -83,7 +83,8 @@ Flickable {
 
                     Label {
                         text: root.machine.status === Library.Running ? qsTr("Running")
-                            : root.machine.status === Library.Paused ? qsTr("Paused") : qsTr("Off")
+                            : root.machine.status === Library.Paused ? qsTr("Paused")
+                            : root.machine.status === Library.ChangingHardware ? qsTr("Changing hardware") : qsTr("Off")
                         color: Theme.fg2
                     }
 

@@ -32,7 +32,9 @@
 #include <QColor>
 #include <QDeadlineTimer>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
+#include <QFileInfo>
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QImage>
@@ -177,8 +179,15 @@ public:
         }
     }
 
+    QVariantMap keys() const override { return commandKeys; }
+    bool        confirmsTurnOff() const override { return asksFirst; }
+
     void start(const QString &id) override { asked << "start " + id; }
     void editHardware(const QString &id) override { asked << "editHardware " + id; }
+    void pauseOrResume(const QString &id) override { asked << "pauseOrResume " + id; }
+    void restart(const QString &id) override { asked << "restart " + id; }
+    void sendCtrlAltDel(const QString &id) override { asked << "sendCtrlAltDel " + id; }
+    void turnOff(const QString &id) override { asked << "turnOff " + id; }
     void rename(const QString &id, const QString &name) override { asked << "rename " + id + " to " + name; }
     void remove(const QString &id) override { asked << "remove " + id; }
     void openFolder(const QString &id) override { asked << "openFolder " + id; }
@@ -203,6 +212,8 @@ public:
 
     QStringList asked;
     QString     last;
+    QVariantMap commandKeys;
+    bool        asksFirst = true;
 
 private:
     /* The name in a model's row with that id, or nothing */
@@ -772,6 +783,92 @@ TEST_F(QuickUi, PickSearchNarrowsTheList)
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
+/* A dialog taller than its window keeps its title and buttons in the
+   window; what it holds scrolls between them, with a bar at the edge that
+   says so. One that fits shows no bar. */
+TEST_F(QuickUi, DialogTallerThanItsWindowShowsThatItScrolls)
+{
+    QByteArray qml = "Window {\n"
+                     "    property alias tall: tall\n"
+                     "    property alias brief: brief\n"
+                     "    width: 600; height: 400; visible: true\n"
+                     "    Dialog {\n        id: tall\n        title: \"Tall\"\n";
+    for (int i = 1; i <= 30; ++i)
+        qml += "        Label { text: \"Row " + QByteArray::number(i) + "\" }\n";
+    qml += "        buttons: [ Button { text: \"Done\" } ]\n    }\n"
+           "    Dialog {\n        id: brief\n        title: \"Short\"\n"
+           "        Label { text: \"One row\" }\n"
+           "        buttons: [ Button { text: \"Fine\" } ]\n    }\n}\n";
+    QQmlEngine engine;
+    const auto object = create(engine, qml);
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    settle(window);
+
+    /* The visible scroll bar over the window, or null */
+    const auto bar = [window] {
+        QQuickItem *overlay = overlayOf(window);
+        return overlay ? findItem(overlay, [](const QQuickItem *item) { return item->inherits("QQuickScrollIndicator"); }) : nullptr;
+    };
+    /* The bottom of a text's item, in the window */
+    const auto bottomOf = [window](const char *text) {
+        const QQuickItem *item = textItem(overlayOf(window), QString::fromUtf8(text));
+        return item ? item->mapToScene(QPointF(0, item->height())).y() : -1;
+    };
+
+    QMetaObject::invokeMethod(object->property("brief").value<QObject *>(), "open");
+    settle(window);
+    EXPECT_EQ(bar(), nullptr);
+    QMetaObject::invokeMethod(object->property("brief").value<QObject *>(), "close");
+    ASSERT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000));
+
+    QMetaObject::invokeMethod(object->property("tall").value<QObject *>(), "open");
+    settle(window);
+    EXPECT_NE(bar(), nullptr);
+    EXPECT_GT(bottomOf("Done"), 0);
+    EXPECT_LE(bottomOf("Done"), window->height());
+    EXPECT_GE(textItem(overlayOf(window), QStringLiteral("Tall"))->mapToScene(QPointF()).y(), 0);
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* What a dialog hides, over, in or under its content, leaves no gap, and
+   shows when it is shown again */
+TEST_F(QuickUi, DialogLeavesNoGapForWhatItHides)
+{
+    QQmlEngine engine;
+    const auto object = create(engine, "Window {\n"
+                                       "    property alias plain: plain\n"
+                                       "    property alias hiding: hiding\n"
+                                       "    property alias inside: inside\n"
+                                       "    width: 600; height: 400; visible: true\n"
+                                       "    Dialog {\n        id: plain\n        title: \"Plain\"\n"
+                                       "        buttons: [ Button { text: \"Fine\" } ]\n    }\n"
+                                       "    Dialog {\n        id: hiding\n        title: \"Hiding\"\n"
+                                       "        above: Label { visible: false; text: \"Over\" }\n"
+                                       "        Label { id: inside; visible: false; text: \"In\" }\n"
+                                       "        below: Label { visible: false; text: \"Under\" }\n"
+                                       "        buttons: [ Button { text: \"Fine\" } ]\n    }\n}\n");
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    settle(window);
+
+    /* How tall a dialog is when open */
+    const auto heightOf = [window, &object](const char *name) {
+        QObject *dialog = object->property(name).value<QObject *>();
+        QMetaObject::invokeMethod(dialog, "open");
+        settle(window);
+        const qreal height = dialog->property("height").toReal();
+        QMetaObject::invokeMethod(dialog, "close");
+        EXPECT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000));
+        return height;
+    };
+    const qreal plain = heightOf("plain");
+    EXPECT_EQ(heightOf("hiding"), plain);
+    object->property("inside").value<QObject *>()->setProperty("visible", true);
+    EXPECT_GT(heightOf("hiding"), plain);
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
 /* A segmented control moves only to segments it has, and says so */
 TEST_F(QuickUi, SegmentedSelectsOnlyItsSegments)
 {
@@ -1306,6 +1403,219 @@ TEST_F(QuickUi, LibraryShowsAMachinesMenuOnARightClick)
     pick("First", "Duplicate");
     EXPECT_EQ(window->property("selectedId").toString(), QStringLiteral("a"));
     EXPECT_EQ(library.asked, QStringList({ "create machine=a" }));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* A machine with only its Hardware page open says so, in its row and its
+   detail, and cannot be removed */
+TEST_F(QuickUi, LibraryShowsAMachineChangingItsHardware)
+{
+    QVariantMap changing;
+    changing.insert("status", Library::ChangingHardware);
+
+    FakeLibrary library;
+    library.add(machine("a", "First", changing));
+    library.last = QStringLiteral("a");
+
+    QQmlEngine engine;
+    const auto object = openLibrary(engine, library);
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    window->requestActivate();
+    settle(window);
+
+    EXPECT_EQ(shownTexts(window).count(QStringLiteral("Changing hardware")), 2);
+    EXPECT_FALSE(shownTexts(window).contains(QStringLiteral("Paused")));
+    EXPECT_FALSE(shownTexts(window).contains(QStringLiteral("Off")));
+
+    ASSERT_TRUE(clickItem(window, textItem(window->contentItem(), QStringLiteral("First")), Qt::RightButton));
+    settle(window);
+    const QQuickItem *remove = findItem(window->contentItem(), itemWith("QQuickMenuItem", "text", QStringLiteral("Remove…")));
+    ASSERT_NE(remove, nullptr);
+    EXPECT_FALSE(remove->isEnabled());
+    QTest::keyClick(window, Qt::Key_Escape);
+    ASSERT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000));
+    QTest::keyClick(window, Qt::Key_Delete);
+    settle(window);
+    EXPECT_FALSE(shownTexts(window).contains(QStringLiteral("Remove First?")));
+    EXPECT_EQ(library.asked, QStringList());
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* A running or paused machine offers the machine window's Pause or Resume,
+   Ctrl+Alt+Del, Restart and Turn off now, with its keys, in its menu, the
+   palette and by the keys; a machine that is off offers none of them */
+TEST_F(QuickUi, LibraryControlsARunningMachine)
+{
+    QVariantMap running;
+    running.insert("status", Library::Running);
+    QVariantMap paused;
+    paused.insert("status", Library::Paused);
+    const auto keys = [](const char *sequence, const char *text) {
+        return QVariantMap {
+            { "sequence", QString::fromUtf8(sequence) },
+            { "text",     QString::fromUtf8(text)     }
+        };
+    };
+
+    FakeLibrary library;
+    library.add(machine("a", "Alpha", running));
+    library.add(machine("b", "Beta", paused));
+    library.add(machine("c", "Gamma"));
+    library.last        = QStringLiteral("a");
+    library.commandKeys = {
+        { "pause",             keys("Ctrl+Shift+P",   "Ctrl Shift P")   },
+        { "hard_reset",        keys("Ctrl+Shift+F12", "Ctrl Shift F12") },
+        { "send_ctrl_alt_del", keys("Ctrl+F12",       "Ctrl F12")       },
+    };
+
+    QQmlEngine engine;
+    const auto object = openLibrary(engine, library);
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    window->requestActivate();
+    settle(window);
+
+    const QStringList power { "Pause", "Resume", "Ctrl+Alt+Del", "Restart", "Turn off now" };
+    /* Right-clicks a machine; says which of those its menu offers */
+    const auto offered = [window, &power](const char *name) {
+        EXPECT_TRUE(clickItem(window, textItem(window->contentItem(), QString::fromUtf8(name)), Qt::RightButton)) << name;
+        settle(window);
+        QStringList found;
+        for (const QString &text : power)
+            if (popupTexts(window).contains(text))
+                found << text;
+        return found;
+    };
+    const auto pick = [window](const char *item) {
+        EXPECT_TRUE(clickMenuItem(window, QString::fromUtf8(item))) << item;
+        EXPECT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000));
+    };
+    const auto menuItem = [window](const char *text) {
+        return findItem(window->contentItem(), itemWith("QQuickMenuItem", "text", QString::fromUtf8(text)));
+    };
+
+    EXPECT_EQ(offered("Gamma"), QStringList());
+    QTest::keyClick(window, Qt::Key_Escape);
+    ASSERT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000));
+
+    EXPECT_EQ(offered("Alpha"), QStringList({ "Pause", "Ctrl+Alt+Del", "Restart", "Turn off now" }));
+    for (const char *hint : { "Ctrl Shift P", "Ctrl Shift F12", "Ctrl F12" })
+        EXPECT_TRUE(popupTexts(window).contains(QString::fromUtf8(hint))) << hint;
+    pick("Pause");
+
+    /* A paused machine takes no keys, as in its window */
+    EXPECT_EQ(offered("Beta"), QStringList({ "Resume", "Ctrl+Alt+Del", "Restart", "Turn off now" }));
+    ASSERT_NE(menuItem("Ctrl+Alt+Del"), nullptr);
+    EXPECT_FALSE(menuItem("Ctrl+Alt+Del")->isEnabled());
+    pick("Restart");
+    EXPECT_EQ(library.asked, QStringList({ "pauseOrResume a", "restart b" }));
+    library.asked.clear();
+
+    /* Turn off now asks first, as the machine window does */
+    offered("Alpha");
+    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Turn off now")));
+    ASSERT_TRUE(QTest::qWaitFor([&menuItem] { return !menuItem("Turn off now"); }, 2000));
+    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("Turn Alpha off now?")));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Turn off now")));
+    ASSERT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000));
+    EXPECT_EQ(library.asked, QStringList({ "turnOff a" }));
+    library.asked.clear();
+
+    /* The machine window's keys work on the picked machine */
+    QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier);
+    QTest::keyClick(window, Qt::Key_F12, Qt::ControlModifier);
+    QTest::keyClick(window, Qt::Key_F12, Qt::ControlModifier | Qt::ShiftModifier);
+    EXPECT_EQ(library.asked, QStringList({ "pauseOrResume a", "sendCtrlAltDel a", "restart a" }));
+    library.asked.clear();
+
+    /* The palette offers those that apply to the machine it acts on */
+    const auto search = [window](const char *words) {
+        QTest::keyClick(window, Qt::Key_K, Qt::ControlModifier);
+        for (const char *key = words; *key; key++)
+            QTest::keyClick(window, *key);
+        settle(window);
+        const QStringList texts = popupTexts(window);
+        QTest::keyClick(window, Qt::Key_Escape);
+        EXPECT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000));
+        return texts;
+    };
+    const QStringList restart = search("restart");
+    EXPECT_TRUE(restart.contains(QStringLiteral("Restart")));
+    EXPECT_TRUE(restart.contains(QStringLiteral("Ctrl Shift F12")));
+    const QStringList beta = search("beta");
+    EXPECT_TRUE(beta.contains(QStringLiteral("Resume")));
+    EXPECT_FALSE(beta.contains(QStringLiteral("Ctrl+Alt+Del")));
+    const QStringList gamma = search("gamma");
+    for (const QString &text : power)
+        EXPECT_FALSE(gamma.contains(text)) << qPrintable(text);
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* Keys changed in Preferences, here or in a machine's window, show and
+   work in the Library at once */
+TEST_F(QuickUi, LibraryTakesChangedKeysAtOnce)
+{
+    QVariantMap running;
+    running.insert("status", Library::Running);
+    const auto pauseKeys = [](const char *sequence, const char *text) {
+        return QVariantMap {
+            { "pause", QVariantMap { { "sequence", QString::fromUtf8(sequence) }, { "text", QString::fromUtf8(text) } } }
+        };
+    };
+
+    FakeLibrary library;
+    library.add(machine("a", "Alpha", running));
+    library.last        = QStringLiteral("a");
+    library.commandKeys = pauseKeys("Ctrl+Shift+P", "Ctrl Shift P");
+
+    QQmlEngine engine;
+    const auto object = openLibrary(engine, library);
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    window->requestActivate();
+    settle(window);
+
+    library.commandKeys = pauseKeys("Ctrl+Alt+P", "Ctrl Alt P");
+    emit library.settingsChanged();
+    settle(window);
+
+    ASSERT_TRUE(clickItem(window, textItem(window->contentItem(), QStringLiteral("Alpha")), Qt::RightButton));
+    settle(window);
+    const QStringList shown = popupTexts(window);
+    EXPECT_TRUE(shown.contains(QStringLiteral("Ctrl Alt P"))) << qPrintable(shown.join(", "));
+    EXPECT_FALSE(shown.contains(QStringLiteral("Ctrl Shift P")));
+    QTest::keyClick(window, Qt::Key_Escape);
+    ASSERT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000));
+
+    QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier);
+    EXPECT_EQ(library.asked, QStringList());
+    QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier | Qt::AltModifier);
+    EXPECT_EQ(library.asked, QStringList({ "pauseOrResume a" }));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* Without asking first, Turn off now turns the machine off at once */
+TEST_F(QuickUi, LibraryTurnsAMachineOffWithoutAskingWhenToldNotTo)
+{
+    QVariantMap running;
+    running.insert("status", Library::Running);
+
+    FakeLibrary library;
+    library.add(machine("a", "Alpha", running));
+    library.last      = QStringLiteral("a");
+    library.asksFirst = false;
+
+    QQmlEngine engine;
+    const auto object = openLibrary(engine, library);
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+
+    ASSERT_TRUE(clickItem(window, textItem(window->contentItem(), QStringLiteral("Alpha")), Qt::RightButton));
+    settle(window);
+    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Turn off now")));
+    ASSERT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000));
+    EXPECT_EQ(library.asked, QStringList({ "turnOff a" }));
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
@@ -1923,8 +2233,8 @@ TEST(Translations, EveryEllipsisIsOneCharacter)
         return files;
     };
 
-    int files = check(source, { QStringLiteral("qt_quick*.cpp"), QStringLiteral("qt_preferences_table.cpp"), QStringLiteral("qt_about_updates.cpp"), QStringLiteral("qt_tools_*.cpp"), QStringLiteral("qt_vmmanager_library.cpp") });
-    for (const char *folder : { "quick", "quick/preferences", "quick/tools" })
+    int files = check(source, { QStringLiteral("qt_quick*.cpp"), QStringLiteral("qt_preferences_table.cpp"), QStringLiteral("qt_about_updates.cpp"), QStringLiteral("qt_tools_*.cpp"), QStringLiteral("qt_vmmanager_library.cpp"), QStringLiteral("qt_hardware_*.cpp") });
+    for (const char *folder : { "quick", "quick/preferences", "quick/tools", "quick/hardware", "quick/machine" })
         files += check(QDir(source.filePath(QLatin1String(folder))), { QStringLiteral("*.cpp"), QStringLiteral("*.qml"), QStringLiteral("*.js") });
     EXPECT_GT(files, 50);
 }

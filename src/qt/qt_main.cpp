@@ -94,9 +94,11 @@ extern "C" {
 #ifdef USE_QUICK_UI
 #    include "qt_quick.hpp"
 #    include "qt_machine_window.hpp"
+#    include "qt_hardware_page.hpp"
 #    include "qt_app_pages.hpp"
 #endif
 #include "qt_settings.hpp"
+#include "qt_signal_quit.hpp"
 #include "cocoa_mouse.hpp"
 #include "qt_styleoverride.hpp"
 #include "qt_unixmanagerfilter.hpp"
@@ -578,6 +580,9 @@ runQuickMachine(QApplication &app, MachineWindowHost &host)
         });
 
         manager_socket.sendWinIdMessage(host.windowId());
+        /* From its Hardware page it said it waits; now it runs */
+        manager_socket.clientRunningStateChanged(machine->paused() ? VMManagerProtocol::RunningState::Paused
+                                                                   : VMManagerProtocol::RunningState::Running);
     }
 
     /* Preferences, About and the tools open in this process, with a
@@ -593,6 +598,13 @@ runQuickMachine(QApplication &app, MachineWindowHost &host)
     pages.memoryViewer = quick::openMemoryViewer;
     pages.slotList     = quick::openSlotList;
     pages.follow(machine);
+
+    /* AppPages leaves Hardware to the machine's window. The single call
+       site of Change hardware…, from the window or a manager's
+       showsettings: the Hardware page in this process, which saves as the
+       old Settings did. */
+    EmulatorRestart restart([&host] { host.settingsSaved(MachineWindowHost::Saved::MachineSettings); });
+    QObject::connect(machine, &Machine::hardwareRequested, &host, [&restart] { quick::openHardware(&restart); });
 
     const int ret = runEmulator(app, [] {});
     socket.close();
@@ -633,6 +645,8 @@ main(int argc, char *argv[])
     QSurfaceFormat::setDefaultFormat(fmt);
 
     QApplication app(argc, argv);
+    /* Before pc_init_modules() starts SDL, which would take the signals */
+    signalquit::install(&app);
     QLocale::setDefault(QLocale::C);
     setlocale(LC_NUMERIC, "C");
 
@@ -675,8 +689,9 @@ main(int argc, char *argv[])
     }
 
 #ifdef USE_QUICK_UI
-    /* The library, the gallery and the settings alone have their own windows */
-    if (start_vmm || settings_only || qEnvironmentVariableIsSet("BEIGEBOX_UI_GALLERY"))
+    /* The library and the gallery have their own windows. The Hardware page
+       alone keeps the machine's, for Start. */
+    if (start_vmm || qEnvironmentVariableIsSet("BEIGEBOX_UI_GALLERY"))
         quickMachine.reset();
 #endif
 
@@ -840,12 +855,23 @@ main(int argc, char *argv[])
             manager_socket.IPCConnect(qgetenv("VMM_86BOX_SOCKET"));
             manager_socket.clientRunningStateChanged(VMManagerProtocol::RunningState::PausedWaiting);
         }
-        Settings settings;
-        if (settings.exec() == QDialog::Accepted) {
-            settings.save(0);
-            config_save();
+#ifdef USE_QUICK_UI
+        /* The Hardware page saves each change itself; Start goes on to run
+           the machine as if --settings had not been given */
+        if (!qEnvironmentVariableIsSet("BEIGEBOX_CLASSIC_UI")) {
+            if (!quick::runHardware())
+                return 0;
+            settings_only = 0;
+        } else
+#endif
+        {
+            Settings settings;
+            if (settings.exec() == QDialog::Accepted) {
+                settings.save(0);
+                config_save();
+            }
+            return 0;
         }
-        return 0;
     }
 
     /* Warn the user about unsupported configs */

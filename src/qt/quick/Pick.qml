@@ -1,7 +1,9 @@
 // A drop-down that picks one of many, such as a graphics card. Its popover has
 // a search field, the list, and an optional note with a link at the foot.
-// model: strings, or objects with text and optionally detail (dim, mono). A
-// base control, shown in Gallery for now.
+// model: strings, or objects with text and optionally detail (dim, mono),
+// group (a heading over the entries of the group, which come together) and
+// fits (false: shown dimmed and not to be picked). The Hardware page and its
+// dialogs pick with it.
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -33,8 +35,17 @@ T.Button {
     signal activated(int index)
     // The user clicked the footer's link
     signal footerActionTriggered()
+    // The list is about to open, so a caller can fill a model it makes late
+    signal opening()
+
+    function openList() {
+        opening()
+        popover.open()
+    }
 
     function choose(index) {
+        if (Entries.at(model, index).fits === false)
+            return
         popover.close()
         if (index < 0 || index === currentIndex)
             return
@@ -58,8 +69,8 @@ T.Button {
     Accessible.role: Accessible.ComboBox
     Accessible.name: text
 
-    Keys.onDownPressed: popover.open()
-    Keys.onSpacePressed: popover.open()
+    Keys.onDownPressed: openList()
+    Keys.onSpacePressed: openList()
 
     contentItem: RowLayout {
         spacing: 12
@@ -85,7 +96,7 @@ T.Button {
         open: popover.visible
     }
 
-    onClicked: popover.visible ? popover.close() : popover.open()
+    onClicked: popover.visible ? popover.close() : openList()
 
     Popover {
         id: popover
@@ -132,21 +143,40 @@ T.Button {
                 model: control.matches
                 highlightFollowsCurrentItem: false
 
-                delegate: ListItem {
+                delegate: Column {
+                    id: row
+
                     required property int index
                     required property int modelData
                     readonly property var entry: Entries.at(control.model, modelData)
+                    readonly property string group: entry.group || ""
+                    // The first entry of its group heads it
+                    readonly property bool heads: group !== ""
+                        && (index === 0 || (Entries.at(control.model, control.matches[index - 1]).group || "") !== group)
 
                     width: ListView.view.width
-                    implicitHeight: 40
-                    text: entry.text
-                    detail: entry.detail || ""
-                    detailMono: true
-                    selected: modelData === control.currentIndex
-                    tickSelected: true
-                    highlighted: ListView.isCurrentItem
 
-                    onClicked: control.choose(modelData)
+                    SectionLabel {
+                        visible: row.heads
+                        leftPadding: 10
+                        topPadding: row.index === 0 ? 4 : 10
+                        bottomPadding: 4
+                        text: row.group
+                    }
+
+                    ListItem {
+                        width: parent.width
+                        implicitHeight: 40
+                        enabled: row.entry.fits !== false
+                        text: row.entry.text
+                        detail: row.entry.detail || ""
+                        detailMono: true
+                        selected: row.modelData === control.currentIndex
+                        tickSelected: true
+                        highlighted: row.ListView.isCurrentItem
+
+                        onClicked: control.choose(row.modelData)
+                    }
                 }
             }
 

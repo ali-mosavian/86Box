@@ -206,6 +206,26 @@ qt_add_qml_module(bbquick
         icons/x.svg
 )
 
+# The Hardware page and its dialogs
+target_sources(bbquick PRIVATE
+    qt_quick_fieldlist.cpp
+    qt_quick_fieldlist.hpp
+    qt_quick_form.cpp
+    qt_quick_form.hpp
+    qt_quick_hardware.cpp
+    qt_quick_hardware.hpp
+)
+qt_target_qml_sources(bbquick
+    QML_FILES
+        hardware/Tile.qml
+        hardware/ListField.qml
+        hardware/FilePicker.qml
+        hardware/FieldControl.qml
+        hardware/FieldRow.qml
+        hardware/FormDialog.qml
+        hardware/HardwareWindow.qml
+)
+
 # The running machine's window, its dialogs and its messages
 qt_target_qml_sources(bbquick
     QML_FILES

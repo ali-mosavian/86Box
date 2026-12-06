@@ -79,7 +79,6 @@ VMManagerSystem::VMManagerSystem(const QString &sysconfig_file)
     config_name = config_file.dir().dirName();
     // The full path of the directory that contains the 86box configuration file
     config_dir = shortened_dir = config_file.dir().absolutePath();
-    process_status             = ProcessStatus::Stopped;
     // In the configuration file the UUID is used as a unique value
     uuid = util::generateUuid(sysconfig_file);
     // That unique value is used to map the information to each individual system.
@@ -98,7 +97,6 @@ VMManagerSystem::VMManagerSystem(const QString &sysconfig_file)
     setupVars();
 
     serverIsRunning = false;
-    settingsOnly    = false;
     window_obscured = false;
 
     find86BoxBinary();
@@ -494,7 +492,7 @@ VMManagerSystem::processId() const
 bool
 VMManagerSystem::isSettingsOnly() const
 {
-    return settingsOnly;
+    return run.settingsOnly();
 }
 
 QHash<QString, QString>
@@ -546,8 +544,8 @@ VMManagerSystem::launch86Box(bool settings)
 
     // Otherwise, launch the system
     setProcessEnvVars();
-    window_obscured     = settings;
-    settingsOnly        = settings;
+    window_obscured = settings;
+    run.launched(settings);
     QString     program = main_binary.filePath();
     QStringList args;
     args << "--vmpath" << config_dir;
@@ -1274,7 +1272,13 @@ VMManagerSystem::startServer()
         connect(socket_server, &VMManagerServerSocket::runningStatusChanged, this, &VMManagerSystem::runningStatusChangeReceived);
         connect(socket_server, &VMManagerServerSocket::configurationChanged, this, &VMManagerSystem::configurationChangeReceived);
         connect(socket_server, &VMManagerServerSocket::globalConfigurationChanged, this, &VMManagerSystem::globalConfigurationChanged);
-        connect(socket_server, &VMManagerServerSocket::winIdReceived, this, [this](WId id) { this->id = id; });
+        /* Only a machine's window sends it: started from its Hardware page,
+           it runs the machine now */
+        connect(socket_server, &VMManagerServerSocket::winIdReceived, this, [this](WId id) {
+            this->id = id;
+            run.windowShown();
+            processStatusChanged();
+        });
         connect(socket_server, &VMManagerServerSocket::windowActivated, this, &VMManagerSystem::windowActivated);
         connect(socket_server, &VMManagerServerSocket::managerRequested, this, &VMManagerSystem::managerRequested);
         return true;
@@ -1349,12 +1353,10 @@ VMManagerSystem::processStatusChanged()
 {
     // set to running if the process is running and the state is stopped
     if (process->state() == QProcess::ProcessState::Running) {
-        if (process_status == VMManagerSystem::ProcessStatus::Stopped)
-            process_status = VMManagerSystem::ProcessStatus::Running;
+        run.processRunning();
     } else if (process->state() == QProcess::ProcessState::NotRunning) {
-        process_status  = VMManagerSystem::ProcessStatus::Stopped;
+        run.processEnded();
         window_obscured = false;
-        settingsOnly    = false;
     }
     emit itemDataChanged();
     emit clientProcessStatusChanged();
@@ -1388,36 +1390,22 @@ VMManagerSystem::processStatusToString(VMManagerSystem::ProcessStatus status)
 QString
 VMManagerSystem::getProcessStatusString() const
 {
-    return processStatusToString(process_status);
+    return processStatusToString(run.status());
 }
 
 VMManagerSystem::ProcessStatus
 VMManagerSystem::getProcessStatus() const
 {
-    return process_status;
+    return run.status();
 }
-// Maps VMManagerProtocol::RunningState to VMManagerSystem::ProcessStatus
+// A window of it waits on its own dialog while it says so
 void
 VMManagerSystem::runningStatusChangeReceived(VMManagerProtocol::RunningState state)
 {
-    if (state == VMManagerProtocol::RunningState::Running) {
-        process_status  = VMManagerSystem::ProcessStatus::Running;
-        window_obscured = false;
+    run.received(state);
+    if (state != VMManagerProtocol::RunningState::Unknown) {
+        window_obscured = (state == VMManagerProtocol::RunningState::RunningWaiting) || (state == VMManagerProtocol::RunningState::PausedWaiting);
         windowStatusChanged();
-    } else if (state == VMManagerProtocol::RunningState::Paused) {
-        process_status  = VMManagerSystem::ProcessStatus::Paused;
-        window_obscured = false;
-        windowStatusChanged();
-    } else if (state == VMManagerProtocol::RunningState::RunningWaiting) {
-        process_status  = VMManagerSystem::ProcessStatus::RunningWaiting;
-        window_obscured = true;
-        windowStatusChanged();
-    } else if (state == VMManagerProtocol::RunningState::PausedWaiting) {
-        process_status  = VMManagerSystem::ProcessStatus::PausedWaiting;
-        window_obscured = true;
-        windowStatusChanged();
-    } else {
-        process_status = VMManagerSystem::ProcessStatus::Unknown;
     }
     processStatusChanged();
 }

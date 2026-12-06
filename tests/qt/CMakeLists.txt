@@ -56,7 +56,7 @@ add_test(NAME MachineMedia.Base COMMAND machine_media_tests)
 # The VM manager's parts and the ROM folder, which need no emulator
 add_executable(vmmanager_tests vmmanager_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_drives.cpp
     ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_parts.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_folders.cpp
-    ${CMAKE_SOURCE_DIR}/src/qt/qt_romfolder.cpp)
+    ${CMAKE_SOURCE_DIR}/src/qt/qt_romfolder.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_hardware_words.cpp)
 target_include_directories(vmmanager_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt)
 target_link_libraries(vmmanager_tests PRIVATE Qt6::Core GTest::gtest GTest::gtest_main)
 add_test(NAME VMManager.Base COMMAND vmmanager_tests)
@@ -68,6 +68,14 @@ target_include_directories(vmmanager_protocol_tests PRIVATE ${CMAKE_SOURCE_DIR}/
 set_target_properties(vmmanager_protocol_tests PROPERTIES AUTOMOC ON)
 target_link_libraries(vmmanager_protocol_tests PRIVATE Qt6::Core GTest::gtest GTest::gtest_main)
 add_test(NAME VMManagerProtocol.Base COMMAND vmmanager_protocol_tests)
+
+# What the VM manager makes of a machine's process, and the Library's state
+add_executable(vmmanager_runstate_tests vmmanager_runstate_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_runstate.cpp)
+target_include_directories(vmmanager_runstate_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/qt/quick
+    ${CMAKE_SOURCE_DIR}/src/include ${CMAKE_BINARY_DIR}/src/include)
+set_target_properties(vmmanager_runstate_tests PROPERTIES AUTOMOC ON)
+target_link_libraries(vmmanager_runstate_tests PRIVATE Qt6::Core GTest::gtest GTest::gtest_main)
+add_test(NAME VMManagerRunState.Base COMMAND vmmanager_runstate_tests)
 
 # The downloader, on files served from the disk
 find_package(Qt6 COMPONENTS Network REQUIRED)
@@ -93,6 +101,39 @@ set_target_properties(userromset_tests PROPERTIES AUTOMOC ON)
 target_link_libraries(userromset_tests PRIVATE Qt6::Qml Qt6::Network Qt6::Widgets PkgConfig::LIBARCHIVE GTest::gtest
     GTest::gtest_main)
 add_test(NAME UserRomSet.Base COMMAND userromset_tests)
+
+# The Hardware page's parts engine, on a fake table, and its plain words
+add_executable(hardware_parts_tests hardware_parts_test.cpp hardware_words_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/qt/qt_hardware_parts.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_hardware_words.cpp)
+target_include_directories(hardware_parts_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt)
+target_link_libraries(hardware_parts_tests PRIVATE Qt6::Core GTest::gtest GTest::gtest_main)
+add_test(NAME HardwareParts.Base COMMAND hardware_parts_tests)
+
+# The Hardware page's QML, on a fake Hardware and fake forms
+add_executable(hardware_ui_tests hardware_ui_test.cpp)
+target_link_libraries(hardware_ui_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test GTest::gtest)
+add_test(NAME HardwareUi.Base COMMAND hardware_ui_tests)
+set_tests_properties(HardwareUi.Base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+
+# Making disk images for the Hardware page, and the size a new one starts
+# at, with the real image code
+add_executable(hardware_imagemaker_tests hardware_imagemaker_test.cpp hardware_disksize_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/qt/qt_hardware_imagemaker.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_hardware_disksize.cpp
+    ${CMAKE_SOURCE_DIR}/src/disk/hdd_image.c)
+target_compile_definitions(hardware_imagemaker_tests PRIVATE IS_TEST)
+target_include_directories(hardware_imagemaker_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include
+    ${CMAKE_BINARY_DIR}/src/include)
+set_target_properties(hardware_imagemaker_tests PROPERTIES AUTOMOC ON)
+target_link_libraries(hardware_imagemaker_tests PRIVATE Qt6::Core Qt6::Test minivhd GTest::gtest)
+add_test(NAME HardwareImageMaker.Base COMMAND hardware_imagemaker_tests)
+
+# Quitting on SIGTERM and SIGINT, which only Unix sends
+if(UNIX)
+    add_executable(signal_quit_tests signal_quit_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_signal_quit.cpp)
+    target_include_directories(signal_quit_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt)
+    target_link_libraries(signal_quit_tests PRIVATE Qt6::Core GTest::gtest)
+    add_test(NAME SignalQuit.Base COMMAND signal_quit_tests)
+endif()
 
 # The models behind the Preferences page, on tables in memory
 add_executable(preferences_model_tests preferences_model_test.cpp)

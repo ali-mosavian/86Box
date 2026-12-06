@@ -17,11 +17,13 @@
  */
 #include "qt_vmmanager_library.hpp"
 
+#include "qt_machine_shortcuts.hpp"
 #include "qt_quick_format.hpp"
 #include "qt_vmmanager_checks.hpp"
 #include "qt_vmmanager_config.hpp"
 #include "qt_vmmanager_drives.hpp"
 #include "qt_vmmanager_hardware.hpp"
+#include "qt_vmmanager_librarystate.hpp"
 #include "qt_vmmanager_model.hpp"
 #include "qt_vmmanager_setups.hpp"
 #include "qt_vmmanager_store.hpp"
@@ -115,16 +117,7 @@ newestScreenshot(VMManagerSystem *system)
 Library::MachineState
 status(const VMManagerSystem *system)
 {
-    switch (system->getProcessStatus()) {
-        case VMManagerSystem::ProcessStatus::Running:
-        case VMManagerSystem::ProcessStatus::RunningWaiting:
-            return Library::Running;
-        case VMManagerSystem::ProcessStatus::Paused:
-        case VMManagerSystem::ProcessStatus::PausedWaiting:
-            return Library::Paused;
-        default:
-            return Library::Off;
-    }
+    return libraryState(system->runState());
 }
 
 }
@@ -204,6 +197,7 @@ VMManagerLibrary::VMManagerLibrary(VMManagerStore *store, QObject *parent)
 {
     connect(store, &VMManagerStore::scanningChanged, this, &Library::searchingChanged);
     connect(store, &VMManagerStore::windowRequested, this, &Library::windowRequested);
+    connect(store, &VMManagerStore::settingsChanged, this, &Library::settingsChanged);
 }
 
 bool
@@ -288,6 +282,62 @@ VMManagerLibrary::editHardware(const QString &id)
 {
     if (VMManagerSystem *system = machine(id))
         system->launchSettings();
+}
+
+QVariantMap
+VMManagerLibrary::keys() const
+{
+    /* The user's keys, as the machine window reads them */
+    QVariantMap keys;
+    for (const accelKey &accelerator : acc_keys) {
+        const QKeySequence sequence(QString::fromUtf8(accelerator.seq), QKeySequence::PortableText);
+        if (sequence.isEmpty())
+            continue;
+        const QVariantMap shown {
+            { QStringLiteral("sequence"), sequence.toString(QKeySequence::PortableText) },
+            { QStringLiteral("text"),     MachineShortcuts::text(sequence)              },
+        };
+        keys.insert(QString::fromUtf8(accelerator.name), shown);
+    }
+    return keys;
+}
+
+bool
+VMManagerLibrary::confirmsTurnOff() const
+{
+    /* As the machine window asks before Turn off now */
+    return confirm_exit && confirm_exit_cmdl;
+}
+
+/* A running machine's commands go to its process, which runs them as its
+   window would */
+
+void
+VMManagerLibrary::pauseOrResume(const QString &id)
+{
+    if (VMManagerSystem *system = machine(id))
+        system->pauseButtonPressed();
+}
+
+void
+VMManagerLibrary::restart(const QString &id)
+{
+    if (VMManagerSystem *system = machine(id))
+        system->restartButtonPressed();
+}
+
+void
+VMManagerLibrary::sendCtrlAltDel(const QString &id)
+{
+    if (VMManagerSystem *system = machine(id))
+        system->cadButtonPressed();
+}
+
+void
+VMManagerLibrary::turnOff(const QString &id)
+{
+    if (VMManagerSystem *system = machine(id))
+        system->shutdownForceButtonPressed();
 }
 
 void
