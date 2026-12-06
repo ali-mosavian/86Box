@@ -491,6 +491,28 @@ Window {
                 font.pixelSize: Theme.smallSize
                 onClicked: aboutDialogs.item.showUpdate()
             }
+
+            // A check for updates that failed, such as the one at start,
+            // with why and a way to try again
+            Status {
+                id: checkFailed
+
+                anchors.verticalCenter: parent.verticalCenter
+                visible: window.updates !== null && window.updates.state === Updates.Failed
+                kind: "bad"
+                iconName: "alert"
+                maximumTextWidth: 480
+                text: visible ? ((window.updates.error !== "") ? qsTr("Couldn't check for updates: %1").arg(window.updates.error)
+                                                               : qsTr("Couldn't check for updates")) : ""
+            }
+
+            LinkButton {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: checkFailed.visible
+                text: qsTr("Try again")
+                font.pixelSize: Theme.smallSize
+                onClicked: window.updates.check()
+            }
         }
     }
 

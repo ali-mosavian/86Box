@@ -16,6 +16,7 @@
 #include <gtest/gtest.h>
 
 #include "fake_library.hpp"
+#include "fake_updates.hpp"
 #include "qstring_print.hpp"
 #include "qt_quick_colorscheme.hpp"
 #include "qt_quick_engine.hpp"
@@ -158,10 +159,12 @@ protected:
             ADD_FAILURE() << qPrintable(component.errorString());
             return nullptr;
         }
-        object.reset(component.createWithInitialProperties({
+        QVariantMap properties {
             { "library", QVariant::fromValue<QObject *>(&library) },
             { "romSet",  QVariant::fromValue<QObject *>(&roms)    },
-        }));
+        };
+        properties.insert(more);
+        object.reset(component.createWithInitialProperties(properties));
         auto *window = qobject_cast<QQuickWindow *>(object.get());
         if (!window) {
             ADD_FAILURE() << qPrintable(component.errorString());
@@ -223,6 +226,8 @@ protected:
 
     QtMessageHandler         previous = nullptr;
     FakeLibrary              library;
+    /* More properties the window opens with */
+    QVariantMap              more;
     ReadyRoms                roms;
     QQmlEngine               engine;
     std::unique_ptr<QObject> object;
@@ -526,6 +531,35 @@ TEST_F(LibraryWindow, OpensAtItsOwnSizeWithNothingKept)
     ASSERT_NE(window, nullptr);
     EXPECT_EQ(window->size(), QSize(1280, 800));
     EXPECT_EQ(typeItem(window, "MachineList")->width(), 408);
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* A check for updates that failed says so in the foot, with a way to try
+   again */
+TEST_F(LibraryWindow, AFailedUpdateCheckShowsInTheFoot)
+{
+    FakeUpdates updates;
+    more.insert("updates", QVariant::fromValue<QObject *>(&updates));
+    library.add(machine("a", "Alpha"));
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+    EXPECT_FALSE(shownTexts(window).contains(QStringLiteral("Try again")));
+
+    updates.setState(Updates::Failed, {}, {}, QStringLiteral("Host not found."));
+    settle(window);
+    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("Couldn't check for updates: Host not found.")));
+
+    /* A long reason is cut short */
+    const QString reason = QStringLiteral("The server said no. ").repeated(20);
+    updates.setState(Updates::Failed, {}, {}, reason);
+    settle(window);
+    const QQuickItem *said = textItem(window->contentItem(), QStringLiteral("Couldn't check for updates: %1").arg(reason));
+    ASSERT_NE(said, nullptr);
+    EXPECT_LE(said->width(), 480);
+    ASSERT_TRUE(clickText(window, QStringLiteral("Try again")));
+    EXPECT_EQ(updates.checks, 1);
+    settle(window);
+    EXPECT_FALSE(shownTexts(window).contains(QStringLiteral("Try again")));
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
