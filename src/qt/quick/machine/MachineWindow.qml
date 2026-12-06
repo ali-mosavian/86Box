@@ -22,8 +22,6 @@ Window {
     readonly property bool full: machine !== null && machine.fullScreen
     readonly property bool barsShown: !full
     readonly property real barsHeight: (bar.visible ? bar.height : 0) + (foot.visible ? foot.height : 0)
-    // A window that hugs its picture can't be sized by hand
-    readonly property bool hugs: screen !== null && !screen.resizable && root.visibility === Window.Windowed
     // The composite colours are tuned on the moving picture, so that dialog
     // leaves the machine running
     readonly property bool dialogOpen: closeDialog.opened || confirm.opened || exactSize.opened
@@ -138,8 +136,10 @@ Window {
     color: Theme.panel
     width: 800
     height: 600 + barsHeight
-    minimumWidth: bar.minimumWidth
-    minimumHeight: 200
+    minimumWidth: hug.minimumSize.width
+    minimumHeight: hug.minimumSize.height
+    maximumWidth: hug.maximumSize.width
+    maximumHeight: hug.maximumSize.height
 
     onClosing: close => {
         close.accepted = leaving
@@ -161,20 +161,13 @@ Window {
             area.guest.forceActiveFocus()
     }
 
-    Binding {
-        target: root
-        property: "width"
-        when: root.hugs && root.screen.wantedSize.width > 0
-        value: Math.max(root.minimumWidth, root.screen.wantedSize.width)
-        restoreMode: Binding.RestoreNone
-    }
+    WindowHug {
+        id: hug
 
-    Binding {
-        target: root
-        property: "height"
-        when: root.hugs && root.screen.wantedSize.height > 0
-        value: root.screen.wantedSize.height + root.barsHeight
-        restoreMode: Binding.RestoreNone
+        window: root
+        screen: root.screen
+        barsHeight: root.barsHeight
+        smallest: Qt.size(bar.minimumWidth, 200)
     }
 
     Connections {
@@ -183,7 +176,7 @@ Window {
         function onWindowSizeRequested(size) {
             if (root.visibility !== Window.Windowed)
                 root.showNormal()
-            root.width = Math.max(root.minimumWidth, size.width)
+            root.width = Math.max(bar.minimumWidth, size.width)
             root.height = size.height + root.barsHeight
         }
     }
@@ -211,6 +204,8 @@ Window {
         }
 
         function onFullScreenChanged() {
+            // The size limits go first, or the window manager keeps them
+            hug.fullScreen = root.machine.fullScreen
             if (root.machine.fullScreen && root.visibility !== Window.FullScreen)
                 root.showFullScreen()
             else if (!root.machine.fullScreen && root.visibility === Window.FullScreen)

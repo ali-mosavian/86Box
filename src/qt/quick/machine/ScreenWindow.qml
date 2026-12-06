@@ -18,7 +18,6 @@ Window {
 
     readonly property int number: screen ? screen.index + 1 : 0
     readonly property real barsHeight: bar.height + foot.height
-    readonly property bool hugs: screen !== null && !screen.resizable && root.visibility === Window.Windowed
 
     function showScreenshot(file) {
         area.showScreenshot(file)
@@ -46,26 +45,25 @@ Window {
         screen.maximized = root.visibility === Window.Maximized
     }
 
-    Binding {
-        target: root
-        property: "width"
-        when: root.hugs && root.screen.wantedSize.width > 0
-        value: root.screen.wantedSize.width
-        restoreMode: Binding.RestoreNone
-    }
+    minimumWidth: hug.minimumSize.width
+    minimumHeight: hug.minimumSize.height
+    maximumWidth: hug.maximumSize.width
+    maximumHeight: hug.maximumSize.height
 
-    Binding {
-        target: root
-        property: "height"
-        when: root.hugs && root.screen.wantedSize.height > 0
-        value: root.screen.wantedSize.height + root.barsHeight
-        restoreMode: Binding.RestoreNone
+    WindowHug {
+        id: hug
+
+        window: root
+        screen: root.screen
+        barsHeight: root.barsHeight
     }
 
     Connections {
         target: root.screen
 
         function onFullScreenChanged() {
+            // The size limits go first, or the window manager keeps them
+            hug.fullScreen = root.screen.fullScreen
             if (root.screen.fullScreen && root.visibility !== Window.FullScreen)
                 root.showFullScreen()
             else if (!root.screen.fullScreen && root.visibility === Window.FullScreen)

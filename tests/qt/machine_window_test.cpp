@@ -167,6 +167,53 @@ TEST_F(MachineWindowTest, AMonitorWithAShapeOfItsOwnGetsThreeChoices)
     EXPECT_EQ(machine.screen()->shape(), MachineScreen::AsDrawn);
 }
 
+TEST_F(MachineWindowTest, AWindowThatHugsItsPictureKeepsThatSize)
+{
+    machine.screen()->setWantedSize(QSize(640, 350));
+    machine.screen()->setScale(1);
+    settle(window);
+    const QSize hugged(640, 350 + qRound(window->property("barsHeight").toReal()));
+    EXPECT_EQ(window->size(), hugged);
+    // Neither the user nor the window manager sizes it, as after full screen
+    EXPECT_EQ(window->minimumSize(), hugged);
+    EXPECT_EQ(window->maximumSize(), hugged);
+    machine.screen()->fitWindow();
+    settle(window);
+    EXPECT_LT(window->minimumWidth(), 640);
+    EXPECT_GT(window->maximumWidth(), 10000);
+}
+
+TEST(WindowHug, LetsGoOfTheWindowBeforeItAsksForFullScreen)
+{
+    Complaints  collecting;
+    FakeMachine machine;
+    machine.screen()->setWantedSize(QSize(640, 350));
+    machine.screen()->setScale(1);
+    const char *const qml = "Window {\n"
+                            "    id: w\n"
+                            "    property MachineScreen machineScreen\n"
+                            "    property bool full: false\n"
+                            "    maximumWidth: hug.maximumSize.width\n"
+                            "    WindowHug { id: hug; window: w; screen: w.machineScreen; fullScreen: w.full }\n"
+                            "}\n";
+    QQmlEngine        engine;
+    const QVariantMap properties {
+        { "machineScreen", QVariant::fromValue<QObject *>(machine.screen()) }
+    };
+    auto  object = create(engine, qml, properties);
+    auto *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    window->show();
+    settle(window);
+    EXPECT_EQ(window->maximumWidth(), 640);
+    // The window manager won't fill the display past the limits, so they
+    // go while the window is still windowed
+    window->setProperty("full", true);
+    EXPECT_EQ(window->visibility(), QWindow::Windowed);
+    EXPECT_GT(window->maximumWidth(), 10000);
+    EXPECT_TRUE(complaints().isEmpty()) << complaints().join("\n").toStdString();
+}
+
 TEST_F(MachineWindowTest, TheSizeRowScalesTheScreen)
 {
     ASSERT_TRUE(clickIcon(window, QStringLiteral("more")));
