@@ -150,12 +150,11 @@ Window {
 
     title: machine ? qsTr("%1 · %2").arg(machine.name).arg(productName) : productName
     color: Theme.panel
+    // Its size until it hugs a picture or is sized, about 800 × 600 under
+    // its bars: not a binding on them, which would size it again each time
+    // they show or hide
     width: 800
-    height: 600 + barsHeight
-    minimumWidth: hug.minimumSize.width
-    minimumHeight: hug.minimumSize.height
-    maximumWidth: hug.maximumSize.width
-    maximumHeight: hug.maximumSize.height
+    height: 680
 
     onClosing: close => {
         close.accepted = leaving
@@ -191,17 +190,6 @@ Window {
         screen: root.screen
         barsHeight: root.barsHeight
         smallest: Qt.size(bar.minimumWidth, 200)
-    }
-
-    Connections {
-        target: root.screen
-
-        function onWindowSizeRequested(size) {
-            if (!hug.plain)
-                root.showNormal()
-            root.width = Math.max(bar.minimumWidth, size.width)
-            root.height = size.height + root.barsHeight
-        }
     }
 
     Connections {

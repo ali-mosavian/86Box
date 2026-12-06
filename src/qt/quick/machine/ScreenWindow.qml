@@ -83,8 +83,10 @@ Window {
     title: machine ? qsTr("%1 · Screen %2").arg(machine.name).arg(number) : ""
     color: Theme.panel
     visible: wanted && placed
+    // Its size until it hugs a picture or is sized, about 640 × 480 under
+    // its bars: not a binding on them, which would size it again
     width: 640
-    height: 480 + barsHeight
+    height: 560
 
     Component.onCompleted: if (wanted) placeFirst()
     onWantedChanged: if (wanted) placeFirst()
@@ -133,11 +135,6 @@ Window {
         keepPlace()
     }
 
-    minimumWidth: hug.minimumSize.width
-    minimumHeight: hug.minimumSize.height
-    maximumWidth: hug.maximumSize.width
-    maximumHeight: hug.maximumSize.height
-
     WindowHug {
         id: hug
 
@@ -161,13 +158,6 @@ Window {
         function onRaiseRequested() {
             root.raise()
             root.requestActivate()
-        }
-
-        function onWindowSizeRequested(size) {
-            if (!hug.plain)
-                root.showNormal()
-            root.width = size.width
-            root.height = size.height + root.barsHeight
         }
     }
 

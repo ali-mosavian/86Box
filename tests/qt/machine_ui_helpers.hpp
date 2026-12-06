@@ -7,8 +7,8 @@
  *          This file is part of the 86Box distribution.
  *
  *          What the tests of the running machine's window share: making
- *          QML objects, finding what a window shows and clicking it, and
- *          collecting what QML complained about.
+ *          QML objects, finding what a window shows and clicking it, the
+ *          sizes a window takes, and collecting what QML complained about.
  *
  * Authors: Ali Mosavian
  *
@@ -26,6 +26,7 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QResizeEvent>
 #include <QStringList>
 #include <QTest>
 
@@ -100,6 +101,21 @@ popupsSettled(QQuickWindow *window)
     }
     return true;
 }
+
+/* The sizes a window takes, in order */
+class WindowSizes : public QObject {
+public:
+    explicit WindowSizes(QWindow *window) { window->installEventFilter(this); }
+
+    bool eventFilter(QObject *, QEvent *event) override
+    {
+        if (event->type() == QEvent::Resize)
+            seen.append(static_cast<QResizeEvent *>(event)->size());
+        return false;
+    }
+
+    QList<QSize> seen;
+};
 
 /* Lets a window lay itself out and draw, and its popups fade in or out */
 inline void
