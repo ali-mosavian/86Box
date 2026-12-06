@@ -277,7 +277,6 @@ option(RDV2X_DEBUG_MENU "Show live Rendition V2200 dynarec controls in the Qt To
 # Ditto but for Qt
 if(QT)
     option(USE_QT6 "Use Qt6 instead of Qt5" ON)
-    cmake_dependent_option(QUICK_UI "Build the Qt Quick user interface (Qt 6 only)" ON "USE_QT6" OFF)
     if(APPLE)
         option(MOLTENVK "Use MoltenVK libraries for Vulkan support on macOS. Requires a Vulkan-enabled QT." OFF)
     endif()

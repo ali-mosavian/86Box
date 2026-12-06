@@ -1,9 +1,8 @@
 #include "qt_openglshadermanagerdialog.hpp"
 #include "ui_qt_openglshadermanagerdialog.h"
 
-#include "qt_mainwindow.hpp"
+#include "qt_rendererwindow.hpp"
 #include "qt_util.hpp"
-extern MainWindow *main_window;
 
 #include "qt_openglshaderconfig.hpp"
 

@@ -23,8 +23,7 @@
 #include <QWidget>
 #include <QWindow>
 
-#include "qt_mainwindow.hpp"
-extern MainWindow *main_window;
+#include "qt_rendererwindow.hpp"
 
 #include <stdint.h>
 #include <stdlib.h>

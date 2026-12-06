@@ -1,9 +1,7 @@
 #include "qt_openglshaderconfig.hpp"
 #include "ui_qt_openglshaderconfig.h"
 
-#include "qt_mainwindow.hpp"
-
-extern MainWindow *main_window;
+#include "qt_rendererwindow.hpp"
 
 extern "C" {
 #include <86box/86box.h>

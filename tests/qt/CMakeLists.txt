@@ -82,7 +82,6 @@ add_executable(machine_media_tests machine_media_test.cpp machine_drives_stubs.c
     ${CMAKE_SOURCE_DIR}/tests/utils/plat_file_stubs.cpp)
 target_include_directories(machine_media_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include
     ${CMAKE_BINARY_DIR}/src/include)
-target_compile_definitions(machine_media_tests PRIVATE USE_QUICK_UI)
 set_target_properties(machine_media_tests PROPERTIES AUTOMOC ON)
 target_link_libraries(machine_media_tests PRIVATE bbquick Qt6::Gui GTest::gtest GTest::gtest_main)
 add_test(NAME MachineMedia.Base COMMAND machine_media_tests)
@@ -99,7 +98,6 @@ add_executable(machine_strip_tests machine_strip_test.cpp machine_drives_stubs.c
     ${CMAKE_SOURCE_DIR}/src/utils/random.c ${CMAKE_SOURCE_DIR}/tests/utils/plat_file_stubs.cpp)
 target_include_directories(machine_strip_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include
     ${CMAKE_BINARY_DIR}/src/include)
-target_compile_definitions(machine_strip_tests PRIVATE USE_QUICK_UI)
 set_target_properties(machine_strip_tests PROPERTIES AUTOMOC ON)
 target_link_libraries(machine_strip_tests PRIVATE bbquick Qt6::Gui GTest::gtest)
 add_test(NAME MachineStrip.Base COMMAND machine_strip_tests)

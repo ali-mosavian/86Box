@@ -88,6 +88,9 @@ public:
     Arrival askArrival();
     /* Whether to start a machine whose CPU isn't one its board takes */
     bool startUnfilteredCpu();
+    /* Whether to start a machine the WinBox manager runs, which is no
+       longer supported */
+    bool startUnderWinBox();
 
 private:
     Messages queue;

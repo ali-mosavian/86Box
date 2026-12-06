@@ -28,6 +28,6 @@ add_subdirectory(utils)
 add_subdirectory(pcmcia)
 add_subdirectory(scripts)
 # The Qt UI's tests: the Qt Quick UI, the VM manager, the downloader and ROMs
-if(BUILD_TESTING AND QUICK_UI)
+if(BUILD_TESTING AND QT)
     add_subdirectory(qt)
 endif()

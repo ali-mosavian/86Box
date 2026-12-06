@@ -13,7 +13,7 @@
  *          Copyright 2021 Joakim L. Gilje
  */
 #include "qt_renderercommon.hpp"
-#include "qt_mainwindow.hpp"
+#include "qt_rendererwindow.hpp"
 #include "qt_osd.hpp"
 #include "osd_core.hpp"
 
@@ -34,8 +34,6 @@ extern "C" {
 }
 
 RendererCommon::RendererCommon() = default;
-
-extern MainWindow *main_window;
 
 static void
 integer_scale(double *d, double *g)

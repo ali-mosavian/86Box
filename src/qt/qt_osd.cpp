@@ -28,15 +28,13 @@
 #include "osd_core.hpp"
 #include "qt_osd.hpp"
 #include "qt_osd_raster.hpp"
-#include "qt_mainwindow.hpp"
+#include "qt_rendererwindow.hpp"
 
 extern "C" {
 #include <86box/86box.h>
 #include <86box/plat.h>
 #include <86box/keyboard.h>
 }
-
-extern MainWindow *main_window;
 
 namespace {
 

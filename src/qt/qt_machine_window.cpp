@@ -20,9 +20,6 @@
 #include <QThread>
 #include <QTimer>
 
-#include <algorithm>
-#include <iterator>
-
 #include "qt_machine_appsettings.hpp"
 #include "qt_machine_graphics.hpp"
 #include "qt_machine_restart.hpp"
@@ -109,15 +106,6 @@ MachineWindowHost::~MachineWindowHost()
     if (MachineHost::current() == this)
         MachineHost::install(nullptr);
     live = nullptr;
-}
-
-bool
-MachineWindowHost::supported()
-{
-    /* The desktops whose keys and mouse the machine's input takes: each
-       platform's own way, in its qt_machine_*input.cpp */
-    static const char *const platforms[] = { "xcb", "wayland", "eglfs", "windows", "cocoa", "haiku" };
-    return std::any_of(std::begin(platforms), std::end(platforms), platformIs);
 }
 
 void

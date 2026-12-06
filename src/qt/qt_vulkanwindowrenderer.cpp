@@ -35,13 +35,15 @@ extern "C"
 #if QT_CONFIG(vulkan)
 #    include <QVulkanWindowRenderer>
 #    include <QVulkanDeviceFunctions>
+#    include <QMouseEvent>
+#    include <QWheelEvent>
 #    include <array>
 #    include <stdexcept>
 #    include <algorithm>
 #    include <limits>
 #    include <cmath>
 
-#    include "qt_mainwindow.hpp"
+#    include "qt_rendererwindow.hpp"
 #    include "qt_osd.hpp"
 #    include "qt_slangp.hpp"
 
@@ -52,8 +54,6 @@ extern "C" {
 #    include <86box/ui.h>
 #    include <86box/video.h>
 }
-
-extern MainWindow *main_window;
 
 QString
 Vulkan_GetResultString(VkResult result)

@@ -7,8 +7,8 @@
  *          This file is part of the 86Box distribution.
  *
  *          The Qt app's entry point: sets up Qt and the emulator, then runs
- *          a machine or the VM manager, the Qt Quick Library unless
- *          BEIGEBOX_CLASSIC_UI is set.
+ *          a machine in its Qt Quick window, its Hardware page, or the
+ *          Library, the VM manager.
  *
  * Authors: Joakim L. Gilje <jgilje@jgilje.net>
  *          Cacodemon345
@@ -18,20 +18,15 @@
  *          Copyright 2021-2022 Cacodemon345
  *          Copyright 2021-2022 Teemu Korhonen
  */
-#include <QApplication>
+#include <QGuiApplication>
 #include <QSurfaceFormat>
 #include <QDebug>
 #include <QElapsedTimer>
+#include <QFileInfo>
+#include <QIcon>
 #include <QThread>
 #include <QTimer>
-#include <QTranslator>
-#include <QDirIterator>
-#include <QLibraryInfo>
 #include <QString>
-#include <QFont>
-#include <QDialog>
-#include <QMessageBox>
-#include <QPushButton>
 #include <QFile>
 
 #ifdef Q_OS_MACOS
@@ -53,12 +48,6 @@ Q_IMPORT_PLUGIN(QWindowsIntegrationPlugin)
 #        ifdef USE_AUTOMATION
 Q_IMPORT_PLUGIN(QOffscreenIntegrationPlugin)
 #        endif
-#        if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
-/* Qt 6.7 renamed the windowsvista style plugin */
-Q_IMPORT_PLUGIN(QModernWindowsStylePlugin)
-#        else
-Q_IMPORT_PLUGIN(QWindowsVistaStylePlugin)
-#        endif
 #    endif
 #endif
 
@@ -75,8 +64,6 @@ extern "C" {
 }
 
 #ifdef Q_OS_WINDOWS
-#    include "qt_rendererstack.hpp"
-#    include "qt_winrawinputfilter.hpp"
 #    include "qt_winmanagerfilter.hpp"
 #    include <86box/win.h>
 #    include <shobjidl.h>
@@ -88,34 +75,22 @@ extern "C" {
 #include <memory>
 
 #include "qt_defs.hpp"
+#include "qt_languages.hpp"
 #include "qt_machine_host.hpp"
-#include "qt_mainwindow.hpp"
-#include "qt_preferences.hpp"
-#ifdef USE_QUICK_UI
-#    include "qt_quick.hpp"
-#    include "qt_machine_window.hpp"
-#    include "qt_machine_strip.hpp"
-#    include "qt_hardware_page.hpp"
-#    include "qt_app_pages.hpp"
-#endif
-#include "qt_settings.hpp"
+#include "qt_quick.hpp"
+#include "qt_machine_window.hpp"
+#include "qt_machine_strip.hpp"
+#include "qt_hardware_page.hpp"
+#include "qt_app_pages.hpp"
 #include "qt_signal_quit.hpp"
 #include "cocoa_mouse.hpp"
-#include "qt_styleoverride.hpp"
 #include "qt_unixmanagerfilter.hpp"
 #include "qt_util.hpp"
 #include "qt_video_input.hpp"
 #include "qt_vmmanager_clientsocket.hpp"
 #include "qt_vmmanager_config.hpp"
-#include "qt_vmmanager_mainwindow.hpp"
-
-#include "qt_osd.hpp"
-
-// Void Cast
-#define VC(x) const_cast<wchar_t *>(x)
 
 extern QElapsedTimer elapsed_timer;
-extern MainWindow   *main_window;
 
 extern "C" {
 #include <86box/keyboard.h>
@@ -135,8 +110,6 @@ extern void exit_pause(void);
 #include <locale.h>
 
 extern int cpu_override;
-
-void qt_set_sequence_auto_mnemonic(bool b);
 
 #ifdef Q_OS_WINDOWS
 bool acp_utf8 = false;
@@ -238,234 +211,6 @@ win_keyboard_handle(uint32_t scancode, int up, int e0, int e1)
             keyboard_input(!up, scancode);
     }
 }
-
-extern int         main_window_blocked;
-
-static LRESULT CALLBACK
-emu_LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam)
-{
-    if (is_quit)
-        return CallNextHookEx(NULL, nCode, wParam, lParam);
-
-    LPKBDLLHOOKSTRUCT lpKdhs = (LPKBDLLHOOKSTRUCT) lParam;
-    /* Checks if CTRL was pressed. */
-    BOOL bCtrlDown      = GetAsyncKeyState(VK_CONTROL) >> ((sizeof(SHORT) * 8) - 1);
-    BOOL is_over_window = (GetForegroundWindow() == ((HWND) main_window->winId()));
-    BOOL ret            = TRUE;
-
-    static int last = 0;
-
-    if (show_second_monitors)
-        for (int monitor_index = 1; monitor_index < MONITORS_NUM; monitor_index++) {
-            const auto &secondaryRenderer = main_window->renderers[monitor_index];
-            is_over_window                = is_over_window || ((secondaryRenderer != nullptr) && (GetForegroundWindow() == ((HWND) secondaryRenderer->winId())));
-        }
-
-    bool skip = (main_window_blocked || (nCode < 0) || (nCode != HC_ACTION) || !is_over_window || (kbd_req_capture && !mouse_capture)) || qt_osd_is_visible();
-
-    if (skip)
-        return CallNextHookEx(NULL, nCode, wParam, lParam);
-
-    /* USB keyboards send a scancode of 0x00 for multimedia keys. */
-    if (lpKdhs->scanCode == 0x00) {
-        /* Handle USB keyboard multimedia keys where possible.
-           Only a handful of keys can be handled via Virtual Key
-           detection; rest can't be reliably detected. */
-        DWORD vkCode = lpKdhs->vkCode;
-        bool  up     = !!(lpKdhs->flags & LLKHF_UP);
-
-        if (inhibit_multimedia_keys &&
-           (lpKdhs->vkCode == VK_MEDIA_PLAY_PAUSE ||
-           lpKdhs->vkCode == VK_MEDIA_NEXT_TRACK ||
-           lpKdhs->vkCode == VK_MEDIA_PREV_TRACK ||
-           lpKdhs->vkCode == VK_VOLUME_DOWN ||
-           lpKdhs->vkCode == VK_VOLUME_UP ||
-           lpKdhs->vkCode == VK_VOLUME_MUTE ||
-           lpKdhs->vkCode == VK_MEDIA_STOP ||
-           lpKdhs->vkCode == VK_LAUNCH_MEDIA_SELECT ||
-           lpKdhs->vkCode == VK_LAUNCH_MAIL ||
-           lpKdhs->vkCode == VK_LAUNCH_APP1 ||
-           lpKdhs->vkCode == VK_LAUNCH_APP2 ||
-           lpKdhs->vkCode == VK_HELP ||
-           lpKdhs->vkCode == VK_BROWSER_BACK ||
-           lpKdhs->vkCode == VK_BROWSER_FORWARD ||
-           lpKdhs->vkCode == VK_BROWSER_FAVORITES ||
-           lpKdhs->vkCode == VK_BROWSER_HOME ||
-           lpKdhs->vkCode == VK_BROWSER_REFRESH ||
-           lpKdhs->vkCode == VK_BROWSER_SEARCH ||
-           lpKdhs->vkCode == VK_BROWSER_STOP))
-            ret = TRUE;
-        else
-            ret = CallNextHookEx(NULL, nCode, wParam, lParam);
-
-        switch (vkCode) {
-            case VK_MEDIA_PLAY_PAUSE:
-                {
-                    win_keyboard_handle(0x22, up, 1, 0);
-                    break;
-                }
-            case VK_MEDIA_STOP:
-                {
-                    win_keyboard_handle(0x24, up, 1, 0);
-                    break;
-                }
-            case VK_VOLUME_UP:
-                {
-                    win_keyboard_handle(0x30, up, 1, 0);
-                    break;
-                }
-            case VK_VOLUME_DOWN:
-                {
-                    win_keyboard_handle(0x2E, up, 1, 0);
-                    break;
-                }
-            case VK_VOLUME_MUTE:
-                {
-                    win_keyboard_handle(0x20, up, 1, 0);
-                    break;
-                }
-            case VK_MEDIA_NEXT_TRACK:
-                {
-                    win_keyboard_handle(0x19, up, 1, 0);
-                    break;
-                }
-            case VK_MEDIA_PREV_TRACK:
-                {
-                    win_keyboard_handle(0x10, up, 1, 0);
-                    break;
-                }
-            case VK_LAUNCH_MEDIA_SELECT:
-                {
-                    win_keyboard_handle(0x6D, up, 1, 0);
-                    break;
-                }
-            case VK_LAUNCH_MAIL:
-                {
-                    win_keyboard_handle(0x6C, up, 1, 0);
-                    break;
-                }
-            case VK_LAUNCH_APP1:
-                {
-                    win_keyboard_handle(0x6B, up, 1, 0);
-                    break;
-                }
-            case VK_LAUNCH_APP2:
-                {
-                    win_keyboard_handle(0x21, up, 1, 0);
-                    break;
-                }
-            case VK_BROWSER_BACK:
-                {
-                    win_keyboard_handle(0x6A, up, 1, 0);
-                    break;
-                }
-            case VK_BROWSER_FORWARD:
-                {
-                    win_keyboard_handle(0x69, up, 1, 0);
-                    break;
-                }
-            case VK_BROWSER_STOP:
-                {
-                    win_keyboard_handle(0x68, up, 1, 0);
-                    break;
-                }
-            case VK_BROWSER_HOME:
-                {
-                    win_keyboard_handle(0x32, up, 1, 0);
-                    break;
-                }
-            case VK_BROWSER_SEARCH:
-                {
-                    win_keyboard_handle(0x65, up, 1, 0);
-                    break;
-                }
-            case VK_BROWSER_REFRESH:
-                {
-                    win_keyboard_handle(0x67, up, 1, 0);
-                    break;
-                }
-            case VK_BROWSER_FAVORITES:
-                {
-                    win_keyboard_handle(0x66, up, 1, 0);
-                    break;
-                }
-            case VK_HELP:
-                {
-                    win_keyboard_handle(0x3b, up, 1, 0);
-                    break;
-                }
-        }
-
-        return ret;
-    } else if ((lpKdhs->scanCode == 0x01) && (lpKdhs->flags & LLKHF_ALTDOWN) && !(lpKdhs->flags & (LLKHF_UP | LLKHF_EXTENDED)))
-        ret = TRUE;
-    else if ((lpKdhs->scanCode == 0x01) && bCtrlDown && !(lpKdhs->flags & (LLKHF_UP | LLKHF_EXTENDED)))
-        ret = TRUE;
-    else if ((lpKdhs->scanCode == 0x0f) && (lpKdhs->flags & LLKHF_ALTDOWN) && !(lpKdhs->flags & (LLKHF_UP | LLKHF_EXTENDED)))
-        ret = TRUE;
-    else if ((lpKdhs->scanCode == 0x0f) && bCtrlDown && !(lpKdhs->flags & (LLKHF_UP | LLKHF_EXTENDED)))
-        ret = TRUE;
-    else if ((lpKdhs->scanCode == 0x39) && (lpKdhs->flags & LLKHF_ALTDOWN) && !(lpKdhs->flags & (LLKHF_UP | LLKHF_EXTENDED)))
-        ret = TRUE;
-    else if ((lpKdhs->scanCode == 0x3e) && (lpKdhs->flags & LLKHF_ALTDOWN) && !(lpKdhs->flags & (LLKHF_UP | LLKHF_EXTENDED)))
-        ret = TRUE;
-    else if ((lpKdhs->scanCode >= 0x5b) && (lpKdhs->scanCode <= 0x5d) && (lpKdhs->flags & LLKHF_EXTENDED))
-        ret = TRUE;
-    else if (inhibit_multimedia_keys &&
-            (lpKdhs->vkCode == VK_MEDIA_PLAY_PAUSE ||
-            lpKdhs->vkCode == VK_MEDIA_NEXT_TRACK ||
-            lpKdhs->vkCode == VK_MEDIA_PREV_TRACK ||
-            lpKdhs->vkCode == VK_VOLUME_DOWN ||
-            lpKdhs->vkCode == VK_VOLUME_UP ||
-            lpKdhs->vkCode == VK_VOLUME_MUTE ||
-            lpKdhs->vkCode == VK_MEDIA_STOP ||
-            lpKdhs->vkCode == VK_LAUNCH_MEDIA_SELECT ||
-            lpKdhs->vkCode == VK_LAUNCH_MAIL ||
-            lpKdhs->vkCode == VK_LAUNCH_APP1 ||
-            lpKdhs->vkCode == VK_LAUNCH_APP2 ||
-            lpKdhs->vkCode == VK_HELP ||
-            lpKdhs->vkCode == VK_BROWSER_BACK ||
-            lpKdhs->vkCode == VK_BROWSER_FORWARD ||
-            lpKdhs->vkCode == VK_BROWSER_FAVORITES ||
-            lpKdhs->vkCode == VK_BROWSER_HOME ||
-            lpKdhs->vkCode == VK_BROWSER_REFRESH ||
-            lpKdhs->vkCode == VK_BROWSER_SEARCH ||
-            lpKdhs->vkCode == VK_BROWSER_STOP))
-        ret = TRUE;
-    else
-        ret = CallNextHookEx(NULL, nCode, wParam, lParam);
-
-    if (lpKdhs->scanCode == 0x00000045) {
-        if ((lpKdhs->flags & LLKHF_EXTENDED) && ((lpKdhs->vkCode == 0x00000090) ||
-                                                 (lpKdhs->vkCode == 0x00000013))) {
-            /* NumLock. */
-            lpKdhs->flags &= ~LLKHF_EXTENDED;
-        } else if (!(lpKdhs->flags & LLKHF_EXTENDED) && (lpKdhs->vkCode == 0x00000013)) {
-            /* Pause - send E1 1D. */
-            win_keyboard_handle(0xe1, 0, 0, 0);
-            win_keyboard_handle(0x1d, lpKdhs->flags & LLKHF_UP, 0, 0);
-        }
-    } else if (!last && (lpKdhs->scanCode == 0x00000036))
-        /* Non-fake right shift. */
-        lpKdhs->flags &= ~LLKHF_EXTENDED;
-
-    if (lpKdhs->scanCode == 0x00000236)
-        last = 1;
-    else if (last && (lpKdhs->scanCode == 0x00000036))
-        last = 0;
-
-    if ((lpKdhs->scanCode == 0xf1) || (lpKdhs->scanCode == 0xf2))
-        /* Hanja and Han/Eng keys, suppress the extended flag. */
-        win_keyboard_handle(lpKdhs->scanCode, lpKdhs->flags & LLKHF_UP, 0, 0);
-    else
-        win_keyboard_handle(lpKdhs->scanCode, lpKdhs->flags & LLKHF_UP, lpKdhs->flags & LLKHF_EXTENDED, 0);
-
-    return ret;
-}
-#endif
-
-#ifdef Q_OS_WINDOWS
-static HHOOK llhook = NULL;
 #endif
 
 void
@@ -488,7 +233,7 @@ main_thread_fn()
             plat_delay_ms(500);
         }
     }
-    QTimer::singleShot(0, QApplication::instance(), []() { QApplication::processEvents(); QApplication::instance()->quit(); });
+    QTimer::singleShot(0, QCoreApplication::instance(), []() { QCoreApplication::processEvents(); QCoreApplication::quit(); });
 }
 
 static std::thread *main_thread;
@@ -496,7 +241,7 @@ static std::thread *main_thread;
 /* Runs the machine until its window closes: resets it, starts its thread,
    then stops it once the app ends. started() runs once it is reset. */
 static int
-runEmulator(QApplication &app, const std::function<void()> &started)
+runEmulator(QGuiApplication &app, const std::function<void()> &started)
 {
     QTimer onesec;
     QObject::connect(&onesec, &QTimer::timeout, &app, [] {
@@ -531,7 +276,6 @@ runEmulator(QApplication &app, const std::function<void()> &started)
     return ret;
 }
 
-#ifdef USE_QUICK_UI
 /* What a VM manager asks of the machine, by the app's command names where
    the window asks first */
 template <typename Socket, typename Reset>
@@ -548,7 +292,7 @@ followManager(Socket &socket, EmulatorMachine *machine, Reset reset)
 
 /* The machine in its Qt Quick window, with the VM managers' sockets */
 static int
-runQuickMachine(QApplication &app, MachineWindowHost &host)
+runQuickMachine(QGuiApplication &app, MachineWindowHost &host)
 {
     if (!host.open())
         return 1;
@@ -566,7 +310,7 @@ runQuickMachine(QApplication &app, MachineWindowHost &host)
         socket.connectToServer(qgetenv("86BOX_MANAGER_SOCKET"));
     }
 
-#    ifdef Q_OS_WINDOWS
+#ifdef Q_OS_WINDOWS
     /* The Windows VM manager's messages, which name the machine's window */
     WindowsManagerFilter windowsManager;
     if (source_hwnd) {
@@ -579,10 +323,14 @@ runQuickMachine(QApplication &app, MachineWindowHost &host)
         app.installNativeEventFilter(&windowsManager);
         /* The window's dialogs block it as the manager hears */
         host.managerEvents()->installEventFilter(&windowsManager);
+        /* And hears when it pauses or goes on */
+        QObject::connect(&host, &MachineWindowHost::pausedChanged, [manager, handle](bool paused) {
+            PostMessage(manager, WM_SENDSTATUS, WPARAM(paused ? 1 : 0), handle);
+        });
         PostMessage(manager, WM_SENDHWND, WPARAM(unique_id), handle);
-        QObject::connect(&app, &QApplication::destroyed, [manager, handle](QObject *) { PostMessage(manager, WM_HAS_SHUTDOWN, 0, handle); });
+        QObject::connect(&app, &QCoreApplication::destroyed, [manager, handle](QObject *) { PostMessage(manager, WM_HAS_SHUTDOWN, 0, handle); });
     }
-#    endif
+#endif
 
     VMManagerClientSocket manager_socket;
     if (qgetenv("VMM_86BOX_SOCKET").size()) {
@@ -635,6 +383,23 @@ runQuickMachine(QApplication &app, MachineWindowHost &host)
     socket.close();
     return ret;
 }
+
+#ifdef Q_OS_WINDOWS
+/* Whether the WinBox manager, which is no longer supported, runs this
+   machine: its main window with its toolbar, list, status bar and pages */
+static bool
+underWinBox()
+{
+#    if defined(EMU_BUILD_NUM) && (EMU_BUILD_NUM == 5624)
+    return true;
+#    else
+    HWND winbox = FindWindowW(L"TWinBoxMain", NULL);
+    return winbox && FindWindowExW(winbox, NULL, L"TToolBar", NULL) && FindWindowExW(winbox, NULL, L"TListBox", NULL)
+        && FindWindowExW(winbox, NULL, L"TStatusBar", NULL)
+        /* Holds a TTabSheet even on machine pages */
+        && (winbox = FindWindowExW(winbox, NULL, L"TPageControl", NULL)) && FindWindowExW(winbox, NULL, L"TTabSheet", NULL);
+#    endif
+}
 #endif
 
 int
@@ -648,15 +413,8 @@ main(int argc, char *argv[])
     else
         acp_utf8 = 0;
 #endif
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-    QApplication::setAttribute(Qt::AA_DisableHighDpiScaling, false);
-    QApplication::setAttribute(Qt::AA_UseHighDpiPixmaps);
-    QApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
-#endif
-#if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
-    QApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
-#endif
-    QApplication::setAttribute(Qt::AA_UseDesktopOpenGL);
+    QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
+    QGuiApplication::setAttribute(Qt::AA_UseDesktopOpenGL);
 
     QSurfaceFormat fmt = QSurfaceFormat::defaultFormat();
     fmt.setSwapInterval(0);
@@ -669,15 +427,15 @@ main(int argc, char *argv[])
 #endif
     QSurfaceFormat::setDefaultFormat(fmt);
 
-    QApplication app(argc, argv);
+    QGuiApplication app(argc, argv);
     /* Before pc_init_modules() starts SDL, which would take the signals */
     signalquit::install(&app);
     QLocale::setDefault(QLocale::C);
     setlocale(LC_NUMERIC, "C");
 
 #ifdef Q_OS_WINDOWS
-    if (QFile(QApplication::applicationDirPath() + "/opengl32.dll").exists()) {
-        qputenv("QT_OPENGL_DLL", QFileInfo(QApplication::applicationDirPath() + "/opengl32.dll").absoluteFilePath().toUtf8());
+    if (QFile(QGuiApplication::applicationDirPath() + "/opengl32.dll").exists()) {
+        qputenv("QT_OPENGL_DLL", QFileInfo(QGuiApplication::applicationDirPath() + "/opengl32.dll").absoluteFilePath().toUtf8());
     }
 #endif
 
@@ -698,22 +456,14 @@ main(int argc, char *argv[])
     keyboard_getkeymap();
 #endif
 
-#ifdef USE_QUICK_UI
-    /* The machine's window is the Qt Quick one where it takes the keys and
-       the mouse; it shows the emulator's messages from the start. Developer
-       switch: the classic window instead. */
-    std::unique_ptr<MachineWindowHost> quickMachine;
-    if (!qEnvironmentVariableIsSet("BEIGEBOX_CLASSIC_UI") && MachineWindowHost::supported()) {
-        quickMachine = std::make_unique<MachineWindowHost>();
-        MachineHost::install(quickMachine.get());
-    }
-#endif
+    /* The machine's window; it shows the emulator's messages from the start */
+    auto quickMachine = std::make_unique<MachineWindowHost>();
+    MachineHost::install(quickMachine.get());
 
     if (!pc_init(argc, argv)) {
         return 0;
     }
 
-#ifdef USE_QUICK_UI
     /* The library and the gallery have their own windows. The Hardware page
        alone keeps the machine's, for Start. */
     if (start_vmm || qEnvironmentVariableIsSet("BEIGEBOX_UI_GALLERY"))
@@ -722,7 +472,6 @@ main(int argc, char *argv[])
        the Hardware page's for Start too */
     if (quickMachine)
         MachineWindowHost::prepareGraphics();
-#endif
 
     qt_video_input_init();
 
@@ -731,21 +480,12 @@ main(int argc, char *argv[])
     util::applyColorScheme();
 #endif
 
-    if (!start_vmm)
-#ifdef Q_OS_MACOS
-        qt_set_sequence_auto_mnemonic(false);
-#else
-        qt_set_sequence_auto_mnemonic(dopause || (kbd_req_capture && !mouse_capture));
-#endif
-    util::applyStyle();
-
-    bool startMaximized = window_remember && monitor_settings[0].mon_window_maximized;
 #ifndef RELEASE_BUILD
-    fprintf(stderr, "Qt: version %s, platform \"%s\"\n", qVersion(), QApplication::platformName().toUtf8().data());
+    fprintf(stderr, "Qt: version %s, platform \"%s\"\n", qVersion(), QGuiApplication::platformName().toUtf8().data());
 #endif
-    Preferences::loadTranslators(&app);
+    Languages::loadTranslators(&app);
 #ifdef Q_OS_WINDOWS
-    QApplication::setFont(Preferences::getUIFont());
+    QGuiApplication::setFont(Languages::uiFont());
     SetCurrentProcessExplicitAppUserModelID(L"86Box.86Box");
 #endif
 
@@ -756,56 +496,19 @@ main(int argc, char *argv[])
 #    endif
 #endif
 
-#ifdef USE_QUICK_UI
     /* Developer switch: show the gallery of the Qt Quick controls instead */
     if (qEnvironmentVariableIsSet("BEIGEBOX_UI_GALLERY"))
         return quick::runGallery();
-#endif
 
-#ifdef USE_QUICK_UI
-    /* The Qt Quick manager gets a missing ROM set itself. Developer switch:
-       the classic VM manager window instead. */
-    const bool quickManager = start_vmm && !qEnvironmentVariableIsSet("BEIGEBOX_CLASSIC_UI");
-#else
-    const bool quickManager = false;
-#endif
-
-    if (!quickManager && !pc_init_roms()) {
-#ifdef USE_QUICK_UI
-        if (quickMachine) {
-            quickMachine->messages()->noRoms();
-            return 6;
-        }
-#endif
-        QMessageBox fatalbox(QMessageBox::Icon::Critical, QObject::tr("No ROMs found"),
-                             QObject::tr("%1 could not find any usable ROM images.\n\nPlease <a href=\"%2\">download</a> a ROM set and extract it into the \"roms\" directory.").arg(EMU_DISPLAY_NAME, EMU_ROMS_URL),
-                             QMessageBox::Ok);
-        fatalbox.setTextFormat(Qt::TextFormat::RichText);
-        fatalbox.exec();
-        return 6;
+    /* The Library gets a missing ROM set itself */
+    if (start_vmm) {
+        VMManagerConfig::migratePreferences();
+        return quick::runLibrary();
     }
 
-    if (start_vmm) {
-        // VMManagerMain vmm;
-        // // Hackish until there is a proper solution
-        // QApplication::setApplicationName("86Box VM Manager");
-        // QApplication::setApplicationDisplayName("86Box VM Manager");
-        // vmm.show();
-        // vmm.exec();
-        VMManagerConfig::migratePreferences();
-#ifdef USE_QUICK_UI
-        if (quickManager)
-            return quick::runLibrary();
-#endif
-        QTimer::singleShot(0, [] {
-            const auto vmm_main_window = new VMManagerMainWindow();
-            vmm_main_window->show();
-            QApplication::processEvents(); // let the window paint before loading the list
-            // Load cached list and start background discovery after the window is visible
-            vmm_main_window->startBackgroundDiscovery();
-        });
-        QApplication::exec();
-        return 0;
+    if (!pc_init_roms()) {
+        quickMachine->messages()->noRoms();
+        return 6;
     }
 
     pc_init_modules();
@@ -823,8 +526,7 @@ main(int argc, char *argv[])
     }
 
     // UUID / copy / move detection
-#ifdef USE_QUICK_UI
-    if (quickMachine && !util::compareUuid()) {
+    if (!util::compareUuid()) {
         switch (quickMachine->messages()->askArrival()) {
             case EmulatorMessages::Arrival::Copied:
                 util::storeCurrentUuid();
@@ -837,45 +539,10 @@ main(int argc, char *argv[])
                 break;
         }
     }
-#endif
-    if (!MachineHost::current() && !util::compareUuid()) {
-        QMessageBox movewarnbox;
-        movewarnbox.setIcon(QMessageBox::Icon::Warning);
-        movewarnbox.setText(QObject::tr("This machine might have been moved or copied."));
-        movewarnbox.setInformativeText(QObject::tr("In order to ensure proper networking functionality, %1 needs to know if this machine was moved or copied.\n\nSelect \"I Copied It\" if you are not sure.").arg(EMU_DISPLAY_NAME));
-        const QPushButton *movedButton  = movewarnbox.addButton(QObject::tr("I Moved It"), QMessageBox::AcceptRole);
-        const QPushButton *copiedButton = movewarnbox.addButton(QObject::tr("I Copied It"), QMessageBox::DestructiveRole);
-        QPushButton       *cancelButton = movewarnbox.addButton(QObject::tr("Cancel"), QMessageBox::RejectRole);
-        movewarnbox.setDefaultButton(cancelButton);
-        movewarnbox.exec();
-        if (movewarnbox.clickedButton() == copiedButton) {
-            util::storeCurrentUuid();
-            util::generateNewMacAdresses();
-        } else if (movewarnbox.clickedButton() == movedButton) {
-            util::storeCurrentUuid();
-        }
-    }
 
 #ifdef Q_OS_WINDOWS
-#    if !defined(EMU_BUILD_NUM) || (EMU_BUILD_NUM != 5624)
-    HWND winbox = FindWindowW(L"TWinBoxMain", NULL);
-    if (winbox &&
-        FindWindowExW(winbox, NULL, L"TToolBar", NULL) &&
-        FindWindowExW(winbox, NULL, L"TListBox", NULL) &&
-        FindWindowExW(winbox, NULL, L"TStatusBar", NULL) &&
-        (winbox = FindWindowExW(winbox, NULL, L"TPageControl", NULL)) && /* holds a TTabSheet even on VM pages */
-        FindWindowExW(winbox, NULL, L"TTabSheet", NULL))
-#    endif
-    {
-        QMessageBox warningbox(QMessageBox::Icon::Warning, QObject::tr("WinBox is no longer supported"),
-                               QObject::tr("Development of the WinBox manager stopped in 2022 due to a lack of maintainers. As we direct our efforts towards making 86Box even better, we have made the decision to no longer support WinBox as a manager.\n\nNo further updates will be provided through WinBox, and you may encounter incorrect behavior should you continue using it with newer versions of 86Box. Any bug reports related to WinBox behavior will be closed as invalid.\n\nGo to 86box.net for a list of other managers you can use."),
-                               QMessageBox::NoButton);
-        warningbox.addButton(QObject::tr("Continue"), QMessageBox::AcceptRole);
-        warningbox.addButton(QObject::tr("Exit"), QMessageBox::RejectRole);
-        warningbox.exec();
-        if (warningbox.result() == QDialog::Accepted)
-            return 0;
-    }
+    if (underWinBox() && !quickMachine->messages()->startUnderWinBox())
+        return 0;
 #endif
 
     if (settings_only) {
@@ -884,40 +551,16 @@ main(int argc, char *argv[])
             manager_socket.IPCConnect(qgetenv("VMM_86BOX_SOCKET"));
             manager_socket.clientRunningStateChanged(VMManagerProtocol::RunningState::PausedWaiting);
         }
-#ifdef USE_QUICK_UI
         /* The Hardware page saves each change itself; Start goes on to run
            the machine as if --settings had not been given */
-        if (!qEnvironmentVariableIsSet("BEIGEBOX_CLASSIC_UI")) {
-            if (!quick::runHardware())
-                return 0;
-            settings_only = 0;
-        } else
-#endif
-        {
-            Settings settings;
-            if (settings.exec() == QDialog::Accepted) {
-                settings.save(0);
-                config_save();
-            }
+        if (!quick::runHardware())
             return 0;
-        }
+        settings_only = 0;
     }
 
     /* Warn the user about unsupported configs */
-#ifdef USE_QUICK_UI
-    if (quickMachine && cpu_override && !quickMachine->messages()->startUnfilteredCpu())
+    if (cpu_override && !quickMachine->messages()->startUnfilteredCpu())
         return 0;
-#endif
-    if (!MachineHost::current() && cpu_override) {
-        QMessageBox warningbox(QMessageBox::Icon::Warning, QObject::tr("You are loading an unsupported configuration"),
-                               QObject::tr("CPU type filtering based on selected machine is disabled for this emulated machine.\n\nThis makes it possible to choose a CPU that is otherwise incompatible with the selected machine. However, you may run into incompatibilities with the machine BIOS or other software.\n\nEnabling this setting is not officially supported and any bug reports filed may be closed as invalid."),
-                               QMessageBox::NoButton);
-        warningbox.addButton(QObject::tr("Continue"), QMessageBox::AcceptRole);
-        warningbox.addButton(QObject::tr("Exit"), QMessageBox::RejectRole);
-        warningbox.exec();
-        if (warningbox.result() == QDialog::Accepted)
-            return 0;
-    }
 
 #ifdef Q_OS_MACOS
     exit_pause();
@@ -931,141 +574,11 @@ main(int argc, char *argv[])
     atexit([]() -> void { timeEndPeriod(1); });
 #endif
 
-#ifdef USE_QUICK_UI
-    if (quickMachine)
-        return runQuickMachine(app, *quickMachine);
-#endif
-
-    main_window = new MainWindow();
-    if (startMaximized) {
-        main_window->showMaximized();
-    } else {
-        main_window->show();
-    }
-#ifdef WAYLAND
-    if (QApplication::platformName().contains("wayland")) {
-        /* Force a sync. */
-        (void) main_window->winId();
-        QApplication::sync();
-        extern void wl_keyboard_grab(QWindow * window);
-        wl_keyboard_grab(main_window->windowHandle());
-    }
-#endif
-
-    app.installEventFilter(main_window);
-
-#ifdef Q_OS_WINDOWS
-    /* Setup VM-manager messages */
-    std::unique_ptr<WindowsManagerFilter> wmfilter;
-    if (source_hwnd) {
-        HWND main_hwnd = (HWND) main_window->winId();
-
-        wmfilter.reset(new WindowsManagerFilter());
-        QObject::connect(wmfilter.get(), &WindowsManagerFilter::showsettings, main_window, &MainWindow::showSettings);
-        QObject::connect(wmfilter.get(), &WindowsManagerFilter::pause, main_window, &MainWindow::togglePause);
-        QObject::connect(wmfilter.get(), &WindowsManagerFilter::reset, main_window, &MainWindow::hardReset);
-        QObject::connect(wmfilter.get(), &WindowsManagerFilter::request_shutdown, main_window, &MainWindow::close);
-        QObject::connect(wmfilter.get(), &WindowsManagerFilter::force_shutdown, []() {
-            do_stop();
-            emit main_window->close();
-        });
-        QObject::connect(wmfilter.get(), &WindowsManagerFilter::ctrlaltdel, []() { pc_send_cad(); });
-        QObject::connect(wmfilter.get(), &WindowsManagerFilter::dialogstatus, [main_hwnd](bool open) {
-            PostMessage((HWND) (uintptr_t) source_hwnd, WM_SENDDLGSTATUS, (WPARAM) (open ? 1 : 0), (LPARAM) main_hwnd);
-        });
-
-        /* Native filter to catch VM-managers commands */
-        app.installNativeEventFilter(wmfilter.get());
-
-        /* Filter to catch main window being blocked (by modal dialog) */
-        main_window->installEventFilter(wmfilter.get());
-
-        /* Send main window HWND to manager */
-        PostMessage((HWND) (uintptr_t) source_hwnd, WM_SENDHWND, (WPARAM) unique_id, (LPARAM) main_hwnd);
-
-        /* Send shutdown message to manager */
-        QObject::connect(&app, &QApplication::destroyed, [main_hwnd](QObject *) {
-            PostMessage((HWND) (uintptr_t) source_hwnd, WM_HAS_SHUTDOWN, (WPARAM) 0, (LPARAM) main_hwnd);
-        });
-    }
-
-    /* Force raw input if a debugger is present. */
-    if (IsDebuggerPresent()) {
-        pclog("WARNING: Debugger detected, forcing raw input\n");
-        hook_enabled = 0;
-    }
-
-    if (hook_enabled) {
-        /* Yes, low-level hooks *DO* work with raw input, at least global ones. */
-        llhook = SetWindowsHookEx(WH_KEYBOARD_LL, emu_LowLevelKeyboardProc, NULL, 0);
-        atexit([]() -> void {
-            if (llhook)
-                UnhookWindowsHookEx(llhook);
-        });
-    }
-
-    /* Setup raw input */
-    auto rawInputFilter = WindowsRawInputFilter::Register(main_window);
-    if (rawInputFilter) {
-        app.installNativeEventFilter(rawInputFilter.get());
-        main_window->setSendKeyboardInput(false);
-    }
-#endif
-
-    UnixManagerSocket socket;
-    if (qgetenv("86BOX_MANAGER_SOCKET").size()) {
-        QObject::connect(&socket, &UnixManagerSocket::showsettings, main_window, &MainWindow::showSettings);
-        QObject::connect(&socket, &UnixManagerSocket::pause, main_window, &MainWindow::togglePause);
-        QObject::connect(&socket, &UnixManagerSocket::resetVM, main_window, &MainWindow::hardReset);
-        QObject::connect(&socket, &UnixManagerSocket::request_shutdown, main_window, &MainWindow::close);
-        QObject::connect(&socket, &UnixManagerSocket::force_shutdown, []() {
-            do_stop();
-            emit main_window->close();
-        });
-        QObject::connect(&socket, &UnixManagerSocket::ctrlaltdel, []() { pc_send_cad(); });
-        main_window->installEventFilter(&socket);
-        socket.connectToServer(qgetenv("86BOX_MANAGER_SOCKET"));
-    }
-
-    VMManagerClientSocket manager_socket;
-    if (qgetenv("VMM_86BOX_SOCKET").size()) {
-        manager_socket.IPCConnect(qgetenv("VMM_86BOX_SOCKET"));
-        QObject::connect(&manager_socket, &VMManagerClientSocket::vmmSupervisedChanged, main_window, &MainWindow::setVmmSupervised);
-        QObject::connect(&manager_socket, &VMManagerClientSocket::globalConfigurationReloaded, main_window, &MainWindow::applyGlobalPreferences);
-        QObject::connect(&manager_socket, &VMManagerClientSocket::pause, main_window, &MainWindow::togglePause);
-        QObject::connect(&manager_socket, &VMManagerClientSocket::resetVM, main_window, &MainWindow::hardReset);
-        QObject::connect(&manager_socket, &VMManagerClientSocket::showsettings, main_window, &MainWindow::showSettings);
-        QObject::connect(&manager_socket, &VMManagerClientSocket::ctrlaltdel, []() { pc_send_cad(); });
-        QObject::connect(&manager_socket, &VMManagerClientSocket::request_shutdown, main_window, &MainWindow::close);
-        QObject::connect(&manager_socket, &VMManagerClientSocket::force_shutdown, []() {
-            do_stop();
-            emit main_window->close();
-        });
-        QObject::connect(main_window, &MainWindow::vmmRunningStateChanged, &manager_socket, &VMManagerClientSocket::clientRunningStateChanged);
-        QObject::connect(main_window, &MainWindow::vmmConfigurationChanged, &manager_socket, &VMManagerClientSocket::configurationChanged);
-        QObject::connect(main_window, &MainWindow::vmmGlobalConfigurationChanged, &manager_socket, &VMManagerClientSocket::globalConfigurationChanged);
-        main_window->installEventFilter(&manager_socket);
-        QObject::connect(&app, &QGuiApplication::applicationStateChanged, &manager_socket, [&manager_socket](Qt::ApplicationState state) {
-            if (state == Qt::ApplicationActive)
-                manager_socket.windowActivated();
-        });
-
-        manager_socket.sendWinIdMessage(main_window->winId());
-    }
-
-    const auto ret = runEmulator(app, [] { main_window->updateMouseStrings(); });
-
-    socket.close();
-    return ret;
+    return runQuickMachine(app, *quickMachine);
 }
 
+/* The machine's input lets go of the keyboard in qt_machine_*input.cpp */
 void
 plat_clean_up(void)
 {
-#ifdef Q_OS_WINDOWS
-    if (llhook) {
-        UnhookWindowsHookEx(llhook);
-        llhook = nullptr;
-    }
-#endif
 }

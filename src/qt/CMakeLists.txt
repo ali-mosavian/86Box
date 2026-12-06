@@ -6,9 +6,9 @@
 #
 #          This file is part of the 86Box distribution.
 #
-#          CMake build script for the Qt UI: ui, the library of its windows,
-#          dialogs and VM manager, with the Qt Quick UI when QUICK_UI is on,
-#          and their tests. 86Box links ui.
+#          CMake build script for the Qt UI: ui, the library of the Qt
+#          Quick UI's windows, the machine window's host side and the VM
+#          manager, and their tests. 86Box links ui.
 #
 # Authors: David Hrdlička, <hrdlickadavid@outlook.com>
 #          Jasmine Iwanek, <jriwanek@gmail.com>
@@ -141,148 +141,10 @@ add_library(ui STATIC
     qt_machine_host.hpp
     qt_machine_media.cpp
 
-    qt_mainwindow.cpp
-    qt_mainwindow.hpp
-    qt_mainwindow.ui
-    qt_machinestatus.cpp
-    qt_machinestatus.hpp
-    qt_mediamenu.cpp
-    qt_mediamenu.hpp
-    qt_rendererstack.cpp
-    qt_rendererstack.hpp
-    qt_rendererstack.ui
-    qt_renderercommon.cpp
-    qt_renderercommon.hpp
-    qt_softwarerenderer.cpp
-    qt_softwarerenderer.hpp
-    qt_openglrenderer.cpp
-    qt_openglrenderer.hpp
-    qt_glsl_parser.cpp
-    qt_about.cpp
-    qt_about.hpp
-
-    qt_pageddialog.cpp
-    qt_pageddialog.hpp
-    qt_pageddialog.ui
-
-    qt_preferences.cpp
-    qt_preferences.hpp
-
-    qt_preferencesgeneral.cpp
-    qt_preferencesgeneral.hpp
-    qt_preferencesgeneral.ui
-    qt_preferencesemulator.cpp
-    qt_preferencesemulator.hpp
-    qt_preferencesemulator.ui
-    qt_preferencessound.cpp
-    qt_preferencessound.hpp
-    qt_preferencessound.ui
-    qt_preferencesinput.cpp
-    qt_preferencesinput.hpp
-    qt_preferencesinput.ui
-    qt_preferenceskeybindings.cpp
-    qt_preferenceskeybindings.hpp
-    qt_preferenceskeybindings.ui
-    qt_preferencesmanager.cpp
-    qt_preferencesmanager.hpp
-    qt_preferencesmanager.ui
-
-    qt_settings.cpp
-    qt_settings.hpp
-
-    qt_settingsmachine.cpp
-    qt_settingsmachine.hpp
-    qt_settingsmachine.ui
-    qt_settingsdisplay.cpp
-    qt_settingsdisplay.hpp
-    qt_settingsdisplay.ui
-    qt_settingsinput.cpp
-    qt_settingsinput.hpp
-    qt_settingsinput.ui
-    qt_settingssound.cpp
-    qt_settingssound.hpp
-    qt_settingssound.ui
-    qt_settingsnetwork.cpp
-    qt_settingsnetwork.hpp
-    qt_settingsnetwork.ui
-
-    qt_slirpforwardingdialog.cpp
-    qt_slirpforwardingdialog.hpp
-    qt_settingsports.cpp
-    qt_settingsports.hpp
-    qt_settingsports.ui
-    qt_settingsstoragecontrollers.cpp
-    qt_settingsstoragecontrollers.hpp
-    qt_settingsstoragecontrollers.ui
-    qt_settingsharddisks.cpp
-    qt_settingsharddisks.hpp
-    qt_settingsharddisks.ui
-    qt_settingsfloppycdrom.cpp
-    qt_settingsfloppycdrom.hpp
-    qt_settingsfloppycdrom.ui
-    qt_settingsotherremovable.cpp
-    qt_settingsotherremovable.hpp
-    qt_settingsotherremovable.ui
-    qt_settingsotherperipherals.cpp
-    qt_settingsotherperipherals.hpp
-    qt_settingsotherperipherals.ui
-    qt_settingspcmcia.cpp
-    qt_settingspcmcia.hpp
-    qt_pccard_menu.cpp
-    qt_pccard_menu.hpp
-    qt_settings_bus_tracking.cpp
-    qt_settings_bus_tracking.hpp
-    qt_settings_completer.cpp
-    qt_settings_completer.hpp
-
-    qt_deviceconfig.cpp
-    qt_deviceconfig.hpp
-    qt_deviceconfig.ui
-    qt_joystickconfiguration.cpp
-    qt_joystickconfiguration.hpp
-    qt_joystickconfiguration.ui
-    qt_keybind.cpp
-    qt_keybind.hpp
-    qt_keybind.ui
-    qt_singlekeyseqedit.cpp
-    qt_singlekeyseqedit.hpp
-
-    qt_filefield.cpp
-    qt_filefield.hpp
-    qt_filefield.ui
-    qt_newfloppydialog.cpp
-    qt_newfloppydialog.hpp
-    qt_newfloppydialog.ui
-
-    qt_newflashdialog.cpp
-    qt_newflashdialog.hpp
-    qt_harddiskdialog.cpp
-    qt_harddiskdialog.hpp
-    qt_harddiskdialog.ui
-
-    qt_harddrive_common.cpp
-    qt_harddrive_common.hpp
+    qt_languages.cpp
+    qt_languages.hpp
     qt_models_common.cpp
     qt_models_common.hpp
-
-    qt_specifydimensions.h
-    qt_specifydimensions.cpp
-    qt_specifydimensions.ui
-    qt_soundgain.hpp
-    qt_soundgain.cpp
-    qt_soundgain.ui
-
-    qt_fmradiodialog.hpp
-    qt_fmradiodialog.cpp
-
-    qt_tvstationsdialog.hpp
-    qt_tvstationsdialog.cpp
-
-    qt_midilcd.hpp
-    qt_midilcd.cpp
-
-    qt_styleoverride.cpp
-    qt_styleoverride.hpp
     qt_util.hpp
     qt_util.cpp
     qt_video_input.hpp
@@ -291,30 +153,10 @@ add_library(ui STATIC
     qt_unixmanagerfilter.cpp
     qt_unixmanagerfilter.hpp
 
-    qt_vulkanwindowrenderer.hpp
-    qt_vulkanwindowrenderer.cpp
-
-    qt_pcidevicelist.hpp
-    qt_pcidevicelist.cpp
-    qt_pcidevicelist.ui
-
-    qt_mcadevicelist.hpp
-    qt_mcadevicelist.cpp
-    qt_mcadevicelist.ui
-
-    qt_eisadevicelist.hpp
-    qt_eisadevicelist.cpp
-    qt_eisadevicelist.ui
-
-    qt_memoryviewer.hpp
-    qt_memoryviewer.cpp
     qt_tools_debugger.hpp
     qt_tools_debugger.cpp
     qt_disasm.hpp
     qt_disasm.cpp
-
-    qt_mediahistorymanager.cpp
-    qt_mediahistorymanager.hpp
 
     qt_downloader.cpp
     qt_downloader.hpp
@@ -325,19 +167,6 @@ add_library(ui STATIC
     qt_vmmanager_serversocket.hpp
     qt_vmmanager_protocol.cpp
     qt_vmmanager_protocol.hpp
-    qt_vmmanager_details.hpp
-    qt_vmmanager_details.cpp
-    qt_vmmanager_details.ui
-    qt_vmmanager_addmachine.cpp
-    qt_vmmanager_addmachine.hpp
-    qt_vmmanager_detailsection.cpp
-    qt_vmmanager_detailsection.hpp
-    qt_vmmanager_detailsection.ui
-    qt_vmmanager_listviewdelegate.hpp
-    qt_vmmanager_listviewdelegate.cpp
-    qt_vmmanager_main.hpp
-    qt_vmmanager_main.cpp
-    qt_vmmanager_main.ui
     qt_vmmanager_drives.cpp
     qt_vmmanager_drives.hpp
     qt_vmmanager_parts.cpp
@@ -356,35 +185,43 @@ add_library(ui STATIC
     qt_vmmanager_runstate.hpp
     qt_vmmanager_config.cpp
     qt_vmmanager_config.hpp
-    qt_vmmanager_mainwindow.cpp
-    qt_vmmanager_mainwindow.hpp
-    qt_vmmanager_mainwindow.ui
 
     ../qt_resources.qrc
+)
+
+# The old window's renderers and shader dialogs, kept building until the
+# shader pipeline moves to the Qt Quick window; nothing opens them. They are
+# the only Qt Widgets code left, with RendererWindow in the main window's
+# place.
+target_sources(ui PRIVATE
+    qt_rendererwindow.cpp
+    qt_rendererwindow.hpp
+    qt_rendererstack.cpp
+    qt_rendererstack.hpp
+    qt_rendererstack.ui
+    qt_renderercommon.cpp
+    qt_renderercommon.hpp
+    qt_softwarerenderer.cpp
+    qt_softwarerenderer.hpp
+    qt_openglrenderer.cpp
+    qt_openglrenderer.hpp
+    qt_glsl_parser.cpp
+    qt_vulkanwindowrenderer.hpp
+    qt_vulkanwindowrenderer.cpp
 
     qt_openglshadermanagerdialog.hpp
     qt_openglshadermanagerdialog.cpp
     qt_openglshadermanagerdialog.ui
-
     qt_openglshaderconfig.hpp
     qt_openglshaderconfig.cpp
     qt_openglshaderconfig.ui
-
     qt_vulkanshadermanagerdialog.hpp
     qt_vulkanshadermanagerdialog.cpp
     qt_vulkanshadermanagerdialog.ui
-
     qt_vulkanshaderconfig.hpp
     qt_vulkanshaderconfig.cpp
     qt_vulkanshaderconfig.ui
-
     qt_slangp.hpp
-
-    qt_iconindicators.hpp
-    qt_iconindicators.cpp
-    qt_cgasettingsdialog.hpp
-    qt_cgasettingsdialog.cpp
-    qt_cgasettingsdialog.ui
 )
 
 # Build the Qt ImGui backend separately so AUTOMOC skips it.
@@ -397,10 +234,8 @@ endif()
 
 if(RDV2X_DEBUG_MENU AND RDV2X_FOUNDATION AND RDV2X_REGISTER_RESEARCH_CARDS)
     target_compile_definitions(ui PRIVATE RDV2X_DEBUG_MENU)
-    if(QUICK_UI)
-        # The Vérité's developer options in the machine window's Tools
-        target_sources(ui PRIVATE qt_machine_veritedebug.cpp qt_machine_veritedebug.hpp)
-    endif()
+    # The Vérité's developer options in the machine window's Tools
+    target_sources(ui PRIVATE qt_machine_veritedebug.cpp qt_machine_veritedebug.hpp)
 endif()
 
 add_library(osd_backend OBJECT ${OSD_DIR}/imgui/imgui_impl_opengl3.cpp ${OSD_DIR}/imgui/imgui_impl_vulkan.cpp)
@@ -417,20 +252,6 @@ endif()
 
 target_sources(ui PRIVATE qt_osd.cpp qt_osd.hpp qt_osd_raster.cpp qt_osd_raster.hpp)
 target_include_directories(ui PRIVATE ${OSD_DIR} ${OSD_DIR}/imgui)
-
-if(EMU_BUILD_NUM)
-    add_compile_definitions(UPDATE_CHECK)
-    target_sources(ui PRIVATE
-        qt_updatecheck.cpp
-        qt_updatecheck.hpp
-        qt_updatecheckdialog.cpp
-        qt_updatecheckdialog.hpp
-        qt_updatecheckdialog.ui
-        qt_updatedetails.cpp
-        qt_updatedetails.hpp
-        qt_updatedetails.ui
-    )
-endif()
 
 if(DISCORD)
     target_sources(ui PRIVATE
@@ -549,8 +370,6 @@ endif()
 
 if (WIN32)
     target_sources(ui PRIVATE
-        qt_winrawinputfilter.hpp
-        qt_winrawinputfilter.cpp
         qt_winmanagerfilter.hpp
         qt_winmanagerfilter.cpp
     )
@@ -841,80 +660,75 @@ foreach(po_file ${po_files})
     list(APPEND QM_FILES "${po_file}")
 endforeach()
 
-# The Qt Quick UI. It grows beside the widget UI until it can replace it.
-if(QUICK_UI)
-    find_package(Qt6 COMPONENTS Qml Quick QuickControls2 Svg REQUIRED)
-    add_subdirectory(quick)
-    target_sources(ui PRIVATE qt_quick.cpp qt_quick.hpp qt_vmmanager_library.cpp qt_vmmanager_library.hpp qt_vmmanager_librarystate.hpp
-        qt_vmmanager_hardware.cpp qt_vmmanager_hardware.hpp qt_vmmanager_checks.cpp qt_vmmanager_checks.hpp
-        qt_vmmanager_setups.cpp qt_vmmanager_setups.hpp
-        qt_userromset.cpp qt_userromset.hpp qt_romfolder.cpp qt_romfolder.hpp)
-    # The Hardware page: the parts engine, the emulator's parts table by
-    # section, its dialogs and the disk image maker
-    target_sources(ui PRIVATE qt_hardware_page.cpp qt_hardware_page.hpp qt_hardware_parts.cpp qt_hardware_parts.hpp
-        qt_hardware_table.cpp qt_hardware_table.hpp qt_hardware_fieldform.cpp qt_hardware_fieldform.hpp
-        qt_hardware_system.cpp qt_hardware_cards.cpp qt_hardware_storage.cpp qt_hardware_driveforms.cpp
-        qt_hardware_driveforms.hpp qt_hardware_ports.cpp qt_hardware_deviceform.cpp qt_hardware_deviceform.hpp
-        qt_hardware_imagemaker.cpp qt_hardware_imagemaker.hpp
-        qt_hardware_disksize.cpp qt_hardware_disksize.hpp qt_hardware_forwarding.cpp qt_hardware_forwarding.hpp)
-    # The running machine's device strip
-    target_sources(ui PRIVATE qt_machine_devicemenus.cpp qt_machine_devicemenus.hpp qt_machine_history.cpp qt_machine_history.hpp
-        qt_machine_images.cpp qt_machine_images.hpp qt_machine_lights.cpp qt_machine_lights.hpp qt_machine_rate.hpp
-        qt_machine_disksets.cpp qt_machine_disksets.hpp qt_machine_drives.cpp qt_machine_drives.hpp qt_machine_ports.cpp
-        qt_machine_devices.cpp qt_machine_devices.hpp qt_machine_sound.cpp qt_machine_sound.hpp qt_machine_strip.cpp
-        qt_machine_strip.hpp)
-    # The running machine's window
-    target_sources(ui PRIVATE qt_machine_window.cpp qt_machine_window.hpp
-        qt_machine_emulator.cpp qt_machine_emulator.hpp qt_machine_frames.cpp qt_machine_frames.hpp
-        qt_machine_input.cpp qt_machine_input.hpp qt_machine_keys.cpp qt_machine_keys.hpp
-        qt_machine_messages.cpp qt_machine_messages.hpp qt_machine_pointer.cpp qt_machine_pointer.hpp
-        qt_machine_shortcuts.cpp qt_machine_shortcuts.hpp
-        qt_machine_mouse.cpp qt_machine_mouse.hpp qt_machine_keyboard.cpp qt_machine_keyboard.hpp
-        qt_machine_composite.cpp qt_machine_composite.hpp qt_machine_closing.cpp qt_machine_closing.hpp
-        qt_machine_files.cpp qt_machine_files.hpp qt_machine_tools.cpp qt_machine_tools.hpp
-        qt_machine_restart.cpp qt_machine_restart.hpp qt_machine_appsettings.cpp qt_machine_appsettings.hpp
-        qt_machine_hostinput.hpp qt_machine_graphics.cpp qt_machine_graphics.hpp)
-    # Each platform's own side of the machine's keys and mouse
-    if (WIN32)
-        target_sources(ui PRIVATE qt_machine_wininput.cpp)
-    elseif (APPLE)
-        target_sources(ui PRIVATE qt_machine_macinput.cpp)
-    elseif (HAIKU)
-        target_sources(ui PRIVATE qt_machine_haikuinput.cpp)
-    else()
-        target_sources(ui PRIVATE qt_machine_unixinput.cpp qt_machine_xinput2.cpp)
-    endif()
-    # The ready-made setups: a configuration and a picture each
-    qt_add_resources(ui "setups" PREFIX "/setups" BASE setups FILES
-        setups/ibmpc.cfg setups/ibmpc.svg
-        setups/vga386.cfg setups/vga386.svg
-        setups/dos486.cfg setups/dos486.svg
-        setups/win95.cfg setups/win95.svg
-        setups/win98.cfg setups/win98.svg
-        setups/winxp.cfg setups/winxp.svg)
-    # Preferences and About, over the global settings
-    target_sources(ui PRIVATE qt_preferences_table.cpp qt_preferences_table.hpp qt_about_updates.cpp qt_about_updates.hpp)
-    # They check Beigebox's own releases whenever the build names where those
-    # are; UPDATE_CHECK stays the widget windows' check of the upstream builds
-    if(NOT EMU_RELEASES_REPOSITORY STREQUAL "")
-        target_compile_definitions(ui PRIVATE APP_UPDATE_CHECK)
-    endif()
-    # The developer tools a machine's process opens
-    target_sources(ui PRIVATE qt_tools_hold.cpp qt_tools_hold.hpp qt_tools_memory.cpp qt_tools_memory.hpp
-        qt_tools_slots.cpp qt_tools_slots.hpp)
-    # What a machine's window asks the app to open in its process
-    target_sources(ui PRIVATE qt_app_pages.cpp qt_app_pages.hpp)
-    target_compile_definitions(plat PRIVATE USE_QUICK_UI)
-    # The media callbacks go through the device strip's drives
-    set_source_files_properties(qt_machine_media.cpp PROPERTIES COMPILE_DEFINITIONS USE_QUICK_UI)
-    # qt_main opens the machine's Qt Quick window
-    target_link_libraries(plat PRIVATE bbquick)
-    target_link_libraries(ui PRIVATE bbquick bbquickplugin Qt6::Qml Qt6::Quick)
-    if(QT_STATIC)
-        # A static Qt needs the QML modules the UI imports linked in. Qt
-        # passes them on from ui to 86Box, whose links take no keywords.
-        qt_import_qml_plugins(ui)
-    endif()
+# The Qt Quick UI
+find_package(Qt6 COMPONENTS Qml Quick QuickControls2 Svg REQUIRED)
+add_subdirectory(quick)
+target_sources(ui PRIVATE qt_quick.cpp qt_quick.hpp qt_vmmanager_library.cpp qt_vmmanager_library.hpp qt_vmmanager_librarystate.hpp
+    qt_vmmanager_hardware.cpp qt_vmmanager_hardware.hpp qt_vmmanager_checks.cpp qt_vmmanager_checks.hpp
+    qt_vmmanager_setups.cpp qt_vmmanager_setups.hpp
+    qt_userromset.cpp qt_userromset.hpp qt_romfolder.cpp qt_romfolder.hpp)
+# The Hardware page: the parts engine, the emulator's parts table by
+# section, its dialogs and the disk image maker
+target_sources(ui PRIVATE qt_hardware_page.cpp qt_hardware_page.hpp qt_hardware_parts.cpp qt_hardware_parts.hpp
+    qt_hardware_table.cpp qt_hardware_table.hpp qt_hardware_fieldform.cpp qt_hardware_fieldform.hpp
+    qt_hardware_system.cpp qt_hardware_cards.cpp qt_hardware_storage.cpp qt_hardware_driveforms.cpp
+    qt_hardware_driveforms.hpp qt_hardware_ports.cpp qt_hardware_deviceform.cpp qt_hardware_deviceform.hpp
+    qt_hardware_imagemaker.cpp qt_hardware_imagemaker.hpp
+    qt_hardware_disksize.cpp qt_hardware_disksize.hpp qt_hardware_forwarding.cpp qt_hardware_forwarding.hpp)
+# The running machine's device strip
+target_sources(ui PRIVATE qt_machine_devicemenus.cpp qt_machine_devicemenus.hpp qt_machine_history.cpp qt_machine_history.hpp
+    qt_machine_images.cpp qt_machine_images.hpp qt_machine_lights.cpp qt_machine_lights.hpp qt_machine_rate.hpp
+    qt_machine_disksets.cpp qt_machine_disksets.hpp qt_machine_drives.cpp qt_machine_drives.hpp qt_machine_ports.cpp
+    qt_machine_devices.cpp qt_machine_devices.hpp qt_machine_sound.cpp qt_machine_sound.hpp qt_machine_strip.cpp
+    qt_machine_strip.hpp)
+# The running machine's window
+target_sources(ui PRIVATE qt_machine_window.cpp qt_machine_window.hpp
+    qt_machine_emulator.cpp qt_machine_emulator.hpp qt_machine_frames.cpp qt_machine_frames.hpp
+    qt_machine_input.cpp qt_machine_input.hpp qt_machine_keys.cpp qt_machine_keys.hpp
+    qt_machine_messages.cpp qt_machine_messages.hpp qt_machine_pointer.cpp qt_machine_pointer.hpp
+    qt_machine_shortcuts.cpp qt_machine_shortcuts.hpp
+    qt_machine_mouse.cpp qt_machine_mouse.hpp qt_machine_keyboard.cpp qt_machine_keyboard.hpp
+    qt_machine_composite.cpp qt_machine_composite.hpp qt_machine_closing.cpp qt_machine_closing.hpp
+    qt_machine_files.cpp qt_machine_files.hpp qt_machine_tools.cpp qt_machine_tools.hpp
+    qt_machine_restart.cpp qt_machine_restart.hpp qt_machine_appsettings.cpp qt_machine_appsettings.hpp
+    qt_machine_hostinput.hpp qt_machine_graphics.cpp qt_machine_graphics.hpp)
+# Each platform's own side of the machine's keys and mouse
+if (WIN32)
+    target_sources(ui PRIVATE qt_machine_wininput.cpp)
+elseif (APPLE)
+    target_sources(ui PRIVATE qt_machine_macinput.cpp)
+elseif (HAIKU)
+    target_sources(ui PRIVATE qt_machine_haikuinput.cpp)
+else()
+    target_sources(ui PRIVATE qt_machine_unixinput.cpp qt_machine_xinput2.cpp)
+endif()
+# The ready-made setups: a configuration and a picture each
+qt_add_resources(ui "setups" PREFIX "/setups" BASE setups FILES
+    setups/ibmpc.cfg setups/ibmpc.svg
+    setups/vga386.cfg setups/vga386.svg
+    setups/dos486.cfg setups/dos486.svg
+    setups/win95.cfg setups/win95.svg
+    setups/win98.cfg setups/win98.svg
+    setups/winxp.cfg setups/winxp.svg)
+# Preferences and About, over the global settings
+target_sources(ui PRIVATE qt_preferences_table.cpp qt_preferences_table.hpp qt_about_updates.cpp qt_about_updates.hpp)
+# They check Beigebox's own releases whenever the build names where those
+# are
+if(NOT EMU_RELEASES_REPOSITORY STREQUAL "")
+    target_compile_definitions(ui PRIVATE APP_UPDATE_CHECK)
+endif()
+# The developer tools a machine's process opens
+target_sources(ui PRIVATE qt_tools_hold.cpp qt_tools_hold.hpp qt_tools_memory.cpp qt_tools_memory.hpp
+    qt_tools_slots.cpp qt_tools_slots.hpp)
+# What a machine's window asks the app to open in its process
+target_sources(ui PRIVATE qt_app_pages.cpp qt_app_pages.hpp)
+# qt_main opens the machine's Qt Quick window
+target_link_libraries(plat PRIVATE bbquick)
+target_link_libraries(ui PRIVATE bbquick bbquickplugin Qt6::Qml Qt6::Quick)
+if(QT_STATIC)
+    # A static Qt needs the QML modules the UI imports linked in. Qt
+    # passes them on from ui to 86Box, whose links take no keywords.
+    qt_import_qml_plugins(ui)
 endif()
 
 configure_file(qt_translations.qrc.in ${CMAKE_CURRENT_BINARY_DIR}/qt_translations.qrc)
