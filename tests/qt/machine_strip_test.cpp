@@ -271,8 +271,6 @@ TEST_F(MachineStripTest, MakingOverTheDrivesOwnImageIsRefused)
     EXPECT_EQ(QFileInfo(path).size(), 8);
 }
 
-/* A CD drive takes discs in zip and 7z archives, dropped or chosen, as the
-   old chooser's filter did */
 /* The drives that read an archive as a folder take every kind the old
    media menu took, dropped or chosen; their chooser lists them with the
    images and on their own */
@@ -305,6 +303,29 @@ TEST_F(MachineStripTest, DrivesTakeEveryArchiveTheOldMenuTook)
             EXPECT_TRUE(alone.first().split(QRegularExpression(QStringLiteral("[ ()]"))).contains(pattern)) << id << " " << qPrintable(pattern);
         }
     }
+}
+
+/* A drive shows an archive's name without the whole of its suffix, such
+   as .tar.gz, and an image's without its last one */
+TEST_F(MachineStripTest, DriveNamesAnArchiveWithoutItsWholeSuffix)
+{
+    cdrom[0].bus_type  = CDROM_BUS_SCSI;
+    other_scsi_present = 1;
+    devices->refresh();
+    const int row = devices->find(QStringLiteral("cd:0"));
+    ASSERT_GE(row, 0);
+    const auto shown = [this, row](const char *image) {
+        std::snprintf(cdrom[0].image_path, sizeof(cdrom[0].image_path), "%s", image);
+        devices->refresh();
+        return devices->row(row).value(QStringLiteral("image")).toString();
+    };
+
+    EXPECT_EQ(shown("/discs/tools.tar.gz"), QStringLiteral("tools"));
+    EXPECT_EQ(shown("/discs/TOOLS.TAR.XZ"), QStringLiteral("TOOLS"));
+    EXPECT_EQ(shown("/discs/tools.tgz"), QStringLiteral("tools"));
+    EXPECT_EQ(shown("/discs/game.disc.1.iso"), QStringLiteral("game.disc.1"));
+    cdrom[0].image_path[0] = '\0';
+    other_scsi_present     = 0;
 }
 
 namespace {

@@ -18,6 +18,7 @@
 #include "qt_machine_devicemenus.hpp"
 #include "qt_machine_drives.hpp"
 #include "qt_machine_sound.hpp"
+#include "qt_media_archives.hpp"
 
 #include <QDir>
 #include <QFile>
@@ -379,7 +380,7 @@ MachineDevices::driveRow(const Source &source) const
     const QString id            = QStringLiteral("%1:%2").arg(kind.id).arg(drive);
     QString       shown         = image.startsWith(QStringLiteral("ioctl://")) ? image.mid(8)
                       : image.isEmpty()                                        ? held.shown
-                                                                               : QFileInfo(file).completeBaseName();
+                                                                               : stemOf(file);
     QString       tip           = tr("%1, %2").arg(title, detail.isEmpty() ? tr("empty") : detail);
 
     /* A set of disks shows which of them is in the drive */

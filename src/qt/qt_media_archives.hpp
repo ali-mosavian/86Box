@@ -7,9 +7,10 @@
  *          This file is part of the 86Box distribution.
  *
  *          The names of the archives the core mounts as folders, read
- *          from the one list in media_archive.h: the suffixes and the
- *          patterns the file choosers and drops take. The device strip
- *          and the Hardware page share them.
+ *          from the one list in media_archive.h: the suffixes, the
+ *          patterns the file choosers and drops take, and a file's name
+ *          without its whole suffix. The device strip and the Hardware
+ *          page share them.
  *
  * Authors: Ali Mosavian
  *
@@ -18,6 +19,7 @@
 #ifndef QT_MEDIA_ARCHIVES_HPP
 #define QT_MEDIA_ARCHIVES_HPP
 
+#include <QFileInfo>
 #include <QStringList>
 
 #include <86box/media_archive.h>
@@ -42,6 +44,21 @@ archivePatterns()
     for (const QString &suffix : archiveSuffixes())
         result.append(QStringLiteral("*.") + suffix);
     return result;
+}
+
+/* A file's name without its extension: the whole of an archive's, such as
+   .tar.gz, else the last one */
+inline QString
+stemOf(const QString &file)
+{
+    const QString name    = QFileInfo(file).fileName();
+    qsizetype     longest = 0;
+    for (const QString &suffix : archiveSuffixes()) {
+        if ((suffix.size() > longest) && (name.size() > suffix.size() + 1)
+            && name.endsWith(QLatin1Char('.') + suffix, Qt::CaseInsensitive))
+            longest = suffix.size();
+    }
+    return longest ? name.left(name.size() - longest - 1) : QFileInfo(name).completeBaseName();
 }
 
 #endif
