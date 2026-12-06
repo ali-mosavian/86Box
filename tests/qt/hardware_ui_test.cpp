@@ -378,6 +378,19 @@ TEST_F(HardwareUi, AFoldOpensAndFindLooksInside)
     EXPECT_FALSE(texts.contains(QStringLiteral("Sound")));
 }
 
+TEST_F(HardwareUi, TheLastSectionIsCurrentOnceItsLinkIsPressed)
+{
+    QQuickWindow *quick = open();
+    ASSERT_NE(quick, nullptr);
+
+    QQuickItem *link = findItem(quick->contentItem(), [](const QQuickItem *i) {
+        return i->inherits("QQuickAbstractButton") && (i->property("text").toString() == QLatin1String("Sound")) && (i->property("height").toDouble() == 30);
+    });
+    ASSERT_NE(link, nullptr);
+    click(quick, link);
+    EXPECT_EQ(window->property("currentSection").toString(), QStringLiteral("sound"));
+}
+
 TEST_F(HardwareUi, AnAddedPartHasItsLinksUnderItsNameAndItsOptionsLeftOfItsList)
 {
     QQuickWindow *quick = open();

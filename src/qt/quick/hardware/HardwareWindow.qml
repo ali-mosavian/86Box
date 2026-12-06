@@ -69,12 +69,14 @@ Window {
         return section ? section.label : ""
     }
 
-    // Scrolls the page to a section's heading
+    // Scrolls the page to a section's heading. The section is current even
+    // when the page ends before its heading reaches the top.
     function showSection(key) {
         for (let i = 0; i < rows.count; i++) {
             const entry = rows.itemAt(i)
             if (entry && entry.heads && entry.field.section === key) {
                 page.contentY = Math.min(entry.y + body.y, Math.max(0, page.contentHeight - page.height))
+                currentSection = key
                 return
             }
         }
