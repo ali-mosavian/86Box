@@ -19,6 +19,7 @@
 #include "qt_hardware_parts.hpp"
 
 #include <QCoreApplication>
+#include <QSet>
 
 namespace parts {
 
@@ -117,7 +118,8 @@ Engine::stored(const QString &key) const
 bool
 Engine::editable(const Part &part) const
 {
-    return (!part.editable || part.editable(values)) && (!part.shown || part.shown(values));
+    /* A hidden part can still be set from code, as to fill an empty slot */
+    return !part.editable || part.editable(values);
 }
 
 bool
@@ -293,6 +295,11 @@ Engine::row(const Part &part, bool running) const
         row.insert(QStringLiteral("changed"), changed);
     }
 
+    if (const Part *inner = this->part(part.check))
+        row.insert(QStringLiteral("check"), this->row(*inner, running));
+    if (const Part *inner = this->part(part.inlined))
+        row.insert(QStringLiteral("inline"), this->row(*inner, running));
+
     if (part.extras) {
         const QVariantMap more = part.extras(values);
         for (auto it = more.cbegin(); it != more.cend(); ++it)
@@ -314,9 +321,13 @@ Engine::row(const Part &part, bool running) const
 QList<QVariantMap>
 Engine::rows(bool running) const
 {
+    QSet<QString> inside;
+    for (const Part &part : std::as_const(table))
+        inside << part.check << part.inlined;
+
     QList<QVariantMap> shown;
     for (const Part &part : std::as_const(table)) {
-        if (!part.shown || part.shown(values))
+        if (!inside.contains(part.key) && (!part.shown || part.shown(values)))
             shown.append(row(part, running));
     }
     return shown;

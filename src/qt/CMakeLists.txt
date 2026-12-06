@@ -835,6 +835,13 @@ if(QUICK_UI)
         qt_vmmanager_hardware.cpp qt_vmmanager_hardware.hpp qt_vmmanager_checks.cpp qt_vmmanager_checks.hpp
         qt_vmmanager_setups.cpp qt_vmmanager_setups.hpp
         qt_userromset.cpp qt_userromset.hpp qt_romfolder.cpp qt_romfolder.hpp)
+    # The Hardware page: the parts engine, the emulator's parts table by
+    # section, its dialogs and the disk image maker
+    target_sources(ui PRIVATE qt_hardware_page.cpp qt_hardware_page.hpp qt_hardware_parts.cpp qt_hardware_parts.hpp
+        qt_hardware_table.cpp qt_hardware_table.hpp qt_hardware_fieldform.cpp qt_hardware_fieldform.hpp
+        qt_hardware_system.cpp qt_hardware_cards.cpp qt_hardware_storage.cpp qt_hardware_driveforms.cpp
+        qt_hardware_driveforms.hpp qt_hardware_ports.cpp qt_hardware_deviceform.cpp qt_hardware_deviceform.hpp
+        qt_hardware_imagemaker.cpp qt_hardware_imagemaker.hpp)
     # The ready-made setups: a configuration and a picture each
     qt_add_resources(ui "setups" PREFIX "/setups" BASE setups FILES
         setups/ibmpc.cfg setups/ibmpc.svg

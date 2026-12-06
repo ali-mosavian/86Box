@@ -18,6 +18,9 @@
 #ifndef QT_QUICK_HPP
 #define QT_QUICK_HPP
 
+class QQuickWindow;
+class RunningMachine;
+
 namespace quick {
 
 /* Shows the developer gallery of the Qt Quick controls and runs until it is
@@ -28,6 +31,17 @@ int runGallery();
    is closed. Returns the exit code for main(). */
 int runLibrary();
 
+/* Shows the Hardware page of the machine this process loaded, while it is
+   off: each change is saved at once. Runs until it is closed and returns
+   whether Start was pressed, so the caller starts the machine. */
+bool runHardware();
+
+/* Opens the Hardware page of the machine running in this process: disks
+   change at once, the rest waits for "Restart now", which machine does
+   (EmulatorRestart in qt_hardware_page.hpp does what the old Settings
+   dialog did). The window and its page go when it closes; machine must
+   outlive it. Returns the window, or null if it could not be made. */
+QQuickWindow *openHardware(RunningMachine *machine);
 }
 
 #endif

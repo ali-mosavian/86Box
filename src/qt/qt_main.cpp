@@ -689,12 +689,23 @@ main(int argc, char *argv[])
             manager_socket.IPCConnect(qgetenv("VMM_86BOX_SOCKET"));
             manager_socket.clientRunningStateChanged(VMManagerProtocol::RunningState::PausedWaiting);
         }
-        Settings settings;
-        if (settings.exec() == QDialog::Accepted) {
-            settings.save(0);
-            config_save();
+#ifdef USE_QUICK_UI
+        /* The Hardware page saves each change itself; Start goes on to run
+           the machine as if --settings had not been given */
+        if (!qEnvironmentVariableIsSet("BEIGEBOX_CLASSIC_UI")) {
+            if (!quick::runHardware())
+                return 0;
+            settings_only = 0;
+        } else
+#endif
+        {
+            Settings settings;
+            if (settings.exec() == QDialog::Accepted) {
+                settings.save(0);
+                config_save();
+            }
+            return 0;
         }
-        return 0;
     }
 
     /* Warn the user about unsupported configs */

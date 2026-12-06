@@ -17,6 +17,8 @@
  */
 #include "qt_quick.hpp"
 
+#include "qt_hardware_page.hpp"
+
 #include "qt_preferences.hpp"
 #include "qt_quick_colorscheme.hpp"
 #include "qt_quick_engine.hpp"
@@ -191,4 +193,43 @@ runLibrary()
     return QApplication::exec();
 }
 
+bool
+runHardware()
+{
+    HardwarePage          page;
+    QQmlApplicationEngine engine;
+
+    QVariantMap properties;
+    properties.insert(QStringLiteral("hardware"), QVariant::fromValue<QObject *>(&page));
+    properties.insert(QStringLiteral("productName"), QStringLiteral(EMU_DISPLAY_NAME));
+
+    if (!loadWindow(&engine, "HardwareWindow", properties))
+        return false;
+
+    QApplication::exec();
+    return page.startWanted();
+}
+
+QQuickWindow *
+openHardware(RunningMachine *machine)
+{
+    auto *engine = new QQmlApplicationEngine;
+    auto *page   = new HardwarePage(machine, engine);
+
+    QVariantMap properties;
+    properties.insert(QStringLiteral("hardware"), QVariant::fromValue<QObject *>(page));
+    properties.insert(QStringLiteral("productName"), QStringLiteral(EMU_DISPLAY_NAME));
+
+    if (!loadWindow(engine, "HardwareWindow", properties)) {
+        delete engine;
+        return nullptr;
+    }
+
+    auto *window = qobject_cast<QQuickWindow *>(engine->rootObjects().value(0));
+    QObject::connect(window, &QWindow::visibleChanged, engine, [engine](bool visible) {
+        if (!visible)
+            engine->deleteLater();
+    });
+    return window;
+}
 }

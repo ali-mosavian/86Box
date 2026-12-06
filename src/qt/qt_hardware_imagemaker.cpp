@@ -53,8 +53,9 @@ ImageMaker::make(const Plan &plan)
 
     lastPercent = -1;
     worker      = QThread::create([this, plan] {
-        const QByteArray path   = plan.path.toLocal8Bit();
-        const QByteArray parent = plan.parent.toLocal8Bit();
+        /* The emulator's file names are UTF-8 */
+        const QByteArray path   = plan.path.toUtf8();
+        const QByteArray parent = plan.parent.toUtf8();
 
         hdd_image_create_params_t params {};
         params.path          = path.constData();
@@ -62,10 +63,10 @@ ImageMaker::make(const Plan &plan)
         params.cylinders     = plan.cylinders;
         params.heads         = plan.heads;
         params.spt           = plan.sectors;
-        params.sector_size   = 512;
+        params.sector_size   = plan.sectorSize;
         params.vhd_blocksize = plan.blockSize;
         params.vhd_parent    = parent.isEmpty() ? nullptr : parent.constData();
-        params.exclusive     = 1;
+        params.exclusive     = plan.replace ? 0 : 1;
         params.progress_cb   = &ImageMaker::report;
         params.progress_priv = this;
 

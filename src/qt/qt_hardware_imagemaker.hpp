@@ -41,6 +41,10 @@ public:
         uint32_t blockSize = 0;
         /* A differencing VHD's parent */
         QString parent;
+        /* 512, or 256 for some old disks (raw and HDI only) */
+        uint32_t sectorSize = 512;
+        /* Whether a file already there may be replaced */
+        bool replace = false;
     };
 
     explicit ImageMaker(QObject *parent = nullptr);

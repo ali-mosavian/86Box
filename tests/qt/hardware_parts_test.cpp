@@ -146,8 +146,9 @@ TEST_F(Fake, APartThatCannotBeEditedRefusesEdits)
 {
     EXPECT_FALSE(parts.set("fast", true));
     EXPECT_FALSE(parts.set("nothing", 1));
+    /* A hidden part can be filled from code */
     ASSERT_TRUE(parts.set("card", QStringLiteral("none")));
-    EXPECT_FALSE(parts.set("volume", 5));
+    EXPECT_TRUE(parts.set("volume", 5));
 }
 
 TEST_F(Fake, WritesOnlyWhatDiffers)
@@ -233,6 +234,35 @@ TEST_F(Fake, WhileRunningAWaitingPartSaysSo)
 
     EXPECT_FALSE(row("volume", true).value("waiting").toBool());
     EXPECT_FALSE(row("memory", false).value("waiting").toBool());
+}
+
+TEST(Inner, APartCanBeDrawnInAnothersRow)
+{
+    bool   on    = true;
+    int    years = 2;
+    Engine parts;
+    Part   port("port", "ports", "choice", "COM1");
+    port.check   = "port.on";
+    port.inlined = "port.years";
+    parts.add(port);
+    Part enabled("port.on", "ports", "check", "COM1");
+    enabled.read  = [&on] { return on; };
+    enabled.write = [&on](const QVariant &v) { on = v.toBool(); };
+    parts.add(enabled);
+    Part shift("port.years", "ports", "number");
+    shift.read  = [&years] { return years; };
+    shift.write = [&years](const QVariant &v) { years = v.toInt(); };
+    parts.add(shift);
+    parts.load();
+
+    const QList<QVariantMap> rows = parts.rows();
+    ASSERT_EQ(rows.size(), 1);
+    EXPECT_EQ(rows.first().value("check").toMap().value("value"), true);
+    EXPECT_EQ(rows.first().value("inline").toMap().value("value"), 2);
+
+    ASSERT_TRUE(parts.set("port.on", false));
+    parts.write(parts.differing());
+    EXPECT_FALSE(on);
 }
 
 TEST(Like, TakesTheTypeOfTheModel)

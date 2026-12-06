@@ -63,6 +63,11 @@ struct Part {
     QString kind;
     /* The key of the fold it sits in */
     QString fold;
+    /* Parts drawn in this one's row rather than in rows of their own: a
+       check part that turns it on, drawn as its label, and a part drawn
+       after its control */
+    QString check;
+    QString inlined;
 
     std::function<QString(const Draft &)> label;
     std::function<QString(const Draft &)> help;
@@ -110,7 +115,8 @@ public:
 
     /* An edit. The value is kept as the part's wish, so it comes back
        once the rest allows it again, and every part is fitted again.
-       False when the part is not there or cannot be edited now. */
+       False when the part is not there or cannot be edited now; a part
+       that is hidden can be set, as to fill an empty slot. */
     bool set(const QString &key, const QVariant &value);
     /* Fits every part in table order, again until nothing moves */
     void fitAll();
