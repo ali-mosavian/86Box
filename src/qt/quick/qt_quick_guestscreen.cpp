@@ -51,6 +51,35 @@ GuestScreen::GuestScreen(QQuickItem *parent)
     setAcceptHoverEvents(true);
     setActiveFocusOnTab(true);
     connect(this, &QQuickItem::smoothChanged, this, &QQuickItem::update);
+    clock.start();
+    paceTimer.setSingleShot(true);
+    connect(&paceTimer, &QTimer::timeout, this, &GuestScreen::showFrame);
+}
+
+void
+GuestScreen::setFramesPerSecond(int framesPerSecond)
+{
+    if (pace.framesPerSecond() == std::max(framesPerSecond, 0))
+        return;
+    pace.setFramesPerSecond(framesPerSecond);
+    emit framesPerSecondChanged();
+}
+
+void
+GuestScreen::frameArrived()
+{
+    const qint64 wait = pace.wait(clock.elapsed());
+    if (!wait)
+        showFrame();
+    else if (!paceTimer.isActive())
+        paceTimer.start(int(wait));
+}
+
+void
+GuestScreen::showFrame()
+{
+    pace.shown(clock.elapsed());
+    update();
 }
 
 void
@@ -63,7 +92,7 @@ GuestScreen::setSource(FrameSource *source)
     frames = source;
     if (frames) {
         /* frameReady comes on the emulator's thread; update() is for this one */
-        connect(frames, &FrameSource::frameReady, this, &QQuickItem::update, Qt::QueuedConnection);
+        connect(frames, &FrameSource::frameReady, this, &GuestScreen::frameArrived, Qt::QueuedConnection);
         connect(frames, &FrameSource::sizeChanged, this, &GuestScreen::replace, Qt::QueuedConnection);
         connect(frames, &FrameSource::pictureWanted, this, &GuestScreen::answerPicture);
     }

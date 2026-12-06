@@ -70,6 +70,8 @@ class MachineScreen : public QObject {
     /* The monitor's own shape in words, such as "5:4", or empty when the
        card doesn't say */
     Q_PROPERTY(QString monitorShape READ monitorShape NOTIFY pictureChanged)
+    /* At most this many new frames a second, or 0 for each as it comes */
+    Q_PROPERTY(int framesPerSecond READ framesPerSecond NOTIFY pictureChanged)
     /* Its refresh rate in words, such as "50 Hz", or "Monitor asleep" while
        the machine blanks it */
     Q_PROPERTY(QString rate READ rate NOTIFY rateChanged)
@@ -125,6 +127,7 @@ public:
     bool            smooth() const { return isSmooth; }
     Shape           shape() const { return shapeMode; }
     QString         monitorShape() const { return monitorShapeText; }
+    int             framesPerSecond() const { return perSecond; }
     /* These only keep what they are given; the app applies it too */
     virtual void             setSmooth(bool smooth);
     virtual void             setShape(Shape shape);
@@ -145,6 +148,7 @@ public:
     void setRate(const QString &rate);
     void showSizing(Sizing sizing, int scale, const QSize &exactSize, bool resizable);
     void showPicture(bool smooth, Shape shape, const QString &monitorShape);
+    void showFramesPerSecond(int framesPerSecond);
 
 signals:
     void cardChanged();
@@ -185,6 +189,7 @@ private:
     bool            isSmooth    = false;
     Shape           shapeMode   = Tube;
     QString         monitorShapeText;
+    int             perSecond = 0;
 };
 
 /* The running machine. Each setting is a property; each action an

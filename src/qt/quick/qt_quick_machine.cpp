@@ -135,6 +135,15 @@ MachineScreen::showPicture(bool smooth, Shape shape, const QString &monitorShape
 }
 
 void
+MachineScreen::showFramesPerSecond(int framesPerSecond)
+{
+    if (perSecond == framesPerSecond)
+        return;
+    perSecond = framesPerSecond;
+    emit pictureChanged();
+}
+
+void
 MachineScreen::setRate(const QString &rate)
 {
     if (rateText == rate)

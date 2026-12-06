@@ -21,6 +21,7 @@
 #include <QScreen>
 #include <QUrl>
 
+#include <algorithm>
 #include <cmath>
 
 extern "C" {
@@ -207,6 +208,7 @@ EmulatorScreen::refresh()
     const QString shape = known ? QStringLiteral("%1:%2").arg(monitor.mon_device_aspect_x).arg(monitor.mon_device_aspect_y) : QString();
     const Shape   kept  = force_43 ? Tube : ((force_device_aspect && known) ? Monitor : AsDrawn);
     showPicture(video_filter_method > 0, kept, shape);
+    showFramesPerSecond(std::max(video_framerate, 0));
 
     switch (vid_resize) {
         case 0:
@@ -695,6 +697,8 @@ EmulatorMachine::preferencesUpdated()
     guestInput->reloadShortcuts();
     emit keysChanged();
     emit closingParts->confirmChanged();
+    emit closingParts->actionChanged();
+    emit mouseParts->abilitiesChanged();
     emit barsChanged();
     screenSettingsUpdated();
 }

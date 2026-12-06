@@ -96,7 +96,8 @@ class WaylandGrab final : public PointerGrab {
 public:
     WaylandGrab() { wl_init(); }
 
-    void capture(QWindow *window) override { wl_mouse_capture(window); }
+    /* The desktop's shortcuts follow the app's system keys instead */
+    void capture(QWindow *window) override { wl_pointer_capture(window); }
     void release() override { wl_mouse_uncapture(); }
     bool moved(QWindow *, const QPoint &) override { return true; }
     void left(QWindow *) override { }

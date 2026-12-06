@@ -18,6 +18,7 @@
 
 #include "machine_fakes.hpp"
 #include "qstring_print.hpp"
+#include "qt_quick_framepace.hpp"
 #include "qt_quick_framesource.hpp"
 #include "qt_quick_guestinput.hpp"
 #include "qt_quick_guestscreen.hpp"
@@ -287,6 +288,40 @@ TEST_F(GuestScreenTest, PassesThePointerInPictureTerms)
     EXPECT_DOUBLE_EQ(press->position.x(), 0.25);
     EXPECT_DOUBLE_EQ(press->position.y(), 0.25);
     EXPECT_NE(input.last(GuestPointer::Release), nullptr);
+}
+
+TEST(FramePace, ShowsEachFrameAsItComesWithoutAPace)
+{
+    FramePace pace;
+    pace.shown(1000);
+    EXPECT_EQ(pace.wait(1001), 0);
+}
+
+TEST(FramePace, WaitsOutTheRestOfAFrameAtItsPace)
+{
+    FramePace pace;
+    pace.setFramesPerSecond(10);
+    // The first frame goes at once
+    EXPECT_EQ(pace.wait(1000), 0);
+    pace.shown(1000);
+    EXPECT_EQ(pace.wait(1050), 50);
+    EXPECT_EQ(pace.wait(1100), 0);
+    EXPECT_EQ(pace.wait(1300), 0);
+}
+
+TEST_F(GuestScreenTest, ShowsNewFramesNoMoreOftenThanItsPace)
+{
+    screen->setFramesPerSecond(2);
+    frames.draw({ 200, 100 }, qRgb(0, 0, 255));
+    settle();
+    // The red one was just shown, so the blue one waits its turn
+    EXPECT_EQ(QColor(shot.pixel(200, 150)), QColor(Qt::red));
+    EXPECT_TRUE(QTest::qWaitFor(
+        [this] {
+            settle();
+            return QColor(shot.pixel(200, 150)) == QColor(Qt::blue);
+        },
+        3000));
 }
 
 TEST_F(GuestScreenTest, PassesKeysOnceItHasTheKeyboard)

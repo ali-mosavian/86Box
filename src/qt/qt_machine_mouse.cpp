@@ -15,6 +15,8 @@
  */
 #include "qt_machine_mouse.hpp"
 
+#include "qt_machine_appsettings.hpp"
+
 #include <cstring>
 
 extern "C" {
@@ -41,7 +43,7 @@ EmulatorMouse::captured() const
 bool
 EmulatorMouse::canCapture() const
 {
-    return kbd_req_capture || (mouse_type != MOUSE_TYPE_NONE) || machine_has_mouse();
+    return AppSettings::clickCaptures(mouse_capture_mode) && (kbd_req_capture || (mouse_type != MOUSE_TYPE_NONE) || machine_has_mouse());
 }
 
 QString

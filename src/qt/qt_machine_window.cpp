@@ -20,6 +20,7 @@
 #include <QThread>
 #include <QTimer>
 
+#include "qt_machine_appsettings.hpp"
 #include "qt_machine_restart.hpp"
 #include "qt_quick.hpp"
 
@@ -36,7 +37,7 @@
 #endif
 
 #ifdef WAYLAND
-extern void wl_keyboard_grab(QWindow *window);
+#    include "wl_mouse.hpp"
 #endif
 
 extern "C" {
@@ -45,6 +46,7 @@ extern "C" {
 #include <86box/plat.h>
 #include <86box/renderdefs.h>
 #include <86box/runctl.h>
+#include <86box/sound.h>
 #include <86box/version.h>
 #include <86box/video.h>
 #include <86box/vid_video_input.h>
@@ -71,6 +73,13 @@ public:
 };
 
 NoStrip noStrip;
+
+/* The sound's system and output, to see them change */
+QByteArray
+soundOutputNow()
+{
+    return QByteArray::number(sound_backend_current) + '/' + sound_output_device;
+}
 
 bool
 platformIs(const char *name)
@@ -157,6 +166,7 @@ MachineWindowHost::open()
     scene.machine    = std::make_unique<EmulatorMachine>(&scene.messages);
     live             = scene.machine.get();
     videoInputFfmpeg = video_input_ffmpeg;
+    soundOutput      = soundOutputNow();
     applyRenderer();
 
     window = quick::loadWindow(&scene.engine, "MachineWindow",
@@ -181,21 +191,17 @@ MachineWindowHost::open()
     });
     connect(scene.machine->closeFlow(), &EmulatorCloseFlow::shuttingDown, this, &MachineWindowHost::keepPlace);
     connect(window, &QWindow::visibleChanged, this, &MachineWindowHost::showMessagesAlone);
+    connect(scene.machine.get(), &Machine::fullScreenChanged, this, &MachineWindowHost::applySystemKeys);
 
     placeWindow();
-
-#ifdef WAYLAND
-    /* The compositor's own shortcuts go to the guest */
-    if (platformIs("wayland"))
-        wl_keyboard_grab(window);
-#endif
+    applySystemKeys();
 #if defined __unix__ && !defined __HAIKU__
     /* Each machine groups apart in the desktop's task bar */
     if (platformIs("xcb"))
         set_wm_class(window->winId(), vm_name);
 #endif
 
-    startInFullScreen();
+    startAtFirstPicture();
     return true;
 }
 
@@ -237,15 +243,15 @@ MachineWindowHost::keepPlace()
 }
 
 void
-MachineWindowHost::startInFullScreen()
+MachineWindowHost::startAtFirstPicture()
 {
-    if (!start_in_fullscreen)
-        return;
     /* Once the first picture is there, so the display mode fits it */
     auto first = std::make_shared<QMetaObject::Connection>();
     *first     = connect(
         scene.machine->frames(0), &FrameSource::frameReady, this, [this, first] {
             disconnect(*first);
+            if (AppSettings::capturesAtStart(mouse_capture_mode) && scene.machine->mouse()->canCapture())
+                scene.machine->emulatorInput()->setCaptured(true);
             if (!start_in_fullscreen)
                 return;
             start_in_fullscreen = 0;
@@ -300,9 +306,42 @@ MachineWindowHost::applyRenderer()
 }
 
 void
+MachineWindowHost::applySystemKeys()
+{
+    const bool guestTakes = AppSettings::guestTakesSystemKeys(system_keys, video_fullscreen);
+#ifdef WAYLAND
+    /* The compositor's own shortcuts */
+    if (window && platformIs("wayland")) {
+        if (guestTakes)
+            wl_keyboard_grab(window);
+        else
+            wl_keyboard_ungrab();
+    }
+#endif
+    Q_UNUSED(guestTakes)
+}
+
+void
+MachineWindowHost::applySoundOutput()
+{
+    const QByteArray output = soundOutputNow();
+    if (output == soundOutput)
+        return;
+    soundOutput = output;
+    if (sound_output_is_open())
+        sound_reopen_output();
+}
+
+void
 MachineWindowHost::applyGlobalSettings()
 {
     quick::applySettings(&scene.engine);
+    /* A machine without a screen size, shape, renderer and the rest of its
+       own takes the app's new ones */
+    config_follow_app();
+    applyRenderer();
+    applySystemKeys();
+    applySoundOutput();
 
     /* A new FFmpeg for the video input applies to a running input */
     const QByteArray ffmpeg(video_input_ffmpeg);

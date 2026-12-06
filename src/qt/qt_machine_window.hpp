@@ -102,7 +102,12 @@ private:
     /* Where the frames go: to the window, or to the VNC server when that is
        the renderer */
     void applyRenderer();
-    void startInFullScreen();
+    /* Keys such as Alt+Tab go to the machine where the app says */
+    void applySystemKeys();
+    /* A new output or system reopens the sound */
+    void applySoundOutput();
+    /* Full screen and the captured mouse, once the first picture is there */
+    void startAtFirstPicture();
 
     /* For the blit thread, which may draw before the window is open */
     std::atomic<EmulatorMachine *> live { nullptr };
@@ -112,6 +117,8 @@ private:
     std::atomic<StripSink *>       stripSink;
     /* The FFmpeg the video input runs with */
     QByteArray videoInputFfmpeg;
+    /* The sound's system and output it plays through */
+    QByteArray soundOutput;
     /* Whether the frames go to the VNC server */
     bool vncServing = false;
     /* Last, so it goes first: the windows, then the machine and its

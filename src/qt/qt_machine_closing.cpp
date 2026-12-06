@@ -16,6 +16,8 @@
  */
 #include "qt_machine_closing.hpp"
 
+#include "qt_machine_appsettings.hpp"
+
 extern "C" {
 #include <86box/86box.h>
 #include <86box/config.h>
@@ -30,10 +32,6 @@ namespace {
 /* Where a closing action is kept for a machine, in its configuration */
 constexpr char section[] = "General";
 constexpr char key[]     = "close_action";
-
-/* The actions by their names there; Ask is kept as no name */
-constexpr const char *names[] = { nullptr, "keep_running", "pause", "shut_down" };
-
 }
 
 EmulatorCloseFlow::EmulatorCloseFlow(EmulatorInput *guestInput, QObject *parent)
@@ -45,21 +43,17 @@ EmulatorCloseFlow::EmulatorCloseFlow(EmulatorInput *guestInput, QObject *parent)
 CloseFlow::Action
 EmulatorCloseFlow::action() const
 {
-    const char *kept = ini_get_string(config_get_ini(), section, key, nullptr);
-    for (int i = KeepRunning; i <= ShutDown; ++i) {
-        if (kept && !qstrcmp(kept, names[i]))
-            return Action(i);
-    }
-    return Ask;
+    return AppSettings::closeAction(ini_get_string(config_get_ini(), section, key, nullptr), window_close_action);
 }
 
 void
 EmulatorCloseFlow::store(Action kept)
 {
-    if (kept == Ask)
-        ini_delete_var(config_get_ini(), section, key);
+    /* The app's answer is the machine's while it has none of its own */
+    if (const char *name = AppSettings::keptCloseAction(kept, window_close_action))
+        ini_set_string(config_get_ini(), section, key, name);
     else
-        ini_set_string(config_get_ini(), section, key, names[kept]);
+        ini_delete_var(config_get_ini(), section, key);
     config_save();
     emit actionChanged();
 }

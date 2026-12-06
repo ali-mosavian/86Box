@@ -106,6 +106,7 @@ qt_add_qml_module(bbquick
         qt_quick_engine.hpp
         qt_quick_format.cpp
         qt_quick_format.hpp
+        qt_quick_framepace.hpp
         qt_quick_framesource.cpp
         qt_quick_framesource.hpp
         qt_quick_guestinput.hpp

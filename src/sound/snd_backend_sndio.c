@@ -131,7 +131,7 @@ sndio_give_buffer(UNUSED(void *priv), void *src, const void *buf, const int size
     if ((source != NULL) && (source->hdl != NULL) && (runctl_mode() != RUN_MODE_FAST)) {
         const int     freq        = source->sample_rate;
         const int     target_rate = (int) source->par.rate;
-        const double  vol         = sound_muted ? 0.0 : pow(10.0, (double) sound_gain / 20.0);
+        const double  vol         = sound_master_gain(sound_gain, sound_muted, sound_volume);
         const int     in_frames   = size / 2;
         int           out_frames  = (int) (((int64_t) in_frames * target_rate) / freq);
         int16_t      *output;

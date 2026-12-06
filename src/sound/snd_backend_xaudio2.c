@@ -247,8 +247,7 @@ xaudio2_give_buffer(void *priv, void *src, const void *buf, const int size, UNUS
 
     if ((runctl_mode() != RUN_MODE_FAST) && (dev != NULL) && (source != NULL)) {
         (void) IXAudio2MasteringVoice_SetVolume(dev->mastervoice,
-                                                sound_muted ? 0.0 :
-                                                    pow(10.0, (double) sound_gain / 20.0),
+                                                sound_master_gain(sound_gain, sound_muted, sound_volume),
                                                 XAUDIO2_COMMIT_NOW);
         XAUDIO2_BUFFER buffer = { 0 };
         buffer.Flags          = 0;
