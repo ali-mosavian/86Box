@@ -112,6 +112,13 @@ target_link_options(preferences_table_tests PRIVATE -Wl,--gc-sections)
 target_link_libraries(preferences_table_tests PRIVATE bbquick global_config_harness Qt6::Core GTest::gtest)
 add_test(NAME Preferences.GlobalSettings COMMAND preferences_table_tests)
 
+# A machine's settings that follow the app's, on the configuration's own code
+add_executable(machine_follow_tests machine_follow_test.cpp)
+target_include_directories(machine_follow_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/include ${CMAKE_BINARY_DIR}/src/include)
+target_link_options(machine_follow_tests PRIVATE -Wl,--gc-sections)
+target_link_libraries(machine_follow_tests PRIVATE global_config_harness GTest::gtest GTest::gtest_main)
+add_test(NAME MachineUi.FollowTheApp COMMAND machine_follow_tests)
+
 # The emulator's bindings as a machine's window takes them
 add_executable(machine_commands_tests machine_commands_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_shortcuts.cpp)
 target_include_directories(machine_commands_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include)
