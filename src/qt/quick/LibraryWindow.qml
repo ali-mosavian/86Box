@@ -59,7 +59,17 @@ Window {
         if (window.romSet.state === RomSet.Missing)
             window.romSet.get()
     }
-    onClosing: window.library.lastSelectedId = window.selectedId
+    // Quitting while machines run asks first, when the setting says so
+    property bool quitAnswered: false
+    onClosing: close => {
+        if (window.library.asksBeforeQuitting && machinesOn.count > 0 && !window.quitAnswered) {
+            close.accepted = false
+            quitDialog.open()
+            return
+        }
+        window.quitAnswered = false
+        window.library.lastSelectedId = window.selectedId
+    }
 
     // A machine made to start right away, and one waiting for the ROM set
     property bool startNextAdded: false
@@ -116,6 +126,16 @@ Window {
         id: everyMachine
 
         sourceModel: window.library.machines
+    }
+
+    // The machines that are not off, whose processes run
+    SortFilterModel {
+        id: machinesOn
+
+        sourceModel: window.library.machines
+        filterRoleName: "status"
+        filterValue: Library.Off
+        invertFilter: true
     }
 
     // The picked machine, for the menus and keys
@@ -489,6 +509,30 @@ Window {
             text: qsTr("OK")
             onClicked: failure.close()
         }
+    }
+
+    Dialog {
+        id: quitDialog
+
+        title: qsTr("Quit while %n machine(s) run?", "", machinesOn.count)
+        text: qsTr("They keep running in their own windows.")
+
+        buttons: [
+            Button {
+                kind: "quiet"
+                text: qsTr("Cancel")
+                onClicked: quitDialog.close()
+            },
+            Button {
+                kind: "primary"
+                text: qsTr("Quit")
+                onClicked: {
+                    quitDialog.close()
+                    window.quitAnswered = true
+                    window.close()
+                }
+            }
+        ]
     }
 
     Dialog {

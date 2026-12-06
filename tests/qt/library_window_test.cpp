@@ -438,6 +438,53 @@ TEST_F(LibraryWindow, TheDetailShowsTheFolder)
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
+/* Quitting while machines run asks first when the setting says so, naming
+   how many run; the answer can keep the Library open */
+TEST_F(LibraryWindow, QuittingWhileMachinesRunAsksFirst)
+{
+    library.add(machine("a", "Alpha", withStatus(Library::Running)));
+    library.add(machine("b", "Beta", withStatus(Library::Paused)));
+    library.add(machine("c", "Gamma"));
+    library.asksToQuit   = true;
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+
+    window->close();
+    settle(window);
+    EXPECT_TRUE(window->isVisible());
+    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("Quit while 2 machine(s) run?")));
+    answer(window, QStringLiteral("Cancel"));
+    EXPECT_TRUE(window->isVisible());
+
+    window->close();
+    settle(window);
+    answer(window, QStringLiteral("Quit"));
+    EXPECT_FALSE(window->isVisible());
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* Without the setting, or with every machine off, it quits at once */
+TEST_F(LibraryWindow, QuittingAsksNothingWhenNothingRunsOrUnasked)
+{
+    library.add(machine("a", "Alpha", withStatus(Library::Running)));
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+    window->close();
+    settle(window);
+    EXPECT_FALSE(window->isVisible());
+
+    library.machines()->setData(library.machines()->index(0, 0), Library::Off, Library::Status);
+    library.asksToQuit = true;
+    emit library.settingsChanged();
+
+    window->show();
+    settle(window);
+    window->close();
+    settle(window);
+    EXPECT_FALSE(window->isVisible());
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
 int
 main(int argc, char **argv)
 {

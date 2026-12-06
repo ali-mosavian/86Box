@@ -221,6 +221,13 @@ VMManagerLibrary::regexSearch() const
     return vmm_regex_search != 0;
 }
 
+bool
+VMManagerLibrary::asksBeforeQuitting() const
+{
+    /* --noconfirm says not to ask */
+    return (confirm_exit != 0) && (confirm_exit_cmdl != 0);
+}
+
 QString
 VMManagerLibrary::lastSelectedId() const
 {

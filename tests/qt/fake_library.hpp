@@ -40,6 +40,7 @@ public:
     bool                searching() const override { return false; }
     bool                removesToTrash() const override { return toTrash; }
     bool                regexSearch() const override { return regex; }
+    bool                asksBeforeQuitting() const override { return asksToQuit; }
     QString             lastSelectedId() const override { return last; }
     void                setLastSelectedId(const QString &id) override
     {
@@ -83,7 +84,8 @@ public:
     QStringList asked;
     QString     last;
     bool        toTrash = true;
-    bool        regex   = false;
+    bool        regex      = false;
+    bool        asksToQuit = false;
 
 private:
     /* The name in a model's row with that id, or nothing */

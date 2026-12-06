@@ -62,6 +62,8 @@ class Library : public QObject {
     Q_PROPERTY(bool removesToTrash READ removesToTrash NOTIFY settingsChanged)
     /* Whether a search is a regular expression, not words */
     Q_PROPERTY(bool regexSearch READ regexSearch NOTIFY settingsChanged)
+    /* Whether quitting while machines run asks first */
+    Q_PROPERTY(bool asksBeforeQuitting READ asksBeforeQuitting NOTIFY settingsChanged)
     /* The machine picked last, kept for the next time the window opens */
     Q_PROPERTY(QString lastSelectedId READ lastSelectedId WRITE setLastSelectedId NOTIFY lastSelectedIdChanged)
     /* Ready-made machines to start with, one row per setup with the
@@ -126,6 +128,7 @@ public:
     virtual bool                searching() const                    = 0;
     virtual bool                removesToTrash() const               = 0;
     virtual bool                regexSearch() const                  = 0;
+    virtual bool                asksBeforeQuitting() const           = 0;
     virtual QString             lastSelectedId() const               = 0;
     virtual void                setLastSelectedId(const QString &id) = 0;
     virtual QAbstractItemModel *setups() const                       = 0;
