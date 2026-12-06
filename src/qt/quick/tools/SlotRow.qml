@@ -1,6 +1,7 @@
 // A row of the slot list under its columns: the columns' titles, or a card's
 // texts, each cell as wide as widths says. A PCI card's add-in slot follows
-// its address, dimmed. SlotListWindow's table is made of them.
+// its address, dimmed, and how its slot wires each interrupt pin goes on a
+// line under the card's name. SlotListWindow's table is made of them.
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -17,12 +18,15 @@ Rectangle {
     property var codes: []
     // The card's model data, or none for the titles
     property var card: null
+    readonly property var routing: card ? (card.routing || []) : []
 
-    implicitHeight: card ? 40 : 34
+    implicitHeight: card ? (routing.length > 0 ? routingLine.y + routingLine.height + 10 : 40) : 34
     color: "transparent"
 
     Row {
-        height: parent.height
+        id: cells
+
+        height: root.card ? 40 : parent.height
 
         Repeater {
             model: root.columns
@@ -35,7 +39,7 @@ Rectangle {
                 readonly property string place: root.card && modelData.role === "slot" ? (root.card.place || "") : ""
 
                 width: root.widths[modelData.role] || 0
-                height: root.height
+                height: cells.height
 
                 Row {
                     x: 12
@@ -62,6 +66,31 @@ Rectangle {
                         color: Theme.fg3
                     }
                 }
+            }
+        }
+    }
+
+    // A pin a text, a pin's text never split over two lines
+    Flow {
+        id: routingLine
+
+        x: (root.widths.slot || 0) + 12
+        y: 32
+        width: parent.width - x - 12
+        visible: root.routing.length > 0
+        spacing: 2
+
+        Repeater {
+            model: root.routing
+
+            delegate: Label {
+                required property string modelData
+
+                rightPadding: 24
+                text: modelData
+                mono: true
+                font.pixelSize: Theme.smallSize
+                color: Theme.fg3
             }
         }
     }

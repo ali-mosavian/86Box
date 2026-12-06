@@ -240,6 +240,47 @@ TEST_F(AboutUi, LicencesAndPeopleHaveTheirPages)
     EXPECT_TRUE(complaints().isEmpty()) << qPrintable(complaints().join('\n'));
 }
 
+/* The commit, the architecture and the dynarec show under the version, not
+   only in what a click copies */
+TEST_F(AboutUi, TheBuildShowsUnderTheVersion)
+{
+    QQuickWindow *window = openWindow();
+    ASSERT_NE(window, nullptr);
+    EXPECT_TRUE(shownTexts(window).contains(QString::fromUtf8("abc1234 · x86_64 · dynarec"))) << qPrintable(shownTexts(window).join(", "));
+
+    AboutInfo::Facts bare = facts();
+    bare.gitHash.clear();
+    bare.dynarec = false;
+    QVariantMap properties;
+    properties.insert(QStringLiteral("about"), QVariant::fromValue<QObject *>(new AboutInfo(bare, &engine)));
+    properties.insert(QStringLiteral("updates"), QVariant::fromValue<QObject *>(&updates));
+    window = QuickWindowTest::open("AboutWindow { visible: true }\n", properties);
+    ASSERT_NE(window, nullptr);
+    EXPECT_TRUE(shownTexts(window).contains(QString::fromUtf8("x86_64 · no dynarec")));
+    EXPECT_TRUE(complaints().isEmpty()) << qPrintable(complaints().join('\n'));
+}
+
+/* About Qt has a page of its own: the version of Qt, its licence and where
+   to learn more */
+TEST_F(AboutUi, AboutQtHasItsPage)
+{
+    QQuickWindow *window = openWindow();
+    ASSERT_NE(window, nullptr);
+
+    ASSERT_TRUE(clickText(window, QStringLiteral("About Qt")));
+    settle(window);
+    const QStringList texts = shownTexts(window);
+    EXPECT_TRUE(texts.contains(QStringLiteral("This program uses Qt version %1.").arg(QString::fromLatin1(qVersion()))))
+        << qPrintable(texts.join(", "));
+    EXPECT_TRUE(texts.contains(QStringLiteral("qt.io")));
+    snap(window, "about-qt");
+
+    ASSERT_TRUE(clickText(window, QStringLiteral("About")));
+    settle(window);
+    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("About Qt")));
+    EXPECT_TRUE(complaints().isEmpty()) << qPrintable(complaints().join('\n'));
+}
+
 /* Over the library, a check the user asks for says how it went, and goes
    straight to the notes when it finds a newer version */
 TEST_F(AboutUi, ACheckAskedForSaysHowItWent)

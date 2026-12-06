@@ -117,6 +117,7 @@ public:
     void showLibrary() override;
     QString documentationUrl() const override;
     void    openDocumentation() override;
+    bool    checksForUpdates() const override;
 
     QObject *devices() const override { return deviceModel; }
     /* The device strip's model, made by the strip */

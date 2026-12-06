@@ -23,6 +23,9 @@ T.Button {
     property string footerText: ""
     property string footerAction: ""
     property int popupWidth: 400
+    // Makes the drop-down and its list as wide as the longest entry, so none
+    // is cut off, for a short list of sentences such as a preference's
+    property bool fitEntries: false
     // The search text, so a caller can open the list with a search under way
     property alias searchText: search.text
     readonly property alias popup: popover
@@ -30,6 +33,14 @@ T.Button {
     readonly property string currentText: Entries.at(model, currentIndex).text || ""
     // Model indexes that match the search, in model order
     readonly property var matches: Entries.search(model, search.text)
+    // The room the longest entry's text takes, while fitEntries
+    readonly property int longestEntry: {
+        let widest = 0
+        if (fitEntries)
+            for (let i = 0; i < Entries.count(model); i++)
+                widest = Math.max(widest, metrics.advanceWidth(Entries.at(model, i).text || ""))
+        return Math.ceil(widest)
+    }
 
     // The user picked an entry
     signal activated(int index)
@@ -77,6 +88,7 @@ T.Button {
 
         Label {
             Layout.fillWidth: true
+            Layout.minimumWidth: control.longestEntry
             text: control.text
             font.pixelSize: control.font.pixelSize
         }
@@ -98,12 +110,26 @@ T.Button {
 
     onClicked: popover.visible ? popover.close() : openList()
 
+    FontMetrics {
+        id: metrics
+
+        font: control.font
+    }
+
+    // An empty row of the list: the room a row takes around its text
+    ListItem {
+        id: emptyRow
+
+        visible: false
+        tickSelected: true
+    }
+
     Popover {
         id: popover
 
         x: control.width - width
         y: control.height + 6
-        width: Math.max(control.width, control.popupWidth)
+        width: Math.max(control.width, control.popupWidth, control.longestEntry + emptyRow.implicitWidth + leftPadding + rightPadding)
 
         onAboutToShow: {
             list.currentIndex = Math.max(0, control.matches.indexOf(control.currentIndex))

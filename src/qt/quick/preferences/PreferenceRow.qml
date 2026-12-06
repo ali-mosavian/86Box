@@ -256,9 +256,12 @@ Item {
     Component {
         id: choiceControl
 
+        // As wide as its longest choice, up to a width that leaves the
+        // label room; its list shows every choice whole
         Pick {
-            width: Math.max(256, implicitWidth)
+            width: Math.min(Math.max(256, implicitWidth), 400)
             popupWidth: width
+            fitEntries: true
             model: root.choices
             currentIndex: root.choiceIndex()
             searchable: (root.choices || []).length > 8

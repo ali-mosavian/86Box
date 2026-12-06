@@ -43,6 +43,25 @@ public:
     };
     Q_ENUM(Bus)
 
+    /* How a PCI slot wires one of its interrupt pins: to one of the
+       chipset's PIRQ lines, straight to an IRQ, inside the chipset, or not
+       at all */
+    struct Route {
+        enum Kind {
+            Unwired,
+            Pirq,
+            Direct,
+            Internal,
+        };
+        Kind kind = Unwired;
+        /* Pirq: the line, 1 for PIRQA# */
+        int pirq = 0;
+        /* Pirq and Direct: the IRQ it reaches now, -1 for none */
+        int irq = -1;
+
+        bool operator==(const Route &other) const { return (kind == other.kind) && (pirq == other.pirq) && (irq == other.irq); }
+    };
+
     /* A card as the machine sees it; a PCI card has one per function */
     struct Card {
         /* Its device's name, empty when no device claims it */
@@ -63,6 +82,8 @@ public:
         quint8  subClass  = 0xff;
         int     pin       = 0;
         int     irq       = -1;
+        /* PCI: how its slot wires INTA# to INTD#, in order */
+        QList<Route> routes;
 
         /* MCA and EISA: the adapter ID, as its setup file is named; MCA's
            setup bytes, POS registers 2 to 5 */
@@ -118,6 +139,9 @@ public:
         SetupRole,
         /* The setup file the machine's setup program asks for */
         FileRole,
+        /* PCI: how the slot wires each interrupt pin, a text a pin, on the
+           first row of its card; none on the others */
+        RoutingRole,
     };
 
     explicit SlotList(QObject *parent = nullptr);
@@ -147,6 +171,9 @@ public:
 
     /* A PCI base and sub class in a word, such as Network */
     static QString kindOf(quint8 baseClass, quint8 subClass);
+    /* How a PCI slot wires its pins, a text a pin such as "INTA → PIRQ B →
+       IRQ 11", the pins it does not wire left out */
+    static QStringList routingOf(const QList<MachineSlots::Route> &routes);
 
 signals:
     void machineChanged();
@@ -156,8 +183,10 @@ signals:
     void countChanged();
 
 private:
-    /* A cell's text */
-    QString cell(const MachineSlots::Card &card, int role) const;
+    /* A cell's text, of the card in a row */
+    QString cell(int row, int role) const;
+    /* The pins' wiring a row shows: its card's, on the card's first row */
+    QStringList routing(int row) const;
     void    setBusy(bool busy);
 
     QPointer<MachineSlots>    source;

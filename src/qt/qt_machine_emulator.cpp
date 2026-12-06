@@ -608,6 +608,16 @@ EmulatorMachine::openDocumentation()
     QDesktopServices::openUrl(QUrl(documentationUrl()));
 }
 
+bool
+EmulatorMachine::checksForUpdates() const
+{
+#ifdef APP_UPDATE_CHECK
+    return true;
+#else
+    return false;
+#endif
+}
+
 MonitorFrames *
 EmulatorMachine::frames(int monitor) const
 {
