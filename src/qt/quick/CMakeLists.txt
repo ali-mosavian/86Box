@@ -161,6 +161,16 @@ qt_add_qml_module(bbquick
         icons/x.svg
 )
 
+# The Hardware page and its dialogs
+target_sources(bbquick PRIVATE
+    qt_quick_fieldlist.cpp
+    qt_quick_fieldlist.hpp
+    qt_quick_form.cpp
+    qt_quick_form.hpp
+    qt_quick_hardware.cpp
+    qt_quick_hardware.hpp
+)
+
 target_include_directories(bbquick PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # Its headers use Qt Quick and Qt Svg types
 target_link_libraries(bbquick PUBLIC Qt6::Qml Qt6::Quick Qt6::Svg PRIVATE Qt6::QuickControls2)
