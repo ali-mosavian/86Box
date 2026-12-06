@@ -95,8 +95,8 @@ i440BX board.
 - Each register access finds the I/O base again (RE c000:5687): it reads
   the vendor and device id and BAR1 through PCI configuration mechanism
   1, at the bus and device it stores at 11Eh in its shadow image. If the
-  id does not match it scans the bus. A POST makes about 460,000 such
-  lookups.
+  id does not match it scans the bus. A POST makes about 4,600 such
+  lookups, one for each register poll as well.
 - On entry it writes its ROM segment and 0048h to BIOS_1_SCRATCH
   (c000:0470).
 - Its delay routine (RE c000:6ef9) counts the reference clock on the PLL
