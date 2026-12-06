@@ -19,7 +19,7 @@
 #include <QEvent>
 #include <QLocalSocket>
 #include <QObject>
-#include <QWidget>
+#include <QtGui/qwindowdefs.h>
 
 class VMManagerClientSocket final : public QObject {
     Q_OBJECT

@@ -209,13 +209,13 @@ PreferenceModel::set(const QString &key, const QVariant &picked)
 }
 
 void
-PreferenceModel::act(const QString &key, const QString &action)
+PreferenceModel::act(const QString &key, const QString &action, const QUrl &picked)
 {
     const int at = row(key);
     if ((at < 0) || !table.at(at).act)
         return;
 
-    table.at(at).act(action);
+    table.at(at).act(action, picked);
     reload();
 }
 
@@ -308,9 +308,9 @@ AppPreferences::set(const QString &key, const QVariant &value)
 }
 
 void
-AppPreferences::act(const QString &key, const QString &action)
+AppPreferences::act(const QString &key, const QString &action, const QUrl &picked)
 {
-    model->act(key, action);
+    model->act(key, action, picked);
 }
 
 bool

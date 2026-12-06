@@ -20,6 +20,7 @@
 
 #include <QAbstractItemModel>
 #include <QObject>
+#include <QUrl>
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 
@@ -138,8 +139,9 @@ public:
     Q_INVOKABLE virtual void remove(const QString &id)          = 0;
     Q_INVOKABLE virtual void openFolder(const QString &id)      = 0;
     Q_INVOKABLE virtual void openScreenshots(const QString &id) = 0;
-    /* Brings in machines from a folder the user picks */
-    Q_INVOKABLE virtual void importMachines() = 0;
+    /* Brings in the machines in a folder the user picked, and in the
+       folders inside it */
+    Q_INVOKABLE virtual void importMachines(const QUrl &folder) = 0;
     /* Makes a machine as a plan says, a map of:
          setup:   the id of the setup it starts from
          machine: the id of a machine it copies

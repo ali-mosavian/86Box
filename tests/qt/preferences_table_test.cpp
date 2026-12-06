@@ -48,7 +48,7 @@ public:
     using RomSet::setState;
 
     void get() override { asked << QStringLiteral("get"); }
-    void useFolder() override { asked << QStringLiteral("useFolder"); }
+    void useFolder(const QUrl &folder) override { asked << "useFolder " + folder.toLocalFile(); }
 
     QStringList asked;
 };
@@ -426,8 +426,9 @@ TEST_F(PreferenceTableTest, FolderButtonsDoWhatTheySay)
     EXPECT_EQ(actionTexts(*preferences, "rom_set"), (QStringList { "Download it", "Change…" }));
     EXPECT_EQ(data(*preferences, "rom_set", PreferenceModel::Status).toMap().value("text"), QStringLiteral("Missing"));
     preferences->act(QStringLiteral("rom_set"), QStringLiteral("get"));
-    preferences->act(QStringLiteral("rom_set"), QStringLiteral("folder"));
-    EXPECT_EQ(roms.asked, (QStringList { "get", "useFolder" }));
+    EXPECT_EQ(data(*preferences, "rom_set", PreferenceModel::Actions).toList().value(1).toMap().value("pick"), QStringLiteral("folder"));
+    preferences->act(QStringLiteral("rom_set"), QStringLiteral("folder"), QUrl::fromLocalFile(QStringLiteral("/my/roms")));
+    EXPECT_EQ(roms.asked, (QStringList { "get", "useFolder /my/roms" }));
 
     roms.setState(RomSet::Ready);
     preferences->reload();

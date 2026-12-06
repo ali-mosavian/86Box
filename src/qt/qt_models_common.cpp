@@ -6,17 +6,19 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Common storage devices module.
+ *          Common models of the settings: rows added to an item model,
+ *          the device tables in display order, and device names as
+ *          the settings show them.
  *
  * Authors: Joakim L. Gilje <jgilje@jgilje.net>
  *
  *          Copyright 2021 Joakim L. Gilje
  */
 #include "qt_models_common.hpp"
-#include "qt_deviceconfig.hpp"
 
 #include <QAbstractItemModel>
 #include <QCollator>
+#include <QCoreApplication>
 #include <QHash>
 #include <QStandardItem>
 #include <QStandardItemModel>
@@ -25,7 +27,17 @@
 #include <cstring>
 
 extern "C" {
+#include <86box/86box.h>
 #include <86box/device.h>
+#include <86box/machine.h>
+#include <86box/mouse.h>
+}
+
+/* Device names are translated as the device settings have always been */
+static QString
+translate(const char *text)
+{
+    return QCoreApplication::translate("DeviceConfig", text);
 }
 
 int
@@ -113,6 +125,47 @@ Models::Batch::commit()
     rows.clear();
 }
 
+QString
+Models::DeviceName(const _device_ *device, const char *internalName, const int bus)
+{
+    if (QStringLiteral("none") == internalName)
+        return translate("None");
+    else if (QStringLiteral("internal") == internalName)
+        return translate("Internal device");
+    else if (device == nullptr)
+        return "";
+    else {
+        if (internalName == nullptr)
+            internalName = device->internal_name;
+
+        char        temp[512];
+        const char *tempbus;
+        if (bus == 1) {
+            device_get_name(device, -1, temp);
+            tempbus = device_get_bus_name(device);
+            if (tempbus != nullptr)
+                return QString("[%1] %2").arg(translate(tempbus), translate((const char *) temp));
+            else
+                return translate((const char *) temp);
+        } else {
+            device_get_name(device, bus, temp);
+            const char *m = device_get_machine(device);
+            if (m == NULL)
+                return translate((const char *) temp).remove(" (On-Board)", Qt::CaseInsensitive).remove(" On-Board", Qt::CaseInsensitive);
+            else
+                return translate((const char *) temp).remove(" (On-Board)", Qt::CaseInsensitive).remove(" On-Board", Qt::CaseInsensitive).remove(QString(" (%1)").arg(m), Qt::CaseInsensitive);
+        }
+    }
+}
+
+QString
+Models::MouseName(int mouseId, int machineId)
+{
+    if (mouseId == MOUSE_TYPE_INTERNAL && machineId >= 0 && machine_has_bus(machineId, MACHINE_PC98))
+        return translate("NEC PC-9872 mouse");
+    return DeviceName(mouse_get_device(mouseId), mouse_get_internal_name(mouseId), 0);
+}
+
 static QHash<QPair<quintptr, int>, QVector<Models::Device>> device_lists;
 
 const QVector<Models::Device> &
@@ -136,7 +189,7 @@ Models::Devices(DeviceFn device, NameFn internalName, AvailableFn available, int
     for (int c = 0;; ++c) {
         const _device_ *dev      = device(c);
         const char     *internal = internalName(c);
-        const QString   name     = DeviceConfig::DeviceName(dev, internal, bus);
+        const QString   name     = DeviceName(dev, internal, bus);
 
         if (name.isEmpty())
             break;

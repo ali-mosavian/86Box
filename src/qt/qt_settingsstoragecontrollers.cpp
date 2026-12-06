@@ -302,7 +302,7 @@ SettingsStorageControllers::onCurrentMachineChanged(int machineId)
             if ((card.id == SCSI_CARD_INTERNAL) && m_has_scsi) {
                 const device_t *internal = machine_get_scsi_device(machineId);
 
-                entry_name += QString(" (%1)").arg(DeviceConfig::DeviceName(internal, internal->internal_name, 0));
+                entry_name += QString(" (%1)").arg(Models::DeviceName(internal, internal->internal_name, 0));
             }
 
             for (uint8_t i = 0; i < SCSI_CARD_MAX; ++i) {

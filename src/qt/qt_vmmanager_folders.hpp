@@ -6,9 +6,9 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Names of machine folders: what a folder name cannot hold on this
- *          system, and a free name made from a machine's name. Used by the
- *          store and the add machine wizard.
+ *          Machine folders: what a folder name cannot hold on this system,
+ *          a free name made from a machine's name, and the NVRAM a machine
+ *          keeps in its folder. Used by the store and VMManagerSystem.
  *
  * Authors: Ali Mosavian
  *
@@ -29,6 +29,10 @@ QString notAllowed();
 /* A folder name made from a name to show: without what a folder name cannot
    hold, and numbered when taken says the name is in use */
 QString freeName(const QString &wanted, const std::function<bool(const QString &name)> &taken);
+
+/* Deletes the NVRAM a machine keeps in its folder (its nvr folder), so its
+   firmware starts from its defaults; false when some of it is left */
+bool wipeNvram(const QString &machineFolder);
 }
 
 #endif

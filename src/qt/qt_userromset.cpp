@@ -22,7 +22,6 @@
 
 #include <QDir>
 #include <QFile>
-#include <QFileDialog>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -143,12 +142,12 @@ UserRomSet::fetchedArchive(const QString &file)
 }
 
 void
-UserRomSet::useFolder()
+UserRomSet::useFolder(const QUrl &folder)
 {
     if (state() == Installing)
         return;
 
-    const QString picked = QFileDialog::getExistingDirectory(nullptr, tr("Choose the folder with your ROM set"));
+    const QString picked = folder.toLocalFile();
     if (picked.isEmpty())
         return;
 

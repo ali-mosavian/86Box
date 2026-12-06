@@ -668,7 +668,7 @@ DeviceConfig::ConfigureDevice(const _device_ *device, int instance, Settings *se
     bios_rows     = 0;
 
     DeviceConfig dc(settings);
-    dc.setWindowTitle(tr("%1 Device Configuration").arg(DeviceName(device, device->internal_name, -1)));
+    dc.setWindowTitle(tr("%1 Device Configuration").arg(Models::DeviceName(device, device->internal_name, -1)));
 
     device_context_t device_context;
     device_set_context(&device_context, device, instance);
@@ -716,7 +716,7 @@ DeviceConfig::ConfigureDevice(const _device_ *device, int instance, Settings *se
         const QSize contentSize = tabs ? preferredSize.expandedTo(dc.sizeHint()) : preferredSize;
         dc.resize(contentSize.boundedTo(workArea - QSize(border, border + caption)));
     } else {
-        const auto device_label = new QLabel(DeviceName(device, device->internal_name, -1));
+        const auto device_label = new QLabel(Models::DeviceName(device, device->internal_name, -1));
         device_label->setAlignment(Qt::AlignCenter);
         dc.ui->formLayout->insertRow(0, device_label);
         const auto line = new QFrame;
@@ -914,47 +914,6 @@ DeviceConfig::ConfigureDevice(const _device_ *device, int instance, Settings *se
     }
 
     return has_changed;
-}
-
-QString
-DeviceConfig::MouseName(int mouseId, int machineId)
-{
-    if (mouseId == MOUSE_TYPE_INTERNAL && machineId >= 0 && machine_has_bus(machineId, MACHINE_PC98))
-        return tr("NEC PC-9872 mouse");
-    return DeviceName(mouse_get_device(mouseId), mouse_get_internal_name(mouseId), 0);
-}
-
-QString
-DeviceConfig::DeviceName(const _device_ *device, const char *internalName, const int bus)
-{
-    if (QStringLiteral("none") == internalName)
-        return tr("None");
-    else if (QStringLiteral("internal") == internalName)
-        return tr("Internal device");
-    else if (device == nullptr)
-        return "";
-    else {
-        if (internalName == nullptr)
-            internalName = device->internal_name;
-
-        char        temp[512];
-        const char *tempbus;
-        if (bus == 1) {
-            device_get_name(device, -1, temp);
-            tempbus = device_get_bus_name(device);
-            if (tempbus != nullptr)
-                return QString("[%1] %2").arg(tr(tempbus), tr((const char *) temp));
-            else
-                return tr((const char *) temp);
-        } else {
-            device_get_name(device, bus, temp);
-            const char *m = device_get_machine(device);
-            if (m == NULL)
-                return tr((const char *) temp).remove(" (On-Board)", Qt::CaseInsensitive).remove(" On-Board", Qt::CaseInsensitive);
-            else
-                return tr((const char *) temp).remove(" (On-Board)", Qt::CaseInsensitive).remove(" On-Board", Qt::CaseInsensitive).remove(QString(" (%1)").arg(m), Qt::CaseInsensitive);
-        }
-    }
 }
 
 void

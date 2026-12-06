@@ -70,7 +70,7 @@ public:
     void remove(const QString &id) override;
     void openFolder(const QString &id) override;
     void openScreenshots(const QString &id) override;
-    void importMachines() override;
+    void importMachines(const QUrl &folder) override;
 
     void    create(const QVariantMap &plan, bool customise) override;
     QString defaultName(const QVariantMap &plan) const override;

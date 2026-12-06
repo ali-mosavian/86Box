@@ -99,6 +99,8 @@ signals:
     void settingsChanged();
     /* A running machine asks for the manager's window */
     void windowRequested();
+    /* A machine's process ended unexpectedly, in words for the user */
+    void machineCrashed(const QString &message);
 
 private:
     explicit VMManagerStore(QObject *parent = nullptr);

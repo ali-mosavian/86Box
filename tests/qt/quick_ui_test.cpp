@@ -90,7 +90,7 @@ public:
     using RomSet::setState;
 
     void get() override { asked << QStringLiteral("get"); }
-    void useFolder() override { asked << QStringLiteral("useFolder"); }
+    void useFolder(const QUrl &folder) override { asked << "useFolder " + folder.toLocalFile(); }
 
     QStringList asked;
 };
@@ -189,7 +189,7 @@ public:
     void remove(const QString &id) override { asked << "remove " + id; }
     void openFolder(const QString &id) override { asked << "openFolder " + id; }
     void openScreenshots(const QString &id) override { asked << "openScreenshots " + id; }
-    void importMachines() override { asked << QStringLiteral("importMachines"); }
+    void importMachines(const QUrl &folder) override { asked << "importMachines " + folder.toLocalFile(); }
     /* Says the plan as "create" or "customise", then key=value by key */
     void create(const QVariantMap &plan, bool customise) override
     {
@@ -472,6 +472,22 @@ tickedMenuItems(QQuickItem *item)
     for (QQuickItem *child : item->childItems())
         ticked << tickedMenuItems(child);
     return ticked;
+}
+
+/* Picks a path in the system's dialog that the picker named, a
+   PathPickerLoader, has opened: the dialog must be there */
+bool
+pickPath(QQuickWindow *window, const char *picker, const QString &path)
+{
+    QObject *dialog = nullptr;
+    QTest::qWaitFor([&] {
+        for (QObject *loader : window->findChildren<QObject *>(QLatin1String(picker)))
+            if ((dialog = loader->property("item").value<QObject *>()))
+                return true;
+        return false;
+    },
+                    2000);
+    return dialog && QMetaObject::invokeMethod(dialog, "picked", Q_ARG(QUrl, QUrl::fromLocalFile(path)));
 }
 
 /* Clicks the middle of an item, if there is one */
@@ -1959,9 +1975,12 @@ TEST_F(QuickUi, NewMachineMakesWhatItShows)
     settle(window);
     EXPECT_EQ(name(), QStringList());
     ASSERT_TRUE(click(QStringLiteral("Choose a folder…")));
-    EXPECT_TRUE(closed());
+    /* It gives way to the system's dialog for the folder */
+    EXPECT_TRUE(QTest::qWaitFor([window] { return !popupTexts(window).contains(QStringLiteral("Bring in a folder")); }, 2000));
+    EXPECT_EQ(library.asked, QStringList({ "customise machine=a name=First copy", "customise name=New machine" }));
+    ASSERT_TRUE(pickPath(window, "importPicker", QStringLiteral("/old/machines")));
 
-    EXPECT_EQ(library.asked, QStringList({ "customise machine=a name=First copy", "customise name=New machine", "importMachines" }));
+    EXPECT_EQ(library.asked, QStringList({ "customise machine=a name=First copy", "customise name=New machine", "importMachines /old/machines" }));
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
@@ -2003,7 +2022,8 @@ TEST_F(QuickUi, FirstRunOffersSetupsWhileTheRomSetComes)
     ASSERT_TRUE(clickText(window, QStringLiteral("Customise first…")));
     ASSERT_TRUE(clickText(window, QStringLiteral("Start with an empty machine")));
     ASSERT_TRUE(clickText(window, QStringLiteral("Bring in machines from 86Box or a folder…")));
-    EXPECT_EQ(library.asked, QStringList({ "customise setup=pc", "customise", "importMachines" }));
+    ASSERT_TRUE(pickPath(window, "importPicker", QStringLiteral("/old/machines")));
+    EXPECT_EQ(library.asked, QStringList({ "customise setup=pc", "customise", "importMachines /old/machines" }));
     EXPECT_EQ(roms.asked, QStringList());
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
@@ -2062,7 +2082,9 @@ TEST_F(QuickUi, MissingRomSetIsFetchedAndAFailureOffersAnotherTry)
 
     ASSERT_TRUE(clickText(window, QStringLiteral("Try again")));
     ASSERT_TRUE(clickText(window, QStringLiteral("Use a folder I already have…")));
-    EXPECT_EQ(roms.asked, QStringList({ "get", "get", "useFolder" }));
+    EXPECT_EQ(roms.asked, QStringList({ "get", "get" }));
+    ASSERT_TRUE(pickPath(window, "romFolderPicker", QStringLiteral("/my/roms")));
+    EXPECT_EQ(roms.asked, QStringList({ "get", "get", "useFolder /my/roms" }));
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 

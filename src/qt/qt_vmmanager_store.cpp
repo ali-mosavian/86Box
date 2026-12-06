@@ -125,6 +125,7 @@ VMManagerStore::VMManagerStore(QObject *parent)
     connect(machines, &VMManagerModel::discoveryFinished, this, [this] { setScanning(false); });
     connect(machines, &VMManagerModel::globalConfigurationChanged, this, &VMManagerStore::settingsSaved);
     connect(machines, &VMManagerModel::managerRequested, this, &VMManagerStore::windowRequested);
+    connect(machines, &VMManagerModel::machineCrashed, this, &VMManagerStore::machineCrashed);
 #ifdef DISCORD
     discord = new VMManagerDiscord(this);
     discord->setModel(machines);

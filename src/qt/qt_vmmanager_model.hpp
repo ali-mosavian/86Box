@@ -52,7 +52,7 @@ public:
 
     [[nodiscard]] VMManagerSystem            *getConfigObjectForIndex(const QModelIndex &index) const;
     QModelIndex                               getIndexForConfigFile(const QFileInfo &config_file);
-    void                                      reload(QWidget *parent = nullptr);
+    void                                      reload();
     void                                      updateDisplayName(const QModelIndex &index, const QString &newDisplayName);
     QMap<VMManagerSystem::ProcessStatus, int> getProcessStats();
     int                                       getActiveMachineCount();
@@ -72,6 +72,8 @@ signals:
     void globalConfigurationChanged(VMManagerSystem *sender);
     // A running machine asks for the manager's window
     void managerRequested();
+    // A machine's process ended unexpectedly, in words for the user
+    void machineCrashed(const QString &message);
 
 private:
     QVector<VMManagerSystem *> machines;

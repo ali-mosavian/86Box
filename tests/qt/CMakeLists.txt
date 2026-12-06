@@ -140,7 +140,6 @@ target_link_libraries(downloader_tests PRIVATE Qt6::Core Qt6::Network GTest::gte
 add_test(NAME Downloader.Base COMMAND downloader_tests)
 
 # Getting the ROM set into the user's ROM folder, from files served from the disk
-find_package(Qt6 COMPONENTS Widgets REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(LIBARCHIVE REQUIRED IMPORTED_TARGET libarchive)
 add_executable(userromset_tests userromset_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_userromset.cpp
@@ -150,7 +149,7 @@ target_include_directories(userromset_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt $
     ${CMAKE_SOURCE_DIR}/src/include ${CMAKE_BINARY_DIR}/src/include ${CMAKE_SOURCE_DIR}/tests/utils)
 target_compile_definitions(userromset_tests PRIVATE $<$<PLATFORM_ID:Linux>:_LARGEFILE64_SOURCE>)
 set_target_properties(userromset_tests PROPERTIES AUTOMOC ON)
-target_link_libraries(userromset_tests PRIVATE Qt6::Qml Qt6::Network Qt6::Widgets PkgConfig::LIBARCHIVE GTest::gtest
+target_link_libraries(userromset_tests PRIVATE Qt6::Qml Qt6::Network PkgConfig::LIBARCHIVE GTest::gtest
     GTest::gtest_main)
 add_test(NAME UserRomSet.Base COMMAND userromset_tests)
 

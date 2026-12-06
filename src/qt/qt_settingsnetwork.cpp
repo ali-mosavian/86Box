@@ -396,7 +396,7 @@ SettingsNetwork::onCurrentMachineChanged(int machineId)
             for (uint8_t i = 0; i < NET_CARD_MAX; ++i) {
                 if ((c != 1) || (m_has_net & (1 << i))) {
                     if (i == 0 && c == 1 && m_has_net && machine_get_net_device(machineId)) {
-                        name += QString(" (%1)").arg(DeviceConfig::DeviceName(machine_get_net_device(machineId), machine_get_net_device(machineId)->internal_name, 0));
+                        name += QString(" (%1)").arg(Models::DeviceName(machine_get_net_device(machineId), machine_get_net_device(machineId)->internal_name, 0));
                     }
                     int row = rows[i].add(name, c);
                     sc[i]->addDevice(card.dev, name);

@@ -86,6 +86,7 @@ qt_add_qml_module(bbquick
         TopBar.qml
         FootBar.qml
         Dialog.qml
+        PathPickerLoader.qml
         Fold.qml
         RenameDialog.qml
         NewMachineDialog.qml

@@ -17,6 +17,7 @@
 #include "qt_vmmanager_folders.hpp"
 
 #include <QCoreApplication>
+#include <QDir>
 
 QString
 MachineFolders::notAllowed()
@@ -48,4 +49,10 @@ MachineFolders::freeName(const QString &wanted, const std::function<bool(const Q
     for (int number = 2; taken(name); number++)
         name = QStringLiteral("%1 %2").arg(base).arg(number);
     return name;
+}
+
+bool
+MachineFolders::wipeNvram(const QString &machineFolder)
+{
+    return QDir(QDir(machineFolder).filePath(QStringLiteral("nvr"))).removeRecursively();
 }

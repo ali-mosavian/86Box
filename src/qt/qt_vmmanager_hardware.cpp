@@ -76,7 +76,7 @@ namespace {
     {
         QStringList items;
         for (const Display from : sources)
-            items += source.display.value(from).split(QLatin1Char(';'), Qt::SkipEmptyParts);
+            items += source.display.value(from).split(VMManagerSystem::listSeparator, Qt::SkipEmptyParts);
         return MachineParts::tagged(name, items);
     }
 

@@ -76,6 +76,7 @@ extern "C" {
 #include "qt_newflashdialog.hpp"
 #include "qt_util.hpp"
 #include "qt_deviceconfig.hpp"
+#include "qt_models_common.hpp"
 #include "qt_mediahistorymanager.hpp"
 #include "qt_mediamenu.hpp"
 #include "qt_iconindicators.hpp"
@@ -2050,8 +2051,7 @@ MediaMenu::nicUpdateMenu(int i)
             break;
     }
 
-    QString devName = pccard ? QString::fromUtf8(pcmcia_card_get_name(pcmcia_card_type[socket])) :
-                               DeviceConfig::DeviceName(network_card_getdevice(net_cards_conf[i].device_num), network_card_get_internal_name(net_cards_conf[i].device_num), 1);
+    QString devName = pccard ? QString::fromUtf8(pcmcia_card_get_name(pcmcia_card_type[socket])) : Models::DeviceName(network_card_getdevice(net_cards_conf[i].device_num), network_card_get_internal_name(net_cards_conf[i].device_num), 1);
 
     auto *menu            = netMenus[i];
     auto  childs          = menu->children();
@@ -2091,7 +2091,7 @@ MediaMenu::usbUpdateMenu(int slot)
 
     /* The name the port titles use, so the hub is "USB Hub" everywhere. */
     const char   *own  = usb_slot_name(slot);
-    const QString name = (own != nullptr) ? QString::fromUtf8(own) : DeviceConfig::DeviceName(dev, dev->internal_name, 0);
+    const QString name = (own != nullptr) ? QString::fromUtf8(own) : Models::DeviceName(dev, dev->internal_name, 0);
     menu->setTitle(name);
     menu->setToolTip(name);
 }
@@ -2235,7 +2235,7 @@ MediaMenu::usbPortUpdateMenu(int port)
                     now = tr("now in port %1").arg(QString::fromUtf8(ports[k].label));
             }
             const char   *own  = usb_slot_name(slot);
-            const QString name = (own != nullptr) ? QString::fromUtf8(own) : DeviceConfig::DeviceName(dev, dev->internal_name, 0);
+            const QString name = (own != nullptr) ? QString::fromUtf8(own) : Models::DeviceName(dev, dev->internal_name, 0);
             menu->addAction(tr("Plug in %1 (%2)").arg(name, now), [slot, label] {
                 usb_slot_move(slot, label.toUtf8().constData());
                 config_save();

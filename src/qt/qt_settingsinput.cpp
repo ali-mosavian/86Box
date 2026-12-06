@@ -221,7 +221,7 @@ SettingsInput::onCurrentMachineChanged(int machineId)
         if (device_is_valid(dev, machineId) == 0)
             continue;
 
-        QString name = DeviceConfig::MouseName(i, machineId);
+        QString name = Models::MouseName(i, machineId);
         int     row  = mouseRows.add(name, i);
 
         scMouse->addDevice(nullptr, name);

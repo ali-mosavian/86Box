@@ -59,6 +59,13 @@ using AvailableFn = int (*)(int);
 const QVector<Device> &Devices(DeviceFn device, NameFn internalName, AvailableFn available, int bus);
 void                   ClearDevices();
 
+/* A device's name as the settings show it: with its bus in front for bus
+   1, and without the on-board note or its machine's name otherwise; None
+   and Internal for those entries, and nothing past the table's end */
+QString DeviceName(const _device_ *device, const char *internalName = nullptr, int bus = 0);
+/* A mouse's name, the PC-98 machines' own mouse by its name */
+QString MouseName(int mouseId, int machineId);
+
 /* Whether a comes before b in a sorted list: by name as people read it,
    ignoring case and taking runs of digits as numbers. */
 bool NameLess(const QString &a, const QString &b);

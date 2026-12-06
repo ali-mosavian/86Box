@@ -114,7 +114,7 @@ SettingsDisplay::SettingsDisplay(QWidget *parent)
     ui->comboBoxCaptureCard->addItem(tr("None"), CAPTURE_CARD_NONE);
     for (int card = CAPTURE_CARD_NONE + 1; card < CAPTURE_CARD_COUNT; ++card) {
         const device_t *device = capture_card_get_device(card);
-        ui->comboBoxCaptureCard->addItem(DeviceConfig::DeviceName(device, device->internal_name, 0), card);
+        ui->comboBoxCaptureCard->addItem(Models::DeviceName(device, device->internal_name, 0), card);
     }
     ui->comboBoxCaptureCard->setCurrentIndex(ui->comboBoxCaptureCard->findData(capture_card_type));
     connect(ui->comboBoxCaptureCard, QOverload<int>::of(&QComboBox::currentIndexChanged),
@@ -366,7 +366,7 @@ SettingsDisplay::onCurrentMachineChanged(int machineId)
         if (card.available && device_is_valid(card.dev, machineId)) {
             QString name = card.name;
             if (c == 1 && machine_get_vid_device(machineId) && device_available(machine_get_vid_device(machineId))) {
-                name += QString(" (%1)").arg(DeviceConfig::DeviceName(machine_get_vid_device(machineId), machine_get_vid_device(machineId)->internal_name, 0));
+                name += QString(" (%1)").arg(Models::DeviceName(machine_get_vid_device(machineId), machine_get_vid_device(machineId)->internal_name, 0));
             }
             int row = rows.add(name, c);
             sc->addDevice(card.dev, name);
@@ -661,7 +661,7 @@ SettingsDisplay::on_comboBoxVideo_currentIndexChanged(int index)
     if (ui->comboBoxVideo->currentText().contains(voodooRegex)) {
         // Get the name of the video card currently in use
         const device_t *video_dev        = video_card_getdevice(gfxcard[0]);
-        const QString   currentVideoName = DeviceConfig::DeviceName(video_dev, video_get_internal_name(gfxcard[0]), 1);
+        const QString   currentVideoName = Models::DeviceName(video_dev, video_get_internal_name(gfxcard[0]), 1);
         // Is it a voodoo?
         const bool currentCardIsVoodoo = currentVideoName.contains(voodooRegex);
         // Don't uncheck if

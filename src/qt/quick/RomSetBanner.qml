@@ -83,7 +83,16 @@ Rectangle {
         LinkButton {
             enabled: root.phase !== RomSet.Installing
             text: qsTr("Use a folder I already have…")
-            onClicked: root.romSet.useFolder()
+            onClicked: folderPicker.ask()
         }
+    }
+
+    // Where the user's own ROM set is
+    PathPickerLoader {
+        id: folderPicker
+
+        objectName: "romFolderPicker"
+        title: qsTr("Choose the folder with your ROM set")
+        onPicked: path => root.romSet.useFolder(path)
     }
 }
