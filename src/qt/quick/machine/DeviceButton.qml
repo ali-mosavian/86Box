@@ -102,9 +102,11 @@ T.AbstractButton {
         font: name.font
     }
 
-    TapHandler {
+    // Takes the right button from the button, which would click on it too
+    MouseArea {
+        anchors.fill: parent
         acceptedButtons: Qt.RightButton
-        onTapped: control.menuRequested()
+        onClicked: control.menuRequested()
     }
 
     contentItem: Item {

@@ -445,6 +445,18 @@ TEST_F(DeviceStrip, HardDiskClickInvokesItsFirstEntry)
     EXPECT_EQ(invoked.at(0).at(1).toString(), QStringLiteral("hardware"));
 }
 
+/* A Qt 6.4 button clicks on the right button too; a right-click on the
+   hard disks opened Hardware as well as the menu */
+TEST_F(DeviceStrip, RightClickOpensOnlyTheMenu)
+{
+    open();
+    QSignalSpy invoked(devices, &StaticDevices::invoked);
+    click(button(QStringLiteral("IDE")), Qt::RightButton);
+    EXPECT_EQ(invoked.count(), 0);
+    const QStringList shown = texts(overlay());
+    EXPECT_TRUE(shown.contains(QStringLiteral("Open Hardware at this disk"))) << qPrintable(shown.join(QStringLiteral(", ")));
+}
+
 TEST_F(DeviceStrip, DropReachesInsertOfADriveThatTakesIt)
 {
     open();
