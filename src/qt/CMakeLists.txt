@@ -308,6 +308,8 @@ add_library(ui STATIC
 
     qt_memoryviewer.hpp
     qt_memoryviewer.cpp
+    qt_tools_debugger.hpp
+    qt_tools_debugger.cpp
     qt_disasm.hpp
     qt_disasm.cpp
 
@@ -919,22 +921,19 @@ configure_file(qt_translations.qrc.in ${CMAKE_CURRENT_BINARY_DIR}/qt_translation
 target_sources(ui PRIVATE ${QM_FILES} ${CMAKE_CURRENT_BINARY_DIR}/qt_translations.qrc)
 
 if(BUILD_TESTING)
+    # The debugger's logic on a stand-in debugger core, without a window
     add_executable(debugger_commands_tests
         ../../tests/cpu/debugger_commands_test.cpp
-        qt_memoryviewer.cpp qt_memoryviewer.hpp
+        ../../tests/cpu/debugger_helpers_test.cpp
+        ../../tests/cpu/debugger_core_stubs.cpp ../../tests/cpu/debugger_core_stubs.hpp
+        qt_tools_debugger.cpp qt_tools_debugger.hpp
     )
     target_include_directories(debugger_commands_tests PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${PROJECT_SOURCE_DIR}/src/include
         ${PROJECT_BINARY_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/tests/cpu
     )
-    target_link_libraries(debugger_commands_tests PRIVATE Qt${QT_MAJOR}::Widgets GTest::gtest)
-    if(QT_STATIC)
-        if(USE_QT6)
-            qt_import_plugins(debugger_commands_tests INCLUDE Qt6::QOffscreenIntegrationPlugin)
-        else()
-            qt5_import_plugins(debugger_commands_tests INCLUDE Qt5::QOffscreenIntegrationPlugin)
-        endif()
-    endif()
+    target_link_libraries(debugger_commands_tests PRIVATE Qt${QT_MAJOR}::Core GTest::gtest)
     add_test(NAME DebuggerCommands COMMAND debugger_commands_tests)
 endif()
