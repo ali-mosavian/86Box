@@ -22,6 +22,7 @@ Item {
     required property bool editable
     required property string disabledNote
     required property var range
+    required property string placeholder
     required property var actions
     required property var status
 
@@ -170,7 +171,12 @@ Item {
 
             kind: modelData.kind || "default"
             text: modelData.text
-            onClicked: root.preferences.act(root.key, modelData.id)
+            onClicked: {
+                if (modelData.ask)
+                    question.ask(modelData)
+                else
+                    root.preferences.act(root.key, modelData.id)
+            }
         }
     }
 
@@ -272,7 +278,7 @@ Item {
                 text: String(root.value || "")
                 font.family: Theme.mono
                 font.pixelSize: Theme.smallSize
-                placeholderText: qsTr("Found by itself")
+                placeholderText: root.placeholder
                 Accessible.name: root.label
                 onEditingFinished: root.set(text)
             }
@@ -314,6 +320,37 @@ Item {
                 root.set(path)
             }
         }
+    }
+
+    // The question an action asks before it is done
+    Dialog {
+        id: question
+
+        property var action: ({})
+
+        function ask(action) {
+            question.action = action
+            question.open()
+        }
+
+        title: action.ask ? action.ask.title : ""
+        text: action.ask ? action.ask.text : ""
+        buttons: [
+            Button {
+                kind: "quiet"
+                text: qsTr("Cancel")
+                onClicked: question.close()
+            },
+            Button {
+                kind: "primary"
+                danger: true
+                text: question.action.ask ? question.action.ask.button : ""
+                onClicked: {
+                    question.close()
+                    root.preferences.act(root.key, question.action.id)
+                }
+            }
+        ]
     }
 
     Dialog {

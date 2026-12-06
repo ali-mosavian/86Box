@@ -45,7 +45,17 @@ struct Hooks {
     QString romFolder;
     /* The check for a newer version; no update row without it */
     QPointer<Updates> updates;
+    /* The MIDI out devices this build has, as choices of internal name and
+       name; Off is always there */
+    std::function<QVariantList()> midiDevices;
+    /* The names of this computer's GPUs Vulkan draws with, in Vulkan's
+       order; none leaves Vulkan out */
+    std::function<QStringList()> graphicsProcessors;
 };
+
+/* Forgets the images the drive menus of every machine under folder
+   remember, in each machine's configuration; how many it changed */
+int clearRecentImages(const QString &folder);
 
 /* The sections, in the order shown */
 QList<AppPreferences::Section> sections();

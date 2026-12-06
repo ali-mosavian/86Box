@@ -30,14 +30,25 @@ translated(const char *text)
     return (text && *text) ? QCoreApplication::translate("Preferences", text) : QString();
 }
 
-/* The actions with their texts translated */
+/* A map with the texts under keys translated */
+QVariantMap
+translatedTexts(QVariantMap map, const QStringList &keys)
+{
+    for (const QString &key : keys)
+        if (map.contains(key))
+            map.insert(key, translated(map.value(key).toString().toUtf8().constData()));
+    return map;
+}
+
+/* The actions with their texts translated, a question's too */
 QVariantList
 translatedActions(const QVariantList &actions)
 {
     QVariantList shown;
     for (const QVariant &action : actions) {
-        QVariantMap map = action.toMap();
-        map.insert(QStringLiteral("text"), translated(map.value(QStringLiteral("text")).toString().toUtf8().constData()));
+        QVariantMap map = translatedTexts(action.toMap(), { QStringLiteral("text") });
+        if (map.contains(QStringLiteral("ask")))
+            map.insert(QStringLiteral("ask"), translatedTexts(map.value(QStringLiteral("ask")).toMap(), { QStringLiteral("title"), QStringLiteral("text"), QStringLiteral("button") }));
         shown.append(map);
     }
     return shown;
@@ -101,6 +112,8 @@ PreferenceModel::data(const QModelIndex &index, int role) const
             return now.enabled ? QString() : translated(preference.disabledNote);
         case Range:
             return preference.range;
+        case Placeholder:
+            return translated(preference.placeholder);
         case Actions:
             return now.actions;
         case Status:
@@ -133,6 +146,7 @@ PreferenceModel::roleNames() const
         { Enabled,      "editable"     },
         { DisabledNote, "disabledNote" },
         { Range,        "range"        },
+        { Placeholder,  "placeholder"  },
         { Actions,      "actions"      },
         { Status,       "status"       },
         { Search,       "search"       },

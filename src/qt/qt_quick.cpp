@@ -20,6 +20,7 @@
 #include "qt_quick.hpp"
 
 #include "qt_about_updates.hpp"
+#include "qt_models_common.hpp"
 #include "qt_preferences.hpp"
 #include "qt_preferences_table.hpp"
 #include "qt_quick_colorscheme.hpp"
@@ -45,10 +46,18 @@
 #include <QSysInfo>
 #include <QUrl>
 #include <QtQml/QQmlExtensionPlugin>
+#if QT_CONFIG(vulkan)
+#    include <QVulkanFunctions>
+#    include <QVulkanInstance>
+#endif
+
+#include <vector>
 
 extern "C" {
 #include <86box/86box.h>
 #include <86box/config.h>
+#include <86box/device.h>
+#include <86box/midi.h>
 #include <86box/plat.h>
 #include <86box/version.h>
 }
@@ -168,13 +177,56 @@ namespace {
         });
     }
 
+    /* The MIDI out devices this build has, by internal name */
+    QVariantList
+    midiDevices()
+    {
+        QVariantList list;
+        for (const auto &midi : Models::Devices(midi_out_device_getdevice, midi_out_device_get_internal_name, midi_out_device_available, 0))
+            if (midi.available)
+                list.append(QVariantMap {
+                    { QStringLiteral("value"), QString::fromUtf8(midi_out_device_get_internal_name(midi.id)) },
+                    { QStringLiteral("text"),  midi.name                                                     },
+                });
+        return list;
+    }
+
+    /* The GPUs Vulkan draws with, asked once: Vulkan takes a while to ask */
+    QStringList
+    graphicsProcessors()
+    {
+        static const QStringList names = [] {
+            QStringList found;
+#if QT_CONFIG(vulkan)
+            QVulkanInstance instance;
+            instance.setApiVersion(QVersionNumber(1, 0));
+            if (instance.create()) {
+                QVulkanFunctions *vulkan = instance.functions();
+                uint32_t          count  = 0;
+                vulkan->vkEnumeratePhysicalDevices(instance.vkInstance(), &count, nullptr);
+                std::vector<VkPhysicalDevice> devices(count);
+                vulkan->vkEnumeratePhysicalDevices(instance.vkInstance(), &count, devices.data());
+                for (VkPhysicalDevice device : devices) {
+                    VkPhysicalDeviceProperties properties;
+                    vulkan->vkGetPhysicalDeviceProperties(device, &properties);
+                    found << QString::fromUtf8(properties.deviceName);
+                }
+            }
+#endif
+            return found;
+        }();
+        return names;
+    }
+
     /* Preferences over the global settings, each saved as it changes, with
        what the process gives in hooks */
     AppPreferences *
     makePreferences(PreferenceTable::Hooks hooks, QObject *parent)
     {
-        hooks.openFolder = [](const QString &folder) { QDesktopServices::openUrl(QUrl::fromLocalFile(folder)); };
-        hooks.romFolder  = UserRomSet::folder();
+        hooks.openFolder         = [](const QString &folder) { QDesktopServices::openUrl(QUrl::fromLocalFile(folder)); };
+        hooks.romFolder          = UserRomSet::folder();
+        hooks.midiDevices        = midiDevices;
+        hooks.graphicsProcessors = graphicsProcessors;
         return new AppPreferences(PreferenceTable::sections(), PreferenceTable::preferences(hooks),
                                   new Shortcuts(PreferenceTable::shortcutGroups(), PreferenceTable::keyBindings()),
                                   PreferenceTable::shortcutsSection(), parent);

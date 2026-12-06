@@ -266,6 +266,25 @@ extern int    vmm_update_check;             /* (G) check for updates when the ma
 extern int    vmm_regex_search;             /* (G) search the manager with regular expressions */
 extern int    vmm_window_remember;          /* (G) remember the manager's window size and position */
 extern int    vmm_delete_to_trash;          /* (G) delete machines to the trash */
+extern int    window_close_action;          /* (G) closing a running machine's window: ask, keep it running, pause it, turn it off */
+extern int    mouse_capture_mode;           /* (G) the mouse is captured: on a click, when the machine starts, never */
+extern int    system_keys;                  /* (G) keys such as Alt+Tab go to: the machine in full screen, the machine, this computer */
+extern int    sound_volume;                 /* (G) every machine's sound, in percent */
+extern int    show_usb_activity;            /* (G) the device strip shows USB activity */
+/* (G) What a machine without its own setting of the name uses */
+extern char   default_midi_out_device[64];
+extern int    default_scale;                /* -1 fits the window */
+extern int    default_video_filter_method;
+extern int    default_screen_shape;         /* 0 force_43, 1 force_device_aspect, 2 as drawn */
+extern int    default_video_fullscreen_scale;
+extern int    default_video_fullscreen_scale_maximized;
+extern int    default_dpi_scale;
+extern int    default_update_icons;
+extern char   default_shader_preset[1024];  /* empty for none */
+extern char   default_vid_renderer[32];     /* empty for automatic */
+extern int    default_video_vk_device;      /* -1 for automatic */
+extern int    default_video_framerate;
+extern int    default_video_vsync;
 extern int    gdbstub_port;                 /* (C) The GDB stub port. */
 
 extern char exe_path[2048];        /* path (dir) of executable */
@@ -374,7 +393,7 @@ struct accelKey {
 	char desc[64];
 	char seq[64];
 };
-#define NUM_ACCELS 17
+#define NUM_ACCELS 21
 extern struct accelKey acc_keys[NUM_ACCELS];
 extern struct accelKey def_acc_keys[NUM_ACCELS];
 extern int FindAccelerator(const char *name);

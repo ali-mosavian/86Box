@@ -64,8 +64,12 @@ struct Preference {
     /* For a Slider: from, to and step, percent to show values as percent of
        1, and reset to give it a button back to its default value */
     QVariantMap range;
-    /* Buttons after the control, as maps of id, text (untranslated) and
-       optionally kind ("quiet"); act runs one */
+    /* For a File: what an empty path shows */
+    const char *placeholder = nullptr;
+    /* Buttons after the control, as maps of id, text (untranslated),
+       optionally kind ("quiet"), and optionally ask, a question the user
+       answers first, as a map of title, text and button (untranslated); act
+       runs one */
     std::function<QVariantList()>        actions;
     std::function<void(const QString &)> act;
     /* A state shown before the buttons, as a map of text (translated) and
@@ -75,8 +79,8 @@ struct Preference {
 
 /* The preferences as rows, one per descriptor, in the table's order. Roles:
    key, section, label, detail, kind, choices, value, defaultValue, editable
-   (whether it can be changed now), disabledNote, range, actions, status, and
-   search, every text of the row in one, for finding it. */
+   (whether it can be changed now), disabledNote, range, placeholder, actions,
+   status, and search, every text of the row in one, for finding it. */
 class PreferenceModel final : public QAbstractListModel {
     Q_OBJECT
 
@@ -93,6 +97,7 @@ public:
         Enabled,
         DisabledNote,
         Range,
+        Placeholder,
         Actions,
         Status,
         Search,

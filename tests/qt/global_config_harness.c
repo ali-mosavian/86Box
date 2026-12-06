@@ -47,6 +47,24 @@ double mouse_sensitivity = 1.0;
 char   video_input_ffmpeg[1024];
 char   sound_output_device[512];
 int    sound_backend_current;
+int    window_close_action;
+int    mouse_capture_mode;
+int    system_keys;
+int    sound_volume = 100;
+int    show_usb_activity;
+char   default_midi_out_device[64]    = "none";
+int    default_scale                  = 1;
+int    default_video_filter_method    = 1;
+int    default_screen_shape           = 2;
+int    default_video_fullscreen_scale = 1;
+int    default_video_fullscreen_scale_maximized;
+int    default_dpi_scale    = 1;
+int    default_update_icons = 1;
+char   default_shader_preset[1024];
+char   default_vid_renderer[32];
+int    default_video_vk_device = -1;
+int    default_video_framerate = -1;
+int    default_video_vsync;
 
 struct accelKey acc_keys[NUM_ACCELS];
 /* The emulator's bindings, but for the last: one the table names nowhere */
@@ -67,6 +85,10 @@ struct accelKey def_acc_keys[NUM_ACCELS] = {
     { .name = "force_interpretation", .desc = "Force interpretation",     .seq = "Ctrl+Shift+I"    },
     { .name = "nmi",                  .desc = "Non-maskable interrupt",   .seq = ""                },
     { .name = "toggle_osd",           .desc = "Toggle on-screen display", .seq = "Ctrl+Shift+O"    },
+    { .name = "next_disk",            .desc = "Next disk",                .seq = "Ctrl+PgDown"     },
+    { .name = "paste_as_typing",      .desc = "Paste as typing",          .seq = "Ctrl+Shift+V"    },
+    { .name = "command_palette",      .desc = "Command palette",          .seq = "Ctrl+K"          },
+    { .name = "change_hardware",      .desc = "Change hardware",          .seq = "Ctrl+E"          },
     { .name = "new_binding",          .desc = "A new binding",            .seq = "Ctrl+Shift+N"    },
 };
 

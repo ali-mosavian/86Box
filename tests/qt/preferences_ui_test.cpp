@@ -126,7 +126,20 @@ protected:
                                    { "kind", "ok"       }
  }; };
 
-        Preference ffmpeg = row("ffmpeg", "advanced", Preference::File, "FFmpeg program");
+        Preference recent = row("recent", "folders", Preference::None, "Used-lately lists");
+        recent.read       = nullptr;
+        recent.write      = nullptr;
+        recent.actions    = [] {
+            return QVariantList {
+                QVariantMap { { "id", "clear" },
+                             { "text", "Clear…" },
+                             { "ask", QVariantMap { { "title", "Clear the used-lately lists?" }, { "text", "They forget." }, { "button", "Clear" } } } }
+            };
+        };
+        recent.act = [this](const QString &action) { acted << "recent " + action; };
+
+        Preference ffmpeg  = row("ffmpeg", "advanced", Preference::File, "FFmpeg program");
+        ffmpeg.placeholder = "Found by itself";
 
         preferences = std::make_unique<AppPreferences>(
             QList<AppPreferences::Section> {
@@ -136,7 +149,7 @@ protected:
                 { QStringLiteral("folders"),  "Folders"              },
                 { QStringLiteral("advanced"), "Advanced"             },
         },
-            QList<Preference> { theme, language, pause, speed, machines, roms, ffmpeg },
+            QList<Preference> { theme, language, pause, speed, machines, roms, recent, ffmpeg },
             new Shortcuts(QList<Shortcuts::GroupTitle> { { QStringLiteral("machine"), "In a machine's window" } },
                           QList<KeyBinding> {
                               binding("release_mouse", "Free the mouse", "Ctrl+End", true),
@@ -414,6 +427,28 @@ TEST_F(PreferencesUi, ResetAllAsksFirst)
     EXPECT_EQ(values.value("theme"), 0);
     EXPECT_EQ(keys.value("mute"), QString());
     EXPECT_EQ(values.value("machines"), QStringLiteral("/home/me/Machines"));
+}
+
+/* A button with a question asks it first and does nothing on Cancel; an
+   empty path shows what the row puts there */
+TEST_F(PreferencesUi, AButtonWithAQuestionAsksFirst)
+{
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("Found by itself")));
+
+    ASSERT_TRUE(clickText(window, QStringLiteral("Clear…")));
+    settle(window);
+    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("Clear the used-lately lists?")));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Cancel")));
+    settle(window);
+    EXPECT_TRUE(acted.isEmpty());
+
+    ASSERT_TRUE(clickText(window, QStringLiteral("Clear…")));
+    settle(window);
+    ASSERT_TRUE(clickText(window, QStringLiteral("Clear")));
+    EXPECT_EQ(acted, QStringList { "recent clear" });
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
 int

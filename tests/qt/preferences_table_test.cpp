@@ -22,6 +22,7 @@
 #include "qt_quick_romset.hpp"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QFile>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -90,6 +91,13 @@ protected:
         hooks.openFolder           = [this](const QString &path) { opened << path; };
         hooks.romSet               = &roms;
         hooks.romFolder            = QStringLiteral("/roms");
+        hooks.midiDevices          = [] {
+            return QVariantList {
+                QVariantMap { { "value", "none" },       { "text", "None" }       },
+                QVariantMap { { "value", "fluidsynth" }, { "text", "FluidSynth" } },
+            };
+        };
+        hooks.graphicsProcessors   = [] { return QStringList { "Built-in graphics", "Card" }; };
         auto preferences           = std::make_unique<AppPreferences>(PreferenceTable::sections(), PreferenceTable::preferences(hooks),
                                                                       new Shortcuts(PreferenceTable::shortcutGroups(), PreferenceTable::keyBindings()),
                                                                       PreferenceTable::shortcutsSection());
@@ -156,6 +164,92 @@ TEST_F(PreferenceTableTest, RowsShowTheSavedSettings)
     EXPECT_EQ(value(*preferences, "sound_output_device"), QStringLiteral("HDMI"));
 }
 
+/* The settings every machine starts from keep their own names, in the
+   sections of their kind */
+TEST_F(PreferenceTableTest, MachineDefaultsKeepTheirNames)
+{
+    start("[Emulator]\nwindow_close = 2\n\n[Screen]\nscale = -1\nshape = 0\nvid_renderer = qt_vulkan\n\n"
+          "[Input]\nmouse_capture = 1\n\n[Sound]\nvolume = 50\nmidi_device = fluidsynth\n");
+    auto preferences = open();
+
+    EXPECT_EQ(value(*preferences, "window_close"), 2);
+    EXPECT_EQ(value(*preferences, "scale"), -1);
+    EXPECT_EQ(value(*preferences, "shape"), 0);
+    EXPECT_EQ(value(*preferences, "vid_renderer"), QStringLiteral("qt_vulkan"));
+    EXPECT_EQ(value(*preferences, "mouse_capture"), 1);
+    EXPECT_DOUBLE_EQ(value(*preferences, "volume").toDouble(), 0.5);
+    EXPECT_EQ(value(*preferences, "midi_device"), QStringLiteral("fluidsynth"));
+
+    EXPECT_TRUE(preferences->set(QStringLiteral("video_framerate"), 60));
+    EXPECT_TRUE(preferences->set(QStringLiteral("system_keys"), 2));
+    EXPECT_TRUE(preferences->set(QStringLiteral("volume"), 0.8));
+    EXPECT_EQ(saved(QStringLiteral("Screen/video_framerate")), QStringLiteral("60"));
+    EXPECT_EQ(saved(QStringLiteral("Input/system_keys")), QStringLiteral("2"));
+    EXPECT_EQ(saved(QStringLiteral("Sound/volume")), QStringLiteral("80"));
+
+    /* Back to how a machine is without one, nothing is kept */
+    EXPECT_TRUE(preferences->set(QStringLiteral("scale"), 1));
+    EXPECT_FALSE(saved(QStringLiteral("Screen/scale")).isValid());
+}
+
+/* MIDI starts with Off; Vulkan and its GPUs show only where a GPU has it */
+TEST_F(PreferenceTableTest, ChoicesComeFromThisComputer)
+{
+    start("");
+    auto preferences = open();
+
+    const auto texts = [](AppPreferences &shown, const char *key) {
+        QStringList found;
+        for (const QVariant &choice : data(shown, key, PreferenceModel::Choices).toList())
+            found << choice.toMap().value(QStringLiteral("text")).toString();
+        return found;
+    };
+    EXPECT_EQ(texts(*preferences, "midi_device"), (QStringList { "Off", "FluidSynth" }));
+    EXPECT_EQ(texts(*preferences, "video_vk_device"), (QStringList { "Automatic", "Built-in graphics", "Card" }));
+    EXPECT_TRUE(texts(*preferences, "vid_renderer").contains(QStringLiteral("Vulkan")));
+
+    AppPreferences without(PreferenceTable::sections(), PreferenceTable::preferences({}), nullptr, QString());
+    EXPECT_FALSE(texts(without, "vid_renderer").contains(QStringLiteral("Vulkan")));
+    EXPECT_EQ(texts(without, "video_vk_device"), QStringList { "Automatic" });
+}
+
+/* Clearing the used-lately lists asks first, waits until no machine runs,
+   and takes only the lists out of each machine's configuration */
+TEST_F(PreferenceTableTest, ClearsTheUsedLatelyLists)
+{
+    QDir(folder.path()).mkpath(QStringLiteral("machines/dos/sub"));
+    const QString dos  = folder.filePath(QStringLiteral("machines/dos/86box.cfg"));
+    const QString deep = folder.filePath(QStringLiteral("machines/dos/sub/86box.cfg"));
+    for (const QString &path : { dos, deep }) {
+        QFile out(path);
+        ASSERT_TRUE(out.open(QIODevice::WriteOnly));
+        out.write("[Floppy and CD-ROM drives]\nfdd_01_type = 35_2hd\nfdd_01_image_history_01 = /disks/a.img\n"
+                  "cdrom_01_image_history_02 = /discs/b.iso\n\n[Other removable devices]\nzip_01_image_history_01 = /zip.zip\n");
+    }
+    start(QStringLiteral("[Emulator]\nvmm_path = %1\n").arg(folder.filePath(QStringLiteral("machines"))).toUtf8());
+    vmm_path[0]      = '\0';
+    auto preferences = open();
+
+    const QVariantMap clear = data(*preferences, "recent_images", PreferenceModel::Actions).toList().value(0).toMap();
+    EXPECT_EQ(clear.value("text"), QStringLiteral("Clear…"));
+    EXPECT_EQ(clear.value("ask").toMap().value("button"), QStringLiteral("Clear"));
+
+    running = true;
+    preferences->reload();
+    EXPECT_FALSE(data(*preferences, "recent_images", PreferenceModel::Enabled).toBool());
+    running = false;
+    preferences->reload();
+    EXPECT_TRUE(data(*preferences, "recent_images", PreferenceModel::Enabled).toBool());
+
+    preferences->act(QStringLiteral("recent_images"), QStringLiteral("clear"));
+    for (const QString &path : { dos, deep }) {
+        QFile in(path);
+        ASSERT_TRUE(in.open(QIODevice::ReadOnly));
+        EXPECT_EQ(in.readAll(), QByteArray("[Floppy and CD-ROM drives]\nfdd_01_type = 35_2hd\n\n[Other removable devices]\n"));
+    }
+    EXPECT_EQ(data(*preferences, "recent_images", PreferenceModel::Status).toMap().value("text"), QStringLiteral("Cleared"));
+}
+
 /* A change is saved at once, as that one setting: the rest of the file stays
    as another process may have left it */
 TEST_F(PreferenceTableTest, AChangeSavesOnlyItsSetting)
@@ -209,7 +303,7 @@ TEST_F(PreferenceTableTest, EveryRowSavesWhatItReads)
                         next = choice.toMap().value(QStringLiteral("value"));
                 break;
             case Preference::Slider:
-                next = index.data(PreferenceModel::Range).toMap().value(QStringLiteral("to"));
+                next = index.data(PreferenceModel::Range).toMap().value((now == index.data(PreferenceModel::Range).toMap().value("to")) ? "from" : "to");
                 break;
             case Preference::Folder:
             case Preference::File:
@@ -349,6 +443,20 @@ TEST_F(PreferenceTableTest, ShortcutsAreTheEmulatorsBindings)
     EXPECT_EQ(names.last(), QStringLiteral("new_binding"));
     EXPECT_EQ(shortcuts->index(int(names.indexOf(QStringLiteral("new_binding")))).data(Shortcuts::Label), QStringLiteral("A new binding"));
     EXPECT_EQ(shortcuts->index(int(names.indexOf(QStringLiteral("mute")))).data(Shortcuts::Sequence), QString());
+
+    /* The board's shortcuts, where they work, the three it shows first */
+    QStringList everywhere;
+    QStringList featured;
+    for (int row = 0; row < shortcuts->rowCount(); row++) {
+        const QModelIndex index = shortcuts->index(row);
+        if (index.data(Shortcuts::Group).toString() == QLatin1String("everywhere"))
+            everywhere << index.data(Shortcuts::Name).toString();
+        if (index.data(Shortcuts::Featured).toBool())
+            featured << index.data(Shortcuts::Name).toString();
+    }
+    EXPECT_EQ(everywhere, (QStringList { "command_palette", "change_hardware" }));
+    EXPECT_EQ(featured, (QStringList { "release_mouse", "fullscreen", "next_disk" }));
+    EXPECT_TRUE(names.contains(QStringLiteral("paste_as_typing")));
 
     /* Taking the keys of another command saves both */
     EXPECT_TRUE(shortcuts->set(QStringLiteral("mute"), QStringLiteral("Ctrl+Shift+P")));

@@ -21,7 +21,10 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QDirIterator>
 #include <QFileInfo>
+#include <QRegularExpression>
+#include <QSaveFile>
 
 #include <algorithm>
 #include <cstdio>
@@ -31,6 +34,7 @@ extern "C" {
 #include <86box/86box.h>
 #include <86box/config.h>
 #include <86box/plat.h>
+#include <86box/renderdefs.h>
 #include <86box/sound.h>
 #include <86box/vid_video_input.h>
 }
@@ -100,6 +104,20 @@ namespace {
         };
     }
 
+    /* An action the user confirms first: the question's title and line, and
+       the button that does it */
+    QVariantMap
+    askedAction(const char *id, const char *text, const char *title, const char *line, const char *button)
+    {
+        QVariantMap asked = action(id, text);
+        asked.insert(QStringLiteral("ask"), QVariantMap {
+                                                { QStringLiteral("title"),  QString::fromUtf8(title)  },
+                                                { QStringLiteral("text"),   QString::fromUtf8(line)   },
+                                                { QStringLiteral("button"), QString::fromUtf8(button) },
+        });
+        return asked;
+    }
+
     /* Saves one setting of the global configuration, keeping the rest of
        the file as it is: another process may have changed it */
     void
@@ -139,6 +157,26 @@ namespace {
         preference.read         = [variable] { return *variable != 0; };
         preference.write        = [variable, head, key = preference.key](const QVariant &value) {
             *variable = value.toBool() ? 1 : 0;
+            save(head, key);
+        };
+        return preference;
+    }
+
+    /* A setting kept in a string of the emulator's */
+    Preference
+    text(const char *name, const char *section, Preference::Kind kind, const char *label, const char *detail, char *variable,
+         size_t size, const char *head, const char *defaultValue)
+    {
+        Preference preference;
+        preference.key          = QLatin1String(name);
+        preference.section      = QLatin1String(section);
+        preference.kind         = kind;
+        preference.label        = label;
+        preference.detail       = detail;
+        preference.defaultValue = QString::fromUtf8(defaultValue);
+        preference.read         = [variable] { return QString::fromUtf8(variable); };
+        preference.write        = [variable, size, head, key = preference.key](const QVariant &value) {
+            std::snprintf(variable, size, "%s", value.toString().toUtf8().constData());
             save(head, key);
         };
         return preference;
@@ -210,6 +248,146 @@ namespace {
         preference.write = [](const QVariant &value) {
             mouse_sensitivity = std::clamp(value.toDouble(), 0.1, 2.0);
             save("Input", QStringLiteral("mouse_sensitivity"));
+        };
+        return preference;
+    }
+
+    /* Every machine's sound, in percent, on a slider of fractions */
+    Preference
+    volume()
+    {
+        Preference preference;
+        preference.key          = QStringLiteral("volume");
+        preference.section      = QStringLiteral("sound");
+        preference.kind         = Preference::Slider;
+        preference.label        = QT_TRANSLATE_NOOP("Preferences", "Volume");
+        preference.defaultValue = 1.0;
+        preference.range        = {
+            { QStringLiteral("from"),    0.0  },
+            { QStringLiteral("to"),      1.0  },
+            { QStringLiteral("step"),    0.05 },
+            { QStringLiteral("percent"), true },
+        };
+        preference.read  = [] { return sound_volume / 100.0; };
+        preference.write = [](const QVariant &value) {
+            sound_volume = qRound(std::clamp(value.toDouble(), 0.0, 1.0) * 100.0);
+            save("Sound", QStringLiteral("volume"));
+        };
+        return preference;
+    }
+
+    Preference
+    midiMusic(const Hooks &hooks)
+    {
+        Preference preference = text("midi_device", "sound", Preference::Choice, QT_TRANSLATE_NOOP("Preferences", "MIDI music"),
+                                     QT_TRANSLATE_NOOP("Preferences", "For games with General MIDI or MT-32 music. A machine can choose its own in Hardware."),
+                                     default_midi_out_device, sizeof(default_midi_out_device), "Sound", "none");
+        preference.choices    = [devices = hooks.midiDevices] {
+            QVariantList list { choice(QStringLiteral("none"), tr("Off")) };
+            if (devices)
+                for (const QVariant &device : devices())
+                    if (device.toMap().value(QStringLiteral("value")) != QLatin1String("none"))
+                        list.append(device);
+            return list;
+        };
+        return preference;
+    }
+
+    /* How the picture reaches the screen; Vulkan only where a GPU has it */
+    Preference
+    drawingMethod(const Hooks &hooks)
+    {
+        Preference preference = text("vid_renderer", "advanced", Preference::Choice, QT_TRANSLATE_NOOP("Preferences", "Drawing method"),
+                                     QT_TRANSLATE_NOOP("Preferences", "How the picture reaches this computer's screen. Automatic picks the fastest that works."),
+                                     default_vid_renderer, sizeof(default_vid_renderer), "Screen", "");
+        preference.choices    = [gpus = hooks.graphicsProcessors] {
+            QVariantList list {
+                choice(QString(), tr("Automatic")),
+                choice(QStringLiteral(RENDERER_NAME_QT_SOFTWARE), tr("Software")),
+                choice(QStringLiteral(RENDERER_NAME_QT_OPENGL3), tr("OpenGL")),
+            };
+            if (gpus && !gpus().isEmpty())
+                list.append(choice(QStringLiteral(RENDERER_NAME_QT_VULKAN), tr("Vulkan")));
+#ifdef USE_VNC
+            list.append(choice(QStringLiteral(RENDERER_NAME_VNC), tr("Remote, to a VNC viewer")));
+#endif
+            return list;
+        };
+        return preference;
+    }
+
+    Preference
+    graphicsProcessor(const Hooks &hooks)
+    {
+        Preference preference = stored("video_vk_device", "advanced", Preference::Choice, QT_TRANSLATE_NOOP("Preferences", "Graphics processor"),
+                                       QT_TRANSLATE_NOOP("Preferences", "Which of this computer's GPUs draws, with Vulkan."),
+                                       &default_video_vk_device, "Screen", -1);
+        preference.choices    = [gpus = hooks.graphicsProcessors] {
+            QVariantList      list { choice(-1, tr("Automatic")) };
+            const QStringList names = gpus ? gpus() : QStringList();
+            for (int i = 0; i < names.size(); i++)
+                list.append(choice(i, names.at(i)));
+            return list;
+        };
+        return preference;
+    }
+
+    Preference
+    shaderPreset()
+    {
+        Preference preference  = text("shader_preset", "screen", Preference::File, QT_TRANSLATE_NOOP("Preferences", "Screen effects"),
+                                      QT_TRANSLATE_NOOP("Preferences", "A shader preset for every machine that has none of its own."),
+                                      default_shader_preset, sizeof(default_shader_preset), "Screen", "");
+        preference.placeholder = QT_TRANSLATE_NOOP("Preferences", "None");
+        return preference;
+    }
+
+    /* The machine's own refresh, or a steady rate */
+    Preference
+    frameTiming()
+    {
+        Preference preference = stored("video_framerate", "advanced", Preference::Choice, QT_TRANSLATE_NOOP("Preferences", "Frame timing"),
+                                       QT_TRANSLATE_NOOP("Preferences", "Or a steady rate."), &default_video_framerate, "Screen", -1);
+        preference.choices    = [] {
+            QVariantList list { choice(-1, tr("Follow the machine's refresh")) };
+            for (const int rate : { 30, 50, 60, 70, 75, 100, 120, 144 })
+                list.append(choice(rate, tr("%1 fps").arg(rate)));
+            return list;
+        };
+        return preference;
+    }
+
+    /* The image lists of each drive's menu, cleared for every machine while
+       none runs */
+    Preference
+    recentImages(const Hooks &hooks)
+    {
+        Preference preference;
+        preference.key          = QStringLiteral("recent_images");
+        preference.section      = QStringLiteral("folders");
+        preference.kind         = Preference::None;
+        preference.label        = QT_TRANSLATE_NOOP("Preferences", "Used-lately lists");
+        preference.detail       = QT_TRANSLATE_NOOP("Preferences", "The images each drive's menu remembers, for every machine.");
+        preference.disabledNote = QT_TRANSLATE_NOOP("Preferences", "Turn off every machine to clear them.");
+        preference.enabled      = [running = hooks.machinesRunning] { return !running || !running(); };
+        preference.actions      = [] {
+            return QVariantList { askedAction("clear", QT_TRANSLATE_NOOP("Preferences", "Clear…"),
+                                                   QT_TRANSLATE_NOOP("Preferences", "Clear the used-lately lists?"),
+                                                   QT_TRANSLATE_NOOP("Preferences", "Every machine's drive menus forget the images they remember. The images stay where they are."),
+                                                   QT_TRANSLATE_NOOP("Preferences", "Clear")) };
+        };
+        auto cleared      = std::make_shared<bool>(false);
+        preference.status = [cleared]() -> QVariantMap {
+            if (!*cleared)
+                return {};
+            return {
+                { QStringLiteral("text"), tr("Cleared")        },
+                { QStringLiteral("kind"), QStringLiteral("ok") }
+            };
+        };
+        preference.act = [cleared](const QString &) {
+            clearRecentImages(QString::fromUtf8(vmm_path[0] ? vmm_path : vmm_path_cfg));
+            *cleared = true;
         };
         return preference;
     }
@@ -385,6 +563,7 @@ namespace {
         preference.label        = QT_TRANSLATE_NOOP("Preferences", "FFmpeg program");
         preference.detail       = QT_TRANSLATE_NOOP("Preferences", "Plays video files and streams into a capture card. Leave empty to use the one this computer finds by itself.");
         preference.defaultValue = QString();
+        preference.placeholder  = QT_TRANSLATE_NOOP("Preferences", "Found by itself");
         preference.read         = [] { return QDir::toNativeSeparators(QString::fromUtf8(video_input_ffmpeg)); };
         preference.write        = [](const QVariant &value) {
             const QString    path   = QDir::fromNativeSeparators(value.toString().trimmed());
@@ -537,6 +716,15 @@ preferences(const Hooks &hooks)
                   { 1, QT_TRANSLATE_NOOP("Preferences", "Start the machine in the folder it starts in") },
                   }
               ),
+        pick("window_close", "start", Preference::Choice, QT_TRANSLATE_NOOP("Preferences", "When a running machine's window closes"),
+             QT_TRANSLATE_NOOP("Preferences", "A machine can also keep its own answer."), &window_close_action, "Emulator", 0,
+             {
+                  { 0, QT_TRANSLATE_NOOP("Preferences", "Ask each time") },
+                  { 1, QT_TRANSLATE_NOOP("Preferences", "Keep it running") },
+                  { 2, QT_TRANSLATE_NOOP("Preferences", "Pause it") },
+                  { 3, QT_TRANSLATE_NOOP("Preferences", "Turn it off") },
+                  }
+              ),
         toggle("confirm_reset", "start", QT_TRANSLATE_NOOP("Preferences", "Ask before Restart and Turn off now"),
                QT_TRANSLATE_NOOP("Preferences", "Both lose work that isn't saved inside the machine."), &confirm_reset, "Emulator", true),
         toggle("confirm_exit", "start", QT_TRANSLATE_NOOP("Preferences", "Ask before quitting while machines run"), nullptr,
@@ -553,9 +741,80 @@ preferences(const Hooks &hooks)
                   }
               ),
 
+        pick("scale", "screen", Preference::Choice, QT_TRANSLATE_NOOP("Preferences", "Size in a window"),
+             QT_TRANSLATE_NOOP("Preferences", "Fit follows the window. Whole steps keep every pixel the same size."), &default_scale,
+             "Screen", 1,
+             {
+                  { -1, QT_TRANSLATE_NOOP("Preferences", "Fit the window") },
+                  { 0, QT_TRANSLATE_NOOP("Preferences", "0.5×") },
+                  { 1, QT_TRANSLATE_NOOP("Preferences", "1×") },
+                  { 2, QT_TRANSLATE_NOOP("Preferences", "1.5×") },
+                  { 3, QT_TRANSLATE_NOOP("Preferences", "2×") },
+                  { 4, QT_TRANSLATE_NOOP("Preferences", "3×") },
+                  { 5, QT_TRANSLATE_NOOP("Preferences", "4×") },
+                  { 6, QT_TRANSLATE_NOOP("Preferences", "5×") },
+                  { 7, QT_TRANSLATE_NOOP("Preferences", "6×") },
+                  { 8, QT_TRANSLATE_NOOP("Preferences", "7×") },
+                  { 9, QT_TRANSLATE_NOOP("Preferences", "8×") },
+                  }
+              ),
+        pick("video_filter_method", "screen", Preference::Segments, QT_TRANSLATE_NOOP("Preferences", "Pixels"), nullptr,
+             &default_video_filter_method, "Screen", 1,
+             {
+                  { 0, QT_TRANSLATE_NOOP("Preferences", "Sharp") },
+                  { 1, QT_TRANSLATE_NOOP("Preferences", "Smooth") },
+                  }
+              ),
+        pick("shape", "screen", Preference::Choice, QT_TRANSLATE_NOOP("Preferences", "Shape"), nullptr, &default_screen_shape, "Screen", 2,
+             {
+                  { 0, QT_TRANSLATE_NOOP("Preferences", "4:3, like a tube monitor") },
+                  { 1, QT_TRANSLATE_NOOP("Preferences", "The machine's own monitor shape") },
+                  { 2, QT_TRANSLATE_NOOP("Preferences", "Exactly as the machine draws it") },
+                  }
+              ),
+        pick("video_fullscreen_scale", "screen", Preference::Choice, QT_TRANSLATE_NOOP("Preferences", "In full screen"), nullptr,
+             &default_video_fullscreen_scale, "Screen", 1,
+             {
+                  { 0, QT_TRANSLATE_NOOP("Preferences", "Stretch to fill") },
+                  { 1, QT_TRANSLATE_NOOP("Preferences", "4:3") },
+                  { 2, QT_TRANSLATE_NOOP("Preferences", "Fill the height, keep the shape") },
+                  { 3, QT_TRANSLATE_NOOP("Preferences", "Whole steps only") },
+                  { 4, QT_TRANSLATE_NOOP("Preferences", "4:3 in whole steps") },
+                  { 7, QT_TRANSLATE_NOOP("Preferences", "4:3 in whole steps, counting height only") },
+                  { 5, QT_TRANSLATE_NOOP("Preferences", "Actual size, centred") },
+                  { 6, QT_TRANSLATE_NOOP("Preferences", "4:3, centred") },
+                  }
+              ),
+        toggle("video_fullscreen_scale_maximized", "screen",
+               QT_TRANSLATE_NOOP("Preferences", "Use the full-screen choice in a maximised window"), nullptr,
+               &default_video_fullscreen_scale_maximized, "Screen", false),
+        toggle("dpi_scale", "screen", QT_TRANSLATE_NOOP("Preferences", "Scale for sharp displays"),
+               QT_TRANSLATE_NOOP("Preferences", "Keeps the picture the same real size on high-density (HiDPI) displays."), &default_dpi_scale,
+               "Screen", true),
         toggle("window_remember", "screen", QT_TRANSLATE_NOOP("Preferences", "Remember each window's size and place"), nullptr,
                &vmm_window_remember, "Manager", false),
+        shaderPreset(),
+        toggle("update_icons", "screen", QT_TRANSLATE_NOOP("Preferences", "Drive lights follow activity"),
+               QT_TRANSLATE_NOOP("Preferences", "Off keeps the device strip still."), &default_update_icons, "Screen", true),
+        toggle("usb_activity", "screen", QT_TRANSLATE_NOOP("Preferences", "Show USB activity"), nullptr, &show_usb_activity, "Screen",
+               false),
 
+        pick("mouse_capture", "keys", Preference::Choice, QT_TRANSLATE_NOOP("Preferences", "Capture the mouse"), nullptr, &mouse_capture_mode,
+             "Input", 0,
+             {
+                  { 0, QT_TRANSLATE_NOOP("Preferences", "When I click the screen") },
+                  { 1, QT_TRANSLATE_NOOP("Preferences", "When the machine starts") },
+                  { 2, QT_TRANSLATE_NOOP("Preferences", "Never") },
+                  }
+              ),
+        pick("system_keys", "keys", Preference::Choice, QT_TRANSLATE_NOOP("Preferences", "System keys such as Alt+Tab"),
+             QT_TRANSLATE_NOOP("Preferences", "Who gets them while a machine has the keyboard."), &system_keys, "Input", 0,
+             {
+                  { 0, QT_TRANSLATE_NOOP("Preferences", "The machine, in full screen only") },
+                  { 1, QT_TRANSLATE_NOOP("Preferences", "The machine, always") },
+                  { 2, QT_TRANSLATE_NOOP("Preferences", "This computer") },
+                  }
+              ),
         mouseSpeed(),
 #ifdef Q_OS_WINDOWS
         toggle("inhibit_multimedia_keys", "keys", QT_TRANSLATE_NOOP("Preferences", "Keep media keys for this computer"),
@@ -565,6 +824,8 @@ preferences(const Hooks &hooks)
 
         soundOutput(),
         soundSystem(),
+        volume(),
+        midiMusic(hooks),
 
         machineFolder(hooks),
     };
@@ -574,14 +835,22 @@ preferences(const Hooks &hooks)
     table.append(pick("open_dir_usr_path", "folders", Preference::Choice, QT_TRANSLATE_NOOP("Preferences", "Look for disk images in"),
                       QT_TRANSLATE_NOOP("Preferences", "Where \"Insert an image…\" opens."), &open_dir_usr_path, "Emulator", 0,
                       {
-                          { 0, QT_TRANSLATE_NOOP("Preferences", "The folder used last") },
-                          { 1, QT_TRANSLATE_NOOP("Preferences", "The machine's folder") },
+                          { 0, QT_TRANSLATE_NOOP("Preferences", "The folder used last")                 },
+                          { 1, QT_TRANSLATE_NOOP("Preferences", "The machine's folder")                 },
+                          { 2, QT_TRANSLATE_NOOP("Preferences", "The folder Beigebox was started from") },
     }));
+    table.append(recentImages(hooks));
 
 #ifdef DISCORD
     table.append(discord());
 #endif
 
+    table.append(drawingMethod(hooks));
+    table.append(graphicsProcessor(hooks));
+    table.append(frameTiming());
+    table.append(toggle("video_vsync", "advanced", QT_TRANSLATE_NOOP("Preferences", "Wait for this display's refresh"),
+                        QT_TRANSLATE_NOOP("Preferences", "VSync. Stops tearing and can add a little delay."), &default_video_vsync, "Screen",
+                        false));
     table.append(toggle("chd_precache_level", "advanced", QT_TRANSLATE_NOOP("Preferences", "Load compressed disc images into memory"),
                         QT_TRANSLATE_NOOP("Preferences", "CHD files open more slowly, then play without pauses."), &chd_precache_level,
                         "Emulator", false));
@@ -594,11 +863,40 @@ preferences(const Hooks &hooks)
     return table;
 }
 
+int
+clearRecentImages(const QString &folder)
+{
+    static const QRegularExpression remembered(QStringLiteral("^\\s*\\w+_image_history_\\d+\\s*="));
+
+    int          changed = 0;
+    QDirIterator configs(folder, { QStringLiteral(CONFIG_FILE) }, QDir::Files, QDirIterator::Subdirectories);
+    while (configs.hasNext()) {
+        QFile in(configs.next());
+        if (!in.open(QIODevice::ReadOnly))
+            continue;
+        const QList<QByteArray> lines = in.readAll().split('\n');
+        in.close();
+
+        QList<QByteArray> kept;
+        for (const QByteArray &line : lines)
+            if (!remembered.match(QString::fromUtf8(line)).hasMatch())
+                kept.append(line);
+        if (kept.size() == lines.size())
+            continue;
+
+        QSaveFile out(in.fileName());
+        if (out.open(QIODevice::WriteOnly) && (out.write(kept.join('\n')) >= 0) && out.commit())
+            changed++;
+    }
+    return changed;
+}
+
 QList<Shortcuts::GroupTitle>
 shortcutGroups()
 {
     return {
-        { QStringLiteral("machine"), QT_TRANSLATE_NOOP("Shortcuts", "In a machine's window") },
+        { QStringLiteral("machine"),    QT_TRANSLATE_NOOP("Shortcuts", "In a machine's window") },
+        { QStringLiteral("everywhere"), QT_TRANSLATE_NOOP("Shortcuts", "Everywhere")            },
     };
 }
 
@@ -606,29 +904,35 @@ QList<KeyBinding>
 keyBindings()
 {
     /* What each of the emulator's bindings is called here, in the order
-       shown; one the emulator adds later shows under its own name */
+       shown, and where it works; one the emulator adds later shows under its
+       own name, in a machine's window */
     const struct {
         const char *name;
         const char *label;
         bool        featured;
+        const char *group;
     } shown[] = {
-        { "release_mouse",        QT_TRANSLATE_NOOP("Shortcuts", "Free the mouse"),                true  },
-        { "fullscreen",           QT_TRANSLATE_NOOP("Shortcuts", "Full screen, on and off"),       true  },
-        { "toggle_ui_fullscreen", QT_TRANSLATE_NOOP("Shortcuts", "Show the bar in full screen"),   false },
-        { "pause",                QT_TRANSLATE_NOOP("Shortcuts", "Pause and resume"),              true  },
-        { "screenshot",           QT_TRANSLATE_NOOP("Shortcuts", "Take a screenshot"),             false },
-        { "copy_screenshot",      QT_TRANSLATE_NOOP("Shortcuts", "Copy a screenshot"),             false },
-        { "raw_screenshot",       QT_TRANSLATE_NOOP("Shortcuts", "Take a raw screenshot"),         false },
-        { "copy_raw_screenshot",  QT_TRANSLATE_NOOP("Shortcuts", "Copy a raw screenshot"),         false },
-        { "send_ctrl_alt_del",    QT_TRANSLATE_NOOP("Shortcuts", "Send Ctrl+Alt+Del"),             false },
-        { "send_ctrl_alt_esc",    QT_TRANSLATE_NOOP("Shortcuts", "Send Ctrl+Alt+Esc"),             false },
-        { "hard_reset",           QT_TRANSLATE_NOOP("Shortcuts", "Restart the machine"),           false },
-        { "mute",                 QT_TRANSLATE_NOOP("Shortcuts", "Mute"),                          false },
-        { "fast_forward",         QT_TRANSLATE_NOOP("Shortcuts", "Fast forward"),                  false },
-        { "force_interpretation", QT_TRANSLATE_NOOP("Shortcuts", "Force the slow CPU mode"),       false },
-        { "nmi",                  QT_TRANSLATE_NOOP("Shortcuts", "Send a non-maskable interrupt"), false },
-        { "toggle_osd",           QT_TRANSLATE_NOOP("Shortcuts", "Show the on-screen display"),    false },
-        { "exit",                 QT_TRANSLATE_NOOP("Shortcuts", "Quit the machine"),              false },
+        { "release_mouse",        QT_TRANSLATE_NOOP("Shortcuts", "Free the mouse"),                true,  "machine"    },
+        { "fullscreen",           QT_TRANSLATE_NOOP("Shortcuts", "Full screen, on and off"),       true,  "machine"    },
+        { "toggle_ui_fullscreen", QT_TRANSLATE_NOOP("Shortcuts", "Show the bar in full screen"),   false, "machine"    },
+        { "pause",                QT_TRANSLATE_NOOP("Shortcuts", "Pause and resume"),              false, "machine"    },
+        { "next_disk",            QT_TRANSLATE_NOOP("Shortcuts", "Next disk"),                     true,  "machine"    },
+        { "screenshot",           QT_TRANSLATE_NOOP("Shortcuts", "Take a screenshot"),             false, "machine"    },
+        { "copy_screenshot",      QT_TRANSLATE_NOOP("Shortcuts", "Copy a screenshot"),             false, "machine"    },
+        { "raw_screenshot",       QT_TRANSLATE_NOOP("Shortcuts", "Take a raw screenshot"),         false, "machine"    },
+        { "copy_raw_screenshot",  QT_TRANSLATE_NOOP("Shortcuts", "Copy a raw screenshot"),         false, "machine"    },
+        { "send_ctrl_alt_del",    QT_TRANSLATE_NOOP("Shortcuts", "Send Ctrl+Alt+Del"),             false, "machine"    },
+        { "send_ctrl_alt_esc",    QT_TRANSLATE_NOOP("Shortcuts", "Send Ctrl+Alt+Esc"),             false, "machine"    },
+        { "paste_as_typing",      QT_TRANSLATE_NOOP("Shortcuts", "Paste as typing"),               false, "machine"    },
+        { "hard_reset",           QT_TRANSLATE_NOOP("Shortcuts", "Restart the machine"),           false, "machine"    },
+        { "mute",                 QT_TRANSLATE_NOOP("Shortcuts", "Mute"),                          false, "machine"    },
+        { "fast_forward",         QT_TRANSLATE_NOOP("Shortcuts", "Fast forward"),                  false, "machine"    },
+        { "force_interpretation", QT_TRANSLATE_NOOP("Shortcuts", "Force the slow CPU mode"),       false, "machine"    },
+        { "nmi",                  QT_TRANSLATE_NOOP("Shortcuts", "Send a non-maskable interrupt"), false, "machine"    },
+        { "toggle_osd",           QT_TRANSLATE_NOOP("Shortcuts", "Show the on-screen display"),    false, "machine"    },
+        { "exit",                 QT_TRANSLATE_NOOP("Shortcuts", "Quit the machine"),              false, "machine"    },
+        { "command_palette",      QT_TRANSLATE_NOOP("Shortcuts", "Command palette"),               false, "everywhere" },
+        { "change_hardware",      QT_TRANSLATE_NOOP("Shortcuts", "Change hardware"),               false, "everywhere" },
     };
 
     QList<int> order;
@@ -651,6 +955,7 @@ keyBindings()
             if (binding.name == QLatin1String(entry.name)) {
                 binding.label    = entry.label;
                 binding.featured = entry.featured;
+                binding.group    = QLatin1String(entry.group);
             }
         binding.read  = [at] { return QString::fromUtf8(acc_keys[at].seq); };
         binding.write = [at](const QString &sequence) {
