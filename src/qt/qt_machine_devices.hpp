@@ -38,10 +38,11 @@ public:
     explicit MachineDevices(QObject *parent = nullptr);
 
     /* Reads every row again, for a machine whose devices changed */
-    Q_INVOKABLE void refresh();
-    /* The emulator's own words for the line beside the strip, by where
-       they come from */
-    Q_INVOKABLE void setEmulatorText(const QString &source, const QString &text);
+    void refresh();
+    /* Reads the lights now, as the strip does while it is shown */
+    void readLights();
+    /* The machine's own line beside the strip, such as a POST code */
+    void showStatusText(const QString &text) { setStatusText(text); }
 
     void        invoke(int row, const QString &entry, const QVariantMap &args = {}) override;
     bool        insert(int row, const QUrl &file) override;
@@ -72,7 +73,6 @@ private:
 
     QVariantMap rowOf(const Source &source) const;
     QVariantMap driveRow(const Source &source) const;
-    void        poll();
     void        refreshRow(int row);
     void        refreshPorts();
     void        madeImage(bool ok, const QString &file);
@@ -91,7 +91,6 @@ private:
         QVariantMap values;
         bool        cancelled = false;
     } making;
-    QMap<QString, QString> texts;
 };
 
 #endif

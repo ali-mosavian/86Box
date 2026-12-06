@@ -94,6 +94,7 @@ extern "C" {
 #ifdef USE_QUICK_UI
 #    include "qt_quick.hpp"
 #    include "qt_machine_window.hpp"
+#    include "qt_machine_strip.hpp"
 #endif
 #include "qt_settings.hpp"
 #include "cocoa_mouse.hpp"
@@ -550,6 +551,11 @@ runQuickMachine(QApplication &app, MachineWindowHost &host)
         return 1;
     EmulatorMachine *machine = host.machine();
 
+    /* The device strip: the devices the window shows, and the hooks they hear */
+    MachineStrip strip(machine);
+    machine->setDevices(strip.devices());
+    host.setStrip(&strip);
+
     UnixManagerSocket socket;
     if (qgetenv("86BOX_MANAGER_SOCKET").size()) {
         followManager(socket, machine);
@@ -576,6 +582,7 @@ runQuickMachine(QApplication &app, MachineWindowHost &host)
     }
 
     const int ret = runEmulator(app, [] {});
+    host.setStrip(nullptr);
     socket.close();
     return ret;
 }

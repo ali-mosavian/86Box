@@ -9,6 +9,8 @@ Popover {
     id: root
 
     property Sound sound: null
+    // The keys of the window's mute command, as the user set them
+    property string muteKeys: ""
 
     width: 344
     padding: 14
@@ -37,7 +39,7 @@ Popover {
                 size: "small"
                 iconName: root.sound && root.sound.muted ? "volume" : "mute"
                 text: root.sound && root.sound.muted ? qsTr("Unmute") : qsTr("Mute")
-                hint: qsTr("Ctrl M")
+                hint: root.muteKeys
                 onClicked: root.sound.muted = !root.sound.muted
             }
         }

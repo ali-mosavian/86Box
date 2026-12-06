@@ -27,6 +27,7 @@ Window {
     // dialog does
     readonly property bool dialogOpen: closeDialog.opened || confirm.opened || exactSize.opened || messageDialog.opened
     readonly property bool menuOpen: moreMenu.opened || powerMenu.opened || sendKeysMenu.opened || screensMenu.opened
+                                     || fullBar.strip.popupOpen
 
     // What each of the app's commands does, by its name
     readonly property var commands: ({
@@ -133,6 +134,12 @@ Window {
         menu.popup(button, 0, button.height + 4)
     }
 
+    // The device strips' menus and panels go with the bar they came from
+    function closeStrips() {
+        foot.strip.closeAll()
+        fullBar.strip.closeAll()
+    }
+
     title: machine ? qsTr("%1 · %2").arg(machine.name).arg(productName) : productName
     color: Theme.panel
     width: 800
@@ -148,12 +155,20 @@ Window {
             askToClose()
     }
     onVisibilityChanged: {
+        if (root.visibility === Window.Hidden || root.visibility === Window.Minimized)
+            closeStrips()
         if (!screen)
             return
         screen.maximized = root.visibility === Window.Maximized
         screen.fullScreen = root.visibility === Window.FullScreen
         if (machine.fullScreen !== (root.visibility === Window.FullScreen) && root.visibility !== Window.Minimized && root.visibility !== Window.Hidden)
             machine.fullScreen = root.visibility === Window.FullScreen
+    }
+    // The keys go back to the machine when the strips' menus close
+    readonly property bool stripOpen: foot.strip.popupOpen || fullBar.strip.popupOpen
+    onStripOpenChanged: {
+        if (!stripOpen && !dialogOpen)
+            giveKeysBack()
     }
     onDialogOpenChanged: {
         if (machine)
@@ -205,6 +220,7 @@ Window {
         }
 
         function onFullScreenChanged() {
+            root.closeStrips()
             // The size limits go first, or the window manager keeps them
             hug.fullScreen = root.machine.fullScreen
             if (root.machine.fullScreen && root.visibility !== Window.FullScreen)
@@ -235,6 +251,17 @@ Window {
         id: cameraTick
 
         interval: 1500
+    }
+
+    // Images dropped anywhere go in the first drive that takes them; the
+    // strip takes those dropped on a drive itself
+    DropArea {
+        anchors.fill: parent
+        keys: ["text/uri-list"]
+        onDropped: drop => {
+            if (drop.hasUrls && foot.strip.dropFiles(drop.urls))
+                drop.accept()
+        }
     }
 
     ColumnLayout {

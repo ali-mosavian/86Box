@@ -14,6 +14,7 @@
  *          Copyright 2026 Ali Mosavian.
  */
 #include "qt_machine_sound.hpp"
+#include "qt_quick_machine.hpp"
 
 #include <QImage>
 
@@ -134,6 +135,17 @@ MachineSound::refreshDisplay()
         midi_lcd_mt32_render_text(bits, stride, lcd.text);
     }
     setDisplayImage(image);
+}
+
+void
+MachineSound::follow(Machine *machine)
+{
+    connect(machine, &Machine::soundChanged, this, [this] {
+        Sound::setMuted(sound_muted != 0);
+        Sound::setVolume(sound_gain);
+    });
+    connect(this, &Sound::mutedChanged, machine, &Machine::soundChanged);
+    connect(this, &Sound::volumeChanged, machine, &Machine::soundChanged);
 }
 
 void

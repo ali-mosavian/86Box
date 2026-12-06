@@ -16,6 +16,7 @@
  */
 #include <gtest/gtest.h>
 
+#include "machine_fakes.hpp"
 #include "qt_machine_sound.hpp"
 
 #include <QCoreApplication>
@@ -233,6 +234,32 @@ TEST(MachineSound, SetsAndSavesASourcesGain)
     EXPECT_EQ(gains[3], -6);
     EXPECT_EQ(saved, before + 1);
     EXPECT_EQ(sound.sources().at(3).toMap().value(QStringLiteral("gain")).toInt(), -6);
+}
+
+TEST(MachineSound, KeepsTheWindowsMuteAndVolume)
+{
+    MachineSound sound;
+    FakeMachine  machine;
+    int          heard = 0;
+    sound.follow(&machine);
+    QObject::connect(&machine, &Machine::soundChanged, [&heard] { heard++; });
+
+    // The window's mute key and its volume change the emulator's
+    sound_muted = 1;
+    sound_gain  = -6;
+    emit machine.soundChanged();
+    EXPECT_TRUE(sound.muted());
+    EXPECT_EQ(sound.volume(), -6);
+
+    // The panel's, which the window hears
+    heard = 0;
+    sound.setMuted(false);
+    EXPECT_EQ(heard, 1);
+    sound.setVolume(-9);
+    EXPECT_EQ(heard, 2);
+    EXPECT_EQ(sound_gain, -9);
+
+    sound_gain = 0;
 }
 
 TEST(MachineSound, ListsTheMidiOutputsWithoutNone)

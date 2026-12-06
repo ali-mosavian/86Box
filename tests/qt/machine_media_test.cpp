@@ -18,6 +18,7 @@
  */
 #include "qt_machine_host.hpp"
 #include "machine_drives_stubs.hpp"
+#include "qstring_print.hpp"
 
 #include <gtest/gtest.h>
 
@@ -27,7 +28,6 @@
 #include <QStringList>
 
 #include <cstring>
-#include <ostream>
 
 extern "C" {
 #include <stdint.h>
@@ -42,13 +42,6 @@ extern "C" {
 #include <86box/md.h>
 #include <86box/plat.h>
 #include <86box/ui.h>
-}
-
-/* Failures show the text */
-void
-PrintTo(const QString &text, std::ostream *out)
-{
-    *out << '"' << text.toStdString() << '"';
 }
 
 namespace {

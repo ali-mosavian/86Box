@@ -9,6 +9,9 @@
 // the guest's. It holds the devices' menus, the device list, the disk
 // sets, the new image dialog, the sound panel and the MIDI display, and
 // takes dropped images: several dropped on a drive make a set.
+// compact, for the full-screen bar, shows only the drives holding a set,
+// with Next disk, and "Devices", which lists them all; its menus open
+// below it.
 import QtQuick
 import QtQuick.Templates as T
 import Beigebox.Ui
@@ -25,8 +28,9 @@ Rectangle {
     // Asks for files and folders: any object with FilePicker's open()
     property var filePicker: picker
     // The window's own items for the middle of the strip, such as its
-    // "Mouse captured" line, and the room they need
-    property alias middle: middleSlot.data
+    // "Mouse captured" line, and the room they need. A line the machine
+    // sends shows in their place while there is one.
+    property alias middle: windowLine.data
     property real middleWidth: 0
 
     // The URL of a file being dragged over the strip, or empty
@@ -47,19 +51,25 @@ Rectangle {
     readonly property alias midiDisplay: midiDisplay
     readonly property alias moreItem: moreButton
     readonly property alias networkItem: networkSummary
+    // One of its menus, panels or dialogs, which have the keys, is open
     readonly property bool popupOpen: menu.opened || list.opened || sound.opened || imageDialog.opened || diskSet.opened
+                                      || confirm.opened
 
     // The user wants to change a part in Hardware, named by a row's id
     signal hardwareWanted(string part)
 
+    implicitWidth: compact ? compactRow.implicitWidth : 0
     implicitHeight: 32
-    color: Theme.panel
+    color: compact ? "transparent" : Theme.panel
 
+    // The full strip follows the lights while it is shown, and in full
+    // screen for the compact one
     Binding {
         target: strip.devices
         property: "watching"
-        value: strip.visible && strip.Window.window !== null && strip.Window.window.visible
-        when: strip.devices !== null
+        value: strip.Window.window !== null && strip.Window.window.visible
+               && (strip.visible || (strip.machine !== null && strip.machine.fullScreen))
+        when: strip.devices !== null && !strip.compact
     }
 
     Connections {
@@ -67,11 +77,13 @@ Rectangle {
 
         function onProblem(text) {
             notice.text = text
-            strip.popAbove(notice, strip, 8)
+            strip.pop(notice, strip, 8)
         }
 
         function onHardwareWanted(part) {
             strip.hardwareWanted(part)
+            if (strip.machine)
+                strip.machine.openHardware()
         }
     }
 
@@ -133,7 +145,7 @@ Rectangle {
             openSet(row, item)
         } else if (device.opens === Devices.BySound) {
             openRow = row
-            popAbove(sound, item, 0)
+            pop(sound, item, 0)
         } else if (device.opens === Devices.ByFirstEntry) {
             const first = device.menu.find(entry => (entry.kind || "action") === "action")
             if (first)
@@ -148,7 +160,7 @@ Rectangle {
         menu.row = row
         menu.entries = devices.row(row).menu
         openRow = row
-        popAbove(menu, item, 0)
+        pop(menu, item, 0)
     }
 
     function openSet(row, item) {
@@ -156,7 +168,7 @@ Rectangle {
         diskSet.row = row
         diskSet.device = devices.row(row)
         openRow = row
-        popAbove(diskSet, item, 0)
+        pop(diskSet, item, 0)
     }
 
     // Asks for more images for a drive's set, in the folder of its last disk
@@ -171,13 +183,14 @@ Rectangle {
     }
 
     function openList(item) {
-        popAbove(list, item, 0)
+        pop(list, item, 0)
     }
 
-    function popAbove(popup, item, x) {
+    // Opens a popup over the item, or under it in the full-screen bar
+    function pop(popup, item, x) {
         popup.parent = item
         popup.x = x
-        popup.y = Qt.binding(() => -popup.height - 4)
+        popup.y = compact ? Qt.binding(() => item.height + 4) : Qt.binding(() => -popup.height - 4)
         popup.open()
     }
 
@@ -368,11 +381,12 @@ Rectangle {
         id: lane
 
         anchors.fill: parent
+        visible: !strip.compact
 
         Repeater {
             id: repeater
 
-            model: strip.devices ? strip.devices.rows : null
+            model: strip.devices && !strip.compact ? strip.devices.rows : null
             onCountChanged: strip.scheduleLayout()
 
             delegate: Loader {
@@ -550,9 +564,11 @@ Rectangle {
             onMenuRequested: strip.openList(networkSummary)
         }
 
-        // The middle: the window's own line, else what the machine says
+        // The middle: what the machine says, else the window's own line
         Item {
             id: middleSlot
+
+            readonly property bool machineSays: strip.devices !== null && strip.devices.statusText !== ""
 
             x: strip.plan.middle || 0
             width: Math.max(0, (strip.plan.right || strip.width) - x - 8)
@@ -561,11 +577,77 @@ Rectangle {
             Label {
                 anchors.verticalCenter: parent.verticalCenter
                 width: parent.width
-                visible: middleSlot.children.length === 1 && strip.devices !== null && strip.devices.statusText !== ""
+                visible: middleSlot.machineSays
                 text: strip.devices ? strip.devices.statusText : ""
                 color: Theme.fg3
                 font.pixelSize: Theme.smallSize
             }
+
+            Item {
+                id: windowLine
+
+                anchors.fill: parent
+                visible: !middleSlot.machineSays
+            }
+        }
+    }
+
+    // The full-screen bar's: the drives holding a set, then every device
+    Row {
+        id: compactRow
+
+        anchors.verticalCenter: parent.verticalCenter
+        visible: strip.compact
+        spacing: 4
+
+        Repeater {
+            model: strip.devices && strip.compact ? strip.devices.rows : null
+
+            delegate: Row {
+                id: setDrive
+
+                required property int index
+                required property var model
+
+                visible: model.opens === Devices.BySet
+                spacing: 4
+
+                DeviceButton {
+                    anchors.verticalCenter: parent.verticalCenter
+                    label: setDrive.model.label
+                    image: setDrive.model.image
+                    iconName: setDrive.model.iconName
+                    place: setDrive.model.place
+                    light: setDrive.model.light
+                    mark: setDrive.model.mark
+                    status: setDrive.model.status
+                    tip: setDrive.model.tip
+                    open: strip.openRow === setDrive.index
+                    onClicked: strip.activate(setDrive.index, this)
+                    onMenuRequested: strip.openMenu(setDrive.index, this)
+                }
+
+                Button {
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: !!(setDrive.model.diskSet && setDrive.model.diskSet.hasNext)
+                    size: "small"
+                    iconName: "next"
+                    text: qsTr("Next disk")
+                    onClicked: strip.devices.invoke(setDrive.index, "nextDisk", {})
+                }
+            }
+        }
+
+        Button {
+            id: devicesButton
+
+            anchors.verticalCenter: parent.verticalCenter
+            visible: strip.devices !== null
+            size: "small"
+            kind: "quiet"
+            text: qsTr("Devices")
+            trailingIconName: "down"
+            onClicked: strip.openList(devicesButton)
         }
     }
 
@@ -637,16 +719,19 @@ Rectangle {
         id: sound
 
         sound: strip.devices ? strip.devices.sound : null
+        muteKeys: strip.machine ? (strip.machine.keys.mute || "") : ""
         onClosed: strip.openRow = -1
     }
 
+    // Over the strip, or in the corner when the strip is not shown, as in
+    // full screen; the compact strip has none of its own
     MidiDisplay {
         id: midiDisplay
 
         parent: T.Overlay.overlay
         x: 16
-        y: parent ? parent.height - height - strip.height - 16 : 0
-        sound: strip.devices ? strip.devices.sound : null
+        y: parent ? parent.height - height - (strip.visible ? strip.height : 0) - 16 : 0
+        sound: strip.devices && !strip.compact ? strip.devices.sound : null
     }
 
     NewImageDialog {
@@ -685,7 +770,8 @@ Rectangle {
         ]
     }
 
-    // Something the user should read, from the devices, over the strip
+    // Something the user should read, from the devices, over the strip;
+    // the keys stay the guest's
     Popover {
         id: notice
 
@@ -693,6 +779,7 @@ Rectangle {
 
         width: Math.min(420, strip.width - 16)
         padding: 12
+        focus: false
 
         contentItem: Row {
             spacing: 8

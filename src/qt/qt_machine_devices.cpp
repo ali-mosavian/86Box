@@ -207,7 +207,7 @@ MachineDevices::MachineDevices(QObject *parent)
 {
     setSound(machineSound);
     lightTimer.setInterval(LightsInterval);
-    connect(&lightTimer, &QTimer::timeout, this, &MachineDevices::poll);
+    connect(&lightTimer, &QTimer::timeout, this, &MachineDevices::readLights);
     /* The refresh rate is the frames the screen showed in the last second,
        once steady */
     rateTimer.setInterval(1000);
@@ -539,7 +539,7 @@ MachineDevices::refreshRow(int row)
 }
 
 void
-MachineDevices::poll()
+MachineDevices::readLights()
 {
     indicators.hideActivity(IND_USB, !usb_activity);
     const QList<int> changed = indicators.poll();
@@ -589,18 +589,6 @@ MachineDevices::watchingSet(bool watching)
         lightTimer.stop();
         rateTimer.stop();
     }
-}
-
-void
-MachineDevices::setEmulatorText(const QString &source, const QString &text)
-{
-    texts.insert(source, text);
-    QStringList shown;
-    for (const QString &value : std::as_const(texts)) {
-        if (!value.isEmpty())
-            shown.append(value);
-    }
-    setStatusText(shown.join(QStringLiteral("    ")));
 }
 
 void

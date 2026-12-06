@@ -19,6 +19,8 @@
 
 #include "qt_quick_sound.hpp"
 
+class Machine;
+
 class MachineSound : public Sound {
     Q_OBJECT
 
@@ -29,6 +31,9 @@ public:
     void refresh();
     /* Reads the synth's screen; cheap when it has not changed */
     void refreshDisplay();
+    /* The machine window's mute and volume are the emulator's too: a
+       change on either side has the other read them again */
+    void follow(Machine *machine);
 
     void setMuted(bool muted) override;
     void setVolume(int gain) override;
