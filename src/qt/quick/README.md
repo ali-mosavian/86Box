@@ -1,11 +1,13 @@
 # Beigebox.Ui
 
 The Qt Quick UI: QML for the looks and the behaviour, C++ for the logic. The
-QML knows the app only through the `Library` and `RomSet` interfaces, so the
-tests run it on fakes.
+QML knows the app only through interfaces such as `Library`, `RomSet` and
+`Devices`, so the tests run it on fakes.
 
 `qt_quick.cpp` in `src/qt` opens its windows; `qt_main.cpp` runs it as the
-VM manager unless `BEIGEBOX_CLASSIC_UI` is set.
+VM manager unless `BEIGEBOX_CLASSIC_UI` is set. `BEIGEBOX_UI_GALLERY=1` shows
+the controls' gallery, `BEIGEBOX_UI_GALLERY=devices` the device strip on sample
+machines.
 
 ## Layers
 

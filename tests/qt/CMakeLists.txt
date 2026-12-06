@@ -28,6 +28,12 @@ add_test(NAME QuickUi.Base COMMAND quick_ui_tests)
 # No display: the offscreen platform and the software renderer draw the windows
 set_tests_properties(QuickUi.Base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
 
+# The running machine's device strip, on fixed devices
+add_executable(device_strip_tests device_strip_test.cpp)
+target_link_libraries(device_strip_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test GTest::gtest)
+add_test(NAME DeviceStrip.Base COMMAND device_strip_tests)
+set_tests_properties(DeviceStrip.Base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+
 # The VM manager's parts and the ROM folder, which need no emulator
 add_executable(vmmanager_tests vmmanager_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_drives.cpp
     ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_parts.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_folders.cpp
