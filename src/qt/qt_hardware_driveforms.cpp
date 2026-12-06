@@ -2493,6 +2493,19 @@ writeDrive(DriveKind kind, int slot, const QVariantMap &drive)
     }
 }
 
+QStringList
+liveSettings(DriveKind kind)
+{
+    return (kind == DriveKind::Cd) ? QStringList { k::check } : QStringList();
+}
+
+void
+writeLiveSettings(DriveKind kind, int slot, const QVariantMap &drive)
+{
+    if (kind == DriveKind::Cd)
+        cdrom[slot].no_check = !drive.value(k::check).toBool();
+}
+
 bool
 hasDrive(DriveKind kind, const QVariantMap &drive)
 {

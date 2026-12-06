@@ -171,6 +171,9 @@ private:
    may be a double) compare equal to what the table holds */
 QVariant like(const QVariant &value, const QVariant &model);
 
+/* Whether two maps differ in those keys at most, as a drive whose one
+   change is a setting done at once */
+bool differsOnlyIn(const QVariantMap &a, const QVariantMap &b, const QStringList &keys);
 }
 
 #endif

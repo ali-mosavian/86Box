@@ -52,6 +52,11 @@ QString                  driveKey(DriveKind kind, int slot);
 QVariantMap readDrive(DriveKind kind, int slot);
 void        writeDrive(DriveKind kind, int slot, const QVariantMap &drive);
 bool        hasDrive(DriveKind kind, const QVariantMap &drive);
+/* The settings of a drive that go into the running machine at once, as
+   the old dialog did a CD drive's EDC/ECC check; none for other kinds */
+QStringList liveSettings(DriveKind kind);
+/* Writes just those into the running machine */
+void writeLiveSettings(DriveKind kind, int slot, const QVariantMap &drive);
 
 /* The board's index in the draft */
 int boardOf(const parts::Draft &draft);

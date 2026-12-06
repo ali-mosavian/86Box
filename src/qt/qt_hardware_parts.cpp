@@ -79,6 +79,17 @@ like(const QVariant &value, const QVariant &model)
     return value;
 }
 
+bool
+differsOnlyIn(const QVariantMap &a, const QVariantMap &b, const QStringList &keys)
+{
+    QStringList all = a.keys() + b.keys();
+    for (const QString &key : std::as_const(all)) {
+        if (!keys.contains(key) && !same(a.value(key), b.value(key)))
+            return false;
+    }
+    return true;
+}
+
 void
 Engine::add(const Part &part)
 {

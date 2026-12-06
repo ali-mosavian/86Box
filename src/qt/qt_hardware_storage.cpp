@@ -448,6 +448,16 @@ namespace {
         Part part(key, section, QStringLiteral("drive"));
         part.read  = [kind, slot] { return QVariant(readDrive(kind, slot)); };
         part.write = [kind, slot](const QVariant &v) { writeDrive(kind, slot, v.toMap()); };
+        /* A change of only the settings a drive takes while running goes in
+           at once */
+        if (const QStringList settings = liveSettings(kind); !settings.isEmpty()) {
+            part.applies = [kind, slot, key, settings](const Draft &draft) {
+                return parts::differsOnlyIn(readDrive(kind, slot), draft.value(key).toMap(), settings) ? Apply::Live : Apply::Restart;
+            };
+            part.live = [&host, kind, slot](const QVariant &v) {
+                liveChange(host, [kind, slot, drive = v.toMap()] { writeLiveSettings(kind, slot, drive); });
+            };
+        }
         if (kind == DriveKind::Floppy)
             part.fit = [slot](const Draft &draft, const QVariant &wish) { return QVariant(fitFloppy(draft, slot, wish.toMap())); };
         /* A drive the machine has stays in view while its removal waits for
@@ -783,14 +793,7 @@ namespace {
         turbo.read      = [] { return ide_turbo != 0; };
         turbo.write     = [&host](const QVariant &v) {
             const int on = v.toBool() ? 1 : 0;
-            if (!host.running()) {
-                ide_turbo = on;
-                return;
-            }
-            runctl_pause_wait(RUN_PAUSE_SYNC);
-            ide_turbo = on;
-            ide_turbo_update();
-            runctl_resume(RUN_PAUSE_SYNC);
+            liveChange(host, [on] { ide_turbo = on; }, ide_turbo_update);
         };
         turbo.help = [](const Draft &) { return tr("Removes the IDE transfer speed limit. The drives' own timings still apply."); };
         table.parts.add(turbo);

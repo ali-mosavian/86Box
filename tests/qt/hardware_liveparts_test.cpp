@@ -101,3 +101,25 @@ TEST_F(LiveParts, APartWithNoLiveWayIsWrittenPlainly)
     parts.writeLive(parts.differing(Apply::Live));
     EXPECT_EQ(level, 4);
 }
+
+/* A drive whose one change is a setting done at once, as a CD drive's
+   EDC/ECC check, goes in at once; any other change waits */
+TEST(DriveSettings, OnlyTheLiveSettingsDiffering)
+{
+    const QVariantMap now {
+        { "bus",   1    },
+        { "speed", 8    },
+        { "check", true }
+    };
+    QVariantMap       wanted = now;
+    const QStringList live { "check" };
+
+    wanted["check"] = false;
+    EXPECT_TRUE(differsOnlyIn(now, wanted, live));
+
+    wanted["speed"] = 24;
+    EXPECT_FALSE(differsOnlyIn(now, wanted, live));
+
+    EXPECT_FALSE(differsOnlyIn({}, wanted, live));
+    EXPECT_FALSE(differsOnlyIn(now, {}, live));
+}
