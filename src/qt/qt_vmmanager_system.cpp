@@ -24,6 +24,7 @@
 #include <QElapsedTimer>
 #include "qt_models_common.hpp"
 #include "qt_util.hpp"
+#include "qt_quick_appfront.hpp"
 #include "qt_vmmanager_folders.hpp"
 #include "qt_vmmanager_system.hpp"
 
@@ -452,6 +453,8 @@ VMManagerSystem::launch86Box(bool settings)
             return;
         }
     }
+    /* It comes to the front next, as it starts or as asked */
+    AppFront::letOthersIn();
     // If the system is already running, bring it to front or instruct it to show settings
     if (process->processId() != 0) {
 #ifdef Q_OS_WINDOWS
