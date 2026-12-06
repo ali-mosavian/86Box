@@ -278,6 +278,28 @@ TEST_F(LibraryWindow, AWaitingMachineOffersOnlyWhatItCanTake)
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
+/* The detail's Edit all and hardware rows take no edit while the machine
+   waits, as its menu does not; once it runs again they do */
+TEST_F(LibraryWindow, AWaitingMachinesDetailTakesNoHardwareEdit)
+{
+    library.add(machine("a", "Alpha", withStatus(Library::Waiting)));
+    library.last         = QStringLiteral("a");
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+
+    clickText(window, QStringLiteral("Edit all"));
+    clickText(window, QStringLiteral("Alpha board"));
+    settle(window);
+    EXPECT_EQ(library.asked, QStringList());
+
+    library.setStatus(QStringLiteral("a"), Library::Running);
+    settle(window);
+    ASSERT_TRUE(clickText(window, QStringLiteral("Edit all")));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Alpha board")));
+    EXPECT_EQ(library.asked, (QStringList { "editHardware a", "editHardware a" }));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
 /* The filter counts the machines in each state, and shows those in the one
    picked; paused and waiting have a segment only while a machine is so, or
    while picked */

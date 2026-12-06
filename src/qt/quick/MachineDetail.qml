@@ -256,6 +256,8 @@ Flickable {
                         LinkButton {
                             text: qsTr("Edit all")
                             font.pixelSize: Theme.smallSize
+                            // Not while its window has a dialog open
+                            enabled: root.commands.editHardware.can(root.machine)
                             onClicked: root.commands.editHardware.run(root.machine)
                         }
 
@@ -280,6 +282,7 @@ Flickable {
                                 name: modelData.name
                                 value: modelData.value
                                 detail: modelData.detail || ""
+                                enabled: root.commands.editHardware.can(root.machine)
                                 onClicked: root.commands.editHardware.run(root.machine)
                             }
                         }

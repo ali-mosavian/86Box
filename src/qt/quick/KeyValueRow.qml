@@ -75,6 +75,7 @@ T.AbstractButton {
         Icon {
             name: "right"
             color: Theme.fg3
+            opacity: control.enabled ? 1 : Theme.disabledOpacity
         }
     }
 }

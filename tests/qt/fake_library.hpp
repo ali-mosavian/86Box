@@ -34,6 +34,13 @@ public:
     void add(const QVariantMap &machine) { append(rows, machine); }
     /* Adds a ready-made setup, its roles by their QML names */
     void addSetup(const QVariantMap &setup) { append(setupRows, setup); }
+    /* A machine's state changes, as its process tells */
+    void setStatus(const QString &id, int status)
+    {
+        const auto found = rows.match(rows.index(0, 0), rows.roleNames().key("id"), id, 1, Qt::MatchExactly);
+        if (!found.isEmpty())
+            rows.setData(found.first(), status, rows.roleNames().key("status"));
+    }
 
     QAbstractItemModel *machines() const override { return const_cast<QStandardItemModel *>(&rows); }
     QAbstractItemModel *setups() const override { return const_cast<QStandardItemModel *>(&setupRows); }
