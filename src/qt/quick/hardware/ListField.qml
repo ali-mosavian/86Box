@@ -19,6 +19,16 @@ ColumnLayout {
     property int removedAt: -1
     // A row added, whose first cell takes the focus once it shows
     property int focusRow: -1
+    readonly property bool removable: editable && field.fixedRows !== true
+    // Columns wider than the list together shrink alike to fit it, beside
+    // the remove button
+    readonly property real wanted: columns.reduce((sum, column) => sum + (column.width || 140), 0)
+    readonly property real room: width - 8 * Math.max(0, columns.length - 1) - (removable ? 40 : 0)
+    readonly property real shrink: wanted > room && room > 0 ? room / wanted : 1
+
+    function widthOf(column) {
+        return Math.floor((column.width || 140) * shrink)
+    }
 
     signal edited(var value)
     signal acted(string action)
@@ -73,7 +83,7 @@ ColumnLayout {
             delegate: Label {
                 required property var modelData
 
-                width: modelData.width || 140
+                width: root.widthOf(modelData)
                 text: modelData.label || ""
                 font.pixelSize: Theme.smallSize
                 color: Theme.fg3
@@ -116,7 +126,7 @@ ColumnLayout {
                             required property int index
                             readonly property var value: root.rows[line.index][modelData.key]
 
-                            width: modelData.width || 140
+                            width: root.widthOf(modelData)
                             sourceComponent: modelData.kind === "check" ? checkCell : modelData.kind === "choice" ? choiceCell : textCell
                         }
                     }
@@ -125,7 +135,7 @@ ColumnLayout {
                 Button {
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
-                    visible: root.editable && root.field.fixedRows !== true
+                    visible: root.removable
                     kind: "quiet"
                     size: "small"
                     iconName: "x"
@@ -167,7 +177,6 @@ ColumnLayout {
                     Pick {
                         readonly property var column: parent ? parent.modelData : ({})
 
-                        implicitWidth: column.width || 140
                         popupWidth: 280
                         enabled: root.editable && column.enabled !== false
                         model: column.choices || []

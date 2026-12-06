@@ -112,7 +112,7 @@ public:
             field("more", "fold", "More"),
             field("kind", "tiles", "Kind", { { "fold", "more" }, { "value", "hdd" }, { "choices", QVariantList { QVariantMap { { "value", "hdd" }, { "text", "Hard disk" }, { "iconName", "hdd" } } } } }
                ),
-            field("ports", "list", "Ports", { { "value", QVariantList { QVariantMap { { "port", 80 } } } }, { "columns", QVariantList { QVariantMap { { "key", "port" }, { "label", "Port" }, { "kind", "number" } }, QVariantMap { { "key", "name" }, { "label", "Service" } } } }, { "addText", "Add a port" } }
+            field("ports", "list", "Ports", { { "value", QVariantList { QVariantMap { { "port", 80 } } } }, { "columns", QVariantList { QVariantMap { { "key", "port" }, { "label", "Port" }, { "kind", "number" }, { "width", 300 } }, QVariantMap { { "key", "name" }, { "label", "Service" }, { "width", 400 } } } }, { "addText", "Add a port" } }
                ),
             field("postcard", "item", "POST card", { { "help", "Shows the BIOS's codes" } }
                ),
@@ -488,6 +488,68 @@ TEST_F(HardwareUi, AFormShowsAFieldOfEveryKind)
     ASSERT_EQ(hardware.form->edits.size(), 1);
     EXPECT_EQ(hardware.form->edits.first().first, QStringLiteral("opl"));
     EXPECT_EQ(hardware.form->edits.first().second, false);
+}
+
+/* Keys can reach a form's hidden search field, as when the dialog shows
+   a form that cannot be searched after one that could */
+TEST_F(HardwareUi, AFormThatCannotBeSearchedIgnoresAnySearch)
+{
+    QQuickWindow *quick = open();
+    ASSERT_NE(quick, nullptr);
+
+    QMetaObject::invokeMethod(window.get(), "act", Q_ARG(QVariant, QStringLiteral("card")), Q_ARG(QVariant, QStringLiteral("options")));
+    settle(quick);
+    QObject *dialog = nullptr;
+    for (QObject *child : window->findChildren<QObject *>()) {
+        if (QString::fromLatin1(child->metaObject()->className()).startsWith(QLatin1String("FormDialog")))
+            dialog = child;
+    }
+    ASSERT_NE(dialog, nullptr);
+    dialog->setProperty("search", QStringLiteral("n"));
+    settle(quick);
+    EXPECT_TRUE(textsOf(quick->contentItem()).contains(QStringLiteral("Address")));
+
+    /* Hidden, and unable to take keys */
+    QQuickItem *search = nullptr;
+    for (QQuickItem *item : window->findChildren<QQuickItem *>()) {
+        if (item->property("placeholderText").toString() == QLatin1String("Type to find"))
+            search = item;
+    }
+    ASSERT_NE(search, nullptr);
+    EXPECT_FALSE(search->isEnabled());
+}
+
+/* Columns wider than the form shrink to fit it */
+TEST_F(HardwareUi, AListFitsItsColumnsInTheForm)
+{
+    QQuickWindow *quick = open();
+    ASSERT_NE(quick, nullptr);
+
+    QMetaObject::invokeMethod(window.get(), "act", Q_ARG(QVariant, QStringLiteral("card")), Q_ARG(QVariant, QStringLiteral("options")));
+    settle(quick);
+    QQuickItem *head = findItem(quick->contentItem(), [](const QQuickItem *i) { return i->inherits("QQuickText") && (i->property("text").toString() == QLatin1String("Service")); });
+    ASSERT_NE(head, nullptr);
+    QQuickItem *list = head->parentItem();
+    while (list && !QString::fromLatin1(list->metaObject()->className()).startsWith(QLatin1String("ListField")))
+        list = list->parentItem();
+    ASSERT_NE(list, nullptr);
+    EXPECT_LE(head->mapToScene(QPointF(head->width(), 0)).x(), list->mapToScene(QPointF(list->width(), 0)).x());
+}
+
+/* The page deletes a form once it finishes, while its dialog still closes */
+TEST_F(HardwareUi, AFormDeletedAsItsDialogClosesLeavesNoComplaint)
+{
+    QQuickWindow *quick = open();
+    ASSERT_NE(quick, nullptr);
+
+    QMetaObject::invokeMethod(window.get(), "act", Q_ARG(QVariant, QStringLiteral("card")), Q_ARG(QVariant, QStringLiteral("options")));
+    settle(quick);
+    ASSERT_NE(hardware.form, nullptr);
+    QObject::connect(hardware.form.get(), &Form::finished, hardware.form.get(), [this] { hardware.form.release()->deleteLater(); });
+    hardware.form->accept();
+    settle(quick);
+    QTest::qWait(400);
+    EXPECT_EQ(hardware.form, nullptr);
 }
 
 TEST_F(HardwareUi, ABusyFormShowsOnlyItsProgress)

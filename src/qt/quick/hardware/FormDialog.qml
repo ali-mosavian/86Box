@@ -20,6 +20,8 @@ Dialog {
     property var openFolds: ({})
     // The form finished, so closing is not a cancel
     property bool finished: false
+    // The search, for forms that have one
+    readonly property string needle: form && form.searchable ? search.trim().toLowerCase() : ""
 
     function foldOpen(field) {
         if (openFolds[field.key] !== undefined)
@@ -28,7 +30,6 @@ Dialog {
     }
 
     function matches(field) {
-        const needle = search.trim().toLowerCase()
         if (needle === "" || field.kind !== "item")
             return true
         return ((field.label || "") + " " + (field.help || "")).toLowerCase().indexOf(needle) >= 0
@@ -76,9 +77,11 @@ Dialog {
         }
     }
 
+    // Disabled when hidden too, so no key reaches it then
     TextField {
         Layout.fillWidth: true
         visible: !!root.form && root.form.searchable && !root.form.busy
+        enabled: visible
         iconName: "search"
         clearable: true
         placeholderText: qsTr("Type to find")
@@ -109,14 +112,15 @@ Dialog {
 
                     required property var model
 
-                    readonly property var folder: field.fold ? root.form.fields.field(field.fold) : null
+                    // Null too once the form is gone, as the dialog closes
+                    readonly property var folder: field.fold && root.form ? root.form.fields.field(field.fold) : null
 
                     width: fields.width
                     field: model.field
                     inForm: true
                     open: root.foldOpen(field)
                     visible: root.matches(field) && (!folder || root.foldOpen(folder))
-                        && (root.search.trim() === "" || field.kind === "item")
+                        && (root.needle === "" || field.kind === "item")
                     onEdited: (key, value) => root.form.setValue(key, value)
                     onActed: (key, action) => root.form.act(key, action)
                     onToggled: {
