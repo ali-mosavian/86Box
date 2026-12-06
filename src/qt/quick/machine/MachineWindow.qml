@@ -170,17 +170,19 @@ Window {
         if (machine.fullScreen !== (root.visibility === Window.FullScreen) && root.visibility !== Window.Minimized && root.visibility !== Window.Hidden)
             machine.fullScreen = root.visibility === Window.FullScreen
     }
-    // The keys go back to the machine when the strips' menus close
-    readonly property bool stripOpen: foot.strip.popupOpen || fullBar.strip.popupOpen
-    onStripOpenChanged: {
-        if (!stripOpen && !dialogOpen)
+    // Who has the keys: any of the window's menus, panels and dialogs while
+    // it takes them, else the guest. Qt hands them to the window itself
+    // when one closes, or when the window comes back from another, such as
+    // the system's file chooser; the guest takes them then
+    function keysHome() {
+        if (active && (activeFocusItem === null || activeFocusItem === contentItem))
             giveKeysBack()
     }
+    onActiveFocusItemChanged: Qt.callLater(keysHome)
+    onActiveChanged: Qt.callLater(keysHome)
     onDialogOpenChanged: {
         if (machine)
             machine.setDialogOpen(dialogOpen)
-        if (!dialogOpen)
-            area.guest.forceActiveFocus()
     }
 
     WindowHug {
@@ -456,8 +458,6 @@ Window {
 
     OptionsDialog {
         id: options
-
-        onClosed: area.guest.forceActiveFocus()
     }
 
     MessageDialog {

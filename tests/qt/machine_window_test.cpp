@@ -134,6 +134,60 @@ TEST_F(MachineWindowTest, TheLibrarysKeysGoToTheGuest)
     EXPECT_EQ(hardware.count(), 0);
 }
 
+/* Once any of the window's menus closes, the keys go back to the guest, as
+   they do after the strip's */
+TEST_F(MachineWindowTest, TheKeysGoBackToTheGuestAfterAnyMenu)
+{
+    window->requestActivate();
+    settle(window);
+    const QList<std::pair<QString, QString>> menus {
+        { QStringLiteral("More"),      QStringLiteral("Change hardware…") },
+        { QStringLiteral("Power"),     QStringLiteral("Restart")            },
+        { QStringLiteral("Send keys"), QStringLiteral("Paste as typing")    }
+    };
+    int key = Qt::Key_A;
+    for (const auto &[button, item] : menus) {
+        if (button == QStringLiteral("More"))
+            ASSERT_TRUE(clickIcon(window, QStringLiteral("more")));
+        else
+            ASSERT_TRUE(clickText(window, button));
+        ASSERT_TRUE(texts().contains(item)) << qPrintable(button);
+        QTest::keyClick(window, Qt::Key_Escape);
+        ASSERT_TRUE(gone(window, item)) << qPrintable(button);
+        QTest::keyClick(window, Qt::Key(key));
+        EXPECT_TRUE(machine.recorded.keys.contains(key)) << qPrintable(button);
+        key++;
+    }
+
+    // A dialog a menu opened
+    ASSERT_TRUE(clickText(window, QStringLiteral("Power")));
+    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Restart")));
+    ASSERT_TRUE(texts().contains(QStringLiteral("Restart MS-DOS 6.22?")));
+    QTest::keyClick(window, Qt::Key_X);
+    EXPECT_FALSE(machine.recorded.keys.contains(Qt::Key_X));
+    QTest::keyClick(window, Qt::Key_Escape);
+    ASSERT_TRUE(gone(window, QStringLiteral("Restart MS-DOS 6.22?")));
+    QTest::keyClick(window, Qt::Key_W);
+    EXPECT_TRUE(machine.recorded.keys.contains(Qt::Key_W));
+
+    // A submenu: Escape steps back to the menu it hangs from, which keeps
+    // the keys, then closes that one
+    ASSERT_TRUE(clickIcon(window, QStringLiteral("more")));
+    ASSERT_TRUE(texts().contains(QStringLiteral("Help and About")));
+    QTest::keyClick(window, Qt::Key_Up);
+    QTest::keyClick(window, Qt::Key_Right);
+    ASSERT_TRUE(texts().contains(QStringLiteral("About Beigebox")));
+    QTest::keyClick(window, Qt::Key_Escape);
+    ASSERT_TRUE(gone(window, QStringLiteral("About Beigebox")));
+    ASSERT_TRUE(texts().contains(QStringLiteral("Change hardware…")));
+    QTest::keyClick(window, Qt::Key_Y);
+    EXPECT_FALSE(machine.recorded.keys.contains(Qt::Key_Y));
+    QTest::keyClick(window, Qt::Key_Escape);
+    ASSERT_TRUE(gone(window, QStringLiteral("Change hardware…")));
+    QTest::keyClick(window, Qt::Key_Z);
+    EXPECT_TRUE(machine.recorded.keys.contains(Qt::Key_Z));
+}
+
 TEST_F(MachineWindowTest, PausedByHandOffersResume)
 {
     machine.reason = Machine::ByUser;

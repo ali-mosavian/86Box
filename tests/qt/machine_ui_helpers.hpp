@@ -149,6 +149,18 @@ shownTexts(QQuickWindow *window)
     return shownTexts(window->contentItem());
 }
 
+/* Whether the text goes from the window and its popups, given a moment */
+inline bool
+gone(QQuickWindow *window, const QString &text)
+{
+    return QTest::qWaitFor(
+        [&] {
+            settle(window);
+            return !shownTexts(window).contains(text);
+        },
+        2000);
+}
+
 /* The first visible item a test looks for, or null */
 inline QQuickItem *
 findItem(QQuickItem *item, const std::function<bool(const QQuickItem *)> &wanted)
