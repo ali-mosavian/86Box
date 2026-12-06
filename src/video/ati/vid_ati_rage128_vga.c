@@ -198,7 +198,7 @@ rage128_updatemapping(rage128_t *dev)
        CONFIG_CNTL, p. 3-10 / PDF 28). The legacy memory window goes
        with it: a second card decoding A0000 would collide with the
        primary VGA, so a secondary board never claims these segments. */
-    if (dev->vga_disabled) {
+    if (dev->pci.vga_disabled) {
         mem_mapping_disable(&svga->mapping);
         return;
     }

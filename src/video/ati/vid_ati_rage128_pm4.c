@@ -369,7 +369,7 @@ rage128_cap_bus_write(rage128_t *dev, uint32_t bus_addr, uint32_t len)
 int
 rage128_pm4_bus_master_ok(rage128_t *dev)
 {
-    return (dev->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_L_BM)
+    return (dev->pci.regs[PCI_REG_COMMAND] & PCI_COMMAND_L_BM)
         && !(dev->bus_cntl & RAGE128_BUS_CNTL_BUS_MASTER_DIS);
 }
 

@@ -167,23 +167,12 @@ typedef struct rage128_t {
     mem_mapping_t agp_mapping;  /* BAR0 upper half: AGP image      */
     mem_mapping_t mmio_mapping; /* BAR2 register block             */
 
-    uint8_t pci_regs[256];
-    uint8_t pci_slot;
+    ati_pci_t pci; /* the configuration space (vid_ati_pci.c) */
+    uint8_t   pci_slot;
 
-    uint32_t lfb_base;
-    uint32_t mmio_base;
-    uint32_t io_base;
     uint32_t io_mapped; /* I/O BAR window installed at this base, 0 if none */
     uint32_t mm_index;  /* MM_INDEX: register pointer for the indexed
                            MM_INDEX / MM_DATA access through I/O or MMIO */
-
-    int vga_disabled; /* VGA_DISABLE board strap (CONFIG_XSTRAP bit 0, RRG:
-                         CONFIG_XSTRAP, p. 3-11 / PDF 29): a board built as
-                         a secondary card powers up with the whole legacy
-                         VGA decode off */
-    int has_bios_rom; /* a flash ROM sits behind the chip's ROM interface;
-                         with none, the expansion ROM BAR (PCI config 0x30)
-                         reads back as zero, which says "no ROM" */
 
     uint32_t bios_scratch[4]; /* BIOS_0_SCRATCH to BIOS_3_SCRATCH: scratch
                                  memory for the video BIOS (RRG:
@@ -1079,11 +1068,6 @@ typedef struct rage128_t {
     uint32_t cap_port[2][24];
 
     const rage128_chip_t *chip; /* this chip's identity and blocks */
-    uint16_t              pci_device_id;
-    uint16_t pci_subsys_vendor; /* ADAPTER_ID (PCI config 0x2c): set from the ROM
-                                   straps at reset, then by any write to the
-                                   ADAPTER_ID_W alias at 0x4c */
-    uint16_t pci_subsys_id;
     uint32_t subsys_strap; /* vendor | id << 16 that a board supplies to a chip
                               with no flash of its own; 0 = read them from the
                               ROM, or with no ROM use 0x1002 and the device id */

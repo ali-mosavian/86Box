@@ -1795,7 +1795,7 @@ rage128_dac_power_state_written(rage128_t *dev, uint8_t old_pmcsr)
     svga_t *svga = &dev->svga;
 
     if (rage128_dac_off(dev->dac_cntl, old_pmcsr)
-        != rage128_dac_off(dev->dac_cntl, dev->pci_regs[0x60])) {
+        != rage128_dac_off(dev->dac_cntl, dev->pci.regs[0x60])) {
         svga->fullchange = svga->monitor->mon_changeframecount;
         rage128_recalctimings_apply(dev);
     }
@@ -2089,7 +2089,7 @@ rage128_recalctimings(svga_t *svga)
            register to VGA modes but gives DAC_PDWN no such limit (RRG:
            DAC_CNTL, p. 3-125 / PDF 143). */
         dev->dac_const_on = 0;
-        if (rage128_dac_off(dev->dac_cntl, dev->pci_regs[0x60])) {
+        if (rage128_dac_off(dev->dac_cntl, dev->pci.regs[0x60])) {
             dev->dac_const_on    = 1;
             dev->dac_const_color = makecol32(0, 0, 0);
         } else if ((dev->dac_ext_cntl & RAGE128_DAC_FORCE_DATA_EN)
@@ -2310,7 +2310,7 @@ rage128_recalctimings(svga_t *svga)
        guide gives blank its own override, DAC_FORCE_BLANK_OFF_EN, so
        forced data is modeled as leaving a blanked frame blank. */
     dev->dac_const_on = 0;
-    if (rage128_dac_off(dev->dac_cntl, dev->pci_regs[0x60])) {
+    if (rage128_dac_off(dev->dac_cntl, dev->pci.regs[0x60])) {
         dev->dac_const_on    = 1;
         dev->dac_const_color = makecol32(0, 0, 0);
     } else if ((dev->dac_ext_cntl & RAGE128_DAC_FORCE_DATA_EN)

@@ -1836,8 +1836,8 @@ vectors_aper_endian(rage128_t *dev)
 {
     mem_mapping_t *lm = &dev->lfb_mapping;
     mem_mapping_t *mm = &dev->mmio_mapping;
-    uint32_t       lb = dev->lfb_base + 0x00320000;
-    uint32_t       mb = dev->mmio_base;
+    uint32_t       lb = dev->pci.bar[ATI_PCI_LFB] + 0x00320000;
+    uint32_t       mb = dev->pci.bar[ATI_PCI_REGS];
     uint32_t       cc = rd(dev, RAGE128_CONFIG_CNTL) & ~0x1fu;
 
     lm->write_l(lb, 0x33221100u, dev);
@@ -1890,7 +1890,7 @@ vectors_agp_image(rage128_t *dev)
 {
     mem_mapping_t *am  = &dev->agp_mapping;
     mem_mapping_t *lm  = &dev->lfb_mapping;
-    uint32_t       ab  = dev->lfb_base + 0x02000000u;
+    uint32_t       ab  = dev->pci.bar[ATI_PCI_LFB] + 0x02000000u;
     uint32_t       off = 0x00123450u; /* card offset within the AGP half */
     uint32_t       cc  = rd(dev, RAGE128_CONFIG_CNTL) & ~0x1fu;
     uint8_t        cmd = pci_rd8(0x04);
@@ -1984,9 +1984,9 @@ vectors_agp_image(rage128_t *dev)
     wr(dev, RAGE128_CONFIG_CNTL, cc | (2u << 2)); /* aperture 1: 32 bpp swap */
     check32("agp: 32bpp dword read", am->read_l(ab + off, dev), 0x00112233u);
     check32("agp: 32bpp word read", am->read_w(ab + off, dev), 0x2233);
-    lm->write_l(dev->lfb_base + 0x00320040, 0x44556677u, dev);
+    lm->write_l(dev->pci.bar[ATI_PCI_LFB] + 0x00320040, 0x44556677u, dev);
     check32("agp: aperture-0 view stays plain",
-            lm->read_l(dev->lfb_base + 0x00320040, dev), 0x44556677u);
+            lm->read_l(dev->pci.bar[ATI_PCI_LFB] + 0x00320040, dev), 0x44556677u);
     wr(dev, RAGE128_CONFIG_CNTL, cc | 1); /* aperture 0 swap only */
     check32("agp: aperture-1 view stays plain", am->read_l(ab + off, dev),
             0x33221100u);
@@ -2678,8 +2678,8 @@ vectors_test_clock_elapsed(rage128_t *dev)
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         tsc = cases[i].zero;
         pll_wr(dev, RAGE128_PLL_TEST_CNTL, 0);
-        rage128_mmio_writeb(dev->mmio_base + RAGE128_CLOCK_CNTL_DATA + 3,
-                           cases[i].base, dev);
+        rage128_mmio_writeb(dev->pci.bar[ATI_PCI_REGS] + RAGE128_CLOCK_CNTL_DATA + 3,
+                            cases[i].base, dev);
         tsc += cases[i].delta;
         got = pll_rd(dev, RAGE128_PLL_TEST_CNTL);
         want = tc_elapsed_expect(dev, cases[i].delta, cases[i].base, 1);
@@ -2692,7 +2692,7 @@ vectors_test_clock_elapsed(rage128_t *dev)
     (void) pll_rd(dev, RAGE128_PLL_TEST_CNTL);
     (void) pll_rd(dev, RAGE128_PLL_TEST_CNTL);
     wr(dev, RAGE128_CLOCK_CNTL_INDEX, RAGE128_PLL_WR_EN | RAGE128_PLL_TEST_CNTL);
-    rage128_mmio_writeb(dev->mmio_base + RAGE128_CLOCK_CNTL_DATA + 3, 7, dev);
+    rage128_mmio_writeb(dev->pci.bar[ATI_PCI_REGS] + RAGE128_CLOCK_CNTL_DATA + 3, 7, dev);
     check_true("test-clock: count-byte write restarts time and credit",
                dev->pll_test_zero_tsc == tsc && dev->pll_test_acc == 0.0
                    && dev->pll_test_count_base == 7);
@@ -2707,7 +2707,7 @@ vectors_test_clock_elapsed(rage128_t *dev)
     tc_elapsed_check("masked reads", got, (7u << 24) | (1 << 9));
     check_true("test-clock: masked read earns no credit", dev->pll_test_acc == 0.0);
     wr(dev, RAGE128_CLOCK_CNTL_INDEX, RAGE128_PLL_WR_EN | RAGE128_PLL_TEST_CNTL);
-    rage128_mmio_writeb(dev->mmio_base + RAGE128_CLOCK_CNTL_DATA + 1, 0, dev);
+    rage128_mmio_writeb(dev->pci.bar[ATI_PCI_REGS] + RAGE128_CLOCK_CNTL_DATA + 1, 0, dev);
     check_true("test-clock: mask-byte write preserves restart",
                dev->pll_test_zero_tsc == 5000 && dev->pll_test_count_base == 7);
     got = pll_rd(dev, RAGE128_PLL_TEST_CNTL);
@@ -6536,13 +6536,13 @@ vectors_modeset_tap(rage128_t *dev)
        (0x0180, AGP_BASE, AGP_CNTL, TEST_DEBUG_CNTL / TEST_DEBUG_MUX, CONFIG_MEMSIZE, DAC_CNTL).
        Controls and CONFIG_MEMSIZE rewrite their current values. */
     dev->cap_file = f;
-    rage128_mmio_writel(dev->mmio_base + 0x0180, r180, dev);
-    rage128_mmio_writel(dev->mmio_base + RAGE128_AGP_BASE, agp, dev);
-    rage128_mmio_writel(dev->mmio_base + RAGE128_AGP_CNTL, 0x00000011, dev);
-    rage128_mmio_writel(dev->mmio_base + RAGE128_TEST_DEBUG_CNTL, 0x00000000, dev);
-    rage128_mmio_writel(dev->mmio_base + RAGE128_TEST_DEBUG_MUX, 0x00001f3f, dev);
-    rage128_mmio_writel(dev->mmio_base + RAGE128_CONFIG_MEMSIZE, mem, dev);
-    rage128_mmio_writel(dev->mmio_base + RAGE128_DAC_CNTL, dac, dev);
+    rage128_mmio_writel(dev->pci.bar[ATI_PCI_REGS] + 0x0180, r180, dev);
+    rage128_mmio_writel(dev->pci.bar[ATI_PCI_REGS] + RAGE128_AGP_BASE, agp, dev);
+    rage128_mmio_writel(dev->pci.bar[ATI_PCI_REGS] + RAGE128_AGP_CNTL, 0x00000011, dev);
+    rage128_mmio_writel(dev->pci.bar[ATI_PCI_REGS] + RAGE128_TEST_DEBUG_CNTL, 0x00000000, dev);
+    rage128_mmio_writel(dev->pci.bar[ATI_PCI_REGS] + RAGE128_TEST_DEBUG_MUX, 0x00001f3f, dev);
+    rage128_mmio_writel(dev->pci.bar[ATI_PCI_REGS] + RAGE128_CONFIG_MEMSIZE, mem, dev);
+    rage128_mmio_writel(dev->pci.bar[ATI_PCI_REGS] + RAGE128_DAC_CNTL, dac, dev);
     /* an indirect-parse write is already in the stream as dwords */
     rage128_in_indirect = 1;
     wr(dev, RAGE128_AGP_CNTL, 0x00000022);
@@ -6705,9 +6705,9 @@ vectors_early_arms(rage128_t *dev)
     /* the guest's path: the register aperture */
     dev->cap_file = f;
     for (int i = 0; i < CAPTURE_NARMS; i++)
-        rage128_mmio_writel(dev->mmio_base + capture_arms[i].off, capture_arms[i].val, dev);
+        rage128_mmio_writel(dev->pci.bar[ATI_PCI_REGS] + capture_arms[i].off, capture_arms[i].val, dev);
     for (int i = 0; i < 12; i++)
-        rage128_mmio_writel(dev->mmio_base + 0x0b04 + (i / 3) * 0x10 + (i % 3) * 4, 0, dev);
+        rage128_mmio_writel(dev->pci.bar[ATI_PCI_REGS] + 0x0b04 + (i / 3) * 0x10 + (i % 3) * 4, 0, dev);
     /* indirect-parse writes are already in the stream as dwords */
     rage128_in_indirect = 1;
     wr(dev, RAGE128_BIOS_3_SCRATCH, 0x77770000);
@@ -13452,7 +13452,7 @@ vectors_bar0_bus_time(rage128_t *dev, const char *board, int is_agp, double scal
 {
     monitor_t             *mon = dev->svga.monitor;
     const video_timings_t *t   = mon->mon_vid_timings;
-    uint32_t               ap  = dev->lfb_base + 0x00300000u;
+    uint32_t               ap  = dev->pci.bar[ATI_PCI_LFB] + 0x00300000u;
     int                    wb, ww, wl, rb, rw, rl, before;
     char                   name[160];
 
@@ -13525,10 +13525,10 @@ bt_agp_only(rage128_t *dev, const char *board, uint32_t ap, int wb, int ww, int 
 
     /* The AGP image half is reached across the same bus. */
     snprintf(name, sizeof(name), "bus time: %s AGP image dword write charges write_l", board);
-    check32(name, (uint32_t) bt_delta_w(bt_agp_wl, dev->lfb_base + 0x02000000u + 0x00123450u,
+    check32(name, (uint32_t) bt_delta_w(bt_agp_wl, dev->pci.bar[ATI_PCI_LFB] + 0x02000000u + 0x00123450u,
                                         0x01020304u, dev), (uint32_t) wl);
     before = cycles;
-    (void) rage128_agp_readl(dev->lfb_base + 0x02000000u + 0x00123450u, dev);
+    (void) rage128_agp_readl(dev->pci.bar[ATI_PCI_LFB] + 0x02000000u + 0x00123450u, dev);
     snprintf(name, sizeof(name), "bus time: %s AGP image dword read charges read_l", board);
     check32(name, (uint32_t) (before - cycles), (uint32_t) rl);
 }
@@ -16304,13 +16304,13 @@ vectors_maxx(r128_maxx_t *maxx)
     uint32_t   idx_save;
 
     check32("maxx: one sibling slot asked for", (uint32_t) harness_sibling_slots, 1);
-    check32("maxx: chip A keeps VGA", (uint32_t) a->vga_disabled, 0);
-    check32("maxx: chip B is strapped VGA_DISABLE", (uint32_t) b->vga_disabled, 1);
+    check32("maxx: chip A keeps VGA", (uint32_t) a->pci.vga_disabled, 0);
+    check32("maxx: chip B is strapped VGA_DISABLE", (uint32_t) b->pci.vga_disabled, 1);
     check32("maxx: chip A CONFIG_XSTRAP = ADDIN_CARD (flash on A)", rd(a, RAGE128_CONFIG_XSTRAP), 0x00002000);
     check32("maxx: chip B CONFIG_XSTRAP = VGA_DISABLE, no ADDIN_CARD", rd(b, RAGE128_CONFIG_XSTRAP), 0x00000001);
-    check32("maxx: chip A subsystem from its ROM straps (none here: device id)", (uint32_t) a->pci_subsys_id, 0x5046);
-    check32("maxx: chip B subsystem 0x2001 supplied by the board", (uint32_t) b->pci_subsys_id, 0x2001);
-    check32("maxx: both chips are 0x5046", (uint32_t) (a->pci_device_id << 16 | b->pci_device_id), 0x50465046);
+    check32("maxx: chip A subsystem from its ROM straps (none here: device id)", (uint32_t) (a->pci.adapter_id >> 16), 0x5046);
+    check32("maxx: chip B subsystem 0x2001 supplied by the board", (uint32_t) (b->pci.adapter_id >> 16), 0x2001);
+    check32("maxx: both chips are 0x5046", (uint32_t) (a->pci.desc.device_id << 16 | b->pci.desc.device_id), 0x50465046);
     check32("maxx: chip A class 0300 (VGA)", rd(a, RAGE128_CONFIG_MIRROR_BASE + 0x08) >> 16, 0x0300);
     check32("maxx: chip B class 0380 (other display)", rd(b, RAGE128_CONFIG_MIRROR_BASE + 0x08) >> 16, 0x0380);
     check32("maxx: chip A on the connector", (uint32_t) a->svga.override, 0);
@@ -16456,17 +16456,17 @@ run_maxx_secondary(void)
     a                     = maxx->chip[MAXX_A];
     b                     = maxx->chip[MAXX_B];
 
-    check32("maxx-secondary: chip A strapped VGA_DISABLE", (uint32_t) a->vga_disabled, 1);
+    check32("maxx-secondary: chip A strapped VGA_DISABLE", (uint32_t) a->pci.vga_disabled, 1);
     check32("maxx-secondary: chip A CONFIG_XSTRAP = ADDIN_CARD | VGA_DISABLE",
             rd(a, RAGE128_CONFIG_XSTRAP), 0x00002001);
     check32("maxx-secondary: chip A class 0380 (other display)",
             rd(a, RAGE128_CONFIG_MIRROR_BASE + 0x08) >> 16, 0x0380);
     check32("maxx-secondary: chip A CONFIG_CNTL VGA_IO_DIS",
             rd(a, RAGE128_CONFIG_CNTL) & RAGE128_CFG_VGA_IO_DIS, RAGE128_CFG_VGA_IO_DIS);
-    check32("maxx-secondary: chip B strapped VGA_DISABLE", (uint32_t) b->vga_disabled, 1);
+    check32("maxx-secondary: chip B strapped VGA_DISABLE", (uint32_t) b->pci.vga_disabled, 1);
     check32("maxx-secondary: chip B CONFIG_XSTRAP = VGA_DISABLE",
             rd(b, RAGE128_CONFIG_XSTRAP), 0x00000001);
-    check32("maxx-secondary: chip B subsystem 0x2001", (uint32_t) b->pci_subsys_id, 0x2001);
+    check32("maxx-secondary: chip B subsystem 0x2001", (uint32_t) (b->pci.adapter_id >> 16), 0x2001);
     check32("maxx-secondary: chip B class 0380 (other display)",
             rd(b, RAGE128_CONFIG_MIRROR_BASE + 0x08) >> 16, 0x0380);
     maxx_close(maxx);
@@ -16738,25 +16738,25 @@ run_ddc_edid(void)
 static void
 i2c909_wl(rage128_t *dev, uint32_t off, uint32_t val)
 {
-    rage128_mmio_writel(dev->mmio_base + off, val, dev);
+    rage128_mmio_writel(dev->pci.bar[ATI_PCI_REGS] + off, val, dev);
 }
 
 static void
 i2c909_wb(rage128_t *dev, uint32_t off, uint8_t val)
 {
-    rage128_mmio_writeb(dev->mmio_base + off, val, dev);
+    rage128_mmio_writeb(dev->pci.bar[ATI_PCI_REGS] + off, val, dev);
 }
 
 static uint8_t
 i2c909_rb(rage128_t *dev, uint32_t off)
 {
-    return rage128_mmio_readb(dev->mmio_base + off, dev);
+    return rage128_mmio_readb(dev->pci.bar[ATI_PCI_REGS] + off, dev);
 }
 
 static uint32_t
 i2c909_rl(rage128_t *dev, uint32_t off)
 {
-    return rage128_mmio_readl(dev->mmio_base + off, dev);
+    return rage128_mmio_readl(dev->pci.bar[ATI_PCI_REGS] + off, dev);
 }
 
 /* The supplement's write sample with one data byte, start and stop:
@@ -17486,13 +17486,13 @@ vectors_bm910(rage128_t *dev)
        trigger 0 and the list above runs. Then, with the trigger still 0
        and the entry aimed at another offset, a word write to the upper
        half of the register starts nothing. */
-    rage128_mmio_writeb(dev->mmio_base + BM910_VIP0_BUF, 0x00, dev);
+    rage128_mmio_writeb(dev->pci.bar[ATI_PCI_REGS] + BM910_VIP0_BUF, 0x00, dev);
     a = bm910_vram32(dev, BM910_FB + 0xf00);
     b = rd(dev, RAGE128_GEN_INT_STATUS) & BM910_EOL_INT;
     wr(dev, RAGE128_GEN_INT_STATUS, BM910_EOL_INT);
     bm910_desc(BM910_TABLE, 0, BM910_FB + 0x1e00, BM910_SRC + 4, 64u | BM910_EOL);
     c = bm910_vram32(dev, BM910_FB + 0x1e00);
-    rage128_mmio_writew(dev->mmio_base + BM910_VIP0_BUF + 2, (uint16_t) (BM910_TABLE >> 16), dev);
+    rage128_mmio_writew(dev->pci.bar[ATI_PCI_REGS] + BM910_VIP0_BUF + 2, (uint16_t) (BM910_TABLE >> 16), dev);
     d = rd(dev, RAGE128_GEN_INT_STATUS) & BM910_EOL_INT;
     printf("bm 910: trigger byte %08x %08x, upper half %08x -> %08x %08x\n", a, b, c,
            bm910_vram32(dev, BM910_FB + 0x1e00), d);
@@ -17746,7 +17746,7 @@ vectors_lanegap_surface_aperture(rage128_t *dev)
             rd(dev, 0x0b1c), 0x0000000d);
     *(uint32_t *) &vr[base + L] = 0;
     *(uint32_t *) &vr[base + T] = 0;
-    lm->write_l(dev->lfb_base + base + L, 0xa5a5a5a5u, dev);
+    lm->write_l(dev->pci.bar[ATI_PCI_LFB] + base + L, 0xa5a5a5a5u, dev);
     check32("mem: aperture store lands at the tiled offset",
             *(uint32_t *) &vr[base + T], 0xa5a5a5a5u);
     /* landing control -- with translation in place the linear cell must
@@ -17755,7 +17755,7 @@ vectors_lanegap_surface_aperture(rage128_t *dev)
             *(uint32_t *) &vr[base + L], 0x00000000u);
     /* window disabled -> aperture back to linear passthrough */
     wr(dev, 0x0b1c, 0);
-    lm->write_l(dev->lfb_base + base + L, 0x5a5a5a5au, dev);
+    lm->write_l(dev->pci.bar[ATI_PCI_LFB] + base + L, 0x5a5a5a5au, dev);
     check32("mem: disabled window is linear again",
             *(uint32_t *) &vr[base + L], 0x5a5a5a5au);
 }
@@ -17771,7 +17771,7 @@ vectors_surface_straddle(rage128_t *dev)
     mem_mapping_t *lm   = &dev->lfb_mapping;
     uint8_t       *vr   = dev->svga.vram;
     uint32_t       base = 0x00300000;
-    uint32_t       ap   = dev->lfb_base + base;
+    uint32_t       ap   = dev->pci.bar[ATI_PCI_LFB] + base;
 
     wr(dev, 0x0b04, base);       /* SURFACE0_LOWER_BOUND */
     wr(dev, 0x0b08, 0x00400000); /* SURFACE0_UPPER_BOUND */
@@ -29216,12 +29216,12 @@ vectors_tex_keep(rage128_t *dev)
     tk_begin(dev);
     tk_draw(dev, &rs, 0xffffffff, 0);
     tk_draw(dev, &rs, 0xffffffff, 0);
-    rage128_lfb_writel(dev->lfb_base + TK_TEX + tl_off(5 * 4, 9, 256), 0xff123456u, dev);
+    rage128_lfb_writel(dev->pci.bar[ATI_PCI_LFB] + TK_TEX + tl_off(5 * 4, 9, 256), 0xff123456u, dev);
     tk_target(dev);
     tk_draw(dev, &rs, 0xffffffff, 0);
     check32("tex keep: R2: aperture store shows on the next draw", TK_PIX(5, 9), 0xff123456u);
     check32("tex keep: R2: the other texels stay", TK_PIX(6, 9), TK_TEXEL(6, 9));
-    rage128_lfb_writeb(dev->lfb_base + TK_TEX + tl_off(7 * 4, 3, 256), 0x77, dev);
+    rage128_lfb_writeb(dev->pci.bar[ATI_PCI_LFB] + TK_TEX + tl_off(7 * 4, 3, 256), 0x77, dev);
     tk_target(dev);
     tk_draw(dev, &rs, 0xffffffff, 0);
     check32("tex keep: R2: byte store shows on the next draw", TK_PIX(7, 3),
@@ -29577,7 +29577,7 @@ tb_leg(rage128_t *dev, const char *name, uint32_t raw, int kind, uint32_t tex_cn
        pages a remap leg switches to. */
     for (uint32_t i = 0; i < 16384; i += 4) {
         *(uint32_t *) &dev->svga.vram[HZ_A + i] = HZ_MARK;
-        rage128_lfb_writel(dev->lfb_base + TL_TEX + i, TB_OLD, dev);
+        rage128_lfb_writel(dev->pci.bar[ATI_PCI_LFB] + TL_TEX + i, TB_OLD, dev);
         *(uint32_t *) (ram + TB_PHYS_OLD + i) = TB_OLD;
         *(uint32_t *) (ram + TB_PHYS_NEW + i) = TB_NEW;
         *(uint32_t *) (ram + TB_APER + i)     = TB_OLD;
@@ -29609,7 +29609,7 @@ tb_leg(rage128_t *dev, const char *name, uint32_t raw, int kind, uint32_t tex_cn
     switch (kind) {
         case TB_LFB: /* linear aperture, dword stores, the BAR0 handler */
             for (uint32_t i = 0; i < 16384; i += 4)
-                rage128_lfb_writel(dev->lfb_base + vm + i, TB_NEW, dev);
+                rage128_lfb_writel(dev->pci.bar[ATI_PCI_LFB] + vm + i, TB_NEW, dev);
             break;
         case TB_MMDATA: /* MM_INDEX with MM_APER, then MM_DATA */
             for (uint32_t i = 0; i < 16384; i += 4) {
@@ -29628,7 +29628,7 @@ tb_leg(rage128_t *dev, const char *name, uint32_t raw, int kind, uint32_t tex_cn
             break;
         case TB_AGP_IMAGE: /* store through the card's AGP image (BAR0 upper half) */
             for (uint32_t i = 0; i < 16384; i += 4)
-                am->write_l(dev->lfb_base + vm + i, TB_NEW, dev);
+                am->write_l(dev->pci.bar[ATI_PCI_LFB] + vm + i, TB_NEW, dev);
             break;
         case TB_AGP_BASE: /* the aperture is unarmed: the level's bus reads now fail */
             rage128_reg_write(dev, RAGE128_AGP_BASE, 0, 0xffffffffu);
@@ -29972,14 +29972,14 @@ run_lfb_marks(void)
     dev->svga.monitor->mon_changeframecount = LM_CFC;
     wr(dev, 0x0b0c, 0); /* SURFACE0_INFO: no window */
 
-    lm_case(dev, "aligned dword", dev->lfb_base + LM_PAGE + 0x120u, LM_PAGE + 0x120u, 4, 0);
-    lm_case(dev, "aligned word", dev->lfb_base + LM_PAGE + 0x342u, LM_PAGE + 0x342u, 2, 0);
-    lm_case(dev, "dword in the last bytes of a page", dev->lfb_base + LM_PAGE + 0xffcu,
+    lm_case(dev, "aligned dword", dev->pci.bar[ATI_PCI_LFB] + LM_PAGE + 0x120u, LM_PAGE + 0x120u, 4, 0);
+    lm_case(dev, "aligned word", dev->pci.bar[ATI_PCI_LFB] + LM_PAGE + 0x342u, LM_PAGE + 0x342u, 2, 0);
+    lm_case(dev, "dword in the last bytes of a page", dev->pci.bar[ATI_PCI_LFB] + LM_PAGE + 0xffcu,
             LM_PAGE + 0xffcu, 4, 0);
-    lm_case(dev, "word in the last bytes of a page", dev->lfb_base + LM_PAGE + 0xffeu,
+    lm_case(dev, "word in the last bytes of a page", dev->pci.bar[ATI_PCI_LFB] + LM_PAGE + 0xffeu,
             LM_PAGE + 0xffeu, 2, 0);
     lm_case(dev, "dword crossing into the next page",
-            dev->lfb_base + 0x0034fffeu, 0x0034fffeu, 4, 1);
+            dev->pci.bar[ATI_PCI_LFB] + 0x0034fffeu, 0x0034fffeu, 4, 1);
 
     /* An aligned dword of a 5120-byte SURFACE window whose translated
        bytes lie in another 64 KB, and so another 4 KB page, than its
@@ -29999,7 +29999,7 @@ run_lfb_marks(void)
     }
     check_true("lfb marks: a SURFACE dword that moves to another 64 KB piece exists", win != 0);
     if (win)
-        lm_case(dev, "dword in a SURFACE window", dev->lfb_base + win, xa, 4, 1);
+        lm_case(dev, "dword in a SURFACE window", dev->pci.bar[ATI_PCI_LFB] + win, xa, 4, 1);
     wr(dev, 0x0b0c, 0);
 
     dev->svga.monitor->mon_changeframecount = cfc;
@@ -30680,7 +30680,7 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
             rage128_raster_submit_tri(dev, &rs, &v[0], &v[1], &v[2]);
             if (!d)
                 for (uint32_t i = 0; i < 64; i++)
-                    rage128_lfb_writew(dev->lfb_base + GL_TEX + i * 2, 0xf81f, dev);
+                    rage128_lfb_writew(dev->pci.bar[ATI_PCI_LFB] + GL_TEX + i * 2, 0xf81f, dev);
         }
         tk_end();
         atomic_store(&rage128_harness_idle_hook, NULL);

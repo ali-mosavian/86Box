@@ -194,6 +194,55 @@ typedef struct ati_pci_caps_t {
     uint16_t pmc;              /* the power management capability's PMC; 0: none */
 } ati_pci_caps_t;
 
+/* The configuration header the Rage 128 and the Radeon share: what a board
+   fixes, and what software writes. BAR0 is the prefetchable linear
+   aperture, BAR1 a 256-byte I/O block, BAR2 the register aperture, and the
+   expansion ROM BAR decodes 128 KB. */
+typedef struct ati_pci_desc_t {
+    uint16_t       device_id;
+    uint8_t        status;          /* STATUS bits 7:0: CAP_LIST, PCI_66_EN, FAST_BACK_CAPABLE */
+    uint8_t        command_h;       /* the writable bits of COMMAND's high byte */
+    uint8_t        adapter_id_w_rd; /* ADAPTER_ID_W at 4Ch reads back */
+    uint32_t       lfb_size;        /* the size MEM_BASE decodes */
+    uint32_t       reg_size;        /* the size REG_BASE decodes */
+    ati_pci_caps_t caps;
+} ati_pci_desc_t;
+
+/* The BARs, in order. */
+typedef enum ati_pci_bar_t {
+    ATI_PCI_LFB,  /* MEM_BASE */
+    ATI_PCI_IO,   /* IO_BASE */
+    ATI_PCI_REGS, /* REG_BASE */
+    ATI_PCI_BARS
+} ati_pci_bar_t;
+
+typedef struct ati_pci_t {
+    ati_pci_desc_t desc;
+    uint8_t        regs[256]; /* the writable bytes as written */
+    uint32_t       bar[ATI_PCI_BARS];
+    uint32_t       adapter_id;   /* ADAPTER_ID: the subsystem vendor | its id << 16 */
+    uint8_t        vga_disabled; /* the VGA_DISABLE strap: "other display controller" */
+    uint8_t        has_rom;      /* a flash sits behind the ROM interface */
+} ati_pci_t;
+
+/* What a configuration write changed, for the chip to follow. */
+#define ATI_PCI_DECODE  (1 << 0) /* COMMAND's decode enables or a BAR */
+#define ATI_PCI_COMMAND (1 << 1) /* COMMAND, bus mastering among it */
+#define ATI_PCI_ROM     (1 << 2) /* the expansion ROM BAR */
+#define ATI_PCI_POWER   (1 << 3) /* PMCSR */
+
+/* COMMAND, the BARs, the ROM BAR and the stored bytes to 0, so the card
+   decodes nothing until firmware enables it, and INTERRUPT_LINE to FFh. */
+void    ati_pci_reset(ati_pci_t *pci);
+uint8_t ati_pci_read(const ati_pci_t *pci, int addr);
+int     ati_pci_write(ati_pci_t *pci, int addr, uint8_t val);
+/* The expansion ROM's base, 0 while it is not enabled. */
+uint32_t ati_pci_rom_base(const ati_pci_t *pci);
+/* ADAPTER_ID at reset: a board's own strap (vendor | id << 16), else the
+   four ROM bytes at strap_at, else ATI and the device id. */
+void ati_pci_subsys_straps(ati_pci_t *pci, uint32_t board_strap, const uint8_t *rom, uint32_t rom_size,
+                           uint32_t strap_at);
+
 /* CAPABILITIES_PTR. */
 uint8_t ati_pci_caps_ptr(const ati_pci_caps_t *caps);
 /* A configuration read or write of addr: 1 when the capabilities answer

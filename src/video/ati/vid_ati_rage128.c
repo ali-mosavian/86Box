@@ -178,7 +178,7 @@ rage128_lfb_readb(uint32_t addr, void *priv)
 {
     rage128_t *dev = (rage128_t *) priv;
 
-    addr = (addr - dev->lfb_base) & dev->vram_mask;
+    addr = (addr - dev->pci.bar[ATI_PCI_LFB]) & dev->vram_mask;
     if (dev->surf_xlate_on) {
         uint32_t head;
         addr = rage128_surf_xlate(dev, addr, 1, &head);
@@ -221,7 +221,7 @@ static inline __attribute__((always_inline)) uint32_t
 rage128_lfb_read_n(uint32_t addr, void *priv, uint32_t len)
 {
     rage128_t *dev = (rage128_t *) priv;
-    uint32_t   off = (addr - dev->lfb_base) & dev->vram_mask;
+    uint32_t   off = (addr - dev->pci.bar[ATI_PCI_LFB]) & dev->vram_mask;
 
     if (dev->surf_xlate_on) {
         uint32_t head;
@@ -256,7 +256,7 @@ rage128_lfb_writeb(uint32_t addr, uint8_t val, void *priv)
     rage128_t *dev  = (rage128_t *) priv;
     svga_t    *svga = &dev->svga;
 
-    addr = (addr - dev->lfb_base) & dev->vram_mask;
+    addr = (addr - dev->pci.bar[ATI_PCI_LFB]) & dev->vram_mask;
     if (dev->surf_xlate_on) {
         uint32_t head;
         addr = rage128_surf_xlate(dev, addr, 1, &head);
@@ -276,7 +276,7 @@ rage128_lfb_write_full(uint32_t addr, uint32_t val, void *priv, uint32_t len)
 {
     rage128_t *dev  = (rage128_t *) priv;
     svga_t    *svga = &dev->svga;
-    uint32_t   off  = (addr - dev->lfb_base) & dev->vram_mask;
+    uint32_t   off  = (addr - dev->pci.bar[ATI_PCI_LFB]) & dev->vram_mask;
 
     if (dev->surf_xlate_on) {
         uint32_t head;
@@ -340,7 +340,7 @@ rage128_lfb_write_n(uint32_t addr, uint32_t val, void *priv, uint32_t len)
 {
     rage128_t *dev  = (rage128_t *) priv;
     svga_t    *svga = &dev->svga;
-    uint32_t   off  = (addr - dev->lfb_base) & dev->vram_mask;
+    uint32_t   off  = (addr - dev->pci.bar[ATI_PCI_LFB]) & dev->vram_mask;
 
     if (dev->surf_xlate_on || ((off & 0xfffu) > 0x1000u - len) || dev->gfx3d_gpu) {
         if (len == 2)
@@ -524,7 +524,7 @@ rage128_agp_read_n(uint32_t addr, void *priv, void *dst, uint32_t len)
 {
     rage128_t *dev = (rage128_t *) priv;
 
-    rage128_agp_image_read(dev, addr - dev->lfb_base, (uint8_t *) dst, len);
+    rage128_agp_image_read(dev, addr - dev->pci.bar[ATI_PCI_LFB], (uint8_t *) dst, len);
     cycles -= rage128_lfb_read_timing(dev, len);
 }
 
@@ -533,7 +533,7 @@ rage128_agp_write_n(uint32_t addr, void *priv, const void *src, uint32_t len)
 {
     rage128_t *dev = (rage128_t *) priv;
 
-    rage128_agp_image_write(dev, addr - dev->lfb_base, (const uint8_t *) src, len);
+    rage128_agp_image_write(dev, addr - dev->pci.bar[ATI_PCI_LFB], (const uint8_t *) src, len);
     cycles -= rage128_lfb_write_timing(dev, len);
 }
 
@@ -914,7 +914,7 @@ rage128_reg_read32(rage128_t *dev, uint32_t off)
                p. 2-6 / PDF 16), so they follow BAR0 rather than read 0.
                APER_0_BASE is [31:26] (RRG: CONFIG_APER_0_BASE, p. 3-12 /
                PDF 30), and BAR0 is already 64 MB aligned. */
-            return dev->lfb_base & RAGE128_APER_0_BASE_MASK;
+            return dev->pci.bar[ATI_PCI_LFB] & RAGE128_APER_0_BASE_MASK;
         case RAGE128_CONFIG_APER_1_BASE:
             /* APER_1_BASE is [31:25], and "Bit 0 of this field is
                hardwired to ONE" means register bit 25, not bit 0 (RRG:
@@ -926,7 +926,7 @@ rage128_reg_read32(rage128_t *dev, uint32_t off)
                PDF 16); the device maps that upper half as the AGP image
                window only, which is where AGP_APER_OFFSET (32 MB) places
                the image within aperture 0. */
-            return (dev->lfb_base & RAGE128_APER_1_BASE_MASK) | R128_CARD_AGP_HALF;
+            return (dev->pci.bar[ATI_PCI_LFB] & RAGE128_APER_1_BASE_MASK) | R128_CARD_AGP_HALF;
         case RAGE128_CONFIG_APER_SIZE:
             /* 32 MB whatever the fitted VRAM: the field's default, with
                bits 24:0 hardwired to zero (RRG: CONFIG_APER_SIZE,
@@ -939,7 +939,7 @@ rage128_reg_read32(rage128_t *dev, uint32_t off)
                of the field, register bit 13, is hardwired to one, so with
                BAR2 16 KB aligned it reads BAR2 plus 8 KB: the upper copy
                in BAR2. */
-            return (dev->mmio_base & RAGE128_REG_1_BASE_MASK)
+            return (dev->pci.bar[ATI_PCI_REGS] & RAGE128_REG_1_BASE_MASK)
                 | (RAGE128_REG_APER_MASK + 1);
         case RAGE128_CONFIG_REG_APER_SIZE:
             return 0x00002000; /* RRG: CONFIG_REG_APER_SIZE, p. 3-202 / PDF 220 */
@@ -976,11 +976,11 @@ rage128_reg_read32(rage128_t *dev, uint32_t off)
                    vid_ati_rage128_maxx.c, comes up as a motherboard
                    implementation. */
                 uint32_t straps = 0;
-                if (dev->vga_disabled)
+                if (dev->pci.vga_disabled)
                     straps |= RAGE128_XSTRAP_VGA_DISABLE;
                 if (!dev->is_agp)
                     straps |= RAGE128_XSTRAP_BUS_CLK_SEL;
-                if (dev->has_bios_rom)
+                if (dev->pci.has_rom)
                     straps |= RAGE128_XSTRAP_ADDIN_CARD;
                 return straps;
             }
@@ -1732,7 +1732,7 @@ rage128_reg_poke(rage128_t *dev, uint32_t off, uint32_t val)
    selects a copy, not a register. The fold is done here rather than in
    rage128_reg_read32 and rage128_reg_write because those also take
    MM_INDEX addresses, which are register offsets, not BAR offsets. */
-#define RAGE128_REG_OFF(dev, addr) (((addr) - (dev)->mmio_base) & RAGE128_REG_APER_MASK)
+#define RAGE128_REG_OFF(dev, addr) (((addr) - (dev)->pci.bar[ATI_PCI_REGS]) & RAGE128_REG_APER_MASK)
 
 static uint8_t
 rage128_mmio_readb(uint32_t addr, void *priv)
@@ -1915,7 +1915,7 @@ static uint32_t
 rage128_io_inl(uint16_t port, void *priv)
 {
     rage128_t *dev = (rage128_t *) priv;
-    uint32_t   v   = rage128_reg_read32(dev, (uint32_t) (port - dev->io_base) & 0xff);
+    uint32_t   v   = rage128_reg_read32(dev, (uint32_t) (port - dev->pci.bar[ATI_PCI_IO]) & 0xff);
     return v;
 }
 
@@ -1923,7 +1923,7 @@ static uint8_t
 rage128_io_inb(uint16_t port, void *priv)
 {
     rage128_t *dev = (rage128_t *) priv;
-    uint32_t   off = (uint32_t) (port - dev->io_base) & 0xff;
+    uint32_t   off = (uint32_t) (port - dev->pci.bar[ATI_PCI_IO]) & 0xff;
     uint8_t    v   = rage128_reg_read32(dev, off) >> ((off & 3) * 8);
     return v;
 }
@@ -1932,7 +1932,7 @@ static uint16_t
 rage128_io_inw(uint16_t port, void *priv)
 {
     rage128_t *dev = (rage128_t *) priv;
-    uint32_t   off = (uint32_t) (port - dev->io_base) & 0xff;
+    uint32_t   off = (uint32_t) (port - dev->pci.bar[ATI_PCI_IO]) & 0xff;
     uint16_t   v   = rage128_reg_read32(dev, off) >> ((off & 2) * 8);
     return v;
 }
@@ -1941,14 +1941,14 @@ static void
 rage128_io_outl(uint16_t port, uint32_t val, void *priv)
 {
     rage128_t *dev = (rage128_t *) priv;
-    rage128_reg_write(dev, (uint32_t) (port - dev->io_base) & 0xff, val, 0xffffffffu);
+    rage128_reg_write(dev, (uint32_t) (port - dev->pci.bar[ATI_PCI_IO]) & 0xff, val, 0xffffffffu);
 }
 
 static void
 rage128_io_outb(uint16_t port, uint8_t val, void *priv)
 {
     rage128_t *dev = (rage128_t *) priv;
-    uint32_t   off = (uint32_t) (port - dev->io_base) & 0xff;
+    uint32_t   off = (uint32_t) (port - dev->pci.bar[ATI_PCI_IO]) & 0xff;
     uint32_t   sh  = (off & 3) * 8;
     rage128_reg_write(dev, off, (uint32_t) val << sh, 0xffu << sh);
 }
@@ -1957,7 +1957,7 @@ static void
 rage128_io_outw(uint16_t port, uint16_t val, void *priv)
 {
     rage128_t *dev = (rage128_t *) priv;
-    uint32_t   off = (uint32_t) (port - dev->io_base) & 0xff;
+    uint32_t   off = (uint32_t) (port - dev->pci.bar[ATI_PCI_IO]) & 0xff;
     uint32_t   sh  = (off & 2) * 8;
     rage128_reg_write(dev, off, (uint32_t) val << sh, 0xffffu << sh);
 }
@@ -1977,11 +1977,11 @@ static void
 rage128_io_set(rage128_t *dev)
 {
     rage128_io_remove(dev);
-    if ((dev->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_IO) && dev->io_base) {
-        io_sethandler(dev->io_base, RAGE128_IO_SIZE,
+    if ((dev->pci.regs[PCI_REG_COMMAND] & PCI_COMMAND_IO) && dev->pci.bar[ATI_PCI_IO]) {
+        io_sethandler(dev->pci.bar[ATI_PCI_IO], RAGE128_IO_SIZE,
                       rage128_io_inb, rage128_io_inw, rage128_io_inl,
                       rage128_io_outb, rage128_io_outw, rage128_io_outl, dev);
-        dev->io_mapped = dev->io_base;
+        dev->io_mapped = dev->pci.bar[ATI_PCI_IO];
     }
 }
 
@@ -1997,7 +1997,7 @@ rage128_vga_decode_update(rage128_t *dev)
     io_removehandler(0x03a0, 0x0040,
                      rage128_vga_in, NULL, NULL,
                      rage128_vga_out, NULL, NULL, dev);
-    if (!dev->vga_disabled && !(dev->config_cntl & RAGE128_CFG_VGA_IO_DIS)) {
+    if (!dev->pci.vga_disabled && !(dev->config_cntl & RAGE128_CFG_VGA_IO_DIS)) {
         if (!(dev->svga.miscout & 0x01))
             io_sethandler(0x03a0, 0x0020,
                           rage128_vga_in, NULL, NULL,
@@ -2030,28 +2030,28 @@ rage128_config_cntl_write(rage128_t *dev, uint32_t val, uint32_t mask)
 static void
 rage128_update_mappings(rage128_t *dev)
 {
-    if (!(dev->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_MEM)) {
+    if (!(dev->pci.regs[PCI_REG_COMMAND] & PCI_COMMAND_MEM)) {
         mem_mapping_disable(&dev->lfb_mapping);
         mem_mapping_disable(&dev->agp_mapping);
         mem_mapping_disable(&dev->mmio_mapping);
         return;
     }
 
-    if (dev->lfb_base) {
+    if (dev->pci.bar[ATI_PCI_LFB]) {
         /* The fitted VRAM is mapped at the bottom of the 64 MB BAR0. The
            upper 32 MB is the AGP image window, whose handlers forward to
            the chipset's AGP aperture; until AGP_BASE is programmed they
            reach no bus. */
-        mem_mapping_set_addr(&dev->lfb_mapping, dev->lfb_base, dev->vram_size);
-        mem_mapping_set_addr(&dev->agp_mapping, dev->lfb_base + R128_CARD_AGP_HALF,
+        mem_mapping_set_addr(&dev->lfb_mapping, dev->pci.bar[ATI_PCI_LFB], dev->vram_size);
+        mem_mapping_set_addr(&dev->agp_mapping, dev->pci.bar[ATI_PCI_LFB] + R128_CARD_AGP_HALF,
                              R128_CARD_AGP_HALF);
     } else {
         mem_mapping_disable(&dev->lfb_mapping);
         mem_mapping_disable(&dev->agp_mapping);
     }
 
-    if (dev->mmio_base)
-        mem_mapping_set_addr(&dev->mmio_mapping, dev->mmio_base, RAGE128_MMIO_SIZE);
+    if (dev->pci.bar[ATI_PCI_REGS])
+        mem_mapping_set_addr(&dev->mmio_mapping, dev->pci.bar[ATI_PCI_REGS], RAGE128_MMIO_SIZE);
     else
         mem_mapping_disable(&dev->mmio_mapping);
 }
@@ -2059,8 +2059,6 @@ rage128_update_mappings(rage128_t *dev)
 /* ------------------------------------------------------------------ */
 /* PCI configuration space.                                            */
 /* ------------------------------------------------------------------ */
-static uint8_t rage128_pci_read_reg(int addr, const rage128_t *dev);
-
 /* The capabilities (vid_ati_pci.c, and the values in
    vid_ati_rage128_regs.h): the AGP board's AGP and power management, the
    PCI board's power management alone. */
@@ -2081,302 +2079,90 @@ rage128_pci_caps(const rage128_t *dev)
     return dev->is_agp ? &agp : &pci;
 }
 
+/* The board's configuration header (vid_ati_pci.c). STATUS reads
+   CAP_LIST, PCI_66_EN and FAST_BACK_CAPABLE, all read-only with default
+   1 (RRG: STATUS, pp. 3-3-3-4 / PDF 21-22). The guide does not describe
+   PCI_66_EN. ATI's errata for the Rage 128 GL and VR lists the 66 MHz
+   capability bit reading 1 in 33 MHz PCI implementations as a defect of
+   the A13 engineering sample, fixed in the A21 (Rage 128 Rev A13 Errata
+   & Branding, ER_R4B1, item 6). It does not say how the fixed chip sets
+   the bit, so clearing it on the PCI board, a 33 MHz part, and keeping
+   the default on the AGP board is modeled. Of COMMAND's high byte only
+   FAST_B2B_EN [9] is read-write (RRG: COMMAND, p. 3-3 / PDF 21), and
+   ADAPTER_ID_W is write-only (RRG: ADAPTER_ID_W, p. 3-9 / PDF 27). */
+static ati_pci_desc_t
+rage128_pci_desc(const rage128_t *dev)
+{
+    return (ati_pci_desc_t) {
+        .device_id = dev->chip->device_id,
+        .status    = PCI_STATUS_L_CAPAB | PCI_STATUS_L_FAST_B2B | (dev->is_agp ? PCI_STATUS_L_66MHZ : 0),
+        .command_h = PCI_COMMAND_H_FAST_B2B,
+        .lfb_size  = RAGE128_LFB_SIZE,
+        .reg_size  = RAGE128_MMIO_SIZE,
+        .caps      = *rage128_pci_caps(dev),
+    };
+}
+
+/* The expansion ROM follows its BAR. The mapped window stays 64 KB, the
+   size of the ROM image, inside the BAR's 128 KB decode. */
+static void
+rage128_rom_update(rage128_t *dev)
+{
+    const uint32_t base = ati_pci_rom_base(&dev->pci);
+
+    if (!dev->pci.has_rom)
+        return;
+    if (base) {
+        mem_mapping_set_addr(&dev->bios_rom.mapping, base, RAGE128_ROM_SIZE);
+        mem_mapping_enable(&dev->bios_rom.mapping);
+    } else
+        mem_mapping_disable(&dev->bios_rom.mapping);
+}
+
 static uint8_t
 rage128_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
 {
     const rage128_t *dev = (rage128_t *) priv;
-    uint8_t          val = rage128_pci_read_reg(addr, dev);
 
-    return val;
-}
-
-static uint8_t
-rage128_pci_read_reg(int addr, const rage128_t *dev)
-{
-    switch (addr) {
-        case PCI_REG_VENDOR_ID_L:
-            return RAGE128_PCI_VENDOR & 0xff;
-        case PCI_REG_VENDOR_ID_H:
-            return RAGE128_PCI_VENDOR >> 8;
-        case PCI_REG_DEVICE_ID_L:
-            return dev->pci_device_id & 0xff;
-        case PCI_REG_DEVICE_ID_H:
-            return dev->pci_device_id >> 8;
-        case PCI_REG_COMMAND:
-            /* AD_STEPPING [7] is read-only 1 (RRG: COMMAND, p. 3-3 /
-               PDF 21). */
-            return dev->pci_regs[PCI_REG_COMMAND] | 0x80;
-        case PCI_REG_COMMAND_H:
-            /* Of the high byte only FAST_B2B_EN [9] is read-write;
-               SERR_EN [8] and the bits above are read-only 0 (RRG:
-               COMMAND, p. 3-3 / PDF 21). */
-            return dev->pci_regs[PCI_REG_COMMAND_H] & PCI_COMMAND_H_FAST_B2B;
-        case PCI_REG_STATUS_L:
-            /* CAP_LIST, PCI_66_EN and FAST_BACK_CAPABLE, all read-only
-               with default 1 (RRG: STATUS, pp. 3-3-3-4 / PDF 21-22). The
-               guide does not describe PCI_66_EN. ATI's errata for the
-               Rage 128 GL and VR lists the 66 MHz capability bit reading
-               1 in 33 MHz PCI implementations as a defect of the A13
-               engineering sample, fixed in the A21 (Rage 128 Rev A13
-               Errata & Branding, ER_R4B1, item 6). It does not say how
-               the fixed chip sets the bit, so clearing it on the PCI
-               board, a 33 MHz part, and keeping the default on the AGP
-               board is modeled. */
-            if (dev->is_agp)
-                return PCI_STATUS_L_CAPAB | PCI_STATUS_L_66MHZ | PCI_STATUS_L_FAST_B2B;
-            return PCI_STATUS_L_CAPAB | PCI_STATUS_L_FAST_B2B;
-        case PCI_REG_STATUS_H:
-            return PCI_DEVSEL_MEDIUM; /* DEVSEL_TIMING = 01 (RRG: STATUS, p. 3-4 / PDF 22) */
-        case PCI_REG_CACHELINE_SIZE:
-        case PCI_REG_LATENCY_TIMER:
-            /* Read/write, 8 bits, default 0 (RRG: CACHE_LINE and LATENCY,
-               p. 3-5 / PDF 23). */
-            return dev->pci_regs[addr];
-        case PCI_REG_REVISION:
-            return 0x00;
-        case PCI_REG_PROG_IF:
-            return 0x00;
-        case PCI_REG_SUBCLASS:
-            /* The guide's SUB_CLASS has one field, SUB_CLASS_INF [7],
-               with default 1 and no description (RRG: SUB_CLASS, p. 3-5 /
-               PDF 23). The device ties that bit to the VGA_DISABLE strap:
-               a primary board reads 0x00, a VGA-compatible controller,
-               and a VGA_DISABLE-strapped board reads 0x80, other display
-               controller, the PCI class code for a display device that
-               is not a VGA, so a BIOS assigns it resources instead of
-               skipping it as a second VGA. The tie to the strap is
-               modeled. */
-            return dev->vga_disabled ? 0x80 : 0x00;
-        case PCI_REG_CLASS:
-            return 0x03; /* display controller */
-        case 0x0e:
-            return 0x00; /* header type */
-        /* BAR0: the 64 MB linear framebuffer aperture, lower 32 MB local
-           VRAM and upper 32 MB the AGP image window. PREFETCH_EN [3]
-           reads 1 and MEM_BASE decodes bits 31:26 (RRG: MEM_BASE,
-           p. 3-6 / PDF 24). */
-        case PCI_REG_BAR0_BYTE0:
-            return 0x08;
-        case PCI_REG_BAR0_BYTE1:
-        case PCI_REG_BAR0_BYTE2:
-            return 0x00;
-        case PCI_REG_BAR0_BYTE3:
-            return (dev->lfb_base >> 24) & 0xff;
-        /* BAR1: the 256-byte I/O block; BLOCK_IO_BIT reads 1 and IO_BASE
-           decodes bits 31:8 (RRG: IO_BASE, p. 3-7 / PDF 25). */
-        case PCI_REG_BAR1_BYTE0:
-            return 0x01;
-        case PCI_REG_BAR1_BYTE1:
-            return (dev->io_base >> 8) & 0xff;
-        case PCI_REG_BAR1_BYTE2:
-            return (dev->io_base >> 16) & 0xff;
-        case PCI_REG_BAR1_BYTE3:
-            return (dev->io_base >> 24) & 0xff;
-        /* BAR2: the 16 KB memory-mapped register block; REG_BASE decodes
-           bits 31:14 (RRG: REG_BASE, p. 3-7 / PDF 25). */
-        case 0x18:
-            return 0x00;
-        case 0x19:
-            return (dev->mmio_base >> 8) & 0xff;
-        case 0x1a:
-            return (dev->mmio_base >> 16) & 0xff;
-        case 0x1b:
-            return (dev->mmio_base >> 24) & 0xff;
-        /* ADAPTER_ID, the subsystem vendor and id: read-only here (RRG:
-           ADAPTER_ID, p. 3-7 / PDF 25), loaded from the ROM straps at
-           reset and by writes to the ADAPTER_ID_W alias at 0x4c. */
-        case 0x2c:
-            return dev->pci_subsys_vendor & 0xff;
-        case 0x2d:
-            return dev->pci_subsys_vendor >> 8;
-        case 0x2e:
-            return dev->pci_subsys_id & 0xff;
-        case 0x2f:
-            return dev->pci_subsys_id >> 8;
-        /* Expansion ROM BAR (RRG: BIOS_ROM, p. 3-8 / PDF 26). With no
-           flash behind the chip's ROM interface it is hardwired to zero:
-           a size probe then reads back 0, which is how a PCI device says
-           it has no expansion ROM, so firmware neither maps nor runs one
-           for it. */
-        case PCI_REG_ROM_BAR_BYTE0:
-            return dev->has_bios_rom ? (dev->pci_regs[PCI_REG_ROM_BAR_BYTE0] & 0x01) : 0x00;
-        case PCI_REG_ROM_BAR_BYTE1:
-            return 0x00;
-        case PCI_REG_ROM_BAR_BYTE2:
-            return dev->has_bios_rom ? dev->pci_regs[PCI_REG_ROM_BAR_BYTE2] : 0x00;
-        case PCI_REG_ROM_BAR_BYTE3:
-            return dev->has_bios_rom ? dev->pci_regs[PCI_REG_ROM_BAR_BYTE3] : 0x00;
-        case PCI_REG_CAPS_PTR:
-            return ati_pci_caps_ptr(rage128_pci_caps(dev));
-        case PCI_REG_INT_LINE:
-            return dev->pci_regs[PCI_REG_INT_LINE];
-        case PCI_REG_INT_PIN:
-            return PCI_INTA;
-        case PCI_REG_MIN_GRANT:
-            return 0x08; /* RRG: MIN_GRANT, p. 3-9 / PDF 27 */
-        case PCI_REG_MAX_LAT:
-            return 0x00; /* RRG: MAX_LATENCY, p. 3-9 / PDF 27 */
-
-        default:
-            {
-                uint8_t val;
-
-                if (ati_pci_caps_read(rage128_pci_caps(dev), dev->pci_regs, addr, &val))
-                    return val;
-            }
-            return 0x00;
-    }
+    return ati_pci_read(&dev->pci, addr);
 }
 
 static void
 rage128_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void *priv)
 {
-    rage128_t *dev = (rage128_t *) priv;
+    rage128_t    *dev     = (rage128_t *) priv;
+    const uint8_t pmcsr   = dev->pci.regs[ATI_PCI_RAGE_PM_CAP + 4];
+    const int     changed = ati_pci_write(&dev->pci, addr, val);
 
-    switch (addr) {
-        case PCI_REG_COMMAND:
-            /* The writable bits of the low byte: IO_ACCESS_EN,
-               MEM_ACCESS_EN, BUS_MASTER_EN and PAL_SNOOP_EN (RRG:
-               COMMAND, pp. 3-2-3-3 / PDF 20-21). */
-            dev->pci_regs[PCI_REG_COMMAND] = val & 0x27;
-            rage128_update_mappings(dev);
-            rage128_io_set(dev);
-            /* Setting BUS_MASTER_EN lets a ring armed while bus
-               mastering was blocked start fetching. */
-            if (dev->cce_thread)
-                rage128_pm4_kick(dev);
-            break;
-        case PCI_REG_COMMAND_H:
-            /* FAST_B2B_EN [9] is the only writable bit of the high byte
-               (RRG: COMMAND, p. 3-3 / PDF 21). It changes no decode, so
-               the mappings and the executor are left alone. */
-            dev->pci_regs[PCI_REG_COMMAND_H] = val & PCI_COMMAND_H_FAST_B2B;
-            break;
-        case PCI_REG_CACHELINE_SIZE:
-        case PCI_REG_LATENCY_TIMER:
-            /* Read/write, 8 bits (RRG: CACHE_LINE and LATENCY, p. 3-5 /
-               PDF 23). */
-            dev->pci_regs[addr] = val;
-            break;
-        case PCI_REG_BAR0_BYTE3:
-            dev->lfb_base = ((uint32_t) val << 24) & ~(RAGE128_LFB_SIZE - 1u);
-            rage128_update_mappings(dev);
-            break;
-        case PCI_REG_BAR1_BYTE1:
-            dev->io_base = (dev->io_base & 0xffff00ff) | ((uint32_t) val << 8);
-            dev->io_base &= 0xffffff00;
-            rage128_io_set(dev);
-            break;
-        case PCI_REG_BAR1_BYTE2:
-            dev->io_base = (dev->io_base & 0xff00ffff) | ((uint32_t) val << 16);
-            dev->io_base &= 0xffffff00;
-            rage128_io_set(dev);
-            break;
-        case PCI_REG_BAR1_BYTE3:
-            dev->io_base = (dev->io_base & 0x00ffffff) | ((uint32_t) val << 24);
-            dev->io_base &= 0xffffff00;
-            rage128_io_set(dev);
-            break;
-        case 0x19:
-            dev->mmio_base = (dev->mmio_base & 0xffff00ff) | ((uint32_t) val << 8);
-            dev->mmio_base &= 0xffffc000;
-            rage128_update_mappings(dev);
-            break;
-        case 0x1a:
-            dev->mmio_base = (dev->mmio_base & 0xff00ffff) | ((uint32_t) val << 16);
-            dev->mmio_base &= 0xffffc000;
-            rage128_update_mappings(dev);
-            break;
-        case 0x1b:
-            dev->mmio_base = (dev->mmio_base & 0x00ffffff) | ((uint32_t) val << 24);
-            dev->mmio_base &= 0xffffc000;
-            rage128_update_mappings(dev);
-            break;
-        case PCI_REG_ROM_BAR_BYTE0:
-        case PCI_REG_ROM_BAR_BYTE2:
-        case PCI_REG_ROM_BAR_BYTE3:
-            /* BIOS_ROM bits 16:1 are reserved and BIOS_BASE_ADDR is
-               31:17 (RRG: BIOS_ROM, p. 3-8 / PDF 26), so bit 16, byte 2
-               bit 0, is not stored. An all-ones size probe reads back
-               0xfffe0000 in the address bits, a 128 KB decode, and the
-               base is 128 KB aligned. The mapped window stays 64 KB, the
-               size of the ROM image. */
-            if (!dev->has_bios_rom)
-                return;
-            dev->pci_regs[addr] = (addr == PCI_REG_ROM_BAR_BYTE2) ? (val & 0xfe) : val;
-            if (dev->pci_regs[PCI_REG_ROM_BAR_BYTE0] & 0x01) {
-                uint32_t romaddr = ((uint32_t) dev->pci_regs[PCI_REG_ROM_BAR_BYTE3] << 24) | ((uint32_t) dev->pci_regs[PCI_REG_ROM_BAR_BYTE2] << 16);
-                mem_mapping_set_addr(&dev->bios_rom.mapping, romaddr, RAGE128_ROM_SIZE);
-                mem_mapping_enable(&dev->bios_rom.mapping);
-            } else
-                mem_mapping_disable(&dev->bios_rom.mapping);
-            break;
-        case PCI_REG_INT_LINE:
-            dev->pci_regs[PCI_REG_INT_LINE] = val;
-            break;
-        case 0x4c:
-        case 0x4d:
-            /* ADAPTER_ID_W, the write-only alias of the read-only
-               ADAPTER_ID at 0x2c (RRG: ADAPTER_ID_W, p. 3-9 / PDF 27). A
-               system BIOS uses it to load the subsystem ids of a chip on
-               the motherboard, whose straps live in the system BIOS
-               (GCS: Standard Boot-up Sequence, configuration 2, p. 4-29 /
-               PDF 77). */
-            dev->pci_subsys_vendor = (addr == 0x4c)
-                ? (dev->pci_subsys_vendor & 0xff00) | val
-                : (dev->pci_subsys_vendor & 0x00ff) | ((uint16_t) val << 8);
-            break;
-        case 0x4e:
-        case 0x4f:
-            dev->pci_subsys_id = (addr == 0x4e)
-                ? (dev->pci_subsys_id & 0xff00) | val
-                : (dev->pci_subsys_id & 0x00ff) | ((uint16_t) val << 8);
-            break;
-        case ATI_PCI_RAGE_PM_CAP + 4:
-            {
-                const uint8_t old = dev->pci_regs[addr];
-
-                ati_pci_caps_write(rage128_pci_caps(dev), dev->pci_regs, addr, val);
-                /* Outside D0 the analog DAC powers down by itself (RRG:
-                   DAC_CNTL, p. 3-125 / PDF 143); the display block
-                   redraws when that changes what the DAC puts out.
-                   Nothing else follows the power state. */
-                rage128_dac_power_state_written(dev, old);
-            }
-            break;
-        default:
-            ati_pci_caps_write(rage128_pci_caps(dev), dev->pci_regs, addr, val);
-            break;
+    if (changed & ATI_PCI_DECODE) {
+        rage128_update_mappings(dev);
+        rage128_io_set(dev);
     }
+    /* Setting BUS_MASTER_EN lets a ring armed while bus mastering was
+       blocked start fetching. */
+    if ((changed & ATI_PCI_COMMAND) && dev->cce_thread)
+        rage128_pm4_kick(dev);
+    if (changed & ATI_PCI_ROM)
+        rage128_rom_update(dev);
+    /* Outside D0 the analog DAC powers down by itself (RRG: DAC_CNTL,
+       p. 3-125 / PDF 143); the display block redraws when that changes
+       what the DAC puts out. Nothing else follows the power state. */
+    if (changed & ATI_PCI_POWER)
+        rage128_dac_power_state_written(dev, pmcsr);
 }
 
 /* ------------------------------------------------------------------ */
 /* Lifecycle.                                                          */
 /* ------------------------------------------------------------------ */
-/* ROM-based straps: right after PCI reset the chip's ROM state machine
-   reads the subsystem vendor and id from bytes 0x70-0x73 of the flash
-   (GCS: Standard Boot-up Sequence, p. 4-29 / PDF 77; GCS: ROM Based
-   Straps, Table 4-9, p. 4-35 / PDF 83). A multi-chip board can pass
-   them in through subsys_strap for a chip with no flash of its own.
-   With neither, the chip defaults them to 0x1002 and its own device id
-   (GCS: Standard Boot-up Sequence, p. 4-30 / PDF 78), and a system BIOS
-   may then load them through the ADAPTER_ID_W alias at 0x4c. */
+/* ROM-based straps: the subsystem ids from ROM bytes 0x70-0x73 (GCS:
+   ROM Based Straps, Table 4-9, p. 4-35 / PDF 83), or from the board for
+   a chip with no flash (vid_ati_pci.c). */
 static void
 rage128_subsys_straps(rage128_t *dev)
 {
-    const uint8_t *rom = dev->has_bios_rom ? dev->bios_rom.rom : NULL;
+    const uint8_t *rom = dev->pci.has_rom ? dev->bios_rom.rom : NULL;
 
-    if (dev->subsys_strap) {
-        dev->pci_subsys_vendor = dev->subsys_strap & 0xffff;
-        dev->pci_subsys_id     = dev->subsys_strap >> 16;
-    } else if (rom && dev->bios_rom.sz >= RAGE128_ROM_STRAP_SUBSYS + 4) {
-        rom += RAGE128_ROM_STRAP_SUBSYS;
-        dev->pci_subsys_vendor = rom[0] | (rom[1] << 8);
-        dev->pci_subsys_id     = rom[2] | (rom[3] << 8);
-    } else {
-        dev->pci_subsys_vendor = RAGE128_PCI_VENDOR;
-        dev->pci_subsys_id     = dev->pci_device_id;
-    }
+    ati_pci_subsys_straps(&dev->pci, dev->subsys_strap, rom, rom ? dev->bios_rom.sz : 0, RAGE128_ROM_STRAP_SUBSYS);
 }
 
 /* Reset: the chip-core registers return to the guide's per-field
@@ -2413,44 +2199,19 @@ rage128_reset(void *priv)
     atomic_store(&dev->gui_idle_event, 0);
     rage128_gen_int_update(dev);
 
-    /* The stored read/write configuration bytes return to their
-       defaults, all 0: CACHE_LINE and LATENCY (RRG: CACHE_LINE and
-       LATENCY, p. 3-5 / PDF 23), AGP_COMMAND (RRG: AGP_COMMAND, p. 3-185 /
-       PDF 203) and the PMI_PMCSR_REG power state (RRG: PMI_PMCSR_REG,
-       p. 3-190 / PDF 208). */
-    dev->pci_regs[PCI_REG_CACHELINE_SIZE] = 0x00;
-    dev->pci_regs[PCI_REG_LATENCY_TIMER]  = 0x00;
-    dev->pci_regs[0x58]                   = 0x00;
-    dev->pci_regs[0x59]                   = 0x00;
-    dev->pci_regs[0x5a]                   = 0x00;
-    dev->pci_regs[0x5b]                   = 0x00;
-    dev->pci_regs[0x60]                   = 0x00;
-
-    /* COMMAND, the three BAR bases and the ROM BAR reset to 0, so the
-       card decodes nothing until firmware enables it, and
-       INTERRUPT_LINE resets to 0xff (RRG: COMMAND, p. 3-2 / PDF 20;
-       RRG: MEM_BASE, IO_BASE and REG_BASE, pp. 3-6-3-7 / PDF 24-25;
-       RRG: BIOS_ROM and INTERRUPT_LINE, p. 3-8 / PDF 26). The mapping
-       updates after the stores remove the now-disabled decodes. */
-    dev->pci_regs[PCI_REG_COMMAND]       = 0x00;
-    dev->pci_regs[PCI_REG_COMMAND_H]     = 0x00;
-    dev->pci_regs[PCI_REG_INT_LINE]      = 0xff;
-    dev->pci_regs[PCI_REG_ROM_BAR_BYTE0] = 0x00;
-    dev->pci_regs[PCI_REG_ROM_BAR_BYTE2] = 0x00;
-    dev->pci_regs[PCI_REG_ROM_BAR_BYTE3] = 0x00;
-    dev->lfb_base                        = 0;
-    dev->io_base                         = 0;
-    dev->mmio_base                       = 0;
+    /* The configuration space resets, so the card decodes nothing until
+       firmware enables it (vid_ati_pci.c). The mapping updates remove the
+       now-disabled decodes. */
+    ati_pci_reset(&dev->pci);
     rage128_update_mappings(dev);
     rage128_io_set(dev);
-    if (dev->has_bios_rom)
-        mem_mapping_disable(&dev->bios_rom.mapping);
+    rage128_rom_update(dev);
 
     dev->bus_cntl  = RAGE128_BUS_CNTL_DEFAULT;
     dev->bus_cntl1 = 0x00000000;
     /* CFG_VGA_IO_DIS [9] resets from the VGA_DISABLE strap (RRG:
        CONFIG_CNTL, p. 3-10 / PDF 28). */
-    dev->config_cntl = dev->vga_disabled ? RAGE128_CFG_VGA_IO_DIS : 0x00000000;
+    dev->config_cntl = dev->pci.vga_disabled ? RAGE128_CFG_VGA_IO_DIS : 0x00000000;
     rage128_endian_apply(dev); /* endian fields reset to 0: unswapped handlers */
     dev->gen_reset_cntl = 0x00000000;
     /* CONFIG_MEMSIZE resets to the fitted VRAM size, not the guide's
@@ -2591,7 +2352,7 @@ rage128_chip_init(const device_t *info, const rage128_chip_cfg_t *cfg)
     board              = &rage128_boards[info->local];
     dev->is_agp        = !!(info->flags & DEVICE_AGP);
     dev->chip          = board->chip;
-    dev->pci_device_id = board->chip->device_id;
+    dev->pci.desc      = rage128_pci_desc(dev);
     dev->ref_freq_hz   = board->ref_freq_hz;
 
     /* A board installed as a secondary video card (86Box adds video
@@ -2600,8 +2361,8 @@ rage128_chip_init(const device_t *info, const rage128_chip_cfg_t *cfg)
        extended mode controller" (GCS: External Straps, p. 4-32 /
        PDF 80): no legacy VGA I/O or A0000-BFFFF decode, and the driver
        reaches it through its BARs only. */
-    dev->vga_disabled = cfg ? cfg->vga_disabled : (device_get_instance() > 1);
-    dev->has_bios_rom = cfg ? (cfg->rom_path != NULL) : 1;
+    dev->pci.vga_disabled = cfg ? cfg->vga_disabled : (device_get_instance() > 1);
+    dev->pci.has_rom      = cfg ? (cfg->rom_path != NULL) : 1;
     if (cfg) {
         dev->subsys_strap = cfg->subsys_strap;
         dev->cap_tag      = cfg->cap_tag;
@@ -2745,7 +2506,7 @@ rage128_chip_init(const device_t *info, const rage128_chip_cfg_t *cfg)
        during POST, then shadows and runs it, as for vid_voodoo_banshee.c
        and vid_ati_mach64.c. A chip with no flash of its own has no ROM
        BAR at all. */
-    if (dev->has_bios_rom) {
+    if (dev->pci.has_rom) {
         rom_init(&dev->bios_rom,
                  cfg ? cfg->rom_path : board->rom_path,
                  0xc0000, RAGE128_ROM_SIZE, RAGE128_ROM_SIZE - 1, 0, MEM_MAPPING_EXTERNAL);

@@ -560,9 +560,9 @@ maxx_init(const device_t *info)
     maxx_route_output(maxx);
 
     rage128_log("MAXX: two chips, A subsys %04x (%s), B subsys %04x (VGA_DISABLE)\n",
-                maxx->chip[MAXX_A]->pci_subsys_id,
-                maxx->chip[MAXX_A]->vga_disabled ? "VGA_DISABLE" : "VGA",
-                maxx->chip[MAXX_B]->pci_subsys_id);
+                (maxx->chip[MAXX_A]->pci.adapter_id >> 16),
+                maxx->chip[MAXX_A]->pci.vga_disabled ? "VGA_DISABLE" : "VGA",
+                (maxx->chip[MAXX_B]->pci.adapter_id >> 16));
     return maxx;
 }
 
