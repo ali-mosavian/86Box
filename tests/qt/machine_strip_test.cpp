@@ -42,6 +42,7 @@ extern "C" {
 #include <86box/cassette.h>
 #include <86box/hdd.h>
 #include <86box/indicator.h>
+#include <86box/network.h>
 #include <86box/sound.h>
 }
 
@@ -167,6 +168,25 @@ TEST_F(MachineStripTest, HardDisksShowTheirPlaceAndGeometry)
     EXPECT_EQ(bus.value(QStringLiteral("detail")).toString(), QStringLiteral("win98.vhd · %1 · 1:02 · C:H:S 1024:16:63").arg(size));
     EXPECT_TRUE(bus.value(QStringLiteral("tip")).toString().contains(QStringLiteral("\n1:02: win98.vhd (C:H:S = 1024:16:63, %1)").arg(size)))
         << qPrintable(bus.value(QStringLiteral("tip")).toString());
+}
+
+/* The network menu opens naming the card and its connection, as the old
+   menu's title did */
+TEST_F(MachineStripTest, NetworkMenuNamesTheConnection)
+{
+    stubs::networkCards        = 1;
+    net_cards_conf[0].net_type = NET_TYPE_SLIRP;
+    devices->refresh();
+    const int  row    = devices->find(QStringLiteral("net:0"));
+    const auto header = [this, row] { return devices->row(row).value(QStringLiteral("menu")).toList().value(0).toMap(); };
+    ASSERT_GE(row, 0);
+    EXPECT_EQ(header().value(QStringLiteral("kind")).toString(), QStringLiteral("header"));
+    EXPECT_EQ(header().value(QStringLiteral("text")).toString(), QStringLiteral("Network 1"));
+    EXPECT_EQ(header().value(QStringLiteral("subtext")).toString(), QStringLiteral("Novell NE2000 · SLiRP"));
+
+    net_cards_conf[0].net_type = NET_TYPE_NLSWITCH;
+    devices->refresh();
+    EXPECT_EQ(header().value(QStringLiteral("subtext")).toString(), QStringLiteral("Novell NE2000 · Local Switch"));
 }
 
 /* Fast forward plays no sound: the sound row greys, as the old icon did,

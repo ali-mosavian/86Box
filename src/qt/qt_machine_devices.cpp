@@ -125,6 +125,28 @@ busShown(int bus)
     }
 }
 
+/* A network card's connection, by the old menu's names */
+QString
+connectionName(int type)
+{
+    switch (type) {
+        case NET_TYPE_SLIRP:
+            return QStringLiteral("SLiRP");
+        case NET_TYPE_PCAP:
+            return QStringLiteral("PCAP");
+        case NET_TYPE_VDE:
+            return QStringLiteral("VDE");
+        case NET_TYPE_TAP:
+            return QStringLiteral("TAP");
+        case NET_TYPE_NLSWITCH:
+            return MachineDevices::tr("Local Switch");
+        case NET_TYPE_NRSWITCH:
+            return MachineDevices::tr("Remote Switch");
+        default:
+            return MachineDevices::tr("Null Driver");
+    }
+}
+
 /* Where a disk sits on its bus, as the old status bar wrote it: channel
    and drive, SCSI ID and LUN, or the SASI unit */
 QString
@@ -439,6 +461,9 @@ MachineDevices::rowOf(const Source &source) const
                            : device                       ? QString::fromUtf8(device->name)
                                                           : QString();
                 const QString   title     = (socket >= 0) ? tr("Network on card %1").arg(socket + 1) : tr("Network %1").arg(card + 1);
+                /* The menu opens naming the card and its connection */
+                const QString   linked    = connectionName((socket >= 0) ? pcmcia_net_type[socket] : net_cards_conf[card].net_type);
+                const QString   about     = name.isEmpty() ? linked : tr("%1 · %2").arg(name, linked);
                 int             light     = Devices::NoLight;
                 if (connected)
                     light = (source.flags & (IND_READ | IND_WRITE)) ? lightOf(source.flags & ~IND_EMPTY) : Devices::Idle;
@@ -457,7 +482,7 @@ MachineDevices::rowOf(const Source &source) const
                     { QStringLiteral("status"),   connected ? tr("Connected") : tr("Unplugged")                                   },
                     { QStringLiteral("tip"),      connected ? tr("%1: connected").arg(title) : tr("%1: unplugged").arg(title)     },
                     { QStringLiteral("menu"),
-                     QVariantList { QVariantMap { { QStringLiteral("kind"), QStringLiteral("header") }, { QStringLiteral("text"), name } },
+                     QVariantList { QVariantMap { { QStringLiteral("kind"), QStringLiteral("header") }, { QStringLiteral("text"), title }, { QStringLiteral("subtext"), about } },
                                      DeviceMenus::entry(QStringLiteral("connect"), tr("Cable plugged in"), {},
                                                         { { QStringLiteral("kind"), QStringLiteral("radio") },
                                                           { QStringLiteral("checked"), connected } }),

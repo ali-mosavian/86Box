@@ -24,6 +24,8 @@ namespace stubs {
 
 /* Each indicator's flags, by kind and index; taking clears its access */
 extern std::map<std::pair<int, int>, uint32_t> indicators;
+/* How many network cards the machine has, each an NE2000 */
+extern int networkCards;
 
 void resetDevices();
 

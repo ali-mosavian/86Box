@@ -124,6 +124,7 @@ int             other_scsi_present      = 0;
 lpt_port_t      lpt_ports[PARALLEL_MAX];
 int             pcmcia_enabled = 0;
 int             pcmcia_card_type[PCMCIA_SOCKETS];
+int             pcmcia_net_type[PCMCIA_SOCKETS];
 char            usr_path[1024];
 int             color_scheme = 0;
 

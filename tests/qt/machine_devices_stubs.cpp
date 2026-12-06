@@ -46,11 +46,15 @@ extern "C" {
 namespace stubs {
 
 std::map<std::pair<int, int>, uint32_t> indicators;
+int                                     networkCards = 0;
 
 void
 resetDevices()
 {
     indicators.clear();
+    networkCards = 0;
+    for (netcard_conf_t &card : net_cards_conf)
+        card = {};
     for (hard_disk_t &disk : hdd)
         disk = {};
 }
@@ -126,7 +130,8 @@ machine_has_bus(int, uintptr_t)
 const device_t *
 network_card_getdevice(int)
 {
-    return nullptr;
+    static const device_t ne2000 = { .name = "Novell NE2000" };
+    return &ne2000;
 }
 
 void
@@ -135,9 +140,9 @@ network_connect(int, int)
 }
 
 int
-network_dev_available(int)
+network_dev_available(int card)
 {
-    return 0;
+    return card < stubs::networkCards;
 }
 
 int
