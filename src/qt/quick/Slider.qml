@@ -1,7 +1,8 @@
 // A value picked along a line by dragging its knob or with the arrow keys,
-// such as a volume or the mouse speed. committed() says the user settled on
-// a value: on letting go, or at once for a key. Preferences rows, the
-// machine's volume and the composite colours use it.
+// such as a volume or the mouse speed; set stepSize for whole steps, such
+// as decibels. committed() says the user settled on a value: on letting
+// go, or at once for a key. Preferences rows, the machine's volume, the
+// composite colours and the sound panel use it.
 import QtQuick
 import QtQuick.Templates as T
 import Beigebox.Ui

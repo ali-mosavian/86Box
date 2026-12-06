@@ -8,7 +8,7 @@
  *
  *          Starts the Qt Quick UI: the Library window, which qt_main opens
  *          as the VM manager unless BEIGEBOX_CLASSIC_UI is set, the
- *          developer gallery, the Hardware page, and the windows a
+ *          developer galleries, the Hardware page, and the windows a
  *          machine's process opens, such as Preferences, About, the memory
  *          viewer and the slot list.
  *          It joins the app's VMManagerLibrary, UserRomSet, global settings
@@ -316,7 +316,9 @@ runGallery()
     QVariantMap properties;
     properties.insert(QStringLiteral("snapshotFolder"), qEnvironmentVariable("BEIGEBOX_UI_SNAPSHOTS"));
 
-    if (!loadWindow(&engine, "Gallery", properties))
+    /* BEIGEBOX_UI_GALLERY=devices shows the device strip's gallery */
+    const QByteArray type = (qgetenv("BEIGEBOX_UI_GALLERY") == "devices") ? "DeviceGallery" : "Gallery";
+    if (!loadWindow(&engine, type, properties))
         return 1;
 
     return QApplication::exec();

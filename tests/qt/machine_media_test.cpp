@@ -6,24 +6,29 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Tests of MachineMedia, the machine's own media changes while
- *          the Qt Quick window runs it, on stand-in drives: what the drive
- *          does, what the machine and the device strip hear, and that the
+ *          Tests of the machine's own media changes while the Qt Quick
+ *          window runs it: the emulator's media callbacks, through the
+ *          drive descriptors, on stand-in drives. What the drive does,
+ *          what the machine and the device strip hear, and that the
  *          settings are saved.
  *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
  */
+#include "qt_machine_drives.hpp"
 #include "qt_machine_host.hpp"
-#include "qt_machine_media.hpp"
+#include "machine_drives_stubs.hpp"
+#include "qstring_print.hpp"
 
 #include <gtest/gtest.h>
 
+#include <QFile>
 #include <QList>
 #include <QPair>
 #include <QString>
 #include <QStringList>
+#include <QTemporaryDir>
 
 #include <cstring>
 
@@ -38,141 +43,18 @@ extern "C" {
 #include <86box/mo.h>
 #include <86box/scsi_tape.h>
 #include <86box/md.h>
+#include <86box/pcmcia.h>
+#include <86box/plat.h>
 #include <86box/ui.h>
 }
 
 namespace {
-
-/* What the stand-in drives and hooks were asked, in order */
-QStringList asked;
-int         saved = 0;
 
 QString
 tagged(const char *what, int tag)
 {
     return QStringLiteral("%1 %2").arg(QLatin1String(what)).arg(tag, 0, 16);
 }
-
-}
-
-extern "C" {
-rdisk_drive_t rdisk_drives[RDISK_NUM];
-mo_drive_t    mo_drives[MO_NUM];
-tape_drive_t  tape_drives[TAPE_NUM];
-md_drive_t    md_drives[MD_NUM];
-cdrom_t       cdrom[CDROM_NUM];
-
-void
-rdisk_disk_close(const rdisk_t *)
-{
-    asked << QStringLiteral("rdisk close");
-}
-
-void
-rdisk_disk_reload(const rdisk_t *)
-{
-    asked << QStringLiteral("rdisk reload");
-}
-
-void
-rdisk_insert(rdisk_t *)
-{
-    asked << QStringLiteral("rdisk insert");
-}
-
-void
-mo_disk_close(const mo_t *)
-{
-    asked << QStringLiteral("mo close");
-}
-
-void
-mo_disk_reload(const mo_t *)
-{
-    asked << QStringLiteral("mo reload");
-}
-
-void
-mo_insert(mo_t *)
-{
-    asked << QStringLiteral("mo insert");
-}
-
-void
-tape_disk_close(const tape_t *)
-{
-    asked << QStringLiteral("tape close");
-}
-
-void
-tape_disk_reload(const tape_t *)
-{
-    asked << QStringLiteral("tape reload");
-}
-
-void
-tape_insert(tape_t *)
-{
-    asked << QStringLiteral("tape insert");
-}
-
-void
-md_disk_close(const md_t *)
-{
-    asked << QStringLiteral("md close");
-}
-
-void
-md_disk_reload(const md_t *)
-{
-    asked << QStringLiteral("md reload");
-}
-
-void
-md_insert(md_t *)
-{
-    asked << QStringLiteral("md insert");
-}
-
-int
-tape_drive_mount(int i, const char *path, int read_only)
-{
-    asked << QStringLiteral("tape mount %1 %2 %3").arg(i).arg(QString::fromUtf8(path)).arg(read_only);
-    return 0;
-}
-
-void
-tape_drive_eject(int i)
-{
-    asked << QStringLiteral("tape eject %1").arg(i);
-}
-
-void
-config_save(void)
-{
-    ++saved;
-}
-
-void
-ui_sb_update_icon_state(int tag, int state)
-{
-    asked << tagged("state", tag) + QStringLiteral(" %1").arg(state);
-}
-
-void
-ui_sb_update_icon_wp(int tag, int state)
-{
-    asked << tagged("wp", tag) + QStringLiteral(" %1").arg(state);
-}
-
-void
-ui_sb_update_tip(int tag)
-{
-    asked << tagged("tip", tag);
-}
-}
-
-namespace {
 
 class RecordingStrip final : public StripSink {
 public:
@@ -209,8 +91,7 @@ class MachineMediaTest : public testing::Test {
 protected:
     void SetUp() override
     {
-        asked.clear();
-        saved = 0;
+        stubs::reset();
         MachineHost::install(&host);
     }
 
@@ -228,39 +109,99 @@ TEST_F(MachineMediaTest, AGuestThatEjectsADiskLetsGoOfItsImage)
     rdisk_drives[0].bus_type = RDISK_BUS_ATAPI;
     strcpy(rdisk_drives[0].image_path, "zip.img");
 
-    MachineMedia::rdiskEject(0);
+    rdisk_eject(0);
 
-    EXPECT_EQ(asked, QStringList({ "rdisk close", "rdisk insert", tagged("state", SB_RDISK) + " 1", tagged("tip", SB_RDISK) }));
+    EXPECT_EQ(stubs::asked, QStringList({ "rdisk close", "rdisk insert", tagged("state", SB_RDISK) + " 1", tagged("tip", SB_RDISK) }));
     EXPECT_STREQ(rdisk_drives[0].image_path, "");
     ASSERT_EQ(host.recording.changes.size(), 1);
     EXPECT_EQ(host.recording.changes[0], qMakePair(int(SB_RDISK), QStringLiteral("zip.img")));
-    EXPECT_EQ(saved, 1);
+    EXPECT_EQ(stubs::saved, 1);
+}
+
+/* As on the widget window, the disk taken out for another stays among the
+   used lately, so the user can go back to it */
+TEST_F(MachineMediaTest, ADiskSwappedForAnotherStaysAmongTheUsedLately)
+{
+    /* Used lately leaves out files that are gone, so these are real */
+    QTemporaryDir    dir;
+    const QByteArray first  = dir.filePath(QStringLiteral("first.img")).toUtf8();
+    QByteArray       second = dir.filePath(QStringLiteral("second.img")).toUtf8();
+    QFile(QString::fromUtf8(first)).open(QIODevice::WriteOnly);
+    QFile(QString::fromUtf8(second)).open(QIODevice::WriteOnly);
+
+    char    kept[2][MAX_IMAGE_PATH_LEN] = {};
+    rdisk_t disk {};
+    disk.drv                         = &rdisk_drives[0];
+    rdisk_drives[0].priv             = &disk;
+    rdisk_drives[0].bus_type         = RDISK_BUS_ATAPI;
+    rdisk_drives[0].image_history[0] = kept[0];
+    rdisk_drives[0].image_history[1] = kept[1];
+    strcpy(rdisk_drives[0].image_path, first.constData());
+
+    rdisk_mount(0, second.data(), 0);
+
+    EXPECT_STREQ(rdisk_drives[0].image_path, second.constData());
+    EXPECT_STREQ(kept[0], second.constData());
+    EXPECT_STREQ(kept[1], first.constData());
+    rdisk_drives[0].image_history[0] = nullptr;
+    rdisk_drives[0].image_history[1] = nullptr;
+}
+
+/* A PC Card socket's menu opens naming what is in it, as on the board:
+   nothing, a card from the list, or a CompactFlash card's image */
+TEST_F(MachineMediaTest, ASocketsMenuSaysWhatIsInIt)
+{
+    stubs::slotsActive    = true;
+    stubs::cardNames      = { QString(), QStringLiteral("TRENDnet TE100-PC16"), QStringLiteral("CompactFlash") };
+    stubs::cfType         = 2;
+    const DriveKind *kind = driveKind(QStringLiteral("pccard"));
+    ASSERT_NE(kind, nullptr);
+    const auto header = [kind](int socket) { return kind->state(socket).first.value(0).toMap(); };
+
+    pcmcia_card_type[0] = 0;
+    EXPECT_EQ(header(0).value("kind").toString(), QStringLiteral("header"));
+    EXPECT_EQ(header(0).value("text").toString(), QStringLiteral("PC Card socket 1"));
+    EXPECT_EQ(header(0).value("subtext").toString(), QStringLiteral("Empty"));
+
+    pcmcia_card_type[1] = 1;
+    EXPECT_EQ(header(1).value("subtext").toString(), QStringLiteral("TRENDnet TE100-PC16"));
+
+    pcmcia_card_type[0] = 2;
+    stubs::cfImage      = QStringLiteral("/cards/cf-64mb.img");
+    EXPECT_EQ(header(0).value("subtext").toString(), QStringLiteral("CompactFlash card, cf-64mb.img"));
+    pcmcia_card_type[0] = 0;
+    pcmcia_card_type[1] = 0;
 }
 
 TEST_F(MachineMediaTest, ADriveWithoutItsDeviceIsLeftAlone)
 {
-    mo_drives[1].priv = nullptr;
+    mo_drives[1].priv     = nullptr;
+    mo_drives[1].bus_type = MO_BUS_SCSI;
     strcpy(mo_drives[1].image_path, "disk.mo");
 
-    MachineMedia::moEject(1);
+    mo_eject(1);
 
-    EXPECT_TRUE(asked.isEmpty());
+    EXPECT_FALSE(stubs::asked.contains(QStringLiteral("mo close")));
+    EXPECT_FALSE(stubs::asked.contains(QStringLiteral("mo insert")));
     EXPECT_STREQ(mo_drives[1].image_path, "disk.mo");
-    EXPECT_EQ(saved, 0);
 }
 
 TEST_F(MachineMediaTest, ACdromThatLetsGoOfItsImageTellsTheStrip)
 {
-    cdrom[1].image_path[0] = '\0';
-    strcpy(cdrom[1].prev_image_path, "game.iso");
+    char slot[MAX_IMAGE_PATH_LEN] = {};
+    cdrom[1].image_history[0]     = slot;
+    cdrom[1].image_path[0]        = '\0';
+    strcpy(cdrom[1].prev_image_path, "/games/game.iso");
 
-    MachineMedia::cdromChanged(1);
+    plat_cdrom_ui_update(1, 0);
 
-    EXPECT_EQ(asked, QStringList({ tagged("state", SB_CDROM | 1) + " 1", tagged("tip", SB_CDROM | 1) }));
+    EXPECT_EQ(stubs::asked, QStringList({ tagged("state", SB_CDROM | 1) + " 1", tagged("tip", SB_CDROM | 1) }));
     ASSERT_EQ(host.recording.changes.size(), 1);
-    EXPECT_EQ(host.recording.changes[0], qMakePair(int(SB_CDROM | 1), QStringLiteral("game.iso")));
-    // The emulator saves the settings itself
-    EXPECT_EQ(saved, 0);
+    EXPECT_EQ(host.recording.changes[0], qMakePair(int(SB_CDROM | 1), QStringLiteral("/games/game.iso")));
+    // Among the used lately, which the emulator saves itself
+    EXPECT_STREQ(slot, "/games/game.iso");
+    EXPECT_EQ(stubs::saved, 0);
+    cdrom[1].image_history[0] = nullptr;
 }
 
 TEST_F(MachineMediaTest, ATapeOnTheFloppyControllerGetsItsTapeBack)
@@ -269,11 +210,11 @@ TEST_F(MachineMediaTest, ATapeOnTheFloppyControllerGetsItsTapeBack)
     tape_drives[0].read_only = 1;
     strcpy(tape_drives[0].image_path, "backup.tap");
 
-    MachineMedia::tapeReload(0);
+    tape_reload(0);
 
-    EXPECT_EQ(asked.value(0), QStringLiteral("tape mount 0 wp://backup.tap 1"));
-    EXPECT_TRUE(asked.contains(tagged("wp", SB_TAPE) + " 1"));
-    EXPECT_EQ(saved, 1);
+    EXPECT_EQ(stubs::asked.value(0), QStringLiteral("tape mount 0 wp://backup.tap 1"));
+    EXPECT_TRUE(stubs::asked.contains(tagged("wp", SB_TAPE) + " 1"));
+    EXPECT_EQ(stubs::saved, 1);
 }
 
 TEST_F(MachineMediaTest, WithoutAHostTheDriveStillLetsGo)
@@ -284,10 +225,10 @@ TEST_F(MachineMediaTest, WithoutAHostTheDriveStillLetsGo)
     md_drives[0].bus_type = 0;
     strcpy(md_drives[0].image_path, "album.md");
 
-    MachineMedia::mdEject(0);
+    md_eject(0);
 
-    EXPECT_EQ(asked.value(0), QStringLiteral("md close"));
-    EXPECT_FALSE(asked.contains(QStringLiteral("md insert")));
+    EXPECT_EQ(stubs::asked.value(0), QStringLiteral("md close"));
+    EXPECT_FALSE(stubs::asked.contains(QStringLiteral("md insert")));
     EXPECT_STREQ(md_drives[0].image_path, "");
-    EXPECT_EQ(saved, 1);
+    EXPECT_EQ(stubs::saved, 1);
 }

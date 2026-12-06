@@ -140,7 +140,6 @@ add_library(ui STATIC
     qt_machine_host.cpp
     qt_machine_host.hpp
     qt_machine_media.cpp
-    qt_machine_media.hpp
 
     qt_mainwindow.cpp
     qt_mainwindow.hpp
@@ -856,6 +855,12 @@ if(QUICK_UI)
         qt_hardware_driveforms.hpp qt_hardware_ports.cpp qt_hardware_deviceform.cpp qt_hardware_deviceform.hpp
         qt_hardware_imagemaker.cpp qt_hardware_imagemaker.hpp
         qt_hardware_disksize.cpp qt_hardware_disksize.hpp qt_hardware_forwarding.cpp qt_hardware_forwarding.hpp)
+    # The running machine's device strip
+    target_sources(ui PRIVATE qt_machine_devicemenus.cpp qt_machine_devicemenus.hpp qt_machine_history.cpp qt_machine_history.hpp
+        qt_machine_images.cpp qt_machine_images.hpp qt_machine_lights.cpp qt_machine_lights.hpp qt_machine_rate.hpp
+        qt_machine_disksets.cpp qt_machine_disksets.hpp qt_machine_drives.cpp qt_machine_drives.hpp qt_machine_ports.cpp
+        qt_machine_devices.cpp qt_machine_devices.hpp qt_machine_sound.cpp qt_machine_sound.hpp qt_machine_strip.cpp
+        qt_machine_strip.hpp)
     # The running machine's window
     target_sources(ui PRIVATE qt_machine_window.cpp qt_machine_window.hpp
         qt_machine_emulator.cpp qt_machine_emulator.hpp qt_machine_frames.cpp qt_machine_frames.hpp
@@ -898,6 +903,8 @@ if(QUICK_UI)
     # What a machine's window asks the app to open in its process
     target_sources(ui PRIVATE qt_app_pages.cpp qt_app_pages.hpp)
     target_compile_definitions(plat PRIVATE USE_QUICK_UI)
+    # The media callbacks go through the device strip's drives
+    set_source_files_properties(qt_machine_media.cpp PROPERTIES COMPILE_DEFINITIONS USE_QUICK_UI)
     # qt_main opens the machine's Qt Quick window
     target_link_libraries(plat PRIVATE bbquick)
     target_link_libraries(ui PRIVATE bbquick bbquickplugin Qt6::Qml Qt6::Quick)

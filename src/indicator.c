@@ -36,6 +36,8 @@
 #include <86box/hdd.h>
 #include <86box/thread.h>
 #include <86box/network.h>
+#include <86box/mem.h>
+#include <86box/usb.h>
 #include <86box/plat.h>
 #include <86box/ui.h>
 #include <86box/indicator.h>
@@ -51,6 +53,7 @@ static atomic_uint tape_slots[TAPE_NUM];
 static atomic_uint md_slots[MD_NUM];
 static atomic_uint hdd_slots[HDD_BUS_MAX];
 static atomic_uint net_slots[NET_CONF_MAX];
+static atomic_uint usb_port_slots[USB_PORTS_MAX];
 
 /* The flags whose changes are announced. */
 #define NOTIFIED (IND_EMPTY | IND_WRITE_PROTECT)
@@ -81,6 +84,8 @@ slot(indicator_kind_t kind, int index)
             SLOT(hdd_slots);
         case IND_NETWORK:
             SLOT(net_slots);
+        case IND_USB:
+            SLOT(usb_port_slots);
         default:
             return NULL;
     }

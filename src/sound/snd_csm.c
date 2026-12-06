@@ -565,10 +565,10 @@ csm_device_init(UNUSED(const device_t *info))
     csm_mode_bits_changed(csm);
 
     csm->source = sound_source_add_stream(I_NORMAL, csm_get_buffer, csm);
-    sound_source_set_label(csm->source, "PSG");
+    sound_source_set_label(csm->source, "Tone generator");
     csm->clock  = sound_source_get_pos_ptr(csm->source);
     csm->pcm_source = sound_source_add_stream(I_NORMAL, csm_get_pcm_buffer, csm);
-    sound_source_set_label(csm->pcm_source, "PCM");
+    sound_source_set_label(csm->pcm_source, "Digital audio");
     csm->pcm_clock  = sound_source_get_pos_ptr(csm->pcm_source);
 
     io_sethandler(base_addr, 0x20,

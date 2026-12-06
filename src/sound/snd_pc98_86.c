@@ -744,7 +744,7 @@ pc98_86_init(UNUSED(const device_t *info))
     sound_source_set_label(dev->src_fm, "FM");
     pc98_opn_set_clock(dev->opn, sound_source_get_pos_ptr(dev->src_fm));
     dev->src_pcm = sound_source_add_stream(I_NORMAL, pc98_86_get_pcm_buffer, dev);
-    sound_source_set_label(dev->src_pcm, "PCM");
+    sound_source_set_label(dev->src_pcm, "Digital audio");
     dev->clock_pcm = sound_source_get_pos_ptr(dev->src_pcm);
 
     /* The FIFO is separate from the OPNA's ADPCM-B memory bus. A stock

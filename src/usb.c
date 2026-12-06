@@ -50,9 +50,11 @@
 #include <86box/dma.h>
 #include <86box/usb.h>
 #include <86box/usb_dev.h>
+#include <86box/usb_lights.h>
 #include <86box/plat.h>
 #include <86box/thread.h>
 #include <86box/ui.h>
+#include <86box/indicator.h>
 #include "cpu.h"
 #include <86box/plat_unused.h>
 
@@ -772,11 +774,33 @@ enum {
    packet. */
 static atomic_int usb_activity_bits;
 
+/* The device in each port as the ports were last published, for the light
+   of each port: IND_USB, indexed by the port's place in usb_ports_get()'s
+   list. Only the emulation thread reads or writes it. The ports of the
+   last device looked up are kept, as a transfer marks the same device
+   packet after packet. */
+#define USB_LIGHTS_TIERS 7 /* a root port and up to six hubs below it */
+
+static const usb_dev_t *usb_port_shown_dev[USB_PORTS_MAX];
+static int              usb_port_shown_n;
+static const usb_dev_t *usb_port_shown_last;
+static int              usb_port_shown_path[USB_LIGHTS_TIERS];
+static int              usb_port_shown_path_n;
+
+/* Data from the device lights its port, and each hub port it passes, as a
+   read; data to it as a write. */
 static void
-usb_activity_mark(int bit)
+usb_activity_mark(const usb_dev_t *udev, int bit)
 {
     if (!(atomic_load_explicit(&usb_activity_bits, memory_order_relaxed) & bit))
         atomic_fetch_or_explicit(&usb_activity_bits, bit, memory_order_relaxed);
+    if (udev != usb_port_shown_last) {
+        usb_port_shown_last   = udev;
+        usb_port_shown_path_n = usb_lights_path(usb_port_shown_dev, usb_port_shown_n, udev,
+                                                usb_port_shown_path, USB_LIGHTS_TIERS);
+    }
+    for (int k = 0; k < usb_port_shown_path_n; k++)
+        indicator_set(IND_USB, usb_port_shown_path[k], (bit == USB_ACTIVITY_IN) ? IND_READ : IND_WRITE, 1);
 }
 
 int
@@ -1038,7 +1062,7 @@ uhci_exec_td(uhci_t *dev, uint32_t addr, int in_queue, double *left, uint32_t *l
             /* An isochronous OUT reads as ACK with no device at the
                address too; only a device that took the data counts. */
             if ((len > 0) && (usb != NULL))
-                usb_activity_mark((pid == USB_PID_IN) ? USB_ACTIVITY_IN : USB_ACTIVITY_OUT);
+                usb_activity_mark(usb, (pid == USB_PID_IN) ? USB_ACTIVITY_IN : USB_ACTIVITY_OUT);
             ctrl   = (ctrl & ~(UHCI_TD_ACTIVE | UHCI_TD_ACTLEN)) | ((len - 1) & UHCI_TD_ACTLEN);
             result = TD_ADVANCE;
             if ((pid == USB_PID_IN) && in_queue && (ctrl & UHCI_TD_SPD) && (p.actual < p.len)) {
@@ -2304,6 +2328,16 @@ usb_ports_publish(void)
         m = thread_create_mutex();
         atomic_store(&usb_port_mutex, m);
     }
+
+    /* The ports' lights follow the new list; activity left from the old
+       one would light another port */
+    for (int k = 0; k < USB_PORTS_MAX; k++) {
+        usb_port_shown_dev[k] = (k < n) ? usb_port_ref_dev(&refs[k]) : NULL;
+        indicator_take(IND_USB, k, IND_ACCESS);
+    }
+    usb_port_shown_n      = n;
+    usb_port_shown_last   = NULL;
+    usb_port_shown_path_n = 0;
 
     thread_wait_mutex(m);
     for (int k = 0; k < n; k++) {
@@ -3627,7 +3661,7 @@ ohci_service_gtd(ohci_t *dev, uint32_t ed_addr, uint32_t *ed)
             /* An IN counts what the device sent, which on an overrun is
                more than the buffer kept. */
             if (((dir == 2) ? p.bus_len : bytes) > 0)
-                usb_activity_mark((dir == 2) ? USB_ACTIVITY_IN : USB_ACTIVITY_OUT);
+                usb_activity_mark(usb, (dir == 2) ? USB_ACTIVITY_IN : USB_ACTIVITY_OUT);
             ec    = 0;
             td[0] = (td[0] & ~OHCI_TD_T) | 0x02000000 | ((toggle ^ 1) << 24);
             if (ret == USB_RET_OVERRUN) {
@@ -3880,7 +3914,7 @@ ohci_service_itd(ohci_t *dev, uint32_t ed_addr, uint32_t *ed)
     if (dir == 1) {
         cc = OHCI_CC_NOERROR;
         if ((size > 0) && (usb != NULL))
-            usb_activity_mark(USB_ACTIVITY_OUT);
+            usb_activity_mark(usb, USB_ACTIVITY_OUT);
     } else if ((ret == USB_RET_ACK) || (ret == USB_RET_OVERRUN)) {
         len = p.actual;
         if (len > size) {
@@ -3890,7 +3924,7 @@ ohci_service_itd(ohci_t *dev, uint32_t ed_addr, uint32_t *ed)
             cc = (len < size) ? OHCI_CC_DATAUNDERRUN : OHCI_CC_NOERROR;
         ohci_td_data(start, end, buf, len, 1);
         if (p.bus_len > 0)
-            usb_activity_mark(USB_ACTIVITY_IN);
+            usb_activity_mark(usb, USB_ACTIVITY_IN);
     } else if ((ret == USB_RET_NAK) || (ret == USB_RET_STALL))
         cc = OHCI_CC_STALL;
     else

@@ -744,7 +744,7 @@ smwave_init(UNUSED(const device_t *info))
     sound_in_start_input();
 
     sb->src_wt = sound_source_add_stream(I_WT, smwave_get_opl4_buffer, smw);
-    sound_source_set_label(sb->src_wt, "OPL4");
+    sound_source_set_label(sb->src_wt, "Wavetable");
     if (sb->opl.set_clock != NULL)
         sb->opl.set_clock(sb->opl.priv, sound_source_get_pos_ptr(sb->src_wt));
 

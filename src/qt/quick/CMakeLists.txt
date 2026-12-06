@@ -56,6 +56,8 @@ qt_add_qml_module(bbquick
         MenuItem.qml
         MenuSeparator.qml
         MenuSection.qml
+        MenuHeader.qml
+        MenuChoice.qml
         MenuControl.qml
         Menu.qml
         PopupFade.qml
@@ -102,6 +104,8 @@ qt_add_qml_module(bbquick
         qt_quick_boxshadow.hpp
         qt_quick_colorscheme.cpp
         qt_quick_colorscheme.hpp
+        qt_quick_devices.cpp
+        qt_quick_devices.hpp
         qt_quick_engine.cpp
         qt_quick_engine.hpp
         qt_quick_format.cpp
@@ -131,6 +135,8 @@ qt_add_qml_module(bbquick
         qt_quick_messages.hpp
         qt_quick_modelrow.cpp
         qt_quick_modelrow.hpp
+        qt_quick_paintedimage.cpp
+        qt_quick_paintedimage.hpp
         qt_quick_romset.cpp
         qt_quick_romset.hpp
         qt_quick_screenfit.cpp
@@ -144,6 +150,10 @@ qt_add_qml_module(bbquick
         qt_quick_screenpipeline.hpp
         qt_quick_snapshot.cpp
         qt_quick_snapshot.hpp
+        qt_quick_sound.cpp
+        qt_quick_sound.hpp
+        qt_quick_staticdevices.cpp
+        qt_quick_staticdevices.hpp
         qt_quick_sortfiltermodel.cpp
         qt_quick_sortfiltermodel.hpp
         qt_quick_textsearch.cpp
@@ -159,16 +169,18 @@ qt_add_qml_module(bbquick
         icons/back.svg
         icons/bolt.svg
         icons/camera.svg
+        icons/cart.svg
         icons/cd.svg
         icons/check.svg
         icons/chip.svg
         icons/code.svg
         icons/copy.svg
-        icons/download.svg
         icons/down.svg
+        icons/download.svg
         icons/eject.svg
         icons/expand.svg
         icons/external.svg
+        icons/ff.svg
         icons/floppy.svg
         icons/folder.svg
         icons/grid.svg
@@ -177,13 +189,18 @@ qt_add_qml_module(bbquick
         icons/info.svg
         icons/keyboard.svg
         icons/list.svg
+        icons/lock.svg
+        icons/mo.svg
         icons/monitor.svg
         icons/more.svg
         icons/mouse.svg
+        icons/music.svg
+        icons/mute.svg
         icons/net.svg
         icons/next.svg
         icons/off.svg
         icons/pause.svg
+        icons/pccard.svg
         icons/pencil.svg
         icons/play.svg
         icons/plus.svg
@@ -191,6 +208,7 @@ qt_add_qml_module(bbquick
         icons/printer.svg
         icons/rec.svg
         icons/restart.svg
+        icons/rewind.svg
         icons/right.svg
         icons/search.svg
         icons/shrink.svg
@@ -198,12 +216,38 @@ qt_add_qml_module(bbquick
         icons/star.svg
         icons/table.svg
         icons/tag.svg
+        icons/tape.svg
         icons/trash.svg
         icons/tv.svg
         icons/undo.svg
+        icons/unplug.svg
+        icons/up.svg
+        icons/usb.svg
         icons/volume.svg
         icons/windows.svg
         icons/x.svg
+        icons/zip.svg
+)
+
+# The running machine's window parts: the device strip with its menus,
+# device list, new image dialog, sound panel and MIDI display, and the
+# developer gallery that shows them
+qt_target_qml_sources(bbquick
+    QML_FILES
+        machine/DeviceLight.qml
+        machine/DeviceButton.qml
+        machine/KeyLight.qml
+        machine/DeviceMenu.qml
+        machine/DeviceList.qml
+        machine/ImagePicker.qml
+        machine/NewImageDialog.qml
+        machine/SoundPopover.qml
+        machine/DiskSetPopover.qml
+        machine/MidiDisplay.qml
+        machine/DeviceStrip.qml
+        # The developer window that shows them on sample machines
+        tools/SampleDevices.js
+        tools/DeviceGallery.qml
 )
 
 # The Hardware page and its dialogs
@@ -236,7 +280,6 @@ qt_target_qml_sources(bbquick
         machine/BarSeparator.qml
         machine/RunStatus.qml
         machine/RunButtons.qml
-        machine/DeviceStrip.qml
         machine/MachineBarContent.qml
         machine/MachineBar.qml
         machine/MouseHint.qml
@@ -315,8 +358,6 @@ qt_target_qml_sources(bbquick
         tools/MemoryWindow.qml
         tools/SlotRow.qml
         tools/SlotListWindow.qml
-    RESOURCES
-        icons/up.svg
 )
 target_sources(bbquick PRIVATE
     qt_quick_memory.cpp

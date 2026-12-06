@@ -2,7 +2,8 @@
 // optional second line, a dim detail, its shortcut, and an arrow for a submenu.
 // danger colors the item for actions that lose work, such as "Turn off now".
 // A checkable item shows a choice: bind ticked, not checked, to what it
-// shows, and change that in onTriggered.
+// shows, and change that in onTriggered. radio shows it as one of a
+// set, with a round mark instead of a tick.
 import QtQuick
 import QtQuick.Templates as T
 import Beigebox.Ui

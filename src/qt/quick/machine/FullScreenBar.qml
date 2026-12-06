@@ -12,6 +12,7 @@ FocusScope {
 
     property Machine machine
     property bool screenshotTaken: false
+    readonly property alias strip: strip
 
     signal sendKeysRequested(Item button)
     signal powerRequested(Item button)
@@ -67,7 +68,7 @@ FocusScope {
         }
 
         BarSeparator {
-            visible: strip.children.length > 0
+            visible: strip.implicitWidth > 0
         }
 
         DeviceStrip {

@@ -57,6 +57,7 @@ add_executable(86Box
     usb_hid.c
     usb_hub.c
     usb_legacy.c
+    usb_lights.c
     usb_msd.c
     device.c
     upi42.c

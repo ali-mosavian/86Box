@@ -309,6 +309,8 @@ public:
     Messages         shown;
     MachineLog       lines;
     QList<QObject *> screens;
+    /* The device strip's model, if the test gives one */
+    QObject *deviceList = nullptr;
 
     QString     name() const override { return machineName; }
     bool        supervised() const override { return isSupervised; }
@@ -326,6 +328,7 @@ public:
         emit fullScreenChanged();
     }
     QList<QObject *>  screenList() const override { return screens; }
+    QObject          *devices() const override { return deviceList; }
     QVariantMap       keys() const override { return shortcuts; }
     PowerButton       powerButton() const override { return PowerOff; }
     GuestInput       *input() const override { return const_cast<RecordedInput *>(&recorded); }

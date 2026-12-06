@@ -65,8 +65,9 @@ protected:
 TEST_F(MachineWindowTest, ShowsTheMachineAndItsFrames)
 {
     static_cast<PaintedFrames *>(machine.screen()->frames())->draw({ 640, 480 }, qRgb(200, 0, 0));
+    // The picture's size is the device strip's, which MachineWindowStrip tests
     const QStringList shown = texts();
-    for (const char *text : { "MS-DOS 6.22", "100%", "Pause", "Ctrl+Alt+Del", "Send keys", "Power", "640 × 480" })
+    for (const char *text : { "MS-DOS 6.22", "100%", "Pause", "Ctrl+Alt+Del", "Send keys", "Power" })
         EXPECT_TRUE(shown.contains(QString::fromUtf8(text))) << text << ": " << shown.join(", ").toStdString();
     const QImage picture = window->grabWindow();
     EXPECT_EQ(picture.pixelColor(picture.width() / 2, picture.height() / 2), QColor(200, 0, 0));

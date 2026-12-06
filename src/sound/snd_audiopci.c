@@ -3117,8 +3117,8 @@ es1370_init(const device_t *info)
     sound_in_add_split_handler(es137x_put_buffer, dev);
     dev->src_dac[0]   = sound_source_add_stream(I_WT, es137x_get_buffer_dac1, dev);
     dev->src_dac[1]   = sound_source_add_stream(I_WT, es137x_get_buffer_dac2, dev);
-    sound_source_set_label(dev->src_dac[0], "DAC1");
-    sound_source_set_label(dev->src_dac[1], "DAC2");
+    sound_source_set_label(dev->src_dac[0], "Digital audio");
+    sound_source_set_label(dev->src_dac[1], "Digital audio");
     dev->dac_clock[0] = sound_source_get_pos_ptr(dev->src_dac[0]);
     dev->dac_clock[1] = sound_source_get_pos_ptr(dev->src_dac[1]);
     sound_set_cd_audio_filter(es1370_filter_cd_audio, dev);
@@ -3175,8 +3175,8 @@ es1371_init(const device_t *info)
     sound_in_add_split_handler(es137x_put_buffer, dev);
     dev->src_dac[0]   = sound_source_add_stream(I_NORMAL, es137x_get_buffer_dac1, dev);
     dev->src_dac[1]   = sound_source_add_stream(I_NORMAL, es137x_get_buffer_dac2, dev);
-    sound_source_set_label(dev->src_dac[0], "DAC1");
-    sound_source_set_label(dev->src_dac[1], "DAC2");
+    sound_source_set_label(dev->src_dac[0], "Digital audio");
+    sound_source_set_label(dev->src_dac[1], "Digital audio");
     dev->dac_clock[0] = sound_source_get_pos_ptr(dev->src_dac[0]);
     dev->dac_clock[1] = sound_source_get_pos_ptr(dev->src_dac[1]);
     sound_set_cd_audio_filter(es1371_filter_cd_audio, dev);

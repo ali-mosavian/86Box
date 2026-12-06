@@ -1472,10 +1472,10 @@ sensation_init(const device_t *info)
     sound_source_set_label(dev->src_snd, "FM");
     dev->clock   = sound_source_get_pos_ptr(dev->src_snd);
     dev->src_mma    = sound_source_add_stream(I_NORMAL, sensation_get_mma_buffer, dev);
-    sound_source_set_label(dev->src_mma, "PCM");
+    sound_source_set_label(dev->src_mma, "Digital audio");
     dev->clock_mma  = sound_source_get_pos_ptr(dev->src_mma);
     dev->src_visdac   = sound_source_add_stream(I_NORMAL, sensation_get_visdac_buffer, dev);
-    sound_source_set_label(dev->src_visdac, "VISDAC");
+    sound_source_set_label(dev->src_visdac, "Digital audio");
     sound_source_set_rate(dev->src_visdac, dev->visdac_freq);
     dev->clock_visdac = sound_source_get_pos_ptr(dev->src_visdac);
     if (dev->opl.set_clock != NULL)

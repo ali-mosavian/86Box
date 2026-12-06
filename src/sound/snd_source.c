@@ -40,7 +40,7 @@ typedef struct sound_source_t {
     int                    gain;       /* Per-source gain in dB. */
     char                   key[64];    /* Configuration key of the gain. */
     char                   label[192]; /* What the user sees. */
-    char                   what[32];   /* What the source is of its device (FM, PCM...). */
+    char                   what[32];   /* What part of its device the source is (FM, Line in...). */
 
     int                    inst;
     int                    sample_rate;
@@ -531,7 +531,8 @@ static void *sound_source_add_unmerged(int sample_rate, int frames,
                                        void (*get_buffer)(int32_t *buffer, uint16_t len, void *priv),
                                        void *priv);
 
-/* Names the source after the device that creates it and loads its gain. */
+/* Ties the source to the device that creates it and loads its gain; its
+   name is made when asked for, as its device may add more sources. */
 static void
 sound_source_identify(sound_source_t *src)
 {
@@ -545,17 +546,11 @@ sound_source_identify(sound_source_t *src)
             ordinal++;
     }
 
-    if (src->dev != NULL) {
-        char name[128] = { 0 };
-
-        device_get_name(src->dev, 0, name);
+    if (src->dev != NULL)
         snprintf(src->key, sizeof(src->key), "%s_%i_%i",
                  device_get_internal_name(src->dev), src->inst, ordinal);
-        snprintf(src->label, sizeof(src->label), "%s #%i", name, ordinal + 1);
-    } else {
+    else
         snprintf(src->key, sizeof(src->key), "source_%i", ordinal);
-        snprintf(src->label, sizeof(src->label), "Source #%i", ordinal + 1);
-    }
 
     src->gain = config_get_int("Sound gains", src->key, 0);
 }
@@ -740,43 +735,80 @@ sound_source_class_what(const sound_source_t *src)
         case I_WT:
             return "Wavetable";
         default:
-            return NULL;
+            return "Digital audio";
     }
 }
 
+static const char *
+sound_source_part(const sound_source_t *src)
+{
+    return (src->what[0] != '\0') ? src->what : sound_source_class_what(src);
+}
+
+/* Whether a source is the first of its device's instance, so that each
+   instance is counted once */
+static int
+sound_source_first_of_instance(const sound_source_t *src)
+{
+    for (const sound_source_t *o = first_sound_source; o != src; o = o->next) {
+        if ((o->dev == src->dev) && (o->inst == src->inst))
+            return 0;
+    }
+
+    return 1;
+}
+
+/* What every UI shows: the device's name, numbered from 1 only where the
+   machine has more than one of that device, then the part, where the
+   device has more than one source; parts of the same name are numbered in
+   their order. */
 static void
 sound_source_relabel(sound_source_t *src)
 {
-    const char *what = (src->what[0] != '\0') ? src->what : NULL;
-    char        name[128] = { 0 };
-    int         others    = 0;
+    char name[128] = { 0 };
+    char part[48]  = { 0 };
+    int  devices = 0, number = 1, parts = 0, alike = 0, at = 0;
 
-    if (src->dev == NULL)
+    if (src->dev == NULL) {
+        snprintf(src->label, sizeof(src->label), "Sound source");
         return;
-
-    for (const sound_source_t *o = first_sound_source; o != NULL; o = o->next) {
-        if ((o != src) && (o->dev == src->dev) && (o->inst == src->inst))
-            others++;
     }
 
-    /* A device with a single source needs no telling apart. */
-    if (others == 0)
-        return;
-
-    if (what == NULL)
-        what = sound_source_class_what(src);
-
-    if (what == NULL)
-        return;
+    for (const sound_source_t *o = first_sound_source; o != NULL; o = o->next) {
+        if (o->dev != src->dev)
+            continue;
+        if (sound_source_first_of_instance(o)) {
+            devices++;
+            number += (o->inst < src->inst);
+        }
+        if (o->inst != src->inst)
+            continue;
+        parts++;
+        if (!strcmp(sound_source_part(o), sound_source_part(src))) {
+            alike++;
+            if (o == src)
+                at = alike;
+        }
+    }
 
     device_get_name(src->dev, 0, name);
-    if (src->inst > 0)
-        snprintf(src->label, sizeof(src->label), "%s #%i - %s", name, src->inst + 1, what);
+    if (devices > 1)
+        snprintf(name + strlen(name), sizeof(name) - strlen(name), " #%i", number);
+    if (parts < 2) {
+        snprintf(src->label, sizeof(src->label), "%s", name);
+        return;
+    }
+
+    if (alike > 1)
+        snprintf(part, sizeof(part), "%s %i", sound_source_part(src), at);
     else
-        snprintf(src->label, sizeof(src->label), "%s - %s", name, what);
+        snprintf(part, sizeof(part), "%s", sound_source_part(src));
+    /* An en dash between the device and its part */
+    snprintf(src->label, sizeof(src->label), "%s \xe2\x80\x93 %s", name, part);
 }
 
-/* Says what part of its device a source is: "FM", "PCM"... */
+/* Says what part of its device a source is, in plain words: "FM",
+   "Digital audio", "Line in"... */
 void
 sound_source_set_label(void *priv, const char *what)
 {

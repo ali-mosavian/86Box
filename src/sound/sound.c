@@ -1006,7 +1006,7 @@ sound_line_monitor_add(void (*gain)(void *priv, double *l, double *r), void *pri
         free(mon);
         return NULL;
     }
-    sound_source_set_label(mon->src, "Line In");
+    sound_source_set_label(mon->src, "Line in");
     sound_line_monitors_num++;
 
     return mon;

@@ -440,21 +440,20 @@ ui_progress_wait(const char *message, int total, int (*poll)(void *arg), void *a
 void
 ui_sb_update_text()
 {
-    QString msg;
+    QString status;
 
-    if (!sb_mt32lcdtext.isEmpty())
-        msg = sb_mt32lcdtext;
-    else if (sb_buguitext.isEmpty())
-        msg = sb_text;
+    if (sb_buguitext.isEmpty())
+        status = sb_text;
     else if (sb_text.isEmpty())
-        msg = sb_buguitext;
+        status = sb_buguitext;
     else
-        msg = sb_buguitext + QStringLiteral("    ") + sb_text;
+        status = sb_buguitext + QStringLiteral("    ") + sb_text;
 
+    /* The device strip shows the synth's display on its own */
     if (MachineHost *host = MachineHost::current())
-        host->strip()->textChanged(msg);
+        host->strip()->textChanged(status);
     else
-        emit main_window->statusBarMessage(msg);
+        emit main_window->statusBarMessage(sb_mt32lcdtext.isEmpty() ? status : sb_mt32lcdtext);
 }
 
 void
@@ -504,5 +503,4 @@ ui_sb_set_ready(int ready)
         ui_sb_set_text(nullptr);
     }
 }
-
 }
