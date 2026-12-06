@@ -16,6 +16,7 @@
 #define QT_QUICK_FORMAT_HPP
 
 #include <QDateTime>
+#include <QLocale>
 #include <QObject>
 #include <QtQml/qqmlregistration.h>
 
@@ -45,6 +46,11 @@ public:
 
     /* A size such as "3.1 GB" */
     Q_INVOKABLE static QString bytes(qint64 bytes);
+
+    /* The locale of the UI's language, which times and sizes follow; the
+       system's until the app sets it */
+    static QLocale locale();
+    static void    setLocale(const QLocale &locale);
 
 private:
     /* The date a value holds; invalid when it holds none */

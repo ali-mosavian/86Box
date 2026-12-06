@@ -24,7 +24,8 @@ add_test(NAME QuickUi.Base COMMAND quick_ui_tests)
 set_tests_properties(QuickUi.Base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
 
 # The VM manager's parts that need no emulator
-add_executable(vmmanager_tests vmmanager_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_drives.cpp)
+add_executable(vmmanager_tests vmmanager_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_drives.cpp
+    ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_parts.cpp)
 target_include_directories(vmmanager_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt)
 target_link_libraries(vmmanager_tests PRIVATE Qt6::Core GTest::gtest GTest::gtest_main)
 add_test(NAME VMManager.Base COMMAND vmmanager_tests)

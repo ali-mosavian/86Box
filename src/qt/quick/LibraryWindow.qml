@@ -180,7 +180,7 @@ Window {
                 visible: troubled.count > 0
                 kind: "bad"
                 iconName: "alert"
-                text: troubled.count > 0 ? qsTr("%1: %2").arg(troubled.get(0, "name")).arg(troubled.get(0, "problem")) : ""
+                text: troubled.count > 0 ? troubled.get(0, "notice") : ""
             }
         }
     }

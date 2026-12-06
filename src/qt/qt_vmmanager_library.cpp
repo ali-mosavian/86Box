@@ -20,6 +20,7 @@
 #include "qt_vmmanager_config.hpp"
 #include "qt_vmmanager_drives.hpp"
 #include "qt_vmmanager_model.hpp"
+#include "qt_vmmanager_parts.hpp"
 #include "qt_vmmanager_store.hpp"
 #include "qt_vmmanager_system.hpp"
 
@@ -30,11 +31,13 @@
 extern "C" {
 #include <86box/86box.h>
 #include <86box/machine.h>
+#include <cpu_table.h>
 }
 
 namespace {
 
 using Display = VMManager::Display::Name;
+using MachineParts::Part;
 
 /* How the Library names a machine */
 QString
@@ -45,13 +48,6 @@ idOf(const VMManagerSystem *system)
 
 /* The manager's setting that keeps the machine picked last, by folder name */
 const QString lastSelectionKey = QStringLiteral("last_selection");
-
-/* What the description says for a part, several parts joined by commas */
-QString
-describe(VMManagerSystem *system, Display part)
-{
-    return system->getDisplayValue(part).split(QLatin1Char(';'), Qt::SkipEmptyParts).join(QStringLiteral(", "));
-}
 
 /* The board's name, and whether its ROM is there */
 struct Board {
@@ -70,51 +66,103 @@ board(const VMManagerSystem *system)
     return { QString::fromUtf8(machines[number].name), machine_available(number) != 0 };
 }
 
-/* The processor, memory and first graphics card, for a list row */
-QString
-spec(VMManagerSystem *system)
+/* The processor: its family and speed as the CPU table names them, with the
+   maker and an added FPU as detail */
+Part
+processor(const VMManagerSystem *system)
 {
-    QStringList parts;
-    for (const Display part : { Display::CPU, Display::Memory, Display::Video }) {
-        const QString value = system->getDisplayValue(part).section(QLatin1Char(';'), 0, 0);
-        if (!value.isEmpty())
-            parts.append(value);
+    const auto          machine = system->getCategory(QStringLiteral("Machine"));
+    const cpu_family_t *family  = cpu_get_family(machine.value(QStringLiteral("cpu_family")).toUtf8().constData());
+    if (!family)
+        return { VMManagerLibrary::tr("Processor"), {}, {} };
+
+    QString     value  = QString::fromUtf8(family->name);
+    QStringList detail = { QString::fromUtf8(family->manufacturer) };
+    const uint  speed  = machine.value(QStringLiteral("cpu_speed")).toUInt();
+    const auto  fpu    = machine.value(QStringLiteral("fpu_type")).toUtf8();
+    for (const CPU *cpu = family->cpus; cpu->cpu_type != 0; cpu++) {
+        if (cpu->rspeed != speed)
+            continue;
+
+        value = VMManagerLibrary::tr("%1 %2 MHz").arg(value, MachineParts::speed(QString::fromUtf8(cpu->name)));
+        for (const FPU *unit = cpu->fpus; unit && unit->internal_name; unit++)
+            if ((fpu == unit->internal_name) && (fpu != "none") && (fpu != "internal"))
+                detail.append(VMManagerLibrary::tr("%1 FPU").arg(QString::fromUtf8(unit->name)));
+        break;
     }
-    return parts.join(QStringLiteral(" · "));
+    return { VMManagerLibrary::tr("Processor"), value, detail.join(QStringLiteral(", ")) };
 }
 
-QVariantMap
-part(const QString &name, const QString &value)
+/* A part from the items the machine's description lists for it */
+Part
+described(const QString &name, VMManagerSystem *system, std::initializer_list<Display> sources)
 {
-    return {
-        { QStringLiteral("name"),  name                                                      },
-        { QStringLiteral("value"), value.isEmpty() ? VMManagerLibrary::tr("Unknown") : value }
-    };
+    QStringList items;
+    for (const Display source : sources)
+        items += system->getDisplayValue(source).split(QLatin1Char(';'), Qt::SkipEmptyParts);
+    return MachineParts::tagged(name, items);
+}
+
+/* The parts the Library shows, in their order */
+enum class Kind { Board,
+                  Processor,
+                  Memory,
+                  Graphics,
+                  Sound,
+                  Network,
+                  Input };
+
+const Kind everyKind[] = { Kind::Board, Kind::Processor, Kind::Memory, Kind::Graphics, Kind::Sound, Kind::Network, Kind::Input };
+
+Part
+part(VMManagerSystem *system, Kind kind)
+{
+    Part part;
+    switch (kind) {
+        case Kind::Board:
+            part = MachineParts::tagged(VMManagerLibrary::tr("Board"), { board(system).name });
+            break;
+        case Kind::Processor:
+            part = processor(system);
+            break;
+        case Kind::Memory:
+            part = described(VMManagerLibrary::tr("Memory"), system, { Display::Memory });
+            break;
+        case Kind::Graphics:
+            part = described(VMManagerLibrary::tr("Graphics"), system, { Display::Video, Display::Voodoo });
+            break;
+        case Kind::Sound:
+            part = described(VMManagerLibrary::tr("Sound"), system, { Display::Audio });
+            break;
+        case Kind::Network:
+            part = described(VMManagerLibrary::tr("Network"), system, { Display::NIC });
+            break;
+        case Kind::Input:
+            part = described(VMManagerLibrary::tr("Input"), system, { Display::Keyboard, Display::Mouse });
+            break;
+    }
+    if (part.value.isEmpty())
+        part.value = VMManagerLibrary::tr("Unknown");
+    return part;
 }
 
 QVariantList
 hardware(VMManagerSystem *system)
 {
-    QString graphics = describe(system, Display::Video);
-    if (const QString voodoo = system->getDisplayValue(Display::Voodoo); !voodoo.isEmpty())
-        graphics += QStringLiteral(", ") + voodoo;
+    QVariantList list;
+    for (const Kind kind : everyKind)
+        list.append(part(system, kind).toMap());
+    return list;
+}
 
-    QStringList input;
-    for (const Display device : { Display::Keyboard, Display::Mouse }) {
-        const QString value = describe(system, device);
-        if (!value.isEmpty())
-            input.append(value);
-    }
-
-    return {
-        part(VMManagerLibrary::tr("Board"), board(system).name),
-        part(VMManagerLibrary::tr("Processor"), describe(system, Display::CPU)),
-        part(VMManagerLibrary::tr("Memory"), describe(system, Display::Memory)),
-        part(VMManagerLibrary::tr("Graphics"), graphics),
-        part(VMManagerLibrary::tr("Sound"), describe(system, Display::Audio)),
-        part(VMManagerLibrary::tr("Network"), describe(system, Display::NIC)),
-        part(VMManagerLibrary::tr("Input"), input.join(QStringLiteral(", "))),
-    };
+/* The processor, memory and graphics, for a list row */
+QString
+spec(VMManagerSystem *system)
+{
+    QStringList values;
+    for (const Kind kind : { Kind::Processor, Kind::Memory, Kind::Graphics })
+        values.append(part(system, kind).value);
+    return values.join(QStringLiteral(" · "));
 }
 
 QList<MachineDrives::Drive>
@@ -151,13 +199,16 @@ drives(const VMManagerSystem *system)
     return list;
 }
 
+/* A check: what it found, and when it failed, the problem in a word and in
+   a sentence */
 QVariantMap
-check(bool ok, const QString &text, const QString &problem)
+check(bool ok, const QString &text, const QString &problem, const QString &notice)
 {
     return {
         { QStringLiteral("ok"),      ok                       },
         { QStringLiteral("text"),    text                     },
-        { QStringLiteral("problem"), ok ? QString() : problem }
+        { QStringLiteral("problem"), ok ? QString() : problem },
+        { QStringLiteral("notice"),  ok ? QString() : notice  },
     };
 }
 
@@ -169,27 +220,30 @@ checks(const VMManagerSystem *system)
 
     const bool romThere = board(system).available;
     list.append(check(romThere, romThere ? VMManagerLibrary::tr("Board ROM present") : VMManagerLibrary::tr("Board ROM missing"),
-                      VMManagerLibrary::tr("ROM missing")));
+                      VMManagerLibrary::tr("ROM missing"), VMManagerLibrary::tr("%1 is missing a ROM").arg(system->displayName)));
 
     const auto drives  = drivesOf(system);
     const auto missing = MachineDrives::missingImages(drives);
     const bool any     = std::any_of(drives.cbegin(), drives.cend(), [](const auto &drive) { return !drive.path.isEmpty(); });
-    if (any)
-        list.append(check(missing.isEmpty(),
-                          missing.isEmpty() ? VMManagerLibrary::tr("Disk and CD images found")
-                                            : VMManagerLibrary::tr("%n image(s) missing", nullptr, int(missing.size())),
-                          VMManagerLibrary::tr("Image missing")));
+    if (any) {
+        const int count = int(missing.size());
+        list.append(check(count == 0,
+                          (count == 0) ? VMManagerLibrary::tr("Disk and CD images found") : VMManagerLibrary::tr("%n image(s) missing", nullptr, count),
+                          VMManagerLibrary::tr("Image missing"),
+                          VMManagerLibrary::tr("%1 is missing %n disk image(s)", nullptr, count).arg(system->displayName)));
+    }
 
     return list;
 }
 
+/* What the first failed check says under a key, or nothing */
 QString
-problem(const VMManagerSystem *system)
+firstFailure(const VMManagerSystem *system, const QString &key)
 {
     for (const auto &item : checks(system)) {
-        const QString word = item.toMap().value(QStringLiteral("problem")).toString();
-        if (!word.isEmpty())
-            return word;
+        const QString said = item.toMap().value(key).toString();
+        if (!said.isEmpty())
+            return said;
     }
     return {};
 }
@@ -254,7 +308,9 @@ VMManagerRows::data(const QModelIndex &index, int role) const
         case Library::Spec:
             return spec(system);
         case Library::Problem:
-            return problem(system);
+            return firstFailure(system, QStringLiteral("problem"));
+        case Library::Notice:
+            return firstFailure(system, QStringLiteral("notice"));
         case Library::Screenshot:
             return QUrl::fromLocalFile(newestScreenshot(system).absoluteFilePath());
         case Library::ScreenshotTime:
