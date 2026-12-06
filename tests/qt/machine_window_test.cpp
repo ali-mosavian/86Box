@@ -153,6 +153,11 @@ TEST_F(MachineWindowTest, ShowsTheEmulatorsMessages)
     const QStringList shown = texts();
     EXPECT_TRUE(shown.contains("The disk image can't be opened"));
     EXPECT_TRUE(shown.contains("OK"));
+    // Like any dialog it holds the window, which the library hears of
+    EXPECT_TRUE(machine.calls.contains("dialogOpen:true")) << machine.calls.join(", ").toStdString();
+    ASSERT_TRUE(clickText(window, QStringLiteral("OK")));
+    settle(window);
+    EXPECT_TRUE(machine.calls.contains("dialogOpen:false"));
 }
 
 TEST_F(MachineWindowTest, MoreTicksFastForward)

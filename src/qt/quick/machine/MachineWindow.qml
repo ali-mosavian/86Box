@@ -23,8 +23,9 @@ Window {
     readonly property bool barsShown: !full
     readonly property real barsHeight: (bar.visible ? bar.height : 0) + (foot.visible ? foot.height : 0)
     // The composite colours are tuned on the moving picture, so that dialog
-    // leaves the machine running
-    readonly property bool dialogOpen: closeDialog.opened || confirm.opened || exactSize.opened
+    // leaves the machine running; the emulator's messages hold it as any
+    // dialog does
+    readonly property bool dialogOpen: closeDialog.opened || confirm.opened || exactSize.opened || messageDialog.opened
     readonly property bool menuOpen: moreMenu.opened || powerMenu.opened || sendKeysMenu.opened || screensMenu.opened
 
     // What each of the app's commands does, by its name
@@ -417,6 +418,8 @@ Window {
     }
 
     MessageDialog {
+        id: messageDialog
+
         messages: root.machine ? root.machine.messages : null
         canShowLog: true
         onLogRequested: {
