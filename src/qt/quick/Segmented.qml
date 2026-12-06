@@ -1,7 +1,8 @@
 // A row of choices of which one is on, such as a filter or the theme. model:
 // strings, or objects with text, and optionally count and iconName (an icon-
-// only segment needs a label for screen readers in "label"). The filters, the
-// view toggle and NewMachineDialog's ways are ones.
+// only segment needs a label for screen readers in "label"); one with enabled
+// false is greyed out, and neither clicks nor keys pick it. The filters, the
+// view toggle, NewMachineDialog's ways and the slot list's buses are ones.
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -19,10 +20,24 @@ FocusScope {
     signal activated(int index)
 
     function select(index) {
-        if (index < 0 || index >= Entries.count(model) || index === currentIndex)
+        if (index < 0 || index >= Entries.count(model) || index === currentIndex || !isOn(index))
             return
         currentIndex = index
         activated(index)
+    }
+
+    function isOn(index) {
+        return Entries.at(model, index).enabled !== false
+    }
+
+    // Picks the nearest segment that is on, a step at a time in a direction
+    function step(by) {
+        for (let index = currentIndex + by; index >= 0 && index < Entries.count(model); index += by) {
+            if (isOn(index)) {
+                select(index)
+                return
+            }
+        }
     }
 
     implicitWidth: frame.implicitWidth
@@ -32,8 +47,8 @@ FocusScope {
 
     Accessible.role: Accessible.PageTabList
 
-    Keys.onLeftPressed: select(currentIndex - 1)
-    Keys.onRightPressed: select(currentIndex + 1)
+    Keys.onLeftPressed: step(-1)
+    Keys.onRightPressed: step(1)
 
     Rectangle {
         id: frame
@@ -69,6 +84,8 @@ FocusScope {
 
                     implicitWidth: implicitContentWidth + leftPadding + rightPadding
                     implicitHeight: Theme.controlHeightSmall
+                    enabled: root.isOn(index)
+                    opacity: enabled ? 1 : Theme.disabledOpacity
                     leftPadding: (entry.text || "") !== "" ? 10 : 6
                     rightPadding: leftPadding
                     focusPolicy: Qt.NoFocus

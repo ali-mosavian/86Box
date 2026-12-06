@@ -846,7 +846,8 @@ if(QUICK_UI)
     # Preferences and About, over the global settings
     target_sources(ui PRIVATE qt_preferences_table.cpp qt_preferences_table.hpp qt_about_updates.cpp qt_about_updates.hpp)
     # The developer tools a machine's process opens
-    target_sources(ui PRIVATE qt_tools_memory.cpp qt_tools_memory.hpp)
+    target_sources(ui PRIVATE qt_tools_hold.cpp qt_tools_hold.hpp qt_tools_memory.cpp qt_tools_memory.hpp
+        qt_tools_slots.cpp qt_tools_slots.hpp)
     target_compile_definitions(plat PRIVATE USE_QUICK_UI)
     target_link_libraries(ui PRIVATE bbquick bbquickplugin Qt6::Qml Qt6::Quick)
     if(QT_STATIC)

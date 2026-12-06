@@ -35,3 +35,5 @@ VM manager unless `BEIGEBOX_CLASSIC_UI` is set.
 - A Component that a Loader or a Repeater makes inside a delegate needs a
   file without `pragma ComponentBehavior: Bound`: Qt 6.4 refuses to make a
   bound component outside the context it was declared in.
+- For the same reason a ListView's `header` in a bound file is never made
+  ("Component is not ready"); put column titles above the view instead.

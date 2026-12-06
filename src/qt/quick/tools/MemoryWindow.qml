@@ -92,58 +92,26 @@ Window {
         spacing: 0
 
         // What it shows, of which machine
-        Rectangle {
+        ToolHeader {
             Layout.fillWidth: true
-            implicitHeight: 38
-            color: Theme.panel
+            iconName: "code"
+            title: qsTr("Memory viewer")
+            machineName: window.memory.machineName
 
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 12
-                anchors.rightMargin: 12
-                spacing: 4
-
-                Icon {
-                    name: "code"
-                    color: Theme.fg2
-                }
-
-                Label {
-                    Layout.leftMargin: 4
-                    text: qsTr("Memory viewer")
-                    font.weight: Theme.weightSemiBold
-                    Accessible.role: Accessible.Heading
-                }
-
-                Label {
-                    Layout.leftMargin: 6
-                    text: window.memory.machineName
-                    font.pixelSize: Theme.smallSize
-                    color: Theme.fg3
-                }
-
-                Status {
-                    Layout.leftMargin: 6
-                    kind: window.memory.running ? "ok" : "warn"
-                    text: window.memory.running ? qsTr("Running") : qsTr("Paused")
-                }
-
-                Item {
-                    Layout.fillWidth: true
-                }
-
-                Label {
-                    text: qsTr("A developer tool. It only reads.")
-                    font.pixelSize: Theme.smallSize
-                    color: Theme.fg3
-                }
+            Status {
+                Layout.leftMargin: 6
+                kind: window.memory.running ? "ok" : "warn"
+                text: window.memory.running ? qsTr("Running") : qsTr("Paused")
             }
 
-            Rectangle {
-                anchors.bottom: parent.bottom
-                width: parent.width
-                height: 1
-                color: Theme.line
+            Item {
+                Layout.fillWidth: true
+            }
+
+            Label {
+                text: qsTr("A developer tool. It only reads.")
+                font.pixelSize: Theme.smallSize
+                color: Theme.fg3
             }
         }
 
@@ -377,91 +345,74 @@ Window {
         }
 
         // The selection, the marks, and what to do with the selection
-        Rectangle {
+        ToolFoot {
             Layout.fillWidth: true
-            implicitHeight: Math.max(31, foot.implicitHeight + 12)
-            color: Theme.panel
 
-            Rectangle {
-                width: parent.width
-                height: 1
-                color: Theme.line
+            Label {
+                text: view.selectionInfo
+                font.family: Theme.mono
+                font.pixelSize: Theme.smallSize
+                color: Theme.fg2
             }
 
-            RowLayout {
-                id: foot
+            Row {
+                spacing: 6
 
-                anchors.fill: parent
-                anchors.leftMargin: 12
-                anchors.rightMargin: 12
-                spacing: 16
-
-                Label {
-                    text: view.selectionInfo
-                    font.family: Theme.mono
-                    font.pixelSize: Theme.smallSize
-                    color: Theme.fg2
-                }
-
-                Row {
-                    spacing: 6
-
-                    HexMark {
-                        anchors.verticalCenter: parent.verticalCenter
-                        matched: true
-                    }
-
-                    Label {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("a match")
-                        font.pixelSize: Theme.smallSize
-                        color: Theme.fg3
-                    }
-                }
-
-                Row {
-                    spacing: 6
-
-                    HexMark {
-                        anchors.verticalCenter: parent.verticalCenter
-                        value: "17"
-                        changed: true
-                    }
-
-                    Label {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("changed since the last refresh")
-                        font.pixelSize: Theme.smallSize
-                        color: Theme.fg3
-                    }
-                }
-
-                Status {
-                    visible: view.busy && rowsShown.count > 0
-                    kind: "warn"
-                    text: qsTr("Busy; this is the last read")
+                HexMark {
+                    anchors.verticalCenter: parent.verticalCenter
+                    matched: true
                 }
 
                 Label {
-                    Layout.fillWidth: true
-                    text: window.notice
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTr("a match")
                     font.pixelSize: Theme.smallSize
                     color: Theme.fg3
                 }
+            }
 
-                LinkButton {
-                    text: qsTr("Copy the selection")
-                    font.pixelSize: Theme.smallSize
-                    onClicked: view.copySelection()
+            Row {
+                spacing: 6
+
+                HexMark {
+                    anchors.verticalCenter: parent.verticalCenter
+                    value: "17"
+                    changed: true
                 }
 
-                LinkButton {
-                    id: saveLink
-
-                    text: qsTr("Save a range…")
+                Label {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTr("changed since the last refresh")
                     font.pixelSize: Theme.smallSize
-                    onClicked: saveRange.open()
+                    color: Theme.fg3
                 }
+            }
+
+            Status {
+                visible: view.busy && rowsShown.count > 0
+                kind: "warn"
+                text: qsTr("Busy; this is the last read")
+            }
+
+            Label {
+                Layout.fillWidth: true
+                text: window.notice
+                font.pixelSize: Theme.smallSize
+                color: Theme.fg3
+            }
+
+            LinkButton {
+                text: qsTr("Copy the selection")
+                font.pixelSize: Theme.smallSize
+                onClicked: view.copySelection()
+            }
+
+            LinkButton {
+                id: saveLink
+
+                text: qsTr("Save a range…")
+                font.pixelSize: Theme.smallSize
+                onClicked: saveRange.open()
             }
         }
     }

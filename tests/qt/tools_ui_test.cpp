@@ -6,9 +6,10 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Tests of the developer tools' windows in QML, drawn offscreen
- *          over a machine kept in the test: what they show, and that what
- *          the user does in them reaches the machine's side. With
+ *          Tests of the developer tools' windows in QML, the memory viewer
+ *          and the slot list, drawn offscreen over a machine kept in the
+ *          test: what they show, and that what the user does in them
+ *          reaches the machine's side. With
  *          BEIGEBOX_UI_SNAPSHOTS=<folder> they save pictures of them there.
  *
  * Authors: Ali Mosavian
@@ -18,6 +19,7 @@
 #include <gtest/gtest.h>
 
 #include "fake_memory.hpp"
+#include "fake_slots.hpp"
 #include "qstring_print.hpp"
 #include "quick_test_snapshots.hpp"
 #include "quick_test_window.hpp"
@@ -26,6 +28,8 @@
 #include <QGuiApplication>
 #include <QTest>
 #include <QtQml/QQmlExtensionPlugin>
+
+#include <memory>
 
 Q_IMPORT_QML_PLUGIN(Beigebox_UiPlugin)
 
@@ -64,6 +68,34 @@ protected:
 
     FakeMemory  memory;
     MemoryView *view = nullptr;
+};
+
+class SlotListWindowUi : public QuickWindowTest {
+protected:
+    QQuickWindow *openList(FakeSlots *fake)
+    {
+        /* The window goes before the machine it shows */
+        window.reset();
+        machine.reset(fake);
+        QQuickWindow *window = open("SlotListWindow { visible: true }\n", {
+                                                                              { QStringLiteral("machine"), QVariant::fromValue<QObject *>(fake) },
+        });
+        if (window)
+            list = window->findChild<SlotList *>();
+        return window;
+    }
+
+    /* The bus segment that shows a name */
+    static QQuickItem *segment(QQuickWindow *window, const char *name)
+    {
+        QQuickItem *item = textItem(window->contentItem(), QString::fromLatin1(name));
+        while (item && !item->inherits("QQuickAbstractButton"))
+            item = item->parentItem();
+        return item;
+    }
+
+    std::unique_ptr<FakeSlots> machine;
+    SlotList                  *list = nullptr;
 };
 
 /* The field whose accessible name is name */
@@ -206,6 +238,104 @@ TEST_F(MemoryWindowUi, MarksWhatChangesWhileItRuns)
     });
     /* The byte, and the sample in the foot */
     EXPECT_EQ(changed.size(), 2);
+}
+
+/* It opens on the PCI cards, under the board's columns; a bus the machine
+   lacks is greyed out */
+TEST_F(SlotListWindowUi, ShowsTheCardsOfTheBusesItHas)
+{
+    QQuickWindow *window = openList(FakeSlots::board());
+    ASSERT_NE(window, nullptr);
+    ASSERT_NE(list, nullptr);
+
+    const QStringList texts = shownTexts(window);
+    for (const char *text : { "Slot list", "Windows 98 SE gaming", "PCI", "MCA", "EISA", "Slot", "Card", "Maker and device", "IRQ", "Kind",
+                              "00:0B.0", "slot 2", "Realtek RTL8139C+", "10EC:8139", "10", "Network", "Not routed",
+                              "What the machine sees in its slots right now. It only reads.", "Copy as text" })
+        EXPECT_TRUE(texts.contains(QString::fromUtf8(text))) << text;
+    EXPECT_EQ(window->title(), QString::fromUtf8("Slot list – Windows 98 SE gaming"));
+
+    QQuickItem *mca = segment(window, "MCA");
+    ASSERT_NE(mca, nullptr);
+    EXPECT_FALSE(mca->isEnabled());
+    QQuickItem *eisa = segment(window, "EISA");
+    ASSERT_NE(eisa, nullptr);
+    EXPECT_TRUE(eisa->isEnabled());
+    snap(window, "slots");
+    EXPECT_TRUE(complaints().isEmpty()) << qPrintable(complaints().join('\n'));
+}
+
+/* A click on a bus shows its cards; one the machine lacks does nothing.
+   The list copies as text, and the link says it did */
+TEST_F(SlotListWindowUi, SwitchesBusesAndCopiesAsText)
+{
+    QQuickWindow *window = openList(FakeSlots::board());
+    ASSERT_NE(window, nullptr);
+
+    ASSERT_TRUE(clickItem(window, segment(window, "EISA")));
+    settle(window);
+    EXPECT_EQ(list->bus(), MachineSlots::Eisa);
+    const QStringList texts = shownTexts(window);
+    for (const char *text : { "Adapter ID", "Setup file", "System board", "!ACR1201.CFG", "Adaptec AHA-1740", "ADP0000" })
+        EXPECT_TRUE(texts.contains(QString::fromUtf8(text))) << text;
+    EXPECT_FALSE(texts.contains(QStringLiteral("Maker and device")));
+
+    ASSERT_TRUE(clickItem(window, segment(window, "MCA")));
+    settle(window);
+    EXPECT_EQ(list->bus(), MachineSlots::Eisa);
+
+    ASSERT_TRUE(clickText(window, QStringLiteral("Copy as text")));
+    settle(window);
+    EXPECT_TRUE(QGuiApplication::clipboard()->text().startsWith(QStringLiteral("Windows 98 SE gaming, EISA slots\n")));
+    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("Copied")));
+    snap(window, "slots-eisa");
+    EXPECT_TRUE(complaints().isEmpty()) << qPrintable(complaints().join('\n'));
+}
+
+/* Ctrl+C copies the list too, and the link says it did */
+TEST_F(SlotListWindowUi, CopiesWithTheKeys)
+{
+    QQuickWindow *window = openList(FakeSlots::board());
+    ASSERT_NE(window, nullptr);
+    QGuiApplication::clipboard()->clear();
+
+    QTest::keyClick(window, Qt::Key_C, Qt::ControlModifier);
+    settle(window);
+    EXPECT_TRUE(QGuiApplication::clipboard()->text().startsWith(QStringLiteral("Windows 98 SE gaming, PCI slots\n")));
+    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("Copied")));
+    EXPECT_TRUE(complaints().isEmpty()) << qPrintable(complaints().join('\n'));
+}
+
+/* An MCA machine opens on MCA with its setup bytes */
+TEST_F(SlotListWindowUi, OpensOnTheBusTheMachineHas)
+{
+    QQuickWindow *window = openList(FakeSlots::mca());
+    ASSERT_NE(window, nullptr);
+    EXPECT_EQ(list->bus(), MachineSlots::Mca);
+    const QStringList texts = shownTexts(window);
+    for (const char *text : { "Setup bytes", "01 3E 00 00", "@DDFF.ADF", "IBM PS/2 ESDI Fixed Disk Controller" })
+        EXPECT_TRUE(texts.contains(QString::fromUtf8(text))) << text;
+    EXPECT_FALSE(segment(window, "PCI")->isEnabled());
+    snap(window, "slots-mca");
+}
+
+/* A machine without the buses, or too busy to read, says so */
+TEST_F(SlotListWindowUi, SaysWhenThereIsNothingToShow)
+{
+    QQuickWindow *window = openList(new FakeSlots);
+    ASSERT_NE(window, nullptr);
+    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("This machine has no PCI, MCA or EISA slots.")));
+
+    auto *busy = FakeSlots::board();
+    busy->busy = true;
+    window     = openList(busy);
+    ASSERT_NE(window, nullptr);
+    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("The machine is busy. Its slots show when they can be read.")));
+
+    busy->busy = false;
+    list->refresh();
+    settle(window);
+    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("Realtek RTL8139C+")));
 }
 
 int

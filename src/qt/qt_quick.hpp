@@ -63,6 +63,13 @@ void openAbout(bool checkNow = false);
    machine runs, pauses or resets. A second call brings the open window to
    the front. */
 void openMemoryViewer();
+
+/* Opens the slot list in a window of its own, for a machine's process: a
+   machine window's Tools menu calls quick::openSlotList(), in place of the
+   PCI, MCA and EISA device lists. It shows this process's machine's cards a
+   bus at a time and only reads. A second call brings the open window to the
+   front. */
+void openSlotList();
 }
 
 #endif

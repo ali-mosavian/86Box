@@ -129,6 +129,15 @@ extern uint8_t mca_feedback_read(void);
 extern uint8_t mca_get_nr_cards(void);
 
 /**
+ * @brief Returns the name of the device in a slot, for the UI.
+ *
+ * @param index The slot index.
+ * @return const char* The device's name, or NULL for an empty slot or a card
+ *         no device claims.
+ */
+extern const char *mca_get_slot_device_name(const uint8_t index);
+
+/**
  * @brief Triggers a hardware reset signal to all registered MCA adapters.
  */
 extern void mca_reset(void);

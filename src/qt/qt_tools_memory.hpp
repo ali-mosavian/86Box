@@ -33,9 +33,6 @@ public:
     QList<Range> ranges(Space space) override;
 
 private:
-    /* Holds the emulator for a read, unless it is busy or resetting */
-    static bool hold();
-
     QTimer watch;
     bool   wasRunning = false;
 };

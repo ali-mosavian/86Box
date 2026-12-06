@@ -1,5 +1,6 @@
 // Reads the models the controls take: a JS array or a ListModel, of strings or
-// of objects with a text and, by control, a detail, count, iconName or label.
+// of objects with a text and, by control, a detail, count, iconName, label or
+// enabled.
 // Segmented and Pick read their models with it.
 .pragma library
 
