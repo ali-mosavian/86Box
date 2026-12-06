@@ -10,13 +10,10 @@ Flickable {
     id: root
 
     required property Library library
+    required property LibraryCommands commands
     property string machineId: ""
 
-    // The user asked to remove it; the window asks to be sure
-    signal removeRequested(string id)
-
     readonly property var machine: row.values
-    readonly property bool off: machine.status === Library.Off
 
     contentWidth: width
     contentHeight: page.implicitHeight + 48
@@ -101,18 +98,18 @@ Flickable {
                 Layout.alignment: Qt.AlignTop
                 spacing: 6
 
-                Button {
+                CommandButton {
+                    command: root.commands.duplicate
+                    machine: root.machine
                     kind: "quiet"
-                    iconName: "copy"
-                    Accessible.name: qsTr("Duplicate")
-                    onClicked: root.library.duplicate(root.machineId)
+                    text: ""
                 }
 
-                Button {
+                CommandButton {
+                    command: root.commands.openFolder
+                    machine: root.machine
                     kind: "quiet"
-                    iconName: "folder"
-                    Accessible.name: qsTr("Open its folder")
-                    onClicked: root.library.openFolder(root.machineId)
+                    text: ""
                 }
 
                 Button {
@@ -126,20 +123,18 @@ Flickable {
                     MachineMenu {
                         id: menu
 
-                        library: root.library
+                        commands: root.commands
                         machine: root.machine
-                        onRemoveRequested: id => root.removeRequested(id)
                     }
                 }
 
-                Button {
+                CommandButton {
                     Layout.leftMargin: 6
+                    command: root.commands.start
+                    machine: root.machine
                     kind: "primary"
                     size: "large"
-                    iconName: "play"
-                    text: root.off ? qsTr("Start") : qsTr("Show window")
-                    hint: "Enter"
-                    onClicked: root.library.start(root.machineId)
+                    hint: command.hint
                 }
             }
         }
@@ -211,7 +206,7 @@ Flickable {
                         visible: root.machine.screenshots > 0
                         text: qsTr("%n screenshot(s)", "", root.machine.screenshots || 0)
                         font.pixelSize: Theme.smallSize
-                        onClicked: root.library.openScreenshots(root.machineId)
+                        onClicked: root.commands.openScreenshots.run(root.machine)
                     }
                 }
 
@@ -251,11 +246,11 @@ Flickable {
                         LinkButton {
                             text: qsTr("Edit all")
                             font.pixelSize: Theme.smallSize
-                            onClicked: root.library.editHardware(root.machineId)
+                            onClicked: root.commands.editHardware.run(root.machine)
                         }
 
                         KeyHint {
-                            text: "Ctrl E"
+                            text: root.commands.editHardware.hint
                         }
                     }
 
@@ -269,7 +264,7 @@ Flickable {
                             name: modelData.name
                             value: modelData.value
                             detail: modelData.detail || ""
-                            onClicked: root.library.editHardware(root.machineId)
+                            onClicked: root.commands.editHardware.run(root.machine)
                         }
                     }
                 }

@@ -20,9 +20,9 @@
 #include <QtQml/qqmlregistration.h>
 
 /* Sorts and filters another model by its roles, named as QML names them.
-   Without a filter role it keeps every row; without a sort role it keeps
-   the source's order. Strings sort the way people read them, numbers in
-   them by their value; other values by their type's order. */
+   Without a filter role or a search it keeps every row; without a sort role
+   it keeps the source's order. Strings sort the way people read them,
+   numbers in them by their value; other values by their type's order. */
 class SortFilterModel : public QSortFilterProxyModel {
     Q_OBJECT
     QML_ELEMENT
@@ -36,6 +36,10 @@ class SortFilterModel : public QSortFilterProxyModel {
     Q_PROPERTY(QString filterRoleName READ filterRoleName WRITE setFilterRoleName NOTIFY filterRoleNameChanged)
     Q_PROPERTY(QVariant filterValue READ filterValue WRITE setFilterValue NOTIFY filterValueChanged)
     Q_PROPERTY(bool invertFilter READ invertFilter WRITE setInvertFilter NOTIFY invertFilterChanged)
+    /* Keeps the rows whose search roles together match searchText, as
+       TextSearch matches */
+    Q_PROPERTY(QString searchText READ searchText WRITE setSearchText NOTIFY searchTextChanged)
+    Q_PROPERTY(QStringList searchRoleNames READ searchRoleNames WRITE setSearchRoleNames NOTIFY searchRoleNamesChanged)
     Q_PROPERTY(int count READ count NOTIFY countChanged)
 
 public:
@@ -51,9 +55,13 @@ public:
     void     setFilterRoleName(const QString &name);
     QVariant filterValue() const { return wanted; }
     void     setFilterValue(const QVariant &value);
-    bool     invertFilter() const { return isInverted; }
-    void     setInvertFilter(bool invert);
-    int      count() const { return rowCount(); }
+    bool        invertFilter() const { return isInverted; }
+    void        setInvertFilter(bool invert);
+    QString     searchText() const { return search; }
+    void        setSearchText(const QString &text);
+    QStringList searchRoleNames() const { return searchNames; }
+    void        setSearchRoleNames(const QStringList &names);
+    int         count() const { return rowCount(); }
 
     /* The first row whose role holds value, or -1 */
     Q_INVOKABLE int indexOf(const QString &role, const QVariant &value) const;
@@ -67,6 +75,8 @@ signals:
     void filterRoleNameChanged();
     void filterValueChanged();
     void invertFilterChanged();
+    void searchTextChanged();
+    void searchRoleNamesChanged();
     void countChanged();
 
 protected:
@@ -80,13 +90,16 @@ private:
     QVariant sortValue(const QModelIndex &sourceIndex) const;
     void apply();
 
-    QString   sortName;
-    QString   sortEntry;
-    QString   filterName;
-    QVariant  wanted;
-    bool      isDescending = false;
-    bool      isInverted   = false;
-    QCollator collator;
+    QString     sortName;
+    QString     sortEntry;
+    QString     filterName;
+    QVariant    wanted;
+    bool        isDescending = false;
+    bool        isInverted   = false;
+    QString     search;
+    QStringList searchNames;
+    QList<int>  searchRoles;
+    QCollator   collator;
 };
 
 #endif

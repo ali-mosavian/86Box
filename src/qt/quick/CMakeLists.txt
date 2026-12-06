@@ -34,6 +34,7 @@ qt_add_qml_module(bbquick
         SectionLabel.qml
         FocusRing.qml
         KeyHint.qml
+        KeyHints.qml
         Tag.qml
         Status.qml
         ButtonFrame.qml
@@ -56,6 +57,10 @@ qt_add_qml_module(bbquick
         MachineStatus.qml
         ScreenRowContent.qml
         MachineRow.qml
+        LibraryCommands.qml
+        CommandItem.qml
+        CommandButton.qml
+        CommandKeys.qml
         MachineMenu.qml
         MachineFilter.qml
         ViewToggle.qml
@@ -65,6 +70,7 @@ qt_add_qml_module(bbquick
         DriveRow.qml
         MachineDetail.qml
         CommandField.qml
+        CommandPalette.qml
         MenuBarButton.qml
         TopBar.qml
         FootBar.qml
@@ -101,6 +107,8 @@ qt_add_qml_module(bbquick
         qt_quick_snapshot.hpp
         qt_quick_sortfiltermodel.cpp
         qt_quick_sortfiltermodel.hpp
+        qt_quick_textsearch.cpp
+        qt_quick_textsearch.hpp
     RESOURCES
         fonts/IBMPlexSans-Regular.ttf
         fonts/IBMPlexSans-Medium.ttf

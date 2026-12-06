@@ -95,7 +95,6 @@ Window {
 
     readonly property var picked: selected.values
     readonly property bool hasSelection: selected.row >= 0
-    readonly property bool selectionIsOff: hasSelection && picked.status === Library.Off
 
     // Asks before removing a machine, or several, by id
     function askToRemove(ids) {
@@ -103,35 +102,30 @@ Window {
         removeDialog.open()
     }
 
+    LibraryCommands {
+        id: commands
+
+        library: window.library
+        onRemoveRequested: id => window.askToRemove(id)
+    }
+
     // The keys the hints show, the same on every platform: a platform's
     // standard keys can hold more, such as Ctrl+D for Delete on X11
-    Shortcut {
-        sequences: ["Return", "Enter"]
-        enabled: window.hasSelection
-        onActivated: window.library.start(window.selectedId)
+    CommandKeys {
+        commands: commands.machineCommands
+        machine: window.picked
+        active: window.hasSelection && !palette.visible
+    }
+
+    CommandKeys {
+        commands: commands.libraryCommands
+        active: !palette.visible
     }
 
     Shortcut {
-        sequence: "Ctrl+E"
-        enabled: window.hasSelection
-        onActivated: window.library.editHardware(window.selectedId)
-    }
-
-    Shortcut {
-        sequence: "Ctrl+D"
-        enabled: window.hasSelection
-        onActivated: window.library.duplicate(window.selectedId)
-    }
-
-    Shortcut {
-        sequence: "Delete"
-        enabled: window.selectionIsOff
-        onActivated: window.askToRemove(window.selectedId)
-    }
-
-    Shortcut {
-        sequence: "Ctrl+N"
-        onActivated: window.library.newMachine()
+        sequence: "Ctrl+K"
+        enabled: !window.firstRun
+        onActivated: palette.open()
     }
 
     Shortcut {
@@ -147,19 +141,17 @@ Window {
             Layout.fillWidth: true
             productName: window.productName
             onNewMachineRequested: window.library.newMachine()
+            onCommandsRequested: palette.open()
 
             MenuBarButton {
                 text: qsTr("File")
                 menu: Menu {
-                    MenuItem {
-                        text: qsTr("New machine…")
-                        hint: "Ctrl N"
-                        onTriggered: window.library.newMachine()
+                    CommandItem {
+                        command: commands.newMachine
                     }
 
-                    MenuItem {
-                        text: qsTr("Bring in machines…")
-                        onTriggered: window.library.importMachines()
+                    CommandItem {
+                        command: commands.importMachines
                     }
 
                     MenuSeparator {}
@@ -176,9 +168,8 @@ Window {
                 text: qsTr("Machine")
                 enabled: window.hasSelection
                 menu: MachineMenu {
-                    library: window.library
+                    commands: commands
                     machine: window.picked
-                    onRemoveRequested: id => window.askToRemove(id)
                 }
             }
         }
@@ -227,8 +218,8 @@ Window {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     library: window.library
+                    commands: commands
                     machineId: window.selectedId
-                    onRemoveRequested: id => window.askToRemove(id)
                 }
             }
 
@@ -295,6 +286,14 @@ Window {
                 text: troubled.count > 0 ? troubled.get(0, "notice") : ""
             }
         }
+    }
+
+    CommandPalette {
+        id: palette
+
+        library: window.library
+        commands: commands
+        pickedId: window.selectedId
     }
 
     Dialog {
