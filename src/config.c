@@ -398,16 +398,17 @@ midi_out_store(ini_section_t cat)
 
 /* Settings of several keys or of a value of their own */
 static const struct {
+    int         followed;
     const char *section;
     const char *keys[4];
     int (*is_apps)(void);
     void (*follow)(void);
     void (*store)(ini_section_t cat);
 } app_settings[] = {
-    { "General", { "vid_resize", "scale", "window_fixed_res" }, scale_is_apps,    scale_follow,    scale_store    },
-    { "General", { "force_43", "force_device_aspect" },         shape_is_apps,    shape_follow,    shape_store    },
-    { "General", { "vid_renderer" },                            renderer_is_apps, renderer_follow, renderer_store },
-    { "Sound",   { "midi_device" },                             midi_out_is_apps, midi_out_follow, midi_out_store },
+    { CONFIG_FOLLOWS_SCALE,    "General", { "vid_resize", "scale", "window_fixed_res" }, scale_is_apps,    scale_follow,    scale_store    },
+    { CONFIG_FOLLOWS_SHAPE,    "General", { "force_43", "force_device_aspect" },         shape_is_apps,    shape_follow,    shape_store    },
+    { CONFIG_FOLLOWS_RENDERER, "General", { "vid_renderer" },                            renderer_is_apps, renderer_follow, renderer_store },
+    { CONFIG_FOLLOWS_MIDI_OUT, "Sound",   { "midi_device" },                             midi_out_is_apps, midi_out_follow, midi_out_store },
 };
 
 /* Settings of one number, the same in the machine's file as the app's;
@@ -449,17 +450,23 @@ machine_has(const char *section, const char *const *keys, size_t count)
     return 0;
 }
 
-void
+int
 config_follow_app(void)
 {
+    int changed = 0;
+
     for (size_t i = 0; i < (sizeof(app_settings) / sizeof(app_settings[0])); i++) {
-        if (!machine_has(app_settings[i].section, app_settings[i].keys, 4))
+        if (!machine_has(app_settings[i].section, app_settings[i].keys, 4)) {
+            if (!app_settings[i].is_apps())
+                changed |= app_settings[i].followed;
             app_settings[i].follow();
+        }
     }
     for (size_t i = 0; i < (sizeof(app_numbers) / sizeof(app_numbers[0])); i++) {
         if (!machine_has(app_numbers[i].section, &app_numbers[i].name, 1))
             *app_numbers[i].value = app_number(i);
     }
+    return changed;
 }
 
 /* After the machine's settings are written: none where they are the app's,

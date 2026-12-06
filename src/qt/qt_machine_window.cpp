@@ -43,6 +43,7 @@
 extern "C" {
 #include <86box/86box.h>
 #include <86box/config.h>
+#include <86box/midi.h>
 #include <86box/plat.h>
 #include <86box/renderdefs.h>
 #include <86box/runctl.h>
@@ -341,10 +342,13 @@ MachineWindowHost::applyGlobalSettings()
     quick::applySettings(&scene.engine);
     /* A machine without a screen size, shape, renderer and the rest of its
        own takes the app's new ones */
-    config_follow_app();
+    const int followed = config_follow_app();
     applyRenderer();
     applySystemKeys();
     applySoundOutput();
+    /* It plays to the app's new MIDI output at once */
+    if ((followed & CONFIG_FOLLOWS_MIDI_OUT) && cpu_thread_running)
+        runctl_call_wait([](void *) { midi_config_changed(); }, nullptr);
 
     /* A new FFmpeg for the video input applies to a running input */
     const QByteArray ffmpeg(video_input_ffmpeg);

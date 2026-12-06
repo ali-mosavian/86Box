@@ -139,6 +139,23 @@ TEST_F(FollowTheApp, TheRendererIsNamedAsTheAppsWhereItIsTheSame)
     default_vid_renderer[0] = '\0';
 }
 
+/* What changed, for what applies it while the machine runs: the MIDI
+   output opens its new device */
+TEST_F(FollowTheApp, FollowingSaysWhatChanged)
+{
+    std::strcpy(default_midi_out_device, "none");
+    midi_output_device_current = 0;
+    EXPECT_FALSE(config_follow_app() & CONFIG_FOLLOWS_MIDI_OUT);
+    std::strcpy(default_midi_out_device, "rtmidi");
+    EXPECT_TRUE(config_follow_app() & CONFIG_FOLLOWS_MIDI_OUT);
+    EXPECT_FALSE(config_follow_app() & CONFIG_FOLLOWS_MIDI_OUT);
+
+    ini_set_string(config_get_ini(), "Sound", "midi_device", "rtmidi");
+    std::strcpy(default_midi_out_device, "none");
+    EXPECT_FALSE(config_follow_app() & CONFIG_FOLLOWS_MIDI_OUT);
+    EXPECT_EQ(midi_output_device_current, 1);
+}
+
 TEST_F(FollowTheApp, TheShapeRendererAndMidiOutputAreFollowed)
 {
     default_screen_shape = 0;
