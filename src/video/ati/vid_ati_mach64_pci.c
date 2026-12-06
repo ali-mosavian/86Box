@@ -45,6 +45,8 @@ mach64_pci_caps(const mach64_t *mach64)
 {
     const uint32_t       rates = mach64->chip->agp_rates;
     const ati_pci_caps_t caps  = {
+        .agp_at           = ATI_PCI_RAGE_AGP_CAP,
+        .pm_at            = ATI_PCI_RAGE_PM_CAP,
         .agp_rev          = rates ? 0x10 : 0x00,
         .agp_status       = RAGEPRO_AGP_STATUS | rates,
         .agp_command      = 0xff000300u | rates,

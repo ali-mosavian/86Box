@@ -6,8 +6,9 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          ATI Rage Pro and Rage 128: the PCI capability list, AGP at 50h
- *          and power management at 5Ch, either of which a board may lack.
+ *          ATI Rage Pro, Rage 128 and Radeon: the PCI capability list,
+ *          an AGP block followed by a power management block, either of
+ *          which a board may lack, at the places each chip puts them.
  *
  * Authors: Marcos Alves, <https://github.com/Xeon3D>
  *          Cacodemon345
@@ -30,15 +31,27 @@
 #define PMC_D2     (1u << 10)
 #define PMCSR_MASK 0x03 /* the power state, the one writable field */
 
-/* The XL/XC RRG (6-6, 6-8) and the Rage 128 RRG (CAPABILITIES_ID, p. 3-9;
-   PMI_NXT_CAP_PTR, p. 3-189) give the list: AGP at 50h, then power
-   management at 5Ch, which ends it. A board without AGP starts at 5Ch. */
+static int
+in_block(int addr, uint8_t at, int size)
+{
+    return (addr >= at) && (addr < (at + size));
+}
+
+/* The list is AGP, then power management, which ends it. The XL/XC RRG
+   (6-6, 6-8) and the Rage 128 RRG (CAPABILITIES_ID, p. 3-9;
+   PMI_NXT_CAP_PTR, p. 3-189) put them at 50h and 5Ch; a board without AGP
+   starts at 5Ch. Radeon boards put power management at 50h and AGP at 58h,
+   and CAPABILITIES_PTR is 58h on AGP boards and 50h on PCI ones (lspci of
+   Radeon 7200, 7000/VE and Mobility M6 boards, linux-hardware.org and Red
+   Hat bugzilla; the Mobility M6 RRG's CAP_PTR default, 50h, is the PCI
+   strap's). A PCI Radeon 7000 keeps its AGP block at 58h, readable but
+   outside the list (Red Hat bugzilla attachment 301902): agp_unlinked. */
 uint8_t
 ati_pci_caps_ptr(const ati_pci_caps_t *caps)
 {
-    if (caps->agp_rev)
-        return ATI_PCI_AGP_CAP;
-    return caps->pmc ? ATI_PCI_PM_CAP : 0x00;
+    if (caps->agp_rev && !caps->agp_unlinked)
+        return caps->agp_at;
+    return caps->pmc ? caps->pm_at : 0x00;
 }
 
 /* The AGP capability: its ID, the next one, the revision, the status (what
@@ -49,8 +62,8 @@ ati_pci_caps_ptr(const ati_pci_caps_t *caps)
 int
 ati_pci_caps_read(const ati_pci_caps_t *caps, const uint8_t *regs, int addr, uint8_t *val)
 {
-    if ((addr >= ATI_PCI_AGP_CAP) && (addr < (ATI_PCI_AGP_CAP + AGP_SIZE))) {
-        const int off = addr - ATI_PCI_AGP_CAP;
+    if (in_block(addr, caps->agp_at, AGP_SIZE)) {
+        const int off = addr - caps->agp_at;
 
         *val = 0x00;
         if (!caps->agp_rev)
@@ -58,7 +71,7 @@ ati_pci_caps_read(const ati_pci_caps_t *caps, const uint8_t *regs, int addr, uin
         if (!off)
             *val = AGP_ID;
         else if (off == 1)
-            *val = caps->pmc ? ATI_PCI_PM_CAP : 0x00;
+            *val = caps->pmc ? caps->pm_at : 0x00;
         else if (off == 2)
             *val = caps->agp_rev;
         else if (off >= 8)
@@ -67,8 +80,8 @@ ati_pci_caps_read(const ati_pci_caps_t *caps, const uint8_t *regs, int addr, uin
             *val = (uint8_t) (caps->agp_status >> ((off - 4) * 8));
         return 1;
     }
-    if ((addr >= ATI_PCI_PM_CAP) && (addr < (ATI_PCI_PM_CAP + PM_SIZE))) {
-        const int off = addr - ATI_PCI_PM_CAP;
+    if (in_block(addr, caps->pm_at, PM_SIZE)) {
+        const int off = addr - caps->pm_at;
 
         *val = 0x00;
         if (!caps->pmc)
@@ -89,22 +102,22 @@ ati_pci_caps_read(const ati_pci_caps_t *caps, const uint8_t *regs, int addr, uin
    unsupported, optional state to this field, the write operation must
    complete normally on the bus; however, the data is discarded and no
    state change occurs" (PCI Bus Power Management Interface 1.1, 3.2.4;
-   the Rage 128 RRG's PMI_PMCSR_REG, p. 3-190, the same). The rest is read
-   only. */
+   the Rage 128 RRG's PMI_PMCSR_REG, p. 3-190, the same). The rest of both
+   blocks is read only. */
 int
 ati_pci_caps_write(const ati_pci_caps_t *caps, uint8_t *regs, int addr, uint8_t val)
 {
-    if ((addr >= (ATI_PCI_AGP_CAP + 8)) && (addr < (ATI_PCI_AGP_CAP + AGP_SIZE))) {
+    if (in_block(addr, caps->agp_at + 8, AGP_SIZE - 8)) {
         if (caps->agp_rev)
-            regs[addr] = val & (uint8_t) (caps->agp_command >> ((addr - ATI_PCI_AGP_CAP - 8) * 8));
+            regs[addr] = val & (uint8_t) (caps->agp_command >> ((addr - caps->agp_at - 8) * 8));
         return 1;
     }
-    if (addr == (ATI_PCI_PM_CAP + 4)) {
+    if (addr == (caps->pm_at + 4)) {
         const uint8_t state = val & PMCSR_MASK;
 
         if (caps->pmc && ((state != 1) || (caps->pmc & PMC_D1)) && ((state != 2) || (caps->pmc & PMC_D2)))
             regs[addr] = state;
         return 1;
     }
-    return (addr >= ATI_PCI_AGP_CAP) && (addr < (ATI_PCI_PM_CAP + PM_SIZE));
+    return in_block(addr, caps->agp_at, AGP_SIZE) || in_block(addr, caps->pm_at, PM_SIZE);
 }

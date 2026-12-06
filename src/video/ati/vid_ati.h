@@ -173,14 +173,21 @@ void ati_i2c_release(ati_i2c_t *i2c);
 int ati_i2c_transfer(ati_i2c_t *i2c, void *bus, int start, int stop, int receive, unsigned int naddr,
                      unsigned int ndata);
 
-/* vid_ati_pci.c: the PCI capability list, AGP at 50h and power management
-   at 5Ch. The writable registers are kept in a chip's configuration space,
-   AGP_COMMAND at 58h and PMCSR at 60h. */
-#define ATI_PCI_AGP_CAP 0x50
-#define ATI_PCI_PM_CAP  0x5c
+/* vid_ati_pci.c: the PCI capability list, an AGP block followed by a power
+   management block. Where each sits is the chip's: the Rage Pro and the
+   Rage 128 put AGP at 50h and power management at 5Ch, the Radeon power
+   management at 50h and AGP at 58h. The writable registers, AGP_COMMAND
+   and PMCSR, are kept in the chip's configuration space. */
+#define ATI_PCI_RAGE_AGP_CAP   0x50
+#define ATI_PCI_RAGE_PM_CAP    0x5c
+#define ATI_PCI_RADEON_PM_CAP  0x50
+#define ATI_PCI_RADEON_AGP_CAP 0x58
 
 typedef struct ati_pci_caps_t {
+    uint8_t  agp_at;           /* where the AGP block sits */
+    uint8_t  pm_at;            /* where the power management block sits */
     uint8_t  agp_rev;          /* the AGP capability's revision byte; 0: none */
+    uint8_t  agp_unlinked;     /* the AGP block answers, but the list starts past it */
     uint32_t agp_status;       /* AGP_STATUS */
     uint32_t agp_command;      /* AGP_COMMAND's writable bits */
     uint32_t agp_command_ones; /* and those that read 1 */

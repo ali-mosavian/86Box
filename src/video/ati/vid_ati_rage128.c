@@ -2067,9 +2067,16 @@ static uint8_t rage128_pci_read_reg(int addr, const rage128_t *dev);
 static const ati_pci_caps_t *
 rage128_pci_caps(const rage128_t *dev)
 {
-    static const ati_pci_caps_t agp = { RAGE128_AGP_REV, RAGE128_AGP_STATUS, RAGE128_AGP_COMMAND_MASK,
-                                        RAGE128_AGP_COMMAND_SBA_EN, RAGE128_PMI_PMC };
-    static const ati_pci_caps_t pci = { 0, 0, 0, 0, RAGE128_PMI_PMC };
+    static const ati_pci_caps_t agp = { .agp_at           = ATI_PCI_RAGE_AGP_CAP,
+                                        .pm_at            = ATI_PCI_RAGE_PM_CAP,
+                                        .agp_rev          = RAGE128_AGP_REV,
+                                        .agp_status       = RAGE128_AGP_STATUS,
+                                        .agp_command      = RAGE128_AGP_COMMAND_MASK,
+                                        .agp_command_ones = RAGE128_AGP_COMMAND_SBA_EN,
+                                        .pmc              = RAGE128_PMI_PMC };
+    static const ati_pci_caps_t pci = { .agp_at = ATI_PCI_RAGE_AGP_CAP,
+                                        .pm_at  = ATI_PCI_RAGE_PM_CAP,
+                                        .pmc    = RAGE128_PMI_PMC };
 
     return dev->is_agp ? &agp : &pci;
 }
@@ -2325,7 +2332,7 @@ rage128_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void
                 ? (dev->pci_subsys_id & 0xff00) | val
                 : (dev->pci_subsys_id & 0x00ff) | ((uint16_t) val << 8);
             break;
-        case ATI_PCI_PM_CAP + 4:
+        case ATI_PCI_RAGE_PM_CAP + 4:
             {
                 const uint8_t old = dev->pci_regs[addr];
 
