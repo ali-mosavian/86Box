@@ -7,8 +7,8 @@
  *          This file is part of the 86Box distribution.
  *
  *          The emulator under the drive descriptors, stood in for in the
- *          tests: what its drives were asked, in order, and how often the
- *          settings were saved.
+ *          tests: what its drives were asked, in order, how often the
+ *          settings were saved, and the PC Cards it offers.
  *
  * Authors: Ali Mosavian
  *
@@ -24,6 +24,13 @@ namespace stubs {
 /* What the drives and the status hooks were asked */
 extern QStringList asked;
 extern int         saved;
+
+/* The PC Card sockets: whether the machine set them up, the cards by type
+   (type 0 is none), which type is a CompactFlash card and its image */
+extern bool        slotsActive;
+extern QStringList cardNames;
+extern int         cfType;
+extern QString     cfImage;
 
 void reset();
 

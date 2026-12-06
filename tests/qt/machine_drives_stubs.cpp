@@ -59,13 +59,21 @@ extern volatile int fdcinited;
 namespace stubs {
 
 QStringList asked;
-int         saved = 0;
+int         saved       = 0;
+bool        slotsActive = false;
+QStringList cardNames;
+int         cfType = -1;
+QString     cfImage;
 
 void
 reset()
 {
     asked.clear();
-    saved = 0;
+    saved       = 0;
+    slotsActive = false;
+    cardNames.clear();
+    cfType = -1;
+    cfImage.clear();
 }
 
 }
@@ -451,19 +459,21 @@ pcmcia_request_card(int, int)
 int
 pcmcia_slots_active(void)
 {
-    return 0;
+    return stubs::slotsActive;
 }
 
 int
 pcmcia_card_count(void)
 {
-    return 0;
+    return int(stubs::cardNames.size());
 }
 
 const char *
-pcmcia_card_get_name(int)
+pcmcia_card_get_name(int type)
 {
-    return "";
+    static QByteArray name;
+    name = stubs::cardNames.value(type).toUtf8();
+    return name.constData();
 }
 
 int
@@ -479,15 +489,19 @@ pcmcia_card_is_scsi(int)
 }
 
 int
-pcmcia_card_is_cf(int)
+pcmcia_card_is_cf(int type)
 {
-    return 0;
+    return (type > 0) && (type == stubs::cfType);
 }
 
 int
-pcmcia_cf_get_image(int, char *, int, int *)
+pcmcia_cf_get_image(int, char *file, int size, int *wp)
 {
-    return 0;
+    if (stubs::cfImage.isEmpty())
+        return 0;
+    snprintf(file, size_t(size), "%s", stubs::cfImage.toUtf8().constData());
+    *wp = 0;
+    return 1;
 }
 
 int

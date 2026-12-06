@@ -16,6 +16,7 @@
  *
  *          Copyright 2026 Ali Mosavian.
  */
+#include "qt_machine_drives.hpp"
 #include "qt_machine_host.hpp"
 #include "machine_drives_stubs.hpp"
 #include "qstring_print.hpp"
@@ -42,6 +43,7 @@ extern "C" {
 #include <86box/mo.h>
 #include <86box/scsi_tape.h>
 #include <86box/md.h>
+#include <86box/pcmcia.h>
 #include <86box/plat.h>
 #include <86box/ui.h>
 }
@@ -143,6 +145,32 @@ TEST_F(MachineMediaTest, ADiskSwappedForAnotherStaysAmongTheUsedLately)
     EXPECT_STREQ(kept[1], first.constData());
     rdisk_drives[0].image_history[0] = nullptr;
     rdisk_drives[0].image_history[1] = nullptr;
+}
+
+/* A PC Card socket's menu opens naming what is in it, as on the board:
+   nothing, a card from the list, or a CompactFlash card's image */
+TEST_F(MachineMediaTest, ASocketsMenuSaysWhatIsInIt)
+{
+    stubs::slotsActive    = true;
+    stubs::cardNames      = { QString(), QStringLiteral("TRENDnet TE100-PC16"), QStringLiteral("CompactFlash") };
+    stubs::cfType         = 2;
+    const DriveKind *kind = driveKind(QStringLiteral("pccard"));
+    ASSERT_NE(kind, nullptr);
+    const auto header = [kind](int socket) { return kind->state(socket).first.value(0).toMap(); };
+
+    pcmcia_card_type[0] = 0;
+    EXPECT_EQ(header(0).value("kind").toString(), QStringLiteral("header"));
+    EXPECT_EQ(header(0).value("text").toString(), QStringLiteral("PC Card socket 1"));
+    EXPECT_EQ(header(0).value("subtext").toString(), QStringLiteral("Empty"));
+
+    pcmcia_card_type[1] = 1;
+    EXPECT_EQ(header(1).value("subtext").toString(), QStringLiteral("TRENDnet TE100-PC16"));
+
+    pcmcia_card_type[0] = 2;
+    stubs::cfImage      = QStringLiteral("/cards/cf-64mb.img");
+    EXPECT_EQ(header(0).value("subtext").toString(), QStringLiteral("CompactFlash card, cf-64mb.img"));
+    pcmcia_card_type[0] = 0;
+    pcmcia_card_type[1] = 0;
 }
 
 TEST_F(MachineMediaTest, ADriveWithoutItsDeviceIsLeftAlone)

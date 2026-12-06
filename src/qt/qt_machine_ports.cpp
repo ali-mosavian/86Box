@@ -394,7 +394,20 @@ pcCardKind()
         cards.append(DeviceMenus::entry(QStringLiteral("insert"), Words::tr("CompactFlash card…"), {
         },
                                           { { QStringLiteral("kind"), QStringLiteral("radio") }, { QStringLiteral("checked"), pcmcia_card_is_cf(current) != 0 }, { QStringLiteral("ask"), QStringLiteral("open") }, { QStringLiteral("filters"), filters(Words::tr("CompactFlash images"), patterns({ "img", "ima", "bin", "raw" })) } }));
-        state.first = { submenu(Words::tr("Choose a card"), QStringLiteral("pccard"), cards), section(Words::tr("CompactFlash card")) };
+        /* The menu opens naming what is in the socket */
+        char          file[MAX_IMAGE_PATH_LEN] = {};
+        int           wp                       = 0;
+        const QString held                     = (current <= 0) ? Words::tr("Empty")
+                                : !pcmcia_card_is_cf(current)   ? QString::fromUtf8(pcmcia_card_get_name(current))
+                                : pcmcia_cf_get_image(s, file, sizeof(file), &wp)
+                                ? Words::tr("CompactFlash card, %1").arg(QFileInfo(QString::fromUtf8(file)).fileName())
+                                : Words::tr("CompactFlash card");
+        state.first                            = {
+            QVariantMap { { QStringLiteral("kind"), QStringLiteral("header") },
+                         { QStringLiteral("text"), Words::tr("PC Card socket %1").arg(s + 1) },
+                         { QStringLiteral("subtext"), held } },
+            submenu(Words::tr("Choose a card"), QStringLiteral("pccard"), cards), section(Words::tr("CompactFlash card"))
+        };
         return state;
     };
     kind.mount = [](int s, const QString &image) {
