@@ -876,15 +876,16 @@ namespace {
         return draft.value(QStringLiteral("pcmcia.on")).toBool() && (card >= 0) && pcmcia_card_is_network(card);
     }
 
+    /* In the network cards' words */
     Choices
     netTypeChoices()
     {
         Choices choices {
-            { NET_TYPE_NONE,  tr("Null driver")       },
-            { NET_TYPE_SLIRP, QStringLiteral("SLiRP") },
+            { NET_TYPE_NONE,  tr("Not connected")             },
+            { NET_TYPE_SLIRP, tr("Shared with this computer") },
         };
         if (network_ndev > 1)
-            choices.append({ NET_TYPE_PCAP, QStringLiteral("PCap") });
+            choices.append({ NET_TYPE_PCAP, tr("Bridged to one of this computer's adapters") });
         return choices;
     }
 
@@ -916,7 +917,7 @@ namespace {
             return DeviceRef { ((c >= 0) && (c < pcmcia_card_count())) ? pcmcia_card_get_device(c) : nullptr, s + 1 };
         });
 
-        Part net(netKey, otherSection, QStringLiteral("choice"), tr("Network"));
+        Part net(netKey, otherSection, QStringLiteral("choice"), tr("Connection"));
         net.read      = [s] { return pcmcia_net_type[s]; };
         net.write     = [s](const QVariant &v) { pcmcia_net_type[s] = v.toInt(); };
         net.choices   = [](const Draft &) { return netTypeChoices(); };
@@ -931,7 +932,7 @@ namespace {
                           return pcCardNetwork(draft, s) && (number(draft, netKey) == NET_TYPE_SLIRP);
                       });
 
-        Part iface(hostKey, otherSection, QStringLiteral("choice"), tr("Interface"));
+        Part iface(hostKey, otherSection, QStringLiteral("choice"), tr("Adapter"));
         iface.read    = [s] { return QString::fromUtf8(pcmcia_net_host[s]); };
         iface.write   = [s](const QVariant &v) { snprintf(pcmcia_net_host[s], sizeof(pcmcia_net_host[s]), "%s", v.toString().toUtf8().constData()); };
         iface.choices = [](const Draft &) { return hostChoices(); };
