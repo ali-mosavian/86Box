@@ -47,6 +47,9 @@ project(86Box
 # The name shown to the user. The project name stays 86Box: it names the
 # program's files and folders, and the emulated hardware reports it to guests.
 set(EMU_DISPLAY_NAME "Beigebox")
+# The GitHub repository whose releases carry the ROM set: the public set and
+# the ROMs of the cards only Beigebox has
+set(EMU_ROMS_REPOSITORY "ali-mosavian/beigebox-roms" CACHE STRING "GitHub repository of the ROM set, as owner/name")
 
 if (NOT (CMAKE_SIZEOF_VOID_P STREQUAL "8"))
     message(FATAL_ERROR "Only 64-bit builds are supported.")
