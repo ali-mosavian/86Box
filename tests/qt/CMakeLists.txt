@@ -86,6 +86,24 @@ set_target_properties(machine_media_tests PROPERTIES AUTOMOC ON)
 target_link_libraries(machine_media_tests PRIVATE bbquick Qt6::Gui GTest::gtest GTest::gtest_main)
 add_test(NAME MachineMedia.Base COMMAND machine_media_tests)
 
+# The strip's end of the emulator's hooks, on stand-in drives and a fake
+# machine
+add_executable(machine_strip_tests machine_strip_test.cpp machine_drives_stubs.cpp machine_devices_stubs.cpp
+    ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_strip.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_devices.cpp
+    ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_sound.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_lights.cpp
+    ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_disksets.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_media.cpp
+    ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_host.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_drives.cpp
+    ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_ports.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_devicemenus.cpp
+    ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_history.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_images.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/random.c ${CMAKE_SOURCE_DIR}/tests/utils/plat_file_stubs.cpp)
+target_include_directories(machine_strip_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include
+    ${CMAKE_BINARY_DIR}/src/include)
+target_compile_definitions(machine_strip_tests PRIVATE USE_QUICK_UI)
+set_target_properties(machine_strip_tests PROPERTIES AUTOMOC ON)
+target_link_libraries(machine_strip_tests PRIVATE bbquick Qt6::Gui GTest::gtest)
+add_test(NAME MachineStrip.Base COMMAND machine_strip_tests)
+set_tests_properties(MachineStrip.Base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # The VM manager's parts and the ROM folder, which need no emulator
 add_executable(vmmanager_tests vmmanager_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_drives.cpp
     ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_parts.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_folders.cpp
