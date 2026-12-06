@@ -64,10 +64,6 @@ class Library : public QObject {
     /* Ready-made machines to start with, one row per setup with the
        SetupRoles roles */
     Q_PROPERTY(QAbstractItemModel *setups READ setups CONSTANT)
-    /* The keys of the machine window's commands, by their names there, for
-       those the Library offers too: { pause: { sequence: "Ctrl+Shift+P",
-       text: "Ctrl Shift P" } }; a command without keys is missing */
-    Q_PROPERTY(QVariantMap keys READ keys NOTIFY settingsChanged)
 
 public:
     /* What the machines model holds. Problem and notice are those of the
@@ -124,7 +120,6 @@ public:
     virtual QString             lastSelectedId() const               = 0;
     virtual void                setLastSelectedId(const QString &id) = 0;
     virtual QAbstractItemModel *setups() const                       = 0;
-    virtual QVariantMap         keys() const                         = 0;
 
     /* Starts a machine, or shows its window when it runs */
     Q_INVOKABLE virtual void start(const QString &id) = 0;
@@ -160,7 +155,7 @@ public:
 signals:
     void searchingChanged();
     /* The global settings changed, here or in a machine's window, such as
-       the machine window's keys or whether removing goes to the trash */
+       whether removing goes to the trash */
     void settingsChanged();
     void lastSelectedIdChanged();
     /* An action made a machine, such as a copy, for the window to select */

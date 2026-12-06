@@ -27,12 +27,6 @@ QtObject {
         return Object.assign({ iconName: "", hint: "", sequences: [], danger: false, shown: () => true, can: () => true }, fields)
     }
 
-    // A command of the machine window, with its keys there by its name there
-    function machineWindowCommand(name, fields) {
-        const keys = root.library.keys[name]
-        return command(Object.assign({ hint: keys ? keys.text : "", sequences: keys ? [keys.sequence] : [] }, fields))
-    }
-
     // Whether a machine runs, paused or not, as its window's commands need
     function isOn(machine) {
         return machine.status === Library.Running || machine.status === Library.Paused
@@ -95,10 +89,10 @@ QtObject {
         run: machine => root.removeRequested(machine.id)
     })
 
-    // On a running machine, in its window's words and keys: its pause
-    // button, its run buttons and its Power menu
+    // On a running machine, in its window's words: its pause button, its run
+    // buttons and its Power menu. Their keys work only in that window.
 
-    readonly property var pause: machineWindowCommand("pause", {
+    readonly property var pause: command({
         text: () => qsTr("Pause"),
         iconName: "pause",
         shown: machine => machine.status === Library.Running,
@@ -106,7 +100,7 @@ QtObject {
         run: machine => root.library.pauseOrResume(machine.id)
     })
 
-    readonly property var resume: machineWindowCommand("pause", {
+    readonly property var resume: command({
         text: () => qsTr("Resume"),
         iconName: "play",
         shown: machine => machine.status === Library.Paused,
@@ -115,7 +109,7 @@ QtObject {
     })
 
     // A paused machine takes no keys
-    readonly property var ctrlAltDel: machineWindowCommand("send_ctrl_alt_del", {
+    readonly property var ctrlAltDel: command({
         text: () => "Ctrl+Alt+Del",
         iconName: "keyboard",
         shown: machine => root.isOn(machine),
@@ -123,7 +117,7 @@ QtObject {
         run: machine => root.library.sendCtrlAltDel(machine.id)
     })
 
-    readonly property var restart: machineWindowCommand("hard_reset", {
+    readonly property var restart: command({
         text: () => qsTr("Restart"),
         iconName: "restart",
         shown: machine => root.isOn(machine),

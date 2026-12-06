@@ -179,8 +179,6 @@ public:
         }
     }
 
-    QVariantMap keys() const override { return commandKeys; }
-
     void start(const QString &id) override { asked << "start " + id; }
     void editHardware(const QString &id) override { asked << "editHardware " + id; }
     void pauseOrResume(const QString &id) override { asked << "pauseOrResume " + id; }
@@ -211,7 +209,6 @@ public:
 
     QStringList asked;
     QString     last;
-    QVariantMap commandKeys;
     bool        toTrash = true;
 
 private:
@@ -1477,23 +1474,11 @@ TEST_F(QuickUi, LibraryControlsARunningMachine)
     running.insert("status", Library::Running);
     QVariantMap paused;
     paused.insert("status", Library::Paused);
-    const auto keys = [](const char *sequence, const char *text) {
-        return QVariantMap {
-            { "sequence", QString::fromUtf8(sequence) },
-            { "text",     QString::fromUtf8(text)     }
-        };
-    };
-
     FakeLibrary library;
     library.add(machine("a", "Alpha", running));
     library.add(machine("b", "Beta", paused));
     library.add(machine("c", "Gamma"));
-    library.last        = QStringLiteral("a");
-    library.commandKeys = {
-        { "pause",             keys("Ctrl+Shift+P",   "Ctrl Shift P")   },
-        { "hard_reset",        keys("Ctrl+Shift+F12", "Ctrl Shift F12") },
-        { "send_ctrl_alt_del", keys("Ctrl+F12",       "Ctrl F12")       },
-    };
+    library.last = QStringLiteral("a");
 
     QQmlEngine engine;
     const auto object = openLibrary(engine, library);
@@ -1525,9 +1510,10 @@ TEST_F(QuickUi, LibraryControlsARunningMachine)
     QTest::keyClick(window, Qt::Key_Escape);
     ASSERT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000));
 
+    /* Without the machine window's keys, which work only there */
     EXPECT_EQ(offered("Alpha"), QStringList({ "Pause", "Ctrl+Alt+Del", "Restart", "Turn off now" }));
     for (const char *hint : { "Ctrl Shift P", "Ctrl Shift F12", "Ctrl F12" })
-        EXPECT_TRUE(popupTexts(window).contains(QString::fromUtf8(hint))) << hint;
+        EXPECT_FALSE(popupTexts(window).contains(QString::fromUtf8(hint))) << hint;
     pick("Pause");
 
     /* A paused machine takes no keys, as in its window */
@@ -1546,12 +1532,11 @@ TEST_F(QuickUi, LibraryControlsARunningMachine)
     EXPECT_EQ(library.asked, QStringList({ "turnOff a" }));
     library.asked.clear();
 
-    /* The machine window's keys work on the picked machine */
+    /* The machine window's keys do nothing here */
     QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier);
     QTest::keyClick(window, Qt::Key_F12, Qt::ControlModifier);
     QTest::keyClick(window, Qt::Key_F12, Qt::ControlModifier | Qt::ShiftModifier);
-    EXPECT_EQ(library.asked, QStringList({ "pauseOrResume a", "sendCtrlAltDel a", "restart a" }));
-    library.asked.clear();
+    EXPECT_EQ(library.asked, QStringList());
 
     /* The palette offers those that apply to the machine it acts on */
     const auto search = [window](const char *words) {
@@ -1566,56 +1551,13 @@ TEST_F(QuickUi, LibraryControlsARunningMachine)
     };
     const QStringList restart = search("restart");
     EXPECT_TRUE(restart.contains(QStringLiteral("Restart")));
-    EXPECT_TRUE(restart.contains(QStringLiteral("Ctrl Shift F12")));
+    EXPECT_FALSE(restart.contains(QStringLiteral("Ctrl Shift F12")));
     const QStringList beta = search("beta");
     EXPECT_TRUE(beta.contains(QStringLiteral("Resume")));
     EXPECT_FALSE(beta.contains(QStringLiteral("Ctrl+Alt+Del")));
     const QStringList gamma = search("gamma");
     for (const QString &text : power)
         EXPECT_FALSE(gamma.contains(text)) << qPrintable(text);
-    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
-}
-
-/* Keys changed in Preferences, here or in a machine's window, show and
-   work in the Library at once */
-TEST_F(QuickUi, LibraryTakesChangedKeysAtOnce)
-{
-    QVariantMap running;
-    running.insert("status", Library::Running);
-    const auto pauseKeys = [](const char *sequence, const char *text) {
-        return QVariantMap {
-            { "pause", QVariantMap { { "sequence", QString::fromUtf8(sequence) }, { "text", QString::fromUtf8(text) } } }
-        };
-    };
-
-    FakeLibrary library;
-    library.add(machine("a", "Alpha", running));
-    library.last        = QStringLiteral("a");
-    library.commandKeys = pauseKeys("Ctrl+Shift+P", "Ctrl Shift P");
-
-    QQmlEngine engine;
-    const auto object = openLibrary(engine, library);
-    auto      *window = qobject_cast<QQuickWindow *>(object.get());
-    ASSERT_NE(window, nullptr);
-    window->requestActivate();
-    settle(window);
-
-    library.commandKeys = pauseKeys("Ctrl+Alt+P", "Ctrl Alt P");
-    emit library.settingsChanged();
-    settle(window);
-
-    ASSERT_TRUE(clickItem(window, textItem(window->contentItem(), QStringLiteral("Alpha")), Qt::RightButton));
-    settle(window);
-    const QStringList shown = popupTexts(window);
-    EXPECT_TRUE(shown.contains(QStringLiteral("Ctrl Alt P"))) << qPrintable(shown.join(", "));
-    EXPECT_FALSE(shown.contains(QStringLiteral("Ctrl Shift P")));
-    QTest::keyClick(window, Qt::Key_Escape);
-    ASSERT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000));
-
-    QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier);
-    EXPECT_EQ(library.asked, QStringList());
-    QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier | Qt::AltModifier);
-    EXPECT_EQ(library.asked, QStringList({ "pauseOrResume a" }));
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
