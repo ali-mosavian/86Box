@@ -33,7 +33,7 @@ static unsigned checks, failures;
 static const device_t *current;
 static int             instance;
 
-static const device_t speaker = { .name = "PC Speaker", .internal_name = "speaker" };
+extern const device_t speaker_device;
 static const device_t sb16    = { .name = "Sound Blaster 16", .internal_name = "sb16" };
 static const device_t es1370  = { .name = "Ensoniq AudioPCI", .internal_name = "es1370" };
 
@@ -65,6 +65,8 @@ uint64_t  TIMER_USEC = 1;
 int       timer_cb_active;
 uint128_t timer_cb_ts;
 int       sound_sample_rate = 48000;
+void (*filter_pc_speaker)(int channel, double *buffer, void *priv);
+void *filter_pc_speaker_p;
 void
 timer_add(pc_timer_t *timer, void (*callback)(void *priv), void *priv, int start_timer)
 {
@@ -178,12 +180,12 @@ add(const device_t *dev, int inst, uint8_t stream, const char *what)
 static void
 one_of_each(void)
 {
-    add(&speaker, 0, I_NORMAL, NULL);
+    add(&speaker_device, 0, I_NORMAL, NULL);
     add(&sb16, 1, I_NORMAL, "Digital audio");
     add(&sb16, 1, I_MUSIC, NULL);
     add(&sb16, 1, I_NORMAL, "Line in");
 
-    CHECK_LABEL(0, "PC Speaker");
+    CHECK_LABEL(0, "PC speaker");
     CHECK_LABEL(1, "Sound Blaster 16 \xe2\x80\x93 Digital audio");
     CHECK_LABEL(2, "Sound Blaster 16 \xe2\x80\x93 FM");
     CHECK_LABEL(3, "Sound Blaster 16 \xe2\x80\x93 Line in");

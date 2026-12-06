@@ -563,7 +563,7 @@ speaker_init(const device_t *info)
 }
 
 const device_t speaker_device = {
-    .name          = "PC Speaker",
+    .name          = "PC speaker",
     .internal_name = "speaker",
     .flags         = 0,
     .local         = 0,
