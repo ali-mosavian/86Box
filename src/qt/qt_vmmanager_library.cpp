@@ -176,6 +176,10 @@ VMManagerRows::data(const QModelIndex &index, int role) const
             return MachineHardware::memoryBytes(Source::of(system));
         case Library::DiskSize:
             return MachineDrives::hardDiskBytes(drivesOf(system));
+        case Library::Folder:
+            return QDir::toNativeSeparators(system->config_dir);
+        case Library::FolderName:
+            return system->config_name;
         default:
             return QIdentityProxyModel::data(index, role);
     }
@@ -209,6 +213,12 @@ bool
 VMManagerLibrary::removesToTrash() const
 {
     return vmm_delete_to_trash != 0;
+}
+
+bool
+VMManagerLibrary::regexSearch() const
+{
+    return vmm_regex_search != 0;
 }
 
 QString

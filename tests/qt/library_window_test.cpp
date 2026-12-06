@@ -20,9 +20,11 @@
 #include "qt_quick_colorscheme.hpp"
 #include "qt_quick_engine.hpp"
 #include "qt_quick_romset.hpp"
+#include "qt_quick_textsearch.hpp"
 #include "quick_test_items.hpp"
 
 #include <QGuiApplication>
+#include <QJSValue>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -71,6 +73,34 @@ popupTexts(QQuickWindow *window)
         if (item->inherits("QQuickOverlay"))
             texts << shownTexts(item);
     return texts;
+}
+
+/* The rows of the open palette, or null */
+QQuickItem *
+paletteList(QQuickWindow *window)
+{
+    for (QQuickItem *item : window->contentItem()->childItems())
+        if (item->inherits("QQuickOverlay"))
+            return findItem(item, [](const QQuickItem *found) { return found->inherits("QQuickListView"); });
+    return nullptr;
+}
+
+/* The machines the open palette lists, by id, as many as it finds */
+QStringList
+paletteMachines(QQuickWindow *window)
+{
+    QStringList       ids;
+    const QQuickItem *list = paletteList(window);
+    if (!list)
+        return ids;
+    QVariant model = list->property("model");
+    /* QML hands its arrays over as script values */
+    if (model.metaType() == QMetaType::fromType<QJSValue>())
+        model = model.value<QJSValue>().toVariant();
+    for (const QVariant &entry : model.toList())
+        if (entry.toMap().value("kind") == QStringLiteral("machine"))
+            ids << entry.toMap().value("id").toString();
+    return ids;
 }
 
 /* The item of the open menu that shows the text, or null */
@@ -319,6 +349,76 @@ TEST_F(LibraryWindow, KillAndWipeNvramAskFirst)
 
     EXPECT_TRUE(palette(window, "nvram").contains(QStringLiteral("Wipe NVRAM…")));
     EXPECT_TRUE(palette(window, "printed").contains(QStringLiteral("Printed pages")));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* With the setting on, a search is a regular expression, in any case; one
+   that does not compile is read as words */
+TEST(TextSearch, ARegularExpressionMatchesWhenAsked)
+{
+    const QString text = QStringLiteral("Windows 98 SE\nPentium II 450");
+    EXPECT_TRUE(TextSearch::matches(text, QStringLiteral("^win.*98"), true));
+    EXPECT_TRUE(TextSearch::matches(text, QStringLiteral("^pentium"), true));
+    EXPECT_FALSE(TextSearch::matches(text, QStringLiteral("^win.*98"), false));
+    EXPECT_FALSE(TextSearch::matches(text, QStringLiteral("^98"), true));
+    EXPECT_TRUE(TextSearch::matches(text, QStringLiteral("98 win"), false));
+    EXPECT_TRUE(TextSearch::matches(QStringLiteral("Doom (1993)"), QStringLiteral("(1993"), true));
+}
+
+/* The palette finds machines by their notes and their folder's name too,
+   and lists every one it finds, by regular expression when the setting
+   says so */
+TEST_F(LibraryWindow, ThePaletteFindsEveryMachineByNotesAndFolder)
+{
+    for (int number = 1; number <= 20; number++) {
+        const QString id = QString::number(number);
+        library.add(machine(id, QStringLiteral("Box %1").arg(number, 2, 10, QLatin1Char('0')),
+                            {
+                                { "notes",      number == 3 ? QStringLiteral("Has the Doom disk") : QString()               },
+                                { "folderName", QStringLiteral("box-%1").arg(number == 5 ? QStringLiteral("dosgames") : id) },
+        }));
+    }
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+
+    /* Types words into the palette; the machines it lists, then closes it */
+    const auto found = [&](const char *words) {
+        QTest::keyClick(window, Qt::Key_K, Qt::ControlModifier);
+        for (const char *key = words; *key; key++)
+            QTest::keyClick(window, *key);
+        settle(window);
+        const QStringList ids = paletteMachines(window);
+        escape(window);
+        return ids;
+    };
+
+    EXPECT_EQ(found("doom").join(','), QStringLiteral("3"));
+    EXPECT_EQ(found("dosgames").join(','), QStringLiteral("5"));
+    EXPECT_EQ(found("box").size(), 20);
+
+    /* The rows scroll to the one the keys move to */
+    QTest::keyClick(window, Qt::Key_K, Qt::ControlModifier);
+    for (const char *key = "box"; *key; key++)
+        QTest::keyClick(window, *key);
+    for (int step = 0; step < 19; step++)
+        QTest::keyClick(window, Qt::Key_Down);
+    settle(window);
+    const QQuickItem *list = paletteList(window);
+    ASSERT_NE(list, nullptr);
+    const auto *current = list->property("currentItem").value<QQuickItem *>();
+    ASSERT_NE(current, nullptr);
+    const QRectF shown(0, 0, list->width(), list->height());
+    EXPECT_TRUE(shown.contains(current->mapRectToItem(list, QRectF(0, 0, current->width(), current->height()))));
+    EXPECT_GT(list->property("contentY").toReal(), 0);
+    escape(window);
+    EXPECT_TRUE(found("box 0[1-3]").isEmpty());
+
+    library.regex = true;
+    emit library.settingsChanged();
+
+    QStringList three = found("box 0[1-3]");
+    three.sort();
+    EXPECT_EQ(three.join(','), QStringLiteral("1,2,3"));
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 

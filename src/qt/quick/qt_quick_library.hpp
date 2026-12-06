@@ -60,6 +60,8 @@ class Library : public QObject {
     Q_PROPERTY(bool searching READ searching NOTIFY searchingChanged)
     /* Whether remove() moves a machine's folder to the trash, not deleting it */
     Q_PROPERTY(bool removesToTrash READ removesToTrash NOTIFY settingsChanged)
+    /* Whether a search is a regular expression, not words */
+    Q_PROPERTY(bool regexSearch READ regexSearch NOTIFY settingsChanged)
     /* The machine picked last, kept for the next time the window opens */
     Q_PROPERTY(QString lastSelectedId READ lastSelectedId WRITE setLastSelectedId NOTIFY lastSelectedIdChanged)
     /* Ready-made machines to start with, one row per setup with the
@@ -78,7 +80,8 @@ public:
                    naming the machine, for a status line
        parts is a map of each part's value in hardware by a key for code:
        board, processor, memory, graphics, sound, network, input. memorySize
-       and diskSize are in bytes, diskSize of every hard disk together. */
+       and diskSize are in bytes, diskSize of every hard disk together.
+       folder is the path of the machine's folder, folderName its name. */
     enum Role {
         Id = Qt::UserRole + 1,
         Name,
@@ -97,6 +100,8 @@ public:
         Parts,
         MemorySize,
         DiskSize,
+        Folder,
+        FolderName,
     };
     Q_ENUM(Role)
 
@@ -120,6 +125,7 @@ public:
     virtual QAbstractItemModel *machines() const                     = 0;
     virtual bool                searching() const                    = 0;
     virtual bool                removesToTrash() const               = 0;
+    virtual bool                regexSearch() const                  = 0;
     virtual QString             lastSelectedId() const               = 0;
     virtual void                setLastSelectedId(const QString &id) = 0;
     virtual QAbstractItemModel *setups() const                       = 0;

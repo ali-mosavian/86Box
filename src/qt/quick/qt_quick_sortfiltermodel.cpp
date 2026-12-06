@@ -113,6 +113,17 @@ SortFilterModel::setSearchText(const QString &text)
 }
 
 void
+SortFilterModel::setSearchRegex(bool regex)
+{
+    if (regex == isRegex)
+        return;
+
+    isRegex = regex;
+    invalidateFilter();
+    emit searchRegexChanged();
+}
+
+void
 SortFilterModel::setSearchRoleNames(const QStringList &names)
 {
     if (names == searchNames)
@@ -157,7 +168,7 @@ SortFilterModel::filterAcceptsRow(int sourceRow, const QModelIndex &sourceParent
     QStringList texts;
     for (const int number : searchRoles)
         texts << TextSearch::textOf(sourceModel()->data(row, number));
-    return TextSearch::matches(texts.join(QLatin1Char('\n')), search);
+    return TextSearch::matches(texts.join(QLatin1Char('\n')), search, isRegex);
 }
 
 bool

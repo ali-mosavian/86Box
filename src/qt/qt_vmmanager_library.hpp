@@ -56,6 +56,7 @@ public:
     QAbstractItemModel *machines() const override { return rows; }
     bool                searching() const override;
     bool                removesToTrash() const override;
+    bool                regexSearch() const override;
     QString             lastSelectedId() const override;
     void                setLastSelectedId(const QString &id) override;
     QAbstractItemModel *setups() const override;

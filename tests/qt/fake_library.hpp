@@ -39,6 +39,7 @@ public:
     QAbstractItemModel *setups() const override { return const_cast<QStandardItemModel *>(&setupRows); }
     bool                searching() const override { return false; }
     bool                removesToTrash() const override { return toTrash; }
+    bool                regexSearch() const override { return regex; }
     QString             lastSelectedId() const override { return last; }
     void                setLastSelectedId(const QString &id) override
     {
@@ -82,6 +83,7 @@ public:
     QStringList asked;
     QString     last;
     bool        toTrash = true;
+    bool        regex   = false;
 
 private:
     /* The name in a model's row with that id, or nothing */

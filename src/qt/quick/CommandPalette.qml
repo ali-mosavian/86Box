@@ -17,9 +17,9 @@ Popover {
     // The machine the window has picked, by id
     property string pickedId: ""
 
-    // The roles a machine is found by, and how many found machines show
-    readonly property var machineRoles: ["name", "spec", "parts"]
-    readonly property int machineLimit: 5
+    // The roles a machine is found by; every machine found shows, and the
+    // rows scroll
+    readonly property var machineRoles: ["name", "spec", "parts", "notes", "folderName"]
 
     // Runs the row the keys are on
     function runCurrent() {
@@ -50,6 +50,7 @@ Popover {
 
         sourceModel: root.library.machines
         searchText: field.text
+        searchRegex: root.library.regexSearch
         searchRoleNames: root.machineRoles
         sortRoleName: "lastUsed"
         descending: true
@@ -75,10 +76,11 @@ Popover {
     // command and the subject it acts on }
     readonly property var entries: {
         const search = field.text
+        const regex = root.library.regexSearch
         const rows = []
 
         const found = qsTr("Machines")
-        for (let row = 0; row < Math.min(machines.count, machineLimit); row++)
+        for (let row = 0; row < machines.count; row++)
             rows.push({ section: found, kind: "machine", id: machines.get(row, "id") })
 
         const machine = target.values
@@ -87,17 +89,17 @@ Popover {
             const words = TextSearch.textOf(machineRoles.map(role => machine[role]))
             // The machine's own row starts it
             for (const command of commands.machineCommands)
-                if (command !== commands.start && command.can(machine) && TextSearch.matches(words + "\n" + command.text(machine), search))
+                if (command !== commands.start && command.can(machine) && TextSearch.matches(words + "\n" + command.text(machine), search, regex))
                     rows.push({ section: section, kind: "command", command: command, subject: machine })
         }
 
         const making = qsTr("New machine")
         for (const command of commands.libraryCommands)
-            if (TextSearch.matches(command.text(), search))
+            if (TextSearch.matches(command.text(), search, regex))
                 rows.push({ section: making, kind: "command", command: command })
         for (let row = 0; row < setups.count; row++) {
             const setup = { id: setups.get(row, "id"), name: setups.get(row, "name") }
-            if (TextSearch.matches(commands.newMachineFromSetup.text(setup), search))
+            if (TextSearch.matches(commands.newMachineFromSetup.text(setup), search, regex))
                 rows.push({ section: making, kind: "command", command: commands.newMachineFromSetup, subject: setup })
         }
         return rows
@@ -178,6 +180,8 @@ Popover {
             keyNavigationWraps: false
             highlightMoveDuration: 0
             model: root.entries
+            // The row the keys move to stays in sight
+            onCurrentIndexChanged: if (currentIndex >= 0) positionViewAtIndex(currentIndex, ListView.Contain)
 
             delegate: Column {
                 id: entry

@@ -39,8 +39,9 @@ class SortFilterModel : public QSortFilterProxyModel {
     Q_PROPERTY(QVariant filterValue READ filterValue WRITE setFilterValue NOTIFY filterValueChanged)
     Q_PROPERTY(bool invertFilter READ invertFilter WRITE setInvertFilter NOTIFY invertFilterChanged)
     /* Keeps the rows whose search roles together match searchText, as
-       TextSearch matches */
+       TextSearch matches; a regular expression with searchRegex */
     Q_PROPERTY(QString searchText READ searchText WRITE setSearchText NOTIFY searchTextChanged)
+    Q_PROPERTY(bool searchRegex READ searchRegex WRITE setSearchRegex NOTIFY searchRegexChanged)
     Q_PROPERTY(QStringList searchRoleNames READ searchRoleNames WRITE setSearchRoleNames NOTIFY searchRoleNamesChanged)
     Q_PROPERTY(int count READ count NOTIFY countChanged)
 
@@ -61,6 +62,8 @@ public:
     void        setInvertFilter(bool invert);
     QString     searchText() const { return search; }
     void        setSearchText(const QString &text);
+    bool        searchRegex() const { return isRegex; }
+    void        setSearchRegex(bool regex);
     QStringList searchRoleNames() const { return searchNames; }
     void        setSearchRoleNames(const QStringList &names);
     int         count() const { return rowCount(); }
@@ -78,6 +81,7 @@ signals:
     void filterValueChanged();
     void invertFilterChanged();
     void searchTextChanged();
+    void searchRegexChanged();
     void searchRoleNamesChanged();
     void countChanged();
 
@@ -99,6 +103,7 @@ private:
     bool        isDescending = false;
     bool        isInverted   = false;
     QString     search;
+    bool        isRegex = false;
     QStringList searchNames;
     QList<int>  searchRoles;
     QCollator   collator;
