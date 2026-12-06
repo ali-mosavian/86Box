@@ -252,6 +252,61 @@ TEST_F(DeviceStrip, FoldsDevicesWhenNarrowKeepingTheSound)
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join(QStringLiteral("\n")));
 }
 
+TEST_F(DeviceStrip, FoldedNetworkCardsLeaveOneIconUntilTheDrivesFold)
+{
+    open();
+    /* A second card, busy, behind the first */
+    QVariantList rows             = devices->list();
+    QVariantMap  card             = rows.at(4).toMap();
+    card[QStringLiteral("id")]    = QStringLiteral("net:1");
+    card[QStringLiteral("title")] = QStringLiteral("Network 2");
+    card[QStringLiteral("light")] = int(Devices::Writing);
+    rows.insert(5, card);
+    devices->setList(rows);
+    settle();
+
+    QQuickItem *summary = strip->property("networkItem").value<QQuickItem *>();
+    ASSERT_NE(summary, nullptr);
+    EXPECT_FALSE(summary->isVisible());
+
+    const auto modes  = [this] { return strip->property("plan").toMap().value(QStringLiteral("modes")).toStringList(); };
+    bool       summed = false, busFolded = false, drivesFolded = false;
+    for (int width = 1100; (width > 200) && !drivesFolded; width -= 10) {
+        strip->setWidth(width);
+        settle();
+        const QStringList now = modes();
+        drivesFolded          = now.mid(0, 3).contains(QStringLiteral("folded"));
+        if (drivesFolded) {
+            EXPECT_FALSE(summary->isVisible()) << "at " << width;
+            break;
+        }
+        if ((now.value(4) == QStringLiteral("full")) && (now.value(5) == QStringLiteral("full")))
+            continue;
+        /* Both cards went together; the icon stands for them */
+        EXPECT_EQ(now.value(4), now.value(5)) << "at " << width;
+        if (now.value(4) != QStringLiteral("summed"))
+            continue;
+        EXPECT_TRUE(summary->isVisible()) << "at " << width;
+        EXPECT_EQ(summary->property("light").toInt(), int(Devices::Writing));
+        EXPECT_TRUE(summary->property("tip").toString().contains(QStringLiteral("2 cards")));
+        if (!summed) {
+            /* A click lists every device, both cards among them */
+            click(summary);
+            const QStringList listed = texts(overlay());
+            EXPECT_TRUE(listed.contains(QStringLiteral("Network 2"))) << qPrintable(listed.join(QStringLiteral(", ")));
+            QTest::keyClick(window, Qt::Key_Escape);
+            waitClosed();
+        }
+        summed = true;
+        /* The icon outlasts the IDE bus */
+        busFolded |= now.value(3) == QStringLiteral("folded");
+    }
+    EXPECT_TRUE(summed);
+    EXPECT_TRUE(busFolded);
+    EXPECT_TRUE(drivesFolded);
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join(QStringLiteral("\n")));
+}
+
 TEST_F(DeviceStrip, EmptyDrivesShrinkToTheirLetterFirst)
 {
     open(560);

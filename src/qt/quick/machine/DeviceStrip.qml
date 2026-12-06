@@ -3,6 +3,8 @@
 // sound; on the right the keyboard lights, the CPU mode and the picture's
 // size. When the window is narrow, empty drives shrink to their letter,
 // then the right side thins and devices fold into "more", from the last.
+// Two network cards or more fold first and leave one network icon, which
+// goes just before the drives.
 // It holds the devices' menus, the device list, the new image dialog, the
 // sound panel and the MIDI display, and takes dropped images.
 import QtQuick
@@ -25,11 +27,18 @@ Rectangle {
     // The row whose menu or panel is open, or -1
     property int openRow: -1
     // Where each row goes: its mode ("full", "compact", "folded" or
-    // "hidden") and x, where "more" and the separators go
-    property var plan: ({ "modes": [], "xs": [], "more": -1, "folded": 0, "seps": [] })
+    // "hidden"; "summed" for network cards behind the one network icon)
+    // and x, where "more", that icon and the separators go
+    property var plan: ({ "modes": [], "xs": [], "more": -1, "summary": -1, "folded": 0, "seps": [] })
+    // The network cards together: the busiest card's light, Unplugged when
+    // every cable is out, and a tip
+    property int networkLight: Devices.NoLight
+    property int networkMark: Devices.NoMark
+    property string networkTip: ""
 
     readonly property alias midiDisplay: midiDisplay
     readonly property alias moreItem: moreButton
+    readonly property alias networkItem: networkSummary
     readonly property bool popupOpen: menu.opened || list.opened || sound.opened || imageDialog.opened
 
     // The user wants to change a part in Hardware, named by a row's id
@@ -146,6 +155,25 @@ Rectangle {
         Qt.callLater(relayout)
     }
 
+    // Sums up the network cards for the one network icon
+    function sumNetwork() {
+        let cards = 0, connected = 0, light = Devices.NoLight
+        for (let i = 0; i < repeater.count; i++) {
+            const slot = repeater.itemAt(i)
+            if (!slot || slot.place !== Devices.Network)
+                continue
+            cards++
+            if (slot.mark !== Devices.Unplugged)
+                connected++
+            light = Math.max(light, slot.light)
+        }
+        networkLight = light
+        networkMark = cards > 0 && connected === 0 ? Devices.Unplugged : Devices.NoMark
+        networkTip = connected === cards ? qsTr("Network: %1 cards, connected").arg(cards)
+                   : connected === 0 ? qsTr("Network: %1 cards, unplugged").arg(cards)
+                   : qsTr("Network: %1 of %2 cards connected").arg(connected).arg(cards)
+    }
+
     function placeClass(place) {
         switch (place) {
         case Devices.Drive:
@@ -171,8 +199,8 @@ Rectangle {
     function measure(rows, modes) {
         const gap = 4, margin = 8, sepWidth = 9
         const xs = new Array(rows.length).fill(0), seps = []
-        const folded = modes.filter(mode => mode === "folded").length
-        let x = margin, last = -1, more = -1
+        const folded = modes.filter(mode => mode === "folded" || mode === "summed").length
+        let x = margin, last = -1, more = -1, summary = -1
 
         function sep(cls) {
             if (last >= 0 && cls !== last) {
@@ -191,7 +219,12 @@ Rectangle {
                 more = x
                 x += moreButton.implicitWidth + gap
             }
-            if (modes[i] === "folded")
+            if (modes[i] === "summed" && summary < 0) {
+                sep(cls)
+                summary = x
+                x += networkSummary.fullWidth + gap
+            }
+            if (modes[i] === "folded" || modes[i] === "summed")
                 continue
             sep(cls)
             xs[i] = x
@@ -220,8 +253,8 @@ Rectangle {
         }
 
         return { "fits": leftEnd + middleWidth + 16 <= right, "plan": { "modes": modes, "xs": xs, "more": more,
-                                                                          "folded": folded, "seps": seps, "middle": leftEnd,
-                                                                          "right": right } }
+                                                                          "summary": summary, "folded": folded, "seps": seps,
+                                                                          "middle": leftEnd, "right": right } }
     }
 
     function relayout() {
@@ -249,9 +282,21 @@ Rectangle {
         steps.push(ofPlace(Devices.Keyboard).map(i => [i, "hidden"]))
         steps.push(ofPlace(Devices.Cpu).map(i => [i, "hidden"]))
         steps.push(ofPlace(Devices.Screen).map(i => [i, "compact"]))
-        // Devices fold into "more", from the last; the sound stays
+        // Devices fold into "more", from the last; the sound stays. Two
+        // network cards or more fold first behind one network icon, and
+        // the network goes just before the drives.
+        const cards = ofPlace(Devices.Network)
+        if (cards.length > 1)
+            steps.push(cards.map(i => [i, "summed"]))
         for (let i = rows.length - 1; i >= 0; i--) {
-            if (placeClass(rows[i].place) <= 2 && rows[i].place !== Devices.Audio)
+            const cls = placeClass(rows[i].place)
+            if (cls >= 1 && cls <= 2 && rows[i].place !== Devices.Audio && rows[i].place !== Devices.Network)
+                steps.push([[i, "folded"]])
+        }
+        if (cards.length > 0)
+            steps.push(cards.map(i => [i, "folded"]))
+        for (let i = rows.length - 1; i >= 0; i--) {
+            if (placeClass(rows[i].place) === 0)
                 steps.push([[i, "folded"]])
         }
 
@@ -263,6 +308,7 @@ Rectangle {
             result = measure(rows, modes)
         }
         plan = result.plan
+        sumNetwork()
     }
 
     Item {
@@ -283,6 +329,7 @@ Rectangle {
                 required property var model
                 readonly property int place: model.place
                 readonly property int light: model.light
+                readonly property int mark: model.mark
                 readonly property string mode: strip.plan.modes[index] || "full"
                 readonly property bool takes: strip.dragged.toString() !== "" && strip.devices.accepts(index, strip.dragged)
 
@@ -291,6 +338,8 @@ Rectangle {
                 visible: mode === "full" || mode === "compact"
                 sourceComponent: place === Devices.Keyboard || place === Devices.Board ? keyLight : button
                 onLoaded: strip.scheduleLayout()
+                onLightChanged: if (place === Devices.Network) strip.sumNetwork()
+                onMarkChanged: if (place === Devices.Network) strip.sumNetwork()
 
                 Connections {
                     target: slot.item
@@ -401,6 +450,24 @@ Rectangle {
                     visible: moreButton.visualFocus
                 }
             }
+        }
+
+        // The network cards folded into "more", as one icon; a click lists
+        // every device, the cards among them
+        DeviceButton {
+            id: networkSummary
+
+            x: Math.max(0, strip.plan.summary)
+            anchors.verticalCenter: parent.verticalCenter
+            visible: strip.plan.summary >= 0
+            place: Devices.Network
+            iconName: "net"
+            light: strip.networkLight
+            mark: strip.networkMark
+            tip: strip.networkTip
+            open: list.opened && list.parent === networkSummary
+            onClicked: strip.openList(networkSummary)
+            onMenuRequested: strip.openList(networkSummary)
         }
 
         // The middle: the window's own line, else what the machine says
