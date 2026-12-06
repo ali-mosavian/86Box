@@ -37,6 +37,11 @@ public:
 
     uint32_t flags(int light) const { return lights.value(light).flags; }
 
+    /* Hides the activity of one kind of light, as USB activity is while
+       the user has it off. It is still taken, so showing it again shows
+       no old activity. */
+    void hideActivity(int kind, bool hidden);
+
     /* Reads every watched light. Answers those that changed; those whose
        medium went in or out, or whose protection changed, go in medium */
     QList<int> poll(QList<int> *medium = nullptr);
@@ -49,8 +54,12 @@ private:
         uint32_t flags   = 0;
     };
 
+    /* Reads one light, without the activity of a hidden kind */
+    uint32_t readShown(const Light &light) const;
+
     Read         read;
     QList<Light> lights;
+    QList<int>   hiddenKinds;
 };
 
 #endif

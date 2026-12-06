@@ -596,6 +596,35 @@ TEST(IndicatorLights, ReadsNothingOnceCleared)
     EXPECT_EQ(fake.reads, reads);
 }
 
+/* A USB port lights with its traffic while USB activity is shown; while it
+   is off the activity is still taken, so turning it on shows none old */
+TEST(IndicatorLights, UsbActivityShowsOnlyWhileItIsOn)
+{
+    FakeIndicators fake;
+    fake.lights.watch(IND_USB, 0, true);
+    fake.lights.watch(IND_FLOPPY, 1, true);
+
+    fake.flags[0] = IND_READ;
+    EXPECT_EQ(fake.lights.poll(), QList<int> { 0 });
+    EXPECT_EQ(fake.lights.flags(0), uint32_t(IND_READ));
+
+    fake.lights.hideActivity(IND_USB, true);
+    fake.flags[0] = IND_WRITE;
+    fake.flags[1] = IND_READ;
+    fake.lights.poll();
+    EXPECT_EQ(fake.lights.flags(0), 0u);
+    EXPECT_EQ(fake.flags[0], 0u);
+    /* Other lights go on as before */
+    EXPECT_EQ(fake.lights.flags(1), uint32_t(IND_READ));
+
+    fake.lights.hideActivity(IND_USB, false);
+    fake.lights.poll();
+    EXPECT_EQ(fake.lights.flags(0), 0u);
+    fake.flags[0] = IND_WRITE;
+    fake.lights.poll();
+    EXPECT_EQ(fake.lights.flags(0), uint32_t(IND_WRITE));
+}
+
 /* The rate shows once two seconds agree, as 70 and 71 do */
 TEST(SteadyRate, ShowsARateOnceTwoReadingsAgree)
 {

@@ -37,6 +37,7 @@ extern "C" {
 #include <86box/machine.h>
 #include <86box/network.h>
 #include <86box/pcmcia.h>
+#include <86box/plat.h>
 #include <86box/scsi.h>
 #include <86box/video.h>
 #include <86box/cpu_events.h>
@@ -244,6 +245,7 @@ MachineDevices::refresh()
 {
     sources.clear();
     indicators.clear();
+    indicators.hideActivity(IND_USB, !usb_activity);
     const QList<DriveKind> &kinds = driveKinds();
     for (int k = 0; k < kinds.size(); k++) {
         const QList<int> drives = kinds[k].present();
@@ -546,6 +548,7 @@ MachineDevices::refreshRow(int row)
 void
 MachineDevices::poll()
 {
+    indicators.hideActivity(IND_USB, !usb_activity);
     const QList<int> changed = indicators.poll();
     uint8_t          keys[4] {};
     keyboard_get_states(&keys[0], &keys[1], &keys[2], &keys[3]);

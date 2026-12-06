@@ -30,6 +30,7 @@ extern "C" {
 #include <86box/config.h>
 #include <86box/device.h>
 #include <86box/fat_image.h>
+#include <86box/indicator.h>
 #include <86box/mem.h>
 #include <86box/pcmcia.h>
 #include <86box/plat.h>
@@ -218,6 +219,8 @@ usbPortKind()
     kind.id              = QStringLiteral("usb");
     kind.port            = true;
     kind.iconName        = QStringLiteral("usb");
+    kind.indicator       = IND_USB;
+    kind.latched         = true;
     kind.accepts         = patterns({ "img", "ima", "bin", "raw" });
     kind.menu.insertText = Words::tr("Insert a flash image…");
     kind.menu.iconName   = QStringLiteral("usb");

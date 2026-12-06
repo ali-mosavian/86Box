@@ -28,9 +28,24 @@ int
 IndicatorLights::watch(int kind, int index, bool latched)
 {
     Light light { kind, index, latched, 0 };
-    light.flags = read(kind, index, latched);
+    light.flags = readShown(light);
     lights.append(light);
     return int(lights.size()) - 1;
+}
+
+void
+IndicatorLights::hideActivity(int kind, bool hidden)
+{
+    hiddenKinds.removeAll(kind);
+    if (hidden)
+        hiddenKinds.append(kind);
+}
+
+uint32_t
+IndicatorLights::readShown(const Light &light) const
+{
+    const uint32_t flags = read(light.kind, light.index, light.latched);
+    return hiddenKinds.contains(light.kind) ? (flags & ~uint32_t(IND_ACCESS)) : flags;
 }
 
 void
@@ -46,7 +61,7 @@ IndicatorLights::poll(QList<int> *medium)
     for (int i = 0; i < lights.size(); i++) {
         Light         &light  = lights[i];
         const uint32_t before = light.flags;
-        light.flags           = read(light.kind, light.index, light.latched);
+        light.flags           = readShown(light);
         if (light.flags == before)
             continue;
         changed.append(i);

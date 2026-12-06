@@ -49,6 +49,7 @@ typedef enum {
     IND_MD,           /**< MD DATA (MiniDisc) drive. */
     IND_HDD,          /**< Hard disks, one indicator per bus; the index is an HDD_BUS_* value. */
     IND_NETWORK,      /**< Network card. */
+    IND_USB,          /**< USB port, access only; the index is the port's place in usb_ports_get()'s list. */
     IND_KIND_MAX
 } indicator_kind_t;
 
