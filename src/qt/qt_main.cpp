@@ -94,6 +94,7 @@ extern "C" {
 #    include "qt_quick.hpp"
 #endif
 #include "qt_settings.hpp"
+#include "qt_signal_quit.hpp"
 #include "cocoa_mouse.hpp"
 #include "qt_styleoverride.hpp"
 #include "qt_unixmanagerfilter.hpp"
@@ -520,6 +521,8 @@ main(int argc, char *argv[])
     QSurfaceFormat::setDefaultFormat(fmt);
 
     QApplication app(argc, argv);
+    /* Before pc_init_modules() starts SDL, which would take the signals */
+    signalquit::install(&app);
     QLocale::setDefault(QLocale::C);
     setlocale(LC_NUMERIC, "C");
 

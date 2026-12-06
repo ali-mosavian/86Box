@@ -82,3 +82,11 @@ target_include_directories(hardware_imagemaker_tests PRIVATE ${CMAKE_SOURCE_DIR}
 set_target_properties(hardware_imagemaker_tests PROPERTIES AUTOMOC ON)
 target_link_libraries(hardware_imagemaker_tests PRIVATE Qt6::Core Qt6::Test minivhd GTest::gtest)
 add_test(NAME HardwareImageMaker.Base COMMAND hardware_imagemaker_tests)
+
+# Quitting on SIGTERM and SIGINT, which only Unix sends
+if(UNIX)
+    add_executable(signal_quit_tests signal_quit_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_signal_quit.cpp)
+    target_include_directories(signal_quit_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt)
+    target_link_libraries(signal_quit_tests PRIVATE Qt6::Core GTest::gtest)
+    add_test(NAME SignalQuit.Base COMMAND signal_quit_tests)
+endif()

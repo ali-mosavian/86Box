@@ -132,6 +132,7 @@ add_library(plat STATIC
     qt.c
     qt_main.cpp
     qt_platform.cpp
+    qt_signal_quit.cpp
 )
 
 add_library(ui STATIC
