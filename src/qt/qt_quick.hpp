@@ -47,43 +47,30 @@ QQuickWindow *loadWindow(QQmlApplicationEngine *engine, const QByteArray &type, 
    language and the color scheme, for the engine's windows */
 void applySettings(QQmlEngine *engine);
 
-/* Opens Preferences in a window of its own, for a machine's process: a
-   machine window's More menu calls it, in the running app. Each change is
-   saved to the global configuration as it is made, then changed is called:
-   the machine window applies the settings and tells the VM manager, which
-   passes them on to the other machines, as MainWindow does after its
-   Preferences dialog:
+/* The pages below open in windows of their own in a machine's process,
+   with a Library or without: the machine's window asks for them from its
+   More and Tools menus, and AppPages passes them on. A second call brings
+   the open window to the front. */
 
-       quick::openPreferences([this] {
-           applyGlobalPreferences();
-           emit vmmGlobalConfigurationChanged();
-       });
-
-   section shows one section first, such as "keys" for the shortcuts. A
-   second call brings the open window to the front. */
+/* Opens Preferences. Each change is saved to the global configuration as
+   it is made, then changed is called, for the machine window to take the
+   settings and tell the VM manager. section shows one section first, such
+   as "keys" for the shortcuts. */
 void openPreferences(const std::function<void()> &changed, const QString &section = {});
 
-/* Opens About in a window of its own, for a machine's process: a machine
-   window's Help menu calls quick::openAbout() for "About", and
-   quick::openAbout(true) for "Check for updates...", which checks at once
-   and goes on to the release notes when there is a newer version. Builds
-   without an update check leave the check out. A second call brings the
-   open window to the front. */
+/* Opens About; checkNow checks for a newer version at once, for "Check for
+   updates...", and goes on to the release notes when there is one. Builds
+   without an update check leave the check out. */
 void openAbout(bool checkNow = false);
 
-/* Opens the memory viewer in a window of its own, for a machine's process:
-   a machine window's Tools menu calls quick::openMemoryViewer(). It reads
-   this process's machine and only reads, so it may stay open while the
-   machine runs, pauses or resets. A second call brings the open window to
-   the front. */
+/* Opens the memory viewer. It reads this process's machine and only reads,
+   so it may stay open while the machine runs, pauses or resets. */
 void openMemoryViewer();
 
-/* Opens the slot list in a window of its own, for a machine's process: a
-   machine window's Tools menu calls quick::openSlotList(), in place of the
-   PCI, MCA and EISA device lists. It shows this process's machine's cards a
-   bus at a time and only reads. A second call brings the open window to the
-   front. */
-void openSlotList();
+/* Opens the slot list, in place of the PCI, MCA and EISA device lists. It
+   shows this process's machine's cards a bus at a time, bus first when it
+   names one the machine has, such as "PCI", and only reads. */
+void openSlotList(const QString &bus = {});
 }
 
 #endif

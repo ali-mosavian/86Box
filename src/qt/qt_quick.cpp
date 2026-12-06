@@ -445,7 +445,7 @@ openMemoryViewer()
 }
 
 void
-openSlotList()
+openSlotList(const QString &bus)
 {
     static QPointer<QQuickWindow> shown;
     openOwnWindow(shown, "SlotListWindow", [](QQmlApplicationEngine *engine) {
@@ -453,5 +453,7 @@ openSlotList()
             { QStringLiteral("machine"), QVariant::fromValue<QObject *>(new AppMachineSlots(engine)) },
         };
     });
+    if (shown && !bus.isEmpty())
+        QMetaObject::invokeMethod(shown, "showBus", Q_ARG(QVariant, bus));
 }
 }

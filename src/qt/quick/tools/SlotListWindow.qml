@@ -49,6 +49,13 @@ Window {
         height = Math.max(height, Math.min(wanted, Screen.desktopAvailableHeight - 80))
     }
 
+    // Shows a bus by its name, such as "EISA", when the machine has it
+    function showBus(name) {
+        const bus = busNames.indexOf(String(name).toUpperCase())
+        if (bus >= 0 && buses[bus])
+            list.bus = bus
+    }
+
     // Copies the list as text, and the link says so for a moment
     function copyList() {
         if (list.count === 0)

@@ -319,6 +319,20 @@ TEST_F(SlotListWindowUi, OpensOnTheBusTheMachineHas)
     snap(window, "slots-mca");
 }
 
+/* A machine's window may ask for a bus by its name; one the machine lacks
+   leaves the bus shown as it is */
+TEST_F(SlotListWindowUi, ShowsABusByItsName)
+{
+    QQuickWindow *window = openList(FakeSlots::board());
+    ASSERT_NE(window, nullptr);
+
+    ASSERT_TRUE(QMetaObject::invokeMethod(window, "showBus", Q_ARG(QVariant, QStringLiteral("eisa"))));
+    EXPECT_EQ(list->bus(), MachineSlots::Eisa);
+    ASSERT_TRUE(QMetaObject::invokeMethod(window, "showBus", Q_ARG(QVariant, QStringLiteral("MCA"))));
+    EXPECT_EQ(list->bus(), MachineSlots::Eisa);
+    EXPECT_TRUE(complaints().isEmpty()) << qPrintable(complaints().join('\n'));
+}
+
 /* A machine without the buses, or too busy to read, says so */
 TEST_F(SlotListWindowUi, SaysWhenThereIsNothingToShow)
 {

@@ -866,6 +866,8 @@ if(QUICK_UI)
     # The developer tools a machine's process opens
     target_sources(ui PRIVATE qt_tools_hold.cpp qt_tools_hold.hpp qt_tools_memory.cpp qt_tools_memory.hpp
         qt_tools_slots.cpp qt_tools_slots.hpp)
+    # What a machine's window asks the app to open in its process
+    target_sources(ui PRIVATE qt_app_pages.cpp qt_app_pages.hpp)
     target_compile_definitions(plat PRIVATE USE_QUICK_UI)
     # qt_main opens the machine's Qt Quick window
     target_link_libraries(plat PRIVATE bbquick)

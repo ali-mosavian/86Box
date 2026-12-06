@@ -23,10 +23,12 @@ mouse; the emulator's `ui_*` and `plat_*` hooks reach it through
 
 ## Processes
 
-- The Library runs in the VM manager's process; Preferences and About open
-  there, and in a machine's process from its More menu.
-- Each machine runs in a process of its own. Its window, Hardware page and
-  tool windows open in it; `--settings` opens the Hardware page alone.
+- The Library runs in the VM manager's process; its Preferences and About
+  open there.
+- Each machine runs in a process of its own, with a Library or without.
+  Its window and the Hardware page open in it, and so do the pages its
+  window asks for: Preferences, About with its update check, the memory
+  viewer and the slot list. `--settings` opens the Hardware page alone.
 
 ## Rules
 

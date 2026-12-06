@@ -104,6 +104,13 @@ target_link_options(machine_commands_tests PRIVATE -Wl,--gc-sections)
 target_link_libraries(machine_commands_tests PRIVATE global_config_harness Qt6::Gui GTest::gtest GTest::gtest_main)
 add_test(NAME MachineUi.Commands COMMAND machine_commands_tests)
 
+# The pages a machine's window asks the app for, on a fake machine
+add_executable(app_pages_tests app_pages_test.cpp machine_ui_main.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_app_pages.cpp)
+target_include_directories(app_pages_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt)
+target_link_libraries(app_pages_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::Qml Qt6::Quick GTest::gtest)
+add_test(NAME MachineUi.AppPages COMMAND app_pages_tests)
+set_tests_properties(MachineUi.AppPages PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+
 # The Preferences window, drawn offscreen over preferences in memory
 add_executable(preferences_ui_tests preferences_ui_test.cpp)
 target_link_libraries(preferences_ui_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test GTest::gtest)
