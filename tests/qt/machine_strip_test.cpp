@@ -24,6 +24,7 @@
 #include "qstring_print.hpp"
 #include "qt_machine_devicemenus.hpp"
 #include "qt_machine_devices.hpp"
+#include "qt_machine_drives.hpp"
 #include "qt_machine_strip.hpp"
 
 #include <QCoreApplication>
@@ -48,6 +49,8 @@ extern "C" {
 #include <86box/hdd.h>
 #include <86box/indicator.h>
 #include <86box/network.h>
+#include <86box/scsi_device.h>
+#include <86box/rdisk.h>
 #include <86box/sound.h>
 }
 
@@ -283,6 +286,66 @@ TEST_F(MachineStripTest, CdDrivesTakeArchives)
     }
     ASSERT_FALSE(filters.isEmpty());
     EXPECT_TRUE(filters.join(QLatin1Char(' ')).contains(QStringLiteral("*.zip *.7z"))) << qPrintable(filters.join(QLatin1Char(' ')));
+}
+
+namespace {
+
+/* A field of a new image form, by its id */
+QVariantMap
+formField(const QVariantMap &form, const QString &id)
+{
+    for (const QVariant &field : form.value(QStringLiteral("fields")).toList()) {
+        if (field.toMap().value(QStringLiteral("id")).toString() == id)
+            return field.toMap();
+    }
+    return {};
+}
+
+QList<int>
+optionValues(const QVariantMap &field)
+{
+    QList<int> values;
+    for (const QVariant &option : field.value(QStringLiteral("options")).toList())
+        values.append(option.toMap().value(QStringLiteral("value")).toInt());
+    return values;
+}
+
+}
+
+/* A new floppy can be any size the old dialog offered; the sizes a 3.5 inch
+   1.44 MB drive reads come first, and 86F keeps its spin speeds */
+TEST_F(MachineStripTest, NewFloppyOffersEverySizeTheDrivesFirst)
+{
+    stubs::floppy          = { 80, false, true, false, true };
+    const QVariantMap form = driveKind(QStringLiteral("floppy"))->form(0, QStringLiteral("new"));
+    const QVariantMap size = formField(form, QStringLiteral("size"));
+
+    EXPECT_EQ(optionValues(size), (QList<int> { 0, 1, 2, 3, 4, 5, 8, 9, 10, 6, 7, 11 }));
+    EXPECT_EQ(size.value(QStringLiteral("value")).toInt(), 8);
+    EXPECT_EQ(formField(form, QStringLiteral("rpm")).value(QStringLiteral("options")).toList().size(), 4);
+}
+
+/* So can a removable disk: the types its drive takes come first, and the
+   one it takes by default is picked */
+TEST_F(MachineStripTest, NewRemovableDiskOffersEveryTypeTheDrivesFirst)
+{
+    int type = 0;
+    while ((type < KNOWN_RDISK_DRIVE_TYPES)
+           && std::all_of(std::begin(rdisk_drive_types[type].supported_media), std::end(rdisk_drive_types[type].supported_media),
+                          [](int8_t takes) { return takes != 0; }))
+        type++;
+    ASSERT_LT(type, KNOWN_RDISK_DRIVE_TYPES);
+    rdisk_drives[0].type     = type;
+    const QVariantMap size   = formField(driveKind(QStringLiteral("rdisk"))->form(0, QStringLiteral("new")), QStringLiteral("size"));
+    const QList<int>  values = optionValues(size);
+    rdisk_drives[0].type     = 0;
+
+    ASSERT_EQ(values.size(), KNOWN_RDISK_TYPES);
+    const auto takes = [type](int medium) { return rdisk_drive_types[type].supported_media[medium] != 0; };
+    EXPECT_TRUE(std::is_partitioned(values.begin(), values.end(), takes));
+    EXPECT_TRUE(takes(values.first()));
+    EXPECT_FALSE(takes(values.last()));
+    EXPECT_EQ(size.value(QStringLiteral("value")).toInt(), rdisk_drive_types[type].default_media);
 }
 
 /* Fast forward plays no sound: the sound row greys, as the old icon did,

@@ -251,20 +251,24 @@ fileTypeField(const QString &headerText, const QString &headerSuffix)
     });
 }
 
-/* The media a drive type takes from a kind's table, and the one it takes first */
+/* Every medium of a kind's table, the ones the drive type takes first, as
+   the old dialog could make any; the drive's own default is picked */
 template <typename DriveType, typename MediumType>
 QVariantMap
 mediumField(const DriveType *drives, int driveCount, int drive, const MediumType *media, int mediumCount)
 {
     const bool   known = (drive >= 0) && (drive < driveCount);
-    QVariantList options;
+    QVariantList own;
+    QVariantList others;
     for (int m = 0; m < mediumCount; m++) {
-        if (!known || drives[drive].supported_media[m])
-            options.append(option(QCoreApplication::translate("NewFloppyDialog", media[m].name), m));
+        QVariantList &list = (!known || drives[drive].supported_media[m]) ? own : others;
+        list.append(option(QCoreApplication::translate("NewFloppyDialog", media[m].name), m));
     }
-    const int first = known ? drives[drive].default_media : options.value(0).toMap().value(QStringLiteral("value")).toInt();
-    return field(QStringLiteral("size"), QStringLiteral("pick"), Words::tr("Size"), first, {
-                                                                                               { QStringLiteral("options"), options }
+    const int first = known ? drives[drive].default_media : own.value(0).toMap().value(QStringLiteral("value")).toInt();
+    return field(QStringLiteral("size"), QStringLiteral("pick"), Words::tr("Size"), first,
+                 {
+                     { QStringLiteral("options"), own + others                                                                      },
+                     { QStringLiteral("help"),    others.isEmpty() ? QString() : Words::tr("The ones this drive takes come first.") }
     });
 }
 
@@ -443,7 +447,8 @@ cartridgeKind()
     return kind;
 }
 
-/* The floppy sizes a drive takes, and the one it takes first */
+/* Every floppy size the old dialog made, the ones the drive reads first,
+   and the largest common one of those picked */
 QVariantMap
 floppySizeField(int i)
 {
@@ -468,21 +473,29 @@ floppySizeField(int i)
     const bool ed       = fdd_is_ed(drive);
     const bool sides    = fdd_is_double_sided(drive);
 
-    QVariantList options;
+    /* 1.44 MB when the drive reads none, as an unknown drive */
+    const int    common = 8;
+    QVariantList own;
+    QVariantList others;
     int          first = -1;
+    /* Its sides, its tracks and its density */
+    const auto readable = [&](const disk_size_t &size) {
+        if (((size.sides == 2) && !sides) || (size.tracks > maxTrack))
+            return false;
+        if (((size.hole == 1) && !hd) || ((size.hole == 2) && !ed))
+            return false;
+        return (size.hole != 1) || (is525 ? (size.sectors <= 15) : (size.sectors >= 18));
+    };
     for (int k = 0; k < int(std::size(names)); k++) {
-        const disk_size_t &size = disk_sizes[k];
-        if (((size.sides == 2) && !sides) || (size.tracks > maxTrack) || ((size.hole == 1) && !hd) || ((size.hole == 2) && !ed)
-            || ((size.hole == 1) && (is525 ? (size.sectors > 15) : (size.sectors < 18))))
-            continue;
-        options.append(option(Words::tr(names[k]), k));
-        if ((k != 7) && (k != 9) && (k != 10))
+        const bool reads = readable(disk_sizes[k]);
+        (reads ? own : others).append(option(Words::tr(names[k]), k));
+        if (reads && (k != 7) && (k != 9) && (k != 10))
             first = k;
     }
-    return field(QStringLiteral("size"), QStringLiteral("pick"), Words::tr("Size"), first,
+    return field(QStringLiteral("size"), QStringLiteral("pick"), Words::tr("Size"), (first >= 0) ? first : common,
                  {
-                     { QStringLiteral("options"), options                                                 },
-                     { QStringLiteral("help"),    Words::tr("Only sizes this drive can read are listed.") }
+                     { QStringLiteral("options"), own + others                                        },
+                     { QStringLiteral("help"),    Words::tr("The sizes this drive reads come first.") }
     });
 }
 

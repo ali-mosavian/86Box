@@ -32,6 +32,17 @@ extern QStringList cardNames;
 extern int         cfType;
 extern QString     cfImage;
 
+/* Every floppy drive: its tracks, and whether it is 5.25 inch, high or
+   extra density and double-sided */
+struct Floppy {
+    int  maxTrack = 0;
+    bool is525    = false;
+    bool hd       = false;
+    bool ed       = false;
+    bool sides    = false;
+};
+extern Floppy floppy;
+
 void reset();
 
 }

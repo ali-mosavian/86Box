@@ -64,10 +64,12 @@ bool        slotsActive = false;
 QStringList cardNames;
 int         cfType = -1;
 QString     cfImage;
+Floppy      floppy;
 
 void
 reset()
 {
+    floppy = {};
     asked.clear();
     saved       = 0;
     slotsActive = false;
@@ -354,31 +356,31 @@ pc_cas_append(pc_cassette_t *)
 int
 fdd_get_type_max_track(int)
 {
-    return 0;
+    return stubs::floppy.maxTrack;
 }
 
 int
 fdd_is_525(void *)
 {
-    return 0;
+    return stubs::floppy.is525;
 }
 
 int
 fdd_is_hd(void *)
 {
-    return 0;
+    return stubs::floppy.hd;
 }
 
 int
 fdd_is_ed(void *)
 {
-    return 0;
+    return stubs::floppy.ed;
 }
 
 int
 fdd_is_double_sided(void *)
 {
-    return 0;
+    return stubs::floppy.sides;
 }
 
 int
