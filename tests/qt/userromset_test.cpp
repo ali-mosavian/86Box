@@ -6,8 +6,8 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Tests of getting the ROM set into the user's ROM folder, from a
- *          release and archive served from the disk.
+ *          Tests of UserRomSet getting the ROM set into the user's ROM
+ *          folder, from a release and an archive served from the disk.
  *
  * Authors: Ali Mosavian
  *

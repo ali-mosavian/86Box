@@ -6,7 +6,8 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Tests of the downloader, on files served from the disk.
+ *          Tests of Downloader, which fetches the ROM set, on files served
+ *          from the disk.
  *
  * Authors: Ali Mosavian
  *

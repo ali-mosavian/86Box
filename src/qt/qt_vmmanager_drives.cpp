@@ -6,8 +6,9 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          The drives of a machine and the images in them, read
- *          from its configuration.
+ *          Reads a machine's drives and the images in them from its
+ *          configuration. The Library's drive list and disk sizes, the
+ *          store's blank disks and the image checks build on it.
  *
  * Authors: Ali Mosavian
  *

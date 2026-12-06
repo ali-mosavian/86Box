@@ -1,5 +1,6 @@
 // The bar at the top of the library: the app's name and menus, the way into
-// the command palette, and the button that makes a new machine.
+// the command palette, and the button that makes a new machine. LibraryWindow
+// holds it.
 import QtQuick
 import QtQuick.Layouts
 import Beigebox.Ui

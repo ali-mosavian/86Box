@@ -1,5 +1,6 @@
 // One machine in full: its state, what is wrong with it, its newest screen,
-// its notes, its parts and its drives, with the actions on it.
+// its notes, its parts and its drives, with the actions on it. LibraryWindow
+// shows it beside MachineList.
 pragma ComponentBehavior: Bound
 
 import QtQuick

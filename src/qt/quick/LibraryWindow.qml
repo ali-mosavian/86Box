@@ -1,5 +1,7 @@
-// The library: every machine in a list, the picked one in full beside it.
-// With no machines yet, ready-made ones to start with.
+// The Library, the Qt Quick UI's main window, which qt_quick.cpp opens: every
+// machine in a list or a table, the picked one in full beside it, with the
+// bars and dialogs around them. With no machines yet, FirstRun's ready-made
+// ones to start with.
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Window

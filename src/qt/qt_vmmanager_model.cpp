@@ -6,7 +6,8 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          86Box VM manager model module
+ *          The widget VM manager's list of machines, a model of
+ *          VMManagerSystem rows.
  *
  * Authors: cold-brewed
  *

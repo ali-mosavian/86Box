@@ -6,7 +6,10 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          The ROM set in the user's ROM folder.
+ *          The ROM set in the user's ROM folder: downloaded from the ROM
+ *          set repository's newest release, or taken from a folder the user
+ *          picks. The app's RomSet, shown by the first run and the ROM set
+ *          banner.
  *
  * Authors: Ali Mosavian
  *

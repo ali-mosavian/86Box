@@ -1,6 +1,7 @@
-// Colors, type and sizes of the Beigebox UI, light and dark.
-// The neutrals come from the app icon's case colors; teal is the one accent.
-// Status is always a dot or an icon plus a word, never color alone.
+// Colors, type and sizes of the Beigebox UI, light and dark. The neutrals come
+// from the app icon's case colors; teal is the one accent. Status is always a
+// dot or an icon plus a word, never color alone. A singleton every component
+// reads; Appearance says light or dark.
 pragma Singleton
 import QtQuick
 import Beigebox.Ui

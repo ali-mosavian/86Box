@@ -6,7 +6,8 @@
 #
 #          This file is part of the 86Box distribution.
 #
-#          CMake build script.
+#          The top CMake build script: the project, its build options and
+#          the libraries it needs; src and tests build the rest.
 #
 # Authors: David Hrdlička, <hrdlickadavid@outlook.com>
 #

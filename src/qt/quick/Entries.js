@@ -1,5 +1,6 @@
 // Reads the models the controls take: a JS array or a ListModel, of strings or
 // of objects with a text and, by control, a detail, count, iconName or label.
+// Segmented and Pick read their models with it.
 .pragma library
 
 function count(model) {

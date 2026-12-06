@@ -6,8 +6,10 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          What the Library window needs from the app: the machines,
- *          and what it can do with them.
+ *          Library, what the Library window needs from the app: the
+ *          machines and setups as models, and what it can do with them. QML
+ *          knows only this; VMManagerLibrary implements it and the tests
+ *          fake it.
  *
  * Authors: Ali Mosavian
  *

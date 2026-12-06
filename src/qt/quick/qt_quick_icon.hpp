@@ -6,8 +6,8 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Line icon for the Qt Quick UI, drawn from the SVGs in
- *          quick/icons in any color.
+ *          A line icon drawn from the SVGs in quick/icons in any color.
+ *          Beigebox.Ui's Icon, used by buttons, rows, fields and menus.
  *
  * Authors: Ali Mosavian
  *

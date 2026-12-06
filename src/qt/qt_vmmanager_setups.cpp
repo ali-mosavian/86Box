@@ -6,7 +6,9 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Ready-made machines to start with.
+ *          The ready-made setups a new machine can start from, a
+ *          configuration and a picture each in setups/. VMManagerSetups
+ *          lists them for the Library's first run and new machine dialog.
  *
  * Authors: Ali Mosavian
  *

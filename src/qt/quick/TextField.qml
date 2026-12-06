@@ -1,5 +1,6 @@
 // A one-line text field, with an optional icon in front (such as "search") and
 // at the end a key hint (such as "Ctrl F") or a button that empties it.
+// Dialogs and Pick take text with it.
 import QtQuick
 import QtQuick.Templates as T
 import Beigebox.Ui

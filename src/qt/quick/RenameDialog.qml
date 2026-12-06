@@ -1,4 +1,5 @@
 // Asks for a machine's new name. Left empty, it shows its folder's name.
+// LibraryWindow opens it for Rename.
 import QtQuick
 import QtQuick.Layouts
 import Beigebox.Ui

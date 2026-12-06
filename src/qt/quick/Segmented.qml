@@ -1,6 +1,7 @@
-// A row of choices of which one is on, such as a filter or the theme.
-// model: strings, or objects with text, and optionally count and iconName
-// (an icon-only segment needs a label for screen readers in "label").
+// A row of choices of which one is on, such as a filter or the theme. model:
+// strings, or objects with text, and optionally count and iconName (an icon-
+// only segment needs a label for screen readers in "label"). The filters, the
+// view toggle and NewMachineDialog's ways are ones.
 pragma ComponentBehavior: Bound
 
 import QtQuick

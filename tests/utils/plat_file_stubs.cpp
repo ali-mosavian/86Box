@@ -6,8 +6,8 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          The platform's files and folders, for tests of code that uses
- *          them: files open by the name given, and the platform's own
+ *          Stands in for the platform's files and folders in the utils
+ *          tests: files open by the name given, and the platform's own
  *          folders are none.
  *
  * Authors: Ali Mosavian

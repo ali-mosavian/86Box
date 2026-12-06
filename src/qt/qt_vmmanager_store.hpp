@@ -6,8 +6,9 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          The machines of the VM manager and the changes made to
- *          them, shared by every window that shows them.
+ *          The VM manager's machines and the changes made to them: create,
+ *          copy, add, remove. One store is shared by the widget manager and
+ *          the Qt Quick Library.
  *
  * Authors: Ali Mosavian
  *

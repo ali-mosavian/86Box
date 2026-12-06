@@ -6,7 +6,8 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Header for 86Box VM manager main module
+ *          The widget VM manager's main view: the machines and the picked
+ *          one's details, inside VMManagerMainWindow.
  *
  * Authors: cold-brewed
  *

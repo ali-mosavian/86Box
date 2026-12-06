@@ -6,7 +6,8 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          How the Qt Quick UI finds things by what the user types.
+ *          The one rule the UI finds things by what the user types.
+ *          SortFilterModel and the command palette match with it.
  *
  * Authors: Ali Mosavian
  *

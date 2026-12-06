@@ -6,8 +6,9 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Pictures of a Qt Quick window, for developers to check how
- *          it looks.
+ *          Saves pictures of a Qt Quick window as PNG files, for developers
+ *          to check it against the design. With BEIGEBOX_UI_SNAPSHOTS set,
+ *          F12 takes one; the gallery takes one per theme.
  *
  * Authors: Ali Mosavian
  *

@@ -1,4 +1,5 @@
 // A small uppercase heading over a group, such as "Hardware" or "Drives".
+// Details, menus, the palette and dialogs head groups with it.
 import QtQuick
 import Beigebox.Ui
 

@@ -6,7 +6,9 @@
 #
 #          This file is part of the 86Box distribution.
 #
-#          CMake build script.
+#          CMake build script for the Qt UI: ui, the library of its windows,
+#          dialogs and VM manager, with the Qt Quick UI when QUICK_UI is on,
+#          and their tests. 86Box links ui.
 #
 # Authors: David Hrdlička, <hrdlickadavid@outlook.com>
 #          Jasmine Iwanek, <jriwanek@gmail.com>

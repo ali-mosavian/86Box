@@ -6,7 +6,8 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Soft shadow under a rounded card, as a CSS box-shadow.
+ *          A soft shadow under a rounded card, drawn as a CSS box-shadow
+ *          is. PopoverFrame puts two under every popover and menu.
  *
  * Authors: Ali Mosavian
  *

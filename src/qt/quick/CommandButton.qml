@@ -1,5 +1,6 @@
 // A button for a command of LibraryCommands, on a machine or on the library.
 // Set text to "" for a button that shows only the command's icon.
+// MachineDetail's actions are ones.
 import QtQuick
 import Beigebox.Ui
 

@@ -6,8 +6,10 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          A machine's parts as the Library shows them, from the names
- *          the emulator's tables give them.
+ *          Building blocks for naming a machine's parts: a configuration as
+ *          sections of keys, the emulator's tagged names, CPU speeds and
+ *          parts that miss ROMs. The hardware and drives readers build on
+ *          it; it needs no emulator.
  *
  * Authors: Ali Mosavian
  *

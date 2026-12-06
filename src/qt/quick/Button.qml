@@ -1,8 +1,9 @@
-// A button. kind: "default", "primary" (one per view, the main action) or "quiet"
-// (no box until hovered). size: "small", "regular" or "large". danger colors the
-// text for actions that lose work, such as removing machines. With an iconName
-// and no text it is a square icon button; give it Accessible.name then. A
-// trailing icon or a key hint can follow the text.
+// A button. kind: "default", "primary" (one per view, the main action) or
+// "quiet" (no box until hovered). size: "small", "regular" or "large". danger
+// colors the text for actions that lose work, such as removing machines. With
+// an iconName and no text it is a square icon button; give it Accessible.name
+// then. A trailing icon or a key hint can follow the text. Every button of the
+// UI is one; CommandButton builds on it.
 import QtQuick
 import QtQuick.Templates as T
 import Beigebox.Ui

@@ -6,7 +6,9 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Main entry point module
+ *          The Qt app's entry point: sets up Qt and the emulator, then runs
+ *          a machine or the VM manager, the Qt Quick Library unless
+ *          BEIGEBOX_CLASSIC_UI is set.
  *
  * Authors: Joakim L. Gilje <jgilje@jgilje.net>
  *          Cacodemon345

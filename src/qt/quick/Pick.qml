@@ -1,6 +1,7 @@
-// A drop-down that picks one of many, such as a graphics card. Its popover
-// has a search field, the list, and an optional note with a link at the foot.
-// model: strings, or objects with text and optionally detail (dim, mono).
+// A drop-down that picks one of many, such as a graphics card. Its popover has
+// a search field, the list, and an optional note with a link at the foot.
+// model: strings, or objects with text and optionally detail (dim, mono). A
+// base control, shown in Gallery for now.
 pragma ComponentBehavior: Bound
 
 import QtQuick

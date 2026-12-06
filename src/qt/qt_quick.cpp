@@ -6,7 +6,10 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Windows of the Qt Quick UI.
+ *          Starts the Qt Quick UI: the Library window, which qt_main opens
+ *          as the VM manager unless BEIGEBOX_CLASSIC_UI is set, and the
+ *          developer gallery. It joins the app's VMManagerLibrary and
+ *          UserRomSet to the Beigebox.Ui module.
  *
  * Authors: Ali Mosavian
  *

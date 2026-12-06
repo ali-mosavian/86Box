@@ -6,8 +6,10 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          The VM manager's machines as the Library window shows
- *          them.
+ *          VMManagerLibrary, the app's Library: the VM manager's machines
+ *          and setups as models, and what QML asks done with them, carried
+ *          out through VMManagerStore. qt_quick.cpp gives it to the Library
+ *          window.
  *
  * Authors: Ali Mosavian
  *

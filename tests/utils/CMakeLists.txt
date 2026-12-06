@@ -1,3 +1,5 @@
+# Tests of utils, the shared helpers: ini files, the PC block, run pacing,
+# random numbers and archives.
 if(BUILD_TESTING)
     add_executable(ini_tests
         ini_test.cpp

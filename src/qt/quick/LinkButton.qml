@@ -1,4 +1,5 @@
-// An action that reads as a link: accent text, underlined.
+// An action that reads as a link: accent text, underlined. Notes, banners and
+// picks use it.
 import QtQuick
 import QtQuick.Templates as T
 import Beigebox.Ui

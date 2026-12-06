@@ -6,7 +6,8 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Times and sizes in words, for the Qt Quick UI.
+ *          Times and sizes in words, in the UI's language. QML calls it as
+ *          Format; the Library's C++ uses it too.
  *
  * Authors: Ali Mosavian
  *

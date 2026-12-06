@@ -1,5 +1,7 @@
-// What a row for a machine shows: a picture of its screen, its name with
-// whatever comes after it, such as its state, and its main parts in one line.
+// What a row for a machine or a setup shows: a picture of its screen, its name
+// with whatever comes after it, such as its state, and its main parts in one
+// line. PictureRow, SetupCard and the palette's machine rows lay out their
+// content with it.
 import QtQuick
 import QtQuick.Layouts
 import Beigebox.Ui

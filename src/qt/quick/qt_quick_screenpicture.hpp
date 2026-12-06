@@ -6,8 +6,9 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          A picture of a guest's screen: whole, on black, in a box
- *          with round corners.
+ *          A picture of a guest's screen: whole, on black, in a box with
+ *          round corners. Beigebox.Ui's ScreenPicture, shown in machine
+ *          rows, the table and the details.
  *
  * Authors: Ali Mosavian
  *

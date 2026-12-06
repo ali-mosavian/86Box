@@ -1,5 +1,6 @@
 // How far something is, as a filled bar. With no known value, a short piece
-// runs along the bar to show it is still busy.
+// runs along the bar to show it is still busy. RomSetBanner shows the ROM
+// set's download with it.
 import QtQuick
 import Beigebox.Ui
 

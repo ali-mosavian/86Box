@@ -6,8 +6,8 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Tests of Beigebox.Ui, the Qt Quick UI: its theme, controls
- *          and windows.
+ *          Tests of Beigebox.Ui, the Qt Quick UI: its theme, controls and
+ *          windows, driven offscreen against a fake Library and RomSet.
  *
  * Authors: Ali Mosavian
  *

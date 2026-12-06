@@ -6,7 +6,8 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Shows Qt's strings as text in test failures.
+ *          Prints Qt's strings as text in GoogleTest failures, for the Qt
+ *          UI's tests.
  *
  * Authors: Ali Mosavian
  *

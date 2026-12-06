@@ -1,4 +1,4 @@
-// A line between groups of menu items.
+// A line between groups of menu items. Menus split their items with it.
 import QtQuick
 import QtQuick.Templates as T
 import Beigebox.Ui

@@ -1,5 +1,6 @@
 // What must be in place for a machine to start, as a machine's or a setup's
 // checks give it: each check led by a tick, or by a warning when it failed.
+// MachineDetail and NewMachineDialog show it.
 import QtQuick
 import Beigebox.Ui
 

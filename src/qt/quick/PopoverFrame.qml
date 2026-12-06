@@ -1,5 +1,6 @@
 // The card under popovers and menus: the surface, a line, rounded corners and
-// two shadows, a near sharp one and a far soft one.
+// two shadows, a near sharp one and a far soft one. Popover, Menu and the
+// table's floating bar draw it.
 import QtQuick
 import Beigebox.Ui
 

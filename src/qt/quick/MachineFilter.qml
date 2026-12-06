@@ -1,5 +1,5 @@
-// Which machines a view of the library shows: all, or the running ones,
-// each with how many there are.
+// Which machines a view of the library shows: all, or the running ones, each
+// with how many there are. MachineList and MachineTable share it.
 import QtQuick
 import Beigebox.Ui
 

@@ -1,4 +1,5 @@
 // A drive of a machine: what kind it is and the image in it, if any.
+// MachineDetail lists the drives with it.
 import QtQuick
 import QtQuick.Layouts
 import Beigebox.Ui

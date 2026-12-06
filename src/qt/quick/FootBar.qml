@@ -1,5 +1,5 @@
-// The bar at the foot of the library: the keys for the common actions, and
-// at its end anything that needs the user's attention.
+// The bar at the foot of the library: the keys for the common actions, and at
+// its end anything that needs the user's attention. LibraryWindow holds it.
 pragma ComponentBehavior: Bound
 
 import QtQuick

@@ -1,6 +1,6 @@
-// A machine's state in a few words: running or paused, else what is wrong
-// with it, else offText: when it was last used, unless a view shows that
-// apart.
+// A machine's state in a few words: running or paused, else what is wrong with
+// it, else offText: when it was last used, unless a view shows that apart.
+// MachineRow and MachineTable show it.
 import QtQuick
 import Beigebox.Ui
 

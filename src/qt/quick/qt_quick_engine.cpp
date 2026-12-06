@@ -6,7 +6,9 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Sets up a QML engine for the Beigebox.Ui module.
+ *          Sets up a QML engine for the Beigebox.Ui module: the bundled
+ *          fonts and Qt Quick's global options. The app and the tests call
+ *          it before they load QML.
  *
  * Authors: Ali Mosavian
  *

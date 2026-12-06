@@ -6,8 +6,9 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          What must be in place for a machine to start, as the Qt
- *          Quick UI shows it.
+ *          Checks of what a machine needs to start, its ROMs and its disk
+ *          images, in the words the Library shows. VMManagerLibrary and
+ *          VMManagerSetups give them to QML as each row's checks.
  *
  * Authors: Ali Mosavian
  *
