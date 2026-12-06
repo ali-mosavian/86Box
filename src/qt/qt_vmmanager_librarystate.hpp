@@ -20,7 +20,8 @@
 #include "qt_vmmanager_runstate.hpp"
 
 /* Off, running or paused; changing its hardware while only its Hardware
-   page is open, which is neither */
+   page is open, which is neither; waiting while its window has a dialog
+   open, paused or not */
 inline Library::MachineState
 libraryState(const VMManagerRunState &run)
 {
@@ -29,11 +30,12 @@ libraryState(const VMManagerRunState &run)
         return Library::ChangingHardware;
     switch (run.status()) {
         case Status::Running:
-        case Status::RunningWaiting:
             return Library::Running;
         case Status::Paused:
-        case Status::PausedWaiting:
             return Library::Paused;
+        case Status::RunningWaiting:
+        case Status::PausedWaiting:
+            return Library::Waiting;
         default:
             return Library::Off;
     }

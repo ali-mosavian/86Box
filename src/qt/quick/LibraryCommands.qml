@@ -29,9 +29,16 @@ QtObject {
         return Object.assign({ iconName: "", hint: "", sequences: [], danger: false, shown: () => true, can: () => true }, fields)
     }
 
-    // Whether a machine runs, paused or not, as its window's commands need
+    // Whether a machine runs, paused, waiting on a dialog in its window or
+    // not, as its window's commands need
     function isOn(machine) {
-        return machine.status === Library.Running || machine.status === Library.Paused
+        return machine.status === Library.Running || machine.status === Library.Paused || waits(machine)
+    }
+
+    // Whether its window has a dialog open, which takes no commands till
+    // closed: only showing it goes through
+    function waits(machine) {
+        return machine.status === Library.Waiting
     }
 
     // On a machine
@@ -49,6 +56,7 @@ QtObject {
         iconName: "sliders",
         hint: "Ctrl E",
         sequences: ["Ctrl+E"],
+        can: machine => !root.waits(machine),
         run: machine => root.library.editHardware(machine.id)
     })
 
@@ -97,7 +105,7 @@ QtObject {
     readonly property var pause: command({
         text: () => qsTr("Pause"),
         iconName: "pause",
-        shown: machine => machine.status === Library.Running,
+        shown: machine => machine.status === Library.Running || root.waits(machine),
         can: machine => machine.status === Library.Running,
         run: machine => root.library.pauseOrResume(machine.id)
     })
@@ -123,7 +131,7 @@ QtObject {
         text: () => qsTr("Restart"),
         iconName: "restart",
         shown: machine => root.isOn(machine),
-        can: machine => root.isOn(machine),
+        can: machine => root.isOn(machine) && !root.waits(machine),
         run: machine => root.library.restart(machine.id)
     })
 
@@ -132,7 +140,7 @@ QtObject {
         iconName: "off",
         danger: true,
         shown: machine => root.isOn(machine),
-        can: machine => root.isOn(machine),
+        can: machine => root.isOn(machine) && !root.waits(machine),
         // Its window asks first, as for its own Turn off now
         run: machine => root.library.turnOff(machine.id)
     })

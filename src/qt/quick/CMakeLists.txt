@@ -97,6 +97,7 @@ qt_add_qml_module(bbquick
         FirstRun.qml
         LibraryWindow.qml
         Entries.js
+        MachineStates.js
         Gallery.qml
     SOURCES
         qt_quick_appearance.cpp

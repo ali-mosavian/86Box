@@ -6,6 +6,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import Beigebox.Ui
+import "MachineStates.js" as MachineStates
 
 Flickable {
     id: root
@@ -82,9 +83,7 @@ Flickable {
                     spacing: 10
 
                     Label {
-                        text: root.machine.status === Library.Running ? qsTr("Running")
-                            : root.machine.status === Library.Paused ? qsTr("Paused")
-                            : root.machine.status === Library.ChangingHardware ? qsTr("Changing hardware") : qsTr("Off")
+                        text: MachineStates.words(root.machine.status) || qsTr("Off")
                         color: Theme.fg2
                     }
 

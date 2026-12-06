@@ -106,6 +106,8 @@ public:
         Paused,
         // Only its Hardware page is open, from the Library
         ChangingHardware,
+        // Its window has a dialog open, which takes no commands till closed
+        Waiting,
     };
     Q_ENUM(MachineState)
 

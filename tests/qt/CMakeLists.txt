@@ -29,6 +29,12 @@ add_test(NAME QuickUi.Base COMMAND quick_ui_tests)
 # No display: the offscreen platform and the software renderer draw the windows
 set_tests_properties(QuickUi.Base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
 
+# The Library window's machine states, commands, search and window settings
+add_executable(library_window_tests library_window_test.cpp)
+target_link_libraries(library_window_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test GTest::gtest)
+add_test(NAME QuickUi.LibraryWindow COMMAND library_window_tests)
+set_tests_properties(QuickUi.LibraryWindow PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+
 # The running machine's device strip, on fixed devices
 add_executable(device_strip_tests device_strip_test.cpp)
 target_link_libraries(device_strip_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test GTest::gtest)
