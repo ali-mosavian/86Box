@@ -18,9 +18,6 @@ QtObject {
     // for the name, or to be sure
     signal renameRequested(string id)
     signal removeRequested(string id)
-    // The user asked to turn a running machine off now; the window may ask
-    // to be sure
-    signal turnOffRequested(string id)
     // The user asked for a new machine, from what a plan of Library.create
     // starts from, if anything
     signal newMachineRequested(var plan)
@@ -140,7 +137,8 @@ QtObject {
         danger: true,
         shown: machine => root.isOn(machine),
         can: machine => root.isOn(machine),
-        run: machine => root.turnOffRequested(machine.id)
+        // Its window asks first, as for its own Turn off now
+        run: machine => root.library.turnOff(machine.id)
     })
 
     readonly property var machineCommands: [start, editHardware, pause, resume, ctrlAltDel, restart, turnOff, rename, duplicate, openFolder,

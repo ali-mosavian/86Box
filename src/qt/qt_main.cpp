@@ -541,7 +541,7 @@ followManager(Socket &socket, EmulatorMachine *machine)
     QObject::connect(&socket, &Socket::pause, machine, [machine] { machine->setPaused(!machine->paused()); });
     QObject::connect(&socket, &Socket::resetVM, machine, [machine] { emit machine->commandTriggered(QStringLiteral("hard_reset")); });
     QObject::connect(&socket, &Socket::request_shutdown, machine, [machine] { emit machine->commandTriggered(QStringLiteral("shut_down")); });
-    QObject::connect(&socket, &Socket::force_shutdown, machine, [machine] { machine->close(Machine::ShutDown, false); });
+    QObject::connect(&socket, &Socket::force_shutdown, machine, [machine] { emit machine->commandTriggered(QStringLiteral("turn_off")); });
     QObject::connect(&socket, &Socket::ctrlaltdel, machine, [] { pc_send_cad(); });
 }
 

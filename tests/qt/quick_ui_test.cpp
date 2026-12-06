@@ -180,7 +180,6 @@ public:
     }
 
     QVariantMap keys() const override { return commandKeys; }
-    bool        confirmsTurnOff() const override { return asksFirst; }
 
     void start(const QString &id) override { asked << "start " + id; }
     void editHardware(const QString &id) override { asked << "editHardware " + id; }
@@ -213,7 +212,6 @@ public:
     QStringList asked;
     QString     last;
     QVariantMap commandKeys;
-    bool        asksFirst = true;
 
 private:
     /* The name in a model's row with that id, or nothing */
@@ -1512,13 +1510,11 @@ TEST_F(QuickUi, LibraryControlsARunningMachine)
     EXPECT_EQ(library.asked, QStringList({ "pauseOrResume a", "restart b" }));
     library.asked.clear();
 
-    /* Turn off now asks first, as the machine window does */
+    /* Turn off now goes to the machine, whose window asks as its own Turn
+       off now does; the Library asks nothing */
     offered("Alpha");
-    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Turn off now")));
-    ASSERT_TRUE(QTest::qWaitFor([&menuItem] { return !menuItem("Turn off now"); }, 2000));
-    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("Turn Alpha off now?")));
-    ASSERT_TRUE(clickText(window, QStringLiteral("Turn off now")));
-    ASSERT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000));
+    pick("Turn off now");
+    EXPECT_FALSE(shownTexts(window).contains(QStringLiteral("Turn Alpha off now?")));
     EXPECT_EQ(library.asked, QStringList({ "turnOff a" }));
     library.asked.clear();
 
@@ -1592,30 +1588,6 @@ TEST_F(QuickUi, LibraryTakesChangedKeysAtOnce)
     EXPECT_EQ(library.asked, QStringList());
     QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier | Qt::AltModifier);
     EXPECT_EQ(library.asked, QStringList({ "pauseOrResume a" }));
-    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
-}
-
-/* Without asking first, Turn off now turns the machine off at once */
-TEST_F(QuickUi, LibraryTurnsAMachineOffWithoutAskingWhenToldNotTo)
-{
-    QVariantMap running;
-    running.insert("status", Library::Running);
-
-    FakeLibrary library;
-    library.add(machine("a", "Alpha", running));
-    library.last      = QStringLiteral("a");
-    library.asksFirst = false;
-
-    QQmlEngine engine;
-    const auto object = openLibrary(engine, library);
-    auto      *window = qobject_cast<QQuickWindow *>(object.get());
-    ASSERT_NE(window, nullptr);
-
-    ASSERT_TRUE(clickItem(window, textItem(window->contentItem(), QStringLiteral("Alpha")), Qt::RightButton));
-    settle(window);
-    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Turn off now")));
-    ASSERT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000));
-    EXPECT_EQ(library.asked, QStringList({ "turnOff a" }));
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 

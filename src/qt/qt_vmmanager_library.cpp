@@ -301,13 +301,6 @@ VMManagerLibrary::keys() const
     return keys;
 }
 
-bool
-VMManagerLibrary::confirmsTurnOff() const
-{
-    /* As the machine window asks before Turn off now */
-    return confirm_exit && confirm_exit_cmdl;
-}
-
 /* A running machine's commands go to its process, which runs them as its
    window would */
 
