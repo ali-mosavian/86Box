@@ -88,17 +88,14 @@ EmulatorMessages::content(int flags, const QString &header, const QString &text)
         };
         message.defaultChoice = 0;
         message.escapeChoice  = 0;
-    } else if (flags & MBX_ERROR) {
+    } else if (flags & MBX_ERROR)
         message.kind = MessageContent::Error;
-        if (header.isEmpty())
-            message.title = tr("Something went wrong");
-    } else if (flags & MBX_WARNING)
+    else if (flags & MBX_WARNING)
         message.kind = MessageContent::Warning;
     else
         message.kind = MessageContent::Info;
 
-    if (message.title.isEmpty())
-        message.title = product;
+    /* Without a header the message is titled by its kind */
     return message;
 }
 

@@ -25,6 +25,7 @@
 #include <QThread>
 #include <QVariantMap>
 
+#include <iterator>
 #include <memory>
 
 namespace {
@@ -35,6 +36,17 @@ fallbackAnswer(const MessageContent &content)
 {
     return content.escapeChoice >= 0 ? content.escapeChoice : content.defaultChoice;
 }
+
+/* What a message without a title of its own is titled, by its kind */
+constexpr const char *standardTitles[] = {
+    QT_TRANSLATE_NOOP("Message", "Something to know"),
+    QT_TRANSLATE_NOOP("Message", "Something may not work as it should"),
+    QT_TRANSLATE_NOOP("Message", "Something went wrong"),
+    QT_TRANSLATE_NOOP("Message", "The machine had to stop"),
+    QT_TRANSLATE_NOOP("Message", "Something to decide"),
+    QT_TRANSLATE_NOOP("Message", "Please wait"),
+};
+static_assert(std::size(standardTitles) == MessageContent::Wait + 1, "Each kind of message has a title");
 
 /* A thread waiting for an answer */
 struct Waiter {
@@ -81,6 +93,8 @@ Message::Message(const MessageContent &message, QObject *parent)
     : QObject(parent)
     , content(message)
 {
+    if (content.title.isEmpty())
+        content.title = tr(standardTitles[content.kind]);
     if (content.choices.isEmpty() && content.kind != MessageContent::Wait) {
         content.choices       = { { tr("OK") } };
         content.defaultChoice = 0;
