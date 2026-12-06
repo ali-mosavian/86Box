@@ -16,6 +16,7 @@
 
 #include "qstring_print.hpp"
 #include "qt_vmmanager_drives.hpp"
+#include "qt_vmmanager_folders.hpp"
 #include "qt_vmmanager_parts.hpp"
 #include "qt_romfolder.hpp"
 
@@ -146,6 +147,23 @@ TEST(MachineParts, TagsBecomeTheDetail)
     const auto none = MachineParts::tagged(QStringLiteral("Sound"), { QStringLiteral("None") });
     EXPECT_EQ(none.value, QStringLiteral("None"));
     EXPECT_TRUE(none.detail.isEmpty());
+}
+
+/* A machine's folder is named after the name it shows, without what a folder
+   name cannot hold, and numbered when that is taken */
+TEST(MachineFolders, NamesTheFolderAfterTheMachine)
+{
+    const QStringList taken { QStringLiteral("Windows 98"), QStringLiteral("Windows 98 2") };
+    const auto        free = [&taken](const QString &wanted) {
+        return MachineFolders::freeName(wanted, [&taken](const QString &name) { return taken.contains(name); });
+    };
+
+    EXPECT_EQ(free(QStringLiteral("DOS games")), QStringLiteral("DOS games"));
+    EXPECT_EQ(free(QStringLiteral("Windows 98")), QStringLiteral("Windows 98 3"));
+    EXPECT_EQ(free(QStringLiteral("DOS/Windows 3.1")), QStringLiteral("DOS-Windows 3.1"));
+    EXPECT_EQ(free(QStringLiteral("  Up to 3.1...  ")), QStringLiteral("Up to 3.1"));
+    EXPECT_EQ(free(QStringLiteral("..")), QStringLiteral("Machine"));
+    EXPECT_EQ(free(QString()), QStringLiteral("Machine"));
 }
 
 /* A CPU table entry's name starts with its speed */

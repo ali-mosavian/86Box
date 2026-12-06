@@ -1,9 +1,10 @@
 // What the Library window can do, each command once: the menus, buttons, keys
 // and the command palette take their commands from here.
 //
-// A command has text(machine), iconName, hint (its keys as shown), sequences
-// (its keys as Shortcut takes them), danger (it loses work), can(machine) and
-// run(machine). A machine is its row in library.machines, as a map; the
+// A command has text(subject), iconName, hint (its keys as shown), sequences
+// (its keys as Shortcut takes them), danger (it loses work), can(subject) and
+// run(subject). The subject of a machine's command is its row in
+// library.machines, of a setup's its row in library.setups, as a map; the
 // library's own commands take none.
 import QtQuick
 import Beigebox.Ui
@@ -17,6 +18,9 @@ QtObject {
     // for the name, or to be sure
     signal renameRequested(string id)
     signal removeRequested(string id)
+    // The user asked for a new machine, from what a plan of Library.create
+    // starts from, if anything
+    signal newMachineRequested(var plan)
 
     // A command with what it leaves out filled in
     function command(fields) {
@@ -54,7 +58,7 @@ QtObject {
         iconName: "copy",
         hint: "Ctrl D",
         sequences: ["Ctrl+D"],
-        run: machine => root.library.duplicate(machine.id)
+        run: machine => root.library.create({ machine: machine.id }, false)
     })
 
     readonly property var openFolder: command({
@@ -89,7 +93,7 @@ QtObject {
         iconName: "plus",
         hint: "Ctrl N",
         sequences: ["Ctrl+N"],
-        run: () => root.library.newMachine()
+        run: () => root.newMachineRequested({})
     })
 
     readonly property var importMachines: command({
@@ -99,4 +103,12 @@ QtObject {
     })
 
     readonly property var libraryCommands: [newMachine, importMachines]
+
+    // On a setup
+
+    readonly property var newMachineFromSetup: command({
+        text: setup => qsTr("New machine from the setup \"%1\"").arg(setup.name),
+        iconName: "plus",
+        run: setup => root.newMachineRequested({ setup: setup.id })
+    })
 }

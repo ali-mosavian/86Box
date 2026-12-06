@@ -338,6 +338,8 @@ add_library(ui STATIC
     qt_vmmanager_model.hpp
     qt_vmmanager_store.cpp
     qt_vmmanager_store.hpp
+    qt_vmmanager_folders.cpp
+    qt_vmmanager_folders.hpp
     qt_vmmanager_system.cpp
     qt_vmmanager_system.hpp
     qt_vmmanager_config.cpp
@@ -828,7 +830,8 @@ if(QUICK_UI)
     find_package(Qt6 COMPONENTS Qml Quick QuickControls2 Svg REQUIRED)
     add_subdirectory(quick)
     target_sources(ui PRIVATE qt_quick.cpp qt_quick.hpp qt_vmmanager_library.cpp qt_vmmanager_library.hpp
-        qt_vmmanager_hardware.cpp qt_vmmanager_hardware.hpp qt_vmmanager_setups.cpp qt_vmmanager_setups.hpp
+        qt_vmmanager_hardware.cpp qt_vmmanager_hardware.hpp qt_vmmanager_checks.cpp qt_vmmanager_checks.hpp
+        qt_vmmanager_setups.cpp qt_vmmanager_setups.hpp
         qt_userromset.cpp qt_userromset.hpp qt_romfolder.cpp qt_romfolder.hpp)
     # The ready-made setups: a configuration and a picture each
     qt_add_resources(ui "setups" PREFIX "/setups" BASE setups FILES

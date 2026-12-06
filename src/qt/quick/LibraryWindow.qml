@@ -41,9 +41,10 @@ Window {
     property bool startNextAdded: false
     property string startWhenReady: ""
 
-    function createAndStart(setupId) {
+    // Makes a machine as a plan of Library.create says, and starts it
+    function createAndStart(plan) {
         window.startNextAdded = true
-        window.library.createFrom(setupId, false)
+        window.library.create(plan, false)
     }
 
     Connections {
@@ -108,6 +109,7 @@ Window {
         library: window.library
         onRenameRequested: id => renameDialog.ask(id)
         onRemoveRequested: id => window.askToRemove(id)
+        onNewMachineRequested: plan => newMachine.openOn(plan)
     }
 
     // The keys the hints show, the same on every platform: a platform's
@@ -140,7 +142,7 @@ Window {
         TopBar {
             Layout.fillWidth: true
             productName: window.productName
-            onNewMachineRequested: window.library.newMachine()
+            onNewMachineRequested: commands.newMachine.run()
             onCommandsRequested: palette.open()
 
             MenuBarButton {
@@ -180,7 +182,7 @@ Window {
             visible: window.firstRun
             library: window.library
             romSet: window.romSet
-            onCreateAndStart: setupId => window.createAndStart(setupId)
+            onCreateAndStart: setupId => window.createAndStart({ setup: setupId })
         }
 
         RomSetBanner {
@@ -302,6 +304,15 @@ Window {
         id: renameDialog
 
         library: window.library
+    }
+
+    NewMachineDialog {
+        id: newMachine
+
+        library: window.library
+        productName: window.productName
+        pickedId: window.selectedId
+        onCreateAndStart: plan => window.createAndStart(plan)
     }
 
     CommandPalette {

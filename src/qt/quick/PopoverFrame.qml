@@ -5,6 +5,7 @@ import Beigebox.Ui
 
 Item {
     readonly property real radius: Theme.radiusPopover
+    property color color: Theme.surface
 
     BoxShadow {
         anchors.fill: parent
@@ -27,7 +28,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: parent.radius
-        color: Theme.surface
+        color: parent.color
         border.width: 1
         border.color: Theme.line
     }

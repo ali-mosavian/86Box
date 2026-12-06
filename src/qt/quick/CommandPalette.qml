@@ -70,8 +70,8 @@ Popover {
         key: machines.count === 0 || machines.indexOf("id", root.pickedId) >= 0 ? root.pickedId : machines.get(0, "id")
     }
 
-    // The rows: { section, kind ("machine", "command" or "setup"), id of the
-    // machine or setup, command and the machine it acts on, text }
+    // The rows: { section, kind ("machine" or "command"), id of the machine,
+    // command and the subject it acts on }
     readonly property var entries: {
         const search = field.text
         const rows = []
@@ -87,7 +87,7 @@ Popover {
             // The machine's own row starts it
             for (const command of commands.machineCommands)
                 if (command !== commands.start && command.can(machine) && TextSearch.matches(words + "\n" + command.text(machine), search))
-                    rows.push({ section: section, kind: "command", command: command, machine: machine })
+                    rows.push({ section: section, kind: "command", command: command, subject: machine })
         }
 
         const making = qsTr("New machine")
@@ -95,9 +95,9 @@ Popover {
             if (TextSearch.matches(command.text(), search))
                 rows.push({ section: making, kind: "command", command: command })
         for (let row = 0; row < setups.count; row++) {
-            const text = qsTr("New machine from the setup \"%1\"").arg(setups.get(row, "name"))
-            if (TextSearch.matches(text, search))
-                rows.push({ section: making, kind: "setup", id: setups.get(row, "id"), text: text })
+            const setup = { id: setups.get(row, "id"), name: setups.get(row, "name") }
+            if (TextSearch.matches(commands.newMachineFromSetup.text(setup), search))
+                rows.push({ section: making, kind: "command", command: commands.newMachineFromSetup, subject: setup })
         }
         return rows
     }
@@ -190,10 +190,8 @@ Popover {
                 function run() {
                     if (modelData.kind === "machine")
                         root.commands.start.run(found.values)
-                    else if (modelData.kind === "command")
-                        modelData.command.run(modelData.machine)
                     else
-                        root.library.createFrom(modelData.id, true)
+                        modelData.command.run(modelData.subject)
                 }
 
                 x: 8
@@ -266,8 +264,8 @@ Popover {
                     width: parent.width
                     visible: entry.modelData.kind !== "machine"
                     selected: entry.current
-                    iconName: entry.modelData.kind === "command" ? entry.modelData.command.iconName : "plus"
-                    text: entry.modelData.kind === "command" ? entry.modelData.command.text(entry.modelData.machine) : entry.modelData.text
+                    iconName: entry.modelData.kind === "command" ? entry.modelData.command.iconName : ""
+                    text: entry.modelData.kind === "command" ? entry.modelData.command.text(entry.modelData.subject) : ""
                     hint: entry.modelData.kind === "command" ? entry.modelData.command.hint : ""
                     onClicked: {
                         list.currentIndex = entry.index

@@ -173,18 +173,38 @@ public:
     void start(const QString &id) override { asked << "start " + id; }
     void editHardware(const QString &id) override { asked << "editHardware " + id; }
     void rename(const QString &id, const QString &name) override { asked << "rename " + id + " to " + name; }
-    void duplicate(const QString &id) override { asked << "duplicate " + id; }
     void remove(const QString &id) override { asked << "remove " + id; }
     void openFolder(const QString &id) override { asked << "openFolder " + id; }
     void openScreenshots(const QString &id) override { asked << "openScreenshots " + id; }
-    void newMachine() override { asked << QStringLiteral("newMachine"); }
     void importMachines() override { asked << QStringLiteral("importMachines"); }
-    void createFrom(const QString &setupId, bool customise) override { asked << (customise ? "customise " : "createFrom ") + setupId; }
+    /* Says the plan as "create" or "customise", then key=value by key */
+    void create(const QVariantMap &plan, bool customise) override
+    {
+        QString said = customise ? QStringLiteral("customise") : QStringLiteral("create");
+        for (auto it = plan.constBegin(); it != plan.constEnd(); ++it)
+            said += QStringLiteral(" %1=%2").arg(it.key(), it.value().toString());
+        asked << said;
+    }
+    QString defaultName(const QVariantMap &plan) const override
+    {
+        if (const QString name = nameOf(rows, plan.value("machine")); !name.isEmpty())
+            return name + " copy";
+        if (const QString name = nameOf(setupRows, plan.value("setup")); !name.isEmpty())
+            return name;
+        return QStringLiteral("New machine");
+    }
 
     QStringList asked;
     QString     last;
 
 private:
+    /* The name in a model's row with that id, or nothing */
+    static QString nameOf(const QStandardItemModel &model, const QVariant &id)
+    {
+        const auto found = model.match(model.index(0, 0), model.roleNames().key("id"), id, 1, Qt::MatchExactly);
+        return found.isEmpty() ? QString() : found.first().data(model.roleNames().key("name")).toString();
+    }
+
     static void append(QStandardItemModel &model, const QVariantMap &values)
     {
         auto *row = new QStandardItem;
@@ -201,6 +221,18 @@ private:
 QVariantMap
 setup(const QString &id, const QString &name, int year, bool suggested = false)
 {
+    const QVariantMap board {
+        { "name",  "Board"         },
+        { "value", name + " board" }
+    };
+    const QVariantMap memory {
+        { "name",  "Memory" },
+        { "value", "64 MB"  }
+    };
+    const QVariantMap rom {
+        { "ok",   true           },
+        { "text", "ROMs present" }
+    };
     return {
         { "id",        id                                              },
         { "name",      name                                            },
@@ -208,6 +240,8 @@ setup(const QString &id, const QString &name, int year, bool suggested = false)
         { "spec",      name + " spec"                                  },
         { "note",      QStringLiteral("You need your own %1.").arg(id) },
         { "suggested", suggested                                       },
+        { "hardware",  QVariantList { board, memory }                  },
+        { "checks",    QVariantList { rom }                            },
     };
 }
 
@@ -277,20 +311,34 @@ tableValues(const QString &processor, qint64 memorySize, int daysAgo)
     };
 }
 
-/* The texts an item and the items in it show: those of the visible text
-   items with room to show them. Walks the visual tree, as a Repeater's items
-   are no QObject children. */
+/* The texts of the visible items of a class with room to show them, in an
+   item and the items in it. Walks the visual tree, as a Repeater's items are
+   no QObject children. */
 QStringList
-shownTexts(QQuickItem *item)
+textsOf(QQuickItem *item, const char *className)
 {
     QStringList texts;
     if (!item->isVisible())
         return texts;
-    if (item->inherits("QQuickText") && (item->width() > 0) && (item->height() > 0))
+    if (item->inherits(className) && (item->width() > 0) && (item->height() > 0))
         texts << item->property("text").toString();
     for (QQuickItem *child : item->childItems())
-        texts << shownTexts(child);
+        texts << textsOf(child, className);
     return texts;
+}
+
+/* The texts an item and the items in it show */
+QStringList
+shownTexts(QQuickItem *item)
+{
+    return textsOf(item, "QQuickText");
+}
+
+/* What the fields in an item and the items in it hold */
+QStringList
+fieldTexts(QQuickItem *item)
+{
+    return textsOf(item, "QQuickTextInput");
 }
 
 QStringList
@@ -299,15 +347,22 @@ shownTexts(QQuickWindow *window)
     return shownTexts(window->contentItem());
 }
 
+/* The item a window's popups open in */
+QQuickItem *
+overlayOf(QQuickWindow *window)
+{
+    for (QQuickItem *item : window->contentItem()->childItems())
+        if (item->inherits("QQuickOverlay"))
+            return item;
+    return nullptr;
+}
+
 /* The texts the popups open over a window show */
 QStringList
 popupTexts(QQuickWindow *window)
 {
-    QStringList texts;
-    for (QQuickItem *item : window->contentItem()->childItems())
-        if (item->inherits("QQuickOverlay"))
-            texts << shownTexts(item);
-    return texts;
+    QQuickItem *overlay = overlayOf(window);
+    return overlay ? shownTexts(overlay) : QStringList();
 }
 
 /* The items that reach past the right edge of the layout they are in, in
@@ -377,11 +432,10 @@ QStringList
 outsideTheirPopup(QQuickWindow *window)
 {
     QStringList found;
-    for (QQuickItem *overlay : window->contentItem()->childItems())
-        if (overlay->inherits("QQuickOverlay"))
-            for (QQuickItem *popup : overlay->childItems())
-                if (popup->inherits("QQuickPopupItem"))
-                    addTextsOutside(popup, popup, found);
+    if (QQuickItem *overlay = overlayOf(window))
+        for (QQuickItem *popup : overlay->childItems())
+            if (popup->inherits("QQuickPopupItem"))
+                addTextsOutside(popup, popup, found);
     return found;
 }
 
@@ -1060,9 +1114,14 @@ TEST_F(QuickUi, LibraryKeysDoWhatTheirHintsSay)
 
     QTest::keyClick(window, Qt::Key_D, Qt::ControlModifier);
     QTest::keyClick(window, Qt::Key_E, Qt::ControlModifier);
-    QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
     QTest::keyClick(window, Qt::Key_Return);
-    EXPECT_EQ(library.asked, QStringList({ "duplicate a", "editHardware a", "newMachine", "start a" }));
+    EXPECT_EQ(library.asked, QStringList({ "create machine=a", "editHardware a", "start a" }));
+
+    QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
+    settle(window);
+    EXPECT_TRUE(popupTexts(window).contains(QStringLiteral("New machine")));
+    QTest::keyClick(window, Qt::Key_Escape);
+    EXPECT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000));
 
     QTest::keyClick(window, Qt::Key_Delete);
     settle(window);
@@ -1163,7 +1222,7 @@ TEST_F(QuickUi, LibraryShowsAMachinesMenuOnARightClick)
     settle(window);
     pick("First", "Duplicate");
     EXPECT_EQ(window->property("selectedId").toString(), QStringLiteral("a"));
-    EXPECT_EQ(library.asked, QStringList({ "duplicate a" }));
+    EXPECT_EQ(library.asked, QStringList({ "create machine=a" }));
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
@@ -1279,7 +1338,7 @@ TEST_F(QuickUi, LibraryTableActsOnTheCheckedMachines)
     settle(window);
     EXPECT_TRUE(shownTexts(window).contains(trash));
     ASSERT_TRUE(clickText(window, QStringLiteral("Remove")));
-    EXPECT_EQ(library.asked, QStringList({ "duplicate a", "duplicate c", "remove a", "remove c" }));
+    EXPECT_EQ(library.asked, QStringList({ "create machine=a", "create machine=c", "remove a", "remove c" }));
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
@@ -1373,9 +1432,14 @@ TEST_F(QuickUi, CommandPaletteRunsWhatTheSearchFinds)
     search("98 gaming");
     EXPECT_TRUE(press(Qt::Key_Down));
     EXPECT_TRUE(pressToClose(Qt::Key_Return));
+    EXPECT_EQ(library.asked, QStringList({ "start a", "create machine=b", "editHardware a" }));
+
+    /* A setup's row opens the new machine on it */
     search("setup 3d");
-    EXPECT_TRUE(pressToClose(Qt::Key_Return));
-    EXPECT_EQ(library.asked, QStringList({ "start a", "duplicate b", "editHardware a", "customise win98" }));
+    QTest::keyClick(window, Qt::Key_Return);
+    EXPECT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).contains(QStringLiteral("Ready-made")); }, 2000));
+    EXPECT_TRUE(fieldTexts(overlayOf(window)).contains(QStringLiteral("Windows 98 with 3D")));
+    EXPECT_TRUE(pressToClose(Qt::Key_Escape));
 
     EXPECT_TRUE(search("nothing like it").contains(QStringLiteral("Nothing matches \"nothing like it\"")));
     EXPECT_TRUE(pressToClose(Qt::Key_Escape));
@@ -1384,6 +1448,86 @@ TEST_F(QuickUi, CommandPaletteRunsWhatTheSearchFinds)
     ASSERT_TRUE(clickText(window, QStringLiteral("Search machines, parts and commands")));
     settle(window);
     EXPECT_TRUE(popupTexts(window).contains(QStringLiteral("Do something with Windows XP")));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* The new machine starts from the suggested setup, named after what it
+   starts from until the user names it, and makes it the way picked: from a
+   setup, as a copy, empty or from a folder */
+TEST_F(QuickUi, NewMachineMakesWhatItShows)
+{
+    FakeLibrary library;
+    library.add(machine("a", "First"));
+    library.addSetup(setup("pc", "The first PC", 1981));
+    library.addSetup(setup("win98", "Windows 98 with 3D", 1999, true));
+
+    QQmlEngine engine;
+    const auto object = openLibrary(engine, library);
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    window->requestActivate();
+
+    /* Opens it with a click on a text in the window; says whether it opened */
+    const auto openWith = [window](const QString &text) {
+        return clickText(window, text) && QTest::qWaitFor([window] { return popupTexts(window).contains(QStringLiteral("Ready-made")); }, 2000);
+    };
+    const auto closed = [window] { return QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000); };
+    const auto name   = [window] { return fieldTexts(overlayOf(window)); };
+    /* Clicks a text in the popups */
+    const auto click = [window](const QString &text) { return clickItem(window, textItem(overlayOf(window), text)); };
+
+    ASSERT_TRUE(openWith(QStringLiteral("New machine")));
+    EXPECT_EQ(name(), QStringList({ "Windows 98 with 3D" }));
+    for (const char *text : { "1981", "1999", "What you get", "Board", "Windows 98 with 3D board", "64 MB", "ROMs present", "Customise first…",
+                              "Create and start" })
+        EXPECT_TRUE(popupTexts(window).contains(QString::fromUtf8(text))) << text;
+    EXPECT_EQ(overflowing(window->contentItem()), QStringList());
+    EXPECT_EQ(outsideTheirPopup(window), QStringList());
+
+    /* The name follows the pick, until one is typed */
+    QTest::keyClick(window, Qt::Key_Up);
+    EXPECT_EQ(name(), QStringList({ "The first PC" }));
+    ASSERT_TRUE(clickItem(window, findItem(overlayOf(window), [](const QQuickItem *item) { return item->inherits("QQuickTextInput"); })));
+    QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+    for (const QChar character : QStringLiteral("Office PC"))
+        QTest::keyClick(window, character.toLatin1());
+    ASSERT_TRUE(click(QStringLiteral("1999")));
+    EXPECT_EQ(name(), QStringList({ "Office PC" }));
+    QTest::keyClick(window, Qt::Key_Return);
+    EXPECT_TRUE(closed());
+    EXPECT_EQ(library.asked, QStringList({ "create name=Office PC setup=win98" }));
+    library.add(machine("m", "Office PC"));
+    emit library.added(QStringLiteral("m"));
+    EXPECT_EQ(library.asked, QStringList({ "create name=Office PC setup=win98", "start m" }));
+    library.asked.clear();
+
+    /* A copy is named after the machine */
+    ASSERT_TRUE(openWith(QStringLiteral("New machine")));
+    ASSERT_TRUE(click(QStringLiteral("Copy a machine")));
+    settle(window);
+    EXPECT_EQ(name(), QStringList({ "Office PC copy" }));
+    ASSERT_TRUE(click(QStringLiteral("First")));
+    EXPECT_EQ(name(), QStringList({ "First copy" }));
+    ASSERT_TRUE(click(QStringLiteral("Customise first…")));
+    EXPECT_TRUE(closed());
+
+    /* An empty machine is made in its hardware */
+    QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
+    ASSERT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).contains(QStringLiteral("Ready-made")); }, 2000));
+    ASSERT_TRUE(click(QStringLiteral("Empty")));
+    settle(window);
+    EXPECT_EQ(name(), QStringList({ "New machine" }));
+    ASSERT_TRUE(click(QStringLiteral("Choose its hardware…")));
+    EXPECT_TRUE(closed());
+
+    ASSERT_TRUE(openWith(QStringLiteral("New machine")));
+    ASSERT_TRUE(click(QStringLiteral("Bring in a folder")));
+    settle(window);
+    EXPECT_EQ(name(), QStringList());
+    ASSERT_TRUE(click(QStringLiteral("Choose a folder…")));
+    EXPECT_TRUE(closed());
+
+    EXPECT_EQ(library.asked, QStringList({ "customise machine=a name=First copy", "customise name=New machine", "importMachines" }));
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
@@ -1425,7 +1569,7 @@ TEST_F(QuickUi, FirstRunOffersSetupsWhileTheRomSetComes)
     ASSERT_TRUE(clickText(window, QStringLiteral("Customise first…")));
     ASSERT_TRUE(clickText(window, QStringLiteral("Start with an empty machine")));
     ASSERT_TRUE(clickText(window, QStringLiteral("Bring in machines from 86Box or a folder…")));
-    EXPECT_EQ(library.asked, QStringList({ "customise pc", "newMachine", "importMachines" }));
+    EXPECT_EQ(library.asked, QStringList({ "customise setup=pc", "customise", "importMachines" }));
     EXPECT_EQ(roms.asked, QStringList());
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
@@ -1444,7 +1588,7 @@ TEST_F(QuickUi, CreateAndStartWaitsForTheRomSet)
     ASSERT_NE(window, nullptr);
 
     ASSERT_TRUE(clickText(window, QStringLiteral("Create and start")));
-    EXPECT_EQ(library.asked, QStringList({ "createFrom win98" }));
+    EXPECT_EQ(library.asked, QStringList({ "create setup=win98" }));
 
     library.add(machine("m", "Windows 98 with 3D"));
     emit library.added(QStringLiteral("m"));
@@ -1452,11 +1596,11 @@ TEST_F(QuickUi, CreateAndStartWaitsForTheRomSet)
     EXPECT_EQ(window->property("selectedId").toString(), QStringLiteral("m"));
     EXPECT_FALSE(shownTexts(window).contains(QStringLiteral("Pick a computer to start with")));
     EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("Getting the ROM set")));
-    EXPECT_EQ(library.asked, QStringList({ "createFrom win98" }));
+    EXPECT_EQ(library.asked, QStringList({ "create setup=win98" }));
 
     roms.setState(RomSet::Ready);
     settle(window);
-    EXPECT_EQ(library.asked, QStringList({ "createFrom win98", "start m" }));
+    EXPECT_EQ(library.asked, QStringList({ "create setup=win98", "start m" }));
     EXPECT_FALSE(shownTexts(window).contains(QStringLiteral("Getting the ROM set")));
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }

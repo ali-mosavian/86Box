@@ -15,7 +15,7 @@ RowLayout {
     // The color of the parts line; a selected row lifts it to fg2
     property color dim: Theme.fg3
     // Items after the name, at the end of its line
-    default property alias trailing: nameLine.data
+    default property alias trailing: trailingItems.data
 
     spacing: 12
 
@@ -44,6 +44,13 @@ RowLayout {
                 font.weight: Theme.weightSemiBold
                 lineHeight: 20
                 lineHeightMode: Text.FixedHeight
+            }
+
+            Row {
+                id: trailingItems
+
+                visible: children.length > 0
+                spacing: 8
             }
         }
 

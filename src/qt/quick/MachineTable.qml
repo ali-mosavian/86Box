@@ -622,7 +622,7 @@ FocusScope {
                 text: qsTr("Duplicate")
                 onClicked: {
                     for (const id of root.checkedIds)
-                        root.library.duplicate(id)
+                        root.library.create({ machine: id }, false)
                 }
             }
 
