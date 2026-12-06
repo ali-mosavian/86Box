@@ -107,6 +107,9 @@ protected:
         return object;
     }
 
+    /* Opens the Library window on a library, laid out and drawn */
+    std::unique_ptr<QObject> openLibrary(QQmlEngine &engine, Library &library);
+
     /* The Theme and Appearance singletons of an engine */
     std::unique_ptr<QObject> singletons(QQmlEngine &engine)
     {
@@ -175,24 +178,43 @@ private:
 QVariantMap
 machine(const QString &id, const QString &name, const QVariantMap &more = {})
 {
+    const QVariantMap board {
+        { "name",   "Board"         },
+        { "value",  name + " board" },
+        { "detail", "i440BX"        }
+    };
+    const QVariantMap memory {
+        { "name",  "Memory" },
+        { "value", "128 MB" }
+    };
+    const QVariantMap graphics {
+        { "name",   "Graphics"                                                       },
+        { "value",  "Cirrus Logic GD5446, 3Dfx Voodoo Graphics, IBM 8514/A Graphics" },
+        { "detail", "PCI"                                                            },
+    };
+    const QVariantMap disk {
+        { "kind",   "hdd"       },
+        { "name",   "Hard disk" },
+        { "image",  "c.img"     },
+        { "detail", "2.0 GB"    }
+    };
+    const QVariantMap rom {
+        { "ok",   true                },
+        { "text", "Board ROM present" }
+    };
+
     QVariantMap machine {
-        { QStringLiteral("id"),          id                                         },
-        { QStringLiteral("name"),        name                                       },
-        { QStringLiteral("status"),      Library::Off                               },
-        { QStringLiteral("lastUsed"),    QDateTime()                                },
-        { QStringLiteral("spec"),        QStringLiteral("Pentium II 450 · 128 MB") },
-        { QStringLiteral("problem"),     QString()                                  },
-        { QStringLiteral("screenshots"), 0                                          },
-        { QStringLiteral("hardware"),    QVariantList {
-                                          QVariantMap { { QStringLiteral("name"), QStringLiteral("Board") }, { QStringLiteral("value"), name + QStringLiteral(" board") } },
-                                          QVariantMap { { QStringLiteral("name"), QStringLiteral("Memory") }, { QStringLiteral("value"), QStringLiteral("128 MB") } },
-                                      }        },
-        { QStringLiteral("drives"),      QVariantList {
-                                        QVariantMap { { QStringLiteral("kind"), QStringLiteral("hdd") }, { QStringLiteral("name"), QStringLiteral("Hard disk") }, { QStringLiteral("image"), QStringLiteral("c.img") }, { QStringLiteral("detail"), QStringLiteral("2.0 GB") } },
-                                    }            },
-        { QStringLiteral("checks"),      QVariantList {
-                                        QVariantMap { { QStringLiteral("ok"), true }, { QStringLiteral("text"), QStringLiteral("Board ROM present") } },
-                                    }            },
+        { "id",          id                                       },
+        { "name",        name                                     },
+        { "status",      Library::Off                             },
+        { "lastUsed",    QDateTime()                              },
+        { "spec",        "Pentium II 450 MHz · 128 MB"           },
+        { "problem",     QString()                                },
+        { "notice",      QString()                                },
+        { "screenshots", 0                                        },
+        { "hardware",    QVariantList { board, memory, graphics } },
+        { "drives",      QVariantList { disk }                    },
+        { "checks",      QVariantList { rom }                     },
     };
     machine.insert(more);
     return machine;
@@ -220,12 +242,40 @@ shownTexts(QQuickWindow *window)
     return shownTexts(window->contentItem());
 }
 
+/* The items that reach past the right edge of the layout they are in, in
+   an item and the items in it: a layout keeps its items inside it */
+QStringList
+overflowing(QQuickItem *item)
+{
+    QStringList found;
+    if (!item->isVisible())
+        return found;
+    const QQuickItem *parent = item->parentItem();
+    if (parent && parent->inherits("QQuickLayout") && (item->x() + item->width() > parent->width() + 0.5))
+        found << QString::fromLatin1(item->metaObject()->className()) + QStringLiteral(" in ") + QString::fromLatin1(parent->metaObject()->className());
+    for (QQuickItem *child : item->childItems())
+        found << overflowing(child);
+    return found;
+}
+
 /* Lets a window lay itself out and draw */
 void
 settle(QQuickWindow *window)
 {
     QCoreApplication::processEvents();
     window->grabWindow();
+}
+
+std::unique_ptr<QObject>
+QuickUi::openLibrary(QQmlEngine &engine, Library &library)
+{
+    const QVariantMap properties {
+        { "library", QVariant::fromValue<QObject *>(&library) }
+    };
+    auto window = create(engine, "LibraryWindow {}\n", properties);
+    if (auto *quick = qobject_cast<QQuickWindow *>(window.get()))
+        settle(quick);
+    return window;
 }
 
 double
@@ -560,8 +610,8 @@ TEST_F(QuickUi, FormatSaysHowLongAgo)
 /* A moment in a sentence: the day in words when near, the date when not */
 TEST_F(QuickUi, FormatSaysAMoment)
 {
-    const QLocale previousLocale;
-    QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedKingdom));
+    const QLocale previousLocale = Format::locale();
+    Format::setLocale(QLocale(QLocale::English, QLocale::UnitedKingdom));
     const QDateTime now(QDate(2026, 12, 6), QTime(9, 0));
 
     EXPECT_EQ(Format::moment(QDateTime(QDate(2026, 12, 6), QTime(8, 5)), now), QStringLiteral("today 08:05"));
@@ -570,21 +620,23 @@ TEST_F(QuickUi, FormatSaysAMoment)
     EXPECT_EQ(Format::moment(QDateTime(QDate(2025, 11, 3), QTime(21, 40)), now), QStringLiteral("03/11/2025"));
     EXPECT_TRUE(Format::moment(QVariant()).isEmpty());
 
-    QLocale::setDefault(previousLocale);
+    Format::setLocale(previousLocale);
 }
 
 /* The library's lists sort and filter by role name, strings as people read
    them, and keep up as the machines change */
 TEST_F(QuickUi, SortFilterModelSortsAndFiltersByRoleName)
 {
-    FakeLibrary library;
+    FakeLibrary       library;
+    const QVariantMap running {
+        { "status", Library::Running }
+    };
+    const QVariantMap romMissing {
+        { "problem", "ROM missing" }
+    };
     library.add(machine("a", "beta"));
-    library.add(machine("b", "Alpha", {
-                                          { "status", Library::Running }
-    }));
-    library.add(machine("c", "Gamma", {
-                                          { "problem", "ROM missing" }
-    }));
+    library.add(machine("b", "Alpha", running));
+    library.add(machine("c", "Gamma", romMissing));
 
     SortFilterModel model;
     model.setSourceModel(library.machines());
@@ -644,33 +696,45 @@ TEST_F(QuickUi, ModelRowFollowsItsKey)
     EXPECT_TRUE(row.values().isEmpty());
 }
 
-/* The library lists every machine and shows the one picked last in full:
-   its state, its checks, each part and drive */
+/* The library opens on the machine picked last, lists every machine and
+   shows the picked one in full: its state, its checks, each part and drive.
+   Its layouts keep everything inside as the picked machine changes. */
 TEST_F(QuickUi, LibraryShowsEveryMachineAndThePickedOneInFull)
 {
+    const QVariantMap shortGraphics {
+        { "name",  "Graphics"  },
+        { "value", "S3 Trio64" }
+    };
+    const QVariantMap usedYesterday {
+        { "lastUsed", QDateTime::currentDateTime().addDays(-1) },
+        { "hardware", QVariantList { shortGraphics }           },
+    };
+    const QVariantMap romMissing {
+        { "problem", "ROM missing"             },
+        { "notice",  "Second is missing a ROM" },
+    };
+
     FakeLibrary library;
-    library.add(machine("a", "First", {
-                                          { "lastUsed", QDateTime::currentDateTime().addDays(-1) }
-    }));
-    library.add(machine("b", "Second", {
-                                           { "problem", "ROM missing" }
-    }));
-    library.last = QStringLiteral("b");
+    library.add(machine("a", "First", usedYesterday));
+    library.add(machine("b", "Second", romMissing));
+    library.last = QStringLiteral("a");
 
     QQmlEngine engine;
-    const auto object = create(engine, "LibraryWindow {}\n", {
-                                                                 { "library", QVariant::fromValue<QObject *>(&library) }
-    });
-    ASSERT_NE(object, nullptr);
-    auto *window = qobject_cast<QQuickWindow *>(object.get());
+    const auto object = openLibrary(engine, library);
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
     ASSERT_NE(window, nullptr);
-    settle(window);
+    EXPECT_EQ(window->property("selectedId").toString(), QStringLiteral("a"));
+    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("S3 Trio64")));
+    EXPECT_EQ(overflowing(window->contentItem()), QStringList());
 
-    EXPECT_EQ(window->property("selectedId").toString(), QStringLiteral("b"));
+    window->setProperty("selectedId", QStringLiteral("b"));
+    settle(window);
     const QStringList texts = shownTexts(window);
-    for (const char *text : { "First", "Yesterday", "Second", "ROM missing", "Board ROM present", "Second board", "128 MB", "Hard disk" })
+    for (const char *text : { "First", "Yesterday", "Second", "ROM missing", "Board ROM present", "Second board", "i440BX", "128 MB", "Hard disk",
+                              "Second is missing a ROM" })
         EXPECT_TRUE(texts.contains(QString::fromUtf8(text))) << text;
-    EXPECT_FALSE(texts.contains(QStringLiteral("First board")));
+    EXPECT_FALSE(texts.contains(QStringLiteral("S3 Trio64")));
+    EXPECT_EQ(overflowing(window->contentItem()), QStringList());
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
@@ -682,14 +746,10 @@ TEST_F(QuickUi, LibraryKeysDoWhatTheirHintsSay)
     library.add(machine("a", "First"));
 
     QQmlEngine engine;
-    const auto object = create(engine, "LibraryWindow {}\n", {
-                                                                 { "library", QVariant::fromValue<QObject *>(&library) }
-    });
-    ASSERT_NE(object, nullptr);
-    auto *window = qobject_cast<QQuickWindow *>(object.get());
+    const auto object = openLibrary(engine, library);
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
     ASSERT_NE(window, nullptr);
     window->requestActivate();
-    settle(window);
 
     QTest::keyClick(window, Qt::Key_D, Qt::ControlModifier);
     QTest::keyClick(window, Qt::Key_E, Qt::ControlModifier);
@@ -714,13 +774,9 @@ TEST_F(QuickUi, LibraryFollowsWhatItsActionsDid)
     library.add(machine("b", "Second"));
 
     QQmlEngine engine;
-    const auto object = create(engine, "LibraryWindow {}\n", {
-                                                                 { "library", QVariant::fromValue<QObject *>(&library) }
-    });
-    ASSERT_NE(object, nullptr);
-    auto *window = qobject_cast<QQuickWindow *>(object.get());
+    const auto object = openLibrary(engine, library);
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
     ASSERT_NE(window, nullptr);
-    settle(window);
     EXPECT_EQ(window->property("selectedId").toString(), QStringLiteral("a"));
 
     library.add(machine("c", "Second copy"));

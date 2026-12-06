@@ -1,0 +1,60 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          A machine's parts as the Library shows them, from the names
+ *          the emulator's tables give them.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#include "qt_vmmanager_parts.hpp"
+
+#include <QRegularExpression>
+
+namespace MachineParts {
+
+QVariantMap
+Part::toMap() const
+{
+    return {
+        { QStringLiteral("name"),   name   },
+        { QStringLiteral("value"),  value  },
+        { QStringLiteral("detail"), detail },
+    };
+}
+
+Part
+tagged(const QString &name, const QStringList &items)
+{
+    static const QRegularExpression tag(QStringLiteral(R"(^\[([^\]]+)\]\s*(.*)$)"));
+
+    QStringList names;
+    QStringList tags;
+    for (const QString &item : items) {
+        const auto match = tag.match(item.trimmed());
+        if (!match.hasMatch()) {
+            names.append(item.trimmed());
+            continue;
+        }
+        names.append(match.captured(2));
+        if (!tags.contains(match.captured(1)))
+            tags.append(match.captured(1));
+    }
+    names.removeAll(QString());
+
+    return { name, names.join(QStringLiteral(", ")), tags.join(QStringLiteral(", ")) };
+}
+
+QString
+speed(const QString &cpuName)
+{
+    return cpuName.section(QLatin1Char('/'), 0, 0).section(QStringLiteral(" ("), 0, 0).trimmed();
+}
+
+}

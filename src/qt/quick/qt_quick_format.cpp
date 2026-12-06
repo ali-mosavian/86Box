@@ -68,10 +68,10 @@ Format::moment(const QDateTime &when, const QDateTime &now)
     if (!when.isValid())
         return {};
 
-    const QLocale   locale;
-    const QDateTime local = when.toLocalTime();
-    const qint64    days  = local.date().daysTo(now.toLocalTime().date());
-    const QString   time  = locale.toString(local.time(), QLocale::ShortFormat);
+    const QLocale   locale = Format::locale();
+    const QDateTime local  = when.toLocalTime();
+    const qint64    days   = local.date().daysTo(now.toLocalTime().date());
+    const QString   time   = locale.toString(local.time(), QLocale::ShortFormat);
 
     if (days == 0)
         return tr("today %1").arg(time);
@@ -91,5 +91,28 @@ Format::dateOf(const QVariant &value)
 QString
 Format::bytes(qint64 bytes)
 {
-    return QLocale().formattedDataSize(bytes, 1, QLocale::DataSizeTraditionalFormat);
+    return locale().formattedDataSize(bytes, 1, QLocale::DataSizeTraditionalFormat);
+}
+
+namespace {
+
+QLocale &
+uiLocale()
+{
+    static QLocale locale = QLocale::system();
+    return locale;
+}
+
+}
+
+QLocale
+Format::locale()
+{
+    return uiLocale();
+}
+
+void
+Format::setLocale(const QLocale &locale)
+{
+    uiLocale() = locale;
 }

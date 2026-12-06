@@ -38,13 +38,15 @@ class Library : public QObject {
     Q_PROPERTY(QString lastSelectedId READ lastSelectedId WRITE setLastSelectedId NOTIFY lastSelectedIdChanged)
 
 public:
-    /* What the machines model holds. Lists hold maps:
+    /* What the machines model holds. Problem and notice are those of the
+       first failed check. Lists hold maps:
          hardware: { name, value, detail }, one per part, in the order to
                    show; detail optional and shown dim
          drives:   { kind ("hdd", "cd", "floppy", "removable"), name, image,
                      detail }, image empty for an empty drive
-         checks:   { ok, text, problem }, problem a short word for a list
-                   row, set only when not ok */
+         checks:   { ok, text, problem, notice }, set only when not ok:
+                   problem a short word for a list row, notice a sentence
+                   naming the machine, for a status line */
     enum Role {
         Id = Qt::UserRole + 1,
         Name,
@@ -52,6 +54,7 @@ public:
         LastUsed,
         Spec,
         Problem,
+        Notice,
         Screenshot,
         ScreenshotTime,
         Screenshots,

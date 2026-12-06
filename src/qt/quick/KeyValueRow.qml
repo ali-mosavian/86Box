@@ -40,19 +40,32 @@ T.AbstractButton {
             color: Theme.fg3
         }
 
-        // The value, then its detail in the same line, dim
-        RowLayout {
+        // The value, then its detail in the same line, dim. The value takes
+        // the room it needs first; the detail has what is left.
+        Item {
+            id: values
+
             Layout.fillWidth: true
-            spacing: 4
+            implicitWidth: value.implicitWidth + (control.detail !== "" ? gap + detail.implicitWidth : 0)
+            implicitHeight: value.implicitHeight
+
+            readonly property int gap: 4
 
             Label {
-                Layout.fillWidth: control.detail === ""
+                id: value
+
+                width: Math.min(implicitWidth, values.width)
+                height: parent.height
                 text: control.value
             }
 
             Label {
-                Layout.fillWidth: true
-                visible: control.detail !== ""
+                id: detail
+
+                x: value.width + values.gap
+                width: Math.max(0, values.width - x)
+                height: parent.height
+                visible: control.detail !== "" && width > 0
                 text: control.detail
                 color: Theme.fg3
             }

@@ -332,6 +332,8 @@ add_library(ui STATIC
     qt_vmmanager_main.ui
     qt_vmmanager_drives.cpp
     qt_vmmanager_drives.hpp
+    qt_vmmanager_parts.cpp
+    qt_vmmanager_parts.hpp
     qt_vmmanager_model.cpp
     qt_vmmanager_model.hpp
     qt_vmmanager_store.cpp

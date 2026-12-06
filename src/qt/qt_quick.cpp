@@ -17,6 +17,7 @@
 #include "qt_preferences.hpp"
 #include "qt_quick_colorscheme.hpp"
 #include "qt_quick_engine.hpp"
+#include "qt_quick_format.hpp"
 #include "qt_quick_snapshot.hpp"
 #include "qt_util.hpp"
 #include "qt_vmmanager_library.hpp"
@@ -29,6 +30,7 @@
 #include <QtQml/QQmlExtensionPlugin>
 
 extern "C" {
+#include <86box/plat.h>
 #include <86box/version.h>
 }
 
@@ -39,12 +41,24 @@ namespace quick {
 
 namespace {
 
+    /* Gives times and sizes in the UI's language, not in the C locale the
+       emulator keeps as the default */
+    void
+    applyLanguage()
+    {
+        char code[64];
+        plat_ui_language(code, sizeof(code));
+        Format::setLocale(QLocale(QString::fromUtf8(code)));
+    }
+
     /* Sets up an engine for the app's Qt Quick windows. The first call also
-       lets the widget windows follow color scheme changes made in them. */
+       takes the UI's language and lets the widget windows follow color
+       scheme changes made in them. */
     void
     setupEngine(QQmlEngine *engine)
     {
         static const bool following = [] {
+            applyLanguage();
             QObject::connect(ColorSchemeSetting::instance(), &ColorSchemeSetting::changed, qApp, [] {
 #ifdef HAS_COLOR_SCHEME_HINT
                 util::applyColorScheme();
@@ -121,6 +135,7 @@ namespace {
         QObject::connect(store, &VMManagerStore::settingsChanged, engine, [engine, store] {
             Preferences::loadTranslators(QCoreApplication::instance());
             Preferences::reloadStrings();
+            applyLanguage();
             store->preferencesChanged();
             ColorSchemeSetting::instance()->refresh();
             engine->retranslate();

@@ -15,6 +15,7 @@
 #include <gtest/gtest.h>
 
 #include "qt_vmmanager_drives.hpp"
+#include "qt_vmmanager_parts.hpp"
 
 #include <QFile>
 #include <QTemporaryDir>
@@ -90,4 +91,33 @@ TEST(MachineDrives, FindsTheImagesThatAreGone)
     const auto missing = MachineDrives::missingImages(MachineDrives::read(config, QDir(folder.path())));
     ASSERT_EQ(missing.size(), 1);
     EXPECT_EQ(missing[0].image, QStringLiteral("d.img"));
+}
+
+/* A tag the emulator puts before a name, its bus or chipset, becomes the
+   detail, given once however many items carry it */
+TEST(MachineParts, TagsBecomeTheDetail)
+{
+    const auto board = MachineParts::tagged(QStringLiteral("Board"), { QStringLiteral("[i440BX] AOpen AX6BC") });
+    EXPECT_EQ(board.name, QStringLiteral("Board"));
+    EXPECT_EQ(board.value, QStringLiteral("AOpen AX6BC"));
+    EXPECT_EQ(board.detail, QStringLiteral("i440BX"));
+
+    const auto graphics = MachineParts::tagged(QStringLiteral("Graphics"),
+                                               { QStringLiteral("[PCI] Cirrus Logic GD5446"), QStringLiteral("[PCI] 3dfx Voodoo Graphics"),
+                                                 QStringLiteral("IBM 8514/A Graphics") });
+    EXPECT_EQ(graphics.value, QStringLiteral("Cirrus Logic GD5446, 3dfx Voodoo Graphics, IBM 8514/A Graphics"));
+    EXPECT_EQ(graphics.detail, QStringLiteral("PCI"));
+
+    const auto none = MachineParts::tagged(QStringLiteral("Sound"), { QStringLiteral("None") });
+    EXPECT_EQ(none.value, QStringLiteral("None"));
+    EXPECT_TRUE(none.detail.isEmpty());
+}
+
+/* A CPU table entry's name starts with its speed */
+TEST(MachineParts, SpeedComesFromTheCpuName)
+{
+    EXPECT_EQ(MachineParts::speed(QStringLiteral("450")), QStringLiteral("450"));
+    EXPECT_EQ(MachineParts::speed(QStringLiteral("66 (P54C)")), QStringLiteral("66"));
+    EXPECT_EQ(MachineParts::speed(QStringLiteral("33/66")), QStringLiteral("33"));
+    EXPECT_EQ(MachineParts::speed(QStringLiteral("4.77")), QStringLiteral("4.77"));
 }
