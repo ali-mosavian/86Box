@@ -16,6 +16,7 @@
 #include "qt_vmmanager_store.hpp"
 
 #include "qt_vmmanager_config.hpp"
+#include "qt_vmmanager_drives.hpp"
 #include "qt_vmmanager_model.hpp"
 #include "qt_vmmanager_system.hpp"
 #ifdef DISCORD
@@ -33,6 +34,7 @@
 extern "C" {
 #include <86box/86box.h>
 #include <86box/config.h>
+#include <86box/hdd.h>
 }
 
 namespace {
@@ -51,6 +53,33 @@ copyFolder(const QString &from, const QString &to)
         copied &= entry.isDir() ? copyFolder(entry.filePath(), target) : QFile::copy(entry.filePath(), target);
     }
     return copied;
+}
+
+/* Makes blank images for the hard disks a configuration names in its
+   machine's folder that are not there: dynamic VHD for a .vhd name, else
+   raw. Returns the image it could not make, or nothing. */
+QString
+makeBlankDisks(const QString &configFile)
+{
+    const QDir    folder = QFileInfo(configFile).absoluteDir();
+    const QString inside = folder.absolutePath() + QLatin1Char('/');
+    for (const auto &drive : MachineDrives::missingImages(MachineDrives::read(VMManagerSystem::readConfig(configFile), folder))) {
+        if ((drive.kind != QLatin1String("hdd")) || !drive.path.startsWith(inside))
+            continue;
+
+        const QByteArray          path   = drive.path.toUtf8();
+        hdd_image_create_params_t params = {};
+        params.path                      = path.constData();
+        params.format                    = drive.path.endsWith(QStringLiteral(".vhd"), Qt::CaseInsensitive) ? IMG_FMT_VHD_DYNAMIC : IMG_FMT_RAW;
+        params.cylinders                 = uint32_t(drive.geometry.cylinders);
+        params.heads                     = uint32_t(drive.geometry.heads);
+        params.spt                       = uint32_t(drive.geometry.sectors);
+        params.sector_size               = 512;
+        params.exclusive                 = 1;
+        if (hdd_image_create(&params) != HDD_IMAGE_OK)
+            return drive.path;
+    }
+    return {};
 }
 
 /* Calls done only while context lives */
@@ -168,6 +197,12 @@ VMManagerStore::createFolder(const QString &dir, const QString &name, const QStr
         QFile file(configFile.absoluteFilePath());
         if (!file.open(QIODevice::WriteOnly) || (file.write(config.toUtf8()) < 0)) {
             *error = tr("Could not write the configuration file %1.").arg(QDir::toNativeSeparators(file.fileName()));
+            return {};
+        }
+        file.close();
+
+        if (const QString disk = makeBlankDisks(configFile.absoluteFilePath()); !disk.isEmpty()) {
+            *error = tr("Could not make the disk image %1.").arg(QDir::toNativeSeparators(disk));
             return {};
         }
     }

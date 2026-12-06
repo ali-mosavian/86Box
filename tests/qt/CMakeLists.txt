@@ -19,13 +19,41 @@ add_executable(quick_ui_tests quick_ui_test.cpp)
 target_link_libraries(quick_ui_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test GTest::gtest)
 # The UI's sources and translations, which some tests read
 target_compile_definitions(quick_ui_tests PRIVATE QT_UI_SOURCE_DIR="${CMAKE_SOURCE_DIR}/src/qt")
+# The setups' pictures, in the resources as the app has them
+file(GLOB setup_pictures ${CMAKE_SOURCE_DIR}/src/qt/setups/*.svg)
+qt_add_resources(quick_ui_tests "setup_pictures" PREFIX "/setups" BASE ${CMAKE_SOURCE_DIR}/src/qt/setups FILES ${setup_pictures})
 add_test(NAME QuickUi.Base COMMAND quick_ui_tests)
 # No display: the offscreen platform and the software renderer draw the windows
 set_tests_properties(QuickUi.Base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
 
-# The VM manager's parts that need no emulator
+# The VM manager's parts and the ROM folder, which need no emulator
 add_executable(vmmanager_tests vmmanager_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_drives.cpp
-    ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_parts.cpp)
+    ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_parts.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_romfolder.cpp)
 target_include_directories(vmmanager_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt)
 target_link_libraries(vmmanager_tests PRIVATE Qt6::Core GTest::gtest GTest::gtest_main)
 add_test(NAME VMManager.Base COMMAND vmmanager_tests)
+
+# The downloader, on files served from the disk
+find_package(Qt6 COMPONENTS Network REQUIRED)
+add_executable(downloader_tests downloader_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_downloader.cpp
+    ${CMAKE_SOURCE_DIR}/tests/utils/plat_file_stubs.cpp)
+target_include_directories(downloader_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include
+    ${CMAKE_BINARY_DIR}/src/include)
+set_target_properties(downloader_tests PROPERTIES AUTOMOC ON)
+target_link_libraries(downloader_tests PRIVATE Qt6::Core Qt6::Network GTest::gtest GTest::gtest_main)
+add_test(NAME Downloader.Base COMMAND downloader_tests)
+
+# Getting the ROM set into the user's ROM folder, from files served from the disk
+find_package(Qt6 COMPONENTS Widgets REQUIRED)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(LIBARCHIVE REQUIRED IMPORTED_TARGET libarchive)
+add_executable(userromset_tests userromset_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_userromset.cpp
+    ${CMAKE_SOURCE_DIR}/src/qt/quick/qt_quick_romset.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_romfolder.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_downloader.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/archive_unpack.c ${CMAKE_SOURCE_DIR}/tests/utils/plat_file_stubs.cpp)
+target_include_directories(userromset_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/qt/quick
+    ${CMAKE_SOURCE_DIR}/src/include ${CMAKE_BINARY_DIR}/src/include ${CMAKE_SOURCE_DIR}/tests/utils)
+target_compile_definitions(userromset_tests PRIVATE $<$<PLATFORM_ID:Linux>:_LARGEFILE64_SOURCE>)
+set_target_properties(userromset_tests PROPERTIES AUTOMOC ON)
+target_link_libraries(userromset_tests PRIVATE Qt6::Qml Qt6::Network Qt6::Widgets PkgConfig::LIBARCHIVE GTest::gtest
+    GTest::gtest_main)
+add_test(NAME UserRomSet.Base COMMAND userromset_tests)

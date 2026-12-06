@@ -832,7 +832,17 @@ endforeach()
 if(QUICK_UI)
     find_package(Qt6 COMPONENTS Qml Quick QuickControls2 Svg REQUIRED)
     add_subdirectory(quick)
-    target_sources(ui PRIVATE qt_quick.cpp qt_quick.hpp qt_vmmanager_library.cpp qt_vmmanager_library.hpp)
+    target_sources(ui PRIVATE qt_quick.cpp qt_quick.hpp qt_vmmanager_library.cpp qt_vmmanager_library.hpp
+        qt_vmmanager_hardware.cpp qt_vmmanager_hardware.hpp qt_vmmanager_setups.cpp qt_vmmanager_setups.hpp
+        qt_userromset.cpp qt_userromset.hpp qt_romfolder.cpp qt_romfolder.hpp)
+    # The ready-made setups: a configuration and a picture each
+    qt_add_resources(ui "setups" PREFIX "/setups" BASE setups FILES
+        setups/ibmpc.cfg setups/ibmpc.svg
+        setups/vga386.cfg setups/vga386.svg
+        setups/dos486.cfg setups/dos486.svg
+        setups/win95.cfg setups/win95.svg
+        setups/win98.cfg setups/win98.svg
+        setups/winxp.cfg setups/winxp.svg)
     target_compile_definitions(plat PRIVATE USE_QUICK_UI)
     target_link_libraries(ui PRIVATE bbquick bbquickplugin Qt6::Qml Qt6::Quick)
     if(QT_STATIC)

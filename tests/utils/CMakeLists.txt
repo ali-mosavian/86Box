@@ -43,8 +43,24 @@ if(BUILD_TESTING)
     )
     target_link_libraries(random_tests PRIVATE GTest::gtest_main)
 
+    add_executable(archive_unpack_tests
+        archive_unpack_test.cpp
+        plat_file_stubs.cpp
+        ../../src/utils/archive_unpack.c
+    )
+    target_include_directories(archive_unpack_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    target_compile_definitions(archive_unpack_tests PRIVATE
+        $<$<PLATFORM_ID:Linux>:_LARGEFILE64_SOURCE>)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(LIBARCHIVE REQUIRED IMPORTED_TARGET libarchive)
+    target_link_libraries(archive_unpack_tests PRIVATE PkgConfig::LIBARCHIVE GTest::gtest_main)
+
     include(GoogleTest)
     gtest_discover_tests(ini_tests)
     gtest_discover_tests(pc_block_tests)
     gtest_discover_tests(random_tests)
+    gtest_discover_tests(archive_unpack_tests)
 endif()

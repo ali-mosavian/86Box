@@ -15,6 +15,7 @@
  */
 #include <gtest/gtest.h>
 
+#include "qstring_print.hpp"
 #include "qt_quick_appearance.hpp"
 #include "qt_quick_colorscheme.hpp"
 #include "qt_quick_engine.hpp"
@@ -22,6 +23,7 @@
 #include "qt_quick_icon.hpp"
 #include "qt_quick_library.hpp"
 #include "qt_quick_modelrow.hpp"
+#include "qt_quick_romset.hpp"
 #include "qt_quick_sortfiltermodel.hpp"
 
 #include <QColor>
@@ -48,15 +50,6 @@
 
 Q_IMPORT_QML_PLUGIN(Beigebox_UiPlugin)
 
-/* Shows Qt's strings as text in test failures */
-QT_BEGIN_NAMESPACE
-inline void
-PrintTo(const QString &string, std::ostream *out)
-{
-    *out << '"' << string.toStdString() << '"';
-}
-QT_END_NAMESPACE
-
 /* The setting the emulator keeps in 86box.c */
 extern "C" {
 int color_scheme = 0;
@@ -78,6 +71,20 @@ collectMessages(QtMsgType type, const QMessageLogContext &, const QString &messa
     else if (type != QtDebugMsg)
         complaints << message;
 }
+
+/* A ROM set in memory: the test says how it stands, and sees what was asked */
+class FakeRomSet final : public RomSet {
+public:
+    explicit FakeRomSet(State state = Ready) { setState(state); }
+
+    using RomSet::setProgress;
+    using RomSet::setState;
+
+    void get() override { asked << QStringLiteral("get"); }
+    void useFolder() override { asked << QStringLiteral("useFolder"); }
+
+    QStringList asked;
+};
 
 class QuickUi : public ::testing::Test {
 protected:
@@ -107,8 +114,9 @@ protected:
         return object;
     }
 
-    /* Opens the Library window on a library, laid out and drawn */
-    std::unique_ptr<QObject> openLibrary(QQmlEngine &engine, Library &library);
+    /* Opens the Library window on a library, laid out and drawn, with a ROM
+       set that is ready unless one is given */
+    std::unique_ptr<QObject> openLibrary(QQmlEngine &engine, Library &library, RomSet *romSet = nullptr);
 
     /* The Theme and Appearance singletons of an engine */
     std::unique_ptr<QObject> singletons(QQmlEngine &engine)
@@ -127,6 +135,7 @@ protected:
     }
 
     QtMessageHandler previous = nullptr;
+    FakeRomSet       readyRoms;
 };
 
 /* Machines for the Library window, in memory, and the actions asked of them */
@@ -135,18 +144,16 @@ public:
     FakeLibrary()
     {
         rows.setItemRoleNames(Library::roleNames());
+        setupRows.setItemRoleNames(Library::setupRoleNames());
     }
 
     /* Adds a machine, its roles by their QML names */
-    void add(const QVariantMap &machine)
-    {
-        auto *row = new QStandardItem;
-        for (auto it = machine.constBegin(); it != machine.constEnd(); ++it)
-            row->setData(it.value(), Library::roleNames().key(it.key().toUtf8()));
-        rows.appendRow(row);
-    }
+    void add(const QVariantMap &machine) { append(rows, machine); }
+    /* Adds a ready-made setup, its roles by their QML names */
+    void addSetup(const QVariantMap &setup) { append(setupRows, setup); }
 
     QAbstractItemModel *machines() const override { return const_cast<QStandardItemModel *>(&rows); }
+    QAbstractItemModel *setups() const override { return const_cast<QStandardItemModel *>(&setupRows); }
     bool                searching() const override { return false; }
     bool                removesToTrash() const override { return true; }
     QString             lastSelectedId() const override { return last; }
@@ -166,13 +173,37 @@ public:
     void openScreenshots(const QString &id) override { asked << "openScreenshots " + id; }
     void newMachine() override { asked << QStringLiteral("newMachine"); }
     void importMachines() override { asked << QStringLiteral("importMachines"); }
+    void createFrom(const QString &setupId, bool customise) override { asked << (customise ? "customise " : "createFrom ") + setupId; }
 
     QStringList asked;
     QString     last;
 
 private:
+    static void append(QStandardItemModel &model, const QVariantMap &values)
+    {
+        auto *row = new QStandardItem;
+        for (auto it = values.constBegin(); it != values.constEnd(); ++it)
+            row->setData(it.value(), model.roleNames().key(it.key().toUtf8()));
+        model.appendRow(row);
+    }
+
     QStandardItemModel rows;
+    QStandardItemModel setupRows;
 };
+
+/* A ready-made setup as the Library gives it */
+QVariantMap
+setup(const QString &id, const QString &name, int year, bool suggested = false)
+{
+    return {
+        { "id",        id                                              },
+        { "name",      name                                            },
+        { "year",      year                                            },
+        { "spec",      name + " spec"                                  },
+        { "note",      QStringLiteral("You need your own %1.").arg(id) },
+        { "suggested", suggested                                       },
+    };
+}
 
 /* A machine as the Library gives it */
 QVariantMap
@@ -258,6 +289,31 @@ overflowing(QQuickItem *item)
     return found;
 }
 
+/* The visible text item showing text, or null */
+QQuickItem *
+textItem(QQuickItem *item, const QString &text)
+{
+    if (!item->isVisible())
+        return nullptr;
+    if (item->inherits("QQuickText") && (item->property("text").toString() == text))
+        return item;
+    for (QQuickItem *child : item->childItems())
+        if (QQuickItem *found = textItem(child, text))
+            return found;
+    return nullptr;
+}
+
+/* Clicks the middle of the text, as on the button or link that shows it */
+bool
+clickText(QQuickWindow *window, const QString &text)
+{
+    QQuickItem *item = textItem(window->contentItem(), text);
+    if (!item)
+        return false;
+    QTest::mouseClick(window, Qt::LeftButton, {}, item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint());
+    return true;
+}
+
 /* Lets a window lay itself out and draw */
 void
 settle(QQuickWindow *window)
@@ -267,10 +323,11 @@ settle(QQuickWindow *window)
 }
 
 std::unique_ptr<QObject>
-QuickUi::openLibrary(QQmlEngine &engine, Library &library)
+QuickUi::openLibrary(QQmlEngine &engine, Library &library, RomSet *romSet)
 {
     const QVariantMap properties {
-        { "library", QVariant::fromValue<QObject *>(&library) }
+        { "library", QVariant::fromValue<QObject *>(&library)                     },
+        { "romSet",  QVariant::fromValue<QObject *>(romSet ? romSet : &readyRoms) },
     };
     auto window = create(engine, "LibraryWindow {}\n", properties);
     if (auto *quick = qobject_cast<QQuickWindow *>(window.get()))
@@ -789,6 +846,163 @@ TEST_F(QuickUi, LibraryFollowsWhatItsActionsDid)
 
     window->close();
     EXPECT_EQ(library.last, QStringLiteral("c"));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* With no machines the window offers the setups, the suggested one picked,
+   while the ROM set comes; the library's panes and keys wait */
+TEST_F(QuickUi, FirstRunOffersSetupsWhileTheRomSetComes)
+{
+    FakeLibrary library;
+    library.addSetup(setup("pc", "The first PC", 1981));
+    library.addSetup(setup("win98", "Windows 98 with 3D", 1999, true));
+    FakeRomSet roms(RomSet::Getting);
+    roms.setProgress(0.62);
+
+    QQmlEngine engine;
+    const auto object = openLibrary(engine, library, &roms);
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+
+    const QStringList texts = shownTexts(window);
+    for (const char *text : { "Getting the ROM set", "The firmware every emulated machine needs. 62% done.", "Pick a computer to start with",
+                              "The first PC", "1981", "The first PC spec", "Windows 98 with 3D", "1999",
+                              "You need your own win98. The machine starts as soon as the ROM set is ready.", "Create and start",
+                              "Customise first…", "Bring in machines from 86Box or a folder…", "Start with an empty machine" })
+        EXPECT_TRUE(texts.contains(QString::fromUtf8(text))) << text;
+    EXPECT_FALSE(texts.contains(QStringLiteral("Duplicate")));
+    EXPECT_EQ(overflowing(window->contentItem()), QStringList());
+
+    /* A size not yet known shows what has come */
+    const QLocale previousLocale = Format::locale();
+    Format::setLocale(QLocale(QLocale::English, QLocale::UnitedKingdom));
+    roms.setProgress(-1, 38 * 1024 * 1024);
+    settle(window);
+    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("The firmware every emulated machine needs. 38.0 MB so far.")));
+    Format::setLocale(previousLocale);
+
+    ASSERT_TRUE(clickText(window, QStringLiteral("The first PC")));
+    settle(window);
+    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("You need your own pc. The machine starts as soon as the ROM set is ready.")));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Customise first…")));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Start with an empty machine")));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Bring in machines from 86Box or a folder…")));
+    EXPECT_EQ(library.asked, QStringList({ "customise pc", "newMachine", "importMachines" }));
+    EXPECT_EQ(roms.asked, QStringList());
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* Create and start makes the machine, shows it in the library, and starts it
+   once the ROM set is ready */
+TEST_F(QuickUi, CreateAndStartWaitsForTheRomSet)
+{
+    FakeLibrary library;
+    library.addSetup(setup("win98", "Windows 98 with 3D", 1999, true));
+    FakeRomSet roms(RomSet::Getting);
+
+    QQmlEngine engine;
+    const auto object = openLibrary(engine, library, &roms);
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+
+    ASSERT_TRUE(clickText(window, QStringLiteral("Create and start")));
+    EXPECT_EQ(library.asked, QStringList({ "createFrom win98" }));
+
+    library.add(machine("m", "Windows 98 with 3D"));
+    emit library.added(QStringLiteral("m"));
+    settle(window);
+    EXPECT_EQ(window->property("selectedId").toString(), QStringLiteral("m"));
+    EXPECT_FALSE(shownTexts(window).contains(QStringLiteral("Pick a computer to start with")));
+    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("Getting the ROM set")));
+    EXPECT_EQ(library.asked, QStringList({ "createFrom win98" }));
+
+    roms.setState(RomSet::Ready);
+    settle(window);
+    EXPECT_EQ(library.asked, QStringList({ "createFrom win98", "start m" }));
+    EXPECT_FALSE(shownTexts(window).contains(QStringLiteral("Getting the ROM set")));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* A missing ROM set is fetched as the window opens; a failure says why and
+   offers another try or the user's own folder */
+TEST_F(QuickUi, MissingRomSetIsFetchedAndAFailureOffersAnotherTry)
+{
+    FakeLibrary library;
+    library.add(machine("a", "First"));
+    FakeRomSet roms(RomSet::Missing);
+
+    QQmlEngine engine;
+    const auto object = openLibrary(engine, library, &roms);
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    EXPECT_EQ(roms.asked, QStringList({ "get" }));
+
+    roms.setState(RomSet::Failed, QStringLiteral("Could not download the ROM set: Host not found"));
+    settle(window);
+    const QStringList texts = shownTexts(window);
+    for (const char *text : { "Could not get the ROM set", "Could not download the ROM set: Host not found", "Try again", "First" })
+        EXPECT_TRUE(texts.contains(QString::fromUtf8(text))) << text;
+    EXPECT_EQ(overflowing(window->contentItem()), QStringList());
+
+    ASSERT_TRUE(clickText(window, QStringLiteral("Try again")));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Use a folder I already have…")));
+    EXPECT_EQ(roms.asked, QStringList({ "get", "get", "useFolder" }));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* A drawing in SVG shows at the size of the box, like a screenshot */
+TEST_F(QuickUi, ScreenPictureShowsDrawings)
+{
+    QTemporaryDir folder;
+    QFile         drawing(folder.filePath(QStringLiteral("screen.svg")));
+    ASSERT_TRUE(drawing.open(QIODevice::WriteOnly));
+    drawing.write(R"(<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect width="40" height="30" fill="#ff0000"/></svg>)");
+    drawing.close();
+
+    QQmlEngine        engine;
+    const QVariantMap properties {
+        { "source", QUrl::fromLocalFile(drawing.fileName()) }
+    };
+    const auto object = create(engine, "Window { property alias source: picture.source; width: 160; height: 120; visible: true\n"
+                                       "    ScreenPicture { id: picture; anchors.fill: parent } }\n",
+                               properties);
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    settle(window);
+
+    const QImage shown = window->grabWindow();
+    EXPECT_EQ(shown.pixelColor(shown.width() / 2, shown.height() / 2), QColor(Qt::red));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* Every setup has its configuration and its picture, and each picture draws
+   from the resources */
+TEST_F(QuickUi, EverySetupPictureDrawsFromTheResources)
+{
+    const QDir setups(QStringLiteral(QT_UI_SOURCE_DIR "/setups"));
+    const auto names = [&setups](const QString &suffix) {
+        return setups.entryList({ QStringLiteral("*") + suffix }).replaceInStrings(suffix, QString());
+    };
+    const QStringList pictures = setups.entryList({ QStringLiteral("*.svg") });
+    ASSERT_FALSE(pictures.isEmpty());
+    EXPECT_EQ(names(QStringLiteral(".cfg")), names(QStringLiteral(".svg")));
+
+    QQmlEngine engine;
+    const auto object = create(engine, "Window { property alias source: picture.source; width: 96; height: 72; visible: true\n"
+                                       "    ScreenPicture { id: picture; anchors.fill: parent } }\n");
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+
+    for (const QString &name : pictures) {
+        window->setProperty("source", QUrl(QStringLiteral("qrc:/setups/") + name));
+        settle(window);
+        const QImage shown = window->grabWindow();
+        bool         drawn = false;
+        for (int y = 0; (y < shown.height()) && !drawn; y++)
+            for (int x = 0; (x < shown.width()) && !drawn; x++)
+                drawn = shown.pixelColor(x, y).lightness() > 60;
+        EXPECT_TRUE(drawn) << qPrintable(name);
+    }
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 

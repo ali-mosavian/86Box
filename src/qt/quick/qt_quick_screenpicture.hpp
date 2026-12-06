@@ -22,10 +22,10 @@
 #include <QUrl>
 #include <QtQml/qqmlregistration.h>
 
-/* Shows a picture of a guest's screen, such as a screenshot, whole and
-   centered on black like a monitor shows it, in a box with round corners and
-   a thin edge. Without a picture it is the black box. The file is read at
-   the size shown. */
+/* Shows a picture of a guest's screen, such as a screenshot or a drawing
+   in SVG, whole and centered on black like a monitor shows it, in a box with
+   round corners and a thin edge. Without a picture it is the black box. The
+   file, on disk or in the resources, is read at the size shown. */
 class ScreenPicture : public QQuickPaintedItem {
     Q_OBJECT
     QML_ELEMENT

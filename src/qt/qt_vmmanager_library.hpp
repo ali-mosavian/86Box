@@ -21,6 +21,7 @@
 #include <QIdentityProxyModel>
 
 class VMManagerModel;
+class VMManagerSetups;
 class VMManagerStore;
 class VMManagerSystem;
 
@@ -34,6 +35,9 @@ public:
 
     QHash<int, QByteArray> roleNames() const override;
     QVariant               data(const QModelIndex &index, int role) const override;
+
+    /* Every row may say something new, as after the ROM set changed */
+    void refresh();
 
 private:
     VMManagerModel *manager;
@@ -52,6 +56,7 @@ public:
     bool                removesToTrash() const override;
     QString             lastSelectedId() const override;
     void                setLastSelectedId(const QString &id) override;
+    QAbstractItemModel *setups() const override;
 
     void start(const QString &id) override;
     void editHardware(const QString &id) override;
@@ -61,6 +66,10 @@ public:
     void openScreenshots(const QString &id) override;
     void newMachine() override;
     void importMachines() override;
+    void createFrom(const QString &setupId, bool customise) override;
+
+    /* Checks every machine again, as after the ROM set changed */
+    void recheck();
 
 private:
     /* The machine with that id, or null after a failure was reported */
@@ -68,8 +77,9 @@ private:
     /* Reports a change that took a while */
     void finished(VMManagerSystem *system, const QString &error);
 
-    VMManagerStore *store;
-    VMManagerRows  *rows;
+    VMManagerStore          *store;
+    VMManagerRows           *rows;
+    mutable VMManagerSetups *setupRows = nullptr;
 };
 
 #endif

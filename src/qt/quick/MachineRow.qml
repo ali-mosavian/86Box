@@ -1,7 +1,6 @@
 // A machine in the library's list: a picture of its screen, its name, its
 // state and its main parts.
 import QtQuick
-import QtQuick.Layouts
 import QtQuick.Templates as T
 import Beigebox.Ui
 
@@ -35,51 +34,17 @@ T.ItemDelegate {
         color: control.selected ? Theme.sel : control.hovered ? Theme.hover : "transparent"
     }
 
-    contentItem: RowLayout {
-        spacing: 12
+    contentItem: ScreenRowContent {
+        picture: control.screenshot
+        name: control.name
+        spec: control.spec
+        dim: control.dim
 
-        ScreenPicture {
-            Layout.preferredWidth: 64
-            Layout.preferredHeight: 48
-            source: control.screenshot
-            radius: Theme.radiusSmall
-            edgeColor: Theme.screenEdge
-        }
-
-        ColumnLayout {
-            Layout.fillWidth: true
-            spacing: 2
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 8
-
-                Label {
-                    Layout.fillWidth: true
-                    text: control.name
-                    font.pixelSize: Theme.largeSize
-                    font.weight: Theme.weightSemiBold
-                    lineHeight: 20
-                    lineHeightMode: Text.FixedHeight
-                }
-
-                MachineStatus {
-                    status: control.status
-                    problem: control.problem
-                    lastUsed: control.lastUsed
-                    neutralColor: control.dim
-                }
-            }
-
-            Label {
-                Layout.fillWidth: true
-                mono: true
-                text: control.spec
-                font.pixelSize: Theme.smallSize
-                lineHeight: Theme.smallLineHeight
-                lineHeightMode: Text.FixedHeight
-                color: control.dim
-            }
+        MachineStatus {
+            status: control.status
+            problem: control.problem
+            lastUsed: control.lastUsed
+            neutralColor: control.dim
         }
     }
 }

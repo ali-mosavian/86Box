@@ -20,6 +20,25 @@
 #include <QObject>
 #include <QtQml/qqmlregistration.h>
 
+/* What the Library's setups model holds: picture is a URL, note says what
+   the user needs to bring, suggested marks the one to offer first. Apart
+   from Library, as QML would mix its names with those of Library's roles. */
+class SetupRoles {
+    Q_GADGET
+
+public:
+    enum Role {
+        Id = Qt::UserRole + 1,
+        Name,
+        Year,
+        Spec,
+        Picture,
+        Note,
+        Suggested,
+    };
+    Q_ENUM(Role)
+};
+
 /* The machines the Library window lists and the actions it offers on them.
    The window only knows this interface: the app implements it on its machine
    manager, the tests on fake machines. Actions name a machine by its id. */
@@ -36,6 +55,9 @@ class Library : public QObject {
     Q_PROPERTY(bool removesToTrash READ removesToTrash NOTIFY removesToTrashChanged)
     /* The machine picked last, kept for the next time the window opens */
     Q_PROPERTY(QString lastSelectedId READ lastSelectedId WRITE setLastSelectedId NOTIFY lastSelectedIdChanged)
+    /* Ready-made machines to start with, one row per setup with the
+       SetupRoles roles */
+    Q_PROPERTY(QAbstractItemModel *setups READ setups CONSTANT)
 
 public:
     /* What the machines model holds. Problem and notice are those of the
@@ -72,8 +94,9 @@ public:
     };
     Q_ENUM(MachineState)
 
-    /* The QML names of the roles */
+    /* The QML names of the roles: of the machines, of the setups */
     static QHash<int, QByteArray> roleNames();
+    static QHash<int, QByteArray> setupRoleNames();
 
     explicit Library(QObject *parent = nullptr);
 
@@ -82,6 +105,7 @@ public:
     virtual bool                removesToTrash() const               = 0;
     virtual QString             lastSelectedId() const               = 0;
     virtual void                setLastSelectedId(const QString &id) = 0;
+    virtual QAbstractItemModel *setups() const                       = 0;
 
     /* Starts a machine, or shows its window when it runs */
     Q_INVOKABLE virtual void start(const QString &id) = 0;
@@ -96,6 +120,9 @@ public:
     Q_INVOKABLE virtual void newMachine()                       = 0;
     /* Brings in machines from a folder the user picks */
     Q_INVOKABLE virtual void importMachines() = 0;
+    /* Makes a machine from a setup; with customise, opens its hardware
+       first and makes it only when that is saved */
+    Q_INVOKABLE virtual void createFrom(const QString &setupId, bool customise) = 0;
 
 signals:
     void searchingChanged();

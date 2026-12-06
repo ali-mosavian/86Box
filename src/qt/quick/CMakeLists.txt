@@ -54,6 +54,7 @@ qt_add_qml_module(bbquick
         Menu.qml
         PopupFade.qml
         MachineStatus.qml
+        ScreenRowContent.qml
         MachineRow.qml
         MachineMenu.qml
         MachineList.qml
@@ -65,6 +66,10 @@ qt_add_qml_module(bbquick
         TopBar.qml
         FootBar.qml
         Dialog.qml
+        ProgressBar.qml
+        RomSetBanner.qml
+        SetupCard.qml
+        FirstRun.qml
         LibraryWindow.qml
         Entries.js
         Gallery.qml
@@ -85,6 +90,8 @@ qt_add_qml_module(bbquick
         qt_quick_library.hpp
         qt_quick_modelrow.cpp
         qt_quick_modelrow.hpp
+        qt_quick_romset.cpp
+        qt_quick_romset.hpp
         qt_quick_screenpicture.cpp
         qt_quick_screenpicture.hpp
         qt_quick_snapshot.cpp
