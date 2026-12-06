@@ -139,6 +139,18 @@ MachineGraphics::choose(const char *renderer, const std::function<bool(Api)> &av
 }
 
 bool
+MachineGraphics::canSkipVSync(Api api, System system)
+{
+    return (system != System::MacOS) || ((api != QSGRendererInterface::Metal) && (api != QSGRendererInterface::Vulkan));
+}
+
+int
+MachineGraphics::swapInterval(Api api, bool vsync, System system)
+{
+    return (vsync || !canSkipVSync(api, system)) ? 1 : 0;
+}
+
+bool
 MachineGraphics::available(Api api)
 {
     switch (api) {
@@ -170,9 +182,8 @@ void
 MachineGraphics::apply(Api api, bool vsync, int vulkanDevice)
 {
     QQuickWindow::setGraphicsApi(api);
-    /* Qt Quick presents without waiting for the display at 0 */
     QSurfaceFormat format = QSurfaceFormat::defaultFormat();
-    format.setSwapInterval(vsync ? 1 : 0);
+    format.setSwapInterval(swapInterval(api, vsync));
     QSurfaceFormat::setDefaultFormat(format);
 #if QT_CONFIG(vulkan)
     if ((api == QSGRendererInterface::Vulkan) && (vulkanDevice >= 0))

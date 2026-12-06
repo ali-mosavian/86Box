@@ -931,9 +931,14 @@ preferences(const Hooks &hooks)
     table.append(drawingMethod(hooks));
     table.append(graphicsProcessor(hooks));
     table.append(frameTiming());
+    /* MachineGraphics::canSkipVSync says which drawing methods can go without */
     table.append(toggle("video_vsync", "advanced", QT_TRANSLATE_NOOP("Preferences", "Wait for this display's refresh"),
-                        QT_TRANSLATE_NOOP("Preferences", "VSync. Stops tearing and can add a little delay."), &default_video_vsync, "Screen",
-                        false));
+#ifdef Q_OS_MACOS
+                        QT_TRANSLATE_NOOP("Preferences", "VSync. Stops tearing and can add a little delay. Automatic and Vulkan always wait on a Mac."),
+#else
+                        QT_TRANSLATE_NOOP("Preferences", "VSync. Stops tearing and can add a little delay."),
+#endif
+                        &default_video_vsync, "Screen", false));
     table.append(toggle("chd_precache_level", "advanced", QT_TRANSLATE_NOOP("Preferences", "Load compressed disc images into memory"),
                         QT_TRANSLATE_NOOP("Preferences", "CHD files open more slowly, then play without pauses."), &chd_precache_level,
                         "Emulator", false));

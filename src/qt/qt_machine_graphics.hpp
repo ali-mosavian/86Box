@@ -9,8 +9,8 @@
  *          How a machine's Qt Quick windows draw, by its renderer
  *          settings: the graphics API, asked for before the first window
  *          and falling back to one this computer has; the swap interval,
- *          for VSync; and the GPU Vulkan draws with, given to each window
- *          as it is made. The shader pipelines (qt_quick_screenpipeline)
+ *          for VSync, where the API and system can go without it; and the
+ *          GPU Vulkan draws with, given to each window as it is made. The shader pipelines (qt_quick_screenpipeline)
  *          register for the API chosen here.
  *
  * Authors: Ali Mosavian
@@ -29,6 +29,19 @@ namespace MachineGraphics {
 
 using Api = QSGRendererInterface::GraphicsApi;
 
+/* The systems Qt Quick draws differently on */
+enum class System { Windows,
+                    MacOS,
+                    Other };
+constexpr System thisSystem =
+#if defined Q_OS_WINDOWS
+    System::Windows;
+#elif defined Q_OS_MACOS
+    System::MacOS;
+#else
+    System::Other;
+#endif
+
 /* The APIs to try for a renderer's name, the best first: the one it names,
    then this platform's own (Direct3D 11, Metal or OpenGL), then software,
    which always works. An empty, unknown or VNC name is the automatic one. */
@@ -38,6 +51,13 @@ Api choose(const char *renderer, const std::function<bool(Api)> &available);
 /* Whether this computer draws with the API: it makes a context or a
    Vulkan instance with a GPU */
 bool available(Api api);
+/* Whether a window drawn with the API can go without VSync. On macOS, Qt
+   Quick redraws a Metal layer, drawn with Metal or Vulkan, on the display's
+   refresh alone: without VSync, a redraw it puts off while macOS draws the
+   window is never sent, and the window stops drawing. */
+bool canSkipVSync(Api api, System system = thisSystem);
+/* The swap interval for VSync with the API: 1 waits for the display */
+int swapInterval(Api api, bool vsync, System system = thisSystem);
 /* Asks Qt Quick for the API, with the swap interval for VSync and, for
    Vulkan, the GPU by its index (negative for Qt's own choice). Before the
    first window: Qt Quick keeps the API it starts with. */
