@@ -21,6 +21,8 @@
 #include <QStringList>
 #include <QtQml/qqmlregistration.h>
 
+#include "qt_quick_veritedebug.hpp"
+
 class MachineTools : public QObject {
     Q_OBJECT
     QML_ELEMENT
@@ -33,6 +35,8 @@ class MachineTools : public QObject {
     Q_PROPERTY(bool canTrace READ canTrace CONSTANT)
     /* The buses whose slots can be listed, such as "PCI" */
     Q_PROPERTY(QStringList slotBuses READ slotBuses NOTIFY abilitiesChanged)
+    /* The Vérité's developer options; null in a build without them */
+    Q_PROPERTY(VeriteDebug *verite READ verite CONSTANT)
 
 public:
     explicit MachineTools(QObject *parent = nullptr)
@@ -47,6 +51,7 @@ public:
     virtual void        setTracing(bool on)   = 0;
     virtual bool        canTrace() const      = 0;
     virtual QStringList slotBuses() const     = 0;
+    virtual VeriteDebug *verite() const { return nullptr; }
 
     Q_INVOKABLE virtual void sendNmi() = 0;
 

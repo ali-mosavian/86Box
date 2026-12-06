@@ -34,7 +34,8 @@ add_executable(machine_ui_tests machine_ui_main.cpp machine_screen_test.cpp mach
     machine_screenwindow_test.cpp quick_menu_test.cpp quick_windowplace_test.cpp
     machine_keys_test.cpp machine_shortcuts_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_keys.cpp
     ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_shortcuts.cpp
-    machine_emulatormessages_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_messages.cpp)
+    machine_emulatormessages_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_messages.cpp
+    machine_verite_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_veritedebug.cpp)
 # The emulator's messages read its headers
 target_include_directories(machine_ui_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include
     ${CMAKE_BINARY_DIR}/src/include)

@@ -365,6 +365,7 @@ Window {
             log.visible = true
             log.forceActiveFocus()
         }
+        onOptionsRequested: (title, fields, apply) => options.ask(title, fields, apply)
     }
 
     PowerMenu {
@@ -429,6 +430,12 @@ Window {
         id: composite
 
         machine: root.machine
+    }
+
+    OptionsDialog {
+        id: options
+
+        onClosed: area.guest.forceActiveFocus()
     }
 
     MessageDialog {

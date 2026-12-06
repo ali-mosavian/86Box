@@ -220,6 +220,46 @@ public:
     bool        canTrace() const override { return false; }
     QStringList slotBuses() const override { return { QStringLiteral("ISA"), QStringLiteral("PCI") }; }
     void        sendNmi() override { record("sendNmi"); }
+
+    /* Set before the window is made, as a build with them has them */
+    VeriteDebug *veriteDebug = nullptr;
+    VeriteDebug *verite() const override { return veriteDebug; }
+};
+
+/* The Vérité's developer options: a switch and a number on one form, a
+   clock on the other */
+class FakeVerite : public VeriteDebug, Recorder {
+public:
+    explicit FakeVerite(QStringList &calls)
+        : Recorder(calls)
+    {
+    }
+
+    QVariantList dynarecFields {
+        QVariantMap { { "name", "chaining" }, { "text", "Direct block chaining" }, { "kind", "check" }, { "value", true }, { "standard", true } },
+        QVariantMap { { "name", "blockLimit" }, { "text", "Maximum instructions per block" }, { "kind", "number" }, { "value", 32 }, { "standard", 64 }, { "from", 2 }, { "to", 64 }, { "decimals", 0 } },
+    };
+    QVariantList clockFields {
+        QVariantMap { { "name", "system" }, { "text", "RISC clock (SClk)" }, { "kind", "number" }, { "value", 0.0 }, { "standard", 0.0 }, { "from", 0.0 }, { "to", 2000.0 }, { "decimals", 1 }, { "unit", "MHz" }, { "zeroText", "Guest PLL" } },
+    };
+    bool depth = false;
+
+    QVariantList dynarec() const override { return dynarecFields; }
+    QVariantList clocks() const override { return clockFields; }
+    bool         multipassDepth() const override { return depth; }
+    void         setMultipassDepth(bool allowed) override { record("multipassDepth", allowed); }
+    void         setDynarec(const QVariantMap &values) override { record("dynarec", inWords(values)); }
+    void         setClocks(const QVariantMap &values) override { record("clocks", inWords(values)); }
+    void         logStatistics() override { record("logStatistics"); }
+
+    /* "name=value" for each, by name */
+    static QString inWords(const QVariantMap &values)
+    {
+        QStringList words;
+        for (auto value = values.begin(); value != values.end(); ++value)
+            words << value.key() + QLatin1Char('=') + value.value().toString();
+        return words.join(QLatin1Char(','));
+    }
 };
 
 /* A machine the tests set up, which records what was asked of it and of

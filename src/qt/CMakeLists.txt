@@ -391,6 +391,10 @@ endif()
 
 if(RDV2X_DEBUG_MENU AND RDV2X_FOUNDATION AND RDV2X_REGISTER_RESEARCH_CARDS)
     target_compile_definitions(ui PRIVATE RDV2X_DEBUG_MENU)
+    if(QUICK_UI)
+        # The Vérité's developer options in the machine window's Tools
+        target_sources(ui PRIVATE qt_machine_veritedebug.cpp qt_machine_veritedebug.hpp)
+    endif()
 endif()
 
 add_library(osd_backend OBJECT ${OSD_DIR}/imgui/imgui_impl_opengl3.cpp ${OSD_DIR}/imgui/imgui_impl_vulkan.cpp)

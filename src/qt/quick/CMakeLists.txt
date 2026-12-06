@@ -133,6 +133,7 @@ qt_add_qml_module(bbquick
         qt_quick_romset.hpp
         qt_quick_screenfit.cpp
         qt_quick_screenfit.hpp
+        qt_quick_veritedebug.hpp
         qt_quick_windowplace.cpp
         qt_quick_windowplace.hpp
         qt_quick_screenpicture.cpp
@@ -248,6 +249,7 @@ qt_target_qml_sources(bbquick
         machine/WindowHug.qml
         machine/ScreenWindow.qml
         machine/MachineWindow.qml
+        machine/OptionsDialog.qml
 )
 
 target_include_directories(bbquick PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

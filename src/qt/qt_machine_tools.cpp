@@ -16,6 +16,9 @@
 #include "qt_machine_tools.hpp"
 
 #include "qt_quick_machine.hpp"
+#ifdef RDV2X_DEBUG_MENU
+#    include "qt_machine_veritedebug.hpp"
+#endif
 
 extern "C" {
 #include <86box/86box.h>
@@ -36,6 +39,9 @@ extern "C" {
 EmulatorTools::EmulatorTools(Machine *machine, QObject *parent)
     : MachineTools(parent)
     , owner(machine)
+#ifdef RDV2X_DEBUG_MENU
+    , veriteDebug(new EmulatorVeriteDebug(this))
+#endif
 {
 }
 

@@ -35,6 +35,9 @@ public:
     bool        canTrace() const override;
     QStringList slotBuses() const override;
     void        sendNmi() override;
+#ifdef RDV2X_DEBUG_MENU
+    VeriteDebug *verite() const override { return veriteDebug; }
+#endif
 
     /* The machine was built again, perhaps with another CPU or board */
     void hardwareUpdated();
@@ -42,6 +45,9 @@ public:
 private:
     Machine *owner;
     bool     isTracing = false;
+#ifdef RDV2X_DEBUG_MENU
+    VeriteDebug *veriteDebug;
+#endif
 };
 
 #endif

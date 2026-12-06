@@ -14,6 +14,7 @@ Menu {
     signal exactSizeRequested
     signal compositeRequested
     signal logRequested
+    signal optionsRequested(string title, var fields, var apply)
 
     readonly property MachineScreen screen: machine && machine.screens.length > 0 ? machine.screens[0] : null
 
@@ -91,6 +92,7 @@ Menu {
     ToolsMenu {
         machine: root.machine
         onLogRequested: root.logRequested()
+        onOptionsRequested: (title, fields, apply) => root.optionsRequested(title, fields, apply)
     }
 
     MenuSeparator {}

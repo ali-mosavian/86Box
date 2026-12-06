@@ -171,11 +171,28 @@ clickText(QQuickWindow *window, const QString &text)
     return clickItem(window, findItem(window->contentItem(), itemWith("QQuickText", "text", text)));
 }
 
-/* Clicks the item of an open menu that shows the text */
+/* Scrolls whatever scrolls around an item until the whole of it shows, as
+   the wheel would; the item, or null */
+inline QQuickItem *
+scrolledTo(QQuickItem *item)
+{
+    for (QQuickItem *view = item ? item->parentItem() : nullptr; view; view = view->parentItem()) {
+        if (!view->inherits("QQuickFlickable"))
+            continue;
+        const QRectF place = item->mapRectToItem(view, item->boundingRect());
+        const qreal  under = std::max<qreal>(place.bottom() - view->height(), 0);
+        const qreal  over  = std::min<qreal>(place.top(), 0);
+        view->setProperty("contentY", view->property("contentY").toReal() + under + over);
+    }
+    return item;
+}
+
+/* Clicks the item of an open menu that shows the text, scrolling the menu
+   to it first */
 inline bool
 clickMenuItem(QQuickWindow *window, const QString &text)
 {
-    return clickItem(window, findItem(window->contentItem(), itemWith("QQuickMenuItem", "text", text)));
+    return clickItem(window, scrolledTo(findItem(window->contentItem(), itemWith("QQuickMenuItem", "text", text))));
 }
 
 /* Clicks the icon, as on the button that shows it */

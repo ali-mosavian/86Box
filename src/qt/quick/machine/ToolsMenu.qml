@@ -1,5 +1,6 @@
 // The Tools submenu of More: screenshots, printed pages, the log, the slow
-// CPU mode, and the tools for developers.
+// CPU mode, and the tools for developers, the Vérité's in a build made with
+// them.
 import QtQuick
 import Beigebox.Ui
 
@@ -7,8 +8,11 @@ Menu {
     id: root
 
     property Machine machine
+    readonly property VeriteDebug verite: machine ? machine.tools.verite : null
 
     signal logRequested
+    // A form of options to show, and what takes its values
+    signal optionsRequested(string title, var fields, var apply)
 
     function keys(name) {
         return machine ? (machine.keys[name] || "") : ""
@@ -114,5 +118,45 @@ Menu {
         text: qsTr("Send a non-maskable interrupt")
         hint: root.keys("nmi")
         onTriggered: root.machine.tools.sendNmi()
+    }
+
+    // The Vérité's developer options, in a build made with them
+    MenuSection {
+        visible: root.verite !== null
+        height: visible ? implicitHeight : 0
+        text: qsTr("Vérité")
+    }
+
+    MenuItem {
+        visible: root.verite !== null
+        height: visible ? implicitHeight : 0
+        reserveIcon: true
+        text: qsTr("Dynarec settings…")
+        onTriggered: root.optionsRequested(qsTr("Vérité dynarec settings"), root.verite.dynarec, values => root.verite.setDynarec(values))
+    }
+
+    MenuItem {
+        visible: root.verite !== null
+        height: visible ? implicitHeight : 0
+        checkable: true
+        ticked: root.verite !== null && root.verite.multipassDepth
+        text: qsTr("Allow one depth step in multipass blending")
+        onTriggered: root.verite.multipassDepth = !ticked
+    }
+
+    MenuItem {
+        visible: root.verite !== null
+        height: visible ? implicitHeight : 0
+        reserveIcon: true
+        text: qsTr("Clock overrides…")
+        onTriggered: root.optionsRequested(qsTr("Vérité clock overrides"), root.verite.clocks, values => root.verite.setClocks(values))
+    }
+
+    MenuItem {
+        visible: root.verite !== null
+        height: visible ? implicitHeight : 0
+        reserveIcon: true
+        text: qsTr("Log dynarec statistics")
+        onTriggered: root.verite.logStatistics()
     }
 }
