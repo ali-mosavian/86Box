@@ -42,6 +42,14 @@ Item {
         root.preferences.set(root.key, newValue)
     }
 
+    // Picks a choice; the one numbers belong to puts the keys in the first
+    function pick(newValue) {
+        root.set(newValue)
+        const first = numbers.itemAt(0)
+        if (first && first.counts)
+            first.takeFocus()
+    }
+
     // The index of the choice that holds the value, or -1
     function choiceIndex() {
         for (let i = 0; i < (root.choices || []).length; i++)
@@ -161,6 +169,8 @@ Item {
             // The numbers after a choice; the descriptions stay as the
             // numbers change, so a field keeps the focus
             Repeater {
+                id: numbers
+
                 model: root.fields
 
                 delegate: numberField
@@ -201,6 +211,10 @@ Item {
             required property int index
             readonly property bool counts: root.value === modelData.when
 
+            function takeFocus() {
+                field.forceActiveFocus()
+            }
+
             y: (controls.height - height) / 2
             visible: counts || !modelData.hide
             spacing: 8
@@ -213,6 +227,8 @@ Item {
             }
 
             NumberField {
+                id: field
+
                 enabled: number.counts
                 from: number.modelData.from
                 to: number.modelData.to
@@ -245,7 +261,7 @@ Item {
             currentIndex: root.choiceIndex()
             searchable: (root.choices || []).length > 8
             Accessible.name: root.label
-            onActivated: index => root.set(root.choices[index].value)
+            onActivated: index => root.pick(root.choices[index].value)
         }
     }
 

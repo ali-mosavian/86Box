@@ -23,6 +23,7 @@
 #include "qt_quick_shortcuts.hpp"
 #include "quick_test_items.hpp"
 
+#include <QDeadlineTimer>
 #include <QGuiApplication>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -509,7 +510,7 @@ TEST_F(PreferencesUi, AChoiceTakesNumbersAfterIt)
     rate.fields     = { number("fps", "Frames per second", "fps", nullptr, 15, 240) };
     rate.fieldsWhen = 0;
     Preference size = row("size", "look", Preference::Choice, "Size in a window");
-    size.choices    = [] { return QVariantList { choice(1, "1×"), choice(-2, "An exact size") }; };
+    size.choices    = [] { return QVariantList { choice(1, "Fit the window"), choice(-2, "An exact size") }; };
     size.fields     = { number("width", "Width", "px", nullptr, 120, 2048), number("height", "Height", "px", "×", 120, 2048) };
     size.fieldsWhen = -2;
     size.hideFields = true;
@@ -539,9 +540,19 @@ TEST_F(PreferencesUi, AChoiceTakesNumbersAfterIt)
     QTest::keyClick(window, Qt::Key_Return);
     EXPECT_EQ(values.value("fps"), 75);
 
-    /* An exact size shows its width and height, and the keys step them */
-    EXPECT_TRUE(preferences->set(QStringLiteral("size"), -2));
+    /* Picked from its list, an exact size shows its width and height and
+       takes the width typed at once; the keys step them */
+    ASSERT_TRUE(clickText(window, QStringLiteral("Fit the window"), rowOf(window, "size")));
     settle(window);
+    ASSERT_TRUE(clickText(window, QStringLiteral("An exact size")));
+    const QDeadlineTimer closing(5000);
+    while ((findItems(window->contentItem(), itemWith("QQuickText", "text", QStringLiteral("An exact size"))).size() > 1) && !closing.hasExpired())
+        settle(window);
+    for (const char key : { '8', '0', '0' })
+        QTest::keyClick(window, key);
+    QTest::keyClick(window, Qt::Key_Return);
+    EXPECT_EQ(values.value("size"), -2);
+    EXPECT_EQ(values.value("width"), 800);
     QList<QQuickItem *> size2 = fieldsOf("size");
     ASSERT_EQ(size2.size(), 2);
     EXPECT_TRUE(shownTexts(rowOf(window, "size")).contains(QString::fromUtf8("×")));
