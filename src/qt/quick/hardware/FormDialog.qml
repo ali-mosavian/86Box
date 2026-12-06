@@ -35,7 +35,22 @@ Dialog {
         return ((field.label || "") + " " + (field.help || "")).toLowerCase().indexOf(needle) >= 0
     }
 
-    width: Math.min(600, parent ? parent.width - 48 : 600)
+    // As wide as its widest list's columns, as ListField lays them out
+    // after FieldRow's label column (140) when the list has a label, when
+    // that is wider than 600; never wider than the window
+    readonly property real listWidth: {
+        const list = form ? form.fields : null
+        let widest = 0
+        for (let i = 0; list && i < list.count; i++) {
+            const field = list.at(i)
+            const columns = field.columns || []
+            if (columns.length > 0)
+                widest = Math.max(widest, columns.reduce((sum, column) => sum + (column.width || 140) + 8, (field.label || "") !== "" ? 172 : 32))
+        }
+        return widest
+    }
+
+    width: Math.min(Math.max(600, listWidth + leftPadding + rightPadding), parent ? parent.width - 48 : 600)
     title: form ? (form.busy ? form.busyTitle : form.title) : ""
     text: form ? (form.busy ? form.busyText : form.subtitle) : ""
     // Escape cancels, or on a form with nothing to cancel (its changes are

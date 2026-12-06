@@ -1,7 +1,9 @@
 // A list field as a table edited in place: one row per entry, a cell per
 // column (text, number, choice or check), × to remove with a few seconds to
 // take it back, and Add, which puts a new row at the end with its first cell
-// ready to type in. The joystick, port forwarding, TV and radio lists use it.
+// ready to type in. A text cell that can hold a file has Choose… on the rows
+// whose kind takes one. The joystick, port forwarding, TV and radio lists use
+// it.
 import QtQuick
 import QtQuick.Layouts
 import Beigebox.Ui
@@ -28,6 +30,17 @@ ColumnLayout {
 
     function widthOf(column) {
         return Math.floor((column.width || 140) * shrink)
+    }
+
+    // What Choose… picks in a column's cell of a row: a file or folder with
+    // its kinds, chosen by another cell of the row (choose.by and its
+    // modes), or by the column alone; null when the row takes no file
+    function pickingOf(column, row) {
+        const choose = column.choose
+        if (!choose || row < 0 || row >= rows.length)
+            return null
+        const how = choose.by !== undefined ? (choose.modes || {})[String(rows[row][choose.by])] : choose
+        return how ? Object.assign({ label: column.label || "", value: rows[row][column.key] }, how) : null
     }
 
     signal edited(var value)
@@ -70,12 +83,12 @@ ColumnLayout {
         onTriggered: root.removed = null
     }
 
-    // Column heads
+    // Column heads, over rows only: an empty list says what it is for
     Row {
         Layout.fillWidth: true
         Layout.bottomMargin: 4
         spacing: 8
-        visible: root.columns.length > 1
+        visible: root.columns.length > 1 && root.rows.length > 0
 
         Repeater {
             model: root.columns
@@ -148,27 +161,62 @@ ColumnLayout {
                 Component {
                     id: textCell
 
-                    TextField {
-                        readonly property var column: parent ? parent.modelData : ({})
-                        readonly property string shown: parent && parent.value !== undefined ? String(parent.value) : ""
+                    RowLayout {
+                        id: textRow
 
-                        enabled: root.editable && column.enabled !== false
-                        text: shown
-                        placeholderText: column.placeholder || ""
-                        font.family: column.mono ? Theme.mono : Theme.sans
-                        validator: column.kind === "number" ? whole : null
-                        Component.onCompleted: if (root.focusRow === line.index && parent.index === 0) {
-                            forceActiveFocus()
-                            root.focusRow = -1
+                        readonly property Item cell: parent
+                        readonly property var column: cell ? cell.modelData : ({})
+                        readonly property var picking: root.pickingOf(column, line.index)
+
+                        spacing: 6
+
+                        TextField {
+                            readonly property string shown: textRow.cell && textRow.cell.value !== undefined ? String(textRow.cell.value) : ""
+
+                            Layout.fillWidth: true
+                            enabled: root.editable && textRow.column.enabled !== false
+                            text: shown
+                            placeholderText: textRow.column.placeholder || ""
+                            font.family: textRow.column.mono ? Theme.mono : Theme.sans
+                            validator: textRow.column.kind === "number" ? whole : null
+                            Component.onCompleted: if (root.focusRow === line.index && textRow.cell.index === 0) {
+                                forceActiveFocus()
+                                root.focusRow = -1
+                            }
+                            onEditingFinished: if (text !== shown && acceptableInput)
+                                root.change(line.index, textRow.column.key, textRow.column.kind === "number" ? Number(text) : text)
+
+                            IntValidator {
+                                id: whole
+
+                                bottom: textRow.column.min !== undefined ? textRow.column.min : 0
+                                top: textRow.column.max !== undefined ? textRow.column.max : 2147483647
+                            }
                         }
-                        onEditingFinished: if (text !== shown && acceptableInput)
-                            root.change(line.index, column.key, column.kind === "number" ? Number(text) : text)
 
-                        IntValidator {
-                            id: whole
+                        Button {
+                            visible: textRow.picking !== null
+                            enabled: root.editable && textRow.column.enabled !== false
+                            text: qsTr("Choose…")
+                            onClicked: picker.active = true
 
-                            bottom: column.min !== undefined ? column.min : 0
-                            top: column.max !== undefined ? column.max : 2147483647
+                            // The system's dialog, loaded when asked, as
+                            // FieldControl's file field does
+                            Loader {
+                                id: picker
+
+                                objectName: "picker"
+                                active: false
+                                source: "FilePicker.qml"
+                                onLoaded: {
+                                    item.field = textRow.picking
+                                    item.chosen.connect(file => root.change(line.index, textRow.column.key, file))
+                                    item.closed.connect(() => picker.active = false)
+                                    item.open()
+                                }
+                                onStatusChanged: if (status === Loader.Error)
+                                    active = false
+                            }
                         }
                     }
                 }

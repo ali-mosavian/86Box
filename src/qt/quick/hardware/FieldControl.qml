@@ -345,6 +345,7 @@ Item {
             Loader {
                 id: picker
 
+                objectName: "picker"
                 active: false
                 source: "FilePicker.qml"
                 onLoaded: {

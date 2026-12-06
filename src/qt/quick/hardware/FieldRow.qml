@@ -260,8 +260,10 @@ Item {
 
                 Inline {}
 
+                // Only where it fills, so a list or tiles reach the edge
                 Item {
                     Layout.fillWidth: root.kind !== "list" && root.kind !== "tiles"
+                    visible: Layout.fillWidth
                 }
             }
 

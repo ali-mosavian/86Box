@@ -23,6 +23,7 @@
 #include "qt_quick_hardware.hpp"
 
 #include <QGuiApplication>
+#include <QJSValue>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -113,6 +114,10 @@ public:
             field("kind", "tiles", "Kind", { { "fold", "more" }, { "value", "hdd" }, { "choices", QVariantList { QVariantMap { { "value", "hdd" }, { "text", "Hard disk" }, { "iconName", "hdd" } } } } }
                ),
             field("ports", "list", "Ports", { { "value", QVariantList { QVariantMap { { "port", 80 }, { "on", true } } } }, { "columns", QVariantList { QVariantMap { { "key", "port" }, { "label", "Port" }, { "kind", "number" }, { "width", 300 } }, QVariantMap { { "key", "name" }, { "label", "Service" }, { "width", 400 } }, QVariantMap { { "key", "on" }, { "label", "On" }, { "kind", "check" }, { "width", 40 } } } }, { "addText", "Add a port" } }
+               ),
+            field("media", "list", "Media", { { "value", QVariantList { QVariantMap { { "kind", "file" }, { "path", "a.mp4" } }, QVariantMap { { "kind", "stream" }, { "path", "rtsp://x" } } } }, { "columns", QVariantList { QVariantMap { { "key", "kind" }, { "label", "Kind" }, { "kind", "choice" }, { "width", 120 }, { "choices", choiceList({ "File", "Stream" }) } }, QVariantMap { { "key", "path" }, { "label", "Plays" }, { "width", 300 }, { "choose", QVariantMap { { "by", "kind" }, { "modes", QVariantMap { { "file", QVariantMap { { "filters", QStringList { "Video files (*.mp4)" } } } } } } } } } } } }
+               ),
+            field("none", "list", "Nothing", { { "value", QVariantList {} }, { "columns", QVariantList { QVariantMap { { "key", "a" }, { "label", "Heading A" } }, QVariantMap { { "key", "b" }, { "label", "Heading B" } } } }, { "empty", "Nothing listed." } }
                ),
             field("postcard", "item", "POST card", { { "help", "Shows the BIOS's codes" } }
                ),
@@ -537,6 +542,25 @@ TEST_F(HardwareUi, AListFitsItsColumnsInTheForm)
     EXPECT_LE(head->mapToScene(QPointF(head->width(), 0)).x(), list->mapToScene(QPointF(list->width(), 0)).x());
 }
 
+/* A dialog widens for a list wider than it, so the list's columns keep
+   their widths while the window has room */
+TEST_F(HardwareUi, ADialogWidensForAWideList)
+{
+    QQuickWindow *quick = open();
+    ASSERT_NE(quick, nullptr);
+
+    QMetaObject::invokeMethod(window.get(), "act", Q_ARG(QVariant, QStringLiteral("card")), Q_ARG(QVariant, QStringLiteral("options")));
+    settle(quick);
+    QQuickItem *head = findItem(quick->contentItem(), [](const QQuickItem *i) { return i->inherits("QQuickText") && (i->property("text").toString() == QLatin1String("Service")); });
+    ASSERT_NE(head, nullptr);
+    QQuickItem *list = head->parentItem();
+    while (list && !QString::fromLatin1(list->metaObject()->className()).startsWith(QLatin1String("ListField")))
+        list = list->parentItem();
+    ASSERT_NE(list, nullptr);
+    EXPECT_EQ(list->property("shrink").toReal(), 1.0);
+    EXPECT_EQ(head->width(), 400);
+}
+
 /* Every cell of a table row sits on the row's middle line */
 TEST_F(HardwareUi, AListRowsCellsShareTheirMiddle)
 {
@@ -607,6 +631,83 @@ TEST_F(HardwareUi, AMenuEntrySaysWhatItLeaves)
     ASSERT_NE(remove, nullptr);
     EXPECT_EQ(remove->property("subtext").toString(), QStringLiteral("The image file stays"));
     EXPECT_TRUE(textsOf(remove).contains(QStringLiteral("The image file stays")));
+}
+
+/* A list that is empty says what it is for and shows only its Add button */
+TEST_F(HardwareUi, AnEmptyListShowsNoColumnHeads)
+{
+    QQuickWindow *quick = open();
+    ASSERT_NE(quick, nullptr);
+
+    QMetaObject::invokeMethod(window.get(), "act", Q_ARG(QVariant, QStringLiteral("card")), Q_ARG(QVariant, QStringLiteral("options")));
+    settle(quick);
+    const QStringList texts = textsOf(quick->contentItem());
+    EXPECT_TRUE(texts.contains(QStringLiteral("Nothing listed.")));
+    EXPECT_FALSE(texts.contains(QStringLiteral("Heading A")));
+    EXPECT_TRUE(texts.contains(QStringLiteral("Plays")));
+}
+
+/* A file cell offers Choose… on the rows whose kind takes a file, and
+   Choose… opens the system's file dialog */
+TEST_F(HardwareUi, AListOffersChooseOnTheRowsThatTakeAFile)
+{
+    QQuickWindow *quick = open();
+    ASSERT_NE(quick, nullptr);
+
+    QMetaObject::invokeMethod(window.get(), "act", Q_ARG(QVariant, QStringLiteral("card")), Q_ARG(QVariant, QStringLiteral("options")));
+    settle(quick);
+    QQuickItem *file = findItem(quick->contentItem(), [](const QQuickItem *i) {
+        return i->inherits("QQuickTextInput") && (i->property("text").toString() == QLatin1String("a.mp4"));
+    });
+    ASSERT_NE(file, nullptr);
+    QQuickItem *list = file->parentItem();
+    while (list && !QString::fromLatin1(list->metaObject()->className()).startsWith(QLatin1String("ListField")))
+        list = list->parentItem();
+    ASSERT_NE(list, nullptr);
+
+    QList<QQuickItem *>                     chooses;
+    const std::function<void(QQuickItem *)> collect = [&](QQuickItem *item) {
+        if (!item->isVisible())
+            return;
+        if (QString::fromLatin1(item->metaObject()->className()).startsWith(QLatin1String("Button")) && (item->property("text").toString() == QStringLiteral("Choose…")))
+            chooses << item;
+        for (QQuickItem *child : item->childItems())
+            collect(child);
+    };
+    collect(list);
+    ASSERT_EQ(chooses.size(), 1);
+    EXPECT_NEAR(chooses.first()->mapToScene(QPointF(0, chooses.first()->height() / 2)).y(), file->mapToScene(QPointF(0, file->height() / 2)).y(), 1);
+
+    /* The list may lie below the dialog's fold */
+    QObject *picker = chooses.first()->findChild<QObject *>(QStringLiteral("picker"));
+    ASSERT_NE(picker, nullptr);
+    QMetaObject::invokeMethod(chooses.first(), "clicked");
+    ASSERT_TRUE(QTest::qWaitFor([picker] { return picker->property("item").value<QObject *>() != nullptr; }, 2000));
+
+    /* With the row's kinds of file */
+    const QVariantMap field = picker->property("item").value<QObject *>()->property("field").value<QJSValue>().toVariant().toMap();
+    EXPECT_EQ(field.value(QStringLiteral("filters")).toStringList(), QStringList { "Video files (*.mp4)" });
+}
+
+/* Choose… opens where the field's file is */
+TEST_F(HardwareUi, ChooseOpensWhereTheFileIs)
+{
+    QQuickWindow *quick = open();
+    ASSERT_NE(quick, nullptr);
+
+    QMetaObject::invokeMethod(window.get(), "act", Q_ARG(QVariant, QStringLiteral("card")), Q_ARG(QVariant, QStringLiteral("options")));
+    settle(quick);
+    QQuickItem *file = findItem(quick->contentItem(), [](const QQuickItem *i) {
+        return i->inherits("QQuickTextInput") && (i->property("text").toString() == QLatin1String("/roms/sb16.bin"));
+    });
+    ASSERT_NE(file, nullptr);
+    QObject *picker = nullptr;
+    for (QQuickItem *up = file; up && !picker; up = up->parentItem())
+        picker = up->findChild<QObject *>(QStringLiteral("picker"));
+    ASSERT_NE(picker, nullptr);
+    picker->setProperty("active", true);
+    ASSERT_TRUE(QTest::qWaitFor([picker] { return picker->property("item").value<QObject *>() != nullptr; }, 2000));
+    EXPECT_EQ(picker->property("item").value<QObject *>()->property("folder").toString(), QStringLiteral("file:///roms"));
 }
 
 TEST_F(HardwareUi, ABusyFormShowsOnlyItsProgress)

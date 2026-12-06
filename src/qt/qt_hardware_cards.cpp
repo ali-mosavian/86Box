@@ -547,6 +547,38 @@ namespace {
         return tr("Images (%1)").arg(patterns.join(QLatin1Char(' ')));
     }
 
+    QString
+    videoFilter()
+    {
+        return tr("Video files (*.mp4 *.mkv *.avi *.mov *.webm *.mpg *.mpeg *.m4v *.wmv *.ts *.gif)");
+    }
+
+    QString
+    audioFilter()
+    {
+        return tr("Sound files (*.mp3 *.ogg *.oga *.opus *.flac *.wav *.m4a *.aac *.wma)");
+    }
+
+    /* What Choose… picks in a station list's path cell: a file of these
+       kinds on the rows whose source is one of these, under the source's
+       name */
+    QVariantMap
+    chooseBySource(const Choices &named, const QList<QPair<int, QStringList>> &sources)
+    {
+        QVariantMap modes;
+        for (const auto &source : sources) {
+            const auto name = std::find_if(named.cbegin(), named.cend(), [&source](const Choice &c) { return c.value.toInt() == source.first; });
+            modes.insert(QString::number(source.first), QVariantMap {
+                                                            { QStringLiteral("label"),   (name != named.cend()) ? name->text : QString()     },
+                                                            { QStringLiteral("filters"), source.second + QStringList { tr("All files (*)") } }
+            });
+        }
+        return {
+            { QStringLiteral("by"),    QStringLiteral("source") },
+            { QStringLiteral("modes"), modes                    }
+        };
+    }
+
     /* Why the video input cannot work as the draft has it, or nothing */
     QString
     inputProblem(const Draft &draft)
@@ -715,14 +747,18 @@ namespace {
                 if (std::none_of(channels.cbegin(), channels.cend(), [channel](const Choice &c) { return c.value.toInt() == channel; }))
                     channels.append({ channel, tr("%1 (not in this standard)").arg(channel) });
             }
-            QVariantMap channelColumn = column(QStringLiteral("channel"), tr("Channel"), QStringLiteral("choice"), 170, video_input_rf_plan(standard)->first);
+            QVariantMap channelColumn = column(QStringLiteral("channel"), tr("Channel"), QStringLiteral("choice"), 210, video_input_rf_plan(standard)->first);
             channelColumn.insert(QStringLiteral("choices"), choiceMaps(channels));
             QVariantMap nameColumn = column(QStringLiteral("name"), tr("Name"), QStringLiteral("text"), 130, QString());
             nameColumn.insert(QStringLiteral("placeholder"), tr("(none)"));
             QVariantMap sourceColumn = column(QStringLiteral("source"), tr("Programme"), QStringLiteral("choice"), 140, int(TV_STATION_SOURCE_FILE));
             sourceColumn.insert(QStringLiteral("choices"), choiceMaps(tvSources()));
-            QVariantMap pathColumn = column(QStringLiteral("path"), tr("File, address or colour"), QStringLiteral("text"), 240, QString());
+            QVariantMap pathColumn = column(QStringLiteral("path"), tr("File, address or colour"), QStringLiteral("text"), 300, QString());
             pathColumn.insert(QStringLiteral("placeholder"), tr("A file, a stream address, or #RRGGBB"));
+            pathColumn.insert(QStringLiteral("choose"), chooseBySource(tvSources(), {
+                                                                                        { TV_STATION_SOURCE_FILE,  { videoFilter() } },
+                                                                                        { TV_STATION_SOURCE_IMAGE, { imageFilter() } }
+            }));
 
             return QList<QVariantMap> {
                 note(QStringLiteral("intro"), tr("What the capture card's tuner finds on each channel.")),
@@ -962,8 +998,12 @@ namespace {
             name.insert(QStringLiteral("placeholder"), tr("(none)"));
             QVariantMap source = column(QStringLiteral("source"), tr("Programme"), QStringLiteral("choice"), 150, int(FM_RADIO_SOURCE_FILE));
             source.insert(QStringLiteral("choices"), choiceMaps(fmSources()));
-            QVariantMap path = column(QStringLiteral("path"), tr("File, address or tone"), QStringLiteral("text"), 220, QString());
+            QVariantMap path = column(QStringLiteral("path"), tr("File, address or tone"), QStringLiteral("text"), 300, QString());
             path.insert(QStringLiteral("placeholder"), tr("A file, a stream address, or a tone in Hz"));
+            /* Sound from a video file too */
+            path.insert(QStringLiteral("choose"), chooseBySource(fmSources(), {
+                                                                                  { FM_RADIO_SOURCE_FILE, { audioFilter(), videoFilter() } }
+            }));
             QVariantMap stereo = column(QStringLiteral("stereo"), tr("Stereo"), QStringLiteral("check"), 60, true);
 
             return QList<QVariantMap> {
@@ -1439,8 +1479,7 @@ addDisplay(Table &table, Host &host)
         return inputShown(draft) && ((inputMode(draft) == VIDEO_INPUT_FILE) || (inputMode(draft) == VIDEO_INPUT_RAW));
     };
     file.extras = [](const Draft &draft) {
-        const QString filter = (inputMode(draft) == VIDEO_INPUT_RAW) ? tr("Raw YUYV video (*.yuv *.raw)")
-                                                                     : tr("Video files (*.mp4 *.mkv *.avi *.mov *.webm *.mpg *.mpeg *.m4v *.wmv *.ts *.gif)");
+        const QString filter = (inputMode(draft) == VIDEO_INPUT_RAW) ? tr("Raw YUYV video (*.yuv *.raw)") : videoFilter();
         return QVariantMap {
             { QStringLiteral("filters"), QStringList { filter, tr("All files (*)") } }
         };
