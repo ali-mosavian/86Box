@@ -21,6 +21,7 @@
 #include "qt_machine_history.hpp"
 #include "qt_machine_images.hpp"
 #include "qt_machine_lights.hpp"
+#include "qt_machine_rate.hpp"
 #include "qt_quick_devices.hpp"
 
 #include <QCoreApplication>
@@ -593,6 +594,35 @@ TEST(IndicatorLights, ReadsNothingOnceCleared)
     const int reads = fake.reads;
     fake.lights.poll();
     EXPECT_EQ(fake.reads, reads);
+}
+
+/* The rate shows once two seconds agree, as 70 and 71 do */
+TEST(SteadyRate, ShowsARateOnceTwoReadingsAgree)
+{
+    SteadyRate rate;
+    EXPECT_FALSE(rate.take(70));
+    EXPECT_EQ(rate.rate(), 0);
+    EXPECT_TRUE(rate.take(70));
+    EXPECT_EQ(rate.rate(), 70);
+    /* A second's frames go one up or down; the rate stays put */
+    EXPECT_FALSE(rate.take(71));
+    EXPECT_FALSE(rate.take(70));
+    EXPECT_EQ(rate.rate(), 70);
+}
+
+/* While the BIOS switches modes the readings jump about; the last steady
+   rate stays until a new one holds */
+TEST(SteadyRate, KeepsTheLastSteadyRateWhileModesChange)
+{
+    SteadyRate rate;
+    rate.take(70);
+    rate.take(70);
+    EXPECT_FALSE(rate.take(13));
+    EXPECT_FALSE(rate.take(42));
+    EXPECT_EQ(rate.rate(), 70);
+    EXPECT_FALSE(rate.take(60));
+    EXPECT_TRUE(rate.take(60));
+    EXPECT_EQ(rate.rate(), 60);
 }
 
 int

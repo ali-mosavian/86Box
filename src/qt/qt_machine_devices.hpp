@@ -23,6 +23,7 @@
 #include "qt_machine_disksets.hpp"
 #include "qt_machine_images.hpp"
 #include "qt_machine_lights.hpp"
+#include "qt_machine_rate.hpp"
 #include "qt_quick_devices.hpp"
 
 #include <QTimer>
@@ -81,7 +82,7 @@ private:
     QTimer          lightTimer;
     QTimer          rateTimer;
     IndicatorLights indicators;
-    int             refreshRate  = 0;
+    SteadyRate      refreshRate;
     MachineSound *machineSound = nullptr;
     ImageJob      job;
     DiskSets        sets;

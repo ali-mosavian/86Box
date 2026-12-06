@@ -209,13 +209,15 @@ MachineDevices::MachineDevices(QObject *parent)
     setSound(machineSound);
     lightTimer.setInterval(LightsInterval);
     connect(&lightTimer, &QTimer::timeout, this, &MachineDevices::poll);
-    /* The refresh rate is the frames the screen showed in the last second */
+    /* The refresh rate is the frames the screen showed in the last second,
+       once steady */
     rateTimer.setInterval(1000);
     connect(&rateTimer, &QTimer::timeout, this, [this] {
-        refreshRate = monitors[0].mon_actualrenderedframes.load();
-        for (int i = 0; i < sources.size(); i++) {
-            if (sources[i].type == Source::Screen)
-                refreshRow(i);
+        if (refreshRate.take(monitors[0].mon_actualrenderedframes.load())) {
+            for (int i = 0; i < sources.size(); i++) {
+                if (sources[i].type == Source::Screen)
+                    refreshRow(i);
+            }
         }
         refreshPorts();
     });
@@ -483,10 +485,10 @@ MachineDevices::rowOf(const Source &source) const
             }
         case Source::Screen:
             {
-                /* The picture's size and, once a second has gone by, its refresh rate */
+                /* The picture's size and, once steady, its refresh rate */
                 QString size = QStringLiteral("%1 × %2").arg(monitors[0].mon_xsize).arg(monitors[0].mon_ysize);
-                if (refreshRate > 0)
-                    size = tr("%1 · %2 Hz").arg(size, QString::number(refreshRate) + (monitors[0].mon_interlace ? QStringLiteral("i") : QString()));
+                if (refreshRate.rate() > 0)
+                    size = tr("%1 · %2 Hz").arg(size, QString::number(refreshRate.rate()) + (monitors[0].mon_interlace ? QStringLiteral("i") : QString()));
                 const bool asleep = monitors[0].mon_dpms;
                 return {
                     { QStringLiteral("id"),    QStringLiteral("screen")                                                  },
