@@ -7,8 +7,7 @@
  *          This file is part of the 86Box distribution.
  *
  *          Starts the Qt Quick UI: the Library window, which qt_main opens
- *          as the VM manager unless BEIGEBOX_CLASSIC_UI is set, the
- *          developer galleries, the Hardware page, and the windows a
+ *          as the VM manager, the developer galleries, the Hardware page, and the windows a
  *          machine's process opens, such as Preferences, About, the memory
  *          viewer and the slot list.
  *          It joins the app's VMManagerLibrary, UserRomSet, global settings
@@ -23,7 +22,7 @@
 #include "qt_about_updates.hpp"
 #include "qt_hardware_page.hpp"
 #include "qt_models_common.hpp"
-#include "qt_preferences.hpp"
+#include "qt_languages.hpp"
 #include "qt_preferences_table.hpp"
 #include "qt_quick_colorscheme.hpp"
 #include "qt_quick_engine.hpp"
@@ -39,8 +38,8 @@
 #include "qt_vmmanager_model.hpp"
 #include "qt_vmmanager_store.hpp"
 
-#include <QApplication>
 #include <QDesktopServices>
+#include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QKeyEvent>
 #include <QPointer>
@@ -82,19 +81,16 @@ namespace {
     }
 
     /* Sets up an engine for the app's Qt Quick windows. The first call also
-       takes the UI's language and lets the widget windows follow color
-       scheme changes made in them. */
+       takes the UI's language and hands color scheme changes made in them
+       to Qt. */
     void
     setupEngine(QQmlEngine *engine)
     {
         static const bool following = [] {
             applyLanguage();
-            QObject::connect(ColorSchemeSetting::instance(), &ColorSchemeSetting::changed, qApp, [] {
 #ifdef HAS_COLOR_SCHEME_HINT
-                util::applyColorScheme();
+            QObject::connect(ColorSchemeSetting::instance(), &ColorSchemeSetting::changed, qApp, [] { util::applyColorScheme(); });
 #endif
-                util::applyStyle();
-            });
             return true;
         }();
         Q_UNUSED(following);
@@ -300,8 +296,8 @@ loadWindow(QQmlApplicationEngine *engine, const QByteArray &type, const QVariant
 void
 applySettings(QQmlEngine *engine)
 {
-    Preferences::loadTranslators(QCoreApplication::instance());
-    Preferences::reloadStrings();
+    Languages::loadTranslators(QCoreApplication::instance());
+    Languages::reloadStrings();
     applyLanguage();
     ColorSchemeSetting::instance()->refresh();
     engine->retranslate();
@@ -321,7 +317,7 @@ runGallery()
     if (!loadWindow(&engine, type, properties))
         return 1;
 
-    return QApplication::exec();
+    return QGuiApplication::exec();
 }
 
 int
@@ -373,7 +369,7 @@ runLibrary()
     if (auto *appUpdates = qobject_cast<AppUpdates *>(hooks.updates.data()))
         appUpdates->checkAtStart(vmm_update_check);
 
-    return QApplication::exec();
+    return QGuiApplication::exec();
 }
 
 bool
@@ -389,7 +385,7 @@ runHardware()
     if (!loadWindow(&engine, "HardwareWindow", properties))
         return false;
 
-    QApplication::exec();
+    QGuiApplication::exec();
     return page.startWanted();
 }
 

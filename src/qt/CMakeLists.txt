@@ -6,9 +6,9 @@
 #
 #          This file is part of the 86Box distribution.
 #
-#          CMake build script for the Qt UI: ui, the library of its windows,
-#          dialogs and VM manager, with the Qt Quick UI when QUICK_UI is on,
-#          and their tests. 86Box links ui.
+#          CMake build script for the Qt UI: ui, the library of the Qt
+#          Quick UI's windows, the machine window's host side and the VM
+#          manager, and their tests. 86Box links ui.
 #
 # Authors: David Hrdlička, <hrdlickadavid@outlook.com>
 #          Jasmine Iwanek, <jriwanek@gmail.com>
@@ -25,12 +25,6 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-if (USE_QT6)
-    set(QT_MAJOR 6)
-else()
-    set(QT_MAJOR 5)
-endif()
-
 if (QT6_FORCE_DYNAMIC)
     set(QT_STATIC OFF)
 else()
@@ -38,13 +32,13 @@ else()
 endif()
 
 if(QT_STATIC AND MINGW)
-    set(CMAKE_PREFIX_PATH "$ENV{MSYSTEM_PREFIX}/qt${QT_MAJOR}-static")
+    set(CMAKE_PREFIX_PATH "$ENV{MSYSTEM_PREFIX}/qt6-static")
 endif()
 
 if(VCPKG_TOOLCHAIN AND VCPKG_USE_HOST_TOOLS)
-    set(QT_HOST_PATH "${VCPKG_INSTALLED_DIR}/${VCPKG_HOST_TRIPLET}/tools/Qt${QT_MAJOR}")
+    set(QT_HOST_PATH "${VCPKG_INSTALLED_DIR}/${VCPKG_HOST_TRIPLET}/tools/Qt6")
     set(QT_HOST_PATH_CMAKE_DIR ${VCPKG_INSTALLED_DIR}/${VCPKG_HOST_TRIPLET})
-    set(Qt${QT_MAJOR}LinguistTools_ROOT ${QT_HOST_PATH_CMAKE_DIR})
+    set(Qt6LinguistTools_ROOT ${QT_HOST_PATH_CMAKE_DIR})
 endif()
 
 # CMake is a bitch and calls the Harfbuzz config twice on MinGW + Qt6
@@ -52,12 +46,13 @@ endif()
 set(CMAKE_FIND_PACKAGE_PREFER_CONFIG OFF)
 
 find_package(Threads REQUIRED)
-find_package(Qt${QT_MAJOR} COMPONENTS Core Widgets Network OpenGL Gui REQUIRED)
-find_package(Qt${QT_MAJOR}LinguistTools REQUIRED NO_CMAKE_FIND_ROOT_PATH)
+# Qt 6.4 or later: the Qt Quick UI's QML needs it
+find_package(Qt6 6.4 COMPONENTS Core Widgets Network OpenGL Gui REQUIRED)
+find_package(Qt6LinguistTools REQUIRED NO_CMAKE_FIND_ROOT_PATH)
 
 if(APPLE AND MOLTENVK)
     include(CheckCXXSourceCompiles)
-    set(CMAKE_REQUIRED_LIBRARIES Qt${QT_MAJOR}::Gui)
+    set(CMAKE_REQUIRED_LIBRARIES Qt6::Gui)
     unset(QT_HAS_VULKAN CACHE)
     check_cxx_source_compiles("#include <QtGui/qtguiglobal.h>
 #if !QT_CONFIG(vulkan)
@@ -72,22 +67,18 @@ int main() { return 0; }
     endif()
 endif()
 
-if(USE_QT6)
-    set(QT_NO_PRIVATE_MODULE_WARNING ON)
-    if(USE_QT6_BELOW10)
-        find_package(Qt6 COMPONENTS Gui)
-    else()
-        find_package(Qt6 COMPONENTS GuiPrivate)
-    endif()
+set(QT_NO_PRIVATE_MODULE_WARNING ON)
+if(USE_QT6_BELOW10)
+    find_package(Qt6 COMPONENTS Gui)
 else()
-    include_directories(${Qt5Gui_PRIVATE_INCLUDE_DIRS})
+    find_package(Qt6 COMPONENTS GuiPrivate)
 endif()
 
 # The MSYS2 static Qt 6 finds its third-party libraries through CMake
 # modules that don't know about their static dependencies, so append
 # those to the imported targets to keep them after the library itself
 # on the link line.
-if(QT_STATIC AND MINGW AND USE_QT6)
+if(QT_STATIC AND MINGW)
     find_package(PkgConfig REQUIRED)
     if(TARGET TIFF::TIFF)
         pkg_check_modules(LIBTIFF libtiff-4)
@@ -100,10 +91,9 @@ if(QT_STATIC AND MINGW AND USE_QT6)
 endif()
 
 # TODO: Is this the correct way to do this, and is it required on any
-# other platforms or with Qt 5?
-if(APPLE AND USE_QT6 AND VCPKG_TOOLCHAIN)
+# other platforms?
+if(APPLE AND VCPKG_TOOLCHAIN)
     find_package(Qt6Gui/Qt6QCocoaIntegrationPlugin REQUIRED)
-    find_package(Qt6Widgets/Qt6QMacStylePlugin REQUIRED)
     find_package(Qt6Gui/Qt6QICOPlugin REQUIRED)
     find_package(Qt6Gui/Qt6QICNSPlugin REQUIRED)
 endif()
@@ -141,148 +131,10 @@ add_library(ui STATIC
     qt_machine_host.hpp
     qt_machine_media.cpp
 
-    qt_mainwindow.cpp
-    qt_mainwindow.hpp
-    qt_mainwindow.ui
-    qt_machinestatus.cpp
-    qt_machinestatus.hpp
-    qt_mediamenu.cpp
-    qt_mediamenu.hpp
-    qt_rendererstack.cpp
-    qt_rendererstack.hpp
-    qt_rendererstack.ui
-    qt_renderercommon.cpp
-    qt_renderercommon.hpp
-    qt_softwarerenderer.cpp
-    qt_softwarerenderer.hpp
-    qt_openglrenderer.cpp
-    qt_openglrenderer.hpp
-    qt_glsl_parser.cpp
-    qt_about.cpp
-    qt_about.hpp
-
-    qt_pageddialog.cpp
-    qt_pageddialog.hpp
-    qt_pageddialog.ui
-
-    qt_preferences.cpp
-    qt_preferences.hpp
-
-    qt_preferencesgeneral.cpp
-    qt_preferencesgeneral.hpp
-    qt_preferencesgeneral.ui
-    qt_preferencesemulator.cpp
-    qt_preferencesemulator.hpp
-    qt_preferencesemulator.ui
-    qt_preferencessound.cpp
-    qt_preferencessound.hpp
-    qt_preferencessound.ui
-    qt_preferencesinput.cpp
-    qt_preferencesinput.hpp
-    qt_preferencesinput.ui
-    qt_preferenceskeybindings.cpp
-    qt_preferenceskeybindings.hpp
-    qt_preferenceskeybindings.ui
-    qt_preferencesmanager.cpp
-    qt_preferencesmanager.hpp
-    qt_preferencesmanager.ui
-
-    qt_settings.cpp
-    qt_settings.hpp
-
-    qt_settingsmachine.cpp
-    qt_settingsmachine.hpp
-    qt_settingsmachine.ui
-    qt_settingsdisplay.cpp
-    qt_settingsdisplay.hpp
-    qt_settingsdisplay.ui
-    qt_settingsinput.cpp
-    qt_settingsinput.hpp
-    qt_settingsinput.ui
-    qt_settingssound.cpp
-    qt_settingssound.hpp
-    qt_settingssound.ui
-    qt_settingsnetwork.cpp
-    qt_settingsnetwork.hpp
-    qt_settingsnetwork.ui
-
-    qt_slirpforwardingdialog.cpp
-    qt_slirpforwardingdialog.hpp
-    qt_settingsports.cpp
-    qt_settingsports.hpp
-    qt_settingsports.ui
-    qt_settingsstoragecontrollers.cpp
-    qt_settingsstoragecontrollers.hpp
-    qt_settingsstoragecontrollers.ui
-    qt_settingsharddisks.cpp
-    qt_settingsharddisks.hpp
-    qt_settingsharddisks.ui
-    qt_settingsfloppycdrom.cpp
-    qt_settingsfloppycdrom.hpp
-    qt_settingsfloppycdrom.ui
-    qt_settingsotherremovable.cpp
-    qt_settingsotherremovable.hpp
-    qt_settingsotherremovable.ui
-    qt_settingsotherperipherals.cpp
-    qt_settingsotherperipherals.hpp
-    qt_settingsotherperipherals.ui
-    qt_settingspcmcia.cpp
-    qt_settingspcmcia.hpp
-    qt_pccard_menu.cpp
-    qt_pccard_menu.hpp
-    qt_settings_bus_tracking.cpp
-    qt_settings_bus_tracking.hpp
-    qt_settings_completer.cpp
-    qt_settings_completer.hpp
-
-    qt_deviceconfig.cpp
-    qt_deviceconfig.hpp
-    qt_deviceconfig.ui
-    qt_joystickconfiguration.cpp
-    qt_joystickconfiguration.hpp
-    qt_joystickconfiguration.ui
-    qt_keybind.cpp
-    qt_keybind.hpp
-    qt_keybind.ui
-    qt_singlekeyseqedit.cpp
-    qt_singlekeyseqedit.hpp
-
-    qt_filefield.cpp
-    qt_filefield.hpp
-    qt_filefield.ui
-    qt_newfloppydialog.cpp
-    qt_newfloppydialog.hpp
-    qt_newfloppydialog.ui
-
-    qt_newflashdialog.cpp
-    qt_newflashdialog.hpp
-    qt_harddiskdialog.cpp
-    qt_harddiskdialog.hpp
-    qt_harddiskdialog.ui
-
-    qt_harddrive_common.cpp
-    qt_harddrive_common.hpp
+    qt_languages.cpp
+    qt_languages.hpp
     qt_models_common.cpp
     qt_models_common.hpp
-
-    qt_specifydimensions.h
-    qt_specifydimensions.cpp
-    qt_specifydimensions.ui
-    qt_soundgain.hpp
-    qt_soundgain.cpp
-    qt_soundgain.ui
-
-    qt_fmradiodialog.hpp
-    qt_fmradiodialog.cpp
-
-    qt_tvstationsdialog.hpp
-    qt_tvstationsdialog.cpp
-
-    qt_midilcd.hpp
-    qt_midilcd.cpp
-
-    qt_styleoverride.cpp
-    qt_styleoverride.hpp
     qt_util.hpp
     qt_util.cpp
     qt_video_input.hpp
@@ -291,28 +143,10 @@ add_library(ui STATIC
     qt_unixmanagerfilter.cpp
     qt_unixmanagerfilter.hpp
 
-    qt_vulkanwindowrenderer.hpp
-    qt_vulkanwindowrenderer.cpp
-
-    qt_pcidevicelist.hpp
-    qt_pcidevicelist.cpp
-    qt_pcidevicelist.ui
-
-    qt_mcadevicelist.hpp
-    qt_mcadevicelist.cpp
-    qt_mcadevicelist.ui
-
-    qt_eisadevicelist.hpp
-    qt_eisadevicelist.cpp
-    qt_eisadevicelist.ui
-
-    qt_memoryviewer.hpp
-    qt_memoryviewer.cpp
+    qt_tools_debugger.hpp
+    qt_tools_debugger.cpp
     qt_disasm.hpp
     qt_disasm.cpp
-
-    qt_mediahistorymanager.cpp
-    qt_mediahistorymanager.hpp
 
     qt_downloader.cpp
     qt_downloader.hpp
@@ -323,19 +157,6 @@ add_library(ui STATIC
     qt_vmmanager_serversocket.hpp
     qt_vmmanager_protocol.cpp
     qt_vmmanager_protocol.hpp
-    qt_vmmanager_details.hpp
-    qt_vmmanager_details.cpp
-    qt_vmmanager_details.ui
-    qt_vmmanager_addmachine.cpp
-    qt_vmmanager_addmachine.hpp
-    qt_vmmanager_detailsection.cpp
-    qt_vmmanager_detailsection.hpp
-    qt_vmmanager_detailsection.ui
-    qt_vmmanager_listviewdelegate.hpp
-    qt_vmmanager_listviewdelegate.cpp
-    qt_vmmanager_main.hpp
-    qt_vmmanager_main.cpp
-    qt_vmmanager_main.ui
     qt_vmmanager_drives.cpp
     qt_vmmanager_drives.hpp
     qt_vmmanager_parts.cpp
@@ -354,35 +175,43 @@ add_library(ui STATIC
     qt_vmmanager_runstate.hpp
     qt_vmmanager_config.cpp
     qt_vmmanager_config.hpp
-    qt_vmmanager_mainwindow.cpp
-    qt_vmmanager_mainwindow.hpp
-    qt_vmmanager_mainwindow.ui
 
     ../qt_resources.qrc
+)
+
+# The old window's renderers and shader dialogs, kept building until the
+# shader pipeline moves to the Qt Quick window; nothing opens them. They are
+# the only Qt Widgets code left, with RendererWindow in the main window's
+# place.
+target_sources(ui PRIVATE
+    qt_rendererwindow.cpp
+    qt_rendererwindow.hpp
+    qt_rendererstack.cpp
+    qt_rendererstack.hpp
+    qt_rendererstack.ui
+    qt_renderercommon.cpp
+    qt_renderercommon.hpp
+    qt_softwarerenderer.cpp
+    qt_softwarerenderer.hpp
+    qt_openglrenderer.cpp
+    qt_openglrenderer.hpp
+    qt_glsl_parser.cpp
+    qt_vulkanwindowrenderer.hpp
+    qt_vulkanwindowrenderer.cpp
 
     qt_openglshadermanagerdialog.hpp
     qt_openglshadermanagerdialog.cpp
     qt_openglshadermanagerdialog.ui
-
     qt_openglshaderconfig.hpp
     qt_openglshaderconfig.cpp
     qt_openglshaderconfig.ui
-
     qt_vulkanshadermanagerdialog.hpp
     qt_vulkanshadermanagerdialog.cpp
     qt_vulkanshadermanagerdialog.ui
-
     qt_vulkanshaderconfig.hpp
     qt_vulkanshaderconfig.cpp
     qt_vulkanshaderconfig.ui
-
     qt_slangp.hpp
-
-    qt_iconindicators.hpp
-    qt_iconindicators.cpp
-    qt_cgasettingsdialog.hpp
-    qt_cgasettingsdialog.cpp
-    qt_cgasettingsdialog.ui
 )
 
 # Build the Qt ImGui backend separately so AUTOMOC skips it.
@@ -395,10 +224,8 @@ endif()
 
 if(RDV2X_DEBUG_MENU AND RDV2X_FOUNDATION AND RDV2X_REGISTER_RESEARCH_CARDS)
     target_compile_definitions(ui PRIVATE RDV2X_DEBUG_MENU)
-    if(QUICK_UI)
-        # The Vérité's developer options in the machine window's Tools
-        target_sources(ui PRIVATE qt_machine_veritedebug.cpp qt_machine_veritedebug.hpp)
-    endif()
+    # The Vérité's developer options in the machine window's Tools
+    target_sources(ui PRIVATE qt_machine_veritedebug.cpp qt_machine_veritedebug.hpp)
 endif()
 
 add_library(osd_backend OBJECT ${OSD_DIR}/imgui/imgui_impl_opengl3.cpp ${OSD_DIR}/imgui/imgui_impl_vulkan.cpp)
@@ -415,20 +242,6 @@ endif()
 
 target_sources(ui PRIVATE qt_osd.cpp qt_osd.hpp qt_osd_raster.cpp qt_osd_raster.hpp)
 target_include_directories(ui PRIVATE ${OSD_DIR} ${OSD_DIR}/imgui)
-
-if(EMU_BUILD_NUM)
-    add_compile_definitions(UPDATE_CHECK)
-    target_sources(ui PRIVATE
-        qt_updatecheck.cpp
-        qt_updatecheck.hpp
-        qt_updatecheckdialog.cpp
-        qt_updatecheckdialog.hpp
-        qt_updatecheckdialog.ui
-        qt_updatedetails.cpp
-        qt_updatedetails.hpp
-        qt_updatedetails.ui
-    )
-endif()
 
 if(DISCORD)
     target_sources(ui PRIVATE
@@ -547,25 +360,23 @@ endif()
 
 if (WIN32)
     target_sources(ui PRIVATE
-        qt_winrawinputfilter.hpp
-        qt_winrawinputfilter.cpp
         qt_winmanagerfilter.hpp
         qt_winmanagerfilter.cpp
     )
 endif()
 
 target_link_libraries(plat PRIVATE
-    Qt${QT_MAJOR}::Widgets
-    Qt${QT_MAJOR}::Gui
-    Qt${QT_MAJOR}::Network
+    Qt6::Widgets
+    Qt6::Gui
+    Qt6::Network
     Threads::Threads
 )
 
 target_link_libraries(ui PRIVATE
-    Qt${QT_MAJOR}::Widgets
-    Qt${QT_MAJOR}::Gui
-    Qt${QT_MAJOR}::OpenGL
-    Qt${QT_MAJOR}::Network
+    Qt6::Widgets
+    Qt6::Gui
+    Qt6::OpenGL
+    Qt6::Network
     Threads::Threads
 )
 
@@ -587,46 +398,31 @@ endif()
 if(WIN32)
     if(STATIC_BUILD)
         # needed for static builds
-        if(TARGET Qt${QT_MAJOR}::QModernWindowsStylePlugin)
-            # Qt 6.7 renamed the windowsvista style plugin
-            set(QT_WINDOWS_STYLE_PLUGIN Qt${QT_MAJOR}::QModernWindowsStylePlugin)
-        else()
-            set(QT_WINDOWS_STYLE_PLUGIN Qt${QT_MAJOR}::QWindowsVistaStylePlugin)
-        endif()
-        set(QT_IMAGE_PLUGINS Qt${QT_MAJOR}::QICOPlugin)
-        if(TARGET Qt${QT_MAJOR}::QGifPlugin)
-            list(APPEND QT_IMAGE_PLUGINS Qt${QT_MAJOR}::QGifPlugin)
+        set(QT_IMAGE_PLUGINS Qt6::QICOPlugin)
+        if(TARGET Qt6::QGifPlugin)
+            list(APPEND QT_IMAGE_PLUGINS Qt6::QGifPlugin)
             target_compile_definitions(ui PRIVATE HAVE_QT_GIF_PLUGIN)
         endif()
-        if(TARGET Qt${QT_MAJOR}::QJpegPlugin)
-            list(APPEND QT_IMAGE_PLUGINS Qt${QT_MAJOR}::QJpegPlugin)
+        if(TARGET Qt6::QJpegPlugin)
+            list(APPEND QT_IMAGE_PLUGINS Qt6::QJpegPlugin)
             target_compile_definitions(ui PRIVATE HAVE_QT_JPEG_PLUGIN)
         endif()
-        qt_import_plugins(plat INCLUDE Qt${QT_MAJOR}::QWindowsIntegrationPlugin ${QT_IMAGE_PLUGINS} ${QT_WINDOWS_STYLE_PLUGIN})
+        qt_import_plugins(plat INCLUDE Qt6::QWindowsIntegrationPlugin ${QT_IMAGE_PLUGINS})
         if(AUTOMATION)
             # Headless automation selects QT_QPA_PLATFORM=offscreen. Static
             # Windows builds must import it explicitly, like the native QPA.
-            target_link_libraries(plat PRIVATE Qt${QT_MAJOR}::QOffscreenIntegrationPlugin)
+            target_link_libraries(plat PRIVATE Qt6::QOffscreenIntegrationPlugin)
         endif()
     else()
-        if(USE_QT6)
-            install(CODE "
-                get_filename_component(CMAKE_INSTALL_PREFIX_ABSOLUTE \${CMAKE_INSTALL_PREFIX} ABSOLUTE)
-                execute_process(
-                    COMMAND $<TARGET_FILE:Qt${QT_MAJOR}::windeployqt>
-                    \"\${CMAKE_INSTALL_PREFIX_ABSOLUTE}/$<TARGET_FILE_NAME:86Box>\")
-            ")
-        else()
-            find_program(WINDEPLOYQT_EXECUTABLE windeployqt)
-            if(WINDEPLOYQT_EXECUTABLE)
-                install(CODE "
-                    get_filename_component(CMAKE_INSTALL_PREFIX_ABSOLUTE \${CMAKE_INSTALL_PREFIX} ABSOLUTE)
-                    execute_process(
-                        COMMAND ${WINDEPLOYQT_EXECUTABLE}
-                        \"\${CMAKE_INSTALL_PREFIX_ABSOLUTE}/$<TARGET_FILE_NAME:86Box>\")
-                ")
-            endif()
-        endif()
+        # With the QML modules the Qt Quick UI imports, found by a scan of
+        # its folder
+        install(CODE "
+            get_filename_component(CMAKE_INSTALL_PREFIX_ABSOLUTE \${CMAKE_INSTALL_PREFIX} ABSOLUTE)
+            execute_process(
+                COMMAND $<TARGET_FILE:Qt6::windeployqt>
+                --qmldir \"${CMAKE_CURRENT_SOURCE_DIR}/quick\"
+                \"\${CMAKE_INSTALL_PREFIX_ABSOLUTE}/$<TARGET_FILE_NAME:86Box>\")
+        ")
 
         # The Qt plugins live in the vcpkg tree rather than next to the
         # binary, so point Qt at them to make the build tree runnable
@@ -634,14 +430,14 @@ if(WIN32)
         if(VCPKG_TOOLCHAIN)
             file(GENERATE
                 OUTPUT "$<TARGET_FILE_DIR:86Box>/qt.conf"
-                CONTENT "[Paths]\nPlugins = ${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}$<$<CONFIG:Debug>:/debug>/Qt${QT_MAJOR}/plugins\n")
+                CONTENT "[Paths]\nPlugins = ${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}$<$<CONFIG:Debug>:/debug>/Qt6/plugins\n")
         endif()
     endif()
 endif()
 
-# loads a macro to install Qt5 plugins on macOS
+# loads a macro to install Qt plugins on macOS
 # based on https://stackoverflow.com/questions/35612687/cmake-macos-x-bundle-with-bundleutiliies-for-qt-application
-macro(install_qt5_plugin _qt_plugin_name _runtime_plugins_var _prefix)
+macro(install_qt_plugin _qt_plugin_name _runtime_plugins_var _prefix)
     get_target_property(_qt_plugin_path "${_qt_plugin_name}" LOCATION)
     get_filename_component(_qt_plugin_path "${_qt_plugin_path}" REALPATH) #adds a check to resolve any dylib symlinks so that the plugin is correctly copied to the bundle
     if(EXISTS "${_qt_plugin_path}")
@@ -676,19 +472,19 @@ if (APPLE AND CMAKE_MACOSX_BUNDLE)
     set(INSTALL_CMAKE_DIR "${prefix}/Resources")
     set(INSTALL_LIB_DIR "${prefix}/Frameworks")
 
-    # using the install_qt5_plugin to add Qt plugins into the macOS app bundle
-    install_qt5_plugin("Qt${QT_MAJOR}::QCocoaIntegrationPlugin" RUNTIME_PLUGINS ${prefix})
-    install_qt5_plugin("Qt${QT_MAJOR}::QMacStylePlugin" RUNTIME_PLUGINS ${prefix})
-    install_qt5_plugin("Qt${QT_MAJOR}::QICOPlugin" RUNTIME_PLUGINS ${prefix})
-    install_qt5_plugin("Qt${QT_MAJOR}::QICNSPlugin" RUNTIME_PLUGINS ${prefix})
+    # using the install_qt_plugin to add Qt plugins into the macOS app bundle
+    install_qt_plugin("Qt6::QCocoaIntegrationPlugin" RUNTIME_PLUGINS ${prefix})
+    install_qt_plugin("Qt6::QICOPlugin" RUNTIME_PLUGINS ${prefix})
+    install_qt_plugin("Qt6::QICNSPlugin" RUNTIME_PLUGINS ${prefix})
 
     # Install libraries that are loaded at runtime and not linked
     install_bundle_library("${GHOSTSCRIPT_LIB}" "libgs.dylib" RUNTIME_PLUGINS ${INSTALL_LIB_DIR})
     install_bundle_library("${VDE_LIB}" "libvdeplug.dylib" RUNTIME_PLUGINS ${INSTALL_LIB_DIR})
     install_bundle_library("${MOLTENVK_LIB}" "libVulkan.dylib" RUNTIME_PLUGINS ${INSTALL_LIB_DIR})
 
+    # macdeployqt puts the QML modules in Resources/qml
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/qt.conf"
-        "[Paths]\nPlugins = PlugIns\n")
+        "[Paths]\nPlugins = PlugIns\nQmlImports = Resources/qml\n")
     install(FILES "${CMAKE_CURRENT_BINARY_DIR}/qt.conf"
         DESTINATION "${INSTALL_CMAKE_DIR}")
 
@@ -700,7 +496,7 @@ if (APPLE AND CMAKE_MACOSX_BUNDLE)
     endif()
 
     # Append Qt's lib folder which is two levels above Qt*Widgets_DIR
-    list(APPEND DIRS "${Qt${QT_MAJOR}Widgets_DIR}/../..")
+    list(APPEND DIRS "${Qt6Widgets_DIR}/../..")
 
     include(InstallRequiredSystemLibraries)
 
@@ -713,6 +509,25 @@ if (APPLE AND CMAKE_MACOSX_BUNDLE)
         set(INSTALL_NAME_TOOL \"${CMAKE_INSTALL_NAME_TOOL}\")
         include(\"${PROJECT_SOURCE_DIR}/cmake/MacBundle.cmake\")
         ")
+
+    # The QML modules the Qt Quick UI imports, found by a scan of its
+    # folder, and the libraries they need, after BundleUtilities has done
+    # the rest
+    if(TARGET Qt6::macdeployqt)
+        install(CODE "
+            get_filename_component(CMAKE_INSTALL_PREFIX_ABSOLUTE \$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX} ABSOLUTE)
+            execute_process(
+                COMMAND $<TARGET_FILE:Qt6::macdeployqt>
+                \"\${CMAKE_INSTALL_PREFIX_ABSOLUTE}/86Box.app\"
+                \"-qmldir=${CMAKE_CURRENT_SOURCE_DIR}/quick\"
+                RESULT_VARIABLE deployed)
+            if(NOT deployed EQUAL 0)
+                message(FATAL_ERROR \"macdeployqt failed: \${deployed}\")
+            endif()
+            ")
+    else()
+        message(WARNING "macdeployqt not found: the app bundle will lack the Qt Quick UI's QML modules")
+    endif()
 endif()
 
 if (UNIX AND NOT APPLE AND NOT HAIKU)
@@ -768,7 +583,7 @@ if (UNIX AND NOT APPLE AND NOT HAIKU)
             list(APPEND WL_SOURCE_VAR ${_wl_hdr} ${_wl_src})
         endforeach()
         target_link_libraries(ui PRIVATE PkgConfig::WAYLAND_CLIENT)
-        target_include_directories(ui PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${Qt${QT_MAJOR}Gui_PRIVATE_INCLUDE_DIRS})
+        target_include_directories(ui PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${Qt6Gui_PRIVATE_INCLUDE_DIRS})
         target_sources(ui PRIVATE ${WL_SOURCE_VAR} wl_mouse.cpp)
         if (XKBCOMMON_FOUND)
             target_sources(ui PRIVATE xkbcommon_wl_keyboard.cpp)
@@ -779,11 +594,11 @@ if (UNIX AND NOT APPLE AND NOT HAIKU)
         message(WARNING "Wayland client development files not found; Wayland mouse capture will be disabled.")
     endif()
 
-    # Add private headers for Qt5 if required.
+    # Add private headers if required.
     if (DEFINED QT_PRIVATE_HEADERS)
-        find_package(Qt${QT_MAJOR}Gui)
-        if (Qt${QT_MAJOR}Gui_FOUND)
-            include_directories(${Qt${QT_MAJOR}Gui_PRIVATE_INCLUDE_DIRS})
+        find_package(Qt6Gui)
+        if (Qt6Gui_FOUND)
+            include_directories(${Qt6Gui_PRIVATE_INCLUDE_DIRS})
         endif()
     endif()
 endif()
@@ -792,7 +607,7 @@ option(EMBED_QTBASE_TRANSLATIONS "Embed the base Qt translations into the execut
 
 if (EMBED_QTBASE_TRANSLATIONS)
     include(QtTranslationsDir)
-    get_target_property(QT_QMAKE_EXECUTABLE Qt${QT_MAJOR}::qmake IMPORTED_LOCATION)
+    get_target_property(QT_QMAKE_EXECUTABLE Qt6::qmake IMPORTED_LOCATION)
     qt_translations_dir("${QT_QMAKE_EXECUTABLE}" QT_TRANSLATIONS_DIR)
 endif()
 
@@ -832,101 +647,101 @@ foreach(po_file ${po_files})
     endif()
 
     add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/86box_${PO_FILE_NAME}.qm"
-                       COMMAND "$<TARGET_FILE:Qt${QT_MAJOR}::lconvert>" -i ${po_file} -o ${CMAKE_CURRENT_BINARY_DIR}/86box_${PO_FILE_NAME}.qm
+                       COMMAND "$<TARGET_FILE:Qt6::lconvert>" -i ${po_file} -o ${CMAKE_CURRENT_BINARY_DIR}/86box_${PO_FILE_NAME}.qm
                        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
                        DEPENDS "${po_file}")
     list(APPEND QM_FILES "${CMAKE_CURRENT_BINARY_DIR}/86box_${PO_FILE_NAME}.qm")
     list(APPEND QM_FILES "${po_file}")
 endforeach()
 
-# The Qt Quick UI. It grows beside the widget UI until it can replace it.
-if(QUICK_UI)
-    find_package(Qt6 COMPONENTS Qml Quick QuickControls2 Svg REQUIRED)
-    add_subdirectory(quick)
-    target_sources(ui PRIVATE qt_quick.cpp qt_quick.hpp qt_vmmanager_library.cpp qt_vmmanager_library.hpp qt_vmmanager_librarystate.hpp
-        qt_vmmanager_hardware.cpp qt_vmmanager_hardware.hpp qt_vmmanager_checks.cpp qt_vmmanager_checks.hpp
-        qt_vmmanager_setups.cpp qt_vmmanager_setups.hpp
-        qt_userromset.cpp qt_userromset.hpp qt_romfolder.cpp qt_romfolder.hpp)
-    # The Hardware page: the parts engine, the emulator's parts table by
-    # section, its dialogs and the disk image maker
-    target_sources(ui PRIVATE qt_hardware_page.cpp qt_hardware_page.hpp qt_hardware_parts.cpp qt_hardware_parts.hpp
-        qt_hardware_table.cpp qt_hardware_table.hpp qt_hardware_fieldform.cpp qt_hardware_fieldform.hpp
-        qt_hardware_system.cpp qt_hardware_cards.cpp qt_hardware_storage.cpp qt_hardware_driveforms.cpp
-        qt_hardware_driveforms.hpp qt_hardware_ports.cpp qt_hardware_deviceform.cpp qt_hardware_deviceform.hpp
-        qt_hardware_imagemaker.cpp qt_hardware_imagemaker.hpp
-        qt_hardware_disksize.cpp qt_hardware_disksize.hpp qt_hardware_forwarding.cpp qt_hardware_forwarding.hpp)
-    # The running machine's device strip
-    target_sources(ui PRIVATE qt_machine_devicemenus.cpp qt_machine_devicemenus.hpp qt_machine_history.cpp qt_machine_history.hpp
-        qt_machine_images.cpp qt_machine_images.hpp qt_machine_lights.cpp qt_machine_lights.hpp qt_machine_rate.hpp
-        qt_machine_disksets.cpp qt_machine_disksets.hpp qt_machine_drives.cpp qt_machine_drives.hpp qt_machine_ports.cpp
-        qt_machine_devices.cpp qt_machine_devices.hpp qt_machine_sound.cpp qt_machine_sound.hpp qt_machine_strip.cpp
-        qt_machine_strip.hpp)
-    # The running machine's window
-    target_sources(ui PRIVATE qt_machine_window.cpp qt_machine_window.hpp
-        qt_machine_emulator.cpp qt_machine_emulator.hpp qt_machine_frames.cpp qt_machine_frames.hpp
-        qt_machine_input.cpp qt_machine_input.hpp qt_machine_keys.cpp qt_machine_keys.hpp
-        qt_machine_messages.cpp qt_machine_messages.hpp qt_machine_pointer.cpp qt_machine_pointer.hpp
-        qt_machine_shortcuts.cpp qt_machine_shortcuts.hpp
-        qt_machine_mouse.cpp qt_machine_mouse.hpp qt_machine_keyboard.cpp qt_machine_keyboard.hpp
-        qt_machine_composite.cpp qt_machine_composite.hpp qt_machine_closing.cpp qt_machine_closing.hpp
-        qt_machine_files.cpp qt_machine_files.hpp qt_machine_tools.cpp qt_machine_tools.hpp
-        qt_machine_restart.cpp qt_machine_restart.hpp qt_machine_appsettings.cpp qt_machine_appsettings.hpp)
-    if (UNIX AND NOT APPLE AND NOT HAIKU)
-        target_sources(ui PRIVATE qt_machine_xinput2.cpp)
-    endif()
-    # The ready-made setups: a configuration and a picture each
-    qt_add_resources(ui "setups" PREFIX "/setups" BASE setups FILES
-        setups/ibmpc.cfg setups/ibmpc.svg
-        setups/vga386.cfg setups/vga386.svg
-        setups/dos486.cfg setups/dos486.svg
-        setups/win95.cfg setups/win95.svg
-        setups/win98.cfg setups/win98.svg
-        setups/winxp.cfg setups/winxp.svg)
-    # Preferences and About, over the global settings
-    target_sources(ui PRIVATE qt_preferences_table.cpp qt_preferences_table.hpp qt_about_updates.cpp qt_about_updates.hpp)
-    # They check Beigebox's own releases whenever the build names where those
-    # are; UPDATE_CHECK stays the widget windows' check of the upstream builds
-    if(NOT EMU_RELEASES_REPOSITORY STREQUAL "")
-        target_compile_definitions(ui PRIVATE APP_UPDATE_CHECK)
-    endif()
-    # The developer tools a machine's process opens
-    target_sources(ui PRIVATE qt_tools_hold.cpp qt_tools_hold.hpp qt_tools_memory.cpp qt_tools_memory.hpp
-        qt_tools_slots.cpp qt_tools_slots.hpp)
-    # What a machine's window asks the app to open in its process
-    target_sources(ui PRIVATE qt_app_pages.cpp qt_app_pages.hpp)
-    target_compile_definitions(plat PRIVATE USE_QUICK_UI)
-    # The media callbacks go through the device strip's drives
-    set_source_files_properties(qt_machine_media.cpp PROPERTIES COMPILE_DEFINITIONS USE_QUICK_UI)
-    # qt_main opens the machine's Qt Quick window
-    target_link_libraries(plat PRIVATE bbquick)
-    target_link_libraries(ui PRIVATE bbquick bbquickplugin Qt6::Qml Qt6::Quick)
-    if(QT_STATIC)
-        # A static Qt needs the QML modules the UI imports linked in. Qt
-        # passes them on from ui to 86Box, whose links take no keywords.
-        qt_import_qml_plugins(ui)
-    endif()
+# The Qt Quick UI
+find_package(Qt6 COMPONENTS Qml Quick QuickControls2 Svg REQUIRED)
+add_subdirectory(quick)
+target_sources(ui PRIVATE qt_quick.cpp qt_quick.hpp qt_vmmanager_library.cpp qt_vmmanager_library.hpp qt_vmmanager_librarystate.hpp
+    qt_vmmanager_hardware.cpp qt_vmmanager_hardware.hpp qt_vmmanager_checks.cpp qt_vmmanager_checks.hpp
+    qt_vmmanager_setups.cpp qt_vmmanager_setups.hpp
+    qt_userromset.cpp qt_userromset.hpp qt_romfolder.cpp qt_romfolder.hpp)
+# The Hardware page: the parts engine, the emulator's parts table by
+# section, its dialogs and the disk image maker
+target_sources(ui PRIVATE qt_hardware_page.cpp qt_hardware_page.hpp qt_hardware_parts.cpp qt_hardware_parts.hpp
+    qt_hardware_table.cpp qt_hardware_table.hpp qt_hardware_fieldform.cpp qt_hardware_fieldform.hpp
+    qt_hardware_system.cpp qt_hardware_cards.cpp qt_hardware_storage.cpp qt_hardware_driveforms.cpp
+    qt_hardware_driveforms.hpp qt_hardware_ports.cpp qt_hardware_deviceform.cpp qt_hardware_deviceform.hpp
+    qt_hardware_imagemaker.cpp qt_hardware_imagemaker.hpp
+    qt_hardware_disksize.cpp qt_hardware_disksize.hpp qt_hardware_forwarding.cpp qt_hardware_forwarding.hpp)
+# The running machine's device strip
+target_sources(ui PRIVATE qt_machine_devicemenus.cpp qt_machine_devicemenus.hpp qt_machine_history.cpp qt_machine_history.hpp
+    qt_machine_images.cpp qt_machine_images.hpp qt_machine_lights.cpp qt_machine_lights.hpp qt_machine_rate.hpp
+    qt_machine_disksets.cpp qt_machine_disksets.hpp qt_machine_drives.cpp qt_machine_drives.hpp qt_machine_ports.cpp
+    qt_machine_devices.cpp qt_machine_devices.hpp qt_machine_sound.cpp qt_machine_sound.hpp qt_machine_strip.cpp
+    qt_machine_strip.hpp)
+# The running machine's window
+target_sources(ui PRIVATE qt_machine_window.cpp qt_machine_window.hpp
+    qt_machine_emulator.cpp qt_machine_emulator.hpp qt_machine_frames.cpp qt_machine_frames.hpp
+    qt_machine_input.cpp qt_machine_input.hpp qt_machine_keys.cpp qt_machine_keys.hpp
+    qt_machine_messages.cpp qt_machine_messages.hpp qt_machine_pointer.cpp qt_machine_pointer.hpp
+    qt_machine_shortcuts.cpp qt_machine_shortcuts.hpp
+    qt_machine_mouse.cpp qt_machine_mouse.hpp qt_machine_keyboard.cpp qt_machine_keyboard.hpp
+    qt_machine_composite.cpp qt_machine_composite.hpp qt_machine_closing.cpp qt_machine_closing.hpp
+    qt_machine_files.cpp qt_machine_files.hpp qt_machine_tools.cpp qt_machine_tools.hpp
+    qt_machine_restart.cpp qt_machine_restart.hpp qt_machine_appsettings.cpp qt_machine_appsettings.hpp
+    qt_machine_hostinput.hpp qt_machine_graphics.cpp qt_machine_graphics.hpp)
+# Each platform's own side of the machine's keys and mouse
+if (WIN32)
+    target_sources(ui PRIVATE qt_machine_wininput.cpp)
+elseif (APPLE)
+    target_sources(ui PRIVATE qt_machine_macinput.cpp)
+elseif (HAIKU)
+    target_sources(ui PRIVATE qt_machine_haikuinput.cpp)
+else()
+    target_sources(ui PRIVATE qt_machine_unixinput.cpp qt_machine_xinput2.cpp)
+endif()
+# The ready-made setups: a configuration and a picture each
+qt_add_resources(ui "setups" PREFIX "/setups" BASE setups FILES
+    setups/ibmpc.cfg setups/ibmpc.svg
+    setups/vga386.cfg setups/vga386.svg
+    setups/dos486.cfg setups/dos486.svg
+    setups/win95.cfg setups/win95.svg
+    setups/win98.cfg setups/win98.svg
+    setups/winxp.cfg setups/winxp.svg)
+# Preferences and About, over the global settings
+target_sources(ui PRIVATE qt_preferences_table.cpp qt_preferences_table.hpp qt_about_updates.cpp qt_about_updates.hpp)
+# They check Beigebox's own releases whenever the build names where those
+# are
+if(NOT EMU_RELEASES_REPOSITORY STREQUAL "")
+    target_compile_definitions(ui PRIVATE APP_UPDATE_CHECK)
+endif()
+# The developer tools a machine's process opens
+target_sources(ui PRIVATE qt_tools_hold.cpp qt_tools_hold.hpp qt_tools_memory.cpp qt_tools_memory.hpp
+    qt_tools_slots.cpp qt_tools_slots.hpp)
+# What a machine's window asks the app to open in its process
+target_sources(ui PRIVATE qt_app_pages.cpp qt_app_pages.hpp)
+# qt_main opens the machine's Qt Quick window
+target_link_libraries(plat PRIVATE bbquick)
+target_link_libraries(ui PRIVATE bbquick bbquickplugin Qt6::Qml Qt6::Quick)
+if(QT_STATIC)
+    # A static Qt needs the QML modules the UI imports linked in. Qt
+    # passes them on from ui to 86Box, whose links take no keywords.
+    qt_import_qml_plugins(ui)
 endif()
 
 configure_file(qt_translations.qrc.in ${CMAKE_CURRENT_BINARY_DIR}/qt_translations.qrc)
 target_sources(ui PRIVATE ${QM_FILES} ${CMAKE_CURRENT_BINARY_DIR}/qt_translations.qrc)
 
 if(BUILD_TESTING)
+    # The debugger's logic on a stand-in debugger core, without a window
     add_executable(debugger_commands_tests
         ../../tests/cpu/debugger_commands_test.cpp
-        qt_memoryviewer.cpp qt_memoryviewer.hpp
+        ../../tests/cpu/debugger_helpers_test.cpp
+        ../../tests/cpu/debugger_core_stubs.cpp ../../tests/cpu/debugger_core_stubs.hpp
+        qt_tools_debugger.cpp qt_tools_debugger.hpp
     )
     target_include_directories(debugger_commands_tests PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${PROJECT_SOURCE_DIR}/src/include
         ${PROJECT_BINARY_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/tests/cpu
     )
-    target_link_libraries(debugger_commands_tests PRIVATE Qt${QT_MAJOR}::Widgets GTest::gtest)
-    if(QT_STATIC)
-        if(USE_QT6)
-            qt_import_plugins(debugger_commands_tests INCLUDE Qt6::QOffscreenIntegrationPlugin)
-        else()
-            qt5_import_plugins(debugger_commands_tests INCLUDE Qt5::QOffscreenIntegrationPlugin)
-        endif()
-    endif()
+    target_link_libraries(debugger_commands_tests PRIVATE Qt6::Core GTest::gtest)
     add_test(NAME DebuggerCommands COMMAND debugger_commands_tests)
 endif()

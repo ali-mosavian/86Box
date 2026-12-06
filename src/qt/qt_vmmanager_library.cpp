@@ -29,7 +29,6 @@
 #include "qt_vmmanager_system.hpp"
 
 #include <QDesktopServices>
-#include <QFileDialog>
 #include <QUrl>
 
 extern "C" {
@@ -196,6 +195,7 @@ VMManagerLibrary::VMManagerLibrary(VMManagerStore *store, QObject *parent)
 {
     connect(store, &VMManagerStore::scanningChanged, this, &Library::searchingChanged);
     connect(store, &VMManagerStore::windowRequested, this, &Library::windowRequested);
+    connect(store, &VMManagerStore::machineCrashed, this, &Library::failed);
     connect(store, &VMManagerStore::settingsChanged, this, &Library::settingsChanged);
 }
 
@@ -353,9 +353,9 @@ VMManagerLibrary::openScreenshots(const QString &id)
 }
 
 void
-VMManagerLibrary::importMachines()
+VMManagerLibrary::importMachines(const QUrl &picked)
 {
-    const QString folder = QFileDialog::getExistingDirectory(nullptr, tr("Bring in machines from a folder"));
+    const QString folder = picked.toLocalFile();
     if (folder.isEmpty())
         return;
 

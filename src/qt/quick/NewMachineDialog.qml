@@ -19,6 +19,8 @@ Popover {
     // The user asked to make a machine as a plan says, Library.create's
     // plan, and to start it once it is there
     signal createAndStart(var plan)
+    // The user asked to bring in machines; the window asks for the folder
+    signal importRequested()
 
     // The machine the window has picked, by id, which a copy starts from
     property string pickedId: ""
@@ -60,7 +62,7 @@ Popover {
         explanation: qsTr("Pick a folder that holds machines made with 86Box or %1. Every machine in it, and in the folders inside it, joins the library. Their files stay where they are.").arg(root.productName),
         named: false,
         customise: false,
-        primary: { text: qsTr("Choose a folder…"), iconName: "folder", run: () => root.library.importMachines() }
+        primary: { text: qsTr("Choose a folder…"), iconName: "folder", run: () => root.importRequested() }
     })
     readonly property var empty: ({
         text: qsTr("Empty"),

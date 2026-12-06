@@ -44,7 +44,7 @@ public:
     ~UserRomSet() override;
 
     void get() override;
-    void useFolder() override;
+    void useFolder(const QUrl &folder) override;
 
     /* The folder it puts the set in */
     static QString folder();

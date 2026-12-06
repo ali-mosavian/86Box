@@ -443,7 +443,7 @@ namespace {
                 { QStringLiteral("kind"), QStringLiteral("ok") }
             };
         };
-        preference.act = [cleared](const QString &) {
+        preference.act = [cleared](const QString &, const QUrl &) {
             clearRecentImages(QString::fromUtf8(vmm_path[0] ? vmm_path : vmm_path_cfg));
             *cleared = true;
         };
@@ -549,7 +549,7 @@ namespace {
         };
         if (hooks.openFolder) {
             preference.actions = [] { return QVariantList { action("open", QT_TRANSLATE_NOOP("Preferences", "Open"), "quiet") }; };
-            preference.act     = [open = hooks.openFolder](const QString &) {
+            preference.act     = [open = hooks.openFolder](const QString &, const QUrl &) {
                 open(QString::fromUtf8(vmm_path[0] ? vmm_path : vmm_path_cfg));
             };
         }
@@ -597,16 +597,18 @@ namespace {
             QVariantList list;
             if (romSet && (romSet->state() != RomSet::Ready) && (romSet->state() != RomSet::Getting) && (romSet->state() != RomSet::Installing))
                 list.append(action("get", QT_TRANSLATE_NOOP("Preferences", "Download it")));
-            list.append(action("folder", QT_TRANSLATE_NOOP("Preferences", "Change…")));
+            QVariantMap change = action("folder", QT_TRANSLATE_NOOP("Preferences", "Change…"));
+            change.insert(QStringLiteral("pick"), QStringLiteral("folder"));
+            list.append(change);
             return list;
         };
-        preference.act = [romSet = hooks.romSet](const QString &id) {
+        preference.act = [romSet = hooks.romSet](const QString &id, const QUrl &picked) {
             if (!romSet)
                 return;
             if (id == QLatin1String("get"))
                 romSet->get();
             else
-                romSet->useFolder();
+                romSet->useFolder(picked);
         };
         return preference;
     }
@@ -721,7 +723,7 @@ namespace {
                 return QVariantList();
             return QVariantList { action("check", QT_TRANSLATE_NOOP("Preferences", "Check now")) };
         };
-        preference.act = [updates = hooks.updates](const QString &) {
+        preference.act = [updates = hooks.updates](const QString &, const QUrl &) {
             if (updates)
                 updates->check();
         };
@@ -859,8 +861,9 @@ preferences(const Hooks &hooks)
               ),
         mouseSpeed(),
 #ifdef Q_OS_WINDOWS
-        toggle("inhibit_multimedia_keys", "keys", QT_TRANSLATE_NOOP("Preferences", "Keep media keys for this computer"),
-               QT_TRANSLATE_NOOP("Preferences", "Play, pause and volume keys aren't passed to the machine."), &inhibit_multimedia_keys,
+        toggle("inhibit_multimedia_keys", "keys", QT_TRANSLATE_NOOP("Preferences", "This computer ignores media keys"),
+               QT_TRANSLATE_NOOP("Preferences", "While a machine has the keyboard. The machine gets play, pause and volume keys either way."),
+               &inhibit_multimedia_keys,
                "Input", false),
 #endif
 

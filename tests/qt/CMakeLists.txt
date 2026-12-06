@@ -62,7 +62,8 @@ add_executable(machine_ui_tests machine_ui_main.cpp machine_screen_test.cpp mach
     ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_shortcuts.cpp
     machine_emulatormessages_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_messages.cpp
     machine_verite_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_veritedebug.cpp machine_scene_test.cpp
-    machine_appsettings_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_appsettings.cpp)
+    machine_appsettings_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_appsettings.cpp
+    machine_graphics_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_graphics.cpp)
 # The emulator's messages read its headers
 target_include_directories(machine_ui_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include
     ${CMAKE_BINARY_DIR}/src/include)
@@ -81,7 +82,6 @@ add_executable(machine_media_tests machine_media_test.cpp machine_drives_stubs.c
     ${CMAKE_SOURCE_DIR}/tests/utils/plat_file_stubs.cpp)
 target_include_directories(machine_media_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include
     ${CMAKE_BINARY_DIR}/src/include)
-target_compile_definitions(machine_media_tests PRIVATE USE_QUICK_UI)
 set_target_properties(machine_media_tests PROPERTIES AUTOMOC ON)
 target_link_libraries(machine_media_tests PRIVATE bbquick Qt6::Gui GTest::gtest GTest::gtest_main)
 add_test(NAME MachineMedia.Base COMMAND machine_media_tests)
@@ -98,7 +98,6 @@ add_executable(machine_strip_tests machine_strip_test.cpp machine_drives_stubs.c
     ${CMAKE_SOURCE_DIR}/src/utils/random.c ${CMAKE_SOURCE_DIR}/tests/utils/plat_file_stubs.cpp)
 target_include_directories(machine_strip_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include
     ${CMAKE_BINARY_DIR}/src/include)
-target_compile_definitions(machine_strip_tests PRIVATE USE_QUICK_UI)
 set_target_properties(machine_strip_tests PROPERTIES AUTOMOC ON)
 target_link_libraries(machine_strip_tests PRIVATE bbquick Qt6::Gui GTest::gtest)
 add_test(NAME MachineStrip.Base COMMAND machine_strip_tests)
@@ -139,7 +138,6 @@ target_link_libraries(downloader_tests PRIVATE Qt6::Core Qt6::Network GTest::gte
 add_test(NAME Downloader.Base COMMAND downloader_tests)
 
 # Getting the ROM set into the user's ROM folder, from files served from the disk
-find_package(Qt6 COMPONENTS Widgets REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(LIBARCHIVE REQUIRED IMPORTED_TARGET libarchive)
 add_executable(userromset_tests userromset_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_userromset.cpp
@@ -149,7 +147,7 @@ target_include_directories(userromset_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt $
     ${CMAKE_SOURCE_DIR}/src/include ${CMAKE_BINARY_DIR}/src/include ${CMAKE_SOURCE_DIR}/tests/utils)
 target_compile_definitions(userromset_tests PRIVATE $<$<PLATFORM_ID:Linux>:_LARGEFILE64_SOURCE>)
 set_target_properties(userromset_tests PROPERTIES AUTOMOC ON)
-target_link_libraries(userromset_tests PRIVATE Qt6::Qml Qt6::Network Qt6::Widgets PkgConfig::LIBARCHIVE GTest::gtest
+target_link_libraries(userromset_tests PRIVATE Qt6::Qml Qt6::Network PkgConfig::LIBARCHIVE GTest::gtest
     GTest::gtest_main)
 add_test(NAME UserRomSet.Base COMMAND userromset_tests)
 

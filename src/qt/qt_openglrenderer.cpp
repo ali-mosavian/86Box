@@ -19,10 +19,8 @@
  *          Copyright 2017-2020 Sarah Walker
  */
 #include "qt_renderercommon.hpp"
-#include "qt_mainwindow.hpp"
+#include "qt_rendererwindow.hpp"
 #include "qt_util.hpp"
-
-extern MainWindow *main_window;
 
 #include <QCoreApplication>
 #include <QMessageBox>

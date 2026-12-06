@@ -21,6 +21,7 @@
 #include <QTimer>
 
 #include "qt_machine_appsettings.hpp"
+#include "qt_machine_graphics.hpp"
 #include "qt_machine_restart.hpp"
 #include "qt_quick.hpp"
 
@@ -36,13 +37,10 @@
 #    endif
 #endif
 
-#ifdef WAYLAND
-#    include "wl_mouse.hpp"
-#endif
-
 extern "C" {
 #include <86box/86box.h>
 #include <86box/config.h>
+#include <86box/midi.h>
 #include <86box/plat.h>
 #include <86box/renderdefs.h>
 #include <86box/runctl.h>
@@ -110,16 +108,14 @@ MachineWindowHost::~MachineWindowHost()
     live = nullptr;
 }
 
-bool
-MachineWindowHost::supported()
+void
+MachineWindowHost::prepareGraphics()
 {
-#if defined __unix__ && !defined __HAIKU__ && !defined __APPLE__
-    /* Windows, macOS and Haiku take keys and the mouse their own ways, which
-       only the widget window has so far */
-    return platformIs("xcb") || platformIs("wayland") || platformIs("eglfs");
-#else
-    return false;
-#endif
+    static bool prepared = false;
+    if (prepared)
+        return;
+    prepared = true;
+    MachineGraphics::apply(MachineGraphics::choose(config_renderer_name(), MachineGraphics::available), video_vsync, video_vk_device);
 }
 
 void
@@ -142,6 +138,8 @@ MachineWindowHost::showMessagesAlone()
     }
     if (!alone || !scene.messages.messages()->current())
         return;
+    /* A message can come before the machine's window */
+    prepareGraphics();
     messageWindow = quick::loadWindow(&scene.engine, "MessageWindow",
                                       {
                                           { QStringLiteral("messages"),    object(scene.messages.messages()) },
@@ -168,6 +166,7 @@ MachineWindowHost::open()
     videoInputFfmpeg = video_input_ffmpeg;
     soundOutput      = soundOutputNow();
     applyRenderer();
+    prepareGraphics();
 
     window = quick::loadWindow(&scene.engine, "MachineWindow",
                                {
@@ -192,6 +191,8 @@ MachineWindowHost::open()
     connect(scene.machine->closeFlow(), &EmulatorCloseFlow::shuttingDown, this, &MachineWindowHost::keepPlace);
     connect(window, &QWindow::visibleChanged, this, &MachineWindowHost::showMessagesAlone);
     connect(scene.machine.get(), &Machine::fullScreenChanged, this, &MachineWindowHost::applySystemKeys);
+    /* A keyboard grab holds only while the window is the active one */
+    connect(window, &QWindow::activeChanged, this, &MachineWindowHost::applySystemKeys);
 
     placeWindow();
     applySystemKeys();
@@ -308,17 +309,8 @@ MachineWindowHost::applyRenderer()
 void
 MachineWindowHost::applySystemKeys()
 {
-    const bool guestTakes = AppSettings::guestTakesSystemKeys(system_keys, video_fullscreen);
-#ifdef WAYLAND
-    /* The compositor's own shortcuts */
-    if (window && platformIs("wayland")) {
-        if (guestTakes)
-            wl_keyboard_grab(window);
-        else
-            wl_keyboard_ungrab();
-    }
-#endif
-    Q_UNUSED(guestTakes)
+    if (window && scene.machine)
+        scene.machine->emulatorInput()->takeSystemKeys(window, AppSettings::guestTakesSystemKeys(system_keys, video_fullscreen));
 }
 
 void
@@ -338,10 +330,13 @@ MachineWindowHost::applyGlobalSettings()
     quick::applySettings(&scene.engine);
     /* A machine without a screen size, shape, renderer and the rest of its
        own takes the app's new ones */
-    config_follow_app();
+    const int followed = config_follow_app();
     applyRenderer();
     applySystemKeys();
     applySoundOutput();
+    /* It plays to the app's new MIDI output at once */
+    if ((followed & CONFIG_FOLLOWS_MIDI_OUT) && cpu_thread_running)
+        runctl_call_wait([](void *) { midi_config_changed(); }, nullptr);
 
     /* A new FFmpeg for the video input applies to a running input */
     const QByteArray ffmpeg(video_input_ffmpeg);

@@ -28,8 +28,9 @@ class PointerGrab {
 public:
     virtual ~PointerGrab() = default;
 
-    /* The way for this platform, or the one EMU86BOX_MOUSE names:
-       "xinput2", "wayland", "evdev" or "qt" */
+    /* The way for this platform: raw input on Windows, the Cocoa event
+       filter on macOS, the window's own moves on Haiku; elsewhere the one
+       EMU86BOX_MOUSE names: "xinput2", "wayland", "evdev" or "qt" */
     static std::unique_ptr<PointerGrab> make();
 
     /* Holds the pointer in a window, hidden */
@@ -41,8 +42,8 @@ public:
     virtual bool moved(QWindow *window, const QPoint &at) = 0;
     /* The pointer left the window while captured */
     virtual void left(QWindow *window) = 0;
-    /* Whether the guest's mouse buttons come from somewhere other than the
-       window while captured */
+    /* Whether the guest's mouse buttons and wheel come from somewhere other
+       than the window while captured */
     virtual bool takesButtons() const { return false; }
 };
 

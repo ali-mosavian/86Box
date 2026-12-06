@@ -176,6 +176,25 @@ TEST(MachineFolders, NamesTheFolderAfterTheMachine)
     EXPECT_EQ(free(QString()), QStringLiteral("Machine"));
 }
 
+/* Wiping the NVRAM deletes the nvr folder and nothing else of the machine */
+TEST(MachineFolders, WipingTheNvramLeavesTheRest)
+{
+    QTemporaryDir machine;
+    ASSERT_TRUE(machine.isValid());
+    const QDir folder(machine.path());
+    ASSERT_TRUE(folder.mkpath(QStringLiteral("nvr/sub")));
+    for (const char *name : { "86box.cfg", "nvr/ibmat.nvr", "nvr/sub/flash.bin" }) {
+        QFile file(folder.filePath(QLatin1String(name)));
+        ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+    }
+
+    EXPECT_TRUE(MachineFolders::wipeNvram(machine.path()));
+    EXPECT_FALSE(folder.exists(QStringLiteral("nvr")));
+    EXPECT_TRUE(folder.exists(QStringLiteral("86box.cfg")));
+    /* With no NVRAM there is nothing to wipe */
+    EXPECT_TRUE(MachineFolders::wipeNvram(machine.path()));
+}
+
 /* A CPU table entry's name starts with its speed */
 TEST(MachineParts, SpeedComesFromTheCpuName)
 {

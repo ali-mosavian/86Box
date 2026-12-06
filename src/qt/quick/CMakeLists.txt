@@ -8,7 +8,7 @@
 #
 #          CMake build script for Beigebox.Ui, the QML module of the Qt
 #          Quick UI: its windows, controls, C++ types, fonts and icons.
-#          src/qt builds it when QUICK_UI is on and links it into ui.
+#          src/qt builds it and links it into ui.
 #
 # Authors: Ali Mosavian
 #
@@ -86,6 +86,7 @@ qt_add_qml_module(bbquick
         TopBar.qml
         FootBar.qml
         Dialog.qml
+        PathPickerLoader.qml
         Fold.qml
         RenameDialog.qml
         NewMachineDialog.qml

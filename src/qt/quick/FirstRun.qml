@@ -14,6 +14,8 @@ Flickable {
 
     // Makes a machine from the picked setup and starts it
     signal createAndStart(string setupId)
+    // The user asked to bring in machines; the window asks for the folder
+    signal importRequested()
 
     contentWidth: width
     contentHeight: page.implicitHeight + 72
@@ -139,7 +141,7 @@ Flickable {
 
             LinkButton {
                 text: qsTr("Bring in machines from 86Box or a folder…")
-                onClicked: root.library.importMachines()
+                onClicked: root.importRequested()
             }
 
             LinkButton {

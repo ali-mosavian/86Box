@@ -8,8 +8,8 @@
  *
  *          Tests of EmulatorMessages, the emulator's messages as the
  *          design words them: a fatal error that can start the machine
- *          again, the question before a machine with unknown parts starts,
- *          and a wait with its progress and time left.
+ *          again, the questions before a machine with unknown parts or
+ *          under WinBox starts, and a wait with its progress and time left.
  *
  * Authors: Ali Mosavian
  *
@@ -123,6 +123,19 @@ TEST(EmulatorMessages, AMachineWithUnknownPartsCanHaveItsHardwareChanged)
         EXPECT_EQ(messages.confirmUnsupported(unknownParts, 1, false), each.answer) << each.choice;
         EXPECT_EQ(answer.offered, QStringList({ "Change hardware…", "Remove them and start", "Don't start" }));
         EXPECT_EQ(answer.defaultText, QStringLiteral("Don't start"));
+    }
+}
+
+/* A machine WinBox starts hears that WinBox is no longer supported, and
+   goes on only when asked to */
+TEST(EmulatorMessages, AMachineUnderWinBoxStartsOnlyWhenAskedTo)
+{
+    for (const QString &choice : { QStringLiteral("Continue"), QStringLiteral("Exit") }) {
+        EmulatorMessages messages;
+        Answer           answer(messages, choice);
+        EXPECT_EQ(messages.startUnderWinBox(), choice == QStringLiteral("Continue")) << choice.toStdString();
+        EXPECT_EQ(answer.offered, QStringList({ "Continue", "Exit" }));
+        EXPECT_EQ(answer.defaultText, QStringLiteral("Continue"));
     }
 }
 

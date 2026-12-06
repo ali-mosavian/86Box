@@ -36,10 +36,8 @@
 #include <QLocale>
 #include <QDebug>
 
-#include <QApplication>
 #include <QDir>
 #include <QFileInfo>
-#include <QMimeData>
 #include <QTemporaryFile>
 #include <QStandardPaths>
 #include <QCoreApplication>
@@ -48,17 +46,12 @@
 #include <QTimer>
 #include <QProcess>
 #include <QRegularExpression>
-#include <QKeySequence>
 
 #include <QLibrary>
 #include <QElapsedTimer>
 
-#include <QScreen>
-
-#include "qt_rendererstack.hpp"
-#include "qt_mainwindow.hpp"
+#include "qt_languages.hpp"
 #include "qt_machine_host.hpp"
-#include "qt_preferences.hpp"
 #include "qt_util.hpp"
 
 #ifndef Q_OS_WINDOWS
@@ -104,7 +97,6 @@
 static QByteArray buf;
 #endif
 extern QElapsedTimer elapsed_timer;
-extern MainWindow   *main_window;
 QElapsedTimer        elapsed_timer;
 
 static std::atomic_int      blitmx_contention = 0;
@@ -864,33 +856,15 @@ run_state_changed(void)
             plat_mouse_capture(0);
     }
 
-    if (MachineHost *host = MachineHost::current()) {
+    if (MachineHost *host = MachineHost::current())
         host->runStateChanged();
-        return;
-    }
-
-    if (changed) {
-        QString title      = main_window->getTitle();
-        QString pausedText = QObject::tr(" - PAUSED");
-        if (title.contains(pausedText))
-            title = title.left(title.indexOf(pausedText));
-        emit main_window->setTitle(paused ? title.append(pausedText) : title);
-    }
-
-    main_window->updateUiPauseState();
-    main_window->updateUiFastForwardState();
-
-#ifdef Q_OS_WINDOWS
-    if (source_hwnd)
-        PostMessage((HWND) (uintptr_t) source_hwnd, WM_SENDSTATUS, (WPARAM) paused, (LPARAM) (HWND) main_window->winId());
-#endif
 }
 
 void
 ui_notify(int what)
 {
     /* The GUI thread takes them, once there is a window */
-    QObject *gui = MachineHost::current() ? static_cast<QObject *>(QCoreApplication::instance()) : main_window;
+    QObject *gui = MachineHost::current() ? QCoreApplication::instance() : nullptr;
     if (!gui)
         return;
 
@@ -909,8 +883,6 @@ ui_notify(int what)
                     indicators_queued.clear();
                     if (MachineHost *host = MachineHost::current())
                         host->strip()->indicatorsChanged();
-                    else
-                        main_window->updateStatusEmptyIcons();
                 },
                 Qt::QueuedConnection);
             break;
@@ -940,28 +912,28 @@ plat_power_off(void)
     if (MachineHost *host = MachineHost::current())
         host->poweredOff();
     else
-        QTimer::singleShot(0, (const QWidget *) main_window, &QMainWindow::close);
+        QTimer::singleShot(0, QCoreApplication::instance(), &QCoreApplication::quit);
 }
 
 /* Converts the language code string to a numeric language ID */
 int
 plat_language_code(char *langcode)
 {
-    return Preferences::languageCodeToId(QString(langcode));
+    return Languages::codeToId(QString(langcode));
 }
 
 /* Converts the numeric language ID to a language code string */
 void
 plat_language_code_r(int id, char *outbuf, int len)
 {
-    qstrncpy(outbuf, Preferences::languageIdToCode(id).toUtf8().constData(), len);
+    qstrncpy(outbuf, Languages::idToCode(id).toUtf8().constData(), len);
     return;
 }
 
 void
 plat_ui_language(char *outbuf, int len)
 {
-    QString code = Preferences::languageIdToCode(lang_id);
+    QString code = Languages::idToCode(lang_id);
     if (code == "system")
         code = QLocale::system().uiLanguages().value(0, QLocale::system().name());
     qstrncpy(outbuf, code.toUtf8().constData(), len);
@@ -1102,10 +1074,10 @@ c16stombs(char dst[], const uint16_t src[], int len)
 #    endif
 #endif
 
-QMap<int, QByteArray> Preferences::translatedstrings;
+static QMap<int, QByteArray> translatedstrings;
 
 void
-Preferences::reloadStrings()
+Languages::reloadStrings()
 {
     translatedstrings.clear();
     translatedstrings[STRING_PCAP_ERROR_NO_DEVICES]     = QCoreApplication::translate("", "No PCap devices found. Make sure %1 is installed and that you are on a %1-compatible network connection.").arg(LIB_NAME_PCAP).toUtf8();
@@ -1186,13 +1158,13 @@ Preferences::reloadStrings()
 char *
 plat_get_string(int i)
 {
-    if (Preferences::translatedstrings.empty()) {
-        if (!Preferences::translationsLoaded)
-            Preferences::loadTranslators(QCoreApplication::instance());
-        Preferences::reloadStrings();
+    if (translatedstrings.empty()) {
+        if (!Languages::translationsLoaded())
+            Languages::loadTranslators(QCoreApplication::instance());
+        Languages::reloadStrings();
     }
 
-    return Preferences::translatedstrings[i].data();
+    return translatedstrings[i].data();
 }
 
 int

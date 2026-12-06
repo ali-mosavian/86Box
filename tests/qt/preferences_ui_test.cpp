@@ -117,11 +117,17 @@ protected:
                 QVariantMap { { "id", "open" }, { "text", "Open" }, { "kind", "quiet" } }
             };
         };
-        machines.act = [this](const QString &action) { acted << "machines " + action; };
+        machines.act = [this](const QString &action, const QUrl &) { acted << "machines " + action; };
 
         Preference roms = row("roms", "folders", Preference::None, "ROM set");
         roms.read       = [] { return QStringLiteral("/home/me/ROMs"); };
         roms.write      = nullptr;
+        roms.actions    = [] {
+            return QVariantList {
+                QVariantMap { { "id", "folder" }, { "text", "Change…" }, { "pick", "folder" } }
+            };
+        };
+        roms.act        = [this](const QString &action, const QUrl &picked) { acted << "roms " + action + " " + picked.toLocalFile(); };
         roms.status     = [] { return QVariantMap {
                                    { "text", "Complete" },
                                    { "kind", "ok"       }
@@ -137,7 +143,7 @@ protected:
                              { "ask", QVariantMap { { "title", "Clear the used-lately lists?" }, { "text", "They forget." }, { "button", "Clear" } } } }
             };
         };
-        recent.act = [this](const QString &action) { acted << "recent " + action; };
+        recent.act = [this](const QString &action, const QUrl &) { acted << "recent " + action; };
 
         Preference ffmpeg  = row("ffmpeg", "advanced", Preference::File, "FFmpeg program");
         ffmpeg.placeholder = "Found by itself";
@@ -481,6 +487,23 @@ TEST_F(PreferencesUi, AButtonWithAQuestionAsksFirst)
     settle(window);
     ASSERT_TRUE(clickText(window, QStringLiteral("Clear")));
     EXPECT_EQ(acted, QStringList { "recent clear" });
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* A button that needs a path asks for it with the system's dialog, and
+   does nothing until one is picked */
+TEST_F(PreferencesUi, AButtonThatNeedsAPathAsksForItFirst)
+{
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+
+    ASSERT_TRUE(clickText(window, QStringLiteral("Change…"), rowOf(window, "roms")));
+    EXPECT_TRUE(acted.isEmpty());
+    QObject *picker = rowOf(window, "roms")->findChild<QObject *>(QStringLiteral("pathPicker"));
+    ASSERT_NE(picker, nullptr);
+    ASSERT_TRUE(QTest::qWaitFor([picker] { return picker->property("item").value<QObject *>() != nullptr; }, 2000));
+    QMetaObject::invokeMethod(picker->property("item").value<QObject *>(), "picked", Q_ARG(QUrl, QUrl::fromLocalFile(QStringLiteral("/my/roms"))));
+    EXPECT_EQ(acted, QStringList { "roms folder /my/roms" });
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 

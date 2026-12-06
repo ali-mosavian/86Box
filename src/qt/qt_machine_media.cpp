@@ -12,8 +12,7 @@
  *          descriptors, the way the device strip mounts, which keep the
  *          used-lately lists and the settings, and then tell the drive's
  *          light, its description and the strip, which hears the image the
- *          drive had. A build without the Qt Quick UI hands them to the
- *          widget media menu.
+ *          drive had.
  *
  * Authors: Ali Mosavian
  *
@@ -27,12 +26,11 @@ extern "C" {
 #include <86box/ui.h>
 }
 
-#ifdef USE_QUICK_UI
-#    include "qt_machine_drives.hpp"
-#    include "qt_machine_host.hpp"
+#include "qt_machine_drives.hpp"
+#include "qt_machine_host.hpp"
 
 extern "C" {
-#    include <86box/cdrom.h>
+#include <86box/cdrom.h>
 }
 
 namespace {
@@ -222,130 +220,3 @@ md_reload(uint8_t id)
     reload("md", SB_MD | id, id);
 }
 }
-
-#else
-#    include "qt_mediamenu.hpp"
-
-extern "C" {
-
-void
-cassette_mount(char *fn, uint8_t wp)
-{
-    MediaMenu::ptr->cassetteMount(QString(fn), wp);
-}
-
-void
-cassette_eject(void)
-{
-    MediaMenu::ptr->cassetteEject();
-}
-
-void
-cartridge_mount(uint8_t id, char *fn, uint8_t)
-{
-    MediaMenu::ptr->cartridgeMount(id, QString(fn));
-}
-
-void
-cartridge_eject(uint8_t id)
-{
-    MediaMenu::ptr->cartridgeEject(id);
-}
-
-void
-floppy_mount(uint8_t id, char *fn, uint8_t wp)
-{
-    MediaMenu::ptr->floppyMount(id, QString(fn), wp);
-}
-
-void
-floppy_eject(uint8_t id)
-{
-    MediaMenu::ptr->floppyEject(id);
-}
-
-void
-cdrom_mount(uint8_t id, char *fn)
-{
-    MediaMenu::ptr->cdromMount(id, QString(fn));
-}
-
-void
-plat_cdrom_ui_update(uint8_t id, uint8_t)
-{
-    emit MediaMenu::ptr->onCdromUpdateUi(id);
-}
-
-void
-rdisk_eject(uint8_t id)
-{
-    MediaMenu::ptr->rdiskEject(id);
-}
-
-void
-rdisk_mount(uint8_t id, char *fn, uint8_t wp)
-{
-    MediaMenu::ptr->rdiskMount(id, QString(fn), wp);
-}
-
-void
-rdisk_reload(uint8_t id)
-{
-    MediaMenu::ptr->rdiskReloadPrev(id);
-}
-
-void
-mo_eject(uint8_t id)
-{
-    MediaMenu::ptr->moEject(id);
-}
-
-void
-mo_mount(uint8_t id, char *fn, uint8_t wp)
-{
-    MediaMenu::ptr->moMount(id, QString(fn), wp);
-}
-
-void
-mo_reload(uint8_t id)
-{
-    MediaMenu::ptr->moReloadPrev(id);
-}
-
-void
-tape_eject(uint8_t id)
-{
-    MediaMenu::ptr->tapeEject(id);
-}
-
-void
-tape_mount(uint8_t id, char *fn, uint8_t wp)
-{
-    MediaMenu::ptr->tapeMount(id, QString(fn), wp);
-}
-
-void
-tape_reload(uint8_t id)
-{
-    MediaMenu::ptr->tapeReloadPrev(id);
-}
-
-void
-md_eject(uint8_t id)
-{
-    MediaMenu::ptr->mdEject(id);
-}
-
-void
-md_mount(uint8_t id, char *fn, uint8_t wp)
-{
-    MediaMenu::ptr->mdMount(id, QString(fn), wp);
-}
-
-void
-md_reload(uint8_t id)
-{
-    MediaMenu::ptr->mdReloadPrev(id);
-}
-}
-#endif

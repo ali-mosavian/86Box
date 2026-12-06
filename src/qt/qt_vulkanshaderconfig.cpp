@@ -2,11 +2,9 @@
 #if QT_CONFIG(vulkan) && defined LIBRA_RUNTIME_VULKAN
 #include "ui_qt_vulkanshaderconfig.h"
 
-#include "qt_mainwindow.hpp"
+#include "qt_rendererwindow.hpp"
 
 #include "qt_slangp.hpp"
-
-extern MainWindow *main_window;
 
 extern "C" {
 #include <86box/86box.h>

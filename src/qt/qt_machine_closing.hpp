@@ -32,6 +32,7 @@ public:
     void   setConfirmRestart(bool ask) override;
     bool   confirmTurnOff() const override;
     void   setConfirmTurnOff(bool ask) override;
+    bool   confirmShutDown() const override;
     Step   step() const override;
     void   close(Action action, bool remember) override;
 
@@ -49,6 +50,8 @@ signals:
 
 private:
     void store(Action action);
+    /* Restart and Turn off now share the app's question setting */
+    void setConfirmReset(bool ask);
 
     EmulatorInput *input;
     bool           supervised = false;

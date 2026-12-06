@@ -21,6 +21,8 @@ QtObject {
     // The user asked for a new machine, from what a plan of Library.create
     // starts from, if anything
     signal newMachineRequested(var plan)
+    // The user asked to bring in machines; the window asks for the folder
+    signal importRequested()
 
     // A command with what it leaves out filled in
     function command(fields) {
@@ -151,7 +153,7 @@ QtObject {
     readonly property var importMachines: command({
         text: () => qsTr("Bring in machines…"),
         iconName: "folder",
-        run: () => root.library.importMachines()
+        run: () => root.importRequested()
     })
 
     readonly property var libraryCommands: [newMachine, importMachines]

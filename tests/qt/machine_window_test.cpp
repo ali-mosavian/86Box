@@ -23,6 +23,7 @@
 #include <QGuiApplication>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QWindow>
 
 using namespace machineui;
 
@@ -69,6 +70,18 @@ TEST_F(MachineWindowTest, ShowsTheMachineAndItsFrames)
     for (const char *text : { "MS-DOS 6.22", "100%", "Pause", "Ctrl+Alt+Del", "Send keys", "Power" })
         EXPECT_TRUE(shown.contains(QString::fromUtf8(text))) << text << ": " << shown.join(", ").toStdString();
     const QImage picture = window->grabWindow();
+    EXPECT_EQ(picture.pixelColor(picture.width() / 2, picture.height() / 2), QColor(200, 0, 0));
+}
+
+/* A first picture after the window is up sits in the screen's area, under
+   the bar, with every renderer: the software one placed it at the window's
+   corner */
+TEST_F(MachineWindowTest, AFirstPictureLaterSitsInTheScreensArea)
+{
+    static_cast<PaintedFrames *>(machine.screen()->frames())->draw({ 640, 480 }, qRgb(200, 0, 0));
+    settle(window);
+    const QImage picture = window->grabWindow();
+    EXPECT_NE(picture.pixelColor(5, 5), QColor(200, 0, 0));
     EXPECT_EQ(picture.pixelColor(picture.width() / 2, picture.height() / 2), QColor(200, 0, 0));
 }
 
@@ -457,9 +470,33 @@ TEST_F(MachineWindowTest, TheLibrarysTurnOffAsksAsTheWindowsDoes)
     EXPECT_EQ(machine.calls, QStringList({ "turnOff" }));
 }
 
-TEST_F(MachineWindowTest, WithoutAskingTheLibraryShutsItDownAtOnce)
+/* An open window behind another, such as the Library, comes to the front
+   to ask the Library's question */
+TEST_F(MachineWindowTest, TheLibrarysQuestionBringsTheOpenWindowToTheFront)
+{
+    QWindow library;
+    library.resize(200, 200);
+    library.show();
+    library.requestActivate();
+    ASSERT_TRUE(QTest::qWaitFor([&library] { return QGuiApplication::focusWindow() == &library; }, 1000));
+    emit machine.commandTriggered(QStringLiteral("turn_off"));
+    EXPECT_TRUE(QTest::qWaitFor([this] { return QGuiApplication::focusWindow() == window; }, 1000));
+    EXPECT_TRUE(texts().contains("Turn MS-DOS 6.22 off now?"));
+}
+
+/* Shutting the running machine down by closing is quitting it: the quit
+   question's setting decides, not Turn off now's */
+TEST_F(MachineWindowTest, ShuttingDownAsksByTheQuitSetting)
 {
     machine.closeFlow.askTurnOff = false;
+    emit machine.commandTriggered(QStringLiteral("shut_down"));
+    EXPECT_TRUE(texts().contains("Shut MS-DOS 6.22 down?"));
+    EXPECT_FALSE(machine.calls.contains(QStringLiteral("close:%1,0").arg(int(CloseFlow::ShutDown))));
+}
+
+TEST_F(MachineWindowTest, WithoutAskingTheLibraryShutsItDownAtOnce)
+{
+    machine.closeFlow.askShutDown = false;
     emit machine.commandTriggered(QStringLiteral("shut_down"));
     EXPECT_TRUE(machine.calls.contains(QStringLiteral("close:%1,0").arg(int(CloseFlow::ShutDown)))) << machine.calls.join(", ").toStdString();
 }

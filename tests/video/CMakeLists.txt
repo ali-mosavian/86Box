@@ -284,12 +284,7 @@ if(BUILD_TESTING)
     add_test(NAME VideoInput.Shared COMMAND vid_video_input_tests)
 
     if(QT)
-        if(USE_QT6)
-            set(_vid_qt_major 6)
-        else()
-            set(_vid_qt_major 5)
-        endif()
-        find_package(Qt${_vid_qt_major} COMPONENTS Core Gui Widgets REQUIRED)
+        find_package(Qt6 COMPONENTS Core Gui Widgets REQUIRED)
         add_executable(qt_video_input_image_tests
             qt_video_input_image_test.cpp
             ../../src/qt/qt_video_input.cpp
@@ -304,18 +299,18 @@ if(BUILD_TESTING)
             ${PROJECT_BINARY_DIR}/src/include
         )
         target_link_libraries(qt_video_input_image_tests PRIVATE
-            Qt${_vid_qt_major}::Core
-            Qt${_vid_qt_major}::Gui
-            Qt${_vid_qt_major}::Widgets
+            Qt6::Core
+            Qt6::Gui
+            Qt6::Widgets
         )
         if(STATIC_BUILD)
             target_compile_definitions(qt_video_input_image_tests PRIVATE QT_STATIC)
-            if(TARGET Qt${_vid_qt_major}::QGifPlugin)
-                target_link_libraries(qt_video_input_image_tests PRIVATE Qt${_vid_qt_major}::QGifPlugin)
+            if(TARGET Qt6::QGifPlugin)
+                target_link_libraries(qt_video_input_image_tests PRIVATE Qt6::QGifPlugin)
                 target_compile_definitions(qt_video_input_image_tests PRIVATE HAVE_QT_GIF_PLUGIN)
             endif()
-            if(TARGET Qt${_vid_qt_major}::QJpegPlugin)
-                target_link_libraries(qt_video_input_image_tests PRIVATE Qt${_vid_qt_major}::QJpegPlugin)
+            if(TARGET Qt6::QJpegPlugin)
+                target_link_libraries(qt_video_input_image_tests PRIVATE Qt6::QJpegPlugin)
                 target_compile_definitions(qt_video_input_image_tests PRIVATE HAVE_QT_JPEG_PLUGIN)
             endif()
         endif()

@@ -82,6 +82,7 @@ AppDir:
     env:
       XDG_DATA_DIRS: '$APPDIR/usr/local/share:$APPDIR/usr/share:$XDG_DATA_DIRS:/usr/local/share:/usr/share'
       XDG_CONFIG_DIRS: '$APPDIR/etc/xdg:$XDG_CONFIG_DIRS:/etc/xdg'
+      QML_IMPORT_PATH: !ENV '$APPDIR/usr/lib/${libdir}/qt6/qml' # if QT:BOOL=ON
     path_mappings:
     - /usr/share/ghostscript:$APPDIR/usr/share/ghostscript
   apt:
@@ -104,6 +105,7 @@ AppDir:
     - libpng16-16
     - libqt6core6t64 # if QT:BOOL=ON
     - libqt6gui6 # if QT:BOOL=ON
+    - libqt6svg6 # if QT:BOOL=ON
     - libqt6waylandclient6 # if QT:BOOL=ON
     - libqt6widgets6 # if QT:BOOL=ON
     - libserialport0
@@ -123,6 +125,18 @@ AppDir:
     - libxcb-xfixes0 # if QT:BOOL=ON
     - libxi6 # if QT:BOOL=ON
     - libxkbcommon-x11-0 # if QT:BOOL=ON
+    # The QML modules the Qt Quick UI imports, with those its file dialogs
+    # need; they bring the Qt Quick libraries
+    - qml6-module-qt-labs-folderlistmodel # if QT:BOOL=ON
+    - qml6-module-qtqml # if QT:BOOL=ON
+    - qml6-module-qtqml-models # if QT:BOOL=ON
+    - qml6-module-qtqml-workerscript # if QT:BOOL=ON
+    - qml6-module-qtquick # if QT:BOOL=ON
+    - qml6-module-qtquick-controls # if QT:BOOL=ON
+    - qml6-module-qtquick-dialogs # if QT:BOOL=ON
+    - qml6-module-qtquick-layouts # if QT:BOOL=ON
+    - qml6-module-qtquick-templates # if QT:BOOL=ON
+    - qml6-module-qtquick-window # if QT:BOOL=ON
     - qt6-wayland # if QT:BOOL=ON
     - zlib1g
   files:

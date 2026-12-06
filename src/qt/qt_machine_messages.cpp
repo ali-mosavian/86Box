@@ -286,3 +286,19 @@ EmulatorMessages::startUnfilteredCpu()
     message.escapeChoice  = 0;
     return queue.ask(message) == 1;
 }
+
+bool
+EmulatorMessages::startUnderWinBox()
+{
+    MessageContent message;
+    message.kind    = MessageContent::Warning;
+    message.title   = tr("WinBox is no longer supported");
+    message.text    = tr("WinBox stopped being developed in 2022. This version may not work right with it, and reports about how it behaves under WinBox will be closed as invalid. The Library or another manager runs machines instead.");
+    message.choices = {
+        { tr("Continue") },
+        { tr("Exit") }
+    };
+    message.defaultChoice = 0;
+    message.escapeChoice  = 1;
+    return queue.ask(message) == 0;
+}

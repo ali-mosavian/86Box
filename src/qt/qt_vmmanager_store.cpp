@@ -125,6 +125,7 @@ VMManagerStore::VMManagerStore(QObject *parent)
     connect(machines, &VMManagerModel::discoveryFinished, this, [this] { setScanning(false); });
     connect(machines, &VMManagerModel::globalConfigurationChanged, this, &VMManagerStore::settingsSaved);
     connect(machines, &VMManagerModel::managerRequested, this, &VMManagerStore::windowRequested);
+    connect(machines, &VMManagerModel::machineCrashed, this, &VMManagerStore::machineCrashed);
 #ifdef DISCORD
     discord = new VMManagerDiscord(this);
     discord->setModel(machines);
@@ -312,11 +313,7 @@ VMManagerStore::duplicate(VMManagerSystem *system, const QString &folderName, co
 bool
 VMManagerStore::remove(VMManagerSystem *system, QString *error)
 {
-#if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
     const bool removed = vmm_delete_to_trash ? QFile::moveToTrash(system->config_dir) : QDir(system->config_dir).removeRecursively();
-#else
-    const bool removed = QDir(system->config_dir).removeRecursively();
-#endif
     if (!removed) {
         *error = tr("Some files in %1 could not be deleted. Delete them by hand.").arg(QDir::toNativeSeparators(system->config_dir));
         return false;

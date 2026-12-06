@@ -50,6 +50,12 @@
                     "default-features": false,
                     "host": true
                 },
+                "qtdeclarative",
+                "qtsvg",
+                {
+                    "name": "qtdeclarative",
+                    "host": true
+                },
                 {
                     "name": "qttools",
                     "default-features": false,

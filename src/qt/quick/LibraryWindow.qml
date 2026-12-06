@@ -142,6 +142,16 @@ Window {
         onRenameRequested: id => renameDialog.ask(id)
         onRemoveRequested: id => window.askToRemove(id)
         onNewMachineRequested: plan => newMachine.openOn(plan)
+        onImportRequested: importPicker.ask()
+    }
+
+    // Where the machines to bring in are
+    PathPickerLoader {
+        id: importPicker
+
+        objectName: "importPicker"
+        title: qsTr("Bring in machines from a folder")
+        onPicked: path => window.library.importMachines(path)
     }
 
     // The keys the hints show, the same on every platform: a platform's
@@ -263,6 +273,7 @@ Window {
             library: window.library
             romSet: window.romSet
             onCreateAndStart: setupId => window.createAndStart({ setup: setupId })
+            onImportRequested: importPicker.ask()
         }
 
         RomSetBanner {
@@ -445,6 +456,7 @@ Window {
         productName: window.productName
         pickedId: window.selectedId
         onCreateAndStart: plan => window.createAndStart(plan)
+        onImportRequested: importPicker.ask()
     }
 
     CommandPalette {

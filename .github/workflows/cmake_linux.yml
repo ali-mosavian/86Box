@@ -97,34 +97,31 @@ jobs:
           - name: SDL GUI
             slug: SDL
             qt: off
-            qt6: off
             sdl_shader: on
             static: on
-          - name: Qt 5 GUI
-            slug: Qt5
-            qt: on
-            qt6: off
-            sdl_shader: off
-            qmake: /usr/lib/qt5/bin/qmake
-            manual: true
-            packages: >-
-              qtbase5-dev
-              qtbase5-private-dev
-              qttools5-dev
-              qttranslations5-l10n
-              libevdev-dev
-              libxkbcommon-x11-dev
+          # The QML modules are the ones the Qt Quick UI imports, with those
+          # its file dialogs need, for the AppImage to ship
           - name: Qt 6 GUI
             slug: Qt6
             qt: on
-            qt6: on
             sdl_shader: off
             qmake: /usr/lib/qt6/bin/qmake
             packages: >-
               qt6-base-dev
               qt6-base-private-dev
               qt6-declarative-dev
+              qt6-declarative-dev-tools
               qt6-svg-dev
+              qml6-module-qtqml
+              qml6-module-qtqml-models
+              qml6-module-qtqml-workerscript
+              qml6-module-qtquick
+              qml6-module-qtquick-controls
+              qml6-module-qtquick-dialogs
+              qml6-module-qtquick-layouts
+              qml6-module-qtquick-templates
+              qml6-module-qtquick-window
+              qml6-module-qt-labs-folderlistmodel
               qt6-tools-dev
               qt6-tools-dev-tools
               qt6-l10n-tools
@@ -181,7 +178,6 @@ jobs:
         run: >-
           cmake -S . -B build --preset ${{ matrix.build.preset }}
           -D QT=${{ matrix.ui.qt }}
-          -D USE_QT6=${{ matrix.ui.qt6 }}
           -D USE_SDL_SHADER=${{ matrix.ui.sdl_shader }}
 
       - name: Build
@@ -224,6 +220,8 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: 1
           ARCH: ${{ matrix.environment.appimage_arch }}
           QMAKE: ${{ matrix.ui.qmake }}
+          # linuxdeploy's Qt plugin ships the QML modules the UI imports
+          QML_SOURCES_PATHS: ${{ matrix.ui.qt == 'on' && format('{0}/src/qt/quick', github.workspace) || '' }}
           NO_STRIP: ${{ matrix.build.preset == 'dev_debug' && '1' || '' }}
           PACKAGE: 86Box-${{ matrix.ui.slug }}-${{ matrix.build.slug }}-Linux-${{ matrix.environment.arch }}
         run: |

@@ -1,9 +1,7 @@
-#include "qt_mainwindow.hpp"
+#include "qt_rendererwindow.hpp"
 #include <QMessageBox>
 #include <QWindow>
 #include <QCoreApplication>
-
-extern MainWindow *main_window;
 
 #include <stdlib.h>
 #include <stdio.h>

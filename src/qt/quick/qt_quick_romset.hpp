@@ -18,6 +18,7 @@
 #define QT_QUICK_ROMSET_HPP
 
 #include <QObject>
+#include <QUrl>
 #include <QtQml/qqmlregistration.h>
 
 /* The ROM set every emulated machine needs: whether it is there, and the
@@ -61,8 +62,8 @@ public:
 
     /* Downloads the newest ROM set and puts it in place */
     Q_INVOKABLE virtual void get() = 0;
-    /* Puts in place a ROM set from a folder the user picks */
-    Q_INVOKABLE virtual void useFolder() = 0;
+    /* Puts in place the ROM set in a folder the user picked */
+    Q_INVOKABLE virtual void useFolder(const QUrl &folder) = 0;
 
 signals:
     void stateChanged();

@@ -20,11 +20,11 @@
 #include <QDir>
 #include <QProcess>
 #include <QLocalServer>
-#include <QWidget>
+#include <QObject>
+#include <QtGui/qwindowdefs.h>
 #include "qt_vmmanager_serversocket.hpp"
 #include "qt_vmmanager_config.hpp"
 #include "qt_vmmanager_runstate.hpp"
-#include "qt_deviceconfig.hpp"
 
 // This macro helps give us the required `qHash()` function in order to use the
 // enum as a hash key
@@ -71,12 +71,15 @@ namespace Display {
 }
 }
 
-class VMManagerSystem : public QWidget {
+class VMManagerSystem : public QObject {
     Q_OBJECT
 
 public:
     typedef QHash<VMManager::Display::Name, QString> display_table_t;
     typedef QHash<QString, QHash<QString, QString>>  config_hash_t;
+
+    // Between the entries of a list in the display table
+    inline static const QString listSeparator = QStringLiteral(";");
 
     // The settings in a configuration file, by section and key
     static config_hash_t readConfig(const QString &file);
@@ -97,8 +100,7 @@ public:
 
     // Load previously known VMs from vmm.ini cache (fast path, no recursive scan)
     static QVector<VMManagerSystem *> loadFromCache();
-    static QStringList cachedConfigPaths();
-    static QVector<VMManagerSystem *> scanForConfigs(QWidget *parent = nullptr, const QString &searchPath = {});
+    static QStringList                cachedConfigPaths();
     static QString                    generateTemporaryFilename();
 
     QFileInfo   config_file;
@@ -138,6 +140,12 @@ public slots:
     void cadButtonPressed();
     void reloadConfig();
     void sendGlobalConfigurationChanged();
+    // Ends a stuck process at once, which can lose the machine's data; its
+    // end is then not taken for a crash
+    void kill();
+    // Deletes the machine's NVRAM (the nvr folder) while it is off, so the
+    // firmware starts from its defaults; false when that failed
+    bool wipeNvram();
 
 public:
     QDateTime timestamp();
@@ -170,6 +178,8 @@ signals:
     void windowActivated();
     // The running machine asks for the manager's window
     void managerRequested();
+    // Its process ended unexpectedly, in words for the user
+    void crashed(const QString &message);
 
 private:
     void loadSettings();
@@ -180,7 +190,6 @@ private:
     display_table_t display_table;
 
     QFileInfo main_binary;
-    QString   platform;
 
     // QDir application_temp_directory;
     // QDir standard_temp_directory;

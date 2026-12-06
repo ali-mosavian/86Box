@@ -164,8 +164,9 @@ public:
 
     Step   kept       = Asks;
     Action closing    = Ask;
-    bool   askRestart = true;
-    bool   askTurnOff = true;
+    bool   askRestart  = true;
+    bool   askTurnOff  = true;
+    bool   askShutDown = true;
     Action action() const override { return closing; }
     bool   confirmRestart() const override { return askRestart; }
     void   setConfirmRestart(bool ask) override
@@ -179,6 +180,7 @@ public:
         askTurnOff = ask;
         emit confirmChanged();
     }
+    bool confirmShutDown() const override { return askShutDown; }
     Step step() const override { return kept; }
     void close(Action how, bool remember) override { record("close", QStringLiteral("%1,%2").arg(int(how)).arg(int(remember))); }
 };

@@ -195,6 +195,8 @@ Item {
             onClicked: {
                 if (modelData.ask)
                     question.ask(modelData)
+                else if (modelData.pick)
+                    picker.ask(modelData.pick === "folder", modelData.id)
                 else
                     root.preferences.act(root.key, modelData.id)
             }
@@ -351,14 +353,19 @@ Item {
         }
     }
 
-    // The system's dialog for a path, loaded when first asked for
+    // The system's dialog for a path, loaded when first asked for: the
+    // preference's own, or the one an action asks for
     Loader {
         id: picker
 
         property bool folder: true
+        property string action: ""
 
-        function ask(folder) {
+        objectName: "pathPicker"
+
+        function ask(folder, action) {
             picker.folder = folder
+            picker.action = action || ""
             picker.active = true
             if (picker.item)
                 picker.item.open()
@@ -378,7 +385,10 @@ Item {
             ignoreUnknownSignals: true
 
             function onPicked(path) {
-                root.set(path)
+                if (picker.action !== "")
+                    root.preferences.act(root.key, picker.action, path)
+                else
+                    root.set(path)
             }
         }
     }

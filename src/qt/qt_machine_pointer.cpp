@@ -30,7 +30,13 @@ extern "C" {
 #    include "evdev_mouse.hpp"
 #endif
 
-#if defined __unix__ && !defined __HAIKU__
+#if defined Q_OS_WINDOWS
+/* In qt_machine_wininput.cpp */
+std::unique_ptr<PointerGrab> makeRawInputGrab();
+#elif defined __APPLE__
+/* In qt_machine_macinput.cpp */
+std::unique_ptr<PointerGrab> makeCocoaGrab();
+#elif defined __unix__ && !defined __HAIKU__
 /* In qt_machine_xinput2.cpp */
 std::unique_ptr<PointerGrab> makeXInput2Grab();
 #endif
@@ -121,6 +127,11 @@ public:
 std::unique_ptr<PointerGrab>
 PointerGrab::make()
 {
+#if defined Q_OS_WINDOWS
+    return makeRawInputGrab();
+#elif defined __APPLE__
+    return makeCocoaGrab();
+#else
     QString way = qEnvironmentVariable("EMU86BOX_MOUSE").toLower();
     if (way.isEmpty() || (way == QLatin1String("auto"))) {
         const QString platform = QGuiApplication::platformName();
@@ -132,17 +143,18 @@ PointerGrab::make()
             way = QStringLiteral("xinput2");
     }
 
-#ifdef WAYLAND
+#    ifdef WAYLAND
     if (way == QLatin1String("wayland"))
         return std::make_unique<WaylandGrab>();
-#endif
-#ifdef EVDEV_INPUT
+#    endif
+#    ifdef EVDEV_INPUT
     if (way == QLatin1String("evdev"))
         return std::make_unique<EvdevGrab>();
-#endif
-#if defined __unix__ && !defined __HAIKU__
+#    endif
+#    if defined __unix__ && !defined __HAIKU__
     if (way == QLatin1String("xinput2"))
         return makeXInput2Grab();
-#endif
+#    endif
     return std::make_unique<WindowGrab>();
+#endif
 }

@@ -75,6 +75,13 @@ Building
 ---------
 For instructions on how to build 86Box from source, see the [build guide](https://86box.readthedocs.io/en/latest/dev/buildguide.html).
 
+Beigebox differs from it in the Qt UI, which is Qt Quick only:
+
+* It needs Qt 6.4 or later; Qt 5 and the `USE_QT6` option are gone.
+* Besides Qt Base and Qt Tools it needs Qt Declarative (Qt Quick) and Qt SVG. At run time it needs these QML modules: QtQml, QtQuick, QtQuick.Controls, QtQuick.Dialogs, QtQuick.Layouts, QtQuick.Templates, QtQuick.Window and Qt.labs.folderlistmodel. On Debian and Ubuntu these are `qt6-declarative-dev`, `qt6-svg-dev` and the `qml6-module-*` packages of the same names.
+* `cmake --install` ships the QML modules on Windows and macOS (`windeployqt` and `macdeployqt` with `-qmldir`); for an AppImage, set `QML_SOURCES_PATHS` to `src/qt/quick` for linuxdeploy's Qt plugin.
+* `-D QT=OFF` still builds the SDL UI.
+
 Licensing
 ---------
 

@@ -31,9 +31,22 @@ extern int  config_load(void);
 extern void config_save_global(void);
 extern void config_save_global_setting(const char *head, const char *name);
 extern void config_save(void);
+/* The settings of several keys or a value of their own that a machine
+   follows the app in */
+enum {
+    CONFIG_FOLLOWS_SCALE    = 1 << 0,
+    CONFIG_FOLLOWS_SHAPE    = 1 << 1,
+    CONFIG_FOLLOWS_RENDERER = 1 << 2,
+    CONFIG_FOLLOWS_MIDI_OUT = 1 << 3,
+};
 /* Gives the machine the app's settings it keeps none of its own of, such as
-   the screen's size: after the app's settings change */
-extern void config_follow_app(void);
+   the screen's size: after the app's settings change. Returns which of the
+   ones above changed, for what applies them while the machine runs. */
+extern int config_follow_app(void);
+/* The renderer the machine draws with, by its name in the settings: the
+   app's, empty for the automatic one, where the machine's is the same
+   renderer, else the machine's own */
+extern const char *config_renderer_name(void);
 #ifdef USE_VFIO
 extern void config_save_vfio_rom(const char *location, const char *rom_fn, int rom_enable);
 #endif

@@ -23,6 +23,7 @@
 #include <QAbstractListModel>
 #include <QList>
 #include <QObject>
+#include <QUrl>
 #include <QVariant>
 #include <QtQml/qqmlregistration.h>
 
@@ -88,11 +89,12 @@ struct Preference {
     QVariant               fieldsWhen;
     bool                   hideFields = false;
     /* Buttons after the control, as maps of id, text (untranslated),
-       optionally kind ("quiet"), and optionally ask, a question the user
-       answers first, as a map of title, text and button (untranslated); act
-       runs one */
-    std::function<QVariantList()>        actions;
-    std::function<void(const QString &)> act;
+       optionally kind ("quiet"), optionally ask, a question the user
+       answers first, as a map of title, text and button (untranslated), and
+       optionally pick ("folder"), a path the user picks first; act runs one,
+       with the path picked */
+    std::function<QVariantList()>                      actions;
+    std::function<void(const QString &, const QUrl &)> act;
     /* A state shown before the buttons, as a map of text (translated) and
        kind (as Status's) */
     std::function<QVariantMap()> status;
@@ -139,7 +141,7 @@ public:
     /* Writes a value, unless it is the value already or the preference
        cannot be changed now. Returns whether it wrote it. */
     bool set(const QString &key, const QVariant &value);
-    void act(const QString &key, const QString &action);
+    void act(const QString &key, const QString &action, const QUrl &picked = {});
     /* Writes a number of a preference's fields, kept to its range, while
        they count. Returns whether it wrote it. */
     bool setField(const QString &key, int field, int value);
@@ -205,8 +207,9 @@ public:
 
     /* Changes a preference; false when it was not changed */
     Q_INVOKABLE bool set(const QString &key, const QVariant &value);
-    /* Runs one of a preference's actions */
-    Q_INVOKABLE void act(const QString &key, const QString &action);
+    /* Runs one of a preference's actions, with the path the user picked
+       for one that asks for it */
+    Q_INVOKABLE void act(const QString &key, const QString &action, const QUrl &picked = QUrl());
     /* Changes a number typed after a preference's choice; false when it
        was not changed */
     Q_INVOKABLE bool setField(const QString &key, int field, int value);
