@@ -1,5 +1,6 @@
 // A state in words, led by a dot or an icon so it never rests on color alone.
-// kind: "neutral", "ok" (running), "warn" (paused, may be slow) or "bad" (missing, failed).
+// kind: "neutral", "ok" (running), "warn" (paused, may be slow) or "bad"
+// (missing, failed). MachineStatus and the bars use it.
 import QtQuick
 import Beigebox.Ui
 

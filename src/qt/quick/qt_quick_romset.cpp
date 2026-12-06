@@ -6,7 +6,9 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          The ROM set as the Qt Quick UI shows it.
+ *          RomSet, the ROM set as the Qt Quick UI shows it: whether it is
+ *          there, and how far getting it is. UserRomSet implements it; the
+ *          first run and the ROM set banner show it.
  *
  * Authors: Ali Mosavian
  *

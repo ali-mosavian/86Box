@@ -6,7 +6,8 @@
 #
 #          This file is part of the 86Box distribution.
 #
-#          CMake build script.
+#          CMake build script for utils, the emulator's shared helpers: ini
+#          files, JSON, checksums, FIFOs, logging and archives.
 #
 # Authors: David Hrdlička, <hrdlickadavid@outlook.com>
 #          Jasmine Iwanek, <jriwanek@gmail.com>

@@ -1,5 +1,6 @@
 // A machine in the library's list: a picture of its screen, its name, its
-// state and its main parts.
+// state and its main parts. A PictureRow; MachineList and NewMachineDialog
+// list machines with it.
 import QtQuick
 import Beigebox.Ui
 

@@ -1,5 +1,5 @@
 // The keys of commands of LibraryCommands, as the window's shortcuts: on a
-// machine, or on the library.
+// machine, or on the library. LibraryWindow has one of each.
 import QtQuick
 import Beigebox.Ui
 

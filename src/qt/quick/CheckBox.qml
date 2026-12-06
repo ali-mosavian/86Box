@@ -1,5 +1,6 @@
 // A check box with its label. Set tristate and checkState for a mixed state,
-// as a "select all" box over a partial selection.
+// as a "select all" box over a partial selection. The table checks its rows
+// with it.
 import QtQuick
 import QtQuick.Templates as T
 import Beigebox.Ui

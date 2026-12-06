@@ -1,7 +1,8 @@
-// The library as a table: a row per machine with its parts in columns,
-// sorted by any column, and check boxes to act on several machines at once.
-// Keys: arrows move, Shift with them checks a range, Space checks the row,
-// Ctrl+A checks every row and Escape clears the checks.
+// The library as a table: a row per machine with its parts in columns, sorted
+// by any column, and check boxes to act on several machines at once. Keys:
+// arrows move, Shift with them checks a range, Space checks the row, Ctrl+A
+// checks every row and Escape clears the checks. One of LibraryWindow's two
+// views, with MachineList.
 pragma ComponentBehavior: Bound
 
 import QtQuick

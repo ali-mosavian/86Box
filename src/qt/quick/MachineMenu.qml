@@ -1,4 +1,5 @@
 // What can be done with one machine, from its "more" button or a right click.
+// It lists LibraryCommands' machine commands.
 import QtQuick
 import Beigebox.Ui
 

@@ -6,7 +6,9 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          One row of a model, found by a key, for QML.
+ *          One row of a model, found by a key and kept up to date as the
+ *          model changes. Beigebox.Ui's ModelRow, used where a view shows
+ *          the picked machine or setup.
  *
  * Authors: Ali Mosavian
  *

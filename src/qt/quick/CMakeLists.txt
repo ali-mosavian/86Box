@@ -6,8 +6,9 @@
 #
 #          This file is part of the 86Box distribution.
 #
-#          CMake build script for Beigebox.Ui, the QML module with the
-#          theme and the base controls of the Qt Quick UI.
+#          CMake build script for Beigebox.Ui, the QML module of the Qt
+#          Quick UI: its windows, controls, C++ types, fonts and icons.
+#          src/qt builds it when QUICK_UI is on and links it into ui.
 #
 # Authors: Ali Mosavian
 #

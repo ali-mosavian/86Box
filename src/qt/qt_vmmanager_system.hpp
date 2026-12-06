@@ -6,7 +6,8 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Header for 86Box VM manager system module
+ *          One machine of the VM manager: its configuration, its process
+ *          and its state. Both managers show machines through it.
  *
  * Authors: cold-brewed
  *

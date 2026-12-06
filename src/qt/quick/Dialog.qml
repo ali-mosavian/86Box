@@ -1,5 +1,6 @@
-// A question the user answers before going on, over a dimmed window: a
-// title, a line on what happens, optional content and the buttons.
+// A question the user answers before going on, over a dimmed window: a title,
+// a line on what happens, optional content and the buttons. RenameDialog and
+// the window's remove question build on it.
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Templates as T

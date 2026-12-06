@@ -6,7 +6,9 @@
 #
 #          This file is part of the 86Box distribution.
 #
-#          CMake build script for the tests of the Qt UI.
+#          CMake build script for the tests of the Qt UI, each a ctest
+#          entry: the Qt Quick UI, the VM manager's parts, the downloader
+#          and the user's ROM set.
 #
 # Authors: Ali Mosavian
 #

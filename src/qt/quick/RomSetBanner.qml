@@ -1,5 +1,5 @@
-// The ROM set while it is not ready: getting it, putting it in place, or
-// what went wrong, with the ways to get it.
+// The ROM set while it is not ready: getting it, putting it in place, or what
+// went wrong, with the ways to get it. FirstRun and LibraryWindow show it.
 import QtQuick
 import QtQuick.Layouts
 import Beigebox.Ui

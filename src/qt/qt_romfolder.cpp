@@ -6,7 +6,9 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Finds a ROM set in a folder and puts it in place.
+ *          Finds a ROM set inside a folder and copies or moves it into the
+ *          ROM folder. UserRomSet puts downloaded and picked sets in place
+ *          with it.
  *
  * Authors: Ali Mosavian
  *

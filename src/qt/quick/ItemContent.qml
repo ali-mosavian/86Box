@@ -1,5 +1,6 @@
 // What a row in a menu, pick or popover list shows, left to right: an icon,
 // the text with an optional second line, a dim detail, a key, a trailing icon.
+// ListItem and MenuItem lay out their content with it.
 import QtQuick
 import QtQuick.Layouts
 import Beigebox.Ui

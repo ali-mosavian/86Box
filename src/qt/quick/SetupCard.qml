@@ -1,5 +1,6 @@
 // A ready-made machine to start with: a picture of its screen, its name, its
-// year and its main parts. One card in a group is picked.
+// year and its main parts. One card in a group is picked. FirstRun shows one
+// per setup.
 import QtQuick
 import QtQuick.Templates as T
 import Beigebox.Ui

@@ -6,7 +6,9 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          The names of machine folders.
+ *          Names of machine folders: what a folder name cannot hold on this
+ *          system, and a free name made from a machine's name. Used by the
+ *          store and the add machine wizard.
  *
  * Authors: Ali Mosavian
  *

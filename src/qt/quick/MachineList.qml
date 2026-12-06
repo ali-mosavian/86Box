@@ -1,5 +1,6 @@
 // The library's list of machines: which to show, in what order, and the
-// machines themselves. selectedId is the machine picked; arrows move it.
+// machines themselves. selectedId is the machine picked; arrows move it. One
+// of LibraryWindow's two views, with MachineTable.
 pragma ComponentBehavior: Bound
 
 import QtQuick

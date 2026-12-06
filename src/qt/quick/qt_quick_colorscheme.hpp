@@ -7,6 +7,7 @@
  *          This file is part of the 86Box distribution.
  *
  *          The color_scheme setting, with a signal for its changes.
+ *          Appearance follows it.
  *
  * Authors: Ali Mosavian
  *

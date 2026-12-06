@@ -1,6 +1,7 @@
 // The command palette: one field to find machines, what to do with one, and
 // new machines, by any words of their names, parts and commands. Up and Down
-// move, Enter runs, Escape closes.
+// move, Enter runs, Escape closes. LibraryWindow opens it from CommandField or
+// with Ctrl K.
 pragma ComponentBehavior: Bound
 
 import QtQuick

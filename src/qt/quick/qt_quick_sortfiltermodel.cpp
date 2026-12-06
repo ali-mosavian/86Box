@@ -6,7 +6,9 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          A model sorted and filtered by role names, for QML.
+ *          A model sorted and filtered by role names. Beigebox.Ui's
+ *          SortFilterModel, under the Library's lists, table, palette and
+ *          dialogs.
  *
  * Authors: Ali Mosavian
  *

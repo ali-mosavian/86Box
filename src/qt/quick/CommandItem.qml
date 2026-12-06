@@ -1,4 +1,5 @@
-// A menu item for a command of LibraryCommands, on a machine or on the library.
+// A menu item for a command of LibraryCommands, on a machine or on the
+// library. MachineMenu and the window's menus are made of them.
 import QtQuick
 import Beigebox.Ui
 

@@ -6,7 +6,8 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Writes ZIP archives for tests, using libarchive.
+ *          Writes ZIP archives with libarchive, for the archive and ROM set
+ *          tests.
  *
  * Authors: Ali Mosavian
  *

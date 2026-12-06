@@ -1,4 +1,5 @@
-// Text in the UI's type: IBM Plex Sans, or Plex Mono for specs, paths and keys.
+// Text in the UI's type: IBM Plex Sans, or Plex Mono for specs, paths and
+// keys. Every text of the UI is one.
 import QtQuick
 import Beigebox.Ui
 

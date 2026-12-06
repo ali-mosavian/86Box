@@ -6,7 +6,7 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Tests of unpacking an archive into a folder.
+ *          Tests of archive_unpack, on archives write_zip.hpp makes.
  *
  * Authors: Ali Mosavian
  *

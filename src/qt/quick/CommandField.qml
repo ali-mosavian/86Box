@@ -1,5 +1,5 @@
-// The way into the command palette, drawn as a search field: one place to
-// find machines, parts and commands.
+// The way into the command palette, drawn as a search field: one place to find
+// machines, parts and commands. It sits in TopBar and opens CommandPalette.
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Templates as T

@@ -1,6 +1,6 @@
 // A row in a list of machines or setups: a picture of the screen, the name
 // with whatever follows it, such as a state or a year, and the main parts in
-// one line.
+// one line. MachineRow is one, and so are the setups in NewMachineDialog.
 import QtQuick
 import QtQuick.Templates as T
 import Beigebox.Ui

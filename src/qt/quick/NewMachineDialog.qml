@@ -1,6 +1,7 @@
-// Makes a new machine: from a ready-made setup, as a copy of a machine, from
-// a folder of machines, or empty. In a list, Up and Down pick and Enter makes
-// the machine; Escape closes.
+// Makes a new machine: from a ready-made setup, as a copy of a machine, from a
+// folder of machines, or empty. In a list, Up and Down pick and Enter makes
+// the machine; Escape closes. LibraryWindow opens it for a new machine, from
+// TopBar, the palette or Ctrl N; it makes machines through Library.create.
 pragma ComponentBehavior: Bound
 
 import QtQuick

@@ -1,5 +1,6 @@
-// A part of a machine in a list of parts: its name, its value with an
-// optional dim detail, and an arrow that says the row opens it.
+// A part of a machine in a list of parts: its name, its value with an optional
+// dim detail, and an arrow that says the row opens it. MachineDetail lists the
+// parts with it.
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Templates as T

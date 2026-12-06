@@ -1,4 +1,5 @@
-// One choice of several, with its label.
+// One choice of several, with its label. A base control, shown in Gallery for
+// now.
 import QtQuick
 import QtQuick.Templates as T
 import Beigebox.Ui

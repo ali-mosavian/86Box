@@ -1,5 +1,5 @@
-// The library with no machines yet: the ROM set while it comes, and
-// ready-made machines to start with.
+// The library with no machines yet: the ROM set while it comes, and ready-made
+// machines to start with. LibraryWindow shows it in place of the list.
 import QtQuick
 import QtQuick.Layouts
 import Beigebox.Ui

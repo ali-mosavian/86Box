@@ -6,7 +6,9 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Unpacks an archive into a folder, using libarchive.
+ *          Unpacks an archive into a folder with libarchive, refusing names
+ *          that would land outside it and leaving out links. The Qt UI
+ *          unpacks the downloaded ROM set with it.
  *
  * Authors: Ali Mosavian
  *

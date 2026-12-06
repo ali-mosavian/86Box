@@ -6,7 +6,8 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          86Box VM manager add machine wizard
+ *          The widget VM manager's wizard that adds a machine: a new one,
+ *          or one from an existing configuration.
  *
  * Authors: cold-brewed
  *

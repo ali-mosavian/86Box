@@ -6,7 +6,8 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Tests of the VM manager's parts that need no emulator.
+ *          Tests of the VM manager's parts that need no emulator: parts,
+ *          drives, folder names and ROM folders.
  *
  * Authors: Ali Mosavian
  *

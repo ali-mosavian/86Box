@@ -6,8 +6,9 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Light or dark for the Qt Quick UI, from the color_scheme
- *          setting and, when it follows the system, the system's scheme.
+ *          Light or dark for the Qt Quick UI, from the color_scheme setting
+ *          and, when it follows the system, the system's scheme. Theme.qml
+ *          picks its colors by it.
  *
  * Authors: Ali Mosavian
  *

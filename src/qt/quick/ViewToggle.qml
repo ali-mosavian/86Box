@@ -1,5 +1,6 @@
-// Switches the library between the list with the picked machine's details
-// and the table of every machine.
+// Switches the library between the list with the picked machine's details and
+// the table of every machine. In the header of MachineList and of
+// MachineTable.
 import QtQuick
 import Beigebox.Ui
 

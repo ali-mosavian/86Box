@@ -1,5 +1,6 @@
-// A row in a pick's list or a popover, such as a card to choose or a disk image.
-// selected marks the row that is in use; the pointer or the arrow keys light it.
+// A row in a pick's list or a popover, such as a card to choose or a disk
+// image. selected marks the row that is in use; the pointer or the arrow keys
+// light it. Pick and CommandPalette list with it.
 import QtQuick
 import QtQuick.Templates as T
 import Beigebox.Ui

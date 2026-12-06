@@ -1,5 +1,6 @@
-// A rounded label for a machine's tags and a part's state.
-// kind: "neutral", "live" (changes at once) or "wait" (waits for a restart).
+// A rounded label for a machine's tags and a part's state. kind: "neutral",
+// "live" (changes at once) or "wait" (waits for a restart). Not shown yet:
+// machine tags are hidden for now.
 import QtQuick
 import Beigebox.Ui
 

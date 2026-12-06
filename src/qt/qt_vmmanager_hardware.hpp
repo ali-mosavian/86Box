@@ -6,8 +6,10 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          The parts of a machine's configuration, as the Qt Quick UI
- *          names them.
+ *          A machine's parts, named as the Library shows them, and the
+ *          parts whose ROMs are missing, read from its configuration
+ *          through the emulator's tables. VMManagerLibrary, VMManagerSetups
+ *          and the checks use it.
  *
  * Authors: Ali Mosavian
  *

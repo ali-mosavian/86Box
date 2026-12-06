@@ -6,7 +6,8 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Header for the downloader module
+ *          Downloads a file into a folder, with progress. The update check
+ *          and UserRomSet fetch with it.
  *
  * Authors: cold-brewed
  *

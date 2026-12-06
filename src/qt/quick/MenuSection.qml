@@ -1,4 +1,5 @@
-// A small heading inside a menu, such as "Used lately".
+// A small heading inside a menu, such as "Used lately". Menus group their
+// items with it.
 import QtQuick
 import Beigebox.Ui
 

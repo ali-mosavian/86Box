@@ -1,4 +1,5 @@
-// Keys and what they do, side by side, such as "Enter Start".
+// Keys and what they do, side by side, such as "Enter Start". FootBar and
+// CommandPalette show them.
 pragma ComponentBehavior: Bound
 
 import QtQuick

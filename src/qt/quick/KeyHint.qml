@@ -1,4 +1,5 @@
 // A key or key combination, such as "Ctrl K", in a small outlined box.
+// Buttons, fields, menus and KeyHints show keys with it.
 import QtQuick
 import Beigebox.Ui
 
