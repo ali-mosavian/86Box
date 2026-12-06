@@ -144,6 +144,7 @@ Rectangle {
         if (device.opens === Devices.BySet) {
             openSet(row, item)
         } else if (device.opens === Devices.BySound) {
+            list.close()
             openRow = row
             pop(sound, item, 0)
         } else if (device.opens === Devices.ByFirstEntry) {
@@ -688,8 +689,10 @@ Rectangle {
 
         devices: strip.devices
         dragged: strip.dragged
-        onActivated: (row, item) => strip.activate(row, item)
-        onMenuRequested: (row, item) => strip.openMenu(row, item)
+        // A row's menu opens where the list hung, over the strip, with the
+        // window's height for it rather than what is left above the row
+        onActivated: row => strip.activate(row, list.parent)
+        onMenuRequested: row => strip.openMenu(row, list.parent)
         onDropped: (row, file) => strip.devices.insert(row, file)
     }
 

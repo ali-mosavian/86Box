@@ -403,6 +403,39 @@ TEST_F(DeviceStrip, MenuOpensAboveItsButton)
     }
 }
 
+/* A device's menu from the list opens over the strip, with the window's
+   height above it, not over its row, where a long menu runs out of room */
+TEST_F(DeviceStrip, MenuFromTheListOpensOverTheStrip)
+{
+    open(400);
+    window->requestActivate();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(window));
+    QQuickItem *more = find(strip, [](const QQuickItem *item) {
+        return item->inherits("QQuickText") && item->property("text").toString().endsWith(QStringLiteral(" more"));
+    });
+    while (more && !more->inherits("QQuickAbstractButton"))
+        more = more->parentItem();
+    click(more);
+
+    QQuickItem *row = find(overlay(), [](const QQuickItem *item) {
+        return item->inherits("QQuickText") && (item->property("text").toString() == QStringLiteral("B: Floppy"));
+    });
+    while (row && !row->inherits("QQuickAbstractButton"))
+        row = row->parentItem();
+    click(row, Qt::RightButton);
+
+    QQuickItem *entry = nullptr;
+    QTest::qWaitFor([&] { return (entry = menuItem(QStringLiteral("Eject"))) != nullptr; });
+    ASSERT_NE(entry, nullptr);
+    QQuickItem *card = entry;
+    while (card->parentItem() != overlay())
+        card = card->parentItem();
+    const qreal bottom  = card->mapToScene(QPointF(0, card->height())).y();
+    const qreal moreTop = more->mapToScene(QPointF(0, 0)).y();
+    EXPECT_LE(bottom, moreTop);
+    EXPECT_GE(bottom, moreTop - 8);
+}
+
 /* Up with nothing highlighted goes to the last entry, as Down goes to the
    first */
 TEST_F(DeviceStrip, MenuKeysStartFromEitherEnd)
