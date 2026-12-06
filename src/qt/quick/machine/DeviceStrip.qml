@@ -156,10 +156,13 @@ Rectangle {
         popAbove(diskSet, item, 0)
     }
 
-    // Asks for more images for a drive's set
+    // Asks for more images for a drive's set, in the folder of its last disk
     function addImages(row) {
         const device = devices.row(row)
+        const disks = device.diskSet ? device.diskSet.disks || [] : []
+        const last = disks.length > 0 ? String(disks[disks.length - 1].file) : ""
         filePicker.open({ "mode": "files", "title": qsTr("Add images"),
+                          "folder": last.substring(0, last.lastIndexOf("/")),
                           "filters": [qsTr("Disk images (%1)").arg(device.accepts.join(" "))] },
                         files => devices.invoke(row, "addImages", { "files": files }))
     }

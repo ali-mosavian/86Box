@@ -522,6 +522,26 @@ TEST_F(DeviceStrip, DiskSetOpensOnAClickAndItsMenuOnRightClick)
     EXPECT_FALSE(shown.contains(QStringLiteral("Add images…"))) << qPrintable(shown.join(QStringLiteral(", ")));
 }
 
+/* Add images… asks in the folder the set's disks came from */
+TEST_F(DeviceStrip, AddImagesAsksInTheSetsFolder)
+{
+    open();
+    holdSet(devices);
+    settle();
+    QSignalSpy invoked(devices, &StaticDevices::invoked);
+
+    click(button(QStringLiteral("A: Disk 2 of 3")));
+    QQuickItem *add = find(overlay(), [](const QQuickItem *item) {
+        return item->inherits("QQuickAbstractButton") && (item->property("text").toString() == QStringLiteral("Add images…"));
+    });
+    click(add);
+    const QVariantMap asked = root->property("asked").toMap();
+    EXPECT_EQ(asked.value(QStringLiteral("mode")).toString(), QStringLiteral("files"));
+    EXPECT_EQ(asked.value(QStringLiteral("folder")).toString(), QStringLiteral("/m/setup"));
+    ASSERT_EQ(invoked.count(), 1);
+    EXPECT_EQ(invoked.at(0).at(1).toString(), QStringLiteral("addImages"));
+}
+
 TEST_F(DeviceStrip, NextDiskBesideTheDriveAndOnCtrlPageDown)
 {
     open();

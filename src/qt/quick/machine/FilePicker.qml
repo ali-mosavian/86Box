@@ -15,8 +15,8 @@ Item {
                                   || loads("import QtQml\nimport Qt.labs.folderlistmodel\nQtObject {}")
 
     // request: { mode: "open", "files" (several), "save" or "folder", title,
-    // filters, name }; done gets the chosen file's URL or path, or a list
-    // of them for "files"
+    // filters, name, folder (the path to start in) }; done gets the chosen
+    // file's URL or path, or a list of them for "files"
     function open(request, done) {
         const dialog = systemDialog(request)
         if (!dialog) {
@@ -72,6 +72,8 @@ Item {
         }
 
         dialog.title = request.title || ""
+        if (request.folder)
+            dialog.currentFolder = "file://" + (request.folder.startsWith("/") ? "" : "/") + request.folder
         if (!folder) {
             // FileDialog.OpenFile, OpenFiles and SaveFile
             dialog.fileMode = request.mode === "save" ? 2 : request.mode === "files" ? 1 : 0
@@ -92,7 +94,7 @@ Item {
             several = request.mode === "files"
             title = request.title || qsTr("Choose a file")
             text = request.mode === "folder" ? qsTr("Type the folder's path.") : qsTr("Type the file's path.")
-            path.text = request.name || ""
+            path.text = request.name || (request.folder ? request.folder + "/" : "")
             done = then
             open()
             path.forceActiveFocus()
