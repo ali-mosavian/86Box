@@ -533,13 +533,13 @@ runEmulator(QApplication &app, const std::function<void()> &started)
 #ifdef USE_QUICK_UI
 /* What a VM manager asks of the machine, by the app's command names where
    the window asks first */
-template <typename Socket>
+template <typename Socket, typename Reset>
 static void
-followManager(Socket &socket, EmulatorMachine *machine)
+followManager(Socket &socket, EmulatorMachine *machine, Reset reset)
 {
     QObject::connect(&socket, &Socket::showsettings, machine, &Machine::openHardware);
     QObject::connect(&socket, &Socket::pause, machine, [machine] { machine->setPaused(!machine->paused()); });
-    QObject::connect(&socket, &Socket::resetVM, machine, [machine] { emit machine->commandTriggered(QStringLiteral("hard_reset")); });
+    QObject::connect(&socket, reset, machine, [machine] { emit machine->commandTriggered(QStringLiteral("hard_reset")); });
     QObject::connect(&socket, &Socket::request_shutdown, machine, [machine] { emit machine->commandTriggered(QStringLiteral("shut_down")); });
     QObject::connect(&socket, &Socket::force_shutdown, machine, [machine] { machine->closing()->close(CloseFlow::ShutDown, false); });
     QObject::connect(&socket, &Socket::ctrlaltdel, machine, [] { pc_send_cad(); });
@@ -555,15 +555,33 @@ runQuickMachine(QApplication &app, MachineWindowHost &host)
 
     UnixManagerSocket socket;
     if (qgetenv("86BOX_MANAGER_SOCKET").size()) {
-        followManager(socket, machine);
+        followManager(socket, machine, &UnixManagerSocket::resetVM);
         host.managerEvents()->installEventFilter(&socket);
         socket.connectToServer(qgetenv("86BOX_MANAGER_SOCKET"));
     }
 
+#    ifdef Q_OS_WINDOWS
+    /* The Windows VM manager's messages, which name the machine's window */
+    WindowsManagerFilter windowsManager;
+    if (source_hwnd) {
+        const auto manager = HWND(uintptr_t(source_hwnd));
+        const auto handle  = LPARAM(host.windowId());
+        followManager(windowsManager, machine, &WindowsManagerFilter::reset);
+        QObject::connect(&windowsManager, &WindowsManagerFilter::dialogstatus, [manager, handle](bool open) {
+            PostMessage(manager, WM_SENDDLGSTATUS, WPARAM(open ? 1 : 0), handle);
+        });
+        app.installNativeEventFilter(&windowsManager);
+        /* The window's dialogs block it as the manager hears */
+        host.managerEvents()->installEventFilter(&windowsManager);
+        PostMessage(manager, WM_SENDHWND, WPARAM(unique_id), handle);
+        QObject::connect(&app, &QApplication::destroyed, [manager, handle](QObject *) { PostMessage(manager, WM_HAS_SHUTDOWN, 0, handle); });
+    }
+#    endif
+
     VMManagerClientSocket manager_socket;
     if (qgetenv("VMM_86BOX_SOCKET").size()) {
         manager_socket.IPCConnect(qgetenv("VMM_86BOX_SOCKET"));
-        followManager(manager_socket, machine);
+        followManager(manager_socket, machine, &VMManagerClientSocket::resetVM);
         QObject::connect(&manager_socket, &VMManagerClientSocket::vmmSupervisedChanged, machine, &EmulatorMachine::setSupervised);
         QObject::connect(&manager_socket, &VMManagerClientSocket::globalConfigurationReloaded, &host, &MachineWindowHost::applyGlobalSettings);
         QObject::connect(&manager_socket, &VMManagerClientSocket::showWindow, machine, &Machine::windowShowRequested);
