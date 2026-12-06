@@ -265,11 +265,13 @@ TEST_F(DeviceStrip, MenuShowsEntriesOfEachKind)
     open();
     click(button(QStringLiteral("A: DISK1.IMG")));
     const QStringList shown = texts(overlay());
-    for (const char *text : { "Insert an image…", "Used lately", "one.img", "two.img", "All of them…", "Section line",
+    for (const char *text : { "Insert an image…", "Used lately", "one.img", "two.img", "Clear the used-lately lists…", "Section line",
                               "Header line", "Under the header", "Write-protected", "Cable plugged in", "The deck is set to",
                               "Record", "More things", "Greyed", "Eject" })
         EXPECT_TRUE(shown.contains(QString::fromUtf8(text))) << text << " in " << qPrintable(shown.join(QStringLiteral(", ")));
 
+    /* Two used images need no list of them all */
+    EXPECT_FALSE(shown.contains(QStringLiteral("All of them…")));
     EXPECT_TRUE(menuItem(QStringLiteral("Write-protected"))->property("checked").toBool());
     EXPECT_TRUE(menuItem(QStringLiteral("Cable plugged in"))->property("checked").toBool());
     EXPECT_FALSE(menuItem(QStringLiteral("Cable unplugged"))->property("checked").toBool());

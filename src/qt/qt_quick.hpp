@@ -28,6 +28,9 @@ int runGallery();
    is closed. Returns the exit code for main(). */
 int runLibrary();
 
+/* Developer switch: with BEIGEBOX_UI_STRIP set, shows the running
+   machine's device strip in a window of its own */
+void showDeviceStrip();
 }
 
 #endif

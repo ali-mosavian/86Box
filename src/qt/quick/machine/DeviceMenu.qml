@@ -35,8 +35,12 @@ Menu {
         if (entry.clear)
             all.push({ "kind": "separator" }, entry.clear)
 
-        return [{ "kind": "section", "text": entry.text || qsTr("Used lately") }]
-            .concat(asEntries.slice(0, 3))
+        // Up to three show in the menu with the way to clear them; more go
+        // in a list of them all
+        const head = [{ "kind": "section", "text": entry.text || qsTr("Used lately") }]
+        if (items.length <= 3)
+            return head.concat(asEntries).concat(entry.clear ? [entry.clear] : [])
+        return head.concat(asEntries.slice(0, 3))
             .concat([{ "kind": "submenu", "text": items.length === 10 ? qsTr("All ten…") : qsTr("All of them…"),
                        "entries": all }])
     }

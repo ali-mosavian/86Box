@@ -7,7 +7,8 @@ QML knows the app only through interfaces such as `Library`, `RomSet` and
 `qt_quick.cpp` in `src/qt` opens its windows; `qt_main.cpp` runs it as the
 VM manager unless `BEIGEBOX_CLASSIC_UI` is set. `BEIGEBOX_UI_GALLERY=1` shows
 the controls' gallery, `BEIGEBOX_UI_GALLERY=devices` the device strip on sample
-machines.
+machines. `BEIGEBOX_UI_STRIP=1` shows a running machine's strip in a window of
+its own.
 
 ## Layers
 

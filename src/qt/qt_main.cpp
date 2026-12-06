@@ -727,6 +727,9 @@ main(int argc, char *argv[])
     } else {
         main_window->show();
     }
+#ifdef USE_QUICK_UI
+    quick::showDeviceStrip();
+#endif
 #ifdef WAYLAND
     if (QApplication::platformName().contains("wayland")) {
         /* Force a sync. */

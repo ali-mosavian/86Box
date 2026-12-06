@@ -206,7 +206,7 @@ qt_target_qml_sources(bbquick
         machine/DeviceStrip.qml
         # The developer window that shows them on sample machines
         tools/SampleDevices.js
-        tools/DeviceGallery.qml
+        tools/DeviceGallery.qml tools/DeviceStripWindow.qml
 )
 
 target_include_directories(bbquick PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

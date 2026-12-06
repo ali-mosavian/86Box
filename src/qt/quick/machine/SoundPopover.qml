@@ -88,53 +88,70 @@ Popover {
                 text: qsTr("Each source, louder or quieter")
             }
 
-            Repeater {
-                model: root.sound ? root.sound.sources : []
+            // Many sources scroll
+            Flickable {
+                width: parent.width
+                height: Math.min(sourceList.implicitHeight, 34 * 6)
+                contentHeight: sourceList.implicitHeight
+                clip: true
+                interactive: contentHeight > height
+                boundsBehavior: Flickable.StopAtBounds
 
-                delegate: Row {
-                    id: sourceRow
+                Column {
+                    id: sourceList
 
-                    required property var modelData
-                    required property int index
+                    width: parent.width
+                    spacing: 4
 
-                    spacing: 8
-                    height: 30
+                    Repeater {
+                        model: root.sound ? root.sound.sources : []
 
-                    Label {
-                        width: 110
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: sourceRow.modelData.name
-                        color: Theme.fg2
-                    }
+                        delegate: Row {
+                            id: sourceRow
 
-                    Slider {
-                        width: 110
-                        anchors.verticalCenter: parent.verticalCenter
-                        from: root.sound.minGain
-                        to: root.sound.maxGain
-                        value: sourceRow.modelData.gain
-                        onMoved: root.sound.setGain(sourceRow.index, value)
-                        Accessible.name: sourceRow.modelData.name
-                    }
+                            required property var modelData
+                            required property int index
 
-                    Label {
-                        width: 44
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: root.gainText(sourceRow.modelData.gain)
-                        color: Theme.fg3
-                        font.pixelSize: Theme.smallSize
-                    }
+                            spacing: 8
+                            height: 30
 
-                    Button {
-                        anchors.verticalCenter: parent.verticalCenter
-                        visible: sourceRow.modelData.gain !== 0
-                        kind: "quiet"
-                        size: "small"
-                        iconName: "undo"
-                        Accessible.name: qsTr("Back to 0 dB for %1").arg(sourceRow.modelData.name)
-                        T.ToolTip.text: Accessible.name
-                        T.ToolTip.visible: hovered
-                        onClicked: root.sound.setGain(sourceRow.index, 0)
+                            Label {
+                                width: 110
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: sourceRow.modelData.name
+                                color: Theme.fg2
+                            }
+
+                            Slider {
+                                width: 110
+                                anchors.verticalCenter: parent.verticalCenter
+                                from: root.sound.minGain
+                                to: root.sound.maxGain
+                                value: sourceRow.modelData.gain
+                                onMoved: root.sound.setGain(sourceRow.index, value)
+                                Accessible.name: sourceRow.modelData.name
+                            }
+
+                            Label {
+                                width: 44
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: root.gainText(sourceRow.modelData.gain)
+                                color: Theme.fg3
+                                font.pixelSize: Theme.smallSize
+                            }
+
+                            Button {
+                                anchors.verticalCenter: parent.verticalCenter
+                                visible: sourceRow.modelData.gain !== 0
+                                kind: "quiet"
+                                size: "small"
+                                iconName: "undo"
+                                Accessible.name: qsTr("Back to 0 dB for %1").arg(sourceRow.modelData.name)
+                                T.ToolTip.text: Accessible.name
+                                T.ToolTip.visible: hovered
+                                onClicked: root.sound.setGain(sourceRow.index, 0)
+                            }
+                        }
                     }
                 }
             }

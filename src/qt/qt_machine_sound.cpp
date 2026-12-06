@@ -63,11 +63,6 @@ MachineSound::refresh()
             { QStringLiteral("name"), QString::fromUtf8(sound_source_get_label(i)) },
             { QStringLiteral("gain"), sound_source_get_gain(i)                     }
         });
-    for (int i = 0; i < sound_stream_extra_count(); i++)
-        sources.append(QVariantMap {
-            { QStringLiteral("name"), QString::fromUtf8(sound_stream_extra_label(i)) },
-            { QStringLiteral("gain"), sound_stream_extra_get_gain(i)                 }
-        });
     setSources(sources);
 
     /* The outputs that can be used now, without None */
@@ -117,12 +112,8 @@ MachineSound::setVolume(int gain)
 void
 MachineSound::setGain(int source, int gain)
 {
-    gain              = qBound(minGain(), gain, maxGain());
-    const int sources = sound_source_get_count();
-    if (source < sources)
-        sound_source_set_gain(source, gain);
-    else
-        sound_stream_extra_set_gain(source - sources, gain);
+    gain = qBound(minGain(), gain, maxGain());
+    sound_source_set_gain(source, gain);
     sound_source_save_gains();
     config_save();
     Sound::setGain(source, gain);
