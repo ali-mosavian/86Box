@@ -71,6 +71,22 @@ TEST_F(MachineWindowTest, ShowsTheMachineAndItsFrames)
     EXPECT_EQ(picture.pixelColor(picture.width() / 2, picture.height() / 2), QColor(200, 0, 0));
 }
 
+TEST_F(MachineWindowTest, TheWayBackToTheLibraryIsDrawnInFullStrength)
+{
+    const QQuickItem *icon = findItem(window->contentItem(), itemWith("QQuickItem", "name", QStringLiteral("grid")));
+    ASSERT_NE(icon, nullptr);
+    const QImage picture = window->grabWindow();
+    const QRect  area    = icon->mapRectToScene(QRectF(0, 0, icon->width(), icon->height())).toAlignedRect();
+    const QColor drawn   = icon->property("color").value<QColor>();
+    /* Its lines meet whole pixels, so some show the icon's own color rather
+       than a blur halfway to the bar's */
+    int full = 0;
+    for (int y = area.top(); y <= area.bottom(); ++y)
+        for (int x = area.left(); x <= area.right(); ++x)
+            full += qAbs(picture.pixelColor(x, y).lightness() - drawn.lightness()) < 24;
+    EXPECT_GE(full, 24);
+}
+
 TEST_F(MachineWindowTest, NoSpeedShowsBeforeItIsMeasured)
 {
     // Such as while a message holds the machine as it starts
