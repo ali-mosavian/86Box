@@ -98,6 +98,11 @@ qt_add_qml_module(bbquick
         qt_quick_engine.hpp
         qt_quick_format.cpp
         qt_quick_format.hpp
+        qt_quick_framesource.cpp
+        qt_quick_framesource.hpp
+        qt_quick_guestinput.hpp
+        qt_quick_guestscreen.cpp
+        qt_quick_guestscreen.hpp
         qt_quick_icon.cpp
         qt_quick_icon.hpp
         qt_quick_library.cpp
@@ -106,8 +111,12 @@ qt_add_qml_module(bbquick
         qt_quick_modelrow.hpp
         qt_quick_romset.cpp
         qt_quick_romset.hpp
+        qt_quick_screenfit.cpp
+        qt_quick_screenfit.hpp
         qt_quick_screenpicture.cpp
         qt_quick_screenpicture.hpp
+        qt_quick_screenpipeline.cpp
+        qt_quick_screenpipeline.hpp
         qt_quick_snapshot.cpp
         qt_quick_snapshot.hpp
         qt_quick_sortfiltermodel.cpp

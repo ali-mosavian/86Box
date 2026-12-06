@@ -7,8 +7,8 @@
 #          This file is part of the 86Box distribution.
 #
 #          CMake build script for the tests of the Qt UI, each a ctest
-#          entry: the Qt Quick UI, the VM manager's parts, the downloader
-#          and the user's ROM set.
+#          entry: the Qt Quick UI, the running machine's window, the VM
+#          manager's parts, the downloader and the user's ROM set.
 #
 # Authors: Ali Mosavian
 #
@@ -27,6 +27,12 @@ qt_add_resources(quick_ui_tests "setup_pictures" PREFIX "/setups" BASE ${CMAKE_S
 add_test(NAME QuickUi.Base COMMAND quick_ui_tests)
 # No display: the offscreen platform and the software renderer draw the windows
 set_tests_properties(QuickUi.Base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+
+# The running machine's window, on fake frames, input and machines
+add_executable(machine_ui_tests machine_ui_main.cpp machine_screen_test.cpp)
+target_link_libraries(machine_ui_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test GTest::gtest)
+add_test(NAME MachineUi.Base COMMAND machine_ui_tests)
+set_tests_properties(MachineUi.Base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
 
 # The VM manager's parts and the ROM folder, which need no emulator
 add_executable(vmmanager_tests vmmanager_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_drives.cpp
