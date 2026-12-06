@@ -209,6 +209,12 @@ VMManagerRows::data(const QModelIndex &index, int role) const
             return drives(system);
         case Library::Checks:
             return checks(system);
+        case Library::Parts:
+            return MachineHardware::parts(Source::of(system));
+        case Library::MemorySize:
+            return MachineHardware::memoryBytes(Source::of(system));
+        case Library::DiskSize:
+            return MachineDrives::hardDiskBytes(drivesOf(system));
         default:
             return QIdentityProxyModel::data(index, role);
     }

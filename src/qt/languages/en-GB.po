@@ -196,6 +196,16 @@ msgstr "Colour bars, or #RRGGBB for a plain colour"
 msgid "The test pattern on %1 takes a color as #RRGGBB, or nothing for color bars."
 msgstr "The test pattern on %1 takes a colour as #RRGGBB, or nothing for colour bars."
 
+msgid "%n machine(s), %1 running"
+msgid_plural "%n machines, %1 running"
+msgstr[0] "%n machine, %1 running"
+msgstr[1] "%n machines, %1 running"
+
+msgid "Remove %n machine(s)?"
+msgid_plural "Remove %n machines?"
+msgstr[0] "Remove %n machine?"
+msgstr[1] "Remove %n machines?"
+
 msgid "%n image(s) missing"
 msgid_plural "%n images missing"
 msgstr[0] "%n image missing"

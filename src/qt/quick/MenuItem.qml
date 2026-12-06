@@ -1,6 +1,8 @@
 // An item in a Menu: an icon (or a tick when checkable), the text with an
 // optional second line, a dim detail, its shortcut, and an arrow for a submenu.
 // danger colors the item for actions that lose work, such as "Turn off now".
+// A checkable item shows a choice: bind ticked, not checked, to what it
+// shows, and change that in onTriggered.
 import QtQuick
 import QtQuick.Templates as T
 import Beigebox.Ui
@@ -14,6 +16,7 @@ T.MenuItem {
     property string hint: ""
     property bool mono: false
     property bool danger: false
+    property bool ticked: false
     // Keeps the icon's room when there is no icon, so texts line up
     property bool reserveIcon: checkable
 
@@ -32,6 +35,11 @@ T.MenuItem {
     font.weight: subtext !== "" ? Theme.weightMedium : Theme.weightRegular
 
     Accessible.name: text
+
+    // A click flips checked and drops its binding, before triggered; the
+    // choice decides again, so picking the ticked one keeps its tick
+    checked: ticked
+    onToggled: checked = Qt.binding(() => control.ticked)
 
     contentItem: ItemContent {
         iconName: control.checkable ? (control.checked ? "check" : "") : control.iconName

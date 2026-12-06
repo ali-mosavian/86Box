@@ -15,17 +15,21 @@
 #ifndef QT_QUICK_SORTFILTERMODEL_HPP
 #define QT_QUICK_SORTFILTERMODEL_HPP
 
+#include <QCollator>
 #include <QSortFilterProxyModel>
 #include <QtQml/qqmlregistration.h>
 
 /* Sorts and filters another model by its roles, named as QML names them.
    Without a filter role it keeps every row; without a sort role it keeps
-   the source's order. Strings sort the way people read them. */
+   the source's order. Strings sort the way people read them, numbers in
+   them by their value; other values by their type's order. */
 class SortFilterModel : public QSortFilterProxyModel {
     Q_OBJECT
     QML_ELEMENT
 
     Q_PROPERTY(QString sortRoleName READ sortRoleName WRITE setSortRoleName NOTIFY sortRoleNameChanged)
+    /* When the sort role holds maps, the entry of them to sort by */
+    Q_PROPERTY(QString sortKey READ sortKey WRITE setSortKey NOTIFY sortKeyChanged)
     Q_PROPERTY(bool descending READ descending WRITE setDescending NOTIFY descendingChanged)
     /* Keeps the rows whose filter role holds filterValue, or with
        invertFilter those whose role holds anything else */
@@ -39,6 +43,8 @@ public:
 
     QString  sortRoleName() const { return sortName; }
     void     setSortRoleName(const QString &name);
+    QString  sortKey() const { return sortEntry; }
+    void     setSortKey(const QString &key);
     bool     descending() const { return isDescending; }
     void     setDescending(bool descending);
     QString  filterRoleName() const { return filterName; }
@@ -56,6 +62,7 @@ public:
 
 signals:
     void sortRoleNameChanged();
+    void sortKeyChanged();
     void descendingChanged();
     void filterRoleNameChanged();
     void filterValueChanged();
@@ -64,17 +71,22 @@ signals:
 
 protected:
     bool filterAcceptsRow(int sourceRow, const QModelIndex &sourceParent) const override;
+    bool lessThan(const QModelIndex &left, const QModelIndex &right) const override;
 
 private:
     /* The number of the role a name stands for in the source, or -1 */
     int  role(const QString &name) const;
+    /* What a source row sorts by: its sort role, or the sort key's entry */
+    QVariant sortValue(const QModelIndex &sourceIndex) const;
     void apply();
 
-    QString  sortName;
-    QString  filterName;
-    QVariant wanted;
-    bool     isDescending = false;
-    bool     isInverted   = false;
+    QString   sortName;
+    QString   sortEntry;
+    QString   filterName;
+    QVariant  wanted;
+    bool      isDescending = false;
+    bool      isInverted   = false;
+    QCollator collator;
 };
 
 #endif

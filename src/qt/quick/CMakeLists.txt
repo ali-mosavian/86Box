@@ -57,7 +57,10 @@ qt_add_qml_module(bbquick
         ScreenRowContent.qml
         MachineRow.qml
         MachineMenu.qml
+        MachineFilter.qml
+        ViewToggle.qml
         MachineList.qml
+        MachineTable.qml
         KeyValueRow.qml
         DriveRow.qml
         MachineDetail.qml

@@ -10,7 +10,9 @@ T.AbstractButton {
     implicitHeight: label.implicitHeight
     padding: 0
     hoverEnabled: true
-    focusPolicy: Qt.StrongFocus
+    // An action leaves the keys where they were when clicked, so a list's or
+    // table's keys keep working; Tab still reaches it
+    focusPolicy: Qt.TabFocus
     opacity: enabled ? 1 : Theme.disabledOpacity
     font.family: Theme.sans
     font.pixelSize: Theme.textSize

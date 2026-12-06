@@ -17,8 +17,8 @@
 SortFilterModel::SortFilterModel(QObject *parent)
     : QSortFilterProxyModel(parent)
 {
-    setSortCaseSensitivity(Qt::CaseInsensitive);
-    setSortLocaleAware(true);
+    collator.setCaseSensitivity(Qt::CaseInsensitive);
+    collator.setNumericMode(true);
     setDynamicSortFilter(true);
 
     /* Role numbers come from the source's role names */
@@ -40,6 +40,17 @@ SortFilterModel::setSortRoleName(const QString &name)
     sortName = name;
     apply();
     emit sortRoleNameChanged();
+}
+
+void
+SortFilterModel::setSortKey(const QString &key)
+{
+    if (key == sortEntry)
+        return;
+
+    sortEntry = key;
+    apply();
+    emit sortKeyChanged();
 }
 
 void
@@ -118,6 +129,23 @@ SortFilterModel::filterAcceptsRow(int sourceRow, const QModelIndex &sourceParent
 
     const bool matches = sourceModel()->data(sourceModel()->index(sourceRow, 0, sourceParent), filterRole()) == wanted;
     return matches != isInverted;
+}
+
+bool
+SortFilterModel::lessThan(const QModelIndex &left, const QModelIndex &right) const
+{
+    const QVariant a = sortValue(left);
+    const QVariant b = sortValue(right);
+    if ((a.typeId() == QMetaType::QString) || (b.typeId() == QMetaType::QString))
+        return collator.compare(a.toString(), b.toString()) < 0;
+    return QVariant::compare(a, b) == QPartialOrdering::Less;
+}
+
+QVariant
+SortFilterModel::sortValue(const QModelIndex &sourceIndex) const
+{
+    const QVariant value = sourceModel()->data(sourceIndex, sortRole());
+    return sortEntry.isEmpty() ? value : value.toMap().value(sortEntry);
 }
 
 int

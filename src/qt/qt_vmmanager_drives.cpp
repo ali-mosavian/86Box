@@ -20,6 +20,8 @@
 #include <QMap>
 #include <QRegularExpression>
 
+#include <numeric>
+
 namespace MachineDrives {
 
 namespace {
@@ -149,4 +151,11 @@ missingImages(const QList<Drive> &drives)
     return missing;
 }
 
+qint64
+hardDiskBytes(const QList<Drive> &drives)
+{
+    return std::accumulate(drives.cbegin(), drives.cend(), qint64(0), [](qint64 sum, const Drive &drive) {
+        return (drive.kind == QStringLiteral("hdd")) ? sum + drive.capacity : sum;
+    });
+}
 }
