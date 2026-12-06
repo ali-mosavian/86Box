@@ -849,8 +849,9 @@ if(QUICK_UI)
     target_compile_definitions(plat PRIVATE USE_QUICK_UI)
     target_link_libraries(ui PRIVATE bbquick bbquickplugin Qt6::Qml Qt6::Quick)
     if(QT_STATIC)
-        # A static Qt needs the QML modules the UI imports linked in
-        qt_import_qml_plugins(86Box)
+        # A static Qt needs the QML modules the UI imports linked in. Qt
+        # passes them on from ui to 86Box, whose links take no keywords.
+        qt_import_qml_plugins(ui)
     endif()
 endif()
 
