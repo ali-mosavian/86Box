@@ -50,6 +50,7 @@
 #include <86box/dma.h>
 #include <86box/usb.h>
 #include <86box/usb_dev.h>
+#include <86box/usb_lights.h>
 #include <86box/plat.h>
 #include <86box/thread.h>
 #include <86box/ui.h>
@@ -775,36 +776,31 @@ static atomic_int usb_activity_bits;
 
 /* The device in each port as the ports were last published, for the light
    of each port: IND_USB, indexed by the port's place in usb_ports_get()'s
-   list. Only the emulation thread reads or writes it. The last device
-   looked up is kept, as a transfer marks the same device packet after
-   packet. */
+   list. Only the emulation thread reads or writes it. The ports of the
+   last device looked up are kept, as a transfer marks the same device
+   packet after packet. */
+#define USB_LIGHTS_TIERS 7 /* a root port and up to six hubs below it */
+
 static const usb_dev_t *usb_port_shown_dev[USB_PORTS_MAX];
 static int              usb_port_shown_n;
 static const usb_dev_t *usb_port_shown_last;
-static int              usb_port_shown_last_at = -1;
+static int              usb_port_shown_path[USB_LIGHTS_TIERS];
+static int              usb_port_shown_path_n;
 
-static int
-usb_port_shown(const usb_dev_t *udev)
-{
-    if (udev != usb_port_shown_last) {
-        usb_port_shown_last    = udev;
-        usb_port_shown_last_at = -1;
-        for (int k = 0; k < usb_port_shown_n; k++) {
-            if (usb_port_shown_dev[k] == udev)
-                usb_port_shown_last_at = k;
-        }
-    }
-
-    return usb_port_shown_last_at;
-}
-
-/* Data from the device lights its port as a read, data to it as a write. */
+/* Data from the device lights its port, and each hub port it passes, as a
+   read; data to it as a write. */
 static void
 usb_activity_mark(const usb_dev_t *udev, int bit)
 {
     if (!(atomic_load_explicit(&usb_activity_bits, memory_order_relaxed) & bit))
         atomic_fetch_or_explicit(&usb_activity_bits, bit, memory_order_relaxed);
-    indicator_set(IND_USB, usb_port_shown(udev), (bit == USB_ACTIVITY_IN) ? IND_READ : IND_WRITE, 1);
+    if (udev != usb_port_shown_last) {
+        usb_port_shown_last   = udev;
+        usb_port_shown_path_n = usb_lights_path(usb_port_shown_dev, usb_port_shown_n, udev,
+                                                usb_port_shown_path, USB_LIGHTS_TIERS);
+    }
+    for (int k = 0; k < usb_port_shown_path_n; k++)
+        indicator_set(IND_USB, usb_port_shown_path[k], (bit == USB_ACTIVITY_IN) ? IND_READ : IND_WRITE, 1);
 }
 
 int
@@ -2339,9 +2335,9 @@ usb_ports_publish(void)
         usb_port_shown_dev[k] = (k < n) ? usb_port_ref_dev(&refs[k]) : NULL;
         indicator_take(IND_USB, k, IND_ACCESS);
     }
-    usb_port_shown_n       = n;
-    usb_port_shown_last    = NULL;
-    usb_port_shown_last_at = -1;
+    usb_port_shown_n      = n;
+    usb_port_shown_last   = NULL;
+    usb_port_shown_path_n = 0;
 
     thread_wait_mutex(m);
     for (int k = 0; k < n; k++) {

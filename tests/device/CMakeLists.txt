@@ -81,4 +81,19 @@ if(BUILD_TESTING)
     gtest_discover_tests(ibm_pc700_power_tests)
 endif()
 
+# The USB port lights: which ports a device's traffic lights
+if(BUILD_TESTING)
+    add_executable(usb_lights_tests
+        usb_lights_test.cpp
+        ../../src/usb_lights.c
+    )
+    target_include_directories(usb_lights_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    target_link_libraries(usb_lights_tests PRIVATE GTest::gtest_main)
+    include(GoogleTest)
+    gtest_discover_tests(usb_lights_tests)
+endif()
+
 add_subdirectory(modem)
