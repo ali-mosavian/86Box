@@ -15,6 +15,7 @@
  */
 #include <gtest/gtest.h>
 
+#include "fake_updates.hpp"
 #include "qstring_print.hpp"
 #include "qt_quick_appearance.hpp"
 #include "qt_quick_colorscheme.hpp"
@@ -23,6 +24,7 @@
 #include "qt_quick_icon.hpp"
 #include "qt_quick_library.hpp"
 #include "qt_quick_modelrow.hpp"
+#include "qt_quick_preferences.hpp"
 #include "qt_quick_romset.hpp"
 #include "qt_quick_sortfiltermodel.hpp"
 #include "qt_quick_textsearch.hpp"
@@ -114,6 +116,11 @@ protected:
         bbquick::setupEngine(&engine);
         QQmlComponent component(&engine);
         component.setData("import QtQuick\nimport Beigebox.Ui\n" + qml, QUrl(QStringLiteral("qrc:/test.qml")));
+        /* Qt 6.4 crashes making a component that has errors */
+        if (component.isError()) {
+            ADD_FAILURE() << qPrintable(component.errorString());
+            return nullptr;
+        }
         std::unique_ptr<QObject> object(component.createWithInitialProperties(properties));
         EXPECT_NE(object, nullptr) << qPrintable(component.errorString());
         return object;
@@ -787,6 +794,82 @@ TEST_F(QuickUi, SegmentedSelectsOnlyItsSegments)
     EXPECT_EQ(picked, QList<int>({ 2, 0 }));
 }
 
+/* A number field takes a typed number on Enter or when it loses the focus,
+   kept to its range. The arrow keys step it, Page Up and Page Down by ten
+   steps; Esc puts back the number it holds. It says only of numbers that
+   change, and its owner gives it the new one. */
+TEST_F(QuickUi, NumberFieldTakesTypedAndSteppedNumbers)
+{
+    QQmlEngine engine;
+    const auto object = create(engine, "Window {\n"
+                                       "    property var modified: []\n"
+                                       "    width: 320; height: 120; visible: true\n"
+                                       "    NumberField {\n"
+                                       "        objectName: \"rate\"\n"
+                                       "        from: 15; to: 240; value: 60; unit: \"fps\"\n"
+                                       "        onValueModified: number => { value = number; modified = modified.concat([number]) }\n"
+                                       "    }\n"
+                                       "    TextField { objectName: \"other\"; y: 60 }\n"
+                                       "}\n");
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    window->requestActivate();
+    settle(window);
+    auto *field = window->findChild<QQuickItem *>(QStringLiteral("rate"));
+    auto *other = window->findChild<QQuickItem *>(QStringLiteral("other"));
+    ASSERT_TRUE(field && other);
+    EXPECT_EQ(field->property("text").toString(), QStringLiteral("60"));
+    EXPECT_TRUE(shownTexts(field).contains(QStringLiteral("fps")));
+
+    const auto shown = [field] { return std::make_pair(field->property("value").toInt(), field->property("text").toString()); };
+    const auto type  = [window, field](const char *keys) {
+        field->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+        for (const char *key = keys; *key; key++)
+            QTest::keyClick(window, *key);
+    };
+
+    field->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_Up);
+    QTest::keyClick(window, Qt::Key_PageUp);
+    QTest::keyClick(window, Qt::Key_Down);
+    EXPECT_EQ(shown(), std::make_pair(70, QStringLiteral("70")));
+
+    /* Typed past the end: kept to the range, once Enter is pressed */
+    type("300");
+    EXPECT_EQ(field->property("value").toInt(), 70);
+    QTest::keyClick(window, Qt::Key_Return);
+    EXPECT_EQ(shown(), std::make_pair(240, QStringLiteral("240")));
+
+    /* Only digits go in; Esc puts the number back */
+    type("5x0");
+    EXPECT_EQ(field->property("text").toString(), QStringLiteral("50"));
+    QTest::keyClick(window, Qt::Key_Escape);
+    EXPECT_EQ(shown(), std::make_pair(240, QStringLiteral("240")));
+
+    /* Left empty, it takes its number back; a typed one counts on leaving */
+    type("");
+    QTest::keyClick(window, Qt::Key_Backspace);
+    other->forceActiveFocus();
+    EXPECT_EQ(shown(), std::make_pair(240, QStringLiteral("240")));
+    type("100");
+    other->forceActiveFocus();
+    EXPECT_EQ(shown(), std::make_pair(100, QStringLiteral("100")));
+
+    /* At an end a step goes no further */
+    type("1");
+    QTest::keyClick(window, Qt::Key_Enter);
+    QTest::keyClick(window, Qt::Key_Down);
+    QTest::keyClick(window, Qt::Key_PageDown);
+    EXPECT_EQ(shown(), std::make_pair(15, QStringLiteral("15")));
+
+    QList<int> modified;
+    for (const QVariant &number : window->property("modified").toList())
+        modified << number.toInt();
+    EXPECT_EQ(modified, QList<int>({ 61, 71, 70, 240, 100, 15 }));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
 /* A ticked menu item shows the choice it follows, also when the user picks
    the one that is ticked */
 TEST_F(QuickUi, MenuTicksFollowTheirChoice)
@@ -1381,6 +1464,105 @@ TEST_F(QuickUi, LibraryKeepsTheRunningFilterAcrossViews)
 /* The palette finds machines, what to do with one and new machines by the
    words typed, and runs the row the keys are on. While it is open the
    window's keys wait. */
+/* Tools, Preferences shows them in place of the machines; the way back, or
+   Esc, shows the machines again */
+TEST_F(QuickUi, LibraryShowsPreferencesInItsPlace)
+{
+    FakeLibrary library;
+    library.add(machine("a", "First"));
+
+    bool       paused = false;
+    Preference pause;
+    pause.key     = QStringLiteral("pause");
+    pause.section = QStringLiteral("start");
+    pause.kind    = Preference::Toggle;
+    pause.label   = "Pause machines in the background";
+    pause.read    = [&paused] { return paused; };
+    pause.write   = [&paused](const QVariant &value) { paused = value.toBool(); };
+    const QList<AppPreferences::Section> sections {
+        { QStringLiteral("start"), "Starting and closing" }
+    };
+    AppPreferences preferences(sections, { pause });
+
+    QQmlEngine engine;
+    const auto object = create(engine, "LibraryWindow {}\n",
+                               {
+                                   { "library",     QVariant::fromValue<QObject *>(&library)     },
+                                   { "romSet",      QVariant::fromValue<QObject *>(&readyRoms)   },
+                                   { "preferences", QVariant::fromValue<QObject *>(&preferences) },
+    });
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    window->requestActivate();
+    settle(window);
+
+    ASSERT_TRUE(clickText(window, QStringLiteral("Tools")));
+    settle(window);
+    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Preferences…")));
+    ASSERT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000));
+    QStringList texts = shownTexts(window);
+    EXPECT_TRUE(texts.contains(QStringLiteral("Pause machines in the background")));
+    EXPECT_FALSE(texts.contains(QStringLiteral("First")));
+
+    ASSERT_TRUE(clickText(window, QStringLiteral("Library")));
+    settle(window);
+    texts = shownTexts(window);
+    EXPECT_TRUE(texts.contains(QStringLiteral("First")));
+    EXPECT_FALSE(texts.contains(QStringLiteral("Pause machines in the background")));
+
+    QTest::keyClick(window, Qt::Key_Comma, Qt::ControlModifier);
+    settle(window);
+    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("Pause machines in the background")));
+    QTest::keyClick(window, Qt::Key_Escape);
+    settle(window);
+    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("First")));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* A newer version a check found shows in the library's foot, with its
+   notes a click away; About is in the Help menu, and Documentation is not
+   while the build names none */
+TEST_F(QuickUi, LibraryTellsOfANewerVersion)
+{
+    FakeLibrary library;
+    library.add(machine("a", "First"));
+    AboutInfo   about({ QStringLiteral("Beigebox"), QStringLiteral("1.0") });
+    FakeUpdates updates;
+    updates.setState(Updates::Available, QStringLiteral("1.1"), QStringLiteral("* Faster floppy drives"));
+
+    QQmlEngine engine;
+    const auto object = create(engine, "LibraryWindow {}\n",
+                               {
+                                   { "library",     QVariant::fromValue<QObject *>(&library)   },
+                                   { "romSet",      QVariant::fromValue<QObject *>(&readyRoms) },
+                                   { "productName", QStringLiteral("Beigebox")                 },
+                                   { "about",       QVariant::fromValue<QObject *>(&about)     },
+                                   { "updates",     QVariant::fromValue<QObject *>(&updates)   },
+    });
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    window->requestActivate();
+    settle(window);
+
+    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("Beigebox 1.1 is out")));
+    ASSERT_TRUE(clickText(window, QStringLiteral("See what's new")));
+    settle(window);
+    EXPECT_TRUE(popupTexts(window).contains(QStringLiteral("* Faster floppy drives")));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Skip this version")));
+    ASSERT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000));
+    EXPECT_EQ(updates.skips, 1);
+    EXPECT_FALSE(shownTexts(window).contains(QStringLiteral("Beigebox 1.1 is out")));
+
+    ASSERT_TRUE(clickText(window, QStringLiteral("Help")));
+    settle(window);
+    EXPECT_FALSE(popupTexts(window).contains(QStringLiteral("Documentation")));
+    EXPECT_TRUE(popupTexts(window).contains(QStringLiteral("Check for updates…")));
+    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("About Beigebox")));
+    settle(window);
+    EXPECT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).contains(QStringLiteral("Old PCs, running on this one.")); }, 2000));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
 TEST_F(QuickUi, CommandPaletteRunsWhatTheSearchFinds)
 {
     FakeLibrary library;
@@ -1708,8 +1890,10 @@ TEST(Translations, EveryPluralHasItsEnglishForms)
     };
 
     const QRegularExpression plural(QStringLiteral(R"re(\b(?:qsTr|tr)\("((?:[^"\\]|\\.)*%n(?:[^"\\]|\\.)*\(s\)(?:[^"\\]|\\.)*)")re"));
-    const QStringList        texts = collect(source, { QStringLiteral("*.cpp") }, plural)
-        + collect(QDir(source.filePath(QStringLiteral("quick"))), { QStringLiteral("*.cpp"), QStringLiteral("*.qml") }, plural);
+    QStringList              texts = collect(source, { QStringLiteral("*.cpp") }, plural);
+    /* The module and the windows in its folders */
+    for (const char *folder : { "quick", "quick/preferences", "quick/tools" })
+        texts += collect(QDir(source.filePath(QLatin1String(folder))), { QStringLiteral("*.cpp"), QStringLiteral("*.qml") }, plural);
     EXPECT_FALSE(texts.isEmpty());
 
     const QRegularExpression msgid(QStringLiteral(R"re(^msgid "(.*)"$)re"), QRegularExpression::MultilineOption);
@@ -1719,6 +1903,30 @@ TEST(Translations, EveryPluralHasItsEnglishForms)
         for (const QString &text : texts)
             EXPECT_TRUE(ids.contains(text)) << language << ": " << qPrintable(text);
     }
+}
+
+/* A text that leads on, such as "Choose…", ends in the one ellipsis
+   character, never three full stops, in the Qt Quick UI's files */
+TEST(Translations, EveryEllipsisIsOneCharacter)
+{
+    const QDir               source(QStringLiteral(QT_UI_SOURCE_DIR));
+    const QRegularExpression dots(QStringLiteral(R"re("((?:[^"\\\n]|\\.)*\.\.\.(?:[^"\\\n]|\\.)*)")re"));
+    const auto               check = [&dots](const QDir &folder, const QStringList &filters) {
+        int files = 0;
+        for (const QString &name : folder.entryList(filters, QDir::Files)) {
+            QFile file(folder.filePath(name));
+            EXPECT_TRUE(file.open(QIODevice::ReadOnly)) << qPrintable(name);
+            for (auto match = dots.globalMatch(QString::fromUtf8(file.readAll())); match.hasNext();)
+                ADD_FAILURE() << qPrintable(name) << ": " << qPrintable(match.next().captured(1));
+            files++;
+        }
+        return files;
+    };
+
+    int files = check(source, { QStringLiteral("qt_quick*.cpp"), QStringLiteral("qt_preferences_table.cpp"), QStringLiteral("qt_about_updates.cpp"), QStringLiteral("qt_tools_*.cpp"), QStringLiteral("qt_vmmanager_library.cpp") });
+    for (const char *folder : { "quick", "quick/preferences", "quick/tools" })
+        files += check(QDir(source.filePath(QLatin1String(folder))), { QStringLiteral("*.cpp"), QStringLiteral("*.qml"), QStringLiteral("*.js") });
+    EXPECT_GT(files, 50);
 }
 
 int

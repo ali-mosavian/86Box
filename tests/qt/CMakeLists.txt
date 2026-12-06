@@ -59,7 +59,7 @@ add_test(NAME MachineSound.Base COMMAND machine_sound_tests)
 add_executable(machine_ui_tests machine_ui_main.cpp machine_screen_test.cpp machine_messages_test.cpp machine_window_test.cpp
     machine_window_strip_test.cpp machine_keys_test.cpp machine_shortcuts_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_keys.cpp
     ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_shortcuts.cpp)
-target_include_directories(machine_ui_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt)
+target_include_directories(machine_ui_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include)
 target_link_libraries(machine_ui_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test GTest::gtest)
 add_test(NAME MachineUi.Base COMMAND machine_ui_tests)
 set_tests_properties(MachineUi.Base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
@@ -111,3 +111,76 @@ set_target_properties(userromset_tests PROPERTIES AUTOMOC ON)
 target_link_libraries(userromset_tests PRIVATE Qt6::Qml Qt6::Network Qt6::Widgets PkgConfig::LIBARCHIVE GTest::gtest
     GTest::gtest_main)
 add_test(NAME UserRomSet.Base COMMAND userromset_tests)
+
+# The models behind the Preferences page, on tables in memory
+add_executable(preferences_model_tests preferences_model_test.cpp)
+target_link_libraries(preferences_model_tests PRIVATE bbquick Qt6::Core Qt6::Test GTest::gtest)
+add_test(NAME Preferences.Models COMMAND preferences_model_tests)
+
+# The preferences table over the global settings, which config.c loads and
+# saves in a file of the test's own. The harness takes config.c whole; the
+# linker keeps only the global settings' part of it.
+add_library(global_config_harness STATIC global_config_harness.c ${CMAKE_SOURCE_DIR}/src/utils/ini.c)
+target_include_directories(global_config_harness PRIVATE ${CMAKE_SOURCE_DIR}/src/include ${CMAKE_SOURCE_DIR}/src/cpu
+    ${CMAKE_BINARY_DIR}/src/include)
+target_compile_options(global_config_harness PRIVATE -ffunction-sections -fdata-sections)
+add_executable(preferences_table_tests preferences_table_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_preferences_table.cpp)
+target_include_directories(preferences_table_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include
+    ${CMAKE_BINARY_DIR}/src/include)
+target_link_options(preferences_table_tests PRIVATE -Wl,--gc-sections)
+target_link_libraries(preferences_table_tests PRIVATE bbquick global_config_harness Qt6::Core GTest::gtest)
+add_test(NAME Preferences.GlobalSettings COMMAND preferences_table_tests)
+
+# The emulator's bindings as a machine's window takes them
+add_executable(machine_commands_tests machine_commands_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_shortcuts.cpp)
+target_include_directories(machine_commands_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include)
+target_link_options(machine_commands_tests PRIVATE -Wl,--gc-sections)
+target_link_libraries(machine_commands_tests PRIVATE global_config_harness Qt6::Gui GTest::gtest GTest::gtest_main)
+add_test(NAME MachineUi.Commands COMMAND machine_commands_tests)
+
+# The pages a machine's window asks the app for, on a fake machine
+add_executable(app_pages_tests app_pages_test.cpp machine_ui_main.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_app_pages.cpp)
+target_include_directories(app_pages_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt)
+target_link_libraries(app_pages_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::Qml Qt6::Quick GTest::gtest)
+add_test(NAME MachineUi.AppPages COMMAND app_pages_tests)
+set_tests_properties(MachineUi.AppPages PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+
+# The Preferences window, drawn offscreen over preferences in memory
+add_executable(preferences_ui_tests preferences_ui_test.cpp)
+target_link_libraries(preferences_ui_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test GTest::gtest)
+add_test(NAME Preferences.Window COMMAND preferences_ui_tests)
+set_tests_properties(Preferences.Window PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+
+# About and a newer version's notes in QML, over a check kept in memory
+add_executable(about_ui_tests about_ui_test.cpp)
+target_link_libraries(about_ui_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test GTest::gtest)
+add_test(NAME About.Window COMMAND about_ui_tests)
+set_tests_properties(About.Window PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+
+# The memory viewer's model, over memory kept in the test
+add_executable(memory_view_tests memory_view_test.cpp)
+target_link_libraries(memory_view_tests PRIVATE bbquick Qt6::Gui Qt6::Test GTest::gtest)
+add_test(NAME Tools.MemoryView COMMAND memory_view_tests)
+set_tests_properties(Tools.MemoryView PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# The slot list's model, over cards kept in the test
+add_executable(slot_list_tests slot_list_test.cpp)
+target_link_libraries(slot_list_tests PRIVATE bbquick Qt6::Gui Qt6::Test GTest::gtest)
+add_test(NAME Tools.SlotList COMMAND slot_list_tests)
+set_tests_properties(Tools.SlotList PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# The developer tools' windows in QML, over a machine kept in the test
+add_executable(tools_ui_tests tools_ui_test.cpp)
+target_link_libraries(tools_ui_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test GTest::gtest)
+add_test(NAME Tools.Windows COMMAND tools_ui_tests)
+set_tests_properties(Tools.Windows PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+
+# The check for a newer version, on feeds served from the disk
+add_executable(updates_tests updates_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_about_updates.cpp
+    ${CMAKE_SOURCE_DIR}/src/qt/qt_downloader.cpp ${CMAKE_SOURCE_DIR}/tests/utils/plat_file_stubs.cpp)
+target_include_directories(updates_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include
+    ${CMAKE_BINARY_DIR}/src/include)
+set_target_properties(updates_tests PROPERTIES AUTOMOC ON)
+target_link_libraries(updates_tests PRIVATE bbquick Qt6::Gui Qt6::Network Qt6::Test GTest::gtest)
+add_test(NAME Updates.Feeds COMMAND updates_tests)
+set_tests_properties(Updates.Feeds PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

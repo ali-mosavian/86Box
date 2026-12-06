@@ -12,6 +12,7 @@
 #include <wchar.h>
 #define HAVE_STDARG_H
 #include <86box/86box.h>
+#include <86box/device.h>
 #include <86box/io.h>
 #include <86box/mca.h>
 
@@ -101,6 +102,15 @@ uint8_t
 mca_get_nr_cards(void)
 {
     return mca_nr_cards;
+}
+
+const char *
+mca_get_slot_device_name(const uint8_t index)
+{
+    if ((index >= mca_nr_cards) || (mca_slots[index].read == NULL) || (mca_slots[index].priv == NULL))
+        return NULL;
+
+    return device_get_name_from_priv(mca_slots[index].priv);
 }
 
 void

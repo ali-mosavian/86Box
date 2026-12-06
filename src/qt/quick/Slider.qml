@@ -1,12 +1,17 @@
-// A value picked along a line by dragging its knob, such as a volume. The
-// keys move it too; set stepSize for whole steps, such as decibels. The
-// machine's volume, the composite colours and the sound panel use it.
+// A value picked along a line by dragging its knob or with the arrow keys,
+// such as a volume or the mouse speed; set stepSize for whole steps, such
+// as decibels. committed() says the user settled on a value: on letting
+// go, or at once for a key. Preferences rows, the machine's volume, the
+// composite colours and the sound panel use it.
 import QtQuick
 import QtQuick.Templates as T
 import Beigebox.Ui
 
 T.Slider {
     id: control
+
+    // The user settled on a value
+    signal committed(real value)
 
     implicitWidth: 180
     implicitHeight: 16
@@ -16,6 +21,10 @@ T.Slider {
     opacity: enabled ? 1 : Theme.disabledOpacity
 
     Accessible.role: Accessible.Slider
+
+    onPressedChanged: if (!pressed) committed(value)
+    // A key moves it without a press
+    onMoved: if (!pressed) committed(value)
 
     background: Item {
         Rectangle {
@@ -43,7 +52,7 @@ T.Slider {
         width: 16
         height: 16
         radius: 8
-        color: Theme.surface
+        color: control.pressed || control.hovered ? Theme.hover : Theme.surface
         border.width: 1.5
         border.color: Theme.accentFill
 

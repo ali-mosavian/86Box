@@ -109,10 +109,7 @@ EmulatorInput::~EmulatorInput()
 void
 EmulatorInput::reloadShortcuts()
 {
-    QList<Accelerator> table;
-    for (const accelKey &accelerator : acc_keys)
-        table.append({ QString::fromUtf8(accelerator.name), QString::fromUtf8(accelerator.seq) });
-    commandKeys.setTable(table);
+    commandKeys.setTable(MachineShortcuts::machineWindowTable(acc_keys, NUM_ACCELS));
 }
 
 void

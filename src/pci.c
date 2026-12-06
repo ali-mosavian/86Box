@@ -1476,6 +1476,18 @@ pci_get_slot_info(int index, uint8_t *bus, uint8_t *dev, uint8_t *type, uint8_t 
     return 1;
 }
 
+/* A byte of the configuration space of the card in a slot, by the index
+   pci_get_slot_info() takes, read straight from the card; FF for an empty
+   slot. For the UI, which leaves the guest's 0CF8 alone. */
+uint8_t
+pci_get_slot_config(int index, uint8_t func, uint8_t reg)
+{
+    if ((index < 0) || (index >= last_pci_card) || (pci_cards[index].read == NULL))
+        return 0xff;
+
+    return pci_cards[index].read(func, reg, 1, pci_cards[index].priv);
+}
+
 /* Add an instance of the PCI bridge. */
 void
 pci_add_bridge(uint8_t add_type, uint8_t (*read)(int func, int addr, int len, void *priv),

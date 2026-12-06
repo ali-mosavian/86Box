@@ -95,6 +95,7 @@ extern "C" {
 #    include "qt_quick.hpp"
 #    include "qt_machine_window.hpp"
 #    include "qt_machine_strip.hpp"
+#    include "qt_app_pages.hpp"
 #endif
 #include "qt_settings.hpp"
 #include "cocoa_mouse.hpp"
@@ -580,6 +581,24 @@ runQuickMachine(QApplication &app, MachineWindowHost &host)
 
         manager_socket.sendWinIdMessage(host.windowId());
     }
+
+    /* Preferences, About and the tools open in this process, with a
+       Library or without. After each saved change the machine's window
+       takes the settings, and the VM manager passes them on. */
+    const bool managed = !qEnvironmentVariableIsEmpty("VMM_86BOX_SOCKET");
+    AppPages   pages;
+    pages.preferences = [&host, &manager_socket, managed] {
+        quick::openPreferences([&host, &manager_socket, managed] {
+            /* The machine window's after-save entry */
+            host.applyGlobalSettings();
+            if (managed)
+                manager_socket.globalConfigurationChanged();
+        });
+    };
+    pages.about        = quick::openAbout;
+    pages.memoryViewer = quick::openMemoryViewer;
+    pages.slotList     = quick::openSlotList;
+    pages.follow(machine);
 
     const int ret = runEmulator(app, [] {});
     host.setStrip(nullptr);

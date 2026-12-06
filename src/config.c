@@ -205,6 +205,8 @@ load_global_emulator(void)
 
     vmm_disabled = ini_section_get_int(cat, "vmm_disabled", 0);
 
+    window_close_action = ini_section_get_int(cat, "window_close", 0);
+
     chd_precache_level = ini_section_get_int(cat, "chd_precache_level", 0);
     load_ffmpeg_path(cat);
 
@@ -237,6 +239,48 @@ load_global_sound(void)
     p = ini_section_get_string(cat, "sound_output_device", "");
     strncpy(sound_output_device, p, sizeof(sound_output_device) - 1);
     sound_output_device[sizeof(sound_output_device) - 1] = '\0';
+
+    sound_volume = ini_section_get_int(cat, "volume", 100);
+    snprintf(default_midi_out_device, sizeof(default_midi_out_device), "%s", ini_section_get_string(cat, "midi_device", "none"));
+}
+
+/* The screen settings of machines without their own, by name, with the
+   values a machine takes without them */
+static const struct {
+    const char *name;
+    int        *value;
+    int         unset;
+} global_screen_settings[] = {
+    { "scale",                            &default_scale,                            1  },
+    { "video_filter_method",              &default_video_filter_method,              1  },
+    { "shape",                            &default_screen_shape,                     2  },
+    { "video_fullscreen_scale",           &default_video_fullscreen_scale,           1  },
+    { "video_fullscreen_scale_maximized", &default_video_fullscreen_scale_maximized, 0  },
+    { "dpi_scale",                        &default_dpi_scale,                        1  },
+    { "update_icons",                     &default_update_icons,                     1  },
+    { "video_vk_device",                  &default_video_vk_device,                  -1 },
+    { "video_framerate",                  &default_video_framerate,                  -1 },
+    { "video_vsync",                      &default_video_vsync,                      0  },
+    { "usb_activity",                     &show_usb_activity,                        0  },
+};
+
+static void
+load_global_screen(void)
+{
+    ini_section_t cat = ini_find_section(global, "Screen");
+
+    for (size_t i = 0; i < (sizeof(global_screen_settings) / sizeof(global_screen_settings[0])); i++)
+        *global_screen_settings[i].value = ini_section_get_int(cat, global_screen_settings[i].name, global_screen_settings[i].unset);
+
+    snprintf(default_shader_preset, sizeof(default_shader_preset), "%s", ini_section_get_string(cat, "shader_preset", ""));
+    snprintf(default_vid_renderer, sizeof(default_vid_renderer), "%s", ini_section_get_string(cat, "vid_renderer", ""));
+
+    /* The exact size in a window, kept to what a machine takes */
+    default_fixed_size_x = 640;
+    default_fixed_size_y = 480;
+    sscanf(ini_section_get_string(cat, "window_fixed_res", "640x480"), "%ix%i", &default_fixed_size_x, &default_fixed_size_y);
+    default_fixed_size_x = MIN(MAX(default_fixed_size_x, 120), 2048);
+    default_fixed_size_y = MIN(MAX(default_fixed_size_y, 120), 2048);
 }
 
 static void
@@ -252,6 +296,9 @@ load_global_input(void)
         mouse_sensitivity = 0.1;
     else if (mouse_sensitivity > 2.0)
         mouse_sensitivity = 2.0;
+
+    mouse_capture_mode = ini_section_get_int(cat, "mouse_capture", 0);
+    system_keys        = ini_section_get_int(cat, "system_keys", 0);
 }
 
 /* Load "Keybinds" section. */
@@ -360,6 +407,7 @@ load_global(void)
     load_global_emulator();
     load_global_input();
     load_global_sound();
+    load_global_screen();
 
     load_global_keybinds();            /* Load shortcut keybinds */
 
@@ -3578,6 +3626,11 @@ save_global_emulator(void)
     else
         ini_section_delete_var(cat, "vmm_disabled");
 
+    if (window_close_action != 0)
+        ini_section_set_int(cat, "window_close", window_close_action);
+    else
+        ini_section_delete_var(cat, "window_close");
+
     if (vmm_path_cfg[0] != 0) {
         /* Save path as relative to the EXE path in portable mode */
         if (portable_mode && path_abs(vmm_path_cfg) && !strnicmp(vmm_path_cfg, exe_path, strlen(exe_path))) {
@@ -3606,6 +3659,48 @@ save_global_sound(void)
         ini_section_delete_var(cat, "sound_output_device");
     else
         ini_section_set_string(cat, "sound_output_device", sound_output_device);
+
+    if (sound_volume != 100)
+        ini_section_set_int(cat, "volume", sound_volume);
+    else
+        ini_section_delete_var(cat, "volume");
+
+    if (strcmp(default_midi_out_device, "none") != 0)
+        ini_section_set_string(cat, "midi_device", default_midi_out_device);
+    else
+        ini_section_delete_var(cat, "midi_device");
+}
+
+static void
+save_global_screen(void)
+{
+    ini_section_t cat = ini_find_or_create_section(global, "Screen");
+
+    for (size_t i = 0; i < (sizeof(global_screen_settings) / sizeof(global_screen_settings[0])); i++) {
+        if (*global_screen_settings[i].value != global_screen_settings[i].unset)
+            ini_section_set_int(cat, global_screen_settings[i].name, *global_screen_settings[i].value);
+        else
+            ini_section_delete_var(cat, global_screen_settings[i].name);
+    }
+
+    if (default_shader_preset[0] != '\0')
+        ini_section_set_string(cat, "shader_preset", default_shader_preset);
+    else
+        ini_section_delete_var(cat, "shader_preset");
+
+    if (default_vid_renderer[0] != '\0')
+        ini_section_set_string(cat, "vid_renderer", default_vid_renderer);
+    else
+        ini_section_delete_var(cat, "vid_renderer");
+
+    if ((default_fixed_size_x != 640) || (default_fixed_size_y != 480)) {
+        char res[32];
+        snprintf(res, sizeof(res), "%ix%i", default_fixed_size_x, default_fixed_size_y);
+        ini_section_set_string(cat, "window_fixed_res", res);
+    } else
+        ini_section_delete_var(cat, "window_fixed_res");
+
+    ini_delete_section_if_empty(global, cat);
 }
 
 static void
@@ -3622,6 +3717,16 @@ save_global_input(void)
         ini_section_set_double(cat, "mouse_sensitivity", mouse_sensitivity);
     else
         ini_section_delete_var(cat, "mouse_sensitivity");
+
+    if (mouse_capture_mode != 0)
+        ini_section_set_int(cat, "mouse_capture", mouse_capture_mode);
+    else
+        ini_section_delete_var(cat, "mouse_capture");
+
+    if (system_keys != 0)
+        ini_section_set_int(cat, "system_keys", system_keys);
+    else
+        ini_section_delete_var(cat, "system_keys");
 
     ini_delete_section_if_empty(global, cat);
 }
@@ -3687,6 +3792,7 @@ save_global(void)
     save_global_emulator();
     save_global_input();
     save_global_sound();
+    save_global_screen();
 
     save_global_keybinds();
 

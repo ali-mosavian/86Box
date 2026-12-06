@@ -42,6 +42,7 @@ qt_add_qml_module(bbquick
         Button.qml
         LinkButton.qml
         TextField.qml
+        NumberField.qml
         Segmented.qml
         CheckBox.qml
         RadioMark.qml
@@ -285,3 +286,48 @@ qt_target_qml_sources(bbquick
 target_include_directories(bbquick PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # Its headers use Qt Quick and Qt Svg types
 target_link_libraries(bbquick PUBLIC Qt6::Qml Qt6::Quick Qt6::Svg PRIVATE Qt6::QuickControls2)
+
+# Preferences and About, in the VM manager's process or a machine's
+qt_target_qml_sources(bbquick
+    QML_FILES
+        PageAnchor.qml
+        preferences/PathPicker.qml
+        preferences/PreferenceRow.qml
+        preferences/ShortcutRow.qml
+        preferences/ShortcutsDialog.qml
+        preferences/PreferencesPage.qml
+        preferences/PreferencesWindow.qml
+        preferences/UpdateNews.qml
+        preferences/AboutPage.qml
+        preferences/AboutCard.qml
+        preferences/UpdateCard.qml
+        preferences/AboutDialogs.qml
+        preferences/AboutWindow.qml
+)
+target_sources(bbquick PRIVATE
+    qt_quick_about.cpp
+    qt_quick_about.hpp
+    qt_quick_preferences.cpp
+    qt_quick_preferences.hpp
+    qt_quick_shortcuts.cpp
+    qt_quick_shortcuts.hpp
+)
+
+# Developer tools a machine's process opens: the memory viewer and the slot
+# list
+qt_target_qml_sources(bbquick
+    QML_FILES
+        tools/ToolHeader.qml
+        tools/ToolFoot.qml
+        tools/HexMark.qml
+        tools/HexRow.qml
+        tools/MemoryWindow.qml
+        tools/SlotRow.qml
+        tools/SlotListWindow.qml
+)
+target_sources(bbquick PRIVATE
+    qt_quick_memory.cpp
+    qt_quick_memory.hpp
+    qt_quick_slots.cpp
+    qt_quick_slots.hpp
+)

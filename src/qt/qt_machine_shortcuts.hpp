@@ -24,6 +24,7 @@
 #include <QVariantMap>
 
 class QKeyEvent;
+struct accelKey;
 
 /* A command and its keys */
 struct Accelerator {
@@ -39,6 +40,10 @@ public:
     explicit MachineShortcuts(const QList<Accelerator> &table);
 
     void setTable(const QList<Accelerator> &table);
+
+    /* The emulator's table as a machine's window takes it: the bindings
+       that work in the Library only are left out */
+    static QList<Accelerator> machineWindowTable(const accelKey *table, int count);
 
     /* The command a key press gives, or empty */
     QString command(const QKeyEvent *event) const;
