@@ -54,9 +54,10 @@ logLine(const char *line)
         log->add(QString::fromUtf8(line));
 }
 
-/* The volume slider's ends, as the emulator's gain in decibels */
-constexpr int quietest = -18;
-constexpr int loudest  = 18;
+/* The volume slider's ends, as the emulator's gain in decibels: the same
+   as the sound panel's */
+constexpr int quietest = SOUND_GAIN_MIN;
+constexpr int loudest  = SOUND_GAIN_MAX;
 
 /* The emulator works the screens' sizes and shapes out again after a
    change to how they are shown */

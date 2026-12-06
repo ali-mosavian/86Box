@@ -136,6 +136,7 @@ public:
         Idle,
         Reading,
         Writing,
+        Active,
     };
     Q_ENUM(Lights)
 

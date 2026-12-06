@@ -476,6 +476,24 @@ TEST_F(PreferenceTableTest, ResetAllKeepsTheFolders)
     EXPECT_FALSE(saved(QStringLiteral("Keybinds/pause")).isValid());
 }
 
+/* USB activity shows until the user turns it off, as each machine's own
+   setting did before the app kept it: on with no file, and after Reset all */
+TEST_F(PreferenceTableTest, UsbActivityShowsUntilTurnedOff)
+{
+    start("");
+    auto preferences = open();
+    EXPECT_EQ(show_usb_activity, 1);
+    EXPECT_EQ(value(*preferences, "usb_activity"), true);
+
+    EXPECT_TRUE(preferences->set(QStringLiteral("usb_activity"), false));
+    EXPECT_EQ(show_usb_activity, 0);
+    EXPECT_EQ(saved(QStringLiteral("Screen/usb_activity")), 0);
+
+    preferences->resetAll();
+    EXPECT_EQ(show_usb_activity, 1);
+    EXPECT_FALSE(saved(QStringLiteral("Screen/usb_activity")).isValid());
+}
+
 /* The shortcuts are the emulator's bindings, each saved as it changes; one
    the table names nowhere still shows, under the emulator's name */
 TEST_F(PreferenceTableTest, ShortcutsAreTheEmulatorsBindings)

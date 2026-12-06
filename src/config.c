@@ -262,7 +262,7 @@ static const struct {
     { "video_vk_device",                  &default_video_vk_device,                  -1 },
     { "video_framerate",                  &default_video_framerate,                  -1 },
     { "video_vsync",                      &default_video_vsync,                      0  },
-    { "usb_activity",                     &show_usb_activity,                        0  },
+    { "usb_activity",                     &show_usb_activity,                        1  },
 };
 
 /* A machine's settings that are the app's unless the machine keeps its own.

@@ -201,6 +201,11 @@ extern int  usb_port_attach(usb_dev_t *dev, const char *label);
 extern void usb_port_label(const usb_dev_t *dev, char *label, int n);
 /* Republishes the ports and slots for the GUI. Emulation thread only. */
 extern void usb_ports_refresh(void);
+/* A medium behind dev, such as a flash drive's, read (write 0) or written
+   (write 1) in a transfer's data stage: lights dev's own port as a read or
+   write, where its traffic alone shows as plain activity. Emulation thread
+   only. */
+extern void usb_activity_medium(const usb_dev_t *dev, int write);
 
 /* Flash drives (usb_flash.c). Whether dev is one, and its image; and
    making the sticks in the ports match what the user asked for, on the

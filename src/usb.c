@@ -787,20 +787,37 @@ static const usb_dev_t *usb_port_shown_last;
 static int              usb_port_shown_path[USB_LIGHTS_TIERS];
 static int              usb_port_shown_path_n;
 
-/* Data from the device lights its port, and each hub port it passes, as a
-   read; data to it as a write. */
-static void
-usb_activity_mark(const usb_dev_t *udev, int bit)
+/* The shown ports udev's traffic passes, its own first when it is shown:
+   usb_port_shown_path, as many as this answers. */
+static int
+usb_shown_path(const usb_dev_t *udev)
 {
-    if (!(atomic_load_explicit(&usb_activity_bits, memory_order_relaxed) & bit))
-        atomic_fetch_or_explicit(&usb_activity_bits, bit, memory_order_relaxed);
     if (udev != usb_port_shown_last) {
         usb_port_shown_last   = udev;
         usb_port_shown_path_n = usb_lights_path(usb_port_shown_dev, usb_port_shown_n, udev,
                                                 usb_port_shown_path, USB_LIGHTS_TIERS);
     }
-    for (int k = 0; k < usb_port_shown_path_n; k++)
-        indicator_set(IND_USB, usb_port_shown_path[k], (bit == USB_ACTIVITY_IN) ? IND_READ : IND_WRITE, 1);
+    return usb_port_shown_path_n;
+}
+
+/* Traffic lights the device's port, and each hub port it passes, as plain
+   activity: which way a packet goes says nothing of reads or writes of a
+   medium, which only the device can tell (usb_activity_medium()). */
+static void
+usb_activity_mark(const usb_dev_t *udev, int bit)
+{
+    if (!(atomic_load_explicit(&usb_activity_bits, memory_order_relaxed) & bit))
+        atomic_fetch_or_explicit(&usb_activity_bits, bit, memory_order_relaxed);
+    const int n = usb_shown_path(udev);
+    for (int k = 0; k < n; k++)
+        indicator_set(IND_USB, usb_port_shown_path[k], IND_ACTIVE, 1);
+}
+
+void
+usb_activity_medium(const usb_dev_t *dev, int write)
+{
+    if ((usb_shown_path(dev) > 0) && (usb_port_shown_dev[usb_port_shown_path[0]] == dev))
+        indicator_set(IND_USB, usb_port_shown_path[0], write ? IND_WRITE : IND_READ, 1);
 }
 
 int

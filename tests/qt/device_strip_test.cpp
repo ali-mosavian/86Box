@@ -21,11 +21,13 @@
 #include "qt_quick_engine.hpp"
 #include "qt_quick_staticdevices.hpp"
 
+#include <QColor>
 #include <QGuiApplication>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QSet>
 #include <QSignalSpy>
 #include <QTest>
 #include <QtQml/QQmlExtensionPlugin>
@@ -185,6 +187,17 @@ protected:
         while (label && !label->inherits("QQuickAbstractButton"))
             label = label->parentItem();
         return label;
+    }
+
+    /* The strip's button that opens All devices */
+    QQuickItem *moreButton()
+    {
+        QQuickItem *more = find(strip, [](const QQuickItem *item) {
+            return item->inherits("QQuickText") && item->property("text").toString().endsWith(QStringLiteral(" more"));
+        });
+        while (more && !more->inherits("QQuickAbstractButton"))
+            more = more->parentItem();
+        return more;
     }
 
     QQuickItem *overlay() const
@@ -408,6 +421,46 @@ TEST_F(DeviceStrip, LongHeaderLinesStayInsideTheMenu)
     EXPECT_EQ(lines, 2);
 }
 
+/* All devices gives the names the room they take, up to a limit, before
+   any is cut */
+TEST_F(DeviceStrip, ListShowsWholeNamesUpToALimit)
+{
+    const QStringList names { QStringLiteral("A: floppy drive, 3.5\" 1.44M"), QStringLiteral("USB port 1.1, on the hub"),
+                              QStringLiteral("Network on card 1") };
+    const QString     tooLong = QStringLiteral("A: floppy drive, with a name far longer than any drive has");
+    const auto        retitle = [this](int index, const QString &title) {
+        QVariantList rows            = devices->list();
+        QVariantMap  row             = rows.at(index).toMap();
+        row[QStringLiteral("title")] = title;
+        rows[index]                  = row;
+        devices->setList(rows);
+        settle();
+    };
+    const auto label = [this](const QString &text) {
+        return find(overlay(), [&](const QQuickItem *item) {
+            return item->inherits("QQuickText") && (item->property("text").toString() == text);
+        });
+    };
+    open(400);
+    retitle(0, names.at(0));
+    retitle(1, names.at(1));
+    retitle(4, names.at(2));
+    click(moreButton());
+
+    for (const QString &name : names) {
+        const QQuickItem *title = label(name);
+        ASSERT_NE(title, nullptr) << qPrintable(name);
+        EXPECT_FALSE(title->property("truncated").toBool()) << qPrintable(name);
+    }
+
+    retitle(1, tooLong);
+    const QQuickItem *title = label(tooLong);
+    ASSERT_NE(title, nullptr);
+    EXPECT_TRUE(title->property("truncated").toBool());
+    EXPECT_LE(title->width(), 240);
+    EXPECT_FALSE(label(names.at(0))->property("truncated").toBool());
+}
+
 /* The menu sits above its button the first time too, when its height is
    only known once its items are made */
 TEST_F(DeviceStrip, MenuOpensAboveItsButton)
@@ -444,11 +497,7 @@ TEST_F(DeviceStrip, MenuFromTheListOpensOverTheStrip)
     open(400);
     window->requestActivate();
     ASSERT_TRUE(QTest::qWaitForWindowActive(window));
-    QQuickItem *more = find(strip, [](const QQuickItem *item) {
-        return item->inherits("QQuickText") && item->property("text").toString().endsWith(QStringLiteral(" more"));
-    });
-    while (more && !more->inherits("QQuickAbstractButton"))
-        more = more->parentItem();
+    QQuickItem *more = moreButton();
     click(more);
 
     QQuickItem *row = find(overlay(), [](const QQuickItem *item) {
@@ -758,6 +807,24 @@ TEST_F(DeviceStrip, LightChangesShowInPlace)
     EXPECT_EQ(a->property("light").toInt(), int(Devices::Writing));
 }
 
+/* Each light has a look of its own, as each has a word: plain activity
+   looks like neither a read nor a write, nor like idle */
+TEST_F(DeviceStrip, EachLightLooksItsOwn)
+{
+    open(1100, "    property alias probe: probe\n    DeviceLight { id: probe }\n");
+    auto *probe = root->property("probe").value<QQuickItem *>();
+    ASSERT_NE(probe, nullptr);
+    const QQuickItem *dot = probe->childItems().value(0);
+    ASSERT_NE(dot, nullptr);
+
+    QSet<QString> looks;
+    for (const int light : { Devices::Idle, Devices::Reading, Devices::Writing, Devices::Active }) {
+        probe->setProperty("light", light);
+        looks.insert(QStringLiteral("%1 %2").arg(dot->property("color").value<QColor>().name()).arg(dot->property("radius").toReal()));
+    }
+    EXPECT_EQ(looks.size(), 4);
+}
+
 TEST_F(DeviceStrip, NewImageDialogSendsWhatWasFilledIn)
 {
     open();
@@ -795,6 +862,36 @@ TEST_F(DeviceStrip, SoundPanelMutesAndResetsASource)
 
     click(find(overlay(), [](const QQuickItem *item) { return item->property("name").toString() == QStringLiteral("undo"); }));
     EXPECT_EQ(sound->sources().at(0).toMap().value(QStringLiteral("gain")).toInt(), 0);
+}
+
+/* The panel's volume and each source's gain share one range, the one the
+   More menu's volume has too: -18 to +18 dB, as the old gain dialog had */
+TEST_F(DeviceStrip, SoundPanelSlidersSpanTheWholeGainRange)
+{
+    open();
+    click(find(strip, [](const QQuickItem *item) { return item->property("name").toString() == QStringLiteral("volume"); }));
+    auto     *sound    = devices->sound();
+    const int quietest = sound->property("minGain").toInt();
+    const int loudest  = sound->property("maxGain").toInt();
+    EXPECT_EQ(quietest, -18);
+    EXPECT_EQ(loudest, 18);
+
+    int sliders = 0;
+    find(overlay(), [&](const QQuickItem *item) {
+        if (item->inherits("QQuickSlider") && item->isVisible()) {
+            sliders++;
+            EXPECT_EQ(item->property("from").toInt(), quietest);
+            EXPECT_EQ(item->property("to").toInt(), loudest);
+        }
+        return false;
+    });
+    /* The volume and CD audio */
+    EXPECT_EQ(sliders, 2);
+
+    /* Louder than the machine's own shows as more than 100% */
+    sound->setVolume(6);
+    settle();
+    EXPECT_TRUE(texts(overlay()).contains(QStringLiteral("200%"))) << qPrintable(texts(overlay()).join(QStringLiteral(", ")));
 }
 
 TEST_F(DeviceStrip, ProblemsShowOverTheStrip)

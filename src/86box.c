@@ -262,7 +262,7 @@ int      mouse_capture_mode                     = 0;              /* (G) the mou
 int      system_keys                            = 0;              /* (G) keys such as Alt+Tab go to: 0 the machine in
                                                                          full screen only, 1 the machine, 2 this computer */
 int      sound_volume                           = 100;            /* (G) every machine's sound, in percent */
-int      show_usb_activity                      = 0;              /* (G) the device strip shows USB activity */
+int      show_usb_activity                      = 1;              /* (G) the device strip shows USB activity */
 /* (G) What a machine without its own setting of the same name uses */
 char     default_midi_out_device[64]            = "none";
 int      default_scale                          = 1;              /* -1 fits the window, -2 is the exact size */

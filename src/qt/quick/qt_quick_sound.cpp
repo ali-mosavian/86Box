@@ -17,9 +17,25 @@
 
 #include <QtMath>
 
+extern "C" {
+#include <86box/sound.h>
+}
+
 Sound::Sound(QObject *parent)
     : QObject(parent)
 {
+}
+
+int
+Sound::minGain() const
+{
+    return SOUND_GAIN_MIN;
+}
+
+int
+Sound::maxGain() const
+{
+    return SOUND_GAIN_MAX;
 }
 
 void
