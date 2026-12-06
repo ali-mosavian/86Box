@@ -20,6 +20,7 @@
 #include "qstring_print.hpp"
 #include "qt_preferences_table.hpp"
 #include "qt_quick_romset.hpp"
+#include "qt_quick_systemwords.hpp"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -422,6 +423,23 @@ TEST_F(PreferenceTableTest, MachineFolderGoesBackToTheDefault)
     EXPECT_EQ(folderChanges, 1);
     EXPECT_EQ(actionTexts(*preferences, "vmm_path"), QStringList { "Open" });
     EXPECT_TRUE(opened.isEmpty());
+}
+
+/* Removing a machine calls the trash what this computer's system does, as
+   the Library does */
+TEST_F(PreferenceTableTest, RemovingAMachineNamesTheSystemsTrash)
+{
+#ifdef Q_OS_WIN
+    EXPECT_EQ(SystemWords::trash(), QStringLiteral("Recycle Bin"));
+#else
+    EXPECT_EQ(SystemWords::trash(), QStringLiteral("Trash"));
+#endif
+    start("[Manager]\ndelete_to_trash = 1\n");
+    auto preferences = open();
+
+    const QVariantList choices = data(*preferences, "delete_to_trash", PreferenceModel::Choices).toList();
+    ASSERT_EQ(choices.size(), 2);
+    EXPECT_EQ(choices.first().toMap().value("text"), QStringLiteral("Moves its folder to the %1").arg(SystemWords::trash()));
 }
 
 /* A device belongs to its sound system: another system starts on the

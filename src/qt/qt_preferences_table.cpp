@@ -18,6 +18,7 @@
 #include "qt_preferences_table.hpp"
 
 #include "qt_quick_romset.hpp"
+#include "qt_quick_systemwords.hpp"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -523,6 +524,22 @@ namespace {
         return preference;
     }
 
+    /* Where a removed machine's folder goes, the trash called what the
+       system calls it */
+    Preference
+    removingAMachine()
+    {
+        Preference preference = stored("delete_to_trash", "start", Preference::Choice, QT_TRANSLATE_NOOP("Preferences", "Removing a machine"),
+                                       nullptr, &vmm_delete_to_trash, "Manager", 0);
+        preference.choices    = [] {
+            return QVariantList {
+                choice(1, tr("Moves its folder to the %1").arg(SystemWords::trash())),
+                choice(0, tr("Deletes its folder at once")),
+            };
+        };
+        return preference;
+    }
+
     /* The machine folder: the one given on the command line while it is in
        use, else the one the preferences keep */
     QString
@@ -820,13 +837,7 @@ preferences(const Hooks &hooks)
                QT_TRANSLATE_NOOP("Preferences", "They resume when you come back."), &do_auto_pause, "Emulator", false),
         toggle("do_auto_dialog_pause", "start", QT_TRANSLATE_NOOP("Preferences", "Pause a machine while a dialog is open over it"),
                nullptr, &do_auto_dialog_pause, "Emulator", false),
-        pick("delete_to_trash", "start", Preference::Choice, QT_TRANSLATE_NOOP("Preferences", "Removing a machine"), nullptr,
-             &vmm_delete_to_trash, "Manager", 0,
-             {
-                  { 1, QT_TRANSLATE_NOOP("Preferences", "Moves its folder to the wastebasket") },
-                  { 0, QT_TRANSLATE_NOOP("Preferences", "Deletes its folder at once") },
-                  }
-              ),
+        removingAMachine(),
 
         windowSize(),
         pick("video_filter_method", "screen", Preference::Segments, QT_TRANSLATE_NOOP("Preferences", "Pixels"), nullptr,
