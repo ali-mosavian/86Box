@@ -46,6 +46,8 @@ public:
     /* Moves a window beside another, inside the free area of the other's
        screen */
     Q_INVOKABLE static void placeBeside(QWindow *window, QWindow *other);
+    /* Whether two windows' frames cover each other */
+    Q_INVOKABLE static bool overlap(const QWindow *window, const QWindow *other);
 };
 
 #endif

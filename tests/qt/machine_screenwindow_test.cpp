@@ -144,6 +144,30 @@ TEST_F(OtherScreenPlaceTest, MovesBesideOnceTheMachinesWindowHasItsSize)
     EXPECT_TRUE(QTest::qWaitFor([this] { return other->position() == beside(); }, 1000)) << other->x() << "," << other->y();
 }
 
+TEST_F(OtherScreenPlaceTest, MovesOutOfTheWayAsTheMachinesWindowGrows)
+{
+    // The machine's first picture is small, as a BIOS's may be
+    makeSmall(machine.screen(), QSize(200, 150));
+    makeSmall(machine.screen(1), QSize(200, 150));
+    open();
+    machine.screen()->setWantedSize(QSize(560, 300));
+    settle(window);
+    EXPECT_TRUE(QTest::qWaitFor([this] { return other->position() == beside(); }, 1000)) << other->x() << "," << other->y();
+}
+
+TEST_F(OtherScreenPlaceTest, StaysWhereTheUserPutItClearOfTheMachinesWindow)
+{
+    makeSmall(machine.screen(), QSize(200, 150));
+    makeSmall(machine.screen(1), QSize(200, 150));
+    open();
+    other->setPosition(560, 520);
+    settle(other);
+    machine.screen()->setWantedSize(QSize(560, 300));
+    settle(window);
+    settle(other);
+    EXPECT_EQ(other->position(), QPoint(560, 520));
+}
+
 TEST_F(OtherScreenPlaceTest, KeepsItsPlaceAsItMoves)
 {
     open();

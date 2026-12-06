@@ -69,3 +69,9 @@ WindowPlace::placeBeside(QWindow *window, QWindow *other)
     const QRect    place = beside(other->frameGeometry(), window->size().grownBy(frame), other->screen()->availableGeometry());
     window->setPosition(place.topLeft() + QPoint(frame.left(), frame.top()));
 }
+
+bool
+WindowPlace::overlap(const QWindow *window, const QWindow *other)
+{
+    return window && other && window->frameGeometry().intersects(other->frameGeometry());
+}

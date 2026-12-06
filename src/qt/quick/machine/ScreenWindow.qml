@@ -23,6 +23,9 @@ Window {
     // yet to take its size, it moves once more when that has
     property bool placed: false
     property bool besideUnsized: false
+    // Put beside the machine's window: it moves out of that window's way
+    // when that one grows over it, as for the machine's next picture
+    property bool besideHost: false
 
     readonly property bool wanted: screen !== null && screen.shown && hostShown
 
@@ -34,8 +37,15 @@ Window {
     }
 
     function placeBesideHost() {
-        if (host)
-            WindowPlace.placeBeside(root, host)
+        if (!host)
+            return
+        WindowPlace.placeBeside(root, host)
+        besideHost = true
+    }
+
+    function moveOutOfHostsWay() {
+        if (WindowPlace.overlap(root, host))
+            placeBesideHost()
     }
 
     function placeFirst() {
@@ -78,6 +88,11 @@ Window {
 
     Component.onCompleted: if (wanted) placeFirst()
     onWantedChanged: if (wanted) placeFirst()
+    onXChanged: keepPlace()
+    onYChanged: keepPlace()
+    onWidthChanged: keepPlace()
+    onHeightChanged: keepPlace()
+
     onHostSizedChanged: {
         if (hostSized && besideUnsized) {
             besideUnsized = false
@@ -85,10 +100,27 @@ Window {
             Qt.callLater(placeBesideHost)
         }
     }
-    onXChanged: keepPlace()
-    onYChanged: keepPlace()
-    onWidthChanged: keepPlace()
-    onHeightChanged: keepPlace()
+
+    // Once the machine's window has its new place or size
+    Connections {
+        target: root.besideHost && root.visible ? root.host : null
+
+        function onXChanged() {
+            Qt.callLater(root.moveOutOfHostsWay)
+        }
+
+        function onYChanged() {
+            Qt.callLater(root.moveOutOfHostsWay)
+        }
+
+        function onWidthChanged() {
+            Qt.callLater(root.moveOutOfHostsWay)
+        }
+
+        function onHeightChanged() {
+            Qt.callLater(root.moveOutOfHostsWay)
+        }
+    }
 
     onClosing: close => {
         close.accepted = false
