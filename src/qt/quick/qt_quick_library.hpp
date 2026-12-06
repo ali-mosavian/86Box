@@ -20,6 +20,7 @@
 
 #include <QAbstractItemModel>
 #include <QObject>
+#include <QRect>
 #include <QUrl>
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
@@ -132,6 +133,15 @@ public:
     virtual QString             lastSelectedId() const               = 0;
     virtual void                setLastSelectedId(const QString &id) = 0;
     virtual QAbstractItemModel *setups() const                       = 0;
+
+    /* The window's place, size and list width, kept while "Remember each
+       window's size and place" is on: a map of place (a rect, as when not
+       maximised), maximized and listWidth (0 for its own); empty while
+       nothing is kept or the setting is off */
+    Q_INVOKABLE virtual QVariantMap keptWindow() const = 0;
+    /* Keeps them as the window closes while the setting is on; forgets
+       them while it is off */
+    Q_INVOKABLE virtual void keepWindow(const QRect &place, bool maximized, int listWidth) = 0;
 
     /* Starts a machine, or shows its window when it runs */
     Q_INVOKABLE virtual void start(const QString &id) = 0;

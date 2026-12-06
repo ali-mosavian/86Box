@@ -22,6 +22,7 @@
 #include "qt_vmmanager_config.hpp"
 #include "qt_vmmanager_drives.hpp"
 #include "qt_vmmanager_hardware.hpp"
+#include "qt_vmmanager_keptwindow.hpp"
 #include "qt_vmmanager_librarystate.hpp"
 #include "qt_vmmanager_model.hpp"
 #include "qt_vmmanager_setups.hpp"
@@ -219,6 +220,35 @@ bool
 VMManagerLibrary::regexSearch() const
 {
     return vmm_regex_search != 0;
+}
+
+QVariantMap
+VMManagerLibrary::keptWindow() const
+{
+    if (!vmm_window_remember)
+        return {};
+
+    const VMManagerConfig config(VMManagerConfig::ConfigType::General);
+    const auto            kept = KeptWindow::read({ config.getStringValue(QStringLiteral("window_coordinates")),
+                                                    config.getStringValue(QStringLiteral("window_maximized")),
+                                                    config.getStringValue(QStringLiteral("window_splitter")) });
+    if (!kept)
+        return {};
+    return {
+        { QStringLiteral("place"),     kept->place     },
+        { QStringLiteral("maximized"), kept->maximized },
+        { QStringLiteral("listWidth"), kept->listWidth },
+    };
+}
+
+void
+VMManagerLibrary::keepWindow(const QRect &place, bool maximized, int listWidth)
+{
+    const KeptWindow::Keys keys = vmm_window_remember ? KeptWindow::write({ place, maximized, listWidth }) : KeptWindow::Keys {};
+    const VMManagerConfig  config(VMManagerConfig::ConfigType::General);
+    config.setStringValue(QStringLiteral("window_coordinates"), keys.coordinates);
+    config.setStringValue(QStringLiteral("window_maximized"), keys.maximized);
+    config.setStringValue(QStringLiteral("window_splitter"), keys.splitter);
 }
 
 bool

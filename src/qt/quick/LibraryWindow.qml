@@ -27,6 +27,21 @@ Window {
     property int shownState: -1
     // Preferences show in place of the machines
     property bool showingPreferences: false
+    // The list's width beside the detail, which dragging its edge changes
+    property int listWidth: 408
+    // Where the window is and how big while it is a plain window, which
+    // closing keeps
+    property rect normalPlace: Qt.rect(x, y, width, height)
+
+    function keepNormalPlace() {
+        if (window.visibility === Window.Windowed)
+            window.normalPlace = Qt.rect(window.x, window.y, window.width, window.height)
+    }
+
+    onXChanged: keepNormalPlace()
+    onYChanged: keepNormalPlace()
+    onWidthChanged: keepNormalPlace()
+    onHeightChanged: keepNormalPlace()
 
     // Shows Preferences, at a section when one is given by id
     function showPreferences(section) {
@@ -52,9 +67,21 @@ Window {
     color: Theme.bg
     title: productName
 
-    // Opens on the machine picked last time, and keeps the one picked now.
-    // Without a ROM set no machine can run, so getting it starts at once.
+    // Opens where it was kept, on the machine picked last time, and keeps
+    // the one picked now. Without a ROM set no machine can run, so getting
+    // it starts at once.
     Component.onCompleted: {
+        const kept = window.library.keptWindow()
+        if (kept.place && WindowPlace.reachable(kept.place)) {
+            window.x = kept.place.x
+            window.y = kept.place.y
+            window.width = kept.place.width
+            window.height = kept.place.height
+        }
+        if (kept.listWidth > 0)
+            window.listWidth = kept.listWidth
+        if (kept.maximized)
+            window.showMaximized()
         list.select(window.library.lastSelectedId)
         if (window.romSet.state === RomSet.Missing)
             window.romSet.get()
@@ -69,6 +96,7 @@ Window {
         }
         window.quitAnswered = false
         window.library.lastSelectedId = window.selectedId
+        window.library.keepWindow(window.normalPlace, window.visibility === Window.Maximized, window.listWidth)
     }
 
     // A machine made to start right away, and one waiting for the ROM set
@@ -332,7 +360,8 @@ Window {
                     id: list
 
                     Layout.fillHeight: true
-                    Layout.preferredWidth: 408
+                    // The detail keeps room for its columns
+                    Layout.preferredWidth: Math.max(320, Math.min(window.listWidth, window.width - 480))
                     library: window.library
                     shownState: window.shownState
                     view: window.view
@@ -340,6 +369,34 @@ Window {
                     onMenuRequested: (id, at) => machineMenu.popup(at.x, at.y)
                     onShownStatePicked: shownState => window.shownState = shownState
                     onViewPicked: view => window.view = view
+                }
+
+                // The list's edge, which dragging moves; it takes no room
+                Item {
+                    Layout.fillHeight: true
+                    Layout.preferredWidth: 0
+                    z: 1
+
+                    MouseArea {
+                        objectName: "listEdge"
+
+                        property real pressedX: 0
+                        property int pressedWidth: 0
+
+                        x: -4
+                        width: 8
+                        height: parent.height
+                        cursorShape: Qt.SplitHCursor
+                        preventStealing: true
+                        onPressed: mouse => {
+                            pressedX = mapToItem(null, mouse.x, 0).x
+                            pressedWidth = list.width
+                        }
+                        onPositionChanged: mouse => {
+                            if (pressed)
+                                window.listWidth = Math.max(320, Math.min(pressedWidth + mapToItem(null, mouse.x, 0).x - pressedX, window.width - 480))
+                        }
+                    }
                 }
 
                 MachineDetail {

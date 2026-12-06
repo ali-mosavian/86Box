@@ -169,6 +169,8 @@ add_library(ui STATIC
     qt_vmmanager_store.hpp
     qt_vmmanager_folders.cpp
     qt_vmmanager_folders.hpp
+    qt_vmmanager_keptwindow.cpp
+    qt_vmmanager_keptwindow.hpp
     qt_vmmanager_system.cpp
     qt_vmmanager_system.hpp
     qt_vmmanager_runstate.cpp

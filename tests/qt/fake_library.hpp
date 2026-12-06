@@ -41,6 +41,18 @@ public:
     bool                removesToTrash() const override { return toTrash; }
     bool                regexSearch() const override { return regex; }
     bool                asksBeforeQuitting() const override { return asksToQuit; }
+    QVariantMap         keptWindow() const override { return kept; }
+    /* Says the place as "keepWindow x,y wxh maximized|windowed list n" */
+    void keepWindow(const QRect &place, bool maximized, int listWidth) override
+    {
+        asked << QStringLiteral("keepWindow %1,%2 %3x%4 %5 list %6")
+                     .arg(place.x())
+                     .arg(place.y())
+                     .arg(place.width())
+                     .arg(place.height())
+                     .arg(maximized ? QStringLiteral("maximized") : QStringLiteral("windowed"))
+                     .arg(listWidth);
+    }
     QString             lastSelectedId() const override { return last; }
     void                setLastSelectedId(const QString &id) override
     {
@@ -86,6 +98,7 @@ public:
     bool        toTrash = true;
     bool        regex      = false;
     bool        asksToQuit = false;
+    QVariantMap kept;
 
 private:
     /* The name in a model's row with that id, or nothing */

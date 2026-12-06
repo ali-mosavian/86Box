@@ -58,6 +58,8 @@ public:
     bool                removesToTrash() const override;
     bool                regexSearch() const override;
     bool                asksBeforeQuitting() const override;
+    QVariantMap         keptWindow() const override;
+    void                keepWindow(const QRect &place, bool maximized, int listWidth) override;
     QString             lastSelectedId() const override;
     void                setLastSelectedId(const QString &id) override;
     QAbstractItemModel *setups() const override;

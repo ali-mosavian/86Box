@@ -485,6 +485,50 @@ TEST_F(LibraryWindow, QuittingAsksNothingWhenNothingRunsOrUnasked)
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
+/* The window opens where it was kept, at its size and with its list as
+   wide; dragging the list's edge widens it, and closing keeps them */
+TEST_F(LibraryWindow, KeepsItsPlaceAndListWidth)
+{
+    library.add(machine("a", "Alpha"));
+    library.kept = {
+        { "place", QRect(40, 30, 1000, 700) },
+        { "maximized", false },
+        { "listWidth", 450 },
+    };
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+    EXPECT_EQ(window->geometry(), QRect(40, 30, 1000, 700));
+
+    QQuickItem *list = typeItem(window, "MachineList");
+    ASSERT_NE(list, nullptr);
+    EXPECT_EQ(list->width(), 450);
+
+    const QQuickItem *edge = findItem(window->contentItem(), itemHaving("objectName", QStringLiteral("listEdge")));
+    ASSERT_NE(edge, nullptr);
+    const QPoint from = edge->mapToScene(QPointF(edge->width() / 2, edge->height() / 2)).toPoint();
+    QTest::mousePress(window, Qt::LeftButton, {}, from);
+    QTest::mouseMove(window, from + QPoint(25, 0));
+    QTest::mouseMove(window, from + QPoint(50, 0));
+    QTest::mouseRelease(window, Qt::LeftButton, {}, from + QPoint(50, 0));
+    settle(window);
+    EXPECT_EQ(list->width(), 500);
+
+    window->close();
+    EXPECT_EQ(library.asked, QStringList({ "keepWindow 40,30 1000x700 windowed list 500" }));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* Nothing kept opens it at its own size */
+TEST_F(LibraryWindow, OpensAtItsOwnSizeWithNothingKept)
+{
+    library.add(machine("a", "Alpha"));
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+    EXPECT_EQ(window->size(), QSize(1280, 800));
+    EXPECT_EQ(typeItem(window, "MachineList")->width(), 408);
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
 int
 main(int argc, char **argv)
 {
