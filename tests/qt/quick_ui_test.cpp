@@ -1520,7 +1520,8 @@ TEST_F(QuickUi, LibraryShowsPreferencesInItsPlace)
 }
 
 /* A newer version a check found shows in the library's foot, with its
-   notes a click away; About is in the Help menu */
+   notes a click away; About is in the Help menu, and Documentation is not
+   while the build names none */
 TEST_F(QuickUi, LibraryTellsOfANewerVersion)
 {
     FakeLibrary library;
@@ -1554,6 +1555,8 @@ TEST_F(QuickUi, LibraryTellsOfANewerVersion)
 
     ASSERT_TRUE(clickText(window, QStringLiteral("Help")));
     settle(window);
+    EXPECT_FALSE(popupTexts(window).contains(QStringLiteral("Documentation")));
+    EXPECT_TRUE(popupTexts(window).contains(QStringLiteral("Check for updates…")));
     ASSERT_TRUE(clickMenuItem(window, QStringLiteral("About Beigebox")));
     settle(window);
     EXPECT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).contains(QStringLiteral("Old PCs, running on this one.")); }, 2000));

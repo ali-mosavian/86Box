@@ -222,7 +222,10 @@ Window {
                 text: qsTr("Help")
                 visible: window.about !== null
                 menu: Menu {
+                    // Only once the build names Beigebox's own documentation
                     MenuItem {
+                        visible: (window.about?.documentationUrl ?? "") !== ""
+                        height: visible ? implicitHeight : 0
                         text: qsTr("Documentation")
                         onTriggered: Qt.openUrlExternally(window.about.documentationUrl)
                     }
