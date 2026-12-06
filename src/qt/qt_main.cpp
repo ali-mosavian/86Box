@@ -542,7 +542,7 @@ followManager(Socket &socket, EmulatorMachine *machine)
     QObject::connect(&socket, &Socket::pause, machine, [machine] { machine->setPaused(!machine->paused()); });
     QObject::connect(&socket, &Socket::resetVM, machine, [machine] { emit machine->commandTriggered(QStringLiteral("hard_reset")); });
     QObject::connect(&socket, &Socket::request_shutdown, machine, [machine] { emit machine->commandTriggered(QStringLiteral("shut_down")); });
-    QObject::connect(&socket, &Socket::force_shutdown, machine, [machine] { machine->close(Machine::ShutDown, false); });
+    QObject::connect(&socket, &Socket::force_shutdown, machine, [machine] { emit machine->commandTriggered(QStringLiteral("turn_off")); });
     QObject::connect(&socket, &Socket::ctrlaltdel, machine, [] { pc_send_cad(); });
 }
 
@@ -572,6 +572,10 @@ runQuickMachine(QApplication &app, MachineWindowHost &host)
         followManager(manager_socket, machine);
         QObject::connect(&manager_socket, &VMManagerClientSocket::vmmSupervisedChanged, machine, &EmulatorMachine::setSupervised);
         QObject::connect(&manager_socket, &VMManagerClientSocket::globalConfigurationReloaded, &host, &MachineWindowHost::applyGlobalSettings);
+        QObject::connect(&manager_socket, &VMManagerClientSocket::showWindow, machine, &Machine::windowShowRequested);
+        QObject::connect(machine, &EmulatorMachine::libraryRequested, &manager_socket, &VMManagerClientSocket::showManager);
+        QObject::connect(&host, &MachineWindowHost::configurationChanged, &manager_socket, &VMManagerClientSocket::configurationChanged);
+        QObject::connect(&host, &MachineWindowHost::globalConfigurationChanged, &manager_socket, &VMManagerClientSocket::globalConfigurationChanged);
         QObject::connect(&host, &MachineWindowHost::pausedChanged, &manager_socket, [&manager_socket](bool paused) {
             manager_socket.clientRunningStateChanged(paused ? VMManagerProtocol::RunningState::Paused : VMManagerProtocol::RunningState::Running);
         });
@@ -590,20 +594,11 @@ runQuickMachine(QApplication &app, MachineWindowHost &host)
     /* Preferences, About and the tools open in this process, with a
        Library or without. After each saved change the machine's window
        takes the settings, and the VM manager passes them on. */
-    const bool managed = !qEnvironmentVariableIsEmpty("VMM_86BOX_SOCKET");
-    /* The machine window's after-save entry: global for Preferences, else
-       the Hardware page restarted the machine on its saved configuration */
-    const auto saved = [&host, &manager_socket, managed](bool global) {
-        if (global)
-            host.applyGlobalSettings();
-        if (managed && global)
-            manager_socket.globalConfigurationChanged();
-        else if (managed)
-            manager_socket.configurationChanged();
-    };
     AppPages pages;
-    pages.preferences = [saved] {
-        quick::openPreferences([saved] { saved(true); });
+    pages.preferences = [&host](const QString &section) {
+        /* The machine window's after-save entry; the manager hears of it
+           through the host */
+        quick::openPreferences([&host] { host.settingsSaved(MachineWindowHost::Saved::GlobalSettings); }, section);
     };
     pages.about        = quick::openAbout;
     pages.memoryViewer = quick::openMemoryViewer;
@@ -614,7 +609,7 @@ runQuickMachine(QApplication &app, MachineWindowHost &host)
        site of Change hardware…, from the window or a manager's
        showsettings: the Hardware page in this process, which saves as the
        old Settings did. */
-    EmulatorRestart restart([saved] { saved(false); });
+    EmulatorRestart restart([&host] { host.settingsSaved(MachineWindowHost::Saved::MachineSettings); });
     QObject::connect(machine, &Machine::hardwareRequested, &host, [&restart] { quick::openHardware(&restart); });
 
     const int ret = runEmulator(app, [] {});

@@ -8,8 +8,8 @@ Menu {
 
     property Machine machine
 
-    readonly property int mode: machine ? machine.pointerMode : Machine.Mouse
-    readonly property bool hasTool: machine !== null && machine.hasTabletTool
+    readonly property int mode: machine ? machine.mouse.mode : MachineMouse.Mouse
+    readonly property bool hasTool: machine !== null && machine.mouse.hasTabletTool
 
     title: qsTr("Mouse and keyboard")
     iconName: "mouse"
@@ -21,28 +21,28 @@ Menu {
     MenuItem {
         checkable: true
         radio: true
-        ticked: root.mode === Machine.Mouse
+        ticked: root.mode === MachineMouse.Mouse
         text: qsTr("A mouse")
-        enabled: root.machine !== null && root.machine.canMouse
-        onTriggered: root.machine.pointerMode = Machine.Mouse
+        enabled: root.machine !== null && root.machine.mouse.canMouse
+        onTriggered: root.machine.mouse.mode = MachineMouse.Mouse
     }
 
     MenuItem {
         checkable: true
         radio: true
-        ticked: root.mode === Machine.Tablet
+        ticked: root.mode === MachineMouse.Tablet
         text: qsTr("A tablet")
-        enabled: root.machine !== null && root.machine.canTablet
-        onTriggered: root.machine.pointerMode = Machine.Tablet
+        enabled: root.machine !== null && root.machine.mouse.canTablet
+        onTriggered: root.machine.mouse.mode = MachineMouse.Tablet
     }
 
     MenuItem {
         checkable: true
         radio: true
-        ticked: root.mode === Machine.TabletCross
+        ticked: root.mode === MachineMouse.TabletCross
         text: qsTr("A tablet, with a crosshair")
-        enabled: root.machine !== null && root.machine.canTablet
-        onTriggered: root.machine.pointerMode = Machine.TabletCross
+        enabled: root.machine !== null && root.machine.mouse.canTablet
+        onTriggered: root.machine.mouse.mode = MachineMouse.TabletCross
     }
 
     MenuSection {
@@ -52,43 +52,43 @@ Menu {
     MenuItem {
         checkable: true
         radio: true
-        ticked: root.machine !== null && root.machine.tabletTool === Machine.Pen
+        ticked: root.machine !== null && root.machine.mouse.tabletTool === MachineMouse.Pen
         text: qsTr("Pen")
         enabled: root.hasTool
-        onTriggered: root.machine.tabletTool = Machine.Pen
+        onTriggered: root.machine.mouse.tabletTool = MachineMouse.Pen
     }
 
     MenuItem {
         checkable: true
         radio: true
-        ticked: root.machine !== null && root.machine.tabletTool === Machine.Puck
+        ticked: root.machine !== null && root.machine.mouse.tabletTool === MachineMouse.Puck
         text: qsTr("Puck")
         enabled: root.hasTool
-        onTriggered: root.machine.tabletTool = Machine.Puck
+        onTriggered: root.machine.mouse.tabletTool = MachineMouse.Puck
     }
 
     MenuSeparator {}
 
     MenuItem {
         checkable: true
-        ticked: root.machine !== null && root.machine.keysNeedCapture
+        ticked: root.machine !== null && root.machine.keyboard.needsCapture
         text: qsTr("Keys reach the machine only while the mouse is captured")
-        onTriggered: root.machine.keysNeedCapture = !ticked
+        onTriggered: root.machine.keyboard.needsCapture = !ticked
     }
 
     MenuItem {
         checkable: true
-        ticked: root.machine !== null && root.machine.rightCtrlIsLeftAlt
+        ticked: root.machine !== null && root.machine.keyboard.rightCtrlIsLeftAlt
         text: qsTr("Right Ctrl acts as left Alt")
         subtext: qsTr("For keyboards without AltGr habits.")
-        onTriggered: root.machine.rightCtrlIsLeftAlt = !ticked
+        onTriggered: root.machine.keyboard.rightCtrlIsLeftAlt = !ticked
     }
 
     MenuItem {
         checkable: true
-        ticked: root.machine !== null && root.machine.mouseEveryFrame
+        ticked: root.machine !== null && root.machine.mouse.everyFrame
         text: qsTr("Update the mouse every frame")
         subtext: qsTr("Smoother in some games, a little slower.")
-        onTriggered: root.machine.mouseEveryFrame = !ticked
+        onTriggered: root.machine.mouse.everyFrame = !ticked
     }
 }

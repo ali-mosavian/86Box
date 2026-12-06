@@ -67,6 +67,25 @@ TEST(Messages, AMessageWithoutChoicesGetsAnOk)
     EXPECT_EQ(message.choiceList().first().toMap().value("text").toString(), QStringLiteral("OK"));
 }
 
+TEST(Messages, AMessageWithoutATitleIsTitledByItsKind)
+{
+    QStringList titles;
+    for (const MessageContent::Kind kind : { MessageContent::Info, MessageContent::Warning, MessageContent::Error, MessageContent::Question }) {
+        MessageContent content;
+        content.kind = kind;
+        titles << Message(content).title();
+    }
+    EXPECT_EQ(titles.at(2), QStringLiteral("Something went wrong"));
+    EXPECT_FALSE(titles.contains(QString()));
+    EXPECT_FALSE(titles.contains(QStringLiteral("Beigebox")));
+    EXPECT_EQ(titles.removeDuplicates(), 0) << titles.join(" | ").toStdString();
+
+    MessageContent titled;
+    titled.kind  = MessageContent::Warning;
+    titled.title = QStringLiteral("The disk image can't be opened");
+    EXPECT_EQ(Message(titled).title(), titled.title);
+}
+
 TEST(Messages, AWaitHasNoChoices)
 {
     MessageContent content;

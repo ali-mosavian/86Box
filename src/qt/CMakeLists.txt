@@ -395,6 +395,10 @@ endif()
 
 if(RDV2X_DEBUG_MENU AND RDV2X_FOUNDATION AND RDV2X_REGISTER_RESEARCH_CARDS)
     target_compile_definitions(ui PRIVATE RDV2X_DEBUG_MENU)
+    if(QUICK_UI)
+        # The Vérité's developer options in the machine window's Tools
+        target_sources(ui PRIVATE qt_machine_veritedebug.cpp qt_machine_veritedebug.hpp)
+    endif()
 endif()
 
 add_library(osd_backend OBJECT ${OSD_DIR}/imgui/imgui_impl_opengl3.cpp ${OSD_DIR}/imgui/imgui_impl_vulkan.cpp)
@@ -862,7 +866,11 @@ if(QUICK_UI)
         qt_machine_emulator.cpp qt_machine_emulator.hpp qt_machine_frames.cpp qt_machine_frames.hpp
         qt_machine_input.cpp qt_machine_input.hpp qt_machine_keys.cpp qt_machine_keys.hpp
         qt_machine_messages.cpp qt_machine_messages.hpp qt_machine_pointer.cpp qt_machine_pointer.hpp
-        qt_machine_shortcuts.cpp qt_machine_shortcuts.hpp)
+        qt_machine_shortcuts.cpp qt_machine_shortcuts.hpp
+        qt_machine_mouse.cpp qt_machine_mouse.hpp qt_machine_keyboard.cpp qt_machine_keyboard.hpp
+        qt_machine_composite.cpp qt_machine_composite.hpp qt_machine_closing.cpp qt_machine_closing.hpp
+        qt_machine_files.cpp qt_machine_files.hpp qt_machine_tools.cpp qt_machine_tools.hpp
+        qt_machine_restart.cpp qt_machine_restart.hpp qt_machine_appsettings.cpp qt_machine_appsettings.hpp)
     if (UNIX AND NOT APPLE AND NOT HAIKU)
         target_sources(ui PRIVATE qt_machine_xinput2.cpp)
     endif()

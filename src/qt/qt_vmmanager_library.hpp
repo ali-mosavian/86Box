@@ -59,8 +59,6 @@ public:
     QString             lastSelectedId() const override;
     void                setLastSelectedId(const QString &id) override;
     QAbstractItemModel *setups() const override;
-    QVariantMap         keys() const override;
-    bool                confirmsTurnOff() const override;
 
     void start(const QString &id) override;
     void editHardware(const QString &id) override;

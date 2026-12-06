@@ -40,7 +40,7 @@ Row {
         size: "small"
         text: "Ctrl+Alt+Del"
         enabled: !root.paused
-        onClicked: root.machine.sendKeys("ctrl_alt_del")
+        onClicked: root.machine.keyboard.send("ctrl_alt_del")
     }
 
     Button {

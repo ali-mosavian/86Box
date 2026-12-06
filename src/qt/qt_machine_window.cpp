@@ -20,6 +20,8 @@
 #include <QThread>
 #include <QTimer>
 
+#include "qt_machine_appsettings.hpp"
+#include "qt_machine_restart.hpp"
 #include "qt_quick.hpp"
 
 #if defined __unix__ && !defined __HAIKU__
@@ -35,17 +37,22 @@
 #endif
 
 #ifdef WAYLAND
-extern void wl_keyboard_grab(QWindow *window);
+#    include "wl_mouse.hpp"
 #endif
 
 extern "C" {
 #include <86box/86box.h>
 #include <86box/config.h>
 #include <86box/plat.h>
+#include <86box/renderdefs.h>
 #include <86box/runctl.h>
+#include <86box/sound.h>
 #include <86box/version.h>
 #include <86box/video.h>
 #include <86box/vid_video_input.h>
+#ifdef USE_VNC
+#    include <86box/vnc.h>
+#endif
 
 void qt_blit(int x, int y, int w, int h, int monitor_index);
 
@@ -67,6 +74,13 @@ public:
 
 NoStrip noStrip;
 
+/* The sound's system and output, to see them change */
+QByteArray
+soundOutputNow()
+{
+    return QByteArray::number(sound_backend_current) + '/' + sound_output_device;
+}
+
 bool
 platformIs(const char *name)
 {
@@ -85,7 +99,8 @@ MachineWindowHost::MachineWindowHost(QObject *parent)
     : QObject(parent)
     , stripSink(&noStrip)
 {
-    connect(queue.messages(), &Messages::currentChanged, this, &MachineWindowHost::showMessagesAlone);
+    connect(scene.messages.messages(), &Messages::currentChanged, this, &MachineWindowHost::showMessagesAlone);
+    scene.messages.setRestart(MachineRestart::prepare(), MachineRestart::keepsProcess());
 }
 
 MachineWindowHost::~MachineWindowHost()
@@ -125,12 +140,12 @@ MachineWindowHost::showMessagesAlone()
         messageWindow->setProperty("shownElsewhere", !alone);
         return;
     }
-    if (!alone || !queue.messages()->current())
+    if (!alone || !scene.messages.messages()->current())
         return;
-    messageWindow = quick::loadWindow(&engine, "MessageWindow",
+    messageWindow = quick::loadWindow(&scene.engine, "MessageWindow",
                                       {
-                                          { QStringLiteral("messages"),    object(queue.messages())         },
-                                          { QStringLiteral("productName"), QStringLiteral(EMU_DISPLAY_NAME) }
+                                          { QStringLiteral("messages"),    object(scene.messages.messages()) },
+                                          { QStringLiteral("productName"), QStringLiteral(EMU_DISPLAY_NAME)  }
     });
 }
 
@@ -148,22 +163,21 @@ MachineWindowHost::open()
 #    endif
 #endif
 
-    running          = std::make_unique<EmulatorMachine>(&queue);
-    live             = running.get();
+    scene.machine    = std::make_unique<EmulatorMachine>(&scene.messages);
+    live             = scene.machine.get();
     videoInputFfmpeg = video_input_ffmpeg;
-    /* The frames come to the window; the VNC server is the widget
-       window's */
-    video_setblit(qt_blit);
+    soundOutput      = soundOutputNow();
+    applyRenderer();
 
-    window = quick::loadWindow(&engine, "MachineWindow",
+    window = quick::loadWindow(&scene.engine, "MachineWindow",
                                {
-                                   { QStringLiteral("machine"),     object(running.get())            },
+                                   { QStringLiteral("machine"),     object(scene.machine.get())      },
                                    { QStringLiteral("productName"), QStringLiteral(EMU_DISPLAY_NAME) }
     });
     if (!window)
         return false;
 
-    EmulatorInput *input = running->emulatorInput();
+    EmulatorInput *input = scene.machine->emulatorInput();
     input->watch(window);
     /* The other screens' windows take the app's command keys too */
     connect(qGuiApp, &QGuiApplication::focusWindowChanged, this, [this, input](QWindow *focused) {
@@ -171,27 +185,23 @@ MachineWindowHost::open()
             input->watch(focused);
     });
 
-    connect(running.get(), &EmulatorMachine::blockedChanged, this, [this](bool blocked) {
+    connect(scene.machine.get(), &EmulatorMachine::blockedChanged, this, [this](bool blocked) {
         QEvent event(blocked ? QEvent::WindowBlocked : QEvent::WindowUnblocked);
         QCoreApplication::sendEvent(&blockedEvents, &event);
     });
-    connect(running.get(), &EmulatorMachine::shuttingDown, this, &MachineWindowHost::keepPlace);
+    connect(scene.machine->closeFlow(), &EmulatorCloseFlow::shuttingDown, this, &MachineWindowHost::keepPlace);
     connect(window, &QWindow::visibleChanged, this, &MachineWindowHost::showMessagesAlone);
+    connect(scene.machine.get(), &Machine::fullScreenChanged, this, &MachineWindowHost::applySystemKeys);
 
     placeWindow();
-
-#ifdef WAYLAND
-    /* The compositor's own shortcuts go to the guest */
-    if (platformIs("wayland"))
-        wl_keyboard_grab(window);
-#endif
+    applySystemKeys();
 #if defined __unix__ && !defined __HAIKU__
     /* Each machine groups apart in the desktop's task bar */
     if (platformIs("xcb"))
         set_wm_class(window->winId(), vm_name);
 #endif
 
-    startInFullScreen();
+    startAtFirstPicture();
     return true;
 }
 
@@ -218,31 +228,34 @@ MachineWindowHost::placeWindow()
 void
 MachineWindowHost::keepPlace()
 {
-    if (!window_remember || video_fullscreen || !window || (window->visibility() != QWindow::Windowed))
+    if (!window_remember || video_fullscreen || !window)
         return;
-    window_w = window->width();
-    window_h = window->height() - qRound(window->property("barsHeight").toReal());
-    if (!platformIs("wayland")) {
-        window_x = window->x();
-        window_y = window->y();
+    if (window->visibility() == QWindow::Windowed) {
+        window_w = window->width();
+        window_h = window->height() - qRound(window->property("barsHeight").toReal());
+        if (!platformIs("wayland")) {
+            window_x = window->x();
+            window_y = window->y();
+        }
     }
+    /* With the other screens' windows' places, which they keep as they move */
     config_save();
 }
 
 void
-MachineWindowHost::startInFullScreen()
+MachineWindowHost::startAtFirstPicture()
 {
-    if (!start_in_fullscreen)
-        return;
     /* Once the first picture is there, so the display mode fits it */
     auto first = std::make_shared<QMetaObject::Connection>();
     *first     = connect(
-        running->frames(0), &FrameSource::frameReady, this, [this, first] {
+        scene.machine->frames(0), &FrameSource::frameReady, this, [this, first] {
             disconnect(*first);
+            if (AppSettings::capturesAtStart(mouse_capture_mode) && scene.machine->mouse()->canCapture())
+                scene.machine->emulatorInput()->setCaptured(true);
             if (!start_in_fullscreen)
                 return;
             start_in_fullscreen = 0;
-            QTimer::singleShot(100, this, [this] { running->setFullScreen(true); });
+            QTimer::singleShot(100, this, [this] { scene.machine->setFullScreen(true); });
         },
         Qt::QueuedConnection);
 }
@@ -254,9 +267,81 @@ MachineWindowHost::setStrip(StripSink *strip)
 }
 
 void
+MachineWindowHost::settingsSaved(Saved what)
+{
+    switch (what) {
+        case Saved::MachineSettings:
+            applyRenderer();
+            emit configurationChanged();
+            break;
+        case Saved::GlobalSettings:
+            applyGlobalSettings();
+            emit globalConfigurationChanged();
+            break;
+    }
+}
+
+void
+MachineWindowHost::applyRenderer()
+{
+#ifdef USE_VNC
+    /* The VNC renderer sends the frames to its server instead; the machine
+       starts paused until a client connects */
+    const bool vnc = vid_api == RENDERER_VNC;
+    if (vnc == vncServing)
+        return;
+    startblit();
+    if (vnc)
+        vncServing = vnc_init(nullptr);
+    else {
+        vnc_close();
+        vncServing = false;
+    }
+    if (!vncServing)
+        video_setblit(qt_blit);
+    endblit();
+#else
+    video_setblit(qt_blit);
+#endif
+}
+
+void
+MachineWindowHost::applySystemKeys()
+{
+    const bool guestTakes = AppSettings::guestTakesSystemKeys(system_keys, video_fullscreen);
+#ifdef WAYLAND
+    /* The compositor's own shortcuts */
+    if (window && platformIs("wayland")) {
+        if (guestTakes)
+            wl_keyboard_grab(window);
+        else
+            wl_keyboard_ungrab();
+    }
+#endif
+    Q_UNUSED(guestTakes)
+}
+
+void
+MachineWindowHost::applySoundOutput()
+{
+    const QByteArray output = soundOutputNow();
+    if (output == soundOutput)
+        return;
+    soundOutput = output;
+    if (sound_output_is_open())
+        sound_reopen_output();
+}
+
+void
 MachineWindowHost::applyGlobalSettings()
 {
-    quick::applySettings(&engine);
+    quick::applySettings(&scene.engine);
+    /* A machine without a screen size, shape, renderer and the rest of its
+       own takes the app's new ones */
+    config_follow_app();
+    applyRenderer();
+    applySystemKeys();
+    applySoundOutput();
 
     /* A new FFmpeg for the video input applies to a running input */
     const QByteArray ffmpeg(video_input_ffmpeg);
@@ -266,26 +351,36 @@ MachineWindowHost::applyGlobalSettings()
             runctl_call_wait([](void *) { video_input_apply(); }, nullptr);
     }
 
-    if (running)
-        running->preferencesUpdated();
+    if (scene.machine)
+        scene.machine->preferencesUpdated();
 }
 
 int
 MachineWindowHost::box(int flags, const QString &header, const QString &text)
 {
-    return queue.box(flags, header, text);
+    return scene.messages.box(flags, header, text);
 }
 
 bool
 MachineWindowHost::confirmUnsupported(const ui_unsupported_hardware_t *items, int count, bool machineMissing)
 {
-    return queue.confirmUnsupported(items, count, machineMissing);
+    switch (scene.messages.confirmUnsupported(items, count, machineMissing)) {
+        case EmulatorMessages::StartAnswer::Start:
+            return true;
+        case EmulatorMessages::StartAnswer::ChangeHardware:
+            /* Loaded without them, then the hardware alone, as the
+               library's Hardware does */
+            settings_only = 1;
+            return true;
+        default:
+            return false;
+    }
 }
 
 void
 MachineWindowHost::wait(const QString &message, int total, int (*poll)(void *arg), void *arg)
 {
-    queue.wait(message, total, poll, arg);
+    scene.messages.wait(message, total, poll, arg);
 }
 
 void
@@ -303,8 +398,8 @@ void
 MachineWindowHost::resize(int width, int height, int monitor)
 {
     onGui([this, width, height, monitor] {
-        if (running)
-            running->resize(width, height, monitor);
+        if (scene.machine)
+            scene.machine->resize(width, height, monitor);
     });
 }
 
@@ -312,8 +407,8 @@ void
 MachineWindowHost::monitorAdded(int monitor)
 {
     onGui([this, monitor] {
-        if (running)
-            running->monitorAdded(monitor);
+        if (scene.machine)
+            scene.machine->monitorAdded(monitor);
     });
 }
 
@@ -321,8 +416,8 @@ void
 MachineWindowHost::monitorRemoved(int monitor)
 {
     onGui([this, monitor] {
-        if (running)
-            running->monitorRemoved(monitor);
+        if (scene.machine)
+            scene.machine->monitorRemoved(monitor);
     });
 }
 
@@ -330,16 +425,16 @@ void
 MachineWindowHost::captureMouse(bool on)
 {
     onGui([this, on] {
-        if (running)
-            running->emulatorInput()->setCaptured(on);
+        if (scene.machine)
+            scene.machine->emulatorInput()->setCaptured(on);
     });
 }
 
 void
 MachineWindowHost::runStateChanged()
 {
-    if (running)
-        running->runStateUpdated();
+    if (scene.machine)
+        scene.machine->runStateUpdated();
     emit pausedChanged(runctl_state() == RUN_PAUSED);
 }
 
@@ -347,8 +442,8 @@ void
 MachineWindowHost::speedChanged()
 {
     onGui([this] {
-        if (running)
-            running->speedUpdated();
+        if (scene.machine)
+            scene.machine->speedUpdated();
     });
 }
 
@@ -356,8 +451,8 @@ void
 MachineWindowHost::hardResetCompleted()
 {
     onGui([this] {
-        if (running)
-            running->hardwareUpdated();
+        if (scene.machine)
+            scene.machine->hardwareUpdated();
     });
 }
 
@@ -365,8 +460,8 @@ void
 MachineWindowHost::poweredOff()
 {
     onGui([this] {
-        if (running)
-            running->poweredOff();
+        if (scene.machine)
+            scene.machine->poweredOff();
     });
 }
 

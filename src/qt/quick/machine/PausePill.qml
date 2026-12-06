@@ -38,7 +38,8 @@ Pill {
         anchors.verticalCenter: parent.verticalCenter
         visible: root.reason === Machine.InBackground
         text: qsTr("Change")
-        onClicked: root.machine.openPreferences()
+        // At "Pause machines while Beigebox is in the background"
+        onClicked: root.machine.openPreferences("start")
     }
 
     Button {
@@ -47,7 +48,7 @@ Pill {
         size: "small"
         kind: "primary"
         text: qsTr("Resume")
-        hint: qsTr("Space")
+        hint: root.machine ? (root.machine.keys.pause || "") : ""
         onClicked: root.machine.setPaused(false)
     }
 }

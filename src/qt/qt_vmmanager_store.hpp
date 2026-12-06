@@ -97,6 +97,8 @@ signals:
     void scanningChanged();
     /* The global settings in memory changed; windows follow them */
     void settingsChanged();
+    /* A running machine asks for the manager's window */
+    void windowRequested();
 
 private:
     explicit VMManagerStore(QObject *parent = nullptr);

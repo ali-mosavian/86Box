@@ -168,6 +168,8 @@ signals:
     void configurationChanged(VMManagerSystem *sysconfig);
     void globalConfigurationChanged();
     void windowActivated();
+    // The running machine asks for the manager's window
+    void managerRequested();
 
 private:
     void loadSettings();

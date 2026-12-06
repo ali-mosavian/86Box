@@ -3,8 +3,9 @@
 // colors the text for actions that lose work, such as removing machines. With
 // an iconName and no text it is a square icon button; give it Accessible.name
 // then. A trailing icon or a key hint can follow the text. compact shows only
-// its icons, for a bar short of room. Every button of the UI is one;
-// CommandButton builds on it.
+// its icons, for a bar short of room. The icon is full size in every size of
+// button, unless smallIcon; a trailing icon is small. Every button of the UI
+// is one; CommandButton builds on it.
 import QtQuick
 import QtQuick.Templates as T
 import Beigebox.Ui
@@ -22,6 +23,7 @@ T.Button {
     property bool danger: false
     // Only its icons; the text stays its name for screen readers
     property bool compact: false
+    property bool smallIcon: false
 
     readonly property bool iconOnly: (text === "" || compact) && iconName !== "" && trailingIconName === ""
     readonly property bool primary: kind === "primary"
@@ -63,7 +65,7 @@ T.Button {
                 anchors.verticalCenter: parent.verticalCenter
                 visible: control.iconName !== ""
                 name: control.iconName
-                small: control.size === "small"
+                small: control.smallIcon
                 color: control.foreground
             }
 
@@ -80,7 +82,7 @@ T.Button {
                 anchors.verticalCenter: parent.verticalCenter
                 visible: control.trailingIconName !== ""
                 name: control.trailingIconName
-                small: control.size === "small"
+                small: true
                 color: control.foreground
             }
 

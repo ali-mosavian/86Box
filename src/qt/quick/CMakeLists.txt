@@ -62,6 +62,7 @@ qt_add_qml_module(bbquick
         Menu.qml
         PopupFade.qml
         ScrollIndicator.qml
+        BringBack.qml
         MachineStatus.qml
         ScreenRowContent.qml
         MachineRow.qml
@@ -109,6 +110,7 @@ qt_add_qml_module(bbquick
         qt_quick_engine.hpp
         qt_quick_format.cpp
         qt_quick_format.hpp
+        qt_quick_framepace.hpp
         qt_quick_framesource.cpp
         qt_quick_framesource.hpp
         qt_quick_guestinput.hpp
@@ -118,10 +120,17 @@ qt_add_qml_module(bbquick
         qt_quick_icon.hpp
         qt_quick_library.cpp
         qt_quick_library.hpp
+        qt_quick_closeflow.hpp
+        qt_quick_compositecolours.hpp
         qt_quick_machine.cpp
         qt_quick_machine.hpp
+        qt_quick_machinefiles.hpp
+        qt_quick_machinekeyboard.cpp
+        qt_quick_machinekeyboard.hpp
         qt_quick_machinelog.cpp
         qt_quick_machinelog.hpp
+        qt_quick_machinemouse.hpp
+        qt_quick_machinetools.hpp
         qt_quick_messages.cpp
         qt_quick_messages.hpp
         qt_quick_modelrow.cpp
@@ -132,6 +141,9 @@ qt_add_qml_module(bbquick
         qt_quick_romset.hpp
         qt_quick_screenfit.cpp
         qt_quick_screenfit.hpp
+        qt_quick_veritedebug.hpp
+        qt_quick_windowplace.cpp
+        qt_quick_windowplace.hpp
         qt_quick_screenpicture.cpp
         qt_quick_screenpicture.hpp
         qt_quick_screenpipeline.cpp
@@ -302,6 +314,7 @@ qt_target_qml_sources(bbquick
         machine/WindowHug.qml
         machine/ScreenWindow.qml
         machine/MachineWindow.qml
+        machine/OptionsDialog.qml
 )
 
 target_include_directories(bbquick PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

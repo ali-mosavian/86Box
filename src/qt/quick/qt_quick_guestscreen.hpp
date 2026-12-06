@@ -18,11 +18,14 @@
 #ifndef QT_QUICK_GUESTSCREEN_HPP
 #define QT_QUICK_GUESTSCREEN_HPP
 
+#include <QElapsedTimer>
 #include <QPointer>
 #include <QQuickItem>
 #include <QRectF>
+#include <QTimer>
 #include <QtQml/qqmlregistration.h>
 
+#include "qt_quick_framepace.hpp"
 #include "qt_quick_framesource.hpp"
 #include "qt_quick_guestinput.hpp"
 #include "qt_quick_screenfit.hpp"
@@ -44,6 +47,8 @@ class GuestScreen : public QQuickItem {
     Q_PROPERTY(int snap READ snap WRITE setSnap NOTIFY snapChanged)
     /* Where the picture is drawn, in the item */
     Q_PROPERTY(QRectF pictureRect READ pictureRect NOTIFY pictureRectChanged)
+    /* At most this many new frames a second, or 0 for each as it comes */
+    Q_PROPERTY(int framesPerSecond READ framesPerSecond WRITE setFramesPerSecond NOTIFY framesPerSecondChanged)
 
 public:
     explicit GuestScreen(QQuickItem *parent = nullptr);
@@ -59,6 +64,8 @@ public:
     int             snap() const { return snapPixels; }
     void            setSnap(int snap);
     QRectF          pictureRect() const { return picture; }
+    int             framesPerSecond() const { return pace.framesPerSecond(); }
+    void            setFramesPerSecond(int framesPerSecond);
 
     /* The newest frame scaled and placed as the item draws it */
     Q_INVOKABLE QImage grabPicture();
@@ -70,6 +77,7 @@ signals:
     void shapeChanged();
     void snapChanged();
     void pictureRectChanged();
+    void framesPerSecondChanged();
 
 protected:
     QSGNode *updatePaintNode(QSGNode *old, UpdatePaintNodeData *data) override;
@@ -92,6 +100,9 @@ private:
     /* Where a frame of that size goes, in the item */
     QRectF placeFrame(const QSize &frame) const;
     void   replace();
+    /* A new frame is there: shown now, or when the pace allows */
+    void   frameArrived();
+    void   showFrame();
     void   answerPicture(int tag);
     bool   sendPointer(GuestPointer::Kind kind, const QPointF &at, Qt::MouseButton button,
                        Qt::MouseButtons buttons, Qt::KeyboardModifiers modifiers);
@@ -102,6 +113,9 @@ private:
     qreal                 shapeRatio = 0;
     int                   snapPixels = 0;
     QRectF                picture;
+    FramePace             pace;
+    QElapsedTimer         clock;
+    QTimer                paceTimer;
 };
 
 #endif

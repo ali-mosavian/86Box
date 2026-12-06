@@ -14,6 +14,7 @@
  *          Copyright 2026 Ali Mosavian.
  */
 #include "qt_machine_messages.hpp"
+#include "qt_quick_format.hpp"
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -23,6 +24,7 @@
 #include <QTimer>
 
 #include <atomic>
+#include <iterator>
 #include <memory>
 
 extern "C" {
@@ -43,6 +45,8 @@ struct WaitState {
    flashes */
 constexpr int waitGrace = 250;
 
+/* How long a wait runs before the time left is told */
+constexpr qint64 estimateAfter = 2000;
 }
 
 EmulatorMessages::EmulatorMessages(QObject *parent)
@@ -55,6 +59,13 @@ EmulatorMessages::setMachine(const QString &name, bool isSupervised)
 {
     machineName = name;
     supervised  = isSupervised;
+}
+
+void
+EmulatorMessages::setRestart(std::function<void()> start, bool keepsProcess)
+{
+    restart             = std::move(start);
+    restartKeepsProcess = keepsProcess;
 }
 
 void
@@ -78,7 +89,12 @@ EmulatorMessages::content(int flags, const QString &header, const QString &text)
         message.text    = tr("The emulator met a problem it can't recover from and turned the machine off. Work that wasn't saved inside it is lost.");
         message.details = header.isEmpty() ? text : header + QLatin1Char('\n') + text;
         message.details += QLatin1Char('\n') + product + QLatin1Char(' ') + QStringLiteral(EMU_VERSION_FULL);
+        /* Going back leaves things as they are */
         message.choices = { { supervised ? tr("Back to the library") : tr("Close") } };
+        if (restart && (restartKeepsProcess || !supervised))
+            message.choices.prepend({ tr("Start it again"), false, false, restart });
+        message.defaultChoice = message.choices.size() - 1;
+        message.escapeChoice  = message.defaultChoice;
     } else if (flags & MBX_QUESTION_YN) {
         /* No is the safe answer */
         message.kind    = MessageContent::Question;
@@ -88,17 +104,14 @@ EmulatorMessages::content(int flags, const QString &header, const QString &text)
         };
         message.defaultChoice = 0;
         message.escapeChoice  = 0;
-    } else if (flags & MBX_ERROR) {
+    } else if (flags & MBX_ERROR)
         message.kind = MessageContent::Error;
-        if (header.isEmpty())
-            message.title = tr("Something went wrong");
-    } else if (flags & MBX_WARNING)
+    else if (flags & MBX_WARNING)
         message.kind = MessageContent::Warning;
     else
         message.kind = MessageContent::Info;
 
-    if (message.title.isEmpty())
-        message.title = product;
+    /* Without a header the message is titled by its kind */
     return message;
 }
 
@@ -116,11 +129,11 @@ EmulatorMessages::box(int flags, const QString &header, const QString &text)
     return ((message.kind == MessageContent::Question) && (answer == 1)) ? 1 : 0;
 }
 
-bool
+EmulatorMessages::StartAnswer
 EmulatorMessages::confirmUnsupported(const ui_unsupported_hardware_t *items, int count, bool machineMissing)
 {
     if (count <= 0)
-        return true;
+        return StartAnswer::Start;
 
     MessageContent message;
     message.kind  = MessageContent::Question;
@@ -141,13 +154,39 @@ EmulatorMessages::confirmUnsupported(const ui_unsupported_hardware_t *items, int
     else
         message.note = tr("Starting it gives it another machine type and rewrites its settings for good. Don't start it to keep the settings as they are, for a version that knows this machine.");
 
-    message.choices = {
+    /* In the order shown, by what each answer means */
+    static constexpr StartAnswer answers[] = { StartAnswer::ChangeHardware, StartAnswer::Start, StartAnswer::DontStart };
+    message.choices                        = {
+        { tr("Change hardware…"), true },
         { machineMissing ? tr("Change it and start") : tr("Remove them and start"), false, true },
         { tr("Don't start") }
     };
-    message.defaultChoice = 1;
-    message.escapeChoice  = 1;
-    return queue.ask(message) == 0;
+    message.defaultChoice = 2;
+    message.escapeChoice  = 2;
+    const int answer      = queue.ask(message);
+    return answer >= 0 && answer < int(std::size(answers)) ? answers[answer] : StartAnswer::DontStart;
+}
+
+MessageContent
+EmulatorMessages::waitContent(const QString &title)
+{
+    MessageContent message;
+    message.kind  = MessageContent::Wait;
+    message.title = title;
+    message.text  = tr("This can't be stopped part-way; the window stays open until it is done.");
+    message.note  = tr("No Cancel button: stopping would leave it half done.");
+    return message;
+}
+
+void
+EmulatorMessages::showProgress(Message *wait, int done, int total, qint64 elapsed)
+{
+    if (total <= 0)
+        return;
+    const qreal fraction = qBound(0.0, qreal(done) / total, 1.0);
+    /* Once it has run a while, the rest at the pace so far */
+    const qint64 left = (done > 0 && elapsed >= estimateAfter) ? elapsed * (total - done) / done / 1000 : -1;
+    wait->setProgress(fraction, tr("%1 of %2").arg(Format::locale().toString(done), Format::locale().toString(total)), Format::timeLeft(left));
 }
 
 void
@@ -169,17 +208,10 @@ EmulatorMessages::wait(const QString &text, int total, int (*poll)(void *arg), v
                 timer->deleteLater();
                 return;
             }
-            if (!*shown && (since->elapsed() >= waitGrace)) {
-                MessageContent message;
-                message.kind  = MessageContent::Wait;
-                message.title = text;
-                message.text  = tr("This can't be stopped part-way; it carries on until it is done.");
-                *shown        = queue.show(message);
-            }
-            if (*shown && (total > 0)) {
-                const qreal fraction = qBound(0.0, qreal(state->done) / total, 1.0);
-                (*shown)->setProgress(fraction, tr("%1%").arg(qRound(fraction * 100)));
-            }
+            if (!*shown && (since->elapsed() >= waitGrace))
+                *shown = queue.show(waitContent(text));
+            if (*shown)
+                showProgress(*shown, state->done, total, since->elapsed());
         });
         timer->start(50);
     };

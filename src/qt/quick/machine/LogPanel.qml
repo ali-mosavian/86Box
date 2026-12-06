@@ -184,10 +184,10 @@ Item {
             }
 
             LinkButton {
-                visible: root.machine !== null && root.machine.hasLogFile()
+                visible: root.machine !== null && root.machine.files.hasLogFile()
                 text: qsTr("Open the log file")
                 font.pixelSize: Theme.smallSize
-                onClicked: root.machine.openLogFile()
+                onClicked: root.machine.files.openLogFile()
             }
         }
     }

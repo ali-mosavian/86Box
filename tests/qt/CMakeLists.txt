@@ -8,8 +8,8 @@
 #
 #          CMake build script for the tests of the Qt UI, each a ctest
 #          entry: the Qt Quick UI, the running machine's window and its
-#          devices, the VM manager's parts, the downloader and the user's
-#          ROM set.
+#          devices, the VM manager's parts and protocol, the downloader and
+#          the user's ROM set.
 #
 # Authors: Ali Mosavian
 #
@@ -57,9 +57,16 @@ add_test(NAME MachineSound.Base COMMAND machine_sound_tests)
 
 # The running machine's window, on fake frames, input and machines
 add_executable(machine_ui_tests machine_ui_main.cpp machine_screen_test.cpp machine_messages_test.cpp machine_window_test.cpp
-    machine_window_strip_test.cpp machine_keys_test.cpp machine_shortcuts_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_keys.cpp
-    ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_shortcuts.cpp)
-target_include_directories(machine_ui_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include)
+    machine_window_strip_test.cpp machine_screenwindow_test.cpp quick_menu_test.cpp quick_windowplace_test.cpp
+    machine_keys_test.cpp machine_shortcuts_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_keys.cpp
+    ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_shortcuts.cpp
+    machine_emulatormessages_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_messages.cpp
+    machine_verite_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_veritedebug.cpp machine_scene_test.cpp
+    machine_appsettings_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_appsettings.cpp)
+# The emulator's messages read its headers
+target_include_directories(machine_ui_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include
+    ${CMAKE_BINARY_DIR}/src/include)
+set_target_properties(machine_ui_tests PROPERTIES AUTOMOC ON)
 target_link_libraries(machine_ui_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test GTest::gtest)
 add_test(NAME MachineUi.Base COMMAND machine_ui_tests)
 set_tests_properties(MachineUi.Base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
@@ -86,6 +93,14 @@ add_executable(vmmanager_tests vmmanager_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_
 target_include_directories(vmmanager_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt)
 target_link_libraries(vmmanager_tests PRIVATE Qt6::Core GTest::gtest GTest::gtest_main)
 add_test(NAME VMManager.Base COMMAND vmmanager_tests)
+
+# The messages between the VM manager and its machines
+add_executable(vmmanager_protocol_tests vmmanager_protocol_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_protocol.cpp)
+target_include_directories(vmmanager_protocol_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include
+    ${CMAKE_BINARY_DIR}/src/include)
+set_target_properties(vmmanager_protocol_tests PROPERTIES AUTOMOC ON)
+target_link_libraries(vmmanager_protocol_tests PRIVATE Qt6::Core GTest::gtest GTest::gtest_main)
+add_test(NAME VMManagerProtocol.Base COMMAND vmmanager_protocol_tests)
 
 # What the VM manager makes of a machine's process, and the Library's state
 add_executable(vmmanager_runstate_tests vmmanager_runstate_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_runstate.cpp)
@@ -171,6 +186,13 @@ target_include_directories(preferences_table_tests PRIVATE ${CMAKE_SOURCE_DIR}/s
 target_link_options(preferences_table_tests PRIVATE -Wl,--gc-sections)
 target_link_libraries(preferences_table_tests PRIVATE bbquick global_config_harness Qt6::Core GTest::gtest)
 add_test(NAME Preferences.GlobalSettings COMMAND preferences_table_tests)
+
+# A machine's settings that follow the app's, on the configuration's own code
+add_executable(machine_follow_tests machine_follow_test.cpp)
+target_include_directories(machine_follow_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/include ${CMAKE_BINARY_DIR}/src/include)
+target_link_options(machine_follow_tests PRIVATE -Wl,--gc-sections)
+target_link_libraries(machine_follow_tests PRIVATE global_config_harness GTest::gtest GTest::gtest_main)
+add_test(NAME MachineUi.FollowTheApp COMMAND machine_follow_tests)
 
 # The emulator's bindings as a machine's window takes them
 add_executable(machine_commands_tests machine_commands_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_shortcuts.cpp)

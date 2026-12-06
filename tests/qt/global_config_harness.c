@@ -231,6 +231,75 @@ sound_reopen_output(void)
     sound_reopened++;
 }
 
+/* A machine's settings that follow the app's, as the follow tests set them */
+int vid_resize;
+int scale = 1;
+int fixed_size_x;
+int fixed_size_y;
+int force_43;
+int force_device_aspect;
+int vid_api;
+int video_filter_method    = 1;
+int video_fullscreen_scale = 1;
+int video_fullscreen_scale_maximized;
+int dpi_scale    = 1;
+int update_icons = 1;
+int usb_activity = 1;
+int video_vk_device;
+int video_framerate = -1;
+int video_vsync;
+int midi_output_device_current;
+
+/* Two renderers and two MIDI outputs, the first of each the default */
+static const char *const renderer_names[] = { "default", "qt_vulkan" };
+static const char *const midi_out_names[] = { "none", "rtmidi" };
+
+static int
+name_index(const char *const names[2], const char *name)
+{
+    return (name && !strcmp(name, names[1])) ? 1 : 0;
+}
+
+int
+plat_vidapi(const char *name)
+{
+    return name_index(renderer_names, name);
+}
+
+char *
+plat_vidapi_name(int api)
+{
+    return (char *) renderer_names[api & 1];
+}
+
+int
+midi_out_device_get_from_internal_name(char *s)
+{
+    return name_index(midi_out_names, s);
+}
+
+const char *
+midi_out_device_get_internal_name(int card)
+{
+    return midi_out_names[card & 1];
+}
+
+/* A new, empty machine settings file */
+void
+harness_new_machine_config(void)
+{
+    if (config)
+        ini_close(config);
+    config = ini_new();
+}
+
+/* What saving writes of the settings that follow the app's */
+void
+harness_store_app_settings(void)
+{
+    store_app_settings();
+}
+
 void
 fatal(const char *fmt, ...)
 {

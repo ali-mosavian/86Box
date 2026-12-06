@@ -25,7 +25,8 @@
 class Machine;
 
 struct AppPages {
-    std::function<void()> preferences;
+    /* section shows one section first, or none */
+    std::function<void(const QString &section)> preferences;
     /* checkNow checks for a newer version at once */
     std::function<void(bool checkNow)> about;
     std::function<void()>              memoryViewer;

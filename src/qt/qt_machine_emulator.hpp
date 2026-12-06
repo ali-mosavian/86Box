@@ -8,7 +8,9 @@
  *
  *          EmulatorMachine and EmulatorScreen, the running machine and its
  *          monitors for the Qt Quick machine window, over the emulator: its
- *          run control, settings, screenshots, log, messages and closing.
+ *          run control, screens, sound and window settings, with its parts
+ *          (mouse, keyboard, composite colours, closing, files and tools)
+ *          each in a class of its own.
  *
  * Authors: Ali Mosavian
  *
@@ -17,16 +19,21 @@
 #ifndef QT_MACHINE_EMULATOR_HPP
 #define QT_MACHINE_EMULATOR_HPP
 
-#include <QHash>
 #include <QPointer>
 #include <QTimer>
 
 #include <array>
 #include <atomic>
 
+#include "qt_machine_closing.hpp"
+#include "qt_machine_composite.hpp"
+#include "qt_machine_files.hpp"
 #include "qt_machine_frames.hpp"
 #include "qt_machine_input.hpp"
+#include "qt_machine_keyboard.hpp"
 #include "qt_machine_messages.hpp"
+#include "qt_machine_mouse.hpp"
+#include "qt_machine_tools.hpp"
 #include "qt_quick_machine.hpp"
 
 class EmulatorMachine;
@@ -46,6 +53,8 @@ public:
     void setScale(int scale) override;
     void fitWindow() override;
     void setExactSize(int width, int height, bool locked) override;
+    QRect keptPlace() const override;
+    void  keepPlace(const QRect &place) override;
 
     /* Reads its settings again from the emulator's */
     void refresh();
@@ -68,93 +77,54 @@ public:
     explicit EmulatorMachine(EmulatorMessages *messages, QObject *parent = nullptr);
     ~EmulatorMachine() override;
 
-    QString          name() const override;
-    bool             supervised() const override { return isSupervised; }
-    bool             paused() const override;
-    PauseReason      pausedBy() const override;
-    bool             canPause() const override;
-    int              speed() const override;
-    bool             fastForward() const override;
-    bool             canFastForward() const override;
-    bool             mouseCaptured() const override;
-    bool             canCapture() const override;
-    QString          releaseHint() const override;
-    bool             fullScreen() const override;
-    void             setFullScreen(bool full) override;
-    QList<QObject *> screenList() const override;
-    QVariantMap      keys() const override;
-    GuestInput      *input() const override;
-    Messages        *messages() const override;
-    MachineLog      *log() const override;
-    bool             hasComposite() const override;
-    QVariantList     compositeColours() const override;
-    bool             muted() const override;
-    void             setMuted(bool muted) override;
-    qreal            volume() const override;
-    void             setVolume(qreal volume) override;
-    PointerMode      pointerMode() const override;
-    void             setPointerMode(PointerMode mode) override;
-    bool             canMouse() const override;
-    bool             canTablet() const override;
-    TabletTool       tabletTool() const override;
-    void             setTabletTool(TabletTool tool) override;
-    bool             hasTabletTool() const override;
-    bool             keysNeedCapture() const override;
-    void             setKeysNeedCapture(bool need) override;
-    bool             rightCtrlIsLeftAlt() const override;
-    void             setRightCtrlIsLeftAlt(bool on) override;
-    bool             mouseEveryFrame() const override;
-    void             setMouseEveryFrame(bool on) override;
-    bool             slowCpu() const override;
-    void             setSlowCpu(bool slow) override;
-    bool             canSlowCpu() const override;
-    bool             tracing() const override { return isTracing; }
-    bool             canTrace() const override;
-    PowerButton      powerButton() const override;
-    QStringList      slotBuses() const override;
-    bool             topBarShown() const override;
-    void             setTopBarShown(bool shown) override;
-    bool             stripShown() const override;
-    void             setStripShown(bool shown) override;
-    bool             confirmRestart() const override;
-    void             setConfirmRestart(bool ask) override;
-    bool             confirmTurnOff() const override;
-    void             setConfirmTurnOff(bool ask) override;
-    CloseAction      closeAction() const override;
+    QString           name() const override;
+    bool              supervised() const override { return isSupervised; }
+    bool              paused() const override;
+    PauseReason       pausedBy() const override;
+    bool              canPause() const override;
+    int               speed() const override;
+    bool              fastForward() const override;
+    bool              canFastForward() const override;
+    bool              fullScreen() const override;
+    void              setFullScreen(bool full) override;
+    QList<QObject *>  screenList() const override;
+    QVariantMap       keys() const override;
+    PowerButton       powerButton() const override;
+    bool              muted() const override;
+    void              setMuted(bool muted) override;
+    qreal             volume() const override;
+    void              setVolume(qreal volume) override;
+    bool              topBarShown() const override;
+    void              setTopBarShown(bool shown) override;
+    bool              stripShown() const override;
+    void              setStripShown(bool shown) override;
+    GuestInput       *input() const override { return guestInput; }
+    MachineMouse     *mouse() const override { return mouseParts; }
+    MachineKeyboard  *keyboard() const override { return keyboardParts; }
+    CompositeColours *composite() const override { return compositeParts; }
+    CloseFlow        *closing() const override { return closingParts; }
+    MachineFiles     *files() const override { return fileParts; }
+    MachineTools     *tools() const override { return toolParts; }
+    Messages         *messages() const override;
+    MachineLog       *log() const override { return lines; }
 
-    void      setPaused(bool paused) override;
-    void      setFastForward(bool on) override;
-    void      restart() override;
-    void      pressPowerButton() override;
-    void      turnOff() override;
-    void      sendKeys(const QString &name) override;
-    void      typeClipboard() override;
-    void      sendNmi() override;
-    void      releaseMouse() override;
-    void      setDialogOpen(bool open) override;
-    void      setComposite(const QString &name, double value) override;
-    void      resetComposite() override;
-    void      keepComposite() override;
-    void      revertComposite() override;
-    void      screenshot(bool raw, bool copy, int screen = 0) override;
-    void      copyPicture(const QString &file) override;
-    void      openScreenshotFolder() override;
-    void      openPrinterFolder() override;
-    void      openMachineFolder() override;
-    void      openLogFile() override;
-    bool      hasLogFile() const override;
-    void      setTracing(bool on) override;
-    void      openDocumentation() override;
-    CloseStep closeStep() const override;
-    void      close(CloseAction action, bool remember) override;
-    void      showLibrary() override;
+    void setPaused(bool paused) override;
+    void setFastForward(bool on) override;
+    void restart() override;
+    void pressPowerButton() override;
+    void turnOff() override;
+    void setDialogOpen(bool open) override;
+    void showLibrary() override;
+    QString documentationUrl() const override;
+    void    openDocumentation() override;
 
     QObject *devices() const override { return deviceModel; }
     /* The device strip's model, made by the strip */
     void setDevices(QObject *model);
 
-    EmulatorInput *emulatorInput() { return &guestInput; }
-    void           setSupervised(bool supervised);
+    EmulatorInput     *emulatorInput() { return guestInput; }
+    EmulatorCloseFlow *closeFlow() { return closingParts; }
+    void               setSupervised(bool supervised);
     /* The frames of a monitor, for the blit thread; null for one that
        isn't there */
     MonitorFrames *frames(int monitor) const;
@@ -181,44 +151,28 @@ signals:
     void blockedChanged(bool blocked);
     /* The window should give way to the library */
     void libraryRequested();
-    /* The machine is shutting down: its windows should note their places
-       now */
-    void shuttingDown();
 
 private:
     EmulatorScreen *screen(int monitor) const;
     void            addScreen(int monitor);
-    void            sendCombination(const QList<uint16_t> &codes);
-    void            typeNext();
     void            saveSoon();
-    void            savePicture(const QImage &picture, int screen, bool copy);
-    void            storeCloseAction(CloseAction action);
-    /* The window goes; the machine is taken care of */
-    void leave();
-
-    /* A screenshot asked of a screen's window: which screen, and whether
-       it is copied */
-    struct Asked {
-        int  screen;
-        bool copy;
-    };
 
     EmulatorMessages                           *queue;
-    EmulatorInput                               guestInput;
-    MachineLog                                  lines;
+    EmulatorInput                              *guestInput;
+    MachineLog                                 *lines;
+    EmulatorMouse                              *mouseParts;
+    EmulatorKeyboard                           *keyboardParts;
+    EmulatorComposite                          *compositeParts;
+    EmulatorCloseFlow                          *closingParts;
+    EmulatorFiles                              *fileParts;
+    EmulatorTools                              *toolParts;
     std::array<std::atomic<MonitorFrames *>, 2> monitorFrames {};
     QList<QObject *>                            shownScreens;
     QPointer<QObject>                           deviceModel;
     bool                                        isSupervised = false;
-    bool                                        isTracing    = false;
     bool                                        wasFast      = false;
-    QList<TypedKey>                             typing;
-    QTimer                                      typist;
     QTimer                                      saver;
     QTimer                                      second;
-    std::array<int, 5>                          keptComposite {};
-    int                                         pictureTag = 0;
-    QHash<int, Asked>                           pictures;
 };
 
 #endif

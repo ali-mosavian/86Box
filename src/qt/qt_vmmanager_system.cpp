@@ -537,8 +537,8 @@ VMManagerSystem::launch86Box(bool settings)
             SetForegroundWindow((HWND) this->id);
         }
 #endif
-        if (settings)
-            socket_server->serverSendMessage(VMManagerProtocol::ManagerMessage::ShowSettings);
+        socket_server->serverSendMessage(settings ? VMManagerProtocol::ManagerMessage::ShowSettings
+                                                  : VMManagerProtocol::ManagerMessage::ShowWindow);
         return;
     }
 
@@ -1280,6 +1280,7 @@ VMManagerSystem::startServer()
             processStatusChanged();
         });
         connect(socket_server, &VMManagerServerSocket::windowActivated, this, &VMManagerSystem::windowActivated);
+        connect(socket_server, &VMManagerServerSocket::managerRequested, this, &VMManagerSystem::managerRequested);
         return true;
     } else
         return false;

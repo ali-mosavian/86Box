@@ -17,7 +17,6 @@
  */
 #include "qt_vmmanager_library.hpp"
 
-#include "qt_machine_shortcuts.hpp"
 #include "qt_quick_format.hpp"
 #include "qt_vmmanager_checks.hpp"
 #include "qt_vmmanager_config.hpp"
@@ -196,6 +195,7 @@ VMManagerLibrary::VMManagerLibrary(VMManagerStore *store, QObject *parent)
     , rows(new VMManagerRows(store->model(), this))
 {
     connect(store, &VMManagerStore::scanningChanged, this, &Library::searchingChanged);
+    connect(store, &VMManagerStore::windowRequested, this, &Library::windowRequested);
     connect(store, &VMManagerStore::settingsChanged, this, &Library::settingsChanged);
 }
 
@@ -281,31 +281,6 @@ VMManagerLibrary::editHardware(const QString &id)
 {
     if (VMManagerSystem *system = machine(id))
         system->launchSettings();
-}
-
-QVariantMap
-VMManagerLibrary::keys() const
-{
-    /* The user's keys, as the machine window reads them */
-    QVariantMap keys;
-    for (const accelKey &accelerator : acc_keys) {
-        const QKeySequence sequence(QString::fromUtf8(accelerator.seq), QKeySequence::PortableText);
-        if (sequence.isEmpty())
-            continue;
-        const QVariantMap shown {
-            { QStringLiteral("sequence"), sequence.toString(QKeySequence::PortableText) },
-            { QStringLiteral("text"),     MachineShortcuts::text(sequence)              },
-        };
-        keys.insert(QString::fromUtf8(accelerator.name), shown);
-    }
-    return keys;
-}
-
-bool
-VMManagerLibrary::confirmsTurnOff() const
-{
-    /* As the machine window asks before Turn off now */
-    return confirm_exit && confirm_exit_cmdl;
 }
 
 /* A running machine's commands go to its process, which runs them as its

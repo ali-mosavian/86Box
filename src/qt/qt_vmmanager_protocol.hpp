@@ -42,6 +42,8 @@ public:
         ForceShutdown,
         GlobalConfigurationChanged,
         ManagerIdentity,
+        // Bring the machine's window back, from hidden or minimised
+        ShowWindow,
         UnknownMessage,
     };
 
@@ -57,6 +59,8 @@ public:
         WinIdMessage,
         GlobalConfigurationChanged,
         WindowActivated,
+        // Bring the manager's window to the front
+        ShowManager,
         UnknownMessage,
     };
     Q_ENUM(ClientMessage);

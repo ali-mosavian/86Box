@@ -76,6 +76,8 @@ signals:
     void globalConfigurationChanged();
     void winIdReceived(WId id);
     void windowActivated();
+    // The machine asks for the manager's window
+    void managerRequested();
 };
 
 #endif // QT_VMMANAGER_SERVERSOCKET_H

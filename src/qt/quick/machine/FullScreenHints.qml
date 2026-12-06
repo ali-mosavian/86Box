@@ -30,7 +30,7 @@ Pill {
         hints: {
             const shown = []
             if (!root.keyboard) {
-                if (root.machine && root.machine.mouseCaptured && root.keys("release_mouse") !== "")
+                if (root.machine && root.machine.mouse.captured && root.keys("release_mouse") !== "")
                     shown.push({ key: root.keys("release_mouse"), text: qsTr("frees the mouse") })
                 return shown
             }

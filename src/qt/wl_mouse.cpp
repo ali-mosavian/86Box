@@ -193,11 +193,24 @@ wl_keyboard_grab(QWindow *window)
 }
 
 void
+wl_keyboard_ungrab()
+{
+    if (kbd_inhibitor) {
+        zwp_keyboard_shortcuts_inhibitor_v1_destroy(kbd_inhibitor);
+        kbd_inhibitor = nullptr;
+    }
+}
+
+void
 wl_mouse_capture(QWindow *window)
 {
-    if (!kbd_inhibitor && kbd_manager) {
-        kbd_inhibitor = zwp_keyboard_shortcuts_inhibit_manager_v1_inhibit_shortcuts(kbd_manager, (wl_surface *) QGuiApplication::platformNativeInterface()->nativeResourceForWindow("surface", window), (wl_seat *) QGuiApplication::platformNativeInterface()->nativeResourceForIntegration("wl_seat"));
-    }
+    wl_keyboard_grab(window);
+    wl_pointer_capture(window);
+}
+
+void
+wl_pointer_capture(QWindow *window)
+{
     if (rel_manager) {
         rel_pointer = zwp_relative_pointer_manager_v1_get_relative_pointer(rel_manager, (wl_pointer *) QGuiApplication::platformNativeInterface()->nativeResourceForIntegration("wl_pointer"));
         zwp_relative_pointer_v1_add_listener(rel_pointer, &rel_listener, nullptr);

@@ -23,7 +23,7 @@ Dialog {
     title: qsTr("Composite colours")
     text: qsTr("How the composite monitor decodes CGA colour. The picture follows as you drag.")
     onAboutToShow: kept = false
-    onClosed: if (!kept) machine.revertComposite()
+    onClosed: if (!kept) machine.composite.revert()
 
     Column {
         id: settings
@@ -31,7 +31,7 @@ Dialog {
         Layout.fillWidth: true
 
         Repeater {
-            model: root.machine ? root.machine.compositeColours : []
+            model: root.machine ? root.machine.composite.colours : []
 
             delegate: Row {
                 id: setting
@@ -54,7 +54,7 @@ Dialog {
                     to: setting.modelData.to
                     value: setting.modelData.value
                     Accessible.name: setting.modelData.text
-                    onMoved: root.machine.setComposite(setting.modelData.name, value)
+                    onMoved: root.machine.composite.set(setting.modelData.name, value)
                 }
 
                 Label {
@@ -73,7 +73,7 @@ Dialog {
     footerStart: Button {
         kind: "quiet"
         text: qsTr("Reset")
-        onClicked: root.machine.resetComposite()
+        onClicked: root.machine.composite.reset()
     }
 
     buttons: Button {
@@ -81,7 +81,7 @@ Dialog {
         text: qsTr("Done")
         onClicked: {
             root.kept = true
-            root.machine.keepComposite()
+            root.machine.composite.keep()
             root.close()
         }
     }

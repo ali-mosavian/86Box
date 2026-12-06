@@ -8,9 +8,9 @@ Row {
 
     property Machine machine
 
-    readonly property bool captured: machine !== null && machine.mouseCaptured
+    readonly property bool captured: machine !== null && machine.mouse.captured
     // Whether there is anything to say
-    readonly property bool wanted: captured || (machine !== null && machine.canCapture)
+    readonly property bool wanted: captured || (machine !== null && machine.mouse.canCapture)
 
     visible: wanted
     spacing: 6
@@ -38,7 +38,7 @@ Row {
     Label {
         anchors.verticalCenter: parent.verticalCenter
         visible: root.captured
-        text: root.machine ? root.machine.releaseHint : ""
+        text: root.machine ? root.machine.mouse.releaseHint : ""
         font.pixelSize: Theme.smallSize
         color: Theme.accent
     }

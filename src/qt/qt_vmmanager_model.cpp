@@ -139,6 +139,7 @@ VMManagerModel::addConfigToModel(VMManagerSystem *system_config)
     connect(system_config, &VMManagerSystem::itemDataChanged, this, &VMManagerModel::modelDataChanged);
     connect(system_config, &VMManagerSystem::globalConfigurationChanged, this,
             [this, system_config] { emit globalConfigurationChanged(system_config); });
+    connect(system_config, &VMManagerSystem::managerRequested, this, &VMManagerModel::managerRequested);
     endInsertRows();
     emit systemDataChanged();
 }

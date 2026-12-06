@@ -72,6 +72,22 @@ TEST_F(MachineWindowTest, ShowsTheMachineAndItsFrames)
     EXPECT_EQ(picture.pixelColor(picture.width() / 2, picture.height() / 2), QColor(200, 0, 0));
 }
 
+TEST_F(MachineWindowTest, TheWayBackToTheLibraryIsDrawnInFullStrength)
+{
+    const QQuickItem *icon = findItem(window->contentItem(), itemWith("QQuickItem", "name", QStringLiteral("grid")));
+    ASSERT_NE(icon, nullptr);
+    const QImage picture = window->grabWindow();
+    const QRect  area    = icon->mapRectToScene(QRectF(0, 0, icon->width(), icon->height())).toAlignedRect();
+    const QColor drawn   = icon->property("color").value<QColor>();
+    /* Its lines meet whole pixels, so some show the icon's own color rather
+       than a blur halfway to the bar's */
+    int full = 0;
+    for (int y = area.top(); y <= area.bottom(); ++y)
+        for (int x = area.left(); x <= area.right(); ++x)
+            full += qAbs(picture.pixelColor(x, y).lightness() - drawn.lightness()) < 24;
+    EXPECT_GE(full, 24);
+}
+
 TEST_F(MachineWindowTest, NoSpeedShowsBeforeItIsMeasured)
 {
     // Such as while a message holds the machine as it starts
@@ -116,6 +132,22 @@ TEST_F(MachineWindowTest, PausedByHandOffersResume)
     EXPECT_TRUE(machine.calls.contains("paused:false")) << machine.calls.join(", ").toStdString();
 }
 
+TEST_F(MachineWindowTest, KeyHintsShowTheirBindings)
+{
+    machine.shortcuts.insert(QStringLiteral("pause"), QStringLiteral("Ctrl Shift P"));
+    machine.shortcuts.insert(QStringLiteral("paste_as_typing"), QStringLiteral("Ctrl Shift V"));
+    open();
+    ASSERT_TRUE(clickText(window, QStringLiteral("Send keys")));
+    QStringList shown = texts();
+    EXPECT_TRUE(shown.contains("Ctrl Shift V")) << shown.join(", ").toStdString();
+    QTest::keyClick(window, Qt::Key_Escape);
+    machine.reason = Machine::ByUser;
+    emit machine.runStateChanged();
+    shown = texts();
+    EXPECT_TRUE(shown.contains("Ctrl Shift P")) << shown.join(", ").toStdString();
+    EXPECT_FALSE(shown.contains("Space"));
+}
+
 TEST_F(MachineWindowTest, PausedInTheBackgroundSaysWhyAndWhereToChangeIt)
 {
     QSignalSpy preferences(&machine, &Machine::preferencesRequested);
@@ -123,12 +155,14 @@ TEST_F(MachineWindowTest, PausedInTheBackgroundSaysWhyAndWhereToChangeIt)
     emit machine.runStateChanged();
     EXPECT_TRUE(texts().contains("while Beigebox is in the background"));
     ASSERT_TRUE(clickText(window, QStringLiteral("Change")));
-    EXPECT_EQ(preferences.count(), 1);
+    // At "Pause machines while Beigebox is in the background"
+    ASSERT_EQ(preferences.count(), 1);
+    EXPECT_EQ(preferences.first().value(0).toString(), QStringLiteral("start"));
 }
 
 TEST_F(MachineWindowTest, ClosingAsksWhatHappensToTheMachine)
 {
-    machine.step = Machine::CloseAsks;
+    machine.closeFlow.kept = CloseFlow::Asks;
     window->close();
     EXPECT_TRUE(texts().contains("MS-DOS 6.22 is still running"));
     EXPECT_TRUE(window->isVisible());
@@ -137,13 +171,13 @@ TEST_F(MachineWindowTest, ClosingAsksWhatHappensToTheMachine)
     ASSERT_TRUE(clickText(window, QStringLiteral("Always do this for this machine")));
     ASSERT_TRUE(clickText(window, QStringLiteral("Close window")));
     settle(window);
-    EXPECT_TRUE(machine.calls.contains(QStringLiteral("close:%1,1").arg(int(Machine::PauseIt)))) << machine.calls.join(", ").toStdString();
+    EXPECT_TRUE(machine.calls.contains(QStringLiteral("close:%1,1").arg(int(CloseFlow::PauseIt)))) << machine.calls.join(", ").toStdString();
     EXPECT_TRUE(machine.calls.contains("dialogOpen:false"));
 }
 
 TEST_F(MachineWindowTest, ClosingWhileTheMouseIsCapturedSaysHowToFreeIt)
 {
-    machine.step = Machine::CloseRefused;
+    machine.closeFlow.kept = CloseFlow::Refused;
     window->close();
     const QStringList shown = texts();
     EXPECT_TRUE(shown.contains("Press")) << shown.join(", ").toStdString();
@@ -154,7 +188,7 @@ TEST_F(MachineWindowTest, ClosingWhileTheMouseIsCapturedSaysHowToFreeIt)
 
 TEST_F(MachineWindowTest, ClosesWhenTheMachineIsTakenCareOf)
 {
-    emit machine.windowCloseRequested();
+    emit machine.closeFlow.windowCloseRequested();
     settle(window);
     EXPECT_FALSE(window->isVisible());
 }
@@ -185,6 +219,23 @@ TEST_F(MachineWindowTest, MoreTicksFastForward)
     EXPECT_FALSE(shown.contains("Its own"));
     ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Fast forward")));
     EXPECT_TRUE(machine.calls.contains("fastForward:true"));
+}
+
+TEST_F(MachineWindowTest, HelpOffersDocumentationOnlyWhereTheBuildNamesIt)
+{
+    for (const QString &address : { QString(), QStringLiteral("https://docs.example/") }) {
+        machine.docs = address;
+        open();
+        ASSERT_TRUE(clickIcon(window, QStringLiteral("more")));
+        settle(window);
+        ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Help and About")));
+        settle(window);
+        EXPECT_EQ(texts().contains("Documentation"), !address.isEmpty()) << address.toStdString();
+        if (!address.isEmpty()) {
+            ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Documentation")));
+            EXPECT_TRUE(machine.calls.contains("openDocumentation"));
+        }
+    }
 }
 
 TEST_F(MachineWindowTest, AMonitorWithAShapeOfItsOwnGetsThreeChoices)
@@ -263,7 +314,7 @@ TEST_F(MachineWindowTest, RestartAsksFirstUnlessToldNotTo)
     ASSERT_TRUE(clickText(window, QStringLiteral("Don't ask again")));
     ASSERT_TRUE(clickText(window, QStringLiteral("Restart")));
     EXPECT_TRUE(machine.calls.contains("restart"));
-    EXPECT_FALSE(machine.confirmRestart());
+    EXPECT_FALSE(machine.closeFlow.confirmRestart());
 }
 
 TEST_F(MachineWindowTest, CarriesOutTheAppsCommands)
@@ -289,7 +340,7 @@ TEST_F(MachineWindowTest, ASavedScreenshotShowsItsCard)
     QImage        picture(64, 48, QImage::Format_RGB32);
     picture.fill(Qt::blue);
     ASSERT_TRUE(picture.save(file));
-    emit              machine.screenshotTaken(file, 0);
+    emit              machine.saved.screenshotTaken(file, 0);
     const QStringList shown = texts();
     EXPECT_TRUE(shown.contains("Screenshot saved"));
     EXPECT_TRUE(shown.contains("msdos622-0015.png"));
@@ -381,29 +432,48 @@ TEST_F(MachineWindowTest, TheLibraryAsksToShutDownAndTheHiddenWindowComesBack)
     settle(window);
     EXPECT_TRUE(window->isVisible());
     EXPECT_TRUE(texts().contains("Shut MS-DOS 6.22 down?"));
-    EXPECT_FALSE(machine.calls.contains(QStringLiteral("close:%1,0").arg(int(Machine::ShutDown))));
+    EXPECT_FALSE(machine.calls.contains(QStringLiteral("close:%1,0").arg(int(CloseFlow::ShutDown))));
     ASSERT_TRUE(clickText(window, QStringLiteral("Shut down")));
-    EXPECT_TRUE(machine.calls.contains(QStringLiteral("close:%1,0").arg(int(Machine::ShutDown)))) << machine.calls.join(", ").toStdString();
+    EXPECT_TRUE(machine.calls.contains(QStringLiteral("close:%1,0").arg(int(CloseFlow::ShutDown)))) << machine.calls.join(", ").toStdString();
+}
+
+/* The Library's Turn off now is the window's: the same question, setting
+   and "Don't ask again", in the window, which comes back to ask */
+TEST_F(MachineWindowTest, TheLibrarysTurnOffAsksAsTheWindowsDoes)
+{
+    window->hide();
+    emit machine.commandTriggered(QStringLiteral("turn_off"));
+    settle(window);
+    EXPECT_TRUE(window->isVisible());
+    EXPECT_TRUE(texts().contains("Turn MS-DOS 6.22 off now?"));
+    EXPECT_FALSE(machine.calls.contains("turnOff"));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Don't ask again")));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Turn off now")));
+    EXPECT_TRUE(machine.calls.contains("turnOff")) << machine.calls.join(", ").toStdString();
+    EXPECT_FALSE(machine.closeFlow.confirmTurnOff());
+
+    machine.calls.clear();
+    emit machine.commandTriggered(QStringLiteral("turn_off"));
+    EXPECT_EQ(machine.calls, QStringList({ "turnOff" }));
 }
 
 TEST_F(MachineWindowTest, WithoutAskingTheLibraryShutsItDownAtOnce)
 {
-    machine.askTurnOff = false;
+    machine.closeFlow.askTurnOff = false;
     emit machine.commandTriggered(QStringLiteral("shut_down"));
-    EXPECT_TRUE(machine.calls.contains(QStringLiteral("close:%1,0").arg(int(Machine::ShutDown)))) << machine.calls.join(", ").toStdString();
+    EXPECT_TRUE(machine.calls.contains(QStringLiteral("close:%1,0").arg(int(CloseFlow::ShutDown)))) << machine.calls.join(", ").toStdString();
 }
 
 TEST_F(MachineWindowTest, CompositeColoursAreTunedWhileTheMachineRuns)
 {
-    machine.composite << QVariantMap {
+    machine.colours.offer(QVariantMap {
         { "name",     "hue" },
         { "text",     "Hue" },
         { "from",     -360  },
         { "to",       360   },
         { "value",    0     },
         { "standard", 0     }
-    };
-    emit machine.hardwareChanged();
+    });
     ASSERT_TRUE(clickIcon(window, QStringLiteral("more")));
     ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Screen")));
     ASSERT_TRUE(QTest::qWaitFor([this] { return shownTexts(window).contains("Composite colours…"); }, 1000)) << texts().join(", ").toStdString();
@@ -411,6 +481,19 @@ TEST_F(MachineWindowTest, CompositeColoursAreTunedWhileTheMachineRuns)
     EXPECT_TRUE(texts().contains("Composite colours"));
     // The picture changes as the colours do, so the machine keeps running
     EXPECT_FALSE(machine.calls.contains("dialogOpen:true")) << machine.calls.join(", ").toStdString();
+}
+
+TEST_F(MachineWindowTest, AManagerBringsTheWindowBackAsItWas)
+{
+    window->showMaximized();
+    settle(window);
+    window->showMinimized();
+    emit machine.windowShowRequested();
+    EXPECT_EQ(window->visibility(), QWindow::Maximized);
+
+    window->hide();
+    emit machine.windowShowRequested();
+    EXPECT_EQ(window->visibility(), QWindow::Maximized);
 }
 
 TEST_F(MachineWindowTest, TheWindowTakesASizeTheMachineAsksForOnce)
