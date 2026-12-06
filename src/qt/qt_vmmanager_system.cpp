@@ -6,7 +6,8 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          86Box VM manager system module
+ *          One machine of the VM manager: its configuration, its process
+ *          and its state. Both managers show machines through it.
  *
  * Authors: cold-brewed
  *
@@ -306,24 +307,17 @@ VMManagerSystem::getScreenshots()
     return screenshot_files;
 }
 
-void
-VMManagerSystem::loadSettings()
+VMManagerSystem::config_hash_t
+VMManagerSystem::readConfig(const QString &file)
 {
-    // First, load the information from the 86box.cfg
-    QSettings settings(config_file.filePath(), QSettings::IniFormat);
+    config_hash_t config_hash;
+    QSettings     settings(file, QSettings::IniFormat);
     if (settings.status() != QSettings::NoError)
-        qWarning() << "Error loading" << config_file.path() << " status:" << settings.status();
-
-    // qInfo() << "Loaded "<< config_file.filePath() << "status:" << settings.status();
+        qWarning() << "Error loading" << file << " status:" << settings.status();
 
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
     settings.setIniCodec("UTF-8");
 #endif
-    // Clear out the config hash in case the config is reloaded
-    for (const auto &outer_key : config_hash.keys()) {
-        config_hash[outer_key].clear();
-    }
-
     // General
     for (const auto &key_name : settings.childKeys()) {
         config_hash["General"][key_name] = settings.value(key_name).toString();
@@ -348,6 +342,14 @@ VMManagerSystem::loadSettings()
         }
         settings.endGroup();
     }
+    return config_hash;
+}
+
+void
+VMManagerSystem::loadSettings()
+{
+    // First, load the information from the 86box.cfg
+    config_hash = readConfig(config_file.filePath());
 
     // Next, load the information from the vmm config for this system
     // Display name
@@ -628,7 +630,16 @@ VMManagerSystem::setupPaths()
 void
 VMManagerSystem::setupVars()
 {
-    unique_name = QCryptographicHash::hash(config_file.path().toUtf8().constData(), QCryptographicHash::Algorithm::Sha256).toHex().right(9);
+    unique_name   = QCryptographicHash::hash(config_file.path().toUtf8().constData(), QCryptographicHash::Algorithm::Sha256).toHex().right(9);
+    display_table = describe(config_hash);
+}
+
+VMManagerSystem::display_table_t
+VMManagerSystem::describe(const config_hash_t &config_hash)
+{
+    display_table_t display_table;
+    const auto      getCategory = [&config_hash](const QString &category) { return config_hash.value(category); };
+
     // unique_name = "aaaaaa";
     // Set up the display vars
     // This will likely get moved out to its own class
@@ -656,10 +667,11 @@ VMManagerSystem::setupVars()
     int  i               = 0;
     int  ram_granularity = 0;
     int  ci              = machine_get_machine_from_internal_name(machine_config["machine"].toUtf8());
-    // Machine
-    if (ci != -1 && machine_available(ci)) {
-        machine_name    = machines[ci].name;
+    // Machine. The memory's unit comes from the board's table, ROM or not.
+    if (ci != -1) {
         ram_granularity = machines[ci].ram.step;
+        if (machine_available(ci))
+            machine_name = machines[ci].name;
     }
     display_table[VMManager::Display::Name::Machine] = machine_name;
 
@@ -1248,6 +1260,8 @@ VMManagerSystem::setupVars()
         }
     }
     display_table[VMManager::Display::Name::IsaRom] = IsaRomCards.join(VMManagerDetailSection::sectionSeparator);
+
+    return display_table;
 }
 
 bool

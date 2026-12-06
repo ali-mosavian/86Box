@@ -60,11 +60,17 @@
 #define EMU_SITE       "86box.net"
 #define EMU_SITE_W     LSTR(EMU_SITE)
 #if defined(RELEASE_BUILD) || defined(BETA_BUILD)
-# define EMU_ROMS_URL  "https://github.com/@CMAKE_PROJECT_NAME@/roms/releases/v@CMAKE_PROJECT_VERSION_MAJOR@.@CMAKE_PROJECT_VERSION_MINOR@" EMU_VERSION_ROMS_SUFFIX
+# define EMU_ROMS_URL  "https://github.com/@EMU_ROMS_REPOSITORY@/releases/tag/v@CMAKE_PROJECT_VERSION_MAJOR@.@CMAKE_PROJECT_VERSION_MINOR@" EMU_VERSION_ROMS_SUFFIX
 # define EMU_DOCS_URL  "https://86box.readthedocs.io/en/v@CMAKE_PROJECT_VERSION_MAJOR@.@CMAKE_PROJECT_VERSION_MINOR@/"
 #else
-# define EMU_ROMS_URL  "https://github.com/@CMAKE_PROJECT_NAME@/roms/releases/latest"
+# define EMU_ROMS_URL  "https://github.com/@EMU_ROMS_REPOSITORY@/releases/latest"
 # define EMU_DOCS_URL  "https://86box.readthedocs.io"
+#endif
+/* The ROM set's release as GitHub's API describes it, for downloading it */
+#if defined(RELEASE_BUILD) || defined(BETA_BUILD)
+# define EMU_ROMS_API_URL "https://api.github.com/repos/@EMU_ROMS_REPOSITORY@/releases/tags/v@CMAKE_PROJECT_VERSION_MAJOR@.@CMAKE_PROJECT_VERSION_MINOR@" EMU_VERSION_ROMS_SUFFIX
+#else
+# define EMU_ROMS_API_URL "https://api.github.com/repos/@EMU_ROMS_REPOSITORY@/releases/latest"
 #endif
 #define EMU_ROMS_URL_W LSTR(EMU_ROMS_URL)
 #define EMU_DOCS_URL_W LSTR(EMU_DOCS_URL)

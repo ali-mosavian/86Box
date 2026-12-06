@@ -1,0 +1,379 @@
+// The Library, the Qt Quick UI's main window, which qt_quick.cpp opens: every
+// machine in a list or a table, the picked one in full beside it, with the
+// bars and dialogs around them. With no machines yet, FirstRun's ready-made
+// ones to start with.
+import QtQuick
+import QtQuick.Layouts
+import QtQuick.Window
+import Beigebox.Ui
+
+Window {
+    id: window
+
+    required property Library library
+    required property RomSet romSet
+    property string productName: ""
+    property alias selectedId: list.selectedId
+    readonly property bool firstRun: everyMachine.count === 0
+    // "list", with the picked machine's details, or "table"; and whether
+    // both show only the running machines
+    property string view: "list"
+    property bool runningOnly: false
+
+    onViewChanged: (view === "table" ? table : list).forceActiveFocus()
+
+    width: 1280
+    height: 800
+    minimumWidth: 900
+    minimumHeight: 560
+    visible: true
+    color: Theme.bg
+    title: productName
+
+    // Opens on the machine picked last time, and keeps the one picked now.
+    // Without a ROM set no machine can run, so getting it starts at once.
+    Component.onCompleted: {
+        list.select(window.library.lastSelectedId)
+        if (window.romSet.state === RomSet.Missing)
+            window.romSet.get()
+    }
+    onClosing: window.library.lastSelectedId = window.selectedId
+
+    // A machine made to start right away, and one waiting for the ROM set
+    property bool startNextAdded: false
+    property string startWhenReady: ""
+
+    // Makes a machine as a plan of Library.create says, and starts it
+    function createAndStart(plan) {
+        window.startNextAdded = true
+        window.library.create(plan, false)
+    }
+
+    Connections {
+        target: window.library
+
+        function onAdded(id) {
+            list.select(id)
+            if (!window.startNextAdded)
+                return
+            window.startNextAdded = false
+            if (window.romSet.state === RomSet.Ready)
+                window.library.start(id)
+            else
+                window.startWhenReady = id
+        }
+
+        function onFailed(message) {
+            window.startNextAdded = false
+            failure.title = message
+            failure.open()
+        }
+    }
+
+    Connections {
+        target: window.romSet
+
+        function onStateChanged() {
+            if (window.romSet.state !== RomSet.Ready || window.startWhenReady === "")
+                return
+            window.library.start(window.startWhenReady)
+            window.startWhenReady = ""
+        }
+    }
+
+    SortFilterModel {
+        id: everyMachine
+
+        sourceModel: window.library.machines
+    }
+
+    // The picked machine, for the menus and keys
+    ModelRow {
+        id: selected
+
+        model: window.library.machines
+        keyRole: "id"
+        key: window.selectedId
+    }
+
+    readonly property var picked: selected.values
+    readonly property bool hasSelection: selected.row >= 0
+
+    // Asks before removing a machine, or several, by id
+    function askToRemove(ids) {
+        removeDialog.machineIds = [].concat(ids)
+        removeDialog.open()
+    }
+
+    LibraryCommands {
+        id: commands
+
+        library: window.library
+        onRenameRequested: id => renameDialog.ask(id)
+        onRemoveRequested: id => window.askToRemove(id)
+        onNewMachineRequested: plan => newMachine.openOn(plan)
+    }
+
+    // The keys the hints show, the same on every platform: a platform's
+    // standard keys can hold more, such as Ctrl+D for Delete on X11
+    CommandKeys {
+        commands: commands.machineCommands
+        machine: window.picked
+        active: window.hasSelection
+    }
+
+    CommandKeys {
+        commands: commands.libraryCommands
+    }
+
+    Shortcut {
+        sequence: "Ctrl+K"
+        enabled: !window.firstRun
+        onActivated: palette.open()
+    }
+
+    Shortcut {
+        sequence: "Ctrl+Q"
+        onActivated: window.close()
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        spacing: 0
+
+        TopBar {
+            Layout.fillWidth: true
+            productName: window.productName
+            onNewMachineRequested: commands.newMachine.run()
+            onCommandsRequested: palette.open()
+
+            MenuBarButton {
+                text: qsTr("File")
+                menu: Menu {
+                    CommandItem {
+                        command: commands.newMachine
+                    }
+
+                    CommandItem {
+                        command: commands.importMachines
+                    }
+
+                    MenuSeparator {}
+
+                    MenuItem {
+                        text: qsTr("Quit")
+                        hint: "Ctrl Q"
+                        onTriggered: window.close()
+                    }
+                }
+            }
+
+            MenuBarButton {
+                text: qsTr("Machine")
+                enabled: window.hasSelection
+                menu: MachineMenu {
+                    commands: commands
+                    machine: window.picked
+                }
+            }
+        }
+
+        FirstRun {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: window.firstRun
+            library: window.library
+            romSet: window.romSet
+            onCreateAndStart: setupId => window.createAndStart({ setup: setupId })
+        }
+
+        RomSetBanner {
+            Layout.fillWidth: true
+            Layout.leftMargin: 16
+            Layout.rightMargin: 16
+            Layout.topMargin: 12
+            visible: !window.firstRun && window.romSet.state !== RomSet.Ready
+            romSet: window.romSet
+        }
+
+        StackLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: !window.firstRun
+            currentIndex: window.view === "table" ? 1 : 0
+
+            RowLayout {
+                spacing: 0
+
+                MachineList {
+                    id: list
+
+                    Layout.fillHeight: true
+                    Layout.preferredWidth: 408
+                    library: window.library
+                    runningOnly: window.runningOnly
+                    view: window.view
+                    onOpened: id => window.library.start(id)
+                    onMenuRequested: (id, at) => machineMenu.popup(at.x, at.y)
+                    onRunningOnlyPicked: runningOnly => window.runningOnly = runningOnly
+                    onViewPicked: view => window.view = view
+                }
+
+                MachineDetail {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    library: window.library
+                    commands: commands
+                    machineId: window.selectedId
+                }
+            }
+
+            MachineTable {
+                id: table
+
+                library: window.library
+                currentId: window.selectedId
+                runningOnly: window.runningOnly
+                view: window.view
+                onCurrentPicked: id => list.selectedId = id
+                onOpened: id => window.library.start(id)
+                onMenuRequested: (id, at) => machineMenu.popup(at.x, at.y)
+                onRunningOnlyPicked: runningOnly => window.runningOnly = runningOnly
+                onViewPicked: view => window.view = view
+                onRemoveRequested: ids => window.askToRemove(ids)
+            }
+        }
+
+        FootBar {
+            Layout.fillWidth: true
+            visible: !window.firstRun
+            hints: window.view === "table" ? [
+                { key: "Space", text: qsTr("Select") },
+                { key: "Shift ↑↓", text: qsTr("Select a range") },
+                { key: "Ctrl A", text: qsTr("Select all") },
+                { key: "Enter", text: qsTr("Start") },
+            ] : [
+                { key: "Enter", text: qsTr("Start") },
+                { key: "Ctrl E", text: qsTr("Hardware") },
+                { key: "Ctrl D", text: qsTr("Duplicate") },
+                { key: "Del", text: qsTr("Remove") },
+            ]
+
+            // How many machines there are, and how many run
+            SortFilterModel {
+                id: runningMachines
+
+                sourceModel: window.library.machines
+                filterRoleName: "status"
+                filterValue: Library.Running
+            }
+
+            Label {
+                visible: window.view === "table"
+                text: qsTr("%n machine(s), %1 running", "", everyMachine.count).arg(runningMachines.count)
+                font.pixelSize: Theme.smallSize
+                color: Theme.fg3
+            }
+
+            // The first machine that has a problem
+            SortFilterModel {
+                id: troubled
+
+                sourceModel: window.library.machines
+                filterRoleName: "problem"
+                filterValue: ""
+                invertFilter: true
+            }
+
+            Status {
+                visible: window.view === "list" && troubled.count > 0
+                kind: "bad"
+                iconName: "alert"
+                text: troubled.count > 0 ? troubled.get(0, "notice") : ""
+            }
+        }
+    }
+
+    // The picked machine's menu, where the user right-clicks it
+    MachineMenu {
+        id: machineMenu
+
+        commands: commands
+        machine: window.picked
+    }
+
+    RenameDialog {
+        id: renameDialog
+
+        library: window.library
+    }
+
+    NewMachineDialog {
+        id: newMachine
+
+        library: window.library
+        productName: window.productName
+        pickedId: window.selectedId
+        onCreateAndStart: plan => window.createAndStart(plan)
+    }
+
+    CommandPalette {
+        id: palette
+
+        library: window.library
+        commands: commands
+        pickedId: window.selectedId
+    }
+
+    Dialog {
+        id: failure
+
+        buttons: Button {
+            kind: "primary"
+            text: qsTr("OK")
+            onClicked: failure.close()
+        }
+    }
+
+    Dialog {
+        id: removeDialog
+
+        property var machineIds: []
+        readonly property bool several: machineIds.length > 1
+        readonly property var machine: doomed.values
+
+        // The first machine, to name it
+        ModelRow {
+            id: doomed
+
+            model: window.library.machines
+            keyRole: "id"
+            key: removeDialog.machineIds.length > 0 ? removeDialog.machineIds[0] : ""
+        }
+
+        title: removeDialog.several ? qsTr("Remove %n machine(s)?", "", removeDialog.machineIds.length)
+                                    : qsTr("Remove %1?").arg(removeDialog.machine.name || "")
+        text: removeDialog.several
+              ? (window.library.removesToTrash ? qsTr("Their folders, with their disks and screenshots, go to the trash.")
+                                               : qsTr("Their folders, with their disks and screenshots, are deleted. This cannot be undone."))
+              : (window.library.removesToTrash ? qsTr("Its folder, with its disks and screenshots, goes to the trash.")
+                                               : qsTr("Its folder, with its disks and screenshots, is deleted. This cannot be undone."))
+
+        buttons: [
+            Button {
+                kind: "quiet"
+                text: qsTr("Cancel")
+                onClicked: removeDialog.close()
+            },
+            Button {
+                kind: "primary"
+                text: qsTr("Remove")
+                onClicked: {
+                    removeDialog.close()
+                    for (const id of removeDialog.machineIds)
+                        window.library.remove(id)
+                }
+            }
+        ]
+    }
+}

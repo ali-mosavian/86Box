@@ -6,7 +6,8 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Header for 86Box VM manager model module
+ *          The widget VM manager's list of machines, a model of
+ *          VMManagerSystem rows.
  *
  * Authors: cold-brewed
  *
@@ -59,10 +60,14 @@ public:
     void                                      sendGlobalConfigurationChanged(const VMManagerSystem *except = nullptr);
     void                                      loadFromCache(const QString &selectName = {});
     void                                      startBackgroundDiscovery();
+    /* Forgets every machine */
+    void clear();
 
 signals:
     void systemDataChanged();
     void selectionRestored(const QModelIndex &index);
+    /* A look through the machine folder ended */
+    void discoveryFinished();
     /* A running machine changed the global configuration */
     void globalConfigurationChanged(VMManagerSystem *sender);
 

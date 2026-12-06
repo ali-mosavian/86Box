@@ -6,7 +6,9 @@
 #
 #          This file is part of the 86Box distribution.
 #
-#          CMake build script.
+#          CMake build script for the Qt UI: ui, the library of its windows,
+#          dialogs and VM manager, with the Qt Quick UI when QUICK_UI is on,
+#          and their tests. 86Box links ui.
 #
 # Authors: David Hrdlička, <hrdlickadavid@outlook.com>
 #          Jasmine Iwanek, <jriwanek@gmail.com>
@@ -330,8 +332,16 @@ add_library(ui STATIC
     qt_vmmanager_main.hpp
     qt_vmmanager_main.cpp
     qt_vmmanager_main.ui
+    qt_vmmanager_drives.cpp
+    qt_vmmanager_drives.hpp
+    qt_vmmanager_parts.cpp
+    qt_vmmanager_parts.hpp
     qt_vmmanager_model.cpp
     qt_vmmanager_model.hpp
+    qt_vmmanager_store.cpp
+    qt_vmmanager_store.hpp
+    qt_vmmanager_folders.cpp
+    qt_vmmanager_folders.hpp
     qt_vmmanager_system.cpp
     qt_vmmanager_system.hpp
     qt_vmmanager_config.cpp
@@ -821,6 +831,31 @@ foreach(po_file ${po_files})
     list(APPEND QM_FILES "${CMAKE_CURRENT_BINARY_DIR}/86box_${PO_FILE_NAME}.qm")
     list(APPEND QM_FILES "${po_file}")
 endforeach()
+
+# The Qt Quick UI. It grows beside the widget UI until it can replace it.
+if(QUICK_UI)
+    find_package(Qt6 COMPONENTS Qml Quick QuickControls2 Svg REQUIRED)
+    add_subdirectory(quick)
+    target_sources(ui PRIVATE qt_quick.cpp qt_quick.hpp qt_vmmanager_library.cpp qt_vmmanager_library.hpp
+        qt_vmmanager_hardware.cpp qt_vmmanager_hardware.hpp qt_vmmanager_checks.cpp qt_vmmanager_checks.hpp
+        qt_vmmanager_setups.cpp qt_vmmanager_setups.hpp
+        qt_userromset.cpp qt_userromset.hpp qt_romfolder.cpp qt_romfolder.hpp)
+    # The ready-made setups: a configuration and a picture each
+    qt_add_resources(ui "setups" PREFIX "/setups" BASE setups FILES
+        setups/ibmpc.cfg setups/ibmpc.svg
+        setups/vga386.cfg setups/vga386.svg
+        setups/dos486.cfg setups/dos486.svg
+        setups/win95.cfg setups/win95.svg
+        setups/win98.cfg setups/win98.svg
+        setups/winxp.cfg setups/winxp.svg)
+    target_compile_definitions(plat PRIVATE USE_QUICK_UI)
+    target_link_libraries(ui PRIVATE bbquick bbquickplugin Qt6::Qml Qt6::Quick)
+    if(QT_STATIC)
+        # A static Qt needs the QML modules the UI imports linked in. Qt
+        # passes them on from ui to 86Box, whose links take no keywords.
+        qt_import_qml_plugins(ui)
+    endif()
+endif()
 
 configure_file(qt_translations.qrc.in ${CMAKE_CURRENT_BINARY_DIR}/qt_translations.qrc)
 target_sources(ui PRIVATE ${QM_FILES} ${CMAKE_CURRENT_BINARY_DIR}/qt_translations.qrc)

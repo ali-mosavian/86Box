@@ -6,7 +6,8 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Header for 86Box VM manager system module
+ *          One machine of the VM manager: its configuration, its process
+ *          and its state. Both managers show machines through it.
  *
  * Authors: cold-brewed
  *
@@ -72,10 +73,15 @@ namespace Display {
 class VMManagerSystem : public QWidget {
     Q_OBJECT
 
+public:
     typedef QHash<VMManager::Display::Name, QString> display_table_t;
     typedef QHash<QString, QHash<QString, QString>>  config_hash_t;
 
-public:
+    // The settings in a configuration file, by section and key
+    static config_hash_t readConfig(const QString &file);
+    // What a configuration holds, in words for the user
+    static display_table_t describe(const config_hash_t &config);
+
     enum class ProcessStatus {
         Stopped,
         Running,
@@ -147,6 +153,7 @@ public:
     bool window_obscured;
 
     QString       getDisplayValue(VMManager::Display::Name key);
+    [[nodiscard]] display_table_t getDisplayTable() const { return display_table; }
     QFileInfoList getScreenshots();
 
     inline bool operator==(const VMManagerSystem &rhs) const

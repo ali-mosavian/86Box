@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="120" viewBox="0 0 160 120">
+  <rect width="160" height="120" fill="#000"/>
+  <g font-family="IBM Plex Mono" font-size="9" fill="#c8c8c8">
+    <text x="10" y="18">C:\&gt;cd games</text>
+    <text x="10" y="30">C:\GAMES&gt;</text>
+  </g>
+  <rect x="62" y="32" width="6" height="2" fill="#c8c8c8"/>
+</svg>

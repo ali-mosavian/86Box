@@ -7,7 +7,8 @@
 #
 #          This file is part of the 86Box distribution.
 #
-#          Jenkins build script.
+#          Build script for the Jenkins and pull request builds:
+#          installs what a build needs, then builds and packages it.
 #
 #
 # Authors: RichardG, <richardg867@gmail.com>
@@ -741,7 +742,7 @@ else
 	fi
 
 	# Establish architecture-specific dependencies we don't want listed on the readme...
-	pkgs="$pkgs linux-libc-dev:$arch_deb qt6-tools-dev:$arch_deb qt6-base-private-dev:$arch_deb"
+	pkgs="$pkgs linux-libc-dev:$arch_deb qt6-tools-dev:$arch_deb qt6-base-private-dev:$arch_deb qt6-svg-dev:$arch_deb"
 
 	# ...and the ones we do want listed. Non-dev packages fill missing spots on the list.
 	libpkgs=""
@@ -944,29 +945,24 @@ then
 	exit 5
 fi
 
+# Where the companion repositories (assets, mdsx) live: 86Box's own, so a
+# fork builds without copies of them, unless COMPANION_REPOS names another.
+companion_repos=${COMPANION_REPOS:-https://github.com/86Box}
+
 # Download assets if we're making a release build.
-git_repo=$(git remote get-url origin 2> /dev/null)
-if [ "$CI" = "true" ]
-then
-	# Backup strategy when running under Jenkins.
-	[ -z "$git_repo" ] && git_repo=$GIT_URL
-fi
 if grep -qiE "^BUILD_TYPE:[^=]+=release" build/CMakeCache.txt 2> /dev/null
 then
-	if [ -n "$git_repo" ]
+	echo [-] Downloading assets
+	cd archive_tmp
+	if ! git clone --depth 1 "$companion_repos/assets.git" assets
 	then
-		echo [-] Downloading assets
-		cd archive_tmp
-		if ! git clone --depth 1 "$(dirname "$git_repo")/assets.git" assets
-		then
-			echo [!] Assets download failed
-			exit 7
-		fi
-		# Remove dot directories (including .git) and top level files.
-		rm -rf assets/.* 2> /dev/null
-		rm -f assets/* 2> /dev/null
-		cd ..
+		echo [!] Assets download failed
+		exit 7
 	fi
+	# Remove dot directories (including .git) and top level files.
+	rm -rf assets/.* 2> /dev/null
+	rm -f assets/* 2> /dev/null
+	cd ..
 fi
 
 # Build mdsx library.
@@ -989,7 +985,7 @@ else
 	for retry in 0 5 10 20 40
 	do
 		sleep $retry
-		git clone --depth 1 "$(dirname "$git_repo")/mdsx.git" "$prefix" && break
+		git clone --depth 1 "$companion_repos/mdsx.git" "$prefix" && break
 	done
 fi
 [ "$cmake_build_type" = "Debug" ] && debug_args=DEBUG=y || debug_args=

@@ -6,7 +6,8 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          86Box VM manager add machine wizard
+ *          The widget VM manager's wizard that adds a machine: a new one,
+ *          or one from an existing configuration.
  *
  * Authors: cold-brewed
  *
@@ -21,6 +22,7 @@
 #include <QVBoxLayout>
 
 #include "qt_vmmanager_addmachine.hpp"
+#include "qt_vmmanager_folders.hpp"
 
 extern "C" {
 #include <86box/86box.h>
@@ -182,13 +184,7 @@ WithExistingConfigPage::isComplete() const
 NameAndLocationPage::
     NameAndLocationPage(QWidget *parent)
 {
-#ifdef Q_OS_WINDOWS
-    dirValidate = QRegularExpression(R"(^[^\\/:*?"<>|]+$)");
-#elif defined(Q_OS_MACOS)
-    dirValidate = QRegularExpression(R"(^[^/:]+$)");
-#else
-    dirValidate = QRegularExpression(R"(^[^/]+$)");
-#endif
+    dirValidate = QRegularExpression(QStringLiteral("^[^%1]+$").arg(QRegularExpression::escape(MachineFolders::notAllowed())));
 
 #ifdef CUSTOM_SYSTEM_LOCATION
     setTitle(tr("System name and location"));

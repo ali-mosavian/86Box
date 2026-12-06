@@ -1,0 +1,100 @@
+// A button. kind: "default", "primary" (one per view, the main action) or
+// "quiet" (no box until hovered). size: "small", "regular" or "large". danger
+// colors the text for actions that lose work, such as removing machines. With
+// an iconName and no text it is a square icon button; give it Accessible.name
+// then. A trailing icon or a key hint can follow the text. Every button of the
+// UI is one; CommandButton builds on it.
+import QtQuick
+import QtQuick.Templates as T
+import Beigebox.Ui
+
+T.Button {
+    id: control
+
+    property string kind: "default"
+    property string size: "regular"
+    property string iconName: ""
+    // An icon after the text, such as "down" for a button that opens a menu
+    property string trailingIconName: ""
+    // A key shown after the text, such as "Enter"
+    property string hint: ""
+    property bool danger: false
+
+    readonly property bool iconOnly: text === "" && iconName !== ""
+    readonly property bool primary: kind === "primary"
+    readonly property int boxHeight: size === "small" ? Theme.controlHeightSmall
+                                   : size === "large" ? Theme.controlHeightLarge : Theme.controlHeight
+    readonly property color foreground: primary ? Theme.accentOn
+                                      : danger ? Theme.bad
+                                      : (kind === "quiet" && !hovered && !down) ? Theme.fg2 : Theme.fg
+
+    implicitWidth: iconOnly ? boxHeight : implicitContentWidth + leftPadding + rightPadding
+    implicitHeight: boxHeight
+    padding: 0
+    leftPadding: iconOnly ? 0 : size === "small" ? 8 : size === "large" ? 16 : 12
+    rightPadding: leftPadding
+    spacing: 6
+    hoverEnabled: true
+    // An action leaves the keys where they were when clicked, so a list's or
+    // table's keys keep working; Tab still reaches it
+    focusPolicy: Qt.TabFocus
+    opacity: enabled ? 1 : Theme.disabledOpacity
+
+    font.family: Theme.sans
+    font.pixelSize: size === "small" ? Theme.smallSize : size === "large" ? Theme.largeSize : Theme.textSize
+    font.weight: primary ? Theme.weightSemiBold : Theme.weightMedium
+
+    Accessible.name: text
+
+    contentItem: Item {
+        implicitWidth: row.implicitWidth
+        implicitHeight: row.implicitHeight
+
+        Row {
+            id: row
+
+            anchors.centerIn: parent
+            spacing: control.spacing
+
+            Icon {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: control.iconName !== ""
+                name: control.iconName
+                small: control.size === "small"
+                color: control.foreground
+            }
+
+            Label {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: text !== ""
+                text: control.text
+                font.pixelSize: control.font.pixelSize
+                font.weight: control.font.weight
+                color: control.foreground
+            }
+
+            Icon {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: control.trailingIconName !== ""
+                name: control.trailingIconName
+                small: control.size === "small"
+                color: control.foreground
+            }
+
+            KeyHint {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: control.hint !== ""
+                text: control.hint
+                overAccent: control.primary
+            }
+        }
+    }
+
+    background: ButtonFrame {
+        implicitWidth: control.boxHeight
+        implicitHeight: control.boxHeight
+        radius: control.size === "small" ? Theme.radiusControl : Theme.radius
+        control: control
+        kind: control.kind
+    }
+}

@@ -1,0 +1,156 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Library, what the Library window needs from the app: the
+ *          machines and setups as models, and what it can do with them. QML
+ *          knows only this; VMManagerLibrary implements it and the tests
+ *          fake it.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#ifndef QT_QUICK_LIBRARY_HPP
+#define QT_QUICK_LIBRARY_HPP
+
+#include <QAbstractItemModel>
+#include <QObject>
+#include <QVariantMap>
+#include <QtQml/qqmlregistration.h>
+
+/* What the Library's setups model holds: picture is a URL, note says what
+   the user needs to bring, suggested marks the one to offer first; hardware
+   and checks are as a machine's. Apart from Library, as QML would mix its
+   names with those of Library's roles. */
+class SetupRoles {
+    Q_GADGET
+
+public:
+    enum Role {
+        Id = Qt::UserRole + 1,
+        Name,
+        Year,
+        Spec,
+        Picture,
+        Note,
+        Suggested,
+        Hardware,
+        Checks,
+    };
+    Q_ENUM(Role)
+};
+
+/* The machines the Library window lists and the actions it offers on them.
+   The window only knows this interface: the app implements it on its machine
+   manager, the tests on fake machines. Actions name a machine by its id. */
+class Library : public QObject {
+    Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("The app gives the window its library")
+
+    /* One row per machine, with the roles below */
+    Q_PROPERTY(QAbstractItemModel *machines READ machines CONSTANT)
+    /* Whether it is still looking for machines */
+    Q_PROPERTY(bool searching READ searching NOTIFY searchingChanged)
+    /* Whether remove() moves a machine's folder to the trash, not deleting it */
+    Q_PROPERTY(bool removesToTrash READ removesToTrash NOTIFY removesToTrashChanged)
+    /* The machine picked last, kept for the next time the window opens */
+    Q_PROPERTY(QString lastSelectedId READ lastSelectedId WRITE setLastSelectedId NOTIFY lastSelectedIdChanged)
+    /* Ready-made machines to start with, one row per setup with the
+       SetupRoles roles */
+    Q_PROPERTY(QAbstractItemModel *setups READ setups CONSTANT)
+
+public:
+    /* What the machines model holds. Problem and notice are those of the
+       first failed check. Lists hold maps:
+         hardware: { name, value, detail }, one per part, in the order to
+                   show; detail optional and shown dim
+         drives:   { kind ("hdd", "cd", "floppy", "removable"), name, image,
+                     detail }, image empty for an empty drive
+         checks:   { ok, text, problem, notice }, set only when not ok:
+                   problem a short word for a list row, notice a sentence
+                   naming the machine, for a status line
+       parts is a map of each part's value in hardware by a key for code:
+       board, processor, memory, graphics, sound, network, input. memorySize
+       and diskSize are in bytes, diskSize of every hard disk together. */
+    enum Role {
+        Id = Qt::UserRole + 1,
+        Name,
+        Status,
+        LastUsed,
+        Spec,
+        Problem,
+        Notice,
+        Screenshot,
+        ScreenshotTime,
+        Screenshots,
+        Notes,
+        Hardware,
+        Drives,
+        Checks,
+        Parts,
+        MemorySize,
+        DiskSize,
+    };
+    Q_ENUM(Role)
+
+    enum MachineState {
+        Off,
+        Running,
+        Paused,
+    };
+    Q_ENUM(MachineState)
+
+    /* The QML names of the roles: of the machines, of the setups */
+    static QHash<int, QByteArray> roleNames();
+    static QHash<int, QByteArray> setupRoleNames();
+
+    explicit Library(QObject *parent = nullptr);
+
+    virtual QAbstractItemModel *machines() const                     = 0;
+    virtual bool                searching() const                    = 0;
+    virtual bool                removesToTrash() const               = 0;
+    virtual QString             lastSelectedId() const               = 0;
+    virtual void                setLastSelectedId(const QString &id) = 0;
+    virtual QAbstractItemModel *setups() const                       = 0;
+
+    /* Starts a machine, or shows its window when it runs */
+    Q_INVOKABLE virtual void start(const QString &id) = 0;
+    /* Opens a machine's hardware */
+    Q_INVOKABLE virtual void editHardware(const QString &id) = 0;
+    /* Gives a machine a new name to show; an empty one shows its folder's */
+    Q_INVOKABLE virtual void rename(const QString &id, const QString &name) = 0;
+    /* Deletes a machine and its files; the window asks first */
+    Q_INVOKABLE virtual void remove(const QString &id)          = 0;
+    Q_INVOKABLE virtual void openFolder(const QString &id)      = 0;
+    Q_INVOKABLE virtual void openScreenshots(const QString &id) = 0;
+    /* Brings in machines from a folder the user picks */
+    Q_INVOKABLE virtual void importMachines() = 0;
+    /* Makes a machine as a plan says, a map of:
+         setup:   the id of the setup it starts from
+         machine: the id of a machine it copies
+         name:    the name to show; empty for defaultName()
+       With neither setup nor machine it is empty, and its hardware opens
+       first. With customise, a setup's hardware opens first, and the machine
+       is made only when that is saved; a copy's opens once it is made. */
+    Q_INVOKABLE virtual void create(const QVariantMap &plan, bool customise) = 0;
+    /* The name a machine made as a plan says gets when the plan names none:
+       the setup's, or the copied machine's with "copy" after it */
+    Q_INVOKABLE virtual QString defaultName(const QVariantMap &plan) const = 0;
+
+signals:
+    void searchingChanged();
+    void removesToTrashChanged();
+    void lastSelectedIdChanged();
+    /* An action made a machine, such as a copy, for the window to select */
+    void added(const QString &id);
+    /* An action failed, in words for the user */
+    void failed(const QString &message);
+};
+
+#endif

@@ -6,7 +6,8 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          86Box VM manager model module
+ *          The widget VM manager's list of machines, a model of
+ *          VMManagerSystem rows.
  *
  * Authors: cold-brewed
  *
@@ -222,6 +223,16 @@ VMManagerModel::getActiveMachineCount()
 
 
 void
+VMManagerModel::clear()
+{
+    beginResetModel();
+    qDeleteAll(machines);
+    machines.clear();
+    endResetModel();
+    emit systemDataChanged();
+}
+
+void
 VMManagerModel::loadFromCache(const QString &selectName)
 {
     const auto paths = VMManagerSystem::cachedConfigPaths();
@@ -321,6 +332,7 @@ VMManagerModel::startBackgroundDiscovery()
                 removeConfigFromModel(sys);
 
             qDebug() << "Background discovery complete. Total VMs:" << machines.size();
+            emit discoveryFinished();
         }, Qt::QueuedConnection);
     });
     thread->start();

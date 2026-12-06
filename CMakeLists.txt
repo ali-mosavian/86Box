@@ -6,7 +6,8 @@
 #
 #          This file is part of the 86Box distribution.
 #
-#          CMake build script.
+#          The top CMake build script: the project, its build options and
+#          the libraries it needs; src and tests build the rest.
 #
 # Authors: David Hrdlička, <hrdlickadavid@outlook.com>
 #
@@ -47,6 +48,9 @@ project(86Box
 # The name shown to the user. The project name stays 86Box: it names the
 # program's files and folders, and the emulated hardware reports it to guests.
 set(EMU_DISPLAY_NAME "Beigebox")
+# The GitHub repository whose releases carry the ROM set: the public set and
+# the ROMs of the cards only Beigebox has
+set(EMU_ROMS_REPOSITORY "ali-mosavian/beigebox-roms" CACHE STRING "GitHub repository of the ROM set, as owner/name")
 
 if (NOT (CMAKE_SIZEOF_VOID_P STREQUAL "8"))
     message(FATAL_ERROR "Only 64-bit builds are supported.")
@@ -268,6 +272,7 @@ option(RDV2X_DEBUG_MENU "Show live Rendition V2200 dynarec controls in the Qt To
 # Ditto but for Qt
 if(QT)
     option(USE_QT6 "Use Qt6 instead of Qt5" ON)
+    cmake_dependent_option(QUICK_UI "Build the Qt Quick user interface (Qt 6 only)" ON "USE_QT6" OFF)
     if(APPLE)
         option(MOLTENVK "Use MoltenVK libraries for Vulkan support on macOS. Requires a Vulkan-enabled QT." OFF)
     endif()

@@ -6,7 +6,9 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Header for 86Box VM manager main window
+ *          The widget VM manager's window around VMManagerMain, with its
+ *          menus and toolbar. qt_main opens it when BEIGEBOX_CLASSIC_UI is
+ *          set.
  *
  * Authors: cold-brewed
  *
@@ -31,7 +33,6 @@ public:
     void startBackgroundDiscovery();
     explicit VMManagerMainWindow(QWidget *parent = nullptr);
     ~VMManagerMainWindow() override;
-    void updateSettings();
 signals:
     void preferencesUpdated();
     void languageUpdated();
@@ -44,6 +45,7 @@ private:
 
     VMManagerMain *vmm;
     void           saveSettings() const;
+    void           applySettings();
     void           showDisplayName();
     QLabel        *statusLeft;
     QLabel        *statusRight;

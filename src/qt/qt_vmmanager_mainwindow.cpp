@@ -6,7 +6,9 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          86Box VM manager main window
+ *          The widget VM manager's window around VMManagerMain, with its
+ *          menus and toolbar. qt_main opens it when BEIGEBOX_CLASSIC_UI is
+ *          set.
  *
  * Authors: cold-brewed
  *
@@ -14,6 +16,7 @@
  */
 #include "qt_vmmanager_mainwindow.hpp"
 #include "qt_vmmanager_main.hpp"
+#include "qt_vmmanager_store.hpp"
 #include "ui_qt_vmmanager_mainwindow.h"
 #ifdef UPDATE_CHECK
 #    include "qt_updatecheckdialog.hpp"
@@ -89,6 +92,8 @@ VMManagerMainWindow::
     ui->statusbar->addPermanentWidget(statusRight, 1);
     connect(vmm, &VMManagerMain::updateStatusLeft, this, &VMManagerMainWindow::setStatusLeft);
     connect(vmm, &VMManagerMain::updateStatusRight, this, &VMManagerMainWindow::setStatusRight);
+
+    connect(VMManagerStore::instance(), &VMManagerStore::settingsChanged, this, &VMManagerMainWindow::applySettings);
 
     // Inform the main view when preferences are updated
     connect(this, &VMManagerMainWindow::preferencesUpdated, vmm, &VMManagerMain::onPreferencesUpdated);
@@ -211,14 +216,14 @@ VMManagerMainWindow::preferencesTriggered()
     Preferences prefs(true, machinesRunning, this);
     const bool accepted = (prefs.exec() == QDialog::Accepted);
 
-    /* Applied even when cancelled, as they were still reloaded. */
-    emit preferencesUpdated();
-    updateLanguage();
+    /* Applied even when cancelled, as they were still reloaded, but only
+       the saved preferences are passed on to the running machines */
+    if (accepted)
+        VMManagerStore::instance()->settingsSaved();
+    else
+        applySettings();
 
     if (accepted) {
-        /* Only the saved preferences are passed on to the running machines */
-        vmm->sendGlobalConfigurationChanged();
-
         auto new_vmm_path = QString(vmm_path_cfg);
         if (!machinesRunning && (new_vmm_path != old_vmm_path)) {
             qDebug() << "Machine path changed: old path " << old_vmm_path << ", new path " << new_vmm_path;
@@ -228,10 +233,10 @@ VMManagerMainWindow::preferencesTriggered()
     }
 }
 
+/* Follows the global settings in memory */
 void
-VMManagerMainWindow::updateSettings()
+VMManagerMainWindow::applySettings()
 {
-    config_load_global();
     emit preferencesUpdated();
     updateLanguage();
 }
@@ -376,7 +381,7 @@ VMManagerMainWindow::startBackgroundDiscovery()
         const auto config = new VMManagerConfig(VMManagerConfig::ConfigType::General);
         const auto lastSelection = config->getStringValue("last_selection");
         delete config;
+        // Lists the known machines, then looks for others
         vmm->loadFromCache(lastSelection);
-        vmm->startBackgroundDiscovery();
     }
 }

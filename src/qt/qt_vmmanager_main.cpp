@@ -6,7 +6,8 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          86Box VM manager main module
+ *          The widget VM manager's main view: the machines and the picked
+ *          one's details, inside VMManagerMainWindow.
  *
  * Authors: cold-brewed
  *
@@ -26,54 +27,13 @@
 #include <QProgressDialog>
 #include <QShortcut>
 
-#include <thread>
-#include <atomic>
 
 #include "qt_vmmanager_main.hpp"
-#include "qt_vmmanager_mainwindow.hpp"
 #include "ui_qt_vmmanager_main.h"
 #include "qt_vmmanager_model.hpp"
 #include "qt_vmmanager_addmachine.hpp"
+#include "qt_vmmanager_store.hpp"
 
-extern VMManagerMainWindow *vmm_main_window;
-
-// https://stackoverflow.com/a/36460740
-bool
-copyPath(QString sourceDir, QString destinationDir, bool overWriteDirectory)
-{
-    QDir originDirectory(sourceDir);
-
-    if (!originDirectory.exists())
-        return false;
-
-    QDir destinationDirectory(destinationDir);
-
-    if (destinationDirectory.exists() && !overWriteDirectory)
-        return false;
-    else if (destinationDirectory.exists() && overWriteDirectory)
-        destinationDirectory.removeRecursively();
-
-    originDirectory.mkpath(destinationDir);
-
-    foreach (QString directoryName, originDirectory.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
-        QString destinationPath = destinationDir + "/" + directoryName;
-        originDirectory.mkpath(destinationPath);
-        copyPath(sourceDir + "/" + directoryName, destinationPath, overWriteDirectory);
-    }
-
-    foreach (QString fileName, originDirectory.entryList(QDir::Files)) {
-        QFile::copy(sourceDir + "/" + fileName, destinationDir + "/" + fileName);
-    }
-
-    /*! Possible race-condition mitigation? */
-    QDir finalDestination(destinationDir);
-    finalDestination.refresh();
-
-    if (finalDestination.exists())
-        return true;
-
-    return false;
-}
 
 VMManagerMain::VMManagerMain(QWidget *parent)
     : QWidget(parent)
@@ -84,7 +44,7 @@ VMManagerMain::VMManagerMain(QWidget *parent)
 
     // Set up the main listView
     ui->listView->setItemDelegate(new VMManagerListViewDelegate);
-    vm_model    = new VMManagerModel;
+    vm_model    = VMManagerStore::instance()->model();
     proxy_model = new StringListProxyModel(this);
     proxy_model->setSourceModel(vm_model);
     ui->listView->setModel(proxy_model);
@@ -100,11 +60,6 @@ VMManagerMain::VMManagerMain(QWidget *parent)
             ui->listView->scrollTo(mapped, QAbstractItemView::PositionAtCenter);
         }
     });
-
-#ifdef DISCORD
-    discord = new VMManagerDiscord(this);
-    discord->setModel(vm_model);
-#endif
 
     // Set up the context menu for the list view
     ui->listView->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -242,72 +197,22 @@ illegal_chars:
                 });
 
                 if (dialog.exec() > 0) {
-                    std::atomic_bool finished { false };
-                    std::atomic_bool errCode;
-                    auto             vmDir = QDir(vmm_path).canonicalPath();
-                    vmDir.append("/");
-                    vmDir.append(edit->text());
-                    vmDir.append("/");
+                    auto *progress = new QProgressDialog(tr("Copying the machine…"), QString(), 0, 0, this);
+                    progress->setWindowTitle(tr("Clone"));
+                    progress->setWindowFlags(progress->windowFlags() & ~Qt::WindowCloseButtonHint);
+                    progress->setMinimumDuration(0);
+                    progress->setAttribute(Qt::WA_DeleteOnClose, true);
+                    progress->show();
 
-                    if (!QDir(vmDir).mkpath(".")) {
-                        QMessageBox::critical(this, tr("Clone"), tr("Failed to create directory for cloned VM"), QMessageBox::Ok);
-                        return;
-                    }
-
-                    QProgressDialog *progDialog = new QProgressDialog(this);
-                    progDialog->setMaximum(0);
-                    progDialog->setMinimum(0);
-                    progDialog->setWindowFlags(progDialog->windowFlags() & ~Qt::WindowCloseButtonHint);
-                    progDialog->setMinimumSize(progDialog->sizeHint());
-                    progDialog->setMaximumSize(progDialog->sizeHint());
-                    progDialog->setMinimumDuration(0);
-                    progDialog->setCancelButton(nullptr);
-                    progDialog->setAutoClose(false);
-                    progDialog->setAutoReset(false);
-                    progDialog->setAttribute(Qt::WA_DeleteOnClose, true);
-                    progDialog->setValue(0);
-                    progDialog->setWindowTitle(tr("Clone"));
-                    progDialog->show();
-                    QString srcPath = selected_sysconfig->config_dir;
-                    QString dstPath = vmDir;
-
-                    std::thread copyThread([&finished, srcPath, dstPath, &errCode] {
-                        errCode  = copyPath(srcPath, dstPath, true);
-                        finished = true;
-                    });
-                    while (!finished) {
-                        QApplication::processEvents();
-                    }
-                    copyThread.join();
-                    progDialog->close();
-                    if (!errCode) {
-                        QDir(dstPath).removeRecursively();
-                        QMessageBox::critical(this, tr("Clone"), tr("Failed to clone VM."), QMessageBox::Ok);
-                        return;
-                    }
-
-                    QFileInfo configFileInfo(vmDir + CONFIG_FILE);
-                    if (configFileInfo.exists()) {
-                        auto *added = new VMManagerSystem(configFileInfo.absoluteFilePath());
-                        if (added->isValid()) {
-                            added->setDisplayName(edit->text());
-                            vm_model->addConfigToModel(added);
-                            const QModelIndex srcIndex = vm_model->getIndexForConfigFile(added->config_file);
-                            if (srcIndex.isValid()) {
-                                const QModelIndex mapped = proxy_model->mapFromSource(srcIndex);
-                                ui->listView->setCurrentIndex(mapped);
-                                ui->listView->scrollTo(mapped, QAbstractItemView::PositionAtCenter);
-                            }
-                        } else {
-                            delete added;
+                    VMManagerStore::instance()->duplicate(selected_sysconfig, edit->text(), edit->text(), this, [this, progress](VMManagerSystem *copy, const QString &error) {
+                        progress->close();
+                        if (!copy) {
+                            QMessageBox::critical(this, tr("Clone"), error, QMessageBox::Ok);
+                            return;
                         }
-                        // Background verification for any other filesystem changes
+                        selectSystem(copy);
                         startBackgroundDiscovery();
-                    } else {
-                        QDir(dstPath).removeRecursively();
-                        QMessageBox::critical(this, tr("Clone"), tr("Failed to clone VM."), QMessageBox::Ok);
-                        return;
-                    }
+                    });
                 }
             });
 
@@ -403,8 +308,6 @@ illegal_chars:
         }
     });
 
-    connect(vm_model, &VMManagerModel::globalConfigurationChanged, this, &VMManagerMain::onGlobalConfigurationChanged);
-
     // Initial default details view
     vm_details = new VMManagerDetails(ui->detailsArea);
     ui->detailsArea->layout()->addWidget(vm_details);
@@ -461,64 +364,26 @@ illegal_chars:
 VMManagerMain::~VMManagerMain()
 {
     delete ui;
-    delete vm_model;
 }
 
 void
 VMManagerMain::reload()
 {
-    // Disconnect and save the old selection mdoel to be deleted later
-    QItemSelectionModel *old_selection_model = ui->listView->selectionModel();
-    disconnect(old_selection_model, &QItemSelectionModel::currentChanged, this, &VMManagerMain::currentSelectionChanged);
-    // Disconnect and delete the model and proxy model 
-    disconnect(vm_model, &VMManagerModel::systemDataChanged, this, &VMManagerMain::modelDataChange);
-    disconnect(vm_model, &VMManagerModel::globalConfigurationChanged, this, nullptr);
-    delete proxy_model;
-    delete vm_model;
-
-    // Reset the details view and toolbar to initial state
+    // The machines are forgotten, so is the selection
     selected_sysconfig = new VMManagerSystem();
     vm_details->reset();
     emit selectionOrStateChanged(nullptr);
 
-    // Create the new model and proxy model
-    vm_model = new VMManagerModel;
-    proxy_model = new StringListProxyModel(this);
-    proxy_model->setSourceModel(vm_model);
-    ui->listView->setModel(proxy_model);
-    // Delete the old selection model
-    delete old_selection_model;
-
-    // Set up the new models
-    proxy_model->setSortCaseSensitivity(Qt::CaseInsensitive);
-    ui->listView->model()->sort(0, Qt::AscendingOrder);
-    connect(vm_model, &VMManagerModel::systemDataChanged, this, &VMManagerMain::modelDataChange);
-    connect(vm_model, &VMManagerModel::globalConfigurationChanged, this, &VMManagerMain::onGlobalConfigurationChanged);
-#ifdef DISCORD
-    discord->setModel(vm_model);
-#endif
-    const QItemSelectionModel *selection_model = ui->listView->selectionModel();
-    connect(selection_model, &QItemSelectionModel::currentChanged, this, &VMManagerMain::currentSelectionChanged);
+    // Load the machines of the (possibly new) machine folder
+    const VMManagerConfig config(VMManagerConfig::ConfigType::General);
+    VMManagerStore::instance()->reload(config.getStringValue("last_selection"));
 
     // Update the search completer
     auto *completerModel = new QStringListModel(getSearchCompletionList(), ui->searchBar->completer());
     ui->searchBar->completer()->setModel(completerModel);
 
-    // Load the cache for the (possibly new) path and start background discovery
-    const auto config = new VMManagerConfig(VMManagerConfig::ConfigType::General);
-    const auto lastSelection = config->getStringValue("last_selection");
-    delete config;
-    vm_model->loadFromCache(lastSelection);
-    startBackgroundDiscovery();
-
     // Notify the status bar
     emit updateStatusRight(machineCountString());
-}
-
-void
-VMManagerMain::updateGlobalSettings()
-{
-    vmm_main_window->updateSettings();
 }
 
 void
@@ -703,94 +568,17 @@ VMManagerMain::newMachineWizard()
 void
 VMManagerMain::addNewSystem(const QString &name, const QString &dir, const QString &displayName, const QString &configFile)
 {
-    const auto newSystemDirectory = QDir(QDir::cleanPath(dir + "/" + name));
-
-    // qt replaces `/` with native separators
-    const auto newSystemConfigFile = QFileInfo(newSystemDirectory.path() + "/" + CONFIG_FILE);
-    if (newSystemConfigFile.exists() || newSystemDirectory.exists()) {
-        QMessageBox::critical(this, tr("Directory in use"), tr("The selected directory is already in use. Please select a different directory."));
-        return;
-    }
-    // Create the directory
-    const QDir qmkdir;
-    if (const bool mkdirResult = qmkdir.mkdir(newSystemDirectory.path()); !mkdirResult) {
-        QMessageBox::critical(this, tr("Create directory failed"), tr("Unable to create the directory for the new system"));
-        return;
-    }
-    // If specified, write the contents of the configuration file before starting
-    if (!configFile.isEmpty()) {
-        const auto configPath = newSystemConfigFile.absoluteFilePath();
-        const auto file       = new QFile(configPath);
-        if (!file->open(QIODevice::WriteOnly)) {
-            qWarning() << "Unable to open file " << configPath;
-            QMessageBox::critical(this, tr("Configuration write failed"), tr("Unable to open the configuration file at %1 for writing").arg(configPath));
-            return;
-        }
-        file->write(configFile.toUtf8());
-        file->flush();
-        file->close();
-    }
-
-    const auto new_system = new VMManagerSystem(newSystemConfigFile.absoluteFilePath());
-    new_system->launchSettings();
-    // Handle this in a closure so we can capture the temporary new_system object
-    disconnect(new_system->process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), nullptr, nullptr);
-    connect(new_system->process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
-            [=](const int exitCode, const QProcess::ExitStatus exitStatus) {
-                bool fail = false;
-                if (exitCode != 0 || exitStatus != QProcess::NormalExit) {
-                    qInfo().nospace().noquote() << "Abnormal program termination while creating new system: exit code " << exitCode << ", exit status " << exitStatus;
-                    qInfo() << "Not adding system due to errors";
-                    QString errMsg = tr("The virtual machine \"%1\"'s process has unexpectedly terminated with exit code %2.").arg((!displayName.isEmpty() ? displayName : name), QString::number(exitCode));
-                    QMessageBox::critical(this, tr("Error adding system"),
-                                          QString("%1\n\n%2").arg(errMsg, tr("The system will not be added.")));
-                    fail = true;
-                }
-                // Create a new QFileInfo because the info from the old one may be cached
-                if (const auto fi = QFileInfo(new_system->config_file.absoluteFilePath()); !fi.exists()) {
-                    // No config file which means the cancel button was pressed in the settings dialog
-                    // Attempt to clean up the directory that was created
-                    const QDir qrmdir;
-                    if (const bool result = qrmdir.rmdir(newSystemDirectory.path()); !result) {
-                        qWarning() << "Error cleaning up the old directory for canceled operation. Continuing anyway.";
-                    }
-                    fail = true;
-                }
-                if (fail) {
-                    // Cancel (or failure): leave the previous selection unchanged
-                    delete new_system;
-                    return;
-                }
-
-                // Success: add the new VM immediately so it appears without waiting for a scan
-                const auto newPath = new_system->config_file.absoluteFilePath();
-                delete new_system;
-
-                auto *added = new VMManagerSystem(newPath);
-                if (added->isValid()) {
-                    if (!displayName.isEmpty())
-                        added->setDisplayName(displayName);
-                    vm_model->addConfigToModel(added);
-
-                    const QModelIndex srcIndex = vm_model->getIndexForConfigFile(added->config_file);
-                    if (srcIndex.isValid()) {
-                        const QModelIndex mapped = proxy_model->mapFromSource(srcIndex);
-                        ui->listView->setCurrentIndex(mapped);
-                        ui->listView->scrollTo(mapped, QAbstractItemView::PositionAtCenter);
-                    }
-                } else {
-                    delete added;
-                }
-
-                // Verify the rest of the filesystem in the background (no blocking dialog)
-                startBackgroundDiscovery();
-            });
+    VMManagerStore::instance()->create(dir, name, displayName, configFile, this, [this](VMManagerSystem *system, const QString &error) {
+        if (system)
+            selectSystem(system);
+        else if (!error.isEmpty())
+            QMessageBox::critical(this, tr("Error adding system"), error);
+    });
 }
 
 void
 VMManagerMain::deleteSystem(VMManagerSystem *sysconfig)
 {
-    const VMManagerConfig config(VMManagerConfig::ConfigType::General);
 #if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
     int trash = vmm_delete_to_trash;
 #endif
@@ -801,60 +589,34 @@ VMManagerMain::deleteSystem(VMManagerSystem *sysconfig)
         msgboxText.append(QStringLiteral(" ") % tr("This action cannot be undone!"));
     QMessageBox msgbox(QMessageBox::Icon::Warning, tr("Warning"), msgboxText, QMessageBox::StandardButton::Yes | QMessageBox::StandardButton::No, qobject_cast<QWidget *>(this->parent()));
     msgbox.exec();
-    if (msgbox.result() == QMessageBox::Yes) {
-        bool rmdirResult;
-#if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
-        if (trash) {
-            auto qrmdir = new QFile(sysconfig->config_dir);
-            rmdirResult = qrmdir->moveToTrash();
-        } else
-#endif
-        {
-            auto qrmdir = new QDir(sysconfig->config_dir);
-            rmdirResult = qrmdir->removeRecursively();
-        }
+    if (msgbox.result() != QMessageBox::Yes)
+        return;
 
-        if (!rmdirResult) {
-            QMessageBox::critical(this, tr("Remove directory failed"), tr("Some files in the machine's directory were unable to be deleted. Please delete them manually."));
-            return;
-        }
-        // Remove every cache section that points at this config
-        // (older vmm.ini files can contain the same machine under multiple UUIDs)
-        QString target = sysconfig->config_file.canonicalFilePath();
-        if (target.isEmpty())
-            target = sysconfig->config_file.absoluteFilePath();
-#ifdef Q_OS_WIN
-        target = target.toLower();
-#endif
-        const auto groups = config.settings->childGroups();
-        for (const auto &uuid : groups) {
-            if (uuid.isEmpty() || uuid == "General")
-                continue;
-            config.settings->beginGroup(uuid);
-            QString cfg = config.settings->value("config_file").toString();
-            config.settings->endGroup();
-            if (cfg.isEmpty())
-                continue;
-            QString key = QFileInfo(cfg).canonicalFilePath();
-            if (key.isEmpty())
-                key = QFileInfo(cfg).absoluteFilePath();
-#ifdef Q_OS_WIN
-            key = key.toLower();
-#endif
-            if (key == target || uuid == sysconfig->uuid)
-                config.settings->remove(uuid);
-        }
-        vm_model->removeConfigFromModel(sysconfig);
-        delete sysconfig;
-
-        if (vm_model->rowCount(QModelIndex()) <= 0) {
-            /* no machines left - get rid of the last machine's leftovers */
-            selected_sysconfig = new VMManagerSystem();
-            vm_details->reset();
-            /* tell the mainwindow to disable the toolbar buttons */
-            emit selectionOrStateChanged(nullptr);
-        }
+    QString error;
+    if (!VMManagerStore::instance()->remove(sysconfig, &error)) {
+        QMessageBox::critical(this, tr("Remove directory failed"), error);
+        return;
     }
+
+    if (vm_model->rowCount(QModelIndex()) <= 0) {
+        /* no machines left - get rid of the last machine's leftovers */
+        selected_sysconfig = new VMManagerSystem();
+        vm_details->reset();
+        /* tell the mainwindow to disable the toolbar buttons */
+        emit selectionOrStateChanged(nullptr);
+    }
+}
+
+void
+VMManagerMain::selectSystem(const VMManagerSystem *system)
+{
+    const QModelIndex source = vm_model->getIndexForConfigFile(system->config_file);
+    if (!source.isValid())
+        return;
+
+    const QModelIndex mapped = proxy_model->mapFromSource(source);
+    ui->listView->setCurrentIndex(mapped);
+    ui->listView->scrollTo(mapped, QAbstractItemView::PositionAtCenter);
 }
 
 QStringList
@@ -944,24 +706,7 @@ VMManagerMain::onPreferencesUpdated()
     if (oldRegexSearch != regexSearch)
         ui->searchBar->clear();
 
-#ifdef DISCORD
-    discord->loadSettings();
-#endif
-}
-
-void
-VMManagerMain::sendGlobalConfigurationChanged(const VMManagerSystem *except) const
-{
-    if (vm_model)
-        vm_model->sendGlobalConfigurationChanged(except);
-}
-
-void
-VMManagerMain::onGlobalConfigurationChanged(const VMManagerSystem *sender) const
-{
-    /* Apply the changes here, then pass them on to the other running machines */
-    vmm_main_window->updateSettings();
-    sendGlobalConfigurationChanged(sender);
+    VMManagerStore::instance()->preferencesChanged();
 }
 
 void
@@ -969,10 +714,8 @@ VMManagerMain::onLanguageUpdated()
 {
     vm_model->refreshConfigs();
     modelDataChange();
-#ifdef DISCORD
-    // Retranslate the activity
-    discord->loadSettings();
-#endif
+    // Retranslate what follows the machines, such as the Discord activity
+    VMManagerStore::instance()->preferencesChanged();
     ui->searchBar->setPlaceholderText(tr("Search"));
     /* Hack to work around details widgets not being re-translatable
        without going through layers of abstraction */
@@ -1082,13 +825,11 @@ VMManagerMain::showTextFileContents(const QString &title, const QString &path)
 void
 VMManagerMain::loadFromCache(const QString &selectName)
 {
-    if (vm_model)
-        vm_model->loadFromCache(selectName);
+    VMManagerStore::instance()->load(selectName);
 }
 
 void
 VMManagerMain::startBackgroundDiscovery()
 {
-    if (vm_model)
-        vm_model->startBackgroundDiscovery();
+    VMManagerStore::instance()->rescan();
 }

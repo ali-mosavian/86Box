@@ -6,7 +6,8 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Header for 86Box VM manager main module
+ *          The widget VM manager's main view: the machines and the picked
+ *          one's details, inside VMManagerMainWindow.
  *
  * Authors: cold-brewed
  *
@@ -19,9 +20,6 @@
 #include "qt_vmmanager_model.hpp"
 #include "qt_vmmanager_details.hpp"
 #include "qt_vmmanager_listviewdelegate.hpp"
-#ifdef DISCORD
-#    include "qt_vmmanager_discord.hpp"
-#endif
 
 #include <QPushButton>
 
@@ -74,7 +72,6 @@ public slots:
     void cadButtonPressed() const;
     void searchSystems(const QString &text) const;
     void newMachineWizard();
-    void updateGlobalSettings();
     void deleteSystem(VMManagerSystem *sysconfig);
     void addNewSystem(const QString &name, const QString &dir, const QString &displayName = QString(), const QString &configFile = {});
 #if __GNUC__ >= 11
@@ -85,8 +82,6 @@ public slots:
     void modelDataChange();
     void onPreferencesUpdated();
     /* Tells the running machines to reload the global configuration */
-    void sendGlobalConfigurationChanged(const VMManagerSystem *except = nullptr) const;
-    void onGlobalConfigurationChanged(const VMManagerSystem *sender) const;
     void onLanguageUpdated();
 #ifdef Q_OS_WINDOWS
     void onDarkModeUpdated();
@@ -106,9 +101,6 @@ private:
     VMManagerSystem  *selected_sysconfig;
     // VMManagerConfig       *config;
     QSortFilterProxyModel *proxy_model;
-#ifdef DISCORD
-    VMManagerDiscord *discord;
-#endif
     bool regexSearch = false;
 
     // void updateSelection(const QItemSelection &selected,
@@ -117,6 +109,8 @@ private:
                                                   const QModelIndex &previous);
     void                  updateDisplayName(const QModelIndex &index);
     void                  loadSettings();
+    /* Selects a machine in the list and scrolls to it */
+    void selectSystem(const VMManagerSystem *system);
     [[nodiscard]] bool    currentSelectionIsValid() const;
     [[nodiscard]] QString machineCountString(QString states = "") const;
 #ifdef UPDATE_CHECK

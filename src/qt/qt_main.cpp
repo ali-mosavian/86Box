@@ -6,7 +6,9 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Main entry point module
+ *          The Qt app's entry point: sets up Qt and the emulator, then runs
+ *          a machine or the VM manager, the Qt Quick Library unless
+ *          BEIGEBOX_CLASSIC_UI is set.
  *
  * Authors: Joakim L. Gilje <jgilje@jgilje.net>
  *          Cacodemon345
@@ -88,6 +90,9 @@ extern "C" {
 #include "qt_defs.hpp"
 #include "qt_mainwindow.hpp"
 #include "qt_preferences.hpp"
+#ifdef USE_QUICK_UI
+#    include "qt_quick.hpp"
+#endif
 #include "qt_settings.hpp"
 #include "cocoa_mouse.hpp"
 #include "qt_styleoverride.hpp"
@@ -577,7 +582,21 @@ main(int argc, char *argv[])
 #    endif
 #endif
 
-    if (!pc_init_roms()) {
+#ifdef USE_QUICK_UI
+    /* Developer switch: show the gallery of the Qt Quick controls instead */
+    if (qEnvironmentVariableIsSet("BEIGEBOX_UI_GALLERY"))
+        return quick::runGallery();
+#endif
+
+#ifdef USE_QUICK_UI
+    /* The Qt Quick manager gets a missing ROM set itself. Developer switch:
+       the classic VM manager window instead. */
+    const bool quickManager = start_vmm && !qEnvironmentVariableIsSet("BEIGEBOX_CLASSIC_UI");
+#else
+    const bool quickManager = false;
+#endif
+
+    if (!quickManager && !pc_init_roms()) {
         QMessageBox fatalbox(QMessageBox::Icon::Critical, QObject::tr("No ROMs found"),
                              QObject::tr("%1 could not find any usable ROM images.\n\nPlease <a href=\"%2\">download</a> a ROM set and extract it into the \"roms\" directory.").arg(EMU_DISPLAY_NAME, EMU_ROMS_URL),
                              QMessageBox::Ok);
@@ -594,6 +613,10 @@ main(int argc, char *argv[])
         // vmm.show();
         // vmm.exec();
         VMManagerConfig::migratePreferences();
+#ifdef USE_QUICK_UI
+        if (quickManager)
+            return quick::runLibrary();
+#endif
         QTimer::singleShot(0, [] {
             const auto vmm_main_window = new VMManagerMainWindow();
             vmm_main_window->show();
