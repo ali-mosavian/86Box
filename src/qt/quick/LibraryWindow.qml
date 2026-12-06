@@ -1,4 +1,5 @@
 // The library: every machine in a list, the picked one in full beside it.
+// With no machines yet, ready-made ones to start with.
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Window
@@ -8,8 +9,10 @@ Window {
     id: window
 
     required property Library library
+    required property RomSet romSet
     property string productName: ""
     property alias selectedId: list.selectedId
+    readonly property bool firstRun: everyMachine.count === 0
 
     width: 1280
     height: 800
@@ -19,21 +22,60 @@ Window {
     color: Theme.bg
     title: productName
 
-    // Opens on the machine picked last time, and keeps the one picked now
-    Component.onCompleted: list.select(window.library.lastSelectedId)
+    // Opens on the machine picked last time, and keeps the one picked now.
+    // Without a ROM set no machine can run, so getting it starts at once.
+    Component.onCompleted: {
+        list.select(window.library.lastSelectedId)
+        if (window.romSet.state === RomSet.Missing)
+            window.romSet.get()
+    }
     onClosing: window.library.lastSelectedId = window.selectedId
+
+    // A machine made to start right away, and one waiting for the ROM set
+    property bool startNextAdded: false
+    property string startWhenReady: ""
+
+    function createAndStart(setupId) {
+        window.startNextAdded = true
+        window.library.createFrom(setupId, false)
+    }
 
     Connections {
         target: window.library
 
         function onAdded(id) {
             list.select(id)
+            if (!window.startNextAdded)
+                return
+            window.startNextAdded = false
+            if (window.romSet.state === RomSet.Ready)
+                window.library.start(id)
+            else
+                window.startWhenReady = id
         }
 
         function onFailed(message) {
+            window.startNextAdded = false
             failure.title = message
             failure.open()
         }
+    }
+
+    Connections {
+        target: window.romSet
+
+        function onStateChanged() {
+            if (window.romSet.state !== RomSet.Ready || window.startWhenReady === "")
+                return
+            window.library.start(window.startWhenReady)
+            window.startWhenReady = ""
+        }
+    }
+
+    SortFilterModel {
+        id: everyMachine
+
+        sourceModel: window.library.machines
     }
 
     // The picked machine, for the menus and keys
@@ -134,9 +176,28 @@ Window {
             }
         }
 
+        FirstRun {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: window.firstRun
+            library: window.library
+            romSet: window.romSet
+            onCreateAndStart: setupId => window.createAndStart(setupId)
+        }
+
+        RomSetBanner {
+            Layout.fillWidth: true
+            Layout.leftMargin: 16
+            Layout.rightMargin: 16
+            Layout.topMargin: 12
+            visible: !window.firstRun && window.romSet.state !== RomSet.Ready
+            romSet: window.romSet
+        }
+
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            visible: !window.firstRun
             spacing: 0
 
             MachineList {
@@ -159,6 +220,7 @@ Window {
 
         FootBar {
             Layout.fillWidth: true
+            visible: !window.firstRun
             hints: [
                 { key: "Enter", text: qsTr("Start") },
                 { key: "Ctrl E", text: qsTr("Hardware") },

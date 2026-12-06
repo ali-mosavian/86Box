@@ -35,6 +35,12 @@ struct Drive {
     QString image;
     /* That image's full path */
     QString path;
+    /* A hard disk's shape, when the configuration says; else all 0 */
+    struct Geometry {
+        int sectors   = 0;
+        int heads     = 0;
+        int cylinders = 0;
+    } geometry;
     /* How much the drive holds, when the configuration says; else 0 */
     qint64 capacity = 0;
 };

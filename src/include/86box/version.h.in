@@ -66,6 +66,12 @@
 # define EMU_ROMS_URL  "https://github.com/@CMAKE_PROJECT_NAME@/roms/releases/latest"
 # define EMU_DOCS_URL  "https://86box.readthedocs.io"
 #endif
+/* The ROM set's release as GitHub's API describes it, for downloading it */
+#if defined(RELEASE_BUILD) || defined(BETA_BUILD)
+# define EMU_ROMS_API_URL "https://api.github.com/repos/@CMAKE_PROJECT_NAME@/roms/releases/tags/v@CMAKE_PROJECT_VERSION_MAJOR@.@CMAKE_PROJECT_VERSION_MINOR@" EMU_VERSION_ROMS_SUFFIX
+#else
+# define EMU_ROMS_API_URL "https://api.github.com/repos/@CMAKE_PROJECT_NAME@/roms/releases/latest"
+#endif
 #define EMU_ROMS_URL_W LSTR(EMU_ROMS_URL)
 #define EMU_DOCS_URL_W LSTR(EMU_DOCS_URL)
 

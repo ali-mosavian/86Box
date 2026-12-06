@@ -27,10 +27,11 @@ add_library(utils OBJECT
     ini.c
     log.c
     media_archive.c
+    archive_unpack.c
     random.c
 )
 
-# Media mounted from archives are read through the system libarchive.
+# Archives, of mounted media and of the ROM set, are read through the system libarchive.
 find_package(PkgConfig REQUIRED)
 if(LibArchive_ROOT)
     # Homebrew's libarchive is keg-only.

@@ -19,8 +19,9 @@
 #include "qt_vmmanager_addmachine.hpp"
 #include "qt_vmmanager_config.hpp"
 #include "qt_vmmanager_drives.hpp"
+#include "qt_vmmanager_hardware.hpp"
 #include "qt_vmmanager_model.hpp"
-#include "qt_vmmanager_parts.hpp"
+#include "qt_vmmanager_setups.hpp"
 #include "qt_vmmanager_store.hpp"
 #include "qt_vmmanager_system.hpp"
 
@@ -30,14 +31,11 @@
 
 extern "C" {
 #include <86box/86box.h>
-#include <86box/machine.h>
-#include <cpu_table.h>
 }
 
 namespace {
 
-using Display = VMManager::Display::Name;
-using MachineParts::Part;
+using MachineHardware::Source;
 
 /* How the Library names a machine */
 QString
@@ -48,122 +46,6 @@ idOf(const VMManagerSystem *system)
 
 /* The manager's setting that keeps the machine picked last, by folder name */
 const QString lastSelectionKey = QStringLiteral("last_selection");
-
-/* The board's name, and whether its ROM is there */
-struct Board {
-    QString name;
-    bool    available = false;
-};
-
-Board
-board(const VMManagerSystem *system)
-{
-    const QByteArray internal = system->getCategory(QStringLiteral("Machine")).value(QStringLiteral("machine")).toUtf8();
-    const int        number   = machine_get_machine_from_internal_name(internal.constData());
-    if (number < 0)
-        return { QString::fromUtf8(internal), false };
-
-    return { QString::fromUtf8(machines[number].name), machine_available(number) != 0 };
-}
-
-/* The processor: its family and speed as the CPU table names them, with the
-   maker and an added FPU as detail */
-Part
-processor(const VMManagerSystem *system)
-{
-    const auto          machine = system->getCategory(QStringLiteral("Machine"));
-    const cpu_family_t *family  = cpu_get_family(machine.value(QStringLiteral("cpu_family")).toUtf8().constData());
-    if (!family)
-        return { VMManagerLibrary::tr("Processor"), {}, {} };
-
-    QString     value  = QString::fromUtf8(family->name);
-    QStringList detail = { QString::fromUtf8(family->manufacturer) };
-    const uint  speed  = machine.value(QStringLiteral("cpu_speed")).toUInt();
-    const auto  fpu    = machine.value(QStringLiteral("fpu_type")).toUtf8();
-    for (const CPU *cpu = family->cpus; cpu->cpu_type != 0; cpu++) {
-        if (cpu->rspeed != speed)
-            continue;
-
-        value = VMManagerLibrary::tr("%1 %2 MHz").arg(value, MachineParts::speed(QString::fromUtf8(cpu->name)));
-        for (const FPU *unit = cpu->fpus; unit && unit->internal_name; unit++)
-            if ((fpu == unit->internal_name) && (fpu != "none") && (fpu != "internal"))
-                detail.append(VMManagerLibrary::tr("%1 FPU").arg(QString::fromUtf8(unit->name)));
-        break;
-    }
-    return { VMManagerLibrary::tr("Processor"), value, detail.join(QStringLiteral(", ")) };
-}
-
-/* A part from the items the machine's description lists for it */
-Part
-described(const QString &name, VMManagerSystem *system, std::initializer_list<Display> sources)
-{
-    QStringList items;
-    for (const Display source : sources)
-        items += system->getDisplayValue(source).split(QLatin1Char(';'), Qt::SkipEmptyParts);
-    return MachineParts::tagged(name, items);
-}
-
-/* The parts the Library shows, in their order */
-enum class Kind { Board,
-                  Processor,
-                  Memory,
-                  Graphics,
-                  Sound,
-                  Network,
-                  Input };
-
-const Kind everyKind[] = { Kind::Board, Kind::Processor, Kind::Memory, Kind::Graphics, Kind::Sound, Kind::Network, Kind::Input };
-
-Part
-part(VMManagerSystem *system, Kind kind)
-{
-    Part part;
-    switch (kind) {
-        case Kind::Board:
-            part = MachineParts::tagged(VMManagerLibrary::tr("Board"), { board(system).name });
-            break;
-        case Kind::Processor:
-            part = processor(system);
-            break;
-        case Kind::Memory:
-            part = described(VMManagerLibrary::tr("Memory"), system, { Display::Memory });
-            break;
-        case Kind::Graphics:
-            part = described(VMManagerLibrary::tr("Graphics"), system, { Display::Video, Display::Voodoo });
-            break;
-        case Kind::Sound:
-            part = described(VMManagerLibrary::tr("Sound"), system, { Display::Audio });
-            break;
-        case Kind::Network:
-            part = described(VMManagerLibrary::tr("Network"), system, { Display::NIC });
-            break;
-        case Kind::Input:
-            part = described(VMManagerLibrary::tr("Input"), system, { Display::Keyboard, Display::Mouse });
-            break;
-    }
-    if (part.value.isEmpty())
-        part.value = VMManagerLibrary::tr("Unknown");
-    return part;
-}
-
-QVariantList
-hardware(VMManagerSystem *system)
-{
-    QVariantList list;
-    for (const Kind kind : everyKind)
-        list.append(part(system, kind).toMap());
-    return list;
-}
-
-/* The processor, memory and graphics, for a list row */
-QString
-spec(VMManagerSystem *system)
-{
-    QStringList values;
-    for (const Kind kind : { Kind::Processor, Kind::Memory, Kind::Graphics })
-        values.append(part(system, kind).value);
-    return values.join(QStringLiteral(" · "));
-}
 
 QList<MachineDrives::Drive>
 drivesOf(const VMManagerSystem *system)
@@ -218,7 +100,7 @@ checks(const VMManagerSystem *system)
 {
     QVariantList list;
 
-    const bool romThere = board(system).available;
+    const bool romThere = MachineHardware::board(Source::of(system)).available;
     list.append(check(romThere, romThere ? VMManagerLibrary::tr("Board ROM present") : VMManagerLibrary::tr("Board ROM missing"),
                       VMManagerLibrary::tr("ROM missing"), VMManagerLibrary::tr("%1 is missing a ROM").arg(system->displayName)));
 
@@ -306,7 +188,7 @@ VMManagerRows::data(const QModelIndex &index, int role) const
         case Library::LastUsed:
             return system->timestamp();
         case Library::Spec:
-            return spec(system);
+            return MachineHardware::summary(Source::of(system));
         case Library::Problem:
             return firstFailure(system, QStringLiteral("problem"));
         case Library::Notice:
@@ -320,7 +202,7 @@ VMManagerRows::data(const QModelIndex &index, int role) const
         case Library::Notes:
             return system->notes;
         case Library::Hardware:
-            return hardware(system);
+            return MachineHardware::hardware(Source::of(system));
         case Library::Drives:
             return drives(system);
         case Library::Checks:
@@ -328,6 +210,13 @@ VMManagerRows::data(const QModelIndex &index, int role) const
         default:
             return QIdentityProxyModel::data(index, role);
     }
+}
+
+void
+VMManagerRows::refresh()
+{
+    if (rowCount() > 0)
+        emit dataChanged(index(0, 0), index(rowCount() - 1, 0));
 }
 
 VMManagerLibrary::VMManagerLibrary(VMManagerStore *store, QObject *parent)
@@ -370,6 +259,22 @@ VMManagerLibrary::setLastSelectedId(const QString &id)
 
     VMManagerConfig(VMManagerConfig::ConfigType::General).setStringValue(lastSelectionKey, system->config_name);
     emit lastSelectedIdChanged();
+}
+
+QAbstractItemModel *
+VMManagerLibrary::setups() const
+{
+    /* Made when first asked for, as reading the setups takes the emulator's
+       tables */
+    if (!setupRows)
+        setupRows = new VMManagerSetups(const_cast<VMManagerLibrary *>(this));
+    return setupRows;
+}
+
+void
+VMManagerLibrary::recheck()
+{
+    rows->refresh();
 }
 
 VMManagerSystem *
@@ -478,4 +383,30 @@ VMManagerLibrary::importMachines()
         emit failed(tr("There are no machines in %1.").arg(QDir::toNativeSeparators(folder)));
     else
         emit added(idOf(found.first()));
+}
+
+void
+VMManagerLibrary::createFrom(const QString &setupId, bool customise)
+{
+    const Setup *setup = Setup::find(setupId);
+    if (!setup) {
+        emit failed(tr("There is no such setup."));
+        return;
+    }
+
+    /* Named after the setup, numbered when that name is taken */
+    const QString dir      = QDir(QString::fromUtf8(vmm_path)).path();
+    const QString name     = store->freeFolderName(setup->translatedName());
+    const auto    whenMade = [this](VMManagerSystem *system, const QString &error) { finished(system, error); };
+    if (customise) {
+        store->create(dir, name, name, setup->config(), this, whenMade);
+        return;
+    }
+
+    QString          error;
+    const QString    configFile = store->createFolder(dir, name, setup->config(), &error);
+    VMManagerSystem *system     = configFile.isEmpty() ? nullptr : store->add(configFile, name);
+    if (!configFile.isEmpty() && !system)
+        error = tr("The machine's configuration in %1 could not be read.").arg(QDir::toNativeSeparators(QFileInfo(configFile).absolutePath()));
+    whenMade(system, error);
 }

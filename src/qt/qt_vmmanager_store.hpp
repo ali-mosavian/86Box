@@ -66,8 +66,9 @@ public:
     VMManagerSystem *find(const QString &configFile) const;
 
     /* Makes the folder dir/name for a new machine, with config as its
-       configuration when given. Returns the configuration file's path, or an
-       empty string with the reason in error. */
+       configuration when given and blank images for the hard disks it names
+       in the folder. Returns the configuration file's path, or an empty
+       string with the reason in error. */
     QString createFolder(const QString &dir, const QString &name, const QString &config, QString *error) const;
     /* Makes a machine in dir/name, with config as its configuration when
        given, and opens its settings to finish it. Closing the settings without

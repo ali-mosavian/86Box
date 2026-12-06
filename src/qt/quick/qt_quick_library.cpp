@@ -22,19 +22,35 @@ Library::Library(QObject *parent)
 {
 }
 
+namespace {
+
+/* Each role's QML name is its enum name, starting in lower case */
+template <typename Roles>
+QHash<int, QByteArray>
+namesOf()
+{
+    QHash<int, QByteArray> result;
+    const QMetaEnum        roles = QMetaEnum::fromType<Roles>();
+    for (int i = 0; i < roles.keyCount(); i++) {
+        QByteArray name = roles.key(i);
+        name[0]         = char(QChar::toLower(uchar(name[0])));
+        result.insert(roles.value(i), name);
+    }
+    return result;
+}
+
+}
+
 QHash<int, QByteArray>
 Library::roleNames()
 {
-    /* Each role's QML name is its enum name, starting in lower case */
-    static const QHash<int, QByteArray> names = [] {
-        QHash<int, QByteArray> result;
-        const QMetaEnum        roles = QMetaEnum::fromType<Role>();
-        for (int i = 0; i < roles.keyCount(); i++) {
-            QByteArray name = roles.key(i);
-            name[0]         = char(QChar::toLower(uchar(name[0])));
-            result.insert(roles.value(i), name);
-        }
-        return result;
-    }();
+    static const QHash<int, QByteArray> names = namesOf<Role>();
+    return names;
+}
+
+QHash<int, QByteArray>
+Library::setupRoleNames()
+{
+    static const QHash<int, QByteArray> names = namesOf<SetupRoles::Role>();
     return names;
 }

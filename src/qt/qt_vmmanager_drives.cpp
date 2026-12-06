@@ -90,18 +90,19 @@ namespace {
         return !parameters.last().isEmpty() && (parameters.last() != QLatin1String("none"));
     }
 
-    /* Sectors per track, heads and cylinders give a hard disk's size */
-    qint64
-    capacity(const QHash<QString, QString> &section, const Family &family, const QString &stem)
+    /* A hard disk's "parameters" start with its sectors per track, heads
+       and cylinders */
+    Drive::Geometry
+    geometry(const QHash<QString, QString> &section, const Family &family, const QString &stem)
     {
         if (qstrcmp(family.prefix, "hdd") != 0)
-            return 0;
+            return {};
 
         const QStringList parameters = fields(section.value(stem + QStringLiteral("parameters")));
         if (parameters.size() < 3)
-            return 0;
+            return {};
 
-        return parameters.at(0).toLongLong() * parameters.at(1).toLongLong() * parameters.at(2).toLongLong() * 512;
+        return { parameters.at(0).toInt(), parameters.at(1).toInt(), parameters.at(2).toInt() };
     }
 
 }
@@ -124,7 +125,8 @@ read(const Config &config, const QDir &machineDir)
             drive.kind     = QLatin1String(family.kind);
             drive.name     = QCoreApplication::translate("MachineDrives", family.name);
             drive.image    = section.value(stem + QLatin1String(family.imageKey));
-            drive.capacity = capacity(section, family, stem);
+            drive.geometry = geometry(section, family, stem);
+            drive.capacity = qint64(drive.geometry.sectors) * drive.geometry.heads * drive.geometry.cylinders * 512;
             if (!drive.image.isEmpty())
                 drive.path = QFileInfo(machineDir, drive.image).absoluteFilePath();
             if (++count > 1)

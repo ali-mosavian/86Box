@@ -14,8 +14,10 @@
  */
 #include <gtest/gtest.h>
 
+#include "qstring_print.hpp"
 #include "qt_vmmanager_drives.hpp"
 #include "qt_vmmanager_parts.hpp"
+#include "qt_romfolder.hpp"
 
 #include <QFile>
 #include <QTemporaryDir>
@@ -23,6 +25,23 @@
 namespace {
 
 using MachineDrives::Config;
+
+/* Writes a file, making the folders on its path */
+void
+put(const QDir &folder, const QString &name, const QByteArray &data)
+{
+    folder.mkpath(QFileInfo(name).path());
+    QFile file(folder.filePath(name));
+    file.open(QIODevice::WriteOnly);
+    file.write(data);
+}
+
+QByteArray
+read(const QDir &folder, const QString &name)
+{
+    QFile file(folder.filePath(name));
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
 
 QStringList
 names(const QList<MachineDrives::Drive> &drives)
@@ -53,6 +72,9 @@ TEST(MachineDrives, ReadsTheDrivesTheMachineHas)
     EXPECT_EQ(drives[0].kind, QStringLiteral("hdd"));
     EXPECT_EQ(drives[0].image, QStringLiteral("c.img"));
     EXPECT_EQ(drives[0].path, QStringLiteral("/machines/one/c.img"));
+    EXPECT_EQ(drives[0].geometry.sectors, 63);
+    EXPECT_EQ(drives[0].geometry.heads, 16);
+    EXPECT_EQ(drives[0].geometry.cylinders, 16383);
     EXPECT_EQ(drives[0].capacity, Q_INT64_C(63) * 16 * 16383 * 512);
 
     EXPECT_EQ(drives[1].kind, QStringLiteral("cd"));
@@ -120,4 +142,60 @@ TEST(MachineParts, SpeedComesFromTheCpuName)
     EXPECT_EQ(MachineParts::speed(QStringLiteral("66 (P54C)")), QStringLiteral("66"));
     EXPECT_EQ(MachineParts::speed(QStringLiteral("33/66")), QStringLiteral("33"));
     EXPECT_EQ(MachineParts::speed(QStringLiteral("4.77")), QStringLiteral("4.77"));
+}
+
+/* A set is known by its machines folder, in the folder picked or in one
+   folder down, such as an archive's top folder */
+TEST(RomFolder, FindsTheSetInTheFolderOrOneInside)
+{
+    QTemporaryDir root;
+    const QDir    top(root.path());
+    put(top, QStringLiteral("own/machines/a.bin"), "a");
+    put(top, QStringLiteral("parent/86Box-roms-v6.0/machines/a.bin"), "a");
+    put(top, QStringLiteral("parent/other/b.bin"), "b");
+    put(top, QStringLiteral("none/video/b.bin"), "b");
+
+    EXPECT_EQ(RomFolder::setIn(top.filePath(QStringLiteral("own"))), top.filePath(QStringLiteral("own")));
+    EXPECT_EQ(RomFolder::setIn(top.filePath(QStringLiteral("parent"))), top.filePath(QStringLiteral("parent/86Box-roms-v6.0")));
+    EXPECT_EQ(RomFolder::setIn(top.filePath(QStringLiteral("none"))), QString());
+}
+
+/* Every file lands in the same place in the target, replacing what is
+   there; copying leaves the source as it was, moving takes the files */
+TEST(RomFolder, PutsEveryFileInPlace)
+{
+    for (const bool move : { false, true }) {
+        QTemporaryDir root;
+        const QDir    from(root.filePath(QStringLiteral("from")));
+        const QDir    to(root.filePath(QStringLiteral("to")));
+        put(from, QStringLiteral("machines/a.bin"), "new");
+        put(from, QStringLiteral("video/deep/b.bin"), "b");
+        put(to, QStringLiteral("machines/a.bin"), "old");
+        put(to, QStringLiteral("mine.bin"), "kept");
+
+        QList<QPair<int, int>> steps;
+        QString                error;
+        const auto             note = [&](int done, int total) {
+            steps.append({ done, total });
+            return true;
+        };
+        ASSERT_TRUE(RomFolder::install(from.path(), to.path(), move, note, &error)) << error.toStdString();
+
+        EXPECT_EQ(read(to, QStringLiteral("machines/a.bin")), "new");
+        EXPECT_EQ(read(to, QStringLiteral("video/deep/b.bin")), "b");
+        EXPECT_EQ(read(to, QStringLiteral("mine.bin")), "kept");
+        EXPECT_EQ(QFile::exists(from.filePath(QStringLiteral("machines/a.bin"))), !move);
+        EXPECT_EQ(steps.last(), qMakePair(2, 2));
+    }
+}
+
+TEST(RomFolder, StopsWhenAsked)
+{
+    QTemporaryDir root;
+    const QDir    from(root.filePath(QStringLiteral("from")));
+    put(from, QStringLiteral("machines/a.bin"), "a");
+
+    QString error;
+    EXPECT_FALSE(RomFolder::install(from.path(), root.filePath(QStringLiteral("to")), false, [](int, int) { return false; }, &error));
+    EXPECT_FALSE(error.isEmpty());
 }

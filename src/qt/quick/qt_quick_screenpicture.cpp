@@ -19,6 +19,36 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QQuickWindow>
+#include <QSvgRenderer>
+#include <QtQml/qqmlfile.h>
+
+namespace {
+
+/* A picture file read at the size that fits box: an SVG drawn at that size,
+   any other picture read scaled. Null when it can't be read. */
+QImage
+readFitted(const QString &path, const QSize &box)
+{
+    if (path.endsWith(QStringLiteral(".svg"), Qt::CaseInsensitive)) {
+        QSvgRenderer svg(path);
+        if (!svg.isValid())
+            return {};
+
+        QImage image(svg.defaultSize().scaled(box, Qt::KeepAspectRatio), QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        QPainter painter(&image);
+        svg.render(&painter);
+        return image;
+    }
+
+    QImageReader reader(path);
+    const QSize  whole = reader.size();
+    if (whole.isValid())
+        reader.setScaledSize(whole.scaled(box, Qt::KeepAspectRatio));
+    return reader.read();
+}
+
+}
 
 ScreenPicture::ScreenPicture(QQuickItem *parent)
     : QQuickPaintedItem(parent)
@@ -74,17 +104,13 @@ ScreenPicture::fitted()
     const qreal ratio = window() ? window()->effectiveDevicePixelRatio() : 1.0;
     const QSize box   = (size() * ratio).toSize();
 
-    if (!cache.isNull() || !file.isLocalFile() || box.isEmpty())
+    const QString path = QQmlFile::urlToLocalFileOrQrc(file);
+    if (!cache.isNull() || path.isEmpty() || box.isEmpty())
         return cache;
 
-    QImageReader reader(file.toLocalFile());
-    const QSize  whole = reader.size();
-    if (whole.isValid())
-        reader.setScaledSize(whole.scaled(box, Qt::KeepAspectRatio));
-
-    cache = reader.read();
+    cache = readFitted(path, box);
     if (cache.isNull())
-        qWarning("ScreenPicture: could not read %s: %s", qPrintable(file.toLocalFile()), qPrintable(reader.errorString()));
+        qWarning("ScreenPicture: could not read %s", qPrintable(path));
     cache.setDevicePixelRatio(ratio);
     return cache;
 }

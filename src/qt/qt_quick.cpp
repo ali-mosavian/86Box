@@ -19,6 +19,7 @@
 #include "qt_quick_engine.hpp"
 #include "qt_quick_format.hpp"
 #include "qt_quick_snapshot.hpp"
+#include "qt_userromset.hpp"
 #include "qt_util.hpp"
 #include "qt_vmmanager_library.hpp"
 #include "qt_vmmanager_store.hpp"
@@ -166,11 +167,19 @@ runLibrary()
     store->load();
 
     VMManagerLibrary      library(store);
+    UserRomSet            romSet(QUrl(QStringLiteral(EMU_ROMS_API_URL)));
     QQmlApplicationEngine engine;
     followSettings(&engine, store);
 
+    /* Machines that missed their ROM may have it now */
+    QObject::connect(&romSet, &RomSet::stateChanged, &library, [&library, &romSet] {
+        if (romSet.state() == RomSet::Ready)
+            library.recheck();
+    });
+
     QVariantMap properties;
     properties.insert(QStringLiteral("library"), QVariant::fromValue<QObject *>(&library));
+    properties.insert(QStringLiteral("romSet"), QVariant::fromValue<QObject *>(&romSet));
     properties.insert(QStringLiteral("productName"), QStringLiteral(EMU_DISPLAY_NAME));
 
     if (!loadWindow(&engine, "LibraryWindow", properties))

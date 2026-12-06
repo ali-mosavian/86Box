@@ -586,7 +586,15 @@ main(int argc, char *argv[])
         return quick::runGallery();
 #endif
 
-    if (!pc_init_roms()) {
+#ifdef USE_QUICK_UI
+    /* The Qt Quick manager gets a missing ROM set itself. Developer switch:
+       the classic VM manager window instead. */
+    const bool quickManager = start_vmm && !qEnvironmentVariableIsSet("BEIGEBOX_CLASSIC_UI");
+#else
+    const bool quickManager = false;
+#endif
+
+    if (!quickManager && !pc_init_roms()) {
         QMessageBox fatalbox(QMessageBox::Icon::Critical, QObject::tr("No ROMs found"),
                              QObject::tr("%1 could not find any usable ROM images.\n\nPlease <a href=\"%2\">download</a> a ROM set and extract it into the \"roms\" directory.").arg(EMU_DISPLAY_NAME, EMU_ROMS_URL),
                              QMessageBox::Ok);
@@ -604,8 +612,7 @@ main(int argc, char *argv[])
         // vmm.exec();
         VMManagerConfig::migratePreferences();
 #ifdef USE_QUICK_UI
-        /* Developer switch: the classic VM manager window instead */
-        if (!qEnvironmentVariableIsSet("BEIGEBOX_CLASSIC_UI"))
+        if (quickManager)
             return quick::runLibrary();
 #endif
         QTimer::singleShot(0, [] {
