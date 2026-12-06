@@ -428,6 +428,10 @@ namespace {
             if (!disc.isEmpty() && !hostDrive(disc))
                 menu << entry(QStringLiteral("disc-folder"), tr("Open the disc's folder"));
         } else {
+            if (disk && madeEmpty(file)) {
+                extras.insert(QStringLiteral("tag"), tr("New and empty"));
+                extras.insert(QStringLiteral("tagKind"), QStringLiteral("neutral"));
+            }
             actions << entry(QStringLiteral("change"), tr("Change…"));
             menu << removeEntry(!fixed, !file.isEmpty());
             if (disk) {
@@ -471,6 +475,9 @@ namespace {
             QString text = driveSummary(kind, draft.value(key).toMap());
             if (host.running() && live(kind, slot))
                 text += QStringLiteral(" · ") + discName(discOf(kind, slot));
+            /* As the old dialog said once a disk was made */
+            if ((kind == DriveKind::HardDisk) && madeEmpty(draft.value(key).toMap().value(QStringLiteral("file")).toString()))
+                text += QStringLiteral(" · ") + tr("Partition and format it in the machine");
             return text;
         };
         part.extras = [&host, kind, slot](const Draft &draft) { return driveExtras(host, kind, slot, draft); };

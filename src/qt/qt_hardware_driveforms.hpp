@@ -51,6 +51,10 @@ QString                  driveKey(DriveKind kind, int slot);
    dialog warned at saving */
 parts::Part ideConflictNote(const QString &key, const QString &section);
 
+/* Whether the hard disk image there was made in this run, so it is still
+   to be partitioned and formatted in the machine */
+bool madeEmpty(const QString &path);
+
 /* A drive as its part holds it: a map of its settings, empty when the slot
    has none (a floppy drive slot always holds its map, with kind 0 when it
    has no drive) */
