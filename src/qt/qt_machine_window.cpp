@@ -121,7 +121,7 @@ MachineWindowHost::showMessagesAlone()
     /* While the machine's window is shown, its own dialog shows them */
     const bool alone = !window || !window->isVisible();
     if (messageWindow) {
-        messageWindow->setProperty("messages", object(alone ? queue.messages() : nullptr));
+        messageWindow->setProperty("shownElsewhere", !alone);
         return;
     }
     if (!alone || !queue.messages()->current())

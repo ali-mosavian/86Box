@@ -1,7 +1,7 @@
 // The emulator's messages while no machine window is open, such as an error
 // found while reading a machine's settings, in a small window of their own.
-// It shows itself while there is a message; closing it gives the answer
-// that leaves things as they are.
+// It shows itself while there is a message and the machine's window doesn't
+// show it; closing it gives the answer that leaves things as they are.
 import QtQuick
 import QtQuick.Window
 import Beigebox.Ui
@@ -11,6 +11,8 @@ Window {
 
     property Messages messages
     property string productName: ""
+    // Set while the machine's window is shown, whose own dialog shows them
+    property bool shownElsewhere: false
 
     readonly property Message message: messages ? messages.current : null
 
@@ -19,7 +21,7 @@ Window {
     color: Theme.surface
     width: card.implicitWidth + 40
     height: card.implicitHeight + 40
-    visible: message !== null
+    visible: message !== null && !shownElsewhere
 
     onClosing: close => {
         if (root.message) {

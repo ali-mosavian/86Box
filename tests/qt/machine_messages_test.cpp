@@ -173,6 +173,27 @@ TEST(MessageWindow, ShowsTheMessageAndTakesTheAnswer)
     EXPECT_TRUE(complaints().isEmpty()) << complaints().join("\n").toStdString();
 }
 
+TEST(MessageWindow, HidesWhenTheMachineWindowTakesTheMessages)
+{
+    QQmlEngine engine;
+    Messages   messages;
+    auto       object = create(engine, "MessageWindow {}\n", {
+                                                           { "messages", QVariant::fromValue<QObject *>(&messages) }
+    });
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    messages.post(question());
+    settle(window);
+    EXPECT_TRUE(window->isVisible());
+    // Once the machine's window shows, its own dialog shows them
+    EXPECT_TRUE(window->setProperty("shownElsewhere", true));
+    settle(window);
+    EXPECT_FALSE(window->isVisible());
+    window->setProperty("shownElsewhere", false);
+    settle(window);
+    EXPECT_TRUE(window->isVisible());
+}
+
 TEST(MessageWindow, EscapeLeavesThingsAsTheyAre)
 {
     QQmlEngine engine;
