@@ -32,9 +32,11 @@
 struct DriveKind {
     /* The row ids are id:drive */
     QString id;
-    /* The indicator the light comes from, and whether it is taken
-       (activity latched since the last look) rather than read */
-    int                indicator = 0;
+    /* A port, such as a USB port or a PC Card socket, rather than a drive */
+    bool port = false;
+    /* The indicator the light comes from, -1 for none, and whether it is
+       taken (activity latched since the last look) rather than read */
+    int                indicator = -1;
     bool               latched   = false;
     QString            iconName;
     QStringList        accepts;
@@ -44,6 +46,14 @@ struct DriveKind {
     std::function<QString(int, int)>       label; /* the drive, and how many of the kind */
     std::function<QString(int, int)>       title;
     std::function<QString(int)>            image; /* wp:// marks a write-protected image */
+    /* What is in it when it is not an image, such as a USB mouse or a
+       network card: what the strip shows and its whole name. Not set when
+       only images go in. */
+    struct Held {
+        QString shown;
+        QString name;
+    };
+    std::function<Held(int)>               contents;
     std::function<bool(int)>               writeProtected;
     std::function<MediaHistory(int)>       history;
     std::function<DeviceMenus::State(int)> state; /* host drives, audio, recording */
@@ -67,6 +77,10 @@ struct DriveKind {
     std::function<QString(int, const QString &, const QVariantMap &, const QString &)> insertMade;
 };
 
+/* The ports' kinds, in qt_machine_ports.cpp */
+DriveKind usbPortKind();
+DriveKind pcCardKind();
+
 /* Every kind of drive, in the strip's order */
 const QList<DriveKind> &driveKinds();
 /* The kind of drive with this id, if any */
@@ -85,5 +99,22 @@ QString machineFile(const QString &name);
 /* Calls work with the emulated machine held still, as changing a drive's
    medium needs */
 void withMachineHeld(const std::function<void()> &work);
+
+/* What the kinds build their menus and forms from */
+namespace driveparts {
+
+/* A folder made into a disk: what went wrong, or empty */
+QString folderProblem(int result, int leftOut);
+/* The file with the suffix the file type wants */
+QString     suffixed(const QString &file, const QString &suffix, const QStringList &alsoFine = {});
+QVariantMap option(const QString &text, const QVariant &value);
+QVariantMap field(const QString &id, const QString &kind, const QString &label, const QVariant &value,
+                  const QVariantMap &more = {});
+QVariantMap nameField(const QString &name);
+QVariantMap form(const QString &title, const QString &text, const QVariantList &fields, const QString &action = {});
+QStringList patterns(std::initializer_list<const char *> suffixes);
+QStringList filters(const QString &name, const QStringList &accepts);
+
+}
 
 #endif

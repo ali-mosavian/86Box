@@ -60,6 +60,11 @@ public:
         QStringList hostDrives;
         bool        audio     = false;
         bool        recording = false;
+        /* A kind's own entries: first, and last before ejecting; only,
+           when they are the whole menu */
+        QVariantList first;
+        QVariantList last;
+        QVariantList only;
     };
 
     /* The menu of a drive, as Devices describes menus */

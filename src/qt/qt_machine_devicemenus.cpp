@@ -79,7 +79,10 @@ DeviceMenus::driveMenu(const Drive &drive, const State &state)
         { QStringLiteral("enabled"), !state.empty }
     };
 
-    QVariantList menu;
+    if (!state.only.isEmpty())
+        return state.only;
+
+    QVariantList menu = state.first;
     menu.append(entry(QStringLiteral("insert"), drive.insertText, drive.iconName, askFor(QStringLiteral("open"))));
     if (has(InsertProtected))
         menu.append(entry(QStringLiteral("insertProtected"), tr("Insert write-protected…"), QStringLiteral("lock"),
@@ -162,6 +165,10 @@ DeviceMenus::driveMenu(const Drive &drive, const State &state)
     if (!keeping.isEmpty()) {
         menu.append(separator());
         menu.append(keeping);
+    }
+    if (!state.last.isEmpty()) {
+        menu.append(separator());
+        menu.append(state.last);
     }
 
     menu.append(separator());

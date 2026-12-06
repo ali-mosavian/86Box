@@ -73,6 +73,7 @@ private:
     QVariantMap driveRow(const Source &source) const;
     void        poll();
     void        refreshRow(int row);
+    void        refreshPorts();
     void        madeImage(bool ok, const QString &file);
 
     QList<Source> sources;

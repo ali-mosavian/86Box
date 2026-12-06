@@ -36,6 +36,7 @@ extern "C" {
 #include <86box/keyboard.h>
 #include <86box/machine.h>
 #include <86box/network.h>
+#include <86box/pcmcia.h>
 #include <86box/scsi.h>
 #include <86box/video.h>
 #include <86box/cpu_events.h>
@@ -172,6 +173,7 @@ MachineDevices::MachineDevices(QObject *parent)
             if (sources[i].type == Source::Screen)
                 refreshRow(i);
         }
+        refreshPorts();
     });
     connect(machineSound, &Sound::mutedChanged, this, [this] {
         for (int i = 0; i < sources.size(); i++) {
@@ -210,6 +212,11 @@ MachineDevices::refresh()
         if (network_dev_available(i))
             sources.append(Source { Source::Network, -1, i });
     }
+    /* A network card in a PC Card socket, after the four */
+    for (int s = 0; pcmcia_enabled && (s < PCMCIA_SOCKETS); s++) {
+        if (pcmcia_card_is_network(pcmcia_card_type[s]))
+            sources.append(Source { Source::Network, -1, NET_CARD_MAX + s });
+    }
     sources.append(Source { Source::Sound });
     for (int i = 0; i < board_led_count(); i++)
         sources.append(Source { Source::Led, -1, i, board_led_count() });
@@ -222,7 +229,7 @@ MachineDevices::refresh()
 
     QVariantList rows;
     for (Source &source : sources) {
-        if (source.type == Source::DriveRow)
+        if ((source.type == Source::DriveRow) && (kinds[source.kind].indicator >= 0))
             source.light = indicators.watch(kinds[source.kind].indicator, source.index, kinds[source.kind].latched);
         else if (source.type == Source::Bus)
             source.light = indicators.watch(IND_HDD, source.index, true);
@@ -246,10 +253,13 @@ MachineDevices::driveRow(const Source &source) const
     const QString    label = kind.label(drive, source.count);
     const QString    title = kind.title(drive, source.count);
 
-    DeviceMenus::State state = kind.state ? kind.state(drive) : DeviceMenus::State {};
-    state.empty              = image.isEmpty();
-    state.writeProtected     = !state.empty && kind.writeProtected(drive);
-    state.history            = kind.history(drive).images();
+    /* A port may hold a device or a card rather than an image */
+    const DriveKind::Held held  = (image.isEmpty() && kind.contents) ? kind.contents(drive) : DriveKind::Held {};
+    DeviceMenus::State    state = kind.state ? kind.state(drive) : DeviceMenus::State {};
+    state.empty                 = image.isEmpty() && held.name.isEmpty();
+    state.writeProtected        = !image.isEmpty() && kind.writeProtected(drive);
+    state.history               = kind.history(drive).images();
+    const QString detail        = file.isEmpty() ? held.name : file;
 
     int mark = Devices::NoMark;
     if (state.writeProtected)
@@ -261,16 +271,17 @@ MachineDevices::driveRow(const Source &source) const
     return {
         { QStringLiteral("id"), QStringLiteral("%1:%2").arg(kind.id).arg(drive) },
         { QStringLiteral("kind"), kind.id },
-        { QStringLiteral("place"), Devices::Drive },
+        { QStringLiteral("place"), kind.port ? Devices::Port : Devices::Drive },
         { QStringLiteral("label"), label },
         { QStringLiteral("title"), title },
-        { QStringLiteral("image"), image.startsWith(QStringLiteral("ioctl://")) ? image.mid(8) : QFileInfo(file).completeBaseName() },
-        { QStringLiteral("detail"), file },
+        { QStringLiteral("image"), image.startsWith(QStringLiteral("ioctl://")) ? image.mid(8) : image.isEmpty() ? held.shown
+                                                                                                                 : QFileInfo(file).completeBaseName() },
+        { QStringLiteral("detail"), detail },
         { QStringLiteral("iconName"), kind.iconName },
         { QStringLiteral("light"), light },
         { QStringLiteral("mark"), mark },
         { QStringLiteral("status"), DeviceMenus::word(light) },
-        { QStringLiteral("tip"), tr("%1, %2").arg(title, file.isEmpty() ? tr("empty") : file) },
+        { QStringLiteral("tip"), tr("%1, %2").arg(title, detail.isEmpty() ? tr("empty") : detail) },
         { QStringLiteral("menu"), DeviceMenus::driveMenu(kind.menu, state) },
         { QStringLiteral("accepts"), kind.accepts },
     };
@@ -307,9 +318,12 @@ MachineDevices::rowOf(const Source &source) const
             {
                 const int       card      = source.index;
                 const bool      connected = network_is_connected(card);
-                const device_t *device    = network_card_getdevice(net_cards_conf[card].device_num);
-                const QString   name      = device ? QString::fromUtf8(device->name) : QString();
-                const QString   title     = tr("Network %1").arg(card + 1);
+                const int       socket    = card - NET_CARD_MAX;
+                const device_t *device    = (socket < 0) ? network_card_getdevice(net_cards_conf[card].device_num) : nullptr;
+                const QString   name      = (socket >= 0) ? QString::fromUtf8(pcmcia_card_get_name(pcmcia_card_type[socket]))
+                           : device                       ? QString::fromUtf8(device->name)
+                                                          : QString();
+                const QString   title     = (socket >= 0) ? tr("Network on card %1").arg(socket + 1) : tr("Network %1").arg(card + 1);
                 int             light     = Devices::NoLight;
                 if (connected)
                     light = (source.flags & (IND_READ | IND_WRITE)) ? lightOf(source.flags & ~IND_EMPTY) : Devices::Idle;
@@ -406,6 +420,39 @@ MachineDevices::rowOf(const Source &source) const
             }
     }
     return {};
+}
+
+/* The ports have no lights to say what changed, a hub brings ports of its
+   own and a PC Card may be a network card, so they are read again each
+   second */
+void
+MachineDevices::refreshPorts()
+{
+    const QList<DriveKind> &kinds = driveKinds();
+    QMap<int, QList<int>>   shown;
+    QList<int>              cards;
+    for (const Source &source : std::as_const(sources)) {
+        if ((source.type == Source::DriveRow) && kinds[source.kind].port)
+            shown[source.kind].append(source.index);
+        else if ((source.type == Source::Network) && (source.index >= NET_CARD_MAX))
+            cards.append(source.index - NET_CARD_MAX);
+    }
+    QList<int> networkCards;
+    for (int s = 0; pcmcia_enabled && (s < PCMCIA_SOCKETS); s++) {
+        if (pcmcia_card_is_network(pcmcia_card_type[s]))
+            networkCards.append(s);
+    }
+    bool changed = networkCards != cards;
+    for (int k = 0; k < kinds.size(); k++)
+        changed |= kinds[k].port && (kinds[k].present() != shown.value(k));
+    if (changed) {
+        refresh();
+        return;
+    }
+    for (int row = 0; row < sources.size(); row++) {
+        if ((sources[row].type == Source::DriveRow) && kinds[sources[row].kind].port)
+            refreshRow(row);
+    }
 }
 
 void

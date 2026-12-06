@@ -405,6 +405,25 @@ TEST(DeviceMenus, CassetteDeckShowsItsModeAndWindsOnlyATape)
     EXPECT_FALSE(enabled(entryOf(menu, "end")));
 }
 
+/* A PC Card socket chooses its card first; an empty USB port plugs in a
+   device last; a port with a mouse in it offers only the mouse */
+TEST(DeviceMenus, PortsAddTheirOwnEntriesFirstLastOrOnly)
+{
+    DeviceMenus::Drive port;
+    port.features = DeviceMenus::NewImage;
+    DeviceMenus::State state;
+    state.first = {
+        QVariantMap { { "kind", "submenu" }, { "text", "Choose a card" } }
+    };
+    state.last = { DeviceMenus::entry("plug", "Wheel mouse") };
+
+    EXPECT_EQ(ids(DeviceMenus::driveMenu(port, state)),
+              (QStringList { "submenu", "insert", "separator", "new", "separator", "plug", "separator", "eject" }));
+
+    state.only = { DeviceMenus::entry("unplugDevice", "Unplug Wheel mouse") };
+    EXPECT_EQ(ids(DeviceMenus::driveMenu(port, state)), QStringList { "unplugDevice" });
+}
+
 TEST(DeviceMenus, LightsFromIndicatorFlags)
 {
     EXPECT_EQ(DeviceMenus::light(IND_EMPTY), Devices::Empty);

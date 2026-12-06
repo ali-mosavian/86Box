@@ -149,6 +149,10 @@ historyIn(char **kept)
         });
 }
 
+} // namespace
+
+namespace driveparts {
+
 QString
 folderProblem(int result, int leftOut)
 {
@@ -163,7 +167,7 @@ folderProblem(int result, int leftOut)
 
 /* The file with the suffix the file type wants */
 QString
-suffixed(const QString &file, const QString &suffix, const QStringList &alsoFine = {})
+suffixed(const QString &file, const QString &suffix, const QStringList &alsoFine)
 {
     const QFileInfo info(file);
     const QString   own = info.suffix().toLower();
@@ -184,7 +188,7 @@ option(const QString &text, const QVariant &value)
 }
 
 QVariantMap
-field(const QString &id, const QString &kind, const QString &label, const QVariant &value, const QVariantMap &more = {})
+field(const QString &id, const QString &kind, const QString &label, const QVariant &value, const QVariantMap &more)
 {
     QVariantMap result = more;
     result.insert(QStringLiteral("id"), id);
@@ -204,7 +208,7 @@ nameField(const QString &name)
 }
 
 QVariantMap
-form(const QString &title, const QString &text, const QVariantList &fields, const QString &action = {})
+form(const QString &title, const QString &text, const QVariantList &fields, const QString &action)
 {
     QVariantMap result {
         { QStringLiteral("title"),  title  },
@@ -215,6 +219,27 @@ form(const QString &title, const QString &text, const QVariantList &fields, cons
         result.insert(QStringLiteral("action"), action);
     return result;
 }
+
+QStringList
+patterns(std::initializer_list<const char *> suffixes)
+{
+    QStringList result;
+    for (const char *suffix : suffixes)
+        result.append(QStringLiteral("*.") + QLatin1String(suffix));
+    return result;
+}
+
+QStringList
+filters(const QString &name, const QStringList &accepts)
+{
+    return { QStringLiteral("%1 (%2)").arg(name, accepts.join(QLatin1Char(' '))) };
+}
+
+} // namespace driveparts
+
+namespace {
+
+using namespace driveparts;
 
 QVariantMap
 fileTypeField(const QString &headerText, const QString &headerSuffix)
@@ -300,21 +325,6 @@ hostCdDrives()
     }
 #endif
     return found;
-}
-
-QStringList
-patterns(std::initializer_list<const char *> suffixes)
-{
-    QStringList result;
-    for (const char *suffix : suffixes)
-        result.append(QStringLiteral("*.") + QLatin1String(suffix));
-    return result;
-}
-
-QStringList
-filters(const QString &name, const QStringList &accepts)
-{
-    return { QStringLiteral("%1 (%2)").arg(name, accepts.join(QLatin1Char(' '))) };
 }
 
 /* --- The kinds --- */
@@ -950,8 +960,8 @@ withMachineHeld(const std::function<void()> &work)
 const QList<DriveKind> &
 driveKinds()
 {
-    static const QList<DriveKind> kinds { cassetteKind(), cartridgeKind(), floppyKind(), cdromKind(),
-                                          rdiskKind(), moKind(), tapeKind(), mdKind() };
+    static const QList<DriveKind> kinds { cassetteKind(), cartridgeKind(), floppyKind(), cdromKind(), rdiskKind(),
+                                          moKind(), tapeKind(), mdKind(), pcCardKind(), usbPortKind() };
     return kinds;
 }
 
@@ -969,9 +979,11 @@ QString
 insertImage(const DriveKind &kind, int drive, const QString &image)
 {
     MediaHistory  history = kind.history(drive);
+    const QString was     = kind.image(drive);
     const QString problem = kind.mount(drive, image);
     const QString now     = kind.image(drive);
-    if (!now.isEmpty())
+    /* A port takes its image later, and keeps its own list */
+    if (!now.isEmpty() && (now != was))
         history.add(now);
     config_save();
     return problem;
