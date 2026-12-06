@@ -116,6 +116,11 @@ protected:
         bbquick::setupEngine(&engine);
         QQmlComponent component(&engine);
         component.setData("import QtQuick\nimport Beigebox.Ui\n" + qml, QUrl(QStringLiteral("qrc:/test.qml")));
+        /* Qt 6.4 crashes making a component that has errors */
+        if (component.isError()) {
+            ADD_FAILURE() << qPrintable(component.errorString());
+            return nullptr;
+        }
         std::unique_ptr<QObject> object(component.createWithInitialProperties(properties));
         EXPECT_NE(object, nullptr) << qPrintable(component.errorString());
         return object;
@@ -787,6 +792,82 @@ TEST_F(QuickUi, SegmentedSelectsOnlyItsSegments)
     for (const QVariant &index : segmented->property("picked").toList())
         picked << index.toInt();
     EXPECT_EQ(picked, QList<int>({ 2, 0 }));
+}
+
+/* A number field takes a typed number on Enter or when it loses the focus,
+   kept to its range. The arrow keys step it, Page Up and Page Down by ten
+   steps; Esc puts back the number it holds. It says only of numbers that
+   change, and its owner gives it the new one. */
+TEST_F(QuickUi, NumberFieldTakesTypedAndSteppedNumbers)
+{
+    QQmlEngine engine;
+    const auto object = create(engine, "Window {\n"
+                                       "    property var modified: []\n"
+                                       "    width: 320; height: 120; visible: true\n"
+                                       "    NumberField {\n"
+                                       "        objectName: \"rate\"\n"
+                                       "        from: 15; to: 240; value: 60; unit: \"fps\"\n"
+                                       "        onValueModified: number => { value = number; modified = modified.concat([number]) }\n"
+                                       "    }\n"
+                                       "    TextField { objectName: \"other\"; y: 60 }\n"
+                                       "}\n");
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    window->requestActivate();
+    settle(window);
+    auto *field = window->findChild<QQuickItem *>(QStringLiteral("rate"));
+    auto *other = window->findChild<QQuickItem *>(QStringLiteral("other"));
+    ASSERT_TRUE(field && other);
+    EXPECT_EQ(field->property("text").toString(), QStringLiteral("60"));
+    EXPECT_TRUE(shownTexts(field).contains(QStringLiteral("fps")));
+
+    const auto shown = [field] { return std::make_pair(field->property("value").toInt(), field->property("text").toString()); };
+    const auto type  = [window, field](const char *keys) {
+        field->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+        for (const char *key = keys; *key; key++)
+            QTest::keyClick(window, *key);
+    };
+
+    field->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_Up);
+    QTest::keyClick(window, Qt::Key_PageUp);
+    QTest::keyClick(window, Qt::Key_Down);
+    EXPECT_EQ(shown(), std::make_pair(70, QStringLiteral("70")));
+
+    /* Typed past the end: kept to the range, once Enter is pressed */
+    type("300");
+    EXPECT_EQ(field->property("value").toInt(), 70);
+    QTest::keyClick(window, Qt::Key_Return);
+    EXPECT_EQ(shown(), std::make_pair(240, QStringLiteral("240")));
+
+    /* Only digits go in; Esc puts the number back */
+    type("5x0");
+    EXPECT_EQ(field->property("text").toString(), QStringLiteral("50"));
+    QTest::keyClick(window, Qt::Key_Escape);
+    EXPECT_EQ(shown(), std::make_pair(240, QStringLiteral("240")));
+
+    /* Left empty, it takes its number back; a typed one counts on leaving */
+    type("");
+    QTest::keyClick(window, Qt::Key_Backspace);
+    other->forceActiveFocus();
+    EXPECT_EQ(shown(), std::make_pair(240, QStringLiteral("240")));
+    type("100");
+    other->forceActiveFocus();
+    EXPECT_EQ(shown(), std::make_pair(100, QStringLiteral("100")));
+
+    /* At an end a step goes no further */
+    type("1");
+    QTest::keyClick(window, Qt::Key_Enter);
+    QTest::keyClick(window, Qt::Key_Down);
+    QTest::keyClick(window, Qt::Key_PageDown);
+    EXPECT_EQ(shown(), std::make_pair(15, QStringLiteral("15")));
+
+    QList<int> modified;
+    for (const QVariant &number : window->property("modified").toList())
+        modified << number.toInt();
+    EXPECT_EQ(modified, QList<int>({ 61, 71, 70, 240, 100, 15 }));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
 /* A ticked menu item shows the choice it follows, also when the user picks

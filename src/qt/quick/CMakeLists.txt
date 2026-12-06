@@ -42,6 +42,7 @@ qt_add_qml_module(bbquick
         Button.qml
         LinkButton.qml
         TextField.qml
+        NumberField.qml
         Segmented.qml
         CheckBox.qml
         RadioButton.qml
