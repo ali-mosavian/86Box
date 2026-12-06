@@ -666,7 +666,7 @@ Rectangle {
     DropArea {
         anchors.fill: parent
         keys: ["text/uri-list"]
-        onEntered: drag => strip.dragged = drag.hasUrls ? drag.urls[0] : ""
+        onEntered: drag => strip.dragged = drag.urls.length > 0 ? drag.urls[0] : ""
         onExited: {
             strip.tipsHeldAt = mapToItem(null, drag.x, drag.y)
             strip.dragged = ""
@@ -674,7 +674,9 @@ Rectangle {
         onDropped: drop => {
             strip.tipsHeldAt = mapToItem(null, drop.x, drop.y)
             strip.dragged = ""
-            if (!drop.hasUrls)
+            // A drop may say it holds files and name none, when the
+            // program it came from has gone
+            if (drop.urls.length === 0)
                 return
             const slot = lane.childAt(drop.x, drop.y)
             const row = slot && slot.index !== undefined && strip.devices.accepts(slot.index, drop.urls[0]) ? slot.index

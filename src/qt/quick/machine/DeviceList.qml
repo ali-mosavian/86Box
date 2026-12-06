@@ -162,7 +162,7 @@ Popover {
                         DropArea {
                             anchors.fill: parent
                             onDropped: drop => {
-                                if (drop.hasUrls && root.devices.accepts(entry.modelData, drop.urls[0]))
+                                if (drop.urls.length > 0 && root.devices.accepts(entry.modelData, drop.urls[0]))
                                     root.dropped(entry.modelData, drop.urls[0])
                             }
                         }

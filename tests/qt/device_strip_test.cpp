@@ -227,6 +227,25 @@ protected:
         settle();
     }
 
+    /* Drags the data to a point and drops it there, as a file manager
+       does; whether the drop was taken */
+    bool dropAt(const QPoint &at, const QMimeData &data)
+    {
+        QDragEnterEvent enter(at, Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(window, &enter);
+        QDragMoveEvent move(at, Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(window, &move);
+        QDropEvent drop(at, Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(window, &drop);
+        settle();
+        return drop.isAccepted();
+    }
+
+    static QPoint middleOf(const QQuickItem *item)
+    {
+        return item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint();
+    }
+
     void click(QQuickItem *item, Qt::MouseButton button = Qt::LeftButton)
     {
         ASSERT_NE(item, nullptr);
@@ -835,24 +854,45 @@ TEST_F(DeviceStrip, NoTipComesUpAfterADropUntilThePointerMoves)
     settle();
     QQuickItem *cd = button(QStringLiteral("D: WIN98SE"));
     ASSERT_NE(cd, nullptr);
-    const QPoint at = cd->mapToScene(QPointF(cd->width() / 2, cd->height() / 2)).toPoint();
+    const QPoint at = middleOf(cd);
     QTest::mouseMove(window, at);
 
     QMimeData data;
     data.setUrls({ QUrl::fromLocalFile(QStringLiteral("/images/game.iso")) });
-    QDragEnterEvent enter(at, Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
-    QCoreApplication::sendEvent(window, &enter);
-    QDragMoveEvent move(at, Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
-    QCoreApplication::sendEvent(window, &move);
-    QDropEvent drop(at, Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
-    QCoreApplication::sendEvent(window, &drop);
-    ASSERT_TRUE(drop.isAccepted());
+    ASSERT_TRUE(dropAt(at, data));
 
     QTest::qWait(1200);
     EXPECT_FALSE(texts(overlay()).contains(tip));
 
     QTest::mouseMove(window, at + QPoint(4, 0));
     EXPECT_TRUE(QTest::qWaitFor([this, &tip] { return texts(overlay()).contains(tip); }, 3000));
+}
+
+/* A drop that says it holds files but names none, as when the program it
+   came from has gone, does nothing and says nothing, on a drive or on a
+   row of All devices */
+TEST_F(DeviceStrip, ADropNamingNoFilesDoesNothing)
+{
+    open(400);
+    QSignalSpy inserted(devices, &StaticDevices::inserted);
+    QSignalSpy invoked(devices, &StaticDevices::invoked);
+    QMimeData  nothing;
+    nothing.setData(QStringLiteral("text/uri-list"), QByteArray());
+    ASSERT_TRUE(nothing.hasUrls());
+    QQuickItem *drive = button(QStringLiteral("A: DISK1.IMG"));
+    ASSERT_NE(drive, nullptr);
+
+    EXPECT_FALSE(dropAt(middleOf(drive), nothing));
+    click(moreButton());
+    QQuickItem *row = find(overlay(), [](const QQuickItem *item) {
+        return item->inherits("QQuickText") && (item->property("text").toString() == QStringLiteral("B: Floppy"));
+    });
+    ASSERT_NE(row, nullptr);
+    EXPECT_FALSE(dropAt(middleOf(row), nothing));
+
+    EXPECT_EQ(inserted.count(), 0);
+    EXPECT_EQ(invoked.count(), 0);
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join(QStringLiteral("\n")));
 }
 
 TEST_F(DeviceStrip, DraggedFileLightsTheDrivesThatTakeIt)

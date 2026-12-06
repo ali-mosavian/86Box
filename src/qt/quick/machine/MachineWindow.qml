@@ -267,7 +267,7 @@ Window {
         anchors.fill: parent
         keys: ["text/uri-list"]
         onDropped: drop => {
-            if (drop.hasUrls && foot.strip.dropFiles(drop.urls))
+            if (foot.strip.dropFiles(drop.urls))
                 drop.accept()
         }
     }
