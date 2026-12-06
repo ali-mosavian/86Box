@@ -1350,6 +1350,8 @@ VMManagerSystem::configurationChangeReceived()
 {
     reloadConfig();
     emit configurationChanged(this);
+    /* The machine's row shows the change, as the Hardware page saves it */
+    emit itemDataChanged();
 }
 
 void
