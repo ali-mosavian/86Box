@@ -2,10 +2,10 @@
 
 One device is listed in the Display settings. It is a bring-up device: it
 shows the board's PCI configuration, maps its apertures and video BIOS,
-and keeps the register file, PLL file and video memory, but it does not
-yet model the chip's blocks. With `BOX_VIDEO_TRACE` set it logs every
-register, PLL, I/O and VGA access, and video memory accesses as well
-when the value contains `fb`.
+and keeps the register file, PLL file and video memory. Of the chip's
+blocks it models only what the sections below list. With
+`BOX_VIDEO_TRACE` set it logs every register, PLL, I/O and VGA access,
+and video memory accesses as well when the value contains `fb`.
 
 | Device | Configuration name | Bus | Chip | Video memory |
 | --- | --- | --- | --- | --- |
@@ -52,6 +52,23 @@ TRW is [The Retro Web](https://theretroweb.com/). Notes:
 - The CM3 board is sold as a Radeon 7000 but carries a Mobility M6.
 - The RV100 images say "R100PCI" (the ATI PCI board) or "R100AGP" in
   their ID string.
+
+## Implementation
+
+Each block of the chip brings its own table of registers to the register
+file and the PLL file; a register no table names keeps what is written.
+
+- **Clock generator.** The PLL test counter, PLL_TEST_CNTL TEST_COUNT
+  [31:24], counts the clock that TEST_DEBUG_MUX TEST_CLK0 [12:8] selects.
+  It reads back while PLL_MASK_READ_B [9] is clear, and a write to its
+  byte restarts it. The count follows emulated time at that clock's rate,
+  plus a credit for each read, so a poll inside one block of recompiled
+  code still sees it move. The counter is the Rage 128's. The guides do
+  not list the TEST_CLK0 codes. Code 1 counts the board's reference
+  clock (27.00 MHz on the 7000, from its BIOS's PLL table); every other
+  code counts nothing. The BIOS's delay routine selects code 1 and waits
+  for 1 and 5 µs counts. On the Rage 128, code 1 is Xtalin, and its BIOS
+  uses the same routine.
 
 ## Driver behaviour
 

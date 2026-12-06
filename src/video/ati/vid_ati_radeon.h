@@ -48,11 +48,20 @@
 #define RADEON_CONFIG_MIRROR     0x0f00 /* PCI configuration space, read only */
 #define RADEON_CONFIG_MIRROR_END 0x0fff
 
+#define RADEON_TEST_DEBUG_MUX    0x0124
+
+/* PLL registers, by index (M6 RRG: CLKIND). */
+#define RADEON_PLL_TEST_CNTL     0x13
+
 #define RADEON_MM_APER           0x80000000 /* MM_INDEX: MM_DATA reaches video memory */
 #define RADEON_MM_ADDR           0x7fffffff
 #define RADEON_PLL_ADDR          0x0000003f /* CLOCK_CNTL_INDEX */
 #define RADEON_PLL_WR_EN         0x00000080
 #define RADEON_PLL_INDEX_RW      0x000003bf /* PLL_ADDR, PLL_WR_EN and PPLL_DIV_SEL */
+#define RADEON_TEST_CLK0_SHIFT   8          /* TEST_DEBUG_MUX [12:8]: the clock TEST_COUNT counts */
+#define RADEON_TEST_CLK0_MASK    0x1f
+#define RADEON_PLL_MASK_READ_B   0x00000200 /* PLL_TEST_CNTL: TEST_COUNT reads hold */
+#define RADEON_TEST_COUNT_SHIFT  24
 
 typedef struct radeon_t {
     svga_t        svga;
@@ -66,10 +75,20 @@ typedef struct radeon_t {
     ati_trace_t trace;
     int         trace_fb; /* BOX_VIDEO_TRACE=fb: video memory too */
 
+    double          ref_freq_hz; /* the board's reference clock, Xtalin */
+    ati_pll_count_t pll_test;    /* PLL_TEST_CNTL.TEST_COUNT (vid_ati_clock.c) */
+
     uint8_t  pci_slot;
     uint32_t io_mapped; /* the I/O BAR's base while it decodes; 0: none */
     uint32_t vram_size;
     uint32_t vram_mask;
 } radeon_t;
+
+/* vid_ati_radeon_clock.c: the clock generator. Its registers in the
+   register file (the CLOCK_CNTL window, TEST_DEBUG_MUX) and its PLL
+   file. */
+extern const ati_regs_table_t radeon_clock_regs;
+extern const ati_regs_table_t radeon_clock_pll;
+void                          radeon_clock_reset(radeon_t *dev);
 
 #endif /*VIDEO_ATI_RADEON_H*/

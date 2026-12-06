@@ -57,9 +57,7 @@ ati_regs_span(uint32_t mask, uint32_t *first, unsigned *size)
 static const ati_regs_block_t *
 claimant(const ati_regs_t *regs, uint32_t off)
 {
-    const uint8_t b = regs->claim[off >> 2];
-
-    return b ? &regs->blocks[b - 1] : NULL;
+    return regs->claim[off >> 2];
 }
 
 /* An access to a register no block models: the first to an undeclared
@@ -88,19 +86,16 @@ trace(ati_regs_t *regs, ati_trace_path_t path, int write, uint32_t off, uint32_t
 }
 
 int
-ati_regs_init(ati_regs_t *regs, uint32_t size, const ati_regs_block_t *blocks, unsigned nblocks,
-              const ati_regs_def_t *defs, unsigned ndefs, void *priv)
+ati_regs_init(ati_regs_t *regs, uint32_t size, const ati_regs_table_t *const *tables, unsigned ntables, void *priv)
 {
     const uint32_t dwords = size >> 2;
 
     memset(regs, 0x00, sizeof(ati_regs_t));
     regs->size     = size;
-    regs->blocks   = blocks;
-    regs->nblocks  = nblocks;
-    regs->defs     = defs;
-    regs->ndefs    = ndefs;
+    regs->tables   = tables;
+    regs->ntables  = ntables;
     regs->priv     = priv;
-    regs->claim    = calloc(dwords, sizeof(uint8_t));
+    regs->claim    = calloc(dwords, sizeof(const ati_regs_block_t *));
     regs->flags    = calloc(dwords, sizeof(uint8_t));
     regs->writable = malloc(dwords * sizeof(uint32_t));
     regs->store    = calloc(dwords, sizeof(uint32_t));
@@ -109,18 +104,25 @@ ati_regs_init(ati_regs_t *regs, uint32_t size, const ati_regs_block_t *blocks, u
         return 0;
     }
 
-    /* The first block that lists an offset claims it. */
-    for (unsigned b = nblocks; b-- > 0;) {
-        for (uint32_t off = blocks[b].first & ~3u; (off <= blocks[b].last) && (off < size); off += 4)
-            regs->claim[off >> 2] = (uint8_t) (b + 1);
+    /* The first block listed for an offset claims it: claim from the last
+       to the first. */
+    for (unsigned t = ntables; t-- > 0;) {
+        for (unsigned b = tables[t]->nblocks; b-- > 0;) {
+            const ati_regs_block_t *block = &tables[t]->blocks[b];
+
+            for (uint32_t off = block->first & ~3u; (off <= block->last) && (off < size); off += 4)
+                regs->claim[off >> 2] = block;
+        }
     }
     for (uint32_t i = 0; i < dwords; i++)
         regs->writable[i] = 0xffffffff;
-    for (unsigned i = 0; i < ndefs; i++) {
-        const uint32_t d = (defs[i].off & (size - 1)) >> 2;
+    for (unsigned t = 0; t < ntables; t++) {
+        for (unsigned i = 0; i < tables[t]->ndefs; i++) {
+            const uint32_t d = (tables[t]->defs[i].off & (size - 1)) >> 2;
 
-        regs->writable[d] = defs[i].writable;
-        regs->flags[d] |= DECLARED;
+            regs->writable[d] = tables[t]->defs[i].writable;
+            regs->flags[d] |= DECLARED;
+        }
     }
     ati_regs_reset(regs);
     return 1;
@@ -143,8 +145,10 @@ void
 ati_regs_reset(ati_regs_t *regs)
 {
     memset(regs->store, 0x00, (regs->size >> 2) * sizeof(uint32_t));
-    for (unsigned i = 0; i < regs->ndefs; i++)
-        regs->store[(regs->defs[i].off & (regs->size - 1)) >> 2] = regs->defs[i].reset;
+    for (unsigned t = 0; t < regs->ntables; t++) {
+        for (unsigned i = 0; i < regs->tables[t]->ndefs; i++)
+            regs->store[(regs->tables[t]->defs[i].off & (regs->size - 1)) >> 2] = regs->tables[t]->defs[i].reset;
+    }
 }
 
 uint32_t

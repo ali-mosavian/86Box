@@ -1,5 +1,6 @@
-/* The ATI register file (vid_ati_regs.c): blocks claiming ranges, a
-   block declining an offset, declared registers' reset values and
+/* The ATI register file (vid_ati_regs.c): blocks claiming ranges, the
+   first table's block winning an offset, a block declining an offset,
+   declared registers' reset values and
    writable bits, undeclared registers kept and traced on first access,
    byte lanes, accesses split at a dword, and offsets wrapping. */
 #include <stdarg.h>
@@ -96,6 +97,30 @@ static const ati_regs_def_t defs[] = {
     { 0x44, 0x12345678, 0x0000ffff },
 };
 
+/* A later block's table: it lists 10h-20h, of which the first table's
+   blocks keep 10h-1Ch, and declares 48h. */
+static int
+late_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t *val)
+{
+    (void) regs;
+    (void) mask;
+    *val = 0x1a7e0000 | off;
+    return 1;
+}
+
+static const ati_regs_block_t late_blocks[] = {
+    { 0x10, 0x20, late_read, NULL },
+};
+
+static const ati_regs_def_t late_defs[] = {
+    { 0x48, 0x00000055, 0x000000ff },
+};
+
+static const ati_regs_table_t first_table = { blocks, 2, defs, 2 };
+static const ati_regs_table_t late_table  = { late_blocks, 1, late_defs, 1 };
+
+static const ati_regs_table_t *const tables[] = { &first_table, &late_table };
+
 static ati_regs_t  regs;
 static ati_trace_t trace;
 
@@ -103,7 +128,7 @@ static void
 fresh(void)
 {
     ati_regs_close(&regs);
-    CHECK(ati_regs_init(&regs, 0x10000, blocks, 2, defs, 2, NULL));
+    CHECK(ati_regs_init(&regs, 0x10000, tables, 2, NULL));
     memset(&trace, 0, sizeof(trace));
     trace.chip   = "RADEON";
     trace.on     = 1;
@@ -132,6 +157,10 @@ block_tests(void)
     CHECK(ati_regs_cpu_read(&regs, ATI_TRACE_MMIO, 0x18, 4) == 0x11223344);
     CHECK(line_is(4, "RADEON MMIO W [c000:00000100] off=0018 size=4 value=11223344 unclaimed\n"));
     CHECK(line_is(5, "RADEON MMIO R [c000:00000100] off=0018 size=4 value=11223344\n"));
+
+    /* The later table's block has only what the first table's leave. */
+    CHECK(ati_regs_cpu_read(&regs, ATI_TRACE_MMIO, 0x20, 4) == 0x1a7e0020);
+    CHECK(ati_regs_cpu_read(&regs, ATI_TRACE_MMIO, 0x1c, 4) == 0);
 }
 
 static void
@@ -172,9 +201,13 @@ store_tests(void)
     /* Offsets wrap at the file's size. */
     CHECK(ati_regs_cpu_read(&regs, ATI_TRACE_MMIO, 0x10044, 4) == 0x1234abcd);
 
-    /* A reset: declared registers to their values, the rest to 0. */
+    /* A reset: declared registers to their values, every table's, the
+       rest to 0. */
+    ati_regs_store(&regs, 0x48, 0xffffffff, 0xffffffff);
+    CHECK(ati_regs_stored(&regs, 0x48) == 0xff);
     ati_regs_reset(&regs);
     CHECK(ati_regs_stored(&regs, 0x44) == 0x12345678 && ati_regs_stored(&regs, 0x80) == 0);
+    CHECK(ati_regs_stored(&regs, 0x48) == 0x55);
 }
 
 /* Without a trace nothing is logged. */

@@ -54,6 +54,7 @@
 typedef struct radeon_board_t {
     const char    *rom_path;
     ati_pci_desc_t pci;
+    double         ref_freq_hz; /* Xtalin, as the BIOS's PLL table gives it */
 } radeon_board_t;
 
 enum {
@@ -65,7 +66,8 @@ enum {
    the list, the AGP block at 58h unlinked and without rates, SBA_EN
    reading 1 in AGP_COMMAND, PMC 0602h. ADAPTER_ID_W at 4Ch reads back the
    subsystem. COMMAND's high byte: SERR_EN and FAST_B2B_EN (M6 RRG:
-   COMMAND). */
+   COMMAND). The BIOS's PLL table (the ROM header at word 48h, its PLL
+   table at header + 30h) gives a 27.00 MHz reference. */
 static const radeon_board_t radeon_boards[] = {
     [RADEON_BOARD_7000_PCI] = {
                                .rom_path = "roms/video/ati_radeon/radeon7000_pci.bin",
@@ -87,6 +89,7 @@ static const radeon_board_t radeon_boards[] = {
                                 .pmc              = 0x0602,
             },
         },
+                               .ref_freq_hz = 27000000.0,
                                },
 };
 
@@ -166,7 +169,8 @@ radeon_lfb_writel(uint32_t addr, uint32_t val, void *priv)
 }
 
 /* ------------------------------------------------------------------ */
-/* The register windows.                                               */
+/* The bus interface's registers: MM_INDEX and the configuration       */
+/* mirror.                                                             */
 /* ------------------------------------------------------------------ */
 /* MM_DATA reaches the register or, with MM_APER set, the video memory
    byte at MM_INDEX's address (M6 RRG: MM_INDEX). The index is a byte
@@ -207,31 +211,6 @@ radeon_mm_data_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask
     return 1;
 }
 
-/* CLOCK_CNTL_DATA reaches the PLL register CLOCK_CNTL_INDEX selects; a
-   write lands only with PLL_WR_EN set (M6 RRG: CLOCK_CNTL_INDEX). */
-static int
-radeon_pll_data_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t *val)
-{
-    radeon_t      *dev   = (radeon_t *) regs->priv;
-    const uint32_t index = ati_regs_stored(regs, RADEON_CLOCK_CNTL_INDEX);
-
-    (void) off;
-    *val = ati_regs_read(&dev->pll, ATI_TRACE_PLL, (index & RADEON_PLL_ADDR) << 2, mask);
-    return 1;
-}
-
-static int
-radeon_pll_data_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
-{
-    radeon_t      *dev   = (radeon_t *) regs->priv;
-    const uint32_t index = ati_regs_stored(regs, RADEON_CLOCK_CNTL_INDEX);
-
-    (void) off;
-    if (index & RADEON_PLL_WR_EN)
-        ati_regs_write(&dev->pll, ATI_TRACE_PLL, (index & RADEON_PLL_ADDR) << 2, val, mask);
-    return 1;
-}
-
 /* The configuration space reads at F00h-FFFh (xf86-video-ati
    radeon_reg.h: the PCI mirror); writes there change nothing. */
 static int
@@ -256,16 +235,22 @@ radeon_mirror_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
     return 1;
 }
 
-static const ati_regs_block_t radeon_blocks[] = {
-    { RADEON_MM_DATA,         RADEON_MM_DATA,           radeon_mm_data_read,  radeon_mm_data_write  },
-    { RADEON_CLOCK_CNTL_DATA, RADEON_CLOCK_CNTL_DATA,   radeon_pll_data_read, radeon_pll_data_write },
-    { RADEON_CONFIG_MIRROR,   RADEON_CONFIG_MIRROR_END, radeon_mirror_read,   radeon_mirror_write   },
+static const ati_regs_block_t bus_blocks[] = {
+    { RADEON_MM_DATA,       RADEON_MM_DATA,           radeon_mm_data_read, radeon_mm_data_write },
+    { RADEON_CONFIG_MIRROR, RADEON_CONFIG_MIRROR_END, radeon_mirror_read,  radeon_mirror_write  },
 };
 
-static const ati_regs_def_t radeon_defs[] = {
-    { RADEON_MM_INDEX,         0, 0xffffffff          },
-    { RADEON_CLOCK_CNTL_INDEX, 0, RADEON_PLL_INDEX_RW },
+static const ati_regs_def_t bus_defs[] = {
+    { RADEON_MM_INDEX, 0, 0xffffffff },
 };
+
+static const ati_regs_table_t radeon_bus_regs = {
+    bus_blocks, sizeof(bus_blocks) / sizeof(bus_blocks[0]), bus_defs, sizeof(bus_defs) / sizeof(bus_defs[0])
+};
+
+/* The register file and the PLL file, each block's table. */
+static const ati_regs_table_t *const radeon_reg_tables[] = { &radeon_bus_regs, &radeon_clock_regs };
+static const ati_regs_table_t *const radeon_pll_tables[] = { &radeon_clock_pll };
 
 /* ------------------------------------------------------------------ */
 /* The register apertures: BAR2, and the I/O BAR's 256 bytes.           */
@@ -496,6 +481,7 @@ radeon_reset(void *priv)
     ati_trace_flush(&dev->trace);
     ati_regs_reset(&dev->regs);
     ati_regs_reset(&dev->pll);
+    radeon_clock_reset(dev);
 }
 
 static void *
@@ -506,6 +492,7 @@ radeon_init(const device_t *info)
     const char           *trace = getenv("BOX_VIDEO_TRACE");
 
     dev->pci.desc         = board->pci;
+    dev->ref_freq_hz      = board->ref_freq_hz;
     dev->pci.has_rom      = 1;
     dev->pci.vga_disabled = device_get_instance() > 1;
     dev->vram_size        = (uint32_t) device_get_config_int("memory") << 20;
@@ -516,9 +503,10 @@ radeon_init(const device_t *info)
     dev->trace.chip = "RADEON";
     dev->trace.on   = trace != NULL;
     dev->trace_fb   = trace && strstr(trace, "fb");
-    if (!ati_regs_init(&dev->regs, RADEON_REGS_SIZE, radeon_blocks, sizeof(radeon_blocks) / sizeof(radeon_blocks[0]),
-                       radeon_defs, sizeof(radeon_defs) / sizeof(radeon_defs[0]), dev)
-        || !ati_regs_init(&dev->pll, RADEON_PLL_SIZE, NULL, 0, NULL, 0, dev)) {
+    if (!ati_regs_init(&dev->regs, RADEON_REGS_SIZE, radeon_reg_tables,
+                       sizeof(radeon_reg_tables) / sizeof(radeon_reg_tables[0]), dev)
+        || !ati_regs_init(&dev->pll, RADEON_PLL_SIZE, radeon_pll_tables,
+                          sizeof(radeon_pll_tables) / sizeof(radeon_pll_tables[0]), dev)) {
         ati_regs_close(&dev->regs);
         free(dev);
         return NULL;

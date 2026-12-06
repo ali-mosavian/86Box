@@ -318,23 +318,31 @@ typedef struct ati_regs_def_t {
     uint32_t writable;
 } ati_regs_def_t;
 
-struct ati_regs_t {
-    uint32_t                size; /* bytes, a power of two */
+/* What one block of the chip brings to a register file: the ranges it
+   models and the registers it keeps. */
+typedef struct ati_regs_table_t {
     const ati_regs_block_t *blocks;
     unsigned                nblocks;
     const ati_regs_def_t   *defs;
     unsigned                ndefs;
-    ati_trace_t            *trace; /* NULL: none */
-    void                   *priv;  /* the chip */
-    uint8_t                *claim; /* each dword's block + 1; 0: none */
-    uint8_t                *flags;
-    uint32_t               *writable;
-    uint32_t               *store; /* what the registers no block models hold */
+} ati_regs_table_t;
+
+struct ati_regs_t {
+    uint32_t                       size; /* bytes, a power of two */
+    const ati_regs_table_t *const *tables;
+    unsigned                       ntables;
+    ati_trace_t                   *trace; /* NULL: none */
+    void                          *priv;  /* the chip */
+    const ati_regs_block_t       **claim; /* each dword's block; NULL: none */
+    uint8_t                       *flags;
+    uint32_t                      *writable;
+    uint32_t                      *store; /* what the registers no block models hold */
 };
 
-/* The first of blocks that lists an offset claims it. 0 without memory. */
-int  ati_regs_init(ati_regs_t *regs, uint32_t size, const ati_regs_block_t *blocks, unsigned nblocks,
-                   const ati_regs_def_t *defs, unsigned ndefs, void *priv);
+/* The file of the blocks' tables. The first block listed for an offset,
+   in table order, claims it. 0 without memory. */
+int  ati_regs_init(ati_regs_t *regs, uint32_t size, const ati_regs_table_t *const *tables, unsigned ntables,
+                   void *priv);
 void ati_regs_close(ati_regs_t *regs);
 /* The declared registers to their reset values, the others to 0. */
 void ati_regs_reset(ati_regs_t *regs);

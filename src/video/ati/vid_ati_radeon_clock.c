@@ -1,0 +1,157 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          ATI Radeon R100 family: the clock generator, as far as traces
+ *          have shown it. Its PLL registers sit behind CLOCK_CNTL_INDEX
+ *          and CLOCK_CNTL_DATA; TEST_DEBUG_MUX picks the clock the PLL
+ *          test counter counts.
+ *
+ *          The test counter, PLL_TEST_CNTL.TEST_COUNT, is the Rage 128's
+ *          (vid_ati_clock.c). The video BIOS's delay routine selects
+ *          TEST_CLK0 code 1 and waits for 27 or 135 ticks (RE: Radeon
+ *          7000 PCI 113-85534-101 @c000:6ef9), 1 and 5 us at the board's
+ *          27 MHz reference. The M6 RRG lists TEST_CLK0 without its codes;
+ *          code 1 is Xtalin on the Rage 128, whose TEST_DEBUG_MUX the
+ *          R100 keeps at 124h, and its BIOS's delay routine is the same.
+ *          Other codes count no clock until a trace shows them.
+ *
+ *          Relevant literature:
+ *
+ *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
+ *              RRG-216M6-00-01OEM Rev 0.01, August 2000: CLOCK_CNTL_INDEX,
+ *              PLL_TEST_CNTL (p. 2-46), TEST_DEBUG_MUX (p. 2-392).
+ *
+ *          [2] ATI Technologies, "Rage 128 Register Reference Guide":
+ *              TEST_DEBUG_MUX (p. 3-133), the test clock codes.
+ *
+ *          [3] Linux drivers/gpu/drm/radeon/radeon_legacy_tv.c,
+ *              radeon_wait_pll_lock (GPL-2.0): the same counter poll.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#include <stdint.h>
+#include <stdio.h>
+#include <wchar.h>
+#include <86box/86box.h>
+#include <86box/device.h>
+#include <86box/mem.h>
+#include <86box/rom.h>
+#include <86box/timer.h>
+#include <86box/video.h>
+#include <86box/vid_svga.h>
+#include "vid_ati_radeon.h"
+
+#define TEST_CLK_XTALIN 0x01 /* TEST_DEBUG_MUX TEST_CLK0: the reference clock */
+
+/* PLL_TEST_CNTL's fields [1]: TST_SRC_SEL [6:0], TST_SRC_INV [7],
+   TST_DIVIDERS [8], PLL_MASK_READ_B [9], TESTCLK_MUX_SEL [12] and
+   ANALOG_MON [23:15]; TEST_COUNT [31:24] is the counter's. */
+#define PLL_TEST_CNTL_RW 0x00ff93ff
+
+/* The rate of the clock TEST_DEBUG_MUX's TEST_CLK0 puts on the counter;
+   0 for none. */
+static double
+radeon_test_clock_hz(const radeon_t *dev)
+{
+    const uint32_t mux = ati_regs_stored(&dev->regs, RADEON_TEST_DEBUG_MUX);
+
+    switch ((mux >> RADEON_TEST_CLK0_SHIFT) & RADEON_TEST_CLK0_MASK) {
+        case TEST_CLK_XTALIN:
+            return dev->ref_freq_hz;
+        default:
+            return 0.0;
+    }
+}
+
+/* CLOCK_CNTL_DATA reaches the PLL register CLOCK_CNTL_INDEX selects; a
+   write lands only with PLL_WR_EN set [1]. */
+static int
+radeon_clock_data_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t *val)
+{
+    radeon_t      *dev   = (radeon_t *) regs->priv;
+    const uint32_t index = ati_regs_stored(regs, RADEON_CLOCK_CNTL_INDEX);
+
+    (void) off;
+    *val = ati_regs_read(&dev->pll, ATI_TRACE_PLL, (index & RADEON_PLL_ADDR) << 2, mask);
+    return 1;
+}
+
+static int
+radeon_clock_data_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
+{
+    radeon_t      *dev   = (radeon_t *) regs->priv;
+    const uint32_t index = ati_regs_stored(regs, RADEON_CLOCK_CNTL_INDEX);
+
+    (void) off;
+    if (index & RADEON_PLL_WR_EN)
+        ati_regs_write(&dev->pll, ATI_TRACE_PLL, (index & RADEON_PLL_ADDR) << 2, val, mask);
+    return 1;
+}
+
+/* PLL_TEST_CNTL: TEST_COUNT reads the counter; writing it restarts the
+   count. */
+static int
+radeon_pll_test_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t *val)
+{
+    radeon_t      *dev  = (radeon_t *) regs->priv;
+    const uint32_t cntl = ati_regs_stored(regs, off);
+
+    *val = cntl;
+    if (mask >> RADEON_TEST_COUNT_SHIFT)
+        *val |= (uint32_t) ati_pll_count_read(&dev->pll_test, radeon_test_clock_hz(dev),
+                                              !!(cntl & RADEON_PLL_MASK_READ_B))
+            << RADEON_TEST_COUNT_SHIFT;
+    return 1;
+}
+
+static int
+radeon_pll_test_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
+{
+    radeon_t *dev = (radeon_t *) regs->priv;
+
+    ati_regs_store(regs, off, val, mask);
+    if (mask >> RADEON_TEST_COUNT_SHIFT)
+        ati_pll_count_restart(&dev->pll_test, (uint8_t) (val >> RADEON_TEST_COUNT_SHIFT));
+    return 1;
+}
+
+static const ati_regs_block_t clock_blocks[] = {
+    { RADEON_CLOCK_CNTL_DATA, RADEON_CLOCK_CNTL_DATA, radeon_clock_data_read, radeon_clock_data_write },
+};
+
+/* TEST_DEBUG_MUX [1]: TEST_DEBUG_SEL [5:0], TEST_CLK0 [12:8] and its
+   invert [15], TEST_CLK1 [20:16] and its invert [23]. */
+static const ati_regs_def_t clock_defs[] = {
+    { RADEON_CLOCK_CNTL_INDEX, 0, RADEON_PLL_INDEX_RW },
+    { RADEON_TEST_DEBUG_MUX,   0, 0x009f9f3f          },
+};
+
+const ati_regs_table_t radeon_clock_regs = {
+    clock_blocks, sizeof(clock_blocks) / sizeof(clock_blocks[0]), clock_defs, sizeof(clock_defs) / sizeof(clock_defs[0])
+};
+
+static const ati_regs_block_t pll_blocks[] = {
+    { RADEON_PLL_TEST_CNTL << 2, RADEON_PLL_TEST_CNTL << 2, radeon_pll_test_read, radeon_pll_test_write },
+};
+
+/* PLL_MASK_READ_B resets to 1 [1]. */
+static const ati_regs_def_t pll_defs[] = {
+    { RADEON_PLL_TEST_CNTL << 2, RADEON_PLL_MASK_READ_B, PLL_TEST_CNTL_RW },
+};
+
+const ati_regs_table_t radeon_clock_pll = {
+    pll_blocks, sizeof(pll_blocks) / sizeof(pll_blocks[0]), pll_defs, sizeof(pll_defs) / sizeof(pll_defs[0])
+};
+
+void
+radeon_clock_reset(radeon_t *dev)
+{
+    ati_pll_count_restart(&dev->pll_test, 0);
+}

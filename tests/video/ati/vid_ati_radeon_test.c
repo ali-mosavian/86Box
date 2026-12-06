@@ -1,7 +1,8 @@
 /* The Radeon 7000 PCI (vid_ati_radeon.c) through its bus hooks, on the
    Rage 128 harness's host stubs: the configuration space the board shows,
    the decodes its BARs open, the register file with the MM_INDEX, PLL
-   and configuration windows, video memory mirrored across BAR0, and the
+   and configuration windows, video memory mirrored across BAR0, the
+   clock generator's test counter (vid_ati_radeon_clock.c), and the
    trace. */
 #include <stdarg.h>
 #include <stdint.h>
@@ -199,6 +200,58 @@ register_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* PLL_TEST_CNTL's count byte, read as the BIOS polls it. */
+static uint8_t
+test_count(void)
+{
+    return dev->mmio_mapping.read_b(REGS + RADEON_CLOCK_CNTL_DATA + 3, dev);
+}
+
+/* Reads of the count until it reaches ticks, at most limit. */
+static unsigned
+reads_to(uint8_t ticks, unsigned limit)
+{
+    unsigned reads = 1;
+
+    while ((reads < limit) && (test_count() < ticks))
+        reads++;
+    return reads;
+}
+
+/* The clock generator as the video BIOS's delay routine uses it
+   (c000:6ef9): the reference clock on the test mux, PLL_MASK_READ_B
+   cleared, the count restarted with a write of 0 to its byte, then polled
+   until it reaches 27 within 160 reads or 135 within 800. */
+static void
+clock_tests(void)
+{
+    open_decoded(NULL);
+    /* At reset PLL_MASK_READ_B holds the count. */
+    wr(RADEON_CLOCK_CNTL_INDEX, RADEON_PLL_TEST_CNTL);
+    CHECK(rd(RADEON_CLOCK_CNTL_DATA) == RADEON_PLL_MASK_READ_B);
+    CHECK(reads_to(1, 50) == 50);
+
+    wr(RADEON_TEST_DEBUG_MUX, 0x100);
+    dev->mmio_mapping.write_b(REGS + RADEON_CLOCK_CNTL_INDEX, RADEON_PLL_TEST_CNTL | RADEON_PLL_WR_EN, dev);
+    wr(RADEON_CLOCK_CNTL_DATA, 0);
+    dev->mmio_mapping.write_b(REGS + RADEON_CLOCK_CNTL_DATA + 3, 0, dev);
+    CHECK(reads_to(27, 160) < 160);
+    dev->mmio_mapping.write_b(REGS + RADEON_CLOCK_CNTL_DATA + 3, 0, dev);
+    CHECK(reads_to(135, 800) < 800);
+
+    /* With no clock on the mux the count holds. */
+    wr(RADEON_TEST_DEBUG_MUX, 0);
+    dev->mmio_mapping.write_b(REGS + RADEON_CLOCK_CNTL_DATA + 3, 5, dev);
+    CHECK(reads_to(6, 50) == 50 && test_count() == 5);
+
+    /* The registers keep their fields only. */
+    wr(RADEON_TEST_DEBUG_MUX, 0xffffffff);
+    CHECK(rd(RADEON_TEST_DEBUG_MUX) == 0x009f9f3f);
+    wr(RADEON_CLOCK_CNTL_DATA, 0x00ffffff);
+    CHECK((rd(RADEON_CLOCK_CNTL_DATA) & 0x00ffffff) == 0x00ff93ff);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* Under BOX_VIDEO_TRACE each access is a line; video memory only with
    "fb" in it. */
 static void
@@ -234,6 +287,7 @@ main(void)
 {
     config_tests();
     register_tests();
+    clock_tests();
     trace_tests();
     printf("ATI Radeon 7000 PCI: %u failures\n", failures);
     return failures != 0;

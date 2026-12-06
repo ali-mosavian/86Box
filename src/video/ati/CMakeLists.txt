@@ -78,6 +78,7 @@ add_library(rage128 OBJECT
 # ATI Radeon R100 family
 add_library(radeon OBJECT
     vid_ati_radeon.c
+    vid_ati_radeon_clock.c
 )
 
 target_link_libraries(86Box radeon)
