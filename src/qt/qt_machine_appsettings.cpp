@@ -77,3 +77,16 @@ AppSettings::keptCloseAction(CloseFlow::Action action, int windowCloseAction)
 {
     return (action == appsCloseAction(windowCloseAction)) ? nullptr : closeNames[action];
 }
+
+bool
+AppSettings::asks(Question question, const Confirmations &now)
+{
+    switch (question) {
+        case Question::Restart:
+            return now.reset;
+        case Question::TurnOff:
+            return now.reset && now.machine;
+        default:
+            return now.exit && now.machine;
+    }
+}

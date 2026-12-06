@@ -84,7 +84,7 @@ Window {
     }
 
     function askShutDown() {
-        if (!machine.closing.confirmTurnOff) {
+        if (!machine.closing.confirmShutDown) {
             machine.closing.close(CloseFlow.ShutDown, false)
             return
         }

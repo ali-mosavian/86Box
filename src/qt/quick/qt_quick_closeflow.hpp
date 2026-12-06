@@ -28,10 +28,12 @@ class CloseFlow : public QObject {
 
     /* What closing the window does, or Ask */
     Q_PROPERTY(Action action READ action NOTIFY actionChanged)
-    /* Whether to ask before a restart or turning it off, or before closing
-       when nothing else asks */
+    /* Whether to ask before a restart or turning it off */
     Q_PROPERTY(bool confirmRestart READ confirmRestart WRITE setConfirmRestart NOTIFY confirmChanged)
     Q_PROPERTY(bool confirmTurnOff READ confirmTurnOff WRITE setConfirmTurnOff NOTIFY confirmChanged)
+    /* Whether to ask before closing shuts the running machine down, when
+       nothing else asks */
+    Q_PROPERTY(bool confirmShutDown READ confirmShutDown NOTIFY confirmChanged)
 
 public:
     enum Action {
@@ -65,6 +67,7 @@ public:
     virtual void   setConfirmRestart(bool ask) = 0;
     virtual bool   confirmTurnOff() const      = 0;
     virtual void   setConfirmTurnOff(bool ask) = 0;
+    virtual bool   confirmShutDown() const     = 0;
 
     Q_INVOKABLE virtual Step step() const = 0;
     /* Does what closing should do to the machine; remember keeps it for

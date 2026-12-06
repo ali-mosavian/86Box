@@ -456,9 +456,19 @@ TEST_F(MachineWindowTest, TheLibrarysTurnOffAsksAsTheWindowsDoes)
     EXPECT_EQ(machine.calls, QStringList({ "turnOff" }));
 }
 
-TEST_F(MachineWindowTest, WithoutAskingTheLibraryShutsItDownAtOnce)
+/* Shutting the running machine down by closing is quitting it: the quit
+   question's setting decides, not Turn off now's */
+TEST_F(MachineWindowTest, ShuttingDownAsksByTheQuitSetting)
 {
     machine.closeFlow.askTurnOff = false;
+    emit machine.commandTriggered(QStringLiteral("shut_down"));
+    EXPECT_TRUE(texts().contains("Shut MS-DOS 6.22 down?"));
+    EXPECT_FALSE(machine.calls.contains(QStringLiteral("close:%1,0").arg(int(CloseFlow::ShutDown))));
+}
+
+TEST_F(MachineWindowTest, WithoutAskingTheLibraryShutsItDownAtOnce)
+{
+    machine.closeFlow.askShutDown = false;
     emit machine.commandTriggered(QStringLiteral("shut_down"));
     EXPECT_TRUE(machine.calls.contains(QStringLiteral("close:%1,0").arg(int(CloseFlow::ShutDown)))) << machine.calls.join(", ").toStdString();
 }

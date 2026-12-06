@@ -47,6 +47,22 @@ TEST(AppSettings, SystemKeysGoWhereTheAppSays)
     EXPECT_FALSE(AppSettings::guestTakesSystemKeys(2, true));
 }
 
+/* Restart and Turn off now ask by "Ask before Restart and Turn off now";
+   closing, which quits the running machine, by the quit setting; a machine
+   started not to ask asks neither of those two */
+TEST(AppSettings, EachQuestionAsksByItsOwnSetting)
+{
+    using AppSettings::Question;
+    EXPECT_TRUE(AppSettings::asks(Question::TurnOff, { 1, 0, 1 }));
+    EXPECT_FALSE(AppSettings::asks(Question::TurnOff, { 0, 1, 1 }));
+    EXPECT_FALSE(AppSettings::asks(Question::TurnOff, { 1, 1, 0 }));
+    EXPECT_TRUE(AppSettings::asks(Question::Restart, { 1, 0, 0 }));
+    EXPECT_FALSE(AppSettings::asks(Question::Restart, { 0, 1, 1 }));
+    EXPECT_TRUE(AppSettings::asks(Question::ShutDown, { 0, 1, 1 }));
+    EXPECT_FALSE(AppSettings::asks(Question::ShutDown, { 1, 0, 1 }));
+    EXPECT_FALSE(AppSettings::asks(Question::ShutDown, { 1, 1, 0 }));
+}
+
 TEST(AppSettings, ClosingDoesWhatTheAppSaysWithoutTheMachinesAnswer)
 {
     EXPECT_EQ(AppSettings::closeAction(nullptr, 0), CloseFlow::Ask);

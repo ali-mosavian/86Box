@@ -32,6 +32,12 @@ namespace {
 /* Where a closing action is kept for a machine, in its configuration */
 constexpr char section[] = "General";
 constexpr char key[]     = "close_action";
+
+AppSettings::Confirmations
+confirmations()
+{
+    return { confirm_reset, confirm_exit, confirm_exit_cmdl };
+}
 }
 
 EmulatorCloseFlow::EmulatorCloseFlow(EmulatorInput *guestInput, QObject *parent)
@@ -61,28 +67,38 @@ EmulatorCloseFlow::store(Action kept)
 bool
 EmulatorCloseFlow::confirmRestart() const
 {
-    return confirm_reset;
+    return AppSettings::asks(AppSettings::Question::Restart, confirmations());
 }
 
 void
 EmulatorCloseFlow::setConfirmRestart(bool ask)
 {
-    confirm_reset = ask;
-    config_save_global_setting("Emulator", "confirm_reset");
-    emit confirmChanged();
+    setConfirmReset(ask);
 }
 
 bool
 EmulatorCloseFlow::confirmTurnOff() const
 {
-    return confirm_exit && confirm_exit_cmdl;
+    return AppSettings::asks(AppSettings::Question::TurnOff, confirmations());
 }
 
 void
 EmulatorCloseFlow::setConfirmTurnOff(bool ask)
 {
-    confirm_exit = ask;
-    config_save_global_setting("Emulator", "confirm_exit");
+    setConfirmReset(ask);
+}
+
+bool
+EmulatorCloseFlow::confirmShutDown() const
+{
+    return AppSettings::asks(AppSettings::Question::ShutDown, confirmations());
+}
+
+void
+EmulatorCloseFlow::setConfirmReset(bool ask)
+{
+    confirm_reset = ask;
+    config_save_global_setting("Emulator", "confirm_reset");
     emit confirmChanged();
 }
 
@@ -95,7 +111,7 @@ EmulatorCloseFlow::step() const
     if (supervised)
         return action() == Ask ? Asks : Now;
     /* Nothing keeps it running without the library */
-    return confirmTurnOff() && cpu_thread_run ? Confirms : Now;
+    return confirmShutDown() && cpu_thread_run ? Confirms : Now;
 }
 
 void
