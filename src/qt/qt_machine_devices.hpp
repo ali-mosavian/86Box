@@ -36,7 +36,6 @@ class MachineDevices : public Devices {
 
 public:
     explicit MachineDevices(QObject *parent = nullptr);
-    ~MachineDevices() override;
 
     /* Reads every row again, for a machine whose devices changed */
     Q_INVOKABLE void refresh();

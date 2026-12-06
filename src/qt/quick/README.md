@@ -5,10 +5,12 @@ QML knows the app only through interfaces such as `Library`, `RomSet` and
 `Devices`, so the tests run it on fakes.
 
 `qt_quick.cpp` in `src/qt` opens its windows; `qt_main.cpp` runs it as the
-VM manager unless `BEIGEBOX_CLASSIC_UI` is set. `BEIGEBOX_UI_GALLERY=1` shows
-the controls' gallery, `BEIGEBOX_UI_GALLERY=devices` the device strip on sample
-machines. `BEIGEBOX_UI_STRIP=1` shows a running machine's strip in a window of
-its own.
+VM manager unless `BEIGEBOX_CLASSIC_UI` is set. A machine's window is the Qt
+Quick one on Linux and the BSDs, where `qt_machine_*` take its keys and
+mouse; the emulator's `ui_*` and `plat_*` hooks reach it through
+`MachineHost`, and the device strip in its foot through `StripSink`.
+`BEIGEBOX_UI_GALLERY=1` shows the controls' gallery,
+`BEIGEBOX_UI_GALLERY=devices` the device strip on sample machines.
 
 ## Layers
 

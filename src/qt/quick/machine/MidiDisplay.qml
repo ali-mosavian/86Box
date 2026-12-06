@@ -68,7 +68,12 @@ Popover {
             width: parent.width
             height: width * aspect
             visible: !empty
-            image: root.sound ? root.sound.displayImage : undefined
+
+            // A machine without sound leaves it empty
+            Binding on image {
+                when: root.sound !== null
+                value: root.sound ? root.sound.displayImage : null
+            }
         }
 
         Rectangle {

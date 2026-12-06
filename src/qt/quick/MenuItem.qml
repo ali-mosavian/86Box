@@ -2,7 +2,7 @@
 // optional second line, a dim detail, its shortcut, and an arrow for a submenu.
 // danger colors the item for actions that lose work, such as "Turn off now".
 // A checkable item shows a choice: bind ticked, not checked, to what it
-// shows, and change that in onTriggered. exclusive shows it as one of a
+// shows, and change that in onTriggered. radio shows it as one of a
 // set, with a round mark instead of a tick.
 import QtQuick
 import QtQuick.Templates as T
@@ -18,7 +18,8 @@ T.MenuItem {
     property bool mono: false
     property bool danger: false
     property bool ticked: false
-    property bool exclusive: false
+    // A checkable item that is one choice of several shows a round mark
+    property bool radio: false
     // Keeps the icon's room when there is no icon, so texts line up
     property bool reserveIcon: checkable
 
@@ -44,9 +45,9 @@ T.MenuItem {
     onToggled: checked = Qt.binding(() => control.ticked)
 
     contentItem: ItemContent {
-        iconName: !control.checkable ? control.iconName
-                  : control.exclusive ? (control.checked ? "radio-on" : "radio")
-                  : control.checked ? "check" : ""
+        iconName: control.checkable ? (control.checked ? "check" : "") : control.iconName
+        radio: control.checkable && control.radio
+        radioChecked: control.checked
         iconColor: control.danger ? Theme.bad : control.checkable ? Theme.fg : Theme.fg3
         reserveIcon: control.reserveIcon
         text: control.text

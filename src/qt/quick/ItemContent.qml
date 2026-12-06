@@ -10,6 +10,9 @@ RowLayout {
 
     property string iconName: ""
     property color iconColor: Theme.fg3
+    // A round choice mark in the icon's place, for one choice of several
+    property bool radio: false
+    property bool radioChecked: false
     // Keeps the icon's room when there is no icon, so texts line up
     property bool reserveIcon: false
     property string text: ""
@@ -34,13 +37,19 @@ RowLayout {
         Layout.preferredHeight: Theme.iconSize
         Layout.alignment: root.subtext !== "" ? Qt.AlignTop : Qt.AlignVCenter
         Layout.topMargin: root.subtext !== "" ? 1 : 0
-        visible: root.iconName !== "" || root.reserveIcon
+        visible: root.iconName !== "" || root.reserveIcon || root.radio
 
         Icon {
             anchors.fill: parent
             name: root.iconName
             color: root.iconColor
-            visible: root.iconName !== ""
+            visible: root.iconName !== "" && !root.radio
+        }
+
+        RadioMark {
+            anchors.fill: parent
+            visible: root.radio
+            checked: root.radioChecked
         }
     }
 

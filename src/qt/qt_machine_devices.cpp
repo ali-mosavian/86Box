@@ -18,7 +18,6 @@
 #include "qt_machine_devicemenus.hpp"
 #include "qt_machine_drives.hpp"
 #include "qt_machine_sound.hpp"
-#include "qt_machine_statusbar.hpp"
 
 #include <QFile>
 #include <QFileInfo>
@@ -206,7 +205,6 @@ MachineDevices::MachineDevices(QObject *parent)
     , machineSound(new MachineSound(this))
     , sets(readSetting, writeSetting)
 {
-    machineStatusListen(this);
     setSound(machineSound);
     lightTimer.setInterval(LightsInterval);
     connect(&lightTimer, &QTimer::timeout, this, &MachineDevices::poll);
@@ -233,11 +231,6 @@ MachineDevices::MachineDevices(QObject *parent)
     });
     connect(&job, &ImageJob::finished, this, &MachineDevices::madeImage);
     refresh();
-}
-
-MachineDevices::~MachineDevices()
-{
-    machineStatusListen(nullptr);
 }
 
 void

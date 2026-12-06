@@ -6,20 +6,27 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Where the emulator's status bar hooks go: the object that shows
- *          the running machine's devices, which has a refresh() and a
- *          setEmulatorText(source, text) it can be called by name.
+ *          The emulator under the drive descriptors, stood in for in the
+ *          tests: what its drives were asked, in order, and how often the
+ *          settings were saved.
  *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
  */
-#ifndef QT_MACHINE_STATUSBAR_HPP
-#define QT_MACHINE_STATUSBAR_HPP
+#ifndef MACHINE_DRIVES_STUBS_HPP
+#define MACHINE_DRIVES_STUBS_HPP
 
-class QObject;
+#include <QStringList>
 
-/* The hooks reach devices from now on; nullptr stops them */
-void machineStatusListen(QObject *devices);
+namespace stubs {
+
+/* What the drives and the status hooks were asked */
+extern QStringList asked;
+extern int         saved;
+
+void reset();
+
+}
 
 #endif

@@ -285,6 +285,9 @@ mountScsiStyle(Drive &drive, Device *dev, bool wasEmpty, const QString &image, C
     int              result   = FAT_IMAGE_OK;
     int              leftOut  = 0;
 
+    /* A drive without its device is left alone */
+    if (!dev)
+        return QString();
     withMachineHeld([&] {
         close(dev);
         drive.read_only = image.startsWith(WriteProtected) ? 1 : 0;
@@ -301,6 +304,20 @@ mountScsiStyle(Drive &drive, Device *dev, bool wasEmpty, const QString &image, C
             insert(dev);
     });
     return folderProblem(result, leftOut);
+}
+
+/* Takes the image out of a SCSI-style drive and tells the machine the
+   medium went; a drive without its device is left alone */
+template <typename Device, typename Drive, typename Close, typename Insert>
+void
+ejectScsiStyle(Drive &drive, Device *dev, Close close, Insert insert)
+{
+    if (!dev)
+        return;
+    close(dev);
+    drive.image_path[0] = 0;
+    if (drive.bus_type)
+        insert(dev);
 }
 
 /* Host drives of this computer that hold CDs */
@@ -707,11 +724,7 @@ rdiskKind()
             [](rdisk_t *d) { rdisk_insert(d); });
     };
     kind.eject = [](int i) {
-        auto *dev = static_cast<rdisk_t *>(rdisk_drives[i].priv);
-        rdisk_disk_close(dev);
-        rdisk_drives[i].image_path[0] = 0;
-        if (rdisk_drives[i].bus_type)
-            rdisk_insert(dev);
+        ejectScsiStyle(rdisk_drives[i], static_cast<rdisk_t *>(rdisk_drives[i].priv), [](rdisk_t *d) { rdisk_disk_close(d); }, [](rdisk_t *d) { rdisk_insert(d); });
     };
     kind.form = [](int i, const QString &) {
         return form(Words::tr("New removable disk"), Words::tr("A blank disk for this drive."),
@@ -777,11 +790,7 @@ moKind()
             [](mo_t *d, char *fn, int *left) { return mo_mount_folder(d, fn, 1, left); }, [](mo_t *d) { mo_insert(d); });
     };
     kind.eject = [](int i) {
-        auto *dev = static_cast<mo_t *>(mo_drives[i].priv);
-        mo_disk_close(dev);
-        mo_drives[i].image_path[0] = 0;
-        if (mo_drives[i].bus_type)
-            mo_insert(dev);
+        ejectScsiStyle(mo_drives[i], static_cast<mo_t *>(mo_drives[i].priv), [](mo_t *d) { mo_disk_close(d); }, [](mo_t *d) { mo_insert(d); });
     };
     kind.form = [](int i, const QString &) {
         return form(Words::tr("New magneto-optical disk"), Words::tr("A blank disk for this drive."),
@@ -839,7 +848,14 @@ tapeKind()
     kind.image          = [](int i) { return fromC(tape_drives[i].image_path); };
     kind.writeProtected = [](int i) { return fromC(tape_drives[i].image_path).startsWith(WriteProtected) || tape_drives[i].read_only; };
     kind.history        = [](int i) { return historyIn(tape_drives[i].image_history); };
-    kind.previous       = [](int i) { return fromC(tape_drives[i].prev_image_path); };
+    /* A tape on the floppy controller or a parallel port has none of
+       before: what is still set for the drive goes back in */
+    kind.previous = [](int i) {
+        if ((tape_drives[i].bus_type != TAPE_BUS_FDC) && (tape_drives[i].bus_type != TAPE_BUS_LPT))
+            return fromC(tape_drives[i].prev_image_path);
+        const QString image = fromC(tape_drives[i].image_path);
+        return (tape_drives[i].read_only && !image.isEmpty() && !image.startsWith(WriteProtected)) ? WriteProtected + image : image;
+    };
     kind.mount          = [](int i, const QString &image) {
         /* The floppy-tape and Ditto cores take care of their own images */
         if ((tape_drives[i].bus_type == TAPE_BUS_FDC) || (tape_drives[i].bus_type == TAPE_BUS_LPT)) {
@@ -859,11 +875,7 @@ tapeKind()
             tape_drive_eject(i);
             return;
         }
-        auto *dev = static_cast<tape_t *>(tape_drives[i].priv);
-        tape_disk_close(dev);
-        tape_drives[i].image_path[0] = 0;
-        if (tape_drives[i].bus_type)
-            tape_insert(dev);
+        ejectScsiStyle(tape_drives[i], static_cast<tape_t *>(tape_drives[i].priv), [](tape_t *d) { tape_disk_close(d); }, [](tape_t *d) { tape_insert(d); });
     };
     kind.form = [](int i, const QString &) {
         return form(Words::tr("New tape"), Words::tr("A blank tape for this drive."),
@@ -915,11 +927,7 @@ mdKind()
             nullptr, [](md_t *d) { md_insert(d); });
     };
     kind.eject = [](int i) {
-        auto *dev = static_cast<md_t *>(md_drives[i].priv);
-        md_disk_close(dev);
-        md_drives[i].image_path[0] = 0;
-        if (md_drives[i].bus_type)
-            md_insert(dev);
+        ejectScsiStyle(md_drives[i], static_cast<md_t *>(md_drives[i].priv), [](md_t *d) { md_disk_close(d); }, [](md_t *d) { md_insert(d); });
     };
     kind.form = [](int, const QString &) {
         return form(Words::tr("New MD DATA disc"), Words::tr("For the MD DATA drive."),

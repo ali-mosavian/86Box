@@ -16,7 +16,12 @@ import Beigebox.Ui
 Rectangle {
     id: strip
 
-    property Devices devices: null
+    // The running machine, whose devices it shows; the gallery gives
+    // devices alone
+    property Machine machine: null
+    property Devices devices: machine ? machine.devices : null
+    // In the full-screen bar
+    property bool compact: false
     // Asks for files and folders: any object with FilePicker's open()
     property var filePicker: picker
     // The window's own items for the middle of the strip, such as its

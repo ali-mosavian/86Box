@@ -59,6 +59,8 @@ Popover {
                 from: root.sound ? root.sound.minGain : -18
                 // As loud as the machine makes it, 100%, at most
                 to: 0
+                stepSize: 1
+                snapMode: T.Slider.SnapAlways
                 value: root.sound ? root.sound.volume : 0
                 enabled: root.sound && !root.sound.muted
                 onMoved: root.sound.volume = value
@@ -140,6 +142,8 @@ Popover {
                                 anchors.verticalCenter: parent.verticalCenter
                                 from: root.sound.minGain
                                 to: root.sound.maxGain
+                                stepSize: 1
+                                snapMode: T.Slider.SnapAlways
                                 value: sourceRow.modelData.gain
                                 onMoved: root.sound.setGain(sourceRow.index, value)
                                 Accessible.name: sourceRow.modelData.name

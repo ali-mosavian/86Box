@@ -136,6 +136,9 @@ add_library(plat STATIC
 
 add_library(ui STATIC
     qt_ui.cpp
+    qt_machine_host.cpp
+    qt_machine_host.hpp
+    qt_machine_media.cpp
 
     qt_mainwindow.cpp
     qt_mainwindow.hpp
@@ -827,10 +830,6 @@ foreach(po_file ${po_files})
     list(APPEND QM_FILES "${po_file}")
 endforeach()
 
-# The emulator's status bar hooks and media callbacks, which reach the device
-# strip when there is one
-target_sources(ui PRIVATE qt_machine_statusbar.cpp qt_machine_statusbar.hpp qt_machine_media.cpp)
-
 # The Qt Quick UI. It grows beside the widget UI until it can replace it.
 if(QUICK_UI)
     find_package(Qt6 COMPONENTS Qml Quick QuickControls2 Svg REQUIRED)
@@ -838,10 +837,21 @@ if(QUICK_UI)
     target_sources(ui PRIVATE qt_quick.cpp qt_quick.hpp qt_vmmanager_library.cpp qt_vmmanager_library.hpp
         qt_vmmanager_hardware.cpp qt_vmmanager_hardware.hpp qt_vmmanager_checks.cpp qt_vmmanager_checks.hpp
         qt_vmmanager_setups.cpp qt_vmmanager_setups.hpp
-        qt_userromset.cpp qt_userromset.hpp qt_romfolder.cpp qt_romfolder.hpp
-        qt_machine_devicemenus.cpp qt_machine_devicemenus.hpp qt_machine_history.cpp qt_machine_history.hpp
-        qt_machine_images.cpp qt_machine_images.hpp qt_machine_lights.cpp qt_machine_lights.hpp qt_machine_rate.hpp qt_machine_disksets.cpp qt_machine_disksets.hpp qt_machine_drives.cpp qt_machine_drives.hpp qt_machine_ports.cpp
+        qt_userromset.cpp qt_userromset.hpp qt_romfolder.cpp qt_romfolder.hpp)
+    # The running machine's device strip
+    target_sources(ui PRIVATE qt_machine_devicemenus.cpp qt_machine_devicemenus.hpp qt_machine_history.cpp qt_machine_history.hpp
+        qt_machine_images.cpp qt_machine_images.hpp qt_machine_lights.cpp qt_machine_lights.hpp qt_machine_rate.hpp
+        qt_machine_disksets.cpp qt_machine_disksets.hpp qt_machine_drives.cpp qt_machine_drives.hpp qt_machine_ports.cpp
         qt_machine_devices.cpp qt_machine_devices.hpp qt_machine_sound.cpp qt_machine_sound.hpp)
+    # The running machine's window
+    target_sources(ui PRIVATE qt_machine_window.cpp qt_machine_window.hpp
+        qt_machine_emulator.cpp qt_machine_emulator.hpp qt_machine_frames.cpp qt_machine_frames.hpp
+        qt_machine_input.cpp qt_machine_input.hpp qt_machine_keys.cpp qt_machine_keys.hpp
+        qt_machine_messages.cpp qt_machine_messages.hpp qt_machine_pointer.cpp qt_machine_pointer.hpp
+        qt_machine_shortcuts.cpp qt_machine_shortcuts.hpp)
+    if (UNIX AND NOT APPLE AND NOT HAIKU)
+        target_sources(ui PRIVATE qt_machine_xinput2.cpp)
+    endif()
     # The ready-made setups: a configuration and a picture each
     qt_add_resources(ui "setups" PREFIX "/setups" BASE setups FILES
         setups/ibmpc.cfg setups/ibmpc.svg
@@ -851,7 +861,10 @@ if(QUICK_UI)
         setups/win98.cfg setups/win98.svg
         setups/winxp.cfg setups/winxp.svg)
     target_compile_definitions(plat PRIVATE USE_QUICK_UI)
+    # The media callbacks go through the device strip's drives
     set_source_files_properties(qt_machine_media.cpp PROPERTIES COMPILE_DEFINITIONS USE_QUICK_UI)
+    # qt_main opens the machine's Qt Quick window
+    target_link_libraries(plat PRIVATE bbquick)
     target_link_libraries(ui PRIVATE bbquick bbquickplugin Qt6::Qml Qt6::Quick)
     if(QT_STATIC)
         # A static Qt needs the QML modules the UI imports linked in. Qt

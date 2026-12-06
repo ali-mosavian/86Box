@@ -109,7 +109,7 @@ Menu {
                     "danger": entry.danger || false,
                     "enabled": entry.enabled !== false,
                     "checkable": kind === "check" || kind === "radio",
-                    "exclusive": kind === "radio",
+                    "radio": kind === "radio",
                     "ticked": entry.checked || false,
                     "reserveIcon": icons
                 })
