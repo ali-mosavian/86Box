@@ -403,11 +403,12 @@ Window {
 
         function ask(title, text, action, canStopAsking, yes) {
             // A question from outside, such as the library's, brings the
-            // window back to be answered
-            if (!root.visible) {
+            // window back, or to the front from behind another, to be
+            // answered
+            if (!root.visible)
                 root.show()
-                root.requestActivate()
-            }
+            root.raise()
+            root.requestActivate()
             confirm.title = title
             confirm.text = text
             confirm.action = action

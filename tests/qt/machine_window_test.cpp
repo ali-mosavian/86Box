@@ -23,6 +23,7 @@
 #include <QGuiApplication>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QWindow>
 
 using namespace machineui;
 
@@ -454,6 +455,20 @@ TEST_F(MachineWindowTest, TheLibrarysTurnOffAsksAsTheWindowsDoes)
     machine.calls.clear();
     emit machine.commandTriggered(QStringLiteral("turn_off"));
     EXPECT_EQ(machine.calls, QStringList({ "turnOff" }));
+}
+
+/* An open window behind another, such as the Library, comes to the front
+   to ask the Library's question */
+TEST_F(MachineWindowTest, TheLibrarysQuestionBringsTheOpenWindowToTheFront)
+{
+    QWindow library;
+    library.resize(200, 200);
+    library.show();
+    library.requestActivate();
+    ASSERT_TRUE(QTest::qWaitFor([&library] { return QGuiApplication::focusWindow() == &library; }, 1000));
+    emit machine.commandTriggered(QStringLiteral("turn_off"));
+    EXPECT_TRUE(QTest::qWaitFor([this] { return QGuiApplication::focusWindow() == window; }, 1000));
+    EXPECT_TRUE(texts().contains("Turn MS-DOS 6.22 off now?"));
 }
 
 /* Shutting the running machine down by closing is quitting it: the quit
