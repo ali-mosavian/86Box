@@ -346,6 +346,8 @@ void     ati_regs_store(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t m
 /* An access to the dword at off with the lanes in mask, traced on path. */
 uint32_t ati_regs_read(ati_regs_t *regs, ati_trace_path_t path, uint32_t off, uint32_t mask);
 void     ati_regs_write(ati_regs_t *regs, ati_trace_path_t path, uint32_t off, uint32_t val, uint32_t mask);
+/* The first byte and the bytes of the contiguous lanes in mask. */
+void ati_regs_span(uint32_t mask, uint32_t *first, unsigned *size);
 /* A CPU access of size bytes at addr, val in its low bytes. */
 uint32_t ati_regs_cpu_read(ati_regs_t *regs, ati_trace_path_t path, uint32_t addr, unsigned size);
 void     ati_regs_cpu_write(ati_regs_t *regs, ati_trace_path_t path, uint32_t addr, uint32_t val, unsigned size);

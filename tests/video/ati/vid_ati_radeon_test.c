@@ -1,0 +1,240 @@
+/* The Radeon 7000 PCI (vid_ati_radeon.c) through its bus hooks, on the
+   Rage 128 harness's host stubs: the configuration space the board shows,
+   the decodes its BARs open, the register file with the MM_INDEX, PLL
+   and configuration windows, video memory mirrored across BAR0, and the
+   trace. */
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
+#include <86box/86box.h>
+#include <86box/pci.h>
+#include "../../../src/video/ati/vid_ati_radeon.h"
+#include "cpu.h"
+
+cpu_state_t cpu_state;
+
+/* From the harness's host stubs. */
+extern uint8_t (*harness_pci_read)(int func, int addr, int len, void *priv);
+extern void (*harness_pci_write)(int func, int addr, int len, uint8_t val, void *priv);
+extern int harness_cfg_memory_mb;
+extern int harness_io_count(uint16_t port);
+
+extern const device_t ati_radeon7000_pci_device;
+
+static unsigned failures;
+
+#define CHECK(c)                                       \
+    do {                                               \
+        if (!(c)) {                                    \
+            fprintf(stderr, "%d: %s\n", __LINE__, #c); \
+            failures++;                                \
+        }                                              \
+    } while (0)
+
+static char     lines[256][160];
+static unsigned nlines;
+
+void
+always_log(const char *fmt, ...)
+{
+    va_list ap;
+
+    va_start(ap, fmt);
+    if (nlines < (sizeof(lines) / sizeof(lines[0])))
+        vsnprintf(lines[nlines++], sizeof(lines[0]), fmt, ap);
+    va_end(ap);
+}
+
+static int
+logged(const char *want)
+{
+    for (unsigned i = 0; i < nlines; i++) {
+        if (!strcmp(lines[i], want))
+            return 1;
+    }
+    fprintf(stderr, "not logged: \"%s\"", want);
+    return 0;
+}
+
+#define LFB  0xe0000000
+#define REGS 0xe8000000
+#define IO   0xd000
+
+static radeon_t *dev;
+
+static uint32_t
+cfg32(int addr)
+{
+    uint32_t v = 0;
+
+    for (int i = 0; i < 4; i++)
+        v |= (uint32_t) harness_pci_read(0, addr + i, 1, dev) << (i * 8);
+    return v;
+}
+
+static void
+cfg_wr32(int addr, uint32_t val)
+{
+    for (int i = 0; i < 4; i++)
+        harness_pci_write(0, addr + i, 1, (uint8_t) (val >> (i * 8)), dev);
+}
+
+static uint32_t
+rd(uint32_t off)
+{
+    return dev->mmio_mapping.read_l(REGS + off, dev);
+}
+
+static void
+wr(uint32_t off, uint32_t val)
+{
+    dev->mmio_mapping.write_l(REGS + off, val, dev);
+}
+
+static void
+open_board(const char *trace)
+{
+    if (trace)
+        setenv("BOX_VIDEO_TRACE", trace, 1);
+    else
+        unsetenv("BOX_VIDEO_TRACE");
+    nlines                = 0;
+    harness_cfg_memory_mb = 32;
+    dev                   = ati_radeon7000_pci_device.init(&ati_radeon7000_pci_device);
+}
+
+/* The board as lspci shows a Radeon 7000 PCI, and the decodes its BARs
+   size to. */
+static void
+config_tests(void)
+{
+    open_board(NULL);
+    CHECK(cfg32(0x00) == 0x51591002 && cfg32(0x08) == 0x03000000);
+    CHECK(cfg32(0x04) == 0x02900080);
+    CHECK(cfg32(0x2c) == 0x51591002 && cfg32(0x4c) == 0x51591002);
+    CHECK(cfg32(0x34) == 0x50 && cfg32(0x50) == 0x06020001 && cfg32(0x58) == 0x00205002);
+    CHECK(cfg32(0x5c) == 0x2f000200 && cfg32(0x60) == 0x00000200);
+    CHECK(cfg32(0x3c) == 0x000801ff);
+
+    for (int addr = 0x10; addr <= 0x18; addr += 4)
+        cfg_wr32(addr, 0xffffffff);
+    cfg_wr32(0x30, 0xffffffff);
+    CHECK(cfg32(0x10) == 0xf8000008 && cfg32(0x14) == 0xffffff01 && cfg32(0x18) == 0xffff0000);
+    CHECK(cfg32(0x30) == 0xfffe0001);
+
+    /* The decodes open with COMMAND. */
+    cfg_wr32(0x10, LFB);
+    cfg_wr32(0x14, IO | 1);
+    cfg_wr32(0x18, REGS);
+    CHECK(!dev->lfb_mapping.enable && !dev->mmio_mapping.enable && !harness_io_count(IO));
+    harness_pci_write(0, 0x04, 1, PCI_COMMAND_IO | PCI_COMMAND_MEM, dev);
+    CHECK(dev->lfb_mapping.enable && dev->lfb_mapping.base == LFB && dev->lfb_mapping.size == RADEON_LFB_SIZE);
+    CHECK(dev->mmio_mapping.enable && dev->mmio_mapping.base == REGS && dev->mmio_mapping.size == RADEON_REGS_SIZE);
+    CHECK(harness_io_count(IO) == 1 && harness_io_count(IO + 0xff) == 1 && !harness_io_count(IO + 0x100));
+    harness_pci_write(0, 0x04, 1, 0, dev);
+    CHECK(!dev->lfb_mapping.enable && !dev->mmio_mapping.enable && !harness_io_count(IO));
+    ati_radeon7000_pci_device.close(dev);
+}
+
+static void
+open_decoded(const char *trace)
+{
+    open_board(trace);
+    cfg_wr32(0x10, LFB);
+    cfg_wr32(0x14, IO | 1);
+    cfg_wr32(0x18, REGS);
+    harness_pci_write(0, 0x04, 1, PCI_COMMAND_IO | PCI_COMMAND_MEM, dev);
+}
+
+/* The register file, its windows, and video memory. */
+static void
+register_tests(void)
+{
+    open_decoded(NULL);
+
+    /* An unmodelled register keeps what is written, lane by lane. */
+    wr(0x0140, 0x12345678);
+    dev->mmio_mapping.write_b(REGS + 0x0141, 0xab, dev);
+    CHECK(rd(0x0140) == 0x1234ab78);
+
+    /* MM_DATA reaches the register at MM_INDEX, or with MM_APER the video
+       memory there. */
+    wr(RADEON_MM_INDEX, 0x0140);
+    CHECK(rd(RADEON_MM_DATA) == 0x1234ab78);
+    wr(RADEON_MM_DATA, 0xcafef00d);
+    CHECK(rd(0x0140) == 0xcafef00d);
+    wr(RADEON_MM_INDEX, RADEON_MM_APER | 0x100);
+    wr(RADEON_MM_DATA, 0x44332211);
+    dev->mmio_mapping.write_b(REGS + RADEON_MM_DATA + 2, 0x99, dev);
+    CHECK(dev->svga.vram[0x100] == 0x11 && dev->svga.vram[0x102] == 0x99 && dev->svga.vram[0x103] == 0x44);
+    CHECK(dev->mmio_mapping.read_w(REGS + RADEON_MM_DATA + 2, dev) == 0x4499);
+
+    /* CLOCK_CNTL_DATA reaches the PLL register CLOCK_CNTL_INDEX selects,
+       and takes a write only with PLL_WR_EN. */
+    wr(RADEON_CLOCK_CNTL_INDEX, 0x0d);
+    wr(RADEON_CLOCK_CNTL_DATA, 0xffffffff);
+    CHECK(rd(RADEON_CLOCK_CNTL_DATA) == 0);
+    dev->mmio_mapping.write_b(REGS + RADEON_CLOCK_CNTL_INDEX, 0x0d | RADEON_PLL_WR_EN, dev);
+    wr(RADEON_CLOCK_CNTL_DATA, 0x00ff8000);
+    dev->mmio_mapping.write_b(REGS + RADEON_CLOCK_CNTL_DATA + 3, 0x07, dev);
+    CHECK(rd(RADEON_CLOCK_CNTL_DATA) == 0x07ff8000 && ati_regs_stored(&dev->pll, 0x0d << 2) == 0x07ff8000);
+    dev->mmio_mapping.write_w(REGS + RADEON_CLOCK_CNTL_INDEX, 0x0302, dev);
+    CHECK((rd(RADEON_CLOCK_CNTL_INDEX) & 0xffff) == 0x0302);
+    wr(RADEON_CLOCK_CNTL_INDEX, 0xffffffff);
+    CHECK(rd(RADEON_CLOCK_CNTL_INDEX) == RADEON_PLL_INDEX_RW);
+
+    /* The configuration space at F00h, read only. */
+    CHECK(rd(0x0f00) == 0x51591002 && rd(0x0f34) == 0x50 && rd(0x0f10) == LFB + 8);
+    wr(0x0f2c, 0);
+    CHECK(rd(0x0f2c) == 0x51591002);
+
+    /* Video memory through BAR0, mirrored past the memory fitted. */
+    dev->lfb_mapping.write_l(LFB + 0x200, 0x87654321, dev);
+    CHECK(dev->svga.vram[0x200] == 0x21 && dev->svga.vram[0x203] == 0x87);
+    CHECK(dev->lfb_mapping.read_l(LFB + (32 << 20) + 0x200, dev) == 0x87654321);
+    CHECK(dev->lfb_mapping.read_w(LFB + 0x201, dev) == 0x6543);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* Under BOX_VIDEO_TRACE each access is a line; video memory only with
+   "fb" in it. */
+static void
+trace_tests(void)
+{
+    CS           = 0xc000;
+    cpu_state.pc = 0x0042;
+    open_decoded("1");
+    nlines = 0;
+    wr(0x0150, 7);
+    wr(RADEON_CLOCK_CNTL_INDEX, 0x14);
+    (void) rd(RADEON_CLOCK_CNTL_DATA);
+    dev->lfb_mapping.write_b(LFB, 1, dev);
+    dev->svga.video_out(0x3c2, 0x01, dev);
+    CHECK(logged("RADEON MMIO W [c000:00000042] off=0150 size=4 value=00000007 unclaimed\n"));
+    CHECK(logged("RADEON MMIO W [c000:00000042] off=0008 size=4 value=00000014\n"));
+    CHECK(logged("RADEON PLL R [c000:00000042] index=14 size=4 value=00000000 unclaimed\n"));
+    CHECK(logged("RADEON MMIO R [c000:00000042] off=000c size=4 value=00000000\n"));
+    CHECK(logged("RADEON VGA W [c000:00000042] port=3c2 size=1 value=01\n"));
+    for (unsigned i = 0; i < nlines; i++)
+        CHECK(!strstr(lines[i], " FB "));
+    ati_radeon7000_pci_device.close(dev);
+
+    open_decoded("fb");
+    nlines = 0;
+    dev->lfb_mapping.write_b(LFB + 0x10, 0x5a, dev);
+    CHECK(logged("RADEON FB W [c000:00000042] addr=00000010 size=1 value=5a\n"));
+    ati_radeon7000_pci_device.close(dev);
+}
+
+int
+main(void)
+{
+    config_tests();
+    register_tests();
+    trace_tests();
+    printf("ATI Radeon 7000 PCI: %u failures\n", failures);
+    return failures != 0;
+}

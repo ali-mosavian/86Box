@@ -1,0 +1,75 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          ATI Radeon R100 family: the chip's state and the registers
+ *          its blocks share. Offsets and fields follow the Mobility M6
+ *          Register Reference Guide and xf86-video-ati's radeon_reg.h.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#ifndef VIDEO_ATI_RADEON_H
+#define VIDEO_ATI_RADEON_H
+
+#include <stdint.h>
+#include <86box/device.h>
+#include <86box/mem.h>
+#include <86box/rom.h>
+#include <86box/timer.h>
+#include <86box/video.h>
+#include <86box/vid_svga.h>
+#include "vid_ati.h"
+
+/* The apertures. BAR0 decodes 128 MB on every R100 board, whatever the
+   memory fitted; BAR2 64 KB on the RV100; BAR1 256 bytes of I/O, the
+   registers' first 256 bytes (lspci of the boards). */
+#define RADEON_LFB_SIZE  0x08000000
+#define RADEON_REGS_SIZE 0x00010000
+#define RADEON_IO_SIZE   0x00000100
+#define RADEON_ROM_SIZE  0x00020000 /* the flash: 128 KB */
+#define RADEON_PLL_SIZE  0x00000100 /* 64 PLL registers */
+
+/* The ROM based straps: the subsystem ids at 74h-77h (M6 pinout
+   specification, Table 2-25). */
+#define RADEON_ROM_STRAP_SUBSYS 0x74
+
+/* The register windows (M6 RRG: MM_INDEX, MM_DATA, CLOCK_CNTL_INDEX and
+   CLOCK_CNTL_DATA). */
+#define RADEON_MM_INDEX          0x0000
+#define RADEON_MM_DATA           0x0004
+#define RADEON_CLOCK_CNTL_INDEX  0x0008
+#define RADEON_CLOCK_CNTL_DATA   0x000c
+#define RADEON_CONFIG_MIRROR     0x0f00 /* PCI configuration space, read only */
+#define RADEON_CONFIG_MIRROR_END 0x0fff
+
+#define RADEON_MM_APER           0x80000000 /* MM_INDEX: MM_DATA reaches video memory */
+#define RADEON_MM_ADDR           0x7fffffff
+#define RADEON_PLL_ADDR          0x0000003f /* CLOCK_CNTL_INDEX */
+#define RADEON_PLL_WR_EN         0x00000080
+#define RADEON_PLL_INDEX_RW      0x000003bf /* PLL_ADDR, PLL_WR_EN and PPLL_DIV_SEL */
+
+typedef struct radeon_t {
+    svga_t        svga;
+    rom_t         bios_rom;
+    mem_mapping_t lfb_mapping;  /* BAR0 */
+    mem_mapping_t mmio_mapping; /* BAR2 */
+
+    ati_pci_t   pci; /* the configuration space (vid_ati_pci.c) */
+    ati_regs_t  regs;
+    ati_regs_t  pll; /* the PLL registers behind CLOCK_CNTL_INDEX and _DATA */
+    ati_trace_t trace;
+    int         trace_fb; /* BOX_VIDEO_TRACE=fb: video memory too */
+
+    uint8_t  pci_slot;
+    uint32_t io_mapped; /* the I/O BAR's base while it decodes; 0: none */
+    uint32_t vram_size;
+    uint32_t vram_mask;
+} radeon_t;
+
+#endif /*VIDEO_ATI_RADEON_H*/

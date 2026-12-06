@@ -39,9 +39,8 @@ lanes(uint32_t off, unsigned size)
     return ((size >= 4) ? 0xffffffffu : ((1u << (size * 8)) - 1)) << ((off & 3) * 8);
 }
 
-/* The byte offset and size of the lanes in mask, which are contiguous. */
-static void
-span(uint32_t mask, uint32_t *first, unsigned *size)
+void
+ati_regs_span(uint32_t mask, uint32_t *first, unsigned *size)
 {
     *first = 0;
     *size  = 0;
@@ -84,7 +83,7 @@ trace(ati_regs_t *regs, ati_trace_path_t path, int write, uint32_t off, uint32_t
 
     if (!regs->trace || !regs->trace->on || !mask)
         return;
-    span(mask, &first, &size);
+    ati_regs_span(mask, &first, &size);
     ati_trace_access(regs->trace, path, write, off + first, size, (val & mask) >> (first * 8), gap);
 }
 

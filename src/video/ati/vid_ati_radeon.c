@@ -1,0 +1,621 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          ATI Radeon R100 family: the Radeon 7000 PCI (RV100).
+ *
+ *          The board as far as ATI's firmware and drivers have shown
+ *          it: the configuration space, the video BIOS, the VGA core,
+ *          the register file with its MM_INDEX and PLL windows, and
+ *          video memory. A register no block models keeps what is
+ *          written, and under BOX_VIDEO_TRACE every access is logged
+ *          with the guest's CS:EIP (vid_ati_trace.c), so a run shows
+ *          the next register the model has to learn.
+ *
+ *          Relevant literature:
+ *
+ *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
+ *              RRG-216M6-00-01OEM Rev 0.01, August 2000. Cited as "M6
+ *              RRG".
+ *
+ *          [2] xf86-video-ati, src/radeon_reg.h (MIT licence): register
+ *              offsets and fields.
+ *
+ *          [3] lspci listings of Radeon 7000 boards: linux-hardware.org
+ *              probes and Red Hat bugzilla attachment 301902 (the raw
+ *              configuration space of a Diamond Radeon 7000 PCI).
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
+#include <86box/86box.h>
+#include <86box/device.h>
+#include <86box/io.h>
+#include <86box/mem.h>
+#include <86box/pci.h>
+#include <86box/plat_unused.h>
+#include <86box/rom.h>
+#include <86box/timer.h>
+#include <86box/video.h>
+#include <86box/vid_svga.h>
+#include "vid_ati_radeon.h"
+
+/* The boards: the BIOS image, the PCI identity and the bus. */
+typedef struct radeon_board_t {
+    const char    *rom_path;
+    ati_pci_desc_t pci;
+} radeon_board_t;
+
+enum {
+    RADEON_BOARD_7000_PCI
+};
+
+/* The Radeon 7000 PCI as lspci and the raw configuration bytes of a
+   Diamond board show it [3]: STATUS 0290h, power management at 50h ending
+   the list, the AGP block at 58h unlinked and without rates, SBA_EN
+   reading 1 in AGP_COMMAND, PMC 0602h. ADAPTER_ID_W at 4Ch reads back the
+   subsystem. COMMAND's high byte: SERR_EN and FAST_B2B_EN (M6 RRG:
+   COMMAND). */
+static const radeon_board_t radeon_boards[] = {
+    [RADEON_BOARD_7000_PCI] = {
+                               .rom_path = "roms/video/ati_radeon/radeon7000_pci.bin",
+                               .pci      = {
+                 .device_id       = 0x5159,
+                 .status          = PCI_STATUS_L_CAPAB | PCI_STATUS_L_FAST_B2B,
+                 .command_h       = PCI_COMMAND_H_SERR | PCI_COMMAND_H_FAST_B2B,
+                 .adapter_id_w_rd = 1,
+                 .lfb_size        = RADEON_LFB_SIZE,
+                 .reg_size        = RADEON_REGS_SIZE,
+                 .caps            = {
+                                .agp_at           = ATI_PCI_RADEON_AGP_CAP,
+                                .pm_at            = ATI_PCI_RADEON_PM_CAP,
+                                .agp_rev          = 0x20,
+                                .agp_unlinked     = 1,
+                                .agp_status       = 0x2f000200,
+                                .agp_command      = 0xff000107,
+                                .agp_command_ones = 0x00000200,
+                                .pmc              = 0x0602,
+            },
+        },
+                               },
+};
+
+static video_timings_t timing_radeon_pci = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 20, .read_w = 20, .read_l = 21 };
+
+/* ------------------------------------------------------------------ */
+/* Video memory through BAR0, which mirrors it across its 128 MB.      */
+/* ------------------------------------------------------------------ */
+static uint32_t
+radeon_fb_read(radeon_t *dev, uint32_t addr, unsigned size)
+{
+    uint32_t val = 0;
+
+    for (unsigned i = 0; i < size; i++)
+        val |= (uint32_t) dev->svga.vram[(addr + i) & dev->vram_mask] << (i * 8);
+    if (dev->trace_fb)
+        ati_trace_access(&dev->trace, ATI_TRACE_FB, 0, addr, size, val, 0);
+    return val;
+}
+
+static void
+radeon_fb_write(radeon_t *dev, uint32_t addr, uint32_t val, unsigned size)
+{
+    if (dev->trace_fb)
+        ati_trace_access(&dev->trace, ATI_TRACE_FB, 1, addr, size, val, 0);
+    for (unsigned i = 0; i < size; i++)
+        dev->svga.vram[(addr + i) & dev->vram_mask] = (uint8_t) (val >> (i * 8));
+    ati_mark_changed(&dev->svga, dev->vram_mask, addr, size);
+}
+
+static uint8_t
+radeon_lfb_readb(uint32_t addr, void *priv)
+{
+    radeon_t *dev = (radeon_t *) priv;
+
+    return radeon_fb_read(dev, addr - dev->pci.bar[ATI_PCI_LFB], 1);
+}
+
+static uint16_t
+radeon_lfb_readw(uint32_t addr, void *priv)
+{
+    radeon_t *dev = (radeon_t *) priv;
+
+    return radeon_fb_read(dev, addr - dev->pci.bar[ATI_PCI_LFB], 2);
+}
+
+static uint32_t
+radeon_lfb_readl(uint32_t addr, void *priv)
+{
+    radeon_t *dev = (radeon_t *) priv;
+
+    return radeon_fb_read(dev, addr - dev->pci.bar[ATI_PCI_LFB], 4);
+}
+
+static void
+radeon_lfb_writeb(uint32_t addr, uint8_t val, void *priv)
+{
+    radeon_t *dev = (radeon_t *) priv;
+
+    radeon_fb_write(dev, addr - dev->pci.bar[ATI_PCI_LFB], val, 1);
+}
+
+static void
+radeon_lfb_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    radeon_t *dev = (radeon_t *) priv;
+
+    radeon_fb_write(dev, addr - dev->pci.bar[ATI_PCI_LFB], val, 2);
+}
+
+static void
+radeon_lfb_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    radeon_t *dev = (radeon_t *) priv;
+
+    radeon_fb_write(dev, addr - dev->pci.bar[ATI_PCI_LFB], val, 4);
+}
+
+/* ------------------------------------------------------------------ */
+/* The register windows.                                               */
+/* ------------------------------------------------------------------ */
+/* MM_DATA reaches the register or, with MM_APER set, the video memory
+   byte at MM_INDEX's address (M6 RRG: MM_INDEX). The index is a byte
+   address; the access keeps MM_DATA's lanes. */
+static int
+radeon_mm_data_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t *val)
+{
+    radeon_t      *dev   = (radeon_t *) regs->priv;
+    const uint32_t index = ati_regs_stored(regs, RADEON_MM_INDEX);
+    uint32_t       first;
+    unsigned       size;
+
+    (void) off;
+    if (!(index & RADEON_MM_APER)) {
+        *val = ati_regs_read(regs, ATI_TRACE_INDEX, index & RADEON_MM_ADDR, mask);
+        return 1;
+    }
+    ati_regs_span(mask, &first, &size);
+    *val = radeon_fb_read(dev, (index & RADEON_MM_ADDR & ~3u) + first, size) << (first * 8);
+    return 1;
+}
+
+static int
+radeon_mm_data_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
+{
+    radeon_t      *dev   = (radeon_t *) regs->priv;
+    const uint32_t index = ati_regs_stored(regs, RADEON_MM_INDEX);
+    uint32_t       first;
+    unsigned       size;
+
+    (void) off;
+    if (!(index & RADEON_MM_APER)) {
+        ati_regs_write(regs, ATI_TRACE_INDEX, index & RADEON_MM_ADDR, val, mask);
+        return 1;
+    }
+    ati_regs_span(mask, &first, &size);
+    radeon_fb_write(dev, (index & RADEON_MM_ADDR & ~3u) + first, val >> (first * 8), size);
+    return 1;
+}
+
+/* CLOCK_CNTL_DATA reaches the PLL register CLOCK_CNTL_INDEX selects; a
+   write lands only with PLL_WR_EN set (M6 RRG: CLOCK_CNTL_INDEX). */
+static int
+radeon_pll_data_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t *val)
+{
+    radeon_t      *dev   = (radeon_t *) regs->priv;
+    const uint32_t index = ati_regs_stored(regs, RADEON_CLOCK_CNTL_INDEX);
+
+    (void) off;
+    *val = ati_regs_read(&dev->pll, ATI_TRACE_PLL, (index & RADEON_PLL_ADDR) << 2, mask);
+    return 1;
+}
+
+static int
+radeon_pll_data_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
+{
+    radeon_t      *dev   = (radeon_t *) regs->priv;
+    const uint32_t index = ati_regs_stored(regs, RADEON_CLOCK_CNTL_INDEX);
+
+    (void) off;
+    if (index & RADEON_PLL_WR_EN)
+        ati_regs_write(&dev->pll, ATI_TRACE_PLL, (index & RADEON_PLL_ADDR) << 2, val, mask);
+    return 1;
+}
+
+/* The configuration space reads at F00h-FFFh (xf86-video-ati
+   radeon_reg.h: the PCI mirror); writes there change nothing. */
+static int
+radeon_mirror_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t *val)
+{
+    const radeon_t *dev = (radeon_t *) regs->priv;
+
+    (void) mask;
+    *val = 0;
+    for (int i = 0; i < 4; i++)
+        *val |= (uint32_t) ati_pci_read(&dev->pci, (int) (off - RADEON_CONFIG_MIRROR + i)) << (i * 8);
+    return 1;
+}
+
+static int
+radeon_mirror_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
+{
+    (void) regs;
+    (void) off;
+    (void) val;
+    (void) mask;
+    return 1;
+}
+
+static const ati_regs_block_t radeon_blocks[] = {
+    { RADEON_MM_DATA,         RADEON_MM_DATA,           radeon_mm_data_read,  radeon_mm_data_write  },
+    { RADEON_CLOCK_CNTL_DATA, RADEON_CLOCK_CNTL_DATA,   radeon_pll_data_read, radeon_pll_data_write },
+    { RADEON_CONFIG_MIRROR,   RADEON_CONFIG_MIRROR_END, radeon_mirror_read,   radeon_mirror_write   },
+};
+
+static const ati_regs_def_t radeon_defs[] = {
+    { RADEON_MM_INDEX,         0, 0xffffffff          },
+    { RADEON_CLOCK_CNTL_INDEX, 0, RADEON_PLL_INDEX_RW },
+};
+
+/* ------------------------------------------------------------------ */
+/* The register apertures: BAR2, and the I/O BAR's 256 bytes.           */
+/* ------------------------------------------------------------------ */
+static uint8_t
+radeon_mmio_readb(uint32_t addr, void *priv)
+{
+    radeon_t *dev = (radeon_t *) priv;
+
+    return ati_regs_cpu_read(&dev->regs, ATI_TRACE_MMIO, addr - dev->pci.bar[ATI_PCI_REGS], 1);
+}
+
+static uint16_t
+radeon_mmio_readw(uint32_t addr, void *priv)
+{
+    radeon_t *dev = (radeon_t *) priv;
+
+    return ati_regs_cpu_read(&dev->regs, ATI_TRACE_MMIO, addr - dev->pci.bar[ATI_PCI_REGS], 2);
+}
+
+static uint32_t
+radeon_mmio_readl(uint32_t addr, void *priv)
+{
+    radeon_t *dev = (radeon_t *) priv;
+
+    return ati_regs_cpu_read(&dev->regs, ATI_TRACE_MMIO, addr - dev->pci.bar[ATI_PCI_REGS], 4);
+}
+
+static void
+radeon_mmio_writeb(uint32_t addr, uint8_t val, void *priv)
+{
+    radeon_t *dev = (radeon_t *) priv;
+
+    ati_regs_cpu_write(&dev->regs, ATI_TRACE_MMIO, addr - dev->pci.bar[ATI_PCI_REGS], val, 1);
+}
+
+static void
+radeon_mmio_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    radeon_t *dev = (radeon_t *) priv;
+
+    ati_regs_cpu_write(&dev->regs, ATI_TRACE_MMIO, addr - dev->pci.bar[ATI_PCI_REGS], val, 2);
+}
+
+static void
+radeon_mmio_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    radeon_t *dev = (radeon_t *) priv;
+
+    ati_regs_cpu_write(&dev->regs, ATI_TRACE_MMIO, addr - dev->pci.bar[ATI_PCI_REGS], val, 4);
+}
+
+static uint8_t
+radeon_io_inb(uint16_t port, void *priv)
+{
+    radeon_t *dev = (radeon_t *) priv;
+
+    return ati_regs_cpu_read(&dev->regs, ATI_TRACE_IO, (uint32_t) (port - dev->io_mapped), 1);
+}
+
+static uint16_t
+radeon_io_inw(uint16_t port, void *priv)
+{
+    radeon_t *dev = (radeon_t *) priv;
+
+    return ati_regs_cpu_read(&dev->regs, ATI_TRACE_IO, (uint32_t) (port - dev->io_mapped), 2);
+}
+
+static uint32_t
+radeon_io_inl(uint16_t port, void *priv)
+{
+    radeon_t *dev = (radeon_t *) priv;
+
+    return ati_regs_cpu_read(&dev->regs, ATI_TRACE_IO, (uint32_t) (port - dev->io_mapped), 4);
+}
+
+static void
+radeon_io_outb(uint16_t port, uint8_t val, void *priv)
+{
+    radeon_t *dev = (radeon_t *) priv;
+
+    ati_regs_cpu_write(&dev->regs, ATI_TRACE_IO, (uint32_t) (port - dev->io_mapped), val, 1);
+}
+
+static void
+radeon_io_outw(uint16_t port, uint16_t val, void *priv)
+{
+    radeon_t *dev = (radeon_t *) priv;
+
+    ati_regs_cpu_write(&dev->regs, ATI_TRACE_IO, (uint32_t) (port - dev->io_mapped), val, 2);
+}
+
+static void
+radeon_io_outl(uint16_t port, uint32_t val, void *priv)
+{
+    radeon_t *dev = (radeon_t *) priv;
+
+    ati_regs_cpu_write(&dev->regs, ATI_TRACE_IO, (uint32_t) (port - dev->io_mapped), val, 4);
+}
+
+/* ------------------------------------------------------------------ */
+/* The VGA core.                                                       */
+/* ------------------------------------------------------------------ */
+/* Every CRTC index answers until a trace shows which do not. */
+#define RADEON_VGA_CRTC_LAST 0x3f
+
+static uint8_t
+radeon_vga_in(uint16_t addr, void *priv)
+{
+    radeon_t *dev  = (radeon_t *) priv;
+    svga_t   *svga = &dev->svga;
+    uint8_t   val;
+
+    addr = ati_vga_port(svga, addr);
+    switch (addr) {
+        case 0x3d4:
+            val = svga->crtcreg;
+            break;
+        case 0x3d5:
+            val = ati_vga_crtc_read(svga, RADEON_VGA_CRTC_LAST);
+            break;
+        default:
+            val = svga_in(addr, svga);
+            break;
+    }
+    ati_trace_access(&dev->trace, ATI_TRACE_VGA, 0, addr, 1, val, 0);
+    return val;
+}
+
+static void
+radeon_vga_out(uint16_t addr, uint8_t val, void *priv)
+{
+    radeon_t *dev  = (radeon_t *) priv;
+    svga_t   *svga = &dev->svga;
+
+    addr = ati_vga_port(svga, addr);
+    ati_trace_access(&dev->trace, ATI_TRACE_VGA, 1, addr, 1, val, 0);
+    switch (addr) {
+        case 0x3d4:
+            svga->crtcreg = val & RADEON_VGA_CRTC_LAST;
+            break;
+        case 0x3d5:
+            ati_vga_crtc_write(svga, val, RADEON_VGA_CRTC_LAST);
+            break;
+        default:
+            svga_out(addr, val, svga);
+            break;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* The PCI decodes.                                                    */
+/* ------------------------------------------------------------------ */
+static void
+radeon_update_mappings(radeon_t *dev)
+{
+    const uint8_t command = dev->pci.regs[PCI_REG_COMMAND];
+    const int     mem     = command & PCI_COMMAND_MEM;
+
+    if (mem && dev->pci.bar[ATI_PCI_LFB])
+        mem_mapping_set_addr(&dev->lfb_mapping, dev->pci.bar[ATI_PCI_LFB], RADEON_LFB_SIZE);
+    else
+        mem_mapping_disable(&dev->lfb_mapping);
+    if (mem && dev->pci.bar[ATI_PCI_REGS])
+        mem_mapping_set_addr(&dev->mmio_mapping, dev->pci.bar[ATI_PCI_REGS], RADEON_REGS_SIZE);
+    else
+        mem_mapping_disable(&dev->mmio_mapping);
+
+    if (dev->io_mapped)
+        io_removehandler(dev->io_mapped, RADEON_IO_SIZE, radeon_io_inb, radeon_io_inw, radeon_io_inl, radeon_io_outb,
+                         radeon_io_outw, radeon_io_outl, dev);
+    dev->io_mapped = 0;
+    if ((command & PCI_COMMAND_IO) && dev->pci.bar[ATI_PCI_IO]) {
+        dev->io_mapped = dev->pci.bar[ATI_PCI_IO];
+        io_sethandler(dev->io_mapped, RADEON_IO_SIZE, radeon_io_inb, radeon_io_inw, radeon_io_inl, radeon_io_outb,
+                      radeon_io_outw, radeon_io_outl, dev);
+    }
+}
+
+/* The expansion ROM follows its BAR. */
+static void
+radeon_rom_update(radeon_t *dev)
+{
+    const uint32_t base = ati_pci_rom_base(&dev->pci);
+
+    if (!dev->pci.has_rom)
+        return;
+    if (base) {
+        mem_mapping_set_addr(&dev->bios_rom.mapping, base, RADEON_ROM_SIZE);
+        mem_mapping_enable(&dev->bios_rom.mapping);
+    } else
+        mem_mapping_disable(&dev->bios_rom.mapping);
+}
+
+static uint8_t
+radeon_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
+{
+    const radeon_t *dev = (radeon_t *) priv;
+
+    return ati_pci_read(&dev->pci, addr);
+}
+
+static void
+radeon_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void *priv)
+{
+    radeon_t *dev     = (radeon_t *) priv;
+    const int changed = ati_pci_write(&dev->pci, addr, val);
+
+    if (changed & ATI_PCI_DECODE)
+        radeon_update_mappings(dev);
+    if (changed & ATI_PCI_ROM)
+        radeon_rom_update(dev);
+}
+
+/* ------------------------------------------------------------------ */
+/* Lifecycle.                                                          */
+/* ------------------------------------------------------------------ */
+static void
+radeon_reset(void *priv)
+{
+    radeon_t *dev = (radeon_t *) priv;
+
+    ati_pci_subsys_straps(&dev->pci, 0, dev->pci.has_rom ? dev->bios_rom.rom : NULL,
+                          dev->pci.has_rom ? dev->bios_rom.sz : 0, RADEON_ROM_STRAP_SUBSYS);
+    ati_pci_reset(&dev->pci);
+    radeon_update_mappings(dev);
+    radeon_rom_update(dev);
+    ati_trace_flush(&dev->trace);
+    ati_regs_reset(&dev->regs);
+    ati_regs_reset(&dev->pll);
+}
+
+static void *
+radeon_init(const device_t *info)
+{
+    radeon_t             *dev   = calloc(1, sizeof(radeon_t));
+    const radeon_board_t *board = &radeon_boards[info->local];
+    const char           *trace = getenv("BOX_VIDEO_TRACE");
+
+    dev->pci.desc         = board->pci;
+    dev->pci.has_rom      = 1;
+    dev->pci.vga_disabled = device_get_instance() > 1;
+    dev->vram_size        = (uint32_t) device_get_config_int("memory") << 20;
+    dev->vram_mask        = dev->vram_size - 1;
+
+    /* BOX_VIDEO_TRACE logs every access; with "fb" in it, video memory's
+       too. */
+    dev->trace.chip = "RADEON";
+    dev->trace.on   = trace != NULL;
+    dev->trace_fb   = trace && strstr(trace, "fb");
+    if (!ati_regs_init(&dev->regs, RADEON_REGS_SIZE, radeon_blocks, sizeof(radeon_blocks) / sizeof(radeon_blocks[0]),
+                       radeon_defs, sizeof(radeon_defs) / sizeof(radeon_defs[0]), dev)
+        || !ati_regs_init(&dev->pll, RADEON_PLL_SIZE, NULL, 0, NULL, 0, dev)) {
+        ati_regs_close(&dev->regs);
+        free(dev);
+        return NULL;
+    }
+    dev->regs.trace = &dev->trace;
+    dev->pll.trace  = &dev->trace;
+
+    video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_radeon_pci);
+    svga_init(info, &dev->svga, dev, dev->vram_size, NULL, radeon_vga_in, radeon_vga_out, NULL, NULL);
+    if (!dev->pci.vga_disabled)
+        io_sethandler(0x03c0, 0x0020, radeon_vga_in, NULL, NULL, radeon_vga_out, NULL, NULL, dev);
+    else
+        mem_mapping_disable(&dev->svga.mapping);
+
+    mem_mapping_add(&dev->lfb_mapping, 0, 0, radeon_lfb_readb, radeon_lfb_readw, radeon_lfb_readl, radeon_lfb_writeb,
+                    radeon_lfb_writew, radeon_lfb_writel, NULL, MEM_MAPPING_EXTERNAL, dev);
+    mem_mapping_add(&dev->mmio_mapping, 0, 0, radeon_mmio_readb, radeon_mmio_readw, radeon_mmio_readl,
+                    radeon_mmio_writeb, radeon_mmio_writew, radeon_mmio_writel, NULL, MEM_MAPPING_EXTERNAL, dev);
+    mem_mapping_disable(&dev->lfb_mapping);
+    mem_mapping_disable(&dev->mmio_mapping);
+
+    /* The video BIOS behind the expansion ROM BAR, loaded with its
+       mapping off: the system BIOS maps it through the BAR during POST,
+       then shadows and runs it. */
+    rom_init(&dev->bios_rom, board->rom_path, 0xc0000, RADEON_ROM_SIZE, RADEON_ROM_SIZE - 1, 0, MEM_MAPPING_EXTERNAL);
+    mem_mapping_disable(&dev->bios_rom.mapping);
+
+    radeon_reset(dev);
+    pci_add_card(PCI_ADD_NORMAL, radeon_pci_read, radeon_pci_write, dev, &dev->pci_slot);
+    return dev;
+}
+
+static void
+radeon_close(void *priv)
+{
+    radeon_t *dev = (radeon_t *) priv;
+
+    ati_trace_flush(&dev->trace);
+    svga_close(&dev->svga);
+    ati_regs_close(&dev->regs);
+    ati_regs_close(&dev->pll);
+    free(dev);
+}
+
+static int
+radeon_7000_pci_available(void)
+{
+    return rom_present(radeon_boards[RADEON_BOARD_7000_PCI].rom_path);
+}
+
+static void
+radeon_speed_changed(void *priv)
+{
+    radeon_t *dev = (radeon_t *) priv;
+
+    svga_recalctimings(&dev->svga);
+}
+
+static void
+radeon_force_redraw(void *priv)
+{
+    radeon_t *dev = (radeon_t *) priv;
+
+    dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
+}
+
+/* clang-format off */
+static const device_config_t radeon_7000_config[] = {
+    {
+        .name           = "memory",
+        .description    = "Memory size",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 32,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "32 MB", .value = 32 },
+            { .description = "64 MB", .value = 64 },
+            { .description = ""                   }
+        },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+};
+
+const device_t ati_radeon7000_pci_device = {
+    .name          = "ATI Radeon 7000 PCI",
+    .internal_name = "ati_radeon7000_pci",
+    .flags         = DEVICE_PCI,
+    .local         = RADEON_BOARD_7000_PCI,
+    .init          = radeon_init,
+    .close         = radeon_close,
+    .reset         = radeon_reset,
+    .available     = radeon_7000_pci_available,
+    .speed_changed = radeon_speed_changed,
+    .force_redraw  = radeon_force_redraw,
+    .config        = radeon_7000_config
+};
+/* clang-format on */

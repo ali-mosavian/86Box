@@ -74,6 +74,13 @@ add_library(rage128 OBJECT
     vid_ati_rage128_maxx.c
 )
 
+# ATI Radeon R100 family
+add_library(radeon OBJECT
+    vid_ati_radeon.c
+)
+
+target_link_libraries(86Box radeon)
+
 option(ENABLE_RAGE128_LOG "Turn ATI Rage 128 logging on by default (RAGE128_LOG overrides it at run time)" OFF)
 if(ENABLE_RAGE128_LOG)
     target_compile_definitions(rage128 PRIVATE ENABLE_RAGE128_LOG=1)

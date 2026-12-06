@@ -200,7 +200,7 @@ endforeach()
 # The card as a whole: every file of the Mach64, against stand-ins for the
 # 86Box services it calls.
 file(GLOB MACH64_CARD_SOURCES ../../../src/video/ati/vid_ati_*.c)
-list(FILTER MACH64_CARD_SOURCES EXCLUDE REGEX "vid_ati_rage128") # the Rage 128 beside it is a card of its own
+list(FILTER MACH64_CARD_SOURCES EXCLUDE REGEX "vid_ati_(rage128|radeon)") # the Rage 128 and the Radeon are cards of their own
 add_executable(mach64_card_tests
     vid_ati_mach64_card_test.c
     vid_ati_mach64_card_host.c
@@ -263,3 +263,27 @@ add_executable(ati_vga_tests vid_ati_vga_test.c ../../../src/video/ati/vid_ati_v
 target_include_directories(ati_vga_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_SOURCE_DIR}/src/cpu
                            ${PROJECT_BINARY_DIR}/src/include)
 add_test(NAME ATI.VGA COMMAND ati_vga_tests)
+
+# The Radeon 7000 PCI through its bus hooks, on the Rage 128 register harness's host stubs
+add_executable(ati_radeon_tests
+    vid_ati_radeon_test.c
+    ${PROJECT_SOURCE_DIR}/tests/video/rage128/reg-harness/host_stubs.c
+    ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon.c
+    ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_pci.c
+    ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_regs.c
+    ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_trace.c
+    ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_vga.c
+    ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_vram.c
+)
+target_include_directories(ati_radeon_tests PRIVATE
+    ${PROJECT_SOURCE_DIR}/tests/video/rage128/reg-harness/include
+    ${PROJECT_SOURCE_DIR}/src/include
+    ${PROJECT_SOURCE_DIR}/src/cpu
+    $<TARGET_PROPERTY:gfx3d,INCLUDE_DIRECTORIES>
+)
+target_compile_definitions(ati_radeon_tests PRIVATE REG_HARNESS)
+target_link_libraries(ati_radeon_tests PRIVATE Threads::Threads)
+if(UNIX)
+    target_link_libraries(ati_radeon_tests PRIVATE m)
+endif()
+add_test(NAME ATI.Radeon COMMAND ati_radeon_tests)
