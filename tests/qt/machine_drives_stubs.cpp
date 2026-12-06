@@ -212,8 +212,11 @@ ui_sb_update_panes(void)
 
 /* The rest do nothing */
 void
-rdisk_load(const rdisk_t *, const char *, const int)
+rdisk_load(const rdisk_t *dev, const char *fn, const int)
 {
+    /* The disk goes in the drive, as the emulator's does */
+    if (dev && dev->drv)
+        snprintf(dev->drv->image_path, sizeof(dev->drv->image_path), "%s", fn);
 }
 
 int

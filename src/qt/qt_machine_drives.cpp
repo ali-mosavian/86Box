@@ -990,9 +990,12 @@ insertImage(const DriveKind &kind, int drive, const QString &image)
     const QString was     = kind.image(drive);
     const QString problem = kind.mount(drive, image);
     const QString now     = kind.image(drive);
-    /* A port takes its image later, and keeps its own list */
-    if (!now.isEmpty() && (now != was))
+    /* A port takes its image later, and keeps its own list. The image
+       taken out stays there too, so the user can go back to it. */
+    if (!now.isEmpty() && (now != was)) {
+        history.add(was);
         history.add(now);
+    }
     config_save();
     return problem;
 }

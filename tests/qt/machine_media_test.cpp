@@ -22,10 +22,12 @@
 
 #include <gtest/gtest.h>
 
+#include <QFile>
 #include <QList>
 #include <QPair>
 #include <QString>
 #include <QStringList>
+#include <QTemporaryDir>
 
 #include <cstring>
 
@@ -112,6 +114,35 @@ TEST_F(MachineMediaTest, AGuestThatEjectsADiskLetsGoOfItsImage)
     ASSERT_EQ(host.recording.changes.size(), 1);
     EXPECT_EQ(host.recording.changes[0], qMakePair(int(SB_RDISK), QStringLiteral("zip.img")));
     EXPECT_EQ(stubs::saved, 1);
+}
+
+/* As on the widget window, the disk taken out for another stays among the
+   used lately, so the user can go back to it */
+TEST_F(MachineMediaTest, ADiskSwappedForAnotherStaysAmongTheUsedLately)
+{
+    /* Used lately leaves out files that are gone, so these are real */
+    QTemporaryDir    dir;
+    const QByteArray first  = dir.filePath(QStringLiteral("first.img")).toUtf8();
+    QByteArray       second = dir.filePath(QStringLiteral("second.img")).toUtf8();
+    QFile(QString::fromUtf8(first)).open(QIODevice::WriteOnly);
+    QFile(QString::fromUtf8(second)).open(QIODevice::WriteOnly);
+
+    char    kept[2][MAX_IMAGE_PATH_LEN] = {};
+    rdisk_t disk {};
+    disk.drv                         = &rdisk_drives[0];
+    rdisk_drives[0].priv             = &disk;
+    rdisk_drives[0].bus_type         = RDISK_BUS_ATAPI;
+    rdisk_drives[0].image_history[0] = kept[0];
+    rdisk_drives[0].image_history[1] = kept[1];
+    strcpy(rdisk_drives[0].image_path, first.constData());
+
+    rdisk_mount(0, second.data(), 0);
+
+    EXPECT_STREQ(rdisk_drives[0].image_path, second.constData());
+    EXPECT_STREQ(kept[0], second.constData());
+    EXPECT_STREQ(kept[1], first.constData());
+    rdisk_drives[0].image_history[0] = nullptr;
+    rdisk_drives[0].image_history[1] = nullptr;
 }
 
 TEST_F(MachineMediaTest, ADriveWithoutItsDeviceIsLeftAlone)
