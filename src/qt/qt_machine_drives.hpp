@@ -52,6 +52,9 @@ struct DriveKind {
        a problem to tell, or empty. */
     std::function<QString(int, const QString &)> mount;
     std::function<void(int)>                     eject;
+    /* The image the machine had before, for putting it back; not set for
+       kinds the machine never asks that of */
+    std::function<QString(int)> previous;
     /* The kind's own menu entries: a problem to tell, or empty */
     std::function<QString(int, const QString &, const QVariantMap &)> act;
 
@@ -66,6 +69,14 @@ struct DriveKind {
 
 /* Every kind of drive, in the strip's order */
 const QList<DriveKind> &driveKinds();
+/* The kind of drive with this id, if any */
+const DriveKind *driveKind(const QString &id);
+
+/* Puts an image in a drive, or takes it out, keeping the drive's
+   used-lately list and the configuration up to date. insertImage answers
+   a problem to tell, or empty. */
+QString insertImage(const DriveKind &kind, int drive, const QString &image);
+void    ejectImage(const DriveKind &kind, int drive);
 
 /* A file the new image dialog names, in the machine's folder unless the
    name has a folder of its own */

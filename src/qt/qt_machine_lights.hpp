@@ -1,0 +1,56 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          IndicatorLights, the device strip's look at the emulator's
+ *          indicators: it reads each watched light, takes the activity of
+ *          those that latch it, and says which changed since the last
+ *          look and which had their medium or protection change.
+ *          MachineDevices reads it while the strip is shown.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#ifndef QT_MACHINE_LIGHTS_HPP
+#define QT_MACHINE_LIGHTS_HPP
+
+#include <QList>
+
+#include <cstdint>
+#include <functional>
+
+class IndicatorLights {
+public:
+    /* Reads one indicator; take clears the activity it latched */
+    using Read = std::function<uint32_t(int kind, int index, bool take)>;
+
+    explicit IndicatorLights(Read read);
+
+    /* Watches one indicator and reads it at once; answers its number */
+    int  watch(int kind, int index, bool latched);
+    void clear();
+
+    uint32_t flags(int light) const { return lights.value(light).flags; }
+
+    /* Reads every watched light. Answers those that changed; those whose
+       medium went in or out, or whose protection changed, go in medium */
+    QList<int> poll(QList<int> *medium = nullptr);
+
+private:
+    struct Light {
+        int      kind    = 0;
+        int      index   = 0;
+        bool     latched = false;
+        uint32_t flags   = 0;
+    };
+
+    Read         read;
+    QList<Light> lights;
+};
+
+#endif

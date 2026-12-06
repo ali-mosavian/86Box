@@ -62,9 +62,34 @@ const HardDiskBus hardDiskBuses[] = {
     { HDD_BUS_SCSI,  "SCSI"  },
 };
 
-/* The keyboard's lights, in keyboard_get_states' order */
-const char *const keyNames[] = { QT_TRANSLATE_NOOP("MachineDevices", "Caps"), QT_TRANSLATE_NOOP("MachineDevices", "Num"),
-                                 QT_TRANSLATE_NOOP("MachineDevices", "Scroll") };
+/* The keyboard's lights in the strip's order, each with its place in
+   keyboard_get_states' answer */
+struct KeyLight {
+    int         state;
+    const char *name;
+};
+
+const KeyLight keyLights[] = {
+    { 1, QT_TRANSLATE_NOOP("MachineDevices", "Num")    },
+    { 0, QT_TRANSLATE_NOOP("MachineDevices", "Caps")   },
+    { 2, QT_TRANSLATE_NOOP("MachineDevices", "Scroll") },
+    { 3, QT_TRANSLATE_NOOP("MachineDevices", "Kana")   },
+};
+
+/* Whether the keyboard has a Kana lock, as the widget window had it */
+bool
+hasKanaLock()
+{
+    if (machine_get_kbd_device(machine) == &keyboard_ax_device)
+        return true;
+    return machine_has_bus(machine, MACHINE_BUS_PS2_PORTS | MACHINE_BUS_AT_KBD) && (keyboard_type == KEYBOARD_TYPE_AX);
+}
+
+uint32_t
+readIndicator(int kind, int index, bool take)
+{
+    return take ? indicator_take(indicator_kind_t(kind), index, IND_ACCESS) : indicator_get(indicator_kind_t(kind), index);
+}
 
 bool
 busShown(int bus)
@@ -132,12 +157,22 @@ action(const QString &id, const QString &text, const QString &iconName = {})
 
 MachineDevices::MachineDevices(QObject *parent)
     : Devices(parent)
+    , indicators(readIndicator)
     , machineSound(new MachineSound(this))
 {
     machineStatusListen(this);
     setSound(machineSound);
-    lights.setInterval(LightsInterval);
-    connect(&lights, &QTimer::timeout, this, &MachineDevices::poll);
+    lightTimer.setInterval(LightsInterval);
+    connect(&lightTimer, &QTimer::timeout, this, &MachineDevices::poll);
+    /* The refresh rate is the frames the screen showed in the last second */
+    rateTimer.setInterval(1000);
+    connect(&rateTimer, &QTimer::timeout, this, [this] {
+        refreshRate = monitors[0].mon_actualrenderedframes.load();
+        for (int i = 0; i < sources.size(); i++) {
+            if (sources[i].type == Source::Screen)
+                refreshRow(i);
+        }
+    });
     connect(machineSound, &Sound::mutedChanged, this, [this] {
         for (int i = 0; i < sources.size(); i++) {
             if (sources[i].type == Source::Sound)
@@ -160,6 +195,7 @@ void
 MachineDevices::refresh()
 {
     sources.clear();
+    indicators.clear();
     const QList<DriveKind> &kinds = driveKinds();
     for (int k = 0; k < kinds.size(); k++) {
         const QList<int> drives = kinds[k].present();
@@ -177,8 +213,9 @@ MachineDevices::refresh()
     sources.append(Source { Source::Sound });
     for (int i = 0; i < board_led_count(); i++)
         sources.append(Source { Source::Led, -1, i, board_led_count() });
-    for (int k = 0; k < int(std::size(keyNames)); k++)
-        sources.append(Source { Source::Key, k, k });
+    const int keys = hasKanaLock() ? 4 : 3;
+    for (int k = 0; k < keys; k++)
+        sources.append(Source { Source::Key, k, keyLights[k].state });
     if (cpu_use_dynarec)
         sources.append(Source { Source::Cpu });
     sources.append(Source { Source::Screen });
@@ -186,7 +223,13 @@ MachineDevices::refresh()
     QVariantList rows;
     for (Source &source : sources) {
         if (source.type == Source::DriveRow)
-            source.flags = indicator_get(indicator_kind_t(kinds[source.kind].indicator), source.index);
+            source.light = indicators.watch(kinds[source.kind].indicator, source.index, kinds[source.kind].latched);
+        else if (source.type == Source::Bus)
+            source.light = indicators.watch(IND_HDD, source.index, true);
+        else if (source.type == Source::Network)
+            source.light = indicators.watch(IND_NETWORK, source.index, false);
+        if (source.light >= 0)
+            source.flags = indicators.flags(source.light);
         rows.append(rowOf(source));
     }
     setRows(rows);
@@ -269,7 +312,7 @@ MachineDevices::rowOf(const Source &source) const
                 const QString   title     = tr("Network %1").arg(card + 1);
                 int             light     = Devices::NoLight;
                 if (connected)
-                    light = (source.flags & (IND_READ | IND_WRITE)) ? lightOf(source.flags) : Devices::Idle;
+                    light = (source.flags & (IND_READ | IND_WRITE)) ? lightOf(source.flags & ~IND_EMPTY) : Devices::Idle;
                 QVariantMap disconnect = DeviceMenus::entry(QStringLiteral("disconnect"), tr("Cable unplugged"), {
                 },
                                                             { { QStringLiteral("kind"), QStringLiteral("radio") }, { QStringLiteral("checked"), !connected }, { QStringLiteral("subtext"), tr("The machine sees the link go down.") } });
@@ -321,7 +364,7 @@ MachineDevices::rowOf(const Source &source) const
             }
         case Source::Key:
             {
-                const QString name = tr(keyNames[source.kind]);
+                const QString name = tr(keyLights[source.kind].name);
                 return {
                     { QStringLiteral("id"),    QStringLiteral("key:%1").arg(source.kind) },
                     { QStringLiteral("kind"),  QStringLiteral("keyboard")                },
@@ -338,7 +381,7 @@ MachineDevices::rowOf(const Source &source) const
                     { QStringLiteral("id"),       QStringLiteral("cpu")                                                                                                                                                                                 },
                     { QStringLiteral("kind"),     QStringLiteral("cpu")                                                                                                                                                                                 },
                     { QStringLiteral("place"),    Devices::Cpu                                                                                                                                                                                          },
-                    { QStringLiteral("label"),    forced ? tr("Slow CPU") : tr("Fast CPU")                                                                                                                                                              },
+                    { QStringLiteral("label"),    forced ? tr("Slow CPU, forced") : tr("Fast CPU")                                                                                                                                                      },
                     { QStringLiteral("iconName"), forced ? QStringLiteral("chip") : QStringLiteral("bolt")                                                                                                                                              },
                     { QStringLiteral("mark"),     forced ? Devices::Forced : Devices::NoMark                                                                                                                                                            },
                     { QStringLiteral("tip"),      forced ? tr("Fast CPU mode: off") : tr("Fast CPU mode: on")                                                                                                                                           },
@@ -347,13 +390,16 @@ MachineDevices::rowOf(const Source &source) const
             }
         case Source::Screen:
             {
-                const QString size   = QStringLiteral("%1 × %2").arg(monitors[0].mon_xsize).arg(monitors[0].mon_ysize);
-                const bool    asleep = monitors[0].mon_dpms;
+                /* The picture's size and, once a second has gone by, its refresh rate */
+                QString size = QStringLiteral("%1 × %2").arg(monitors[0].mon_xsize).arg(monitors[0].mon_ysize);
+                if (refreshRate > 0)
+                    size = tr("%1 · %2 Hz").arg(size, QString::number(refreshRate) + (monitors[0].mon_interlace ? QStringLiteral("i") : QString()));
+                const bool asleep = monitors[0].mon_dpms;
                 return {
                     { QStringLiteral("id"),    QStringLiteral("screen")                                                  },
                     { QStringLiteral("kind"),  QStringLiteral("screen")                                                  },
                     { QStringLiteral("place"), Devices::Screen                                                           },
-                    { QStringLiteral("label"), asleep ? tr("Asleep") : size                                              },
+                    { QStringLiteral("label"), asleep ? tr("Monitor asleep") : size                                      },
                     { QStringLiteral("mark"),  asleep ? Devices::Asleep : Devices::NoMark                                },
                     { QStringLiteral("tip"),   asleep ? tr("The screen is asleep") : tr("The screen shows %1").arg(size) }
                 };
@@ -372,8 +418,8 @@ MachineDevices::refreshRow(int row)
 void
 MachineDevices::poll()
 {
-    const QList<DriveKind> &kinds = driveKinds();
-    uint8_t                 keys[4] {};
+    const QList<int> changed = indicators.poll();
+    uint8_t          keys[4] {};
     keyboard_get_states(&keys[0], &keys[1], &keys[2], &keys[3]);
 
     for (int row = 0; row < sources.size(); row++) {
@@ -381,34 +427,23 @@ MachineDevices::poll()
         const uint32_t before = source.flags;
         switch (source.type) {
             case Source::DriveRow:
-                {
-                    const DriveKind &kind = kinds[source.kind];
-                    source.flags          = kind.latched ? indicator_take(indicator_kind_t(kind.indicator), source.index, IND_ACCESS)
-                                                         : indicator_get(indicator_kind_t(kind.indicator), source.index);
-                    /* A medium going in or out, or its protection changing, changes the menu */
-                    if ((before ^ source.flags) & (IND_EMPTY | IND_WRITE_PROTECT)) {
-                        refreshRow(row);
-                        continue;
-                    }
-                    break;
-                }
             case Source::Bus:
-                source.flags = indicator_take(IND_HDD, source.index, IND_ACCESS);
-                break;
             case Source::Network:
-                source.flags = indicator_get(IND_NETWORK, source.index) | (network_is_connected(source.index) ? 0x100 : 0);
+                if (changed.contains(source.light))
+                    source.flags = indicators.flags(source.light);
                 break;
             case Source::Led:
                 source.flags = board_led_get(source.index);
                 break;
             case Source::Key:
-                source.flags = keys[source.kind];
+                source.flags = keys[source.index];
                 break;
             case Source::Cpu:
                 source.flags = cpu_force_interpreter;
                 break;
             case Source::Screen:
-                source.flags = (uint32_t(monitors[0].mon_xsize) << 17) ^ (uint32_t(monitors[0].mon_ysize) << 1) ^ (monitors[0].mon_dpms ? 1 : 0);
+                source.flags = (uint32_t(monitors[0].mon_xsize) << 17) ^ (uint32_t(monitors[0].mon_ysize) << 2)
+                    ^ (monitors[0].mon_interlace ? 2 : 0) ^ (monitors[0].mon_dpms ? 1 : 0);
                 break;
             default:
                 break;
@@ -424,9 +459,11 @@ MachineDevices::watchingSet(bool watching)
 {
     if (watching) {
         refresh();
-        lights.start();
+        lightTimer.start();
+        rateTimer.start();
     } else {
-        lights.stop();
+        lightTimer.stop();
+        rateTimer.stop();
     }
 }
 
@@ -440,29 +477,6 @@ MachineDevices::setEmulatorText(const QString &source, const QString &text)
             shown.append(value);
     }
     setStatusText(shown.join(QStringLiteral("    ")));
-}
-
-QString
-MachineDevices::mountImage(const DriveKind &kind, int drive, const QString &image)
-{
-    MediaHistory  history = kind.history(drive);
-    const QString problem = kind.mount(drive, image);
-    const QString now     = kind.image(drive);
-    if (!now.isEmpty())
-        history.add(now);
-    config_save();
-    return problem;
-}
-
-void
-MachineDevices::ejectImage(const DriveKind &kind, int drive)
-{
-    MediaHistory  history = kind.history(drive);
-    const QString was     = kind.image(drive);
-    kind.eject(drive);
-    if (!was.isEmpty())
-        history.add(was);
-    config_save();
 }
 
 void
@@ -482,14 +496,14 @@ MachineDevices::invoke(int row, const QString &entry, const QVariantMap &args)
                 if ((entry == QStringLiteral("insert")) || (entry == QStringLiteral("folder")) || (entry == QStringLiteral("host"))
                     || (entry == QStringLiteral("history"))) {
                     if (!file.isEmpty())
-                        problem = mountImage(kind, drive, file);
+                        problem = insertImage(kind, drive, file);
                 } else if (entry == QStringLiteral("insertProtected")) {
                     if (!file.isEmpty())
-                        problem = mountImage(kind, drive, QStringLiteral("wp://") + MediaHistory::fileOf(file));
+                        problem = insertImage(kind, drive, QStringLiteral("wp://") + MediaHistory::fileOf(file));
                 } else if (entry == QStringLiteral("protect")) {
                     const QString image = kind.image(drive);
                     if (!image.isEmpty())
-                        problem = mountImage(kind, drive, image.startsWith(QStringLiteral("wp://")) ? image.mid(5) : QStringLiteral("wp://") + image);
+                        problem = insertImage(kind, drive, image.startsWith(QStringLiteral("wp://")) ? image.mid(5) : QStringLiteral("wp://") + image);
                 } else if (entry == QStringLiteral("eject")) {
                     ejectImage(kind, drive);
                 } else if (entry == QStringLiteral("clearHistory")) {

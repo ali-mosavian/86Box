@@ -827,8 +827,9 @@ foreach(po_file ${po_files})
     list(APPEND QM_FILES "${po_file}")
 endforeach()
 
-# The emulator's status bar hooks, which reach the device strip when there is one
-target_sources(ui PRIVATE qt_machine_statusbar.cpp qt_machine_statusbar.hpp)
+# The emulator's status bar hooks and media callbacks, which reach the device
+# strip when there is one
+target_sources(ui PRIVATE qt_machine_statusbar.cpp qt_machine_statusbar.hpp qt_machine_media.cpp)
 
 # The Qt Quick UI. It grows beside the widget UI until it can replace it.
 if(QUICK_UI)
@@ -839,7 +840,7 @@ if(QUICK_UI)
         qt_vmmanager_setups.cpp qt_vmmanager_setups.hpp
         qt_userromset.cpp qt_userromset.hpp qt_romfolder.cpp qt_romfolder.hpp
         qt_machine_devicemenus.cpp qt_machine_devicemenus.hpp qt_machine_history.cpp qt_machine_history.hpp
-        qt_machine_images.cpp qt_machine_images.hpp qt_machine_drives.cpp qt_machine_drives.hpp
+        qt_machine_images.cpp qt_machine_images.hpp qt_machine_lights.cpp qt_machine_lights.hpp qt_machine_drives.cpp qt_machine_drives.hpp
         qt_machine_devices.cpp qt_machine_devices.hpp qt_machine_sound.cpp qt_machine_sound.hpp)
     # The ready-made setups: a configuration and a picture each
     qt_add_resources(ui "setups" PREFIX "/setups" BASE setups FILES
@@ -850,6 +851,7 @@ if(QUICK_UI)
         setups/win98.cfg setups/win98.svg
         setups/winxp.cfg setups/winxp.svg)
     target_compile_definitions(plat PRIVATE USE_QUICK_UI)
+    set_source_files_properties(qt_machine_media.cpp PROPERTIES COMPILE_DEFINITIONS USE_QUICK_UI)
     target_link_libraries(ui PRIVATE bbquick bbquickplugin Qt6::Qml Qt6::Quick)
     if(QT_STATIC)
         # A static Qt needs the QML modules the UI imports linked in. Qt

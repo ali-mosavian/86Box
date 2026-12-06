@@ -21,6 +21,7 @@
 #define QT_MACHINE_DEVICES_HPP
 
 #include "qt_machine_images.hpp"
+#include "qt_machine_lights.hpp"
 #include "qt_quick_devices.hpp"
 
 #include <QTimer>
@@ -65,18 +66,20 @@ private:
         int      index = -1;
         int      count = 1;
         uint32_t flags = 0;
+        int      light = -1; /* the indicator watched, if any */
     };
 
     QVariantMap rowOf(const Source &source) const;
     QVariantMap driveRow(const Source &source) const;
     void        poll();
     void        refreshRow(int row);
-    QString     mountImage(const DriveKind &kind, int drive, const QString &image);
-    void        ejectImage(const DriveKind &kind, int drive);
     void        madeImage(bool ok, const QString &file);
 
     QList<Source> sources;
-    QTimer        lights;
+    QTimer          lightTimer;
+    QTimer          rateTimer;
+    IndicatorLights indicators;
+    int             refreshRate  = 0;
     MachineSound *machineSound = nullptr;
     ImageJob      job;
     struct {

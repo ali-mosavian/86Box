@@ -19,6 +19,7 @@
 #include "qt_machine_devicemenus.hpp"
 #include "qt_machine_history.hpp"
 #include "qt_machine_images.hpp"
+#include "qt_machine_lights.hpp"
 #include "qt_quick_devices.hpp"
 
 #include <QCoreApplication>
@@ -412,6 +413,75 @@ TEST(DeviceMenus, LightsFromIndicatorFlags)
     EXPECT_EQ(DeviceMenus::light(IND_READ), Devices::Reading);
     EXPECT_EQ(DeviceMenus::light(IND_READ | IND_WRITE), Devices::Writing);
     EXPECT_EQ(DeviceMenus::word(Devices::Reading), "Reading");
+}
+
+/* Indicators as the emulator keeps them: taking clears the activity */
+struct FakeIndicators {
+    uint32_t        flags[2] {};
+    int             reads = 0;
+    IndicatorLights lights { [this](int, int index, bool take) {
+        reads++;
+        const uint32_t now = flags[index];
+        if (take)
+            flags[index] &= ~uint32_t(IND_ACCESS);
+        return now;
+    } };
+};
+
+TEST(IndicatorLights, SaysOnlyWhichLightsChanged)
+{
+    FakeIndicators fake;
+    fake.lights.watch(0, 0, false);
+    fake.lights.watch(0, 1, false);
+    EXPECT_TRUE(fake.lights.poll().isEmpty());
+
+    fake.flags[1] = IND_READ;
+    EXPECT_EQ(fake.lights.poll(), QList<int> { 1 });
+    EXPECT_EQ(fake.lights.flags(1), uint32_t(IND_READ));
+    EXPECT_TRUE(fake.lights.poll().isEmpty());
+}
+
+TEST(IndicatorLights, ShowsLatchedActivityOnceThenGoesOut)
+{
+    FakeIndicators fake;
+    fake.lights.watch(0, 0, true);
+
+    /* A write too short to be seen between two looks still lights it once */
+    fake.flags[0] = IND_WRITE;
+    EXPECT_EQ(fake.lights.poll(), QList<int> { 0 });
+    EXPECT_EQ(fake.lights.flags(0), uint32_t(IND_WRITE));
+    EXPECT_EQ(fake.lights.poll(), QList<int> { 0 });
+    EXPECT_EQ(fake.lights.flags(0), 0u);
+    EXPECT_TRUE(fake.lights.poll().isEmpty());
+}
+
+TEST(IndicatorLights, SaysWhenAMediumOrItsProtectionChanged)
+{
+    FakeIndicators fake;
+    fake.flags[0] = IND_EMPTY;
+    fake.lights.watch(0, 0, false);
+    fake.lights.watch(0, 1, false);
+
+    QList<int> medium;
+    fake.flags[0] = 0;
+    fake.flags[1] = IND_READ;
+    EXPECT_EQ(fake.lights.poll(&medium), (QList<int> { 0, 1 }));
+    EXPECT_EQ(medium, QList<int> { 0 });
+
+    medium.clear();
+    fake.flags[1] |= IND_WRITE_PROTECT;
+    fake.lights.poll(&medium);
+    EXPECT_EQ(medium, QList<int> { 1 });
+}
+
+TEST(IndicatorLights, ReadsNothingOnceCleared)
+{
+    FakeIndicators fake;
+    fake.lights.watch(0, 0, false);
+    fake.lights.clear();
+    const int reads = fake.reads;
+    fake.lights.poll();
+    EXPECT_EQ(fake.reads, reads);
 }
 
 int

@@ -688,6 +688,7 @@ rdiskKind()
     kind.image          = [](int i) { return fromC(rdisk_drives[i].image_path); };
     kind.writeProtected = [](int i) { return fromC(rdisk_drives[i].image_path).startsWith(WriteProtected) || rdisk_drives[i].read_only; };
     kind.history        = [](int i) { return historyIn(rdisk_drives[i].image_history); };
+    kind.previous       = [](int i) { return fromC(rdisk_drives[i].prev_image_path); };
     kind.mount          = [](int i, const QString &image) {
         auto *dev = static_cast<rdisk_t *>(rdisk_drives[i].priv);
         return mountScsiStyle(
@@ -758,6 +759,7 @@ moKind()
     kind.image          = [](int i) { return fromC(mo_drives[i].image_path); };
     kind.writeProtected = [](int i) { return fromC(mo_drives[i].image_path).startsWith(WriteProtected) || mo_drives[i].read_only; };
     kind.history        = [](int i) { return historyIn(mo_drives[i].image_history); };
+    kind.previous       = [](int i) { return fromC(mo_drives[i].prev_image_path); };
     kind.mount          = [](int i, const QString &image) {
         auto *dev = static_cast<mo_t *>(mo_drives[i].priv);
         return mountScsiStyle(
@@ -827,6 +829,7 @@ tapeKind()
     kind.image          = [](int i) { return fromC(tape_drives[i].image_path); };
     kind.writeProtected = [](int i) { return fromC(tape_drives[i].image_path).startsWith(WriteProtected) || tape_drives[i].read_only; };
     kind.history        = [](int i) { return historyIn(tape_drives[i].image_history); };
+    kind.previous       = [](int i) { return fromC(tape_drives[i].prev_image_path); };
     kind.mount          = [](int i, const QString &image) {
         /* The floppy-tape and Ditto cores take care of their own images */
         if ((tape_drives[i].bus_type == TAPE_BUS_FDC) || (tape_drives[i].bus_type == TAPE_BUS_LPT)) {
@@ -894,6 +897,7 @@ mdKind()
     kind.image          = [](int i) { return fromC(md_drives[i].image_path); };
     kind.writeProtected = [](int i) { return fromC(md_drives[i].image_path).startsWith(WriteProtected) || md_drives[i].read_only; };
     kind.history        = [](int i) { return historyIn(md_drives[i].image_history); };
+    kind.previous       = [](int i) { return fromC(md_drives[i].prev_image_path); };
     kind.mount          = [](int i, const QString &image) {
         auto *dev = static_cast<md_t *>(md_drives[i].priv);
         return mountScsiStyle(
@@ -949,4 +953,37 @@ driveKinds()
     static const QList<DriveKind> kinds { cassetteKind(), cartridgeKind(), floppyKind(), cdromKind(),
                                           rdiskKind(), moKind(), tapeKind(), mdKind() };
     return kinds;
+}
+
+const DriveKind *
+driveKind(const QString &id)
+{
+    for (const DriveKind &kind : driveKinds()) {
+        if (kind.id == id)
+            return &kind;
+    }
+    return nullptr;
+}
+
+QString
+insertImage(const DriveKind &kind, int drive, const QString &image)
+{
+    MediaHistory  history = kind.history(drive);
+    const QString problem = kind.mount(drive, image);
+    const QString now     = kind.image(drive);
+    if (!now.isEmpty())
+        history.add(now);
+    config_save();
+    return problem;
+}
+
+void
+ejectImage(const DriveKind &kind, int drive)
+{
+    MediaHistory  history = kind.history(drive);
+    const QString was     = kind.image(drive);
+    kind.eject(drive);
+    if (!was.isEmpty())
+        history.add(was);
+    config_save();
 }
