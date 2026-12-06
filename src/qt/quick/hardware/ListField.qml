@@ -40,7 +40,7 @@ ColumnLayout {
         if (!choose || row < 0 || row >= rows.length)
             return null
         const how = choose.by !== undefined ? (choose.modes || {})[String(rows[row][choose.by])] : choose
-        return how ? Object.assign({ label: column.label || "", value: rows[row][column.key] }, how) : null
+        return how ? Object.assign({ label: column.label || "", value: rows[row][column.key], folder: root.field.folder }, how) : null
     }
 
     signal edited(var value)

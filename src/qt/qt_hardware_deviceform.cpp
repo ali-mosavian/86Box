@@ -610,6 +610,7 @@ DeviceForm::update()
         fields.append(field);
     }
 
+    hardware::inMachineFolder(fields);
     show(fields);
 }
 

@@ -18,6 +18,7 @@
 #include "qt_hardware_fieldform.hpp"
 
 #include "qt_hardware_parts.hpp"
+#include "qt_hardware_table.hpp"
 
 FieldForm::FieldForm(const QString &title, const QString &subtitle, const QVariantMap &values, Fields fields, Keep keep, QObject *parent)
     : Form(parent)
@@ -46,7 +47,9 @@ FieldForm::setDefaults(const QVariantMap &defaults)
 void
 FieldForm::update()
 {
-    show(fields(now));
+    QList<QVariantMap> shown = fields(now);
+    hardware::inMachineFolder(shown);
+    show(shown);
     setProblem(check ? check(now) : QString());
 }
 

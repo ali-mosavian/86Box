@@ -124,6 +124,9 @@ void build(Table &table, Host &host);
 /* A device's name as the old dialogs showed it: "None" and "Internal
    device" for those entries */
 QString deviceName(const device_t *device, const char *internalName = nullptr);
+/* Gives file fields, and lists whose cells may hold files, the machine's
+   folder: a relative path is there, and Choose… opens there without one */
+void inMachineFolder(QList<QVariantMap> &fields);
 /* The bus a card sits on in words, as a group of a list ("16-bit ISA",
    "PCI", ...) */
 QString busName(const device_t *device);

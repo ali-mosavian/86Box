@@ -21,6 +21,10 @@
 #include <algorithm>
 #include <cstring>
 
+extern "C" {
+#include <86box/86box.h>
+}
+
 namespace hardware {
 
 namespace {
@@ -70,6 +74,17 @@ deviceName(const device_t *device, const char *internalName)
     char name[512] = { 0 };
     device_get_name(device, 0, name);
     return QCoreApplication::translate("", name);
+}
+
+void
+inMachineFolder(QList<QVariantMap> &fields)
+{
+    const QString folder = QString::fromUtf8(usr_path);
+    for (QVariantMap &field : fields) {
+        const QString kind = field.value(QStringLiteral("kind")).toString();
+        if ((kind == QLatin1String("file")) || (kind == QLatin1String("list")))
+            field.insert(QStringLiteral("folder"), folder);
+    }
 }
 
 QString

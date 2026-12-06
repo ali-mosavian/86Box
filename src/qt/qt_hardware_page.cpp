@@ -124,6 +124,7 @@ HardwarePage::refresh()
         const hardware::DeviceRef ref = (*device)(draft());
         row.insert(QStringLiteral("options"), (ref.device != nullptr) && device_has_config(ref.device));
     }
+    hardware::inMachineFolder(rows);
     show(rows);
 }
 

@@ -110,6 +110,10 @@ public:
                ),
             field("rom", "file", "ROM", { { "value", "/roms/sb16.bin" } }
                ),
+            field("image", "file", "New image", { { "value", "" }, { "mode", "save" }, { "folder", "/vms/lab" } }
+               ),
+            field("copy", "file", "Copy", { { "value", "disks/c.img" }, { "folder", "/vms/lab" } }
+               ),
             field("more", "fold", "More"),
             field("kind", "tiles", "Kind", { { "fold", "more" }, { "value", "hdd" }, { "choices", QVariantList { QVariantMap { { "value", "hdd" }, { "text", "Hard disk" }, { "iconName", "hdd" } } } } }
                ),
@@ -733,6 +737,34 @@ TEST_F(HardwareUi, ChooseOpensWhereTheFileIs)
     picker->setProperty("active", true);
     ASSERT_TRUE(QTest::qWaitFor([picker] { return picker->property("item").value<QObject *>() != nullptr; }, 2000));
     EXPECT_EQ(picker->property("item").value<QObject *>()->property("folder").toString(), QStringLiteral("file:///roms"));
+}
+
+/* Without a whole path Choose… opens in the field's folder, the machine's,
+   where a relative path is */
+TEST_F(HardwareUi, ChooseStartsInTheMachinesFolder)
+{
+    QQuickWindow *quick = open();
+    ASSERT_NE(quick, nullptr);
+
+    QMetaObject::invokeMethod(window.get(), "act", Q_ARG(QVariant, QStringLiteral("card")), Q_ARG(QVariant, QStringLiteral("options")));
+    settle(quick);
+    /* Where the picker of the row with that label opens */
+    const auto opensIn = [quick](const char *label) {
+        QQuickItem *text   = findItem(quick->contentItem(), [label](const QQuickItem *i) {
+            return i->inherits("QQuickText") && (i->property("text").toString() == QLatin1String(label));
+        });
+        QObject    *picker = nullptr;
+        for (QQuickItem *up = text; up && !picker; up = up->parentItem())
+            picker = up->findChild<QObject *>(QStringLiteral("picker"));
+        if (!picker)
+            return QStringLiteral("no picker");
+        picker->setProperty("active", true);
+        if (!QTest::qWaitFor([picker] { return picker->property("item").value<QObject *>() != nullptr; }, 2000))
+            return QStringLiteral("not loaded");
+        return picker->property("item").value<QObject *>()->property("folder").toString();
+    };
+    EXPECT_EQ(opensIn("New image"), QStringLiteral("file:///vms/lab"));
+    EXPECT_EQ(opensIn("Copy"), QStringLiteral("file:///vms/lab/disks"));
 }
 
 TEST_F(HardwareUi, ABusyFormShowsOnlyItsProgress)

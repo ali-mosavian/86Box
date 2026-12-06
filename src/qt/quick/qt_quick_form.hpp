@@ -43,7 +43,9 @@
                              or six pairs of hex digits
                   file       a field and Choose…, which opens with the
                              file kinds of filters; mode "open" (the
-                             default), "save" or "folder"
+                             default), "save" or "folder"; folder is where
+                             a relative path is, and where Choose… opens
+                             without a path (a list's file cells too)
                   tiles      choices drawn as a grid of cards with icons
                   list       a table of rows: columns name each cell's
                              key, label, kind and choices; value holds the
