@@ -87,7 +87,6 @@ private:
     void keepPlace();
     void startInFullScreen();
 
-    QQmlApplicationEngine            engine;
     EmulatorMessages                 queue;
     std::unique_ptr<EmulatorMachine> running;
     /* For the blit thread, which may draw before the window is open */
@@ -98,6 +97,9 @@ private:
     std::atomic<StripSink *>       stripSink;
     /* The FFmpeg the video input runs with */
     QByteArray videoInputFfmpeg;
+    /* Last, so its windows go before the machine and the messages they
+       show */
+    QQmlApplicationEngine engine;
 };
 
 #endif
