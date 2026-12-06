@@ -17,6 +17,7 @@
  */
 #include "qt_hardware_driveforms.hpp"
 
+#include "qt_hardware_disksize.hpp"
 #include "qt_hardware_fieldform.hpp"
 #include "qt_hardware_imagemaker.hpp"
 
@@ -120,6 +121,8 @@ namespace {
         const QString stamp    = QStringLiteral("stamp");
         const QString sasi     = QStringLiteral("sasi");
         const QString fix      = QStringLiteral("fix");
+        /* Whether the user gave the size, geometry or drive type */
+        const QString sized = QStringLiteral("sized");
     }
 
     const QString modeNew      = QStringLiteral("new");
@@ -1361,6 +1364,55 @@ namespace {
         v.insert(k::size, sizeOf(v));
     }
 
+    /* A size gives the geometry; a new SASI HDI keeps to the clean sizes
+       the board's BIOS offers. The size stays as typed unless the bus
+       cannot hold it. */
+    void
+    sizeGeometry(QVariantMap &v, uint32_t size)
+    {
+        uint32_t c = 0, h = 0, s = 0;
+        if ((v.value(k::bus).toInt() == HDD_BUS_SASI) && (v.value(k::format).toInt() == IMG_FMT_HDI)) {
+            if (size <= 5) {
+                c = 153;
+                h = 4;
+            } else if (size <= 10) {
+                c = 310;
+                h = 4;
+            } else if (size <= 15) {
+                c = 310;
+                h = 6;
+            } else if (size <= 20) {
+                c = 310;
+                h = 8;
+            } else if (size <= 30) {
+                c = 615;
+                h = 6;
+            } else {
+                c = 615;
+                h = 8;
+            }
+            s = 33;
+        } else
+            hdd_image_calc_chs(&c, &h, &s, size);
+        setGeometry(v, int(c), int(h), int(s));
+        if (clampGeometry(v))
+            v.insert(k::size, sizeOf(v));
+    }
+
+    /* Until the user gives a size, a new disk is the usual one for its bus */
+    void
+    startSize(QVariantMap &v)
+    {
+        const hardware::DiskStart start = hardware::newDiskStart(v.value(k::bus).toInt());
+        if (start.megabytes > 0) {
+            v.insert(k::size, start.megabytes);
+            sizeGeometry(v, uint32_t(start.megabytes));
+        } else {
+            setGeometry(v, int(start.cylinders), int(start.heads), int(start.sectors));
+            settleGeometry(v);
+        }
+    }
+
     /* A path as the emulator keeps it: relative ones are in the machine's
        folder */
     QString
@@ -1510,6 +1562,8 @@ namespace {
         v.insert(k::blocks, int(HDD_VHD_BLOCK_LARGE));
         v.insert(k::sasi, false);
         v.insert(k::stamp, false);
+        /* A drive's own size counts as given: a new image for it keeps it */
+        v.insert(k::sized, !drive.isEmpty());
         if (!drive.isEmpty()) {
             v.insert(k::mode, modeExisting);
             v.insert(k::original, drive.value(k::file).toString());
@@ -1523,7 +1577,7 @@ namespace {
             return v;
         }
 
-        /* A new image, on IDE, of the first drive type */
+        /* A new image, on IDE, of the usual size there */
         const int bus = HDD_BUS_IDE;
         v.insert(k::mode, modeNew);
         v.insert(k::original, QString());
@@ -1539,8 +1593,7 @@ namespace {
         v.insert(k::wp, 0);
         v.insert(k::raw, 0);
         v.insert(k::sector, 512);
-        setGeometry(v, int(hdd_table[0][0]), int(hdd_table[0][1]), int(hdd_table[0][2]));
-        settleGeometry(v);
+        startSize(v);
         return v;
     }
 
@@ -1714,7 +1767,10 @@ namespace {
             v.insert(k::stamp, false);
             if (!fresh)
                 probe(e, v);
-            settleGeometry(v);
+            if (fresh && !v.value(k::sized).toBool())
+                startSize(v);
+            else
+                settleGeometry(v);
         } else if (key == k::file) {
             if (fresh) {
                 /* The file's kind picks the format, as the old dialog's filter did */
@@ -1732,40 +1788,13 @@ namespace {
             } else
                 probe(e, v);
         } else if (key == k::size) {
-            /* A size gives the geometry; a new SASI HDI keeps to the clean
-               sizes the board's BIOS offers */
-            uint32_t size = uint32_t(std::max(0, v.value(k::size).toInt()));
-            uint32_t c = 0, h = 0, s = 0;
-            if ((v.value(k::bus).toInt() == HDD_BUS_SASI) && (v.value(k::format).toInt() == IMG_FMT_HDI)) {
-                if (size <= 5) {
-                    c = 153;
-                    h = 4;
-                } else if (size <= 10) {
-                    c = 310;
-                    h = 4;
-                } else if (size <= 15) {
-                    c = 310;
-                    h = 6;
-                } else if (size <= 20) {
-                    c = 310;
-                    h = 8;
-                } else if (size <= 30) {
-                    c = 615;
-                    h = 6;
-                } else {
-                    c = 615;
-                    h = 8;
-                }
-                s = 33;
-            } else
-                hdd_image_calc_chs(&c, &h, &s, size);
-            setGeometry(v, int(c), int(h), int(s));
-            /* The size stays as typed unless the bus cannot hold it */
-            if (clampGeometry(v))
-                v.insert(k::size, sizeOf(v));
+            v.insert(k::sized, true);
+            sizeGeometry(v, uint32_t(std::max(0, v.value(k::size).toInt())));
         } else if (key == k::geometry) {
+            v.insert(k::sized, true);
             settleGeometry(v);
         } else if (key == k::preset) {
+            v.insert(k::sized, true);
             const int entry = v.value(k::preset).toInt();
             int       c, h, s;
             geometryOf(v, c, h, s);
@@ -1781,22 +1810,29 @@ namespace {
             v.insert(k::sasi, false);
             settleGeometry(v);
         } else if (key == k::bus) {
-            const int bus = v.value(k::bus).toInt();
+            const int bus    = v.value(k::bus).toInt();
+            const int format = v.value(k::format).toInt();
             if (fresh) {
-                if (bus == HDD_BUS_SASI) {
-                    /* New PC-9801-27 media start at its 5 MB user geometry,
-                       as an HDI */
-                    setGeometry(v, 153, 4, 33);
-                    if (v.value(k::format).toInt() == IMG_FMT_VHD_DYNAMIC) {
-                        v.insert(k::format, int(IMG_FMT_HDI));
-                        v.insert(k::sasi, true);
-                    }
-                } else if (v.value(k::sasi).toBool()) {
+                /* New PC-9801-27 media are HDIs */
+                if ((bus == HDD_BUS_SASI) && (v.value(k::format).toInt() == IMG_FMT_VHD_DYNAMIC)) {
+                    v.insert(k::format, int(IMG_FMT_HDI));
+                    v.insert(k::sasi, true);
+                } else if ((bus != HDD_BUS_SASI) && v.value(k::sasi).toBool()) {
                     v.insert(k::format, int(IMG_FMT_VHD_DYNAMIC));
                     v.insert(k::sasi, false);
                 }
             }
-            settleGeometry(v);
+            /* The usual size follows the bus until the user gives one; a
+               given size stays unless the bus cannot hold it, and keeps to
+               a SASI HDI's clean sizes */
+            if (!fresh)
+                settleGeometry(v);
+            else if (!v.value(k::sized).toBool())
+                startSize(v);
+            else if (bus == HDD_BUS_SASI)
+                sizeGeometry(v, uint32_t(std::max(0, v.value(k::size).toInt())));
+            else if (clampGeometry(v) || (v.value(k::format).toInt() != format))
+                v.insert(k::size, sizeOf(v));
             v.insert(k::channel, (bus == e.keepBus) ? e.keepChannel : nextFree(DriveKind::HardDisk, bus, 0, e.host.draft(), e.key()));
             settleModel(e, v);
         } else if (key == k::channel) {
