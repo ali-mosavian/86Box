@@ -16,6 +16,7 @@
  */
 #include "qt_hardware_driveforms.hpp"
 #include "qt_hardware_fieldform.hpp"
+#include "qt_media_archives.hpp"
 
 #include <QCoreApplication>
 #include <QDesktopServices>
@@ -152,15 +153,9 @@ namespace {
         return name.isEmpty() ? path : name;
     }
 
-    /* As the old media menu: a folder or an archive, or the file kinds the
-       drive reads */
-    const QStringList archives {
-        QStringLiteral("7z"), QStringLiteral("cab"), QStringLiteral("cpio"), QStringLiteral("lha"), QStringLiteral("lzh"),
-        QStringLiteral("rar"), QStringLiteral("tar"), QStringLiteral("taz"), QStringLiteral("tb2"), QStringLiteral("tbz"),
-        QStringLiteral("tbz2"), QStringLiteral("tgz"), QStringLiteral("tlz"), QStringLiteral("txz"), QStringLiteral("tz2"),
-        QStringLiteral("tzst"), QStringLiteral("xar"), QStringLiteral("zip"), QStringLiteral("tar.bz2"), QStringLiteral("tar.gz"),
-        QStringLiteral("tar.lz"), QStringLiteral("tar.lzma"), QStringLiteral("tar.xz"), QStringLiteral("tar.z"), QStringLiteral("tar.zst")
-    };
+    /* As the old media menu: a folder or an archive, as the core's list
+       names them, or the file kinds the drive reads */
+    const QStringList archives = archiveSuffixes();
 
     /* "Text (*.a *.A)": the old dialogs listed the capitals too on hosts
        whose names tell them apart */

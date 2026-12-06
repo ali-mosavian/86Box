@@ -23,6 +23,7 @@
 #include "qt_machine_devicemenus.hpp"
 #include "qt_machine_history.hpp"
 #include "qt_machine_images.hpp"
+#include "qt_media_archives.hpp"
 
 #include <QList>
 #include <QVariantMap>
@@ -114,11 +115,9 @@ QVariantMap nameField(const QString &name);
 QVariantMap form(const QString &title, const QString &text, const QVariantList &fields, const QString &action = {});
 QStringList patterns(std::initializer_list<const char *> suffixes);
 QStringList filters(const QString &name, const QStringList &accepts);
-/* Every archive the core reads as a folder, as the old media menu listed
-   them; a drive that reads them takes these too */
-QStringList archivePatterns();
-/* The chooser's filters for such a drive: all it takes, then the archives
-   on their own */
+/* The chooser's filters for a drive that reads archives as folders, as
+   archivePatterns() names them: all it takes, then the archives on their
+   own */
 QStringList filtersWithArchives(const QString &name, const QStringList &accepts);
 }
 

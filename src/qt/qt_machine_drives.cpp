@@ -46,7 +46,6 @@ extern "C" {
 #include <86box/scsi.h>
 #include <86box/scsi_device.h>
 #include <86box/rdisk.h>
-#include <86box/media_archive.h>
 #include <86box/mo.h>
 #include <86box/scsi_tape.h>
 #include <86box/md.h>
@@ -234,15 +233,6 @@ QStringList
 filters(const QString &name, const QStringList &accepts)
 {
     return { QStringLiteral("%1 (%2)").arg(name, accepts.join(QLatin1Char(' '))) };
-}
-
-QStringList
-archivePatterns()
-{
-    QStringList result = patterns({ MEDIA_ARCHIVE_EXTENSIONS });
-    for (const char *compression : { MEDIA_ARCHIVE_TAR_EXTENSIONS })
-        result.append(QStringLiteral("*.tar.") + QLatin1String(compression));
-    return result;
 }
 
 QStringList
