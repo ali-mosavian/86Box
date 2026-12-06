@@ -1902,6 +1902,30 @@ TEST(Translations, EveryPluralHasItsEnglishForms)
     }
 }
 
+/* A text that leads on, such as "Choose…", ends in the one ellipsis
+   character, never three full stops, in the Qt Quick UI's files */
+TEST(Translations, EveryEllipsisIsOneCharacter)
+{
+    const QDir               source(QStringLiteral(QT_UI_SOURCE_DIR));
+    const QRegularExpression dots(QStringLiteral(R"re("((?:[^"\\\n]|\\.)*\.\.\.(?:[^"\\\n]|\\.)*)")re"));
+    const auto               check = [&dots](const QDir &folder, const QStringList &filters) {
+        int files = 0;
+        for (const QString &name : folder.entryList(filters, QDir::Files)) {
+            QFile file(folder.filePath(name));
+            EXPECT_TRUE(file.open(QIODevice::ReadOnly)) << qPrintable(name);
+            for (auto match = dots.globalMatch(QString::fromUtf8(file.readAll())); match.hasNext();)
+                ADD_FAILURE() << qPrintable(name) << ": " << qPrintable(match.next().captured(1));
+            files++;
+        }
+        return files;
+    };
+
+    int files = check(source, { QStringLiteral("qt_quick*.cpp"), QStringLiteral("qt_preferences_table.cpp"), QStringLiteral("qt_about_updates.cpp"), QStringLiteral("qt_tools_*.cpp"), QStringLiteral("qt_vmmanager_library.cpp") });
+    for (const char *folder : { "quick", "quick/preferences", "quick/tools" })
+        files += check(QDir(source.filePath(QLatin1String(folder))), { QStringLiteral("*.cpp"), QStringLiteral("*.qml"), QStringLiteral("*.js") });
+    EXPECT_GT(files, 50);
+}
+
 int
 main(int argc, char **argv)
 {
