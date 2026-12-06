@@ -84,6 +84,7 @@ T.TextField {
             anchors.verticalCenter: parent.verticalCenter
             visible: !control.showClear && control.unit !== ""
             text: control.unit
+            font: control.font
             color: Theme.fg3
         }
 

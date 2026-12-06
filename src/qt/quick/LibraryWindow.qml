@@ -1,7 +1,7 @@
 // The Library, the Qt Quick UI's main window, which qt_quick.cpp opens: every
 // machine in a list or a table, the picked one in full beside it, with the
 // bars and dialogs around them. With no machines yet, FirstRun's ready-made
-// ones to start with.
+// ones to start with. Preferences show in its place.
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Window
@@ -12,6 +12,11 @@ Window {
 
     required property Library library
     required property RomSet romSet
+    // The app's preferences; none leaves out the way to them
+    property AppPreferences preferences: null
+    // What About shows, and the check for updates; none leaves them out
+    property AboutInfo about: null
+    property Updates updates: null
     property string productName: ""
     property alias selectedId: list.selectedId
     readonly property bool firstRun: everyMachine.count === 0
@@ -19,6 +24,22 @@ Window {
     // both show only the running machines
     property string view: "list"
     property bool runningOnly: false
+    // Preferences show in place of the machines
+    property bool showingPreferences: false
+
+    // Shows Preferences, at a section when one is given by id
+    function showPreferences(section) {
+        if (!window.preferences)
+            return
+        window.showingPreferences = true
+        if (section)
+            preferencesPage.item.show(section)
+    }
+
+    function hidePreferences() {
+        window.showingPreferences = false
+        ;(window.view === "table" ? table : list).forceActiveFocus()
+    }
 
     onViewChanged: (view === "table" ? table : list).forceActiveFocus()
 
@@ -130,17 +151,24 @@ Window {
     CommandKeys {
         commands: commands.machineCommands
         machine: window.picked
-        active: window.hasSelection
+        active: window.hasSelection && !window.showingPreferences
     }
 
     CommandKeys {
         commands: commands.libraryCommands
+        active: !window.showingPreferences
     }
 
     Shortcut {
         sequence: "Ctrl+K"
-        enabled: !window.firstRun
+        enabled: !window.firstRun && !window.showingPreferences
         onActivated: palette.open()
+    }
+
+    Shortcut {
+        sequence: "Ctrl+,"
+        enabled: window.preferences !== null
+        onActivated: window.showPreferences()
     }
 
     Shortcut {
@@ -150,6 +178,7 @@ Window {
 
     ColumnLayout {
         anchors.fill: parent
+        visible: !window.showingPreferences
         spacing: 0
 
         TopBar {
@@ -185,6 +214,46 @@ Window {
                 menu: MachineMenu {
                     commands: commands
                     machine: window.picked
+                }
+            }
+
+            MenuBarButton {
+                text: qsTr("Tools")
+                visible: window.preferences !== null
+                menu: Menu {
+                    MenuItem {
+                        text: qsTr("Preferences…")
+                        hint: "Ctrl ,"
+                        onTriggered: window.showPreferences()
+                    }
+                }
+            }
+
+            MenuBarButton {
+                text: qsTr("Help")
+                visible: window.about !== null
+                menu: Menu {
+                    // Only once the build names Beigebox's own documentation
+                    MenuItem {
+                        visible: (window.about?.documentationUrl ?? "") !== ""
+                        height: visible ? implicitHeight : 0
+                        text: qsTr("Documentation")
+                        onTriggered: Qt.openUrlExternally(window.about.documentationUrl)
+                    }
+
+                    MenuItem {
+                        visible: window.updates !== null
+                        height: visible ? implicitHeight : 0
+                        text: qsTr("Check for updates…")
+                        onTriggered: aboutDialogs.item.checkForUpdates()
+                    }
+
+                    MenuSeparator {}
+
+                    MenuItem {
+                        text: qsTr("About %1").arg(window.productName)
+                        onTriggered: aboutDialogs.item.showAbout()
+                    }
                 }
             }
         }
@@ -302,6 +371,58 @@ Window {
                 iconName: "alert"
                 text: troubled.count > 0 ? troubled.get(0, "notice") : ""
             }
+
+            // A newer version a check found, one quiet line that opens its
+            // notes
+            Status {
+                id: newVersion
+
+                anchors.verticalCenter: parent.verticalCenter
+                visible: window.updates !== null && window.updates.state === Updates.Available && !window.updates.skipped
+                neutralColor: Theme.accent
+                iconName: "download"
+                text: aboutDialogs.item?.news ?? ""
+            }
+
+            LinkButton {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: newVersion.visible
+                text: qsTr("See what's new")
+                font.pixelSize: Theme.smallSize
+                onClicked: aboutDialogs.item.showUpdate()
+            }
+        }
+    }
+
+    // Preferences, made when first shown: the page reads them again each
+    // time, as a machine may have changed some
+    Loader {
+        id: preferencesPage
+
+        anchors.fill: parent
+        active: window.showingPreferences
+        visible: active
+        sourceComponent: PreferencesPage {
+            preferences: window.preferences
+            productName: window.productName
+            backText: qsTr("Library")
+            onBackRequested: window.hidePreferences()
+        }
+        onLoaded: {
+            window.preferences.reload()
+            item.forceActiveFocus()
+        }
+    }
+
+    // About and updates, when the app gives them
+    Loader {
+        id: aboutDialogs
+
+        active: window.about !== null
+
+        sourceComponent: AboutDialogs {
+            about: window.about
+            updates: window.updates
         }
     }
 

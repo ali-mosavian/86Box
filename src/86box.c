@@ -255,6 +255,30 @@ int      vmm_update_check                       = 1;              /* (G) check f
 int      vmm_regex_search                       = 0;              /* (G) search the manager with regular expressions */
 int      vmm_window_remember                    = 0;              /* (G) remember the manager's window size and position */
 int      vmm_delete_to_trash                    = 0;              /* (G) delete machines to the trash */
+int      window_close_action                    = 0;              /* (G) closing a running machine's window: 0 asks,
+                                                                         1 keeps it running, 2 pauses it, 3 turns it off */
+int      mouse_capture_mode                     = 0;              /* (G) the mouse is captured: 0 on a click in the
+                                                                         screen, 1 when the machine starts, 2 never */
+int      system_keys                            = 0;              /* (G) keys such as Alt+Tab go to: 0 the machine in
+                                                                         full screen only, 1 the machine, 2 this computer */
+int      sound_volume                           = 100;            /* (G) every machine's sound, in percent */
+int      show_usb_activity                      = 0;              /* (G) the device strip shows USB activity */
+/* (G) What a machine without its own setting of the same name uses */
+char     default_midi_out_device[64]            = "none";
+int      default_scale                          = 1;              /* -1 fits the window, -2 is the exact size */
+int      default_video_filter_method            = 1;
+int      default_screen_shape                   = 2;              /* 0 force_43, 1 force_device_aspect, 2 as drawn */
+int      default_video_fullscreen_scale         = 1;
+int      default_video_fullscreen_scale_maximized = 0;
+int      default_dpi_scale                      = 1;
+int      default_update_icons                   = 1;
+char     default_shader_preset[1024]            = { '\0' };       /* empty for none */
+char     default_vid_renderer[32]               = { '\0' };       /* empty for automatic */
+int      default_video_vk_device                = -1;             /* -1 for automatic */
+int      default_video_framerate                = -1;
+int      default_video_vsync                    = 0;
+int      default_fixed_size_x                   = 640;            /* the exact size in a window */
+int      default_fixed_size_y                   = 480;
 
 int      other_ide_present = 0;                                   /* IDE controllers from non-IDE cards are
                                                                      present */
@@ -371,6 +395,29 @@ struct accelKey def_acc_keys[NUM_ACCELS] = {
         .name="exit",
         .desc="Exit",
         .seq=""
+    },
+    {
+        .name="next_disk",
+        .desc="Next disk",
+        .seq="Ctrl+PgDown",
+        .where=ACCEL_LIBRARY
+    },
+    {
+        .name="paste_as_typing",
+        .desc="Paste as typing",
+        .seq="Ctrl+Shift+V"
+    },
+    {
+        .name="command_palette",
+        .desc="Command palette",
+        .seq="Ctrl+K",
+        .where=ACCEL_LIBRARY
+    },
+    {
+        .name="change_hardware",
+        .desc="Change hardware",
+        .seq="Ctrl+E",
+        .where=ACCEL_LIBRARY
     }
 };
 
@@ -1473,6 +1520,7 @@ usage:
         strcpy(acc_keys[x].name, def_acc_keys[x].name);
         strcpy(acc_keys[x].desc, def_acc_keys[x].desc);
         strcpy(acc_keys[x].seq, def_acc_keys[x].seq);
+        acc_keys[x].where = def_acc_keys[x].where;
     }
 
     /* Load the global configuration file. */

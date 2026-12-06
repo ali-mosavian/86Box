@@ -95,6 +95,7 @@ extern "C" {
 #    include "qt_quick.hpp"
 #    include "qt_machine_window.hpp"
 #    include "qt_hardware_page.hpp"
+#    include "qt_app_pages.hpp"
 #endif
 #include "qt_settings.hpp"
 #include "qt_signal_quit.hpp"
@@ -552,22 +553,6 @@ runQuickMachine(QApplication &app, MachineWindowHost &host)
         return 1;
     EmulatorMachine *machine = host.machine();
 
-    /* Change hardware…, from the window or a manager's showsettings: the
-       Hardware page in this process, which saves as the old Settings did.
-       The managers' after-save notice is MachineWindowHost's entry, to be
-       connected here. */
-    EmulatorRestart        restart;
-    QPointer<QQuickWindow> hardware;
-    QObject::connect(machine, &Machine::hardwareRequested, &host, [&restart, &hardware] {
-        if (!hardware)
-            hardware = quick::openHardware(&restart);
-        if (hardware) {
-            hardware->show();
-            hardware->raise();
-            hardware->requestActivate();
-        }
-    });
-
     UnixManagerSocket socket;
     if (qgetenv("86BOX_MANAGER_SOCKET").size()) {
         followManager(socket, machine);
@@ -595,6 +580,36 @@ runQuickMachine(QApplication &app, MachineWindowHost &host)
         manager_socket.clientRunningStateChanged(machine->paused() ? VMManagerProtocol::RunningState::Paused
                                                                    : VMManagerProtocol::RunningState::Running);
     }
+
+    /* Preferences, About and the tools open in this process, with a
+       Library or without. After each saved change the machine's window
+       takes the settings, and the VM manager passes them on. */
+    const bool managed = !qEnvironmentVariableIsEmpty("VMM_86BOX_SOCKET");
+    /* The machine window's after-save entry: global for Preferences, else
+       the Hardware page restarted the machine on its saved configuration */
+    const auto saved = [&host, &manager_socket, managed](bool global) {
+        if (global)
+            host.applyGlobalSettings();
+        if (managed && global)
+            manager_socket.globalConfigurationChanged();
+        else if (managed)
+            manager_socket.configurationChanged();
+    };
+    AppPages pages;
+    pages.preferences = [saved] {
+        quick::openPreferences([saved] { saved(true); });
+    };
+    pages.about        = quick::openAbout;
+    pages.memoryViewer = quick::openMemoryViewer;
+    pages.slotList     = quick::openSlotList;
+    pages.follow(machine);
+
+    /* AppPages leaves Hardware to the machine's window. The single call
+       site of Change hardware…, from the window or a manager's
+       showsettings: the Hardware page in this process, which saves as the
+       old Settings did. */
+    EmulatorRestart restart([saved] { saved(false); });
+    QObject::connect(machine, &Machine::hardwareRequested, &host, [&restart] { quick::openHardware(&restart); });
 
     const int ret = runEmulator(app, [] {});
     socket.close();

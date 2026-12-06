@@ -8,6 +8,8 @@ Row {
     id: root
 
     property alias text: label.text
+    // Small by default; a status that heads a card sets it larger
+    property alias font: label.font
     property string kind: "neutral"
     // An icon instead of the dot, such as "pause" or "alert"
     property string iconName: ""

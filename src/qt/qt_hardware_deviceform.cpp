@@ -165,7 +165,7 @@ generatedMac(bool oui)
     return QString::asprintf("%02X:%02X:%02X", first, random_generate(), random_generate());
 }
 
-/* The file kinds of an option's filter ("Desc (*.a *.b)|..."), then all
+/* The file kinds of an option's filter ("Desc (*.a *.b)|…"), then all
    files */
 QStringList
 fileFilters(const char *filter)
