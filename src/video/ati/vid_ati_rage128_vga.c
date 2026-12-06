@@ -42,6 +42,10 @@
 #include "vid_ati_rage128.h"
 #include "vid_ati_rage128_regs.h"
 
+/* The VGA CRTC registers the chip answers: the standard ones and the few
+   past them up to 20h; above, reads give FFh and writes are dropped. */
+#define RAGE128_VGA_CRTC_LAST 0x20
+
 /* ------------------------------------------------------------------ */
 /* VGA aperture at A0000. The chip pages the two 32 KB halves of the
    window independently: MEM_VGA_WP_SEL and MEM_VGA_RP_SEL carry a write
@@ -263,9 +267,7 @@ rage128_vga_in(uint16_t addr, void *priv)
     rage128_t *dev  = (rage128_t *) priv;
     svga_t    *svga = &dev->svga;
 
-    if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
-        addr ^= 0x60;
-
+    addr = ati_vga_port(svga, addr);
     if (rage128_dac_io_gated(dev, addr))
         return 0xff;
 
@@ -278,9 +280,7 @@ rage128_vga_in(uint16_t addr, void *priv)
         case 0x3d4:
             return svga->crtcreg;
         case 0x3d5:
-            if (svga->crtcreg > 0x20)
-                return 0xff;
-            return svga->crtc[svga->crtcreg];
+            return ati_vga_crtc_read(svga, RAGE128_VGA_CRTC_LAST);
         default:
             return svga_in(addr, svga);
     }
@@ -291,11 +291,8 @@ rage128_vga_out(uint16_t addr, uint8_t val, void *priv)
 {
     rage128_t *dev  = (rage128_t *) priv;
     svga_t    *svga = &dev->svga;
-    uint8_t    old;
 
-    if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
-        addr ^= 0x60;
-
+    addr = ati_vga_port(svga, addr);
     if (rage128_dac_io_gated(dev, addr))
         return;
 
@@ -329,17 +326,7 @@ rage128_vga_out(uint16_t addr, uint8_t val, void *priv)
             svga->crtcreg = val & 0x3f;
             return;
         case 0x3d5:
-            if (svga->crtcreg > 0x20)
-                return;
-            /* CRTC[0..7] are write-protected by CRTC[0x11] bit 7, with bit 4
-               of register 7 (line compare bit 8) left writable -- standard
-               VGA behavior. */
-            if ((svga->crtcreg < 7) && (svga->crtc[0x11] & 0x80))
-                return;
-            if ((svga->crtcreg == 7) && (svga->crtc[0x11] & 0x80))
-                val = (svga->crtc[7] & ~0x10) | (val & 0x10);
-            old                       = svga->crtc[svga->crtcreg];
-            svga->crtc[svga->crtcreg] = val;
+            ati_vga_crtc_write(svga, val, RAGE128_VGA_CRTC_LAST);
             /* A VGA vertical-display-end write (CRTC[0x12] with its two high
                bits in CRTC[7]) reads back through the extended register's
                CRTC_V_DISP field (RRG: CRTC_V_TOTAL_DISP, p. 3-67 / PDF 85).
@@ -357,26 +344,6 @@ rage128_vga_out(uint16_t addr, uint8_t val, void *priv)
                     | ((svga->crtc[7] & 0x40) << 3);
                 dev->crtc_v_total_disp = (dev->crtc_v_total_disp & ~0x07ff0000)
                     | (vdisp << 16);
-            }
-            if (old != val) {
-                if (svga->crtcreg < 0xe || svga->crtcreg > 0x10) {
-                    if ((svga->crtcreg == 0xc) || (svga->crtcreg == 0xd)) {
-                        svga->fullchange = 3;
-                        /* Only memaddr_latch moves; scanout_seed_base is
-                           left alone. rage128_scan_remap folds a change
-                           of the latched CRTC_OFFSET into the running
-                           fetch address mid-frame (a flip taken at a line
-                           boundary, CRTC_OFFSET_CNTL.CRTC_OFFSET_FLIP_CNTL,
-                           RRG: CRTC_OFFSET_CNTL, p. 3-72 / PDF 90), and a
-                           VGA start-address write changes no latched
-                           offset, so there is nothing for it to fold; the
-                           extended-mode vsync re-seeds the base anyway. */
-                        svga->memaddr_latch = ((svga->crtc[0xc] << 8) | svga->crtc[0xd]) + ((svga->crtc[8] & 0x60) >> 5);
-                    } else {
-                        svga->fullchange = svga->monitor->mon_changeframecount;
-                        svga_recalctimings(svga);
-                    }
-                }
             }
             return;
         default:

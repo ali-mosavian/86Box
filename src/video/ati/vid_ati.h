@@ -350,6 +350,14 @@ void     ati_regs_write(ati_regs_t *regs, ati_trace_path_t path, uint32_t off, u
 uint32_t ati_regs_cpu_read(ati_regs_t *regs, ati_trace_path_t path, uint32_t addr, unsigned size);
 void     ati_regs_cpu_write(ati_regs_t *regs, ati_trace_path_t path, uint32_t addr, uint32_t val, unsigned size);
 
+/* vid_ati_vga.c: the VGA core's CRTC ports as the Rage 128 and the Radeon
+   decode them. */
+/* addr with 3Bx and 3Dx swapped while MISC selects the mono block. */
+uint16_t ati_vga_port(const struct svga_t *svga, uint16_t addr);
+/* The CRTC register CRTC index selects; past last none answers. */
+uint8_t ati_vga_crtc_read(const struct svga_t *svga, uint8_t last);
+void    ati_vga_crtc_write(struct svga_t *svga, uint8_t val, uint8_t last);
+
 /* vid_ati_vram.c: the pages of len bytes at addr of video memory changed
    for the display. */
 void ati_mark_changed(struct svga_t *svga, uint32_t vram_mask, uint32_t addr, uint32_t len);

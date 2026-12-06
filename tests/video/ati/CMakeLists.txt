@@ -257,3 +257,9 @@ add_executable(ati_regs_tests vid_ati_regs_test.c ../../../src/video/ati/vid_ati
 target_include_directories(ati_regs_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_SOURCE_DIR}/src/cpu
                            ${PROJECT_BINARY_DIR}/src/include)
 add_test(NAME ATI.Regs COMMAND ati_regs_tests)
+
+# The VGA core's CRTC ports
+add_executable(ati_vga_tests vid_ati_vga_test.c ../../../src/video/ati/vid_ati_vga.c)
+target_include_directories(ati_vga_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_SOURCE_DIR}/src/cpu
+                           ${PROJECT_BINARY_DIR}/src/include)
+add_test(NAME ATI.VGA COMMAND ati_vga_tests)
