@@ -68,7 +68,10 @@ public:
                      detail }, image empty for an empty drive
          checks:   { ok, text, problem, notice }, set only when not ok:
                    problem a short word for a list row, notice a sentence
-                   naming the machine, for a status line */
+                   naming the machine, for a status line
+       parts is a map of each part's value in hardware by a key for code:
+       board, processor, memory, graphics, sound, network, input. memorySize
+       and diskSize are in bytes, diskSize of every hard disk together. */
     enum Role {
         Id = Qt::UserRole + 1,
         Name,
@@ -84,6 +87,9 @@ public:
         Hardware,
         Drives,
         Checks,
+        Parts,
+        MemorySize,
+        DiskSize,
     };
     Q_ENUM(Role)
 

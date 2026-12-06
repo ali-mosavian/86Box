@@ -115,6 +115,19 @@ TEST(MachineDrives, FindsTheImagesThatAreGone)
     EXPECT_EQ(missing[0].image, QStringLiteral("d.img"));
 }
 
+/* The hard disks hold what their shapes say, together; other drives add
+   nothing */
+TEST(MachineDrives, AddsUpTheHardDisks)
+{
+    const Config config {
+        { "Hard disks",               { { "hdd_01_parameters", "17, 4, 615, 0, ide" }, { "hdd_02_parameters", "63, 16, 1015, 0, ide" } } },
+        { "Floppy and CD-ROM drives", { { "fdd_01_type", "35_2hd" }, { "cdrom_01_parameters", "1, atapi" } }                             },
+    };
+
+    EXPECT_EQ(MachineDrives::hardDiskBytes(MachineDrives::read(config, QDir())), (17LL * 4 * 615 + 63LL * 16 * 1015) * 512);
+    EXPECT_EQ(MachineDrives::hardDiskBytes({}), 0);
+}
+
 /* A tag the emulator puts before a name, its bus or chipset, becomes the
    detail, given once however many items carry it */
 TEST(MachineParts, TagsBecomeTheDetail)

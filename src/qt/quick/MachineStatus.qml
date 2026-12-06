@@ -1,5 +1,6 @@
 // A machine's state in a few words: running or paused, else what is wrong
-// with it, else when it was last used.
+// with it, else offText: when it was last used, unless a view shows that
+// apart.
 import QtQuick
 import Beigebox.Ui
 
@@ -9,6 +10,7 @@ Status {
     property int status: Library.Off
     property string problem: ""
     property var lastUsed
+    property string offText: Format.ago(lastUsed)
 
     kind: status === Library.Running ? "ok" : status === Library.Paused ? "warn" : problem !== "" ? "bad" : "neutral"
     // A time needs no dot
@@ -16,5 +18,5 @@ Status {
     iconName: status === Library.Running ? "" : status === Library.Paused ? "pause" : problem !== "" ? "alert" : ""
     text: status === Library.Running ? qsTr("Running")
         : status === Library.Paused ? qsTr("Paused")
-        : problem !== "" ? problem : Format.ago(lastUsed)
+        : problem !== "" ? problem : offText
 }

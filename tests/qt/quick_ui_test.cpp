@@ -45,7 +45,9 @@
 #include <QTest>
 #include <QtQml/QQmlExtensionPlugin>
 
+#include <algorithm>
 #include <cmath>
+#include <functional>
 #include <memory>
 
 Q_IMPORT_QML_PLUGIN(Beigebox_UiPlugin)
@@ -251,6 +253,26 @@ machine(const QString &id, const QString &name, const QVariantMap &more = {})
     return machine;
 }
 
+/* What the table shows of a machine besides its name and state, last used
+   some days ago */
+QVariantMap
+tableValues(const QString &processor, qint64 memorySize, int daysAgo)
+{
+    const QVariantMap parts {
+        { "board",     "i440BX"                                      },
+        { "processor", processor                                     },
+        { "memory",    QStringLiteral("%1 MB").arg(memorySize >> 20) },
+        { "graphics",  "S3 Trio64"                                   },
+        { "sound",     "Sound Blaster 16"                            },
+    };
+    return {
+        { "parts",      parts                                          },
+        { "memorySize", memorySize                                     },
+        { "diskSize",   qint64(2) << 30                                },
+        { "lastUsed",   QDateTime::currentDateTime().addDays(-daysAgo) },
+    };
+}
+
 /* The texts an item and the items in it show: those of the visible text
    items with room to show them. Walks the visual tree, as a Repeater's items
    are no QObject children. */
@@ -289,29 +311,101 @@ overflowing(QQuickItem *item)
     return found;
 }
 
+/* The first visible item, in an item and the items in it, that is what a
+   test looks for, or null */
+QQuickItem *
+findItem(QQuickItem *item, const std::function<bool(const QQuickItem *)> &wanted)
+{
+    if (!item->isVisible())
+        return nullptr;
+    if (wanted(item))
+        return item;
+    for (QQuickItem *child : item->childItems())
+        if (QQuickItem *found = findItem(child, wanted))
+            return found;
+    return nullptr;
+}
+
+/* The first visible item a test looks for in the nearest item around an
+   item that holds one, such as the check box in the row of a text */
+QQuickItem *
+findNear(QQuickItem *item, const std::function<bool(const QQuickItem *)> &wanted)
+{
+    for (QQuickItem *around = item; around; around = around->parentItem())
+        if (QQuickItem *found = findItem(around, wanted))
+            return found;
+    return nullptr;
+}
+
+/* An item of a class, or one made from it, whose property has a value */
+std::function<bool(const QQuickItem *)>
+itemWith(const char *className, const char *property, const QVariant &value)
+{
+    return [=](const QQuickItem *item) { return item->inherits(className) && (item->property(property) == value); };
+}
+
 /* The visible text item showing text, or null */
 QQuickItem *
 textItem(QQuickItem *item, const QString &text)
 {
+    return findItem(item, itemWith("QQuickText", "text", text));
+}
+
+/* The texts of the open menu's items that show a tick */
+QStringList
+tickedMenuItems(QQuickItem *item)
+{
+    QStringList ticked;
     if (!item->isVisible())
-        return nullptr;
-    if (item->inherits("QQuickText") && (item->property("text").toString() == text))
-        return item;
+        return ticked;
+    if (item->inherits("QQuickMenuItem") && findItem(item, itemWith("QQuickItem", "name", QStringLiteral("check"))))
+        ticked << item->property("text").toString();
     for (QQuickItem *child : item->childItems())
-        if (QQuickItem *found = textItem(child, text))
-            return found;
-    return nullptr;
+        ticked << tickedMenuItems(child);
+    return ticked;
+}
+
+/* Clicks the middle of an item, if there is one */
+bool
+clickItem(QQuickWindow *window, const QQuickItem *item)
+{
+    if (!item)
+        return false;
+    QTest::mouseClick(window, Qt::LeftButton, {}, item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint());
+    return true;
 }
 
 /* Clicks the middle of the text, as on the button or link that shows it */
 bool
 clickText(QQuickWindow *window, const QString &text)
 {
-    QQuickItem *item = textItem(window->contentItem(), text);
-    if (!item)
-        return false;
-    QTest::mouseClick(window, Qt::LeftButton, {}, item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint());
-    return true;
+    return clickItem(window, textItem(window->contentItem(), text));
+}
+
+/* Clicks the item of the open menu that shows the text */
+bool
+clickMenuItem(QQuickWindow *window, const QString &text)
+{
+    return clickItem(window, findItem(window->contentItem(), itemWith("QQuickMenuItem", "text", text)));
+}
+
+/* Clicks the icon, as on the button that shows it */
+bool
+clickIcon(QQuickWindow *window, const QString &name)
+{
+    return clickItem(window, findItem(window->contentItem(), itemWith("QQuickItem", "name", name)));
+}
+
+/* Texts the window shows, in the order it shows them from the top */
+QStringList
+topToBottom(QQuickWindow *window, QStringList texts)
+{
+    const auto top = [window](const QString &text) {
+        const QQuickItem *item = textItem(window->contentItem(), text);
+        return item ? item->mapToScene(QPointF()).y() : -1.0;
+    };
+    std::sort(texts.begin(), texts.end(), [&top](const QString &a, const QString &b) { return top(a) < top(b); });
+    return texts;
 }
 
 /* Lets a window lay itself out and draw */
@@ -598,6 +692,42 @@ TEST_F(QuickUi, SegmentedSelectsOnlyItsSegments)
     EXPECT_EQ(picked, QList<int>({ 2, 0 }));
 }
 
+/* A ticked menu item shows the choice it follows, also when the user picks
+   the one that is ticked */
+TEST_F(QuickUi, MenuTicksFollowTheirChoice)
+{
+    QQmlEngine engine;
+    const auto object = create(engine, "Window {\n"
+                                       "    property bool byName: false\n"
+                                       "    function openMenu() { menu.popup(0, 0) }\n"
+                                       "    width: 320; height: 240; visible: true\n"
+                                       "    Menu {\n"
+                                       "        id: menu\n"
+                                       "        MenuItem { text: \"Newest first\"; checkable: true; ticked: !byName; onTriggered: byName = false }\n"
+                                       "        MenuItem { text: \"By name\"; checkable: true; ticked: byName; onTriggered: byName = true }\n"
+                                       "    }\n"
+                                       "}\n");
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+
+    /* Opens the menu, picks an item and says what is ticked after */
+    const auto pick = [window](const QString &text) {
+        QMetaObject::invokeMethod(window, "openMenu");
+        settle(window);
+        EXPECT_TRUE(clickMenuItem(window, text)) << qPrintable(text);
+        QMetaObject::invokeMethod(window, "openMenu");
+        settle(window);
+        const QStringList ticked = tickedMenuItems(window->contentItem());
+        QTest::keyClick(window, Qt::Key_Escape);
+        settle(window);
+        return ticked;
+    };
+
+    for (const char *text : { "Newest first", "By name", "By name", "Newest first" })
+        EXPECT_EQ(pick(QString::fromUtf8(text)), QStringList({ QString::fromUtf8(text) })) << text;
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
 /* Every control loads and draws without a QML warning, with the menus and
    the pick's list open, and the window redraws in dark the moment the
    setting changes */
@@ -725,6 +855,39 @@ TEST_F(QuickUi, SortFilterModelSortsAndFiltersByRoleName)
     EXPECT_EQ(names(), QStringList({ "Gamma", "beta" }));
 }
 
+/* A role that holds maps sorts by one of their entries. Numbers sort as
+   numbers, and names with numbers in them as people read them. */
+TEST_F(QuickUi, SortFilterModelSortsByAnEntryOfAMapAndNumbersInNames)
+{
+    FakeLibrary library;
+    library.add(machine("a", "Machine 10", tableValues("Pentium 133", 64 << 20, 1)));
+    library.add(machine("b", "Machine 9", tableValues("486DX2 66", 640 << 10, 1)));
+    library.add(machine("c", "Machine 100", tableValues("Pentium II 450", 4 << 20, 1)));
+
+    SortFilterModel model;
+    model.setSourceModel(library.machines());
+    auto names = [&] {
+        QStringList list;
+        for (int row = 0; row < model.count(); row++)
+            list << model.get(row, QStringLiteral("name")).toString();
+        return list;
+    };
+
+    model.setSortRoleName(QStringLiteral("name"));
+    EXPECT_EQ(names(), QStringList({ "Machine 9", "Machine 10", "Machine 100" }));
+
+    model.setSortRoleName(QStringLiteral("parts"));
+    model.setSortKey(QStringLiteral("processor"));
+    EXPECT_EQ(names(), QStringList({ "Machine 9", "Machine 10", "Machine 100" }));
+    model.setDescending(true);
+    EXPECT_EQ(names(), QStringList({ "Machine 100", "Machine 10", "Machine 9" }));
+
+    model.setSortKey(QString());
+    model.setSortRoleName(QStringLiteral("memorySize"));
+    model.setDescending(false);
+    EXPECT_EQ(names(), QStringList({ "Machine 9", "Machine 100", "Machine 10" }));
+}
+
 /* A model row follows its machine by key as the list sorts and changes, and
    is empty once the machine is gone */
 TEST_F(QuickUi, ModelRowFollowsItsKey)
@@ -846,6 +1009,158 @@ TEST_F(QuickUi, LibraryFollowsWhatItsActionsDid)
 
     window->close();
     EXPECT_EQ(library.last, QStringLiteral("c"));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* The table shows the parts in the columns picked, sorted by the column
+   whose title was clicked last, the other way round on a second click */
+TEST_F(QuickUi, LibraryTableShowsThePartsSortedByAnyColumn)
+{
+    FakeLibrary library;
+    library.add(machine("a", "Alpha", tableValues("Pentium II 450", 128 << 20, 3)));
+    library.add(machine("b", "Beta", tableValues("486DX2 66", 16 << 20, 1)));
+    library.add(machine("c", "Gamma", tableValues("AMD K6-2 350", 256 << 20, 2)));
+
+    QQmlEngine engine;
+    const auto object = openLibrary(engine, library);
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    ASSERT_TRUE(clickIcon(window, QStringLiteral("table")));
+    settle(window);
+    EXPECT_EQ(window->property("view").toString(), QStringLiteral("table"));
+
+    const QStringList texts = shownTexts(window);
+    for (const char *text : { "Name", "Status", "Processor", "Memory", "Graphics", "Sound", "Disk", "Last used", "Alpha", "Off",
+                              "Pentium II 450", "128 MB", "S3 Trio64", "Sound Blaster 16", "Yesterday" })
+        EXPECT_TRUE(texts.contains(QString::fromUtf8(text))) << text;
+    EXPECT_FALSE(texts.contains(QStringLiteral("i440BX")));
+
+    const QStringList machines { "Alpha", "Beta", "Gamma" };
+    EXPECT_EQ(topToBottom(window, machines), QStringList({ "Beta", "Gamma", "Alpha" }));
+    for (const auto &[title, order] : std::vector<std::pair<const char *, QStringList>> {
+             { "Memory",    { "Beta", "Alpha", "Gamma" } },
+             { "Memory",    { "Gamma", "Alpha", "Beta" } },
+             { "Processor", { "Beta", "Gamma", "Alpha" } },
+    }) {
+        ASSERT_TRUE(clickText(window, QString::fromUtf8(title))) << title;
+        settle(window);
+        EXPECT_EQ(topToBottom(window, machines), order) << title;
+    }
+
+    /* Columns come and go from their menu */
+    for (const char *column : { "Board", "Sound" }) {
+        ASSERT_TRUE(clickText(window, QStringLiteral("Columns")));
+        settle(window);
+        ASSERT_TRUE(clickMenuItem(window, QString::fromUtf8(column))) << column;
+        settle(window);
+    }
+    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("i440BX")));
+    EXPECT_FALSE(shownTexts(window).contains(QStringLiteral("Sound Blaster 16")));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* The table checks machines with the keys and acts on the checked ones:
+   Start all starts those that are off, and only machines that are off can
+   be removed. Clicking an action leaves the keys with the table. */
+TEST_F(QuickUi, LibraryTableActsOnTheCheckedMachines)
+{
+    QVariantMap running = tableValues("Pentium MMX 200", 64 << 20, 2);
+    running.insert("status", Library::Running);
+
+    FakeLibrary library;
+    library.add(machine("a", "Alpha", tableValues("Pentium II 450", 128 << 20, 1)));
+    library.add(machine("b", "Beta", running));
+    library.add(machine("c", "Gamma", tableValues("486DX2 66", 16 << 20, 3)));
+    library.last = QStringLiteral("a");
+
+    QQmlEngine engine;
+    const auto object = openLibrary(engine, library);
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    window->setProperty("view", QStringLiteral("table"));
+    window->requestActivate();
+    settle(window);
+
+    const QString trash = QStringLiteral("Their folders, with their disks and screenshots, go to the trash.");
+    const auto    press = [window](Qt::Key key, Qt::KeyboardModifiers modifiers = {}) {
+        QTest::keyClick(window, key, modifiers);
+        settle(window);
+        return shownTexts(window);
+    };
+
+    EXPECT_TRUE(press(Qt::Key_A, Qt::ControlModifier).contains(QStringLiteral("3 selected")));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Start all")));
+    EXPECT_EQ(library.asked, QStringList({ "start a", "start c" }));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Remove…")));
+    settle(window);
+    EXPECT_FALSE(shownTexts(window).contains(trash));
+    EXPECT_FALSE(press(Qt::Key_Escape).contains(QStringLiteral("3 selected")));
+
+    /* Shift with the arrows checks the rows from where it started; a check
+       made otherwise starts the next range from the keys' row */
+    press(Qt::Key_Down);
+    EXPECT_TRUE(press(Qt::Key_Up, Qt::ShiftModifier).contains(QStringLiteral("2 selected")));
+    EXPECT_TRUE(press(Qt::Key_Down, Qt::ShiftModifier).contains(QStringLiteral("1 selected")));
+    EXPECT_TRUE(press(Qt::Key_Up, Qt::ShiftModifier).contains(QStringLiteral("2 selected")));
+    EXPECT_TRUE(press(Qt::Key_Space).contains(QStringLiteral("1 selected")));
+    EXPECT_TRUE(press(Qt::Key_Down, Qt::ShiftModifier).contains(QStringLiteral("2 selected")));
+    press(Qt::Key_Escape);
+
+    /* A click on a row's box makes it the keys' row */
+    const auto isCheckBox = [](const QQuickItem *item) { return item->inherits("QQuickCheckBox"); };
+    ASSERT_TRUE(clickItem(window, findNear(textItem(window->contentItem(), QStringLiteral("Gamma")), isCheckBox)));
+    EXPECT_TRUE(press(Qt::Key_Up, Qt::ShiftModifier).contains(QStringLiteral("2 selected")));
+    press(Qt::Key_Escape);
+
+    /* Space checks the row the keys are on */
+    press(Qt::Key_Up);
+    press(Qt::Key_Space);
+    press(Qt::Key_Down);
+    press(Qt::Key_Down);
+    EXPECT_TRUE(press(Qt::Key_Space).contains(QStringLiteral("2 selected")));
+    library.asked.clear();
+    ASSERT_TRUE(clickText(window, QStringLiteral("Duplicate")));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Remove…")));
+    settle(window);
+    EXPECT_TRUE(shownTexts(window).contains(trash));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Remove")));
+    EXPECT_EQ(library.asked, QStringList({ "duplicate a", "duplicate c", "remove a", "remove c" }));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* Showing only the running machines holds in both views */
+TEST_F(QuickUi, LibraryKeepsTheRunningFilterAcrossViews)
+{
+    QVariantMap running = tableValues("Pentium MMX 200", 64 << 20, 2);
+    running.insert("status", Library::Running);
+
+    FakeLibrary library;
+    library.add(machine("a", "Alpha", tableValues("Pentium II 450", 128 << 20, 1)));
+    library.add(machine("b", "Beta", running));
+
+    QQmlEngine engine;
+    const auto object = openLibrary(engine, library);
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+
+    /* Picks a filter or a view and says which machines show */
+    const auto pick = [window](const auto &click) {
+        EXPECT_TRUE(click());
+        settle(window);
+        QStringList shown;
+        for (const char *name : { "Alpha", "Beta" })
+            if (shownTexts(window).contains(QString::fromUtf8(name)))
+                shown << QString::fromUtf8(name);
+        return shown;
+    };
+    const auto text = [window](const char *text) { return [=] { return clickText(window, QString::fromUtf8(text)); }; };
+    const auto icon = [window](const char *name) { return [=] { return clickIcon(window, QString::fromUtf8(name)); }; };
+
+    EXPECT_EQ(pick(text("Running")), QStringList({ "Beta" }));
+    EXPECT_EQ(pick(icon("table")), QStringList({ "Beta" }));
+    EXPECT_EQ(pick(text("All")), QStringList({ "Alpha", "Beta" }));
+    EXPECT_EQ(pick(text("Running")), QStringList({ "Beta" }));
+    EXPECT_EQ(pick(icon("list")), QStringList({ "Beta" }));
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 

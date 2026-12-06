@@ -519,7 +519,7 @@ Window {
             iconName: "tag"
             detail: "3D accelerators"
 
-            MenuItem { checkable: true; checked: true; text: "3D accelerators" }
+            MenuItem { checkable: true; ticked: true; text: "3D accelerators" }
             MenuItem { checkable: true; text: "Games" }
         }
         MenuSeparator {}

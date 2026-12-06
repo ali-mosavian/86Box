@@ -13,6 +13,12 @@ Window {
     property string productName: ""
     property alias selectedId: list.selectedId
     readonly property bool firstRun: everyMachine.count === 0
+    // "list", with the picked machine's details, or "table"; and whether
+    // both show only the running machines
+    property string view: "list"
+    property bool runningOnly: false
+
+    onViewChanged: (view === "table" ? table : list).forceActiveFocus()
 
     width: 1280
     height: 800
@@ -91,8 +97,9 @@ Window {
     readonly property bool hasSelection: selected.row >= 0
     readonly property bool selectionIsOff: hasSelection && picked.status === Library.Off
 
-    function askToRemove(id) {
-        removeDialog.machineId = id
+    // Asks before removing a machine, or several, by id
+    function askToRemove(ids) {
+        removeDialog.machineIds = [].concat(ids)
         removeDialog.open()
     }
 
@@ -194,39 +201,82 @@ Window {
             romSet: window.romSet
         }
 
-        RowLayout {
+        StackLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
             visible: !window.firstRun
-            spacing: 0
+            currentIndex: window.view === "table" ? 1 : 0
 
-            MachineList {
-                id: list
+            RowLayout {
+                spacing: 0
 
-                Layout.fillHeight: true
-                Layout.preferredWidth: 408
-                library: window.library
-                onOpened: id => window.library.start(id)
+                MachineList {
+                    id: list
+
+                    Layout.fillHeight: true
+                    Layout.preferredWidth: 408
+                    library: window.library
+                    runningOnly: window.runningOnly
+                    view: window.view
+                    onOpened: id => window.library.start(id)
+                    onRunningOnlyPicked: runningOnly => window.runningOnly = runningOnly
+                    onViewPicked: view => window.view = view
+                }
+
+                MachineDetail {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    library: window.library
+                    machineId: window.selectedId
+                    onRemoveRequested: id => window.askToRemove(id)
+                }
             }
 
-            MachineDetail {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
+            MachineTable {
+                id: table
+
                 library: window.library
-                machineId: window.selectedId
-                onRemoveRequested: id => window.askToRemove(id)
+                currentId: window.selectedId
+                runningOnly: window.runningOnly
+                view: window.view
+                onCurrentPicked: id => list.selectedId = id
+                onOpened: id => window.library.start(id)
+                onRunningOnlyPicked: runningOnly => window.runningOnly = runningOnly
+                onViewPicked: view => window.view = view
+                onRemoveRequested: ids => window.askToRemove(ids)
             }
         }
 
         FootBar {
             Layout.fillWidth: true
             visible: !window.firstRun
-            hints: [
+            hints: window.view === "table" ? [
+                { key: "Space", text: qsTr("Select") },
+                { key: "Shift ↑↓", text: qsTr("Select a range") },
+                { key: "Ctrl A", text: qsTr("Select all") },
+                { key: "Enter", text: qsTr("Start") },
+            ] : [
                 { key: "Enter", text: qsTr("Start") },
                 { key: "Ctrl E", text: qsTr("Hardware") },
                 { key: "Ctrl D", text: qsTr("Duplicate") },
                 { key: "Del", text: qsTr("Remove") },
             ]
+
+            // How many machines there are, and how many run
+            SortFilterModel {
+                id: runningMachines
+
+                sourceModel: window.library.machines
+                filterRoleName: "status"
+                filterValue: Library.Running
+            }
+
+            Label {
+                visible: window.view === "table"
+                text: qsTr("%n machine(s), %1 running", "", everyMachine.count).arg(runningMachines.count)
+                font.pixelSize: Theme.smallSize
+                color: Theme.fg3
+            }
 
             // The first machine that has a problem
             SortFilterModel {
@@ -239,7 +289,7 @@ Window {
             }
 
             Status {
-                visible: troubled.count > 0
+                visible: window.view === "list" && troubled.count > 0
                 kind: "bad"
                 iconName: "alert"
                 text: troubled.count > 0 ? troubled.get(0, "notice") : ""
@@ -260,20 +310,26 @@ Window {
     Dialog {
         id: removeDialog
 
-        property string machineId: ""
+        property var machineIds: []
+        readonly property bool several: machineIds.length > 1
         readonly property var machine: doomed.values
 
+        // The first machine, to name it
         ModelRow {
             id: doomed
 
             model: window.library.machines
             keyRole: "id"
-            key: removeDialog.machineId
+            key: removeDialog.machineIds.length > 0 ? removeDialog.machineIds[0] : ""
         }
 
-        title: qsTr("Remove %1?").arg(removeDialog.machine.name || "")
-        text: window.library.removesToTrash ? qsTr("Its folder, with its disks and screenshots, goes to the trash.")
-                                            : qsTr("Its folder, with its disks and screenshots, is deleted. This cannot be undone.")
+        title: removeDialog.several ? qsTr("Remove %n machine(s)?", "", removeDialog.machineIds.length)
+                                    : qsTr("Remove %1?").arg(removeDialog.machine.name || "")
+        text: removeDialog.several
+              ? (window.library.removesToTrash ? qsTr("Their folders, with their disks and screenshots, go to the trash.")
+                                               : qsTr("Their folders, with their disks and screenshots, are deleted. This cannot be undone."))
+              : (window.library.removesToTrash ? qsTr("Its folder, with its disks and screenshots, goes to the trash.")
+                                               : qsTr("Its folder, with its disks and screenshots, is deleted. This cannot be undone."))
 
         buttons: [
             Button {
@@ -286,7 +342,8 @@ Window {
                 text: qsTr("Remove")
                 onClicked: {
                     removeDialog.close()
-                    window.library.remove(removeDialog.machineId)
+                    for (const id of removeDialog.machineIds)
+                        window.library.remove(id)
                 }
             }
         ]

@@ -54,6 +54,11 @@ MachineParts::Part part(const Source &source, Kind kind);
 QStringList missingRoms(const Source &source);
 /* Every part, as maps of name, value and detail */
 QVariantList hardware(const Source &source);
+/* Every part's value by a key for code: "board", "processor", "memory",
+   "graphics", "sound", "network", "input" */
+QVariantMap parts(const Source &source);
+/* How much memory the machine has, in bytes */
+qint64 memoryBytes(const Source &source);
 /* The values of some parts in one line */
 QString summary(const Source &source, std::initializer_list<Kind> kinds = { Kind::Processor, Kind::Memory, Kind::Graphics });
 

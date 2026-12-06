@@ -11,33 +11,22 @@ Rectangle {
 
     required property Library library
     property string selectedId: ""
+    property bool runningOnly: false
+    property string view: "list"
 
-    // The user opened a machine, with a double click
+    // The user opened a machine with a double click, or picked what to show
     signal opened(string id)
+    signal runningOnlyPicked(bool runningOnly)
+    signal viewPicked(string view)
 
     color: Theme.panel
     implicitWidth: 408
-
-    // Every machine, and the running ones, to count them
-    SortFilterModel {
-        id: all
-
-        sourceModel: root.library.machines
-    }
-
-    SortFilterModel {
-        id: running
-
-        sourceModel: root.library.machines
-        filterRoleName: "status"
-        filterValue: Library.Running
-    }
 
     SortFilterModel {
         id: shown
 
         sourceModel: root.library.machines
-        filterRoleName: show.currentIndex === 1 ? "status" : ""
+        filterRoleName: root.runningOnly ? "status" : ""
         filterValue: Library.Running
         sortRoleName: order.byName ? "name" : "lastUsed"
         descending: !order.byName
@@ -56,7 +45,7 @@ Rectangle {
     // Selects a machine, showing every machine when it is hidden
     function select(id) {
         if (shown.indexOf("id", id) < 0)
-            show.currentIndex = 0
+            runningOnlyPicked(false)
         selectedId = id
     }
 
@@ -93,17 +82,19 @@ Rectangle {
             Layout.rightMargin: 12
             Layout.bottomMargin: 4
 
-            Segmented {
-                id: show
-
-                model: [
-                    { text: qsTr("All"), count: all.count },
-                    { text: qsTr("Running"), count: running.count },
-                ]
+            MachineFilter {
+                library: root.library
+                runningOnly: root.runningOnly
+                onPicked: runningOnly => root.runningOnlyPicked(runningOnly)
             }
 
             Item {
                 Layout.fillWidth: true
+            }
+
+            ViewToggle {
+                view: root.view
+                onPicked: view => root.viewPicked(view)
             }
         }
 
@@ -126,14 +117,14 @@ Rectangle {
                 MenuItem {
                     text: qsTr("Last used first")
                     checkable: true
-                    checked: !order.byName
+                    ticked: !order.byName
                     onTriggered: order.byName = false
                 }
 
                 MenuItem {
                     text: qsTr("By name")
                     checkable: true
-                    checked: order.byName
+                    ticked: order.byName
                     onTriggered: order.byName = true
                 }
             }

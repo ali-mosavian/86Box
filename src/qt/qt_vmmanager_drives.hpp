@@ -53,6 +53,8 @@ QList<Drive> read(const Config &config, const QDir &machineDir);
 /* The drives whose image is named but not there */
 QList<Drive> missingImages(const QList<Drive> &drives);
 
+/* How much the hard disks among drives hold together, in bytes */
+qint64 hardDiskBytes(const QList<Drive> &drives);
 }
 
 #endif

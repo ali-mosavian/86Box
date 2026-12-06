@@ -78,7 +78,19 @@ namespace {
         return MachineParts::tagged(name, items);
     }
 
-    const Kind everyKind[] = { Kind::Board, Kind::Processor, Kind::Memory, Kind::Graphics, Kind::Sound, Kind::Network, Kind::Input };
+    /* Every kind of part in the order to show, with its key for code */
+    const struct {
+        Kind        kind;
+        const char *key;
+    } everyKind[] = {
+        { Kind::Board,     "board"     },
+        { Kind::Processor, "processor" },
+        { Kind::Memory,    "memory"    },
+        { Kind::Graphics,  "graphics"  },
+        { Kind::Sound,     "sound"     },
+        { Kind::Network,   "network"   },
+        { Kind::Input,     "input"     },
+    };
 
     /* The board's name in the machine table, or its internal name when the
        table has no such board */
@@ -194,9 +206,25 @@ QVariantList
 hardware(const Source &source)
 {
     QVariantList list;
-    for (const Kind kind : everyKind)
-        list.append(part(source, kind).toMap());
+    for (const auto &item : everyKind)
+        list.append(part(source, item.kind).toMap());
     return list;
+}
+
+QVariantMap
+parts(const Source &source)
+{
+    QVariantMap map;
+    for (const auto &item : everyKind)
+        map.insert(QString::fromLatin1(item.key), part(source, item.kind).value);
+    return map;
+}
+
+qint64
+memoryBytes(const Source &source)
+{
+    /* The configuration counts memory in KB */
+    return setting(source, QStringLiteral("Machine"), QStringLiteral("mem_size")).toLongLong() * 1024;
 }
 
 QString
