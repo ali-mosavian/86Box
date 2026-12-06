@@ -60,3 +60,28 @@ set_target_properties(userromset_tests PROPERTIES AUTOMOC ON)
 target_link_libraries(userromset_tests PRIVATE Qt6::Qml Qt6::Network Qt6::Widgets PkgConfig::LIBARCHIVE GTest::gtest
     GTest::gtest_main)
 add_test(NAME UserRomSet.Base COMMAND userromset_tests)
+
+# The models behind the Preferences page, on tables in memory
+add_executable(preferences_model_tests preferences_model_test.cpp)
+target_link_libraries(preferences_model_tests PRIVATE bbquick Qt6::Core Qt6::Test GTest::gtest)
+add_test(NAME Preferences.Models COMMAND preferences_model_tests)
+
+# The preferences table over the global settings, which config.c loads and
+# saves in a file of the test's own. The harness takes config.c whole; the
+# linker keeps only the global settings' part of it.
+add_library(global_config_harness STATIC global_config_harness.c ${CMAKE_SOURCE_DIR}/src/utils/ini.c)
+target_include_directories(global_config_harness PRIVATE ${CMAKE_SOURCE_DIR}/src/include ${CMAKE_SOURCE_DIR}/src/cpu
+    ${CMAKE_BINARY_DIR}/src/include)
+target_compile_options(global_config_harness PRIVATE -ffunction-sections -fdata-sections)
+add_executable(preferences_table_tests preferences_table_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_preferences_table.cpp)
+target_include_directories(preferences_table_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include
+    ${CMAKE_BINARY_DIR}/src/include)
+target_link_options(preferences_table_tests PRIVATE -Wl,--gc-sections)
+target_link_libraries(preferences_table_tests PRIVATE bbquick global_config_harness Qt6::Core GTest::gtest)
+add_test(NAME Preferences.GlobalSettings COMMAND preferences_table_tests)
+
+# The Preferences window, drawn offscreen over preferences in memory
+add_executable(preferences_ui_tests preferences_ui_test.cpp)
+target_link_libraries(preferences_ui_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test GTest::gtest)
+add_test(NAME Preferences.Window COMMAND preferences_ui_tests)
+set_tests_properties(Preferences.Window PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")

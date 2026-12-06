@@ -164,3 +164,22 @@ qt_add_qml_module(bbquick
 target_include_directories(bbquick PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # Its headers use Qt Quick and Qt Svg types
 target_link_libraries(bbquick PUBLIC Qt6::Qml Qt6::Quick Qt6::Svg PRIVATE Qt6::QuickControls2)
+
+# Preferences and About, in the VM manager's process or a machine's
+qt_target_qml_sources(bbquick
+    QML_FILES
+        PageAnchor.qml
+        Slider.qml
+        preferences/PathPicker.qml
+        preferences/PreferenceRow.qml
+        preferences/ShortcutRow.qml
+        preferences/ShortcutsDialog.qml
+        preferences/PreferencesPage.qml
+        preferences/PreferencesWindow.qml
+)
+target_sources(bbquick PRIVATE
+    qt_quick_preferences.cpp
+    qt_quick_preferences.hpp
+    qt_quick_shortcuts.cpp
+    qt_quick_shortcuts.hpp
+)

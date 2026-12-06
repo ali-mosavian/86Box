@@ -7,9 +7,10 @@
  *          This file is part of the 86Box distribution.
  *
  *          Starts the Qt Quick UI: the Library window, which qt_main opens
- *          as the VM manager unless BEIGEBOX_CLASSIC_UI is set, and the
- *          developer gallery. It joins the app's VMManagerLibrary and
- *          UserRomSet to the Beigebox.Ui module.
+ *          as the VM manager unless BEIGEBOX_CLASSIC_UI is set, the
+ *          developer gallery, and the windows a machine's process opens,
+ *          such as Preferences. It joins the app's VMManagerLibrary,
+ *          UserRomSet and global settings to the Beigebox.Ui module.
  *
  * Authors: Ali Mosavian
  *
@@ -17,6 +18,10 @@
  */
 #ifndef QT_QUICK_HPP
 #define QT_QUICK_HPP
+
+#include <QString>
+
+#include <functional>
 
 namespace quick {
 
@@ -28,6 +33,21 @@ int runGallery();
    is closed. Returns the exit code for main(). */
 int runLibrary();
 
+/* Opens Preferences in a window of its own, for a machine's process: a
+   machine window's More menu calls it, in the running app. Each change is
+   saved to the global configuration as it is made, then changed is called:
+   the machine window applies the settings and tells the VM manager, which
+   passes them on to the other machines, as MainWindow does after its
+   Preferences dialog:
+
+       quick::openPreferences([this] {
+           applyGlobalPreferences();
+           emit vmmGlobalConfigurationChanged();
+       });
+
+   section shows one section first, such as "keys" for the shortcuts. A
+   second call brings the open window to the front. */
+void openPreferences(const std::function<void()> &changed, const QString &section = {});
 }
 
 #endif

@@ -843,6 +843,8 @@ if(QUICK_UI)
         setups/win95.cfg setups/win95.svg
         setups/win98.cfg setups/win98.svg
         setups/winxp.cfg setups/winxp.svg)
+    # Preferences and About, over the global settings
+    target_sources(ui PRIVATE qt_preferences_table.cpp qt_preferences_table.hpp)
     target_compile_definitions(plat PRIVATE USE_QUICK_UI)
     target_link_libraries(ui PRIVATE bbquick bbquickplugin Qt6::Qml Qt6::Quick)
     if(QT_STATIC)

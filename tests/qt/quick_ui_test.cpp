@@ -23,6 +23,7 @@
 #include "qt_quick_icon.hpp"
 #include "qt_quick_library.hpp"
 #include "qt_quick_modelrow.hpp"
+#include "qt_quick_preferences.hpp"
 #include "qt_quick_romset.hpp"
 #include "qt_quick_sortfiltermodel.hpp"
 #include "qt_quick_textsearch.hpp"
@@ -1381,6 +1382,61 @@ TEST_F(QuickUi, LibraryKeepsTheRunningFilterAcrossViews)
 /* The palette finds machines, what to do with one and new machines by the
    words typed, and runs the row the keys are on. While it is open the
    window's keys wait. */
+/* Tools, Preferences shows them in place of the machines; the way back, or
+   Esc, shows the machines again */
+TEST_F(QuickUi, LibraryShowsPreferencesInItsPlace)
+{
+    FakeLibrary library;
+    library.add(machine("a", "First"));
+
+    bool       paused = false;
+    Preference pause;
+    pause.key     = QStringLiteral("pause");
+    pause.section = QStringLiteral("start");
+    pause.kind    = Preference::Toggle;
+    pause.label   = "Pause machines in the background";
+    pause.read    = [&paused] { return paused; };
+    pause.write   = [&paused](const QVariant &value) { paused = value.toBool(); };
+    const QList<AppPreferences::Section> sections {
+        { QStringLiteral("start"), "Starting and closing" }
+    };
+    AppPreferences preferences(sections, { pause });
+
+    QQmlEngine engine;
+    const auto object = create(engine, "LibraryWindow {}\n",
+                               {
+                                   { "library",     QVariant::fromValue<QObject *>(&library)     },
+                                   { "romSet",      QVariant::fromValue<QObject *>(&readyRoms)   },
+                                   { "preferences", QVariant::fromValue<QObject *>(&preferences) },
+    });
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    window->requestActivate();
+    settle(window);
+
+    ASSERT_TRUE(clickText(window, QStringLiteral("Tools")));
+    settle(window);
+    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Preferences…")));
+    ASSERT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000));
+    QStringList texts = shownTexts(window);
+    EXPECT_TRUE(texts.contains(QStringLiteral("Pause machines in the background")));
+    EXPECT_FALSE(texts.contains(QStringLiteral("First")));
+
+    ASSERT_TRUE(clickText(window, QStringLiteral("Library")));
+    settle(window);
+    texts = shownTexts(window);
+    EXPECT_TRUE(texts.contains(QStringLiteral("First")));
+    EXPECT_FALSE(texts.contains(QStringLiteral("Pause machines in the background")));
+
+    QTest::keyClick(window, Qt::Key_Comma, Qt::ControlModifier);
+    settle(window);
+    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("Pause machines in the background")));
+    QTest::keyClick(window, Qt::Key_Escape);
+    settle(window);
+    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("First")));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
 TEST_F(QuickUi, CommandPaletteRunsWhatTheSearchFinds)
 {
     FakeLibrary library;
@@ -1708,8 +1764,10 @@ TEST(Translations, EveryPluralHasItsEnglishForms)
     };
 
     const QRegularExpression plural(QStringLiteral(R"re(\b(?:qsTr|tr)\("((?:[^"\\]|\\.)*%n(?:[^"\\]|\\.)*\(s\)(?:[^"\\]|\\.)*)")re"));
-    const QStringList        texts = collect(source, { QStringLiteral("*.cpp") }, plural)
-        + collect(QDir(source.filePath(QStringLiteral("quick"))), { QStringLiteral("*.cpp"), QStringLiteral("*.qml") }, plural);
+    QStringList              texts = collect(source, { QStringLiteral("*.cpp") }, plural);
+    /* The module and the windows in its folders */
+    for (const char *folder : { "quick", "quick/preferences", "quick/tools" })
+        texts += collect(QDir(source.filePath(QLatin1String(folder))), { QStringLiteral("*.cpp"), QStringLiteral("*.qml") }, plural);
     EXPECT_FALSE(texts.isEmpty());
 
     const QRegularExpression msgid(QStringLiteral(R"re(^msgid "(.*)"$)re"), QRegularExpression::MultilineOption);

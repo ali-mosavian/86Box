@@ -201,6 +201,11 @@ msgid_plural "%n machines, %1 running"
 msgstr[0] "%n machine, %1 running"
 msgstr[1] "%n machines, %1 running"
 
+msgid "All %n shortcut(s)…"
+msgid_plural "All %n shortcuts…"
+msgstr[0] "%n shortcut…"
+msgstr[1] "All %n shortcuts…"
+
 msgid "Remove %n machine(s)?"
 msgid_plural "Remove %n machines?"
 msgstr[0] "Remove %n machine?"

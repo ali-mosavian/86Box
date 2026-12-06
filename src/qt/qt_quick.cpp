@@ -7,9 +7,10 @@
  *          This file is part of the 86Box distribution.
  *
  *          Starts the Qt Quick UI: the Library window, which qt_main opens
- *          as the VM manager unless BEIGEBOX_CLASSIC_UI is set, and the
- *          developer gallery. It joins the app's VMManagerLibrary and
- *          UserRomSet to the Beigebox.Ui module.
+ *          as the VM manager unless BEIGEBOX_CLASSIC_UI is set, the
+ *          developer gallery, and the windows a machine's process opens,
+ *          such as Preferences. It joins the app's VMManagerLibrary,
+ *          UserRomSet and global settings to the Beigebox.Ui module.
  *
  * Authors: Ali Mosavian
  *
@@ -18,22 +19,29 @@
 #include "qt_quick.hpp"
 
 #include "qt_preferences.hpp"
+#include "qt_preferences_table.hpp"
 #include "qt_quick_colorscheme.hpp"
 #include "qt_quick_engine.hpp"
 #include "qt_quick_format.hpp"
+#include "qt_quick_preferences.hpp"
 #include "qt_quick_snapshot.hpp"
 #include "qt_userromset.hpp"
 #include "qt_util.hpp"
 #include "qt_vmmanager_library.hpp"
+#include "qt_vmmanager_model.hpp"
 #include "qt_vmmanager_store.hpp"
 
 #include <QApplication>
+#include <QDesktopServices>
 #include <QQmlApplicationEngine>
 #include <QKeyEvent>
+#include <QPointer>
 #include <QQuickWindow>
+#include <QUrl>
 #include <QtQml/QQmlExtensionPlugin>
 
 extern "C" {
+#include <86box/config.h>
 #include <86box/plat.h>
 #include <86box/version.h>
 }
@@ -115,8 +123,9 @@ namespace {
     }
 
     /* Loads a window by its type in Beigebox.Ui, with initial values for
-       its properties. Importing the module by name registers its C++ types. */
-    bool
+       its properties, and returns it, or null when it could not be loaded.
+       Importing the module by name registers its C++ types. */
+    QQuickWindow *
     loadWindow(QQmlApplicationEngine *engine, const QByteArray &type, const QVariantMap &properties = {})
     {
         setupEngine(engine);
@@ -124,11 +133,21 @@ namespace {
         engine->loadData("import Beigebox.Ui\n" + type + " {}\n");
 
         auto *window = qobject_cast<QQuickWindow *>(engine->rootObjects().value(0));
-        if (!window)
-            return false;
+        if (window)
+            snapshotOnKey(window, QString::fromLatin1(type));
+        return window;
+    }
 
-        snapshotOnKey(window, QString::fromLatin1(type));
-        return true;
+    /* Makes the app and an engine's windows take the global settings in
+       memory: the translations, the language and the color scheme */
+    void
+    applySettings(QQmlEngine *engine)
+    {
+        Preferences::loadTranslators(QCoreApplication::instance());
+        Preferences::reloadStrings();
+        applyLanguage();
+        ColorSchemeSetting::instance()->refresh();
+        engine->retranslate();
     }
 
     /* Keeps the engine's windows and what follows the machines in step with
@@ -137,15 +156,22 @@ namespace {
     followSettings(QQmlEngine *engine, VMManagerStore *store)
     {
         QObject::connect(store, &VMManagerStore::settingsChanged, engine, [engine, store] {
-            Preferences::loadTranslators(QCoreApplication::instance());
-            Preferences::reloadStrings();
-            applyLanguage();
             store->preferencesChanged();
-            ColorSchemeSetting::instance()->refresh();
-            engine->retranslate();
+            applySettings(engine);
         });
     }
 
+    /* Preferences over the global settings, each saved as it changes, with
+       what the process gives in hooks */
+    AppPreferences *
+    makePreferences(PreferenceTable::Hooks hooks, QObject *parent)
+    {
+        hooks.openFolder = [](const QString &folder) { QDesktopServices::openUrl(QUrl::fromLocalFile(folder)); };
+        hooks.romFolder  = UserRomSet::folder();
+        return new AppPreferences(PreferenceTable::sections(), PreferenceTable::preferences(hooks),
+                                  new Shortcuts(PreferenceTable::shortcutGroups(), PreferenceTable::keyBindings()),
+                                  PreferenceTable::shortcutsSection(), parent);
+    }
 }
 
 int
@@ -180,9 +206,23 @@ runLibrary()
             library.recheck();
     });
 
+    /* Preferences: the running machines take each change at once, and the
+       page shows changes a machine made. Running machines keep the machine
+       folder as it is. */
+    PreferenceTable::Hooks hooks;
+    hooks.machinesRunning       = [store] { return store->model()->getActiveMachineCount() > 0; };
+    hooks.machineFolderChanged  = [store] { store->reload(); };
+    hooks.romSet                = &romSet;
+    AppPreferences *preferences = makePreferences(hooks, &engine);
+    QObject::connect(preferences, &AppPreferences::changed, store, [store] { store->settingsSaved(); });
+    QObject::connect(store, &VMManagerStore::settingsChanged, preferences, &AppPreferences::reload);
+    QObject::connect(store->model(), &QAbstractItemModel::dataChanged, preferences, &AppPreferences::reload);
+    QObject::connect(&romSet, &RomSet::stateChanged, preferences, &AppPreferences::reload);
+
     QVariantMap properties;
     properties.insert(QStringLiteral("library"), QVariant::fromValue<QObject *>(&library));
     properties.insert(QStringLiteral("romSet"), QVariant::fromValue<QObject *>(&romSet));
+    properties.insert(QStringLiteral("preferences"), QVariant::fromValue<QObject *>(preferences));
     properties.insert(QStringLiteral("productName"), QStringLiteral(EMU_DISPLAY_NAME));
 
     if (!loadWindow(&engine, "LibraryWindow", properties))
@@ -191,4 +231,56 @@ runLibrary()
     return QApplication::exec();
 }
 
+void
+openPreferences(const std::function<void()> &changed, const QString &section)
+{
+    static QPointer<QQuickWindow> shown;
+    if (shown) {
+        shown->show();
+        shown->raise();
+        shown->requestActivate();
+        return;
+    }
+
+    /* Another process may have changed them since they were loaded */
+    config_load_global();
+
+    /* The window's own engine, gone when the window closes. This machine
+       runs, so the machine folder stays as it is. */
+    auto *engine = new QQmlApplicationEngine;
+    auto *romSet = new UserRomSet(QUrl(QStringLiteral(EMU_ROMS_API_URL)), engine);
+
+    PreferenceTable::Hooks hooks;
+    hooks.machinesRunning       = [] { return true; };
+    hooks.romSet                = romSet;
+    AppPreferences *preferences = makePreferences(hooks, engine);
+    QObject::connect(preferences, &AppPreferences::changed, engine, [engine, changed] {
+        applySettings(engine);
+        if (changed)
+            changed();
+    });
+    QObject::connect(romSet, &RomSet::stateChanged, preferences, &AppPreferences::reload);
+
+    QVariantMap properties;
+    properties.insert(QStringLiteral("preferences"), QVariant::fromValue<QObject *>(preferences));
+    properties.insert(QStringLiteral("productName"), QStringLiteral(EMU_DISPLAY_NAME));
+    properties.insert(QStringLiteral("section"), section);
+    shown = loadWindow(engine, "PreferencesWindow", properties);
+    if (!shown) {
+        delete engine;
+        return;
+    }
+
+    /* Shows what the VM manager passed on while it was in the background */
+    QObject::connect(shown, &QWindow::activeChanged, preferences, [preferences, window = shown.data()] {
+        if (window->isActive())
+            preferences->reload();
+    });
+    QObject::connect(shown, &QWindow::visibleChanged, engine, [engine](bool visible) {
+        if (!visible)
+            engine->deleteLater();
+    });
+    shown->show();
+    shown->requestActivate();
+}
 }

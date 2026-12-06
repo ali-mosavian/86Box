@@ -21,7 +21,7 @@ VM manager unless `BEIGEBOX_CLASSIC_UI` is set.
 ## Processes
 
 - The Library runs in the VM manager's process; Preferences and About open
-  there.
+  there, and in a machine's process from its More menu.
 - Each machine runs in a process of its own. Its window, Hardware page and
   tool windows open in it; `--settings` opens the Hardware page alone.
 
@@ -32,3 +32,6 @@ VM manager unless `BEIGEBOX_CLASSIC_UI` is set.
   Repeater deletes, and a later layout pass reads them and crashes.
 - A Repeater's delegates size themselves from the positioner's id, not from
   `parent`, which is null while a delegate goes.
+- A Component that a Loader or a Repeater makes inside a delegate needs a
+  file without `pragma ComponentBehavior: Bound`: Qt 6.4 refuses to make a
+  bound component outside the context it was declared in.
