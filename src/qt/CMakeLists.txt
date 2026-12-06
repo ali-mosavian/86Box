@@ -132,6 +132,7 @@ add_library(plat STATIC
     qt.c
     qt_main.cpp
     qt_platform.cpp
+    qt_signal_quit.cpp
 )
 
 add_library(ui STATIC
@@ -339,6 +340,8 @@ add_library(ui STATIC
     qt_vmmanager_drives.hpp
     qt_vmmanager_parts.cpp
     qt_vmmanager_parts.hpp
+    qt_hardware_words.cpp
+    qt_hardware_words.hpp
     qt_vmmanager_model.cpp
     qt_vmmanager_model.hpp
     qt_vmmanager_store.cpp
@@ -347,6 +350,8 @@ add_library(ui STATIC
     qt_vmmanager_folders.hpp
     qt_vmmanager_system.cpp
     qt_vmmanager_system.hpp
+    qt_vmmanager_runstate.cpp
+    qt_vmmanager_runstate.hpp
     qt_vmmanager_config.cpp
     qt_vmmanager_config.hpp
     qt_vmmanager_mainwindow.cpp
@@ -834,10 +839,18 @@ endforeach()
 if(QUICK_UI)
     find_package(Qt6 COMPONENTS Qml Quick QuickControls2 Svg REQUIRED)
     add_subdirectory(quick)
-    target_sources(ui PRIVATE qt_quick.cpp qt_quick.hpp qt_vmmanager_library.cpp qt_vmmanager_library.hpp
+    target_sources(ui PRIVATE qt_quick.cpp qt_quick.hpp qt_vmmanager_library.cpp qt_vmmanager_library.hpp qt_vmmanager_librarystate.hpp
         qt_vmmanager_hardware.cpp qt_vmmanager_hardware.hpp qt_vmmanager_checks.cpp qt_vmmanager_checks.hpp
         qt_vmmanager_setups.cpp qt_vmmanager_setups.hpp
         qt_userromset.cpp qt_userromset.hpp qt_romfolder.cpp qt_romfolder.hpp)
+    # The Hardware page: the parts engine, the emulator's parts table by
+    # section, its dialogs and the disk image maker
+    target_sources(ui PRIVATE qt_hardware_page.cpp qt_hardware_page.hpp qt_hardware_parts.cpp qt_hardware_parts.hpp
+        qt_hardware_table.cpp qt_hardware_table.hpp qt_hardware_fieldform.cpp qt_hardware_fieldform.hpp
+        qt_hardware_system.cpp qt_hardware_cards.cpp qt_hardware_storage.cpp qt_hardware_driveforms.cpp
+        qt_hardware_driveforms.hpp qt_hardware_ports.cpp qt_hardware_deviceform.cpp qt_hardware_deviceform.hpp
+        qt_hardware_imagemaker.cpp qt_hardware_imagemaker.hpp
+        qt_hardware_disksize.cpp qt_hardware_disksize.hpp qt_hardware_forwarding.cpp qt_hardware_forwarding.hpp)
     # The running machine's device strip
     target_sources(ui PRIVATE qt_machine_devicemenus.cpp qt_machine_devicemenus.hpp qt_machine_history.cpp qt_machine_history.hpp
         qt_machine_images.cpp qt_machine_images.hpp qt_machine_lights.cpp qt_machine_lights.hpp qt_machine_rate.hpp

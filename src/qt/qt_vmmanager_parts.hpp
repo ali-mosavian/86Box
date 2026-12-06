@@ -44,7 +44,7 @@ struct Part {
 
 /* The emulator names machines and devices "[tag] name", the tag a bus or a
    chipset. A part made of such items shows their names, and their tags,
-   each once, as its detail. */
+   each once, as its detail, a bus in the Hardware page's words. */
 Part tagged(const QString &name, const QStringList &items);
 
 /* The speed a CPU table entry's name gives: "66" for "66 (P54C)", "33" for

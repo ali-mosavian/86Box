@@ -310,10 +310,10 @@ TEST_F(DeviceStrip, FoldedNetworkCardsLeaveOneIconUntilTheDrivesFold)
 /* Where the system has no chooser of its own and Qt's needs a module the
    machine lacks, Qt 6.4 crashed opening it; the picker asks for a typed
    path instead */
-TEST_F(DeviceStrip, FilePickerAsksWithoutCrashing)
+TEST_F(DeviceStrip, ImagePickerAsksWithoutCrashing)
 {
-    open(1100, "    FilePicker { id: realPicker }\n    property alias realPicker: realPicker\n"
-               "    FilePicker { id: typingPicker; systemChoosers: false }\n    property alias typingPicker: typingPicker\n");
+    open(1100, "    ImagePicker { id: realPicker }\n    property alias realPicker: realPicker\n"
+               "    ImagePicker { id: typingPicker; systemChoosers: false }\n    property alias typingPicker: typingPicker\n");
     QObject *picker = root->property("realPicker").value<QObject *>();
     ASSERT_NE(picker, nullptr);
 

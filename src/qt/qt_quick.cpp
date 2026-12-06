@@ -8,8 +8,9 @@
  *
  *          Starts the Qt Quick UI: the Library window, which qt_main opens
  *          as the VM manager unless BEIGEBOX_CLASSIC_UI is set, the
- *          developer galleries, and the windows a machine's process opens,
- *          such as Preferences, About, the memory viewer and the slot list.
+ *          developer galleries, the Hardware page, and the windows a
+ *          machine's process opens, such as Preferences, About, the memory
+ *          viewer and the slot list.
  *          It joins the app's VMManagerLibrary, UserRomSet, global settings
  *          and update check to the Beigebox.Ui module.
  *
@@ -20,6 +21,7 @@
 #include "qt_quick.hpp"
 
 #include "qt_about_updates.hpp"
+#include "qt_hardware_page.hpp"
 #include "qt_models_common.hpp"
 #include "qt_preferences.hpp"
 #include "qt_preferences_table.hpp"
@@ -372,6 +374,35 @@ runLibrary()
         appUpdates->checkAtStart(vmm_update_check);
 
     return QApplication::exec();
+}
+
+bool
+runHardware()
+{
+    HardwarePage          page;
+    QQmlApplicationEngine engine;
+
+    QVariantMap properties;
+    properties.insert(QStringLiteral("hardware"), QVariant::fromValue<QObject *>(&page));
+    properties.insert(QStringLiteral("productName"), QStringLiteral(EMU_DISPLAY_NAME));
+
+    if (!loadWindow(&engine, "HardwareWindow", properties))
+        return false;
+
+    QApplication::exec();
+    return page.startWanted();
+}
+
+void
+openHardware(RunningMachine *machine)
+{
+    static QPointer<QQuickWindow> shown;
+    openOwnWindow(shown, "HardwareWindow", [machine](QQmlApplicationEngine *engine) {
+        return QVariantMap {
+            { QStringLiteral("hardware"), QVariant::fromValue<QObject *>(new HardwarePage(machine, engine)) },
+            { QStringLiteral("productName"), QStringLiteral(EMU_DISPLAY_NAME) },
+        };
+    });
 }
 
 void

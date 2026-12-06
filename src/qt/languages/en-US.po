@@ -89,3 +89,38 @@ msgid "%1 is missing %n disk image(s)"
 msgid_plural "%1 is missing %n disk images"
 msgstr[0] "%1 is missing %n disk image"
 msgstr[1] "%1 is missing %n disk images"
+
+msgid "%n change(s) waiting"
+msgid_plural "%n changes waiting"
+msgstr[0] "%n change waiting"
+msgstr[1] "%n changes waiting"
+
+msgid "%n change(s) wait for a restart"
+msgid_plural "%n changes wait for a restart"
+msgstr[0] "%n change waits for a restart"
+msgstr[1] "%n changes wait for a restart"
+
+msgid "%n station(s)."
+msgid_plural "%n stations."
+msgstr[0] "%n station."
+msgstr[1] "%n stations."
+
+msgid "For a radio tuner card. %n station(s)."
+msgid_plural "For a radio tuner card. %n stations."
+msgstr[0] "For a radio tuner card. %n station."
+msgstr[1] "For a radio tuner card. %n stations."
+
+msgid "%n port(s) of this computer lead into the machine."
+msgid_plural "%n ports of this computer lead into the machine."
+msgstr[0] "%n port of this computer leads into the machine."
+msgstr[1] "%n ports of this computer lead into the machine."
+
+msgid "about %n second(s) left"
+msgid_plural "about %n seconds left"
+msgstr[0] "about %n second left"
+msgstr[1] "about %n seconds left"
+
+msgid "about %n minute(s) left"
+msgid_plural "about %n minutes left"
+msgstr[0] "about %n minute left"
+msgstr[1] "about %n minutes left"

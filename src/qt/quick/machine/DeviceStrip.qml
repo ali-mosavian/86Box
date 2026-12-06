@@ -25,7 +25,7 @@ Rectangle {
     property Devices devices: machine ? machine.devices : null
     // In the full-screen bar
     property bool compact: false
-    // Asks for files and folders: any object with FilePicker's open()
+    // Asks for files and folders: any object with ImagePicker's open()
     property var filePicker: picker
     // The window's own items for the middle of the strip, such as its
     // "Mouse captured" line, and the room they need. A line the machine
@@ -671,7 +671,7 @@ Rectangle {
         }
     }
 
-    FilePicker {
+    ImagePicker {
         id: picker
     }
 

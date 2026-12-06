@@ -61,6 +61,7 @@ qt_add_qml_module(bbquick
         MenuControl.qml
         Menu.qml
         PopupFade.qml
+        ScrollIndicator.qml
         MachineStatus.qml
         ScreenRowContent.qml
         MachineRow.qml
@@ -226,7 +227,7 @@ qt_target_qml_sources(bbquick
         machine/KeyLight.qml
         machine/DeviceMenu.qml
         machine/DeviceList.qml
-        machine/FilePicker.qml
+        machine/ImagePicker.qml
         machine/NewImageDialog.qml
         machine/SoundPopover.qml
         machine/DiskSetPopover.qml
@@ -235,6 +236,26 @@ qt_target_qml_sources(bbquick
         # The developer window that shows them on sample machines
         tools/SampleDevices.js
         tools/DeviceGallery.qml
+)
+
+# The Hardware page and its dialogs
+target_sources(bbquick PRIVATE
+    qt_quick_fieldlist.cpp
+    qt_quick_fieldlist.hpp
+    qt_quick_form.cpp
+    qt_quick_form.hpp
+    qt_quick_hardware.cpp
+    qt_quick_hardware.hpp
+)
+qt_target_qml_sources(bbquick
+    QML_FILES
+        hardware/Tile.qml
+        hardware/ListField.qml
+        hardware/FilePicker.qml
+        hardware/FieldControl.qml
+        hardware/FieldRow.qml
+        hardware/FormDialog.qml
+        hardware/HardwareWindow.qml
 )
 
 # The running machine's window, its dialogs and its messages

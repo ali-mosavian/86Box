@@ -95,9 +95,11 @@ extern "C" {
 #    include "qt_quick.hpp"
 #    include "qt_machine_window.hpp"
 #    include "qt_machine_strip.hpp"
+#    include "qt_hardware_page.hpp"
 #    include "qt_app_pages.hpp"
 #endif
 #include "qt_settings.hpp"
+#include "qt_signal_quit.hpp"
 #include "cocoa_mouse.hpp"
 #include "qt_styleoverride.hpp"
 #include "qt_unixmanagerfilter.hpp"
@@ -580,25 +582,40 @@ runQuickMachine(QApplication &app, MachineWindowHost &host)
         });
 
         manager_socket.sendWinIdMessage(host.windowId());
+        /* From its Hardware page it said it waits; now it runs */
+        manager_socket.clientRunningStateChanged(machine->paused() ? VMManagerProtocol::RunningState::Paused
+                                                                   : VMManagerProtocol::RunningState::Running);
     }
 
     /* Preferences, About and the tools open in this process, with a
        Library or without. After each saved change the machine's window
        takes the settings, and the VM manager passes them on. */
     const bool managed = !qEnvironmentVariableIsEmpty("VMM_86BOX_SOCKET");
-    AppPages   pages;
-    pages.preferences = [&host, &manager_socket, managed] {
-        quick::openPreferences([&host, &manager_socket, managed] {
-            /* The machine window's after-save entry */
+    /* The machine window's after-save entry: global for Preferences, else
+       the Hardware page restarted the machine on its saved configuration */
+    const auto saved = [&host, &manager_socket, managed](bool global) {
+        if (global)
             host.applyGlobalSettings();
-            if (managed)
-                manager_socket.globalConfigurationChanged();
-        });
+        if (managed && global)
+            manager_socket.globalConfigurationChanged();
+        else if (managed)
+            manager_socket.configurationChanged();
+    };
+    AppPages pages;
+    pages.preferences = [saved] {
+        quick::openPreferences([saved] { saved(true); });
     };
     pages.about        = quick::openAbout;
     pages.memoryViewer = quick::openMemoryViewer;
     pages.slotList     = quick::openSlotList;
     pages.follow(machine);
+
+    /* AppPages leaves Hardware to the machine's window. The single call
+       site of Change hardware…, from the window or a manager's
+       showsettings: the Hardware page in this process, which saves as the
+       old Settings did. */
+    EmulatorRestart restart([saved] { saved(false); });
+    QObject::connect(machine, &Machine::hardwareRequested, &host, [&restart] { quick::openHardware(&restart); });
 
     const int ret = runEmulator(app, [] {});
     host.setStrip(nullptr);
@@ -640,6 +657,8 @@ main(int argc, char *argv[])
     QSurfaceFormat::setDefaultFormat(fmt);
 
     QApplication app(argc, argv);
+    /* Before pc_init_modules() starts SDL, which would take the signals */
+    signalquit::install(&app);
     QLocale::setDefault(QLocale::C);
     setlocale(LC_NUMERIC, "C");
 
@@ -682,8 +701,9 @@ main(int argc, char *argv[])
     }
 
 #ifdef USE_QUICK_UI
-    /* The library, the gallery and the settings alone have their own windows */
-    if (start_vmm || settings_only || qEnvironmentVariableIsSet("BEIGEBOX_UI_GALLERY"))
+    /* The library and the gallery have their own windows. The Hardware page
+       alone keeps the machine's, for Start. */
+    if (start_vmm || qEnvironmentVariableIsSet("BEIGEBOX_UI_GALLERY"))
         quickMachine.reset();
 #endif
 
@@ -847,12 +867,23 @@ main(int argc, char *argv[])
             manager_socket.IPCConnect(qgetenv("VMM_86BOX_SOCKET"));
             manager_socket.clientRunningStateChanged(VMManagerProtocol::RunningState::PausedWaiting);
         }
-        Settings settings;
-        if (settings.exec() == QDialog::Accepted) {
-            settings.save(0);
-            config_save();
+#ifdef USE_QUICK_UI
+        /* The Hardware page saves each change itself; Start goes on to run
+           the machine as if --settings had not been given */
+        if (!qEnvironmentVariableIsSet("BEIGEBOX_CLASSIC_UI")) {
+            if (!quick::runHardware())
+                return 0;
+            settings_only = 0;
+        } else
+#endif
+        {
+            Settings settings;
+            if (settings.exec() == QDialog::Accepted) {
+                settings.save(0);
+                config_save();
+            }
+            return 0;
         }
-        return 0;
     }
 
     /* Warn the user about unsupported configs */
