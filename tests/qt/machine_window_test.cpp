@@ -89,6 +89,21 @@ TEST_F(MachineWindowTest, TheMachineHasTheKeyboardFromTheStart)
     EXPECT_TRUE(machine.recorded.keys.contains(Qt::Key_Delete)) << machine.recorded.keys.size();
 }
 
+TEST_F(MachineWindowTest, TheLibrarysKeysGoToTheGuest)
+{
+    // The command palette, Hardware and Next disk are the library's; in a
+    // machine's window the program inside gets them
+    QSignalSpy hardware(&machine, &Machine::hardwareRequested);
+    window->requestActivate();
+    settle(window);
+    QTest::keyClick(window, Qt::Key_K, Qt::ControlModifier);
+    QTest::keyClick(window, Qt::Key_E, Qt::ControlModifier);
+    QTest::keyClick(window, Qt::Key_PageDown, Qt::ControlModifier);
+    for (const int key : { Qt::Key_K, Qt::Key_E, Qt::Key_PageDown })
+        EXPECT_TRUE(machine.recorded.keys.contains(key)) << key;
+    EXPECT_EQ(hardware.count(), 0);
+}
+
 TEST_F(MachineWindowTest, PausedByHandOffersResume)
 {
     machine.reason = Machine::ByUser;
