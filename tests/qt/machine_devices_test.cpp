@@ -23,6 +23,8 @@
 #include "qt_machine_lights.hpp"
 #include "qt_machine_rate.hpp"
 #include "qt_quick_devices.hpp"
+#include "qt_quick_format.hpp"
+#include "qstring_print.hpp"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -517,6 +519,16 @@ TEST(DeviceMenus, PortsAddTheirOwnEntriesFirstLastOrOnly)
     EXPECT_EQ(ids(DeviceMenus::driveMenu(port, state)), QStringList { "unplugDevice" });
 }
 
+/* A hard disk's size reads as in the Library: the 4 GB disk of 8322
+   cylinders, 16 heads and 63 sectors is not 3 GB */
+TEST(DeviceMenus, DiskSizesReadAsInTheLibrary)
+{
+    Format::setLocale(QLocale(QLocale::English, QLocale::UnitedKingdom));
+    const quint64 squeeze = quint64(8322) * 16 * 63 * 512;
+    EXPECT_EQ(DeviceMenus::diskSize(squeeze), Format::bytes(qint64(squeeze)));
+    EXPECT_EQ(DeviceMenus::diskSize(squeeze), "4.0 GB");
+}
+
 TEST(DeviceMenus, LightsFromIndicatorFlags)
 {
     EXPECT_EQ(DeviceMenus::light(IND_EMPTY), Devices::Empty);
@@ -651,6 +663,9 @@ TEST(IndicatorLights, ActivityShowsOnlyWhileTheIconsUpdate)
 }
 
 /* The settings as Preferences keeps them */
+extern "C" {
+int color_scheme = 0;
+}
 int default_update_icons = 1;
 int show_usb_activity    = 0;
 

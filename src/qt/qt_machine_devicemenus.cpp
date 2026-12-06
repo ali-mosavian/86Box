@@ -15,6 +15,7 @@
 
 #include "qt_machine_history.hpp"
 #include "qt_quick_devices.hpp"
+#include "qt_quick_format.hpp"
 
 #include <QFileInfo>
 
@@ -187,6 +188,12 @@ DeviceMenus::light(uint32_t flags)
     if (flags & IND_EMPTY)
         return Devices::Empty;
     return Devices::Idle;
+}
+
+QString
+DeviceMenus::diskSize(quint64 bytes)
+{
+    return Format::bytes(qint64(bytes));
 }
 
 QString

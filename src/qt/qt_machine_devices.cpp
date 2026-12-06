@@ -133,9 +133,7 @@ busDetail(int bus)
     for (int i = 0; i < HDD_NUM; i++) {
         if ((hdd[i].bus_type != bus) || !hdd[i].fn[0])
             continue;
-        const quint64 megabytes = (quint64(hdd[i].tracks) * hdd[i].hpc * hdd[i].spt * 512) >> 20;
-        const QString size      = (megabytes >= 1024) ? MachineDevices::tr("%1 GB").arg(megabytes / 1024)
-                                                      : MachineDevices::tr("%1 MB").arg(megabytes);
+        const QString size = DeviceMenus::diskSize(quint64(hdd[i].tracks) * hdd[i].hpc * hdd[i].spt * 512);
         disks.append(QStringLiteral("%1 · %2").arg(QFileInfo(QString::fromUtf8(hdd[i].fn)).fileName(), size));
     }
     return disks.join(QStringLiteral(", "));

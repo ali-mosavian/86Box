@@ -74,6 +74,9 @@ public:
     static int     light(uint32_t flags);
     static QString word(int light);
 
+    /* A disk's size, as the Library writes it */
+    static QString diskSize(quint64 bytes);
+
     /* An action entry; more holds its other keys */
     static QVariantMap entry(const QString &id, const QString &text, const QString &iconName = {},
                              const QVariantMap &more = {});
