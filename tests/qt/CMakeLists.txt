@@ -92,6 +92,18 @@ target_link_libraries(about_ui_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6:
 add_test(NAME About.Window COMMAND about_ui_tests)
 set_tests_properties(About.Window PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
 
+# The memory viewer's model, over memory kept in the test
+add_executable(memory_view_tests memory_view_test.cpp)
+target_link_libraries(memory_view_tests PRIVATE bbquick Qt6::Gui Qt6::Test GTest::gtest)
+add_test(NAME Tools.MemoryView COMMAND memory_view_tests)
+set_tests_properties(Tools.MemoryView PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# The developer tools' windows in QML, over a machine kept in the test
+add_executable(tools_ui_tests tools_ui_test.cpp)
+target_link_libraries(tools_ui_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test GTest::gtest)
+add_test(NAME Tools.Windows COMMAND tools_ui_tests)
+set_tests_properties(Tools.Windows PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+
 # The check for a newer version, on feeds served from the disk
 add_executable(updates_tests updates_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_about_updates.cpp
     ${CMAKE_SOURCE_DIR}/src/qt/qt_downloader.cpp ${CMAKE_SOURCE_DIR}/tests/utils/plat_file_stubs.cpp)

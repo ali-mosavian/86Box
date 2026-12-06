@@ -56,6 +56,13 @@ void openPreferences(const std::function<void()> &changed, const QString &sectio
    without an update check leave the check out. A second call brings the
    open window to the front. */
 void openAbout(bool checkNow = false);
+
+/* Opens the memory viewer in a window of its own, for a machine's process:
+   a machine window's Tools menu calls quick::openMemoryViewer(). It reads
+   this process's machine and only reads, so it may stay open while the
+   machine runs, pauses or resets. A second call brings the open window to
+   the front. */
+void openMemoryViewer();
 }
 
 #endif

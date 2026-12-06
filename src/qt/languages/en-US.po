@@ -65,6 +65,11 @@ msgid_plural "All %n shortcuts…"
 msgstr[0] "%n shortcut…"
 msgstr[1] "All %n shortcuts…"
 
+msgid "%1–%2 · %n byte(s)"
+msgid_plural "%1–%2 · %n bytes"
+msgstr[0] "%1–%2 · %n byte"
+msgstr[1] "%1–%2 · %n bytes"
+
 msgid "Remove %n machine(s)?"
 msgid_plural "Remove %n machines?"
 msgstr[0] "Remove %n machine?"

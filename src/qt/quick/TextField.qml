@@ -1,5 +1,6 @@
 // A one-line text field, with an optional icon in front (such as "search") and
-// at the end a key hint (such as "Ctrl F") or a button that empties it.
+// at the end a key hint (such as "Ctrl F"), a unit (such as "h" for hex) or a
+// button that empties it.
 // Dialogs and Pick take text with it.
 import QtQuick
 import QtQuick.Templates as T
@@ -11,6 +12,8 @@ T.TextField {
     property string iconName: ""
     property string hint: ""
     property bool clearable: false
+    // A dim unit after the text, such as "h" for a hex number
+    property string suffix: ""
 
     readonly property bool showClear: clearable && text !== ""
 
@@ -63,16 +66,26 @@ T.TextField {
 
         x: control.width - width - 10
         z: 1
-        width: control.showClear ? Theme.iconSize : hintKey.implicitWidth
+        width: control.showClear ? Theme.iconSize : control.suffix !== "" ? suffixLabel.implicitWidth : hintKey.implicitWidth
         height: parent.height
-        visible: control.showClear || control.hint !== ""
+        visible: control.showClear || control.hint !== "" || control.suffix !== ""
 
         KeyHint {
             id: hintKey
 
             anchors.verticalCenter: parent.verticalCenter
-            visible: !control.showClear
+            visible: !control.showClear && control.suffix === ""
             text: control.hint
+        }
+
+        Label {
+            id: suffixLabel
+
+            anchors.verticalCenter: parent.verticalCenter
+            visible: !control.showClear && control.suffix !== ""
+            text: control.suffix
+            font: control.font
+            color: Theme.fg3
         }
 
         T.AbstractButton {

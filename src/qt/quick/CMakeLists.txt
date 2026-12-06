@@ -191,3 +191,18 @@ target_sources(bbquick PRIVATE
     qt_quick_shortcuts.cpp
     qt_quick_shortcuts.hpp
 )
+
+# Developer tools a machine's process opens: the memory viewer
+qt_target_qml_sources(bbquick
+    QML_FILES
+        tools/HexMark.qml
+        tools/HexRow.qml
+        tools/MemoryWindow.qml
+    RESOURCES
+        icons/code.svg
+        icons/up.svg
+)
+target_sources(bbquick PRIVATE
+    qt_quick_memory.cpp
+    qt_quick_memory.hpp
+)

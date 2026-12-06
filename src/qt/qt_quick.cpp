@@ -9,7 +9,7 @@
  *          Starts the Qt Quick UI: the Library window, which qt_main opens
  *          as the VM manager unless BEIGEBOX_CLASSIC_UI is set, the
  *          developer gallery, and the windows a machine's process opens,
- *          such as Preferences and About. It joins the app's
+ *          such as Preferences, About and the memory viewer. It joins the app's
  *          VMManagerLibrary, UserRomSet, global settings and update check
  *          to the Beigebox.Ui module.
  *
@@ -27,6 +27,7 @@
 #include "qt_quick_format.hpp"
 #include "qt_quick_preferences.hpp"
 #include "qt_quick_snapshot.hpp"
+#include "qt_tools_memory.hpp"
 #include "qt_userromset.hpp"
 #include "qt_util.hpp"
 #include "qt_vmmanager_config.hpp"
@@ -399,6 +400,17 @@ openAbout(bool checkNow)
             { QStringLiteral("about"),    QVariant::fromValue<QObject *>(makeAbout(engine))   },
             { QStringLiteral("updates"),  QVariant::fromValue<QObject *>(makeUpdates(engine)) },
             { QStringLiteral("checkNow"), checkNow                                            },
+        };
+    });
+}
+
+void
+openMemoryViewer()
+{
+    static QPointer<QQuickWindow> shown;
+    openOwnWindow(shown, "MemoryWindow", [](QQmlApplicationEngine *engine) {
+        return QVariantMap {
+            { QStringLiteral("memory"), QVariant::fromValue<QObject *>(new AppGuestMemory(engine)) },
         };
     });
 }

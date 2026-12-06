@@ -20,18 +20,12 @@
 
 #include "fake_updates.hpp"
 #include "qstring_print.hpp"
-#include "qt_quick_colorscheme.hpp"
-#include "qt_quick_engine.hpp"
-#include "qt_quick_snapshot.hpp"
-#include "quick_test_items.hpp"
+#include "quick_test_snapshots.hpp"
+#include "quick_test_window.hpp"
 
 #include <QClipboard>
 #include <QGuiApplication>
-#include <QQmlComponent>
-#include <QQmlEngine>
 #include <QtQml/QQmlExtensionPlugin>
-
-#include <memory>
 
 Q_IMPORT_QML_PLUGIN(Beigebox_UiPlugin)
 
@@ -44,57 +38,18 @@ using namespace quicktest;
 
 namespace {
 
-/* What the QML engine and Qt complained about while a test ran */
-QStringList complaints;
-
-void
-collectMessages(QtMsgType type, const QMessageLogContext &, const QString &message)
-{
-    /* The offscreen platform can't fix a window's size, as About asks */
-    if ((type != QtDebugMsg) && (type != QtInfoMsg) && !message.contains(QStringLiteral("propagateSizeHints")))
-        complaints << message;
-}
-
 /* Release notes as a release writes them */
 const QString notes = QStringLiteral("### New\n\n* Screen effects can be previewed.\n* Two more ready-made setups.\n\n"
                                      "### Fixed\n\n* CD audio no longer stops when a window is resized.\n");
 
-class AboutUi : public ::testing::Test {
+class AboutUi : public QuickWindowTest {
 protected:
-    void SetUp() override
-    {
-        complaints.clear();
-        previous     = qInstallMessageHandler(collectMessages);
-        color_scheme = ColorSchemeSetting::Light;
-        bbquick::setupEngine(&engine);
-    }
-
-    void TearDown() override
-    {
-        window.reset();
-        qInstallMessageHandler(previous);
-        color_scheme = ColorSchemeSetting::System;
-    }
-
-    /* Opens a window made from QML, laid out and drawn */
+    /* Opens a window made from QML over the facts and the check */
     QQuickWindow *open(const char *qml, QVariantMap properties = {})
     {
         properties.insert(QStringLiteral("about"), QVariant::fromValue<QObject *>(&about));
         properties.insert(QStringLiteral("updates"), QVariant::fromValue<QObject *>(&updates));
-        QQmlComponent component(&engine);
-        component.setData(QByteArray("import QtQuick\nimport Beigebox.Ui\n") + qml, QUrl(QStringLiteral("qrc:/test.qml")));
-        if (component.isError()) {
-            ADD_FAILURE() << qPrintable(component.errorString());
-            return nullptr;
-        }
-        window.reset(component.createWithInitialProperties(properties));
-        EXPECT_NE(window, nullptr) << qPrintable(component.errorString());
-        auto *quick = qobject_cast<QQuickWindow *>(window.get());
-        if (quick) {
-            quick->requestActivate();
-            settle(quick);
-        }
-        return quick;
+        return QuickWindowTest::open(qml, properties);
     }
 
     /* About in its own window, as a machine's process shows it */
@@ -115,26 +70,6 @@ protected:
                     "    width: 900; height: 700; visible: true\n"
                     "    AboutDialogs { objectName: \"dialogs\"; about: w.about; updates: w.updates }\n"
                     "}\n");
-    }
-
-    /* Developer switch: saves pictures of the window as it is, light and
-       dark, when BEIGEBOX_UI_SNAPSHOTS names a folder */
-    static void snap(QQuickWindow *window, const char *name)
-    {
-        Snapshot snapshot;
-        snapshot.setWindow(window);
-        snapshot.setFolder(qEnvironmentVariable("BEIGEBOX_UI_SNAPSHOTS"));
-        if (snapshot.folder().isEmpty())
-            return;
-        for (const int scheme : { ColorSchemeSetting::Light, ColorSchemeSetting::Dark }) {
-            color_scheme = scheme;
-            ColorSchemeSetting::instance()->refresh();
-            settle(window);
-            snapshot.take(QStringLiteral("%1-%2").arg(QString::fromLatin1(name), scheme == ColorSchemeSetting::Dark ? "dark" : "light"));
-        }
-        color_scheme = ColorSchemeSetting::Light;
-        ColorSchemeSetting::instance()->refresh();
-        settle(window);
     }
 
     /* Moves the check on and lets the window show it */
@@ -161,13 +96,9 @@ protected:
         return facts;
     }
 
-    AboutInfo                about { facts() };
-    FakeUpdates              updates;
-    QQmlEngine               engine;
-    std::unique_ptr<QObject> window;
-    QtMessageHandler         previous = nullptr;
+    AboutInfo   about { facts() };
+    FakeUpdates updates;
 };
-
 }
 
 /* About says what the app is, which version, its licence, and offers a
@@ -186,7 +117,7 @@ TEST_F(AboutUi, SaysWhatTheAppIs)
     EXPECT_EQ(window->title(), QStringLiteral("About Beigebox"));
     EXPECT_EQ(updates.checks, 0);
     snap(window, "about");
-    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+    EXPECT_TRUE(complaints().isEmpty()) << qPrintable(complaints().join('\n'));
 }
 
 /* A click on the version puts the details a bug report wants on the
@@ -255,7 +186,7 @@ TEST_F(AboutUi, ANewerVersionShowsItsNotes)
     ASSERT_TRUE(clickText(window, QStringLiteral("Skip this version")));
     settle(window);
     EXPECT_EQ(updates.skips, 1);
-    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+    EXPECT_TRUE(complaints().isEmpty()) << qPrintable(complaints().join('\n'));
 }
 
 /* Opened to check, the window checks at once and goes on to the notes */
@@ -289,7 +220,7 @@ TEST_F(AboutUi, LicencesAndPeopleHaveTheirPages)
     settle(window);
     EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("Based on 86Box by Miran Grca (OBattler), RichardG, and others.")));
     snap(window, "people");
-    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+    EXPECT_TRUE(complaints().isEmpty()) << qPrintable(complaints().join('\n'));
 }
 
 /* Over the library, a check the user asks for says how it went, and goes
@@ -322,7 +253,7 @@ TEST_F(AboutUi, ACheckAskedForSaysHowItWent)
     EXPECT_TRUE(texts.contains(QStringLiteral("Get the update")));
     EXPECT_TRUE(texts.contains(notes));
     snap(window, "update-over-window");
-    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+    EXPECT_TRUE(complaints().isEmpty()) << qPrintable(complaints().join('\n'));
 }
 
 /* A check at start that finds nothing new opens nothing */
