@@ -57,6 +57,8 @@ qt_add_qml_module(bbquick
         MachineStatus.qml
         ScreenRowContent.qml
         MachineRow.qml
+        PictureRow.qml
+        CheckList.qml
         LibraryCommands.qml
         CommandItem.qml
         CommandButton.qml
@@ -76,6 +78,7 @@ qt_add_qml_module(bbquick
         FootBar.qml
         Dialog.qml
         RenameDialog.qml
+        NewMachineDialog.qml
         ProgressBar.qml
         RomSetBanner.qml
         SetupCard.qml

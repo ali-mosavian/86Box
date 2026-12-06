@@ -15,6 +15,7 @@
 #include "qt_vmmanager_setups.hpp"
 
 #include "qt_quick_library.hpp"
+#include "qt_vmmanager_checks.hpp"
 
 #include <QCoreApplication>
 #include <QFile>
@@ -78,10 +79,8 @@ Setup::config() const
 VMManagerSetups::VMManagerSetups(QObject *parent)
     : QAbstractListModel(parent)
 {
-    for (const Setup &setup : Setup::all()) {
-        const auto source = MachineHardware::Source::read(setup.configFile());
-        specs.append(MachineHardware::summary(source, { setup.highlights[0], setup.highlights[1], setup.highlights[2] }));
-    }
+    for (const Setup &setup : Setup::all())
+        sources.append(MachineHardware::Source::read(setup.configFile()));
 }
 
 int
@@ -96,7 +95,8 @@ VMManagerSetups::data(const QModelIndex &index, int role) const
     if (!index.isValid() || (index.row() >= rowCount()))
         return {};
 
-    const Setup &setup = Setup::all().at(index.row());
+    const Setup &setup  = Setup::all().at(index.row());
+    const auto  &source = sources.at(index.row());
     switch (role) {
         case SetupRoles::Id:
             return QString::fromLatin1(setup.id);
@@ -105,15 +105,27 @@ VMManagerSetups::data(const QModelIndex &index, int role) const
         case SetupRoles::Year:
             return setup.year;
         case SetupRoles::Spec:
-            return specs.at(index.row());
+            return MachineHardware::summary(source, { setup.highlights[0], setup.highlights[1], setup.highlights[2] });
         case SetupRoles::Picture:
             return setup.picture();
         case SetupRoles::Note:
             return setup.translatedNote();
         case SetupRoles::Suggested:
             return setup.suggested;
+        case SetupRoles::Hardware:
+            return MachineHardware::hardware(source);
+        /* Its disks are made with the machine, so only the ROMs can be missing */
+        case SetupRoles::Checks:
+            return QVariantList { MachineChecks::roms(source, setup.translatedName()) };
     }
     return {};
+}
+
+void
+VMManagerSetups::refresh()
+{
+    if (rowCount() > 0)
+        emit dataChanged(index(0, 0), index(rowCount() - 1, 0));
 }
 
 QHash<int, QByteArray>

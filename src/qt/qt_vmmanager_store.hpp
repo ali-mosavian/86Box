@@ -87,8 +87,9 @@ public:
        say, and forgets the machine. Returns false with the reason in error. */
     bool remove(VMManagerSystem *system, QString *error);
 
-    /* A folder name in the machine folder no machine uses: wanted, else
-       wanted with the lowest free number after it */
+    /* A folder name in the machine folder no machine uses, made from a name
+       to show: without what a folder name cannot hold, numbered when that
+       is taken */
     QString freeFolderName(const QString &wanted) const;
 
 signals:

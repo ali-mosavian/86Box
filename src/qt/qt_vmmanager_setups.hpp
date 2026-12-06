@@ -59,9 +59,12 @@ public:
     QVariant               data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
+    /* Every row may say something new, as after the ROM set changed */
+    void refresh();
+
 private:
-    /* Each setup's line, read once from its configuration */
-    QStringList specs;
+    /* Each setup's configuration, read once */
+    QList<MachineHardware::Source> sources;
 };
 
 #endif

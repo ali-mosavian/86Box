@@ -16,7 +16,7 @@
 #include "qt_vmmanager_library.hpp"
 
 #include "qt_quick_format.hpp"
-#include "qt_vmmanager_addmachine.hpp"
+#include "qt_vmmanager_checks.hpp"
 #include "qt_vmmanager_config.hpp"
 #include "qt_vmmanager_drives.hpp"
 #include "qt_vmmanager_hardware.hpp"
@@ -27,7 +27,6 @@
 
 #include <QDesktopServices>
 #include <QFileDialog>
-#include <QLocale>
 #include <QUrl>
 
 extern "C" {
@@ -82,42 +81,11 @@ drives(const VMManagerSystem *system)
     return list;
 }
 
-/* A check: what it found, and when it failed, the problem in a word and in
-   a sentence */
-QVariantMap
-check(bool ok, const QString &text, const QString &problem, const QString &notice)
-{
-    return {
-        { QStringLiteral("ok"),      ok                       },
-        { QStringLiteral("text"),    text                     },
-        { QStringLiteral("problem"), ok ? QString() : problem },
-        { QStringLiteral("notice"),  ok ? QString() : notice  },
-    };
-}
-
 /* What must be in place for the machine to start */
 QVariantList
 checks(const VMManagerSystem *system)
 {
-    QVariantList list;
-
-    const QStringList noRom = MachineHardware::missingRoms(Source::of(system));
-    list.append(check(noRom.isEmpty(),
-                      noRom.isEmpty() ? VMManagerLibrary::tr("ROMs present") : VMManagerLibrary::tr("ROM missing for %1").arg(QLocale().createSeparatedList(noRom)),
-                      VMManagerLibrary::tr("ROM missing"), VMManagerLibrary::tr("%1 is missing a ROM").arg(system->displayName)));
-
-    const auto drives  = drivesOf(system);
-    const auto missing = MachineDrives::missingImages(drives);
-    const bool any     = std::any_of(drives.cbegin(), drives.cend(), [](const auto &drive) { return !drive.path.isEmpty(); });
-    if (any) {
-        const int count = int(missing.size());
-        list.append(check(count == 0,
-                          (count == 0) ? VMManagerLibrary::tr("Disk and CD images found") : VMManagerLibrary::tr("%n image(s) missing", nullptr, count),
-                          VMManagerLibrary::tr("Image missing"),
-                          VMManagerLibrary::tr("%1 is missing %n disk image(s)", nullptr, count).arg(system->displayName)));
-    }
-
-    return list;
+    return QVariantList { MachineChecks::roms(Source::of(system), system->displayName) } + MachineChecks::images(drivesOf(system), system->displayName);
 }
 
 /* What the first failed check says under a key, or nothing */
@@ -283,6 +251,8 @@ void
 VMManagerLibrary::recheck()
 {
     rows->refresh();
+    if (setupRows)
+        setupRows->refresh();
 }
 
 VMManagerSystem *
@@ -325,18 +295,6 @@ VMManagerLibrary::rename(const QString &id, const QString &name)
 }
 
 void
-VMManagerLibrary::duplicate(const QString &id)
-{
-    VMManagerSystem *system = machine(id);
-    if (!system)
-        return;
-
-    const QString folder = store->freeFolderName(tr("%1 copy").arg(QDir(system->config_dir).dirName()));
-    store->duplicate(system, folder, tr("%1 copy").arg(system->displayName), this,
-                     [this](VMManagerSystem *copy, const QString &error) { finished(copy, error); });
-}
-
-void
 VMManagerLibrary::remove(const QString &id)
 {
     VMManagerSystem *system = machine(id);
@@ -368,25 +326,6 @@ VMManagerLibrary::openScreenshots(const QString &id)
 }
 
 void
-VMManagerLibrary::newMachine()
-{
-    /* Until the new machine sheet: the manager's wizard, then the machine's
-       settings */
-    VMManagerAddMachine wizard;
-    if (wizard.exec() != QDialog::Accepted)
-        return;
-
-#ifdef CUSTOM_SYSTEM_LOCATION
-    const QString dir = wizard.field(QStringLiteral("systemLocation")).toString();
-#else
-    const QString dir = QDir(QString::fromUtf8(vmm_path)).path();
-#endif
-    store->create(dir, wizard.field(QStringLiteral("systemName")).toString(), wizard.field(QStringLiteral("displayName")).toString(),
-                  wizard.field(QStringLiteral("existingConfiguration")).toString(), this,
-                  [this](VMManagerSystem *system, const QString &error) { finished(system, error); });
-}
-
-void
 VMManagerLibrary::importMachines()
 {
     const QString folder = QFileDialog::getExistingDirectory(nullptr, tr("Bring in machines from a folder"));
@@ -401,25 +340,63 @@ VMManagerLibrary::importMachines()
 }
 
 void
-VMManagerLibrary::createFrom(const QString &setupId, bool customise)
+VMManagerLibrary::create(const QVariantMap &plan, bool customise)
 {
+    const QString given = plan.value(QStringLiteral("name")).toString().simplified();
+    const QString name  = given.isEmpty() ? defaultName(plan) : given;
+
+    if (const QString copied = plan.value(QStringLiteral("machine")).toString(); !copied.isEmpty()) {
+        if (VMManagerSystem *system = machine(copied))
+            copy(system, name, customise);
+        return;
+    }
+
+    const QString setupId = plan.value(QStringLiteral("setup")).toString();
+    if (setupId.isEmpty()) {
+        make(name, {}, true);
+        return;
+    }
     const Setup *setup = Setup::find(setupId);
     if (!setup) {
         emit failed(tr("There is no such setup."));
         return;
     }
+    make(name, setup->config(), customise);
+}
 
-    /* Named after the setup, numbered when that name is taken */
+QString
+VMManagerLibrary::defaultName(const QVariantMap &plan) const
+{
+    if (const VMManagerSystem *system = store->find(plan.value(QStringLiteral("machine")).toString()))
+        return tr("%1 copy").arg(system->displayName);
+    if (const Setup *setup = Setup::find(plan.value(QStringLiteral("setup")).toString()))
+        return setup->translatedName();
+    return tr("New machine");
+}
+
+void
+VMManagerLibrary::copy(VMManagerSystem *system, const QString &name, bool customise)
+{
+    store->duplicate(system, store->freeFolderName(name), name, this, [this, customise](VMManagerSystem *made, const QString &error) {
+        finished(made, error);
+        if (made && customise)
+            made->launchSettings();
+    });
+}
+
+void
+VMManagerLibrary::make(const QString &name, const QString &config, bool customise)
+{
     const QString dir      = QDir(QString::fromUtf8(vmm_path)).path();
-    const QString name     = store->freeFolderName(setup->translatedName());
+    const QString folder   = store->freeFolderName(name);
     const auto    whenMade = [this](VMManagerSystem *system, const QString &error) { finished(system, error); };
     if (customise) {
-        store->create(dir, name, name, setup->config(), this, whenMade);
+        store->create(dir, folder, name, config, this, whenMade);
         return;
     }
 
     QString          error;
-    const QString    configFile = store->createFolder(dir, name, setup->config(), &error);
+    const QString    configFile = store->createFolder(dir, folder, config, &error);
     VMManagerSystem *system     = configFile.isEmpty() ? nullptr : store->add(configFile, name);
     if (!configFile.isEmpty() && !system)
         error = tr("The machine's configuration in %1 could not be read.").arg(QDir::toNativeSeparators(QFileInfo(configFile).absolutePath()));

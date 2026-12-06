@@ -139,30 +139,9 @@ Flickable {
             }
         }
 
-        Flow {
+        CheckList {
             Layout.fillWidth: true
-            spacing: 20
-
-            Repeater {
-                model: root.machine.checks || []
-
-                delegate: Row {
-                    required property var modelData
-
-                    spacing: 6
-
-                    Icon {
-                        anchors.verticalCenter: parent.verticalCenter
-                        name: parent.modelData.ok ? "check" : "alert"
-                        color: parent.modelData.ok ? Theme.ok : Theme.bad
-                    }
-
-                    Label {
-                        text: parent.modelData.text
-                        color: parent.modelData.ok ? Theme.fg2 : Theme.bad
-                    }
-                }
-            }
+            checks: root.machine.checks || []
         }
 
         GridLayout {
@@ -254,17 +233,24 @@ Flickable {
                         }
                     }
 
-                    Repeater {
-                        model: root.machine.hardware || []
+                    Column {
+                        id: hardwareRows
 
-                        delegate: KeyValueRow {
-                            required property var modelData
+                        Layout.fillWidth: true
+                        spacing: 4
 
-                            Layout.fillWidth: true
-                            name: modelData.name
-                            value: modelData.value
-                            detail: modelData.detail || ""
-                            onClicked: root.commands.editHardware.run(root.machine)
+                        Repeater {
+                            model: root.machine.hardware || []
+
+                            delegate: KeyValueRow {
+                                required property var modelData
+
+                                width: hardwareRows.width
+                                name: modelData.name
+                                value: modelData.value
+                                detail: modelData.detail || ""
+                                onClicked: root.commands.editHardware.run(root.machine)
+                            }
                         }
                     }
                 }
@@ -278,17 +264,24 @@ Flickable {
                         title: qsTr("Drives")
                     }
 
-                    Repeater {
-                        model: root.machine.drives || []
+                    Column {
+                        id: driveRows
 
-                        delegate: DriveRow {
-                            required property var modelData
+                        Layout.fillWidth: true
+                        spacing: 4
 
-                            Layout.fillWidth: true
-                            kind: modelData.kind
-                            name: modelData.name
-                            image: modelData.image
-                            detail: modelData.detail || ""
+                        Repeater {
+                            model: root.machine.drives || []
+
+                            delegate: DriveRow {
+                                required property var modelData
+
+                                width: driveRows.width
+                                kind: modelData.kind
+                                name: modelData.name
+                                image: modelData.image
+                                detail: modelData.detail || ""
+                            }
                         }
                     }
                 }

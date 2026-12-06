@@ -17,6 +17,7 @@
 
 #include "qt_vmmanager_config.hpp"
 #include "qt_vmmanager_drives.hpp"
+#include "qt_vmmanager_folders.hpp"
 #include "qt_vmmanager_model.hpp"
 #include "qt_vmmanager_system.hpp"
 #ifdef DISCORD
@@ -341,10 +342,7 @@ VMManagerStore::freeFolderName(const QString &wanted) const
 {
     const QDir root(QString::fromUtf8(vmm_path));
 
-    QString name = wanted;
-    for (int number = 2; root.exists(name); number++)
-        name = QStringLiteral("%1 %2").arg(wanted).arg(number);
-    return name;
+    return MachineFolders::freeName(wanted, [&root](const QString &name) { return root.exists(name); });
 }
 
 void

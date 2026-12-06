@@ -18,11 +18,13 @@
 
 #include <QAbstractItemModel>
 #include <QObject>
+#include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 
 /* What the Library's setups model holds: picture is a URL, note says what
-   the user needs to bring, suggested marks the one to offer first. Apart
-   from Library, as QML would mix its names with those of Library's roles. */
+   the user needs to bring, suggested marks the one to offer first; hardware
+   and checks are as a machine's. Apart from Library, as QML would mix its
+   names with those of Library's roles. */
 class SetupRoles {
     Q_GADGET
 
@@ -35,6 +37,8 @@ public:
         Picture,
         Note,
         Suggested,
+        Hardware,
+        Checks,
     };
     Q_ENUM(Role)
 };
@@ -119,18 +123,23 @@ public:
     Q_INVOKABLE virtual void editHardware(const QString &id) = 0;
     /* Gives a machine a new name to show; an empty one shows its folder's */
     Q_INVOKABLE virtual void rename(const QString &id, const QString &name) = 0;
-    /* Copies a machine, under a free name next to it */
-    Q_INVOKABLE virtual void duplicate(const QString &id) = 0;
     /* Deletes a machine and its files; the window asks first */
     Q_INVOKABLE virtual void remove(const QString &id)          = 0;
     Q_INVOKABLE virtual void openFolder(const QString &id)      = 0;
     Q_INVOKABLE virtual void openScreenshots(const QString &id) = 0;
-    Q_INVOKABLE virtual void newMachine()                       = 0;
     /* Brings in machines from a folder the user picks */
     Q_INVOKABLE virtual void importMachines() = 0;
-    /* Makes a machine from a setup; with customise, opens its hardware
-       first and makes it only when that is saved */
-    Q_INVOKABLE virtual void createFrom(const QString &setupId, bool customise) = 0;
+    /* Makes a machine as a plan says, a map of:
+         setup:   the id of the setup it starts from
+         machine: the id of a machine it copies
+         name:    the name to show; empty for defaultName()
+       With neither setup nor machine it is empty, and its hardware opens
+       first. With customise, a setup's hardware opens first, and the machine
+       is made only when that is saved; a copy's opens once it is made. */
+    Q_INVOKABLE virtual void create(const QVariantMap &plan, bool customise) = 0;
+    /* The name a machine made as a plan says gets when the plan names none:
+       the setup's, or the copied machine's with "copy" after it */
+    Q_INVOKABLE virtual QString defaultName(const QVariantMap &plan) const = 0;
 
 signals:
     void searchingChanged();

@@ -74,7 +74,7 @@ Flickable {
             }
         }
 
-        GridLayout {
+        Grid {
             id: setups
 
             Layout.fillWidth: true
@@ -89,8 +89,7 @@ Flickable {
                 SetupCard {
                     required property string id
 
-                    Layout.fillWidth: true
-                    Layout.preferredWidth: 1
+                    width: (setups.width - setups.columnSpacing * (setups.columns - 1)) / setups.columns
                     selected: id === root.setupId
                     onClicked: root.setupId = id
                     onDoubleClicked: root.createAndStart(id)
@@ -114,7 +113,7 @@ Flickable {
                 size: "large"
                 enabled: root.setupId !== ""
                 text: qsTr("Customise first…")
-                onClicked: root.library.createFrom(root.setupId, true)
+                onClicked: root.library.create({ setup: root.setupId }, true)
             }
 
             Button {
@@ -145,7 +144,7 @@ Flickable {
 
             LinkButton {
                 text: qsTr("Start with an empty machine")
-                onClicked: root.library.newMachine()
+                onClicked: root.library.create({}, true)
             }
         }
     }

@@ -61,13 +61,13 @@ public:
     void start(const QString &id) override;
     void editHardware(const QString &id) override;
     void rename(const QString &id, const QString &name) override;
-    void duplicate(const QString &id) override;
     void remove(const QString &id) override;
     void openFolder(const QString &id) override;
     void openScreenshots(const QString &id) override;
-    void newMachine() override;
     void importMachines() override;
-    void createFrom(const QString &setupId, bool customise) override;
+
+    void    create(const QVariantMap &plan, bool customise) override;
+    QString defaultName(const QVariantMap &plan) const override;
 
     /* Checks every machine again, as after the ROM set changed */
     void recheck();
@@ -77,6 +77,12 @@ private:
     VMManagerSystem *machine(const QString &id);
     /* Reports a change that took a while */
     void finished(VMManagerSystem *system, const QString &error);
+    /* Copies a machine, to show as name; with customise, opens the copy's
+       hardware */
+    void copy(VMManagerSystem *system, const QString &name, bool customise);
+    /* Makes a machine from a configuration, empty for none, to show as name;
+       with customise, in its settings */
+    void make(const QString &name, const QString &config, bool customise);
 
     VMManagerStore          *store;
     VMManagerRows           *rows;
