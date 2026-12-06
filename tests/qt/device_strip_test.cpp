@@ -374,6 +374,35 @@ TEST_F(DeviceStrip, MenuShowsEntriesOfEachKind)
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join(QStringLiteral("\n")));
 }
 
+/* The menu sits above its button the first time too, when its height is
+   only known once its items are made */
+TEST_F(DeviceStrip, MenuOpensAboveItsButton)
+{
+    open();
+    window->requestActivate();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(window));
+    for (const char *name : { "A: DISK1.IMG", "IDE" }) {
+        QQuickItem *drive = button(QString::fromUtf8(name));
+        click(drive, Qt::RightButton);
+        QQuickItem *entry = find(overlay(), [](const QQuickItem *item) { return item->inherits("QQuickMenuItem"); });
+        ASSERT_NE(entry, nullptr) << name;
+        QQuickItem *card = entry;
+        while (card->parentItem() != overlay())
+            card = card->parentItem();
+        const qreal bottom = card->mapToScene(QPointF(0, card->height())).y();
+        EXPECT_LE(bottom, drive->mapToScene(QPointF(0, 0)).y()) << name;
+
+        /* The keys still move through it */
+        QObject *menu = entry->property("menu").value<QObject *>();
+        ASSERT_NE(menu, nullptr) << name;
+        QTest::keyClick(window, Qt::Key_Down);
+        settle();
+        EXPECT_GE(menu->property("currentIndex").toInt(), 0) << name;
+        QTest::keyClick(window, Qt::Key_Escape);
+        waitClosed();
+    }
+}
+
 TEST_F(DeviceStrip, ActionsReachInvoke)
 {
     open();

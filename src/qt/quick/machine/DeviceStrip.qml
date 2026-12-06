@@ -145,7 +145,7 @@ Rectangle {
         menu.row = row
         menu.entries = devices.row(row).menu
         openRow = row
-        menu.popup(item, 0, -menu.implicitHeight - 4)
+        popAbove(menu, item, 0)
     }
 
     function openSet(row, item) {
