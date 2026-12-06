@@ -40,6 +40,7 @@
 #endif
 #include <inttypes.h>
 #include <stdarg.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -263,6 +264,220 @@ static const struct {
     { "video_vsync",                      &default_video_vsync,                      0  },
     { "usb_activity",                     &show_usb_activity,                        0  },
 };
+
+/* A machine's settings that are the app's unless the machine keeps its own.
+   A setting whose keys the machine's file lacks takes the app's value, at
+   load and when the app's changes; one the same as the app's is saved as no
+   keys, so it goes on following. */
+
+/* The screen's size: steps, fitting the window or an exact size */
+static int
+scale_is_apps(void)
+{
+    switch (default_scale) {
+        case -1:
+            return vid_resize == 1;
+        case -2:
+            return (vid_resize == 2) && (fixed_size_x == default_fixed_size_x) && (fixed_size_y == default_fixed_size_y);
+        default:
+            return (vid_resize == 0) && (scale == default_scale);
+    }
+}
+
+static void
+scale_follow(void)
+{
+    vid_resize = (default_scale == -1) ? 1 : (default_scale == -2) ? 2
+                                                                   : 0;
+    if (default_scale >= 0)
+        scale = MIN(default_scale, 9);
+    if (vid_resize == 2) {
+        fixed_size_x = default_fixed_size_x;
+        fixed_size_y = default_fixed_size_y;
+    }
+}
+
+static void
+scale_store(ini_section_t cat)
+{
+    char res[32];
+
+    ini_section_set_int(cat, "vid_resize", vid_resize);
+    ini_section_set_int(cat, "scale", scale);
+    if (vid_resize & 2) {
+        snprintf(res, sizeof(res), "%ix%i", fixed_size_x, fixed_size_y);
+        ini_section_set_string(cat, "window_fixed_res", res);
+    }
+}
+
+/* The shape: 4:3, the monitor's own or as drawn */
+static int
+shape_of_machine(void)
+{
+    return force_43 ? 0 : force_device_aspect ? 1
+                                              : 2;
+}
+
+static int
+shape_is_apps(void)
+{
+    return shape_of_machine() == default_screen_shape;
+}
+
+static void
+shape_follow(void)
+{
+    force_43            = default_screen_shape == 0;
+    force_device_aspect = default_screen_shape == 1;
+}
+
+static void
+shape_store(ini_section_t cat)
+{
+    ini_section_set_int(cat, "force_43", force_43);
+    ini_section_set_int(cat, "force_device_aspect", force_device_aspect);
+}
+
+/* The renderer; the app's empty name is the automatic one */
+static int
+renderer_of_app(void)
+{
+    return plat_vidapi(default_vid_renderer[0] ? default_vid_renderer : "default");
+}
+
+static int
+renderer_is_apps(void)
+{
+    return vid_api == renderer_of_app();
+}
+
+static void
+renderer_follow(void)
+{
+    vid_api = renderer_of_app();
+}
+
+static void
+renderer_store(ini_section_t cat)
+{
+    ini_section_set_string(cat, "vid_renderer", plat_vidapi_name(vid_api));
+}
+
+/* The MIDI output device */
+static int
+midi_out_of_app(void)
+{
+    const int device = midi_out_device_get_from_internal_name(default_midi_out_device);
+    return (device < 0) ? 0 : device;
+}
+
+static int
+midi_out_is_apps(void)
+{
+    return midi_output_device_current == midi_out_of_app();
+}
+
+static void
+midi_out_follow(void)
+{
+    midi_output_device_current = midi_out_of_app();
+}
+
+static void
+midi_out_store(ini_section_t cat)
+{
+    ini_section_set_string(cat, "midi_device", (char *) midi_out_device_get_internal_name(midi_output_device_current));
+}
+
+/* Settings of several keys or of a value of their own */
+static const struct {
+    const char *section;
+    const char *keys[4];
+    int (*is_apps)(void);
+    void (*follow)(void);
+    void (*store)(ini_section_t cat);
+} app_settings[] = {
+    { "General", { "vid_resize", "scale", "window_fixed_res" }, scale_is_apps,    scale_follow,    scale_store    },
+    { "General", { "force_43", "force_device_aspect" },         shape_is_apps,    shape_follow,    shape_store    },
+    { "General", { "vid_renderer" },                            renderer_is_apps, renderer_follow, renderer_store },
+    { "Sound",   { "midi_device" },                             midi_out_is_apps, midi_out_follow, midi_out_store },
+};
+
+/* Settings of one number, the same in the machine's file as the app's;
+   lowest is the least a machine takes, for the app's "automatic" */
+static const struct {
+    const char *section;
+    const char *name;
+    int        *value;
+    const int  *app;
+    int         lowest;
+} app_numbers[] = {
+    { "General", "video_filter_method",              &video_filter_method,              &default_video_filter_method,              INT_MIN },
+    { "General", "video_fullscreen_scale",           &video_fullscreen_scale,           &default_video_fullscreen_scale,           INT_MIN },
+    { "Video",   "video_fullscreen_scale_maximized", &video_fullscreen_scale_maximized, &default_video_fullscreen_scale_maximized, INT_MIN },
+    { "General", "dpi_scale",                        &dpi_scale,                        &default_dpi_scale,                        INT_MIN },
+    { "General", "update_icons",                     &update_icons,                     &default_update_icons,                     INT_MIN },
+    { "General", "usb_activity",                     &usb_activity,                     &show_usb_activity,                        INT_MIN },
+    { "General", "video_vk_device",                  &video_vk_device,                  &default_video_vk_device,                  0       },
+    { "General", "video_gl_framerate",               &video_framerate,                  &default_video_framerate,                  INT_MIN },
+    { "General", "video_gl_vsync",                   &video_vsync,                      &default_video_vsync,                      INT_MIN },
+};
+
+static int
+app_number(size_t i)
+{
+    return MAX(*app_numbers[i].app, app_numbers[i].lowest);
+}
+
+/* Whether the machine's file has any of the keys */
+static int
+machine_has(const char *section, const char *const *keys, size_t count)
+{
+    ini_section_t cat = ini_find_section(config, section);
+
+    for (size_t k = 0; (k < count) && keys[k]; k++) {
+        if (ini_section_get_string(cat, (char *) keys[k], NULL) != NULL)
+            return 1;
+    }
+    return 0;
+}
+
+void
+config_follow_app(void)
+{
+    for (size_t i = 0; i < (sizeof(app_settings) / sizeof(app_settings[0])); i++) {
+        if (!machine_has(app_settings[i].section, app_settings[i].keys, 4))
+            app_settings[i].follow();
+    }
+    for (size_t i = 0; i < (sizeof(app_numbers) / sizeof(app_numbers[0])); i++) {
+        if (!machine_has(app_numbers[i].section, &app_numbers[i].name, 1))
+            *app_numbers[i].value = app_number(i);
+    }
+}
+
+/* After the machine's settings are written: none where they are the app's,
+   all of them where they are its own */
+static void
+store_app_settings(void)
+{
+    for (size_t i = 0; i < (sizeof(app_settings) / sizeof(app_settings[0])); i++) {
+        ini_section_t cat = ini_find_or_create_section(config, app_settings[i].section);
+        if (app_settings[i].is_apps()) {
+            for (size_t k = 0; (k < 4) && app_settings[i].keys[k]; k++)
+                ini_section_delete_var(cat, (char *) app_settings[i].keys[k]);
+        } else
+            app_settings[i].store(cat);
+        ini_delete_section_if_empty(config, cat);
+    }
+    for (size_t i = 0; i < (sizeof(app_numbers) / sizeof(app_numbers[0])); i++) {
+        ini_section_t cat = ini_find_or_create_section(config, app_numbers[i].section);
+        if (*app_numbers[i].value == app_number(i))
+            ini_section_delete_var(cat, (char *) app_numbers[i].name);
+        else
+            ini_section_set_int(cat, (char *) app_numbers[i].name, *app_numbers[i].value);
+        ini_delete_section_if_empty(config, cat);
+    }
+}
 
 static void
 load_global_screen(void)
@@ -3485,6 +3700,7 @@ config_load(void)
         load_floppy_and_cdrom_drives(); /* Floppy and CD-ROM drives */
         load_other_removable_devices(); /* Other removable devices */
         load_other_peripherals();       /* Other peripherals */
+        config_follow_app();            /* The app's settings it has none of */
         const device_t *capture_device = NULL;
         if (machine_has_bus(machine, MACHINE_BUS_PCI) && capture_card_type != CAPTURE_CARD_NONE)
             capture_device = capture_card_get_device(capture_card_type);
@@ -5754,6 +5970,7 @@ config_save(void)
 #ifndef USE_SDL_UI
     save_gl3_shaders();             /* GL3 Shaders */
     save_vk_shaders();              /* GL3 Shaders */
+    store_app_settings();           /* The app's settings, or its own */
 #endif
 
     ini_write(config, cfg_path);

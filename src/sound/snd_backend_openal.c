@@ -76,7 +76,7 @@ openal_give_buffer(void *priv, void *src, const void *buf, const int size, UNUSE
         if (state != AL_PLAYING)
             alSourcePlay(source->source);
 
-        const double master_gain = (sound_muted) ? 0.0 : pow(10.0, (double) sound_gain / 20.0);
+        const double master_gain = sound_master_gain(sound_gain, sound_muted, sound_volume);
         alListenerf(AL_GAIN, (float) master_gain);
 
         alGetSourcei(source->source, AL_BUFFERS_PROCESSED, &processed);

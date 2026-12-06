@@ -135,6 +135,15 @@ MachineScreen::showPicture(bool smooth, Shape shape, const QString &monitorShape
 }
 
 void
+MachineScreen::showFramesPerSecond(int framesPerSecond)
+{
+    if (perSecond == framesPerSecond)
+        return;
+    perSecond = framesPerSecond;
+    emit pictureChanged();
+}
+
+void
 MachineScreen::setRate(const QString &rate)
 {
     if (rateText == rate)
@@ -146,21 +155,4 @@ MachineScreen::setRate(const QString &rate)
 Machine::Machine(QObject *parent)
     : QObject(parent)
 {
-}
-
-QVariantList
-Machine::keyCombinations() const
-{
-    const auto combination = [](const char *name, const QString &text) {
-        return QVariantMap {
-            { QStringLiteral("name"), QString::fromLatin1(name) },
-            { QStringLiteral("text"), text                      }
-        };
-    };
-    return { combination("ctrl_alt_del", QStringLiteral("Ctrl+Alt+Del")),
-             combination("ctrl_alt_esc", QStringLiteral("Ctrl+Alt+Esc")),
-             combination("alt_tab", QStringLiteral("Alt+Tab")),
-             combination("alt_f4", QStringLiteral("Alt+F4")),
-             combination("alt_enter", QStringLiteral("Alt+Enter")),
-             combination("print_screen", tr("Print Screen")) };
 }

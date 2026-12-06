@@ -28,7 +28,7 @@ AppPages
 noted(QStringList &opened)
 {
     AppPages pages;
-    pages.preferences  = [&opened] { opened << QStringLiteral("preferences"); };
+    pages.preferences  = [&opened](const QString &section) { opened << QStringLiteral("preferences:") + section; };
     pages.about        = [&opened](bool checkNow) { opened << (checkNow ? QStringLiteral("about, checking") : QStringLiteral("about")); };
     pages.memoryViewer = [&opened] { opened << QStringLiteral("memory viewer"); };
     pages.slotList     = [&opened](const QString &bus) { opened << QStringLiteral("slot list:") + bus; };
@@ -44,12 +44,13 @@ TEST(AppPages, OpensWhatTheMachinesWindowAsksFor)
     noted(opened).follow(&machine);
 
     machine.openPreferences();
+    machine.openPreferences(QStringLiteral("start"));
     machine.openAbout();
     machine.checkForUpdates();
     machine.openMemoryViewer();
     machine.openSlotList();
     machine.openSlotList(QStringLiteral("EISA"));
-    EXPECT_EQ(opened.join(", ").toStdString(), "preferences, about, about, checking, memory viewer, slot list:, slot list:EISA");
+    EXPECT_EQ(opened.join(", ").toStdString(), "preferences:, preferences:start, about, about, checking, memory viewer, slot list:, slot list:EISA");
 }
 
 TEST(AppPages, LeavesTheMachinesOwnPagesAlone)

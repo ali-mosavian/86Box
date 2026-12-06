@@ -92,13 +92,13 @@ Item {
                 LinkButton {
                     text: qsTr("Show in folder")
                     font.pixelSize: Theme.smallSize
-                    onClicked: root.machine.openScreenshotFolder()
+                    onClicked: root.machine.files.openScreenshotFolder()
                 }
 
                 LinkButton {
                     text: qsTr("Copy")
                     font.pixelSize: Theme.smallSize
-                    onClicked: root.machine.copyPicture(root.file)
+                    onClicked: root.machine.files.copyPicture(root.file)
                 }
             }
         }

@@ -95,6 +95,25 @@ Format::bytes(qint64 bytes)
     return locale().formattedDataSize(bytes, 1, QLocale::DataSizeTraditionalFormat);
 }
 
+QString
+Format::timeLeft(qint64 seconds)
+{
+    /* Up to each limit in seconds, its words; then whole minutes */
+    static const struct {
+        qint64      below;
+        const char *words;
+    } spans[] = {
+        { 0,  nullptr                               },
+        { 15, QT_TR_NOOP("A few seconds left")      },
+        { 45, QT_TR_NOOP("Less than a minute left") },
+        { 90, QT_TR_NOOP("About a minute left")     },
+    };
+    for (const auto &span : spans)
+        if (seconds < span.below)
+            return span.words ? tr(span.words) : QString();
+    return tr("About %n minute(s) left", nullptr, int((seconds + 30) / 60));
+}
+
 namespace {
 
 QLocale &

@@ -78,11 +78,196 @@ public:
     }
 };
 
-/* A machine the tests set up, which records what was asked of it as
-   "action" or "action:argument" */
-class FakeMachine : public Machine {
+/* What the fakes were asked, as "action" or "action:argument" */
+class Recorder {
+public:
+    explicit Recorder(QStringList &into)
+        : calls(into)
+    {
+    }
+
+protected:
+    void record(const char *what) { calls << QString::fromLatin1(what); }
+    void record(const char *what, const QVariant &value) { calls << QString::fromLatin1(what) + QLatin1Char(':') + value.toString(); }
+
+    QStringList &calls;
+};
+
+class FakeMouse : public MachineMouse, Recorder {
+public:
+    explicit FakeMouse(QStringList &calls)
+        : Recorder(calls)
+    {
+    }
+
+    bool       isCaptured = false;
+    bool       captured() const override { return isCaptured; }
+    bool       canCapture() const override { return true; }
+    QString    releaseHint() const override { return tr("releases it"); }
+    Mode       mode() const override { return Mouse; }
+    void       setMode(Mode mode) override { record("pointerMode", mode); }
+    bool       canMouse() const override { return true; }
+    bool       canTablet() const override { return false; }
+    TabletTool tabletTool() const override { return Pen; }
+    void       setTabletTool(TabletTool tool) override { record("tabletTool", tool); }
+    bool       hasTabletTool() const override { return false; }
+    bool       everyFrame() const override { return false; }
+    void       setEveryFrame(bool on) override { record("mouseEveryFrame", on); }
+    void       release() override { record("releaseMouse"); }
+};
+
+class FakeKeyboard : public MachineKeyboard, Recorder {
+public:
+    explicit FakeKeyboard(QStringList &calls)
+        : Recorder(calls)
+    {
+    }
+
+    bool needsCapture() const override { return false; }
+    void setNeedsCapture(bool on) override { record("keysNeedCapture", on); }
+    bool rightCtrlIsLeftAlt() const override { return false; }
+    void setRightCtrlIsLeftAlt(bool on) override { record("rightCtrlIsLeftAlt", on); }
+    void send(const QString &name) override { record("sendKeys", name); }
+    void typeClipboard() override { record("typeClipboard"); }
+};
+
+class FakeComposite : public CompositeColours, Recorder {
+public:
+    explicit FakeComposite(QStringList &calls)
+        : Recorder(calls)
+    {
+    }
+
+    /* A knob the machine's monitor now has */
+    void offer(const QVariantMap &knob)
+    {
+        knobs << knob;
+        emit availableChanged();
+        emit coloursChanged();
+    }
+
+    QVariantList knobs;
+    bool         available() const override { return !knobs.isEmpty(); }
+    QVariantList colours() const override { return knobs; }
+    void         set(const QString &name, double value) override { record("composite", name + QLatin1Char('=') + QString::number(value)); }
+    void         reset() override { record("resetComposite"); }
+    void         keep() override { record("keepComposite"); }
+    void         revert() override { record("revertComposite"); }
+};
+
+class FakeCloseFlow : public CloseFlow, Recorder {
+public:
+    explicit FakeCloseFlow(QStringList &calls)
+        : Recorder(calls)
+    {
+    }
+
+    Step   kept       = Asks;
+    Action closing    = Ask;
+    bool   askRestart = true;
+    bool   askTurnOff = true;
+    Action action() const override { return closing; }
+    bool   confirmRestart() const override { return askRestart; }
+    void   setConfirmRestart(bool ask) override
+    {
+        askRestart = ask;
+        emit confirmChanged();
+    }
+    bool confirmTurnOff() const override { return askTurnOff; }
+    void setConfirmTurnOff(bool ask) override
+    {
+        askTurnOff = ask;
+        emit confirmChanged();
+    }
+    Step step() const override { return kept; }
+    void close(Action how, bool remember) override { record("close", QStringLiteral("%1,%2").arg(int(how)).arg(int(remember))); }
+};
+
+class FakeFiles : public MachineFiles, Recorder {
+public:
+    explicit FakeFiles(QStringList &calls)
+        : Recorder(calls)
+    {
+    }
+
+    void screenshot(bool raw, bool copy, int screen) override { record("screenshot", QStringLiteral("%1,%2,%3").arg(int(raw)).arg(int(copy)).arg(screen)); }
+    void copyPicture(const QString &file) override { record("copyPicture", file); }
+    void openScreenshotFolder() override { record("openScreenshotFolder"); }
+    void openPrinterFolder() override { record("openPrinterFolder"); }
+    void openMachineFolder() override { record("openMachineFolder"); }
+    void openLogFile() override { record("openLogFile"); }
+    bool hasLogFile() const override { return true; }
+};
+
+class FakeTools : public MachineTools, Recorder {
+public:
+    explicit FakeTools(QStringList &calls)
+        : Recorder(calls)
+    {
+    }
+
+    bool slow = false;
+    bool slowCpu() const override { return slow; }
+    void setSlowCpu(bool on) override
+    {
+        record("slowCpu", on);
+        slow = on;
+        emit slowCpuChanged();
+    }
+    bool        canSlowCpu() const override { return true; }
+    bool        tracing() const override { return false; }
+    void        setTracing(bool on) override { record("tracing", on); }
+    bool        canTrace() const override { return false; }
+    QStringList slotBuses() const override { return { QStringLiteral("ISA"), QStringLiteral("PCI") }; }
+    void        sendNmi() override { record("sendNmi"); }
+
+    /* Set before the window is made, as a build with them has them */
+    VeriteDebug *veriteDebug = nullptr;
+    VeriteDebug *verite() const override { return veriteDebug; }
+};
+
+/* The Vérité's developer options: a switch and a number on one form, a
+   clock on the other */
+class FakeVerite : public VeriteDebug, Recorder {
+public:
+    explicit FakeVerite(QStringList &calls)
+        : Recorder(calls)
+    {
+    }
+
+    QVariantList dynarecFields {
+        QVariantMap { { "name", "chaining" }, { "text", "Direct block chaining" }, { "kind", "check" }, { "value", true }, { "standard", true } },
+        QVariantMap { { "name", "blockLimit" }, { "text", "Maximum instructions per block" }, { "kind", "number" }, { "value", 32 }, { "standard", 64 }, { "from", 2 }, { "to", 64 }, { "decimals", 0 } },
+    };
+    QVariantList clockFields {
+        QVariantMap { { "name", "system" }, { "text", "RISC clock (SClk)" }, { "kind", "number" }, { "value", 0.0 }, { "standard", 0.0 }, { "from", 0.0 }, { "to", 2000.0 }, { "decimals", 1 }, { "unit", "MHz" }, { "zeroText", "Guest PLL" } },
+    };
+    bool depth = false;
+
+    QVariantList dynarec() const override { return dynarecFields; }
+    QVariantList clocks() const override { return clockFields; }
+    bool         multipassDepth() const override { return depth; }
+    void         setMultipassDepth(bool allowed) override { record("multipassDepth", allowed); }
+    void         setDynarec(const QVariantMap &values) override { record("dynarec", inWords(values)); }
+    void         setClocks(const QVariantMap &values) override { record("clocks", inWords(values)); }
+    void         logStatistics() override { record("logStatistics"); }
+
+    /* "name=value" for each, by name */
+    static QString inWords(const QVariantMap &values)
+    {
+        QStringList words;
+        for (auto value = values.begin(); value != values.end(); ++value)
+            words << value.key() + QLatin1Char('=') + value.value().toString();
+        return words.join(QLatin1Char(','));
+    }
+};
+
+/* A machine the tests set up, which records what was asked of it and of
+   its parts as "action" or "action:argument" */
+class FakeMachine : public Machine, Recorder {
 public:
     explicit FakeMachine(int screenCount = 1)
+        : Recorder(calls)
     {
         for (int i = 0; i < screenCount; i++) {
             frames.push_back(std::make_unique<PaintedFrames>());
@@ -96,28 +281,29 @@ public:
 
     // What the tests change, then announce with the matching signal
     QString     machineName  = QStringLiteral("MS-DOS 6.22");
+    // The documentation the build names, or none
+    QString     docs;
     bool        isSupervised = true;
     PauseReason reason       = NotPaused;
     int         percent      = 100;
     bool        forward      = false;
-    bool        captured     = false;
     bool        full         = false;
     QVariantMap shortcuts    = {
         { QStringLiteral("release_mouse"), QStringLiteral("Ctrl End") },
         { QStringLiteral("fast_forward"),  QStringLiteral("Ctrl F12") }
     };
-    bool             slow       = false;
-    bool             barShown   = true;
-    bool             strip      = true;
-    bool             askRestart = true;
-    bool             askTurnOff = true;
-    CloseStep        step       = CloseAsks;
-    CloseAction      action     = Ask;
-    qreal            level      = 0.8;
-    bool             isMuted    = false;
-    QVariantList     composite;
+    bool             barShown = true;
+    bool             strip    = true;
+    qreal            level    = 0.8;
+    bool             isMuted  = false;
     QStringList      calls;
     RecordedInput    recorded;
+    FakeMouse        pointer { calls };
+    FakeKeyboard     keys_ { calls };
+    FakeComposite    colours { calls };
+    FakeCloseFlow    closeFlow { calls };
+    FakeFiles        saved { calls };
+    FakeTools        toolbox { calls };
     Messages         shown;
     MachineLog       lines;
     QList<QObject *> screens;
@@ -130,9 +316,6 @@ public:
     int         speed() const override { return percent; }
     bool        fastForward() const override { return forward; }
     bool        canFastForward() const override { return true; }
-    bool        mouseCaptured() const override { return captured; }
-    bool        canCapture() const override { return true; }
-    QString     releaseHint() const override { return tr("releases it"); }
     bool        fullScreen() const override { return full; }
     void        setFullScreen(bool on) override
     {
@@ -140,49 +323,29 @@ public:
         full = on;
         emit fullScreenChanged();
     }
-    QList<QObject *> screenList() const override { return screens; }
-    QVariantMap      keys() const override { return shortcuts; }
-    GuestInput      *input() const override { return const_cast<RecordedInput *>(&recorded); }
-    Messages        *messages() const override { return const_cast<Messages *>(&shown); }
-    MachineLog      *log() const override { return const_cast<MachineLog *>(&lines); }
-    bool             hasComposite() const override { return !composite.isEmpty(); }
-    QVariantList     compositeColours() const override { return composite; }
-    bool             muted() const override { return isMuted; }
-    void             setMuted(bool on) override
+    QList<QObject *>  screenList() const override { return screens; }
+    QVariantMap       keys() const override { return shortcuts; }
+    PowerButton       powerButton() const override { return PowerOff; }
+    GuestInput       *input() const override { return const_cast<RecordedInput *>(&recorded); }
+    MachineMouse     *mouse() const override { return const_cast<FakeMouse *>(&pointer); }
+    MachineKeyboard  *keyboard() const override { return const_cast<FakeKeyboard *>(&keys_); }
+    CompositeColours *composite() const override { return const_cast<FakeComposite *>(&colours); }
+    CloseFlow        *closing() const override { return const_cast<FakeCloseFlow *>(&closeFlow); }
+    MachineFiles     *files() const override { return const_cast<FakeFiles *>(&saved); }
+    MachineTools     *tools() const override { return const_cast<FakeTools *>(&toolbox); }
+    Messages         *messages() const override { return const_cast<Messages *>(&shown); }
+    MachineLog       *log() const override { return const_cast<MachineLog *>(&lines); }
+    bool              muted() const override { return isMuted; }
+    void              setMuted(bool on) override
     {
         record("muted", on);
         isMuted = on;
         emit soundChanged();
     }
-    qreal       volume() const override { return level; }
-    void        setVolume(qreal volume) override { level = volume; }
-    PointerMode pointerMode() const override { return Mouse; }
-    void        setPointerMode(PointerMode mode) override { record("pointerMode", mode); }
-    bool        canMouse() const override { return true; }
-    bool        canTablet() const override { return false; }
-    TabletTool  tabletTool() const override { return Pen; }
-    void        setTabletTool(TabletTool tool) override { record("tabletTool", tool); }
-    bool        hasTabletTool() const override { return false; }
-    bool        keysNeedCapture() const override { return false; }
-    void        setKeysNeedCapture(bool on) override { record("keysNeedCapture", on); }
-    bool        rightCtrlIsLeftAlt() const override { return false; }
-    void        setRightCtrlIsLeftAlt(bool on) override { record("rightCtrlIsLeftAlt", on); }
-    bool        mouseEveryFrame() const override { return false; }
-    void        setMouseEveryFrame(bool on) override { record("mouseEveryFrame", on); }
-    bool        slowCpu() const override { return slow; }
-    void        setSlowCpu(bool on) override
-    {
-        record("slowCpu", on);
-        slow = on;
-        emit slowCpuChanged();
-    }
-    bool        canSlowCpu() const override { return true; }
-    bool        tracing() const override { return false; }
-    bool        canTrace() const override { return false; }
-    PowerButton powerButton() const override { return PowerOff; }
-    QStringList slotBuses() const override { return { QStringLiteral("ISA"), QStringLiteral("PCI") }; }
-    bool        topBarShown() const override { return barShown; }
-    void        setTopBarShown(bool on) override
+    qreal volume() const override { return level; }
+    void  setVolume(qreal volume) override { level = volume; }
+    bool  topBarShown() const override { return barShown; }
+    void  setTopBarShown(bool on) override
     {
         barShown = on;
         emit barsChanged();
@@ -193,19 +356,6 @@ public:
         strip = on;
         emit barsChanged();
     }
-    bool confirmRestart() const override { return askRestart; }
-    void setConfirmRestart(bool ask) override
-    {
-        askRestart = ask;
-        emit confirmChanged();
-    }
-    bool confirmTurnOff() const override { return askTurnOff; }
-    void setConfirmTurnOff(bool ask) override
-    {
-        askTurnOff = ask;
-        emit confirmChanged();
-    }
-    CloseAction closeAction() const override { return action; }
 
     void setPaused(bool on) override
     {
@@ -219,38 +369,18 @@ public:
         forward = on;
         emit runStateChanged();
     }
-    void      restart() override { record("restart"); }
-    void      pressPowerButton() override { record("pressPowerButton"); }
-    void      turnOff() override { record("turnOff"); }
-    void      sendKeys(const QString &name) override { record("sendKeys", name); }
-    void      typeClipboard() override { record("typeClipboard"); }
-    void      sendNmi() override { record("sendNmi"); }
-    void      releaseMouse() override { record("releaseMouse"); }
-    void      setDialogOpen(bool open) override { record("dialogOpen", open); }
-    void      setComposite(const QString &name, double value) override { record("composite", name + QLatin1Char('=') + QString::number(value)); }
-    void      resetComposite() override { record("resetComposite"); }
-    void      keepComposite() override { record("keepComposite"); }
-    void      revertComposite() override { record("revertComposite"); }
-    void      screenshot(bool raw, bool copy, int screen) override { record("screenshot", QStringLiteral("%1,%2,%3").arg(int(raw)).arg(int(copy)).arg(screen)); }
-    void      copyPicture(const QString &file) override { record("copyPicture", file); }
-    void      openScreenshotFolder() override { record("openScreenshotFolder"); }
-    void      openPrinterFolder() override { record("openPrinterFolder"); }
-    void      openMachineFolder() override { record("openMachineFolder"); }
-    void      openLogFile() override { record("openLogFile"); }
-    bool      hasLogFile() const override { return true; }
-    void      setTracing(bool on) override { record("tracing", on); }
-    void      openDocumentation() override { record("openDocumentation"); }
-    CloseStep closeStep() const override { return step; }
-    void      close(CloseAction how, bool remember) override { record("close", QStringLiteral("%1,%2").arg(int(how)).arg(int(remember))); }
-    void      showLibrary() override { record("showLibrary"); }
+    void restart() override { record("restart"); }
+    void pressPowerButton() override { record("pressPowerButton"); }
+    void turnOff() override { record("turnOff"); }
+    void setDialogOpen(bool open) override { record("dialogOpen", open); }
+    void showLibrary() override { record("showLibrary"); }
+    QString documentationUrl() const override { return docs; }
+    void    openDocumentation() override { record("openDocumentation"); }
 
     using Machine::fullScreenChanged;
     using Machine::runStateChanged;
 
 private:
-    void record(const char *what) { calls << QString::fromLatin1(what); }
-    void record(const char *what, const QVariant &value) { calls << QString::fromLatin1(what) + QLatin1Char(':') + value.toString(); }
-
     std::vector<std::unique_ptr<PaintedFrames>> frames;
 };
 

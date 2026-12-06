@@ -20,6 +20,7 @@
 #include <QKeyEvent>
 #include <QQuickWindow>
 
+#include "qt_machine_appsettings.hpp"
 #include "qt_machine_frames.hpp"
 
 #if defined __unix__ && !defined __HAIKU__
@@ -67,25 +68,25 @@ hostScanCode(const QKeyEvent *event)
 }
 
 void
-EmulatorKeyboard::input(bool down, uint16_t code)
+EmulatorKeyPort::input(bool down, uint16_t code)
 {
     keyboard_input(down, code);
 }
 
 void
-EmulatorKeyboard::send(uint8_t byte)
+EmulatorKeyPort::send(uint8_t byte)
 {
     keyboard_send(byte);
 }
 
 bool
-EmulatorKeyboard::held(uint16_t code) const
+EmulatorKeyPort::held(uint16_t code) const
 {
     return keyboard_recv_ui(code);
 }
 
 KeyRules
-EmulatorKeyboard::rules()
+EmulatorKeyPort::rules()
 {
     KeyRules rules;
     rules.passThrough        = machine_has_bus(machine, MACHINE_PC98) > 0;
@@ -141,10 +142,10 @@ EmulatorInput::key(QKeyEvent *event)
        are Qt's own */
     if (!down && event->isAutoRepeat())
         return true;
-    if (!keysToGuest())
+    if (!keysToGuest() || AppSettings::keepsMediaKey(inhibit_multimedia_keys, event->key()))
         return false;
 
-    sendKey(keyboard, down, hostScanCode(event), EmulatorKeyboard::rules());
+    sendKey(keyboard, down, hostScanCode(event), EmulatorKeyPort::rules());
     return true;
 }
 
@@ -330,7 +331,7 @@ EmulatorInput::pointer(const GuestPointer &event)
                 if (event.button == Qt::LeftButton)
                     leftDown = false;
                 /* A click captures the mouse, for a mouse or for the keys */
-                if (!dopause && (event.button == Qt::LeftButton) && !mouse_capture && wasDown
+                if (!dopause && (event.button == Qt::LeftButton) && !mouse_capture && wasDown && AppSettings::clickCaptures(mouse_capture_mode)
                     && (kbd_req_capture || (mouse_get_buttons() != 0)) && (mouse_input_mode == 0)) {
                     setCaptured(true);
                     return true;

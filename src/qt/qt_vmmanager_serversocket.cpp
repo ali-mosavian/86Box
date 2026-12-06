@@ -202,6 +202,9 @@ VMManagerServerSocket::jsonReceived(const QJsonObject &json)
         case VMManagerProtocol::ClientMessage::WindowActivated:
             emit windowActivated();
             break;
+        case VMManagerProtocol::ClientMessage::ShowManager:
+            emit managerRequested();
+            break;
         default:
             qDebug("Unknown client message type received:");
             qDebug() << json;

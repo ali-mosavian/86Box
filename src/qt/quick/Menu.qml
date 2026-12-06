@@ -1,5 +1,8 @@
 // A menu on a popover card. Fill it with MenuItem, MenuSeparator and
-// MenuSection; open it with popup() at the pointer or under a button.
+// MenuSection; open it with popup() at the pointer or under a button. A menu
+// taller than its window scrolls: a bar at its edge says so, and it ends part
+// way through an item, so the next one peeks out. Hide an item with its height
+// at 0 as well.
 import QtQuick
 import QtQuick.Templates as T
 import Beigebox.Ui
@@ -19,13 +22,43 @@ T.Menu {
 
     delegate: MenuItem {}
 
+    // How tall the items show in that much room: through the middle of the
+    // last item whose middle fits, so the next one peeks out. Short rows,
+    // such as separators, are passed over.
+    function peekHeight(room, spacing) {
+        let top = 0
+        let cut = room
+        for (let i = 0; i < contentModel.count; ++i) {
+            const item = contentModel.get(i)
+            const middle = top + item.height / 2
+            if (middle > room)
+                break
+            if (item.height >= 20)
+                cut = middle
+            top += item.height + spacing
+        }
+        return cut
+    }
+
     contentItem: ListView {
-        implicitHeight: contentHeight
+        // The room the window leaves the items
+        readonly property real room: (Window.window ? Window.height : Infinity) - control.topMargin - control.bottomMargin - control.topPadding - control.bottomPadding
+        readonly property bool scrolls: contentHeight > room
+
+        implicitHeight: scrolls ? control.peekHeight(room, spacing) : contentHeight
         model: control.contentModel
-        interactive: Window.window ? contentHeight + control.topPadding + control.bottomPadding > Window.window.height : false
+        interactive: scrolls
         clip: true
         spacing: 1
         currentIndex: control.currentIndex
+
+        T.ScrollIndicator.vertical: ScrollIndicator {
+            parent: control.contentItem.parent
+            anchors.top: control.contentItem.top
+            anchors.bottom: control.contentItem.bottom
+            anchors.right: control.contentItem.right
+            anchors.rightMargin: -control.rightPadding + 1
+        }
     }
 
     background: PopoverFrame {

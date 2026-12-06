@@ -30,6 +30,7 @@
 #include "qt_machine_emulator.hpp"
 #include "qt_machine_host.hpp"
 #include "qt_machine_messages.hpp"
+#include "qt_quick_machinescene.hpp"
 
 class MachineWindowHost final : public QObject, public MachineHost {
     Q_OBJECT
@@ -43,13 +44,13 @@ public:
     static bool supported();
 
     /* For the questions asked before the machine runs */
-    EmulatorMessages *messages() { return &queue; }
+    EmulatorMessages *messages() { return &scene.messages; }
 
     /* Opens the machine's window, before the machine is first reset.
        Returns false when it can't be loaded. */
     bool open();
     /* The machine, once the window is open */
-    EmulatorMachine *machine() const { return running.get(); }
+    EmulatorMachine *machine() const { return scene.machine.get(); }
     /* Gets WindowBlocked and WindowUnblocked as the window's dialogs open
        and close: the managers' event filters go on it */
     QObject *managerEvents() { return &blockedEvents; }
@@ -57,6 +58,15 @@ public:
     void setStrip(StripSink *strip);
     /* Another process changed the global settings, which were read again */
     void applyGlobalSettings();
+
+    /* What a save in the Hardware or Preferences window changed */
+    enum class Saved {
+        MachineSettings,
+        GlobalSettings,
+    };
+    /* The Hardware or Preferences window saved: the managers hear of it,
+       and the window follows changed global settings */
+    void settingsSaved(Saved what);
 
     // MachineHost
     int        box(int flags, const QString &header, const QString &text) override;
@@ -77,6 +87,10 @@ public:
 signals:
     /* The machine paused or carried on, for the managers */
     void pausedChanged(bool paused);
+    /* This machine's settings were saved, for the managers */
+    void configurationChanged();
+    /* The global settings were saved here, for the managers */
+    void globalConfigurationChanged();
 
 private:
     /* Runs it on the GUI thread, now when already there */
@@ -85,10 +99,16 @@ private:
     void showMessagesAlone();
     void placeWindow();
     void keepPlace();
-    void startInFullScreen();
+    /* Where the frames go: to the window, or to the VNC server when that is
+       the renderer */
+    void applyRenderer();
+    /* Keys such as Alt+Tab go to the machine where the app says */
+    void applySystemKeys();
+    /* A new output or system reopens the sound */
+    void applySoundOutput();
+    /* Full screen and the captured mouse, once the first picture is there */
+    void startAtFirstPicture();
 
-    EmulatorMessages                 queue;
-    std::unique_ptr<EmulatorMachine> running;
     /* For the blit thread, which may draw before the window is open */
     std::atomic<EmulatorMachine *> live { nullptr };
     QPointer<QQuickWindow>         window;
@@ -97,9 +117,13 @@ private:
     std::atomic<StripSink *>       stripSink;
     /* The FFmpeg the video input runs with */
     QByteArray videoInputFfmpeg;
-    /* Last, so its windows go before the machine and the messages they
-       show */
-    QQmlApplicationEngine engine;
+    /* The sound's system and output it plays through */
+    QByteArray soundOutput;
+    /* Whether the frames go to the VNC server */
+    bool vncServing = false;
+    /* Last, so it goes first: the windows, then the machine and its
+       messages, before the members above */
+    MachineScene<EmulatorMachine, EmulatorMessages> scene;
 };
 
 #endif

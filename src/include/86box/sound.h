@@ -19,6 +19,8 @@
 #ifndef EMU_SOUND_H
 #define EMU_SOUND_H
 
+#include <math.h>
+
 #include <86box/timer.h>
 
 #define SOUND_CARD_MAX 4 /* currently we support up to 4 sound cards and a standalone MPU401 */
@@ -117,6 +119,15 @@ extern void            sound_source_close_all(void);
 extern void            sound_source_reopen_all(void);
 
 extern int  sound_gain;
+
+/* What every machine's output plays at: the machine's own gain in dB,
+   muted or not, scaled by the app's volume in percent */
+static inline double
+sound_master_gain(int gain, int muted, int volume)
+{
+    return muted ? 0.0 : (pow(10.0, (double) gain / 20.0) * (double) volume / 100.0);
+}
+
 extern char sound_output_device[512]; /* selected audio output device name, empty = system default */
 
 enum {

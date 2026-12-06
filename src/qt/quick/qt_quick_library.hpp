@@ -162,6 +162,8 @@ signals:
     void added(const QString &id);
     /* An action failed, in words for the user */
     void failed(const QString &message);
+    /* A running machine asks for the library's window */
+    void windowRequested();
 };
 
 #endif

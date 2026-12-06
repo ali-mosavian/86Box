@@ -31,6 +31,9 @@ extern int  config_load(void);
 extern void config_save_global(void);
 extern void config_save_global_setting(const char *head, const char *name);
 extern void config_save(void);
+/* Gives the machine the app's settings it keeps none of its own of, such as
+   the screen's size: after the app's settings change */
+extern void config_follow_app(void);
 #ifdef USE_VFIO
 extern void config_save_vfio_rom(const char *location, const char *rom_fn, int rom_enable);
 #endif

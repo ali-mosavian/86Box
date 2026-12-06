@@ -48,6 +48,10 @@ public:
     /* A size such as "3.1 GB" */
     Q_INVOKABLE static QString bytes(qint64 bytes);
 
+    /* How long is left in round words, such as "About a minute left";
+       empty when it isn't known, as below zero */
+    Q_INVOKABLE static QString timeLeft(qint64 seconds);
+
     /* The locale of the UI's language, which times and sizes follow; the
        system's until the app sets it */
     static QLocale locale();

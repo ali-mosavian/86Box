@@ -11,12 +11,12 @@ Dialog {
     id: root
 
     property Machine machine
-    property int choice: Machine.KeepRunning
+    property int choice: CloseFlow.KeepRunning
 
     readonly property var choices: [
-        { action: Machine.KeepRunning, text: qsTr("Keep it running"), subtext: qsTr("It carries on in the background and stays in the library.") },
-        { action: Machine.PauseIt, text: qsTr("Pause it"), subtext: qsTr("Frozen exactly as it is until you open it again.") },
-        { action: Machine.ShutDown, text: qsTr("Shut it down"), subtext: qsTr("Like the power button. Unsaved work inside it is lost.") }
+        { action: CloseFlow.KeepRunning, text: qsTr("Keep it running"), subtext: qsTr("It carries on in the background and stays in the library.") },
+        { action: CloseFlow.PauseIt, text: qsTr("Pause it"), subtext: qsTr("Frozen exactly as it is until you open it again.") },
+        { action: CloseFlow.ShutDown, text: qsTr("Shut it down"), subtext: qsTr("Like the power button. Unsaved work inside it is lost.") }
     ]
 
     // The choice before or after the picked one, by the arrow keys
@@ -27,13 +27,13 @@ Dialog {
 
     function decide() {
         close()
-        machine.close(choice, always.checked)
+        machine.closing.close(choice, always.checked)
     }
 
     title: root.machine ? qsTr("%1 is still running").arg(root.machine.name) : ""
     text: qsTr("What should happen to it when this window closes?")
     onAboutToShow: {
-        choice = Machine.KeepRunning
+        choice = CloseFlow.KeepRunning
         always.checked = false
         cards.forceActiveFocus()
     }
