@@ -374,6 +374,40 @@ TEST_F(DeviceStrip, MenuShowsEntriesOfEachKind)
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join(QStringLiteral("\n")));
 }
 
+/* A header's long lines, such as a card image's name, end short of the
+   menu's edge */
+TEST_F(DeviceStrip, LongHeaderLinesStayInsideTheMenu)
+{
+    open();
+    const QString longer       = QStringLiteral("CompactFlash card, a-card-image-with-a-rather-long-name.img");
+    QVariantList  rows         = devices->list();
+    QVariantMap   cd           = rows.at(2).toMap();
+    cd[QStringLiteral("menu")] = QVariantList {
+        QVariantMap { { QStringLiteral("kind"), QStringLiteral("header") }, { QStringLiteral("text"), longer }, { QStringLiteral("subtext"), longer } },
+        QVariantMap { { QStringLiteral("id"), QStringLiteral("eject") }, { QStringLiteral("text"), QStringLiteral("Eject") } }
+    };
+    rows[2] = cd;
+    devices->setList(rows);
+    settle();
+
+    click(button(QStringLiteral("D: WIN98SE")));
+    QQuickItem *card = menuItem(QStringLiteral("Eject"));
+    ASSERT_NE(card, nullptr);
+    while (card->parentItem() != overlay())
+        card = card->parentItem();
+    const qreal edge = card->mapToScene(QPointF(card->width(), 0)).x();
+
+    int lines = 0;
+    find(card, [&](const QQuickItem *item) {
+        if (item->inherits("QQuickText") && (item->property("text").toString() == longer)) {
+            lines++;
+            EXPECT_LE(item->mapToScene(QPointF(item->property("contentWidth").toReal(), 0)).x(), edge);
+        }
+        return false;
+    });
+    EXPECT_EQ(lines, 2);
+}
+
 /* The menu sits above its button the first time too, when its height is
    only known once its items are made */
 TEST_F(DeviceStrip, MenuOpensAboveItsButton)
