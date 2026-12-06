@@ -267,6 +267,36 @@ Window {
                 }
 
                 Section {
+                    title: "Number fields"
+
+                    Row {
+                        spacing: 12
+
+                        NumberField {
+                            from: 15
+                            to: 240
+                            value: 60
+                            unit: "fps"
+                            onValueModified: number => value = number
+                        }
+
+                        NumberField {
+                            from: 120
+                            to: 2048
+                            value: 640
+                            unit: "px"
+                            onValueModified: number => value = number
+                        }
+
+                        NumberField {
+                            enabled: false
+                            value: 60
+                            unit: "fps"
+                        }
+                    }
+                }
+
+                Section {
                     title: "Segmented"
 
                     Row {

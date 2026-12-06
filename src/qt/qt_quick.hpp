@@ -7,9 +7,10 @@
  *          This file is part of the 86Box distribution.
  *
  *          Starts the Qt Quick UI: the Library window, which qt_main opens
- *          as the VM manager unless BEIGEBOX_CLASSIC_UI is set, and the
- *          developer gallery. It joins the app's VMManagerLibrary and
- *          UserRomSet to the Beigebox.Ui module.
+ *          as the VM manager unless BEIGEBOX_CLASSIC_UI is set, the
+ *          developer gallery, and the windows a machine's process opens,
+ *          such as Preferences. It joins the app's VMManagerLibrary,
+ *          UserRomSet and global settings to the Beigebox.Ui module.
  *
  * Authors: Ali Mosavian
  *
@@ -19,7 +20,10 @@
 #define QT_QUICK_HPP
 
 #include <QByteArray>
+#include <QString>
 #include <QVariantMap>
+
+#include <functional>
 
 class QQmlApplicationEngine;
 class QQmlEngine;
@@ -42,6 +46,31 @@ QQuickWindow *loadWindow(QQmlApplicationEngine *engine, const QByteArray &type, 
 /* Takes the global settings again after they were read again, such as the
    language and the color scheme, for the engine's windows */
 void applySettings(QQmlEngine *engine);
+
+/* The pages below open in windows of their own in a machine's process,
+   with a Library or without: the machine's window asks for them from its
+   More and Tools menus, and AppPages passes them on. A second call brings
+   the open window to the front. */
+
+/* Opens Preferences. Each change is saved to the global configuration as
+   it is made, then changed is called, for the machine window to take the
+   settings and tell the VM manager. section shows one section first, such
+   as "keys" for the shortcuts. */
+void openPreferences(const std::function<void()> &changed, const QString &section = {});
+
+/* Opens About; checkNow checks for a newer version at once, for "Check for
+   updates...", and goes on to the release notes when there is one. Builds
+   without an update check leave the check out. */
+void openAbout(bool checkNow = false);
+
+/* Opens the memory viewer. It reads this process's machine and only reads,
+   so it may stay open while the machine runs, pauses or resets. */
+void openMemoryViewer();
+
+/* Opens the slot list, in place of the PCI, MCA and EISA device lists. It
+   shows this process's machine's cards a bus at a time, bus first when it
+   names one the machine has, such as "PCI", and only reads. */
+void openSlotList(const QString &bus = {});
 }
 
 #endif

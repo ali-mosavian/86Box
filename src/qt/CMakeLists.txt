@@ -864,6 +864,18 @@ if(QUICK_UI)
         setups/win95.cfg setups/win95.svg
         setups/win98.cfg setups/win98.svg
         setups/winxp.cfg setups/winxp.svg)
+    # Preferences and About, over the global settings
+    target_sources(ui PRIVATE qt_preferences_table.cpp qt_preferences_table.hpp qt_about_updates.cpp qt_about_updates.hpp)
+    # They check Beigebox's own releases whenever the build names where those
+    # are; UPDATE_CHECK stays the widget windows' check of the upstream builds
+    if(NOT EMU_RELEASES_REPOSITORY STREQUAL "")
+        target_compile_definitions(ui PRIVATE APP_UPDATE_CHECK)
+    endif()
+    # The developer tools a machine's process opens
+    target_sources(ui PRIVATE qt_tools_hold.cpp qt_tools_hold.hpp qt_tools_memory.cpp qt_tools_memory.hpp
+        qt_tools_slots.cpp qt_tools_slots.hpp)
+    # What a machine's window asks the app to open in its process
+    target_sources(ui PRIVATE qt_app_pages.cpp qt_app_pages.hpp)
     target_compile_definitions(plat PRIVATE USE_QUICK_UI)
     # qt_main opens the machine's Qt Quick window
     target_link_libraries(plat PRIVATE bbquick)
