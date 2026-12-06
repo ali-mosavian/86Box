@@ -134,10 +134,7 @@ protected:
     }
 
     /* Whether the text is gone, once a closing popup has faded */
-    bool gone(const QString &text)
-    {
-        return QTest::qWaitFor([&] { return !texts().contains(text); }, 2000);
-    }
+    bool gone(const QString &text) { return machineui::gone(window, text); }
 
     Complaints               collecting;
     FakeMachine              machine;

@@ -221,11 +221,11 @@ usbPortKind()
     kind.iconName        = QStringLiteral("usb");
     kind.indicator       = IND_USB;
     kind.latched         = true;
-    kind.accepts         = patterns({ "img", "ima", "bin", "raw" });
+    kind.accepts         = patterns({ "img", "ima", "bin", "raw" }) + archivePatterns();
     kind.menu.insertText = Words::tr("Insert a flash image…");
     kind.menu.iconName   = QStringLiteral("usb");
     kind.menu.features   = DeviceMenus::InsertProtected | DeviceMenus::NewImage | DeviceMenus::Folder | DeviceMenus::History;
-    kind.menu.filters    = filters(Words::tr("Flash drive images"), kind.accepts);
+    kind.menu.filters    = filtersWithArchives(Words::tr("Flash drive images"), kind.accepts);
     kind.menu.newText    = Words::tr("New flash drive…");
     kind.menu.folderText = Words::tr("Use a folder as a flash drive…");
     kind.menu.ejectText  = Words::tr("Unplug");

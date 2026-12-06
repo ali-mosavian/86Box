@@ -23,6 +23,8 @@ T.AbstractButton {
     property bool open: false
     // While a file is dragged: "target" when it takes it, "off" when not
     property string dropState: ""
+    // Its tip waits, as after a drop until the pointer moves
+    property bool tipHeld: false
 
     // What the strip lays out by, whatever compact is
     readonly property real fullWidth: widthOf(fullMetrics)
@@ -83,7 +85,7 @@ T.AbstractButton {
     Accessible.role: Accessible.Button
     Accessible.name: tip !== "" ? tip : fullText
     T.ToolTip.text: tip
-    T.ToolTip.visible: hovered && tip !== "" && !open && dropState === ""
+    T.ToolTip.visible: hovered && tip !== "" && !open && dropState === "" && !tipHeld
     T.ToolTip.delay: 600
 
     Keys.onMenuPressed: menuRequested()

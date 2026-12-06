@@ -79,15 +79,9 @@ header_usable(int ret)
     return (ret == ARCHIVE_OK) || (ret == ARCHIVE_WARN) || (ret == ARCHIVE_FAILED);
 }
 
-/* Extensions handled as archives. Raw disk images are never matched, as
-   libarchive would also read some of them (such as ISO 9660). */
-static const char *const extensions[] = {
-    "7z", "cab", "cpio", "lha", "lzh", "rar", "tar", "taz", "tb2", "tbz", "tbz2", "tgz",
-    "tlz", "txz", "tz2", "tzst", "xar", "zip", NULL
-};
-static const char *const tar_extensions[] = {
-    "bz2", "gz", "lz", "lzma", "xz", "z", "zst", NULL
-};
+/* Extensions handled as archives, as media_archive.h lists them. */
+static const char *const extensions[]     = { MEDIA_ARCHIVE_EXTENSIONS, NULL };
+static const char *const tar_extensions[] = { MEDIA_ARCHIVE_TAR_EXTENSIONS, NULL };
 
 static int
 match_extension(const char *extension, const char *const *list)

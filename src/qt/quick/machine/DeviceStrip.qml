@@ -35,6 +35,11 @@ Rectangle {
 
     // The URL of a file being dragged over the strip, or empty
     property url dragged: ""
+    // A drag that ends over the strip leaves the pointer at rest there,
+    // over buttons that shift back as it ends; their tips wait until it
+    // moves from this point, in the window
+    property point tipsHeldAt: Qt.point(-1, -1)
+    readonly property bool tipsHeld: tipsHeldAt.x >= 0
     // The row whose menu or panel is open, or -1
     property int openRow: -1
     // Where each row goes: its mode ("full", "compact", "folded" or
@@ -439,6 +444,7 @@ Rectangle {
                         mark: slot.model.mark
                         status: slot.model.status
                         tip: slot.model.tip
+                        tipHeld: strip.tipsHeld
                         compact: slot.mode === "compact"
                         open: strip.openRow === slot.index
                         dropState: strip.dragged.toString() === "" ? "" : slot.takes ? "target"
@@ -563,6 +569,7 @@ Rectangle {
             light: strip.networkLight
             mark: strip.networkMark
             tip: strip.networkTip
+            tipHeld: strip.tipsHeld
             open: list.opened && list.parent === networkSummary
             onClicked: strip.openList(networkSummary)
             onMenuRequested: strip.openList(networkSummary)
@@ -626,6 +633,7 @@ Rectangle {
                     mark: setDrive.model.mark
                     status: setDrive.model.status
                     tip: setDrive.model.tip
+                    tipHeld: strip.tipsHeld
                     open: strip.openRow === setDrive.index
                     onClicked: strip.activate(setDrive.index, this)
                     onMenuRequested: strip.openMenu(setDrive.index, this)
@@ -659,8 +667,12 @@ Rectangle {
         anchors.fill: parent
         keys: ["text/uri-list"]
         onEntered: drag => strip.dragged = drag.hasUrls ? drag.urls[0] : ""
-        onExited: strip.dragged = ""
+        onExited: {
+            strip.tipsHeldAt = mapToItem(null, drag.x, drag.y)
+            strip.dragged = ""
+        }
         onDropped: drop => {
+            strip.tipsHeldAt = mapToItem(null, drop.x, drop.y)
             strip.dragged = ""
             if (!drop.hasUrls)
                 return
@@ -671,6 +683,15 @@ Rectangle {
                                               : row >= 0 && strip.devices.insert(row, drop.urls[0])
             if (done)
                 drop.accept()
+        }
+    }
+
+    // Lets the tips go once the pointer moves from where a drag left it
+    HoverHandler {
+        onPointChanged: {
+            const at = point.scenePosition
+            if (strip.tipsHeld && Math.max(Math.abs(at.x - strip.tipsHeldAt.x), Math.abs(at.y - strip.tipsHeldAt.y)) > 2)
+                strip.tipsHeldAt = Qt.point(-1, -1)
         }
     }
 
