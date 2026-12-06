@@ -135,6 +135,11 @@ Window {
         keepPlace()
     }
 
+    GuestKeys {
+        window: root
+        onHome: area.guest.forceActiveFocus()
+    }
+
     WindowHug {
         id: hug
 

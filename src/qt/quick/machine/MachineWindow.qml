@@ -170,19 +170,14 @@ Window {
         if (machine.fullScreen !== (root.visibility === Window.FullScreen) && root.visibility !== Window.Minimized && root.visibility !== Window.Hidden)
             machine.fullScreen = root.visibility === Window.FullScreen
     }
-    // Who has the keys: any of the window's menus, panels and dialogs while
-    // it takes them, else the guest. Qt hands them to the window itself
-    // when one closes, or when the window comes back from another, such as
-    // the system's file chooser; the guest takes them then
-    function keysHome() {
-        if (active && (activeFocusItem === null || activeFocusItem === contentItem))
-            giveKeysBack()
-    }
-    onActiveFocusItemChanged: Qt.callLater(keysHome)
-    onActiveChanged: Qt.callLater(keysHome)
     onDialogOpenChanged: {
         if (machine)
             machine.setDialogOpen(dialogOpen)
+    }
+
+    GuestKeys {
+        window: root
+        onHome: root.giveKeysBack()
     }
 
     WindowHug {

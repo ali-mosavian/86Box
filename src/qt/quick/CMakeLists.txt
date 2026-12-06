@@ -319,6 +319,7 @@ qt_target_qml_sources(bbquick
         machine/LogPanel.qml
         machine/FullScreenBar.qml
         machine/FullScreenHints.qml
+        machine/GuestKeys.qml
         machine/WindowHug.qml
         machine/ScreenWindow.qml
         machine/MachineWindow.qml

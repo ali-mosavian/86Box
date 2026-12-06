@@ -7,7 +7,8 @@
  *          This file is part of the 86Box distribution.
  *
  *          Tests of a machine's other screen in its own window, on a fake
- *          machine, offscreen: what its bar says, and where it opens.
+ *          machine, offscreen: what its bar says, where it opens, and
+ *          that the keys go back to the guest after its menu.
  *
  * Authors: Ali Mosavian
  *
@@ -62,6 +63,26 @@ TEST_F(ScreenWindowTest, ShowsTheMachinesNameInFull)
         ASSERT_NE(label, nullptr) << name.toStdString();
         EXPECT_FALSE(label->property("truncated").toBool()) << name.toStdString();
     }
+}
+
+/* The keys go back to the guest once the window's menu closes, as in the
+   machine's window */
+TEST_F(ScreenWindowTest, TheKeysGoBackToTheGuestAfterItsMenu)
+{
+    window->requestActivate();
+    settle(window);
+    QTest::keyClick(window, Qt::Key_A);
+    ASSERT_TRUE(machine.recorded.keys.contains(Qt::Key_A));
+
+    ASSERT_TRUE(clickIcon(window, QStringLiteral("more")));
+    settle(window);
+    ASSERT_TRUE(shownTexts(window).contains(QStringLiteral("Other sizes")));
+    QTest::keyClick(window, Qt::Key_B);
+    EXPECT_FALSE(machine.recorded.keys.contains(Qt::Key_B));
+    QTest::keyClick(window, Qt::Key_Escape);
+    ASSERT_TRUE(gone(window, QStringLiteral("Other sizes")));
+    QTest::keyClick(window, Qt::Key_C);
+    EXPECT_TRUE(machine.recorded.keys.contains(Qt::Key_C));
 }
 
 namespace {
