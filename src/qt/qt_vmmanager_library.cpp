@@ -318,6 +318,13 @@ VMManagerLibrary::editHardware(const QString &id)
 }
 
 void
+VMManagerLibrary::rename(const QString &id, const QString &name)
+{
+    if (VMManagerSystem *system = machine(id))
+        store->model()->updateDisplayName(store->model()->getIndexForConfigFile(system->config_file), name.trimmed());
+}
+
+void
 VMManagerLibrary::duplicate(const QString &id)
 {
     VMManagerSystem *system = machine(id);

@@ -14,8 +14,10 @@ Rectangle {
     property bool runningOnly: false
     property string view: "list"
 
-    // The user opened a machine with a double click, or picked what to show
+    // The user opened a machine with a double click, asked for its menu with
+    // a right click (at a point in the window), or picked what to show
     signal opened(string id)
+    signal menuRequested(string id, point at)
     signal runningOnlyPicked(bool runningOnly)
     signal viewPicked(string view)
 
@@ -164,6 +166,14 @@ Rectangle {
                     root.selectedId = id
                 }
                 onDoubleClicked: root.opened(id)
+
+                TapHandler {
+                    acceptedButtons: Qt.RightButton
+                    onTapped: eventPoint => {
+                        root.selectedId = parent.id
+                        root.menuRequested(parent.id, eventPoint.scenePosition)
+                    }
+                }
             }
         }
     }

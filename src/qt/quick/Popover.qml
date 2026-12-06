@@ -1,5 +1,6 @@
 // A card that floats over the window, such as the floppy list over the guest
-// screen. It closes on Escape and on a click outside.
+// screen. It closes on Escape and on a click outside; a modal one dims the
+// window behind it. It is as high as what it holds.
 import QtQuick
 import QtQuick.Templates as T
 import Beigebox.Ui
@@ -14,6 +15,10 @@ T.Popup {
     focus: true
 
     background: PopoverFrame {}
+
+    T.Overlay.modal: Rectangle {
+        color: Theme.scrim
+    }
 
     enter: PopupFade {}
     exit: PopupFade {

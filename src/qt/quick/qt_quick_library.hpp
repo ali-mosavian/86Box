@@ -117,6 +117,8 @@ public:
     Q_INVOKABLE virtual void start(const QString &id) = 0;
     /* Opens a machine's hardware */
     Q_INVOKABLE virtual void editHardware(const QString &id) = 0;
+    /* Gives a machine a new name to show; an empty one shows its folder's */
+    Q_INVOKABLE virtual void rename(const QString &id, const QString &name) = 0;
     /* Copies a machine, under a free name next to it */
     Q_INVOKABLE virtual void duplicate(const QString &id) = 0;
     /* Deletes a machine and its files; the window asks first */
