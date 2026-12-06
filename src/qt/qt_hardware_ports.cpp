@@ -8,7 +8,8 @@
  *
  *          The Ports and Other devices sections of the Hardware page:
  *          serial and parallel ports, USB, clock cards, memory and ROM
- *          boards, diagnostic cards, PC Cards and PCI passthrough.
+ *          boards, diagnostic cards, PC Cards and PCI passthrough. A
+ *          network PC Card's connection goes in Network.
  *
  * Authors: Ali Mosavian
  *
@@ -85,8 +86,9 @@ namespace {
         return QCoreApplication::translate("", text);
     }
 
-    const QString portsSection = QStringLiteral("ports");
-    const QString otherSection = QStringLiteral("other");
+    const QString portsSection   = QStringLiteral("ports");
+    const QString otherSection   = QStringLiteral("other");
+    const QString networkSection = QStringLiteral("network");
 
     /* The old page showed four of the serial ports */
     constexpr int serialShown = 4;
@@ -898,26 +900,57 @@ namespace {
         return choices;
     }
 
+    QChar
+    socketLetter(int socket)
+    {
+        return QChar(QLatin1Char('A').unicode() + socket);
+    }
+
+    /* The card in a socket; its connection is in Network */
     void
-    addSocket(Table &table, Host &host, int s)
+    addSocket(Table &table, int s)
     {
         const QString cardKey = QStringLiteral("pcmcia.card.%1").arg(s);
-        const QString netKey  = QStringLiteral("pcmcia.net.%1").arg(s);
-        const QString hostKey = QStringLiteral("pcmcia.host.%1").arg(s);
 
-        Part card(cardKey, otherSection, QStringLiteral("choice"), tr("Socket %1").arg(QChar(QLatin1Char('A').unicode() + s)));
+        Part card(cardKey, otherSection, QStringLiteral("choice"), tr("Socket %1").arg(socketLetter(s)));
         card.read      = [s] { return pcmcia_card_type[s]; };
         card.write     = [s](const QVariant &v) { pcmcia_card_type[s] = v.toInt(); };
         card.choices   = [s](const Draft &) { return pcCardChoices(s); };
         card.shown     = [](const Draft &draft) { return draft.value(QStringLiteral("pcmcia.on")).toBool(); };
         card.byDefault = 0;
+        card.help      = [s](const Draft &draft) { return pcCardNetwork(draft, s) ? tr("Its connection is set in Network.") : QString(); };
+        card.extras    = [s](const Draft &draft) {
+            if (!pcCardNetwork(draft, s))
+                return QVariantMap();
+            return QVariantMap {
+                   { QStringLiteral("links"), QVariantList { QVariantMap { { QStringLiteral("key"), QStringLiteral("show:network") }, { QStringLiteral("text"), tr("Go to Network") } } } }
+            };
+        };
         table.parts.add(card);
         table.devices.insert(cardKey, [cardKey, s](const Draft &draft) {
             const int c = number(draft, cardKey);
             return DeviceRef { ((c >= 0) && (c < pcmcia_card_count())) ? pcmcia_card_get_device(c) : nullptr, s + 1 };
         });
+    }
 
-        Part net(netKey, otherSection, QStringLiteral("choice"), tr("Connection"));
+    /* A network card in a socket, under its name, as a network card's
+       connection is */
+    void
+    addSocketNetwork(Table &table, Host &host, int s)
+    {
+        const QString cardKey = QStringLiteral("pcmcia.card.%1").arg(s);
+        const QString netKey  = QStringLiteral("pcmcia.net.%1").arg(s);
+        const QString hostKey = QStringLiteral("pcmcia.host.%1").arg(s);
+
+        Part named(QStringLiteral("pcmcia.network.%1").arg(s), networkSection, QStringLiteral("heading"));
+        named.label = [s, cardKey](const Draft &draft) {
+            const int c = number(draft, cardKey);
+            return tr("PC Card in socket %1: %2").arg(socketLetter(s), deviceName(pcmcia_card_get_device(c), pcmcia_card_get_internal_name(c)));
+        };
+        named.shown = [s](const Draft &draft) { return pcCardNetwork(draft, s); };
+        table.parts.add(named);
+
+        Part net(netKey, networkSection, QStringLiteral("choice"), tr("Connection"));
         net.read      = [s] { return pcmcia_net_type[s]; };
         net.write     = [s](const QVariant &v) { pcmcia_net_type[s] = v.toInt(); };
         net.choices   = [](const Draft &) { return netTypeChoices(); };
@@ -927,12 +960,12 @@ namespace {
 
         /* The sockets follow the network cards in the emulator's numbering
            of the forwarding rules */
-        addForwarding(table, host, QStringLiteral("pcmcia.forwarding.%1").arg(s), otherSection, NET_CARD_MAX + s,
-                      tr("PC Card in socket %1").arg(QChar(QLatin1Char('A').unicode() + s)), [s, netKey](const Draft &draft) {
+        addForwarding(table, host, QStringLiteral("pcmcia.forwarding.%1").arg(s), networkSection, NET_CARD_MAX + s,
+                      tr("PC Card in socket %1").arg(socketLetter(s)), [s, netKey](const Draft &draft) {
                           return pcCardNetwork(draft, s) && (number(draft, netKey) == NET_TYPE_SLIRP);
                       });
 
-        Part iface(hostKey, otherSection, QStringLiteral("choice"), tr("Adapter"));
+        Part iface(hostKey, networkSection, QStringLiteral("choice"), tr("Adapter"));
         iface.read    = [s] { return QString::fromUtf8(pcmcia_net_host[s]); };
         iface.write   = [s](const QVariant &v) { snprintf(pcmcia_net_host[s], sizeof(pcmcia_net_host[s]), "%s", v.toString().toUtf8().constData()); };
         iface.choices = [](const Draft &) { return hostChoices(); };
@@ -946,7 +979,6 @@ namespace {
         };
         table.parts.add(iface);
     }
-
 }
 
 void
@@ -1112,7 +1144,13 @@ addOther(Table &table, Host &host)
     };
     table.parts.add(pcmcia);
     for (int s = 0; s < PCMCIA_SOCKETS; s++)
-        addSocket(table, host, s);
+        addSocket(table, s);
 }
 
+void
+addPcCardNetworks(Table &table, Host &host)
+{
+    for (int s = 0; s < PCMCIA_SOCKETS; s++)
+        addSocketNetwork(table, host, s);
+}
 }

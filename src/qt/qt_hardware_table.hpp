@@ -110,6 +110,9 @@ void addSystem(Table &table, Host &host);
 void addDisplay(Table &table, Host &host);
 void addSound(Table &table, Host &host);
 void addNetwork(Table &table, Host &host);
+/* The connections of the network cards in PC Card sockets, at the end of
+   Network; the sockets themselves are in Other devices */
+void addPcCardNetworks(Table &table, Host &host);
 void addInput(Table &table, Host &host);
 void addStorage(Table &table, Host &host);
 void addPorts(Table &table, Host &host);

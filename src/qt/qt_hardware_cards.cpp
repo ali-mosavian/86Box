@@ -1976,6 +1976,7 @@ addNetwork(Table &table, Host &host)
                       [plugged, i](const Draft &draft) { return plugged(draft) && (connectionOf(draft, i) == NET_TYPE_SLIRP); });
     }
     addSlotButton(table, host, cards, section, tr("Add a network card"), stored);
+    addPcCardNetworks(table, host);
 }
 
 }
