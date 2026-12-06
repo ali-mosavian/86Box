@@ -312,7 +312,8 @@ TEST_F(DeviceStrip, FoldedNetworkCardsLeaveOneIconUntilTheDrivesFold)
    path instead */
 TEST_F(DeviceStrip, FilePickerAsksWithoutCrashing)
 {
-    open(1100, "    FilePicker { id: realPicker }\n    property alias realPicker: realPicker\n");
+    open(1100, "    FilePicker { id: realPicker }\n    property alias realPicker: realPicker\n"
+               "    FilePicker { id: typingPicker; systemChoosers: false }\n    property alias typingPicker: typingPicker\n");
     QObject *picker = root->property("realPicker").value<QObject *>();
     ASSERT_NE(picker, nullptr);
 
@@ -327,6 +328,23 @@ TEST_F(DeviceStrip, FilePickerAsksWithoutCrashing)
         const QStringList shown = texts(overlay());
         EXPECT_TRUE(shown.contains(QStringLiteral("Type the file's path."))) << qPrintable(shown.join(QStringLiteral(", ")));
     }
+
+    /* Without the system's chooser, a typed path; several for "files" */
+    QObject *typing = root->property("typingPicker").value<QObject *>();
+    ASSERT_NE(typing, nullptr);
+    const QVariantMap several {
+        { QStringLiteral("mode"), QStringLiteral("files") }
+    };
+    ASSERT_TRUE(QMetaObject::invokeMethod(typing, "open", Q_ARG(QVariant, several), Q_ARG(QVariant, QVariant())));
+    settle();
+    const QStringList shown = texts(overlay());
+    EXPECT_TRUE(shown.contains(QStringLiteral("Type the file's path."))) << qPrintable(shown.join(QStringLiteral(", ")));
+
+    /* The filters find upper-case names too, except on Windows */
+    QVariant both;
+    ASSERT_TRUE(QMetaObject::invokeMethod(typing, "bothCases", Q_RETURN_ARG(QVariant, both),
+                                          Q_ARG(QVariant, QStringLiteral("Disk images (*.img *.86f)"))));
+    EXPECT_EQ(both.toString(), QStringLiteral("Disk images (*.img *.IMG *.86f *.86F)"));
 }
 
 TEST_F(DeviceStrip, EmptyDrivesShrinkToTheirLetterFirst)

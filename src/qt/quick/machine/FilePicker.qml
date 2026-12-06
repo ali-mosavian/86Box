@@ -10,11 +10,13 @@ import Beigebox.Ui
 Item {
     id: root
 
-    readonly property bool systemChoosers: Qt.platform.os === "windows" || Qt.platform.os === "osx"
-                                           || loads("import QtQml\nimport Qt.labs.folderlistmodel\nQtObject {}")
+    // Whether to use the system's chooser; false asks for a typed path
+    property bool systemChoosers: Qt.platform.os === "windows" || Qt.platform.os === "osx"
+                                  || loads("import QtQml\nimport Qt.labs.folderlistmodel\nQtObject {}")
 
-    // request: { mode: "open", "save" or "folder", title, filters, name };
-    // done gets the chosen file's URL or path
+    // request: { mode: "open", "files" (several), "save" or "folder", title,
+    // filters, name }; done gets the chosen file's URL or path, or a list
+    // of them for "files"
     function open(request, done) {
         const dialog = systemDialog(request)
         if (!dialog) {
@@ -23,7 +25,8 @@ Item {
         }
 
         dialog.accepted.connect(() => {
-            done(request.mode === "folder" ? dialog.selectedFolder : dialog.selectedFile)
+            done(request.mode === "folder" ? dialog.selectedFolder
+                 : request.mode === "files" ? dialog.selectedFiles : dialog.selectedFile)
             dialog.destroy()
         })
         dialog.rejected.connect(() => dialog.destroy())
@@ -37,6 +40,23 @@ Item {
         } catch (error) {
             return false
         }
+    }
+
+    // "Disk images (*.img *.ima)" also finds DISK1.IMG where names have
+    // case, as the old menus' filters did
+    function bothCases(filter) {
+        if (Qt.platform.os === "windows")
+            return filter
+        return filter.replace(/\(([^)]*)\)/, (all, list) => {
+            const patterns = []
+            for (const pattern of list.split(" ").filter(p => p !== "")) {
+                for (const each of [pattern, pattern.toUpperCase()]) {
+                    if (patterns.indexOf(each) < 0)
+                        patterns.push(each)
+                }
+            }
+            return "(" + patterns.join(" ") + ")"
+        })
     }
 
     function systemDialog(request) {
@@ -53,9 +73,9 @@ Item {
 
         dialog.title = request.title || ""
         if (!folder) {
-            // FileDialog.OpenFile and FileDialog.SaveFile
-            dialog.fileMode = request.mode === "save" ? 2 : 0
-            dialog.nameFilters = (request.filters || []).concat([qsTr("All files (*)")])
+            // FileDialog.OpenFile, OpenFiles and SaveFile
+            dialog.fileMode = request.mode === "save" ? 2 : request.mode === "files" ? 1 : 0
+            dialog.nameFilters = (request.filters || []).map(bothCases).concat([qsTr("All files (*)")])
             if (request.name)
                 dialog.selectedFile = request.name
         }
@@ -66,8 +86,10 @@ Item {
         id: typed
 
         property var done: null
+        property bool several: false
 
         function ask(request, then) {
+            several = request.mode === "files"
             title = request.title || qsTr("Choose a file")
             text = request.mode === "folder" ? qsTr("Type the folder's path.") : qsTr("Type the file's path.")
             path.text = request.name || ""
@@ -80,7 +102,7 @@ Item {
             if (path.text.trim() === "")
                 return
             close()
-            done(path.text.trim())
+            done(several ? [path.text.trim()] : path.text.trim())
         }
 
         width: 460
