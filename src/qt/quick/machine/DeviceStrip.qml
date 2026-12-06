@@ -63,12 +63,12 @@ Rectangle {
     color: compact ? "transparent" : Theme.panel
 
     // The full strip follows the lights while it is shown, and in full
-    // screen for the compact one
+    // screen for the compact one; hidden, while its list or a menu is open
     Binding {
         target: strip.devices
         property: "watching"
         value: strip.Window.window !== null && strip.Window.window.visible
-               && (strip.visible || (strip.machine !== null && strip.machine.fullScreen))
+               && (strip.visible || strip.popupOpen || (strip.machine !== null && strip.machine.fullScreen))
         when: strip.devices !== null && !strip.compact
     }
 
@@ -187,11 +187,12 @@ Rectangle {
         pop(list, item, 0)
     }
 
-    // Opens a popup over the item, or under it in the full-screen bar
+    // Opens a popup over the item, or under it in the full-screen bar and
+    // for a hidden strip, whose list opens from the More menu at the top
     function pop(popup, item, x) {
         popup.parent = item
         popup.x = x
-        popup.y = compact ? Qt.binding(() => item.height + 4) : Qt.binding(() => -popup.height - 4)
+        popup.y = compact || !visible ? Qt.binding(() => item.height + 4) : Qt.binding(() => -popup.height - 4)
         popup.open()
     }
 

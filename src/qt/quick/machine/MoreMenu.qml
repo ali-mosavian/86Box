@@ -1,7 +1,8 @@
-// The More menu of the machine's window: its hardware and folder; the first
-// screen's size, pixels and shape; volume and fast forward; submenus for the
-// screen, the mouse and keyboard, tools, and help. Every entry of the old
-// window's menus has its place here, in the bars or in Preferences.
+// The More menu of the machine's window: its devices while the strip is
+// hidden, its hardware and folder; the first screen's size, pixels and
+// shape; volume and fast forward; submenus for the screen, the mouse and
+// keyboard, tools, and help. Every entry of the old window's menus has its
+// place here, in the bars or in Preferences.
 import QtQuick
 import Beigebox.Ui
 
@@ -11,6 +12,7 @@ Menu {
     property Machine machine
     property string productName: ""
 
+    signal devicesRequested
     signal exactSizeRequested
     signal compositeRequested
     signal logRequested
@@ -20,6 +22,16 @@ Menu {
 
     function keys(name) {
         return machine ? (machine.keys[name] || "") : ""
+    }
+
+    // The way to the drives' menus while the strip is hidden, as the old
+    // Media menu stayed; full screen has its own Devices button
+    MenuItem {
+        visible: root.machine !== null && !root.machine.stripShown && !root.machine.fullScreen
+        height: visible ? implicitHeight : 0
+        iconName: "hdd"
+        text: qsTr("Devices")
+        onTriggered: root.devicesRequested()
     }
 
     MenuItem {

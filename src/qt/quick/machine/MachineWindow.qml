@@ -388,6 +388,8 @@ Window {
 
         machine: root.machine
         productName: root.productName
+        // Under the More button the menu hung from
+        onDevicesRequested: foot.strip.openList(moreMenu.parent)
         onExactSizeRequested: exactSize.open()
         onCompositeRequested: composite.open()
         onLogRequested: {

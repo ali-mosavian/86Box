@@ -236,6 +236,31 @@ TEST_F(MachineWindowStrip, TheFullScreenBarShowsTheSetAndEveryDevice)
     EXPECT_GT(title->mapToScene({}).y(), button->mapToScene({}).y());
 }
 
+/* With the strip hidden, More reaches the drives: Devices opens the same
+   All devices list as the full-screen bar, under the bar, and a drive's
+   menu from it */
+TEST_F(MachineWindowStrip, MoreReachesEveryDeviceWhileTheStripIsHidden)
+{
+    ASSERT_TRUE(clickIcon(window, QStringLiteral("more")));
+    EXPECT_FALSE(findItem(window->contentItem(), itemWith("QQuickMenuItem", "text", QStringLiteral("Devices"))));
+    QTest::keyClick(window, Qt::Key_Escape);
+    ASSERT_TRUE(gone(QStringLiteral("Change hardware…")));
+
+    machine.setStripShown(false);
+    ASSERT_TRUE(clickIcon(window, QStringLiteral("more")));
+    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Devices")));
+    QQuickItem *title = findItem(window->contentItem(), itemWith("QQuickText", "text", QStringLiteral("D: CD-ROM")));
+    QQuickItem *more  = findItem(window->contentItem(), itemWith("QQuickText", "text", QStringLiteral("All devices")));
+    ASSERT_NE(title, nullptr) << texts().join(", ").toStdString();
+    ASSERT_NE(more, nullptr);
+    EXPECT_GT(title->mapToScene({}).y(), 0);
+
+    ASSERT_TRUE(clickText(window, QStringLiteral("D: CD-ROM")));
+    QQuickItem *eject = findItem(window->contentItem(), itemWith("QQuickMenuItem", "text", QStringLiteral("Eject")));
+    ASSERT_NE(eject, nullptr) << texts().join(", ").toStdString();
+    EXPECT_GT(eject->mapToScene({}).y(), 0);
+}
+
 TEST_F(MachineWindowStrip, ANoticeFromTheDevicesLeavesTheKeysWithTheGuest)
 {
     devices.tell(QStringLiteral("That image is not one this drive reads."));
