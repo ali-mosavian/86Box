@@ -859,8 +859,9 @@ preferences(const Hooks &hooks)
               ),
         mouseSpeed(),
 #ifdef Q_OS_WINDOWS
-        toggle("inhibit_multimedia_keys", "keys", QT_TRANSLATE_NOOP("Preferences", "Keep media keys for this computer"),
-               QT_TRANSLATE_NOOP("Preferences", "Play, pause and volume keys aren't passed to the machine."), &inhibit_multimedia_keys,
+        toggle("inhibit_multimedia_keys", "keys", QT_TRANSLATE_NOOP("Preferences", "This computer ignores media keys"),
+               QT_TRANSLATE_NOOP("Preferences", "While a machine has the keyboard. The machine gets play, pause and volume keys either way."),
+               &inhibit_multimedia_keys,
                "Input", false),
 #endif
 

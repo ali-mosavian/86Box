@@ -142,7 +142,7 @@ EmulatorInput::key(QKeyEvent *event)
        are Qt's own */
     if (!down && event->isAutoRepeat())
         return true;
-    if (!keysToGuest() || AppSettings::keepsMediaKey(inhibit_multimedia_keys, event->key()))
+    if (!keysToGuest())
         return false;
 
     sendKey(keyboard, down, hostScanCode(event), EmulatorKeyPort::rules());

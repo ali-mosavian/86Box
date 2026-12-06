@@ -7,7 +7,7 @@
  *          This file is part of the 86Box distribution.
  *
  *          What the app's Preferences mean to a running machine's window:
- *          when the mouse is captured, who gets the system and media keys,
+ *          when the mouse is captured, who gets the system keys,
  *          and what closing the window does without the machine's own
  *          answer. The machine window's input, mouse and close flow ask
  *          here, with the app's settings as they are now.
@@ -24,17 +24,14 @@
 namespace AppSettings {
 
 /* mouse_capture_mode: 0 on a click in the screen, 1 also when the machine
-   starts, 2 never */
+   starts, 2 only by the capture command */
 bool clickCaptures(int captureMode);
 bool capturesAtStart(int captureMode);
+bool fullScreenCaptures(int captureMode);
 
 /* system_keys: 0 the machine in full screen only, 1 the machine, 2 this
    computer. Whether keys such as Alt+Tab go to the machine now. */
 bool guestTakesSystemKeys(int systemKeys, bool fullScreen);
-
-/* inhibit_multimedia_keys: whether a key, a Qt::Key, stays with this
-   computer */
-bool keepsMediaKey(int inhibitMediaKeys, int key);
 
 /* What closing does: the machine's own answer, kept by name in its
    configuration, else window_close_action, 0 asks, 1 keeps it running,

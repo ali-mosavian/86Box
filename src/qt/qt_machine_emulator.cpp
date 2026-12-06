@@ -15,6 +15,8 @@
  */
 #include "qt_machine_emulator.hpp"
 
+#include "qt_machine_appsettings.hpp"
+
 #include <QDesktopServices>
 #include <QDir>
 #include <QGuiApplication>
@@ -441,8 +443,9 @@ EmulatorMachine::setFullScreen(bool full)
         return;
     video_fullscreen = full;
     if (full) {
-        /* Full screen holds the mouse, if there is one */
-        if ((mouse_type != MOUSE_TYPE_NONE) || machine_has_mouse())
+        /* Full screen holds the mouse, if there is one, unless the app
+           leaves capturing to the command */
+        if (AppSettings::fullScreenCaptures(mouse_capture_mode) && ((mouse_type != MOUSE_TYPE_NONE) || machine_has_mouse()))
             guestInput->setCaptured(true);
     } else
         fullscreen_ui_visible = 0;

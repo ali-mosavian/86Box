@@ -7,7 +7,7 @@
  *          This file is part of the 86Box distribution.
  *
  *          Tests of what the app's Preferences mean to a running machine's
- *          window: mouse capture, system and media keys, closing, and the
+ *          window: mouse capture, system keys, closing, and the
  *          volume every machine plays at.
  *
  * Authors: Ali Mosavian
@@ -26,10 +26,17 @@ TEST(AppSettings, TheMouseIsCapturedOnAClickAtStartOrNever)
 {
     EXPECT_TRUE(AppSettings::clickCaptures(0));
     EXPECT_FALSE(AppSettings::capturesAtStart(0));
+    EXPECT_TRUE(AppSettings::fullScreenCaptures(0));
     EXPECT_TRUE(AppSettings::clickCaptures(1));
     EXPECT_TRUE(AppSettings::capturesAtStart(1));
+    EXPECT_TRUE(AppSettings::fullScreenCaptures(1));
+}
+
+TEST(AppSettings, NeverLeavesCapturingToTheCommandAlone)
+{
     EXPECT_FALSE(AppSettings::clickCaptures(2));
     EXPECT_FALSE(AppSettings::capturesAtStart(2));
+    EXPECT_FALSE(AppSettings::fullScreenCaptures(2));
 }
 
 TEST(AppSettings, SystemKeysGoWhereTheAppSays)
@@ -38,14 +45,6 @@ TEST(AppSettings, SystemKeysGoWhereTheAppSays)
     EXPECT_TRUE(AppSettings::guestTakesSystemKeys(0, true));
     EXPECT_TRUE(AppSettings::guestTakesSystemKeys(1, false));
     EXPECT_FALSE(AppSettings::guestTakesSystemKeys(2, true));
-}
-
-TEST(AppSettings, MediaKeysStayWithThisComputerWhenAsked)
-{
-    EXPECT_TRUE(AppSettings::keepsMediaKey(1, Qt::Key_VolumeUp));
-    EXPECT_TRUE(AppSettings::keepsMediaKey(1, Qt::Key_MediaTogglePlayPause));
-    EXPECT_FALSE(AppSettings::keepsMediaKey(1, Qt::Key_A));
-    EXPECT_FALSE(AppSettings::keepsMediaKey(0, Qt::Key_VolumeUp));
 }
 
 TEST(AppSettings, ClosingDoesWhatTheAppSaysWithoutTheMachinesAnswer)
