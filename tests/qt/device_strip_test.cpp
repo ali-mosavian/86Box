@@ -571,28 +571,32 @@ TEST_F(DeviceStrip, AddImagesAsksInTheSetsFolder)
     EXPECT_EQ(invoked.at(0).at(1).toString(), QStringLiteral("addImages"));
 }
 
-TEST_F(DeviceStrip, NextDiskBesideTheDriveAndOnCtrlPageDown)
+/* Next disk is a click beside the drive; Ctrl PgDn stays the guest's */
+TEST_F(DeviceStrip, NextDiskBesideTheDriveLeavesTheKeysToTheGuest)
 {
     open();
+    window->requestActivate();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(window));
     holdSet(devices);
     settle();
     QSignalSpy invoked(devices, &StaticDevices::invoked);
 
-    click(button(QStringLiteral("Next disk")));
+    QQuickItem *next = button(QStringLiteral("Next disk"));
+    ASSERT_NE(next, nullptr);
+    EXPECT_EQ(next->property("hint").toString(), QString());
+    click(next);
     ASSERT_EQ(invoked.count(), 1);
     EXPECT_EQ(invoked.at(0).at(0).toInt(), 0);
     EXPECT_EQ(invoked.at(0).at(1).toString(), QStringLiteral("nextDisk"));
 
     QTest::keyClick(window, Qt::Key_PageDown, Qt::ControlModifier);
-    ASSERT_EQ(invoked.count(), 2);
-    EXPECT_EQ(invoked.at(1).at(1).toString(), QStringLiteral("nextDisk"));
+    settle();
+    EXPECT_EQ(invoked.count(), 1);
 
     /* At the last disk there is no next one */
     holdSet(devices, false);
     settle();
     EXPECT_EQ(button(QStringLiteral("Next disk")), nullptr);
-    QTest::keyClick(window, Qt::Key_PageDown, Qt::ControlModifier);
-    EXPECT_EQ(invoked.count(), 2);
 }
 
 TEST_F(DeviceStrip, SeveralDroppedImagesMakeASet)

@@ -5,10 +5,10 @@
 // then the right side thins and devices fold into "more", from the last.
 // Two network cards or more fold first and leave one network icon, which
 // goes just before the drives.
-// A drive holding a set of disks has Next disk beside it, also on Ctrl
-// PgDn. It holds the devices' menus, the device list, the disk sets, the
-// new image dialog, the sound panel and the MIDI display, and takes
-// dropped images: several dropped on a drive make a set.
+// A drive holding a set of disks has Next disk beside it; the keys stay
+// the guest's. It holds the devices' menus, the device list, the disk
+// sets, the new image dialog, the sound panel and the MIDI display, and
+// takes dropped images: several dropped on a drive make a set.
 import QtQuick
 import QtQuick.Templates as T
 import Beigebox.Ui
@@ -28,8 +28,6 @@ Rectangle {
     property url dragged: ""
     // The row whose menu or panel is open, or -1
     property int openRow: -1
-    // The first drive whose disk set has a next disk, for Ctrl PgDn, or -1
-    property int nextDiskRow: -1
     // Where each row goes: its mode ("full", "compact", "folded" or
     // "hidden"; "summed" for network cards behind the one network icon;
     // "plain" for a drive in full without its Next disk)
@@ -341,7 +339,7 @@ Rectangle {
         }
         if (cards.length > 0)
             steps.push(cards.map(i => [i, "folded"]))
-        // Next disk goes before its drive does; Ctrl PgDn still works
+        // Next disk goes before its drive does; the drive's set still has it
         const nexts = rows.map((row, i) => row.next ? i : -1).filter(i => i >= 0)
         if (nexts.length > 0)
             steps.push(nexts.map(i => [i, "plain"]))
@@ -358,7 +356,6 @@ Rectangle {
             result = measure(rows, modes)
         }
         plan = result.plan
-        nextDiskRow = rows.findIndex(row => row.next)
         sumNetwork()
     }
 
@@ -517,7 +514,6 @@ Rectangle {
                 size: "small"
                 iconName: "next"
                 text: qsTr("Next disk")
-                hint: qsTr("Ctrl PgDn")
                 onClicked: strip.devices.invoke(modelData.row, "nextDisk", {})
             }
         }
@@ -529,7 +525,6 @@ Rectangle {
             size: "small"
             iconName: "next"
             text: qsTr("Next disk")
-            hint: qsTr("Ctrl PgDn")
         }
 
         // The network cards folded into "more", as one icon; a click lists
@@ -567,12 +562,6 @@ Rectangle {
                 font.pixelSize: Theme.smallSize
             }
         }
-    }
-
-    Shortcut {
-        sequence: "Ctrl+PgDown"
-        enabled: strip.devices !== null && strip.nextDiskRow >= 0
-        onActivated: strip.devices.invoke(strip.nextDiskRow, "nextDisk", {})
     }
 
     DropArea {
