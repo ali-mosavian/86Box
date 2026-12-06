@@ -48,7 +48,7 @@ add_test(NAME MachineMedia.Base COMMAND machine_media_tests)
 # The VM manager's parts and the ROM folder, which need no emulator
 add_executable(vmmanager_tests vmmanager_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_drives.cpp
     ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_parts.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_folders.cpp
-    ${CMAKE_SOURCE_DIR}/src/qt/qt_romfolder.cpp)
+    ${CMAKE_SOURCE_DIR}/src/qt/qt_romfolder.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_hardware_words.cpp)
 target_include_directories(vmmanager_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt)
 target_link_libraries(vmmanager_tests PRIVATE Qt6::Core GTest::gtest GTest::gtest_main)
 add_test(NAME VMManager.Base COMMAND vmmanager_tests)

@@ -16,6 +16,7 @@
  *          Copyright 2026 Ali Mosavian.
  */
 #include "qt_vmmanager_parts.hpp"
+#include "qt_hardware_words.hpp"
 
 #include <QRegularExpression>
 
@@ -47,8 +48,8 @@ tagged(const QString &name, const QStringList &items)
             continue;
         }
         names.append(match.captured(2));
-        if (!tags.contains(match.captured(1)))
-            tags.append(match.captured(1));
+        if (const QString words = hardware::busWords(match.captured(1)); !tags.contains(words))
+            tags.append(words);
     }
     names.removeAll(QString());
 

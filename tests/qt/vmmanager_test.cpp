@@ -150,6 +150,15 @@ TEST(MachineParts, TagsBecomeTheDetail)
     EXPECT_TRUE(none.detail.isEmpty());
 }
 
+/* A bus tag reads in the Hardware page's words */
+TEST(MachineParts, BusTagsReadInWords)
+{
+    const auto sound = MachineParts::tagged(QStringLiteral("Sound"),
+                                            { QStringLiteral("[ISA16] Sound Blaster 16 PnP"), QStringLiteral("[VLB] Some card") });
+    EXPECT_EQ(sound.value, QStringLiteral("Sound Blaster 16 PnP, Some card"));
+    EXPECT_EQ(sound.detail, QStringLiteral("16-bit ISA, VESA local bus"));
+}
+
 /* A machine's folder is named after the name it shows, without what a folder
    name cannot hold, and numbered when that is taken */
 TEST(MachineFolders, NamesTheFolderAfterTheMachine)

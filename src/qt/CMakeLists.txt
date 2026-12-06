@@ -341,6 +341,8 @@ add_library(ui STATIC
     qt_vmmanager_drives.hpp
     qt_vmmanager_parts.cpp
     qt_vmmanager_parts.hpp
+    qt_hardware_words.cpp
+    qt_hardware_words.hpp
     qt_vmmanager_model.cpp
     qt_vmmanager_model.hpp
     qt_vmmanager_store.cpp
@@ -848,7 +850,7 @@ if(QUICK_UI)
         qt_hardware_table.cpp qt_hardware_table.hpp qt_hardware_fieldform.cpp qt_hardware_fieldform.hpp
         qt_hardware_system.cpp qt_hardware_cards.cpp qt_hardware_storage.cpp qt_hardware_driveforms.cpp
         qt_hardware_driveforms.hpp qt_hardware_ports.cpp qt_hardware_deviceform.cpp qt_hardware_deviceform.hpp
-        qt_hardware_imagemaker.cpp qt_hardware_imagemaker.hpp qt_hardware_words.cpp qt_hardware_words.hpp
+        qt_hardware_imagemaker.cpp qt_hardware_imagemaker.hpp
         qt_hardware_disksize.cpp qt_hardware_disksize.hpp qt_hardware_forwarding.cpp qt_hardware_forwarding.hpp)
     # The running machine's window
     target_sources(ui PRIVATE qt_machine_window.cpp qt_machine_window.hpp

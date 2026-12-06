@@ -7,7 +7,8 @@
  *          This file is part of the 86Box distribution.
  *
  *          The emulator's short names put in plain words for the Hardware
- *          page: "ISA16" reads "16-bit ISA", "VLB" "VESA local bus".
+ *          page and the Library's parts: "ISA16" reads "16-bit ISA", "VLB"
+ *          "VESA local bus".
  *
  * Authors: Ali Mosavian
  *
