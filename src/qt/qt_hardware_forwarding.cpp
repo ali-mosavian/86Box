@@ -175,7 +175,7 @@ namespace {
 
 void
 addForwarding(Table &table, Host &host, const QString &key, const QString &section, int nic, const QString &owner,
-              const std::function<bool(const Draft &)> &shown)
+              const std::function<bool(const Draft &)> &shown, const std::function<void(Part &)> &tailor)
 {
     Part forwarding(key, section, QStringLiteral("summary"), tr("Port forwarding"));
     forwarding.byDefault = QVariantList();
@@ -187,6 +187,8 @@ addForwarding(Table &table, Host &host, const QString &key, const QString &secti
         return n ? tr("%n port(s) of this computer lead into the machine.", n) : tr("No ports of this computer lead into the machine.");
     };
     forwarding.extras = [](const Draft &) { return actionsOf(QStringLiteral("edit"), tr("Port forwarding…")); };
+    if (tailor)
+        tailor(forwarding);
     table.parts.add(forwarding);
     table.actions.insert(key, [&host, key, owner](const QString &) -> Form * { return forwardingForm(host, key, owner); });
 }

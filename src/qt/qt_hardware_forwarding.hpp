@@ -23,10 +23,11 @@ namespace hardware {
 
 /* A Port forwarding row under key in section, for the emulator's network
    card nic: a card's slot, or NET_CARD_MAX and a PC Card's socket. owner
-   names it in the dialog. */
+   names it in the dialog; tailor sets more of its part, such as when a
+   change applies. */
 void addForwarding(Table &table, Host &host, const QString &key, const QString &section, int nic, const QString &owner,
-                   const std::function<bool(const parts::Draft &)> &shown);
-
+                   const std::function<bool(const parts::Draft &)> &shown,
+                   const std::function<void(parts::Part &)>        &tailor = {});
 }
 
 #endif

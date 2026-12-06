@@ -103,6 +103,7 @@ private:
     void                set(const QString &key, const QVariant &value) override;
     void                setOption(const QString &section, const QString &key, hardware::OptionType type, const QVariant &value) override;
     QVariant            pendingOption(const QString &section, const QString &key) const override;
+    void                setLiveOption(const QString &section, const QString &key, hardware::OptionType type, const QVariant &value) override;
     void                refresh() override;
     void                fail(const QString &message) override;
     QObject            *owner() override { return this; }

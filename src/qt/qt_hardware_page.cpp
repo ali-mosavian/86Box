@@ -252,6 +252,23 @@ HardwarePage::setOption(const QString &section, const QString &key, hardware::Op
     commit();
 }
 
+void
+HardwarePage::setLiveOption(const QString &section, const QString &key, hardware::OptionType type, const QVariant &value)
+{
+    if (!running()) {
+        setOption(section, key, type, value);
+        return;
+    }
+    waitingOptions.erase(std::remove_if(waitingOptions.begin(), waitingOptions.end(),
+                                        [&section, &key](const Option &o) { return (o.section == section) && (o.key == key); }),
+                         waitingOptions.end());
+    writeOption({ section, key, type, value });
+    config_save();
+    emit configurationSaved();
+    emit pendingChanged();
+    refresh();
+}
+
 QVariant
 HardwarePage::pendingOption(const QString &section, const QString &key) const
 {

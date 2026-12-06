@@ -57,6 +57,9 @@ namespace hardware {
 struct DeviceRef {
     const device_t *device   = nullptr;
     int             instance = 0;
+    /* While the machine runs, how the device takes changed options at once
+       (as a PC Card put in again); without it they wait for the restart */
+    std::function<void()> retake = {};
 };
 
 /* How a device option is written to the configuration */
@@ -80,6 +83,9 @@ public:
     virtual void setOption(const QString &section, const QString &key, OptionType type, const QVariant &value) = 0;
     /* A device option kept for the restart; invalid when none is */
     virtual QVariant pendingOption(const QString &section, const QString &key) const = 0;
+    /* A device option written at once while the machine runs, for a
+       device that takes it so; as setOption while it is off */
+    virtual void setLiveOption(const QString &section, const QString &key, OptionType type, const QVariant &value) = 0;
     /* The emulator changed outside the draft (a disc went in): the rows
        are made again */
     virtual void refresh() = 0;
