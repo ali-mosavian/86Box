@@ -51,6 +51,9 @@ set(EMU_DISPLAY_NAME "Beigebox")
 # The GitHub repository whose releases carry the ROM set: the public set and
 # the ROMs of the cards only Beigebox has
 set(EMU_ROMS_REPOSITORY "ali-mosavian/beigebox-roms" CACHE STRING "GitHub repository of the ROM set, as owner/name")
+# The GitHub repository whose latest release the update check compares with
+# and What's new opens
+set(EMU_RELEASES_REPOSITORY "ali-mosavian/86Box" CACHE STRING "GitHub repository of Beigebox's releases, as owner/name")
 
 if (NOT (CMAKE_SIZEOF_VOID_P STREQUAL "8"))
     message(FATAL_ERROR "Only 64-bit builds are supported.")

@@ -199,7 +199,7 @@ namespace {
         facts.architecture     = QSysInfo::buildCpuArchitecture();
         facts.bits             = QSysInfo::WordSize;
         facts.documentationUrl = QStringLiteral(EMU_DOCS_URL);
-        facts.whatsNewUrl      = QStringLiteral("https://github.com/86Box/86Box/releases");
+        facts.whatsNewUrl      = QStringLiteral(EMU_RELEASES_URL);
         facts.upstreamAuthors  = QStringLiteral("Miran Grča (OBattler), RichardG867, Jasmine Iwanek, skiretic, TC1995, Dizzy, Clara, Hinoserm, "
                                                  "win2kgamer, wnt50, lemondrops, Lili, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, "
                                                  "Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), "
@@ -207,37 +207,16 @@ namespace {
         return new AboutInfo(facts, parent);
     }
 
-    /* The check for a newer version, for builds made to be told of one:
-       releases on GitHub for a release build, numbered builds on the CI
-       server for the others. None for other builds. */
+    /* The check for a newer version, for builds made to be told of one: the
+       latest release of the repository the build names. None for other
+       builds. */
     Updates *
     makeUpdates(QObject *parent)
     {
 #ifdef UPDATE_CHECK
-        auto *config = new VMManagerConfig(VMManagerConfig::ConfigType::General);
-#    ifdef RELEASE_BUILD
-        auto *updates = new AppUpdates(QStringLiteral(EMU_VERSION), false, QUrl(QStringLiteral("https://api.github.com/repos/86box/86Box/releases")),
-                                       QUrl(QStringLiteral("https://github.com/86Box/86Box/releases/latest")), config->settings, parent);
-#    else
-        auto *updates = new AppUpdates(QString::number(EMU_BUILD_NUM), true,
-                                       QUrl(QStringLiteral("https://ci.86box.net/job/86box/api/json?tree=builds[number,result,timestamp,"
-                                                           "changeSets[items[commitId,affectedPaths,author[fullName],msg,id]]]{0,10}")),
-                                       QUrl(QStringLiteral("https://86box.net/builds#"
-#        if defined(Q_OS_WINDOWS)
-                                                           "win"
-#        elif defined(Q_OS_MACOS)
-                                                           "mac"
-#        else
-                                                           "lin"
-#        endif
-#        if defined(__aarch64__) || defined(_M_ARM64)
-                                                           "arm64"
-#        else
-                                                           "64"
-#        endif
-                                                           )),
+        auto *config  = new VMManagerConfig(VMManagerConfig::ConfigType::General);
+        auto *updates = new AppUpdates(QStringLiteral(EMU_VERSION), QUrl(QStringLiteral(EMU_UPDATES_API_URL)), QUrl(QStringLiteral(EMU_RELEASES_URL)),
                                        config->settings, parent);
-#    endif
         /* The settings live as long as the check */
         QObject::connect(updates, &QObject::destroyed, [config] { delete config; });
         return updates;

@@ -38,10 +38,9 @@ AboutInfo::copy(const QString &text) const
         clipboard->setText(text);
 }
 
-Updates::Updates(const QString &current, bool builds, QObject *parent)
+Updates::Updates(const QString &current, QObject *parent)
     : QObject(parent)
     , running(current)
-    , numbered(builds)
 {
 }
 

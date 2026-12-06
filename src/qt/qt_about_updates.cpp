@@ -7,8 +7,8 @@
  *          This file is part of the 86Box distribution.
  *
  *          The app's check for a newer version, for About and the
- *          Library: releases from GitHub, or builds from the CI server,
- *          read from their JSON feeds.
+ *          Library: the latest release of the project's GitHub
+ *          repository, read from GitHub's JSON.
  *
  * Authors: Ali Mosavian
  *
@@ -50,50 +50,18 @@ namespace UpdateFeed {
 std::optional<Release>
 newestRelease(const QByteArray &json)
 {
+    /* The latest release on its own, or the releases, newest first */
     const QJsonDocument document = QJsonDocument::fromJson(json);
-    if (!document.isArray())
-        return std::nullopt;
+    const QJsonArray    releases = document.isObject() ? QJsonArray { document.object() } : document.array();
 
-    /* Newest first; one without a tag is no release */
-    for (const QJsonValue &value : document.array()) {
+    /* One without a tag is no release */
+    for (const QJsonValue &value : releases) {
         const QJsonObject release = value.toObject();
         if (release.value(QStringLiteral("draft")).toBool() || !release.contains(QStringLiteral("tag_name")))
             continue;
         return Release { versionOfTag(release.value(QStringLiteral("tag_name")).toString()), release.value(QStringLiteral("body")).toString() };
     }
     return std::nullopt;
-}
-
-std::optional<Release>
-newestBuild(const QByteArray &json, int current)
-{
-    const QJsonDocument document = QJsonDocument::fromJson(json);
-    if (!document.isObject())
-        return std::nullopt;
-
-    /* The builds list, or the one build the last-build address gives */
-    QJsonArray builds = document.object().value(QStringLiteral("builds")).toArray();
-    if (builds.isEmpty() && document.object().contains(QStringLiteral("number")))
-        builds.append(document.object());
-
-    int         newest = 0;
-    QStringList notes;
-    for (const QJsonValue &value : builds) {
-        const QJsonObject build  = value.toObject();
-        const int         number = build.value(QStringLiteral("number")).toInt();
-        if ((build.value(QStringLiteral("result")).toString() != QLatin1String("SUCCESS")) || (number <= current))
-            continue;
-
-        newest = std::max(newest, number);
-        notes << QStringLiteral("### Build %1").arg(number);
-        for (const QJsonValue &set : build.value(QStringLiteral("changeSets")).toArray())
-            for (const QJsonValue &item : set.toObject().value(QStringLiteral("items")).toArray())
-                notes << QStringLiteral("* ") + item.toObject().value(QStringLiteral("msg")).toString();
-        notes << QString();
-    }
-    if (newest == 0)
-        return std::nullopt;
-    return Release { QString::number(newest), notes.join(QLatin1Char('\n')).trimmed() };
 }
 
 int
@@ -112,8 +80,8 @@ compareVersions(const QString &a, const QString &b)
 
 }
 
-AppUpdates::AppUpdates(const QString &current, bool builds, const QUrl &feed, const QUrl &page, QSettings *settings, QObject *parent)
-    : Updates(current, builds, parent)
+AppUpdates::AppUpdates(const QString &current, const QUrl &feed, const QUrl &page, QSettings *settings, QObject *parent)
+    : Updates(current, parent)
     , feed(feed)
     , page(page)
     , settings(settings)
@@ -160,15 +128,17 @@ AppUpdates::read(const QString &file)
     }
     const QByteArray json = in.readAll();
 
-    /* A feed that is not one fails; one with nothing newer is up to date */
-    const bool isFeed = builds() ? QJsonDocument::fromJson(json).isObject() : QJsonDocument::fromJson(json).isArray();
-    if (!isFeed) {
+    /* An answer that is neither a release nor a list of them fails, such as
+       GitHub's word that it won't answer; one with nothing newer is up to
+       date */
+    const QJsonDocument document = QJsonDocument::fromJson(json);
+    if (!document.isArray() && !document.object().contains(QStringLiteral("tag_name"))) {
         setState(Failed, {}, {}, tr("The update server's answer made no sense."));
         return;
     }
 
-    const auto newest = builds() ? UpdateFeed::newestBuild(json, current().toInt()) : UpdateFeed::newestRelease(json);
-    const bool newer  = newest && (builds() || current().isEmpty() || (UpdateFeed::compareVersions(current(), newest->version) < 0));
+    const auto newest = UpdateFeed::newestRelease(json);
+    const bool newer  = newest && (current().isEmpty() || (UpdateFeed::compareVersions(current(), newest->version) < 0));
     if (!newer) {
         setState(UpToDate);
         return;

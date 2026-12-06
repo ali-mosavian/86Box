@@ -72,6 +72,10 @@
 #else
 # define EMU_ROMS_API_URL "https://api.github.com/repos/@EMU_ROMS_REPOSITORY@/releases/latest"
 #endif
+/* Beigebox's latest release: as GitHub's API describes it, for the update
+   check, and its page, for What's new and getting it */
+#define EMU_UPDATES_API_URL "https://api.github.com/repos/@EMU_RELEASES_REPOSITORY@/releases/latest"
+#define EMU_RELEASES_URL    "https://github.com/@EMU_RELEASES_REPOSITORY@/releases/latest"
 #define EMU_ROMS_URL_W LSTR(EMU_ROMS_URL)
 #define EMU_DOCS_URL_W LSTR(EMU_DOCS_URL)
 

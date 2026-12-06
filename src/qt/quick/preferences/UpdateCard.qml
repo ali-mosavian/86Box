@@ -46,8 +46,7 @@ Item {
 
             Label {
                 Layout.fillWidth: true
-                text: root.updates.builds ? qsTr("You have build %1. Machines and settings are kept.").arg(root.updates.current || "?")
-                                          : qsTr("You have %1. Machines and settings are kept.").arg(root.updates.current)
+                text: qsTr("You have %1. Machines and settings are kept.").arg(root.updates.current)
                 color: Theme.fg2
                 wrapMode: Text.Wrap
                 elide: Text.ElideNone
@@ -55,7 +54,7 @@ Item {
         }
 
         SectionLabel {
-            text: root.updates.builds ? qsTr("What's new since yours") : qsTr("What's new in %1").arg(root.updates.latest)
+            text: qsTr("What's new in %1").arg(root.updates.latest)
         }
 
         // The release notes, which scroll when long
@@ -93,7 +92,7 @@ Item {
 
         Label {
             Layout.fillWidth: true
-            text: qsTr("Get the update opens its download page. Running machines keep running.")
+            text: qsTr("Get the update opens its release page, where the downloads are. Running machines keep running.")
             font.pixelSize: Theme.smallSize
             color: Theme.fg3
             wrapMode: Text.Wrap

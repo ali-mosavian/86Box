@@ -7,9 +7,9 @@
  *          This file is part of the 86Box distribution.
  *
  *          The app's check for a newer version, for About and the
- *          Library: releases from GitHub, or builds from the CI server,
- *          read from their JSON feeds. Without widgets; qt_quick.cpp gives
- *          it to the windows.
+ *          Library: the latest release of the project's GitHub
+ *          repository, read from GitHub's JSON. Without widgets;
+ *          qt_quick.cpp gives it to the windows.
  *
  * Authors: Ali Mosavian
  *
@@ -36,12 +36,9 @@ struct Release {
     QString notes;
 };
 
-/* The newest release in GitHub's JSON of a repository's releases, newest
-   first, or none when the JSON is not that */
+/* The newest release in GitHub's JSON of a repository's latest release,
+   or of its releases newest first; none when the JSON is neither */
 std::optional<Release> newestRelease(const QByteArray &json);
-/* The newest successful build in the CI server's JSON of its builds, with
-   the changes of the builds after current in its notes, or none */
-std::optional<Release> newestBuild(const QByteArray &json, int current);
 /* Compares versions such as 4.2 and 4.2.1, part by part: below zero when a
    is older, zero when they are the same, above zero when a is newer */
 int compareVersions(const QString &a, const QString &b);
@@ -54,10 +51,8 @@ class AppUpdates final : public Updates {
     Q_OBJECT
 
 public:
-    /* builds is true for the CI server's numbered builds; feed is the JSON
-       to read, page where the newest version is got */
-    AppUpdates(const QString &current, bool builds, const QUrl &feed, const QUrl &page, QSettings *settings,
-               QObject *parent = nullptr);
+    /* feed is the JSON to read, page where the newest version is got */
+    AppUpdates(const QString &current, const QUrl &feed, const QUrl &page, QSettings *settings, QObject *parent = nullptr);
     ~AppUpdates() override;
 
     void check() override;

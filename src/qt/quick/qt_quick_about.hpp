@@ -90,8 +90,6 @@ class Updates : public QObject {
     Q_PROPERTY(State state READ state NOTIFY changed)
     /* The version running, as the releases name versions */
     Q_PROPERTY(QString current READ current CONSTANT)
-    /* Whether versions are build numbers rather than releases */
-    Q_PROPERTY(bool builds READ builds CONSTANT)
     /* The newest version the check found, and its notes in Markdown */
     Q_PROPERTY(QString latest READ latest NOTIFY changed)
     Q_PROPERTY(QString notes READ notes NOTIFY changed)
@@ -111,11 +109,10 @@ public:
     };
     Q_ENUM(State)
 
-    explicit Updates(const QString &current, bool builds, QObject *parent = nullptr);
+    explicit Updates(const QString &current, QObject *parent = nullptr);
 
     State   state() const { return now; }
     QString current() const { return running; }
-    bool    builds() const { return numbered; }
     QString latest() const { return newest; }
     QString notes() const { return newestNotes; }
     QString error() const { return reason; }
@@ -139,7 +136,6 @@ protected:
 private:
     State   now = Idle;
     QString running;
-    bool    numbered = false;
     QString newest;
     QString newestNotes;
     QString reason;

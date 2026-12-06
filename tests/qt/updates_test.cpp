@@ -6,9 +6,9 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Tests of the check for a newer version: reading the release
- *          and build feeds, comparing versions, and a whole check over
- *          feeds served from the disk.
+ *          Tests of the check for a newer version: reading GitHub's
+ *          releases, comparing versions, and a whole check over answers
+ *          served from the disk.
  *
  * Authors: Ali Mosavian
  *
@@ -39,12 +39,8 @@ const QByteArray releases = R"([
     { "name": "Beigebox 1.0", "tag_name": "v1.0", "html_url": "https://example.org/1.0", "body": "First" }
 ])";
 
-const QByteArray builds = R"({ "builds": [
-    { "number": 4130, "result": "FAILURE", "changeSets": [] },
-    { "number": 4129, "result": "SUCCESS", "changeSets": [ { "items": [ { "msg": "Tape drives in the strip" } ] } ] },
-    { "number": 4128, "result": "SUCCESS", "changeSets": [ { "items": [ { "msg": "CD audio keeps playing" }, { "msg": "Two setups" } ] } ] },
-    { "number": 4127, "result": "SUCCESS", "changeSets": [ { "items": [ { "msg": "Already here" } ] } ] }
-]})";
+/* What GitHub answers for a repository's latest release */
+const QByteArray latest = R"({ "name": "Beigebox 1.1", "tag_name": "v1.1", "html_url": "https://example.org/1.1", "body": "## New" })";
 
 class UpdatesTest : public ::testing::Test {
 protected:
@@ -81,16 +77,14 @@ TEST(UpdateFeed, ReadsTheNewestRelease)
     EXPECT_FALSE(UpdateFeed::newestRelease("{}").has_value());
 }
 
-/* The newest successful build, with the changes of every build after ours */
-TEST(UpdateFeed, ReadsTheBuildsAfterOurs)
+/* GitHub's latest release on its own, as the update check asks for it */
+TEST(UpdateFeed, ReadsTheLatestReleaseOnItsOwn)
 {
-    const auto newest = UpdateFeed::newestBuild(builds, 4127);
-    ASSERT_TRUE(newest.has_value());
-    EXPECT_EQ(newest->version, QStringLiteral("4129"));
-    EXPECT_TRUE(newest->notes.contains(QStringLiteral("* Tape drives in the strip")));
-    EXPECT_TRUE(newest->notes.contains(QStringLiteral("* Two setups")));
-    EXPECT_FALSE(newest->notes.contains(QStringLiteral("Already here")));
-    EXPECT_FALSE(UpdateFeed::newestBuild(builds, 4129).has_value());
+    const auto release = UpdateFeed::newestRelease(latest);
+    ASSERT_TRUE(release.has_value());
+    EXPECT_EQ(release->version, QStringLiteral("1.1"));
+    EXPECT_EQ(release->notes, QStringLiteral("## New"));
+    EXPECT_FALSE(UpdateFeed::newestRelease(R"({ "message": "Not Found" })").has_value());
 }
 
 TEST(UpdateFeed, ComparesVersionsPartByPart)
@@ -104,7 +98,7 @@ TEST(UpdateFeed, ComparesVersionsPartByPart)
 TEST_F(UpdatesTest, ACheckFindsANewerReleaseAndRemembersASkip)
 {
     QSettings  settings(folder.filePath(QStringLiteral("manager.ini")), QSettings::IniFormat);
-    AppUpdates updates(QStringLiteral("1.0.2"), false, serve(QStringLiteral("releases.json"), releases), QUrl(), &settings);
+    AppUpdates updates(QStringLiteral("1.0.2"), serve(QStringLiteral("releases.json"), releases), QUrl(), &settings);
     QSignalSpy changed(&updates, &Updates::changed);
 
     checkAndWait(updates);
@@ -116,7 +110,7 @@ TEST_F(UpdatesTest, ACheckFindsANewerReleaseAndRemembersASkip)
     updates.skip();
     EXPECT_TRUE(updates.skipped());
 
-    AppUpdates later(QStringLiteral("1.0.2"), false, serve(QStringLiteral("releases.json"), releases), QUrl(), &settings);
+    AppUpdates later(QStringLiteral("1.0.2"), serve(QStringLiteral("releases.json"), releases), QUrl(), &settings);
     checkAndWait(later);
     EXPECT_EQ(later.state(), Updates::Available);
     EXPECT_TRUE(later.skipped());
@@ -125,16 +119,20 @@ TEST_F(UpdatesTest, ACheckFindsANewerReleaseAndRemembersASkip)
 /* The newest version running is up to date; a feed that is none fails */
 TEST_F(UpdatesTest, ACheckSaysWhenThereIsNothingNewer)
 {
-    AppUpdates current(QStringLiteral("1.1"), false, serve(QStringLiteral("releases.json"), releases), QUrl(), nullptr);
+    AppUpdates current(QStringLiteral("1.1"), serve(QStringLiteral("releases.json"), releases), QUrl(), nullptr);
     checkAndWait(current);
     EXPECT_EQ(current.state(), Updates::UpToDate);
 
-    AppUpdates broken(QStringLiteral("1.0"), false, serve(QStringLiteral("broken.json"), "<html>"), QUrl(), nullptr);
+    AppUpdates broken(QStringLiteral("1.0"), serve(QStringLiteral("broken.json"), "<html>"), QUrl(), nullptr);
     checkAndWait(broken);
     EXPECT_EQ(broken.state(), Updates::Failed);
     EXPECT_FALSE(broken.error().isEmpty());
 
-    AppUpdates gone(QStringLiteral("1.0"), false, QUrl::fromLocalFile(folder.filePath(QStringLiteral("none.json"))), QUrl(), nullptr);
+    AppUpdates refused(QStringLiteral("1.0"), serve(QStringLiteral("refused.json"), R"({ "message": "API rate limit exceeded" })"), QUrl(), nullptr);
+    checkAndWait(refused);
+    EXPECT_EQ(refused.state(), Updates::Failed);
+
+    AppUpdates gone(QStringLiteral("1.0"), QUrl::fromLocalFile(folder.filePath(QStringLiteral("none.json"))), QUrl(), nullptr);
     checkAndWait(gone);
     EXPECT_EQ(gone.state(), Updates::Failed);
 }
@@ -143,7 +141,7 @@ TEST_F(UpdatesTest, ACheckSaysWhenThereIsNothingNewer)
 TEST_F(UpdatesTest, WeeklyChecksWaitAWeek)
 {
     QSettings  settings(folder.filePath(QStringLiteral("manager.ini")), QSettings::IniFormat);
-    AppUpdates updates(QStringLiteral("4127"), true, serve(QStringLiteral("builds.json"), builds), QUrl(), &settings);
+    AppUpdates updates(QStringLiteral("1.0"), serve(QStringLiteral("latest.json"), latest), QUrl(), &settings);
 
     updates.checkAtStart(0);
     EXPECT_EQ(updates.state(), Updates::Idle);
@@ -156,7 +154,7 @@ TEST_F(UpdatesTest, WeeklyChecksWaitAWeek)
     updates.checkAtStart(2);
     EXPECT_TRUE(QTest::qWaitFor([&updates] { return updates.state() != Updates::Checking; }, 10000));
     EXPECT_EQ(updates.state(), Updates::Available);
-    EXPECT_EQ(updates.latest(), QStringLiteral("4129"));
+    EXPECT_EQ(updates.latest(), QStringLiteral("1.1"));
 }
 
 int

@@ -21,8 +21,8 @@
 
 class FakeUpdates final : public Updates {
 public:
-    explicit FakeUpdates(const QString &current = QStringLiteral("1.0"), bool builds = false)
-        : Updates(current, builds)
+    explicit FakeUpdates(const QString &current = QStringLiteral("1.0"))
+        : Updates(current)
     {
     }
 
