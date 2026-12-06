@@ -264,9 +264,10 @@ GuestScreen::sendPointer(GuestPointer::Kind kind, const QPointF &at, Qt::MouseBu
     pointer.position  = picture.isEmpty() ? QPointF()
                                           : QPointF((at.x() - picture.x()) / picture.width(),
                                                     (at.y() - picture.y()) / picture.height());
-    pointer.button    = button;
-    pointer.buttons   = buttons;
-    pointer.modifiers = modifiers;
+    pointer.windowPosition = mapToScene(at);
+    pointer.button         = button;
+    pointer.buttons        = buttons;
+    pointer.modifiers      = modifiers;
     return guestInput->pointer(pointer);
 }
 
@@ -326,7 +327,8 @@ GuestScreen::wheelEvent(QWheelEvent *event)
     pointer.item       = this;
     pointer.buttons    = event->buttons();
     pointer.modifiers  = event->modifiers();
-    pointer.angleDelta = event->angleDelta();
-    pointer.inverted   = event->inverted();
+    pointer.windowPosition = mapToScene(event->position());
+    pointer.angleDelta     = event->angleDelta();
+    pointer.inverted       = event->inverted();
     event->setAccepted(guestInput->pointer(pointer));
 }

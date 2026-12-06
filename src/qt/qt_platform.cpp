@@ -57,6 +57,7 @@
 
 #include "qt_rendererstack.hpp"
 #include "qt_mainwindow.hpp"
+#include "qt_machine_host.hpp"
 #include "qt_preferences.hpp"
 #include "qt_util.hpp"
 
@@ -837,8 +838,9 @@ run_state_changed(void)
 
     static bool was_paused = false;
     const bool  paused     = (runctl_state() == RUN_PAUSED);
+    const bool  changed    = paused != was_paused;
 
-    if (paused != was_paused) {
+    if (changed) {
         was_paused = paused;
 
 #if defined(Q_OS_WINDOWS) || defined(Q_OS_MACOS)
@@ -860,7 +862,14 @@ run_state_changed(void)
 
         if (paused && mouse_capture)
             plat_mouse_capture(0);
+    }
 
+    if (MachineHost *host = MachineHost::current()) {
+        host->runStateChanged();
+        return;
+    }
+
+    if (changed) {
         QString title      = main_window->getTitle();
         QString pausedText = QObject::tr(" - PAUSED");
         if (title.contains(pausedText))
@@ -880,28 +889,33 @@ run_state_changed(void)
 void
 ui_notify(int what)
 {
-    if (!main_window)
+    /* The GUI thread takes them, once there is a window */
+    QObject *gui = MachineHost::current() ? static_cast<QObject *>(QCoreApplication::instance()) : main_window;
+    if (!gui)
         return;
 
     switch (what) {
         case UI_NOTIFY_RUN_STATE:
             if (run_state_queued.test_and_set())
                 break;
-            QMetaObject::invokeMethod(main_window, [] { run_state_changed(); }, Qt::QueuedConnection);
+            QMetaObject::invokeMethod(gui, [] { run_state_changed(); }, Qt::QueuedConnection);
             break;
         case UI_NOTIFY_INDICATORS:
             if (indicators_queued.test_and_set())
                 break;
             QMetaObject::invokeMethod(
-                main_window, [] {
+                gui, [] {
                     /* Clear first: a change after this point queues another refresh. */
                     indicators_queued.clear();
-                    main_window->updateStatusEmptyIcons();
+                    if (MachineHost *host = MachineHost::current())
+                        host->strip()->indicatorsChanged();
+                    else
+                        main_window->updateStatusEmptyIcons();
                 },
                 Qt::QueuedConnection);
             break;
         case UI_NOTIFY_SPEED:
-            QMetaObject::invokeMethod(main_window, [] { ui_emu_status(runctl_speed()); }, Qt::QueuedConnection);
+            QMetaObject::invokeMethod(gui, [] { ui_emu_status(runctl_speed()); }, Qt::QueuedConnection);
             break;
         default:
             break;
@@ -923,7 +937,10 @@ plat_power_off(void)
     x86_sub_cycles(99999999);
 
     runctl_request_stop();
-    QTimer::singleShot(0, (const QWidget *) main_window, &QMainWindow::close);
+    if (MachineHost *host = MachineHost::current())
+        host->poweredOff();
+    else
+        QTimer::singleShot(0, (const QWidget *) main_window, &QMainWindow::close);
 }
 
 /* Converts the language code string to a numeric language ID */

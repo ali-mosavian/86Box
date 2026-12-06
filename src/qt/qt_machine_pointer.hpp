@@ -1,0 +1,49 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          PointerGrab, how the host's pointer is held while the guest has
+ *          the mouse, and where the guest's mouse movement comes from then:
+ *          XInput 2 on X11, the relative pointer on Wayland, evdev on a
+ *          bare framebuffer, or the window's own pointer moves.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#ifndef QT_MACHINE_POINTER_HPP
+#define QT_MACHINE_POINTER_HPP
+
+#include <QPoint>
+
+#include <memory>
+
+class QWindow;
+
+class PointerGrab {
+public:
+    virtual ~PointerGrab() = default;
+
+    /* The way for this platform, or the one EMU86BOX_MOUSE names:
+       "xinput2", "wayland", "evdev" or "qt" */
+    static std::unique_ptr<PointerGrab> make();
+
+    /* Holds the pointer in a window, hidden */
+    virtual void capture(QWindow *window) = 0;
+    virtual void release()                = 0;
+
+    /* The window's pointer moved while captured, to a point in it. Returns
+       whether the move is used up. */
+    virtual bool moved(QWindow *window, const QPoint &at) = 0;
+    /* The pointer left the window while captured */
+    virtual void left(QWindow *window) = 0;
+    /* Whether the guest's mouse buttons come from somewhere other than the
+       window while captured */
+    virtual bool takesButtons() const { return false; }
+};
+
+#endif

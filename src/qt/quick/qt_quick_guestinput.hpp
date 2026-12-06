@@ -44,7 +44,9 @@ struct GuestPointer {
     QQuickItem *item = nullptr;
     /* Where in the picture: 0 to 1 across and down, outside that when off
        the picture */
-    QPointF               position;
+    QPointF position;
+    /* Where in the item's window, for what holds the pointer there */
+    QPointF               windowPosition;
     Qt::MouseButton       button    = Qt::NoButton;
     Qt::MouseButtons      buttons   = Qt::NoButton;
     Qt::KeyboardModifiers modifiers = Qt::NoModifier;

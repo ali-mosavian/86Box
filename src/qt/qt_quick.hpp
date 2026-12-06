@@ -18,6 +18,13 @@
 #ifndef QT_QUICK_HPP
 #define QT_QUICK_HPP
 
+#include <QByteArray>
+#include <QVariantMap>
+
+class QQmlApplicationEngine;
+class QQmlEngine;
+class QQuickWindow;
+
 namespace quick {
 
 /* Shows the developer gallery of the Qt Quick controls and runs until it is
@@ -28,6 +35,13 @@ int runGallery();
    is closed. Returns the exit code for main(). */
 int runLibrary();
 
+/* Loads a window by its type in Beigebox.Ui into the engine, with initial
+   values for its properties. Returns it, or null when it can't be loaded. */
+QQuickWindow *loadWindow(QQmlApplicationEngine *engine, const QByteArray &type, const QVariantMap &properties = {});
+
+/* Takes the global settings again after they were read again, such as the
+   language and the color scheme, for the engine's windows */
+void applySettings(QQmlEngine *engine);
 }
 
 #endif

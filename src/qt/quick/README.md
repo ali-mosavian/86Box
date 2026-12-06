@@ -5,7 +5,10 @@ QML knows the app only through the `Library` and `RomSet` interfaces, so the
 tests run it on fakes.
 
 `qt_quick.cpp` in `src/qt` opens its windows; `qt_main.cpp` runs it as the
-VM manager unless `BEIGEBOX_CLASSIC_UI` is set.
+VM manager unless `BEIGEBOX_CLASSIC_UI` is set. A machine's window is the Qt
+Quick one on Linux and the BSDs, where `qt_machine_*` take its keys and
+mouse; the emulator's `ui_*` and `plat_*` hooks reach it through
+`MachineHost`.
 
 ## Layers
 
