@@ -46,6 +46,7 @@ extern "C" {
 #include <86box/scsi.h>
 #include <86box/scsi_device.h>
 #include <86box/rdisk.h>
+#include <86box/media_archive.h>
 #include <86box/mo.h>
 #include <86box/scsi_tape.h>
 #include <86box/md.h>
@@ -233,6 +234,21 @@ QStringList
 filters(const QString &name, const QStringList &accepts)
 {
     return { QStringLiteral("%1 (%2)").arg(name, accepts.join(QLatin1Char(' '))) };
+}
+
+QStringList
+archivePatterns()
+{
+    QStringList result = patterns({ MEDIA_ARCHIVE_EXTENSIONS });
+    for (const char *compression : { MEDIA_ARCHIVE_TAR_EXTENSIONS })
+        result.append(QStringLiteral("*.tar.") + QLatin1String(compression));
+    return result;
+}
+
+QStringList
+filtersWithArchives(const QString &name, const QStringList &accepts)
+{
+    return filters(name, accepts) + filters(Words::tr("Archives"), archivePatterns());
 }
 
 } // namespace driveparts
@@ -506,13 +522,13 @@ floppyKind()
     kind.id              = QStringLiteral("floppy");
     kind.indicator       = IND_FLOPPY;
     kind.iconName        = QStringLiteral("floppy");
-    kind.accepts         = patterns({ "86f", "dsk", "flp", "im?", "img", "*fd?", "td0", "cqm", "cq", "mfm", "json", "d88", "hdm", "xdf", "dmf",
-                                      "zip", "7z" });
+    kind.accepts         = patterns({ "86f", "dsk", "flp", "im?", "img", "*fd?", "td0", "cqm", "cq", "mfm", "json", "d88", "hdm", "xdf", "dmf" })
+        + archivePatterns();
     kind.menu.insertText = Words::tr("Insert a disk image…");
     kind.menu.iconName   = QStringLiteral("floppy");
     kind.menu.features   = DeviceMenus::InsertProtected | DeviceMenus::NewImage | DeviceMenus::Folder | DeviceMenus::HostDrive
         | DeviceMenus::ProtectToggle | DeviceMenus::ExactCopy | DeviceMenus::History;
-    kind.menu.filters    = filters(Words::tr("Disk images"), kind.accepts);
+    kind.menu.filters    = filtersWithArchives(Words::tr("Disk images"), kind.accepts);
     kind.menu.newText    = Words::tr("New disk image…");
     kind.menu.folderText = Words::tr("Use a folder as a disk…");
     kind.menu.hostText   = Words::tr("Use a drive of this computer");
@@ -602,12 +618,12 @@ cdromKind()
     kind.indicator       = IND_CDROM;
     kind.latched         = true;
     kind.iconName        = QStringLiteral("cd");
-    kind.accepts         = patterns({ "iso", "cue", "toc", "ccd", "mds", "mdx", "b5t", "b6t", "nrg", "aaruf", "aaruformat", "aif", "chd",
-                                      "zip", "7z" });
+    kind.accepts         = patterns({ "iso", "cue", "toc", "ccd", "mds", "mdx", "b5t", "b6t", "nrg", "aaruf", "aaruformat", "aif", "chd" })
+        + archivePatterns();
     kind.menu.insertText = Words::tr("Insert a disc image…");
     kind.menu.iconName   = QStringLiteral("cd");
     kind.menu.features   = DeviceMenus::Folder | DeviceMenus::HostDrive | DeviceMenus::BlankDisc | DeviceMenus::CdAudio | DeviceMenus::History;
-    kind.menu.filters    = filters(Words::tr("Disc images"), kind.accepts);
+    kind.menu.filters    = filtersWithArchives(Words::tr("Disc images"), kind.accepts);
     kind.menu.folderText = Words::tr("Use a folder as a disc…");
     kind.menu.hostText   = Words::tr("Use a drive of this computer");
     kind.present         = [] {
@@ -700,12 +716,12 @@ rdiskKind()
     kind.indicator       = IND_RDISK;
     kind.latched         = true;
     kind.iconName        = QStringLiteral("zip");
-    kind.accepts         = patterns({ "im?", "img", "rdi", "zdi", "zip", "7z" });
+    kind.accepts         = patterns({ "im?", "img", "rdi", "zdi" }) + archivePatterns();
     kind.menu.insertText = Words::tr("Insert a disk image…");
     kind.menu.iconName   = QStringLiteral("zip");
     kind.menu.features   = DeviceMenus::InsertProtected | DeviceMenus::NewImage | DeviceMenus::Folder | DeviceMenus::ProtectToggle
         | DeviceMenus::History;
-    kind.menu.filters    = filters(Words::tr("Removable disk images"), kind.accepts);
+    kind.menu.filters    = filtersWithArchives(Words::tr("Removable disk images"), kind.accepts);
     kind.menu.newText    = Words::tr("New disk…");
     kind.menu.folderText = Words::tr("Use a folder as a disk…");
     kind.present         = [] {
@@ -773,12 +789,12 @@ moKind()
     kind.indicator       = IND_MO;
     kind.latched         = true;
     kind.iconName        = QStringLiteral("mo");
-    kind.accepts         = patterns({ "im?", "img", "mdi", "zip", "7z" });
+    kind.accepts         = patterns({ "im?", "img", "mdi" }) + archivePatterns();
     kind.menu.insertText = Words::tr("Insert a disk image…");
     kind.menu.iconName   = QStringLiteral("mo");
     kind.menu.features   = DeviceMenus::InsertProtected | DeviceMenus::NewImage | DeviceMenus::Folder | DeviceMenus::ProtectToggle
         | DeviceMenus::History;
-    kind.menu.filters    = filters(Words::tr("Magneto-optical images"), kind.accepts);
+    kind.menu.filters    = filtersWithArchives(Words::tr("Magneto-optical images"), kind.accepts);
     kind.menu.newText    = Words::tr("New disk…");
     kind.menu.folderText = Words::tr("Use a folder as a disk…");
     kind.present         = [] {

@@ -114,7 +114,12 @@ QVariantMap nameField(const QString &name);
 QVariantMap form(const QString &title, const QString &text, const QVariantList &fields, const QString &action = {});
 QStringList patterns(std::initializer_list<const char *> suffixes);
 QStringList filters(const QString &name, const QStringList &accepts);
-
+/* Every archive the core reads as a folder, as the old media menu listed
+   them; a drive that reads them takes these too */
+QStringList archivePatterns();
+/* The chooser's filters for such a drive: all it takes, then the archives
+   on their own */
+QStringList filtersWithArchives(const QString &name, const QStringList &accepts);
 }
 
 #endif

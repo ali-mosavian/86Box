@@ -32,6 +32,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QThread>
@@ -272,24 +273,38 @@ TEST_F(MachineStripTest, MakingOverTheDrivesOwnImageIsRefused)
 
 /* A CD drive takes discs in zip and 7z archives, dropped or chosen, as the
    old chooser's filter did */
-TEST_F(MachineStripTest, CdDrivesTakeArchives)
+/* The drives that read an archive as a folder take every kind the old
+   media menu took, dropped or chosen; their chooser lists them with the
+   images and on their own */
+TEST_F(MachineStripTest, DrivesTakeEveryArchiveTheOldMenuTook)
 {
+    const QStringList archives { "7z", "cab", "cpio", "lha", "lzh", "rar", "tar", "taz", "tb2", "tbz", "tbz2", "tgz", "tlz",
+                                 "txz", "tz2", "tzst", "xar", "zip", "tar.bz2", "tar.gz", "tar.lz", "tar.lzma", "tar.xz", "tar.z", "tar.zst" };
+
     cdrom[0].bus_type  = CDROM_BUS_SCSI;
     other_scsi_present = 1;
     devices->refresh();
     other_scsi_present = 0;
     const int row      = devices->find(QStringLiteral("cd:0"));
     ASSERT_GE(row, 0);
+    for (const QString &archive : archives)
+        EXPECT_TRUE(devices->accepts(row, QUrl::fromLocalFile(QStringLiteral("/discs/game.") + archive))) << qPrintable(archive);
+    EXPECT_TRUE(devices->accepts(row, QUrl::fromLocalFile(QStringLiteral("/discs/GAME.TAR.GZ"))));
+    EXPECT_TRUE(devices->accepts(row, QUrl::fromLocalFile(QStringLiteral("/discs/game.iso"))));
+    EXPECT_FALSE(devices->accepts(row, QUrl::fromLocalFile(QStringLiteral("/discs/notes.gz"))));
 
-    for (const char *name : { "game.iso", "game.zip", "game.7z" })
-        EXPECT_TRUE(devices->accepts(row, QUrl::fromLocalFile(QStringLiteral("/discs/") + QLatin1String(name)))) << name;
-    QStringList filters;
-    for (const QVariant &entry : devices->row(row).value(QStringLiteral("menu")).toList()) {
-        if (entry.toMap().value(QStringLiteral("id")).toString() == QStringLiteral("insert"))
-            filters = entry.toMap().value(QStringLiteral("filters")).toStringList();
+    for (const char *id : { "floppy", "cd", "rdisk", "mo", "usb" }) {
+        const DriveKind *kind = driveKind(QLatin1String(id));
+        ASSERT_NE(kind, nullptr) << id;
+        const QStringList alone = kind->menu.filters.filter(QStringLiteral("Archives ("));
+        ASSERT_EQ(alone.size(), 1) << id;
+        for (const QString &archive : archives) {
+            const QString pattern = QStringLiteral("*.") + archive;
+            EXPECT_TRUE(kind->accepts.contains(pattern)) << id << " " << qPrintable(pattern);
+            EXPECT_TRUE(kind->menu.filters.first().split(QRegularExpression(QStringLiteral("[ ()]"))).contains(pattern)) << id << " " << qPrintable(pattern);
+            EXPECT_TRUE(alone.first().split(QRegularExpression(QStringLiteral("[ ()]"))).contains(pattern)) << id << " " << qPrintable(pattern);
+        }
     }
-    ASSERT_FALSE(filters.isEmpty());
-    EXPECT_TRUE(filters.join(QLatin1Char(' ')).contains(QStringLiteral("*.zip *.7z"))) << qPrintable(filters.join(QLatin1Char(' ')));
 }
 
 namespace {

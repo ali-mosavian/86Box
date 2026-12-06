@@ -47,6 +47,15 @@ typedef struct media_archive_t media_archive_t;
 typedef int (*media_archive_data_t)(void *opaque, media_archive_entry_t *entry, uint64_t offset,
                                     const void *data, size_t size);
 
+/* The extensions read as archives, and those read as archives after .tar
+   (.tar.gz and friends); the file choosers list the same. Raw disk images
+   are never among them, as libarchive would also read some of them (such
+   as ISO 9660). */
+#define MEDIA_ARCHIVE_EXTENSIONS                                                                              \
+    "7z", "cab", "cpio", "lha", "lzh", "rar", "tar", "taz", "tb2", "tbz", "tbz2", "tgz", "tlz", "txz", "tz2", \
+        "tzst", "xar", "zip"
+#define MEDIA_ARCHIVE_TAR_EXTENSIONS "bz2", "gz", "lz", "lzma", "xz", "z", "zst"
+
 /* Whether the path names a file that should be treated as an archive. */
 extern int media_archive_is_archive(const char *path);
 
