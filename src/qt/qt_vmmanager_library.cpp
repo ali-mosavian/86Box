@@ -203,6 +203,7 @@ VMManagerLibrary::VMManagerLibrary(VMManagerStore *store, QObject *parent)
     , rows(new VMManagerRows(store->model(), this))
 {
     connect(store, &VMManagerStore::scanningChanged, this, &Library::searchingChanged);
+    connect(store, &VMManagerStore::windowRequested, this, &Library::windowRequested);
 }
 
 bool

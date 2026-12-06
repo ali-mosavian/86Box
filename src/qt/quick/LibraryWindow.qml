@@ -68,6 +68,15 @@ Window {
             failure.title = message
             failure.open()
         }
+
+        function onWindowRequested() {
+            back.bringBack()
+        }
+    }
+
+    BringBack {
+        id: back
+        window: window
     }
 
     Connections {

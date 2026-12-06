@@ -8,7 +8,8 @@
 #
 #          CMake build script for the tests of the Qt UI, each a ctest
 #          entry: the Qt Quick UI, the running machine's window, the VM
-#          manager's parts, the downloader and the user's ROM set.
+#          manager's parts and protocol, the downloader and the user's
+#          ROM set.
 #
 # Authors: Ali Mosavian
 #
@@ -53,6 +54,14 @@ add_executable(vmmanager_tests vmmanager_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_
 target_include_directories(vmmanager_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt)
 target_link_libraries(vmmanager_tests PRIVATE Qt6::Core GTest::gtest GTest::gtest_main)
 add_test(NAME VMManager.Base COMMAND vmmanager_tests)
+
+# The messages between the VM manager and its machines
+add_executable(vmmanager_protocol_tests vmmanager_protocol_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_protocol.cpp)
+target_include_directories(vmmanager_protocol_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include
+    ${CMAKE_BINARY_DIR}/src/include)
+set_target_properties(vmmanager_protocol_tests PROPERTIES AUTOMOC ON)
+target_link_libraries(vmmanager_protocol_tests PRIVATE Qt6::Core GTest::gtest GTest::gtest_main)
+add_test(NAME VMManagerProtocol.Base COMMAND vmmanager_protocol_tests)
 
 # The downloader, on files served from the disk
 find_package(Qt6 COMPONENTS Network REQUIRED)

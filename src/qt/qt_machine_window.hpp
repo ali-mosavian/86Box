@@ -58,6 +58,15 @@ public:
     /* Another process changed the global settings, which were read again */
     void applyGlobalSettings();
 
+    /* What a save in the Hardware or Preferences window changed */
+    enum class Saved {
+        MachineSettings,
+        GlobalSettings,
+    };
+    /* The Hardware or Preferences window saved: the managers hear of it,
+       and the window follows changed global settings */
+    void settingsSaved(Saved what);
+
     // MachineHost
     int        box(int flags, const QString &header, const QString &text) override;
     bool       confirmUnsupported(const ui_unsupported_hardware_t *items, int count, bool machineMissing) override;
@@ -77,6 +86,10 @@ public:
 signals:
     /* The machine paused or carried on, for the managers */
     void pausedChanged(bool paused);
+    /* This machine's settings were saved, for the managers */
+    void configurationChanged();
+    /* The global settings were saved here, for the managers */
+    void globalConfigurationChanged();
 
 private:
     /* Runs it on the GUI thread, now when already there */

@@ -85,67 +85,32 @@ VMManagerProtocol::hasRequiredFields(const QJsonObject &json_document)
     return true;
 }
 
+namespace {
+
+/* The message a document names, by the enum's own names; one it doesn't
+   name is UnknownMessage */
+template <typename Message>
+Message
+messageType(const QJsonObject &json_document)
+{
+    const QByteArray name  = json_document.value("message").toString().toUtf8();
+    bool             known = false;
+    const int        value = QMetaEnum::fromType<Message>().keyToValue(name.constData(), &known);
+    return known ? static_cast<Message>(value) : Message::UnknownMessage;
+}
+
+}
+
 VMManagerProtocol::ClientMessage
 VMManagerProtocol::getClientMessageType(const QJsonObject &json_document)
 {
-    // FIXME: This key ("message") is hardcoded here. Make a hash which maps these
-    // required values.
-    QString message_type = json_document.value("message").toString();
-    // Can't use switch with strings, manual compare
-    if (message_type == "Status")
-        return VMManagerProtocol::ClientMessage::Status;
-    else if (message_type == "WindowBlocked")
-        return VMManagerProtocol::ClientMessage::WindowBlocked;
-    else if (message_type == "WindowUnblocked")
-        return VMManagerProtocol::ClientMessage::WindowUnblocked;
-    else if (message_type == "RunningStateChanged")
-        return VMManagerProtocol::ClientMessage::RunningStateChanged;
-    else if (message_type == "ConfigurationChanged")
-        return VMManagerProtocol::ClientMessage::ConfigurationChanged;
-    else if (message_type == "WinIdMessage")
-        return VMManagerProtocol::ClientMessage::WinIdMessage;
-    else if (message_type == "GlobalConfigurationChanged")
-        return VMManagerProtocol::ClientMessage::GlobalConfigurationChanged;
-    else if (message_type == "WindowActivated")
-        return VMManagerProtocol::ClientMessage::WindowActivated;
-
-    return VMManagerProtocol::ClientMessage::UnknownMessage;
+    return messageType<ClientMessage>(json_document);
 }
 
 VMManagerProtocol::ManagerMessage
 VMManagerProtocol::getManagerMessageType(const QJsonObject &json_document)
 {
-    // FIXME: This key ("message") is hardcoded here. Make a hash which maps these
-    // required values.
-    QString message_type = json_document.value("message").toString();
-    // Can't use switch with strings, manual compare
-    if (message_type == "RequestStatus")
-        return VMManagerProtocol::ManagerMessage::RequestStatus;
-    else if (message_type == "Pause")
-        return VMManagerProtocol::ManagerMessage::Pause;
-
-    if (message_type == "CtrlAltDel")
-        return VMManagerProtocol::ManagerMessage::CtrlAltDel;
-
-    if (message_type == "ShowSettings")
-        return VMManagerProtocol::ManagerMessage::ShowSettings;
-
-    if (message_type == "ResetVM")
-        return VMManagerProtocol::ManagerMessage::ResetVM;
-
-    if (message_type == "RequestShutdown")
-        return VMManagerProtocol::ManagerMessage::RequestShutdown;
-
-    if (message_type == "ForceShutdown")
-        return VMManagerProtocol::ManagerMessage::ForceShutdown;
-
-    if (message_type == "GlobalConfigurationChanged")
-        return VMManagerProtocol::ManagerMessage::GlobalConfigurationChanged;
-
-    if (message_type == "ManagerIdentity")
-        return VMManagerProtocol::ManagerMessage::ManagerIdentity;
-
-    return VMManagerProtocol::ManagerMessage::UnknownMessage;
+    return messageType<ManagerMessage>(json_document);
 }
 
 QJsonObject

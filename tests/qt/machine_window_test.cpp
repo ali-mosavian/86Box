@@ -427,6 +427,19 @@ TEST_F(MachineWindowTest, CompositeColoursAreTunedWhileTheMachineRuns)
     EXPECT_FALSE(machine.calls.contains("dialogOpen:true")) << machine.calls.join(", ").toStdString();
 }
 
+TEST_F(MachineWindowTest, AManagerBringsTheWindowBackAsItWas)
+{
+    window->showMaximized();
+    settle(window);
+    window->showMinimized();
+    emit machine.windowShowRequested();
+    EXPECT_EQ(window->visibility(), QWindow::Maximized);
+
+    window->hide();
+    emit machine.windowShowRequested();
+    EXPECT_EQ(window->visibility(), QWindow::Maximized);
+}
+
 TEST_F(MachineWindowTest, TheWindowTakesASizeTheMachineAsksForOnce)
 {
     // A size the user may change later, such as an exact size not locked

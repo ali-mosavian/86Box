@@ -254,6 +254,20 @@ MachineWindowHost::setStrip(StripSink *strip)
 }
 
 void
+MachineWindowHost::settingsSaved(Saved what)
+{
+    switch (what) {
+        case Saved::MachineSettings:
+            emit configurationChanged();
+            break;
+        case Saved::GlobalSettings:
+            applyGlobalSettings();
+            emit globalConfigurationChanged();
+            break;
+    }
+}
+
+void
 MachineWindowHost::applyGlobalSettings()
 {
     quick::applySettings(&engine);

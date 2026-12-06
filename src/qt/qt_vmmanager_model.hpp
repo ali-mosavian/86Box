@@ -70,6 +70,8 @@ signals:
     void discoveryFinished();
     /* A running machine changed the global configuration */
     void globalConfigurationChanged(VMManagerSystem *sender);
+    // A running machine asks for the manager's window
+    void managerRequested();
 
 private:
     QVector<VMManagerSystem *> machines;

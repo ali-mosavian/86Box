@@ -563,6 +563,10 @@ runQuickMachine(QApplication &app, MachineWindowHost &host)
         followManager(manager_socket, machine);
         QObject::connect(&manager_socket, &VMManagerClientSocket::vmmSupervisedChanged, machine, &EmulatorMachine::setSupervised);
         QObject::connect(&manager_socket, &VMManagerClientSocket::globalConfigurationReloaded, &host, &MachineWindowHost::applyGlobalSettings);
+        QObject::connect(&manager_socket, &VMManagerClientSocket::showWindow, machine, &Machine::windowShowRequested);
+        QObject::connect(machine, &EmulatorMachine::libraryRequested, &manager_socket, &VMManagerClientSocket::showManager);
+        QObject::connect(&host, &MachineWindowHost::configurationChanged, &manager_socket, &VMManagerClientSocket::configurationChanged);
+        QObject::connect(&host, &MachineWindowHost::globalConfigurationChanged, &manager_socket, &VMManagerClientSocket::globalConfigurationChanged);
         QObject::connect(&host, &MachineWindowHost::pausedChanged, &manager_socket, [&manager_socket](bool paused) {
             manager_socket.clientRunningStateChanged(paused ? VMManagerProtocol::RunningState::Paused : VMManagerProtocol::RunningState::Running);
         });

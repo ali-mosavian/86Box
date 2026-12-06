@@ -29,7 +29,9 @@
 #include <QStringList>
 #include <QTest>
 
+#include <algorithm>
 #include <functional>
+#include <iterator>
 #include <memory>
 
 namespace machineui {
@@ -42,11 +44,19 @@ complaints()
     return list;
 }
 
+/* What the offscreen platform says it can't do, such as keep a window's
+   size limits or raise it: the platform's, not the UI's */
+inline bool
+platformLimit(const QString &message)
+{
+    static const QLatin1String limits[] = { QLatin1String("propagateSizeHints"), QLatin1String("This plugin does not support") };
+    return std::any_of(std::begin(limits), std::end(limits), [&message](QLatin1String limit) { return message.contains(limit); });
+}
+
 inline void
 collect(QtMsgType type, const QMessageLogContext &, const QString &message)
 {
-    // The offscreen platform can't keep a window's size limits, and says so
-    if (type != QtDebugMsg && type != QtInfoMsg && !message.contains(QLatin1String("propagateSizeHints")))
+    if (type != QtDebugMsg && type != QtInfoMsg && !platformLimit(message))
         complaints() << message;
 }
 

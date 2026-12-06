@@ -204,10 +204,13 @@ Window {
         }
 
         function onWindowShowRequested() {
-            root.show()
-            root.raise()
-            root.requestActivate()
+            back.bringBack()
         }
+    }
+
+    BringBack {
+        id: back
+        window: root
     }
 
     Connections {

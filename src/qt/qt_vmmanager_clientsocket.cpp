@@ -195,6 +195,9 @@ VMManagerClientSocket::jsonReceived(const QJsonObject &json)
             qDebug("Identity received from manager");
             setVmmSupervised(VMManagerProtocol::getParams(json) == VMManagerProtocol::managerIdentity());
             break;
+        case VMManagerProtocol::ManagerMessage::ShowWindow:
+            emit showWindow();
+            break;
         case VMManagerProtocol::ManagerMessage::GlobalConfigurationChanged:
             {
                 config_load_global();
@@ -283,4 +286,10 @@ void
 VMManagerClientSocket::windowActivated() const
 {
     sendMessage(VMManagerProtocol::ClientMessage::WindowActivated);
+}
+
+void
+VMManagerClientSocket::showManager() const
+{
+    sendMessage(VMManagerProtocol::ClientMessage::ShowManager);
 }

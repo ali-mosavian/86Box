@@ -42,12 +42,16 @@ signals:
     void vmmSupervisedChanged(bool vmm_supervised);
     // The manager changed the global configuration, which was reloaded
     void globalConfigurationReloaded();
+    // The manager asks for the machine's window back, from hidden or minimised
+    void showWindow();
 
 public slots:
     void clientRunningStateChanged(VMManagerProtocol::RunningState state) const;
     void configurationChanged() const;
     void globalConfigurationChanged() const;
     void windowActivated() const;
+    // Asks the manager to bring its window to the front
+    void showManager() const;
 
 private:
     QString       server_name;
