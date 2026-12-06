@@ -172,9 +172,11 @@ HardwarePage::commit()
     if (running()) {
         /* What changes at once is done; the rest waits for the restart */
         const QStringList live = table.parts.differing(parts::Apply::Live);
-        table.parts.write(live);
-        if (!live.isEmpty())
+        table.parts.writeLive(live);
+        if (!live.isEmpty()) {
             config_save();
+            emit configurationSaved();
+        }
         emit pendingChanged();
         refresh();
         return;
@@ -190,6 +192,7 @@ HardwarePage::commit()
     } else {
         config_save();
         saved = change.what;
+        emit configurationSaved();
     }
     emit savedChanged();
     refresh();
@@ -247,6 +250,23 @@ HardwarePage::setOption(const QString &section, const QString &key, hardware::Op
     /* Options such as a board's can change what the rest allows */
     table.parts.fitAll();
     commit();
+}
+
+void
+HardwarePage::setLiveOption(const QString &section, const QString &key, hardware::OptionType type, const QVariant &value)
+{
+    if (!running()) {
+        setOption(section, key, type, value);
+        return;
+    }
+    waitingOptions.erase(std::remove_if(waitingOptions.begin(), waitingOptions.end(),
+                                        [&section, &key](const Option &o) { return (o.section == section) && (o.key == key); }),
+                         waitingOptions.end());
+    writeOption({ section, key, type, value });
+    config_save();
+    emit configurationSaved();
+    emit pendingChanged();
+    refresh();
 }
 
 QVariant
@@ -311,6 +331,7 @@ HardwarePage::undo()
     }
     table.parts.write(table.parts.differing());
     config_save();
+    emit configurationSaved();
     saved.clear();
     emit savedChanged();
     refresh();

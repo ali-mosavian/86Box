@@ -1,9 +1,9 @@
 // A list field as a table edited in place: one row per entry, a cell per
-// column (text, number, choice or check), × to remove with a few seconds to
-// take it back, and Add, which puts a new row at the end with its first cell
-// ready to type in. A text cell that can hold a file has Choose… on the rows
-// whose kind takes one. The joystick, port forwarding, TV and radio lists use
-// it.
+// column (text, number, choice or check, which may be half ticked), × to
+// remove with a few seconds to take it back, and Add, which puts a new row
+// at the end with its first cell ready to type in. A text cell that can
+// hold a file has Choose… on the rows whose kind takes one. The joystick,
+// port forwarding, TV, radio and PCI passthrough lists use it.
 import QtQuick
 import QtQuick.Layouts
 import Beigebox.Ui
@@ -41,6 +41,18 @@ ColumnLayout {
             return null
         const how = choose.by !== undefined ? (choose.modes || {})[String(rows[row][choose.by])] : choose
         return how ? Object.assign({ label: column.label || "", value: rows[row][column.key], folder: root.field.folder }, how) : null
+    }
+
+    // A text cell's placeholder: one by another cell of the row
+    // (placeholders.by and its texts), else the column's own
+    function placeholderOf(column, row) {
+        const by = column.placeholders
+        if (by && row >= 0 && row < rows.length) {
+            const text = (by.texts || {})[String(rows[row][by.by])]
+            if (text !== undefined)
+                return text
+        }
+        return column.placeholder || ""
     }
 
     signal edited(var value)
@@ -176,7 +188,7 @@ ColumnLayout {
                             Layout.fillWidth: true
                             enabled: root.editable && textRow.column.enabled !== false
                             text: shown
-                            placeholderText: textRow.column.placeholder || ""
+                            placeholderText: root.placeholderOf(textRow.column, line.index)
                             font.family: textRow.column.mono ? Theme.mono : Theme.sans
                             validator: textRow.column.kind === "number" ? whole : null
                             Component.onCompleted: if (root.focusRow === line.index && textRow.cell.index === 0) {
@@ -248,9 +260,12 @@ ColumnLayout {
 
                     CheckBox {
                         readonly property var column: parent ? parent.modelData : ({})
+                        readonly property var cellValue: parent ? parent.value : false
 
                         enabled: root.editable && column.enabled !== false
-                        checked: parent ? parent.value === true : false
+                        // "partial": taken along with another row, as a
+                        // device of a group passed through; a click ticks it
+                        checkState: cellValue === "partial" ? Qt.PartiallyChecked : cellValue === true ? Qt.Checked : Qt.Unchecked
                         onToggled: root.change(line.index, column.key, checked)
                     }
                 }

@@ -15,7 +15,8 @@ FocusScope {
     required property Library library
     // The machine of the row the keys are on: the window's picked machine
     property string currentId: ""
-    property bool runningOnly: false
+    // The state of the machines shown, a Library.MachineState, or -1 for all
+    property int shownState: -1
     property string view: "table"
     // The columns shown besides the name, by key
     property var shownKeys: ["status", "processor", "memory", "graphics", "sound", "disk", "lastUsed"]
@@ -31,7 +32,7 @@ FocusScope {
     signal currentPicked(string id)
     signal opened(string id)
     signal menuRequested(string id, point at)
-    signal runningOnlyPicked(bool runningOnly)
+    signal shownStatePicked(int shownState)
     signal viewPicked(string view)
     // The user asked to remove the checked machines; the window asks first
     signal removeRequested(var ids)
@@ -180,8 +181,8 @@ FocusScope {
         id: shown
 
         sourceModel: root.library.machines
-        filterRoleName: root.runningOnly ? "status" : ""
-        filterValue: Library.Running
+        filterRoleName: root.shownState >= 0 ? "status" : ""
+        filterValue: root.shownState
         sortRoleName: root.sortColumn.sortRole
         sortKey: root.sortColumn.entry ?? ""
         descending: root.sortDescending
@@ -219,8 +220,8 @@ FocusScope {
 
             MachineFilter {
                 library: root.library
-                runningOnly: root.runningOnly
-                onPicked: runningOnly => root.runningOnlyPicked(runningOnly)
+                shownState: root.shownState
+                onPicked: shownState => root.shownStatePicked(shownState)
             }
 
             Item {

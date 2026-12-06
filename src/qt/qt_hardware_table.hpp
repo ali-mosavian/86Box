@@ -57,6 +57,9 @@ namespace hardware {
 struct DeviceRef {
     const device_t *device   = nullptr;
     int             instance = 0;
+    /* While the machine runs, how the device takes changed options at once
+       (as a PC Card put in again); without it they wait for the restart */
+    std::function<void()> retake = {};
 };
 
 /* How a device option is written to the configuration */
@@ -80,6 +83,9 @@ public:
     virtual void setOption(const QString &section, const QString &key, OptionType type, const QVariant &value) = 0;
     /* A device option kept for the restart; invalid when none is */
     virtual QVariant pendingOption(const QString &section, const QString &key) const = 0;
+    /* A device option written at once while the machine runs, for a
+       device that takes it so; as setOption while it is off */
+    virtual void setLiveOption(const QString &section, const QString &key, OptionType type, const QVariant &value) = 0;
     /* The emulator changed outside the draft (a disc went in): the rows
        are made again */
     virtual void refresh() = 0;
@@ -120,6 +126,12 @@ void addOther(Table &table, Host &host);
 
 /* Every section */
 void build(Table &table, Host &host);
+
+/* A setting the old dialog changed without a reset. While the machine
+   runs it changes with the CPU parked and what follows from it is done at
+   once, as the old dialog did; while it is off the value is all. Not for
+   a restart's writes, which park the CPU themselves. */
+void liveChange(Host &host, const std::function<void()> &change, const std::function<void()> &effect = {});
 
 /* A device's name as the old dialogs showed it: "None" and "Internal
    device" for those entries */

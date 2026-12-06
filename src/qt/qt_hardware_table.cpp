@@ -23,6 +23,7 @@
 
 extern "C" {
 #include <86box/86box.h>
+#include <86box/runctl.h>
 }
 
 namespace hardware {
@@ -57,6 +58,20 @@ build(Table &table, Host &host)
     addStorage(table, host);
     addPorts(table, host);
     addOther(table, host);
+}
+
+void
+liveChange(Host &host, const std::function<void()> &change, const std::function<void()> &effect)
+{
+    if (!host.running()) {
+        change();
+        return;
+    }
+    runctl_pause_wait(RUN_PAUSE_SYNC);
+    change();
+    if (effect)
+        effect();
+    runctl_resume(RUN_PAUSE_SYNC);
 }
 
 QString

@@ -17,6 +17,8 @@ Row {
     property bool dot: true
     // The color of a neutral state; a selected row lifts it to fg2
     property color neutralColor: Theme.fg3
+    // The widest its words get before they are cut short; none by default
+    property real maximumTextWidth: -1
 
     readonly property color tint: kind === "ok" ? Theme.ok : kind === "warn" ? Theme.warn : kind === "bad" ? Theme.bad : neutralColor
 
@@ -45,6 +47,7 @@ Row {
     Label {
         id: label
 
+        width: root.maximumTextWidth >= 0 ? Math.min(implicitWidth, root.maximumTextWidth) : implicitWidth
         height: 16
         font.pixelSize: Theme.smallSize
         color: root.tint

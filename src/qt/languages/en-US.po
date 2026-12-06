@@ -55,6 +55,11 @@ msgid_plural "%n breakpoints, linear addresses:"
 msgstr[0] "%n breakpoint, linear addresses:"
 msgstr[1] "%n breakpoints, linear addresses:"
 
+msgid "Quit while %n machine(s) run?"
+msgid_plural "Quit while %n machines run?"
+msgstr[0] "Quit while %n machine runs?"
+msgstr[1] "Quit while %n machines run?"
+
 msgid "%n machine(s), %1 running"
 msgid_plural "%n machines, %1 running"
 msgstr[0] "%n machine, %1 running"

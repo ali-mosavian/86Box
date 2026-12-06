@@ -22,6 +22,7 @@
 #include "qt_vmmanager_config.hpp"
 #include "qt_vmmanager_drives.hpp"
 #include "qt_vmmanager_hardware.hpp"
+#include "qt_vmmanager_keptwindow.hpp"
 #include "qt_vmmanager_librarystate.hpp"
 #include "qt_vmmanager_model.hpp"
 #include "qt_vmmanager_setups.hpp"
@@ -176,6 +177,10 @@ VMManagerRows::data(const QModelIndex &index, int role) const
             return MachineHardware::memoryBytes(Source::of(system));
         case Library::DiskSize:
             return MachineDrives::hardDiskBytes(drivesOf(system));
+        case Library::Folder:
+            return QDir::toNativeSeparators(system->config_dir);
+        case Library::FolderName:
+            return system->config_name;
         default:
             return QIdentityProxyModel::data(index, role);
     }
@@ -209,6 +214,48 @@ bool
 VMManagerLibrary::removesToTrash() const
 {
     return vmm_delete_to_trash != 0;
+}
+
+bool
+VMManagerLibrary::regexSearch() const
+{
+    return vmm_regex_search != 0;
+}
+
+QVariantMap
+VMManagerLibrary::keptWindow() const
+{
+    if (!vmm_window_remember)
+        return {};
+
+    const VMManagerConfig config(VMManagerConfig::ConfigType::General);
+    const auto            kept = KeptWindow::read({ config.getStringValue(QStringLiteral("window_coordinates")),
+                                                    config.getStringValue(QStringLiteral("window_maximized")),
+                                                    config.getStringValue(QStringLiteral("window_splitter")) });
+    if (!kept)
+        return {};
+    return {
+        { QStringLiteral("place"),     kept->place     },
+        { QStringLiteral("maximized"), kept->maximized },
+        { QStringLiteral("listWidth"), kept->listWidth },
+    };
+}
+
+void
+VMManagerLibrary::keepWindow(const QRect &place, bool maximized, int listWidth)
+{
+    const KeptWindow::Keys keys = vmm_window_remember ? KeptWindow::write({ place, maximized, listWidth }) : KeptWindow::Keys {};
+    const VMManagerConfig  config(VMManagerConfig::ConfigType::General);
+    config.setStringValue(QStringLiteral("window_coordinates"), keys.coordinates);
+    config.setStringValue(QStringLiteral("window_maximized"), keys.maximized);
+    config.setStringValue(QStringLiteral("window_splitter"), keys.splitter);
+}
+
+bool
+VMManagerLibrary::asksBeforeQuitting() const
+{
+    /* --noconfirm says not to ask */
+    return (confirm_exit != 0) && (confirm_exit_cmdl != 0);
 }
 
 QString
@@ -315,6 +362,21 @@ VMManagerLibrary::turnOff(const QString &id)
 }
 
 void
+VMManagerLibrary::kill(const QString &id)
+{
+    if (VMManagerSystem *system = machine(id))
+        system->kill();
+}
+
+void
+VMManagerLibrary::wipeNvram(const QString &id)
+{
+    VMManagerSystem *system = machine(id);
+    if (system && !system->wipeNvram())
+        emit failed(tr("The NVRAM of \"%1\" could not be wiped").arg(system->displayName));
+}
+
+void
 VMManagerLibrary::rename(const QString &id, const QString &name)
 {
     if (VMManagerSystem *system = machine(id))
@@ -348,6 +410,18 @@ VMManagerLibrary::openScreenshots(const QString &id)
         return;
 
     const QDir folder(QDir(system->config_dir).filePath(QStringLiteral("screenshots")));
+    QDir().mkpath(folder.path());
+    QDesktopServices::openUrl(QUrl::fromLocalFile(folder.path()));
+}
+
+void
+VMManagerLibrary::openPrinterFolder(const QString &id)
+{
+    VMManagerSystem *system = machine(id);
+    if (!system)
+        return;
+
+    const QDir folder(QDir(system->config_dir).filePath(QStringLiteral("printer")));
     QDir().mkpath(folder.path());
     QDesktopServices::openUrl(QUrl::fromLocalFile(folder.path()));
 }

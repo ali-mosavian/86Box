@@ -29,6 +29,12 @@ add_test(NAME QuickUi.Base COMMAND quick_ui_tests)
 # No display: the offscreen platform and the software renderer draw the windows
 set_tests_properties(QuickUi.Base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
 
+# The Library window's machine states, commands, search and window settings
+add_executable(library_window_tests library_window_test.cpp)
+target_link_libraries(library_window_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test GTest::gtest)
+add_test(NAME QuickUi.LibraryWindow COMMAND library_window_tests)
+set_tests_properties(QuickUi.LibraryWindow PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+
 # The running machine's device strip, on fixed devices
 add_executable(device_strip_tests device_strip_test.cpp)
 target_link_libraries(device_strip_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test GTest::gtest)
@@ -103,8 +109,10 @@ target_link_libraries(machine_strip_tests PRIVATE bbquick Qt6::Gui Qt6::Test GTe
 add_test(NAME MachineStrip.Base COMMAND machine_strip_tests)
 set_tests_properties(MachineStrip.Base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-# The VM manager's parts and the ROM folder, which need no emulator
-add_executable(vmmanager_tests vmmanager_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_drives.cpp
+# The VM manager's parts, folders and kept window, and the ROM folder, which
+# need no emulator
+add_executable(vmmanager_tests vmmanager_test.cpp vmmanager_partsshown_test.cpp vmmanager_keptwindow_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_keptwindow.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_drives.cpp
     ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_parts.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_folders.cpp
     ${CMAKE_SOURCE_DIR}/src/qt/qt_romfolder.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_hardware_words.cpp)
 target_include_directories(vmmanager_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt)
@@ -151,9 +159,12 @@ target_link_libraries(userromset_tests PRIVATE Qt6::Qml Qt6::Network PkgConfig::
     GTest::gtest_main)
 add_test(NAME UserRomSet.Base COMMAND userromset_tests)
 
-# The Hardware page's parts engine, on a fake table, and its plain words
-add_executable(hardware_parts_tests hardware_parts_test.cpp hardware_words_test.cpp
-    ${CMAKE_SOURCE_DIR}/src/qt/qt_hardware_parts.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_hardware_words.cpp)
+# The Hardware page's parts engine, on a fake table, its plain words,
+# the passthrough list's groups and the IDE conflicts each section lists
+add_executable(hardware_parts_tests hardware_parts_test.cpp hardware_words_test.cpp hardware_liveparts_test.cpp
+    hardware_vfiogroups_test.cpp hardware_ideconflicts_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/qt/qt_hardware_parts.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_hardware_words.cpp
+    ${CMAKE_SOURCE_DIR}/src/qt/qt_hardware_vfiogroups.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_hardware_ideconflicts.cpp)
 target_include_directories(hardware_parts_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt)
 target_link_libraries(hardware_parts_tests PRIVATE Qt6::Core GTest::gtest GTest::gtest_main)
 add_test(NAME HardwareParts.Base COMMAND hardware_parts_tests)
@@ -163,6 +174,13 @@ add_executable(hardware_ui_tests hardware_ui_test.cpp)
 target_link_libraries(hardware_ui_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test GTest::gtest)
 add_test(NAME HardwareUi.Base COMMAND hardware_ui_tests)
 set_tests_properties(HardwareUi.Base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+
+# A list field's cells: half ticked for a row taken along, a placeholder
+# that follows another cell
+add_executable(hardware_list_tests machine_ui_main.cpp hardware_listcheck_test.cpp hardware_listplaceholder_test.cpp)
+target_link_libraries(hardware_list_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test GTest::gtest)
+add_test(NAME HardwareList.Base COMMAND hardware_list_tests)
+set_tests_properties(HardwareList.Base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
 
 # Making disk images for the Hardware page, and the size a new one starts
 # at, with the real image code

@@ -19,6 +19,7 @@
 
 #include "qt_hardware_disksize.hpp"
 #include "qt_hardware_fieldform.hpp"
+#include "qt_hardware_ideconflicts.hpp"
 #include "qt_hardware_imagemaker.hpp"
 
 #include <QCoreApplication>
@@ -1426,6 +1427,38 @@ namespace {
         return QString::fromUtf8(usr_path) + path;
     }
 
+    /* Where a new image goes: the name given, with its format's suffix
+       when it has another, in the machine's folder when relative */
+    QString
+    newImagePath(const QVariantMap &v)
+    {
+        QString       path   = v.value(k::file).toString().trimmed();
+        const QString suffix = suffixOf(v.value(k::format).toInt());
+        if (!suffix.isEmpty() && (QFileInfo(path).suffix().compare(suffix, Qt::CaseInsensitive) != 0))
+            path = QStringLiteral("%1.%2").arg(path, suffix);
+        return absolute(path);
+    }
+
+    /* A new image would take the place of a file already there, which the
+       form says before it is made */
+    bool
+    replacesFile(const QVariantMap &v)
+    {
+        if (!isNew(v) || v.value(k::file).toString().trimmed().isEmpty())
+            return false;
+        const QString path = newImagePath(v);
+        return QFileInfo::exists(path) && !plat_is_block_device(path.toUtf8().constData());
+    }
+
+    /* The disks made in this run, which are empty until the machine
+       partitions and formats them */
+    QSet<QString> &
+    madeDisks()
+    {
+        static QSet<QString> made;
+        return made;
+    }
+
     /* ---- The dialogs ---- */
 
     /* What a drive dialog works on: the drive, and, while a disk is being
@@ -1647,12 +1680,20 @@ namespace {
 
         QVariantMap file = field(k::file, QStringLiteral("file"), tr("File"), v.value(k::file));
         file.insert(QStringLiteral("mode"), fresh ? QStringLiteral("save") : QStringLiteral("open"));
+        if (replacesFile(v))
+            file.insert(QStringLiteral("warn"), true);
         file.insert(QStringLiteral("filters"), fresh ? newFilters(format) : QStringList { tr("Hard disk images (*.hd? *.nhd *.im? *.vhd)"), tr("All files (*)") });
         file.insert(QStringLiteral("placeholder"), fresh ? tr("Where to make the image") : tr("The image to use"));
         if (!fresh && v.contains(k::info))
             file.insert(QStringLiteral("help"), v.value(k::info));
         fields << file;
 
+        if (replacesFile(v)) {
+            QVariantMap note = field(QStringLiteral("replaceNote"), QStringLiteral("note"),
+                                     tr("%1 is already there. Creating the disk replaces it, and what it holds is lost.").arg(QFileInfo(newImagePath(v)).fileName()));
+            note.insert(QStringLiteral("warn"), true);
+            fields << note;
+        }
         if (!fresh && v.contains(k::problem)) {
             QVariantMap note = field(QStringLiteral("problemNote"), QStringLiteral("note"), v.value(k::problem).toString());
             note.insert(QStringLiteral("warn"), true);
@@ -1873,6 +1914,18 @@ namespace {
         if (fresh) {
             if (file.isEmpty())
                 return tr("Choose where to make the image.");
+            if (replacesFile(v)) {
+                /* Only a file no other drive of the machine reads */
+                const QString path  = newImagePath(v);
+                const Draft   draft = e.host.draft();
+                for (int i = 0; i < HDD_NUM; i++) {
+                    const QString key = driveKey(DriveKind::HardDisk, i);
+                    if ((key != e.key()) && (absolute(draft.value(key).toMap().value(k::file).toString()) == path))
+                        return tr("Another drive of this machine uses that file.");
+                }
+                if ((format == IMG_FMT_VHD_DIFF) && (absolute(v.value(k::parent).toString()) == path))
+                    return tr("The new image cannot take its parent's place.");
+            }
             if (format == IMG_FMT_VHD_DIFF) {
                 if (v.value(k::parent).toString().isEmpty())
                     return tr("Choose the parent image.");
@@ -1925,17 +1978,11 @@ namespace {
     QString
     makeHardDisk(const EditorRef &e, const QVariantMap &v)
     {
-        const int     format = v.value(k::format).toInt();
-        QString       path   = v.value(k::file).toString().trimmed();
-        const QString suffix = suffixOf(format);
-        if (!suffix.isEmpty() && (QFileInfo(path).suffix().compare(suffix, Qt::CaseInsensitive) != 0))
-            path = QStringLiteral("%1.%2").arg(path, suffix);
-        path                   = absolute(path);
-        const QByteArray bytes = path.toUtf8();
+        const int        format = v.value(k::format).toInt();
+        const QString    path   = newImagePath(v);
+        const QByteArray bytes  = path.toUtf8();
         if (plat_is_block_device(bytes.constData()))
             return tr("That is a device. Use it as \"An image I already have\".");
-        if (QFileInfo::exists(path))
-            return tr("A file of that name is already there.");
 
         int c, h, s;
         geometryOf(v, c, h, s);
@@ -1955,6 +2002,8 @@ namespace {
         plan.blockSize  = uint32_t(blocks);
         plan.parent     = parent;
         plan.sectorSize = uint32_t(sectorOf(v));
+        /* The form said so, and its button says Replace */
+        plan.replace = replacesFile(v);
         made.insert(k::sector, int(plan.sectorSize));
 
         auto *maker = new ImageMaker(e->form);
@@ -1977,6 +2026,7 @@ namespace {
                 if ((hdd_image_probe(path.constData(), &info) == HDD_IMAGE_OK) && info.cylinders && info.heads && info.spt)
                     setGeometry(made, int(info.cylinders), int(info.heads), int(info.spt));
             }
+            madeDisks().insert(made.value(k::file).toString());
             store(*e, hardDiskOf(made));
             e->form->finish();
         });
@@ -2362,8 +2412,11 @@ namespace {
     QString
     acceptTextOf(const Editor &e, const QVariantMap &v)
     {
-        if ((e.kind == DriveKind::HardDisk) && (v.contains(k::mode)))
+        if ((e.kind == DriveKind::HardDisk) && (v.contains(k::mode))) {
+            if (replacesFile(v))
+                return tr("Replace the file");
             return isNew(v) ? tr("Create the disk") : tr("Use this disk");
+        }
         return e.adding ? tr("Add the drive") : tr("Done");
     }
 
@@ -2414,6 +2467,68 @@ driveKinds()
         { DriveKind::Md,        "md",    MD_NUM    },
     };
     return kinds;
+}
+
+bool
+madeEmpty(const QString &path)
+{
+    return !path.isEmpty() && madeDisks().contains(absolute(path));
+}
+
+namespace {
+
+    /* The sound devices of the draft's machine: the board's own and the
+       cards */
+    QList<const void *>
+    soundDevices(const Draft &draft)
+    {
+        const Inputs        in = inputsOf(draft);
+        QList<const void *> devices;
+        if ((in.snd[0] == SOUND_INTERNAL) && machine_get_snd_device(in.mach))
+            devices.append(machine_get_snd_device(in.mach));
+        for (int i = 0; i < SOUND_CARD_MAX; i++) {
+            if (in.snd[i] > SOUND_INTERNAL)
+                devices.append(sound_card_getdevice(in.snd[i]));
+        }
+        return devices;
+    }
+
+    /* The conflicts a section's warning lists, by index */
+    QList<int>
+    listedConflicts(const Draft &draft, const Owners &o, IdeConflicts which)
+    {
+        QList<QList<const void *>> conflicts;
+        QList<const void *>        all;
+        for (int i = 0; i < o.conflictCount; i++) {
+            QList<const void *> devices { o.conflicts[i].device };
+            for (int board = 0; board < IDE_BUS_MAX; board++) {
+                if (o.conflicts[i].lost & (1u << board))
+                    devices.append(o.owners[board].device);
+            }
+            conflicts.append(devices);
+            all.append(devices);
+        }
+        return ownConflicts(conflicts, (which == IdeConflicts::All) ? all : soundDevices(draft));
+    }
+
+}
+
+parts::Part
+ideConflictNote(const QString &key, const QString &section, IdeConflicts which)
+{
+    parts::Part note(key, section, QStringLiteral("note"));
+    note.shown = [which](const Draft &draft) { return !listedConflicts(draft, ownersOf(draft, HDD_BUS_IDE), which).isEmpty(); };
+    note.label = [which](const Draft &draft) {
+        const Owners o = ownersOf(draft, HDD_BUS_IDE);
+        QStringList  lines;
+        for (const int i : listedConflicts(draft, o, which))
+            lines.append(conflictText(i, o));
+        return tr("These IDE controllers need channels another device already has, and will not work: %1.").arg(lines.join(QStringLiteral("; ")));
+    };
+    note.extras = [](const Draft &) { return QVariantMap {
+                                          { QStringLiteral("warn"), true }
+ }; };
+    return note;
 }
 
 QString
@@ -2491,6 +2606,19 @@ writeDrive(DriveKind kind, int slot, const QVariantMap &drive)
             md_drives[slot].scsi_device_id = writeSimple(md_drives[slot], drive) ? uint8_t(drive.value(k::channel).toInt()) : 0;
             break;
     }
+}
+
+QStringList
+liveSettings(DriveKind kind)
+{
+    return (kind == DriveKind::Cd) ? QStringList { k::check } : QStringList();
+}
+
+void
+writeLiveSettings(DriveKind kind, int slot, const QVariantMap &drive)
+{
+    if (kind == DriveKind::Cd)
+        cdrom[slot].no_check = !drive.value(k::check).toBool();
 }
 
 bool

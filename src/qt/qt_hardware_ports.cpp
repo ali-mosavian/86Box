@@ -19,6 +19,7 @@
 
 #include "qt_hardware_fieldform.hpp"
 #include "qt_hardware_forwarding.hpp"
+#include "qt_hardware_vfiogroups.hpp"
 
 #include <QCoreApplication>
 #ifdef USE_VFIO
@@ -263,6 +264,22 @@ namespace {
             port.read  = [i] { return com_ports[i].device; };
             port.write = [i](const QVariant &v) { com_ports[i].device = v.toInt(); };
         }
+        /* As the old dialog: a device that can be plugged in goes in at
+           once while the port stays on and what it holds can be unplugged */
+        port.applies = [parallel, i, key, onKey](const Draft &draft) {
+            const bool      on        = parallel ? lpt_ports[i].enabled : com_ports[i].enabled;
+            const uint8_t   hotunplug = parallel ? lpt_ports[i].hotunplug : com_ports[i].hotunplug;
+            const device_t *device    = char_get_device(number(draft, key));
+            const bool      plugs     = device && (device->flags & DEVICE_HOTPLUG_IN);
+            return ((draft.value(onKey).toBool() == on) && (hotunplug < CHAR_PORT_NOHOTUNPLUG) && plugs) ? parts::Apply::Live : parts::Apply::Restart;
+        };
+        port.live = [&host, parallel, i](const QVariant &v) {
+            const int device = v.toInt();
+            if (parallel)
+                liveChange(host, [i, device] { lpt_ports[i].device = device; }, lpt_devices_reset);
+            else
+                liveChange(host, [i, device] { com_ports[i].device = device; }, serial_devices_reset);
+        };
         port.choices  = [parallel](const Draft &draft) { return charChoices(draft, parallel); };
         port.editable = [&host, parallel, i, onKey, closed](const Draft &draft) {
             return draft.value(onKey).toBool() && !closed(draft) && portUser(host, draft, parallel, i).isEmpty()
@@ -674,6 +691,7 @@ namespace {
                                                { QStringLiteral("file"), device.value(QStringLiteral("file")) }
             });
         }
+        markGroups(rows);
         return rows;
     }
 
@@ -682,7 +700,7 @@ namespace {
     {
         QStringList checked;
         for (const QVariant &row : values.value(QStringLiteral("devices")).toList()) {
-            if (row.toMap().value(QStringLiteral("on")).toBool())
+            if (passedThrough(row))
                 checked.append(locationOf(row));
         }
         return checked;
@@ -773,7 +791,7 @@ namespace {
             QVariantList choices;
             for (const QVariant &row : devices) {
                 const QVariantMap device = row.toMap();
-                if (device.value(QStringLiteral("on")).toBool())
+                if (passedThrough(row))
                     choices.append(QVariantMap {
                         { QStringLiteral("value"),  device.value(QStringLiteral("location")) },
                         { QStringLiteral("text"),   device.value(QStringLiteral("location")) },
@@ -821,7 +839,7 @@ namespace {
                 const QVariantMap device   = row.toMap();
                 const QString     location = device.value(QStringLiteral("location")).toString();
                 const QVariantMap rom      = roms.value(location).toMap();
-                if (device.value(QStringLiteral("on")).toBool()) {
+                if (passedThrough(row)) {
                     passed.append(QVariantMap {
                         { QStringLiteral("location"), location                                     },
                         { QStringLiteral("rom"),      rom.value(QStringLiteral("rom")).toBool()    },
@@ -847,6 +865,10 @@ namespace {
                 roms.insert(at, rom);
                 values.insert(QStringLiteral("roms"), roms);
             } else if (key == QLatin1String("devices")) {
+                /* A device passed through takes its group along */
+                QVariantList rows = values.value(key).toList();
+                markGroups(rows);
+                values.insert(key, rows);
                 /* The ROM applies to a device passed through */
                 const QStringList checked = checkedLocations(values);
                 if (!checked.contains(at))
@@ -906,15 +928,49 @@ namespace {
         return QChar(QLatin1Char('A').unicode() + socket);
     }
 
+    /* As the old dialog: with the controller fitted and its sockets running,
+       before and after, a card put in, taken out, swapped or set up anew
+       goes in at once, as from the PC Card icon */
+    parts::Apply
+    pcCardsApply(const Draft &draft)
+    {
+        const bool live = draft.value(QStringLiteral("pcmcia.on")).toBool() && pcmcia_enabled && pcmcia_slots_active();
+        return live ? parts::Apply::Live : parts::Apply::Restart;
+    }
+
+    /* The card in socket s, taken out and put back with a setting changed
+       at once, unless another card goes in */
+    std::function<void()>
+    pcCardAgain(Host &host, int s)
+    {
+        return [&host, s] {
+            const int c = number(host.draft(), QStringLiteral("pcmcia.card.%1").arg(s));
+            if ((c > 0) && (c == pcmcia_card_type[s]))
+                pcmcia_request_reinsert(s);
+        };
+    }
+
+    /* A setting of the card in socket s, done at once as above */
+    void
+    pcCardSetting(Part &part, Host &host, int s)
+    {
+        part.applies = pcCardsApply;
+        part.live    = [&host, s, write = part.write](const QVariant &v) {
+            liveChange(host, [write, v] { write(v); }, pcCardAgain(host, s));
+        };
+    }
+
     /* The card in a socket; its connection is in Network */
     void
-    addSocket(Table &table, int s)
+    addSocket(Table &table, Host &host, int s)
     {
         const QString cardKey = QStringLiteral("pcmcia.card.%1").arg(s);
 
         Part card(cardKey, otherSection, QStringLiteral("choice"), tr("Socket %1").arg(socketLetter(s)));
         card.read      = [s] { return pcmcia_card_type[s]; };
         card.write     = [s](const QVariant &v) { pcmcia_card_type[s] = v.toInt(); };
+        card.applies   = pcCardsApply;
+        card.live      = [s](const QVariant &v) { pcmcia_request_card(s, v.toInt()); };
         card.choices   = [s](const Draft &) { return pcCardChoices(s); };
         card.shown     = [](const Draft &draft) { return draft.value(QStringLiteral("pcmcia.on")).toBool(); };
         card.byDefault = 0;
@@ -927,9 +983,13 @@ namespace {
             };
         };
         table.parts.add(card);
-        table.devices.insert(cardKey, [cardKey, s](const Draft &draft) {
+        table.devices.insert(cardKey, [&host, cardKey, s](const Draft &draft) {
             const int c = number(draft, cardKey);
-            return DeviceRef { ((c >= 0) && (c < pcmcia_card_count())) ? pcmcia_card_get_device(c) : nullptr, s + 1 };
+            DeviceRef ref { ((c >= 0) && (c < pcmcia_card_count())) ? pcmcia_card_get_device(c) : nullptr, s + 1 };
+            /* The card in the socket now takes new options by going in again */
+            if ((pcCardsApply(draft) == parts::Apply::Live) && (c > 0) && (c == pcmcia_card_type[s]))
+                ref.retake = [s] { pcmcia_request_reinsert(s); };
+            return ref;
         });
     }
 
@@ -956,19 +1016,23 @@ namespace {
         net.choices   = [](const Draft &) { return netTypeChoices(); };
         net.shown     = [s](const Draft &draft) { return pcCardNetwork(draft, s); };
         net.byDefault = NET_TYPE_SLIRP;
+        pcCardSetting(net, host, s);
         table.parts.add(net);
 
         /* The sockets follow the network cards in the emulator's numbering
            of the forwarding rules */
+        const auto forwarded = [s, netKey](const Draft &draft) {
+            return pcCardNetwork(draft, s) && (number(draft, netKey) == NET_TYPE_SLIRP);
+        };
+        const auto liveToo = [&host, s](Part &part) { pcCardSetting(part, host, s); };
         addForwarding(table, host, QStringLiteral("pcmcia.forwarding.%1").arg(s), networkSection, NET_CARD_MAX + s,
-                      tr("PC Card in socket %1").arg(socketLetter(s)), [s, netKey](const Draft &draft) {
-                          return pcCardNetwork(draft, s) && (number(draft, netKey) == NET_TYPE_SLIRP);
-                      });
+                      tr("PC Card in socket %1").arg(socketLetter(s)), forwarded, liveToo);
 
         Part iface(hostKey, networkSection, QStringLiteral("choice"), tr("Adapter"));
         iface.read    = [s] { return QString::fromUtf8(pcmcia_net_host[s]); };
         iface.write   = [s](const QVariant &v) { snprintf(pcmcia_net_host[s], sizeof(pcmcia_net_host[s]), "%s", v.toString().toUtf8().constData()); };
         iface.choices = [](const Draft &) { return hostChoices(); };
+        pcCardSetting(iface, host, s);
         iface.shown   = [s, netKey](const Draft &draft) {
             return pcCardNetwork(draft, s) && (number(draft, netKey) == NET_TYPE_PCAP);
         };
@@ -1144,7 +1208,7 @@ addOther(Table &table, Host &host)
     };
     table.parts.add(pcmcia);
     for (int s = 0; s < PCMCIA_SOCKETS; s++)
-        addSocket(table, s);
+        addSocket(table, host, s);
 }
 
 void

@@ -196,6 +196,11 @@ msgstr "Colour bars, or #RRGGBB for a plain colour"
 msgid "The test pattern on %1 takes a color as #RRGGBB, or nothing for color bars."
 msgstr "The test pattern on %1 takes a colour as #RRGGBB, or nothing for colour bars."
 
+msgid "Quit while %n machine(s) run?"
+msgid_plural "Quit while %n machines run?"
+msgstr[0] "Quit while %n machine runs?"
+msgstr[1] "Quit while %n machines run?"
+
 msgid "%n machine(s), %1 running"
 msgid_plural "%n machines, %1 running"
 msgstr[0] "%n machine, %1 running"

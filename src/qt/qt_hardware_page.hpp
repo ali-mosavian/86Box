@@ -72,6 +72,12 @@ public:
     /* Machine off: whether Start was pressed, so the caller starts it */
     bool startWanted() const { return wantsStart; }
 
+signals:
+    /* A change was saved to the configuration: one done at once on a
+       running machine, any on one that is off, or an undo. Restarts tell
+       their own. */
+    void configurationSaved();
+
 private:
     /* A device option as it was before a change, to undo it */
     struct OptionBefore {
@@ -97,6 +103,7 @@ private:
     void                set(const QString &key, const QVariant &value) override;
     void                setOption(const QString &section, const QString &key, hardware::OptionType type, const QVariant &value) override;
     QVariant            pendingOption(const QString &section, const QString &key) const override;
+    void                setLiveOption(const QString &section, const QString &key, hardware::OptionType type, const QVariant &value) override;
     void                refresh() override;
     void                fail(const QString &message) override;
     QObject            *owner() override { return this; }

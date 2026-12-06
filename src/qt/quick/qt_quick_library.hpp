@@ -20,6 +20,7 @@
 
 #include <QAbstractItemModel>
 #include <QObject>
+#include <QRect>
 #include <QUrl>
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
@@ -60,6 +61,10 @@ class Library : public QObject {
     Q_PROPERTY(bool searching READ searching NOTIFY searchingChanged)
     /* Whether remove() moves a machine's folder to the trash, not deleting it */
     Q_PROPERTY(bool removesToTrash READ removesToTrash NOTIFY settingsChanged)
+    /* Whether a search is a regular expression, not words */
+    Q_PROPERTY(bool regexSearch READ regexSearch NOTIFY settingsChanged)
+    /* Whether quitting while machines run asks first */
+    Q_PROPERTY(bool asksBeforeQuitting READ asksBeforeQuitting NOTIFY settingsChanged)
     /* The machine picked last, kept for the next time the window opens */
     Q_PROPERTY(QString lastSelectedId READ lastSelectedId WRITE setLastSelectedId NOTIFY lastSelectedIdChanged)
     /* Ready-made machines to start with, one row per setup with the
@@ -78,7 +83,8 @@ public:
                    naming the machine, for a status line
        parts is a map of each part's value in hardware by a key for code:
        board, processor, memory, graphics, sound, network, input. memorySize
-       and diskSize are in bytes, diskSize of every hard disk together. */
+       and diskSize are in bytes, diskSize of every hard disk together.
+       folder is the path of the machine's folder, folderName its name. */
     enum Role {
         Id = Qt::UserRole + 1,
         Name,
@@ -97,6 +103,8 @@ public:
         Parts,
         MemorySize,
         DiskSize,
+        Folder,
+        FolderName,
     };
     Q_ENUM(Role)
 
@@ -106,6 +114,8 @@ public:
         Paused,
         // Only its Hardware page is open, from the Library
         ChangingHardware,
+        // Its window has a dialog open, which takes no commands till closed
+        Waiting,
     };
     Q_ENUM(MachineState)
 
@@ -118,9 +128,20 @@ public:
     virtual QAbstractItemModel *machines() const                     = 0;
     virtual bool                searching() const                    = 0;
     virtual bool                removesToTrash() const               = 0;
+    virtual bool                regexSearch() const                  = 0;
+    virtual bool                asksBeforeQuitting() const           = 0;
     virtual QString             lastSelectedId() const               = 0;
     virtual void                setLastSelectedId(const QString &id) = 0;
     virtual QAbstractItemModel *setups() const                       = 0;
+
+    /* The window's place, size and list width, kept while "Remember each
+       window's size and place" is on: a map of place (a rect, as when not
+       maximised), maximized and listWidth (0 for its own); empty while
+       nothing is kept or the setting is off */
+    Q_INVOKABLE virtual QVariantMap keptWindow() const = 0;
+    /* Keeps them as the window closes while the setting is on; forgets
+       them while it is off */
+    Q_INVOKABLE virtual void keepWindow(const QRect &place, bool maximized, int listWidth) = 0;
 
     /* Starts a machine, or shows its window when it runs */
     Q_INVOKABLE virtual void start(const QString &id) = 0;
@@ -133,12 +154,20 @@ public:
     Q_INVOKABLE virtual void restart(const QString &id)        = 0;
     Q_INVOKABLE virtual void sendCtrlAltDel(const QString &id) = 0;
     Q_INVOKABLE virtual void turnOff(const QString &id)        = 0;
+    /* Ends a stuck machine's process at once, which can lose its data; the
+       window asks first. Its end is no crash. */
+    Q_INVOKABLE virtual void kill(const QString &id) = 0;
+    /* Deletes the NVRAM of a machine that is off, so its firmware starts
+       from its defaults; the window asks first. Says when it failed. */
+    Q_INVOKABLE virtual void wipeNvram(const QString &id) = 0;
     /* Gives a machine a new name to show; an empty one shows its folder's */
     Q_INVOKABLE virtual void rename(const QString &id, const QString &name) = 0;
     /* Deletes a machine and its files; the window asks first */
     Q_INVOKABLE virtual void remove(const QString &id)          = 0;
     Q_INVOKABLE virtual void openFolder(const QString &id)      = 0;
     Q_INVOKABLE virtual void openScreenshots(const QString &id) = 0;
+    /* Opens the folder its printers print into, made if need be */
+    Q_INVOKABLE virtual void openPrinterFolder(const QString &id) = 0;
     /* Brings in the machines in a folder the user picked, and in the
        folders inside it */
     Q_INVOKABLE virtual void importMachines(const QUrl &folder) = 0;

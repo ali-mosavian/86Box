@@ -26,6 +26,7 @@
 #include <QVariantMap>
 
 #include <functional>
+#include <optional>
 
 namespace MachineParts {
 
@@ -46,6 +47,11 @@ struct Part {
    chipset. A part made of such items shows their names, and their tags,
    each once, as its detail, a bus in the Hardware page's words. */
 Part tagged(const QString &name, const QStringList &items);
+
+/* A part made of items as tagged() makes it, for a part shown only when the
+   machine has one: nothing when no item names a device, an item that is
+   one of noneWords naming none */
+std::optional<Part> taggedIfAny(const QString &name, const QStringList &items, const QStringList &noneWords);
 
 /* The speed a CPU table entry's name gives: "66" for "66 (P54C)", "33" for
    "33/66" */

@@ -377,7 +377,9 @@ runQuickMachine(QGuiApplication &app, MachineWindowHost &host)
        showsettings: the Hardware page in this process, which saves as the
        old Settings did. */
     EmulatorRestart restart([&host] { host.settingsSaved(MachineWindowHost::Saved::MachineSettings); });
-    QObject::connect(machine, &Machine::hardwareRequested, &host, [&restart] { quick::openHardware(&restart); });
+    QObject::connect(machine, &Machine::hardwareRequested, &host, [&restart, &host] {
+        quick::openHardware(&restart, [&host] { host.settingsSaved(MachineWindowHost::Saved::MachineSettings); });
+    });
 
     const int ret = runEmulator(app, [] {});
     host.setStrip(nullptr);
@@ -552,13 +554,16 @@ main(int argc, char *argv[])
 
     if (settings_only) {
         VMManagerClientSocket manager_socket;
+        std::function<void()> saved;
         if (qgetenv("VMM_86BOX_SOCKET").size()) {
             manager_socket.IPCConnect(qgetenv("VMM_86BOX_SOCKET"));
             manager_socket.clientRunningStateChanged(VMManagerProtocol::RunningState::PausedWaiting);
+            /* The manager shows each change as it is saved */
+            saved = [&manager_socket] { manager_socket.configurationChanged(); };
         }
         /* The Hardware page saves each change itself; Start goes on to run
            the machine as if --settings had not been given */
-        if (!quick::runHardware())
+        if (!quick::runHardware(saved))
             return 0;
         settings_only = 0;
     }

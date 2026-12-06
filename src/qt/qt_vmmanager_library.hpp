@@ -56,6 +56,10 @@ public:
     QAbstractItemModel *machines() const override { return rows; }
     bool                searching() const override;
     bool                removesToTrash() const override;
+    bool                regexSearch() const override;
+    bool                asksBeforeQuitting() const override;
+    QVariantMap         keptWindow() const override;
+    void                keepWindow(const QRect &place, bool maximized, int listWidth) override;
     QString             lastSelectedId() const override;
     void                setLastSelectedId(const QString &id) override;
     QAbstractItemModel *setups() const override;
@@ -66,10 +70,13 @@ public:
     void restart(const QString &id) override;
     void sendCtrlAltDel(const QString &id) override;
     void turnOff(const QString &id) override;
+    void kill(const QString &id) override;
+    void wipeNvram(const QString &id) override;
     void rename(const QString &id, const QString &name) override;
     void remove(const QString &id) override;
     void openFolder(const QString &id) override;
     void openScreenshots(const QString &id) override;
+    void openPrinterFolder(const QString &id) override;
     void importMachines(const QUrl &folder) override;
 
     void    create(const QVariantMap &plan, bool customise) override;

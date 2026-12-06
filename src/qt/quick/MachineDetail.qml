@@ -1,11 +1,12 @@
 // One machine in full: its state, what is wrong with it, its newest screen,
-// its notes, its parts and its drives, with the actions on it. LibraryWindow
-// shows it beside MachineList.
+// its notes, its folder, its parts and its drives, with the actions on it.
+// LibraryWindow shows it beside MachineList.
 pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
 import Beigebox.Ui
+import "MachineStates.js" as MachineStates
 
 Flickable {
     id: root
@@ -82,9 +83,7 @@ Flickable {
                     spacing: 10
 
                     Label {
-                        text: root.machine.status === Library.Running ? qsTr("Running")
-                            : root.machine.status === Library.Paused ? qsTr("Paused")
-                            : root.machine.status === Library.ChangingHardware ? qsTr("Changing hardware") : qsTr("Off")
+                        text: MachineStates.words(root.machine.status) || qsTr("Off")
                         color: Theme.fg2
                     }
 
@@ -209,6 +208,36 @@ Flickable {
                         elide: Text.ElideNone
                     }
                 }
+
+                // Where its files are
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 12
+                    visible: (root.machine.folder || "") !== ""
+                    spacing: 6
+
+                    // In line with Notes above
+                    SectionHeader {
+                        Layout.leftMargin: 0
+                        Layout.rightMargin: 0
+                        title: qsTr("Folder")
+
+                        LinkButton {
+                            text: root.commands.openFolder.text(root.machine)
+                            font.pixelSize: Theme.smallSize
+                            onClicked: root.commands.openFolder.run(root.machine)
+                        }
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: root.machine.folder || ""
+                        font.pixelSize: Theme.smallSize
+                        color: Theme.fg2
+                        wrapMode: Text.WrapAnywhere
+                        elide: Text.ElideNone
+                    }
+                }
             }
 
             ColumnLayout {
@@ -227,6 +256,8 @@ Flickable {
                         LinkButton {
                             text: qsTr("Edit all")
                             font.pixelSize: Theme.smallSize
+                            // Not while its window has a dialog open
+                            enabled: root.commands.editHardware.can(root.machine)
                             onClicked: root.commands.editHardware.run(root.machine)
                         }
 
@@ -251,6 +282,7 @@ Flickable {
                                 name: modelData.name
                                 value: modelData.value
                                 detail: modelData.detail || ""
+                                enabled: root.commands.editHardware.can(root.machine)
                                 onClicked: root.commands.editHardware.run(root.machine)
                             }
                         }

@@ -667,6 +667,17 @@ DeviceForm::accept()
     if (!acceptable())
         return;
 
+    /* A device that takes options while the machine runs gets them now */
+    const bool live  = ref.retake && host.running();
+    bool       taken = false;
+    const auto set   = [this, live, &taken](const QString &sec, const QString &name, OptionType type, const QVariant &value) {
+        if (live)
+            host.setLiveOption(sec, name, type, value);
+        else
+            host.setOption(sec, name, type, value);
+        taken = true;
+    };
+
     const QString sec = QString::fromUtf8(section);
     for (const Option &option : std::as_const(options)) {
         const device_config_t *config = option.config;
@@ -678,7 +689,7 @@ DeviceForm::accept()
         switch (drawn) {
             case CONFIG_BINARY:
                 if (option.value.toBool() != option.stored.toBool())
-                    host.setOption(sec, name, OptionType::Int, option.value.toBool() ? 1 : 0);
+                    set(sec, name, OptionType::Int, option.value.toBool() ? 1 : 0);
                 break;
             case CONFIG_INT:
             case CONFIG_SELECTION:
@@ -687,37 +698,39 @@ DeviceForm::accept()
             case CONFIG_MIDI_IN:
             case CONFIG_SPINNER:
                 if (option.value.toInt() != option.stored.toInt())
-                    host.setOption(sec, name, OptionType::Int, option.value.toInt());
+                    set(sec, name, OptionType::Int, option.value.toInt());
                 break;
             case CONFIG_HEX16:
                 if (option.value.toInt() != option.stored.toInt())
-                    host.setOption(sec, name, OptionType::Hex16, option.value.toInt());
+                    set(sec, name, OptionType::Hex16, option.value.toInt());
                 break;
             case CONFIG_HEX20:
                 if (option.value.toInt() != option.stored.toInt())
-                    host.setOption(sec, name, OptionType::Hex20, option.value.toInt());
+                    set(sec, name, OptionType::Hex20, option.value.toInt());
                 break;
             case CONFIG_STRHEX:
             case CONFIG_KEYCARD:
                 /* Kept in capitals: the key card checks its number so */
                 if (option.value.toString().compare(option.stored.toString(), Qt::CaseInsensitive))
-                    host.setOption(sec, name, OptionType::String, option.value.toString().toUpper());
+                    set(sec, name, OptionType::String, option.value.toString().toUpper());
                 break;
             case CONFIG_MAC:
                 /* Kept in small letters; one never set is written */
                 if (!option.stored.isValid() || option.value.toString().compare(option.stored.toString(), Qt::CaseInsensitive))
-                    host.setOption(sec, name, OptionType::String, option.value.toString().toLower());
+                    set(sec, name, OptionType::String, option.value.toString().toLower());
                 break;
             case CONFIG_STRING:
             case CONFIG_FNAME:
             case CONFIG_BIOS:
             case CONFIG_SERPORT:
                 if (option.value.toString() != option.stored.toString())
-                    host.setOption(sec, name, OptionType::String, option.value.toString());
+                    set(sec, name, OptionType::String, option.value.toString());
                 break;
             default:
                 break;
         }
     }
+    if (live && taken)
+        ref.retake();
     emit finished(true);
 }

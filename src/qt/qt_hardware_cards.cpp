@@ -15,6 +15,7 @@
  *          Copyright 2026 Ali Mosavian.
  */
 #include "qt_hardware_table.hpp"
+#include "qt_hardware_driveforms.hpp"
 #include "qt_hardware_fieldform.hpp"
 #include "qt_hardware_forwarding.hpp"
 
@@ -147,23 +148,6 @@ namespace {
         const QByteArray bytes = text.toUtf8();
         strncpy(to, bytes.constData(), N - 1);
         to[N - 1] = '\0';
-    }
-
-    /* A setting the old dialog changed without a reset. While the machine
-       runs it changes with the CPU parked and what follows from it is done
-       at once, as the old dialog did; while it is off the value is all. */
-    void
-    liveChange(Host &host, const std::function<void()> &change, const std::function<void()> &effect = {})
-    {
-        if (!host.running()) {
-            change();
-            return;
-        }
-        runctl_pause_wait(RUN_PAUSE_SYNC);
-        change();
-        if (effect)
-            effect();
-        runctl_resume(RUN_PAUSE_SYNC);
     }
 
     QVariantMap
@@ -557,6 +541,20 @@ namespace {
     audioFilter()
     {
         return tr("Sound files (*.mp3 *.ogg *.oga *.opus *.flac *.wav *.m4a *.aac *.wma)");
+    }
+
+    /* What a station list's path cell says while empty, by the row's
+       source */
+    QVariantMap
+    placeholdersBySource(const QList<QPair<int, QString>> &sources)
+    {
+        QVariantMap texts;
+        for (const auto &source : sources)
+            texts.insert(QString::number(source.first), source.second);
+        return {
+            { QStringLiteral("by"),    QStringLiteral("source") },
+            { QStringLiteral("texts"), texts                    }
+        };
     }
 
     /* What Choose… picks in a station list's path cell: a file of these
@@ -1000,6 +998,13 @@ namespace {
             source.insert(QStringLiteral("choices"), choiceMaps(fmSources()));
             QVariantMap path = column(QStringLiteral("path"), tr("File, address or tone"), QStringLiteral("text"), 300, QString());
             path.insert(QStringLiteral("placeholder"), tr("A file, a stream address, or a tone in Hz"));
+            /* As the old dialog, by the station's programme */
+            path.insert(QStringLiteral("placeholders"), placeholdersBySource({
+                                                            { FM_RADIO_SOURCE_FILE,        tr("Audio or video file")                                 },
+                                                            { FM_RADIO_SOURCE_STREAM,      tr("Stream address: http://, https:// or rtp://…")      },
+                                                            { FM_RADIO_SOURCE_VIDEO_INPUT, tr("Not needed: the video input's sound, set in Display") },
+                                                            { FM_RADIO_SOURCE_TONE,        tr("Tone in Hz, 1000 when empty")                         },
+            }));
             /* Sound from a video file too */
             path.insert(QStringLiteral("choose"), chooseBySource(fmSources(), {
                                                                                   { FM_RADIO_SOURCE_FILE, { audioFilter(), videoFilter() } }
@@ -1629,6 +1634,8 @@ addSound(Table &table, Host &host)
         }
     }
     addSlotButton(table, host, cards, section, tr("Add a sound card"), stored);
+    /* Some cards bring IDE channels of their own */
+    table.parts.add(ideConflictNote(QStringLiteral("sound.ide.conflict"), section, IdeConflicts::SoundCards));
 
     Part fm(QStringLiteral("sound.fm"), section, QStringLiteral("choice"), tr("FM synth"));
     fm.byDefault = 0;

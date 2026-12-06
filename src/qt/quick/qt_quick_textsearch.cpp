@@ -16,6 +16,7 @@
 #include "qt_quick_textsearch.hpp"
 
 #include <QJSValue>
+#include <QRegularExpression>
 #include <QStringList>
 
 #include <algorithm>
@@ -26,8 +27,13 @@ TextSearch::TextSearch(QObject *parent)
 }
 
 bool
-TextSearch::matches(const QString &text, const QString &search)
+TextSearch::matches(const QString &text, const QString &search, bool regex)
 {
+    if (regex && !search.trimmed().isEmpty()) {
+        const QRegularExpression pattern(search, QRegularExpression::CaseInsensitiveOption | QRegularExpression::MultilineOption);
+        if (pattern.isValid())
+            return pattern.match(text).hasMatch();
+    }
     const QStringList words = search.simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
     return std::all_of(words.cbegin(), words.cend(), [&text](const QString &word) { return text.contains(word, Qt::CaseInsensitive); });
 }

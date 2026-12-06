@@ -48,8 +48,22 @@ TEST(VMManagerRunState, StartedFromItsHardwareItRunsOnceItsWindowShows)
     EXPECT_FALSE(run.settingsOnly());
     run.received(State::Running);
     EXPECT_EQ(libraryState(run), Library::Running);
-    run.received(State::PausedWaiting);
+    run.received(State::Paused);
     EXPECT_EQ(libraryState(run), Library::Paused);
+}
+
+/* A dialog open in its window, running or paused, makes it wait */
+TEST(VMManagerRunState, AMachineWithADialogOpenIsWaiting)
+{
+    VMManagerRunState run;
+    run.launched(false);
+    run.processRunning();
+    run.received(State::RunningWaiting);
+    EXPECT_EQ(libraryState(run), Library::Waiting);
+    run.received(State::PausedWaiting);
+    EXPECT_EQ(libraryState(run), Library::Waiting);
+    run.received(State::Running);
+    EXPECT_EQ(libraryState(run), Library::Running);
 }
 
 TEST(VMManagerRunState, AnEndedProcessIsOff)

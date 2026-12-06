@@ -15,6 +15,7 @@
  */
 #include <gtest/gtest.h>
 
+#include "fake_library.hpp"
 #include "fake_updates.hpp"
 #include "qstring_print.hpp"
 #include "qt_quick_appearance.hpp"
@@ -153,85 +154,6 @@ protected:
     FakeRomSet       readyRoms;
 };
 
-/* Machines for the Library window, in memory, and the actions asked of them */
-class FakeLibrary final : public Library {
-public:
-    FakeLibrary()
-    {
-        rows.setItemRoleNames(Library::roleNames());
-        setupRows.setItemRoleNames(Library::setupRoleNames());
-    }
-
-    /* Adds a machine, its roles by their QML names */
-    void add(const QVariantMap &machine) { append(rows, machine); }
-    /* Adds a ready-made setup, its roles by their QML names */
-    void addSetup(const QVariantMap &setup) { append(setupRows, setup); }
-
-    QAbstractItemModel *machines() const override { return const_cast<QStandardItemModel *>(&rows); }
-    QAbstractItemModel *setups() const override { return const_cast<QStandardItemModel *>(&setupRows); }
-    bool                searching() const override { return false; }
-    bool                removesToTrash() const override { return toTrash; }
-    QString             lastSelectedId() const override { return last; }
-    void                setLastSelectedId(const QString &id) override
-    {
-        if (id != last) {
-            last = id;
-            emit lastSelectedIdChanged();
-        }
-    }
-
-    void start(const QString &id) override { asked << "start " + id; }
-    void editHardware(const QString &id) override { asked << "editHardware " + id; }
-    void pauseOrResume(const QString &id) override { asked << "pauseOrResume " + id; }
-    void restart(const QString &id) override { asked << "restart " + id; }
-    void sendCtrlAltDel(const QString &id) override { asked << "sendCtrlAltDel " + id; }
-    void turnOff(const QString &id) override { asked << "turnOff " + id; }
-    void rename(const QString &id, const QString &name) override { asked << "rename " + id + " to " + name; }
-    void remove(const QString &id) override { asked << "remove " + id; }
-    void openFolder(const QString &id) override { asked << "openFolder " + id; }
-    void openScreenshots(const QString &id) override { asked << "openScreenshots " + id; }
-    void importMachines(const QUrl &folder) override { asked << "importMachines " + folder.toLocalFile(); }
-    /* Says the plan as "create" or "customise", then key=value by key */
-    void create(const QVariantMap &plan, bool customise) override
-    {
-        QString said = customise ? QStringLiteral("customise") : QStringLiteral("create");
-        for (auto it = plan.constBegin(); it != plan.constEnd(); ++it)
-            said += QStringLiteral(" %1=%2").arg(it.key(), it.value().toString());
-        asked << said;
-    }
-    QString defaultName(const QVariantMap &plan) const override
-    {
-        if (const QString name = nameOf(rows, plan.value("machine")); !name.isEmpty())
-            return name + " copy";
-        if (const QString name = nameOf(setupRows, plan.value("setup")); !name.isEmpty())
-            return name;
-        return QStringLiteral("New machine");
-    }
-
-    QStringList asked;
-    QString     last;
-    bool        toTrash = true;
-
-private:
-    /* The name in a model's row with that id, or nothing */
-    static QString nameOf(const QStandardItemModel &model, const QVariant &id)
-    {
-        const auto found = model.match(model.index(0, 0), model.roleNames().key("id"), id, 1, Qt::MatchExactly);
-        return found.isEmpty() ? QString() : found.first().data(model.roleNames().key("name")).toString();
-    }
-
-    static void append(QStandardItemModel &model, const QVariantMap &values)
-    {
-        auto *row = new QStandardItem;
-        for (auto it = values.constBegin(); it != values.constEnd(); ++it)
-            row->setData(it.value(), model.roleNames().key(it.key().toUtf8()));
-        model.appendRow(row);
-    }
-
-    QStandardItemModel rows;
-    QStandardItemModel setupRows;
-};
-
 /* A ready-made setup as the Library gives it */
 QVariantMap
 setup(const QString &id, const QString &name, int year, bool suggested = false)
@@ -258,52 +180,6 @@ setup(const QString &id, const QString &name, int year, bool suggested = false)
         { "hardware",  QVariantList { board, memory }                  },
         { "checks",    QVariantList { rom }                            },
     };
-}
-
-/* A machine as the Library gives it */
-QVariantMap
-machine(const QString &id, const QString &name, const QVariantMap &more = {})
-{
-    const QVariantMap board {
-        { "name",   "Board"         },
-        { "value",  name + " board" },
-        { "detail", "i440BX"        }
-    };
-    const QVariantMap memory {
-        { "name",  "Memory" },
-        { "value", "128 MB" }
-    };
-    const QVariantMap graphics {
-        { "name",   "Graphics"                                                       },
-        { "value",  "Cirrus Logic GD5446, 3Dfx Voodoo Graphics, IBM 8514/A Graphics" },
-        { "detail", "PCI"                                                            },
-    };
-    const QVariantMap disk {
-        { "kind",   "hdd"       },
-        { "name",   "Hard disk" },
-        { "image",  "c.img"     },
-        { "detail", "2.0 GB"    }
-    };
-    const QVariantMap rom {
-        { "ok",   true           },
-        { "text", "ROMs present" }
-    };
-
-    QVariantMap machine {
-        { "id",          id                                       },
-        { "name",        name                                     },
-        { "status",      Library::Off                             },
-        { "lastUsed",    QDateTime()                              },
-        { "spec",        "Pentium II 450 MHz · 128 MB"           },
-        { "problem",     QString()                                },
-        { "notice",      QString()                                },
-        { "screenshots", 0                                        },
-        { "hardware",    QVariantList { board, memory, graphics } },
-        { "drives",      QVariantList { disk }                    },
-        { "checks",      QVariantList { rom }                     },
-    };
-    machine.insert(more);
-    return machine;
 }
 
 /* What the table shows of a machine besides its name and state, last used

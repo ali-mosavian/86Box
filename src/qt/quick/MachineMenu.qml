@@ -52,6 +52,11 @@ Menu {
         machine: root.machine
     }
 
+    CommandItem {
+        command: root.commands.kill
+        machine: root.machine
+    }
+
     MenuSeparator {}
 
     CommandItem {
@@ -77,7 +82,17 @@ Menu {
         detail: root.machine.screenshots > 0 ? root.machine.screenshots : ""
     }
 
+    CommandItem {
+        command: root.commands.printedPages
+        machine: root.machine
+    }
+
     MenuSeparator {}
+
+    CommandItem {
+        command: root.commands.wipeNvram
+        machine: root.machine
+    }
 
     CommandItem {
         command: root.commands.remove

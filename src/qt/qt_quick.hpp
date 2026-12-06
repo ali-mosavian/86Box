@@ -41,16 +41,18 @@ int runGallery();
 int runLibrary();
 
 /* Shows the Hardware page of the machine this process loaded, while it is
-   off: each change is saved at once. Runs until it is closed and returns
-   whether Start was pressed, so the caller starts the machine. */
-bool runHardware();
+   off: each change is saved at once, and saved is called after it, as to
+   tell the VM manager. Runs until it is closed and returns whether Start
+   was pressed, so the caller starts the machine. */
+bool runHardware(const std::function<void()> &saved = {});
 
 /* Opens the Hardware page of the machine running in this process, or
    brings it to the front: disks change at once, the rest waits for
    "Restart now", which machine does (EmulatorRestart in
-   qt_hardware_page.hpp does what the old Settings dialog did). The window
-   and its page go when it closes; machine must outlive it. */
-void openHardware(RunningMachine *machine);
+   qt_hardware_page.hpp does what the old Settings dialog did). saved is
+   called after a change done at once is saved, as to tell the VM manager.
+   The window and its page go when it closes; machine must outlive it. */
+void openHardware(RunningMachine *machine, const std::function<void()> &saved = {});
 
 /* Loads a window by its type in Beigebox.Ui into the engine, with initial
    values for its properties. Returns it, or null when it can't be loaded. */

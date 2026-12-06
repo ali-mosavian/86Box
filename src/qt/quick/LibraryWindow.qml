@@ -23,9 +23,25 @@ Window {
     // "list", with the picked machine's details, or "table"; and whether
     // both show only the running machines
     property string view: "list"
-    property bool runningOnly: false
+    // The state of the machines shown, a Library.MachineState, or -1 for all
+    property int shownState: -1
     // Preferences show in place of the machines
     property bool showingPreferences: false
+    // The list's width beside the detail, which dragging its edge changes
+    property int listWidth: 408
+    // Where the window is and how big while it is a plain window, which
+    // closing keeps
+    property rect normalPlace: Qt.rect(x, y, width, height)
+
+    function keepNormalPlace() {
+        if (window.visibility === Window.Windowed)
+            window.normalPlace = Qt.rect(window.x, window.y, window.width, window.height)
+    }
+
+    onXChanged: keepNormalPlace()
+    onYChanged: keepNormalPlace()
+    onWidthChanged: keepNormalPlace()
+    onHeightChanged: keepNormalPlace()
 
     // Shows Preferences, at a section when one is given by id
     function showPreferences(section) {
@@ -51,14 +67,37 @@ Window {
     color: Theme.bg
     title: productName
 
-    // Opens on the machine picked last time, and keeps the one picked now.
-    // Without a ROM set no machine can run, so getting it starts at once.
+    // Opens where it was kept, on the machine picked last time, and keeps
+    // the one picked now. Without a ROM set no machine can run, so getting
+    // it starts at once.
     Component.onCompleted: {
+        const kept = window.library.keptWindow()
+        if (kept.place && WindowPlace.reachable(kept.place)) {
+            window.x = kept.place.x
+            window.y = kept.place.y
+            window.width = kept.place.width
+            window.height = kept.place.height
+        }
+        if (kept.listWidth > 0)
+            window.listWidth = kept.listWidth
+        if (kept.maximized)
+            window.showMaximized()
         list.select(window.library.lastSelectedId)
         if (window.romSet.state === RomSet.Missing)
             window.romSet.get()
     }
-    onClosing: window.library.lastSelectedId = window.selectedId
+    // Quitting while machines run asks first, when the setting says so
+    property bool quitAnswered: false
+    onClosing: close => {
+        if (window.library.asksBeforeQuitting && machinesOn.count > 0 && !window.quitAnswered) {
+            close.accepted = false
+            quitDialog.open()
+            return
+        }
+        window.quitAnswered = false
+        window.library.lastSelectedId = window.selectedId
+        window.library.keepWindow(window.normalPlace, window.visibility === Window.Maximized, window.listWidth)
+    }
 
     // A machine made to start right away, and one waiting for the ROM set
     property bool startNextAdded: false
@@ -117,6 +156,16 @@ Window {
         sourceModel: window.library.machines
     }
 
+    // The machines that are not off, whose processes run
+    SortFilterModel {
+        id: machinesOn
+
+        sourceModel: window.library.machines
+        filterRoleName: "status"
+        filterValue: Library.Off
+        invertFilter: true
+    }
+
     // The picked machine, for the menus and keys
     ModelRow {
         id: selected
@@ -128,6 +177,17 @@ Window {
 
     readonly property var picked: selected.values
     readonly property bool hasSelection: selected.row >= 0
+
+    // Asks before doing what loses something to a machine, by id: a title
+    // with %1 for its name, a text, the button that does it and what it does
+    function ask(id, title, text, doText, doIt) {
+        askDialog.machineId = id
+        askDialog.titleText = title
+        askDialog.text = text
+        askDialog.doText = doText
+        askDialog.doIt = doIt
+        askDialog.open()
+    }
 
     // Asks before removing a machine, or several, by id
     function askToRemove(ids) {
@@ -141,6 +201,8 @@ Window {
         library: window.library
         onRenameRequested: id => renameDialog.ask(id)
         onRemoveRequested: id => window.askToRemove(id)
+        onKillRequested: id => window.ask(id, qsTr("Kill %1?"), qsTr("It ends at once, which can lose what it had not saved to its disks. Do this only when it is stuck."), qsTr("Kill"), id => window.library.kill(id))
+        onWipeNvramRequested: id => window.ask(id, qsTr("Wipe the NVRAM of %1?"), qsTr("Its firmware forgets its settings, such as the BIOS's and the clock's, and starts from its defaults. Set them again in it."), qsTr("Wipe"), id => window.library.wipeNvram(id))
         onNewMachineRequested: plan => newMachine.openOn(plan)
         onImportRequested: importPicker.ask()
     }
@@ -298,14 +360,44 @@ Window {
                     id: list
 
                     Layout.fillHeight: true
-                    Layout.preferredWidth: 408
+                    // The detail keeps room for its columns
+                    Layout.preferredWidth: Math.max(320, Math.min(window.listWidth, window.width - 480))
                     library: window.library
-                    runningOnly: window.runningOnly
+                    shownState: window.shownState
                     view: window.view
                     onOpened: id => window.library.start(id)
                     onMenuRequested: (id, at) => machineMenu.popup(at.x, at.y)
-                    onRunningOnlyPicked: runningOnly => window.runningOnly = runningOnly
+                    onLibraryMenuRequested: at => libraryMenu.popup(at.x, at.y)
+                    onShownStatePicked: shownState => window.shownState = shownState
                     onViewPicked: view => window.view = view
+                }
+
+                // The list's edge, which dragging moves; it takes no room
+                Item {
+                    Layout.fillHeight: true
+                    Layout.preferredWidth: 0
+                    z: 1
+
+                    MouseArea {
+                        objectName: "listEdge"
+
+                        property real pressedX: 0
+                        property int pressedWidth: 0
+
+                        x: -4
+                        width: 8
+                        height: parent.height
+                        cursorShape: Qt.SplitHCursor
+                        preventStealing: true
+                        onPressed: mouse => {
+                            pressedX = mapToItem(null, mouse.x, 0).x
+                            pressedWidth = list.width
+                        }
+                        onPositionChanged: mouse => {
+                            if (pressed)
+                                window.listWidth = Math.max(320, Math.min(pressedWidth + mapToItem(null, mouse.x, 0).x - pressedX, window.width - 480))
+                        }
+                    }
                 }
 
                 MachineDetail {
@@ -322,12 +414,12 @@ Window {
 
                 library: window.library
                 currentId: window.selectedId
-                runningOnly: window.runningOnly
+                shownState: window.shownState
                 view: window.view
                 onCurrentPicked: id => list.selectedId = id
                 onOpened: id => window.library.start(id)
                 onMenuRequested: (id, at) => machineMenu.popup(at.x, at.y)
-                onRunningOnlyPicked: runningOnly => window.runningOnly = runningOnly
+                onShownStatePicked: shownState => window.shownState = shownState
                 onViewPicked: view => window.view = view
                 onRemoveRequested: ids => window.askToRemove(ids)
             }
@@ -400,6 +492,28 @@ Window {
                 font.pixelSize: Theme.smallSize
                 onClicked: aboutDialogs.item.showUpdate()
             }
+
+            // A check for updates that failed, such as the one at start,
+            // with why and a way to try again
+            Status {
+                id: checkFailed
+
+                anchors.verticalCenter: parent.verticalCenter
+                visible: window.updates !== null && window.updates.state === Updates.Failed
+                kind: "bad"
+                iconName: "alert"
+                maximumTextWidth: 480
+                text: visible ? ((window.updates.error !== "") ? qsTr("Couldn't check for updates: %1").arg(window.updates.error)
+                                                               : qsTr("Couldn't check for updates")) : ""
+            }
+
+            LinkButton {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: checkFailed.visible
+                text: qsTr("Try again")
+                font.pixelSize: Theme.smallSize
+                onClicked: window.updates.check()
+            }
         }
     }
 
@@ -443,6 +557,19 @@ Window {
         machine: window.picked
     }
 
+    // The library's own commands, where the user right-clicks no machine
+    Menu {
+        id: libraryMenu
+
+        CommandItem {
+            command: commands.newMachine
+        }
+
+        CommandItem {
+            command: commands.importMachines
+        }
+    }
+
     RenameDialog {
         id: renameDialog
 
@@ -475,6 +602,65 @@ Window {
             text: qsTr("OK")
             onClicked: failure.close()
         }
+    }
+
+    Dialog {
+        id: quitDialog
+
+        title: qsTr("Quit while %n machine(s) run?", "", machinesOn.count)
+        text: qsTr("They keep running in their own windows.")
+
+        buttons: [
+            Button {
+                kind: "quiet"
+                text: qsTr("Cancel")
+                onClicked: quitDialog.close()
+            },
+            Button {
+                kind: "primary"
+                text: qsTr("Quit")
+                onClicked: {
+                    quitDialog.close()
+                    window.quitAnswered = true
+                    window.close()
+                }
+            }
+        ]
+    }
+
+    Dialog {
+        id: askDialog
+
+        property string machineId: ""
+        property string titleText: ""
+        property string doText: ""
+        property var doIt: null
+
+        ModelRow {
+            id: asked
+
+            model: window.library.machines
+            keyRole: "id"
+            key: askDialog.machineId
+        }
+
+        title: titleText !== "" ? titleText.arg(asked.values.name || "") : ""
+
+        buttons: [
+            Button {
+                kind: "quiet"
+                text: qsTr("Cancel")
+                onClicked: askDialog.close()
+            },
+            Button {
+                kind: "primary"
+                text: askDialog.doText
+                onClicked: {
+                    askDialog.close()
+                    askDialog.doIt(askDialog.machineId)
+                }
+            }
+        ]
     }
 
     Dialog {
