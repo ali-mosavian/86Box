@@ -253,6 +253,8 @@ TEST_F(MachineWindowStrip, MoreReachesEveryDeviceWhileTheStripIsHidden)
 
     machine.setStripShown(false);
     ASSERT_TRUE(clickIcon(window, QStringLiteral("more")));
+    // The menu settles before its item is clicked, as a hand would wait
+    ASSERT_TRUE(texts().contains(QStringLiteral("Devices")));
     ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Devices")));
     QQuickItem *title = findItem(window->contentItem(), itemWith("QQuickText", "text", QStringLiteral("D: CD-ROM")));
     QQuickItem *more  = findItem(window->contentItem(), itemWith("QQuickText", "text", QStringLiteral("All devices")));
