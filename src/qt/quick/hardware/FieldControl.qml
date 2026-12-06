@@ -84,7 +84,9 @@ Item {
             }
         }
 
+        // Hidden when empty, so it takes no room at the row's edge
         Row {
+            visible: (root.field.actions || []).length > 0
             spacing: 8
 
             Repeater {

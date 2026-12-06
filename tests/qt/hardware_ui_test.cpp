@@ -420,6 +420,22 @@ TEST_F(HardwareUi, AnInlineFieldWithoutAKindTakesNoRoom)
     EXPECT_EQ(date->mapToScene(QPointF(date->width(), 0)).x(), card->mapToScene(QPointF(card->width(), 0)).x());
 }
 
+TEST_F(HardwareUi, AListEndsAtItsRowsRightEdge)
+{
+    QQuickWindow *quick = open();
+    ASSERT_NE(quick, nullptr);
+
+    QQuickItem *pick = findItem(quick->contentItem(), [](const QQuickItem *i) {
+        return (i->objectName() == QLatin1String("pick")) && (i->property("text").toString() == QLatin1String("Sound Blaster 16"));
+    });
+    ASSERT_NE(pick, nullptr);
+    QQuickItem *row = pick->parentItem();
+    while (row && !QString::fromLatin1(row->metaObject()->className()).startsWith(QLatin1String("FieldRow")))
+        row = row->parentItem();
+    ASSERT_NE(row, nullptr);
+    EXPECT_EQ(pick->mapToScene(QPointF(pick->width(), 0)).x(), row->mapToScene(QPointF(row->width(), 0)).x());
+}
+
 TEST_F(HardwareUi, WhileRunningItListsWhatWaits)
 {
     hardware.run({ QStringLiteral("Memory, from 16 MB to 32 MB"), QStringLiteral("Sound card, from A to B") });
