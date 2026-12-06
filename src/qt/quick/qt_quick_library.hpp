@@ -67,9 +67,9 @@ class Library : public QObject {
     /* The keys of the machine window's commands, by their names there, for
        those the Library offers too: { pause: { sequence: "Ctrl+Shift+P",
        text: "Ctrl Shift P" } }; a command without keys is missing */
-    Q_PROPERTY(QVariantMap keys READ keys CONSTANT)
+    Q_PROPERTY(QVariantMap keys READ keys NOTIFY settingsChanged)
     /* Whether Turn off now asks first, as the machine window does */
-    Q_PROPERTY(bool confirmsTurnOff READ confirmsTurnOff CONSTANT)
+    Q_PROPERTY(bool confirmsTurnOff READ confirmsTurnOff NOTIFY settingsChanged)
 
 public:
     /* What the machines model holds. Problem and notice are those of the
@@ -161,6 +161,9 @@ public:
 
 signals:
     void searchingChanged();
+    /* The global settings changed, here or in a machine's window: the
+       machine window's keys, and whether Turn off now asks */
+    void settingsChanged();
     void removesToTrashChanged();
     void lastSelectedIdChanged();
     /* An action made a machine, such as a copy, for the window to select */

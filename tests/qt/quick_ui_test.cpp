@@ -1466,6 +1466,49 @@ TEST_F(QuickUi, LibraryControlsARunningMachine)
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
+/* Keys changed in Preferences, here or in a machine's window, show and
+   work in the Library at once */
+TEST_F(QuickUi, LibraryTakesChangedKeysAtOnce)
+{
+    QVariantMap running;
+    running.insert("status", Library::Running);
+    const auto pauseKeys = [](const char *sequence, const char *text) {
+        return QVariantMap {
+            { "pause", QVariantMap { { "sequence", QString::fromUtf8(sequence) }, { "text", QString::fromUtf8(text) } } }
+        };
+    };
+
+    FakeLibrary library;
+    library.add(machine("a", "Alpha", running));
+    library.last        = QStringLiteral("a");
+    library.commandKeys = pauseKeys("Ctrl+Shift+P", "Ctrl Shift P");
+
+    QQmlEngine engine;
+    const auto object = openLibrary(engine, library);
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    window->requestActivate();
+    settle(window);
+
+    library.commandKeys = pauseKeys("Ctrl+Alt+P", "Ctrl Alt P");
+    emit library.settingsChanged();
+    settle(window);
+
+    ASSERT_TRUE(clickItem(window, textItem(window->contentItem(), QStringLiteral("Alpha")), Qt::RightButton));
+    settle(window);
+    const QStringList shown = popupTexts(window);
+    EXPECT_TRUE(shown.contains(QStringLiteral("Ctrl Alt P"))) << qPrintable(shown.join(", "));
+    EXPECT_FALSE(shown.contains(QStringLiteral("Ctrl Shift P")));
+    QTest::keyClick(window, Qt::Key_Escape);
+    ASSERT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000));
+
+    QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier);
+    EXPECT_EQ(library.asked, QStringList());
+    QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier | Qt::AltModifier);
+    EXPECT_EQ(library.asked, QStringList({ "pauseOrResume a" }));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
 /* Without asking first, Turn off now turns the machine off at once */
 TEST_F(QuickUi, LibraryTurnsAMachineOffWithoutAskingWhenToldNotTo)
 {
