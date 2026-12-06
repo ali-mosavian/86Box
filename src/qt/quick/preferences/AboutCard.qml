@@ -1,6 +1,7 @@
-// About: the app's name and version, which a click copies, the licence and
-// what it is built on, links, and at the foot how its updates stand. The
-// licences and the people behind it show in the card's own pages.
+// About: the app's name and version, which a click copies, the build, the
+// licence and what it is built on, links, and at the foot how its updates
+// stand. The licences, the people behind it and Qt show in the card's own
+// pages.
 // AboutDialogs shows it over the library; AboutWindow in a machine's process.
 pragma ComponentBehavior: Bound
 
@@ -14,7 +15,7 @@ Item {
     required property AboutInfo about
     // The check for updates; none leaves out the foot
     property Updates updates: null
-    // "about", "licences" or "people"
+    // "about", "licences", "people" or "qt"
     property string page: "about"
 
     // The newest version found is wanted
@@ -26,6 +27,15 @@ Item {
         if (about.build !== "")
             parts.push(about.build)
         parts.push(qsTr("%1-bit").arg(about.bits))
+        return parts.join(" · ")
+    }
+    // The commit, the architecture and whether it recompiles, under it
+    readonly property string buildLine: {
+        const parts = []
+        if (about.gitHash !== "")
+            parts.push(about.gitHash)
+        parts.push(about.architecture)
+        parts.push(about.dynarec ? qsTr("dynarec") : qsTr("no dynarec"))
         return parts.join(" · ")
     }
     readonly property string versionDetails: {
@@ -51,7 +61,7 @@ Item {
         id: pages
 
         anchors.fill: parent
-        currentIndex: root.page === "licences" ? 1 : root.page === "people" ? 2 : 0
+        currentIndex: ["about", "licences", "people", "qt"].indexOf(root.page)
 
         // The app, its version and its links
         ColumnLayout {
@@ -105,6 +115,15 @@ Item {
             }
 
             Label {
+                Layout.alignment: Qt.AlignHCenter
+                Layout.topMargin: -8
+                text: root.buildLine
+                mono: true
+                font.pixelSize: Theme.smallSize
+                color: Theme.fg3
+            }
+
+            Label {
                 Layout.fillWidth: true
                 Layout.leftMargin: 24
                 Layout.rightMargin: 24
@@ -131,6 +150,11 @@ Item {
                 LinkButton {
                     text: qsTr("What's new")
                     onClicked: Qt.openUrlExternally(root.about.whatsNewUrl)
+                }
+
+                LinkButton {
+                    text: qsTr("About Qt")
+                    onClicked: root.page = "qt"
                 }
             }
 
@@ -254,16 +278,58 @@ Item {
                     qsTr("With previous core contributions from Sarah Walker, leilei, JohnElliott, greatpsycho, and others."),
                 ]
 
-                delegate: Label {
+                delegate: Paragraph {
                     required property string modelData
 
                     width: people.contentWidth
                     text: modelData
-                    color: Theme.fg2
-                    wrapMode: Text.Wrap
-                    elide: Text.ElideNone
                 }
             }
         }
+
+        // Qt, which the app is made with, as Qt's own About tells it
+        AboutPage {
+            id: qt
+
+            title: qsTr("About Qt")
+            onBackRequested: root.page = "about"
+
+            Repeater {
+                model: [
+                    qsTr("This program uses Qt version %1.").arg(root.about.qtVersion),
+                    qsTr("Qt is a C++ toolkit for cross-platform application development. %1 uses it under the GNU LGPL, version 3.")
+                        .arg(root.about.productName),
+                    qsTr("Qt and the Qt logo are trademarks of The Qt Company Ltd. Copyright The Qt Company Ltd. and other contributors."),
+                ]
+
+                delegate: Paragraph {
+                    required property string modelData
+
+                    width: qt.contentWidth
+                    text: modelData
+                }
+            }
+
+            Row {
+                spacing: 16
+
+                LinkButton {
+                    text: "qt.io"
+                    onClicked: Qt.openUrlExternally("https://www.qt.io/")
+                }
+
+                LinkButton {
+                    text: qsTr("Qt licensing")
+                    onClicked: Qt.openUrlExternally("https://www.qt.io/licensing/")
+                }
+            }
+        }
+    }
+
+    // A paragraph of a page, wrapped to its width
+    component Paragraph: Label {
+        color: Theme.fg2
+        wrapMode: Text.Wrap
+        elide: Text.ElideNone
     }
 }

@@ -21,6 +21,7 @@
 
 #include <QClipboard>
 #include <QGuiApplication>
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTest>
 
@@ -42,6 +43,8 @@ protected:
     }
 
     QString cell(int row, SlotList::Role role) const { return list.data(list.index(row), role).toString(); }
+    /* A row's wiring of the pins, a pin a text, as one */
+    QString routing(int row) const { return list.data(list.index(row), SlotList::RoutingRole).toStringList().join(QStringLiteral("  ·  ")); }
 
     QStringList titles() const
     {
@@ -227,6 +230,26 @@ TEST_F(SlotListTest, ReadsAgainWhileLive)
     list.setLive(true);
     EXPECT_TRUE(QTest::qWaitFor([&] { return machine->reads >= before + 2; }, 3000));
     list.setLive(false);
+}
+
+/* A PCI card's first row says how its slot wires each interrupt pin, A to
+   D, leaving out the pins it does not wire; the text has it under the row */
+TEST_F(SlotListTest, ShowsHowEachSlotWiresItsPins)
+{
+    show(FakeSlots::wired());
+
+    const QString wired = QString::fromUtf8("INTA → PIRQ A → IRQ 11  ·  INTB → PIRQ B → IRQ 10  ·  INTC → PIRQ C, not routed  ·  "
+                                            "INTD → PIRQ D → IRQ 11");
+    EXPECT_EQ(routing(2), wired);
+    EXPECT_EQ(routing(3), QString());
+    EXPECT_EQ(routing(4), QString());
+    EXPECT_EQ(routing(5), QString::fromUtf8("INTA → PIRQ B → IRQ 10  ·  INTC → IRQ 5, direct  ·  INTD → inside the chipset"));
+    EXPECT_EQ(routing(0), QString());
+
+    const QStringList lines = list.text().split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    const int         at    = int(lines.indexOf(QRegularExpression(QStringLiteral("^00:07\\.0 .*"))));
+    ASSERT_GE(at, 0);
+    EXPECT_EQ(lines.value(at + 1).trimmed(), wired);
 }
 
 /* The text has a line naming the machine and bus, then aligned columns */

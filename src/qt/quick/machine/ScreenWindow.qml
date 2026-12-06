@@ -76,7 +76,7 @@ Window {
 
     // Kept as it moves and as it is sized, while it is a plain window
     function keepPlace() {
-        if (placed && visibility === Window.Windowed)
+        if (placed && hug.plain)
             screen.keepPlace(Qt.rect(x, y, width, height - barsHeight))
     }
 
@@ -130,9 +130,6 @@ Window {
         if (!screen || !placed)
             return
         screen.fullScreen = root.visibility === Window.FullScreen
-        // Hidden or minimised, it keeps whether it was maximised
-        if (root.visibility === Window.Windowed || root.visibility === Window.Maximized)
-            screen.maximized = root.visibility === Window.Maximized
         keepPlace()
     }
 
@@ -167,7 +164,7 @@ Window {
         }
 
         function onWindowSizeRequested(size) {
-            if (root.visibility !== Window.Windowed)
+            if (!hug.plain)
                 root.showNormal()
             root.width = size.width
             root.height = size.height + root.barsHeight

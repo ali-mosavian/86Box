@@ -20,6 +20,7 @@
 #include "qstring_print.hpp"
 #include "qt_preferences_table.hpp"
 #include "qt_quick_romset.hpp"
+#include "qt_quick_systemwords.hpp"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -313,14 +314,14 @@ TEST_F(PreferenceTableTest, AChangeSavesOnlyItsSetting)
     {
         QFile out(file);
         ASSERT_TRUE(out.open(QIODevice::WriteOnly));
-        out.write("[Emulator]\nconfirm_reset = 0\nconfirm_save = 0\n");
+        out.write("[Emulator]\nconfirm_reset = 0\nconfirm_exit = 0\n");
     }
 
     EXPECT_TRUE(preferences->set(QStringLiteral("do_auto_pause"), true));
     EXPECT_EQ(changes, 1);
     EXPECT_EQ(do_auto_pause, 1);
     EXPECT_EQ(saved(QStringLiteral("Emulator/do_auto_pause")), QStringLiteral("1"));
-    EXPECT_EQ(saved(QStringLiteral("Emulator/confirm_save")), QStringLiteral("0"));
+    EXPECT_EQ(saved(QStringLiteral("Emulator/confirm_exit")), QStringLiteral("0"));
 
     /* The same value again changes nothing */
     EXPECT_FALSE(preferences->set(QStringLiteral("do_auto_pause"), true));
@@ -399,6 +400,48 @@ TEST_F(PreferenceTableTest, MachineFolderFollowsTheMachines)
     EXPECT_EQ(saved(QStringLiteral("Emulator/vmm_path")), QStringLiteral("/elsewhere"));
 }
 
+/* Default puts back the folder Beigebox keeps machines in, as a change does,
+   and is not offered while that is the folder or machines run */
+TEST_F(PreferenceTableTest, MachineFolderGoesBackToTheDefault)
+{
+    start("[Emulator]\nvmm_path = /machines\n");
+    vmm_path[0]      = '\0';
+    auto preferences = open();
+
+    running = true;
+    preferences->reload();
+    preferences->act(QStringLiteral("vmm_path"), QStringLiteral("default"));
+    EXPECT_EQ(folderChanges, 0);
+
+    running = false;
+    preferences->reload();
+    EXPECT_EQ(actionTexts(*preferences, "vmm_path"), (QStringList { "Open", "Default" }));
+    preferences->act(QStringLiteral("vmm_path"), QStringLiteral("default"));
+    EXPECT_EQ(value(*preferences, "vmm_path"), QStringLiteral("/default/machines"));
+    EXPECT_STREQ(vmm_path, "/default/machines");
+    EXPECT_EQ(saved(QStringLiteral("Emulator/vmm_path")), QStringLiteral("/default/machines"));
+    EXPECT_EQ(folderChanges, 1);
+    EXPECT_EQ(actionTexts(*preferences, "vmm_path"), QStringList { "Open" });
+    EXPECT_TRUE(opened.isEmpty());
+}
+
+/* Removing a machine calls the trash what this computer's system does, as
+   the Library does */
+TEST_F(PreferenceTableTest, RemovingAMachineNamesTheSystemsTrash)
+{
+#ifdef Q_OS_WIN
+    EXPECT_EQ(SystemWords::trash(), QStringLiteral("Recycle Bin"));
+#else
+    EXPECT_EQ(SystemWords::trash(), QStringLiteral("Trash"));
+#endif
+    start("[Manager]\ndelete_to_trash = 1\n");
+    auto preferences = open();
+
+    const QVariantList choices = data(*preferences, "delete_to_trash", PreferenceModel::Choices).toList();
+    ASSERT_EQ(choices.size(), 2);
+    EXPECT_EQ(choices.first().toMap().value("text"), QStringLiteral("Moves its folder to the %1").arg(SystemWords::trash()));
+}
+
 /* A device belongs to its sound system: another system starts on the
    system's own output, and the sound moves at once */
 TEST_F(PreferenceTableTest, SoundSystemTakesItsOwnDevice)
@@ -435,7 +478,7 @@ TEST_F(PreferenceTableTest, FolderButtonsDoWhatTheySay)
     EXPECT_EQ(actionTexts(*preferences, "rom_set"), QStringList { "Change…" });
     EXPECT_EQ(data(*preferences, "rom_set", PreferenceModel::Status).toMap().value("text"), QStringLiteral("Complete"));
 
-    EXPECT_EQ(actionTexts(*preferences, "vmm_path"), QStringList { "Open" });
+    EXPECT_EQ(actionTexts(*preferences, "vmm_path"), (QStringList { "Open", "Default" }));
     preferences->act(QStringLiteral("vmm_path"), QStringLiteral("open"));
     EXPECT_EQ(opened, QStringList { "/machines" });
 }

@@ -586,6 +586,32 @@ TEST_F(PreferencesUi, AChoiceTakesNumbersAfterIt)
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
+/* A choice's list is wide enough for its longest entry, whichever is picked:
+   no entry is cut off */
+TEST_F(PreferencesUi, AChoiceShowsEveryEntryWhole)
+{
+    values.insert("remove", 0);
+    Preference remove = row("remove", "start", Preference::Choice, "Removing a machine");
+    remove.choices    = [] {
+        return QVariantList { choice(0, "Deletes its folder"), choice(1, "Moves its folder to the Recycle Bin, to bring back later") };
+    };
+    const QList<AppPreferences::Section> sections {
+        { QStringLiteral("start"), "Starting and closing" }
+    };
+    preferences          = std::make_unique<AppPreferences>(sections, QList<Preference> { remove });
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+
+    ASSERT_TRUE(clickText(window, QStringLiteral("Deletes its folder"), rowOf(window, "remove")));
+    settle(window);
+    for (const char *text : { "Deletes its folder", "Moves its folder to the Recycle Bin, to bring back later" }) {
+        const QList<QQuickItem *> shown = findItems(window->contentItem(), itemWith("QQuickText", "text", QString::fromUtf8(text)));
+        EXPECT_FALSE(shown.isEmpty()) << text;
+        for (const QQuickItem *item : shown)
+            EXPECT_FALSE(item->property("truncated").toBool()) << text;
+    }
+}
+
 int
 main(int argc, char **argv)
 {

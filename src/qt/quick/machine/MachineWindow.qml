@@ -25,6 +25,9 @@ Window {
     // Whether it has its first size: hugging the machine's first picture,
     // or one the user gives it
     readonly property bool sized: screen !== null && (screen.resizable || (screen.wantedSize.width > 0 && screen.wantedSize.height > 0))
+    // Not full screen, maximised, minimised or hidden; the app keeps its
+    // place then
+    readonly property bool plain: hug.plain
     // The composite colours are tuned on the moving picture, so that dialog
     // leaves the machine running; the emulator's messages hold it as any
     // dialog does
@@ -164,7 +167,6 @@ Window {
             closeStrips()
         if (!screen)
             return
-        screen.maximized = root.visibility === Window.Maximized
         screen.fullScreen = root.visibility === Window.FullScreen
         if (machine.fullScreen !== (root.visibility === Window.FullScreen) && root.visibility !== Window.Minimized && root.visibility !== Window.Hidden)
             machine.fullScreen = root.visibility === Window.FullScreen
@@ -195,7 +197,7 @@ Window {
         target: root.screen
 
         function onWindowSizeRequested(size) {
-            if (root.visibility !== Window.Windowed)
+            if (!hug.plain)
                 root.showNormal()
             root.width = Math.max(bar.minimumWidth, size.width)
             root.height = size.height + root.barsHeight

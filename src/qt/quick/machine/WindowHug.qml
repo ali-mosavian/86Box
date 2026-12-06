@@ -1,7 +1,9 @@
 // Holds a screen's window at the size the screen wants while it hugs its
 // picture, so neither the user nor the window manager sizes it then, also
 // when the window comes back from full screen. The window takes its size
-// limits from here. MachineWindow and ScreenWindow hold one each.
+// limits from here, and asks it whether it is a plain window or a
+// maximised one; it tells the screen which. MachineWindow and ScreenWindow
+// hold one each.
 import QtQuick
 import Beigebox.Ui
 
@@ -26,10 +28,40 @@ Item {
     readonly property size huggingSize: hugs ? Qt.size(Math.max(smallest.width, screen.wantedSize.width),
                                                        screen.wantedSize.height + Math.round(barsHeight))
                                              : Qt.size(0, 0)
-    readonly property bool active: hugs && window.visibility === Window.Windowed
+
+    // Whether the platform called the window maximised while it was held.
+    // A held window can't be: macOS calls a window zoomed once its frame is
+    // its largest size, as a held window's is, and Qt reports that as
+    // maximised each time the window moves. Until the platform says
+    // otherwise, it is the plain window it was.
+    property bool heldWhenCalledMaximized: false
+    readonly property bool calledMaximized: window.visibility === Window.Maximized
+    // Not full screen, maximised, minimised or hidden
+    readonly property bool plain: window.visibility === Window.Windowed
+                                  || (calledMaximized && (hugs || heldWhenCalledMaximized))
+    readonly property bool maximized: calledMaximized && !plain
+
+    readonly property bool active: hugs && plain
     readonly property size hugged: active ? huggingSize : Qt.size(0, 0)
     readonly property size minimumSize: active ? hugged : smallest
     readonly property size maximumSize: active ? hugged : Qt.size(unlimited, unlimited)
+
+    // Hidden or minimised, the screen keeps whether it was maximised
+    function tellScreen() {
+        if (screen && (plain || maximized))
+            screen.maximized = maximized
+    }
+
+    onPlainChanged: tellScreen()
+    onMaximizedChanged: tellScreen()
+
+    Connections {
+        target: root.window
+
+        function onVisibilityChanged() {
+            root.heldWhenCalledMaximized = root.calledMaximized && root.hugs
+        }
+    }
 
     Binding {
         target: root.window

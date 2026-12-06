@@ -173,6 +173,40 @@ TEST(PreferenceModel, ReloadShowsChangesMadeElsewhere)
     EXPECT_TRUE(values.written.isEmpty());
 }
 
+/* A change that changes another row's choices, as a sound system does the
+   devices sound plays through, says so for that row */
+TEST(PreferenceModel, AChangeSaysWhichChoicesChanged)
+{
+    Values     values;
+    Preference system = values.row(QStringLiteral("system"), Preference::Choice, "System");
+    Preference device = values.row(QStringLiteral("device"), Preference::Choice, "Device");
+    device.choices    = [&values] {
+        QVariantList list;
+        for (const QString &name : values.values.value(QStringLiteral("system")).toStringList()) {
+            QVariantMap entry;
+            entry.insert(QStringLiteral("value"), name);
+            entry.insert(QStringLiteral("text"), name);
+            list.append(entry);
+        }
+        return list;
+    };
+    values.values = {
+        { "system", QStringList { "Speakers" } },
+        { "device", "Speakers"                 }
+    };
+
+    AppPreferences preferences(oneSection, { system, device });
+    QSignalSpy     rows(preferences.settings(), &QAbstractItemModel::dataChanged);
+
+    EXPECT_TRUE(preferences.set(QStringLiteral("system"), QStringList { "Speakers", "Headphones" }));
+    bool choicesSaid = false;
+    for (const QList<QVariant> &signal : rows)
+        if (signal.at(0).toModelIndex().row() == 1)
+            choicesSaid = signal.at(2).value<QList<int>>().contains(PreferenceModel::Choices);
+    EXPECT_TRUE(choicesSaid);
+    EXPECT_EQ(data(preferences.settings(), "device", PreferenceModel::Choices).toList().size(), 2);
+}
+
 /* A row is found by its label, its detail and the texts of its choices */
 TEST(PreferenceModel, SearchHoldsEveryTextOfARow)
 {

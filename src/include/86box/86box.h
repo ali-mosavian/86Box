@@ -233,7 +233,6 @@ extern int      time_keep_date;             /* (C) time sync keeps the guest's o
 extern int      hdd_format_type;            /* (C) hard disk file format */
 extern int      confirm_reset;              /* (G) enable reset confirmation */
 extern int      confirm_exit;               /* (G) enable exit confirmation */
-extern int      confirm_save;               /* (G) enable save confirmation */
 extern int      chd_precache_level;         /* (G) CHD precache level */
 extern int      force_10ms;                 /* (C) force 10ms CPU frame interval */
 extern int      jumpered_internal_ecp_dma;  /* (C) Jumpered internal EPC DMA */
@@ -304,8 +303,7 @@ extern int global_cfg_overridden;  /* global config file was overriden on comman
 extern int  monitor_edid;                   /* (C) Which EDID to use. 0=default, 1=custom. */
 extern char monitor_edid_path[1024];        /* (C) Path to custom EDID */
 
-extern int  color_scheme;                   /* (C) Color scheme of UI */
-extern char ui_style[64];                   /* (C) Qt style of UI, empty for the default */
+extern int color_scheme;                    /* (C) Color scheme of UI */
 extern int fdd_sounds_enabled;              /* (C) Enable floppy drive sounds */
 
 extern int config_changed; /* config has changed */

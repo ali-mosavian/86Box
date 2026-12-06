@@ -207,6 +207,8 @@ class Machine : public QObject {
     Q_PROPERTY(bool supervised READ supervised NOTIFY supervisedChanged)
     /* The documentation the build names, or empty for none */
     Q_PROPERTY(QString documentationUrl READ documentationUrl CONSTANT)
+    /* Whether the build checks for newer versions */
+    Q_PROPERTY(bool checksForUpdates READ checksForUpdates CONSTANT)
 
     // State
     Q_PROPERTY(bool paused READ paused NOTIFY runStateChanged)
@@ -322,6 +324,7 @@ public:
     /* The documentation the build names, or empty for none */
     virtual QString          documentationUrl() const = 0;
     Q_INVOKABLE virtual void openDocumentation()      = 0;
+    virtual bool             checksForUpdates() const = 0;
 
     // Pages that open elsewhere; they only say so
     Q_INVOKABLE void openHardware() { emit hardwareRequested(); }

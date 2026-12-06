@@ -28,6 +28,7 @@
 #include "qt_quick_preferences.hpp"
 #include "qt_quick_romset.hpp"
 #include "qt_quick_sortfiltermodel.hpp"
+#include "qt_quick_systemwords.hpp"
 #include "qt_quick_textsearch.hpp"
 
 #include <QColor>
@@ -1215,7 +1216,7 @@ TEST_F(QuickUi, LibraryRemoveTakesAChangedSettingAtOnce)
 
     QTest::keyClick(window, Qt::Key_Delete);
     settle(window);
-    const QString trash   = QStringLiteral("Its folder, with its disks and screenshots, goes to the trash.");
+    const QString trash   = QStringLiteral("Its folder, with its disks and screenshots, goes to the %1.").arg(SystemWords::trash());
     const QString deleted = QStringLiteral("Its folder, with its disks and screenshots, is deleted. This cannot be undone.");
     EXPECT_TRUE(shownTexts(window).contains(trash));
 
@@ -1522,7 +1523,7 @@ TEST_F(QuickUi, LibraryTableActsOnTheCheckedMachines)
     window->requestActivate();
     settle(window);
 
-    const QString trash = QStringLiteral("Their folders, with their disks and screenshots, go to the trash.");
+    const QString trash = QStringLiteral("Their folders, with their disks and screenshots, go to the %1.").arg(SystemWords::trash());
     const auto    press = [window](Qt::Key key, Qt::KeyboardModifiers modifiers = {}) {
         QTest::keyClick(window, key, modifiers);
         settle(window);

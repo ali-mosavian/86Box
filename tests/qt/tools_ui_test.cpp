@@ -265,6 +265,24 @@ TEST_F(SlotListWindowUi, ShowsTheCardsOfTheBusesItHas)
     EXPECT_TRUE(complaints().isEmpty()) << qPrintable(complaints().join('\n'));
 }
 
+/* How a card's slot wires each interrupt pin shows whole under its name */
+TEST_F(SlotListWindowUi, ShowsHowEachSlotWiresItsPins)
+{
+    QQuickWindow *window = openList(FakeSlots::wired());
+    ASSERT_NE(window, nullptr);
+
+    QQuickItem *name = textItem(window->contentItem(), QStringLiteral("Realtek RTL8139C+"));
+    ASSERT_NE(name, nullptr);
+    for (const char *wired : { "INTA → PIRQ B → IRQ 10", "INTC → IRQ 5, direct", "INTD → inside the chipset" }) {
+        QQuickItem *pin = textItem(window->contentItem(), QString::fromUtf8(wired));
+        ASSERT_NE(pin, nullptr) << wired << qPrintable(shownTexts(window).join(", "));
+        EXPECT_FALSE(pin->property("truncated").toBool()) << wired;
+        EXPECT_GT(pin->mapToScene({}).y(), name->mapToScene({}).y() + name->height() - 1) << wired;
+    }
+    snap(window, "slots-wired");
+    EXPECT_TRUE(complaints().isEmpty()) << qPrintable(complaints().join('\n'));
+}
+
 /* A click on a bus shows its cards; one the machine lacks does nothing.
    The list copies as text, and the link says it did */
 TEST_F(SlotListWindowUi, SwitchesBusesAndCopiesAsText)
