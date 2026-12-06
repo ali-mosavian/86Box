@@ -71,8 +71,8 @@ Window {
         volume: -2
         sources: [{ "name": "Sound Blaster 16", "gain": 0 }, { "name": "CD audio", "gain": -6 },
                   { "name": "PC speaker", "gain": 0 }]
-        midiDevices: ["FluidSynth, on this computer", "Roland MT-32, emulated"]
-        midiDevice: 0
+        midiDevices: ["None", "FluidSynth, on this computer", "Roland MT-32, emulated"]
+        midiDevice: 1
         display: "Roland MT-32"
         displayText: "Lands of Lore  v1.02"
     }

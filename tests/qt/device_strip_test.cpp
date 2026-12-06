@@ -864,6 +864,32 @@ TEST_F(DeviceStrip, SoundPanelMutesAndResetsASource)
     EXPECT_EQ(sound->sources().at(0).toMap().value(QStringLiteral("gain")).toInt(), 0);
 }
 
+/* With None, or System MIDI, there is nothing to restart; with no output
+   open, nothing to send a reset to. The old MIDI menu greyed both. */
+TEST_F(DeviceStrip, SoundPanelGreysWhatTheMidiOutputCannotDo)
+{
+    open();
+    auto *sound = devices->sound();
+    sound->setProperty("canRestartMidi", false);
+    sound->setProperty("canSendMidi", false);
+    click(find(strip, [](const QQuickItem *item) { return item->property("name").toString() == QStringLiteral("volume"); }));
+
+    QQuickItem *restart = find(overlay(), [](const QQuickItem *item) {
+        return item->inherits("QQuickAbstractButton") && item->property("text").toString() == QStringLiteral("Restart");
+    });
+    ASSERT_TRUE(restart);
+    EXPECT_FALSE(restart->isEnabled());
+    QQuickItem *reset = menuItem(QStringLiteral("Send a reset"));
+    ASSERT_TRUE(reset);
+    EXPECT_FALSE(reset->isEnabled());
+
+    sound->setProperty("canRestartMidi", true);
+    sound->setProperty("canSendMidi", true);
+    settle();
+    EXPECT_TRUE(restart->isEnabled());
+    EXPECT_TRUE(reset->isEnabled());
+}
+
 /* The panel's volume and each source's gain share one range, the one the
    More menu's volume has too: -18 to +18 dB, as the old gain dialog had */
 TEST_F(DeviceStrip, SoundPanelSlidersSpanTheWholeGainRange)

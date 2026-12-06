@@ -44,6 +44,8 @@ int               gains[4]       = {};
 int               saved          = 0;
 
 const device_t mt32 = { .name = "Roland MT-32 (emulated)", .internal_name = "mt32" };
+/* A device that cannot be used here, as a CLAP synth with its plugin gone */
+const device_t clap = { .name = "CLAP synth", .internal_name = "clap" };
 
 } // namespace
 
@@ -109,14 +111,16 @@ sound_stream_extra_set_gain(int, int)
 const char *
 midi_out_device_get_internal_name(int card)
 {
-    static const char *const names[] = { "none", "mt32", "" };
-    return names[qMin(card, 2)];
+    static const char *const names[] = { "none", "mt32", "clap", "" };
+    return names[qMin(card, 3)];
 }
 
 const device_t *
 midi_out_device_getdevice(int card)
 {
-    return (card == 1) ? &mt32 : nullptr;
+    if (card == 1)
+        return &mt32;
+    return (card == 2) ? &clap : nullptr;
 }
 
 int
@@ -133,7 +137,7 @@ midi_config_changed(void)
 int
 midi_out_device_is_open(void)
 {
-    return 1;
+    return midi_output_device_current == 1;
 }
 
 void
@@ -262,12 +266,38 @@ TEST(MachineSound, KeepsTheWindowsMuteAndVolume)
     sound_gain = 0;
 }
 
-TEST(MachineSound, ListsTheMidiOutputsWithoutNone)
+/* None first, as the old MIDI menu had it: picking it closes the output,
+   which then has nothing to restart or send to */
+TEST(MachineSound, ListsTheMidiOutputsWithNoneFirst)
 {
     MachineSound sound;
 
-    EXPECT_EQ(sound.midiDevices(), QStringList { "Roland MT-32 (emulated)" });
+    EXPECT_EQ(sound.midiDevices(), (QStringList { "None", "Roland MT-32 (emulated)" }));
+    EXPECT_EQ(sound.midiDevice(), 1);
+    EXPECT_TRUE(sound.canRestartMidi());
+    EXPECT_TRUE(sound.canSendMidi());
+
+    sound.setMidiDevice(0);
+    EXPECT_EQ(midi_output_device_current, 0);
+    EXPECT_FALSE(sound.canRestartMidi());
+    EXPECT_FALSE(sound.canSendMidi());
+
+    sound.setMidiDevice(1);
+    EXPECT_EQ(midi_output_device_current, 1);
+    EXPECT_TRUE(sound.canRestartMidi());
+}
+
+/* A configured output that cannot be used shows as None, as in the old menu */
+TEST(MachineSound, ShowsAnOutputThatCannotBeUsedAsNone)
+{
+    midi_output_device_current = 2;
+    MachineSound sound;
+
+    EXPECT_EQ(sound.midiDevices(), (QStringList { "None", "Roland MT-32 (emulated)" }));
     EXPECT_EQ(sound.midiDevice(), 0);
+    EXPECT_FALSE(sound.canRestartMidi());
+
+    midi_output_device_current = 1;
 }
 
 TEST(MachineSound, DrawsTheSynthsScreen)

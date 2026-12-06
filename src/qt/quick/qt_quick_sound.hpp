@@ -39,6 +39,10 @@ class Sound : public QObject {
        sends no MIDI */
     Q_PROPERTY(QStringList midiDevices READ midiDevices WRITE setMidiDevices NOTIFY midiChanged)
     Q_PROPERTY(int midiDevice READ midiDevice WRITE setMidiDevice NOTIFY midiChanged)
+    /* Whether the output in use can restart, which None and System MIDI
+       cannot, and whether it is open to send to */
+    Q_PROPERTY(bool canRestartMidi READ canRestartMidi WRITE setCanRestartMidi NOTIFY midiChanged)
+    Q_PROPERTY(bool canSendMidi READ canSendMidi WRITE setCanSendMidi NOTIFY midiChanged)
     /* The synth whose screen the MIDI display shows, empty when none, and
        the screen's text */
     Q_PROPERTY(QString display READ display WRITE setDisplay NOTIFY displayChanged)
@@ -67,6 +71,8 @@ public:
     int          maxGain() const;
     QStringList  midiDevices() const { return outputs; }
     int          midiDevice() const { return output; }
+    bool         canRestartMidi() const { return restartable; }
+    bool         canSendMidi() const { return sendable; }
     QString      display() const { return synth; }
     QString      displayText() const { return screen; }
     QImage       displayImage() const { return picture; }
@@ -77,6 +83,8 @@ public:
     void         setSources(const QVariantList &sources);
     void         setMidiDevices(const QStringList &devices);
     virtual void setMidiDevice(int device);
+    void         setCanRestartMidi(bool can);
+    void         setCanSendMidi(bool can);
     void         setDisplay(const QString &synth);
     void         setDisplayText(const QString &text);
     void         setDisplayImage(const QImage &image);
@@ -106,7 +114,9 @@ private:
     int          master  = 0;
     QVariantList list;
     QStringList  outputs;
-    int          output = -1;
+    int          output      = -1;
+    bool         restartable = true;
+    bool         sendable    = true;
     QString      synth;
     QString      screen;
     QImage       picture;

@@ -51,6 +51,8 @@ private:
     };
 
     void switchMidi(const Output &output);
+    /* Whether the output in use can restart and is open to send to */
+    void refreshMidiAbilities();
 
     QList<Output> outputs;
     quint32    displaySerial = 0;

@@ -90,6 +90,26 @@ Sound::setMidiDevice(int device)
 }
 
 void
+Sound::setCanRestartMidi(bool can)
+{
+    if (can == restartable)
+        return;
+
+    restartable = can;
+    emit midiChanged();
+}
+
+void
+Sound::setCanSendMidi(bool can)
+{
+    if (can == sendable)
+        return;
+
+    sendable = can;
+    emit midiChanged();
+}
+
+void
 Sound::setDisplay(const QString &name)
 {
     if (name == synth)

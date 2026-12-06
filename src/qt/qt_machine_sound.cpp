@@ -73,11 +73,13 @@ MachineSound::refresh()
         });
     setSources(sources);
 
-    /* The outputs that can be used now, without None; System MIDI once
-       for each of the host's ports, as the settings list them */
-    QStringList names;
-    int         current = -1;
+    /* The outputs that can be used now, None first; System MIDI once for
+       each of the host's ports, as the settings list them. A configured
+       output that cannot be used shows as None, as in the old menu. */
+    QStringList names { tr("None") };
+    int         current = 0;
     outputs.clear();
+    outputs.append(Output { 0, -1 });
     for (int id = 1; midi_out_device_get_internal_name(id)[0] != '\0'; id++) {
         const device_t *device = midi_out_device_getdevice(id);
         if (!device || !midi_out_device_available(id))
@@ -107,7 +109,18 @@ MachineSound::refresh()
     }
     setMidiDevices(names);
     Sound::setMidiDevice(current);
+    refreshMidiAbilities();
     refreshDisplay();
+}
+
+void
+MachineSound::refreshMidiAbilities()
+{
+    /* System MIDI only reopens the host's port: a module on the other end
+       does not restart */
+    const int device = midiDevice();
+    setCanRestartMidi((device > 0) && (device < outputs.size()) && (outputs[device].port < 0));
+    setCanSendMidi(midi_out_device_is_open() != 0);
 }
 
 void
@@ -198,6 +211,7 @@ MachineSound::setMidiDevice(int device)
 
     switchMidi(outputs[device]);
     Sound::setMidiDevice(device);
+    refreshMidiAbilities();
     refreshDisplay();
 }
 

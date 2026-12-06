@@ -1,6 +1,6 @@
 // The sound panel the strip's sound button opens: mute, the volume, each
 // source of the machine louder or quieter, and its MIDI music: the output,
-// a restart, resets to send and the synth's display.
+// or None, a restart, resets to send and the synth's display.
 import QtQuick
 import QtQuick.Templates as T
 import Beigebox.Ui
@@ -206,6 +206,7 @@ Popover {
                 Button {
                     kind: "quiet"
                     text: qsTr("Restart")
+                    enabled: root.sound && root.sound.canRestartMidi
                     onClicked: root.sound.restartMidi()
                 }
             }
@@ -216,6 +217,7 @@ Popover {
                 width: parent.width
                 text: qsTr("Send a reset")
                 iconName: "restart"
+                enabled: root.sound && root.sound.canSendMidi
                 onClicked: resets.popup(resetItem, resetItem.width - 6, 0)
 
                 contentItem: ItemContent {
