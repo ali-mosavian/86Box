@@ -40,6 +40,7 @@ class AboutInfo : public QObject {
     Q_PROPERTY(QString gitHash READ gitHash CONSTANT)
     Q_PROPERTY(bool dynarec READ dynarec CONSTANT)
     Q_PROPERTY(QString qtVersion READ qtVersion CONSTANT)
+    /* Empty while the build names no documentation */
     Q_PROPERTY(QString documentationUrl READ documentationUrl CONSTANT)
     Q_PROPERTY(QString whatsNewUrl READ whatsNewUrl CONSTANT)
     /* The people the emulator it is built on names, in one line */

@@ -250,7 +250,7 @@ namespace {
 #endif
         facts.architecture     = QSysInfo::buildCpuArchitecture();
         facts.bits             = QSysInfo::WordSize;
-        facts.documentationUrl = QStringLiteral(EMU_DOCS_URL);
+        facts.documentationUrl = QStringLiteral(EMU_DOCUMENTATION_URL);
         facts.whatsNewUrl      = QStringLiteral(EMU_RELEASES_URL);
         facts.upstreamAuthors  = QStringLiteral("Miran Grča (OBattler), RichardG867, Jasmine Iwanek, skiretic, TC1995, Dizzy, Clara, Hinoserm, "
                                                  "win2kgamer, wnt50, lemondrops, Lili, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, "

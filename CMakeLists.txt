@@ -54,6 +54,8 @@ set(EMU_ROMS_REPOSITORY "ali-mosavian/beigebox-roms" CACHE STRING "GitHub reposi
 # The GitHub repository whose latest release the update check compares with
 # and What's new opens
 set(EMU_RELEASES_REPOSITORY "ali-mosavian/86Box" CACHE STRING "GitHub repository of Beigebox's releases, as owner/name")
+# Where Beigebox's own documentation is; About shows no link while it is empty
+set(EMU_DOCUMENTATION_URL "" CACHE STRING "Address of Beigebox's documentation, or empty for none")
 
 if (NOT (CMAKE_SIZEOF_VOID_P STREQUAL "8"))
     message(FATAL_ERROR "Only 64-bit builds are supported.")

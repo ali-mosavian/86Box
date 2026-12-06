@@ -123,6 +123,7 @@ Item {
                 spacing: 16
 
                 LinkButton {
+                    visible: root.about.documentationUrl !== ""
                     text: qsTr("Documentation")
                     onClicked: Qt.openUrlExternally(root.about.documentationUrl)
                 }

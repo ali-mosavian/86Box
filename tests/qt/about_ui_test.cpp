@@ -120,6 +120,23 @@ TEST_F(AboutUi, SaysWhatTheAppIs)
     EXPECT_TRUE(complaints().isEmpty()) << qPrintable(complaints().join('\n'));
 }
 
+/* A build that names no documentation offers no link to it */
+TEST_F(AboutUi, NoDocumentationNoLink)
+{
+    AboutInfo::Facts bare = facts();
+    bare.documentationUrl.clear();
+    QVariantMap properties;
+    properties.insert(QStringLiteral("about"), QVariant::fromValue<QObject *>(new AboutInfo(bare, &engine)));
+    properties.insert(QStringLiteral("updates"), QVariant::fromValue<QObject *>(&updates));
+    QQuickWindow *window = QuickWindowTest::open("AboutWindow { visible: true }\n", properties);
+    ASSERT_NE(window, nullptr);
+
+    const QStringList texts = shownTexts(window);
+    EXPECT_FALSE(texts.contains(QStringLiteral("Documentation")));
+    EXPECT_TRUE(texts.contains(QStringLiteral("What's new")));
+    EXPECT_TRUE(complaints().isEmpty()) << qPrintable(complaints().join('\n'));
+}
+
 /* A click on the version puts the details a bug report wants on the
    clipboard */
 TEST_F(AboutUi, ClickingTheVersionCopiesIt)
