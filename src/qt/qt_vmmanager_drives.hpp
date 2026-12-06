@@ -16,15 +16,15 @@
 #ifndef QT_VMMANAGER_DRIVES_HPP
 #define QT_VMMANAGER_DRIVES_HPP
 
+#include "qt_vmmanager_parts.hpp"
+
 #include <QDir>
-#include <QHash>
 #include <QList>
 #include <QString>
 
 namespace MachineDrives {
 
-/* A machine's configuration: section, then key, then value */
-using Config = QHash<QString, QHash<QString, QString>>;
+using Config = MachineParts::Config;
 
 struct Drive {
     /* "hdd", "cd", "floppy" or "removable" */

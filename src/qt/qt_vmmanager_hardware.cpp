@@ -19,7 +19,13 @@
 
 extern "C" {
 #include <86box/86box.h>
+#include <86box/device.h>
 #include <86box/machine.h>
+#include <86box/sound.h>
+#include <86box/thread.h> // required for network.h
+#include <86box/timer.h>  // required for network.h
+#include <86box/network.h>
+#include <86box/video.h>
 #include <cpu_table.h>
 }
 
@@ -74,6 +80,63 @@ namespace {
 
     const Kind everyKind[] = { Kind::Board, Kind::Processor, Kind::Memory, Kind::Graphics, Kind::Sound, Kind::Network, Kind::Input };
 
+    /* The board's name in the machine table, or its internal name when the
+       table has no such board */
+    QString boardName(const Source &source)
+    {
+        const QByteArray internal = setting(source, QStringLiteral("Machine"), QStringLiteral("machine")).toUtf8();
+        const int        number   = machine_get_machine_from_internal_name(internal.constData());
+        return (number < 0) ? QString::fromUtf8(internal) : QString::fromUtf8(machines[number].name);
+    }
+
+    /* The keys of count numbered devices, the first being 1 */
+    QStringList numbered(int count, QString (*key)(int number))
+    {
+        QStringList keys;
+        for (int number = 1; number <= count; number++)
+            keys.append(key(number));
+        return keys;
+    }
+
+    QString videoKey(int number) { return (number == 1) ? QStringLiteral("gfxcard") : QStringLiteral("gfxcard_%1").arg(number); }
+    QString soundKey(int number) { return (number == 1) ? QStringLiteral("sndcard") : QStringLiteral("sndcard%1").arg(number); }
+    QString networkKey(int number) { return QStringLiteral("net_%1_card").arg(number, 2, 10, QLatin1Char('0')); }
+
+    /* Whether the emulator finds the ROMs of a device it knows by an
+       internal name, the checks it makes itself */
+    bool boardFound(const QByteArray &name)
+    {
+        const int number = machine_get_machine_from_internal_name(name.constData());
+        return (number >= 0) && machine_available(number);
+    }
+
+    bool videoFound(const QByteArray &name)
+    {
+        QByteArray internal = name;
+        /* A name the card had before is still read as that card */
+        if (const device_t *renamed = video_get_video_from_old_internal_name(internal.data()))
+            return device_available(renamed) != 0;
+        return video_card_available(video_get_video_from_internal_name(internal.data())) != 0;
+    }
+
+    bool soundFound(const QByteArray &name) { return sound_card_available(sound_card_get_from_internal_name(name.constData())) != 0; }
+
+    bool networkFound(const QByteArray &name)
+    {
+        QByteArray internal = name;
+        return network_card_available(network_card_get_from_internal_name(internal.data())) != 0;
+    }
+
+    /* Where the configuration names the board and the cards */
+    QList<MachineParts::RomSlot> romSlots()
+    {
+        return {
+            { tr("Board"), QStringLiteral("Machine"), { QStringLiteral("machine") }, boardFound },
+            { tr("Graphics"), QStringLiteral("Video"), numbered(GFXCARD_MAX, videoKey), videoFound },
+            { tr("Sound"), QStringLiteral("Sound"), numbered(SOUND_CARD_MAX, soundKey), soundFound },
+            { tr("Network"), QStringLiteral("Network"), numbered(NET_CARD_MAX, networkKey), networkFound },
+        };
+    }
 }
 
 Source
@@ -89,24 +152,13 @@ Source::read(const QString &configFile)
     return { config, VMManagerSystem::describe(config) };
 }
 
-Board
-board(const Source &source)
-{
-    const QByteArray internal = setting(source, QStringLiteral("Machine"), QStringLiteral("machine")).toUtf8();
-    const int        number   = machine_get_machine_from_internal_name(internal.constData());
-    if (number < 0)
-        return { QString::fromUtf8(internal), false };
-
-    return { QString::fromUtf8(machines[number].name), machine_available(number) != 0 };
-}
-
 Part
 part(const Source &source, Kind kind)
 {
     Part part;
     switch (kind) {
         case Kind::Board:
-            part = MachineParts::tagged(tr("Board"), { board(source).name });
+            part = MachineParts::tagged(tr("Board"), { boardName(source) });
             break;
         case Kind::Processor:
             part = processor(source);
@@ -130,6 +182,12 @@ part(const Source &source, Kind kind)
     if (part.value.isEmpty())
         part.value = tr("Unknown");
     return part;
+}
+
+QStringList
+missingRoms(const Source &source)
+{
+    return MachineParts::partsMissingRoms(source.config, romSlots());
 }
 
 QVariantList

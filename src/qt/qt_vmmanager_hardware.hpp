@@ -48,14 +48,10 @@ enum class Kind {
     Input,
 };
 
-/* The board's name, and whether its ROM is there */
-struct Board {
-    QString name;
-    bool    available = false;
-};
-
-Board              board(const Source &source);
 MachineParts::Part part(const Source &source, Kind kind);
+/* The parts whose ROMs the emulator does not find, by name: the board and
+   the cards it would otherwise swap or leave out */
+QStringList missingRoms(const Source &source);
 /* Every part, as maps of name, value and detail */
 QVariantList hardware(const Source &source);
 /* The values of some parts in one line */

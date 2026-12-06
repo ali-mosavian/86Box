@@ -16,11 +16,19 @@
 #ifndef QT_VMMANAGER_PARTS_HPP
 #define QT_VMMANAGER_PARTS_HPP
 
+#include <QByteArray>
+#include <QHash>
+#include <QList>
 #include <QString>
 #include <QStringList>
 #include <QVariantMap>
 
+#include <functional>
+
 namespace MachineParts {
+
+/* A machine's configuration: each section's keys and values */
+using Config = QHash<QString, QHash<QString, QString>>;
 
 /* A part of a machine: what it is, which one it has, and a detail to show
    dim beside it */
@@ -41,6 +49,19 @@ Part tagged(const QString &name, const QStringList &items);
    "33/66" */
 QString speed(const QString &cpuName);
 
+/* Where a configuration names devices that may need ROM files: the part
+   they make, the section and keys that name them by internal name, and
+   whether the emulator finds a named device's ROMs */
+struct RomSlot {
+    QString                                       part;
+    QString                                       section;
+    QStringList                                   keys;
+    std::function<bool(const QByteArray &device)> found;
+};
+
+/* The parts with a device whose ROMs are not found, each once, in the
+   order of the slots */
+QStringList partsMissingRoms(const Config &config, const QList<RomSlot> &romSlots);
 }
 
 #endif
