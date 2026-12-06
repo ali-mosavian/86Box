@@ -78,6 +78,7 @@ qt_add_qml_module(bbquick
         TopBar.qml
         FootBar.qml
         Dialog.qml
+        Fold.qml
         RenameDialog.qml
         NewMachineDialog.qml
         ProgressBar.qml
@@ -107,6 +108,8 @@ qt_add_qml_module(bbquick
         qt_quick_icon.hpp
         qt_quick_library.cpp
         qt_quick_library.hpp
+        qt_quick_messages.cpp
+        qt_quick_messages.hpp
         qt_quick_modelrow.cpp
         qt_quick_modelrow.hpp
         qt_quick_romset.cpp
@@ -132,20 +135,27 @@ qt_add_qml_module(bbquick
         fonts/OFL.txt
         icons/alert.svg
         icons/back.svg
+        icons/bolt.svg
         icons/camera.svg
         icons/cd.svg
         icons/check.svg
+        icons/chip.svg
+        icons/code.svg
         icons/copy.svg
         icons/download.svg
         icons/down.svg
         icons/eject.svg
         icons/expand.svg
+        icons/external.svg
         icons/floppy.svg
         icons/folder.svg
         icons/grid.svg
         icons/hdd.svg
+        icons/help.svg
+        icons/info.svg
         icons/keyboard.svg
         icons/list.svg
+        icons/monitor.svg
         icons/more.svg
         icons/mouse.svg
         icons/net.svg
@@ -156,6 +166,8 @@ qt_add_qml_module(bbquick
         icons/play.svg
         icons/plus.svg
         icons/power.svg
+        icons/printer.svg
+        icons/rec.svg
         icons/restart.svg
         icons/right.svg
         icons/search.svg
@@ -165,9 +177,20 @@ qt_add_qml_module(bbquick
         icons/table.svg
         icons/tag.svg
         icons/trash.svg
+        icons/tv.svg
         icons/undo.svg
         icons/volume.svg
+        icons/windows.svg
         icons/x.svg
+)
+
+# The running machine's window, its dialogs and its messages
+qt_target_qml_sources(bbquick
+    QML_FILES
+        machine/DetailsText.qml
+        machine/MessageCard.qml
+        machine/MessageDialog.qml
+        machine/MessageWindow.qml
 )
 
 target_include_directories(bbquick PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

@@ -1,0 +1,163 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          What the tests of the running machine's window share: making
+ *          QML objects, finding what a window shows and clicking it, and
+ *          collecting what QML complained about.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#ifndef MACHINE_UI_HELPERS_HPP
+#define MACHINE_UI_HELPERS_HPP
+
+#include <gtest/gtest.h>
+
+#include "qt_quick_engine.hpp"
+
+#include <QCoreApplication>
+#include <QQmlComponent>
+#include <QQmlEngine>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QStringList>
+#include <QTest>
+
+#include <functional>
+#include <memory>
+
+namespace machineui {
+
+/* What QML and Qt complained about while a test ran */
+inline QStringList &
+complaints()
+{
+    static QStringList list;
+    return list;
+}
+
+inline void
+collect(QtMsgType type, const QMessageLogContext &, const QString &message)
+{
+    if (type != QtDebugMsg && type != QtInfoMsg)
+        complaints() << message;
+}
+
+/* Collects complaints while it lives */
+class Complaints {
+public:
+    Complaints()
+    {
+        complaints().clear();
+        previous = qInstallMessageHandler(collect);
+    }
+    ~Complaints() { qInstallMessageHandler(previous); }
+
+private:
+    QtMessageHandler previous;
+};
+
+/* An object from QML that imports the module, with values for its
+   properties */
+inline std::unique_ptr<QObject>
+create(QQmlEngine &engine, const QByteArray &qml, const QVariantMap &properties = {})
+{
+    bbquick::setupEngine(&engine);
+    QQmlComponent component(&engine);
+    component.setData("import QtQuick\nimport Beigebox.Ui\n" + qml, QUrl(QStringLiteral("qrc:/test.qml")));
+    std::unique_ptr<QObject> object(component.createWithInitialProperties(properties));
+    EXPECT_NE(object, nullptr) << qPrintable(component.errorString());
+    return object;
+}
+
+/* Lets a window lay itself out and draw */
+inline void
+settle(QQuickWindow *window)
+{
+    QCoreApplication::processEvents();
+    window->grabWindow();
+    QCoreApplication::processEvents();
+}
+
+/* The visible texts of an item and the items in it */
+inline QStringList
+shownTexts(QQuickItem *item)
+{
+    QStringList texts;
+    if (!item || !item->isVisible() || item->opacity() == 0)
+        return texts;
+    if (item->inherits("QQuickText"))
+        texts << item->property("text").toString();
+    for (QQuickItem *child : item->childItems())
+        texts << shownTexts(child);
+    return texts;
+}
+
+/* The texts a window and the popups over it show */
+inline QStringList
+shownTexts(QQuickWindow *window)
+{
+    return shownTexts(window->contentItem());
+}
+
+/* The first visible item a test looks for, or null */
+inline QQuickItem *
+findItem(QQuickItem *item, const std::function<bool(const QQuickItem *)> &wanted)
+{
+    if (!item || !item->isVisible())
+        return nullptr;
+    if (wanted(item))
+        return item;
+    for (QQuickItem *child : item->childItems())
+        if (QQuickItem *found = findItem(child, wanted))
+            return found;
+    return nullptr;
+}
+
+/* An item of a class, or one made from it, whose property has a value */
+inline std::function<bool(const QQuickItem *)>
+itemWith(const char *className, const char *property, const QVariant &value)
+{
+    return [=](const QQuickItem *item) { return item->inherits(className) && item->property(property) == value; };
+}
+
+/* Clicks the middle of an item, if there is one */
+inline bool
+clickItem(QQuickWindow *window, const QQuickItem *item, Qt::MouseButton button = Qt::LeftButton)
+{
+    if (!item)
+        return false;
+    QTest::mouseClick(window, button, {}, item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint());
+    return true;
+}
+
+/* Clicks the visible text, as on the button that shows it */
+inline bool
+clickText(QQuickWindow *window, const QString &text)
+{
+    return clickItem(window, findItem(window->contentItem(), itemWith("QQuickText", "text", text)));
+}
+
+/* Clicks the item of an open menu that shows the text */
+inline bool
+clickMenuItem(QQuickWindow *window, const QString &text)
+{
+    return clickItem(window, findItem(window->contentItem(), itemWith("QQuickMenuItem", "text", text)));
+}
+
+/* Clicks the icon, as on the button that shows it */
+inline bool
+clickIcon(QQuickWindow *window, const QString &name)
+{
+    return clickItem(window, findItem(window->contentItem(), itemWith("QQuickItem", "name", name)));
+}
+
+}
+
+#endif
