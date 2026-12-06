@@ -94,6 +94,7 @@ extern "C" {
 #ifdef USE_QUICK_UI
 #    include "qt_quick.hpp"
 #    include "qt_machine_window.hpp"
+#    include "qt_hardware_page.hpp"
 #endif
 #include "qt_settings.hpp"
 #include "qt_signal_quit.hpp"
@@ -550,6 +551,22 @@ runQuickMachine(QApplication &app, MachineWindowHost &host)
     if (!host.open())
         return 1;
     EmulatorMachine *machine = host.machine();
+
+    /* Change hardware…, from the window or a manager's showsettings: the
+       Hardware page in this process, which saves as the old Settings did.
+       The managers' after-save notice is MachineWindowHost's entry, to be
+       connected here. */
+    EmulatorRestart        restart;
+    QPointer<QQuickWindow> hardware;
+    QObject::connect(machine, &Machine::hardwareRequested, &host, [&restart, &hardware] {
+        if (!hardware)
+            hardware = quick::openHardware(&restart);
+        if (hardware) {
+            hardware->show();
+            hardware->raise();
+            hardware->requestActivate();
+        }
+    });
 
     UnixManagerSocket socket;
     if (qgetenv("86BOX_MANAGER_SOCKET").size()) {
