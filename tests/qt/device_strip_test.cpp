@@ -187,6 +187,17 @@ protected:
         return label;
     }
 
+    /* The strip's button that opens All devices */
+    QQuickItem *moreButton()
+    {
+        QQuickItem *more = find(strip, [](const QQuickItem *item) {
+            return item->inherits("QQuickText") && item->property("text").toString().endsWith(QStringLiteral(" more"));
+        });
+        while (more && !more->inherits("QQuickAbstractButton"))
+            more = more->parentItem();
+        return more;
+    }
+
     QQuickItem *overlay() const
     {
         for (QQuickItem *item : window->contentItem()->childItems()) {
@@ -408,6 +419,46 @@ TEST_F(DeviceStrip, LongHeaderLinesStayInsideTheMenu)
     EXPECT_EQ(lines, 2);
 }
 
+/* All devices gives the names the room they take, up to a limit, before
+   any is cut */
+TEST_F(DeviceStrip, ListShowsWholeNamesUpToALimit)
+{
+    const QStringList names { QStringLiteral("A: floppy drive, 3.5\" 1.44M"), QStringLiteral("USB port 1.1, on the hub"),
+                              QStringLiteral("Network on card 1") };
+    const QString     tooLong = QStringLiteral("A: floppy drive, with a name far longer than any drive has");
+    const auto        retitle = [this](int index, const QString &title) {
+        QVariantList rows            = devices->list();
+        QVariantMap  row             = rows.at(index).toMap();
+        row[QStringLiteral("title")] = title;
+        rows[index]                  = row;
+        devices->setList(rows);
+        settle();
+    };
+    const auto label = [this](const QString &text) {
+        return find(overlay(), [&](const QQuickItem *item) {
+            return item->inherits("QQuickText") && (item->property("text").toString() == text);
+        });
+    };
+    open(400);
+    retitle(0, names.at(0));
+    retitle(1, names.at(1));
+    retitle(4, names.at(2));
+    click(moreButton());
+
+    for (const QString &name : names) {
+        const QQuickItem *title = label(name);
+        ASSERT_NE(title, nullptr) << qPrintable(name);
+        EXPECT_FALSE(title->property("truncated").toBool()) << qPrintable(name);
+    }
+
+    retitle(1, tooLong);
+    const QQuickItem *title = label(tooLong);
+    ASSERT_NE(title, nullptr);
+    EXPECT_TRUE(title->property("truncated").toBool());
+    EXPECT_LE(title->width(), 240);
+    EXPECT_FALSE(label(names.at(0))->property("truncated").toBool());
+}
+
 /* The menu sits above its button the first time too, when its height is
    only known once its items are made */
 TEST_F(DeviceStrip, MenuOpensAboveItsButton)
@@ -444,11 +495,7 @@ TEST_F(DeviceStrip, MenuFromTheListOpensOverTheStrip)
     open(400);
     window->requestActivate();
     ASSERT_TRUE(QTest::qWaitForWindowActive(window));
-    QQuickItem *more = find(strip, [](const QQuickItem *item) {
-        return item->inherits("QQuickText") && item->property("text").toString().endsWith(QStringLiteral(" more"));
-    });
-    while (more && !more->inherits("QQuickAbstractButton"))
-        more = more->parentItem();
+    QQuickItem *more = moreButton();
     click(more);
 
     QQuickItem *row = find(overlay(), [](const QQuickItem *item) {

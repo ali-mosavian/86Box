@@ -23,6 +23,22 @@ Popover {
         { "title": qsTr("Network and USB"), "places": [Devices.Network, Devices.Port] }
     ]
 
+    // The names' column: as wide as the widest name, from the room short
+    // names take up to a limit, past which a name is cut
+    readonly property int nameMin: 104
+    readonly property int nameMax: 240
+    // Counts changes to the rows, so the names are measured again
+    property int revision: 0
+    readonly property int nameWidth: {
+        let widest = nameMin
+        for (let i = 0; devices && revision >= 0 && i < devices.count; i++) {
+            const row = devices.row(i)
+            if (sections.some(section => section.places.indexOf(row.place) >= 0))
+                widest = Math.max(widest, Math.ceil(names.advanceWidth(row.title)))
+        }
+        return Math.min(widest, nameMax)
+    }
+
     function rowsOf(places) {
         const found = []
         for (let i = 0; devices && i < devices.count; i++) {
@@ -32,8 +48,28 @@ Popover {
         return found
     }
 
-    width: 440
+    // 440 when every name fits the narrowest column
+    width: 440 + nameWidth - nameMin
     padding: 8
+
+    FontMetrics {
+        id: names
+
+        font.family: Theme.sans
+        font.pixelSize: Theme.textSize
+    }
+
+    Connections {
+        target: root.devices ? root.devices.rows : null
+
+        function onDataChanged() {
+            root.revision++
+        }
+
+        function onModelReset() {
+            root.revision++
+        }
+    }
 
     contentItem: Column {
         id: listColumn
@@ -138,7 +174,7 @@ Popover {
                             }
 
                             Label {
-                                width: 104
+                                width: root.nameWidth
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: entry.device.title
                             }
