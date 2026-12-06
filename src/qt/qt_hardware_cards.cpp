@@ -15,6 +15,7 @@
  *          Copyright 2026 Ali Mosavian.
  */
 #include "qt_hardware_table.hpp"
+#include "qt_hardware_driveforms.hpp"
 #include "qt_hardware_fieldform.hpp"
 #include "qt_hardware_forwarding.hpp"
 
@@ -1612,6 +1613,8 @@ addSound(Table &table, Host &host)
         }
     }
     addSlotButton(table, host, cards, section, tr("Add a sound card"), stored);
+    /* Some cards bring IDE channels of their own */
+    table.parts.add(ideConflictNote(QStringLiteral("sound.ide.conflict"), section));
 
     Part fm(QStringLiteral("sound.fm"), section, QStringLiteral("choice"), tr("FM synth"));
     fm.byDefault = 0;

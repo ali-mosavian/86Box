@@ -46,6 +46,11 @@ struct DriveSlots {
 const QList<DriveSlots> &driveKinds();
 QString                  driveKey(DriveKind kind, int slot);
 
+/* A warning while IDE controllers, a disk controller's or a sound card's,
+   need channels another device already has and will not work, as the old
+   dialog warned at saving */
+parts::Part ideConflictNote(const QString &key, const QString &section);
+
 /* A drive as its part holds it: a map of its settings, empty when the slot
    has none (a floppy drive slot always holds its map, with kind 0 when it
    has no drive) */

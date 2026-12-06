@@ -824,6 +824,7 @@ void
 addStorage(Table &table, Host &host)
 {
     table.section(section, tr("Storage"));
+    table.parts.add(ideConflictNote(QStringLiteral("storage.ide.conflict"), section));
 
     for (const DriveSlots &kinds : driveKinds()) {
         for (int i = 0; i < kinds.count; i++)

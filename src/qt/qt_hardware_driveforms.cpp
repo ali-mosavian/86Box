@@ -2416,6 +2416,24 @@ driveKinds()
     return kinds;
 }
 
+parts::Part
+ideConflictNote(const QString &key, const QString &section)
+{
+    parts::Part note(key, section, QStringLiteral("note"));
+    note.shown = [](const Draft &draft) { return ownersOf(draft, HDD_BUS_IDE).conflictCount > 0; };
+    note.label = [](const Draft &draft) {
+        const Owners o = ownersOf(draft, HDD_BUS_IDE);
+        QStringList  lines;
+        for (int i = 0; i < o.conflictCount; i++)
+            lines.append(conflictText(i, o));
+        return tr("These IDE controllers need channels another device already has, and will not work: %1.").arg(lines.join(QStringLiteral("; ")));
+    };
+    note.extras = [](const Draft &) { return QVariantMap {
+                                          { QStringLiteral("warn"), true }
+ }; };
+    return note;
+}
+
 QString
 driveKey(DriveKind kind, int slot)
 {
