@@ -26,6 +26,25 @@ T.Menu {
         clip: true
         spacing: 1
         currentIndex: control.currentIndex
+        // Takes the keys when the menu opens, so Up can start at the end
+        focus: true
+
+        // Up with nothing highlighted goes to the last entry, as Down goes
+        // to the first; Qt's menu only steps up from a highlighted one
+        Keys.onUpPressed: event => {
+            event.accepted = control.currentIndex < 0 && control.highlightLast()
+        }
+    }
+
+    function highlightLast() {
+        for (let i = count - 1; i >= 0; i--) {
+            const item = itemAt(i)
+            if (item && item.activeFocusOnTab && item.enabled) {
+                currentIndex = i
+                return true
+            }
+        }
+        return false
     }
 
     background: PopoverFrame {

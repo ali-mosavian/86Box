@@ -403,6 +403,40 @@ TEST_F(DeviceStrip, MenuOpensAboveItsButton)
     }
 }
 
+/* Up with nothing highlighted goes to the last entry, as Down goes to the
+   first */
+TEST_F(DeviceStrip, MenuKeysStartFromEitherEnd)
+{
+    open();
+    window->requestActivate();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(window));
+    for (const char *name : { "A: DISK1.IMG", "IDE" }) {
+        for (const Qt::Key key : { Qt::Key_Up, Qt::Key_Down }) {
+            click(button(QString::fromUtf8(name)), Qt::RightButton);
+            QQuickItem *entry = find(overlay(), [](const QQuickItem *item) { return item->inherits("QQuickMenuItem"); });
+            ASSERT_NE(entry, nullptr) << name;
+            QObject *menu = entry->property("menu").value<QObject *>();
+            ASSERT_NE(menu, nullptr) << name;
+
+            /* The enabled entries the keys stop at, first and last */
+            int first = -1, last = -1;
+            for (int i = 0; i < menu->property("count").toInt(); i++) {
+                QQuickItem *item = nullptr;
+                QMetaObject::invokeMethod(menu, "itemAt", Q_RETURN_ARG(QQuickItem *, item), Q_ARG(int, i));
+                if (item && item->activeFocusOnTab() && item->isEnabled()) {
+                    first = (first < 0) ? i : first;
+                    last  = i;
+                }
+            }
+            QTest::keyClick(window, key);
+            settle();
+            EXPECT_EQ(menu->property("currentIndex").toInt(), (key == Qt::Key_Up) ? last : first) << name;
+            QTest::keyClick(window, Qt::Key_Escape);
+            waitClosed();
+        }
+    }
+}
+
 TEST_F(DeviceStrip, ActionsReachInvoke)
 {
     open();
