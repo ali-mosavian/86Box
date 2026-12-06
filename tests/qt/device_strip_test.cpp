@@ -23,6 +23,7 @@
 
 #include <QColor>
 #include <QGuiApplication>
+#include <QMimeData>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -818,6 +819,40 @@ TEST_F(DeviceStrip, DropReachesInsertOfADriveThatTakesIt)
                               Q_ARG(QVariant, QUrl(QStringLiteral("file:///images/notes.txt"))));
     EXPECT_FALSE(result.toBool());
     EXPECT_EQ(inserted.count(), 1);
+}
+
+/* A drop leaves no tip under a pointer that has not moved since; the tip
+   shows again once it does */
+TEST_F(DeviceStrip, NoTipComesUpAfterADropUntilThePointerMoves)
+{
+    const QString tip = QStringLiteral("CD-ROM drive, reading");
+    open();
+    QVariantList rows          = devices->list();
+    QVariantMap  row           = rows.at(2).toMap();
+    row[QStringLiteral("tip")] = tip;
+    rows[2]                    = row;
+    devices->setList(rows);
+    settle();
+    QQuickItem *cd = button(QStringLiteral("D: WIN98SE"));
+    ASSERT_NE(cd, nullptr);
+    const QPoint at = cd->mapToScene(QPointF(cd->width() / 2, cd->height() / 2)).toPoint();
+    QTest::mouseMove(window, at);
+
+    QMimeData data;
+    data.setUrls({ QUrl::fromLocalFile(QStringLiteral("/images/game.iso")) });
+    QDragEnterEvent enter(at, Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(window, &enter);
+    QDragMoveEvent move(at, Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(window, &move);
+    QDropEvent drop(at, Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(window, &drop);
+    ASSERT_TRUE(drop.isAccepted());
+
+    QTest::qWait(1200);
+    EXPECT_FALSE(texts(overlay()).contains(tip));
+
+    QTest::mouseMove(window, at + QPoint(4, 0));
+    EXPECT_TRUE(QTest::qWaitFor([this, &tip] { return texts(overlay()).contains(tip); }, 3000));
 }
 
 TEST_F(DeviceStrip, DraggedFileLightsTheDrivesThatTakeIt)
