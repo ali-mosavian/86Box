@@ -363,6 +363,13 @@ renderer_store(ini_section_t cat)
     ini_section_set_string(cat, "vid_renderer", plat_vidapi_name(vid_api));
 }
 
+const char *
+config_renderer_name(void)
+{
+    /* The app's where the machine's is the same one, as saving keeps it */
+    return renderer_is_apps() ? default_vid_renderer : plat_vidapi_name(vid_api);
+}
+
 /* The MIDI output device */
 static int
 midi_out_of_app(void)

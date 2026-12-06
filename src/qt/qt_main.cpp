@@ -711,6 +711,10 @@ main(int argc, char *argv[])
        alone keeps the machine's, for Start. */
     if (start_vmm || qEnvironmentVariableIsSet("BEIGEBOX_UI_GALLERY"))
         quickMachine.reset();
+    /* Its settings are loaded now: they decide how all its windows draw,
+       the Hardware page's for Start too */
+    if (quickMachine)
+        MachineWindowHost::prepareGraphics();
 #endif
 
     qt_video_input_init();

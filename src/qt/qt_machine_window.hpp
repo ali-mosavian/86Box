@@ -42,6 +42,9 @@ public:
     /* Whether the machine's window can be the Qt Quick one on this
        platform: where its keys and mouse are taken */
     static bool supported();
+    /* How its windows draw, by the machine's renderer settings as they are
+       now: once, before the process's first Qt Quick window */
+    static void prepareGraphics();
 
     /* For the questions asked before the machine runs */
     EmulatorMessages *messages() { return &scene.messages; }

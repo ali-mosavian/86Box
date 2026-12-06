@@ -24,6 +24,7 @@
 #include <iterator>
 
 #include "qt_machine_appsettings.hpp"
+#include "qt_machine_graphics.hpp"
 #include "qt_machine_restart.hpp"
 #include "qt_quick.hpp"
 
@@ -119,6 +120,16 @@ MachineWindowHost::supported()
 }
 
 void
+MachineWindowHost::prepareGraphics()
+{
+    static bool prepared = false;
+    if (prepared)
+        return;
+    prepared = true;
+    MachineGraphics::apply(MachineGraphics::choose(config_renderer_name(), MachineGraphics::available), video_vsync, video_vk_device);
+}
+
+void
 MachineWindowHost::onGui(std::function<void()> work)
 {
     if (QThread::currentThread() == thread())
@@ -138,6 +149,8 @@ MachineWindowHost::showMessagesAlone()
     }
     if (!alone || !scene.messages.messages()->current())
         return;
+    /* A message can come before the machine's window */
+    prepareGraphics();
     messageWindow = quick::loadWindow(&scene.engine, "MessageWindow",
                                       {
                                           { QStringLiteral("messages"),    object(scene.messages.messages()) },
@@ -164,6 +177,7 @@ MachineWindowHost::open()
     videoInputFfmpeg = video_input_ffmpeg;
     soundOutput      = soundOutputNow();
     applyRenderer();
+    prepareGraphics();
 
     window = quick::loadWindow(&scene.engine, "MachineWindow",
                                {

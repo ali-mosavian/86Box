@@ -123,6 +123,22 @@ TEST_F(FollowTheApp, EveryNumberTheAppKeepsIsFollowed)
     EXPECT_EQ(video_vk_device, 0);
 }
 
+/* The machine's window draws by the renderer's name: automatic is the
+   app's alone, so a machine whose renderer is the app's draws by its name */
+TEST_F(FollowTheApp, TheRendererIsNamedAsTheAppsWhereItIsTheSame)
+{
+    default_vid_renderer[0] = '\0';
+    vid_api                 = 0;
+    EXPECT_STREQ(config_renderer_name(), "");
+    vid_api = 1;
+    EXPECT_STREQ(config_renderer_name(), "qt_vulkan");
+    std::strcpy(default_vid_renderer, "qt_vulkan");
+    EXPECT_STREQ(config_renderer_name(), "qt_vulkan");
+    vid_api = 0;
+    EXPECT_STREQ(config_renderer_name(), "default");
+    default_vid_renderer[0] = '\0';
+}
+
 TEST_F(FollowTheApp, TheShapeRendererAndMidiOutputAreFollowed)
 {
     default_screen_shape = 0;

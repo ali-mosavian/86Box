@@ -34,6 +34,10 @@ extern void config_save(void);
 /* Gives the machine the app's settings it keeps none of its own of, such as
    the screen's size: after the app's settings change */
 extern void config_follow_app(void);
+/* The renderer the machine draws with, by its name in the settings: the
+   app's, empty for the automatic one, where the machine's is the same
+   renderer, else the machine's own */
+extern const char *config_renderer_name(void);
 #ifdef USE_VFIO
 extern void config_save_vfio_rom(const char *location, const char *rom_fn, int rom_enable);
 #endif
