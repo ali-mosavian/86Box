@@ -23,6 +23,7 @@
 #include <QWidget>
 #include "qt_vmmanager_serversocket.hpp"
 #include "qt_vmmanager_config.hpp"
+#include "qt_vmmanager_runstate.hpp"
 #include "qt_deviceconfig.hpp"
 
 // This macro helps give us the required `qHash()` function in order to use the
@@ -82,15 +83,7 @@ public:
     // What a configuration holds, in words for the user
     static display_table_t describe(const config_hash_t &config);
 
-    enum class ProcessStatus {
-        Stopped,
-        Running,
-        Paused,
-        PausedWaiting,
-        RunningWaiting,
-        Unknown,
-    };
-    Q_ENUM(ProcessStatus);
+    using ProcessStatus = VMManagerRunState::ProcessStatus;
 
     explicit VMManagerSystem(const QString &sysconfig_file);
     // Default constructor will generate a temporary filename as the config file
@@ -132,6 +125,8 @@ public:
     [[nodiscard]] qint64 processId() const;
     // True while the process was launched only to show the settings dialog
     [[nodiscard]] bool isSettingsOnly() const;
+    // What its process is doing
+    [[nodiscard]] const VMManagerRunState &runState() const { return run; }
 public slots:
     void launch86Box(bool settings = false);
     void launchSettings();
@@ -163,7 +158,6 @@ public:
 
     static QString
                                 processStatusToString(VMManagerSystem::ProcessStatus status);
-    ProcessStatus               process_status;
     [[nodiscard]] QString       getProcessStatusString() const;
     [[nodiscard]] ProcessStatus getProcessStatus() const;
 
@@ -202,8 +196,8 @@ private:
 
     WId id;
 
-    bool serverIsRunning;
-    bool settingsOnly;
+    bool              serverIsRunning;
+    VMManagerRunState run;
     bool startServer();
 
     bool has86BoxBinary();

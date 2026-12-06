@@ -22,6 +22,7 @@
 #include "qt_vmmanager_config.hpp"
 #include "qt_vmmanager_drives.hpp"
 #include "qt_vmmanager_hardware.hpp"
+#include "qt_vmmanager_librarystate.hpp"
 #include "qt_vmmanager_model.hpp"
 #include "qt_vmmanager_setups.hpp"
 #include "qt_vmmanager_store.hpp"
@@ -115,16 +116,7 @@ newestScreenshot(VMManagerSystem *system)
 Library::MachineState
 status(const VMManagerSystem *system)
 {
-    switch (system->getProcessStatus()) {
-        case VMManagerSystem::ProcessStatus::Running:
-        case VMManagerSystem::ProcessStatus::RunningWaiting:
-            return Library::Running;
-        case VMManagerSystem::ProcessStatus::Paused:
-        case VMManagerSystem::ProcessStatus::PausedWaiting:
-            return Library::Paused;
-        default:
-            return Library::Off;
-    }
+    return libraryState(system->runState());
 }
 
 }

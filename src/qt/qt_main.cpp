@@ -591,6 +591,9 @@ runQuickMachine(QApplication &app, MachineWindowHost &host)
         });
 
         manager_socket.sendWinIdMessage(host.windowId());
+        /* From its Hardware page it said it waits; now it runs */
+        manager_socket.clientRunningStateChanged(machine->paused() ? VMManagerProtocol::RunningState::Paused
+                                                                   : VMManagerProtocol::RunningState::Running);
     }
 
     const int ret = runEmulator(app, [] {});

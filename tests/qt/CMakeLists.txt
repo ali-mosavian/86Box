@@ -53,6 +53,14 @@ target_include_directories(vmmanager_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt)
 target_link_libraries(vmmanager_tests PRIVATE Qt6::Core GTest::gtest GTest::gtest_main)
 add_test(NAME VMManager.Base COMMAND vmmanager_tests)
 
+# What the VM manager makes of a machine's process, and the Library's state
+add_executable(vmmanager_runstate_tests vmmanager_runstate_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_runstate.cpp)
+target_include_directories(vmmanager_runstate_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/qt/quick
+    ${CMAKE_SOURCE_DIR}/src/include ${CMAKE_BINARY_DIR}/src/include)
+set_target_properties(vmmanager_runstate_tests PROPERTIES AUTOMOC ON)
+target_link_libraries(vmmanager_runstate_tests PRIVATE Qt6::Core GTest::gtest GTest::gtest_main)
+add_test(NAME VMManagerRunState.Base COMMAND vmmanager_runstate_tests)
+
 # The downloader, on files served from the disk
 find_package(Qt6 COMPONENTS Network REQUIRED)
 add_executable(downloader_tests downloader_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_downloader.cpp

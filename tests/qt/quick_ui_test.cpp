@@ -1228,6 +1228,42 @@ TEST_F(QuickUi, LibraryShowsAMachinesMenuOnARightClick)
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
+/* A machine with only its Hardware page open says so, in its row and its
+   detail, and cannot be removed */
+TEST_F(QuickUi, LibraryShowsAMachineChangingItsHardware)
+{
+    QVariantMap changing;
+    changing.insert("status", Library::ChangingHardware);
+
+    FakeLibrary library;
+    library.add(machine("a", "First", changing));
+    library.last = QStringLiteral("a");
+
+    QQmlEngine engine;
+    const auto object = openLibrary(engine, library);
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    window->requestActivate();
+    settle(window);
+
+    EXPECT_EQ(shownTexts(window).count(QStringLiteral("Changing hardware")), 2);
+    EXPECT_FALSE(shownTexts(window).contains(QStringLiteral("Paused")));
+    EXPECT_FALSE(shownTexts(window).contains(QStringLiteral("Off")));
+
+    ASSERT_TRUE(clickItem(window, textItem(window->contentItem(), QStringLiteral("First")), Qt::RightButton));
+    settle(window);
+    const QQuickItem *remove = findItem(window->contentItem(), itemWith("QQuickMenuItem", "text", QStringLiteral("Remove…")));
+    ASSERT_NE(remove, nullptr);
+    EXPECT_FALSE(remove->isEnabled());
+    QTest::keyClick(window, Qt::Key_Escape);
+    ASSERT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000));
+    QTest::keyClick(window, Qt::Key_Delete);
+    settle(window);
+    EXPECT_FALSE(shownTexts(window).contains(QStringLiteral("Remove First?")));
+    EXPECT_EQ(library.asked, QStringList());
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
 /* The table shows the parts in the columns picked, sorted by the column
    whose title was clicked last, the other way round on a second click */
 TEST_F(QuickUi, LibraryTableShowsThePartsSortedByAnyColumn)

@@ -103,6 +103,8 @@ public:
         Off,
         Running,
         Paused,
+        // Only its Hardware page is open, from the Library
+        ChangingHardware,
     };
     Q_ENUM(MachineState)
 
