@@ -212,6 +212,9 @@ signals:
     void makingChanged();
     /* An image was made and inserted, or making it failed or was cancelled */
     void made(bool ok);
+    /* The image to make is already there, named name: makeImage again with
+       replace true in values makes it over the old one */
+    void imageExists(const QString &name);
     /* Something the user should read, such as why an image did not go in */
     void problem(const QString &text);
     /* The user wants to change a part in Hardware, named by a row's id */

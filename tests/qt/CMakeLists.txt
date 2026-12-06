@@ -99,7 +99,7 @@ add_executable(machine_strip_tests machine_strip_test.cpp machine_drives_stubs.c
 target_include_directories(machine_strip_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include
     ${CMAKE_BINARY_DIR}/src/include)
 set_target_properties(machine_strip_tests PROPERTIES AUTOMOC ON)
-target_link_libraries(machine_strip_tests PRIVATE bbquick Qt6::Gui GTest::gtest)
+target_link_libraries(machine_strip_tests PRIVATE bbquick Qt6::Gui Qt6::Test GTest::gtest)
 add_test(NAME MachineStrip.Base COMMAND machine_strip_tests)
 set_tests_properties(MachineStrip.Base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 

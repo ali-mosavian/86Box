@@ -27,7 +27,11 @@
 #include "qt_machine_strip.hpp"
 
 #include <QCoreApplication>
+#include <QFile>
+#include <QFileInfo>
 #include <QGuiApplication>
+#include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QThread>
 
 #include <cstring>
@@ -187,6 +191,73 @@ TEST_F(MachineStripTest, NetworkMenuNamesTheConnection)
     net_cards_conf[0].net_type = NET_TYPE_NLSWITCH;
     devices->refresh();
     EXPECT_EQ(header().value(QStringLiteral("subtext")).toString(), QStringLiteral("Novell NE2000 · Local Switch"));
+}
+
+/* Making an image over a file asks first, as the old flash dialog did,
+   and makes it over the old one once the user says so */
+TEST_F(MachineStripTest, MakingOverAFileAsksToReplaceIt)
+{
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("tape.cas"));
+    {
+        QFile old(path);
+        ASSERT_TRUE(old.open(QIODevice::WriteOnly));
+        old.write("old tape");
+    }
+    cassette_enable = 1;
+    devices->refresh();
+    const int row = devices->find(QStringLiteral("cassette:0"));
+    ASSERT_GE(row, 0);
+    QSignalSpy asked(devices, &Devices::imageExists);
+    QSignalSpy made(devices, &Devices::made);
+    QSignalSpy problems(devices, &Devices::problem);
+
+    devices->makeImage(row, QStringLiteral("new"), {
+                                                       { QStringLiteral("name"), path }
+    });
+    ASSERT_EQ(asked.count(), 1);
+    EXPECT_EQ(asked.at(0).at(0).toString(), QStringLiteral("tape.cas"));
+    EXPECT_EQ(problems.count(), 0);
+    EXPECT_EQ(made.count(), 0);
+    EXPECT_EQ(QFileInfo(path).size(), 8);
+
+    devices->makeImage(row, QStringLiteral("new"), {
+                                                       { QStringLiteral("name"),    path },
+                                                       { QStringLiteral("replace"), true }
+    });
+    ASSERT_TRUE(made.count() > 0 || made.wait(5000));
+    EXPECT_TRUE(made.at(0).at(0).toBool());
+    EXPECT_EQ(QFileInfo(path).size(), 0);
+    EXPECT_EQ(asked.count(), 1);
+}
+
+/* The image in the drive is not made over while it is in */
+TEST_F(MachineStripTest, MakingOverTheDrivesOwnImageIsRefused)
+{
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("tape.cas"));
+    {
+        QFile old(path);
+        ASSERT_TRUE(old.open(QIODevice::WriteOnly));
+        old.write("old tape");
+    }
+    cassette_enable = 1;
+    std::strcpy(cassette_fname, path.toUtf8().constData());
+    devices->refresh();
+    const int row = devices->find(QStringLiteral("cassette:0"));
+    ASSERT_GE(row, 0);
+    QSignalSpy made(devices, &Devices::made);
+    QSignalSpy problems(devices, &Devices::problem);
+
+    devices->makeImage(row, QStringLiteral("new"), {
+                                                       { QStringLiteral("name"),    path },
+                                                       { QStringLiteral("replace"), true }
+    });
+    ASSERT_EQ(problems.count(), 1);
+    EXPECT_TRUE(problems.at(0).at(0).toString().contains(QStringLiteral("Eject it first")));
+    ASSERT_EQ(made.count(), 1);
+    EXPECT_FALSE(made.at(0).at(0).toBool());
+    EXPECT_EQ(QFileInfo(path).size(), 8);
 }
 
 /* Fast forward plays no sound: the sound row greys, as the old icon did,

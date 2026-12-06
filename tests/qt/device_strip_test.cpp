@@ -825,6 +825,33 @@ TEST_F(DeviceStrip, EachLightLooksItsOwn)
     EXPECT_EQ(looks.size(), 4);
 }
 
+/* A name already taken asks to replace the file, over the dialog, and
+   makes the image again with replace once the user says so */
+TEST_F(DeviceStrip, NewImageDialogAsksBeforeReplacingAFile)
+{
+    open();
+    QSignalSpy asked(devices, &StaticDevices::makeAsked);
+    click(button(QStringLiteral("A: DISK1.IMG")));
+    click(menuItem(QStringLiteral("New blank disk…")));
+    click(find(overlay(), [](const QQuickItem *item) {
+        return item->inherits("QQuickText") && item->property("text").toString() == QStringLiteral("Create and insert");
+    }));
+    ASSERT_EQ(asked.count(), 1);
+    EXPECT_FALSE(asked.at(0).at(2).toMap().contains(QStringLiteral("replace")));
+
+    emit devices->imageExists(QStringLiteral("blank.img"));
+    settle();
+    const QStringList shown = texts(overlay());
+    EXPECT_TRUE(shown.contains(QStringLiteral("blank.img is already there"))) << qPrintable(shown.join(QStringLiteral(", ")));
+    click(find(overlay(), [](const QQuickItem *item) {
+        return item->inherits("QQuickText") && item->property("text").toString() == QStringLiteral("Replace");
+    }));
+    ASSERT_EQ(asked.count(), 2);
+    EXPECT_TRUE(asked.at(1).at(2).toMap().value(QStringLiteral("replace")).toBool());
+    EXPECT_EQ(asked.at(1).at(2).toMap().value(QStringLiteral("name")).toString(), QStringLiteral("blank.img"));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join(QStringLiteral("\n")));
+}
+
 TEST_F(DeviceStrip, NewImageDialogSendsWhatWasFilledIn)
 {
     open();

@@ -789,9 +789,19 @@ MachineDevices::makeImage(int row, const QString &entry, const QVariantMap &valu
 
     const ImageJob::Work work = kind.make(sources[row].index, entry, values, file);
     if (QFile::exists(file)) {
-        emit problem(tr("A file named %1 is already there. Choose another name.").arg(QFileInfo(file).fileName()));
-        emit made(false);
-        return;
+        /* The drive's own image is not made over while it is in */
+        const QString name = QFileInfo(file).fileName();
+        if (fullFile(kind.image(sources[row].index)) == QFileInfo(file).absoluteFilePath()) {
+            emit problem(tr("%1 is in this drive. Eject it first, or choose another name.").arg(name));
+            emit made(false);
+            return;
+        }
+        /* Any other file is replaced once the user says so, as the old
+           dialogs asked */
+        if (!values.value(QStringLiteral("replace")).toBool()) {
+            emit imageExists(name);
+            return;
+        }
     }
 
     making.row       = row;

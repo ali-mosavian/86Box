@@ -70,6 +70,24 @@ Dialog {
             if (ok && root.opened)
                 root.close()
         }
+
+        // A name already taken: replace that file once the user says so
+        function onImageExists(name) {
+            if (!root.visible)
+                return
+            replacing.title = qsTr("%1 is already there").arg(name)
+            replacing.open()
+        }
+    }
+
+    // Over the dialog, in the window's overlay as every dialog is
+    ConfirmDialog {
+        id: replacing
+
+        text: qsTr("The new image takes its place, and what is in it now is lost.")
+        action: qsTr("Replace")
+        canStopAsking: false
+        onConfirmed: root.devices.makeImage(root.row, root.entry, Object.assign({}, root.values, { "replace": true }))
     }
 
     Column {
