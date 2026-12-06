@@ -495,7 +495,8 @@ TEST_F(PreferenceTableTest, ShortcutsAreTheEmulatorsBindings)
 
     /* Where each works, as the emulator's table says: a machine's window
        gives the Library's keys to the program in it. One the emulator adds
-       later works in a machine's window. The three the page shows first. */
+       later works in a machine's window. The three the page shows first
+       all work in a machine's window. */
     QStringList machine;
     QStringList library;
     QStringList featured;
@@ -510,7 +511,7 @@ TEST_F(PreferenceTableTest, ShortcutsAreTheEmulatorsBindings)
     EXPECT_EQ(library, (QStringList { "command_palette", "change_hardware", "next_disk" }));
     EXPECT_EQ(machine.last(), QStringLiteral("new_binding"));
     EXPECT_EQ(names, machine + library);
-    EXPECT_EQ(featured, (QStringList { "release_mouse", "fullscreen", "next_disk" }));
+    EXPECT_EQ(featured, (QStringList { "release_mouse", "fullscreen", "pause" }));
     QStringList titles;
     for (const QVariant &group : shortcuts->groups())
         titles << group.toMap().value(QStringLiteral("title")).toString();

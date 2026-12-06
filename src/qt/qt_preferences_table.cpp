@@ -956,7 +956,7 @@ keyBindings()
         { "release_mouse",        QT_TRANSLATE_NOOP("Shortcuts", "Free the mouse"),                true  },
         { "fullscreen",           QT_TRANSLATE_NOOP("Shortcuts", "Full screen, on and off"),       true  },
         { "toggle_ui_fullscreen", QT_TRANSLATE_NOOP("Shortcuts", "Show the bar in full screen"),   false },
-        { "pause",                QT_TRANSLATE_NOOP("Shortcuts", "Pause and resume"),              false },
+        { "pause",                QT_TRANSLATE_NOOP("Shortcuts", "Pause and resume"),              true  },
         { "screenshot",           QT_TRANSLATE_NOOP("Shortcuts", "Take a screenshot"),             false },
         { "copy_screenshot",      QT_TRANSLATE_NOOP("Shortcuts", "Copy a screenshot"),             false },
         { "raw_screenshot",       QT_TRANSLATE_NOOP("Shortcuts", "Take a raw screenshot"),         false },
@@ -973,7 +973,7 @@ keyBindings()
         { "exit",                 QT_TRANSLATE_NOOP("Shortcuts", "Quit the machine"),              false },
         { "command_palette",      QT_TRANSLATE_NOOP("Shortcuts", "Command palette"),               false },
         { "change_hardware",      QT_TRANSLATE_NOOP("Shortcuts", "Change hardware"),               false },
-        { "next_disk",            QT_TRANSLATE_NOOP("Shortcuts", "Next disk"),                     true  },
+        { "next_disk",            QT_TRANSLATE_NOOP("Shortcuts", "Next disk"),                     false },
     };
 
     QList<int> order;
