@@ -839,7 +839,7 @@ preferences(const Hooks &hooks)
         toggle("update_icons", "screen", QT_TRANSLATE_NOOP("Preferences", "Drive lights follow activity"),
                QT_TRANSLATE_NOOP("Preferences", "Off keeps the device strip still."), &default_update_icons, "Screen", true),
         toggle("usb_activity", "screen", QT_TRANSLATE_NOOP("Preferences", "Show USB activity"), nullptr, &show_usb_activity, "Screen",
-               false),
+               true),
 
         pick("mouse_capture", "keys", Preference::Choice, QT_TRANSLATE_NOOP("Preferences", "Capture the mouse"), nullptr, &mouse_capture_mode,
              "Input", 0,
