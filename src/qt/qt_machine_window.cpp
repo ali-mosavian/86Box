@@ -62,6 +62,7 @@ public:
     void tipChanged(int) override { }
     void textChanged(const QString &) override { }
     void indicatorsChanged() override { }
+    void mediaChanged(int, const QString &) override { }
 };
 
 NoStrip noStrip;

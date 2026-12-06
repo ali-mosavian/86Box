@@ -138,6 +138,8 @@ add_library(ui STATIC
     qt_ui.cpp
     qt_machine_host.cpp
     qt_machine_host.hpp
+    qt_machine_media.cpp
+    qt_machine_media.hpp
 
     qt_mainwindow.cpp
     qt_mainwindow.hpp

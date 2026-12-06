@@ -41,6 +41,9 @@ public:
     /* A device's activity, emptiness or write protection changed; the
        strip reads them from the indicators */
     virtual void indicatorsChanged() = 0;
+    /* A drive's medium changed by the machine's own doing, such as a guest
+       that ejected it, by its status bar tag; with the image it had */
+    virtual void mediaChanged(int tag, const QString &before) = 0;
 };
 
 /* What the hooks ask. Unless said otherwise, a call may come on any

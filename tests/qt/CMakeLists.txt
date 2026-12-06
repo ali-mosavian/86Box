@@ -37,6 +37,14 @@ target_link_libraries(machine_ui_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt
 add_test(NAME MachineUi.Base COMMAND machine_ui_tests)
 set_tests_properties(MachineUi.Base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
 
+# The machine's own media changes, on stand-in drives
+add_executable(machine_media_tests machine_media_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_media.cpp
+    ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_host.cpp)
+target_include_directories(machine_media_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include
+    ${CMAKE_BINARY_DIR}/src/include)
+target_link_libraries(machine_media_tests PRIVATE Qt6::Gui GTest::gtest GTest::gtest_main)
+add_test(NAME MachineMedia.Base COMMAND machine_media_tests)
+
 # The VM manager's parts and the ROM folder, which need no emulator
 add_executable(vmmanager_tests vmmanager_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_drives.cpp
     ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_parts.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_folders.cpp
