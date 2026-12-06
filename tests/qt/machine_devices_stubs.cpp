@@ -51,6 +51,8 @@ void
 resetDevices()
 {
     indicators.clear();
+    for (hard_disk_t &disk : hdd)
+        disk = {};
 }
 
 }

@@ -125,18 +125,44 @@ busShown(int bus)
     }
 }
 
-/* The first disk on a bus, its file and size */
+/* Where a disk sits on its bus, as the old status bar wrote it: channel
+   and drive, SCSI ID and LUN, or the SASI unit */
 QString
-busDetail(int bus)
+diskPlace(const hard_disk_t &disk)
 {
-    QStringList disks;
-    for (int i = 0; i < HDD_NUM; i++) {
-        if ((hdd[i].bus_type != bus) || !hdd[i].fn[0])
-            continue;
-        const QString size = DeviceMenus::diskSize(quint64(hdd[i].tracks) * hdd[i].hpc * hdd[i].spt * 512);
-        disks.append(QStringLiteral("%1 · %2").arg(QFileInfo(QString::fromUtf8(hdd[i].fn)).fileName(), size));
+    switch (disk.bus_type) {
+        case HDD_BUS_SCSI:
+            return QStringLiteral("%1:%2").arg(disk.channel >> 4).arg(disk.channel & 15, 2, 10, QLatin1Char('0'));
+        case HDD_BUS_SASI:
+            return MachineDevices::tr("Unit %1").arg(disk.sasi_channel);
+        default:
+            return QStringLiteral("%1:%2").arg(disk.channel >> 1).arg(disk.channel & 1);
     }
-    return disks.join(QStringLiteral(", "));
+}
+
+/* The disks on a bus: each one's file, size, place and geometry, for the
+   device list, and the old tooltip's lines for the tip */
+struct BusDisks {
+    QString detail;
+    QString lines;
+};
+
+BusDisks
+busDisks(int bus)
+{
+    QStringList details;
+    QString     lines;
+    for (int i = 0; i < HDD_NUM; i++) {
+        const hard_disk_t &disk = hdd[i];
+        if ((disk.bus_type != bus) || !disk.fn[0])
+            continue;
+        const QString size = DeviceMenus::diskSize(quint64(disk.tracks) * disk.hpc * disk.spt * 512);
+        const QString file = QFileInfo(QString::fromUtf8(disk.fn)).fileName();
+        const QString chs  = QStringLiteral("%1:%2:%3").arg(disk.tracks).arg(disk.hpc).arg(disk.spt);
+        details.append(MachineDevices::tr("%1 · %2 · %3 · C:H:S %4").arg(file, size, diskPlace(disk), chs));
+        lines += MachineDevices::tr("\n%1: %2 (C:H:S = %3, %4)").arg(diskPlace(disk), file, chs, size);
+    }
+    return { details.join(QStringLiteral(", ")), lines };
 }
 
 /* A light from flags that may be latched; a drive without a medium is empty */
@@ -386,7 +412,8 @@ MachineDevices::rowOf(const Source &source) const
                 const QString name  = QString::fromLatin1(std::find_if(std::begin(hardDiskBuses), std::end(hardDiskBuses),
                                                                        [&source](const HardDiskBus &bus) { return bus.bus == source.kind; })
                                                               ->name);
-                const int     light = lightOf(source.flags & ~IND_EMPTY);
+                const int      light = lightOf(source.flags & ~IND_EMPTY);
+                const BusDisks disks = busDisks(source.kind);
                 return {
                     { QStringLiteral("id"), QStringLiteral("hdd:%1").arg(name.toLower()) },
                     { QStringLiteral("kind"), QStringLiteral("bus") },
@@ -394,11 +421,11 @@ MachineDevices::rowOf(const Source &source) const
                     { QStringLiteral("label"), name },
                     { QStringLiteral("title"), tr("%1 hard disks").arg(name) },
                     { QStringLiteral("iconName"), QStringLiteral("hdd") },
-                    { QStringLiteral("detail"), busDetail(source.kind) },
+                    { QStringLiteral("detail"), disks.detail },
                     { QStringLiteral("light"), light },
                     { QStringLiteral("status"), DeviceMenus::word(light) },
                     { QStringLiteral("opens"), Devices::ByFirstEntry },
-                    { QStringLiteral("tip"), tr("%1 hard disks, %2").arg(name, DeviceMenus::word(light).toLower()) },
+                    { QStringLiteral("tip"), tr("%1 hard disks, %2").arg(name, DeviceMenus::word(light).toLower()) + disks.lines },
                     { QStringLiteral("menu"), QVariantList { action(QStringLiteral("hardware"), tr("Open Hardware at the hard disks"), QStringLiteral("sliders")) } }
                 };
             }

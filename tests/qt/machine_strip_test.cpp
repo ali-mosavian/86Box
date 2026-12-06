@@ -22,6 +22,7 @@
 #include "machine_drives_stubs.hpp"
 #include "machine_fakes.hpp"
 #include "qstring_print.hpp"
+#include "qt_machine_devicemenus.hpp"
 #include "qt_machine_devices.hpp"
 #include "qt_machine_strip.hpp"
 
@@ -39,6 +40,7 @@ extern "C" {
 #include <86box/device.h>
 #include <86box/timer.h>
 #include <86box/cassette.h>
+#include <86box/hdd.h>
 #include <86box/indicator.h>
 #include <86box/sound.h>
 }
@@ -144,6 +146,27 @@ TEST_F(MachineStripTest, SoundFollowsTheMachine)
     sound->setMuted(false);
     EXPECT_EQ(sound_muted, 0);
     EXPECT_GE(changes, 1);
+}
+
+/* A hard disk bus says where each disk sits and its geometry, as the old
+   status bar's tooltip did */
+TEST_F(MachineStripTest, HardDisksShowTheirPlaceAndGeometry)
+{
+    hdd[0].bus_type = HDD_BUS_SCSI;
+    hdd[0].channel  = 0x12;
+    hdd[0].tracks   = 1024;
+    hdd[0].hpc      = 16;
+    hdd[0].spt      = 63;
+    std::strcpy(hdd[0].fn, "/vm/win98.vhd");
+    devices->refresh();
+
+    const int row = devices->find(QStringLiteral("hdd:scsi"));
+    ASSERT_GE(row, 0);
+    const QVariantMap bus  = devices->row(row);
+    const QString     size = DeviceMenus::diskSize(1024ull * 16 * 63 * 512);
+    EXPECT_EQ(bus.value(QStringLiteral("detail")).toString(), QStringLiteral("win98.vhd · %1 · 1:02 · C:H:S 1024:16:63").arg(size));
+    EXPECT_TRUE(bus.value(QStringLiteral("tip")).toString().contains(QStringLiteral("\n1:02: win98.vhd (C:H:S = 1024:16:63, %1)").arg(size)))
+        << qPrintable(bus.value(QStringLiteral("tip")).toString());
 }
 
 /* Fast forward plays no sound: the sound row greys, as the old icon did,
