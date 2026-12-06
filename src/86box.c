@@ -397,7 +397,8 @@ struct accelKey def_acc_keys[NUM_ACCELS] = {
     {
         .name="next_disk",
         .desc="Next disk",
-        .seq="Ctrl+PgDown"
+        .seq="Ctrl+PgDown",
+        .where=ACCEL_LIBRARY
     },
     {
         .name="paste_as_typing",
@@ -407,12 +408,14 @@ struct accelKey def_acc_keys[NUM_ACCELS] = {
     {
         .name="command_palette",
         .desc="Command palette",
-        .seq="Ctrl+K"
+        .seq="Ctrl+K",
+        .where=ACCEL_LIBRARY
     },
     {
         .name="change_hardware",
         .desc="Change hardware",
-        .seq="Ctrl+E"
+        .seq="Ctrl+E",
+        .where=ACCEL_LIBRARY
     }
 };
 
@@ -1515,6 +1518,7 @@ usage:
         strcpy(acc_keys[x].name, def_acc_keys[x].name);
         strcpy(acc_keys[x].desc, def_acc_keys[x].desc);
         strcpy(acc_keys[x].seq, def_acc_keys[x].seq);
+        acc_keys[x].where = def_acc_keys[x].where;
     }
 
     /* Load the global configuration file. */

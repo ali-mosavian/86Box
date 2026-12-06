@@ -895,8 +895,8 @@ QList<Shortcuts::GroupTitle>
 shortcutGroups()
 {
     return {
-        { QStringLiteral("machine"),    QT_TRANSLATE_NOOP("Shortcuts", "In a machine's window") },
-        { QStringLiteral("everywhere"), QT_TRANSLATE_NOOP("Shortcuts", "Everywhere")            },
+        { QStringLiteral("machine"), QT_TRANSLATE_NOOP("Shortcuts", "In a machine's window") },
+        { QStringLiteral("library"), QT_TRANSLATE_NOOP("Shortcuts", "In the Library")        },
     };
 }
 
@@ -904,35 +904,34 @@ QList<KeyBinding>
 keyBindings()
 {
     /* What each of the emulator's bindings is called here, in the order
-       shown, and where it works; one the emulator adds later shows under its
-       own name, in a machine's window */
+       shown; one the emulator adds later shows under its own name. The
+       emulator's table says where each works, which is its group. */
     const struct {
         const char *name;
         const char *label;
         bool        featured;
-        const char *group;
     } shown[] = {
-        { "release_mouse",        QT_TRANSLATE_NOOP("Shortcuts", "Free the mouse"),                true,  "machine"    },
-        { "fullscreen",           QT_TRANSLATE_NOOP("Shortcuts", "Full screen, on and off"),       true,  "machine"    },
-        { "toggle_ui_fullscreen", QT_TRANSLATE_NOOP("Shortcuts", "Show the bar in full screen"),   false, "machine"    },
-        { "pause",                QT_TRANSLATE_NOOP("Shortcuts", "Pause and resume"),              false, "machine"    },
-        { "next_disk",            QT_TRANSLATE_NOOP("Shortcuts", "Next disk"),                     true,  "machine"    },
-        { "screenshot",           QT_TRANSLATE_NOOP("Shortcuts", "Take a screenshot"),             false, "machine"    },
-        { "copy_screenshot",      QT_TRANSLATE_NOOP("Shortcuts", "Copy a screenshot"),             false, "machine"    },
-        { "raw_screenshot",       QT_TRANSLATE_NOOP("Shortcuts", "Take a raw screenshot"),         false, "machine"    },
-        { "copy_raw_screenshot",  QT_TRANSLATE_NOOP("Shortcuts", "Copy a raw screenshot"),         false, "machine"    },
-        { "send_ctrl_alt_del",    QT_TRANSLATE_NOOP("Shortcuts", "Send Ctrl+Alt+Del"),             false, "machine"    },
-        { "send_ctrl_alt_esc",    QT_TRANSLATE_NOOP("Shortcuts", "Send Ctrl+Alt+Esc"),             false, "machine"    },
-        { "paste_as_typing",      QT_TRANSLATE_NOOP("Shortcuts", "Paste as typing"),               false, "machine"    },
-        { "hard_reset",           QT_TRANSLATE_NOOP("Shortcuts", "Restart the machine"),           false, "machine"    },
-        { "mute",                 QT_TRANSLATE_NOOP("Shortcuts", "Mute"),                          false, "machine"    },
-        { "fast_forward",         QT_TRANSLATE_NOOP("Shortcuts", "Fast forward"),                  false, "machine"    },
-        { "force_interpretation", QT_TRANSLATE_NOOP("Shortcuts", "Force the slow CPU mode"),       false, "machine"    },
-        { "nmi",                  QT_TRANSLATE_NOOP("Shortcuts", "Send a non-maskable interrupt"), false, "machine"    },
-        { "toggle_osd",           QT_TRANSLATE_NOOP("Shortcuts", "Show the on-screen display"),    false, "machine"    },
-        { "exit",                 QT_TRANSLATE_NOOP("Shortcuts", "Quit the machine"),              false, "machine"    },
-        { "command_palette",      QT_TRANSLATE_NOOP("Shortcuts", "Command palette"),               false, "everywhere" },
-        { "change_hardware",      QT_TRANSLATE_NOOP("Shortcuts", "Change hardware"),               false, "everywhere" },
+        { "release_mouse",        QT_TRANSLATE_NOOP("Shortcuts", "Free the mouse"),                true  },
+        { "fullscreen",           QT_TRANSLATE_NOOP("Shortcuts", "Full screen, on and off"),       true  },
+        { "toggle_ui_fullscreen", QT_TRANSLATE_NOOP("Shortcuts", "Show the bar in full screen"),   false },
+        { "pause",                QT_TRANSLATE_NOOP("Shortcuts", "Pause and resume"),              false },
+        { "screenshot",           QT_TRANSLATE_NOOP("Shortcuts", "Take a screenshot"),             false },
+        { "copy_screenshot",      QT_TRANSLATE_NOOP("Shortcuts", "Copy a screenshot"),             false },
+        { "raw_screenshot",       QT_TRANSLATE_NOOP("Shortcuts", "Take a raw screenshot"),         false },
+        { "copy_raw_screenshot",  QT_TRANSLATE_NOOP("Shortcuts", "Copy a raw screenshot"),         false },
+        { "send_ctrl_alt_del",    QT_TRANSLATE_NOOP("Shortcuts", "Send Ctrl+Alt+Del"),             false },
+        { "send_ctrl_alt_esc",    QT_TRANSLATE_NOOP("Shortcuts", "Send Ctrl+Alt+Esc"),             false },
+        { "paste_as_typing",      QT_TRANSLATE_NOOP("Shortcuts", "Paste as typing"),               false },
+        { "hard_reset",           QT_TRANSLATE_NOOP("Shortcuts", "Restart the machine"),           false },
+        { "mute",                 QT_TRANSLATE_NOOP("Shortcuts", "Mute"),                          false },
+        { "fast_forward",         QT_TRANSLATE_NOOP("Shortcuts", "Fast forward"),                  false },
+        { "force_interpretation", QT_TRANSLATE_NOOP("Shortcuts", "Force the slow CPU mode"),       false },
+        { "nmi",                  QT_TRANSLATE_NOOP("Shortcuts", "Send a non-maskable interrupt"), false },
+        { "toggle_osd",           QT_TRANSLATE_NOOP("Shortcuts", "Show the on-screen display"),    false },
+        { "exit",                 QT_TRANSLATE_NOOP("Shortcuts", "Quit the machine"),              false },
+        { "command_palette",      QT_TRANSLATE_NOOP("Shortcuts", "Command palette"),               false },
+        { "change_hardware",      QT_TRANSLATE_NOOP("Shortcuts", "Change hardware"),               false },
+        { "next_disk",            QT_TRANSLATE_NOOP("Shortcuts", "Next disk"),                     true  },
     };
 
     QList<int> order;
@@ -949,13 +948,12 @@ keyBindings()
         KeyBinding binding;
         binding.name            = QString::fromUtf8(def_acc_keys[at].name);
         binding.label           = def_acc_keys[at].desc;
-        binding.group           = QStringLiteral("machine");
+        binding.group           = (def_acc_keys[at].where == ACCEL_LIBRARY) ? QStringLiteral("library") : QStringLiteral("machine");
         binding.defaultSequence = QString::fromUtf8(def_acc_keys[at].seq);
         for (const auto &entry : shown)
             if (binding.name == QLatin1String(entry.name)) {
                 binding.label    = entry.label;
                 binding.featured = entry.featured;
-                binding.group    = QLatin1String(entry.group);
             }
         binding.read  = [at] { return QString::fromUtf8(acc_keys[at].seq); };
         binding.write = [at](const QString &sequence) {
@@ -964,6 +962,10 @@ keyBindings()
         };
         table.append(binding);
     }
+    /* A machine's window's first, so one the emulator adds later joins them */
+    std::stable_sort(table.begin(), table.end(), [](const KeyBinding &a, const KeyBinding &b) {
+        return a.group == QLatin1String("machine") && b.group != QLatin1String("machine");
+    });
     return table;
 }
 

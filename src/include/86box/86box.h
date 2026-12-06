@@ -392,7 +392,12 @@ struct accelKey {
 	char name[64];
 	char desc[64];
 	char seq[64];
+	int  where; /* where the keys work: ACCEL_MACHINE_WINDOW or ACCEL_LIBRARY */
 };
+/* A machine's window takes the keys */
+#define ACCEL_MACHINE_WINDOW 0
+/* Only the Library takes them; a machine's window passes them to the guest */
+#define ACCEL_LIBRARY        1
 #define NUM_ACCELS 21
 extern struct accelKey acc_keys[NUM_ACCELS];
 extern struct accelKey def_acc_keys[NUM_ACCELS];

@@ -410,6 +410,38 @@ TEST_F(PreferencesUi, AllShortcutsListsEveryOne)
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
+/* The full list says where each shortcut works: some only in the Library,
+   as a machine's window gives their keys to the program in it */
+TEST_F(PreferencesUi, AllShortcutsSayWhereEachWorks)
+{
+    KeyBinding palette = binding("command_palette", "Command palette", "Ctrl+K", false);
+    palette.group      = QStringLiteral("library");
+    const QList<Shortcuts::GroupTitle> groups {
+        { QStringLiteral("machine"), "In a machine's window" },
+        { QStringLiteral("library"), "In the Library"        },
+    };
+    const QList<KeyBinding>              bindings { binding("release_mouse", "Free the mouse", "Ctrl+End", true), palette };
+    const QList<AppPreferences::Section> sections {
+        { QStringLiteral("keys"), "Mouse and keyboard" }
+    };
+    preferences          = std::make_unique<AppPreferences>(sections, QList<Preference> {}, new Shortcuts(groups, bindings), QStringLiteral("keys"));
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+
+    ASSERT_TRUE(clickText(window, QStringLiteral("All 2 shortcut(s)…")));
+    settle(window);
+    QQuickItem *inWindow  = textItem(window->contentItem(), QStringLiteral("In a machine's window"));
+    QQuickItem *inLibrary = textItem(window->contentItem(), QStringLiteral("In the Library"));
+    QQuickItem *mouse     = shortcutRowOf(window->contentItem(), "release_mouse", true);
+    QQuickItem *palettes  = shortcutRowOf(window->contentItem(), "command_palette", true);
+    ASSERT_TRUE(inWindow && inLibrary && mouse && palettes);
+    const auto top = [](QQuickItem *item) { return item->mapToScene(QPointF()).y(); };
+    EXPECT_LT(top(inWindow), top(mouse));
+    EXPECT_LT(top(mouse), top(inLibrary));
+    EXPECT_LT(top(inLibrary), top(palettes));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
 /* Reset all asks first, then gives every preference and shortcut its default */
 TEST_F(PreferencesUi, ResetAllAsksFirst)
 {
