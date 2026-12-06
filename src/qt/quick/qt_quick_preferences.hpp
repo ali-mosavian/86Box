@@ -28,6 +28,22 @@
 
 #include <functional>
 
+/* A whole number typed after a Choice, such as a width or a frame rate,
+   with a value of its own. Texts are untranslated. */
+struct PreferenceField {
+    /* What it is, such as "Width", and its unit, such as "px" */
+    const char *name = "";
+    const char *unit = nullptr;
+    /* A text before it, such as the "×" between a width and a height */
+    const char *before = nullptr;
+    int         from   = 0;
+    int         to     = 0;
+    int         step   = 1;
+
+    std::function<int()>     read;
+    std::function<void(int)> write;
+};
+
 /* One preference: where it is shown, how it is changed and where its value
    lives. Texts are untranslated; the model translates them as it shows
    them. read and write work on the app's setting, write saving it too. */
@@ -66,6 +82,11 @@ struct Preference {
     QVariantMap range;
     /* For a File: what an empty path shows */
     const char *placeholder = nullptr;
+    /* For a Choice: numbers typed after it. They count while its value is
+       fieldsWhen and are dimmed otherwise, or hidden with hideFields. */
+    QList<PreferenceField> fields;
+    QVariant               fieldsWhen;
+    bool                   hideFields = false;
     /* Buttons after the control, as maps of id, text (untranslated),
        optionally kind ("quiet"), and optionally ask, a question the user
        answers first, as a map of title, text and button (untranslated); act
@@ -80,7 +101,9 @@ struct Preference {
 /* The preferences as rows, one per descriptor, in the table's order. Roles:
    key, section, label, detail, kind, choices, value, defaultValue, editable
    (whether it can be changed now), disabledNote, range, placeholder, actions,
-   status, and search, every text of the row in one, for finding it. */
+   status, fields (maps of name, unit, before, from, to, step, when and
+   hide), fieldValues (their numbers), and search, every text of the row in
+   one, for finding it. */
 class PreferenceModel final : public QAbstractListModel {
     Q_OBJECT
 
@@ -100,6 +123,8 @@ public:
         Placeholder,
         Actions,
         Status,
+        Fields,
+        FieldValues,
         Search,
     };
 
@@ -115,6 +140,9 @@ public:
        cannot be changed now. Returns whether it wrote it. */
     bool set(const QString &key, const QVariant &value);
     void act(const QString &key, const QString &action);
+    /* Writes a number of a preference's fields, kept to its range, while
+       they count. Returns whether it wrote it. */
+    bool setField(const QString &key, int field, int value);
     /* Gives every preference that has one its default value */
     void resetAll();
     /* Reads every value again, as after another process changed them, and
@@ -129,10 +157,12 @@ private:
         bool         enabled;
         QVariantMap  status;
         QVariantList actions;
+        QVariantList fieldValues;
 
         bool operator==(const Shown &other) const
         {
-            return (value == other.value) && (enabled == other.enabled) && (status == other.status) && (actions == other.actions);
+            return (value == other.value) && (enabled == other.enabled) && (status == other.status) && (actions == other.actions)
+                && (fieldValues == other.fieldValues);
         }
     };
 
@@ -177,6 +207,9 @@ public:
     Q_INVOKABLE bool set(const QString &key, const QVariant &value);
     /* Runs one of a preference's actions */
     Q_INVOKABLE void act(const QString &key, const QString &action);
+    /* Changes a number typed after a preference's choice; false when it
+       was not changed */
+    Q_INVOKABLE bool setField(const QString &key, int field, int value);
     /* Gives every preference and shortcut its default */
     Q_INVOKABLE void resetAll();
     /* Reads every preference again, as after another process changed them */

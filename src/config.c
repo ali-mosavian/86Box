@@ -274,6 +274,13 @@ load_global_screen(void)
 
     snprintf(default_shader_preset, sizeof(default_shader_preset), "%s", ini_section_get_string(cat, "shader_preset", ""));
     snprintf(default_vid_renderer, sizeof(default_vid_renderer), "%s", ini_section_get_string(cat, "vid_renderer", ""));
+
+    /* The exact size in a window, kept to what a machine takes */
+    default_fixed_size_x = 640;
+    default_fixed_size_y = 480;
+    sscanf(ini_section_get_string(cat, "window_fixed_res", "640x480"), "%ix%i", &default_fixed_size_x, &default_fixed_size_y);
+    default_fixed_size_x = MIN(MAX(default_fixed_size_x, 120), 2048);
+    default_fixed_size_y = MIN(MAX(default_fixed_size_y, 120), 2048);
 }
 
 static void
@@ -3685,6 +3692,13 @@ save_global_screen(void)
         ini_section_set_string(cat, "vid_renderer", default_vid_renderer);
     else
         ini_section_delete_var(cat, "vid_renderer");
+
+    if ((default_fixed_size_x != 640) || (default_fixed_size_y != 480)) {
+        char res[32];
+        snprintf(res, sizeof(res), "%ix%i", default_fixed_size_x, default_fixed_size_y);
+        ini_section_set_string(cat, "window_fixed_res", res);
+    } else
+        ini_section_delete_var(cat, "window_fixed_res");
 
     ini_delete_section_if_empty(global, cat);
 }

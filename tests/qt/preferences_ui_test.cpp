@@ -483,6 +483,75 @@ TEST_F(PreferencesUi, AButtonWithAQuestionAsksFirst)
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
+/* Numbers typed after a choice count only with the choice they belong to:
+   dimmed otherwise, or hidden until it is picked */
+TEST_F(PreferencesUi, AChoiceTakesNumbersAfterIt)
+{
+    values.insert("rate", -1);
+    values.insert("fps", 60);
+    values.insert("size", 1);
+    values.insert("width", 640);
+    values.insert("height", 480);
+    const auto number = [this](const char *key, const char *name, const char *unit, const char *before, int from, int to) {
+        PreferenceField field;
+        field.name   = name;
+        field.unit   = unit;
+        field.before = before;
+        field.from   = from;
+        field.to     = to;
+        field.read   = [this, key] { return values.value(QString::fromLatin1(key)).toInt(); };
+        field.write  = [this, key](int number) { values.insert(QString::fromLatin1(key), number); };
+        return field;
+    };
+
+    Preference rate = row("rate", "look", Preference::Choice, "Frame timing");
+    rate.choices    = [] { return QVariantList { choice(-1, "Follow the machine's refresh"), choice(0, "A steady rate") }; };
+    rate.fields     = { number("fps", "Frames per second", "fps", nullptr, 15, 240) };
+    rate.fieldsWhen = 0;
+    Preference size = row("size", "look", Preference::Choice, "Size in a window");
+    size.choices    = [] { return QVariantList { choice(1, "1×"), choice(-2, "An exact size") }; };
+    size.fields     = { number("width", "Width", "px", nullptr, 120, 2048), number("height", "Height", "px", "×", 120, 2048) };
+    size.fieldsWhen = -2;
+    size.hideFields = true;
+    const QList<AppPreferences::Section> sections {
+        { QStringLiteral("look"), "Appearance" }
+    };
+    preferences          = std::make_unique<AppPreferences>(sections, QList<Preference> { rate, size });
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+
+    const auto fieldsOf = [window](const char *key) {
+        return findItems(rowOf(window, key), [](const QQuickItem *item) { return QByteArray(item->metaObject()->className()).startsWith("NumberField"); });
+    };
+    QList<QQuickItem *> fps = fieldsOf("rate");
+    ASSERT_EQ(fps.size(), 1);
+    EXPECT_FALSE(fps.first()->isEnabled());
+    EXPECT_EQ(fps.first()->property("text").toString(), QStringLiteral("60"));
+    EXPECT_TRUE(fieldsOf("size").isEmpty());
+
+    /* Picked, the rate takes a number typed and Enter */
+    EXPECT_TRUE(preferences->set(QStringLiteral("rate"), 0));
+    settle(window);
+    ASSERT_TRUE(fps.first()->isEnabled());
+    fps.first()->forceActiveFocus();
+    for (const char key : { '7', '5' })
+        QTest::keyClick(window, key);
+    QTest::keyClick(window, Qt::Key_Return);
+    EXPECT_EQ(values.value("fps"), 75);
+
+    /* An exact size shows its width and height, and the keys step them */
+    EXPECT_TRUE(preferences->set(QStringLiteral("size"), -2));
+    settle(window);
+    QList<QQuickItem *> size2 = fieldsOf("size");
+    ASSERT_EQ(size2.size(), 2);
+    EXPECT_TRUE(shownTexts(rowOf(window, "size")).contains(QString::fromUtf8("×")));
+    size2.last()->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_PageUp);
+    EXPECT_EQ(values.value("height"), 490);
+    EXPECT_EQ(size2.last()->property("text").toString(), QStringLiteral("490"));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
 int
 main(int argc, char **argv)
 {

@@ -22,6 +22,8 @@
 #include <QEvent>
 #include <QUrl>
 
+#include <algorithm>
+
 namespace {
 
 QString
@@ -54,6 +56,24 @@ translatedActions(const QVariantList &actions)
     return shown;
 }
 
+/* The fields after a choice, as the row shows them */
+QVariantList
+fieldList(const Preference &preference)
+{
+    QVariantList list;
+    for (const PreferenceField &field : preference.fields)
+        list.append(QVariantMap {
+            { QStringLiteral("name"),   translated(field.name)   },
+            { QStringLiteral("unit"),   translated(field.unit)   },
+            { QStringLiteral("before"), translated(field.before) },
+            { QStringLiteral("from"),   field.from               },
+            { QStringLiteral("to"),     field.to                 },
+            { QStringLiteral("step"),   field.step               },
+            { QStringLiteral("when"),   preference.fieldsWhen    },
+            { QStringLiteral("hide"),   preference.hideFields    },
+        });
+    return list;
+}
 }
 
 PreferenceModel::PreferenceModel(const QList<Preference> &table, QObject *parent)
@@ -67,11 +87,15 @@ PreferenceModel::PreferenceModel(const QList<Preference> &table, QObject *parent
 PreferenceModel::Shown
 PreferenceModel::read(const Preference &preference) const
 {
+    QVariantList numbers;
+    for (const PreferenceField &field : preference.fields)
+        numbers.append(field.read ? field.read() : 0);
     return {
         preference.read ? preference.read() : QVariant(),
         preference.enabled ? preference.enabled() : true,
         preference.status ? preference.status() : QVariantMap(),
         preference.actions ? translatedActions(preference.actions()) : QVariantList(),
+        numbers,
     };
 }
 
@@ -118,6 +142,10 @@ PreferenceModel::data(const QModelIndex &index, int role) const
             return now.actions;
         case Status:
             return now.status;
+        case Fields:
+            return fieldList(preference);
+        case FieldValues:
+            return now.fieldValues;
         case Search:
             {
                 QStringList texts { translated(preference.label), translated(preference.detail) };
@@ -149,6 +177,8 @@ PreferenceModel::roleNames() const
         { Placeholder,  "placeholder"  },
         { Actions,      "actions"      },
         { Status,       "status"       },
+        { Fields,       "fields"       },
+        { FieldValues,  "fieldValues"  },
         { Search,       "search"       },
     };
 }
@@ -189,6 +219,25 @@ PreferenceModel::act(const QString &key, const QString &action)
     reload();
 }
 
+bool
+PreferenceModel::setField(const QString &key, int field, int value)
+{
+    const int at = row(key);
+    if ((at < 0) || (field < 0) || (field >= table.at(at).fields.size()))
+        return false;
+
+    const Preference      &preference = table.at(at);
+    const PreferenceField &number     = preference.fields.at(field);
+    const int              kept       = std::clamp(value, number.from, number.to);
+    if (!number.write || !shown.at(at).enabled || (shown.at(at).value != preference.fieldsWhen)
+        || (shown.at(at).fieldValues.value(field).toInt() == kept))
+        return false;
+
+    number.write(kept);
+    reload();
+    return true;
+}
+
 void
 PreferenceModel::resetAll()
 {
@@ -210,7 +259,7 @@ PreferenceModel::reload()
         if (now == shown.at(i))
             continue;
         shown[i] = now;
-        emit dataChanged(index(i), index(i), { Value, Enabled, DisabledNote, Status, Actions });
+        emit dataChanged(index(i), index(i), { Value, Enabled, DisabledNote, Status, Actions, FieldValues });
     }
 }
 
@@ -262,6 +311,15 @@ void
 AppPreferences::act(const QString &key, const QString &action)
 {
     model->act(key, action);
+}
+
+bool
+AppPreferences::setField(const QString &key, int field, int value)
+{
+    if (!model->setField(key, field, value))
+        return false;
+    emit changed();
+    return true;
 }
 
 void

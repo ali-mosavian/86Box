@@ -342,18 +342,76 @@ namespace {
         return preference;
     }
 
+    /* A number typed after a choice, kept in an int of the emulator's and
+       saved as name in the global configuration's section head */
+    PreferenceField
+    number(const char *label, const char *unit, int from, int to, int *variable, const char *head, const char *name,
+           const std::function<int()> &read = {})
+    {
+        PreferenceField field;
+        field.name  = label;
+        field.unit  = unit;
+        field.from  = from;
+        field.to    = to;
+        field.read  = read ? read : [variable] { return *variable; };
+        field.write = [variable, head, name](int value) {
+            *variable = value;
+            save(head, QLatin1String(name));
+        };
+        return field;
+    }
+
     /* The machine's own refresh, or a steady rate */
     Preference
     frameTiming()
     {
+        /* The rate is the choice's number: -1 follows the machine, a
+           steady rate is 0 here and the rate typed after it */
         Preference preference = stored("video_framerate", "advanced", Preference::Choice, QT_TRANSLATE_NOOP("Preferences", "Frame timing"),
-                                       QT_TRANSLATE_NOOP("Preferences", "Or a steady rate."), &default_video_framerate, "Screen", -1);
-        preference.choices    = [] {
-            QVariantList list { choice(-1, tr("Follow the machine's refresh")) };
-            for (const int rate : { 30, 50, 60, 70, 75, 100, 120, 144 })
-                list.append(choice(rate, tr("%1 fps").arg(rate)));
-            return list;
+                                       QT_TRANSLATE_NOOP("Preferences", "Or a steady rate you set."), &default_video_framerate, "Screen",
+                                       -1);
+        preference.read       = [] { return (default_video_framerate > 0) ? 0 : -1; };
+        preference.write      = [](const QVariant &value) {
+            default_video_framerate = (value.toInt() < 0) ? -1 : 60;
+            save("Screen", QStringLiteral("video_framerate"));
         };
+        preference.choices    = [] { return QVariantList { choice(-1, tr("Follow the machine's refresh")), choice(0, tr("A steady rate")) }; };
+        preference.fields     = { number(QT_TRANSLATE_NOOP("Preferences", "Frames per second"), QT_TRANSLATE_NOOP("Preferences", "fps"), 15,
+                                         240, &default_video_framerate, "Screen", "video_framerate",
+                                         [] { return (default_video_framerate > 0) ? default_video_framerate : 60; }) };
+        preference.fieldsWhen = 0;
+        return preference;
+    }
+
+    /* The size of a machine's screen in a window: fitting it, in steps, or
+       an exact size typed after the choice */
+    Preference
+    windowSize()
+    {
+        const QList<QPair<int, const char *>> sizes {
+            { -1, QT_TRANSLATE_NOOP("Preferences", "Fit the window") },
+            { 0,  QT_TRANSLATE_NOOP("Preferences", "0.5×")          },
+            { 1,  QT_TRANSLATE_NOOP("Preferences", "1×")            },
+            { 2,  QT_TRANSLATE_NOOP("Preferences", "1.5×")          },
+            { 3,  QT_TRANSLATE_NOOP("Preferences", "2×")            },
+            { 4,  QT_TRANSLATE_NOOP("Preferences", "3×")            },
+            { 5,  QT_TRANSLATE_NOOP("Preferences", "4×")            },
+            { 6,  QT_TRANSLATE_NOOP("Preferences", "5×")            },
+            { 7,  QT_TRANSLATE_NOOP("Preferences", "6×")            },
+            { 8,  QT_TRANSLATE_NOOP("Preferences", "7×")            },
+            { 9,  QT_TRANSLATE_NOOP("Preferences", "8×")            },
+            { -2, QT_TRANSLATE_NOOP("Preferences", "An exact size")  },
+        };
+        Preference      preference = pick("scale", "screen", Preference::Choice, QT_TRANSLATE_NOOP("Preferences", "Size in a window"),
+                                          QT_TRANSLATE_NOOP("Preferences", "Fit follows the window. Whole steps keep every pixel the same size."),
+                                          &default_scale, "Screen", 1, sizes);
+        const char     *unit       = QT_TRANSLATE_NOOP("Preferences", "px");
+        PreferenceField width      = number(QT_TRANSLATE_NOOP("Preferences", "Width"), unit, 120, 2048, &default_fixed_size_x, "Screen", "window_fixed_res");
+        PreferenceField height     = number(QT_TRANSLATE_NOOP("Preferences", "Height"), unit, 120, 2048, &default_fixed_size_y, "Screen", "window_fixed_res");
+        height.before              = "×";
+        preference.fields          = { width, height };
+        preference.fieldsWhen      = -2;
+        preference.hideFields      = true;
         return preference;
     }
 
@@ -741,23 +799,7 @@ preferences(const Hooks &hooks)
                   }
               ),
 
-        pick("scale", "screen", Preference::Choice, QT_TRANSLATE_NOOP("Preferences", "Size in a window"),
-             QT_TRANSLATE_NOOP("Preferences", "Fit follows the window. Whole steps keep every pixel the same size."), &default_scale,
-             "Screen", 1,
-             {
-                  { -1, QT_TRANSLATE_NOOP("Preferences", "Fit the window") },
-                  { 0, QT_TRANSLATE_NOOP("Preferences", "0.5×") },
-                  { 1, QT_TRANSLATE_NOOP("Preferences", "1×") },
-                  { 2, QT_TRANSLATE_NOOP("Preferences", "1.5×") },
-                  { 3, QT_TRANSLATE_NOOP("Preferences", "2×") },
-                  { 4, QT_TRANSLATE_NOOP("Preferences", "3×") },
-                  { 5, QT_TRANSLATE_NOOP("Preferences", "4×") },
-                  { 6, QT_TRANSLATE_NOOP("Preferences", "5×") },
-                  { 7, QT_TRANSLATE_NOOP("Preferences", "6×") },
-                  { 8, QT_TRANSLATE_NOOP("Preferences", "7×") },
-                  { 9, QT_TRANSLATE_NOOP("Preferences", "8×") },
-                  }
-              ),
+        windowSize(),
         pick("video_filter_method", "screen", Preference::Segments, QT_TRANSLATE_NOOP("Preferences", "Pixels"), nullptr,
              &default_video_filter_method, "Screen", 1,
              {

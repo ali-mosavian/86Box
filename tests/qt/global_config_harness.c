@@ -65,6 +65,8 @@ char   default_vid_renderer[32];
 int    default_video_vk_device = -1;
 int    default_video_framerate = -1;
 int    default_video_vsync;
+int    default_fixed_size_x = 640;
+int    default_fixed_size_y = 480;
 
 struct accelKey acc_keys[NUM_ACCELS];
 /* The emulator's bindings, but for the last: one the table names nowhere */

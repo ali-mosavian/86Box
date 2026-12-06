@@ -1,6 +1,7 @@
 // One preference as a row: its label and detail at the left, the control its
-// kind takes at the right, then its state and buttons. Every preference of
-// PreferencesPage is one; the kind alone decides how it looks.
+// kind takes at the right, the numbers typed after a choice, then its state
+// and buttons. Every preference of PreferencesPage is one; the kind alone
+// decides how it looks.
 // Its controls are Components a Loader and Repeaters make inside the row, a
 // delegate itself: they stay unbound, as Qt 6.4 cannot make bound ones there.
 import QtQuick
@@ -25,6 +26,8 @@ Item {
     required property string placeholder
     required property var actions
     required property var status
+    required property var fields
+    required property var fieldValues
 
     // The kinds, as Preference names them
     readonly property int toggle: 0
@@ -155,6 +158,14 @@ Item {
                 }
             }
 
+            // The numbers after a choice; the descriptions stay as the
+            // numbers change, so a field keeps the focus
+            Repeater {
+                model: root.fields
+
+                delegate: numberField
+            }
+
             Repeater {
                 model: controls.controlLast ? [] : root.actions
 
@@ -176,6 +187,40 @@ Item {
                     question.ask(modelData)
                 else
                     root.preferences.act(root.key, modelData.id)
+            }
+        }
+    }
+
+    Component {
+        id: numberField
+
+        Row {
+            id: number
+
+            required property var modelData
+            required property int index
+            readonly property bool counts: root.value === modelData.when
+
+            y: (controls.height - height) / 2
+            visible: counts || !modelData.hide
+            spacing: 8
+
+            Label {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: text !== ""
+                text: number.modelData.before
+                color: Theme.fg3
+            }
+
+            NumberField {
+                enabled: number.counts
+                from: number.modelData.from
+                to: number.modelData.to
+                stepSize: number.modelData.step
+                unit: number.modelData.unit
+                value: root.fieldValues[number.index] ?? 0
+                Accessible.name: number.modelData.name
+                onValueModified: typed => root.preferences.setField(root.key, number.index, typed)
             }
         }
     }

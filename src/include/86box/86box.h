@@ -273,7 +273,7 @@ extern int    sound_volume;                 /* (G) every machine's sound, in per
 extern int    show_usb_activity;            /* (G) the device strip shows USB activity */
 /* (G) What a machine without its own setting of the name uses */
 extern char   default_midi_out_device[64];
-extern int    default_scale;                /* -1 fits the window */
+extern int    default_scale;                /* -1 fits the window, -2 is the exact size */
 extern int    default_video_filter_method;
 extern int    default_screen_shape;         /* 0 force_43, 1 force_device_aspect, 2 as drawn */
 extern int    default_video_fullscreen_scale;
@@ -285,6 +285,8 @@ extern char   default_vid_renderer[32];     /* empty for automatic */
 extern int    default_video_vk_device;      /* -1 for automatic */
 extern int    default_video_framerate;
 extern int    default_video_vsync;
+extern int    default_fixed_size_x;         /* the exact size in a window */
+extern int    default_fixed_size_y;
 extern int    gdbstub_port;                 /* (C) The GDB stub port. */
 
 extern char exe_path[2048];        /* path (dir) of executable */

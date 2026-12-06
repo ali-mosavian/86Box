@@ -180,7 +180,7 @@ TEST_F(PreferenceTableTest, MachineDefaultsKeepTheirNames)
     EXPECT_DOUBLE_EQ(value(*preferences, "volume").toDouble(), 0.5);
     EXPECT_EQ(value(*preferences, "midi_device"), QStringLiteral("fluidsynth"));
 
-    EXPECT_TRUE(preferences->set(QStringLiteral("video_framerate"), 60));
+    EXPECT_TRUE(preferences->set(QStringLiteral("video_framerate"), 0));
     EXPECT_TRUE(preferences->set(QStringLiteral("system_keys"), 2));
     EXPECT_TRUE(preferences->set(QStringLiteral("volume"), 0.8));
     EXPECT_EQ(saved(QStringLiteral("Screen/video_framerate")), QStringLiteral("60"));
@@ -190,6 +190,56 @@ TEST_F(PreferenceTableTest, MachineDefaultsKeepTheirNames)
     /* Back to how a machine is without one, nothing is kept */
     EXPECT_TRUE(preferences->set(QStringLiteral("scale"), 1));
     EXPECT_FALSE(saved(QStringLiteral("Screen/scale")).isValid());
+}
+
+/* An exact size in a window and a steady frame rate take numbers typed
+   after their choice, which count only with it */
+TEST_F(PreferenceTableTest, AnExactSizeAndASteadyRateTakeNumbers)
+{
+    start("[Screen]\nscale = -2\nwindow_fixed_res = 800x600\nvideo_framerate = 75\n");
+    auto preferences = open();
+
+    const auto numbers = [&](const char *key) {
+        QList<int> list;
+        for (const QVariant &number : data(*preferences, QString::fromLatin1(key), PreferenceModel::FieldValues).toList())
+            list << number.toInt();
+        return list;
+    };
+    EXPECT_EQ(value(*preferences, "scale"), -2);
+    EXPECT_EQ(numbers("scale"), QList<int>({ 800, 600 }));
+    EXPECT_EQ(value(*preferences, "video_framerate"), 0);
+    EXPECT_EQ(numbers("video_framerate"), QList<int>({ 75 }));
+
+    /* Kept to the range, saved as the emulator writes them */
+    EXPECT_TRUE(preferences->setField(QStringLiteral("scale"), 1, 4000));
+    EXPECT_EQ(saved(QStringLiteral("Screen/window_fixed_res")), QStringLiteral("800x2048"));
+    EXPECT_TRUE(preferences->setField(QStringLiteral("video_framerate"), 0, 100));
+    EXPECT_EQ(saved(QStringLiteral("Screen/video_framerate")), QStringLiteral("100"));
+    EXPECT_FALSE(preferences->setField(QStringLiteral("video_framerate"), 0, 100));
+    EXPECT_FALSE(preferences->setField(QStringLiteral("video_framerate"), 1, 100));
+
+    /* Following the machine, the rate waits at 60 and takes no number */
+    EXPECT_TRUE(preferences->set(QStringLiteral("video_framerate"), -1));
+    EXPECT_FALSE(saved(QStringLiteral("Screen/video_framerate")).isValid());
+    EXPECT_EQ(numbers("video_framerate"), QList<int>({ 60 }));
+    EXPECT_FALSE(preferences->setField(QStringLiteral("video_framerate"), 0, 90));
+    EXPECT_TRUE(preferences->set(QStringLiteral("video_framerate"), 0));
+    EXPECT_EQ(saved(QStringLiteral("Screen/video_framerate")), QStringLiteral("60"));
+
+    /* The size's numbers show only with an exact size; 640 by 480 is what a
+       machine gets without one, and is not written */
+    const QVariantList fields = data(*preferences, QStringLiteral("scale"), PreferenceModel::Fields).toList();
+    ASSERT_EQ(fields.size(), 2);
+    EXPECT_EQ(fields.at(0).toMap().value(QStringLiteral("when")), -2);
+    EXPECT_TRUE(fields.at(0).toMap().value(QStringLiteral("hide")).toBool());
+    EXPECT_EQ(fields.at(1).toMap().value(QStringLiteral("before")), QString::fromUtf8("×"));
+    EXPECT_EQ(fields.at(1).toMap().value(QStringLiteral("unit")), QStringLiteral("px"));
+    EXPECT_EQ(fields.at(1).toMap().value(QStringLiteral("from")), 120);
+    EXPECT_TRUE(preferences->setField(QStringLiteral("scale"), 0, 640));
+    EXPECT_TRUE(preferences->setField(QStringLiteral("scale"), 1, 480));
+    EXPECT_FALSE(saved(QStringLiteral("Screen/window_fixed_res")).isValid());
+    EXPECT_TRUE(preferences->set(QStringLiteral("scale"), -1));
+    EXPECT_FALSE(preferences->setField(QStringLiteral("scale"), 0, 800));
 }
 
 /* MIDI starts with Off; Vulkan and its GPUs show only where a GPU has it */
