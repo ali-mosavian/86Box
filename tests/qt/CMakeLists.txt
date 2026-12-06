@@ -85,3 +85,19 @@ add_executable(preferences_ui_tests preferences_ui_test.cpp)
 target_link_libraries(preferences_ui_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test GTest::gtest)
 add_test(NAME Preferences.Window COMMAND preferences_ui_tests)
 set_tests_properties(Preferences.Window PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+
+# About and a newer version's notes in QML, over a check kept in memory
+add_executable(about_ui_tests about_ui_test.cpp)
+target_link_libraries(about_ui_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test GTest::gtest)
+add_test(NAME About.Window COMMAND about_ui_tests)
+set_tests_properties(About.Window PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+
+# The check for a newer version, on feeds served from the disk
+add_executable(updates_tests updates_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_about_updates.cpp
+    ${CMAKE_SOURCE_DIR}/src/qt/qt_downloader.cpp ${CMAKE_SOURCE_DIR}/tests/utils/plat_file_stubs.cpp)
+target_include_directories(updates_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include
+    ${CMAKE_BINARY_DIR}/src/include)
+set_target_properties(updates_tests PROPERTIES AUTOMOC ON)
+target_link_libraries(updates_tests PRIVATE bbquick Qt6::Gui Qt6::Network Qt6::Test GTest::gtest)
+add_test(NAME Updates.Feeds COMMAND updates_tests)
+set_tests_properties(Updates.Feeds PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

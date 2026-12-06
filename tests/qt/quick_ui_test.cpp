@@ -15,6 +15,7 @@
  */
 #include <gtest/gtest.h>
 
+#include "fake_updates.hpp"
 #include "qstring_print.hpp"
 #include "qt_quick_appearance.hpp"
 #include "qt_quick_colorscheme.hpp"
@@ -1434,6 +1435,47 @@ TEST_F(QuickUi, LibraryShowsPreferencesInItsPlace)
     QTest::keyClick(window, Qt::Key_Escape);
     settle(window);
     EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("First")));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* A newer version a check found shows in the library's foot, with its
+   notes a click away; About is in the Help menu */
+TEST_F(QuickUi, LibraryTellsOfANewerVersion)
+{
+    FakeLibrary library;
+    library.add(machine("a", "First"));
+    AboutInfo   about({ QStringLiteral("Beigebox"), QStringLiteral("1.0") });
+    FakeUpdates updates;
+    updates.setState(Updates::Available, QStringLiteral("1.1"), QStringLiteral("* Faster floppy drives"));
+
+    QQmlEngine engine;
+    const auto object = create(engine, "LibraryWindow {}\n",
+                               {
+                                   { "library",     QVariant::fromValue<QObject *>(&library)   },
+                                   { "romSet",      QVariant::fromValue<QObject *>(&readyRoms) },
+                                   { "productName", QStringLiteral("Beigebox")                 },
+                                   { "about",       QVariant::fromValue<QObject *>(&about)     },
+                                   { "updates",     QVariant::fromValue<QObject *>(&updates)   },
+    });
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    window->requestActivate();
+    settle(window);
+
+    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("Beigebox 1.1 is out")));
+    ASSERT_TRUE(clickText(window, QStringLiteral("See what's new")));
+    settle(window);
+    EXPECT_TRUE(popupTexts(window).contains(QStringLiteral("* Faster floppy drives")));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Skip this version")));
+    ASSERT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000));
+    EXPECT_EQ(updates.skips, 1);
+    EXPECT_FALSE(shownTexts(window).contains(QStringLiteral("Beigebox 1.1 is out")));
+
+    ASSERT_TRUE(clickText(window, QStringLiteral("Help")));
+    settle(window);
+    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("About Beigebox")));
+    settle(window);
+    EXPECT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).contains(QStringLiteral("Old PCs, running on this one.")); }, 2000));
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 

@@ -9,8 +9,9 @@
  *          Starts the Qt Quick UI: the Library window, which qt_main opens
  *          as the VM manager unless BEIGEBOX_CLASSIC_UI is set, the
  *          developer gallery, and the windows a machine's process opens,
- *          such as Preferences. It joins the app's VMManagerLibrary,
- *          UserRomSet and global settings to the Beigebox.Ui module.
+ *          such as Preferences and About. It joins the app's
+ *          VMManagerLibrary, UserRomSet, global settings and update check
+ *          to the Beigebox.Ui module.
  *
  * Authors: Ali Mosavian
  *
@@ -18,6 +19,7 @@
  */
 #include "qt_quick.hpp"
 
+#include "qt_about_updates.hpp"
 #include "qt_preferences.hpp"
 #include "qt_preferences_table.hpp"
 #include "qt_quick_colorscheme.hpp"
@@ -27,6 +29,7 @@
 #include "qt_quick_snapshot.hpp"
 #include "qt_userromset.hpp"
 #include "qt_util.hpp"
+#include "qt_vmmanager_config.hpp"
 #include "qt_vmmanager_library.hpp"
 #include "qt_vmmanager_model.hpp"
 #include "qt_vmmanager_store.hpp"
@@ -37,10 +40,12 @@
 #include <QKeyEvent>
 #include <QPointer>
 #include <QQuickWindow>
+#include <QSysInfo>
 #include <QUrl>
 #include <QtQml/QQmlExtensionPlugin>
 
 extern "C" {
+#include <86box/86box.h>
 #include <86box/config.h>
 #include <86box/plat.h>
 #include <86box/version.h>
@@ -172,6 +177,102 @@ namespace {
                                   new Shortcuts(PreferenceTable::shortcutGroups(), PreferenceTable::keyBindings()),
                                   PreferenceTable::shortcutsSection(), parent);
     }
+
+    /* What About shows of this build */
+    AboutInfo *
+    makeAbout(QObject *parent)
+    {
+        AboutInfo::Facts facts;
+        facts.productName = QStringLiteral(EMU_DISPLAY_NAME);
+        facts.version     = QStringLiteral(EMU_VERSION EMU_VERSION_SUFFIX);
+#ifdef EMU_BUILD
+        facts.build = QStringLiteral(EMU_BUILD);
+#endif
+#ifdef EMU_GIT_HASH
+        facts.gitHash = QStringLiteral(EMU_GIT_HASH);
+#endif
+#ifdef USE_DYNAREC
+        facts.dynarec = true;
+#endif
+        facts.architecture     = QSysInfo::buildCpuArchitecture();
+        facts.bits             = QSysInfo::WordSize;
+        facts.documentationUrl = QStringLiteral(EMU_DOCS_URL);
+        facts.whatsNewUrl      = QStringLiteral("https://github.com/86Box/86Box/releases");
+        facts.upstreamAuthors  = QStringLiteral("Miran Grča (OBattler), RichardG867, Jasmine Iwanek, skiretic, TC1995, Dizzy, Clara, Hinoserm, "
+                                                 "win2kgamer, wnt50, lemondrops, Lili, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, "
+                                                 "Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), "
+                                                 "Tiseno100, reenigne");
+        return new AboutInfo(facts, parent);
+    }
+
+    /* The check for a newer version, for builds made to be told of one:
+       releases on GitHub for a release build, numbered builds on the CI
+       server for the others. None for other builds. */
+    Updates *
+    makeUpdates(QObject *parent)
+    {
+#ifdef UPDATE_CHECK
+        auto *config = new VMManagerConfig(VMManagerConfig::ConfigType::General);
+#    ifdef RELEASE_BUILD
+        auto *updates = new AppUpdates(QStringLiteral(EMU_VERSION), false, QUrl(QStringLiteral("https://api.github.com/repos/86box/86Box/releases")),
+                                       QUrl(QStringLiteral("https://github.com/86Box/86Box/releases/latest")), config->settings, parent);
+#    else
+        auto *updates = new AppUpdates(QString::number(EMU_BUILD_NUM), true,
+                                       QUrl(QStringLiteral("https://ci.86box.net/job/86box/api/json?tree=builds[number,result,timestamp,"
+                                                           "changeSets[items[commitId,affectedPaths,author[fullName],msg,id]]]{0,10}")),
+                                       QUrl(QStringLiteral("https://86box.net/builds#"
+#        if defined(Q_OS_WINDOWS)
+                                                           "win"
+#        elif defined(Q_OS_MACOS)
+                                                           "mac"
+#        else
+                                                           "lin"
+#        endif
+#        if defined(__aarch64__) || defined(_M_ARM64)
+                                                           "arm64"
+#        else
+                                                           "64"
+#        endif
+                                                           )),
+                                       config->settings, parent);
+#    endif
+        /* The settings live as long as the check */
+        QObject::connect(updates, &QObject::destroyed, [config] { delete config; });
+        return updates;
+#else
+        Q_UNUSED(parent);
+        return nullptr;
+#endif
+    }
+
+    /* Opens a window of its own for a machine's process, or brings it to
+       the front when it is open. The window gets its own engine, gone when
+       the window closes; make adds what the window shows to the engine and
+       returns its initial properties. */
+    void
+    openOwnWindow(QPointer<QQuickWindow> &shown, const QByteArray &type, const std::function<QVariantMap(QQmlApplicationEngine *)> &make)
+    {
+        if (shown) {
+            shown->show();
+            shown->raise();
+            shown->requestActivate();
+            return;
+        }
+
+        auto *engine = new QQmlApplicationEngine;
+        shown        = loadWindow(engine, type, make(engine));
+        if (!shown) {
+            delete engine;
+            return;
+        }
+
+        QObject::connect(shown, &QWindow::visibleChanged, engine, [engine](bool visible) {
+            if (!visible)
+                engine->deleteLater();
+        });
+        shown->show();
+        shown->requestActivate();
+    }
 }
 
 int
@@ -208,25 +309,35 @@ runLibrary()
 
     /* Preferences: the running machines take each change at once, and the
        page shows changes a machine made. Running machines keep the machine
-       folder as it is. */
+       folder as it is. The check for updates shows in Preferences, in About
+       and in the library's foot. */
     PreferenceTable::Hooks hooks;
     hooks.machinesRunning       = [store] { return store->model()->getActiveMachineCount() > 0; };
     hooks.machineFolderChanged  = [store] { store->reload(); };
     hooks.romSet                = &romSet;
+    hooks.updates               = makeUpdates(&engine);
     AppPreferences *preferences = makePreferences(hooks, &engine);
     QObject::connect(preferences, &AppPreferences::changed, store, [store] { store->settingsSaved(); });
     QObject::connect(store, &VMManagerStore::settingsChanged, preferences, &AppPreferences::reload);
     QObject::connect(store->model(), &QAbstractItemModel::dataChanged, preferences, &AppPreferences::reload);
     QObject::connect(&romSet, &RomSet::stateChanged, preferences, &AppPreferences::reload);
+    if (hooks.updates)
+        QObject::connect(hooks.updates, &Updates::changed, preferences, &AppPreferences::reload);
 
     QVariantMap properties;
     properties.insert(QStringLiteral("library"), QVariant::fromValue<QObject *>(&library));
     properties.insert(QStringLiteral("romSet"), QVariant::fromValue<QObject *>(&romSet));
     properties.insert(QStringLiteral("preferences"), QVariant::fromValue<QObject *>(preferences));
     properties.insert(QStringLiteral("productName"), QStringLiteral(EMU_DISPLAY_NAME));
+    properties.insert(QStringLiteral("about"), QVariant::fromValue<QObject *>(makeAbout(&engine)));
+    properties.insert(QStringLiteral("updates"), QVariant::fromValue<QObject *>(hooks.updates.data()));
 
     if (!loadWindow(&engine, "LibraryWindow", properties))
         return 1;
+
+    /* A check at start says what it found in the library's foot only */
+    if (auto *appUpdates = qobject_cast<AppUpdates *>(hooks.updates.data()))
+        appUpdates->checkAtStart(vmm_update_check);
 
     return QApplication::exec();
 }
@@ -235,52 +346,60 @@ void
 openPreferences(const std::function<void()> &changed, const QString &section)
 {
     static QPointer<QQuickWindow> shown;
-    if (shown) {
-        shown->show();
-        shown->raise();
-        shown->requestActivate();
-        return;
-    }
+    AppPreferences               *preferences = nullptr;
+    openOwnWindow(shown, "PreferencesWindow", [&](QQmlApplicationEngine *engine) {
+        /* Another process may have changed them since they were loaded */
+        config_load_global();
 
-    /* Another process may have changed them since they were loaded */
-    config_load_global();
+        /* This machine runs, so the machine folder stays as it is */
+        auto *romSet = new UserRomSet(QUrl(QStringLiteral(EMU_ROMS_API_URL)), engine);
 
-    /* The window's own engine, gone when the window closes. This machine
-       runs, so the machine folder stays as it is. */
-    auto *engine = new QQmlApplicationEngine;
-    auto *romSet = new UserRomSet(QUrl(QStringLiteral(EMU_ROMS_API_URL)), engine);
+        PreferenceTable::Hooks hooks;
+        hooks.machinesRunning = [] { return true; };
+        hooks.romSet          = romSet;
+        hooks.updates         = makeUpdates(engine);
+        preferences           = makePreferences(hooks, engine);
+        QObject::connect(preferences, &AppPreferences::changed, engine, [engine, changed] {
+            applySettings(engine);
+            if (changed)
+                changed();
+        });
+        QObject::connect(romSet, &RomSet::stateChanged, preferences, &AppPreferences::reload);
+        if (hooks.updates)
+            QObject::connect(hooks.updates, &Updates::changed, preferences, &AppPreferences::reload);
 
-    PreferenceTable::Hooks hooks;
-    hooks.machinesRunning       = [] { return true; };
-    hooks.romSet                = romSet;
-    AppPreferences *preferences = makePreferences(hooks, engine);
-    QObject::connect(preferences, &AppPreferences::changed, engine, [engine, changed] {
-        applySettings(engine);
-        if (changed)
-            changed();
+        return QVariantMap {
+            { QStringLiteral("preferences"), QVariant::fromValue<QObject *>(preferences) },
+            { QStringLiteral("productName"), QStringLiteral(EMU_DISPLAY_NAME)            },
+            { QStringLiteral("section"),     section                                     },
+        };
     });
-    QObject::connect(romSet, &RomSet::stateChanged, preferences, &AppPreferences::reload);
-
-    QVariantMap properties;
-    properties.insert(QStringLiteral("preferences"), QVariant::fromValue<QObject *>(preferences));
-    properties.insert(QStringLiteral("productName"), QStringLiteral(EMU_DISPLAY_NAME));
-    properties.insert(QStringLiteral("section"), section);
-    shown = loadWindow(engine, "PreferencesWindow", properties);
-    if (!shown) {
-        delete engine;
-        return;
-    }
 
     /* Shows what the VM manager passed on while it was in the background */
-    QObject::connect(shown, &QWindow::activeChanged, preferences, [preferences, window = shown.data()] {
-        if (window->isActive())
-            preferences->reload();
+    if (shown && preferences) {
+        QObject::connect(shown, &QWindow::activeChanged, preferences, [preferences, window = shown.data()] {
+            if (window->isActive())
+                preferences->reload();
+        });
+    }
+}
+
+void
+openAbout(bool checkNow)
+{
+    static QPointer<QQuickWindow> shown;
+    if (shown && checkNow) {
+        if (auto *updates = qobject_cast<Updates *>(shown->property("updates").value<QObject *>())) {
+            shown->setProperty("checkNow", true);
+            updates->check();
+        }
+    }
+    openOwnWindow(shown, "AboutWindow", [checkNow](QQmlApplicationEngine *engine) {
+        return QVariantMap {
+            { QStringLiteral("about"),    QVariant::fromValue<QObject *>(makeAbout(engine))   },
+            { QStringLiteral("updates"),  QVariant::fromValue<QObject *>(makeUpdates(engine)) },
+            { QStringLiteral("checkNow"), checkNow                                            },
+        };
     });
-    QObject::connect(shown, &QWindow::visibleChanged, engine, [engine](bool visible) {
-        if (!visible)
-            engine->deleteLater();
-    });
-    shown->show();
-    shown->requestActivate();
 }
 }

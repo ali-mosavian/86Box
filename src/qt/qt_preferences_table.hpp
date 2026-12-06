@@ -18,6 +18,7 @@
 #ifndef QT_PREFERENCES_TABLE_HPP
 #define QT_PREFERENCES_TABLE_HPP
 
+#include "qt_quick_about.hpp"
 #include "qt_quick_preferences.hpp"
 #include "qt_quick_shortcuts.hpp"
 
@@ -42,8 +43,8 @@ struct Hooks {
     QPointer<RomSet> romSet;
     /* The folder the ROM set is put in */
     QString romFolder;
-    /* Checks for a newer version now; no update rows without it */
-    std::function<void()> checkForUpdates;
+    /* The check for a newer version; no update row without it */
+    QPointer<Updates> updates;
 };
 
 /* The sections, in the order shown */

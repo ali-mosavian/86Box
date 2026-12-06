@@ -48,6 +48,14 @@ int runLibrary();
    section shows one section first, such as "keys" for the shortcuts. A
    second call brings the open window to the front. */
 void openPreferences(const std::function<void()> &changed, const QString &section = {});
+
+/* Opens About in a window of its own, for a machine's process: a machine
+   window's Help menu calls quick::openAbout() for "About", and
+   quick::openAbout(true) for "Check for updates...", which checks at once
+   and goes on to the release notes when there is a newer version. Builds
+   without an update check leave the check out. A second call brings the
+   open window to the front. */
+void openAbout(bool checkNow = false);
 }
 
 #endif

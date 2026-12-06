@@ -16,6 +16,7 @@
  */
 #include <gtest/gtest.h>
 
+#include "fake_updates.hpp"
 #include "qstring_print.hpp"
 #include "qt_preferences_table.hpp"
 #include "qt_quick_romset.hpp"
@@ -85,7 +86,7 @@ protected:
         PreferenceTable::Hooks hooks;
         hooks.machinesRunning      = [this] { return running; };
         hooks.machineFolderChanged = [this] { folderChanges++; };
-        hooks.checkForUpdates      = [this] { checks++; };
+        hooks.updates              = &updates;
         hooks.openFolder           = [this](const QString &path) { opened << path; };
         hooks.romSet               = &roms;
         hooks.romFolder            = QStringLiteral("/roms");
@@ -133,7 +134,7 @@ protected:
     QStringList   opened;
     bool          running       = false;
     int           folderChanges = 0;
-    int           checks        = 0;
+    FakeUpdates   updates;
 };
 
 }
@@ -292,6 +293,28 @@ TEST_F(PreferenceTableTest, FolderButtonsDoWhatTheySay)
     EXPECT_EQ(actionTexts(*preferences, "vmm_path"), QStringList { "Open" });
     preferences->act(QStringLiteral("vmm_path"), QStringLiteral("open"));
     EXPECT_EQ(opened, QStringList { "/machines" });
+}
+
+/* The Updates row keeps when to check, says how the last check went and
+   checks now */
+TEST_F(PreferenceTableTest, UpdatesRowFollowsTheCheck)
+{
+    start("[Manager]\nupdate_check = 0\n");
+    auto preferences = open();
+
+    EXPECT_TRUE(preferences->set(QStringLiteral("update_check"), 2));
+    EXPECT_EQ(saved(QStringLiteral("Manager/update_check")), QStringLiteral("2"));
+    EXPECT_EQ(actionTexts(*preferences, "update_check"), QStringList { "Check now" });
+
+    preferences->act(QStringLiteral("update_check"), QStringLiteral("check"));
+    EXPECT_EQ(updates.checks, 1);
+    preferences->reload();
+    EXPECT_EQ(data(*preferences, "update_check", PreferenceModel::Status).toMap().value("text"), QStringLiteral("Checking…"));
+    EXPECT_EQ(actionTexts(*preferences, "update_check"), QStringList());
+
+    updates.setState(Updates::Available, QStringLiteral("1.1"));
+    preferences->reload();
+    EXPECT_EQ(data(*preferences, "update_check", PreferenceModel::Status).toMap().value("text"), QStringLiteral("1.1 is out"));
 }
 
 /* Reset all gives every preference its default and keeps the folders */

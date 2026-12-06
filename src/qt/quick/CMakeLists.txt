@@ -176,8 +176,16 @@ qt_target_qml_sources(bbquick
         preferences/ShortcutsDialog.qml
         preferences/PreferencesPage.qml
         preferences/PreferencesWindow.qml
+        preferences/UpdateNews.qml
+        preferences/AboutPage.qml
+        preferences/AboutCard.qml
+        preferences/UpdateCard.qml
+        preferences/AboutDialogs.qml
+        preferences/AboutWindow.qml
 )
 target_sources(bbquick PRIVATE
+    qt_quick_about.cpp
+    qt_quick_about.hpp
     qt_quick_preferences.cpp
     qt_quick_preferences.hpp
     qt_quick_shortcuts.cpp

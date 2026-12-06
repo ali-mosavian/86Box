@@ -438,6 +438,8 @@ namespace {
     }
 #endif
 
+    /* When to check for a newer version, how the last check went, and a
+       check now */
     Preference
     updates(const Hooks &hooks)
     {
@@ -445,10 +447,47 @@ namespace {
                                      nullptr, &vmm_update_check, "Manager", 1,
                                      {
                                          { 1, QT_TRANSLATE_NOOP("Preferences", "Check at every start") },
+                                         { 2, QT_TRANSLATE_NOOP("Preferences", "Check every week")     },
                                          { 0, QT_TRANSLATE_NOOP("Preferences", "Never check")          },
         });
-        preference.actions    = [] { return QVariantList { action("check", QT_TRANSLATE_NOOP("Preferences", "Check now")) }; };
-        preference.act        = [check = hooks.checkForUpdates](const QString &) { check(); };
+        preference.status     = [updates = hooks.updates]() -> QVariantMap {
+            if (!updates)
+                return {};
+            switch (updates->state()) {
+                case Updates::Checking:
+                    return {
+                        { QStringLiteral("text"), tr("Checking…")         },
+                        { QStringLiteral("kind"), QStringLiteral("neutral") }
+                    };
+                case Updates::UpToDate:
+                    return {
+                        { QStringLiteral("text"), tr("You have the newest version") },
+                        { QStringLiteral("kind"), QStringLiteral("ok")              }
+                    };
+                case Updates::Available:
+                    return {
+                        { QStringLiteral("text"), tr("%1 is out").arg(updates->latest()) },
+                        { QStringLiteral("kind"), QStringLiteral("neutral")              }
+                    };
+                case Updates::Failed:
+                    return {
+                        { QStringLiteral("text"), tr("Couldn't check")  },
+                        { QStringLiteral("kind"), QStringLiteral("bad") }
+                    };
+                case Updates::Idle:
+                default:
+                    return {};
+            }
+        };
+        preference.actions = [updates = hooks.updates] {
+            if (updates && (updates->state() == Updates::Checking))
+                return QVariantList();
+            return QVariantList { action("check", QT_TRANSLATE_NOOP("Preferences", "Check now")) };
+        };
+        preference.act = [updates = hooks.updates](const QString &) {
+            if (updates)
+                updates->check();
+        };
         return preference;
     }
 
@@ -549,7 +588,7 @@ preferences(const Hooks &hooks)
     table.append(ffmpeg());
     table.append(toggle("regex_search", "advanced", QT_TRANSLATE_NOOP("Preferences", "Search understands regular expressions"),
                         QT_TRANSLATE_NOOP("Preferences", "In the library's search box."), &vmm_regex_search, "Manager", false));
-    if (hooks.checkForUpdates)
+    if (hooks.updates)
         table.append(updates(hooks));
 
     return table;

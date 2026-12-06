@@ -14,6 +14,9 @@ Window {
     required property RomSet romSet
     // The app's preferences; none leaves out the way to them
     property AppPreferences preferences: null
+    // What About shows, and the check for updates; none leaves them out
+    property AboutInfo about: null
+    property Updates updates: null
     property string productName: ""
     property alias selectedId: list.selectedId
     readonly property bool firstRun: everyMachine.count === 0
@@ -214,6 +217,31 @@ Window {
                     }
                 }
             }
+
+            MenuBarButton {
+                text: qsTr("Help")
+                visible: window.about !== null
+                menu: Menu {
+                    MenuItem {
+                        text: qsTr("Documentation")
+                        onTriggered: Qt.openUrlExternally(window.about.documentationUrl)
+                    }
+
+                    MenuItem {
+                        visible: window.updates !== null
+                        height: visible ? implicitHeight : 0
+                        text: qsTr("Check for updates…")
+                        onTriggered: aboutDialogs.item.checkForUpdates()
+                    }
+
+                    MenuSeparator {}
+
+                    MenuItem {
+                        text: qsTr("About %1").arg(window.productName)
+                        onTriggered: aboutDialogs.item.showAbout()
+                    }
+                }
+            }
         }
 
         FirstRun {
@@ -329,6 +357,26 @@ Window {
                 iconName: "alert"
                 text: troubled.count > 0 ? troubled.get(0, "notice") : ""
             }
+
+            // A newer version a check found, one quiet line that opens its
+            // notes
+            Status {
+                id: newVersion
+
+                anchors.verticalCenter: parent.verticalCenter
+                visible: window.updates !== null && window.updates.state === Updates.Available && !window.updates.skipped
+                neutralColor: Theme.accent
+                iconName: "download"
+                text: aboutDialogs.item?.news ?? ""
+            }
+
+            LinkButton {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: newVersion.visible
+                text: qsTr("See what's new")
+                font.pixelSize: Theme.smallSize
+                onClicked: aboutDialogs.item.showUpdate()
+            }
         }
     }
 
@@ -349,6 +397,18 @@ Window {
         onLoaded: {
             window.preferences.reload()
             item.forceActiveFocus()
+        }
+    }
+
+    // About and updates, when the app gives them
+    Loader {
+        id: aboutDialogs
+
+        active: window.about !== null
+
+        sourceComponent: AboutDialogs {
+            about: window.about
+            updates: window.updates
         }
     }
 
