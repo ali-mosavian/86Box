@@ -654,6 +654,22 @@ TEST(SteadyRate, KeepsTheLastSteadyRateWhileModesChange)
     EXPECT_EQ(rate.rate(), 60);
 }
 
+/* A reset leaves the screen without frames for seconds; that is no
+   reading, so the last steady rate stays */
+TEST(SteadyRate, KeepsTheLastSteadyRateWhileNoFramesCome)
+{
+    SteadyRate rate;
+    rate.take(70);
+    rate.take(70);
+    EXPECT_FALSE(rate.take(0));
+    EXPECT_FALSE(rate.take(0));
+    EXPECT_FALSE(rate.take(0));
+    EXPECT_EQ(rate.rate(), 70);
+    EXPECT_FALSE(rate.take(60));
+    EXPECT_TRUE(rate.take(60));
+    EXPECT_EQ(rate.rate(), 60);
+}
+
 int
 main(int argc, char **argv)
 {

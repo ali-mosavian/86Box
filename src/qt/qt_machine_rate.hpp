@@ -7,7 +7,8 @@
  *          SteadyRate, the screen's refresh rate as the device strip shows
  *          it: MachineDevices gives it the frames shown in each second. A
  *          rate shows once two seconds in a row agree, so the jumps while
- *          the BIOS switches modes leave the last steady rate. A second's
+ *          the BIOS switches modes leave the last steady rate, as do the
+ *          seconds without frames through a reset. A second's
  *          frames are one up or down from the true rate, as 70 and 71 for
  *          70.1 Hz, so readings that close agree and do not move it.
  *
@@ -23,6 +24,11 @@ public:
     /* Takes a second's count of frames; true when the rate shown changed */
     bool take(int frames)
     {
+        /* No frames, as through a reset, is no reading */
+        if (frames <= 0) {
+            last = -1;
+            return false;
+        }
         const bool steady = (last >= 0) && close(frames, last);
         last              = frames;
         if (!steady || ((shown > 0) && close(frames, shown)) || (frames == shown))
