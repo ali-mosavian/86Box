@@ -53,6 +53,7 @@ Item {
             sourceComponent: {
                 switch (root.kind) {
                 case "choice":
+                case "port":
                     return root.segmented ? segmentedControl : pickControl
                 case "segmented":
                     return segmentedControl
@@ -113,7 +114,8 @@ Item {
 
             objectName: "pick"
             enabled: root.field.enabled !== false
-            implicitWidth: 280
+            // As wide as every other list, so they end at one edge
+            implicitWidth: Math.min(320, Math.max(220, implicitContentWidth + leftPadding + rightPadding))
             model: showAll ? all : all.filter(c => c.fits !== false)
             currentIndex: root.indexOf(model, root.field.value)
             text: root.field.text || currentText
@@ -169,7 +171,7 @@ Item {
                     : root.field.value !== undefined ? String(root.field.value) : ""
 
                 objectName: root.kind
-                Layout.preferredWidth: number ? 110 : root.kind === "hex" ? 90 : root.kind === "mac" ? 150 : 280
+                Layout.preferredWidth: number ? 110 : root.kind === "hex" ? 90 : root.kind === "mac" ? 150 : 220
                 enabled: root.field.enabled !== false
                 text: shown
                 placeholderText: root.field.placeholder || ""

@@ -151,7 +151,7 @@ public:
                ),
             field("fast", "check", "Fast CPU mode", { { "section", "system" }, { "fold", "timing" }, { "value", false } }
                ),
-            field("card", "choice", "Sound card", { { "section", "sound" }, { "value", "sb16" }, { "text", "Sound Blaster 16" }, { "lazy", true }, { "options", true } }
+            field("card", "choice", "Sound card", { { "section", "sound" }, { "value", "sb16" }, { "text", "Sound Blaster 16" }, { "help", "ISA." }, { "lazy", true }, { "options", true }, { "removable", true }, { "links", QVariantList { QVariantMap { { "key", "export" }, { "text", "Export…" } } } } }
                ),
             field("addcard", "button", "", { { "section", "sound" }, { "text", "Add a sound card" }, { "help", "Up to four." } }
                ),
@@ -366,6 +366,31 @@ TEST_F(HardwareUi, AFoldOpensAndFindLooksInside)
     EXPECT_TRUE(texts.contains(QStringLiteral("Fast CPU mode")));
     EXPECT_FALSE(texts.contains(QStringLiteral("Board")));
     EXPECT_FALSE(texts.contains(QStringLiteral("Sound")));
+}
+
+TEST_F(HardwareUi, AnAddedPartHasItsLinksUnderItsNameAndItsOptionsLeftOfItsList)
+{
+    QQuickWindow *quick = open();
+    ASSERT_NE(quick, nullptr);
+
+    QQuickItem *help = findItem(quick->contentItem(), [](const QQuickItem *i) {
+        return i->inherits("QQuickText") && i->property("text").toString().startsWith(QLatin1String("ISA."));
+    });
+    ASSERT_NE(help, nullptr);
+    const QString text = help->property("text").toString();
+    EXPECT_TRUE(text.contains(QStringLiteral("<a href=\"remove\">Remove</a>"))) << qPrintable(text);
+    EXPECT_TRUE(text.contains(QStringLiteral("<a href=\"export\">Export…</a>"))) << qPrintable(text);
+    QMetaObject::invokeMethod(help, "linkActivated", Q_ARG(QString, QStringLiteral("remove")));
+    EXPECT_EQ(hardware.acts, QStringList { "card:remove" });
+
+    QQuickItem *sliders = findItem(quick->contentItem(), [](const QQuickItem *i) { return i->property("name").toString() == QLatin1String("sliders"); });
+    QQuickItem *pick    = findItem(quick->contentItem(), [](const QQuickItem *i) {
+        return (i->objectName() == QLatin1String("pick")) && (i->property("text").toString() == QLatin1String("Sound Blaster 16"));
+    });
+    ASSERT_NE(sliders, nullptr);
+    ASSERT_NE(pick, nullptr);
+    EXPECT_LT(sliders->mapToScene(QPointF()).x(), pick->mapToScene(QPointF()).x());
+    EXPECT_GE(pick->width(), 220);
 }
 
 TEST_F(HardwareUi, WhileRunningItListsWhatWaits)

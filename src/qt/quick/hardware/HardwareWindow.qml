@@ -90,8 +90,13 @@ Window {
         currentSection = current
     }
 
-    // A row's button: opens the dialog it asks for, if any
+    // A row's button or link: opens the dialog it asks for, if any. A
+    // "show:<section>" link goes to that section.
     function act(key, action) {
+        if (action.startsWith("show:")) {
+            showSection(action.substring(5))
+            return
+        }
         const form = hardware.act(key, action)
         if (form) {
             formDialog.form = form

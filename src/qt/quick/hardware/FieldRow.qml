@@ -206,6 +206,9 @@ Item {
                     Layout.minimumWidth: 160
                 }
 
+                // Left of the control, so every list ends at the same edge
+                OptionsButton {}
+
                 FieldControl {
                     id: control
 
@@ -217,7 +220,7 @@ Item {
 
                 Inline {}
 
-                RowButtons {}
+                MoreButton {}
             }
         }
     }
@@ -260,16 +263,9 @@ Item {
                 }
             }
 
-            Label {
+            HelpLine {
                 Layout.fillWidth: true
                 Layout.leftMargin: 140
-                visible: (root.field.help || "") !== ""
-                text: root.field.help || ""
-                font.pixelSize: Theme.smallSize
-                font.family: root.field.mono ? Theme.mono : Theme.sans
-                color: root.field.warn ? Theme.warn : Theme.fg3
-                wrapMode: Text.Wrap
-                elide: Text.ElideNone
             }
         }
     }
@@ -311,15 +307,40 @@ Item {
             }
         }
 
-        Label {
+        HelpLine {
             Layout.fillWidth: true
-            visible: (root.field.help || "") !== ""
-            text: root.field.help || ""
-            mono: root.field.mono === true
-            font.pixelSize: Theme.smallSize
-            color: root.field.warn ? Theme.warn : Theme.fg3
-            wrapMode: Text.Wrap
-            elide: Text.ElideNone
+        }
+    }
+
+    // The help under the label, ending in its links: Remove for a part that
+    // was added, and the row's own, such as Export…
+    component HelpLine: Label {
+        readonly property var links: (root.field.removable === true ? [{ "key": "remove", "text": qsTr("Remove") }] : [])
+            .concat(root.field.links || [])
+
+        function escaped(text) {
+            return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+        }
+
+        visible: text !== ""
+        textFormat: links.length > 0 ? Text.StyledText : Text.PlainText
+        text: {
+            const help = root.field.help || ""
+            if (links.length === 0)
+                return help
+            const anchors = links.map(l => "<a href=\"" + escaped(l.key) + "\">" + escaped(l.text) + "</a>")
+            return [escaped(help)].concat(anchors).filter(t => t !== "").join(" ")
+        }
+        mono: root.field.mono === true
+        font.pixelSize: Theme.smallSize
+        color: root.field.warn ? Theme.warn : Theme.fg3
+        linkColor: Theme.accent
+        wrapMode: Text.Wrap
+        elide: Text.ElideNone
+        onLinkActivated: link => root.acted(root.field.key, link)
+
+        HoverHandler {
+            cursorShape: parent.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor
         }
     }
 
@@ -332,52 +353,40 @@ Item {
         onActed: action => root.acted(root.field.inline.key, action)
     }
 
-    // Options, remove and more
-    component RowButtons: Row {
-        spacing: 2
+    // The part's own options, for parts that have any
+    component OptionsButton: Button {
+        visible: root.field.options === true
+        kind: "quiet"
+        iconName: "sliders"
+        enabled: root.field.optionsEnabled !== false
+        Accessible.name: qsTr("Options of %1").arg(root.field.label || "")
+        onClicked: root.acted(root.field.key, "options")
+    }
 
-        Button {
-            visible: root.field.options === true
-            kind: "quiet"
-            iconName: "sliders"
-            enabled: root.field.optionsEnabled !== false
-            hint: qsTr("Options")
-            Accessible.name: qsTr("Options of %1").arg(root.field.label || "")
-            onClicked: root.acted(root.field.key, "options")
-        }
+    // More for the part, as a drive's Remove and Make a copy
+    component MoreButton: Button {
+        id: more
 
-        Button {
-            visible: root.field.removable === true
-            kind: "quiet"
-            iconName: "x"
-            Accessible.name: qsTr("Remove %1").arg(root.field.label || "")
-            onClicked: root.acted(root.field.key, "remove")
-        }
+        visible: (root.field.menu || []).length > 0
+        kind: "quiet"
+        iconName: "more"
+        Accessible.name: qsTr("More for %1").arg(root.field.label || "")
+        onClicked: menu.popup(more, 0, more.height + 4)
 
-        Button {
-            id: more
+        Menu {
+            id: menu
 
-            visible: (root.field.menu || []).length > 0
-            kind: "quiet"
-            iconName: "more"
-            Accessible.name: qsTr("More for %1").arg(root.field.label || "")
-            onClicked: menu.popup(more, 0, more.height + 4)
+            Instantiator {
+                model: root.field.menu || []
+                onObjectAdded: (index, object) => menu.insertItem(index, object)
+                onObjectRemoved: (index, object) => menu.removeItem(object)
 
-            Menu {
-                id: menu
+                delegate: MenuItem {
+                    required property var modelData
 
-                Instantiator {
-                    model: root.field.menu || []
-                    onObjectAdded: (index, object) => menu.insertItem(index, object)
-                    onObjectRemoved: (index, object) => menu.removeItem(object)
-
-                    delegate: MenuItem {
-                        required property var modelData
-
-                        text: modelData.text
-                        enabled: modelData.enabled !== false
-                        onTriggered: root.acted(root.field.key, modelData.key)
-                    }
+                    text: modelData.text
+                    enabled: modelData.enabled !== false
+                    onTriggered: root.acted(root.field.key, modelData.key)
                 }
             }
         }
