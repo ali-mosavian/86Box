@@ -130,6 +130,17 @@ Window {
     readonly property var picked: selected.values
     readonly property bool hasSelection: selected.row >= 0
 
+    // Asks before doing what loses something to a machine, by id: a title
+    // with %1 for its name, a text, the button that does it and what it does
+    function ask(id, title, text, doText, doIt) {
+        askDialog.machineId = id
+        askDialog.titleText = title
+        askDialog.text = text
+        askDialog.doText = doText
+        askDialog.doIt = doIt
+        askDialog.open()
+    }
+
     // Asks before removing a machine, or several, by id
     function askToRemove(ids) {
         removeDialog.machineIds = [].concat(ids)
@@ -142,6 +153,8 @@ Window {
         library: window.library
         onRenameRequested: id => renameDialog.ask(id)
         onRemoveRequested: id => window.askToRemove(id)
+        onKillRequested: id => window.ask(id, qsTr("Kill %1?"), qsTr("It ends at once, which can lose what it had not saved to its disks. Do this only when it is stuck."), qsTr("Kill"), id => window.library.kill(id))
+        onWipeNvramRequested: id => window.ask(id, qsTr("Wipe the NVRAM of %1?"), qsTr("Its firmware forgets its settings, such as the BIOS's and the clock's, and starts from its defaults. Set them again in it."), qsTr("Wipe"), id => window.library.wipeNvram(id))
         onNewMachineRequested: plan => newMachine.openOn(plan)
         onImportRequested: importPicker.ask()
     }
@@ -476,6 +489,41 @@ Window {
             text: qsTr("OK")
             onClicked: failure.close()
         }
+    }
+
+    Dialog {
+        id: askDialog
+
+        property string machineId: ""
+        property string titleText: ""
+        property string doText: ""
+        property var doIt: null
+
+        ModelRow {
+            id: asked
+
+            model: window.library.machines
+            keyRole: "id"
+            key: askDialog.machineId
+        }
+
+        title: titleText !== "" ? titleText.arg(asked.values.name || "") : ""
+
+        buttons: [
+            Button {
+                kind: "quiet"
+                text: qsTr("Cancel")
+                onClicked: askDialog.close()
+            },
+            Button {
+                kind: "primary"
+                text: askDialog.doText
+                onClicked: {
+                    askDialog.close()
+                    askDialog.doIt(askDialog.machineId)
+                }
+            }
+        ]
     }
 
     Dialog {

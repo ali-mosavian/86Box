@@ -18,6 +18,10 @@ QtObject {
     // for the name, or to be sure
     signal renameRequested(string id)
     signal removeRequested(string id)
+    // The user asked to kill a stuck machine, or to wipe its NVRAM; the
+    // window asks to be sure
+    signal killRequested(string id)
+    signal wipeNvramRequested(string id)
     // The user asked for a new machine, from what a plan of Library.create
     // starts from, if anything
     signal newMachineRequested(var plan)
@@ -88,6 +92,21 @@ QtObject {
         run: machine => root.library.openScreenshots(machine.id)
     })
 
+    readonly property var printedPages: command({
+        text: () => qsTr("Printed pages"),
+        iconName: "printer",
+        run: machine => root.library.openPrinterFolder(machine.id)
+    })
+
+    // Its firmware's settings, such as the BIOS's, while it is off
+    readonly property var wipeNvram: command({
+        text: () => qsTr("Wipe NVRAM…"),
+        iconName: "chip",
+        danger: true,
+        can: machine => machine.status === Library.Off,
+        run: machine => root.wipeNvramRequested(machine.id)
+    })
+
     readonly property var remove: command({
         text: () => qsTr("Remove…"),
         iconName: "trash",
@@ -145,8 +164,19 @@ QtObject {
         run: machine => root.library.turnOff(machine.id)
     })
 
-    readonly property var machineCommands: [start, editHardware, pause, resume, ctrlAltDel, restart, turnOff, rename, duplicate, openFolder,
-        openScreenshots, remove]
+    // For a stuck process, which may wait on a dialog or only show its
+    // Hardware page
+    readonly property var kill: command({
+        text: () => qsTr("Kill…"),
+        iconName: "x",
+        danger: true,
+        shown: machine => machine.status !== Library.Off,
+        can: machine => machine.status !== Library.Off,
+        run: machine => root.killRequested(machine.id)
+    })
+
+    readonly property var machineCommands: [start, editHardware, pause, resume, ctrlAltDel, restart, turnOff, kill, rename, duplicate,
+        openFolder, openScreenshots, printedPages, wipeNvram, remove]
 
     // On the library
 

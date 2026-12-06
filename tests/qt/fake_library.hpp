@@ -54,10 +54,13 @@ public:
     void restart(const QString &id) override { asked << "restart " + id; }
     void sendCtrlAltDel(const QString &id) override { asked << "sendCtrlAltDel " + id; }
     void turnOff(const QString &id) override { asked << "turnOff " + id; }
+    void kill(const QString &id) override { asked << "kill " + id; }
+    void wipeNvram(const QString &id) override { asked << "wipeNvram " + id; }
     void rename(const QString &id, const QString &name) override { asked << "rename " + id + " to " + name; }
     void remove(const QString &id) override { asked << "remove " + id; }
     void openFolder(const QString &id) override { asked << "openFolder " + id; }
     void openScreenshots(const QString &id) override { asked << "openScreenshots " + id; }
+    void openPrinterFolder(const QString &id) override { asked << "openPrinterFolder " + id; }
     void importMachines(const QUrl &folder) override { asked << "importMachines " + folder.toLocalFile(); }
     /* Says the plan as "create" or "customise", then key=value by key */
     void create(const QVariantMap &plan, bool customise) override

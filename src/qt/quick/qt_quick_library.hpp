@@ -135,12 +135,20 @@ public:
     Q_INVOKABLE virtual void restart(const QString &id)        = 0;
     Q_INVOKABLE virtual void sendCtrlAltDel(const QString &id) = 0;
     Q_INVOKABLE virtual void turnOff(const QString &id)        = 0;
+    /* Ends a stuck machine's process at once, which can lose its data; the
+       window asks first. Its end is no crash. */
+    Q_INVOKABLE virtual void kill(const QString &id) = 0;
+    /* Deletes the NVRAM of a machine that is off, so its firmware starts
+       from its defaults; the window asks first. Says when it failed. */
+    Q_INVOKABLE virtual void wipeNvram(const QString &id) = 0;
     /* Gives a machine a new name to show; an empty one shows its folder's */
     Q_INVOKABLE virtual void rename(const QString &id, const QString &name) = 0;
     /* Deletes a machine and its files; the window asks first */
     Q_INVOKABLE virtual void remove(const QString &id)          = 0;
     Q_INVOKABLE virtual void openFolder(const QString &id)      = 0;
     Q_INVOKABLE virtual void openScreenshots(const QString &id) = 0;
+    /* Opens the folder its printers print into, made if need be */
+    Q_INVOKABLE virtual void openPrinterFolder(const QString &id) = 0;
     /* Brings in the machines in a folder the user picked, and in the
        folders inside it */
     Q_INVOKABLE virtual void importMachines(const QUrl &folder) = 0;

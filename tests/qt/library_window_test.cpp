@@ -151,6 +151,27 @@ protected:
         return !popupTexts(window).isEmpty();
     }
 
+    /* Picks an item of a machine's menu, which must be on, and waits for
+       the menu to go; of the menu open if no machine is named */
+    void pick(QQuickWindow *window, const QString &name, const QString &item)
+    {
+        if (!name.isEmpty())
+            ASSERT_TRUE(openMenu(window, name)) << qPrintable(name);
+        QQuickItem *found = menuItem(window, item);
+        ASSERT_NE(found, nullptr) << qPrintable(item);
+        ASSERT_TRUE(found->isEnabled()) << qPrintable(item);
+        clickItem(window, found);
+        EXPECT_TRUE(QTest::qWaitFor([&] { return !menuItem(window, item); }, 2000));
+    }
+
+    /* Clicks the button of the open dialog that shows the text, and waits
+       for the dialog to go */
+    void answer(QQuickWindow *window, const QString &text)
+    {
+        ASSERT_TRUE(clickText(window, text)) << qPrintable(text);
+        EXPECT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000));
+    }
+
     /* Closes what popup is open with Escape */
     void escape(QQuickWindow *window)
     {
@@ -261,6 +282,43 @@ TEST_F(LibraryWindow, TheFilterCountsEachStateAndShowsItsMachines)
     settle(window);
     EXPECT_EQ(shownTexts(typeItem(window, "MachineFilter")), QStringList({ "All", "4", "Running", "1" }));
     EXPECT_EQ(machinesShown(window, names), QStringList({ "Gamma" }));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* Killing a stuck machine and wiping a machine's NVRAM ask first, as both
+   lose something; its printed pages open from its menu and the palette */
+TEST_F(LibraryWindow, KillAndWipeNvramAskFirst)
+{
+    library.add(machine("a", "Alpha", withStatus(Library::Waiting)));
+    library.add(machine("b", "Beta"));
+    library.last         = QStringLiteral("a");
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+
+    /* A stuck machine waits on a dialog as well */
+    ASSERT_TRUE(openMenu(window, QStringLiteral("Alpha")));
+    ASSERT_NE(menuItem(window, QStringLiteral("Wipe NVRAM…")), nullptr);
+    EXPECT_FALSE(menuItem(window, QStringLiteral("Wipe NVRAM…"))->isEnabled());
+    pick(window, QString(), QStringLiteral("Kill…"));
+    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("Kill Alpha?")));
+    answer(window, QStringLiteral("Cancel"));
+    EXPECT_EQ(library.asked, QStringList());
+    pick(window, QStringLiteral("Alpha"), QStringLiteral("Kill…"));
+    answer(window, QStringLiteral("Kill"));
+    EXPECT_EQ(library.asked, QStringList({ "kill a" }));
+    library.asked.clear();
+
+    /* A machine that is off has nothing to kill; its NVRAM can go */
+    ASSERT_TRUE(openMenu(window, QStringLiteral("Beta")));
+    EXPECT_EQ(menuItem(window, QStringLiteral("Kill…")), nullptr);
+    pick(window, QString(), QStringLiteral("Wipe NVRAM…"));
+    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("Wipe the NVRAM of Beta?")));
+    answer(window, QStringLiteral("Wipe"));
+    pick(window, QStringLiteral("Beta"), QStringLiteral("Printed pages"));
+    EXPECT_EQ(library.asked, QStringList({ "wipeNvram b", "openPrinterFolder b" }));
+
+    EXPECT_TRUE(palette(window, "nvram").contains(QStringLiteral("Wipe NVRAM…")));
+    EXPECT_TRUE(palette(window, "printed").contains(QStringLiteral("Printed pages")));
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 

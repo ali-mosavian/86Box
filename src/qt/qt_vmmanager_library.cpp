@@ -315,6 +315,21 @@ VMManagerLibrary::turnOff(const QString &id)
 }
 
 void
+VMManagerLibrary::kill(const QString &id)
+{
+    if (VMManagerSystem *system = machine(id))
+        system->kill();
+}
+
+void
+VMManagerLibrary::wipeNvram(const QString &id)
+{
+    VMManagerSystem *system = machine(id);
+    if (system && !system->wipeNvram())
+        emit failed(tr("The NVRAM of \"%1\" could not be wiped").arg(system->displayName));
+}
+
+void
 VMManagerLibrary::rename(const QString &id, const QString &name)
 {
     if (VMManagerSystem *system = machine(id))
@@ -348,6 +363,18 @@ VMManagerLibrary::openScreenshots(const QString &id)
         return;
 
     const QDir folder(QDir(system->config_dir).filePath(QStringLiteral("screenshots")));
+    QDir().mkpath(folder.path());
+    QDesktopServices::openUrl(QUrl::fromLocalFile(folder.path()));
+}
+
+void
+VMManagerLibrary::openPrinterFolder(const QString &id)
+{
+    VMManagerSystem *system = machine(id);
+    if (!system)
+        return;
+
+    const QDir folder(QDir(system->config_dir).filePath(QStringLiteral("printer")));
     QDir().mkpath(folder.path());
     QDesktopServices::openUrl(QUrl::fromLocalFile(folder.path()));
 }
