@@ -330,8 +330,12 @@ add_library(ui STATIC
     qt_vmmanager_main.hpp
     qt_vmmanager_main.cpp
     qt_vmmanager_main.ui
+    qt_vmmanager_drives.cpp
+    qt_vmmanager_drives.hpp
     qt_vmmanager_model.cpp
     qt_vmmanager_model.hpp
+    qt_vmmanager_store.cpp
+    qt_vmmanager_store.hpp
     qt_vmmanager_system.cpp
     qt_vmmanager_system.hpp
     qt_vmmanager_config.cpp
@@ -821,7 +825,7 @@ endforeach()
 if(QUICK_UI)
     find_package(Qt6 COMPONENTS Qml Quick QuickControls2 Svg REQUIRED)
     add_subdirectory(quick)
-    target_sources(ui PRIVATE qt_quick.cpp qt_quick.hpp)
+    target_sources(ui PRIVATE qt_quick.cpp qt_quick.hpp qt_vmmanager_library.cpp qt_vmmanager_library.hpp)
     target_compile_definitions(plat PRIVATE USE_QUICK_UI)
     target_link_libraries(ui PRIVATE bbquick bbquickplugin Qt6::Qml Qt6::Quick)
     if(QT_STATIC)

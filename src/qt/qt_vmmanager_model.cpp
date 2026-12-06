@@ -222,6 +222,16 @@ VMManagerModel::getActiveMachineCount()
 
 
 void
+VMManagerModel::clear()
+{
+    beginResetModel();
+    qDeleteAll(machines);
+    machines.clear();
+    endResetModel();
+    emit systemDataChanged();
+}
+
+void
 VMManagerModel::loadFromCache(const QString &selectName)
 {
     const auto paths = VMManagerSystem::cachedConfigPaths();
@@ -321,6 +331,7 @@ VMManagerModel::startBackgroundDiscovery()
                 removeConfigFromModel(sys);
 
             qDebug() << "Background discovery complete. Total VMs:" << machines.size();
+            emit discoveryFinished();
         }, Qt::QueuedConnection);
     });
     thread->start();

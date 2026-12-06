@@ -1,0 +1,95 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Times and sizes in words, for the Qt Quick UI.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#include "qt_quick_format.hpp"
+
+#include <QLocale>
+
+Format::Format(QObject *parent)
+    : QObject(parent)
+{
+}
+
+QString
+Format::ago(const QVariant &when, bool inSentence)
+{
+    return ago(dateOf(when), QDateTime::currentDateTime(), inSentence);
+}
+
+QString
+Format::ago(const QDateTime &when, const QDateTime &now, bool inSentence)
+{
+    if (!when.isValid())
+        return inSentence ? tr("never") : tr("Never");
+
+    const qint64 days = qMax<qint64>(0, when.toLocalTime().date().daysTo(now.toLocalTime().date()));
+    const int    n    = int(days);
+
+    if (days == 0)
+        return inSentence ? tr("today") : tr("Today");
+    if (days == 1)
+        return inSentence ? tr("yesterday") : tr("Yesterday");
+    /* Counts start with a number, the same at the start and inside a sentence */
+    if (days < 7)
+        return tr("%n days ago", nullptr, n);
+    if (days < 14)
+        return inSentence ? tr("last week") : tr("Last week");
+    if (days < 30)
+        return tr("%n weeks ago", nullptr, n / 7);
+    if (days < 60)
+        return inSentence ? tr("last month") : tr("Last month");
+    if (days < 365)
+        return tr("%n months ago", nullptr, n / 30);
+    if (days < 730)
+        return inSentence ? tr("last year") : tr("Last year");
+    return tr("%n years ago", nullptr, n / 365);
+}
+
+QString
+Format::moment(const QVariant &when)
+{
+    return moment(dateOf(when), QDateTime::currentDateTime());
+}
+
+QString
+Format::moment(const QDateTime &when, const QDateTime &now)
+{
+    if (!when.isValid())
+        return {};
+
+    const QLocale   locale;
+    const QDateTime local = when.toLocalTime();
+    const qint64    days  = local.date().daysTo(now.toLocalTime().date());
+    const QString   time  = locale.toString(local.time(), QLocale::ShortFormat);
+
+    if (days == 0)
+        return tr("today %1").arg(time);
+    if (days == 1)
+        return tr("yesterday %1").arg(time);
+    if (local.date().year() == now.toLocalTime().date().year())
+        return tr("%1 %2").arg(locale.toString(local.date(), tr("d MMM")), time);
+    return locale.toString(local.date(), QLocale::ShortFormat);
+}
+
+QDateTime
+Format::dateOf(const QVariant &value)
+{
+    return (value.metaType() == QMetaType::fromType<QDateTime>()) ? value.toDateTime() : QDateTime();
+}
+
+QString
+Format::bytes(qint64 bytes)
+{
+    return QLocale().formattedDataSize(bytes, 1, QLocale::DataSizeTraditionalFormat);
+}

@@ -195,3 +195,13 @@ msgstr "Colour bars, or #RRGGBB for a plain colour"
 
 msgid "The test pattern on %1 takes a color as #RRGGBB, or nothing for color bars."
 msgstr "The test pattern on %1 takes a colour as #RRGGBB, or nothing for colour bars."
+
+msgid "%n image(s) missing"
+msgid_plural "%n images missing"
+msgstr[0] "%n image missing"
+msgstr[1] "%n images missing"
+
+msgid "%n screenshot(s)"
+msgid_plural "%n screenshots"
+msgstr[0] "%n screenshot"
+msgstr[1] "%n screenshots"

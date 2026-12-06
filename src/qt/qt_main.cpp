@@ -603,6 +603,11 @@ main(int argc, char *argv[])
         // vmm.show();
         // vmm.exec();
         VMManagerConfig::migratePreferences();
+#ifdef USE_QUICK_UI
+        /* Developer switch: the classic VM manager window instead */
+        if (!qEnvironmentVariableIsSet("BEIGEBOX_CLASSIC_UI"))
+            return quick::runLibrary();
+#endif
         QTimer::singleShot(0, [] {
             const auto vmm_main_window = new VMManagerMainWindow();
             vmm_main_window->show();

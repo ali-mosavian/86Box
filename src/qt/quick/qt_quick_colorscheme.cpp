@@ -47,3 +47,9 @@ ColorSchemeSetting::setScheme(int scheme)
     color_scheme = scheme;
     emit changed();
 }
+
+void
+ColorSchemeSetting::refresh()
+{
+    emit changed();
+}

@@ -39,6 +39,9 @@ public:
     /* Changes the setting for this run; saving the configuration is up to
        the caller */
     void setScheme(int scheme);
+    /* Announces the setting again, after a change made around it, such as
+       loading the configuration again */
+    void refresh();
 
 signals:
     void changed();

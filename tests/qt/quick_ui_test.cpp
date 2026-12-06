@@ -6,8 +6,8 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Tests of Beigebox.Ui, the theme and base controls of the
- *          Qt Quick UI.
+ *          Tests of Beigebox.Ui, the Qt Quick UI: its theme, controls
+ *          and windows.
  *
  * Authors: Ali Mosavian
  *
@@ -18,7 +18,11 @@
 #include "qt_quick_appearance.hpp"
 #include "qt_quick_colorscheme.hpp"
 #include "qt_quick_engine.hpp"
+#include "qt_quick_format.hpp"
 #include "qt_quick_icon.hpp"
+#include "qt_quick_library.hpp"
+#include "qt_quick_modelrow.hpp"
+#include "qt_quick_sortfiltermodel.hpp"
 
 #include <QColor>
 #include <QDeadlineTimer>
@@ -31,14 +35,27 @@
 #include <QPalette>
 #include <QQmlComponent>
 #include <QQmlEngine>
+#include <QQuickItem>
+#include <QQuickWindow>
 #include <QRegularExpression>
+#include <QStandardItemModel>
 #include <QTemporaryDir>
+#include <QTest>
 #include <QtQml/QQmlExtensionPlugin>
 
 #include <cmath>
 #include <memory>
 
 Q_IMPORT_QML_PLUGIN(Beigebox_UiPlugin)
+
+/* Shows Qt's strings as text in test failures */
+QT_BEGIN_NAMESPACE
+inline void
+PrintTo(const QString &string, std::ostream *out)
+{
+    *out << '"' << string.toStdString() << '"';
+}
+QT_END_NAMESPACE
 
 /* The setting the emulator keeps in 86box.c */
 extern "C" {
@@ -78,13 +95,14 @@ protected:
         color_scheme = ColorSchemeSetting::System;
     }
 
-    /* Creates an object from QML that imports the module */
-    std::unique_ptr<QObject> create(QQmlEngine &engine, const QByteArray &qml)
+    /* Creates an object from QML that imports the module, with initial
+       values for its properties */
+    std::unique_ptr<QObject> create(QQmlEngine &engine, const QByteArray &qml, const QVariantMap &properties = {})
     {
         bbquick::setupEngine(&engine);
         QQmlComponent component(&engine);
         component.setData("import QtQuick\nimport Beigebox.Ui\n" + qml, QUrl(QStringLiteral("qrc:/test.qml")));
-        std::unique_ptr<QObject> object(component.create());
+        std::unique_ptr<QObject> object(component.createWithInitialProperties(properties));
         EXPECT_NE(object, nullptr) << qPrintable(component.errorString());
         return object;
     }
@@ -107,6 +125,108 @@ protected:
 
     QtMessageHandler previous = nullptr;
 };
+
+/* Machines for the Library window, in memory, and the actions asked of them */
+class FakeLibrary final : public Library {
+public:
+    FakeLibrary()
+    {
+        rows.setItemRoleNames(Library::roleNames());
+    }
+
+    /* Adds a machine, its roles by their QML names */
+    void add(const QVariantMap &machine)
+    {
+        auto *row = new QStandardItem;
+        for (auto it = machine.constBegin(); it != machine.constEnd(); ++it)
+            row->setData(it.value(), Library::roleNames().key(it.key().toUtf8()));
+        rows.appendRow(row);
+    }
+
+    QAbstractItemModel *machines() const override { return const_cast<QStandardItemModel *>(&rows); }
+    bool                searching() const override { return false; }
+    bool                removesToTrash() const override { return true; }
+    QString             lastSelectedId() const override { return last; }
+    void                setLastSelectedId(const QString &id) override
+    {
+        if (id != last) {
+            last = id;
+            emit lastSelectedIdChanged();
+        }
+    }
+
+    void start(const QString &id) override { asked << "start " + id; }
+    void editHardware(const QString &id) override { asked << "editHardware " + id; }
+    void duplicate(const QString &id) override { asked << "duplicate " + id; }
+    void remove(const QString &id) override { asked << "remove " + id; }
+    void openFolder(const QString &id) override { asked << "openFolder " + id; }
+    void openScreenshots(const QString &id) override { asked << "openScreenshots " + id; }
+    void newMachine() override { asked << QStringLiteral("newMachine"); }
+    void importMachines() override { asked << QStringLiteral("importMachines"); }
+
+    QStringList asked;
+    QString     last;
+
+private:
+    QStandardItemModel rows;
+};
+
+/* A machine as the Library gives it */
+QVariantMap
+machine(const QString &id, const QString &name, const QVariantMap &more = {})
+{
+    QVariantMap machine {
+        { QStringLiteral("id"),          id                                         },
+        { QStringLiteral("name"),        name                                       },
+        { QStringLiteral("status"),      Library::Off                               },
+        { QStringLiteral("lastUsed"),    QDateTime()                                },
+        { QStringLiteral("spec"),        QStringLiteral("Pentium II 450 · 128 MB") },
+        { QStringLiteral("problem"),     QString()                                  },
+        { QStringLiteral("screenshots"), 0                                          },
+        { QStringLiteral("hardware"),    QVariantList {
+                                          QVariantMap { { QStringLiteral("name"), QStringLiteral("Board") }, { QStringLiteral("value"), name + QStringLiteral(" board") } },
+                                          QVariantMap { { QStringLiteral("name"), QStringLiteral("Memory") }, { QStringLiteral("value"), QStringLiteral("128 MB") } },
+                                      }        },
+        { QStringLiteral("drives"),      QVariantList {
+                                        QVariantMap { { QStringLiteral("kind"), QStringLiteral("hdd") }, { QStringLiteral("name"), QStringLiteral("Hard disk") }, { QStringLiteral("image"), QStringLiteral("c.img") }, { QStringLiteral("detail"), QStringLiteral("2.0 GB") } },
+                                    }            },
+        { QStringLiteral("checks"),      QVariantList {
+                                        QVariantMap { { QStringLiteral("ok"), true }, { QStringLiteral("text"), QStringLiteral("Board ROM present") } },
+                                    }            },
+    };
+    machine.insert(more);
+    return machine;
+}
+
+/* The texts an item and the items in it show: those of the visible text
+   items with room to show them. Walks the visual tree, as a Repeater's items
+   are no QObject children. */
+QStringList
+shownTexts(QQuickItem *item)
+{
+    QStringList texts;
+    if (!item->isVisible())
+        return texts;
+    if (item->inherits("QQuickText") && (item->width() > 0) && (item->height() > 0))
+        texts << item->property("text").toString();
+    for (QQuickItem *child : item->childItems())
+        texts << shownTexts(child);
+    return texts;
+}
+
+QStringList
+shownTexts(QQuickWindow *window)
+{
+    return shownTexts(window->contentItem());
+}
+
+/* Lets a window lay itself out and draw */
+void
+settle(QQuickWindow *window)
+{
+    QCoreApplication::processEvents();
+    window->grabWindow();
+}
 
 double
 luminance(const QColor &color)
@@ -193,6 +313,12 @@ TEST_F(QuickUi, SchemeFollowsTheSettingInEveryEngine)
     color_scheme = ColorSchemeSetting::Dark;
     QMetaObject::invokeMethod(appearance(one), "refresh");
     EXPECT_TRUE(theme(one)->property("dark").toBool());
+
+    /* such as loading the settings again, which reaches every engine */
+    color_scheme = ColorSchemeSetting::Light;
+    ColorSchemeSetting::instance()->refresh();
+    EXPECT_FALSE(theme(one)->property("dark").toBool());
+    EXPECT_FALSE(theme(two)->property("dark").toBool());
 }
 
 /* "Match the system" goes by the system, and switches when the system does */
@@ -404,6 +530,243 @@ TEST_F(QuickUi, GalleryDrawsEveryControlAndSwitchesSchemeLive)
     EXPECT_EQ(dark.pixelColor(corner), page());
 
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* How long ago, counted in calendar days, as people say it */
+TEST_F(QuickUi, FormatSaysHowLongAgo)
+{
+    const QDateTime now(QDate(2026, 12, 6), QTime(9, 0));
+    auto            ago = [&](int days, bool inSentence = false) { return Format::ago(now.addDays(-days), now, inSentence); };
+
+    EXPECT_EQ(ago(0), QStringLiteral("Today"));
+    EXPECT_EQ(Format::ago(QDateTime(QDate(2026, 12, 5), QTime(23, 50)), now, false), QStringLiteral("Yesterday"));
+    EXPECT_EQ(ago(1, true), QStringLiteral("yesterday"));
+    EXPECT_EQ(ago(3), QStringLiteral("3 days ago"));
+    EXPECT_EQ(ago(8), QStringLiteral("Last week"));
+    EXPECT_EQ(ago(20), QStringLiteral("2 weeks ago"));
+    EXPECT_EQ(ago(45), QStringLiteral("Last month"));
+    EXPECT_EQ(ago(100), QStringLiteral("3 months ago"));
+    EXPECT_EQ(ago(400), QStringLiteral("Last year"));
+    EXPECT_EQ(ago(800), QStringLiteral("2 years ago"));
+    EXPECT_EQ(Format::ago(QDateTime(), now, true), QStringLiteral("never"));
+
+    /* QML may pass anything: all but a date is unknown */
+    EXPECT_EQ(Format::ago(QVariant()), QStringLiteral("Never"));
+    EXPECT_EQ(Format::ago(QVariant(QStringLiteral("2026-12-05"))), QStringLiteral("Never"));
+    EXPECT_FALSE(Format::known(QVariant()));
+    EXPECT_TRUE(Format::known(QVariant(now)));
+}
+
+/* A moment in a sentence: the day in words when near, the date when not */
+TEST_F(QuickUi, FormatSaysAMoment)
+{
+    const QLocale previousLocale;
+    QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedKingdom));
+    const QDateTime now(QDate(2026, 12, 6), QTime(9, 0));
+
+    EXPECT_EQ(Format::moment(QDateTime(QDate(2026, 12, 6), QTime(8, 5)), now), QStringLiteral("today 08:05"));
+    EXPECT_EQ(Format::moment(QDateTime(QDate(2026, 12, 5), QTime(21, 40)), now), QStringLiteral("yesterday 21:40"));
+    EXPECT_EQ(Format::moment(QDateTime(QDate(2026, 11, 3), QTime(21, 40)), now), QStringLiteral("3 Nov 21:40"));
+    EXPECT_EQ(Format::moment(QDateTime(QDate(2025, 11, 3), QTime(21, 40)), now), QStringLiteral("03/11/2025"));
+    EXPECT_TRUE(Format::moment(QVariant()).isEmpty());
+
+    QLocale::setDefault(previousLocale);
+}
+
+/* The library's lists sort and filter by role name, strings as people read
+   them, and keep up as the machines change */
+TEST_F(QuickUi, SortFilterModelSortsAndFiltersByRoleName)
+{
+    FakeLibrary library;
+    library.add(machine("a", "beta"));
+    library.add(machine("b", "Alpha", {
+                                          { "status", Library::Running }
+    }));
+    library.add(machine("c", "Gamma", {
+                                          { "problem", "ROM missing" }
+    }));
+
+    SortFilterModel model;
+    model.setSourceModel(library.machines());
+    auto names = [&] {
+        QStringList list;
+        for (int row = 0; row < model.count(); row++)
+            list << model.get(row, QStringLiteral("name")).toString();
+        return list;
+    };
+
+    EXPECT_EQ(names(), QStringList({ "beta", "Alpha", "Gamma" }));
+    model.setSortRoleName(QStringLiteral("name"));
+    EXPECT_EQ(names(), QStringList({ "Alpha", "beta", "Gamma" }));
+    model.setDescending(true);
+    EXPECT_EQ(names(), QStringList({ "Gamma", "beta", "Alpha" }));
+
+    model.setFilterRoleName(QStringLiteral("status"));
+    model.setFilterValue(int(Library::Running));
+    EXPECT_EQ(names(), QStringList({ "Alpha" }));
+
+    model.setFilterRoleName(QStringLiteral("problem"));
+    model.setFilterValue(QString());
+    model.setInvertFilter(true);
+    EXPECT_EQ(names(), QStringList({ "Gamma" }));
+    EXPECT_EQ(model.indexOf(QStringLiteral("id"), QStringLiteral("c")), 0);
+    EXPECT_EQ(model.indexOf(QStringLiteral("id"), QStringLiteral("a")), -1);
+
+    library.machines()->setData(library.machines()->index(0, 0), QStringLiteral("Image missing"), Library::Problem);
+    EXPECT_EQ(names(), QStringList({ "Gamma", "beta" }));
+}
+
+/* A model row follows its machine by key as the list sorts and changes, and
+   is empty once the machine is gone */
+TEST_F(QuickUi, ModelRowFollowsItsKey)
+{
+    FakeLibrary library;
+    library.add(machine("a", "Second"));
+    library.add(machine("b", "First"));
+
+    SortFilterModel sorted;
+    sorted.setSourceModel(library.machines());
+    sorted.setSortRoleName(QStringLiteral("name"));
+
+    ModelRow row;
+    row.setModel(&sorted);
+    row.setKeyRole(QStringLiteral("id"));
+    row.setKey(QStringLiteral("a"));
+    EXPECT_EQ(row.row(), 1);
+    EXPECT_EQ(row.values().value(QStringLiteral("name")).toString(), QStringLiteral("Second"));
+
+    library.machines()->setData(library.machines()->index(0, 0), QStringLiteral("Alpha"), Library::Name);
+    EXPECT_EQ(row.row(), 0);
+    EXPECT_EQ(row.values().value(QStringLiteral("name")).toString(), QStringLiteral("Alpha"));
+
+    library.machines()->removeRow(0);
+    EXPECT_EQ(row.row(), -1);
+    EXPECT_TRUE(row.values().isEmpty());
+}
+
+/* The library lists every machine and shows the one picked last in full:
+   its state, its checks, each part and drive */
+TEST_F(QuickUi, LibraryShowsEveryMachineAndThePickedOneInFull)
+{
+    FakeLibrary library;
+    library.add(machine("a", "First", {
+                                          { "lastUsed", QDateTime::currentDateTime().addDays(-1) }
+    }));
+    library.add(machine("b", "Second", {
+                                           { "problem", "ROM missing" }
+    }));
+    library.last = QStringLiteral("b");
+
+    QQmlEngine engine;
+    const auto object = create(engine, "LibraryWindow {}\n", {
+                                                                 { "library", QVariant::fromValue<QObject *>(&library) }
+    });
+    ASSERT_NE(object, nullptr);
+    auto *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    settle(window);
+
+    EXPECT_EQ(window->property("selectedId").toString(), QStringLiteral("b"));
+    const QStringList texts = shownTexts(window);
+    for (const char *text : { "First", "Yesterday", "Second", "ROM missing", "Board ROM present", "Second board", "128 MB", "Hard disk" })
+        EXPECT_TRUE(texts.contains(QString::fromUtf8(text))) << text;
+    EXPECT_FALSE(texts.contains(QStringLiteral("First board")));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* Each key the window's hints name does what they say, on the picked
+   machine; removing asks first */
+TEST_F(QuickUi, LibraryKeysDoWhatTheirHintsSay)
+{
+    FakeLibrary library;
+    library.add(machine("a", "First"));
+
+    QQmlEngine engine;
+    const auto object = create(engine, "LibraryWindow {}\n", {
+                                                                 { "library", QVariant::fromValue<QObject *>(&library) }
+    });
+    ASSERT_NE(object, nullptr);
+    auto *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    window->requestActivate();
+    settle(window);
+
+    QTest::keyClick(window, Qt::Key_D, Qt::ControlModifier);
+    QTest::keyClick(window, Qt::Key_E, Qt::ControlModifier);
+    QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
+    QTest::keyClick(window, Qt::Key_Return);
+    EXPECT_EQ(library.asked, QStringList({ "duplicate a", "editHardware a", "newMachine", "start a" }));
+
+    QTest::keyClick(window, Qt::Key_Delete);
+    settle(window);
+    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("Remove First?")));
+    EXPECT_FALSE(library.asked.contains(QStringLiteral("remove a")));
+
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* The window selects what an action added, shows what failed, and keeps the
+   machine picked for next time */
+TEST_F(QuickUi, LibraryFollowsWhatItsActionsDid)
+{
+    FakeLibrary library;
+    library.add(machine("a", "First"));
+    library.add(machine("b", "Second"));
+
+    QQmlEngine engine;
+    const auto object = create(engine, "LibraryWindow {}\n", {
+                                                                 { "library", QVariant::fromValue<QObject *>(&library) }
+    });
+    ASSERT_NE(object, nullptr);
+    auto *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    settle(window);
+    EXPECT_EQ(window->property("selectedId").toString(), QStringLiteral("a"));
+
+    library.add(machine("c", "Second copy"));
+    emit library.added(QStringLiteral("c"));
+    EXPECT_EQ(window->property("selectedId").toString(), QStringLiteral("c"));
+
+    emit library.failed(QStringLiteral("The copy could not be made."));
+    settle(window);
+    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("The copy could not be made.")));
+
+    window->close();
+    EXPECT_EQ(library.last, QStringLiteral("c"));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* English needs its own forms of a plural the source writes as "(s)", such as
+   "%n disk(s)": the English translations hold them, for every such text in
+   the Qt UI */
+TEST(Translations, EveryPluralHasItsEnglishForms)
+{
+    const QDir source(QStringLiteral(QT_UI_SOURCE_DIR));
+
+    /* Every match of a pattern's first group in the files of a folder */
+    auto collect = [](const QDir &folder, const QStringList &filters, const QRegularExpression &pattern) {
+        QStringList found;
+        for (const QString &name : folder.entryList(filters, QDir::Files)) {
+            QFile file(folder.filePath(name));
+            EXPECT_TRUE(file.open(QIODevice::ReadOnly)) << qPrintable(name);
+            for (auto match = pattern.globalMatch(QString::fromUtf8(file.readAll())); match.hasNext();)
+                found << match.next().captured(1);
+        }
+        return found;
+    };
+
+    const QRegularExpression plural(QStringLiteral(R"re(\b(?:qsTr|tr)\("((?:[^"\\]|\\.)*%n(?:[^"\\]|\\.)*\(s\)(?:[^"\\]|\\.)*)")re"));
+    const QStringList        texts = collect(source, { QStringLiteral("*.cpp") }, plural)
+        + collect(QDir(source.filePath(QStringLiteral("quick"))), { QStringLiteral("*.cpp"), QStringLiteral("*.qml") }, plural);
+    EXPECT_FALSE(texts.isEmpty());
+
+    const QRegularExpression msgid(QStringLiteral(R"re(^msgid "(.*)"$)re"), QRegularExpression::MultilineOption);
+    for (const char *language : { "en-US", "en-GB" }) {
+        const QStringList ids = collect(QDir(source.filePath(QStringLiteral("languages"))), { QLatin1String(language) + QStringLiteral(".po") }, msgid);
+        EXPECT_FALSE(ids.isEmpty()) << language;
+        for (const QString &text : texts)
+            EXPECT_TRUE(ids.contains(text)) << language << ": " << qPrintable(text);
+    }
 }
 
 int

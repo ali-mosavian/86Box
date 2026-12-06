@@ -53,6 +53,19 @@ qt_add_qml_module(bbquick
         MenuSection.qml
         Menu.qml
         PopupFade.qml
+        MachineStatus.qml
+        MachineRow.qml
+        MachineMenu.qml
+        MachineList.qml
+        KeyValueRow.qml
+        DriveRow.qml
+        MachineDetail.qml
+        CommandField.qml
+        MenuBarButton.qml
+        TopBar.qml
+        FootBar.qml
+        Dialog.qml
+        LibraryWindow.qml
         Entries.js
         Gallery.qml
     SOURCES
@@ -64,10 +77,20 @@ qt_add_qml_module(bbquick
         qt_quick_colorscheme.hpp
         qt_quick_engine.cpp
         qt_quick_engine.hpp
+        qt_quick_format.cpp
+        qt_quick_format.hpp
         qt_quick_icon.cpp
         qt_quick_icon.hpp
+        qt_quick_library.cpp
+        qt_quick_library.hpp
+        qt_quick_modelrow.cpp
+        qt_quick_modelrow.hpp
+        qt_quick_screenpicture.cpp
+        qt_quick_screenpicture.hpp
         qt_quick_snapshot.cpp
         qt_quick_snapshot.hpp
+        qt_quick_sortfiltermodel.cpp
+        qt_quick_sortfiltermodel.hpp
     RESOURCES
         fonts/IBMPlexSans-Regular.ttf
         fonts/IBMPlexSans-Medium.ttf
