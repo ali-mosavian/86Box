@@ -461,6 +461,31 @@ TEST_F(DeviceStrip, ListShowsWholeNamesUpToALimit)
     EXPECT_FALSE(label(names.at(0))->property("truncated").toBool());
 }
 
+/* A row of All devices shows its whole tip on hover, as the strip's button
+   does: the hard disks' places and geometry, cut short in the row */
+TEST_F(DeviceStrip, ListRowsShowTheirTipOnHover)
+{
+    const QString tip = QStringLiteral("IDE hard disks, idle\n0:0: c.img (C:H:S = 8322:16:63, 4.0 GB)");
+    open(400);
+    QVariantList rows          = devices->list();
+    QVariantMap  row           = rows.at(3).toMap();
+    row[QStringLiteral("tip")] = tip;
+    rows[3]                    = row;
+    devices->setList(rows);
+    settle();
+    click(moreButton());
+
+    QQuickItem *entry = find(overlay(), [](const QQuickItem *item) {
+        return item->inherits("QQuickText") && (item->property("text").toString() == QStringLiteral("IDE"));
+    });
+    while (entry && !entry->inherits("QQuickAbstractButton"))
+        entry = entry->parentItem();
+    ASSERT_NE(entry, nullptr);
+    QTest::mouseMove(window, entry->mapToScene(QPointF(entry->width() / 2, entry->height() / 2)).toPoint());
+
+    EXPECT_TRUE(QTest::qWaitFor([this, &tip] { return texts(overlay()).contains(tip); }, 3000)) << qPrintable(texts(overlay()).join(", "));
+}
+
 /* The menu sits above its button the first time too, when its height is
    only known once its items are made */
 TEST_F(DeviceStrip, MenuOpensAboveItsButton)
