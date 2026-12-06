@@ -399,6 +399,31 @@ TEST_F(PreferenceTableTest, MachineFolderFollowsTheMachines)
     EXPECT_EQ(saved(QStringLiteral("Emulator/vmm_path")), QStringLiteral("/elsewhere"));
 }
 
+/* Default puts back the folder Beigebox keeps machines in, as a change does,
+   and is not offered while that is the folder or machines run */
+TEST_F(PreferenceTableTest, MachineFolderGoesBackToTheDefault)
+{
+    start("[Emulator]\nvmm_path = /machines\n");
+    vmm_path[0]      = '\0';
+    auto preferences = open();
+
+    running = true;
+    preferences->reload();
+    preferences->act(QStringLiteral("vmm_path"), QStringLiteral("default"));
+    EXPECT_EQ(folderChanges, 0);
+
+    running = false;
+    preferences->reload();
+    EXPECT_EQ(actionTexts(*preferences, "vmm_path"), (QStringList { "Open", "Default" }));
+    preferences->act(QStringLiteral("vmm_path"), QStringLiteral("default"));
+    EXPECT_EQ(value(*preferences, "vmm_path"), QStringLiteral("/default/machines"));
+    EXPECT_STREQ(vmm_path, "/default/machines");
+    EXPECT_EQ(saved(QStringLiteral("Emulator/vmm_path")), QStringLiteral("/default/machines"));
+    EXPECT_EQ(folderChanges, 1);
+    EXPECT_EQ(actionTexts(*preferences, "vmm_path"), QStringList { "Open" });
+    EXPECT_TRUE(opened.isEmpty());
+}
+
 /* A device belongs to its sound system: another system starts on the
    system's own output, and the sound moves at once */
 TEST_F(PreferenceTableTest, SoundSystemTakesItsOwnDevice)
@@ -435,7 +460,7 @@ TEST_F(PreferenceTableTest, FolderButtonsDoWhatTheySay)
     EXPECT_EQ(actionTexts(*preferences, "rom_set"), QStringList { "Change…" });
     EXPECT_EQ(data(*preferences, "rom_set", PreferenceModel::Status).toMap().value("text"), QStringLiteral("Complete"));
 
-    EXPECT_EQ(actionTexts(*preferences, "vmm_path"), QStringList { "Open" });
+    EXPECT_EQ(actionTexts(*preferences, "vmm_path"), (QStringList { "Open", "Default" }));
     preferences->act(QStringLiteral("vmm_path"), QStringLiteral("open"));
     EXPECT_EQ(opened, QStringList { "/machines" });
 }

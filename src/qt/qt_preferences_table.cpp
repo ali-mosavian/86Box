@@ -525,6 +525,33 @@ namespace {
 
     /* The machine folder: the one given on the command line while it is in
        use, else the one the preferences keep */
+    QString
+    machineFolderPath()
+    {
+        return QDir::cleanPath(QString::fromUtf8(vmm_path[0] ? vmm_path : vmm_path_cfg));
+    }
+
+    /* The folder Beigebox keeps machines in when none is picked */
+    QString
+    defaultMachineFolder()
+    {
+        char path[sizeof(vmm_path_cfg)];
+        plat_get_vmm_dir(path, sizeof(path));
+        return QDir::cleanPath(QString::fromUtf8(path));
+    }
+
+    /* Keeps a new machine folder and uses it at once */
+    void
+    useMachineFolder(const QString &folder, const std::function<void()> &changed)
+    {
+        const QByteArray path = QDir::cleanPath(QDir::fromNativeSeparators(folder)).toUtf8();
+        std::snprintf(vmm_path_cfg, sizeof(vmm_path_cfg), "%s", path.constData());
+        save("Emulator", QStringLiteral("vmm_path"));
+        std::snprintf(vmm_path, sizeof(vmm_path), "%s", path.constData());
+        if (changed)
+            changed();
+    }
+
     Preference
     machineFolder(const Hooks &hooks)
     {
@@ -534,25 +561,25 @@ namespace {
         preference.kind         = Preference::Folder;
         preference.label        = QT_TRANSLATE_NOOP("Preferences", "Machines");
         preference.disabledNote = QT_TRANSLATE_NOOP("Preferences", "Turn off every machine to change it.");
-        preference.read         = [] {
-            const char *path = vmm_path[0] ? vmm_path : vmm_path_cfg;
-            return QDir::toNativeSeparators(QDir::cleanPath(QString::fromUtf8(path)));
+        preference.read         = [] { return QDir::toNativeSeparators(machineFolderPath()); };
+        preference.enabled      = [running = hooks.machinesRunning] { return !running || !running(); };
+        preference.write        = [changed = hooks.machineFolderChanged](const QVariant &value) { useMachineFolder(value.toString(), changed); };
+        /* Open, while there is a way to, and Default, while another folder
+           is used */
+        preference.actions = [canOpen = bool(hooks.openFolder)] {
+            QVariantList list;
+            if (canOpen)
+                list.append(action("open", QT_TRANSLATE_NOOP("Preferences", "Open"), "quiet"));
+            if (machineFolderPath() != defaultMachineFolder())
+                list.append(action("default", QT_TRANSLATE_NOOP("Preferences", "Default"), "quiet"));
+            return list;
         };
-        preference.enabled = [running = hooks.machinesRunning] { return !running || !running(); };
-        preference.write   = [changed = hooks.machineFolderChanged](const QVariant &value) {
-            const QByteArray path = QDir::cleanPath(QDir::fromNativeSeparators(value.toString())).toUtf8();
-            std::snprintf(vmm_path_cfg, sizeof(vmm_path_cfg), "%s", path.constData());
-            save("Emulator", QStringLiteral("vmm_path"));
-            std::snprintf(vmm_path, sizeof(vmm_path), "%s", path.constData());
-            if (changed)
-                changed();
+        preference.act = [open = hooks.openFolder, changed = hooks.machineFolderChanged, enabled = preference.enabled](const QString &id, const QUrl &) {
+            if ((id == QLatin1String("open")) && open)
+                open(machineFolderPath());
+            else if ((id == QLatin1String("default")) && enabled())
+                useMachineFolder(defaultMachineFolder(), changed);
         };
-        if (hooks.openFolder) {
-            preference.actions = [] { return QVariantList { action("open", QT_TRANSLATE_NOOP("Preferences", "Open"), "quiet") }; };
-            preference.act     = [open = hooks.openFolder](const QString &, const QUrl &) {
-                open(QString::fromUtf8(vmm_path[0] ? vmm_path : vmm_path_cfg));
-            };
-        }
         return preference;
     }
 
