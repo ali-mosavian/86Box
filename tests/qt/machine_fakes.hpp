@@ -285,6 +285,8 @@ public:
     QString     machineName  = QStringLiteral("MS-DOS 6.22");
     // The documentation the build names, or none
     QString     docs;
+    // Whether the build checks for updates
+    bool        checks       = true;
     bool        isSupervised = true;
     PauseReason reason       = NotPaused;
     int         percent      = 100;
@@ -381,6 +383,7 @@ public:
     void showLibrary() override { record("showLibrary"); }
     QString documentationUrl() const override { return docs; }
     void    openDocumentation() override { record("openDocumentation"); }
+    bool    checksForUpdates() const override { return checks; }
 
     using Machine::fullScreenChanged;
     using Machine::runStateChanged;

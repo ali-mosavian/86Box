@@ -231,7 +231,9 @@ MachineWindowHost::keepPlace()
 {
     if (!window_remember || video_fullscreen || !window)
         return;
-    if (window->visibility() == QWindow::Windowed) {
+    /* A plain window, as the window says: one held at its picture's size
+       that the platform calls maximised is one too */
+    if (window->property("plain").toBool()) {
         window_w = window->width();
         window_h = window->height() - qRound(window->property("barsHeight").toReal());
         if (!platformIs("wayland")) {

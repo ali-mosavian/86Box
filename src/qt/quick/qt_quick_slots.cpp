@@ -18,6 +18,7 @@
 
 #include <QClipboard>
 #include <QGuiApplication>
+#include <QMap>
 
 #include <algorithm>
 #include <tuple>
@@ -90,7 +91,7 @@ MachineSlots::Card::operator==(const Card &other) const
 {
     return (name == other.name) && (slot == other.slot) && (bus == other.bus) && (device == other.device) && (function == other.function)
         && (vendorId == other.vendorId) && (deviceId == other.deviceId) && (baseClass == other.baseClass) && (subClass == other.subClass)
-        && (pin == other.pin) && (irq == other.irq) && (adapterId == other.adapterId) && (setup == other.setup);
+        && (pin == other.pin) && (irq == other.irq) && (routes == other.routes) && (adapterId == other.adapterId) && (setup == other.setup);
 }
 
 SlotList::SlotList(QObject *parent)
@@ -110,21 +111,24 @@ SlotList::data(const QModelIndex &index, int role) const
 {
     if (!index.isValid() || (index.row() >= cards.size()))
         return {};
-    return cell(cards.at(index.row()), role);
+    if (role == RoutingRole)
+        return routing(index.row());
+    return cell(index.row(), role);
 }
 
 QHash<int, QByteArray>
 SlotList::roleNames() const
 {
     return {
-        { SlotRole,  "slot"  },
-        { PlaceRole, "place" },
-        { NameRole,  "name"  },
-        { IdsRole,   "ids"   },
-        { IrqRole,   "irq"   },
-        { KindRole,  "kind"  },
-        { SetupRole, "setup" },
-        { FileRole,  "file"  },
+        { SlotRole,    "slot"    },
+        { PlaceRole,   "place"   },
+        { NameRole,    "name"    },
+        { IdsRole,     "ids"     },
+        { IrqRole,     "irq"     },
+        { KindRole,    "kind"    },
+        { SetupRole,   "setup"   },
+        { FileRole,    "file"    },
+        { RoutingRole, "routing" },
     };
 }
 
@@ -239,9 +243,10 @@ SlotList::setBusy(bool busy)
 }
 
 QString
-SlotList::cell(const MachineSlots::Card &card, int role) const
+SlotList::cell(int row, int role) const
 {
-    const bool pci = (shownBus == MachineSlots::Pci);
+    const MachineSlots::Card &card = cards.at(row);
+    const bool                pci  = (shownBus == MachineSlots::Pci);
     switch (role) {
         case SlotRole:
             return pci ? QString::asprintf("%02X:%02X.%X", card.bus, card.device, card.function) : QString::number(card.slot);
@@ -269,9 +274,48 @@ SlotList::cell(const MachineSlots::Card &card, int role) const
             if (shownBus == MachineSlots::Eisa)
                 return QStringLiteral("!%1.CFG").arg(card.adapterId);
             return {};
+        case RoutingRole:
+            return routing(row).join(QStringLiteral("  ·  "));
         default:
             return {};
     }
+}
+
+QStringList
+SlotList::routing(int row) const
+{
+    /* A card's functions share its slot's wiring: its first row says it */
+    const MachineSlots::Card &card  = cards.at(row);
+    const bool                first = (row == 0) || (cards.at(row - 1).bus != card.bus) || (cards.at(row - 1).device != card.device);
+    return ((shownBus == MachineSlots::Pci) && first) ? routingOf(card.routes) : QStringList();
+}
+
+QStringList
+SlotList::routingOf(const QList<MachineSlots::Route> &routes)
+{
+    QStringList pins;
+    for (int at = 0; at < routes.size(); at++) {
+        const MachineSlots::Route &route = routes.at(at);
+        const QString              pin   = QStringLiteral("INT%1").arg(QChar(u'A' + at));
+        const QString              pirq  = QStringLiteral("PIRQ %1").arg(QChar(u'A' + route.pirq - 1));
+        switch (route.kind) {
+            case MachineSlots::Route::Pirq:
+                if (route.irq < 0)
+                    pins << tr("%1 → %2, not routed").arg(pin, pirq);
+                else
+                    pins << tr("%1 → %2 → IRQ %3").arg(pin, pirq).arg(route.irq);
+                break;
+            case MachineSlots::Route::Direct:
+                pins << tr("%1 → IRQ %2, direct").arg(pin).arg(route.irq);
+                break;
+            case MachineSlots::Route::Internal:
+                pins << tr("%1 → inside the chipset").arg(pin);
+                break;
+            default:
+                break;
+        }
+    }
+    return pins;
 }
 
 QString
@@ -329,16 +373,20 @@ SlotList::text() const
     for (const int role : roles)
         titles.append(titleOf(shownBus, role));
     rows.append(titles);
-    for (const MachineSlots::Card &card : cards) {
+    /* A card's routing goes on a line of its own under its row */
+    QMap<int, QString> routings;
+    for (int at = 0; at < cards.size(); at++) {
         QStringList row;
         for (const int role : roles) {
-            QString       text  = cell(card, role);
-            const QString place = cell(card, PlaceRole);
+            QString       text  = cell(at, role);
+            const QString place = cell(at, PlaceRole);
             if ((role == SlotRole) && !place.isEmpty())
                 text += QLatin1Char(' ') + place;
             row.append(text);
         }
         rows.append(row);
+        if (const QString routing = cell(at, RoutingRole); !routing.isEmpty())
+            routings.insert(int(rows.size()) - 1, routing);
     }
 
     QList<int> widths(roles.size(), 0);
@@ -349,11 +397,13 @@ SlotList::text() const
     QStringList   lines;
     const QString machine = source ? source->machineName() : QString();
     lines.append(tr("%1, %2 slots").arg(machine, busName(shownBus)));
-    for (const QStringList &row : rows) {
+    for (int at = 0; at < rows.size(); at++) {
         QString line;
-        for (int column = 0; column < row.size(); column++)
-            line += row.at(column).leftJustified(widths.at(column) + 2);
+        for (int column = 0; column < rows.at(at).size(); column++)
+            line += rows.at(at).at(column).leftJustified(widths.at(column) + 2);
         lines.append(line.trimmed());
+        if (routings.contains(at))
+            lines.append(QStringLiteral("    ") + routings.value(at));
     }
     return lines.join(QLatin1Char('\n')) + QLatin1Char('\n');
 }

@@ -78,6 +78,7 @@ extern "C" {
 #include "qt_languages.hpp"
 #include "qt_machine_host.hpp"
 #include "qt_quick.hpp"
+#include "qt_quick_appfront.hpp"
 #include "qt_machine_window.hpp"
 #include "qt_machine_strip.hpp"
 #include "qt_hardware_page.hpp"
@@ -468,6 +469,10 @@ main(int argc, char *argv[])
        alone keeps the machine's, for Start. */
     if (start_vmm || qEnvironmentVariableIsSet("BEIGEBOX_UI_GALLERY"))
         quickMachine.reset();
+    /* Started by the Library, which let it in: its first window shows in
+       front */
+    else if (qEnvironmentVariableIsSet("VMM_86BOX_SOCKET"))
+        AppFront::take();
     /* Its settings are loaded now: they decide how all its windows draw,
        the Hardware page's for Start too */
     if (quickMachine)

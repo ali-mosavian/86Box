@@ -34,6 +34,32 @@ namespace {
 /* A PCI card has eight functions when its header type says so */
 constexpr quint8 multiFunction = 0x80;
 
+/* How a slot wires its pins, from the machine's routing of each: a PIRQ
+   line, a direct IRQ above PCI_DIRQ_BASE, one inside the chipset above
+   PCI_IIRQ_BASE, or none */
+QList<MachineSlots::Route>
+routesOf(int index, const uint8_t (&routing)[PCI_INT_PINS_NUM])
+{
+    QList<MachineSlots::Route> routes;
+    for (int pin = 0; pin < PCI_INT_PINS_NUM; pin++) {
+        MachineSlots::Route route;
+        const uint8_t       to = routing[pin];
+        if (to >= PCI_DIRQ_BASE) {
+            route.kind = MachineSlots::Route::Direct;
+            route.irq  = to & 0x0f;
+        } else if (to >= PCI_IIRQ_BASE) {
+            route.kind = MachineSlots::Route::Internal;
+        } else if ((to > 0) && (to <= PCI_IRQS_NUM)) {
+            route.kind         = MachineSlots::Route::Pirq;
+            route.pirq         = to;
+            const uint8_t line = pci_get_irq_line(uint8_t(index), uint8_t(PCI_INTA + pin));
+            route.irq          = (line == 0xff) ? -1 : line;
+        }
+        routes.append(route);
+    }
+    return routes;
+}
+
 void
 readPci(QList<MachineSlots::Card> &cards)
 {
@@ -43,7 +69,8 @@ readPci(QList<MachineSlots::Card> &cards)
         uint8_t  type    = 0;
         uint16_t vendor  = 0xffff;
         uint16_t product = 0xffff;
-        if (!pci_get_slot_info(index, &bus, &dev, &type, nullptr, &vendor, &product))
+        uint8_t  routing[PCI_INT_PINS_NUM] {};
+        if (!pci_get_slot_info(index, &bus, &dev, &type, routing, &vendor, &product))
             continue;
 
         const char *name      = pci_get_slot_device_name(index);
@@ -63,6 +90,7 @@ readPci(QList<MachineSlots::Card> &cards)
             card.bus       = bus;
             card.device    = dev;
             card.function  = function;
+            card.routes    = routesOf(index, routing);
 
             const uint8_t pin = config(0x3d);
             if ((pin >= PCI_INTA) && (pin <= PCI_INTD)) {

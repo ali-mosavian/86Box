@@ -278,6 +278,63 @@ TEST_F(MachineWindowTest, AWindowThatHugsItsPictureKeepsThatSize)
     EXPECT_GT(window->maximumWidth(), 10000);
 }
 
+/* A held window went to a new picture's size its width first, through an
+   in-between size, and macOS redrew it for each: it goes in one step */
+TEST_F(MachineWindowTest, AHeldWindowGoesStraightToItsNewSize)
+{
+    machine.screen()->setWantedSize(QSize(640, 350));
+    machine.screen()->setScale(1);
+    settle(window);
+    WindowSizes sizes(window);
+    machine.screen()->setWantedSize(QSize(720, 400));
+    settle(window);
+    const QSize held(720, 400 + qRound(window->property("barsHeight").toReal()));
+    EXPECT_EQ(sizes.seen, QList<QSize> { held });
+    EXPECT_EQ(window->minimumSize(), held);
+    EXPECT_EQ(window->maximumSize(), held);
+}
+
+/* macOS calls a window zoomed once its frame is its largest size, as a held
+   window's is, and Qt reports that as maximised after each move: the window
+   stays held, and the machine isn't told it is maximised */
+TEST_F(MachineWindowTest, AHeldWindowCalledMaximisedStaysHeld)
+{
+    machine.screen()->setWantedSize(QSize(640, 350));
+    machine.screen()->setScale(1);
+    settle(window);
+    const QSize hugged = window->size();
+    window->setWindowStates(Qt::WindowMaximized);
+    settle(window);
+    ASSERT_EQ(window->visibility(), QWindow::Maximized);
+    EXPECT_EQ(window->minimumSize(), hugged);
+    EXPECT_EQ(window->maximumSize(), hugged);
+    EXPECT_FALSE(machine.screen()->maximized());
+    EXPECT_TRUE(window->property("plain").toBool());
+    // Let go of, it is still the plain window it was
+    machine.screen()->fitWindow();
+    settle(window);
+    EXPECT_FALSE(machine.screen()->maximized());
+    EXPECT_TRUE(window->property("plain").toBool());
+}
+
+TEST_F(MachineWindowTest, AWindowSizedByTheUserMaximises)
+{
+    machine.screen()->setWantedSize(QSize(640, 350));
+    machine.screen()->fitWindow();
+    settle(window);
+    window->setWindowStates(Qt::WindowMaximized);
+    settle(window);
+    EXPECT_TRUE(machine.screen()->maximized());
+    EXPECT_FALSE(window->property("plain").toBool());
+    // Minimised, it keeps whether it was maximised
+    window->setWindowStates(Qt::WindowMinimized);
+    settle(window);
+    EXPECT_TRUE(machine.screen()->maximized());
+    window->setWindowStates(Qt::WindowNoState);
+    settle(window);
+    EXPECT_FALSE(machine.screen()->maximized());
+}
+
 TEST(WindowHug, LetsGoOfTheWindowBeforeItAsksForFullScreen)
 {
     Complaints  collecting;
@@ -288,7 +345,6 @@ TEST(WindowHug, LetsGoOfTheWindowBeforeItAsksForFullScreen)
                             "    id: w\n"
                             "    property MachineScreen machineScreen\n"
                             "    property bool full: false\n"
-                            "    maximumWidth: hug.maximumSize.width\n"
                             "    WindowHug { id: hug; window: w; screen: w.machineScreen; fullScreen: w.full }\n"
                             "}\n";
     QQmlEngine        engine;
@@ -535,11 +591,13 @@ TEST_F(MachineWindowTest, AManagerBringsTheWindowBackAsItWas)
 
 TEST_F(MachineWindowTest, TheWindowTakesASizeTheMachineAsksForOnce)
 {
-    // A size the user may change later, such as an exact size not locked
+    // A size the user may change later, such as an exact size not locked,
+    // which it goes to in one step
+    WindowSizes sizes(window);
     emit machine.screen()->windowSizeRequested(QSize(1024, 700));
     settle(window);
-    EXPECT_EQ(window->width(), 1024);
-    EXPECT_EQ(window->height(), 700 + qRound(window->property("barsHeight").toReal()));
+    const QSize asked(1024, 700 + qRound(window->property("barsHeight").toReal()));
+    EXPECT_EQ(sizes.seen, QList<QSize> { asked });
 }
 
 TEST(MachineWindowScreens, AnotherScreenOpensInItsOwnWindow)

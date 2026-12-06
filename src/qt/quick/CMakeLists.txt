@@ -143,6 +143,10 @@ qt_add_qml_module(bbquick
         qt_quick_screenfit.cpp
         qt_quick_screenfit.hpp
         qt_quick_veritedebug.hpp
+        qt_quick_windowhold.cpp
+        qt_quick_windowhold.hpp
+        qt_quick_appfront.cpp
+        qt_quick_appfront.hpp
         qt_quick_windowplace.cpp
         qt_quick_windowplace.hpp
         qt_quick_screenpicture.cpp
@@ -157,6 +161,8 @@ qt_add_qml_module(bbquick
         qt_quick_staticdevices.hpp
         qt_quick_sortfiltermodel.cpp
         qt_quick_sortfiltermodel.hpp
+        qt_quick_systemwords.cpp
+        qt_quick_systemwords.hpp
         qt_quick_textsearch.cpp
         qt_quick_textsearch.hpp
     RESOURCES
@@ -321,6 +327,10 @@ qt_target_qml_sources(bbquick
 target_include_directories(bbquick PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # Its headers use Qt Quick and Qt Svg types
 target_link_libraries(bbquick PUBLIC Qt6::Qml Qt6::Quick Qt6::Svg PRIVATE Qt6::QuickControls2)
+if(APPLE)
+    target_sources(bbquick PRIVATE qt_quick_appfront_macos.mm)
+    target_link_libraries(bbquick PRIVATE "-framework AppKit")
+endif()
 
 # Preferences and About, in the VM manager's process or a machine's
 qt_target_qml_sources(bbquick

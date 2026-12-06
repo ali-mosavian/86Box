@@ -1,8 +1,10 @@
 // Brings a window back to the front when another process asks: from hidden,
 // or from minimised to how it was shown before, maximised or full screen
-// included. The Library and the machine's window use it.
+// included, its process with it. The Library and the machine's window use
+// it.
 import QtQuick
 import QtQuick.Window
+import Beigebox.Ui
 
 QtObject {
     id: root
@@ -25,5 +27,6 @@ QtObject {
             window.visibility = shownAs
         window.raise()
         window.requestActivate()
+        AppFront.take()
     }
 }

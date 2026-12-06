@@ -74,6 +74,32 @@ public:
         return machine;
     }
 
+    /* How a slot wires a pin */
+    static Route route(Route::Kind kind, int pirq = 0, int irq = -1)
+    {
+        Route made;
+        made.kind = kind;
+        made.pirq = pirq;
+        made.irq  = irq;
+        return made;
+    }
+
+    /* The board, with the south bridge's slot and the network card's
+       wiring their pins: PIRQs routed or not, a direct IRQ, one inside the
+       chipset, and a pin not wired */
+    static FakeSlots *wired()
+    {
+        auto              *machine = board();
+        auto              &pci     = machine->cards[Pci];
+        const QList<Route> southBridge {
+            route(Route::Pirq, 1, 11), route(Route::Pirq, 2, 10), route(Route::Pirq, 3), route(Route::Pirq, 4, 11)
+        };
+        for (const int function : { 2, 3, 4 })
+            pci[function].routes = southBridge;
+        pci[5].routes = { route(Route::Pirq, 2, 10), route(Route::Unwired), route(Route::Direct, 0, 5), route(Route::Internal) };
+        return machine;
+    }
+
     /* An MCA machine with two adapters */
     static FakeSlots *mca()
     {

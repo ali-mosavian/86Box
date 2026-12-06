@@ -220,7 +220,7 @@ MemoryView::refresh()
 
     const auto length = quint32(std::min<quint64>(quint64(pageRows) * bytesPerRow, addressSpace - quint64(top)));
     QByteArray newBytes(int(length), char(0xff));
-    QByteArray newClasses(int(length), char(GuestMemory::Unmapped));
+    QByteArray newClasses(int(length), static_cast<char>(GuestMemory::Unmapped));
     const bool read = guest->read(GuestMemory::Space(currentSpace), quint32(top), length, reinterpret_cast<quint8 *>(newBytes.data()),
                                   reinterpret_cast<quint8 *>(newClasses.data()));
     if (read == wasBusy) {

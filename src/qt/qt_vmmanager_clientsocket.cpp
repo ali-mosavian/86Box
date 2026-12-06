@@ -14,6 +14,7 @@
  */
 #include "qt_vmmanager_clientsocket.hpp"
 #include "qt_vmmanager_protocol.hpp"
+#include "qt_quick_appfront.hpp"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -291,5 +292,6 @@ VMManagerClientSocket::windowActivated() const
 void
 VMManagerClientSocket::showManager() const
 {
+    AppFront::letOthersIn();
     sendMessage(VMManagerProtocol::ClientMessage::ShowManager);
 }

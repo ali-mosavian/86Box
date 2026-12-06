@@ -129,7 +129,10 @@ Menu {
             onTriggered: root.machine.openDocumentation()
         }
 
+        // Only in a build that checks, as in the Library
         MenuItem {
+            visible: root.machine !== null && root.machine.checksForUpdates
+            height: visible ? implicitHeight : 0
             iconName: "download"
             text: qsTr("Check for updates…")
             onTriggered: root.machine.checkForUpdates()

@@ -77,3 +77,19 @@ TEST(MachineGraphics, VSyncIsTheSwapInterval)
     EXPECT_EQ(QSurfaceFormat::defaultFormat().swapInterval(), 0);
     QSurfaceFormat::setDefaultFormat(before);
 }
+
+/* On macOS, a window drawn with Metal or Vulkan with VSync off drew a few
+   frames and stopped: Qt Quick redraws it on the display's refresh alone */
+TEST(MachineGraphics, MetalLayersOnMacOSAlwaysWaitForTheDisplay)
+{
+    using MachineGraphics::System;
+    for (const Api api : { QSGRendererInterface::Metal, QSGRendererInterface::Vulkan })
+        EXPECT_EQ(MachineGraphics::swapInterval(api, false, System::MacOS), 1) << int(api);
+    for (const Api api : { QSGRendererInterface::OpenGL, QSGRendererInterface::Software })
+        EXPECT_EQ(MachineGraphics::swapInterval(api, false, System::MacOS), 0) << int(api);
+    for (const System system : { System::Windows, System::Other }) {
+        for (const Api api : { QSGRendererInterface::Vulkan, QSGRendererInterface::OpenGL, QSGRendererInterface::Direct3D11 })
+            EXPECT_EQ(MachineGraphics::swapInterval(api, false, system), 0) << int(api);
+    }
+    EXPECT_EQ(MachineGraphics::swapInterval(QSGRendererInterface::OpenGL, true, System::MacOS), 1);
+}

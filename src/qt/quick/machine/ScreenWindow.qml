@@ -76,15 +76,17 @@ Window {
 
     // Kept as it moves and as it is sized, while it is a plain window
     function keepPlace() {
-        if (placed && visibility === Window.Windowed)
+        if (placed && hug.plain)
             screen.keepPlace(Qt.rect(x, y, width, height - barsHeight))
     }
 
     title: machine ? qsTr("%1 · Screen %2").arg(machine.name).arg(number) : ""
     color: Theme.panel
     visible: wanted && placed
+    // Its size until it hugs a picture or is sized, about 640 × 480 under
+    // its bars: not a binding on them, which would size it again
     width: 640
-    height: 480 + barsHeight
+    height: 560
 
     Component.onCompleted: if (wanted) placeFirst()
     onWantedChanged: if (wanted) placeFirst()
@@ -130,16 +132,8 @@ Window {
         if (!screen || !placed)
             return
         screen.fullScreen = root.visibility === Window.FullScreen
-        // Hidden or minimised, it keeps whether it was maximised
-        if (root.visibility === Window.Windowed || root.visibility === Window.Maximized)
-            screen.maximized = root.visibility === Window.Maximized
         keepPlace()
     }
-
-    minimumWidth: hug.minimumSize.width
-    minimumHeight: hug.minimumSize.height
-    maximumWidth: hug.maximumSize.width
-    maximumHeight: hug.maximumSize.height
 
     WindowHug {
         id: hug
@@ -164,13 +158,6 @@ Window {
         function onRaiseRequested() {
             root.raise()
             root.requestActivate()
-        }
-
-        function onWindowSizeRequested(size) {
-            if (root.visibility !== Window.Windowed)
-                root.showNormal()
-            root.width = size.width
-            root.height = size.height + root.barsHeight
         }
     }
 

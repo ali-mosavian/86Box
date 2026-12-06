@@ -6,8 +6,8 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Prints Qt's strings as text in GoogleTest failures, for the Qt
- *          UI's tests.
+ *          Prints Qt's strings and sizes as text in GoogleTest failures,
+ *          for the Qt UI's tests.
  *
  * Authors: Ali Mosavian
  *
@@ -16,6 +16,7 @@
 #ifndef QSTRING_PRINT_HPP
 #define QSTRING_PRINT_HPP
 
+#include <QSize>
 #include <QString>
 
 #include <ostream>
@@ -25,6 +26,12 @@ inline void
 PrintTo(const QString &string, std::ostream *out)
 {
     *out << '"' << string.toStdString() << '"';
+}
+
+inline void
+PrintTo(const QSize &size, std::ostream *out)
+{
+    *out << size.width() << 'x' << size.height();
 }
 QT_END_NAMESPACE
 

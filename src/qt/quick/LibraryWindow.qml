@@ -496,9 +496,9 @@ Window {
         title: removeDialog.several ? qsTr("Remove %n machine(s)?", "", removeDialog.machineIds.length)
                                     : qsTr("Remove %1?").arg(removeDialog.machine.name || "")
         text: removeDialog.several
-              ? (window.library.removesToTrash ? qsTr("Their folders, with their disks and screenshots, go to the trash.")
+              ? (window.library.removesToTrash ? qsTr("Their folders, with their disks and screenshots, go to the %1.").arg(SystemWords.trash())
                                                : qsTr("Their folders, with their disks and screenshots, are deleted. This cannot be undone."))
-              : (window.library.removesToTrash ? qsTr("Its folder, with its disks and screenshots, goes to the trash.")
+              : (window.library.removesToTrash ? qsTr("Its folder, with its disks and screenshots, goes to the %1.").arg(SystemWords.trash())
                                                : qsTr("Its folder, with its disks and screenshots, is deleted. This cannot be undone."))
 
         buttons: [
