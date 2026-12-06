@@ -19,6 +19,7 @@
 #include <QQuickWindow>
 #include <QSGImageNode>
 #include <QSGRendererInterface>
+#include <QSGTransformNode>
 
 #include <cmath>
 #include <memory>
@@ -28,8 +29,10 @@
 namespace {
 
 /* The node that draws the picture: it owns the pipeline, so both go
-   together on the render thread */
-class ScreenNode : public QSGNode {
+   together on the render thread. A transform node, as the software
+   renderer places a child added later by its parent's state, which it keeps
+   for transform nodes and not for plain ones. */
+class ScreenNode : public QSGTransformNode {
 public:
     explicit ScreenNode(QQuickWindow *window)
         : pipeline(ScreenPipeline::make(window->rendererInterface()->graphicsApi()))
@@ -40,7 +43,6 @@ public:
     QSGImageNode                   *image = nullptr;
     qint64                          shown = 0;
 };
-
 }
 
 GuestScreen::GuestScreen(QQuickItem *parent)

@@ -72,6 +72,18 @@ TEST_F(MachineWindowTest, ShowsTheMachineAndItsFrames)
     EXPECT_EQ(picture.pixelColor(picture.width() / 2, picture.height() / 2), QColor(200, 0, 0));
 }
 
+/* A first picture after the window is up sits in the screen's area, under
+   the bar, with every renderer: the software one placed it at the window's
+   corner */
+TEST_F(MachineWindowTest, AFirstPictureLaterSitsInTheScreensArea)
+{
+    static_cast<PaintedFrames *>(machine.screen()->frames())->draw({ 640, 480 }, qRgb(200, 0, 0));
+    settle(window);
+    const QImage picture = window->grabWindow();
+    EXPECT_NE(picture.pixelColor(5, 5), QColor(200, 0, 0));
+    EXPECT_EQ(picture.pixelColor(picture.width() / 2, picture.height() / 2), QColor(200, 0, 0));
+}
+
 TEST_F(MachineWindowTest, TheWayBackToTheLibraryIsDrawnInFullStrength)
 {
     const QQuickItem *icon = findItem(window->contentItem(), itemWith("QQuickItem", "name", QStringLiteral("grid")));
