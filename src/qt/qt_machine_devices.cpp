@@ -197,15 +197,6 @@ filesOf(const QVariant &files)
     return result;
 }
 
-/* Activity shows as the user has it, as on the widget window's icons:
-   while they update, and USB activity while it is on */
-void
-showActivityAsSet(IndicatorLights &lights)
-{
-    lights.hideAllActivity(!update_icons);
-    lights.hideActivity(IND_USB, !usb_activity);
-}
-
 } // namespace
 
 MachineDevices::MachineDevices(QObject *parent)

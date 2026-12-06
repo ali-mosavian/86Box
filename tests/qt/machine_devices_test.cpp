@@ -650,6 +650,39 @@ TEST(IndicatorLights, ActivityShowsOnlyWhileTheIconsUpdate)
     EXPECT_EQ(fake.lights.flags(1), uint32_t(IND_READ));
 }
 
+/* The settings as Preferences keeps them */
+int default_update_icons = 1;
+int show_usb_activity    = 0;
+
+/* The lights follow Preferences: drive lights follow activity, and USB
+   activity shows only while it is on */
+TEST(IndicatorLights, ActivityShowsAsPreferencesHaveIt)
+{
+    FakeIndicators fake;
+    fake.lights.watch(IND_FLOPPY, 0, false);
+    fake.lights.watch(IND_USB, 1, false);
+    fake.flags[0] = IND_READ;
+    fake.flags[1] = IND_READ;
+
+    default_update_icons = 1;
+    show_usb_activity    = 0;
+    showActivityAsSet(fake.lights);
+    fake.lights.poll();
+    EXPECT_EQ(fake.lights.flags(0), uint32_t(IND_READ));
+    EXPECT_EQ(fake.lights.flags(1), 0u);
+
+    show_usb_activity = 1;
+    showActivityAsSet(fake.lights);
+    fake.lights.poll();
+    EXPECT_EQ(fake.lights.flags(1), uint32_t(IND_READ));
+
+    default_update_icons = 0;
+    showActivityAsSet(fake.lights);
+    fake.lights.poll();
+    EXPECT_EQ(fake.lights.flags(0), 0u);
+    EXPECT_EQ(fake.lights.flags(1), 0u);
+}
+
 /* The rate shows once two seconds agree, as 70 and 71 do */
 TEST(SteadyRate, ShowsARateOnceTwoReadingsAgree)
 {

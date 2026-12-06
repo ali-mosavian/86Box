@@ -66,4 +66,8 @@ private:
     bool         allHidden = false;
 };
 
+/* Shows activity as the user has it in Preferences: every light's while
+   drive lights follow activity, and USB's while it is on */
+void showActivityAsSet(IndicatorLights &lights);
+
 #endif
