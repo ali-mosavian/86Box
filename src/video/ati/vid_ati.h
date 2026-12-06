@@ -250,6 +250,106 @@ uint8_t ati_pci_caps_ptr(const ati_pci_caps_t *caps);
 int ati_pci_caps_read(const ati_pci_caps_t *caps, const uint8_t *regs, int addr, uint8_t *val);
 int ati_pci_caps_write(const ati_pci_caps_t *caps, uint8_t *regs, int addr, uint8_t val);
 
+/* vid_ati_trace.c: the bus trace under BOX_VIDEO_TRACE, a line for each
+   access with the guest's CS:EIP. A loop of up to ATI_TRACE_LOOP accesses
+   that repeats is shown twice, then counted. */
+typedef enum ati_trace_path_t {
+    ATI_TRACE_MMIO,  /* the register aperture */
+    ATI_TRACE_IO,    /* the I/O BAR */
+    ATI_TRACE_INDEX, /* a register through MM_INDEX and MM_DATA */
+    ATI_TRACE_PLL,   /* a PLL register through CLOCK_CNTL_INDEX and _DATA */
+    ATI_TRACE_VGA,   /* the legacy VGA ports */
+    ATI_TRACE_FB,    /* video memory */
+    ATI_TRACE_PATHS
+} ati_trace_path_t;
+
+#define ATI_TRACE_LOOP 16 /* the longest loop counted */
+#define ATI_TRACE_RING (2 * ATI_TRACE_LOOP)
+
+typedef struct ati_trace_access_t {
+    uint32_t pc;
+    uint32_t addr;
+    uint32_t val;
+    uint16_t code_seg; /* CS */
+    uint8_t  path;
+    uint8_t  write;
+    uint8_t  size;
+} ati_trace_access_t;
+
+typedef struct ati_trace_t {
+    const char        *chip; /* each line's prefix */
+    int                on;
+    ati_trace_access_t ring[ATI_TRACE_RING]; /* the latest accesses */
+    unsigned           head;                 /* where the next goes */
+    unsigned           count;                /* how many the ring holds */
+    unsigned           period;               /* the loop being counted, its length; 0: none */
+    uint64_t           matched;              /* its accesses since it was shown */
+} ati_trace_t;
+
+/* An access of size bytes at addr on path, val in its low bytes;
+   unclaimed: the first to an address the chip does not model. */
+void ati_trace_access(ati_trace_t *t, ati_trace_path_t path, int write, uint32_t addr, unsigned size, uint32_t val,
+                      int unclaimed);
+/* The loop being counted ends, with its count. */
+void ati_trace_flush(ati_trace_t *t);
+
+/* vid_ati_regs.c: a register file dispatched to the blocks that model it.
+   A block claims a range of offsets; a declared register keeps what is
+   written to its writable bits; any other offset keeps what is written,
+   and the trace marks its first access. Offsets wrap at the file's size;
+   accesses are dwords at dword offsets with byte lanes. */
+typedef struct ati_regs_t ati_regs_t;
+
+typedef struct ati_regs_block_t {
+    uint32_t first; /* the offsets it claims */
+    uint32_t last;
+    /* 1 when the block models the register at off, its value in val;
+       mask the lanes read */
+    int (*read)(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t *val);
+    /* 1 when the block models it; val in its lanes, mask the lanes written */
+    int (*write)(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask);
+} ati_regs_block_t;
+
+/* A register the file keeps: its value at reset and the bits a write
+   changes. */
+typedef struct ati_regs_def_t {
+    uint32_t off;
+    uint32_t reset;
+    uint32_t writable;
+} ati_regs_def_t;
+
+struct ati_regs_t {
+    uint32_t                size; /* bytes, a power of two */
+    const ati_regs_block_t *blocks;
+    unsigned                nblocks;
+    const ati_regs_def_t   *defs;
+    unsigned                ndefs;
+    ati_trace_t            *trace; /* NULL: none */
+    void                   *priv;  /* the chip */
+    uint8_t                *claim; /* each dword's block + 1; 0: none */
+    uint8_t                *flags;
+    uint32_t               *writable;
+    uint32_t               *store; /* what the registers no block models hold */
+};
+
+/* The first of blocks that lists an offset claims it. 0 without memory. */
+int  ati_regs_init(ati_regs_t *regs, uint32_t size, const ati_regs_block_t *blocks, unsigned nblocks,
+                   const ati_regs_def_t *defs, unsigned ndefs, void *priv);
+void ati_regs_close(ati_regs_t *regs);
+/* The declared registers to their reset values, the others to 0. */
+void ati_regs_reset(ati_regs_t *regs);
+/* What the file keeps at off, and a write of it through the writable
+   bits: for a block that models a register's effects but not its
+   storage. */
+uint32_t ati_regs_stored(const ati_regs_t *regs, uint32_t off);
+void     ati_regs_store(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask);
+/* An access to the dword at off with the lanes in mask, traced on path. */
+uint32_t ati_regs_read(ati_regs_t *regs, ati_trace_path_t path, uint32_t off, uint32_t mask);
+void     ati_regs_write(ati_regs_t *regs, ati_trace_path_t path, uint32_t off, uint32_t val, uint32_t mask);
+/* A CPU access of size bytes at addr, val in its low bytes. */
+uint32_t ati_regs_cpu_read(ati_regs_t *regs, ati_trace_path_t path, uint32_t addr, unsigned size);
+void     ati_regs_cpu_write(ati_regs_t *regs, ati_trace_path_t path, uint32_t addr, uint32_t val, unsigned size);
+
 /* vid_ati_vram.c: the pages of len bytes at addr of video memory changed
    for the display. */
 void ati_mark_changed(struct svga_t *svga, uint32_t vram_mask, uint32_t addr, uint32_t len);

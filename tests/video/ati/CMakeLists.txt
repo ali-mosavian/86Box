@@ -245,3 +245,15 @@ set_tests_properties(Mach64.Guard.Host PROPERTIES ENVIRONMENT MACH64_GFX3D=auto)
 # the ATI chips draw only through gfx3d, as far as their table allows
 add_test(NAME ATI.Boundary COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DMODE=chip -DCHIP_DIRS=src/video/ati
          -DTABLE=${CMAKE_CURRENT_SOURCE_DIR}/ati_boundary.txt -P ${PROJECT_SOURCE_DIR}/tests/video/gfx3d/gfx3d_boundary.cmake)
+
+# The bus trace, and the register file on it
+add_executable(ati_trace_tests vid_ati_trace_test.c ../../../src/video/ati/vid_ati_trace.c)
+target_include_directories(ati_trace_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_SOURCE_DIR}/src/cpu
+                           ${PROJECT_BINARY_DIR}/src/include)
+add_test(NAME ATI.Trace COMMAND ati_trace_tests)
+
+add_executable(ati_regs_tests vid_ati_regs_test.c ../../../src/video/ati/vid_ati_regs.c
+               ../../../src/video/ati/vid_ati_trace.c)
+target_include_directories(ati_regs_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_SOURCE_DIR}/src/cpu
+                           ${PROJECT_BINARY_DIR}/src/include)
+add_test(NAME ATI.Regs COMMAND ati_regs_tests)

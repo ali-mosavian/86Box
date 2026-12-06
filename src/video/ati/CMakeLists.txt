@@ -17,6 +17,8 @@ add_library(ati OBJECT
     vid_ati_idct.c
     vid_ati_lane.c
     vid_ati_pci.c
+    vid_ati_regs.c
+    vid_ati_trace.c
     vid_ati_vram.c
     vid_ati_mach64_device.c
     vid_ati_mach64gx.c

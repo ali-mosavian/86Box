@@ -49,6 +49,13 @@ pclog(const char *fmt, ...)
     (void) fmt;
 }
 
+/* The bus trace's sink (vid_ati_trace.c); the card never turns it on. */
+void
+always_log(const char *fmt, ...)
+{
+    (void) fmt;
+}
+
 void
 fatal(const char *fmt, ...)
 {
