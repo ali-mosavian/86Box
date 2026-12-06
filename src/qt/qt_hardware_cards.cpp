@@ -778,7 +778,7 @@ namespace {
             pathColumn.insert(QStringLiteral("placeholder"), tr("A file, a stream address, or #RRGGBB"));
 
             return QList<QVariantMap> {
-                note(QStringLiteral("intro"), tr("Stations the machine's TV tuners receive, on the channels of %1. Video files and streams play through FFmpeg.").arg(standardName(standard))),
+                note(QStringLiteral("intro"), tr("What the capture card's tuner finds on each channel.")),
                 listField(QStringLiteral("stations"), rows, { channelColumn, nameColumn, sourceColumn, pathColumn }, tr("Add a station"), tr("No stations. The tuners receive the video input on its RF channel."))
             };
         };
@@ -1020,7 +1020,7 @@ namespace {
             QVariantMap stereo = column(QStringLiteral("stereo"), tr("Stereo"), QStringLiteral("check"), 60, true);
 
             return QList<QVariantMap> {
-                note(QStringLiteral("intro"), tr("Stations the machine's FM tuners receive. Files and streams play through FFmpeg; a test tone is 1000 Hz unless it says otherwise.")),
+                note(QStringLiteral("intro"), tr("What the radio tuner card receives. Between stations it is silent.")),
                 listField(QStringLiteral("stations"), values.value(QStringLiteral("stations")).toList(), { frequency, name, source, path, stereo }, tr("Add a station"), tr("No stations."))
             };
         };
@@ -1617,9 +1617,6 @@ addDisplay(Table &table, Host &host)
     file.write     = inputWrite(host, [](const QVariant &v) { copyText(video_input_file, v.toString()); });
     file.shown     = [](const Draft &draft) {
         return inputShown(draft) && ((inputMode(draft) == VIDEO_INPUT_FILE) || (inputMode(draft) == VIDEO_INPUT_RAW));
-    };
-    file.help = [](const Draft &draft) {
-        return (inputMode(draft) == VIDEO_INPUT_RAW) ? QString() : tr("Played through FFmpeg, which Preferences, Advanced finds.");
     };
     file.extras = [](const Draft &draft) {
         const QString filter = (inputMode(draft) == VIDEO_INPUT_RAW) ? tr("Raw YUYV video (*.yuv *.raw)")

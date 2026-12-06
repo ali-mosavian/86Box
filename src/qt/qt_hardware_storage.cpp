@@ -74,6 +74,16 @@ namespace {
         };
     }
 
+    /* Remove, saying the drive's image stays where it is */
+    QVariantMap
+    removeEntry(bool enabled, bool hasImage)
+    {
+        QVariantMap remove = entry(QStringLiteral("remove"), tr("Remove"), enabled);
+        if (hasImage)
+            remove.insert(QStringLiteral("subtext"), tr("The image file stays"));
+        return remove;
+    }
+
     QString
     hdcKey(int i)
     {
@@ -414,12 +424,12 @@ namespace {
                 actions << entry(QStringLiteral("disc"), (kind == DriveKind::Cd) ? tr("Change disc…") : tr("Change disk…"))
                         << entry(QStringLiteral("eject"), tr("Eject"));
             menu << entry(QStringLiteral("change"), tr("Drive settings…"));
-            menu << entry(QStringLiteral("remove"), tr("Remove"), !fixed);
+            menu << removeEntry(!fixed, !disc.isEmpty() && !hostDrive(disc));
             if (!disc.isEmpty() && !hostDrive(disc))
                 menu << entry(QStringLiteral("disc-folder"), tr("Open the disc's folder"));
         } else {
             actions << entry(QStringLiteral("change"), tr("Change…"));
-            menu << entry(QStringLiteral("remove"), tr("Remove"), !fixed);
+            menu << removeEntry(!fixed, !file.isEmpty());
             if (disk) {
                 menu << entry(QStringLiteral("folder"), folder, !file.isEmpty());
                 menu << entry(QStringLiteral("copy"), tr("Make a copy"), !file.isEmpty());
@@ -828,13 +838,6 @@ addStorage(Table &table, Host &host)
     };
     table.parts.add(add);
     table.actions.insert(add.key, [&host](const QString &) { return addDriveForm(host); });
-
-    Part note(QStringLiteral("storage.note"), section, QStringLiteral("note"));
-    note.help = [](const Draft &) {
-        return tr("The ⋯ button of a drive holds Remove and, for a hard disk, Open the image's folder and Make a copy. "
-                  "Removing a drive never deletes its image file.");
-    };
-    table.parts.add(note);
 
     addControllers(table, host);
 }

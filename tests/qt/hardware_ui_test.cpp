@@ -164,7 +164,7 @@ public:
                ),
             field("com1", "port", "COM1", { { "section", "sound" }, { "value", "none" }, { "choices", choiceList({ "None", "Serial mouse" }) }, { "check", QVariantMap { { "key", "com1.on" }, { "kind", "check" }, { "value", true } } } }
                ),
-            field("hdd.0", "drive", "C: Hard disk", { { "section", "sound" }, { "help", "win98.vhd · 8 GB · IDE 0:0" }, { "mono", true }, { "actions", QVariantList { QVariantMap { { "key", "change" }, { "text", "Change…" } } } }, { "menu", QVariantList { QVariantMap { { "key", "remove" }, { "text", "Remove" } } } } }
+            field("hdd.0", "drive", "C: Hard disk", { { "section", "sound" }, { "help", "win98.vhd · 8 GB · IDE 0:0" }, { "mono", true }, { "actions", QVariantList { QVariantMap { { "key", "change" }, { "text", "Change…" } } } }, { "menu", QVariantList { QVariantMap { { "key", "remove" }, { "text", "Remove" }, { "subtext", "The image file stays" } } } } }
                ),
         });
     }
@@ -586,6 +586,27 @@ TEST_F(HardwareUi, EscapeFinishesAFormThatCannotBeCancelled)
     QTest::keyClick(quick, Qt::Key_Escape);
     /* Closed once its closing transition ends */
     EXPECT_TRUE(QTest::qWaitFor([this] { return hardware.form->accepted == 1; }, 2000));
+}
+
+TEST_F(HardwareUi, AMenuEntrySaysWhatItLeaves)
+{
+    QQuickWindow *quick = open();
+    ASSERT_NE(quick, nullptr);
+
+    QQuickItem *more = findItem(quick->contentItem(), [](const QQuickItem *i) { return i->property("iconName").toString() == QLatin1String("more"); });
+    ASSERT_NE(more, nullptr);
+    click(quick, more);
+    QQuickItem *remove = nullptr;
+    EXPECT_TRUE(QTest::qWaitFor([&] {
+        remove = findItem(quick->contentItem(), [](const QQuickItem *i) {
+            return i->inherits("QQuickMenuItem") && (i->property("text").toString() == QLatin1String("Remove"));
+        });
+        return remove != nullptr;
+    },
+                                2000));
+    ASSERT_NE(remove, nullptr);
+    EXPECT_EQ(remove->property("subtext").toString(), QStringLiteral("The image file stays"));
+    EXPECT_TRUE(textsOf(remove).contains(QStringLiteral("The image file stays")));
 }
 
 TEST_F(HardwareUi, ABusyFormShowsOnlyItsProgress)

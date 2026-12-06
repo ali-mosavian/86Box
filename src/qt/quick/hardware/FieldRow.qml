@@ -387,6 +387,7 @@ Item {
                     required property var modelData
 
                     text: modelData.text
+                    subtext: modelData.subtext || ""
                     enabled: modelData.enabled !== false
                     onTriggered: root.acted(root.field.key, modelData.key)
                 }
