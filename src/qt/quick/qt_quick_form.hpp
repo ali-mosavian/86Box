@@ -49,7 +49,8 @@
                   tiles      choices drawn as a grid of cards with icons
                   list       a table of rows: columns name each cell's
                              key, label, kind and choices; value holds the
-                             rows as maps; selected is the row picked
+                             rows as maps; selected is the row picked; a
+                             check cell holding "partial" is half ticked
                   item       a thing to add: label, help, and an Add
                              button, or added with its count
                   button     an action: text is the button's

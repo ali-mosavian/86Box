@@ -1,9 +1,9 @@
 // A list field as a table edited in place: one row per entry, a cell per
-// column (text, number, choice or check), × to remove with a few seconds to
-// take it back, and Add, which puts a new row at the end with its first cell
-// ready to type in. A text cell that can hold a file has Choose… on the rows
-// whose kind takes one. The joystick, port forwarding, TV and radio lists use
-// it.
+// column (text, number, choice or check, which may be half ticked), × to
+// remove with a few seconds to take it back, and Add, which puts a new row
+// at the end with its first cell ready to type in. A text cell that can
+// hold a file has Choose… on the rows whose kind takes one. The joystick,
+// port forwarding, TV, radio and PCI passthrough lists use it.
 import QtQuick
 import QtQuick.Layouts
 import Beigebox.Ui
@@ -248,9 +248,12 @@ ColumnLayout {
 
                     CheckBox {
                         readonly property var column: parent ? parent.modelData : ({})
+                        readonly property var cellValue: parent ? parent.value : false
 
                         enabled: root.editable && column.enabled !== false
-                        checked: parent ? parent.value === true : false
+                        // "partial": taken along with another row, as a
+                        // device of a group passed through; a click ticks it
+                        checkState: cellValue === "partial" ? Qt.PartiallyChecked : cellValue === true ? Qt.Checked : Qt.Unchecked
                         onToggled: root.change(line.index, column.key, checked)
                     }
                 }

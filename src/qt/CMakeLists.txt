@@ -670,7 +670,8 @@ target_sources(ui PRIVATE qt_hardware_page.cpp qt_hardware_page.hpp qt_hardware_
     qt_hardware_system.cpp qt_hardware_cards.cpp qt_hardware_storage.cpp qt_hardware_driveforms.cpp
     qt_hardware_driveforms.hpp qt_hardware_ports.cpp qt_hardware_deviceform.cpp qt_hardware_deviceform.hpp
     qt_hardware_imagemaker.cpp qt_hardware_imagemaker.hpp
-    qt_hardware_disksize.cpp qt_hardware_disksize.hpp qt_hardware_forwarding.cpp qt_hardware_forwarding.hpp)
+    qt_hardware_disksize.cpp qt_hardware_disksize.hpp qt_hardware_forwarding.cpp qt_hardware_forwarding.hpp
+    qt_hardware_vfiogroups.cpp qt_hardware_vfiogroups.hpp)
 # The running machine's device strip
 target_sources(ui PRIVATE qt_machine_devicemenus.cpp qt_machine_devicemenus.hpp qt_machine_history.cpp qt_machine_history.hpp
     qt_machine_images.cpp qt_machine_images.hpp qt_machine_lights.cpp qt_machine_lights.hpp qt_machine_rate.hpp

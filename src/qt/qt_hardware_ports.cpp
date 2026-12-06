@@ -19,6 +19,7 @@
 
 #include "qt_hardware_fieldform.hpp"
 #include "qt_hardware_forwarding.hpp"
+#include "qt_hardware_vfiogroups.hpp"
 
 #include <QCoreApplication>
 #ifdef USE_VFIO
@@ -690,6 +691,7 @@ namespace {
                                                { QStringLiteral("file"), device.value(QStringLiteral("file")) }
             });
         }
+        markGroups(rows);
         return rows;
     }
 
@@ -698,7 +700,7 @@ namespace {
     {
         QStringList checked;
         for (const QVariant &row : values.value(QStringLiteral("devices")).toList()) {
-            if (row.toMap().value(QStringLiteral("on")).toBool())
+            if (passedThrough(row))
                 checked.append(locationOf(row));
         }
         return checked;
@@ -789,7 +791,7 @@ namespace {
             QVariantList choices;
             for (const QVariant &row : devices) {
                 const QVariantMap device = row.toMap();
-                if (device.value(QStringLiteral("on")).toBool())
+                if (passedThrough(row))
                     choices.append(QVariantMap {
                         { QStringLiteral("value"),  device.value(QStringLiteral("location")) },
                         { QStringLiteral("text"),   device.value(QStringLiteral("location")) },
@@ -837,7 +839,7 @@ namespace {
                 const QVariantMap device   = row.toMap();
                 const QString     location = device.value(QStringLiteral("location")).toString();
                 const QVariantMap rom      = roms.value(location).toMap();
-                if (device.value(QStringLiteral("on")).toBool()) {
+                if (passedThrough(row)) {
                     passed.append(QVariantMap {
                         { QStringLiteral("location"), location                                     },
                         { QStringLiteral("rom"),      rom.value(QStringLiteral("rom")).toBool()    },
@@ -863,6 +865,10 @@ namespace {
                 roms.insert(at, rom);
                 values.insert(QStringLiteral("roms"), roms);
             } else if (key == QLatin1String("devices")) {
+                /* A device passed through takes its group along */
+                QVariantList rows = values.value(key).toList();
+                markGroups(rows);
+                values.insert(key, rows);
                 /* The ROM applies to a device passed through */
                 const QStringList checked = checkedLocations(values);
                 if (!checked.contains(at))
