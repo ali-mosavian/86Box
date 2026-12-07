@@ -558,8 +558,17 @@ stage_half(uint32_t v, int alpha_half, unsigned stage, const int8_t *slot, gfx3d
     }
 }
 
+/* Whether unit u divides its coordinates by its own W per pixel:
+   TXFORMAT's PERSPECTIVE_ENABLE. */
+static int
+divides(const radeon_t *dev, unsigned u)
+{
+    return !!(reg(dev, R3D_PP_TXFORMAT(u)) & TXFORMAT_PERSPECTIVE);
+}
+
 /* The textures the enabled units read, in gfx3d's slots from 0: slot[u]
-   unit u's, -1 for none. A unit past gfx3d's slots is not drawn. */
+   unit u's, -1 for none; perspective if one of them divides. A unit past
+   gfx3d's slots is not drawn. */
 static void
 texturing(radeon_t *dev, gfx3d_state_t *st, int8_t *slot)
 {
@@ -569,9 +578,10 @@ texturing(radeon_t *dev, gfx3d_state_t *st, int8_t *slot)
         slot[u] = -1;
         if (!(pp & PP_TEX_ENABLE(u)) || (st->textures >= GFX3D_MAX_TEXTURES))
             continue;
-        if (texture(dev, u, &st->texture[st->textures]))
+        if (texture(dev, u, &st->texture[st->textures])) {
             slot[u] = (int8_t) st->textures++;
-        else
+            st->perspective |= divides(dev, u);
+        } else
             gfx3d_texture_reset(&st->texture[st->textures]);
     }
 }
@@ -673,22 +683,28 @@ to_gfx3d(const radeon_t *dev, const radeon_vertex_t *v, gfx3d_vertex_t *g)
     g->attr.sb  = v->spec[2];
     g->attr.fog = fog_of(dev, v);
     g->attr.w   = v->rhw;
+    /* The setup engine's S, T and Q times 1/W, which a unit that divides
+       takes per pixel as S/Q at its W, Q/W, and gfx3d as the projected
+       coordinate and its w; one that does not reads them as they are. */
     for (unsigned u = 0; u < R3D_UNITS; u++) {
         const int      t   = dev->r3d.slot[u];
         const unsigned set = route(dev, u);
+        const float   *st  = v->st[set];
         float          ss  = 1.0f;
         float          ts  = 1.0f;
+        float          q;
 
         if (t < 0)
             continue;
+        q = (divides(dev, u) && (st[2] != 0.0f)) ? st[2] : 1.0f;
         /* coordinates in texels, ST_NONPARAMETRIC */
         if (coord & (1u << (SE_ST_NONPARAM_SHIFT + set))) {
             ss = 1.0f / (float) (1u << dev->r3d.state.texture[t].log2_width);
             ts = 1.0f / (float) (1u << dev->r3d.state.texture[t].log2_height);
         }
-        g->attr.tex[t].s = v->st[set][0] * ss;
-        g->attr.tex[t].t = v->st[set][1] * ts;
-        g->attr.tex[t].w = v->st[set][2];
+        g->attr.tex[t].s = st[0] / q * ss;
+        g->attr.tex[t].t = st[1] / q * ts;
+        g->attr.tex[t].w = q;
     }
 }
 

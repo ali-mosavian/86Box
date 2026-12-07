@@ -1329,10 +1329,10 @@ threed_pixel_tests(void)
 }
 
 /* A white quad from (0, 0) to (side, side) of two Direct3D triangles,
-   each corner with sets coordinate sets: set k's S and T the corner's, 0
-   or 1, plus off[k]. */
+   each corner at a reciprocal W of rhw, with sets coordinate sets: set
+   k's S and T the corner's, 0 or 1, plus off[k]. */
 static void
-d3d_textured_quad(float side, unsigned sets, const float *off)
+d3d_textured_quad(float side, unsigned sets, const float *off, float rhw)
 {
     static const float c[6][2] = {
         { 0, 0 },
@@ -1353,7 +1353,7 @@ d3d_textured_quad(float side, unsigned sets, const float *off)
         d[0] = fl(c[v][0] * side);
         d[1] = fl(c[v][1] * side);
         d[2] = fl(0.5f);
-        d[3] = fl(1.0f);
+        d[3] = fl(rhw);
         d[4] = 0xffffffff;
         d[5] = 0xff000000;
         for (unsigned k = 0; k < sets; k++) {
@@ -1414,7 +1414,7 @@ threed_texture_tests(void)
     wr(R3D_PP_TXCBLEND(0), 0x0081000a);                 /* T0 colour times 1 */
     wr(R3D_PP_TXABLEND(0), 0x00811005);
     wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
-    d3d_textured_quad(16.0f, 1, off);
+    d3d_textured_quad(16.0f, 1, off, 1.0f);
     CHECK(level_drawn(16));
     ati_radeon7000_pci_device.close(dev);
 }
@@ -1438,7 +1438,7 @@ threed_route_tests(void)
     wr(R3D_PP_TXCBLEND(0), 0x0081000c); /* T1 colour times 1 */
     wr(R3D_PP_TXABLEND(0), 0x00811006);
     wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
-    d3d_textured_quad(16.0f, 2, off);
+    d3d_textured_quad(16.0f, 2, off, 1.0f);
     CHECK(level_drawn(16));
     ati_radeon7000_pci_device.close(dev);
 }
@@ -1461,9 +1461,37 @@ threed_mixed_level_tests(void)
     wr(R3D_PP_TXCBLEND(0), 0x0081000a);
     wr(R3D_PP_TXABLEND(0), 0x00811005);
     wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
-    d3d_textured_quad(64.0f, 1, off);
+    d3d_textured_quad(64.0f, 1, off, 1.0f);
     CHECK(level_drawn(64));
     ati_radeon7000_pci_device.close(dev);
+}
+
+/* The setup engine's 1/W reaches a unit as its own W: a quad at W 4 has
+   each texel where W 1 puts it under TXFORMAT's PERSPECTIVE_ENABLE, which
+   both Catalyst drivers set on every unit (traces); without it the unit
+   reads S and T times 1/W as they come (modelled). */
+static void
+threed_perspective_tests(void)
+{
+    const float off[1] = { 0.0f };
+
+    for (int divide = 1; divide >= 0; divide--) {
+        threed_open();
+        micro_level(R3D_TEX, 16);
+        wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0));
+        wr(R3D_PP_TXFILTER(0), 0);
+        wr(R3D_PP_TXFORMAT(0), 4 | (4u << 8) | (4u << 12) | (divide ? TXFORMAT_PERSPECTIVE : 0));
+        wr(R3D_PP_TXOFFSET(0), FB + R3D_TEX + 0x08);
+        wr(R3D_PP_TXCBLEND(0), 0x0081000a);
+        wr(R3D_PP_TXABLEND(0), 0x00811005);
+        wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
+        d3d_textured_quad(16.0f, 1, off, 0.25f);
+        if (divide)
+            CHECK(level_drawn(16));
+        else
+            CHECK(px(8, 8) == texel565(2, 2, 16)); /* 8.5 / 16 / 4 of 16 texels */
+        ati_radeon7000_pci_device.close(dev);
+    }
 }
 
 /* A texture's levels follow each other from TXOFFSET, a level in macro
@@ -1550,6 +1578,7 @@ main(void)
     threed_route_tests();
     threed_mixed_level_tests();
     threed_level_tests();
+    threed_perspective_tests();
     trace_tests();
     printf("ATI Radeon 7000 PCI: %u failures\n", failures);
     return failures != 0;

@@ -154,6 +154,9 @@
 #define PP_FOG             0x00400000
 #define PP_ALPHA_TEST      0x00800000
 
+/* PP_TXFORMAT */
+#define TXFORMAT_PERSPECTIVE 0x80000000 /* the unit divides S and T by its own W */
+
 /* RB3D_CNTL */
 #define RB3D_ALPHA_BLEND  0x00000001
 #define RB3D_PLANE_MASK   0x00000002

@@ -166,6 +166,10 @@ file and the PLL file; a register no table names keeps what is written.
     mode (cull, points, lines, solid), each colour group's shading
     (RE_SOLID_COLOR, flat from FLAT_SHADE_VTX, Gouraud) and the Z bias
     (constant plus factor times the larger depth slope, on triangles).
+    S, T and Q are multiplied by 1/W unless SE_COORD_FMT says they come
+    so (set 1 takes Q1 only under TEX1_W_ROUTING); a unit whose TXFORMAT
+    has PERSPECTIVE_ENABLE divides them per pixel by its Q/W, one without
+    reads them as they are (modelled).
   - Pixel pipe: the enabled blend stages (A×B+C, A×B−C, A×B+C−½,
     A×(1−C)+B×C, DOT3; COMP_ARG, SCALE) become gfx3d register combiner
     stages, TFACTOR each stage's constant; then specular, fog towards
@@ -184,6 +188,9 @@ file and the PLL file; a register no table names keeps what is written.
     set, else in rows of 32 bytes. DXT levels count rows of 4×4 blocks.
     A texture with a tiled level is read through gfx3d texel orders, a
     texel's place a column's part XOR a row's, built once a shape.
+    MIN_FILTER 3 is a linear texel from the nearest level and 6 a nearest
+    texel from two: Mesa's names for them are swapped, but radeon_tex.c
+    gives 3 for GL_LINEAR_MIPMAP_NEAREST and 6 for GL_NEAREST_MIPMAP_LINEAR.
     The anisotropic filters filter as their plain kin; the mirror-once
     clamps and GL's clamp as the nearest gfx3d wrap.
   - Not modelled: texture unit 2 and blend stage 2 (gfx3d has two of
@@ -337,7 +344,10 @@ ATI2VXAG.VXD (the mini-VDD) and ATI2I9AG.DLL (the display driver).
   Z-only quads, VF_CNTL xxxx0174h, vertices in clip space (SE_COORD_FMT
   04010000h) through the viewport (Z scale and offset 0.5). SE_CNTL is
   1B00AAC7h or 1B00AADFh: OpenGL centres, round mode 1, CCW fronts,
-  fronts culled for its mirrored view. Blend factors come in GL's
+  fronts culled for its mirrored view. Two textures add S1, T1, Q1
+  (VTX_FMT 80004387h), lightmaps on unit 1 from set 1. Every unit's
+  TXFORMAT has PERSPECTIVE_ENABLE, as in the Direct3D driver; Q is 1.
+  Blend factors come in GL's
   encoding (27260000h, 21240000h). Textures are DXT1, RGB565 and
   ARGB4444, micro or macro and micro tiled, uploaded by 2D blits
   (DST_TILE 2 or 3, DXT as 32 bpp). Each frame clears the depth with
