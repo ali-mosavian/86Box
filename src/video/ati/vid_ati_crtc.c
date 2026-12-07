@@ -13,9 +13,11 @@
  *          (Rage 128 RRG: CRTC registers, pp. 3-61 to 3-67; M6 RRG:
  *          CRTC_H_TOTAL_DISP to CRTC_V_SYNC_STRT_WID, pp. 2-199 to 2-201).
  *          This turns them into the svga core's geometry, once the chip
- *          has taken the display over from the VGA core.
+ *          has taken the display over from the VGA core, and turns the
+ *          overscan registers into its border.
  *
- *          Ported from the Rage 128's extended mode timings (skiretic).
+ *          Ported from the Rage 128's extended mode timings and overscan
+ *          (skiretic).
  *
  * Authors: skiretic
  *          Ali Mosavian
@@ -104,4 +106,38 @@ ati_crtc_geometry(svga_t *svga, const ati_crtc_layout_t *layout, const ati_crtc_
         svga->vsyncstart = (svga->vsyncstart + 1) >> 1;
     }
     svga->vblankstart = svga->dispend;
+}
+
+void
+ati_crtc_overscan(svga_t *svga, const ati_crtc_layout_t *layout, uint32_t wid_left_right, uint32_t wid_top_bottom,
+                  uint32_t color, uint32_t *left, uint32_t *top)
+{
+    uint32_t l      = ((wid_left_right >> 16) & layout->ovr_h) * 8;
+    uint32_t r      = (wid_left_right & layout->ovr_h) * 8;
+    uint32_t t      = (wid_top_bottom >> 16) & layout->ovr_v;
+    uint32_t b      = wid_top_bottom & layout->ovr_v;
+    uint32_t budget = (svga->hdisp < 2048) ? (2048u - (uint32_t) svga->hdisp) : 0;
+
+    /* Any nonzero width enables the border. Left and right widths count
+       8-pixel characters, top and bottom count lines, and the border lies
+       outside the active display: CRTC_H_DISP and CRTC_V_DISP do not
+       include it (Rage 128 RRG: Overscan, p. 3-79 / PDF 97; M6 RRG:
+       OVR_WID_LEFT_RIGHT, OVR_WID_TOP_BOTTOM, p. 2-288). The core's own
+       border calculation stays off (hoverride), because the core is
+       given sync start and width and would take the back porch for a
+       left border. The totals are clamped to the 2048-pixel render
+       buffer. */
+    l      = MIN(l, budget);
+    r      = MIN(r, budget - l);
+    budget = (svga->dispend < 2048) ? (2048u - (uint32_t) svga->dispend) : 0;
+    t      = MIN(t, budget);
+    b      = MIN(b, budget - t);
+    *left  = l;
+    *top   = t;
+
+    if ((svga->monitor->mon_overscan_x != (int) (l + r)) || (svga->monitor->mon_overscan_y != (int) (t + b)))
+        video_force_resize_set_monitor(1, svga->monitor_index);
+    svga->monitor->mon_overscan_x = (int) (l + r);
+    svga->monitor->mon_overscan_y = (int) (t + b);
+    svga->overscan_color          = color;
 }

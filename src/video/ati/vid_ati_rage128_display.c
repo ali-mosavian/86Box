@@ -1045,56 +1045,24 @@ rage128_render_hdbl(svga_t *svga)
         p[(x << 1) + 1] = p[x << 1] = p[x];
 }
 
-/* Overscan border. Any nonzero width enables it. Left and right widths
-   count 8-pixel characters, top and bottom count lines, and OVR_CLR is a
-   24-bit color that does not go through the palette (RRG: Overscan,
-   p. 3-79 / PDF 97). The border lies outside the active display:
-   CRTC_H_DISP and CRTC_V_DISP do not include it (RRG: CRTC_H_TOTAL_DISP,
-   p. 3-67 / PDF 85; RRG: CRTC_V_TOTAL_DISP, p. 3-68 / PDF 86). The
-   core's own border calculation stays off (hoverride), because the
-   core is given sync start and width here and would take the back
-   porch for a left border. The totals are clamped to the 2048-pixel
-   render buffer. The core splits each total evenly between the two
-   sides, so rage128_vsync_callback sets the left and top edges again. */
+/* The extended CRTC's field widths (RRG: CRTC registers, pp. 3-61 to
+   3-67; Overscan, p. 3-79 / PDF 97). */
+static const ati_crtc_layout_t rage128_crtc_layout = { 0x1ff, 0xff, 0x1ff, 0x7ff, 0x3f, 0x1ff };
+
+/* Overscan border (ati_crtc_overscan): OVR_CLR is a 24-bit color that
+   does not go through the palette (RRG: Overscan, p. 3-79 / PDF 97). The
+   border is drawn to the DAC like everything else, so a powered-down or
+   forced DAC replaces it too. rage128_vsync_callback sets the left and
+   top edges again each frame. */
 static void
 rage128_overscan_apply(rage128_t *dev, svga_t *svga)
 {
-    uint32_t left   = ((dev->ovr_wid_left_right >> 16) & 0x3f) * 8;
-    uint32_t right  = (dev->ovr_wid_left_right & 0x3f) * 8;
-    uint32_t top    = (dev->ovr_wid_top_bottom >> 16) & 0x1ff;
-    uint32_t bottom = dev->ovr_wid_top_bottom & 0x1ff;
-    uint32_t budget;
-
-    budget = (svga->hdisp < 2048) ? (2048u - (uint32_t) svga->hdisp) : 0;
-    if (left > budget)
-        left = budget;
-    budget -= left;
-    if (right > budget)
-        right = budget;
-
-    budget = (svga->dispend < 2048) ? (2048u - (uint32_t) svga->dispend) : 0;
-    if (top > budget)
-        top = budget;
-    budget -= top;
-    if (bottom > budget)
-        bottom = budget;
-
-    dev->ovr_left = left;
-    dev->ovr_top  = top;
-
-    if ((svga->monitor->mon_overscan_x != (int) (left + right))
-        || (svga->monitor->mon_overscan_y != (int) (top + bottom)))
-        video_force_resize_set_monitor(1, svga->monitor_index);
-
-    svga->monitor->mon_overscan_x = (int) (left + right);
-    svga->monitor->mon_overscan_y = (int) (top + bottom);
-    /* The border is drawn to the DAC like everything else, so a powered-down
-       or forced DAC replaces it too. */
-    svga->overscan_color = dev->dac_const_on
+    const uint32_t color = dev->dac_const_on
         ? dev->dac_const_color
-        : makecol32((dev->ovr_clr >> 16) & 0xff,
-                    (dev->ovr_clr >> 8) & 0xff,
-                    dev->ovr_clr & 0xff);
+        : makecol32((dev->ovr_clr >> 16) & 0xff, (dev->ovr_clr >> 8) & 0xff, dev->ovr_clr & 0xff);
+
+    ati_crtc_overscan(svga, &rage128_crtc_layout, dev->ovr_wid_left_right, dev->ovr_wid_top_bottom, color,
+                      &dev->ovr_left, &dev->ovr_top);
 }
 
 /* A write to OVR_CLR, OVR_WID_LEFT_RIGHT or OVR_WID_TOP_BOTTOM updates
@@ -1800,8 +1768,6 @@ static void rage128_update_hwcursor(rage128_t *dev);
 /* The CRTC's timing field widths (RRG: CRTC registers, pp. 3-61 to 3-67):
    H_TOTAL [8:0], H_DISP [23:16], H_SYNC_STRT_CHAR [11:3], and V_TOTAL,
    V_DISP [26:16] and V_SYNC_STRT [10:0]. */
-static const ati_crtc_layout_t rage128_crtc_layout = { 0x1ff, 0xff, 0x1ff, 0x7ff };
-
 void
 rage128_recalctimings(svga_t *svga)
 {
@@ -2089,36 +2055,13 @@ rage128_update_hwcursor(rage128_t *dev)
        mode (modeled). */
     svga->hwcursor.ena = !!(dev->crtc_gen_cntl & RAGE128_CRTC_CUR_EN)
         && (dev->crtc_gen_cntl & RAGE128_CRTC_EXT_DISP_EN);
-    svga->hwcursor.addr      = dev->cur_offset_act & 0x01fffff0;
-    svga->hwcursor.x         = (dev->cur_posn_act >> 16) & 0x7ff;
-    svga->hwcursor.y         = dev->cur_posn_act & 0x7ff;
-    svga->hwcursor.xoff      = (dev->cur_hvoff_act >> 16) & 0x3f;
-    svga->hwcursor.yoff      = dev->cur_hvoff_act & 0x3f;
+    svga->hwcursor.addr      = dev->cur.act[ATI_CURSOR_OFFSET];
+    svga->hwcursor.x         = (dev->cur.act[ATI_CURSOR_POSN] >> 16) & 0x7ff;
+    svga->hwcursor.y         = dev->cur.act[ATI_CURSOR_POSN] & 0x7ff;
+    svga->hwcursor.xoff      = (dev->cur.act[ATI_CURSOR_OFF] >> 16) & 0x3f;
+    svga->hwcursor.yoff      = dev->cur.act[ATI_CURSOR_OFF] & 0x3f;
     svga->hwcursor.cur_xsize = 64;
     svga->hwcursor.cur_ysize = 64;
-}
-
-/* CUR_LOCK is modeled as one flag that appears as bit 31 of all three
-   cursor registers: the guide describes the same lock in CUR_OFFSET,
-   CUR_HORZ_VERT_POSN and CUR_HORZ_VERT_OFF, locking all three (RRG:
-   CUR_OFFSET, p. 3-81 / PDF 99). xf86-video-r128 r128_cursor.c
-   r128_crtc_set_cursor_position writes CUR_HORZ_VERT_OFF and
-   CUR_HORZ_VERT_POSN with the lock set and then CUR_OFFSET without
-   it. That sequence unlocks only if bit 31 of the latest write to any
-   of the three sets the lock state.
-   While locked, writes change only the programmed copies; the write
-   that clears the lock makes all three take effect together. The svga
-   core latches the cursor once per frame, so an unlock reaches the
-   screen whole, never half old and half new. */
-static void
-rage128_cursor_publish(rage128_t *dev)
-{
-    if (dev->cur_lock)
-        return;
-    dev->cur_offset_act = dev->cur_offset;
-    dev->cur_posn_act   = dev->cur_horz_vert_posn;
-    dev->cur_hvoff_act  = dev->cur_horz_vert_off;
-    rage128_update_hwcursor(dev);
 }
 
 void
@@ -2341,13 +2284,13 @@ rage128_display_reg_read(rage128_t *dev, uint32_t off, uint32_t *val)
         case RAGE128_CUR_OFFSET:
             /* Bit 31 of each of the three cursor registers reads the
                shared CUR_LOCK. */
-            *val = dev->cur_offset | (dev->cur_lock ? 0x80000000u : 0);
+            *val = ati_cursor_regs_read(&dev->cur, ATI_CURSOR_OFFSET);
             return 1;
         case RAGE128_CUR_HORZ_VERT_POSN:
-            *val = dev->cur_horz_vert_posn | (dev->cur_lock ? 0x80000000u : 0);
+            *val = ati_cursor_regs_read(&dev->cur, ATI_CURSOR_POSN);
             return 1;
         case RAGE128_CUR_HORZ_VERT_OFF:
-            *val = dev->cur_horz_vert_off | (dev->cur_lock ? 0x80000000u : 0);
+            *val = ati_cursor_regs_read(&dev->cur, ATI_CURSOR_OFF);
             return 1;
         case RAGE128_CUR_CLR0:
             *val = dev->cur_clr0;
@@ -2632,31 +2575,22 @@ rage128_display_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t m
         case RAGE128_CUR_OFFSET:
             /* [24:0] image address, bits 3:0 always 0; [31] the shared
                CUR_LOCK (RRG: CUR_OFFSET, p. 3-81 / PDF 99). */
-            MERGE(dev->cur_offset);
-            if (mask & 0x80000000u)
-                dev->cur_lock = !!(dev->cur_offset & 0x80000000u);
-            dev->cur_offset &= 0x01fffff0;
-            rage128_cursor_publish(dev);
+            if (ati_cursor_regs_write(&dev->cur, ATI_CURSOR_OFFSET, val, mask, 0x01fffff0))
+                rage128_update_hwcursor(dev);
             return 1;
         case RAGE128_CUR_HORZ_VERT_POSN:
             /* CUR_VERT_POSN [10:0], CUR_HORZ_POSN [26:16], [31] the
                shared CUR_LOCK (RRG: CUR_HORZ_VERT_POSN, pp. 3-81-3-82 /
                PDF 99-100). */
-            MERGE(dev->cur_horz_vert_posn);
-            if (mask & 0x80000000u)
-                dev->cur_lock = !!(dev->cur_horz_vert_posn & 0x80000000u);
-            dev->cur_horz_vert_posn &= 0x07ff07ff;
-            rage128_cursor_publish(dev);
+            if (ati_cursor_regs_write(&dev->cur, ATI_CURSOR_POSN, val, mask, 0x07ff07ff))
+                rage128_update_hwcursor(dev);
             return 1;
         case RAGE128_CUR_HORZ_VERT_OFF:
             /* CUR_VERT_OFF [5:0], CUR_HORZ_OFF [21:16], [31] the shared
                CUR_LOCK (RRG: CUR_HORZ_VERT_OFF, pp. 3-82-3-83 /
                PDF 100-101). */
-            MERGE(dev->cur_horz_vert_off);
-            if (mask & 0x80000000u)
-                dev->cur_lock = !!(dev->cur_horz_vert_off & 0x80000000u);
-            dev->cur_horz_vert_off &= 0x003f003f;
-            rage128_cursor_publish(dev);
+            if (ati_cursor_regs_write(&dev->cur, ATI_CURSOR_OFF, val, mask, 0x003f003f))
+                rage128_update_hwcursor(dev);
             return 1;
         case RAGE128_CUR_CLR0:
             MERGE(dev->cur_clr0);
@@ -2770,13 +2704,7 @@ rage128_display_reset(rage128_t *dev)
     dev->crtc_offset_cntl       = 0;
     dev->crtc_tile_line_latched = 0;
     dev->crtc_pitch             = 0;
-    dev->cur_offset             = 0;
-    dev->cur_horz_vert_posn     = 0;
-    dev->cur_horz_vert_off      = 0;
-    dev->cur_offset_act         = 0;
-    dev->cur_posn_act           = 0;
-    dev->cur_hvoff_act          = 0;
-    dev->cur_lock               = 0;
+    memset(&dev->cur, 0, sizeof(dev->cur));
     dev->cur_clr0               = 0;
     dev->cur_clr1               = 0;
     rage128_update_hwcursor(dev);

@@ -423,18 +423,9 @@ typedef struct rage128_t {
                                         crtc_offset_cntl (RRG:
                                         CRTC_OFFSET_CNTL, p. 3-71 / PDF 89) */
     uint32_t crtc_pitch;             /* [9:0] pixels / 8                     */
-    uint32_t cur_offset;             /* hardware cursor image address        */
-    uint32_t cur_horz_vert_posn;     /* cursor screen position               */
-    uint32_t cur_horz_vert_off;      /* cursor edge offsets                  */
-    uint32_t cur_offset_act;         /* copies the display draws from; they  */
-    uint32_t cur_posn_act;           /* are refreshed from the programmed    */
-    uint32_t cur_hvoff_act;          /* values while the lock is not held    */
-    int      cur_lock;               /* CUR_LOCK: one flag, readable as bit
-                                        31 of all three cursor registers; it
-                                        holds CUR_OFFSET, CUR_HORZ_VERT_POSN
-                                        and CUR_HORZ_VERT_OFF so a multi-write
-                                        update shows at once (RRG:
-                                        CUR_OFFSET, p. 3-81 / PDF 99) */
+    ati_cursor_regs_t cur;                    /* CUR_OFFSET, CUR_HORZ_VERT_POSN and
+                                                 CUR_HORZ_VERT_OFF behind CUR_LOCK
+                                                 (vid_ati_cursor.c) */
     uint32_t cur_clr0;               /* cursor color 0, 24bpp                */
     uint32_t cur_clr1;               /* cursor color 1, 24bpp                */
     uint32_t ovr_clr;

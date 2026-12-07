@@ -149,6 +149,27 @@ typedef struct ati_cursor_t {
 
 void ati_cursor_draw(struct svga_t *svga, const ati_cursor_t *cur, int displine);
 
+/* The Rage 128's and the Radeon's cursor registers behind CUR_LOCK, bit
+   31 of each. */
+#define ATI_CURSOR_LOCK 0x80000000u
+typedef enum ati_cursor_reg_t {
+    ATI_CURSOR_OFFSET, /* CUR_OFFSET */
+    ATI_CURSOR_POSN,   /* CUR_HORZ_VERT_POSN */
+    ATI_CURSOR_OFF,    /* CUR_HORZ_VERT_OFF */
+    ATI_CURSOR_REGS
+} ati_cursor_reg_t;
+
+typedef struct ati_cursor_regs_t {
+    uint32_t prog[ATI_CURSOR_REGS]; /* as programmed */
+    uint32_t act[ATI_CURSOR_REGS];  /* in effect: the programmed ones while unlocked */
+    int      lock;                  /* CUR_LOCK */
+} ati_cursor_regs_t;
+
+uint32_t ati_cursor_regs_read(const ati_cursor_regs_t *c, ati_cursor_reg_t reg);
+/* A write of val's lanes in mask, the register keeping its writable bits;
+   1 when the registers in effect took the programmed ones. */
+int ati_cursor_regs_write(ati_cursor_regs_t *c, ati_cursor_reg_t reg, uint32_t val, uint32_t mask, uint32_t writable);
+
 /* vid_ati_i2c.c: the I2C engine's buffer and transfers. All zero: an empty
    buffer and no slave held. */
 #define ATI_I2C_BUF_SIZE 16
@@ -531,6 +552,8 @@ typedef struct ati_crtc_layout_t {
     uint32_t h_disp;  /* and H_DISP at bit 16 */
     uint32_t h_sync;  /* CRTC_H_SYNC_STRT_WID: H_SYNC_STRT_CHAR at bit 3 */
     uint32_t v_total; /* V_TOTAL, V_DISP at bit 16, and V_SYNC_STRT */
+    uint32_t ovr_h;   /* OVR_WID_LEFT_RIGHT: OVR_WID_RIGHT at bit 0, OVR_WID_LEFT at bit 16 */
+    uint32_t ovr_v;   /* OVR_WID_TOP_BOTTOM: OVR_WID_BOTTOM at bit 0, OVR_WID_TOP at bit 16 */
 } ati_crtc_layout_t;
 
 /* The timing registers the geometry comes from. */
@@ -548,6 +571,12 @@ typedef struct ati_crtc_timing_t {
 void ati_crtc_extended(struct svga_t *svga);
 /* The svga core's geometry from the timing registers. */
 void ati_crtc_geometry(struct svga_t *svga, const ati_crtc_layout_t *layout, const ati_crtc_timing_t *t);
+/* The border the overscan registers set, in color (XRGB8888), once hdisp
+   and dispend are final; its left width in pixels and top in lines, which
+   the chip sets as x_add and y_add at each vsync, since the core splits
+   the totals evenly between the edges. */
+void ati_crtc_overscan(struct svga_t *svga, const ati_crtc_layout_t *layout, uint32_t wid_left_right,
+                       uint32_t wid_top_bottom, uint32_t color, uint32_t *left, uint32_t *top);
 
 /* vid_ati_vram.c: the pages of len bytes at addr of video memory changed
    for the display. */

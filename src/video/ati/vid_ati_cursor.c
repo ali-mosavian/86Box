@@ -6,8 +6,9 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          ATI Mach64 and Rage 128: the 2 bpp hardware cursor's display
- *          lines, composed through gfx3d.
+ *          ATI Mach64, Rage 128 and Radeon: the hardware cursor's display
+ *          lines, composed through gfx3d, and the Rage 128's and the
+ *          Radeon's cursor registers behind CUR_LOCK.
  *
  * Authors: skiretic
  *          Ali Mosavian
@@ -61,4 +62,33 @@ ati_cursor_draw(struct svga_t *svga, const ati_cursor_t *cur, int displine)
         svga->hwcursor_latch.addr += cur->row;
     if (cur->fields && !svga->hwcursor_oddeven)
         svga->hwcursor_latch.addr += cur->row;
+}
+
+/* CUR_LOCK is one flag that reads as bit 31 of CUR_OFFSET,
+   CUR_HORZ_VERT_POSN and CUR_HORZ_VERT_OFF and locks all three (Rage 128
+   RRG: CUR_OFFSET, p. 3-81 / PDF 99; M6 RRG: CUR_OFFSET to
+   CUR_HORZ_VERT_OFF, pp. 2-280 to 2-281). A write of the byte holding
+   bit 31 sets or clears it, so the drivers' sequence unlocks: Linux
+   radeon_cursor.c and xf86-video-r128 r128_cursor.c write
+   CUR_HORZ_VERT_OFF and CUR_HORZ_VERT_POSN with the lock set and then
+   CUR_OFFSET without it. While locked, writes change only the programmed
+   copies; the write that clears the lock puts all three in effect
+   together, so the svga core, which latches the cursor once a frame,
+   never shows half old and half new. */
+uint32_t
+ati_cursor_regs_read(const ati_cursor_regs_t *c, ati_cursor_reg_t reg)
+{
+    return c->prog[reg] | (c->lock ? ATI_CURSOR_LOCK : 0);
+}
+
+int
+ati_cursor_regs_write(ati_cursor_regs_t *c, ati_cursor_reg_t reg, uint32_t val, uint32_t mask, uint32_t writable)
+{
+    if (mask & ATI_CURSOR_LOCK)
+        c->lock = !!(val & ATI_CURSOR_LOCK);
+    c->prog[reg] = ((c->prog[reg] & ~mask) | (val & mask)) & writable & ~ATI_CURSOR_LOCK;
+    if (c->lock)
+        return 0;
+    memcpy(c->act, c->prog, sizeof(c->act));
+    return 1;
 }

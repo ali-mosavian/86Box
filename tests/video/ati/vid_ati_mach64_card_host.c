@@ -169,6 +169,11 @@ video_inform_monitor(UNUSED(int type), UNUSED(const video_timings_t *ptr), UNUSE
 {
 }
 
+void
+video_force_resize_set_monitor(UNUSED(uint8_t res), UNUSED(int monitor_index))
+{
+}
+
 int
 rom_init(rom_t *rom, const char *fn, UNUSED(uint32_t address), int size, UNUSED(int mask), UNUSED(int file_offset),
          UNUSED(uint32_t flags))
