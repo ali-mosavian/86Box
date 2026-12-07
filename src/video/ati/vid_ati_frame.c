@@ -13,6 +13,13 @@
  *          remap_func call at line start, the same changed-page test, as
  *          many pixels, and the same memaddr step.
  *
+ *          A line the hardware cursor or an overlay is drawn over is
+ *          drawn this frame and the next, as the core keeps it: the core
+ *          marks the pages at its scan address, which is not where a
+ *          Radeon line reads, so the line marks the pages it reads. A
+ *          line left as last frame's would take a translucent cursor
+ *          pixel again each frame, and keep it once the cursor left.
+ *
  *          Ported from the Rage 128's frame line (skiretic).
  *
  * Authors: skiretic
@@ -72,22 +79,40 @@ ati_frame_walk(gfx3d_format_t format, uint32_t n, int remap)
     return (n / group + 1) * group;
 }
 
-/* A line is drawn when a page it reads changed: as the core's renderers
-   test it, the page of its first byte and the next, and any further page
-   it reaches. */
+/* The pages a line reads, as the core's renderers take them: the page of
+   its first byte and the next, and any further page it reaches. */
+static uint32_t
+ati_frame_last_page(uint32_t first, uint32_t len)
+{
+    return MAX((first + MAX(len, 1) - 1) >> 12, (first >> 12) + 1);
+}
+
+/* A line is drawn when a page it reads changed. */
 static int
 ati_frame_changed(const svga_t *svga, uint32_t first, uint32_t len)
 {
     const uint32_t pages = (svga->vram_display_mask >> 12) + 1;
-    const uint32_t last  = MAX((first + MAX(len, 1) - 1) >> 12, (first >> 12) + 1);
 
     if (svga->fullchange)
         return 1;
-    for (uint32_t page = first >> 12; page <= last; page++) {
+    for (uint32_t page = first >> 12; page <= ati_frame_last_page(first, len); page++) {
         if (svga->changedvram[page % pages])
             return 1;
     }
     return 0;
+}
+
+/* Something is drawn over the line: its pages are marked as svga_poll
+   marks those at its scan address, for this frame and the next. */
+static void
+ati_frame_drawn_over(svga_t *svga, uint32_t first, uint32_t len)
+{
+    const uint32_t pages = (svga->vram_display_mask >> 12) + 1;
+
+    if (!svga->hwcursor_on && !svga->dac_hwcursor_on && !svga->overlay_on)
+        return;
+    for (uint32_t page = first >> 12; page <= ati_frame_last_page(first, len); page++)
+        svga->changedvram[page % pages] = svga->interlace ? 3 : 2;
 }
 
 uint32_t *
@@ -97,6 +122,7 @@ ati_frame_target(svga_t *svga, uint32_t first, uint32_t len)
 
     if ((y < 0) || (svga->monitor->target_buffer == NULL) || (svga->monitor->target_buffer->line[y] == NULL))
         return NULL;
+    ati_frame_drawn_over(svga, first, len);
     if (!ati_frame_changed(svga, first, len))
         return NULL;
     if (svga->firstline_draw == 2000)

@@ -532,6 +532,42 @@ draw_line(int y)
     return svga->monitor->target_buffer->line[y + svga->y_add] + svga->x_add;
 }
 
+/* The core's frame end: each page's mark counts down (svga_poll). */
+static void
+frame_end(void)
+{
+    svga_t *svga = &dev->svga;
+
+    for (uint32_t page = 0; page < ((svga->vram_mask + 1) >> 12); page++) {
+        if (svga->changedvram[page])
+            svga->changedvram[page]--;
+    }
+    svga->fullchange = 0;
+}
+
+/* Display line y on a frame that is not a full redraw, as svga_poll has
+   it: with the cursor on the line, the pages at the core's scan address
+   are marked and the cursor, latched at the frame's start, is drawn after
+   the line. */
+static void
+later_line(int y, int cursor)
+{
+    svga_t        *svga = &dev->svga;
+    const uint32_t scan = (uint32_t) y * 8;
+
+    svga->displine    = y;
+    svga->memaddr     = scan;
+    svga->hwcursor_on = cursor;
+    if (cursor)
+        svga->changedvram[scan >> 12] = svga->changedvram[(scan >> 12) + 1] = 2;
+    svga->render(svga);
+    if (cursor) {
+        svga->hwcursor_latch = svga->hwcursor;
+        svga->hwcursor_draw(svga, y + svga->y_add);
+    }
+    svga->hwcursor_on = 0;
+}
+
 /* The primary display as Catalyst 6.2's Windows 98 driver sets its
    640x480 8 bpp desktop (trace): video memory at E0000000h, the tiled
    desktop at 118000h with a 768-byte pitch, an 8-bit DAC, a border of a
@@ -648,6 +684,34 @@ display_tests(void)
     draw_line(20);
     dev->svga.hwcursor_draw(&dev->svga, 20 + dev->svga.y_add);
     CHECK(bm->line[20 + dev->svga.y_add][dev->svga.x_add + 100] == 0xff00ff00);
+
+    /* A line under the cursor is drawn again each frame, video memory
+       changed or not, and once more after the cursor leaves it: a
+       translucent pixel (XP's in-box driver's arrow shadow) blends over the
+       frame once, and leaves no trail. */
+    {
+        const uint32_t *row = bm->line[20 + dev->svga.y_add] + dev->svga.x_add;
+        uint32_t        bare;
+        uint32_t        once;
+
+        dev->svga.vram[base + 20 * 768 + 101] = 1;
+        bare                                  = draw_line(20)[101];
+        CHECK(bare == 0xffff0000);
+
+        dev->svga.vram[0x14007]  = 0x80;
+        dev->svga.hwcursor_latch = dev->svga.hwcursor;
+        draw_line(20);
+        dev->svga.hwcursor_draw(&dev->svga, 20 + dev->svga.y_add);
+        once = row[101];
+        CHECK(once != bare);
+        for (int f = 0; f < 4; f++)
+            frame_end();
+        later_line(20, 1);
+        CHECK(row[101] == once);
+        frame_end();
+        later_line(20, 0);
+        CHECK(row[101] == bare);
+    }
 
     /* The DAC's comparators see the monitor while data is forced. */
     CHECK(!(rd(RADEON_DAC_CNTL) & 0x80));

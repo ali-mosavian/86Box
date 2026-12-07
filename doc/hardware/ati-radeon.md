@@ -230,7 +230,9 @@ file and the PLL file; a register no table names keeps what is written.
   (premultiplied ARGB) from DISPLAY_BASE_ADDR + CUR_OFFSET. CUR_LOCK
   holds CUR_OFFSET, CUR_HORZ_VERT_POSN, CUR_HORZ_VERT_OFF and CRTC_CUR_EN
   until a write clears it. Modes 1 (colour with an AND bit) and 3
-  (unmultiplied ARGB) show nothing yet: gfx3d has no such cursor.
+  (unmultiplied ARGB) show nothing yet: gfx3d has no such cursor. A line
+  under the cursor is drawn again every frame and once after the cursor
+  leaves it, so a translucent pixel blends over the frame once.
 - **Not modelled in the display:** the hardware icon, stereo, CRTC2 and
   the secondary palette, the aRGB 4444 and aIndex 88 depths, a display
   outside video memory, forced DAC data on screen, and the DAC CRC.
@@ -381,3 +383,26 @@ ATI2VXAG.VXD (the mini-VDD) and ATI2I9AG.DLL (the display driver).
   38038h then 78038h, asks for the update with PPLL_REF_DIV 8005h, and
   polls PPLL_REF_DIV until bit 15 reads 0. Bit 15 of its PPLL_DIV_3
   writes asks too. 27 MHz × 38h / 5 / 12 is 25.2 MHz.
+
+### Windows XP SP3, in-box driver
+
+Traced on the Radeon 7000 PCI from the second boot (after Plug and Play
+installed the driver) to shutdown.
+
+- The desktop comes up at 640x480 in 32 bpp, macro tiled at 34000h with
+  a 2560-byte pitch (DST_PITCH_OFFSET 4A3800D0h).
+- Its cursor is the hardware cursor in premultiplied ARGB (CRTC_GEN_CNTL
+  03210600h, CUR_MODE 2). The animated busy arrow cycles its frames 16 KB
+  apart from 4000h. Each step writes CUR_OFFSET and CUR_HORZ_VERT_POSN
+  with CUR_LOCK set, then CRTC_GEN_CNTL, then CUR_HORZ_VERT_OFF unlocked.
+  The arrow's shadow is translucent: if a line under it is not redrawn
+  each frame, the shadow darkens frame by frame.
+- It reads the monitor's EDID by bit-banging GPIO_VGA_DDC (60h).
+- It draws with CP packets: PAINT_MULTI (9Ah), BITBLT_MULTI (9Bh),
+  HOSTDATA_BLT (94h), SET_SCISSORS (1Eh) and NEXT_CHAR (19h). Glyphs are
+  NEXT_CHAR packets after a HOSTDATA_BLT with no data, which sets up the
+  run; before each run it writes HOST_PATH_CNTL 0 outside the ring.
+- After each batch it flushes RB2D_DSTCACHE_CTLSTAT (Fh), waits with
+  WAIT_UNTIL 2D idle and writes a counter to SCRATCH_REG4 as its fence.
+- The shutdown dialog greys the desktop in 16 steps, each a re-upload
+  of the desktop around the dialog in HOSTDATA_BLT strips.
