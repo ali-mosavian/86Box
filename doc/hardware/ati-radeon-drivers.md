@@ -155,6 +155,8 @@ during 2D work; outside the ring it writes only CP_RB_WPTR, the palette, the cur
 - Under menus, Notepad, Explorer and a keyboard window move: PAINT_MULTI (9Ah), PAINT (91h), BITBLT (92h), SMALLTEXT
   (93h), HOSTDATA_BLT (94h), POLYSCANLINES (98h), POLYLINE (95h). A window's drag outline is PAINT_MULTI with ROP 5Ah
   and a halftone brush (trace).
+- SMALLTEXT glyphs have one header dword each, as on the Rage 128: its microcode build (hash BC295A5Ah) takes one,
+  where 7189's takes two ([CP chapter](ati-radeon-cp.md#microcode-builds); trace).
 - DST_OFFSET advances in 32-byte steps on uploads, as under the 7189 driver (trace).
 
 ### 3D use
@@ -201,6 +203,8 @@ unit and stage 2, ROPs, colour keys, non-power-of-two textures, stipple, ZPASS (
 - The 3DMark99 state also writes 1D38h, 1D3Ch, 1D60h, 1DBCh, 2D64h and 3260h, whose meaning is unknown (trace).
 - Its cursors are CUR_MODE 1, colour with an AND bit. The model drew only modes 0 and 2 until e3562b68f5, so the
   cursor was invisible.
+- From a550e0d178 to 127eebf9c2 the model read two SMALLTEXT headers a glyph on every R100, as 7189 sends them; under
+  this driver the desktop labels and taskbar text showed as stray marks.
 
 ### Performance on the model
 
@@ -237,8 +241,9 @@ GDI text is SMALLTEXT (93h) into an 8 bpp off-screen surface (DST_PITCH_OFFSET 0
 new-hardware wizard. Each glyph has two header dwords before its rows: the geometry (dX [7:0], ascent [15:8], width
 [23:16], height [31:24]), then the same with dX and the ascent swapped. A leading space has dX -1 in the first and +1
 in the second; only the first's -1 keeps the string inside its exclusive-right scissor, so the first is taken as the
-one the chip reads (trace; see [Model choices](#model-choices)).
-The Rage 128 takes one header dword a glyph ([ati-rage128.md](ati-rage128.md)).
+one the chip reads (trace; see [Model choices](#model-choices)). The second header is this driver's microcode's: its
+build (hash 0A478540h) is the only one traced that takes it. Catalyst 6.2 sends one, as the Rage 128 does
+([CP chapter](ati-radeon-cp.md#microcode-builds)).
 
 ### 3D use: OpenGL (Quake III demo four)
 
@@ -315,7 +320,7 @@ sequence, traced with a 320x240 YUY2 overlay at 640x480x8, unkeyed and with a de
 | Needs | Without it, in the emulator | Source |
 | --- | --- | --- |
 | A multimedia I2C master whose GO bit falls | boot hangs on the Windows 98 logo | trace |
-| SMALLTEXT's two header dwords a glyph | GDI text as stray marks | trace |
+| SMALLTEXT's two header dwords a glyph under its microcode build | GDI text as stray marks | trace |
 | The TCL, guard band in scalars 48-51, z at ±w | Quake III runs (41 fps) but draws no 3D | trace |
 | The R100 Z-mask layout (two 8x8 tiles an entry, cleared while state bits are 00) | the whole-buffer Z clear does nothing; the world fails the Z test | trace; Linux `radeon_cp_dispatch_clear` |
 | RB3D_DEPTHCLEARVALUE readable at 1C30h | depth cleared to 0, every LEQUAL draw fails | trace; Linux commit d524c813 |
@@ -613,7 +618,7 @@ driver's traced behaviour:
 | `overlay_tests` (with `overlay_gamma_tests`) | the 7189 DirectDraw overlay and its gamma values |
 | `irq_tests` | Linux `r100_irq_set` |
 | `cp_tests`, `cp_wait_tests` | Catalyst's CP start; XP's WAIT_CRTC_PFLIP after a ring flip |
-| `twod_tests`, `clut_tests`, `hostdata32_tests`, `smalltext_tests` | the 7189 mip upload at E309F200h with a 16-byte pitch; XP's LOAD_PALETTE + GMC 5CCC14F2h; XP's GMC 54CC36F2h taskbar; 7189 SMALLTEXT (013804D4h, headers 07080901h/07080109h) |
+| `twod_tests`, `clut_tests`, `hostdata32_tests`, `smalltext_tests` | the 7189 mip upload at E309F200h with a 16-byte pitch; XP's LOAD_PALETTE + GMC 5CCC14F2h; XP's GMC 54CC36F2h taskbar; SMALLTEXT as Catalyst 6.2 (one header) and 7189 (headers 07080901h/07080109h) send it |
 | `threed_depth_tests`, `threed_rect_tests`, `threed_pixel_tests` | Z-mask layouts, the 1C30h alias, R100 3FC03FC0h; rectangle corner orders of the 7189, XP and DRM; blend encodings, auxiliary scissors, RE_TOP_LEFT under SCISSOR_ENABLE |
 | `threed_route_tests`, `threed_perspective_tests`, `threed_level_tests`, `threed_dxt_tiled_tests` | Catalyst Quake III's ST_ROUTE, PERSPECTIVE_ENABLE, level tilings and DXT |
 | `threed_bus_texture_tests` | textures outside video memory (XP on the 7200) |
@@ -630,7 +635,7 @@ too); `RADEON_GFX3D` names the gfx3d backend (default `software`); `RADEON_JIT` 
 
 | Area | Evidence needed |
 | --- | --- |
-| SMALLTEXT | What the R100 takes from a glyph's second header dword. |
+| SMALLTEXT | What 7189's microcode takes from a glyph's second header dword. |
 | Scissor | That the R100 ignores RE_TOP_LEFT while PP_CNTL SCISSOR_ENABLE is clear, and keeps RE_WIDTH_HEIGHT. |
 | Depth clear value | Whether 1C30h/1C34h and 3230h/3234h are one register pair on an R100 and an RV100. |
 | Overlay merge | What DISP_MERGE_CNTL FF000000h (graphics alpha 0, key mode) shows on hardware: the guide reads it as graphics blanked where the key is false. |
@@ -650,7 +655,8 @@ too); `RADEON_GFX3D` names the gfx3d backend (default `software`); `RADEON_JIT` 
 
 - CFG_ATI_REV_ID 3 on the R100: no public R100 register dump; 3 makes the 7189 ICD name a retail board "Radeon DDR",
   and Linux `radeon_clocks.c` expects an R100 above A13. The RV100 reads 1, from a hardware dump.
-- SMALLTEXT reads two header dwords a glyph on the R100 and takes the geometry from the first.
+- SMALLTEXT reads as many header dwords a glyph as the loaded microcode build takes, one for a build not traced, and
+  takes the geometry from the first.
 - RE_TOP_LEFT applies only while SCISSOR_ENABLE is set; RE_WIDTH_HEIGHT always.
 - 1C30h and 1C34h reach RB3D_DEPTHCLEARVALUE and ZMASKOFFSET, as before HyperZ moved them (Linux commit d524c813).
 - DISP_MERGE_CNTL key mode is a plain key mix; the global alphas are left out.

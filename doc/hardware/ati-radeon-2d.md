@@ -259,7 +259,7 @@ has 256 entries held in the destination's pixel format and copied as they are (m
 | GMC bits 0 to 3 clear | Default used when the operation runs | Default loaded into the registers at the GMC write |
 | Scissor right and bottom | Exclusive | Inclusive |
 | GMC bit 27 | GMC_SRC_DATATYPE2, source CLUT | GMC_3D_FCN_EN, source from the 3D/scaler pipe |
-| SMALLTEXT (93h) | Two header dwords a glyph | One |
+| SMALLTEXT (93h) | One or two header dwords a glyph, as the loaded microcode build lays it out ([CP chapter](ati-radeon-cp.md#microcode-builds)) | One |
 | PACKET3 28h | 3D_DRAW_VBUF ([3D chapter](ati-radeon-3d.md)) | 2D BLIT_MULTI |
 
 ## Registers
@@ -531,13 +531,15 @@ no brush, 32 bpp, SRCCOPY, from memory): 11 body dwords.
 | 1 | DP_SRC_FRGD_CLR, the glyph colour |
 | 2 | pen position y << 16 \| x; y is the baseline |
 | per glyph | header: dX [7:0] signed, the pen step before this glyph; dY [15:8] signed, the glyph top's height above the baseline; W [23:16]; H [31:24] |
-| | second header (R100): the first with [7:0] and [15:8] swapped; the model reads only the first |
+| | second header, under a microcode build that takes one (ATI 4.13.7189's): the first with [7:0] and [15:8] swapped; the model reads only the first |
 | | ceil(W × H / 32) dwords: rows of W bits back to back, leftmost pixel in bit 7 of each byte |
 
 A glyph with W or H 0 has no bitmap: only the pen moves. The glyph's top-left is (pen x after dX, y − dY). Only 1 bits
-are written. ATI 4.13.7189 on the 7200 sends two headers a glyph; for a leading space the first has dX −1 and the second
-+1, and only the first keeps the string inside the scissor round it (7189 trace). dX and dY are signed because the
-drivers send FFh for −1 (model, from Rage 128 traces).
+are written. How many headers a glyph has is the microcode's: the packet does not say, and the same string comes one
+dword longer from ATI 4.13.7189 than from Catalyst 6.2 (both Windows 98 traces, below). Under 7189's build, for a
+leading space the first header has dX −1 and the second +1, and only the first keeps the string inside the scissor round
+it (7189 trace). A build the model does not know reads one header. dX and dY are signed because the drivers send FFh for
+−1 (model, from Rage 128 traces).
 
 ### HOSTDATA_BLT, 94h
 
@@ -781,9 +783,23 @@ The scissor trims the 22 padding columns. Over the CP the same expansion is one 
 
 ### SMALLTEXT string
 
-ATI 4.13.7189 on the 7200 (trace; model test `smalltext_tests`), two 8x7 glyphs into an 8 bpp offscreen surface:
+Both Windows 98 drivers draw an 8x7 cross into an 8 bpp offscreen surface at boot (traces). Catalyst 6.2 on the 7000,
+one glyph:
 
-    C00D9300h                SMALLTEXT, 14 body dwords
+    C0089300h                SMALLTEXT, 9 body dwords
+    73CC12FAh                GMC: DST_PITCH_OFFSET and DST_CLIPPING dwords follow; brush 15; 8 bpp;
+                             mono fg/leave; ROP3 CCh; host data; bits 28-30
+    013805D5h                DST_PITCH_OFFSET: 256 bytes a line at MC E0175400h
+    00020023h 000C002Dh      scissor (35, 2) to (45, 12), outside
+    FFFF00FCh                glyph colour; the 8 bpp pixel is FCh
+    000C0023h                pen x 35, baseline y 12
+    07080901h                glyph: dX 1, dY 9, 8 wide, 7 high
+    183C66C3h 00C3663Ch      rows C3h, 66h, 3Ch, 18h, 3Ch, 66h, C3h
+
+ATI 4.13.7189 on the 7200 sends the same string as C0099300h, with 07080109h after the glyph's header. The model test
+`smalltext_tests` draws two such glyphs each way:
+
+    C00D9300h                SMALLTEXT, 14 body dwords (7189's layout)
     73CC12FAh                GMC: DST_PITCH_OFFSET and DST_CLIPPING dwords follow; brush 15; 8 bpp;
                              mono fg/leave; ROP3 CCh; host data; bits 28-30
     013804D4h                DST_PITCH_OFFSET: 256 bytes a line at MC E0135000h
@@ -849,9 +865,9 @@ A mip level in the style of ATI 4.13.7189 on the 7200 (offset and pitch from its
 
 - **Catalyst 6.2, Windows 98, Radeon 7000.** Packets only. Type-0 packets set DEFAULT_PITCH_OFFSET 43380460h and
   DEFAULT_SC_BOTTOM_RIGHT 01E00280h; most 2D packets leave GMC bits 0 to 3 clear. Under 2D work it sends PAINT_MULTI,
-  PAINT, BITBLT, SMALLTEXT, HOSTDATA_BLT, POLYSCANLINES and POLYLINE; a window's drag outline is PAINT_MULTI with ROP
-  5Ah and a halftone brush. It copies between GART pages and the desktop with BITBLT_MULTI and uploads textures by 2D
-  blits into DST_TILE 2 or 3 surfaces, DXT as 32 bpp. It never writes DP_CNTL.
+  PAINT, BITBLT, SMALLTEXT (one header a glyph), HOSTDATA_BLT, POLYSCANLINES and POLYLINE; a window's drag outline is
+  PAINT_MULTI with ROP 5Ah and a halftone brush. It copies between GART pages and the desktop with BITBLT_MULTI and
+  uploads textures by 2D blits into DST_TILE 2 or 3 surfaces, DXT as 32 bpp. It never writes DP_CNTL.
 - **ATI 4.13.7189, Windows 98, Radeon 7200.** GDI text is SMALLTEXT into an 8 bpp offscreen surface (DST_PITCH_OFFSET
   013804D4h), GMC 73CC12F8h or 73CC12FAh, one packet a string with a scissor round it, two headers a glyph. Texture
   mips go up by register host data at DST_PITCH 10h or 20h and 32-byte DST_OFFSET steps.
@@ -880,7 +896,7 @@ running ctest):
 | `twod_tests` | Catalyst's desktop PAINT_MULTI with the defaults and the exclusive scissor; BITBLT_MULTI between GART pages and the tiled desktop; a register fill that takes DEFAULT_PITCH_OFFSET at the trigger; the surface register views; a register host-data mip upload into a micro-tiled level |
 | `clut_tests` | LOAD_PALETTE and a HOSTDATA_BLT through the CLUT (GMC 5CCC14F2h); a memory blit through it (5ACC14F3h); datatype 6 not drawn; SRC_CLUT_DATA and SRC_CLUT_DATA_RD stepping the index |
 | `hostdata32_tests` | The XP taskbar's colour HOSTDATA_BLT after a SET_SCISSORS: the default scissor applies |
-| `smalltext_tests` | ATI 4.13.7189's SMALLTEXT with two headers a glyph |
+| `smalltext_tests` | SMALLTEXT with one header a glyph under a microcode build not known (Catalyst 6.2's layout), two under a build that takes two (7189's); a microcode write drops the build |
 | `engine_time_tests` | A 2D paint's engine time: RBBM_STATUS reads 80070140h until it is done |
 | `trace_tests` | `BOX_VIDEO_TRACE` lines, unclaimed registers marked |
 
@@ -905,7 +921,7 @@ The shared engine also runs under the Rage 128 register harness (`tests/video/ra
 | GMC readback | ati-tests reads written values back but disables its check after setting bit 2, noting the GMC looks read-only. |
 | Host data | The 256-bit buffer and its wrap; whether HOST_DATA_LAST differs from HOST_DATA0 (M6 RRG: a mirror); right-to-left and bottom-to-top host data. |
 | HOSTDATA_BLT mono rows | Byte-aligned or bit-packed rows in the packet form for each SRC_SOURCE and source datatype. |
-| SMALLTEXT | What the chip takes from the second header. |
+| SMALLTEXT | What 7189's microcode takes from the second header. |
 | Destination position | Whether DST_WIDTH, DST_WIDTH_X and DST_WIDTH_X_INCY advance DST_Y as the RRG text says; ati-tests sees no advance after a host-data or memory blit. |
 | Tiling | The pitch and offset restrictions of tiled surfaces; the layout of tiling 3; tiled surfaces outside video memory. |
 | Brushes | Reserved types 2-5, 8, 9, 11 and 12 and type 14 on the R100; BRUSH_Y_X width (M6 RRG [2:0] and [10:8]); the origin's direction. |

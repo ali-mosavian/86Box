@@ -27,7 +27,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `overlay_tests`, `overlay_gamma_tests` | OV0 lock, flip, window, transform (S3.11 and S3.8), keys, gamma unit |
 | `irq_tests`, `dma_tests` | GEN_INT_CNTL/STATUS, vblank and vline, bus-master DMA |
 | `cp_tests`, `cp_wait_tests` | Ring, indirect buffers, microcode RAM, PM4 types, WAIT_UNTIL, scratch writeback |
-| `twod_tests`, `clut_tests`, `hostdata32_tests`, `smalltext_tests` | 2D engine, LOAD_PALETTE, 32 bpp host data scissor, SMALLTEXT headers |
+| `twod_tests`, `clut_tests`, `hostdata32_tests`, `smalltext_tests` | 2D engine, LOAD_PALETTE, 32 bpp host data scissor, SMALLTEXT headers by microcode build |
 | `threed_setup_tests` … `threed_vertex_buffer_tests` (17 functions) | Setup, threads, depth and Z-mask, rectangles, pixel pipe, textures, routes, combine units, AGP textures, mip levels, DXT and tiling, YUV and NPOT textures, planar YUV, perspective, vertex buffers |
 | `tcl_port_tests`, `tcl_draw_tests`, `tcl_clip_tests`, `tcl_guard_tests`, `tcl_fog_tests`, `tcl_light_tests` | TCL memories, transform, clipping, guard band, fog, lighting |
 | `engine_time_tests` | The time the 2D and 3D engines take, the CP hold |
@@ -59,10 +59,10 @@ Results on the current model unless a build is named. Scores are the guest's own
 | OS and driver | Board | Workload | Result |
 | --- | --- | --- | --- |
 | Video BIOS | 7000, 7200 | POST | Passes; on the 7000 it takes 1.4 s of host time |
-| Win98 SE, Catalyst 6.2 | 7000 | Desktop at 8 bpp; Start menu, Notepad, Explorer drag and maximise | Right: fills, blits, SMALLTEXT, host data, halftone XOR outline |
+| Win98 SE, Catalyst 6.2 | 7000 | Desktop at 8 bpp; Start menu, Notepad, Explorer drag and maximise | Right: fills, blits, SMALLTEXT, host data, halftone XOR outline; the arrow cursor from e3562b68f5; labels and taskbar text again from 127eebf9c2 (stray marks since a550e0d178) |
 | Win98 SE, Catalyst 6.2 | 7000 | 3DMark99 Max, 800x600 | Runs to its score: 2037 3DMarks, 2591 CPU 3DMarks |
 | Win98 SE, Catalyst 6.2 | 7000 | Quake III demo four | Textured, lightmapped, sky and effects right |
-| Win98 SE, ATI 4.13.7189 | 7200 | Boot, monitor wizard, desktop | Right |
+| Win98 SE, ATI 4.13.7189 | 7200 | Boot, monitor wizard, desktop | Right; text with two SMALLTEXT headers a glyph under its microcode build (127eebf9c2) |
 | Win98 SE, ATI 4.13.7189 | 7200 | Quake III demo four through the TCL | Right: 1260 frames, 40.8 fps; GL_RENDERER "Radeon DDR x86" |
 | Win98 SE, ATI 4.13.7189 | 7200 | 3DMark 2000, 1024x768x16, hardware T&L | Game 1 lit, fogged, shadows; Game 2 low detail 91.8 fps on its counter; Game 2 corner clipping fixed in 5e35710198 |
 | Win98 SE, ATI 4.13.7189 | 7200 | DirectDraw overlay, 320x240 YUY2 | Bars at the destination, keyed |

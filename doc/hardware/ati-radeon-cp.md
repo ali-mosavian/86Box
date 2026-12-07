@@ -203,6 +203,27 @@ Microcode:
 - Every traced ATI driver writes CP_ME_CNTL 401F0000h: ME_MODE 1 and ME_STATMUX 1Fh. Linux leaves the reset value.
   Catalyst 6.2 writes it, and loads the RAM, after it has already set CSQ_MODE 8 with an empty ring.
 
+### Microcode builds
+
+Type-3 packets mean what the loaded microcode makes them mean, and the builds differ. The model runs packets as C code,
+so it tells the build by the FNV-1a hash (32-bit offset basis 811C9DC5h, prime 01000193h) of the RAM's entries from 0,
+each its 6-bit high half then its low half, little-endian, looked up when a packet needs it after the RAM was written.
+Both traced Windows 98 drivers upload all 256 entries:
+
+| Build | Hash of 256 entries | SMALLTEXT headers a glyph |
+| --- | --- | --- |
+| Catalyst 6.2, Windows 98 (7000) | BC295A5Ah | 1 |
+| ATI 4.13.7189, Windows 98 (7200) | 0A478540h | 2, the second the first with [7:0] and [15:8] swapped |
+| Any other | — | 1, as the Rage 128 SDK documents |
+
+- The packet does not say which layout it has. Both drivers draw the same 8x7 cross at boot; 7189's packet is one dword
+  longer ([2D chapter](ati-radeon-2d.md#smalltext-string)). Read with one header, 7189's string still fills its count:
+  the second header and the first row dword become the bitmap, and the last row dword a space.
+- Before 127eebf9c2 the model read two headers on every R100, and Catalyst 6.2's desktop text showed as stray marks.
+- To find a build's hash: trace the boot under `BOX_VIDEO_TRACE` and take the CP_ME_RAM_DATAH and DATAL writes after
+  CP_ME_RAM_ADDR 0. The trace folds a repeated run into one line ("the last 2 accesses repeated 22 more times"): each
+  folded access repeats the one that period before it, so expand the runs before hashing.
+
 ### Scratch registers
 
 | MMIO | Register | Access | Reset | Bits | Meaning |
@@ -458,7 +479,7 @@ pitch-offset, colours, coordinates) are in [2D](ati-radeon-2d.md); VTX_FMT, VF_C
 | 33h–37h | INDX_BUFFER, 3D_DRAW_*_2, 3D_CLEAR_HIZ | R200 microcode only (Linux UMS) | – |
 | 91h | CNTL_PAINT | GMC settings, then rectangles as corner pairs (y << 16 \| x), bottom-right excluded | Catalyst 6.2 |
 | 92h | CNTL_BITBLT | GMC settings, then (sx << 16 \| sy, dx << 16 \| dy, w << 16 \| h) triples | Catalyst 6.2 desktop and Direct3D present |
-| 93h | CNTL_SMALLTEXT | GMC (destination bits only), foreground colour, base y << 16 \| x, then per glyph two header dwords and its bitmap | Catalyst 6.2 glyphs |
+| 93h | CNTL_SMALLTEXT | GMC (destination bits only), foreground colour, base y << 16 \| x, then per glyph one or two header dwords, as the [microcode build](#microcode-builds) has it, and its bitmap | Catalyst 6.2 and 7189 glyphs |
 | 94h | CNTL_HOSTDATA_BLT | GMC settings, brush, foreground, background, y << 16 \| x, h << 16 \| w, data dword count, data | Every traced driver |
 | 95h | CNTL_POLYLINE | GMC settings, then one y << 16 \| x point per dword | Catalyst 6.2 |
 | 98h | CNTL_POLYSCANLINES | GMC settings, count, then per entry: span count, h << 16 \| y, spans (xr << 16 \| xl) | Catalyst 6.2 |

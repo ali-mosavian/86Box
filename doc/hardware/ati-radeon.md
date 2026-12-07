@@ -159,7 +159,8 @@ Every engine register can be written directly (PIO), but drivers feed the engine
 (CP). The CP fetches 32-bit PM4 packets from a ring buffer in video or system memory, whose write pointer the driver
 moves in CP_RB_WPTR and whose read pointer the CP copies back to memory. A ring packet can start an indirect buffer
 (IB), a second packet stream elsewhere, which returns to the ring at its end. The micro engine that decodes the
-packets runs microcode the driver loads at start.
+packets runs microcode the driver loads at start, and builds lay some packets out differently: an emulator has to know
+which build is loaded ([CP: microcode builds](ati-radeon-cp.md#microcode-builds)).
 
 | Packet type | What it does |
 | --- | --- |
