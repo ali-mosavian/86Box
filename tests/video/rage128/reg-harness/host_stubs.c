@@ -516,13 +516,16 @@ harness_svga_call(uint64_t *calls)
         (*calls)++;
 }
 
+/* The slot kind the card asked for, the last time one was added. */
+uint8_t harness_pci_add_type;
+
 void
 pci_add_card(uint8_t add_type,
              uint8_t (*read)(int func, int addr, int len, void *priv),
              void (*write)(int func, int addr, int len, uint8_t val, void *priv),
              void *priv, uint8_t *slot)
 {
-    (void) add_type;
+    harness_pci_add_type   = add_type;
     harness_cpu_thread     = pthread_self();
     harness_cpu_thread_set = 1;
     harness_pci_read  = read;

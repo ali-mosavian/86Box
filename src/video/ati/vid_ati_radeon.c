@@ -739,7 +739,7 @@ radeon_init(const device_t *info)
     /* No slot yet: the reset's INTA update must reach no card. */
     dev->pci_slot = PCI_CARD_INVALID;
     radeon_reset(dev);
-    pci_add_card(PCI_ADD_NORMAL, radeon_pci_read, radeon_pci_write, dev, &dev->pci_slot);
+    pci_add_card(dev->agp ? PCI_ADD_AGP : PCI_ADD_NORMAL, radeon_pci_read, radeon_pci_write, dev, &dev->pci_slot);
     return dev;
 }
 

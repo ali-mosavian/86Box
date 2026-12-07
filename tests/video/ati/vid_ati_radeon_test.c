@@ -29,6 +29,7 @@ extern void (*harness_pci_write)(int func, int addr, int len, uint8_t val, void 
 extern int harness_cfg_memory_mb;
 extern int harness_io_count(uint16_t port);
 extern int harness_irq_level;
+extern uint8_t  harness_pci_add_type;
 extern uint8_t *ram;
 extern void     harness_ram_alloc(void);
 
@@ -129,6 +130,7 @@ static void
 config_tests(void)
 {
     open_board(NULL);
+    CHECK(harness_pci_add_type == PCI_ADD_NORMAL);
     CHECK(cfg32(0x00) == 0x51591002 && cfg32(0x08) == 0x03000000);
     CHECK(cfg32(0x04) == 0x02900080);
     CHECK(cfg32(0x2c) == 0x51591002 && cfg32(0x4c) == 0x51591002);
@@ -167,6 +169,7 @@ r100_agp_tests(void)
     uint8_t b[2];
 
     open_card(&ati_radeon7200_agp_device, NULL);
+    CHECK(harness_pci_add_type == PCI_ADD_AGP);
     CHECK(cfg32(0x00) == 0x51441002 && cfg32(0x08) == 0x03000000);
     CHECK(cfg32(0x04) == 0x02b00080);
     CHECK(cfg32(0x34) == 0x58 && cfg32(0x58) == 0x00205002 && cfg32(0x50) == 0x06020001);
