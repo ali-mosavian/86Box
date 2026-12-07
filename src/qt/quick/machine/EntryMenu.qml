@@ -1,17 +1,19 @@
-// Any device's menu, built from its entries as Devices describes them:
-// actions, checks, one-of-a-set choices, submenus, separators, section and
-// header lines, a used-lately list and in-place choices. picked gives the
-// entry and the arguments to invoke it with.
+// A menu built from entries (MenuEntries.js): actions, checks, one-of-a-set
+// choices, submenus, separators, section and header lines, a used-lately
+// list and in-place choices. A picked entry runs, or picked gives it with
+// the arguments to invoke it with, as the device strip's menus do. The
+// window's Tools, Power, Send keys, Mouse and keyboard, Screen, sizes and
+// Screens menus are drawn with it; NativeEntryMenu draws the same entries
+// in the macOS menu bar.
 import QtQuick
 import QtQuick.Templates as T
 import Beigebox.Ui
+import "MenuEntries.js" as MenuEntries
 
 Menu {
     id: root
 
     property var entries: []
-    // What build() made, held so the garbage collector leaves it to the menu
-    property var made: []
 
     signal picked(var entry, var args)
 
@@ -20,36 +22,25 @@ Menu {
         reserveIcon: true
     }
 
-    onEntriesChanged: build()
+    // Built once whole, as its entries are only all there by then, and
+    // again whenever they change
+    property bool complete: false
 
-    // A used-lately list as plain entries: the newest three, then all of
-    // them with the way to clear them in a submenu
-    function historyEntries(entry) {
-        const items = entry.items || []
-        if (items.length === 0)
-            return []
-
-        const asEntries = items.map(image => ({ "id": entry.id, "text": image.text, "mono": true,
-                                                "args": { "file": image.file } }))
-        const all = asEntries.slice()
-        if (entry.clear)
-            all.push({ "kind": "separator" }, entry.clear)
-
-        // Up to three show in the menu with the way to clear them; more go
-        // in a list of them all
-        const head = [{ "kind": "section", "text": entry.text || qsTr("Used lately") }]
-        if (items.length <= 3)
-            return head.concat(asEntries).concat(entry.clear ? [entry.clear] : [])
-        return head.concat(asEntries.slice(0, 3))
-            .concat([{ "kind": "submenu", "text": items.length === 10 ? qsTr("All ten…") : qsTr("All of them…"),
-                       "entries": all }])
+    onEntriesChanged: if (complete) build()
+    Component.onCompleted: {
+        complete = true
+        build()
     }
 
-    function expanded(list) {
-        let result = []
-        for (const entry of list || [])
-            result = result.concat(entry.kind === "history" ? historyEntries(entry) : [entry])
-        return result
+    // The words of a used-lately list
+    readonly property var words: ({
+        "usedLately": qsTr("Used lately"),
+        "allTen": qsTr("All ten…"),
+        "allOfThem": qsTr("All of them…")
+    })
+
+    function pick(entry, args) {
+        MenuEntries.pick(entry, args, root.picked)
     }
 
     function clear() {
@@ -67,17 +58,16 @@ Menu {
         }
     }
 
-    // Makes an object of a component and holds it while the menu shows it
+    // Makes an object of a component, owned by the menu's list of items: it
+    // outlasts the menu taking it out on the way down, where the garbage
+    // collector could free a submenu first
     function make(component, properties) {
-        const object = component.createObject(null, properties || {})
-        made.push(object)
-        return object
+        return component.createObject(root.contentItem, properties || {})
     }
 
     function build() {
         clear()
-        made = []
-        const list = expanded(entries)
+        const list = MenuEntries.expanded(entries, words)
         const icons = list.some(entry => (entry.iconName || "") !== "")
 
         for (const entry of list) {
@@ -91,7 +81,7 @@ Menu {
             } else if (kind === "choice") {
                 const choice = make(choiceItem, { "text": entry.text, "model": entry.choices,
                                                                "currentIndex": entry.current || 0 })
-                choice.activated.connect(index => root.picked(entry, { "index": index }))
+                choice.activated.connect(index => root.pick(entry, { "index": index }))
                 addItem(choice)
             } else if (kind === "submenu") {
                 const menu = make(submenu, { "title": entry.text, "iconName": entry.iconName || "",
@@ -113,7 +103,7 @@ Menu {
                     "ticked": entry.checked || false,
                     "reserveIcon": icons
                 })
-                item.triggered.connect(() => root.picked(entry, entry.args || {}))
+                item.triggered.connect(() => root.pick(entry, entry.args || {}))
                 addItem(item)
             }
         }
@@ -150,5 +140,5 @@ Menu {
     }
 
     // A file can not name itself as a type, so submenus come from its URL
-    readonly property Component submenu: Qt.createComponent(Qt.resolvedUrl("DeviceMenu.qml"))
+    readonly property Component submenu: Qt.createComponent(Qt.resolvedUrl("EntryMenu.qml"))
 }

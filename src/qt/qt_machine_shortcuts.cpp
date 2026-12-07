@@ -109,6 +109,17 @@ MachineShortcuts::shown() const
     return keys;
 }
 
+QVariantMap
+MachineShortcuts::sequences() const
+{
+    QVariantMap keys;
+    for (const Entry &entry : entries) {
+        if (!entry.keys.isEmpty() && !keys.contains(entry.name))
+            keys.insert(entry.name, entry.keys.toString(QKeySequence::PortableText));
+    }
+    return keys;
+}
+
 QString
 MachineShortcuts::shown(const QString &name) const
 {

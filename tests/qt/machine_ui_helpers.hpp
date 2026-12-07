@@ -226,10 +226,12 @@ scrolledTo(QQuickItem *item)
 }
 
 /* Clicks the item of an open menu that shows the text, scrolling the menu
-   to it first */
+   to it first. The menu is drawn first, as a user sees it before picking:
+   a menu built in code lays its items out for the size it opens at then. */
 inline bool
 clickMenuItem(QQuickWindow *window, const QString &text)
 {
+    settle(window);
     return clickItem(window, scrolledTo(findItem(window->contentItem(), itemWith("QQuickMenuItem", "text", text))));
 }
 

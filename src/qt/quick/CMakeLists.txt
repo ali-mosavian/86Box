@@ -250,7 +250,8 @@ qt_target_qml_sources(bbquick
         machine/DeviceLight.qml
         machine/DeviceButton.qml
         machine/KeyLight.qml
-        machine/DeviceMenu.qml
+        machine/EntryMenu.qml
+        machine/MenuEntries.js
         machine/DeviceList.qml
         machine/ImagePicker.qml
         machine/NewImageDialog.qml
@@ -315,6 +316,12 @@ qt_target_qml_sources(bbquick
         machine/ScreenMenu.qml
         machine/InputMenu.qml
         machine/ToolsMenu.qml
+        machine/ToolsEntries.qml
+        machine/PowerEntries.qml
+        machine/SendKeysEntries.qml
+        machine/InputEntries.qml
+        machine/SizeEntries.qml
+        machine/ScreensEntries.qml
         machine/MoreMenu.qml
         machine/ScreenViewMenu.qml
         machine/CloseDialog.qml

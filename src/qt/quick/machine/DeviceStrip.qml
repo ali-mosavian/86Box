@@ -694,7 +694,7 @@ Rectangle {
         id: picker
     }
 
-    DeviceMenu {
+    EntryMenu {
         id: menu
 
         property int row: -1

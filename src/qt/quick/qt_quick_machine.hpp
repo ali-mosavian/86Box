@@ -226,6 +226,9 @@ class Machine : public QObject {
     /* Keys of the app's commands by name, as shown, such as { pause: "Ctrl
        Shift P" }; a command without keys is missing */
     Q_PROPERTY(QVariantMap keys READ keys NOTIFY keysChanged)
+    /* The same keys in Qt's portable text, such as { pause: "Ctrl+Shift+P"
+       }, for menus the system draws, as the macOS menu bar */
+    Q_PROPERTY(QVariantMap keySequences READ keySequences NOTIFY keysChanged)
     Q_PROPERTY(PowerButton powerButton READ powerButton NOTIFY hardwareChanged)
 
     // Sound
@@ -288,6 +291,7 @@ public:
     virtual void              setFullScreen(bool full)   = 0;
     virtual QList<QObject *>  screenList() const         = 0;
     virtual QVariantMap       keys() const               = 0;
+    virtual QVariantMap       keySequences() const       = 0;
     virtual PowerButton       powerButton() const        = 0;
     virtual bool              muted() const              = 0;
     virtual void              setMuted(bool muted)       = 0;

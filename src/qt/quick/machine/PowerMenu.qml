@@ -1,9 +1,10 @@
-// The Power menu: press the machine's power button, its reset button, or
-// pull the plug. The window asks first before the last two when asked to.
+// The Power menu, drawn from PowerEntries: press the machine's power
+// button, its reset button, or pull the plug. The window asks first before
+// the last two when asked to.
 import QtQuick
 import Beigebox.Ui
 
-Menu {
+EntryMenu {
     id: root
 
     property Machine machine
@@ -11,31 +12,11 @@ Menu {
     signal restartRequested
     signal turnOffRequested
 
-    readonly property int button: machine ? machine.powerButton : Machine.NoPowerButton
-
-    MenuItem {
-        iconName: "power"
-        text: root.button === Machine.Suspend ? qsTr("Suspend") : qsTr("Shut down")
-        subtext: root.button === Machine.Suspend ? qsTr("Presses its power button, which suspends it.")
-                                                  : qsTr("Presses its power button, so the system can close itself.")
-        enabled: root.button !== Machine.NoPowerButton
-        onTriggered: root.machine.pressPowerButton()
+    readonly property PowerEntries power: PowerEntries {
+        machine: root.machine
+        onRestartRequested: root.restartRequested()
+        onTurnOffRequested: root.turnOffRequested()
     }
 
-    MenuItem {
-        iconName: "restart"
-        text: qsTr("Restart")
-        subtext: qsTr("Presses its reset button. Unsaved work is lost.")
-        onTriggered: root.restartRequested()
-    }
-
-    MenuSeparator {}
-
-    MenuItem {
-        iconName: "off"
-        text: qsTr("Turn off now")
-        subtext: qsTr("Like pulling the plug. Unsaved work is lost.")
-        danger: true
-        onTriggered: root.turnOffRequested()
-    }
+    entries: power.entries
 }

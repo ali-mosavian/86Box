@@ -100,3 +100,17 @@ TEST(MachineCommands, TheUsersKeysComeBeforeTheSystems)
     const QKeyEvent        own(QEvent::KeyPress, Qt::Key_F, Qt::ControlModifier | Qt::MetaModifier);
     EXPECT_EQ(mac.command(&own).toStdString(), "pause");
 }
+
+/* Menus the system draws, as the macOS menu bar, get each command's first
+   keys in Qt's portable text: the user's before the system's, and none for
+   the Library's commands */
+TEST(MachineCommands, SystemMenusGetTheKeysTheUserSet)
+{
+    const MachineShortcuts mac(MachineShortcuts::machineWindowTable(def_acc_keys, NUM_ACCELS, Host::System::MacOS));
+    const QVariantMap      keys = mac.sequences();
+    EXPECT_EQ(keys.value(QStringLiteral("fullscreen")).toString().toStdString(), "Ctrl+Alt+PgUp");
+    EXPECT_EQ(keys.value(QStringLiteral("pause")).toString().toStdString(), "Ctrl+Shift+P");
+    EXPECT_EQ(keys.value(QStringLiteral("send_ctrl_alt_del")).toString().toStdString(), "Ctrl+F12");
+    for (const char *name : { "command_palette", "change_hardware", "next_disk" })
+        EXPECT_FALSE(keys.contains(QLatin1String(name))) << name;
+}

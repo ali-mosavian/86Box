@@ -296,6 +296,8 @@ public:
         { QStringLiteral("release_mouse"), QStringLiteral("Ctrl End") },
         { QStringLiteral("fast_forward"),  QStringLiteral("Ctrl F12") }
     };
+    /* The same keys in Qt's portable text */
+    QVariantMap      sequences;
     bool             barShown = true;
     bool             strip    = true;
     qreal            level    = 0.8;
@@ -332,6 +334,7 @@ public:
     QList<QObject *>  screenList() const override { return screens; }
     QObject          *devices() const override { return deviceList; }
     QVariantMap       keys() const override { return shortcuts; }
+    QVariantMap       keySequences() const override { return sequences; }
     PowerButton       powerButton() const override { return PowerOff; }
     GuestInput       *input() const override { return const_cast<RecordedInput *>(&recorded); }
     MachineMouse     *mouse() const override { return const_cast<FakeMouse *>(&pointer); }

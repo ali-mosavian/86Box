@@ -465,6 +465,12 @@ EmulatorMachine::keys() const
     return guestInput->shortcuts().shown();
 }
 
+QVariantMap
+EmulatorMachine::keySequences() const
+{
+    return guestInput->shortcuts().sequences();
+}
+
 Messages *
 EmulatorMachine::messages() const
 {

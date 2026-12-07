@@ -89,6 +89,7 @@ public:
     void              setFullScreen(bool full) override;
     QList<QObject *>  screenList() const override;
     QVariantMap       keys() const override;
+    QVariantMap       keySequences() const override;
     PowerButton       powerButton() const override;
     bool              muted() const override;
     void              setMuted(bool muted) override;

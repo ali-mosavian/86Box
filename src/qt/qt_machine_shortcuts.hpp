@@ -61,6 +61,10 @@ public:
     QVariantMap shown() const;
     /* A command's keys as shown, or empty */
     QString shown(const QString &name) const;
+    /* Each command's first keys in Qt's portable text, such as { pause:
+       "Ctrl+Shift+P" }, for menus the system draws; a command without keys
+       is missing */
+    QVariantMap sequences() const;
 
     /* Keys as shown: the parts of the combination apart, not joined by
        plus signs, such as "Ctrl Shift P" */
