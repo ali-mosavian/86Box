@@ -11,6 +11,16 @@
  *          and CLOCK_CNTL_DATA; TEST_DEBUG_MUX picks the clock the PLL
  *          test counter counts.
  *
+ *          The pixel clock: VCLK_ECP_CNTL.VCLK_SRC_SEL picks the CPU
+ *          clock (the bus's), PSCANCLK, BYTE_CLK or the pixel clock PLL,
+ *          and the selected set's PPLL_POSTn_DIV divides it [1]. The set
+ *          is CLOCK_CNTL_INDEX.PPLL_DIV_SEL's in extended modes and
+ *          MISC's clock select in VGA modes [1]. The PPLL's dividers and
+ *          their atomic update are the Rage 128's (vid_ati_clock.c), its
+ *          reference XTALIN. Catalyst 6.2's Windows 98 mode set enables
+ *          the update, writes the dividers, asks for it, and polls
+ *          PPLL_REF_DIV bit 15 until it reads 0 (trace, Radeon 7000 PCI).
+ *
  *          The test counter, PLL_TEST_CNTL.TEST_COUNT, is the Rage 128's
  *          (vid_ati_clock.c). The video BIOS's delay routine selects
  *          TEST_CLK0 code 1 and waits for 27 or 135 ticks (RE: Radeon
@@ -24,13 +34,19 @@
  *
  *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
  *              RRG-216M6-00-01OEM Rev 0.01, August 2000: CLOCK_CNTL_INDEX,
- *              PLL_TEST_CNTL (p. 2-46), TEST_DEBUG_MUX (p. 2-392).
+ *              PPLL_CNTL, PPLL_REF_DIV, PPLL_DIV_0 to PPLL_DIV_3,
+ *              VCLK_ECP_CNTL, PLL_TEST_CNTL (p. 2-46), TEST_DEBUG_MUX
+ *              (p. 2-392).
  *
  *          [2] ATI Technologies, "Rage 128 Register Reference Guide":
  *              TEST_DEBUG_MUX (p. 3-133), the test clock codes.
  *
  *          [3] Linux drivers/gpu/drm/radeon/radeon_legacy_tv.c,
  *              radeon_wait_pll_lock (GPL-2.0): the same counter poll.
+ *
+ *          [4] Linux drivers/gpu/drm/radeon/radeon_legacy_crtc.c
+ *              (GPL-2.0), radeon_set_pll: the post divider codes, 5 for
+ *              16.
  *
  * Authors: Ali Mosavian
  *
@@ -40,6 +56,7 @@
 #include <stdio.h>
 #include <wchar.h>
 #include <86box/86box.h>
+#include "cpu.h"
 #include <86box/device.h>
 #include <86box/mem.h>
 #include <86box/rom.h>
@@ -49,6 +66,57 @@
 #include "vid_ati_radeon.h"
 
 #define TEST_CLK_XTALIN 0x01 /* TEST_DEBUG_MUX TEST_CLK0: the reference clock */
+
+#define VCLK_SRC_SEL       0x00000003 /* VCLK_ECP_CNTL [1:0] */
+#define VCLK_SRC_CPUCLK    0
+#define VCLK_SRC_PPLL      3
+#define PPLL_DIV_SEL_SHIFT 8 /* CLOCK_CNTL_INDEX [9:8] */
+#define PPLL_REF_XTALIN    0 /* PPLL_REF_DIV_SRC */
+
+/* PPLL_POSTn_DIV's divisors, by code [4]. */
+static const unsigned ppll_post_div[8] = { 1, 2, 4, 8, 3, 16, 6, 12 };
+
+/* The PPLL's programmed registers, PPLL_REF_DIV then the four sets. */
+static void
+ppll_prog(const radeon_t *dev, uint32_t *prog)
+{
+    for (unsigned i = 0; i <= ATI_PPLL_SETS; i++)
+        prog[i] = ati_regs_stored(&dev->pll, (RADEON_PLL_PPLL_REF_DIV + i) << 2);
+}
+
+double
+radeon_pixel_clock_hz(const radeon_t *dev)
+{
+    const uint32_t src = ati_regs_stored(&dev->pll, RADEON_PLL_VCLK_ECP_CNTL << 2) & VCLK_SRC_SEL;
+    unsigned       sel;
+    double         hz;
+
+    if (ati_regs_stored(&dev->regs, RADEON_CRTC_GEN_CNTL) & RADEON_CRTC_EXT_DISP_EN)
+        sel = (ati_regs_stored(&dev->regs, RADEON_CLOCK_CNTL_INDEX) >> PPLL_DIV_SEL_SHIFT) & 3;
+    else
+        sel = (dev->svga.miscout >> 2) & 3;
+    switch (src) {
+        case VCLK_SRC_CPUCLK:
+            hz = cpu_pci_speed;
+            break;
+        case VCLK_SRC_PPLL: /* the other reference sources are not modelled */
+            hz = (ati_ppll_ref_src(&dev->ppll) == PPLL_REF_XTALIN) ? ati_ppll_vco_hz(&dev->ppll, dev->ref_freq_hz, sel) : 0.0;
+            break;
+        default: /* PSCANCLK and BYTE_CLK: no guide gives their rate */
+            return 0.0;
+    }
+    return hz / ppll_post_div[ati_ppll_post_code(&dev->ppll, sel)];
+}
+
+void
+radeon_clock_vsync(radeon_t *dev)
+{
+    uint32_t prog[1 + ATI_PPLL_SETS];
+
+    ppll_prog(dev, prog);
+    if (ati_ppll_vsync(&dev->ppll, prog))
+        svga_recalctimings(&dev->svga);
+}
 
 /* PLL_TEST_CNTL's fields [1]: TST_SRC_SEL [6:0], TST_SRC_INV [7],
    TST_DIVIDERS [8], PLL_MASK_READ_B [9], TESTCLK_MUX_SEL [12] and
@@ -137,13 +205,61 @@ const ati_regs_table_t radeon_clock_regs = {
     clock_blocks, sizeof(clock_blocks) / sizeof(clock_blocks[0]), clock_defs, sizeof(clock_defs) / sizeof(clock_defs[0])
 };
 
+/* PPLL_REF_DIV and PPLL_DIV_n: bit 15 reads whether an update waits. */
+static int
+radeon_ppll_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t *val)
+{
+    const radeon_t *dev = (radeon_t *) regs->priv;
+
+    (void) mask;
+    *val = ati_ppll_read(&dev->ppll, ati_regs_stored(regs, off));
+    return 1;
+}
+
+/* Bit 15 written as 1 asks for the update; the dividers keep the rest. */
+static int
+radeon_ppll_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
+{
+    radeon_t *dev = (radeon_t *) regs->priv;
+    uint32_t  prog[1 + ATI_PPLL_SETS];
+
+    ati_regs_store(regs, off, val, mask);
+    ppll_prog(dev, prog);
+    if (ati_ppll_written(&dev->ppll, prog, ati_regs_stored(regs, RADEON_PLL_PPLL_CNTL << 2),
+                         !!(val & mask & ATI_PPLL_ATOMIC_UPDATE)))
+        svga_recalctimings(&dev->svga);
+    return 1;
+}
+
+/* VCLK_ECP_CNTL: a new pixel clock source. */
+static int
+radeon_vclk_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
+{
+    radeon_t *dev = (radeon_t *) regs->priv;
+
+    ati_regs_store(regs, off, val, mask);
+    svga_recalctimings(&dev->svga);
+    return 1;
+}
+
 static const ati_regs_block_t pll_blocks[] = {
-    { RADEON_PLL_TEST_CNTL << 2, RADEON_PLL_TEST_CNTL << 2, radeon_pll_test_read, radeon_pll_test_write },
+    { RADEON_PLL_PPLL_REF_DIV << 2,  (RADEON_PLL_PPLL_DIV_0 + 3) << 2, radeon_ppll_read,     radeon_ppll_write     },
+    { RADEON_PLL_VCLK_ECP_CNTL << 2, RADEON_PLL_VCLK_ECP_CNTL << 2,    NULL,                 radeon_vclk_write     },
+    { RADEON_PLL_TEST_CNTL << 2,     RADEON_PLL_TEST_CNTL << 2,        radeon_pll_test_read, radeon_pll_test_write },
 };
 
-/* PLL_MASK_READ_B resets to 1 [1]. */
+/* PPLL_CNTL resets with the PLL held in reset and asleep, its charge
+   pump, VCO gain and duty cycle at 4, 4 and 1; PPLL_REF_DIV to 3Fh; the
+   sets' feedback dividers to 1BBh, 1F2h, 1BBh and 1BBh, each dividing by
+   1 [1]. PLL_MASK_READ_B resets to 1 [1]. */
 static const ati_regs_def_t pll_defs[] = {
-    { RADEON_PLL_TEST_CNTL << 2, RADEON_PLL_MASK_READ_B, PLL_TEST_CNTL_RW },
+    { RADEON_PLL_PPLL_CNTL << 2,        0x00006403,             0x0007fff7       },
+    { RADEON_PLL_PPLL_REF_DIV << 2,     0x0000003f,             0x000303ff       },
+    { RADEON_PLL_PPLL_DIV_0 << 2,       0x000001bb,             0x000707ff       },
+    { (RADEON_PLL_PPLL_DIV_0 + 1) << 2, 0x000001f2,             0x000707ff       },
+    { (RADEON_PLL_PPLL_DIV_0 + 2) << 2, 0x000001bb,             0x000707ff       },
+    { (RADEON_PLL_PPLL_DIV_0 + 3) << 2, 0x000001bb,             0x000707ff       },
+    { RADEON_PLL_TEST_CNTL << 2,        RADEON_PLL_MASK_READ_B, PLL_TEST_CNTL_RW },
 };
 
 const ati_regs_table_t radeon_clock_pll = {
@@ -153,5 +269,9 @@ const ati_regs_table_t radeon_clock_pll = {
 void
 radeon_clock_reset(radeon_t *dev)
 {
+    uint32_t prog[1 + ATI_PPLL_SETS];
+
     ati_pll_count_restart(&dev->pll_test, 0);
+    ppll_prog(dev, prog);
+    ati_ppll_reset(&dev->ppll, prog);
 }

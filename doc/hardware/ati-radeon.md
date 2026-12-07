@@ -70,6 +70,19 @@ file and the PLL file; a register no table names keeps what is written.
   for 1 and 5 µs counts. On the Rage 128, code 1 is Xtalin, and its BIOS
   uses the same routine.
 
+- **Pixel clock.** VCLK_ECP_CNTL VCLK_SRC_SEL picks the bus clock or the
+  pixel clock PLL; the selected set's post divider divides it (codes 0 to
+  7: 1, 2, 4, 8, 3, 16, 6, 12, as Linux's table). The set is
+  CLOCK_CNTL_INDEX PPLL_DIV_SEL in extended modes and MISC's clock select
+  in VGA modes. The PLL runs from a working copy of PPLL_REF_DIV and
+  PPLL_DIV_0 to 3. With PPLL_CNTL's atomic update enabled, a divider
+  write reaches only the registers until bit 15 of PPLL_REF_DIV or a
+  PPLL_DIV_n, ATOMIC_UPDATE_W, asks for the copy: at once, or at the
+  CRTC's next vertical sync with ATOMIC_UPDATE_SYNC. Bit 15 reads 1 while
+  an update waits. The model is the Rage 128's. PSCANCLK, BYTE_CLK and
+  the reference sources other than XTALIN have no rate in the guides and
+  give none.
+
 - **Memory controller.** MC_STATUS reads 7 (MEM_PWRUP_COMPL_A and _B,
   MC_IDLE): emulated memory needs no power-up time and nothing queues
   frame buffer requests yet. Boards read 7 when idle; the BIOS's memory
@@ -164,3 +177,9 @@ ATI2VXAG.VXD (the mini-VDD) and ATI2I9AG.DLL (the display driver).
   value EnableUseGUIForVIDDMA (key MMLIB) moves video DMA to the GUI
   channel. On an R100 (5144h), but not an RV100 or M6, it then also
   waits for A10h bits 15:0 to read 3333h.
+- Its mode set runs through the video BIOS. For 640x480 it moves the
+  pixel clock to the bus clock (VCLK_ECP_CNTL 80h), enables the PPLL's
+  atomic update (PPLL_CNTL 1A701h), writes PPLL_REF_DIV 5 and PPLL_DIV_3
+  38038h then 78038h, asks for the update with PPLL_REF_DIV 8005h, and
+  polls PPLL_REF_DIV until bit 15 reads 0. Bit 15 of its PPLL_DIV_3
+  writes asks too. 27 MHz × 38h / 5 / 12 is 25.2 MHz.

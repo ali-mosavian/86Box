@@ -395,6 +395,70 @@ clock_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+static uint32_t
+pll_rd(uint32_t index)
+{
+    wr(RADEON_CLOCK_CNTL_INDEX, index | RADEON_PLL_WR_EN | (3 << 8));
+    return rd(RADEON_CLOCK_CNTL_DATA);
+}
+
+static void
+pll_wr(uint32_t index, uint32_t val)
+{
+    wr(RADEON_CLOCK_CNTL_INDEX, index | RADEON_PLL_WR_EN | (3 << 8));
+    wr(RADEON_CLOCK_CNTL_DATA, val);
+}
+
+/* The pixel clock PLL as Catalyst 6.2's Windows 98 mode set programs it
+   for 640x480 (trace): the pixel clock on the CPU clock, the atomic update
+   enabled, PPLL_REF_DIV 5 and PPLL_DIV_3 38038h then 78038h, the update
+   asked for again, and PPLL_REF_DIV polled until bit 15 reads 0. 27 MHz *
+   38h / 5 / 12 = 25.2 MHz. */
+static void
+ppll_tests(void)
+{
+    open_decoded(NULL);
+    CHECK(pll_rd(RADEON_PLL_PPLL_CNTL) == 0x00006403);
+    CHECK(pll_rd(RADEON_PLL_PPLL_REF_DIV) == 0x3f && pll_rd(RADEON_PLL_PPLL_DIV_0) == 0x1bb);
+    CHECK(pll_rd(RADEON_PLL_PPLL_DIV_0 + 1) == 0x1f2 && pll_rd(RADEON_PLL_PPLL_DIV_0 + 3) == 0x1bb);
+
+    wr(RADEON_CRTC_GEN_CNTL, RADEON_CRTC_EXT_DISP_EN); /* the set PPLL_DIV_SEL picks */
+    pll_wr(RADEON_PLL_VCLK_ECP_CNTL, 0x80);
+    pll_wr(RADEON_PLL_PPLL_CNTL, 0x0001a701);
+    pll_wr(RADEON_PLL_VCLK_ECP_CNTL, 0x83);
+    pll_wr(RADEON_PLL_PPLL_REF_DIV, 5);
+    /* Held until asked for: 27 MHz * 1BBh / 3Fh. */
+    CHECK((uint32_t) radeon_pixel_clock_hz(dev) == 189857142);
+    /* PPLL_DIV_n's bit 15 is ATOMIC_UPDATE_W's mirror: the write asks. */
+    pll_wr(RADEON_PLL_PPLL_DIV_0 + 3, 0x00038038);
+    CHECK((uint32_t) radeon_pixel_clock_hz(dev) == 37800000);
+    pll_wr(RADEON_PLL_PPLL_DIV_0 + 3, 0x00078038);
+    pll_wr(RADEON_PLL_PPLL_REF_DIV, 0x8005);
+    CHECK(pll_rd(RADEON_PLL_PPLL_REF_DIV) == 5 && pll_rd(RADEON_PLL_PPLL_DIV_0 + 3) == 0x00070038);
+    CHECK((uint32_t) radeon_pixel_clock_hz(dev) == 25200000);
+
+    /* Under ATOMIC_UPDATE_SYNC the update waits for vertical sync. */
+    pll_wr(RADEON_PLL_PPLL_CNTL, 0x0005a701);
+    pll_wr(RADEON_PLL_PPLL_DIV_0 + 3, 0x00068038);
+    pll_wr(RADEON_PLL_PPLL_REF_DIV, 0x8005);
+    CHECK(pll_rd(RADEON_PLL_PPLL_REF_DIV) == 0x8005 && pll_rd(RADEON_PLL_PPLL_DIV_0) == 0x81bb);
+    CHECK((uint32_t) radeon_pixel_clock_hz(dev) == 25200000);
+    radeon_clock_vsync(dev);
+    CHECK(pll_rd(RADEON_PLL_PPLL_REF_DIV) == 5 && (uint32_t) radeon_pixel_clock_hz(dev) == 50400000);
+
+    /* With the update off, writes reach the PLL at once. VGA modes pick
+       the set with MISC's clock select; post code 5 divides by 16. */
+    pll_wr(RADEON_PLL_PPLL_CNTL, 0x0000a700);
+    pll_wr(RADEON_PLL_PPLL_DIV_0 + 1, 0x00050038);
+    dev->svga.miscout = 0x67;
+    wr(RADEON_CRTC_GEN_CNTL, 0);
+    CHECK((uint32_t) radeon_pixel_clock_hz(dev) == 18900000);
+    pll_wr(RADEON_PLL_PPLL_DIV_0, 0xffffffff);
+    pll_wr(RADEON_PLL_PPLL_REF_DIV, 0xffffffff);
+    CHECK(pll_rd(RADEON_PLL_PPLL_DIV_0) == 0x000707ff && pll_rd(RADEON_PLL_PPLL_REF_DIV) == 0x000303ff);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The memory controller as the video BIOS's memory init waits for it,
    powered up and idle, and CONFIG_MEMSIZE as POST leaves it: 0 until the
    BIOS writes the size's high word. */
@@ -617,6 +681,7 @@ main(void)
     config_block_tests();
     ddc_tests();
     clock_tests();
+    ppll_tests();
     memory_tests();
     irq_tests();
     address_space_tests();

@@ -51,6 +51,7 @@
 #define RADEON_BIOS_0_SCRATCH          0x0010 /* to BIOS_7_SCRATCH at 2Ch */
 #define RADEON_GEN_INT_CNTL            0x0040
 #define RADEON_GEN_INT_STATUS          0x0044
+#define RADEON_CRTC_GEN_CNTL           0x0050
 #define RADEON_GPIO_VGA_DDC            0x0060 /* the GPIO pads, in this order */
 #define RADEON_GPIO_DVI_DDC            0x0064
 #define RADEON_GPIO_MONID              0x0068
@@ -86,7 +87,13 @@
 #define RADEON_DMA_CHANNELS            2
 
 /* PLL registers, by index (M6 RRG: CLKIND). */
+#define RADEON_PLL_PPLL_CNTL     0x02
+#define RADEON_PLL_PPLL_REF_DIV  0x03 /* then PPLL_DIV_0 to PPLL_DIV_3 */
+#define RADEON_PLL_PPLL_DIV_0    0x04
+#define RADEON_PLL_VCLK_ECP_CNTL 0x08
 #define RADEON_PLL_TEST_CNTL     0x13
+
+#define RADEON_CRTC_EXT_DISP_EN  0x01000000 /* CRTC_GEN_CNTL: the extended display, not VGA */
 
 /* BAR0 holds two apertures of 64 MB, BAR2 two register apertures of
    32 KB; CONFIG_APER_SIZE and CONFIG_REG_APER_SIZE report them (M6 RRG
@@ -142,6 +149,7 @@ typedef struct radeon_t {
 
     double          ref_freq_hz; /* the board's reference clock, Xtalin */
     ati_pll_count_t pll_test;    /* PLL_TEST_CNTL.TEST_COUNT (vid_ati_clock.c) */
+    ati_ppll_t      ppll;        /* the pixel clock PLL's working dividers (vid_ati_clock.c) */
 
     void *ddc_bus[RADEON_GPIO_PADS]; /* an I2C bus per pad pair (vid_ati_radeon_gpio.c) */
     void *ddc;                       /* the monitor's EDID on one of them */
@@ -169,6 +177,10 @@ typedef struct radeon_t {
 extern const ati_regs_table_t radeon_clock_regs;
 extern const ati_regs_table_t radeon_clock_pll;
 void                          radeon_clock_reset(radeon_t *dev);
+/* The pixel clock the CRTC runs at; 0 for none it can give a rate for. */
+double radeon_pixel_clock_hz(const radeon_t *dev);
+/* The CRTC's vertical sync: the PPLL update that waits for it. */
+void radeon_clock_vsync(radeon_t *dev);
 
 /* vid_ati_radeon_mc.c: the memory controller's registers, and the
    chip's memory address space as its engines reach it: video memory in
