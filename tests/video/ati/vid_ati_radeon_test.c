@@ -2450,6 +2450,52 @@ threed_yuv_texture_tests(void)
     }
 }
 
+/* Planar video as the X server draws YV12 and I420 [xf86-video-ati
+   6.13.1 radeon_textured_videofuncs.c]: under PP_CNTL's PLANAR_YUV [20]
+   unit 0 holds Y8 texels, units 1 and 2 U and V of each 2x2 at half its
+   size, rounded up, each Y8 of no power-of-two size, units 1 and 2 on
+   coordinate set 1, YUV_TO_RGB on unit 0, every stage passing T0_COLOR.
+   A 12x6 Y of columns of two texels red and blue in turn, by BT.601,
+   drawn on a 12x12 quad, as one gfx3d texture. */
+static void
+threed_planar_yuv_texture_tests(void)
+{
+    static const uint8_t yuv[2][3] = {
+        { 81, 90,  240 },
+        { 41, 240, 110 }
+    }; /* red, blue */
+    const float off[2] = { 0.0f, 0.0f };
+    int         ok     = 1;
+
+    threed_open();
+    for (unsigned v = 0; v < 6; v++)
+        for (unsigned u = 0; u < 12; u++) {
+            const unsigned c = (u >> 1) & 1;
+
+            dev->svga.vram[R3D_TEX + v * 64 + u]                       = yuv[c][0];
+            dev->svga.vram[R3D_TEX + 0x400 + (v >> 1) * 64 + (u >> 1)] = yuv[c][1];
+            dev->svga.vram[R3D_TEX + 0x800 + (v >> 1) * 64 + (u >> 1)] = yuv[c][2];
+        }
+    wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_TEX_ENABLE(1) | PP_TEX_ENABLE(2) | PP_BLEND_ENABLE(0) | PP_BLEND_ENABLE(1) | PP_BLEND_ENABLE(2) | 0x00100000);
+    for (unsigned n = 0; n < 3; n++) {
+        wr(R3D_PP_TXFILTER(n), 0x11000000 | (n ? 0 : 0x00100000)); /* clamp to the last texel, YUV_TO_RGB */
+        wr(R3D_PP_TXFORMAT(n), 8 | 0x80 | (n ? (1u << 24) : 0));   /* Y8, NON_POWER2, set 1 */
+        wr(R3D_PP_TXOFFSET(n), FB + R3D_TEX + 0x400 * n);
+        wr(R3D_PP_TEX_SIZE(n), n ? (5 | (2u << 16)) : (11 | (5u << 16)));
+        wr(R3D_PP_TEX_PITCH(n), 64 - 32);
+        wr(R3D_PP_TXCBLEND(n), 0x0081000a);
+        wr(R3D_PP_TXABLEND(n), 0x00811005);
+    }
+    wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
+    d3d_textured_quad(12.0f, 2, off, 1.0f);
+    for (unsigned y = 0; y < 12; y++)
+        for (unsigned x = 0; x < 12; x++)
+            ok &= px((int) x, (int) y) == ((x & 2) ? 0x001f : 0xf800);
+    CHECK(ok);
+    CHECK((dev->r3d.state.textures == 1) && (dev->r3d.state.texture[0].format == GFX3D_FMT_YUV420));
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* A level its tiles pad: a 4x4 RGB565 texture micro tiled has 8 bytes a
    row in 16-byte tiles, 64 bytes for its 16 texels, so its order spans
    32 places, which gfx3d's guard and caches read. */
@@ -3079,6 +3125,7 @@ main(void)
     threed_padded_level_tests();
     threed_yuv_texture_tests();
     threed_npot_texture_tests();
+    threed_planar_yuv_texture_tests();
     threed_level_tests();
     threed_perspective_tests();
     threed_vertex_buffer_tests();

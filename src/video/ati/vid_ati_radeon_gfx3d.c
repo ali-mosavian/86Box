@@ -49,9 +49,9 @@
  *          PP_CNTL's SPECULAR adds the specular colour after them, its
  *          FOG blends towards PP_FOG_COLOR by the specular or diffuse
  *          alpha. gfx3d has two stages and two textures: a third stage
- *          and texture unit 2 are not drawn, nor PP_CNTL's PLANAR_YUV
- *          [20], under which units 1 and 2 give unit 0 its U and V (the
- *          X server's planar video [2]): unit 0 draws its Y alone.
+ *          and texture unit 2 are not drawn, but under PP_CNTL's
+ *          PLANAR_YUV [20] units 1 and 2 give unit 0 its U and V (the X
+ *          server's planar video [2]), one gfx3d planar YUV texture.
  *
  *          RB3D_BLENDCNTL takes its factors as GL's (32 to 42) or as
  *          Direct3D's D3DBLEND values (1 to 13): Catalyst's Direct3D
@@ -449,33 +449,120 @@ log2_at_least(uint32_t n)
     return l;
 }
 
+/* A unit's base level as rows: at addr, pitch bytes apart, w by h
+   texels. NON_POWER2 [7]: PP_TEX_SIZE's (width - 1) [10:0] by (height -
+   1) [26:16], in rows PP_TEX_PITCH + 32 bytes apart [1], whatever
+   TXOFFSET's tiling says; else TXFORMAT's powers of two in rows. */
+typedef struct unit_rows_t {
+    uint32_t addr;
+    uint32_t pitch;
+    uint32_t w;
+    uint32_t h;
+} unit_rows_t;
+
+static void
+unit_rows(const radeon_t *dev, unsigned u, unit_rows_t *r)
+{
+    const uint32_t format = reg(dev, R3D_PP_TXFORMAT(u));
+    const uint32_t size   = reg(dev, R3D_PP_TEX_SIZE(u));
+    const unsigned lw     = (format >> 8) & 0xf;
+    const unsigned lh     = (format >> 12) & 0xf;
+
+    r->addr = reg(dev, R3D_PP_TXOFFSET(u)) & ~0x1fu;
+    if (format & 0x80) {
+        r->w     = (size & 0x7ff) + 1;
+        r->h     = ((size >> 16) & 0x7ff) + 1;
+        r->pitch = reg(dev, R3D_PP_TEX_PITCH(u)) + 32;
+    } else {
+        r->w     = 1u << lw;
+        r->h     = 1u << lh;
+        r->pitch = radeon_3d_level(format & 0x1f, lw, lh, 0, 0).pitch;
+    }
+}
+
+/* One level of w by h texels as gfx3d's map of the next powers of two
+   clamped to it, the coordinates scaled into it (to_gfx3d). */
+static void
+one_level(gfx3d_texture_t *t, uint32_t w, uint32_t h)
+{
+    t->clamp_width  = w;
+    t->clamp_height = h;
+    t->log2_width   = log2_at_least(w);
+    t->log2_height  = log2_at_least(h);
+    t->levels       = 1;
+    t->mip_filter   = GFX3D_MIP_NONE;
+}
+
 /* A texture of no power-of-two size, NON_POWER2 [7]: one level of
-   PP_TEX_SIZE's texels, (width - 1) [10:0] by (height - 1) [26:16], in
-   rows PP_TEX_PITCH + 32 bytes apart [1], as gfx3d's map of the next
-   powers of two clamped to it, the coordinates scaled into it (to_gfx3d).
-   Its rows are read as rows whatever TXOFFSET's tiling says, and a DXT
-   one is not drawn (modelled); a wrap but the clamps wraps at the map's
-   edge (not modelled: the X server's textured video clamps). */
+   unit_rows's. A DXT one is not drawn (modelled); a wrap but the clamps
+   wraps at the map's edge (not modelled: the X server's textured video
+   clamps). */
 static int
 npot_texture(radeon_t *dev, unsigned u, unsigned slot, unsigned bytes, gfx3d_texture_t *t)
 {
-    const uint32_t size  = reg(dev, R3D_PP_TEX_SIZE(u));
-    const uint32_t pitch = reg(dev, R3D_PP_TEX_PITCH(u)) + 32;
-    uint32_t       base;
+    unit_rows_t r;
+    uint32_t    base;
 
-    t->clamp_width  = (size & 0x7ff) + 1;
-    t->clamp_height = ((size >> 16) & 0x7ff) + 1;
-    t->log2_width   = log2_at_least(t->clamp_width);
-    t->log2_height  = log2_at_least(t->clamp_height);
-    t->levels       = 1;
-    t->mip_filter   = GFX3D_MIP_NONE;
-    if (pitch % bytes)
+    unit_rows(dev, u, &r);
+    one_level(t, r.w, r.h);
+    if (r.pitch % bytes)
         return 0;
-    if (!texels(dev, reg(dev, R3D_PP_TXOFFSET(u)) & ~0x1fu, (t->clamp_height - 1) * pitch + t->clamp_width * bytes,
-                slot, t, &base))
+    if (!texels(dev, r.addr, (r.h - 1) * r.pitch + r.w * bytes, slot, t, &base))
         return 0;
     t->level_offset[0] = base;
-    t->level_pitch[0]  = pitch / bytes;
+    t->level_pitch[0]  = r.pitch / bytes;
+    return 1;
+}
+
+/* PP_CNTL's PLANAR_YUV [20] with units 0 to 2 enabled: units 1 and 2
+   give unit 0 its U and V [2], and only unit 0 is sampled. */
+static int
+planar(const radeon_t *dev)
+{
+    const uint32_t pp    = reg(dev, R3D_PP_CNTL);
+    const uint32_t units = PP_TEX_ENABLE(0) | PP_TEX_ENABLE(1) | PP_TEX_ENABLE(2);
+
+    return (pp & PP_PLANAR_YUV) && ((pp & units) == units);
+}
+
+/* Unit 0 under PLANAR_YUV: its Y8 texels with the U and V of units 1 and
+   2, each Y8 of its own size and pitch, as one gfx3d planar texture, its
+   three planes read as one span. U and V at half unit 0's size, rounded
+   up, as the X server draws YV12 and I420 [2], are gfx3d's YUV420, at a
+   quarter its YUV410; others are not drawn. U and V are filtered at Y's
+   texels, not at their own (not modelled). */
+static int
+planar_texture(radeon_t *dev, unsigned slot, gfx3d_texture_t *t)
+{
+    unit_rows_t p[3];
+    unsigned    shift = 0;
+    uint32_t    lo    = UINT32_MAX;
+    uint32_t    hi    = 0;
+    uint32_t    base;
+
+    for (unsigned u = 0; u < 3; u++) {
+        if ((reg(dev, R3D_PP_TXFORMAT(u)) & 0x1f) != 8) /* Y8 */
+            return 0;
+        unit_rows(dev, u, &p[u]);
+        lo = MIN(lo, p[u].addr);
+        hi = MAX(hi, p[u].addr + (p[u].h - 1) * p[u].pitch + p[u].w);
+    }
+    for (unsigned s = 2; s > 0; s--)
+        if ((p[1].w == p[2].w) && (p[1].h == p[2].h) && (p[1].w == ((p[0].w + (1u << s) - 1) >> s))
+            && (p[1].h == ((p[0].h + (1u << s) - 1) >> s)))
+            shift = s;
+    if (!shift)
+        return 0;
+    t->format = (shift == 1) ? GFX3D_FMT_YUV420 : GFX3D_FMT_YUV410;
+    one_level(t, p[0].w, p[0].h);
+    if (!texels(dev, lo, hi - lo, slot, t, &base))
+        return 0;
+    t->level_offset[0] = base + (p[0].addr - lo);
+    t->level_pitch[0]  = p[0].pitch;
+    for (unsigned k = 0; k < 2; k++) {
+        t->chroma_offset[k] = base + (p[1 + k].addr - lo);
+        t->chroma_pitch[k]  = p[1 + k].pitch;
+    }
     return 1;
 }
 
@@ -523,6 +610,8 @@ texture(radeon_t *dev, unsigned u, unsigned slot, gfx3d_texture_t *t)
     t->wrap_s       = wrap(filter >> 23);
     t->wrap_t       = wrap(filter >> 27);
     t->border_color = reg(dev, R3D_PP_BORDER_COLOR(u));
+    if (planar(dev))
+        return planar_texture(dev, slot, t);
     if (format & 0x80)
         return !block && npot_texture(dev, u, slot, bytes, t);
     if (!texels(dev, offset & ~0x1fu, radeon_3d_level(f, lw, lh, tiling << 2, t->levels).offset, slot, t, &base))
@@ -652,8 +741,9 @@ divides(const radeon_t *dev, unsigned u)
 }
 
 /* The textures the enabled units read, in gfx3d's slots from 0: slot[u]
-   unit u's, -1 for none; perspective if one of them divides. A unit past
-   gfx3d's slots is not drawn. */
+   unit u's, -1 for none, as for units 1 and 2 under PLANAR_YUV;
+   perspective if one of them divides. A unit past gfx3d's slots is not
+   drawn. */
 static void
 texturing(radeon_t *dev, gfx3d_state_t *st, int8_t *slot)
 {
@@ -661,7 +751,7 @@ texturing(radeon_t *dev, gfx3d_state_t *st, int8_t *slot)
 
     for (unsigned u = 0; u < R3D_UNITS; u++) {
         slot[u] = -1;
-        if (!(pp & PP_TEX_ENABLE(u)) || (st->textures >= GFX3D_MAX_TEXTURES))
+        if (!(pp & PP_TEX_ENABLE(u)) || (u && planar(dev)) || (st->textures >= GFX3D_MAX_TEXTURES))
             continue;
         if (texture(dev, u, st->textures, &st->texture[st->textures])) {
             slot[u] = (int8_t) st->textures++;

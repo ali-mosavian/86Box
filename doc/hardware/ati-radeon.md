@@ -326,9 +326,14 @@ file and the PLL file; a register no table names keeps what is written.
     behind the PCI GART, is copied in through the memory controller at
     each draw packet that samples it, the whole chain; a copy stays while
     a held draw may sample it.
+    Under PP_CNTL's PLANAR_YUV [20], with units 0 to 2 enabled, units 1
+    and 2 give unit 0's Y8 texels their U and V, each a Y8 unit of its
+    own size: one gfx3d planar texture, 4:2:0 when U and V are half
+    unit 0's size (rounded up), 4:1:0 at a quarter; other sizes draw
+    nothing.
   - Not modelled: texture unit 2 and blend stage 2 (gfx3d has two of
-    each), and with them PP_CNTL's PLANAR_YUV [20], where units 1 and 2
-    give unit 0 its U and V (unit 0 draws its Y alone); a YUV texture
+    each) but under PLANAR_YUV; there U and V are filtered at Y's
+    texels, not at their own; a YUV texture
     without TXFILTER's YUV_TO_RGB [20], and YUV_TEMPERATURE [21] (always
     BT.601; every driver traced sets YUV_TO_RGB with them); a
     NON_POWER2 texture's wraps but the clamps, its tiling, and a DXT one;
@@ -745,5 +750,6 @@ DRI2", GL 1.3).
   last texel, YUV_TO_RGB), PP_CNTL 1010h. YV12 and I420 draw through
   three Y8 units, Y full size from coordinate set 0 and U and V half
   size from set 1, PP_CNTL 00107070h (units and stages 0 to 2,
-  PLANAR_YUV), each stage passing T0's colour. 320x240 frames shown at
-  640x480 run at 46 to 55 fps at 16 and 24 bits.
+  PLANAR_YUV), each stage passing T0's colour; the U plane follows Y,
+  then V. 320x240 frames shown at 640x480 run at 46 to 55 fps at 16 and
+  24 bits.
