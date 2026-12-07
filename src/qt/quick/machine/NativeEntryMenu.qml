@@ -50,11 +50,17 @@ T.Menu {
         return JSON.stringify(entries, (key, value) => typeof value === "function" ? undefined : value)
     }
 
-    // A line for an entry: an item with an action, which the system reads
-    // its text, tick and keys from. The item owns the action.
+    // A line for an entry: an item with its own action, which the system
+    // reads its text, tick and keys from. Qt makes the system's line as the
+    // item comes into the menu, which is as it is made, and runs a pick
+    // through the action only when the item had it then. Qt reads the
+    // action again as its text changes, so the text goes in last.
     function line(entry, properties) {
         const item = lineItem.createObject(root.contentItem)
-        item.action = lineAction.createObject(item, Object.assign({ "text": MenuEntries.titled(entry), "shortcut": "" }, properties))
+        const values = Object.assign({ "shortcut": "" }, properties)
+        for (const name in values)
+            item.action[name] = values[name]
+        item.action.text = MenuEntries.titled(entry)
         return item
     }
 
@@ -79,9 +85,10 @@ T.Menu {
             "separator": () => separator.createObject(root.contentItem),
             "section": greyed,
             "header": greyed,
+            // Untitled until it is in: see below
             "submenu": (entry, index) => {
                 const menu = nested.createObject(root.contentItem, {
-                    "title": MenuEntries.titled(entry), "enabled": entry.enabled !== false, "entries": entry.entries })
+                    "enabled": entry.enabled !== false, "entries": entry.entries })
                 menu.picked.connect(root.picked)
                 submenus[index] = menu
                 return menu
@@ -103,18 +110,19 @@ T.Menu {
                 return item
             }
         })
+        // Qt draws the system's line for a submenu put in from code only
+        // as the submenu's title changes: until then the line is empty and
+        // has no menu, so the system leaves it out (Qt 6.8 and 6.9)
+        for (const index in submenus)
+            submenus[index].title = MenuEntries.titled(next[index])
     }
 
     Component {
         id: lineItem
 
-        T.MenuItem {}
-    }
-
-    Component {
-        id: lineAction
-
-        T.Action {}
+        T.MenuItem {
+            action: T.Action {}
+        }
     }
 
     Component {

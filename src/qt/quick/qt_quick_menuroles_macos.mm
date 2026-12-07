@@ -14,7 +14,7 @@
  *          as the menu bar holds them, before Qt adds its own. AppKit takes
  *          a Window menu only from the menu bar in, and keeps the last one
  *          through another window's bar, where it still lists the windows
- *          in the Dock's menu.
+ *          in the Dock's menu. AppKit's own full-screen line is turned off.
  *
  * Authors: Ali Mosavian
  *
@@ -64,6 +64,10 @@ menuTitled(const QString &title)
 void
 MenuRoles::watch()
 {
+    /* AppKit adds an Enter Full Screen line of its own to a menu titled
+       View, which already has the program's, with its keys */
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{@"NSFullScreenMenuItemEverywhere" : @NO}];
+
     BBMenuRolesWatch *held = [[BBMenuRolesWatch alloc] init];
     held->owner            = this;
     [NSApp addObserver:held forKeyPath:@"mainMenu" options:0 context:nullptr];

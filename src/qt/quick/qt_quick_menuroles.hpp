@@ -9,9 +9,10 @@
  *          MenuRoles, which of a menu bar's menus are the system's Window
  *          and Help menus, by their titles: on macOS the system lists the
  *          open windows, with Bring All to Front, in the one and puts its
- *          search in the other. MacMenuBar sets it whenever its menus are
- *          the ones in the menu bar; elsewhere it does nothing. The macOS
- *          side is in qt_quick_menuroles_macos.mm.
+ *          search in the other. AppKit adds no full-screen line to a View
+ *          menu, which has the program's. MacMenuBar sets it whenever its
+ *          menus are the ones in the menu bar; elsewhere it does nothing.
+ *          The macOS side is in qt_quick_menuroles_macos.mm.
  *
  * Authors: Ali Mosavian
  *

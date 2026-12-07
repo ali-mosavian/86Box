@@ -9,8 +9,8 @@
  *          Tests of MenuRoles on macOS: the system gets the menu bar's
  *          Window and Help menus by their titles as the bar comes in, and
  *          keeps a Window menu still in the bar, such as Qt's own, where
- *          the bar has none of those titles. Menu bars are set directly;
- *          nothing is shown.
+ *          the bar has none of those titles; and AppKit adds no full-screen
+ *          line of its own. Menu bars are set directly; nothing is shown.
  *
  * Authors: Ali Mosavian
  *
@@ -100,6 +100,13 @@ TEST_F(MenuRolesTest, StopsWhenGone)
     NSMenu *bar    = barOf(@[ @"Screens", @"Window" ]);
     NSApp.mainMenu = bar;
     EXPECT_EQ(NSApp.windowsMenu, menuOf(bar, @"Window"));
+}
+
+/* AppKit adds an Enter Full Screen line of its own to a menu titled View,
+   where the program's View menu has its own: the system adds none */
+TEST_F(MenuRolesTest, LeavesTheFullScreenLineToTheProgram)
+{
+    EXPECT_TRUE([[NSUserDefaults.standardUserDefaults objectForKey:@"NSFullScreenMenuItemEverywhere"] isEqual:@NO]);
 }
 
 int

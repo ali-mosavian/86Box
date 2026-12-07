@@ -25,6 +25,7 @@
 #include "qt_quick_sound.hpp"
 #include "qt_quick_staticdevices.hpp"
 
+#include <QQuickItem>
 #include <QRegularExpression>
 #include <QSignalSpy>
 
@@ -346,4 +347,74 @@ TEST_F(MacMenuBarTest, OnlyAboutAndPreferencesGoToTheApplicationMenu)
         if (taken.match(line).hasMatch())
             moved << line;
     EXPECT_EQ(moved, QStringList({ "About Beigebox", "Preferences…" })) << all.toStringList().join(", ").toStdString();
+}
+
+/* Qt draws the system's line for a submenu put in from code only when the
+   submenu's title changes, and Qt 6.9 leaves it empty and without its menu
+   otherwise: so a submenu comes in untitled and takes its title in place */
+TEST(NativeEntryMenu, ASubmenuTakesItsTitleInItsMenu)
+{
+    Complaints collecting;
+    QQmlEngine engine;
+    auto       menu = create(engine, R"qml(
+NativeEntryMenu {
+    id: menu
+    // A submenu's title as it came in
+    property var titlesComingIn: []
+
+    Connections {
+        target: menu.contentModel
+        function onCountChanged() {
+            const item = menu.itemAt(menu.count - 1)
+            if (item && item.subMenu)
+                menu.titlesComingIn.push(item.subMenu.title)
+        }
+    }
+
+    entries: [{ "kind": "submenu", "text": "Send keys", "entries": [{ "text": "Ctrl+Alt+Esc" }] }]
+}
+)qml");
+    ASSERT_NE(menu, nullptr);
+    QCoreApplication::processEvents();
+
+    EXPECT_EQ(menu->property("titlesComingIn").toStringList(), QStringList({ QString() }));
+    QQuickItem *item = nullptr;
+    QMetaObject::invokeMethod(menu.get(), "itemAt", Q_RETURN_ARG(QQuickItem *, item), Q_ARG(int, 0));
+    ASSERT_NE(item, nullptr);
+    EXPECT_EQ(item->property("subMenu").value<QObject *>()->property("title").toString(), QStringLiteral("Send keys"));
+    menu.reset();
+    EXPECT_TRUE(complaints().isEmpty()) << complaints().join("\n").toStdString();
+}
+
+/* Qt makes the system's line as a line comes into its menu, and a line
+   that has no action then is one whose pick runs nothing: each line comes
+   in with its action */
+TEST(NativeEntryMenu, ALineComesInWithItsAction)
+{
+    Complaints collecting;
+    QQmlEngine engine;
+    auto       menu = create(engine, R"qml(
+NativeEntryMenu {
+    id: menu
+    // Whether each line had its action as it came in
+    property var actionsComingIn: []
+
+    Connections {
+        target: menu.contentModel
+        function onCountChanged() {
+            const item = menu.itemAt(menu.count - 1)
+            if (item && !item.subMenu)
+                menu.actionsComingIn.push(item.action ? "with" : "without")
+        }
+    }
+
+    entries: [{ "text": "Pause" }, { "kind": "check", "text": "Fast forward" }]
+}
+)qml");
+    ASSERT_NE(menu, nullptr);
+    QCoreApplication::processEvents();
+
+    EXPECT_EQ(menu->property("actionsComingIn").toStringList(), QStringList({ "with", "with" }));
+    menu.reset();
+    EXPECT_TRUE(complaints().isEmpty()) << complaints().join("\n").toStdString();
 }
