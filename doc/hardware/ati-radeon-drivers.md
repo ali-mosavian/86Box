@@ -508,7 +508,7 @@ in 2.6.32: WAIT_UNTIL with 2D and 3D idle-clean (bits 16, 17), the fence value t
 GEN_INT_STATUS SW_INT_FIRE (bit 26) through the ring (Linux 2.6.32 `r100.c`). The 7000 PCI uses the PCI GART (AIC);
 the 7200 the AGP aperture (Linux `r100.c`).
 
-### Kernel DRM: UMS, `radeon.modeset=0` (source, not traced)
+### Kernel DRM: UMS, `radeon.modeset=0`
 
 CP init (Linux 2.6.32 `radeon_cp.c`): CP_RB_WPTR_DELAY 0; CP_RB_CNTL 00040911h (1 MB ring, read-pointer write-back
 on); SCRATCH_ADDR = CP_RB_RPTR_ADDR (read back) + 32, SCRATCH_UMSK 7; ISYNC_CNTL 33h by MMIO. A write-back test sets
@@ -517,6 +517,14 @@ reads registers instead. CP start writes CP_CSQ_CNTL (the DRM accepts only 20000
 40000000h), then rings ISYNC_CNTL 33h, RB3D_DSTCACHE_CTLSTAT Fh, RB3D_ZCACHE_CTLSTAT 5h and WAIT_UNTIL 70000h. The
 interrupt emit is PACKET0 SCRATCH_REG3 = sequence, then GEN_INT_STATUS SW_INT_FIRE. UMS allows 23h only with R100
 microcode (Linux 2.6.32 `radeon_state.c`).
+
+Traced on the 7000 when X opens DRI, in the source's order: the eight surfaces cleared, then SURFACE0 over the GART
+table (bounds 0EED8000h-0EEE0000h); the PCI GART on (AIC_CNTL 3, AIC_PT_BASE 0EED8000h in video memory, AIC_LO_ADDR
+E4000000h, AIC_HI_ADDR E47FFFFFh, MC_AGP_LOCATION FFFFFFC0h, AGP_COMMAND 0); RB3D_DSTCACHE_CTLSTAT Fh, polled; the
+microcode; CP_RB_BASE E4000000h, CP_RB_WPTR_DELAY 0, CP_RB_WPTR from CP_RB_RPTR, CP_RB_RPTR_ADDR E4101000h,
+CP_RB_CNTL 00040911h, SCRATCH_ADDR E4101020h, SCRATCH_UMSK 7, SCRATCH_REG0-2 cleared. The first boot's KMS driver
+differs (Linux 2.6.32 `r100.c` r100_cp_init): CP_RB_WPTR_DELAY 40h, CP_RB_CNTL 08040911h (RB_NO_UPDATE), the
+pointers zeroed under RB_RPTR_WR_ENA, CP_CSQ_MODE 1050h then 4D4Dh, CP_CSQ_CNTL 40000000h (trace).
 
 Interrupts (trace, Debian 6.0 on the 7000): the DRM's install writes GEN_INT_CNTL 0, writes GEN_INT_STATUS back as
 read (00080007h) to clear it, then enables SW_INT (02000000h). When X asks for vertical blanks it adds CRTC_VBLANK
@@ -662,7 +670,7 @@ too); `RADEON_GFX3D` names the gfx3d backend (default `software`); `RADEON_JIT` 
 | Microcode | Whether any ATI driver reads the CP microcode back. |
 | Unknown registers | Catalyst 6.2's 1D38h, 1D3Ch, 1D60h, 1DBCh, 2D64h, 3260h; XP's 3268h, A0h, A4h, A1Ch. |
 | Composite | The 16 bpp Composite path once drew black; it was not seen again, and the change that fixed it is not known. |
-| UMS | The DRM's UMS CP start and the DDX's overlay register writes, traced and compared with the source. |
+| UMS | The DDX's overlay register writes, traced and compared with the source. |
 | XP hardware T&L | Where 3DMark 2000's time goes on the 7200 under XP. |
 
 ## Model choices
