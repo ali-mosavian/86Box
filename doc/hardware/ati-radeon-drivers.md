@@ -399,6 +399,8 @@ dialog in HOSTDATA_BLT strips (trace).
 - On the 7200 the Direct3D 7 cube's texture sits in the AGP aperture, in rows: 1781 TXOFFSET writes of E884D000h,
   TXFORMAT 80008803h (256x256 ARGB1555), from indirect buffers at MC E81xxxxxh (trace).
 - 3DMark 2000 runs its hardware T&L mode on the 7200 (trace); its packets were not decoded.
+- There is no OpenGL ICD: Quake III stops at "could not load OpenGL subsystem" on both boards, as it turns down the
+  unaccelerated pixel formats of Microsoft's GDI OpenGL (sessions on the model).
 
 ### Synchronisation
 
@@ -481,7 +483,8 @@ run, until RE_TOP_LEFT applied only under SCISSOR_ENABLE. The DDX relies on the 
 RE_TOP_LEFT 0 with PP_CNTL lacking SCISSOR_ENABLE (DDX `radeon_exa_render.c`, `radeon_textured_videofuncs.c`).
 
 Speed: 3DMark 2000 at 1024x768x16 with hardware T&L scores 2667 3DMarks on the 7200 under Catalyst 6.11 (462
-emulated seconds); on the 7000, software T&L, 937 in 536 emulated seconds (sessions on the model). Catalyst 6.11 keeps
+emulated seconds), 2533 under 6.13.3276 (466) and 2668 under the in-box driver (462); on the 7000, software T&L, 937
+under Catalyst 6.11 (536) and 1059 under the in-box driver (520) (sessions on the model). Catalyst 6.11 keeps
 its vertex arrays in video memory; on the model each draw's first vertex read then waits for the previous draw's
 rendering, so vertex work and rasterization do not overlap.
 
@@ -549,7 +552,7 @@ still enabled. A CRTC that kept raising vertical blanks there would hold the CPU
 - R100 Composite and textured video write RE_TOP_LEFT 0 and RE_WIDTH_HEIGHT from the drawable, with PP_CNTL lacking
   SCISSOR_ENABLE (DDX `radeon_exa_render.c`, `radeon_textured_videofuncs.c`).
 
-Overlay Xv under UMS (DDX `radeon_video.c`, not traced):
+Overlay Xv under UMS (DDX `radeon_video.c`; traced on the 7000, every reset value as below):
 
 | Item | DDX writes |
 | --- | --- |
@@ -559,6 +562,15 @@ Overlay Xv under UMS (DDX `radeon_video.c`, not traced):
 | Gamma | 1.0 at reset (RADEONSetOverlayGamma 0); `gamma_curve_r100` holds the end segments per curve, its 1.1 entry equal to the 7189 trace |
 | Window | x_off 8 added to OV0_Y_X_START and _END on R100 and RV100 (0 on R200 and later) |
 | DISP_MERGE_CNTL | key mode with graphics and overlay alpha from the port attributes (default 255) |
+
+In the trace the reset starts with OV0_SCALE_CNTL SOFT_RESET (80000000h), then OV0_AUTO_FLIP_CNTL, OV0_EXCLUSIVE_HORZ,
+OV0_FILTER_CNTL and OV0_TEST 0, OV0_KEY_CNTL 20h, FCP_CNTL 4, CAP0_TRIG_CNTL 0, the colour key (OV0_GRPH_KEY_CLR_LOW
+F0h, _HIGH FF0000F0h at 16 bpp), the RV100 LIN_TRANS set, gamma 1.0 (OV0_GAMMA_000_00F 01000000h: slope 100h,
+offset 0) and DISP_MERGE_CNTL FFFF0000h. Each frame is one register set between OV0_REG_LOAD_CNTL 1 and 0: OV0_H_INC,
+OV0_STEP_BY, the window with the x offset 8 (a 320x240 frame shown 640x480 at (100, 100) is OV0_Y_X_START 0064006Ch,
+_END 024402ECh, OV0_H_INC 04000800h), the four-tap coefficients, OV0_V_INC, the accumulators, the pitches, the plane
+extents and OV0_VID_BUF0-5_BASE_ADRS, then OV0_SCALE_CNTL; OV0_BASE_ADDR is written once a session. X powers the DAC
+down around its mode sets (DAC_MACRO_CNTL 00070006h, then 6h) (trace).
 
 ### Mesa 7.7.1 r100 classic DRI
 
@@ -670,7 +682,6 @@ too); `RADEON_GFX3D` names the gfx3d backend (default `software`); `RADEON_JIT` 
 | Microcode | Whether any ATI driver reads the CP microcode back. |
 | Unknown registers | Catalyst 6.2's 1D38h, 1D3Ch, 1D60h, 1DBCh, 2D64h, 3260h; XP's 3268h, A0h, A4h, A1Ch. |
 | Composite | The 16 bpp Composite path once drew black; it was not seen again, and the change that fixed it is not known. |
-| UMS | The DDX's overlay register writes, traced and compared with the source. |
 | XP hardware T&L | Where 3DMark 2000's time goes on the 7200 under XP. |
 
 ## Model choices

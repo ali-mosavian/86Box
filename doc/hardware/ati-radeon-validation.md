@@ -64,16 +64,22 @@ Results on the current model unless a build is named. Scores are the guest's own
 | Win98 SE, Catalyst 6.2 | 7000 | Desktop at 8 bpp; Start menu, Notepad, Explorer drag and maximise | Right: fills, blits, SMALLTEXT, host data, halftone XOR outline; the arrow cursor from e3562b68f5; labels and taskbar text again from 127eebf9c2 (stray marks since a550e0d178) |
 | Win98 SE, Catalyst 6.2 | 7000 | 3DMark99 Max, 800x600 | Runs to its score: 2037 3DMarks, 2591 CPU 3DMarks |
 | Win98 SE, Catalyst 6.2 | 7000 | Quake III demo four | Textured, lightmapped, sky and effects right |
+| Win98 SE, Catalyst 6.2 | 7000 | Need for Speed III (Direct3D through DirectX 5) | Intro, menus and race right |
 | Win98 SE, ATI 4.13.7189 | 7200 | Boot, monitor wizard, desktop | Right; text with two SMALLTEXT headers a glyph under its microcode build (127eebf9c2) |
 | Win98 SE, ATI 4.13.7189 | 7200 | Quake III demo four through the TCL | Right: 1260 frames, 40.8 fps; GL_RENDERER "Radeon DDR x86" |
 | Win98 SE, ATI 4.13.7189 | 7200 | 3DMark 2000, 1024x768x16, hardware T&L | Game 1 lit, fogged, shadows; Game 2 low detail 91.8 fps on its counter; Game 2 corner clipping fixed in 5e35710198 |
 | Win98 SE, ATI 4.13.7189 | 7200 | DirectDraw overlay, 320x240 YUY2 | Bars at the destination, keyed |
+| Win98 SE, ATI 4.13.7189 | 7200 | Need for Speed III | Intro, menus and race right |
 | WinXP SP3, in-box | 7000 | Desktop at 640x480 to 1024x768, 16 and 32 bpp; DxDiag | Right; DirectDraw and Direct3D 7, 8, 9 pass |
+| WinXP SP3, in-box | 7000 | 3DMark 2000 (software T&L), Need for Speed III, Quake III | 3DMark 2000: 1059 3DMarks in 520 emulated s; Need for Speed III right; Quake III stops at "could not load OpenGL subsystem", as the in-box driver has no OpenGL ICD |
 | WinXP SP3, in-box | 7200 | First boot | Stays on VGA at the welcome logo for 900 emulated s; the second boot reaches the desktop in 75 s ([Drivers](ati-radeon-drivers.md)) |
 | WinXP SP3, in-box | 7200 | Modes, DxDiag | Pass, Direct3D 7 with its texture in the AGP aperture |
+| WinXP SP3, in-box | 7200 | 3DMark 2000 (hardware T&L), Need for Speed III, Quake III | 3DMark 2000: 2668 3DMarks in 462 emulated s; Need for Speed III right; Quake III as on the 7000 |
 | WinXP SP3, Catalyst 6.11 | 7000 | Modes, DxDiag, 3DMark 2000 (software T&L), Need for Speed III, Quake III | Pass; 3DMark 2000: 937 3DMarks in 536 emulated s |
 | WinXP SP3, Catalyst 6.11 and 6.13.3276, in-box | 7200 | Modes, DxDiag | Pass |
 | WinXP SP3, Catalyst 6.11 | 7200 | 3DMark 2000, 1024x768x16, hardware T&L | Runs to its score: 2667 3DMarks in 462 emulated s (36 minutes of host time), the same on a second copy; Game 2 drawn right after 5e35710198 |
+| WinXP SP3, Catalyst 6.11 | 7200 | Boot, Need for Speed III, Quake III demo four | Right; the start-up screen's logo, a keyed TRANS_BITBLT, from b316885e8e |
+| WinXP SP3, Catalyst 6.13.3276 | 7200 | 3DMark 2000 (hardware T&L), Need for Speed III, Quake III demo four | 3DMark 2000: 2533 3DMarks in 466 emulated s; the games right |
 | Debian 6.0, KMS, EXA | 7000 | x11perf 500x500 copy and fill | 2370 and 4730/s at 16 bpp, 1180 and 2360/s at 24 bpp |
 | Debian 6.0, KMS, Mesa r100 | 7000 | glxgears | 397 fps at 16 bpp, 393 at 24; with Composite at 16 bpp the depth-32 window composites right, 378 fps |
 | Debian 6.0, KMS, textured video | 7000 | Xv YUY2, UYVY, YV12, I420 at 16 and 24 bpp | Right; 320x240 frames at 640x480, 46 to 55 fps |
@@ -83,8 +89,8 @@ Results on the current model unless a build is named. Scores are the guest's own
 
 ### Open compatibility checks
 
-- 3DMark 2000 with hardware T&L under XP's in-box driver and Catalyst 6.13.3276 on the 7200: not rerun since the
-  Catalyst 6.11 run finished; their earlier runs shared a loaded host.
+- Quake III under UMS (DRI1, Mesa 7.7.1) stops on both boards once its cgame module loads, before the map: the
+  guest then touches no register, and the screen stays black. glxgears runs under UMS, and Quake III under KMS.
 - The Composite black screen at 16 bpp seen on early builds is gone; which change fixed it is not bisected.
 
 ## Reproducing a run
