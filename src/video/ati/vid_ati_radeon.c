@@ -344,7 +344,8 @@ static const ati_regs_table_t radeon_bus_regs = {
 };
 
 /* The register file and the PLL file, each block's table. */
-static const ati_regs_table_t *const radeon_reg_tables[] = { &radeon_bus_regs, &radeon_clock_regs, &radeon_mc_regs, &radeon_gpio_regs };
+static const ati_regs_table_t *const radeon_reg_tables[] = { &radeon_bus_regs, &radeon_clock_regs, &radeon_mc_regs, &radeon_gpio_regs,
+                                                             &radeon_irq_regs };
 static const ati_regs_table_t *const radeon_pll_tables[] = { &radeon_clock_pll };
 
 /* ------------------------------------------------------------------ */
@@ -596,6 +597,7 @@ radeon_reset(void *priv)
     radeon_vga_decode_update(dev);
     radeon_clock_reset(dev);
     radeon_gpio_reset(dev);
+    radeon_irq_reset(dev);
 }
 
 static void *
@@ -648,6 +650,8 @@ radeon_init(const device_t *info)
     mem_mapping_disable(&dev->bios_rom.mapping);
 
     radeon_gpio_init(dev, board->monitor_pad);
+    /* No slot yet: the reset's INTA update must reach no card. */
+    dev->pci_slot = PCI_CARD_INVALID;
     radeon_reset(dev);
     pci_add_card(PCI_ADD_NORMAL, radeon_pci_read, radeon_pci_write, dev, &dev->pci_slot);
     return dev;

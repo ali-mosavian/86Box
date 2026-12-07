@@ -4,7 +4,8 @@
    and configuration windows, video memory mirrored across BAR0, the
    clock generator's test counter (vid_ati_radeon_clock.c), the memory
    controller's status (vid_ati_radeon_mc.c), the DDC pads
-   (vid_ati_radeon_gpio.c), and the trace. */
+   (vid_ati_radeon_gpio.c), the interrupt block (vid_ati_radeon_irq.c),
+   and the trace. */
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -23,6 +24,7 @@ extern uint8_t (*harness_pci_read)(int func, int addr, int len, void *priv);
 extern void (*harness_pci_write)(int func, int addr, int len, uint8_t val, void *priv);
 extern int harness_cfg_memory_mb;
 extern int harness_io_count(uint16_t port);
+extern int harness_irq_level;
 
 extern const device_t ati_radeon7000_pci_device;
 
@@ -408,6 +410,47 @@ memory_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* The interrupt block as Linux's r100_irq_set and r100_irq_ack drive it:
+   GUI_IDLE latched at reset, enables onto INTA bit for bit, a write of 1
+   acknowledging an event, and SW_INT_SET raising the software event. */
+static void
+irq_tests(void)
+{
+    open_decoded(NULL);
+    CHECK(rd(RADEON_GEN_INT_STATUS) == RADEON_INT_GUI_IDLE);
+    CHECK(rd(RADEON_GEN_INT_CNTL) == 0 && !harness_irq_level);
+
+    /* Enabling a latched event asserts INTA; acknowledging it releases it. */
+    wr(RADEON_GEN_INT_CNTL, RADEON_INT_GUI_IDLE);
+    CHECK(harness_irq_level);
+    wr(RADEON_GEN_INT_STATUS, RADEON_INT_GUI_IDLE);
+    CHECK(rd(RADEON_GEN_INT_STATUS) == 0 && !harness_irq_level);
+
+    /* A block's event latches whether enabled or not, and INTA follows the
+       enables. */
+    radeon_irq_raise(dev, RADEON_INT_VBLANK | RADEON_INT_VSYNC);
+    CHECK(rd(RADEON_GEN_INT_STATUS) == (RADEON_INT_VBLANK | RADEON_INT_VSYNC) && !harness_irq_level);
+    wr(RADEON_GEN_INT_CNTL, RADEON_INT_VSYNC);
+    CHECK(harness_irq_level);
+    wr(RADEON_GEN_INT_STATUS, RADEON_INT_VBLANK);
+    CHECK(rd(RADEON_GEN_INT_STATUS) == RADEON_INT_VSYNC && harness_irq_level);
+    wr(RADEON_GEN_INT_STATUS, 0xffffffff & ~0x04000000);
+    CHECK(rd(RADEON_GEN_INT_STATUS) == 0 && !harness_irq_level);
+
+    /* SW_INT_SET [26] raises SW_INT [25]; the bit itself reads 0. */
+    wr(RADEON_GEN_INT_CNTL, RADEON_INT_SW);
+    wr(RADEON_GEN_INT_STATUS, 0x04000000);
+    CHECK(rd(RADEON_GEN_INT_STATUS) == RADEON_INT_SW && harness_irq_level);
+    wr(RADEON_GEN_INT_STATUS, RADEON_INT_SW);
+    CHECK(rd(RADEON_GEN_INT_STATUS) == 0 && !harness_irq_level);
+
+    /* The enables keep the event bits only. */
+    wr(RADEON_GEN_INT_CNTL, 0xffffffff);
+    CHECK(rd(RADEON_GEN_INT_CNTL) == RADEON_INT_EVENTS);
+    wr(RADEON_GEN_INT_CNTL, 0);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* Under BOX_VIDEO_TRACE each access is a line; video memory only with
    "fb" in it. */
 static void
@@ -449,6 +492,7 @@ main(void)
     ddc_tests();
     clock_tests();
     memory_tests();
+    irq_tests();
     trace_tests();
     printf("ATI Radeon 7000 PCI: %u failures\n", failures);
     return failures != 0;

@@ -49,6 +49,8 @@
 #define RADEON_CONFIG_MIRROR_END 0x0fff
 
 #define RADEON_BIOS_0_SCRATCH          0x0010 /* to BIOS_7_SCRATCH at 2Ch */
+#define RADEON_GEN_INT_CNTL            0x0040
+#define RADEON_GEN_INT_STATUS          0x0044
 #define RADEON_GPIO_VGA_DDC            0x0060 /* the GPIO pads, in this order */
 #define RADEON_GPIO_DVI_DDC            0x0064
 #define RADEON_GPIO_MONID              0x0068
@@ -91,6 +93,15 @@
 #define RADEON_PLL_MASK_READ_B   0x00000200 /* PLL_TEST_CNTL: TEST_COUNT reads hold */
 #define RADEON_TEST_COUNT_SHIFT  24
 
+/* GEN_INT_STATUS's events, each enabled by the same bit of GEN_INT_CNTL
+   (M6 RRG pp. 2-31 to 2-35). */
+#define RADEON_INT_VBLANK   0x00000001 /* CRTC_VBLANK_STAT */
+#define RADEON_INT_VLINE    0x00000002 /* CRTC_VLINE_STAT */
+#define RADEON_INT_VSYNC    0x00000004 /* CRTC_VSYNC_STAT */
+#define RADEON_INT_GUI_IDLE 0x00080000 /* GUI_IDLE_STAT */
+#define RADEON_INT_SW       0x02000000 /* SW_INT */
+#define RADEON_INT_EVENTS   0x7a080eff /* every event bit: [7:0], [11:9], 19, 25, [30:27] */
+
 /* A chip of the family: what its registers report. */
 typedef struct radeon_chip_t {
     uint8_t ati_rev; /* CONFIG_CNTL.CFG_ATI_REV_ID */
@@ -116,6 +127,9 @@ typedef struct radeon_t {
     void *ddc_bus[RADEON_GPIO_PADS]; /* an I2C bus per pad pair (vid_ati_radeon_gpio.c) */
     void *ddc;                       /* the monitor's EDID on one of them */
 
+    uint32_t int_status; /* GEN_INT_STATUS's latched events (vid_ati_radeon_irq.c) */
+    uint8_t  irq_state;  /* INTA as pci_set_irq last drove it */
+
     uint8_t  pci_slot;
     uint32_t io_mapped; /* the I/O BAR's base while it decodes; 0: none */
     uint32_t vram_size;
@@ -138,5 +152,11 @@ extern const ati_regs_table_t radeon_gpio_regs;
 void                          radeon_gpio_init(radeon_t *dev, uint32_t monitor_pad);
 void                          radeon_gpio_reset(radeon_t *dev);
 void                          radeon_gpio_close(radeon_t *dev);
+
+/* vid_ati_radeon_irq.c: GEN_INT_CNTL and GEN_INT_STATUS, and INTA. */
+extern const ati_regs_table_t radeon_irq_regs;
+void                          radeon_irq_reset(radeon_t *dev);
+/* Latch events in GEN_INT_STATUS. */
+void radeon_irq_raise(radeon_t *dev, uint32_t events);
 
 #endif /*VIDEO_ATI_RADEON_H*/
