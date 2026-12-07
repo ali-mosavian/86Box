@@ -2269,8 +2269,8 @@ threed_texture_tests(void)
 }
 
 /* Each enabled unit's coordinates reach the gfx3d texture it became,
-   from the set its ST_ROUTE names: unit 0's texture lies outside video
-   memory and is not drawn; unit 1's reads set 1. */
+   from the set its ST_ROUTE names: unit 0 samples the GART's window and
+   stage 0 takes unit 1, which reads set 1. */
 static void
 threed_route_tests(void)
 {
@@ -2289,6 +2289,47 @@ threed_route_tests(void)
     wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
     d3d_textured_quad(16.0f, 2, off, 1.0f);
     CHECK(level_drawn(16));
+    ati_radeon7000_pci_device.close(dev);
+}
+
+#define BUS_TEX 0x40000 /* a texture behind the GART, past the ring's pages */
+
+/* Texel (u, v) of a 64x64 RGB565 texture in rows (128 bytes a row) at
+   BUS_TEX in the GART's window, its two pages apart in system memory. */
+static void
+bus_texel(unsigned u, unsigned v, uint16_t texel)
+{
+    const uint32_t at = v * 128 + u * 2;
+
+    memcpy(&ram[((at < 0x1000) ? 0x40000 : 0x50000) + (at & 0xfff)], &texel, 2);
+}
+
+/* A texture outside video memory, behind the PCI GART: its bytes are
+   read through the memory controller at each draw, so a change between
+   two draws shows. */
+static void
+threed_bus_texture_tests(void)
+{
+    const float off[1] = { 0.0f };
+
+    threed_open();
+    put32(PT + (BUS_TEX >> 12) * 4, 0x40000);
+    put32(PT + (BUS_TEX >> 12) * 4 + 4, 0x50000);
+    for (unsigned v = 0; v < 64; v++)
+        for (unsigned u = 0; u < 64; u++)
+            bus_texel(u, v, texel565(u, v, 64));
+    wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0));
+    wr(R3D_PP_TXFILTER(0), 0);
+    wr(R3D_PP_TXFORMAT(0), 4 | (6u << 8) | (6u << 12)); /* RGB565, 64x64 */
+    wr(R3D_PP_TXOFFSET(0), GART_LO + BUS_TEX);
+    wr(R3D_PP_TXCBLEND(0), 0x0081000a);
+    wr(R3D_PP_TXABLEND(0), 0x00811005);
+    wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
+    d3d_textured_quad(64.0f, 1, off, 1.0f);
+    CHECK(level_drawn(64));
+    bus_texel(40, 50, 0xf800);
+    d3d_textured_quad(64.0f, 1, off, 1.0f);
+    CHECK(px(40, 50) == 0xf800 && px(41, 50) == texel565(41, 50, 64));
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -2898,6 +2939,7 @@ main(void)
     threed_pixel_tests();
     threed_texture_tests();
     threed_route_tests();
+    threed_bus_texture_tests();
     threed_mixed_level_tests();
     threed_level_tests();
     threed_perspective_tests();

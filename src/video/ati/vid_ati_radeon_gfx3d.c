@@ -27,6 +27,11 @@
  *          bits under 8 of stencil, 4 32 bits. RB3D_CNTL's Z_ENABLE tests
  *          and ZSTENCILCNTL's Z_WRITE_ENABLE writes.
  *
+ *          Textures: a TXOFFSET in MC_FB_LOCATION's window is read in
+ *          place; one elsewhere, in the AGP aperture or behind the PCI
+ *          GART, is copied in through the memory controller at each draw
+ *          packet that samples it (vid_ati_stage.c), its whole chain.
+ *
  *          The rasterizer draws inside RE_TOP_LEFT and RE_WIDTH_HEIGHT,
  *          its bottom-right corner inclusive, always (modelled), and
  *          inside each auxiliary scissor AUX_SCISSOR_CNTL enables
@@ -399,15 +404,36 @@ radeon_gfx3d_close(radeon_t *dev)
         dev->r3d.orders = o->next;
         free(o);
     }
+    ati_stage_close(&dev->r3d.stage);
 }
 
-/* Texture unit u as gfx3d texture t; 0 when it cannot be sampled. A
+/* Where the size bytes of a texture at engine address addr lie for gfx3d
+   texture slot: at *base in video memory when MC_FB_LOCATION's window
+   holds it, else copied in through the memory controller (the AGP
+   aperture, the PCI GART) as t's memory, from *base 0. 0 without
+   memory. */
+static int
+texels(radeon_t *dev, uint32_t addr, uint32_t size, unsigned slot, gfx3d_texture_t *t, uint32_t *base)
+{
+    uint8_t *bytes;
+
+    if (radeon_mc_vram(dev, addr, base))
+        return 1;
+    if (!(bytes = ati_stage_fetch(&dev->r3d.stage, &dev->lane, size)))
+        return 0;
+    radeon_mc_read(dev, addr, bytes, size);
+    t->memory = ati_stage_keep(&dev->r3d.stage, &dev->lane, slot, size, &t->memory_id);
+    *base     = 0;
+    return 1;
+}
+
+/* Texture unit u as gfx3d texture slot t; 0 when it cannot be sampled. A
    texture with a tiled level is read through its shape's orders. gfx3d
    reads S3TC blocks in rows, and takes an order's level to span its
    texel count: a tiled S3TC level, and a level its tiles pad, draw
    wrong (a gap). */
 static int
-texture(radeon_t *dev, unsigned u, gfx3d_texture_t *t)
+texture(radeon_t *dev, unsigned u, unsigned slot, gfx3d_texture_t *t)
 {
     const uint32_t filter = reg(dev, R3D_PP_TXFILTER(u));
     const uint32_t format = reg(dev, R3D_PP_TXFORMAT(u));
@@ -423,7 +449,7 @@ texture(radeon_t *dev, unsigned u, gfx3d_texture_t *t)
     int            tiled = 0;
 
     gfx3d_texture_reset(t);
-    if (!texel_format(f, !!(format & 0x40), &t->format) || !radeon_mc_vram(dev, offset & ~0x1fu, &base))
+    if (!texel_format(f, !!(format & 0x40), &t->format))
         return 0;
     t->log2_width  = lw;
     t->log2_height = lh;
@@ -442,6 +468,8 @@ texture(radeon_t *dev, unsigned u, gfx3d_texture_t *t)
     t->wrap_s       = wrap(filter >> 23);
     t->wrap_t       = wrap(filter >> 27);
     t->border_color = reg(dev, R3D_PP_BORDER_COLOR(u));
+    if (!texels(dev, offset & ~0x1fu, radeon_3d_level(f, lw, lh, tiling << 2, t->levels).offset, slot, t, &base))
+        return 0;
     for (unsigned l = 0; l < t->levels; l++) {
         const radeon_level_t lv = radeon_3d_level(f, lw, lh, tiling << 2, l);
 
@@ -578,7 +606,7 @@ texturing(radeon_t *dev, gfx3d_state_t *st, int8_t *slot)
         slot[u] = -1;
         if (!(pp & PP_TEX_ENABLE(u)) || (st->textures >= GFX3D_MAX_TEXTURES))
             continue;
-        if (texture(dev, u, &st->texture[st->textures])) {
+        if (texture(dev, u, st->textures, &st->texture[st->textures])) {
             slot[u] = (int8_t) st->textures++;
             st->perspective |= divides(dev, u);
         } else

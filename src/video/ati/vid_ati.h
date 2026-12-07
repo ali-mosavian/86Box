@@ -144,6 +144,30 @@ void ati_lane_close(ati_lane_t *lane);
 void ati_lane_access(ati_lane_t *lane, uint32_t addr, uint32_t size);
 void ati_lane_written(ati_lane_t *lane, uint32_t addr, uint32_t size);
 
+/* vid_ati_stage.c: texels a draw samples from outside video memory, copied
+   in at the draw, a copy for each gfx3d texture slot, kept while the lane
+   may hold a draw that samples it. */
+typedef struct ati_staged_t ati_staged_t;
+typedef struct ati_stage_t {
+    ati_staged_t  *slot[GFX3D_MAX_TEXTURES];
+    ati_staged_t  *fetch;   /* the buffer the next fetch fills */
+    ati_staged_t **retired; /* copies a held draw may still sample */
+    unsigned       retired_count;
+    unsigned       retired_capacity;
+    uint64_t       retired_bytes;
+    uint64_t       last_id;
+} ati_stage_t;
+
+/* A buffer for the size bytes of a texture, which the caller fills; NULL
+   without memory. */
+uint8_t *ati_stage_fetch(ati_stage_t *stage, const ati_lane_t *lane, uint32_t size);
+/* The size bytes fetched last as slot's texels, and their identity in *id:
+   the slot's last copy and its identity again when the bytes are the same. */
+const gfx3d_memory_t *ati_stage_keep(ati_stage_t *stage, const ati_lane_t *lane, unsigned slot, uint32_t size,
+                                     uint64_t *id);
+/* Frees every copy, once the lane holds nothing. */
+void ati_stage_close(ati_stage_t *stage);
+
 /* vid_ati_bm.c: a bus master descriptor's bytes between video memory and
    system memory. */
 typedef struct ati_bm_t {

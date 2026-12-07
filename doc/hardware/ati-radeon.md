@@ -314,13 +314,17 @@ file and the PLL file; a register no table names keeps what is written.
     gives 3 for GL_LINEAR_MIPMAP_NEAREST and 6 for GL_NEAREST_MIPMAP_LINEAR.
     The anisotropic filters filter as their plain kin; the mirror-once
     clamps and GL's clamp as the nearest gfx3d wrap.
+    A TXOFFSET outside MC_FB_LOCATION's window, in the AGP aperture or
+    behind the PCI GART, is copied in through the memory controller at
+    each draw packet that samples it, the whole chain; a copy stays while
+    a held draw may sample it.
   - Not modelled: texture unit 2 and blend stage 2 (gfx3d has two of
     each); tiled DXT levels, which read as rows (gfx3d's orders do not
     place S3TC blocks); the last rows of a level its tiles pad, past
-    the span gfx3d gives an order; textures outside video memory; HyperZ (the
-    depth stays in rows); depth fog; stipple, RB3D_ROPCNTL, colour keys;
-    DOT3 into alpha; occlusion counts (ZPASS); the TCL's parts listed
-    above.
+    the span gfx3d gives an order; the bus time of textures outside video
+    memory; HyperZ (the depth stays in rows); depth fog; stipple,
+    RB3D_ROPCNTL, colour keys; DOT3 into alpha; occlusion counts (ZPASS);
+    the TCL's parts listed above.
 - **Primary display.** With CRTC_EXT_DISP_EN clear the VGA core drives
   the display, clocked by the PPLL once VCLK_ECP_CNTL selects it. Set, the
   CRTC scans CRTC_PITCH × 8 pixels a line of CRTC_PIX_WIDTH's format (4,
