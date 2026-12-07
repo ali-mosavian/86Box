@@ -205,6 +205,38 @@ register_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* The CONFIG block as the Catalyst 6.2 VXD reads it before it maps the
+   frame buffer, with the values of running boards (radeontool dumps):
+   the apertures after the BARs, the chip's revision, MISC's RAM enable,
+   the legacy VGA decode CFG_VGA_IO_DIS switches off, and the second
+   register aperture in BAR2's upper half. */
+static void
+config_block_tests(void)
+{
+    open_decoded(NULL);
+    CHECK(rd(RADEON_CONFIG_APER_0_BASE) == LFB && rd(RADEON_CONFIG_APER_1_BASE) == LFB + 0x04000000);
+    CHECK(rd(RADEON_CONFIG_APER_SIZE) == 0x04000000 && rd(RADEON_CONFIG_REG_APER_SIZE) == 0x8000);
+    CHECK(rd(RADEON_CONFIG_REG_1_BASE) == REGS + 0x8000 && rd(RADEON_CONFIG_MEMSIZE_EMBEDDED) == 0);
+    wr(RADEON_CONFIG_APER_SIZE, 0);
+    CHECK(rd(RADEON_CONFIG_APER_SIZE) == 0x04000000);
+
+    dev->svga.miscout = 0x63; /* the harness's svga_out keeps nothing */
+    CHECK(rd(RADEON_CONFIG_CNTL) == 0x00010100);
+    CHECK(harness_io_count(0x3c0) == 1 && harness_io_count(0x3df) == 1);
+    wr(RADEON_CONFIG_CNTL, 0xffffffff);
+    CHECK(rd(RADEON_CONFIG_CNTL) == 0x00010330);
+    CHECK(!harness_io_count(0x3c0) && !harness_io_count(0x3d4));
+    wr(RADEON_CONFIG_CNTL, 0);
+    CHECK(rd(RADEON_CONFIG_CNTL) == 0x00010100 && harness_io_count(0x3c0) == 1);
+
+    wr(RADEON_HOST_PATH_CNTL, 0xffffffff);
+    CHECK(rd(RADEON_HOST_PATH_CNTL) == RADEON_HOST_PATH_CNTL_RW);
+
+    wr(RADEON_BIOS_0_SCRATCH, 0x1234);
+    CHECK(rd(0x8000 + RADEON_BIOS_0_SCRATCH) == 0x1234);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* PLL_TEST_CNTL's count byte, read as the BIOS polls it. */
 static uint8_t
 test_count(void)
@@ -313,6 +345,7 @@ main(void)
 {
     config_tests();
     register_tests();
+    config_block_tests();
     clock_tests();
     memory_tests();
     trace_tests();

@@ -367,6 +367,11 @@ uint16_t ati_vga_port(const struct svga_t *svga, uint16_t addr);
 /* The CRTC register CRTC index selects; past last none answers. */
 uint8_t ati_vga_crtc_read(const struct svga_t *svga, uint8_t last);
 void    ati_vga_crtc_write(struct svga_t *svga, uint8_t val, uint8_t last);
+/* The legacy VGA I/O decode, 3C0-3DF and, while MISC selects the mono
+   block, 3A0-3BF: installed while on, removed otherwise. */
+typedef uint8_t (*ati_vga_in_t)(uint16_t addr, void *priv);
+typedef void (*ati_vga_out_t)(uint16_t addr, uint8_t val, void *priv);
+void ati_vga_decode(struct svga_t *svga, int on, ati_vga_in_t in, ati_vga_out_t out, void *priv);
 
 /* vid_ati_clock.c: clock generator parts the Rage 128 and the Radeon
    share. The test counter is PLL_TEST_CNTL's TEST_COUNT [31:24], a

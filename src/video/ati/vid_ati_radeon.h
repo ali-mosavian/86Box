@@ -48,14 +48,33 @@
 #define RADEON_CONFIG_MIRROR     0x0f00 /* PCI configuration space, read only */
 #define RADEON_CONFIG_MIRROR_END 0x0fff
 
-#define RADEON_BIOS_0_SCRATCH    0x0010 /* to BIOS_7_SCRATCH at 2Ch */
-#define RADEON_CONFIG_MEMSIZE    0x00f8
+#define RADEON_BIOS_0_SCRATCH          0x0010 /* to BIOS_7_SCRATCH at 2Ch */
+#define RADEON_CONFIG_CNTL             0x00e0
+#define RADEON_CONFIG_MEMSIZE          0x00f8
+#define RADEON_CONFIG_APER_0_BASE      0x0100
+#define RADEON_CONFIG_APER_1_BASE      0x0104
+#define RADEON_CONFIG_APER_SIZE        0x0108
+#define RADEON_CONFIG_REG_1_BASE       0x010c
+#define RADEON_CONFIG_REG_APER_SIZE    0x0110
+#define RADEON_CONFIG_MEMSIZE_EMBEDDED 0x0114
+#define RADEON_HOST_PATH_CNTL          0x0130
 #define RADEON_TEST_DEBUG_MUX    0x0124
 #define RADEON_MC_STATUS         0x0150
 
 /* PLL registers, by index (M6 RRG: CLKIND). */
 #define RADEON_PLL_TEST_CNTL     0x13
 
+/* BAR0 holds two apertures of 64 MB, BAR2 two register apertures of
+   32 KB; CONFIG_APER_SIZE and CONFIG_REG_APER_SIZE report them (M6 RRG
+   p. 2-6, and the registers of two boards, hardware-evidence.md). */
+#define RADEON_APER_SIZE         0x04000000
+#define RADEON_REG_APER_SIZE     0x00008000
+
+#define RADEON_CFG_VGA_RAM_EN    0x00000100 /* CONFIG_CNTL: MISC's RAM enable, mirrored */
+#define RADEON_CFG_VGA_IO_DIS    0x00000200 /* CONFIG_CNTL: no legacy VGA I/O decode */
+#define RADEON_CONFIG_CNTL_RW    0x00000230 /* APER_REG_ENDIAN [5:4], CFG_VGA_IO_DIS */
+#define RADEON_CFG_ATI_REV_SHIFT 16         /* CONFIG_CNTL [19:16], read only */
+#define RADEON_HOST_PATH_CNTL_RW 0x77800000 /* HDP_APER_CNTL [23] to HDP_SOFT_RESET [26], the timeout [30:28] */
 #define RADEON_MM_APER           0x80000000 /* MM_INDEX: MM_DATA reaches video memory */
 #define RADEON_MM_ADDR           0x7fffffff
 #define RADEON_CONFIG_MEMSIZE_RW 0x1f000000 /* video memory in 16 MB units [28:24] */
@@ -67,7 +86,14 @@
 #define RADEON_PLL_MASK_READ_B   0x00000200 /* PLL_TEST_CNTL: TEST_COUNT reads hold */
 #define RADEON_TEST_COUNT_SHIFT  24
 
+/* A chip of the family: what its registers report. */
+typedef struct radeon_chip_t {
+    uint8_t ati_rev; /* CONFIG_CNTL.CFG_ATI_REV_ID */
+} radeon_chip_t;
+
 typedef struct radeon_t {
+    const radeon_chip_t *chip;
+
     svga_t        svga;
     rom_t         bios_rom;
     mem_mapping_t lfb_mapping;  /* BAR0 */

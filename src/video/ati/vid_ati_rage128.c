@@ -1987,25 +1987,12 @@ rage128_io_set(rage128_t *dev)
 
 /* Legacy VGA I/O decode, on only while CONFIG_CNTL.CFG_VGA_IO_DIS is
    clear and the VGA_DISABLE strap is off (RRG: CONFIG_CNTL, p. 3-10 /
-   PDF 28). The 3Bx monochrome range follows miscout bit 0. The svga core
-   also installs that range itself on a 3C2 write, so the removal covers
-   all of 3A0-3DF; otherwise a monochrome handler could survive a
-   disable. */
+   PDF 28). */
 static void
 rage128_vga_decode_update(rage128_t *dev)
 {
-    io_removehandler(0x03a0, 0x0040,
-                     rage128_vga_in, NULL, NULL,
-                     rage128_vga_out, NULL, NULL, dev);
-    if (!dev->pci.vga_disabled && !(dev->config_cntl & RAGE128_CFG_VGA_IO_DIS)) {
-        if (!(dev->svga.miscout & 0x01))
-            io_sethandler(0x03a0, 0x0020,
-                          rage128_vga_in, NULL, NULL,
-                          rage128_vga_out, NULL, NULL, dev);
-        io_sethandler(0x03c0, 0x0020,
-                      rage128_vga_in, NULL, NULL,
-                      rage128_vga_out, NULL, NULL, dev);
-    }
+    ati_vga_decode(&dev->svga, !dev->pci.vga_disabled && !(dev->config_cntl & RAGE128_CFG_VGA_IO_DIS),
+                   rage128_vga_in, rage128_vga_out, dev);
 }
 
 /* A CONFIG_CNTL write: the register, then the VGA I/O decode and the

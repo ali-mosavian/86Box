@@ -1,6 +1,6 @@
 /* The ATI VGA core ports (vid_ati_vga.c): the mono and colour port
-   swap, CRTC registers past the last, the protect bit, and what a CRTC
-   change redoes. */
+   swap, CRTC registers past the last, the protect bit, what a CRTC
+   change redoes, and the legacy decode. */
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -24,6 +24,42 @@ static unsigned failures;
     } while (0)
 
 static unsigned recalcs;
+
+/* The I/O handler table: how many handlers each port has. */
+static int handlers[0x10000];
+
+void
+io_sethandler(uint16_t base, uint16_t size, uint8_t (*inb)(uint16_t, void *), uint16_t (*inw)(uint16_t, void *),
+              uint32_t (*inl)(uint16_t, void *), void (*outb)(uint16_t, uint8_t, void *),
+              void (*outw)(uint16_t, uint16_t, void *), void (*outl)(uint16_t, uint32_t, void *), void *priv)
+{
+    (void) inb, (void) inw, (void) inl, (void) outb, (void) outw, (void) outl, (void) priv;
+    for (uint32_t p = base; p < (uint32_t) base + size; p++)
+        handlers[p]++;
+}
+
+void
+io_removehandler(uint16_t base, uint16_t size, uint8_t (*inb)(uint16_t, void *), uint16_t (*inw)(uint16_t, void *),
+                 uint32_t (*inl)(uint16_t, void *), void (*outb)(uint16_t, uint8_t, void *),
+                 void (*outw)(uint16_t, uint16_t, void *), void (*outl)(uint16_t, uint32_t, void *), void *priv)
+{
+    (void) inb, (void) inw, (void) inl, (void) outb, (void) outw, (void) outl, (void) priv;
+    for (uint32_t p = base; p < (uint32_t) base + size; p++)
+        handlers[p] -= handlers[p] > 0;
+}
+
+static uint8_t
+vga_in(uint16_t addr, void *priv)
+{
+    (void) addr, (void) priv;
+    return 0;
+}
+
+static void
+vga_out(uint16_t addr, uint8_t val, void *priv)
+{
+    (void) addr, (void) val, (void) priv;
+}
 
 void
 svga_recalctimings(svga_t *svga)
@@ -101,11 +137,32 @@ crtc_tests(void)
     CHECK(svga.crtc[0x12] == 0xdf && recalcs == 2);
 }
 
+/* The decode: 3C0-3DF, the mono block too while MISC selects it, and
+   nothing while off, whatever the svga core installed on a MISC write. */
+static void
+decode_tests(void)
+{
+    fresh();
+    ati_vga_decode(&svga, 1, vga_in, vga_out, NULL);
+    CHECK(handlers[0x3c0] == 1 && handlers[0x3df] == 1 && !handlers[0x3b4] && !handlers[0x3e0]);
+    svga.miscout = 0;
+    ati_vga_decode(&svga, 1, vga_in, vga_out, NULL);
+    CHECK(handlers[0x3c0] == 1 && handlers[0x3a0] == 1 && handlers[0x3bf] == 1);
+    /* The svga core's own MISC write: the mono block again. */
+    io_removehandler(0x03a0, 0x0020, vga_in, NULL, NULL, vga_out, NULL, NULL, NULL);
+    io_sethandler(0x03a0, 0x0020, vga_in, NULL, NULL, vga_out, NULL, NULL, NULL);
+    ati_vga_decode(&svga, 1, vga_in, vga_out, NULL);
+    CHECK(handlers[0x3a0] == 1 && handlers[0x3c0] == 1);
+    ati_vga_decode(&svga, 0, vga_in, vga_out, NULL);
+    CHECK(!handlers[0x3a0] && !handlers[0x3b4] && !handlers[0x3c0] && !handlers[0x3df]);
+}
+
 int
 main(void)
 {
     port_tests();
     crtc_tests();
+    decode_tests();
     printf("ATI VGA ports: %u failures\n", failures);
     return failures != 0;
 }

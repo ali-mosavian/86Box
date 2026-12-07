@@ -29,6 +29,10 @@
  *              probes and Red Hat bugzilla attachment 301902 (the raw
  *              configuration space of a Diamond Radeon 7000 PCI).
  *
+ *          [4] radeontool register dumps of an RV100 (Launchpad bug
+ *              272991) and an M6 (kernel bugzilla 196563): the CONFIG
+ *              block's values on running boards.
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -50,9 +54,14 @@
 #include <86box/vid_svga.h>
 #include "vid_ati_radeon.h"
 
-/* The boards: the BIOS image, the PCI identity and the bus. */
+/* The chips. The RV100 reports revision 1 in CONFIG_CNTL, as a Radeon
+   7000's register dump shows [4]. */
+static const radeon_chip_t radeon_rv100 = { .ati_rev = 1 };
+
+/* The boards: the chip, the BIOS image, the PCI identity and the bus. */
 typedef struct radeon_board_t {
-    const char    *rom_path;
+    const radeon_chip_t *chip;
+    const char          *rom_path;
     ati_pci_desc_t pci;
     double         ref_freq_hz; /* Xtalin, as the BIOS's PLL table gives it */
 } radeon_board_t;
@@ -70,6 +79,7 @@ enum {
    table at header + 30h) gives a 27.00 MHz reference. */
 static const radeon_board_t radeon_boards[] = {
     [RADEON_BOARD_7000_PCI] = {
+                               .chip     = &radeon_rv100,
                                .rom_path = "roms/video/ati_radeon/radeon7000_pci.bin",
                                .pci      = {
                  .device_id       = 0x5159,
@@ -212,7 +222,8 @@ radeon_mm_data_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask
 }
 
 /* The configuration space reads at F00h-FFFh (xf86-video-ati
-   radeon_reg.h: the PCI mirror); writes there change nothing. */
+   radeon_reg.h: the PCI mirror); writes there, as to the other read-only
+   blocks, change nothing. */
 static int
 radeon_mirror_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t *val)
 {
@@ -235,16 +246,78 @@ radeon_mirror_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
     return 1;
 }
 
+static void radeon_vga_decode_update(radeon_t *dev);
+
+/* CONFIG_CNTL: CFG_ATI_REV_ID is the chip's, CFG_VGA_RAM_EN mirrors
+   MISC's RAM enable, and CFG_VGA_IO_DIS turns the legacy VGA I/O decode
+   off (M6 RRG: CONFIG_CNTL, p. 2-6). */
+static int
+radeon_config_cntl_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t *val)
+{
+    const radeon_t *dev = (radeon_t *) regs->priv;
+
+    (void) mask;
+    *val = ati_regs_stored(regs, off) | ((uint32_t) dev->chip->ati_rev << RADEON_CFG_ATI_REV_SHIFT);
+    if (dev->svga.miscout & 0x02)
+        *val |= RADEON_CFG_VGA_RAM_EN;
+    return 1;
+}
+
+static int
+radeon_config_cntl_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
+{
+    ati_regs_store(regs, off, val, mask);
+    radeon_vga_decode_update((radeon_t *) regs->priv);
+    return 1;
+}
+
+/* The apertures as the BARs place them: frame buffer aperture 1 64 MB
+   above aperture 0, register aperture 1 in BAR2's upper half (REG_1_BASE
+   with REG_APER_1_SELECT), no embedded memory (M6 RRG: CONFIG_APER_0_BASE
+   to CONFIG_REG_APER_SIZE, pp. 2-6-2-7; the dumps [4] read APER_SIZE
+   4000000h and REG_APER_SIZE 8000h on a 32 MB and a 64 MB board). */
+static int
+radeon_config_aper_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t *val)
+{
+    const radeon_t *dev = (radeon_t *) regs->priv;
+
+    (void) mask;
+    switch (off) {
+        case RADEON_CONFIG_APER_0_BASE:
+            *val = dev->pci.bar[ATI_PCI_LFB];
+            break;
+        case RADEON_CONFIG_APER_1_BASE:
+            *val = dev->pci.bar[ATI_PCI_LFB] + RADEON_APER_SIZE;
+            break;
+        case RADEON_CONFIG_APER_SIZE:
+            *val = RADEON_APER_SIZE;
+            break;
+        case RADEON_CONFIG_REG_1_BASE:
+            *val = dev->pci.bar[ATI_PCI_REGS] + RADEON_REG_APER_SIZE;
+            break;
+        case RADEON_CONFIG_REG_APER_SIZE:
+            *val = RADEON_REG_APER_SIZE;
+            break;
+        default: /* CONFIG_MEMSIZE_EMBEDDED */
+            *val = 0;
+            break;
+    }
+    return 1;
+}
+
 static const ati_regs_block_t bus_blocks[] = {
-    { RADEON_MM_DATA,       RADEON_MM_DATA,           radeon_mm_data_read, radeon_mm_data_write },
-    { RADEON_CONFIG_MIRROR, RADEON_CONFIG_MIRROR_END, radeon_mirror_read,  radeon_mirror_write  },
+    { RADEON_MM_DATA,            RADEON_MM_DATA,                 radeon_mm_data_read,     radeon_mm_data_write     },
+    { RADEON_CONFIG_CNTL,        RADEON_CONFIG_CNTL,             radeon_config_cntl_read, radeon_config_cntl_write },
+    { RADEON_CONFIG_APER_0_BASE, RADEON_CONFIG_MEMSIZE_EMBEDDED, radeon_config_aper_read, radeon_mirror_write      },
+    { RADEON_CONFIG_MIRROR,      RADEON_CONFIG_MIRROR_END,       radeon_mirror_read,      radeon_mirror_write      },
 };
 
 /* BIOS_0_SCRATCH to BIOS_7_SCRATCH are the BIOS's and the drivers'
    scratch pad (M6 RRG: BIOS_0_SCRATCH, p. 2-389). CONFIG_MEMSIZE reads 0 until the
    video BIOS has sized video memory and written it (M6 RRG:
    CONFIG_MEMSIZE, p. 2-6); Linux and xf86-video-ati take 0 for a card the
-   BIOS has not run on. */
+   BIOS has not run on. HOST_PATH_CNTL resets to 0, as both dumps [4]
+   read it (M6 RRG: HOST_PATH_CNTL, p. 2-335). */
 static const ati_regs_def_t bus_defs[] = {
     { RADEON_MM_INDEX,            0, 0xffffffff               },
     { RADEON_BIOS_0_SCRATCH,      0, 0xffffffff               },
@@ -255,7 +328,9 @@ static const ati_regs_def_t bus_defs[] = {
     { RADEON_BIOS_0_SCRATCH + 20, 0, 0xffffffff               },
     { RADEON_BIOS_0_SCRATCH + 24, 0, 0xffffffff               },
     { RADEON_BIOS_0_SCRATCH + 28, 0, 0xffffffff               },
+    { RADEON_CONFIG_CNTL,         0, RADEON_CONFIG_CNTL_RW    },
     { RADEON_CONFIG_MEMSIZE,      0, RADEON_CONFIG_MEMSIZE_RW },
+    { RADEON_HOST_PATH_CNTL,      0, RADEON_HOST_PATH_CNTL_RW },
 };
 
 static const ati_regs_table_t radeon_bus_regs = {
@@ -269,12 +344,19 @@ static const ati_regs_table_t *const radeon_pll_tables[] = { &radeon_clock_pll }
 /* ------------------------------------------------------------------ */
 /* The register apertures: BAR2, and the I/O BAR's 256 bytes.           */
 /* ------------------------------------------------------------------ */
+/* BAR2's two halves both reach the register file. */
+static uint32_t
+radeon_reg_off(const radeon_t *dev, uint32_t addr)
+{
+    return (addr - dev->pci.bar[ATI_PCI_REGS]) & (RADEON_REG_APER_SIZE - 1);
+}
+
 static uint8_t
 radeon_mmio_readb(uint32_t addr, void *priv)
 {
     radeon_t *dev = (radeon_t *) priv;
 
-    return ati_regs_cpu_read(&dev->regs, ATI_TRACE_MMIO, addr - dev->pci.bar[ATI_PCI_REGS], 1);
+    return ati_regs_cpu_read(&dev->regs, ATI_TRACE_MMIO, radeon_reg_off(dev, addr), 1);
 }
 
 static uint16_t
@@ -282,7 +364,7 @@ radeon_mmio_readw(uint32_t addr, void *priv)
 {
     radeon_t *dev = (radeon_t *) priv;
 
-    return ati_regs_cpu_read(&dev->regs, ATI_TRACE_MMIO, addr - dev->pci.bar[ATI_PCI_REGS], 2);
+    return ati_regs_cpu_read(&dev->regs, ATI_TRACE_MMIO, radeon_reg_off(dev, addr), 2);
 }
 
 static uint32_t
@@ -290,7 +372,7 @@ radeon_mmio_readl(uint32_t addr, void *priv)
 {
     radeon_t *dev = (radeon_t *) priv;
 
-    return ati_regs_cpu_read(&dev->regs, ATI_TRACE_MMIO, addr - dev->pci.bar[ATI_PCI_REGS], 4);
+    return ati_regs_cpu_read(&dev->regs, ATI_TRACE_MMIO, radeon_reg_off(dev, addr), 4);
 }
 
 static void
@@ -298,7 +380,7 @@ radeon_mmio_writeb(uint32_t addr, uint8_t val, void *priv)
 {
     radeon_t *dev = (radeon_t *) priv;
 
-    ati_regs_cpu_write(&dev->regs, ATI_TRACE_MMIO, addr - dev->pci.bar[ATI_PCI_REGS], val, 1);
+    ati_regs_cpu_write(&dev->regs, ATI_TRACE_MMIO, radeon_reg_off(dev, addr), val, 1);
 }
 
 static void
@@ -306,7 +388,7 @@ radeon_mmio_writew(uint32_t addr, uint16_t val, void *priv)
 {
     radeon_t *dev = (radeon_t *) priv;
 
-    ati_regs_cpu_write(&dev->regs, ATI_TRACE_MMIO, addr - dev->pci.bar[ATI_PCI_REGS], val, 2);
+    ati_regs_cpu_write(&dev->regs, ATI_TRACE_MMIO, radeon_reg_off(dev, addr), val, 2);
 }
 
 static void
@@ -314,7 +396,7 @@ radeon_mmio_writel(uint32_t addr, uint32_t val, void *priv)
 {
     radeon_t *dev = (radeon_t *) priv;
 
-    ati_regs_cpu_write(&dev->regs, ATI_TRACE_MMIO, addr - dev->pci.bar[ATI_PCI_REGS], val, 4);
+    ati_regs_cpu_write(&dev->regs, ATI_TRACE_MMIO, radeon_reg_off(dev, addr), val, 4);
 }
 
 static uint8_t
@@ -415,6 +497,16 @@ radeon_vga_out(uint16_t addr, uint8_t val, void *priv)
     }
 }
 
+/* The legacy VGA I/O decode: on unless the board is a secondary one or
+   CONFIG_CNTL.CFG_VGA_IO_DIS is set. */
+static void
+radeon_vga_decode_update(radeon_t *dev)
+{
+    ati_vga_decode(&dev->svga,
+                   !dev->pci.vga_disabled && !(ati_regs_stored(&dev->regs, RADEON_CONFIG_CNTL) & RADEON_CFG_VGA_IO_DIS),
+                   radeon_vga_in, radeon_vga_out, dev);
+}
+
 /* ------------------------------------------------------------------ */
 /* The PCI decodes.                                                    */
 /* ------------------------------------------------------------------ */
@@ -495,6 +587,7 @@ radeon_reset(void *priv)
     ati_trace_flush(&dev->trace);
     ati_regs_reset(&dev->regs);
     ati_regs_reset(&dev->pll);
+    radeon_vga_decode_update(dev);
     radeon_clock_reset(dev);
 }
 
@@ -505,6 +598,7 @@ radeon_init(const device_t *info)
     const radeon_board_t *board = &radeon_boards[info->local];
     const char           *trace = getenv("BOX_VIDEO_TRACE");
 
+    dev->chip             = board->chip;
     dev->pci.desc         = board->pci;
     dev->ref_freq_hz      = board->ref_freq_hz;
     dev->pci.has_rom      = 1;
@@ -530,9 +624,7 @@ radeon_init(const device_t *info)
 
     video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_radeon_pci);
     svga_init(info, &dev->svga, dev, dev->vram_size, NULL, radeon_vga_in, radeon_vga_out, NULL, NULL);
-    if (!dev->pci.vga_disabled)
-        io_sethandler(0x03c0, 0x0020, radeon_vga_in, NULL, NULL, radeon_vga_out, NULL, NULL, dev);
-    else
+    if (dev->pci.vga_disabled)
         mem_mapping_disable(&dev->svga.mapping);
 
     mem_mapping_add(&dev->lfb_mapping, 0, 0, radeon_lfb_readb, radeon_lfb_readw, radeon_lfb_readl, radeon_lfb_writeb,
