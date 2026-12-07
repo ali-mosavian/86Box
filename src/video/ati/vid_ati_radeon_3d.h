@@ -313,4 +313,9 @@ gfx3d_coverage_t radeon_gfx3d_clear_depth(radeon_t *dev, int left, int top, int 
 /* Frees what the translation keeps, once nothing draws. */
 void radeon_gfx3d_close(radeon_t *dev);
 
+/* vid_ati_radeon_combine.c: the blend stages PP_CNTL enables as the
+   state's colour model, and its specular; slot[u] texture unit u's gfx3d
+   texture (-1: none), which it may reorder with the state's textures. */
+void radeon_gfx3d_combine(const radeon_t *dev, gfx3d_state_t *st, int8_t *slot);
+
 #endif /*VIDEO_ATI_RADEON_3D_H*/

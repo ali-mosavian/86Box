@@ -2321,6 +2321,65 @@ threed_texture_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* A 16x16 ARGB8888 texture of one colour at offset, in rows, on unit u. */
+static void
+plain_texture(unsigned u, uint32_t offset, uint32_t argb)
+{
+    for (unsigned i = 0; i < 16 * 16; i++)
+        memcpy(&dev->svga.vram[offset + i * 4], &argb, 4);
+    wr(R3D_PP_TXFILTER(u), 0);
+    wr(R3D_PP_TXFORMAT(u), 6 | (4u << 8) | (4u << 12));
+    wr(R3D_PP_TXOFFSET(u), FB + offset);
+}
+
+/* The blend stages run on gfx3d's combine units, which the span compiler
+   draws, where they fit: Catalyst's two modulating stages, a texture
+   each, stage 0's texture on the texture stage evaluated first; 3DMark
+   2000's stage adding two textures, the second passed on by a unit of
+   its own; BLEND and ADDSIGNED. SUBTRACT stays on the register
+   combiners. T0 is grey, T1 magenta, the diffuse colour white, TFACTOR
+   40404040h. */
+static void
+threed_combine_tests(void)
+{
+    const float    off[1] = { 0.0f };
+    gfx3d_state_t *st;
+
+    threed_open();
+    st = &dev->r3d.state;
+    plain_texture(0, R3D_TEX, 0xff808080);
+    plain_texture(1, R3D_TEX + 0x1000, 0xffff00ff);
+    wr(R3D_PP_TFACTOR(0), 0x40404040);
+    wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_TEX_ENABLE(1) | PP_BLEND_ENABLE(0) | PP_BLEND_ENABLE(1));
+    wr(R3D_PP_TXCBLEND(0), 0x0080008a); /* T0 * diffuse */
+    wr(R3D_PP_TXABLEND(0), 0x00800025);
+    wr(R3D_PP_TXCBLEND(1), 0x00800182); /* current * T1 */
+    wr(R3D_PP_TXABLEND(1), 0x00800061);
+    d3d_textured_quad(16.0f, 1, off, 1.0f);
+    CHECK(st->combine && !st->register_combine && (dev->r3d.slot[0] == 1) && (dev->r3d.slot[1] == 0));
+    CHECK(near565(px(8, 8), 0x80, 0x00, 0x80));
+    plain_texture(1, R3D_TEX + 0x1000, 0xff200010);
+    wr(R3D_PP_TFACTOR(1), 0x80808080);
+    wr(R3D_PP_TXCBLEND(0), 0x0081300a); /* 3DMark 2000's T0 * 1 + T1 */
+    wr(R3D_PP_TXABLEND(0), 0x00800100);
+    wr(R3D_PP_TXCBLEND(1), 0x00800102); /* current * TFACTOR */
+    wr(R3D_PP_TXABLEND(1), 0x00800100);
+    d3d_textured_quad(16.0f, 1, off, 1.0f);
+    CHECK(st->combine && !st->register_combine && near565(px(8, 8), 0x50, 0x40, 0x48));
+
+    wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0));
+    wr(R3D_PP_TXCBLEND(0), 0x008c248a); /* BLEND: T0 * (1 - TFACTOR alpha) + diffuse * TFACTOR alpha */
+    d3d_textured_quad(16.0f, 1, off, 1.0f);
+    CHECK(st->combine && !st->register_combine && near565(px(8, 8), 0xa0, 0xa0, 0xa0));
+    wr(R3D_PP_TXCBLEND(0), 0x0089200a); /* ADDSIGNED: T0 * 1 + TFACTOR - 1/2 */
+    d3d_textured_quad(16.0f, 1, off, 1.0f);
+    CHECK(st->combine && !st->register_combine && near565(px(8, 8), 0x40, 0x40, 0x40));
+    wr(R3D_PP_TXCBLEND(0), 0x0085200a); /* SUBTRACT: T0 * 1 - TFACTOR */
+    d3d_textured_quad(16.0f, 1, off, 1.0f);
+    CHECK(!st->combine && st->register_combine && near565(px(8, 8), 0x40, 0x40, 0x40));
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* Each enabled unit's coordinates reach the gfx3d texture it became,
    from the set its ST_ROUTE names: unit 0 samples the GART's window and
    stage 0 takes unit 1, which reads set 1. */
@@ -3171,6 +3230,7 @@ main(void)
     threed_pixel_tests();
     threed_texture_tests();
     threed_route_tests();
+    threed_combine_tests();
     threed_bus_texture_tests();
     threed_mixed_level_tests();
     threed_dxt_tiled_tests();

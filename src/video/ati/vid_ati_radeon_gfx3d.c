@@ -39,19 +39,13 @@
  *          [24 + n] is set, its corners inclusive (Catalyst sets
  *          SCISSOR_BR_0 to 17F01FFh for 512x384).
  *
- *          The blend stages: stage n runs with PP_CNTL's TEX_BLEND_n,
- *          A * B + C (ADD), A * B - C, A * B + C - 1/2, A * (1 - C) +
- *          B * C (BLEND) or the dot of A and B expanded (DOT3), each
- *          argument complemented by COMP_ARG, scaled by SCALE [1]. CURRENT
- *          is the stage before's output, the diffuse colour in stage 0;
- *          TFACTOR the stage's own. They become gfx3d register combiner
- *          stages writing SPARE0, the final stage passing it on;
- *          PP_CNTL's SPECULAR adds the specular colour after them, its
- *          FOG blends towards PP_FOG_COLOR by the specular or diffuse
- *          alpha. gfx3d has two stages and two textures: a third stage
- *          and texture unit 2 are not drawn, but under PP_CNTL's
- *          PLANAR_YUV [20] units 1 and 2 give unit 0 its U and V (the X
- *          server's planar video [2]), one gfx3d planar YUV texture.
+ *          The blend stages are gfx3d's combine units or register
+ *          combiners (vid_ati_radeon_combine.c), which may reorder the
+ *          textures. PP_CNTL's FOG blends towards PP_FOG_COLOR by the
+ *          specular or diffuse alpha. gfx3d has two textures: texture
+ *          unit 2 is not drawn, but under PP_CNTL's PLANAR_YUV [20]
+ *          units 1 and 2 give unit 0 its U and V (the X server's planar
+ *          video [2]), one gfx3d planar YUV texture.
  *
  *          RB3D_BLENDCNTL takes its factors as GL's (32 to 42) or as
  *          Direct3D's D3DBLEND values (1 to 13): Catalyst's Direct3D
@@ -628,110 +622,6 @@ texture(radeon_t *dev, unsigned u, unsigned slot, gfx3d_texture_t *t)
     return !tiled || t->order;
 }
 
-/* The inputs a stage's arithmetic needs besides its arguments. */
-static const gfx3d_rc_input_t rc_one       = { GFX3D_RC_ZERO, 0, GFX3D_RC_UNSIGNED_INVERT }; /* 1 */
-static const gfx3d_rc_input_t rc_minus_one = { GFX3D_RC_ZERO, 0, GFX3D_RC_EXPAND_NORMAL };   /* -1 */
-
-/* An argument complemented the other way: 1 - x for x, x for 1 - x. */
-static gfx3d_rc_input_t
-complement(gfx3d_rc_input_t in)
-{
-    in.mapping = (in.mapping == GFX3D_RC_UNSIGNED_INVERT) ? GFX3D_RC_UNSIGNED_IDENTITY : GFX3D_RC_UNSIGNED_INVERT;
-    return in;
-}
-
-/* An argument expanded to -1 to 1, as DOT3 reads it. */
-static gfx3d_rc_input_t
-expanded(gfx3d_rc_input_t in)
-{
-    in.mapping = (in.mapping == GFX3D_RC_UNSIGNED_INVERT) ? GFX3D_RC_EXPAND_NEGATE : GFX3D_RC_EXPAND_NORMAL;
-    return in;
-}
-
-/* A blend stage's argument as a register combiner input, complemented
-   with COMP_ARG. Colour arguments: 0 zero, then a colour and an alpha
-   each of current, diffuse, specular, TFACTOR, T0 to T3 from 2; alpha
-   arguments: 0 zero, 1 current, 2 diffuse, 3 specular, 4 TFACTOR, 5 to
-   8 T0 to T3 [1]. CURRENT is the diffuse colour in the first stage that
-   runs, SPARE0 after it; TFACTOR the stage's constant; texture unit u
-   the gfx3d texture slot[u], none for -1. */
-static gfx3d_rc_input_t
-argument(unsigned code, int alpha_half, unsigned stage, const int8_t *slot, int comp)
-{
-    gfx3d_rc_input_t in  = { GFX3D_RC_ZERO, 1, comp ? GFX3D_RC_UNSIGNED_INVERT : GFX3D_RC_UNSIGNED_IDENTITY };
-    const unsigned   src = alpha_half ? code : (code >> 1);
-
-    if (!alpha_half)
-        in.alpha = code & 1;
-    switch (src) {
-        case 1:
-            in.reg = stage ? GFX3D_RC_SPARE0 : GFX3D_RC_PRIMARY;
-            break;
-        case 2:
-            in.reg = GFX3D_RC_PRIMARY;
-            break;
-        case 3:
-            in.reg = GFX3D_RC_SECONDARY;
-            break;
-        case 4:
-            in.reg = stage ? GFX3D_RC_CONSTANT1 : GFX3D_RC_CONSTANT0;
-            break;
-        case 5:
-        case 6:
-        case 7:
-        case 8:
-            if ((src - 5 < R3D_UNITS) && (slot[src - 5] >= 0))
-                in.reg = slot[src - 5] ? GFX3D_RC_TEXTURE1 : GFX3D_RC_TEXTURE0;
-            break;
-        default:
-            break;
-    }
-    return in;
-}
-
-/* A stage's colour half (TXCBLEND) or alpha half (TXABLEND) [1]: A * B
-   + C (ADD), A * B - C (SUBTRACT), A * B + C - 1/2 (ADDSIGNED), A * (1
-   - C) + B * C (BLEND), or the dot product of A and B each expanded to
-   -1 to 1 (DOT3, a product alone in the alpha half), scaled by SCALE
-   [22:21]. */
-static void
-stage_half(uint32_t v, int alpha_half, unsigned stage, const int8_t *slot, gfx3d_rc_half_t *h)
-{
-    const unsigned         width = alpha_half ? 4 : 5;
-    const unsigned         mask  = (1u << width) - 1;
-    const gfx3d_rc_input_t a     = argument(v & mask, alpha_half, stage, slot, !!(v & (1u << 15)));
-    const gfx3d_rc_input_t b     = argument((v >> width) & mask, alpha_half, stage, slot, !!(v & (1u << 16)));
-    const gfx3d_rc_input_t c     = argument((v >> (2 * width)) & mask, alpha_half, stage, slot, !!(v & (1u << 17)));
-
-    memset(h, 0, sizeof(*h));
-    h->a       = a;
-    h->b       = b;
-    h->c       = c;
-    h->d       = rc_one;
-    h->sum_out = GFX3D_RC_SPARE0;
-    h->scale   = (uint8_t) MIN((v >> 21) & 3, GFX3D_RC_SCALE_FOUR);
-    switch ((v >> 18) & 7) {
-        case 1: /* SUBTRACT */
-            h->d = rc_minus_one;
-            break;
-        case 2: /* ADDSIGNED */
-            h->bias = 1;
-            break;
-        case 3: /* BLEND */
-            h->b = complement(c);
-            h->c = b;
-            h->d = c;
-            break;
-        case 4: /* DOT3 */
-            h->a      = expanded(a);
-            h->b      = expanded(b);
-            h->ab_dot = !alpha_half;
-            break;
-        default: /* ADD */
-            break;
-    }
-}
-
 /* Whether unit u divides its coordinates by its own W per pixel:
    TXFORMAT's PERSPECTIVE_ENABLE. */
 static int
@@ -761,35 +651,6 @@ texturing(radeon_t *dev, gfx3d_state_t *st, int8_t *slot)
     }
 }
 
-/* The blend stages PP_CNTL enables, as general stages from 0, each
-   writing SPARE0 with its TFACTOR as its constant; the final stage
-   passes the last one's out, or the diffuse colour without one. A stage
-   past gfx3d's is not drawn. */
-static void
-combining(const radeon_t *dev, gfx3d_state_t *st, const int8_t *slot)
-{
-    const uint32_t             pp  = reg(dev, R3D_PP_CNTL);
-    gfx3d_register_combiner_t *rc  = &st->register_combiner;
-    gfx3d_rc_input_t           out = { GFX3D_RC_PRIMARY, 0, GFX3D_RC_UNSIGNED_IDENTITY };
-
-    st->register_combine = 1;
-    rc->precision        = GFX3D_RC_UNSIGNED;
-    for (unsigned s = 0; (s < R3D_UNITS) && (rc->stages < GFX3D_RC_STAGES); s++) {
-        if (!(pp & PP_BLEND_ENABLE(s)))
-            continue;
-        rc->constant[rc->stages] = reg(dev, R3D_PP_TFACTOR(s));
-        stage_half(reg(dev, R3D_PP_TXCBLEND(s)), 0, rc->stages, slot, &rc->stage[rc->stages].rgb);
-        stage_half(reg(dev, R3D_PP_TXABLEND(s)), 1, rc->stages, slot, &rc->stage[rc->stages].alpha);
-        rc->stages++;
-        out.reg = GFX3D_RC_SPARE0;
-    }
-    rc->final.a       = rc_one;
-    rc->final.b       = out;
-    rc->final.g       = out;
-    rc->final.g.alpha = 1;
-    st->specular      = !!(pp & PP_SPECULAR);
-}
-
 int
 radeon_gfx3d_begin(radeon_t *dev)
 {
@@ -804,7 +665,7 @@ radeon_gfx3d_begin(radeon_t *dev)
     clipping(dev, st);
     blending(dev, st);
     texturing(dev, st, dev->r3d.slot);
-    combining(dev, st, dev->r3d.slot);
+    radeon_gfx3d_combine(dev, st, dev->r3d.slot);
     st->dither            = (cntl & RB3D_DITHER) ? GFX3D_DITHER_TRUNCATED : GFX3D_DITHER_NONE;
     st->round             = !!(cntl & RB3D_ROUND);
     st->alpha_test        = !!(pp & PP_ALPHA_TEST);

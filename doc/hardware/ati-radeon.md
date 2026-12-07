@@ -300,8 +300,14 @@ file and the PLL file; a register no table names keeps what is written.
     SE_CNTL, which draws the same. Direct3D sets FORCE_W_TO_ONE [31] on
     every TCL draw, of vertices without a W (not modelled).
   - Pixel pipe: the enabled blend stages (A×B+C, A×B−C, A×B+C−½,
-    A×(1−C)+B×C, DOT3; COMP_ARG, SCALE) become gfx3d register combiner
-    stages, TFACTOR each stage's constant; then specular, fog towards
+    A×(1−C)+B×C, DOT3; COMP_ARG, SCALE), TFACTOR each stage's constant,
+    run on gfx3d's combine units, which the span compiler draws, where
+    they fit: a unit a stage, each reading its texture stage's texel and
+    the unit before's output, a stage adding two textures (3DMark 2000,
+    13% of its draws) after a unit passing the second on. Every traced
+    Catalyst setup in 3DMark 2000 and Quake III fits; SUBTRACT, DOT3 and
+    a specular argument fall back to the register combiners, about 7×
+    slower in the interpreter. Then specular, fog towards
     PP_FOG_COLOR by the diffuse or specular alpha, the alpha test
     (PP_MISC), RB3D_BLENDCNTL in GL's factor encoding (32 to 42) or
     D3DBLEND's (1 to 13), RB3D_PLANEMASK, dither. It draws inside
@@ -786,6 +792,12 @@ DRI2", GL 1.3).
 - Each packet is followed by a one-dword NOP (10h) holding its
   relocation index, which the kernel leaves in the stream (780386).
 - The demo ends at 1260 frames, 38.0 fps, traced or not.
+- Composite at 16 bpp on the Radeon 7000 PCI, no window manager: the
+  server redirects glxgears' depth-32 window itself. Each update is a 2D
+  copy (GMC 12CC36F3h) of the GL buffer into the window's pixmap, then
+  EXA's Composite: one 3D_DRAW_IMMD (29h) rectangle, VF_CNTL 000301B8h,
+  sampling the 300x300 ARGB8888 pixmap in video memory (TXFORMAT C6h)
+  onto the 16 bpp front buffer.
 - Xv on the Radeon 7000 PCI (xf86-video-ati 6.13.1): under KMS the X
   server sets up only "Radeon Textured Video", no overlay adaptor. YUY2
   and UYVY draw through unit 0 alone, TXFORMAT 8Ah (VYUY422) and 8Bh
