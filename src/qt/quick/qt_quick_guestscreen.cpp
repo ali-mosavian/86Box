@@ -31,6 +31,10 @@
 
 namespace {
 
+/* How long a new frame is held at most while the screen has yet to show the
+   last, in milliseconds: three refreshes of a 60 Hz display */
+constexpr int heldAtMost = 50;
+
 /* The node that draws the picture: it owns the pipeline, so both go
    together on the render thread. A transform node, as the software
    renderer places a child added later by its parent's state, which it keeps
@@ -59,6 +63,9 @@ GuestScreen::GuestScreen(QQuickItem *parent)
     clock.start();
     paceTimer.setSingleShot(true);
     connect(&paceTimer, &QTimer::timeout, this, &GuestScreen::showFrame);
+    heldFrame.setSingleShot(true);
+    heldFrame.setInterval(heldAtMost);
+    connect(&heldFrame, &QTimer::timeout, this, &GuestScreen::drawFrame);
 }
 
 void
@@ -92,14 +99,27 @@ GuestScreen::frameArrived()
 void
 GuestScreen::showFrame()
 {
-    pace.shown(clock.elapsed());
-    update();
     if (LagMeter *meter = LagMeter::active(); meter && window() && meter->watches(frames))
         meter->watchWindow(window());
-    /* While the screen has yet to show the last frame, this one waits for
-       the window's own update, or for the screen to catch up if it is
-       sooner: drawn at once, frames would queue for the screen */
-    if (atOnce && !screenBehind())
+    /* While the screen has yet to show the last frame, new ones are held
+       and the newest is drawn as it catches up: drawn at once or at the
+       window's own update, frames would queue for a busy display. Should
+       the system never tell, the newest is drawn after a while anyway. */
+    if (atOnce && screenBehind()) {
+        if (!heldFrame.isActive())
+            heldFrame.start();
+        return;
+    }
+    drawFrame();
+}
+
+void
+GuestScreen::drawFrame()
+{
+    heldFrame.stop();
+    pace.shown(clock.elapsed());
+    update();
+    if (atOnce)
         WindowUpdate::sendNow(window());
 }
 
@@ -121,9 +141,8 @@ GuestScreen::screenBehind()
 void
 GuestScreen::screenCaughtUp()
 {
-    /* Draws the frame that waited, if one did */
-    if (atOnce)
-        WindowUpdate::sendNow(window());
+    if (heldFrame.isActive())
+        drawFrame();
 }
 
 void

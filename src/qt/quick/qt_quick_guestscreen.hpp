@@ -59,10 +59,10 @@ class GuestScreen : public QQuickItem {
     /* At most this many new frames a second, or 0 for each as it comes */
     Q_PROPERTY(int framesPerSecond READ framesPerSecond WRITE setFramesPerSecond NOTIFY framesPerSecondChanged)
     /* Whether the window's update for a new frame is sent as soon as the
-       frame is shown, instead of when the window's system sends it, while
-       the screen keeps up (qt_quick_screenpresents): for a system that
-       sends it on the display's refresh and skips it once sent
-       (qt_quick_windowupdate) */
+       frame is shown, instead of when the window's system sends it; while
+       the screen has yet to show the last frame (qt_quick_screenpresents),
+       new ones are held. For a system that sends the update on the
+       display's refresh and skips it once sent (qt_quick_windowupdate). */
     Q_PROPERTY(bool drawsAtOnce READ drawsAtOnce WRITE setDrawsAtOnce NOTIFY drawsAtOnceChanged)
 
 public:
@@ -126,7 +126,9 @@ private:
     void   replace();
     /* A new frame is there: shown now, or when the pace allows */
     void   frameArrived();
+    /* The newest frame is drawn, or held while the screen is behind */
     void   showFrame();
+    void   drawFrame();
     /* Whether the window's last frame has yet to reach the screen */
     bool   screenBehind();
     void   screenCaughtUp();
@@ -147,6 +149,8 @@ private:
     FramePace             pace;
     QElapsedTimer         clock;
     QTimer                paceTimer;
+    /* Running while a new frame is held for the screen */
+    QTimer                heldFrame;
     bool                  atOnce = false;
 };
 

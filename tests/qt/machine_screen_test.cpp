@@ -240,6 +240,12 @@ protected:
         shot = window.grabWindow();
     }
 
+    /* Until the window has no update waiting, as the first frame leaves one */
+    bool noUpdateWaiting()
+    {
+        return QTest::qWaitFor([this] { return !window.handle()->hasPendingUpdateRequest(); }, 1000);
+    }
+
     QQuickWindow  window;
     GuestScreen  *screen = nullptr;
     PaintedFrames frames;
@@ -362,22 +368,40 @@ TEST_F(GuestScreenTest, SendsTheWindowsUpdateForANewFrameAtOnceWhenAsked)
 
 /* With VSync off, a busy Mac's display showed a Metal window's frames in
    order at each refresh, three or four deep: about 72 ms from the emulator
-   to the screen. A screen drawn at once waits for the last frame to reach
-   the screen, then draws the newest. */
-TEST_F(GuestScreenTest, WaitsForTheScreenToCatchUpBeforeDrawingAtOnceAgain)
+   to the screen. A frame drawn at the window's own update while the last
+   one waited still queued, about 47 ms. A screen drawn at once holds new
+   frames while the last one waits, and draws the newest as the screen
+   catches up. */
+TEST_F(GuestScreenTest, HoldsNewFramesWhileTheLastWaitsForTheScreen)
 {
+    ASSERT_TRUE(noUpdateWaiting());
     UpdateRequests requests(&window);
     screen->setDrawsAtOnce(true);
     const ScreenPresents::Shown onItsWay = ScreenPresents::of(&window)->drawing();
     frames.draw({ 200, 100 }, qRgb(0, 0, 255));
     QCoreApplication::sendPostedEvents();
-    /* Left to the window's next update, unless the screen catches up first */
     EXPECT_EQ(requests.count, 0);
-    EXPECT_TRUE(window.handle()->hasPendingUpdateRequest());
+    EXPECT_FALSE(window.handle()->hasPendingUpdateRequest());
     onItsWay(5000);
     QCoreApplication::sendPostedEvents();
     EXPECT_EQ(requests.count, 1);
-    EXPECT_FALSE(window.handle()->hasPendingUpdateRequest());
+    settle();
+    EXPECT_EQ(QColor(shot.pixel(200, 150)), QColor(Qt::blue));
+}
+
+/* Should the system never say the last frame reached the screen, the screen
+   would stop changing */
+TEST_F(GuestScreenTest, DrawsAHeldFrameAnywayIfTheScreenNeverTells)
+{
+    ASSERT_TRUE(noUpdateWaiting());
+    UpdateRequests requests(&window);
+    screen->setDrawsAtOnce(true);
+    /* A frame on its way, never told of */
+    ScreenPresents::of(&window)->drawing();
+    frames.draw({ 200, 100 }, qRgb(0, 0, 255));
+    EXPECT_TRUE(QTest::qWaitFor([&] { return requests.count > 0; }, 1000));
+    settle();
+    EXPECT_EQ(QColor(shot.pixel(200, 150)), QColor(Qt::blue));
 }
 
 TEST_F(GuestScreenTest, LeavesANewFrameToTheWindowsNextUpdateOtherwise)
