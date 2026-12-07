@@ -1,0 +1,694 @@
+# ATI Radeon R100 driver behaviour
+
+[Overview](ati-radeon.md) · [Bus and memory](ati-radeon-bus.md) · [Display](ati-radeon-display.md) ·
+[CP](ati-radeon-cp.md) · [2D](ati-radeon-2d.md) · [3D](ati-radeon-3d.md) · [TCL](ati-radeon-tcl.md) ·
+Drivers · [Validation](ati-radeon-validation.md)
+
+This chapter records, per driver and OS, how each driver programs the Radeon 7000 PCI (RV100) and the Radeon 7200
+AGP (R100): the order it writes the chip in, the packets and formats it sends, how it waits, what it probes and what
+it relies on, its bugs, and the speed it reaches on the 86Box model. An emulator author reads it for what each driver
+needs; a driver author reads it for how ATI did it. Register meaning lives in the block chapters and is not repeated:
+PCI, memory controller, GART, surfaces and POST in [Bus and memory](ati-radeon-bus.md); CRTC, PLLs, cursor, DDC and
+the OV0 overlay in [Display](ati-radeon-display.md); ring, indirect buffers, packet headers, WAIT_UNTIL and scratch in
+[CP](ati-radeon-cp.md); the 2D packets and GMC in [2D](ati-radeon-2d.md); setup, pixel pipe, depth and textures in
+[3D](ati-radeon-3d.md); the transform and lighting engine in [TCL](ati-radeon-tcl.md). Facts come from bus traces of
+each driver on the model (`BOX_VIDEO_TRACE`), from disassembly ("RE" and an address or file), and, for paths not
+traced, from driver source, each cited inline.
+
+## Drivers at a glance
+
+| Driver | OS | Board traced | Version, files | Workloads traced |
+| --- | --- | --- | --- | --- |
+| Video BIOS 113-85534-101 | POST | Radeon 7000 PCI | 45056-byte image, 2006-06-09 | POST to the system BIOS's boot failure |
+| Video BIOS 113-70702-100 | POST | Radeon 7200 AGP | 65536 bytes, retail Radeon 64MB DDR VIVO | POST to the boot failure |
+| Catalyst 6.2 | Windows 98 SE | Radeon 7000 PCI | display driver 4.15.1.9165, `C5_30314.INF` | boot, 2D desktop work, Quake III demo four, 3DMark99 Max |
+| ATI 4.13.7189 | Windows 98 SE | Radeon 7200 AGP | 4.13.7189, ICD `ATIO9XXX.DLL` 4.13.2356 | boot, new-hardware wizard, Quake III, 3DMark 2000, DirectDraw overlay |
+| XP in-box | Windows XP SP3 | both | `ati2mtag.sys`/`ati2dvag.dll` 6.14.10.6462 | first and second boot, desktop, DxDiag, modes, 3DMark 2000 |
+| Catalyst 6.11 | Windows XP SP3 | both | 8.252, `ati2mtag.sys` 6.14.10.6614 | install, desktop, DxDiag, modes, 3DMark 2000 |
+| ATI 6.13.3276 | Windows XP SP3 | Radeon 7200 AGP | 6.13.3276, `atiixpag.inf` | install, desktop, DxDiag, modes, 3DMark 2000 |
+| Linux radeon DRM (KMS) | Debian 6.0 | both | kernel 2.6.32, `R100_cp.bin` | X, Composite, Xv, Quake III, Enemy Territory, glxgears, x11perf |
+| xf86-video-ati | Debian 6.0 | both | 6.13.1 (X.Org 7.5) | EXA 2D, Composite, textured Xv |
+| Mesa r100 classic DRI | Debian 6.0 | both | 7.7.1, DRI2 | Quake III and Enemy Territory timedemos, glxgears |
+
+Linux UMS (`radeon.modeset=0`) and the DDX's overlay Xv were not traced; their sections come from source.
+
+## Video BIOS
+
+### Identification
+
+| | Radeon 7000 PCI | Radeon 7200 AGP |
+| --- | --- | --- |
+| Part | 113-85534-101 | 113-70702-100, retail |
+| Dump | 131072-byte flash, one 45056-byte image, built 2006-06-09 | 65536 bytes |
+| Subsystem (ROM strap 74h-77h) | 1002:013B | 1002:001A |
+| PLL table | 27.00 MHz reference; reference divider 60 (trace) | 27.00 MHz reference, MCLK/SCLK 183/183 MHz |
+| Connector table | VGA on the primary DAC, DDC on GPIO_VGA_DDC; DVI-I on the TV DAC, DDC on GPIO_DVI_DDC (model, from the table at header + 50h) | CRT on GPIO_VGA_DDC (model); a multimedia table (Rage Theater, decoder 66h) and a TV table (XP miniport RE) |
+| Delay routine | RE c000:6ef9 | RE c000:62b7 |
+| Memory script | interpreter c000:6a10, script at ROM 3D5h | interpreter c000:5e59; channel sizing c000:a216 |
+
+### Init and mode set (POST, Radeon 7000 PCI)
+
+Traced on an i440BX board from power-on to the system BIOS's "DISK BOOT FAILURE".
+
+| Step | What it writes or waits for | Source |
+| --- | --- | --- |
+| 1 | BIOS_1_SCRATCH gets the ROM segment and 0048h | RE c000:0470 |
+| 2 | Clocks, in order: SCLK_CNTL, MCLK_CNTL, VCLK_ECP_CNTL, PIXCLKS_CNTL, PPLL_REF_DIV (60), X_MPLL_REF_FB_DIV, MPLL_CNTL, XDLL_CNTL, PPLL_CNTL, the MDLL registers, PLL_PWRMGT_CNTL, PPLL_DIV_0 to _3, CLK_PIN_CNTL | trace |
+| 3 | Memory script from ROM 3D5h; opcode 0Fh waits up to 8000h reads for MC_STATUS [1:0] (power-up complete on both channels); other opcodes write SDRAM_MODE_REG | RE c000:6a10 |
+| 4 | MEM_CNTL, MEM_TIMING_CNTL, MEM_INTF_CNTL, MC_FB_LOCATION FFFF0000h, MEM_INIT_LAT_TIMER | trace |
+| 5 | Sizes video memory, then writes CONFIG_MEMSIZE's high word: 0200h for 32 MB, 0400h for 64 MB | trace |
+| 6 | Reads EDID by bit-banging GPIO_DVI_DDC, not GPIO_VGA_DDC | trace |
+
+The delay routine (RE c000:6ef9) counts the reference clock: TEST_DEBUG_MUX TEST_CLK0 = 1, PLL_TEST_CNTL
+PLL_MASK_READ_B cleared, TEST_COUNT = 0, then polls TEST_COUNT up to 27 (at most 160 reads) or 135 (at most 800),
+1 µs or 5 µs at 27 MHz, BX times. Linux's `radeon_wait_pll_lock` is the same loop. The POST tables also write
+RBBM_CNTL, MEM_IO_CNTL_A0/A1/B0/B1, MEM_IO_OE_CNTL, FCP_CNTL, TMDS_PLL_CNTL, BUS_CNTL (through I/O) and PLL 0Ah-15h,
+and read SDRAM_MODE_REG, PAD_CTLR_STRENGTH, MC_DEBUG, DISP_MISC_CNTL, DISP_TEST_DEBUG_CNTL, FP_GEN_CNTL,
+TV_MASTER_CNTL, TV_DAC_CNTL, DISP_OUTPUT_CNTL and CRTC2_GEN_CNTL, as read-modify-write of their init tables (trace).
+
+### Init (POST, Radeon 7200 AGP)
+
+Traced on an i440BX board with the card in the AGP slot. It differs from the 7000's:
+
+- The delay routine is the same counter loop (c000:62b7), about 235 ms of 1 µs waits per POST (trace).
+- The memory script (c000:5e59) has two wait opcodes on PLL CLK_PWRMGT_CNTL, each up to CX reads: 3 waits while
+  MC_BUSY [16] is set, 4 until DLL_READY [19] is set (RE). With [19] reading 0, opcode 4 ran out after 999 reads and
+  POST went on (trace).
+- It sizes each channel alone (c000:a216): MEM_CNTL |= 20002000h, then for channel A (byte 141h) and, with
+  MEM_USE_B_CH_ONLY, channel B (byte 143h) it walks (2 MB count, mapping) pairs at c000:0349: 64 MB 2Eh, ADh; 32 MB
+  2Dh, A9h, 8Dh; 16 MB 29h, A5h, 25h, 0Dh, 89h; 8 MB 09h. Each candidate gets AAAAAAAAh + n·11111111h every 2 MB
+  through MM_INDEX; the first whose patterns all read back wins. CONFIG_MEMSIZE's high word = (count A + count B) ·
+  20h; MEM_CNTL bit 0 is set when both channels have memory (RE). A 64 MB board writes 0400h.
+- It probes for a Rage Theater on the VIP bus: VIPH_REG_ADDR (MMIO 80h) = 2000h, a VIPH_REG_DATA (MMIO 84h) read,
+  VIPH_CONTROL and VIPH_TIMEOUT_STAT (XP Catalyst trace).
+
+### INT 10h
+
+- The system BIOS sets modes 3 and 12h only; POST makes no VBE call (trace).
+- Catalyst 6.2 sets its modes through the video BIOS; the PPLL sequence is under Catalyst 6.2 below (trace).
+- Under XP the VESA 4F00h and 4F01h calls come from `vga.sys` (VgaSave), not ATI's miniport (XP trace, miniport RE).
+- The 7000's ROM holds a VBE 2.0 information block at 4A38h, OEM string "ATI RADEON VE", and AH = A0h extended
+  services (read from the ROM image, not traced).
+
+### What it relies on
+
+| Needs | Without it, in the emulator | Source |
+| --- | --- | --- |
+| The PLL test counter counting the reference clock | each poll runs to its limit: about 117,000 timeouts, POST slow but complete | trace |
+| MC_STATUS [1:0] set after the SDRAM reset | 458,738 polls at c000:57f9 | trace |
+| CLK_PWRMGT_CNTL MC_BUSY clear and DLL_READY set (7200) | opcode 4 runs to its count | trace |
+| MEM_CNTL bit 0: one channel reaches half the memory (7200) | both channels size the whole 64 MB, CONFIG_MEMSIZE 0800h (128 MB), and the 7189 driver puts textures past the memory (E6xxxxxxh) | trace |
+| PCI configuration mechanism 1 (7000): before each register access it re-reads vendor, device and BAR1 at the bus and device kept at shadow offset 11Eh | a mismatch sends it scanning the bus; a POST makes about 4,600 lookups | RE c000:5687 |
+| The I/O BAR (7000): registers below 100h directly, the rest through MM_INDEX/MM_DATA; never the register BAR | no register access | trace |
+
+## Windows 98 SE: Catalyst 6.2 on the Radeon 7000 PCI
+
+### Identification
+
+- Package `6-2_wme_dd_cp_30314.exe` (15,171,672 bytes), display driver 4.15.1.9165, DirectX 9 required (`LDXV=9`).
+- `C5_30314.INF` binds 5159h by 13 subsystems, 013B among them, plus generic DEV_5159 and DEV_515A; `C9_30314.inf`
+  binds 5144h by subsystem (001A "RADEON 7200 SERIES" among them) plus generic DEV_5144. Not traced on the 7200.
+- Files: `ATI2DRAG.DRV` (16-bit display driver), `ATI2VXAG.VXD` (mini-VDD), `ATI2I9AG.DLL` (16-bit DAL core),
+  `ATI2CQAG.DLL` (queue server, holds a CP microcode copy), `ATI3D1AG.DLL` 4.14.01.4075 and `ATI3DUAG.DLL`
+  4.14.01.0512 (DirectDraw/Direct3D), `ATIO9XXX.DLL` 4.14.10.4454 (OpenGL ICD).
+- The 6.2 VXD has no ASIC revision table, only range compares 4C59h-4C5Ah and 5159h-515Ah (read from the file).
+
+### Init and mode set
+
+- The VXD maps video memory at MC E0000000h (MC_FB_LOCATION E3FFE000h, DISPLAY_BASE_ADDR and DISPLAY2_BASE_ADDR
+  E0000000h) and a PCI GART window at E4000000h-E7FFFFFFh, page table in system memory, AIC_CNTL 2 then 3 (trace).
+- It programs the eight SURFACE ranges. The desktop is macro tiled: 640x480x8 at VRAM 118000h, 768-byte pitch
+  (CRTC_PITCH 60h), SURFACE0 118000h-171FFFh with PITCHSEL 30h and SURFACE_CNTL 0, so CPU writes land as rows (trace).
+- CRTC: CRTC_OFFSET_CNTL 80008000h (CRTC_OFFSET_LOCK, CRTC_TILE_EN), then CRTC_OFFSET 118000h, which clears the lock;
+  border one character wide and 8 lines high (OVR_WID_LEFT_RIGHT 10001h, OVR_WID_TOP_BOTTOM 80008h); each palette
+  entry written through PALETTE_30_DATA and read back (trace).
+- Mode set through the video BIOS. For 640x480: VCLK_ECP_CNTL 80h (pixel clock from the bus clock), PPLL_CNTL 1A701h
+  (atomic update on), PPLL_REF_DIV 5, PPLL_DIV_3 38038h then 78038h, PPLL_REF_DIV 8005h to request the update, then
+  PPLL_REF_DIV polled until bit 15 reads 0; bit 15 of the PPLL_DIV_3 writes requests too. 27 MHz · 38h / 5 / 12 =
+  25.2 MHz (trace).
+- Cursor: 64x64 colour with an AND bit (CUR_MODE 1) at VRAM 14000h, 18000h and 1C000h, CUR_HORZ_VERT_OFF 200020h.
+  Each change clears CRTC_CUR_EN, writes CUR_HORZ_VERT_POSN, CUR_HORZ_VERT_OFF and CUR_OFFSET, and sets CRTC_CUR_EN;
+  the boot's busy cursor cycles the three images (trace).
+
+### Command submission
+
+CP start, all in the GART window (trace; model `vid_ati_radeon_cp.c`):
+
+| Step | Write |
+| --- | --- |
+| 1 | RBBM_SOFT_RESET 25h, then 0 |
+| 2 | CP_RB_BASE MC E4100000h, CP_RB_CNTL 80F11h (1 MB ring, read-pointer copy on), CP_RB_RPTR_ADDR E4000020h |
+| 3 | SCRATCH_ADDR E4000000h, SCRATCH_UMSK FFh |
+| 4 | CP_CSQ_CNTL CSQ_MODE [31:28] 8 (ring and indirect buffers bus master, M6 RRG p. 2-129), CP_ME_CNTL 401F0000h |
+| 5 | Micro-engine RAM loaded from address 0 |
+| 6 | SCRATCH_REG3, 2, 1, 0 = 0, 1, 0, 1; ISYNC_CNTL 3 |
+| 7 | CP_RB_WPTR 1Ch, then the memory copies polled, no register reads |
+
+From then on it draws only through the ring. Type-0 packets write SCRATCH_REG5, WAIT_UNTIL and RB3D_DSTCACHE_CTLSTAT
+during 2D work; outside the ring it writes only CP_RB_WPTR, the palette, the cursor and CRTC registers (trace).
+
+### 2D use
+
+- Type-0 packets set DEFAULT_PITCH_OFFSET 43380460h (macro tiled, 768 bytes a line, MC E0118000h) and
+  DEFAULT_SC_BOTTOM_RIGHT 01E00280h; then PAINT_MULTI (9Ah) and BITBLT_MULTI (9Bh) with GMC [3:0] mostly clear, so the
+  defaults apply. The first fill is GMC 72F032D0h, colour 06060606h (trace).
+- Under menus, Notepad, Explorer and a keyboard window move: PAINT_MULTI (9Ah), PAINT (91h), BITBLT (92h), SMALLTEXT
+  (93h), HOSTDATA_BLT (94h), POLYSCANLINES (98h), POLYLINE (95h). A window's drag outline is PAINT_MULTI with ROP 5Ah
+  and a halftone brush (trace).
+- DST_OFFSET advances in 32-byte steps on uploads, as under the 7189 driver (trace).
+
+### 3D use
+
+| | OpenGL (Quake III demo four) | Direct3D (3DMark99) |
+| --- | --- | --- |
+| Draw packet | 3D_DRAW_IMMD_2 (25h) only | 3D_DRAW_IMMD (29h); LOAD_VBPNTR (2Fh) sent, no vertex-buffer draw |
+| VTX_FMT | 80004087h (X, Y, Z, W, RGBA floats, S, T, Q); 80004387h adds S1, T1, Q1; 80000001h for Z-only quads | 800005C9h (X, Y, Z, RHW, packed diffuse and specular, three S, T) |
+| VF_CNTL low half | 0174h | 01B4h (packed B, G, R, A) |
+| Coordinates | clip space, SE_COORD_FMT 04010000h, viewport Z scale and offset 0.5 | screen, SE_COORD_FMT 3 |
+| SE_CNTL | 1B00AAC7h or 1B00AADFh (GL pixel centres, round mode 1, CCW fronts, fronts culled for its mirrored view) | 2000AA3Eh (D3D centres, round to even, no culling) |
+| Blend factors | GL encoding, 27260000h, 21240000h | D3DBLEND encoding, 01020000h, 06050000h |
+| Textures | DXT1, RGB565, ARGB4444; micro, or macro and micro tiled; levels of one texture in both tilings; lightmaps on unit 1 from set 1 (ST_ROUTE 1); PERSPECTIVE_ENABLE in every TXFORMAT with Q 1; uploaded by 2D blits (DST_TILE 2 or 3, DXT as 32 bpp) | PERSPECTIVE_ENABLE in every TXFORMAT |
+| Fog | — | specular alpha, PP_FOG_COLOR 06808080h |
+| Colour buffers | — | three, macro tiled, COLORPITCH 10380h (896 pixels) |
+| Depth clear | CLEAR_ZMASK (32h) (0, 300h, 0): 32x24 tiles for 512x384, the size SCISSOR_BR_0 017F01FFh gives under AUX_SCISSOR_CNTL 10000000h | CLEAR_ZMASK (0, 7B8h, 0): 52x38 tiles for an 832-pixel depth pitch; also a mask of FFFFFFFFh over a whole buffer, which keeps its depth |
+
+TCL: none; the RV100 has no TCL. Vertex W in Quake III runs near 1200, so textures need the per-pixel divide
+(traces). Catalyst 6.2 writes the depth clear value at 1C30h and at 3230h alike (trace). Not used by either API:
+unit and stage 2, ROPs, colour keys, non-power-of-two textures, stipple, ZPASS (traces).
+
+### Synchronisation
+
+- Before starting the engines the VXD waits for both DMA channels idle: DTAQ_AVAIL 2 on DMA_GUI_STATUS, 8 on
+  DMA_VID_STATUS. The registry value `EnableUseGUIForVIDDMA` (key MMLIB) moves video DMA to the GUI channel (RE
+  `ATI2VXAG.VXD`).
+- On an R100 (5144h), not on an RV100 or M6, it then waits for MMIO A10h [15:0] to read 3333h (RE; not run on the
+  7000).
+- Its fence is SCRATCH_REG5 written through the ring (trace), which SCRATCH_UMSK FFh copies to the GART.
+
+### What it probes
+
+- A board id on AMCGPIO: AMCGPIO_A_MIR = 0, AMCGPIO_Y_MIR = FFFFFFFFh, then Y's low byte compared with 5Ah (RE).
+- The display configuration from the VDD (PM API function 85h, a DISPLAYINFO) at ENABLE (RE `ATI2I9AG.DLL`).
+
+### Driver bugs and quirks
+
+- It refuses 16 colours: ENABLE fails when DISPLAYINFO's diBpp is below 8 (RE `ATI2I9AG` segment 2 02F6h) or the
+  mini-VDD did not load, and Windows reports a display-settings problem. After install Windows is still at the VGA
+  driver's 16 colours, so the first boot shows the error until 256 colours are set and the machine restarts; real
+  boards behave the same (trace, RE).
+- The CP start polls memory copies with no time-out and no register reads: without a working CP and scratch
+  write-back it hangs on the boot logo (trace).
+- The 3DMark99 state also writes 1D38h, 1D3Ch, 1D60h, 1DBCh, 2D64h and 3260h, whose meaning is unknown (trace).
+- Its cursors are CUR_MODE 1, colour with an AND bit. The model drew only modes 0 and 2 until e3562b68f5, so the
+  cursor was invisible.
+
+### Performance on the model
+
+3DMark99 Max: 2037 3DMarks, 2591 CPU 3DMarks; the run is 400 emulated seconds in 16 minutes. Before engines took time
+the driver never waited and the intro ran at about 0.3 % of real time (model, engine time).
+
+## Windows 98 SE: ATI 4.13.7189 on the Radeon 7200 AGP
+
+### Identification
+
+- Package `wmeradeon4137189.exe` (13,610,180 bytes, posted 2001-10-15), DirectX 8.0a required.
+- The INF binds by subsystem only, no generic IDs: 5144h 0008, 0009, 000A, 001A, 0038, 0039, 008A, 00BA, 0139, 028A,
+  053A, All-in-Wonder 0029 and 02AA; 5159h 000A, 0038, 003A, 00BA, 013A. It does not install on the 013B Radeon 7000
+  PCI.
+- Files: `ATI2VXAG.VXD` 4.13.7189 (197,685 bytes, revision table at file offset 7F60h), `ATI2I9AG.DLL` 4.13.7189
+  (holds a CP microcode copy), `ATI2Q9AG.DLL` ("ATI Queue Server" 4.13.6033), `ATI3D1AG.DLL` and `ATI3D2AG.DLL`
+  4.13.01.3109, `ATIO9XXX.DLL` 4.13.2356 (internal name `atioglaa.dll`).
+- The OpenGL ICD names a 5144h-5147h board "Radeon" plus a suffix from a revision the display driver passes it
+  (escape 7): below 3 " Prototype", 3 " LE", 4 none, above 4 " SE"; then " DDR" or " SDR". The VXD builds that
+  revision from PCI revision << 8 | CFG_ATI_REV_ID, taking the nearest table entry at or below: 0-3 give 1-4, 100h
+  gives 5. With PCI revision 0, CFG_ATI_REV_ID 2 (A13) reads "Radeon LE DDR" and 3 "Radeon DDR". From revision 3 up
+  the ICD also takes another packet path, with a type-3 NOP (C00A1000h) ahead of the state (RE of the VXD and ICD).
+
+### Init
+
+At start-up the mini-VDD stops the multimedia I2C bus with byte writes: I2C_CNTL_1+2 03h then 02h (I2C_SEL and
+I2C_EN, then I2C_EN alone), I2C_CNTL_0 A7h (status cleared, soft reset), A0h, then I2C_CNTL_0+1 18h (I2C_ABORT,
+I2C_GO). It polls I2C_CNTL_0+1 until I2C_GO reads 0, with no time-out (trace).
+
+### 2D use
+
+GDI text is SMALLTEXT (93h) into an 8 bpp off-screen surface (DST_PITCH_OFFSET 013804D4h, 256 bytes wide at VRAM
+135000h), GMC 73CC12F8h or 73CC12FAh, one packet per string with the scissor round it; 1234 packets in the
+new-hardware wizard. Each glyph has two header dwords before its rows: the geometry (dX [7:0], ascent [15:8], width
+[23:16], height [31:24]), then the same with dX and the ascent swapped. A leading space has dX -1 in the first and +1
+in the second; only the first's -1 keeps the string inside its exclusive-right scissor, so the first is taken as the
+one the chip reads (trace; see [Model choices](#model-choices)).
+The Rage 128 takes one header dword a glyph ([ati-rage128.md](ati-rage128.md)).
+
+### 3D use: OpenGL (Quake III demo four)
+
+Everything goes through the TCL (trace):
+
+| Item | Value |
+| --- | --- |
+| Draws | 157010 of 3D_DRAW_VBUF (28h) by 16-bit indices; 4584 of 25h without the TCL |
+| VF_CNTL | 3D4h: triangle list, indexed, RGBA, MAOS, Radeon mode, TCL_ENABLE |
+| Arrays | LOAD_VBPNTR: position (3 dwords), PKCOLOR (1), ST0 (2), ST1 for a second texture |
+| Input VTX_FMT | 80000088h, 80000188h |
+| SE_COORD_FMT | 04010000h |
+| OUTPUT_VTX_SEL | 32100001h |
+| OUTPUT_VTX_FMT | 80000089h, 80000189h with ST1; 00000089h, no Z, only with RB3D_CNTL Z_ENABLE clear |
+| MATRIX_SELECT_0, _1 | EB85FC96h, 3210DA74h (MODELPROJECT_0 in slot 4) |
+| UCP_VERT_BLEND_CTL | 10000000h |
+| LIGHT_MODEL_CTL, PER_LIGHT_CTL | 140h (lighting off), 0 |
+| Scalars | 48 to 51 = 1.0 (SCALAR_INDX 00010030h): the guard band |
+| Vectors | projection at octword 16, texture matrices 0 and 1 at octwords 0 and 4 (VECTOR_INDX 00010010h, 00010000h, 00010004h), each 16 dwords through a one-register PACKET0 |
+| 2D projection | maps pixels to z = -w, on the near plane |
+| Viewport | z -1 to 1 onto depth 0 to 1 (ZSCALE, ZOFFSET 0.5) |
+
+Depth (trace):
+
+- A whole-buffer clear is 3D_CLEAR_ZMASK (0, 600h, 3FC03FC0h): 1536 entries of two 8x8 tiles for 512x384, the HiZ
+  data at the top of each half and the state bits 00.
+- The clear value goes with every state block to MMIO 1C30h (FFFFh), and 0 to 1C34h, after ZSTENCILCNTL. It never
+  writes 3230h.
+- A box's depth (the status bar's heads) is cleared with a draw: ZSTENCILCNTL C0000070h (ALWAYS, Z written),
+  RB3D_PLANEMASK 0, a 25h rectangle list (VTX_FMT 80000006h, VF_CNTL 30138h) at z 1.0 with corners (0, 0), (0, h),
+  (w, 0), the right angle first, inside the box's RE_WIDTH_HEIGHT.
+- The world then draws with LEQUAL (C0000020h) and later passes with EQUAL (80000030h), each with
+  Z_DECOMPRESSION_ENABLE.
+
+### 3D use: Direct3D (3DMark 2000 Game 1, hardware T&L)
+
+| Item | Value (trace) |
+| --- | --- |
+| Draws | 3D_DRAW_INDX (2Ah); 59959 of 80040088h (position, normal, colour, ST0), plus 80040080h and 80040180h |
+| MATRIX_SELECT_0, _1 | 76543210h, FEDCBA98h: MODELVIEW_0, IT_MODELVIEW_0, MODELPROJECT_0 in slots 0, 4, 8 |
+| Projection | also at octword 112 |
+| VS_EYE_VECTOR | (0, 0, 1) |
+| LIGHT_MODEL_CTL | 20Dh (lighting, local viewer, normalised normals, every source STATE_PREMULT); 20Ch off; 225h with D3D specular |
+| Lights | two directional, PER_LIGHT_CTL 27h (26h off), colours premultiplied (diffuse up to 3.5) |
+| Specular exponent | TCL scalar 60; never SHININESS (MMIO 2250h), which Mesa writes instead |
+| Fog | the TCL's: UCP_VERT_BLEND_CTL 80408301h (LINEAR), VS_FOG_PARAM (0, 3, -1/150) for fog from 300 to 450, PP_FOG_COLOR 06B0B0B0h by the specular alpha, OUTPUT_VTX_SEL 5 (COMPUTE_SPECULAR) with lighting off on the commonest draws |
+| Shadow blend | DESTCOLOR by ZERO (01090000h) |
+
+Texture uploads use register host data at each level's own DST_OFFSET and DST_PITCH: the shadow (RGB565, micro tiled,
+DST_TILE 2, TXOFFSET E309F008h) at E309F000h with 32 bytes a line, then levels at E309F200h, F280h, F2C0h and F2E0h
+with 16. Of its DST_OFFSET writes 351 are 1 KB aligned and 87 only 32-byte aligned; 364 DST_PITCH writes are 10h
+(trace). See [2D](ati-radeon-2d.md) for the byte units.
+
+### Overlay and video
+
+DirectDraw offers YUY2 and UYVY overlays; off-screen YUV surfaces fail with 88760096h (probe program). The OV0
+sequence, traced with a 320x240 YUY2 overlay at 640x480x8, unkeyed and with a destination key:
+
+| Item | Value (trace) |
+| --- | --- |
+| OV0_BASE_ADDR | E0000000h, the frame buffer's start; buffer offsets from it |
+| OV0_LIN_TRANS_A to _F | 12700000h, 1946191Ah, 1270F9CAh, F31E0431h, 12701FF2h, 176Fh: BT.601 at a contrast of 0.99 |
+| Gamma | OV0_GAMMA_SEL 2 (1.1); the six programmable segments from OV0_GAMMA_0_F hold the DDX's values for 1.1: 01800000h, 013C0030h, 013C0057h, 012300A5h, 00EA0116h, 00EA0116h |
+| DISP_MERGE_CNTL | FF000000h (overlay alpha FFh, graphics alpha 0, key mode) |
+| OV0_SCALE_CNTL | 41000B40h (YUY2, double buffered, on, gamma 1.1); hiding writes 01000B40h and a window of 0 |
+| OV0_DEINTERLACE_PATTERN | 000AAAAAh |
+| OV0_PIPELINE_CNTL | left at its reset value 8 |
+| Window | the destination rectangle less one at its right and bottom |
+| Keys | OV0_KEY_CNTL 10h (no key, graphics true), or 20h (graphics in range) with OV0_GRPH_KEY_CLR_LOW 0 and _HIGH FF000000h for key index 0 at 8 bpp |
+| Update | lock OV0_REG_LOAD_CNTL, write the scaler, toggle OV0_SOFT_EOF_TOGGLE, unlock |
+
+### What it relies on
+
+| Needs | Without it, in the emulator | Source |
+| --- | --- | --- |
+| A multimedia I2C master whose GO bit falls | boot hangs on the Windows 98 logo | trace |
+| SMALLTEXT's two header dwords a glyph | GDI text as stray marks | trace |
+| The TCL, guard band in scalars 48-51, z at ±w | Quake III runs (41 fps) but draws no 3D | trace |
+| The R100 Z-mask layout (two 8x8 tiles an entry, cleared while state bits are 00) | the whole-buffer Z clear does nothing; the world fails the Z test | trace; Linux `radeon_cp_dispatch_clear` |
+| RB3D_DEPTHCLEARVALUE readable at 1C30h | depth cleared to 0, every LEQUAL draw fails | trace; Linux commit d524c813 |
+| The fourth corner of a rectangle list mirrors the right angle, whichever vertex has it | the status bar's heads and box clears missing | trace |
+| TCL fog in the computed specular alpha | 3DMark 2000 Game 1 drawn grey | trace |
+| TCL lighting on Mesa's register layout | lit draws take the input colour; black polygons | trace |
+| DST_OFFSET and DST_PITCH in bytes ([3:0] clear) | mip levels draw nowhere, Game 1's shadows black | trace; M6 RRG DST_OFFSET note |
+| RE_TOP_LEFT ignored while SCISSOR_ENABLE is clear | see [Shared by ATI's Windows drivers](#shared-by-atis-windows-drivers) | trace |
+
+### Performance on the model
+
+Quake III demo four at 512x384, the size its depth clear covers: 1260 frames at 40.8 fps with CFG_ATI_REV_ID 2, 41.0
+fps with 3 (trace runs). 3DMark 2000 was run to Game 1's mission time; no score was recorded.
+
+## Windows XP SP3: in-box driver 6.14.10.6462
+
+### Identification
+
+`ati2mtag.sys` (miniport) and `ati2dvag.dll` (display driver) 6.14.10.6462, DDI version 9. Plug and
+Play installs it on both boards; its INF was not read. DxDiag names the 7000 "Radeon 7000 / Radeon VE (Microsoft
+Corporation)", chip type RADEON 7000 (0x5159), Internal DAC (350 MHz), 32 MB, and AGP texture acceleration Not
+Available; on the 7200 AGP texture acceleration is enabled (traces).
+
+### Init and mode set
+
+- The 7000 switches to the driver in its first boot. The desktop is 640x480 at 32 bpp, macro tiled at VRAM 34000h with
+  a 2560-byte pitch (DST_PITCH_OFFSET 4A3800D0h) (trace).
+- On the 7200, Plug and Play installs the driver during the first boot (from `services.exe`), but that boot stays on
+  VGA at the welcome screen: `ati2dvag` never touches the chip after the install and the miniport only powers the CRT
+  off. Before that the miniport enumerates the BIOS multimedia table's Rage Theater children, whose start fails
+  (CM_PROB_FAILED_START), and the install chain runs about two minutes longer. The second boot comes up as "Default
+  Monitor on RADEON 7200 (Microsoft Corporation)", 640x480 at 32 bpp (trace, miniport RE, setup log).
+- The miniport's HwInitialize runs to the interrupt enable and stores its registry values (CRT connected, 640x480x16
+  default) the same on both boards (trace, RE).
+- EDID by bit-banging GPIO_VGA_DDC (MMIO 60h) (trace).
+- On the 7200 it opens the AGP window at MC E8000000h (MC_AGP_LOCATION EBFFE800h, AGP_BASE E8000000h) and runs its
+  indirect buffers from it (MC E81xxxxxh) (trace).
+- Cursor: premultiplied ARGB (CRTC_GEN_CNTL 03210600h, CUR_MODE 2). The busy arrow cycles frames 16 KB apart from
+  VRAM 4000h; each step writes CUR_OFFSET and CUR_HORZ_VERT_POSN with CUR_LOCK set, then CRTC_GEN_CNTL, then
+  CUR_HORZ_VERT_OFF unlocked. The arrow's shadow is translucent (trace).
+
+### Command submission
+
+Ring plus indirect buffers. It reads no register while it draws; its fences are the scratch copies, and it starts a
+GUI DMA table after each one (trace).
+
+### 2D use
+
+| Packet | Use (trace) |
+| --- | --- |
+| PAINT_MULTI (9Ah), BITBLT_MULTI (9Bh) | fills and copies |
+| HOSTDATA_BLT (94h) | uploads; glyph runs start with one carrying no data |
+| NEXT_CHAR (19h) | glyphs after that empty HOSTDATA_BLT; HOST_PATH_CNTL 0 written outside the ring before each run |
+| SET_SCISSORS (1Eh) | round off-screen icons |
+| LOAD_PALETTE (2Ch) | the source CLUT for 8 bpp uploads |
+
+At 32 bpp GDI renders the taskbar band and sends it as colour HOSTDATA_BLT uploads (GMC 54CC36F2h, byte-aligned host
+data, GMC_DST_CLIPPING clear) to the tiled desktop, 256 by 15 pixels at most; at 16 bpp GDI writes the band into the
+frame buffer itself. The shutdown dialog greys the desktop in 16 steps, each a re-upload of the desktop around the
+dialog in HOSTDATA_BLT strips (trace).
+
+### 3D use
+
+- Direct3D runs full screen at 16 bpp: 640x480 for DxDiag's Direct3D 7 and 8 cubes, 800x600 for the 9 cube. Two
+  macro-tiled colour buffers, the second right behind the first at VRAM 34000h; an 800x600 buffer has an 896-pixel
+  pitch (CRTC_PITCH 70h, COLORPITCH 10380h). No depth buffer (RB3D_CNTL 9016h). It draws with 3D_DRAW_IMMD (29h),
+  seven dwords a vertex (X, Y, Z, RHW, colour, S, T; VTX_FMT 80000089h), and clears with the 2D PAINT (91h) (trace).
+- Textures are macro and micro tiled (TXOFFSET bits 2 and 3). The Direct3D 7 cube's palettized 256x256 texture is
+  filled by the 2D engine: one LOAD_PALETTE (2Ch) of 256 entries, then five HOSTDATA_BLT (94h) of 8 bpp indices, 63
+  rows each and 4 in the last, GMC 5CCC14F2h (source datatype 5, byte-aligned host data, destination datatype 4,
+  RGB565), into DST_PITCH_OFFSET C2387B8Ch (macro and micro tiled, 512-byte pitch). SURFACE1 is set over the texture
+  (TILE_MODE 1) and cleared again with no CPU write between. The 256x256 RGB565 cube texture shows no surface write and no blit
+  (trace).
+- On the 7200 the Direct3D 7 cube's texture sits in the AGP aperture, in rows: 1781 TXOFFSET writes of E884D000h,
+  TXFORMAT 80008803h (256x256 ARGB1555), from indirect buffers at MC E81xxxxxh (trace).
+- 3DMark 2000 runs its hardware T&L mode on the 7200 (trace); its packets were not decoded.
+
+### Synchronisation
+
+- 2D batches end with RB2D_DSTCACHE_CTLSTAT Fh, WAIT_UNTIL for 2D idle, and a counter in SCRATCH_REG4 (trace).
+- Flips go through the ring: CRTC_OFFSET_CNTL, WAIT_UNTIL for 2D and 3D idle, then CRTC_OFFSET. Each frame's
+  indirect buffer starts with WAIT_UNTIL WAIT_CRTC_PFLIP (PACKET0 header 000005C8h, then 1), which must hold the CP
+  until the new CRTC_OFFSET is taken at vertical sync (trace; M6 RRG p. 2-82).
+
+### What it relies on
+
+| Needs | Without it, in the emulator | Source |
+| --- | --- | --- |
+| WAIT_CRTC_PFLIP holding the CP after a ring CRTC_OFFSET | the Direct3D 9 cube torn into stripes: the next frame clears and draws the buffer on show | trace |
+| GMC source datatype 5 (8 bpp through the source CLUT) | the Direct3D 7 texture is noise | trace; M6 RRG DP_DATATYPE p. 2-117 |
+| GMC_DST_CLIPPING clear taking the default scissor | taskbar missing at 32 bpp; black blocks on it after the Direct3D tests | trace; M6 RRG pp. 2-92-2-93 |
+| Textures sampled from the AGP aperture (7200) | the Direct3D 7 test black | trace |
+| The cursor blended over a fresh copy of each line every frame | the arrow's translucent shadow darkens frame by frame over a line not redrawn | trace |
+
+## Windows XP SP3: Catalyst 6.11 and ATI 6.13.3276
+
+### Identification
+
+| | Catalyst 6.11 (pre-R300 legacy) | ATI 6.13.3276 |
+| --- | --- | --- |
+| Package | `6-11-pre-r300_xp-2k_dd_ccc_wdm_38185.exe`, 50,523,920 bytes, driver 8.252 | `wxpradeon6133276.exe`, 11,133,176 bytes, ReleaseVersion 7.60-010914b-1461C |
+| Miniport | `ati2mtag.sys` 6.14.10.6614 (trace) | `ati2mtag.sys` |
+| INF IDs | `CX_38185.inf`: generic DEV_5159 and DEV_515A "RADEON 7000 SERIES", DEV_5144 "RADEON 7200 SERIES" | `atiixpag.inf`: 5144h by subsystem (001A among them), 5159h 013A, 00BA, 003A, 0038, 000A; not 013B |
+| Other files | `ati2dvag.dll`, `ati2cqag.dll`, `ati3duag.dll`, `atioglxx.dll`, `atioglx1.dll` | `ati2dvag.dll`, `ati3d1ag.dll`, `ati3d2ag.dll`, `atioglxx.dll` |
+| Boards | installs on both; on the 7200 also the WDM MVD codec and Rage Theater video devices; both come up at 800x600 | matches the 7200 by SUBSYS_001A1002 only; comes up at 640x480 |
+
+### Init and mode set
+
+The miniport saves CONFIG_XSTRAP, BUS_CNTL1, TEST_DEBUG_CNTL, AGP_CNTL, MPP_TB_CONFIG, MPP_GP_CONFIG,
+MEDIA_0_SCRATCH, CRTC_MORE_CNTL, FP_HORZ_STRETCH, FP_VERT_STRETCH and DISP_PWR_MAN at start, on the 7000 also the
+TMDS, LVDS, CRTC2, OVR2 and TV_PRE_DAC_MUX_CNTL registers. It writes GRPH_BUFFER_CNTL 20007F7Fh (display FIFO), on
+the 7200 CRTC2_GEN_CNTL 04000000h (CRTC2 off) and VIPH_DV_LAT, DISPLAY2_BASE_ADDR E0000000h, and MMIO A0h = 0 and
+A4h = FFFFFFFFh, which are in neither the M6 RRG nor `radeon_reg.h` (traces).
+
+### 2D use
+
+The in-box driver's packets plus TRANS_BITBLT (9Ch, a colour-keyed blit, GMC 02CC36FBh). Indirect buffers are padded
+with NOP (10h) packets of up to 1567 dwords. `ati2dvag` writes DSTCACHE_CTLSTAT at MMIO 1714h (Fh),
+RB2D_DSTCACHE_CTLSTAT's alias, and reads MMIO 3268h (traces).
+
+### 3D use
+
+- The menu fade (GDI AlphaBlend) goes through the 3D engine: one textured quad a step (25h, 14 dwords) from an
+  ARGB8888 NON_POWER2 texture (TXFORMAT 86h, TEX_SIZE 017Fh x 006Fh) onto the desktop with blending (RB3D_CNTL
+  1801h, PP_CNTL 1012h). The constant alpha is PP_TFACTOR_0 [31:24], one step a frame from 01h up (trace).
+- DxDiag's DirectDraw and Direct3D 7, 8 and 9 tests pass on both boards under 6.11 and on the 7200 under 6.13.3276;
+  so do modes 1024x768 and 800x600 at 16 and 32 bpp on the 7200 under both and under the in-box driver (traces).
+
+### What it probes
+
+- Panel (FP, LVDS, TMDS), CRTC2 and TV-out registers, which the CRT-only boards lack; they read 0, as off (traces).
+- Capture: CAP_INT_CNTL, CAP_INT_STATUS, CAP0_TRIG_CNTL, CAP0_CONFIG (6.13.3276); FP_GEN_CNTL, FP2_GEN_CNTL,
+  VIDEOMUX_CNTL and MMIO A1Ch (traces).
+- The 7200's Rage Theater over VIP, through its video BIOS (see [Video BIOS](#video-bios)).
+- No ATI driver touches the DVI I2C copy at MMIO 2E0h-2E8h on either board (traces).
+
+## Shared by ATI's Windows drivers
+
+| Behaviour | Drivers | Source |
+| --- | --- | --- |
+| DST_OFFSET and DST_PITCH written in bytes, uploads only 32-byte aligned | 7189, Catalyst 6.2 | traces |
+| PERSPECTIVE_ENABLE in every TXFORMAT | Catalyst 6.2 OpenGL and Direct3D, 7189 | traces |
+| Blend factors in D3DBLEND encoding from Direct3D, GL encoding from OpenGL | Catalyst 6.2, 7189 | traces |
+| PP_CNTL SCISSOR_ENABLE cleared with a small draw's corner left in RE_TOP_LEFT, the scene drawn after it | 3DMark 2000 Game 2 under the XP in-box driver, Catalyst 6.11 and 6.13.3276 on the 7200, and 7189 on Windows 98 (7200) | traces |
+| Depth clear value at 1C30h | 7189 (only there), Catalyst 6.2 (also 3230h) | traces |
+| Overlay gamma 1.1 and DISP_MERGE_CNTL FF000000h | 7189 | trace |
+
+The Game 2 trace: PP_CNTL 1032h (SCISSOR_ENABLE) with RE_TOP_LEFT and RE_WIDTH_HEIGHT an 81x81 square, then PP_CNTL
+1030h with RE_TOP_LEFT unchanged and RE_WIDTH_HEIGHT 2FF03FFh (1024x768). If the chip clipped at RE_TOP_LEFT without
+SCISSOR_ENABLE, the scene would draw only below and right of that corner; it did so in the model, 34-47 frames in each
+run, until RE_TOP_LEFT applied only under SCISSOR_ENABLE. The DDX relies on the same rule: xf86-video-ati commit
+9243791322 clears SCISSOR_ENABLE so as not to write RE_TOP_LEFT, and its R100 EXA and textured-video paths write
+RE_TOP_LEFT 0 with PP_CNTL lacking SCISSOR_ENABLE (DDX `radeon_exa_render.c`, `radeon_textured_videofuncs.c`).
+
+Speed: 3DMark 2000 at 1024x768x16 with hardware T&L scores 2667 3DMarks on the 7200 under Catalyst 6.11 (462
+emulated seconds); on the 7000, software T&L, 937 in 536 emulated seconds (sessions on the model). Catalyst 6.11 keeps
+its vertex arrays in video memory; on the model each draw's first vertex read then waits for the previous draw's
+rendering, so vertex work and rasterization do not overlap.
+
+## Linux (Debian 6.0)
+
+Debian 6.0 ships kernel 2.6.32, X.Org 7.5, xserver-xorg-video-ati 6.13.1, Mesa 7.7.1 and `R100_cp.bin` in
+firmware-linux-nonfree. The traces ran under KMS.
+
+### Kernel DRM: KMS (source; draws traced)
+
+| Step | Write | Source |
+| --- | --- | --- |
+| 1 | Microcode: CP_ME_RAM_ADDR 0, then 256 DATAH/DATAL pairs | Linux `r100.c` |
+| 2 | CP_RB_WPTR_DELAY 64, then CP_RB_CNTL BUFSZ 17, BLKSZ 9, MAX_FETCH 1 with RB_NO_UPDATE, CP_RB_BASE, RPTR reset through RB_RPTR_WR_ENA | Linux 6.12 `r100.c` |
+| 3 | Write-back off on chips before R300: RB_NO_UPDATE kept, SCRATCH_UMSK 0 | Linux 6.12 `r100.c`, `radeon_device.c` |
+| 4 | CP_CSQ_MODE (MMIO 744h, the queue split) 80 \| 16 << 8, CP_RB_WPTR_DELAY 0, CP_CSQ_MODE 4D4Dh, then CP_CSQ_CNTL 40000000h (CSQ_MODE 4, both streams bus master) | Linux 2.6.32 and 6.12 `r100.c` |
+| 5 | Ring: PACKET0 ISYNC_CNTL 33h | Linux `r100.c` `r100_ring_start` |
+| 6 | Ring test: SCRATCH = CAFEDEADh by MMIO, then PACKET0 SCRATCH DEADBEEFh through the ring, polled by MMIO | Linux 6.12 `r100.c` |
+
+Ring commits pad with PACKET2 to a multiple of 16 dwords. Indirect buffers run by PACKET0 CP_IB_BASE (two
+registers): address, length. The KMS command-stream checker accepts 3D_RNDR_GEN_INDX_PRIM (23h), and Mesa's
+relocations reach the ring as a one-dword NOP (10h) after each packet, holding the relocation index (trace). Fences
+in 2.6.32: WAIT_UNTIL with 2D and 3D idle-clean (bits 16, 17), the fence value to a scratch register, and
+GEN_INT_STATUS SW_INT_FIRE (bit 26) through the ring (Linux 2.6.32 `r100.c`). The 7000 PCI uses the PCI GART (AIC);
+the 7200 the AGP aperture (Linux `r100.c`).
+
+### Kernel DRM: UMS, `radeon.modeset=0` (source, not traced)
+
+CP init (Linux 2.6.32 `radeon_cp.c`): CP_RB_WPTR_DELAY 0; CP_RB_CNTL 00040911h (1 MB ring, read-pointer write-back
+on); SCRATCH_ADDR = CP_RB_RPTR_ADDR (read back) + 32, SCRATCH_UMSK 7; ISYNC_CNTL 33h by MMIO. A write-back test sets
+SCRATCH_REG1 to DEADBEEFh by MMIO and polls the memory copy; on failure it sets RB_NO_UPDATE, SCRATCH_UMSK 0 and
+reads registers instead. CP start writes CP_CSQ_CNTL (the DRM accepts only 20000000h or 40000000h; X passes
+40000000h), then rings ISYNC_CNTL 33h, RB3D_DSTCACHE_CTLSTAT Fh, RB3D_ZCACHE_CTLSTAT 5h and WAIT_UNTIL 70000h. The
+interrupt emit is PACKET0 SCRATCH_REG3 = sequence, then GEN_INT_STATUS SW_INT_FIRE. UMS allows 23h only with R100
+microcode (Linux 2.6.32 `radeon_state.c`).
+
+### xf86-video-ati 6.13.1
+
+- 2D through EXA. Composite at 16 bpp on the 7000, no window manager: the server redirects glxgears' depth-32 window.
+  Each update is a 2D copy (GMC 12CC36F3h) of the GL buffer into the window's pixmap, then one 3D_DRAW_IMMD (29h)
+  rectangle (VF_CNTL 000301B8h) sampling the 300x300 ARGB8888 pixmap in video memory (TXFORMAT C6h, NON_POWER2) onto
+  the 16 bpp front buffer (trace).
+- Under KMS the server sets up only "Radeon Textured Video", no overlay adaptor (Xorg log; DDX `radeon_video.c`
+  RADEONInitVideo needs `!kms_enabled` for the overlay). YUY2 and UYVY use unit 0 alone: TXFORMAT 8Ah (VYUY422) and
+  8Bh (YVYU422) with NON_POWER2 [7] and no log2 size, PP_TEX_SIZE (w - 1, h - 1), PP_TEX_PITCH bytes - 32, TXFILTER
+  11100003h (linear, clamp to the last texel, YUV_TO_RGB), PP_CNTL 1010h. YV12 and I420 use three Y8 units, Y full size
+  from coordinate set 0, U and V half size from set 1, PP_CNTL 00107070h (units and stages 0-2, PLANAR_YUV [20]), each
+  stage passing T0's colour; the U plane follows Y, then V (trace; DDX `radeon_textured_videofuncs.c`).
+- R100 Composite and textured video write RE_TOP_LEFT 0 and RE_WIDTH_HEIGHT from the drawable, with PP_CNTL lacking
+  SCISSOR_ENABLE (DDX `radeon_exa_render.c`, `radeon_textured_videofuncs.c`).
+
+Overlay Xv under UMS (DDX `radeon_video.c`, not traced):
+
+| Item | DDX writes |
+| --- | --- |
+| Reset | OV0_KEY_CNTL GRAPHIC_KEY_FN_EQ \| VIDEO_KEY_FN_FALSE \| CMP_MIX_OR; OV0_TEST 0; FCP_CNTL FCP0_SRC_GND; CAP0_TRIG_CNTL 0 |
+| OV0_LIN_TRANS, R100 | 12A00000h, 1990190Eh, 12A0F9C0h, F3000442h, 12A02040h, 175Fh |
+| OV0_LIN_TRANS, RV100 and later | 12A20000h, 198A190Eh, 12A2F9DAh, F2FE0442h, 12A22046h, 175Fh |
+| Gamma | 1.0 at reset (RADEONSetOverlayGamma 0); `gamma_curve_r100` holds the end segments per curve, its 1.1 entry equal to the 7189 trace |
+| Window | x_off 8 added to OV0_Y_X_START and _END on R100 and RV100 (0 on R200 and later) |
+| DISP_MERGE_CNTL | key mode with graphics and overlay alpha from the port attributes (default 255) |
+
+### Mesa 7.7.1 r100 classic DRI
+
+| | Radeon 7200 (R100) | Radeon 7000 (RV100) |
+| --- | --- | --- |
+| GL_RENDERER | "Mesa DRI R100 (R100 5144) 20090101 x86/MMX TCL DRI2", GL 1.3 | "Mesa DRI R100 (RV100 5159) 20090101 x86/MMX NO-TCL DRI2" |
+| Draws | 194204 of 23h, none of 28h, 2Ah or 2Fh | 23h only |
+| 23h dwords | [0] vertex buffer GART address, [1] 0, [2] VTX_FMT, [3] VF_CNTL with the index count in [31:16], then 16-bit indices two a dword | same, no indices |
+| VF_CNTL | 354h: triangle list, indexed, RGBA, Radeon mode, TCL_ENABLE | 164h: triangle list walked as a vertex list, RGBA, Radeon mode, no TCL_ENABLE |
+| VTX_FMT | 80000088h (145139 draws), 80000188h with ST1 (43221), 80000008h (5844) | 80000089h, 80000189h with ST1, 80000008h |
+| TCL state | OUTPUT_VTX_SEL 02100001h; OUTPUT_VTX_FMT 80000089h, 80000189h or 80000009h; MATRIX_SELECT_0 00020001h, _1 05430000h; UCP_VERT_BLEND_CTL 30000001h or 10000001h; LIGHT_MODEL_CTL 00550162h (lighting off); PER_LIGHT_CTL 0; scalars 48-51 1.0 | written anyway: 4.1 M dwords at MMIO 2000h-2FFFh |
+
+One interleaved vertex buffer a draw, where ATI's 7189 driver uses LOAD_VBPNTR arrays (traces). Mesa sends 23h because
+`RADEON_OLD_PACKETS` is 1, and gives the RV100 no hardware TCL (chip_flags 0) (Mesa `radeon_context.h`,
+`radeon_screen.c`). Every PP_CNTL it sends has SCISSOR_ENABLE set (trace; the initial state in Mesa
+`radeon_state_init.c`), the scissor's corners inclusive; Mesa 20.3.5's `radeonEmitScissor` sets or clears the
+bit. RB3D_CNTL is 9107h: blend, plane mask, DITHER_ENABLE, Z, RGB565 (trace).
+
+### Driver bugs and quirks
+
+- Mesa leaves GL_DITHER on, and a blended pixel is dithered again: Enemy Territory's crosshair, whose texels outside
+  its lines have alpha 0, lifts the light sky behind it a step in the dither's pattern, a faint box, as ATI's Radeon
+  SDK note on dithering describes for blended pixels (trace).
+- Mesa writes the TCL state on the RV100, which has none (trace).
+- The relocation NOP after each packet stays in the stream (trace).
+
+### Performance on the model
+
+| Workload, 640x480x16 | Radeon 7000 | Radeon 7200 |
+| --- | --- | --- |
+| Quake III demo four | 31.5 fps | 38.0 fps, 1260 frames, traced or not |
+| Enemy Territory timedemo | 17.3 fps | 23.3 fps |
+
+- glxgears on the 7000: 397 fps at 16 bpp with Composite off (393 under LXDE); with Composite on it gets the depth-32
+  ARGB visual, 380 fps bare and 104 under LXDE; 393 fps at 24 bpp with Composite (traces).
+- x11perf on the 7000: 500x500 copywinwin 2370/s at 16 bpp, 1180/s at 24; fills 4730/s and 2360/s, about 2.4 GB/s of
+  pixel traffic at both depths (traces).
+- Textured Xv: 320x240 frames shown at 640x480 run at 46-55 fps at 16 and 24 bpp (trace).
+
+## Untraced open-source drivers
+
+From source reading only; listed for what they need that the traced drivers do not.
+
+| Driver | Differs from the traced drivers | Source |
+| --- | --- | --- |
+| NetBSD radeonfb (trunk 5c3499d0b59f) | own POST-table interpreter, reading the table revision at header + 0 where xf86 reads header + 4; CLOCK_CNTL_INDEX written as a whole dword and cleared after each PLL write, so it programs PPLL_DIV_0 with DIV_SEL 0; refuses to attach unless BIOS_0_SCRATCH keeps 55555555h and AAAAAAAAh; SURFACE_CNTL SURF_TRANSLATION_DIS; never sets the GMC pitch-offset bits, relying on DEFAULT_PITCH_OFFSET; spins on RB2D_DSTCACHE_CTLSTAT bit 31 with no time-out; TMDS_PLL_CNTL A27h on RV100; AGP_CNTL 00100000h; BUS_CNTL1 F0h | `radeonfb.c`, `radeonfb_bios.c` |
+| Haiku radeon | ring and indirect buffers in PCI GART memory (VRAM gave "serious coherency problems"); RPTR write-back at page + 0, SCRATCH_ADDR page + 32, SCRATCH_UMSK 3Fh; TV-out through a Rage Theater found by VIP ID 4D541002h on channels 0-3; TV FIFO handshake waits for ACK = 1; video DMA through DMA_VID_TABLE_ADDR | Haiku `CP_setup.c`, `theatre_out.c`, `DMA.c` |
+| X.Org kdrive | feeds the primary queue by PIO through the MMIO 1000h-11FCh window, CP_CSQ_CNTL 10000000h (PRIPIO_INDDIS) | kdrive ati driver |
+| Linux 2.4 radeonfb 0.1.4 | PLL programmed by rewriting PPLL_REF_DIV and PPLL_DIV_3 until they read back, no atomic-update handshake; hangs if a field does not read back | `radeonfb.c` |
+| QEMU ati-vga (9751c62358) | RV100 2D only; EDID on GPIO_DVI_DDC; MC_STATUS 5 and RBBM_STATUS 64 where hardware reads 7 and 140h; no PLL, so an ATI x86 BIOS does not POST. A pending CP series needs SCRATCH_REG0-5 ("Xorg starts but quickly hangs" without them) and logs type-3 packets only, so glyphs do not draw; tested on Debian 6.0 with `radeon.modeset=0` | QEMU `hw/display/ati*.c`; "ati-vga: Implement r100 CP engine" |
+
+## Driver flows
+
+| Block | Catalyst 6.2 (98) | 4.13.7189 (98) | XP in-box | Catalyst 6.11, 6.13.3276 (XP) | Linux KMS + Mesa 7.7.1 |
+| --- | --- | --- | --- | --- | --- |
+| CP | PCI GART ring, CSQ_MODE 8, scratch copies | CP packets | ring and IBs, in the AGP window on the 7200 | ring and IBs, NOP padding | ring and IBs, CSQ_MODE 4, CP_CSQ_MODE 4D4Dh |
+| Fences | SCRATCH_REG5 | — | SCRATCH_REG4, WAIT_UNTIL 2D idle | — | scratch, SW_INT_FIRE |
+| 2D | 9Ah, 91h, 92h, 93h, 94h, 95h, 98h | 93h with two glyph headers, register host data | 9Ah, 9Bh, 94h, 19h, 1Eh, 2Ch | as in-box plus 9Ch | EXA |
+| 3D draw | 25h (GL), 29h (D3D) | 28h by index (GL TCL), 2Ah (D3D TCL), 25h | 29h | 25h menu fade | 23h |
+| TCL | none (RV100) | GL and D3D, D3D fog and lights | hardware T&L on the 7200 (3DMark 2000) | hardware T&L on the 7200 (3DMark 2000) | 7200 only |
+| Depth clear | 32h, value at 1C30h and 3230h | 32h with 3FC03FC0h, value at 1C30h only | — | — | — |
+| Flip | — | — | ring CRTC_OFFSET, WAIT_CRTC_PFLIP | — | — |
+| Overlay | — | OV0, gamma 1.1, range keys | — | — | textured Xv |
+
+## Verify
+
+The ctest `ATI.Radeon` runs `ati_radeon_tests` from `tests/video/ati/vid_ati_radeon_test.c`. Functions that hold a
+driver's traced behaviour:
+
+| Test function | Driver behaviour it checks |
+| --- | --- |
+| `config_tests`, `r100_agp_tests` | the 7000's configuration space; CFG_ATI_REV_ID 3 under PCI revision 0 on the 7200 |
+| `mc_channel_tests`, `memory_tests` | the 7200 BIOS's per-channel sizing; MC_STATUS and CONFIG_MEMSIZE as POST reads them |
+| `clock_tests`, `clk_pwrmgt_tests`, `ppll_tests` | the BIOS delay routine c000:6ef9; the 7200 BIOS's memory opcodes 3 and 4; Catalyst 6.2's 640x480 PPLL update |
+| `ddc_tests`, `i2c_tests` | EDID on the VGA pads; the 7189 I2C stop sequence |
+| `config_block_tests`, `dma_tests` | the CONFIG block and DTAQ_AVAIL as the Catalyst 6.2 VXD reads them |
+| `surface_tests`, `display_tests` | Catalyst 6.2's desktop surface and CRTC |
+| `overlay_tests` (with `overlay_gamma_tests`) | the 7189 DirectDraw overlay and its gamma values |
+| `irq_tests` | Linux `r100_irq_set` |
+| `cp_tests`, `cp_wait_tests` | Catalyst's CP start; XP's WAIT_CRTC_PFLIP after a ring flip |
+| `twod_tests`, `clut_tests`, `hostdata32_tests`, `smalltext_tests` | the 7189 mip upload at E309F200h with a 16-byte pitch; XP's LOAD_PALETTE + GMC 5CCC14F2h; XP's GMC 54CC36F2h taskbar; 7189 SMALLTEXT (013804D4h, headers 07080901h/07080109h) |
+| `threed_depth_tests`, `threed_rect_tests`, `threed_pixel_tests` | Z-mask layouts, the 1C30h alias, R100 3FC03FC0h; rectangle corner orders of the 7189, XP and DRM; blend encodings, auxiliary scissors, RE_TOP_LEFT under SCISSOR_ENABLE |
+| `threed_route_tests`, `threed_perspective_tests`, `threed_level_tests`, `threed_dxt_tiled_tests` | Catalyst Quake III's ST_ROUTE, PERSPECTIVE_ENABLE, level tilings and DXT |
+| `threed_bus_texture_tests` | textures outside video memory (XP on the 7200) |
+| `threed_npot_texture_tests`, `threed_yuv_texture_tests`, `threed_planar_yuv_texture_tests` | X's Composite and textured video |
+| `threed_vertex_buffer_tests` | Mesa's and the DRM's draw packets |
+| `tcl_port_tests`, `tcl_draw_tests`, `tcl_clip_tests`, `tcl_guard_tests`, `tcl_fog_tests`, `tcl_light_tests` | the 7189 TCL: ports, Quake III's 2D draw at z = -w, clipping, guard band, Direct3D fog and lights |
+| `engine_time_tests`, `trace_tests` | engines taking time; `BOX_VIDEO_TRACE` |
+
+Environment switches: `BOX_VIDEO_TRACE` logs every register and PLL access (with `fb` in its value, video memory
+too); `RADEON_GFX3D` names the gfx3d backend (default `software`); `RADEON_JIT` sets the span compiler (`1`, `0` or
+`verify`).
+
+## Open hardware checks
+
+| Area | Evidence needed |
+| --- | --- |
+| SMALLTEXT | What the R100 takes from a glyph's second header dword. |
+| Scissor | That the R100 ignores RE_TOP_LEFT while PP_CNTL SCISSOR_ENABLE is clear, and keeps RE_WIDTH_HEIGHT. |
+| Depth clear value | Whether 1C30h/1C34h and 3230h/3234h are one register pair on an R100 and an RV100. |
+| Overlay merge | What DISP_MERGE_CNTL FF000000h (graphics alpha 0, key mode) shows on hardware: the guide reads it as graphics blanked where the key is false. |
+| Overlay gamma | The fixed segments of OV0_GAMMA_SEL 2 between the programmable ends. |
+| R100 revision | CFG_ATI_REV_ID of a retail Radeon 7200; whether its ICD reads "Radeon DDR". |
+| Rage Theater | The 7200's VIP answer, and whether a Theater ID lets XP's first boot switch from VGA. |
+| CLK_PWRMGT_CNTL | MC_BUSY and DLL_READY after POST on an R100 (an M6 reads 00113400h: MC_BUSY 1, DLL_READY 0). |
+| A10h | What MMIO A10h is and when [15:0] reads 3333h on an R100; whether the 7189 driver waits on it. |
+| AMCGPIO | What Catalyst 6.2's 5Ah board id on AMCGPIO selects. |
+| Microcode | Whether any ATI driver reads the CP microcode back. |
+| Unknown registers | Catalyst 6.2's 1D38h, 1D3Ch, 1D60h, 1DBCh, 2D64h, 3260h; XP's 3268h, A0h, A4h, A1Ch. |
+| Composite | The 16 bpp Composite path once drew black; it was not seen again, and the change that fixed it is not known. |
+| UMS | The DRM's UMS CP start and the DDX overlay Xv, traced under `radeon.modeset=0`. |
+| XP hardware T&L | Where 3DMark 2000's time goes on the 7200 under XP. |
+
+## Model choices
+
+- CFG_ATI_REV_ID 3 on the R100: no public R100 register dump; 3 makes the 7189 ICD name a retail board "Radeon DDR",
+  and Linux `radeon_clocks.c` expects an R100 above A13. The RV100 reads 1, from a hardware dump.
+- SMALLTEXT reads two header dwords a glyph on the R100 and takes the geometry from the first.
+- RE_TOP_LEFT applies only while SCISSOR_ENABLE is set; RE_WIDTH_HEIGHT always.
+- 1C30h and 1C34h reach RB3D_DEPTHCLEARVALUE and ZMASKOFFSET, as before HyperZ moved them (Linux commit d524c813).
+- DISP_MERGE_CNTL key mode is a plain key mix; the global alphas are left out.
+- The overlay gamma curve is 1023 · (x / 1023)^(1/γ), as the DDX's segments fit.
+- Neither board carries a Rage Theater, tuner or other multimedia part: I2C address bytes go unacknowledged and the
+  VIP reads ID 0, where the retail 7200 VIVO's Theater would answer 4D541002h.
+- CLK_PWRMGT_CNTL reads MC_BUSY 0 and DLL_READY 1.
+- DMA channels run a table as soon as it is queued: DTAQ_AVAIL reads the queue depth, 2 and 8.
+- Panel, CRTC2, TV-out, capture and undeclared registers keep what is written and read 0 at reset.
+- Cursor mode 1's AND bit XORs the colour onto the screen, as a Windows colour cursor's masks do.
+- Textures outside video memory (AGP, PCI GART) are copied in at each draw packet that samples them.
+
+## Sources
+
+- ATI drivers traced on the model: Catalyst 6.2 for Windows 98/ME (`6-2_wme_dd_cp_30314.exe`,
+  https://drivers.amd.com/drivers/6-2_wme_dd_cp_30314.exe); ATI Radeon 4.13.7189 for Windows 98/ME
+  (https://drivers.amd.com/drivers/old/wmeradeon4137189.exe); Windows XP SP3's in-box `ati2mtag`/`ati2dvag`
+  6.14.10.6462; Catalyst 6.11 pre-R300 legacy for XP/2000
+  (https://drivers.amd.com/drivers/6-11-pre-r300_xp-2k_dd_ccc_wdm_38185.exe); ATI Radeon 6.13.3276 for XP
+  (https://drivers.amd.com/drivers/old/wxpradeon6133276.exe). AMD's server needs a Referer header; The Retro Web holds
+  copies (https://theretroweb.com/chips/4060, https://theretroweb.com/chips/4061). Traces, and RE of `ATI2VXAG.VXD`,
+  `ATI2I9AG.DLL`, `ATIO9XXX.DLL` and `ati2mtag.sys`.
+- Video BIOSes: Radeon 7000 PCI 113-85534-101 (https://archive.org/details/ati-7000-pci-w-25-p-10-soic-8); Radeon
+  64MB DDR VIVO 113-70702-100
+  (https://theretroweb.com/expansioncard/bios/retail-70702-6a33f02cd3bcf613909629.BIN). Traces and RE.
+- ATI Technologies, "Mobility M6 Register Reference Guide", RRG-216M6-00-01OEM Rev 0.01, August 2000: CSQ_MODE, the
+  WAIT_UNTIL conditions, DP_DATATYPE, DST_OFFSET notes, OV0 and DISP_MERGE_CNTL.
+- ATI Radeon SDK: the note on dithering blended pixels. Rage 128 SDK 6.5.1: SMALLTEXT (pp. F-21-F-22).
+- Linux radeon DRM, v2.6.32 (`radeon_cp.c`, `radeon_state.c`, `radeon_irq.c`, `r100.c`) and v6.12 (`r100.c`,
+  `radeon_device.c`): CP start, fences, interrupts, Z-mask clears (https://git.kernel.org); commit d524c813 "drm:
+  radeon hyperz support.." for the clear value's old offsets.
+- xf86-video-ati 6.13.1 (https://xorg.freedesktop.org/releases/individual/driver/): `radeon_video.c`,
+  `radeon_exa_render.c`, `radeon_textured_videofuncs.c`; commit 9243791322 "r200: fixup scissors for DDX".
+- Mesa 7.7.1 (traced) and 20.3.5 (read), classic r100 driver `src/mesa/drivers/dri/radeon/`
+  (https://archive.mesa3d.org/).
+- NetBSD `sys/dev/pci/radeonfb.c` (5c3499d0b59f); Haiku radeon accelerant and kernel driver; X.Org kdrive ati
+  driver; Linux 2.4 radeonfb 0.1.4 (Ani Joshi); QEMU `hw/display/ati.c` (9751c62358) and the unmerged "ati-vga:
+  Implement r100 CP engine" series.
+- Debian 6.0 package versions: https://archive.debian.org/debian/dists/squeeze/.
+- Repository: `src/video/ati/vid_ati_radeon*.c` (the model, with the driver notes in its file headers),
+  `tests/video/ati/vid_ati_radeon_test.c`.

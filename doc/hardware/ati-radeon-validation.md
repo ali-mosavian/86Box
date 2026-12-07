@@ -1,0 +1,93 @@
+# ATI Radeon R100 validation and trace evidence
+
+[Overview](ati-radeon.md) · [Bus and memory](ati-radeon-bus.md) · [Display](ati-radeon-display.md) ·
+[CP](ati-radeon-cp.md) · [2D](ati-radeon-2d.md) · [3D](ati-radeon-3d.md) · [TCL](ati-radeon-tcl.md) ·
+[Drivers](ati-radeon-drivers.md) · Validation
+
+This page lists how the model is checked: the unit tests, the driver traces the chapters are built on, and every
+guest, driver and workload run with its result. The boards are the Radeon 7000 PCI (RV100, `ati_radeon7000_pci`)
+and the Radeon 7200 AGP (R100, `ati_radeon7200_agp`), on the AOpen AX6BC (440BX) with a Pentium II 300 or 450.
+Their ROMs are listed on the [overview](ati-radeon.md#supplied-roms).
+
+## Unit tests
+
+`ctest -R '^ATI\.Radeon$'` runs `tests/video/ati/vid_ati_radeon_test.c` (target `ati_radeon_tests`): both boards
+through their bus hooks, without a guest. Each function checks one block against values from the traces and the
+documents; each fixed gap added a check that failed before its fix.
+
+| Function | Checks |
+| --- | --- |
+| `config_tests`, `r100_agp_tests`, `config_block_tests` | PCI header, BARs, ROM, AGP capability and status, CONFIG_* |
+| `register_tests`, `address_space_tests` | Register file, MM_INDEX, the aperture's repeats, the MC address space |
+| `mc_channel_tests`, `memory_tests` | MEM_CNTL channels, MC_STATUS, CONFIG_MEMSIZE as POST leaves it |
+| `clock_tests`, `ppll_tests`, `clk_pwrmgt_tests` | PLL window, test counter, pixel PLL, clock power management |
+| `ddc_tests`, `i2c_tests` | Open-drain DDC pads and EDID, the hardware I2C master |
+| `surface_tests` | SURFACE_CNTL and SURFACE0-7: byte swaps and tiled CPU access |
+| `display_tests` | Extended CRTC, pitch, offset, palette, cursor, scanout |
+| `overlay_tests`, `overlay_gamma_tests` | OV0 lock, flip, window, transform (S3.11 and S3.8), keys, gamma unit |
+| `irq_tests`, `dma_tests` | GEN_INT_CNTL/STATUS, vblank and vline, bus-master DMA |
+| `cp_tests`, `cp_wait_tests` | Ring, indirect buffers, microcode RAM, PM4 types, WAIT_UNTIL, scratch writeback |
+| `twod_tests`, `clut_tests`, `hostdata32_tests`, `smalltext_tests` | 2D engine, LOAD_PALETTE, 32 bpp host data scissor, SMALLTEXT headers |
+| `threed_setup_tests` … `threed_vertex_buffer_tests` (17 functions) | Setup, threads, depth and Z-mask, rectangles, pixel pipe, textures, routes, combine units, AGP textures, mip levels, DXT and tiling, YUV and NPOT textures, planar YUV, perspective, vertex buffers |
+| `tcl_port_tests`, `tcl_draw_tests`, `tcl_clip_tests`, `tcl_guard_tests`, `tcl_fog_tests`, `tcl_light_tests` | TCL memories, transform, clipping, guard band, fog, lighting |
+| `engine_time_tests` | The time the 2D and 3D engines take, the CP hold |
+| `trace_tests` | `BOX_VIDEO_TRACE` output and loop folding |
+
+`RADEON_JIT=verify` draws through both gfx3d's span compiler and its interpreter, on one thread, compares the bytes
+and keeps the interpreter's; `RADEON_JIT=0` turns the compiler off. `RADEON_GFX3D` picks the gfx3d backend. Under
+`verify` the two threads checks in `threed_threads_tests` fail, as they need two threads.
+
+## Driver traces
+
+`BOX_VIDEO_TRACE=1` logs every register, PLL, I/O, VGA and command-processor access with the guest's code address;
+`fb` in the value adds video memory. Repeated access loops are folded into one line with a count. The chapters'
+driver facts come from these traces, read by packet and register tallies and by following one frame's packets.
+
+| OS and driver | Board | Workload traced |
+| --- | --- | --- |
+| Video BIOS 113-85534-101 | 7000 | POST |
+| Windows 98 SE, Catalyst 6.2 | 7000 | Install boots, desktop at 8 bpp, Quake III demo four (OpenGL), 3DMark99 (Direct3D) |
+| Windows 98 SE, ATI 4.13.7189 | 7200 | Boot and the monitor wizard, Quake III demo four (OpenGL through the TCL), 3DMark 2000 Game 1 (Direct3D hardware T&L), a DirectDraw YUY2 overlay probe |
+| Windows XP SP3, in-box 6.14.10.6462 | 7000, 7200 | First and second boot, desktop, DxDiag's DirectDraw and Direct3D 7, 8 and 9 tests |
+| Windows XP SP3, Catalyst 6.11 and 6.13.3276 | 7000, 7200 | Installs and first boots: every undeclared register touched |
+| Debian 6.0, radeon KMS, xf86-video-ati 6.13.1, Mesa 7.7.1 | 7000, 7200 | X at 16 and 24 bpp, Composite, Xv textured video, Quake III and Enemy Territory timedemos |
+
+## Driver and workload matrix
+
+Results on the current model unless a build is named. Scores are the guest's own, at the emulated CPU's speed.
+
+| OS and driver | Board | Workload | Result |
+| --- | --- | --- | --- |
+| Video BIOS | 7000, 7200 | POST | Passes; on the 7000 it takes 1.4 s of host time |
+| Win98 SE, Catalyst 6.2 | 7000 | Desktop at 8 bpp; Start menu, Notepad, Explorer drag and maximise | Right: fills, blits, SMALLTEXT, host data, halftone XOR outline |
+| Win98 SE, Catalyst 6.2 | 7000 | 3DMark99 Max, 800x600 | Runs to its score: 2037 3DMarks, 2591 CPU 3DMarks |
+| Win98 SE, Catalyst 6.2 | 7000 | Quake III demo four | Textured, lightmapped, sky and effects right |
+| Win98 SE, ATI 4.13.7189 | 7200 | Boot, monitor wizard, desktop | Right |
+| Win98 SE, ATI 4.13.7189 | 7200 | Quake III demo four through the TCL | Right: 1260 frames, 40.8 fps; GL_RENDERER "Radeon DDR x86" |
+| Win98 SE, ATI 4.13.7189 | 7200 | 3DMark 2000, 1024x768x16, hardware T&L | Game 1 lit, fogged, shadows; Game 2 low detail 91.8 fps on its counter; Game 2 corner clipping fixed in 5e35710198 |
+| Win98 SE, ATI 4.13.7189 | 7200 | DirectDraw overlay, 320x240 YUY2 | Bars at the destination, keyed |
+| WinXP SP3, in-box | 7000 | Desktop at 640x480 to 1024x768, 16 and 32 bpp; DxDiag | Right; DirectDraw and Direct3D 7, 8, 9 pass |
+| WinXP SP3, in-box | 7200 | First boot | Stays on VGA at the welcome logo for 900 emulated s; the second boot reaches the desktop in 75 s ([Drivers](ati-radeon-drivers.md)) |
+| WinXP SP3, in-box | 7200 | Modes, DxDiag | Pass, Direct3D 7 with its texture in the AGP aperture |
+| WinXP SP3, Catalyst 6.11 | 7000 | Modes, DxDiag, 3DMark 2000 (software T&L), Need for Speed III, Quake III | Pass; 3DMark 2000: 937 3DMarks in 536 emulated s |
+| WinXP SP3, Catalyst 6.11 and 6.13.3276, in-box | 7200 | Modes, DxDiag | Pass |
+| WinXP SP3, Catalyst 6.11 | 7200 | 3DMark 2000, 1024x768x16, hardware T&L | Runs to its score: 2667 3DMarks in 462 emulated s (36 minutes of host time); Game 2 drawn right after 5e35710198 |
+| Debian 6.0, KMS, EXA | 7000 | x11perf 500x500 copy and fill | 2370 and 4730/s at 16 bpp, 1180 and 2360/s at 24 bpp |
+| Debian 6.0, KMS, Mesa r100 | 7000 | glxgears | 397 fps at 16 bpp, 393 at 24; with Composite at 16 bpp the depth-32 window composites right, 378 fps |
+| Debian 6.0, KMS, textured video | 7000 | Xv YUY2, UYVY, YV12, I420 at 16 and 24 bpp | Right; 320x240 frames at 640x480, 46 to 55 fps |
+| Debian 6.0, KMS, Mesa r100 (no TCL) | 7000 | Quake III demo four, Enemy Territory demo, 640x480x16 | 31.5 fps; 17.3 fps |
+| Debian 6.0, KMS, Mesa r100 (TCL) | 7200 | The same | 38.0 fps; 23.3 fps |
+
+### Open compatibility checks
+
+- 3DMark 2000 with hardware T&L under XP's in-box driver and Catalyst 6.13.3276 on the 7200: not rerun since the
+  Catalyst 6.11 run finished; their earlier runs shared a loaded host.
+- The DDX's overlay Xv adaptor under UMS (`radeon.modeset=0`): not yet run.
+- The Composite black screen at 16 bpp seen on early builds is gone; which change fixed it is not bisected.
+
+## Reproducing a run
+
+Install the board's ROM ([overview](ati-radeon.md#supplied-roms)), pick the board in the machine's Display
+settings, and install the driver from its own package: Catalyst 6.2 and 4.13.7189 from their Windows 98 installers,
+Catalyst 6.11 and 6.13.3276 from theirs on XP SP3, or let XP's Plug and Play pick the in-box driver. For a trace,
+start the emulator with `BOX_VIDEO_TRACE=1` and expect several GB a minute under 3D.
