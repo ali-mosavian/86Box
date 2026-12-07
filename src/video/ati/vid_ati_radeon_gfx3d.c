@@ -32,9 +32,14 @@
  *          GART, is copied in through the memory controller at each draw
  *          packet that samples it (vid_ati_stage.c), its whole chain.
  *
- *          The rasterizer draws inside RE_TOP_LEFT and RE_WIDTH_HEIGHT,
- *          its bottom-right corner inclusive, always (modelled), and
- *          inside each auxiliary scissor AUX_SCISSOR_CNTL enables
+ *          The rasterizer draws inside RE_WIDTH_HEIGHT, its bottom-right
+ *          corner inclusive, and from RE_TOP_LEFT while PP_CNTL's
+ *          SCISSOR_ENABLE [1] is set, else from 0, 0. Catalyst clears the
+ *          bit with a small draw's corner left in RE_TOP_LEFT and draws
+ *          the scene after it (3DMark2000); the DDX leaves the bit clear
+ *          so as not to write RE_TOP_LEFT, the scissor still on [3];
+ *          Mesa sets it in every PP_CNTL. It draws inside each auxiliary
+ *          scissor AUX_SCISSOR_CNTL enables
  *          (SCISSOR_ENABLE_n [28 + n]), or outside it when EXCLUSIVE_n
  *          [24 + n] is set, its corners inclusive (Catalyst sets
  *          SCISSOR_BR_0 to 17F01FFh for 512x384).
@@ -62,6 +67,10 @@
  *          [2] xf86-video-ati 6.13.1, src/radeon_textured_videofuncs.c
  *              (the R100 textured video: the 4:2:2 formats, and the
  *              planar ones through three units under PLANAR_YUV).
+ *
+ *          [3] xf86-video-ati, commit 9243791322 "r200: fixup scissors
+ *              for DDX" (Dave Airlie, 2009): SCISSOR_ENABLE off "save[s]
+ *              us emitting R200_RE_TOP_LEFT".
  *
  * Authors: Ali Mosavian
  *
@@ -253,15 +262,26 @@ corner(uint32_t v, int *x, int *y)
     *y = (int) ((v >> 16) & 0x7ff);
 }
 
+/* The rasterizer's window, its right and bottom exclusive: from
+   RE_TOP_LEFT while PP_CNTL's SCISSOR_ENABLE is set, else from 0, 0, to
+   RE_WIDTH_HEIGHT. */
+static void
+window(const radeon_t *dev, int *left, int *top, int *right, int *bottom)
+{
+    *left = *top = 0;
+    if (reg(dev, R3D_PP_CNTL) & PP_SCISSOR)
+        corner(reg(dev, R3D_RE_TOP_LEFT), left, top);
+    corner(reg(dev, R3D_RE_WIDTH_HEIGHT), right, bottom);
+    (*right)++;
+    (*bottom)++;
+}
+
 static void
 clipping(const radeon_t *dev, gfx3d_state_t *st)
 {
     const uint32_t aux = reg(dev, R3D_AUX_SCISSOR_CNTL);
 
-    corner(reg(dev, R3D_RE_TOP_LEFT), &st->clip_left, &st->clip_top);
-    corner(reg(dev, R3D_RE_WIDTH_HEIGHT), &st->clip_right, &st->clip_bottom);
-    st->clip_right++;
-    st->clip_bottom++;
+    window(dev, &st->clip_left, &st->clip_top, &st->clip_right, &st->clip_bottom);
     for (unsigned n = 0; n < R3D_SCISSORS; n++) {
         gfx3d_clip_rect_t *r;
 
@@ -814,12 +834,11 @@ radeon_gfx3d_clear_depth(radeon_t *dev, int left, int top, int right, int bottom
     int            r, b;
 
     memset(&fill, 0, sizeof(fill));
-    corner(reg(dev, R3D_RE_TOP_LEFT), &fill.left, &fill.top);
-    corner(reg(dev, R3D_RE_WIDTH_HEIGHT), &r, &b);
+    window(dev, &fill.left, &fill.top, &r, &b);
     fill.left   = MAX(fill.left, left);
     fill.top    = MAX(fill.top, top);
-    fill.right  = MIN(r + 1, right);
-    fill.bottom = MIN(b + 1, bottom);
+    fill.right  = MIN(r, right);
+    fill.bottom = MIN(b, bottom);
     if ((fill.left >= fill.right) || (fill.top >= fill.bottom)
         || !radeon_mc_vram(dev, reg(dev, R3D_RB3D_DEPTHOFFSET) & ~0xfu, &off))
         return (gfx3d_coverage_t) { 0, 0 };

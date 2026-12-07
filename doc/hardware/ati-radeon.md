@@ -311,8 +311,13 @@ file and the PLL file; a register no table names keeps what is written.
     PP_FOG_COLOR by the diffuse or specular alpha, the alpha test
     (PP_MISC), RB3D_BLENDCNTL in GL's factor encoding (32 to 42) or
     D3DBLEND's (1 to 13), RB3D_PLANEMASK, dither. It draws inside
-    RE_TOP_LEFT to RE_WIDTH_HEIGHT and inside, or outside, each enabled
-    auxiliary scissor, their corners inclusive. Colour: ARGB1555,
+    RE_WIDTH_HEIGHT and inside, or outside, each enabled auxiliary
+    scissor, their corners inclusive, and from RE_TOP_LEFT only while
+    PP_CNTL's SCISSOR_ENABLE is set. Catalyst clears the bit with a
+    small draw's corner left in RE_TOP_LEFT and draws 3DMark 2000's
+    Game 2 scene after it: read always, the scene was drawn only below
+    and right of that corner. The DDX's r200 code clears the bit so as
+    not to write RE_TOP_LEFT; Mesa sets it in every PP_CNTL. Colour: ARGB1555,
     RGB565, ARGB8888, RGB332, Y8, ARGB4444, in rows or tiled. Depth: 16,
     24 with 8 of stencil, or 32 bits, in rows.
   - Textures: units 0 and 1, every TXFORMAT format but RGBA8888.

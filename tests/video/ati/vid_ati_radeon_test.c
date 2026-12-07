@@ -2264,6 +2264,22 @@ threed_pixel_tests(void)
     CHECK(px(15, 15) == 0xffff && px(9, 10) == 0x001f && px(20, 19) == 0x001f);
     wr(R3D_AUX_SCISSOR_CNTL, 0);
 
+    /* RE_TOP_LEFT under PP_CNTL's SCISSOR_ENABLE only, RE_WIDTH_HEIGHT
+       always: Catalyst 7189 clears the bit with a small draw's corner
+       left in RE_TOP_LEFT, then draws 3DMark2000's scene (register
+       snapshots). */
+    memset(&dev->svga.vram[R3D_COLOR], 0, 256 * 256 * 2);
+    wr(R3D_RE_TOP_LEFT, (10u << 16) | 10);
+    wr(R3D_RE_WIDTH_HEIGHT, (19u << 16) | 19);
+    wr(R3D_PP_CNTL, PP_SCISSOR);
+    d3d_triangle(0.0f, 0.0f, 100.0f, 0.5f, 0xffffffff);
+    CHECK(px(10, 10) == 0xffff && px(19, 19) == 0xffff && px(9, 10) == 0 && px(10, 9) == 0 && px(20, 19) == 0);
+    wr(R3D_PP_CNTL, 0);
+    d3d_triangle(0.0f, 0.0f, 100.0f, 0.5f, 0xff0000ff);
+    CHECK(px(5, 5) == 0x001f && px(19, 19) == 0x001f && px(20, 19) == 0 && px(19, 20) == 0);
+    wr(R3D_RE_TOP_LEFT, 0);
+    wr(R3D_RE_WIDTH_HEIGHT, (255u << 16) | 255);
+
     /* Direct3D's fog in the specular alpha, towards PP_FOG_COLOR. */
     wr(R3D_PP_CNTL, PP_FOG);
     wr(R3D_PP_FOG_COLOR, 0x060000ff);

@@ -164,6 +164,7 @@
 #define VF_NUM_SHIFT  16
 
 /* PP_CNTL */
+#define PP_SCISSOR         0x00000002 /* RE_TOP_LEFT clips */
 #define PP_TEX_ENABLE(u)   (0x00000010u << (u))
 #define PP_BLEND_ENABLE(u) (0x00001000u << (u))
 #define PP_PLANAR_YUV      0x00100000 /* units 1 and 2 give unit 0 its U and V */
