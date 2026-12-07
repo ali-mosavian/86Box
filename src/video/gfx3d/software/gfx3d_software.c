@@ -193,6 +193,15 @@ software_deferred(const void *priv)
 }
 
 static void
+software_held_reads(const void *priv, gfx3d_extent_t *reads)
+{
+    const software_t *sw = (const software_t *) priv;
+
+    if (sw->batch)
+        gfx3d_batch_sampled(sw->batch, reads);
+}
+
+static void
 software_set_threads(void *priv, int threads)
 {
     software_t *sw = (software_t *) priv;
@@ -224,6 +233,7 @@ const gfx3d_backend_ops_t gfx3d_software_ops = {
     .blit_line         = software_blit_line,
     .blit_triangle     = software_blit_triangle,
     .deferred          = software_deferred,
+    .held_reads        = software_held_reads,
     .set_threads       = software_set_threads,
     .set_jit           = software_set_jit
 };

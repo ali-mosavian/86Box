@@ -340,6 +340,15 @@ gfx3d_batch_pending(const gfx3d_batch_t *b)
     return b->draw_count;
 }
 
+void
+gfx3d_batch_sampled(const gfx3d_batch_t *b, gfx3d_extent_t *sampled)
+{
+    const int some = b->draw_count && (b->sampled.hi > b->sampled.lo);
+
+    sampled->offset = some ? (uint32_t) b->sampled.lo : 0;
+    sampled->size   = some ? (uint32_t) (b->sampled.hi - b->sampled.lo) : 0;
+}
+
 /* The state as stored: st with its palettes in the stored copy's. Equal byte for byte means the same draw state. */
 static int
 same_state(const stored_state_t *s, const gfx3d_state_t *st)

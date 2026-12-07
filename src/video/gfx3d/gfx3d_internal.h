@@ -22,6 +22,12 @@
 #include <stddef.h>
 #include <86box/gfx3d.h>
 
+/* Bytes of memory from offset on. */
+typedef struct gfx3d_extent_t {
+    uint32_t offset;
+    uint32_t size;
+} gfx3d_extent_t;
+
 typedef struct gfx3d_backend_ops_t {
     /* The backend's state over the memory; NULL when the host cannot run it. */
     void *(*init)(const gfx3d_memory_t *mem);
@@ -50,6 +56,9 @@ typedef struct gfx3d_backend_ops_t {
     int (*blit_triangle)(void *priv, const gfx3d_blit_t *op, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
                          const gfx3d_vertex_t *v2, float pixel_center);
     int (*deferred)(const void *priv);                                     /* NULL: draws immediately */
+    /* the bytes of the memory drawn to that held draws read as they are drawn, as a software batch samples its
+       textures, empty for none; NULL: held drawing read what it needs as it was held */
+    void (*held_reads)(const void *priv, gfx3d_extent_t *reads);
     void (*transfers)(const void *priv, gfx3d_transfers_t *transfers);     /* NULL: costs nothing */
     void (*set_threads)(void *priv, int threads);                          /* NULL: one thread */
     void (*set_jit)(void *priv, gfx3d_jit_mode_t mode);                    /* NULL: never compiles */
@@ -138,12 +147,8 @@ extern unsigned int gfx3d_clip_runs(const gfx3d_clip_rect_t *rects, unsigned int
 
 /* The memory a renderer draws in. */
 extern const gfx3d_memory_t *gfx3d_renderer_memory(const gfx3d_renderer_t *renderer);
-
-/* Bytes of memory from offset on. */
-typedef struct gfx3d_extent_t {
-    uint32_t offset;
-    uint32_t size;
-} gfx3d_extent_t;
+/* The bytes of the memory drawn to that the renderer's held draws read as they are drawn, empty for none. */
+extern void gfx3d_held_reads(const gfx3d_renderer_t *renderer, gfx3d_extent_t *reads);
 
 /* The bytes of the memory drawn to, of size bytes, that a blit writes (dst) and reads of its source (src), within
    the clip bounds: its rectangles', or its line's when walk is not NULL; for a buffer that wraps, modulo the size,
@@ -327,6 +332,8 @@ extern void           gfx3d_batch_draw_line(gfx3d_batch_t *batch, const gfx3d_st
 /* Draws the batch into video memory and empties it. */
 extern void         gfx3d_batch_flush(gfx3d_batch_t *batch);
 extern unsigned int gfx3d_batch_pending(const gfx3d_batch_t *batch); /* draws waiting */
+/* The bytes of video memory the batch's draws sample, empty for none. */
+extern void gfx3d_batch_sampled(const gfx3d_batch_t *batch, gfx3d_extent_t *sampled);
 /* Whether work drawn at once that writes bytes written and reads bytes read of video memory needs the batch drawn
    first: it reads bytes the batch's draws write, or writes bytes they read or write. written_memory and read_memory:
    the memories of their own of the buffers it writes and reads, NULL for none. */

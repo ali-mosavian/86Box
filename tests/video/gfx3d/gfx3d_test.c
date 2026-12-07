@@ -699,6 +699,58 @@ test_guard(void)
     }
 }
 
+/* A guard over a renderer whose held draws read their textures' bytes as they are drawn: a CPU access to a texture a
+   held draw samples, outside its buffers' rows, puts the draw in memory first, so a store after it changes no pixel
+   drawn before; an access past both passes. */
+static void
+test_guard_sampled(void)
+{
+    const gfx3d_vertex_t v[3]     = { vertex(0, 0, 0.0f, 0xffffffff), vertex(16, 0, 0.0f, 0xffffffff),
+                                      vertex(0, 16, 0.0f, 0xffffffff) };
+    const uint32_t       tex      = 20 * PITCH; /* a 4x4 RGB565 texture on row 20, past the clip */
+    gfx3d_renderer_t    *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    gfx3d_guard_t       *guard;
+    gfx3d_state_t        st;
+
+    if (!renderer)
+        return;
+    gfx3d_renderer_set_threads(renderer, 4);
+    guard = gfx3d_guard_create(renderer, GFX3D_GUARD_SAME_THREAD, NULL, NULL, NULL);
+    CHECK(guard != NULL);
+    if (!guard) {
+        gfx3d_renderer_close(renderer);
+        return;
+    }
+    memset(vram, 0, sizeof(vram));
+    for (int i = 0; i < 16; i++) {
+        vram[tex + i * 2]     = 0xe0; /* green, 07E0h */
+        vram[tex + i * 2 + 1] = 0x07;
+    }
+    state_rgb565(&st);
+    st.clip_bottom      = 16;
+    st.textures         = 1;
+    st.texture_function = GFX3D_TEX_MODULATE;
+    small_texture(&st.texture[0], tex);
+    gfx3d_guard_take(guard);
+    gfx3d_draw(renderer, &st, &v[0], &v[1], &v[2], 0.5f);
+    gfx3d_guard_drew(guard, &st, 0, 15);
+    gfx3d_guard_give(guard);
+    if (gfx3d_guard_holds(guard)) { /* worker threads on this host */
+        gfx3d_guard_cpu_access(guard, 28 * PITCH, 2);
+        CHECK(gfx3d_guard_holds(guard));
+        gfx3d_guard_cpu_access(guard, tex, 32);
+        CHECK(!gfx3d_guard_holds(guard));
+        for (int i = 0; i < 16; i++) {
+            vram[tex + i * 2]     = 0x00; /* red, F800h */
+            vram[tex + i * 2 + 1] = 0xf8;
+        }
+        gfx3d_guard_synchronize(guard);
+        CHECK(pixel(2, 2) == 0x07e0);
+    }
+    gfx3d_guard_close(guard);
+    gfx3d_renderer_close(renderer);
+}
+
 /* A triangle tells the guard the rows its vertices span and a row past each; vertices past the clip, or not numbers,
    the clip's edges, and a triangle below it nothing. */
 static void
@@ -9633,6 +9685,7 @@ main(void)
     test_huge_triangle_covers_the_clip();
     test_coverage();
     test_guard();
+    test_guard_sampled();
     test_guard_drew_triangle();
     test_dither_full_range();
     test_dither_rage_pro();

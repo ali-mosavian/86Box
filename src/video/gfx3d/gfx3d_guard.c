@@ -12,11 +12,13 @@
  *          After each draw, fill or blit the guard learns the bytes it
  *          changed and, while the renderer holds drawing back, the bytes
  *          it may hold: the clip rows of a draw's colour and depth
- *          buffers, a fill's or blit's own, since the renderer last held
- *          nothing. A CPU access outside them costs two compares; one
- *          inside, before a read or a store, synchronizes just its
- *          bytes, so a store lands after the drawing over them and a
- *          GPU copy's write-back does not put the old bytes back. The
+ *          buffers, a fill's or blit's own, and the bytes held draws
+ *          still read, as a software batch samples its textures as it
+ *          draws, since the renderer last held nothing. A CPU access
+ *          outside them costs two compares; one inside, before a read
+ *          or a store, synchronizes just its bytes, so a store lands
+ *          after the drawing over them, or reading them, and a GPU
+ *          copy's write-back does not put the old bytes back. The
  *          colour drawn is told to the owner once it is in memory: all
  *          of it when nothing is held any more, and the bytes an access
  *          synchronized while the rest wait.
@@ -167,10 +169,13 @@ rows_of(const gfx3d_buffer_t *b, unsigned int bytes, int y0, int y1, uint64_t *b
 }
 
 /* After an operation that changed [begin, end), shown when color, and may hold [hold_begin, hold_end) back: the
-   bytes told drawn once in memory, and while the renderer holds drawing those the CPU's accesses wait for. */
+   bytes told drawn once in memory, and while the renderer holds drawing those the CPU's accesses wait for, with the
+   bytes its held draws still read, such as the textures a software batch samples as it draws. */
 static void
 wrote(gfx3d_guard_t *g, uint64_t begin, uint64_t end, int color, uint64_t hold_begin, uint64_t hold_end)
 {
+    gfx3d_extent_t reads;
+
     if (color && (begin < end))
         widen(&g->dirty_lo, &g->dirty_hi, begin, end);
     if (!gfx3d_deferred(g->renderer)) {
@@ -186,6 +191,9 @@ wrote(gfx3d_guard_t *g, uint64_t begin, uint64_t end, int color, uint64_t hold_b
     }
     if (hold_begin < hold_end)
         guard_bytes(g, hold_begin, hold_end);
+    gfx3d_held_reads(g->renderer, &reads);
+    if (reads.size)
+        guard_bytes(g, reads.offset, (uint64_t) reads.offset + reads.size);
     set_live(g, 1);
 }
 

@@ -118,6 +118,15 @@ gfx3d_renderer_memory(const gfx3d_renderer_t *renderer)
 }
 
 void
+gfx3d_held_reads(const gfx3d_renderer_t *renderer, gfx3d_extent_t *reads)
+{
+    reads->offset = 0;
+    reads->size   = 0;
+    if (renderer->ops->held_reads)
+        renderer->ops->held_reads(renderer->priv, reads);
+}
+
+void
 gfx3d_renderer_set_threads(gfx3d_renderer_t *renderer, int threads)
 {
     if (renderer->ops->set_threads)
