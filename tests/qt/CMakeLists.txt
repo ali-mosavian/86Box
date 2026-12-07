@@ -235,9 +235,10 @@ target_link_libraries(machine_follow_tests PRIVATE global_config_harness GTest::
 add_test(NAME MachineUi.FollowTheApp COMMAND machine_follow_tests)
 
 # The emulator's bindings as a machine's window takes them
-add_executable(machine_commands_tests machine_commands_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_shortcuts.cpp)
-target_include_directories(machine_commands_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include)
-target_link_libraries(machine_commands_tests PRIVATE global_config_harness Qt6::Gui GTest::gtest GTest::gtest_main)
+add_executable(machine_commands_tests machine_commands_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_shortcuts.cpp
+    ${CMAKE_SOURCE_DIR}/src/accel_defaults.c)
+target_include_directories(machine_commands_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/qt/quick ${CMAKE_SOURCE_DIR}/src/include)
+target_link_libraries(machine_commands_tests PRIVATE Qt6::Gui GTest::gtest GTest::gtest_main)
 add_test(NAME MachineUi.Commands COMMAND machine_commands_tests)
 
 # The pages a machine's window asks the app for, on a fake machine

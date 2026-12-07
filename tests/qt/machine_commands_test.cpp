@@ -17,6 +17,7 @@
 #include <gtest/gtest.h>
 
 #include <QKeyEvent>
+#include <QMap>
 #include <QStringList>
 
 #include "qt_machine_shortcuts.hpp"
@@ -36,6 +37,41 @@ names(const QList<Accelerator> &table)
     return list;
 }
 
+}
+
+/* The keys every command has until the user sets others, as the All
+   shortcuts list was approved: Ctrl reads as Command on macOS. Keys the
+   list leaves "Not set" are none. */
+TEST(MachineCommands, TheDefaultsAreTheApprovedKeys)
+{
+    const QMap<QString, QString> approved = {
+        { "fullscreen",           "Ctrl+Alt+Return" },
+        { "toggle_ui_fullscreen", "Ctrl+Alt+M"      },
+        { "pause",                "Ctrl+Alt+P"      },
+        { "release_mouse",        "Ctrl+End"        },
+        { "send_ctrl_alt_del",    "Ctrl+Alt+Home"   },
+        { "send_ctrl_alt_esc",    ""                },
+        { "screenshot",           "Ctrl+F11"        },
+        { "raw_screenshot",       "Ctrl+Shift+F11"  },
+        { "copy_screenshot",      ""                },
+        { "copy_raw_screenshot",  ""                },
+        { "paste_as_typing",      "Ctrl+Shift+V"    },
+        { "hard_reset",           ""                },
+        { "fast_forward",         "Ctrl+F12"        },
+        { "force_interpretation", ""                },
+        { "next_disk",            "Ctrl+PgDown"     },
+        { "command_palette",      "Ctrl+K"          },
+        { "change_hardware",      "Ctrl+E"          },
+    };
+    int found = 0;
+    for (const accelKey &binding : def_acc_keys) {
+        const QString name = QString::fromUtf8(binding.name);
+        if (approved.contains(name)) {
+            found++;
+            EXPECT_EQ(QKeySequence(QString::fromUtf8(binding.seq)), QKeySequence(approved.value(name))) << binding.name << " has " << binding.seq;
+        }
+    }
+    EXPECT_EQ(found, approved.size());
 }
 
 TEST(MachineCommands, TheWindowTakesItsOwnBindingsOnly)
@@ -59,7 +95,7 @@ TEST(MachineCommands, TheLibrarysKeysGiveNoCommand)
         const QKeyEvent press(QEvent::KeyPress, key, Qt::ControlModifier);
         EXPECT_EQ(shortcuts.command(&press).toStdString(), "") << key;
     }
-    const QKeyEvent pause(QEvent::KeyPress, Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier);
+    const QKeyEvent pause(QEvent::KeyPress, Qt::Key_P, Qt::ControlModifier | Qt::AltModifier);
     EXPECT_EQ(shortcuts.command(&pause).toStdString(), "pause");
 
     const QVariantMap shown = shortcuts.shown();
@@ -74,8 +110,8 @@ TEST(MachineCommands, MacOSsOwnFullScreenKeyWorksToo)
 {
     // Qt's Control is the Command key on macOS, and its Meta the Control key
     const QKeyEvent own(QEvent::KeyPress, Qt::Key_F, Qt::ControlModifier | Qt::MetaModifier);
-    const QKeyEvent set(QEvent::KeyPress, Qt::Key_PageUp, Qt::ControlModifier | Qt::AltModifier);
-    const QString   setShown = MachineShortcuts::text(QKeySequence(QStringLiteral("Ctrl+Alt+PgUp")));
+    const QKeyEvent set(QEvent::KeyPress, Qt::Key_Return, Qt::ControlModifier | Qt::AltModifier);
+    const QString   setShown = MachineShortcuts::text(QKeySequence(QStringLiteral("Ctrl+Alt+Return")));
 
     const MachineShortcuts mac(MachineShortcuts::machineWindowTable(def_acc_keys, NUM_ACCELS, Host::System::MacOS));
     EXPECT_EQ(mac.command(&own).toStdString(), "fullscreen");
@@ -108,9 +144,9 @@ TEST(MachineCommands, SystemMenusGetTheKeysTheUserSet)
 {
     const MachineShortcuts mac(MachineShortcuts::machineWindowTable(def_acc_keys, NUM_ACCELS, Host::System::MacOS));
     const QVariantMap      keys = mac.sequences();
-    EXPECT_EQ(keys.value(QStringLiteral("fullscreen")).toString().toStdString(), "Ctrl+Alt+PgUp");
-    EXPECT_EQ(keys.value(QStringLiteral("pause")).toString().toStdString(), "Ctrl+Shift+P");
-    EXPECT_EQ(keys.value(QStringLiteral("send_ctrl_alt_del")).toString().toStdString(), "Ctrl+F12");
+    EXPECT_EQ(keys.value(QStringLiteral("fullscreen")).toString().toStdString(), "Ctrl+Alt+Return");
+    EXPECT_EQ(keys.value(QStringLiteral("pause")).toString().toStdString(), "Ctrl+Alt+P");
+    EXPECT_EQ(keys.value(QStringLiteral("send_ctrl_alt_del")).toString().toStdString(), "Ctrl+Alt+Home");
     for (const char *name : { "command_palette", "change_hardware", "next_disk" })
         EXPECT_FALSE(keys.contains(QLatin1String(name))) << name;
 }

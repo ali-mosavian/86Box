@@ -67,7 +67,9 @@ int    default_fixed_size_x = 640;
 int    default_fixed_size_y = 480;
 
 struct accelKey acc_keys[NUM_ACCELS];
-/* The emulator's bindings, but for the last: one the table names nowhere */
+/* Bindings shaped as the emulator's, with keys of the tests' own, and last
+   one the table names nowhere; the emulator's defaults are in
+   accel_defaults.c */
 struct accelKey def_acc_keys[NUM_ACCELS] = {
     { .name = "send_ctrl_alt_del",    .desc = "Send Control+Alt+Del",     .seq = "Ctrl+F12",        .where = ACCEL_MACHINE_WINDOW },
     { .name = "send_ctrl_alt_esc",    .desc = "Send Control+Alt+Escape",  .seq = "Ctrl+F10",        .where = ACCEL_MACHINE_WINDOW },

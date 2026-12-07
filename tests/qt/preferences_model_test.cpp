@@ -255,6 +255,8 @@ TEST(Shortcuts, KeyPressesMakeSequences)
     EXPECT_EQ(Shortcuts::sequenceOf(Qt::Key_Control, Qt::ControlModifier), QString());
 
     EXPECT_EQ(Shortcuts::keysOf(QStringLiteral("Ctrl+Alt+PgUp")), QStringLiteral("Ctrl Alt PgUp"));
+    // The main Enter key is Enter on a PC's keyboard, not Qt's "Return"
+    EXPECT_EQ(Shortcuts::keysOf(QStringLiteral("Ctrl+Alt+Return")), QStringLiteral("Ctrl Alt Enter"));
     EXPECT_EQ(Shortcuts::keysOf(QString()), QString());
 
     EXPECT_TRUE(Shortcuts::reserved(QStringLiteral("Alt+Tab")));

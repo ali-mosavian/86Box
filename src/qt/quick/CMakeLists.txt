@@ -376,6 +376,7 @@ target_sources(bbquick PRIVATE
     qt_quick_about.hpp
     qt_quick_preferences.cpp
     qt_quick_preferences.hpp
+    qt_quick_keyname.hpp
     qt_quick_shortcuts.cpp
     qt_quick_shortcuts.hpp
 )

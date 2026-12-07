@@ -71,6 +71,14 @@ TEST(MachineShortcuts, NeverMatchesAKeyEventWithoutAKey)
     EXPECT_FALSE(shortcuts.gives(&none, QStringLiteral("nmi")));
 }
 
+/* The main Enter key is Enter on a PC's keyboard, as on the keypad, not
+   Qt's "Return" */
+TEST(MachineShortcuts, CallsTheEnterKeyEnter)
+{
+    EXPECT_EQ(MachineShortcuts::text(QKeySequence(QStringLiteral("Ctrl+Alt+Return"))), QStringLiteral("Ctrl Alt Enter"));
+    EXPECT_EQ(MachineShortcuts::text(QKeySequence(QStringLiteral("Ctrl+Enter"))), QStringLiteral("Ctrl Enter"));
+}
+
 TEST(MachineShortcuts, ShowsKeysApartAndLeavesOutCommandsWithout)
 {
     const QVariantMap shown = table().shown();

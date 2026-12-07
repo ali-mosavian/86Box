@@ -16,6 +16,7 @@
  *          Copyright 2026 Ali Mosavian.
  */
 #include "qt_quick_shortcuts.hpp"
+#include "qt_quick_keyname.hpp"
 
 #include <QCoreApplication>
 #include <QKeySequence>
@@ -166,7 +167,7 @@ Shortcuts::keysOf(const QString &sequence)
         parts << QStringLiteral("Shift");
     if (modifiers & Qt::MetaModifier)
         parts << QStringLiteral("Meta");
-    parts << QKeySequence(first.key()).toString(QKeySequence::NativeText);
+    parts << keyName(first.key());
     return parts.join(QLatin1Char(' '));
 }
 

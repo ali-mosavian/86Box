@@ -16,6 +16,7 @@
  *          Copyright 2026 Ali Mosavian.
  */
 #include "qt_machine_shortcuts.hpp"
+#include "qt_quick_keyname.hpp"
 
 #include <QKeyEvent>
 
@@ -136,12 +137,13 @@ MachineShortcuts::text(const QKeySequence &keys)
     if (keys.isEmpty())
         return {};
 
-    /* The key's own text goes last, whatever it is, a plus sign too; the
-       modifiers before it lose the signs that join them */
+    /* The key's own name goes last, whatever it is, a plus sign too; the
+       modifiers before it, as the system writes them, lose the signs that
+       join them */
     const QKeyCombination combination = keys[0];
     const QString         key         = QKeySequence(QKeyCombination(combination.key())).toString(QKeySequence::NativeText);
     const QString         all         = QKeySequence(combination).toString(QKeySequence::NativeText);
     QStringList           parts       = all.left(all.size() - key.size()).split(QLatin1Char('+'), Qt::SkipEmptyParts);
-    parts.append(key);
+    parts.append(keyName(combination.key()));
     return parts.join(QLatin1Char(' '));
 }
