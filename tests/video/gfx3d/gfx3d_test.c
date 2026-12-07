@@ -9000,6 +9000,8 @@ ref_overlay_pixel(const gfx3d_overlay_t *o, int i, int j, int x, int y, uint32_t
             const int64_t q     = (rgb[c] < 0) ? 0 : (rgb[c] >> shift);
 
             rgb[c] = (q > 255) ? 255 : q;
+            if (o->palette)
+                rgb[c] = (o->palette[rgb[c]] >> (16 - 8 * c)) & 0xff;
         }
         out = ((uint32_t) rgb[0] << 16) | ((uint32_t) rgb[1] << 8) | (uint32_t) rgb[2];
     }
@@ -9112,6 +9114,41 @@ test_overlay_mach64_filter(void)
    a negative U round down: (100 - 128) * 21 / 16 is -37, not -36. A subpicture of contrast 15 replaces the pixel,
    one of 5 blends it, and the highlight's word takes over inside its rectangle. Doubled columns each show their
    pixel. */
+/* An overlay's palette is a gamma ramp on every source: a YUV pixel's channels go through it after the matrix, as
+   an RGB one's do, an RGB565 texel's after its widening; a ramp that inverts each channel. */
+static void
+test_compose_overlay_ramp(void)
+{
+    static uint32_t ramp[256];
+    gfx3d_memory_t  scan_mem = { scan, SCAN };
+    gfx3d_overlay_t o;
+    uint32_t        line[2];
+
+    for (int e = 0; e < 256; e++)
+        ramp[e] = (uint32_t) (255 - e) * 0x010101u;
+    memset(&o, 0, sizeof(o));
+    memset(scan, 0, SCAN);
+    o.width               = 1;
+    o.height              = 1;
+    o.source.format       = GFX3D_FMT_YUYV;
+    o.source.buffer.pitch = 64;
+    o.step_x              = (gfx3d_step_t) { 0, 1, 1, INT32_MAX, 0 };
+    o.step_y              = o.step_x;
+    o.palette             = ramp;
+    scan[0]               = 100; /* Y */
+    scan[1]               = 100; /* U */
+    scan[3]               = 200; /* V */
+    line[0]               = 0x11000000;
+    gfx3d_compose_overlay(&scan_mem, &o, 0, line, 0, 2);
+    CHECK(line[0] == 0x112acdd6); /* (100, 100, 200) through BT.601, 213, 50, 41, inverted */
+    o.source.format = GFX3D_FMT_RGB565;
+    scan[0]         = 0x1f; /* blue 31 */
+    scan[1]         = 0x00;
+    line[0]         = 0x11000000;
+    gfx3d_compose_overlay(&scan_mem, &o, 0, line, 0, 2);
+    CHECK(line[0] == 0x11ffff00);
+}
+
 static void
 test_compose_overlay_rage128(void)
 {
@@ -9731,6 +9768,7 @@ main(void)
     test_compose_overlay();
     test_compose_frame();
     test_compose_overlay_rage128();
+    test_compose_overlay_ramp();
     test_compose_overlay_kernels();
     test_overlay_mach64_filter();
     test_point();

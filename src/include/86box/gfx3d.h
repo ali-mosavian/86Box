@@ -1691,8 +1691,10 @@ typedef struct gfx3d_overlay_t {
     gfx3d_video_gains_t    gains;
     gfx3d_subpicture_t     subpicture;
     gfx3d_widen_t          widen;      /* RGB sources */
-    const uint32_t        *palette;    /* RGB sources: 256 XRGB8888 entries; NULL: none */
-    const gfx3d_overlay_kernels_t *kernels;    /* NULL: filter_x and filter_y */
+    /* 256 XRGB8888 entries, a gamma ramp each channel of a pixel goes through: an RGB source's texels after their
+       widening, a YUV source's pixel after its matrix; NULL: none */
+    const uint32_t                *palette;
+    const gfx3d_overlay_kernels_t *kernels; /* NULL: filter_x and filter_y */
 } gfx3d_overlay_t;
 
 /* A frame window of width x height pixels at screen pixel (x, y): its pixel (i, j) shows the source's pixel (src_x

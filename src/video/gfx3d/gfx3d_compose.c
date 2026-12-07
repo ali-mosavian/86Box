@@ -60,6 +60,14 @@ ramp_channel(uint32_t v, unsigned int c, const uint32_t *palette)
     return palette ? ((palette[v] >> (8 * c)) & 0xff) : v;
 }
 
+/* An RGB888 colour's channels each through a palette as a gamma ramp, or as it is without one. */
+static inline uint32_t
+ramp_rgb(uint32_t rgb, const uint32_t *palette)
+{
+    return (ramp_channel((rgb >> 16) & 0xff, 2, palette) << 16) | (ramp_channel((rgb >> 8) & 0xff, 1, palette) << 8)
+        | ramp_channel(rgb & 0xff, 0, palette);
+}
+
 /* A layer's pixel raw of format as RGB888: a CI8 index through palette, or a grey of it; a colour's channels widened
    as widen says, then each through palette. */
 static uint32_t
@@ -85,7 +93,7 @@ layer_color(gfx3d_format_t format, uint32_t raw, gfx3d_widen_t widen, const uint
                 ch[c] = (raw >> (8 * c)) & 0xff;
             break;
     }
-    return (ramp_channel(ch[2], 2, palette) << 16) | (ramp_channel(ch[1], 1, palette) << 8) | ramp_channel(ch[0], 0, palette);
+    return ramp_rgb((ch[2] << 16) | (ch[1] << 8) | ch[0], palette);
 }
 
 /* A cursor's pixel (i, j) over d. */
@@ -250,7 +258,8 @@ overlay_subpicture(const gfx3d_memory_t *mem, const gfx3d_subpicture_t *sp, uint
         c[ch] = (c[ch] * (15 - k) + (int32_t) ((entry >> (16 - 8 * ch)) & 0xff) * k + 7) / 15;
 }
 
-/* Y, U and V of overlay pixel i of line j through its gains and subpicture, or its controls, and its matrix to RGB888. */
+/* Y, U and V of overlay pixel i of line j through its gains and subpicture, or its controls, and its matrix to RGB888,
+   then its palette as a gamma ramp. */
 static uint32_t
 overlay_rgb(const gfx3d_memory_t *mem, const gfx3d_overlay_t *o, uint32_t i, uint32_t j, int32_t y, int32_t u, int32_t v)
 {
@@ -271,7 +280,7 @@ overlay_rgb(const gfx3d_memory_t *mem, const gfx3d_overlay_t *o, uint32_t i, uin
         }
         if (o->subpicture.enable)
             overlay_subpicture(mem, &o->subpicture, i >> o->hold_log2, j, yuv);
-        return gfx3d_yuv_argb(gfx3d_yuv_matrix_of(&o->yuv), 0, yuv[0], yuv[1], yuv[2]) & 0xffffff;
+        return ramp_rgb(gfx3d_yuv_argb(gfx3d_yuv_matrix_of(&o->yuv), 0, yuv[0], yuv[1], yuv[2]) & 0xffffff, o->palette);
     }
     cb = (int64_t) u - 128;
     cr = (int64_t) v - 128;
@@ -279,7 +288,7 @@ overlay_rgb(const gfx3d_memory_t *mem, const gfx3d_overlay_t *o, uint32_t i, uin
     y = (int32_t) (((int64_t) y - 16) * c->contrast / 4096 + c->brightness);
     u = (int32_t) ((cb * c->cosine - cr * c->sine) / 4096);
     v = (int32_t) ((cr * c->cosine + cb * c->sine) / 4096);
-    return gfx3d_yuv_argb(&o->yuv, 0, y, u, v) & 0xffffff;
+    return ramp_rgb(gfx3d_yuv_argb(&o->yuv, 0, y, u, v) & 0xffffff, o->palette);
 }
 
 /* The bytes of 4:2:2 pair p of row v, its two texels read apart. */
