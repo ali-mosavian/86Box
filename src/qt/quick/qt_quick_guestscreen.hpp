@@ -56,8 +56,10 @@ class GuestScreen : public QQuickItem {
     Q_PROPERTY(QRectF pictureRect READ pictureRect NOTIFY pictureRectChanged)
     /* At most this many new frames a second, or 0 for each as it comes */
     Q_PROPERTY(int framesPerSecond READ framesPerSecond WRITE setFramesPerSecond NOTIFY framesPerSecondChanged)
-    /* Whether a new frame is drawn as soon as it is shown, instead of at the
-       window's next update; for windows that do not wait for the display */
+    /* Whether the window's update for a new frame is sent as soon as the
+       frame is shown, instead of when the window's system sends it: for a
+       system that sends it on the display's refresh and skips it once sent
+       (qt_quick_windowupdate) */
     Q_PROPERTY(bool drawsAtOnce READ drawsAtOnce WRITE setDrawsAtOnce NOTIFY drawsAtOnceChanged)
 
 public:

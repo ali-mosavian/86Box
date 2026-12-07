@@ -141,7 +141,8 @@ void
 LagMeter::swapped(qint64 at)
 {
     std::lock_guard<std::mutex> locked(lock);
-    Frame                      *frame = find(takenLast);
+    ++swaps;
+    Frame *frame = find(takenLast);
     if (!frame || frame->swapped)
         return;
     frame->swapped = true;
@@ -243,7 +244,7 @@ LagMeter::report(qint64 at)
 {
     std::lock_guard<std::mutex> locked(lock);
     giveUpOn(at);
-    QString line = QStringLiteral("frames made %1 drawn %2").arg(made).arg(drawn);
+    QString line = QStringLiteral("frames made %1 drawn %2 swaps %3").arg(made).arg(drawn).arg(swaps);
     if (neverShown)
         line += QStringLiteral(" never shown %1").arg(neverShown);
     line += QStringLiteral(" | ") + toDraw.text("to draw") + QStringLiteral(" | ") + toSwap.text("to swap") + QStringLiteral(" | ") + toScreen.text("to screen");
@@ -253,7 +254,7 @@ LagMeter::report(qint64 at)
         line += QStringLiteral(" unanswered %1").arg(unanswered);
     line += QStringLiteral(" | ") + pressToFrame.text("press to frame") + QStringLiteral(" | ") + pressToSwap.text("press to swap")
         + QStringLiteral(" | ") + pressToScreen.text("press to screen");
-    made = drawn = presses = answered = unanswered = neverShown = 0;
+    made = drawn = swaps = presses = answered = unanswered = neverShown = 0;
     return line;
 }
 

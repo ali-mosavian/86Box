@@ -20,6 +20,9 @@
 
 #include <QSurfaceFormat>
 
+#include <optional>
+#include <vector>
+
 using MachineGraphics::Api;
 
 namespace {
@@ -40,6 +43,30 @@ every(Api)
     return true;
 }
 
+/* Qt's settings for when a window's update comes */
+const char *const updateWaits[] = { "QT_QPA_UPDATE_IDLE_TIME", "QT_D3D_NO_VBLANK_THREAD" };
+
+/* Puts them back as they were */
+class UpdateWaitsKept {
+public:
+    UpdateWaitsKept()
+    {
+        for (const char *name : updateWaits)
+            kept.push_back(qEnvironmentVariableIsSet(name) ? std::optional<QByteArray>(qgetenv(name)) : std::nullopt);
+    }
+    ~UpdateWaitsKept()
+    {
+        for (size_t i = 0; i < kept.size(); ++i) {
+            if (kept[i])
+                qputenv(updateWaits[i], *kept[i]);
+            else
+                qunsetenv(updateWaits[i]);
+        }
+    }
+
+private:
+    std::vector<std::optional<QByteArray>> kept;
+};
 }
 
 TEST(MachineGraphics, EachRendererAsksForItsOwnApi)
@@ -86,7 +113,8 @@ TEST(MachineGraphics, OpenGLBeforeTwoIsNotEnough)
 /* Each window starts with the swap interval: 1 waits for the display */
 TEST(MachineGraphics, VSyncIsTheSwapInterval)
 {
-    const QSurfaceFormat before = QSurfaceFormat::defaultFormat();
+    const UpdateWaitsKept kept;
+    const QSurfaceFormat  before = QSurfaceFormat::defaultFormat();
     MachineGraphics::apply(QSGRendererInterface::Software, true, -1);
     EXPECT_EQ(QSurfaceFormat::defaultFormat().swapInterval(), 1);
     MachineGraphics::apply(QSGRendererInterface::Software, false, -1);
@@ -127,16 +155,42 @@ TEST(MachineGraphics, MetalOnMacOSSkipsVSyncInItsLayer)
 }
 
 /* With VSync off a new frame was still drawn at the window's next update: on
-   the display's refresh on macOS, about 7 ms after the emulator made it, and
-   5 ms later elsewhere */
-TEST(MachineGraphics, VSyncOffDrawsFramesAtOnce)
+   the display's refresh for a Metal window on macOS, about 7 ms after the
+   emulator made it. Only there does the screen send the update itself;
+   elsewhere Qt's own comes at once (VSyncOffSendsQtsUpdatesAtOnce), and
+   another beside it drew each frame twice. */
+TEST(MachineGraphics, OnlyMetalOnMacOSSendsEachFramesUpdateAtOnce)
 {
     using MachineGraphics::System;
-    for (const System system : { System::Windows, System::MacOS, System::Other }) {
-        EXPECT_TRUE(MachineGraphics::drawsAtOnce(QSGRendererInterface::OpenGL, false, system)) << int(system);
-        EXPECT_FALSE(MachineGraphics::drawsAtOnce(QSGRendererInterface::OpenGL, true, system)) << int(system);
-    }
     EXPECT_TRUE(MachineGraphics::drawsAtOnce(QSGRendererInterface::Metal, false, System::MacOS));
+    EXPECT_FALSE(MachineGraphics::drawsAtOnce(QSGRendererInterface::Metal, true, System::MacOS));
     /* Vulkan on macOS always waits for the display */
     EXPECT_FALSE(MachineGraphics::drawsAtOnce(QSGRendererInterface::Vulkan, false, System::MacOS));
+    for (const System system : { System::Windows, System::MacOS, System::Other }) {
+        EXPECT_FALSE(MachineGraphics::drawsAtOnce(QSGRendererInterface::OpenGL, false, system)) << int(system);
+        EXPECT_FALSE(MachineGraphics::drawsAtOnce(QSGRendererInterface::OpenGL, true, system)) << int(system);
+    }
+}
+
+/* With VSync off, Qt still put each window's update off 5 ms, and on
+   Windows until Direct3D's vertical blank */
+TEST(MachineGraphics, VSyncOffSendsQtsUpdatesAtOnce)
+{
+    const UpdateWaitsKept kept;
+    const QSurfaceFormat  before = QSurfaceFormat::defaultFormat();
+    for (const char *name : updateWaits)
+        qunsetenv(name);
+    MachineGraphics::apply(QSGRendererInterface::Software, true, -1);
+    EXPECT_FALSE(qEnvironmentVariableIsSet("QT_QPA_UPDATE_IDLE_TIME"));
+    EXPECT_FALSE(qEnvironmentVariableIsSet("QT_D3D_NO_VBLANK_THREAD"));
+
+    MachineGraphics::apply(QSGRendererInterface::Software, false, -1);
+    EXPECT_EQ(qgetenv("QT_QPA_UPDATE_IDLE_TIME"), QByteArray("0"));
+    EXPECT_EQ(qgetenv("QT_D3D_NO_VBLANK_THREAD"), QByteArray("1"));
+
+    /* A developer's own setting stays */
+    qputenv("QT_QPA_UPDATE_IDLE_TIME", "3");
+    MachineGraphics::apply(QSGRendererInterface::Software, false, -1);
+    EXPECT_EQ(qgetenv("QT_QPA_UPDATE_IDLE_TIME"), QByteArray("3"));
+    QSurfaceFormat::setDefaultFormat(before);
 }

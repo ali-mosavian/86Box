@@ -118,6 +118,17 @@ private:
 };
 #endif
 
+/* Has Qt send a window's update as soon as it is asked for, instead of
+   5 ms later or, on Windows, at Direct3D's vertical blank; a developer's own
+   setting stays */
+void
+sendUpdatesAtOnce()
+{
+    if (!qEnvironmentVariableIsSet("QT_QPA_UPDATE_IDLE_TIME"))
+        qputenv("QT_QPA_UPDATE_IDLE_TIME", "0");
+    if (!qEnvironmentVariableIsSet("QT_D3D_NO_VBLANK_THREAD"))
+        qputenv("QT_D3D_NO_VBLANK_THREAD", "1");
+}
 }
 
 QList<Api>
@@ -172,7 +183,7 @@ MachineGraphics::swapInterval(Api api, bool vsync, System system)
 bool
 MachineGraphics::drawsAtOnce(Api api, bool vsync, System system)
 {
-    return !vsync && canSkipVSync(api, system);
+    return !vsync && (vsyncOff(api, system) == VSyncOff::ByMetalLayer);
 }
 
 bool
@@ -223,6 +234,8 @@ MachineGraphics::apply(Api api, bool vsync, int vulkanDevice)
     QSurfaceFormat format = QSurfaceFormat::defaultFormat();
     format.setSwapInterval(swapInterval(api, vsync));
     QSurfaceFormat::setDefaultFormat(format);
+    if (!vsync && canSkipVSync(api))
+        sendUpdatesAtOnce();
 #ifdef Q_OS_MACOS
     if (!vsync && (vsyncOff(api) == VSyncOff::ByMetalLayer))
         MetalLayer::showFramesAtOnce();

@@ -113,6 +113,8 @@ private:
     quint64 takenLast  = 0;
     int     made       = 0;
     int     drawn      = 0;
+    /* Each swap, also of a frame drawn already */
+    int     swaps      = 0;
     int     presses    = 0;
     int     answered   = 0;
     int     unanswered = 0;

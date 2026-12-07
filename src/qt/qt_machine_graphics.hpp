@@ -10,8 +10,9 @@
  *          settings: the graphics API, asked for before the first window
  *          and falling back to one this computer has; VSync, by the swap
  *          interval or on macOS the Metal layer (qt_machine_metallayer),
- *          where the API and system can go without it; and the GPU Vulkan
- *          draws with, given to each window as it is made. The shader
+ *          where the API and system can go without it, with window
+ *          updates then sent at once; and the GPU Vulkan draws with, given
+ *          to each window as it is made. The shader
  *          pipelines (qt_quick_screenpipeline) register for the API chosen
  *          here.
  *
@@ -67,13 +68,17 @@ bool canSkipVSync(Api api, System system = thisSystem);
 /* The swap interval for VSync with the API: 1 redraws on the display's
    refresh */
 int swapInterval(Api api, bool vsync, System system = thisSystem);
-/* Whether a window draws each new frame as soon as it comes, instead of at
-   its next update, which Qt puts off to the display's refresh on macOS and
-   5 ms elsewhere: with VSync, the display waits for its refresh anyway */
+/* Whether a machine's screen sends its window's update for each new frame
+   itself (GuestScreen's drawsAtOnce): where Qt sends updates on the
+   display's refresh with VSync off, as for a Metal layer on macOS. Elsewhere
+   apply() has Qt send them at once; with VSync, the display waits for its
+   refresh anyway. */
 bool drawsAtOnce(Api api, bool vsync, System system = thisSystem);
 /* Asks Qt Quick for the API, with VSync and, for Vulkan, the GPU by its
-   index (negative for Qt's own choice). Before the first window: Qt Quick
-   keeps the API it starts with. */
+   index (negative for Qt's own choice); with VSync off, Qt sends each
+   window's updates at once, not 5 ms later or, with Direct3D, at the
+   display's vertical blank. Before the first window: Qt Quick keeps the API
+   it starts with, and Qt reads when to send updates once. */
 void apply(Api api, bool vsync, int vulkanDevice);
 /* The API Qt Quick draws with, as apply asked: Qt itself reports OpenGL
    while it draws in software */

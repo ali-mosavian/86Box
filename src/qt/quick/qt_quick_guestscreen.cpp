@@ -15,7 +15,6 @@
  */
 #include "qt_quick_guestscreen.hpp"
 
-#include <QCoreApplication>
 #include <QKeyEvent>
 #include <QQuickWindow>
 #include <QSGImageNode>
@@ -27,6 +26,7 @@
 
 #include "qt_quick_lagmeter.hpp"
 #include "qt_quick_screenpipeline.hpp"
+#include "qt_quick_windowupdate.hpp"
 
 namespace {
 
@@ -93,9 +93,8 @@ GuestScreen::showFrame()
 {
     pace.shown(clock.elapsed());
     update();
-    /* Qt merges the requests waiting in the queue */
-    if (atOnce && window())
-        QCoreApplication::postEvent(window(), new QEvent(QEvent::UpdateRequest), Qt::HighEventPriority);
+    if (atOnce)
+        WindowUpdate::sendNow(window());
 }
 
 void

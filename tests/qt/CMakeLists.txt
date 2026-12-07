@@ -94,7 +94,7 @@ add_executable(machine_ui_tests machine_ui_main.cpp machine_screen_test.cpp mach
 target_include_directories(machine_ui_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include
     ${CMAKE_BINARY_DIR}/src/include)
 set_target_properties(machine_ui_tests PROPERTIES AUTOMOC ON)
-target_link_libraries(machine_ui_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test GTest::gtest)
+target_link_libraries(machine_ui_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::GuiPrivate Qt6::Qml Qt6::Quick Qt6::Test GTest::gtest)
 add_test(NAME MachineUi.Base COMMAND machine_ui_tests --gtest_filter=-OtherScreenPlaceTest.*)
 set_tests_properties(MachineUi.Base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
 # Another screen's window beside the machine's needs room for both: a wider

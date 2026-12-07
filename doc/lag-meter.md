@@ -22,7 +22,7 @@ Windows gives a DOS box). Build it from `tools/lagtest/lagtest.asm` with `nasm -
 | Field | From | To |
 | --- | --- | --- |
 | speed | | the emulation speed |
-| frames made, drawn | | frames the emulator published, and the ones the window drew |
+| frames made, drawn, swaps | | frames the emulator published, the ones the window drew, and its swaps, also of a frame drawn already |
 | to draw | the emulator publishing a frame | the window taking it |
 | to swap | the same | the window's swap |
 | to screen | the same | the frame on the screen; macOS only |

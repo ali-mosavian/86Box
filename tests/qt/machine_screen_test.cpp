@@ -29,6 +29,7 @@
 #include <QQuickWindow>
 #include <QTest>
 #include <QThread>
+#include <qpa/qplatformwindow.h>
 
 #include <atomic>
 #include <memory>
@@ -341,18 +342,19 @@ protected:
     }
 };
 
-/* Qt draws an item's change at its window's next update, which comes on the
-   display's refresh on macOS and 5 ms later elsewhere; a screen drawn at once
-   asks for it now */
-TEST_F(GuestScreenTest, DrawsANewFrameAtOnceWhenAsked)
+/* Qt draws an item's change at its window's next update, which with VSync
+   off still comes on the display's refresh for a Metal window on macOS; a
+   screen drawn at once sends that update now. Sending another one beside it
+   drew each frame twice, as the update Qt kept waiting came too. */
+TEST_F(GuestScreenTest, SendsTheWindowsUpdateForANewFrameAtOnceWhenAsked)
 {
     UpdateRequests requests(&window);
     screen->setDrawsAtOnce(true);
     frames.draw({ 200, 100 }, qRgb(0, 0, 255));
-    /* The frame comes, then its update */
-    QCoreApplication::sendPostedEvents();
+    /* The frame comes, and its update with it */
     QCoreApplication::sendPostedEvents();
     EXPECT_EQ(requests.count, 1);
+    EXPECT_FALSE(window.handle()->hasPendingUpdateRequest());
     settle();
     EXPECT_EQ(QColor(shot.pixel(200, 150)), QColor(Qt::blue));
 }
@@ -364,6 +366,7 @@ TEST_F(GuestScreenTest, LeavesANewFrameToTheWindowsNextUpdateOtherwise)
     QCoreApplication::sendPostedEvents();
     QCoreApplication::sendPostedEvents();
     EXPECT_EQ(requests.count, 0);
+    EXPECT_TRUE(window.handle()->hasPendingUpdateRequest());
 }
 
 TEST(FramePace, ShowsEachFrameAsItComesWithoutAPace)

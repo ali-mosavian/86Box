@@ -129,6 +129,8 @@ qt_add_qml_module(bbquick
         qt_quick_guestinput.hpp
         qt_quick_guestscreen.cpp
         qt_quick_guestscreen.hpp
+        qt_quick_windowupdate.cpp
+        qt_quick_windowupdate.hpp
         qt_quick_icon.cpp
         qt_quick_icon.hpp
         qt_quick_lagmeter.cpp
@@ -380,8 +382,9 @@ qt_target_qml_sources(bbquick
 )
 
 target_include_directories(bbquick PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-# Its headers use Qt Quick and Qt Svg types
-target_link_libraries(bbquick PUBLIC Qt6::Qml Qt6::Quick Qt6::Svg PRIVATE Qt6::QuickControls2)
+# Its headers use Qt Quick and Qt Svg types; Qt's platform window API stays
+# inside it (qt_quick_windowupdate)
+target_link_libraries(bbquick PUBLIC Qt6::Qml Qt6::Quick Qt6::Svg PRIVATE Qt6::QuickControls2 Qt6::GuiPrivate)
 if(APPLE)
     target_sources(bbquick PRIVATE qt_quick_appfront_macos.mm qt_quick_framefullscreen_macos.mm qt_quick_menuroles_macos.mm
         qt_quick_windowframe_macos.mm qt_quick_appkit.hpp qt_quick_lagmeter_macos.mm)

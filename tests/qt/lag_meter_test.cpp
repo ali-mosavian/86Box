@@ -65,6 +65,18 @@ TEST(LagMeter, CountsEachFrameOnceAndLeavesOutFramesNeverDrawn)
     EXPECT_TRUE(line.contains("to screen ms avg 10.0 p50 10.0 p95 10.0 max 10.0")) << qPrintable(line);
 }
 
+/* A window drawing a frame it drew already shows as more swaps than frames */
+TEST(LagMeter, CountsEverySwap)
+{
+    LagMeter meter;
+    meter.published(1, 0, dark);
+    meter.taken(1, 2 * ms);
+    meter.swapped(4 * ms);
+    meter.swapped(9 * ms);
+    const QString line = meter.report(20 * ms);
+    EXPECT_TRUE(line.contains("frames made 1 drawn 1 swaps 2")) << qPrintable(line);
+}
+
 TEST(LagMeter, TimesAPressUntilTheScreenChangesAllOver)
 {
     LagMeter meter;
