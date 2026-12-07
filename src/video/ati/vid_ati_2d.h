@@ -194,12 +194,6 @@ typedef struct ati_2d_chip_t {
     /* A scissor's bottom-right corner lies outside it (the R100), rather
        than inside (the Rage 128). */
     int scissor_exclusive;
-    /* The header dwords before each SMALLTEXT glyph's rows: one on the
-       Rage 128 (RAGE 128 Software Development Manual, 6.5.1); two on the
-       R100, the step, ascent and size read from the first (ATI 4.13.7189's
-       Windows 98 driver, trace). */
-    unsigned glyph_headers;
-
     /* Decodes a SRC_PITCH_OFFSET or DST_PITCH_OFFSET value into the side's
        surface. */
     void (*pitch_offset)(ati_2d_t *e, ati_2d_side_t side, uint32_t val);
@@ -232,6 +226,11 @@ typedef struct ati_2d_chip_t {
        GMC bit 27 is then GMC_SRC_DATATYPE2, the datatype's bit 2, not
        GMC_3D_FCN_EN. NULL: none. */
     const uint32_t *(*src_clut)(ati_2d_t *e);
+    /* The header dwords before each SMALLTEXT glyph's rows, the step,
+       ascent and size read from the first, as the microcode the driver
+       loaded lays them out; NULL: one (RAGE 128 Software Development
+       Manual, Tables F-9 and F-10). */
+    unsigned (*glyph_headers)(ati_2d_t *e);
 } ati_2d_chip_t;
 
 struct ati_2d_t {

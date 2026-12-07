@@ -629,6 +629,9 @@ typedef struct ati_pm4_ucode_t {
 /* A write of the bytes in mask; high masks the high half's bits. */
 void     ati_pm4_ucode_write(ati_pm4_ucode_t *u, ati_pm4_ucode_reg_t reg, uint32_t val, uint32_t mask, uint32_t high);
 uint32_t ati_pm4_ucode_read(ati_pm4_ucode_t *u, ati_pm4_ucode_reg_t reg);
+/* FNV-1a over the first words entries, each its high half then its low,
+   little-endian: what tells one uploaded microcode build from another. */
+uint32_t ati_pm4_ucode_hash(const ati_pm4_ucode_t *u, unsigned words);
 
 /* vid_ati_palette.c: the palette RAM behind PALETTE_INDEX, PALETTE_DATA
    and PALETTE_30_DATA, in the svga core's vgapal and pallook. */

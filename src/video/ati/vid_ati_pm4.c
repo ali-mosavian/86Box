@@ -31,6 +31,12 @@
  *          the same way, modeled on the writes; no driver has been seen
  *          reading the RAM back.
  *
+ *          The microcode gives type-3 packets their meaning, and builds
+ *          differ in how they lay some out. Since packets run as C code,
+ *          a chip tells the build a driver loaded by the FNV-1a hash of
+ *          the entries it uploaded (Fowler, Noll and Vo; the 32-bit
+ *          offset basis and prime).
+ *
  *          Ported from the Rage 128's CCE packet parser and microcode RAM
  *          (skiretic).
  *
@@ -158,4 +164,16 @@ ati_pm4_ucode_read(ati_pm4_ucode_t *u, ati_pm4_ucode_reg_t reg)
             u->raddr = (u->raddr + 1) & 0xff;
             return v;
     }
+}
+
+uint32_t
+ati_pm4_ucode_hash(const ati_pm4_ucode_t *u, unsigned words)
+{
+    uint32_t h = 0x811c9dc5;
+
+    for (unsigned i = 0; (i < words) && (i < (sizeof(u->ram) / sizeof(u->ram[0]))); i++)
+        for (unsigned half = 0; half < 2; half++)
+            for (unsigned b = 0; b < 32; b += 8)
+                h = (h ^ ((u->ram[i][half] >> b) & 0xff)) * 0x01000193;
+    return h;
 }

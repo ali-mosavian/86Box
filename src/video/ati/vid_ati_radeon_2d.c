@@ -285,10 +285,15 @@ radeon_2d_src_clut(ati_2d_t *e)
     return chip_dev(e)->src_clut;
 }
 
+static unsigned
+radeon_2d_glyph_headers(ati_2d_t *e)
+{
+    return radeon_cp_ucode_build(chip_dev(e))->glyph_headers;
+}
+
 static const ati_2d_chip_t radeon_2d_chip = {
     .defaults_at_use   = 1,
     .scissor_exclusive = 1,
-    .glyph_headers     = 2,
     .pitch_offset      = radeon_2d_pitch_offset,
     .window            = radeon_2d_window,
     .commit            = radeon_2d_commit,
@@ -296,6 +301,7 @@ static const ati_2d_chip_t radeon_2d_chip = {
     .blit              = radeon_2d_blit,
     .blit_line         = radeon_2d_blit_line,
     .src_clut          = radeon_2d_src_clut,
+    .glyph_headers     = radeon_2d_glyph_headers,
 };
 
 /* An entry to the source CLUT at its address, which steps on. */

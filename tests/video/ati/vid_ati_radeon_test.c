@@ -1495,6 +1495,16 @@ cp_tests(void)
     wr(RADEON_CP_ME_RAM_ADDR + 4, 0);
     CHECK(rd(RADEON_CP_ME_RAM_DATAL - 4) == 0x3f && rd(RADEON_CP_ME_RAM_DATAL) == 0x12345678);
 
+    /* Its hash: FNV-1a over the entries from 0, each its high half then
+       its low, little-endian; entries past those hashed do not count. */
+    CHECK(ati_pm4_ucode_hash(&dev->cp.ucode, 0) == 0x811c9dc5);
+    wr(RADEON_CP_ME_RAM_ADDR, 0);
+    wr(RADEON_CP_ME_RAM_DATAL - 4, 1);
+    wr(RADEON_CP_ME_RAM_DATAL, 2);
+    wr(RADEON_CP_ME_RAM_DATAL - 4, 0x3f);
+    wr(RADEON_CP_ME_RAM_DATAL, 0xffffffff);
+    CHECK(ati_pm4_ucode_hash(&dev->cp.ucode, 1) == 0xded89066);
+
     /* A scratch register, two registers from one type-0 header, a
        filler, a NOP, and an indirect buffer that writes a scratch
        register in turn. Nothing runs until CSQ_MODE turns the ring on. */
@@ -1886,36 +1896,57 @@ hostdata32_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
-/* SMALLTEXT (93h) as ATI 4.13.7189's Windows 98 driver sends it on the
-   7200 (trace): GMC 73CC12FAh, an 8 bpp surface 256 bytes wide at 135000h,
-   a scissor, the colour, the baseline, then per glyph two header dwords,
-   the second the first with its low bytes swapped, and the rows. Two
-   copies of its 8x7 cross, 10 pixels apart, one ascent 9 over the
-   baseline at y 12. */
+/* SMALLTEXT (93h) as the micro engine build the driver loaded lays a
+   glyph out (vid_ati_radeon_cp.c): GMC 73CC12FAh, an 8 bpp surface 256
+   bytes wide at 135000h, a scissor, the colour, the baseline, then per
+   glyph its header and rows: two copies of the drivers' boot-time 8x7
+   cross (traces), 10 pixels apart, ascent 9 over the baseline at y 12.
+   Catalyst 6.2 on the 7000 sends one header, as the Rage 128 does, and
+   a build the model does not know is read so; ATI 4.13.7189 on the 7200
+   sends two, the second the first with its low bytes swapped. */
+static const radeon_ucode_build_t two_glyph_headers = { .name = "two glyph headers", .glyph_headers = 2 };
+
+/* The string drawn: both crosses and nothing round them. */
+static int
+smalltext_drawn(const uint32_t *text, uint32_t dwords)
+{
+    static const uint8_t rows[7] = { 0xc3, 0x66, 0x3c, 0x18, 0x3c, 0x66, 0xc3 };
+    uint8_t             *vram    = dev->svga.vram + 0x135000;
+    int                  ok;
+
+    memset(vram, 0, 16 * 256);
+    cp_put(dwords, text);
+    ok = rd(RADEON_CP_RB_RPTR) == ring_end;
+    for (int g = 0; g < 2; g++)
+        for (int y = 0; y < 7; y++)
+            for (int x = 0; x < 8; x++)
+                ok &= vram[(3 + y) * 256 + 11 + g * 10 + x] == (((rows[y] << x) & 0x80) ? 0xfc : 0x00);
+    return ok && (vram[2 * 256 + 11] == 0) && (vram[10 * 256 + 11] == 0) && (vram[3 * 256 + 29] == 0);
+}
+
 static void
 smalltext_tests(void)
 {
-    const uint32_t       text[]  = { 0xc00d9300, 0x73cc12fa, 0x013804d4, 0x00000000, 0x00100040, 0xffff00fc, 0x000c000a,
-                                     0x07080901, 0x07080109, 0x183c66c3, 0x00c3663c,
-                                     0x0708090a, 0x07080a09, 0x183c66c3, 0x00c3663c };
-    static const uint8_t rows[7] = { 0xc3, 0x66, 0x3c, 0x18, 0x3c, 0x66, 0xc3 };
-    const uint8_t       *vram;
-    int                  ok = 1;
+    static const uint32_t one[] = { 0xc00b9300, 0x73cc12fa, 0x013804d4, 0x00000000, 0x00100040, 0xffff00fc, 0x000c000a,
+                                    0x07080901, 0x183c66c3, 0x00c3663c,
+                                    0x0708090a, 0x183c66c3, 0x00c3663c };
+    static const uint32_t two[] = { 0xc00d9300, 0x73cc12fa, 0x013804d4, 0x00000000, 0x00100040, 0xffff00fc, 0x000c000a,
+                                    0x07080901, 0x07080109, 0x183c66c3, 0x00c3663c,
+                                    0x0708090a, 0x07080a09, 0x183c66c3, 0x00c3663c };
 
     open_decoded(NULL);
     harness_ram_alloc();
     cp_setup();
     wr(RADEON_CP_CSQ_CNTL, CP_ON);
     ring_end = 0;
-    cp_put(sizeof(text) / 4, text);
-    CHECK(rd(RADEON_CP_RB_RPTR) == ring_end);
-    vram = dev->svga.vram + 0x135000;
-    for (int g = 0; g < 2; g++)
-        for (int y = 0; y < 7; y++)
-            for (int x = 0; x < 8; x++)
-                ok &= vram[(3 + y) * 256 + 11 + g * 10 + x] == (((rows[y] << x) & 0x80) ? 0xfc : 0x00);
-    CHECK(ok);
-    CHECK(vram[2 * 256 + 11] == 0 && vram[10 * 256 + 11] == 0 && vram[3 * 256 + 29] == 0);
+    CHECK(radeon_cp_ucode_build(dev)->glyph_headers == 1);
+    CHECK(smalltext_drawn(one, sizeof(one) / 4));
+    dev->cp.build = &two_glyph_headers;
+    CHECK(smalltext_drawn(two, sizeof(two) / 4));
+    /* A write of the RAM drops the build: this RAM holds none known. */
+    wr(RADEON_CP_ME_RAM_ADDR, 0);
+    wr(RADEON_CP_ME_RAM_DATAL, 0);
+    CHECK(radeon_cp_ucode_build(dev)->glyph_headers == 1);
     ati_radeon7000_pci_device.close(dev);
 }
 

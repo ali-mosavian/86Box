@@ -263,6 +263,8 @@ typedef struct radeon_t {
             int      held;                     /* a wait stopped it with dwords left */
         } ib;                                  /* the indirect buffer being run */
         ati_pm4_ucode_t ucode;                 /* the micro engine's RAM */
+        /* The build in the RAM; NULL: not looked up since the RAM was written. */
+        const struct radeon_ucode_build_t *build;
         uint32_t        pl[RADEON_CP_PAYLOAD]; /* a type-3 packet's body */
     } cp;                                      /* vid_ati_radeon_cp.c */
 
@@ -423,6 +425,16 @@ void                          radeon_dma_reset(radeon_t *dev);
    and the RBBM's status of the engines it feeds. */
 extern const ati_regs_table_t radeon_cp_regs;
 void                          radeon_cp_reset(radeon_t *dev);
+/* A micro engine build: what it uploads, and how it lays out the packets
+   whose layout differs between builds. */
+typedef struct radeon_ucode_build_t {
+    const char *name;
+    unsigned    words;         /* the entries it uploads from 0 */
+    uint32_t    hash;          /* their ati_pm4_ucode_hash */
+    unsigned    glyph_headers; /* the header dwords before each SMALLTEXT glyph's rows */
+} radeon_ucode_build_t;
+/* The build in the micro engine's RAM, or the layout of a build not known. */
+const radeon_ucode_build_t *radeon_cp_ucode_build(radeon_t *dev);
 /* A block whose state a held stream waits on changed it, a WAIT_UNTIL
    condition or the engines' work: the stream goes on once nothing holds
    it. */

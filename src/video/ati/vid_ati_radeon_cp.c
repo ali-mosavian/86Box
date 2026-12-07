@@ -28,6 +28,15 @@
  *          keeps, as the Rage 128's CCE does. The micro engine single
  *          stepping (ME_MODE 0) runs nothing (modeled).
  *
+ *          The microcode gives the packets their layout, and the builds
+ *          the drivers load differ: under Catalyst 6.2's a SMALLTEXT
+ *          glyph has one header, as on the Rage 128, and under ATI
+ *          4.13.7189's two, the second with dX and dY swapped (Windows 98
+ *          traces of both; each uploads all 256 entries). The build is
+ *          told by the hash of the entries it uploads (vid_ati_pm4.c),
+ *          looked up when a packet needs it after the RAM was written. A
+ *          build not traced reads packets as Catalyst 6.2's does.
+ *
  *          An engine draws a packet's op at once, and the CP waits
  *          before its next packet until the engines' time line says the
  *          op is done (vid_ati_radeon_engine.c): the read pointer, its
@@ -417,7 +426,29 @@ cp_ucode_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
 
     ati_pm4_ucode_write(&dev->cp.ucode, (ati_pm4_ucode_reg_t) ((off - RADEON_CP_ME_RAM_ADDR) >> 2), val, mask,
                         ME_RAM_HIGH);
+    dev->cp.build = NULL;
     return 1;
+}
+
+/* The micro engine builds traced, and the layout of one not known. */
+static const radeon_ucode_build_t ucode_builds[] = {
+    { .name = "Catalyst 6.2, Windows 98",  .words = 256, .hash = 0xbc295a5a, .glyph_headers = 1 },
+    { .name = "ATI 4.13.7189, Windows 98", .words = 256, .hash = 0x0a478540, .glyph_headers = 2 },
+};
+static const radeon_ucode_build_t ucode_unknown = { .name = "not known", .glyph_headers = 1 };
+
+const radeon_ucode_build_t *
+radeon_cp_ucode_build(radeon_t *dev)
+{
+    if (dev->cp.build)
+        return dev->cp.build;
+    dev->cp.build = &ucode_unknown;
+    for (size_t i = 0; i < (sizeof(ucode_builds) / sizeof(ucode_builds[0])); i++)
+        if (ati_pm4_ucode_hash(&dev->cp.ucode, ucode_builds[i].words) == ucode_builds[i].hash) {
+            dev->cp.build = &ucode_builds[i];
+            break;
+        }
+    return dev->cp.build;
 }
 
 /* A scratch register's write, and its copy when SCRATCH_UMSK asks. */

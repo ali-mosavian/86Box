@@ -1675,21 +1675,22 @@ pkt3_trans_bitblt(ati_2d_t *e, int cntl, const uint32_t *pl, uint32_t count)
    the glyph top's distance above the baseline; W [23:16]; H [31:24],
    which the SDK prints as [31:25]) and ceil(W * H / 32) dwords of
    bit-packed rows, MSB first (SDK: Tables F-9 and F-10, pp. F-21-F-22 /
-   PDF 311-312). On the R100 a second header dword follows the geometry
-   (the chip's glyph_headers): ATI's 4.13.7189 Windows 98 driver sends the
-   geometry with dX and dY swapped there, and +1 where the first has -1
-   for a leading space. The first places the glyphs inside the scissor
-   the driver sets round the text, so it is the one read; what the chip
-   takes from the second is not known. The SDK does not say dX
-   and dY are signed; they are read as signed bytes because in captured
-   Windows 98 traffic 0xff means -1 (a kerning step, or ink below the
-   baseline: an underscore is a 6x1 glyph with dY -1). Read unsigned,
-   they put the pen or the glyph outside the scissor and the text
-   disappears. 0x13 is the form without the GMC. */
+   PDF 311-312). Some R100 microcode builds take a second header dword
+   after the geometry (the chip's glyph_headers): ATI's 4.13.7189 Windows
+   98 driver sends the geometry with dX and dY swapped there, and +1 where
+   the first has -1 for a leading space. The first places the glyphs
+   inside the scissor the driver sets round the text, so it is the one
+   read; what the chip takes from the second is not known. The SDK does
+   not say dX and dY are signed; they are read as signed bytes because
+   in captured Windows 98 traffic 0xff means -1 (a kerning step, or ink
+   below the baseline: an underscore is a 6x1 glyph with dY -1). Read
+   unsigned, they put the pen or the glyph outside the scissor and the
+   text disappears. 0x13 is the form without the GMC. */
 static int
 pkt3_smalltext(ati_2d_t *e, int cntl, const uint32_t *pl, uint32_t count)
 {
-    uint32_t p = cntl ? 1 : 0;
+    uint32_t p       = cntl ? 1 : 0;
+    unsigned headers = e->chip->glyph_headers ? e->chip->glyph_headers(e) : 1;
     int      x, y;
 
     if (cntl) {
@@ -1714,7 +1715,7 @@ pkt3_smalltext(ati_2d_t *e, int cntl, const uint32_t *pl, uint32_t count)
     x                  = ati_2d_sx14(pl[p]);
     y                  = ati_2d_sx14(pl[p] >> 16);
     p++;
-    while ((count - p) >= e->chip->glyph_headers) {
+    while ((count - p) >= headers) {
         uint32_t geom   = pl[p];
         int      adv    = (int8_t) (geom & 0xff);
         int      ascent = (int8_t) ((geom >> 8) & 0xff);
@@ -1722,7 +1723,7 @@ pkt3_smalltext(ati_2d_t *e, int cntl, const uint32_t *pl, uint32_t count)
         int      h      = (geom >> 24) & 0xff;
         uint32_t nd     = ((uint32_t) w * h + 31) / 32;
 
-        p += e->chip->glyph_headers;
+        p += headers;
         x += adv;
         if (w == 0 || h == 0) /* space: pen advance, no bitmap */
             continue;
