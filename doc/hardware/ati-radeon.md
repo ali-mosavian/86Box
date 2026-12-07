@@ -340,8 +340,10 @@ file and the PLL file; a register no table names keeps what is written.
     unit 0's size (rounded up), 4:1:0 at a quarter; other sizes draw
     nothing.
   - Not modelled: texture unit 2 and blend stage 2 (gfx3d has two of
-    each) but under PLANAR_YUV; there U and V are filtered at Y's
-    texels, not at their own; a YUV texture
+    each) but under PLANAR_YUV, which no traced 3D workload enables
+    (PP_CNTL at most 3032h in 3DMark2000, Quake III and DxDiag, under
+    Catalyst, XP's in-box driver and Mesa); under PLANAR_YUV U and V
+    are filtered at Y's texels, not at their own; a YUV texture
     without TXFILTER's YUV_TO_RGB [20], and YUV_TEMPERATURE [21] (always
     BT.601; every driver traced sets YUV_TO_RGB with them); a
     NON_POWER2 texture's wraps but the clamps, its tiling, and a DXT one;
