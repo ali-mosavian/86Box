@@ -202,13 +202,19 @@ r100_agp_tests(void)
 }
 
 static void
-open_decoded(const char *trace)
+open_decoded_card(const device_t *card, const char *trace)
 {
-    open_board(trace);
+    open_card(card, trace);
     cfg_wr32(0x10, LFB);
     cfg_wr32(0x14, IO | 1);
     cfg_wr32(0x18, REGS);
     harness_pci_write(0, 0x04, 1, PCI_COMMAND_IO | PCI_COMMAND_MEM, dev);
+}
+
+static void
+open_decoded(const char *trace)
+{
+    open_decoded_card(&ati_radeon7000_pci_device, trace);
 }
 
 /* The register file, its windows, and video memory. */
@@ -1595,11 +1601,11 @@ near565(uint16_t v, int r, int g, int b)
 }
 
 static void
-threed_open(void)
+threed_open_card(const device_t *card)
 {
     CS           = 0xc000;
     cpu_state.pc = 0x0042;
-    open_decoded(NULL);
+    open_decoded_card(card, NULL);
     harness_ram_alloc();
     cp_setup();
     wr(RADEON_CP_CSQ_CNTL, CP_ON);
@@ -1611,6 +1617,12 @@ threed_open(void)
     wr(R3D_RE_WIDTH_HEIGHT, (255u << 16) | 255);
     wr(R3D_SE_CNTL, SE_D3D);
     wr(R3D_SE_COORD_FMT, SE_XY_PRE_MULT | SE_Z_PRE_MULT);
+}
+
+static void
+threed_open(void)
+{
+    threed_open_card(&ati_radeon7000_pci_device);
 }
 
 /* Direct3D's vertices come on the screen; OpenGL's in clip space, which
@@ -1934,8 +1946,8 @@ halves(int first, int second)
    arrays LOAD_VBPNTR loads feed DRAW_VBUF in order and DRAW_INDX by its
    16-bit indices, the first in a dword's low half; two arrays make a
    vertex of their parts one after the other; RNDR_GEN_INDX_PRIM reads
-   whole vertices at its own address, in order or by index. A TCL draw
-   draws nothing (not modelled). */
+   whole vertices at its own address, in order or by index. The RV100
+   has no TCL: a TCL draw draws nothing there (not modelled further). */
 static void
 threed_vertex_buffer_tests(void)
 {
@@ -1987,6 +1999,193 @@ threed_vertex_buffer_tests(void)
     packet3(0x28, 2, tcl);
     CHECK(halves(0, 0) && (rd(RADEON_CP_RB_RPTR) == ring_end));
     ati_radeon7000_pci_device.close(dev);
+}
+
+/* The TCL as ATI's 4.13.7189 OpenGL driver drives it on the Radeon 7200
+   for Quake III (trace): its registers, the scalars 48 to 51 at 1.0
+   through the scalar port, the projection in MODELPROJECT_0's slot 4 at
+   octword 16 through a one-register PACKET0 to the vector port, then
+   3D_DRAW_VBUF of TCL vertices from two arrays, positions and colours. */
+#define TCL_VECTOR_INDX 0x2200
+#define TCL_VECTOR_DATA 0x2204
+#define TCL_SCALAR_INDX 0x2208
+#define TCL_SCALAR_DATA 0x220c
+#define TCL_OUT_FMT     0x2254
+#define TCL_OUT_SEL     0x2258
+#define TCL_MAT_SEL_0   0x225c
+#define TCL_MAT_SEL_1   0x2260
+#define TCL_UCP_BLEND   0x2264
+#define TCL_DRAW(n)     (0x000003d4u | ((n) << VF_NUM_SHIFT)) /* the driver's: a list by index, RGBA, TCL */
+#define RED_RGBA        0xff0000ff
+
+static void
+tcl_matrix(unsigned octword, const float m[16])
+{
+    uint32_t pkt[1 + 16];
+
+    wr(TCL_VECTOR_INDX, octword | (1u << 16));
+    pkt[0] = (15u << 16) | 0x8000 | (TCL_VECTOR_DATA >> 2); /* ONE_REG_WR */
+    for (unsigned i = 0; i < 16; i++)
+        pkt[1 + i] = fl(m[i]);
+    cp_put(17, pkt);
+}
+
+/* A 7200 set up as the driver leaves it, the projection m: rows, x and y
+   of a 256x256 viewport, depth 0 to 1. */
+static void
+tcl_open(const float m[16])
+{
+    const uint32_t vport[] = { fl(128.0f), fl(128.0f), fl(-128.0f), fl(128.0f), fl(0.5f), fl(0.5f) };
+
+    threed_open_card(&ati_radeon7200_agp_device);
+    for (unsigned r = 0; r < 6; r++)
+        wr(R3D_SE_VPORT_XSCALE + 4 * r, vport[r]);
+    wr(R3D_SE_CNTL, SE_OGL);
+    wr(R3D_SE_COORD_FMT, 0x04010000);
+    wr(TCL_OUT_FMT, 0x80000009);
+    wr(TCL_OUT_SEL, 0x32100001);
+    wr(TCL_MAT_SEL_0, 0xeb85fc96);
+    wr(TCL_MAT_SEL_1, 0x3210da74);
+    wr(TCL_UCP_BLEND, 0x10000000);
+    wr(TCL_SCALAR_INDX, 48 | (1u << 16));
+    for (unsigned i = 0; i < 4; i++)
+        wr(TCL_SCALAR_DATA, fl(1.0f));
+    tcl_matrix(16, m);
+}
+
+/* Vertices of n of position floats each and a packed colour, apart, as
+   the driver lays them out, drawn by the indices idx. */
+static void
+tcl_draw(unsigned floats, const float *pos, unsigned n, const uint16_t *idx, unsigned count)
+{
+    const uint32_t fmt   = (floats == 4) ? (VF_Z | VF_W0 | VF_PKCOLOR) : (VF_Z | VF_PKCOLOR);
+    uint32_t       vb[6] = { 2, floats | (floats << 8) | (1u << 16) | (1u << 24), FB + R3D_VTX, FB + R3D_VTX + 0x1000 };
+    uint32_t       pkt[2 + 16];
+
+    for (unsigned v = 0; v < n; v++) {
+        const uint32_t c = RED_RGBA;
+
+        for (unsigned k = 0; k < floats; k++) {
+            const uint32_t d = fl(pos[v * floats + k]);
+
+            memcpy(&dev->svga.vram[R3D_VTX + (v * floats + k) * 4], &d, 4);
+        }
+        memcpy(&dev->svga.vram[R3D_VTX + 0x1000 + v * 4], &c, 4);
+    }
+    packet3(0x2f, 4, vb);
+    pkt[0] = fmt;
+    pkt[1] = TCL_DRAW(count);
+    for (unsigned i = 0; i < count; i += 2)
+        pkt[2 + i / 2] = idx[i] | ((i + 1 < count) ? ((uint32_t) idx[i + 1] << 16) : 0);
+    packet3(0x28, 2 + (count + 1) / 2, pkt);
+}
+
+static void
+tcl_port_tests(void)
+{
+    static const float ortho[16] = { 1.0f / 128, 0, 0, -1, 0, -1.0f / 128, 0, 1, 0, 0, -2, -1, 0, 0, 0, 1 };
+
+    tcl_open(ortho);
+    CHECK(rd(RADEON_CP_RB_RPTR) == ring_end);
+    CHECK(dev->tcl.vector[16][0] == 1.0f / 128 && dev->tcl.vector[17][1] == -1.0f / 128 && dev->tcl.vector[19][3] == 1.0f);
+    CHECK(dev->tcl.scalar[48] == 1.0f && dev->tcl.scalar[51] == 1.0f && dev->tcl.scalar[52] == 0.0f);
+
+    /* Mesa's light upload: 24 dwords at stride 8 fill six arrays; six
+       scalars at stride 8 one of each; reads walk as writes do. */
+    wr(TCL_VECTOR_INDX, 64 | (8u << 16));
+    for (unsigned i = 0; i < 24; i++)
+        wr(TCL_VECTOR_DATA, fl((float) i));
+    CHECK(dev->tcl.vector[64][0] == 0.0f && dev->tcl.vector[72][1] == 5.0f && dev->tcl.vector[104][3] == 23.0f);
+    CHECK(dev->tcl.vector[65][0] == 0.0f);
+    wr(TCL_SCALAR_INDX, 1 | (8u << 16));
+    for (unsigned i = 0; i < 6; i++)
+        wr(TCL_SCALAR_DATA, fl((float) (10 + i)));
+    CHECK(dev->tcl.scalar[1] == 10.0f && dev->tcl.scalar[41] == 15.0f && dev->tcl.scalar[2] == 0.0f);
+    wr(TCL_VECTOR_INDX, 72 | (8u << 16));
+    CHECK(rd(TCL_VECTOR_DATA) == fl(4.0f) && rd(TCL_VECTOR_DATA) == fl(5.0f));
+    wr(TCL_SCALAR_INDX, 9 | (8u << 16));
+    CHECK(rd(TCL_SCALAR_DATA) == fl(11.0f) && rd(TCL_SCALAR_DATA) == fl(12.0f));
+    ati_radeon7200_agp_device.close(dev);
+}
+
+/* Quake III's 2D draw: its projection maps pixels to clip space at z
+   -w, on the near plane, which is inside. */
+static void
+tcl_draw_tests(void)
+{
+    static const float    ortho[16] = { 1.0f / 128, 0, 0, -1, 0, -1.0f / 128, 0, 1, 0, 0, -2, -1, 0, 0, 0, 1 };
+    static const float    quad[]    = { 10, 10, 0, 50, 10, 0, 10, 50, 0, 50, 50, 0 };
+    static const uint16_t idx[]     = { 0, 1, 2, 2, 1, 3 };
+
+    tcl_open(ortho);
+    tcl_draw(3, quad, 4, idx, 6);
+    CHECK(rd(RADEON_CP_RB_RPTR) == ring_end);
+    CHECK(px(15, 15) == 0xf800 && px(45, 45) == 0xf800 && px(11, 49) == 0xf800);
+    CHECK(px(55, 30) == 0 && px(30, 55) == 0 && px(5, 5) == 0);
+    ati_radeon7200_agp_device.close(dev);
+}
+
+/* In clip space: a triangle behind the eye draws nothing; one across the
+   near plane z = -w loses the corner past it, cut at a third of its two
+   edges from the inside; a user plane cuts too. */
+static void
+tcl_clip_tests(void)
+{
+    static const float    identity[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+    static const float    ortho[16]    = { 1.0f / 128, 0, 0, -1, 0, -1.0f / 128, 0, 1, 0, 0, -2, -1, 0, 0, 0, 1 };
+    static const float    behind[]     = { 0.5f, 0.5f, 0, -1, -0.5f, 0.5f, 0, -1, 0, -0.5f, 0, -1 };
+    static const float    across[]     = { -0.5f, -0.5f, -3, 1, 0.5f, -0.5f, 0, 1, -0.5f, 0.5f, 0, 1 };
+    static const float    quad[]       = { 100, 100, 0, 156, 100, 0, 100, 156, 0, 156, 156, 0 };
+    static const uint16_t tri[]        = { 0, 1, 2 };
+    static const uint16_t idx[]        = { 0, 1, 2, 2, 1, 3 };
+
+    tcl_open(identity);
+    tcl_draw(4, behind, 3, tri, 3);
+    CHECK(px(128, 150) == 0 && px(128, 180) == 0);
+    tcl_draw(4, across, 3, tri, 3);
+    CHECK(px(115, 140) == 0xf800 && px(166, 179) == 0xf800);
+    CHECK(px(77, 179) == 0 && px(70, 185) == 0);
+    ati_radeon7200_agp_device.close(dev);
+
+    /* plane 0 at octword 116, -x >= 0: the quad's left half */
+    tcl_open(ortho);
+    wr(TCL_VECTOR_INDX, 116 | (1u << 16));
+    wr(TCL_VECTOR_DATA, fl(-1.0f));
+    wr(TCL_VECTOR_DATA, fl(0.0f));
+    wr(TCL_VECTOR_DATA, fl(0.0f));
+    wr(TCL_VECTOR_DATA, fl(0.0f));
+    wr(TCL_UCP_BLEND, 0x10000005);
+    tcl_draw(3, quad, 4, idx, 6);
+    CHECK(px(110, 128) == 0xf800 && px(126, 110) == 0xf800);
+    CHECK(px(131, 128) == 0 && px(146, 150) == 0);
+    ati_radeon7200_agp_device.close(dev);
+}
+
+/* The guard band, as the R5xx's VAP_GB_* describe it: with the
+   horizontal clip at 2 w and the discard at w, a triangle wholly past w
+   is dropped, one across 2 w cut there. The viewport takes x -1 to 1 to
+   pixels 0 to 128, so both would show. */
+static void
+tcl_guard_tests(void)
+{
+    static const float    identity[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+    static const float    past[]       = { 1.2f, -0.5f, 0, 1, 1.9f, -0.5f, 0, 1, 1.2f, 0.5f, 0, 1 };
+    static const float    wide[]       = { 0, -0.5f, 0, 1, 3, -0.5f, 0, 1, 0, 0.5f, 0, 1 };
+    static const float    guard[]      = { 1.0f, 1.0f, 2.0f, 1.0f };
+    static const uint16_t tri[]        = { 0, 1, 2 };
+
+    tcl_open(identity);
+    wr(R3D_SE_VPORT_XSCALE, fl(64.0f));
+    wr(R3D_SE_VPORT_XOFFSET, fl(64.0f));
+    wr(TCL_SCALAR_INDX, 48 | (1u << 16));
+    for (unsigned i = 0; i < 4; i++)
+        wr(TCL_SCALAR_DATA, fl(guard[i]));
+    tcl_draw(4, past, 3, tri, 3);
+    CHECK(px(160, 180) == 0 && px(150, 100) == 0);
+    tcl_draw(4, wide, 3, tri, 3);
+    CHECK(px(100, 180) == 0xf800 && px(160, 180) == 0xf800 && px(190, 180) == 0xf800);
+    CHECK(px(194, 180) == 0 && px(200, 180) == 0);
+    ati_radeon7200_agp_device.close(dev);
 }
 
 /* The setup engine's 1/W reaches a unit as its own W: a quad at W 4 has
@@ -2177,6 +2376,10 @@ main(void)
     threed_level_tests();
     threed_perspective_tests();
     threed_vertex_buffer_tests();
+    tcl_port_tests();
+    tcl_draw_tests();
+    tcl_clip_tests();
+    tcl_guard_tests();
     engine_time_tests();
     trace_tests();
     printf("ATI Radeon 7000 PCI: %u failures\n", failures);

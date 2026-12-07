@@ -99,6 +99,7 @@ add_library(radeon OBJECT
     vid_ati_radeon_irq.c
     vid_ati_radeon_mc.c
     vid_ati_radeon_surface.c
+    vid_ati_radeon_tcl.c
 )
 
 target_link_libraries(86Box radeon)

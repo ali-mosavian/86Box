@@ -196,6 +196,38 @@ typedef struct radeon_vertex_t {
     float rhw;
 } radeon_vertex_t;
 
+/* A vertex as the TCL hands it on: its position in clip space, then the
+   setup engine's vertex of its attributes (x, y and z unused); every
+   float of it the clipper carries. */
+typedef struct radeon_clip_vertex_t {
+    float           pos[4];
+    radeon_vertex_t v;
+} radeon_clip_vertex_t;
+
+/* The TCL's planes: the four that discard, then those that cut, x, y and
+   z, then the user planes enabled. */
+#define RADEON_TCL_DISCARD_PLANES 4
+#define RADEON_TCL_DISCARD        0x0000000fu /* the outcode bits of the discard planes */
+#define RADEON_TCL_PLANES         (RADEON_TCL_DISCARD_PLANES + 6 + RADEON_TCL_UCPS)
+
+/* A TCL draw's work, read from the TCL's registers and memories at its
+   packet. */
+typedef struct radeon_tcl_t {
+    float              matrix[4][4];        /* MODELPROJECT_0's rows */
+    uint8_t            tex[R3D_COORD_SETS]; /* each output set's input set */
+    gfx3d_clip_plane_t plane[RADEON_TCL_PLANES];
+    unsigned           planes;
+} radeon_tcl_t;
+
+/* vid_ati_radeon_tcl.c: begin reads a TCL draw's work; vertex transforms
+   the vertex the input format gave (its x, y and z, and w) into clip
+   space and returns its outcode on the planes; clip cuts a primitive of
+   n vertices across a plane that cuts into out (room for
+   n + RADEON_TCL_PLANES), returning the vertices left, 0 for none. */
+void     radeon_tcl_begin(const radeon_t *dev, radeon_tcl_t *t);
+uint32_t radeon_tcl_vertex(const radeon_tcl_t *t, const radeon_vertex_t *in, float w, radeon_clip_vertex_t *out);
+unsigned radeon_tcl_clip(const radeon_tcl_t *t, const radeon_clip_vertex_t *in, unsigned n, radeon_clip_vertex_t *out);
+
 /* How a mip level lies in video memory. */
 typedef struct radeon_level_t {
     uint32_t        offset; /* from the texture's base */

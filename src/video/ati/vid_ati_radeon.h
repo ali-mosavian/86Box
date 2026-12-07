@@ -194,7 +194,12 @@ typedef struct radeon_chip_t {
     uint8_t ati_rev;   /* CONFIG_CNTL.CFG_ATI_REV_ID */
     uint8_t pipes;     /* pixel pipelines */
     uint8_t half_mode; /* MEM_CNTL bit 3 halves a 64-bit memory bus (RV100), else bit 0 doubles it */
+    uint8_t tcl;       /* a TCL unit: the R100's; the RV100 has none */
 } radeon_chip_t;
+
+#define RADEON_TCL_VECTORS 512 /* the TCL's vector memory, octwords of four floats */
+#define RADEON_TCL_SCALARS 512 /* its scalar memory, floats */
+#define RADEON_TCL_UCPS    6   /* user clip planes */
 
 typedef struct radeon_t {
     const radeon_chip_t *chip;
@@ -290,10 +295,24 @@ typedef struct radeon_t {
             uint8_t  size;   /* dwords a vertex */
             uint8_t  stride; /* dwords from a vertex to the next */
         } array[12];
-        uint8_t                 arrays;
-        struct radeon_vertex_t *vertex;
-        uint32_t                room; /* vertices vertex holds */
+        uint8_t                      arrays;
+        struct radeon_vertex_t      *vertex;
+        struct radeon_clip_vertex_t *clip; /* a TCL draw's, in clip space */
+        uint32_t                    *code; /* and their outcodes */
+        uint32_t                     room; /* vertices each holds */
     } vtx;
+
+    /* The TCL's memories, and where each data port goes next
+       (vid_ati_radeon_tcl.c). */
+    struct {
+        float    vector[RADEON_TCL_VECTORS][4];
+        float    scalar[RADEON_TCL_SCALARS];
+        uint16_t vector_at; /* octword */
+        uint8_t  vector_dword;
+        uint8_t  vector_stride;
+        uint16_t scalar_at;
+        uint8_t  scalar_stride;
+    } tcl;
 
     struct {
         ati_palette_t     palette;
@@ -428,6 +447,10 @@ void                          radeon_2d_written(radeon_t *dev, uint32_t off, uin
 extern const ati_regs_table_t radeon_3d_regs;
 int                           radeon_3d_packet3(radeon_t *dev, uint32_t hdr, const uint32_t *pl, uint32_t count);
 void                          radeon_3d_close(radeon_t *dev); /* after radeon_2d_close */
+
+/* vid_ati_radeon_tcl.c: the TCL unit's registers, 2200h to 2284h, with
+   the ports to its memories. */
+extern const ati_regs_table_t radeon_tcl_regs;
 
 /* vid_ati_radeon_display.c: the primary display. radeon_recalctimings
    is the svga core's hook. */

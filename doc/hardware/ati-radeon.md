@@ -16,7 +16,8 @@ The 7200 is the board as R100 AGP boards show it in lspci: STATUS 02B0h,
 the AGP block (x1, x2, x4) first in the capability list at 58h, and a
 512 KB register aperture through which the register file repeats. No
 R100 register dump is public, so its CONFIG_CNTL revision, A13, is
-modelled. The R100's TCL is not modelled yet (see the 3D engine).
+modelled. The R100's TCL transforms and clips (see the 3D engine); the
+RV100 has none.
 
 ## Supplied ROMs
 
@@ -241,6 +242,22 @@ file and the PLL file; a register no table names keeps what is written.
     so (set 1 takes Q1 only under TEX1_W_ROUTING); a unit whose TXFORMAT
     has PERSPECTIVE_ENABLE divides them per pixel by its Q/W, one without
     reads them as they are (modelled).
+  - TCL (R100): a draw with VF_CNTL's TCL_ENABLE takes its vertices
+    through it. Its vector and scalar memories (512 entries each) fill
+    through their index and data ports, a vector port moving on by the
+    stride each four dwords, a scalar port each dword. A vertex's
+    position is MATRIX_SELECT_1's MODELPROJECT_0 slot (four rows from
+    octword 4n) times (x, y, z, w); OUTPUT_VTX_SEL routes each texture
+    set. In clip space a primitive wholly outside one plane is dropped
+    and one across a plane that cuts is cut (gfx3d's clipper): x and y
+    discard past HORZ/VERT_GUARD_DISCARD_ADJ × w and cut past
+    HORZ/VERT_GUARD_CLIP_ADJ × w (scalars 48 to 51, 1.0 no guard band,
+    after the R5xx's VAP_GB_*), z cuts at ±w, and each enabled user
+    plane at octword 116 + n cuts. The setup engine then divides by W.
+    Not modelled: lighting, texture generation and the texture
+    matrices, the TCL's fog and culling, vertex blending,
+    OUTPUT_VTX_FMT's leaving fields out, TCL_BYPASS, and cutting a TCL
+    draw's rectangles.
   - Pixel pipe: the enabled blend stages (A×B+C, A×B−C, A×B+C−½,
     A×(1−C)+B×C, DOT3; COMP_ARG, SCALE) become gfx3d register combiner
     stages, TFACTOR each stage's constant; then specular, fog towards
@@ -269,9 +286,8 @@ file and the PLL file; a register no table names keeps what is written.
     place S3TC blocks); the last rows of a level its tiles pad, past
     the span gfx3d gives an order; textures outside video memory; HyperZ (the
     depth stays in rows); depth fog; stipple, RB3D_ROPCNTL, colour keys;
-    DOT3 into alpha; occlusion counts (ZPASS); the TCL, whose registers
-    keep what is written, and a draw with VF_CNTL's TCL_ENABLE, which
-    draws nothing.
+    DOT3 into alpha; occlusion counts (ZPASS); the TCL's parts listed
+    above.
 - **Primary display.** With CRTC_EXT_DISP_EN clear the VGA core drives
   the display, clocked by the PPLL once VCLK_ECP_CNTL selects it. Set, the
   CRTC scans CRTC_PITCH × 8 pixels a line of CRTC_PIX_WIDTH's format (4,
@@ -478,6 +494,22 @@ Traced from boot on the Radeon 7200 AGP.
   then the same with dX and the ascent swapped. A leading space has dX
   -1 in the first and +1 in the second; the first's -1 is the one that
   keeps the string inside its scissor, so the first is read.
+- Its OpenGL driver draws everything through the TCL. Quake III's demo
+  four: 157010 TCL draws, all 3D_DRAW_VBUF (28h) by 16-bit indices
+  (VF_CNTL 3D4h: a list, RGBA colours, TCL_ENABLE) of LOAD_VBPNTR
+  arrays split as position (3 dwords), PKCOLOR (1) and ST0 (2), with ST1
+  for a second texture (input formats 80000088h, 80000188h); 4584
+  draws of 25h without it. Each state block sets SE_COORD_FMT 04010000h,
+  OUTPUT_VTX_SEL 32100001h, MATRIX_SELECT_0 EB85FC96h, MATRIX_SELECT_1
+  3210DA74h (MODELPROJECT_0 slot 4), UCP_VERT_BLEND_CTL 10000000h,
+  LIGHT_MODEL_CTL 140h (lighting off), PER_LIGHT_CTL 0; scalars 48 to
+  51 to 1.0 (SCALAR_INDX 00010030h); the projection to octword 16 and
+  texture matrices 0 and 1 to octwords 0 and 4 (VECTOR_INDX
+  00010010h, 00010000h, 00010004h), each 16 dwords through a
+  one-register PACKET0. Its 2D projection maps pixels to z = -w, on the
+  near plane. OUTPUT_VTX_FMT is 80000089h (80000189h with ST1), and
+  00000089h, without Z, only with RB3D_CNTL's Z_ENABLE clear. Its
+  viewport takes z -1 to 1 to depth 0 to 1 (ZSCALE and ZOFFSET 0.5).
 
 ### Windows XP SP3, in-box driver
 

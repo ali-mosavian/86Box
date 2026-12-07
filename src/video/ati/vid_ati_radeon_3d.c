@@ -26,6 +26,13 @@
  *          the triangle's steepest depth slope a pixel (modelled on
  *          Direct3D's and GL's offsets).
  *
+ *          A TCL draw (VF_CNTL's TCL_ENABLE) takes its vertices through
+ *          the TCL (vid_ati_radeon_tcl.c) into clip space first, then
+ *          into the setup engine; a primitive wholly outside one of the
+ *          TCL's planes is dropped, one across a plane that cuts is cut
+ *          there, and a cut triangle goes on as the polygon left, its
+ *          parts shaded by the triangle's provoking vertex.
+ *
  *          Packets:
  *          - 3D_DRAW_IMMD (29h): VTX_FMT, VF_CNTL, then the vertices
  *            [2]. Catalyst 6.2's Windows 98 OpenGL driver draws with
@@ -331,14 +338,24 @@ transform(const radeon_t *dev, radeon_vertex_t *v, float w)
     }
 }
 
-/* What shading leaves of a primitive's vertices: a flat group takes the
-   provoking vertex's values, a solid one RE_SOLID_COLOR's. */
-static void
-shade(const radeon_t *dev, radeon_vertex_t *v, unsigned n)
+/* The provoking vertex of a primitive of n: SE_CNTL's FLAT_SHADE_VTX, 3
+   the last. */
+static unsigned
+provoking(const radeon_t *dev, unsigned n)
 {
-    const uint32_t        se  = ati_regs_stored(&dev->regs, R3D_SE_CNTL);
-    const unsigned        vtx = (se >> SE_FLAT_VTX_SHIFT) & 3;
-    const radeon_vertex_t p   = v[(vtx >= n) ? (n - 1) : vtx];
+    const unsigned vtx = (ati_regs_stored(&dev->regs, R3D_SE_CNTL) >> SE_FLAT_VTX_SHIFT) & 3;
+
+    return (vtx >= n) ? (n - 1) : vtx;
+}
+
+/* What shading leaves of a primitive's vertices, provoke its provoking
+   vertex: a flat group takes that vertex's values, a solid one
+   RE_SOLID_COLOR's. */
+static void
+shade(const radeon_t *dev, radeon_vertex_t *v, unsigned n, const radeon_vertex_t *provoke)
+{
+    const uint32_t        se = ati_regs_stored(&dev->regs, R3D_SE_CNTL);
+    const radeon_vertex_t p  = *provoke;
     float                 solid[4];
 
     unpack_color(ati_regs_stored(&dev->regs, R3D_RE_SOLID_COLOR), 0, solid);
@@ -370,19 +387,21 @@ shade(const radeon_t *dev, radeon_vertex_t *v, unsigned n)
     }
 }
 
-/* The Z bias of a triangle's plane, or of a line or point (no slope). */
+/* The Z bias of a primitive of n vertices while its kind's enable
+   (SE_ZBIAS_POINT, _LINE or _TRI) is set: a polygon's slope is that of
+   the first triangle of its fan with an area, a line's or a point's
+   none. */
 static float
-zbias(const radeon_t *dev, const radeon_vertex_t *v, unsigned n)
+zbias(const radeon_t *dev, const radeon_vertex_t *v, unsigned n, uint32_t enable)
 {
-    static const uint32_t enable[] = { 0, SE_ZBIAS_POINT, SE_ZBIAS_LINE, SE_ZBIAS_TRI };
-    const float           k        = reg_float(dev, R3D_SE_ZBIAS_CONSTANT);
-    float                 slope    = 0.0f;
+    const float k     = reg_float(dev, R3D_SE_ZBIAS_CONSTANT);
+    float       slope = 0.0f;
 
-    if (!(ati_regs_stored(&dev->regs, R3D_SE_CNTL) & enable[n]))
+    if (!(ati_regs_stored(&dev->regs, R3D_SE_CNTL) & enable))
         return 0.0f;
-    if (n == 3) {
-        const float ax = v[1].x - v[0].x, ay = v[1].y - v[0].y, az = v[1].z - v[0].z;
-        const float bx = v[2].x - v[0].x, by = v[2].y - v[0].y, bz = v[2].z - v[0].z;
+    for (unsigned i = 1; (enable == SE_ZBIAS_TRI) && ((i + 1) < n); i++) {
+        const float ax = v[i].x - v[0].x, ay = v[i].y - v[0].y, az = v[i].z - v[0].z;
+        const float bx = v[i + 1].x - v[0].x, by = v[i + 1].y - v[0].y, bz = v[i + 1].z - v[0].z;
         const float area = ax * by - bx * ay;
 
         if (area != 0.0f) {
@@ -390,15 +409,16 @@ zbias(const radeon_t *dev, const radeon_vertex_t *v, unsigned n)
             const float dzdy = (ax * bz - bx * az) / area;
 
             slope = fmaxf(fabsf(dzdx), fabsf(dzdy));
+            break;
         }
     }
     return reg_float(dev, R3D_SE_ZBIAS_FACTOR) * slope + k;
 }
 
 static void
-biased(const radeon_t *dev, radeon_vertex_t *v, unsigned n)
+biased(const radeon_t *dev, radeon_vertex_t *v, unsigned n, uint32_t enable)
 {
-    const float b = zbias(dev, v, n);
+    const float b = zbias(dev, v, n, enable);
 
     for (unsigned i = 0; i < n; i++)
         v[i].z += b;
@@ -411,47 +431,67 @@ drew(radeon_t *dev, gfx3d_coverage_t work)
     radeon_engine_draw(dev, RADEON_ENGINE_3D, work);
 }
 
-/* A triangle through the face modes and culling. */
+/* A convex polygon of n set-up vertices, provoke its provoking vertex,
+   through the face modes and culling: a triangle, or a TCL triangle as
+   its cut left it. It winds as its fan from its first vertex does, and
+   draws its corners, its edges, or that fan. */
 static void
-triangle(radeon_t *dev, radeon_vertex_t t[3])
+polygon(radeon_t *dev, radeon_vertex_t *v, unsigned n, const radeon_vertex_t *provoke)
 {
-    const uint32_t se    = ati_regs_stored(&dev->regs, R3D_SE_CNTL);
-    const float    area  = (t[1].x - t[0].x) * (t[2].y - t[0].y) - (t[2].x - t[0].x) * (t[1].y - t[0].y);
-    const int      front = (se & SE_FFACE_CULL_CCW) ? (area < 0.0f) : (area > 0.0f);
-    const unsigned mode  = (se >> (front ? SE_FFACE_SHIFT : SE_BFACE_SHIFT)) & 3;
+    const uint32_t se   = ati_regs_stored(&dev->regs, R3D_SE_CNTL);
+    float          area = 0.0f;
+    int            front;
+    unsigned       mode;
 
-    shade(dev, t, 3);
-    biased(dev, t, 3);
+    for (unsigned i = 1; (i + 1) < n; i++)
+        area += (v[i].x - v[0].x) * (v[i + 1].y - v[0].y) - (v[i + 1].x - v[0].x) * (v[i].y - v[0].y);
+    front = (se & SE_FFACE_CULL_CCW) ? (area < 0.0f) : (area > 0.0f);
+    mode  = (se >> (front ? SE_FFACE_SHIFT : SE_BFACE_SHIFT)) & 3;
+    shade(dev, v, n, provoke);
+    biased(dev, v, n, SE_ZBIAS_TRI);
     switch (mode) {
         case 0:
             break;
         case 1:
-            for (unsigned i = 0; i < 3; i++)
-                drew(dev, radeon_gfx3d_point(dev, &t[i]));
+            for (unsigned i = 0; i < n; i++)
+                drew(dev, radeon_gfx3d_point(dev, &v[i]));
             break;
         case 2:
-            for (unsigned i = 0; i < 3; i++)
-                drew(dev, radeon_gfx3d_line(dev, &t[i], &t[(i + 1) % 3]));
+            for (unsigned i = 0; i < n; i++)
+                drew(dev, radeon_gfx3d_line(dev, &v[i], &v[(i + 1) % n]));
             break;
         default:
-            drew(dev, radeon_gfx3d_triangle(dev, &t[0], &t[1], &t[2]));
+            for (unsigned i = 1; (i + 1) < n; i++)
+                drew(dev, radeon_gfx3d_triangle(dev, &v[0], &v[i], &v[i + 1]));
             break;
     }
 }
 
 static void
-line(radeon_t *dev, radeon_vertex_t l[2])
+line(radeon_t *dev, radeon_vertex_t l[2], const radeon_vertex_t *provoke)
 {
-    shade(dev, l, 2);
-    biased(dev, l, 2);
+    shade(dev, l, 2, provoke);
+    biased(dev, l, 2, SE_ZBIAS_LINE);
     drew(dev, radeon_gfx3d_line(dev, &l[0], &l[1]));
 }
 
 static void
 point(radeon_t *dev, radeon_vertex_t *p)
 {
-    biased(dev, p, 1);
+    biased(dev, p, 1, SE_ZBIAS_POINT);
     drew(dev, radeon_gfx3d_point(dev, p));
+}
+
+/* A primitive of n set-up vertices: 1 a point, 2 a line, 3 a triangle. */
+static void
+shape(radeon_t *dev, radeon_vertex_t *v, unsigned n)
+{
+    if (n == 3)
+        polygon(dev, v, 3, &v[provoking(dev, 3)]);
+    else if (n == 2)
+        line(dev, v, &v[provoking(dev, 2)]);
+    else
+        point(dev, v);
 }
 
 /* A rectangle of three corners: the fourth is v0 + v2 - v1, every
@@ -471,61 +511,133 @@ rectangle(radeon_t *dev, const radeon_vertex_t *c)
     t[0] = c[0];
     t[1] = c[1];
     t[2] = c[2];
-    triangle(dev, t);
+    shape(dev, t, 3);
     t[0] = c[0];
     t[1] = c[2];
     t[2] = d;
-    triangle(dev, t);
+    shape(dev, t, 3);
+}
+
+/* A draw's vertices as the setup engine takes them, and for a TCL draw
+   the clip space ones they came from, with their outcodes. */
+typedef struct batch_t {
+    radeon_vertex_t            *vertex;
+    const radeon_tcl_t         *tcl; /* NULL: no TCL */
+    const radeon_clip_vertex_t *clip;
+    const uint32_t             *code;
+} batch_t;
+
+/* The setup engine's vertex of the TCL's c. */
+static void
+set_up(const radeon_t *dev, const radeon_clip_vertex_t *c, radeon_vertex_t *v)
+{
+    *v   = c->v;
+    v->x = c->pos[0];
+    v->y = c->pos[1];
+    v->z = c->pos[2];
+    transform(dev, v, c->pos[3]);
+}
+
+/* A TCL primitive across a plane that cuts: cut in clip space, then set
+   up, each part shaded by the whole primitive's provoking vertex. */
+static void
+cut(radeon_t *dev, const batch_t *b, const uint32_t *at, unsigned n)
+{
+    radeon_clip_vertex_t  in[3];
+    radeon_clip_vertex_t  out[3 + RADEON_TCL_PLANES];
+    radeon_vertex_t       v[3 + RADEON_TCL_PLANES];
+    const radeon_vertex_t provoke = b->vertex[at[provoking(dev, n)]];
+    unsigned              m;
+
+    for (unsigned k = 0; k < n; k++)
+        in[k] = b->clip[at[k]];
+    m = radeon_tcl_clip(b->tcl, in, n, out);
+    for (unsigned k = 0; k < m; k++)
+        set_up(dev, &out[k], &v[k]);
+    if ((n == 2) && (m == 2))
+        line(dev, v, &provoke);
+    else if ((n == 3) && (m >= 3))
+        polygon(dev, v, m, &provoke);
+}
+
+/* A primitive of n of the batch's vertices, at at (1 a point, 2 a line,
+   3 a triangle). A TCL draw's is dropped wholly outside one of the TCL's
+   planes and cut across one that cuts. */
+static void
+primitive(radeon_t *dev, const batch_t *b, const uint32_t *at, unsigned n)
+{
+    radeon_vertex_t t[3];
+
+    if (b->tcl) {
+        uint32_t any = 0, all = ~0u;
+
+        for (unsigned k = 0; k < n; k++) {
+            any |= b->code[at[k]];
+            all &= b->code[at[k]];
+        }
+        if (all)
+            return;
+        if (any & ~RADEON_TCL_DISCARD) {
+            cut(dev, b, at, n);
+            return;
+        }
+    }
+    for (unsigned k = 0; k < n; k++)
+        t[k] = b->vertex[at[k]];
+    shape(dev, t, n);
 }
 
 /* Primitive type prim over n vertices (SE_VF_CNTL PRIM_TYPE [1]):
    1 points, 2 line list, 3 line strip, 4 triangle list, 5 fan, 6 strip,
-   8 rectangle list. A strip's odd triangles keep its winding. */
+   8 rectangle list. A strip's odd triangles keep its winding. A TCL
+   draw's rectangles are not cut (not modelled). */
 static void
-assemble(radeon_t *dev, unsigned prim, const radeon_vertex_t *v, uint32_t n)
+assemble(radeon_t *dev, const batch_t *b, unsigned prim, uint32_t n)
 {
-    radeon_vertex_t t[3];
+    uint32_t at[3];
 
     switch (prim) {
         case 1:
             for (uint32_t i = 0; i < n; i++) {
-                t[0] = v[i];
-                point(dev, &t[0]);
+                at[0] = i;
+                primitive(dev, b, at, 1);
             }
             break;
         case 2:
         case 3:
             for (uint32_t i = 0; (i + 1) < n; i += (prim == 2) ? 2 : 1) {
-                t[0] = v[i];
-                t[1] = v[i + 1];
-                line(dev, t);
+                at[0] = i;
+                at[1] = i + 1;
+                primitive(dev, b, at, 2);
             }
             break;
         case 4:
             for (uint32_t i = 0; (i + 2) < n; i += 3) {
-                memcpy(t, &v[i], sizeof(t));
-                triangle(dev, t);
+                at[0] = i;
+                at[1] = i + 1;
+                at[2] = i + 2;
+                primitive(dev, b, at, 3);
             }
             break;
         case 5:
             for (uint32_t i = 1; (i + 1) < n; i++) {
-                t[0] = v[0];
-                t[1] = v[i];
-                t[2] = v[i + 1];
-                triangle(dev, t);
+                at[0] = 0;
+                at[1] = i;
+                at[2] = i + 1;
+                primitive(dev, b, at, 3);
             }
             break;
         case 6:
             for (uint32_t i = 0; (i + 2) < n; i++) {
-                t[0] = v[i + (i & 1)];
-                t[1] = v[i + 1 - (i & 1)];
-                t[2] = v[i + 2];
-                triangle(dev, t);
+                at[0] = i + (i & 1);
+                at[1] = i + 1 - (i & 1);
+                at[2] = i + 2;
+                primitive(dev, b, at, 3);
             }
             break;
         case 8:
             for (uint32_t i = 0; (i + 2) < n; i += 3)
-                rectangle(dev, &v[i]);
+                rectangle(dev, &b->vertex[i]);
             break;
         default:
             break;
@@ -570,45 +682,68 @@ fetch(radeon_t *dev, const source_t *src, uint32_t index, uint32_t size, uint32_
 static int
 room(radeon_t *dev, uint32_t count)
 {
-    radeon_vertex_t *v;
+    void *v, *c, *k;
 
     if (count <= dev->vtx.room)
         return 1;
-    v = realloc(dev->vtx.vertex, count * sizeof(*v));
-    if (!v)
+    v = realloc(dev->vtx.vertex, count * sizeof(radeon_vertex_t));
+    if (v)
+        dev->vtx.vertex = v;
+    c = realloc(dev->vtx.clip, count * sizeof(radeon_clip_vertex_t));
+    if (c)
+        dev->vtx.clip = c;
+    k = realloc(dev->vtx.code, count * sizeof(uint32_t));
+    if (k)
+        dev->vtx.code = k;
+    if (!v || !c || !k)
         return 0;
-    dev->vtx.vertex = v;
-    dev->vtx.room   = count;
+    dev->vtx.room = count;
     return 1;
 }
 
 /* A draw of VF_CNTL's count of vertices of format fmt from src, walking
    up from vertex 0, or by the 16-bit indices at idx, two a dword, the
    first in the low half [1][2]. As many as can be read draw. A TCL draw
-   does not (not modelled). */
+   goes through the TCL first; on a chip without one it draws nothing
+   (not modelled further). */
 static void
 draw(radeon_t *dev, uint32_t fmt, uint32_t cntl, const source_t *src, const uint32_t *idx, uint32_t idx_dwords)
 {
     const uint32_t size    = vertex_dwords(fmt);
     const int      indexed = ((cntl >> VF_WALK_SHIFT) & 3) == VF_WALK_IND;
+    const int      tcl     = !!(cntl & VF_TCL);
     uint32_t       count   = cntl >> VF_NUM_SHIFT;
     uint32_t       d[VERTEX_DWORDS];
+    radeon_tcl_t   work;
+    batch_t        b;
     uint32_t       i;
 
     if (indexed)
         count = MIN(count, idx_dwords * 2);
-    if (!count || (cntl & VF_TCL) || (size > VERTEX_DWORDS) || !room(dev, count) || !radeon_gfx3d_begin(dev))
+    if (!count || (tcl && !dev->chip->tcl) || (size > VERTEX_DWORDS) || !room(dev, count) || !radeon_gfx3d_begin(dev))
         return;
+    if (tcl)
+        radeon_tcl_begin(dev, &work);
     for (i = 0; i < count; i++) {
-        const uint32_t index = indexed ? ((idx[i >> 1] >> (16 * (i & 1))) & 0xffff) : i;
-        float          w;
+        const uint32_t   index = indexed ? ((idx[i >> 1] >> (16 * (i & 1))) & 0xffff) : i;
+        radeon_vertex_t *v     = &dev->vtx.vertex[i];
+        float            w;
 
         if (!fetch(dev, src, index, size, d))
             break;
-        decode(fmt, !!(cntl & VF_COLOR_RGBA), d, &dev->vtx.vertex[i], &w);
-        transform(dev, &dev->vtx.vertex[i], w);
+        decode(fmt, !!(cntl & VF_COLOR_RGBA), d, v, &w);
+        if (!tcl) {
+            transform(dev, v, w);
+            continue;
+        }
+        dev->vtx.code[i] = radeon_tcl_vertex(&work, v, w, &dev->vtx.clip[i]);
+        set_up(dev, &dev->vtx.clip[i], v);
     }
-    assemble(dev, cntl & VF_PRIM_MASK, dev->vtx.vertex, i);
+    b.vertex = dev->vtx.vertex;
+    b.tcl    = tcl ? &work : NULL;
+    b.clip   = dev->vtx.clip;
+    b.code   = dev->vtx.code;
+    assemble(dev, &b, cntl & VF_PRIM_MASK, i);
 }
 
 /* 3D_LOAD_VBPNTR: the array count, then for each pair of arrays a dword
@@ -708,7 +843,11 @@ radeon_3d_close(radeon_t *dev)
 {
     radeon_gfx3d_close(dev);
     free(dev->vtx.vertex);
+    free(dev->vtx.clip);
+    free(dev->vtx.code);
     dev->vtx.vertex = NULL;
+    dev->vtx.clip   = NULL;
+    dev->vtx.code   = NULL;
     dev->vtx.room   = 0;
 }
 
@@ -763,7 +902,7 @@ radeon_3d_level(unsigned format, unsigned log2_width, unsigned log2_height, uint
 
 /* The engine's state, as the drivers program it. The cache control
    registers read idle: their flushes are done when written. The TCL's
-   registers keep what is written; the RV100 has no TCL. */
+   registers are its own (vid_ati_radeon_tcl.c). */
 static const ati_regs_def_t r3d_defs[] = {
     { R3D_PP_MISC,               0, 0xffffffff },
     { R3D_PP_FOG_COLOR,          0, 0xffffffff },
@@ -850,26 +989,4 @@ static const ati_regs_def_t r3d_defs[] = {
     { R3D_RB3D_ZPASS_ADDR,       0, 0xffffffff },
 };
 
-/* The TCL block's registers: its vector and scalar ports, its matrices
-   and lights, kept as written. */
-static int
-tcl_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t *val)
-{
-    *val = ati_regs_stored(regs, off);
-    return 1;
-}
-
-static int
-tcl_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
-{
-    ati_regs_store(regs, off, val, mask);
-    return 1;
-}
-
-static const ati_regs_block_t r3d_blocks[] = {
-    { R3D_SE_TCL_FIRST, R3D_SE_TCL_LAST, tcl_read, tcl_write },
-};
-
-const ati_regs_table_t radeon_3d_regs = {
-    r3d_blocks, sizeof(r3d_blocks) / sizeof(r3d_blocks[0]), r3d_defs, sizeof(r3d_defs) / sizeof(r3d_defs[0])
-};
+const ati_regs_table_t radeon_3d_regs = { NULL, 0, r3d_defs, sizeof(r3d_defs) / sizeof(r3d_defs[0]) };

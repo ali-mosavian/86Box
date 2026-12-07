@@ -71,7 +71,7 @@
    last revision the drivers name, is modelled. The R100 has two pixel
    pipelines, the RV100 one, each with three texture units [6][7]. */
 static const radeon_chip_t radeon_rv100 = { .ati_rev = 1, .pipes = 1, .half_mode = 1 };
-static const radeon_chip_t radeon_r100  = { .ati_rev = 2, .pipes = 2 };
+static const radeon_chip_t radeon_r100  = { .ati_rev = 2, .pipes = 2, .tcl = 1 };
 
 static const video_timings_t timing_radeon_pci = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 20, .read_w = 20, .read_l = 21 };
 static const video_timings_t timing_radeon_agp = { .type = VIDEO_AGP, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 20, .read_w = 20, .read_l = 21 };
@@ -424,7 +424,7 @@ static const ati_regs_table_t radeon_bus_regs = {
 /* The register file and the PLL file, each block's table. */
 static const ati_regs_table_t *const radeon_reg_tables[] = { &radeon_bus_regs, &radeon_clock_regs, &radeon_mc_regs, &radeon_gpio_regs, &radeon_i2c_regs,
                                                              &radeon_irq_regs, &radeon_gart_regs, &radeon_dma_regs, &radeon_cp_regs,
-                                                             &radeon_2d_regs, &radeon_3d_regs, &radeon_surface_regs, &radeon_display_regs };
+                                                             &radeon_2d_regs, &radeon_3d_regs, &radeon_tcl_regs, &radeon_surface_regs, &radeon_display_regs };
 static const ati_regs_table_t *const radeon_pll_tables[] = { &radeon_clock_pll };
 
 /* ------------------------------------------------------------------ */
