@@ -1114,6 +1114,63 @@ cp_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* WAIT_UNTIL holds the stream until its conditions are met. Windows XP's
+   Direct3D driver writes CRTC_OFFSET from the ring at the end of a frame
+   and starts the next frame's indirect buffer with WAIT_CRTC_PFLIP, so
+   it draws into the old front buffer only once the CRTC has taken the
+   new one (trace). */
+static void
+cp_wait_tests(void)
+{
+    open_decoded(NULL);
+    harness_ram_alloc();
+    cp_setup();
+    wr(RADEON_CP_CSQ_CNTL, CP_ON);
+
+    ring_put(0, 0x00000089); /* CRTC_OFFSET */
+    ring_put(1, 0x0013b000);
+    ring_put(2, 0x000101ce); /* CP_IB_BASE, CP_IB_BUFSZ */
+    ring_put(3, GART_LO + 0x2000);
+    ring_put(4, 4);
+    ring_put(5, 0x00000579); /* SCRATCH_REG1 */
+    ring_put(6, 0xcafe0001);
+    put32(IB, 0x000005c8); /* WAIT_UNTIL: WAIT_CRTC_PFLIP */
+    put32(IB + 4, 1);
+    put32(IB + 8, 0x0000057a); /* SCRATCH_REG2 */
+    put32(IB + 12, 0xbeef0002);
+    wr(RADEON_CP_RB_WPTR, 7);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0 && rd(RADEON_SCRATCH_REG0 + 4) == 0);
+    CHECK(rd(RADEON_RBBM_STATUS) == 0x80010040 && rd(RADEON_CP_STAT) == 0xc0000000);
+
+    /* Work queued behind the wait waits too. */
+    ring_put(7, 0x00000004); /* BIOS_0_SCRATCH */
+    ring_put(8, 0x55);
+    wr(RADEON_CP_RB_WPTR, 9);
+    CHECK(rd(RADEON_BIOS_0_SCRATCH) == 0);
+
+    /* The flip is taken at vertical sync: the buffer's rest, then the
+       ring's. */
+    dev->svga.vsync_callback(&dev->svga);
+    CHECK(rd(RADEON_CRTC_OFFSET) == 0x0013b000);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0xbeef0002 && rd(RADEON_SCRATCH_REG0 + 4) == 0xcafe0001);
+    CHECK(rd(RADEON_BIOS_0_SCRATCH) == 0x55 && rd(RADEON_CP_RB_RPTR) == 9 && get32(WB + 0x20) == 9);
+    CHECK(rd(RADEON_RBBM_STATUS) == 0x40 && rd(RADEON_CP_STAT) == 0);
+
+    /* With no flip pending it holds at once; so does a wait on the
+       second CRTC's flip (ENG_DISPLAY_SELECT), which this model lacks. */
+    ring_put(9, 0x000005c8);
+    ring_put(10, 1);
+    ring_put(11, 0x00000089);
+    ring_put(12, 0x00034000);
+    ring_put(13, 0x000005c8);
+    ring_put(14, 0x80000001);
+    ring_put(15, 0x00000579);
+    ring_put(16, 0xcafe0002);
+    wr(RADEON_CP_RB_WPTR, 17);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 17 && rd(RADEON_SCRATCH_REG0 + 4) == 0xcafe0002);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The 2D engine as Catalyst 6.2 drives it on Windows 98, through CP
    packets: the desktop is a macro-tiled 8 bpp surface, 768 bytes a line
    at E0118000h, in DEFAULT_PITCH_OFFSET, and the default scissor is
@@ -1792,6 +1849,7 @@ main(void)
     address_space_tests();
     dma_tests();
     cp_tests();
+    cp_wait_tests();
     twod_tests();
     threed_setup_tests();
     threed_depth_tests();

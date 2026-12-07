@@ -134,6 +134,13 @@ file and the PLL file; a register no table names keeps what is written.
   engine's RAM keeps what is loaded; packets run as C code. RBBM_STATUS
   reads 40h (64 FIFO entries free, idle) and CP_STAT 0. A SCRATCH_REGn
   write is copied to SCRATCH_ADDR + 4n when SCRATCH_UMSK bit n is set.
+  A WAIT_UNTIL that the stream writes holds the ring, and the indirect
+  buffer it is in, until its conditions hold; meanwhile RBBM_STATUS
+  reads 80010040h and CP_STAT C0000000h. WAIT_CRTC_PFLIP holds while a
+  written CRTC_OFFSET is not yet taken, and vertical sync releases it.
+  The engine-idle conditions hold at once. The raster-line, DMA,
+  overlay and second-CRTC conditions are not modeled and hold too, as
+  does a WAIT_UNTIL that the CPU writes.
 
 - **2D engine.** The Rage 128's datapath (rops, brushes, colour
   compare, host data, lines and the CP's 2D packets), drawn through
@@ -431,3 +438,25 @@ installed the driver) to shutdown.
   WAIT_UNTIL 2D idle and writes a counter to SCRATCH_REG4 as its fence.
 - The shutdown dialog greys the desktop in 16 steps, each a re-upload
   of the desktop around the dialog in HOSTDATA_BLT strips.
+- DxDiag names it "Radeon 7000 / Radeon VE (Microsoft Corporation)",
+  chip type RADEON 7000 (0x5159), Internal DAC (350 MHz), 32 MB. The
+  display driver is ati2dvag.dll 6.14.10.6462 with the ati2mtag.sys
+  miniport, DDI version 9. AGP texture acceleration is Not Available on
+  the PCI board. Its DirectDraw tests pass.
+- Its Direct3D runs full screen at 16 bpp: 640x480 for the DxDiag 7
+  and 8 cubes, 800x600 for the 9 cube. It uses two macro-tiled colour
+  buffers that it flips between, at 34000h and right behind the first.
+  An 800x600 buffer has an 896-pixel pitch (CRTC_PITCH 70h, COLORPITCH
+  10380h). No depth buffer is used (RB3D_CNTL 9016h). It draws with
+  3D_DRAW_IMMD (29h): seven dwords per vertex (X, Y, Z, RHW, colour,
+  S, T; VTX_FMT 80000089h). It clears with the 2D PAINT (91h).
+- It flips from the ring: CRTC_OFFSET_CNTL, a WAIT_UNTIL for 2D and 3D
+  idle, then CRTC_OFFSET. Each frame's indirect buffer starts with
+  WAIT_UNTIL WAIT_CRTC_PFLIP. It reads no register while it draws; its
+  fences are the scratch copies, and it starts a GUI DMA table after
+  each one.
+- Textures are macro and micro tiled (TXOFFSET bits 2 and 3). It
+  uploads a 256x256 ARGB1555 texture with the CPU through SURFACE1:
+  TILE_MODE 1 (macro and micro), pitch 512 bytes, set for the copy
+  and cleared after it. The cube's 256x256 RGB565 texture shows no
+  surface write and no blit.

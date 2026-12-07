@@ -227,6 +227,12 @@ typedef struct radeon_t {
         uint32_t        wptr;                  /* CP_RB_WPTR */
         int             ring_busy;             /* running the ring */
         int             ib_busy;               /* running an indirect buffer */
+        uint32_t        wait;                  /* the WAIT_UNTIL conditions the stream is held on */
+        struct {
+            uint32_t base, pos, end; /* its first dword's address, the next dword, its length */
+            unsigned swap;
+            int      held;                     /* a wait stopped it with dwords left */
+        } ib;                                  /* the indirect buffer being run */
         ati_pm4_ucode_t ucode;                 /* the micro engine's RAM */
         uint32_t        pl[RADEON_CP_PAYLOAD]; /* a type-3 packet's body */
     } cp;                                      /* vid_ati_radeon_cp.c */
@@ -343,6 +349,9 @@ void                          radeon_dma_reset(radeon_t *dev);
    and the RBBM's status of the engines it feeds. */
 extern const ati_regs_table_t radeon_cp_regs;
 void                          radeon_cp_reset(radeon_t *dev);
+/* A block whose state a WAIT_UNTIL condition reads changed it: a held
+   stream goes on once its conditions are met. */
+void radeon_cp_wait_check(radeon_t *dev);
 
 /* vid_ati_radeon_surface.c: how a colour surface lies in video memory,
    and the host apertures' surfaces. */
@@ -385,6 +394,8 @@ void                          radeon_display_reset(radeon_t *dev);
 void                          radeon_recalctimings(svga_t *svga);
 /* The VGA DAC wrote a palette entry. */
 void radeon_display_palette_touched(radeon_t *dev);
+/* A CRTC_OFFSET written and not yet taken: WAIT_UNTIL's pending flip. */
+int radeon_display_flip_pending(const radeon_t *dev);
 
 /* vid_ati_radeon_gpio.c: the GPIO pads, an I2C bus on each pin pair,
    the monitor's EDID on the pair at monitor_pad. */

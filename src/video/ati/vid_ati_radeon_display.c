@@ -25,7 +25,8 @@
  *          A written CRTC_OFFSET is taken at the next vertical sync, or
  *          at the next line with CRTC_OFFSET_FLIP_CNTL, while
  *          CRTC_OFFSET_LOCK is clear; CRTC_GUI_TRIG_OFFSET reads 1 until
- *          it is [1]. The lock is one bit that reads as bit 31 of
+ *          it is [1], and a CP stream held by WAIT_CRTC_PFLIP goes on
+ *          once it is (vid_ati_radeon_cp.c). The lock is one bit that reads as bit 31 of
  *          CRTC_OFFSET, CRTC_OFFSET_RIGHT and CRTC_OFFSET_CNTL, so
  *          Linux's flip (write the offset locked, then unlocked) and
  *          Catalyst's (lock in CRTC_OFFSET_CNTL, then write the offset)
@@ -368,7 +369,8 @@ radeon_recalctimings(svga_t *svga)
 /* ------------------------------------------------------------------ */
 /* The raster's events.                                                */
 /* ------------------------------------------------------------------ */
-/* The offset written is taken, unless locked. */
+/* The offset written is taken, unless locked; a CP stream waiting for
+   the flip goes on. */
 static void
 offset_take(radeon_t *dev)
 {
@@ -377,6 +379,7 @@ offset_take(radeon_t *dev)
     dev->disp.taken   = dev->disp.offset;
     dev->disp.pending = 0;
     scan_update(dev);
+    radeon_cp_wait_check(dev);
 }
 
 static void
@@ -607,6 +610,12 @@ void
 radeon_display_palette_touched(radeon_t *dev)
 {
     dev->disp.palette.lut_dirty = 1;
+}
+
+int
+radeon_display_flip_pending(const radeon_t *dev)
+{
+    return dev->disp.pending;
 }
 
 void
