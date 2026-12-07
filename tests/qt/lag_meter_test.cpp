@@ -16,7 +16,10 @@
  */
 #include <gtest/gtest.h>
 
+#include <QCoreApplication>
 #include <QImage>
+#include <QRegularExpression>
+#include <QThread>
 
 #include "qt_quick_lagmeter.hpp"
 
@@ -114,4 +117,28 @@ TEST(LagMeter, SamplesTheMiddleAndFourPointsAround)
     EXPECT_EQ(LagMeter::samples(frame),
               (LagMeter::Samples { qRgb(1, 0, 0), qRgb(2, 0, 0), qRgb(3, 0, 0), qRgb(4, 0, 0), qRgb(5, 0, 0) }));
     EXPECT_EQ(LagMeter::samples(QImage()), LagMeter::Samples {});
+}
+
+TEST(LagMeter, TimesHowLongEventsWaitForTheWindow)
+{
+    LagMeter meter;
+    meter.waited(1 * ms);
+    meter.waited(3 * ms);
+    const QString line = meter.report(10 * ms);
+    EXPECT_TRUE(line.contains("input wait ms avg 2.0")) << qPrintable(line);
+}
+
+/* While the window's thread is busy, input waits for it */
+TEST(EventWaitProbe, TimesEventsWaitingForABusyThread)
+{
+    LagMeter meter;
+    {
+        EventWaitProbe probe(&meter);
+        QThread::msleep(40);
+        QCoreApplication::sendPostedEvents(&probe);
+    }
+    const QString                 line  = meter.report(LagMeter::now());
+    const QRegularExpressionMatch match = QRegularExpression("input wait ms .* max ([0-9.]+)").match(line);
+    ASSERT_TRUE(match.hasMatch()) << qPrintable(line);
+    EXPECT_GE(match.captured(1).toDouble(), 30.0) << qPrintable(line);
 }

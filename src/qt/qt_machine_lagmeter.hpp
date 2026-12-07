@@ -8,7 +8,8 @@
  *
  *          The lag meter (qt_quick_lagmeter.hpp) in a running machine: it
  *          times the first monitor, hears each key and mouse button press
- *          from the emulator, prints what it measured with the emulation
+ *          from the emulator, times how long input waits for the window's
+ *          thread, prints what it measured with the emulation
  *          speed every two seconds, and with BEIGEBOX_LAG_METER=press
  *          presses Space once a second. See doc/lag-meter.md.
  *
@@ -22,12 +23,13 @@
 #include <QObject>
 #include <QTimer>
 
+#include "qt_quick_lagmeter.hpp"
+
 extern "C" {
 #include <86box/runctl.h>
 }
 
 class FrameSource;
-class LagMeter;
 
 class LagReporter final : public QObject {
 public:
@@ -38,8 +40,9 @@ private:
     void print();
     void press();
 
-    LagMeter    *meter;
-    QTimer       reports;
+    LagMeter      *meter;
+    EventWaitProbe probe;
+    QTimer         reports;
     QTimer       presser;
     run_status_t before {};
 };

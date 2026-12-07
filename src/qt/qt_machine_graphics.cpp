@@ -170,6 +170,12 @@ MachineGraphics::swapInterval(Api api, bool vsync, System system)
 }
 
 bool
+MachineGraphics::drawsAtOnce(Api api, bool vsync, System system)
+{
+    return !vsync && canSkipVSync(api, system);
+}
+
+bool
 MachineGraphics::available(Api api)
 {
     switch (api) {

@@ -50,6 +50,7 @@ FocusScope {
         snap: root.screen ? root.screen.snap : 0
         largest: root.screen && root.screen.keepsSize ? root.screen.wantedSize : Qt.size(0, 0)
         framesPerSecond: root.screen ? root.screen.framesPerSecond : 0
+        drawsAtOnce: root.screen ? root.screen.drawsAtOnce : false
         Accessible.role: Accessible.Graphic
         Accessible.name: root.screen ? qsTr("Screen %1").arg(root.screen.index + 1) : ""
     }

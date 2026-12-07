@@ -157,11 +157,12 @@ MachineScreen::showPicture(bool smooth, Shape shape, const QString &monitorShape
 }
 
 void
-MachineScreen::showFramesPerSecond(int framesPerSecond)
+MachineScreen::showFrames(int framesPerSecond, bool drawsAtOnce)
 {
-    if (perSecond == framesPerSecond)
+    if ((perSecond == framesPerSecond) && (atOnce == drawsAtOnce))
         return;
     perSecond = framesPerSecond;
+    atOnce    = drawsAtOnce;
     emit pictureChanged();
 }
 

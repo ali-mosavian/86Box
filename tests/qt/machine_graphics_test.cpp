@@ -125,3 +125,18 @@ TEST(MachineGraphics, MetalOnMacOSSkipsVSyncInItsLayer)
     for (const System system : { System::Windows, System::Other })
         EXPECT_EQ(MachineGraphics::vsyncOff(QSGRendererInterface::Metal, system), VSyncOff::BySwapInterval);
 }
+
+/* With VSync off a new frame was still drawn at the window's next update: on
+   the display's refresh on macOS, about 7 ms after the emulator made it, and
+   5 ms later elsewhere */
+TEST(MachineGraphics, VSyncOffDrawsFramesAtOnce)
+{
+    using MachineGraphics::System;
+    for (const System system : { System::Windows, System::MacOS, System::Other }) {
+        EXPECT_TRUE(MachineGraphics::drawsAtOnce(QSGRendererInterface::OpenGL, false, system)) << int(system);
+        EXPECT_FALSE(MachineGraphics::drawsAtOnce(QSGRendererInterface::OpenGL, true, system)) << int(system);
+    }
+    EXPECT_TRUE(MachineGraphics::drawsAtOnce(QSGRendererInterface::Metal, false, System::MacOS));
+    /* Vulkan on macOS always waits for the display */
+    EXPECT_FALSE(MachineGraphics::drawsAtOnce(QSGRendererInterface::Vulkan, false, System::MacOS));
+}

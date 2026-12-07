@@ -67,6 +67,10 @@ bool canSkipVSync(Api api, System system = thisSystem);
 /* The swap interval for VSync with the API: 1 redraws on the display's
    refresh */
 int swapInterval(Api api, bool vsync, System system = thisSystem);
+/* Whether a window draws each new frame as soon as it comes, instead of at
+   its next update, which Qt puts off to the display's refresh on macOS and
+   5 ms elsewhere: with VSync, the display waits for its refresh anyway */
+bool drawsAtOnce(Api api, bool vsync, System system = thisSystem);
 /* Asks Qt Quick for the API, with VSync and, for Vulkan, the GPU by its
    index (negative for Qt's own choice). Before the first window: Qt Quick
    keeps the API it starts with. */

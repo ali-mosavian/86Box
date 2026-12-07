@@ -56,6 +56,9 @@ class GuestScreen : public QQuickItem {
     Q_PROPERTY(QRectF pictureRect READ pictureRect NOTIFY pictureRectChanged)
     /* At most this many new frames a second, or 0 for each as it comes */
     Q_PROPERTY(int framesPerSecond READ framesPerSecond WRITE setFramesPerSecond NOTIFY framesPerSecondChanged)
+    /* Whether a new frame is drawn as soon as it is shown, instead of at the
+       window's next update; for windows that do not wait for the display */
+    Q_PROPERTY(bool drawsAtOnce READ drawsAtOnce WRITE setDrawsAtOnce NOTIFY drawsAtOnceChanged)
 
 public:
     explicit GuestScreen(QQuickItem *parent = nullptr);
@@ -77,6 +80,8 @@ public:
     QRectF          pictureRect() const { return picture; }
     int             framesPerSecond() const { return pace.framesPerSecond(); }
     void            setFramesPerSecond(int framesPerSecond);
+    bool            drawsAtOnce() const { return atOnce; }
+    void            setDrawsAtOnce(bool drawsAtOnce);
 
     /* The newest frame scaled and placed as the item draws it */
     Q_INVOKABLE QImage grabPicture();
@@ -91,6 +96,7 @@ signals:
     void largestChanged();
     void pictureRectChanged();
     void framesPerSecondChanged();
+    void drawsAtOnceChanged();
 
 protected:
     QSGNode *updatePaintNode(QSGNode *old, UpdatePaintNodeData *data) override;
@@ -131,6 +137,7 @@ private:
     FramePace             pace;
     QElapsedTimer         clock;
     QTimer                paceTimer;
+    bool                  atOnce = false;
 };
 
 #endif

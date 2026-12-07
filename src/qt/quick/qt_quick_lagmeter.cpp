@@ -15,6 +15,8 @@
  */
 #include "qt_quick_lagmeter.hpp"
 
+#include <QCoreApplication>
+#include <QEvent>
 #include <QImage>
 #include <QQuickWindow>
 
@@ -172,6 +174,70 @@ LagMeter::lastTaken() const
     return takenLast;
 }
 
+void
+LagMeter::waited(qint64 time)
+{
+    std::lock_guard<std::mutex> locked(lock);
+    inputWait.add(time);
+}
+
+namespace {
+
+/* How often the probe sends: often enough to catch the window's thread
+   busy for a frame, and little work */
+constexpr std::chrono::milliseconds probeEvery(5);
+
+/* An event that knows when it was sent */
+class SentEvent final : public QEvent {
+public:
+    static QEvent::Type kind()
+    {
+        static const auto registered = QEvent::Type(QEvent::registerEventType());
+        return registered;
+    }
+
+    SentEvent()
+        : QEvent(kind())
+        , at(LagMeter::now())
+    {
+    }
+
+    const qint64 at;
+};
+
+}
+
+EventWaitProbe::EventWaitProbe(LagMeter *meter, QObject *parent)
+    : QObject(parent)
+    , meter(meter)
+{
+    sender = std::thread([this] {
+        std::unique_lock<std::mutex> locked(lock);
+        while (!stopping) {
+            QCoreApplication::postEvent(this, new SentEvent);
+            wake.wait_for(locked, probeEvery, [this] { return stopping; });
+        }
+    });
+}
+
+EventWaitProbe::~EventWaitProbe()
+{
+    {
+        std::lock_guard<std::mutex> locked(lock);
+        stopping = true;
+    }
+    wake.notify_all();
+    sender.join();
+    /* Events still on their way go with this object */
+}
+
+void
+EventWaitProbe::customEvent(QEvent *event)
+{
+    if (event->type() == SentEvent::kind())
+        meter->waited(LagMeter::now() - static_cast<SentEvent *>(event)->at);
+}
+
 QString
 LagMeter::report(qint64 at)
 {
@@ -181,6 +247,7 @@ LagMeter::report(qint64 at)
     if (neverShown)
         line += QStringLiteral(" never shown %1").arg(neverShown);
     line += QStringLiteral(" | ") + toDraw.text("to draw") + QStringLiteral(" | ") + toSwap.text("to swap") + QStringLiteral(" | ") + toScreen.text("to screen");
+    line += QStringLiteral(" | ") + inputWait.text("input wait");
     line += QStringLiteral(" | presses %1 answered %2").arg(presses).arg(answered);
     if (unanswered)
         line += QStringLiteral(" unanswered %1").arg(unanswered);

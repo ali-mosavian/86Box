@@ -15,6 +15,7 @@
  */
 #include "qt_quick_guestscreen.hpp"
 
+#include <QCoreApplication>
 #include <QKeyEvent>
 #include <QQuickWindow>
 #include <QSGImageNode>
@@ -69,6 +70,15 @@ GuestScreen::setFramesPerSecond(int framesPerSecond)
 }
 
 void
+GuestScreen::setDrawsAtOnce(bool drawsAtOnce)
+{
+    if (atOnce == drawsAtOnce)
+        return;
+    atOnce = drawsAtOnce;
+    emit drawsAtOnceChanged();
+}
+
+void
 GuestScreen::frameArrived()
 {
     const qint64 wait = pace.wait(clock.elapsed());
@@ -83,6 +93,9 @@ GuestScreen::showFrame()
 {
     pace.shown(clock.elapsed());
     update();
+    /* Qt merges the requests waiting in the queue */
+    if (atOnce && window())
+        QCoreApplication::postEvent(window(), new QEvent(QEvent::UpdateRequest), Qt::HighEventPriority);
 }
 
 void

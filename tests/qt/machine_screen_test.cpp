@@ -325,6 +325,47 @@ TEST_F(GuestScreenTest, PassesThePointerInPictureTerms)
     EXPECT_NE(input.last(GuestPointer::Release), nullptr);
 }
 
+/* Counts the update requests a window gets */
+class UpdateRequests : public QObject {
+public:
+    explicit UpdateRequests(QWindow *window) { window->installEventFilter(this); }
+
+    int count = 0;
+
+protected:
+    bool eventFilter(QObject *, QEvent *event) override
+    {
+        if (event->type() == QEvent::UpdateRequest)
+            count++;
+        return false;
+    }
+};
+
+/* Qt draws an item's change at its window's next update, which comes on the
+   display's refresh on macOS and 5 ms later elsewhere; a screen drawn at once
+   asks for it now */
+TEST_F(GuestScreenTest, DrawsANewFrameAtOnceWhenAsked)
+{
+    UpdateRequests requests(&window);
+    screen->setDrawsAtOnce(true);
+    frames.draw({ 200, 100 }, qRgb(0, 0, 255));
+    /* The frame comes, then its update */
+    QCoreApplication::sendPostedEvents();
+    QCoreApplication::sendPostedEvents();
+    EXPECT_EQ(requests.count, 1);
+    settle();
+    EXPECT_EQ(QColor(shot.pixel(200, 150)), QColor(Qt::blue));
+}
+
+TEST_F(GuestScreenTest, LeavesANewFrameToTheWindowsNextUpdateOtherwise)
+{
+    UpdateRequests requests(&window);
+    frames.draw({ 200, 100 }, qRgb(0, 0, 255));
+    QCoreApplication::sendPostedEvents();
+    QCoreApplication::sendPostedEvents();
+    EXPECT_EQ(requests.count, 0);
+}
+
 TEST(FramePace, ShowsEachFrameAsItComesWithoutAPace)
 {
     FramePace pace;

@@ -23,11 +23,14 @@
 #ifndef QT_QUICK_LAGMETER_HPP
 #define QT_QUICK_LAGMETER_HPP
 
+#include <QObject>
 #include <QString>
 #include <QtGlobal>
 
 #include <array>
+#include <condition_variable>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 class FrameSource;
@@ -69,6 +72,8 @@ public:
     void presented(quint64 frame, qint64 at);
     /* The frame the window took last */
     quint64 lastTaken() const;
+    /* An event waited this long for the window's thread, as input does */
+    void waited(qint64 time);
 
     /* What it measured since the last report, on one line; then it starts
        over */
@@ -112,7 +117,26 @@ private:
     int     answered   = 0;
     int     unanswered = 0;
     int     neverShown = 0;
-    Series  toDraw, toSwap, toScreen, pressToFrame, pressToSwap, pressToScreen;
+    Series  toDraw, toSwap, toScreen, inputWait, pressToFrame, pressToSwap, pressToScreen;
+};
+
+/* Times for the meter how long events wait for the thread it lives on, the
+   window's: from a thread of its own it sends it an event every few
+   milliseconds, as input comes at any moment */
+class EventWaitProbe final : public QObject {
+public:
+    explicit EventWaitProbe(LagMeter *meter, QObject *parent = nullptr);
+    ~EventWaitProbe() override;
+
+protected:
+    void customEvent(QEvent *event) override;
+
+private:
+    LagMeter               *meter;
+    std::mutex              lock;
+    std::condition_variable wake;
+    bool                    stopping = false;
+    std::thread             sender;
 };
 
 #endif

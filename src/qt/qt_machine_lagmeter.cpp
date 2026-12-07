@@ -16,8 +16,6 @@
 
 #include <cstdio>
 
-#include "qt_quick_lagmeter.hpp"
-
 extern "C" {
 #include <86box/86box.h>
 #include <86box/keyboard.h>
@@ -43,6 +41,7 @@ pressReached()
 LagReporter::LagReporter(LagMeter *meter, const FrameSource *frames, QObject *parent)
     : QObject(parent)
     , meter(meter)
+    , probe(meter)
 {
     meter->watch(frames);
     input_press_hook = pressReached;
