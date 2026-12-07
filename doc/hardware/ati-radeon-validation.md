@@ -51,6 +51,7 @@ driver facts come from these traces, read by packet and register tallies and by 
 | Windows XP SP3, in-box 6.14.10.6462 | 7000, 7200 | First and second boot, desktop, DxDiag's DirectDraw and Direct3D 7, 8 and 9 tests |
 | Windows XP SP3, Catalyst 6.11 and 6.13.3276 | 7000, 7200 | Installs and first boots: every undeclared register touched |
 | Debian 6.0, radeon KMS, xf86-video-ati 6.13.1, Mesa 7.7.1 | 7000, 7200 | X at 16 and 24 bpp, Composite, Xv textured video, Quake III and Enemy Territory timedemos |
+| Debian 6.0, radeon UMS (`radeon.modeset=0`), xf86-video-ati 6.13.1 with XAA, Mesa 7.7.1 DRI1 | 7000 | X at 16 and 24 bpp, overlay and textured Xv, glxgears |
 
 ## Driver and workload matrix
 
@@ -71,18 +72,18 @@ Results on the current model unless a build is named. Scores are the guest's own
 | WinXP SP3, in-box | 7200 | Modes, DxDiag | Pass, Direct3D 7 with its texture in the AGP aperture |
 | WinXP SP3, Catalyst 6.11 | 7000 | Modes, DxDiag, 3DMark 2000 (software T&L), Need for Speed III, Quake III | Pass; 3DMark 2000: 937 3DMarks in 536 emulated s |
 | WinXP SP3, Catalyst 6.11 and 6.13.3276, in-box | 7200 | Modes, DxDiag | Pass |
-| WinXP SP3, Catalyst 6.11 | 7200 | 3DMark 2000, 1024x768x16, hardware T&L | Runs to its score: 2667 3DMarks in 462 emulated s (36 minutes of host time); Game 2 drawn right after 5e35710198 |
+| WinXP SP3, Catalyst 6.11 | 7200 | 3DMark 2000, 1024x768x16, hardware T&L | Runs to its score: 2667 3DMarks in 462 emulated s (36 minutes of host time), the same on a second copy; Game 2 drawn right after 5e35710198 |
 | Debian 6.0, KMS, EXA | 7000 | x11perf 500x500 copy and fill | 2370 and 4730/s at 16 bpp, 1180 and 2360/s at 24 bpp |
 | Debian 6.0, KMS, Mesa r100 | 7000 | glxgears | 397 fps at 16 bpp, 393 at 24; with Composite at 16 bpp the depth-32 window composites right, 378 fps |
 | Debian 6.0, KMS, textured video | 7000 | Xv YUY2, UYVY, YV12, I420 at 16 and 24 bpp | Right; 320x240 frames at 640x480, 46 to 55 fps |
 | Debian 6.0, KMS, Mesa r100 (no TCL) | 7000 | Quake III demo four, Enemy Territory demo, 640x480x16 | 31.5 fps; 17.3 fps |
 | Debian 6.0, KMS, Mesa r100 (TCL) | 7200 | The same | 38.0 fps; 23.3 fps |
+| Debian 6.0, UMS (`radeon.modeset=0`), XAA, DRI1 | 7000 | X at 16 and 24 bpp; overlay Xv YUY2, UYVY, YV12, I420; textured Xv YUY2, YV12; glxgears | Right from 91fc320807 (before it X hung in the interrupt handler); 320x240 frames at 1024x768, overlay 46 to 55 fps, textured 46 and 55; glxgears 457 fps, Mesa R100 without TCL |
 
 ### Open compatibility checks
 
 - 3DMark 2000 with hardware T&L under XP's in-box driver and Catalyst 6.13.3276 on the 7200: not rerun since the
   Catalyst 6.11 run finished; their earlier runs shared a loaded host.
-- The DDX's overlay Xv adaptor under UMS (`radeon.modeset=0`): not yet run.
 - The Composite black screen at 16 bpp seen on early builds is gone; which change fixed it is not bisected.
 
 ## Reproducing a run

@@ -30,7 +30,8 @@ traced, from driver source, each cited inline.
 | xf86-video-ati | Debian 6.0 | both | 6.13.1 (X.Org 7.5) | EXA 2D, Composite, textured Xv |
 | Mesa r100 classic DRI | Debian 6.0 | both | 7.7.1, DRI2 | Quake III and Enemy Territory timedemos, glxgears |
 
-Linux UMS (`radeon.modeset=0`) and the DDX's overlay Xv were not traced; their sections come from source.
+Linux UMS (`radeon.modeset=0`) and the DDX's overlay Xv run on the model (validation page); their sections come from
+source, except the interrupt use, which is traced.
 
 ## Video BIOS
 
@@ -513,6 +514,14 @@ reads registers instead. CP start writes CP_CSQ_CNTL (the DRM accepts only 20000
 interrupt emit is PACKET0 SCRATCH_REG3 = sequence, then GEN_INT_STATUS SW_INT_FIRE. UMS allows 23h only with R100
 microcode (Linux 2.6.32 `radeon_state.c`).
 
+Interrupts (trace, Debian 6.0 on the 7000): the DRM's install writes GEN_INT_CNTL 0, writes GEN_INT_STATUS back as
+read (00080007h) to clear it, then enables SW_INT (02000000h). When X asks for vertical blanks it adds CRTC_VBLANK
+(02000001h). Its handler reads GEN_INT_STATUS and writes back only the SW_INT and VBLANK bits it found. X re-POSTs
+the board through the video BIOS (int10), which sets only the VGA CRTC, then selects the extended CRTC with it off
+(CRTC_GEN_CNTL 05000000h, CRTC_EXT_CNTL 700h) while the timing registers hold their reset zeros, with that interrupt
+still enabled. A CRTC that kept raising vertical blanks there would hold the CPU in the handler
+([Display](ati-radeon-display.md#display-interrupts)).
+
 ### xf86-video-ati 6.13.1
 
 - 2D through EXA. Composite at 16 bpp on the 7000, no window manager: the server redirects glxgears' depth-32 window.
@@ -648,7 +657,7 @@ too); `RADEON_GFX3D` names the gfx3d backend (default `software`); `RADEON_JIT` 
 | Microcode | Whether any ATI driver reads the CP microcode back. |
 | Unknown registers | Catalyst 6.2's 1D38h, 1D3Ch, 1D60h, 1DBCh, 2D64h, 3260h; XP's 3268h, A0h, A4h, A1Ch. |
 | Composite | The 16 bpp Composite path once drew black; it was not seen again, and the change that fixed it is not known. |
-| UMS | The DRM's UMS CP start and the DDX overlay Xv, traced under `radeon.modeset=0`. |
+| UMS | The DRM's UMS CP start and the DDX's overlay register writes, traced and compared with the source. |
 | XP hardware T&L | Where 3DMark 2000's time goes on the 7200 under XP. |
 
 ## Model choices
