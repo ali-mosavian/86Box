@@ -40,6 +40,7 @@ set(R128_DEVICE_SOURCES
     ${R128_SRC}/video/ati/vid_ati_bm.c
     ${R128_SRC}/video/ati/vid_ati_clock.c
     ${R128_SRC}/video/ati/vid_ati_crtc.c
+    ${R128_SRC}/video/ati/vid_ati_pm4.c
     ${R128_SRC}/video/ati/vid_ati_cursor.c
     ${R128_SRC}/video/ati/vid_ati_i2c.c
     ${R128_SRC}/video/ati/vid_ati_idct.c

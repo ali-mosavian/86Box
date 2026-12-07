@@ -2603,7 +2603,7 @@ pkt3_ply_nextscan(rage128_t *dev, const uint32_t *pl, uint32_t count)
 void
 rage128_2d_packet3(rage128_t *dev, uint32_t hdr, const uint32_t *pl, uint32_t count)
 {
-    uint32_t op = RAGE128_PM4_T3_OPCODE(hdr);
+    uint32_t op = ATI_PM4_T3_OPCODE(hdr);
     int      cntl;
 
     if (op == RAGE128_PM4_OP_NOP)
@@ -2716,7 +2716,7 @@ rage128_2d_packet3(rage128_t *dev, uint32_t hdr, const uint32_t *pl, uint32_t co
 
 unhandled:
     pclog("[r128 UNHANDLED] op=%02x count=%u g=%08x\n",
-          RAGE128_PM4_T3_OPCODE(hdr), count, (count >= 1) ? pl[0] : 0);
+          ATI_PM4_T3_OPCODE(hdr), count, (count >= 1) ? pl[0] : 0);
     /* Unknown or malformed packet: logged and skipped. */
     return;
 }

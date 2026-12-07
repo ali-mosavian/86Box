@@ -203,8 +203,8 @@ rage128_pm4_reset(rage128_t *dev)
     dev->pm4_wptr_delay    = 0; /* PRE_WRITE_TIMER and PRE_WRITE_LIMIT default 0 (RRG:
                                    PM4_BUFFER_DL_WPTR_DELAY, p. 3-218 / PDF 236) */
     dev->pm4_micro_cntl      = 0;
-    dev->pm4_microcode_addr  = 0;
-    dev->pm4_microcode_raddr = 0;
+    dev->pm4_ucode.addr      = 0;
+    dev->pm4_ucode.raddr     = 0;
     dev->pm4_rptr           = 0;
     dev->pm4_wptr           = 0;
     dev->pm4_rptr_addr      = 0;
@@ -1181,25 +1181,13 @@ rage128_pm4_pump(rage128_t *dev)
                 sp.n = 0;
             }
         } else {
-            switch (RAGE128_PM4_TYPE(v)) {
-                case 0:
-                    dev->pump_frame_rem = RAGE128_PM4_COUNT(v);
-                    if (v == 0x000101ce) /* PM4_IW_INDOFF and PM4_IW_INDSIZE: a buffer submit
-                                            (CCE_PACKET0(R128_PM4_IW_INDOFF, 1), linux r128
-                                            DRM r128_state.c r128_cce_dispatch_indirect) */
-                        dev->pump_ib_state = 1;
-                    break;
-                case 1:
-                    dev->pump_frame_rem = 2;
-                    break;
-                case 3:
-                    dev->pump_frame_rem = RAGE128_PM4_COUNT(v);
-                    if (RAGE128_PM4_T3_OPCODE(v) == RAGE128_PM4_OP_3D_RNDR_GEN_PRIM)
-                        dev->pump_t3_pos = 1;
-                    break;
-                default: /* type 2 filler: no payload */
-                    break;
-            }
+            dev->pump_frame_rem = ati_pm4_size(v) - 1;
+            if (v == 0x000101ce) /* PM4_IW_INDOFF and PM4_IW_INDSIZE: a buffer submit
+                                    (CCE_PACKET0(R128_PM4_IW_INDOFF, 1), linux r128
+                                    DRM r128_state.c r128_cce_dispatch_indirect) */
+                dev->pump_ib_state = 1;
+            else if (ATI_PM4_TYPE(v) == 3 && ATI_PM4_T3_OPCODE(v) == RAGE128_PM4_OP_3D_RNDR_GEN_PRIM)
+                dev->pump_t3_pos = 1;
         }
         /* Publish only outside a submit packet, so the executor never
            reaches the PM4_IW_INDSIZE write before the body behind it is
@@ -1756,7 +1744,7 @@ rage128_cce_get_ib(rage128_t *dev, uint32_t *val, uint32_t addr)
 static int
 rage128_2d_op_flushes(uint32_t hdr)
 {
-    uint32_t op = RAGE128_PM4_T3_OPCODE(hdr);
+    uint32_t op = ATI_PM4_T3_OPCODE(hdr);
 
     return op != 0x1e && op != RAGE128_PM4_OP_NOP;
 }
@@ -1844,105 +1832,81 @@ rage128_cce_retire_release(rage128_t *dev)
     }
 }
 
+/* The Rage 128's side of a packet (see vid_ati_pm4.c), the same for the
+   ring and for an indirect buffer. A type-0 header with ONE_REG_WR, bit
+   15, sends every body dword to the same register (SDK: Type-0 CCE
+   Packet, p. F-3 / PDF 293); the Windows 98 2D driver has been observed
+   setting it on every type-0 header, and it streams palette entries to
+   PALETTE_DATA this way. Type 1 writes two registers that need not be
+   adjacent (SDK: Type 1 CCE Packet, p. F-5 / PDF 295); the Linux DRM
+   sends SETUP_CNTL and PM4_VC_FPU_SETUP this way (linux r128 DRM
+   r128_state.c r128_emit_setup).
+
+   A write to the CCE's own fetch registers is refused (see
+   rage128_pm4_reg_in_fetch_block). The dword is still consumed, so the
+   parse stays aligned; only the register write is dropped. Each type-1
+   11-bit index reaches byte offset 0x1ffc, so a stray type-1 header can
+   name the ring registers directly. Captured Windows 98 ring traffic
+   contains no type-1 packet at all, so under that driver every one seen
+   is a parse that has lost its place. */
+static void
+rage128_cce_reg_write(void *priv, uint32_t reg, uint32_t val)
+{
+    if (!rage128_pm4_reg_in_fetch_block(reg, 1))
+        rage128_reg_poke((rage128_t *) priv, reg, val);
+}
+
+/* A 3D_RNDR_GEN_PRIM is as long as its vertices once VC_CNTL is in,
+   which may be shorter than its COUNT (modeled; see
+   rage128_3d_gen_prim_dwords). */
+static uint32_t
+rage128_cce_type3_count(UNUSED(void *priv), uint32_t hdr, const uint32_t *pl, uint32_t i, uint32_t count)
+{
+    if (i == 1 && ATI_PM4_T3_OPCODE(hdr) == RAGE128_PM4_OP_3D_RNDR_GEN_PRIM)
+        return rage128_3d_gen_prim_dwords(pl[0], pl[1], count);
+    return count;
+}
+
+/* The MPEG opcode first, then the 3D opcodes, then the 2D dispatcher. A
+   2D operation draws into the same surfaces, so any deferred 3D batch is
+   drawn first unless rage128_2d_op_flushes says it need not, or a
+   present blit or clear would land ahead of it. */
+static void
+rage128_cce_packet3(void *priv, uint32_t hdr, const uint32_t *pl, uint32_t n)
+{
+    rage128_t *dev = (rage128_t *) priv;
+
+    if (rage128_mpeg_packet3(dev, hdr, pl, n))
+        return;
+    if (!rage128_3d_packet3(dev, hdr, pl, n)) {
+        if (rage128_2d_op_flushes(hdr))
+            rage128_raster_flush(dev);
+        rage128_2d_packet3(dev, hdr, pl, n);
+    }
+}
+
+static const ati_pm4_ops_t rage128_cce_ops = {
+    .reg_write   = rage128_cce_reg_write,
+    .type3_count = rage128_cce_type3_count,
+    .packet3     = rage128_cce_packet3,
+    .t0_reg      = RAGE128_PM4_T0_BASE_INDEX
+};
+
+/* The ring's packets come from the FIFO, which stops only on shutdown or
+   an abort (see rage128_cce_get). */
+static ati_pm4_got_t
+rage128_cce_ring_get(void *priv, uint32_t *val)
+{
+    return rage128_cce_get((rage128_t *) priv, val) ? ATI_PM4_GOT : ATI_PM4_STOP;
+}
+
 /* Execute one packet whose header has been popped. */
 static void
 rage128_cce_packet(rage128_t *dev, uint32_t hdr)
 {
-    uint32_t  count;
-    uint32_t *pl = dev->cce_pl;
+    const ati_pm4_src_t src = { rage128_cce_ring_get, dev };
 
-    switch (RAGE128_PM4_TYPE(hdr)) {
-        case 0: /* register writes starting at BASE_INDEX [10:0], a dword index */
-            {
-                uint32_t reg = RAGE128_PM4_T0_REG(hdr);
-
-                count = RAGE128_PM4_COUNT(hdr);
-                for (uint32_t i = 0; i < count; i++) {
-                    uint32_t v;
-
-                    if (!rage128_cce_get(dev, &v))
-                        return;
-                    /* ONE_REG_WR, header bit 15: every body dword goes to the
-                       same register instead of to consecutive ones (SDK:
-                       Type-0 CCE Packet, p. F-3 / PDF 293). The Windows 98 2D
-                       driver has been observed setting it on every type-0
-                       header, and it streams palette entries to PALETTE_DATA
-                       this way. */
-                    uint32_t treg = (hdr & 0x8000) ? reg : reg + i * 4;
-                    /* A write to the CCE's own fetch registers is refused (see
-                       rage128_pm4_reg_in_fetch_block). The dword is still
-                       consumed above, so the parse stays aligned; only the
-                       register write is dropped. */
-                    if (!rage128_pm4_reg_in_fetch_block(treg, 1))
-                        rage128_reg_poke(dev, treg, v);
-                }
-                break;
-            }
-
-        case 1: /* two register writes, to the dword indices REG_INDEX1
-                   [10:0] and REG_INDEX2 [21:11]; the registers need not
-                   be adjacent (SDK: Type 1 CCE Packet, p. F-5 / PDF 295).
-                   The Linux DRM sends SETUP_CNTL and PM4_VC_FPU_SETUP
-                   this way (linux r128 DRM r128_state.c r128_emit_setup). */
-            for (uint32_t i = 0; i < 2; i++) {
-                uint32_t v;
-                uint32_t treg = i ? RAGE128_PM4_T1_REG1(hdr)
-                                  : RAGE128_PM4_T1_REG0(hdr);
-
-                if (!rage128_cce_get(dev, &v))
-                    return;
-                /* The same refusal as in the type-0 case. Each 11-bit
-                   index reaches byte offset 0x1ffc, so a stray type-1
-                   header can name the ring registers directly. Captured
-                   Windows 98 ring traffic contains no type-1 packet at
-                   all, so under that driver every one seen is a parse
-                   that has lost its place. */
-                if (!rage128_pm4_reg_in_fetch_block(treg, 1))
-                    rage128_reg_poke(dev, treg, v);
-            }
-            break;
-
-        case 2: /* filler */
-            break;
-
-        case 3:
-            {
-                uint32_t n;
-
-                count = RAGE128_PM4_COUNT(hdr);
-                n     = count > RAGE128_PM4_MAX_PAYLOAD ? RAGE128_PM4_MAX_PAYLOAD : count;
-                for (uint32_t i = 0; i < count; i++) {
-                    uint32_t v;
-
-                    if (!rage128_cce_get(dev, &v))
-                        return;
-                    if (i < n)
-                        pl[i] = v;
-                    /* A 3D_RNDR_GEN_PRIM is as long as its vertices once
-                       VC_CNTL is in, which may be shorter than its COUNT
-                       (modeled; see rage128_3d_gen_prim_dwords). */
-                    if (i == 1 && RAGE128_PM4_T3_OPCODE(hdr) == RAGE128_PM4_OP_3D_RNDR_GEN_PRIM) {
-                        count = rage128_3d_gen_prim_dwords(pl[0], pl[1], count);
-                        if (n > count)
-                            n = count;
-                    }
-                }
-                /* The MPEG opcode first, then the 3D opcodes, then the 2D
-                   dispatcher, which draws any deferred 3D batch first unless
-                   rage128_2d_op_flushes says it need not. */
-                if (rage128_mpeg_packet3(dev, hdr, pl, n))
-                    break;
-                if (!rage128_3d_packet3(dev, hdr, pl, n)) {
-                    if (rage128_2d_op_flushes(hdr))
-                        rage128_raster_flush(dev);
-                    rage128_2d_packet3(dev, hdr, pl, n);
-                }
-                break;
-            }
-
-        default:
-            break;
-    }
+    ati_pm4_packet(&rage128_cce_ops, dev, &src, hdr, dev->cce_pl, RAGE128_PM4_MAX_PAYLOAD);
 }
 
 static void
@@ -2258,6 +2222,33 @@ rage128_pm4_thread_close(rage128_t *dev)
     }
 }
 
+/* An indirect buffer being walked. Its dwords come from the splice the
+   pump put behind the submit, or, for a direct MMIO submit, from guest
+   memory. The buffer ends at its size, or where a dword cannot be read:
+   a missing splice dword or a dead bus. */
+typedef struct rage128_ib_t {
+    rage128_t *dev;
+    uint32_t   off;     /* the buffer's card address */
+    uint32_t   n;       /* its length in dwords */
+    uint32_t   pos;     /* the next dword */
+    int        spliced; /* the body is in the FIFO */
+} rage128_ib_t;
+
+static ati_pm4_got_t
+rage128_ib_get(void *priv, uint32_t *val)
+{
+    rage128_ib_t  *ib   = (rage128_ib_t *) priv;
+    const uint32_t addr = ib->off + ib->pos * 4;
+
+    if (ib->pos >= ib->n)
+        return ATI_PM4_END;
+    if (ib->spliced ? !rage128_cce_get_ib(ib->dev, val, addr)
+                    : !rage128_pm4_bus_read(ib->dev, rage128_pm4_vm_addr(ib->dev, addr), val))
+        return ATI_PM4_END;
+    ib->pos++;
+    return ATI_PM4_GOT;
+}
+
 /* Indirect buffer execution. The ring carries a type-0 packet writing
    two dwords, the buffer address to PM4_IW_INDOFF and its length in
    dwords to PM4_IW_INDSIZE; the size write starts a linear parse of the
@@ -2299,25 +2290,23 @@ rage128_pm4_run_indirect(rage128_t *dev)
 chain:;
     /* Copy the pair: writes to PM4_IW_INDOFF and PM4_IW_INDSIZE from the
        packets this walk runs must not change the walk itself. */
-    uint32_t off = dev->pm4_iw_indoff;
-    uint32_t n   = dev->pm4_iw_indsize;
-    uint32_t pos = 0;
+    rage128_ib_t        ib  = { .dev = dev, .off = dev->pm4_iw_indoff, .n = dev->pm4_iw_indsize };
+    const ati_pm4_src_t src = { rage128_ib_get, &ib };
 
     /* A ring submit arrives with its body already spliced into the FIFO
        behind the submit packet, so the walk keeps popping tagged dwords.
        A direct MMIO submit has no body there and reads guest memory.
        That is safe because it runs on the CPU thread, inside the guest's
        own write, so the guest cannot change the buffer during the read. */
-    int spliced = 0;
     {
         uint32_t rd = atomic_load(&dev->cce_fifo_rd);
 
-        spliced = rage128_on_cce_thread
+        ib.spliced = rage128_on_cce_thread
             && rd != atomic_load(&dev->cce_fifo_wr)
             && dev->cce_fifo_tag[rd & RAGE128_CCE_FIFO_MASK] == RAGE128_CCE_TAG_IB;
     }
 
-    if (!spliced && rage128_on_cce_thread) {
+    if (!ib.spliced && rage128_on_cce_thread) {
         static int unspliced_logged = 0;
 
         /* A ring submit normally arrives with its body already copied.
@@ -2326,7 +2315,7 @@ chain:;
            it as the expected flip-stall case. */
         if (!stall_live && unspliced_logged < 8) {
             unspliced_logged++;
-            pclog("[r128 pm4] IB walk unspliced (live read): off=%08x n=%u\n", off, n);
+            pclog("[r128 pm4] IB walk unspliced (live read): off=%08x n=%u\n", ib.off, ib.n);
         }
     }
     stall_live = 0;
@@ -2337,110 +2326,15 @@ chain:;
        running completes). The discard loop below still removes it from
        the FIFO, so none of it is parsed as ring packets, and
        rage128_pm4_gui_reset resets the FIFO once the executor parks. */
-    while (pos < n && !atomic_load(&dev->cce_abort)) {
-        uint32_t  hdr;
-        uint32_t  count;
-        uint32_t *pl = dev->ind_pl;
+    while (ib.pos < ib.n && !atomic_load(&dev->cce_abort)) {
+        uint32_t hdr;
 
-        if (spliced) {
-            if (!rage128_cce_get_ib(dev, &hdr, off + pos * 4))
-                break;
-        } else if (!rage128_pm4_bus_read(dev, rage128_pm4_vm_addr(dev, off + pos * 4), &hdr)) {
-            pclog("[r128 pm4] IB dead bus: addr=%08x pos=%u size=%u\n", off, pos, n);
+        if (rage128_ib_get(&ib, &hdr) != ATI_PM4_GOT) {
+            if (!ib.spliced)
+                pclog("[r128 pm4] IB dead bus: addr=%08x pos=%u size=%u\n", ib.off, ib.pos, ib.n);
             break;
         }
-        pos++;
-
-        switch (RAGE128_PM4_TYPE(hdr)) {
-            case 0:
-                {
-                    uint32_t reg = RAGE128_PM4_T0_REG(hdr);
-
-                    count = RAGE128_PM4_COUNT(hdr);
-                    for (uint32_t i = 0; i < count && pos < n; i++, pos++) {
-                        uint32_t v;
-
-                        if (spliced) {
-                            if (!rage128_cce_get_ib(dev, &v, off + pos * 4))
-                                break;
-                        } else if (!rage128_pm4_bus_read(dev, rage128_pm4_vm_addr(dev, off + pos * 4), &v))
-                            break;
-                        uint32_t treg = (hdr & 0x8000) ? reg : reg + i * 4;
-                        if (!rage128_pm4_reg_in_fetch_block(treg, 1)) /* fetch registers refused */
-                            rage128_reg_poke(dev, treg, v);
-                    }
-                    break;
-                }
-
-            case 1:
-                for (uint32_t i = 0; i < 2 && pos < n; i++, pos++) {
-                    uint32_t v;
-                    uint32_t treg = i ? RAGE128_PM4_T1_REG1(hdr)
-                                      : RAGE128_PM4_T1_REG0(hdr);
-
-                    if (spliced) {
-                        if (!rage128_cce_get_ib(dev, &v, off + pos * 4))
-                            break;
-                    } else if (!rage128_pm4_bus_read(dev, rage128_pm4_vm_addr(dev, off + pos * 4), &v))
-                        break;
-                    if (!rage128_pm4_reg_in_fetch_block(treg, 1)) /* fetch registers refused */
-                        rage128_reg_poke(dev, treg, v);
-                }
-                break;
-
-            case 2: /* filler: pads the buffer to an even dword count */
-                break;
-
-            case 3:
-                {
-                    uint32_t m;
-                    uint32_t filled = 0;
-
-                    count = RAGE128_PM4_COUNT(hdr);
-                    m     = count > RAGE128_PM4_MAX_PAYLOAD ? RAGE128_PM4_MAX_PAYLOAD : count;
-                    for (uint32_t i = 0; i < count && pos < n; i++, pos++) {
-                        uint32_t v = 0;
-
-                        if (spliced) {
-                            if (!rage128_cce_get_ib(dev, &v, off + pos * 4))
-                                break;
-                        } else
-                            rage128_pm4_bus_read(dev, rage128_pm4_vm_addr(dev, off + pos * 4), &v);
-                        if (i < m)
-                            pl[i] = v;
-                        filled = i + 1;
-                        /* The same length rule as the ring executor. */
-                        if (i == 1 && RAGE128_PM4_T3_OPCODE(hdr) == RAGE128_PM4_OP_3D_RNDR_GEN_PRIM) {
-                            count = rage128_3d_gen_prim_dwords(pl[0], pl[1], count);
-                            if (m > count)
-                                m = count;
-                        }
-                    }
-                    /* A packet stops at the end of the buffer: the SDK and
-                       the Linux DRM pad a buffer to an even length with a
-                       type-2 packet (SDK: Indirect Buffer, p. 5-15 / PDF 111;
-                       linux r128 DRM r128_state.c r128_cce_dispatch_indirect),
-                       so a body running past the end is malformed. Only the
-                       dwords read are passed on, never the rest of ind_pl
-                       left from the previous packet. */
-                    if (m > filled)
-                        m = filled;
-                    if (rage128_mpeg_packet3(dev, hdr, pl, m))
-                        break;
-                    /* As on the ring path: a 2D operation draws into the same
-                       surfaces, so any deferred 3D batch is drawn first, or a
-                       present blit or clear would land ahead of it. */
-                    if (!rage128_3d_packet3(dev, hdr, pl, m)) {
-                        if (rage128_2d_op_flushes(hdr))
-                            rage128_raster_flush(dev);
-                        rage128_2d_packet3(dev, hdr, pl, m);
-                    }
-                    break;
-                }
-
-            default:
-                break;
-        }
+        ati_pm4_packet(&rage128_cce_ops, dev, &src, hdr, dev->ind_pl, RAGE128_PM4_MAX_PAYLOAD);
     }
 
     /* A body dword this walk did not consume would be parsed next as a
@@ -2452,8 +2346,8 @@ chain:;
     if (rage128_on_cce_thread) {
         uint32_t junk;
 
-        while (rage128_cce_get_ib(dev, &junk, off + pos * 4))
-            pos++;
+        while (rage128_cce_get_ib(dev, &junk, ib.off + ib.pos * 4))
+            ib.pos++;
     }
 
     /* A submit arrived while this walk ran: the registers hold the new
@@ -2584,23 +2478,10 @@ rage128_pm4_reg_read(rage128_t *dev, uint32_t off, uint32_t *val)
             }
             return 1;
         case RAGE128_PM4_MICROCODE_ADDR:
-            *val = dev->pm4_microcode_addr;
-            return 1;
         case RAGE128_PM4_MICROCODE_RADDR:
-            *val = dev->pm4_microcode_raddr;
-            return 1;
         case RAGE128_PM4_MICROCODE_DATAH:
-            /* The entry at PM4_MICROCODE_RADDR, high half, then low half;
-               the read address moves on after the low half, as the write
-               address does after a low-half write. The supplement gives
-               the read address but not the reads; this order is modeled
-               on the writes. The drivers load the microcode and have not
-               been observed reading it back. */
-            *val = dev->pm4_microcode[dev->pm4_microcode_raddr][0];
-            return 1;
         case RAGE128_PM4_MICROCODE_DATAL:
-            *val                     = dev->pm4_microcode[dev->pm4_microcode_raddr][1];
-            dev->pm4_microcode_raddr = (dev->pm4_microcode_raddr + 1) & 0xff;
+            *val = ati_pm4_ucode_read(&dev->pm4_ucode, (off - RAGE128_PM4_MICROCODE_ADDR) >> 2);
             return 1;
         case RAGE128_PM4_CMDFIFO_ADDR:
             *val = 0;
@@ -2768,28 +2649,12 @@ rage128_pm4_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
         case RAGE128_PM4_VC_STAT:
             return 1; /* RO */
         case RAGE128_PM4_MICROCODE_ADDR:
-            MERGE(dev->pm4_microcode_addr);
-            dev->pm4_microcode_addr &= 0xff;
-            return 1;
         case RAGE128_PM4_MICROCODE_RADDR:
-            MERGE(dev->pm4_microcode_raddr);
-            dev->pm4_microcode_raddr &= 0xff;
-            return 1;
         case RAGE128_PM4_MICROCODE_DATAH:
-            MERGE(dev->pm4_microcode[dev->pm4_microcode_addr][0]);
-            dev->pm4_microcode[dev->pm4_microcode_addr][0] &= 0x1f;
-            return 1;
         case RAGE128_PM4_MICROCODE_DATAL:
-            /* A PM4_MICROCODE_DATAH then PM4_MICROCODE_DATAL write fills
-               one 37-bit entry, and the address moves to the next entry
-               after the low half. The CCE 3D supplement gives the 8-bit
-               address and the two halves (PM4_MICROCODE_ADDR,
-               PM4_MICROCODE_DATAH, PM4_MICROCODE_DATAL) but not the
-               increment; the Linux DRM sets the address once and writes
-               all 256 entries as high, low pairs (linux r128 DRM
-               r128_cce.c r128_cce_load_microcode). */
-            MERGE(dev->pm4_microcode[dev->pm4_microcode_addr][1]);
-            dev->pm4_microcode_addr = (dev->pm4_microcode_addr + 1) & 0xff;
+            /* An entry is 37 bits, a 5-bit high half and a 32-bit low
+               half (CCE 3D supplement, PM4_MICROCODE_DATAH). */
+            ati_pm4_ucode_write(&dev->pm4_ucode, (off - RAGE128_PM4_MICROCODE_ADDR) >> 2, val, mask, 0x1f);
             return 1;
         case RAGE128_PM4_CMDFIFO_ADDR:
             return 1; /* RO */

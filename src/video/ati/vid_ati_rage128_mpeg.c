@@ -769,7 +769,7 @@ rage128_mpeg_packet3(rage128_t *dev, uint32_t hdr, const uint32_t *pl, uint32_t 
     int      armed;
     int      scratch;
 
-    if (RAGE128_PM4_T3_OPCODE(hdr) != RAGE128_PM4_OP_MPEG_MB)
+    if (ATI_PM4_T3_OPCODE(hdr) != RAGE128_PM4_OP_MPEG_MB)
         return 0;
     if (!count)
         return 1; /* no payload, so no macroblock */

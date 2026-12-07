@@ -429,6 +429,64 @@ double ati_ppll_vco_hz(const ati_ppll_t *p, double ref_hz, unsigned sel);
 /* Set sel's post divider code, which each chip's table divides by. */
 unsigned ati_ppll_post_code(const ati_ppll_t *p, unsigned sel);
 
+/* vid_ati_pm4.c: the PM4 command stream, the Rage 128's CCE's and the
+   R100's CP's. A packet's header: */
+#define ATI_PM4_TYPE(h)      ((h) >> 30)
+#define ATI_PM4_COUNT(h)     ((((h) >> 16) & 0x3fff) + 1) /* a type-0 or type-3 body's dwords */
+#define ATI_PM4_ONE_REG_WR   0x00008000                   /* type 0: every dword to BASE_INDEX */
+#define ATI_PM4_T1_REG0(h)   (((h) & 0x7ff) << 2)
+#define ATI_PM4_T1_REG1(h)   ((((h) >> 11) & 0x7ff) << 2)
+#define ATI_PM4_T3_OPCODE(h) (((h) >> 8) & 0xff)
+
+/* Where a packet's body comes from, the ring or an indirect buffer. */
+typedef enum ati_pm4_got_t {
+    ATI_PM4_STOP, /* a reset or shutdown stopped the stream: the packet is dropped */
+    ATI_PM4_GOT,  /* the next dword is in *val */
+    ATI_PM4_END   /* the buffer ends inside the body: a type-3 packet runs with what was read */
+} ati_pm4_got_t;
+
+typedef struct ati_pm4_src_t {
+    ati_pm4_got_t (*get)(void *priv, uint32_t *val);
+    void *priv;
+} ati_pm4_src_t;
+
+/* What a chip does with a packet's parts. */
+typedef struct ati_pm4_ops_t {
+    /* A register write, at its byte offset. */
+    void (*reg_write)(void *priv, uint32_t reg, uint32_t val);
+    /* A type-3 body's length in dwords once body dword i is in pl; NULL
+       for its COUNT. */
+    uint32_t (*type3_count)(void *priv, uint32_t hdr, const uint32_t *pl, uint32_t i, uint32_t count);
+    /* A type-3 packet, its first n body dwords in pl. */
+    void (*packet3)(void *priv, uint32_t hdr, const uint32_t *pl, uint32_t n);
+    uint32_t t0_reg; /* a type-0 header's BASE_INDEX mask */
+} ati_pm4_ops_t;
+
+/* The packet whose header is hdr, its body taken from src. A type-3
+   body's first max dwords go to pl. */
+void ati_pm4_packet(const ati_pm4_ops_t *ops, void *priv, const ati_pm4_src_t *src, uint32_t hdr, uint32_t *pl, uint32_t max);
+/* The packet's dwords, the header's included, as its header gives them. */
+uint32_t ati_pm4_size(uint32_t hdr);
+
+/* The microcode RAM's registers, in register order: a chip's register
+   offset less ADDR's, over 4, is the register. */
+typedef enum ati_pm4_ucode_reg_t {
+    ATI_PM4_UCODE_ADDR,
+    ATI_PM4_UCODE_RADDR,
+    ATI_PM4_UCODE_DATAH,
+    ATI_PM4_UCODE_DATAL
+} ati_pm4_ucode_reg_t;
+
+typedef struct ati_pm4_ucode_t {
+    uint32_t ram[256][2]; /* each entry's high and low halves */
+    uint32_t addr;        /* the write address */
+    uint32_t raddr;       /* the read address */
+} ati_pm4_ucode_t;
+
+/* A write of the bytes in mask; high masks the high half's bits. */
+void     ati_pm4_ucode_write(ati_pm4_ucode_t *u, ati_pm4_ucode_reg_t reg, uint32_t val, uint32_t mask, uint32_t high);
+uint32_t ati_pm4_ucode_read(ati_pm4_ucode_t *u, ati_pm4_ucode_reg_t reg);
+
 /* vid_ati_crtc.c: the extended CRTC's geometry, the Rage 128's and the
    R100's. A chip's field widths, as masks: */
 typedef struct ati_crtc_layout_t {

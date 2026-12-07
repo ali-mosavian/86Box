@@ -1321,15 +1321,10 @@
                                         32 KB page table
                                         (RRG: PCI_GART_PAGE, p. 3-207 / PDF 225) */
 
-/* PM4 packet headers: TYPE [31:30] and COUNT [29:16], the number of
-   body dwords minus 1. A type-0 header has BASE_INDEX in [10:0], the
-   first register's dword index, with [14:11] reserved; a type-3 header
-   has IT_OPCODE in [15:8] (SDK: Type-0 CCE Packet, pp. F-3-F-4 /
-   PDF 293-294; SDK: Type 3 CCE Packet, p. F-9 / PDF 299). */
-#define RAGE128_PM4_TYPE(h)      ((h) >> 30)
-#define RAGE128_PM4_COUNT(h)     ((((h) >> 16) & 0x3fff) + 1)
-#define RAGE128_PM4_T0_REG(h)    (((h) & 0x7ff) * 4)
-#define RAGE128_PM4_T3_OPCODE(h) (((h) >> 8) & 0xff)
+/* PM4 packet headers are decoded by vid_ati_pm4.c (ATI_PM4_TYPE and the
+   rest); a type-0 header's BASE_INDEX is [10:0] here, with [14:11]
+   reserved (SDK: Type-0 CCE Packet, pp. F-3-F-4 / PDF 293-294). */
+#define RAGE128_PM4_T0_BASE_INDEX 0x7ff
 /* Type-3 opcodes. The SDK lists the 2D ones with the control-word bit
    0x80 set (PAINT 0x91, BITBLT_MULTI 0x9b and so on; SDK: Summary of the
    CEE Packets, Table 4-13, p. F-10 / PDF 300). The register macros of
@@ -1352,12 +1347,6 @@
 #define RAGE128_PM4_OP_POLYLINE    0x95
 #define RAGE128_PM4_OP_SPANLIST    0x98
 #define RAGE128_PM4_OP_PAINT_MULTI 0x9a
-
-/* Type-1 packet: two register writes, REG_INDEX1 in [10:0] and
-   REG_INDEX2 in [21:11], each a dword index (SDK: Type 1 CCE Packet,
-   p. F-5 / PDF 295). */
-#define RAGE128_PM4_T1_REG0(h) (((h) & 0x7ff) * 4)
-#define RAGE128_PM4_T1_REG1(h) ((((h) >> 11) & 0x7ff) * 4)
 
 /* Indirect buffers: PM4_IW_INDOFF takes the buffer's offset and
    PM4_IW_INDSIZE its length, an even number of dwords; the INDSIZE write

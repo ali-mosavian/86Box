@@ -2143,7 +2143,7 @@ rage128_3d_next_bundle(rage128_t *dev, const uint32_t *pl, uint32_t count)
 int
 rage128_3d_packet3(rage128_t *dev, uint32_t hdr, const uint32_t *pl, uint32_t count)
 {
-    uint32_t op = RAGE128_PM4_T3_OPCODE(hdr);
+    uint32_t op = ATI_PM4_T3_OPCODE(hdr);
 
     switch (op) {
         case RAGE128_PM4_OP_3D_RNDR_GEN_INDX_PRIM:

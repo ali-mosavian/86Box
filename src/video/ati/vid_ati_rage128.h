@@ -670,12 +670,10 @@ typedef struct rage128_t {
     uint32_t pm4_wptr;
     uint32_t pm4_wptr_delay;
     uint32_t pm4_vc_debug_config;
-    uint32_t pm4_microcode_addr;
     /* The CCE microcode RAM, 256 entries of a 5-bit high and a 32-bit
-       low half, and its read address. The packets run as C code, so the
-       contents only read back. Kept through every reset; zero at power-on. */
-    uint32_t pm4_microcode[256][2];
-    uint32_t pm4_microcode_raddr;
+       low half. The packets run as C code, so the contents only read
+       back. Kept through every reset; zero at power-on. */
+    ati_pm4_ucode_t pm4_ucode;
     uint32_t pm4_micro_cntl;
     uint32_t pm4_iw_indoff;    /* indirect buffer bus address */
     uint32_t pm4_iw_indsize;   /* indirect buffer dwords; write fires the fetch */
