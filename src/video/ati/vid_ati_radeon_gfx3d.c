@@ -438,6 +438,47 @@ texels(radeon_t *dev, uint32_t addr, uint32_t size, unsigned slot, gfx3d_texture
     return 1;
 }
 
+/* The smallest power of two at least n, as its log2. */
+static unsigned
+log2_at_least(uint32_t n)
+{
+    unsigned l = 0;
+
+    while ((1u << l) < n)
+        l++;
+    return l;
+}
+
+/* A texture of no power-of-two size, NON_POWER2 [7]: one level of
+   PP_TEX_SIZE's texels, (width - 1) [10:0] by (height - 1) [26:16], in
+   rows PP_TEX_PITCH + 32 bytes apart [1], as gfx3d's map of the next
+   powers of two clamped to it, the coordinates scaled into it (to_gfx3d).
+   Its rows are read as rows whatever TXOFFSET's tiling says, and a DXT
+   one is not drawn (modelled); a wrap but the clamps wraps at the map's
+   edge (not modelled: the X server's textured video clamps). */
+static int
+npot_texture(radeon_t *dev, unsigned u, unsigned slot, unsigned bytes, gfx3d_texture_t *t)
+{
+    const uint32_t size  = reg(dev, R3D_PP_TEX_SIZE(u));
+    const uint32_t pitch = reg(dev, R3D_PP_TEX_PITCH(u)) + 32;
+    uint32_t       base;
+
+    t->clamp_width  = (size & 0x7ff) + 1;
+    t->clamp_height = ((size >> 16) & 0x7ff) + 1;
+    t->log2_width   = log2_at_least(t->clamp_width);
+    t->log2_height  = log2_at_least(t->clamp_height);
+    t->levels       = 1;
+    t->mip_filter   = GFX3D_MIP_NONE;
+    if (pitch % bytes)
+        return 0;
+    if (!texels(dev, reg(dev, R3D_PP_TXOFFSET(u)) & ~0x1fu, (t->clamp_height - 1) * pitch + t->clamp_width * bytes,
+                slot, t, &base))
+        return 0;
+    t->level_offset[0] = base;
+    t->level_pitch[0]  = pitch / bytes;
+    return 1;
+}
+
 /* Texture unit u as gfx3d texture slot t; 0 when it cannot be sampled. A
    texture with a tiled level is read through its shape's orders, which
    place an S3TC level's blocks as the tiles do. */
@@ -482,6 +523,8 @@ texture(radeon_t *dev, unsigned u, unsigned slot, gfx3d_texture_t *t)
     t->wrap_s       = wrap(filter >> 23);
     t->wrap_t       = wrap(filter >> 27);
     t->border_color = reg(dev, R3D_PP_BORDER_COLOR(u));
+    if (format & 0x80)
+        return !block && npot_texture(dev, u, slot, bytes, t);
     if (!texels(dev, offset & ~0x1fu, radeon_3d_level(f, lw, lh, tiling << 2, t->levels).offset, slot, t, &base))
         return 0;
     for (unsigned l = 0; l < t->levels; l++) {
@@ -735,14 +778,21 @@ to_gfx3d(const radeon_t *dev, const radeon_vertex_t *v, gfx3d_vertex_t *g)
         float          ss  = 1.0f;
         float          ts  = 1.0f;
         float          q;
+        const gfx3d_texture_t *tex;
 
         if (t < 0)
             continue;
+        tex = &dev->r3d.state.texture[t];
         q = (divides(dev, u) && (st[2] != 0.0f)) ? st[2] : 1.0f;
-        /* coordinates in texels, ST_NONPARAMETRIC */
+        /* coordinates 0 to 1 span the texture's texels, those in texels
+           (ST_NONPARAMETRIC) a texel each; gfx3d's span its map, of the
+           next powers of two for a NON_POWER2 texture */
         if (coord & (1u << (SE_ST_NONPARAM_SHIFT + set))) {
-            ss = 1.0f / (float) (1u << dev->r3d.state.texture[t].log2_width);
-            ts = 1.0f / (float) (1u << dev->r3d.state.texture[t].log2_height);
+            ss = 1.0f / (float) (1u << tex->log2_width);
+            ts = 1.0f / (float) (1u << tex->log2_height);
+        } else if (tex->clamp_width) {
+            ss = (float) tex->clamp_width / (float) (1u << tex->log2_width);
+            ts = (float) tex->clamp_height / (float) (1u << tex->log2_height);
         }
         g->attr.tex[t].s = st[0] / q * ss;
         g->attr.tex[t].t = st[1] / q * ts;

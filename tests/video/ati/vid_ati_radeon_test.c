@@ -2376,6 +2376,41 @@ threed_dxt_tiled_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* A texture of no power-of-two size, as the X server's textured video
+   and EXA's composite draw them: NON_POWER2 [7] takes its size from
+   PP_TEX_SIZE (12x6, each less one) and its row pitch from PP_TEX_PITCH
+   (bytes less 32), coordinates 0 to 1 spanning it. A 12x12 quad: pixel
+   (x, y) has texel (x, y / 2). */
+static void
+threed_npot_texture_tests(void)
+{
+    const float off[1] = { 0.0f };
+    int         ok     = 1;
+
+    threed_open();
+    for (unsigned v = 0; v < 6; v++)
+        for (unsigned u = 0; u < 12; u++) {
+            const uint16_t texel = texel565(u, v, 16);
+
+            memcpy(&dev->svga.vram[R3D_TEX + v * 64 + u * 2], &texel, 2);
+        }
+    wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0));
+    wr(R3D_PP_TXFILTER(0), 0x11000000); /* clamp to the last texel */
+    wr(R3D_PP_TXFORMAT(0), 4 | 0x80);   /* RGB565, NON_POWER2 */
+    wr(R3D_PP_TXOFFSET(0), FB + R3D_TEX);
+    wr(R3D_PP_TEX_SIZE(0), 11 | (5u << 16));
+    wr(R3D_PP_TEX_PITCH(0), 64 - 32);
+    wr(R3D_PP_TXCBLEND(0), 0x0081000a);
+    wr(R3D_PP_TXABLEND(0), 0x00811005);
+    wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
+    d3d_textured_quad(12.0f, 1, off, 1.0f);
+    for (unsigned y = 0; y < 12; y++)
+        for (unsigned x = 0; x < 12; x++)
+            ok &= px((int) x, (int) y) == texel565(x, y >> 1, 16);
+    CHECK(ok);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* A 4:2:2 texture as the X server's textured video draws YUY2 (VYUY422,
    bytes Y0 U Y1 V) and UYVY (YVYU422, bytes U Y0 V Y1) through
    TXFILTER's YUV_TO_RGB: 16x16 texels in rows, the pairs red and blue
@@ -3043,6 +3078,7 @@ main(void)
     threed_dxt_tiled_tests();
     threed_padded_level_tests();
     threed_yuv_texture_tests();
+    threed_npot_texture_tests();
     threed_level_tests();
     threed_perspective_tests();
     threed_vertex_buffer_tests();

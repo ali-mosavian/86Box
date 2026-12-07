@@ -313,6 +313,10 @@ file and the PLL file; a register no table names keeps what is written.
     texel's or a DXT block's place a column's part XOR a row's, built
     once a shape; a level's order spans its tiles' padding up to the next
     level.
+    A NON_POWER2 texture is one level of PP_TEX_SIZE's texels (each
+    less one) in rows PP_TEX_PITCH + 32 bytes apart, coordinates 0 to 1
+    spanning it: gfx3d's map of the next powers of two clamped to it,
+    the coordinates scaled.
     MIN_FILTER 3 is a linear texel from the nearest level and 6 a nearest
     texel from two: Mesa's names for them are swapped, but radeon_tex.c
     gives 3 for GL_LINEAR_MIPMAP_NEAREST and 6 for GL_NEAREST_MIPMAP_LINEAR.
@@ -326,7 +330,9 @@ file and the PLL file; a register no table names keeps what is written.
     each), and with them PP_CNTL's PLANAR_YUV [20], where units 1 and 2
     give unit 0 its U and V (unit 0 draws its Y alone); a YUV texture
     without TXFILTER's YUV_TO_RGB [20], and YUV_TEMPERATURE [21] (always
-    BT.601; every driver traced sets YUV_TO_RGB with them); the bus time of textures outside video memory; HyperZ (the
+    BT.601; every driver traced sets YUV_TO_RGB with them); a
+    NON_POWER2 texture's wraps but the clamps, its tiling, and a DXT one;
+    the bus time of textures outside video memory; HyperZ (the
     depth stays in rows); depth fog; stipple, RB3D_ROPCNTL, colour keys;
     DOT3 into alpha; occlusion counts (ZPASS); the TCL's parts listed
     above.
