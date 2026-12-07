@@ -639,3 +639,25 @@ installed the driver) to shutdown.
   C2387B8Ch). Before it, SURFACE1 is set over the texture (TILE_MODE 1)
   and cleared again with no CPU write in between. The cube's 256x256 RGB565 texture shows no
   surface write and no blit.
+
+### Linux, Debian 6.0 (KMS, Mesa 7.7.1 R100 DRI)
+
+Traced on the Radeon 7200 AGP through Quake III's demo four at
+640x480x16 (GL_RENDERER "Mesa DRI R100 (R100 5144) 20090101 x86/MMX TCL
+DRI2", GL 1.3).
+
+- Every draw goes through the TCL: 194204 3D_RNDR_GEN_INDX_PRIM (23h),
+  none of 28h, 2Ah or 2Fh. [0] is the vertex buffer's GART address,
+  [1] 0, [2] VTX_FMT, [3] VF_CNTL 354h (a triangle list, indexed, RGBA,
+  Radeon mode, TCL_ENABLE) with the index count in [31:16]; 16-bit
+  indices follow, two a dword. Unlike ATI's 7189 driver, one
+  interleaved buffer a draw, not LOAD_VBPNTR arrays.
+- Formats 80000088h (145139 draws), 80000188h with ST1 (43221) and
+  80000008h (5844); OUTPUT_VTX_SEL 02100001h, OUTPUT_VTX_FMT 80000089h,
+  80000189h or 80000009h.
+- Each state block: MATRIX_SELECT_0 00020001h, MATRIX_SELECT_1
+  05430000h, UCP_VERT_BLEND_CTL 30000001h or 10000001h, LIGHT_MODEL_CTL
+  00550162h (lighting off), PER_LIGHT_CTL 0; scalars 48 to 51 1.0.
+- Each packet is followed by a one-dword NOP (10h) holding its
+  relocation index, which the kernel leaves in the stream (780386).
+- The demo ends at 1260 frames, 38.0 fps, traced or not.
