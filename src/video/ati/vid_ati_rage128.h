@@ -58,6 +58,7 @@
 #include <86box/vid_svga.h>
 #include <86box/gfx3d.h>
 #include "vid_ati.h"
+#include "vid_ati_2d.h"
 
 /* The emulator's render thread option supports counts from 1 to 4. */
 #define RAGE128_MAX_RENDER_THREADS 4
@@ -501,74 +502,15 @@ typedef struct rage128_t {
        decodes it (CPU thread only). */
     uint8_t reg_rd_none[0x4000 >> 2];
 
-    /* 2D GUI engine context (vid_ati_rage128_2d.c). Registers hold the
-       packed spec encodings; the executors decode on use. */
-    uint32_t dp_gui_master_cntl;
-    uint32_t dp_brush_frgd_clr;
-    uint32_t dp_brush_bkgd_clr;
-    uint32_t brush_yx;             /* anchor: x [4:0] / y [12:8] added to the screen
-                                      coordinate of the 8x8 pattern; [20:16] the 32x1
-                                      line-pattern phase, written back under POLY_LINE */
-    uint32_t brush_data[64];       /* BRUSH_DATA0..63, the brush pattern in the
-                                      layout of the brush packet: dwords 0-1 =
-                                      8x8 mono pattern (byte n = row n); the
-                                      low byte of dword 0 the 8x1 or 1x8 mono
-                                      pattern; dwords 0-31 the 32x32 mono
-                                      brush (dword n = row n, its low byte the
-                                      leftmost 8 pixels; the bit order inside
-                                      each byte follows DP_BYTE_PIX_ORDER); the
-                                      color patterns' pixels from dword 0 on */
-    uint8_t brush_tile[8 * 8 * 4]; /* an 8x1, 1x8 or 24 bpp brush expanded to the
-                                      8x8 mono rows or color tile it repeats as */
-    uint32_t dp_src_frgd_clr;
-    uint32_t dp_src_bkgd_clr;
-    uint32_t dp_cntl;
-    uint32_t dp_datatype;
-    uint32_t dp_mix;
-    uint32_t dp_write_mask;
-    uint32_t clr_cmp_clr_src;
-    uint32_t clr_cmp_clr_dst;
-    uint32_t clr_cmp_cntl;
-    uint32_t clr_cmp_mask;
-    uint32_t aux_sc_cntl;
-    uint32_t aux_sc_rect[3][4]; /* AUX1-3 x {LEFT,RIGHT,TOP,BOTTOM}, 0x1664-0x1690 */
-    uint32_t default_offset;
-    uint32_t default_pitch;
-    uint32_t default_sc_bottom_right;
-    uint32_t sc_top_left;
-    uint32_t sc_bottom_right;
-    uint32_t src_offset; /* bytes */
-    uint32_t src_pitch;  /* pixels */
-    uint32_t dst_offset; /* bytes */
-    uint32_t dst_pitch;  /* pixels */
-    /* The plain SRC_PITCH / DST_PITCH registers as written (pitch [9:0]
-       in units of 8 pixels, tile bit [16], and for DST also DST_PITCH_ADJ
-       [18:17], RRG: DST_PITCH, p. 3-138 / PDF 156). A write to the packed
-       SRC_PITCH_OFFSET / DST_PITCH_OFFSET forms updates them too, so both
-       forms read back from one place. */
-    uint32_t src_pitch_reg;
-    uint32_t dst_pitch_reg;
-    /* Source scissor (right and bottom only; there is no left/top pair). */
-    uint32_t src_sc_right;
-    uint32_t src_sc_bottom;
-    /* Values for 2D operations started by a register write (the XFree86
-       and Linux 2D path): the driver sets these, then a write to
-       DST_WIDTH_HEIGHT, DST_HEIGHT_WIDTH or another register that carries
-       the size starts the operation (rage128_2d_gui_op in
-       vid_ati_rage128_2d.c). */
-    int32_t  gui_dst_x;
-    int32_t  gui_dst_y;
-    int32_t  gui_src_x;
-    int32_t  gui_src_y;
-    uint32_t gui_dst_w; /* DST_WIDTH latch, 13:0 */
-    uint32_t gui_dst_h; /* DST_HEIGHT latch, 13:0 */
-    /* Bresenham line registers (the X server's 2D line path; see
-       rage128_2d_bres_line). ERR, INC and DEC are 20-bit signed, LNTH is
-       14 bits. */
-    uint32_t bres_err;
-    uint32_t bres_inc;
-    uint32_t bres_dec;
-    uint32_t bres_lnth;
+    /* 2D GUI engine (vid_ati_2d.c; its Rage 128 parts are in
+       vid_ati_rage128_2d.c). Its destination, source and default
+       surfaces hold the offset in bytes and the pitch register as
+       written: pitch [9:0] in units of 8 pixels, tile bit [16], and for
+       the destination DST_PITCH_ADJ [18:17] (RRG: DST_PITCH, p. 3-138 /
+       PDF 156). A write to a packed *_PITCH_OFFSET form updates them
+       too, so both forms read back from one place. The default surface
+       holds DEFAULT_OFFSET and DEFAULT_PITCH as written. */
+    ati_2d_t gui;
     /* Color gradient for a 2D fill started with DP_GUI_MASTER_CNTL bit 27
        (GMC_3D_FCN_EN) set. The nine registers at 0x1a40-0x1a60 are not
        named in the guides; the Windows 2000 display driver's gradient
@@ -629,29 +571,6 @@ typedef struct rage128_t {
     uint32_t eng_fifo_head;
     uint32_t eng_fifo_n;
     int      eng_idle_due;
-    /* Host-data stream started by a register write, the path the XFree86
-       XAA driver uses for color expansion. A register-triggered op whose
-       DP_GUI_MASTER_CNTL source field DP_SRC_SOURCE is 3 or 4 (data
-       through HOST_DATA; RRG: DP_GUI_MASTER_CNTL, p. 3-174 / PDF 192)
-       records the destination rectangle, the source and the source
-       datatype here. The raster dwords then arrive through HOST_DATA0-7
-       (0x17c0-0x17dc) and HOST_DATA_LAST (0x17e0); each row is painted
-       once its data is in, and the HOST_DATA_LAST write ends the op
-       (RRG: HOST_DATA_LAST, p. 3-153 / PDF 171). hostdata_buf holds the
-       data not painted yet, from the first bit of row hostdata_row:
-       hostdata_nbits bits in stream order, bytes in memory order and
-       bits within a byte in the op's DP_BYTE_PIX_ORDER. */
-    int      hostdata_active;
-    int      hostdata_x, hostdata_y, hostdata_w, hostdata_h;
-    int      hostdata_src;
-    int      hostdata_srcdt;
-    int      hostdata_lsb;
-    int      hostdata_row;
-    uint32_t hostdata_rowbits;
-    uint32_t hostdata_nbits;
-    uint32_t hostdata_cap;
-    uint8_t *hostdata_buf;
-
     /* PM4/CCE command processor (vid_ati_rage128_pm4.c). */
     uint32_t pm4_buffer_offset;
     uint32_t pm4_buffer_cntl;
@@ -1797,21 +1716,16 @@ extern void rage128_reg_poke(rage128_t *dev, uint32_t off, uint32_t val);
    show amcgpio_in); a board on the pads reads the other chip through it. */
 extern uint32_t rage128_amcgpio_pins(const rage128_t *dev);
 
-/* 2D GUI engine (vid_ati_rage128_2d.c). */
-extern int rage128_2d_reg_read(rage128_t *dev, uint32_t off, uint32_t *val);
-extern int rage128_2d_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask);
-extern int rage128_aux_sc_pass(uint32_t cntl, const uint32_t rect[3][4], int x, int y);
-
-/* 14-bit signed coordinate field (S.14.0), shared by the 2D clippers and
-   the 3D draw-state capture. */
-static inline int
-rage128_sx14(uint32_t v)
-{
-    return ((int32_t) ((v & 0x3fff) << 18)) >> 18;
-}
-extern void rage128_2d_packet3(rage128_t *dev, uint32_t hdr, const uint32_t *pl, uint32_t count);
-extern void rage128_2d_set_pitch_offset(rage128_t *dev, int is_dst, uint32_t val);
-extern void rage128_2d_reset(rage128_t *dev);
+/* 2D GUI engine, the Rage 128's parts (vid_ati_rage128_2d.c): its chip
+   descriptor's binding, its registers and packets around the shared
+   engine's, and the latched destination's pitch in pixels. */
+extern void     rage128_2d_init(rage128_t *dev);
+extern int      rage128_2d_reg_read(rage128_t *dev, uint32_t off, uint32_t *val);
+extern int      rage128_2d_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask);
+extern void     rage128_2d_packet3(rage128_t *dev, uint32_t hdr, const uint32_t *pl, uint32_t count);
+extern void     rage128_2d_set_pitch_offset(rage128_t *dev, int is_dst, uint32_t val);
+extern void     rage128_2d_reset(rage128_t *dev);
+extern uint32_t rage128_2d_dst_pitch(const rage128_t *dev);
 /* Engine time of register-started ops (vid_ati_rage128_2d.c): the GUI_STAT
    value it gives, 1 while it is busy, the hook for a CPU write to a
    FIFO'd register, the check that raises a due busy-to-idle event, and
@@ -2128,7 +2042,7 @@ extern void rage128_gfx3d_point(rage128_t *dev, const rage128_raster_state_t *rs
 extern int  rage128_gfx3d_deferred(const rage128_t *dev);
 extern int  rage128_gfx3d_defers(const rage128_t *dev);
 extern void rage128_gfx3d_synchronize(rage128_t *dev);
-/* A 2D operation (vid_ati_rage128_2d.c) drawn by the lane's renderer, in
+/* A 2D operation (vid_ati_2d.c) drawn by the lane's renderer, in
    order with its draws: the color bytes it changes in video memory are
    marked for the display once they are there, and the engine reads busy
    while the lane holds it. */

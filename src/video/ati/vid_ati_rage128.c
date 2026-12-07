@@ -1112,7 +1112,7 @@ rage128_reg_read32(rage128_t *dev, uint32_t off)
         /* DVD subpicture block (vid_ati_rage128_ov0.c). */
         if (rage128_subpic_reg_read(dev, off, &v))
             return v;
-        /* 2D GUI engine context (vid_ati_rage128_2d.c). */
+        /* 2D GUI engine (vid_ati_2d.c, vid_ati_rage128_2d.c). */
         if (rage128_2d_reg_read(dev, off, &v))
             return v;
         /* PM4/CCE command processor + PCI GART (vid_ati_rage128_pm4.c). */
@@ -2500,6 +2500,8 @@ rage128_chip_init(const device_t *info, const rage128_chip_cfg_t *cfg)
         mem_mapping_disable(&dev->bios_rom.mapping);
     }
 
+    rage128_2d_init(dev);
+
     /* Reset runs after the ROM is loaded, because it reads the ROM-based
        straps. */
     rage128_reset(dev);
@@ -2538,7 +2540,7 @@ rage128_chip_close(rage128_t *dev)
     free(dev->z_stage.shadow);
     free(dev->c_stage.arena);
     free(dev->c_stage.shadow);
-    free(dev->hostdata_buf);
+    ati_2d_close(&dev->gui);
     free(dev->s2d_dst.arena); /* 2D window scratch (op-transient) */
     free(dev->s2d_dst.shadow);
     free(dev->s2d_src.arena);

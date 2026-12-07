@@ -47,6 +47,10 @@
  */
 #ifndef VIDEO_ATI_RAGE128_REGS_H
 #define VIDEO_ATI_RAGE128_REGS_H
+
+/* The 2D block the Rage 128 shares with the Radeon: its names below are
+   the shared ones (vid_ati_2d.h). */
+#include "vid_ati_2d.h"
 /* clang-format off */
 
 /* PCI identity. The AGP board is a Rage 128 Pro GL, device 0x5046; the
@@ -1042,34 +1046,34 @@
 #define RAGE128_VCLK_SRC_PPLL     3
 
 /* ------------------------------------------------------------------ */
-/* 2D GUI engine (vid_ati_rage128_2d.c).                               */
+/* 2D GUI engine (vid_ati_2d.c, vid_ati_rage128_2d.c).                */
 /* ------------------------------------------------------------------ */
-#define RAGE128_SRC_PITCH_OFFSET   0x1428 /* same packing as DST_PITCH_OFFSET (RRG:
+#define RAGE128_SRC_PITCH_OFFSET   ATI_2D_SRC_PITCH_OFFSET /* same packing as DST_PITCH_OFFSET (RRG:
                                              SRC_PITCH_OFFSET, p. 3-146 / PDF 164) */
-#define RAGE128_DST_PITCH_OFFSET   0x142c /* offset [20:0] in 32-byte units, pitch [30:21]
+#define RAGE128_DST_PITCH_OFFSET   ATI_2D_DST_PITCH_OFFSET /* offset [20:0] in 32-byte units, pitch [30:21]
                                              in units of 8 pixels, tile [31] (RRG:
                                              DST_PITCH_OFFSET, p. 3-137 / PDF 155) */
-#define RAGE128_DP_GUI_MASTER_CNTL 0x146c /* fields below (RRG: DP_GUI_MASTER_CNTL,
+#define RAGE128_DP_GUI_MASTER_CNTL ATI_2D_DP_GUI_MASTER_CNTL /* fields below (RRG: DP_GUI_MASTER_CNTL,
                                              pp. 3-171-3-175 / PDF 189-193) */
-#define RAGE128_BRUSH_Y_X          0x1474 /* brush alignment: BRUSH_X [4:0], BRUSH_Y [12:8],
+#define RAGE128_BRUSH_Y_X          ATI_2D_BRUSH_Y_X /* brush alignment: BRUSH_X [4:0], BRUSH_Y [12:8],
                                              BRUSH_X_START [20:16] for lines (VR/GL RRM:
                                              BRUSH_Y_X, p. 7-31 / PDF 213) */
-#define RAGE128_DP_BRUSH_BKGD_CLR  0x1478
-#define RAGE128_DP_BRUSH_FRGD_CLR  0x147c
-#define RAGE128_BRUSH_DATA0        0x1480 /* 8x8 mono pattern rows 0-3, a byte per row */
+#define RAGE128_DP_BRUSH_BKGD_CLR  ATI_2D_DP_BRUSH_BKGD_CLR
+#define RAGE128_DP_BRUSH_FRGD_CLR  ATI_2D_DP_BRUSH_FRGD_CLR
+#define RAGE128_BRUSH_DATA0        ATI_2D_BRUSH_DATA0 /* 8x8 mono pattern rows 0-3, a byte per row */
 #define RAGE128_BRUSH_DATA1        0x1484 /* rows 4-7. The X driver writes the two halves
                                              of its 8x8 pattern here (xf86-video-r128
                                              r128_accel.c R128SetupForMono8x8PatternFill,
                                              in the XAA code of the driver's first
                                              revision) */
-#define RAGE128_DP_SRC_FRGD_CLR    0x15d8
-#define RAGE128_DP_SRC_BKGD_CLR    0x15dc
+#define RAGE128_DP_SRC_FRGD_CLR    ATI_2D_DP_SRC_FRGD_CLR
+#define RAGE128_DP_SRC_BKGD_CLR    ATI_2D_DP_SRC_BKGD_CLR
 /* Color compare (RRG: CLR_CMP_CLR_SRC to CLR_CMP_MSK, pp. 3-178-3-179 /
    PDF 196-197). */
-#define RAGE128_CLR_CMP_CNTL       0x15c0
-#define RAGE128_CLR_CMP_CLR_SRC    0x15c4
-#define RAGE128_CLR_CMP_CLR_DST    0x15c8
-#define RAGE128_CLR_CMP_MASK       0x15cc /* CLR_CMP_MSK */
+#define RAGE128_CLR_CMP_CNTL       ATI_2D_CLR_CMP_CNTL
+#define RAGE128_CLR_CMP_CLR_SRC    ATI_2D_CLR_CMP_CLR_SRC
+#define RAGE128_CLR_CMP_CLR_DST    ATI_2D_CLR_CMP_CLR_DST
+#define RAGE128_CLR_CMP_MASK       ATI_2D_CLR_CMP_MASK /* CLR_CMP_MSK */
 #define RAGE128_GUI_SCRATCH_REG0   0x15e0 /* GUI_SCRATCH_REG0 to REG5 run up to 0x15f4
                                              (RRG: GUI_SCRATCH_REG0, p. 3-240 / PDF 258) */
 /* Auxiliary scissors: up to three more destination clip rectangles on top
@@ -1080,31 +1084,31 @@
    loads its clip rectangles here with right and bottom set to x2 - 1
    and y2 - 1, so the bounds are inclusive (linux r128 DRM r128_state.c
    r128_emit_clip_rects). */
-#define RAGE128_AUX_SC_CNTL        0x1660
-#define RAGE128_AUX_SC_ENB_MASK    0x15u /* AUX1_SC_ENB, AUX2_SC_ENB, AUX3_SC_ENB: bits 0,
+#define RAGE128_AUX_SC_CNTL        ATI_2D_AUX_SC_CNTL
+#define RAGE128_AUX_SC_ENB_MASK    ATI_2D_AUX_SC_ENB_MASK /* AUX1_SC_ENB, AUX2_SC_ENB, AUX3_SC_ENB: bits 0,
                                             2 and 4 */
-#define RAGE128_AUX1_SC_LEFT       0x1664 /* AUX1 right, top, bottom at 0x1668-0x1670 */
-#define RAGE128_AUX3_SC_BOTTOM     0x1690 /* AUX2 block 0x1674-0x1680, AUX3 0x1684-0x1690 */
+#define RAGE128_AUX1_SC_LEFT       ATI_2D_AUX1_SC_LEFT /* AUX1 right, top, bottom at 0x1668-0x1670 */
+#define RAGE128_AUX3_SC_BOTTOM     ATI_2D_AUX3_SC_BOTTOM /* AUX2 block 0x1674-0x1680, AUX3 0x1684-0x1690 */
 /* DP_CNTL (RRG: DP_CNTL, pp. 3-165-3-166 / PDF 183-184). */
-#define RAGE128_DP_CNTL            0x16c0
-#define RAGE128_DP_CNTL_DST_X_DIR  (1 << 0) /* 1 = left to right */
-#define RAGE128_DP_CNTL_DST_Y_DIR  (1 << 1) /* 1 = top to bottom */
-#define RAGE128_DP_CNTL_DST_Y_MAJOR (1 << 2) /* 1 = Y-major Bresenham line */
-#define RAGE128_DP_CNTL_DST_X_TILE (1 << 3) /* rectangular tiling in X; the device moves
+#define RAGE128_DP_CNTL            ATI_2D_DP_CNTL
+#define RAGE128_DP_CNTL_DST_X_DIR  ATI_2D_DP_CNTL_DST_X_DIR /* 1 = left to right */
+#define RAGE128_DP_CNTL_DST_Y_DIR  ATI_2D_DP_CNTL_DST_Y_DIR /* 1 = top to bottom */
+#define RAGE128_DP_CNTL_DST_Y_MAJOR ATI_2D_DP_CNTL_DST_Y_MAJOR /* 1 = Y-major Bresenham line */
+#define RAGE128_DP_CNTL_DST_X_TILE ATI_2D_DP_CNTL_DST_X_TILE /* rectangular tiling in X; the device moves
                                                DST_X on by the drawn width after each
                                                draw */
-#define RAGE128_DP_CNTL_DST_Y_TILE (1 << 4) /* rectangular tiling in Y; the device moves
+#define RAGE128_DP_CNTL_DST_Y_TILE ATI_2D_DP_CNTL_DST_Y_TILE /* rectangular tiling in Y; the device moves
                                                DST_Y on by the drawn height */
-#define RAGE128_DP_CNTL_DST_LAST_PEL (1 << 5) /* 1 = draw the last pixel of a line */
-#define RAGE128_DP_CNTL_POLY_LINE  (1 << 15) /* 1 = not the last line of a polyline */
-#define RAGE128_DP_DATATYPE        0x16c4
-#define RAGE128_DP_MIX             0x16c8
-#define RAGE128_DP_WRITE_MASK      0x16cc
+#define RAGE128_DP_CNTL_DST_LAST_PEL ATI_2D_DP_CNTL_DST_LAST_PEL /* 1 = draw the last pixel of a line */
+#define RAGE128_DP_CNTL_POLY_LINE  ATI_2D_DP_CNTL_POLY_LINE /* 1 = not the last line of a polyline */
+#define RAGE128_DP_DATATYPE        ATI_2D_DP_DATATYPE
+#define RAGE128_DP_MIX             ATI_2D_DP_MIX
+#define RAGE128_DP_WRITE_MASK      ATI_2D_DP_WRITE_MASK
 #define RAGE128_DEFAULT_OFFSET     0x16e0 /* RRG: DEFAULT_OFFSET, p. 3-243 / PDF 261 */
 #define RAGE128_DEFAULT_PITCH      0x16e4
-#define RAGE128_DEFAULT_SC_BOTTOM_RIGHT 0x16e8
-#define RAGE128_SC_TOP_LEFT        0x16ec /* RRG: SC_TOP_LEFT, p. 3-161 / PDF 179 */
-#define RAGE128_SC_BOTTOM_RIGHT    0x16f0
+#define RAGE128_DEFAULT_SC_BOTTOM_RIGHT ATI_2D_DEFAULT_SC_BOTTOM_RIGHT
+#define RAGE128_SC_TOP_LEFT        ATI_2D_SC_TOP_LEFT /* RRG: SC_TOP_LEFT, p. 3-161 / PDF 179 */
+#define RAGE128_SC_BOTTOM_RIGHT    ATI_2D_SC_BOTTOM_RIGHT
 #define RAGE128_PC_GUI_CTLSTAT     0x1748 /* RRG: PC_GUI_CTLSTAT, p. 3-253 / PDF 271 */
 
 /* Draws started by a register write (the direct 2D path of the X and
@@ -1122,30 +1126,30 @@
    has DST_PITCH_ADJ in [18:17]). */
 #define RAGE128_DST_OFFSET         0x1404
 #define RAGE128_DST_PITCH          0x1408
-#define RAGE128_DST_WIDTH          0x140c
-#define RAGE128_DST_HEIGHT         0x1410
-#define RAGE128_SRC_X              0x1414
-#define RAGE128_SRC_Y              0x1418
-#define RAGE128_DST_X              0x141c
-#define RAGE128_DST_Y              0x1420
-#define RAGE128_SRC_Y_X            0x1434
-#define RAGE128_DST_Y_X            0x1438
-#define RAGE128_DST_WIDTH_X        0x1588 /* write-only x and width; the device starts the
+#define RAGE128_DST_WIDTH          ATI_2D_DST_WIDTH
+#define RAGE128_DST_HEIGHT         ATI_2D_DST_HEIGHT
+#define RAGE128_SRC_X              ATI_2D_SRC_X
+#define RAGE128_SRC_Y              ATI_2D_SRC_Y
+#define RAGE128_DST_X              ATI_2D_DST_X
+#define RAGE128_DST_Y              ATI_2D_DST_Y
+#define RAGE128_SRC_Y_X            ATI_2D_SRC_Y_X
+#define RAGE128_DST_Y_X            ATI_2D_DST_Y_X
+#define RAGE128_DST_WIDTH_X        ATI_2D_DST_WIDTH_X /* write-only x and width; the device starts the
                                              draw on the write */
-#define RAGE128_DST_WIDTH_X_INCY   0x159c /* as DST_WIDTH_X, then y += height */
-#define RAGE128_DST_HEIGHT_Y       0x15a0 /* write-only y and height; starts the draw */
+#define RAGE128_DST_WIDTH_X_INCY   ATI_2D_DST_WIDTH_X_INCY /* as DST_WIDTH_X, then y += height */
+#define RAGE128_DST_HEIGHT_Y       ATI_2D_DST_HEIGHT_Y /* write-only y and height; starts the draw */
 #define RAGE128_SRC_OFFSET         0x15ac
 #define RAGE128_SRC_PITCH          0x15b0
-#define RAGE128_DST_WIDTH_BW       0x15b4 /* write-only width for a block-write fill; the
+#define RAGE128_DST_WIDTH_BW       ATI_2D_DST_WIDTH_BW /* write-only width for a block-write fill; the
                                              guide calls it "an initiator register" (RRG:
                                              DST_WIDTH_BW, p. 3-236 / PDF 254) */
-#define RAGE128_SC_LEFT            0x1640
-#define RAGE128_SC_RIGHT           0x1644
-#define RAGE128_SC_TOP             0x1648
-#define RAGE128_SC_BOTTOM          0x164c
-#define RAGE128_SRC_SC_RIGHT       0x1654
-#define RAGE128_SRC_SC_BOTTOM      0x165c
-#define RAGE128_SRC_SC_BOTTOM_RIGHT 0x16f4 /* write-only, right [13:0], bottom [29:16] */
+#define RAGE128_SC_LEFT            ATI_2D_SC_LEFT
+#define RAGE128_SC_RIGHT           ATI_2D_SC_RIGHT
+#define RAGE128_SC_TOP             ATI_2D_SC_TOP
+#define RAGE128_SC_BOTTOM          ATI_2D_SC_BOTTOM
+#define RAGE128_SRC_SC_RIGHT       ATI_2D_SRC_SC_RIGHT
+#define RAGE128_SRC_SC_BOTTOM      ATI_2D_SRC_SC_BOTTOM
+#define RAGE128_SRC_SC_BOTTOM_RIGHT ATI_2D_SRC_SC_BOTTOM_RIGHT /* write-only, right [13:0], bottom [29:16] */
 /* The _X_Y forms hold the same coordinates in the other order: x in
    [29:16] and y in [13:0], where the _Y_X forms above have x in [13:0]
    and y in [29:16] (RRG: DST_X_Y, pp. 3-138-3-139 / PDF 156-157; RRG:
@@ -1153,10 +1157,10 @@
    gradient fill, which draws the window captions, writes the
    destination through DST_X_Y and starts the draw with DST_HEIGHT_WIDTH
    (RE: ati2dvaa.dll @00022184). */
-#define RAGE128_SRC_X_Y            0x1590
-#define RAGE128_DST_X_Y            0x1594
-#define RAGE128_DST_HEIGHT_WIDTH   0x143c
-#define RAGE128_DST_WIDTH_HEIGHT   0x1598
+#define RAGE128_SRC_X_Y            ATI_2D_SRC_X_Y
+#define RAGE128_DST_X_Y            ATI_2D_DST_X_Y
+#define RAGE128_DST_HEIGHT_WIDTH   ATI_2D_DST_HEIGHT_WIDTH
+#define RAGE128_DST_WIDTH_HEIGHT   ATI_2D_DST_WIDTH_HEIGHT
 
 /* Bresenham lines (RRG: DST_BRES_LNTH to DST_BRES_DEC, p. 3-142 /
    PDF 160; RRG: DP_CNTL_XDIR_YDIR_YMAJOR, p. 3-170 / PDF 188). The X
@@ -1166,15 +1170,15 @@
    XAA code of the driver's first revision). The device's walker adds INC
    to the error term at every pixel and DEC as well at each minor-axis
    step. */
-#define RAGE128_DST_BRES_ERR       0x1628 /* [19:0] signed error term */
-#define RAGE128_DST_BRES_INC       0x162c /* [19:0] signed */
-#define RAGE128_DST_BRES_DEC       0x1630 /* [19:0] signed */
-#define RAGE128_DST_BRES_LNTH      0x1634 /* [13:0] length in pixels; the write starts the
+#define RAGE128_DST_BRES_ERR       ATI_2D_DST_BRES_ERR /* [19:0] signed error term */
+#define RAGE128_DST_BRES_INC       ATI_2D_DST_BRES_INC /* [19:0] signed */
+#define RAGE128_DST_BRES_DEC       ATI_2D_DST_BRES_DEC /* [19:0] signed */
+#define RAGE128_DST_BRES_LNTH      ATI_2D_DST_BRES_LNTH /* [13:0] length in pixels; the write starts the
                                              line */
-#define RAGE128_DP_CNTL_XDIR_YDIR_YMAJOR 0x16d0 /* line direction and major axis */
-#define RAGE128_DP_LINE_Y_MAJOR    (1u << 2)  /* 1 = Y major axis, 0 = X major */
-#define RAGE128_DP_LINE_Y_DIR      (1u << 15) /* 1 = top-to-bottom, 0 = bottom-to-top */
-#define RAGE128_DP_LINE_X_DIR      (1u << 31) /* 1 = left-to-right, 0 = right-to-left */
+#define RAGE128_DP_CNTL_XDIR_YDIR_YMAJOR ATI_2D_DP_CNTL_XDIR_YDIR_YMAJOR /* line direction and major axis */
+#define RAGE128_DP_LINE_Y_MAJOR    ATI_2D_DP_LINE_Y_MAJOR /* 1 = Y major axis, 0 = X major */
+#define RAGE128_DP_LINE_Y_DIR      ATI_2D_DP_LINE_Y_DIR /* 1 = top-to-bottom, 0 = bottom-to-top */
+#define RAGE128_DP_LINE_X_DIR      ATI_2D_DP_LINE_X_DIR /* 1 = left-to-right, 0 = right-to-left */
 
 /* Host data: the host streams the source dwords of a draw through
    HOST_DATA0-7 (RRG: HOST_DATA0, pp. 3-151-3-153 / PDF 169-171) and
@@ -1184,22 +1188,22 @@
    ending only the final scanline on HOST_DATA_LAST (xf86-video-r128
    r128_accel.c R128SubsequentColorExpandScanline, in the XAA code of
    the driver's first revision). */
-#define RAGE128_HOST_DATA0         0x17c0
-#define RAGE128_HOST_DATA7         0x17dc
-#define RAGE128_HOST_DATA_LAST     0x17e0
+#define RAGE128_HOST_DATA0         ATI_2D_HOST_DATA0
+#define RAGE128_HOST_DATA7         ATI_2D_HOST_DATA7
+#define RAGE128_HOST_DATA_LAST     ATI_2D_HOST_DATA_LAST
 
 /* DP_GUI_MASTER_CNTL fields (RRG: DP_GUI_MASTER_CNTL, pp. 3-171-3-175 /
    PDF 189-193). */
-#define RAGE128_GMC_SRC_PITCH_OFFSET_LEAVE (1 << 0) /* 0 = load from DEFAULT_OFFSET and
+#define RAGE128_GMC_SRC_PITCH_OFFSET_LEAVE ATI_2D_GMC_SRC_PITCH_OFFSET_LEAVE /* 0 = load from DEFAULT_OFFSET and
                                                        DEFAULT_PITCH */
-#define RAGE128_GMC_DST_PITCH_OFFSET_LEAVE (1 << 1)
-#define RAGE128_GMC_SRC_CLIP_LEAVE         (1 << 2)
-#define RAGE128_GMC_DST_CLIP_LEAVE         (1 << 3)
-#define RAGE128_GMC_BRUSH_TYPE(g)   (((g) >> 4) & 0xf)  /* 13 = solid, foreground color */
-#define RAGE128_GMC_DST_DATATYPE(g) (((g) >> 8) & 0xf)
-#define RAGE128_GMC_SRC_DATATYPE(g) (((g) >> 12) & 0x3) /* 0 and 1 mono, 3 color */
-#define RAGE128_GMC_ROP3(g)         (((g) >> 16) & 0xff)
-#define RAGE128_GMC_SRC_SOURCE(g)   (((g) >> 24) & 0x7) /* 2 memory, 3 and 4 host data */
+#define RAGE128_GMC_DST_PITCH_OFFSET_LEAVE ATI_2D_GMC_DST_PITCH_OFFSET_LEAVE
+#define RAGE128_GMC_SRC_CLIP_LEAVE         ATI_2D_GMC_SRC_CLIP_LEAVE
+#define RAGE128_GMC_DST_CLIP_LEAVE         ATI_2D_GMC_DST_CLIP_LEAVE
+#define RAGE128_GMC_BRUSH_TYPE(g)   ATI_2D_GMC_BRUSH_TYPE(g) /* 13 = solid, foreground color */
+#define RAGE128_GMC_DST_DATATYPE(g) ATI_2D_GMC_DST_DATATYPE(g)
+#define RAGE128_GMC_SRC_DATATYPE(g) ATI_2D_GMC_SRC_DATATYPE(g) /* 0 and 1 mono, 3 color */
+#define RAGE128_GMC_ROP3(g)         ATI_2D_GMC_ROP3(g)
+#define RAGE128_GMC_SRC_SOURCE(g)   ATI_2D_GMC_SRC_SOURCE(g) /* 2 memory, 3 and 4 host data */
 /* GMC_3D_FCN_EN: 0 clears SCALE_3D_FCN (one of the guide's two
    descriptions adds Z_EN and STENCIL_EN), 1 leaves it alone (RRG:
    DP_GUI_MASTER_CNTL, p. 3-174 / PDF 192). While SCALE_3D_FCN is
@@ -1207,15 +1211,15 @@
    3D/scaler pipeline (RRG: DP_MIX, p. 3-171 / PDF 189). The Windows 2000
    gradient fill sets this bit and draws through the scaler (RE:
    ati2dvaa.dll @00021f28). */
-#define RAGE128_GMC_3D_FCN_EN        (1u << 27)
-#define RAGE128_GMC_CLR_CMP_CNTL_DIS (1 << 28)
-#define RAGE128_GMC_AUX_CLIP_DIS     (1 << 29)
-#define RAGE128_GMC_WR_MSK_DIS       (1 << 30)
+#define RAGE128_GMC_3D_FCN_EN        ATI_2D_GMC_3D_FCN_EN
+#define RAGE128_GMC_CLR_CMP_CNTL_DIS ATI_2D_GMC_CLR_CMP_CNTL_DIS
+#define RAGE128_GMC_AUX_CLIP_DIS     ATI_2D_GMC_AUX_CLIP_DIS
+#define RAGE128_GMC_WR_MSK_DIS       ATI_2D_GMC_WR_MSK_DIS
 /* GMC_LD_BRUSH_Y_X, for CCE packets only: 1 = the packet carries a
    BRUSH_Y_X dword (VR/GL RRM: DP_GUI_MASTER_CNTL, p. 7-41 / PDF 223);
    the Pro guide words it as "Initialize BRUSH_Y_X at end of GMC handler"
    (RRG: DP_GUI_MASTER_CNTL, p. 3-175 / PDF 193). */
-#define RAGE128_GMC_LD_BRUSH_Y_X     (1u << 31)
+#define RAGE128_GMC_LD_BRUSH_Y_X     ATI_2D_GMC_LD_BRUSH_Y_X
 
 /* ------------------------------------------------------------------ */
 /* PM4 / CCE command processor (vid_ati_rage128_pm4.c). In 0x700-0x7fc  */

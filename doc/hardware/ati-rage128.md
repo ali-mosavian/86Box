@@ -202,11 +202,14 @@ model had taken 86Box's v * 255 / 31 tables, then always repeated; no
 manual gives the tables. A composed pixel keeps the line's top byte,
 which neither the DAC nor its CRC reads.
 
-`vid_ati_rage128_2d.c` is the 2D GUI engine, a C interpreter for the 2D
-datapath: solid and pattern paints, screen-to-screen and host-data
-blits, mono expansion, the scaler and stretch blits, Bresenham lines and
-dashed lines, polyscanlines, gradient fills, color compare, the write
-mask and the full ROP3 stage. It runs both from direct register writes,
+`vid_ati_2d.c` is the 2D GUI engine the Rage 128 shares with the
+Radeon, a C interpreter for the 2D datapath: solid and pattern paints,
+screen-to-screen and host-data blits, mono expansion, Bresenham lines
+and dashed lines, polyscanlines, color compare, the write mask and the
+full ROP3 stage. `vid_ati_rage128_2d.c` holds the Rage 128's parts: its
+surface latches, pitch encoding and AGP and tiled windows, the scaler
+and stretch blits, gradient fills, the engine timeline, and the chip
+descriptor (`ati_2d_chip_t`) that binds them to the shared engine. It runs both from direct register writes,
 the path the XFree86 driver uses, and from the command processor's
 type-3 packets, whose grammar is modeled from captured Windows traffic
 where the Software Development Guide leaves it open. The packed YUV

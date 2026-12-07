@@ -237,7 +237,7 @@ rage128_3d_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
                16 bpp, and a 16 bpp 2D operation reads only the low two
                bytes of DP_WRITE_MASK. */
             MERGE(dev->t3d.plane_3d_mask);
-            MERGE(dev->dp_write_mask);
+            MERGE(dev->gui.dp_write_mask);
             return 1;
 
         /* The _C aliases of 2D datapath registers. DST_PITCH_OFFSET_C,
@@ -1096,8 +1096,8 @@ r3d_stage_extent(const rage128_raster_state_t *rs,
                  uint32_t vm, uint32_t rowpx, uint32_t bpp, int tiled)
 {
     /* signed bounds; a negative one draws nothing, and row 0 covers it */
-    int      sx1s = rage128_sx14(rs->sc_bottom_right);
-    int      sy1s = rage128_sx14(rs->sc_bottom_right >> 16);
+    int      sx1s = ati_2d_sx14(rs->sc_bottom_right);
+    int      sy1s = ati_2d_sx14(rs->sc_bottom_right >> 16);
     uint32_t sx1  = sx1s < 0 ? 0 : (uint32_t) sx1s;
     uint32_t sy1  = sy1s < 0 ? 0 : (uint32_t) sy1s;
     /* Tiled rows are spread across whole tile rows, so the extent is
@@ -1418,10 +1418,10 @@ r3d_draw_state_derive(rage128_raster_state_t *rs)
             if (!(rs->aux_sc_cntl & (1u << (i * 2))))
                 continue;
             ds->aux_cntl |= ((rs->aux_sc_cntl >> (i * 2)) & 3u) << (i * 2);
-            ds->aux_x0[i] = rage128_sx14(rs->aux_sc_rect[i][0]);
-            ds->aux_x1[i] = rage128_sx14(rs->aux_sc_rect[i][1]);
-            ds->aux_y0[i] = rage128_sx14(rs->aux_sc_rect[i][2]);
-            ds->aux_y1[i] = rage128_sx14(rs->aux_sc_rect[i][3]);
+            ds->aux_x0[i] = ati_2d_sx14(rs->aux_sc_rect[i][0]);
+            ds->aux_x1[i] = ati_2d_sx14(rs->aux_sc_rect[i][1]);
+            ds->aux_y0[i] = ati_2d_sx14(rs->aux_sc_rect[i][2]);
+            ds->aux_y1[i] = ati_2d_sx14(rs->aux_sc_rect[i][3]);
         }
     }
     /* The scissor bounds are signed 14-bit fields (RRG: SC_LEFT, p. 3-155
@@ -1430,10 +1430,10 @@ r3d_draw_state_derive(rage128_raster_state_t *rs)
        on that side; the lower bound stops at 0 because the guide does not
        say what happens to a pixel at a negative coordinate (modeled: none
        is drawn), and every lane addresses from x, y >= 0. */
-    ds->sx0 = rage128_sx14(rs->sc_top_left);
-    ds->sy0 = rage128_sx14(rs->sc_top_left >> 16);
-    ds->sx1 = rage128_sx14(rs->sc_bottom_right);
-    ds->sy1 = rage128_sx14(rs->sc_bottom_right >> 16);
+    ds->sx0 = ati_2d_sx14(rs->sc_top_left);
+    ds->sy0 = ati_2d_sx14(rs->sc_top_left >> 16);
+    ds->sx1 = ati_2d_sx14(rs->sc_bottom_right);
+    ds->sy1 = ati_2d_sx14(rs->sc_bottom_right >> 16);
     if (ds->sx0 < 0)
         ds->sx0 = 0;
     if (ds->sy0 < 0)
@@ -1704,27 +1704,27 @@ rage128_raster_state_capture(rage128_t *dev, rage128_raster_state_t *rs)
 
     dev->r3d_draw_seq++;
     rs->t3d        = dev->t3d;
-    rs->dst_offset = dev->dst_offset;
-    rs->dst_pitch  = dev->dst_pitch;
+    rs->dst_offset = dev->gui.dst.offset;
+    rs->dst_pitch  = rage128_2d_dst_pitch(dev);
     /* One destination tile flag: DST_TILE of the packed DST_PITCH_OFFSET
        (bit 31) and of DST_PITCH (bit 16) both land in dst_pitch_reg bit
        16 (RRG: DST_PITCH_OFFSET, p. 3-137 / PDF 155; RRG: DST_PITCH,
        p. 3-137 / PDF 155). The DRM's tiled depth descriptor arrives that
        way, through DST_PITCH_OFFSET_C (linux r128 DRM r128_cce.c
        r128_do_init_cce sets R128_DST_TILE in depth_pitch_offset_c). */
-    rs->dst_tiled       = (dev->dst_pitch_reg >> 16) & 1u;
-    rs->dp_datatype     = dev->dp_datatype;
-    rs->sc_top_left     = dev->sc_top_left;
-    rs->sc_bottom_right = dev->sc_bottom_right;
-    rs->aux_sc_cntl     = dev->aux_sc_cntl;
-    memcpy(rs->aux_sc_rect, dev->aux_sc_rect, sizeof(rs->aux_sc_rect));
+    rs->dst_tiled       = (dev->gui.dst.pitch >> 16) & 1u;
+    rs->dp_datatype     = dev->gui.dp_datatype;
+    rs->sc_top_left     = dev->gui.sc_top_left;
+    rs->sc_bottom_right = dev->gui.sc_bottom_right;
+    rs->aux_sc_cntl     = dev->gui.aux_sc_cntl;
+    memcpy(rs->aux_sc_rect, dev->gui.aux_sc_rect, sizeof(rs->aux_sc_rect));
     rs->dst_bpp = (uint32_t) r3d_dst_bpp(rs->dp_datatype & 0xf);
     /* Polygon stipple: brush type 9 (the 32x32 mono pattern) captures
        all of BRUSH_DATA0 through BRUSH_DATA31. Any other brush leaves
        the rows zero, so old brush bytes cannot make two equal states
        look different to the lane's state_of. */
     if (((rs->dp_datatype >> 8) & 0xf) == 9)
-        memcpy(rs->stipple, dev->brush_data, sizeof(rs->stipple));
+        memcpy(rs->stipple, dev->gui.brush_data, sizeof(rs->stipple));
     else
         memset(rs->stipple, 0, sizeof(rs->stipple));
 

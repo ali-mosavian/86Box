@@ -529,7 +529,7 @@ mc_run(rage128_t *dev, const rage128_mc_cmd_t *c, const int16_t (*resid)[16])
     const uint32_t            vmask        = dev->vram_mask;
     const uint32_t            p1           = c->adj1 * (dev->mc.scale_pitch & 0x1ff) * 8u;
     const uint32_t            p2           = c->adj2 * (dev->mc.sec_scale_pitch & 0x1ff) * 8u;
-    const uint32_t            pd           = c->adjd * (dev->dst_pitch_reg & 0x3ff) * 8u;
+    const uint32_t            pd           = c->adjd * (dev->gui.dst.pitch & 0x3ff) * 8u;
     const uint32_t            dst          = (c->dst_addr + c->dy * pd + c->dx) & vmask;
     gfx3d_memory_t            res_mem      = { (uint8_t *) resid, c->h * 16 * (uint32_t) sizeof(int16_t) };
     gfx3d_blit_rect_t         rect         = { 0, 0, (int) c->w, (int) c->h, 0, 0, 0, 0 };

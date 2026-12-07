@@ -11,6 +11,7 @@
 
 # ATI mach64 GX to 3D RAGE PRO, the blocks it shares with the RAGE 128 below
 add_library(ati OBJECT
+    vid_ati_2d.c
     vid_ati_bm.c
     vid_ati_clock.c
     vid_ati_crtc.c

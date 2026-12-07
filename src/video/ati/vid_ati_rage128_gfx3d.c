@@ -569,7 +569,7 @@ texture_order(const rage128_draw_state_t *ds, int *p, int *s)
 
 /* The auxiliary scissors, enabled rectangles only, as clip rectangles:
    inclusive bounds, a mode bit for the subtractive ones (AUX_SC_CNTL;
-   rage128_aux_sc_pass). */
+   ati_2d_aux_sc_pass). */
 static void
 clip_rects_of(const rage128_draw_state_t *ds, gfx3d_state_t *st)
 {

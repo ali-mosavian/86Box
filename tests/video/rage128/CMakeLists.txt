@@ -27,6 +27,7 @@ set(R128_DEVICE_SOURCES
     ${R128_SRC}/video/ati/vid_ati_rage128_display.c
     ${R128_SRC}/video/ati/vid_ati_rage128_ov0.c
     ${R128_SRC}/video/ati/vid_ati_rage128_2d.c
+    ${R128_SRC}/video/ati/vid_ati_2d.c
     ${R128_SRC}/video/ati/vid_ati_rage128_pm4.c
     ${R128_SRC}/video/ati/vid_ati_rage128_3d.c
     ${R128_SRC}/video/ati/vid_ati_rage128_mpeg.c

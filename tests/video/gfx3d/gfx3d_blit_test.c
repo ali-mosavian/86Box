@@ -7588,7 +7588,7 @@ rage_pat32_bit(int lsb_first, uint32_t pat32, int phase)
     return lsb_first ? (pat32 >> (phase & 31)) & 1 : (pat32 >> ((phase & 31) ^ 7)) & 1;
 }
 
-/* rage128_2d_line (vid_ati_rage128_2d.c), unclipped: a packet line from (x0, y0) to (x1, y1); brush types 6 and 7
+/* ati_2d_line (vid_ati_2d.c), unclipped: a packet line from (x0, y0) to (x1, y1); brush types 6 and 7
    read DATA0 at the phase, others draw the foreground. */
 static void
 rage_line(const rage_regs_t *r, int x0, int y0, int x1, int y1, chip_line_t *out)
@@ -7634,7 +7634,7 @@ rage_line(const rage_regs_t *r, int x0, int y0, int x1, int y1, chip_line_t *out
     out->position = (unsigned int) phase & 0x1f;
 }
 
-/* rage128_2d_bres_line, unclipped, from (x, y). */
+/* ati_2d_bres_line, unclipped, from (x, y). */
 static void
 rage_bres_line(const rage_regs_t *r, int x, int y, chip_line_t *out)
 {

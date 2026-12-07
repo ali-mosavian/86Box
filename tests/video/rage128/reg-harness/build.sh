@@ -57,6 +57,7 @@ esac
     "$SRC/video/ati/vid_ati_rage128_display.c" \
     "$SRC/video/ati/vid_ati_rage128_ov0.c" \
     "$SRC/video/ati/vid_ati_rage128_2d.c" \
+    "$SRC/video/ati/vid_ati_2d.c" \
     "$SRC/video/ati/vid_ati_rage128_pm4.c" \
     "$SRC/video/ati/vid_ati_rage128_3d.c" \
     "$SRC/video/ati/vid_ati_rage128_mpeg.c" \

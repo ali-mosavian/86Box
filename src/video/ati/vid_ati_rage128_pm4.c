@@ -1360,8 +1360,8 @@ rage128_pm4_gui_reset(rage128_t *dev)
        with SOFT_RESET_GUI (all fields default to zero)" (RRG:
        PM4_VC_DEBUG_CONFIG, p. 3-221 / PDF 239). */
     rage128_raster_abandon(dev);
-    dev->hostdata_active     = 0;
-    dev->hostdata_nbits      = 0;
+    dev->gui.hostdata_active = 0;
+    dev->gui.hostdata_nbits  = 0;
     dev->pm4_vc_debug_config = 0;
     rage128_2d_eng_reset(dev); /* the register path's queued work goes too */
     /* Released only now: every store above has to be done before the

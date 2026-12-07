@@ -868,12 +868,12 @@ vectors_trans_bitblt_setup(rage128_t *dev)
     DATA6(4);
     rage128_2d_packet3(dev, 0x9cu << 8, pl, 10);
     printf("2d compare: A: clr_cmp_cntl=%08x src_sc=%04x,%04x (2)=%08x (3)=%08x\n",
-           rd(dev, RAGE128_CLR_CMP_CNTL), dev->src_sc_right, dev->src_sc_bottom,
+           rd(dev, RAGE128_CLR_CMP_CNTL), dev->gui.src_sc_right, dev->gui.src_sc_bottom,
            DPX(2), DPX(3));
     check32("2d compare: A: bit 2 alone loads CLR_CMP_CNTL from slot 4",
             rd(dev, RAGE128_CLR_CMP_CNTL), 0x01000005u);
-    check32("2d compare: A: bit 2 alone loads SRC_SC_RIGHT from slot 3", dev->src_sc_right, 0x0123u);
-    check32("2d compare: A: bit 2 alone loads SRC_SC_BOTTOM from slot 3", dev->src_sc_bottom, 0x0456u);
+    check32("2d compare: A: bit 2 alone loads SRC_SC_RIGHT from slot 3", dev->gui.src_sc_right, 0x0123u);
+    check32("2d compare: A: bit 2 alone loads SRC_SC_BOTTOM from slot 3", dev->gui.src_sc_bottom, 0x0456u);
     check32("2d compare: A: bit 2 alone keeps the key pixel", DPX(2), 0x66666666u);
     check32("2d compare: A: bit 2 alone copies the other pixel", DPX(3), 0x00123456u);
 
@@ -888,12 +888,12 @@ vectors_trans_bitblt_setup(rage128_t *dev)
     DATA6(7);
     rage128_2d_packet3(dev, 0x9cu << 8, pl, 13);
     printf("2d compare: B: src_off=%08x dst_off=%08x frgd=%08x (2)=%08x (3)=%08x\n",
-           dev->src_offset, dev->dst_offset,
+           dev->gui.src.offset, dev->gui.dst.offset,
            rd(dev, RAGE128_DP_BRUSH_FRGD_CLR), DPX(2), DPX(3));
     check32("2d compare: B: 13 dwords keep the source offset first",
-            dev->src_offset, 0x00310000u);
+            dev->gui.src.offset, 0x00310000u);
     check32("2d compare: B: 13 dwords keep the destination offset second",
-            dev->dst_offset, 0x00300000u);
+            dev->gui.dst.offset, 0x00300000u);
     check32("2d compare: B: brush type 13 loads DP_BRUSH_FRGD_CLR from slot 6",
             rd(dev, RAGE128_DP_BRUSH_FRGD_CLR), 0x00ff00ffu);
     check32("2d compare: B: 13 dwords keep the key pixel", DPX(2), 0x66666666u);
@@ -909,11 +909,11 @@ vectors_trans_bitblt_setup(rage128_t *dev)
     DATA6(1);
     rage128_2d_packet3(dev, 0x9cu << 8, pl, 7);
     printf("2d compare: C: src_off=%08x dst_off=%08x (2)=%08x (3)=%08x\n",
-           dev->src_offset, dev->dst_offset, DPX(2), DPX(3));
+           dev->gui.src.offset, dev->gui.dst.offset, DPX(2), DPX(3));
     check32("2d compare: C: bits 0/1 clear take the default source offset",
-            dev->src_offset, 0x00300000u);
+            dev->gui.src.offset, 0x00300000u);
     check32("2d compare: C: bits 0/1 clear take the default source pitch",
-            dev->src_pitch, 64u);
+            ((dev->gui.src.pitch & 0x3ffu) * 8u), 64u);
     check32("2d compare: C: bits 0/1 clear keep the key pixel", DPX(2), 0x66666666u);
     check32("2d compare: C: bits 0/1 clear copy the other pixel", DPX(3), 0x00345678u);
 
@@ -1653,7 +1653,7 @@ vectors_dst_traj_tile(rage128_t *dev)
            | (1u << 28) | (1u << 29) | (1u << 30));
     wr(dev, RAGE128_DST_Y_X, (2u << 16) | 8u);
     wr(dev, RAGE128_DST_WIDTH_HEIGHT, (32u << 16) | 2u);
-    check32("dsttraj: host-data op armed", dev->hostdata_active, 1);
+    check32("dsttraj: host-data op armed", dev->gui.hostdata_active, 1);
     check32("dsttraj: armed host-data has not advanced X", rd(dev, RAGE128_DST_X), 8);
     check32("dsttraj: armed host-data has not advanced Y", rd(dev, RAGE128_DST_Y), 2);
     wr(dev, RAGE128_HOST_DATA0, 0xffffffff);
@@ -1805,11 +1805,11 @@ vectors_gui_reset_hostdata(rage128_t *dev)
     memset(&dev->svga.vram[0x00300000], 0, 64 * 16 * 4);
     wr(dev, RAGE128_DST_Y_X, (2u << 16) | 2u);
     wr(dev, RAGE128_DST_WIDTH_HEIGHT, (32u << 16) | 2u);
-    check32("cce reset: host-data op armed", dev->hostdata_active, 1);
+    check32("cce reset: host-data op armed", dev->gui.hostdata_active, 1);
     wr(dev, RAGE128_HOST_DATA0, 0xffffffff);
     wr(dev, RAGE128_GEN_RESET_CNTL, RAGE128_GEN_SOFT_RESET_GUI);
     wr(dev, RAGE128_GEN_RESET_CNTL, 0);
-    check32("cce reset: pulse disarms the op", dev->hostdata_active, 0);
+    check32("cce reset: pulse disarms the op", dev->gui.hostdata_active, 0);
     wr(dev, RAGE128_HOST_DATA_LAST, 0xffffffff);
     check32("cce reset: the row in before the pulse is painted", HD_PX(2, 2), 0x00aabbcc);
     check32("cce reset: dead op paints nothing after the pulse", HD_PX(2, 3), 0);
