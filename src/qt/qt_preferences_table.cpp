@@ -943,7 +943,7 @@ preferences(const Hooks &hooks)
     /* MachineGraphics::canSkipVSync says which drawing methods can go without */
     table.append(toggle("video_vsync", "advanced", QT_TRANSLATE_NOOP("Preferences", "Wait for this display's refresh"),
 #ifdef Q_OS_MACOS
-                        QT_TRANSLATE_NOOP("Preferences", "VSync. Stops tearing and can add a little delay. Automatic and Vulkan always wait on a Mac."),
+                        QT_TRANSLATE_NOOP("Preferences", "VSync. Stops tearing and can add a little delay. Vulkan always waits on a Mac."),
 #else
                         QT_TRANSLATE_NOOP("Preferences", "VSync. Stops tearing and can add a little delay."),
 #endif

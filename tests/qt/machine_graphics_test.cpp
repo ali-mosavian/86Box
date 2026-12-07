@@ -8,7 +8,7 @@
  *
  *          Tests of how a machine's windows draw by its renderer
  *          settings: the graphics API each renderer asks for, what it
- *          falls back to, and the swap interval VSync sets.
+ *          falls back to, and what turns VSync off.
  *
  * Authors: Ali Mosavian
  *
@@ -94,9 +94,10 @@ TEST(MachineGraphics, VSyncIsTheSwapInterval)
     QSurfaceFormat::setDefaultFormat(before);
 }
 
-/* On macOS, a window drawn with Metal or Vulkan with VSync off drew a few
-   frames and stopped: Qt Quick redraws it on the display's refresh alone */
-TEST(MachineGraphics, MetalLayersOnMacOSAlwaysWaitForTheDisplay)
+/* On macOS, a window drawn with Metal or Vulkan with a swap interval of 0
+   drew a few frames and stopped: Qt Quick redraws it on the display's
+   refresh alone */
+TEST(MachineGraphics, MetalLayersOnMacOSKeepTheSwapInterval)
 {
     using MachineGraphics::System;
     for (const Api api : { QSGRendererInterface::Metal, QSGRendererInterface::Vulkan })
@@ -108,4 +109,19 @@ TEST(MachineGraphics, MetalLayersOnMacOSAlwaysWaitForTheDisplay)
             EXPECT_EQ(MachineGraphics::swapInterval(api, false, system), 0) << int(api);
     }
     EXPECT_EQ(MachineGraphics::swapInterval(QSGRendererInterface::OpenGL, true, System::MacOS), 1);
+}
+
+/* On macOS, a Metal window with VSync off still held each frame for the
+   display's refresh, up to three of them: about 47 ms from the emulator to
+   the screen, against 12 ms when its layer shows them at once */
+TEST(MachineGraphics, MetalOnMacOSSkipsVSyncInItsLayer)
+{
+    using MachineGraphics::System;
+    using MachineGraphics::VSyncOff;
+    EXPECT_EQ(MachineGraphics::vsyncOff(QSGRendererInterface::Metal, System::MacOS), VSyncOff::ByMetalLayer);
+    EXPECT_TRUE(MachineGraphics::canSkipVSync(QSGRendererInterface::Metal, System::MacOS));
+    EXPECT_EQ(MachineGraphics::vsyncOff(QSGRendererInterface::Vulkan, System::MacOS), VSyncOff::Never);
+    EXPECT_FALSE(MachineGraphics::canSkipVSync(QSGRendererInterface::Vulkan, System::MacOS));
+    for (const System system : { System::Windows, System::Other })
+        EXPECT_EQ(MachineGraphics::vsyncOff(QSGRendererInterface::Metal, system), VSyncOff::BySwapInterval);
 }

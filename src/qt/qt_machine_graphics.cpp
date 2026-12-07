@@ -14,6 +14,9 @@
  *          Copyright 2026 Ali Mosavian.
  */
 #include "qt_machine_graphics.hpp"
+#ifdef Q_OS_MACOS
+#    include "qt_machine_metallayer.hpp"
+#endif
 
 #include <QCoreApplication>
 #include <QEvent>
@@ -142,16 +145,28 @@ MachineGraphics::choose(const char *renderer, const std::function<bool(Api)> &av
     return apis.last();
 }
 
+MachineGraphics::VSyncOff
+MachineGraphics::vsyncOff(Api api, System system)
+{
+    if (system == System::MacOS) {
+        if (api == QSGRendererInterface::Metal)
+            return VSyncOff::ByMetalLayer;
+        if (api == QSGRendererInterface::Vulkan)
+            return VSyncOff::Never;
+    }
+    return VSyncOff::BySwapInterval;
+}
+
 bool
 MachineGraphics::canSkipVSync(Api api, System system)
 {
-    return (system != System::MacOS) || ((api != QSGRendererInterface::Metal) && (api != QSGRendererInterface::Vulkan));
+    return vsyncOff(api, system) != VSyncOff::Never;
 }
 
 int
 MachineGraphics::swapInterval(Api api, bool vsync, System system)
 {
-    return (vsync || !canSkipVSync(api, system)) ? 1 : 0;
+    return (vsync || (vsyncOff(api, system) != VSyncOff::BySwapInterval)) ? 1 : 0;
 }
 
 bool
@@ -202,6 +217,10 @@ MachineGraphics::apply(Api api, bool vsync, int vulkanDevice)
     QSurfaceFormat format = QSurfaceFormat::defaultFormat();
     format.setSwapInterval(swapInterval(api, vsync));
     QSurfaceFormat::setDefaultFormat(format);
+#ifdef Q_OS_MACOS
+    if (!vsync && (vsyncOff(api) == VSyncOff::ByMetalLayer))
+        MetalLayer::showFramesAtOnce();
+#endif
 #if QT_CONFIG(vulkan)
     if ((api == QSGRendererInterface::Vulkan) && (vulkanDevice >= 0))
         QCoreApplication::instance()->installEventFilter(new VulkanDevice(vulkanDevice, QCoreApplication::instance()));

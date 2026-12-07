@@ -698,6 +698,11 @@ target_sources(ui PRIVATE qt_machine_window.cpp qt_machine_window.hpp
 # A machine's picture in the Library, which the machine and the Library both
 # change
 target_sources(ui PRIVATE qt_machinepicture.cpp qt_machinepicture.hpp)
+# VSync off on macOS for windows drawn with Metal, in their layers
+if (APPLE)
+    target_sources(ui PRIVATE qt_machine_metallayer.mm qt_machine_metallayer.hpp)
+    target_link_libraries(ui PRIVATE "-framework QuartzCore")
+endif()
 # Each platform's own side of the machine's keys and mouse
 if (WIN32)
     target_sources(ui PRIVATE qt_machine_wininput.cpp)

@@ -8,10 +8,12 @@
  *
  *          How a machine's Qt Quick windows draw, by its renderer
  *          settings: the graphics API, asked for before the first window
- *          and falling back to one this computer has; the swap interval,
- *          for VSync, where the API and system can go without it; and the
- *          GPU Vulkan draws with, given to each window as it is made. The shader pipelines (qt_quick_screenpipeline)
- *          register for the API chosen here.
+ *          and falling back to one this computer has; VSync, by the swap
+ *          interval or on macOS the Metal layer (qt_machine_metallayer),
+ *          where the API and system can go without it; and the GPU Vulkan
+ *          draws with, given to each window as it is made. The shader
+ *          pipelines (qt_quick_screenpipeline) register for the API chosen
+ *          here.
  *
  * Authors: Ali Mosavian
  *
@@ -50,16 +52,24 @@ bool available(Api api);
    GPU driver, such as a virtual machine's or one over Remote Desktop, gets
    Windows' own OpenGL 1.1. */
 bool drawsWithOpenGL(const QSurfaceFormat &context);
-/* Whether a window drawn with the API can go without VSync. On macOS, Qt
-   Quick redraws a Metal layer, drawn with Metal or Vulkan, on the display's
-   refresh alone: without VSync, a redraw it puts off while macOS draws the
-   window is never sent, and the window stops drawing. */
+/* What turns VSync off for a window drawn with the API: Qt's swap interval,
+   or on macOS, where Qt Quick redraws a Metal layer on the display's refresh
+   alone, the layer. There a swap interval of 0 sends no redraw put off while
+   macOS draws the window, and the window stops drawing, so it stays 1: a
+   Metal window's layer shows each frame as soon as it is drawn instead, and
+   Vulkan's, which MoltenVK sets up, always waits. */
+enum class VSyncOff { BySwapInterval,
+                      ByMetalLayer,
+                      Never };
+VSyncOff vsyncOff(Api api, System system = thisSystem);
+/* Whether a window drawn with the API can go without VSync */
 bool canSkipVSync(Api api, System system = thisSystem);
-/* The swap interval for VSync with the API: 1 waits for the display */
+/* The swap interval for VSync with the API: 1 redraws on the display's
+   refresh */
 int swapInterval(Api api, bool vsync, System system = thisSystem);
-/* Asks Qt Quick for the API, with the swap interval for VSync and, for
-   Vulkan, the GPU by its index (negative for Qt's own choice). Before the
-   first window: Qt Quick keeps the API it starts with. */
+/* Asks Qt Quick for the API, with VSync and, for Vulkan, the GPU by its
+   index (negative for Qt's own choice). Before the first window: Qt Quick
+   keeps the API it starts with. */
 void apply(Api api, bool vsync, int vulkanDevice);
 /* The API Qt Quick draws with, as apply asked: Qt itself reports OpenGL
    while it draws in software */
