@@ -222,6 +222,10 @@ ati_2d_reset(ati_2d_t *e)
 void
 ati_2d_apply_gmc(ati_2d_t *e, uint32_t gmc)
 {
+    const uint32_t src_dt_mask = e->chip->src_clut ? 7u : 3u;
+    const uint32_t src_dt      = (uint32_t) ATI_2D_GMC_SRC_DATATYPE(gmc)
+        | ((e->chip->src_clut && (gmc & ATI_2D_GMC_3D_FCN_EN)) ? 4u : 0u);
+
     e->dp_gui_master_cntl = gmc;
 
     /* The chip's own reaction first: the Rage 128 loads the default
@@ -260,16 +264,18 @@ ati_2d_apply_gmc(ati_2d_t *e, uint32_t gmc)
 
     /* Copy the mapped GMC fields to the registers the executors read:
        GMC_ROP3 and DP_SRC_SOURCE to DP_MIX; the destination, brush and
-       source datatypes to DP_DATATYPE [3:0], [11:8] and [17:16];
-       GMC_BYTE_PIX_ORDER and GMC_CONVERSION_TEMP to DP_DATATYPE [30] and
-       [31] (RRG: DP_GUI_MASTER_CNTL, pp. 3-173-3-174 / PDF 191-192). */
+       source datatypes to DP_DATATYPE [3:0], [11:8] and [17:16], with a
+       source CLUT GMC_SRC_DATATYPE2 to [18] (M6 RRG: DP_GUI_MASTER_CNTL,
+       p. 2-94); GMC_BYTE_PIX_ORDER and GMC_CONVERSION_TEMP to
+       DP_DATATYPE [30] and [31] (RRG: DP_GUI_MASTER_CNTL, pp.
+       3-173-3-174 / PDF 191-192). */
     e->dp_mix = (e->dp_mix & ~0x00ff0700u)
         | (gmc & 0x00ff0000u)
         | ((uint32_t) ATI_2D_GMC_SRC_SOURCE(gmc) << 8);
-    e->dp_datatype = (e->dp_datatype & ~0xc0030f0fu)
+    e->dp_datatype = (e->dp_datatype & ~(0xc0000f0fu | (src_dt_mask << 16)))
         | (uint32_t) ATI_2D_GMC_DST_DATATYPE(gmc)
         | ((uint32_t) ATI_2D_GMC_BRUSH_TYPE(gmc) << 8)
-        | ((uint32_t) ATI_2D_GMC_SRC_DATATYPE(gmc) << 16)
+        | (src_dt << 16)
         | (((gmc >> 14) & 1u) << 30)
         | (((gmc >> 15) & 1u) << 31);
 
@@ -626,21 +632,60 @@ ati_2d_line_draw(ati_2d_t *e, gfx3d_blit_t *op, int x0, int y0, int x1, int y1, 
     return 1;
 }
 
+/* The pixels of a color source as the latched source datatype has them,
+   set on op's source: the destination's (datatype 3, and the mono ones a
+   memory source reads as color), or 8 bpp ones translated through the
+   chip's source CLUT (5), which gfx3d widens through src_palette and
+   packs to the destination format. Returns a source pixel's bytes; 0 when
+   the op is not drawn: the other CLUT datatypes (4, 6 and 7, not
+   modeled), and a CLUT whose entries the destination format does not
+   pack back as the CLUT holds them (8 bpp pseudocolor, the YUV formats).
+   ati_2d_color_source_bytes is a source pixel's bytes alone. */
+static int
+ati_2d_color_source_bytes(const ati_2d_t *e)
+{
+    return (ati_2d_src_dt(e) == ATI_2D_SRC_DT_CLUT8) ? 1 : ati_2d_bpp(ati_2d_dst_dt(e));
+}
+
+static int
+ati_2d_color_source(ati_2d_t *e, gfx3d_blit_t *op)
+{
+    const int       dt = ati_2d_src_dt(e);
+    const uint32_t  pm = ati_2d_pixel_mask(ati_2d_bpp(ati_2d_dst_dt(e)));
+    const uint32_t *clut;
+
+    op->source.surface.format = op->dst.format;
+    if (dt <= ATI_2D_SRC_DT_COLOR)
+        return ati_2d_color_source_bytes(e);
+    if (dt != ATI_2D_SRC_DT_CLUT8)
+        return 0;
+    clut = e->chip->src_clut(e);
+    for (int i = 0; i < 256; i++) {
+        e->src_palette[i] = gfx3d_unpack_color(op->dst.format, clut[i] & pm, NULL);
+        if (gfx3d_pack_color(op->dst.format, e->src_palette[i]) != (clut[i] & pm))
+            return 0;
+    }
+    op->source.surface.format = GFX3D_FMT_CI8;
+    op->source.convert        = GFX3D_CONVERT_CHANNELS;
+    op->source.palette        = e->src_palette;
+    return ati_2d_color_source_bytes(e);
+}
+
 /* The source of a blit from the latched source surface, the rect's
-   top left at (sx, sy), of the destination's pixel size: its window over
+   top left at (sx, sy), in the source datatype's pixels: its window over
    the texels the part of the rect the clip leaves reads (the source is
    not scissored). Returns 0 when the op cannot be drawn. */
 static int
 ati_2d_blit_source(ati_2d_t *e, int sx, int sy, gfx3d_blit_t *op, gfx3d_blit_rect_t *rect,
                    ati_2d_window_t *win)
 {
-    const int bpp = ati_2d_bpp(ati_2d_dst_dt(e));
+    const int bpp = ati_2d_color_source(e, op);
     const int x0  = ((rect->left > op->clip_left) ? rect->left : op->clip_left) - rect->left + sx;
     const int y0  = ((rect->top > op->clip_top) ? rect->top : op->clip_top) - rect->top + sy;
     const int x1  = ((rect->right < op->clip_right) ? rect->right : op->clip_right) - 1 - rect->left + sx;
     const int y1  = ((rect->bottom < op->clip_bottom) ? rect->bottom : op->clip_bottom) - 1 - rect->top + sy;
 
-    if (!e->chip->window(e, ATI_2D_SRC, ati_2d_src_surface(e), bpp, op->dst.format, x0, y0, x1, y1, win))
+    if (!bpp || !e->chip->window(e, ATI_2D_SRC, ati_2d_src_surface(e), bpp, op->source.surface.format, x0, y0, x1, y1, win))
         return 0;
     op->source.kind    = GFX3D_BLIT_SRC_SURFACE;
     op->source.surface = win->surface;
@@ -1022,9 +1067,9 @@ ati_2d_mono_rect(ati_2d_t *e, int x, int y, int w, int h,
     ati_2d_blit_end(e, &dst, NULL, &op);
 }
 
-/* Color host data: the source pixels come inline in the packet, in the
-   destination pixel format, as rows of exactly w * bpp bytes back to
-   back, with dword padding only at the end of the data (the layout the
+/* Color host data: the source pixels come inline in the packet, as the
+   source datatype has them (ati_2d_color_source), as rows of exactly w
+   pixels back to back, with dword padding only at the end of the data (the layout the
    Windows 98 display driver builds; RE: ati2draa.drv @5805, a file
    offset). They are combined through the ROP3, with the brush as the
    pattern operand: solid foreground, or a screen-aligned 8x8 mono or
@@ -1046,17 +1091,22 @@ ati_2d_host_color_rect(ati_2d_t *e, int x, int y, int w, int h,
     gfx3d_memory_t    host;
     gfx3d_blit_t      op;
     gfx3d_blit_rect_t rect;
+    int               sbytes;
 
     if (!ati_2d_blit_begin(e, x, y, w, h, 1, ati_2d_rop3(e), &dst, &op, &rect))
         return;
+    sbytes = ati_2d_color_source(e, &op);
+    if (!sbytes) {
+        ati_2d_window_release(e, &dst); /* nothing written yet */
+        return;
+    }
     memset(&host, 0, sizeof(host));
     host.base      = (uint8_t *) px;
     host.size      = avail;
     op.source.kind = GFX3D_BLIT_SRC_SURFACE;
     memset(&op.source.surface.buffer, 0, sizeof(op.source.surface.buffer));
-    op.source.surface.buffer.pitch  = (uint32_t) w * (uint32_t) bpp; /* rows back to back */
+    op.source.surface.buffer.pitch  = (uint32_t) w * (uint32_t) sbytes; /* rows back to back */
     op.source.surface.buffer.memory = &host;
-    op.source.surface.format        = op.dst.format;
     op.source.bounded               = 1; /* the payload's length clips */
     ati_2d_pattern(e, bpp, pat8x8, patcol, pat_la, &op.pattern);
     ati_2d_blit_end(e, &dst, NULL, &op);
@@ -1726,11 +1776,10 @@ pkt3_hostdata_blt(ati_2d_t *e, int cntl, const uint32_t *pl, uint32_t count)
         }
     } else
         p = 0;
-    /* The form without the GMC (0x14) takes the source datatype and the
-       source from the latched state, as its drawing does. */
-    srcdt = cntl ? ATI_2D_GMC_SRC_DATATYPE(g) : (uint32_t) ati_2d_src_dt(e);
-    if ((cntl ? ATI_2D_GMC_SRC_SOURCE(g) : (uint32_t) ati_2d_src_source(e)) == 3
-        && srcdt == 1) {
+    /* The source datatype and the source as latched: the GMC's, or for
+       the form without it (0x14) the state before, as its drawing does. */
+    srcdt = (uint32_t) ati_2d_src_dt(e);
+    if (ati_2d_src_source(e) == 3 && srcdt == 1) {
         /* The large-glyph text form (the Windows 98 display driver's
            ExtTextOut path for large fonts, RE: ati2draa.drv @7b2e, a
            file offset). The foreground color, then the background
@@ -1799,8 +1848,8 @@ pkt3_hostdata_blt(ati_2d_t *e, int cntl, const uint32_t *pl, uint32_t count)
     p += 3;
     if (w <= 0 || h <= 0)
         return 0;
-    if (srcdt == 3) {
-        /* Color rows in the destination format. The data is sized
+    if (!ati_2d_src_dt_mono((int) srcdt)) {
+        /* Color rows, in the source datatype's pixels. The data is sized
            by the geometry, not by the dword-count slot: the Windows
            display drivers and the Linux DRM write the count in
            dwords (linux r128 DRM r128_state.c r128_cce_dispatch_blit),
@@ -1883,9 +1932,8 @@ pkt3_hostrow(ati_2d_t *e, int cntl, const uint32_t *pl, uint32_t count)
     nd    = count - 2;
     if (w <= 0 || h <= 0)
         return 0;
-    if (srcdt == 3) {
-        if (nd * 4 < (uint32_t) w * (uint32_t) h
-                * (uint32_t) ati_2d_bpp(ati_2d_dst_dt(e)))
+    if (!ati_2d_src_dt_mono((int) srcdt)) {
+        if (nd * 4 < (uint32_t) w * (uint32_t) h * (uint32_t) ati_2d_color_source_bytes(e))
             return 0;
         ati_2d_host_color_rect(e, x, y, w, h,
                                (const uint8_t *) &pl[2],
@@ -2102,8 +2150,8 @@ ati_2d_bit_put(uint8_t *b, uint32_t k, int lsb, int v)
    same text: each mono row starts on a byte boundary, the layout the
    0x94 packet reads (ati_2d_mono_byte_row_bits). Sources 5 to 7 are
    not documented; their mono rows are padded to a dword boundary, which
-   is modeled. Color pixels are in the destination format,
-   rows of exactly w * bpp bytes back to back, as in the packet. A row
+   is modeled. Color pixels are the source datatype's, rows of exactly w
+   pixels back to back, as in the packet. A row
    is drawn once all of it is in (the pixels of a row still arriving
    wait: modeled); at the end of the data, last set, a color row that
    came in short is drawn as far as its pixels go, and a short mono row
@@ -2119,7 +2167,7 @@ ati_2d_hostdata_paint(ati_2d_t *e, int last)
     if (rows > 0) {
         int y = e->hostdata_y + e->hostdata_row;
 
-        if (e->hostdata_srcdt == 3)
+        if (!ati_2d_src_dt_mono(e->hostdata_srcdt))
             ati_2d_host_color_rect(e, e->hostdata_x, y, e->hostdata_w, rows,
                                    e->hostdata_buf, (uint32_t) rows * e->hostdata_rowbits / 8,
                                    NULL, NULL, 0);
@@ -2129,7 +2177,7 @@ ati_2d_hostdata_paint(ati_2d_t *e, int last)
         e->hostdata_row += rows;
     }
     done = (uint32_t) rows * e->hostdata_rowbits;
-    if (last && e->hostdata_srcdt == 3 && e->hostdata_row < e->hostdata_h
+    if (last && !ati_2d_src_dt_mono(e->hostdata_srcdt) && e->hostdata_row < e->hostdata_h
         && e->hostdata_nbits > done)
         ati_2d_host_color_rect(e, e->hostdata_x, e->hostdata_y + e->hostdata_row,
                                e->hostdata_w, 1, e->hostdata_buf + done / 8,
@@ -2245,6 +2293,14 @@ ati_2d_hostdata_word(ati_2d_t *e, uint32_t off, uint32_t val)
     }
 }
 
+/* GMC_3D_FCN_EN set on a chip whose bit 27 means it: an op a register
+   write starts fills from the 3D/scaler pipe. */
+static int
+ati_2d_pipe_op(const ati_2d_t *e)
+{
+    return (e->dp_gui_master_cntl & ATI_2D_GMC_3D_FCN_EN) && e->chip->pipe_fill;
+}
+
 /* 1 = the draw finished here, so its destination-position update
    (ati_2d_dst_traj_advance) is due now; 0 = nothing was drawn, or a
    host-data op was only set up and finishes on its HOST_DATA_LAST
@@ -2252,8 +2308,7 @@ ati_2d_hostdata_word(ati_2d_t *e, uint32_t off, uint32_t val)
 static int
 ati_2d_gui_op_run(ati_2d_t *e, int w, int h)
 {
-    uint32_t gmc = e->dp_gui_master_cntl;
-    int      src = ati_2d_src_source(e);
+    int src = ati_2d_src_source(e);
 
     if (w <= 0 || h <= 0)
         return 0;
@@ -2264,7 +2319,7 @@ ati_2d_gui_op_run(ati_2d_t *e, int w, int h)
        pipeline" (RRG: DP_MIX, p. 3-171 / PDF 189). The op is a fill of
        the latched destination rect, never a screen-to-screen copy; the
        chip draws it. */
-    if ((gmc & ATI_2D_GMC_3D_FCN_EN) && e->chip->pipe_fill) {
+    if (ati_2d_pipe_op(e)) {
         e->chip->pipe_fill(e, e->gui_dst_x, e->gui_dst_y, w, h);
         return 1;
     }
@@ -2306,7 +2361,6 @@ ati_2d_gui_op_run(ati_2d_t *e, int w, int h)
            latched; the data dwords then arrive through HOST_DATA0-7 and
            HOST_DATA_LAST (ati_2d_reg_write) and are painted on the
            HOST_DATA_LAST write. */
-        uint32_t bpp = (uint32_t) ati_2d_bpp(ati_2d_dst_dt(e));
         uint32_t cap;
 
         e->hostdata_active = 1;
@@ -2319,13 +2373,13 @@ ati_2d_gui_op_run(ati_2d_t *e, int w, int h)
         e->hostdata_lsb    = ati_2d_lsb_first(e);
         e->hostdata_row    = 0;
         e->hostdata_nbits  = 0;
-        /* bits per row: color w * bpp bytes; mono w bits for the
+        /* bits per row: color w source pixels; mono w bits for the
            source-3 stream, the width padded to a byte for source 4 and
            to a dword otherwise */
         if (w <= 0)
             e->hostdata_rowbits = 0;
-        else if (e->hostdata_srcdt == 3)
-            e->hostdata_rowbits = (uint32_t) w * bpp * 8;
+        else if (!ati_2d_src_dt_mono(e->hostdata_srcdt))
+            e->hostdata_rowbits = (uint32_t) w * (uint32_t) ati_2d_color_source_bytes(e) * 8;
         else if (src == 3)
             e->hostdata_rowbits = (uint32_t) w;
         else if (src == 4)
@@ -2357,8 +2411,7 @@ ati_2d_gui_op(ati_2d_t *e, int w, int h)
 {
     /* A host-data op is only set up here: it draws, and is charged, on
        its HOST_DATA_LAST write. */
-    int from_mem = !(e->dp_gui_master_cntl & ATI_2D_GMC_3D_FCN_EN)
-        && ati_2d_src_source(e) == 2;
+    int from_mem = !ati_2d_pipe_op(e) && ati_2d_src_source(e) == 2;
     int drawn;
 
     ati_2d_flush(e);

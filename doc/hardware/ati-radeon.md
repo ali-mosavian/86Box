@@ -162,11 +162,22 @@ file and the PLL file; a register no table names keeps what is written.
     is not drawn.
   - Packets run as the CP fetches them, so the engine is idle after each
     and takes no time.
+  - The source datatype has a third bit, GMC bit 27 (GMC_SRC_DATATYPE2,
+    DP_DATATYPE bit 18; the Rage 128's GMC_3D_FCN_EN). Datatype 5 is an
+    8 bpp source translated through the source CLUT, 256 entries in the
+    destination format, from host data or memory. The CLUT loads through
+    SRC_CLUT_ADDRESS and SRC_CLUT_DATA (each write steps the address, as
+    does a SRC_CLUT_DATA_RD read; the RRG does not say) or with
+    LOAD_PALETTE (2Ch): SCALE_DATATYPE 1 or 2 for 16 or 256 entries, then
+    the entries from the first (AMD R5xx Acceleration guide, 6.2.2.12).
+    Datatypes 4, 6 (32 bpp through the CLUT as a gamma ramp) and 7 (the
+    64-bit Obuffer) are not drawn, nor is a CLUT source on an 8 bpp
+    destination.
   - Not modelled: DST_LINE_START and _END lines, DST_HEIGHT_WIDTH_8,
-    SRC_CLUT, DP_XOP, the endian swaps (DP_DST_ENDIAN, DP_SRC_ENDIAN),
+    DP_XOP, the endian swaps (DP_DST_ENDIAN, DP_SRC_ENDIAN),
     DEFAULT2_PITCH_OFFSET and DEFAULT2_SC_BOTTOM_RIGHT, the destination
-    caches' busy bits, WAIT_UNTIL, and the scissor's sign-magnitude form.
-    These keep what is written.
+    caches' busy bits and the scissor's sign-magnitude form. These keep
+    what is written.
 - **3D engine.** The setup engine, pixel pipe and render backend, drawn
   through gfx3d on the 2D engine's lane. No public ATI document covers
   them; registers and fields follow Mesa's radeon_reg.h and the Linux
@@ -456,7 +467,11 @@ installed the driver) to shutdown.
   fences are the scratch copies, and it starts a GUI DMA table after
   each one.
 - Textures are macro and micro tiled (TXOFFSET bits 2 and 3). It
-  uploads a 256x256 ARGB1555 texture with the CPU through SURFACE1:
-  TILE_MODE 1 (macro and micro), pitch 512 bytes, set for the copy
-  and cleared after it. The cube's 256x256 RGB565 texture shows no
+  uploads a palettized 256x256 ARGB1555 texture with the 2D engine:
+  one LOAD_PALETTE (2Ch) of 256 entries, then five HOSTDATA_BLT (94h)
+  packets of 8 bpp indices, 63 rows each and 4 in the last, GMC
+  5CCC14F2h (source datatype 5, byte-aligned host data), into the
+  texture as a macro- and micro-tiled 512-byte pitch (DST_PITCH_OFFSET
+  C2387B8Ch). Before it, SURFACE1 is set over the texture (TILE_MODE 1)
+  and cleared again with no CPU write in between. The cube's 256x256 RGB565 texture shows no
   surface write and no blit.

@@ -20,6 +20,17 @@
  *            surface and scissor as an operation uses them, not as the
  *            GMC is written (vid_ati_2d.c, ati_2d_clip).
  *          - A scissor's bottom-right corner lies outside it.
+ *          - A source CLUT of 256 entries in the destination format
+ *            translates an 8 bpp source, source datatype 5 (GMC bit 27
+ *            GMC_SRC_DATATYPE2 and GMC_SRC_DATATYPE 1) [1]. It is
+ *            loaded through SRC_CLUT_ADDRESS and SRC_CLUT_DATA, each
+ *            entry written stepping the address, as PALETTE_DATA steps
+ *            its index (the RRG does not say; modeled), or by packet
+ *            LOAD_PALETTE (2Ch): SCALE_DATATYPE 1 or 2 for 16 or 256
+ *            entries, then the entries from the first [3]. The Windows
+ *            XP in-box Direct3D driver uploads a palettized texture so:
+ *            one LOAD_PALETTE of 256 RGB565 entries, then 0x94 packets
+ *            of 8 bpp indices into the texture, GMC 5CCC14F2h.
  *          - The engine reaches the chip's address space through the
  *            memory controller (vid_ati_radeon_mc.c): a window inside
  *            MC_FB_LOCATION is drawn in video memory, tiled or not; one
@@ -44,10 +55,15 @@
  *              DST_PITCH (p. 2-87), DST_PITCH_OFFSET and
  *              DEFAULT_PITCH_OFFSET (pp. 2-90 to 2-91),
  *              DP_GUI_MASTER_CNTL (pp. 2-92 to 2-93), SRC_OFFSET and
- *              SRC_PITCH (p. 2-111), DST_TILE and SRC_TILE (p. 2-119).
+ *              SRC_PITCH (p. 2-111), DP_DATATYPE (p. 2-117),
+ *              SRC_CLUT_ADDRESS to SRC_CLUT_DATA_RD (p. 2-120), DST_TILE
+ *              and SRC_TILE (p. 2-119).
  *
  *          [2] xf86-video-ati, radeon_reg.h and radeon_accelfuncs.c
  *              (RADEONSetClippingRectangle).
+ *
+ *          [3] AMD, "Radeon R5xx Acceleration", v1.5, LOAD_PALETTE
+ *              (6.2.2.12).
  *
  * Authors: Ali Mosavian
  *
@@ -82,6 +98,11 @@
 #define SRC_TILE                 0x1704
 #define DSTCACHE_MODE            0x1710
 #define RBBM_GUICNTL             0x172c
+#define SRC_CLUT_ADDRESS         0x1780
+#define SRC_CLUT_DATA            0x1784
+#define SRC_CLUT_DATA_RD         0x1788
+
+#define OP_LOAD_PALETTE          0x2c
 
 #define OFFSET_ZERO              0x000003ff /* an offset's bits 9:0 read 0 */
 #define PITCH_BYTES              0x00003ff0 /* DST_PITCH [13:0], bits 3:0 read 0 */
@@ -246,6 +267,12 @@ radeon_2d_blit_line(ati_2d_t *e, const gfx3d_blit_t *op, const gfx3d_line_walk_t
     gfx3d_guard_give(lane->guard);
 }
 
+static const uint32_t *
+radeon_2d_src_clut(ati_2d_t *e)
+{
+    return chip_dev(e)->src_clut;
+}
+
 static const ati_2d_chip_t radeon_2d_chip = {
     .defaults_at_use   = 1,
     .scissor_exclusive = 1,
@@ -255,14 +282,25 @@ static const ati_2d_chip_t radeon_2d_chip = {
     .release           = radeon_2d_release,
     .blit              = radeon_2d_blit,
     .blit_line         = radeon_2d_blit_line,
+    .src_clut          = radeon_2d_src_clut,
 };
+
+/* An entry to the source CLUT at its address, which steps on. */
+static void
+src_clut_write(radeon_t *dev, uint32_t val, uint32_t mask)
+{
+    uint32_t *entry = &dev->src_clut[dev->src_clut_addr++];
+
+    *entry = (*entry & ~mask) | (val & mask);
+}
 
 /* --- Registers --- */
 
 static int
 radeon_2d_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t *val)
 {
-    ati_2d_t *e = &((radeon_t *) regs->priv)->gui;
+    radeon_t *dev = (radeon_t *) regs->priv;
+    ati_2d_t *e   = &dev->gui;
 
     switch (off) {
         case DST_OFFSET:
@@ -292,6 +330,12 @@ radeon_2d_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t *
         case DEFAULT_PITCH_OFFSET:
             *val = pack(&e->def);
             return 1;
+        case SRC_CLUT_ADDRESS:
+            *val = dev->src_clut_addr;
+            return 1;
+        case SRC_CLUT_DATA_RD:
+            *val = dev->src_clut[dev->src_clut_addr++];
+            return 1;
         default:
             return ati_2d_reg_read(e, off, val);
     }
@@ -300,7 +344,8 @@ radeon_2d_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t *
 static int
 radeon_2d_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
 {
-    ati_2d_t *e = &((radeon_t *) regs->priv)->gui;
+    radeon_t *dev = (radeon_t *) regs->priv;
+    ati_2d_t *e   = &dev->gui;
 
 #define MERGE(field, bits) ((field) = ((field) & ~(mask & (bits))) | (val & mask & (bits)))
     switch (off) {
@@ -326,6 +371,13 @@ radeon_2d_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
             return 1;
         case DEFAULT_PITCH_OFFSET:
             e->def = unpack((pack(&e->def) & ~mask) | (val & mask), DST_TILES);
+            return 1;
+        case SRC_CLUT_ADDRESS:
+            if (mask & 0xff)
+                dev->src_clut_addr = (uint8_t) val;
+            return 1;
+        case SRC_CLUT_DATA:
+            src_clut_write(dev, val, mask);
             return 1;
         default:
             return ati_2d_reg_write(e, off, val, mask);
@@ -355,11 +407,29 @@ const ati_regs_table_t radeon_2d_regs = {
 
 /* --- The CP's packets and the lane --- */
 
+/* LOAD_PALETTE: SCALE_DATATYPE, then the entries from the first, as
+   SRC_CLUT_ADDRESS 0 and SRC_CLUT_DATA would load them [3]. */
+static void
+load_palette(radeon_t *dev, const uint32_t *pl, uint32_t count)
+{
+    const uint32_t n = (pl[0] == 1) ? 16 : (pl[0] == 2) ? 256
+                                                        : 0;
+
+    dev->src_clut_addr = 0;
+    for (uint32_t i = 1; (i <= n) && (i < count); i++)
+        src_clut_write(dev, pl[i], 0xffffffff);
+}
+
 /* A packet the engine does not run shows only in the trace, its dwords
    as the CP fetched them. */
 void
 radeon_2d_packet3(radeon_t *dev, uint32_t hdr, const uint32_t *pl, uint32_t count)
 {
+    if (ATI_PM4_T3_OPCODE(hdr) == OP_LOAD_PALETTE) {
+        if (count)
+            load_palette(dev, pl, count);
+        return;
+    }
     (void) ati_2d_packet3(&dev->gui, hdr, pl, count);
 }
 

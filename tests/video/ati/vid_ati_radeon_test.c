@@ -1267,6 +1267,87 @@ twod_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* The source CLUT, as the XP in-box Direct3D driver uploads a palettized
+   texture: LOAD_PALETTE (2Ch) with 256 RGB565 entries, then 0x94 packets
+   of 8 bpp indices, GMC 5CCC14F2h (source datatype 5 through
+   GMC_SRC_DATATYPE2). The destination is linear, 512 bytes a line. */
+#define CLUT_DST     0x02380800 /* DST_PITCH_OFFSET: E0200000h, 512 bytes a line */
+#define CLUT_SRC     0x00b80c00 /* E0300000h, 128 bytes a line */
+#define GMC_CLUT_HD  0x5ccc14f2 /* the driver's: host data, byte aligned, datatype 5 */
+#define GMC_CLUT_MEM 0x5acc14f3 /* the same from memory, both pitch-offsets given */
+
+static uint32_t
+clut_entry(unsigned i)
+{
+    return (i * 0x0123u + 0x8421u) & 0xffffu;
+}
+
+static uint16_t
+clut_px(int x, int y)
+{
+    uint16_t v;
+
+    gfx3d_guard_synchronize(dev->lane.guard);
+    memcpy(&v, &dev->svga.vram[0x200000 + y * 512 + x * 2], 2);
+    return v;
+}
+
+static void
+clut_tests(void)
+{
+    static uint32_t load[258];
+    const uint8_t   idx[8]  = { 0x00, 0x01, 0x7f, 0xff, 0x10, 0x20, 0x30, 0x40 };
+    uint32_t        host[]  = { 0xc0089400, GMC_CLUT_HD, CLUT_DST, 0, 0, (1u << 16) | 2, (2u << 16) | 4, 2, 0, 0 };
+    const uint32_t  blit[]  = { 0xc0059b00, GMC_CLUT_MEM, CLUT_SRC, CLUT_DST, (0u << 16) | 0, (10u << 16) | 5,
+                                (4u << 16) | 2 };
+    const uint32_t  gamma[] = { 0xc0079400, GMC_CLUT_HD ^ 0x3000, CLUT_DST, 0, 0, (8u << 16) | 0, (1u << 16) | 1, 1,
+                                0x12345678 };
+    int             ok;
+
+    open_decoded(NULL);
+    harness_ram_alloc();
+    cp_setup();
+    wr(RADEON_CP_CSQ_CNTL, CP_ON);
+    ring_end = 0;
+
+    load[0] = 0xc1002c00;
+    load[1] = 2; /* SCALE_DATATYPE: 256 entries */
+    for (unsigned i = 0; i < 256; i++)
+        load[2 + i] = clut_entry(i);
+    cp_put(258, load);
+    memcpy(&host[8], idx, 8);
+    cp_put(sizeof(host) / 4, host);
+    CHECK(rd(RADEON_CP_RB_RPTR) == ring_end);
+    ok = 1;
+    for (int i = 0; i < 8; i++)
+        ok &= clut_px(2 + (i & 3), 1 + (i >> 2)) == clut_entry(idx[i]);
+    CHECK(ok && clut_px(1, 1) == 0 && clut_px(6, 1) == 0 && clut_px(2, 3) == 0);
+
+    /* From memory: a byte a source pixel. */
+    memcpy(&dev->svga.vram[0x300000], idx, 4);
+    memcpy(&dev->svga.vram[0x300000 + 128], idx + 4, 4);
+    cp_put(sizeof(blit) / 4, blit);
+    ok = 1;
+    for (int i = 0; i < 8; i++)
+        ok &= clut_px(10 + (i & 3), 5 + (i >> 2)) == clut_entry(idx[i]);
+    CHECK(ok && clut_px(14, 5) == 0);
+
+    /* Datatype 6, a 32 bpp source through the CLUT as a gamma ramp, is
+       not drawn. */
+    cp_put(sizeof(gamma) / 4, gamma);
+    CHECK(rd(RADEON_CP_RB_RPTR) == ring_end && clut_px(0, 8) == 0);
+
+    /* The registers: SRC_CLUT_DATA steps the address, and so does
+       SRC_CLUT_DATA_RD. */
+    wr(0x1780, 0x10);
+    wr(0x1784, 0x1234);
+    wr(0x1784, 0x5678);
+    CHECK(rd(0x1780) == 0x12);
+    wr(0x1780, 0x0f);
+    CHECK(rd(0x1788) == clut_entry(0x0f) && rd(0x1788) == 0x1234 && rd(0x1788) == 0x5678);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The 3D engine (vid_ati_radeon_3d.c, vid_ati_radeon_gfx3d.c) as
    Catalyst 6.2 drives it on Windows 98: inline vertices in its OpenGL
    driver's packet 25h and its Direct3D driver's 29h, Z-mask clears in
@@ -1851,6 +1932,7 @@ main(void)
     cp_tests();
     cp_wait_tests();
     twod_tests();
+    clut_tests();
     threed_setup_tests();
     threed_depth_tests();
     threed_pixel_tests();

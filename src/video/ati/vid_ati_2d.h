@@ -127,7 +127,7 @@
 #define ATI_2D_GMC_DST_CLIP_LEAVE         (1u << 3)
 #define ATI_2D_GMC_BRUSH_TYPE(g)          (((g) >> 4) & 0xf) /* 13 = solid, foreground color */
 #define ATI_2D_GMC_DST_DATATYPE(g)        (((g) >> 8) & 0xf)
-#define ATI_2D_GMC_SRC_DATATYPE(g)        (((g) >> 12) & 0x3) /* 0 and 1 mono, 3 color */
+#define ATI_2D_GMC_SRC_DATATYPE(g)        (((g) >> 12) & 0x3) /* 0 and 1 mono, 3 color; bits 1:0 where bit 27 is 2 */
 #define ATI_2D_GMC_ROP3(g)                (((g) >> 16) & 0xff)
 #define ATI_2D_GMC_SRC_SOURCE(g)          (((g) >> 24) & 0x7) /* 2 memory, 3 and 4 host data */
 #define ATI_2D_GMC_3D_FCN_EN              (1u << 27)          /* the Rage 128's; the R100's GMC_SRC_DATATYPE2 */
@@ -138,6 +138,15 @@
 
 /* The CCE's 2D packets; 0x11 to 0x1c are the forms of 0x91 to 0x9c
    without the GUI_CONTROL dword, drawn with the latched state. */
+/* Source datatypes, DP_DATATYPE's DP_SRC_DATATYPE: 0 and 1 mono (2,
+   reserved, read as mono), 3 the destination's pixels; with a chip's
+   source CLUT bit 2 too, 5 8 bpp pixels translated through it, 6 32 bpp
+   pixels through it as a gamma ramp, 7 the 64-bit Obuffer and 4 a
+   reserved 4 bpp translation (M6 RRG: DP_DATATYPE, p. 2-117; AMD
+   "Radeon R5xx Acceleration" v1.5, DP_GUI_MASTER_CNTL SRC_TYPE). */
+#define ATI_2D_SRC_DT_COLOR    3
+#define ATI_2D_SRC_DT_CLUT8    5
+
 #define ATI_2D_OP_HOSTROW      0x19
 #define ATI_2D_OP_PAINT        0x91
 #define ATI_2D_OP_BITBLT       0x92
@@ -213,6 +222,11 @@ typedef struct ati_2d_chip_t {
     /* A fill from the 3D/scaler pipe, which GMC_3D_FCN_EN selects for an
        op a register write starts; NULL: the bit has no such meaning. */
     void (*pipe_fill)(ati_2d_t *e, int x, int y, int w, int h);
+    /* The source CLUT, the R100's: its 256 entries, in the destination
+       format, that source datatype 5 translates 8 bpp pixels through.
+       GMC bit 27 is then GMC_SRC_DATATYPE2, the datatype's bit 2, not
+       GMC_3D_FCN_EN. NULL: none. */
+    const uint32_t *(*src_clut)(ati_2d_t *e);
 } ati_2d_chip_t;
 
 struct ati_2d_t {
@@ -237,6 +251,8 @@ struct ati_2d_t {
                                       color patterns' pixels from dword 0 on */
     uint8_t brush_tile[8 * 8 * 4]; /* an 8x1, 1x8 or 24 bpp brush expanded to the
                                       8x8 mono rows or color tile it repeats as */
+    uint32_t src_palette[256];      /* the source CLUT as an op's gfx3d source reads
+                                       it, ARGB8888 */
     uint32_t         dp_src_frgd_clr;
     uint32_t         dp_src_bkgd_clr;
     uint32_t         dp_cntl;
@@ -305,7 +321,7 @@ ati_2d_sx14(uint32_t v)
 
 /* The datapath's fields of DP_DATATYPE and DP_MIX, which the GMC's mapped
    fields are copied to: the destination [3:0], brush [11:8] and source
-   [17:16] datatypes, DP_BYTE_PIX_ORDER [30]; the ROP3 [23:16] and
+   [18:16] datatypes, DP_BYTE_PIX_ORDER [30]; the ROP3 [23:16] and
    DP_SRC_SOURCE [10:8]. */
 static inline int
 ati_2d_dst_dt(const ati_2d_t *e)
@@ -322,7 +338,14 @@ ati_2d_brush_dt(const ati_2d_t *e)
 static inline int
 ati_2d_src_dt(const ati_2d_t *e)
 {
-    return (e->dp_datatype >> 16) & 3;
+    return (e->dp_datatype >> 16) & (e->chip->src_clut ? 7 : 3);
+}
+
+/* A source datatype of mono bits, else of color pixels. */
+static inline int
+ati_2d_src_dt_mono(int dt)
+{
+    return dt < ATI_2D_SRC_DT_COLOR;
 }
 
 static inline int
