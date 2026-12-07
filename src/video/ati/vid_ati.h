@@ -488,6 +488,42 @@ typedef struct ati_pm4_ucode_t {
 void     ati_pm4_ucode_write(ati_pm4_ucode_t *u, ati_pm4_ucode_reg_t reg, uint32_t val, uint32_t mask, uint32_t high);
 uint32_t ati_pm4_ucode_read(ati_pm4_ucode_t *u, ati_pm4_ucode_reg_t reg);
 
+/* vid_ati_palette.c: the palette RAM behind PALETTE_INDEX, PALETTE_DATA
+   and PALETTE_30_DATA, in the svga core's vgapal and pallook. */
+#define ATI_PALETTE_INDEX_RW 0x00ff00ff /* the write index [7:0], the read index [23:16] */
+
+typedef struct ati_palette_t {
+    uint32_t index;        /* PALETTE_INDEX */
+    uint32_t ram30[256];   /* each entry's 10-bit form, while the core's entry holds its high bits */
+    int      lut_dirty;    /* an entry may have changed since ati_palette_lut looked */
+    int      lut_identity; /* the palette is the identity ramp */
+} ati_palette_t;
+
+/* PALETTE_DATA's lanes in mask, 8 bits a channel with dac8 (DAC_8BIT_EN)
+   or 6. */
+void     ati_palette_write(ati_palette_t *p, struct svga_t *svga, uint32_t val, uint32_t mask, int dac8);
+uint32_t ati_palette_read(ati_palette_t *p, struct svga_t *svga, int dac8);
+void     ati_palette_write30(ati_palette_t *p, struct svga_t *svga, uint32_t val, uint32_t mask);
+uint32_t ati_palette_read30(ati_palette_t *p, struct svga_t *svga);
+/* The lookup a frame's pixels of format go through: none for the
+   identity ramp, except at 4 bpp. */
+const uint32_t *ati_palette_lut(ati_palette_t *p, const struct svga_t *svga, gfx3d_format_t format);
+
+/* vid_ati_frame.c: an extended mode's display line through gfx3d's frame
+   layer, walked as the svga core's renderer for the depth walks it. */
+/* The bits a pixel of format takes in memory. */
+uint32_t ati_frame_bits(gfx3d_format_t format);
+/* The pixels the core's renderer walks on a line of n; remap when each
+   fetch goes through remap_func. */
+uint32_t ati_frame_walk(gfx3d_format_t format, uint32_t n, int remap);
+/* The line's pixels in the target buffer, with the core's first and last
+   line drawn noted; NULL when the core would not draw it. */
+uint32_t *ati_frame_target(struct svga_t *svga);
+/* count pixels of a linear frame from scan address addr, each over
+   1 << shift columns, through palette (NULL: none). */
+void ati_frame_linear(const struct svga_t *svga, gfx3d_format_t format, uint32_t addr, uint32_t count, int shift,
+                      int lsb_first, const uint32_t *palette, uint32_t *line);
+
 /* vid_ati_crtc.c: the extended CRTC's geometry, the Rage 128's and the
    R100's. A chip's field widths, as masks: */
 typedef struct ati_crtc_layout_t {

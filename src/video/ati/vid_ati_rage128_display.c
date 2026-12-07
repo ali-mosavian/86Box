@@ -522,75 +522,6 @@ rage128_pll_write(rage128_t *dev, uint32_t val, uint32_t mask)
     }
 }
 
-/* ------------------------------------------------------------------ */
-/* Palette through PALETTE_INDEX and PALETTE_DATA, one 24-bit entry per
-   dword (RRG: PALETTE_INDEX, p. 3-199 / PDF 217; RRG: PALETTE_DATA,
-   p. 3-200 / PDF 218). The legacy byte path at ports 3C6-3C9 stays in
-   the svga core. Both reach the same palette RAM, the core's vgapal
-   and pallook tables.                                                  */
-/* ------------------------------------------------------------------ */
-static void
-rage128_palette_data_write(rage128_t *dev, uint32_t val, uint32_t mask)
-{
-    svga_t  *svga = &dev->svga;
-    int      idx  = dev->palette_index & 0xff;
-    uint8_t  r, g, b;
-    uint32_t cur, merged;
-
-    /* Build the current entry as the register would read it, so a write
-       that covers only some byte lanes keeps the others. Layout: [7:0]
-       blue, [15:8] green, [23:16] red (RRG: PALETTE_DATA, p. 3-200 /
-       PDF 218). */
-    if (dev->dac_cntl & RAGE128_DAC_8BIT_EN)
-        cur = svga->vgapal[idx].b | ((uint32_t) svga->vgapal[idx].g << 8) | ((uint32_t) svga->vgapal[idx].r << 16);
-    else
-        cur = (svga->vgapal[idx].b >> 2) | ((uint32_t) (svga->vgapal[idx].g >> 2) << 8)
-            | ((uint32_t) (svga->vgapal[idx].r >> 2) << 16);
-    merged = (cur & ~mask) | (val & mask);
-
-    b = merged & 0xff;
-    g = (merged >> 8) & 0xff;
-    r = (merged >> 16) & 0xff;
-    if (!(dev->dac_cntl & RAGE128_DAC_8BIT_EN)) {
-        /* With DAC_8BIT_EN clear, a write shifts each 6-bit value left by
-           2 into the palette RAM (RRG: DAC_CNTL, p. 3-124 / PDF 142). */
-        b = (b & 0x3f) << 2;
-        g = (g & 0x3f) << 2;
-        r = (r & 0x3f) << 2;
-    }
-    svga->vgapal[idx].r = r;
-    svga->vgapal[idx].g = g;
-    svga->vgapal[idx].b = b;
-    svga->pallook[idx]  = makecol32(r, g, b);
-    svga->fullchange    = svga->monitor->mon_changeframecount;
-    dev->lut_dirty      = 1;
-
-    /* PALETTE_W_INDEX advances by one on each write (RRG: PALETTE_INDEX,
-       p. 3-199 / PDF 217). */
-    dev->palette_index = (dev->palette_index & ~0xffu) | ((idx + 1) & 0xff);
-}
-
-static uint32_t
-rage128_palette_data_read(rage128_t *dev)
-{
-    svga_t  *svga = &dev->svga;
-    int      idx  = (dev->palette_index >> 16) & 0xff;
-    uint32_t v;
-
-    if (dev->dac_cntl & RAGE128_DAC_8BIT_EN)
-        v = svga->vgapal[idx].b | ((uint32_t) svga->vgapal[idx].g << 8) | ((uint32_t) svga->vgapal[idx].r << 16);
-    else
-        /* With DAC_8BIT_EN clear, a read shifts each 8-bit value right
-           by 2 (RRG: DAC_CNTL, p. 3-124 / PDF 142). */
-        v = (svga->vgapal[idx].b >> 2) | ((uint32_t) (svga->vgapal[idx].g >> 2) << 8)
-            | ((uint32_t) (svga->vgapal[idx].r >> 2) << 16);
-
-    /* PALETTE_R_INDEX advances by one on each read (RRG: PALETTE_INDEX,
-       p. 3-199 / PDF 217). */
-    dev->palette_index = (dev->palette_index & ~0xff0000u) | (((idx + 1) & 0xff) << 16);
-    return v;
-}
-
 /* Palette lookup for 15 and 16 bpp scanout, which is how gamma ramps
    reach direct color. A 5-bit component indexes the palette at its
    value times 8, the 6-bit green of 16 bpp at its value times 4. That
@@ -925,25 +856,6 @@ rage128_scan_remap(svga_t *svga, uint32_t in_addr)
     }
 }
 
-/* Whether the palette is the identity ramp, worked out again after a
-   write set lut_dirty: a frame then shows its pixels without it, the
-   usual desktop case. Any other ramp, such as the one Quake III's
-   r_gamma setting loads, goes to the frame as its palette. Software
-   loads gamma ramps at a mode set or program start, not every frame. */
-static void
-rage128_lut_update(rage128_t *dev)
-{
-    const svga_t *svga = &dev->svga;
-    int           id   = 1;
-
-    if (!dev->lut_dirty)
-        return;
-    for (int i = 0; (i < 256) && id; i++)
-        id = (svga->pallook[i] & 0xffffff) == ((uint32_t) i * 0x010101u);
-    dev->lut_identity = id;
-    dev->lut_dirty    = 0;
-}
-
 static void rage128_render_hdbl(svga_t *svga);
 static void rage128_render_4bpp_ext(svga_t *svga);
 
@@ -978,45 +890,6 @@ rage128_frame_format(const rage128_t *dev, gfx3d_format_t *format)
     return 1;
 }
 
-/* The bits a pixel of format takes in memory: 4 for I4, else its bytes'. */
-static uint32_t
-rage128_frame_bits(gfx3d_format_t format)
-{
-    return (format == GFX3D_FMT_I4) ? 4 : (8 * gfx3d_bytes_per_pixel(format));
-}
-
-/* The pixels the svga core's renderer for format walks on a line of n:
-   it takes a group of them at a time up to the group that holds pixel n,
-   one pixel at 32 bpp, 4 at 24 bpp and 8 below that, or a dword where
-   remap_required has it fetch each through remap_func (a tiled frame): 4
-   pixels at 8 bpp, 2 at 15 and 16 bpp. A 4 bpp line walks a dword, 8
-   pixels, at a time either way. */
-static uint32_t
-rage128_frame_walk(gfx3d_format_t format, uint32_t n, int remap)
-{
-    uint32_t group;
-
-    switch (format) {
-        case GFX3D_FMT_I4:
-            group = 8;
-            break;
-        case GFX3D_FMT_CI8:
-            group = remap ? 4 : 8;
-            break;
-        case GFX3D_FMT_ARGB1555:
-        case GFX3D_FMT_RGB565:
-            group = remap ? 2 : 8;
-            break;
-        case GFX3D_FMT_RGB888:
-            group = 4;
-            break;
-        default:
-            group = 1;
-            break;
-    }
-    return (n / group + 1) * group;
-}
-
 /* count pixels of format from scan address addr onto line, each over
    1 << shift columns, through gfx3d's frame layer: a 4 or 8 bpp index
    through the palette (DAC_MASK acts only in VGA modes:
@@ -1033,27 +906,27 @@ rage128_frame_walk(gfx3d_format_t format, uint32_t n, int remap)
    (rage128_scanout_tile_pos): a window for each line it reaches, the
    next one after scanout_tile_pitch bytes. */
 static void
-rage128_frame_line(const rage128_t *dev, gfx3d_format_t format, uint32_t addr, uint32_t count, int shift, uint32_t *line)
+rage128_frame_line(const rage128_t *dev, gfx3d_format_t format, uint32_t addr, uint32_t count, int shift,
+                   const uint32_t *palette, uint32_t *line)
 {
-    const svga_t        *svga = &dev->svga;
-    const gfx3d_memory_t vram = { svga->vram, svga->vram_display_mask + 1u };
-    const uint32_t       bits = rage128_frame_bits(format);
+    const svga_t        *svga      = &dev->svga;
+    const gfx3d_memory_t vram      = { svga->vram, svga->vram_display_mask + 1u };
+    const uint32_t       bits      = ati_frame_bits(format);
+    const int            lsb_first = !!(dev->dac_cntl & RAGE128_DAC_4BPP_PIX_ORDER);
     gfx3d_frame_t        f;
 
+    if (!dev->scanout_tiled) {
+        ati_frame_linear(svga, format, addr, count, shift, lsb_first, palette, line);
+        return;
+    }
     memset(&f, 0, sizeof(f));
     f.height           = 1;
     f.source.format    = format;
     f.source.wrap      = 1;
-    f.source.lsb_first = !!(dev->dac_cntl & RAGE128_DAC_4BPP_PIX_ORDER);
+    f.source.lsb_first = lsb_first;
     f.widen            = GFX3D_WIDEN_ZERO;
-    f.palette          = (dev->lut_identity && (format != GFX3D_FMT_I4)) ? NULL : svga->pallook;
+    f.palette          = palette;
     f.x_shift          = (unsigned int) shift;
-    if (!dev->scanout_tiled) {
-        f.width                = count;
-        f.source.buffer.offset = addr & svga->vram_display_mask;
-        gfx3d_compose_frame(&vram, &f, 0, line, 0, (int) count);
-        return;
-    }
     f.source.buffer = rage128_gfx3d_buffer(dev->scanout_tile_c0, dev->scanout_tile_pitch, 1);
     for (uint32_t x = 0; x < count; x += f.width) {
         uint32_t xb;
@@ -1079,28 +952,19 @@ rage128_frame_line(const rage128_t *dev, gfx3d_format_t format, uint32_t addr, u
 static void
 rage128_render_frame(svga_t *svga, gfx3d_format_t format, int shift)
 {
-    rage128_t     *dev     = (rage128_t *) svga->priv;
-    const int      y       = svga->displine + svga->y_add;
-    const uint32_t count   = rage128_frame_walk(format, (uint32_t) (svga->hdisp >> shift), svga->remap_required);
-    const uint32_t step    = count * rage128_frame_bits(format) / 8;
-    const uint32_t shown   = shift ? (uint32_t) (svga->hdisp >> shift) : count;
-    const uint32_t columns = shown << shift;
-    uint32_t       changed_addr;
-    uint32_t       base;
-    uint32_t      *p;
+    rage128_t      *dev     = (rage128_t *) svga->priv;
+    const uint32_t  count   = ati_frame_walk(format, (uint32_t) (svga->hdisp >> shift), svga->remap_required);
+    const uint32_t  step    = count * ati_frame_bits(format) / 8;
+    const uint32_t  shown   = shift ? (uint32_t) (svga->hdisp >> shift) : count;
+    const uint32_t  columns = shown << shift;
+    const uint32_t *palette;
+    uint32_t        base;
+    uint32_t       *p = ati_frame_target(svga);
 
-    if ((y < 0) || (svga->monitor->target_buffer == NULL) || (svga->monitor->target_buffer->line[y] == NULL))
+    if (!p)
         return;
-
-    changed_addr = svga->remap_func(svga, svga->memaddr);
-    if (!(svga->changedvram[changed_addr >> 12] || svga->changedvram[(changed_addr >> 12) + 1] || svga->fullchange))
-        return;
-
-    base = svga->memaddr & svga->vram_display_mask;
-    p    = &svga->monitor->target_buffer->line[y][svga->x_add];
-    if (svga->firstline_draw == 2000)
-        svga->firstline_draw = svga->displine;
-    svga->lastline_draw = svga->displine;
+    base    = svga->memaddr & svga->vram_display_mask;
+    palette = ati_palette_lut(&dev->palette, svga, format);
 
     /* R128_CONV_VERIFY: draw the line both ways and compare, taking the
        core renderer's output and memaddr step as correct. A 4 bpp line has
@@ -1109,7 +973,7 @@ rage128_render_frame(svga_t *svga, gfx3d_format_t format, int shift)
         uint32_t tmp[2048];
         uint32_t ma = svga->memaddr;
 
-        rage128_frame_line(dev, format, ma, shown, shift, tmp);
+        rage128_frame_line(dev, format, ma, shown, shift, palette, tmp);
         dev->svga_render_orig(svga);
         if (memcmp(p, tmp, (size_t) columns * 4) || (svga->memaddr != ((ma + step) & svga->vram_display_mask))) {
             /* A VRAM or palette write from the CCE thread between the two
@@ -1117,11 +981,11 @@ rage128_render_frame(svga_t *svga, gfx3d_format_t format, int shift)
                palette worked out afresh; a set lut_dirty, which was clear
                at line start, shows a palette write came in during the
                line. Such cases count as transient. */
-            int pw = dev->lut_dirty;
+            int pw = dev->palette.lut_dirty;
 
-            dev->lut_dirty = 1;
-            rage128_lut_update(dev);
-            rage128_frame_line(dev, format, ma, shown, shift, tmp);
+            dev->palette.lut_dirty = 1;
+            palette                = ati_palette_lut(&dev->palette, svga, format);
+            rage128_frame_line(dev, format, ma, shown, shift, palette, tmp);
             if ((svga->memaddr == ((ma + step) & svga->vram_display_mask)) && !memcmp(p, tmp, (size_t) columns * 4))
                 dev->conv_transient++;
             else if (pw)
@@ -1144,7 +1008,7 @@ rage128_render_frame(svga_t *svga, gfx3d_format_t format, int shift)
             dev->conv_rows_win++;
         return;
     }
-    rage128_frame_line(dev, format, svga->memaddr, shown, shift, p);
+    rage128_frame_line(dev, format, svga->memaddr, shown, shift, palette, p);
     svga->memaddr = (svga->memaddr + step) & svga->vram_display_mask;
 }
 
@@ -1366,10 +1230,9 @@ rage128_render_timed(svga_t *svga)
 
     gfx3d_format_t format;
 
-    if (rage128_frame_format(dev, &format)) {
-        rage128_lut_update(dev);
+    if (rage128_frame_format(dev, &format))
         rage128_render_frame(svga, format, rage128_hdbl_shift(dev));
-    } else
+    else
         dev->svga_render_orig(svga);
     rage128_render_blank_ring(svga);
     if (dev->slice_prof)
@@ -2040,7 +1903,7 @@ rage128_recalctimings(svga_t *svga)
        for direct color it holds the gamma ramp, which xf86-video-r128
        r128_driver.c R128LoadPalette loads at depths 15, 16 and 24. */
     svga->lut_map  = 1;
-    dev->lut_dirty = 1; /* rebuild at every mode set: BIOS or driver
+    dev->palette.lut_dirty = 1; /* rebuild at every mode set: BIOS or driver
                            palette loads can arrive by paths that do not
                            go through the two palette write handlers */
 
@@ -2412,10 +2275,10 @@ rage128_display_reg_read(rage128_t *dev, uint32_t off, uint32_t *val)
             *val = dev->mem_vga_rp_sel;
             return 1;
         case RAGE128_PALETTE_INDEX:
-            *val = dev->palette_index;
+            *val = dev->palette.index;
             return 1;
         case RAGE128_PALETTE_DATA:
-            *val = rage128_palette_data_read(dev);
+            *val = ati_palette_read(&dev->palette, svga, !!(dev->dac_cntl & RAGE128_DAC_8BIT_EN));
             return 1;
         case RAGE128_CRTC_H_TOTAL_DISP:
             *val = dev->crtc_h_total_disp;
@@ -2638,11 +2501,11 @@ rage128_display_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t m
             rage128_update_banking(dev);
             return 1;
         case RAGE128_PALETTE_INDEX:
-            MERGE(dev->palette_index);
-            dev->palette_index &= 0x00ff00ff;
+            MERGE(dev->palette.index);
+            dev->palette.index &= ATI_PALETTE_INDEX_RW;
             return 1;
         case RAGE128_PALETTE_DATA:
-            rage128_palette_data_write(dev, val, mask);
+            ati_palette_write(&dev->palette, &dev->svga, val, mask, !!(dev->dac_cntl & RAGE128_DAC_8BIT_EN));
             return 1;
         case RAGE128_CRTC_H_TOTAL_DISP:
             MERGE(dev->crtc_h_total_disp);
@@ -2930,7 +2793,7 @@ rage128_display_reset(rage128_t *dev)
     dev->dda_on_off          = 0;
     dev->vga_dda_config      = 0;
     dev->vga_dda_on_off      = 0;
-    dev->palette_index       = 0;
+    dev->palette.index       = 0;
     dev->frame_count         = 0;
     dev->snapshot_vh_counts  = 0;
     dev->snapshot_f_count    = 0;

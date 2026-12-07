@@ -279,6 +279,8 @@ add_executable(ati_radeon_tests
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_clock.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_crtc.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_pm4.c
+    ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_frame.c
+    ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_palette.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_pci.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_regs.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_trace.c
@@ -288,6 +290,7 @@ add_executable(ati_radeon_tests
     ${PROJECT_SOURCE_DIR}/src/device/i2c_gpio.c
     ${PROJECT_SOURCE_DIR}/src/mem/i2c_eeprom.c
     ${PROJECT_SOURCE_DIR}/src/video/vid_ddc.c
+    ${PROJECT_SOURCE_DIR}/src/thread.cpp
 )
 target_include_directories(ati_radeon_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/tests/video/rage128/reg-harness/include
@@ -296,7 +299,7 @@ target_include_directories(ati_radeon_tests PRIVATE
     $<TARGET_PROPERTY:gfx3d,INCLUDE_DIRECTORIES>
 )
 target_compile_definitions(ati_radeon_tests PRIVATE REG_HARNESS)
-target_link_libraries(ati_radeon_tests PRIVATE Threads::Threads)
+target_link_libraries(ati_radeon_tests PRIVATE gfx3d Threads::Threads ${CMAKE_DL_LIBS})
 if(UNIX)
     target_link_libraries(ati_radeon_tests PRIVATE m)
 endif()

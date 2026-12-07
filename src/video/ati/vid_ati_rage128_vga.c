@@ -311,7 +311,7 @@ rage128_vga_out(uint16_t addr, uint8_t val, void *priv)
             /* A legacy DAC data write changes the svga core's palette
                lookup inside svga_out: drop the renderer's cached palette
                (lut_dirty), rebuilt from the new entries. */
-            dev->lut_dirty = 1;
+            dev->palette.lut_dirty = 1;
             svga_out(addr, val, svga);
             return;
         case 0x3cf:

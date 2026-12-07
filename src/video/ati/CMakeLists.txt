@@ -15,6 +15,8 @@ add_library(ati OBJECT
     vid_ati_clock.c
     vid_ati_crtc.c
     vid_ati_pm4.c
+    vid_ati_frame.c
+    vid_ati_palette.c
     vid_ati_cursor.c
     vid_ati_i2c.c
     vid_ati_idct.c

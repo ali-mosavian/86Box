@@ -474,7 +474,7 @@ typedef struct rage128_t {
     uint32_t vga_dda_on_off;
     uint32_t mem_vga_wp_sel;      /* VGA aperture write-bank pages        */
     uint32_t mem_vga_rp_sel;      /* VGA aperture read-bank pages         */
-    uint32_t palette_index;       /* [7:0] write index, [23:16] read index */
+    ati_palette_t palette;             /* PALETTE_INDEX and the palette RAM (vid_ati_palette.c) */
     uint32_t frame_count;         /* CRTC_CRNT_FRAME[20:0]                */
     uint32_t snapshot_vh_counts;  /* SNAPSHOT_VH_COUNTS latched capture   */
     uint32_t snapshot_f_count;    /* SNAPSHOT_F_COUNT latched capture     */
@@ -900,13 +900,6 @@ typedef struct rage128_t {
        as a monitor stretches the low dot clock across the screen; this
        is the renderer the doubling wrapper calls. NULL when not doubled. */
     void (*render_hdbl_base)(svga_t *svga);
-    /* Cache of "the palette is the identity ramp", in which case a frame
-       line goes to gfx3d without it. Every palette write path the device
-       owns sets lut_dirty (PALETTE_DATA writes, VGA port 3C9, and the
-       mode set as a catch-all), and the identity check runs again only
-       then. */
-    int      lut_dirty;
-    int      lut_identity;
     int      conv_verify;   /* R128_CONV_VERIFY: compare gfx3d's frame line
                                with the svga core's own renderer */
     uint64_t conv_rows_win; /* rows the frame line served, per window */

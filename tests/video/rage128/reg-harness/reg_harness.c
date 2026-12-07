@@ -11369,11 +11369,11 @@ vectors_dac_vga_adr_en(rage128_t *dev)
     check32("dac: gated 3C6 write drops", dev->dac_mask_prog, 0x7f);
     check32("dac: gated 3C6 read is undriven",
             rage128_vga_in(0x3c6, dev), 0xff);
-    dev->lut_dirty = 0;
+    dev->palette.lut_dirty = 0;
     rage128_vga_out(0x3c8, 0x10, dev);
     rage128_vga_out(0x3c9, 0x3f, dev);
     check32("dac: gated palette write never reaches the DAC",
-            (uint32_t) dev->lut_dirty, 0);
+            (uint32_t) dev->palette.lut_dirty, 0);
     /* One port past the end of the range stays on its own decode. */
     dev->svga.miscout |= 1; /* color CRTC alias, so 3D4 is not remapped */
     rage128_vga_out(0x3d4, 0x11, dev);
@@ -11393,10 +11393,10 @@ vectors_dac_vga_adr_en(rage128_t *dev)
             dev->dac_mask_prog, 0x12);
     check32("dac: DAC_VGA_ADR_EN restores the 3C6 read",
             rage128_vga_in(0x3c6, dev), 0x12);
-    dev->lut_dirty = 0;
+    dev->palette.lut_dirty = 0;
     rage128_vga_out(0x3c9, 0x3f, dev);
     check_true("dac: ungated palette write reaches the DAC",
-               dev->lut_dirty != 0);
+               dev->palette.lut_dirty != 0);
 
     rage128_vga_out(0x3c6, 0xff, dev);
     wr(dev, RAGE128_DAC_CNTL, dac_save);
