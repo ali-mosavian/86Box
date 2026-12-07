@@ -216,79 +216,12 @@ typedef struct rage128_t {
     uint32_t surf_upper[4];
     uint32_t surf_info[4];
     int      surf_xlate_on;
-    /* OV0 hardware video overlay (vid_ati_rage128_ov0.c). The block's 64
-       dwords (0x0400-0x04FF) are stored twice: shadow holds the last
-       write and is what reads return, active is what the compositor
-       uses. Drivers update the overlay by setting OV0_LOCK in
-       OV0_REG_LOAD_CNTL, writing the set and clearing the lock (SDK:
-       Autonomous Update, p. 7-24 / PDF 194; xf86-video-r128 r128_video.c
-       R128DisplayVideo422). While the lock is held, writes go to shadow
-       only. A register reaches active in two parts: the bits outside its
-       double-buffered fields move at the write, or at the unlock for a
-       write made under the lock; the double-buffered fields move at the
-       next vertical blank while the lock is clear and
-       OV0_DOUBLE_BUFFER_REGS is set in OV0_SCALE_CNTL, and at the write
-       or the unlock like the other bits while it is clear (Multimedia
-       supplement: OV0_REG_LOAD_CNTL, OV0_SCALE_CNTL). pending has one
-       bit per dword of the block for a register whose double-buffered
-       fields the vertical blank commit still has to take; it is atomic
-       because the display callback that commits and the register traffic
-       that queues can run on different threads. */
-    struct {
-        uint32_t         shadow[64];
-        uint32_t         active[64];
-        _Atomic uint64_t pending;
-        /* The scaler's internal copy of OV0_SOFT_EOF_TOGGLE (bit 6 of
-           OV0_AUTO_FLIP_CNTRL, held at that bit position) and the field
-           description it took when that copy last changed state:
-           OV0_SOFT_BUF_NUM in bits [2:0] and OV0_SOFT_BUF_ODD in bit 4.
-           The supplement says the buffer number and the odd flag are
-           ignored until the internal, double-buffered toggle changes
-           state, which happens at the start of a vertical blank with
-           OV0_LOCK clear (Multimedia supplement: OV0_AUTO_FLIP_CNTRL),
-           so the compositor reads the buffer number from flip_sel, not
-           from the active register. Both are 0 at reset. flip_sel is
-           the newest of the submitted fields the scaler keeps for
-           deinterlacing and cur_sel the one before it, in the same
-           format (SDK: Autoflipping and Advanced Deinterlacing, p. 7-25 /
-           PDF 195: Next and Curr). pat_ptr is the deinterlace pattern
-           pointer, the entry of OV0_DEINT_PAT in use (read back in
-           OV0_DEINT_PAT_PNTR), and pat_rst is set after a repeat field,
-           so the next field takes entry 0 (see ov0_take_flip). */
-        uint32_t         eof_toggle;
-        uint32_t         flip_sel;
-        uint32_t         cur_sel;
-        uint32_t         pat_ptr;
-        int              pat_rst;
-        /* Witness for OV0_VBLANK_DURING_LOCK, bit 1 of OV0_REG_LOAD_CNTL.
-           The supplement updates that status only when OV0_LOCK goes from
-           1 to 0, to 1 when a vertical blank happened while the lock was
-           held (Multimedia supplement: OV0_REG_LOAD_CNTL). vblank_seq
-           counts vertical blank starts, lock_vblank_seq holds the count
-           at the lock's rising edge, and vblank_during_lock is the status
-           latched at its falling edge, which reads return until the next
-           falling edge. The counter is atomic because the display callback
-           and the register traffic can run on different threads. It is a
-           separate counter, not frame_count or the guest-clearable
-           CRTC_VBLANK_SAVE flag, so neither a frame-count consumer nor a
-           guest clearing CRTC_STATUS can disturb the witness. */
-        atomic_uint vblank_seq;
-        uint32_t    lock_vblank_seq;
-        uint32_t    vblank_during_lock;
-        /* OV0_FLIP, the overlay's signal to the GUI engine, held as
-           flip_low = the signal is low. An unlock goes low when
-           OV0_STALL_GUI_UNTIL_FLIP was set under the lock (stall_armed),
-           and the vertical blank that flips the registers sets it high
-           again; WAIT_UNTIL EVENT_OV0_FLIP stalls the command FIFO while
-           it is low (RRG: WAIT_UNTIL, p. 3-239 / PDF 257). flip_low is
-           atomic because the CCE thread tests it. */
-        int        stall_armed;
-        atomic_int flip_low;
-    } ov0;
-    uint32_t ov0_reg_load_cntl; /* OV0_REG_LOAD_CNTL (0x0410), the overlay
-                                   load lock; the read-only OV0_LOCK_READBACK
-                                   (bit 3) and OV0_VBLANK_DURING_LOCK (bit 1)
-                                   are never stored, reads synthesize them */
+    /* OV0 hardware video overlay (vid_ati_rage128_ov0.c over the shared
+       block in vid_ati_ov0.c). Drivers update the overlay by setting
+       OV0_LOCK in OV0_REG_LOAD_CNTL, writing the set and clearing the
+       lock (SDK: Autonomous Update, p. 7-24 / PDF 194; xf86-video-r128
+       r128_video.c R128DisplayVideo422); see ati_ov0_t for the latch. */
+    ati_ov0_t ov0;
     /* DVD subpicture block (vid_ati_rage128_ov0.c). Registers keep what
        was written and read it back (only the new-frame strobe,
        RAGE128_SUBPIC_CNTL_NEW_FRAME, reads as 0): the DVD driver's

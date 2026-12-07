@@ -294,6 +294,7 @@ add_executable(ati_radeon_tests
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_i2c.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_i2c_master.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_lane.c
+    ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_ov0.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_palette.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_pci.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_regs.c

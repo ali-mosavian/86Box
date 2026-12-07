@@ -1424,13 +1424,6 @@ rage128_vblank_start(svga_t *svga)
        blank, cleared by software (RRG: CRTC_STATUS, p. 3-66 / PDF 84). */
     dev->vblank_save = 1;
 
-    /* Overlay witness for OV0_VBLANK_DURING_LOCK: the OV0_REG_LOAD_CNTL
-       write path compares this count at the lock's falling edge with the
-       value it took at the rising edge (Multimedia supplement:
-       OV0_REG_LOAD_CNTL). Only the count moves here; the status itself
-       is latched by the register write. */
-    atomic_fetch_add_explicit(&dev->ov0.vblank_seq, 1, memory_order_relaxed);
-
     /* GEN_INT_STATUS.CRTC_VBLANK_INT, "Vertical blank started since last
        cleared": latch the event and raise the interrupt if it is enabled
        (RRG: GEN_INT_STATUS, p. 3-193 / PDF 211). */

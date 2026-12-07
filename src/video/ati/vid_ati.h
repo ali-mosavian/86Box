@@ -6,7 +6,7 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          The blocks the ATI Mach64 and Rage 128 share, grouped by the
+ *          The blocks the ATI Mach64, Rage 128 and Radeon share, grouped by the
  *          file each is in.
  *
  * Authors: Ali Mosavian
@@ -656,5 +656,177 @@ void ati_crtc_overscan(struct svga_t *svga, const ati_crtc_layout_t *layout, uin
 /* vid_ati_vram.c: the pages of len bytes at addr of video memory changed
    for the display. */
 void ati_mark_changed(struct svga_t *svga, uint32_t vram_mask, uint32_t addr, uint32_t len);
+
+/* vid_ati_ov0.c: the OV0 video overlay the Rage 128 Pro and the Radeon
+   share: its 64 registers at 400h, their latch (a programmed set, the
+   set in force, the OV0_REG_LOAD_CNTL lock and the vertical blank that
+   takes the double-buffered fields), the field flips and deinterlace
+   pattern, and the scaler's window, source, steps and filters as gfx3d
+   composes them. A chip gives its fields in an ati_ov0_chip_t and adds
+   its colour conversion and keys to what ati_ov0_describe gives. */
+#define ATI_OV0_BASE                0x0400
+#define ATI_OV0_REGS                64
+#define ATI_OV0_REG(off)            (((off) - ATI_OV0_BASE) >> 2)
+#define ATI_OV0_Y_X_START           0x0400
+#define ATI_OV0_Y_X_END             0x0404
+#define ATI_OV0_REG_LOAD_CNTL       0x0410
+#define ATI_OV0_SCALE_CNTL          0x0420
+#define ATI_OV0_V_INC               0x0424
+#define ATI_OV0_P1_V_ACCUM_INIT     0x0428
+#define ATI_OV0_P23_V_ACCUM_INIT    0x042c
+#define ATI_OV0_P1_BLANK_LINES      0x0430
+#define ATI_OV0_P23_BLANK_LINES     0x0434
+#define ATI_OV0_VID_BUF0_BASE_ADRS  0x0440 /* to 0x0454, six of them */
+#define ATI_OV0_VID_BUF_PITCH0      0x0460
+#define ATI_OV0_VID_BUF_PITCH1      0x0464
+#define ATI_OV0_AUTO_FLIP_CNTL      0x0470
+#define ATI_OV0_DEINTERLACE_PATTERN 0x0474
+#define ATI_OV0_H_INC               0x0480
+#define ATI_OV0_STEP_BY             0x0484
+#define ATI_OV0_P1_H_ACCUM_INIT     0x0488
+#define ATI_OV0_P23_H_ACCUM_INIT    0x048c
+#define ATI_OV0_P1_X_START_END      0x0494
+#define ATI_OV0_P2_X_START_END      0x0498
+#define ATI_OV0_P3_X_START_END      0x049c
+#define ATI_OV0_FILTER_CNTL         0x04a0
+#define ATI_OV0_FOUR_TAP_COEF_0     0x04b0 /* to 0x04c0 */
+#define ATI_OV0_KEY_CNTL            0x04f4
+
+/* OV0_REG_LOAD_CNTL */
+#define ATI_OV0_LOCK                 0x00000001
+#define ATI_OV0_VBLANK_DURING_LOCK   0x00000002 /* read only */
+#define ATI_OV0_STALL_GUI_UNTIL_FLIP 0x00000004
+#define ATI_OV0_LOCK_READBACK        0x00000008 /* read only */
+/* OV0_SCALE_CNTL */
+#define ATI_OV0_HORZ_PICK_NEAREST  0x00000004
+#define ATI_OV0_VERT_PICK_NEAREST  0x00000008
+#define ATI_OV0_SURFACE_FORMAT     0x00000f00
+#define ATI_OV0_FORMAT_SHIFT       8
+#define ATI_OV0_SOURCE_15BPP       0x3
+#define ATI_OV0_SOURCE_16BPP       0x4
+#define ATI_OV0_SOURCE_32BPP       0x6
+#define ATI_OV0_SOURCE_YUV9        0x9
+#define ATI_OV0_SOURCE_YUV12       0xa
+#define ATI_OV0_SOURCE_VYUY422     0xb /* YUY2 */
+#define ATI_OV0_SOURCE_YVYU422     0xc /* UYVY */
+#define ATI_OV0_DOUBLE_BUFFER_REGS 0x01000000
+#define ATI_OV0_OVERLAY_EN         0x40000000
+#define ATI_OV0_SOFT_RESET         0x80000000
+/* OV0_AUTO_FLIP_CNTRL */
+#define ATI_OV0_SOFT_BUF_NUM        0x00000007
+#define ATI_OV0_SOFT_BUF_ODD        0x00000010
+#define ATI_OV0_IGNORE_REPEAT_FIELD 0x00000020
+#define ATI_OV0_SOFT_EOF_TOGGLE     0x00000040
+#define ATI_OV0_VID_PORT_SELECT     0x00000300
+#define ATI_OV0_VID_PORT_SOFTWARE   0x00000200
+#define ATI_OV0_SHIFT_EVEN_DOWN     0x00040000
+#define ATI_OV0_SHIFT_ODD_DOWN      0x00080000
+/* OV0_DEINTERLACE_PATTERN */
+#define ATI_OV0_DEINT_PAT            0x000fffff /* ten 2-bit directives */
+#define ATI_OV0_DEINT_PAT_PNTR       0x0f000000 /* read only */
+#define ATI_OV0_DEINT_PAT_PNTR_SHIFT 24
+#define ATI_OV0_DEINT_PAT_LEN_SHIFT  28
+
+/* A register's double-buffered bits. */
+typedef struct ati_ov0_field_t {
+    uint32_t off;
+    uint32_t mask;
+} ati_ov0_field_t;
+
+/* What tells one chip's OV0 from another's. */
+typedef struct ati_ov0_chip_t {
+    const ati_ov0_field_t *buffered; /* the fields the vertical blank takes */
+    unsigned int           nbuffered;
+    uint32_t               window;        /* OV0_Y_X_START and OV0_Y_X_END: x in the low half, y in the high */
+    uint32_t               p1_end;        /* OV0_P1_X_END */
+    uint32_t               p23_end;       /* OV0_P2_X_END and OV0_P3_X_END */
+    uint32_t               buf_addr;      /* OV0_VID_BUFn_BASE_ADRS: the octword address */
+    uint32_t               pitch;         /* OV0_VID_BUF_PITCHn_VALUE: the pitch in bytes */
+    uint32_t               pix_expand;    /* OV0_SCALE_CNTL: 15 and 16 bpp widen repeating their top bits; 0: always */
+    uint32_t               flip_readback; /* OV0_REG_LOAD_CNTL: OV0_FLIP_READBACK, 0: none */
+    void (*update)(void *priv);           /* the window or its enable in force changed */
+    void (*flip_high)(void *priv);        /* OV0_FLIP went high at a vertical blank */
+} ati_ov0_chip_t;
+
+typedef struct ati_ov0_t {
+    const ati_ov0_chip_t *chip;
+    void                 *priv; /* the chip's device, for its callbacks */
+    /* shadow holds the last write and is what reads return, active what
+       the scaler shows. A register reaches active in two parts: the bits
+       outside its double-buffered fields at the write, or at the unlock
+       for a write under the lock; the fields at the next vertical blank
+       with the lock clear while OV0_DOUBLE_BUFFER_REGS is set, else with
+       the other bits. pending has a bit a register whose fields wait for
+       that vertical blank; it is atomic because the display callback and
+       the register traffic can run on different threads. */
+    uint32_t         shadow[ATI_OV0_REGS];
+    uint32_t         active[ATI_OV0_REGS];
+    _Atomic uint64_t pending;
+    uint32_t         reg_load_cntl; /* OV0_REG_LOAD_CNTL as written, the read-only bits out */
+    /* The scaler's copy of OV0_SOFT_EOF_TOGGLE and the field it took when
+       the copy last changed: OV0_SOFT_BUF_NUM [2:0] and OV0_SOFT_BUF_ODD
+       (bit 4) in flip_sel, the one before in cur_sel. pat_ptr is the
+       deinterlace pattern entry in use, pat_rst set after a repeat field.
+       flip_taken is OV0_FLIP_READBACK: the last submitted flip was taken. */
+    uint32_t eof_toggle;
+    uint32_t flip_sel;
+    uint32_t cur_sel;
+    uint32_t pat_ptr;
+    int      pat_rst;
+    int      flip_taken;
+    /* OV0_VBLANK_DURING_LOCK: vblank_seq counts vertical blanks,
+       lock_vblank_seq holds the count at the lock's rising edge, and
+       vblank_during_lock is the status its falling edge latched. */
+    _Atomic uint32_t vblank_seq;
+    uint32_t         lock_vblank_seq;
+    uint32_t         vblank_during_lock;
+    /* OV0_FLIP (OV0_SURFACE_IS_FREE), low while flip_low: an unlock takes
+       it low when OV0_STALL_GUI_UNTIL_FLIP was set under the lock
+       (stall_armed), the vertical blank that takes the fields high. */
+    int         stall_armed;
+    _Atomic int flip_low;
+} ati_ov0_t;
+
+/* What the display gives the scaler for one line. */
+typedef struct ati_ov0_scan_t {
+    int          y;         /* the window's first screen line, as the svga core latched it */
+    int          x_delay;   /* screen x of OV0_X_START 0 */
+    unsigned int ecp_div;   /* VCLK_ECP_CNTL ECP_DIV: an output pixel shows 2^ecp_div screen pixels */
+    unsigned int x_shift;   /* a screen pixel covers 2^x_shift line columns */
+    int          interlace; /* the scan steps two lines, a field at a time */
+    uint32_t     base;      /* video memory offset of buffer address 0 */
+} ati_ov0_scan_t;
+
+/* The window in force: screen pixels x to x + width - 1 on lines y to
+   y + lines - 1. */
+typedef struct ati_ov0_window_t {
+    int x, y, width, lines;
+} ati_ov0_window_t;
+
+typedef enum ati_ov0_shown_t {
+    ATI_OV0_UNKNOWN_FORMAT = -1, /* OV0_SURFACE_FORMAT holds a format the scaler does not model */
+    ATI_OV0_EMPTY          = 0,  /* the window has no pixels on the line */
+    ATI_OV0_SHOWN          = 1
+} ati_ov0_shown_t;
+
+void ati_ov0_init(ati_ov0_t *ov0, const ati_ov0_chip_t *chip, void *priv);
+void ati_ov0_reset(ati_ov0_t *ov0);
+/* A register of the block: 0 for an offset outside it. */
+int ati_ov0_read(ati_ov0_t *ov0, uint32_t off, uint32_t *val);
+int ati_ov0_write(ati_ov0_t *ov0, uint32_t off, uint32_t val, uint32_t mask);
+/* The start of a vertical blank. */
+void ati_ov0_vblank(ati_ov0_t *ov0);
+/* The window in force, 1 when OV0_OVERLAY_EN shows it. */
+int ati_ov0_window(const ati_ov0_t *ov0, int x_delay, ati_ov0_window_t *window);
+/* The scaler's part of the overlay on a line: o's window, source, steps,
+   filters (in k) and widening; o's colour conversion and keys stay 0. */
+ati_ov0_shown_t ati_ov0_describe(const ati_ov0_t *ov0, const ati_ov0_scan_t *scan, gfx3d_overlay_t *o,
+                                 gfx3d_overlay_kernels_t *k);
+/* The source format, OV0_SURFACE_FORMAT of the set in force. */
+static inline unsigned int
+ati_ov0_format(const ati_ov0_t *ov0)
+{
+    return (ov0->active[ATI_OV0_REG(ATI_OV0_SCALE_CNTL)] & ATI_OV0_SURFACE_FORMAT) >> ATI_OV0_FORMAT_SHIFT;
+}
 
 #endif /*VIDEO_ATI_H*/
