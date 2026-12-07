@@ -3,7 +3,8 @@
    the decodes its BARs open, the register file with the MM_INDEX, PLL
    and configuration windows, video memory mirrored across BAR0, the
    clock generator's test counter (vid_ati_radeon_clock.c), the memory
-   controller's status (vid_ati_radeon_mc.c), and the trace. */
+   controller's status (vid_ati_radeon_mc.c), the DDC pads
+   (vid_ati_radeon_gpio.c), and the trace. */
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -237,6 +238,105 @@ config_block_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* An I2C master bit-banging a pad pair as the video BIOS does
+   (c000:597b): both output bits 0, a pin pulled low by enabling its
+   output, the data pin read in bit 8. */
+static uint32_t bb_pad;
+
+static void
+bb_pins(int scl, int sda)
+{
+    wr(bb_pad, (scl ? 0 : 0x00020000) | (sda ? 0 : 0x00010000));
+}
+
+static int
+bb_sda(void)
+{
+    return !!(rd(bb_pad) & 0x100);
+}
+
+static void
+bb_start(void)
+{
+    bb_pins(1, 1);
+    bb_pins(1, 0);
+    bb_pins(0, 0);
+}
+
+static void
+bb_stop(void)
+{
+    bb_pins(0, 0);
+    bb_pins(1, 0);
+    bb_pins(1, 1);
+}
+
+/* A byte out; 1 if the slave acknowledged it. */
+static int
+bb_out(uint8_t b)
+{
+    int ack;
+
+    for (int i = 7; i >= 0; i--) {
+        bb_pins(0, (b >> i) & 1);
+        bb_pins(1, (b >> i) & 1);
+    }
+    bb_pins(0, 1);
+    bb_pins(1, 1);
+    ack = !bb_sda();
+    bb_pins(0, 1);
+    return ack;
+}
+
+static uint8_t
+bb_in(int ack)
+{
+    uint8_t b = 0;
+
+    for (int i = 0; i < 8; i++) {
+        bb_pins(1, 1);
+        b = (uint8_t) ((b << 1) | bb_sda());
+        bb_pins(0, 1);
+    }
+    bb_pins(0, !ack);
+    bb_pins(1, !ack);
+    bb_pins(0, 1);
+    return b;
+}
+
+/* The monitor's EDID answers at 50h on the VGA connector's pads, the
+   board's connector table pair; the DVI-I connector's pads carry nothing.
+   Released pins read high. */
+static void
+ddc_tests(void)
+{
+    static const uint8_t header[8] = { 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00 };
+    uint8_t              edid[8];
+
+    open_decoded(NULL);
+    CHECK((rd(RADEON_GPIO_VGA_DDC) & 0x300) == 0x300 && (rd(RADEON_GPIO_DVI_DDC) & 0x300) == 0x300);
+
+    bb_pad = RADEON_GPIO_VGA_DDC;
+    bb_start();
+    CHECK(bb_out(0xa0) && bb_out(0x00));
+    bb_start();
+    CHECK(bb_out(0xa1));
+    for (int i = 0; i < 8; i++)
+        edid[i] = bb_in(i < 7);
+    bb_stop();
+    CHECK(!memcmp(edid, header, sizeof(header)));
+
+    bb_pad = RADEON_GPIO_DVI_DDC;
+    bb_start();
+    CHECK(!bb_out(0xa0));
+    bb_stop();
+
+    /* The pad keeps its outputs and enables only. */
+    wr(RADEON_GPIO_MONID, 0xffffffff);
+    CHECK(rd(RADEON_GPIO_MONID) == 0x00030303);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* PLL_TEST_CNTL's count byte, read as the BIOS polls it. */
 static uint8_t
 test_count(void)
@@ -346,6 +446,7 @@ main(void)
     config_tests();
     register_tests();
     config_block_tests();
+    ddc_tests();
     clock_tests();
     memory_tests();
     trace_tests();

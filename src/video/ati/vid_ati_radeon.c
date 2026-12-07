@@ -58,12 +58,14 @@
    7000's register dump shows [4]. */
 static const radeon_chip_t radeon_rv100 = { .ati_rev = 1 };
 
-/* The boards: the chip, the BIOS image, the PCI identity and the bus. */
+/* The boards: the chip, the BIOS image, the PCI identity, the clock,
+   and the pad pair the monitor's connector has its DDC lines on. */
 typedef struct radeon_board_t {
     const radeon_chip_t *chip;
     const char          *rom_path;
-    ati_pci_desc_t pci;
-    double         ref_freq_hz; /* Xtalin, as the BIOS's PLL table gives it */
+    ati_pci_desc_t       pci;
+    double               ref_freq_hz; /* Xtalin, as the BIOS's PLL table gives it */
+    uint32_t             monitor_pad; /* GPIO_*_DDC */
 } radeon_board_t;
 
 enum {
@@ -76,7 +78,10 @@ enum {
    reading 1 in AGP_COMMAND, PMC 0602h. ADAPTER_ID_W at 4Ch reads back the
    subsystem. COMMAND's high byte: SERR_EN and FAST_B2B_EN (M6 RRG:
    COMMAND). The BIOS's PLL table (the ROM header at word 48h, its PLL
-   table at header + 30h) gives a 27.00 MHz reference. */
+   table at header + 30h) gives a 27.00 MHz reference. Its connector
+   table (header + 50h) has the VGA connector on the primary DAC with DDC
+   on GPIO_VGA_DDC, and a DVI-I connector on the TV DAC with DDC on
+   GPIO_DVI_DDC; the monitor is on the VGA connector. */
 static const radeon_board_t radeon_boards[] = {
     [RADEON_BOARD_7000_PCI] = {
                                .chip     = &radeon_rv100,
@@ -100,6 +105,7 @@ static const radeon_board_t radeon_boards[] = {
             },
         },
                                .ref_freq_hz = 27000000.0,
+                               .monitor_pad = RADEON_GPIO_VGA_DDC,
                                },
 };
 
@@ -338,7 +344,7 @@ static const ati_regs_table_t radeon_bus_regs = {
 };
 
 /* The register file and the PLL file, each block's table. */
-static const ati_regs_table_t *const radeon_reg_tables[] = { &radeon_bus_regs, &radeon_clock_regs, &radeon_mc_regs };
+static const ati_regs_table_t *const radeon_reg_tables[] = { &radeon_bus_regs, &radeon_clock_regs, &radeon_mc_regs, &radeon_gpio_regs };
 static const ati_regs_table_t *const radeon_pll_tables[] = { &radeon_clock_pll };
 
 /* ------------------------------------------------------------------ */
@@ -589,6 +595,7 @@ radeon_reset(void *priv)
     ati_regs_reset(&dev->pll);
     radeon_vga_decode_update(dev);
     radeon_clock_reset(dev);
+    radeon_gpio_reset(dev);
 }
 
 static void *
@@ -640,6 +647,7 @@ radeon_init(const device_t *info)
     rom_init(&dev->bios_rom, board->rom_path, 0xc0000, RADEON_ROM_SIZE, RADEON_ROM_SIZE - 1, 0, MEM_MAPPING_EXTERNAL);
     mem_mapping_disable(&dev->bios_rom.mapping);
 
+    radeon_gpio_init(dev, board->monitor_pad);
     radeon_reset(dev);
     pci_add_card(PCI_ADD_NORMAL, radeon_pci_read, radeon_pci_write, dev, &dev->pci_slot);
     return dev;
@@ -651,6 +659,7 @@ radeon_close(void *priv)
     radeon_t *dev = (radeon_t *) priv;
 
     ati_trace_flush(&dev->trace);
+    radeon_gpio_close(dev);
     svga_close(&dev->svga);
     ati_regs_close(&dev->regs);
     ati_regs_close(&dev->pll);

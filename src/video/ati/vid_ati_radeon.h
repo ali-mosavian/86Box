@@ -49,6 +49,11 @@
 #define RADEON_CONFIG_MIRROR_END 0x0fff
 
 #define RADEON_BIOS_0_SCRATCH          0x0010 /* to BIOS_7_SCRATCH at 2Ch */
+#define RADEON_GPIO_VGA_DDC            0x0060 /* the GPIO pads, in this order */
+#define RADEON_GPIO_DVI_DDC            0x0064
+#define RADEON_GPIO_MONID              0x0068
+#define RADEON_GPIO_CRT2_DDC           0x006c
+#define RADEON_GPIO_PADS               4
 #define RADEON_CONFIG_CNTL             0x00e0
 #define RADEON_CONFIG_MEMSIZE          0x00f8
 #define RADEON_CONFIG_APER_0_BASE      0x0100
@@ -108,6 +113,9 @@ typedef struct radeon_t {
     double          ref_freq_hz; /* the board's reference clock, Xtalin */
     ati_pll_count_t pll_test;    /* PLL_TEST_CNTL.TEST_COUNT (vid_ati_clock.c) */
 
+    void *ddc_bus[RADEON_GPIO_PADS]; /* an I2C bus per pad pair (vid_ati_radeon_gpio.c) */
+    void *ddc;                       /* the monitor's EDID on one of them */
+
     uint8_t  pci_slot;
     uint32_t io_mapped; /* the I/O BAR's base while it decodes; 0: none */
     uint32_t vram_size;
@@ -123,5 +131,12 @@ void                          radeon_clock_reset(radeon_t *dev);
 
 /* vid_ati_radeon_mc.c: the memory controller's registers. */
 extern const ati_regs_table_t radeon_mc_regs;
+
+/* vid_ati_radeon_gpio.c: the GPIO pads, an I2C bus on each pin pair,
+   the monitor's EDID on the pair at monitor_pad. */
+extern const ati_regs_table_t radeon_gpio_regs;
+void                          radeon_gpio_init(radeon_t *dev, uint32_t monitor_pad);
+void                          radeon_gpio_reset(radeon_t *dev);
+void                          radeon_gpio_close(radeon_t *dev);
 
 #endif /*VIDEO_ATI_RADEON_H*/

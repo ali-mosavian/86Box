@@ -270,6 +270,7 @@ add_executable(ati_radeon_tests
     ${PROJECT_SOURCE_DIR}/tests/video/rage128/reg-harness/host_stubs.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_clock.c
+    ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_gpio.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_mc.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_clock.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_pci.c
@@ -277,6 +278,10 @@ add_executable(ati_radeon_tests
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_trace.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_vga.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_vram.c
+    ${PROJECT_SOURCE_DIR}/src/device/i2c.c
+    ${PROJECT_SOURCE_DIR}/src/device/i2c_gpio.c
+    ${PROJECT_SOURCE_DIR}/src/mem/i2c_eeprom.c
+    ${PROJECT_SOURCE_DIR}/src/video/vid_ddc.c
 )
 target_include_directories(ati_radeon_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/tests/video/rage128/reg-harness/include
