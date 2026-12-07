@@ -20,6 +20,7 @@
 #include "machine_ui_helpers.hpp"
 #include "qstring_print.hpp"
 #include "quick/qt_quick_framefullscreen.hpp"
+#include "quick/qt_quick_windowframe.hpp"
 
 #include <QGuiApplication>
 #include <QSignalSpy>
@@ -559,6 +560,70 @@ TEST_F(MachineWindowTest, ANarrowWindowKeepsEveryButton)
     // named: a 640-wide guest's window still fits it
     EXPECT_GT(window->minimumWidth(), 300);
     EXPECT_LT(window->minimumWidth(), 600);
+}
+
+/* Where the bar is the title bar, the narrowest window grows by the
+   frame's buttons, as GNOME's here: the bar's own controls never reach
+   them, and a stub of the name stays to read and to drag by */
+TEST_F(MachineWindowTest, AMergedFramesButtonsWidenTheNarrowestWindow)
+{
+    const int            systemFrame = window->minimumWidth();
+    const Host::System   other       = Host::System::Other;
+    FramePolicy::Desktop gnome;
+    gnome.appsDrawBars = true;
+    NativeFrame::pretend(&other, &gnome);
+    open();
+    NativeFrame::pretend(nullptr, nullptr);
+
+    /* Three round buttons 24 wide, 8 apart and 8 from the bar's end */
+    EXPECT_NEAR(window->minimumWidth(), systemFrame + 3 * 24 + 2 * 8 + 2 * 8, 1);
+    window->setWidth(window->minimumWidth());
+    settle(window);
+    const QQuickItem *minimize = findItem(window->contentItem(), itemWith("QQuickAbstractButton", "modelData", QStringLiteral("minimize")));
+    const QQuickItem *more     = findItem(window->contentItem(), itemWith("QQuickItem", "name", QStringLiteral("more")));
+    const QQuickItem *name     = findItem(window->contentItem(), itemWith("QQuickText", "text", QStringLiteral("MS-DOS 6.22")));
+    ASSERT_NE(minimize, nullptr);
+    ASSERT_NE(more, nullptr);
+    ASSERT_NE(name, nullptr);
+    EXPECT_LE(more->mapToScene(QPointF(more->width(), 0)).x(), minimize->mapToScene({}).x());
+    EXPECT_GE(name->width(), 59);
+}
+
+/* From the narrowest up, the bar's controls stay in it and the name keeps
+   its stub, also once what the bar shows changes, such as the speed once
+   it is measured: the bar kept the room it measured first, and a machine
+   that started unmeasured hid its More button under GNOME's */
+TEST_F(MachineWindowTest, EveryWidthKeepsTheBarsControlsInIt)
+{
+    machine.percent = -1;
+    open();
+    machine.percent = 100;
+    emit machine.speedChanged();
+    settle(window);
+    const QQuickItem *more = findItem(window->contentItem(), itemWith("QQuickItem", "name", QStringLiteral("more")));
+    const QQuickItem *name = findItem(window->contentItem(), itemWith("QQuickText", "text", QStringLiteral("MS-DOS 6.22")));
+    ASSERT_NE(more, nullptr);
+    ASSERT_NE(name, nullptr);
+    const int narrowest = window->minimumWidth();
+    for (int width = narrowest; width <= narrowest + 160; width += 4) {
+        window->setWidth(width);
+        settle(window);
+        /* The bar's padding is 8 */
+        EXPECT_LE(more->mapToScene(QPointF(more->width(), 0)).x(), width - 8) << width;
+        EXPECT_GE(name->width(), 59) << width;
+    }
+}
+
+/* At its narrowest the bar has taken every step: the speed shows as its
+   dot and the name is a stub; the window stopped a step short */
+TEST_F(MachineWindowTest, TheNarrowestWindowTakesEveryStep)
+{
+    window->setWidth(window->minimumWidth());
+    settle(window);
+    const QQuickItem *name = findItem(window->contentItem(), itemWith("QQuickText", "text", QStringLiteral("MS-DOS 6.22")));
+    ASSERT_NE(name, nullptr);
+    EXPECT_FALSE(texts().contains("100%"));
+    EXPECT_NEAR(name->width(), 60, 1);
 }
 
 TEST_F(MachineWindowTest, TheLogShowsEverythingOrTheProblems)
