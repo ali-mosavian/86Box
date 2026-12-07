@@ -634,11 +634,11 @@ TEST_F(MachineWindowTest, MoreGoesToFullScreenAndBack)
 
 TEST_F(MachineWindowTest, InFullScreenTheBarComesWithItsKeys)
 {
-    machine.shortcuts.insert(QStringLiteral("toggle_osd"), QStringLiteral("Ctrl Alt M"));
+    machine.shortcuts.insert(QStringLiteral("toggle_ui_fullscreen"), QStringLiteral("Ctrl Alt M"));
     machine.setFullScreen(true);
     QStringList shown = texts();
     EXPECT_FALSE(shown.contains("Send keys")) << shown.join(", ").toStdString();
-    emit machine.commandTriggered(QStringLiteral("toggle_osd"));
+    emit machine.commandTriggered(QStringLiteral("toggle_ui_fullscreen"));
     shown = texts();
     EXPECT_TRUE(shown.contains("Leave full screen")) << shown.join(", ").toStdString();
     EXPECT_TRUE(shown.contains("gives the keyboard back to the machine"));
@@ -648,6 +648,21 @@ TEST_F(MachineWindowTest, InFullScreenTheBarComesWithItsKeys)
     emit machine.commandTriggered(QStringLiteral("toggle_osd"));
     ASSERT_TRUE(clickText(window, QStringLiteral("Leave full screen")));
     EXPECT_FALSE(machine.fullScreen());
+}
+
+/* With the keyboard on the full-screen bar, the hint names the keys of Show
+   the bar in full screen, not those of the old on-screen display, which
+   shows the bar too */
+TEST_F(MachineWindowTest, TheFullScreenHintNamesTheBarsOwnKeys)
+{
+    machine.shortcuts.insert(QStringLiteral("toggle_ui_fullscreen"), QStringLiteral("Ctrl Alt M"));
+    machine.shortcuts.insert(QStringLiteral("toggle_osd"), QStringLiteral("Ctrl Shift O"));
+    emit machine.keysChanged();
+    machine.setFullScreen(true);
+    emit machine.commandTriggered(QStringLiteral("toggle_osd"));
+    const QStringList shown = texts();
+    EXPECT_TRUE(shown.contains("Ctrl Alt M")) << shown.join(", ").toStdString();
+    EXPECT_FALSE(shown.contains("Ctrl Shift O"));
 }
 
 /* In full screen the bar comes with the pointer at the top edge and stays

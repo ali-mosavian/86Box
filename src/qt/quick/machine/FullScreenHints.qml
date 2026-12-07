@@ -34,8 +34,8 @@ Pill {
                     shown.push({ key: root.keys("release_mouse"), text: qsTr("frees the mouse") })
                 return shown
             }
-            if (root.keys("toggle_osd") !== "")
-                shown.push({ key: root.keys("toggle_osd"), text: qsTr("shows the bar and moves the keyboard to it") })
+            if (root.keys("toggle_ui_fullscreen") !== "")
+                shown.push({ key: root.keys("toggle_ui_fullscreen"), text: qsTr("shows the bar and moves the keyboard to it") })
             shown.push({ key: [qsTr("Tab"), "←", "→"], text: qsTr("move along it") })
             shown.push({ key: qsTr("Esc"), text: qsTr("gives the keyboard back to the machine") })
             return shown
