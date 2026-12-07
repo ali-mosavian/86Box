@@ -104,12 +104,6 @@ struct accelKey def_acc_keys[NUM_ACCELS] = {
         .seq=""
     },
     {
-        .name="toggle_osd",
-        .desc="Toggle on-screen display",
-        .seq="Ctrl+Shift+O"
-    }
-,
-    {
         .name="exit",
         .desc="Exit",
         .seq=""

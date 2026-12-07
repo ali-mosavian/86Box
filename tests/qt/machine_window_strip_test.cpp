@@ -223,7 +223,7 @@ TEST_F(MachineWindowStrip, TheSoundPanelShowsTheMuteCommandsKeys)
 TEST_F(MachineWindowStrip, TheFullScreenBarShowsTheSetAndEveryDevice)
 {
     machine.setFullScreen(true);
-    emit              machine.commandTriggered(QStringLiteral("toggle_osd"));
+    emit              machine.commandTriggered(QStringLiteral("toggle_ui_fullscreen"));
     const QStringList shown = texts();
     for (const char *text : { "A: Disk 1 of 2", "Next disk", "Devices" })
         EXPECT_TRUE(shown.contains(QString::fromUtf8(text))) << text << ": " << shown.join(", ").toStdString();

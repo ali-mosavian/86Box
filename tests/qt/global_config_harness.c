@@ -87,7 +87,6 @@ struct accelKey def_acc_keys[NUM_ACCELS] = {
     { .name = "mute",                 .desc = "Toggle mute",              .seq = "Ctrl+Shift+M",    .where = ACCEL_MACHINE_WINDOW },
     { .name = "force_interpretation", .desc = "Force interpretation",     .seq = "Ctrl+Shift+I",    .where = ACCEL_MACHINE_WINDOW },
     { .name = "nmi",                  .desc = "Non-maskable interrupt",   .seq = "",                .where = ACCEL_MACHINE_WINDOW },
-    { .name = "toggle_osd",           .desc = "Toggle on-screen display", .seq = "Ctrl+Shift+O",    .where = ACCEL_MACHINE_WINDOW },
     { .name = "next_disk",            .desc = "Next disk",                .seq = "Ctrl+PgDown",     .where = ACCEL_LIBRARY        },
     { .name = "paste_as_typing",      .desc = "Paste as typing",          .seq = "Ctrl+Shift+V",    .where = ACCEL_MACHINE_WINDOW },
     { .name = "command_palette",      .desc = "Command palette",          .seq = "Ctrl+K",          .where = ACCEL_LIBRARY        },

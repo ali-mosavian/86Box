@@ -42,7 +42,6 @@ Window {
         send_ctrl_alt_del: () => machine.keyboard.send("ctrl_alt_del"),
         send_ctrl_alt_esc: () => machine.keyboard.send("ctrl_alt_esc"),
         fullscreen: () => machine.fullScreen = !machine.fullScreen,
-        toggle_osd: () => showBarKeys(),
         toggle_ui_fullscreen: () => showBarKeys(),
         screenshot: () => machine.files.screenshot(false, false),
         raw_screenshot: () => machine.files.screenshot(true, false),

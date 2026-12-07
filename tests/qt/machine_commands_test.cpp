@@ -41,7 +41,8 @@ names(const QList<Accelerator> &table)
 
 /* The keys every command has until the user sets others, as the All
    shortcuts list was approved: Ctrl reads as Command on macOS. Keys the
-   list leaves "Not set" are none. */
+   list leaves "Not set" are none, and a command the list does not have is
+   none of the app's. */
 TEST(MachineCommands, TheDefaultsAreTheApprovedKeys)
 {
     const QMap<QString, QString> approved = {
@@ -60,6 +61,8 @@ TEST(MachineCommands, TheDefaultsAreTheApprovedKeys)
         { "mute",                 "Ctrl+M"          },
         { "fast_forward",         "Ctrl+F12"        },
         { "force_interpretation", ""                },
+        { "nmi",                  ""                },
+        { "exit",                 ""                },
         { "next_disk",            "Ctrl+PgDown"     },
         { "command_palette",      "Ctrl+K"          },
         { "change_hardware",      "Ctrl+E"          },
@@ -67,6 +70,7 @@ TEST(MachineCommands, TheDefaultsAreTheApprovedKeys)
     int found = 0;
     for (const accelKey &binding : def_acc_keys) {
         const QString name = QString::fromUtf8(binding.name);
+        EXPECT_TRUE(approved.contains(name)) << binding.name << " is not on the list";
         if (approved.contains(name)) {
             found++;
             EXPECT_EQ(QKeySequence(QString::fromUtf8(binding.seq)), QKeySequence(approved.value(name))) << binding.name << " has " << binding.seq;

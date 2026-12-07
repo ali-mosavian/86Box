@@ -399,7 +399,7 @@ struct accelKey {
 #define ACCEL_MACHINE_WINDOW 0
 /* Only the Library takes them; a machine's window passes them to the guest */
 #define ACCEL_LIBRARY        1
-#define NUM_ACCELS 21
+#define NUM_ACCELS 20
 extern struct accelKey acc_keys[NUM_ACCELS];
 extern struct accelKey def_acc_keys[NUM_ACCELS];
 extern int FindAccelerator(const char *name);

@@ -1024,7 +1024,6 @@ keyBindings()
         { "fast_forward",         QT_TRANSLATE_NOOP("Shortcuts", "Fast forward"),                  false },
         { "force_interpretation", QT_TRANSLATE_NOOP("Shortcuts", "Force the slow CPU mode"),       false },
         { "nmi",                  QT_TRANSLATE_NOOP("Shortcuts", "Send a non-maskable interrupt"), false },
-        { "toggle_osd",           QT_TRANSLATE_NOOP("Shortcuts", "Show the on-screen display"),    false },
         { "exit",                 QT_TRANSLATE_NOOP("Shortcuts", "Quit the machine"),              false },
         { "command_palette",      QT_TRANSLATE_NOOP("Shortcuts", "Command palette"),               false },
         { "change_hardware",      QT_TRANSLATE_NOOP("Shortcuts", "Change hardware"),               false },
