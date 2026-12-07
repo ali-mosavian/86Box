@@ -10,12 +10,21 @@
  *          datapath is the Rage 128's (vid_ati_2d.c); here is how the
  *          R100 differs [1]:
  *
- *          - A surface is an engine address with bits 9:0 clear, a
- *            pitch in bytes, 64 at a time, and a tiling: DST_OFFSET,
- *            DST_PITCH and DST_TILE, or packed in DST_PITCH_OFFSET,
- *            offset >> 10 in [21:0], pitch / 64 in [29:22] and the tiling
- *            in [31:30], 1 macro, 2 micro, 3 both. The source has the
- *            macro tiling only, bit 30.
+ *          - A surface is an engine address, a pitch in bytes and a
+ *            tiling: DST_OFFSET, DST_PITCH and DST_TILE, or packed in
+ *            DST_PITCH_OFFSET, offset >> 10 in [21:0], pitch / 64 in
+ *            [29:22] and the tiling in [31:30], 1 macro, 2 micro, 3
+ *            both. The source has the macro tiling only, bit 30. The RRG
+ *            gives DST_OFFSET and SRC_OFFSET in 1 KB units and DST_PITCH
+ *            and SRC_PITCH in 64-byte ones, and notes for each that only
+ *            bits 3:0 are hardwired to zero; ATI's drivers go by the
+ *            note. The 7189 driver uploads a texture's mip levels with
+ *            host data 16 or 32 bytes a line at 32-byte steps
+ *            (3DMark2000's shadow: DST_PITCH 20h at E309F000h, then 10h
+ *            at F200h, F280h, F2C0h and F2E0h), and Catalyst 6.2 writes
+ *            DST_OFFSET at 32-byte steps on the RV100 too. So an offset
+ *            and a pitch clear bits 3:0 only; the packed form holds what
+ *            its fields can.
  *          - DP_GUI_MASTER_CNTL bits 0 to 3 clear select the default
  *            surface and scissor as an operation uses them, not as the
  *            GMC is written (vid_ati_2d.c, ati_2d_clip).
@@ -104,9 +113,9 @@
 
 #define OP_LOAD_PALETTE          0x2c
 
-#define OFFSET_ZERO              0x000003ff /* an offset's bits 9:0 read 0 */
+#define OFFSET_ZERO              0x0000000f /* an offset's bits 3:0 read 0 */
 #define PITCH_BYTES              0x00003ff0 /* DST_PITCH [13:0], bits 3:0 read 0 */
-#define PITCH_USED               0x00003fc0 /* the 64-byte steps the engine walks */
+#define PACKED_STEPS             0x00003fc0 /* the 64-byte steps the packed form holds */
 #define TILE_SHIFT               30
 #define DST_TILES                0xc0000000 /* macro [30], micro [31] */
 #define SRC_TILES                0x40000000 /* macro only */
@@ -139,7 +148,7 @@ unpack(uint32_t v, uint32_t tiles)
 static uint32_t
 pack(const ati_2d_surface_t *s)
 {
-    return ((s->offset >> 10) & PACKED_OFF) | (((s->pitch & PITCH_USED) >> 6) << PACKED_PITCH)
+    return ((s->offset >> 10) & PACKED_OFF) | (((s->pitch & PACKED_STEPS) >> 6) << PACKED_PITCH)
         | (s->pitch & DST_TILES);
 }
 
@@ -179,7 +188,7 @@ radeon_2d_window(ati_2d_t *e, ati_2d_side_t side, const ati_2d_surface_t *s, int
 {
     radeon_t               *dev    = chip_dev(e);
     struct radeon_2d_stage *st     = &dev->stage[side];
-    const uint32_t          pitch  = s->pitch & PITCH_USED;
+    const uint32_t          pitch  = s->pitch & PITCH_BYTES;
     const radeon_tiling_t   tiling = surface_tiling(s->pitch);
     const int64_t           band   = band_lines(tiling);
     int64_t                 lo;

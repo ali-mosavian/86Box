@@ -186,10 +186,13 @@ file and the PLL file; a register no table names keeps what is written.
   compare, host data, lines and the CP's 2D packets), drawn through
   gfx3d. Where the R100 differs (M6 RRG pp. 2-87 to 2-119):
   - A surface is an engine address, a pitch and a tiling. DST_OFFSET
-    keeps bits 31:10, DST_PITCH bits 13:4, DST_TILE the tiling (1 macro,
+    keeps bits 31:4, DST_PITCH bits 13:4, DST_TILE the tiling (1 macro,
     2 micro, 3 both). DST_PITCH_OFFSET packs them: offset >> 10 in
     [21:0], pitch / 64 in [29:22], the tiling in [31:30]. The source has
-    the macro bit only (SRC_TILE, bit 30).
+    the macro bit only (SRC_TILE, bit 30). The RRG gives the separate
+    offsets in 1 KB units and the pitches in 64-byte ones, but notes
+    that only bits 3:0 of each are hardwired to zero; ATI's drivers go
+    by the note (7189 driver, below).
   - DP_GUI_MASTER_CNTL bits 0 to 3 clear select DEFAULT_PITCH_OFFSET and
     the default scissor (0,0 to DEFAULT_SC_BOTTOM_RIGHT) when the
     operation runs, not when the GMC is written. This holds for every
@@ -570,6 +573,15 @@ Traced from boot on the Radeon 7200 AGP.
   by the specular alpha), with COMPUTE_SPECULAR and lighting off on its
   commonest draws. Without the TCL's fog every such vertex read as
   fully fogged and the scene drew grey.
+- Its Direct3D driver uploads each mip level of a texture with host
+  data through registers, at the level's own DST_OFFSET and DST_PITCH:
+  3DMark2000's shadow, RGB565 and micro tiled (DST_TILE 2), at
+  E309F000h 32 bytes a line, then E309F200h, F280h, F2C0h and F2E0h at
+  16. Of its DST_OFFSET writes 351 are 1 KB aligned and 87 only 32-byte
+  aligned; 364 DST_PITCH writes are 10h. Read as 1 KB and 64-byte units
+  the levels drew nowhere and the shadow, blended DESTCOLOR by ZERO,
+  drew black. Catalyst 6.2 writes DST_OFFSET at 32-byte steps on the
+  RV100 too.
 - Its clear value goes with every state block to 1C30h (FFFFh), and 0
   to 1C34h, after ZSTENCILCNTL; it never writes 3230h. Read from 3230h
   the cleared depth was 0 and every LEQUAL draw failed. With it, demo

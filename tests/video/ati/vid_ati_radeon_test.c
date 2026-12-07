@@ -1378,6 +1378,23 @@ desk(int x, int y)
     return dev->svga.vram[DESK + (y >> 3) * 768 * 8 + (x >> 8) * 2048 + (y & 7) * 256 + (x & 255)];
 }
 
+#define MIP 0x40000 /* a texture's video memory offset */
+
+static uint32_t
+mip_word(uint32_t i)
+{
+    return 0x01010101u * (i + 1);
+}
+
+static uint32_t
+vram32(uint32_t addr)
+{
+    uint32_t v;
+
+    memcpy(&v, &dev->svga.vram[addr], 4);
+    return v;
+}
+
 static void
 twod_tests(void)
 {
@@ -1432,16 +1449,39 @@ twod_tests(void)
     CHECK(desk(20, 10) == 6);
 
     /* The surface registers are views of one surface each: an offset
-       keeps bits 31:10, a pitch bits 13:4, the source its macro tiling
-       only. */
+       keeps bits 31:4, its packed view bits 31:10, a pitch bits 13:4,
+       the source its macro tiling only. */
     wr(0x142c, 0xc1390010);
     CHECK(rd(0x1404) == 0xe4004000 && rd(0x1408) == 256 && rd(0x1700) == 3);
     wr(0x1404, 0xe00003ff);
     wr(0x1408, 0x0000ffff);
     wr(0x1700, 1);
-    CHECK(rd(0x142c) == 0x7ff80000 && rd(0x1408) == 0x3ff0);
+    CHECK(rd(0x1404) == 0xe00003f0 && rd(0x142c) == 0x7ff80000 && rd(0x1408) == 0x3ff0);
     wr(0x1428, 0xc1390010);
     CHECK(rd(0x1704) == 1 && rd(0x1428) == 0x41390010);
+
+    /* ATI's 7189 driver uploads each mip level of a texture with host
+       data at the level's own offset and pitch, 16-byte units both:
+       3DMark2000's shadow, 16 bpp and micro tiled, puts its 8x8 level at
+       E309F200h, 16 bytes a line. */
+    memset(&dev->svga.vram[MIP], 0, 0x400);
+    wr(0x146c, 0x53cc34ff);
+    wr(0x1404, 0xe0000000 + MIP + 0x200);
+    wr(0x1408, 16);
+    wr(0x1700, 2);
+    wr(0x1640, 0);
+    wr(0x1644, 8);
+    wr(0x1648, 0);
+    wr(0x164c, 8);
+    wr(0x1438, 0);
+    wr(0x143c, (8u << 16) | 8);
+    for (uint32_t i = 0; i < 32; i++)
+        wr(0x17c0, mip_word(i));
+    gfx3d_guard_synchronize(dev->lane.guard);
+    ok = 1;
+    for (uint32_t i = 0; i < 32; i++)
+        ok &= vram32(MIP + 0x200 + i * 4) == mip_word(i);
+    CHECK(ok && vram32(MIP) == 0 && vram32(MIP + 0x280) == 0);
     ati_radeon7000_pci_device.close(dev);
 }
 
