@@ -147,6 +147,7 @@
 #define RADEON_PLL_PPLL_DIV_0    0x04
 #define RADEON_PLL_VCLK_ECP_CNTL 0x08
 #define RADEON_PLL_TEST_CNTL     0x13
+#define RADEON_PLL_CLK_PWRMGT_CNTL 0x14
 
 #define RADEON_CRTC_EXT_DISP_EN  0x01000000 /* CRTC_GEN_CNTL: the extended display, not VGA */
 

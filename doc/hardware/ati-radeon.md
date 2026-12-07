@@ -78,7 +78,8 @@ file and the PLL file; a register no table names keeps what is written.
   clock (27.00 MHz on the 7000, from its BIOS's PLL table); every other
   code counts nothing. The BIOS's delay routine selects code 1 and waits
   for 1 and 5 µs counts. On the Rage 128, code 1 is Xtalin, and its BIOS
-  uses the same routine.
+  uses the same routine. CLK_PWRMGT_CNTL reads MC_BUSY 0 and DLL_READY 1:
+  emulated memory is never busy and has no DLL to lock.
 
 - **Pixel clock.** VCLK_ECP_CNTL VCLK_SRC_SEL picks the bus clock or the
   pixel clock PLL; the selected set's post divider divides it (codes 0 to
@@ -303,6 +304,18 @@ i440BX board.
 - It reads the monitor's EDID by bit-banging GPIO_DVI_DDC, not
   GPIO_VGA_DDC.
 - The system BIOS sets modes 3 and 12h only; POST makes no VBE call.
+
+### Video BIOS (Radeon 7200 AGP, 113-70702-100)
+
+Traced from power-on to "DISK BOOT FAILURE" on an i440BX board, the card
+in the AGP slot.
+
+- The delay routine is the 7000's (c000:62b7): about 235 ms of 1 µs
+  waits on the PLL test counter.
+- Its memory init script (interpreter at c000:5e59) has two wait
+  opcodes on PLL CLK_PWRMGT_CNTL, each up to CX reads: 3 waits while
+  MC_BUSY [16] is set, 4 until DLL_READY [19] is set. With the bit
+  reading 0, opcode 4 ran out after 999 reads.
 
 ### Windows 98, Catalyst 6.2 (C5_30314.INF)
 

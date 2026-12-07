@@ -30,6 +30,13 @@
  *          R100 keeps at 124h, and its BIOS's delay routine is the same.
  *          Other codes count no clock until a trace shows them.
  *
+ *          CLK_PWRMGT_CNTL's MC_BUSY [16] and DLL_READY [19] are read
+ *          only [1]. The R100 BIOS's memory init script waits for
+ *          MC_BUSY clear and for DLL_READY set (opcodes 3 and 4, RE:
+ *          Radeon 7200 113-70702-100 @c000:5e9a), as the Linux COMBIOS
+ *          interpreter reads them [5]. Emulated memory has no DLL to lock
+ *          and no request in flight: DLL_READY reads 1 and MC_BUSY 0.
+ *
  *          Relevant literature:
  *
  *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
@@ -47,6 +54,10 @@
  *          [4] Linux drivers/gpu/drm/radeon/radeon_legacy_crtc.c
  *              (GPL-2.0), radeon_set_pll: the post divider codes, 5 for
  *              16.
+ *
+ *          [5] Linux drivers/gpu/drm/radeon/radeon_combios.c (GPL-2.0),
+ *              radeon_combios_asic_init's PLL table walk: MC_BUSY and
+ *              DLL_READY waits.
  *
  * Authors: Ali Mosavian
  *
@@ -257,15 +268,19 @@ static const ati_regs_block_t pll_blocks[] = {
 /* PPLL_CNTL resets with the PLL held in reset and asleep, its charge
    pump, VCO gain and duty cycle at 4, 4 and 1; PPLL_REF_DIV to 3Fh; the
    sets' feedback dividers to 1BBh, 1F2h, 1BBh and 1BBh, each dividing by
-   1 [1]. PLL_MASK_READ_B resets to 1 [1]. */
+   1 [1]. PLL_MASK_READ_B resets to 1 [1]. CLK_PWRMGT_CNTL's status bits
+   read the memory idle and its DLL locked. */
+#define CLK_PWRMGT_MC_BUSY   0x00010000
+#define CLK_PWRMGT_DLL_READY 0x00080000
 static const ati_regs_def_t pll_defs[] = {
-    { RADEON_PLL_PPLL_CNTL << 2,        0x00006403,             0x0007fff7       },
-    { RADEON_PLL_PPLL_REF_DIV << 2,     0x0000003f,             0x000303ff       },
-    { RADEON_PLL_PPLL_DIV_0 << 2,       0x000001bb,             0x000707ff       },
-    { (RADEON_PLL_PPLL_DIV_0 + 1) << 2, 0x000001f2,             0x000707ff       },
-    { (RADEON_PLL_PPLL_DIV_0 + 2) << 2, 0x000001bb,             0x000707ff       },
-    { (RADEON_PLL_PPLL_DIV_0 + 3) << 2, 0x000001bb,             0x000707ff       },
-    { RADEON_PLL_TEST_CNTL << 2,        RADEON_PLL_MASK_READ_B, PLL_TEST_CNTL_RW },
+    { RADEON_PLL_PPLL_CNTL << 2,        0x00006403,             0x0007fff7                                   },
+    { RADEON_PLL_PPLL_REF_DIV << 2,     0x0000003f,             0x000303ff                                   },
+    { RADEON_PLL_PPLL_DIV_0 << 2,       0x000001bb,             0x000707ff                                   },
+    { (RADEON_PLL_PPLL_DIV_0 + 1) << 2, 0x000001f2,             0x000707ff                                   },
+    { (RADEON_PLL_PPLL_DIV_0 + 2) << 2, 0x000001bb,             0x000707ff                                   },
+    { (RADEON_PLL_PPLL_DIV_0 + 3) << 2, 0x000001bb,             0x000707ff                                   },
+    { RADEON_PLL_TEST_CNTL << 2,        RADEON_PLL_MASK_READ_B, PLL_TEST_CNTL_RW                             },
+    { RADEON_PLL_CLK_PWRMGT_CNTL << 2,  CLK_PWRMGT_DLL_READY,   ~(CLK_PWRMGT_MC_BUSY | CLK_PWRMGT_DLL_READY) },
 };
 
 const ati_regs_table_t radeon_clock_pll = {

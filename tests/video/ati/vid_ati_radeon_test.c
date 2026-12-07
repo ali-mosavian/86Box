@@ -460,6 +460,22 @@ pll_wr(uint32_t index, uint32_t val)
     wr(RADEON_CLOCK_CNTL_DATA, val);
 }
 
+/* CLK_PWRMGT_CNTL's status bits, which the R100 BIOS's memory init script
+   waits on (opcodes 3 and 4, RE: 113-70702-100 @c000:5e9a): the memory
+   controller idle (MC_BUSY 0) and the memory DLL locked (DLL_READY 1).
+   Neither takes a write. */
+static void
+clk_pwrmgt_tests(void)
+{
+    open_decoded(NULL);
+    CHECK((pll_rd(RADEON_PLL_CLK_PWRMGT_CNTL) & 0x00090000) == 0x00080000);
+    pll_wr(RADEON_PLL_CLK_PWRMGT_CNTL, 0xffffffff);
+    CHECK((pll_rd(RADEON_PLL_CLK_PWRMGT_CNTL) & 0x00090000) == 0x00080000);
+    pll_wr(RADEON_PLL_CLK_PWRMGT_CNTL, 0);
+    CHECK((pll_rd(RADEON_PLL_CLK_PWRMGT_CNTL) & 0x00090000) == 0x00080000);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The pixel clock PLL as Catalyst 6.2's Windows 98 mode set programs it
    for 640x480 (trace): the pixel clock on the CPU clock, the atomic update
    enabled, PPLL_REF_DIV 5 and PPLL_DIV_3 38038h then 78038h, the update
@@ -1736,15 +1752,15 @@ trace_tests(void)
     open_decoded("1");
     nlines = 0;
     wr(0x3ff0, 7); /* an offset no guide names */
-    wr(RADEON_CLOCK_CNTL_INDEX, 0x14);
+    wr(RADEON_CLOCK_CNTL_INDEX, 0x1f); /* a PLL index no guide names */
     (void) rd(RADEON_CLOCK_CNTL_DATA);
     dev->lfb_mapping.write_b(LFB, 1, dev);
     dev->svga.video_out(0x3c2, 0x01, dev);
     wr(RADEON_BIOS_0_SCRATCH + 4, 0x48); /* declared: no gap */
     CHECK(logged("RADEON MMIO W [c000:00000042] off=3ff0 size=4 value=00000007 unclaimed\n"));
     CHECK(logged("RADEON MMIO W [c000:00000042] off=0014 size=4 value=00000048\n"));
-    CHECK(logged("RADEON MMIO W [c000:00000042] off=0008 size=4 value=00000014\n"));
-    CHECK(logged("RADEON PLL R [c000:00000042] index=14 size=4 value=00000000 unclaimed\n"));
+    CHECK(logged("RADEON MMIO W [c000:00000042] off=0008 size=4 value=0000001f\n"));
+    CHECK(logged("RADEON PLL R [c000:00000042] index=1f size=4 value=00000000 unclaimed\n"));
     CHECK(logged("RADEON MMIO R [c000:00000042] off=000c size=4 value=00000000\n"));
     CHECK(logged("RADEON VGA W [c000:00000042] port=3c2 size=1 value=01\n"));
     for (unsigned i = 0; i < nlines; i++)
@@ -1768,6 +1784,7 @@ main(void)
     ddc_tests();
     clock_tests();
     ppll_tests();
+    clk_pwrmgt_tests();
     memory_tests();
     surface_tests();
     display_tests();
