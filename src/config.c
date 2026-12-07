@@ -118,6 +118,9 @@ static int      cy;
 static int      cw;
 static int      ch;
 static ini_t    config;
+/* The machine's file as this process last read or wrote it: a save writes
+   only what changed since, so what others wrote in the meantime stays */
+static ini_t    config_written;
 static ini_t    global;
 static mutex_t *config_mutex = NULL;
 
@@ -3605,6 +3608,8 @@ config_load(void)
         scancode_config_map[i] = i;
 
     config = ini_read(cfg_path);
+    ini_close(config_written);
+    config_written = ini_copy(config);
 
     if (config == NULL) {
         config = ini_new();
@@ -5968,7 +5973,9 @@ config_save(void)
     store_app_settings();           /* The app's settings, or its own */
 #endif
 
-    ini_write(config, cfg_path);
+    ini_write_changes(config, config_written, cfg_path);
+    ini_close(config_written);
+    config_written = ini_copy(config);
 
     if (config_mutex)
         thread_release_mutex(config_mutex);
