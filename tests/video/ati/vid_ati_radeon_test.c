@@ -110,15 +110,21 @@ wr(uint32_t off, uint32_t val)
 }
 
 static void
-open_card(const device_t *card, const char *trace)
+open_sized_card(const device_t *card, const char *trace, int memory_mb)
 {
     if (trace)
         setenv("BOX_VIDEO_TRACE", trace, 1);
     else
         unsetenv("BOX_VIDEO_TRACE");
     nlines                = 0;
-    harness_cfg_memory_mb = 32;
+    harness_cfg_memory_mb = memory_mb;
     dev                   = card->init(card);
+}
+
+static void
+open_card(const device_t *card, const char *trace)
+{
+    open_sized_card(card, trace, 32);
 }
 
 static void
@@ -202,13 +208,98 @@ r100_agp_tests(void)
 }
 
 static void
-open_decoded_card(const device_t *card, const char *trace)
+decode_bars(void)
 {
-    open_card(card, trace);
     cfg_wr32(0x10, LFB);
     cfg_wr32(0x14, IO | 1);
     cfg_wr32(0x18, REGS);
     harness_pci_write(0, 0x04, 1, PCI_COMMAND_IO | PCI_COMMAND_MEM, dev);
+}
+
+static void
+open_decoded_card(const device_t *card, const char *trace)
+{
+    open_card(card, trace);
+    decode_bars();
+}
+
+/* The video BIOSes' memory sizing (Radeon 7200 113-70702-100 @c000:a2e2,
+   its table at c000:0349; the 7000's runs the same walk): for each of
+   the table's mappings, MEM_CNTL's byte at lane set to it, a pattern
+   every 2 MB of what it maps through MM_INDEX and MM_DATA; the first
+   whose patterns all read back sizes the channel, in MB. */
+static unsigned
+bios_sized_mb(uint32_t cntl, unsigned lane)
+{
+    static const uint8_t table[][2] = {
+        { 0x20, 0x2e },
+        { 0x20, 0xad },
+        { 0x10, 0x2d },
+        { 0x10, 0xa9 },
+        { 0x08, 0x29 },
+        { 0x08, 0xa5 },
+        { 0x08, 0x25 },
+        { 0x10, 0x8d },
+        { 0x08, 0x0d },
+        { 0x08, 0x89 },
+        { 0x04, 0x09 },
+    };
+
+    for (unsigned t = 0; t < sizeof(table) / sizeof(table[0]); t++) {
+        unsigned k;
+
+        wr(RADEON_MEM_CNTL, (cntl & ~(0xffu << (lane * 8))) | ((uint32_t) table[t][1] << (lane * 8)));
+        for (k = 0; k < table[t][0]; k++) {
+            wr(RADEON_MM_INDEX, RADEON_MM_APER | (k << 21));
+            wr(RADEON_MM_DATA, 0xaaaaaaaa + k * 0x11111111);
+        }
+        for (k = 0; k < table[t][0]; k++) {
+            wr(RADEON_MM_INDEX, RADEON_MM_APER | (k << 21));
+            if (rd(RADEON_MM_DATA) != 0xaaaaaaaa + k * 0x11111111)
+                break;
+        }
+        if (k == table[t][0])
+            return 2 * k;
+    }
+    return 0;
+}
+
+/* The memory MEM_CNTL's channels reach. The R100's BIOS sizes channel A
+   alone (MEM_CNTL as its init leaves it, 20002000h), then B alone
+   (MEM_USE_B_CH_ONLY), each holding half the board's memory, and writes
+   the sum to CONFIG_MEMSIZE: a board of 64 MB must size as 64, not as
+   two channels of 64 (T21: the driver then placed textures past the
+   memory). With both channels every address up to the memory's top is
+   its own. The RV100's one channel holds all of it. */
+static void
+mc_channel_tests(void)
+{
+    static const struct {
+        const device_t *card;
+        int             memory_mb;
+        unsigned        a_mb, b_mb;
+    } boards[] = {
+        { &ati_radeon7200_agp_device, 64, 32, 32 },
+        { &ati_radeon7200_agp_device, 32, 16, 16 },
+        { &ati_radeon7000_pci_device, 64, 64, 0  },
+        { &ati_radeon7000_pci_device, 32, 32, 0  },
+    };
+
+    for (unsigned i = 0; i < sizeof(boards) / sizeof(boards[0]); i++) {
+        const int r100 = boards[i].card == &ati_radeon7200_agp_device;
+
+        open_sized_card(boards[i].card, NULL, boards[i].memory_mb);
+        decode_bars();
+        CHECK(rd(RADEON_MEM_CNTL) == 0);
+        CHECK(bios_sized_mb(0x20002000, 1) == boards[i].a_mb);
+        if (r100) {
+            CHECK(bios_sized_mb(0x20000002 | (rd(RADEON_MEM_CNTL) & 0xff00), 3) == boards[i].b_mb);
+            /* Both channels: the first mapping's 64 MB of patterns read back
+               only where the board has 64 MB. */
+            CHECK(bios_sized_mb(0x2d002d01, 1) == (unsigned) boards[i].memory_mb);
+        }
+        boards[i].card->close(dev);
+    }
 }
 
 static void
@@ -224,16 +315,16 @@ register_tests(void)
     open_decoded(NULL);
 
     /* An unmodelled register keeps what is written, lane by lane. */
-    wr(0x0140, 0x12345678);
-    dev->mmio_mapping.write_b(REGS + 0x0141, 0xab, dev);
-    CHECK(rd(0x0140) == 0x1234ab78);
+    wr(0x0154, 0x12345678);
+    dev->mmio_mapping.write_b(REGS + 0x0155, 0xab, dev);
+    CHECK(rd(0x0154) == 0x1234ab78);
 
     /* MM_DATA reaches the register at MM_INDEX, or with MM_APER the video
        memory there. */
-    wr(RADEON_MM_INDEX, 0x0140);
+    wr(RADEON_MM_INDEX, 0x0154);
     CHECK(rd(RADEON_MM_DATA) == 0x1234ab78);
     wr(RADEON_MM_DATA, 0xcafef00d);
-    CHECK(rd(0x0140) == 0xcafef00d);
+    CHECK(rd(0x0154) == 0xcafef00d);
     wr(RADEON_MM_INDEX, RADEON_MM_APER | 0x100);
     wr(RADEON_MM_DATA, 0x44332211);
     dev->mmio_mapping.write_b(REGS + RADEON_MM_DATA + 2, 0x99, dev);
@@ -2348,6 +2439,7 @@ main(void)
 {
     config_tests();
     r100_agp_tests();
+    mc_channel_tests();
     register_tests();
     config_block_tests();
     ddc_tests();

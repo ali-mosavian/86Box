@@ -193,7 +193,8 @@
 typedef struct radeon_chip_t {
     uint8_t ati_rev;   /* CONFIG_CNTL.CFG_ATI_REV_ID */
     uint8_t pipes;     /* pixel pipelines */
-    uint8_t half_mode; /* MEM_CNTL bit 3 halves a 64-bit memory bus (RV100), else bit 0 doubles it */
+    uint8_t channels;  /* 64-bit memory channels, each with an equal share of the memory: the R100's A and B */
+    uint8_t half_mode; /* MEM_CNTL bit 3 halves the one channel's bus (RV100) */
     uint8_t tcl;       /* a TCL unit: the R100's; the RV100 has none */
 } radeon_chip_t;
 
@@ -365,6 +366,9 @@ double radeon_memory_clock_hz(const radeon_t *dev);
 extern const ati_regs_table_t radeon_mc_regs;
 void                          radeon_mc_read(radeon_t *dev, uint32_t addr, uint8_t *buf, uint32_t len);
 void                          radeon_mc_write(radeon_t *dev, uint32_t addr, const uint8_t *buf, uint32_t len);
+/* The video memory MEM_CNTL's channels reach, from the register's
+   reset value. */
+void radeon_mc_reset(radeon_t *dev);
 /* The bytes video memory moves in a memory clock, as MEM_CNTL and
    MEM_SDRAM_MODE_REG set its bus up. */
 double radeon_mc_bytes_per_clock(const radeon_t *dev);

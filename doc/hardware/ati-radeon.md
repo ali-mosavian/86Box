@@ -105,11 +105,17 @@ file and the PLL file; a register no table names keeps what is written.
 - **Memory controller.** MC_STATUS reads 7 (MEM_PWRUP_COMPL_A and _B,
   MC_IDLE): emulated memory needs no power-up time and nothing queues
   frame buffer requests yet. Boards read 7 when idle; the BIOS's memory
-  init waits for bits 0 and 1 after each SDRAM reset. The memory bus is
-  64 bits wide, halved by MEM_CNTL bit 3 on the RV100 and doubled by bit
-  0 on the R100, and moves two words a clock when MEM_SDRAM_MODE_REG bit
-  30 says DDR (Linux's r100_vram_get_type). The 7000's BIOS sets a 64-bit
-  DDR bus, 16 bytes a clock.
+  init waits for bits 0 and 1 after each SDRAM reset. Memory sits on
+  64-bit channels, each with an equal share: the R100 has two (A and B),
+  the RV100 one, whose bus MEM_CNTL bit 3 halves. MEM_CNTL bit 0 reaches
+  both of the R100's, else bit 1 picks B alone or A alone; every client
+  (the apertures, VGA, the engines, the display) sees what the reached
+  channels hold, repeated. MEM_CNTL is 0 at reset (M6 RRG p. 2-66), so
+  an R100 reaches channel A alone until the BIOS sets bit 0. The bus
+  moves two words a clock when MEM_SDRAM_MODE_REG bit 30 says DDR
+  (Linux's r100_vram_get_type). The 7000's BIOS sets a 64-bit DDR bus,
+  16 bytes a clock. Not modelled: a MEM_ADDR_MAPPING smaller than the
+  memory, and which bytes one channel alone holds.
 - **Engine time.** An engine draws an op when it gets it, and a time line
   says when the chip would have finished: the longer of its fragments
   over the pixel pipelines (one on the RV100, two on the R100, a fragment
@@ -384,6 +390,17 @@ in the AGP slot.
   opcodes on PLL CLK_PWRMGT_CNTL, each up to CX reads: 3 waits while
   MC_BUSY [16] is set, 4 until DLL_READY [19] is set. With the bit
   reading 0, opcode 4 ran out after 999 reads.
+- It sizes each memory channel alone (c000:a216): MEM_CNTL ORed with
+  20002000h, then for channel A (byte 141h) and, with MEM_USE_B_CH_ONLY,
+  channel B (byte 143h) it walks a table of (2 MB count, mapping) pairs
+  at c000:0349: 64 MB as 2Eh and ADh, 32 MB as 2Dh, A9h and 8Dh, 16 MB
+  as 29h, A5h, 25h, 0Dh and 89h, 8 MB as 09h. For each it writes
+  AAAAAAAAh + n·11111111h every 2 MB through MM_INDEX and takes the first
+  whose patterns all read back. CONFIG_MEMSIZE's high word gets the sum
+  of both channels' counts times 20h, and MEM_CNTL bit 0 is set when both
+  have memory. With each channel reaching the whole 64 MB it wrote 0800h
+  (128 MB), and the 7189 driver placed textures past the memory
+  (E6xxxxxxh); with half the memory a channel it writes 0400h.
 
 ### Windows 98, Catalyst 6.2 (C5_30314.INF)
 

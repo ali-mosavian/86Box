@@ -69,9 +69,11 @@
 /* The chips. The RV100 reports revision 1 in CONFIG_CNTL, as a Radeon
    7000's register dump shows [4]. No R100 dump is public: A13 (2), the
    last revision the drivers name, is modelled. The R100 has two pixel
-   pipelines, the RV100 one, each with three texture units [6][7]. */
-static const radeon_chip_t radeon_rv100 = { .ati_rev = 1, .pipes = 1, .half_mode = 1 };
-static const radeon_chip_t radeon_r100  = { .ati_rev = 2, .pipes = 2, .tcl = 1 };
+   pipelines, the RV100 one, each with three texture units [6][7]. The
+   R100's memory is 128 bits wide in two channels, the RV100's 64 in
+   one (vid_ati_radeon_mc.c). */
+static const radeon_chip_t radeon_rv100 = { .ati_rev = 1, .pipes = 1, .channels = 1, .half_mode = 1 };
+static const radeon_chip_t radeon_r100  = { .ati_rev = 2, .pipes = 2, .channels = 2, .tcl = 1 };
 
 static const video_timings_t timing_radeon_pci = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 20, .read_w = 20, .read_l = 21 };
 static const video_timings_t timing_radeon_agp = { .type = VIDEO_AGP, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 20, .read_w = 20, .read_l = 21 };
@@ -677,6 +679,7 @@ radeon_reset(void *priv)
     ati_trace_flush(&dev->trace);
     ati_regs_reset(&dev->regs);
     ati_regs_reset(&dev->pll);
+    radeon_mc_reset(dev);
     radeon_vga_decode_update(dev);
     radeon_clock_reset(dev);
     radeon_gpio_reset(dev);
