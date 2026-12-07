@@ -253,6 +253,19 @@ typedef struct radeon_t {
         int8_t                slot[3];      /* each texture unit's gfx3d texture; -1: none */
     } r3d;
 
+    /* The setup engine's vertex input: the arrays LOAD_VBPNTR loads,
+       and the vertices of the draw at hand (vid_ati_radeon_3d.c). */
+    struct {
+        struct radeon_array {
+            uint32_t addr;   /* vertex 0's */
+            uint8_t  size;   /* dwords a vertex */
+            uint8_t  stride; /* dwords from a vertex to the next */
+        } array[12];
+        uint8_t                 arrays;
+        struct radeon_vertex_t *vertex;
+        uint32_t                room; /* vertices vertex holds */
+    } vtx;
+
     struct {
         ati_palette_t     palette;
         ati_cursor_regs_t cur;

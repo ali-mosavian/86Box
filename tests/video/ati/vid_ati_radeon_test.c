@@ -1089,6 +1089,7 @@ twod_tests(void)
 #define R3D_COLOR 0x200000   /* RGB565 */
 #define R3D_DEPTH 0x300000   /* 16 bits */
 #define R3D_TEX   0x380000
+#define R3D_VTX   0x3c0000   /* vertex arrays */
 #define SE_D3D    0x2000aa3e /* Direct3D's SE_CNTL: both faces solid, Gouraud, round to even */
 #define SE_OGL    0x1b00aadf /* OpenGL's: its pixel centres and the viewport, CCW fronts, flat from the last */
 #define VF_TRIS   0x000001b4 /* a list of triangles of the packet's vertices, B, G, R, A packed */
@@ -1466,6 +1467,96 @@ threed_mixed_level_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* Corners (10, 10), (50, 10), (10, 50), (50, 50) at R3D_VTX, Direct3D
+   vertices in red, and a draw's VF_CNTL of a triangle list: its count,
+   its walk (1 indices, 2 a list), TCL. */
+#define VF_WALK(n)          ((n) << VF_WALK_SHIFT)
+#define VF_BUF(walk, count) (0x104u | VF_WALK(walk) | ((count) << VF_NUM_SHIFT))
+
+static void
+vbuf_open(void)
+{
+    static const float xy[4][2] = {
+        { 10, 10 },
+        { 50, 10 },
+        { 10, 50 },
+        { 50, 50 }
+    };
+
+    threed_open();
+    for (unsigned v = 0; v < 4; v++) {
+        const uint32_t d[6] = { fl(xy[v][0]), fl(xy[v][1]), fl(0.5f), fl(1.0f), 0xffff0000, 0xff000000 };
+
+        memcpy(&dev->svga.vram[R3D_VTX + v * sizeof(d)], d, sizeof(d));
+    }
+}
+
+/* The first triangle's pixels, and the second's, drawn red, or not. */
+static int
+halves(int first, int second)
+{
+    return (px(15, 15) == (first ? 0xf800 : 0)) && (px(45, 45) == (second ? 0xf800 : 0));
+}
+
+/* Vertex buffers [Mesa radeon_ioctl.c, Linux radeon_state.c]: the
+   arrays LOAD_VBPNTR loads feed DRAW_VBUF in order and DRAW_INDX by its
+   16-bit indices, the first in a dword's low half; two arrays make a
+   vertex of their parts one after the other; RNDR_GEN_INDX_PRIM reads
+   whole vertices at its own address, in order or by index. A TCL draw
+   draws nothing (not modelled). */
+static void
+threed_vertex_buffer_tests(void)
+{
+    const uint32_t one[]     = { 1, 6 | (6u << 8), FB + R3D_VTX };
+    const uint32_t list[]    = { VF_D3D, VF_BUF(2, 3) };
+    const uint32_t indexed[] = { VF_D3D, VF_BUF(1, 3), 0x00030001, 0x00000002 };
+    const uint32_t tcl[]     = { VF_D3D, VF_BUF(2, 3) | VF_TCL };
+    const uint32_t gen[]     = { FB + R3D_VTX, 4, VF_D3D, VF_BUF(2, 3) };
+    const uint32_t gen_ind[] = { FB + R3D_VTX, 4, VF_D3D, VF_BUF(1, 3), 0x00030001, 0x00000002 };
+    uint32_t       two[4];
+
+    vbuf_open();
+    packet3(0x2f, 3, one);
+    packet3(0x28, 2, list);
+    CHECK(halves(1, 0));
+    ati_radeon7000_pci_device.close(dev);
+
+    vbuf_open();
+    packet3(0x2f, 3, one);
+    packet3(0x2a, 4, indexed);
+    CHECK(halves(0, 1));
+    ati_radeon7000_pci_device.close(dev);
+
+    /* positions (four dwords) and colours (two) apart */
+    vbuf_open();
+    for (unsigned v = 0; v < 3; v++) {
+        memcpy(&dev->svga.vram[R3D_VTX + 0x1000 + v * 16], &dev->svga.vram[R3D_VTX + v * 24], 16);
+        memcpy(&dev->svga.vram[R3D_VTX + 0x2000 + v * 8], &dev->svga.vram[R3D_VTX + v * 24 + 16], 8);
+    }
+    memset(&dev->svga.vram[R3D_VTX], 0, 4 * 24);
+    two[0] = 2;
+    two[1] = 4 | (4u << 8) | (2u << 16) | (2u << 24);
+    two[2] = FB + R3D_VTX + 0x1000;
+    two[3] = FB + R3D_VTX + 0x2000;
+    packet3(0x2f, 4, two);
+    packet3(0x28, 2, list);
+    CHECK(halves(1, 0));
+    ati_radeon7000_pci_device.close(dev);
+
+    vbuf_open();
+    packet3(0x23, 4, gen);
+    CHECK(halves(1, 0));
+    packet3(0x23, 6, gen_ind);
+    CHECK(halves(1, 1));
+    ati_radeon7000_pci_device.close(dev);
+
+    vbuf_open();
+    packet3(0x2f, 3, one);
+    packet3(0x28, 2, tcl);
+    CHECK(halves(0, 0) && (rd(RADEON_CP_RB_RPTR) == ring_end));
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The setup engine's 1/W reaches a unit as its own W: a quad at W 4 has
    each texel where W 1 puts it under TXFORMAT's PERSPECTIVE_ENABLE, which
    both Catalyst drivers set on every unit (traces); without it the unit
@@ -1579,6 +1670,7 @@ main(void)
     threed_mixed_level_tests();
     threed_level_tests();
     threed_perspective_tests();
+    threed_vertex_buffer_tests();
     trace_tests();
     printf("ATI Radeon 7000 PCI: %u failures\n", failures);
     return failures != 0;

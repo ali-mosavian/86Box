@@ -144,7 +144,9 @@
 /* The packets' VF_CNTL and SE_VF_CNTL. */
 #define VF_PRIM_MASK  0x0000000f
 #define VF_WALK_SHIFT 4          /* 1 indices, 2 a vertex list, 3 the packet's own vertices */
+#define VF_WALK_IND   1
 #define VF_COLOR_RGBA 0x00000040 /* a packed colour's bytes R, G, B, A; else B, G, R, A */
+#define VF_TCL        0x00000200 /* the TCL transforms and lights the vertices */
 #define VF_NUM_SHIFT  16
 
 /* PP_CNTL */

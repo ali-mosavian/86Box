@@ -41,8 +41,16 @@
  *            800x600 at a pitch of 832 with 1976; it sends a mask of
  *            FFFFFFFFh over a whole buffer too, which leaves its depth.
  *          - WAIT_FOR_IDLE (26h): the engines are idle between packets.
- *          - 3D_LOAD_VBPNTR (2Fh): kept for the vertex buffer draws,
- *            which no traced driver sends.
+ *          - 3D_LOAD_VBPNTR (2Fh): up to 12 vertex arrays, each its
+ *            dwords a vertex, its stride and its address [2][4].
+ *          - 3D_DRAW_VBUF (28h) and 3D_DRAW_INDX (2Ah): VTX_FMT,
+ *            VF_CNTL, DRAW_INDX's 16-bit indices; the vertices those
+ *            arrays hold, a vertex each array's part one after the
+ *            other [4].
+ *          - 3D_RNDR_GEN_INDX_PRIM (23h): the address of whole
+ *            vertices, their count, VTX_FMT, VF_CNTL, the indices [2][4].
+ *            Mesa sends it for the older DRM, the others for the newer.
+ *            Catalyst on Windows 98 sends none of them (traces).
  *
  *          Textures lie as Catalyst lays them out (traces): the levels
  *          one after another from TXOFFSET, a level macro tiled while
@@ -67,6 +75,12 @@
  *              (radeonFrontFace) and radeon_mipmap_tree.c (the texture
  *              row alignment).
  *
+ *          [4] Mesa, src/mesa/drivers/dri/radeon/radeon_ioctl.c
+ *              (radeonEmitAOS, radeonEmitVbufPrim and
+ *              radeonAllocEltsOpenEnded) and radeon_sanity.c; Linux
+ *              radeon_state.c (radeon_check_and_fixup_packet3, the
+ *              dispatch of vertices and indices).
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -74,6 +88,7 @@
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 #include <86box/86box.h>
@@ -86,11 +101,16 @@
 #include <86box/plat_unused.h>
 #include "vid_ati_radeon_3d.h"
 
+#define OP_RNDR_GEN_INDX 0x23 /* 3D_RNDR_GEN_INDX_PRIM */
 #define OP_WAIT_FOR_IDLE 0x26
 #define OP_DRAW_ATI      0x25 /* Catalyst's: 3D_DRAW_IMMD's layout */
+#define OP_DRAW_VBUF     0x28
 #define OP_DRAW_IMMD     0x29
+#define OP_DRAW_INDX     0x2a
 #define OP_LOAD_VBPNTR   0x2f
 #define OP_CLEAR_ZMASK   0x32
+
+#define VERTEX_DWORDS    64 /* more than the longest vertex format's */
 
 #define ZMASK_TILE       16 /* pixels a side, RV100 */
 #define ZMASK_TILE_UNIT  32 /* CLEAR_ZMASK's first tile, a tile */
@@ -505,32 +525,105 @@ assemble(radeon_t *dev, unsigned prim, const radeon_vertex_t *v, uint32_t n)
     }
 }
 
-/* A draw of the packet's own vertices: VTX_FMT, VF_CNTL, then each
-   vertex. As many as the packet holds draw. */
-static void
-draw_immediate(radeon_t *dev, const uint32_t *pl, uint32_t n)
+/* Where a draw's vertices lie: the packet's own dwords, a vertex after
+   the other, or arrays in memory, a vertex the parts of each array at
+   the index times its stride, one after another. */
+typedef struct source_t {
+    const uint32_t            *own; /* NULL: the arrays */
+    uint32_t                   dwords;
+    const struct radeon_array *array;
+    unsigned                   arrays;
+} source_t;
+
+/* Vertex index's size dwords into d; 0 past the packet's own. Dwords
+   the arrays do not give read 0 (modelled). */
+static int
+fetch(radeon_t *dev, const source_t *src, uint32_t index, uint32_t size, uint32_t *d)
 {
-    static radeon_vertex_t v[RADEON_CP_PAYLOAD / 3];
-    uint32_t               fmt;
-    uint32_t               cntl;
-    uint32_t               size;
-    uint32_t               count;
+    uint32_t at = 0;
 
-    if (n < 2)
-        return;
-    fmt   = pl[0];
-    cntl  = pl[1];
-    size  = vertex_dwords(fmt);
-    count = MIN(cntl >> VF_NUM_SHIFT, (n - 2) / size);
-    if (!count || !radeon_gfx3d_begin(dev))
-        return;
-    for (uint32_t i = 0; i < count; i++) {
-        float w;
-
-        decode(fmt, !!(cntl & VF_COLOR_RGBA), &pl[2 + i * size], &v[i], &w);
-        transform(dev, &v[i], w);
+    if (src->own) {
+        if (((uint64_t) index + 1) * size > src->dwords)
+            return 0;
+        memcpy(d, &src->own[index * size], size * 4);
+        return 1;
     }
-    assemble(dev, cntl & VF_PRIM_MASK, v, count);
+    memset(d, 0, size * 4);
+    for (unsigned a = 0; (a < src->arrays) && (at < size); a++) {
+        const struct radeon_array *r = &src->array[a];
+        const uint32_t             n = MIN(r->size, size - at);
+
+        radeon_mc_read(dev, r->addr + index * r->stride * 4, (uint8_t *) &d[at], n * 4);
+        at += n;
+    }
+    return 1;
+}
+
+/* Room for count vertices. */
+static int
+room(radeon_t *dev, uint32_t count)
+{
+    radeon_vertex_t *v;
+
+    if (count <= dev->vtx.room)
+        return 1;
+    v = realloc(dev->vtx.vertex, count * sizeof(*v));
+    if (!v)
+        return 0;
+    dev->vtx.vertex = v;
+    dev->vtx.room   = count;
+    return 1;
+}
+
+/* A draw of VF_CNTL's count of vertices of format fmt from src, walking
+   up from vertex 0, or by the 16-bit indices at idx, two a dword, the
+   first in the low half [1][2]. As many as can be read draw. A TCL draw
+   does not (not modelled). */
+static void
+draw(radeon_t *dev, uint32_t fmt, uint32_t cntl, const source_t *src, const uint32_t *idx, uint32_t idx_dwords)
+{
+    const uint32_t size    = vertex_dwords(fmt);
+    const int      indexed = ((cntl >> VF_WALK_SHIFT) & 3) == VF_WALK_IND;
+    uint32_t       count   = cntl >> VF_NUM_SHIFT;
+    uint32_t       d[VERTEX_DWORDS];
+    uint32_t       i;
+
+    if (indexed)
+        count = MIN(count, idx_dwords * 2);
+    if (!count || (cntl & VF_TCL) || (size > VERTEX_DWORDS) || !room(dev, count) || !radeon_gfx3d_begin(dev))
+        return;
+    for (i = 0; i < count; i++) {
+        const uint32_t index = indexed ? ((idx[i >> 1] >> (16 * (i & 1))) & 0xffff) : i;
+        float          w;
+
+        if (!fetch(dev, src, index, size, d))
+            break;
+        decode(fmt, !!(cntl & VF_COLOR_RGBA), d, &dev->vtx.vertex[i], &w);
+        transform(dev, &dev->vtx.vertex[i], w);
+    }
+    assemble(dev, cntl & VF_PRIM_MASK, dev->vtx.vertex, i);
+}
+
+/* 3D_LOAD_VBPNTR: the array count, then for each pair of arrays a dword
+   of their sizes and strides (7:0 and 15:8 the first's, 23:16 and 31:24
+   the second's) and their addresses [1][2]. */
+static void
+load_arrays(radeon_t *dev, const uint32_t *pl, uint32_t n)
+{
+    const unsigned want = n ? MIN(pl[0] & 0x3fff, sizeof(dev->vtx.array) / sizeof(dev->vtx.array[0])) : 0;
+    unsigned       k;
+
+    for (k = 0; k < want; k++) {
+        const uint32_t at    = 1 + 3 * (k >> 1);
+        const unsigned shift = 16 * (k & 1);
+
+        if ((at + 1 + (k & 1)) >= n)
+            break;
+        dev->vtx.array[k].size   = (uint8_t) (pl[at] >> shift);
+        dev->vtx.array[k].stride = (uint8_t) (pl[at] >> (shift + 8));
+        dev->vtx.array[k].addr   = pl[at + 1 + (k & 1)];
+    }
+    dev->vtx.arrays = (uint8_t) k;
 }
 
 /* Z-mask tiles first to first + count marked with mask: a cleared tile's
@@ -564,13 +657,40 @@ radeon_3d_packet3(radeon_t *dev, uint32_t hdr, const uint32_t *pl, uint32_t coun
     switch (ATI_PM4_T3_OPCODE(hdr)) {
         case OP_DRAW_ATI:
         case OP_DRAW_IMMD:
-            draw_immediate(dev, pl, count);
+            /* VTX_FMT, VF_CNTL, the vertices */
+            if (count >= 2) {
+                const source_t own = { &pl[2], count - 2, NULL, 0 };
+
+                draw(dev, pl[0], pl[1], &own, NULL, 0);
+            }
+            return 1;
+        case OP_DRAW_VBUF:
+        case OP_DRAW_INDX:
+            /* VTX_FMT, VF_CNTL, DRAW_INDX's indices; LOAD_VBPNTR's arrays */
+            if (count >= 2) {
+                const source_t arrays = { NULL, 0, dev->vtx.array, dev->vtx.arrays };
+
+                draw(dev, pl[0], pl[1], &arrays, &pl[2], count - 2);
+            }
+            return 1;
+        case OP_RNDR_GEN_INDX:
+            /* the vertices' address, their count, VTX_FMT, VF_CNTL, the
+               indices: an array of whole vertices */
+            if (count >= 4) {
+                const uint8_t             size  = (uint8_t) vertex_dwords(pl[2]);
+                const struct radeon_array whole = { pl[0], size, size };
+                const source_t            array = { NULL, 0, &whole, 1 };
+
+                draw(dev, pl[2], pl[3], &array, &pl[4], count - 4);
+            }
+            return 1;
+        case OP_LOAD_VBPNTR:
+            load_arrays(dev, pl, count);
             return 1;
         case OP_CLEAR_ZMASK:
             clear_zmask(dev, pl, count);
             return 1;
         case OP_WAIT_FOR_IDLE:
-        case OP_LOAD_VBPNTR:
             return 1;
         default:
             return 0;
@@ -581,6 +701,9 @@ void
 radeon_3d_close(radeon_t *dev)
 {
     radeon_gfx3d_close(dev);
+    free(dev->vtx.vertex);
+    dev->vtx.vertex = NULL;
+    dev->vtx.room   = 0;
 }
 
 unsigned

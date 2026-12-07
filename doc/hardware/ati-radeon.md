@@ -157,7 +157,13 @@ file and the PLL file; a register no table names keeps what is written.
     the depth of its tiles with RB3D_DEPTHCLEARVALUE: on the RV100 [0]
     is the first 16×16 tile times 32, [1] the tile count, row by row
     across the depth pitch, [2] the mask (0 clears, others leave it).
-    WAIT_FOR_IDLE (26h) and LOAD_VBPNTR (2Fh) are taken.
+    WAIT_FOR_IDLE (26h) is taken. Vertex buffers, after Mesa and the
+    Linux DRM: LOAD_VBPNTR (2Fh) loads up to 12 arrays (a vertex's
+    dwords, the stride, the address); DRAW_VBUF (28h) draws their
+    vertices in order and DRAW_INDX (2Ah) by its 16-bit indices, the
+    first in a dword's low half, a vertex each array's part one after
+    the other; RNDR_GEN_INDX_PRIM (23h) gives its own address of whole
+    vertices, their count, then VTX_FMT, VF_CNTL and any indices.
   - Setup: X, Y and Z are divided by W unless SE_COORD_FMT says they come
     divided; W0 is 1/W unless W0_IS_NOT_1_OVER_W0. SE_CNTL applies the
     viewport, snaps X and Y (ROUND_MODE, ROUND_PREC), picks the pixel
@@ -198,8 +204,9 @@ file and the PLL file; a register no table names keeps what is written.
     place S3TC blocks); the last rows of a level its tiles pad, past
     the span gfx3d gives an order; textures outside video memory; HyperZ (the
     depth stays in rows); depth fog; stipple, RB3D_ROPCNTL, colour keys;
-    DOT3 into alpha; vertex buffers and indices; occlusion counts
-    (ZPASS); the TCL, whose registers keep what is written.
+    DOT3 into alpha; occlusion counts (ZPASS); the TCL, whose registers
+    keep what is written, and a draw with VF_CNTL's TCL_ENABLE, which
+    draws nothing.
 - **Primary display.** With CRTC_EXT_DISP_EN clear the VGA core drives
   the display, clocked by the PPLL once VCLK_ECP_CNTL selects it. Set, the
   CRTC scans CRTC_PITCH × 8 pixels a line of CRTC_PIX_WIDTH's format (4,
