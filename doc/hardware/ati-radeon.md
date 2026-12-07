@@ -732,6 +732,29 @@ installed the driver) to shutdown.
   Direct3D 7 cube's 256x256 ARGB1555 texture there, in rows (TXOFFSET
   E884D000h, TXFORMAT 80008803h).
 
+### Windows XP SP3, Catalyst 6.11 and 6.13.3276
+
+Catalyst 6.11 (8.252, ati2mtag 6.14.10.6614) traced on both boards from
+the install to the desktop; 6.13.3276 on the 7200.
+
+- 6.11 installs from its own INF on the 7000 and the 7200, and on the
+  7200 also the WDM MVD codec and Rage Theater video devices. Both
+  boards come up at 800x600. 6.13.3276 matches the 7200 only by its
+  subsystem ID (SUBSYS_001A1002) and comes up at 640x480.
+- Its 2D packets are the in-box driver's plus TRANS_BITBLT (9Ch, a
+  colour-keyed blit, GMC 02CC36FBh); it pads indirect buffers with
+  NOP (10h) packets of up to 1567 dwords.
+- The menu fade (GDI AlphaBlend) goes through the 3D engine: one
+  textured quad per step (25h, 14 dwords), from an ARGB8888 texture
+  with NON_POWER2 (TXFORMAT 86h, TEX_SIZE 017Fh x 006Fh) onto the
+  desktop with blending on (RB3D_CNTL 1801h, PP_CNTL 1012h). The
+  constant alpha is PP_TFACTOR_0 [31:24], one step per frame from 01h
+  up.
+- At start the miniport reads the panel (FP, LVDS, TMDS), CRTC2 and
+  TV-out registers that the CRT-only boards lack; they read 0, as off.
+- DxDiag's DirectDraw and Direct3D 7, 8 and 9 tests pass on both
+  boards under 6.11 and on the 7200 under 6.13.3276.
+
 ### Linux, Debian 6.0 (KMS, Mesa 7.7.1 R100 DRI)
 
 Traced on the Radeon 7200 AGP through Quake III's demo four at
