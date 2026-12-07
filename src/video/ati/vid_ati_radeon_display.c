@@ -54,6 +54,15 @@
  *          parity. Vertical blank, vertical sync and the CRTC_VLINE line
  *          latch GEN_INT_STATUS's events.
  *
+ *          CRTC_EN clear holds the extended CRTC in reset, its counters
+ *          stopped [1]: it latches no raster events and counts no frames.
+ *          The core still needs a raster for the blank screen, and the
+ *          timing registers may hold anything meanwhile: Linux's X server
+ *          (UMS) selects the extended CRTC with CRTC_EN clear while they
+ *          still hold their reset zeros, the console being VGA text, and
+ *          read as a 1x1 frame its vertical blank interrupt came every 2
+ *          us. So the core gets a fixed 640x480 raster at 60 Hz.
+ *
  *          The DAC's comparators report a load on each forced channel
  *          while DAC_EXT_CNTL forces data and DAC_CMP_EN is set: the
  *          board's monitor is on the primary DAC [2]. DAC_PDWN blanks the
@@ -184,6 +193,23 @@ extended(const radeon_t *dev)
 {
     return !!(stored(dev, RADEON_CRTC_GEN_CNTL) & RADEON_CRTC_EXT_DISP_EN);
 }
+
+/* CRTC_EN clear: the extended CRTC is held in reset [1]. */
+static int
+crtc_held(const radeon_t *dev)
+{
+    return extended(dev) && !(stored(dev, RADEON_CRTC_GEN_CNTL) & CRTC_EN);
+}
+
+/* The raster the core keeps while the CRTC is held: VESA 640x480 at 60
+   Hz, as Catalyst 6.2 programs it. */
+static const ati_crtc_timing_t held_timing = {
+    .h_total_disp    = 0x004f0063,
+    .h_sync_strt_wid = 0x008c0290,
+    .v_total_disp    = 0x01df020c,
+    .v_sync_strt_wid = 0x008201e9,
+};
+#define HELD_PIXEL_HZ 25175000.0
 
 static uint32_t
 color(uint32_t rgb)
@@ -394,18 +420,22 @@ radeon_recalctimings(svga_t *svga)
     }
 
     ati_crtc_extended(svga);
-    t.h_total_disp    = stored(dev, RADEON_CRTC_H_TOTAL_DISP);
-    t.h_sync_strt_wid = stored(dev, RADEON_CRTC_H_TOTAL_DISP + 4);
-    t.v_total_disp    = stored(dev, RADEON_CRTC_H_TOTAL_DISP + 8);
-    t.v_sync_strt_wid = stored(dev, RADEON_CRTC_H_TOTAL_DISP + 12);
-    t.dbl_scan        = !!(gen & CRTC_DBL_SCAN_EN);
-    t.interlace       = !!(gen & CRTC_INTERLACE_EN);
+    if (crtc_held(dev))
+        t = held_timing;
+    else {
+        t.h_total_disp    = stored(dev, RADEON_CRTC_H_TOTAL_DISP);
+        t.h_sync_strt_wid = stored(dev, RADEON_CRTC_H_TOTAL_DISP + 4);
+        t.v_total_disp    = stored(dev, RADEON_CRTC_H_TOTAL_DISP + 8);
+        t.v_sync_strt_wid = stored(dev, RADEON_CRTC_H_TOTAL_DISP + 12);
+        t.dbl_scan        = !!(gen & CRTC_DBL_SCAN_EN);
+        t.interlace       = !!(gen & CRTC_INTERLACE_EN);
+    }
     ati_crtc_geometry(svga, &radeon_crtc_layout, &t);
     svga->hdisp *= 8;
 
     /* A PPLL with a stopped divider gives no clock; the line timer keeps
        the reference's (modelled). */
-    hz = radeon_pixel_clock_hz(dev);
+    hz = crtc_held(dev) ? HELD_PIXEL_HZ : radeon_pixel_clock_hz(dev);
     if (hz < 1000000.0)
         hz = dev->ref_freq_hz;
     svga->clock = (cpuclock * (double) (1ULL << 32)) / hz;
@@ -488,6 +518,8 @@ radeon_vblank_start(svga_t *svga)
 {
     radeon_t *dev = (radeon_t *) svga->priv;
 
+    if (crtc_held(dev))
+        return;
     dev->disp.vblank_save = 1;
     /* The overlay's double-buffered fields, before the interrupt, so a
        driver woken by it sees them in force. */
@@ -501,8 +533,10 @@ radeon_vsync(svga_t *svga)
     radeon_t *dev   = (radeon_t *) svga->priv;
     const int vline = (int) (stored(dev, RADEON_CRTC_VLINE_CRNT_VLINE) & CRTC_VLINE);
 
-    dev->disp.frame = (dev->disp.frame + 1) & CRTC_FRAME_COUNT;
-    radeon_irq_raise(dev, RADEON_INT_VSYNC);
+    if (!crtc_held(dev)) {
+        dev->disp.frame = (dev->disp.frame + 1) & CRTC_FRAME_COUNT;
+        radeon_irq_raise(dev, RADEON_INT_VSYNC);
+    }
     radeon_clock_vsync(dev);
     offset_take(dev);
     sources_land(dev);
@@ -513,7 +547,7 @@ radeon_vsync(svga_t *svga)
         svga->y_add                       = (int) dev->disp.top;
     }
     /* CRTC_VLINE's event, a line after this one; never past the total. */
-    if ((svga->vtotal > 1) && (vline < svga->vtotal)) {
+    if (!crtc_held(dev) && (svga->vtotal > 1) && (vline < svga->vtotal)) {
         int lines = vline - svga->vsyncstart;
 
         if (lines <= 0)
@@ -522,10 +556,14 @@ radeon_vsync(svga_t *svga)
     }
 }
 
+/* The line timer armed before the CRTC was held raises nothing. */
 static void
 radeon_vline(void *priv)
 {
-    radeon_irq_raise((radeon_t *) priv, RADEON_INT_VLINE);
+    radeon_t *dev = (radeon_t *) priv;
+
+    if (!crtc_held(dev))
+        radeon_irq_raise(dev, RADEON_INT_VLINE);
 }
 
 /* ------------------------------------------------------------------ */

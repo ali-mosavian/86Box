@@ -810,6 +810,50 @@ i2c_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* CRTC_EN clear holds the CRTC in reset: its counters stop, so it raises
+   no vertical blank, sync or line events and counts no frames, and the
+   core keeps a blank 640x480 raster whatever the timing registers hold.
+   Linux's X server (xf86-video-ati, UMS) writes CRTC_GEN_CNTL 05000000h
+   and CRTC_EXT_CNTL 700h while the timing registers still hold their
+   reset zeros; read as a 1x1 frame, the vertical blank interrupt it had
+   enabled came every 2 us (trace). */
+static void
+crtc_reset_tests(void)
+{
+    const uint32_t raster = RADEON_INT_VBLANK | RADEON_INT_VLINE | RADEON_INT_VSYNC;
+    uint32_t       frame;
+
+    open_decoded(NULL);
+    wr(RADEON_CRTC_H_TOTAL_DISP, 0x004f0063);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 4, 0x008c0290);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 8, 0x01df020c);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 12, 0x008201e9);
+    wr(RADEON_CRTC_GEN_CNTL, 0x03000200);
+    wr(RADEON_GEN_INT_STATUS, RADEON_INT_EVENTS);
+    wr(RADEON_GEN_INT_CNTL, RADEON_INT_VBLANK);
+    dev->svga.vblank_start(&dev->svga);
+    CHECK((rd(RADEON_GEN_INT_STATUS) & RADEON_INT_VBLANK) && harness_irq_level);
+    wr(RADEON_GEN_INT_STATUS, raster);
+
+    wr(RADEON_CRTC_GEN_CNTL, 0x05000000);
+    wr(RADEON_CRTC_EXT_CNTL, 0x00000700);
+    for (uint32_t r = 0; r < 4; r++)
+        wr(RADEON_CRTC_H_TOTAL_DISP + 4 * r, 0);
+    CHECK(dev->svga.htotal == 100 && dev->svga.vtotal == 525 && dev->svga.dispend == 480);
+    CHECK(dev->svga.render == svga_render_blank);
+    frame = rd(RADEON_CRTC_CRNT_FRAME);
+    dev->svga.vblank_start(&dev->svga);
+    dev->svga.vsync_callback(&dev->svga);
+    CHECK(!(rd(RADEON_GEN_INT_STATUS) & raster) && !harness_irq_level);
+    CHECK(rd(RADEON_CRTC_CRNT_FRAME) == frame && !timer_is_on(&dev->disp.vline_timer));
+
+    /* Running again, it raises them again. */
+    wr(RADEON_CRTC_GEN_CNTL, 0x03000200);
+    dev->svga.vblank_start(&dev->svga);
+    CHECK((rd(RADEON_GEN_INT_STATUS) & RADEON_INT_VBLANK) && harness_irq_level);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The primary display as Catalyst 6.2's Windows 98 driver sets its
    640x480 8 bpp desktop (trace): video memory at E0000000h, the tiled
    desktop at 118000h with a 768-byte pitch, an 8-bit DAC, a border of a
@@ -3340,6 +3384,7 @@ main(void)
     memory_tests();
     surface_tests();
     display_tests();
+    crtc_reset_tests();
     overlay_tests();
     irq_tests();
     address_space_tests();
