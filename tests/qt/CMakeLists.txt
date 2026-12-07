@@ -304,6 +304,15 @@ if(APPLE)
     target_link_libraries(frame_fullscreen_tests PRIVATE Qt6::Gui Qt6::Qml Qt6::Test GTest::gtest "-framework AppKit")
     add_test(NAME MachineUi.FrameFullScreen COMMAND frame_fullscreen_tests)
 
+    # The merged frame on macOS's own windows; none is shown
+    add_executable(window_frame_mac_tests window_frame_mac_test.mm ${CMAKE_SOURCE_DIR}/src/qt/quick/qt_quick_windowframe.cpp
+        ${CMAKE_SOURCE_DIR}/src/qt/quick/qt_quick_windowframe_frameless.cpp ${CMAKE_SOURCE_DIR}/src/qt/quick/qt_quick_windowframe_macos.mm
+        ${CMAKE_SOURCE_DIR}/src/qt/quick/qt_quick_framepolicy.cpp)
+    target_include_directories(window_frame_mac_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt/quick)
+    set_target_properties(window_frame_mac_tests PROPERTIES AUTOMOC ON)
+    target_link_libraries(window_frame_mac_tests PRIVATE Qt6::Gui Qt6::Qml GTest::gtest "-framework AppKit")
+    add_test(NAME WindowFrame.Mac COMMAND window_frame_mac_tests)
+
     # The menu bar's Window and Help menus, given to the system
     add_executable(menu_roles_tests menu_roles_test.mm ${CMAKE_SOURCE_DIR}/src/qt/quick/qt_quick_menuroles.cpp
         ${CMAKE_SOURCE_DIR}/src/qt/quick/qt_quick_menuroles_macos.mm)

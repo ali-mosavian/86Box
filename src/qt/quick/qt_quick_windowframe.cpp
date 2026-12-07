@@ -45,19 +45,25 @@ pretendedDesktop()
     return desktop;
 }
 
-/* The piece that merges on this platform, or none where it cannot */
+/* The system's piece that merges, or none where it cannot: macOS's needs
+   AppKit's windows, as Windows' will its own; elsewhere any window can go
+   without a frame */
 NativeFrame *
-mergedFrame(QWindow *window, bool tall, const FramePolicy::Desktop &desktop)
+mergedFrame(QWindow *window, bool tall, Host::System system, const FramePolicy::Desktop &desktop)
 {
-    const QString platform = QGuiApplication::platformName();
-#ifdef Q_OS_MACOS
-    if (platform == QLatin1String("cocoa"))
-        return makeMacFrame(window, tall);
-#endif
     Q_UNUSED(tall)
-    /* Windows needs a piece of its own, to keep its frame's ways */
-    if (platform == QLatin1String("windows"))
-        return nullptr;
+    switch (system) {
+        case Host::System::MacOS:
+#ifdef Q_OS_MACOS
+            return makeMacFrame(window, tall);
+#else
+            return nullptr;
+#endif
+        case Host::System::Windows:
+            return nullptr;
+        case Host::System::Other:
+            break;
+    }
     return makeFramelessFrame(window, desktop);
 }
 
@@ -94,7 +100,7 @@ NativeFrame::of(QWindow *window, bool tall)
     /* A merged frame where the policy wants one and the system's piece
        starts; the system's otherwise */
     if (FramePolicy::merged(choice, system, desktop, true)) {
-        if (NativeFrame *merged = mergedFrame(window, tall, desktop))
+        if (NativeFrame *merged = mergedFrame(window, tall, system, desktop))
             return merged;
     }
     return new NativeFrame(window);

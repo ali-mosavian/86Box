@@ -361,7 +361,8 @@ target_include_directories(bbquick PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # Its headers use Qt Quick and Qt Svg types
 target_link_libraries(bbquick PUBLIC Qt6::Qml Qt6::Quick Qt6::Svg PRIVATE Qt6::QuickControls2)
 if(APPLE)
-    target_sources(bbquick PRIVATE qt_quick_appfront_macos.mm qt_quick_framefullscreen_macos.mm qt_quick_menuroles_macos.mm)
+    target_sources(bbquick PRIVATE qt_quick_appfront_macos.mm qt_quick_framefullscreen_macos.mm qt_quick_menuroles_macos.mm
+        qt_quick_windowframe_macos.mm qt_quick_appkit.hpp)
     target_link_libraries(bbquick PRIVATE "-framework AppKit")
 endif()
 
