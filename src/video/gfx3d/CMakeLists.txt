@@ -17,6 +17,7 @@
 #
 
 add_library(gfx3d OBJECT
+    gfx3d_clip.c
     gfx3d_compose.c
     gfx3d_format.c
     gfx3d_guard.c

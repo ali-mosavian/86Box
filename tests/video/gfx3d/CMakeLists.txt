@@ -33,6 +33,8 @@ gfx3d_test(gfx3d_tests gfx3d_test.c)
 add_test(NAME Gfx3D COMMAND gfx3d_tests)
 gfx3d_test(gfx3d_blit_tests gfx3d_blit_test.c)
 add_test(NAME Gfx3D.Blit COMMAND gfx3d_blit_tests)
+gfx3d_test(gfx3d_clip_tests gfx3d_clip_test.c)
+add_test(NAME Gfx3D.Clip COMMAND gfx3d_clip_tests)
 # the blitter's throughput, run by hand
 gfx3d_test(gfx3d_blit_bench gfx3d_blit_bench.c)
 

@@ -1847,6 +1847,24 @@ typedef void (*gfx3d_span_t)(void *priv, int y, int x0, int x1);
 extern void gfx3d_walk_triangle(const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2,
                                 int clip_top, int clip_bottom, float pixel_center, gfx3d_span_t span, void *priv);
 
+/* A plane of clip space: a vertex (x, y, z, w) is inside where a x + b y + c z + d w >= 0, on the plane too. */
+typedef float gfx3d_clip_plane_t[4];
+
+#define GFX3D_CLIP_MAX_PLANES 16
+#define GFX3D_CLIP_MAX_IN     8  /* vertices of a polygon to clip */
+#define GFX3D_CLIP_MAX_FLOATS 64 /* floats of a vertex */
+
+/* Clips the convex polygon in[0..n) to the planes, as a transform unit clips before the divide by w. A vertex is
+   floats floats, x, y, z and w first, then attributes, all carried linearly in clip space, so perspective-correct.
+   An edge is cut from its inside end, so two polygons sharing an edge get the same vertex on it. out has room for
+   n + planes_n vertices. Returns the vertices left: 0 when fewer than 3 are, or beyond the limits above. */
+extern unsigned int gfx3d_clip_polygon(const gfx3d_clip_plane_t *planes, unsigned int planes_n, const float *in,
+                                       unsigned int n, unsigned int floats, float *out);
+
+/* Clips the segment v0 v1 to the planes in place, each end moved along it; 0 when nothing of it is left. */
+extern int gfx3d_clip_segment(const gfx3d_clip_plane_t *planes, unsigned int planes_n, float *v0, float *v1,
+                              unsigned int floats);
+
 /* Writes a fill into memory; its rows must lie inside it. */
 extern void gfx3d_fill_memory(const gfx3d_memory_t *mem, const gfx3d_fill_t *fill);
 
