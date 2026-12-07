@@ -115,8 +115,8 @@ file and the PLL file; a register no table names keeps what is written.
   CP_IB_BUFSZ runs an indirect buffer. CSQ_MODE must enable the stream as
   a bus master and ME_MODE must be 1; the CSQ apertures (PIO) are not
   modeled. Type-0 and type-1 packets write registers through the
-  register file (BASE_INDEX 12:0). Type-3 packets run on the 2D engine;
-  any other shows only in the trace (`CP` lines, every dword fetched).
+  register file (BASE_INDEX 12:0). Type-3 packets run on the 3D or the
+  2D engine; any other shows only in the trace (`CP` lines, every dword fetched).
   The micro
   engine's RAM keeps what is loaded; packets run as C code. RBBM_STATUS
   reads 40h (64 FIFO entries free, idle) and CP_STAT 0. A SCRATCH_REGn
@@ -147,6 +147,50 @@ file and the PLL file; a register no table names keeps what is written.
     DEFAULT2_PITCH_OFFSET and DEFAULT2_SC_BOTTOM_RIGHT, the destination
     caches' busy bits, WAIT_UNTIL, and the scissor's sign-magnitude form.
     These keep what is written.
+- **3D engine.** The setup engine, pixel pipe and render backend, drawn
+  through gfx3d on the 2D engine's lane. No public ATI document covers
+  them; registers and fields follow Mesa's radeon_reg.h and the Linux
+  DRM's radeon_drv.h, checked against Catalyst's traces.
+  - Packets: 3D_DRAW_IMMD (29h) and Catalyst's 25h, of the same layout
+    (VTX_FMT, VF_CNTL, the vertices), draw point, line and triangle
+    lists, strips, fans and rectangle lists. 3D_CLEAR_ZMASK (32h) fills
+    the depth of its tiles with RB3D_DEPTHCLEARVALUE: on the RV100 [0]
+    is the first 16×16 tile times 32, [1] the tile count, row by row
+    across the depth pitch, [2] the mask (0 clears, others leave it).
+    WAIT_FOR_IDLE (26h) and LOAD_VBPNTR (2Fh) are taken.
+  - Setup: X, Y and Z are divided by W unless SE_COORD_FMT says they come
+    divided; W0 is 1/W unless W0_IS_NOT_1_OVER_W0. SE_CNTL applies the
+    viewport, snaps X and Y (ROUND_MODE, ROUND_PREC), picks the pixel
+    centre (OpenGL's half pixel or Direct3D's), the front's winding
+    (CCW fronts have a negative area on the y-down screen), each face's
+    mode (cull, points, lines, solid), each colour group's shading
+    (RE_SOLID_COLOR, flat from FLAT_SHADE_VTX, Gouraud) and the Z bias
+    (constant plus factor times the larger depth slope, on triangles).
+  - Pixel pipe: the enabled blend stages (A×B+C, A×B−C, A×B+C−½,
+    A×(1−C)+B×C, DOT3; COMP_ARG, SCALE) become gfx3d register combiner
+    stages, TFACTOR each stage's constant; then specular, fog towards
+    PP_FOG_COLOR by the diffuse or specular alpha, the alpha test
+    (PP_MISC), RB3D_BLENDCNTL in GL's factor encoding (32 to 42) or
+    D3DBLEND's (1 to 13), RB3D_PLANEMASK, dither. It draws inside
+    RE_TOP_LEFT to RE_WIDTH_HEIGHT and inside, or outside, each enabled
+    auxiliary scissor, their corners inclusive. Colour: ARGB1555,
+    RGB565, ARGB8888, RGB332, Y8, ARGB4444, in rows or tiled. Depth: 16,
+    24 with 8 of stencil, or 32 bits, in rows.
+  - Textures: units 0 and 1, every TXFORMAT format but RGBA8888 and the
+    YUV ones.
+    The levels follow each other from TXOFFSET; a level is macro tiled
+    where TXOFFSET bit 2 is set and a row fills 256 bytes, else micro
+    tiled (16-byte rows at least, an even row count) where bits 4:3 are
+    set, else in rows of 32 bytes. DXT levels count rows of 4×4 blocks.
+    The anisotropic filters filter as their plain kin; the mirror-once
+    clamps and GL's clamp as the nearest gfx3d wrap.
+  - Not modelled: texture unit 2 and blend stage 2 (gfx3d has two of
+    each); tiled DXT levels and the micro tiled levels of a macro tiled
+    texture, which read as rows (gfx3d keeps one tile shape a texture,
+    and no blocks in tiles); textures outside video memory; HyperZ (the
+    depth stays in rows); depth fog; stipple, RB3D_ROPCNTL, colour keys;
+    DOT3 into alpha; vertex buffers and indices; occlusion counts
+    (ZPASS); the TCL, whose registers keep what is written.
 - **Primary display.** With CRTC_EXT_DISP_EN clear the VGA core drives
   the display, clocked by the PPLL once VCLK_ECP_CNTL selects it. Set, the
   CRTC scans CRTC_PITCH × 8 pixels a line of CRTC_PIX_WIDTH's format (4,
@@ -279,6 +323,34 @@ ATI2VXAG.VXD (the mini-VDD) and ATI2I9AG.DLL (the display driver).
   01E00280h. PAINT_MULTI (9Ah) and BITBLT_MULTI (9Bh) follow with GMC
   bits 0 to 3 mostly clear, so they use those defaults. The first fill is
   GMC 72F032D0h, colour 06060606h.
+- Under a 2D workload (menus, Notepad, Explorer, a window moved from the
+  keyboard) its packets are PAINT_MULTI (9Ah), PAINT (91h), BITBLT (92h),
+  SMALLTEXT (93h) for glyphs, HOSTDATA_BLT (94h), POLYSCANLINES (98h) and
+  POLYLINE (95h). A window's drag outline is PAINT_MULTI with ROP 5Ah and
+  a halftone brush. Type-0 packets write only SCRATCH_REG5, WAIT_UNTIL and
+  RB3D_DSTCACHE_CTLSTAT; outside the ring it writes only CP_RB_WPTR, the
+  palette, the cursor and CRTC registers.
+- Its OpenGL driver (Quake III demo four) draws with packet 25h alone:
+  VTX_FMT 80004087h (X, Y, Z, W, RGBA floats, S, T, Q), or 80000001h for
+  Z-only quads, VF_CNTL xxxx0174h, vertices in clip space (SE_COORD_FMT
+  04010000h) through the viewport (Z scale and offset 0.5). SE_CNTL is
+  1B00AAC7h or 1B00AADFh: OpenGL centres, round mode 1, CCW fronts,
+  fronts culled for its mirrored view. Blend factors come in GL's
+  encoding (27260000h, 21240000h). Textures are DXT1, RGB565 and
+  ARGB4444, micro or macro and micro tiled, uploaded by 2D blits
+  (DST_TILE 2 or 3, DXT as 32 bpp). Each frame clears the depth with
+  CLEAR_ZMASK (0, 300h, 0): 32×24 tiles for 512x384, the size its
+  SCISSOR_BR_0 017F01FFh gives under AUX_SCISSOR_CNTL 10000000h.
+- Its Direct3D driver (3DMark99) draws with packet 29h: VTX_FMT 800005C9h
+  (X, Y, Z, RHW, packed diffuse and specular, three S and T), VF_CNTL
+  xxxx01B4h (packed B, G, R, A), screen coordinates (SE_COORD_FMT 3),
+  SE_CNTL 2000AA3Eh (Direct3D centres, round to even, both faces drawn).
+  Blend factors come in D3DBLEND's encoding (01020000h, 06050000h), fog
+  in the specular alpha (PP_FOG_COLOR 06808080h). Its three colour
+  buffers are macro tiled (COLORPITCH 10380h, 896 pixels); CLEAR_ZMASK
+  (0, 7B8h, 0) clears 52×38 tiles for an 832-pixel depth pitch. It loads
+  LOAD_VBPNTR (2Fh) but draws no vertex buffer, and writes 1C30h, 1C34h,
+  1D38h, 1D3Ch, 1D60h, 1DBCh, 2D64h and 3260h, whose meaning is unknown.
 - Before starting the engines it waits for both DMA channels to be idle:
   DTAQ_AVAIL 2 on DMA_GUI_STATUS and 8 on DMA_VID_STATUS. The registry
   value EnableUseGUIForVIDDMA (key MMLIB) moves video DMA to the GUI

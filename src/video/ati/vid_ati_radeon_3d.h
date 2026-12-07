@@ -1,0 +1,221 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          ATI Radeon R100 family: the 3D engine's registers and the
+ *          vertices its setup engine hands the pixel pipe, shared by the
+ *          engine (vid_ati_radeon_3d.c) and its translation onto gfx3d
+ *          (vid_ati_radeon_gfx3d.c). Offsets and fields follow Mesa's
+ *          radeon_reg.h and the Linux DRM's radeon_drv.h; no public ATI
+ *          document covers the 3D blocks.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#ifndef VIDEO_ATI_RADEON_3D_H
+#define VIDEO_ATI_RADEON_3D_H
+
+#include <stdint.h>
+#include "vid_ati_radeon.h"
+
+/* The pixel pipe, render backend and setup engine state. */
+#define R3D_PP_MISC               0x1c14
+#define R3D_PP_FOG_COLOR          0x1c18
+#define R3D_RE_SOLID_COLOR        0x1c1c
+#define R3D_RB3D_BLENDCNTL        0x1c20
+#define R3D_RB3D_DEPTHOFFSET      0x1c24
+#define R3D_RB3D_DEPTHPITCH       0x1c28
+#define R3D_RB3D_ZSTENCILCNTL     0x1c2c
+#define R3D_PP_CNTL               0x1c38
+#define R3D_RB3D_CNTL             0x1c3c
+#define R3D_RB3D_COLOROFFSET      0x1c40
+#define R3D_RE_WIDTH_HEIGHT       0x1c44
+#define R3D_RB3D_COLORPITCH       0x1c48
+#define R3D_SE_CNTL               0x1c4c
+#define R3D_SE_COORD_FMT          0x1c50
+#define R3D_PP_TXFILTER(u)        (0x1c54 + 0x18 * (u)) /* then TXFORMAT, TXOFFSET, TXCBLEND, TXABLEND, TFACTOR */
+#define R3D_PP_TXFORMAT(u)        (0x1c58 + 0x18 * (u))
+#define R3D_PP_TXOFFSET(u)        (0x1c5c + 0x18 * (u))
+#define R3D_PP_TXCBLEND(u)        (0x1c60 + 0x18 * (u))
+#define R3D_PP_TXABLEND(u)        (0x1c64 + 0x18 * (u))
+#define R3D_PP_TFACTOR(u)         (0x1c68 + 0x18 * (u))
+#define R3D_RE_STIPPLE_ADDR       0x1cc8
+#define R3D_RE_STIPPLE_DATA       0x1ccc
+#define R3D_RE_LINE_PATTERN       0x1cd0
+#define R3D_RE_LINE_STATE         0x1cd4
+#define R3D_SCISSOR_TL(n)         (0x1cd8 + 8 * (n)) /* then SCISSOR_BR_n */
+#define R3D_SCISSOR_BR(n)         (0x1cdc + 8 * (n))
+#define R3D_PP_LUM_MATRIX         0x1d00
+#define R3D_PP_TEX_SIZE(u)        (0x1d04 + 8 * (u))
+#define R3D_PP_TEX_PITCH(u)       (0x1d08 + 8 * (u))
+#define R3D_PP_CUBIC_FACES(u)     (0x1d24 + 4 * (u))
+#define R3D_PP_BORDER_COLOR(u)    (0x1d40 + 4 * (u))
+#define R3D_PP_ROT_MATRIX_0       0x1d58
+#define R3D_PP_ROT_MATRIX_1       0x1d5c
+#define R3D_RB3D_STENCILREFMASK   0x1d7c
+#define R3D_RB3D_ROPCNTL          0x1d80
+#define R3D_RB3D_PLANEMASK        0x1d84
+#define R3D_SE_VPORT_XSCALE       0x1d98 /* then XOFFSET, YSCALE, YOFFSET, ZSCALE, ZOFFSET: floats */
+#define R3D_SE_VPORT_XOFFSET      0x1d9c
+#define R3D_SE_VPORT_YSCALE       0x1da0
+#define R3D_SE_VPORT_YOFFSET      0x1da4
+#define R3D_SE_VPORT_ZSCALE       0x1da8
+#define R3D_SE_VPORT_ZOFFSET      0x1dac
+#define R3D_SE_ZBIAS_FACTOR       0x1db0
+#define R3D_SE_ZBIAS_CONSTANT     0x1db4
+#define R3D_SE_LINE_WIDTH         0x1db8
+#define R3D_SE_VTX_FMT            0x2080
+#define R3D_SE_VF_CNTL            0x2084
+#define R3D_SE_CNTL_STATUS        0x2140
+#define R3D_SE_TCL_FIRST          0x2200 /* the TCL block's registers, to SE_TCL_STATE_FLUSH */
+#define R3D_SE_TCL_LAST           0x2284
+#define R3D_RE_TOP_LEFT           0x26c0
+#define R3D_RE_MISC               0x26c4
+#define R3D_AUX_SCISSOR_CNTL      0x26f0
+#define R3D_RB3D_DEPTHCLEARVALUE  0x3230
+#define R3D_RB3D_ZMASKOFFSET      0x3234
+#define R3D_RB3D_ZCACHE_MODE      0x3250
+#define R3D_RB3D_ZCACHE_CTLSTAT   0x3254
+#define R3D_RB3D_DSTCACHE_MODE    0x3258
+#define R3D_RB3D_DSTCACHE_CTLSTAT 0x325c
+#define R3D_RB3D_ZPASS_DATA       0x3290
+#define R3D_RB3D_ZPASS_ADDR       0x3294
+
+#define R3D_UNITS                 3 /* texture units and blend stages */
+#define R3D_SCISSORS              3 /* the auxiliary scissors */
+#define R3D_COORD_SETS            4 /* texture coordinate sets a vertex can carry */
+
+/* SE_CNTL */
+#define SE_FFACE_CULL_CCW   0x00000001 /* front faces wind counter-clockwise */
+#define SE_BFACE_SHIFT      1          /* 0 cull, 1 points, 2 lines, 3 solid */
+#define SE_FFACE_SHIFT      3
+#define SE_FLAT_VTX_SHIFT   6 /* the provoking vertex: 0 to 2, 3 the last */
+#define SE_DIFFUSE_SHIFT    8 /* each 0 solid, 1 flat, 2 Gouraud */
+#define SE_ALPHA_SHIFT      10
+#define SE_SPECULAR_SHIFT   12
+#define SE_FOG_SHIFT        14
+#define SE_ZBIAS_POINT      0x00010000
+#define SE_ZBIAS_LINE       0x00020000
+#define SE_ZBIAS_TRI        0x00040000
+#define SE_WIDELINE         0x00100000
+#define SE_VPORT_XY         0x01000000
+#define SE_VPORT_Z          0x02000000
+#define SE_PIX_CENTER_OGL   0x08000000
+#define SE_ROUND_MODE_SHIFT 28 /* 0 truncate, 1 round, 2 round to even, 3 round to odd */
+#define SE_ROUND_PREC_SHIFT 30 /* 0 16ths, 1 8ths, 2 4ths, 3 halves of a pixel */
+
+/* SE_COORD_FMT */
+#define SE_XY_PRE_MULT       0x00000001 /* X and Y come divided by W */
+#define SE_Z_PRE_MULT        0x00000002
+#define SE_ST_NONPARAM_SHIFT 8          /* set n's coordinates in texels */
+#define SE_W0_IS_W           0x00010000 /* W0_IS_NOT_1_OVER_W0: the setup engine takes the reciprocal */
+#define SE_ST_PRE_MULT(n)    (0x00020000u << (2 * (n)))
+#define SE_TEX1_W_Q1         0x04000000 /* TEX1_W_ROUTING: set 1 divides by its own Q */
+
+/* The vertex format: the packets' VTX_FMT, SE_VTX_FMT and SE_TCL_OUTPUT_VTX_FMT. */
+#define VF_W0         0x00000001
+#define VF_FPCOLOR    0x00000002
+#define VF_FPALPHA    0x00000004
+#define VF_PKCOLOR    0x00000008
+#define VF_FPSPEC     0x00000010
+#define VF_FPFOG      0x00000020
+#define VF_PKSPEC     0x00000040
+#define VF_ST0        0x00000080
+#define VF_ST1        0x00000100
+#define VF_Q1         0x00000200
+#define VF_ST2        0x00000400
+#define VF_Q2         0x00000800
+#define VF_ST3        0x00001000
+#define VF_Q3         0x00002000
+#define VF_Q0         0x00004000
+#define VF_BLND_SHIFT 15 /* BLND_WEIGHT_CNT [17:15] */
+#define VF_N0         0x00040000
+#define VF_XY1        0x08000000
+#define VF_Z1         0x10000000
+#define VF_W1         0x20000000
+#define VF_N1         0x40000000
+#define VF_Z          0x80000000
+
+/* The packets' VF_CNTL and SE_VF_CNTL. */
+#define VF_PRIM_MASK  0x0000000f
+#define VF_WALK_SHIFT 4          /* 1 indices, 2 a vertex list, 3 the packet's own vertices */
+#define VF_COLOR_RGBA 0x00000040 /* a packed colour's bytes R, G, B, A; else B, G, R, A */
+#define VF_NUM_SHIFT  16
+
+/* PP_CNTL */
+#define PP_TEX_ENABLE(u)   (0x00000010u << (u))
+#define PP_BLEND_ENABLE(u) (0x00001000u << (u))
+#define PP_SPECULAR        0x00200000
+#define PP_FOG             0x00400000
+#define PP_ALPHA_TEST      0x00800000
+
+/* RB3D_CNTL */
+#define RB3D_ALPHA_BLEND  0x00000001
+#define RB3D_PLANE_MASK   0x00000002
+#define RB3D_DITHER       0x00000004
+#define RB3D_ROUND        0x00000008
+#define RB3D_ROP          0x00000040
+#define RB3D_STENCIL      0x00000080
+#define RB3D_Z            0x00000100
+#define RB3D_FORMAT_SHIFT 10
+
+/* RB3D_ZSTENCILCNTL */
+#define ZS_FORMAT_MASK         0x0000000f /* 0 16 bits, 2 24 bits and 8 of stencil, 4 32 bits */
+#define ZS_Z_TEST_SHIFT        4
+#define ZS_STENCIL_TEST_SHIFT  12
+#define ZS_STENCIL_FAIL_SHIFT  16
+#define ZS_STENCIL_ZPASS_SHIFT 20
+#define ZS_STENCIL_ZFAIL_SHIFT 24
+#define ZS_Z_WRITE             0x40000000
+
+#define PITCH_PIXELS           0x00001ff8 /* COLORPITCH and DEPTHPITCH [12:3] */
+#define COLOR_MACRO            0x00010000
+#define COLOR_MICRO            0x00020000
+
+/* A vertex as the setup engine leaves it: on the screen, in pixels; its
+   depth after the viewport, 0 to 1; its colours 0 to 255; each set's
+   coordinates ready for perspective, S and T times the reciprocal W and
+   its W, Q times that W. */
+typedef struct radeon_vertex_t {
+    float x, y;
+    float z;
+    float color[4]; /* diffuse R, G, B, A */
+    float spec[4];  /* specular R, G, B, and the fog in its alpha */
+    float fog;      /* FPFOG, 0 to 1; -1 none */
+    float st[R3D_COORD_SETS][3];
+    float rhw;
+} radeon_vertex_t;
+
+/* How a mip level lies in video memory. */
+typedef struct radeon_level_t {
+    uint32_t        offset; /* from the texture's base */
+    uint32_t        pitch;  /* bytes a row; a row of blocks for a compressed format */
+    radeon_tiling_t tiling;
+} radeon_level_t;
+
+/* vid_ati_radeon_3d.c: level of a texture of format (TXFORMAT [4:0]),
+   2^log2_width x 2^log2_height texels, tiled as TXOFFSET [4:2] says. */
+radeon_level_t radeon_3d_level(unsigned format, unsigned log2_width, unsigned log2_height, uint32_t tiling,
+                               unsigned level);
+/* The bytes a texel takes, or for a compressed format the bytes of a
+   4x4 block; 0 for a format the chip does not have. */
+unsigned radeon_3d_texel_bytes(unsigned format, int *block);
+
+/* vid_ati_radeon_gfx3d.c: the pixel pipe on gfx3d. Begin translates the
+   registers for the primitives that follow, 0 when they draw nothing;
+   then the setup engine's primitives, and the Z-mask's tile clears. */
+int  radeon_gfx3d_begin(radeon_t *dev);
+void radeon_gfx3d_triangle(radeon_t *dev, const radeon_vertex_t *v0, const radeon_vertex_t *v1,
+                           const radeon_vertex_t *v2);
+void radeon_gfx3d_line(radeon_t *dev, const radeon_vertex_t *v0, const radeon_vertex_t *v1);
+void radeon_gfx3d_point(radeon_t *dev, const radeon_vertex_t *v);
+/* Depth rectangle left, top, right, bottom (exclusive) cleared to
+   RB3D_DEPTHCLEARVALUE. */
+void radeon_gfx3d_clear_depth(radeon_t *dev, int left, int top, int right, int bottom);
+
+#endif /*VIDEO_ATI_RADEON_3D_H*/

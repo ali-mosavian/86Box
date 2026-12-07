@@ -244,6 +244,13 @@ typedef struct radeon_t {
         uint32_t len;
     } stage[2];
 
+    /* The 3D engine's state on gfx3d, as radeon_gfx3d_begin translated
+       the registers at the draw packet (vid_ati_radeon_gfx3d.c). */
+    struct {
+        gfx3d_state_t state;
+        float         pixel_center; /* SE_CNTL's PIX_CENTER: 0 Direct3D's, 0.5 OpenGL's */
+    } r3d;
+
     struct {
         ati_palette_t     palette;
         ati_cursor_regs_t cur;
@@ -343,6 +350,12 @@ void                          radeon_2d_reset(radeon_t *dev);
 void                          radeon_2d_packet3(radeon_t *dev, uint32_t hdr, const uint32_t *pl, uint32_t count);
 void                          radeon_2d_access(radeon_t *dev, uint32_t off, uint32_t size);
 void                          radeon_2d_written(radeon_t *dev, uint32_t off, uint32_t size);
+
+/* vid_ati_radeon_3d.c: the 3D engine's registers and the CP's 3D
+   packets, drawn through the 2D engine's lane (vid_ati_radeon_gfx3d.c);
+   radeon_3d_packet3 returns 0 for a packet that is not the 3D engine's. */
+extern const ati_regs_table_t radeon_3d_regs;
+int                           radeon_3d_packet3(radeon_t *dev, uint32_t hdr, const uint32_t *pl, uint32_t count);
 
 /* vid_ati_radeon_display.c: the primary display. radeon_recalctimings
    is the svga core's hook. */

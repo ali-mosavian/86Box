@@ -17,7 +17,7 @@
 #include <wchar.h>
 #include <86box/86box.h>
 #include <86box/pci.h>
-#include "../../../src/video/ati/vid_ati_radeon.h"
+#include "../../../src/video/ati/vid_ati_radeon_3d.h"
 #include <86box/vid_svga_render.h>
 #include "cpu.h"
 
@@ -1081,6 +1081,335 @@ twod_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* The 3D engine (vid_ati_radeon_3d.c, vid_ati_radeon_gfx3d.c) as
+   Catalyst 6.2 drives it on Windows 98: inline vertices in its OpenGL
+   driver's packet 25h and its Direct3D driver's 29h, Z-mask clears in
+   32h. The buffers are linear, 256 pixels a line. */
+#define FB        0xe0000000 /* video memory's engine address */
+#define R3D_COLOR 0x200000   /* RGB565 */
+#define R3D_DEPTH 0x300000   /* 16 bits */
+#define R3D_TEX   0x380000
+#define SE_D3D    0x2000aa3e /* Direct3D's SE_CNTL: both faces solid, Gouraud, round to even */
+#define SE_OGL    0x1b00aadf /* OpenGL's: its pixel centres and the viewport, CCW fronts, flat from the last */
+#define VF_TRIS   0x000001b4 /* a list of triangles of the packet's vertices, B, G, R, A packed */
+#define VF_D3D    (VF_Z | VF_W0 | VF_PKCOLOR | VF_PKSPEC)
+#define VF_OGL    (VF_Z | VF_W0 | VF_FPCOLOR | VF_FPALPHA)
+
+static uint32_t
+fl(float f)
+{
+    uint32_t v;
+
+    memcpy(&v, &f, 4);
+    return v;
+}
+
+static void
+packet3(unsigned op, uint32_t n, const uint32_t *p)
+{
+    uint32_t pkt[96];
+
+    pkt[0] = 0xc0000000 | ((n - 1) << 16) | (op << 8);
+    memcpy(&pkt[1], p, n * 4);
+    cp_put(n + 1, pkt);
+}
+
+static uint16_t
+px(int x, int y)
+{
+    uint16_t v;
+
+    gfx3d_guard_synchronize(dev->lane.guard);
+    memcpy(&v, &dev->svga.vram[R3D_COLOR + (y * 256 + x) * 2], 2);
+    return v;
+}
+
+static uint16_t
+depth(int x, int y)
+{
+    uint16_t v;
+
+    gfx3d_guard_synchronize(dev->lane.guard);
+    memcpy(&v, &dev->svga.vram[R3D_DEPTH + (y * 256 + x) * 2], 2);
+    return v;
+}
+
+/* A Direct3D triangle, its corners at (x, y), (x + w, y), (x, y + w),
+   at depth z in colour argb, its specular colour and fog spec. */
+static void
+d3d_lit(float x, float y, float w, float z, uint32_t argb, uint32_t spec)
+{
+    const uint32_t p[] = { VF_D3D, VF_TRIS | (3u << VF_NUM_SHIFT),
+                           fl(x), fl(y), fl(z), fl(1.0f), argb, spec,
+                           fl(x + w), fl(y), fl(z), fl(1.0f), argb, spec,
+                           fl(x), fl(y + w), fl(z), fl(1.0f), argb, spec };
+
+    packet3(0x29, sizeof(p) / 4, p);
+}
+
+/* Unfogged and without a specular colour. */
+static void
+d3d_triangle(float x, float y, float w, float z, uint32_t argb)
+{
+    d3d_lit(x, y, w, z, argb, 0xff000000);
+}
+
+/* An RGB565 pixel within a step of each 8-bit channel. */
+static int
+near565(uint16_t v, int r, int g, int b)
+{
+    return (abs((v >> 11) - (r >> 3)) <= 1) && (abs(((v >> 5) & 63) - (g >> 2)) <= 1) && (abs((v & 31) - (b >> 3)) <= 1);
+}
+
+static void
+threed_open(void)
+{
+    CS           = 0xc000;
+    cpu_state.pc = 0x0042;
+    open_decoded(NULL);
+    harness_ram_alloc();
+    cp_setup();
+    wr(RADEON_CP_CSQ_CNTL, CP_ON);
+    ring_end = 0;
+    wr(R3D_RB3D_COLOROFFSET, FB + R3D_COLOR);
+    wr(R3D_RB3D_COLORPITCH, 256);
+    wr(R3D_RB3D_CNTL, 4 << RB3D_FORMAT_SHIFT);
+    wr(R3D_RE_TOP_LEFT, 0);
+    wr(R3D_RE_WIDTH_HEIGHT, (255u << 16) | 255);
+    wr(R3D_SE_CNTL, SE_D3D);
+    wr(R3D_SE_COORD_FMT, SE_XY_PRE_MULT | SE_Z_PRE_MULT);
+}
+
+/* Direct3D's vertices come on the screen; OpenGL's in clip space, which
+   the setup engine divides by W and takes through the viewport. */
+static void
+threed_setup_tests(void)
+{
+    const float ndc[3][2] = {
+        { -0.5f, 0.5f  },
+        { 0.5f,  0.5f  },
+        { -0.5f, -0.5f }
+    };
+    const float rgb[3][3] = {
+        { 0, 0, 1 },
+        { 0, 1, 0 },
+        { 1, 0, 0 }
+    };
+    uint32_t       gl[2 + 3 * 8];
+    const uint32_t vport[] = { fl(128.0f), fl(128.0f), fl(-128.0f), fl(128.0f), fl(0.5f), fl(0.5f) };
+    const uint32_t flat    = (SE_OGL & ~(3u << SE_DIFFUSE_SHIFT)) | (1u << SE_DIFFUSE_SHIFT);
+
+    threed_open();
+    d3d_triangle(10.0f, 10.0f, 40.0f, 0.5f, 0xff00ff00);
+    CHECK(rd(RADEON_CP_RB_RPTR) == ring_end);
+    CHECK(px(20, 20) == 0x07e0 && px(10, 10) == 0x07e0 && px(48, 10) == 0x07e0);
+    CHECK(px(45, 45) == 0 && px(9, 20) == 0 && px(20, 9) == 0);
+
+    /* (-0.5, 0.5), (0.5, 0.5), (-0.5, -0.5) at W 2: (64, 64), (192, 64),
+       (64, 192), red from the last vertex. */
+    for (unsigned r = 0; r < 6; r++)
+        wr(R3D_SE_VPORT_XSCALE + 4 * r, vport[r]);
+    wr(R3D_SE_CNTL, flat);
+    wr(R3D_SE_COORD_FMT, SE_W0_IS_W);
+    gl[0] = VF_OGL;
+    gl[1] = 0x00000174 | (3u << VF_NUM_SHIFT);
+    for (unsigned v = 0; v < 3; v++) {
+        uint32_t *d = &gl[2 + 8 * v];
+
+        d[0] = fl(ndc[v][0] * 2.0f);
+        d[1] = fl(ndc[v][1] * 2.0f);
+        d[2] = fl(0.0f);
+        d[3] = fl(2.0f);
+        d[4] = fl(rgb[v][0]);
+        d[5] = fl(rgb[v][1]);
+        d[6] = fl(rgb[v][2]);
+        d[7] = fl(1.0f);
+    }
+    packet3(0x25, sizeof(gl) / 4, gl);
+    CHECK(px(100, 100) == 0xf800 && px(64, 64) == 0xf800 && px(189, 65) == 0xf800);
+    CHECK(px(30, 30) == 0 && px(180, 180) == 0 && px(63, 100) == 0);
+
+    /* Its fronts wind counter-clockwise: this one is a back. Culling the
+       backs leaves it out; the fronts, not. */
+    memset(&dev->svga.vram[R3D_COLOR], 0, 256 * 256 * 2);
+    wr(R3D_SE_CNTL, flat & ~(3u << SE_BFACE_SHIFT));
+    packet3(0x25, sizeof(gl) / 4, gl);
+    CHECK(px(100, 100) == 0);
+    wr(R3D_SE_CNTL, flat & ~(3u << SE_FFACE_SHIFT));
+    packet3(0x25, sizeof(gl) / 4, gl);
+    CHECK(px(100, 100) == 0xf800);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* The Z-mask's clear fills its tiles with the clear value, 16x16 pixels
+   in rows over the depth pitch; the depth test and write. */
+static void
+threed_depth_tests(void)
+{
+    const uint32_t clear[] = { 0, 16 * 16, 0 };
+    const uint32_t keep[]  = { 0, 16 * 16, 0xffffffff };
+
+    threed_open();
+    wr(R3D_RB3D_DEPTHOFFSET, FB + R3D_DEPTH);
+    wr(R3D_RB3D_DEPTHPITCH, 256);
+    wr(R3D_RB3D_DEPTHCLEARVALUE, 0xffff);
+    memset(&dev->svga.vram[R3D_DEPTH], 0x11, 256 * 256 * 2);
+    packet3(0x32, 3, clear);
+    CHECK(depth(0, 0) == 0xffff && depth(255, 255) == 0xffff && depth(100, 37) == 0xffff);
+    wr(R3D_RB3D_DEPTHCLEARVALUE, 0x1234);
+    packet3(0x32, 3, keep);
+    CHECK(depth(100, 37) == 0xffff);
+
+    wr(R3D_RB3D_CNTL, (4 << RB3D_FORMAT_SHIFT) | RB3D_Z);
+    wr(R3D_RB3D_ZSTENCILCNTL, ZS_Z_WRITE | (1u << ZS_Z_TEST_SHIFT)); /* 16 bits, LESS */
+    d3d_triangle(0.0f, 0.0f, 100.0f, 0.5f, 0xffff0000);
+    d3d_triangle(0.0f, 0.0f, 100.0f, 0.75f, 0xff00ff00);
+    CHECK(px(20, 20) == 0xf800 && depth(20, 20) >= 0x7ffe && depth(20, 20) <= 0x8000);
+    d3d_triangle(0.0f, 0.0f, 100.0f, 0.25f, 0xff0000ff);
+    CHECK(px(20, 20) == 0x001f && depth(20, 20) >= 0x3ffe && depth(20, 20) <= 0x4000);
+    CHECK(depth(150, 150) == 0xffff);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* The blend factors in either encoding, the alpha test, the auxiliary
+   scissors, fog and a blend stage of TFACTOR. */
+static void
+threed_pixel_tests(void)
+{
+    static const uint32_t over[2] = { 0x06050000, 0x27260000 }; /* SRCALPHA, INVSRCALPHA: Direct3D's, GL's */
+
+    threed_open();
+    for (unsigned e = 0; e < 2; e++) {
+        wr(R3D_RB3D_CNTL, 4 << RB3D_FORMAT_SHIFT);
+        d3d_triangle(0.0f, 0.0f, 100.0f, 0.5f, 0xffff0000);
+        wr(R3D_RB3D_CNTL, (4 << RB3D_FORMAT_SHIFT) | RB3D_ALPHA_BLEND);
+        wr(R3D_RB3D_BLENDCNTL, over[e]);
+        d3d_triangle(0.0f, 0.0f, 100.0f, 0.5f, 0x8000ff00);
+        CHECK(near565(px(20, 20), 127, 128, 0));
+    }
+
+    /* PP_MISC: GREATER than 80h */
+    wr(R3D_RB3D_CNTL, 4 << RB3D_FORMAT_SHIFT);
+    wr(R3D_PP_CNTL, PP_ALPHA_TEST);
+    wr(R3D_PP_MISC, 0x00000580);
+    d3d_triangle(0.0f, 0.0f, 100.0f, 0.5f, 0x40ffffff);
+    CHECK(near565(px(20, 20), 127, 128, 0));
+    d3d_triangle(0.0f, 0.0f, 100.0f, 0.5f, 0xc0ffffff);
+    CHECK(px(20, 20) == 0xffff);
+
+    /* Inside scissor 0, its corners inclusive; then outside it. */
+    wr(R3D_PP_CNTL, 0);
+    memset(&dev->svga.vram[R3D_COLOR], 0, 256 * 256 * 2);
+    wr(R3D_SCISSOR_TL(0), (10u << 16) | 10);
+    wr(R3D_SCISSOR_BR(0), (19u << 16) | 19);
+    wr(R3D_AUX_SCISSOR_CNTL, 0x10000000);
+    d3d_triangle(0.0f, 0.0f, 100.0f, 0.5f, 0xffffffff);
+    CHECK(px(10, 10) == 0xffff && px(19, 19) == 0xffff && px(9, 10) == 0 && px(20, 19) == 0 && px(15, 20) == 0);
+    wr(R3D_AUX_SCISSOR_CNTL, 0x11000000);
+    d3d_triangle(0.0f, 0.0f, 100.0f, 0.5f, 0xff0000ff);
+    CHECK(px(15, 15) == 0xffff && px(9, 10) == 0x001f && px(20, 19) == 0x001f);
+    wr(R3D_AUX_SCISSOR_CNTL, 0);
+
+    /* Direct3D's fog in the specular alpha, towards PP_FOG_COLOR. */
+    wr(R3D_PP_CNTL, PP_FOG);
+    wr(R3D_PP_FOG_COLOR, 0x060000ff);
+    d3d_lit(0.0f, 0.0f, 100.0f, 0.5f, 0xffff0000, 0x00000000);
+    CHECK(px(20, 20) == 0x001f);
+    d3d_lit(0.0f, 0.0f, 100.0f, 0.5f, 0xffff0000, 0xff000000);
+    CHECK(px(20, 20) == 0xf800);
+
+    /* Stage 0: TFACTOR times the diffuse colour. */
+    wr(R3D_PP_CNTL, PP_BLEND_ENABLE(0));
+    wr(R3D_PP_TFACTOR(0), 0xff804020);
+    wr(R3D_PP_TXCBLEND(0), 0x00800088);
+    wr(R3D_PP_TXABLEND(0), 0x00800024);
+    d3d_triangle(0.0f, 0.0f, 100.0f, 0.5f, 0xffffffff);
+    CHECK(near565(px(20, 20), 0x80, 0x40, 0x20));
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* Texture unit 0 through blend stage 0: a 16x16 RGB565 texture tiled in
+   16-byte by 2-line micro tiles, each texel read where it lies. */
+static void
+threed_texture_tests(void)
+{
+    const uint32_t fmt = VF_D3D | VF_ST0;
+    uint32_t       p[2 + 6 * 8];
+    const float    c[6][2] = {
+        { 0,  0  },
+        { 16, 0  },
+        { 0,  16 },
+        { 16, 0  },
+        { 16, 16 },
+        { 0,  16 }
+    };
+    int ok = 1;
+
+    threed_open();
+    for (unsigned v = 0; v < 16; v++)
+        for (unsigned u = 0; u < 16; u++) {
+            const uint16_t texel = (uint16_t) ((u << 11) | (v << 5) | 1);
+            const uint32_t at    = (v >> 1) * 32 * 2 + (u * 2 / 16) * 32 + (v & 1) * 16 + (u * 2) % 16;
+
+            memcpy(&dev->svga.vram[R3D_TEX + at], &texel, 2);
+        }
+    wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0));
+    wr(R3D_PP_TXFILTER(0), 0);
+    wr(R3D_PP_TXFORMAT(0), 4 | (4u << 8) | (4u << 12)); /* RGB565, 16x16 */
+    wr(R3D_PP_TXOFFSET(0), FB + R3D_TEX + 0x08);        /* micro tiled */
+    wr(R3D_PP_TXCBLEND(0), 0x0081000a);                 /* T0 colour times 1 */
+    wr(R3D_PP_TXABLEND(0), 0x00811005);
+    wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
+    p[0] = fmt;
+    p[1] = VF_TRIS | (6u << VF_NUM_SHIFT);
+    for (unsigned v = 0; v < 6; v++) {
+        uint32_t *d = &p[2 + 8 * v];
+
+        d[0] = fl(c[v][0]);
+        d[1] = fl(c[v][1]);
+        d[2] = fl(0.5f);
+        d[3] = fl(1.0f);
+        d[4] = 0xffffffff;
+        d[5] = 0xff000000;
+        d[6] = fl(c[v][0] / 16.0f);
+        d[7] = fl(c[v][1] / 16.0f);
+    }
+    packet3(0x29, sizeof(p) / 4, p);
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++)
+            ok &= px(x, y) == ((x << 11) | (y << 5) | 1);
+    CHECK(ok);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* A texture's levels follow each other from TXOFFSET, a level in macro
+   tiles where a row fills one, in micro tiles below that, as Catalyst
+   uploads them in Quake III (trace). */
+static void
+threed_level_tests(void)
+{
+    radeon_level_t l;
+
+    /* 256x256 DXT1 at E01DB00Ch: rows of 4x4 blocks, uploaded at +0,
+       +8000h, +A000h, ... +AAE0h */
+    l = radeon_3d_level(12, 8, 8, 0x0c, 0);
+    CHECK(l.offset == 0 && l.pitch == 512 && l.tiling == RADEON_TILE_MACRO);
+    l = radeon_3d_level(12, 8, 8, 0x0c, 1);
+    CHECK(l.offset == 0x8000 && l.pitch == 256 && l.tiling == RADEON_TILE_MACRO);
+    l = radeon_3d_level(12, 8, 8, 0x0c, 2);
+    CHECK(l.offset == 0xa000 && l.pitch == 128 && l.tiling == RADEON_TILE_MICRO);
+    l = radeon_3d_level(12, 8, 8, 0x0c, 8);
+    CHECK(l.offset == 0xaae0 && l.pitch == 16 && l.tiling == RADEON_TILE_MICRO);
+    /* 32x32 ARGB4444 at E0206008h: +0, +800h, +A00h, +A80h, +AC0h, +AE0h */
+    l = radeon_3d_level(5, 5, 5, 0x08, 1);
+    CHECK(l.offset == 0x800 && l.pitch == 32 && l.tiling == RADEON_TILE_MICRO);
+    l = radeon_3d_level(5, 5, 5, 0x08, 5);
+    CHECK(l.offset == 0xae0 && l.pitch == 16 && l.tiling == RADEON_TILE_MICRO);
+    /* linear: rows of 32 bytes, as Mesa lays them */
+    l = radeon_3d_level(6, 3, 3, 0, 1);
+    CHECK(l.offset == 256 && l.pitch == 32 && l.tiling == RADEON_TILE_LINEAR);
+}
+
 /* Under BOX_VIDEO_TRACE each access is a line; video memory only with
    "fb" in it. */
 static void
@@ -1130,6 +1459,11 @@ main(void)
     dma_tests();
     cp_tests();
     twod_tests();
+    threed_setup_tests();
+    threed_depth_tests();
+    threed_pixel_tests();
+    threed_texture_tests();
+    threed_level_tests();
     trace_tests();
     printf("ATI Radeon 7000 PCI: %u failures\n", failures);
     return failures != 0;
