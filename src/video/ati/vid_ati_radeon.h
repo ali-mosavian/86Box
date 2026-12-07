@@ -189,6 +189,18 @@
 #define RADEON_INT_VIDDMA   0x80000000 /* VIDDMA_STAT */
 #define RADEON_INT_EVENTS   0xfa080eff /* every event bit: [7:0], [11:9], 19, 25, [31:27] */
 
+/* A chip's Z mask as 3D_CLEAR_ZMASK counts it: an entry covers a block
+   of tiles side by side, and each tile has its own state field in the
+   packet's mask, 32 / tiles bits from the low end; any of the field's
+   keep bits set keeps that tile's depth (vid_ati_radeon_3d.c). */
+typedef struct radeon_zmask_t {
+    uint8_t  width;  /* pixels an entry covers across */
+    uint8_t  height; /* and down */
+    uint8_t  tiles;  /* tiles across an entry */
+    uint8_t  first;  /* the packet's first entry counts this many an entry */
+    uint32_t keep;
+} radeon_zmask_t;
+
 /* A chip of the family: what its registers report. */
 typedef struct radeon_chip_t {
     uint8_t ati_rev;   /* CONFIG_CNTL.CFG_ATI_REV_ID */
@@ -196,6 +208,7 @@ typedef struct radeon_chip_t {
     uint8_t channels;  /* 64-bit memory channels, each with an equal share of the memory: the R100's A and B */
     uint8_t half_mode; /* MEM_CNTL bit 3 halves the one channel's bus (RV100) */
     uint8_t tcl;       /* a TCL unit: the R100's; the RV100 has none */
+    radeon_zmask_t zmask;
 } radeon_chip_t;
 
 #define RADEON_TCL_VECTORS 512 /* the TCL's vector memory, octwords of four floats */

@@ -38,15 +38,19 @@
  *            [2]. Catalyst 6.2's Windows 98 OpenGL driver draws with
  *            25h, laid out the same (trace); its Direct3D driver with
  *            29h.
- *          - 3D_CLEAR_ZMASK (32h): the first tile, the tiles and the
- *            mask. A tile of 16x16 pixels on the RV100, numbered along
- *            the rows of the depth pitch; the first one counts 32 a tile
- *            [2]. A mask of 0 marks the tiles cleared, which reads them
- *            as RB3D_DEPTHCLEARVALUE: their depth is filled with it at
- *            the packet (modelled; the Z-mask RAM and the compressed
- *            tiles are not). Catalyst clears 512x384 with 768 tiles and
- *            800x600 at a pitch of 832 with 1976; it sends a mask of
- *            FFFFFFFFh over a whole buffer too, which leaves its depth.
+ *          - 3D_CLEAR_ZMASK (32h): the first entry, the entries and the
+ *            mask, the entries numbered along the rows of the depth
+ *            pitch, each a block of tiles as the chip has them (its
+ *            zmask: a 16x16 tile on the RV100, two 8x8 tiles on the
+ *            R100) [2]. A tile whose state bits in the mask are clear is
+ *            cleared, which reads it as RB3D_DEPTHCLEARVALUE: its depth
+ *            is filled with it at the packet (modelled; the Z-mask RAM
+ *            and the compressed tiles are not). Catalyst 6.2 clears
+ *            512x384 with 768 tiles and 800x600 at a pitch of 832 with
+ *            1976, and sends a mask of FFFFFFFFh over a whole buffer
+ *            too, which leaves its depth; the R100's 7189 driver clears
+ *            512x384 with 1536 entries and a mask of 3FC03FC0h, HiZ data
+ *            with the state bits clear (traces).
  *          - WAIT_FOR_IDLE (26h): the engines are idle between packets.
  *          - 3D_LOAD_VBPNTR (2Fh): up to 12 vertex arrays, each its
  *            dwords a vertex, its stride and its address [2][4].
@@ -75,8 +79,8 @@
  *              order).
  *
  *          [2] Linux radeon driver, drivers/gpu/drm/radeon/radeon_state.c
- *              (radeon_cp_dispatch_clear's RV100 Z-mask clear) and r100d.h
- *              (the packets).
+ *              (radeon_cp_dispatch_clear's R100 and RV100 Z-mask clears
+ *              and the R100's mask bits) and r100d.h (the packets).
  *
  *          [3] Mesa, src/mesa/drivers/dri/radeon/radeon_state.c
  *              (radeonFrontFace) and radeon_mipmap_tree.c (the texture
@@ -118,9 +122,6 @@
 #define OP_CLEAR_ZMASK   0x32
 
 #define VERTEX_DWORDS    64 /* more than the longest vertex format's */
-
-#define ZMASK_TILE       16 /* pixels a side, RV100 */
-#define ZMASK_TILE_UNIT  32 /* CLEAR_ZMASK's first tile, a tile */
 
 /* A vertex field: the format bit that carries it, its dwords, and where
    it goes. */
@@ -795,27 +796,56 @@ load_arrays(radeon_t *dev, const uint32_t *pl, uint32_t n)
     dev->vtx.arrays = (uint8_t) k;
 }
 
-/* Z-mask tiles first to first + count marked with mask: a cleared tile's
-   depth is the clear value. */
+/* The tiles of mask's entry that it clears: bit k for tile k. */
+static unsigned
+zmask_cleared(const radeon_zmask_t *z, uint32_t mask)
+{
+    unsigned cleared = 0;
+
+    for (unsigned k = 0; k < z->tiles; k++)
+        if (!((mask >> (k * (32 / z->tiles))) & z->keep))
+            cleared |= 1u << k;
+    return cleared;
+}
+
+/* The depth of entry row y from left to right cleared. */
+static void
+clear_span(radeon_t *dev, const radeon_zmask_t *z, uint32_t pitch, uint32_t y, uint32_t left, uint32_t right)
+{
+    drew(dev, radeon_gfx3d_clear_depth(dev, (int) left, (int) (y * z->height), (int) MIN(right, pitch), (int) ((y + 1) * z->height)));
+}
+
+/* Z-mask entries first to first + count set to mask: a cleared tile's
+   depth is the clear value. A run of wholly cleared entries clears as
+   one. */
 static void
 clear_zmask(radeon_t *dev, const uint32_t *pl, uint32_t n)
 {
-    const uint32_t pitch = ati_regs_stored(&dev->regs, R3D_RB3D_DEPTHPITCH) & PITCH_PIXELS;
-    const uint32_t row   = (pitch + ZMASK_TILE - 1) / ZMASK_TILE;
-    uint32_t       t;
-    uint32_t       end;
+    const radeon_zmask_t *z     = &dev->chip->zmask;
+    const uint32_t        pitch = ati_regs_stored(&dev->regs, R3D_RB3D_DEPTHPITCH) & PITCH_PIXELS;
+    const uint32_t        row   = (pitch + z->width - 1) / z->width;
+    const uint32_t        tile  = z->width / z->tiles;
+    unsigned              cleared;
+    uint32_t              e;
+    uint32_t              end;
 
-    if ((n < 3) || pl[2] || !row)
+    if ((n < 3) || !row || !(cleared = zmask_cleared(z, pl[2])))
         return;
-    t   = pl[0] / ZMASK_TILE_UNIT;
-    end = t + pl[1];
-    while (t < end) {
-        const uint32_t y     = t / row;
-        const uint32_t x     = t % row;
-        const uint32_t tiles = MIN(end - t, row - x);
+    e   = pl[0] / z->first;
+    end = e + pl[1];
+    while (e < end) {
+        const uint32_t y   = e / row;
+        const uint32_t x   = e % row;
+        const uint32_t run = MIN(end - e, row - x);
 
-        drew(dev, radeon_gfx3d_clear_depth(dev, (int) (x * ZMASK_TILE), (int) (y * ZMASK_TILE), (int) MIN((x + tiles) * ZMASK_TILE, pitch), (int) ((y + 1) * ZMASK_TILE)));
-        t += tiles;
+        if (cleared == ((1u << z->tiles) - 1))
+            clear_span(dev, z, pitch, y, x * z->width, (x + run) * z->width);
+        else
+            for (uint32_t i = x; i < (x + run); i++)
+                for (unsigned k = 0; k < z->tiles; k++)
+                    if (cleared & (1u << k))
+                        clear_span(dev, z, pitch, y, i * z->width + k * tile, i * z->width + (k + 1) * tile);
+        e += run;
     }
 }
 

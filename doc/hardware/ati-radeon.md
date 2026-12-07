@@ -230,9 +230,13 @@ file and the PLL file; a register no table names keeps what is written.
     corner opposite the longest edge) across that edge, attributes
     alike; the DRM, the XP in-box driver and the 7189 GL driver each
     list them differently. 3D_CLEAR_ZMASK (32h) fills
-    the depth of its tiles with RB3D_DEPTHCLEARVALUE: on the RV100 [0]
-    is the first 16×16 tile times 32, [1] the tile count, row by row
-    across the depth pitch, [2] the mask (0 clears, others leave it).
+    the depth of the tiles it clears with RB3D_DEPTHCLEARVALUE: [0] the
+    first Z-mask entry, [1] the entries, row by row across the depth
+    pitch, [2] the mask. On the RV100 an entry is a 16×16 tile, [0]
+    counts 32 a tile, and any mask bit keeps it. On the R100 an entry is
+    a dword of two 8×8 tiles side by side, [0] counts tiles, and a tile
+    is cleared while its state bits ([15:14], [31:30]) are 00; the other
+    bits are its HiZ data (the DRM's radeon_cp_dispatch_clear).
     WAIT_FOR_IDLE (26h) is taken. Vertex buffers, after Mesa and the
     Linux DRM: LOAD_VBPNTR (2Fh) loads up to 12 arrays (a vertex's
     dwords, the stride, the address); DRAW_VBUF (28h) draws their
@@ -531,13 +535,16 @@ Traced from boot on the Radeon 7200 AGP.
   near plane. OUTPUT_VTX_FMT is 80000089h (80000189h with ST1), and
   00000089h, without Z, only with RB3D_CNTL's Z_ENABLE clear. Its
   viewport takes z -1 to 1 to depth 0 to 1 (ZSCALE and ZOFFSET 0.5).
-- It clears depth with a draw, not 3D_CLEAR_ZMASK: ZSTENCILCNTL
-  C0000070h (ALWAYS, Z written) and a 25h rectangle list (format
-  80000006h, VF_CNTL 30138h) at z 1.0 with corners (0, 0), (0, h),
-  (w, 0), the right angle first. The world then draws with LEQUAL
-  (C0000020h), EQUAL for later passes (80000030h). With the fourth
-  corner taken as v0 + v2 - v1 the clear missed half the screen and the
-  demo's world never passed the Z test.
+- It clears a whole depth buffer with 3D_CLEAR_ZMASK: [0] 0, [1] 600h
+  (1536 entries of 16×8 for 512×384), [2] 3FC03FC0h, the HiZ data at its
+  top and the state bits 00. With the RV100's rule (any bit keeps) the
+  clear did nothing and the demo's world failed the Z test.
+- It clears a box's depth, as for the status bar's heads, with a draw:
+  ZSTENCILCNTL C0000070h (ALWAYS, Z written), RB3D_PLANEMASK 0, and a
+  25h rectangle list (format 80000006h, VF_CNTL 30138h) at z 1.0 with
+  corners (0, 0), (0, h), (w, 0), the right angle first, inside the
+  box's RE_WIDTH_HEIGHT. The world then draws with LEQUAL (C0000020h),
+  EQUAL for later passes (80000030h), each with Z_DECOMPRESSION_ENABLE.
 
 ### Windows XP SP3, in-box driver
 

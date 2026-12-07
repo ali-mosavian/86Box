@@ -45,6 +45,11 @@
  *          [7] AnandTech, "ATI Radeon VE 32MB" (2001), p. 2: the Radeon
  *              VE's single rendering pipeline, three texels a clock.
  *
+ *          [8] Linux drivers/gpu/drm/radeon/radeon_state.c (GPL-2.0),
+ *              radeon_cp_dispatch_clear: the R100's and RV100's
+ *              3D_CLEAR_ZMASK units, and the R100's mask, whose bits 15,
+ *              16, 31 and 32 alone "indicate clear".
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -71,9 +76,18 @@
    last revision the drivers name, is modelled. The R100 has two pixel
    pipelines, the RV100 one, each with three texture units [6][7]. The
    R100's memory is 128 bits wide in two channels, the RV100's 64 in
-   one (vid_ati_radeon_mc.c). */
-static const radeon_chip_t radeon_rv100 = { .ati_rev = 1, .pipes = 1, .channels = 1, .half_mode = 1 };
-static const radeon_chip_t radeon_r100  = { .ati_rev = 2, .pipes = 2, .channels = 2, .tcl = 1 };
+   one (vid_ati_radeon_mc.c). The RV100's Z mask has an entry a 16x16
+   tile, which any mask bit keeps, its first entry counted 32 a tile
+   (Catalyst 6.2 traces; the DRM's clear [8]); the R100's a dword of two
+   8x8 tiles, each kept by its state bits [15:14] or [31:30] (00:
+   cleared; the rest HiZ data), its first entry counted in tiles (the
+   7189 driver's clears; the DRM's [8]). */
+static const radeon_chip_t radeon_rv100 = {
+    .ati_rev = 1, .pipes = 1, .channels = 1, .half_mode = 1, .zmask = { 16, 16, 1, 32, 0xffffffff }
+};
+static const radeon_chip_t radeon_r100 = {
+    .ati_rev = 2, .pipes = 2, .channels = 2, .tcl = 1, .zmask = { 16, 8, 2, 2, 0xc000 }
+};
 
 static const video_timings_t timing_radeon_pci = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 20, .read_w = 20, .read_l = 21 };
 static const video_timings_t timing_radeon_agp = { .type = VIDEO_AGP, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 20, .read_w = 20, .read_l = 21 };

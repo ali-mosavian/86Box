@@ -1805,6 +1805,32 @@ threed_depth_tests(void)
     CHECK(px(20, 20) == 0x001f && depth(20, 20) >= 0x3ffe && depth(20, 20) <= 0x4000);
     CHECK(depth(150, 150) == 0xffff);
     ati_radeon7000_pci_device.close(dev);
+
+    /* The R100's Z mask: a dword an entry, two 8x8 tiles side by side,
+       the first entry counted in tiles; a tile is cleared while its
+       state bits, [15:14] and [31:30], are 00, the others its HiZ data.
+       The 7189 GL driver clears 512x384 with 1536 entries and a mask of
+       3FC03FC0h (T21 trace); here four rows of 8 lines. */
+    threed_open_card(&ati_radeon7200_agp_device);
+    wr(R3D_RB3D_DEPTHOFFSET, FB + R3D_DEPTH);
+    wr(R3D_RB3D_DEPTHPITCH, 256);
+    wr(R3D_RB3D_DEPTHCLEARVALUE, 0xffff);
+    {
+        const uint32_t rows[]  = { 0, 16 * 4, 0x3fc03fc0 };
+        const uint32_t right[] = { 2 * 16 * 4, 16, 0x0000c000 }; /* the fifth row, left tiles kept */
+        const uint32_t keep[]  = { 2 * 16 * 5, 16, 0xc000c000 };
+
+        memset(&dev->svga.vram[R3D_DEPTH], 0x11, 256 * 256 * 2);
+        packet3(0x32, 3, rows);
+        CHECK(depth(0, 0) == 0xffff && depth(255, 31) == 0xffff && depth(100, 17) == 0xffff);
+        CHECK(depth(0, 32) == 0x1111);
+        packet3(0x32, 3, right);
+        CHECK(depth(7, 32) == 0x1111 && depth(8, 32) == 0xffff && depth(15, 39) == 0xffff && depth(16, 39) == 0x1111);
+        CHECK(depth(255, 39) == 0xffff && depth(8, 40) == 0x1111);
+        packet3(0x32, 3, keep);
+        CHECK(depth(8, 40) == 0x1111 && depth(100, 47) == 0x1111);
+    }
+    ati_radeon7200_agp_device.close(dev);
 }
 
 /* Rectangle lists take three corners in any order. The 7189 GL
