@@ -41,7 +41,7 @@
  *
  *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
  *              RRG-216M6-00-01OEM Rev 0.01, August 2000: CRTC_PITCH
- *              (p. 2-215), SURFACE_CNTL to SURFACE7_INFO (pp. 2-356 to
+ *              (p. 2-207), SURFACE_CNTL to SURFACE7_INFO (pp. 2-356 to
  *              2-372).
  *
  *          [2] xf86-video-ati 6.9.0, src/legacy_crtc.c

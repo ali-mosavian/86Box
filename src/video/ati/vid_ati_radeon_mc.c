@@ -58,7 +58,7 @@
  *
  *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
  *              RRG-216M6-00-01OEM Rev 0.01, August 2000: MEM_CNTL
- *              (p. 2-66), MC_FB_LOCATION and MC_AGP_LOCATION (p. 2-74),
+ *              (p. 2-66), MC_FB_LOCATION and MC_AGP_LOCATION (p. 2-69),
  *              MC_STATUS (p. 2-76), CP_RB_CNTL's BUF_SWAP (p. 2-126).
  *
  *          [2] Register dumps of Radeon 7000 boards (linux-hardware.org

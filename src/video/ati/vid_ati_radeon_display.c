@@ -72,12 +72,12 @@
  *
  *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
  *              RRG-216M6-00-01OEM Rev 0.01, August 2000: DAC_CNTL
- *              (p. 2-151), DAC_CNTL2 (p. 2-154), CRTC_H_TOTAL_DISP to
- *              CRTC_PITCH (pp. 2-200 to 2-215), CRTC_GEN_CNTL and
- *              CRTC_EXT_CNTL (pp. 2-209 to 2-213), CRTC_STATUS (p. 2-222),
- *              CUR_OFFSET to CUR_CLR1 (pp. 2-280 to 2-282), OVR_CLR to
- *              OVR_WID_TOP_BOTTOM (p. 2-288), PALETTE_INDEX to
- *              PALETTE_30_DATA (p. 2-305).
+ *              (p. 2-151), DAC_CNTL2 (p. 2-157), CRTC_H_TOTAL_DISP to
+ *              CRTC_PITCH (pp. 2-200 to 2-207), CRTC_GEN_CNTL and
+ *              CRTC_EXT_CNTL (pp. 2-209 to 2-213), CRTC_STATUS (p. 2-223),
+ *              CUR_OFFSET to CUR_CLR1 (pp. 2-253 to 2-255), OVR_CLR to
+ *              OVR_WID_TOP_BOTTOM (pp. 2-259 to 2-261), PALETTE_INDEX to
+ *              PALETTE_30_DATA (p. 2-303).
  *
  *          [2] Linux drivers/gpu/drm/radeon (GPL-2.0): r100.c
  *              r100_page_flip, radeon_cursor.c radeon_cursor_move_locked,

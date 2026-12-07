@@ -47,10 +47,11 @@
  *            and written back. A tiled surface outside video memory is
  *            not drawn (not modeled).
  *
- *          The command processor runs packets as they are fetched and
- *          the engines are idle again after them (vid_ati_radeon_cp.c),
- *          so an operation is drawn at its packet or register write and
- *          takes no engine time.
+ *          The command processor runs packets as they are fetched
+ *          (vid_ati_radeon_cp.c), so an operation is drawn at its packet
+ *          or register write; the engine time line then keeps the 2D
+ *          engine busy for the bytes it read and wrote, at SCLK
+ *          (vid_ati_radeon_engine.c).
  *
  *          Catalyst 6.2 on Windows 98 draws its desktop with CP packets
  *          only: DEFAULT_PITCH_OFFSET 43380460h, a macro-tiled surface of
@@ -61,12 +62,12 @@
  *
  *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
  *              RRG-216M6-00-01OEM Rev 0.01, August 2000: DST_OFFSET and
- *              DST_PITCH (p. 2-87), DST_PITCH_OFFSET and
+ *              DST_PITCH (p. 2-89), DST_PITCH_OFFSET and
  *              DEFAULT_PITCH_OFFSET (pp. 2-90 to 2-91),
  *              DP_GUI_MASTER_CNTL (pp. 2-92 to 2-93), SRC_OFFSET and
  *              SRC_PITCH (p. 2-111), DP_DATATYPE (p. 2-117),
  *              SRC_CLUT_ADDRESS to SRC_CLUT_DATA_RD (p. 2-120), DST_TILE
- *              and SRC_TILE (p. 2-119).
+ *              and SRC_TILE (pp. 2-119 to 2-120).
  *
  *          [2] xf86-video-ati, radeon_reg.h and radeon_accelfuncs.c
  *              (RADEONSetClippingRectangle).

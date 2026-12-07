@@ -22,7 +22,7 @@
  *
  *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
  *              RRG-216M6-00-01OEM Rev 0.01, August 2000: GEN_INT_CNTL
- *              and GEN_INT_STATUS (pp. 2-31 to 2-35).
+ *              and GEN_INT_STATUS (pp. 2-84 to 2-88).
  *
  *          [2] Linux drivers/gpu/drm/radeon/r100.c (GPL-2.0),
  *              r100_irq_set and r100_irq_ack: the same enables and

@@ -59,7 +59,7 @@
  *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
  *              RRG-216M6-00-01OEM Rev 0.01, August 2000: OV0_Y_X_START to
  *              OV0_TEST (pp. 2-227 to 2-248), OV0_LIN_TRANS_A to
- *              OV0_GAMMA_3C0_3FF (pp. 2-249 to 2-251), DISP_MERGE_CNTL
+ *              OV0_GAMMA_3C0_3FF (pp. 2-249 to 2-252), DISP_MERGE_CNTL
  *              (p. 2-143), VCLK_ECP_CNTL.
  *
  *          [2] xf86-video-ati 6.9.0, src/radeon_video.c (X.Org

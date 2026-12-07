@@ -27,8 +27,8 @@
  *
  *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
  *              RRG-216M6-00-01OEM Rev 0.01, August 2000: GEN_INT_STATUS
- *              (p. 2-35), DVI_I2C_CNTL_0 to DVI_I2C_DATA (pp. 2-286,
- *              2-287).
+ *              (pp. 2-86 to 2-88), DVI_I2C_CNTL_0 to DVI_I2C_DATA (pp. 2-287,
+ *              2-288).
  *
  *          [2] Linux drivers/gpu/drm/radeon/radeon_reg.h (MIT):
  *              R200_DVI_I2C_PIN_SEL.

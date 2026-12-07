@@ -40,7 +40,7 @@
  *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
  *              RRG-216M6-00-01OEM Rev 0.01, August 2000: DMA_GUI_TABLE_ADDR
  *              to DMA_GUI_ACT_DSCRPTR (pp. 2-135 to 2-137), GEN_INT_STATUS
- *              GUIDMA_STAT and VIDDMA_STAT (p. 2-87).
+ *              GUIDMA_STAT and VIDDMA_STAT (p. 2-88).
  *
  * Authors: Ali Mosavian
  *
