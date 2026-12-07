@@ -353,6 +353,12 @@ typedef struct radeon_t {
     } disp;                            /* vid_ati_radeon_display.c */
 
     ati_ov0_t ov0; /* vid_ati_radeon_ov0.c */
+    struct {
+        uint32_t regs[7];   /* OV0_GAMMA_SEL and OV0_GAMMA_0_F to _3C0_3FF it was built from */
+        int      built;     /* 0: build it at the next use */
+        int      linear;    /* it gives every channel back: none applies */
+        uint32_t ramp[256]; /* each channel's 8-bit value through the gamma unit, in each byte */
+    } ov0_gamma;            /* vid_ati_radeon_ov0.c */
 
     uint8_t  pci_slot;
     uint32_t io_mapped; /* the I/O BAR's base while it decodes; 0: none */

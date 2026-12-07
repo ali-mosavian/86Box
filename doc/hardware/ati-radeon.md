@@ -398,8 +398,17 @@ file and the PLL file; a register no table names keeps what is written.
   (false, true, in range, not in range) mix by OR or AND, and the
   overlay shows where the mix is true. DISP_MERGE_CNTL's key mode is a
   plain key mix: Catalyst writes a graphics alpha of 0 there (below),
-  which by the guide would blank graphics round its video. Not modelled:
-  the gamma curves (OV0_GAMMA_SEL and its end segments), the video key
+  which by the guide would blank graphics round its video. The gamma
+  unit follows the transform, on its 10-bit output: inputs 80h to 37Fh
+  on OV0_GAMMA_SEL's hard-coded curve, the rest on six programmable
+  segments OV0_GAMMA_0_F to _3C0_3FF, each an offset at its first input
+  and a slope. OV0_GAMMA_3C0_3FF's offset is at 380h, as _380_3BF's is.
+  The guide does not say so, but its reset values are linear only that
+  way, and the DDX's segments (gamma_curve_r100) continue the curve
+  through it. The curves are modelled as 1023 (x / 1023) ^ (1 / gamma),
+  which the DDX's segments fit for each gamma; the chip's own table is
+  not documented. It reaches gfx3d as the overlay palette's gamma ramp.
+  Not modelled: the video key
   (it compares YCbCr before the transform), the alpha merge modes,
   OV0_SIGNED_UV, OV0_SWAP_UV of an RGB source, OV0_CRTC_SEL 1 and OV1;
   with BOX_VIDEO_TRACE set the first use of each is logged.

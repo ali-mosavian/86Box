@@ -25,6 +25,11 @@
  *            10-bit space: coefficients at [31:17] and [15:1], S3.11 on
  *            the R100, of which the RV100 keeps S3.8 ([31:20], [15:4]),
  *            and offsets at [12:0], S11.1 [1][2].
+ *          - The gamma unit after the transform: OV0_GAMMA_SEL's curve
+ *            with the programmable end segments OV0_GAMMA_0_F to
+ *            _3C0_3FF [1], as gfx3d's overlay palette ramp. Catalyst
+ *            selects gamma 1.1 with the DDX's segments for it [3]; the
+ *            DDX leaves it linear.
  *          - Range keys: OV0_GRPH_KEY_CLR_LOW and _HIGH on the frame's
  *            pixel after the DAC widens it to 8 bits a channel
  *            (DAC_EXPAND_MODE), each channel in range; OV0_KEY_CNTL's
@@ -40,16 +45,14 @@
  *          black around the video. The model shows key mode as a plain
  *          key mix, the global alphas left out.
  *
- *          Not modelled: OV0_GAMMA_SEL's curves and the programmable end
- *          segments OV0_GAMMA_0_F to _3C0_3FF (Catalyst selects gamma 1.1;
- *          gfx3d's overlay has no gamma stage), the video key (it compares
- *          YCbCr before the transform, which gfx3d's overlay does not
- *          have; neither driver uses it), the global and per-pixel alpha
- *          modes, OV0_SIGNED_UV, OV0_LIN_TRANS_BYPASS of a YCbCr source
- *          and an RGB source through the transform, OV0_TEST's
- *          OV0_SWAP_UV and OV0_SUBPIC_ONLY, OV0_CRTC_SEL 1 (CRTC2), and
- *          the second overlay OV1. With BOX_VIDEO_TRACE set, the first
- *          use of each logs.
+ *          Not modelled: the video key (it compares YCbCr before the
+ *          transform, which gfx3d's overlay does not have; neither driver
+ *          uses it), the global and per-pixel alpha modes,
+ *          OV0_SIGNED_UV, OV0_LIN_TRANS_BYPASS of a YCbCr source and an
+ *          RGB source through the transform, OV0_TEST's OV0_SWAP_UV and
+ *          OV0_SUBPIC_ONLY, OV0_CRTC_SEL 1 (CRTC2), and the second
+ *          overlay OV1. With BOX_VIDEO_TRACE set, the first use of each
+ *          logs.
  *
  *          Relevant literature:
  *
@@ -64,10 +67,14 @@
  *              RADEONSetColorKey, RADEONSetOverlayAlpha,
  *              RADEONDisplayVideo.
  *
+ *          [3] xf86-video-ati 6.13.1, src/radeon_video.c (X.Org
+ *              Foundation): gamma_curve_r100, RADEONSetOverlayGamma.
+ *
  * Authors: Ali Mosavian.
  *
  *          Copyright 2026 Ali Mosavian.
  */
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -244,6 +251,77 @@ lin_trans(const radeon_t *dev, gfx3d_yuv_matrix_t *m)
         m->offset[c]         = off * 256;
     }
     m->shift = 11;
+}
+
+/* The gamma unit, on the transform's 10-bit output [1]: inputs 80h to 37Fh
+   on OV0_GAMMA_SEL's hard-coded curve, the rest on six programmable
+   segments, each an offset at its base input and a slope. Offsets are 8.1
+   or 9.1 at [9:0], the top two segments' with 300h added; slopes are x.8
+   at [26:16]; the register file keeps each field's bits. OV0_GAMMA_3C0_3FF's
+   offset is at 380h, as OV0_GAMMA_380_3BF's is: the reset values are the
+   identity that way, and the DDX's curves run on through it [3]. */
+typedef struct gamma_segment_t {
+    uint16_t start; /* its first input */
+    uint16_t base;  /* the input its offset is at */
+    uint16_t add;   /* what the chip adds to its offset */
+} gamma_segment_t;
+
+static const gamma_segment_t gamma_segments[6] = {
+    { 0x000, 0x000, 0     },
+    { 0x010, 0x010, 0     },
+    { 0x020, 0x020, 0     },
+    { 0x040, 0x040, 0     },
+    { 0x380, 0x380, 0x300 },
+    { 0x3c0, 0x380, 0x300 },
+};
+
+#define GAMMA_CURVE_START 0x080
+#define GAMMA_CURVE_END   0x380
+
+/* OV0_GAMMA_SEL's curves [1], 1023 (x / 1023) ^ (1 / gamma): the DDX's end
+   segments for each continue them [3]. The chip's own table is not
+   documented. */
+static const double gamma_sel[8] = { 1.0, 0.85, 1.1, 1.2, 1.45, 1.7, 2.2, 2.5 };
+
+/* The unit's output at 10-bit input x, in 512ths. */
+static uint32_t
+gamma_out(const uint32_t *segment, double gamma, unsigned int x)
+{
+    unsigned int s = 5;
+
+    if ((x >= GAMMA_CURVE_START) && (x < GAMMA_CURVE_END))
+        return (uint32_t) lround(1023.0 * pow(x / 1023.0, 1.0 / gamma) * 512.0);
+    while (gamma_segments[s].start > x)
+        s--;
+    return ((gamma_segments[s].add * 2u + (segment[s] & 0x3ff)) << 8)
+        + ((segment[s] >> 16) & 0x7ff) * (x - gamma_segments[s].base) * 2u;
+}
+
+/* The gamma unit as a ramp on gfx3d's 8-bit channels, whose 10-bit value
+   is four times theirs, as the transform's is: built when its registers
+   change. NULL when it gives every channel back. */
+static const uint32_t *
+gamma_ramp(radeon_t *dev, uint32_t scale)
+{
+    uint32_t regs[7];
+    double   gamma;
+
+    regs[0] = scale & GAMMA_SEL;
+    for (int s = 0; s < 6; s++)
+        regs[1 + s] = stored(dev, OV0_GAMMA_0_F + 4 * s);
+    if (!dev->ov0_gamma.built || memcmp(regs, dev->ov0_gamma.regs, sizeof(regs))) {
+        memcpy(dev->ov0_gamma.regs, regs, sizeof(regs));
+        dev->ov0_gamma.built  = 1;
+        dev->ov0_gamma.linear = 1;
+        gamma                 = gamma_sel[regs[0] >> 5];
+        for (unsigned int c = 0; c < 256; c++) {
+            const uint32_t v = MIN((gamma_out(&regs[1], gamma, c * 4) + 1024) >> 11, 255);
+
+            dev->ov0_gamma.ramp[c] = v * 0x010101;
+            dev->ov0_gamma.linear &= (v == c);
+        }
+    }
+    return dev->ov0_gamma.linear ? NULL : dev->ov0_gamma.ramp;
 }
 
 /* A frame pixel's channel of bits bits, at shift in the pixel. */
@@ -450,7 +528,8 @@ radeon_ov0_draw(svga_t *svga, int displine)
         return;
     if (yuv)
         lin_trans(dev, &o.yuv);
-    if ((scale & (SIGNED_UV | GAMMA_SEL)) || (!yuv != !!(scale & LIN_TRANS_BYPASS)))
+    o.palette = gamma_ramp(dev, scale);
+    if ((scale & SIGNED_UV) || (!yuv != !!(scale & LIN_TRANS_BYPASS)))
         unmodelled(dev, 3, "OV0_SCALE_CNTL colour", scale);
     if (active(dev, OV0_TEST) & (SUBPIC_ONLY | (yuv ? 0 : SWAP_UV)))
         unmodelled(dev, 4, "OV0_TEST", active(dev, OV0_TEST));
@@ -472,6 +551,7 @@ void
 radeon_ov0_reset(radeon_t *dev)
 {
     ati_ov0_init(&dev->ov0, &radeon_ov0_chip, dev);
+    dev->ov0_gamma.built = 0;
 }
 
 static int

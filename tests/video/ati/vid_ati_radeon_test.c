@@ -1005,10 +1005,15 @@ static const uint32_t ov0_show[][2] = {
 };
 /* Its OV0_LIN_TRANS_A to _F, OV0_BASE_ADDR and DISP_MERGE_CNTL. */
 static const uint32_t ov0_lin_trans_7189[6] = { 0x12700000, 0x1946191a, 0x1270f9ca, 0xf31e0431, 0x12701ff2, 0x0000176f };
+/* Its OV0_GAMMA_0_F to _3C0_3FF with OV0_GAMMA_SEL 2, gamma 1.1: the DDX's
+   gamma_curve_r100 for 1.1 (traced). */
+static const uint32_t ov0_gamma_7189[6] = { 0x01800000, 0x013c0030, 0x013c0057, 0x012300a5, 0x00ea0116, 0x00ea0116 };
 
 #define OV0_REG_LOAD_CNTL 0x0410
+#define OV0_SCALE_CNTL    0x0420
 #define OV0_BASE_ADDR     0x043c
 #define OV0_LIN_TRANS_A   0x0d20
+#define OV0_GAMMA_0_F     0x0d40
 #define DISP_MERGE_CNTL   0x0d60
 
 /* Line y with the overlay over it, as svga_poll draws it. */
@@ -1061,6 +1066,52 @@ overlay_open(const device_t *card, uint32_t pix_width)
     wr(OV0_BASE_ADDR, 0xe0000000);
     for (unsigned i = 0; i < sizeof(ov0_show) / sizeof(ov0_show[0]); i++)
         wr(ov0_show[i][0], ov0_show[i][1]);
+}
+
+/* The gamma unit on a grey ramp through a unit transform (Y to each
+   channel), blocks of 16 pixels of Y 2, 8, 16, 128 and 240: 10-bit inputs
+   8, 20h and 40h in the segments from 0, 20h and 40h, 200h on the
+   hard-coded curve 1023 (x / 1023) ^ (1 / 1.1), and 3C0h in
+   OV0_GAMMA_3C0_3FF, whose offset is at 380h. Linear (OV0_GAMMA_SEL 0, the
+   reset segments) leaves them; the driver's gamma 1.1 lifts them. */
+static void
+overlay_gamma_tests(void)
+{
+    static const uint8_t grey[5][2] = {
+        { 2,   3   },
+        { 8,   11  },
+        { 16,  21  },
+        { 128, 136 },
+        { 240, 241 }
+    };
+    bitmap_t       *bm;
+    const uint32_t *line;
+
+    overlay_open(&ati_radeon7200_agp_device, 2);
+    bm = target_alloc();
+    dev->svga.vblank_start(&dev->svga);
+    for (int c = 0; c < 3; c++) {
+        wr(OV0_LIN_TRANS_A + 8 * c, 0x10000000);
+        wr(OV0_LIN_TRANS_A + 8 * c + 4, 0);
+    }
+    for (int y = 0; y < 240; y++)
+        for (int x = 0; x < 80; x += 2) {
+            uint8_t *p = &dev->svga.vram[0x70000 + y * 640 + x * 2];
+
+            p[0] = p[2] = grey[x / 16][0];
+            p[1] = p[3] = 128;
+        }
+    for (int gamma = 0; gamma < 2; gamma++) {
+        wr(OV0_SCALE_CNTL, (rd(OV0_SCALE_CNTL) & ~0xe0u) | (gamma ? 0x40 : 0));
+        if (gamma)
+            for (int s = 0; s < 6; s++)
+                wr(OV0_GAMMA_0_F + 4 * s, ov0_gamma_7189[s]);
+        line = overlay_line(10);
+        for (int i = 0; i < 5; i++)
+            CHECK((line[16 * i + 8] & 0xffffff) == grey[i][gamma] * 0x010101u);
+    }
+    target_free(bm);
+    ati_radeon7200_agp_device.close(dev);
 }
 
 static void
@@ -1141,13 +1192,14 @@ overlay_tests(void)
 
     /* The RV100's coefficients are S3.8: it drops the R100's three low
        bits. Y + U * 7/2048 + 0.5 is 101 on the R100 and 100 on the RV100
-       for Y 100, U 255. */
+       for Y 100, U 255, with linear gamma. */
     for (int rv100 = 0; rv100 < 2; rv100++) {
         const device_t *card = rv100 ? &ati_radeon7000_pci_device : &ati_radeon7200_agp_device;
 
         overlay_open(card, 2);
         bm = target_alloc();
         dev->svga.vblank_start(&dev->svga);
+        wr(OV0_SCALE_CNTL, rd(OV0_SCALE_CNTL) & ~0xe0u);
         wr(OV0_LIN_TRANS_A, 0x1000000e);
         wr(OV0_LIN_TRANS_A + 4, 0x00000004);
         for (int y = 0; y < 240; y++)
@@ -1158,6 +1210,8 @@ overlay_tests(void)
         target_free(bm);
         card->close(dev);
     }
+
+    overlay_gamma_tests();
 }
 
 /* The memory controller as the video BIOS's memory init waits for it,
