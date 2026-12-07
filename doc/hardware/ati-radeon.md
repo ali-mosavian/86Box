@@ -291,6 +291,14 @@ file and the PLL file; a register no table names keeps what is written.
     texture generation and the texture matrices, the TCL's culling,
     two-sided lighting, vertex blending, OUTPUT_VTX_FMT's leaving
     fields out, TCL_BYPASS, and cutting a TCL draw's rectangles.
+    No traced driver uses those (Catalyst 4.13.7189's Direct3D on
+    3DMark2000 and its OpenGL on Quake III, XP's in-box DxDiag, Mesa's
+    r100 on Quake III): TEXTURE_PROC_CTL's texgen and texture matrix
+    enables [7:0], LIGHT_TWOSIDE [11] and the blend count [14:12] stay
+    0, and every texture set is routed from its input. Mesa culls in the
+    TCL (CULL_FRONT [29], CULL_BACK [30], CCW front [28]) as it does in
+    SE_CNTL, which draws the same. Direct3D sets FORCE_W_TO_ONE [31] on
+    every TCL draw, of vertices without a W (not modelled).
   - Pixel pipe: the enabled blend stages (A×B+C, A×B−C, A×B+C−½,
     A×(1−C)+B×C, DOT3; COMP_ARG, SCALE) become gfx3d register combiner
     stages, TFACTOR each stage's constant; then specular, fog towards
