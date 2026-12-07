@@ -37,12 +37,16 @@
  *          interpreter reads them [5]. Emulated memory has no DLL to lock
  *          and no request in flight: DLL_READY reads 1 and MC_BUSY 0.
  *
+ *          SCLK, the engines' clock, and MCLK, the memory's, come from
+ *          the system and memory PLLs (see pll_clock_hz).
+ *
  *          Relevant literature:
  *
  *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
  *              RRG-216M6-00-01OEM Rev 0.01, August 2000: CLOCK_CNTL_INDEX,
  *              PPLL_CNTL, PPLL_REF_DIV, PPLL_DIV_0 to PPLL_DIV_3,
- *              VCLK_ECP_CNTL, PLL_TEST_CNTL (p. 2-46), TEST_DEBUG_MUX
+ *              VCLK_ECP_CNTL, SCLK_CNTL (p. 2-36), M_SPLL_REF_FB_DIV and
+ *              PLL_TEST_CNTL (p. 2-46), MCLK_CNTL (p. 2-54), TEST_DEBUG_MUX
  *              (p. 2-392).
  *
  *          [2] ATI Technologies, "Rage 128 Register Reference Guide":
@@ -58,6 +62,10 @@
  *          [5] Linux drivers/gpu/drm/radeon/radeon_combios.c (GPL-2.0),
  *              radeon_combios_asic_init's PLL table walk: MC_BUSY and
  *              DLL_READY waits.
+ *
+ *          [6] Linux drivers/gpu/drm/radeon/radeon_clocks.c (GPL-2.0),
+ *              radeon_legacy_get_engine_clock and
+ *              radeon_legacy_get_memory_clock.
  *
  * Authors: Ali Mosavian
  *
@@ -133,6 +141,45 @@ radeon_clock_vsync(radeon_t *dev)
     ppll_prog(dev, prog);
     if (ati_ppll_vsync(&dev->ppll, prog))
         svga_recalctimings(&dev->svga);
+}
+
+/* The system and memory PLLs share M_SPLL_REF_FB_DIV's reference
+   divider [7:0]; MPLL_FB_DIV [15:8] and SPLL_FB_DIV [23:16] are their
+   feedback dividers, and each runs at twice the reference times its
+   feedback over the reference divider [6]. SCLK_CNTL's SCLK_SRC_SEL
+   and MCLK_CNTL's MCLKA_SRC_SEL [2:0] divide it by 1, 2, 4 or 8 with
+   codes 1 to 4 [1]; the other codes (the bus clock, an external or test
+   clock, the other PLL) are read as the PLL undivided, as Linux reads
+   them [6]. The Radeon 7000 PCI's BIOS writes 0142420Ch and code 2 to
+   both: 148.5 MHz from the 27 MHz reference (T1 trace). */
+#define PLL_REF_DIV       0xff
+#define MPLL_FB_DIV_SHIFT 8
+#define SPLL_FB_DIV_SHIFT 16
+#define CLK_SRC_SEL       0x7
+
+static double
+pll_clock_hz(const radeon_t *dev, unsigned fb_shift, unsigned cntl)
+{
+    const uint32_t div = ati_regs_stored(&dev->pll, RADEON_PLL_M_SPLL_REF_FB_DIV << 2);
+    const unsigned sel = ati_regs_stored(&dev->pll, cntl << 2) & CLK_SRC_SEL;
+    double         hz;
+
+    if (!(div & PLL_REF_DIV))
+        return 0.0;
+    hz = 2.0 * dev->ref_freq_hz * (double) ((div >> fb_shift) & 0xff) / (double) (div & PLL_REF_DIV);
+    return ((sel >= 1) && (sel <= 4)) ? hz / (double) (1u << (sel - 1)) : hz;
+}
+
+double
+radeon_engine_clock_hz(const radeon_t *dev)
+{
+    return pll_clock_hz(dev, SPLL_FB_DIV_SHIFT, RADEON_PLL_SCLK_CNTL);
+}
+
+double
+radeon_memory_clock_hz(const radeon_t *dev)
+{
+    return pll_clock_hz(dev, MPLL_FB_DIV_SHIFT, RADEON_PLL_MCLK_CNTL);
 }
 
 /* PLL_TEST_CNTL's fields [1]: TST_SRC_SEL [6:0], TST_SRC_INV [7],

@@ -94,10 +94,30 @@ file and the PLL file; a register no table names keeps what is written.
   the reference sources other than XTALIN have no rate in the guides and
   give none.
 
+- **Engine and memory clocks.** SCLK and MCLK come from the system and
+  memory PLLs: twice the reference times SPLL_FB_DIV or MPLL_FB_DIV over
+  M_SPLL_REF_DIV (M_SPLL_REF_FB_DIV, PLL 0Ah), divided by 1, 2, 4 or 8
+  by SCLK_CNTL's or MCLK_CNTL's source select (codes 1 to 4), as Linux
+  reads them. Both are 0 until the BIOS sets the PLLs up. The 7000's BIOS
+  writes 0142420Ch and code 2: 148.5 MHz each.
+
 - **Memory controller.** MC_STATUS reads 7 (MEM_PWRUP_COMPL_A and _B,
   MC_IDLE): emulated memory needs no power-up time and nothing queues
   frame buffer requests yet. Boards read 7 when idle; the BIOS's memory
-  init waits for bits 0 and 1 after each SDRAM reset.
+  init waits for bits 0 and 1 after each SDRAM reset. The memory bus is
+  64 bits wide, halved by MEM_CNTL bit 3 on the RV100 and doubled by bit
+  0 on the R100, and moves two words a clock when MEM_SDRAM_MODE_REG bit
+  30 says DDR (Linux's r100_vram_get_type). The 7000's BIOS sets a 64-bit
+  DDR bus, 16 bytes a clock.
+- **Engine time.** An engine draws an op when it gets it, and a time line
+  says when the chip would have finished: the longer of its fragments
+  over the pixel pipelines (one on the RV100, two on the R100, a fragment
+  a clock each) and its memory bytes at the bus's rate, at SCLK. gfx3d
+  counts a 3D draw's fragments and bytes; a 2D op counts the bytes it
+  writes and reads. RBBM_STATUS reads E2 and RB2D busy for a 2D op, SE,
+  RE, TAM, TDM, PB and RB3D for a 3D one, with GUI_ACTIVE, until it is
+  done. Not modelled: setup time per triangle, the texture cache, HyperZ,
+  the command FIFO's fill from CPU writes.
 - **Configuration registers.** CONFIG_MEMSIZE keeps bits 28:24 and reads 0
   until the BIOS writes the size it found; Linux and X take 0 to mean the
   BIOS has not run. BIOS_0_SCRATCH to BIOS_7_SCRATCH keep what is
@@ -131,14 +151,17 @@ file and the PLL file; a register no table names keeps what is written.
   register file (BASE_INDEX 12:0). Type-3 packets run on the 3D or the
   2D engine; any other shows only in the trace (`CP` lines, every dword fetched).
   The micro
-  engine's RAM keeps what is loaded; packets run as C code. RBBM_STATUS
-  reads 40h (64 FIFO entries free, idle) and CP_STAT 0. A SCRATCH_REGn
+  engine's RAM keeps what is loaded; packets run as C code. The CP waits
+  before each packet until the engines are done with the last, so the
+  read pointer, its copy and the scratch fences move at the engines'
+  pace; a timer at the end lets it go on. RBBM_STATUS reads 140h when
+  idle (64 FIFO entries free and HIRQ_ON_RBB, as real boards read), and
+  CP_STAT 0; with packets left, 80010140h and C0000000h. A SCRATCH_REGn
   write is copied to SCRATCH_ADDR + 4n when SCRATCH_UMSK bit n is set.
   A WAIT_UNTIL that the stream writes holds the ring, and the indirect
-  buffer it is in, until its conditions hold; meanwhile RBBM_STATUS
-  reads 80010040h and CP_STAT C0000000h. WAIT_CRTC_PFLIP holds while a
-  written CRTC_OFFSET is not yet taken, and vertical sync releases it.
-  The engine-idle conditions hold at once. The raster-line, DMA,
+  buffer it is in, until its conditions hold. WAIT_CRTC_PFLIP holds
+  while a written CRTC_OFFSET is not yet taken, and vertical sync
+  releases it. The engine-idle conditions are met by then. The raster-line, DMA,
   overlay and second-CRTC conditions are not modeled and hold too, as
   does a WAIT_UNTIL that the CPU writes.
 

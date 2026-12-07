@@ -2222,25 +2222,29 @@ ati_2d_dst_traj_advance(ati_2d_t *e, int w, int h)
                                                + ((e->dp_cntl & ATI_2D_DP_CNTL_DST_Y_DIR) ? h : -h)));
 }
 
+/* The bytes of memory a 2D op moves for each pixel it draws: the
+   destination write, a source read from the frame buffer when from_mem
+   is set and the ROP uses the source, and the destination read of a ROP
+   that uses it. A ROP3 code holds one result bit per pattern, source
+   and destination bit triple, the source at weight 2 of the index, so it
+   ignores the source when every bit equals the bit two places up. */
+static double
+ati_2d_pixel_bytes(const ati_2d_t *e, int from_mem)
+{
+    const uint8_t rop = ati_2d_rop3(e);
+
+    return (double) ati_2d_bpp((uint32_t) ati_2d_dst_dt(e))
+        * (double) (1 + ((from_mem && ((rop ^ (rop >> 2)) & 0x33)) ? 1 : 0) + (ati_2d_rop_dindep(rop) ? 0 : 1));
+}
+
 /* Engine clocks of a register-started 2D op over w x h pixels: 16 bytes
-   a clock, counting the destination write, a source read from the frame
-   buffer when from_mem is set and the ROP uses the source, and the
-   destination read of a ROP that uses it. A ROP3 code holds one result
-   bit per pattern, source and destination bit triple, the source at
-   weight 2 of the index, so it ignores the source when every bit
-   equals the bit two places up. */
+   a clock. */
 static double
 ati_2d_rect_clocks(const ati_2d_t *e, int w, int h, int from_mem)
 {
-    double  bytes;
-    uint8_t rop;
-
     if (w <= 0 || h <= 0)
         return 0.0;
-    bytes = (double) w * (double) h * (double) ati_2d_bpp((uint32_t) ati_2d_dst_dt(e));
-    rop   = ati_2d_rop3(e);
-    return bytes * (double) (1 + ((from_mem && ((rop ^ (rop >> 2)) & 0x33)) ? 1 : 0) + (ati_2d_rop_dindep(rop) ? 0 : 1))
-        / 16.0;
+    return (double) w * (double) h * ati_2d_pixel_bytes(e, from_mem) / 16.0;
 }
 
 /* Puts a register-started op's clocks on the chip's engine time. */
@@ -2299,6 +2303,33 @@ static int
 ati_2d_pipe_op(const ati_2d_t *e)
 {
     return (e->dp_gui_master_cntl & ATI_2D_GMC_3D_FCN_EN) && e->chip->pipe_fill;
+}
+
+/* The length of [a0, a1) inside [b0, b1); 0 when they do not meet. */
+static int
+ati_2d_overlap(int a0, int a1, int b0, int b1)
+{
+    const int lo = (a0 > b0) ? a0 : b0;
+    const int hi = (a1 < b1) ? a1 : b1;
+
+    return (hi > lo) ? hi - lo : 0;
+}
+
+double
+ati_2d_op_bytes(const ati_2d_t *e, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk)
+{
+    double pixels = 0.0;
+
+    if (walk)
+        pixels = (double) walk->pixels;
+    else
+        for (unsigned i = 0; i < op->rect_count; i++) {
+            const gfx3d_blit_rect_t *r = &op->rects[i];
+
+            pixels += (double) ati_2d_overlap(r->left, r->right, op->clip_left, op->clip_right)
+                * (double) ati_2d_overlap(r->top, r->bottom, op->clip_top, op->clip_bottom);
+        }
+    return pixels * ati_2d_pixel_bytes(e, !ati_2d_pipe_op(e) && (ati_2d_src_source(e) == 2));
 }
 
 /* 1 = the draw finished here, so its destination-position update

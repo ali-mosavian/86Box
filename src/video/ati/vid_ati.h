@@ -89,8 +89,8 @@ void ati_timeline_fifo_write(ati_timeline_t *t);
 /* An op of clocks engine clocks at hz, from when the engine is free; a
    stopped clock (hz 0) adds no time. */
 void ati_timeline_add(ati_timeline_t *t, double clocks, double hz);
-/* Microseconds until the work given is done; 0 when it is. */
-double ati_timeline_due_us(ati_timeline_t *t);
+/* The time until the work given is done, tsc << 8; 0 when it is. */
+uint64_t ati_timeline_due(ati_timeline_t *t);
 
 /* vid_ati_lane.c: the lane the engines draw through gfx3d with. */
 

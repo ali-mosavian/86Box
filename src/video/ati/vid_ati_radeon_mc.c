@@ -18,6 +18,14 @@
  *          the controller is always powered up and idle: 7, the value
  *          boards read when idle.
  *
+ *          The memory bus is 64 bits wide on the RV100 unless MEM_CNTL's
+ *          RV100_HALF_MODE [3] halves it, and on the R100 64 bits unless
+ *          MEM_NUM_CHANNELS [0] doubles it; MEM_SDRAM_MODE_REG's
+ *          MEM_CFG_TYPE [30] says DDR memory, which moves two words a
+ *          clock [4]. The Radeon 7000 PCI's BIOS leaves MEM_CNTL at
+ *          2D00h and the mode register's top byte at 50h: a 64-bit DDR
+ *          bus (T1 trace).
+ *
  *          The engines (the DMA channels, the command processor) address
  *          a 32-bit space. MC_FB_LOCATION places video memory in it and
  *          MC_AGP_LOCATION the AGP aperture, each a window of whole 64 KB
@@ -45,6 +53,9 @@
  *              place to MC_AGP_LOCATION and the aperture's bus address to
  *              AGP_BASE.
  *
+ *          [4] Linux drivers/gpu/drm/radeon/r100.c (GPL-2.0),
+ *              r100_vram_get_type: the bus width and DDR bits.
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -66,6 +77,9 @@
 #define MEM_PWRUP_COMPL_A 0x00000001
 #define MEM_PWRUP_COMPL_B 0x00000002
 #define MC_IDLE           0x00000004
+#define RV100_HALF_MODE   0x00000008 /* MEM_CNTL */
+#define MEM_NUM_CHANNELS  0x00000001
+#define MEM_CFG_TYPE_DDR  0x40000000 /* MEM_SDRAM_MODE_REG */
 
 /* A window's start and top, each the 16 high bits of an address; bits
    5:0 of the start read 0 and of the top 1, a 4 MB alignment [1]. */
@@ -99,6 +113,19 @@ window_left(uint32_t loc, uint32_t addr)
     if ((start > top) || (addr < start) || (addr > top))
         return 0;
     return top - addr + 1;
+}
+
+double
+radeon_mc_bytes_per_clock(const radeon_t *dev)
+{
+    const uint32_t cntl = ati_regs_stored(&dev->regs, RADEON_MEM_CNTL);
+    double         bytes;
+
+    if (dev->chip->half_mode)
+        bytes = (cntl & RV100_HALF_MODE) ? 4.0 : 8.0;
+    else
+        bytes = (cntl & MEM_NUM_CHANNELS) ? 16.0 : 8.0;
+    return (ati_regs_stored(&dev->regs, RADEON_MEM_SDRAM_MODE_REG) & MEM_CFG_TYPE_DDR) ? 2.0 * bytes : bytes;
 }
 
 int

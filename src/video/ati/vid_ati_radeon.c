@@ -39,6 +39,12 @@
  *              17647 (1002:0538); X logs of R100 QD boards (Launchpad bugs
  *              148314 and 15219) for the 512 KB register aperture.
  *
+ *          [6] Wikipedia, "Radeon R100 series": the R100's two pixel
+ *              pipelines of three texture units, the RV100's one.
+ *
+ *          [7] AnandTech, "ATI Radeon VE 32MB" (2001), p. 2: the Radeon
+ *              VE's single rendering pipeline, three texels a clock.
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -62,9 +68,10 @@
 
 /* The chips. The RV100 reports revision 1 in CONFIG_CNTL, as a Radeon
    7000's register dump shows [4]. No R100 dump is public: A13 (2), the
-   last revision the drivers name, is modelled. */
-static const radeon_chip_t radeon_rv100 = { .ati_rev = 1 };
-static const radeon_chip_t radeon_r100  = { .ati_rev = 2 };
+   last revision the drivers name, is modelled. The R100 has two pixel
+   pipelines, the RV100 one, each with three texture units [6][7]. */
+static const radeon_chip_t radeon_rv100 = { .ati_rev = 1, .pipes = 1, .half_mode = 1 };
+static const radeon_chip_t radeon_r100  = { .ati_rev = 2, .pipes = 2 };
 
 static const video_timings_t timing_radeon_pci = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 20, .read_w = 20, .read_l = 21 };
 static const video_timings_t timing_radeon_agp = { .type = VIDEO_AGP, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 20, .read_w = 20, .read_l = 21 };
@@ -677,6 +684,7 @@ radeon_reset(void *priv)
     radeon_gart_reset(dev);
     radeon_dma_reset(dev);
     radeon_cp_reset(dev);
+    radeon_engine_reset(dev);
     radeon_2d_reset(dev);
     radeon_surface_reset(dev);
     radeon_display_reset(dev);
@@ -718,6 +726,7 @@ radeon_init(const device_t *info)
     svga_init(info, &dev->svga, dev, dev->vram_size, radeon_recalctimings, radeon_vga_in, radeon_vga_out, NULL, NULL);
     if (!radeon_2d_init(dev))
         fatal("Radeon: no gfx3d backend for the 2D engine\n");
+    radeon_engine_init(dev);
     radeon_display_init(dev);
     if (dev->pci.vga_disabled)
         mem_mapping_disable(&dev->svga.mapping);

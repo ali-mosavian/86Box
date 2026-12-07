@@ -404,6 +404,13 @@ biased(const radeon_t *dev, radeon_vertex_t *v, unsigned n)
         v[i].z += b;
 }
 
+/* The pipeline's work on the engines' time line. */
+static void
+drew(radeon_t *dev, gfx3d_coverage_t work)
+{
+    radeon_engine_draw(dev, RADEON_ENGINE_3D, work);
+}
+
 /* A triangle through the face modes and culling. */
 static void
 triangle(radeon_t *dev, radeon_vertex_t t[3])
@@ -420,14 +427,14 @@ triangle(radeon_t *dev, radeon_vertex_t t[3])
             break;
         case 1:
             for (unsigned i = 0; i < 3; i++)
-                radeon_gfx3d_point(dev, &t[i]);
+                drew(dev, radeon_gfx3d_point(dev, &t[i]));
             break;
         case 2:
             for (unsigned i = 0; i < 3; i++)
-                radeon_gfx3d_line(dev, &t[i], &t[(i + 1) % 3]);
+                drew(dev, radeon_gfx3d_line(dev, &t[i], &t[(i + 1) % 3]));
             break;
         default:
-            radeon_gfx3d_triangle(dev, &t[0], &t[1], &t[2]);
+            drew(dev, radeon_gfx3d_triangle(dev, &t[0], &t[1], &t[2]));
             break;
     }
 }
@@ -437,14 +444,14 @@ line(radeon_t *dev, radeon_vertex_t l[2])
 {
     shade(dev, l, 2);
     biased(dev, l, 2);
-    radeon_gfx3d_line(dev, &l[0], &l[1]);
+    drew(dev, radeon_gfx3d_line(dev, &l[0], &l[1]));
 }
 
 static void
 point(radeon_t *dev, radeon_vertex_t *p)
 {
     biased(dev, p, 1);
-    radeon_gfx3d_point(dev, p);
+    drew(dev, radeon_gfx3d_point(dev, p));
 }
 
 /* A rectangle of three corners: the fourth is v0 + v2 - v1, every
@@ -645,8 +652,7 @@ clear_zmask(radeon_t *dev, const uint32_t *pl, uint32_t n)
         const uint32_t x     = t % row;
         const uint32_t tiles = MIN(end - t, row - x);
 
-        radeon_gfx3d_clear_depth(dev, (int) (x * ZMASK_TILE), (int) (y * ZMASK_TILE),
-                                 (int) MIN((x + tiles) * ZMASK_TILE, pitch), (int) ((y + 1) * ZMASK_TILE));
+        drew(dev, radeon_gfx3d_clear_depth(dev, (int) (x * ZMASK_TILE), (int) (y * ZMASK_TILE), (int) MIN((x + tiles) * ZMASK_TILE, pitch), (int) ((y + 1) * ZMASK_TILE)));
         t += tiles;
     }
 }

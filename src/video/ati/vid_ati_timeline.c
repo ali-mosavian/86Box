@@ -42,18 +42,11 @@
 #include <86box/timer.h>
 #include "vid_ati.h"
 
-/* Emulated time units, tsc << 8, in an engine clock at hz and in a
-   microsecond. */
+/* Emulated time units, tsc << 8, in an engine clock at hz. */
 static double
 units_per_clock(double hz)
 {
     return (double) TIMER_USEC * (1000000.0 * 256.0 / 4294967296.0) / hz;
-}
-
-static double
-units_per_us(void)
-{
-    return (double) TIMER_USEC * (256.0 / 4294967296.0);
 }
 
 static int
@@ -135,10 +128,10 @@ ati_timeline_add(ati_timeline_t *t, double clocks, double hz)
         t->done += (uint64_t) (clocks * units_per_clock(hz));
 }
 
-double
-ati_timeline_due_us(ati_timeline_t *t)
+uint64_t
+ati_timeline_due(ati_timeline_t *t)
 {
     const uint64_t now = ati_timeline_now(t);
 
-    return after(t->done, now) ? (double) (t->done - now) / units_per_us() : 0.0;
+    return after(t->done, now) ? t->done - now : 0;
 }

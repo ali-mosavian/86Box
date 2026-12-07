@@ -23,18 +23,28 @@
  *          The CP runs at the write that gives it work: CP_RB_WPTR,
  *          CP_IB_BUFSZ, or CSQ_MODE or ME_MODE turning it on. It runs
  *          whole packets; one whose last dword is not yet behind the
- *          write pointer waits for the next write. Every engine is idle
- *          again afterwards, so RBBM_STATUS and CP_STAT read idle, with
- *          the command FIFO's 64 entries free [1]. Packets run as C
+ *          write pointer waits for the next write. Packets run as C
  *          code, not as the micro engine's code, which its RAM only
  *          keeps, as the Rage 128's CCE does. The micro engine single
  *          stepping (ME_MODE 0) runs nothing (modeled).
  *
+ *          An engine draws a packet's op at once, and the CP waits
+ *          before its next packet until the engines' time line says the
+ *          op is done (vid_ati_radeon_engine.c): the read pointer, its
+ *          copy and the scratch writes after it move at the engines'
+ *          pace. RBBM_STATUS and CP_STAT read the stream busy while it
+ *          has packets left or is held, and the engines' blocks while
+ *          their work lasts [1]. The command FIFO takes a CPU write at
+ *          once: CMDFIFO_AVAIL reads its 64 entries free. HIRQ_ON_RBB,
+ *          the host's request on the register backbone, reads 1: real
+ *          boards read 140h when idle (hardware-evidence.md), the
+ *          read itself being such a request.
+ *
  *          A WAIT_UNTIL the stream writes holds it, after that packet,
  *          until all its conditions are met [1]; the ring and an
- *          indirect buffer go on where they stopped, and RBBM_STATUS
- *          and CP_STAT read busy meanwhile (modeled). The engines' idle
- *          conditions hold at once. WAIT_CRTC_PFLIP waits while a
+ *          indirect buffer go on where they stopped. The engines' idle
+ *          conditions are met by then, since the CP waits for the
+ *          engines before every packet. WAIT_CRTC_PFLIP waits while a
  *          written CRTC_OFFSET is not yet taken (the display's
  *          radeon_cp_wait_check releases it); with ENG_DISPLAY_SELECT
  *          it is the second CRTC's, which is not modelled and holds.
@@ -102,7 +112,8 @@
 #define SCRATCH_UMSK_RW    0x0003003f
 #define SCRATCH_SWAP_SHIFT 16
 #define SCRATCH_ADDR_RW    0xffffffe0
-#define CMDFIFO_AVAIL      0x00000040 /* RBBM_STATUS: all 64 entries free, nothing busy */
+#define CMDFIFO_AVAIL      0x00000040 /* RBBM_STATUS: all 64 entries free */
+#define HIRQ_ON_RBB        0x00000100
 #define SOFT_RESET_RW      0x00001fff /* SOFT_RESET_CP to SOFT_RESET_CG */
 #define CP_BUSY            0xc0000000 /* CP_STAT: CP_BUSY, CMDSTRM_BUSY */
 #define RBBM_BUSY          0x80010000 /* RBBM_STATUS: GUI_ACTIVE, CP_CMDSTRM_BUSY */
@@ -196,6 +207,20 @@ cp_reg_write(void *priv, uint32_t reg, uint32_t val)
         dev->cp.wait = wait_unmet(dev, ati_regs_stored(&dev->regs, RADEON_WAIT_UNTIL));
 }
 
+/* Whether the stream stops before its next packet: at a wait, or for
+   engines still busy with what it gave them, which wake it when they are
+   done. */
+static int
+stalled(radeon_t *dev)
+{
+    if (dev->cp.wait)
+        return 1;
+    if (!radeon_engine_busy(dev))
+        return 0;
+    radeon_engine_wake(dev);
+    return 1;
+}
+
 /* A type-3 packet runs on the engine it is for: the 3D engine
    (vid_ati_radeon_3d.c), else the 2D engine (vid_ati_radeon_2d.c). */
 static void
@@ -231,7 +256,7 @@ ib_go(radeon_t *dev)
     uint32_t            hdr;
 
     dev->cp.ib_busy = 1;
-    while (!dev->cp.wait && (stream_get(&s, &hdr) == ATI_PM4_GOT))
+    while (!stalled(dev) && (stream_get(&s, &hdr) == ATI_PM4_GOT))
         ati_pm4_packet(&cp_ops, dev, &src, hdr, dev->cp.pl, RADEON_CP_PAYLOAD);
     dev->cp.ib.pos  = s.pos;
     dev->cp.ib.held = s.pos != s.end;
@@ -253,11 +278,18 @@ ib_run(radeon_t *dev)
     ib_go(dev);
 }
 
-/* Whether the stream is held at a wait. */
+/* Whether the stream is held at a wait, or an indirect buffer is. */
 static int
 held(const radeon_t *dev)
 {
     return dev->cp.wait || dev->cp.ib.held;
+}
+
+/* Whether the stream has packets it has not run: held, or the ring's. */
+static int
+stream_busy(const radeon_t *dev)
+{
+    return held(dev) || (cp_on(dev, ring_on) && (dev->cp.rptr != dev->cp.wptr));
 }
 
 /* The ring's whole packets up to the write pointer, then the read
@@ -278,7 +310,7 @@ ring_run(radeon_t *dev)
         uint32_t size;
 
         cntl = ati_regs_stored(&dev->regs, RADEON_CP_RB_CNTL);
-        if (held(dev))
+        if (dev->cp.ib.held || stalled(dev))
             break;
         s.base = ati_regs_stored(&dev->regs, RADEON_CP_RB_BASE) & ADDR_DWORD;
         s.mask = (2u << MIN(cntl & RB_BUFSZ, 22u)) - 1; /* RB_PTR at most */
@@ -351,14 +383,15 @@ cp_start_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
 }
 
 static int
-cp_idle_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t *val)
+cp_status_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t *val)
 {
-    const int busy = held((const radeon_t *) regs->priv);
+    radeon_t *dev  = (radeon_t *) regs->priv;
+    const int busy = stream_busy(dev);
 
     if (off == RADEON_CP_STAT)
         *val = busy ? CP_BUSY : 0;
     else
-        *val = CMDFIFO_AVAIL | (busy ? RBBM_BUSY : 0);
+        *val = CMDFIFO_AVAIL | HIRQ_ON_RBB | (busy ? RBBM_BUSY : 0) | radeon_engine_status(dev);
     return 1;
 }
 
@@ -423,9 +456,9 @@ static const ati_regs_block_t cp_blocks[] = {
     { RADEON_CP_IB_BUFSZ,            RADEON_CP_CSQ_CNTL,                           cp_stored_read,     cp_start_write      },
     { RADEON_CP_ME_CNTL,             RADEON_CP_ME_CNTL,                            cp_stored_read,     cp_start_write      },
     { RADEON_CP_ME_RAM_ADDR,         RADEON_CP_ME_RAM_DATAL,                       cp_ucode_read,      cp_ucode_write      },
-    { RADEON_CP_STAT,                RADEON_CP_STAT,                               cp_idle_read,       cp_read_only        },
-    { RADEON_RBBM_STATUS,            RADEON_RBBM_STATUS,                           cp_idle_read,       cp_read_only        },
-    { RADEON_RBBM_STATUS_MIRROR,     RADEON_RBBM_STATUS_MIRROR,                    cp_idle_read,       cp_read_only        },
+    { RADEON_CP_STAT,                RADEON_CP_STAT,                               cp_status_read,     cp_read_only        },
+    { RADEON_RBBM_STATUS,            RADEON_RBBM_STATUS,                           cp_status_read,     cp_read_only        },
+    { RADEON_RBBM_STATUS_MIRROR,     RADEON_RBBM_STATUS_MIRROR,                    cp_status_read,     cp_read_only        },
     { RADEON_RBBM_SOFT_RESET_MIRROR, RADEON_RBBM_SOFT_RESET_MIRROR,                cp_soft_reset_read, cp_soft_reset_write },
     { RADEON_SCRATCH_REG0,           RADEON_SCRATCH_REG0 + 4 * (SCRATCH_REGS - 1), cp_stored_read,     cp_scratch_write    },
 };
@@ -477,10 +510,9 @@ radeon_cp_reset(radeon_t *dev)
 void
 radeon_cp_wait_check(radeon_t *dev)
 {
-    if (!dev->cp.wait)
-        return;
-    dev->cp.wait = wait_unmet(dev, ati_regs_stored(&dev->regs, RADEON_WAIT_UNTIL));
-    if (dev->cp.wait || dev->cp.ring_busy || dev->cp.ib_busy)
+    if (dev->cp.wait)
+        dev->cp.wait = wait_unmet(dev, ati_regs_stored(&dev->regs, RADEON_WAIT_UNTIL));
+    if (dev->cp.ring_busy || dev->cp.ib_busy || stalled(dev))
         return;
     if (dev->cp.ib.held)
         ib_go(dev);

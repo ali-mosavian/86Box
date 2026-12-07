@@ -213,15 +213,16 @@ unsigned radeon_3d_texel_bytes(unsigned format, int *block);
 
 /* vid_ati_radeon_gfx3d.c: the pixel pipe on gfx3d. Begin translates the
    registers for the primitives that follow, 0 when they draw nothing;
-   then the setup engine's primitives, and the Z-mask's tile clears. */
-int  radeon_gfx3d_begin(radeon_t *dev);
-void radeon_gfx3d_triangle(radeon_t *dev, const radeon_vertex_t *v0, const radeon_vertex_t *v1,
-                           const radeon_vertex_t *v2);
-void radeon_gfx3d_line(radeon_t *dev, const radeon_vertex_t *v0, const radeon_vertex_t *v1);
-void radeon_gfx3d_point(radeon_t *dev, const radeon_vertex_t *v);
+   then the setup engine's primitives, and the Z-mask's tile clears, each
+   giving the work it did as gfx3d counts it. */
+int              radeon_gfx3d_begin(radeon_t *dev);
+gfx3d_coverage_t radeon_gfx3d_triangle(radeon_t *dev, const radeon_vertex_t *v0, const radeon_vertex_t *v1,
+                                       const radeon_vertex_t *v2);
+gfx3d_coverage_t radeon_gfx3d_line(radeon_t *dev, const radeon_vertex_t *v0, const radeon_vertex_t *v1);
+gfx3d_coverage_t radeon_gfx3d_point(radeon_t *dev, const radeon_vertex_t *v);
 /* Depth rectangle left, top, right, bottom (exclusive) cleared to
    RB3D_DEPTHCLEARVALUE. */
-void radeon_gfx3d_clear_depth(radeon_t *dev, int left, int top, int right, int bottom);
+gfx3d_coverage_t radeon_gfx3d_clear_depth(radeon_t *dev, int left, int top, int right, int bottom);
 /* Frees what the translation keeps, once nothing draws. */
 void radeon_gfx3d_close(radeon_t *dev);
 

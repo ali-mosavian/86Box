@@ -708,55 +708,61 @@ to_gfx3d(const radeon_t *dev, const radeon_vertex_t *v, gfx3d_vertex_t *g)
     }
 }
 
-void
+gfx3d_coverage_t
 radeon_gfx3d_triangle(radeon_t *dev, const radeon_vertex_t *v0, const radeon_vertex_t *v1, const radeon_vertex_t *v2)
 {
-    gfx3d_vertex_t v[3];
+    gfx3d_vertex_t   v[3];
+    gfx3d_coverage_t c;
 
     to_gfx3d(dev, v0, &v[0]);
     to_gfx3d(dev, v1, &v[1]);
     to_gfx3d(dev, v2, &v[2]);
     gfx3d_guard_take(dev->lane.guard);
-    gfx3d_draw(dev->lane.renderer, &dev->r3d.state, &v[0], &v[1], &v[2], dev->r3d.pixel_center);
+    c = gfx3d_draw(dev->lane.renderer, &dev->r3d.state, &v[0], &v[1], &v[2], dev->r3d.pixel_center);
     gfx3d_guard_drew_triangle(dev->lane.guard, &dev->r3d.state, &v[0], &v[1], &v[2]);
     gfx3d_guard_give(dev->lane.guard);
+    return c;
 }
 
 /* A line's width: SE_LINE_WIDTH, U6.4 pixels, with WIDELINE_ENABLE. */
-void
+gfx3d_coverage_t
 radeon_gfx3d_line(radeon_t *dev, const radeon_vertex_t *v0, const radeon_vertex_t *v1)
 {
-    const float    width = (float) (reg(dev, R3D_SE_LINE_WIDTH) & 0x3ff) / 16.0f;
-    gfx3d_vertex_t v[2];
+    const float      width = (float) (reg(dev, R3D_SE_LINE_WIDTH) & 0x3ff) / 16.0f;
+    gfx3d_vertex_t   v[2];
+    gfx3d_coverage_t c;
 
     to_gfx3d(dev, v0, &v[0]);
     to_gfx3d(dev, v1, &v[1]);
     gfx3d_guard_take(dev->lane.guard);
     if ((reg(dev, R3D_SE_CNTL) & SE_WIDELINE) && (width > 1.0f))
-        gfx3d_wide_line(dev->lane.renderer, &dev->r3d.state, &v[0], &v[1], width, dev->r3d.pixel_center);
+        c = gfx3d_wide_line(dev->lane.renderer, &dev->r3d.state, &v[0], &v[1], width, dev->r3d.pixel_center);
     else
-        gfx3d_line(dev->lane.renderer, &dev->r3d.state, &v[0], &v[1], 0, dev->r3d.pixel_center);
+        c = gfx3d_line(dev->lane.renderer, &dev->r3d.state, &v[0], &v[1], 0, dev->r3d.pixel_center);
     gfx3d_guard_drew(dev->lane.guard, &dev->r3d.state, (int) floorf(fminf(v[0].y, v[1].y)) - (int) width,
                      (int) ceilf(fmaxf(v[0].y, v[1].y)) + (int) width + 1);
     gfx3d_guard_give(dev->lane.guard);
+    return c;
 }
 
-void
+gfx3d_coverage_t
 radeon_gfx3d_point(radeon_t *dev, const radeon_vertex_t *p)
 {
-    gfx3d_vertex_t v;
+    gfx3d_vertex_t   v;
+    gfx3d_coverage_t c;
 
     to_gfx3d(dev, p, &v);
     gfx3d_guard_take(dev->lane.guard);
-    gfx3d_point(dev->lane.renderer, &dev->r3d.state, &v, 1.0f, dev->r3d.pixel_center);
+    c = gfx3d_point(dev->lane.renderer, &dev->r3d.state, &v, 1.0f, dev->r3d.pixel_center);
     gfx3d_guard_drew(dev->lane.guard, &dev->r3d.state, (int) floorf(v.y) - 1, (int) ceilf(v.y) + 1);
     gfx3d_guard_give(dev->lane.guard);
+    return c;
 }
 
 /* Inside the rasterizer's window only: nothing draws outside it, and the
    memory past a buffer the Z-mask's last tiles reach may hold other
    data, which the chip's Z-mask leaves alone. */
-void
+gfx3d_coverage_t
 radeon_gfx3d_clear_depth(radeon_t *dev, int left, int top, int right, int bottom)
 {
     const uint32_t zs = reg(dev, R3D_RB3D_ZSTENCILCNTL) & ZS_FORMAT_MASK;
@@ -773,7 +779,7 @@ radeon_gfx3d_clear_depth(radeon_t *dev, int left, int top, int right, int bottom
     fill.bottom = MIN(b + 1, bottom);
     if ((fill.left >= fill.right) || (fill.top >= fill.bottom)
         || !radeon_mc_vram(dev, reg(dev, R3D_RB3D_DEPTHOFFSET) & ~0xfu, &off))
-        return;
+        return (gfx3d_coverage_t) { 0, 0 };
     fill.bytes = (zs == 0) ? 2 : 4;
     fill.value = reg(dev, R3D_RB3D_DEPTHCLEARVALUE) & ((zs == 0) ? 0xffff : 0xffffffff);
     radeon_tile_buffer(&fill.buffer, RADEON_TILE_LINEAR, off, (reg(dev, R3D_RB3D_DEPTHPITCH) & PITCH_PIXELS) * fill.bytes);
@@ -781,4 +787,5 @@ radeon_gfx3d_clear_depth(radeon_t *dev, int left, int top, int right, int bottom
     (void) gfx3d_fill(dev->lane.renderer, &fill);
     gfx3d_guard_filled(dev->lane.guard, &fill);
     gfx3d_guard_give(dev->lane.guard);
+    return gfx3d_fill_coverage(&fill);
 }

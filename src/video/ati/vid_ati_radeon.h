@@ -76,10 +76,12 @@
 #define RADEON_CONFIG_MEMSIZE_EMBEDDED 0x0114
 #define RADEON_HOST_PATH_CNTL          0x0130
 #define RADEON_TEST_DEBUG_MUX    0x0124
+#define RADEON_MEM_CNTL                0x0140
 #define RADEON_MC_FB_LOCATION          0x0148
 #define RADEON_MC_AGP_LOCATION         0x014c
 #define RADEON_AGP_BASE                0x0170
 #define RADEON_MC_STATUS         0x0150
+#define RADEON_MEM_SDRAM_MODE_REG      0x0158
 #define RADEON_AIC_CNTL                0x01d0 /* the PCI GART, to AIC_TLB_DATA */
 #define RADEON_AIC_STAT                0x01d4
 #define RADEON_AIC_PT_BASE             0x01d8
@@ -146,6 +148,9 @@
 #define RADEON_PLL_PPLL_REF_DIV  0x03 /* then PPLL_DIV_0 to PPLL_DIV_3 */
 #define RADEON_PLL_PPLL_DIV_0    0x04
 #define RADEON_PLL_VCLK_ECP_CNTL 0x08
+#define RADEON_PLL_M_SPLL_REF_FB_DIV 0x0a
+#define RADEON_PLL_SCLK_CNTL         0x0d
+#define RADEON_PLL_MCLK_CNTL         0x12
 #define RADEON_PLL_TEST_CNTL     0x13
 #define RADEON_PLL_CLK_PWRMGT_CNTL 0x14
 
@@ -186,7 +191,9 @@
 
 /* A chip of the family: what its registers report. */
 typedef struct radeon_chip_t {
-    uint8_t ati_rev; /* CONFIG_CNTL.CFG_ATI_REV_ID */
+    uint8_t ati_rev;   /* CONFIG_CNTL.CFG_ATI_REV_ID */
+    uint8_t pipes;     /* pixel pipelines */
+    uint8_t half_mode; /* MEM_CNTL bit 3 halves a 64-bit memory bus (RV100), else bit 0 doubles it */
 } radeon_chip_t;
 
 typedef struct radeon_t {
@@ -236,6 +243,12 @@ typedef struct radeon_t {
         ati_pm4_ucode_t ucode;                 /* the micro engine's RAM */
         uint32_t        pl[RADEON_CP_PAYLOAD]; /* a type-3 packet's body */
     } cp;                                      /* vid_ati_radeon_cp.c */
+
+    struct {
+        ati_timeline_t line;   /* the work the engines were given */
+        uint32_t       blocks; /* RBBM_STATUS's busy bits of that work */
+        pc_timer_t     timer;  /* at its end, for a stream that waits */
+    } eng;                     /* vid_ati_radeon_engine.c */
 
     uint8_t surfaces; /* the surfaces the host apertures translate (vid_ati_radeon_surface.c) */
 
@@ -320,6 +333,10 @@ double radeon_pixel_clock_hz(const radeon_t *dev);
 int radeon_pixel_clock_ppll(const radeon_t *dev);
 /* The CRTC's vertical sync: the PPLL update that waits for it. */
 void radeon_clock_vsync(radeon_t *dev);
+/* The engine clock, SCLK, and the memory clock, MCLK; 0 while their PLL
+   is not set up. */
+double radeon_engine_clock_hz(const radeon_t *dev);
+double radeon_memory_clock_hz(const radeon_t *dev);
 
 /* vid_ati_radeon_mc.c: the memory controller's registers, and the
    chip's memory address space as its engines reach it: video memory in
@@ -327,6 +344,9 @@ void radeon_clock_vsync(radeon_t *dev);
 extern const ati_regs_table_t radeon_mc_regs;
 void                          radeon_mc_read(radeon_t *dev, uint32_t addr, uint8_t *buf, uint32_t len);
 void                          radeon_mc_write(radeon_t *dev, uint32_t addr, const uint8_t *buf, uint32_t len);
+/* The bytes video memory moves in a memory clock, as MEM_CNTL and
+   MEM_SDRAM_MODE_REG set its bus up. */
+double radeon_mc_bytes_per_clock(const radeon_t *dev);
 /* The video memory offset of addr; 0 when it is outside MC_FB_LOCATION's
    window. */
 int radeon_mc_vram(const radeon_t *dev, uint32_t addr, uint32_t *off);
@@ -353,9 +373,26 @@ void                          radeon_dma_reset(radeon_t *dev);
    and the RBBM's status of the engines it feeds. */
 extern const ati_regs_table_t radeon_cp_regs;
 void                          radeon_cp_reset(radeon_t *dev);
-/* A block whose state a WAIT_UNTIL condition reads changed it: a held
-   stream goes on once its conditions are met. */
+/* A block whose state a held stream waits on changed it, a WAIT_UNTIL
+   condition or the engines' work: the stream goes on once nothing holds
+   it. */
 void radeon_cp_wait_check(radeon_t *dev);
+
+/* vid_ati_radeon_engine.c: the engines' time: the 2D engine's blocks
+   and the 3D pipeline's in RBBM_STATUS. */
+#define RADEON_ENGINE_2D 0x00060000 /* E2_BUSY, RB2D_BUSY */
+#define RADEON_ENGINE_3D 0x01f80000 /* RB3D_BUSY, SE_BUSY, RE_BUSY, TAM_BUSY, TDM_BUSY, PB_BUSY */
+void radeon_engine_init(radeon_t *dev);
+void radeon_engine_reset(radeon_t *dev);
+/* An op of the blocks drawn: its fragments and bytes go on the line. */
+void radeon_engine_draw(radeon_t *dev, uint32_t blocks, gfx3d_coverage_t work);
+/* Whether the work given is not done yet. */
+int radeon_engine_busy(radeon_t *dev);
+/* RBBM_STATUS's busy bits and GUI_ACTIVE for the work not done yet. */
+uint32_t radeon_engine_status(radeon_t *dev);
+/* A stream waits for the work: radeon_cp_wait_check runs when it is
+   done. */
+void radeon_engine_wake(radeon_t *dev);
 
 /* vid_ati_radeon_surface.c: how a colour surface lies in video memory,
    and the host apertures' surfaces. */

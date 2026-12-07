@@ -415,6 +415,12 @@ int  ati_2d_blit_begin(ati_2d_t *e, int x, int y, int w, int h, int has_src, uin
 void ati_2d_blit_end(ati_2d_t *e, ati_2d_window_t *dst, ati_2d_window_t *src, const gfx3d_blit_t *op);
 void ati_2d_window_release(ati_2d_t *e, ati_2d_window_t *win);
 
+/* The bytes of memory the op the engine's state draws moves: for each
+   pixel inside the clip of its rectangles, or of walk when it is a line,
+   the destination write, the destination read of a ROP that uses it,
+   and the source read of one that uses a source in the frame buffer. */
+double ati_2d_op_bytes(const ati_2d_t *e, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk);
+
 /* The color compare as gfx3d's keys, for a source of sbpp bytes a pixel
    drawn on a destination of dbpp. */
 void ati_2d_compare(const ati_2d_t *e, int has_src, int sbpp, int dbpp, uint8_t rop, gfx3d_blit_t *op);

@@ -253,6 +253,7 @@ radeon_2d_blit(ati_2d_t *e, const gfx3d_blit_t *op)
     gfx3d_blit(lane->renderer, op);
     gfx3d_guard_blitted(lane->guard, op, NULL);
     gfx3d_guard_give(lane->guard);
+    radeon_engine_draw(chip_dev(e), RADEON_ENGINE_2D, (gfx3d_coverage_t) { 0, (uint64_t) ati_2d_op_bytes(e, op, NULL) });
 }
 
 static void
@@ -265,6 +266,7 @@ radeon_2d_blit_line(ati_2d_t *e, const gfx3d_blit_t *op, const gfx3d_line_walk_t
     gfx3d_blit_line(lane->renderer, op, walk, pattern);
     gfx3d_guard_blitted(lane->guard, op, walk);
     gfx3d_guard_give(lane->guard);
+    radeon_engine_draw(chip_dev(e), RADEON_ENGINE_2D, (gfx3d_coverage_t) { 0, (uint64_t) ati_2d_op_bytes(e, op, walk) });
 }
 
 static const uint32_t *

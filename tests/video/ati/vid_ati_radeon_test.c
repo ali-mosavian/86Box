@@ -9,6 +9,7 @@
    vid_ati_radeon_gart.c), the host apertures' surfaces
    (vid_ati_radeon_surface.c), the DMA channels (vid_ati_radeon_dma.c), the
    command processor (vid_ati_radeon_cp.c), and the trace. */
+#include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -1027,7 +1028,7 @@ cp_tests(void)
 
     /* Idle at reset: the command FIFO's 64 entries free, at both of
        RBBM_STATUS's offsets; the micro engine free running. */
-    CHECK(rd(RADEON_RBBM_STATUS) == 0x40 && rd(RADEON_RBBM_STATUS_MIRROR) == 0x40);
+    CHECK(rd(RADEON_RBBM_STATUS) == 0x140 && rd(RADEON_RBBM_STATUS_MIRROR) == 0x140);
     CHECK(rd(RADEON_CP_STAT) == 0 && rd(RADEON_CP_ME_CNTL) == ME_MODE && rd(RADEON_CP_RB_RPTR) == 0);
     wr(RADEON_RBBM_SOFT_RESET, 0xffffffff);
     CHECK(rd(RADEON_RBBM_SOFT_RESET) == 0x1fff && rd(RADEON_RBBM_SOFT_RESET_MIRROR) == 0x1fff);
@@ -1140,7 +1141,7 @@ cp_wait_tests(void)
     put32(IB + 12, 0xbeef0002);
     wr(RADEON_CP_RB_WPTR, 7);
     CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0 && rd(RADEON_SCRATCH_REG0 + 4) == 0);
-    CHECK(rd(RADEON_RBBM_STATUS) == 0x80010040 && rd(RADEON_CP_STAT) == 0xc0000000);
+    CHECK(rd(RADEON_RBBM_STATUS) == 0x80010140 && rd(RADEON_CP_STAT) == 0xc0000000);
 
     /* Work queued behind the wait waits too. */
     ring_put(7, 0x00000004); /* BIOS_0_SCRATCH */
@@ -1154,7 +1155,7 @@ cp_wait_tests(void)
     CHECK(rd(RADEON_CRTC_OFFSET) == 0x0013b000);
     CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0xbeef0002 && rd(RADEON_SCRATCH_REG0 + 4) == 0xcafe0001);
     CHECK(rd(RADEON_BIOS_0_SCRATCH) == 0x55 && rd(RADEON_CP_RB_RPTR) == 9 && get32(WB + 0x20) == 9);
-    CHECK(rd(RADEON_RBBM_STATUS) == 0x40 && rd(RADEON_CP_STAT) == 0);
+    CHECK(rd(RADEON_RBBM_STATUS) == 0x140 && rd(RADEON_CP_STAT) == 0);
 
     /* With no flip pending it holds at once; so does a wait on the
        second CRTC's flip (ENG_DISPLAY_SELECT), which this model lacks. */
@@ -1880,6 +1881,73 @@ threed_level_tests(void)
     CHECK(l.offset == 256 && l.pitch == 32 && l.tiling == RADEON_TILE_LINEAR);
 }
 
+/* The clocks and memory bus the Radeon 7000 PCI's BIOS sets up (T1
+   trace): SCLK and MCLK at 148.5 MHz from the 27 MHz reference, a
+   64-bit DDR bus, 16 bytes a memory clock. */
+static void
+bios_clocks(void)
+{
+    pll_wr(RADEON_PLL_M_SPLL_REF_FB_DIV, 0x0142420c);
+    pll_wr(RADEON_PLL_SCLK_CNTL, 2);
+    pll_wr(RADEON_PLL_MCLK_CNTL, 0x0a350012);
+    wr(RADEON_MEM_CNTL, 0x2d00);
+    wr(RADEON_MEM_SDRAM_MODE_REG, 0x50320032);
+}
+
+/* The engines take time, and the CP waits for them before its next
+   packet: the desktop fill (640x480 at 8 bpp, PATCOPY: 307,200 bytes
+   written, 19,200 clocks at 16 bytes a clock) lasts 129.3 us, 1,292.9
+   cycles of the harness's 10 MHz processor. The scratch write behind it
+   lands only then, when the timer the CP armed fires. A 3D draw shows
+   the 3D blocks busy. */
+static void
+engine_time_tests(void)
+{
+    const uint32_t paint[] = { 0x00000000 | (0x16e0 >> 2), DESKTOP, 0x00000000 | (0x16e8 >> 2), 0x01e00280,
+                               0xc0039a00, GMC_FILL, 0x06060606, 0, (700u << 16) | 500,
+                               0x00000579, 0xcafe0001 };
+    const uint32_t fence[] = { 0x00000579, 0xcafe0002 };
+    uint64_t       t0;
+
+    threed_open();
+    CHECK(radeon_engine_clock_hz(dev) == 0.0 && radeon_mc_bytes_per_clock(dev) == 8.0);
+    bios_clocks();
+    CHECK(fabs(radeon_engine_clock_hz(dev) - 148.5e6) < 1.0 && fabs(radeon_memory_clock_hz(dev) - 148.5e6) < 1.0);
+    CHECK(radeon_mc_bytes_per_clock(dev) == 16.0);
+
+    t0 = tsc;
+    cp_put(sizeof(paint) / 4, paint);
+    CHECK(desk(639, 479) == 6 && rd(RADEON_SCRATCH_REG0 + 4) == 0);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 9 && get32(WB + 0x20) == 9);
+    CHECK(rd(RADEON_RBBM_STATUS) == 0x80070140 && rd(RADEON_CP_STAT) == 0xc0000000);
+    CHECK(dev->eng.timer.ts_integer == t0 + 1293);
+    tsc = t0 + 1292;
+    dev->eng.timer.callback(dev->eng.timer.priv);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 4) == 0 && rd(RADEON_RBBM_STATUS) == 0x80070140);
+    tsc = t0 + 1293;
+    dev->eng.timer.callback(dev->eng.timer.priv);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 4) == 0xcafe0001 && get32(WB + 4) == 0xcafe0001);
+    CHECK(rd(RADEON_CP_RB_RPTR) == ring_end && get32(WB + 0x20) == ring_end);
+    CHECK(rd(RADEON_RBBM_STATUS) == 0x140 && rd(RADEON_CP_STAT) == 0);
+
+    /* A triangle: the setup engine, the raster engine, the pixel pipe
+       and the 3D render backend, until its fragments are done. */
+    d3d_triangle(10.0f, 10.0f, 64.0f, 0.5f, 0xff00ff00);
+    cp_put(sizeof(fence) / 4, fence);
+    CHECK(rd(RADEON_RBBM_STATUS) == (0x80010140 | RADEON_ENGINE_3D) && rd(RADEON_SCRATCH_REG0 + 4) == 0xcafe0001);
+    tsc = dev->eng.timer.ts_integer;
+    dev->eng.timer.callback(dev->eng.timer.priv);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 4) == 0xcafe0002 && rd(RADEON_RBBM_STATUS) == 0x140);
+    ati_radeon7000_pci_device.close(dev);
+
+    /* The R100's memory controller: MEM_NUM_CHANNELS doubles the bus. */
+    open_card(&ati_radeon7200_agp_device, NULL);
+    ati_regs_store(&dev->regs, RADEON_MEM_CNTL, 1, 0xffffffff);
+    ati_regs_store(&dev->regs, RADEON_MEM_SDRAM_MODE_REG, 0x40000000, 0xffffffff);
+    CHECK(radeon_mc_bytes_per_clock(dev) == 32.0);
+    ati_radeon7200_agp_device.close(dev);
+}
+
 /* Under BOX_VIDEO_TRACE each access is a line; video memory only with
    "fb" in it. */
 static void
@@ -1942,6 +2010,7 @@ main(void)
     threed_level_tests();
     threed_perspective_tests();
     threed_vertex_buffer_tests();
+    engine_time_tests();
     trace_tests();
     printf("ATI Radeon 7000 PCI: %u failures\n", failures);
     return failures != 0;
