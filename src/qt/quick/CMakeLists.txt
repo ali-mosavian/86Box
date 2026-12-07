@@ -153,6 +153,8 @@ qt_add_qml_module(bbquick
         qt_quick_appfront.hpp
         qt_quick_framefullscreen.cpp
         qt_quick_framefullscreen.hpp
+        qt_quick_menuroles.cpp
+        qt_quick_menuroles.hpp
         qt_quick_windowplace.cpp
         qt_quick_windowplace.hpp
         qt_quick_screenpicture.cpp
@@ -251,7 +253,9 @@ qt_target_qml_sources(bbquick
         machine/DeviceButton.qml
         machine/KeyLight.qml
         machine/EntryMenu.qml
+        machine/NativeEntryMenu.qml
         machine/MenuEntries.js
+        machine/DeviceGroups.qml
         machine/DeviceList.qml
         machine/ImagePicker.qml
         machine/NewImageDialog.qml
@@ -322,6 +326,9 @@ qt_target_qml_sources(bbquick
         machine/InputEntries.qml
         machine/SizeEntries.qml
         machine/ScreensEntries.qml
+        machine/DeviceEntries.qml
+        machine/SoundEntries.qml
+        machine/MacMenuBar.qml
         machine/MoreMenu.qml
         machine/ScreenViewMenu.qml
         machine/CloseDialog.qml
@@ -343,7 +350,7 @@ target_include_directories(bbquick PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # Its headers use Qt Quick and Qt Svg types
 target_link_libraries(bbquick PUBLIC Qt6::Qml Qt6::Quick Qt6::Svg PRIVATE Qt6::QuickControls2)
 if(APPLE)
-    target_sources(bbquick PRIVATE qt_quick_appfront_macos.mm qt_quick_framefullscreen_macos.mm)
+    target_sources(bbquick PRIVATE qt_quick_appfront_macos.mm qt_quick_framefullscreen_macos.mm qt_quick_menuroles_macos.mm)
     target_link_libraries(bbquick PRIVATE "-framework AppKit")
 endif()
 

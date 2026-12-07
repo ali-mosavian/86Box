@@ -17,11 +17,9 @@ Popover {
     signal menuRequested(int row, Item item)
     signal dropped(int row, url file)
 
-    readonly property var sections: [
-        { "title": qsTr("Drives"), "places": [Devices.Drive] },
-        { "title": qsTr("Hard disks"), "places": [Devices.Disk] },
-        { "title": qsTr("Network and USB"), "places": [Devices.Network, Devices.Port] }
-    ]
+    readonly property DeviceGroups groups: DeviceGroups {
+        devices: root.devices
+    }
 
     // The names' column: as wide as the widest name, from the room short
     // names take up to a limit, past which a name is cut
@@ -33,19 +31,10 @@ Popover {
         let widest = nameMin
         for (let i = 0; devices && revision >= 0 && i < devices.count; i++) {
             const row = devices.row(i)
-            if (sections.some(section => section.places.indexOf(row.place) >= 0))
+            if (groups.listed(row))
                 widest = Math.max(widest, Math.ceil(names.advanceWidth(row.title)))
         }
         return Math.min(widest, nameMax)
-    }
-
-    function rowsOf(places) {
-        const found = []
-        for (let i = 0; devices && i < devices.count; i++) {
-            if (places.indexOf(devices.row(i).place) >= 0)
-                found.push(i)
-        }
-        return found
     }
 
     // 440 when every name fits the narrowest column
@@ -94,14 +83,14 @@ Popover {
         }
 
         Repeater {
-            model: root.sections
+            model: root.groups.sections
 
             delegate: Column {
                 id: section
 
                 required property var modelData
                 // Read again when the rows change
-                readonly property var rows: root.devices && root.devices.count >= 0 ? root.rowsOf(modelData.places) : []
+                readonly property var rows: root.devices && root.devices.count >= 0 ? root.groups.rowsOf(modelData.places) : []
 
                 width: listColumn.width
                 visible: rows.length > 0

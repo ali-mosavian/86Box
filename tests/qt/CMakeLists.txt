@@ -63,7 +63,7 @@ add_test(NAME MachineSound.Base COMMAND machine_sound_tests)
 
 # The running machine's window, on fake frames, input and machines
 add_executable(machine_ui_tests machine_ui_main.cpp machine_screen_test.cpp machine_messages_test.cpp machine_window_test.cpp
-    machine_window_strip_test.cpp machine_screenwindow_test.cpp quick_menu_test.cpp quick_windowplace_test.cpp quick_windowhold_test.cpp
+    machine_window_strip_test.cpp mac_menu_bar_test.cpp machine_screenwindow_test.cpp quick_menu_test.cpp quick_windowplace_test.cpp quick_windowhold_test.cpp
     machine_keys_test.cpp machine_shortcuts_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_keys.cpp
     ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_shortcuts.cpp
     machine_emulatormessages_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_messages.cpp
@@ -296,4 +296,12 @@ if(APPLE)
     set_target_properties(frame_fullscreen_tests PROPERTIES AUTOMOC ON)
     target_link_libraries(frame_fullscreen_tests PRIVATE Qt6::Gui Qt6::Qml Qt6::Test GTest::gtest "-framework AppKit")
     add_test(NAME MachineUi.FrameFullScreen COMMAND frame_fullscreen_tests)
+
+    # The menu bar's Window and Help menus, given to the system
+    add_executable(menu_roles_tests menu_roles_test.mm ${CMAKE_SOURCE_DIR}/src/qt/quick/qt_quick_menuroles.cpp
+        ${CMAKE_SOURCE_DIR}/src/qt/quick/qt_quick_menuroles_macos.mm)
+    target_include_directories(menu_roles_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt/quick)
+    set_target_properties(menu_roles_tests PROPERTIES AUTOMOC ON)
+    target_link_libraries(menu_roles_tests PRIVATE Qt6::Gui Qt6::Qml GTest::gtest "-framework AppKit")
+    add_test(NAME MachineUi.MenuRoles COMMAND menu_roles_tests)
 endif()

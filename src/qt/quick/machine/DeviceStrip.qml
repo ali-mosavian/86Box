@@ -180,6 +180,16 @@ Rectangle {
                         files => devices.invoke(row, "addImages", { "files": files }))
     }
 
+    // Opens the sound panel, as the sound button does
+    function openSound() {
+        for (let row = 0; devices && row < devices.count; row++) {
+            if (devices.row(row).opens === Devices.BySound) {
+                activate(row, itemOf(row))
+                return
+            }
+        }
+    }
+
     function openList(item) {
         pop(list, item, 0)
     }

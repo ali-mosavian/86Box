@@ -2,8 +2,8 @@
 // with the device strip; in full screen only the screen, with a bar at the
 // top edge. It carries out the app's commands, says why the machine is
 // paused, shows the emulator's notices and messages, asks before closing,
-// and opens a window for each other screen. The app makes it with the
-// machine.
+// and opens a window for each other screen. On macOS its menus are in the
+// system's menu bar too (MacMenuBar). The app makes it with the machine.
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -32,6 +32,8 @@ Window {
     // leaves the machine running; the emulator's messages hold it as any
     // dialog does
     readonly property bool dialogOpen: closeDialog.opened || confirm.opened || exactSize.opened || messageDialog.opened
+    // The device strip in sight: the full-screen bar's in full screen
+    readonly property DeviceStrip strip: full ? fullBar.strip : foot.strip
     readonly property bool menuOpen: moreMenu.opened || powerMenu.opened || sendKeysMenu.opened || screensMenu.opened
                                      || fullBar.strip.popupOpen
 
@@ -387,6 +389,30 @@ Window {
             log.forceActiveFocus()
         }
         onOptionsRequested: (title, fields, apply) => options.ask(title, fields, apply)
+    }
+
+    // On macOS the menus are in the system's menu bar too, as in every Mac
+    // app; the window keeps its bars
+    Loader {
+        id: menuBar
+
+        active: Qt.platform.os === "osx"
+
+        sourceComponent: MacMenuBar {
+            machine: root.machine
+            productName: root.productName
+            window: root
+            onCommanded: name => root.run(name)
+            onDevicePicked: (row, entry, args) => root.strip.trigger(row, entry, args)
+            onMixerRequested: root.strip.openSound()
+            onExactSizeRequested: exactSize.open()
+            onCompositeRequested: composite.open()
+            onLogRequested: {
+                log.visible = true
+                log.forceActiveFocus()
+            }
+            onOptionsRequested: (title, fields, apply) => options.ask(title, fields, apply)
+        }
     }
 
     PowerMenu {

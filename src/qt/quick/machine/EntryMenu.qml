@@ -6,7 +6,6 @@
 // Screens menus are drawn with it; NativeEntryMenu draws the same entries
 // in the macOS menu bar.
 import QtQuick
-import QtQuick.Templates as T
 import Beigebox.Ui
 import "MenuEntries.js" as MenuEntries
 
@@ -14,6 +13,9 @@ Menu {
     id: root
 
     property var entries: []
+    // Built once whole, as its entries are only all there by then, and
+    // again whenever they change
+    property bool complete: false
 
     signal picked(var entry, var args)
 
@@ -22,40 +24,14 @@ Menu {
         reserveIcon: true
     }
 
-    // Built once whole, as its entries are only all there by then, and
-    // again whenever they change
-    property bool complete: false
-
     onEntriesChanged: if (complete) build()
     Component.onCompleted: {
         complete = true
         build()
     }
 
-    // The words of a used-lately list
-    readonly property var words: ({
-        "usedLately": qsTr("Used lately"),
-        "allTen": qsTr("All ten…"),
-        "allOfThem": qsTr("All of them…")
-    })
-
     function pick(entry, args) {
         MenuEntries.pick(entry, args, root.picked)
-    }
-
-    function clear() {
-        // A submenu goes with the item the menu made for it; the items made
-        // here are hidden at once, as destroying them waits for the event loop
-        while (count > 0) {
-            const item = itemAt(0)
-            if (item.subMenu) {
-                removeMenu(item.subMenu)
-            } else {
-                takeItem(0)
-                item.visible = false
-                item.destroy()
-            }
-        }
     }
 
     // Makes an object of a component, owned by the menu's list of items: it
@@ -66,29 +42,27 @@ Menu {
     }
 
     function build() {
-        clear()
-        const list = MenuEntries.expanded(entries, words)
+        MenuEntries.empty(root)
+        const list = MenuEntries.expanded(entries)
         const icons = list.some(entry => (entry.iconName || "") !== "")
 
-        for (const entry of list) {
-            const kind = entry.kind || "action"
-            if (kind === "separator") {
-                addItem(make(separatorItem))
-            } else if (kind === "section") {
-                addItem(make(sectionItem, { "text": entry.text }))
-            } else if (kind === "header") {
-                addItem(make(headerItem, { "text": entry.text, "subtext": entry.subtext || "" }))
-            } else if (kind === "choice") {
+        MenuEntries.fill(root, list, {
+            "separator": () => make(separatorItem),
+            "section": entry => make(sectionItem, { "text": entry.text }),
+            "header": entry => make(headerItem, { "text": entry.text, "subtext": entry.subtext || "" }),
+            "choice": entry => {
                 const choice = make(choiceItem, { "text": entry.text, "model": entry.choices,
-                                                               "currentIndex": entry.current || 0 })
+                                                  "currentIndex": entry.current || 0 })
                 choice.activated.connect(index => root.pick(entry, { "index": index }))
-                addItem(choice)
-            } else if (kind === "submenu") {
+                return choice
+            },
+            "submenu": entry => {
                 const menu = make(submenu, { "title": entry.text, "iconName": entry.iconName || "",
-                                                          "detail": entry.detail || "", "entries": entry.entries })
+                                             "detail": entry.detail || "", "entries": entry.entries })
                 menu.picked.connect(root.picked)
-                addMenu(menu)
-            } else {
+                return menu
+            },
+            "item": (entry, index, kind) => {
                 const item = make(actionItem, {
                     "text": entry.text,
                     "subtext": entry.subtext || "",
@@ -104,9 +78,9 @@ Menu {
                     "reserveIcon": icons
                 })
                 item.triggered.connect(() => root.pick(entry, entry.args || {}))
-                addItem(item)
+                return item
             }
-        }
+        })
     }
 
     Component {
