@@ -1829,6 +1829,16 @@ threed_depth_tests(void)
         CHECK(depth(255, 39) == 0xffff && depth(8, 40) == 0x1111);
         packet3(0x32, 3, keep);
         CHECK(depth(8, 40) == 0x1111 && depth(100, 47) == 0x1111);
+
+        /* The 7189 driver writes its clear value only at 1C30h, after
+           ZSTENCILCNTL in its context block, and 0 at 1C34h; Catalyst
+           6.2 writes 1C30h and 3230h alike (traces): the clear value
+           and the Z-mask offset at both addresses. */
+        wr(R3D_RB3D_CLEAR_ALIAS, 0xabcd);
+        wr(R3D_RB3D_ZMASKOFFSET, 0x40);
+        CHECK(rd(R3D_RB3D_DEPTHCLEARVALUE) == 0xabcd && rd(R3D_RB3D_CLEAR_ALIAS_LAST) == 0x40);
+        packet3(0x32, 3, rows);
+        CHECK(depth(0, 0) == 0xabcd && depth(255, 31) == 0xabcd);
     }
     ati_radeon7200_agp_device.close(dev);
 }

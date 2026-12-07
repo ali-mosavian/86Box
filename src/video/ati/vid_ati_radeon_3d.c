@@ -92,6 +92,11 @@
  *              radeon_state.c (radeon_check_and_fixup_packet3, the
  *              dispatch of vertices and indices).
  *
+ *          [5] Linux commit d524c813 "drm: radeon hyperz support.."
+ *              (Roland Scheidegger, Stephane Marchesin; Dave Airlie,
+ *              2005): RB3D_DEPTHCLEARVALUE at 3230h, ZMASKOFFSET moved
+ *              from 1C34h to 3234h.
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -957,6 +962,36 @@ radeon_3d_level(unsigned format, unsigned log2_width, unsigned log2_height, uint
     }
 }
 
+/* RB3D_DEPTHCLEARVALUE and RB3D_ZMASKOFFSET at their other addresses,
+   1C30h and 1C34h, after RB3D_ZSTENCILCNTL in the context block. The
+   R100's 7189 GL driver writes its clear value only there (1C30h FFFFh
+   with every state block, 3230h never) and Catalyst 6.2 to both alike
+   (traces); the DRM had ZMASKOFFSET at 1C34h until HyperZ moved it to
+   3234h [5]. One register at both addresses (inferred). */
+static uint32_t
+clear_alias(uint32_t off)
+{
+    return off - R3D_RB3D_CLEAR_ALIAS + R3D_RB3D_DEPTHCLEARVALUE;
+}
+
+static int
+clear_alias_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t *val)
+{
+    *val = ati_regs_stored(regs, clear_alias(off));
+    return 1;
+}
+
+static int
+clear_alias_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
+{
+    ati_regs_store(regs, clear_alias(off), val, mask);
+    return 1;
+}
+
+static const ati_regs_block_t r3d_blocks[] = {
+    { R3D_RB3D_CLEAR_ALIAS, R3D_RB3D_CLEAR_ALIAS_LAST, clear_alias_read, clear_alias_write },
+};
+
 /* The engine's state, as the drivers program it. The cache control
    registers read idle: their flushes are done when written. The TCL's
    registers are its own (vid_ati_radeon_tcl.c). */
@@ -1046,4 +1081,6 @@ static const ati_regs_def_t r3d_defs[] = {
     { R3D_RB3D_ZPASS_ADDR,       0, 0xffffffff },
 };
 
-const ati_regs_table_t radeon_3d_regs = { NULL, 0, r3d_defs, sizeof(r3d_defs) / sizeof(r3d_defs[0]) };
+const ati_regs_table_t radeon_3d_regs = {
+    r3d_blocks, sizeof(r3d_blocks) / sizeof(r3d_blocks[0]), r3d_defs, sizeof(r3d_defs) / sizeof(r3d_defs[0])
+};

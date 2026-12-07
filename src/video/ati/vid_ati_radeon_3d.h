@@ -31,6 +31,8 @@
 #define R3D_RB3D_DEPTHOFFSET      0x1c24
 #define R3D_RB3D_DEPTHPITCH       0x1c28
 #define R3D_RB3D_ZSTENCILCNTL     0x1c2c
+#define R3D_RB3D_CLEAR_ALIAS      0x1c30 /* RB3D_DEPTHCLEARVALUE and ZMASKOFFSET again, to 1C34h */
+#define R3D_RB3D_CLEAR_ALIAS_LAST 0x1c34
 #define R3D_PP_CNTL               0x1c38
 #define R3D_RB3D_CNTL             0x1c3c
 #define R3D_RB3D_COLOROFFSET      0x1c40

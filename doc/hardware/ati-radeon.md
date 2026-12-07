@@ -237,6 +237,12 @@ file and the PLL file; a register no table names keeps what is written.
     a dword of two 8×8 tiles side by side, [0] counts tiles, and a tile
     is cleared while its state bits ([15:14], [31:30]) are 00; the other
     bits are its HiZ data (the DRM's radeon_cp_dispatch_clear).
+    RB3D_DEPTHCLEARVALUE and RB3D_ZMASKOFFSET (3230h, 3234h) are also
+    at 1C30h and 1C34h, after RB3D_ZSTENCILCNTL in the context block:
+    the 7189 GL driver writes its clear value only at 1C30h (FFFFh with
+    every state block) and never 3230h, Catalyst 6.2 writes both alike,
+    and the DRM had ZMASKOFFSET at 1C34h before its HyperZ support moved
+    it to 3234h (inferred: one register, two addresses).
     WAIT_FOR_IDLE (26h) is taken. Vertex buffers, after Mesa and the
     Linux DRM: LOAD_VBPNTR (2Fh) loads up to 12 arrays (a vertex's
     dwords, the stride, the address); DRAW_VBUF (28h) draws their
