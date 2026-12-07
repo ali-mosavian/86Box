@@ -189,11 +189,12 @@ Window {
         smallest: Qt.size(bar.minimumWidth, 200)
     }
 
-    // The frame's own full-screen control, macOS's green button, works
-    // while the window fits its guest, as the bar's button does
+    // The system's own ways to full screen, such as macOS's green button,
+    // work while the window fits its guest: it lets go of its size as the
+    // system begins, before the window grows
     FrameFullScreen {
         window: root
-        onPressed: root.machine.fullScreen = !root.machine.fullScreen
+        onEntering: hug.fullScreen = true
     }
 
     Connections {

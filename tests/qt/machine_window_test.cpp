@@ -19,6 +19,7 @@
 #include "machine_fakes.hpp"
 #include "machine_ui_helpers.hpp"
 #include "qstring_print.hpp"
+#include "quick/qt_quick_framefullscreen.hpp"
 
 #include <QGuiApplication>
 #include <QSignalSpy>
@@ -421,6 +422,22 @@ TEST_F(MachineWindowTest, AHeldWindowCalledMaximisedStaysHeld)
     settle(window);
     EXPECT_FALSE(machine.screen()->maximized());
     EXPECT_TRUE(window->property("plain").toBool());
+}
+
+/* macOS's green button, its menu and the system's keys go to full screen on
+   their own: the window lets go of its size as the system begins, or it
+   would fill the screen at the guest's size */
+TEST_F(MachineWindowTest, AHeldWindowLetsGoAsTheSystemBeginsFullScreen)
+{
+    machine.screen()->setWantedSize(QSize(640, 350));
+    machine.screen()->setScale(1);
+    settle(window);
+    ASSERT_EQ(window->maximumWidth(), 640);
+    auto *frame = window->findChild<FrameFullScreen *>();
+    ASSERT_NE(frame, nullptr);
+    emit frame->entering();
+    EXPECT_GT(window->maximumWidth(), 10000);
+    EXPECT_GT(window->maximumHeight(), 10000);
 }
 
 TEST_F(MachineWindowTest, AWindowSizedByTheUserMaximises)

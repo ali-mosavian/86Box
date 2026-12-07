@@ -6,13 +6,14 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          FrameFullScreen, the full-screen control on a window's frame:
- *          macOS's green title-bar button. Qt turns that button off on a
- *          window of a fixed size, such as a machine's window while it
- *          fits its guest; this keeps it on and has it say pressed, so it
- *          goes to full screen the way the window's own Full screen button
- *          does. Elsewhere the frame has no such control and this does
- *          nothing. MachineWindow uses it; the macOS side is in
+ *          FrameFullScreen, the system's own full screen for a window of a
+ *          fixed size, such as a machine's window while it fits its guest:
+ *          on macOS. Qt turns the green title-bar button off on such a
+ *          window; this keeps it on, and says as the system begins full
+ *          screen by any of its ways (the button, its menu, the system's
+ *          keys), so the window lets go of its size before it grows.
+ *          Elsewhere the frame has no such control and this does nothing.
+ *          MachineWindow uses it; the macOS side is in
  *          qt_quick_framefullscreen_macos.mm.
  *
  * Authors: Ali Mosavian
@@ -42,17 +43,18 @@ public:
 
 signals:
     void windowChanged();
-    /* The frame's control was used, in or out of full screen */
-    void pressed();
+    /* The system begins to make the window fill the screen; it is not
+       full screen yet */
+    void entering();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
-    /* Takes over the frame's control of the window, once it has one; again
-       after the system may have made the frame anew */
+    /* Watches the window's frame, once it has one; again after the system
+       may have made the frame anew */
     void take();
-    /* Gives it back, as the window goes */
+    /* Stops, as the window goes */
     void giveBack();
 
     QPointer<QWindow> target;

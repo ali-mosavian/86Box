@@ -6,11 +6,12 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          The green title-bar button of a window on macOS, taken over for
+ *          The green title-bar button of a window on macOS, for
  *          FrameFullScreen (qt_quick_framefullscreen.hpp): it stays on,
  *          though Qt turns it off whenever the window's size limits make
- *          its size fixed, and a press says pressed instead of the
- *          system's own full screen, which keeps a fixed size.
+ *          its size fixed, and does the system's own full screen. As the
+ *          system begins full screen, by the button or any other way, the
+ *          window is told before it grows.
  *
  * Authors: Ali Mosavian
  *
@@ -20,23 +21,22 @@
 
 #import <AppKit/AppKit.h>
 
-/* The button's target while taken, and what it had before */
-@interface BBFrameFullScreenTarget : NSObject {
+/* Keeps the button on and listens for the window going full screen */
+@interface BBFrameFullScreenWatch : NSObject {
 @public
     FrameFullScreen *owner;
     NSButton        *button;
-    id               formerTarget;
-    SEL              formerAction;
+    NSWindow        *window;
 }
 @end
 
-@implementation BBFrameFullScreenTarget
+@implementation BBFrameFullScreenWatch
 
-- (void)press:(id)sender
+- (void)willEnterFullScreen:(NSNotification *)notification
 {
-    (void) sender;
+    (void) notification;
     if (owner)
-        emit owner->pressed();
+        emit owner->entering();
 }
 
 /* Qt turns it off as the window's size limits change */
@@ -57,39 +57,38 @@ FrameFullScreen::take()
 {
     if (!target || !target->handle())
         return;
-    NSView   *view = reinterpret_cast<NSView *>(target->winId());
-    NSButton *zoom = [view.window standardWindowButton:NSWindowZoomButton];
-    auto     *held = static_cast<BBFrameFullScreenTarget *>(native);
-    if (!zoom || (held && (held->button == zoom)))
+    NSView   *view  = reinterpret_cast<NSView *>(target->winId());
+    NSWindow *frame = view.window;
+    NSButton *zoom  = [frame standardWindowButton:NSWindowZoomButton];
+    auto     *held  = static_cast<BBFrameFullScreenWatch *>(native);
+    if (!zoom || (held && (held->button == zoom) && (held->window == frame)))
         return;
     giveBack();
 
-    held               = [[BBFrameFullScreenTarget alloc] init];
-    held->owner        = this;
-    held->button       = [zoom retain];
-    held->formerTarget = zoom.target;
-    held->formerAction = zoom.action;
-    zoom.target        = held;
-    zoom.action        = @selector(press:);
-    zoom.enabled       = YES;
+    held         = [[BBFrameFullScreenWatch alloc] init];
+    held->owner  = this;
+    held->button = [zoom retain];
+    held->window = [frame retain];
+    zoom.enabled = YES;
     [zoom addObserver:held forKeyPath:@"enabled" options:0 context:nullptr];
+    [[NSNotificationCenter defaultCenter] addObserver:held
+                                             selector:@selector(willEnterFullScreen:)
+                                                 name:NSWindowWillEnterFullScreenNotification
+                                               object:frame];
     native = held;
 }
 
 void
 FrameFullScreen::giveBack()
 {
-    auto *held = static_cast<BBFrameFullScreenTarget *>(native);
+    auto *held = static_cast<BBFrameFullScreenWatch *>(native);
     if (!held)
         return;
-    native         = nullptr;
-    NSButton *zoom = held->button;
-    [zoom removeObserver:held forKeyPath:@"enabled"];
-    if (zoom.target == held) {
-        zoom.target = held->formerTarget;
-        zoom.action = held->formerAction;
-    }
-    [zoom release];
+    native = nullptr;
+    [[NSNotificationCenter defaultCenter] removeObserver:held];
+    [held->button removeObserver:held forKeyPath:@"enabled"];
+    [held->button release];
+    [held->window release];
     held->owner = nullptr;
     [held release];
 }

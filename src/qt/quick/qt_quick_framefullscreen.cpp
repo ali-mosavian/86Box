@@ -8,8 +8,8 @@
  *
  *          The full-screen control on a window's frame; see
  *          qt_quick_framefullscreen.hpp. Following the window is here; the
- *          macOS side, which takes over the green button, is in
- *          qt_quick_framefullscreen_macos.mm.
+ *          macOS side, which watches the green button and full screen, is
+ *          in qt_quick_framefullscreen_macos.mm.
  *
  * Authors: Ali Mosavian
  *

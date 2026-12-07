@@ -7,8 +7,9 @@
  *          This file is part of the 86Box distribution.
  *
  *          Tests of FrameFullScreen on macOS: the green title-bar button of
- *          a window held at one size stays on and says when it is pressed.
- *          The windows are made but never shown.
+ *          a window held at one size stays on and keeps the system's own
+ *          full screen, which is told as it begins. The windows are made
+ *          but never shown.
  *
  * Authors: Ali Mosavian
  *
@@ -35,12 +36,24 @@ hold(QWindow &window, const QSize &size)
     window.setMaximumSize(size);
 }
 
+NSWindow *
+frameOf(QWindow &window)
+{
+    return reinterpret_cast<NSView *>(window.winId()).window;
+}
+
 NSButton *
 greenButton(QWindow &window)
 {
-    return [reinterpret_cast<NSView *>(window.winId()).window standardWindowButton:NSWindowZoomButton];
+    return [frameOf(window) standardWindowButton:NSWindowZoomButton];
 }
 
+/* What the system says as it begins full screen, by any of its ways */
+void
+beginFullScreen(QWindow &window)
+{
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowWillEnterFullScreenNotification object:frameOf(window)];
+}
 }
 
 TEST(FrameFullScreen, KeepsTheGreenButtonOnAtAFixedSize)
@@ -52,6 +65,8 @@ TEST(FrameFullScreen, KeepsTheGreenButtonOnAtAFixedSize)
     ASSERT_NE(green, nil);
     // What Qt does on its own
     EXPECT_FALSE(green.enabled);
+    const id  systemTarget = green.target;
+    const SEL systemAction = green.action;
 
     FrameFullScreen frame;
     frame.setWindow(&window);
@@ -60,9 +75,25 @@ TEST(FrameFullScreen, KeepsTheGreenButtonOnAtAFixedSize)
     hold(window, { 800, 600 });
     EXPECT_TRUE(green.enabled);
 
-    QSignalSpy pressed(&frame, &FrameFullScreen::pressed);
-    [green performClick:nil];
-    EXPECT_EQ(pressed.count(), 1);
+    // The system's own full screen, as on any window
+    EXPECT_EQ(green.target, systemTarget);
+    EXPECT_TRUE(green.action == systemAction);
+}
+
+TEST(FrameFullScreen, SaysAsTheSystemBeginsFullScreen)
+{
+    QWindow window;
+    QWindow other;
+    hold(window, { 640, 480 });
+    window.create();
+    other.create();
+    FrameFullScreen frame;
+    frame.setWindow(&window);
+    QSignalSpy entering(&frame, &FrameFullScreen::entering);
+    beginFullScreen(other);
+    EXPECT_EQ(entering.count(), 0);
+    beginFullScreen(window);
+    EXPECT_EQ(entering.count(), 1);
 }
 
 TEST(FrameFullScreen, TakesTheButtonOnceTheWindowHasOne)
@@ -77,20 +108,19 @@ TEST(FrameFullScreen, TakesTheButtonOnceTheWindowHasOne)
     EXPECT_TRUE(green.enabled);
 }
 
-TEST(FrameFullScreen, GivesTheButtonBackWhenGone)
+TEST(FrameFullScreen, LetsGoWhenGone)
 {
     QWindow window;
     hold(window, { 640, 480 });
     window.create();
     NSButton *green = greenButton(window);
     ASSERT_NE(green, nil);
-    const id formerTarget = green.target;
     {
         FrameFullScreen frame;
         frame.setWindow(&window);
-        EXPECT_NE(green.target, formerTarget);
     }
-    EXPECT_EQ(green.target, formerTarget);
+    // Nothing listens for it any more
+    beginFullScreen(window);
     // Qt's own way again
     hold(window, { 800, 600 });
     EXPECT_FALSE(green.enabled);
