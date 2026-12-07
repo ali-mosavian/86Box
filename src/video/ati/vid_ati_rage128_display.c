@@ -60,18 +60,14 @@ static const int rage128_ppll_post_div[8] = { 1, 2, 4, 8, 3, 1, 6, 12 };
 /* Clock computation.                                                  */
 /* ------------------------------------------------------------------ */
 
-/* Copy the programmed PPLL dividers into the working set the pixel clock
-   runs from. pll_regs holds what software wrote and reads back;
-   ppll_work holds what the PLL uses. With atomic update enabled in
-   PPLL_CNTL, a divider write changes only pll_regs, and the working set
-   reloads when software writes PPLL_ATOMIC_UPDATE_W: at once, or at the
-   next VSYNC when PPLL_ATOMIC_UPDATE_SYNC is set (RRG: PPLL_REF_DIV,
-   p. 3-89 / PDF 107; RRG: PPLL_CNTL, p. 3-88 / PDF 106). */
-static void
-rage128_ppll_commit(rage128_t *dev)
+/* The PPLL's programmed registers, PPLL_REF_DIV then PPLL_DIV_0 to
+   PPLL_DIV_3, as software wrote them and reads them back. The PLL runs
+   from its working copy of them (vid_ati_clock.c), which the atomic
+   update reloads. */
+static const uint32_t *
+rage128_ppll_prog(const rage128_t *dev)
 {
-    for (int i = 0; i < 5; i++)
-        dev->ppll_work[i] = dev->pll_regs[RAGE128_PLL_PPLL_REF_DIV + i];
+    return &dev->pll_regs[RAGE128_PLL_PPLL_REF_DIV];
 }
 
 static double rage128_xpll_hz(const rage128_t *dev);
@@ -86,7 +82,7 @@ static double rage128_pciclk_hz(const rage128_t *dev);
 static double
 rage128_ppll_ref_hz(const rage128_t *dev)
 {
-    switch ((dev->ppll_work[0] >> RAGE128_PPLL_REF_DIV_SRC_SHIFT) & RAGE128_PPLL_REF_DIV_SRC_MASK) {
+    switch (ati_ppll_ref_src(&dev->ppll)) {
         case RAGE128_PPLL_REF_SRC_MPLL:
             return rage128_mpll_hz(dev) / 2.0;
         case RAGE128_PPLL_REF_SRC_XPLL:
@@ -108,20 +104,13 @@ rage128_ppll_ref_hz(const rage128_t *dev)
 static double
 rage128_ppll_vco_hz(const rage128_t *dev, int sel)
 {
-    uint32_t div = dev->ppll_work[1 + (sel & 3)];
-    uint32_t m   = dev->ppll_work[0] & RAGE128_PPLL_REF_DIV_MASK;
-    uint32_t n   = div & RAGE128_PPLL_FB_DIV_MASK;
-
-    if (m < 2 || n < 4)
-        return 0.0;
-    return rage128_ppll_ref_hz(dev) * (double) n / (double) m;
+    return ati_ppll_vco_hz(&dev->ppll, rage128_ppll_ref_hz(dev), (unsigned) sel);
 }
 
 static double
 rage128_dot_clock_hz(const rage128_t *dev)
 {
     int      sel;
-    uint32_t div;
     uint32_t src = dev->pll_regs[RAGE128_PLL_VCLK_ECP_CNTL] & RAGE128_VCLK_SRC_SEL_MASK;
     double   src_hz;
 
@@ -144,8 +133,7 @@ rage128_dot_clock_hz(const rage128_t *dev)
        p. 3-90 / PDF 108), so it applies to PCICLK as well. PCICLK is the
        same bus clock the XCLK and MCLK muxes take. */
     src_hz = (src == RAGE128_VCLK_SRC_PCICLK) ? rage128_pciclk_hz(dev) : rage128_ppll_vco_hz(dev, sel);
-    div    = dev->ppll_work[1 + sel];
-    return src_hz / rage128_ppll_post_div[(div >> RAGE128_PPLL_POST_DIV_SHIFT) & 7];
+    return src_hz / rage128_ppll_post_div[ati_ppll_post_code(&dev->ppll, (unsigned) sel)];
 }
 
 /* DAC_MASK acts only in VGA modes and has no effect in VESA or extended
@@ -351,18 +339,13 @@ rage128_test_clock_hz(const rage128_t *dev)
             return rage128_ppll_vco_hz(dev, ppll_sel) / 2.0;
         case 0x03: /* PPLL reference divider output: the divider stops
                       below 2 */
-            m = dev->ppll_work[0] & RAGE128_PPLL_REF_DIV_MASK;
-            if (m < 2)
-                return 0.0;
-            return rage128_ppll_ref_hz(dev) / (double) m;
+            return ati_ppll_ref_hz(&dev->ppll, rage128_ppll_ref_hz(dev));
         case 0x04: /* PPLL feedback divider output: reference divider
                       at least 2, feedback divider of the selected set
                       at least 4 */
-            m = dev->ppll_work[0] & RAGE128_PPLL_REF_DIV_MASK;
-            n = dev->ppll_work[1 + ppll_sel] & RAGE128_PPLL_FB_DIV_MASK;
-            if (m < 2 || n < 4)
+            if ((dev->ppll.div[ppll_sel] & ATI_PPLL_FB_DIV) < 4)
                 return 0.0;
-            return rage128_ppll_ref_hz(dev) / (double) m;
+            return ati_ppll_ref_hz(&dev->ppll, rage128_ppll_ref_hz(dev));
         case 0x05:
         case 0x06:
             return rage128_ppll_vco_hz(dev, ppll_sel);
@@ -382,7 +365,7 @@ rage128_test_clock_hz(const rage128_t *dev)
                 : (dev->svga.miscout >> 2) & 3;
             if (ecp_div == 3
                 || (src != RAGE128_VCLK_SRC_PCICLK && src != RAGE128_VCLK_SRC_PPLL)
-                || ((dev->ppll_work[1 + vclk_set] >> RAGE128_PPLL_POST_DIV_SHIFT) & 7) == 5)
+                || (ati_ppll_post_code(&dev->ppll, (unsigned) vclk_set) == 5))
                 return 0.0;
             return rage128_dot_clock_hz(dev) / (double) (1 << ecp_div);
         case 0x0b:
@@ -440,7 +423,7 @@ rage128_pll_read(rage128_t *dev)
             /* Bit 15 reads as PPLL_ATOMIC_UPDATE_R: 1 = divider update
                still pending, 0 = done (RRG: PPLL_REF_DIV, p. 3-89 /
                PDF 107). */
-            v = (v & ~RAGE128_PPLL_ATOMIC_UPDATE) | (dev->ppll_update_pending ? RAGE128_PPLL_ATOMIC_UPDATE : 0);
+            v = ati_ppll_read(&dev->ppll, v);
             break;
         case RAGE128_PLL_TEST_CNTL:
             /* TEST_COUNT [31:24] counts the test mux clock; it reads back
@@ -506,30 +489,12 @@ rage128_pll_write(rage128_t *dev, uint32_t val, uint32_t mask)
         case RAGE128_PLL_PPLL_DIV_1:
         case RAGE128_PLL_PPLL_DIV_2:
         case RAGE128_PLL_PPLL_DIV_3:
-            /* Bit 15 written as 1 is PPLL_ATOMIC_UPDATE_W: load the new
-               settings into the working dividers, at the next VSYNC when
-               PPLL_ATOMIC_UPDATE_SYNC is set and at once otherwise. The
-               guide says the request is "not required" when neither
-               PPLL_ATOMIC_UPDATE_EN nor PPLL_VGA_ATOMIC_UPDATE_EN is set,
-               so then every write goes straight to the working set (RRG:
-               PPLL_CNTL, p. 3-88 / PDF 106; RRG: PPLL_REF_DIV, p. 3-89 /
-               PDF 107). */
+            /* Bit 15 written as 1 is PPLL_ATOMIC_UPDATE_W: the working
+               dividers reload as PPLL_CNTL has it (vid_ati_clock.c). */
             dev->pll_regs[idx] = merged & ~RAGE128_PPLL_ATOMIC_UPDATE;
-            {
-                uint32_t cntl      = dev->pll_regs[RAGE128_PLL_PPLL_CNTL];
-                int      atomic    = !!(cntl & (RAGE128_PPLL_ATOMIC_UPDATE_EN | RAGE128_PPLL_VGA_ATOMIC_UPDATE_EN));
-                int      requested = (mask & RAGE128_PPLL_ATOMIC_UPDATE) && (merged & RAGE128_PPLL_ATOMIC_UPDATE);
-
-                if (atomic && requested && (cntl & RAGE128_PPLL_ATOMIC_UPDATE_SYNC)) {
-                    dev->ppll_update_pending = 1; /* commit at VSYNC */
-                    return;
-                }
-                if (atomic && !requested)
-                    return; /* new settings only; working dividers hold */
-                rage128_ppll_commit(dev);
-                dev->ppll_update_pending = 0;
-            }
-            rage128_recalctimings_apply(dev);
+            if (ati_ppll_written(&dev->ppll, rage128_ppll_prog(dev), dev->pll_regs[RAGE128_PLL_PPLL_CNTL],
+                                 (mask & RAGE128_PPLL_ATOMIC_UPDATE) && (merged & RAGE128_PPLL_ATOMIC_UPDATE)))
+                rage128_recalctimings_apply(dev);
             return;
         case RAGE128_PLL_TEST_CNTL:
             if (mask & 0xff000000) /* the count byte restarts the count */
@@ -548,7 +513,7 @@ rage128_pll_write(rage128_t *dev, uint32_t val, uint32_t mask)
             dev->pll_regs[idx] = merged;
             /* The pixel clock follows when the PPLL reference is taken
                from MPllClk or XPllClk. */
-            if ((dev->ppll_work[0] >> RAGE128_PPLL_REF_DIV_SRC_SHIFT) & RAGE128_PPLL_REF_DIV_SRC_MASK)
+            if (ati_ppll_ref_src(&dev->ppll))
                 rage128_recalctimings_apply(dev);
             return;
         default:
@@ -1771,11 +1736,8 @@ rage128_vsync_callback(svga_t *svga)
     /* Deferred PPLL atomic update: with PPLL_ATOMIC_UPDATE_SYNC set the
        working dividers load the new settings at VSYNC (RRG: PPLL_CNTL,
        p. 3-88 / PDF 106). */
-    if (dev->ppll_update_pending) {
-        rage128_ppll_commit(dev);
-        dev->ppll_update_pending = 0;
+    if (ati_ppll_vsync(&dev->ppll, rage128_ppll_prog(dev)))
         rage128_recalctimings_apply(dev);
-    }
 
     /* Seed this frame's scan from one read of the latched base. The core
        seeds memaddr from memaddr_latch just before this callback, and a
@@ -2963,9 +2925,8 @@ rage128_display_reset(rage128_t *dev)
        PLL_TEST_CNTL, p. 3-105 / PDF 123). */
     dev->pll_regs[RAGE128_PLL_TEST_CNTL] |= (1 << 9);
 
-    dev->clock_cntl_index    = 0;
-    dev->ppll_update_pending = 0;
-    rage128_ppll_commit(dev);
+    dev->clock_cntl_index = 0;
+    ati_ppll_reset(&dev->ppll, rage128_ppll_prog(dev));
 
     dev->crtc_gen_cntl        = RAGE128_CRTC_GEN_CNTL_DEFAULT;
     dev->crtc_ext_cntl        = RAGE128_CRTC_EXT_CNTL_DEFAULT;

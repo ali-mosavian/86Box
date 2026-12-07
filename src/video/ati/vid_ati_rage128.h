@@ -337,10 +337,7 @@ typedef struct rage128_t {
     /* Display block: PLL register file (vid_ati_rage128_display.c). */
     uint32_t pll_regs[0x20];      /* PLL_ADDR is 5 bits; defined 0x01-0x13 */
     uint32_t clock_cntl_index;    /* PLL_ADDR / PLL_WR_EN / PPLL_DIV_SEL  */
-    int      ppll_update_pending; /* PPLL_ATOMIC_UPDATE_R state           */
-    uint32_t ppll_work[5];        /* working PPLL_REF_DIV + PPLL_DIV_0..3 the
-                                     clock computation consumes; reloaded from
-                                     pll_regs at the atomic-update boundary   */
+    ati_ppll_t      ppll;                /* the PPLL's working dividers (vid_ati_clock.c) */
     ati_pll_count_t pll_test;            /* PLL_TEST_CNTL.TEST_COUNT (vid_ati_clock.c) */
 
     /* Display block: CRTC / DAC / palette state. */

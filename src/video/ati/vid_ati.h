@@ -389,6 +389,46 @@ void ati_pll_count_restart(ati_pll_count_t *c, uint8_t val);
    or with no clock it holds. */
 uint8_t ati_pll_count_read(ati_pll_count_t *c, double hz, int masked);
 
+/* The pixel clock PLL. Its registers, as software wrote them, are in the
+   chip's PLL file: PPLL_REF_DIV, then PPLL_DIV_0 to PPLL_DIV_3, at
+   consecutive indexes. The PLL runs from a working copy of them, which
+   PPLL_CNTL's atomic update makes reload only on request. */
+#define ATI_PPLL_SETS                 4          /* PPLL_DIV_0 to PPLL_DIV_3 */
+#define ATI_PPLL_ATOMIC_UPDATE        0x00008000 /* PPLL_REF_DIV, PPLL_DIV_n [15]: W asks, R pending */
+#define ATI_PPLL_REF_DIV              0x000003ff /* PPLL_REF_DIV [9:0] */
+#define ATI_PPLL_REF_SRC_SHIFT        16         /* PPLL_REF_DIV_SRC [17:16] */
+#define ATI_PPLL_FB_DIV               0x000007ff /* PPLL_DIV_n [10:0] */
+#define ATI_PPLL_POST_SHIFT           16         /* PPLL_POSTn_DIV [18:16] */
+#define ATI_PPLL_ATOMIC_UPDATE_EN     0x00010000 /* PPLL_CNTL */
+#define ATI_PPLL_VGA_ATOMIC_UPDATE_EN 0x00020000
+#define ATI_PPLL_ATOMIC_UPDATE_SYNC   0x00040000
+
+typedef struct ati_ppll_t {
+    uint32_t ref;                /* the working PPLL_REF_DIV */
+    uint32_t div[ATI_PPLL_SETS]; /* the working PPLL_DIV_0 to _3 */
+    int      pending;            /* PPLL_ATOMIC_UPDATE_R: an update waits for VSYNC */
+} ati_ppll_t;
+
+/* prog is the programmed registers, PPLL_REF_DIV then the four sets. */
+void ati_ppll_reset(ati_ppll_t *p, const uint32_t *prog);
+/* After a write of one of them, prog as it now stands, cntl PPLL_CNTL,
+   requested whether the write set ATOMIC_UPDATE_W: 1 if the working set
+   was reloaded. */
+int ati_ppll_written(ati_ppll_t *p, const uint32_t *prog, uint32_t cntl, int requested);
+/* At vertical sync, the update that waits for it: 1 if one did. */
+int ati_ppll_vsync(ati_ppll_t *p, const uint32_t *prog);
+/* A read of one of them: the stored value with bit 15 the pending state. */
+uint32_t ati_ppll_read(const ati_ppll_t *p, uint32_t stored);
+/* The working reference source, PPLL_REF_DIV_SRC, which each chip reads
+   its own way. */
+unsigned ati_ppll_ref_src(const ati_ppll_t *p);
+/* The working reference divider's output from a reference of ref_hz, and
+   the VCO's with set sel's feedback divider: 0 where a divider stops. */
+double ati_ppll_ref_hz(const ati_ppll_t *p, double ref_hz);
+double ati_ppll_vco_hz(const ati_ppll_t *p, double ref_hz, unsigned sel);
+/* Set sel's post divider code, which each chip's table divides by. */
+unsigned ati_ppll_post_code(const ati_ppll_t *p, unsigned sel);
+
 /* vid_ati_vram.c: the pages of len bytes at addr of video memory changed
    for the display. */
 void ati_mark_changed(struct svga_t *svga, uint32_t vram_mask, uint32_t addr, uint32_t len);
