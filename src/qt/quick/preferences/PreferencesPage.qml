@@ -69,66 +69,50 @@ FocusScope {
         spacing: 0
 
         // The way back, the title, finding and resetting
-        Rectangle {
+        TitleBar {
             Layout.fillWidth: true
-            implicitHeight: 49
-            color: Theme.panel
+            tall: true
 
-            Rectangle {
-                anchors.bottom: parent.bottom
-                width: parent.width
-                height: 1
-                color: Theme.line
+            Button {
+                visible: root.backText !== ""
+                kind: "quiet"
+                iconName: "back"
+                text: root.backText
+                onClicked: root.backRequested()
             }
 
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 12
-                anchors.rightMargin: 12
-                anchors.bottomMargin: 1
-                spacing: 12
+            Label {
+                text: qsTr("Preferences")
+                font.pixelSize: Theme.titleSize
+                font.weight: Theme.weightSemiBold
+                Accessible.role: Accessible.Heading
+            }
 
-                Button {
-                    visible: root.backText !== ""
-                    kind: "quiet"
-                    iconName: "back"
-                    text: root.backText
-                    onClicked: root.backRequested()
-                }
+            Item {
+                Layout.fillWidth: true
+            }
 
-                Label {
-                    text: qsTr("Preferences")
-                    font.pixelSize: Theme.titleSize
-                    font.weight: Theme.weightSemiBold
-                    Accessible.role: Accessible.Heading
-                }
+            TextField {
+                id: find
 
-                Item {
-                    Layout.fillWidth: true
-                }
+                Layout.fillWidth: true
+                Layout.minimumWidth: 200
+                Layout.maximumWidth: 380
+                iconName: "search"
+                hint: "Ctrl F"
+                clearable: true
+                placeholderText: qsTr("Find a preference")
+                Keys.onDownPressed: list.forceActiveFocus()
+            }
 
-                TextField {
-                    id: find
+            Item {
+                Layout.fillWidth: true
+            }
 
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 200
-                    Layout.maximumWidth: 380
-                    iconName: "search"
-                    hint: "Ctrl F"
-                    clearable: true
-                    placeholderText: qsTr("Find a preference")
-                    Keys.onDownPressed: list.forceActiveFocus()
-                }
-
-                Item {
-                    Layout.fillWidth: true
-                }
-
-                Button {
-                    kind: "quiet"
-                    text: qsTr("Reset all…")
-                    onClicked: resetDialog.open()
-                }
+            Button {
+                kind: "quiet"
+                text: qsTr("Reset all…")
+                onClicked: resetDialog.open()
             }
         }
 

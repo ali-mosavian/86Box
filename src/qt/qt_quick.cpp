@@ -29,6 +29,7 @@
 #include "qt_quick_format.hpp"
 #include "qt_quick_preferences.hpp"
 #include "qt_quick_snapshot.hpp"
+#include "qt_quick_windowframe.hpp"
 #include "qt_tools_memory.hpp"
 #include "qt_tools_slots.hpp"
 #include "qt_userromset.hpp"
@@ -81,13 +82,15 @@ namespace {
     }
 
     /* Sets up an engine for the app's Qt Quick windows. The first call also
-       takes the UI's language and hands color scheme changes made in them
-       to Qt. */
+       takes the UI's language, hands color scheme changes made in them to
+       Qt, and gives the windows' frames the Window frame setting, read as
+       each window opens. */
     void
     setupEngine(QQmlEngine *engine)
     {
         static const bool following = [] {
             applyLanguage();
+            NativeFrame::readSettingWith([] { return window_frame; });
 #ifdef HAS_COLOR_SCHEME_HINT
             QObject::connect(ColorSchemeSetting::instance(), &ColorSchemeSetting::changed, qApp, [] { util::applyColorScheme(); });
 #endif

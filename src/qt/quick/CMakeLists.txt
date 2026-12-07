@@ -84,7 +84,9 @@ qt_add_qml_module(bbquick
         CommandField.qml
         CommandPalette.qml
         MenuBarButton.qml
+        TitleBar.qml
         TopBar.qml
+        WindowButtons.qml
         FootBar.qml
         Dialog.qml
         PathPickerLoader.qml
@@ -153,6 +155,12 @@ qt_add_qml_module(bbquick
         qt_quick_appfront.hpp
         qt_quick_framefullscreen.cpp
         qt_quick_framefullscreen.hpp
+        qt_quick_framepolicy.cpp
+        qt_quick_framepolicy.hpp
+        qt_host_system.hpp
+        qt_quick_windowframe.cpp
+        qt_quick_windowframe.hpp
+        qt_quick_windowframe_frameless.cpp
         qt_quick_menuroles.cpp
         qt_quick_menuroles.hpp
         qt_quick_windowplace.cpp
@@ -240,6 +248,9 @@ qt_add_qml_module(bbquick
         icons/usb.svg
         icons/volume.svg
         icons/windows.svg
+        icons/window-maximize.svg
+        icons/window-minimize.svg
+        icons/window-restore.svg
         icons/x.svg
         icons/zip.svg
 )

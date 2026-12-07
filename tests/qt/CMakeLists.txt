@@ -18,7 +18,7 @@
 
 find_package(Qt6 COMPONENTS Core Gui Qml Quick Test REQUIRED)
 
-add_executable(quick_ui_tests quick_ui_test.cpp)
+add_executable(quick_ui_tests quick_ui_test.cpp window_frame_test.cpp)
 target_link_libraries(quick_ui_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test GTest::gtest)
 # The UI's sources and translations, which some tests read
 target_compile_definitions(quick_ui_tests PRIVATE QT_UI_SOURCE_DIR="${CMAKE_SOURCE_DIR}/src/qt")
@@ -233,6 +233,12 @@ add_executable(machine_follow_tests machine_follow_test.cpp)
 target_include_directories(machine_follow_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/include ${CMAKE_BINARY_DIR}/src/include)
 target_link_libraries(machine_follow_tests PRIVATE global_config_harness GTest::gtest GTest::gtest_main)
 add_test(NAME MachineUi.FollowTheApp COMMAND machine_follow_tests)
+
+# Which windows merge their top bar into the title bar
+add_executable(frame_policy_tests frame_policy_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/quick/qt_quick_framepolicy.cpp)
+target_include_directories(frame_policy_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt/quick)
+target_link_libraries(frame_policy_tests PRIVATE Qt6::Core GTest::gtest GTest::gtest_main)
+add_test(NAME WindowFrame.Policy COMMAND frame_policy_tests)
 
 # The emulator's bindings as a machine's window takes them
 add_executable(machine_commands_tests machine_commands_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_shortcuts.cpp

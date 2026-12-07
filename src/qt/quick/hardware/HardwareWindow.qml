@@ -140,75 +140,60 @@ Window {
         anchors.fill: parent
         spacing: 0
 
-        Rectangle {
+        // The way back, the title, finding and starting
+        TitleBar {
             Layout.fillWidth: true
-            Layout.preferredHeight: 49
-            color: Theme.panel
+            tall: true
 
-            Rectangle {
-                anchors.bottom: parent.bottom
-                width: parent.width
-                height: 1
-                color: Theme.line
+            Button {
+                kind: "quiet"
+                iconName: "back"
+                text: window.hardware.machineName
+                onClicked: window.close()
             }
 
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 12
-                anchors.rightMargin: 12
-                anchors.bottomMargin: 1
-                spacing: 12
+            Label {
+                text: qsTr("Hardware")
+                font.pixelSize: Theme.titleSize
+                font.weight: Theme.weightSemiBold
+            }
 
-                Button {
-                    kind: "quiet"
-                    iconName: "back"
-                    text: window.hardware.machineName
-                    onClicked: window.close()
+            Item {
+                Layout.fillWidth: true
+                Layout.preferredHeight: Theme.controlHeight
+
+                TextField {
+                    id: searchField
+
+                    anchors.centerIn: parent
+                    width: Math.min(380, parent.width)
+                    iconName: "search"
+                    hint: activeFocus ? "" : qsTr("Ctrl F")
+                    clearable: true
+                    placeholderText: qsTr("Find a setting or a part")
+                    onTextChanged: window.search = text
+                    Keys.onEscapePressed: clear()
                 }
+            }
 
-                Label {
-                    text: qsTr("Hardware")
-                    font.pixelSize: Theme.titleSize
-                    font.weight: Theme.weightSemiBold
-                }
+            Status {
+                visible: window.hardware.running
+                kind: "ok"
+                text: qsTr("Running")
+            }
 
-                Item {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: Theme.controlHeight
+            Tag {
+                visible: window.hardware.running && window.pendingCount > 0
+                kind: "wait"
+                text: qsTr("%n change(s) waiting", "", window.pendingCount)
+            }
 
-                    TextField {
-                        id: searchField
-
-                        anchors.centerIn: parent
-                        width: Math.min(380, parent.width)
-                        iconName: "search"
-                        hint: activeFocus ? "" : qsTr("Ctrl F")
-                        clearable: true
-                        placeholderText: qsTr("Find a setting or a part")
-                        onTextChanged: window.search = text
-                        Keys.onEscapePressed: clear()
-                    }
-                }
-
-                Status {
-                    visible: window.hardware.running
-                    kind: "ok"
-                    text: qsTr("Running")
-                }
-
-                Tag {
-                    visible: window.hardware.running && window.pendingCount > 0
-                    kind: "wait"
-                    text: qsTr("%n change(s) waiting", "", window.pendingCount)
-                }
-
-                Button {
-                    kind: !window.hardware.running || window.pendingCount > 0 ? "primary" : "default"
-                    iconName: window.hardware.running ? "restart" : "play"
-                    text: window.hardware.running ? qsTr("Restart now") : qsTr("Start")
-                    enabled: !window.hardware.running || window.pendingCount > 0
-                    onClicked: window.hardware.start()
-                }
+            Button {
+                kind: !window.hardware.running || window.pendingCount > 0 ? "primary" : "default"
+                iconName: window.hardware.running ? "restart" : "play"
+                text: window.hardware.running ? qsTr("Restart now") : qsTr("Start")
+                enabled: !window.hardware.running || window.pendingCount > 0
+                onClicked: window.hardware.start()
             }
         }
 

@@ -170,82 +170,69 @@ Window {
         anchors.fill: parent
         spacing: 0
 
-        Rectangle {
+        TitleBar {
             id: bar
 
             Layout.fillWidth: true
-            implicitHeight: 37
+            ownHeight: 37
+            leftPadding: 10
+            rightPadding: 8
+            spacing: 4
             visible: root.visibility !== Window.FullScreen
-            color: Theme.panel
 
-            Rectangle {
-                anchors.bottom: parent.bottom
-                width: parent.width
-                height: 1
-                color: Theme.line
+            Icon {
+                name: "monitor"
+                color: Theme.fg2
             }
 
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 10
-                anchors.rightMargin: 8
-                anchors.bottomMargin: 1
-                spacing: 4
+            Label {
+                Layout.leftMargin: 4
+                Layout.fillWidth: true
+                // In whole pixels: a layout rounds a fraction down, and
+                // the name would lose its last letters
+                Layout.preferredWidth: Math.ceil(implicitWidth)
+                Layout.maximumWidth: Math.ceil(implicitWidth)
+                text: root.machine ? root.machine.name : ""
+                font.weight: Theme.weightSemiBold
+            }
 
-                Icon {
-                    name: "monitor"
-                    color: Theme.fg2
-                }
+            Tag {
+                Layout.leftMargin: 6
+                text: qsTr("Screen %1").arg(root.number)
+            }
 
-                Label {
-                    Layout.leftMargin: 4
-                    Layout.fillWidth: true
-                    // In whole pixels: a layout rounds a fraction down, and
-                    // the name would lose its last letters
-                    Layout.preferredWidth: Math.ceil(implicitWidth)
-                    Layout.maximumWidth: Math.ceil(implicitWidth)
-                    text: root.machine ? root.machine.name : ""
-                    font.weight: Theme.weightSemiBold
-                }
+            Label {
+                Layout.leftMargin: 6
+                Layout.fillWidth: true
+                text: root.screen ? root.screen.card : ""
+                font.pixelSize: Theme.smallSize
+                color: Theme.fg3
+            }
 
-                Tag {
-                    Layout.leftMargin: 6
-                    text: qsTr("Screen %1").arg(root.number)
-                }
+            Button {
+                size: "small"
+                kind: "quiet"
+                iconName: "camera"
+                Accessible.name: qsTr("Take a screenshot of screen %1").arg(root.number)
+                onClicked: root.machine.files.screenshot(false, false, root.screen.index)
+            }
 
-                Label {
-                    Layout.leftMargin: 6
-                    Layout.fillWidth: true
-                    text: root.screen ? root.screen.card : ""
-                    font.pixelSize: Theme.smallSize
-                    color: Theme.fg3
-                }
+            Button {
+                size: "small"
+                kind: "quiet"
+                iconName: "expand"
+                Accessible.name: qsTr("Screen %1 in full screen").arg(root.number)
+                onClicked: root.screen.fullScreen = true
+            }
 
-                Button {
-                    size: "small"
-                    kind: "quiet"
-                    iconName: "camera"
-                    Accessible.name: qsTr("Take a screenshot of screen %1").arg(root.number)
-                    onClicked: root.machine.files.screenshot(false, false, root.screen.index)
-                }
+            Button {
+                id: more
 
-                Button {
-                    size: "small"
-                    kind: "quiet"
-                    iconName: "expand"
-                    Accessible.name: qsTr("Screen %1 in full screen").arg(root.number)
-                    onClicked: root.screen.fullScreen = true
-                }
-
-                Button {
-                    id: more
-
-                    size: "small"
-                    kind: "quiet"
-                    iconName: "more"
-                    Accessible.name: qsTr("Size, pixels and shape for screen %1").arg(root.number)
-                    onClicked: viewMenu.popup(more, 0, more.height + 4)
-                }
+                size: "small"
+                kind: "quiet"
+                iconName: "more"
+                Accessible.name: qsTr("Size, pixels and shape for screen %1").arg(root.number)
+                onClicked: viewMenu.popup(more, 0, more.height + 4)
             }
         }
 
