@@ -47,12 +47,12 @@ pclog(const char *fmt, ...)
 
 /* The view volume -w <= x, y, z <= w. */
 static const gfx3d_clip_plane_t frustum[6] = {
-    { 1,  0,  0,  1 },
-    { -1, 0,  0,  1 },
-    { 0,  1,  0,  1 },
-    { 0,  -1, 0,  1 },
-    { 0,  0,  1,  1 },
-    { 0,  0,  -1, 1 },
+    { { 1, 0, 0, 1 } },
+    { { -1, 0, 0, 1 } },
+    { { 0, 1, 0, 1 } },
+    { { 0, -1, 0, 1 } },
+    { { 0, 0, 1, 1 } },
+    { { 0, 0, -1, 1 } },
 };
 enum { X_LOW,
        X_HIGH,
@@ -106,7 +106,7 @@ inside_all(const gfx3d_clip_plane_t *planes, unsigned planes_n, const float *v, 
         const float *p = &v[i * FLOATS];
 
         for (unsigned k = 0; k < planes_n; k++)
-            if (side(planes[k], p) < -1e-4f * (1.0f + fabsf(p[3])))
+            if (side(planes[k].k, p) < -1e-4f * (1.0f + fabsf(p[3])))
                 return 0;
         if (!near(p[4], attr_a(p)) || !near(p[5], attr_b(p)))
             return 0;
@@ -146,7 +146,9 @@ test_outside_dropped(void)
 static void
 test_across_one_plane(void)
 {
-    const gfx3d_clip_plane_t right = { -1, 0, 0, 1 };
+    const gfx3d_clip_plane_t right = {
+        { -1, 0, 0, 1 }
+    };
     float                    in[3 * FLOATS];
     float                    out[(3 + 1) * FLOATS];
     unsigned                 n, on = 0;
@@ -166,7 +168,9 @@ test_across_one_plane(void)
 static void
 test_behind_the_eye(void)
 {
-    const gfx3d_clip_plane_t front = { 0, 0, 0, 1 };
+    const gfx3d_clip_plane_t front = {
+        { 0, 0, 0, 1 }
+    };
     float                    in[3 * FLOATS];
     float                    out[(3 + 1) * FLOATS];
     unsigned                 n;
@@ -186,7 +190,9 @@ test_behind_the_eye(void)
 static void
 test_shared_edge_alike(void)
 {
-    const gfx3d_clip_plane_t right = { -1, 0, 0, 1 };
+    const gfx3d_clip_plane_t right = {
+        { -1, 0, 0, 1 }
+    };
     float                    a[3 * FLOATS], b[3 * FLOATS];
     float                    oa[(3 + 1) * FLOATS], ob[(3 + 1) * FLOATS];
     unsigned                 na, nb, same = 0;
@@ -221,10 +227,10 @@ test_random(void)
     srand(1);
     memcpy(planes, frustum, sizeof(frustum));
     for (unsigned k = 6; k < 12; k++) {
-        planes[k][0] = (float) (rand() % 200 - 100) / 100.0f;
-        planes[k][1] = (float) (rand() % 200 - 100) / 100.0f;
-        planes[k][2] = (float) (rand() % 200 - 100) / 100.0f;
-        planes[k][3] = 1.5f;
+        planes[k].k[0] = (float) (rand() % 200 - 100) / 100.0f;
+        planes[k].k[1] = (float) (rand() % 200 - 100) / 100.0f;
+        planes[k].k[2] = (float) (rand() % 200 - 100) / 100.0f;
+        planes[k].k[3] = 1.5f;
     }
     for (unsigned t = 0; t < 1000; t++) {
         unsigned n;
@@ -236,7 +242,7 @@ test_random(void)
             vertex(v, (float) (rand() % 400 - 200) / 100.0f, (float) (rand() % 400 - 200) / 100.0f,
                    (float) (rand() % 400 - 200) / 100.0f, (float) (rand() % 300 - 50) / 100.0f);
             for (unsigned k = 0; k < 12; k++)
-                all_in &= side(planes[k], v) >= 0.0f;
+                all_in &= side(planes[k].k, v) >= 0.0f;
         }
         n = gfx3d_clip_polygon(planes, 12, in, 3, FLOATS, out);
         bad += (n > 15) || (n && n < 3) || !inside_all(planes, 12, out, n);
@@ -272,7 +278,9 @@ test_nan_vertex(void)
 static void
 test_segments(void)
 {
-    const gfx3d_clip_plane_t right = { -1, 0, 0, 1 };
+    const gfx3d_clip_plane_t right = {
+        { -1, 0, 0, 1 }
+    };
     float                    v0[FLOATS], v1[FLOATS], s0[FLOATS], s1[FLOATS];
 
     vertex(v0, -0.5f, 0.2f, 0.0f, 1.0f);
@@ -323,6 +331,8 @@ test_outcode(void)
     v[3] = NAN;
     CHECK(gfx3d_clip_outcode(frustum, 6, v) == 0x3f);
     CHECK(gfx3d_clip_outcode(frustum, 0, v) == 0);
+    vertex(v, 0.0f, 0.0f, 0.0f, 1.0f);
+    CHECK(gfx3d_clip_outcode(frustum, GFX3D_CLIP_MAX_PLANES + 1, v) == ~0u); /* past the limit: outside */
 }
 
 int

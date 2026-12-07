@@ -49,9 +49,9 @@
 #define CLIP_ROOM (GFX3D_CLIP_MAX_IN + GFX3D_CLIP_MAX_PLANES)
 
 static float
-distance(const float *plane, const float *v)
+distance(const gfx3d_clip_plane_t *plane, const float *v)
 {
-    return plane[0] * v[0] + plane[1] * v[1] + plane[2] * v[2] + plane[3] * v[3];
+    return plane->k[0] * v[0] + plane->k[1] * v[1] + plane->k[2] * v[2] + plane->k[3] * v[3];
 }
 
 static int
@@ -92,9 +92,9 @@ gfx3d_clip_outcode(const gfx3d_clip_plane_t *planes, unsigned int planes_n, cons
     uint32_t code = 0;
 
     if (planes_n > GFX3D_CLIP_MAX_PLANES)
-        planes_n = GFX3D_CLIP_MAX_PLANES;
+        return ~0u;
     for (unsigned int k = 0; k < planes_n; k++)
-        if (!inside(distance(planes[k], v)))
+        if (!inside(distance(&planes[k], v)))
             code |= 1u << k;
     return code;
 }
@@ -135,8 +135,8 @@ gfx3d_clip_polygon(const gfx3d_clip_plane_t *planes, unsigned int planes_n, cons
         for (unsigned int i = 0; i < n; i++) {
             const float *a   = &src[i * floats];
             const float *b   = &src[((i + 1) % n) * floats];
-            const float  da  = distance(planes[k], a);
-            const float  db  = distance(planes[k], b);
+            const float  da  = distance(&planes[k], a);
+            const float  db  = distance(&planes[k], b);
             const int    cut = inside(da) != inside(db);
 
             /* A convex polygon gains a vertex a plane at most; one
@@ -168,8 +168,8 @@ gfx3d_clip_segment(const gfx3d_clip_plane_t *planes, unsigned int planes_n, floa
     if ((planes_n > GFX3D_CLIP_MAX_PLANES) || (floats < 4) || (floats > GFX3D_CLIP_MAX_FLOATS))
         return 0;
     for (unsigned int k = 0; k < planes_n; k++) {
-        const float d0 = distance(planes[k], v0);
-        const float d1 = distance(planes[k], v1);
+        const float d0 = distance(&planes[k], v0);
+        const float d1 = distance(&planes[k], v1);
 
         if (!inside(d0) && !inside(d1))
             return 0;
