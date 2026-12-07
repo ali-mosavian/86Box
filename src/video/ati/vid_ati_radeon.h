@@ -32,6 +32,7 @@
    registers' first 256 bytes (lspci of the boards). */
 #define RADEON_LFB_SIZE  0x08000000
 #define RADEON_REGS_SIZE 0x00010000
+#define RADEON_R100_REGS_SIZE 0x00080000 /* the R100's BAR2: the register file repeats through it */
 #define RADEON_IO_SIZE   0x00000100
 #define RADEON_ROM_SIZE  0x00020000 /* the flash: 128 KB */
 #define RADEON_PLL_SIZE  0x00000100 /* 64 PLL registers */
@@ -77,6 +78,7 @@
 #define RADEON_TEST_DEBUG_MUX    0x0124
 #define RADEON_MC_FB_LOCATION          0x0148
 #define RADEON_MC_AGP_LOCATION         0x014c
+#define RADEON_AGP_BASE                0x0170
 #define RADEON_MC_STATUS         0x0150
 #define RADEON_AIC_CNTL                0x01d0 /* the PCI GART, to AIC_TLB_DATA */
 #define RADEON_AIC_STAT                0x01d4
@@ -201,6 +203,7 @@ typedef struct radeon_t {
     int         trace_fb; /* BOX_VIDEO_TRACE=fb: video memory too */
 
     double          ref_freq_hz; /* the board's reference clock, Xtalin */
+    uint8_t         agp;         /* an AGP board: the AGP window reaches the bus at AGP_BASE */
     ati_pll_count_t pll_test;    /* PLL_TEST_CNTL.TEST_COUNT (vid_ati_clock.c) */
     ati_ppll_t      ppll;        /* the pixel clock PLL's working dividers (vid_ati_clock.c) */
 

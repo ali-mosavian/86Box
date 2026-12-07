@@ -33,6 +33,7 @@ extern uint8_t *ram;
 extern void     harness_ram_alloc(void);
 
 extern const device_t ati_radeon7000_pci_device;
+extern const device_t ati_radeon7200_agp_device;
 
 static unsigned failures;
 
@@ -105,7 +106,7 @@ wr(uint32_t off, uint32_t val)
 }
 
 static void
-open_board(const char *trace)
+open_card(const device_t *card, const char *trace)
 {
     if (trace)
         setenv("BOX_VIDEO_TRACE", trace, 1);
@@ -113,7 +114,13 @@ open_board(const char *trace)
         unsetenv("BOX_VIDEO_TRACE");
     nlines                = 0;
     harness_cfg_memory_mb = 32;
-    dev                   = ati_radeon7000_pci_device.init(&ati_radeon7000_pci_device);
+    dev                   = card->init(card);
+}
+
+static void
+open_board(const char *trace)
+{
+    open_card(&ati_radeon7000_pci_device, trace);
 }
 
 /* The board as lspci shows a Radeon 7000 PCI, and the decodes its BARs
@@ -147,6 +154,45 @@ config_tests(void)
     harness_pci_write(0, 0x04, 1, 0, dev);
     CHECK(!dev->lfb_mapping.enable && !dev->mmio_mapping.enable && !harness_io_count(IO));
     ati_radeon7000_pci_device.close(dev);
+}
+
+/* The Radeon 7200 (R100) on AGP, as lspci shows R100 AGP boards: STATUS
+   02B0h with 66 MHz, the AGP block at 58h first in the list with x1, x2
+   and x4 and SBA, power management after it, and a 512 KB register
+   aperture, the register file repeating through it. Its memory
+   controller's AGP window reaches the bus at AGP_BASE. */
+static void
+r100_agp_tests(void)
+{
+    uint8_t b[2];
+
+    open_card(&ati_radeon7200_agp_device, NULL);
+    CHECK(cfg32(0x00) == 0x51441002 && cfg32(0x08) == 0x03000000);
+    CHECK(cfg32(0x04) == 0x02b00080);
+    CHECK(cfg32(0x34) == 0x58 && cfg32(0x58) == 0x00205002 && cfg32(0x50) == 0x06020001);
+    CHECK(cfg32(0x5c) == 0x2f000207 && cfg32(0x60) == 0x00000200);
+    cfg_wr32(0x18, 0xffffffff);
+    CHECK(cfg32(0x18) == 0xfff80000);
+    cfg_wr32(0x10, LFB);
+    cfg_wr32(0x14, IO | 1);
+    cfg_wr32(0x18, REGS);
+    harness_pci_write(0, 0x04, 1, PCI_COMMAND_IO | PCI_COMMAND_MEM, dev);
+    CHECK(dev->mmio_mapping.enable && dev->mmio_mapping.size == 0x80000);
+    wr(RADEON_BIOS_0_SCRATCH, 0x1234);
+    CHECK(dev->mmio_mapping.read_l(REGS + 0x48000 + RADEON_BIOS_0_SCRATCH, dev) == 0x1234);
+
+    harness_ram_alloc();
+    ram[0x50010] = 0x77;
+    wr(RADEON_MC_FB_LOCATION, 0xe3ffe000);
+    wr(RADEON_MC_AGP_LOCATION, 0xefffe800);
+    wr(RADEON_AGP_BASE, 0x50000);
+    CHECK(rd(RADEON_AGP_BASE) == 0x50000);
+    radeon_mc_read(dev, 0xe8000010, b, 1);
+    CHECK(b[0] == 0x77);
+    b[1] = 0x5a;
+    radeon_mc_write(dev, 0xe8000020, &b[1], 1);
+    CHECK(ram[0x50020] == 0x5a);
+    ati_radeon7200_agp_device.close(dev);
 }
 
 static void
@@ -1713,6 +1759,7 @@ int
 main(void)
 {
     config_tests();
+    r100_agp_tests();
     register_tests();
     config_block_tests();
     ddc_tests();

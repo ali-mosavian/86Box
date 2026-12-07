@@ -1,6 +1,6 @@
 # ATI Radeon R100 family graphics cards
 
-One device is listed in the Display settings. It is a bring-up device: it
+Two devices are listed in the Display settings. Each is a bring-up device: it
 shows the board's PCI configuration, maps its apertures and video BIOS,
 and keeps the register file, PLL file and video memory. Of the chip's
 blocks it models only what the sections below list. With
@@ -10,6 +10,13 @@ and video memory accesses as well when the value contains `fb`.
 | Device | Configuration name | Bus | Chip | Video memory |
 | --- | --- | --- | --- | --- |
 | ATI Radeon 7000 PCI | `ati_radeon7000_pci` | PCI | RV100, PCI id 1002:5159 | 32 MB or 64 MB |
+| ATI Radeon 7200 AGP | `ati_radeon7200_agp` | AGP | R100, PCI id 1002:5144 | 32 MB or 64 MB |
+
+The 7200 is the board as R100 AGP boards show it in lspci: STATUS 02B0h,
+the AGP block (x1, x2, x4) first in the capability list at 58h, and a
+512 KB register aperture through which the register file repeats. No
+R100 register dump is public, so its CONFIG_CNTL revision, A13, is
+modelled. The R100's TCL is not modelled yet (see the 3D engine).
 
 ## Supplied ROMs
 
@@ -18,11 +25,14 @@ Place the file under `video/ati_radeon/` in an 86Box ROM directory:
 | Card | Filename | Dump size | SHA-256 | Subsystem id |
 | --- | --- | --- | --- | --- |
 | ATI Radeon 7000 PCI | `radeon7000_pci.bin` | 131072 bytes | `074c7a46a9954651feba5a7b9724f25d876cc1cc320ab6bea75d62b7414e8b28` | 1002:013B |
+| ATI Radeon 7200 AGP | `radeon7200_agp.bin` | 65536 bytes | `16d72ef62942b1555fb9cbda0c2639c2be4176440abf658131901c99248495dd` | 1002:001A |
 
 The dump is the board's whole 1 Mbit flash ([archive.org, "ATI Radeon
 7000 PCI PC/SUN BIOS"](https://archive.org/details/ati-7000-pci-w-25-p-10-soic-8)).
 Its one image is 45056 bytes, part 113-85534-101, built 2006-06-09. The
-subsystem id is the ROM strap at 74h-77h.
+subsystem id is the ROM strap at 74h-77h. The 7200's is the retail Radeon
+64MB DDR VIVO's BIOS, 113-70702-100 (The Retro Web), the first row below;
+Catalyst 6.2 lists its subsystem as "RADEON 7200 SERIES".
 
 Other R100-family images, for the boards still to add and for comparing
 POST paths. The PLL column is the BIOS's PLL table (MCLK/SCLK in MHz); every image
@@ -98,8 +108,10 @@ file and the PLL file; a register no table names keeps what is written.
   reach video memory through MC_FB_LOCATION's window, which repeats past
   the memory fitted. Every other address goes to the bus through the PCI
   GART (AIC_*): a page table in system memory maps AIC_LO_ADDR to
-  AIC_HI_ADDR, and AIC_CNTL bit 1 discards addresses outside it. The
-  AGP window reaches nothing on the PCI board.
+  AIC_HI_ADDR, and AIC_CNTL bit 1 discards addresses outside it.
+  MC_AGP_LOCATION's window reaches the bus at AGP_BASE plus the offset
+  into it on the AGP board, an address the chipset's GART maps, and
+  nothing on the PCI board.
 - **DMA channels.** The GUI channel (780h) and the video channel (7A0h)
   run a table of four-dword descriptors (source, destination, command,
   reserved) as soon as its address is written. Then they raise GUIDMA or

@@ -6,7 +6,8 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          ATI Radeon R100 family: the Radeon 7000 PCI (RV100).
+ *          ATI Radeon R100 family: the Radeon 7000 PCI (RV100) and the
+ *          Radeon 7200 AGP (R100).
  *
  *          The board as far as ATI's firmware and drivers have shown
  *          it: the configuration space, the video BIOS, the VGA core,
@@ -33,6 +34,11 @@
  *              272991) and an M6 (kernel bugzilla 196563): the CONFIG
  *              block's values on running boards.
  *
+ *          [5] lspci listings of R100 AGP boards: linux-hardware.org probe
+ *              0AC85F39C0 (1002:008A) and Red Hat bugzilla attachment
+ *              17647 (1002:0538); X logs of R100 QD boards (Launchpad bugs
+ *              148314 and 15219) for the 512 KB register aperture.
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -55,21 +61,29 @@
 #include "vid_ati_radeon.h"
 
 /* The chips. The RV100 reports revision 1 in CONFIG_CNTL, as a Radeon
-   7000's register dump shows [4]. */
+   7000's register dump shows [4]. No R100 dump is public: A13 (2), the
+   last revision the drivers name, is modelled. */
 static const radeon_chip_t radeon_rv100 = { .ati_rev = 1 };
+static const radeon_chip_t radeon_r100  = { .ati_rev = 2 };
 
-/* The boards: the chip, the BIOS image, the PCI identity, the clock,
-   and the pad pair the monitor's connector has its DDC lines on. */
+static const video_timings_t timing_radeon_pci = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 20, .read_w = 20, .read_l = 21 };
+static const video_timings_t timing_radeon_agp = { .type = VIDEO_AGP, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 20, .read_w = 20, .read_l = 21 };
+
+/* The boards: the chip, the BIOS image, the PCI identity, the bus, the
+   clock, and the pad pair the monitor's connector has its DDC lines on. */
 typedef struct radeon_board_t {
-    const radeon_chip_t *chip;
-    const char          *rom_path;
-    ati_pci_desc_t       pci;
-    double               ref_freq_hz; /* Xtalin, as the BIOS's PLL table gives it */
-    uint32_t             monitor_pad; /* GPIO_*_DDC */
+    const radeon_chip_t   *chip;
+    const char            *rom_path;
+    ati_pci_desc_t         pci;
+    const video_timings_t *timing;
+    int                    agp;         /* the memory controller's AGP window reaches the bus */
+    double                 ref_freq_hz; /* Xtalin, as the BIOS's PLL table gives it */
+    uint32_t               monitor_pad; /* GPIO_*_DDC */
 } radeon_board_t;
 
 enum {
-    RADEON_BOARD_7000_PCI
+    RADEON_BOARD_7000_PCI,
+    RADEON_BOARD_7200_AGP
 };
 
 /* The Radeon 7000 PCI as lspci and the raw configuration bytes of a
@@ -104,12 +118,41 @@ static const radeon_board_t radeon_boards[] = {
                                 .pmc              = 0x0602,
             },
         },
+                               .timing      = &timing_radeon_pci,
+                               .ref_freq_hz = 27000000.0,
+                               .monitor_pad = RADEON_GPIO_VGA_DDC,
+                               },
+    /* The Radeon 7200 AGP (the retail Radeon 64MB DDR, BIOS 113-70702-100)
+       as R100 AGP boards show it [5]: STATUS 02B0h, adding 66 MHz, the
+       AGP block at 58h first in the list with x1, x2 and x4, a 512 KB
+       register aperture. Its BIOS's PLL table gives a 27.00 MHz reference
+       and its connector table the CRT on GPIO_VGA_DDC. */
+    [RADEON_BOARD_7200_AGP] = {
+                               .chip     = &radeon_r100,
+                               .rom_path = "roms/video/ati_radeon/radeon7200_agp.bin",
+                               .pci      = {
+                 .device_id       = 0x5144,
+                 .status          = PCI_STATUS_L_CAPAB | PCI_STATUS_L_66MHZ | PCI_STATUS_L_FAST_B2B,
+                 .command_h       = PCI_COMMAND_H_SERR | PCI_COMMAND_H_FAST_B2B,
+                 .adapter_id_w_rd = 1,
+                 .lfb_size        = RADEON_LFB_SIZE,
+                 .reg_size        = RADEON_R100_REGS_SIZE,
+                 .caps            = {
+                                .agp_at           = ATI_PCI_RADEON_AGP_CAP,
+                                .pm_at            = ATI_PCI_RADEON_PM_CAP,
+                                .agp_rev          = 0x20,
+                                .agp_status       = 0x2f000207,
+                                .agp_command      = 0xff000107,
+                                .agp_command_ones = 0x00000200,
+                                .pmc              = 0x0602,
+            },
+        },
+                               .timing      = &timing_radeon_agp,
+                               .agp         = 1,
                                .ref_freq_hz = 27000000.0,
                                .monitor_pad = RADEON_GPIO_VGA_DDC,
                                },
 };
-
-static video_timings_t timing_radeon_pci = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 20, .read_w = 20, .read_l = 21 };
 
 /* ------------------------------------------------------------------ */
 /* Video memory through BAR0, which mirrors it across its 128 MB.      */
@@ -561,7 +604,7 @@ radeon_update_mappings(radeon_t *dev)
     else
         mem_mapping_disable(&dev->lfb_mapping);
     if (mem && dev->pci.bar[ATI_PCI_REGS])
-        mem_mapping_set_addr(&dev->mmio_mapping, dev->pci.bar[ATI_PCI_REGS], RADEON_REGS_SIZE);
+        mem_mapping_set_addr(&dev->mmio_mapping, dev->pci.bar[ATI_PCI_REGS], dev->pci.desc.reg_size);
     else
         mem_mapping_disable(&dev->mmio_mapping);
 
@@ -649,6 +692,7 @@ radeon_init(const device_t *info)
     dev->chip             = board->chip;
     dev->pci.desc         = board->pci;
     dev->ref_freq_hz      = board->ref_freq_hz;
+    dev->agp              = board->agp;
     dev->pci.has_rom      = 1;
     dev->pci.vga_disabled = device_get_instance() > 1;
     dev->vram_size        = (uint32_t) device_get_config_int("memory") << 20;
@@ -670,7 +714,7 @@ radeon_init(const device_t *info)
     dev->regs.trace = &dev->trace;
     dev->pll.trace  = &dev->trace;
 
-    video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_radeon_pci);
+    video_inform(VIDEO_FLAG_TYPE_SPECIAL, board->timing);
     svga_init(info, &dev->svga, dev, dev->vram_size, radeon_recalctimings, radeon_vga_in, radeon_vga_out, NULL, NULL);
     if (!radeon_2d_init(dev))
         fatal("Radeon: no gfx3d backend for the 2D engine\n");
@@ -720,6 +764,12 @@ radeon_7000_pci_available(void)
     return rom_present(radeon_boards[RADEON_BOARD_7000_PCI].rom_path);
 }
 
+static int
+radeon_7200_agp_available(void)
+{
+    return rom_present(radeon_boards[RADEON_BOARD_7200_AGP].rom_path);
+}
+
 static void
 radeon_speed_changed(void *priv)
 {
@@ -756,6 +806,25 @@ static const device_config_t radeon_7000_config[] = {
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
+static const device_config_t radeon_7200_config[] = {
+    {
+        .name           = "memory",
+        .description    = "Memory size",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 64,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "32 MB", .value = 32 },
+            { .description = "64 MB", .value = 64 },
+            { .description = ""                   }
+        },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+};
+
 const device_t ati_radeon7000_pci_device = {
     .name          = "ATI Radeon 7000 PCI",
     .internal_name = "ati_radeon7000_pci",
@@ -768,5 +837,19 @@ const device_t ati_radeon7000_pci_device = {
     .speed_changed = radeon_speed_changed,
     .force_redraw  = radeon_force_redraw,
     .config        = radeon_7000_config
+};
+
+const device_t ati_radeon7200_agp_device = {
+    .name          = "ATI Radeon 7200 AGP",
+    .internal_name = "ati_radeon7200_agp",
+    .flags         = DEVICE_AGP,
+    .local         = RADEON_BOARD_7200_AGP,
+    .init          = radeon_init,
+    .close         = radeon_close,
+    .reset         = radeon_reset,
+    .available     = radeon_7200_agp_available,
+    .speed_changed = radeon_speed_changed,
+    .force_redraw  = radeon_force_redraw,
+    .config        = radeon_7200_config
 };
 /* clang-format on */

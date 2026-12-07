@@ -23,9 +23,12 @@
  *          MC_AGP_LOCATION the AGP aperture, each a window of whole 64 KB
  *          units [1]. Every other address goes out on the bus, through
  *          the PCI GART (vid_ati_radeon_gart.c). Video memory repeats
- *          through a window larger than the memory fitted. The PCI boards
- *          have no AGP bus, so the AGP window reaches nothing: reads
- *          return 0 and writes are lost (modeled).
+ *          through a window larger than the memory fitted. On an AGP
+ *          board the AGP window reaches the bus at AGP_BASE plus the
+ *          offset into the window, an address in the chipset's aperture,
+ *          which its GART maps [3]. A PCI board has no AGP bus, so there
+ *          the window reaches nothing: reads return 0 and writes are lost
+ *          (modeled).
  *
  *          Relevant literature:
  *
@@ -36,6 +39,11 @@
  *
  *          [2] Register dumps of Radeon 7000 boards (linux-hardware.org
  *              probes): MC_STATUS 7 when idle.
+ *
+ *          [3] Linux drivers/gpu/drm/radeon (GPL-2.0): r100.c
+ *              r100_mc_init and r100_mc_program, which write the GTT's
+ *              place to MC_AGP_LOCATION and the aperture's bus address to
+ *              AGP_BASE.
  *
  * Authors: Ali Mosavian
  *
@@ -66,9 +74,10 @@
 
 /* MC_STATUS is read only [1]. */
 static const ati_regs_def_t mc_defs[] = {
-    { RADEON_MC_FB_LOCATION,  WINDOW_RESET,                                    WINDOW_RW },
-    { RADEON_MC_AGP_LOCATION, WINDOW_RESET,                                    WINDOW_RW },
-    { RADEON_MC_STATUS,       MEM_PWRUP_COMPL_A | MEM_PWRUP_COMPL_B | MC_IDLE, 0         },
+    { RADEON_MC_FB_LOCATION,  WINDOW_RESET,                                    WINDOW_RW  },
+    { RADEON_MC_AGP_LOCATION, WINDOW_RESET,                                    WINDOW_RW  },
+    { RADEON_AGP_BASE,        0,                                               0xffffffff },
+    { RADEON_MC_STATUS,       MEM_PWRUP_COMPL_A | MEM_PWRUP_COMPL_B | MC_IDLE, 0          },
 };
 
 const ati_regs_table_t radeon_mc_regs = { NULL, 0, mc_defs, sizeof(mc_defs) / sizeof(mc_defs[0]) };
@@ -106,14 +115,18 @@ radeon_mc_vram(const radeon_t *dev, uint32_t addr, uint32_t *off)
 static mc_target_t
 mc_route(radeon_t *dev, uint32_t addr, uint32_t len, uint32_t *to, uint32_t *run)
 {
-    uint32_t left = window_left(ati_regs_stored(&dev->regs, RADEON_MC_FB_LOCATION), addr);
+    const uint32_t agp  = ati_regs_stored(&dev->regs, RADEON_MC_AGP_LOCATION);
+    uint32_t       left = window_left(ati_regs_stored(&dev->regs, RADEON_MC_FB_LOCATION), addr);
 
     if (left) {
         radeon_mc_vram(dev, addr, to);
         left = MIN(left, dev->vram_mask + 1 - *to);
-    } else if ((left = window_left(ati_regs_stored(&dev->regs, RADEON_MC_AGP_LOCATION), addr)) != 0) {
+    } else if ((left = window_left(agp, addr)) != 0) {
         *run = MIN(len, left);
-        return MC_NONE;
+        if (!dev->agp)
+            return MC_NONE;
+        *to = ati_regs_stored(&dev->regs, RADEON_AGP_BASE) + (addr - (agp << 16));
+        return MC_SYSTEM;
     } else {
         /* A page at a time: the GART maps each on its own. */
         left = 0x1000 - (addr & 0xfff);
