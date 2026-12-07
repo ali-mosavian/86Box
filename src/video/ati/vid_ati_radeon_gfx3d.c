@@ -482,7 +482,7 @@ expanded(gfx3d_rc_input_t in)
    runs, SPARE0 after it; TFACTOR the stage's constant; texture unit u
    the gfx3d texture slot[u], none for -1. */
 static gfx3d_rc_input_t
-argument(unsigned code, int alpha_half, unsigned stage, const int *slot, int comp)
+argument(unsigned code, int alpha_half, unsigned stage, const int8_t *slot, int comp)
 {
     gfx3d_rc_input_t in  = { GFX3D_RC_ZERO, 1, comp ? GFX3D_RC_UNSIGNED_INVERT : GFX3D_RC_UNSIGNED_IDENTITY };
     const unsigned   src = alpha_half ? code : (code >> 1);
@@ -521,7 +521,7 @@ argument(unsigned code, int alpha_half, unsigned stage, const int *slot, int com
    -1 to 1 (DOT3, a product alone in the alpha half), scaled by SCALE
    [22:21]. */
 static void
-stage_half(uint32_t v, int alpha_half, unsigned stage, const int *slot, gfx3d_rc_half_t *h)
+stage_half(uint32_t v, int alpha_half, unsigned stage, const int8_t *slot, gfx3d_rc_half_t *h)
 {
     const unsigned         width = alpha_half ? 4 : 5;
     const unsigned         mask  = (1u << width) - 1;
@@ -561,7 +561,7 @@ stage_half(uint32_t v, int alpha_half, unsigned stage, const int *slot, gfx3d_rc
 /* The textures the enabled units read, in gfx3d's slots from 0: slot[u]
    unit u's, -1 for none. A unit past gfx3d's slots is not drawn. */
 static void
-texturing(radeon_t *dev, gfx3d_state_t *st, int *slot)
+texturing(radeon_t *dev, gfx3d_state_t *st, int8_t *slot)
 {
     const uint32_t pp = reg(dev, R3D_PP_CNTL);
 
@@ -570,7 +570,7 @@ texturing(radeon_t *dev, gfx3d_state_t *st, int *slot)
         if (!(pp & PP_TEX_ENABLE(u)) || (st->textures >= GFX3D_MAX_TEXTURES))
             continue;
         if (texture(dev, u, &st->texture[st->textures]))
-            slot[u] = (int) st->textures++;
+            slot[u] = (int8_t) st->textures++;
         else
             gfx3d_texture_reset(&st->texture[st->textures]);
     }
@@ -581,7 +581,7 @@ texturing(radeon_t *dev, gfx3d_state_t *st, int *slot)
    passes the last one's out, or the diffuse colour without one. A stage
    past gfx3d's is not drawn. */
 static void
-combining(const radeon_t *dev, gfx3d_state_t *st, const int *slot)
+combining(const radeon_t *dev, gfx3d_state_t *st, const int8_t *slot)
 {
     const uint32_t             pp  = reg(dev, R3D_PP_CNTL);
     gfx3d_register_combiner_t *rc  = &st->register_combiner;
@@ -613,15 +613,13 @@ radeon_gfx3d_begin(radeon_t *dev)
     const uint32_t cntl = reg(dev, R3D_RB3D_CNTL);
     const uint32_t misc = reg(dev, R3D_PP_MISC);
 
-    int slot[R3D_UNITS];
-
     gfx3d_state_reset(st);
     if (!buffers(dev, st))
         return 0;
     clipping(dev, st);
     blending(dev, st);
-    texturing(dev, st, slot);
-    combining(dev, st, slot);
+    texturing(dev, st, dev->r3d.slot);
+    combining(dev, st, dev->r3d.slot);
     st->dither            = (cntl & RB3D_DITHER) ? GFX3D_DITHER_TRUNCATED : GFX3D_DITHER_NONE;
     st->round             = !!(cntl & RB3D_ROUND);
     st->alpha_test        = !!(pp & PP_ALPHA_TEST);
@@ -660,9 +658,7 @@ route(const radeon_t *dev, unsigned u)
 static void
 to_gfx3d(const radeon_t *dev, const radeon_vertex_t *v, gfx3d_vertex_t *g)
 {
-    const uint32_t pp    = reg(dev, R3D_PP_CNTL);
     const uint32_t coord = reg(dev, R3D_SE_COORD_FMT);
-    unsigned       t     = 0;
 
     memset(g, 0, sizeof(*g));
     g->x        = v->x;
@@ -677,12 +673,13 @@ to_gfx3d(const radeon_t *dev, const radeon_vertex_t *v, gfx3d_vertex_t *g)
     g->attr.sb  = v->spec[2];
     g->attr.fog = fog_of(dev, v);
     g->attr.w   = v->rhw;
-    for (unsigned u = 0; (u < R3D_UNITS) && (t < dev->r3d.state.textures); u++) {
+    for (unsigned u = 0; u < R3D_UNITS; u++) {
+        const int      t   = dev->r3d.slot[u];
         const unsigned set = route(dev, u);
         float          ss  = 1.0f;
         float          ts  = 1.0f;
 
-        if (!(pp & PP_TEX_ENABLE(u)))
+        if (t < 0)
             continue;
         /* coordinates in texels, ST_NONPARAMETRIC */
         if (coord & (1u << (SE_ST_NONPARAM_SHIFT + set))) {
@@ -692,7 +689,6 @@ to_gfx3d(const radeon_t *dev, const radeon_vertex_t *v, gfx3d_vertex_t *g)
         g->attr.tex[t].s = v->st[set][0] * ss;
         g->attr.tex[t].t = v->st[set][1] * ts;
         g->attr.tex[t].w = v->st[set][2];
-        t++;
     }
 }
 

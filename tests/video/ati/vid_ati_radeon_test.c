@@ -1328,31 +1328,85 @@ threed_pixel_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* A white quad from (0, 0) to (side, side) of two Direct3D triangles,
+   each corner with sets coordinate sets: set k's S and T the corner's, 0
+   or 1, plus off[k]. */
+static void
+d3d_textured_quad(float side, unsigned sets, const float *off)
+{
+    static const float c[6][2] = {
+        { 0, 0 },
+        { 1, 0 },
+        { 0, 1 },
+        { 1, 0 },
+        { 1, 1 },
+        { 0, 1 }
+    };
+    const unsigned size = 6 + 2 * sets;
+    uint32_t       p[2 + 6 * 10];
+
+    p[0] = VF_D3D | VF_ST0 | ((sets > 1) ? VF_ST1 : 0);
+    p[1] = VF_TRIS | (6u << VF_NUM_SHIFT);
+    for (unsigned v = 0; v < 6; v++) {
+        uint32_t *d = &p[2 + size * v];
+
+        d[0] = fl(c[v][0] * side);
+        d[1] = fl(c[v][1] * side);
+        d[2] = fl(0.5f);
+        d[3] = fl(1.0f);
+        d[4] = 0xffffffff;
+        d[5] = 0xff000000;
+        for (unsigned k = 0; k < sets; k++) {
+            d[6 + 2 * k] = fl(c[v][0] + off[k]);
+            d[7 + 2 * k] = fl(c[v][1] + off[k]);
+        }
+    }
+    packet3(0x29, 2 + 6 * size, p);
+}
+
+/* Texel (u, v) of a texture of side texels as RGB565: u, v and 1, red
+   halved past 32. */
+static uint16_t
+texel565(unsigned u, unsigned v, unsigned side)
+{
+    return (uint16_t) ((((side > 32) ? (u >> 1) : u) << 11) | (v << 5) | 1);
+}
+
+/* An RGB565 level of side x side texels at offset in 16-byte by 2-line
+   micro tiles. */
+static void
+micro_level(uint32_t offset, unsigned side)
+{
+    for (unsigned v = 0; v < side; v++)
+        for (unsigned u = 0; u < side; u++) {
+            const uint16_t texel = texel565(u, v, side);
+            const uint32_t at    = (v >> 1) * side * 2 * 2 + (u * 2 / 16) * 32 + (v & 1) * 16 + (u * 2) % 16;
+
+            memcpy(&dev->svga.vram[offset + at], &texel, 2);
+        }
+}
+
+/* Each pixel of the side x side square has the texel it covers. */
+static int
+level_drawn(unsigned side)
+{
+    int ok = 1;
+
+    for (unsigned y = 0; y < side; y++)
+        for (unsigned x = 0; x < side; x++)
+            ok &= px((int) x, (int) y) == texel565(x, y, side);
+    return ok;
+}
+
 /* Texture unit 0 through blend stage 0: a 16x16 RGB565 texture tiled in
    16-byte by 2-line micro tiles, each texel read where it lies. */
 static void
 threed_texture_tests(void)
 {
-    const uint32_t fmt = VF_D3D | VF_ST0;
-    uint32_t       p[2 + 6 * 8];
-    const float    c[6][2] = {
-        { 0,  0  },
-        { 16, 0  },
-        { 0,  16 },
-        { 16, 0  },
-        { 16, 16 },
-        { 0,  16 }
-    };
-    int ok = 1;
+    const float off[1] = { 0.0f };
 
     threed_open();
-    for (unsigned v = 0; v < 16; v++)
-        for (unsigned u = 0; u < 16; u++) {
-            const uint16_t texel = (uint16_t) ((u << 11) | (v << 5) | 1);
-            const uint32_t at    = (v >> 1) * 32 * 2 + (u * 2 / 16) * 32 + (v & 1) * 16 + (u * 2) % 16;
-
-            memcpy(&dev->svga.vram[R3D_TEX + at], &texel, 2);
-        }
+    micro_level(R3D_TEX, 16);
     wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0));
     wr(R3D_PP_TXFILTER(0), 0);
     wr(R3D_PP_TXFORMAT(0), 4 | (4u << 8) | (4u << 12)); /* RGB565, 16x16 */
@@ -1360,25 +1414,32 @@ threed_texture_tests(void)
     wr(R3D_PP_TXCBLEND(0), 0x0081000a);                 /* T0 colour times 1 */
     wr(R3D_PP_TXABLEND(0), 0x00811005);
     wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
-    p[0] = fmt;
-    p[1] = VF_TRIS | (6u << VF_NUM_SHIFT);
-    for (unsigned v = 0; v < 6; v++) {
-        uint32_t *d = &p[2 + 8 * v];
+    d3d_textured_quad(16.0f, 1, off);
+    CHECK(level_drawn(16));
+    ati_radeon7000_pci_device.close(dev);
+}
 
-        d[0] = fl(c[v][0]);
-        d[1] = fl(c[v][1]);
-        d[2] = fl(0.5f);
-        d[3] = fl(1.0f);
-        d[4] = 0xffffffff;
-        d[5] = 0xff000000;
-        d[6] = fl(c[v][0] / 16.0f);
-        d[7] = fl(c[v][1] / 16.0f);
-    }
-    packet3(0x29, sizeof(p) / 4, p);
-    for (int y = 0; y < 16; y++)
-        for (int x = 0; x < 16; x++)
-            ok &= px(x, y) == ((x << 11) | (y << 5) | 1);
-    CHECK(ok);
+/* Each enabled unit's coordinates reach the gfx3d texture it became,
+   from the set its ST_ROUTE names: unit 0's texture lies outside video
+   memory and is not drawn; unit 1's reads set 1. */
+static void
+threed_route_tests(void)
+{
+    const float off[2] = { 0.5f, 0.0f };
+
+    threed_open();
+    micro_level(R3D_TEX, 16);
+    wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_TEX_ENABLE(1) | PP_BLEND_ENABLE(0));
+    wr(R3D_PP_TXFORMAT(0), 4 | (4u << 8) | (4u << 12));
+    wr(R3D_PP_TXOFFSET(0), 0xe4000000); /* the GART window */
+    wr(R3D_PP_TXFILTER(1), 0);
+    wr(R3D_PP_TXFORMAT(1), 4 | (4u << 8) | (4u << 12) | (1u << 24));
+    wr(R3D_PP_TXOFFSET(1), FB + R3D_TEX + 0x08);
+    wr(R3D_PP_TXCBLEND(0), 0x0081000c); /* T1 colour times 1 */
+    wr(R3D_PP_TXABLEND(0), 0x00811006);
+    wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
+    d3d_textured_quad(16.0f, 2, off);
+    CHECK(level_drawn(16));
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -1388,27 +1449,11 @@ threed_texture_tests(void)
 static void
 threed_mixed_level_tests(void)
 {
-    const uint32_t fmt = VF_D3D | VF_ST0;
-    uint32_t       p[2 + 6 * 8];
-    const float    c[6][2] = {
-        { 0,  0  },
-        { 64, 0  },
-        { 0,  64 },
-        { 64, 0  },
-        { 64, 64 },
-        { 0,  64 }
-    };
-    int ok = 1;
+    const float off[1] = { 0.0f };
 
     threed_open();
     memset(&dev->svga.vram[R3D_TEX], 0xff, 0x8000);
-    for (unsigned v = 0; v < 64; v++)
-        for (unsigned u = 0; u < 64; u++) {
-            const uint16_t texel = (uint16_t) (((u >> 1) << 11) | (v << 5) | 1);
-            const uint32_t at    = (v >> 1) * 128 * 2 + (u * 2 / 16) * 32 + (v & 1) * 16 + (u * 2) % 16;
-
-            memcpy(&dev->svga.vram[R3D_TEX + 0x8000 + at], &texel, 2);
-        }
+    micro_level(R3D_TEX + 0x8000, 64);
     wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0));
     wr(R3D_PP_TXFILTER(0), (2u << 1) | (1u << 16));     /* nearest, the nearest level, to level 1 */
     wr(R3D_PP_TXFORMAT(0), 4 | (7u << 8) | (7u << 12)); /* RGB565, 128x128 */
@@ -1416,25 +1461,8 @@ threed_mixed_level_tests(void)
     wr(R3D_PP_TXCBLEND(0), 0x0081000a);
     wr(R3D_PP_TXABLEND(0), 0x00811005);
     wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
-    p[0] = fmt;
-    p[1] = VF_TRIS | (6u << VF_NUM_SHIFT);
-    for (unsigned v = 0; v < 6; v++) {
-        uint32_t *d = &p[2 + 8 * v];
-
-        d[0] = fl(c[v][0]);
-        d[1] = fl(c[v][1]);
-        d[2] = fl(0.5f);
-        d[3] = fl(1.0f);
-        d[4] = 0xffffffff;
-        d[5] = 0xff000000;
-        d[6] = fl(c[v][0] / 64.0f);
-        d[7] = fl(c[v][1] / 64.0f);
-    }
-    packet3(0x29, sizeof(p) / 4, p);
-    for (int y = 0; y < 64; y++)
-        for (int x = 0; x < 64; x++)
-            ok &= px(x, y) == (((x >> 1) << 11) | (y << 5) | 1);
-    CHECK(ok);
+    d3d_textured_quad(64.0f, 1, off);
+    CHECK(level_drawn(64));
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -1519,6 +1547,7 @@ main(void)
     threed_depth_tests();
     threed_pixel_tests();
     threed_texture_tests();
+    threed_route_tests();
     threed_mixed_level_tests();
     threed_level_tests();
     trace_tests();

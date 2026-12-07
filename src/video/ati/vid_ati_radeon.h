@@ -250,6 +250,7 @@ typedef struct radeon_t {
         gfx3d_state_t         state;
         float                 pixel_center; /* SE_CNTL's PIX_CENTER: 0 Direct3D's, 0.5 OpenGL's */
         struct radeon_orders *orders;       /* the tiled textures' texel orders, a set a shape */
+        int8_t                slot[3];      /* each texture unit's gfx3d texture; -1: none */
     } r3d;
 
     struct {
