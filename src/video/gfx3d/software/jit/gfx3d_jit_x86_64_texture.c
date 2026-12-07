@@ -62,7 +62,6 @@
 _Static_assert(GFX3D_MAX_TEXTURES == 2, "TEXMEM and PALETTE hold two stages");
 _Static_assert(offsetof(gfx3d_attr_t, tex[0]) == 36, "stage 0's coordinates are lanes 1-3 of the third vector");
 _Static_assert(offsetof(gfx3d_attr_t, tex[1]) == 48, "stage 1's coordinates are lanes 0-2 of the fourth vector");
-_Static_assert(sizeof(gfx3d_texel_order_t) == 16, "a level's order is two pointers");
 
 /* An entry of a stage's level table: the level that holds the texels of a level of detail's level. */
 enum {
@@ -585,7 +584,7 @@ emit_tap(x64_t *a, const gfx3d_texture_t *tex, unsigned int i, uint64_t decode_t
         if (tex->order) { /* order[level].u[u] ^ order[level].v[v] */
             x64_load(a, 64, X64_R11, frame(ORDER + 8 * i));
             x64_load(a, 32, X64_R8, x64_at(X64_RDI, ENTRY_LEVEL));
-            x64_shl(a, 1, X64_R8, 4);
+            x64_imul_rri(a, 1, X64_R8, X64_R8, (int32_t) sizeof(gfx3d_texel_order_t));
             x64_alu_rr(a, X64_ADD, 1, X64_R11, X64_R8);
             x64_load(a, 64, X64_R8, x64_at(X64_R11, offsetof(gfx3d_texel_order_t, u)));
             x64_load(a, 32, X64_RDX, x64_at_index(X64_R8, X64_RAX, 2, 0));

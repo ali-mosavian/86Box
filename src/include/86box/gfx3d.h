@@ -49,7 +49,8 @@ typedef enum gfx3d_format_t {
     GFX3D_FMT_I8,       /* intensity in all four channels */
     GFX3D_FMT_AI88,     /* alpha in the high byte, intensity in the low */
     /* S3TC, 4x4 texels a block, blocks row by row: two RGB565 colours widened by 255/31 and 255/63, and 2-bit
-       selectors of them and two colours between, (2 c0 + c1) / 3 and (c0 + 2 c1) / 3; never stored in tiles */
+       selectors of them and two colours between, (2 c0 + c1) / 3 and (c0 + 2 c1) / 3; never stored in tiles, but
+       placed by an order */
     GFX3D_FMT_DXT1, /* 8 bytes; with c0 not above c1, (c0 + c1) / 2 and transparent black for the last two */
     GFX3D_FMT_DXT3, /* 16 bytes: a 4-bit alpha a texel, then the colours */
     GFX3D_FMT_DXT5, /* 16 bytes: alphas a0 and a1 and a 3-bit selector a texel of them and those between, then the
@@ -623,10 +624,12 @@ typedef enum gfx3d_key_rule_t {
                                    sample in the level nearer it is keyed */
 } gfx3d_key_rule_t;
 
-/* A packed order of a level's texels: texel (u, v) is the u[u] ^ v[v] th, every one of the level's texels once. */
+/* An order of a level's texels, or of its blocks in an S3TC or VQ8 level: texel or block (u, v) is the u[u] ^ v[v] th,
+   each in a place of its own below places; with places 0, every one of the level's places holds one. */
 typedef struct gfx3d_texel_order_t {
     const uint32_t *u; /* one a column */
     const uint32_t *v; /* one a row */
+    uint32_t        places;
 } gfx3d_texel_order_t;
 
 /* YUV to RGB: channel c (R, G, B) = clamp((coef[c][0] * Y + coef[c][1] * U + coef[c][2] * V + offset[c]) >> shift,

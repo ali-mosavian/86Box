@@ -74,6 +74,13 @@ ordered_index(const gfx3d_texture_t *tex, unsigned int level, int u, int v)
     return tex->order[level].u[u] ^ tex->order[level].v[v];
 }
 
+/* The places a level's order spans, of count texels or blocks. */
+static uint64_t
+ordered_places(const gfx3d_texture_t *tex, unsigned int level, uint64_t count)
+{
+    return tex->order[level].places ? tex->order[level].places : count;
+}
+
 static uint32_t
 texel_index(const gfx3d_texture_t *tex, unsigned int level, int u, int v)
 {
@@ -132,7 +139,8 @@ block_texel(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int 
 {
     const unsigned int size   = gfx3d_block_bytes(tex->format);
     const uint32_t     pitch  = (gfx3d_level_pitch(tex, level) + 3) >> 2; /* blocks a row of them */
-    const uint32_t     block  = tex->level_offset[level] + ((uint32_t) (v >> 2) * pitch + (uint32_t) (u >> 2)) * size;
+    const uint32_t     index  = tex->order ? ordered_index(tex, level, u >> 2, v >> 2) : ((uint32_t) (v >> 2) * pitch + (uint32_t) (u >> 2));
+    const uint32_t     block  = tex->level_offset[level] + index * size;
     const uint32_t     colors = block + size - 8;
     const unsigned int i      = ((unsigned int) (v & 3) << 2) | (unsigned int) (u & 3);
     const uint32_t     c0     = gfx3d_read_mem(mem, colors, 2);
@@ -274,11 +282,15 @@ gfx3d_level_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begi
         const uint64_t cols = (w + 1) >> 1;
         const uint64_t rows = (h + 1) >> 1;
 
-        *end = *begin + (tex->order ? (cols * rows) : ((rows - 1) * vq_row(tex, level) + cols));
+        *end = *begin + (tex->order ? ordered_places(tex, level, cols * rows) : ((rows - 1) * vq_row(tex, level) + cols));
         return;
     }
     if (gfx3d_block_bytes(tex->format)) { /* whole rows of whole blocks */
-        *end = *begin + ((h + 3) >> 2) * ((pitch + 3) >> 2) * gfx3d_block_bytes(tex->format);
+        const uint64_t rows = (h + 3) >> 2;
+
+        *end = *begin
+            + (tex->order ? ordered_places(tex, level, rows * ((w + 3) >> 2)) : (rows * ((pitch + 3) >> 2)))
+                * gfx3d_block_bytes(tex->format);
         return;
     }
     if (gfx3d_level_tiled(tex, level)) {
@@ -289,7 +301,7 @@ gfx3d_level_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begi
         return;
     }
     if (tex->order)
-        last = w * h - 1;
+        last = ordered_places(tex, level, w * h) - 1;
     else if (gfx3d_layout_morton(tex->layout)) /* the last texel's index is the largest */
         last = gfx3d_morton_index(tex->layout, (uint32_t) w - 1, (uint32_t) h - 1, gfx3d_level_log2(tex->log2_width, level),
                                   gfx3d_level_log2(tex->log2_height, level));

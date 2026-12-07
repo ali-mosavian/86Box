@@ -1444,6 +1444,76 @@ test_texel_order(void)
     }
 }
 
+/* An order that leaves places between texels spans its places: 4 by 4 RGB565 texels in tiles of 8 by 2, as the
+   Radeon pads a level narrower than its tile, its rows' places 8 apart. */
+static void
+test_texel_order_places(void)
+{
+    static uint32_t     u[4]  = { 0, 1, 2, 3 };
+    static uint32_t     v[4]  = { 0, 8, 16, 24 };
+    gfx3d_texel_order_t order = { u, v, 28 };
+    gfx3d_texture_t     tex;
+    uint64_t            begin;
+    uint64_t            end;
+    int                 wrong = 0;
+
+    memset(vram, 0, sizeof(vram));
+    small_texture(&tex, 64);
+    tex.log2_width  = 2;
+    tex.log2_height = 2;
+    tex.order       = &order;
+    for (uint32_t y = 0; y < 4; y++)
+        for (uint32_t x = 0; x < 4; x++)
+            gfx3d_store_le(vram + 64 + (u[x] ^ v[y]) * 2, 2, (y << 11) | (x << 5) | 1);
+    for (uint32_t y = 0; y < 4; y++)
+        for (uint32_t x = 0; x < 4; x++)
+            wrong += gfx3d_fetch_texel(&mem, &tex, 0, (int) x, (int) y, NULL)
+                != gfx3d_unpack_color(GFX3D_FMT_RGB565, (y << 11) | (x << 5) | 1, NULL);
+    CHECK(!wrong);
+    gfx3d_level_bytes(&tex, 0, &begin, &end);
+    CHECK((begin == 64) && (end == 64 + 28 * 2));
+}
+
+/* S3TC levels in an order: their 4 by 4 blocks where it puts each, and the level spans its blocks' places. A DXT1
+   level of 16 by 8 texels in the Radeon's micro tiles, 16 bytes by 2 rows: two blocks by two rows of them a tile. */
+static void
+test_block_order(void)
+{
+    static uint32_t     u[4]  = { 0, 1, 4, 5 };
+    static uint32_t     v[2]  = { 0, 2 };
+    gfx3d_texel_order_t order = { u, v, 0 };
+    gfx3d_texture_t     tex;
+    uint64_t            begin;
+    uint64_t            end;
+    int                 wrong = 0;
+
+    for (int ordered = 0; ordered < 2; ordered++) {
+        memset(vram, 0, sizeof(vram));
+        small_texture(&tex, 64);
+        tex.format      = GFX3D_FMT_DXT1;
+        tex.log2_width  = 4;
+        tex.log2_height = 3;
+        tex.order       = ordered ? &order : NULL;
+        for (uint32_t by = 0; by < 2; by++)
+            for (uint32_t bx = 0; bx < 4; bx++) {
+                const uint32_t at = 64 + (ordered ? (u[bx] ^ v[by]) : (by * 4 + bx)) * 8;
+
+                gfx3d_store_le(vram + at, 2, (bx << 11) | (by << 5) | 1); /* c0, every texel's */
+                gfx3d_store_le(vram + at + 2, 2, 0);
+            }
+        for (uint32_t y = 0; y < 8; y++)
+            for (uint32_t x = 0; x < 16; x++)
+                wrong += gfx3d_fetch_texel(&mem, &tex, 0, (int) x, (int) y, NULL)
+                    != gfx3d_unpack_color(GFX3D_FMT_RGB565, ((x >> 2) << 11) | ((y >> 2) << 5) | 1, NULL);
+        gfx3d_level_bytes(&tex, 0, &begin, &end);
+        CHECK((begin == 64) && (end == 64 + 8 * 8));
+    }
+    CHECK(!wrong);
+    order.places = 12;
+    gfx3d_level_bytes(&tex, 0, &begin, &end);
+    CHECK(end == 64 + 12 * 8);
+}
+
 static uint32_t vq_blocks[256][4];
 
 static void
@@ -2843,6 +2913,7 @@ test_texel_fast_path(void)
     uint32_t            seed   = 31;
     int                 differ = 0;
 
+    memset(order, 0, sizeof(order));
     for (size_t i = 0; i < sizeof(texels); i++)
         texels[i] = (uint8_t) next_random(&seed);
     for (size_t i = 0; i < sizeof(apart); i++)
@@ -5082,6 +5153,7 @@ test_jit_cells_triangle_w_order(void)
     if (!jit)
         return;
     compiled_init();
+    memset(order, 0, sizeof(order));
     for (int iter = 0; iter < 600; iter++) {
         gfx3d_state_t    st;
         gfx3d_texture_t *tex = &st.texture[0];
@@ -9493,6 +9565,8 @@ main(void)
     test_morton_index();
     test_morton_texture();
     test_texel_order();
+    test_texel_order_places();
+    test_block_order();
     test_vq_texture();
     test_zero_extend_color();
     test_yuv_matrix();
