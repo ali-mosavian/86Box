@@ -42,6 +42,7 @@ static const struct {
     [ATI_TRACE_VGA]    = { "VGA",    "port",  3, 0 },
     [ATI_TRACE_FB]     = { "FB",     "addr",  8, 0 },
     [ATI_TRACE_ENGINE] = { "ENGINE", "off",   4, 0 },
+    [ATI_TRACE_CP]     = { "CP",     "addr",  8, 0 },
 };
 
 /* A loop still running is reported each time its count reaches another

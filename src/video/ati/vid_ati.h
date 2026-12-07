@@ -261,6 +261,7 @@ typedef enum ati_trace_path_t {
     ATI_TRACE_VGA,    /* the legacy VGA ports */
     ATI_TRACE_FB,     /* video memory */
     ATI_TRACE_ENGINE, /* a register reached by the chip's own engines */
+    ATI_TRACE_CP,     /* a dword the command processor fetched */
     ATI_TRACE_PATHS
 } ati_trace_path_t;
 

@@ -31,7 +31,8 @@
  *
  *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
  *              RRG-216M6-00-01OEM Rev 0.01, August 2000: MC_FB_LOCATION
- *              and MC_AGP_LOCATION (p. 2-74), MC_STATUS (p. 2-76).
+ *              and MC_AGP_LOCATION (p. 2-74), MC_STATUS (p. 2-76),
+ *              CP_RB_CNTL's BUF_SWAP (p. 2-126).
  *
  *          [2] Register dumps of Radeon 7000 boards (linux-hardware.org
  *              probes): MC_STATUS 7 when idle.
@@ -167,5 +168,23 @@ radeon_mc_write(radeon_t *dev, uint32_t addr, const uint8_t *buf, uint32_t len)
         addr += run;
         buf += run;
         len -= run;
+    }
+}
+
+/* The swap fields of the engines' fetches and write-backs (CP_RB_CNTL's
+   BUF_SWAP, the DMA commands' and SCRATCH_UMSK's) all encode the same
+   four swaps [1]. */
+uint32_t
+radeon_mc_swap(uint32_t v, unsigned mode)
+{
+    switch (mode & 3) {
+        case 1:
+            return ((v & 0x00ff00ff) << 8) | ((v >> 8) & 0x00ff00ff);
+        case 2:
+            return (v << 24) | ((v & 0xff00) << 8) | ((v >> 8) & 0xff00) | (v >> 24);
+        case 3:
+            return (v << 16) | (v >> 16);
+        default:
+            return v;
     }
 }

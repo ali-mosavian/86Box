@@ -1,0 +1,409 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          ATI Radeon R100 family: the command processor. It fetches PM4
+ *          packets (vid_ati_pm4.c) from the ring buffer and from
+ *          indirect buffers in the chip's address space
+ *          (vid_ati_radeon_mc.c): a type-0 or type-1 packet writes
+ *          registers, a type-3 packet is an engine's operation [1][2].
+ *
+ *          The ring holds 2^(RB_BUFSZ + 1) dwords from CP_RB_BASE. The
+ *          host writes packets up to CP_RB_WPTR, the CP reads from
+ *          CP_RB_RPTR and copies the read pointer to CP_RB_RPTR_ADDR
+ *          unless RB_NO_UPDATE is set [1]. A type-0 write of CP_IB_BASE
+ *          and CP_IB_BUFSZ runs an indirect buffer [3]. CSQ_MODE turns
+ *          each stream on, as a bus master or fed through the CSQ
+ *          apertures; only bus mastering is modeled.
+ *
+ *          The CP runs at the write that gives it work: CP_RB_WPTR,
+ *          CP_IB_BUFSZ, or CSQ_MODE or ME_MODE turning it on. It runs
+ *          whole packets; one whose last dword is not yet behind the
+ *          write pointer waits for the next write. Every engine is idle
+ *          again afterwards, so RBBM_STATUS and CP_STAT read idle, with
+ *          the command FIFO's 64 entries free [1], and WAIT_UNTIL's
+ *          conditions hold at once. Packets run as C code, not as the
+ *          micro engine's code, which its RAM only keeps, as the Rage
+ *          128's CCE does. The micro engine single stepping (ME_MODE 0)
+ *          runs nothing (modeled).
+ *
+ *          A write of SCRATCH_REG0 to SCRATCH_REG5 is copied to
+ *          SCRATCH_ADDR + 4n when SCRATCH_UMSK's bit n is set [1]; the
+ *          drivers poll the copies for their fences.
+ *
+ *          Catalyst 6.2's Windows 98 VXD sets the CP up in its PCI GART
+ *          window at E4000000h: a 1 MB ring at E4100000h (CP_RB_CNTL
+ *          80F11h), the read pointer copy at E4000020h, the scratch
+ *          copies at E4000000h with SCRATCH_UMSK FFh, both streams bus
+ *          master (CSQ_MODE 8) and ME_CNTL 401F0000h. It loads the micro
+ *          engine's RAM, writes 1Ch to CP_RB_WPTR, and polls the copies.
+ *
+ *          Relevant literature:
+ *
+ *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
+ *              RRG-216M6-00-01OEM Rev 0.01, August 2000: RBBM_SOFT_RESET
+ *              and RBBM_STATUS (pp. 2-78 to 2-79), ISYNC_CNTL (p. 2-80),
+ *              WAIT_UNTIL (p. 2-82), CP_RB_CNTL to CP_STAT (pp. 2-126 to
+ *              2-134), SCRATCH_REG0 (p. 2-132).
+ *
+ *          [2] Linux radeon driver, drivers/gpu/drm/radeon/r100.c
+ *              r100_cp_init and r100_cp_load_microcode, and r100d.h.
+ *
+ *          [3] Linux radeon driver, drivers/gpu/drm/radeon/r100.c
+ *              r100_ring_ib_execute.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#include <stdint.h>
+#include <stdio.h>
+#include <wchar.h>
+#include <86box/86box.h>
+#include <86box/device.h>
+#include <86box/mem.h>
+#include <86box/rom.h>
+#include <86box/timer.h>
+#include <86box/video.h>
+#include <86box/vid_svga.h>
+#include <86box/plat_unused.h>
+#include "vid_ati_radeon.h"
+
+#define RB_BUFSZ           0x0000003f /* CP_RB_CNTL */
+#define RB_BUF_SWAP_SHIFT  16
+#define RB_NO_UPDATE       0x08000000
+#define RB_RPTR_WR_ENA     0x80000000
+#define RB_CNTL_RW         0x880f3f3f /* RB_BUFSZ, RB_BLKSZ, BUF_SWAP, MAX_FETCH, RB_NO_UPDATE, RB_RPTR_WR_ENA */
+#define RB_PTR             0x007fffff /* RPTR, WPTR, RPTR_WR and IB_BUFSZ: [22:0] */
+#define RB_PTR_SWAP        0x00000003 /* CP_RB_RPTR_ADDR */
+#define ADDR_DWORD         0xfffffffc
+#define CSQ_MODE_SHIFT     28         /* CP_CSQ_CNTL */
+#define ME_MODE            0x40000000 /* CP_ME_CNTL */
+#define ME_CNTL_RW         0x401f0000 /* ME_STATMUX, ME_MODE */
+#define ME_RAM_HIGH        0x0000003f /* CP_ME_RAM_DATAH */
+#define SCRATCH_REGS       6
+#define SCRATCH_UMSK_RW    0x0003003f
+#define SCRATCH_SWAP_SHIFT 16
+#define SCRATCH_ADDR_RW    0xffffffe0
+#define CMDFIFO_AVAIL      0x00000040 /* RBBM_STATUS: all 64 entries free, nothing busy */
+#define SOFT_RESET_RW      0x00001fff /* SOFT_RESET_CP to SOFT_RESET_CG */
+#define WAIT_UNTIL_RW      0xc7ffdfff
+#define ISYNC_CNTL_RW      0x0000003f
+
+/* CSQ_MODE's streams: 2, 4, 6 and 8 fetch the ring as a bus master, 3
+   to 8 the indirect buffers [1]. */
+static int
+ring_on(unsigned mode)
+{
+    return (mode == 2) || (mode == 4) || (mode == 6) || (mode == 8);
+}
+
+static int
+indirect_on(unsigned mode)
+{
+    return (mode >= 3) && (mode <= 8);
+}
+
+/* Whether the micro engine runs the stream on selects. */
+static int
+cp_on(const radeon_t *dev, int (*on)(unsigned mode))
+{
+    return (ati_regs_stored(&dev->regs, RADEON_CP_ME_CNTL) & ME_MODE)
+        && on(ati_regs_stored(&dev->regs, RADEON_CP_CSQ_CNTL) >> CSQ_MODE_SHIFT);
+}
+
+static void
+put_dword(radeon_t *dev, uint32_t addr, uint32_t v, unsigned swap)
+{
+    v = radeon_mc_swap(v, swap);
+    radeon_mc_write(dev, addr, (const uint8_t *) &v, 4);
+}
+
+/* A run of dwords the CP fetches: the ring, wrapping at its size, or an
+   indirect buffer. */
+typedef struct stream_t {
+    radeon_t *dev;
+    uint32_t  base; /* dword 0's address */
+    uint32_t  mask; /* where the dword index wraps */
+    uint32_t  pos;  /* the next dword */
+    uint32_t  end;  /* the write pointer, or the buffer's length */
+    unsigned  swap; /* BUF_SWAP */
+} stream_t;
+
+static uint32_t
+stream_dword(const stream_t *s, uint32_t pos)
+{
+    const uint32_t addr = s->base + ((pos & s->mask) << 2);
+    uint32_t       v;
+
+    radeon_mc_read(s->dev, addr, (uint8_t *) &v, 4);
+    return radeon_mc_swap(v, s->swap);
+}
+
+static ati_pm4_got_t
+stream_get(void *priv, uint32_t *val)
+{
+    stream_t *s = (stream_t *) priv;
+
+    if (s->pos == s->end)
+        return ATI_PM4_END;
+    *val = stream_dword(s, s->pos);
+    ati_trace_access(&s->dev->trace, ATI_TRACE_CP, 0, s->base + ((s->pos & s->mask) << 2), 4, *val, 0);
+    s->pos = (s->pos + 1) & s->mask;
+    return ATI_PM4_GOT;
+}
+
+static void
+cp_reg_write(void *priv, uint32_t reg, uint32_t val)
+{
+    radeon_t *dev = (radeon_t *) priv;
+
+    ati_regs_write(&dev->regs, ATI_TRACE_ENGINE, reg, val, 0xffffffff);
+}
+
+/* The engines' operations come with the engines; until then a type-3
+   packet shows only in the trace. */
+static void
+cp_packet3(UNUSED(void *priv), UNUSED(uint32_t hdr), UNUSED(const uint32_t *pl), UNUSED(uint32_t n))
+{
+}
+
+/* BASE_INDEX is [12:0] on the R100 (r100d.h: PACKET0 and
+   R100_CP_PACKET0_GET_REG). */
+static const ati_pm4_ops_t cp_ops = {
+    .reg_write   = cp_reg_write,
+    .type3_count = NULL,
+    .packet3     = cp_packet3,
+    .t0_reg      = 0x1fff
+};
+
+/* The indirect buffer CP_IB_BASE and CP_IB_BUFSZ give, to its end. One
+   started from inside another is not run (modeled: the R100 has one
+   indirect level). */
+static void
+ib_run(radeon_t *dev)
+{
+    stream_t            s   = { .dev  = dev,
+                                .base = ati_regs_stored(&dev->regs, RADEON_CP_IB_BASE) & ADDR_DWORD,
+                                .mask = 0xffffffff,
+                                .end  = ati_regs_stored(&dev->regs, RADEON_CP_IB_BUFSZ) & RB_PTR,
+                                .swap = (ati_regs_stored(&dev->regs, RADEON_CP_RB_CNTL) >> RB_BUF_SWAP_SHIFT) & 3 };
+    const ati_pm4_src_t src = { stream_get, &s };
+    uint32_t            hdr;
+
+    if (dev->cp.ib_busy || !cp_on(dev, indirect_on))
+        return;
+    dev->cp.ib_busy = 1;
+    while (stream_get(&s, &hdr) == ATI_PM4_GOT)
+        ati_pm4_packet(&cp_ops, dev, &src, hdr, dev->cp.pl, RADEON_CP_PAYLOAD);
+    dev->cp.ib_busy = 0;
+}
+
+/* The ring's whole packets up to the write pointer, then the read
+   pointer's copy. A WPTR write from a packet the ring runs is taken up
+   by the same run. */
+static void
+ring_run(radeon_t *dev)
+{
+    stream_t            s   = { .dev = dev };
+    const ati_pm4_src_t src = { stream_get, &s };
+    uint32_t            cntl;
+
+    if (dev->cp.ring_busy || !cp_on(dev, ring_on))
+        return;
+    dev->cp.ring_busy = 1;
+    for (;;) {
+        uint32_t hdr;
+        uint32_t size;
+
+        cntl   = ati_regs_stored(&dev->regs, RADEON_CP_RB_CNTL);
+        s.base = ati_regs_stored(&dev->regs, RADEON_CP_RB_BASE) & ADDR_DWORD;
+        s.mask = (2u << MIN(cntl & RB_BUFSZ, 22u)) - 1; /* RB_PTR at most */
+        s.swap = (cntl >> RB_BUF_SWAP_SHIFT) & 3;
+        s.pos  = dev->cp.rptr & s.mask;
+        s.end  = dev->cp.wptr & s.mask;
+        if (s.pos == s.end)
+            break;
+        size = ati_pm4_size(stream_dword(&s, s.pos));
+        if (size > ((s.end - s.pos) & s.mask))
+            break;
+        (void) stream_get(&s, &hdr);
+        ati_pm4_packet(&cp_ops, dev, &src, hdr, dev->cp.pl, RADEON_CP_PAYLOAD);
+        dev->cp.rptr = (dev->cp.rptr + size) & s.mask;
+    }
+    dev->cp.ring_busy = 0;
+
+    if (!(cntl & RB_NO_UPDATE)) {
+        const uint32_t at = ati_regs_stored(&dev->regs, RADEON_CP_RB_RPTR_ADDR);
+
+        put_dword(dev, at & ADDR_DWORD, dev->cp.rptr, at & RB_PTR_SWAP);
+    }
+}
+
+static int
+cp_ring_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t *val)
+{
+    const radeon_t *dev = (radeon_t *) regs->priv;
+
+    *val = (off == RADEON_CP_RB_RPTR) ? dev->cp.rptr : dev->cp.wptr;
+    return 1;
+}
+
+/* CP_RB_RPTR is read only. A WPTR write first moves the read pointer to
+   CP_RB_RPTR_WR while RB_RPTR_WR_ENA is set [1]. */
+static int
+cp_ring_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
+{
+    radeon_t *dev = (radeon_t *) regs->priv;
+
+    if (off == RADEON_CP_RB_WPTR) {
+        dev->cp.wptr = ((dev->cp.wptr & ~mask) | (val & mask)) & RB_PTR;
+        if (ati_regs_stored(regs, RADEON_CP_RB_CNTL) & RB_RPTR_WR_ENA)
+            dev->cp.rptr = ati_regs_stored(regs, RADEON_CP_RB_RPTR_WR);
+        ring_run(dev);
+    }
+    return 1;
+}
+
+static int
+cp_stored_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t *val)
+{
+    *val = ati_regs_stored(regs, off);
+    return 1;
+}
+
+/* CP_IB_BUFSZ starts the buffer's fetch, CSQ_MODE and ME_MODE the
+   ring's. */
+static int
+cp_start_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
+{
+    radeon_t *dev = (radeon_t *) regs->priv;
+
+    ati_regs_store(regs, off, val, mask);
+    if (off == RADEON_CP_IB_BUFSZ)
+        ib_run(dev);
+    else
+        ring_run(dev);
+    return 1;
+}
+
+static int
+cp_idle_read(UNUSED(ati_regs_t *regs), uint32_t off, UNUSED(uint32_t mask), uint32_t *val)
+{
+    *val = (off == RADEON_CP_STAT) ? 0 : CMDFIFO_AVAIL;
+    return 1;
+}
+
+static int
+cp_read_only(UNUSED(ati_regs_t *regs), UNUSED(uint32_t off), UNUSED(uint32_t val), UNUSED(uint32_t mask))
+{
+    return 1;
+}
+
+static int
+cp_ucode_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t *val)
+{
+    radeon_t *dev = (radeon_t *) regs->priv;
+
+    *val = ati_pm4_ucode_read(&dev->cp.ucode, (ati_pm4_ucode_reg_t) ((off - RADEON_CP_ME_RAM_ADDR) >> 2));
+    return 1;
+}
+
+static int
+cp_ucode_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
+{
+    radeon_t *dev = (radeon_t *) regs->priv;
+
+    ati_pm4_ucode_write(&dev->cp.ucode, (ati_pm4_ucode_reg_t) ((off - RADEON_CP_ME_RAM_ADDR) >> 2), val, mask,
+                        ME_RAM_HIGH);
+    return 1;
+}
+
+/* A scratch register's write, and its copy when SCRATCH_UMSK asks. */
+static int
+cp_scratch_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
+{
+    radeon_t      *dev  = (radeon_t *) regs->priv;
+    const unsigned n    = (off - RADEON_SCRATCH_REG0) >> 2;
+    const uint32_t umsk = ati_regs_stored(regs, RADEON_SCRATCH_UMSK);
+
+    ati_regs_store(regs, off, val, mask);
+    if (umsk & (1u << n))
+        put_dword(dev, ati_regs_stored(regs, RADEON_SCRATCH_ADDR) + (n << 2), ati_regs_stored(regs, off),
+                  umsk >> SCRATCH_SWAP_SHIFT);
+    return 1;
+}
+
+/* RBBM_SOFT_RESET's second offset. Nothing is in flight between the
+   writes that start the CP, so a reset has nothing to stop. */
+static int
+cp_soft_reset_read(ati_regs_t *regs, UNUSED(uint32_t off), UNUSED(uint32_t mask), uint32_t *val)
+{
+    *val = ati_regs_stored(regs, RADEON_RBBM_SOFT_RESET);
+    return 1;
+}
+
+static int
+cp_soft_reset_write(ati_regs_t *regs, UNUSED(uint32_t off), uint32_t val, uint32_t mask)
+{
+    ati_regs_store(regs, RADEON_RBBM_SOFT_RESET, val, mask);
+    return 1;
+}
+
+static const ati_regs_block_t cp_blocks[] = {
+    { RADEON_CP_RB_RPTR,             RADEON_CP_RB_WPTR,                            cp_ring_read,       cp_ring_write       },
+    { RADEON_CP_IB_BUFSZ,            RADEON_CP_CSQ_CNTL,                           cp_stored_read,     cp_start_write      },
+    { RADEON_CP_ME_CNTL,             RADEON_CP_ME_CNTL,                            cp_stored_read,     cp_start_write      },
+    { RADEON_CP_ME_RAM_ADDR,         RADEON_CP_ME_RAM_DATAL,                       cp_ucode_read,      cp_ucode_write      },
+    { RADEON_CP_STAT,                RADEON_CP_STAT,                               cp_idle_read,       cp_read_only        },
+    { RADEON_RBBM_STATUS,            RADEON_RBBM_STATUS,                           cp_idle_read,       cp_read_only        },
+    { RADEON_RBBM_STATUS_MIRROR,     RADEON_RBBM_STATUS_MIRROR,                    cp_idle_read,       cp_read_only        },
+    { RADEON_RBBM_SOFT_RESET_MIRROR, RADEON_RBBM_SOFT_RESET_MIRROR,                cp_soft_reset_read, cp_soft_reset_write },
+    { RADEON_SCRATCH_REG0,           RADEON_SCRATCH_REG0 + 4 * (SCRATCH_REGS - 1), cp_stored_read,     cp_scratch_write    },
+};
+
+/* CP_CSQ_CNTL's queue counts and CP_CSQ_STAT's pointers read 0: the
+   queues are empty between runs. */
+static const ati_regs_def_t cp_defs[] = {
+    { RADEON_RBBM_SOFT_RESET,   0,       SOFT_RESET_RW   },
+    { RADEON_CP_RB_BASE,        0,       ADDR_DWORD      },
+    { RADEON_CP_RB_CNTL,        0,       RB_CNTL_RW      },
+    { RADEON_CP_RB_RPTR_ADDR,   0,       0xffffffff      },
+    { RADEON_CP_RB_WPTR_DELAY,  0,       0xffffffff      },
+    { RADEON_CP_RB_RPTR_WR,     0,       RB_PTR          },
+    { RADEON_CP_IB_BASE,        0,       ADDR_DWORD      },
+    { RADEON_CP_IB_BUFSZ,       0,       RB_PTR          },
+    { RADEON_CP_CSQ_CNTL,       0,       0xf0000000      },
+    { RADEON_SCRATCH_UMSK,      0,       SCRATCH_UMSK_RW },
+    { RADEON_SCRATCH_ADDR,      0,       SCRATCH_ADDR_RW },
+    { RADEON_CP_ME_CNTL,        ME_MODE, ME_CNTL_RW      },
+    { RADEON_CP_CSQ_STAT,       0,       0               },
+    { RADEON_SCRATCH_REG0,      0,       0xffffffff      },
+    { RADEON_SCRATCH_REG0 + 4,  0,       0xffffffff      },
+    { RADEON_SCRATCH_REG0 + 8,  0,       0xffffffff      },
+    { RADEON_SCRATCH_REG0 + 12, 0,       0xffffffff      },
+    { RADEON_SCRATCH_REG0 + 16, 0,       0xffffffff      },
+    { RADEON_SCRATCH_REG0 + 20, 0,       0xffffffff      },
+    { RADEON_WAIT_UNTIL,        0,       WAIT_UNTIL_RW   },
+    { RADEON_ISYNC_CNTL,        0,       ISYNC_CNTL_RW   },
+};
+
+const ati_regs_table_t radeon_cp_regs = {
+    cp_blocks, sizeof(cp_blocks) / sizeof(cp_blocks[0]), cp_defs, sizeof(cp_defs) / sizeof(cp_defs[0])
+};
+
+/* The pointers clear; the micro engine's RAM keeps its contents. */
+void
+radeon_cp_reset(radeon_t *dev)
+{
+    dev->cp.rptr        = 0;
+    dev->cp.wptr        = 0;
+    dev->cp.ring_busy   = 0;
+    dev->cp.ib_busy     = 0;
+    dev->cp.ucode.addr  = 0;
+    dev->cp.ucode.raddr = 0;
+}

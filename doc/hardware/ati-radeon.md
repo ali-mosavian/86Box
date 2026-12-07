@@ -107,6 +107,19 @@ file and the PLL file; a register no table names keeps what is written.
   the GUI channel and 8 on the video channel, the values ATI's driver
   waits for. The descriptor layout follows the channel's registers and
   the Rage 128's bus master; no trace has shown a table yet.
+- **Command processor.** The ring (CP_RB_BASE, 2^(RB_BUFSZ+1) dwords)
+  runs at each CP_RB_WPTR write, whole packets only: a packet whose last
+  dword is not yet written waits. CP_RB_RPTR is then copied to
+  CP_RB_RPTR_ADDR unless RB_NO_UPDATE is set, and RB_RPTR_WR_ENA moves
+  the read pointer to CP_RB_RPTR_WR at a WPTR write. A write of
+  CP_IB_BUFSZ runs an indirect buffer. CSQ_MODE must enable the stream as
+  a bus master and ME_MODE must be 1; the CSQ apertures (PIO) are not
+  modeled. Type-0 and type-1 packets write registers through the
+  register file (BASE_INDEX 12:0). Type-3 packets show in the trace
+  (`CP` lines, every dword fetched) and do nothing yet. The micro
+  engine's RAM keeps what is loaded; packets run as C code. RBBM_STATUS
+  reads 40h (64 FIFO entries free, idle) and CP_STAT 0. A SCRATCH_REGn
+  write is copied to SCRATCH_ADDR + 4n when SCRATCH_UMSK bit n is set.
 
 ## Driver behaviour
 
@@ -172,6 +185,13 @@ ATI2VXAG.VXD (the mini-VDD) and ATI2I9AG.DLL (the display driver).
 - It puts the command processor's ring at E4100000h, the read pointer's
   copy at E4000020h and the scratch registers' copy at E4000000h, all in
   the GART window. It programs the eight SURFACE ranges.
+- CP start: RBBM_SOFT_RESET 25h then 0, CP_RB_CNTL 80F11h (1 MB ring,
+  read pointer copy on), SCRATCH_UMSK FFh, CSQ_MODE 8 (ring and indirect
+  buffers bus master), CP_ME_CNTL 401F0000h, the micro engine's RAM
+  loaded from address 0, SCRATCH_REG3, 2, 1 and 0 written 0, 1, 0, 1, ISYNC_CNTL
+  3. Then it writes 1Ch to CP_RB_WPTR and polls the copies in memory,
+  with no register reads. With no command processor it hangs there,
+  on the boot logo.
 - Before starting the engines it waits for both DMA channels to be idle:
   DTAQ_AVAIL 2 on DMA_GUI_STATUS and 8 on DMA_VID_STATUS. The registry
   value EnableUseGUIForVIDDMA (key MMLIB) moves video DMA to the GUI

@@ -85,6 +85,31 @@
 #define RADEON_DMA_STATUS              0x10
 #define RADEON_DMA_ACT_DSCRPTR         0x14
 #define RADEON_DMA_CHANNELS            2
+#define RADEON_CP_PAYLOAD              0x4000 /* the longest type-3 body: COUNT's 14 bits */
+#define RADEON_RBBM_SOFT_RESET         0x00f0
+#define RADEON_CP_RB_BASE              0x0700 /* the command processor's */
+#define RADEON_CP_RB_CNTL              0x0704
+#define RADEON_CP_RB_RPTR_ADDR         0x070c
+#define RADEON_CP_RB_RPTR              0x0710
+#define RADEON_CP_RB_WPTR              0x0714
+#define RADEON_CP_RB_WPTR_DELAY        0x0718
+#define RADEON_CP_RB_RPTR_WR           0x071c
+#define RADEON_CP_IB_BASE              0x0738
+#define RADEON_CP_IB_BUFSZ             0x073c
+#define RADEON_CP_CSQ_CNTL             0x0740
+#define RADEON_SCRATCH_UMSK            0x0770
+#define RADEON_SCRATCH_ADDR            0x0774
+#define RADEON_CP_STAT                 0x07c0
+#define RADEON_CP_ME_CNTL              0x07d0
+#define RADEON_CP_ME_RAM_ADDR          0x07d4 /* then ME_RAM_RADDR and ME_RAM_DATAH */
+#define RADEON_CP_ME_RAM_DATAL         0x07e0
+#define RADEON_CP_CSQ_STAT             0x07f8
+#define RADEON_RBBM_STATUS             0x0e40
+#define RADEON_RBBM_SOFT_RESET_MIRROR  0x0e48
+#define RADEON_SCRATCH_REG0            0x15e0 /* to SCRATCH_REG5 at 15F4h */
+#define RADEON_WAIT_UNTIL              0x1720
+#define RADEON_ISYNC_CNTL              0x1724
+#define RADEON_RBBM_STATUS_MIRROR      0x1740
 
 /* PLL registers, by index (M6 RRG: CLKIND). */
 #define RADEON_PLL_PPLL_CNTL     0x02
@@ -165,6 +190,15 @@ typedef struct radeon_t {
         uint32_t tables;                 /* tables queued since reset */
     } dma[RADEON_DMA_CHANNELS];          /* vid_ati_radeon_dma.c */
 
+    struct {
+        uint32_t        rptr;                  /* CP_RB_RPTR: the next ring dword */
+        uint32_t        wptr;                  /* CP_RB_WPTR */
+        int             ring_busy;             /* running the ring */
+        int             ib_busy;               /* running an indirect buffer */
+        ati_pm4_ucode_t ucode;                 /* the micro engine's RAM */
+        uint32_t        pl[RADEON_CP_PAYLOAD]; /* a type-3 packet's body */
+    } cp;                                      /* vid_ati_radeon_cp.c */
+
     uint8_t  pci_slot;
     uint32_t io_mapped; /* the I/O BAR's base while it decodes; 0: none */
     uint32_t vram_size;
@@ -188,6 +222,9 @@ void radeon_clock_vsync(radeon_t *dev);
 extern const ati_regs_table_t radeon_mc_regs;
 void                          radeon_mc_read(radeon_t *dev, uint32_t addr, uint8_t *buf, uint32_t len);
 void                          radeon_mc_write(radeon_t *dev, uint32_t addr, const uint8_t *buf, uint32_t len);
+/* A dword's bytes as an engine's swap field turns them: 1 swaps within
+   each half, 2 end for end, 3 the halves. */
+uint32_t radeon_mc_swap(uint32_t v, unsigned mode);
 
 /* vid_ati_radeon_gart.c: the PCI GART. A bus address the engines reach,
    as the GART passes it on: */
@@ -203,6 +240,11 @@ void                          radeon_gart_reset(radeon_t *dev);
 /* vid_ati_radeon_dma.c: the GUI and video DMA channels. */
 extern const ati_regs_table_t radeon_dma_regs;
 void                          radeon_dma_reset(radeon_t *dev);
+
+/* vid_ati_radeon_cp.c: the command processor, its scratch registers,
+   and the RBBM's status of the engines it feeds. */
+extern const ati_regs_table_t radeon_cp_regs;
+void                          radeon_cp_reset(radeon_t *dev);
 
 /* vid_ati_radeon_gpio.c: the GPIO pads, an I2C bus on each pin pair,
    the monitor's EDID on the pair at monitor_pad. */

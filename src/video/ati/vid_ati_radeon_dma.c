@@ -89,23 +89,6 @@ static const struct {
     { RADEON_DMA_VID_TABLE_ADDR, 8, RADEON_INT_VIDDMA },
 };
 
-/* A dword's bytes swapped as a swap field asks: 1 within each half, 2 end
-   for end, 3 the halves [1]. */
-static uint32_t
-swap(uint32_t v, unsigned mode)
-{
-    switch (mode & 3) {
-        case 1:
-            return ((v & 0x00ff00ff) << 8) | ((v >> 8) & 0x00ff00ff);
-        case 2:
-            return (v << 24) | ((v & 0xff00) << 8) | ((v >> 8) & 0xff00) | (v >> 24);
-        case 3:
-            return (v << 16) | (v >> 16);
-        default:
-            return v;
-    }
-}
-
 static unsigned
 channel_at(uint32_t off)
 {
@@ -159,7 +142,7 @@ run_descriptor(radeon_t *dev, uint32_t src, uint32_t dst, uint32_t command)
 
         fetch(dev, src, !!(command & SAS), !!(command & SAIC), o, buf, n);
         for (uint32_t i = 0; i < (n >> 2); i++)
-            buf[i] = swap(swap(buf[i], command >> SRC_SWAP_SHIFT), command >> DST_SWAP_SHIFT);
+            buf[i] = radeon_mc_swap(radeon_mc_swap(buf[i], command >> SRC_SWAP_SHIFT), command >> DST_SWAP_SHIFT);
         put(dev, dst, !!(command & DAS), !!(command & DAIC), o, buf, n);
     }
 }
@@ -178,7 +161,7 @@ run_table(radeon_t *dev, unsigned ch, uint32_t table)
 
         radeon_mc_read(dev, at, (uint8_t *) d, sizeof(d));
         for (unsigned i = 0; i < 3; i++)
-            d[i] = swap(d[i], fetch_swap);
+            d[i] = radeon_mc_swap(d[i], fetch_swap);
         run_descriptor(dev, d[0], d[1], d[2]);
         dev->dma[ch].act     = at;
         dev->dma[ch].src     = d[0] + ((d[2] & SAIC) ? 0 : (d[2] & BYTE_COUNT));

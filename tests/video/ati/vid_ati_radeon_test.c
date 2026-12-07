@@ -6,8 +6,8 @@
    controller's status (vid_ati_radeon_mc.c), the DDC pads
    (vid_ati_radeon_gpio.c), the interrupt block (vid_ati_radeon_irq.c),
    the engines' address space and the PCI GART (vid_ati_radeon_mc.c,
-   vid_ati_radeon_gart.c), the DMA channels (vid_ati_radeon_dma.c), and
-   the trace. */
+   vid_ati_radeon_gart.c), the DMA channels (vid_ati_radeon_dma.c), the
+   command processor (vid_ati_radeon_cp.c), and the trace. */
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -641,6 +641,141 @@ dma_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* The command processor, set up as Catalyst 6.2's VXD sets it up: the
+   ring at E4100000h in the GART window, the read pointer and scratch
+   copies at E4000020h and E4000000h. */
+#define RING    0x60000    /* the ring's first page, in system memory */
+#define WB      0x20000    /* the copies' page */
+#define IB      0x22000    /* an indirect buffer's */
+#define CP_ON   0x80000000 /* CSQ_MODE 8: both streams bus master */
+#define ME_MODE 0x40000000
+
+static void
+ring_put(uint32_t i, uint32_t v)
+{
+    put32(RING + i * 4, v);
+}
+
+static uint32_t
+get32(uint32_t phys)
+{
+    uint32_t v;
+
+    memcpy(&v, &ram[phys], 4);
+    return v;
+}
+
+static void
+cp_tests(void)
+{
+    CS           = 0xc000;
+    cpu_state.pc = 0x0042;
+    open_decoded("1");
+    harness_ram_alloc();
+
+    /* Idle at reset: the command FIFO's 64 entries free, at both of
+       RBBM_STATUS's offsets; the micro engine free running. */
+    CHECK(rd(RADEON_RBBM_STATUS) == 0x40 && rd(RADEON_RBBM_STATUS_MIRROR) == 0x40);
+    CHECK(rd(RADEON_CP_STAT) == 0 && rd(RADEON_CP_ME_CNTL) == ME_MODE && rd(RADEON_CP_RB_RPTR) == 0);
+    wr(RADEON_RBBM_SOFT_RESET, 0xffffffff);
+    CHECK(rd(RADEON_RBBM_SOFT_RESET) == 0x1fff && rd(RADEON_RBBM_SOFT_RESET_MIRROR) == 0x1fff);
+    wr(RADEON_RBBM_SOFT_RESET_MIRROR, 0);
+    CHECK(rd(RADEON_RBBM_SOFT_RESET) == 0);
+    wr(RADEON_WAIT_UNTIL, 0xffffffff);
+    wr(RADEON_ISYNC_CNTL, 0xffffffff);
+    CHECK(rd(RADEON_WAIT_UNTIL) == 0xc7ffdfff && rd(RADEON_ISYNC_CNTL) == 0x3f);
+
+    wr(RADEON_MC_FB_LOCATION, FB_LOC);
+    wr(RADEON_MC_AGP_LOCATION, 0x0000ffff);
+    put32(PT, WB);
+    put32(PT + 8, IB);
+    put32(PT + 0x400, RING);
+    wr(RADEON_AIC_PT_BASE, PT);
+    wr(RADEON_AIC_LO_ADDR, GART_LO);
+    wr(RADEON_AIC_HI_ADDR, 0xe7ffffff);
+    wr(RADEON_AIC_CNTL, 3);
+
+    wr(RADEON_CP_RB_CNTL, 0x00080f11); /* a 1 MB ring */
+    wr(RADEON_CP_RB_BASE, GART_LO + 0x100000);
+    wr(RADEON_SCRATCH_UMSK, 0xff);
+    wr(RADEON_SCRATCH_ADDR, GART_LO);
+    wr(RADEON_CP_RB_RPTR_ADDR, GART_LO + 0x20);
+    CHECK(rd(RADEON_SCRATCH_UMSK) == 0x3f);
+
+    /* A scratch register's write is copied out, the CPU's too. */
+    wr(RADEON_SCRATCH_REG0 + 12, 1);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 12) == 1 && get32(WB + 12) == 1);
+
+    /* The micro engine's RAM: a 6-bit high half. */
+    wr(RADEON_CP_ME_RAM_ADDR, 0);
+    wr(RADEON_CP_ME_RAM_DATAL - 4, 0xff);
+    wr(RADEON_CP_ME_RAM_DATAL, 0x12345678);
+    wr(RADEON_CP_ME_RAM_ADDR + 4, 0);
+    CHECK(rd(RADEON_CP_ME_RAM_DATAL - 4) == 0x3f && rd(RADEON_CP_ME_RAM_DATAL) == 0x12345678);
+
+    /* A scratch register, two registers from one type-0 header, a
+       filler, a NOP, and an indirect buffer that writes a scratch
+       register in turn. Nothing runs until CSQ_MODE turns the ring on. */
+    ring_put(0, 0x00000579); /* SCRATCH_REG1 */
+    ring_put(1, 0xcafe0001);
+    ring_put(2, 0x00010004); /* BIOS_0_SCRATCH, two */
+    ring_put(3, 0x11);
+    ring_put(4, 0x22);
+    ring_put(5, 0x80000000);
+    ring_put(6, 0xc0001000);
+    ring_put(7, 0);
+    ring_put(8, 0x000101ce); /* CP_IB_BASE, CP_IB_BUFSZ */
+    ring_put(9, GART_LO + 0x2000);
+    ring_put(10, 2);
+    put32(IB, 0x0000057a); /* SCRATCH_REG2 */
+    put32(IB + 4, 0xbeef0002);
+    wr(RADEON_CP_RB_WPTR, 11);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 0 && rd(RADEON_SCRATCH_REG0 + 4) == 0);
+    nlines = 0;
+    wr(RADEON_CP_CSQ_CNTL, CP_ON);
+    CHECK(rd(RADEON_CP_CSQ_CNTL) == CP_ON);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 11 && get32(WB + 0x20) == 11);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 4) == 0xcafe0001 && get32(WB + 4) == 0xcafe0001);
+    CHECK(rd(RADEON_BIOS_0_SCRATCH) == 0x11 && rd(RADEON_BIOS_0_SCRATCH + 4) == 0x22);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0xbeef0002 && get32(WB + 8) == 0xbeef0002);
+    CHECK(logged("RADEON CP R [c000:00000042] addr=e4100000 size=4 value=00000579\n"));
+    CHECK(logged("RADEON CP R [c000:00000042] addr=e4002004 size=4 value=beef0002\n"));
+
+    /* A packet waits until its last dword is behind the write pointer. */
+    ring_put(11, 0x00010004);
+    ring_put(12, 0x33);
+    ring_put(13, 0x44);
+    wr(RADEON_CP_RB_WPTR, 13);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 11 && rd(RADEON_BIOS_0_SCRATCH) == 0x11);
+    wr(RADEON_CP_RB_WPTR, 14);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 14 && rd(RADEON_BIOS_0_SCRATCH + 4) == 0x44 && get32(WB + 0x20) == 14);
+
+    /* The micro engine single stepping runs nothing. */
+    ring_put(14, 0x00000004);
+    ring_put(15, 0x55);
+    wr(RADEON_CP_ME_CNTL, 0);
+    wr(RADEON_CP_RB_WPTR, 16);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 14);
+    wr(RADEON_CP_ME_CNTL, ME_MODE);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 16 && rd(RADEON_BIOS_0_SCRATCH) == 0x55);
+
+    /* As Linux sets a ring up: RB_RPTR_WR_ENA moves the read pointer at
+       the WPTR write, here to the end of an 8-dword ring, where a packet
+       wraps; RB_NO_UPDATE leaves the copy; BUF_SWAP 2 swaps each dword
+       end for end. */
+    wr(RADEON_CP_RB_CNTL, 0x88020002);
+    wr(RADEON_CP_RB_RPTR_WR, 6);
+    wr(RADEON_CP_RB_WPTR, 6);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 6);
+    ring_put(6, 0x04000100); /* 00010004h */
+    ring_put(7, 0x66000000);
+    ring_put(0, 0x77000000);
+    wr(RADEON_CP_RB_WPTR, 1);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 1 && get32(WB + 0x20) == 16);
+    CHECK(rd(RADEON_BIOS_0_SCRATCH) == 0x66 && rd(RADEON_BIOS_0_SCRATCH + 4) == 0x77);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* Under BOX_VIDEO_TRACE each access is a line; video memory only with
    "fb" in it. */
 static void
@@ -686,6 +821,7 @@ main(void)
     irq_tests();
     address_space_tests();
     dma_tests();
+    cp_tests();
     trace_tests();
     printf("ATI Radeon 7000 PCI: %u failures\n", failures);
     return failures != 0;
