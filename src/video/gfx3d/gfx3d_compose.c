@@ -173,7 +173,7 @@ shows_over(const gfx3d_color_key_t *key, uint32_t d)
 static int
 overlay_yuv(gfx3d_format_t f)
 {
-    return (f == GFX3D_FMT_YUYV) || (f == GFX3D_FMT_UYVY) || (f == GFX3D_FMT_YUV420) || (f == GFX3D_FMT_YUV410);
+    return (f == GFX3D_FMT_YUYV) || (f == GFX3D_FMT_UYVY) || gfx3d_chroma_log2(f);
 }
 
 static int
@@ -186,7 +186,7 @@ overlay_rgb_source(gfx3d_format_t f)
 static int
 overlay_planar_steps(const gfx3d_overlay_t *o)
 {
-    return o->planar_steps && ((o->source.format == GFX3D_FMT_YUV420) || (o->source.format == GFX3D_FMT_YUV410));
+    return o->planar_steps && gfx3d_chroma_log2(o->source.format);
 }
 
 /* The pair chroma_x steps from: src_x / 2, rounded down. */
@@ -298,7 +298,7 @@ overlay_luma(const gfx3d_memory_t *m, const gfx3d_overlay_t *o, int u, int v, in
 {
     const gfx3d_surface_t *sf = &o->source;
 
-    if ((sf->format == GFX3D_FMT_YUV420) || (sf->format == GFX3D_FMT_YUV410))
+    if (gfx3d_chroma_log2(sf->format))
         return (int32_t) overlay_read(m, gfx3d_address(&sf->buffer, u, v, 1), 1, sf->wrap, ok);
     return (int32_t) gfx3d_pair_luma(sf->format, overlay_pair(m, sf, u >> 1, v, ok), (unsigned int) u & 1);
 }
@@ -308,9 +308,9 @@ static int32_t
 overlay_chroma(const gfx3d_memory_t *m, const gfx3d_overlay_t *o, int p, int v, unsigned int index, int *ok)
 {
     const gfx3d_surface_t *sf    = &o->source;
-    const int              shift = (sf->format == GFX3D_FMT_YUV410) ? 2 : 1;
+    const unsigned int     shift = gfx3d_chroma_log2(sf->format);
 
-    if ((sf->format == GFX3D_FMT_YUV420) || (sf->format == GFX3D_FMT_YUV410))
+    if (shift)
         return (int32_t) overlay_read(m, gfx3d_address(&o->chroma[index], (int) ((uint32_t) p * 2) >> shift, v >> shift, 1), 1,
                                       sf->wrap, ok);
     return (int32_t) ((gfx3d_pair_chroma(sf->format, overlay_pair(m, sf, p, v, ok)) >> (8 * index)) & 0xff);

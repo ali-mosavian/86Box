@@ -1900,8 +1900,13 @@ extern unsigned int gfx3d_rop_operands(uint8_t rop);
 /* Bytes per pixel: 0 for CI4, 2 for a 4:2:2 pixel. */
 extern unsigned int gfx3d_bytes_per_pixel(gfx3d_format_t format);
 
-/* Of a planar YUV format, the log2 of the texels a side its U and V each cover: 1 for YUV420, 2 for YUV410; else 0. */
-extern unsigned int gfx3d_chroma_log2(gfx3d_format_t format);
+/* Of a planar YUV format, the log2 of the texels a side its U and V each cover: 1 for YUV420, 2 for YUV410; else 0.
+   Inline: a texture's texel reads take it. */
+static inline unsigned int
+gfx3d_chroma_log2(gfx3d_format_t format)
+{
+    return (format == GFX3D_FMT_YUV420) ? 1 : ((format == GFX3D_FMT_YUV410) ? 2 : 0);
+}
 
 /* ARGB8888 to the format, without dithering; bits beyond the format are zero. */
 extern uint32_t gfx3d_pack_color(gfx3d_format_t format, uint32_t argb);
