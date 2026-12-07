@@ -1934,12 +1934,17 @@ rage128_display_sync(rage128_t *dev)
 /* ------------------------------------------------------------------ */
 static void rage128_update_hwcursor(rage128_t *dev);
 
+/* The CRTC's timing field widths (RRG: CRTC registers, pp. 3-61 to 3-67):
+   H_TOTAL [8:0], H_DISP [23:16], H_SYNC_STRT_CHAR [11:3], and V_TOTAL,
+   V_DISP [26:16] and V_SYNC_STRT [10:0]. */
+static const ati_crtc_layout_t rage128_crtc_layout = { 0x1ff, 0xff, 0x1ff, 0x7ff };
+
 void
 rage128_recalctimings(svga_t *svga)
 {
-    rage128_t *dev = (rage128_t *) svga->priv;
-    double     dot_hz;
-    uint32_t   hblank_strt;
+    rage128_t        *dev = (rage128_t *) svga->priv;
+    ati_crtc_timing_t timing;
+    double            dot_hz;
 
     rage128_update_hwcursor(dev);
     rage128_ov0_update(dev);     /* overlay is gated on CRTC_EXT_DISP_EN too */
@@ -2011,76 +2016,25 @@ rage128_recalctimings(svga_t *svga)
         return;
     }
 
-    /* Take over the border geometry. The CRTC has no blank start or end
-       registers, so the core is given sync start and width, and its own
-       border calculation would turn the back porch into a left border
-       that is not there and overflow the 2048-pixel render buffer on
-       modes wider than about 1696 pixels. A border exists only when the
-       OVR_WID_LEFT_RIGHT and OVR_WID_TOP_BOTTOM registers set one
-       (usually they are zero); rage128_overscan_apply works it out once
-       hdisp and dispend are final. */
-    svga->hoverride               = 1;
-    svga->hblank_sub              = 0;
-    svga->monitor->mon_overscan_x = 0;
-    svga->monitor->mon_overscan_y = 0;
-    /* The VGA attribute controller's pixel panning (ATTR13) is not in
-       the extended-mode pixel path. The core's per-line ATI panning
-       update reads the VGA registers even with hoverride set, and a VGA
-       core left in its power-on text state, as on the Rage Fury MAXX's
-       second chip, would shift every line after the first by one pixel. */
-    svga->adv_flags &= ~FLAG_PANNING_ATI;
-
-    /* Extended mode fetches linearly from CRTC_OFFSET and CRTC_PITCH,
-       without the VGA byte, word, doubleword or chain-4 address
-       rearranging (see rage128_update_banking). packed_chain4 is the svga
-       core's packed-linear addressing mode, for the A0000 window and for
-       the scan address alike. */
-    svga->packed_chain4 = 1;
+    ati_crtc_extended(svga);
     rage128_update_fast_write(svga);
 
-    /* Geometry. Horizontal fields count 8-pixel characters and vertical
-       fields count lines (RRG: CRTC, p. 3-61 / PDF 79). Each holds the
-       count minus one, as xf86-video-r128 r128_crtc.c
-       R128InitCrtcRegisters programs them. */
-    svga->char_width = 8;
-    svga->htotal     = (dev->crtc_h_total_disp & 0x1ff) + 1;
-    svga->hdisp_time = svga->hdisp = ((dev->crtc_h_total_disp >> 16) & 0xff) + 1;
+    /* Geometry (RRG: CRTC, p. 3-61 / PDF 79). The displayed height comes
+       from crtc_v_disp_active, not from the CRTC_V_DISP value that reads
+       back. A VGA CRTC write to registers 07h or 12h changes the readback,
+       which the video BIOS hand-off checks, but must not change the
+       height of a running extended display: the X server's restore
+       writes the saved VGA console registers after the extended mode
+       registers. */
+    timing.h_total_disp    = dev->crtc_h_total_disp;
+    timing.h_sync_strt_wid = dev->crtc_h_sync_strt_wid;
+    timing.v_total_disp    = (dev->crtc_v_total_disp & 0xffff) | ((dev->crtc_v_disp_active & 0xffff) << 16);
+    timing.v_sync_strt_wid = dev->crtc_v_sync_strt_wid;
+    timing.dbl_scan        = !!(dev->crtc_gen_cntl & RAGE128_CRTC_DBL_SCAN_EN);
+    timing.interlace       = !!(dev->crtc_gen_cntl & RAGE128_CRTC_INTERLACE_EN);
+    ati_crtc_geometry(svga, &rage128_crtc_layout, &timing);
     /* HTOTAL_CNTL line slip, extended form (both slips always live). */
     svga->multiplier = rage128_htotal_multiplier(dev, svga->htotal * 8, 0, 0);
-    svga->vtotal     = (dev->crtc_v_total_disp & 0x7ff) + 1;
-    /* The displayed height comes from crtc_v_disp_active, not from the
-       CRTC_V_DISP value that reads back. A VGA CRTC write to registers 07h
-       or 12h changes the readback, which the video BIOS hand-off checks,
-       but must not change the height of a running extended display: the
-       X server's restore writes the saved VGA console registers after
-       the extended mode registers. */
-    svga->dispend    = (dev->crtc_v_disp_active & 0x7ff) + 1;
-    svga->vsyncstart = (dev->crtc_v_sync_strt_wid & 0x7ff) + 1;
-
-    /* The horizontal blank is taken to be the sync pulse,
-       CRTC_H_SYNC_STRT_CHAR [11:3] for CRTC_H_SYNC_WID [21:16]
-       characters (RRG: CRTC_H_SYNC_STRT_WID, p. 3-67 / PDF 85), since
-       the CRTC has no blank start or end registers. */
-    hblank_strt          = (dev->crtc_h_sync_strt_wid >> 3) & 0x1ff;
-    svga->hblankstart    = hblank_strt;
-    svga->hblank_end_val = (hblank_strt + ((dev->crtc_h_sync_strt_wid >> 16) & 0x3f) - 1) & 0x3f;
-
-    svga->rowcount  = (dev->crtc_gen_cntl & RAGE128_CRTC_DBL_SCAN_EN) ? 1 : 0;
-    svga->interlace = !!(dev->crtc_gen_cntl & RAGE128_CRTC_INTERLACE_EN);
-    svga->linedbl   = 0;
-    svga->split     = 0xffffff;
-
-    /* In interlaced modes CRTC_V_TOTAL_DISP and CRTC_V_SYNC_STRT_WID
-       hold whole-frame line counts. The guide does not say so; it is
-       what the Windows XP driver programs for an interlaced 800x600
-       mode at 36 MHz (total 703, display 600, sync start 611). The svga
-       core counts lines per field, so it gets half of each. */
-    if (svga->interlace) {
-        svga->vtotal     = (svga->vtotal + 1) >> 1;
-        svga->dispend    = (svga->dispend + 1) >> 1;
-        svga->vsyncstart = (svga->vsyncstart + 1) >> 1;
-    }
-    svga->vblankstart = svga->dispend;
 
     /* The 256-entry palette stays in the pixel path at every depth:
        for direct color it holds the gamma ramp, which xf86-video-r128

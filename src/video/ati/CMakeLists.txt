@@ -13,6 +13,7 @@
 add_library(ati OBJECT
     vid_ati_bm.c
     vid_ati_clock.c
+    vid_ati_crtc.c
     vid_ati_cursor.c
     vid_ati_i2c.c
     vid_ati_idct.c

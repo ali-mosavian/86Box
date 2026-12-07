@@ -429,6 +429,31 @@ double ati_ppll_vco_hz(const ati_ppll_t *p, double ref_hz, unsigned sel);
 /* Set sel's post divider code, which each chip's table divides by. */
 unsigned ati_ppll_post_code(const ati_ppll_t *p, unsigned sel);
 
+/* vid_ati_crtc.c: the extended CRTC's geometry, the Rage 128's and the
+   R100's. A chip's field widths, as masks: */
+typedef struct ati_crtc_layout_t {
+    uint32_t h_total; /* CRTC_H_TOTAL_DISP: H_TOTAL at bit 0 */
+    uint32_t h_disp;  /* and H_DISP at bit 16 */
+    uint32_t h_sync;  /* CRTC_H_SYNC_STRT_WID: H_SYNC_STRT_CHAR at bit 3 */
+    uint32_t v_total; /* V_TOTAL, V_DISP at bit 16, and V_SYNC_STRT */
+} ati_crtc_layout_t;
+
+/* The timing registers the geometry comes from. */
+typedef struct ati_crtc_timing_t {
+    uint32_t h_total_disp;
+    uint32_t h_sync_strt_wid;
+    uint32_t v_total_disp;
+    uint32_t v_sync_strt_wid;
+    int      dbl_scan;  /* CRTC_GEN_CNTL.CRTC_DBL_SCAN_EN */
+    int      interlace; /* CRTC_GEN_CNTL.CRTC_INTERLACE_EN */
+} ati_crtc_timing_t;
+
+/* The extended CRTC takes the display from the VGA core: its border,
+   panning and addressing. */
+void ati_crtc_extended(struct svga_t *svga);
+/* The svga core's geometry from the timing registers. */
+void ati_crtc_geometry(struct svga_t *svga, const ati_crtc_layout_t *layout, const ati_crtc_timing_t *t);
+
 /* vid_ati_vram.c: the pages of len bytes at addr of video memory changed
    for the display. */
 void ati_mark_changed(struct svga_t *svga, uint32_t vram_mask, uint32_t addr, uint32_t len);
