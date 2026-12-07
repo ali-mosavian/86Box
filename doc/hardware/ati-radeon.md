@@ -579,6 +579,13 @@ Traced from boot on the Radeon 7200 AGP.
   corners (0, 0), (0, h), (w, 0), the right angle first, inside the
   box's RE_WIDTH_HEIGHT. The world then draws with LEQUAL (C0000020h),
   EQUAL for later passes (80000030h), each with Z_DECOMPRESSION_ENABLE.
+- Its OpenGL driver (ATIO9XXX.DLL) names a 5144h to 5147h board
+  "Radeon" plus a suffix chosen by a revision the display driver
+  passes it (escape 7): below 3 " Prototype", 3 " LE", 4 none, above 4
+  " SE"; then " DDR" or " SDR". From 3 up it also takes a different
+  packet path (a type-3 NOP, C00A1000h, ahead of the state). The
+  modelled A13 makes it report "Radeon LE DDR": how a real retail board
+  reaches 4 is not known (disassembly of the 7189 ICD).
 
 ### Windows XP SP3, in-box driver
 
