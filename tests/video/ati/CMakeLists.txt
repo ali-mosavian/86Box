@@ -271,6 +271,7 @@ add_executable(ati_radeon_tests
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_clock.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_cp.c
+    ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_display.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_dma.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_gart.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_gpio.c
@@ -279,6 +280,7 @@ add_executable(ati_radeon_tests
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_surface.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_clock.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_crtc.c
+    ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_cursor.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_pm4.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_frame.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_palette.c

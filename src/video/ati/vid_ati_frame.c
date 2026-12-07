@@ -72,16 +72,32 @@ ati_frame_walk(gfx3d_format_t format, uint32_t n, int remap)
     return (n / group + 1) * group;
 }
 
+/* A line is drawn when a page it reads changed: as the core's renderers
+   test it, the page of its first byte and the next, and any further page
+   it reaches. */
+static int
+ati_frame_changed(const svga_t *svga, uint32_t first, uint32_t len)
+{
+    const uint32_t pages = (svga->vram_display_mask >> 12) + 1;
+    const uint32_t last  = MAX((first + MAX(len, 1) - 1) >> 12, (first >> 12) + 1);
+
+    if (svga->fullchange)
+        return 1;
+    for (uint32_t page = first >> 12; page <= last; page++) {
+        if (svga->changedvram[page % pages])
+            return 1;
+    }
+    return 0;
+}
+
 uint32_t *
-ati_frame_target(svga_t *svga)
+ati_frame_target(svga_t *svga, uint32_t first, uint32_t len)
 {
     const int y = svga->displine + svga->y_add;
-    uint32_t  changed;
 
     if ((y < 0) || (svga->monitor->target_buffer == NULL) || (svga->monitor->target_buffer->line[y] == NULL))
         return NULL;
-    changed = svga->remap_func(svga, svga->memaddr);
-    if (!(svga->changedvram[changed >> 12] || svga->changedvram[(changed >> 12) + 1] || svga->fullchange))
+    if (!ati_frame_changed(svga, first, len))
         return NULL;
     if (svga->firstline_draw == 2000)
         svga->firstline_draw = svga->displine;

@@ -959,7 +959,7 @@ rage128_render_frame(svga_t *svga, gfx3d_format_t format, int shift)
     const uint32_t  columns = shown << shift;
     const uint32_t *palette;
     uint32_t        base;
-    uint32_t       *p = ati_frame_target(svga);
+    uint32_t       *p = ati_frame_target(svga, svga->remap_func(svga, svga->memaddr), step);
 
     if (!p)
         return;

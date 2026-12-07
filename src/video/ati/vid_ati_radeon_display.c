@@ -1,0 +1,637 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          ATI Radeon R100 family: the primary display, CRTC1 with its
+ *          DAC, palette, overscan and hardware cursor.
+ *
+ *          With CRTC_GEN_CNTL's CRTC_EXT_DISP_EN clear the VGA core
+ *          drives the display, clocked by the PPLL once VCLK_ECP_CNTL
+ *          selects it. Set, the CRTC scans CRTC_PITCH * 8 pixels a line
+ *          of CRTC_PIX_WIDTH's format from DISPLAY_BASE_ADDR +
+ *          CRTC_OFFSET in the memory controller's space, in rows or, with
+ *          CRTC_OFFSET_CNTL's CRTC_TILE_EN, in macro tiles
+ *          (vid_ati_radeon_surface.c), and gfx3d composes each line
+ *          through the palette [1]. A tiled start is decoded the way
+ *          xf86-video-ati computes it: the 2 KB tile, its row and the
+ *          byte in the row [3]. The svga core's scan address counts the
+ *          display's lines (a row offset of 8 bytes), so double scan and
+ *          interlace step through the frame as the core steps them.
+ *
+ *          A written CRTC_OFFSET is taken at the next vertical sync, or
+ *          at the next line with CRTC_OFFSET_FLIP_CNTL, while
+ *          CRTC_OFFSET_LOCK is clear; CRTC_GUI_TRIG_OFFSET reads 1 until
+ *          it is [1]. The lock is one bit that reads as bit 31 of
+ *          CRTC_OFFSET, CRTC_OFFSET_RIGHT and CRTC_OFFSET_CNTL, so
+ *          Linux's flip (write the offset locked, then unlocked) and
+ *          Catalyst's (lock in CRTC_OFFSET_CNTL, then write the offset)
+ *          both work [2]. The guide's two points in the vertical retrace
+ *          (CRTC_VSTAT_MODE) are modelled as the one at vertical sync.
+ *
+ *          The cursor is 64x64: in mode 0 rows of 64 AND then 64 XOR
+ *          bits, in mode 2 premultiplied ARGB8888 rows of 256 bytes [1],
+ *          from DISPLAY_BASE_ADDR + CUR_OFFSET, behind CUR_LOCK
+ *          (vid_ati_cursor.c), which holds CRTC_CUR_EN too. Its colour
+ *          AND mode 1 and unmultiplied mode 3 have no gfx3d cursor yet
+ *          and show nothing. CUR_VERT_OFF shortens it, CUR_HORZ_OFF
+ *          skips columns; the drivers move CUR_OFFSET down the skipped
+ *          rows themselves [2].
+ *
+ *          CRTC_STATUS reads the raster's vertical blank, a vertical
+ *          blank since the last clear, and the line's and frame's
+ *          parity. Vertical blank, vertical sync and the CRTC_VLINE line
+ *          latch GEN_INT_STATUS's events.
+ *
+ *          The DAC's comparators report a load on each forced channel
+ *          while DAC_EXT_CNTL forces data and DAC_CMP_EN is set: the
+ *          board's monitor is on the primary DAC [2]. DAC_PDWN blanks the
+ *          display. DAC_CNTL's DAC_MASK is the VGA core's pixel mask.
+ *
+ *          Not modelled: the hardware icon, stereo, CRTC2 and the
+ *          secondary palette (DAC_CNTL2 PALETTE_ACCESS_CNTL), the aRGB
+ *          4444 and aIndex 88 depths (no gfx3d frame source), a display
+ *          outside video memory, the forced DAC data on screen and the
+ *          DAC CRC.
+ *
+ *          Ported from the Rage 128's display (skiretic): the timings,
+ *          palette, frame line, cursor and overscan are the shared ATI
+ *          blocks.
+ *
+ *          Relevant literature:
+ *
+ *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
+ *              RRG-216M6-00-01OEM Rev 0.01, August 2000: DAC_CNTL
+ *              (p. 2-151), DAC_CNTL2 (p. 2-154), CRTC_H_TOTAL_DISP to
+ *              CRTC_PITCH (pp. 2-200 to 2-215), CRTC_GEN_CNTL and
+ *              CRTC_EXT_CNTL (pp. 2-209 to 2-213), CRTC_STATUS (p. 2-222),
+ *              CUR_OFFSET to CUR_CLR1 (pp. 2-280 to 2-282), OVR_CLR to
+ *              OVR_WID_TOP_BOTTOM (p. 2-288), PALETTE_INDEX to
+ *              PALETTE_30_DATA (p. 2-305).
+ *
+ *          [2] Linux drivers/gpu/drm/radeon (GPL-2.0): r100.c
+ *              r100_page_flip, radeon_cursor.c radeon_cursor_move_locked,
+ *              radeon_legacy_encoders.c radeon_legacy_primary_dac_detect.
+ *
+ *          [3] xf86-video-ati 6.9.0, src/legacy_crtc.c
+ *              RADEONInitCrtcBase (MIT licence).
+ *
+ * Authors: skiretic
+ *          Ali Mosavian
+ *
+ *          Copyright 2026 skiretic.
+ *          Copyright 2026 Ali Mosavian.
+ */
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <wchar.h>
+#include <86box/86box.h>
+#include <86box/device.h>
+#include <86box/mem.h>
+#include <86box/rom.h>
+#include <86box/timer.h>
+#include <86box/video.h>
+#include <86box/vid_svga.h>
+#include <86box/vid_svga_render.h>
+#include <86box/plat_fallthrough.h>
+#include "vid_ati_radeon.h"
+#include "cpu.h"
+
+/* CRTC_GEN_CNTL [1]. */
+#define CRTC_DBL_SCAN_EN     0x00000001
+#define CRTC_INTERLACE_EN    0x00000002
+#define CRTC_PIX_WIDTH_SHIFT 8
+#define CRTC_CUR_EN          0x00010000
+#define CRTC_CUR_MODE_SHIFT  20
+#define CRTC_EN              0x02000000
+#define CRTC_DISP_REQ_EN_B   0x04000000
+#define CRTC_GEN_CNTL_RW     0x07778f13
+#define CRTC_GEN_CNTL_RESET  CRTC_DISP_REQ_EN_B
+
+/* CRTC_EXT_CNTL [1]. */
+#define CRTC_HSYNC_DIS   0x00000100
+#define CRTC_VSYNC_DIS   0x00000200
+#define CRTC_DISPLAY_DIS 0x00000400
+#define CRTC_EXT_CNTL_RW 0x7f0ebf7f
+
+/* DAC_CNTL and DAC_EXT_CNTL [1]. */
+#define DAC_RANGE_CNTL_RESET 0x00000002
+#define DAC_CMP_EN           0x00000008
+#define DAC_CMP_OUT_SHIFT    4 /* R, G and B, then their AND */
+#define DAC_8BIT_EN          0x00000100
+#define DAC_4BPP_PIX_ORDER   0x00000200
+#define DAC_EXPAND_MODE      0x00004000
+#define DAC_PDWN             0x00008000
+#define DAC_MASK_SHIFT       24
+#define DAC_CNTL_RW          0xff7ee70f
+#define DAC_CNTL2_RW         0x007e40a3
+#define DAC2_CMP_EN          0x00000080
+#define DAC_FORCE_DATA_EN    0x00000020
+#define DAC_FORCE_DATA_SEL   6 /* [7:6]: R, G, B or all three */
+#define DAC_EXT_CNTL_RW      0x0003fff3
+
+/* CRTC_STATUS [1]. */
+#define CRTC_VBLANK_CUR  0x00000001
+#define CRTC_VBLANK_SAVE 0x00000002
+#define CRTC_VLINE_SYNC  0x00000004
+#define CRTC_FRAME       0x00000008
+
+/* CRTC_OFFSET and CRTC_OFFSET_CNTL [1]. */
+#define CRTC_OFFSET_ADDR       0x07fffff8
+#define CRTC_OFFSET_RW         0x07ffffff
+#define CRTC_GUI_TRIG_OFFSET   0x40000000
+#define CRTC_OFFSET_LOCK       0x80000000
+#define CRTC_TILE_EN           0x00008000
+#define CRTC_OFFSET_FLIP_CNTL  0x00010000
+#define CRTC_OFFSET_CNTL_RW    0x301fc0ff
+#define CRTC_OFFSET_CNTL_RESET 0x10000000 /* CRTC_GUI_TRIG_OFFSET_LEFT_EN */
+
+#define CRTC_VLINE             0x00000fff /* CRTC_VLINE_CRNT_VLINE */
+#define CRTC_CRNT_SHIFT        16
+#define CRTC_FRAME_COUNT       0x001fffff /* CRTC_CRNT_FRAME */
+#define GUI_TRIG_INV           0x00008000 /* CRTC_GUI_TRIG_VLINE */
+#define GUI_TRIG_ACTIVE        0x80000000
+#define GUI_TRIG_VLINE_RW      0x4fff8fff
+#define DISPLAY_BASE_RW        0xffc00000
+#define CUR_OFFSET_RW          0x07ffffff
+#define CUR_POSN_RW            0x3fff0fff
+#define CUR_OFF_RW             0x003f003f
+#define COLOR_RW               0x00ffffff
+
+/* The CRTC's field widths [1]. */
+static const ati_crtc_layout_t radeon_crtc_layout = { 0x3ff, 0x1ff, 0x3ff, 0xfff, 0x7f, 0x3ff };
+
+static uint32_t
+stored(const radeon_t *dev, uint32_t off)
+{
+    return ati_regs_stored(&dev->regs, off);
+}
+
+static int
+extended(const radeon_t *dev)
+{
+    return !!(stored(dev, RADEON_CRTC_GEN_CNTL) & RADEON_CRTC_EXT_DISP_EN);
+}
+
+static uint32_t
+color(uint32_t rgb)
+{
+    return makecol32((rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff);
+}
+
+/* ------------------------------------------------------------------ */
+/* Scan-out.                                                           */
+/* ------------------------------------------------------------------ */
+/* CRTC_PIX_WIDTH's formats [1]; 0 for none gfx3d shows. aRGB 8888's and
+   1555's alpha are not shown. */
+static gfx3d_format_t
+pixel_format(uint32_t pix_width, int *shown)
+{
+    static const gfx3d_format_t formats[] = { 0, GFX3D_FMT_I4, GFX3D_FMT_CI8, GFX3D_FMT_ARGB1555, GFX3D_FMT_RGB565,
+                                              GFX3D_FMT_RGB888, GFX3D_FMT_XRGB8888 };
+
+    *shown = (pix_width >= 1) && (pix_width < (sizeof(formats) / sizeof(formats[0])));
+    return *shown ? formats[pix_width] : GFX3D_FMT_CI8;
+}
+
+/* Where the display scans from: DISPLAY_BASE_ADDR + the offset taken, in
+   video memory. */
+static void
+scan_update(radeon_t *dev)
+{
+    dev->disp.scan_shown = radeon_mc_vram(dev, stored(dev, RADEON_DISPLAY_BASE_ADDR) + dev->disp.taken,
+                                          &dev->disp.scan_vram);
+}
+
+/* A display line: row n of the frame, n from the core's scan address,
+   which counts 8 bytes a line. */
+static void
+radeon_render(svga_t *svga)
+{
+    radeon_t            *dev  = (radeon_t *) svga->priv;
+    const gfx3d_memory_t vram = { svga->vram, dev->vram_mask + 1 };
+    const uint32_t       s    = dev->disp.scan_vram;
+    const uint32_t       n    = (svga->memaddr & svga->vram_display_mask) >> 3;
+    const uint32_t       dac  = stored(dev, RADEON_DAC_CNTL);
+    gfx3d_frame_t        f;
+    uint32_t             first;
+    uint32_t             len;
+    uint32_t            *line;
+
+    memset(&f, 0, sizeof(f));
+    f.width            = (unsigned int) svga->hdisp;
+    f.height           = 1;
+    f.source.format    = dev->disp.format;
+    f.source.wrap      = 1;
+    f.source.lsb_first = !!(dac & DAC_4BPP_PIX_ORDER);
+    f.widen            = (dac & DAC_EXPAND_MODE) ? GFX3D_WIDEN_REPEAT : GFX3D_WIDEN_ZERO;
+    if (dev->disp.tiled) {
+        /* The start's tile, the row in it and the byte in the row [3]. */
+        radeon_tile_buffer(&f.source.buffer, RADEON_TILE_MACRO, s & ~0x7ffu, dev->disp.pitch);
+        f.src_x = (int) ((s & 0xff) * 8 / dev->disp.bits);
+        f.src_y = (int) (((s >> 8) & 7) + n);
+        first   = f.source.buffer.offset + ((uint32_t) f.src_y >> 3) * f.source.buffer.pitch;
+        len     = f.source.buffer.pitch;
+    } else {
+        radeon_tile_buffer(&f.source.buffer, RADEON_TILE_LINEAR, s, dev->disp.pitch);
+        f.src_y = (int) n;
+        first   = s + n * dev->disp.pitch;
+        len     = (f.width * dev->disp.bits + 7) / 8;
+    }
+    line = ati_frame_target(svga, first & dev->vram_mask, len);
+    if (!line)
+        return;
+    f.palette = ati_palette_lut(&dev->disp.palette, svga, f.source.format);
+    gfx3d_compose_frame(&vram, &f, 0, line, 0, (int) f.width);
+}
+
+/* The cursor in effect: the registers CUR_LOCK last let through, and
+   CRTC_CUR_EN with them [1]. It belongs to the extended display. */
+static void
+cursor_update(radeon_t *dev)
+{
+    svga_t        *svga = &dev->svga;
+    const uint32_t posn = dev->disp.cur.act[ATI_CURSOR_POSN];
+    const uint32_t off  = dev->disp.cur.act[ATI_CURSOR_OFF];
+    uint32_t       addr = 0;
+
+    if (!dev->disp.cur.lock)
+        dev->disp.cur_en = !!(stored(dev, RADEON_CRTC_GEN_CNTL) & CRTC_CUR_EN);
+    svga->hwcursor.ena = dev->disp.cur_en && extended(dev)
+        && radeon_mc_vram(dev, stored(dev, RADEON_DISPLAY_BASE_ADDR) + dev->disp.cur.act[ATI_CURSOR_OFFSET], &addr);
+    svga->hwcursor.addr      = addr;
+    svga->hwcursor.x         = (posn >> 16) & 0x3fff;
+    svga->hwcursor.y         = posn & 0xfff;
+    svga->hwcursor.xoff      = (off >> 16) & 0x3f;
+    svga->hwcursor.yoff      = off & 0x3f;
+    svga->hwcursor.cur_xsize = 64;
+    svga->hwcursor.cur_ysize = 64;
+}
+
+static void
+radeon_cursor_draw(svga_t *svga, int displine)
+{
+    const radeon_t *dev  = (radeon_t *) svga->priv;
+    const uint32_t  gen  = stored(dev, RADEON_CRTC_GEN_CNTL);
+    const unsigned  mode = (gen >> CRTC_CUR_MODE_SHIFT) & 7;
+    const int       dbl  = !!(gen & CRTC_DBL_SCAN_EN);
+    ati_cursor_t    cur;
+
+    if (((mode != 0) && (mode != 2)) || (svga->render == svga_render_blank))
+        return;
+    /* Double scan adds the cursor's pitch at the end of odd lines only, so
+       each row shows twice; an interlaced field shows every other row
+       (ati_cursor_draw) [1]. */
+    memset(&cur, 0, sizeof(cur));
+    cur.kind      = mode ? GFX3D_CURSOR_PREMULTIPLIED : GFX3D_CURSOR_AND_XOR;
+    cur.row       = mode ? 256 : 16;
+    cur.colors[0] = color(stored(dev, RADEON_CUR_CLR0));
+    cur.colors[1] = color(stored(dev, RADEON_CUR_CLR1));
+    cur.right     = svga->hdisp;
+    cur.vram_mask = dev->vram_mask;
+    cur.fields    = svga->interlace && !dbl;
+    cur.hold      = dbl && !svga->interlace && !(svga->displine & 1);
+    ati_cursor_draw(svga, &cur, displine);
+}
+
+void
+radeon_recalctimings(svga_t *svga)
+{
+    radeon_t         *dev = (radeon_t *) svga->priv;
+    const uint32_t    gen = stored(dev, RADEON_CRTC_GEN_CNTL);
+    const uint32_t    ext = stored(dev, RADEON_CRTC_EXT_CNTL);
+    const uint32_t    dac = stored(dev, RADEON_DAC_CNTL);
+    ati_crtc_timing_t t;
+    double            hz;
+    int               shown;
+
+    /* CRTC_HSYNC_DIS and CRTC_VSYNC_DIS are the monitor's power controls
+       [1][2]; the core has one sleep state for either. */
+    svga->dpms = !!(ext & (CRTC_HSYNC_DIS | CRTC_VSYNC_DIS));
+    cursor_update(dev);
+
+    if (!extended(dev)) {
+        svga->hoverride     = 0;
+        svga->packed_chain4 = 0;
+        svga->adv_flags |= FLAG_PANNING_ATI;
+        if (radeon_pixel_clock_ppll(dev) && ((hz = radeon_pixel_clock_hz(dev)) >= 1000000.0))
+            svga->clock = (cpuclock * (double) (1ULL << 32)) / hz;
+        return;
+    }
+
+    ati_crtc_extended(svga);
+    t.h_total_disp    = stored(dev, RADEON_CRTC_H_TOTAL_DISP);
+    t.h_sync_strt_wid = stored(dev, RADEON_CRTC_H_TOTAL_DISP + 4);
+    t.v_total_disp    = stored(dev, RADEON_CRTC_H_TOTAL_DISP + 8);
+    t.v_sync_strt_wid = stored(dev, RADEON_CRTC_H_TOTAL_DISP + 12);
+    t.dbl_scan        = !!(gen & CRTC_DBL_SCAN_EN);
+    t.interlace       = !!(gen & CRTC_INTERLACE_EN);
+    ati_crtc_geometry(svga, &radeon_crtc_layout, &t);
+    svga->hdisp *= 8;
+
+    /* A PPLL with a stopped divider gives no clock; the line timer keeps
+       the reference's (modelled). */
+    hz = radeon_pixel_clock_hz(dev);
+    if (hz < 1000000.0)
+        hz = dev->ref_freq_hz;
+    svga->clock = (cpuclock * (double) (1ULL << 32)) / hz;
+
+    dev->disp.format = pixel_format((gen >> CRTC_PIX_WIDTH_SHIFT) & 0xf, &shown);
+    dev->disp.bits   = ati_frame_bits(dev->disp.format);
+    dev->disp.pitch  = (stored(dev, RADEON_CRTC_PITCH) & 0x7ff) * dev->disp.bits;
+    dev->disp.tiled  = !!(stored(dev, RADEON_CRTC_OFFSET_CNTL) & CRTC_TILE_EN);
+    svga->bpp        = (int) dev->disp.bits;
+    /* The scan address counts lines (radeon_render). */
+    svga->rowoffset         = 1;
+    svga->memaddr_latch     = 0;
+    svga->vram_display_mask = dev->vram_mask;
+    scan_update(dev);
+
+    /* Blank while CRTC_EN holds the CRTC in reset, CRTC_DISP_REQ_EN_B
+       stops the display's requests, CRTC_DISPLAY_DIS forces the blank,
+       or DAC_PDWN powers the DAC down [1]. */
+    if (!shown || !dev->disp.scan_shown || !(gen & CRTC_EN) || (gen & CRTC_DISP_REQ_EN_B) || (ext & CRTC_DISPLAY_DIS)
+        || (dac & DAC_PDWN))
+        svga->render = svga_render_blank;
+    else
+        svga->render = radeon_render;
+
+    ati_crtc_overscan(svga, &radeon_crtc_layout, stored(dev, RADEON_OVR_WID_LEFT_RIGHT),
+                      stored(dev, RADEON_OVR_WID_LEFT_RIGHT + 4),
+                      (dac & DAC_PDWN) ? 0 : color(stored(dev, RADEON_OVR_CLR)), &dev->disp.left, &dev->disp.top);
+}
+
+/* ------------------------------------------------------------------ */
+/* The raster's events.                                                */
+/* ------------------------------------------------------------------ */
+/* The offset written is taken, unless locked. */
+static void
+offset_take(radeon_t *dev)
+{
+    if (dev->disp.lock || !dev->disp.pending)
+        return;
+    dev->disp.taken   = dev->disp.offset;
+    dev->disp.pending = 0;
+    scan_update(dev);
+}
+
+static void
+radeon_vblank_start(svga_t *svga)
+{
+    radeon_t *dev = (radeon_t *) svga->priv;
+
+    dev->disp.vblank_save = 1;
+    radeon_irq_raise(dev, RADEON_INT_VBLANK);
+}
+
+static void
+radeon_vsync(svga_t *svga)
+{
+    radeon_t *dev   = (radeon_t *) svga->priv;
+    const int vline = (int) (stored(dev, RADEON_CRTC_VLINE_CRNT_VLINE) & CRTC_VLINE);
+
+    dev->disp.frame = (dev->disp.frame + 1) & CRTC_FRAME_COUNT;
+    radeon_irq_raise(dev, RADEON_INT_VSYNC);
+    radeon_clock_vsync(dev);
+    offset_take(dev);
+    /* The core splits the border evenly between the edges; the chip sets
+       each. */
+    if (extended(dev)) {
+        svga->left_overscan = svga->x_add = (int) dev->disp.left;
+        svga->y_add                       = (int) dev->disp.top;
+    }
+    /* CRTC_VLINE's event, a line after this one; never past the total. */
+    if ((svga->vtotal > 1) && (vline < svga->vtotal)) {
+        int lines = vline - svga->vsyncstart;
+
+        if (lines <= 0)
+            lines += svga->vtotal;
+        timer_set_delay_u64(&dev->disp.vline_timer, (uint64_t) lines * (svga->dispontime + svga->dispofftime));
+    }
+}
+
+static void
+radeon_vline(void *priv)
+{
+    radeon_irq_raise((radeon_t *) priv, RADEON_INT_VLINE);
+}
+
+/* ------------------------------------------------------------------ */
+/* Registers.                                                          */
+/* ------------------------------------------------------------------ */
+static int
+dac_cntl_read(const radeon_t *dev, uint32_t *val)
+{
+    const uint32_t ext = stored(dev, RADEON_DAC_EXT_CNTL);
+    uint32_t       v   = (stored(dev, RADEON_DAC_CNTL) & ~(0xffu << DAC_MASK_SHIFT))
+        | ((uint32_t) dev->svga.dac_mask << DAC_MASK_SHIFT);
+
+    /* A forced channel into the monitor's load sets its comparator; the
+       AND of the three follows [2]. */
+    if ((ext & DAC_FORCE_DATA_EN) && (v & DAC_CMP_EN)) {
+        const unsigned sel = (ext >> DAC_FORCE_DATA_SEL) & 3;
+        const uint32_t rgb = (sel == 3) ? 7 : (4u >> sel);
+
+        v |= (rgb << DAC_CMP_OUT_SHIFT) | ((rgb == 7) ? (8u << DAC_CMP_OUT_SHIFT) : 0);
+    }
+    *val = v;
+    return 1;
+}
+
+static int
+display_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t *val)
+{
+    radeon_t     *dev  = (radeon_t *) regs->priv;
+    const svga_t *svga = &dev->svga;
+
+    (void) mask;
+    switch (off) {
+        case RADEON_DAC_CNTL:
+            return dac_cntl_read(dev, val);
+        case RADEON_CRTC_STATUS:
+            *val = (svga->dispon ? 0 : CRTC_VBLANK_CUR) | (dev->disp.vblank_save ? CRTC_VBLANK_SAVE : 0)
+                | ((svga->vc & 1) ? CRTC_VLINE_SYNC : 0) | ((dev->disp.frame & 1) ? CRTC_FRAME : 0);
+            return 1;
+        case RADEON_PALETTE_DATA:
+            *val = ati_palette_read(&dev->disp.palette, &dev->svga, !!(stored(dev, RADEON_DAC_CNTL) & DAC_8BIT_EN));
+            return 1;
+        case RADEON_PALETTE_30_DATA:
+            *val = ati_palette_read30(&dev->disp.palette, &dev->svga);
+            return 1;
+        case RADEON_PALETTE_INDEX:
+            *val = dev->disp.palette.index;
+            return 1;
+        case RADEON_CRTC_VLINE_CRNT_VLINE:
+            *val = stored(dev, off) | (((uint32_t) svga->vc & 0xfff) << CRTC_CRNT_SHIFT);
+            return 1;
+        case RADEON_CRTC_CRNT_FRAME:
+            *val = dev->disp.frame;
+            return 1;
+        case RADEON_CRTC_GUI_TRIG_VLINE:
+            {
+                const uint32_t v      = stored(dev, off);
+                const int      inside = (svga->vc >= (int) (v & 0xfff)) && (svga->vc <= (int) ((v >> 16) & 0xfff));
+
+                *val = v | ((inside != !!(v & GUI_TRIG_INV)) ? GUI_TRIG_ACTIVE : 0);
+                return 1;
+            }
+        case RADEON_CRTC_OFFSET:
+        case RADEON_CRTC_OFFSET_RIGHT:
+        case RADEON_CRTC_OFFSET_CNTL:
+            *val = ((off == RADEON_CRTC_OFFSET) ? dev->disp.offset : stored(dev, off))
+                | (dev->disp.pending ? CRTC_GUI_TRIG_OFFSET : 0) | (dev->disp.lock ? CRTC_OFFSET_LOCK : 0);
+            return 1;
+        case RADEON_CUR_OFFSET:
+        case RADEON_CUR_HORZ_VERT_POSN:
+        case RADEON_CUR_HORZ_VERT_OFF:
+            *val = ati_cursor_regs_read(&dev->disp.cur, (ati_cursor_reg_t) ((off - RADEON_CUR_OFFSET) >> 2));
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+static int
+display_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
+{
+    static const uint32_t cur_rw[ATI_CURSOR_REGS] = { CUR_OFFSET_RW, CUR_POSN_RW, CUR_OFF_RW };
+    radeon_t             *dev                     = (radeon_t *) regs->priv;
+    svga_t               *svga                    = &dev->svga;
+
+    switch (off) {
+        case RADEON_DAC_CNTL:
+            ati_regs_store(regs, off, val, mask);
+            if (mask & (0xffu << DAC_MASK_SHIFT))
+                svga->dac_mask = (uint8_t) (val >> DAC_MASK_SHIFT);
+            break;
+        case RADEON_CRTC_STATUS:
+            if (val & CRTC_VBLANK_SAVE)
+                dev->disp.vblank_save = 0;
+            return 1;
+        case RADEON_PALETTE_INDEX:
+            dev->disp.palette.index = (dev->disp.palette.index & ~mask) | (val & mask & ATI_PALETTE_INDEX_RW);
+            return 1;
+        case RADEON_PALETTE_DATA:
+            ati_palette_write(&dev->disp.palette, svga, val, mask, !!(stored(dev, RADEON_DAC_CNTL) & DAC_8BIT_EN));
+            return 1;
+        case RADEON_PALETTE_30_DATA:
+            ati_palette_write30(&dev->disp.palette, svga, val, mask);
+            return 1;
+        case RADEON_CRTC_OFFSET:
+            dev->disp.offset  = ((dev->disp.offset & ~mask) | (val & mask)) & CRTC_OFFSET_ADDR;
+            dev->disp.pending = 1;
+            fallthrough;
+        case RADEON_CRTC_OFFSET_RIGHT:
+        case RADEON_CRTC_OFFSET_CNTL:
+            if (off != RADEON_CRTC_OFFSET)
+                ati_regs_store(regs, off, val, mask);
+            if (mask & CRTC_OFFSET_LOCK)
+                dev->disp.lock = !!(val & CRTC_OFFSET_LOCK);
+            /* With CRTC_OFFSET_FLIP_CNTL the offset is taken at the end of
+               the line [1]: the next one the core draws. */
+            if (stored(dev, RADEON_CRTC_OFFSET_CNTL) & CRTC_OFFSET_FLIP_CNTL)
+                offset_take(dev);
+            if (off != RADEON_CRTC_OFFSET_CNTL)
+                return 1;
+            break;
+        case RADEON_CUR_OFFSET:
+        case RADEON_CUR_HORZ_VERT_POSN:
+        case RADEON_CUR_HORZ_VERT_OFF:
+            {
+                const ati_cursor_reg_t reg = (ati_cursor_reg_t) ((off - RADEON_CUR_OFFSET) >> 2);
+
+                if (ati_cursor_regs_write(&dev->disp.cur, reg, val, mask, cur_rw[reg]))
+                    cursor_update(dev);
+                return 1;
+            }
+        case RADEON_CUR_CLR0:
+        case RADEON_CUR_CLR1:
+        case RADEON_CRTC_VLINE_CRNT_VLINE:
+        case RADEON_CRTC_GUI_TRIG_VLINE:
+        case RADEON_DAC_CNTL2:
+        case RADEON_DAC_EXT_CNTL:
+            ati_regs_store(regs, off, val, mask);
+            return 1;
+        default:
+            ati_regs_store(regs, off, val, mask);
+            break;
+    }
+    /* The rest change the display. */
+    svga_recalctimings(svga);
+    return 1;
+}
+
+static const ati_regs_block_t display_blocks[] = {
+    { RADEON_CRTC_GEN_CNTL,     RADEON_CRTC_STATUS,       display_read, display_write },
+    { RADEON_DAC_CNTL2,         RADEON_DAC_CNTL2,         display_read, display_write },
+    { RADEON_PALETTE_INDEX,     RADEON_PALETTE_30_DATA,   display_read, display_write },
+    { RADEON_CRTC_H_TOTAL_DISP, RADEON_DISPLAY_BASE_ADDR, display_read, display_write },
+    { RADEON_CUR_OFFSET,        RADEON_CUR_CLR1,          display_read, display_write },
+    { RADEON_DAC_EXT_CNTL,      RADEON_DAC_EXT_CNTL,      display_read, display_write },
+};
+
+/* Reset values and writable bits [1]. */
+static const ati_regs_def_t display_defs[] = {
+    { RADEON_CRTC_GEN_CNTL,          CRTC_GEN_CNTL_RESET,               CRTC_GEN_CNTL_RW    },
+    { RADEON_CRTC_EXT_CNTL,          0,                                 CRTC_EXT_CNTL_RW    },
+    { RADEON_DAC_CNTL,               DAC_RANGE_CNTL_RESET | DAC_CMP_EN, DAC_CNTL_RW         },
+    { RADEON_DAC_CNTL2,              DAC2_CMP_EN,                       DAC_CNTL2_RW        },
+    { RADEON_DAC_EXT_CNTL,           0,                                 DAC_EXT_CNTL_RW     },
+    { RADEON_CRTC_H_TOTAL_DISP,      0,                                 0x01ff03ff          },
+    { RADEON_CRTC_H_TOTAL_DISP + 4,  0,                                 0x17bf1fff          },
+    { RADEON_CRTC_H_TOTAL_DISP + 8,  0,                                 0x0fff0fff          },
+    { RADEON_CRTC_H_TOTAL_DISP + 12, 0,                                 0x009f0fff          },
+    { RADEON_CRTC_VLINE_CRNT_VLINE,  0,                                 CRTC_VLINE          },
+    { RADEON_CRTC_GUI_TRIG_VLINE,    0,                                 GUI_TRIG_VLINE_RW   },
+    { RADEON_CRTC_OFFSET_RIGHT,      0,                                 CRTC_OFFSET_ADDR    },
+    { RADEON_CRTC_OFFSET_CNTL,       CRTC_OFFSET_CNTL_RESET,            CRTC_OFFSET_CNTL_RW },
+    { RADEON_CRTC_PITCH,             0,                                 0x07ff07ff          },
+    { RADEON_OVR_CLR,                0,                                 COLOR_RW            },
+    { RADEON_OVR_WID_LEFT_RIGHT,     0,                                 0x007f007f          },
+    { RADEON_OVR_WID_LEFT_RIGHT + 4, 0,                                 0x03ff03ff          },
+    { RADEON_DISPLAY_BASE_ADDR,      0,                                 DISPLAY_BASE_RW     },
+    { RADEON_CUR_CLR0,               0,                                 COLOR_RW            },
+    { RADEON_CUR_CLR1,               0,                                 COLOR_RW            },
+};
+
+const ati_regs_table_t radeon_display_regs = {
+    display_blocks, sizeof(display_blocks) / sizeof(display_blocks[0]), display_defs,
+    sizeof(display_defs) / sizeof(display_defs[0])
+};
+
+void
+radeon_display_palette_touched(radeon_t *dev)
+{
+    dev->disp.palette.lut_dirty = 1;
+}
+
+void
+radeon_display_init(radeon_t *dev)
+{
+    dev->svga.vblank_start   = radeon_vblank_start;
+    dev->svga.vsync_callback = radeon_vsync;
+    dev->svga.hwcursor_draw  = radeon_cursor_draw;
+    timer_add(&dev->disp.vline_timer, radeon_vline, dev, 0);
+}
+
+void
+radeon_display_reset(radeon_t *dev)
+{
+    timer_disable(&dev->disp.vline_timer);
+    memset(&dev->disp.palette, 0, sizeof(dev->disp.palette));
+    memset(&dev->disp.cur, 0, sizeof(dev->disp.cur));
+    dev->disp.palette.lut_dirty = 1;
+    dev->disp.offset            = 0;
+    dev->disp.taken             = 0;
+    dev->disp.pending           = 0;
+    dev->disp.lock              = 0;
+    dev->disp.vblank_save       = 0;
+    dev->disp.frame             = 0;
+    dev->disp.cur_en            = 0;
+    dev->svga.dac_mask          = 0xff;
+    svga_recalctimings(&dev->svga);
+}

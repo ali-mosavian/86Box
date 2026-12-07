@@ -52,11 +52,18 @@
 #define RADEON_GEN_INT_CNTL            0x0040
 #define RADEON_GEN_INT_STATUS          0x0044
 #define RADEON_CRTC_GEN_CNTL           0x0050
+#define RADEON_CRTC_EXT_CNTL           0x0054
+#define RADEON_DAC_CNTL                0x0058
+#define RADEON_CRTC_STATUS             0x005c
 #define RADEON_GPIO_VGA_DDC            0x0060 /* the GPIO pads, in this order */
 #define RADEON_GPIO_DVI_DDC            0x0064
 #define RADEON_GPIO_MONID              0x0068
 #define RADEON_GPIO_CRT2_DDC           0x006c
 #define RADEON_GPIO_PADS               4
+#define RADEON_DAC_CNTL2               0x007c
+#define RADEON_PALETTE_INDEX           0x00b0
+#define RADEON_PALETTE_DATA            0x00b4
+#define RADEON_PALETTE_30_DATA         0x00b8
 #define RADEON_CONFIG_CNTL             0x00e0
 #define RADEON_CONFIG_MEMSIZE          0x00f8
 #define RADEON_CONFIG_APER_0_BASE      0x0100
@@ -77,6 +84,23 @@
 #define RADEON_AIC_HI_ADDR             0x01e0
 #define RADEON_AIC_TLB_ADDR            0x01e4
 #define RADEON_AIC_TLB_DATA            0x01e8
+#define RADEON_CRTC_H_TOTAL_DISP       0x0200 /* then H_SYNC_STRT_WID, V_TOTAL_DISP, V_SYNC_STRT_WID */
+#define RADEON_CRTC_VLINE_CRNT_VLINE   0x0210
+#define RADEON_CRTC_CRNT_FRAME         0x0214
+#define RADEON_CRTC_GUI_TRIG_VLINE     0x0218
+#define RADEON_CRTC_OFFSET_RIGHT       0x0220
+#define RADEON_CRTC_OFFSET             0x0224
+#define RADEON_CRTC_OFFSET_CNTL        0x0228
+#define RADEON_CRTC_PITCH              0x022c
+#define RADEON_OVR_CLR                 0x0230
+#define RADEON_OVR_WID_LEFT_RIGHT      0x0234 /* then OVR_WID_TOP_BOTTOM */
+#define RADEON_DISPLAY_BASE_ADDR       0x023c
+#define RADEON_CUR_OFFSET              0x0260 /* then CUR_HORZ_VERT_POSN and CUR_HORZ_VERT_OFF */
+#define RADEON_CUR_HORZ_VERT_POSN      0x0264
+#define RADEON_CUR_HORZ_VERT_OFF       0x0268
+#define RADEON_CUR_CLR0                0x026c
+#define RADEON_CUR_CLR1                0x0270
+#define RADEON_DAC_EXT_CNTL            0x0280
 #define RADEON_DMA_GUI_TABLE_ADDR      0x0780 /* the GUI DMA channel's registers */
 #define RADEON_DMA_VID_TABLE_ADDR      0x07a0 /* the video DMA channel's, alike */
 #define RADEON_DMA_SRC_ADDR            0x04   /* a channel's registers from its TABLE_ADDR */
@@ -204,6 +228,27 @@ typedef struct radeon_t {
 
     uint8_t surfaces; /* the surfaces the host apertures translate (vid_ati_radeon_surface.c) */
 
+    struct {
+        ati_palette_t     palette;
+        ati_cursor_regs_t cur;
+        int               cur_en;      /* CRTC_CUR_EN, as CUR_LOCK last let it through */
+        uint32_t          offset;      /* CRTC_OFFSET as written */
+        uint32_t          taken;       /* the offset the display scans from */
+        int               pending;     /* CRTC_GUI_TRIG_OFFSET: one written, not yet taken */
+        int               lock;        /* CRTC_OFFSET_LOCK */
+        int               vblank_save; /* CRTC_STATUS.CRTC_VBLANK_SAVE */
+        uint32_t          frame;       /* CRTC_CRNT_FRAME */
+        uint32_t          scan_vram;   /* where the display scans from in video memory */
+        int               scan_shown;  /* and that it is in video memory */
+        gfx3d_format_t    format;      /* the display's, its bits a pixel, its bytes a line */
+        uint32_t          bits;
+        uint32_t          pitch;
+        int               tiled; /* CRTC_TILE_EN */
+        uint32_t          left;  /* the border's left width and top height */
+        uint32_t          top;
+        pc_timer_t        vline_timer; /* CRTC_VLINE's line */
+    } disp;                            /* vid_ati_radeon_display.c */
+
     uint8_t  pci_slot;
     uint32_t io_mapped; /* the I/O BAR's base while it decodes; 0: none */
     uint32_t vram_size;
@@ -218,6 +263,9 @@ extern const ati_regs_table_t radeon_clock_pll;
 void                          radeon_clock_reset(radeon_t *dev);
 /* The pixel clock the CRTC runs at; 0 for none it can give a rate for. */
 double radeon_pixel_clock_hz(const radeon_t *dev);
+/* Whether the pixel clock comes from the PPLL, which clocks VGA modes
+   too then. */
+int radeon_pixel_clock_ppll(const radeon_t *dev);
 /* The CRTC's vertical sync: the PPLL update that waits for it. */
 void radeon_clock_vsync(radeon_t *dev);
 
@@ -227,6 +275,9 @@ void radeon_clock_vsync(radeon_t *dev);
 extern const ati_regs_table_t radeon_mc_regs;
 void                          radeon_mc_read(radeon_t *dev, uint32_t addr, uint8_t *buf, uint32_t len);
 void                          radeon_mc_write(radeon_t *dev, uint32_t addr, const uint8_t *buf, uint32_t len);
+/* The video memory offset of addr; 0 when it is outside MC_FB_LOCATION's
+   window. */
+int radeon_mc_vram(const radeon_t *dev, uint32_t addr, uint32_t *off);
 /* A dword's bytes as an engine's swap field turns them: 1 swaps within
    each half, 2 end for end, 3 the halves. */
 uint32_t radeon_mc_swap(uint32_t v, unsigned mode);
@@ -264,6 +315,15 @@ extern const ati_regs_table_t radeon_surface_regs;
 void                          radeon_surface_reset(radeon_t *dev);
 /* The aperture offset a host access to aperture offset addr reaches. */
 uint32_t radeon_surface_translate(const radeon_t *dev, uint32_t addr);
+
+/* vid_ati_radeon_display.c: the primary display. radeon_recalctimings
+   is the svga core's hook. */
+extern const ati_regs_table_t radeon_display_regs;
+void                          radeon_display_init(radeon_t *dev);
+void                          radeon_display_reset(radeon_t *dev);
+void                          radeon_recalctimings(svga_t *svga);
+/* The VGA DAC wrote a palette entry. */
+void radeon_display_palette_touched(radeon_t *dev);
 
 /* vid_ati_radeon_gpio.c: the GPIO pads, an I2C bus on each pin pair,
    the monitor's EDID on the pair at monitor_pad. */

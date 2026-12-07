@@ -371,7 +371,7 @@ static const ati_regs_table_t radeon_bus_regs = {
 /* The register file and the PLL file, each block's table. */
 static const ati_regs_table_t *const radeon_reg_tables[] = { &radeon_bus_regs, &radeon_clock_regs, &radeon_mc_regs, &radeon_gpio_regs,
                                                              &radeon_irq_regs, &radeon_gart_regs, &radeon_dma_regs, &radeon_cp_regs,
-                                                             &radeon_surface_regs };
+                                                             &radeon_surface_regs, &radeon_display_regs };
 static const ati_regs_table_t *const radeon_pll_tables[] = { &radeon_clock_pll };
 
 /* ------------------------------------------------------------------ */
@@ -524,6 +524,10 @@ radeon_vga_out(uint16_t addr, uint8_t val, void *priv)
         case 0x3d5:
             ati_vga_crtc_write(svga, val, RADEON_VGA_CRTC_LAST);
             break;
+        case 0x3c9:
+            svga_out(addr, val, svga);
+            radeon_display_palette_touched(dev);
+            break;
         default:
             svga_out(addr, val, svga);
             break;
@@ -628,6 +632,7 @@ radeon_reset(void *priv)
     radeon_dma_reset(dev);
     radeon_cp_reset(dev);
     radeon_surface_reset(dev);
+    radeon_display_reset(dev);
 }
 
 static void *
@@ -662,7 +667,8 @@ radeon_init(const device_t *info)
     dev->pll.trace  = &dev->trace;
 
     video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_radeon_pci);
-    svga_init(info, &dev->svga, dev, dev->vram_size, NULL, radeon_vga_in, radeon_vga_out, NULL, NULL);
+    svga_init(info, &dev->svga, dev, dev->vram_size, radeon_recalctimings, radeon_vga_in, radeon_vga_out, NULL, NULL);
+    radeon_display_init(dev);
     if (dev->pci.vga_disabled)
         mem_mapping_disable(&dev->svga.mapping);
 

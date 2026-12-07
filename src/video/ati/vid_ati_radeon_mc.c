@@ -92,13 +92,24 @@ window_left(uint32_t loc, uint32_t addr)
     return top - addr + 1;
 }
 
+int
+radeon_mc_vram(const radeon_t *dev, uint32_t addr, uint32_t *off)
+{
+    const uint32_t loc = ati_regs_stored(&dev->regs, RADEON_MC_FB_LOCATION);
+
+    if (!window_left(loc, addr))
+        return 0;
+    *off = (addr - (loc << 16)) & dev->vram_mask;
+    return 1;
+}
+
 static mc_target_t
 mc_route(radeon_t *dev, uint32_t addr, uint32_t len, uint32_t *to, uint32_t *run)
 {
     uint32_t left = window_left(ati_regs_stored(&dev->regs, RADEON_MC_FB_LOCATION), addr);
 
     if (left) {
-        *to  = (addr - (ati_regs_stored(&dev->regs, RADEON_MC_FB_LOCATION) << 16)) & dev->vram_mask;
+        radeon_mc_vram(dev, addr, to);
         left = MIN(left, dev->vram_mask + 1 - *to);
     } else if ((left = window_left(ati_regs_stored(&dev->regs, RADEON_MC_AGP_LOCATION), addr)) != 0) {
         *run = MIN(len, left);

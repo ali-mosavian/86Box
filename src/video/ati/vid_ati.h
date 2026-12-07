@@ -538,8 +538,9 @@ uint32_t ati_frame_bits(gfx3d_format_t format);
    fetch goes through remap_func. */
 uint32_t ati_frame_walk(gfx3d_format_t format, uint32_t n, int remap);
 /* The line's pixels in the target buffer, with the core's first and last
-   line drawn noted; NULL when the core would not draw it. */
-uint32_t *ati_frame_target(struct svga_t *svga);
+   line drawn noted; NULL when the core would not draw it: none of the
+   pages of the len bytes it reads from first changed. */
+uint32_t *ati_frame_target(struct svga_t *svga, uint32_t first, uint32_t len);
 /* count pixels of a linear frame from scan address addr, each over
    1 << shift columns, through palette (NULL: none). */
 void ati_frame_linear(const struct svga_t *svga, gfx3d_format_t format, uint32_t addr, uint32_t count, int shift,

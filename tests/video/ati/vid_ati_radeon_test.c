@@ -18,6 +18,7 @@
 #include <86box/86box.h>
 #include <86box/pci.h>
 #include "../../../src/video/ati/vid_ati_radeon.h"
+#include <86box/vid_svga_render.h>
 #include "cpu.h"
 
 cpu_state_t cpu_state;
@@ -495,6 +496,170 @@ surface_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* A target for the display's lines, as the emulator's monitor has. */
+static bitmap_t *
+target_alloc(void)
+{
+    bitmap_t *bm = calloc(1, sizeof(bitmap_t));
+
+    bm->w   = 1024;
+    bm->h   = 600;
+    bm->dat = calloc((size_t) bm->w * bm->h, sizeof(uint32_t));
+    for (int y = 0; y < bm->h; y++)
+        bm->line[y] = bm->dat + (size_t) y * bm->w;
+    dev->svga.monitor->target_buffer = bm;
+    return bm;
+}
+
+static void
+target_free(bitmap_t *bm)
+{
+    dev->svga.monitor->target_buffer = NULL;
+    free(bm->dat);
+    free(bm);
+}
+
+/* Display line y as the core draws it, at the border's offsets. */
+static const uint32_t *
+draw_line(int y)
+{
+    svga_t *svga = &dev->svga;
+
+    svga->displine   = y;
+    svga->memaddr    = (uint32_t) y * 8;
+    svga->fullchange = 1;
+    svga->render(svga);
+    return svga->monitor->target_buffer->line[y + svga->y_add] + svga->x_add;
+}
+
+/* The primary display as Catalyst 6.2's Windows 98 driver sets its
+   640x480 8 bpp desktop (trace): video memory at E0000000h, the tiled
+   desktop at 118000h with a 768-byte pitch, an 8-bit DAC, a border of a
+   character and 8 lines, and its 64x64 cursors 16 KB apart from 14000h.
+   The CPU draws through SURFACE0 as rows. */
+static void
+display_tests(void)
+{
+    const uint32_t  base = 0x118000;
+    bitmap_t       *bm;
+    const uint32_t *line;
+
+    open_decoded(NULL);
+    CHECK(rd(RADEON_CRTC_GEN_CNTL) == 0x04000000 && rd(RADEON_DAC_CNTL) == 0xff00000a);
+    CHECK(rd(RADEON_DAC_CNTL2) == 0x80 && rd(RADEON_CRTC_OFFSET_CNTL) == 0x10000000);
+    CHECK(dev->svga.render == svga_render_blank || !(dev->svga.hoverride));
+
+    wr(RADEON_MC_FB_LOCATION, 0xe3ffe000);
+    wr(RADEON_DISPLAY_BASE_ADDR, 0xe0000000);
+    wr(RADEON_SURFACE_CNTL, 0);
+    wr(RADEON_SURFACE0_LOWER_BOUND, base);
+    wr(RADEON_SURFACE0_LOWER_BOUND + 4, 0x00171fff);
+    wr(RADEON_SURFACE0_LOWER_BOUND + 8, 0x30);
+    wr(RADEON_DAC_CNTL, 0x00604102);
+    CHECK(dev->svga.dac_mask == 0 && (rd(RADEON_DAC_CNTL) >> 24) == 0);
+    wr(RADEON_DAC_CNTL, 0xff604102);
+    wr(RADEON_CRTC_H_TOTAL_DISP, 0x004f0063);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 4, 0x008c0290);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 8, 0x01df020c);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 12, 0x008201e9);
+    wr(RADEON_CRTC_PITCH, 0x60);
+    wr(RADEON_OVR_WID_LEFT_RIGHT, 0x00010001);
+    wr(RADEON_OVR_WID_LEFT_RIGHT + 4, 0x00080008);
+    /* The offset is locked in CRTC_OFFSET_CNTL, then written unlocked. */
+    wr(RADEON_CRTC_OFFSET_CNTL, 0x80008000);
+    CHECK(rd(RADEON_CRTC_OFFSET) == 0x80000000);
+    wr(RADEON_CRTC_OFFSET, base);
+    CHECK(rd(RADEON_CRTC_OFFSET) == (0x40000000 | base) && rd(RADEON_CRTC_OFFSET_CNTL) == 0x40008000);
+    wr(RADEON_CRTC_GEN_CNTL, 0x03000200);
+    CHECK(dev->svga.hdisp == 640 && dev->svga.dispend == 480 && dev->svga.htotal == 100 && dev->svga.vtotal == 525);
+    CHECK(dev->svga.render != svga_render_blank);
+    CHECK(dev->svga.monitor->mon_overscan_x == 16 && dev->svga.monitor->mon_overscan_y == 16);
+
+    /* Vertical blank, then sync: the events, the offset taken, the frame
+       counted. */
+    nlines = 0;
+    dev->svga.vblank_start(&dev->svga);
+    CHECK((rd(RADEON_CRTC_STATUS) & 2) && (rd(RADEON_GEN_INT_STATUS) & RADEON_INT_VBLANK));
+    wr(RADEON_CRTC_STATUS, 2);
+    CHECK(!(rd(RADEON_CRTC_STATUS) & 2));
+    dev->svga.vsync_callback(&dev->svga);
+    CHECK(rd(RADEON_CRTC_OFFSET) == base && (rd(RADEON_GEN_INT_STATUS) & RADEON_INT_VSYNC));
+    CHECK(rd(RADEON_CRTC_CRNT_FRAME) == 1 && dev->svga.x_add == 8 && dev->svga.y_add == 8);
+
+    /* Palette entries 1 and 2, drawn through the surface at (300, 10)
+       and (0, 9): rows 2 and 1 of the second band's tiles. */
+    wr(RADEON_PALETTE_INDEX, 1);
+    wr(RADEON_PALETTE_DATA, 0x00ff0000);
+    wr(RADEON_PALETTE_DATA, 0x0000ff00);
+    wr(RADEON_PALETTE_INDEX, 0x00010000);
+    CHECK(rd(RADEON_PALETTE_DATA) == 0x00ff0000);
+    dev->lfb_mapping.write_b(LFB + base + 10 * 768 + 300, 1, dev);
+    dev->lfb_mapping.write_b(LFB + base + 9 * 768, 2, dev);
+    bm   = target_alloc();
+    line = draw_line(10);
+    CHECK(line[300] == 0xffff0000 && line[299] == 0xff000000);
+    line = draw_line(9);
+    CHECK(line[0] == 0xff00ff00);
+
+    /* A tiled start inside a tile: row 1, byte 0 of the second band's
+       first tile shows line 9 at the top. */
+    wr(RADEON_CRTC_OFFSET, base + 6144 + 256);
+    dev->svga.vsync_callback(&dev->svga);
+    line = draw_line(0);
+    CHECK(line[0] == 0xff00ff00);
+    line = draw_line(1);
+    CHECK(line[300] == 0xffff0000);
+
+    /* The same bytes scanned as rows. */
+    wr(RADEON_CRTC_OFFSET_CNTL, 0);
+    wr(RADEON_CRTC_OFFSET, base + 6144);
+    dev->svga.vsync_callback(&dev->svga);
+    line = draw_line(0);
+    CHECK(line[256] == 0xff00ff00);
+
+    /* With CRTC_OFFSET_FLIP_CNTL an offset is taken at once. */
+    wr(RADEON_CRTC_OFFSET_CNTL, 0x00010000);
+    wr(RADEON_CRTC_OFFSET, base);
+    CHECK(rd(RADEON_CRTC_OFFSET) == base);
+
+    /* Blanked by CRTC_DISPLAY_DIS and by DAC_PDWN. */
+    wr(RADEON_CRTC_EXT_CNTL, 0x400);
+    CHECK(dev->svga.render == svga_render_blank);
+    wr(RADEON_CRTC_EXT_CNTL, 0);
+    wr(RADEON_DAC_CNTL, 0xff60c102);
+    CHECK(dev->svga.render == svga_render_blank);
+    wr(RADEON_DAC_CNTL, 0xff604102);
+    CHECK(dev->svga.render != svga_render_blank);
+
+    /* The cursor: its registers wait for CUR_LOCK to clear, CRTC_CUR_EN
+       with them. A premultiplied ARGB cursor (mode 2) at (100, 20). */
+    wr(RADEON_CUR_HORZ_VERT_OFF, 0x80000000);
+    wr(RADEON_CUR_HORZ_VERT_POSN, 0x80640014);
+    wr(RADEON_CRTC_GEN_CNTL, 0x03210200);
+    CHECK(!dev->svga.hwcursor.ena && rd(RADEON_CUR_HORZ_VERT_POSN) == 0x80640014);
+    wr(RADEON_CUR_OFFSET, 0x14000);
+    CHECK(dev->svga.hwcursor.ena && dev->svga.hwcursor.addr == 0x14000);
+    CHECK(dev->svga.hwcursor.x == 100 && dev->svga.hwcursor.y == 20);
+    dev->svga.vram[0x14000]  = 0x00;
+    dev->svga.vram[0x14001]  = 0xff;
+    dev->svga.vram[0x14002]  = 0x00;
+    dev->svga.vram[0x14003]  = 0xff;
+    dev->svga.hwcursor_latch = dev->svga.hwcursor;
+    draw_line(20);
+    dev->svga.hwcursor_draw(&dev->svga, 20 + dev->svga.y_add);
+    CHECK(bm->line[20 + dev->svga.y_add][dev->svga.x_add + 100] == 0xff00ff00);
+
+    /* The DAC's comparators see the monitor while data is forced. */
+    CHECK(!(rd(RADEON_DAC_CNTL) & 0x80));
+    wr(RADEON_DAC_EXT_CNTL, 0x0001ace0);
+    wr(RADEON_DAC_CNTL, 0xff60410a);
+    CHECK((rd(RADEON_DAC_CNTL) & 0xf0) == 0xf0);
+    wr(RADEON_DAC_EXT_CNTL, 0x0001ac20);
+    CHECK((rd(RADEON_DAC_CNTL) & 0xf0) == 0x40);
+    target_free(bm);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The memory controller as the video BIOS's memory init waits for it,
    powered up and idle, and CONFIG_MEMSIZE as POST leaves it: 0 until the
    BIOS writes the size's high word. */
@@ -855,6 +1020,7 @@ main(void)
     ppll_tests();
     memory_tests();
     surface_tests();
+    display_tests();
     irq_tests();
     address_space_tests();
     dma_tests();

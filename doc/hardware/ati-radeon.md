@@ -121,6 +121,33 @@ file and the PLL file; a register no table names keeps what is written.
   reads 40h (64 FIFO entries free, idle) and CP_STAT 0. A SCRATCH_REGn
   write is copied to SCRATCH_ADDR + 4n when SCRATCH_UMSK bit n is set.
 
+- **Primary display.** With CRTC_EXT_DISP_EN clear the VGA core drives
+  the display, clocked by the PPLL once VCLK_ECP_CNTL selects it. Set, the
+  CRTC scans CRTC_PITCH × 8 pixels a line of CRTC_PIX_WIDTH's format (4,
+  8, 15, 16, 24 or 32 bpp) from DISPLAY_BASE_ADDR + CRTC_OFFSET, in rows
+  or macro tiled (CRTC_TILE_EN), through the palette (PALETTE_DATA or
+  PALETTE_30_DATA, 6- or 8-bit DAC, DAC_EXPAND_MODE). A tiled start is
+  decoded as xf86-video-ati computes it: the tile, the row in it, the
+  byte. CRTC_OFFSET is taken at vertical sync, or at once with
+  CRTC_OFFSET_FLIP_CNTL, while CRTC_OFFSET_LOCK is clear; the lock is one
+  bit in CRTC_OFFSET, CRTC_OFFSET_RIGHT and CRTC_OFFSET_CNTL, and
+  CRTC_GUI_TRIG_OFFSET reads 1 until the offset is taken. CRTC_EN,
+  CRTC_DISP_REQ_EN_B, CRTC_DISPLAY_DIS and DAC_PDWN blank the display;
+  HSYNC_DIS and VSYNC_DIS put the monitor to sleep. OVR_WID_* set the
+  border in OVR_CLR. CRTC_STATUS reads the vertical blank, VBLANK_SAVE
+  (write 1 to clear) and the line's and frame's parity; vertical blank,
+  vertical sync and the CRTC_VLINE line latch GEN_INT_STATUS's events.
+  DAC_MASK is the VGA pixel mask. While DAC_EXT_CNTL forces data with
+  DAC_CMP_EN set, the comparators of the forced channels read 1: the
+  monitor is on the primary DAC.
+- **Hardware cursor.** 64×64, CUR_MODE 0 (AND and XOR bits) or 2
+  (premultiplied ARGB) from DISPLAY_BASE_ADDR + CUR_OFFSET. CUR_LOCK
+  holds CUR_OFFSET, CUR_HORZ_VERT_POSN, CUR_HORZ_VERT_OFF and CRTC_CUR_EN
+  until a write clears it. Modes 1 (colour with an AND bit) and 3
+  (unmultiplied ARGB) show nothing yet: gfx3d has no such cursor.
+- **Not modelled in the display:** the hardware icon, stereo, CRTC2 and
+  the secondary palette, the aRGB 4444 and aIndex 88 depths, a display
+  outside video memory, forced DAC data on screen, and the DAC CRC.
 - **Tiling and surfaces.** A colour surface lies in rows, in 2 KB macro
   tiles (256 bytes by 8 lines) or in 32-byte micro tiles (16 bytes by 2
   lines), the tiles side by side along bands of their height. A macro
@@ -202,6 +229,17 @@ ATI2VXAG.VXD (the mini-VDD) and ATI2I9AG.DLL (the display driver).
   with a 768-byte pitch (CRTC_PITCH 60h, CRTC_OFFSET_CNTL CRTC_TILE_EN).
   SURFACE0 maps 118000h to 171FFFh with PITCHSEL 30h and translation on
   (SURFACE_CNTL 0), so the CPU draws into it as rows.
+- Its CRTC setup: DISPLAY_BASE_ADDR E0000000h, CRTC_OFFSET_CNTL written
+  80008000h (CRTC_OFFSET_LOCK and CRTC_TILE_EN) and then CRTC_OFFSET
+  118000h, which clears the lock. The border is a character wide and 8
+  lines high (OVR_WID_LEFT_RIGHT 10001h, OVR_WID_TOP_BOTTOM 80008h),
+  black. The palette goes through PALETTE_30_DATA, each entry written
+  and read back.
+- Its cursors are 64×64 colour cursors with an AND bit (CUR_MODE 1) at
+  14000h, 18000h and 1C000h, with CUR_HORZ_VERT_OFF 200020h. Each change
+  clears CRTC_CUR_EN, writes CUR_HORZ_VERT_POSN, CUR_HORZ_VERT_OFF and
+  CUR_OFFSET, and sets CRTC_CUR_EN again; the boot's busy cursor cycles
+  through the three images.
 - CP start: RBBM_SOFT_RESET 25h then 0, CP_RB_CNTL 80F11h (1 MB ring,
   read pointer copy on), SCRATCH_UMSK FFh, CSQ_MODE 8 (ring and indirect
   buffers bus master), CP_ME_CNTL 401F0000h, the micro engine's RAM

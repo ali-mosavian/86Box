@@ -108,6 +108,12 @@ radeon_pixel_clock_hz(const radeon_t *dev)
     return hz / ppll_post_div[ati_ppll_post_code(&dev->ppll, sel)];
 }
 
+int
+radeon_pixel_clock_ppll(const radeon_t *dev)
+{
+    return (ati_regs_stored(&dev->pll, RADEON_PLL_VCLK_ECP_CNTL << 2) & VCLK_SRC_SEL) == VCLK_SRC_PPLL;
+}
+
 void
 radeon_clock_vsync(radeon_t *dev)
 {
