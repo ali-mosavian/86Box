@@ -172,6 +172,7 @@ load_global_general(void)
         lang_id = plat_language_code(DEFAULT_LANGUAGE);
 
     color_scheme = ini_section_get_int(moved_setting_section(cat, "color_scheme"), "color_scheme", 0);
+    window_frame = ini_section_get_int(cat, "window_frame", 0);
 }
 
 static void
@@ -3791,6 +3792,11 @@ save_global_general(void)
         ini_section_set_int(cat, "color_scheme", color_scheme);
     else
         ini_section_delete_var(cat, "color_scheme");
+
+    if (window_frame)
+        ini_section_set_int(cat, "window_frame", window_frame);
+    else
+        ini_section_delete_var(cat, "window_frame");
 
     ini_delete_section_if_empty(global, cat);
 }

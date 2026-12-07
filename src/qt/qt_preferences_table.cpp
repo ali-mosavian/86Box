@@ -811,6 +811,15 @@ preferences(const Hooks &hooks)
                   { 2, QT_TRANSLATE_NOOP("Preferences", "Dark") },
                   }
               ),
+        /* For windows opened afterwards: an open window keeps its frame */
+        pick("window_frame", "look", Preference::Segments, QT_TRANSLATE_NOOP("Preferences", "Window frame"),
+             QT_TRANSLATE_NOOP("Preferences", "Who draws the title bar of Beigebox windows."), &window_frame, "General", 0,
+             {
+                  { 0, QT_TRANSLATE_NOOP("Preferences", "Automatic") },
+                  { 1, QT_TRANSLATE_NOOP("Preferences", "System") },
+                  { 2, QT_TRANSLATE_NOOP("Preferences", "Merged") },
+                  }
+              ),
         language(),
 
         pick("vmm_disabled", "start", Preference::Choice, QT_TRANSLATE_NOOP("Preferences", "When Beigebox starts"), nullptr,

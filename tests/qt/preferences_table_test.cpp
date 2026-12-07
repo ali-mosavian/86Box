@@ -151,11 +151,12 @@ protected:
 /* The rows show what the global configuration file holds */
 TEST_F(PreferenceTableTest, RowsShowTheSavedSettings)
 {
-    start("[General]\ncolor_scheme = 2\nlanguage = en-GB\n\n[Emulator]\nconfirm_reset = 0\nvmm_path = /machines\n\n"
+    start("[General]\ncolor_scheme = 2\nwindow_frame = 1\nlanguage = en-GB\n\n[Emulator]\nconfirm_reset = 0\nvmm_path = /machines\n\n"
           "[Input]\nmouse_sensitivity = 1.5\n\n[Sound]\nsound_backend = other\nsound_output_device = HDMI\n");
     auto preferences = open();
 
     EXPECT_EQ(value(*preferences, "color_scheme"), 2);
+    EXPECT_EQ(value(*preferences, "window_frame"), 1);
     EXPECT_EQ(value(*preferences, "language"), 2);
     EXPECT_EQ(value(*preferences, "confirm_reset"), false);
     EXPECT_EQ(value(*preferences, "confirm_exit"), true);

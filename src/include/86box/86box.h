@@ -304,6 +304,7 @@ extern int  monitor_edid;                   /* (C) Which EDID to use. 0=default,
 extern char monitor_edid_path[1024];        /* (C) Path to custom EDID */
 
 extern int color_scheme;                    /* (C) Color scheme of UI */
+extern int window_frame;                    /* (G) Who draws windows' title bars: as the system suits, the system, Beigebox's bar */
 extern int fdd_sounds_enabled;              /* (C) Enable floppy drive sounds */
 
 extern int config_changed; /* config has changed */

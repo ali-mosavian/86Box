@@ -28,6 +28,7 @@ char   vmm_path_cfg[1024];
 int    portable_mode;
 int    lang_id;
 int    color_scheme;
+int    window_frame;
 int    open_dir_usr_path;
 int    do_auto_pause;
 int    do_auto_dialog_pause;
