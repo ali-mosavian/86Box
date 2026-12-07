@@ -410,7 +410,8 @@ file and the PLL file; a register no table names keeps what is written.
   as on the Mach64 and Rage 128 boards) sets the threads the lane's
   software renderer draws on. With more than one, draws are batched
   (gfx3d's batch) and land in video memory when the CPU reads or writes
-  their bytes through an aperture or the memory controller, and at each
+  their bytes, or a texture they sample, through an aperture or the
+  memory controller, and at each
   frame's start, or a CRTC_OFFSET taken within one, over the bytes the
   display and its cursor scan; all of them while the overlay shows, as
   NVIDIA's frame start does. The engine's busy time is charged from
