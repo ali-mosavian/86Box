@@ -589,6 +589,19 @@ One interleaved vertex buffer a draw, where ATI's 7189 driver uses LOAD_VBPNTR a
 `radeon_state_init.c`), the scissor's corners inclusive; Mesa 20.3.5's `radeonEmitScissor` sets or clears the
 bit. RB3D_CNTL is 9107h: blend, plane mask, DITHER_ENABLE, Z, RGB565 (trace).
 
+### Mesa 7.7.1 under UMS (DRI1)
+
+Under UMS the same driver runs as DRI1: X and each GL client take turns on one hardware lock in the DRM's shared
+area, and the client's buffers are the ones the DDX laid out in video memory.
+
+| Item | Behaviour | Source |
+| --- | --- | --- |
+| Visuals | Set by the screen depth: 16 bpp gives a 16-bit depth buffer and no stencil, 24 bpp 24-bit depth and 8-bit stencil. The DDX's DepthBits option does not reach them | Mesa `radeon_screen.c` radeonInitScreen |
+| Stencil at 16 bpp | Asked for anyway, it is kept in software (swStencil): each stencilled span is read back from the colour buffer | Mesa `radeon_screen.c` radeonCreateBuffer |
+| Buffers | Front, back and depth sized for the virtual screen; textures get what is left. With no Virtual line the 7000 has 11776 KB of textures at 16 bpp and 2624 KB at 24 bpp; with Virtual 640 480, 25088 KB | Xorg logs |
+| A frame (7200, Enemy Territory) | Draws are 23h from vertex buffers in the AGP aperture; one PAINT_MULTI (9Ah) colour clear and about two 3D_DRAW_IMMD (29h) depth-clear rectangles (VTX_FMT 80000008h, VF_CNTL 000301B8h); the swap is a register blit ending in DST_HEIGHT_WIDTH, not timed to the vertical blank | trace |
+| Scratch registers | SCRATCH_REG0 the frame count, REG1 the dispatch count, REG2 the clear count, REG3 the interrupt sequence, about nine a frame | trace; Linux 2.6.32 `radeon_drv.h` |
+
 ### Driver bugs and quirks
 
 - Mesa leaves GL_DITHER on, and a blended pixel is dithered again: Enemy Territory's crosshair, whose texels outside
@@ -596,6 +609,27 @@ bit. RB3D_CNTL is 9107h: blend, plane mask, DITHER_ENABLE, Z, RGB565 (trace).
   SDK note on dithering describes for blended pixels (trace).
 - Mesa writes the TCL state on the RV100, which has none (trace).
 - The relocation NOP after each packet stays in the stream (trace).
+- UMS, 16 bpp: the visual's stencil is in software, so a client that enables GL_STENCIL_TEST draws through Mesa's
+  software rasterizer (RADEON_FALLBACK_STENCIL, Mesa `radeon_state.c`). Its blending reads the colour buffer through
+  `_generic_read_RGBA_span_RGB565_MMX`, which uses PSHUFW, an instruction SSE added, behind a check for MMX alone
+  (Mesa `drivers/dri/common/spantmp2.h`, `x86/read_rgba_span_x86.S`). A Pentium II faults on it: SIGILL, trap 6, at
+  `radeon_dri.so` + 17D854h, under `_swrast_blend_span` (Quake III, libSegFault backtrace).
+- UMS: Quake III 1.32b's signal handler calls GLimp_Shutdown, whose X requests wait on an X server blocked in
+  DRM_IOCTL_LOCK on the lock the faulting client holds: both wait, the screen stays black, and the board sees no
+  further access (id's Quake III 1.32b source, `linux_signals.c`; guest `/proc` state). r_stencilbits 0 or X at 24
+  bpp avoid the fault.
+- UMS: when one command buffer's textures do not fit the texture heap, validating a later one evicts one validated
+  earlier in the same buffer, whose offset is already patched into the packets, so its draws sample the newcomer's
+  texels (Mesa `radeon_cs_legacy.c` cs_process_relocs, `radeon_bo_legacy.c` bo_vram_validate). Quake III on the 7000
+  at 24 bpp with no Virtual line (2624 KB of textures) shows other textures on walls by demo frame 400; with Virtual
+  640 480 every frame compared equals KMS's (frame-matched screenshots). The wrong frames are the same, bit for bit,
+  on one thread with `RADEON_JIT=verify`.
+- UMS: when radeon_cs_space_check_with_bo flushes the command buffer inside radeonRefillCurrentDmaRegion, the
+  function allocates again into the DMA record the flush has already moved to the wait list; with the GART heap full
+  the record is left with no buffer, and the next flush reads its size through NULL (Mesa `radeon_dma.c`). Enemy
+  Territory on the 7000 (software TCL) dies so at the demo's start at 16 and 24 bpp: SIGSEGV, CR2 0Ch, in
+  radeonReleaseDmaRegions under rcommonFlushCmdBuf (libSegFault backtrace). The 7200 (hardware TCL) runs in the same
+  5 MB of GART textures, and the 7000 runs with Option "GARTSize" "32" (29 MB).
 
 ### Performance on the model
 
@@ -609,6 +643,9 @@ bit. RB3D_CNTL is 9107h: blend, plane mask, DITHER_ENABLE, Z, RGB565 (trace).
 - x11perf on the 7000: 500x500 copywinwin 2370/s at 16 bpp, 1180/s at 24; fills 4730/s and 2360/s, about 2.4 GB/s of
   pixel traffic at both depths (traces).
 - Textured Xv: 320x240 frames shown at 640x480 run at 46-55 fps at 16 and 24 bpp (trace).
+- Under UMS (DRI1), 640x480: Quake III 37.1 fps on the 7000 at 16 bpp (r_stencilbits 0) and 36.5 at 24 bpp, 46.7 on
+  the 7200 at both; Enemy Territory 18.8 fps on the 7000 (GARTSize 32) at 16 bpp and 18.7 at 24, 26.3 and 23.2 on the
+  7200 (timedemos).
 
 ## Untraced open-source drivers
 

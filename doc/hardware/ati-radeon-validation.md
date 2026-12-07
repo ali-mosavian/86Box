@@ -52,7 +52,7 @@ driver facts come from these traces, read by packet and register tallies and by 
 | Windows XP SP3, in-box 6.14.10.6462 | 7000, 7200 | First and second boot, desktop, DxDiag's DirectDraw and Direct3D 7, 8 and 9 tests |
 | Windows XP SP3, Catalyst 6.11 and 6.13.3276 | 7000, 7200 | Installs and first boots: every undeclared register touched |
 | Debian 6.0, radeon KMS, xf86-video-ati 6.13.1, Mesa 7.7.1 | 7000, 7200 | X at 16 and 24 bpp, Composite, Xv textured video, Quake III and Enemy Territory timedemos |
-| Debian 6.0, radeon UMS (`radeon.modeset=0`), xf86-video-ati 6.13.1 with XAA, Mesa 7.7.1 DRI1 | 7000 | X at 16 and 24 bpp, overlay and textured Xv, glxgears |
+| Debian 6.0, radeon UMS (`radeon.modeset=0`), xf86-video-ati 6.13.1 with XAA, Mesa 7.7.1 DRI1 | 7000, 7200 | X at 16 and 24 bpp, overlay and textured Xv, glxgears (7000); Enemy Territory timedemo (7200) |
 
 ## Driver and workload matrix
 
@@ -86,11 +86,12 @@ Results on the current model unless a build is named. Scores are the guest's own
 | Debian 6.0, KMS, Mesa r100 (no TCL) | 7000 | Quake III demo four, Enemy Territory demo, 640x480x16 | 31.5 fps; 17.3 fps |
 | Debian 6.0, KMS, Mesa r100 (TCL) | 7200 | The same | 38.0 fps; 23.3 fps |
 | Debian 6.0, UMS (`radeon.modeset=0`), XAA, DRI1 | 7000 | X at 16 and 24 bpp; overlay Xv YUY2, UYVY, YV12, I420; textured Xv YUY2, YV12; glxgears | Right from 91fc320807 (before it X hung in the interrupt handler); 320x240 frames at 1024x768, overlay 46 to 55 fps, textured 46 and 55; glxgears 457 fps, Mesa R100 without TCL |
+| Debian 6.0, UMS, Mesa r100 DRI1 (no TCL) | 7000 | Quake III demo four, 640x480 | 37.1 fps at 16 bpp with r_stencilbits 0; 36.5 fps at 24 bpp with Virtual 640 480, its frames equal to KMS's frame for frame. With the stencil at 16 bpp, and with the DDX's default virtual screen at 24 bpp, Mesa's own bugs stop it or swap its textures ([Drivers](ati-radeon-drivers.md#driver-bugs-and-quirks-1)) |
+| Debian 6.0, UMS, Mesa r100 DRI1 (no TCL) | 7000 | Enemy Territory demo, 640x480 | With Option "GARTSize" "32": 18.8 fps at 16 bpp, 18.7 at 24; at the DDX's default 8 MB Mesa dies at the demo's start (Drivers) |
+| Debian 6.0, UMS, Mesa r100 DRI1 (TCL) | 7200 | Quake III demo four, Enemy Territory demo, 640x480 | Quake III 46.7 fps at 16 bpp (r_stencilbits 0) and at 24; Enemy Territory 26.3 fps at 16 bpp, 23.2 at 24 |
 
 ### Open compatibility checks
 
-- Quake III under UMS (DRI1, Mesa 7.7.1) stops on both boards once its cgame module loads, before the map: the
-  guest then touches no register, and the screen stays black. glxgears runs under UMS, and Quake III under KMS.
 - The Composite black screen at 16 bpp seen on early builds is gone; which change fixed it is not bisected.
 
 ## Reproducing a run

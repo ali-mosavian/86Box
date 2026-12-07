@@ -49,6 +49,7 @@ tables list them. Notation (`MMIO 1C38h`, `[31:24]`, W1C) is on the [overview](a
 | EDID | The monitor's identification block, read over DDC | [Display](ati-radeon-display.md#ddc-and-i2c) |
 | EXA, XAA | The X server's 2D acceleration architectures: XAA (older, the UMS default here), EXA (newer, used under KMS) | [Drivers](ati-radeon-drivers.md#xf86-video-ati-6131) |
 | Extended display | CRTC_EXT_DISP_EN set: the CRTC registers time the display, not the VGA core | [Display](ati-radeon-display.md#terms) |
+| Fallback | A state the chip path cannot draw (Mesa: a stencil with no stencil buffer), drawn by the CPU's software rasterizer instead | [Drivers](ati-radeon-drivers.md#mesa-771-under-ums-dri1) |
 | Fence | A value the stream writes to a scratch register, copied to memory, where the host reads how far the chip got | [CP](ati-radeon-cp.md#terms) |
 | GART, GTT | Graphics address remapping table: a page table that makes scattered system pages one range for the chip. Linux calls that memory GTT | [Bus](ati-radeon-bus.md#pci-gart) |
 | GDI | Windows' 2D graphics interface; a display driver accelerates its calls | [Drivers](ati-radeon-drivers.md) |
@@ -57,6 +58,7 @@ tables list them. Notation (`MMIO 1C38h`, `[31:24]`, W1C) is on the [overview](a
 | GPIO | General-purpose I/O pads: the DDC lines and board-ID pins | [Display](ati-radeon-display.md#gpio-pads) |
 | Guard band | A band around the viewport where primitives are drawn uncut and left to the scissor | [TCL](ati-radeon-tcl.md#terms) |
 | HAL | Hardware abstraction layer: the DirectDraw and Direct3D part of a Windows display driver | [Drivers](ati-radeon-drivers.md) |
+| Hardware lock | DRI1's lock in the DRM's shared area: X and each GL client hold it while they drive the chip | [Drivers](ati-radeon-drivers.md#mesa-771-under-ums-dri1) |
 | Hardware T&L | Transform and lighting on the chip (the R100's TCL), not on the CPU (software T&L) | [TCL](ati-radeon-tcl.md) |
 | HDP | Host data path: how CPU accesses reach video memory through the apertures, with the surfaces' byte swap and tiling | [Bus](ati-radeon-bus.md#host-data-path-and-surfaces) |
 | HiZ | Hierarchical Z: a reduced-resolution depth kept per tile (R100 only) | [3D](ati-radeon-3d.md#terms) |
@@ -118,6 +120,7 @@ tables list them. Notation (`MMIO 1C38h`, `[31:24]`, W1C) is on the [overview](a
 | Vector, scalar memory | The TCL's RAMs of four-float octwords and of single floats | [TCL](ati-radeon-tcl.md#terms) |
 | VF_CNTL, VTX_FMT | A draw's control dword (primitive, walk, count) and its vertex format dword | [3D](ati-radeon-3d.md#terms) |
 | VIP, Rage Theater | Video interface port: the bus to a companion chip; the Rage Theater is the VIVO boards' video decoder on it | [Bus](ati-radeon-bus.md) |
+| Virtual screen | The X screen's size in memory, which can exceed the mode shown; the DDX sizes the DRI1 buffers for it | [Drivers](ati-radeon-drivers.md#mesa-771-under-ums-dri1) |
 | VIVO | Video in, video out: a board with a video decoder and TV out | [Overview](ati-radeon.md#devices) |
 | VRAM | Video memory on the board | [Bus](ati-radeon-bus.md#memory-controller) |
 | VXD | A Windows 9x virtual device driver: the kernel half of the Windows 98 display drivers | [Drivers](ati-radeon-drivers.md) |
