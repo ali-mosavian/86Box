@@ -67,6 +67,11 @@
  *              radeon_legacy_get_engine_clock and
  *              radeon_legacy_get_memory_clock.
  *
+ *          [7] Steve Morein (ATI), "ATI Radeon HyperZ Technology",
+ *              Graphics Hardware 2000 hot3D session: measured at 166 MHz
+ *              core and 166 MHz DDR memory; the Radeon 7200's BIOS
+ *              113-70702-100, PLL table: 183 MHz SCLK and MCLK.
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -147,39 +152,73 @@ radeon_clock_vsync(radeon_t *dev)
    divider [7:0]; MPLL_FB_DIV [15:8] and SPLL_FB_DIV [23:16] are their
    feedback dividers, and each runs at twice the reference times its
    feedback over the reference divider [6]. SCLK_CNTL's SCLK_SRC_SEL
-   and MCLK_CNTL's MCLKA_SRC_SEL [2:0] divide it by 1, 2, 4 or 8 with
-   codes 1 to 4 [1]; the other codes (the bus clock, an external or test
-   clock, the other PLL) are read as the PLL undivided, as Linux reads
-   them [6]. The Radeon 7000 PCI's BIOS writes 0142420Ch and code 2 to
-   both: 148.5 MHz from the 27 MHz reference (T1 trace). */
+   and MCLK_CNTL's MCLKA_SRC_SEL [2:0] divide their own PLL by 1, 2, 4
+   or 8 with codes 1 to 4; code 7 takes the other PLL [1]. ATI rates
+   the R100 boards' engine and memory clocks equal [7], and the Radeon
+   7200's BIOS runs the engines from the MPLL (SCLK_CNTL 1FFF0007h)
+   with memory at MPLL/2 (trace): so code 7 takes the other PLL as
+   its domain divides it, 182.25 MHz there. The other codes (the bus
+   clock, an external or test clock) are read as the PLL undivided, as
+   Linux reads them [6]. The Radeon 7000 PCI's BIOS writes 0142420Ch and
+   code 2 to both: 148.5 MHz from the 27 MHz reference (T1 trace). */
 #define PLL_REF_DIV       0xff
 #define MPLL_FB_DIV_SHIFT 8
 #define SPLL_FB_DIV_SHIFT 16
 #define CLK_SRC_SEL       0x7
+#define CLK_SRC_OTHER     7
 
+typedef struct clock_domain_t {
+    unsigned fb_shift; /* its PLL's feedback divider in M_SPLL_REF_FB_DIV */
+    unsigned cntl;     /* the PLL register with its source select */
+} clock_domain_t;
+
+static const clock_domain_t engine_domain = { SPLL_FB_DIV_SHIFT, RADEON_PLL_SCLK_CNTL };
+static const clock_domain_t memory_domain = { MPLL_FB_DIV_SHIFT, RADEON_PLL_MCLK_CNTL };
+
+/* A PLL's output, undivided. */
 static double
-pll_clock_hz(const radeon_t *dev, unsigned fb_shift, unsigned cntl)
+pll_hz(const radeon_t *dev, unsigned fb_shift)
 {
     const uint32_t div = ati_regs_stored(&dev->pll, RADEON_PLL_M_SPLL_REF_FB_DIV << 2);
-    const unsigned sel = ati_regs_stored(&dev->pll, cntl << 2) & CLK_SRC_SEL;
-    double         hz;
 
     if (!(div & PLL_REF_DIV))
         return 0.0;
-    hz = 2.0 * dev->ref_freq_hz * (double) ((div >> fb_shift) & 0xff) / (double) (div & PLL_REF_DIV);
+    return 2.0 * dev->ref_freq_hz * (double) ((div >> fb_shift) & 0xff) / (double) (div & PLL_REF_DIV);
+}
+
+static unsigned
+source(const radeon_t *dev, const clock_domain_t *d)
+{
+    return ati_regs_stored(&dev->pll, d->cntl << 2) & CLK_SRC_SEL;
+}
+
+/* A domain's PLL divided by its own source code; undivided for a code
+   that does not divide it. */
+static double
+divided_hz(const radeon_t *dev, const clock_domain_t *d)
+{
+    const unsigned sel = source(dev, d);
+    const double   hz  = pll_hz(dev, d->fb_shift);
+
     return ((sel >= 1) && (sel <= 4)) ? hz / (double) (1u << (sel - 1)) : hz;
+}
+
+static double
+domain_hz(const radeon_t *dev, const clock_domain_t *own, const clock_domain_t *other)
+{
+    return (source(dev, own) == CLK_SRC_OTHER) ? divided_hz(dev, other) : divided_hz(dev, own);
 }
 
 double
 radeon_engine_clock_hz(const radeon_t *dev)
 {
-    return pll_clock_hz(dev, SPLL_FB_DIV_SHIFT, RADEON_PLL_SCLK_CNTL);
+    return domain_hz(dev, &engine_domain, &memory_domain);
 }
 
 double
 radeon_memory_clock_hz(const radeon_t *dev)
 {
-    return pll_clock_hz(dev, MPLL_FB_DIV_SHIFT, RADEON_PLL_MCLK_CNTL);
+    return domain_hz(dev, &memory_domain, &engine_domain);
 }
 
 /* PLL_TEST_CNTL's fields [1]: TST_SRC_SEL [6:0], TST_SRC_INV [7],

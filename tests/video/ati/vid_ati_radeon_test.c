@@ -3249,6 +3249,15 @@ engine_time_tests(void)
     ati_regs_store(&dev->regs, RADEON_MEM_CNTL, 1, 0xffffffff);
     ati_regs_store(&dev->regs, RADEON_MEM_SDRAM_MODE_REG, 0x40000000, 0xffffffff);
     CHECK(radeon_mc_bytes_per_clock(dev) == 32.0);
+
+    /* The Radeon 7200's BIOS runs the engines from the MPLL (SCLK_SRC_SEL
+       7) and memory at MPLL/2: 182.25 MHz each, its PLL table's 183/183
+       (trace, ROM 113-70702-100). */
+    pll_wr(RADEON_PLL_M_SPLL_REF_FB_DIV, 0x0151510c);
+    pll_wr(RADEON_PLL_MCLK_CNTL, 0xaa3f1212);
+    pll_wr(RADEON_PLL_SCLK_CNTL, 0x1fff0007);
+    CHECK(fabs(radeon_memory_clock_hz(dev) - 182.25e6) < 1.0);
+    CHECK(fabs(radeon_engine_clock_hz(dev) - 182.25e6) < 1.0);
     ati_radeon7200_agp_device.close(dev);
 }
 
