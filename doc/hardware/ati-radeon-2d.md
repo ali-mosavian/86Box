@@ -226,17 +226,18 @@ CLR_CMP_CLR_DST), both under CLR_CMP_MSK cut to the pixel width (M6 RRG pp. 2-11
 | --- | --- | --- | --- |
 | CLR_CMP_FCN_SRC [2:0] | 0 | Always draw | M6 RRG p. 2-112 |
 | | 1 | Never draw | |
-| | 4 | Draw when the source equals the key | |
-| | 5 | Draw when the source differs from the key | |
-| | 7 | Draw; where the source equals the key, store it XOR DP_SRC_FRGD_CLR | |
-| CLR_CMP_FCN_DST [10:8] | 0, 1, 4, 5 | As above, for the destination | M6 RRG p. 2-112 |
+| | 4 | Draw when the source differs from the key | ATI XP drivers' transparent blits (traces); DDX; `radeon.h`. The M6 RRG has 4 and 5 the other way round |
+| | 5 | Draw when the source equals the key | |
+| | 7 | Draw; where the source equals the key, store it XOR DP_SRC_FRGD_CLR | M6 RRG p. 2-112 |
+| CLR_CMP_FCN_DST [10:8] | 0, 1, 4, 5 | As above, for the destination | `radeon.h` names; M6 RRG p. 2-112 |
 | CLR_CMP_SRC [25:24] | 0, 1, 2 | Compare the destination, the source, or both (either can block the store) | M6 RRG p. 2-112; R128 SDK |
 
-The DDX's XAA transparency writes CLR_CMP_CLR_SRC = key, CLR_CMP_MSK = FFFFFFFFh and CLR_CMP_CNTL = 01000004h, with
-the comment that the R100's compare "seems as though" opposite to the Rage 128's: it uses function 4 to skip the key
-(DDX radeon_accelfuncs.c RADEONSetTransparency). radeonfb names value 4 COMPARE_SRC_NOT_EQUAL. No R100 ATI trace
-records a compare value; this chapter follows the M6 RRG and the model does too. GMC_CLR_CMP_FCN_DIS clears both
-function fields and keeps CLR_CMP_SRC (R128 RRG; model).
+ATI's XP drivers (in-box 6.14.10.6462, Catalyst 6.11) send their transparent blits as TRANS_BITBLT with
+CLR_CMP_CNTL 01000004h, the transparent colour as CLR_CMP_CLR_SRC and CLR_CMP_MSK 00FFFFFFh (traces): function 4
+skips the key. The DDX's XAA transparency does the same, noting the Rage 128 documents the opposite (DDX
+radeon_accelfuncs.c RADEONSetTransparency), and ATI's `radeon.h` (Linux include/video/radeon.h) names 4
+COMPARE_SRC_NOT_EQUAL and 5 COMPARE_SRC_EQUAL. The Rage 128 keeps the RRG's sense: its DDX and ATI's Windows 2000
+driver key with 5. GMC_CLR_CMP_FCN_DIS clears both function fields and keeps CLR_CMP_SRC (R128 RRG; model).
 
 ### Source CLUT
 
@@ -260,6 +261,7 @@ has 256 entries held in the destination's pixel format and copied as they are (m
 | Scissor right and bottom | Exclusive | Inclusive |
 | GMC bit 27 | GMC_SRC_DATATYPE2, source CLUT | GMC_3D_FCN_EN, source from the 3D/scaler pipe |
 | SMALLTEXT (93h) | One or two header dwords a glyph, as the loaded microcode build lays it out ([CP chapter](ati-radeon-cp.md#microcode-builds)) | One |
+| Colour compare functions 4 and 5 | 4 draws where the colour differs from the key, 5 where it equals it | The RRG's: 4 where equal, 5 where it differs |
 | PACKET3 28h | 3D_DRAW_VBUF ([3D chapter](ati-radeon-3d.md)) | 2D BLIT_MULTI |
 
 ## Registers
@@ -521,7 +523,9 @@ texture's DST_PITCH_OFFSET, then the triple (Linux 2.6.32 radeon_state.c).
 
 Exactly six dwords follow the settings. The R128 SDK puts x in [15:0] of dwords 4 and 5; the Rage 128 drivers put it in
 [29:16] and the model follows them. Catalyst 6.11 sends 9Ch with GMC 02CC36FBh (source, destination and scissor dwords,
-no brush, 32 bpp, SRCCOPY, from memory): 11 body dwords.
+no brush, 32 bpp, SRCCOPY, from memory): 11 body dwords, CLR_CMP_CNTL 01000004h and the transparent colour as the
+source key (a 137x86 image keyed on 005A7EDCh, traces). The XP in-box driver sends it with GMC 52CC36FFh as well, the
+compare off and a source scissor: 12 body dwords.
 
 ### SMALLTEXT, 93h
 
@@ -897,6 +901,7 @@ running ctest):
 | `clut_tests` | LOAD_PALETTE and a HOSTDATA_BLT through the CLUT (GMC 5CCC14F2h); a memory blit through it (5ACC14F3h); datatype 6 not drawn; SRC_CLUT_DATA and SRC_CLUT_DATA_RD stepping the index |
 | `hostdata32_tests` | The XP taskbar's colour HOSTDATA_BLT after a SET_SCISSORS: the default scissor applies |
 | `smalltext_tests` | SMALLTEXT with one header a glyph under a microcode build not known (Catalyst 6.2's layout), two under a build that takes two (7189's); a microcode write drops the build |
+| `trans_blit_tests` | Catalyst 6.11's TRANS_BITBLT: function 4 skips the key, 5 draws only the key, under a mask that leaves alpha out |
 | `engine_time_tests` | A 2D paint's engine time: RBBM_STATUS reads 80070140h until it is done |
 | `trace_tests` | `BOX_VIDEO_TRACE` lines, unclaimed registers marked |
 
@@ -912,7 +917,7 @@ The shared engine also runs under the Rage 128 register harness (`tests/video/ra
 
 | Area | Evidence needed |
 | --- | --- |
-| Colour compare | Whether function 4 draws on equal (M6 RRG) or skips on equal (DDX XAA, radeonfb). A Catalyst TRANS_BITBLT's CLR_CMP_CNTL value would settle it. |
+| Colour compare | The destination functions 4 and 5: no driver traced uses them; the model swaps them as the source ones (`radeon.h` names). |
 | DP_CNTL | Whether bits [4:3] mirror DST_TILE (M6 RRG, DDX) and whether [2], [5] and [15] keep the Rage 128's DST_Y_MAJOR, DST_LAST_PEL and DST_POLY_LINE. |
 | Packet blit order | How BITBLT and BITBLT_MULTI order an overlapping copy, given that the GMC sets both direction bits and Catalyst never writes DP_CNTL. |
 | Negative scissor edges | Two's complement (M6 RRG range) or sign and magnitude (DDX SC_SIGN_MASK). |

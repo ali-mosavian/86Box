@@ -28,6 +28,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `irq_tests`, `dma_tests` | GEN_INT_CNTL/STATUS, vblank and vline, bus-master DMA |
 | `cp_tests`, `cp_wait_tests` | Ring, indirect buffers, microcode RAM, PM4 types, WAIT_UNTIL, scratch writeback |
 | `twod_tests`, `clut_tests`, `hostdata32_tests`, `smalltext_tests` | 2D engine, LOAD_PALETTE, 32 bpp host data scissor, SMALLTEXT headers by microcode build |
+| `trans_blit_tests` | The colour compare's sense: function 4 skips the key |
 | `threed_setup_tests` … `threed_vertex_buffer_tests` (17 functions) | Setup, threads, depth and Z-mask, rectangles, pixel pipe, textures, routes, combine units, AGP textures, mip levels, DXT and tiling, YUV and NPOT textures, planar YUV, perspective, vertex buffers |
 | `tcl_port_tests`, `tcl_draw_tests`, `tcl_clip_tests`, `tcl_guard_tests`, `tcl_fog_tests`, `tcl_light_tests` | TCL memories, transform, clipping, guard band, fog, lighting |
 | `engine_time_tests` | The time the 2D and 3D engines take, the CP hold |

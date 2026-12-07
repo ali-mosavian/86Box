@@ -377,6 +377,7 @@ GUI DMA table after each one (trace).
 | NEXT_CHAR (19h) | glyphs after that empty HOSTDATA_BLT; HOST_PATH_CNTL 0 written outside the ring before each run |
 | SET_SCISSORS (1Eh) | round off-screen icons |
 | LOAD_PALETTE (2Ch) | the source CLUT for 8 bpp uploads |
+| TRANS_BITBLT (9Ch) | copies with the compare off (GMC 52CC36FFh, a source scissor): 3262 in one DxDiag session; a few keyed ones as Catalyst 6.11's (CLR_CMP_CNTL 01000004h) |
 
 At 32 bpp GDI renders the taskbar band and sends it as colour HOSTDATA_BLT uploads (GMC 54CC36F2h, byte-aligned host
 data, GMC_DST_CLIPPING clear) to the tiled desktop, 256 by 15 pixels at most; at 16 bpp GDI writes the band into the
@@ -438,8 +439,10 @@ A4h = FFFFFFFFh, which are in neither the M6 RRG nor `radeon_reg.h` (traces).
 
 ### 2D use
 
-The in-box driver's packets plus TRANS_BITBLT (9Ch, a colour-keyed blit, GMC 02CC36FBh). Indirect buffers are padded
-with NOP (10h) packets of up to 1567 dwords. `ati2dvag` writes DSTCACHE_CTLSTAT at MMIO 1714h (Fh),
+The in-box driver's packets plus TRANS_BITBLT (9Ch, GMC 02CC36FBh) for GDI's transparent blits: CLR_CMP_MSK
+00FFFFFFh written in the ring, then CLR_CMP_CNTL 01000004h with the transparent colour as the source key, so function
+4 skips the key, the reverse of the Rage 128's RRG (traces; [2D chapter](ati-radeon-2d.md#colour-compare)). Indirect
+buffers are padded with NOP (10h) packets of up to 1567 dwords. `ati2dvag` writes DSTCACHE_CTLSTAT at MMIO 1714h (Fh),
 RB2D_DSTCACHE_CTLSTAT's alias, and reads MMIO 3268h (traces).
 
 ### 3D use
@@ -468,6 +471,7 @@ RB2D_DSTCACHE_CTLSTAT's alias, and reads MMIO 3268h (traces).
 | PP_CNTL SCISSOR_ENABLE cleared with a small draw's corner left in RE_TOP_LEFT, the scene drawn after it | 3DMark 2000 Game 2 under the XP in-box driver, Catalyst 6.11 and 6.13.3276 on the 7200, and 7189 on Windows 98 (7200) | traces |
 | Depth clear value at 1C30h | 7189 (only there), Catalyst 6.2 (also 3230h) | traces |
 | Overlay gamma 1.1 and DISP_MERGE_CNTL FF000000h | 7189 | trace |
+| Transparent blits keyed with colour compare function 4 (CLR_CMP_CNTL 01000004h) | XP in-box, Catalyst 6.11 | traces |
 
 The Game 2 trace: PP_CNTL 1032h (SCISSOR_ENABLE) with RE_TOP_LEFT and RE_WIDTH_HEIGHT an 81x81 square, then PP_CNTL
 1030h with RE_TOP_LEFT unchanged and RE_WIDTH_HEIGHT 2FF03FFh (1024x768). If the chip clipped at RE_TOP_LEFT without
@@ -628,6 +632,7 @@ driver's traced behaviour:
 | `irq_tests` | Linux `r100_irq_set` |
 | `cp_tests`, `cp_wait_tests` | Catalyst's CP start; XP's WAIT_CRTC_PFLIP after a ring flip |
 | `twod_tests`, `clut_tests`, `hostdata32_tests`, `smalltext_tests` | the 7189 mip upload at E309F200h with a 16-byte pitch; XP's LOAD_PALETTE + GMC 5CCC14F2h; XP's GMC 54CC36F2h taskbar; SMALLTEXT as Catalyst 6.2 (one header) and 7189 (headers 07080901h/07080109h) send it |
+| `trans_blit_tests` | Catalyst 6.11's keyed TRANS_BITBLT (CLR_CMP_CNTL 01000004h, key 005A7EDCh, mask 00FFFFFFh) |
 | `threed_depth_tests`, `threed_rect_tests`, `threed_pixel_tests` | Z-mask layouts, the 1C30h alias, R100 3FC03FC0h; rectangle corner orders of the 7189, XP and DRM; blend encodings, auxiliary scissors, RE_TOP_LEFT under SCISSOR_ENABLE |
 | `threed_route_tests`, `threed_perspective_tests`, `threed_level_tests`, `threed_dxt_tiled_tests` | Catalyst Quake III's ST_ROUTE, PERSPECTIVE_ENABLE, level tilings and DXT |
 | `threed_bus_texture_tests` | textures outside video memory (XP on the 7200) |

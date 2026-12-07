@@ -1994,6 +1994,48 @@ smalltext_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* TRANS_BITBLT (9Ch) as Catalyst 6.11 sends it on XP (traces): CLR_CMP_MSK
+   00FFFFFFh in a register write, then GMC 02CC36FBh (both pitch-offsets,
+   the destination scissor, no brush, 32 bpp, SRCCOPY from memory) and
+   CLR_CMP_CNTL 01000004h, the transparent colour 005A7EDCh in
+   CLR_CMP_CLR_SRC: a GDI transparent blit. On the R100 function 4 skips
+   the source pixels equal to the key and 5 the others, the Rage 128's
+   reverse (ATI's radeon.h names 4 COMPARE_SRC_NOT_EQUAL; the DDX keys
+   with 4). A row of four pixels, linear, 256 bytes a line, from 200000h
+   to 210000h; the key pixels carry an alpha byte the mask leaves out. */
+static void
+trans_blit_tests(void)
+{
+    static const uint32_t row[4] = { 0xff5a7edc, 0x00123456, 0x805a7edc, 0x00abcdef };
+    uint32_t              blit[] = { 0x00000000 | (0x15cc >> 2), 0x00ffffff,
+                                     0xc00a9c00, 0x02cc36fb, 0x01380800, 0x01380840, 0x00000000, 0x00400040,
+                                     0, 0x005a7edc, 0, 0, 0, (4u << 16) | 1 };
+    uint32_t              want[2][4];
+
+    open_decoded(NULL);
+    harness_ram_alloc();
+    cp_setup();
+    wr(RADEON_CP_CSQ_CNTL, CP_ON);
+    ring_end = 0;
+    memcpy(&dev->svga.vram[0x200000], row, sizeof(row));
+    for (unsigned i = 0; i < 4; i++) {
+        want[0][i] = (i & 1) ? row[i] : 0x11111111; /* function 4: the key skipped */
+        want[1][i] = (i & 1) ? 0x11111111 : row[i]; /* function 5: only the key */
+    }
+    for (unsigned f = 0; f < 2; f++) {
+        int ok;
+
+        memset(&dev->svga.vram[0x210000], 0x11, 16);
+        blit[8] = 0x01000004 + f;
+        cp_put(sizeof(blit) / 4, blit);
+        ok = rd(RADEON_CP_RB_RPTR) == ring_end;
+        for (unsigned i = 0; i < 4; i++)
+            ok &= vram32(0x210000 + i * 4) == want[f][i];
+        CHECK(ok);
+    }
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The 3D engine (vid_ati_radeon_3d.c, vid_ati_radeon_gfx3d.c) as
    Catalyst 6.2 drives it on Windows 98: inline vertices in its OpenGL
    driver's packet 25h and its Direct3D driver's 29h, Z-mask clears in
@@ -3395,6 +3437,7 @@ main(void)
     clut_tests();
     hostdata32_tests();
     smalltext_tests();
+    trans_blit_tests();
     threed_setup_tests();
     threed_threads_tests();
     threed_depth_tests();

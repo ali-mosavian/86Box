@@ -194,6 +194,12 @@ typedef struct ati_2d_chip_t {
     /* A scissor's bottom-right corner lies outside it (the R100), rather
        than inside (the Rage 128). */
     int scissor_exclusive;
+    /* Color compare functions 4 and 5 swapped: 4 draws where the color
+       differs from its key and 5 where it equals it (the R100: ATI's
+       radeon.h names 4 COMPARE_SRC_NOT_EQUAL, and ATI's XP drivers and the
+       DDX key transparent blits with 4), rather than the RRG's way round
+       (the Rage 128, whose Windows 2000 driver keys with 5). */
+    int clr_cmp_4_unequal;
     /* Decodes a SRC_PITCH_OFFSET or DST_PITCH_OFFSET value into the side's
        surface. */
     void (*pitch_offset)(ati_2d_t *e, ati_2d_side_t side, uint32_t val);

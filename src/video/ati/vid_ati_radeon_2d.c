@@ -29,6 +29,14 @@
  *            surface and scissor as an operation uses them, not as the
  *            GMC is written (vid_ati_2d.c, ati_2d_clip).
  *          - A scissor's bottom-right corner lies outside it.
+ *          - Color compare function 4 draws where the color differs from
+ *            its key and 5 where it equals it, the RRG's 4 and 5 swapped.
+ *            ATI's XP drivers (in-box, Catalyst 6.11) send GDI's
+ *            transparent blits as TRANS_BITBLT with CLR_CMP_CNTL
+ *            01000004h and the transparent color as the source key
+ *            (traces); the DDX keys with 4 too, noting the Rage 128's
+ *            documents say otherwise [2], and ATI's radeon.h names 4
+ *            COMPARE_SRC_NOT_EQUAL [4].
  *          - A source CLUT of 256 entries in the destination format
  *            translates an 8 bpp source, source datatype 5 (GMC bit 27
  *            GMC_SRC_DATATYPE2 and GMC_SRC_DATATYPE 1) [1]. It is
@@ -70,10 +78,13 @@
  *              and SRC_TILE (pp. 2-119 to 2-120).
  *
  *          [2] xf86-video-ati, radeon_reg.h and radeon_accelfuncs.c
- *              (RADEONSetClippingRectangle).
+ *              (RADEONSetClippingRectangle, RADEONSetTransparency).
  *
  *          [3] AMD, "Radeon R5xx Acceleration", v1.5, LOAD_PALETTE
  *              (6.2.2.12).
+ *
+ *          [4] Linux, include/video/radeon.h (radeonfb), the CLR_CMP_CNTL
+ *              constants.
  *
  * Authors: Ali Mosavian
  *
@@ -294,6 +305,7 @@ radeon_2d_glyph_headers(ati_2d_t *e)
 static const ati_2d_chip_t radeon_2d_chip = {
     .defaults_at_use   = 1,
     .scissor_exclusive = 1,
+    .clr_cmp_4_unequal = 1,
     .pitch_offset      = radeon_2d_pitch_offset,
     .window            = radeon_2d_window,
     .commit            = radeon_2d_commit,

@@ -13,9 +13,9 @@
  *          polyscanlines, color compare and the ROP3 stage. It runs from
  *          direct register writes and from CCE/CP type-3 packets, and
  *          draws through gfx3d. Where the chips differ (surface layout,
- *          memory reach, the defaults, the scissor, timing) it asks the
- *          chip's ati_2d_chip_t (vid_ati_rage128_2d.c,
- *          vid_ati_radeon_2d.c).
+ *          memory reach, the defaults, the scissor, the color compare's
+ *          functions, timing) it asks the chip's ati_2d_chip_t
+ *          (vid_ati_rage128_2d.c, vid_ati_radeon_2d.c).
  *
  *          Written by skiretic as the Rage 128's engine; moved here and
  *          split from the Rage 128's own blocks (the scaler, the gradient
@@ -132,7 +132,9 @@ ati_2d_bpp(uint32_t dst_datatype)
    Table F-37, p. F-44 / PDF 334: "destPixel = srcPixel XOR
    foregrndColor if srcPixel is equal to" the reference). The reserved
    function codes and CLR_CMP_SRC 3 act as always-draw. The keys are
-   compared under CLR_CMP_MSK cut to the pixel width. */
+   compared under CLR_CMP_MSK cut to the pixel width. A chip with
+   clr_cmp_4_unequal (the R100) swaps functions 4 and 5; setup turns its
+   codes into the RRG's. */
 typedef struct ati_2d_ccmp_t {
     int      src_on, dst_on;
     int      fn_src, fn_dst;
@@ -146,12 +148,20 @@ typedef struct ati_2d_ccmp_t {
    destination comparator can take part. Returns nonzero when a
    comparator that takes part can skip or change a store. */
 static int
+ati_2d_ccmp_fn(const ati_2d_t *e, int fn)
+{
+    if (e->chip->clr_cmp_4_unequal && (fn == 4 || fn == 5))
+        return fn ^ 1;
+    return fn;
+}
+
+static int
 ati_2d_ccmp_setup(const ati_2d_t *e, int has_src, int sbpp, int dbpp,
                   ati_2d_ccmp_t *cc)
 {
     int      sel = (e->clr_cmp_cntl >> 24) & 3;
-    int      fs  = e->clr_cmp_cntl & 7;
-    int      fd  = (e->clr_cmp_cntl >> 8) & 7;
+    int      fs  = ati_2d_ccmp_fn(e, e->clr_cmp_cntl & 7);
+    int      fd  = ati_2d_ccmp_fn(e, (e->clr_cmp_cntl >> 8) & 7);
     uint32_t spm = (sbpp >= 4) ? 0xffffffffu : ((1u << (sbpp * 8)) - 1u);
     uint32_t dpm = (dbpp >= 4) ? 0xffffffffu : ((1u << (dbpp * 8)) - 1u);
 
