@@ -975,7 +975,8 @@ dma_tests(void)
 /* The command processor, set up as Catalyst 6.2's VXD sets it up: the
    ring at E4100000h in the GART window, the read pointer and scratch
    copies at E4000020h and E4000000h. */
-#define RING    0x60000    /* the ring's first page, in system memory */
+#define RING       0x60000    /* the ring's pages, in system memory */
+#define RING_PAGES 4          /* room for a long packet: 4096 dwords */
 #define WB      0x20000    /* the copies' page */
 #define IB      0x22000    /* an indirect buffer's */
 #define CP_ON   0x80000000 /* CSQ_MODE 8: both streams bus master */
@@ -1005,7 +1006,8 @@ cp_setup(void)
     wr(RADEON_MC_AGP_LOCATION, 0x0000ffff);
     put32(PT, WB);
     put32(PT + 8, IB);
-    put32(PT + 0x400, RING);
+    for (uint32_t i = 0; i < RING_PAGES; i++)
+        put32(PT + 0x400 + i * 4, RING + i * 0x1000);
     wr(RADEON_AIC_PT_BASE, PT);
     wr(RADEON_AIC_LO_ADDR, GART_LO);
     wr(RADEON_AIC_HI_ADDR, 0xe7ffffff);
@@ -1346,6 +1348,60 @@ clut_tests(void)
     CHECK(rd(0x1780) == 0x12);
     wr(0x1780, 0x0f);
     CHECK(rd(0x1788) == clut_entry(0x0f) && rd(0x1788) == 0x1234 && rd(0x1788) == 0x5678);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* The XP in-box driver's taskbar at 1024x768x32: GDI renders the band
+   and sends it as 0x94 color host data, byte aligned (GMC 54CC36F2h),
+   to the macro-tiled desktop, 4096 bytes a line. Its GMC leaves
+   GMC_DST_CLIPPING clear, so the default scissor applies, not the one a
+   SET_SCISSORS (1Eh) round an offscreen icon left just before. */
+#define DESK32     0x100000   /* the desktop's video memory offset */
+#define DESKTOP32  0x50380400 /* its DST_PITCH_OFFSET: tiled, 4096 bytes a line */
+#define GMC_HOST32 0x54cc36f2 /* the driver's: host data, byte aligned, ARGB8888, SRCCOPY */
+
+static uint32_t
+desk32(int x, int y)
+{
+    const uint32_t b = (uint32_t) x * 4;
+    uint32_t       v;
+
+    gfx3d_guard_synchronize(dev->lane.guard);
+    memcpy(&v, &dev->svga.vram[DESK32 + (y >> 3) * 4096 * 8 + (b >> 8) * 2048 + (y & 7) * 256 + (b & 255)], 4);
+    return v;
+}
+
+static void
+hostdata32_tests(void)
+{
+    const uint32_t  icon[] = { 0xc0011e00, (0x1e1u << 16) | 0, (0x1eeu << 16) | 0x0c };
+    static uint32_t band[8 + 256 * 15];
+    int             ok;
+
+    open_decoded(NULL);
+    harness_ram_alloc();
+    cp_setup();
+    wr(RADEON_CP_CSQ_CNTL, CP_ON);
+    ring_end = 0;
+
+    cp_put(sizeof(icon) / 4, icon);
+    band[0] = 0xc0009400 | ((uint32_t) (sizeof(band) / 4 - 2) << 16);
+    band[1] = GMC_HOST32;
+    band[2] = DESKTOP32;
+    band[3] = 0;
+    band[4] = 0;
+    band[5] = (738u << 16) | 106;
+    band[6] = (15u << 16) | 256;
+    band[7] = 256 * 15;
+    for (unsigned i = 0; i < 256 * 15; i++)
+        band[8 + i] = 0x003168d5 + i;
+    cp_put(sizeof(band) / 4, band);
+    CHECK(rd(RADEON_CP_RB_RPTR) == ring_end);
+    ok = 1;
+    for (int y = 0; y < 15; y++)
+        for (int x = 0; x < 256; x += 17)
+            ok &= desk32(106 + x, 738 + y) == 0x003168d5 + (uint32_t) (y * 256 + x);
+    CHECK(ok && desk32(105, 738) == 0 && desk32(362, 738) == 0 && desk32(106, 753) == 0);
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -2001,6 +2057,7 @@ main(void)
     cp_wait_tests();
     twod_tests();
     clut_tests();
+    hostdata32_tests();
     threed_setup_tests();
     threed_depth_tests();
     threed_pixel_tests();

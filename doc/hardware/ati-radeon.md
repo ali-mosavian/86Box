@@ -175,7 +175,9 @@ file and the PLL file; a register no table names keeps what is written.
     the macro bit only (SRC_TILE, bit 30).
   - DP_GUI_MASTER_CNTL bits 0 to 3 clear select DEFAULT_PITCH_OFFSET and
     the default scissor (0,0 to DEFAULT_SC_BOTTOM_RIGHT) when the
-    operation runs, not when the GMC is written.
+    operation runs, not when the GMC is written. This holds for every
+    packet, HOSTDATA_BLT's colour upload too: the XP driver's 32 bpp
+    taskbar (below) comes right after a SET_SCISSORS round an icon.
   - A scissor's bottom-right corner is outside it: Catalyst writes
     DEFAULT_SC_BOTTOM_RIGHT 01E00280h for 640x480, and xf86-video-ati's
     RADEONSetClippingRectangle adds 1 to both.
@@ -468,6 +470,10 @@ installed the driver) to shutdown.
   HOSTDATA_BLT (94h), SET_SCISSORS (1Eh) and NEXT_CHAR (19h). Glyphs are
   NEXT_CHAR packets after a HOSTDATA_BLT with no data, which sets up the
   run; before each run it writes HOST_PATH_CNTL 0 outside the ring.
+- At 32 bpp GDI renders the taskbar band and sends it as colour
+  HOSTDATA_BLT uploads (GMC 54CC36F2h, byte-aligned host data, no
+  scissor) to the tiled desktop, 256 by 15 pixels at most. At 16 bpp
+  GDI writes the band straight into the frame buffer.
 - After each batch it flushes RB2D_DSTCACHE_CTLSTAT (Fh), waits with
   WAIT_UNTIL 2D idle and writes a counter to SCRATCH_REG4 as its fence.
 - The shutdown dialog greys the desktop in 16 steps, each a re-upload

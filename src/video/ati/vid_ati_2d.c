@@ -1855,20 +1855,12 @@ pkt3_hostdata_blt(ati_2d_t *e, int cntl, const uint32_t *pl, uint32_t count)
            dwords (linux r128 DRM r128_state.c r128_cce_dispatch_blit),
            the Windows 98 Direct3D driver writes it in pixels, and
            both are shipping drivers, so the count is not used as a
-           length in either unit. Only pixels inside the
-           scissor are read, so the bound is ((rows - 1) * w + px) *
-           bpp over the clipped extent. */
-        int sc_r   = ati_2d_sx14(e->sc_bottom_right);
-        int sc_b   = ati_2d_sx14(e->sc_bottom_right >> 16);
-        int last_x = x + w - 1;
-        int last_y = y + h - 1;
-
-        if (last_x > sc_r)
-            last_x = sc_r;
-        if (last_y > sc_b)
-            last_y = sc_b;
-        if (last_x < x || last_y < y)
-            return 1; /* fully scissored out */
+           length in either unit. The scissor is the op's
+           (ati_2d_clip): on the R100, GMC_DST_CLIPPING clear selects
+           the default one, whatever SC_BOTTOM_RIGHT holds. The XP
+           in-box driver at 32 bpp sends its taskbar this way (GMC
+           54CC36F2h) right after a SET_SCISSORS round an offscreen
+           icon. */
         /* A payload shorter than the clipped geometry is the Windows
            98 Direct3D driver's small-mipmap upload (the size gives
            the 8-pixel tile, the data only the level's real pixels);
