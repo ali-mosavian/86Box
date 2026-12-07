@@ -109,6 +109,14 @@ cursor_pixel(const gfx3d_memory_t *mem, const gfx3d_cursor_t *c, int i, int j, u
                 out |= ((ch > 255) ? 255 : ch) << sh;
             }
             return (d & 0xff000000) | out;
+        case GFX3D_CURSOR_AND_COLOR:
+            v = gfx3d_read_mem(mem, gfx3d_address(&c->buffer, i, j, 4), 4);
+            return (v & 0x80000000) ? (d ^ (v & 0xffffff)) : ((d & 0xff000000) | (v & 0xffffff));
+        case GFX3D_CURSOR_STRAIGHT:
+            v = gfx3d_read_mem(mem, gfx3d_address(&c->buffer, i, j, 4), 4);
+            for (unsigned int sh = 0; sh < 24; sh += 8)
+                out |= ((((v >> sh) & 0xff) * (v >> 24) + ((d >> sh) & 0xff) * (255 - (v >> 24))) / 255) << sh;
+            return (d & 0xff000000) | out;
         case GFX3D_CURSOR_MASKED:
             v = gfx3d_read_mem(mem, gfx3d_address(&c->buffer, i, j, 2), 2);
             for (unsigned int sh = 0; sh < 3; sh++)

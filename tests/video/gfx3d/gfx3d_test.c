@@ -8041,6 +8041,14 @@ ref_cursor_pixel(const gfx3d_cursor_t *c, int i, int j, uint32_t d)
                 out |= ((ch > 255) ? 255 : ch) << sh;
             }
             return (d & 0xff000000) | out;
+        case GFX3D_CURSOR_AND_COLOR:
+            v = scan_load(row + (uint32_t) i * 4, 4);
+            return (v & 0x80000000) ? (d ^ (v & 0xffffff)) : ((d & 0xff000000) | (v & 0xffffff));
+        case GFX3D_CURSOR_STRAIGHT:
+            v = scan_load(row + (uint32_t) i * 4, 4);
+            for (int sh = 0; sh < 24; sh += 8)
+                out |= ((((v >> sh) & 0xff) * (v >> 24) + ((d >> sh) & 0xff) * (255 - (v >> 24))) / 255) << sh;
+            return (d & 0xff000000) | out;
         case GFX3D_CURSOR_MASKED:
             v = scan_load(row + (uint32_t) i * 2, 2);
             for (int sh = 0; sh < 15; sh += 5) {
@@ -8087,7 +8095,7 @@ test_compose_cursor(void)
         c.x_shift = s;
         for (size_t i = 0; i < SCAN; i++)
             scan[i] = (uint8_t) scan_next();
-        c.kind          = (gfx3d_cursor_kind_t) (n % 5);
+        c.kind          = (gfx3d_cursor_kind_t) (n % 7);
         c.inverts       = scan_next() % 2;
         c.widen_repeat  = scan_next() % 2;
         c.nibbles       = (c.kind == GFX3D_CURSOR_PAIRS) && (scan_next() % 2);
@@ -8130,6 +8138,44 @@ test_compose_cursor(void)
             failures++;
         }
     }
+}
+
+/* The ATI Radeon's colour cursors: mode 1 an AND bit over a colour, the screen ANDed and XORed as a Windows colour
+   cursor; mode 3 alpha not premultiplied, rounding down. */
+static void
+test_cursor_and_color_straight(void)
+{
+    static const uint32_t and_color[4] = { 0x00123456, 0x80000000, 0x80ffffff, 0x80104020 };
+    static const uint32_t straight[3]  = { 0x00ffffff, 0xff102030, 0x80ff0000 };
+    gfx3d_memory_t        scan_mem     = { scan, SCAN };
+    gfx3d_cursor_t        c;
+    uint32_t              line[8];
+
+    memset(&c, 0, sizeof(c));
+    c.kind         = GFX3D_CURSOR_AND_COLOR;
+    c.width        = 4;
+    c.height       = 1;
+    c.buffer.pitch = 16;
+    memcpy(scan, and_color, sizeof(and_color));
+    for (int x = 0; x < 8; x++)
+        line[x] = 0x11404040;
+    gfx3d_compose_cursor(&scan_mem, &c, 0, line, 0, 8);
+    CHECK(line[0] == 0x11123456); /* AND 0: the colour */
+    CHECK(line[1] == 0x11404040); /* AND 1, colour 0: the screen */
+    CHECK(line[2] == 0x11bfbfbf); /* AND 1, white: the screen inverted */
+    CHECK(line[3] == 0x11500060); /* AND 1: the colour XORed on */
+    CHECK(line[4] == 0x11404040);
+
+    c.kind         = GFX3D_CURSOR_STRAIGHT;
+    c.width        = 3;
+    c.buffer.pitch = 12;
+    memcpy(scan, straight, sizeof(straight));
+    for (int x = 0; x < 8; x++)
+        line[x] = 0x11404040;
+    gfx3d_compose_cursor(&scan_mem, &c, 0, line, 0, 8);
+    CHECK(line[0] == 0x11404040); /* alpha 0 */
+    CHECK(line[1] == 0x11102030); /* alpha 255 */
+    CHECK(line[2] == 0x119f1f1f); /* (255 * 128 + 64 * 127) / 255, (64 * 127) / 255 */
 }
 
 /* A masked cursor that inverts and widens by repeating bits, at values a RIVA 128 shows: an opaque blue, a red
@@ -9473,6 +9519,7 @@ main(void)
     test_compose_cursor();
     test_cursor_doubled();
     test_cursor_inverts_and_repeats();
+    test_cursor_and_color_straight();
     test_cursor_pairs();
     test_compose_overlay();
     test_compose_frame();

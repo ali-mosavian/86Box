@@ -1540,7 +1540,9 @@ typedef enum gfx3d_cursor_kind_t {
     GFX3D_CURSOR_MASKED,        /* A1R5G5B5: a set alpha bit stores the colour, each channel v * 255 / 31 rounded down */
     GFX3D_CURSOR_AND_XOR,       /* AND and XOR bits: AND 0 stores colors[XOR], AND 1 keeps d (XOR 0) or inverts it */
     GFX3D_CURSOR_PAIRS,         /* 2 bits a pixel, AND the high and XOR the low, as AND_XOR takes them */
-    GFX3D_CURSOR_MASK_SELECT    /* AND_XOR's rows of mask and select bits: mask 1 stores colors[select], 0 keeps d */
+    GFX3D_CURSOR_MASK_SELECT,   /* AND_XOR's rows of mask and select bits: mask 1 stores colors[select], 0 keeps d */
+    GFX3D_CURSOR_AND_COLOR,     /* ARGB8888, bit 31 an AND bit: 0 stores the colour (23:0), 1 XORs it onto d */
+    GFX3D_CURSOR_STRAIGHT       /* ARGB8888, alpha not premultiplied: (c * a + d * (255 - a)) / 255, rounding down */
 } gfx3d_cursor_kind_t;
 
 /* A cursor of width x height pixels at screen pixel (x, y), its rows in buffer: pixels of its kind; AND_XOR and
