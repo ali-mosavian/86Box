@@ -5,7 +5,9 @@
    clock generator's test counter (vid_ati_radeon_clock.c), the memory
    controller's status (vid_ati_radeon_mc.c), the DDC pads
    (vid_ati_radeon_gpio.c), the interrupt block (vid_ati_radeon_irq.c),
-   and the trace. */
+   the engines' address space and the PCI GART (vid_ati_radeon_mc.c,
+   vid_ati_radeon_gart.c), the DMA channels (vid_ati_radeon_dma.c), and
+   the trace. */
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -25,6 +27,8 @@ extern void (*harness_pci_write)(int func, int addr, int len, uint8_t val, void 
 extern int harness_cfg_memory_mb;
 extern int harness_io_count(uint16_t port);
 extern int harness_irq_level;
+extern uint8_t *ram;
+extern void     harness_ram_alloc(void);
 
 extern const device_t ati_radeon7000_pci_device;
 
@@ -451,6 +455,128 @@ irq_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+static void
+put32(uint32_t phys, uint32_t v)
+{
+    memcpy(&ram[phys], &v, 4);
+}
+
+/* The engines' address space as Catalyst 6.2's VXD lays it out: video
+   memory at E0000000h, a PCI GART window at E4000000h, and the bus
+   elsewhere. */
+#define FB_LOC   0xe3ffe000
+#define GART_LO  0xe4000000
+#define PT       0x10000 /* the page table, in system memory */
+#define DMA_GUI  RADEON_DMA_GUI_TABLE_ADDR
+#define DMA_VID  RADEON_DMA_VID_TABLE_ADDR
+#define EOL      0x80000000
+#define INTDIS   0x40000000
+#define DAS_DAIC 0x28000000
+#define SWAP32   (2u << 22)
+
+static void
+address_space_tests(void)
+{
+    uint8_t b[4];
+
+    open_decoded(NULL);
+    harness_ram_alloc();
+
+    /* Each window's start reads 0 in bits 5:0 and its top 1. */
+    CHECK(rd(RADEON_MC_FB_LOCATION) == 0x003f0000 && rd(RADEON_MC_AGP_LOCATION) == 0x003f0000);
+    wr(RADEON_MC_FB_LOCATION, 0xffffffff);
+    CHECK(rd(RADEON_MC_FB_LOCATION) == 0xffffffc0);
+    wr(RADEON_MC_FB_LOCATION, FB_LOC);
+    wr(RADEON_MC_AGP_LOCATION, 0x0000ffff); /* no AGP window */
+    CHECK(rd(RADEON_MC_FB_LOCATION) == FB_LOC);
+
+    /* Video memory in its window, repeating past the 32 MB fitted. */
+    dev->svga.vram[0x40] = 0x5a;
+    radeon_mc_read(dev, 0xe0000040, b, 1);
+    CHECK(b[0] == 0x5a);
+    radeon_mc_read(dev, 0xe2000040, b, 1);
+    CHECK(b[0] == 0x5a);
+
+    /* The GART: two pages, the second elsewhere. */
+    put32(PT, 0x20000);
+    put32(PT + 4, 0x30000);
+    ram[0x20ffc] = 0x11;
+    ram[0x30000] = 0x22;
+    wr(RADEON_AIC_PT_BASE, PT);
+    wr(RADEON_AIC_LO_ADDR, GART_LO);
+    wr(RADEON_AIC_HI_ADDR, 0xe7ffffff);
+    CHECK(rd(RADEON_AIC_HI_ADDR) == 0xe7fff000 && !rd(RADEON_AIC_STAT));
+    radeon_mc_read(dev, GART_LO + 0xffc, b, 1); /* off: the bus, untranslated */
+    CHECK(b[0] == 0xff);
+    wr(RADEON_AIC_CNTL, 3);
+    radeon_mc_read(dev, GART_LO + 0xffc, b, 4);
+    radeon_mc_read(dev, GART_LO + 0x1000, &b[1], 1);
+    CHECK(b[0] == 0x11 && b[1] == 0x22);
+    CHECK(rd(RADEON_AIC_STAT) == 1 && rd(RADEON_AIC_TLB_ADDR) == GART_LO + 0x1000 && rd(RADEON_AIC_TLB_DATA) == 0x30000);
+
+    /* DIS_OUT_OF_PCI_GART_ACCESS: the bus outside the window is gone. */
+    ram[0x40000] = 0x33;
+    radeon_mc_read(dev, 0x40000, b, 1);
+    CHECK(b[0] == 0);
+    wr(RADEON_AIC_CNTL, 1);
+    radeon_mc_read(dev, 0x40000, b, 1);
+    CHECK(b[0] == 0x33);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* The DMA channels: idle, each reports its queue's depth, as Catalyst
+   6.2's VXD waits for; a table runs to its EOL and raises the channel's
+   interrupt. */
+static void
+dma_tests(void)
+{
+    open_decoded(NULL);
+    harness_ram_alloc();
+    CHECK((rd(DMA_GUI + RADEON_DMA_STATUS) & 0x1f) == 2 && (rd(DMA_VID + RADEON_DMA_STATUS) & 0x1f) == 8);
+
+    wr(RADEON_MC_FB_LOCATION, FB_LOC);
+    wr(RADEON_MC_AGP_LOCATION, 0x0000ffff);
+    put32(PT, 0x20000);
+    put32(PT + 4, 0x30000);
+    wr(RADEON_AIC_PT_BASE, PT);
+    wr(RADEON_AIC_LO_ADDR, GART_LO);
+    wr(RADEON_AIC_HI_ADDR, 0xe7ffffff);
+    wr(RADEON_AIC_CNTL, 1);
+    for (unsigned i = 0; i < 32; i++)
+        ram[(i < 16) ? (0x20ff0 + i) : (0x30000 + i - 16)] = (uint8_t) (0x80 + i);
+
+    /* System memory through the GART, across its page, to video memory;
+       then four dwords to one register, each swapped end for end. */
+    put32(0x40000, GART_LO + 0xff0);
+    put32(0x40004, 0xe0000100);
+    put32(0x40008, 32);
+    put32(0x40010, 0x50000);
+    put32(0x40014, RADEON_BIOS_0_SCRATCH);
+    put32(0x40018, EOL | DAS_DAIC | SWAP32 | 16);
+    put32(0x50000, 0x11223344);
+    put32(0x5000c, 0xaabbccdd);
+    wr(RADEON_GEN_INT_CNTL, RADEON_INT_GUIDMA);
+    wr(DMA_GUI, 0x40000);
+    for (unsigned i = 0; i < 32; i++)
+        CHECK(dev->svga.vram[0x100 + i] == (uint8_t) (0x80 + i));
+    CHECK(rd(RADEON_BIOS_0_SCRATCH) == 0xddccbbaa);
+    CHECK((rd(RADEON_GEN_INT_STATUS) & RADEON_INT_GUIDMA) && harness_irq_level);
+    CHECK(rd(DMA_GUI + RADEON_DMA_SRC_ADDR) == 0x50010 && rd(DMA_GUI + RADEON_DMA_DST_ADDR) == RADEON_BIOS_0_SCRATCH);
+    CHECK(rd(DMA_GUI + RADEON_DMA_COMMAND) == (EOL | DAS_DAIC | SWAP32) && rd(DMA_GUI + RADEON_DMA_ACT_DSCRPTR) == 0x40010);
+    CHECK(rd(DMA_GUI + RADEON_DMA_STATUS) == 0x00000002);
+    wr(RADEON_GEN_INT_STATUS, RADEON_INT_GUIDMA);
+
+    /* INTDIS: the video channel's table ends quietly. */
+    put32(0x40020, 0x50000);
+    put32(0x40024, 0xe0000200);
+    put32(0x40028, EOL | INTDIS | 4);
+    wr(DMA_VID, 0x40020);
+    CHECK(dev->svga.vram[0x200] == 0x44 && !(rd(RADEON_GEN_INT_STATUS) & RADEON_INT_VIDDMA));
+    CHECK(rd(DMA_VID + RADEON_DMA_STATUS) == 0x00000008);
+    wr(RADEON_GEN_INT_CNTL, 0);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* Under BOX_VIDEO_TRACE each access is a line; video memory only with
    "fb" in it. */
 static void
@@ -493,6 +619,8 @@ main(void)
     clock_tests();
     memory_tests();
     irq_tests();
+    address_space_tests();
+    dma_tests();
     trace_tests();
     printf("ATI Radeon 7000 PCI: %u failures\n", failures);
     return failures != 0;

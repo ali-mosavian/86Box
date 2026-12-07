@@ -35,12 +35,13 @@ static const struct {
     int         digits;
     int         indexed; /* an index space of dwords: the index, then the byte */
 } paths[ATI_TRACE_PATHS] = {
-    [ATI_TRACE_MMIO]  = { "MMIO",  "off",   4, 0 },
-    [ATI_TRACE_IO]    = { "IO",    "off",   2, 0 },
-    [ATI_TRACE_INDEX] = { "INDEX", "off",   8, 0 },
-    [ATI_TRACE_PLL]   = { "PLL",   "index", 2, 1 },
-    [ATI_TRACE_VGA]   = { "VGA",   "port",  3, 0 },
-    [ATI_TRACE_FB]    = { "FB",    "addr",  8, 0 },
+    [ATI_TRACE_MMIO]   = { "MMIO",   "off",   4, 0 },
+    [ATI_TRACE_IO]     = { "IO",     "off",   2, 0 },
+    [ATI_TRACE_INDEX]  = { "INDEX",  "off",   8, 0 },
+    [ATI_TRACE_PLL]    = { "PLL",    "index", 2, 1 },
+    [ATI_TRACE_VGA]    = { "VGA",    "port",  3, 0 },
+    [ATI_TRACE_FB]     = { "FB",     "addr",  8, 0 },
+    [ATI_TRACE_ENGINE] = { "ENGINE", "off",   4, 0 },
 };
 
 /* A loop still running is reported each time its count reaches another

@@ -66,7 +66,24 @@
 #define RADEON_CONFIG_MEMSIZE_EMBEDDED 0x0114
 #define RADEON_HOST_PATH_CNTL          0x0130
 #define RADEON_TEST_DEBUG_MUX    0x0124
+#define RADEON_MC_FB_LOCATION          0x0148
+#define RADEON_MC_AGP_LOCATION         0x014c
 #define RADEON_MC_STATUS         0x0150
+#define RADEON_AIC_CNTL                0x01d0 /* the PCI GART, to AIC_TLB_DATA */
+#define RADEON_AIC_STAT                0x01d4
+#define RADEON_AIC_PT_BASE             0x01d8
+#define RADEON_AIC_LO_ADDR             0x01dc
+#define RADEON_AIC_HI_ADDR             0x01e0
+#define RADEON_AIC_TLB_ADDR            0x01e4
+#define RADEON_AIC_TLB_DATA            0x01e8
+#define RADEON_DMA_GUI_TABLE_ADDR      0x0780 /* the GUI DMA channel's registers */
+#define RADEON_DMA_VID_TABLE_ADDR      0x07a0 /* the video DMA channel's, alike */
+#define RADEON_DMA_SRC_ADDR            0x04   /* a channel's registers from its TABLE_ADDR */
+#define RADEON_DMA_DST_ADDR            0x08
+#define RADEON_DMA_COMMAND             0x0c
+#define RADEON_DMA_STATUS              0x10
+#define RADEON_DMA_ACT_DSCRPTR         0x14
+#define RADEON_DMA_CHANNELS            2
 
 /* PLL registers, by index (M6 RRG: CLKIND). */
 #define RADEON_PLL_TEST_CNTL     0x13
@@ -100,7 +117,9 @@
 #define RADEON_INT_VSYNC    0x00000004 /* CRTC_VSYNC_STAT */
 #define RADEON_INT_GUI_IDLE 0x00080000 /* GUI_IDLE_STAT */
 #define RADEON_INT_SW       0x02000000 /* SW_INT */
-#define RADEON_INT_EVENTS   0x7a080eff /* every event bit: [7:0], [11:9], 19, 25, [30:27] */
+#define RADEON_INT_GUIDMA   0x40000000 /* GUIDMA_STAT */
+#define RADEON_INT_VIDDMA   0x80000000 /* VIDDMA_STAT */
+#define RADEON_INT_EVENTS   0xfa080eff /* every event bit: [7:0], [11:9], 19, 25, [31:27] */
 
 /* A chip of the family: what its registers report. */
 typedef struct radeon_chip_t {
@@ -130,6 +149,14 @@ typedef struct radeon_t {
     uint32_t int_status; /* GEN_INT_STATUS's latched events (vid_ati_radeon_irq.c) */
     uint8_t  irq_state;  /* INTA as pci_set_irq last drove it */
 
+    uint32_t gart_tlb[2];  /* AIC_TLB_ADDR and _DATA: the last page translated (vid_ati_radeon_gart.c) */
+    uint8_t  gart_tlb_vld; /* AIC_STAT.AIC_TLB_VLD: they hold one */
+
+    struct {
+        uint32_t src, dst, command, act; /* the last descriptor run, as it ended */
+        uint32_t tables;                 /* tables queued since reset */
+    } dma[RADEON_DMA_CHANNELS];          /* vid_ati_radeon_dma.c */
+
     uint8_t  pci_slot;
     uint32_t io_mapped; /* the I/O BAR's base while it decodes; 0: none */
     uint32_t vram_size;
@@ -143,8 +170,27 @@ extern const ati_regs_table_t radeon_clock_regs;
 extern const ati_regs_table_t radeon_clock_pll;
 void                          radeon_clock_reset(radeon_t *dev);
 
-/* vid_ati_radeon_mc.c: the memory controller's registers. */
+/* vid_ati_radeon_mc.c: the memory controller's registers, and the
+   chip's memory address space as its engines reach it: video memory in
+   MC_FB_LOCATION's window, the rest on the bus through the PCI GART. */
 extern const ati_regs_table_t radeon_mc_regs;
+void                          radeon_mc_read(radeon_t *dev, uint32_t addr, uint8_t *buf, uint32_t len);
+void                          radeon_mc_write(radeon_t *dev, uint32_t addr, const uint8_t *buf, uint32_t len);
+
+/* vid_ati_radeon_gart.c: the PCI GART. A bus address the engines reach,
+   as the GART passes it on: */
+typedef enum radeon_gart_route_t {
+    RADEON_GART_PASS,      /* untranslated, onto the bus */
+    RADEON_GART_TRANSLATE, /* a page of system memory */
+    RADEON_GART_DISCARD    /* outside its window, which it discards */
+} radeon_gart_route_t;
+extern const ati_regs_table_t radeon_gart_regs;
+radeon_gart_route_t           radeon_gart_translate(radeon_t *dev, uint32_t addr, uint32_t *phys);
+void                          radeon_gart_reset(radeon_t *dev);
+
+/* vid_ati_radeon_dma.c: the GUI and video DMA channels. */
+extern const ati_regs_table_t radeon_dma_regs;
+void                          radeon_dma_reset(radeon_t *dev);
 
 /* vid_ati_radeon_gpio.c: the GPIO pads, an I2C bus on each pin pair,
    the monitor's EDID on the pair at monitor_pad. */

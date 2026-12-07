@@ -8,8 +8,9 @@ stores    src/video/ati/vid_ati_mach64_mem.c     15
 stores    src/video/ati/vid_ati_mach64_vga.c     1
 stores    src/video/ati/vid_ati_rage128.c        5
 stores    src/video/ati/vid_ati_radeon.c         1
-# the bus master's copies, and the Rage 128's tiled copies and staged surfaces written back
+# the bus master's copies, the Radeon engines' writes, and the Rage 128's tiled copies and staged surfaces written back
 stores    src/video/ati/vid_ati_bm.c             1
+stores    src/video/ati/vid_ati_radeon_mc.c      1
 stores    src/video/ati/vid_ati_mach64_bm.c      1
 stores    src/video/ati/vid_ati_rage128_mem.c    1
 # a reset's clear

@@ -78,6 +78,22 @@ file and the PLL file; a register no table names keeps what is written.
   until the BIOS writes the size it found; Linux and X take 0 to mean the
   BIOS has not run. BIOS_0_SCRATCH to BIOS_7_SCRATCH keep what is
   written.
+- **Interrupts.** GEN_INT_STATUS latches each block's event and a write
+  of 1 acknowledges it; GEN_INT_CNTL enables events onto INTA bit for
+  bit. GUI_IDLE reads 1 from reset.
+- **Engine address space.** The DMA channels and the command processor
+  reach video memory through MC_FB_LOCATION's window, which repeats past
+  the memory fitted. Every other address goes to the bus through the PCI
+  GART (AIC_*): a page table in system memory maps AIC_LO_ADDR to
+  AIC_HI_ADDR, and AIC_CNTL bit 1 discards addresses outside it. The
+  AGP window reaches nothing on the PCI board.
+- **DMA channels.** The GUI channel (780h) and the video channel (7A0h)
+  run a table of four-dword descriptors (source, destination, command,
+  reserved) as soon as its address is written. Then they raise GUIDMA or
+  VIDDMA, unless the last descriptor sets INTDIS. Idle, DTAQ_AVAIL reads 2 on
+  the GUI channel and 8 on the video channel, the values ATI's driver
+  waits for. The descriptor layout follows the channel's registers and
+  the Rage 128's bus master; no trace has shown a table yet.
 
 ## Driver behaviour
 
@@ -121,3 +137,30 @@ i440BX board.
 - It reads the monitor's EDID by bit-banging GPIO_DVI_DDC, not
   GPIO_VGA_DDC.
 - The system BIOS sets modes 3 and 12h only; POST makes no VBE call.
+
+### Windows 98, Catalyst 6.2 (C5_30314.INF)
+
+Traced from boot to the desktop on the Radeon 7000 PCI, with RE of
+ATI2VXAG.VXD (the mini-VDD) and ATI2I9AG.DLL (the display driver).
+
+- The driver refuses 16 colours. ENABLE asks VDD for the display
+  configuration (VDD PM API function 85h, a DISPLAYINFO). It fails when
+  diBpp is below 8 (RE: ATI2I9AG seg 2 02F6h) or when the mini-VDD did not
+  load. Windows then reports "There is a problem with your display
+  settings". After installation Windows is still at the VGA driver's 16
+  colours, so the first boot shows this error until Colors is set to 256
+  and the machine restarts. Real boards behave the same.
+- The VXD checks a board id on AMCGPIO: it writes 0 to AMCGPIO_A_MIR and
+  FFFFFFFFh to AMCGPIO_Y_MIR, then compares Y's low byte with 5Ah.
+- The VXD maps video memory at E0000000h (MC_FB_LOCATION E3FFE000h,
+  DISPLAY_BASE_ADDR and DISPLAY2_BASE_ADDR E0000000h). It maps a PCI GART
+  window at E4000000h to E7FFFFFFh, with its page table in system memory
+  and AIC_CNTL set to 2 and then 3.
+- It puts the command processor's ring at E4100000h, the read pointer's
+  copy at E4000020h and the scratch registers' copy at E4000000h, all in
+  the GART window. It programs the eight SURFACE ranges.
+- Before starting the engines it waits for both DMA channels to be idle:
+  DTAQ_AVAIL 2 on DMA_GUI_STATUS and 8 on DMA_VID_STATUS. The registry
+  value EnableUseGUIForVIDDMA (key MMLIB) moves video DMA to the GUI
+  channel. On an R100 (5144h), but not an RV100 or M6, it then also
+  waits for A10h bits 15:0 to read 3333h.

@@ -254,12 +254,13 @@ int ati_pci_caps_write(const ati_pci_caps_t *caps, uint8_t *regs, int addr, uint
    access with the guest's CS:EIP. A loop of up to ATI_TRACE_LOOP accesses
    that repeats is shown twice, then counted. */
 typedef enum ati_trace_path_t {
-    ATI_TRACE_MMIO,  /* the register aperture */
-    ATI_TRACE_IO,    /* the I/O BAR */
-    ATI_TRACE_INDEX, /* a register through MM_INDEX and MM_DATA */
-    ATI_TRACE_PLL,   /* a PLL register through CLOCK_CNTL_INDEX and _DATA */
-    ATI_TRACE_VGA,   /* the legacy VGA ports */
-    ATI_TRACE_FB,    /* video memory */
+    ATI_TRACE_MMIO,   /* the register aperture */
+    ATI_TRACE_IO,     /* the I/O BAR */
+    ATI_TRACE_INDEX,  /* a register through MM_INDEX and MM_DATA */
+    ATI_TRACE_PLL,    /* a PLL register through CLOCK_CNTL_INDEX and _DATA */
+    ATI_TRACE_VGA,    /* the legacy VGA ports */
+    ATI_TRACE_FB,     /* video memory */
+    ATI_TRACE_ENGINE, /* a register reached by the chip's own engines */
     ATI_TRACE_PATHS
 } ati_trace_path_t;
 

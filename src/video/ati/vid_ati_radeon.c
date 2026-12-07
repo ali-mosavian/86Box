@@ -345,7 +345,7 @@ static const ati_regs_table_t radeon_bus_regs = {
 
 /* The register file and the PLL file, each block's table. */
 static const ati_regs_table_t *const radeon_reg_tables[] = { &radeon_bus_regs, &radeon_clock_regs, &radeon_mc_regs, &radeon_gpio_regs,
-                                                             &radeon_irq_regs };
+                                                             &radeon_irq_regs, &radeon_gart_regs, &radeon_dma_regs };
 static const ati_regs_table_t *const radeon_pll_tables[] = { &radeon_clock_pll };
 
 /* ------------------------------------------------------------------ */
@@ -598,6 +598,8 @@ radeon_reset(void *priv)
     radeon_clock_reset(dev);
     radeon_gpio_reset(dev);
     radeon_irq_reset(dev);
+    radeon_gart_reset(dev);
+    radeon_dma_reset(dev);
 }
 
 static void *

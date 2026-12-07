@@ -7,7 +7,8 @@
  *          This file is part of the 86Box distribution.
  *
  *          ATI Radeon R100 family: the memory controller, as far as
- *          traces have shown it.
+ *          traces have shown it, and the chip's memory address space as
+ *          its engines reach it.
  *
  *          MC_STATUS: the video BIOS's memory init script waits for
  *          MEM_PWRUP_COMPL_A and _B after each SDRAM reset (RE: Radeon
@@ -17,11 +18,20 @@
  *          the controller is always powered up and idle: 7, the value
  *          boards read when idle.
  *
+ *          The engines (the DMA channels, the command processor) address
+ *          a 32-bit space. MC_FB_LOCATION places video memory in it and
+ *          MC_AGP_LOCATION the AGP aperture, each a window of whole 64 KB
+ *          units [1]. Every other address goes out on the bus, through
+ *          the PCI GART (vid_ati_radeon_gart.c). Video memory repeats
+ *          through a window larger than the memory fitted. The PCI boards
+ *          have no AGP bus, so the AGP window reaches nothing: reads
+ *          return 0 and writes are lost (modeled).
+ *
  *          Relevant literature:
  *
  *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
- *              RRG-216M6-00-01OEM Rev 0.01, August 2000: MC_STATUS
- *              (p. 2-76).
+ *              RRG-216M6-00-01OEM Rev 0.01, August 2000: MC_FB_LOCATION
+ *              and MC_AGP_LOCATION (p. 2-74), MC_STATUS (p. 2-76).
  *
  *          [2] Register dumps of Radeon 7000 boards (linux-hardware.org
  *              probes): MC_STATUS 7 when idle.
@@ -32,9 +42,11 @@
  */
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 #include <wchar.h>
 #include <86box/86box.h>
 #include <86box/device.h>
+#include <86box/dma.h>
 #include <86box/mem.h>
 #include <86box/rom.h>
 #include <86box/timer.h>
@@ -46,9 +58,114 @@
 #define MEM_PWRUP_COMPL_B 0x00000002
 #define MC_IDLE           0x00000004
 
+/* A window's start and top, each the 16 high bits of an address; bits
+   5:0 of the start read 0 and of the top 1, a 4 MB alignment [1]. */
+#define WINDOW_RW    0xffc0ffc0
+#define WINDOW_RESET 0x003f0000
+
 /* MC_STATUS is read only [1]. */
 static const ati_regs_def_t mc_defs[] = {
-    { RADEON_MC_STATUS, MEM_PWRUP_COMPL_A | MEM_PWRUP_COMPL_B | MC_IDLE, 0 },
+    { RADEON_MC_FB_LOCATION,  WINDOW_RESET,                                    WINDOW_RW },
+    { RADEON_MC_AGP_LOCATION, WINDOW_RESET,                                    WINDOW_RW },
+    { RADEON_MC_STATUS,       MEM_PWRUP_COMPL_A | MEM_PWRUP_COMPL_B | MC_IDLE, 0         },
 };
 
 const ati_regs_table_t radeon_mc_regs = { NULL, 0, mc_defs, sizeof(mc_defs) / sizeof(mc_defs[0]) };
+
+/* Where an address goes, and how many of the bytes from it go there. */
+typedef enum mc_target_t {
+    MC_VRAM,   /* video memory, at *to */
+    MC_SYSTEM, /* the bus, at *to */
+    MC_NONE    /* nothing */
+} mc_target_t;
+
+/* The bytes of the window at loc from addr on; 0: addr is outside it. */
+static uint32_t
+window_left(uint32_t loc, uint32_t addr)
+{
+    const uint32_t start = loc << 16;
+    const uint32_t top   = loc | 0xffff;
+
+    if ((start > top) || (addr < start) || (addr > top))
+        return 0;
+    return top - addr + 1;
+}
+
+static mc_target_t
+mc_route(radeon_t *dev, uint32_t addr, uint32_t len, uint32_t *to, uint32_t *run)
+{
+    uint32_t left = window_left(ati_regs_stored(&dev->regs, RADEON_MC_FB_LOCATION), addr);
+
+    if (left) {
+        *to  = (addr - (ati_regs_stored(&dev->regs, RADEON_MC_FB_LOCATION) << 16)) & dev->vram_mask;
+        left = MIN(left, dev->vram_mask + 1 - *to);
+    } else if ((left = window_left(ati_regs_stored(&dev->regs, RADEON_MC_AGP_LOCATION), addr)) != 0) {
+        *run = MIN(len, left);
+        return MC_NONE;
+    } else {
+        /* A page at a time: the GART maps each on its own. */
+        left = 0x1000 - (addr & 0xfff);
+        switch (radeon_gart_translate(dev, addr, to)) {
+            case RADEON_GART_TRANSLATE:
+                break;
+            case RADEON_GART_PASS:
+                *to = addr;
+                break;
+            default:
+                *run = MIN(len, left);
+                return MC_NONE;
+        }
+        *run = MIN(len, left);
+        return MC_SYSTEM;
+    }
+    *run = MIN(len, left);
+    return MC_VRAM;
+}
+
+void
+radeon_mc_read(radeon_t *dev, uint32_t addr, uint8_t *buf, uint32_t len)
+{
+    while (len) {
+        uint32_t to;
+        uint32_t run;
+
+        switch (mc_route(dev, addr, len, &to, &run)) {
+            case MC_VRAM:
+                memcpy(buf, &dev->svga.vram[to], run);
+                break;
+            case MC_SYSTEM:
+                dma_bm_read(to, buf, run, 4);
+                break;
+            default:
+                memset(buf, 0, run);
+                break;
+        }
+        addr += run;
+        buf += run;
+        len -= run;
+    }
+}
+
+void
+radeon_mc_write(radeon_t *dev, uint32_t addr, const uint8_t *buf, uint32_t len)
+{
+    while (len) {
+        uint32_t to;
+        uint32_t run;
+
+        switch (mc_route(dev, addr, len, &to, &run)) {
+            case MC_VRAM:
+                memcpy(&dev->svga.vram[to], buf, run);
+                ati_mark_changed(&dev->svga, dev->vram_mask, to, run);
+                break;
+            case MC_SYSTEM:
+                dma_bm_write(to, buf, run, 4);
+                break;
+            default:
+                break;
+        }
+        addr += run;
+        buf += run;
+        len -= run;
+    }
+}
