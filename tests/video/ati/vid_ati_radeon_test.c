@@ -171,7 +171,9 @@ config_tests(void)
    02B0h with 66 MHz, the AGP block at 58h first in the list with x1, x2
    and x4 and SBA, power management after it, and a 512 KB register
    aperture, the register file repeating through it. Its memory
-   controller's AGP window reaches the bus at AGP_BASE. */
+   controller's AGP window reaches the bus at AGP_BASE. Its chip is the
+   retail board's: CFG_ATI_REV_ID 3 under PCI revision 0, which ATI's
+   7189 drivers name "Radeon"; A13 (2) they name "Radeon LE". */
 static void
 r100_agp_tests(void)
 {
@@ -192,6 +194,7 @@ r100_agp_tests(void)
     CHECK(dev->mmio_mapping.enable && dev->mmio_mapping.size == 0x80000);
     wr(RADEON_BIOS_0_SCRATCH, 0x1234);
     CHECK(dev->mmio_mapping.read_l(REGS + 0x48000 + RADEON_BIOS_0_SCRATCH, dev) == 0x1234);
+    CHECK((rd(RADEON_CONFIG_CNTL) >> RADEON_CFG_ATI_REV_SHIFT & 0xf) == 3);
 
     harness_ram_alloc();
     ram[0x50010] = 0x77;

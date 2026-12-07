@@ -15,9 +15,10 @@ and video memory accesses as well when the value contains `fb`.
 The 7200 is the board as R100 AGP boards show it in lspci: STATUS 02B0h,
 the AGP block (x1, x2, x4) first in the capability list at 58h, and a
 512 KB register aperture through which the register file repeats. No
-R100 register dump is public, so its CONFIG_CNTL revision, A13, is
-modelled. The R100's TCL transforms and clips (see the 3D engine); the
-RV100 has none.
+R100 register dump is public; its CONFIG_CNTL revision is 3, the one
+ATI's 7189 drivers name as the retail Radeon (A13, 2, they call the
+LE; see the 7189 driver). The R100's TCL transforms and clips (see the
+3D engine); the RV100 has none.
 
 ## Supplied ROMs
 
@@ -583,9 +584,11 @@ Traced from boot on the Radeon 7200 AGP.
   "Radeon" plus a suffix chosen by a revision the display driver
   passes it (escape 7): below 3 " Prototype", 3 " LE", 4 none, above 4
   " SE"; then " DDR" or " SDR". From 3 up it also takes a different
-  packet path (a type-3 NOP, C00A1000h, ahead of the state). The
-  modelled A13 makes it report "Radeon LE DDR": how a real retail board
-  reaches 4 is not known (disassembly of the 7189 ICD).
+  packet path (a type-3 NOP, C00A1000h, ahead of the state). The VXD
+  (ATI2VXAG.VXD, table at 7F60h) makes that revision from PCI revision
+  << 8 | CFG_ATI_REV_ID, the nearest entry at or below: 0 to 3 give 1
+  to 4, 100h gives 5. With PCI revision 0, A13 (2) reads "Radeon LE
+  DDR" and 3 "Radeon DDR" (disassembly of the 7189 VXD and ICD).
 
 ### Windows XP SP3, in-box driver
 
