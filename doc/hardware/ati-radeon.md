@@ -793,6 +793,19 @@ DRI2", GL 1.3).
 - Each packet is followed by a one-dword NOP (10h) holding its
   relocation index, which the kernel leaves in the stream (780386).
 - The demo ends at 1260 frames, 38.0 fps, traced or not.
+- On the Radeon 7000 PCI (RV100, "... (RV100 5159) ... NO-TCL DRI2") Mesa
+  transforms the vertices itself: every draw is 23h with VF_CNTL 164h
+  (a triangle list walked as a vertex list, Radeon mode, no
+  TCL_ENABLE), formats 80000089h, 80000189h with ST1 and 80000008h. It
+  writes the TCL state anyway (4.1 M dwords at 2000h-2FFFh).
+- Timedemos at 640x480x16 (job `g-radeon-qe`): Quake III 31.5 fps on
+  the 7000, 38.0 on the 7200; Enemy Territory 17.3 and 23.3.
+- Mesa leaves GL_DITHER on: RB3D_CNTL 9107h (blend, plane mask,
+  DITHER_ENABLE, Z, RGB565). A blended pixel is dithered again, so
+  Enemy Territory's crosshair, whose texels outside its lines have
+  alpha 0, lifts the light sky behind it a step in the dither's
+  pattern, as ATI's Radeon SDK note on dithering describes for blended
+  pixels.
 - Composite at 16 bpp on the Radeon 7000 PCI, no window manager: the
   server redirects glxgears' depth-32 window itself. Each update is a 2D
   copy (GMC 12CC36F3h) of the GL buffer into the window's pixmap, then
