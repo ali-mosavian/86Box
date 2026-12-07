@@ -2,7 +2,7 @@
 
 [Overview](ati-radeon.md) · [Bus and memory](ati-radeon-bus.md) · [Display](ati-radeon-display.md) ·
 [CP](ati-radeon-cp.md) · [2D](ati-radeon-2d.md) · [3D](ati-radeon-3d.md) · [TCL](ati-radeon-tcl.md) ·
-Drivers · [Validation](ati-radeon-validation.md)
+Drivers · [Validation](ati-radeon-validation.md) · [Glossary](ati-radeon-glossary.md)
 
 This chapter records, per driver and OS, how each driver programs the Radeon 7000 PCI (RV100) and the Radeon 7200
 AGP (R100): the order it writes the chip in, the packets and formats it sends, how it waits, what it probes and what

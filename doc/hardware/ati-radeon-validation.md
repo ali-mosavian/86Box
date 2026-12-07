@@ -2,7 +2,7 @@
 
 [Overview](ati-radeon.md) · [Bus and memory](ati-radeon-bus.md) · [Display](ati-radeon-display.md) ·
 [CP](ati-radeon-cp.md) · [2D](ati-radeon-2d.md) · [3D](ati-radeon-3d.md) · [TCL](ati-radeon-tcl.md) ·
-[Drivers](ati-radeon-drivers.md) · Validation
+[Drivers](ati-radeon-drivers.md) · Validation · [Glossary](ati-radeon-glossary.md)
 
 This page lists how the model is checked: the unit tests, the driver traces the chapters are built on, and every
 guest, driver and workload run with its result. The boards are the Radeon 7000 PCI (RV100, `ati_radeon7000_pci`)

@@ -2,7 +2,7 @@
 
 [Overview](ati-radeon.md) · [Bus and memory](ati-radeon-bus.md) · [Display](ati-radeon-display.md) ·
 [CP](ati-radeon-cp.md) · 2D · [3D](ati-radeon-3d.md) · [TCL](ati-radeon-tcl.md) ·
-[Drivers](ati-radeon-drivers.md) · [Validation](ati-radeon-validation.md)
+[Drivers](ati-radeon-drivers.md) · [Validation](ati-radeon-validation.md) · [Glossary](ati-radeon-glossary.md)
 
 The 2D engine fills rectangles, copies them, expands one-bit bitmaps to colour, draws lines and writes pixels the host
 supplies. It is the Rage 128's GUI engine with four R100 changes: surfaces are byte addresses and byte pitches, the

@@ -2,7 +2,7 @@
 
 [Overview](ati-radeon.md) · Bus and memory · [Display](ati-radeon-display.md) · [CP](ati-radeon-cp.md) ·
 [2D](ati-radeon-2d.md) · [3D](ati-radeon-3d.md) · [TCL](ati-radeon-tcl.md) · [Drivers](ati-radeon-drivers.md) ·
-[Validation](ati-radeon-validation.md)
+[Validation](ati-radeon-validation.md) · [Glossary](ati-radeon-glossary.md)
 
 This chapter covers what sits between the host and the R100's engines: PCI and AGP configuration space, the three
 BARs and the expansion ROM, the register aperture and its windows (the I/O BAR, MM_INDEX, the configuration mirror),

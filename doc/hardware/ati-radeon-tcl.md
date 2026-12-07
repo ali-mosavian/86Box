@@ -2,7 +2,7 @@
 
 [Overview](ati-radeon.md) · [Bus and memory](ati-radeon-bus.md) · [Display](ati-radeon-display.md) ·
 [CP](ati-radeon-cp.md) · [2D](ati-radeon-2d.md) · [3D](ati-radeon-3d.md) · TCL ·
-[Drivers](ati-radeon-drivers.md) · [Validation](ati-radeon-validation.md)
+[Drivers](ati-radeon-drivers.md) · [Validation](ati-radeon-validation.md) · [Glossary](ati-radeon-glossary.md)
 
 The TCL (ATI's "Charisma Engine", whitepaper and Hot3D 2000) is the R100's fixed-function vertex processor. It sits
 between the vertex fetcher and the setup engine and works only on draws that ask for it. For each vertex it multiplies

@@ -2,7 +2,7 @@
 
 Overview · [Bus and memory](ati-radeon-bus.md) · [Display](ati-radeon-display.md) · [CP](ati-radeon-cp.md) ·
 [2D](ati-radeon-2d.md) · [3D](ati-radeon-3d.md) · [TCL](ati-radeon-tcl.md) · [Drivers](ati-radeon-drivers.md) ·
-[Validation](ati-radeon-validation.md)
+[Validation](ati-radeon-validation.md) · [Glossary](ati-radeon-glossary.md)
 
 These pages document the ATI Radeon R100 family: the R100 (Radeon DDR, later Radeon 7200, PCI `1002:5144`) and the
 RV100 (Radeon VE, later Radeon 7000, `1002:5159`). A reader who knows PCI, MMIO, DMA, interrupts and VGA, but has
@@ -96,6 +96,7 @@ TRW is [The Retro Web](https://theretroweb.com/). Notes:
 | [TCL](ati-radeon-tcl.md) | The R100's transform, lighting and clipping engine: ports, vector and scalar memory, arithmetic |
 | [Drivers](ati-radeon-drivers.md) | Per OS and driver: identification, init, submission, 2D and 3D use, synchronisation, bugs, speed |
 | [Validation](ati-radeon-validation.md) | Unit tests, traced drivers and workloads, the driver and workload matrix with scores |
+| [Glossary](ati-radeon-glossary.md) | Every term and abbreviation, A to Z, with the chapter that explains it |
 
 The Rage 128 shares the 2D engine, the OV0 scaler and the PM4 packet format; [its page](ati-rage128.md) lists what
 differs, and each R100 chapter notes the differences in a line.

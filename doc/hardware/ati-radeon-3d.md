@@ -2,7 +2,7 @@
 
 [Overview](ati-radeon.md) · [Bus and memory](ati-radeon-bus.md) · [Display](ati-radeon-display.md) ·
 [CP](ati-radeon-cp.md) · [2D](ati-radeon-2d.md) · 3D · [TCL](ati-radeon-tcl.md) ·
-[Drivers](ati-radeon-drivers.md) · [Validation](ati-radeon-validation.md)
+[Drivers](ati-radeon-drivers.md) · [Validation](ati-radeon-validation.md) · [Glossary](ati-radeon-glossary.md)
 
 The 3D engine takes vertices from draw packets, sets them up (divide by W, viewport, snap, cull, shade), rasterizes
 points, lines, triangles and rectangles inside a clip window, samples up to three textures per fragment, combines

@@ -2,7 +2,7 @@
 
 [Overview](ati-radeon.md) · [Bus and memory](ati-radeon-bus.md) · [Display](ati-radeon-display.md) · CP ·
 [2D](ati-radeon-2d.md) · [3D](ati-radeon-3d.md) · [TCL](ati-radeon-tcl.md) · [Drivers](ati-radeon-drivers.md) ·
-[Validation](ati-radeon-validation.md)
+[Validation](ati-radeon-validation.md) · [Glossary](ati-radeon-glossary.md)
 
 The command processor (CP) lets a driver feed the engines without writing their registers itself. The host writes
 PM4 packets into a ring buffer in memory and moves a write pointer. The CP fetches the packets by bus mastering,

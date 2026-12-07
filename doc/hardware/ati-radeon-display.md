@@ -2,7 +2,7 @@
 
 [Overview](ati-radeon.md) · [Bus and memory](ati-radeon-bus.md) · Display · [CP](ati-radeon-cp.md) ·
 [2D](ati-radeon-2d.md) · [3D](ati-radeon-3d.md) · [TCL](ati-radeon-tcl.md) · [Drivers](ati-radeon-drivers.md) ·
-[Validation](ati-radeon-validation.md)
+[Validation](ati-radeon-validation.md) · [Glossary](ati-radeon-glossary.md)
 
 This chapter covers everything between a frame in video memory and the VGA connector of the Radeon 7200 AGP (R100)
 and Radeon 7000 PCI (RV100): VGA compatibility, the primary CRTC and its scanout, the DAC and palette, the hardware
