@@ -20,6 +20,7 @@ add_library(ati OBJECT
     vid_ati_palette.c
     vid_ati_cursor.c
     vid_ati_i2c.c
+    vid_ati_i2c_master.c
     vid_ati_idct.c
     vid_ati_lane.c
     vid_ati_pci.c
@@ -94,6 +95,7 @@ add_library(radeon OBJECT
     vid_ati_radeon_gart.c
     vid_ati_radeon_gfx3d.c
     vid_ati_radeon_gpio.c
+    vid_ati_radeon_i2c.c
     vid_ati_radeon_irq.c
     vid_ati_radeon_mc.c
     vid_ati_radeon_surface.c

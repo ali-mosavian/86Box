@@ -16931,14 +16931,14 @@ vectors_i2c909(rage128_t *dev)
        byte and one stop; the receive ends with DONE and the first
        I2C_DATA read returns the byte the slave sent */
     memset(&i2c909_slave, 0, sizeof(i2c909_slave));
-    i2c_sethandler(dev->mm_i2c, 0x38, 1, i2c909_slave_start, i2c909_slave_read,
+    i2c_sethandler(dev->mm_i2c.bus, 0x38, 1, i2c909_slave_start, i2c909_slave_read,
                    i2c909_slave_write, i2c909_slave_stop, NULL);
     i2c909_set1(dev, 0x70, 0x5c);
     a = i2c909_rl(dev, I2C909_CNTL_0);
     i2c909_get1(dev, 0x71);
     b  = i2c909_rl(dev, I2C909_CNTL_0);
     r0 = i2c909_rb(dev, I2C909_DATA);
-    i2c_removehandler(dev->mm_i2c, 0x38, 1, i2c909_slave_start, i2c909_slave_read,
+    i2c_removehandler(dev->mm_i2c.bus, 0x38, 1, i2c909_slave_start, i2c909_slave_read,
                       i2c909_slave_write, i2c909_slave_stop, NULL);
     printf("i2c 909: slave %08x %08x data %02x starts %d writes %d last %02x stops %d\n", a, b, r0,
            i2c909_slave.starts, i2c909_slave.writes, i2c909_slave.last, i2c909_slave.stops);
@@ -16955,7 +16955,7 @@ vectors_i2c909(rage128_t *dev)
        the bus, so its address byte and the byte received follow the
        transmit's two entries in the buffer */
     memset(&i2c909_slave, 0, sizeof(i2c909_slave));
-    i2c_sethandler(dev->mm_i2c, 0x38, 1, i2c909_slave_start, i2c909_slave_read,
+    i2c_sethandler(dev->mm_i2c.bus, 0x38, 1, i2c909_slave_start, i2c909_slave_read,
                    i2c909_slave_write, i2c909_slave_stop, NULL);
     i2c909_wl(dev, I2C909_CNTL_0, 0x00000027);
     i2c909_wl(dev, I2C909_DATA, 0x70);
@@ -16989,7 +16989,7 @@ vectors_i2c909(rage128_t *dev)
     r1 = i2c909_rb(dev, I2C909_CNTL_0 + 1);
     i2c909_wb(dev, I2C909_CNTL_0 + 1, (uint8_t) ((r1 & 0xe7) | 0x18));
     a = i2c909_rl(dev, I2C909_CNTL_0);
-    i2c_removehandler(dev->mm_i2c, 0x38, 1, i2c909_slave_start, i2c909_slave_read,
+    i2c_removehandler(dev->mm_i2c.bus, 0x38, 1, i2c909_slave_start, i2c909_slave_read,
                       i2c909_slave_write, i2c909_slave_stop, NULL);
     printf("i2c 909: abort with a slave addressed %08x stops %u then %d\n", a, c,
            i2c909_slave.stops);
@@ -17046,15 +17046,15 @@ vectors_i2c909_maxx(void)
 static uint32_t
 i2c920_want(uint32_t added, uint32_t status)
 {
-    uint32_t kept = I2C920_CLEAR & RAGE128_I2C_CNTL_0_LATCH;
+    uint32_t kept = I2C920_CLEAR & ATI_I2C_CNTL_0_LATCH;
 
-    return ((kept | added) & RAGE128_I2C_CNTL_0_LATCH) | status;
+    return ((kept | added) & ATI_I2C_CNTL_0_LATCH) | status;
 }
 
 static uint32_t
 i2c920_send(rage128_t *dev, const uint8_t *bytes, uint32_t n)
 {
-    const uint32_t go = RAGE128_I2C_GO | RAGE128_I2C_STOP | RAGE128_I2C_START;
+    const uint32_t go = ATI_I2C_GO | ATI_I2C_STOP | ATI_I2C_START;
 
     i2c909_wl(dev, I2C909_CNTL_0, I2C920_CLEAR);
     i2c909_wl(dev, I2C909_CNTL_1, I2C920_CNTL1 | (n - 1));
@@ -17069,7 +17069,7 @@ i2c920_send(rage128_t *dev, const uint8_t *bytes, uint32_t n)
 static uint32_t
 i2c920_recv(rage128_t *dev, uint8_t addr, uint32_t n)
 {
-    const uint32_t go = RAGE128_I2C_GO | RAGE128_I2C_RECEIVE | RAGE128_I2C_STOP | RAGE128_I2C_START;
+    const uint32_t go = ATI_I2C_GO | ATI_I2C_RECEIVE | ATI_I2C_STOP | ATI_I2C_START;
 
     i2c909_wl(dev, I2C909_CNTL_0, I2C920_CLEAR);
     i2c909_wl(dev, I2C909_CNTL_1, I2C920_CNTL1 | n);
@@ -17105,11 +17105,11 @@ vectors_i2c920_maxx(void)
     static const uint8_t ctl_only[] = { 0x98, 0x00 };
     static const uint8_t below[]    = { 0x96, 0x40, 0x7f };
     static const uint8_t above[]    = { 0x9a, 0x40, 0x7f };
-    const uint32_t       tx         = RAGE128_I2C_GO | RAGE128_I2C_STOP | RAGE128_I2C_START;
-    const uint32_t       rx         = tx | RAGE128_I2C_RECEIVE;
-    const uint32_t       tx_done    = i2c920_want(tx, RAGE128_I2C_DONE);
-    const uint32_t       tx_nack    = i2c920_want(tx, RAGE128_I2C_NACK);
-    const uint32_t       rx_done    = i2c920_want(rx, RAGE128_I2C_DONE);
+    const uint32_t       tx         = ATI_I2C_GO | ATI_I2C_STOP | ATI_I2C_START;
+    const uint32_t       rx         = tx | ATI_I2C_RECEIVE;
+    const uint32_t       tx_done    = i2c920_want(tx, ATI_I2C_DONE);
+    const uint32_t       tx_nack    = i2c920_want(tx, ATI_I2C_NACK);
+    const uint32_t       rx_done    = i2c920_want(rx, ATI_I2C_DONE);
     r128_maxx_t         *maxx       = maxx_init(&ati_rage128_maxx_device);
     rage128_t           *a          = maxx->chip[MAXX_A];
     rage128_t           *b          = maxx->chip[MAXX_B];
@@ -17293,7 +17293,7 @@ vectors_i2c920_single(rage128_t *dev)
     static const uint8_t dac_7f[] = { 0x98, 0x40, 0x7f };
 
     check32("i2c: a single card has nothing at 0x98", i2c920_send(dev, dac_7f, sizeof(dac_7f)),
-            i2c920_want(RAGE128_I2C_GO | RAGE128_I2C_STOP | RAGE128_I2C_START, RAGE128_I2C_NACK));
+            i2c920_want(ATI_I2C_GO | ATI_I2C_STOP | ATI_I2C_START, ATI_I2C_NACK));
 }
 
 static void

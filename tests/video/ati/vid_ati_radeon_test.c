@@ -4,7 +4,8 @@
    and configuration windows, video memory mirrored across BAR0, the
    clock generator's test counter (vid_ati_radeon_clock.c), the memory
    controller's status (vid_ati_radeon_mc.c), the DDC pads
-   (vid_ati_radeon_gpio.c), the interrupt block (vid_ati_radeon_irq.c),
+   (vid_ati_radeon_gpio.c), the multimedia I2C master
+   (vid_ati_i2c_master.c), the interrupt block (vid_ati_radeon_irq.c),
    the engines' address space and the PCI GART (vid_ati_radeon_mc.c,
    vid_ati_radeon_gart.c), the host apertures' surfaces
    (vid_ati_radeon_surface.c), the DMA channels (vid_ati_radeon_dma.c), the
@@ -17,6 +18,7 @@
 #include <string.h>
 #include <wchar.h>
 #include <86box/86box.h>
+#include <86box/i2c.h>
 #include <86box/pci.h>
 #include "../../../src/video/ati/vid_ati_radeon_3d.h"
 #include <86box/vid_svga_render.h>
@@ -632,6 +634,79 @@ later_line(int y, int cursor)
         svga->hwcursor_draw(svga, y + svga->y_add);
     }
     svga->hwcursor_on = 0;
+}
+
+static uint8_t
+rd8(uint32_t off)
+{
+    return dev->mmio_mapping.read_b(REGS + off, dev);
+}
+
+static void
+wr8(uint32_t off, uint8_t val)
+{
+    dev->mmio_mapping.write_b(REGS + off, val, dev);
+}
+
+#define I2C_CNTL_0 0x0090
+#define I2C_CNTL_1 0x0094
+#define I2C_DATA   0x0098
+#define I2C_DONE   0x00000001
+#define I2C_NACK   0x00000002
+#define I2C_START  0x00000100
+#define I2C_STOP   0x00000200
+#define I2C_RECV   0x00000400
+#define I2C_GO     0x00001000
+#define I2C_EN     0x00020000
+
+/* The multimedia I2C master at 90h (vid_ati_i2c_master.c). */
+static void
+i2c_tests(void)
+{
+    uint8_t rom[256];
+    void   *eeprom;
+
+    open_board(NULL);
+
+    /* ATI 4.13.7189's miniVDD on the 7200 (trace): it enables the
+       engine, clears the status with a soft reset, then aborts with
+       ABORT|GO in byte 1 and polls that byte until GO falls. */
+    wr8(I2C_CNTL_1 + 2, 0x03);
+    wr8(I2C_CNTL_1 + 2, 0x02);
+    wr8(I2C_CNTL_0, 0xa7);
+    CHECK(!(rd8(I2C_CNTL_0) & 0x07));
+    wr8(I2C_CNTL_0, 0xa0);
+    wr8(I2C_CNTL_0 + 1, 0x18);
+    CHECK(!(rd8(I2C_CNTL_0 + 1) & (I2C_GO >> 8)));
+
+    /* Nothing answers on the board's bus: the address byte is not
+       acknowledged. */
+    wr(I2C_CNTL_0, 0x27);
+    wr(I2C_DATA, 0xa0);
+    wr(I2C_DATA, 0x00);
+    wr(I2C_CNTL_1, I2C_EN | (1 << 8) | 1);
+    wr(I2C_CNTL_0, I2C_GO | I2C_START | I2C_STOP);
+    CHECK((rd(I2C_CNTL_0) & (I2C_GO | I2C_DONE | I2C_NACK)) == I2C_NACK);
+
+    /* A part on the bus answers: a random read of two bytes at 10h. */
+    for (unsigned i = 0; i < sizeof(rom); i++)
+        rom[i] = (uint8_t) (i ^ 0x5a);
+    eeprom = i2c_eeprom_init(dev->mm_i2c.bus, 0x50, rom, sizeof(rom), 0);
+    wr(I2C_CNTL_0, 0x27);
+    wr(I2C_DATA, 0xa0);
+    wr(I2C_DATA, 0x10);
+    wr(I2C_CNTL_1, I2C_EN | (1 << 8) | 1);
+    wr(I2C_CNTL_0, I2C_GO | I2C_START);
+    CHECK((rd(I2C_CNTL_0) & (I2C_GO | I2C_DONE | I2C_NACK)) == I2C_DONE);
+    wr(I2C_CNTL_0, 0x27);
+    wr(I2C_DATA, 0xa1);
+    wr(I2C_CNTL_1, I2C_EN | (1 << 8) | 2);
+    wr(I2C_CNTL_0, I2C_GO | I2C_START | I2C_STOP | I2C_RECV);
+    CHECK((rd(I2C_CNTL_0) & (I2C_GO | I2C_DONE | I2C_NACK)) == I2C_DONE);
+    CHECK(rd8(I2C_DATA) == (0x10 ^ 0x5a));
+    CHECK(rd8(I2C_DATA) == (0x11 ^ 0x5a));
+    i2c_eeprom_close(eeprom);
+    ati_radeon7000_pci_device.close(dev);
 }
 
 /* The primary display as Catalyst 6.2's Windows 98 driver sets its
@@ -2044,6 +2119,7 @@ main(void)
     register_tests();
     config_block_tests();
     ddc_tests();
+    i2c_tests();
     clock_tests();
     ppll_tests();
     clk_pwrmgt_tests();

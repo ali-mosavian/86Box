@@ -18,6 +18,7 @@
 
 #include <stdint.h>
 #include <86box/gfx3d.h>
+#include <86box/thread.h>
 
 struct svga_t;
 
@@ -222,6 +223,50 @@ void ati_i2c_release(ati_i2c_t *i2c);
    when a byte is not acknowledged. */
 int ati_i2c_transfer(ati_i2c_t *i2c, void *bus, int start, int stop, int receive, unsigned int naddr,
                      unsigned int ndata);
+
+/* vid_ati_i2c_master.c: the hardware-assisted I2C master behind
+   I2C_CNTL_0, I2C_CNTL_1 and I2C_DATA, laid out alike on the Rage 128 and
+   the Radeon R100 family. The chip places the three registers and routes
+   the interrupt. */
+#define ATI_I2C_DONE          (1u << 0)
+#define ATI_I2C_NACK          (1u << 1)
+#define ATI_I2C_HALT          (1u << 2)
+#define ATI_I2C_STATUS        (ATI_I2C_DONE | ATI_I2C_NACK | ATI_I2C_HALT)
+#define ATI_I2C_SOFT_RST      (1u << 5)
+#define ATI_I2C_START         (1u << 8)
+#define ATI_I2C_STOP          (1u << 9)
+#define ATI_I2C_RECEIVE       (1u << 10)
+#define ATI_I2C_ABORT         (1u << 11)
+#define ATI_I2C_GO            (1u << 12)
+#define ATI_I2C_CNTL_0_LATCH  0xffff0fc0 /* DRIVE_EN to ABORT, I2C_PRESCALE */
+#define ATI_I2C_DATA_COUNT(v) ((v) & 0xf)
+#define ATI_I2C_ADDR_COUNT(v) (((v) >> 8) & 0x7)
+#define ATI_I2C_EN            (1u << 17)
+#define ATI_I2C_CNTL_1_MASK   0xff03070f /* counts, I2C_SEL, I2C_EN, I2C_TIME_LIMIT */
+
+/* The registers in address order, a dword apart. */
+typedef enum ati_i2c_reg_t {
+    ATI_I2C_CNTL_0,
+    ATI_I2C_CNTL_1,
+    ATI_I2C_DATA
+} ati_i2c_reg_t;
+
+typedef struct ati_i2c_master_t {
+    uint32_t  cntl_0;
+    uint32_t  cntl_1;
+    ati_i2c_t engine; /* the buffer and the slave a transfer left addressed */
+    void     *bus;    /* the master's own bus, apart from the DDC pads */
+    mutex_t  *mtx;    /* every field changes under it */
+} ati_i2c_master_t;
+
+void ati_i2c_master_init(ati_i2c_master_t *m, const char *bus_name);
+void ati_i2c_master_close(ati_i2c_master_t *m);
+/* Every register to 0 and the buffer emptied. */
+void     ati_i2c_master_reset(ati_i2c_master_t *m);
+uint32_t ati_i2c_master_read(ati_i2c_master_t *m, ati_i2c_reg_t reg);
+/* A write of val's lanes in mask; 1 when it ended a transfer in a way
+   that raises I2C_INT. */
+int ati_i2c_master_write(ati_i2c_master_t *m, ati_i2c_reg_t reg, uint32_t val, uint32_t mask);
 
 /* vid_ati_pci.c: the PCI capability list, an AGP block followed by a power
    management block. Where each sits is the chip's: the Rage Pro and the

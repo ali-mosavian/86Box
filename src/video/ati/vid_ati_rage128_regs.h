@@ -299,33 +299,14 @@
 #define RAGE128_AMCGPIO_EN       0x01a8
 #define RAGE128_AMCGPIO_PINS     0x03ffffff
 
-/* Hardware-assisted I2C master (vid_ati_rage128_i2c.c). The RRG lists
-   the group and its 16-entry buffer (RRG: Multimedia Registers, p. 2-3 /
-   PDF 13) and corrects the I2C_DATA address to 0x0098 (RRG: XPLL_CNTL,
-   p. B-5 / PDF 319, the address corrections), but has no field pages.
-   The fields come from the RAGE 128 Register Reference Supplement,
-   Multimedia Registers, pages I2C_CNTL_0, I2C_CNTL_1 and I2C_DATA, all
-   [RW] with every field 0 at reset. I2C_DONE, I2C_NACK and I2C_HALT are
-   status bits that a written 1 clears; I2C_PRESCALE is N in [31:24] and M
-   in [23:16]. */
-#define RAGE128_I2C_CNTL_0        0x0090
-#define RAGE128_I2C_CNTL_1        0x0094
-#define RAGE128_I2C_DATA          0x0098
-#define RAGE128_I2C_DONE          (1u << 0)
-#define RAGE128_I2C_NACK          (1u << 1)
-#define RAGE128_I2C_HALT          (1u << 2)
-#define RAGE128_I2C_STATUS        (RAGE128_I2C_DONE | RAGE128_I2C_NACK | RAGE128_I2C_HALT)
-#define RAGE128_I2C_SOFT_RST      (1u << 5)
-#define RAGE128_I2C_START         (1u << 8)
-#define RAGE128_I2C_STOP          (1u << 9)
-#define RAGE128_I2C_RECEIVE       (1u << 10)
-#define RAGE128_I2C_ABORT         (1u << 11)
-#define RAGE128_I2C_GO            (1u << 12)
-#define RAGE128_I2C_CNTL_0_LATCH  0xffff0fc0 /* DRIVE_EN to ABORT, I2C_PRESCALE */
-#define RAGE128_I2C_DATA_COUNT(v) ((v) & 0xf)
-#define RAGE128_I2C_ADDR_COUNT(v) (((v) >> 8) & 0x7)
-#define RAGE128_I2C_EN            (1u << 17)
-#define RAGE128_I2C_CNTL_1_MASK   0xff03070f /* counts, I2C_SEL, I2C_EN, I2C_TIME_LIMIT */
+/* Hardware-assisted I2C master (vid_ati_rage128_i2c.c, its fields in
+   vid_ati.h). The RRG lists the group and its 16-entry buffer (RRG:
+   Multimedia Registers, p. 2-3 / PDF 13) and corrects the I2C_DATA
+   address to 0x0098 (RRG: XPLL_CNTL, p. B-5 / PDF 319, the address
+   corrections), but has no field pages. */
+#define RAGE128_I2C_CNTL_0 0x0090
+#define RAGE128_I2C_CNTL_1 0x0094
+#define RAGE128_I2C_DATA   0x0098
 
 /* VIP host port (vid_ati_rage128_vip.c), the master of the VESA Video
    Interface Port bus (GCS: Video Interface Port (VIP), p. 4-10 / PDF 58).

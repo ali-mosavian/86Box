@@ -917,15 +917,9 @@ typedef struct rage128_t {
     void (*amcgpio_notify)(struct rage128_t *dev, void *priv);
     void *amcgpio_priv;
 
-    /* Hardware-assisted I2C master (vid_ati_rage128_i2c.c). Every field
-       is read and written under i2c_mtx: a ring packet can write these
-       registers from the CCE thread while the CPU polls them. mm_i2c is
-       the master's own bus, separate from the DDC bus in i2c above. */
-    uint32_t  i2c_cntl_0;
-    uint32_t  i2c_cntl_1;
-    ati_i2c_t i2c_engine; /* the buffer and the slave a transfer left addressed (vid_ati_i2c.c) */
-    void     *mm_i2c;
-    mutex_t *i2c_mtx;
+    /* Hardware-assisted I2C master (vid_ati_i2c_master.c), on its own
+       bus, separate from the DDC bus in i2c above. */
+    ati_i2c_master_t mm_i2c;
 
     /* VIP host port (vid_ati_rage128_vip.c). Every field is read and
        written under vip_mtx, for the same reason as the I2C master's.

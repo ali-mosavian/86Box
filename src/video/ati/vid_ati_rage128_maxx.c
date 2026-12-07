@@ -316,10 +316,10 @@ maxx_pcf8591_attach(r128_maxx_t *maxx, int attach)
 {
     rage128_t *b = maxx->chip[MAXX_B];
 
-    thread_wait_mutex(b->i2c_mtx);
-    i2c_handler(attach, b->mm_i2c, MAXX_PCF8591_ADDR, 1, maxx_pcf8591_start, maxx_pcf8591_read,
+    thread_wait_mutex(b->mm_i2c.mtx);
+    i2c_handler(attach, b->mm_i2c.bus, MAXX_PCF8591_ADDR, 1, maxx_pcf8591_start, maxx_pcf8591_read,
                 maxx_pcf8591_write, NULL, &maxx->pcf8591);
-    thread_release_mutex(b->i2c_mtx);
+    thread_release_mutex(b->mm_i2c.mtx);
 }
 
 static int

@@ -125,6 +125,15 @@ file and the PLL file; a register no table names keeps what is written.
 - **Interrupts.** GEN_INT_STATUS latches each block's event and a write
   of 1 acknowledges it; GEN_INT_CNTL enables events onto INTA bit for
   bit. GUI_IDLE reads 1 from reset.
+- **Multimedia I2C master.** I2C_CNTL_0, I2C_CNTL_1 and I2C_DATA at
+  90h to 98h are the Rage 128's master, shared code
+  (`vid_ati_i2c_master.c`). The M6 guide's DVI copy of the block has the
+  same fields, I2C_ADDR_COUNT in [10:8], and XFree86 programs it there on
+  the R100 and RV100 (0x010, bits 7:4, from the RV200 on). A transfer
+  runs whole at the I2C_GO write, so I2C_GO reads 0; ABORT stops the bus.
+  The master has a bus of its own with nothing on it: every address byte
+  gets I2C_NACK. GEN_INT_STATUS has no bit for it. The DVI copy at 2E0h
+  is not modelled; no trace touches it.
 - **Engine address space.** The DMA channels and the command processor
   reach video memory through MC_FB_LOCATION's window, which repeats past
   the memory fitted. Every other address goes to the bus through the PCI
@@ -451,6 +460,16 @@ ATI2VXAG.VXD (the mini-VDD) and ATI2I9AG.DLL (the display driver).
   38038h then 78038h, asks for the update with PPLL_REF_DIV 8005h, and
   polls PPLL_REF_DIV until bit 15 reads 0. Bit 15 of its PPLL_DIV_3
   writes asks too. 27 MHz × 38h / 5 / 12 is 25.2 MHz.
+
+### Windows 98, ATI 4.13.7189 (Radeon 7200 AGP)
+
+Traced from boot on the Radeon 7200 AGP.
+
+- At start-up the miniVDD stops the multimedia I2C bus: byte writes of
+  I2C_CNTL_1+2 03h then 02h (I2C_SEL and I2C_EN, then I2C_EN alone),
+  I2C_CNTL_0 A7h (status cleared, soft reset), A0h, then I2C_CNTL_0+1
+  18h (I2C_ABORT and I2C_GO). It then polls I2C_CNTL_0+1 until I2C_GO
+  reads 0, with no time-out: without the master the boot hangs there.
 
 ### Windows XP SP3, in-box driver
 

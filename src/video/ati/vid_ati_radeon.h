@@ -218,6 +218,8 @@ typedef struct radeon_t {
     void *ddc_bus[RADEON_GPIO_PADS]; /* an I2C bus per pad pair (vid_ati_radeon_gpio.c) */
     void *ddc;                       /* the monitor's EDID on one of them */
 
+    ati_i2c_master_t mm_i2c; /* the multimedia I2C master at 90h (vid_ati_radeon_i2c.c) */
+
     uint32_t int_status; /* GEN_INT_STATUS's latched events (vid_ati_radeon_irq.c) */
     uint8_t  irq_state;  /* INTA as pci_set_irq last drove it */
 
@@ -444,6 +446,13 @@ extern const ati_regs_table_t radeon_gpio_regs;
 void                          radeon_gpio_init(radeon_t *dev, uint32_t monitor_pad);
 void                          radeon_gpio_reset(radeon_t *dev);
 void                          radeon_gpio_close(radeon_t *dev);
+
+/* vid_ati_radeon_i2c.c: the multimedia I2C master's registers, on a bus
+   of its own. */
+extern const ati_regs_table_t radeon_i2c_regs;
+void                          radeon_i2c_init(radeon_t *dev);
+void                          radeon_i2c_reset(radeon_t *dev);
+void                          radeon_i2c_close(radeon_t *dev);
 
 /* vid_ati_radeon_irq.c: GEN_INT_CNTL and GEN_INT_STATUS, and INTA. */
 extern const ati_regs_table_t radeon_irq_regs;

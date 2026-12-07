@@ -200,7 +200,7 @@ endforeach()
 # The card as a whole: every file of the Mach64, against stand-ins for the
 # 86Box services it calls.
 file(GLOB MACH64_CARD_SOURCES ../../../src/video/ati/vid_ati_*.c)
-list(FILTER MACH64_CARD_SOURCES EXCLUDE REGEX "vid_ati_(rage128|radeon)") # the Rage 128 and the Radeon are cards of their own
+list(FILTER MACH64_CARD_SOURCES EXCLUDE REGEX "vid_ati_(rage128|radeon|i2c_master)") # the Rage 128 and the Radeon are cards of their own, with their I2C master
 add_executable(mach64_card_tests
     vid_ati_mach64_card_test.c
     vid_ati_mach64_card_host.c
@@ -279,6 +279,7 @@ add_executable(ati_radeon_tests
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_gart.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_gfx3d.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_gpio.c
+    ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_i2c.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_irq.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_mc.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_surface.c
@@ -288,6 +289,8 @@ add_executable(ati_radeon_tests
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_cursor.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_pm4.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_frame.c
+    ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_i2c.c
+    ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_i2c_master.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_lane.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_palette.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_pci.c
