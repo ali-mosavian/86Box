@@ -840,6 +840,30 @@ TEST_F(DeviceStrip, DropReachesInsertOfADriveThatTakesIt)
     EXPECT_EQ(inserted.count(), 1);
 }
 
+/* A drop goes to the button under the pointer as the drag left it, wide
+   with "Drop to insert", though the button narrows as the drag ends */
+TEST_F(DeviceStrip, ADropLandsOnTheWideButtonUnderThePointer)
+{
+    open();
+    QSignalSpy inserted(devices, &StaticDevices::inserted);
+    QMimeData  data;
+    data.setUrls({ QUrl(QStringLiteral("file:///images/GAME.BIN")) });
+    QQuickItem *a = button(QStringLiteral("A: DISK1.IMG"));
+    ASSERT_NE(a, nullptr);
+    const QPoint    start = middleOf(a);
+    QDragEnterEvent enter(start, Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(window, &enter);
+    QDragMoveEvent move(start, Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(window, &move);
+    settle();
+    a = button(QStringLiteral("A: Drop to insert GAME.BIN"));
+    ASSERT_NE(a, nullptr);
+
+    EXPECT_TRUE(dropAt(a->mapToScene(QPointF(a->width() - 6, a->height() / 2)).toPoint(), data));
+    ASSERT_EQ(inserted.count(), 1);
+    EXPECT_EQ(inserted.at(0).at(0).toInt(), 0);
+}
+
 /* A file dropped on no drive in particular goes to a drive that takes it
    as an image of its own before one that reads it only as a plain dump: a
    .bin goes to the CD, though B: is empty. Dropped on A:, it goes there. */

@@ -663,13 +663,15 @@ Rectangle {
             strip.dragged = ""
         }
         onDropped: drop => {
+            // The button under the pointer while the drag has it wide;
+            // ending the drag narrows it
+            const slot = lane.childAt(drop.x, drop.y)
             strip.tipsHeldAt = mapToItem(null, drop.x, drop.y)
             strip.dragged = ""
             // A drop may say it holds files and name none, when the
             // program it came from has gone
             if (drop.urls.length === 0)
                 return
-            const slot = lane.childAt(drop.x, drop.y)
             const row = slot && slot.index !== undefined && strip.devices.accepts(slot.index, drop.urls[0]) ? slot.index
                       : strip.driveFor(drop.urls[0])
             const done = drop.urls.length > 1 ? strip.dropSet(row, drop.urls)
