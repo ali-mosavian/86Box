@@ -34,13 +34,14 @@
  *          (CRTC_VSTAT_MODE) are modelled as the one at vertical sync.
  *
  *          The cursor is 64x64: in mode 0 rows of 64 AND then 64 XOR
- *          bits, in mode 2 premultiplied ARGB8888 rows of 256 bytes [1],
- *          from DISPLAY_BASE_ADDR + CUR_OFFSET, behind CUR_LOCK
- *          (vid_ati_cursor.c), which holds CRTC_CUR_EN too. Its colour
- *          AND mode 1 and unmultiplied mode 3 have no gfx3d cursor yet
- *          and show nothing. CUR_VERT_OFF shortens it, CUR_HORZ_OFF
- *          skips columns; the drivers move CUR_OFFSET down the skipped
- *          rows themselves [2].
+ *          bits, in the others ARGB8888 rows of 256 bytes: mode 1 with
+ *          an AND bit in bit 31 (Catalyst 6.2's cursors), 2 with
+ *          premultiplied alpha, 3 with alpha not premultiplied [1]; from
+ *          DISPLAY_BASE_ADDR + CUR_OFFSET, behind CUR_LOCK
+ *          (vid_ati_cursor.c), which holds CRTC_CUR_EN too. Modes 4 to 7
+ *          are reserved and show nothing. CUR_VERT_OFF shortens it,
+ *          CUR_HORZ_OFF skips columns; the drivers move CUR_OFFSET down
+ *          the skipped rows themselves [2].
  *
  *          The display, the cursor and the overlay read video memory as
  *          it is: at each frame's start, and when an offset is taken
@@ -332,6 +333,14 @@ cursor_row(const radeon_t *dev)
     return ((stored(dev, RADEON_CRTC_GEN_CNTL) >> CRTC_CUR_MODE_SHIFT) & 7) ? 256 : 16;
 }
 
+/* CRTC_CUR_MODE's formats [1]; the reserved 4 to 7 show nothing. */
+static const gfx3d_cursor_kind_t cursor_kinds[4] = {
+    GFX3D_CURSOR_AND_XOR,
+    GFX3D_CURSOR_AND_COLOR,
+    GFX3D_CURSOR_PREMULTIPLIED,
+    GFX3D_CURSOR_STRAIGHT,
+};
+
 static void
 radeon_cursor_draw(svga_t *svga, int displine)
 {
@@ -341,13 +350,13 @@ radeon_cursor_draw(svga_t *svga, int displine)
     const int       dbl  = !!(gen & CRTC_DBL_SCAN_EN);
     ati_cursor_t    cur;
 
-    if (((mode != 0) && (mode != 2)) || (svga->render == svga_render_blank))
+    if ((mode >= 4) || (svga->render == svga_render_blank))
         return;
     /* Double scan adds the cursor's pitch at the end of odd lines only, so
        each row shows twice; an interlaced field shows every other row
        (ati_cursor_draw) [1]. */
     memset(&cur, 0, sizeof(cur));
-    cur.kind      = mode ? GFX3D_CURSOR_PREMULTIPLIED : GFX3D_CURSOR_AND_XOR;
+    cur.kind      = cursor_kinds[mode];
     cur.row       = cursor_row(dev);
     cur.colors[0] = color(stored(dev, RADEON_CUR_CLR0));
     cur.colors[1] = color(stored(dev, RADEON_CUR_CLR1));

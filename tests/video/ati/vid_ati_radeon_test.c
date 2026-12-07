@@ -953,6 +953,23 @@ display_tests(void)
         frame_end();
         later_line(20, 0);
         CHECK(row[101] == bare);
+
+        /* Catalyst 6.2's colour cursors (mode 1): bit 31 is an AND bit, 0
+           shows the colour, 1 XORs it onto the screen. Mode 3's alpha is
+           not premultiplied [M6 RRG p. 2-209]. */
+        wr(RADEON_CRTC_GEN_CNTL, 0x03110200);
+        dev->svga.vram[0x14004] = 0xff;
+        dev->svga.vram[0x14005] = 0xff;
+        dev->svga.vram[0x14006] = 0xff;
+        dev->svga.vram[0x14007] = 0x80;
+        dev->svga.vram[0x14003] = 0x00;
+        later_line(20, 1);
+        CHECK(row[100] == 0xff00ff00);
+        CHECK(row[101] == (bare ^ 0xffffff));
+        wr(RADEON_CRTC_GEN_CNTL, 0x03310200);
+        dev->svga.vram[0x14007] = 0x80;
+        later_line(20, 1);
+        CHECK(row[101] == 0xffff8080);
     }
 
     /* The DAC's comparators see the monitor while data is forced. */
