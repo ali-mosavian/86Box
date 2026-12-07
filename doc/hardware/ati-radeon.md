@@ -700,6 +700,11 @@ installed the driver) to shutdown.
   switches in its first boot. Before the switch, the 7200's miniport
   enumerates the BIOS multimedia table's Rage Theater children, and
   their start fails.
+- On the 7200 DxDiag reports AGP texture acceleration enabled. The
+  driver opens the AGP window at E8000000h (MC_AGP_LOCATION EBFFE800h,
+  AGP_BASE E8000000h), runs its indirect buffers from it, and puts the
+  Direct3D 7 cube's 256x256 ARGB1555 texture there, in rows (TXOFFSET
+  E884D000h, TXFORMAT 80008803h).
 
 ### Linux, Debian 6.0 (KMS, Mesa 7.7.1 R100 DRI)
 
