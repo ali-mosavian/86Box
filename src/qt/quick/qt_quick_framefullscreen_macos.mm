@@ -11,7 +11,9 @@
  *          though Qt turns it off whenever the window's size limits make
  *          its size fixed, and does the system's own full screen. As the
  *          system begins full screen, by the button or any other way, the
- *          window is told before it grows.
+ *          window is told before it grows. In full screen the menu bar and
+ *          the title bar drop in over the window's top, under a camera
+ *          housing only the title bar: how far they come is measured here.
  *
  * Authors: Ali Mosavian
  *
@@ -20,6 +22,8 @@
 #include "qt_quick_framefullscreen.hpp"
 
 #import <AppKit/AppKit.h>
+
+#include <algorithm>
 
 /* Keeps the button on and listens for the window going full screen */
 @interface BBFrameFullScreenWatch : NSObject {
@@ -91,4 +95,18 @@ FrameFullScreen::giveBack()
     [held->window release];
     held->owner = nullptr;
     [held release];
+}
+
+qreal
+FrameFullScreen::systemCover() const
+{
+    NSWindow *frame  = reinterpret_cast<NSView *>(target->winId()).window;
+    NSScreen *screen = frame.screen;
+    if (!screen)
+        return 0;
+    const CGFloat titleBar = NSHeight([NSWindow frameRectForContentRect:NSMakeRect(0, 0, 100, 100) styleMask:NSWindowStyleMaskTitled]) - 100;
+    const CGFloat menuBar  = std::max<CGFloat>(screen.safeAreaInsets.top, NSStatusBar.systemStatusBar.thickness);
+    /* Both bars hang from the screen's top; a window under a camera
+       housing starts below the menu bar's band */
+    return std::max<CGFloat>(0, NSMaxY(frame.frame) - (NSMaxY(screen.frame) - menuBar - titleBar));
 }

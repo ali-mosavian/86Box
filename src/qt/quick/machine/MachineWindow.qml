@@ -193,6 +193,8 @@ Window {
     // work while the window fits its guest: it lets go of its size as the
     // system begins, before the window grows
     FrameFullScreen {
+        id: systemFullScreen
+
         window: root
         onEntering: hug.fullScreen = true
     }
@@ -322,17 +324,12 @@ Window {
     }
 
     // Full screen: the bar comes with the mouse at the top edge
-    Item {
-        id: topEdge
+    TopEdgeReveal {
+        id: reveal
 
-        anchors.top: parent.top
-        width: parent.width
-        height: 4
-        visible: root.full
-
-        HoverHandler {
-            id: edgeHover
-        }
+        window: root
+        active: root.full
+        reach: fullBar.y + fullBar.height + 10
     }
 
     FullScreenBar {
@@ -341,18 +338,15 @@ Window {
         property bool keyboard: false
 
         anchors.horizontalCenter: parent.horizontalCenter
-        y: 10
-        visible: root.full && (keyboard || edgeHover.hovered || barHover.hovered || root.menuOpen)
+        // Under the bars the system drops over the top, as macOS does
+        y: systemFullScreen.coveredTop + 10
+        visible: root.full && (keyboard || reveal.shown || root.menuOpen)
         machine: root.machine
         screenshotTaken: cameraTick.running
         onSendKeysRequested: button => root.popupUnder(sendKeysMenu, button)
         onPowerRequested: button => root.popupUnder(powerMenu, button)
         onMoreRequested: button => root.popupUnder(moreMenu, button)
         onDone: root.giveKeysBack()
-
-        HoverHandler {
-            id: barHover
-        }
     }
 
     FullScreenHints {
@@ -369,7 +363,7 @@ Window {
 
         anchors.right: parent.right
         anchors.rightMargin: 10
-        y: root.full ? 62 : bar.visible ? bar.height + 10 : 10
+        y: root.full ? fullBar.y + fullBar.height + 8 : bar.visible ? bar.height + 10 : 10
         height: Math.min(implicitHeight, root.height - y - 10 - (foot.visible ? foot.height : 0))
         visible: false
         machine: root.machine

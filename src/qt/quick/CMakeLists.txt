@@ -147,6 +147,8 @@ qt_add_qml_module(bbquick
         qt_quick_veritedebug.hpp
         qt_quick_windowhold.cpp
         qt_quick_windowhold.hpp
+        qt_quick_pointerwatch.cpp
+        qt_quick_pointerwatch.hpp
         qt_quick_appfront.cpp
         qt_quick_appfront.hpp
         qt_quick_framefullscreen.cpp
@@ -321,6 +323,7 @@ qt_target_qml_sources(bbquick
         machine/CompositeDialog.qml
         machine/LogPanel.qml
         machine/FullScreenBar.qml
+        machine/TopEdgeReveal.qml
         machine/FullScreenHints.qml
         machine/GuestKeys.qml
         machine/WindowHug.qml

@@ -650,6 +650,32 @@ TEST_F(MachineWindowTest, InFullScreenTheBarComesWithItsKeys)
     EXPECT_FALSE(machine.fullScreen());
 }
 
+/* In full screen the bar comes with the pointer at the top edge and stays
+   while the pointer is on it or above it: macOS drops its own bars over the
+   window's top then, and the pointer leaves the window for them. It goes
+   once the pointer is down in the picture. */
+TEST_F(MachineWindowTest, TheFullScreenBarStaysUnderThePointerAboveIt)
+{
+    machine.setFullScreen(true);
+    settle(window);
+    const int middle = window->width() / 2;
+    QTest::mouseMove(window, QPoint(middle, window->height() / 2));
+    EXPECT_FALSE(texts().contains("Leave full screen"));
+    QTest::mouseMove(window, QPoint(middle, 1));
+    EXPECT_TRUE(texts().contains("Leave full screen"));
+    // The system's bars come over the top
+    QEvent leave(QEvent::Leave);
+    QCoreApplication::sendEvent(window, &leave);
+    QTest::qWait(1000);
+    EXPECT_TRUE(texts().contains("Leave full screen"));
+    // Back from them, over the bar
+    QTest::mouseMove(window, QPoint(middle, 30));
+    QTest::qWait(1000);
+    EXPECT_TRUE(texts().contains("Leave full screen"));
+    QTest::mouseMove(window, QPoint(middle, window->height() / 2));
+    EXPECT_TRUE(QTest::qWaitFor([&] { return !shownTexts(window).contains("Leave full screen"); }, 3000));
+}
+
 TEST_F(MachineWindowTest, AnExactSizeIsTypedIn)
 {
     ASSERT_TRUE(clickIcon(window, QStringLiteral("more")));

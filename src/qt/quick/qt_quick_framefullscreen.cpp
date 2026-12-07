@@ -44,10 +44,22 @@ FrameFullScreen::setWindow(QWindow *window)
         target->installEventFilter(this);
         /* Going in or out of full screen, the system may make the frame anew */
         connect(target, &QWindow::windowStateChanged, this, &FrameFullScreen::take);
+        connect(target, &QWindow::windowStateChanged, this, &FrameFullScreen::measure);
         if (target->handle())
             take();
     }
+    measure();
     emit windowChanged();
+}
+
+void
+FrameFullScreen::measure()
+{
+    const qreal now = (target && target->handle() && (target->windowStates() & Qt::WindowFullScreen)) ? systemCover() : 0;
+    if (qFuzzyCompare(now + 1, covered + 1))
+        return;
+    covered = now;
+    emit coveredTopChanged();
 }
 
 bool
@@ -72,5 +84,12 @@ FrameFullScreen::take()
 void
 FrameFullScreen::giveBack()
 {
+}
+
+qreal
+FrameFullScreen::systemCover() const
+{
+    /* The window fills the screen by itself */
+    return 0;
 }
 #endif

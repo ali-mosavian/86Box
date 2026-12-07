@@ -96,6 +96,17 @@ TEST(FrameFullScreen, SaysAsTheSystemBeginsFullScreen)
     EXPECT_EQ(entering.count(), 1);
 }
 
+/* The menu bar and title bar drop over a window only in full screen */
+TEST(FrameFullScreen, NothingCoversAWindowOutOfFullScreen)
+{
+    QWindow window;
+    window.resize(640, 480);
+    window.create();
+    FrameFullScreen frame;
+    frame.setWindow(&window);
+    EXPECT_EQ(frame.coveredTop(), 0);
+}
+
 TEST(FrameFullScreen, TakesTheButtonOnceTheWindowHasOne)
 {
     QWindow         window;

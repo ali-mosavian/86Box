@@ -11,8 +11,11 @@
  *          on macOS. Qt turns the green title-bar button off on such a
  *          window; this keeps it on, and says as the system begins full
  *          screen by any of its ways (the button, its menu, the system's
- *          keys), so the window lets go of its size before it grows.
- *          Elsewhere the frame has no such control and this does nothing.
+ *          keys), so the window lets go of its size before it grows. In
+ *          full screen it says how far the system's own bars come down
+ *          over the window's top when they drop in, so a bar of the
+ *          window's can sit under them. Elsewhere the frame has no such
+ *          control or bars and this does nothing.
  *          MachineWindow uses it; the macOS side is in
  *          qt_quick_framefullscreen_macos.mm.
  *
@@ -33,6 +36,9 @@ class FrameFullScreen : public QObject {
     QML_ELEMENT
 
     Q_PROPERTY(QWindow *window READ window WRITE setWindow NOTIFY windowChanged)
+    /* How far down over the window's top the system's bars come in full
+       screen, such as macOS's menu bar and title bar; none otherwise */
+    Q_PROPERTY(qreal coveredTop READ coveredTop NOTIFY coveredTopChanged)
 
 public:
     explicit FrameFullScreen(QObject *parent = nullptr);
@@ -40,9 +46,11 @@ public:
 
     QWindow *window() const { return target; }
     void     setWindow(QWindow *window);
+    qreal    coveredTop() const { return covered; }
 
 signals:
     void windowChanged();
+    void coveredTopChanged();
     /* The system begins to make the window fill the screen; it is not
        full screen yet */
     void entering();
@@ -56,8 +64,13 @@ private:
     void take();
     /* Stops, as the window goes */
     void giveBack();
+    /* How far the system's bars come over the window as it is now */
+    qreal systemCover() const;
+    /* Measures it again, as the window goes in or out of full screen */
+    void measure();
 
     QPointer<QWindow> target;
+    qreal             covered = 0;
     /* What the system's side keeps */
     void *native = nullptr;
 };
