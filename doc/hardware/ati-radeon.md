@@ -301,8 +301,10 @@ file and the PLL file; a register no table names keeps what is written.
     auxiliary scissor, their corners inclusive. Colour: ARGB1555,
     RGB565, ARGB8888, RGB332, Y8, ARGB4444, in rows or tiled. Depth: 16,
     24 with 8 of stencil, or 32 bits, in rows.
-  - Textures: units 0 and 1, every TXFORMAT format but RGBA8888 and the
-    YUV ones.
+  - Textures: units 0 and 1, every TXFORMAT format but RGBA8888.
+    VYUY422 is bytes Y0 U Y1 V and YVYU422 U Y0 V Y1 (the dword's bytes
+    named from the top), each texel its own pair's chroma as on the Rage
+    128, converted by BT.601.
     The levels follow each other from TXOFFSET; a level is macro tiled
     where TXOFFSET bit 2 is set and a row fills 256 bytes, else micro
     tiled (16-byte rows at least, an even row count) where bits 4:3 are
@@ -321,7 +323,10 @@ file and the PLL file; a register no table names keeps what is written.
     each draw packet that samples it, the whole chain; a copy stays while
     a held draw may sample it.
   - Not modelled: texture unit 2 and blend stage 2 (gfx3d has two of
-    each); the bus time of textures outside video memory; HyperZ (the
+    each), and with them PP_CNTL's PLANAR_YUV [20], where units 1 and 2
+    give unit 0 its U and V (unit 0 draws its Y alone); a YUV texture
+    without TXFILTER's YUV_TO_RGB [20], and YUV_TEMPERATURE [21] (always
+    BT.601; every driver traced sets YUV_TO_RGB with them); the bus time of textures outside video memory; HyperZ (the
     depth stays in rows); depth fog; stipple, RB3D_ROPCNTL, colour keys;
     DOT3 into alpha; occlusion counts (ZPASS); the TCL's parts listed
     above.
@@ -727,3 +732,12 @@ DRI2", GL 1.3).
 - Each packet is followed by a one-dword NOP (10h) holding its
   relocation index, which the kernel leaves in the stream (780386).
 - The demo ends at 1260 frames, 38.0 fps, traced or not.
+- Xv on the Radeon 7000 PCI (xf86-video-ati 6.13.1): under KMS the X
+  server sets up only "Radeon Textured Video", no overlay adaptor. YUY2
+  and UYVY draw through unit 0 alone, TXFORMAT 8Ah (VYUY422) and 8Bh
+  (YVYU422) with NON_POWER2, TXFILTER 11100003h (linear, clamp to the
+  last texel, YUV_TO_RGB), PP_CNTL 1010h. YV12 and I420 draw through
+  three Y8 units, Y full size from coordinate set 0 and U and V half
+  size from set 1, PP_CNTL 00107070h (units and stages 0 to 2,
+  PLANAR_YUV), each stage passing T0's colour. 320x240 frames shown at
+  640x480 run at 46 to 55 fps at 16 and 24 bits.

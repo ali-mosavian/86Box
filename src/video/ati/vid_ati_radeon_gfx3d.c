@@ -49,7 +49,9 @@
  *          PP_CNTL's SPECULAR adds the specular colour after them, its
  *          FOG blends towards PP_FOG_COLOR by the specular or diffuse
  *          alpha. gfx3d has two stages and two textures: a third stage
- *          and texture unit 2 are not drawn.
+ *          and texture unit 2 are not drawn, nor PP_CNTL's PLANAR_YUV
+ *          [20], under which units 1 and 2 give unit 0 its U and V (the
+ *          X server's planar video [2]): unit 0 draws its Y alone.
  *
  *          RB3D_BLENDCNTL takes its factors as GL's (32 to 42) or as
  *          Direct3D's D3DBLEND values (1 to 13): Catalyst's Direct3D
@@ -62,6 +64,10 @@
  *          [1] Mesa, src/mesa/drivers/dri/radeon/server/radeon_reg.h
  *              (PP_CNTL to RB3D_ZSTENCILCNTL and the texture units) and
  *              radeon_texstate.c (the blend stages' functions).
+ *
+ *          [2] xf86-video-ati 6.13.1, src/radeon_textured_videofuncs.c
+ *              (the R100 textured video: the 4:2:2 formats, and the
+ *              planar ones through three units under PLANAR_YUV).
  *
  * Authors: Ali Mosavian
  *
@@ -278,7 +284,9 @@ clipping(const radeon_t *dev, gfx3d_state_t *st)
 
 /* The gfx3d format of TXFORMAT's format; 0 for one it does not have. A
    format without ALPHA_IN_MAP reads opaque; I8 without it is luminance
-   [1]. */
+   [1]. VYUY422 is bytes Y0 U Y1 V, YVYU422 U Y0 V Y1, their names the
+   dword's bytes from the top: the X server draws YUY2 with the first
+   and UYVY with the second [2]. */
 static int
 texel_format(unsigned f, int alpha, gfx3d_format_t *out)
 {
@@ -296,8 +304,8 @@ texel_format(unsigned f, int alpha, gfx3d_format_t *out)
         { 0, 0                  },
         { 1, GFX3D_FMT_Y8       },
         { 0, 0                  },
-        { 0, 0                  },
-        { 0, 0                  },
+        { 1, GFX3D_FMT_YUYV     },
+        { 1, GFX3D_FMT_UYVY     },
         { 1, GFX3D_FMT_DXT1     },
         { 0, 0                  },
         { 1, GFX3D_FMT_DXT3     },
@@ -456,6 +464,11 @@ texture(radeon_t *dev, unsigned u, unsigned slot, gfx3d_texture_t *t)
     t->log2_height = lh;
     t->levels      = MIN(((filter >> 16) & 0xf), MAX(lw, lh)) + 1;
     t->opaque      = !(format & 0x40) && (f != 0);
+    /* a 4:2:2 texel takes its own pair's chroma, as ATI's Rage 128 and
+       Mach64 texels do (modelled); it converts by BT.601 whatever
+       TXFILTER's YUV_TO_RGB [20] and YUV_TEMPERATURE [21] say, every
+       driver traced setting YUV_TO_RGB with it (not modelled) */
+    t->pair_chroma = (t->format == GFX3D_FMT_YUYV) || (t->format == GFX3D_FMT_UYVY);
     t->mag_filter  = (filter & 1) ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
     /* MIN_FILTER: <texel>, or <mip>_MIP_<texel> from 2, the anisotropic
        ones from 8 as their plain kin (modelled) */

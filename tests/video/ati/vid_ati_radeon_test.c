@@ -2376,6 +2376,45 @@ threed_dxt_tiled_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* A 4:2:2 texture as the X server's textured video draws YUY2 (VYUY422,
+   bytes Y0 U Y1 V) and UYVY (YVYU422, bytes U Y0 V Y1) through
+   TXFILTER's YUV_TO_RGB: 16x16 texels in rows, the pairs red and blue
+   in turn by BT.601, each texel its own pair's chroma. */
+static void
+threed_yuv_texture_tests(void)
+{
+    static const struct {
+        unsigned format;
+        uint8_t  pair[2][4]; /* red, blue */
+    } cases[2] = {
+        { 10, { { 81, 90, 81, 240 }, { 41, 240, 41, 110 } } },
+        { 11, { { 90, 81, 240, 81 }, { 240, 41, 110, 41 } } },
+    };
+    const float off[1] = { 0.0f };
+
+    for (unsigned c = 0; c < 2; c++) {
+        int ok = 1;
+
+        threed_open();
+        for (unsigned v = 0; v < 16; v++)
+            for (unsigned p = 0; p < 8; p++)
+                memcpy(&dev->svga.vram[R3D_TEX + v * 32 + p * 4], cases[c].pair[p & 1], 4);
+        wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0));
+        wr(R3D_PP_TXFILTER(0), 0x00100000);                               /* YUV_TO_RGB */
+        wr(R3D_PP_TXFORMAT(0), cases[c].format | (4u << 8) | (4u << 12)); /* 16x16 */
+        wr(R3D_PP_TXOFFSET(0), FB + R3D_TEX);
+        wr(R3D_PP_TXCBLEND(0), 0x0081000a);
+        wr(R3D_PP_TXABLEND(0), 0x00811005);
+        wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
+        d3d_textured_quad(16.0f, 1, off, 1.0f);
+        for (unsigned y = 0; y < 16; y++)
+            for (unsigned x = 0; x < 16; x++)
+                ok &= px((int) x, (int) y) == ((x & 2) ? 0x001f : 0xf800);
+        CHECK(ok);
+        ati_radeon7000_pci_device.close(dev);
+    }
+}
+
 /* A level its tiles pad: a 4x4 RGB565 texture micro tiled has 8 bytes a
    row in 16-byte tiles, 64 bytes for its 16 texels, so its order spans
    32 places, which gfx3d's guard and caches read. */
@@ -3003,6 +3042,7 @@ main(void)
     threed_mixed_level_tests();
     threed_dxt_tiled_tests();
     threed_padded_level_tests();
+    threed_yuv_texture_tests();
     threed_level_tests();
     threed_perspective_tests();
     threed_vertex_buffer_tests();
