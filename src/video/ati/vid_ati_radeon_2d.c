@@ -1,0 +1,422 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          ATI Radeon R100 family: the 2D engine's R100 parts. The
+ *          datapath is the Rage 128's (vid_ati_2d.c); here is how the
+ *          R100 differs [1]:
+ *
+ *          - A surface is an engine address with bits 9:0 clear, a
+ *            pitch in bytes, 64 at a time, and a tiling: DST_OFFSET,
+ *            DST_PITCH and DST_TILE, or packed in DST_PITCH_OFFSET,
+ *            offset >> 10 in [21:0], pitch / 64 in [29:22] and the tiling
+ *            in [31:30], 1 macro, 2 micro, 3 both. The source has the
+ *            macro tiling only, bit 30.
+ *          - DP_GUI_MASTER_CNTL bits 0 to 3 clear select the default
+ *            surface and scissor as an operation uses them, not as the
+ *            GMC is written (vid_ati_2d.c, ati_2d_clip).
+ *          - A scissor's bottom-right corner lies outside it.
+ *          - The engine reaches the chip's address space through the
+ *            memory controller (vid_ati_radeon_mc.c): a window inside
+ *            MC_FB_LOCATION is drawn in video memory, tiled or not; one
+ *            elsewhere, the PCI GART's window or the bus, is copied in
+ *            and written back. A tiled surface outside video memory is
+ *            not drawn (not modeled).
+ *
+ *          The command processor runs packets as they are fetched and
+ *          the engines are idle again after them (vid_ati_radeon_cp.c),
+ *          so an operation is drawn at its packet or register write and
+ *          takes no engine time.
+ *
+ *          Catalyst 6.2 on Windows 98 draws its desktop with CP packets
+ *          only: DEFAULT_PITCH_OFFSET 43380460h, a macro-tiled surface of
+ *          768 bytes a line at E0118000h, DEFAULT_SC_BOTTOM_RIGHT
+ *          01E00280h, and GMC bits 0 to 3 clear in most packets.
+ *
+ *          Relevant literature:
+ *
+ *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
+ *              RRG-216M6-00-01OEM Rev 0.01, August 2000: DST_OFFSET and
+ *              DST_PITCH (p. 2-87), DST_PITCH_OFFSET and
+ *              DEFAULT_PITCH_OFFSET (pp. 2-90 to 2-91),
+ *              DP_GUI_MASTER_CNTL (pp. 2-92 to 2-93), SRC_OFFSET and
+ *              SRC_PITCH (p. 2-111), DST_TILE and SRC_TILE (p. 2-119).
+ *
+ *          [2] xf86-video-ati, radeon_reg.h and radeon_accelfuncs.c
+ *              (RADEONSetClippingRectangle).
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
+#include <86box/86box.h>
+#include <86box/device.h>
+#include <86box/mem.h>
+#include <86box/rom.h>
+#include <86box/timer.h>
+#include <86box/video.h>
+#include <86box/vid_svga.h>
+#include <86box/plat_unused.h>
+#include "vid_ati_radeon.h"
+
+/* The R100's own surface registers [1]. */
+#define DST_OFFSET               0x1404
+#define DST_PITCH                0x1408
+#define SRC_OFFSET               0x15ac
+#define SRC_PITCH                0x15b0
+#define DP_DST_ENDIAN            0x15d0
+#define DP_SRC_ENDIAN            0x15d4
+#define DEFAULT2_SC_BOTTOM_RIGHT 0x16dc
+#define DEFAULT_PITCH_OFFSET     0x16e0
+#define DEFAULT2_PITCH_OFFSET    0x16f8
+#define DST_TILE                 0x1700
+#define SRC_TILE                 0x1704
+#define DSTCACHE_MODE            0x1710
+#define RBBM_GUICNTL             0x172c
+
+#define OFFSET_ZERO              0x000003ff /* an offset's bits 9:0 read 0 */
+#define PITCH_BYTES              0x00003ff0 /* DST_PITCH [13:0], bits 3:0 read 0 */
+#define PITCH_USED               0x00003fc0 /* the 64-byte steps the engine walks */
+#define TILE_SHIFT               30
+#define DST_TILES                0xc0000000 /* macro [30], micro [31] */
+#define SRC_TILES                0x40000000 /* macro only */
+#define PACKED_OFF               0x003fffff
+#define PACKED_PITCH             22
+
+static radeon_t *
+chip_dev(ati_2d_t *e)
+{
+    return (radeon_t *) e->priv;
+}
+
+static ati_2d_surface_t *
+side_surface(ati_2d_t *e, ati_2d_side_t side)
+{
+    return (side == ATI_2D_DST) ? &e->dst : &e->src;
+}
+
+/* A packed *_PITCH_OFFSET value as a surface, and back. */
+static ati_2d_surface_t
+unpack(uint32_t v, uint32_t tiles)
+{
+    ati_2d_surface_t s;
+
+    s.offset = (v & PACKED_OFF) << 10;
+    s.pitch  = (((v >> PACKED_PITCH) & 0xff) << 6) | (v & tiles);
+    return s;
+}
+
+static uint32_t
+pack(const ati_2d_surface_t *s)
+{
+    return ((s->offset >> 10) & PACKED_OFF) | (((s->pitch & PITCH_USED) >> 6) << PACKED_PITCH)
+        | (s->pitch & DST_TILES);
+}
+
+static void
+radeon_2d_pitch_offset(ati_2d_t *e, ati_2d_side_t side, uint32_t val)
+{
+    *side_surface(e, side) = unpack(val, (side == ATI_2D_DST) ? DST_TILES : SRC_TILES);
+}
+
+static radeon_tiling_t
+surface_tiling(uint32_t pitch)
+{
+    switch (pitch >> TILE_SHIFT) {
+        case 0:
+            return RADEON_TILE_LINEAR;
+        case 2:
+            return RADEON_TILE_MICRO;
+        default: /* 3, macro and micro, drawn macro tiled: not modeled */
+            return RADEON_TILE_MACRO;
+    }
+}
+
+/* The lines of a tile, the band a tiled surface's rows go in. */
+static int
+band_lines(radeon_tiling_t tiling)
+{
+    return (tiling == RADEON_TILE_MACRO) ? 8 : (tiling == RADEON_TILE_MICRO) ? 2
+                                                                             : 1;
+}
+
+/* The window of surface s over columns x0 to x1 and rows y0 to y1: in
+   video memory when all of its bytes are in MC_FB_LOCATION's window,
+   else copied in through the memory controller. */
+static int
+radeon_2d_window(ati_2d_t *e, ati_2d_side_t side, const ati_2d_surface_t *s, int bpp, gfx3d_format_t format,
+                 int x0, int y0, int x1, int y1, ati_2d_window_t *w)
+{
+    radeon_t               *dev    = chip_dev(e);
+    struct radeon_2d_stage *st     = &dev->stage[side];
+    const uint32_t          pitch  = s->pitch & PITCH_USED;
+    const radeon_tiling_t   tiling = surface_tiling(s->pitch);
+    const int64_t           band   = band_lines(tiling);
+    int64_t                 lo;
+    int64_t                 hi;
+    uint32_t                vram_lo;
+    uint32_t                vram_hi;
+
+    memset(w, 0, sizeof(ati_2d_window_t));
+    w->surface.format = format;
+    if (tiling == RADEON_TILE_LINEAR) {
+        lo = (int64_t) y0 * pitch + (int64_t) ((x0 < 0) ? x0 : 0) * bpp;
+        hi = (int64_t) y1 * pitch + ((int64_t) x1 + 1) * bpp;
+    } else {
+        if ((x0 < 0) || (y0 < 0))
+            return 0; /* a tiled surface has no layout above or left of its origin */
+        lo = (y0 / band) * band * pitch;
+        hi = (y1 / band + 1) * band * pitch;
+    }
+    lo += s->offset;
+    hi += s->offset;
+    if ((lo >= 0) && (hi <= 0x100000000ll) && radeon_mc_vram(dev, (uint32_t) lo, &vram_lo)
+        && radeon_mc_vram(dev, (uint32_t) (hi - 1), &vram_hi) && (vram_hi >= vram_lo)) {
+        radeon_tile_buffer(&w->surface.buffer, tiling, (vram_lo - (uint32_t) (lo - s->offset)) & dev->vram_mask,
+                           pitch);
+        w->surface.wrap = 1;
+        return 1;
+    }
+    if ((tiling != RADEON_TILE_LINEAR) || (lo < 0) || (hi > 0x100000000ll))
+        return 0;
+    st->addr = (uint32_t) lo;
+    st->len  = (uint32_t) (hi - lo);
+    if (st->len > st->room) {
+        uint8_t *buf = (uint8_t *) realloc(st->buf, st->len);
+
+        if (!buf)
+            return 0;
+        st->buf  = buf;
+        st->room = st->len;
+    }
+    radeon_mc_read(dev, st->addr, st->buf, st->len);
+    w->memory.base           = st->buf;
+    w->memory.size           = st->len;
+    w->surface.buffer.offset = s->offset - st->addr;
+    w->surface.buffer.pitch  = pitch;
+    w->surface.buffer.memory = &w->memory;
+    w->stage                 = st;
+    return 1;
+}
+
+static void
+radeon_2d_commit(ati_2d_t *e, ati_2d_window_t *w)
+{
+    const struct radeon_2d_stage *st = (const struct radeon_2d_stage *) w->stage;
+
+    radeon_mc_write(chip_dev(e), st->addr, st->buf, st->len);
+    w->stage = NULL;
+}
+
+static void
+radeon_2d_release(UNUSED(ati_2d_t *e), ati_2d_window_t *w)
+{
+    w->stage = NULL;
+}
+
+static void
+radeon_2d_blit(ati_2d_t *e, const gfx3d_blit_t *op)
+{
+    ati_lane_t *lane = &chip_dev(e)->lane;
+
+    gfx3d_guard_take(lane->guard);
+    gfx3d_blit(lane->renderer, op);
+    gfx3d_guard_blitted(lane->guard, op, NULL);
+    gfx3d_guard_give(lane->guard);
+}
+
+static void
+radeon_2d_blit_line(ati_2d_t *e, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
+                    gfx3d_line_pattern_t *pattern)
+{
+    ati_lane_t *lane = &chip_dev(e)->lane;
+
+    gfx3d_guard_take(lane->guard);
+    gfx3d_blit_line(lane->renderer, op, walk, pattern);
+    gfx3d_guard_blitted(lane->guard, op, walk);
+    gfx3d_guard_give(lane->guard);
+}
+
+static const ati_2d_chip_t radeon_2d_chip = {
+    .defaults_at_use   = 1,
+    .scissor_exclusive = 1,
+    .pitch_offset      = radeon_2d_pitch_offset,
+    .window            = radeon_2d_window,
+    .commit            = radeon_2d_commit,
+    .release           = radeon_2d_release,
+    .blit              = radeon_2d_blit,
+    .blit_line         = radeon_2d_blit_line,
+};
+
+/* --- Registers --- */
+
+static int
+radeon_2d_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t *val)
+{
+    ati_2d_t *e = &((radeon_t *) regs->priv)->gui;
+
+    switch (off) {
+        case DST_OFFSET:
+            *val = e->dst.offset;
+            return 1;
+        case DST_PITCH:
+            *val = e->dst.pitch & PITCH_BYTES;
+            return 1;
+        case DST_TILE:
+            *val = e->dst.pitch >> TILE_SHIFT;
+            return 1;
+        case SRC_OFFSET:
+            *val = e->src.offset;
+            return 1;
+        case SRC_PITCH:
+            *val = e->src.pitch & PITCH_BYTES;
+            return 1;
+        case SRC_TILE:
+            *val = e->src.pitch >> TILE_SHIFT;
+            return 1;
+        case ATI_2D_DST_PITCH_OFFSET:
+            *val = pack(&e->dst);
+            return 1;
+        case ATI_2D_SRC_PITCH_OFFSET:
+            *val = pack(&e->src);
+            return 1;
+        case DEFAULT_PITCH_OFFSET:
+            *val = pack(&e->def);
+            return 1;
+        default:
+            return ati_2d_reg_read(e, off, val);
+    }
+}
+
+static int
+radeon_2d_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
+{
+    ati_2d_t *e = &((radeon_t *) regs->priv)->gui;
+
+#define MERGE(field, bits) ((field) = ((field) & ~(mask & (bits))) | (val & mask & (bits)))
+    switch (off) {
+        case DST_OFFSET:
+            MERGE(e->dst.offset, ~OFFSET_ZERO);
+            return 1;
+        case DST_PITCH:
+            MERGE(e->dst.pitch, PITCH_BYTES);
+            return 1;
+        case DST_TILE:
+            e->dst.pitch = (e->dst.pitch & ~DST_TILES) | (((e->dst.pitch >> TILE_SHIFT) & ~mask & 3) << TILE_SHIFT)
+                | ((val & mask & 3) << TILE_SHIFT);
+            return 1;
+        case SRC_OFFSET:
+            MERGE(e->src.offset, ~OFFSET_ZERO);
+            return 1;
+        case SRC_PITCH:
+            MERGE(e->src.pitch, PITCH_BYTES);
+            return 1;
+        case SRC_TILE:
+            if (mask & 1)
+                e->src.pitch = (e->src.pitch & ~SRC_TILES) | ((val & 1) << TILE_SHIFT);
+            return 1;
+        case DEFAULT_PITCH_OFFSET:
+            e->def = unpack((pack(&e->def) & ~mask) | (val & mask), DST_TILES);
+            return 1;
+        default:
+            return ati_2d_reg_write(e, off, val, mask);
+    }
+#undef MERGE
+}
+
+static const ati_regs_block_t twod_blocks[] = {
+    { 0x1400, 0x17fc, radeon_2d_read, radeon_2d_write },
+};
+
+/* What the engine keeps but does not act on: the second default
+   surface and scissor, which no driver traced so far uses, the
+   byte swaps of a big-endian host, and the destination cache's mode. */
+static const ati_regs_def_t twod_defs[] = {
+    { DEFAULT2_SC_BOTTOM_RIGHT, 0, 0x3fff3fff },
+    { DEFAULT2_PITCH_OFFSET,    0, 0xffffffff },
+    { DP_DST_ENDIAN,            0, 0x00000003 },
+    { DP_SRC_ENDIAN,            0, 0x00000003 },
+    { DSTCACHE_MODE,            0, 0xffffffff },
+    { RBBM_GUICNTL,             0, 0x00000003 },
+};
+
+const ati_regs_table_t radeon_2d_regs = {
+    twod_blocks, sizeof(twod_blocks) / sizeof(twod_blocks[0]), twod_defs, sizeof(twod_defs) / sizeof(twod_defs[0])
+};
+
+/* --- The CP's packets and the lane --- */
+
+/* A packet the engine does not run shows only in the trace, its dwords
+   as the CP fetched them. */
+void
+radeon_2d_packet3(radeon_t *dev, uint32_t hdr, const uint32_t *pl, uint32_t count)
+{
+    (void) ati_2d_packet3(&dev->gui, hdr, pl, count);
+}
+
+/* The guard tells the colour bytes drawn, now in video memory: their
+   pages changed for the display. */
+static void
+mark_drawn(void *priv, uint32_t offset, uint32_t size)
+{
+    radeon_t *dev = (radeon_t *) priv;
+
+    ati_mark_changed(&dev->svga, dev->vram_mask, offset, size);
+}
+
+/* The backend the lane draws on: software, or the one RADEON_GFX3D
+   names, a developer's switch; RADEON_JIT the span compiler's. */
+int
+radeon_2d_init(radeon_t *dev)
+{
+    const char *backend = getenv("RADEON_GFX3D");
+
+    if (!ati_lane_open(&dev->lane, dev->svga.vram, dev->vram_size,
+                       gfx3d_backend_named((backend && backend[0]) ? backend : "software"), 1,
+                       ati_lane_jit_mode("RADEON_JIT", ATI_HAVE_RECOMPILER), mark_drawn, dev))
+        return 0;
+    ati_2d_init(&dev->gui, &radeon_2d_chip, dev);
+    return 1;
+}
+
+void
+radeon_2d_close(radeon_t *dev)
+{
+    if (dev->lane.guard)
+        gfx3d_guard_synchronize(dev->lane.guard);
+    ati_2d_close(&dev->gui);
+    ati_lane_close(&dev->lane);
+    for (unsigned i = 0; i < 2; i++)
+        free(dev->stage[i].buf);
+}
+
+/* The surfaces' registers read 0 after a reset [1]. */
+void
+radeon_2d_reset(radeon_t *dev)
+{
+    ati_2d_reset(&dev->gui);
+    memset(&dev->gui.dst, 0, sizeof(dev->gui.dst));
+    memset(&dev->gui.src, 0, sizeof(dev->gui.src));
+    memset(&dev->gui.def, 0, sizeof(dev->gui.def));
+}
+
+void
+radeon_2d_access(radeon_t *dev, uint32_t off, uint32_t size)
+{
+    ati_lane_access(&dev->lane, off, size);
+}
+
+void
+radeon_2d_written(radeon_t *dev, uint32_t off, uint32_t size)
+{
+    ati_lane_written(&dev->lane, off, size);
+}

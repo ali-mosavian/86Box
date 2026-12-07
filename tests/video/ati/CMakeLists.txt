@@ -269,6 +269,7 @@ add_executable(ati_radeon_tests
     vid_ati_radeon_test.c
     ${PROJECT_SOURCE_DIR}/tests/video/rage128/reg-harness/host_stubs.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon.c
+    ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_2d.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_clock.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_cp.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_display.c
@@ -278,11 +279,13 @@ add_executable(ati_radeon_tests
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_irq.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_mc.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_surface.c
+    ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_2d.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_clock.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_crtc.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_cursor.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_pm4.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_frame.c
+    ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_lane.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_palette.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_pci.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_regs.c

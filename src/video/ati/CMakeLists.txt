@@ -83,6 +83,7 @@ add_library(rage128 OBJECT
 # ATI Radeon R100 family
 add_library(radeon OBJECT
     vid_ati_radeon.c
+    vid_ati_radeon_2d.c
     vid_ati_radeon_clock.c
     vid_ati_radeon_cp.c
     vid_ati_radeon_display.c

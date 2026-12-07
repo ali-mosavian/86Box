@@ -165,11 +165,11 @@ cp_reg_write(void *priv, uint32_t reg, uint32_t val)
     ati_regs_write(&dev->regs, ATI_TRACE_ENGINE, reg, val, 0xffffffff);
 }
 
-/* The engines' operations come with the engines; until then a type-3
-   packet shows only in the trace. */
+/* A type-3 packet runs on the engine it is for (vid_ati_radeon_2d.c). */
 static void
-cp_packet3(UNUSED(void *priv), UNUSED(uint32_t hdr), UNUSED(const uint32_t *pl), UNUSED(uint32_t n))
+cp_packet3(void *priv, uint32_t hdr, const uint32_t *pl, uint32_t n)
 {
+    radeon_2d_packet3((radeon_t *) priv, hdr, pl, n);
 }
 
 /* BASE_INDEX is [12:0] on the R100 (r100d.h: PACKET0 and

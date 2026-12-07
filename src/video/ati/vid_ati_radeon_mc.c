@@ -143,6 +143,7 @@ radeon_mc_read(radeon_t *dev, uint32_t addr, uint8_t *buf, uint32_t len)
 
         switch (mc_route(dev, addr, len, &to, &run)) {
             case MC_VRAM:
+                radeon_2d_access(dev, to, run);
                 memcpy(buf, &dev->svga.vram[to], run);
                 break;
             case MC_SYSTEM:
@@ -167,8 +168,10 @@ radeon_mc_write(radeon_t *dev, uint32_t addr, const uint8_t *buf, uint32_t len)
 
         switch (mc_route(dev, addr, len, &to, &run)) {
             case MC_VRAM:
+                radeon_2d_access(dev, to, run);
                 memcpy(&dev->svga.vram[to], buf, run);
                 ati_mark_changed(&dev->svga, dev->vram_mask, to, run);
+                radeon_2d_written(dev, to, run);
                 break;
             case MC_SYSTEM:
                 dma_bm_write(to, buf, run, 4);

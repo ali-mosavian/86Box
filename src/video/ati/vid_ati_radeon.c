@@ -135,7 +135,8 @@ radeon_fb_read(radeon_t *dev, uint32_t addr, unsigned size)
             val |= radeon_fb_read(dev, addr + i, 1) << (i * 8);
         return val;
     }
-    to = dev->surfaces ? radeon_surface_translate(dev, addr) : addr;
+    to = (dev->surfaces ? radeon_surface_translate(dev, addr) : addr) & dev->vram_mask;
+    radeon_2d_access(dev, to, size);
     for (unsigned i = 0; i < size; i++)
         val |= (uint32_t) dev->svga.vram[(to + i) & dev->vram_mask] << (i * 8);
     if (dev->trace_fb)
@@ -155,9 +156,11 @@ radeon_fb_write(radeon_t *dev, uint32_t addr, uint32_t val, unsigned size)
     }
     if (dev->trace_fb)
         ati_trace_access(&dev->trace, ATI_TRACE_FB, 1, addr, size, val, 0);
-    to = dev->surfaces ? radeon_surface_translate(dev, addr) : addr;
+    to = (dev->surfaces ? radeon_surface_translate(dev, addr) : addr) & dev->vram_mask;
+    radeon_2d_access(dev, to, size);
     for (unsigned i = 0; i < size; i++)
         dev->svga.vram[(to + i) & dev->vram_mask] = (uint8_t) (val >> (i * 8));
+    radeon_2d_written(dev, to, size);
     ati_mark_changed(&dev->svga, dev->vram_mask, to, size);
 }
 
@@ -371,7 +374,7 @@ static const ati_regs_table_t radeon_bus_regs = {
 /* The register file and the PLL file, each block's table. */
 static const ati_regs_table_t *const radeon_reg_tables[] = { &radeon_bus_regs, &radeon_clock_regs, &radeon_mc_regs, &radeon_gpio_regs,
                                                              &radeon_irq_regs, &radeon_gart_regs, &radeon_dma_regs, &radeon_cp_regs,
-                                                             &radeon_surface_regs, &radeon_display_regs };
+                                                             &radeon_2d_regs, &radeon_surface_regs, &radeon_display_regs };
 static const ati_regs_table_t *const radeon_pll_tables[] = { &radeon_clock_pll };
 
 /* ------------------------------------------------------------------ */
@@ -631,6 +634,7 @@ radeon_reset(void *priv)
     radeon_gart_reset(dev);
     radeon_dma_reset(dev);
     radeon_cp_reset(dev);
+    radeon_2d_reset(dev);
     radeon_surface_reset(dev);
     radeon_display_reset(dev);
 }
@@ -668,6 +672,8 @@ radeon_init(const device_t *info)
 
     video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_radeon_pci);
     svga_init(info, &dev->svga, dev, dev->vram_size, radeon_recalctimings, radeon_vga_in, radeon_vga_out, NULL, NULL);
+    if (!radeon_2d_init(dev))
+        fatal("Radeon: no gfx3d backend for the 2D engine\n");
     radeon_display_init(dev);
     if (dev->pci.vga_disabled)
         mem_mapping_disable(&dev->svga.mapping);
@@ -700,6 +706,7 @@ radeon_close(void *priv)
 
     ati_trace_flush(&dev->trace);
     radeon_gpio_close(dev);
+    radeon_2d_close(dev);
     svga_close(&dev->svga);
     ati_regs_close(&dev->regs);
     ati_regs_close(&dev->pll);

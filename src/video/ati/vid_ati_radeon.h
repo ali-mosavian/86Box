@@ -25,6 +25,7 @@
 #include <86box/video.h>
 #include <86box/vid_svga.h>
 #include "vid_ati.h"
+#include "vid_ati_2d.h"
 
 /* The apertures. BAR0 decodes 128 MB on every R100 board, whatever the
    memory fitted; BAR2 64 KB on the RV100; BAR1 256 bytes of I/O, the
@@ -228,6 +229,21 @@ typedef struct radeon_t {
 
     uint8_t surfaces; /* the surfaces the host apertures translate (vid_ati_radeon_surface.c) */
 
+    /* The 2D engine (vid_ati_2d.c, its R100 parts in vid_ati_radeon_2d.c).
+       Its surfaces hold an engine address and the pitch in bytes [13:0]
+       with the tiling in [31:30], as DST_PITCH and DST_TILE give them. */
+    ati_2d_t   gui;
+    ati_lane_t lane; /* what it draws video memory through */
+    /* A window outside video memory: its bytes, copied in through the
+       memory controller and written back when drawn; one for the
+       destination, one for the source. */
+    struct radeon_2d_stage {
+        uint8_t *buf;
+        uint32_t room;
+        uint32_t addr; /* the engine address of buf[0] */
+        uint32_t len;
+    } stage[2];
+
     struct {
         ati_palette_t     palette;
         ati_cursor_regs_t cur;
@@ -315,6 +331,18 @@ extern const ati_regs_table_t radeon_surface_regs;
 void                          radeon_surface_reset(radeon_t *dev);
 /* The aperture offset a host access to aperture offset addr reaches. */
 uint32_t radeon_surface_translate(const radeon_t *dev, uint32_t addr);
+
+/* vid_ati_radeon_2d.c: the 2D engine's R100 parts, its registers, the
+   CP's 2D packets, and the lane the engines draw video memory through.
+   Before the CPU reads or writes video memory, and after it wrote it,
+   radeon_2d_access and radeon_2d_written. */
+extern const ati_regs_table_t radeon_2d_regs;
+int                           radeon_2d_init(radeon_t *dev); /* 0: no backend */
+void                          radeon_2d_close(radeon_t *dev);
+void                          radeon_2d_reset(radeon_t *dev);
+void                          radeon_2d_packet3(radeon_t *dev, uint32_t hdr, const uint32_t *pl, uint32_t count);
+void                          radeon_2d_access(radeon_t *dev, uint32_t off, uint32_t size);
+void                          radeon_2d_written(radeon_t *dev, uint32_t off, uint32_t size);
 
 /* vid_ati_radeon_display.c: the primary display. radeon_recalctimings
    is the svga core's hook. */

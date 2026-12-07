@@ -115,12 +115,38 @@ file and the PLL file; a register no table names keeps what is written.
   CP_IB_BUFSZ runs an indirect buffer. CSQ_MODE must enable the stream as
   a bus master and ME_MODE must be 1; the CSQ apertures (PIO) are not
   modeled. Type-0 and type-1 packets write registers through the
-  register file (BASE_INDEX 12:0). Type-3 packets show in the trace
-  (`CP` lines, every dword fetched) and do nothing yet. The micro
+  register file (BASE_INDEX 12:0). Type-3 packets run on the 2D engine;
+  any other shows only in the trace (`CP` lines, every dword fetched).
+  The micro
   engine's RAM keeps what is loaded; packets run as C code. RBBM_STATUS
   reads 40h (64 FIFO entries free, idle) and CP_STAT 0. A SCRATCH_REGn
   write is copied to SCRATCH_ADDR + 4n when SCRATCH_UMSK bit n is set.
 
+- **2D engine.** The Rage 128's datapath (rops, brushes, colour
+  compare, host data, lines and the CP's 2D packets), drawn through
+  gfx3d. Where the R100 differs (M6 RRG pp. 2-87 to 2-119):
+  - A surface is an engine address, a pitch and a tiling. DST_OFFSET
+    keeps bits 31:10, DST_PITCH bits 13:4, DST_TILE the tiling (1 macro,
+    2 micro, 3 both). DST_PITCH_OFFSET packs them: offset >> 10 in
+    [21:0], pitch / 64 in [29:22], the tiling in [31:30]. The source has
+    the macro bit only (SRC_TILE, bit 30).
+  - DP_GUI_MASTER_CNTL bits 0 to 3 clear select DEFAULT_PITCH_OFFSET and
+    the default scissor (0,0 to DEFAULT_SC_BOTTOM_RIGHT) when the
+    operation runs, not when the GMC is written.
+  - A scissor's bottom-right corner is outside it: Catalyst writes
+    DEFAULT_SC_BOTTOM_RIGHT 01E00280h for 640x480, and xf86-video-ati's
+    RADEONSetClippingRectangle adds 1 to both.
+  - A surface inside MC_FB_LOCATION's window is drawn in video memory,
+    tiled or in rows. One elsewhere (the GART window, the bus) is copied
+    in through the memory controller and written back; a tiled one there
+    is not drawn.
+  - Packets run as the CP fetches them, so the engine is idle after each
+    and takes no time.
+  - Not modelled: DST_LINE_START and _END lines, DST_HEIGHT_WIDTH_8,
+    SRC_CLUT, DP_XOP, the endian swaps (DP_DST_ENDIAN, DP_SRC_ENDIAN),
+    DEFAULT2_PITCH_OFFSET and DEFAULT2_SC_BOTTOM_RIGHT, the destination
+    caches' busy bits, WAIT_UNTIL, and the scissor's sign-magnitude form.
+    These keep what is written.
 - **Primary display.** With CRTC_EXT_DISP_EN clear the VGA core drives
   the display, clocked by the PPLL once VCLK_ECP_CNTL selects it. Set, the
   CRTC scans CRTC_PITCH × 8 pixels a line of CRTC_PIX_WIDTH's format (4,
@@ -247,6 +273,12 @@ ATI2VXAG.VXD (the mini-VDD) and ATI2I9AG.DLL (the display driver).
   3. Then it writes 1Ch to CP_RB_WPTR and polls the copies in memory,
   with no register reads. With no command processor it hangs there,
   on the boot logo.
+- It draws the desktop with CP packets only, never the engine's
+  registers. Type-0 packets set DEFAULT_PITCH_OFFSET 43380460h (macro
+  tiled, 768 bytes a line, E0118000h) and DEFAULT_SC_BOTTOM_RIGHT
+  01E00280h. PAINT_MULTI (9Ah) and BITBLT_MULTI (9Bh) follow with GMC
+  bits 0 to 3 mostly clear, so they use those defaults. The first fill is
+  GMC 72F032D0h, colour 06060606h.
 - Before starting the engines it waits for both DMA channels to be idle:
   DTAQ_AVAIL 2 on DMA_GUI_STATUS and 8 on DMA_VID_STATUS. The registry
   value EnableUseGUIForVIDDMA (key MMLIB) moves video DMA to the GUI

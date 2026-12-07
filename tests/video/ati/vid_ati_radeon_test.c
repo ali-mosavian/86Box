@@ -866,6 +866,28 @@ get32(uint32_t phys)
     return v;
 }
 
+/* The address space and the ring as the VXD sets them up; the ring
+   runs once CSQ_MODE turns it on. */
+static void
+cp_setup(void)
+{
+    wr(RADEON_MC_FB_LOCATION, FB_LOC);
+    wr(RADEON_MC_AGP_LOCATION, 0x0000ffff);
+    put32(PT, WB);
+    put32(PT + 8, IB);
+    put32(PT + 0x400, RING);
+    wr(RADEON_AIC_PT_BASE, PT);
+    wr(RADEON_AIC_LO_ADDR, GART_LO);
+    wr(RADEON_AIC_HI_ADDR, 0xe7ffffff);
+    wr(RADEON_AIC_CNTL, 3);
+
+    wr(RADEON_CP_RB_CNTL, 0x00080f11); /* a 1 MB ring */
+    wr(RADEON_CP_RB_BASE, GART_LO + 0x100000);
+    wr(RADEON_SCRATCH_UMSK, 0xff);
+    wr(RADEON_SCRATCH_ADDR, GART_LO);
+    wr(RADEON_CP_RB_RPTR_ADDR, GART_LO + 0x20);
+}
+
 static void
 cp_tests(void)
 {
@@ -886,21 +908,7 @@ cp_tests(void)
     wr(RADEON_ISYNC_CNTL, 0xffffffff);
     CHECK(rd(RADEON_WAIT_UNTIL) == 0xc7ffdfff && rd(RADEON_ISYNC_CNTL) == 0x3f);
 
-    wr(RADEON_MC_FB_LOCATION, FB_LOC);
-    wr(RADEON_MC_AGP_LOCATION, 0x0000ffff);
-    put32(PT, WB);
-    put32(PT + 8, IB);
-    put32(PT + 0x400, RING);
-    wr(RADEON_AIC_PT_BASE, PT);
-    wr(RADEON_AIC_LO_ADDR, GART_LO);
-    wr(RADEON_AIC_HI_ADDR, 0xe7ffffff);
-    wr(RADEON_AIC_CNTL, 3);
-
-    wr(RADEON_CP_RB_CNTL, 0x00080f11); /* a 1 MB ring */
-    wr(RADEON_CP_RB_BASE, GART_LO + 0x100000);
-    wr(RADEON_SCRATCH_UMSK, 0xff);
-    wr(RADEON_SCRATCH_ADDR, GART_LO);
-    wr(RADEON_CP_RB_RPTR_ADDR, GART_LO + 0x20);
+    cp_setup();
     CHECK(rd(RADEON_SCRATCH_UMSK) == 0x3f);
 
     /* A scratch register's write is copied out, the CPU's too. */
@@ -977,6 +985,102 @@ cp_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* The 2D engine as Catalyst 6.2 drives it on Windows 98, through CP
+   packets: the desktop is a macro-tiled 8 bpp surface, 768 bytes a line
+   at E0118000h, in DEFAULT_PITCH_OFFSET, and the default scissor is
+   640x480 with its bottom-right corner outside. */
+#define DESKTOP  0x43380460 /* DEFAULT_PITCH_OFFSET */
+#define DESK     0x118000   /* its video memory offset */
+#define LINEAR   0x04380000 /* a linear 1024-byte pitch at E0000000h */
+#define SRC_PAGE 0x24000    /* GART page 3: a source surface, 256 bytes a line */
+#define DST_PAGE 0x25000    /* GART page 4: a destination */
+#define GMC_FILL 0x72f032d0 /* the desktop fill's: defaults, solid brush, 8 bpp, PATCOPY */
+#define GMC_COPY 0x72cc32f3 /* a copy's: both pitch-offsets given, no brush, SRCCOPY */
+
+static uint32_t ring_end;
+
+static void
+cp_put(uint32_t n, const uint32_t *p)
+{
+    for (uint32_t i = 0; i < n; i++)
+        ring_put(ring_end++, p[i]);
+    wr(RADEON_CP_RB_WPTR, ring_end);
+}
+
+/* Byte (x, y) of the desktop: 256-byte by 8-line tiles. */
+static uint8_t
+desk(int x, int y)
+{
+    return dev->svga.vram[DESK + (y >> 3) * 768 * 8 + (x >> 8) * 2048 + (y & 7) * 256 + (x & 255)];
+}
+
+static void
+twod_tests(void)
+{
+    const uint32_t paint[]   = { 0x00000000 | (0x16e0 >> 2), DESKTOP, 0x00000000 | (0x16e8 >> 2), 0x01e00280,
+                                 0xc0039a00, GMC_FILL, 0x06060606, 0, (700u << 16) | 500 };
+    const uint32_t to_desk[] = { 0xc0059b00, GMC_COPY, 0x01000000 | ((GART_LO + 0x3000) >> 10), DESKTOP,
+                                 (0u << 16) | 0, (100u << 16) | 50, (8u << 16) | 4 };
+    const uint32_t to_gart[] = { 0xc0059b00, GMC_COPY, DESKTOP, 0x01000000 | ((GART_LO + 0x4000) >> 10),
+                                 (630u << 16) | 470, (0u << 16) | 0, (16u << 16) | 16 };
+    int            ok;
+
+    open_decoded(NULL);
+    harness_ram_alloc();
+    cp_setup();
+    put32(PT + 12, SRC_PAGE);
+    put32(PT + 16, DST_PAGE);
+    wr(RADEON_CP_CSQ_CNTL, CP_ON);
+    ring_end = 0;
+
+    /* The desktop's fill: a rect past the scissor stops at its
+       bottom-right corner, which it leaves out. */
+    cp_put(sizeof(paint) / 4, paint);
+    CHECK(rd(RADEON_CP_RB_RPTR) == ring_end);
+    CHECK(desk(0, 0) == 6 && desk(639, 479) == 6 && desk(320, 240) == 6);
+    CHECK(desk(640, 0) == 0 && desk(0, 480) == 0 && desk(767, 479) == 0);
+
+    /* GART to the desktop and back: windows outside video memory. */
+    for (unsigned y = 0; y < 4; y++)
+        for (unsigned x = 0; x < 8; x++)
+            ram[SRC_PAGE + y * 256 + x] = (uint8_t) (0x40 + y * 8 + x);
+    cp_put(sizeof(to_desk) / 4, to_desk);
+    ok = 1;
+    for (int y = 0; y < 4; y++)
+        for (int x = 0; x < 8; x++)
+            ok &= desk(100 + x, 50 + y) == 0x40 + y * 8 + x;
+    CHECK(ok && desk(108, 50) == 6 && desk(100, 54) == 6);
+    memset(&ram[DST_PAGE], 0xee, 0x1000);
+    cp_put(sizeof(to_gart) / 4, to_gart);
+    CHECK(ram[DST_PAGE] == 6 && ram[DST_PAGE + 9 * 256 + 9] == 6);              /* desktop (639, 479) */
+    CHECK(ram[DST_PAGE + 10] == 0 && ram[DST_PAGE + 10 * 256] == 0);            /* past its scissor */
+    CHECK(ram[DST_PAGE + 16] == 0xee && ram[DST_PAGE + 15 * 256 + 16] == 0xee); /* the page holds 16 lines */
+
+    /* A register-started fill takes DEFAULT_PITCH_OFFSET as it starts,
+       not as the GMC was written. */
+    wr(0x146c, GMC_FILL);
+    wr(0x147c, 0x09);
+    wr(0x16e0, LINEAR);
+    wr(0x1438, (10u << 16) | 20);
+    wr(0x143c, (2u << 16) | 3);
+    CHECK(dev->svga.vram[10 * 1024 + 20] == 9 && dev->svga.vram[11 * 1024 + 22] == 9);
+    CHECK(dev->svga.vram[10 * 1024 + 23] == 0 && dev->svga.vram[12 * 1024 + 20] == 0);
+    CHECK(desk(20, 10) == 6);
+
+    /* The surface registers are views of one surface each: an offset
+       keeps bits 31:10, a pitch bits 13:4, the source its macro tiling
+       only. */
+    wr(0x142c, 0xc1390010);
+    CHECK(rd(0x1404) == 0xe4004000 && rd(0x1408) == 256 && rd(0x1700) == 3);
+    wr(0x1404, 0xe00003ff);
+    wr(0x1408, 0x0000ffff);
+    wr(0x1700, 1);
+    CHECK(rd(0x142c) == 0x7ff80000 && rd(0x1408) == 0x3ff0);
+    wr(0x1428, 0xc1390010);
+    CHECK(rd(0x1704) == 1 && rd(0x1428) == 0x41390010);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* Under BOX_VIDEO_TRACE each access is a line; video memory only with
    "fb" in it. */
 static void
@@ -1025,6 +1129,7 @@ main(void)
     address_space_tests();
     dma_tests();
     cp_tests();
+    twod_tests();
     trace_tests();
     printf("ATI Radeon 7000 PCI: %u failures\n", failures);
     return failures != 0;
