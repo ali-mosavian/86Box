@@ -40,7 +40,7 @@ names(const QList<Accelerator> &table)
 
 TEST(MachineCommands, TheWindowTakesItsOwnBindingsOnly)
 {
-    const QList<Accelerator> table = MachineShortcuts::machineWindowTable(def_acc_keys, NUM_ACCELS);
+    const QList<Accelerator> table = MachineShortcuts::machineWindowTable(def_acc_keys, NUM_ACCELS, Host::System::Other);
 
     QStringList own;
     for (const accelKey &binding : def_acc_keys)
@@ -65,4 +65,38 @@ TEST(MachineCommands, TheLibrarysKeysGiveNoCommand)
     const QVariantMap shown = shortcuts.shown();
     for (const char *name : { "command_palette", "change_hardware", "next_disk" })
         EXPECT_FALSE(shown.contains(QLatin1String(name))) << name;
+}
+
+/* macOS's own key for full screen, Control Command F, works in a machine's
+   window as in any Mac app, besides the keys the user set, which stay the
+   ones shown */
+TEST(MachineCommands, MacOSsOwnFullScreenKeyWorksToo)
+{
+    // Qt's Control is the Command key on macOS, and its Meta the Control key
+    const QKeyEvent own(QEvent::KeyPress, Qt::Key_F, Qt::ControlModifier | Qt::MetaModifier);
+    const QKeyEvent set(QEvent::KeyPress, Qt::Key_PageUp, Qt::ControlModifier | Qt::AltModifier);
+    const QString   setShown = MachineShortcuts::text(QKeySequence(QStringLiteral("Ctrl+Alt+PgUp")));
+
+    const MachineShortcuts mac(MachineShortcuts::machineWindowTable(def_acc_keys, NUM_ACCELS, Host::System::MacOS));
+    EXPECT_EQ(mac.command(&own).toStdString(), "fullscreen");
+    EXPECT_EQ(mac.command(&set).toStdString(), "fullscreen");
+    EXPECT_EQ(mac.shown(QStringLiteral("fullscreen")), setShown);
+    EXPECT_EQ(mac.shown().value(QStringLiteral("fullscreen")).toString(), setShown);
+
+    for (const Host::System system : { Host::System::Windows, Host::System::Other }) {
+        const MachineShortcuts other(MachineShortcuts::machineWindowTable(def_acc_keys, NUM_ACCELS, system));
+        EXPECT_EQ(other.command(&own).toStdString(), "") << int(system);
+    }
+}
+
+/* Keys the user gave another command keep it */
+TEST(MachineCommands, TheUsersKeysComeBeforeTheSystems)
+{
+    const accelKey table[] = {
+        { "pause",      "Pause",       "Meta+Ctrl+F",   ACCEL_MACHINE_WINDOW },
+        { "fullscreen", "Full screen", "Ctrl+Alt+PgUp", ACCEL_MACHINE_WINDOW },
+    };
+    const MachineShortcuts mac(MachineShortcuts::machineWindowTable(table, 2, Host::System::MacOS));
+    const QKeyEvent        own(QEvent::KeyPress, Qt::Key_F, Qt::ControlModifier | Qt::MetaModifier);
+    EXPECT_EQ(mac.command(&own).toStdString(), "pause");
 }

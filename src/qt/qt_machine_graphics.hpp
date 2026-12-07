@@ -20,6 +20,8 @@
 #ifndef QT_MACHINE_GRAPHICS_HPP
 #define QT_MACHINE_GRAPHICS_HPP
 
+#include "qt_host_system.hpp"
+
 #include <QList>
 #include <QSGRendererInterface>
 
@@ -30,17 +32,8 @@ namespace MachineGraphics {
 using Api = QSGRendererInterface::GraphicsApi;
 
 /* The systems Qt Quick draws differently on */
-enum class System { Windows,
-                    MacOS,
-                    Other };
-constexpr System thisSystem =
-#if defined Q_OS_WINDOWS
-    System::Windows;
-#elif defined Q_OS_MACOS
-    System::MacOS;
-#else
-    System::Other;
-#endif
+using System = Host::System;
+using Host::thisSystem;
 
 /* The APIs to try for a renderer's name, the best first: the one it names,
    then this platform's own (Direct3D 11, Metal or OpenGL), then software,

@@ -51,6 +51,12 @@ protected:
         return shownTexts(window);
     }
 
+    /* The text shows within a while, such as a tip after its delay */
+    bool shownSoon(const QString &text)
+    {
+        return QTest::qWaitFor([&] { return shownTexts(window).contains(text); }, 3000);
+    }
+
     void TearDown() override { EXPECT_TRUE(complaints().isEmpty()) << complaints().join("\n").toStdString(); }
 
     Complaints               collecting;
@@ -213,9 +219,11 @@ TEST_F(MachineWindowTest, TheHighlightPassesOverHiddenItems)
     ASSERT_TRUE(clickIcon(window, QStringLiteral("more")));
     settle(window);
     QTest::keyClick(window, Qt::Key_Down);
+    EXPECT_EQ(highlighted(), QStringList { QStringLiteral("Full screen") });
+    QTest::keyClick(window, Qt::Key_Down);
     EXPECT_EQ(highlighted(), QStringList { QStringLiteral("Change hardware…") });
     QTest::keyClick(window, Qt::Key_Up);
-    EXPECT_EQ(highlighted(), QStringList { QStringLiteral("Change hardware…") });
+    EXPECT_EQ(highlighted(), QStringList { QStringLiteral("Full screen") });
 
     // Without documentation, with and without the update check
     for (const bool checks : { true, false }) {
@@ -530,9 +538,10 @@ TEST_F(MachineWindowTest, ANarrowWindowKeepsEveryButton)
     EXPECT_TRUE(shown.contains("Ctrl+Alt+Del"));
     for (const char *icon : { "grid", "pause", "keyboard", "camera", "expand", "power", "more" })
         EXPECT_NE(findItem(window->contentItem(), itemWith("QQuickItem", "name", QString::fromLatin1(icon))), nullptr) << icon;
-    // What the buttons need, with the name at its shortest
+    // What the buttons need, with the name at its shortest and Full screen
+    // named: a 640-wide guest's window still fits it
     EXPECT_GT(window->minimumWidth(), 300);
-    EXPECT_LT(window->minimumWidth(), 520);
+    EXPECT_LT(window->minimumWidth(), 600);
 }
 
 TEST_F(MachineWindowTest, TheLogShowsEverythingOrTheProblems)
@@ -549,6 +558,61 @@ TEST_F(MachineWindowTest, TheLogShowsEverythingOrTheProblems)
     shown = texts();
     EXPECT_FALSE(shown.contains("Machine started"));
     EXPECT_TRUE(shown.contains("IRQ 5 is also used by LPT2"));
+}
+
+/* Full screen is one of the window's main actions: named in the bar however
+   narrow the window, a click away */
+TEST_F(MachineWindowTest, FullScreenIsNamedInTheBarAtEveryWidth)
+{
+    for (const int width : { 1200, 560, 300 }) {
+        window->setWidth(qMax(window->minimumWidth(), width));
+        EXPECT_TRUE(texts().contains("Full screen")) << width;
+    }
+    ASSERT_TRUE(clickText(window, QStringLiteral("Full screen")));
+    EXPECT_TRUE(machine.fullScreen());
+}
+
+/* A button that shows only its icon says what it does under the pointer,
+   and its keys, as the full screen button says its keys */
+TEST_F(MachineWindowTest, ButtonsSayTheirNamesAndKeysUnderThePointer)
+{
+    machine.shortcuts.insert(QStringLiteral("screenshot"), QStringLiteral("Ctrl F11"));
+    machine.shortcuts.insert(QStringLiteral("fullscreen"), QStringLiteral("Ctrl Alt PgUp"));
+    emit machine.keysChanged();
+    hover(window, findItem(window->contentItem(), itemWith("QQuickItem", "name", QStringLiteral("camera"))));
+    EXPECT_TRUE(shownSoon(QStringLiteral("Take a screenshot (Ctrl F11)"))) << texts().join(", ").toStdString();
+    hover(window, findItem(window->contentItem(), itemWith("QQuickItem", "name", QStringLiteral("more"))));
+    EXPECT_TRUE(shownSoon(QStringLiteral("More: view, hardware, machine"))) << texts().join(", ").toStdString();
+    hover(window, findItem(window->contentItem(), itemWith("QQuickText", "text", QStringLiteral("Full screen"))));
+    EXPECT_TRUE(shownSoon(QStringLiteral("Full screen (Ctrl Alt PgUp)"))) << texts().join(", ").toStdString();
+}
+
+/* A narrow bar squeezes buttons to their icons, a menu's arrow kept; under
+   the pointer they say their names */
+TEST_F(MachineWindowTest, SqueezedButtonsSayTheirNamesUnderThePointer)
+{
+    window->setWidth(qMax(window->minimumWidth(), 300));
+    ASSERT_FALSE(texts().contains("Send keys"));
+    ASSERT_FALSE(texts().contains("Pause"));
+    hover(window, findItem(window->contentItem(), itemWith("QQuickItem", "name", QStringLiteral("keyboard"))));
+    EXPECT_TRUE(shownSoon(QStringLiteral("Send keys"))) << texts().join(", ").toStdString();
+    hover(window, findItem(window->contentItem(), itemWith("QQuickItem", "name", QStringLiteral("power"))));
+    EXPECT_TRUE(shownSoon(QStringLiteral("Power"))) << texts().join(", ").toStdString();
+}
+
+/* More has full screen too, with its keys, and leaves it from full screen */
+TEST_F(MachineWindowTest, MoreGoesToFullScreenAndBack)
+{
+    machine.shortcuts.insert(QStringLiteral("fullscreen"), QStringLiteral("Ctrl Alt PgUp"));
+    emit machine.keysChanged();
+    ASSERT_TRUE(clickIcon(window, QStringLiteral("more")));
+    EXPECT_TRUE(texts().contains("Ctrl Alt PgUp")) << texts().join(", ").toStdString();
+    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Full screen")));
+    EXPECT_TRUE(machine.fullScreen());
+    emit machine.commandTriggered(QStringLiteral("toggle_osd"));
+    ASSERT_TRUE(clickIcon(window, QStringLiteral("more")));
+    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Leave full screen")));
+    EXPECT_FALSE(machine.fullScreen());
 }
 
 TEST_F(MachineWindowTest, InFullScreenTheBarComesWithItsKeys)

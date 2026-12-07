@@ -892,6 +892,47 @@ TEST_F(QuickUi, MenuTicksFollowTheirChoice)
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
+/* A tooltip comes on the popovers' card, in the theme's colours in either
+   scheme, not in the style's own: dark text on yellow in the dark scheme too */
+TEST_F(QuickUi, TipsWearTheTheme)
+{
+    for (int scheme : { ColorSchemeSetting::Light, ColorSchemeSetting::Dark }) {
+        const char *name = (scheme == ColorSchemeSetting::Dark) ? "dark" : "light";
+        QQmlEngine  engine;
+        const auto  holder = singletons(engine);
+        ASSERT_NE(holder, nullptr);
+        appearance(holder)->setProperty("scheme", scheme);
+        const auto object = create(engine, "Window {\n"
+                                           "    width: 320; height: 240; visible: true; color: Theme.bg\n"
+                                           "    Button { x: 140; y: 40; iconName: \"camera\"; Accessible.name: \"Take a screenshot\" }\n"
+                                           "}\n");
+        auto      *window = qobject_cast<QQuickWindow *>(object.get());
+        ASSERT_NE(window, nullptr);
+        settle(window);
+        const QQuickItem *button = findItem(window->contentItem(), itemWith("QQuickItem", "iconName", QStringLiteral("camera")));
+        ASSERT_NE(button, nullptr);
+        /* From off the button, as the pointer may be where the last
+           scheme's window left it */
+        QTest::mouseMove(window, QPoint(1, 1));
+        QTest::mouseMove(window, button->mapToScene(QPointF(button->width() / 2, button->height() / 2)).toPoint());
+
+        QQuickItem *text = nullptr;
+        ASSERT_TRUE(QTest::qWaitFor([&] { return (text = textItem(window->contentItem(), QStringLiteral("Take a screenshot"))) != nullptr; }, 3000)) << name;
+        /* Once its card has faded in */
+        QQuickItem *card = text;
+        while (card && !card->inherits("QQuickPopupItem"))
+            card = card->parentItem();
+        ASSERT_NE(card, nullptr) << name;
+        ASSERT_TRUE(QTest::qWaitFor([card] { return qFuzzyCompare(card->opacity(), 1.0); }, 3000)) << name;
+        settle(window);
+        EXPECT_EQ(text->property("color").value<QColor>(), theme(holder)->property("fg").value<QColor>()) << name;
+        const QImage  picture = window->grabWindow();
+        const QPointF inside  = text->mapToScene(QPointF(-3, text->height() / 2)) * picture.devicePixelRatio();
+        EXPECT_EQ(picture.pixelColor(inside.toPoint()).rgb(), theme(holder)->property("surface").value<QColor>().rgb()) << name;
+        EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+    }
+}
+
 /* Every control loads and draws without a QML warning, with the menus and
    the pick's list open, and the window redraws in dark the moment the
    setting changes */

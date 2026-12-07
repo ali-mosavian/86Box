@@ -2,7 +2,8 @@
 // library, the machine's name and how it runs, its main actions, a
 // screenshot, full screen, and the Power and More menus. shortness says how
 // short of room it is: 1 shows Send keys by its icon, 2 also Pause and
-// Power, 3 also the speed; the name gives way last. MachineBar holds it.
+// Power, 3 also the speed; the name gives way last, and Full screen keeps
+// its name. MachineBar holds it.
 import QtQuick
 import QtQuick.Layouts
 import Beigebox.Ui
@@ -75,15 +76,19 @@ RowLayout {
         size: "small"
         kind: "quiet"
         iconName: root.screenshotTaken ? "check" : "camera"
+        hint: root.machine?.keys.screenshot ?? ""
         Accessible.name: qsTr("Take a screenshot")
         onClicked: root.machine.files.screenshot(false, false)
     }
 
+    // One of the main actions: named however short of room the bar is
     Button {
         size: "small"
         kind: "quiet"
         iconName: "expand"
-        Accessible.name: qsTr("Full screen")
+        text: qsTr("Full screen")
+        hint: root.machine?.keys.fullscreen ?? ""
+        hintAsTip: true
         onClicked: root.machine.fullScreen = true
     }
 

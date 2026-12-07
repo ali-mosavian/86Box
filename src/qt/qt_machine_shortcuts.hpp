@@ -8,8 +8,9 @@
  *
  *          MachineShortcuts, the keys of the app's commands while a machine
  *          runs: which command a key press gives, and each command's keys
- *          as the machine window shows them. The emulator keeps the table;
- *          the tests give their own.
+ *          as the machine window shows them. The emulator keeps the table,
+ *          and the system adds its own keys, such as macOS's for full
+ *          screen; the tests give their own.
  *
  * Authors: Ali Mosavian
  *
@@ -17,6 +18,8 @@
  */
 #ifndef QT_MACHINE_SHORTCUTS_HPP
 #define QT_MACHINE_SHORTCUTS_HPP
+
+#include "qt_host_system.hpp"
 
 #include <QKeySequence>
 #include <QList>
@@ -43,14 +46,18 @@ public:
 
     /* The emulator's table as a machine's window takes it: the bindings
        that work in the Library only are left out */
-    static QList<Accelerator> machineWindowTable(const accelKey *table, int count);
+    static QList<Accelerator> machineWindowTable(const accelKey *table, int count, Host::System system = Host::thisSystem);
+    /* The keys a system gives every app for the window's commands, such as
+       Control Command F for full screen on macOS; the machine's window takes
+       them after the user's */
+    static QList<Accelerator> systemTable(Host::System system);
 
     /* The command a key press gives, or empty */
     QString command(const QKeyEvent *event) const;
     /* Whether a key press gives this command */
     bool gives(const QKeyEvent *event, const QString &name) const;
-    /* Each command's keys as shown, such as { pause: "Ctrl Shift P" };
-       a command without keys is missing */
+    /* Each command's first keys as shown, such as { pause: "Ctrl Shift
+       P" }; a command without keys is missing */
     QVariantMap shown() const;
     /* A command's keys as shown, or empty */
     QString shown(const QString &name) const;

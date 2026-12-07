@@ -3,7 +3,6 @@
 // and which comes next. Next disk swaps to the next one, a click on a disk
 // puts that one in, and more images can be added to the end.
 import QtQuick
-import QtQuick.Templates as T
 import Beigebox.Ui
 
 Popover {
@@ -66,6 +65,8 @@ Popover {
                     model: root.disks
 
                     delegate: ListItem {
+                        id: disk
+
                         required property var modelData
                         required property int index
 
@@ -79,10 +80,12 @@ Popover {
                               : modelData.state === "next" ? qsTr("Next") : ""
                         selected: modelData.state === "in"
                         dim: modelData.state === "done"
-                        T.ToolTip.text: modelData.file
-                        T.ToolTip.visible: hovered
-                        T.ToolTip.delay: 600
                         onClicked: root.pick(index)
+
+                        Tip {
+                            text: disk.modelData.file
+                            wanted: disk.hovered
+                        }
                     }
                 }
             }

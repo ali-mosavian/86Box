@@ -131,11 +131,13 @@ Popover {
                                 wrapMode: Text.Wrap
                                 maximumLineCount: 2
                                 elide: Text.ElideRight
-                                T.ToolTip.visible: nameHover.hovered && nameLabel.truncated
-                                T.ToolTip.text: sourceRow.modelData.name
-
                                 HoverHandler {
                                     id: nameHover
+                                }
+
+                                Tip {
+                                    text: sourceRow.modelData.name
+                                    wanted: nameHover.hovered && nameLabel.truncated
                                 }
                             }
 
@@ -166,8 +168,6 @@ Popover {
                                 size: "small"
                                 iconName: "undo"
                                 Accessible.name: qsTr("Back to 0 dB for %1").arg(sourceRow.modelData.name)
-                                T.ToolTip.text: Accessible.name
-                                T.ToolTip.visible: hovered
                                 onClicked: root.sound.setGain(sourceRow.index, 0)
                             }
                         }

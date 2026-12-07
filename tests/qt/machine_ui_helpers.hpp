@@ -192,6 +192,16 @@ clickItem(QQuickWindow *window, const QQuickItem *item, Qt::MouseButton button =
     return true;
 }
 
+/* Rests the pointer on an item, as a user does to read its tip */
+inline bool
+hover(QQuickWindow *window, const QQuickItem *item)
+{
+    if (!item)
+        return false;
+    QTest::mouseMove(window, item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint());
+    return true;
+}
+
 /* Clicks the visible text, as on the button that shows it */
 inline bool
 clickText(QQuickWindow *window, const QString &text)

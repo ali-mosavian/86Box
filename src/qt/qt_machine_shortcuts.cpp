@@ -7,7 +7,9 @@
  *          This file is part of the 86Box distribution.
  *
  *          MachineShortcuts: which command a key press gives, and how each
- *          command's keys are shown.
+ *          command's keys are shown. Besides the user's keys, a machine's
+ *          window takes the system's own for its commands, such as macOS's
+ *          for full screen.
  *
  * Authors: Ali Mosavian
  *
@@ -35,7 +37,7 @@ MachineShortcuts::setTable(const QList<Accelerator> &table)
 }
 
 QList<Accelerator>
-MachineShortcuts::machineWindowTable(const accelKey *table, int count)
+MachineShortcuts::machineWindowTable(const accelKey *table, int count, Host::System system)
 {
     /* The Library's keys, such as the command palette's, go to the program
        in the machine */
@@ -44,7 +46,21 @@ MachineShortcuts::machineWindowTable(const accelKey *table, int count)
         if (table[at].where != ACCEL_LIBRARY)
             taken.append({ QString::fromUtf8(table[at].name), QString::fromUtf8(table[at].seq) });
     }
+    /* After the user's, which come first where they share keys */
+    taken.append(systemTable(system));
     return taken;
+}
+
+QList<Accelerator>
+MachineShortcuts::systemTable(Host::System system)
+{
+    /* Control Command F, as Qt names it on macOS: Ctrl is the Command key
+       there and Meta the Control key */
+    if (system == Host::System::MacOS)
+        return {
+            { QStringLiteral("fullscreen"), QStringLiteral("Meta+Ctrl+F") }
+        };
+    return {};
 }
 
 bool
@@ -84,9 +100,10 @@ MachineShortcuts::gives(const QKeyEvent *event, const QString &name) const
 QVariantMap
 MachineShortcuts::shown() const
 {
+    /* A command's first keys, the user's before the system's */
     QVariantMap keys;
     for (const Entry &entry : entries) {
-        if (!entry.keys.isEmpty())
+        if (!entry.keys.isEmpty() && !keys.contains(entry.name))
             keys.insert(entry.name, text(entry.keys));
     }
     return keys;

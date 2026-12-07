@@ -50,6 +50,7 @@ qt_add_qml_module(bbquick
         Slider.qml
         PopoverFrame.qml
         Popover.qml
+        Tip.qml
         ItemContent.qml
         ListItem.qml
         Pick.qml
@@ -148,6 +149,8 @@ qt_add_qml_module(bbquick
         qt_quick_windowhold.hpp
         qt_quick_appfront.cpp
         qt_quick_appfront.hpp
+        qt_quick_framefullscreen.cpp
+        qt_quick_framefullscreen.hpp
         qt_quick_windowplace.cpp
         qt_quick_windowplace.hpp
         qt_quick_screenpicture.cpp
@@ -330,7 +333,7 @@ target_include_directories(bbquick PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # Its headers use Qt Quick and Qt Svg types
 target_link_libraries(bbquick PUBLIC Qt6::Qml Qt6::Quick Qt6::Svg PRIVATE Qt6::QuickControls2)
 if(APPLE)
-    target_sources(bbquick PRIVATE qt_quick_appfront_macos.mm)
+    target_sources(bbquick PRIVATE qt_quick_appfront_macos.mm qt_quick_framefullscreen_macos.mm)
     target_link_libraries(bbquick PRIVATE "-framework AppKit")
 endif()
 

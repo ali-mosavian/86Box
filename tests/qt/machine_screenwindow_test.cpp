@@ -87,9 +87,17 @@ TEST_F(ScreenWindowTest, TheKeysGoBackToTheGuestAfterItsMenu)
 
 namespace {
 
-/* The machine's window with a second screen, which the tests open */
+/* The machine's window with a second screen, which the tests open. Both
+   windows side by side need a screen wider than the offscreen one's usual
+   800 pixels; ctest gives these tests one. */
 class OtherScreenPlaceTest : public ::testing::Test {
 protected:
+    void SetUp() override
+    {
+        if (QGuiApplication::primaryScreen()->availableGeometry().width() < 1400)
+            GTEST_SKIP() << "needs the wide offscreen screen in wide-screen.json, as ctest gives it";
+    }
+
     void open()
     {
         object = create(engine, "MachineWindow {}\n", {
@@ -167,11 +175,12 @@ TEST_F(OtherScreenPlaceTest, MovesBesideOnceTheMachinesWindowHasItsSize)
 
 TEST_F(OtherScreenPlaceTest, MovesOutOfTheWayAsTheMachinesWindowGrows)
 {
-    // The machine's first picture is small, as a BIOS's may be
+    // The machine's first picture is small, as a BIOS's may be, and its
+    // window as narrow as its bar lets it be
     makeSmall(machine.screen(), QSize(200, 150));
     makeSmall(machine.screen(1), QSize(200, 150));
     open();
-    machine.screen()->setWantedSize(QSize(560, 300));
+    machine.screen()->setWantedSize(QSize(800, 600));
     settle(window);
     EXPECT_TRUE(QTest::qWaitFor([this] { return other->position() == beside(); }, 1000)) << other->x() << "," << other->y();
 }

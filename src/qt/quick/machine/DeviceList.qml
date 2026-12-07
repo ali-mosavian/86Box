@@ -135,9 +135,10 @@ Popover {
                         Accessible.name: device.tip !== "" ? device.tip : device.title
                         // The whole of what the row cuts short, as the
                         // strip's button shows it; full screen has no strip
-                        T.ToolTip.text: device.tip
-                        T.ToolTip.visible: hovered && device.tip !== ""
-                        T.ToolTip.delay: 600
+                        Tip {
+                            text: entry.device.tip
+                            wanted: entry.hovered
+                        }
 
                         onClicked: root.activated(modelData, entry)
                         Keys.onReturnPressed: root.activated(modelData, entry)

@@ -4,8 +4,10 @@
 // an iconName and no text it is a square icon button; give it Accessible.name
 // then. A trailing icon or a key hint can follow the text. compact shows only
 // its icons, for a bar short of room. The icon is full size in every size of
-// button, unless smallIcon; a trailing icon is small. Every button of the UI
-// is one; CommandButton builds on it.
+// button, unless smallIcon; a trailing icon is small. A button showing only
+// its icons, a menu's arrow or not, says its name under the pointer, with its
+// key hint; hintAsTip moves a labelled button's hint there too. Every button
+// of the UI is one; CommandButton builds on it.
 import QtQuick
 import QtQuick.Templates as T
 import Beigebox.Ui
@@ -20,12 +22,17 @@ T.Button {
     property string trailingIconName: ""
     // A key shown after the text, such as "Enter"
     property string hint: ""
+    // The key shows under the pointer instead, for a bar short of room
+    property bool hintAsTip: false
     property bool danger: false
     // Only its icons; the text stays its name for screen readers
     property bool compact: false
     property bool smallIcon: false
 
-    readonly property bool iconOnly: (text === "" || compact) && iconName !== "" && trailingIconName === ""
+    // Its name isn't shown, only its icons
+    readonly property bool nameHidden: (text === "" || compact) && iconName !== ""
+    // A square with its one icon
+    readonly property bool iconOnly: nameHidden && trailingIconName === ""
     readonly property bool primary: kind === "primary"
     readonly property int boxHeight: size === "small" ? Theme.controlHeightSmall
                                    : size === "large" ? Theme.controlHeightLarge : Theme.controlHeight
@@ -50,6 +57,12 @@ T.Button {
     font.weight: primary ? Theme.weightSemiBold : Theme.weightMedium
 
     Accessible.name: text
+
+    // What a button shows only by its icons, or a hint kept for the tip
+    Tip {
+        text: control.hint !== "" ? qsTr("%1 (%2)").arg(control.Accessible.name).arg(control.hint) : control.Accessible.name
+        wanted: control.hovered && !control.down && (control.nameHidden || (control.hintAsTip && control.hint !== ""))
+    }
 
     contentItem: Item {
         implicitWidth: row.implicitWidth
@@ -88,7 +101,7 @@ T.Button {
 
             KeyHint {
                 anchors.verticalCenter: parent.verticalCenter
-                visible: control.hint !== ""
+                visible: control.hint !== "" && !control.nameHidden && !control.hintAsTip
                 text: control.hint
                 overAccent: control.primary
             }

@@ -1,0 +1,105 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Tests of FrameFullScreen on macOS: the green title-bar button of
+ *          a window held at one size stays on and says when it is pressed.
+ *          The windows are made but never shown.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#include <gtest/gtest.h>
+
+#include "qt_quick_framefullscreen.hpp"
+
+#include <QGuiApplication>
+#include <QSignalSpy>
+#include <QWindow>
+
+#import <AppKit/AppKit.h>
+
+namespace {
+
+/* Held at one size, as a machine's window fitting its guest */
+void
+hold(QWindow &window, const QSize &size)
+{
+    window.setMaximumSize(window.maximumSize().expandedTo(size));
+    window.setMinimumSize(size);
+    window.setMaximumSize(size);
+}
+
+NSButton *
+greenButton(QWindow &window)
+{
+    return [reinterpret_cast<NSView *>(window.winId()).window standardWindowButton:NSWindowZoomButton];
+}
+
+}
+
+TEST(FrameFullScreen, KeepsTheGreenButtonOnAtAFixedSize)
+{
+    QWindow window;
+    hold(window, { 640, 480 });
+    window.create();
+    NSButton *green = greenButton(window);
+    ASSERT_NE(green, nil);
+    // What Qt does on its own
+    EXPECT_FALSE(green.enabled);
+
+    FrameFullScreen frame;
+    frame.setWindow(&window);
+    EXPECT_TRUE(green.enabled);
+    // As the guest's mode changes
+    hold(window, { 800, 600 });
+    EXPECT_TRUE(green.enabled);
+
+    QSignalSpy pressed(&frame, &FrameFullScreen::pressed);
+    [green performClick:nil];
+    EXPECT_EQ(pressed.count(), 1);
+}
+
+TEST(FrameFullScreen, TakesTheButtonOnceTheWindowHasOne)
+{
+    QWindow         window;
+    FrameFullScreen frame;
+    frame.setWindow(&window);
+    hold(window, { 640, 480 });
+    window.create();
+    NSButton *green = greenButton(window);
+    ASSERT_NE(green, nil);
+    EXPECT_TRUE(green.enabled);
+}
+
+TEST(FrameFullScreen, GivesTheButtonBackWhenGone)
+{
+    QWindow window;
+    hold(window, { 640, 480 });
+    window.create();
+    NSButton *green = greenButton(window);
+    ASSERT_NE(green, nil);
+    const id formerTarget = green.target;
+    {
+        FrameFullScreen frame;
+        frame.setWindow(&window);
+        EXPECT_NE(green.target, formerTarget);
+    }
+    EXPECT_EQ(green.target, formerTarget);
+    // Qt's own way again
+    hold(window, { 800, 600 });
+    EXPECT_FALSE(green.enabled);
+}
+
+int
+main(int argc, char **argv)
+{
+    ::testing::InitGoogleTest(&argc, argv);
+    QGuiApplication app(argc, argv);
+    return RUN_ALL_TESTS();
+}

@@ -84,9 +84,10 @@ T.AbstractButton {
 
     Accessible.role: Accessible.Button
     Accessible.name: tip !== "" ? tip : fullText
-    T.ToolTip.text: tip
-    T.ToolTip.visible: hovered && tip !== "" && !open && dropState === "" && !tipHeld
-    T.ToolTip.delay: 600
+    Tip {
+        text: control.tip
+        wanted: control.hovered && !control.open && control.dropState === "" && !control.tipHeld
+    }
 
     Keys.onMenuPressed: menuRequested()
     Keys.onReturnPressed: clicked()

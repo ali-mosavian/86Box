@@ -75,8 +75,14 @@ target_include_directories(machine_ui_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt $
     ${CMAKE_BINARY_DIR}/src/include)
 set_target_properties(machine_ui_tests PROPERTIES AUTOMOC ON)
 target_link_libraries(machine_ui_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test GTest::gtest)
-add_test(NAME MachineUi.Base COMMAND machine_ui_tests)
+add_test(NAME MachineUi.Base COMMAND machine_ui_tests --gtest_filter=-OtherScreenPlaceTest.*)
 set_tests_properties(MachineUi.Base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+# Another screen's window beside the machine's needs room for both: a wider
+# offscreen screen than the usual 800 pixels, set in wide-screen.json
+add_test(NAME MachineUi.OtherScreens COMMAND machine_ui_tests --gtest_filter=OtherScreenPlaceTest.*
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+set_tests_properties(MachineUi.OtherScreens PROPERTIES ENVIRONMENT
+    "QT_QPA_PLATFORM=offscreen:configfile=wide-screen.json;QT_QUICK_BACKEND=software")
 
 # The machine's own media changes, through the drive descriptors, on
 # stand-in drives
@@ -281,3 +287,11 @@ set_target_properties(updates_tests PROPERTIES AUTOMOC ON)
 target_link_libraries(updates_tests PRIVATE bbquick Qt6::Gui Qt6::Network Qt6::Test GTest::gtest)
 add_test(NAME Updates.Feeds COMMAND updates_tests)
 set_tests_properties(Updates.Feeds PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# The green title-bar button of a window held at one size, on macOS's own
+# windows; none is shown
+if(APPLE)
+    add_executable(frame_fullscreen_tests frame_fullscreen_test.mm)
+    target_link_libraries(frame_fullscreen_tests PRIVATE bbquick Qt6::Gui Qt6::Test GTest::gtest "-framework AppKit")
+    add_test(NAME MachineUi.FrameFullScreen COMMAND frame_fullscreen_tests)
+endif()

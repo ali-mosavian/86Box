@@ -1,11 +1,11 @@
 // The card under popovers and menus: the surface, a line, rounded corners and
 // two shadows, a near sharp one and a far soft one. Popover, Menu and the
-// table's floating bar draw it.
+// table's floating bar draw it; Tip draws it with smaller corners.
 import QtQuick
 import Beigebox.Ui
 
 Item {
-    readonly property real radius: Theme.radiusPopover
+    property real radius: Theme.radiusPopover
     property color color: Theme.surface
 
     BoxShadow {
