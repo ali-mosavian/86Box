@@ -2222,14 +2222,16 @@ texel565(unsigned u, unsigned v, unsigned side)
 }
 
 /* An RGB565 level of side x side texels at offset in 16-byte by 2-line
-   micro tiles. */
+   micro tiles, a row 16 bytes at least. */
 static void
 micro_level(uint32_t offset, unsigned side)
 {
+    const uint32_t pitch = MAX(side * 2, 16);
+
     for (unsigned v = 0; v < side; v++)
         for (unsigned u = 0; u < side; u++) {
             const uint16_t texel = texel565(u, v, side);
-            const uint32_t at    = (v >> 1) * side * 2 * 2 + (u * 2 / 16) * 32 + (v & 1) * 16 + (u * 2) % 16;
+            const uint32_t at    = (v >> 1) * pitch * 2 + (u * 2 / 16) * 32 + (v & 1) * 16 + (u * 2) % 16;
 
             memcpy(&dev->svga.vram[offset + at], &texel, 2);
         }
@@ -2330,6 +2332,64 @@ threed_bus_texture_tests(void)
     bus_texel(40, 50, 0xf800);
     d3d_textured_quad(64.0f, 1, off, 1.0f);
     CHECK(px(40, 50) == 0xf800 && px(41, 50) == texel565(41, 50, 64));
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* Texture unit 0 through blend stage 0 with a square texture micro tiled
+   at R3D_TEX: TXFORMAT format f, 2^log2 texels a side. */
+static void
+micro_texture(unsigned f, unsigned log2)
+{
+    wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0));
+    wr(R3D_PP_TXFILTER(0), 0);
+    wr(R3D_PP_TXFORMAT(0), f | (log2 << 8) | (log2 << 12));
+    wr(R3D_PP_TXOFFSET(0), FB + R3D_TEX + 0x08);
+    wr(R3D_PP_TXCBLEND(0), 0x0081000a);
+    wr(R3D_PP_TXABLEND(0), 0x00811005);
+    wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
+}
+
+/* A DXT1 level in micro tiles, as Catalyst lays Quake III's: a 16x16
+   texture of 4x4 blocks, 32 bytes a row of blocks, each block one colour
+   (both endpoints it, every index 0), placed by the tiles. */
+static void
+threed_dxt_tiled_tests(void)
+{
+    const float off[1] = { 0.0f };
+    int         ok     = 1;
+
+    threed_open();
+    for (unsigned by = 0; by < 4; by++)
+        for (unsigned bx = 0; bx < 4; bx++) {
+            const uint16_t c    = texel565(bx, by, 4);
+            const uint8_t  b[8] = { c & 0xff, c >> 8, c & 0xff, c >> 8, 0, 0, 0, 0 };
+            const uint32_t at   = (by >> 1) * 32 * 2 + (bx * 8 / 16) * 32 + (by & 1) * 16 + (bx * 8) % 16;
+
+            memcpy(&dev->svga.vram[R3D_TEX + at], b, 8);
+        }
+    micro_texture(12, 4);
+    d3d_textured_quad(16.0f, 1, off, 1.0f);
+    for (unsigned y = 0; y < 16; y++)
+        for (unsigned x = 0; x < 16; x++)
+            ok &= px((int) x, (int) y) == texel565(x >> 2, y >> 2, 4);
+    CHECK(ok);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* A level its tiles pad: a 4x4 RGB565 texture micro tiled has 8 bytes a
+   row in 16-byte tiles, 64 bytes for its 16 texels, so its order spans
+   32 places, which gfx3d's guard and caches read. */
+static void
+threed_padded_level_tests(void)
+{
+    const float off[1] = { 0.0f };
+
+    threed_open();
+    micro_level(R3D_TEX, 4);
+    micro_texture(4, 2);
+    d3d_textured_quad(4.0f, 1, off, 1.0f);
+    CHECK(level_drawn(4));
+    CHECK(dev->r3d.state.texture[0].order && (dev->r3d.state.texture[0].order[0].places == 32));
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -2941,6 +3001,8 @@ main(void)
     threed_route_tests();
     threed_bus_texture_tests();
     threed_mixed_level_tests();
+    threed_dxt_tiled_tests();
+    threed_padded_level_tests();
     threed_level_tests();
     threed_perspective_tests();
     threed_vertex_buffer_tests();

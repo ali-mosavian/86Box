@@ -308,7 +308,9 @@ file and the PLL file; a register no table names keeps what is written.
     tiled (16-byte rows at least, an even row count) where bits 4:3 are
     set, else in rows of 32 bytes. DXT levels count rows of 4×4 blocks.
     A texture with a tiled level is read through gfx3d texel orders, a
-    texel's place a column's part XOR a row's, built once a shape.
+    texel's or a DXT block's place a column's part XOR a row's, built
+    once a shape; a level's order spans its tiles' padding up to the next
+    level.
     MIN_FILTER 3 is a linear texel from the nearest level and 6 a nearest
     texel from two: Mesa's names for them are swapped, but radeon_tex.c
     gives 3 for GL_LINEAR_MIPMAP_NEAREST and 6 for GL_NEAREST_MIPMAP_LINEAR.
@@ -319,12 +321,10 @@ file and the PLL file; a register no table names keeps what is written.
     each draw packet that samples it, the whole chain; a copy stays while
     a held draw may sample it.
   - Not modelled: texture unit 2 and blend stage 2 (gfx3d has two of
-    each); tiled DXT levels, which read as rows (gfx3d's orders do not
-    place S3TC blocks); the last rows of a level its tiles pad, past
-    the span gfx3d gives an order; the bus time of textures outside video
-    memory; HyperZ (the depth stays in rows); depth fog; stipple,
-    RB3D_ROPCNTL, colour keys; DOT3 into alpha; occlusion counts (ZPASS);
-    the TCL's parts listed above.
+    each); the bus time of textures outside video memory; HyperZ (the
+    depth stays in rows); depth fog; stipple, RB3D_ROPCNTL, colour keys;
+    DOT3 into alpha; occlusion counts (ZPASS); the TCL's parts listed
+    above.
 - **Primary display.** With CRTC_EXT_DISP_EN clear the VGA core drives
   the display, clocked by the PPLL once VCLK_ECP_CNTL selects it. Set, the
   CRTC scans CRTC_PITCH × 8 pixels a line of CRTC_PIX_WIDTH's format (4,

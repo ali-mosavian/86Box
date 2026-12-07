@@ -335,7 +335,9 @@ lod_bias(uint32_t filter)
    orders give them: element (x, y) of level l, a texel or a 4x4 block,
    at u[x] ^ v[y] elements from the level's offset. A tiled level's byte
    address is a sum of a column's part and a row's, and the levels'
-   power-of-two pitches keep their bits apart, so the sum is the XOR. One
+   power-of-two pitches keep their bits apart, so the sum is the XOR. A
+   level spans its tiles' places, padding included (16-byte micro tile
+   rows, rows to the tile's height), up to the next level. One
    set a shape (format, size, tiling), built at its first use and kept
    unchanged until the card closes, so a draw still pending reads it. */
 struct radeon_orders {
@@ -386,8 +388,9 @@ orders(radeon_t *dev, unsigned f, unsigned lw, unsigned lh, uint32_t tiling)
             e[x] = gfx3d_address_rows(&b, (int) x, 0, bytes) / bytes;
         for (unsigned y = 0; y < rows; y++)
             e[cols + y] = gfx3d_address_rows(&b, 0, (int) y, bytes) / bytes;
-        o->level[l].u = e;
-        o->level[l].v = e + cols;
+        o->level[l].u      = e;
+        o->level[l].v      = e + cols;
+        o->level[l].places = (radeon_3d_level(f, lw, lh, tiling, l + 1).offset - lv.offset) / bytes;
         e += cols + rows;
     }
     o->next         = dev->r3d.orders;
@@ -428,10 +431,8 @@ texels(radeon_t *dev, uint32_t addr, uint32_t size, unsigned slot, gfx3d_texture
 }
 
 /* Texture unit u as gfx3d texture slot t; 0 when it cannot be sampled. A
-   texture with a tiled level is read through its shape's orders. gfx3d
-   reads S3TC blocks in rows, and takes an order's level to span its
-   texel count: a tiled S3TC level, and a level its tiles pad, draw
-   wrong (a gap). */
+   texture with a tiled level is read through its shape's orders, which
+   place an S3TC level's blocks as the tiles do. */
 static int
 texture(radeon_t *dev, unsigned u, unsigned slot, gfx3d_texture_t *t)
 {
