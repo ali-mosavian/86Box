@@ -215,29 +215,28 @@ add_test(NAME Preferences.Models COMMAND preferences_model_tests)
 
 # The preferences table over the global settings, which config.c loads and
 # saves in a file of the test's own. The harness takes config.c whole; the
-# linker keeps only the global settings' part of it.
+# linker of each test that uses it keeps only the global settings' part of
+# it, by Apple's linker's name for that on macOS.
 add_library(global_config_harness STATIC global_config_harness.c ${CMAKE_SOURCE_DIR}/src/utils/ini.c)
 target_include_directories(global_config_harness PRIVATE ${CMAKE_SOURCE_DIR}/src/include ${CMAKE_SOURCE_DIR}/src/cpu
     ${CMAKE_BINARY_DIR}/src/include)
 target_compile_options(global_config_harness PRIVATE -ffunction-sections -fdata-sections)
+target_link_options(global_config_harness INTERFACE $<IF:$<PLATFORM_ID:Darwin>,LINKER:-dead_strip,LINKER:--gc-sections>)
 add_executable(preferences_table_tests preferences_table_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_preferences_table.cpp)
 target_include_directories(preferences_table_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include
     ${CMAKE_BINARY_DIR}/src/include)
-target_link_options(preferences_table_tests PRIVATE -Wl,--gc-sections)
 target_link_libraries(preferences_table_tests PRIVATE bbquick global_config_harness Qt6::Core GTest::gtest)
 add_test(NAME Preferences.GlobalSettings COMMAND preferences_table_tests)
 
 # A machine's settings that follow the app's, on the configuration's own code
 add_executable(machine_follow_tests machine_follow_test.cpp)
 target_include_directories(machine_follow_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/include ${CMAKE_BINARY_DIR}/src/include)
-target_link_options(machine_follow_tests PRIVATE -Wl,--gc-sections)
 target_link_libraries(machine_follow_tests PRIVATE global_config_harness GTest::gtest GTest::gtest_main)
 add_test(NAME MachineUi.FollowTheApp COMMAND machine_follow_tests)
 
 # The emulator's bindings as a machine's window takes them
 add_executable(machine_commands_tests machine_commands_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_shortcuts.cpp)
 target_include_directories(machine_commands_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include)
-target_link_options(machine_commands_tests PRIVATE -Wl,--gc-sections)
 target_link_libraries(machine_commands_tests PRIVATE global_config_harness Qt6::Gui GTest::gtest GTest::gtest_main)
 add_test(NAME MachineUi.Commands COMMAND machine_commands_tests)
 
@@ -289,9 +288,12 @@ add_test(NAME Updates.Feeds COMMAND updates_tests)
 set_tests_properties(Updates.Feeds PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # The green title-bar button of a window held at one size, on macOS's own
-# windows; none is shown
+# windows; none is shown. Built from its own sources, not the whole UI.
 if(APPLE)
-    add_executable(frame_fullscreen_tests frame_fullscreen_test.mm)
-    target_link_libraries(frame_fullscreen_tests PRIVATE bbquick Qt6::Gui Qt6::Test GTest::gtest "-framework AppKit")
+    add_executable(frame_fullscreen_tests frame_fullscreen_test.mm ${CMAKE_SOURCE_DIR}/src/qt/quick/qt_quick_framefullscreen.cpp
+        ${CMAKE_SOURCE_DIR}/src/qt/quick/qt_quick_framefullscreen_macos.mm)
+    target_include_directories(frame_fullscreen_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt/quick)
+    set_target_properties(frame_fullscreen_tests PROPERTIES AUTOMOC ON)
+    target_link_libraries(frame_fullscreen_tests PRIVATE Qt6::Gui Qt6::Qml Qt6::Test GTest::gtest "-framework AppKit")
     add_test(NAME MachineUi.FrameFullScreen COMMAND frame_fullscreen_tests)
 endif()

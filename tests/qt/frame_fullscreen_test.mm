@@ -101,5 +101,7 @@ main(int argc, char **argv)
 {
     ::testing::InitGoogleTest(&argc, argv);
     QGuiApplication app(argc, argv);
+    // No Dock icon or menu bar while it runs: nothing of it is seen
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
     return RUN_ALL_TESTS();
 }
