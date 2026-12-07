@@ -737,6 +737,8 @@ typedef struct ati_ov0_field_t {
 typedef struct ati_ov0_chip_t {
     const ati_ov0_field_t *buffered; /* the fields the vertical blank takes */
     unsigned int           nbuffered;
+    const ati_ov0_field_t *resets; /* registers not 0 at reset: their values in mask */
+    unsigned int           nresets;
     uint32_t               window;        /* OV0_Y_X_START and OV0_Y_X_END: x in the low half, y in the high */
     uint32_t               p1_end;        /* OV0_P1_X_END */
     uint32_t               p23_end;       /* OV0_P2_X_END and OV0_P3_X_END */

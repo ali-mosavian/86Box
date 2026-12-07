@@ -1,0 +1,520 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          ATI Radeon R100 family: the OV0 video overlay.
+ *
+ *          The scaler is the Rage 128 Pro's (vid_ati_ov0.c) with wider
+ *          fields [1]: its registers at 400h, their lock and
+ *          double-buffered fields, the flips and the four-tap filters.
+ *          This file gives the R100's fields and adds what is its own:
+ *
+ *          - OV0_BASE_ADDR, added to every buffer address [1], in the
+ *            memory controller's space: Catalyst writes the frame
+ *            buffer's start there and offsets into it (trace: E0000000h
+ *            with MC_FB_LOCATION at E000h).
+ *          - OV0_PIPELINE_CNTL's OV0_DISP_PIPE_DELAY, the window's
+ *            position: the window starts DELAY - 8 pixels right of
+ *            OV0_X_START. Catalyst leaves the reset value 8 and writes the
+ *            window as it is; the DDX writes 0 and adds 8 [2].
+ *          - The linear transform OV0_LIN_TRANS_A to _F, YCbCr to RGB in
+ *            10-bit space: coefficients at [31:17] and [15:1], S3.11 on
+ *            the R100, of which the RV100 keeps S3.8 ([31:20], [15:4]),
+ *            and offsets at [12:0], S11.1 [1][2].
+ *          - Range keys: OV0_GRPH_KEY_CLR_LOW and _HIGH on the frame's
+ *            pixel after the DAC widens it to 8 bits a channel
+ *            (DAC_EXPAND_MODE), each channel in range; OV0_KEY_CNTL's
+ *            functions false, true, in range and not in range, and
+ *            OV0_CMP_MIX's OR or AND [1]. At 8 bpp the index is each
+ *            channel, as the DDX keys it [2].
+ *          - DISP_MERGE_CNTL's key mode, which shows the overlay where
+ *            the key mix is true.
+ *
+ *          Catalyst writes DISP_MERGE_CNTL FF000000h, a graphics alpha
+ *          of 0 in key mode, which by the guide would blank graphics
+ *          where the key is false [1]; its keyed overlays would then show
+ *          black around the video. The model shows key mode as a plain
+ *          key mix, the global alphas left out.
+ *
+ *          Not modelled: OV0_GAMMA_SEL's curves and the programmable end
+ *          segments OV0_GAMMA_0_F to _3C0_3FF (Catalyst selects gamma 1.1;
+ *          gfx3d's overlay has no gamma stage), the video key (it compares
+ *          YCbCr before the transform, which gfx3d's overlay does not
+ *          have; neither driver uses it), the global and per-pixel alpha
+ *          modes, OV0_SIGNED_UV, OV0_LIN_TRANS_BYPASS of a YCbCr source
+ *          and an RGB source through the transform, OV0_TEST's
+ *          OV0_SWAP_UV and OV0_SUBPIC_ONLY, OV0_CRTC_SEL 1 (CRTC2), and
+ *          the second overlay OV1. With BOX_VIDEO_TRACE set, the first
+ *          use of each logs.
+ *
+ *          Relevant literature:
+ *
+ *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
+ *              RRG-216M6-00-01OEM Rev 0.01, August 2000: OV0_Y_X_START to
+ *              OV0_TEST (pp. 2-227 to 2-248), OV0_LIN_TRANS_A to
+ *              OV0_GAMMA_3C0_3FF (pp. 2-249 to 2-251), DISP_MERGE_CNTL
+ *              (p. 2-143), VCLK_ECP_CNTL.
+ *
+ *          [2] xf86-video-ati 6.9.0, src/radeon_video.c (X.Org
+ *              Foundation): RADEONResetVideo, RADEONSetTransform,
+ *              RADEONSetColorKey, RADEONSetOverlayAlpha,
+ *              RADEONDisplayVideo.
+ *
+ * Authors: Ali Mosavian.
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <86box/86box.h>
+#include <86box/device.h>
+#include <86box/mem.h>
+#include <86box/rom.h>
+#include <86box/timer.h>
+#include <86box/video.h>
+#include <86box/vid_svga.h>
+#include <86box/plat_unused.h>
+#include "vid_ati.h"
+#include "vid_ati_radeon.h"
+
+#define OV0_PIPELINE_CNTL  0x0408
+#define OV0_BASE_ADDR      0x043c
+#define OV0_GRPH_KEY_LOW   0x04ec
+#define OV0_GRPH_KEY_HIGH  0x04f0
+#define OV0_TEST           0x04f8
+#define OV0_LIN_TRANS_A    0x0d20 /* to _F at 0D34h */
+#define OV0_GAMMA_0_F      0x0d40 /* to _3C0_3FF at 0D54h */
+#define DISP_MERGE_CNTL    0x0d60
+
+#define DISP_PIPE_DELAY    0x0000000f /* OV0_PIPELINE_CNTL */
+#define SIGNED_UV          0x00000010 /* OV0_SCALE_CNTL */
+#define GAMMA_SEL          0x000000e0
+#define CRTC_SEL           0x00004000
+#define LIN_TRANS_BYPASS   0x10000000
+#define VIDEO_KEY_FN       0x00000003 /* OV0_KEY_CNTL */
+#define GRAPHICS_KEY_FN    0x00000030
+#define GRAPHICS_KEY_SHIFT 4
+#define CMP_MIX_AND        0x00000100
+#define SUBPIC_ONLY        0x00000008 /* OV0_TEST */
+#define SWAP_UV            0x00000020
+#define DISP_ALPHA_MODE    0x00000003 /* DISP_MERGE_CNTL */
+#define ECP_DIV_SHIFT      8          /* VCLK_ECP_CNTL [9:8] */
+
+/* ------------------------------------------------------------------ */
+/* The chip's fields.                                                  */
+/* ------------------------------------------------------------------ */
+/* The double-buffered fields [1] (OV0_SCALE_CNTL's OV0_DOUBLE_BUFFER_REGS):
+   the scale steps and starts, the blank and active lines, the source's
+   x start and end, the burst, the flip toggle and the deinterlace
+   pattern. Unlike the Rage 128's list, the window is not on it. */
+static const ati_ov0_field_t radeon_ov0_buffered[] = {
+    { ATI_OV0_SCALE_CNTL,          0x007f8000              }, /* smart switch and burst */
+    { ATI_OV0_V_INC,               0x03ffff00              },
+    { ATI_OV0_P1_V_ACCUM_INIT,     0x03ff8003              },
+    { ATI_OV0_P23_V_ACCUM_INIT,    0x01ff8003              },
+    { ATI_OV0_P1_BLANK_LINES,      0x0fff0fff              },
+    { ATI_OV0_P23_BLANK_LINES,     0x07ff07ff              },
+    { ATI_OV0_AUTO_FLIP_CNTL,      ATI_OV0_SOFT_EOF_TOGGLE },
+    { ATI_OV0_DEINTERLACE_PATTERN, 0xf00fffff              },
+    { ATI_OV0_H_INC,               0x3fff3fff              },
+    { ATI_OV0_STEP_BY,             0x00000707              },
+    { ATI_OV0_P1_H_ACCUM_INIT,     0xf00f8000              },
+    { ATI_OV0_P23_H_ACCUM_INIT,    0x700f8000              },
+    { ATI_OV0_P1_X_START_END,      0x000f0fff              },
+    { ATI_OV0_P2_X_START_END,      0x000f07ff              },
+    { ATI_OV0_P3_X_START_END,      0x000f07ff              },
+};
+
+/* The block's registers not 0 at reset [1]. */
+static const ati_ov0_field_t radeon_ov0_resets[] = {
+    { OV0_PIPELINE_CNTL,        0x00000008 },
+    { ATI_OV0_SCALE_CNTL,       0x807f0000 }, /* OV0_SOFT_RESET, the burst */
+    { ATI_OV0_P1_V_ACCUM_INIT,  0x00000001 },
+    { ATI_OV0_P23_V_ACCUM_INIT, 0x00000001 },
+    { ATI_OV0_P1_BLANK_LINES,   0x00000fff },
+    { ATI_OV0_P23_BLANK_LINES,  0x000007ff },
+    { ATI_OV0_P1_H_ACCUM_INIT,  0x20000000 },
+    { ATI_OV0_P23_H_ACCUM_INIT, 0x20000000 },
+    { 0x04dc,                   0x00000008 }, /* OV0_FLAG_CNTRL */
+};
+
+static void radeon_ov0_update(void *priv);
+
+static const ati_ov0_chip_t radeon_ov0_chip = {
+    .buffered      = radeon_ov0_buffered,
+    .nbuffered     = sizeof(radeon_ov0_buffered) / sizeof(radeon_ov0_buffered[0]),
+    .resets        = radeon_ov0_resets,
+    .nresets       = sizeof(radeon_ov0_resets) / sizeof(radeon_ov0_resets[0]),
+    .window        = 0x1fff1fff,
+    .p1_end        = 0x0fff,
+    .p23_end       = 0x07ff,
+    .buf_addr      = 0x07fffff0,
+    .pitch         = 0x000ffff0,
+    .pix_expand    = 0,
+    .flip_readback = 0x00000010,
+    .update        = radeon_ov0_update,
+    .flip_high     = NULL,
+};
+
+static uint32_t
+stored(const radeon_t *dev, uint32_t off)
+{
+    return ati_regs_stored(&dev->regs, off);
+}
+
+static uint32_t
+active(const radeon_t *dev, uint32_t off)
+{
+    return dev->ov0.active[ATI_OV0_REG(off)];
+}
+
+/* A setting the model does not show, logged once with BOX_VIDEO_TRACE. */
+static void
+unmodelled(const radeon_t *dev, unsigned int what, const char *name, uint32_t val)
+{
+    static unsigned int noted;
+
+    if (dev->trace.on && !(noted & (1u << what))) {
+        noted |= 1u << what;
+        pclog("RADEON OV0: %s %08x not modelled\n", name, val);
+    }
+}
+
+/* The window x of OV0_X_START 0. */
+static int
+x_delay(const radeon_t *dev)
+{
+    return (int) (active(dev, OV0_PIPELINE_CNTL) & DISP_PIPE_DELAY) - 8;
+}
+
+/* The window in force, for the svga core, which draws the lines it
+   covers. */
+static void
+radeon_ov0_update(void *priv)
+{
+    radeon_t        *dev  = (radeon_t *) priv;
+    svga_t          *svga = &dev->svga;
+    ati_ov0_window_t w;
+
+    svga->overlay.ena       = ati_ov0_window(&dev->ov0, x_delay(dev), &w);
+    svga->overlay.x         = w.x;
+    svga->overlay.y         = w.y;
+    svga->overlay.xoff      = 0;
+    svga->overlay.yoff      = 0;
+    svga->overlay.cur_ysize = w.lines;
+}
+
+/* ------------------------------------------------------------------ */
+/* Colour and keys.                                                    */
+/* ------------------------------------------------------------------ */
+/* A coefficient field of OV0_LIN_TRANS, [31:17] or [15:1] at shift: S3.11,
+   the chip's bits of it kept. */
+static int32_t
+lin_coef(const radeon_t *dev, uint32_t reg, unsigned int shift)
+{
+    const uint32_t keep = 0x7fffu & ~((1u << (15 - dev->chip->ov0_coef)) - 1);
+
+    return (int32_t) (((reg >> shift) & keep) ^ 0x4000) - 0x4000;
+}
+
+/* OV0_LIN_TRANS_A to _F as gfx3d's matrix on 8-bit Y, Cb and Cr. The unit
+   works in 10-bit space, each input four times the 8-bit one, the output
+   four times the 8-bit one too, so a coefficient carries over and an S11.1
+   offset o adds o / 8 [1]. Its offsets fold in the inputs' biases: the
+   DDX gives them as the black level less each coefficient times 64 for Y
+   and 512 for Cb and Cr [2]. OV0_SWAP_UV swaps Cb and Cr. */
+static void
+lin_trans(const radeon_t *dev, gfx3d_yuv_matrix_t *m)
+{
+    const int swap = !!(active(dev, OV0_TEST) & SWAP_UV);
+
+    for (int c = 0; c < 3; c++) {
+        const uint32_t a   = stored(dev, OV0_LIN_TRANS_A + 8 * c);
+        const uint32_t b   = stored(dev, OV0_LIN_TRANS_A + 8 * c + 4);
+        const int32_t  off = (int32_t) ((b & 0x1fff) ^ 0x1000) - 0x1000;
+
+        m->coef[c][0]        = lin_coef(dev, a, 17);
+        m->coef[c][1 + swap] = lin_coef(dev, a, 1);
+        m->coef[c][2 - swap] = lin_coef(dev, b, 17);
+        m->offset[c]         = off * 256;
+    }
+    m->shift = 11;
+}
+
+/* A frame pixel's channel of bits bits, at shift in the pixel. */
+typedef struct channel_t {
+    unsigned int shift;
+    unsigned int bits;
+} channel_t;
+
+/* An n-bit channel at 8 bits as the DAC widens it: its top bits again
+   below it, or zeros; one bit is 0 or FFh. */
+static unsigned int
+widen8(unsigned int c, unsigned int n, gfx3d_widen_t widen)
+{
+    unsigned int v = 0;
+
+    if ((n >= 8) || !n)
+        return c;
+    if (n == 1)
+        return c ? 0xff : 0;
+    if (widen == GFX3D_WIDEN_ZERO)
+        return c << (8 - n);
+    for (int s = 8 - (int) n; s > -(int) n; s -= (int) n)
+        v |= (s >= 0) ? (c << s) : (c >> -s);
+    return v & 0xff;
+}
+
+/* The channel values whose widened value is in low to high: lo to hi. 0
+   when none is. */
+static int
+channel_range(unsigned int n, gfx3d_widen_t widen, unsigned int low, unsigned int high, unsigned int *lo, unsigned int *hi)
+{
+    const unsigned int s = 8 - n;
+    unsigned int       l = low >> s;
+    int                h = (int) (high >> s);
+
+    if (widen8(l, n, widen) < low)
+        l++;
+    if (widen8((unsigned int) h, n, widen) > high)
+        h--;
+    *lo = l;
+    *hi = (unsigned int) h;
+    return (h >= 0) && (l <= (unsigned int) h) && (l < (1u << n));
+}
+
+/* OV0_GRPH_KEY_CLR_LOW and _HIGH, 8-bit ARGB limits on the widened pixel
+   [1], as a range key on the stored pixel of the frame's format: each
+   channel's lowest and highest value that widens into its limits. Every
+   channel is in range just where every widened one is, since widening
+   keeps the order. A pixel with no alpha has the full one, FFh. At 8 bpp
+   the index stands in every colour channel [2]. 0 when no pixel is in
+   range. */
+static int
+graphics_range(gfx3d_format_t format, gfx3d_widen_t widen, uint32_t low, uint32_t high, gfx3d_color_key_t *key)
+{
+    static const channel_t argb1555[4] = {
+        { 15, 1 },
+        { 10, 5 },
+        { 5,  5 },
+        { 0,  5 }
+    };
+    static const channel_t rgb565[4] = {
+        { 0,  0 },
+        { 11, 5 },
+        { 5,  6 },
+        { 0,  5 }
+    };
+    static const channel_t rgb888[4] = {
+        { 0,  0 },
+        { 16, 8 },
+        { 8,  8 },
+        { 0,  8 }
+    };
+    const channel_t *ch;
+    unsigned int     lo;
+    unsigned int     hi;
+
+    key->mode   = GFX3D_KEY_RANGE;
+    key->format = format;
+    key->low = key->high = 0;
+    if ((format != GFX3D_FMT_ARGB1555) && ((high >> 24) < 0xff))
+        return 0;
+    switch (format) {
+        case GFX3D_FMT_CI8:
+            lo        = MAX(MAX((low >> 16) & 0xff, (low >> 8) & 0xff), low & 0xff);
+            hi        = MIN(MIN((high >> 16) & 0xff, (high >> 8) & 0xff), high & 0xff);
+            key->low  = lo;
+            key->high = hi;
+            return lo <= hi;
+        case GFX3D_FMT_ARGB1555:
+            ch = argb1555;
+            break;
+        case GFX3D_FMT_RGB565:
+            ch = rgb565;
+            break;
+        case GFX3D_FMT_RGB888:
+        case GFX3D_FMT_XRGB8888:
+            ch = rgb888;
+            break;
+        default:
+            return 0;
+    }
+    for (int c = 0; c < 4; c++) {
+        if (!ch[c].bits)
+            continue;
+        if (!channel_range(ch[c].bits, widen, (low >> (24 - 8 * c)) & 0xff, (high >> (24 - 8 * c)) & 0xff, &lo, &hi))
+            return 0;
+        key->low |= lo << ch[c].shift;
+        key->high |= hi << ch[c].shift;
+    }
+    return 1;
+}
+
+/* One of OV0_KEY_CNTL's functions on whether its pixel is in range:
+   false, true, in range, not in range [1]. */
+static int
+key_fn(uint32_t fn, int in_range)
+{
+    switch (fn & 3) {
+        case 1:
+            return 1;
+        case 2:
+            return in_range;
+        case 3:
+            return !in_range;
+        default:
+            return 0;
+    }
+}
+
+/* The keys and their mix: the overlay shows where OV0_CMP_MIX's OR or AND
+   of the two functions is true (DISP_MERGE_CNTL's key mode) [1]. The
+   video key's pixel is never in range (not modelled). */
+static int
+keys(const radeon_t *dev, gfx3d_overlay_keys_t *k)
+{
+    const uint32_t cntl = active(dev, ATI_OV0_KEY_CNTL);
+    const uint32_t gfn  = (cntl & GRAPHICS_KEY_FN) >> GRAPHICS_KEY_SHIFT;
+    const uint32_t vfn  = cntl & VIDEO_KEY_FN;
+    gfx3d_widen_t  widen;
+    int            any;
+
+    memset(k, 0, sizeof(*k));
+    if (!radeon_display_key_frame(dev, k, &widen))
+        return 0;
+    k->enable = 1;
+    any       = graphics_range(k->frame.format, widen, active(dev, OV0_GRPH_KEY_LOW), active(dev, OV0_GRPH_KEY_HIGH),
+                               &k->graphics);
+    if (!any)
+        k->graphics.mode = GFX3D_KEY_OFF;
+    if (vfn >= 2)
+        unmodelled(dev, 0, "OV0_KEY_CNTL video key", cntl);
+    for (int g = 0; g < 2; g++)
+        for (int v = 0; v < 2; v++) {
+            const int gk = key_fn(gfn, g);
+            const int vk = key_fn(vfn, v);
+
+            if ((cntl & CMP_MIX_AND) ? (gk && vk) : (gk || vk))
+                k->mix |= (uint8_t) (1u << (g * 2 + v));
+        }
+    return 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* The overlay on a line.                                              */
+/* ------------------------------------------------------------------ */
+void
+radeon_ov0_draw(svga_t *svga, int displine)
+{
+    radeon_t               *dev   = (radeon_t *) svga->priv;
+    const uint32_t          scale = active(dev, ATI_OV0_SCALE_CNTL);
+    const uint32_t          fmt   = ati_ov0_format(&dev->ov0);
+    const int               yuv   = (fmt >= ATI_OV0_SOURCE_YUV9);
+    const gfx3d_memory_t    vram  = { svga->vram, dev->vram_mask + 1u };
+    gfx3d_overlay_t         o;
+    gfx3d_overlay_kernels_t kernels;
+    ati_ov0_scan_t          scan;
+    uint32_t                base;
+
+    if ((svga->displine < svga->overlay_latch.y) || (scale & CRTC_SEL))
+        return;
+    /* The buffers lie in video memory from OV0_BASE_ADDR on, in the
+       memory controller's space. */
+    if (!radeon_mc_vram(dev, active(dev, OV0_BASE_ADDR), &base)) {
+        unmodelled(dev, 1, "OV0_BASE_ADDR outside video memory", active(dev, OV0_BASE_ADDR));
+        return;
+    }
+    memset(&scan, 0, sizeof(scan));
+    scan.y         = svga->overlay_latch.y;
+    scan.x_delay   = x_delay(dev);
+    scan.ecp_div   = (ati_regs_stored(&dev->pll, RADEON_PLL_VCLK_ECP_CNTL << 2) >> ECP_DIV_SHIFT) & 3;
+    scan.interlace = svga->interlace;
+    scan.base      = base;
+    switch (ati_ov0_describe(&dev->ov0, &scan, &o, &kernels)) {
+        case ATI_OV0_UNKNOWN_FORMAT:
+            unmodelled(dev, 2, "OV0_SCALE_CNTL surface format", scale);
+            return;
+        case ATI_OV0_EMPTY:
+            return;
+        default:
+            break;
+    }
+    /* The display's line under it: none while the display is blank. */
+    if (!keys(dev, &o.keys))
+        return;
+    if (yuv)
+        lin_trans(dev, &o.yuv);
+    if ((scale & (SIGNED_UV | GAMMA_SEL)) || (!yuv != !!(scale & LIN_TRANS_BYPASS)))
+        unmodelled(dev, 3, "OV0_SCALE_CNTL colour", scale);
+    if (active(dev, OV0_TEST) & (SUBPIC_ONLY | (yuv ? 0 : SWAP_UV)))
+        unmodelled(dev, 4, "OV0_TEST", active(dev, OV0_TEST));
+    if (stored(dev, DISP_MERGE_CNTL) & DISP_ALPHA_MODE)
+        unmodelled(dev, 5, "DISP_MERGE_CNTL alpha mode", stored(dev, DISP_MERGE_CNTL));
+    gfx3d_compose_overlay(&vram, &o, svga->displine, buffer32->line[displine] + svga->x_add, 0, svga->hdisp);
+}
+
+/* ------------------------------------------------------------------ */
+/* Registers.                                                          */
+/* ------------------------------------------------------------------ */
+void
+radeon_ov0_vblank(radeon_t *dev)
+{
+    ati_ov0_vblank(&dev->ov0);
+}
+
+void
+radeon_ov0_reset(radeon_t *dev)
+{
+    ati_ov0_init(&dev->ov0, &radeon_ov0_chip, dev);
+}
+
+static int
+ov0_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t *val)
+{
+    return ati_ov0_read(&((radeon_t *) regs->priv)->ov0, off, val);
+}
+
+static int
+ov0_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
+{
+    radeon_t *dev = (radeon_t *) regs->priv;
+    int       ret = ati_ov0_write(&dev->ov0, off, val, mask);
+
+    /* OV0_PIPELINE_CNTL moves the window; it takes effect at the write. */
+    if (off == OV0_PIPELINE_CNTL)
+        radeon_ov0_update(dev);
+    return ret;
+}
+
+static const ati_regs_block_t ov0_blocks[] = {
+    { ATI_OV0_BASE, ATI_OV0_BASE + 4 * ATI_OV0_REGS - 4, ov0_read, ov0_write },
+};
+
+/* The transform, gamma and merge, kept by the register file, their reset
+   values the guide's: BT.601 at 1.164 (the DDX's R100 values too [2]),
+   gamma 1.0, both global alphas FFh [1]. */
+static const ati_regs_def_t ov0_defs[] = {
+    { OV0_LIN_TRANS_A,      0x12a00000, 0xfffefffe },
+    { OV0_LIN_TRANS_A + 4,  0x1990190e, 0xfffe1fff },
+    { OV0_LIN_TRANS_A + 8,  0x12a0f9c0, 0xfffefffe },
+    { OV0_LIN_TRANS_A + 12, 0xf3000442, 0xfffe1fff },
+    { OV0_LIN_TRANS_A + 16, 0x12a02040, 0xfffefffe },
+    { OV0_LIN_TRANS_A + 20, 0x0000175f, 0xfffe1fff },
+    { OV0_GAMMA_0_F,        0x01000000, 0x07ff01ff },
+    { OV0_GAMMA_0_F + 4,    0x01000020, 0x07ff01ff },
+    { OV0_GAMMA_0_F + 8,    0x01000040, 0x03ff03ff },
+    { OV0_GAMMA_0_F + 12,   0x01000080, 0x01ff03ff },
+    { OV0_GAMMA_0_F + 16,   0x01000100, 0x01ff01ff },
+    { OV0_GAMMA_0_F + 20,   0x01000100, 0x01ff01ff },
+    { DISP_MERGE_CNTL,      0xffff0000, 0xffff010f },
+};
+
+const ati_regs_table_t radeon_ov0_regs = {
+    ov0_blocks, sizeof(ov0_blocks) / sizeof(ov0_blocks[0]), ov0_defs, sizeof(ov0_defs) / sizeof(ov0_defs[0])
+};

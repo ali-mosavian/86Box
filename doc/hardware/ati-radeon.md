@@ -347,6 +347,26 @@ file and the PLL file; a register no table names keeps what is written.
   (unmultiplied ARGB) show nothing yet: gfx3d has no such cursor. A line
   under the cursor is drawn again every frame and once after the cursor
   leaves it, so a translucent pixel blends over the frame once.
+- **Overlay (OV0).** The Rage 128 Pro's scaler, shared with it
+  (lock, double-buffered fields, flips, four-tap filters), with the
+  R100's fields (M6 RRG pp. 2-227 to 2-251): 13-bit window, buffer
+  addresses to bit 26 from OV0_BASE_ADDR in the memory controller's
+  space, pitch to bit 19, OV0_FLIP_READBACK, and the guide's
+  double-buffered list, which leaves out the window. The window starts
+  OV0_DISP_PIPE_DELAY - 8 pixels right of OV0_X_START. OV0_LIN_TRANS_A
+  to _F convert YCbCr: coefficients S3.11 at [31:17] and [15:1], of
+  which the RV100 keeps S3.8, offsets S11.1 in 10-bit space. The
+  graphics key is a range on the pixel after the DAC widens it
+  (DAC_EXPAND_MODE), each ARGB channel in range; at 8 bpp the index
+  stands in every channel, as the DDX keys it. OV0_KEY_CNTL's functions
+  (false, true, in range, not in range) mix by OR or AND, and the
+  overlay shows where the mix is true. DISP_MERGE_CNTL's key mode is a
+  plain key mix: Catalyst writes a graphics alpha of 0 there (below),
+  which by the guide would blank graphics round its video. Not modelled:
+  the gamma curves (OV0_GAMMA_SEL and its end segments), the video key
+  (it compares YCbCr before the transform), the alpha merge modes,
+  OV0_SIGNED_UV, OV0_SWAP_UV of an RGB source, OV0_CRTC_SEL 1 and OV1;
+  with BOX_VIDEO_TRACE set the first use of each is logged.
 - **Not modelled in the display:** the hardware icon, stereo, CRTC2 and
   the secondary palette, the aRGB 4444 and aIndex 88 depths, a display
   outside video memory, forced DAC data on screen, and the DAC CRC.
@@ -601,6 +621,21 @@ Traced from boot on the Radeon 7200 AGP.
   << 8 | CFG_ATI_REV_ID, the nearest entry at or below: 0 to 3 give 1
   to 4, 100h gives 5. With PCI revision 0, A13 (2) reads "Radeon LE
   DDR" and 3 "Radeon DDR" (disassembly of the 7189 VXD and ICD).
+
+- Its DirectDraw overlay (traced with a probe showing a 320x240 YUY2
+  surface): OV0_BASE_ADDR E0000000h, the frame buffer's start, with
+  buffers at offsets from it; OV0_LIN_TRANS 12700000h, 1946191Ah,
+  1270F9CAh, F31E0431h, 12701FF2h, 176Fh (BT.601 at a contrast of 0.99);
+  gamma 1.1 (OV0_GAMMA_SEL 2 with the DDX's end segments for it);
+  DISP_MERGE_CNTL FF000000h. Each update locks OV0_REG_LOAD_CNTL, writes
+  the scaler's registers and OV0_SOFT_EOF_TOGGLE, and unlocks; the
+  window is the destination rectangle less one at its right and bottom,
+  with OV0_PIPELINE_CNTL left at 8. OV0_SCALE_CNTL is 41000B40h (YUY2,
+  double buffered, enabled, gamma 1.1), OV0_DEINTERLACE_PATTERN
+  000AAAAAh. OV0_KEY_CNTL is 10h (no key: graphics true) or, with a
+  destination colour key, 20h (graphics in range) with
+  OV0_GRPH_KEY_CLR_LOW 0 and _HIGH FF000000h for key 0 at 8 bpp. Hiding
+  writes OV0_SCALE_CNTL 01000B40h and a window of 0.
 
 ### Windows XP SP3, in-box driver
 

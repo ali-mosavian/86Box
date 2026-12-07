@@ -407,6 +407,8 @@ ati_ov0_reset(ati_ov0_t *ov0)
     memset(ov0, 0, sizeof(*ov0));
     ov0->chip = chip;
     ov0->priv = priv;
+    for (unsigned int i = 0; i < chip->nresets; i++)
+        ov0->shadow[ATI_OV0_REG(chip->resets[i].off)] = ov0->active[ATI_OV0_REG(chip->resets[i].off)] = chip->resets[i].mask;
     /* The atomics are stored through their own interface rather than left
        to the memset: no register waits for a vertical blank after a
        reset, and the snapshot and the latched OV0_VBLANK_DURING_LOCK
@@ -414,6 +416,8 @@ ati_ov0_reset(ati_ov0_t *ov0)
     atomic_store_explicit(&ov0->vblank_seq, 0, memory_order_relaxed);
     atomic_store_explicit(&ov0->pending, 0, memory_order_relaxed);
     atomic_store(&ov0->flip_low, 0);
+    /* No flip is waiting: OV0_FLIP_READBACK reads taken. */
+    ov0->flip_taken = 1;
     ov0_update(ov0);
 }
 

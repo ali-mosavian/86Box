@@ -91,6 +91,7 @@ add_library(radeon OBJECT
     vid_ati_radeon_clock.c
     vid_ati_radeon_cp.c
     vid_ati_radeon_display.c
+    vid_ati_radeon_ov0.c
     vid_ati_radeon_engine.c
     vid_ati_radeon_dma.c
     vid_ati_radeon_gart.c

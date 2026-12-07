@@ -274,6 +274,7 @@ add_executable(ati_radeon_tests
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_clock.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_cp.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_display.c
+    ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_ov0.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_engine.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_dma.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_gart.c

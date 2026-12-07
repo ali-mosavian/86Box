@@ -965,6 +965,200 @@ display_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* The OV0 overlay as the Radeon 7200's Windows 98 driver (Catalyst 7189)
+   shows a 320x240 YUY2 surface at (0, 0) for DirectDraw: lock, the
+   scaler's registers, a buffer flip, unlock (traced). */
+static const uint32_t ov0_show[][2] = {
+    { 0x04f4, 0x00000010 },
+    { 0x0410, 0x00000001 },
+    { 0x0420, 0x41000b40 },
+    { 0x0470, 0x00000200 },
+    { 0x0474, 0x000aaaaa },
+    { 0x04f8, 0x00000000 },
+    { 0x0400, 0x00000000 },
+    { 0x0404, 0x00ef013f },
+    { 0x0480, 0x08001000 },
+    { 0x0484, 0x00000000 },
+    { 0x0488, 0x30000000 },
+    { 0x048c, 0x200c0000 },
+    { 0x0424, 0x00100000 },
+    { 0x0428, 0x00300002 },
+    { 0x042c, 0x00300002 },
+    { 0x0494, 0x0000013f },
+    { 0x0498, 0x0000009f },
+    { 0x049c, 0x0000009f },
+    { 0x0460, 0x00000280 },
+    { 0x0440, 0x00070000 },
+    { 0x0444, 0x00070000 },
+    { 0x0448, 0x00070000 },
+    { 0x0430, 0x00ef0fff },
+    { 0x0434, 0x007707ff },
+    { 0x04a0, 0x00000000 },
+    { 0x04b0, 0x00002000 },
+    { 0x04b4, 0x0d071d0f },
+    { 0x04b8, 0x0c0c1a0e },
+    { 0x04bc, 0x0c10170d },
+    { 0x04c0, 0x0d13130d },
+    { 0x0470, 0x00000240 },
+    { 0x0410, 0x00000000 },
+};
+/* Its OV0_LIN_TRANS_A to _F, OV0_BASE_ADDR and DISP_MERGE_CNTL. */
+static const uint32_t ov0_lin_trans_7189[6] = { 0x12700000, 0x1946191a, 0x1270f9ca, 0xf31e0431, 0x12701ff2, 0x0000176f };
+
+#define OV0_REG_LOAD_CNTL 0x0410
+#define OV0_BASE_ADDR     0x043c
+#define OV0_LIN_TRANS_A   0x0d20
+#define DISP_MERGE_CNTL   0x0d60
+
+/* Line y with the overlay over it, as svga_poll draws it. */
+static const uint32_t *
+overlay_line(int y)
+{
+    svga_t         *svga = &dev->svga;
+    const uint32_t *line;
+
+    svga->overlay_latch = svga->overlay;
+    svga->overlay_on    = 1;
+    line                = draw_line(y);
+    svga->overlay_draw(svga, y + svga->y_add);
+    svga->overlay_on = 0;
+    return line;
+}
+
+/* A 640x480 display of pix_width's depth at video memory 0, palette
+   entry 5 blue, and the 7189 driver's overlay of a 320x240 YUY2 surface at
+   70000h: white on its left half, red on its right. */
+static void
+overlay_open(const device_t *card, uint32_t pix_width)
+{
+    open_decoded_card(card, NULL);
+    wr(RADEON_MC_FB_LOCATION, 0xe3ffe000);
+    wr(RADEON_DISPLAY_BASE_ADDR, 0xe0000000);
+    wr(RADEON_DAC_CNTL, 0xff604102);
+    wr(RADEON_CRTC_H_TOTAL_DISP, 0x004f0063);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 4, 0x008c0290);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 8, 0x01df020c);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 12, 0x008201e9);
+    wr(RADEON_CRTC_PITCH, 0x50);
+    wr(RADEON_CRTC_OFFSET_CNTL, 0);
+    wr(RADEON_CRTC_OFFSET, 0);
+    wr(RADEON_CRTC_GEN_CNTL, 0x03000000 | (pix_width << 8));
+    dev->svga.vsync_callback(&dev->svga);
+    wr(RADEON_PALETTE_INDEX, 5);
+    wr(RADEON_PALETTE_DATA, 0x000000ff);
+    for (int y = 0; y < 240; y++)
+        for (int x = 0; x < 320; x += 2) {
+            uint8_t *p = &dev->svga.vram[0x70000 + y * 640 + x * 2];
+
+            p[0] = p[2] = (x < 160) ? 235 : 81;
+            p[1]        = (x < 160) ? 128 : 90;
+            p[3]        = (x < 160) ? 128 : 240;
+        }
+    for (int i = 0; i < 6; i++)
+        wr(OV0_LIN_TRANS_A + 4 * i, ov0_lin_trans_7189[i]);
+    wr(DISP_MERGE_CNTL, 0xff000000);
+    wr(OV0_BASE_ADDR, 0xe0000000);
+    for (unsigned i = 0; i < sizeof(ov0_show) / sizeof(ov0_show[0]); i++)
+        wr(ov0_show[i][0], ov0_show[i][1]);
+}
+
+static void
+overlay_tests(void)
+{
+    bitmap_t       *bm;
+    const uint32_t *line;
+
+    /* The scaler's reset values (M6 RRG). */
+    open_decoded_card(&ati_radeon7200_agp_device, NULL);
+    CHECK(rd(0x0408) == 8 && rd(0x0420) == 0x807f0000 && rd(0x0430) == 0x00000fff && rd(0x0488) == 0x20000000);
+    CHECK(rd(OV0_LIN_TRANS_A) == 0x12a00000 && rd(OV0_LIN_TRANS_A + 4) == 0x1990190e && rd(DISP_MERGE_CNTL) == 0xffff0000);
+    CHECK(dev->svga.overlay_draw != NULL);
+    ati_radeon7200_agp_device.close(dev);
+    if (failures)
+        return;
+
+    /* The driver's sequence: the lock reads back taken, the flip is taken
+       at the vertical blank, the window is the one written, inclusive. */
+    open_decoded_card(&ati_radeon7200_agp_device, NULL);
+    wr(OV0_REG_LOAD_CNTL, 1);
+    CHECK((rd(OV0_REG_LOAD_CNTL) & 0xf) == 9);
+    wr(OV0_REG_LOAD_CNTL, 0);
+    ati_radeon7200_agp_device.close(dev);
+    overlay_open(&ati_radeon7200_agp_device, 2);
+    CHECK(!(rd(OV0_REG_LOAD_CNTL) & 0x10));
+    CHECK(dev->svga.overlay.ena && dev->svga.overlay.x == 0 && dev->svga.overlay.y == 0 && dev->svga.overlay.cur_ysize == 240);
+    dev->svga.vblank_start(&dev->svga);
+    CHECK(rd(OV0_REG_LOAD_CNTL) & 0x10);
+
+    /* Through the driver's linear transform (an S3.11 R100's): its white
+       is 252, its red 251. */
+    bm   = target_alloc();
+    line = overlay_line(10);
+    CHECK(line[50] == 0xfffcfcfc && line[250] == 0xfffb0000 && line[330] == 0xff000000);
+
+    /* The window starts DISP_PIPE_DELAY - 8 pixels to the right of
+       OV0_X_START: the DDX writes 0 there and adds 8. */
+    wr(0x0408, 0);
+    wr(0x0400, 108);
+    CHECK(dev->svga.overlay.x == 100);
+    wr(0x0408, 8);
+    wr(0x0400, 0);
+
+    /* The graphics key in range, as the driver keys a destination colour
+       at 8 bpp: index 0 in every channel, any alpha. The overlay shows over
+       index 0, graphics over index 5. */
+    wr(0x04ec, 0x00000000);
+    wr(0x04f0, 0xff000000);
+    wr(0x04f4, 0x00000020);
+    dev->svga.vram[10 * 640 + 250] = 5;
+    line                           = overlay_line(10);
+    CHECK(line[50] == 0xfffcfcfc && line[250] == 0xff0000ff);
+    target_free(bm);
+    ati_radeon7200_agp_device.close(dev);
+
+    /* At 16 bpp the keyer compares the DAC's 8-bit channels: white 565
+       is F8FCF8h zero extended, FFFFFFh with DAC_EXPAND_MODE. */
+    overlay_open(&ati_radeon7200_agp_device, 4);
+    bm = target_alloc();
+    dev->svga.vblank_start(&dev->svga);
+    wr(RADEON_DAC_CNTL, 0xff600102);
+    wr(0x04ec, 0x00f8fcf8);
+    wr(0x04f0, 0xfff8fcf8);
+    wr(0x04f4, 0x00000020);
+    dev->svga.vram[10 * 1280 + 200] = dev->svga.vram[10 * 1280 + 201] = 0xff;
+    line                                                              = overlay_line(10);
+    CHECK(line[50] == 0xff000000 && line[100] == 0xfffcfcfc);
+    /* Graphics shows through the palette, a linear ramp here. */
+    wr(RADEON_DAC_CNTL, 0xff604102);
+    wr(RADEON_PALETTE_INDEX, 0);
+    for (uint32_t i = 0; i < 256; i++)
+        wr(RADEON_PALETTE_DATA, i * 0x010101);
+    line = overlay_line(10);
+    CHECK(line[100] == 0xffffffff);
+    target_free(bm);
+    ati_radeon7200_agp_device.close(dev);
+
+    /* The RV100's coefficients are S3.8: it drops the R100's three low
+       bits. Y + U * 7/2048 + 0.5 is 101 on the R100 and 100 on the RV100
+       for Y 100, U 255. */
+    for (int rv100 = 0; rv100 < 2; rv100++) {
+        const device_t *card = rv100 ? &ati_radeon7000_pci_device : &ati_radeon7200_agp_device;
+
+        overlay_open(card, 2);
+        bm = target_alloc();
+        dev->svga.vblank_start(&dev->svga);
+        wr(OV0_LIN_TRANS_A, 0x1000000e);
+        wr(OV0_LIN_TRANS_A + 4, 0x00000004);
+        for (int y = 0; y < 240; y++)
+            for (int x = 0; x < 4; x++)
+                dev->svga.vram[0x70000 + y * 640 + x] = (x & 1) ? 255 : 100;
+        line = overlay_line(10);
+        CHECK(((line[0] >> 16) & 0xff) == (rv100 ? 100u : 101u));
+        target_free(bm);
+        card->close(dev);
+    }
+}
+
 /* The memory controller as the video BIOS's memory init waits for it,
    powered up and idle, and CONFIG_MEMSIZE as POST leaves it: 0 until the
    BIOS writes the size's high word. */
@@ -2688,6 +2882,7 @@ main(void)
     memory_tests();
     surface_tests();
     display_tests();
+    overlay_tests();
     irq_tests();
     address_space_tests();
     dma_tests();

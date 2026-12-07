@@ -87,10 +87,10 @@
    cleared; the rest HiZ data), its first entry counted in tiles (the
    7189 driver's clears; the DRM's [8]). */
 static const radeon_chip_t radeon_rv100 = {
-    .ati_rev = 1, .pipes = 1, .channels = 1, .half_mode = 1, .zmask = { 16, 16, 1, 32, 0xffffffff }
+    .ati_rev = 1, .pipes = 1, .channels = 1, .half_mode = 1, .ov0_coef = 12, .zmask = { 16, 16, 1, 32, 0xffffffff }
 };
 static const radeon_chip_t radeon_r100 = {
-    .ati_rev = 3, .pipes = 2, .channels = 2, .tcl = 1, .zmask = { 16, 8, 2, 2, 0xc000 }
+    .ati_rev = 3, .pipes = 2, .channels = 2, .tcl = 1, .ov0_coef = 15, .zmask = { 16, 8, 2, 2, 0xc000 }
 };
 
 static const video_timings_t timing_radeon_pci = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 20, .read_w = 20, .read_l = 21 };
@@ -444,7 +444,7 @@ static const ati_regs_table_t radeon_bus_regs = {
 /* The register file and the PLL file, each block's table. */
 static const ati_regs_table_t *const radeon_reg_tables[] = { &radeon_bus_regs, &radeon_clock_regs, &radeon_mc_regs, &radeon_gpio_regs, &radeon_i2c_regs,
                                                              &radeon_irq_regs, &radeon_gart_regs, &radeon_dma_regs, &radeon_cp_regs,
-                                                             &radeon_2d_regs, &radeon_3d_regs, &radeon_tcl_regs, &radeon_surface_regs, &radeon_display_regs };
+                                                             &radeon_2d_regs, &radeon_3d_regs, &radeon_tcl_regs, &radeon_surface_regs, &radeon_display_regs, &radeon_ov0_regs };
 static const ati_regs_table_t *const radeon_pll_tables[] = { &radeon_clock_pll };
 
 /* ------------------------------------------------------------------ */
@@ -710,6 +710,7 @@ radeon_reset(void *priv)
     radeon_2d_reset(dev);
     radeon_surface_reset(dev);
     radeon_display_reset(dev);
+    radeon_ov0_reset(dev);
 }
 
 static void *
@@ -745,7 +746,7 @@ radeon_init(const device_t *info)
     dev->pll.trace  = &dev->trace;
 
     video_inform(VIDEO_FLAG_TYPE_SPECIAL, board->timing);
-    svga_init(info, &dev->svga, dev, dev->vram_size, radeon_recalctimings, radeon_vga_in, radeon_vga_out, NULL, NULL);
+    svga_init(info, &dev->svga, dev, dev->vram_size, radeon_recalctimings, radeon_vga_in, radeon_vga_out, NULL, radeon_ov0_draw);
     if (!radeon_2d_init(dev))
         fatal("Radeon: no gfx3d backend for the 2D engine\n");
     radeon_engine_init(dev);

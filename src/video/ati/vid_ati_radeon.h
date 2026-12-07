@@ -208,6 +208,7 @@ typedef struct radeon_chip_t {
     uint8_t channels;  /* 64-bit memory channels, each with an equal share of the memory: the R100's A and B */
     uint8_t half_mode; /* MEM_CNTL bit 3 halves the one channel's bus (RV100) */
     uint8_t tcl;       /* a TCL unit: the R100's; the RV100 has none */
+    uint8_t        ov0_coef;  /* OV0_LIN_TRANS's coefficient field bits: S3.11 (15) on the R100, S3.8 (12) on the RV100 */
     radeon_zmask_t zmask;
 } radeon_chip_t;
 
@@ -344,10 +345,13 @@ typedef struct radeon_t {
         uint32_t          bits;
         uint32_t          pitch;
         int               tiled; /* CRTC_TILE_EN */
+        int               shown; /* the extended display scans out: radeon_render draws its lines */
         uint32_t          left;  /* the border's left width and top height */
         uint32_t          top;
         pc_timer_t        vline_timer; /* CRTC_VLINE's line */
     } disp;                            /* vid_ati_radeon_display.c */
+
+    ati_ov0_t ov0; /* vid_ati_radeon_ov0.c */
 
     uint8_t  pci_slot;
     uint32_t io_mapped; /* the I/O BAR's base while it decodes; 0: none */
@@ -479,6 +483,19 @@ void                          radeon_recalctimings(svga_t *svga);
 void radeon_display_palette_touched(radeon_t *dev);
 /* A CRTC_OFFSET written and not yet taken: WAIT_UNTIL's pending flip. */
 int radeon_display_flip_pending(const radeon_t *dev);
+/* The frame the display shows on the line being drawn, as the overlay's
+   graphics key compares it: its pixels in k->frame, k->frame_dx and
+   frame_dy, and how the DAC widens its channels. 0 while the display
+   shows nothing, which hides the overlay with it. */
+int radeon_display_key_frame(const radeon_t *dev, gfx3d_overlay_keys_t *k, gfx3d_widen_t *widen);
+
+/* vid_ati_radeon_ov0.c: the OV0 video overlay, on the block the Rage 128
+   shares (vid_ati_ov0.c), with its colour transform, keys and merge.
+   radeon_ov0_draw is the svga core's overlay hook. */
+extern const ati_regs_table_t radeon_ov0_regs;
+void                          radeon_ov0_reset(radeon_t *dev);
+void                          radeon_ov0_vblank(radeon_t *dev);
+void                          radeon_ov0_draw(svga_t *svga, int displine);
 
 /* vid_ati_radeon_gpio.c: the GPIO pads, an I2C bus on each pin pair,
    the monitor's EDID on the pair at monitor_pad. */

@@ -208,6 +208,36 @@ scan_update(radeon_t *dev)
                                           &dev->disp.scan_vram);
 }
 
+/* Display line n's frame: its pixels, and the column and row of the
+   line's first pixel in them. A tiled start is the tile, the row in it and
+   the byte in the row [3]. */
+static void
+line_source(const radeon_t *dev, uint32_t n, gfx3d_surface_t *source, int *src_x, int *src_y)
+{
+    const uint32_t s = dev->disp.scan_vram;
+
+    memset(source, 0, sizeof(*source));
+    source->format    = dev->disp.format;
+    source->wrap      = 1;
+    source->lsb_first = !!(stored(dev, RADEON_DAC_CNTL) & DAC_4BPP_PIX_ORDER);
+    if (dev->disp.tiled) {
+        radeon_tile_buffer(&source->buffer, RADEON_TILE_MACRO, s & ~0x7ffu, dev->disp.pitch);
+        *src_x = (int) ((s & 0xff) * 8 / dev->disp.bits);
+        *src_y = (int) (((s >> 8) & 7) + n);
+    } else {
+        radeon_tile_buffer(&source->buffer, RADEON_TILE_LINEAR, s, dev->disp.pitch);
+        *src_x = 0;
+        *src_y = (int) n;
+    }
+}
+
+/* How the DAC widens a channel of under 8 bits [1]. */
+static gfx3d_widen_t
+dac_widen(const radeon_t *dev)
+{
+    return (stored(dev, RADEON_DAC_CNTL) & DAC_EXPAND_MODE) ? GFX3D_WIDEN_REPEAT : GFX3D_WIDEN_ZERO;
+}
+
 /* A display line: row n of the frame, n from the core's scan address,
    which counts 8 bytes a line. */
 static void
@@ -215,39 +245,45 @@ radeon_render(svga_t *svga)
 {
     radeon_t            *dev  = (radeon_t *) svga->priv;
     const gfx3d_memory_t vram = { svga->vram, dev->vram_mask + 1 };
-    const uint32_t       s    = dev->disp.scan_vram;
     const uint32_t       n    = (svga->memaddr & svga->vram_display_mask) >> 3;
-    const uint32_t       dac  = stored(dev, RADEON_DAC_CNTL);
     gfx3d_frame_t        f;
     uint32_t             first;
     uint32_t             len;
     uint32_t            *line;
 
     memset(&f, 0, sizeof(f));
-    f.width            = (unsigned int) svga->hdisp;
-    f.height           = 1;
-    f.source.format    = dev->disp.format;
-    f.source.wrap      = 1;
-    f.source.lsb_first = !!(dac & DAC_4BPP_PIX_ORDER);
-    f.widen            = (dac & DAC_EXPAND_MODE) ? GFX3D_WIDEN_REPEAT : GFX3D_WIDEN_ZERO;
+    f.width  = (unsigned int) svga->hdisp;
+    f.height = 1;
+    f.widen  = dac_widen(dev);
+    line_source(dev, n, &f.source, &f.src_x, &f.src_y);
     if (dev->disp.tiled) {
-        /* The start's tile, the row in it and the byte in the row [3]. */
-        radeon_tile_buffer(&f.source.buffer, RADEON_TILE_MACRO, s & ~0x7ffu, dev->disp.pitch);
-        f.src_x = (int) ((s & 0xff) * 8 / dev->disp.bits);
-        f.src_y = (int) (((s >> 8) & 7) + n);
-        first   = f.source.buffer.offset + ((uint32_t) f.src_y >> 3) * f.source.buffer.pitch;
-        len     = f.source.buffer.pitch;
+        first = f.source.buffer.offset + ((uint32_t) f.src_y >> 3) * f.source.buffer.pitch;
+        len   = f.source.buffer.pitch;
     } else {
-        radeon_tile_buffer(&f.source.buffer, RADEON_TILE_LINEAR, s, dev->disp.pitch);
-        f.src_y = (int) n;
-        first   = s + n * dev->disp.pitch;
-        len     = (f.width * dev->disp.bits + 7) / 8;
+        first = dev->disp.scan_vram + n * dev->disp.pitch;
+        len   = (f.width * dev->disp.bits + 7) / 8;
     }
     line = ati_frame_target(svga, first & dev->vram_mask, len);
     if (!line)
         return;
     f.palette = ati_palette_lut(&dev->disp.palette, svga, f.source.format);
     gfx3d_compose_frame(&vram, &f, 0, line, 0, (int) f.width);
+}
+
+int
+radeon_display_key_frame(const radeon_t *dev, gfx3d_overlay_keys_t *k, gfx3d_widen_t *widen)
+{
+    const svga_t *svga = &dev->svga;
+    int           src_x;
+    int           src_y;
+
+    if (!dev->disp.shown)
+        return 0;
+    line_source(dev, (svga->memaddr & svga->vram_display_mask) >> 3, &k->frame, &src_x, &src_y);
+    k->frame_dx = src_x;
+    k->frame_dy = src_y - svga->displine;
+    *widen      = dac_widen(dev);
+    return 1;
 }
 
 /* The cursor in effect: the registers CUR_LOCK last let through, and
@@ -315,6 +351,7 @@ radeon_recalctimings(svga_t *svga)
     svga->dpms = !!(ext & (CRTC_HSYNC_DIS | CRTC_VSYNC_DIS));
     cursor_update(dev);
 
+    dev->disp.shown = 0;
     if (!extended(dev)) {
         svga->hoverride     = 0;
         svga->packed_chain4 = 0;
@@ -355,11 +392,9 @@ radeon_recalctimings(svga_t *svga)
     /* Blank while CRTC_EN holds the CRTC in reset, CRTC_DISP_REQ_EN_B
        stops the display's requests, CRTC_DISPLAY_DIS forces the blank,
        or DAC_PDWN powers the DAC down [1]. */
-    if (!shown || !dev->disp.scan_shown || !(gen & CRTC_EN) || (gen & CRTC_DISP_REQ_EN_B) || (ext & CRTC_DISPLAY_DIS)
-        || (dac & DAC_PDWN))
-        svga->render = svga_render_blank;
-    else
-        svga->render = radeon_render;
+    dev->disp.shown = shown && dev->disp.scan_shown && (gen & CRTC_EN) && !(gen & CRTC_DISP_REQ_EN_B)
+        && !(ext & CRTC_DISPLAY_DIS) && !(dac & DAC_PDWN);
+    svga->render = dev->disp.shown ? radeon_render : svga_render_blank;
 
     ati_crtc_overscan(svga, &radeon_crtc_layout, stored(dev, RADEON_OVR_WID_LEFT_RIGHT),
                       stored(dev, RADEON_OVR_WID_LEFT_RIGHT + 4),
@@ -388,6 +423,9 @@ radeon_vblank_start(svga_t *svga)
     radeon_t *dev = (radeon_t *) svga->priv;
 
     dev->disp.vblank_save = 1;
+    /* The overlay's double-buffered fields, before the interrupt, so a
+       driver woken by it sees them in force. */
+    radeon_ov0_vblank(dev);
     radeon_irq_raise(dev, RADEON_INT_VBLANK);
 }
 
