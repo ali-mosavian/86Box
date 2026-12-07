@@ -545,6 +545,10 @@ Traced from boot on the Radeon 7200 AGP.
   (1536 entries of 16×8 for 512×384), [2] 3FC03FC0h, the HiZ data at its
   top and the state bits 00. With the RV100's rule (any bit keeps) the
   clear did nothing and the demo's world failed the Z test.
+- Its clear value goes with every state block to 1C30h (FFFFh), and 0
+  to 1C34h, after ZSTENCILCNTL; it never writes 3230h. Read from 3230h
+  the cleared depth was 0 and every LEQUAL draw failed. With it, demo
+  four draws its world: 1260 frames at 40.8 fps.
 - It clears a box's depth, as for the status bar's heads, with a draw:
   ZSTENCILCNTL C0000070h (ALWAYS, Z written), RB3D_PLANEMASK 0, and a
   25h rectangle list (format 80000006h, VF_CNTL 30138h) at z 1.0 with
