@@ -24,6 +24,7 @@
 #include <cmath>
 #include <memory>
 
+#include "qt_quick_lagmeter.hpp"
 #include "qt_quick_screenpipeline.hpp"
 
 namespace {
@@ -227,7 +228,8 @@ GuestScreen::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
     if (!node)
         node = new ScreenNode(window());
 
-    const QImage frame  = frames->frame();
+    quint64      number = 0;
+    const QImage frame  = frames->frame(&number);
     const bool   fresh  = !frame.isNull() && frame.cacheKey() != node->shown;
     const QRectF placed = frame.isNull() ? picture : placeFrame(frame.size());
     const qreal  ratio  = pixelRatio();
@@ -237,8 +239,13 @@ GuestScreen::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
        be read here; what kept them from showing goes back to it */
     node->pipeline->setEffects(screenEffects ? screenEffects->chain() : EffectChain());
     node->pipeline->prepare(window(), fresh ? frame : QImage(), target, smooth());
-    if (fresh)
+    if (fresh) {
         node->shown = frame.cacheKey();
+        if (LagMeter *meter = LagMeter::active(); meter && meter->watches(frames)) {
+            meter->taken(number, LagMeter::now());
+            meter->watchWindow(window());
+        }
+    }
     const QHash<QString, QString> problems = node->pipeline->takeProblems();
     if (!problems.isEmpty()) {
         QMetaObject::invokeMethod(

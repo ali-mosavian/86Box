@@ -132,6 +132,20 @@ TEST(FrameSource, PublishedFrameIsTheNewest)
     EXPECT_EQ(resized, 2);
 }
 
+/* The lag meter follows each frame by its number */
+TEST(FrameSource, NumbersFramesAsPublished)
+{
+    PaintedFrames frames;
+    quint64       number = 99;
+    frames.frame(&number);
+    EXPECT_EQ(number, 0u);
+    frames.draw({ 8, 8 }, qRgb(1, 1, 1));
+    frames.draw({ 8, 8 }, qRgb(2, 2, 2));
+    const QImage frame = frames.frame(&number);
+    EXPECT_EQ(number, 2u);
+    EXPECT_EQ(frame.pixel(1, 1), qRgb(2, 2, 2));
+}
+
 TEST(FrameSource, SaysFrameReadyOnceUntilTaken)
 {
     PaintedFrames frames;

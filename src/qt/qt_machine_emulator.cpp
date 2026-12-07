@@ -16,6 +16,8 @@
 #include "qt_machine_emulator.hpp"
 
 #include "qt_machine_appsettings.hpp"
+#include "qt_machine_lagmeter.hpp"
+#include "qt_quick_lagmeter.hpp"
 
 #include <QDesktopServices>
 #include <QDir>
@@ -356,6 +358,8 @@ EmulatorMachine::EmulatorMachine(EmulatorMessages *messages, QObject *parent)
     wasFast    = fastForward();
 
     addScreen(0);
+    if (LagMeter *meter = LagMeter::active())
+        new LagReporter(meter, frames(0), this);
 
     connect(mouseParts, &MachineMouse::capturedChanged, this, [this] {
         if (mouseParts->captured())

@@ -24,10 +24,12 @@ FrameSource::FrameSource(QObject *parent)
 }
 
 QImage
-FrameSource::frame()
+FrameSource::frame(quint64 *number)
 {
     pending = false;
     QMutexLocker locked(&lock);
+    if (number)
+        *number = frontNumber;
     return front;
 }
 
@@ -82,20 +84,23 @@ FrameSource::backFrame(const QSize &size, QImage::Format format)
     return back;
 }
 
-void
+quint64
 FrameSource::publish()
 {
-    bool resized;
+    bool    resized;
+    quint64 number;
     {
         QMutexLocker locked(&lock);
         front.swap(back);
         resized   = front.size() != frontSize;
         frontSize = front.size();
+        number    = ++frontNumber;
     }
     if (resized)
         emit sizeChanged();
     if (!pending.exchange(true))
         emit frameReady();
+    return number;
 }
 
 void

@@ -694,7 +694,8 @@ target_sources(ui PRIVATE qt_machine_window.cpp qt_machine_window.hpp
     qt_machine_restart.cpp qt_machine_restart.hpp qt_machine_appsettings.cpp qt_machine_appsettings.hpp
     qt_machine_hostinput.hpp qt_machine_graphics.cpp qt_machine_graphics.hpp
     qt_openglscreenpipeline.cpp qt_openglscreenpipeline.hpp qt_machine_effects.cpp qt_machine_effects.hpp
-    qt_machine_settle.cpp qt_machine_settle.hpp qt_machine_picturetaker.cpp qt_machine_picturetaker.hpp)
+    qt_machine_settle.cpp qt_machine_settle.hpp qt_machine_picturetaker.cpp qt_machine_picturetaker.hpp
+    qt_machine_lagmeter.cpp qt_machine_lagmeter.hpp)
 # A machine's picture in the Library, which the machine and the Library both
 # change
 target_sources(ui PRIVATE qt_machinepicture.cpp qt_machinepicture.hpp)

@@ -326,6 +326,7 @@ char  cfg_path[1024]; /* full path of config file */
 char  global_cfg_path[1024]; /* full path of config file */
 FILE *stdlog = NULL;  /* file to log output to */
 void (*pclog_hook)(const char *) = NULL; /* optional UI log hook */
+void (*input_press_hook)(void)   = NULL; /* optional UI lag meter hook */
 #if 0
 int   scrnsz_x = SCREEN_RES_X; /* current screen size, X */
 int   scrnsz_y = SCREEN_RES_Y; /* current screen size, Y */

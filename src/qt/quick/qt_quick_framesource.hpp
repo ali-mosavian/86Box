@@ -45,8 +45,9 @@ class FrameSource : public QObject {
 public:
     explicit FrameSource(QObject *parent = nullptr);
 
-    /* The newest frame; any thread. A null image until the first one. */
-    QImage frame();
+    /* The newest frame; any thread. A null image until the first one. With
+       number, also its number: frames are numbered from 1 as published. */
+    QImage frame(quint64 *number = nullptr);
     QSize  size() const;
 
     /* What shows the frames tells the size it shows them at, in device-
@@ -74,8 +75,8 @@ protected:
     /* The producer's frame to draw into, of that size and format, all of
        which it draws; drawn over in place when nobody else holds it */
     QImage &backFrame(const QSize &size, QImage::Format format = QImage::Format_RGB32);
-    /* Makes the back frame the newest one */
-    void publish();
+    /* Makes the back frame the newest one; its number */
+    quint64 publish();
     /* Called when the shown size changes; the app keeps the emulator's mouse
        scaling to it */
     virtual void shownSizeChanged(const QSizeF &size);
@@ -85,6 +86,7 @@ private:
     QImage            front;
     QImage            back;
     QSize             frontSize;
+    quint64           frontNumber = 0;
     QSizeF            shown;
     std::atomic<bool> pending { false };
 };
