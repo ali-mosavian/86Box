@@ -30,6 +30,7 @@ cpu_state_t cpu_state;
 extern uint8_t (*harness_pci_read)(int func, int addr, int len, void *priv);
 extern void (*harness_pci_write)(int func, int addr, int len, uint8_t val, void *priv);
 extern int harness_cfg_memory_mb;
+extern int harness_cfg_render_threads;
 extern int harness_io_count(uint16_t port);
 extern int harness_irq_level;
 extern uint8_t  harness_pci_add_type;
@@ -2014,6 +2015,56 @@ threed_setup_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* An RGB565 pixel of the buffer at off in video memory as it is, with
+   nothing the lane holds put there first. */
+static uint16_t
+held_px(uint32_t off, int x, int y)
+{
+    uint16_t v;
+
+    memcpy(&v, &dev->svga.vram[off + (y * 256 + x) * 2], 2);
+    return v;
+}
+
+/* With render threads the lane batches draws (gfx3d_batch.c): a draw
+   waits in it, and lands when the display starts a frame that scans its
+   bytes, or when the CPU reads them; a draw outside the frame waits on
+   over the frame's start. The display: 640x480 RGB565 from the colour
+   buffer, 256 pixels a line. */
+static void
+threed_threads_tests(void)
+{
+    const uint32_t other = 0x280000; /* past the frame's 480 lines */
+
+    harness_cfg_render_threads = 2;
+    threed_open();
+    wr(RADEON_DISPLAY_BASE_ADDR, FB);
+    wr(RADEON_DAC_CNTL, 0xff604102);
+    wr(RADEON_CRTC_H_TOTAL_DISP, 0x004f0063);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 4, 0x008c0290);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 8, 0x01df020c);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 12, 0x008201e9);
+    wr(RADEON_CRTC_PITCH, 256 / 8);
+    wr(RADEON_CRTC_OFFSET_CNTL, 0);
+    wr(RADEON_CRTC_OFFSET, R3D_COLOR);
+    wr(RADEON_CRTC_GEN_CNTL, 0x03000400);
+    dev->svga.vsync_callback(&dev->svga);
+
+    d3d_triangle(10.0f, 10.0f, 40.0f, 0.5f, 0xff00ff00);
+    CHECK(gfx3d_guard_holds(dev->lane.guard) && held_px(R3D_COLOR, 20, 20) == 0);
+    dev->svga.vsync_callback(&dev->svga);
+    CHECK(!gfx3d_guard_holds(dev->lane.guard) && held_px(R3D_COLOR, 20, 20) == 0x07e0);
+
+    wr(R3D_RB3D_COLOROFFSET, FB + other);
+    d3d_triangle(10.0f, 10.0f, 40.0f, 0.5f, 0xffff0000);
+    dev->svga.vsync_callback(&dev->svga);
+    CHECK(gfx3d_guard_holds(dev->lane.guard) && held_px(other, 20, 20) == 0);
+    CHECK(dev->lfb_mapping.read_w(LFB + other + (20 * 256 + 20) * 2, dev) == 0xf800);
+    CHECK(!gfx3d_guard_holds(dev->lane.guard));
+    ati_radeon7000_pci_device.close(dev);
+    harness_cfg_render_threads = 1;
+}
+
 /* The Z-mask's clear fills its tiles with the clear value, 16x16 pixels
    in rows over the depth pitch; the depth test and write. */
 static void
@@ -3114,6 +3165,7 @@ main(void)
     hostdata32_tests();
     smalltext_tests();
     threed_setup_tests();
+    threed_threads_tests();
     threed_depth_tests();
     threed_rect_tests();
     threed_pixel_tests();

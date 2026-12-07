@@ -400,6 +400,16 @@ file and the PLL file; a register no table names keeps what is written.
 - **Not modelled in the display:** the hardware icon, stereo, CRTC2 and
   the secondary palette, the aRGB 4444 and aIndex 88 depths, a display
   outside video memory, forced DAC data on screen, and the DAC CRC.
+- **Render threads.** The board's "Render threads" option (1, 2 or 4,
+  as on the Mach64 and Rage 128 boards) sets the threads the lane's
+  software renderer draws on. With more than one, draws are batched
+  (gfx3d's batch) and land in video memory when the CPU reads or writes
+  their bytes through an aperture or the memory controller, and at each
+  frame's start, or a CRTC_OFFSET taken within one, over the bytes the
+  display and its cursor scan; all of them while the overlay shows, as
+  NVIDIA's frame start does. The engine's busy time is charged from
+  each draw's coverage as it is queued, so a guest reads the same
+  status with any thread count.
 - **Tiling and surfaces.** A colour surface lies in rows, in 2 KB macro
   tiles (256 bytes by 8 lines) or in 32-byte micro tiles (16 bytes by 2
   lines), the tiles side by side along bands of their height. A macro

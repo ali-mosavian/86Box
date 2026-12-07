@@ -728,6 +728,9 @@ radeon_init(const device_t *info)
     dev->pci.vga_disabled = device_get_instance() > 1;
     dev->vram_size        = (uint32_t) device_get_config_int("memory") << 20;
     dev->vram_mask        = dev->vram_size - 1;
+    dev->render_threads   = device_get_config_int("render_threads");
+    if (dev->render_threads < 1)
+        dev->render_threads = 1;
 
     /* BOX_VIDEO_TRACE logs every access; with "fb" in it, video memory's
        too. */
@@ -837,6 +840,7 @@ static const device_config_t radeon_7000_config[] = {
         },
         .bios           = { { 0 } }
     },
+    ATI_RENDER_THREADS_CONFIG
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
@@ -856,6 +860,7 @@ static const device_config_t radeon_7200_config[] = {
         },
         .bios           = { { 0 } }
     },
+    ATI_RENDER_THREADS_CONFIG
     { .name = "", .description = "", .type = CONFIG_END }
 };
 

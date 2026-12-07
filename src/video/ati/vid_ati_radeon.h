@@ -358,6 +358,7 @@ typedef struct radeon_t {
     uint32_t io_mapped; /* the I/O BAR's base while it decodes; 0: none */
     uint32_t vram_size;
     uint32_t vram_mask;
+    int      render_threads; /* the lane's software renderer's threads, the option's */
 } radeon_t;
 
 /* vid_ati_radeon_clock.c: the clock generator. Its registers in the
@@ -462,6 +463,8 @@ void                          radeon_2d_reset(radeon_t *dev);
 void                          radeon_2d_packet3(radeon_t *dev, uint32_t hdr, const uint32_t *pl, uint32_t count);
 void                          radeon_2d_access(radeon_t *dev, uint32_t off, uint32_t size);
 void                          radeon_2d_written(radeon_t *dev, uint32_t off, uint32_t size);
+/* All the lane holds back lands in video memory. */
+void radeon_2d_synchronize(radeon_t *dev);
 
 /* vid_ati_radeon_3d.c: the 3D engine's registers and the CP's 3D
    packets, drawn through the 2D engine's lane (vid_ati_radeon_gfx3d.c);

@@ -150,22 +150,7 @@ static const device_config_t mach64ragexl_config[] = {
         .bios           = { { 0 } }
     },
     ATI_RECOMPILER_CONFIG
-    {
-        .name           = "render_threads",
-        .description    = "Render threads",
-        .type           = CONFIG_SELECTION,
-        .default_string = NULL,
-        .default_int    = 2,
-        .file_filter    = NULL,
-        .spinner        = { 0 },
-        .selection      = {
-            { .description = "1", .value = 1 },
-            { .description = "2", .value = 2 },
-            { .description = "4", .value = 4 },
-            { .description = ""              }
-        },
-        .bios           = { { 0 } }
-    },
+    ATI_RENDER_THREADS_CONFIG
     { .name = "", .description = "", .type = CONFIG_END }
 };
 

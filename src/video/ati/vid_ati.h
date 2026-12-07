@@ -119,6 +119,29 @@ uint64_t ati_timeline_due(ati_timeline_t *t);
 #    define ATI_RECOMPILER_CONFIG
 #endif
 
+/* The 3D boards' "render_threads" option: the threads their software
+   renderer draws on. With more than one it batches draws, which land in
+   video memory at the chip's barriers and at the guarded accesses. */
+/* clang-format off */
+#define ATI_RENDER_THREADS_CONFIG              \
+    {                                          \
+        .name           = "render_threads",    \
+        .description    = "Render threads",    \
+        .type           = CONFIG_SELECTION,    \
+        .default_string = NULL,                \
+        .default_int    = 2,                   \
+        .file_filter    = NULL,                \
+        .spinner        = { 0 },               \
+        .selection      = {                    \
+            { .description = "1", .value = 1 }, \
+            { .description = "2", .value = 2 }, \
+            { .description = "4", .value = 4 }, \
+            { .description = ""              }  \
+        },                                     \
+        .bios           = { { 0 } }            \
+    },
+/* clang-format on */
+
 /* A renderer over video memory, and the guard of the CPU's accesses to what
    it holds back. */
 typedef struct ati_lane_t {

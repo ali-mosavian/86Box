@@ -42,6 +42,12 @@
  *          skips columns; the drivers move CUR_OFFSET down the skipped
  *          rows themselves [2].
  *
+ *          The display, the cursor and the overlay read video memory as
+ *          it is: at each frame's start, and when an offset is taken
+ *          within one, what the lane holds over their bytes lands first
+ *          (with render threads the lane batches draws), as NVIDIA's
+ *          frame start does.
+ *
  *          CRTC_STATUS reads the raster's vertical blank, a vertical
  *          blank since the last clear, and the line's and frame's
  *          parity. Vertical blank, vertical sync and the CRTC_VLINE line
@@ -231,6 +237,21 @@ line_source(const radeon_t *dev, uint32_t n, gfx3d_surface_t *source, int *src_x
     }
 }
 
+/* The bytes of video memory display line n reads, the frame's line of
+   source (line_source) width pixels wide: its tile row, or its pixels. */
+static void
+line_bytes(const radeon_t *dev, uint32_t n, const gfx3d_surface_t *source, int src_y, unsigned width, uint32_t *first,
+           uint32_t *len)
+{
+    if (dev->disp.tiled) {
+        *first = source->buffer.offset + ((uint32_t) src_y >> 3) * source->buffer.pitch;
+        *len   = source->buffer.pitch;
+    } else {
+        *first = dev->disp.scan_vram + n * dev->disp.pitch;
+        *len   = (width * dev->disp.bits + 7) / 8;
+    }
+}
+
 /* How the DAC widens a channel of under 8 bits [1]. */
 static gfx3d_widen_t
 dac_widen(const radeon_t *dev)
@@ -256,13 +277,7 @@ radeon_render(svga_t *svga)
     f.height = 1;
     f.widen  = dac_widen(dev);
     line_source(dev, n, &f.source, &f.src_x, &f.src_y);
-    if (dev->disp.tiled) {
-        first = f.source.buffer.offset + ((uint32_t) f.src_y >> 3) * f.source.buffer.pitch;
-        len   = f.source.buffer.pitch;
-    } else {
-        first = dev->disp.scan_vram + n * dev->disp.pitch;
-        len   = (f.width * dev->disp.bits + 7) / 8;
-    }
+    line_bytes(dev, n, &f.source, f.src_y, f.width, &first, &len);
     line = ati_frame_target(svga, first & dev->vram_mask, len);
     if (!line)
         return;
@@ -309,6 +324,14 @@ cursor_update(radeon_t *dev)
     svga->hwcursor.cur_ysize = 64;
 }
 
+/* The bytes of a cursor row: 64 pixels of 2 bits in mode 0, of 32 in
+   the others [1]. */
+static unsigned
+cursor_row(const radeon_t *dev)
+{
+    return ((stored(dev, RADEON_CRTC_GEN_CNTL) >> CRTC_CUR_MODE_SHIFT) & 7) ? 256 : 16;
+}
+
 static void
 radeon_cursor_draw(svga_t *svga, int displine)
 {
@@ -325,7 +348,7 @@ radeon_cursor_draw(svga_t *svga, int displine)
        (ati_cursor_draw) [1]. */
     memset(&cur, 0, sizeof(cur));
     cur.kind      = mode ? GFX3D_CURSOR_PREMULTIPLIED : GFX3D_CURSOR_AND_XOR;
-    cur.row       = mode ? 256 : 16;
+    cur.row       = cursor_row(dev);
     cur.colors[0] = color(stored(dev, RADEON_CUR_CLR0));
     cur.colors[1] = color(stored(dev, RADEON_CUR_CLR1));
     cur.right     = svga->hdisp;
@@ -417,6 +440,40 @@ offset_take(radeon_t *dev)
     radeon_cp_wait_check(dev);
 }
 
+/* What the lane holds over the bytes the display, its cursor and the
+   overlay read lands, as they read video memory as it is: at a frame's
+   start, and when an offset is taken within one. The frame's lines and
+   the cursor's rows are the bytes of their own; the overlay's buffers lie
+   anywhere from OV0_BASE_ADDR, and while it shows everything lands.
+   After NVIDIA's frame start (vid_nv_vga.c). */
+static void
+sources_land(radeon_t *dev)
+{
+    const svga_t *svga = &dev->svga;
+
+    if (svga->overlay.ena) {
+        radeon_2d_synchronize(dev);
+        return;
+    }
+    if (dev->disp.shown && (svga->dispend > 0) && (svga->hdisp > 0)) {
+        const uint32_t  rows = (uint32_t) svga->dispend << !!svga->interlace;
+        gfx3d_surface_t source;
+        int             src_x;
+        int             src_y;
+        uint32_t        first;
+        uint32_t        last;
+        uint32_t        len;
+
+        line_source(dev, 0, &source, &src_x, &src_y);
+        line_bytes(dev, 0, &source, src_y, (unsigned) svga->hdisp, &first, &len);
+        line_source(dev, rows - 1, &source, &src_x, &src_y);
+        line_bytes(dev, rows - 1, &source, src_y, (unsigned) svga->hdisp, &last, &len);
+        radeon_2d_access(dev, first, last + len - first);
+    }
+    if (svga->hwcursor.ena)
+        radeon_2d_access(dev, svga->hwcursor.addr, 64 * cursor_row(dev));
+}
+
 static void
 radeon_vblank_start(svga_t *svga)
 {
@@ -439,6 +496,7 @@ radeon_vsync(svga_t *svga)
     radeon_irq_raise(dev, RADEON_INT_VSYNC);
     radeon_clock_vsync(dev);
     offset_take(dev);
+    sources_land(dev);
     /* The core splits the border evenly between the edges; the chip sets
        each. */
     if (extended(dev)) {
@@ -574,8 +632,10 @@ display_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
                 dev->disp.lock = !!(val & CRTC_OFFSET_LOCK);
             /* With CRTC_OFFSET_FLIP_CNTL the offset is taken at the end of
                the line [1]: the next one the core draws. */
-            if (stored(dev, RADEON_CRTC_OFFSET_CNTL) & CRTC_OFFSET_FLIP_CNTL)
+            if (stored(dev, RADEON_CRTC_OFFSET_CNTL) & CRTC_OFFSET_FLIP_CNTL) {
                 offset_take(dev);
+                sources_land(dev);
+            }
             if (off != RADEON_CRTC_OFFSET_CNTL)
                 return 1;
             break;
