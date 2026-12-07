@@ -278,6 +278,7 @@ radeon_2d_src_clut(ati_2d_t *e)
 static const ati_2d_chip_t radeon_2d_chip = {
     .defaults_at_use   = 1,
     .scissor_exclusive = 1,
+    .glyph_headers     = 2,
     .pitch_offset      = radeon_2d_pitch_offset,
     .window            = radeon_2d_window,
     .commit            = radeon_2d_commit,

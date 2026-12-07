@@ -1480,6 +1480,39 @@ hostdata32_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* SMALLTEXT (93h) as ATI 4.13.7189's Windows 98 driver sends it on the
+   7200 (trace): GMC 73CC12FAh, an 8 bpp surface 256 bytes wide at 135000h,
+   a scissor, the colour, the baseline, then per glyph two header dwords,
+   the second the first with its low bytes swapped, and the rows. Two
+   copies of its 8x7 cross, 10 pixels apart, one ascent 9 over the
+   baseline at y 12. */
+static void
+smalltext_tests(void)
+{
+    const uint32_t       text[]  = { 0xc00d9300, 0x73cc12fa, 0x013804d4, 0x00000000, 0x00100040, 0xffff00fc, 0x000c000a,
+                                     0x07080901, 0x07080109, 0x183c66c3, 0x00c3663c,
+                                     0x0708090a, 0x07080a09, 0x183c66c3, 0x00c3663c };
+    static const uint8_t rows[7] = { 0xc3, 0x66, 0x3c, 0x18, 0x3c, 0x66, 0xc3 };
+    const uint8_t       *vram;
+    int                  ok = 1;
+
+    open_decoded(NULL);
+    harness_ram_alloc();
+    cp_setup();
+    wr(RADEON_CP_CSQ_CNTL, CP_ON);
+    ring_end = 0;
+    cp_put(sizeof(text) / 4, text);
+    CHECK(rd(RADEON_CP_RB_RPTR) == ring_end);
+    vram = dev->svga.vram + 0x135000;
+    for (int g = 0; g < 2; g++)
+        for (int y = 0; y < 7; y++)
+            for (int x = 0; x < 8; x++)
+                ok &= vram[(3 + y) * 256 + 11 + g * 10 + x] == (((rows[y] << x) & 0x80) ? 0xfc : 0x00);
+    CHECK(ok);
+    CHECK(vram[2 * 256 + 11] == 0 && vram[10 * 256 + 11] == 0 && vram[3 * 256 + 29] == 0);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The 3D engine (vid_ati_radeon_3d.c, vid_ati_radeon_gfx3d.c) as
    Catalyst 6.2 drives it on Windows 98: inline vertices in its OpenGL
    driver's packet 25h and its Direct3D driver's 29h, Z-mask clears in
@@ -2134,6 +2167,7 @@ main(void)
     twod_tests();
     clut_tests();
     hostdata32_tests();
+    smalltext_tests();
     threed_setup_tests();
     threed_depth_tests();
     threed_pixel_tests();

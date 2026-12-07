@@ -470,6 +470,14 @@ Traced from boot on the Radeon 7200 AGP.
   I2C_CNTL_0 A7h (status cleared, soft reset), A0h, then I2C_CNTL_0+1
   18h (I2C_ABORT and I2C_GO). It then polls I2C_CNTL_0+1 until I2C_GO
   reads 0, with no time-out: without the master the boot hangs there.
+- It draws GDI text with SMALLTEXT (93h) into an 8 bpp offscreen
+  surface (DST_PITCH_OFFSET 013804D4h, 256 bytes wide at 135000h), GMC
+  73CC12F8h or 73CC12FAh, one packet per string with the scissor round
+  it. Each glyph has two header dwords before its rows, where the Rage
+  128 has one: the geometry (dX [7:0], ascent [15:8], width, height),
+  then the same with dX and the ascent swapped. A leading space has dX
+  -1 in the first and +1 in the second; the first's -1 is the one that
+  keeps the string inside its scissor, so the first is read.
 
 ### Windows XP SP3, in-box driver
 

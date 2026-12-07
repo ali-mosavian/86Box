@@ -1097,6 +1097,7 @@ rage128_2d_pipe_fill_op(ati_2d_t *e, int x, int y, int w, int h)
 static const ati_2d_chip_t rage128_2d_chip = {
     .defaults_at_use   = 0,
     .scissor_exclusive = 0,
+    .glyph_headers     = 1,
     .pitch_offset      = rage128_2d_pitch_offset_op,
     .window            = rage128_2d_window_op,
     .commit            = rage128_2d_commit_op,

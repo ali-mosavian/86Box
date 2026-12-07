@@ -194,6 +194,11 @@ typedef struct ati_2d_chip_t {
     /* A scissor's bottom-right corner lies outside it (the R100), rather
        than inside (the Rage 128). */
     int scissor_exclusive;
+    /* The header dwords before each SMALLTEXT glyph's rows: one on the
+       Rage 128 (RAGE 128 Software Development Manual, 6.5.1); two on the
+       R100, the step, ascent and size read from the first (ATI 4.13.7189's
+       Windows 98 driver, trace). */
+    unsigned glyph_headers;
 
     /* Decodes a SRC_PITCH_OFFSET or DST_PITCH_OFFSET value into the side's
        surface. */
