@@ -20,8 +20,7 @@
  *          Copyright 2026 Ali Mosavian.
  */
 #include "qt_quick_framefullscreen.hpp"
-
-#import <AppKit/AppKit.h>
+#include "qt_quick_appkit.hpp"
 
 #include <algorithm>
 
@@ -59,10 +58,7 @@
 void
 FrameFullScreen::take()
 {
-    if (!target || !target->handle())
-        return;
-    NSView   *view  = reinterpret_cast<NSView *>(target->winId());
-    NSWindow *frame = view.window;
+    NSWindow *frame = appKitWindow(target);
     NSButton *zoom  = [frame standardWindowButton:NSWindowZoomButton];
     auto     *held  = static_cast<BBFrameFullScreenWatch *>(native);
     if (!zoom || (held && (held->button == zoom) && (held->window == frame)))
@@ -100,7 +96,7 @@ FrameFullScreen::giveBack()
 qreal
 FrameFullScreen::systemCover() const
 {
-    NSWindow *frame  = reinterpret_cast<NSView *>(target->winId()).window;
+    NSWindow *frame  = appKitWindow(target);
     NSScreen *screen = frame.screen;
     if (!screen)
         return 0;

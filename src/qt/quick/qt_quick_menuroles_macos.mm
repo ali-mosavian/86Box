@@ -21,13 +21,13 @@
  *          Copyright 2026 Ali Mosavian.
  */
 #include "qt_quick_menuroles.hpp"
-
-#import <AppKit/AppKit.h>
+#include "qt_quick_appkit.hpp"
 
 /* Tells its owner whenever the application's menu bar is a new one */
 @interface BBMenuRolesWatch : NSObject {
 @public
-    MenuRoles *owner;
+    MenuRoles     *owner;
+    NSApplication *app;
 }
 @end
 
@@ -68,9 +68,14 @@ MenuRoles::watch()
        View, which already has the program's, with its keys */
     [NSUserDefaults.standardUserDefaults registerDefaults:@{@"NSFullScreenMenuItemEverywhere" : @NO}];
 
+    /* Only AppKit's menu bar has the roles; another platform may still
+       make an application later, which was not the one watched */
+    if (!appKitInUse() || !NSApp)
+        return;
     BBMenuRolesWatch *held = [[BBMenuRolesWatch alloc] init];
     held->owner            = this;
-    [NSApp addObserver:held forKeyPath:@"mainMenu" options:0 context:nullptr];
+    held->app              = [NSApp retain];
+    [held->app addObserver:held forKeyPath:@"mainMenu" options:0 context:nullptr];
     native = held;
 }
 
@@ -80,7 +85,8 @@ MenuRoles::unwatch()
     BBMenuRolesWatch *held = static_cast<BBMenuRolesWatch *>(native);
     if (!held)
         return;
-    [NSApp removeObserver:held forKeyPath:@"mainMenu"];
+    [held->app removeObserver:held forKeyPath:@"mainMenu"];
+    [held->app release];
     [held release];
     native = nullptr;
 }
