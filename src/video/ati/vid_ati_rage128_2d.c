@@ -770,22 +770,19 @@ rage128_2d_fill_gradient(rage128_t *dev, int x, int y, int w, int h)
    thousands of ops in an emulated second, and the host has to draw
    every one of them.
 
-   So the device keeps a timeline in emulated time. Nothing here delays
-   a pixel; the timeline only decides what the status registers report.
-   - eng_done is when the engine finishes the work accepted so far. An
-     op starts when the engine is free and adds its length.
+   So the device keeps the engine's time line (vid_ati_timeline.c).
+   Nothing here delays a pixel; the time line only decides what the
+   status registers report.
    - A CPU write to a FIFO'd register, the GUI block from 0x1400 up,
      that arrives while the engine is busy waits in the command FIFO
-     until the engine gets to it, and holds one of the 64 entries until
-     then. GUI_FIFOCNT is 64 minus the writes still waiting. A write that
-     arrives with all 64 entries taken is applied like any other and the
-     count stays 0; what the chip does with such a write is not
-     documented.
-   - GUI_ACTIVE, ENG_2D_BUSY and ENG_2D_SM_BUSY read 1 until eng_done.
+     until the engine gets to it. GUI_FIFOCNT is 64 minus the writes
+     still waiting.
+   - GUI_ACTIVE, ENG_2D_BUSY and ENG_2D_SM_BUSY read 1 until the work
+     is done.
      Which of the busy bits the chip sets for which op is not
      documented; the two 2D engine bits are modeled for every
      register-started op, the scaler op included.
-   - The busy-to-idle event behind GUI_IDLE_INT is raised at eng_done.
+   - The busy-to-idle event behind GUI_IDLE_INT is raised when it is.
 
    How long an op takes is modeled from two documented figures. The 2D
    engine has a "128-bits wide" pixel datapath "drawing multiple pixels
@@ -807,58 +804,18 @@ rage128_2d_fill_gradient(rage128_t *dev, int x, int y, int w, int h)
 
    Ops run by the CCE thread, from the ring or an indirect buffer, are
    not on this timeline: that thread's own progress is what the status
-   registers report for them.
-
-   Emulated time is the processor's cycle count, which a guest can set
-   to any value. When it is found behind the last value seen here, the
-   times on the timeline mean nothing any more, so the queued work is
-   taken as done. The count times 256 does not fit 64 bits for ever, so
-   two times are compared by the sign of their difference, which stays
-   right across the wrap. */
-static inline int
-rage128_2d_eng_after(uint64_t a, uint64_t b)
-{
-    return (int64_t) (a - b) > 0;
-}
-
-static uint64_t
-rage128_2d_eng_now(rage128_t *dev)
-{
-    uint64_t now = tsc << 8;
-
-    if (rage128_2d_eng_after(dev->eng_seen, now)) {
-        dev->eng_done   = now;
-        dev->eng_fifo_n = 0;
-    }
-    dev->eng_seen = now;
-    return now;
-}
-
-static void
-rage128_2d_eng_retire(rage128_t *dev, uint64_t now)
-{
-    while (dev->eng_fifo_n && !rage128_2d_eng_after(dev->eng_fifo_pop[dev->eng_fifo_head], now)) {
-        dev->eng_fifo_head = (dev->eng_fifo_head + 1) % RAGE128_GUI_STAT_FIFO_ENTRIES;
-        dev->eng_fifo_n--;
-    }
-}
-
+   registers report for them. */
 void
 rage128_2d_eng_reset(rage128_t *dev)
 {
-    dev->eng_done      = tsc << 8;
-    dev->eng_seen      = dev->eng_done;
-    dev->eng_fifo_head = 0;
-    dev->eng_fifo_n    = 0;
-    dev->eng_idle_due  = 0;
+    ati_timeline_reset(&dev->eng, RAGE128_GUI_STAT_FIFO_ENTRIES);
+    dev->eng_idle_due = 0;
 }
 
 int
 rage128_2d_eng_busy(rage128_t *dev)
 {
-    uint64_t now = rage128_2d_eng_now(dev);
-
-    return rage128_2d_eng_after(dev->eng_done, now);
+    return ati_timeline_busy(&dev->eng);
 }
 
 void
@@ -873,29 +830,16 @@ rage128_2d_eng_poll(rage128_t *dev)
 uint32_t
 rage128_2d_eng_stat(rage128_t *dev)
 {
-    uint64_t now = rage128_2d_eng_now(dev);
+    const uint32_t free = ati_timeline_fifo_free(&dev->eng);
 
-    rage128_2d_eng_retire(dev, now);
     rage128_2d_eng_poll(dev);
-    return (RAGE128_GUI_STAT_FIFO_ENTRIES - dev->eng_fifo_n)
-        | (rage128_2d_eng_after(dev->eng_done, now) ? RAGE128_GUI_STAT_ENG_2D : 0);
+    return free | (rage128_2d_eng_busy(dev) ? RAGE128_GUI_STAT_ENG_2D : 0);
 }
 
 void
 rage128_2d_eng_fifo_write(rage128_t *dev)
 {
-    uint64_t now = rage128_2d_eng_now(dev);
-
-    rage128_2d_eng_retire(dev, now);
-    if (!rage128_2d_eng_after(dev->eng_done, now))
-        return; /* a free engine takes the write at once */
-    if (dev->eng_fifo_n == RAGE128_GUI_STAT_FIFO_ENTRIES) {
-        dev->eng_fifo_head = (dev->eng_fifo_head + 1) % RAGE128_GUI_STAT_FIFO_ENTRIES;
-        dev->eng_fifo_n--;
-    }
-    dev->eng_fifo_pop[(dev->eng_fifo_head + dev->eng_fifo_n) % RAGE128_GUI_STAT_FIFO_ENTRIES]
-        = dev->eng_done;
-    dev->eng_fifo_n++;
+    ati_timeline_fifo_write(&dev->eng);
 }
 
 /* An op that takes this many engine clocks has just been drawn. On the
@@ -906,9 +850,6 @@ rage128_2d_eng_fifo_write(rage128_t *dev)
 static void
 rage128_2d_eng_op(rage128_t *dev, double clocks)
 {
-    uint64_t now;
-    double   hz;
-
     if (rage128_on_cce_thread || rage128_in_indirect) {
         atomic_store(&dev->gui_idle_event, 1);
         return;
@@ -916,13 +857,7 @@ rage128_2d_eng_op(rage128_t *dev, double clocks)
     /* An earlier op whose time ran out with nobody looking went idle
        before this one starts: that event is raised first. */
     rage128_2d_eng_poll(dev);
-    now = rage128_2d_eng_now(dev);
-    hz  = rage128_mclk_hz(dev);
-    if (!rage128_2d_eng_after(dev->eng_done, now))
-        dev->eng_done = now;
-    if (hz > 0.0 && clocks > 0.0)
-        dev->eng_done += (uint64_t) (clocks * (double) TIMER_USEC
-                                     * (1000000.0 * 256.0 / 4294967296.0) / hz);
+    ati_timeline_add(&dev->eng, clocks, rage128_mclk_hz(dev));
     dev->eng_idle_due = 1;
 }
 

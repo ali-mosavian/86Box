@@ -24,6 +24,7 @@ add_library(ati OBJECT
     vid_ati_lane.c
     vid_ati_pci.c
     vid_ati_regs.c
+    vid_ati_timeline.c
     vid_ati_trace.c
     vid_ati_vga.c
     vid_ati_vram.c

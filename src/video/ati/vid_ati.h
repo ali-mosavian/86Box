@@ -63,6 +63,35 @@ ati_mia_armed(const ati_mia_t *mia)
     return mia->state == ATI_MIA_ARMED;
 }
 
+/* vid_ati_timeline.c: a drawing engine's time line in emulated time, tsc
+   << 8: when the work given so far is done, and when each register write
+   still waiting in the command FIFO leaves it. */
+#define ATI_TIMELINE_FIFO_MAX 64
+typedef struct ati_timeline_t {
+    uint64_t done;
+    uint64_t seen; /* the last time read, to notice a clock set back */
+    uint64_t pop[ATI_TIMELINE_FIFO_MAX];
+    uint32_t head; /* the oldest waiting write's pop */
+    uint32_t n;    /* the writes waiting */
+    uint32_t entries;
+} ati_timeline_t;
+
+/* Idle now, with a FIFO of entries. */
+void ati_timeline_reset(ati_timeline_t *t, uint32_t entries);
+/* Emulated time now, the line taken as done when the clock went back. */
+uint64_t ati_timeline_now(ati_timeline_t *t);
+/* Whether the work given is not done yet. */
+int ati_timeline_busy(ati_timeline_t *t);
+/* The FIFO entries free now. */
+uint32_t ati_timeline_fifo_free(ati_timeline_t *t);
+/* A register write to the FIFO: it waits while the engine is busy. */
+void ati_timeline_fifo_write(ati_timeline_t *t);
+/* An op of clocks engine clocks at hz, from when the engine is free; a
+   stopped clock (hz 0) adds no time. */
+void ati_timeline_add(ati_timeline_t *t, double clocks, double hz);
+/* Microseconds until the work given is done; 0 when it is. */
+double ati_timeline_due_us(ati_timeline_t *t);
+
 /* vid_ati_lane.c: the lane the engines draw through gfx3d with. */
 
 /* Whether gfx3d compiles spans on this host (a span compiler for x86-64 and

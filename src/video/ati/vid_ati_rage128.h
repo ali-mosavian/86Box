@@ -559,18 +559,11 @@ typedef struct rage128_t {
     /* Engine time for ops started by CPU register writes (see the
        engine time comment in vid_ati_rage128_2d.c). All of it is in
        emulated time, CPU cycles times 256, and belongs to the CPU
-       thread. eng_done is when the engine finishes the work accepted so
-       far. eng_fifo_pop holds, oldest first from eng_fifo_head, when
-       each of the eng_fifo_n register writes still waiting in the
-       64-entry command FIFO leaves it. eng_idle_due is set while a
-       busy-to-idle event is owed at eng_done. eng_seen is the last
-       time read, to notice a clock that was set back. */
-    uint64_t eng_done;
-    uint64_t eng_seen;
-    uint64_t eng_fifo_pop[64];
-    uint32_t eng_fifo_head;
-    uint32_t eng_fifo_n;
-    int      eng_idle_due;
+       thread: the time line (vid_ati_timeline.c) of its 64-entry
+       command FIFO. eng_idle_due is set while a busy-to-idle event is
+       owed when the line's work is done. */
+    ati_timeline_t eng;
+    int            eng_idle_due;
     /* PM4/CCE command processor (vid_ati_rage128_pm4.c). */
     uint32_t pm4_buffer_offset;
     uint32_t pm4_buffer_cntl;

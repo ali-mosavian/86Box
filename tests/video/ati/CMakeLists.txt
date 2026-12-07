@@ -291,6 +291,7 @@ add_executable(ati_radeon_tests
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_palette.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_pci.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_regs.c
+    ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_timeline.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_trace.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_vga.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_vram.c
