@@ -6,7 +6,8 @@
    controller's status (vid_ati_radeon_mc.c), the DDC pads
    (vid_ati_radeon_gpio.c), the interrupt block (vid_ati_radeon_irq.c),
    the engines' address space and the PCI GART (vid_ati_radeon_mc.c,
-   vid_ati_radeon_gart.c), the DMA channels (vid_ati_radeon_dma.c), the
+   vid_ati_radeon_gart.c), the host apertures' surfaces
+   (vid_ati_radeon_surface.c), the DMA channels (vid_ati_radeon_dma.c), the
    command processor (vid_ati_radeon_cp.c), and the trace. */
 #include <stdarg.h>
 #include <stdint.h>
@@ -459,6 +460,41 @@ ppll_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* The host apertures' surfaces as Catalyst 6.2 maps its Windows 98
+   desktop: 640x480 at 8 bpp from 118000h, macro tiled at a 768-byte
+   pitch. A byte the CPU writes at row y, column x of the surface lands
+   in the 2 KB tile of band y / 8 and column x / 256, row y % 8 of it. */
+static void
+surface_tests(void)
+{
+    const uint32_t base = 0x118000;
+
+    open_decoded(NULL);
+    CHECK(rd(RADEON_SURFACE_CNTL) == 0x100 && rd(RADEON_SURFACE0_LOWER_BOUND + 4) == 0x7ff);
+    wr(RADEON_SURFACE_CNTL, 0);
+    wr(RADEON_SURFACE0_LOWER_BOUND, base);
+    wr(RADEON_SURFACE0_LOWER_BOUND + 4, 0x00171fff);
+    wr(RADEON_SURFACE0_LOWER_BOUND + 8, 0x30);
+    CHECK(rd(RADEON_SURFACE0_LOWER_BOUND + 4) == 0x00171fff);
+    /* Row 10, column 300: band 1, tile 1, row 2 of it, byte 44. */
+    dev->lfb_mapping.write_b(LFB + base + 10 * 768 + 300, 0x5a, dev);
+    CHECK(dev->svga.vram[base + 6144 + 2048 + 512 + 44] == 0x5a);
+    CHECK(dev->lfb_mapping.read_b(LFB + base + 10 * 768 + 300, dev) == 0x5a);
+    /* The second aperture's surface is the first's. */
+    CHECK(dev->lfb_mapping.read_b(LFB + RADEON_APER_SIZE + base + 10 * 768 + 300, dev) == 0x5a);
+    /* A dword across two tiles goes a byte at a time. */
+    dev->lfb_mapping.write_l(LFB + base + 254, 0x44332211, dev);
+    CHECK(dev->svga.vram[base + 254] == 0x11 && dev->svga.vram[base + 255] == 0x22);
+    CHECK(dev->svga.vram[base + 2048] == 0x33 && dev->svga.vram[base + 2049] == 0x44);
+    CHECK(dev->lfb_mapping.read_l(LFB + base + 254, dev) == 0x44332211);
+    /* Outside the bounds, and with translation off, addresses pass. */
+    dev->lfb_mapping.write_b(LFB + 0x172000 + 300, 0x77, dev);
+    CHECK(dev->svga.vram[0x172000 + 300] == 0x77);
+    wr(RADEON_SURFACE_CNTL, 0x100);
+    CHECK(dev->lfb_mapping.read_b(LFB + base + 2048, dev) == 0x33);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The memory controller as the video BIOS's memory init waits for it,
    powered up and idle, and CONFIG_MEMSIZE as POST leaves it: 0 until the
    BIOS writes the size's high word. */
@@ -818,6 +854,7 @@ main(void)
     clock_tests();
     ppll_tests();
     memory_tests();
+    surface_tests();
     irq_tests();
     address_space_tests();
     dma_tests();

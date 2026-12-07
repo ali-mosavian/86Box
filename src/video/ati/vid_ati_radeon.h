@@ -106,6 +106,9 @@
 #define RADEON_CP_CSQ_STAT             0x07f8
 #define RADEON_RBBM_STATUS             0x0e40
 #define RADEON_RBBM_SOFT_RESET_MIRROR  0x0e48
+#define RADEON_SURFACE_CNTL            0x0b00
+#define RADEON_SURFACE0_LOWER_BOUND    0x0b04 /* then UPPER_BOUND and INFO; SURFACE1 16 bytes on */
+#define RADEON_SURFACES                8
 #define RADEON_SCRATCH_REG0            0x15e0 /* to SCRATCH_REG5 at 15F4h */
 #define RADEON_WAIT_UNTIL              0x1720
 #define RADEON_ISYNC_CNTL              0x1724
@@ -199,6 +202,8 @@ typedef struct radeon_t {
         uint32_t        pl[RADEON_CP_PAYLOAD]; /* a type-3 packet's body */
     } cp;                                      /* vid_ati_radeon_cp.c */
 
+    uint8_t surfaces; /* the surfaces the host apertures translate (vid_ati_radeon_surface.c) */
+
     uint8_t  pci_slot;
     uint32_t io_mapped; /* the I/O BAR's base while it decodes; 0: none */
     uint32_t vram_size;
@@ -245,6 +250,20 @@ void                          radeon_dma_reset(radeon_t *dev);
    and the RBBM's status of the engines it feeds. */
 extern const ati_regs_table_t radeon_cp_regs;
 void                          radeon_cp_reset(radeon_t *dev);
+
+/* vid_ati_radeon_surface.c: how a colour surface lies in video memory,
+   and the host apertures' surfaces. */
+typedef enum radeon_tiling_t {
+    RADEON_TILE_LINEAR,
+    RADEON_TILE_MACRO, /* 256 bytes by 8 lines */
+    RADEON_TILE_MICRO  /* 16 bytes by 2 lines */
+} radeon_tiling_t;
+/* A surface of pitch bytes a line from offset, as gfx3d addresses it. */
+void                          radeon_tile_buffer(gfx3d_buffer_t *b, radeon_tiling_t tiling, uint32_t offset, uint32_t pitch);
+extern const ati_regs_table_t radeon_surface_regs;
+void                          radeon_surface_reset(radeon_t *dev);
+/* The aperture offset a host access to aperture offset addr reaches. */
+uint32_t radeon_surface_translate(const radeon_t *dev, uint32_t addr);
 
 /* vid_ati_radeon_gpio.c: the GPIO pads, an I2C bus on each pin pair,
    the monitor's EDID on the pair at monitor_pad. */

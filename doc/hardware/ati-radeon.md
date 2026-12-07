@@ -121,6 +121,19 @@ file and the PLL file; a register no table names keeps what is written.
   reads 40h (64 FIFO entries free, idle) and CP_STAT 0. A SCRATCH_REGn
   write is copied to SCRATCH_ADDR + 4n when SCRATCH_UMSK bit n is set.
 
+- **Tiling and surfaces.** A colour surface lies in rows, in 2 KB macro
+  tiles (256 bytes by 8 lines) or in 32-byte micro tiles (16 bytes by 2
+  lines), the tiles side by side along bands of their height. A macro
+  tile is modelled as eight rows of 256 bytes, the order xf86-video-ati
+  computes a tiled display start in. The 16-line "checkerboarding" the
+  guide names is not modelled, and a macro and micro tiled surface is
+  taken as macro tiled. The host apertures and the CRTC use the same
+  layout. An aperture access inside a SURFACEn range sees the surface as
+  rows of PITCHSEL octwords; the surface translates it to the tiled byte
+  unless SURF_TRANSLATION_DIS is set. The first surface whose bounds hold
+  the access takes it. The depth tilings and the endian swaps pass
+  accesses through untranslated.
+
 ## Driver behaviour
 
 What guest software does with the card, by OS and program. Entries come
@@ -185,6 +198,10 @@ ATI2VXAG.VXD (the mini-VDD) and ATI2I9AG.DLL (the display driver).
 - It puts the command processor's ring at E4100000h, the read pointer's
   copy at E4000020h and the scratch registers' copy at E4000000h, all in
   the GART window. It programs the eight SURFACE ranges.
+- The desktop is macro tiled. At 640x480 and 8 bpp it lies at 118000h
+  with a 768-byte pitch (CRTC_PITCH 60h, CRTC_OFFSET_CNTL CRTC_TILE_EN).
+  SURFACE0 maps 118000h to 171FFFh with PITCHSEL 30h and translation on
+  (SURFACE_CNTL 0), so the CPU draws into it as rows.
 - CP start: RBBM_SOFT_RESET 25h then 0, CP_RB_CNTL 80F11h (1 MB ring,
   read pointer copy on), SCRATCH_UMSK FFh, CSQ_MODE 8 (ring and indirect
   buffers bus master), CP_ME_CNTL 401F0000h, the micro engine's RAM

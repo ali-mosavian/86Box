@@ -114,13 +114,30 @@ static video_timings_t timing_radeon_pci = { .type = VIDEO_PCI, .write_b = 2, .w
 /* ------------------------------------------------------------------ */
 /* Video memory through BAR0, which mirrors it across its 128 MB.      */
 /* ------------------------------------------------------------------ */
+/* A host access reaches video memory through the surfaces
+   (vid_ati_radeon_surface.c), which keep each octword whole: an access
+   inside one reaches consecutive bytes, one across two goes a byte at a
+   time. */
+static int
+radeon_fb_split(const radeon_t *dev, uint32_t addr, unsigned size)
+{
+    return dev->surfaces && (((addr & 15) + size) > 16);
+}
+
 static uint32_t
 radeon_fb_read(radeon_t *dev, uint32_t addr, unsigned size)
 {
     uint32_t val = 0;
+    uint32_t to;
 
+    if (radeon_fb_split(dev, addr, size)) {
+        for (unsigned i = 0; i < size; i++)
+            val |= radeon_fb_read(dev, addr + i, 1) << (i * 8);
+        return val;
+    }
+    to = dev->surfaces ? radeon_surface_translate(dev, addr) : addr;
     for (unsigned i = 0; i < size; i++)
-        val |= (uint32_t) dev->svga.vram[(addr + i) & dev->vram_mask] << (i * 8);
+        val |= (uint32_t) dev->svga.vram[(to + i) & dev->vram_mask] << (i * 8);
     if (dev->trace_fb)
         ati_trace_access(&dev->trace, ATI_TRACE_FB, 0, addr, size, val, 0);
     return val;
@@ -129,11 +146,19 @@ radeon_fb_read(radeon_t *dev, uint32_t addr, unsigned size)
 static void
 radeon_fb_write(radeon_t *dev, uint32_t addr, uint32_t val, unsigned size)
 {
+    uint32_t to;
+
+    if (radeon_fb_split(dev, addr, size)) {
+        for (unsigned i = 0; i < size; i++)
+            radeon_fb_write(dev, addr + i, (val >> (i * 8)) & 0xff, 1);
+        return;
+    }
     if (dev->trace_fb)
         ati_trace_access(&dev->trace, ATI_TRACE_FB, 1, addr, size, val, 0);
+    to = dev->surfaces ? radeon_surface_translate(dev, addr) : addr;
     for (unsigned i = 0; i < size; i++)
-        dev->svga.vram[(addr + i) & dev->vram_mask] = (uint8_t) (val >> (i * 8));
-    ati_mark_changed(&dev->svga, dev->vram_mask, addr, size);
+        dev->svga.vram[(to + i) & dev->vram_mask] = (uint8_t) (val >> (i * 8));
+    ati_mark_changed(&dev->svga, dev->vram_mask, to, size);
 }
 
 static uint8_t
@@ -345,7 +370,8 @@ static const ati_regs_table_t radeon_bus_regs = {
 
 /* The register file and the PLL file, each block's table. */
 static const ati_regs_table_t *const radeon_reg_tables[] = { &radeon_bus_regs, &radeon_clock_regs, &radeon_mc_regs, &radeon_gpio_regs,
-                                                             &radeon_irq_regs, &radeon_gart_regs, &radeon_dma_regs, &radeon_cp_regs };
+                                                             &radeon_irq_regs, &radeon_gart_regs, &radeon_dma_regs, &radeon_cp_regs,
+                                                             &radeon_surface_regs };
 static const ati_regs_table_t *const radeon_pll_tables[] = { &radeon_clock_pll };
 
 /* ------------------------------------------------------------------ */
@@ -601,6 +627,7 @@ radeon_reset(void *priv)
     radeon_gart_reset(dev);
     radeon_dma_reset(dev);
     radeon_cp_reset(dev);
+    radeon_surface_reset(dev);
 }
 
 static void *

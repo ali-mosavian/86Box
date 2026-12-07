@@ -1,0 +1,194 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          ATI Radeon R100 family: how a colour surface lies in video
+ *          memory, and the host apertures' surfaces that let the CPU
+ *          see a tiled one as rows.
+ *
+ *          A surface lies in rows of pitch bytes, in 2 KB macro tiles of
+ *          256 bytes by 8 lines, or in 32-byte micro tiles of 16 bytes
+ *          by 2 lines; the tiles lie side by side along bands of their
+ *          height [1][3]. Inside a macro tile the bytes are modelled as
+ *          eight rows of 256, the order xf86-video-ati computes a tiled
+ *          display start in [2]; the guide's 16-line "checkerboarding"
+ *          [1] is not described anywhere and is not modelled, and a
+ *          surface both macro and micro tiled is taken as macro tiled
+ *          [3]. Every block that reaches a tiled surface, the host
+ *          apertures here, the CRTC and the engines, takes its layout
+ *          from radeon_tile_buffer, so they agree on it.
+ *
+ *          The CPU reaches a tiled surface through the SURFACEn
+ *          registers: an aperture access from SURFn_LOWER to
+ *          SURFn_UPPER sees the surface as rows of SURFn_PITCHSEL
+ *          octwords from SURFn_LOWER, and reaches the tiled byte of the
+ *          same row and column, unless SURFACE_CNTL's
+ *          SURF_TRANSLATION_DIS is set or PITCHSEL is 0 [1]. The first
+ *          surface whose bounds hold an access takes it (modelled). The
+ *          depth tilings (TILE_MODE 2 and 3) and the endian swaps are
+ *          not modelled: their accesses reach video memory as they are.
+ *
+ *          Catalyst 6.2's Windows 98 driver puts the 640x480 8 bpp
+ *          desktop at 118000h, macro tiled with a 768-byte pitch, and
+ *          maps it with SURFACE0: 118000h to 171FFFh, PITCHSEL 30h,
+ *          translation on.
+ *
+ *          Relevant literature:
+ *
+ *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
+ *              RRG-216M6-00-01OEM Rev 0.01, August 2000: CRTC_PITCH
+ *              (p. 2-215), SURFACE_CNTL to SURFACE7_INFO (pp. 2-356 to
+ *              2-372).
+ *
+ *          [2] xf86-video-ati 6.9.0, src/legacy_crtc.c
+ *              RADEONInitCrtcBase (MIT licence): a tiled display start
+ *              of ((y >> 3) * pitch + x bytes) >> 8 tiles of 2 KB, then
+ *              x bytes % 256 + (y % 8) * 256.
+ *
+ *          [3] Mesa radeon driver, radeon_span.c and radeon_tex.c, and
+ *              Linux drivers/gpu/drm/radeon/radeon_state.c: the micro
+ *              tile, and the macro tiling of the R100's colour buffers.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <wchar.h>
+#include <86box/86box.h>
+#include <86box/device.h>
+#include <86box/mem.h>
+#include <86box/rom.h>
+#include <86box/timer.h>
+#include <86box/video.h>
+#include <86box/vid_svga.h>
+#include "vid_ati_radeon.h"
+
+#define SURF_TRANSLATION_DIS 0x00000100 /* SURFACE_CNTL */
+#define SURFACE_CNTL_RW      0x00f00100 /* SURF_TRANSLATION_DIS, NONSURF_AP0_SWP and _AP1_SWP */
+#define SURF_BOUND_RW        0x0ffff800 /* SURFn_LOWER and SURFn_UPPER [27:11] */
+#define SURF_UPPER_ONES      0x000007ff /* SURFn_UPPER [10:0] read 1 */
+#define SURF_INFO_RW         0x00f303ff /* PITCHSEL [9:0], TILE_MODE [17:16], AP0_SWP and AP1_SWP */
+#define SURF_PITCHSEL        0x000003ff
+#define SURF_TILE_MODE_SHIFT 16
+#define SURF_COLOR_PITCH     0x000003f0 /* the colour tilings take the pitch in 16-octword steps */
+
+/* A surface's registers from SURFACE0_LOWER_BOUND, 16 bytes each. */
+#define SURF_LOWER(n) (RADEON_SURFACE0_LOWER_BOUND + (n) * 16)
+#define SURF_UPPER(n) (SURF_LOWER(n) + 4)
+#define SURF_INFO(n)  (SURF_LOWER(n) + 8)
+
+void
+radeon_tile_buffer(gfx3d_buffer_t *b, radeon_tiling_t tiling, uint32_t offset, uint32_t pitch)
+{
+    memset(b, 0, sizeof(*b));
+    b->offset = offset;
+    b->pitch  = pitch;
+    switch (tiling) {
+        case RADEON_TILE_MACRO:
+            b->layout           = GFX3D_LAYOUT_TILES;
+            b->log2_tile_width  = 8;
+            b->log2_tile_height = 3;
+            break;
+        case RADEON_TILE_MICRO:
+            b->layout           = GFX3D_LAYOUT_TILES;
+            b->log2_tile_width  = 4;
+            b->log2_tile_height = 1;
+            break;
+        default:
+            return;
+    }
+    b->pitch = pitch << b->log2_tile_height; /* a band's bytes */
+}
+
+/* The tiling of a surface's TILE_MODE that the host translates: the
+   colour ones, macro and macro with micro [1][3]. */
+static int
+surface_tiling(uint32_t info, radeon_tiling_t *tiling, uint32_t *pitch)
+{
+    if ((info >> SURF_TILE_MODE_SHIFT) & 2) /* the depth tilings */
+        return 0;
+    *tiling = RADEON_TILE_MACRO;
+    *pitch  = (info & SURF_COLOR_PITCH) * 16;
+    return *pitch != 0;
+}
+
+uint32_t
+radeon_surface_translate(const radeon_t *dev, uint32_t addr)
+{
+    const uint32_t a = addr & (RADEON_APER_SIZE - 1);
+
+    for (unsigned n = 0; n < RADEON_SURFACES; n++) {
+        const uint32_t  lower = ati_regs_stored(&dev->regs, SURF_LOWER(n));
+        radeon_tiling_t tiling;
+        gfx3d_buffer_t  b;
+        uint32_t        pitch;
+
+        if (!(dev->surfaces & (1u << n)) || (a < lower) || (a > ati_regs_stored(&dev->regs, SURF_UPPER(n))))
+            continue;
+        if (!surface_tiling(ati_regs_stored(&dev->regs, SURF_INFO(n)), &tiling, &pitch))
+            return addr;
+        radeon_tile_buffer(&b, tiling, lower, pitch);
+        return (addr - a) + gfx3d_address_rows(&b, (int) ((a - lower) % pitch), (int) ((a - lower) / pitch), 1);
+    }
+    return addr;
+}
+
+/* The surfaces that translate: those with a pitch, while
+   SURF_TRANSLATION_DIS is clear. */
+static void
+surfaces_update(radeon_t *dev)
+{
+    dev->surfaces = 0;
+    if (ati_regs_stored(&dev->regs, RADEON_SURFACE_CNTL) & SURF_TRANSLATION_DIS)
+        return;
+    for (unsigned n = 0; n < RADEON_SURFACES; n++) {
+        if (ati_regs_stored(&dev->regs, SURF_INFO(n)) & SURF_PITCHSEL)
+            dev->surfaces |= 1u << n;
+    }
+}
+
+static int
+surface_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
+{
+    ati_regs_store(regs, off, val, mask);
+    surfaces_update((radeon_t *) regs->priv);
+    return 1;
+}
+
+static const ati_regs_block_t surface_blocks[] = {
+    { RADEON_SURFACE_CNTL, SURF_INFO(RADEON_SURFACES - 1), NULL, surface_write },
+};
+
+#define SURFACE_DEFS(n) \
+    { SURF_LOWER(n), 0, SURF_BOUND_RW }, { SURF_UPPER(n), SURF_UPPER_ONES, SURF_BOUND_RW }, { SURF_INFO(n), 0, SURF_INFO_RW }
+
+/* Translation is off at reset [1]. */
+static const ati_regs_def_t surface_defs[] = {
+    { RADEON_SURFACE_CNTL, SURF_TRANSLATION_DIS, SURFACE_CNTL_RW },
+    SURFACE_DEFS(0),
+    SURFACE_DEFS(1),
+    SURFACE_DEFS(2),
+    SURFACE_DEFS(3),
+    SURFACE_DEFS(4),
+    SURFACE_DEFS(5),
+    SURFACE_DEFS(6),
+    SURFACE_DEFS(7),
+};
+
+const ati_regs_table_t radeon_surface_regs = {
+    surface_blocks, sizeof(surface_blocks) / sizeof(surface_blocks[0]), surface_defs,
+    sizeof(surface_defs) / sizeof(surface_defs[0])
+};
+
+void
+radeon_surface_reset(radeon_t *dev)
+{
+    surfaces_update(dev);
+}
