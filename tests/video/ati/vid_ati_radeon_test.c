@@ -1807,6 +1807,46 @@ threed_depth_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* Rectangle lists take three corners in any order. The 7189 GL
+   driver's Z clear (ZSTENCILCNTL C0000070h: ALWAYS, written; packet
+   25h, format 80000006h, VF_CNTL 30138h) lists (x1, y1), (x1, y2),
+   (x2, y1); the XP in-box driver's (x2, y1), (x1, y1), (x1, y2); the
+   DRM's clears (x1, y1), (x1, y2), (x2, y2). Each fills the rectangle
+   and nothing past it. */
+static void
+threed_rect_tests(void)
+{
+    static const float corners[3][3][2] = {
+        { { 0.0f, 0.0f },   { 0.0f, 64.0f }, { 128.0f, 0.0f }  },
+        { { 128.0f, 0.0f }, { 0.0f, 0.0f },  { 0.0f, 64.0f }   },
+        { { 0.0f, 0.0f },   { 0.0f, 64.0f }, { 128.0f, 64.0f } },
+    };
+
+    threed_open();
+    wr(R3D_RB3D_DEPTHOFFSET, FB + R3D_DEPTH);
+    wr(R3D_RB3D_DEPTHPITCH, 256);
+    wr(R3D_RB3D_CNTL, (4 << RB3D_FORMAT_SHIFT) | RB3D_Z);
+    wr(R3D_RB3D_ZSTENCILCNTL, 0xc0000070);
+    for (unsigned r = 0; r < 3; r++) {
+        uint32_t p[2 + 3 * 7] = { 0x80000006, 0x00030138 };
+
+        for (unsigned k = 0; k < 3; k++) {
+            uint32_t *v = &p[2 + k * 7];
+
+            v[0] = fl(corners[r][k][0]);
+            v[1] = fl(corners[r][k][1]);
+            v[2] = fl(1.0f);
+            v[3] = v[4] = v[5] = fl(0.5f);
+            v[6]               = fl(1.0f);
+        }
+        memset(&dev->svga.vram[R3D_DEPTH], 0, 256 * 256 * 2);
+        packet3(0x25, sizeof(p) / 4, p);
+        CHECK(depth(1, 1) == 0xffff && depth(126, 1) == 0xffff && depth(1, 62) == 0xffff && depth(126, 62) == 0xffff);
+        CHECK(depth(130, 10) == 0 && depth(10, 66) == 0);
+    }
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The blend factors in either encoding, the alpha test, the auxiliary
    scissors, fog and a blend stage of TFACTOR. */
 static void
@@ -2461,6 +2501,7 @@ main(void)
     smalltext_tests();
     threed_setup_tests();
     threed_depth_tests();
+    threed_rect_tests();
     threed_pixel_tests();
     threed_texture_tests();
     threed_route_tests();

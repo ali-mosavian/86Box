@@ -225,7 +225,11 @@ file and the PLL file; a register no table names keeps what is written.
   DRM's radeon_drv.h, checked against Catalyst's traces.
   - Packets: 3D_DRAW_IMMD (29h) and Catalyst's 25h, of the same layout
     (VTX_FMT, VF_CNTL, the vertices), draw point, line and triangle
-    lists, strips, fans and rectangle lists. 3D_CLEAR_ZMASK (32h) fills
+    lists, strips, fans and rectangle lists. A rectangle's three
+    corners come in any order: the fourth mirrors the right angle (the
+    corner opposite the longest edge) across that edge, attributes
+    alike; the DRM, the XP in-box driver and the 7189 GL driver each
+    list them differently. 3D_CLEAR_ZMASK (32h) fills
     the depth of its tiles with RB3D_DEPTHCLEARVALUE: on the RV100 [0]
     is the first 16×16 tile times 32, [1] the tile count, row by row
     across the depth pitch, [2] the mask (0 clears, others leave it).
@@ -527,6 +531,13 @@ Traced from boot on the Radeon 7200 AGP.
   near plane. OUTPUT_VTX_FMT is 80000089h (80000189h with ST1), and
   00000089h, without Z, only with RB3D_CNTL's Z_ENABLE clear. Its
   viewport takes z -1 to 1 to depth 0 to 1 (ZSCALE and ZOFFSET 0.5).
+- It clears depth with a draw, not 3D_CLEAR_ZMASK: ZSTENCILCNTL
+  C0000070h (ALWAYS, Z written) and a 25h rectangle list (format
+  80000006h, VF_CNTL 30138h) at z 1.0 with corners (0, 0), (0, h),
+  (w, 0), the right angle first. The world then draws with LEQUAL
+  (C0000020h), EQUAL for later passes (80000030h). With the fourth
+  corner taken as v0 + v2 - v1 the clear missed half the screen and the
+  demo's world never passed the Z test.
 
 ### Windows XP SP3, in-box driver
 

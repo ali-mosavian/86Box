@@ -494,26 +494,53 @@ shape(radeon_t *dev, radeon_vertex_t *v, unsigned n)
         point(dev, v);
 }
 
-/* A rectangle of three corners: the fourth is v0 + v2 - v1, every
-   attribute alike (inferred from the DRM's and Mesa's corner order). */
+/* The corner of three opposite their longest edge: a right triangle's
+   right angle. */
+static unsigned
+right_angle(const radeon_vertex_t *c)
+{
+    unsigned corner  = 0;
+    float    longest = -1.0f;
+
+    for (unsigned i = 0; i < 3; i++) {
+        const radeon_vertex_t *a    = &c[(i + 1) % 3];
+        const radeon_vertex_t *b    = &c[(i + 2) % 3];
+        const float            edge = (a->x - b->x) * (a->x - b->x) + (a->y - b->y) * (a->y - b->y);
+
+        if (edge > longest) {
+            longest = edge;
+            corner  = i;
+        }
+    }
+    return corner;
+}
+
+/* A rectangle of three corners in any order: the fourth mirrors the
+   right angle across the edge opposite it, every attribute alike, as a
+   plane through the three gives it. The drivers list the corners in
+   different orders: the DRM's clears (x1, y1), (x1, y2), (x2, y2), the
+   XP in-box driver's (x2, y1), (x1, y1), (x1, y2), the 7189 GL
+   driver's Z clear (x1, y1), (x1, y2), (x2, y1) (traces). The second
+   triangle winds as the first. */
 static void
 rectangle(radeon_t *dev, const radeon_vertex_t *c)
 {
+    const unsigned  r = right_angle(c);
+    const float    *a = (const float *) &c[(r + 1) % 3];
+    const float    *b = (const float *) &c[(r + 2) % 3];
+    const float    *e = (const float *) &c[r];
     radeon_vertex_t t[3];
     radeon_vertex_t d;
-    const float    *a = (const float *) &c[0];
-    const float    *b = (const float *) &c[1];
-    const float    *e = (const float *) &c[2];
     float          *o = (float *) &d;
 
     for (unsigned k = 0; k < sizeof(radeon_vertex_t) / sizeof(float); k++)
-        o[k] = a[k] + e[k] - b[k];
+        o[k] = a[k] + b[k] - e[k];
     t[0] = c[0];
     t[1] = c[1];
     t[2] = c[2];
     shape(dev, t, 3);
-    t[0] = c[0];
-    t[1] = c[2];
+    t[0] = c[(r + 2) % 3];
+    t[1] = c[(r + 1) % 3];
     t[2] = d;
     shape(dev, t, 3);
 }
