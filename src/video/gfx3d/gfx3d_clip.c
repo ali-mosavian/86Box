@@ -86,12 +86,13 @@ crossing(float da, float db)
     return (t < 1.0f) ? t : 1.0f;
 }
 
-/* The planes each vertex lies outside, a bit a plane. */
-static uint32_t
-outcode(const gfx3d_clip_plane_t *planes, unsigned int planes_n, const float *v)
+uint32_t
+gfx3d_clip_outcode(const gfx3d_clip_plane_t *planes, unsigned int planes_n, const float *v)
 {
     uint32_t code = 0;
 
+    if (planes_n > GFX3D_CLIP_MAX_PLANES)
+        planes_n = GFX3D_CLIP_MAX_PLANES;
     for (unsigned int k = 0; k < planes_n; k++)
         if (!inside(distance(planes[k], v)))
             code |= 1u << k;
@@ -111,7 +112,7 @@ gfx3d_clip_polygon(const gfx3d_clip_plane_t *planes, unsigned int planes_n, cons
         || (floats > GFX3D_CLIP_MAX_FLOATS))
         return 0;
     for (unsigned int i = 0; i < n; i++) {
-        const uint32_t code = outcode(planes, planes_n, &in[i * floats]);
+        const uint32_t code = gfx3d_clip_outcode(planes, planes_n, &in[i * floats]);
 
         any |= code;
         all &= code;

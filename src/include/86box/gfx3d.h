@@ -1854,6 +1854,11 @@ typedef float gfx3d_clip_plane_t[4];
 #define GFX3D_CLIP_MAX_IN     8  /* vertices of a polygon to clip */
 #define GFX3D_CLIP_MAX_FLOATS 64 /* floats of a vertex */
 
+/* The planes the vertex v (x, y, z, w) lies outside, bit k for planes[k], planes_n at most GFX3D_CLIP_MAX_PLANES; a
+   distance that is not a number is outside. A primitive whose vertices' codes are all 0 needs no clip; one whose
+   codes share a bit is outside that plane whole. */
+extern uint32_t gfx3d_clip_outcode(const gfx3d_clip_plane_t *planes, unsigned int planes_n, const float *v);
+
 /* Clips the convex polygon in[0..n) to the planes, as a transform unit clips before the divide by w. A vertex is
    floats floats, x, y, z and w first, then attributes, all carried linearly in clip space, so perspective-correct.
    An edge is cut from its inside end, so two polygons sharing an edge get the same vertex on it. out has room for

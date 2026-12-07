@@ -54,6 +54,12 @@ static const gfx3d_clip_plane_t frustum[6] = {
     { 0,  0,  1,  1 },
     { 0,  0,  -1, 1 },
 };
+enum { X_LOW,
+       X_HIGH,
+       Y_LOW,
+       Y_HIGH,
+       Z_LOW,
+       Z_HIGH }; /* frustum's planes */
 
 static float
 side(const float *plane, const float *v)
@@ -299,6 +305,26 @@ test_segments(void)
             CHECK(!isnan(s0[k]) && !isnan(s1[k]));
 }
 
+/* A vertex's code: a bit for each plane it lies outside, every bit for
+   one that is not a number. */
+static void
+test_outcode(void)
+{
+    float v[FLOATS];
+
+    vertex(v, 0.0f, 0.0f, 0.0f, 1.0f);
+    CHECK(gfx3d_clip_outcode(frustum, 6, v) == 0);
+    vertex(v, 2.0f, 0.0f, 0.0f, 1.0f);
+    CHECK(gfx3d_clip_outcode(frustum, 6, v) == (1u << X_HIGH));
+    vertex(v, -2.0f, 3.0f, 0.0f, 1.0f);
+    CHECK(gfx3d_clip_outcode(frustum, 6, v) == ((1u << X_LOW) | (1u << Y_HIGH)));
+    vertex(v, 1.0f, 0.0f, 0.0f, 1.0f);
+    CHECK(gfx3d_clip_outcode(frustum, 6, v) == 0); /* on a plane is inside */
+    v[3] = NAN;
+    CHECK(gfx3d_clip_outcode(frustum, 6, v) == 0x3f);
+    CHECK(gfx3d_clip_outcode(frustum, 0, v) == 0);
+}
+
 int
 main(void)
 {
@@ -310,6 +336,7 @@ main(void)
     test_random();
     test_nan_vertex();
     test_segments();
+    test_outcode();
     printf("gfx3d clip: %u failures\n", failures);
     return failures != 0;
 }
