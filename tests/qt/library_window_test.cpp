@@ -17,6 +17,7 @@
 
 #include "fake_library.hpp"
 #include "fake_updates.hpp"
+#include "menu_bar_reader.hpp"
 #include "qstring_print.hpp"
 #include "qt_quick_colorscheme.hpp"
 #include "qt_quick_engine.hpp"
@@ -621,4 +622,62 @@ main(int argc, char **argv)
     ::testing::InitGoogleTest(&argc, argv);
     QGuiApplication app(argc, argv);
     return RUN_ALL_TESTS();
+}
+
+/* The window's menus are entries, which macOS's menu bar draws too. A key
+   goes to the menu bar only with a modifier: there it works even in a
+   text field, where Delete and Enter must stay theirs. */
+TEST_F(LibraryWindow, MenuBarKeysAlwaysHoldAModifier)
+{
+    library.add(machine("a", "Alpha"));
+    library.last         = QStringLiteral("a");
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+
+    QVariantList entries;
+    for (const char *list : { "fileEntries", "machineEntries", "toolsEntries", "helpEntries", "viewEntries" })
+        entries << window->property(list).toList();
+
+    QStringList keyed;
+    for (const QVariant &entry : entries) {
+        const QString keys = entry.toMap().value(QStringLiteral("shortcut")).toString();
+        if (keys.isEmpty())
+            continue;
+        keyed << entry.toMap().value(QStringLiteral("text")).toString();
+        EXPECT_TRUE(keys.contains(QLatin1String("Ctrl+")) || keys.contains(QLatin1String("Alt+")) || keys.contains(QLatin1String("Meta+")))
+            << qPrintable(keys);
+    }
+    /* The keys that do hold one are there, as the menus show them */
+    for (const char *text : { "New machine…", "Quit", "Change its hardware", "Duplicate" })
+        EXPECT_TRUE(keyed.contains(QString::fromUtf8(text))) << text;
+    for (const char *text : { "Start", "Remove…", "Rename" })
+        EXPECT_FALSE(keyed.contains(QString::fromUtf8(text))) << text;
+}
+
+/* Where the system has a menu bar, as on macOS, the menus are there in the
+   Mac's order and the window's bar leaves them out; a pick there does what
+   the window's own menu does */
+TEST_F(LibraryWindow, TheSystemsMenuBarHoldsTheMenus)
+{
+    more.insert("systemMenuBar", true);
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+
+    for (const char *menu : { "File", "Tools", "Help" })
+        EXPECT_FALSE(shownTexts(window).contains(QString::fromUtf8(menu))) << menu;
+    QObject *bar = findItem(window->contentItem(), [](const QQuickItem *item) { return item->inherits("QQuickMenuBar"); });
+    ASSERT_NE(bar, nullptr);
+    EXPECT_EQ(menubar::titles(bar).join(", "), "File, Machine, View, Tools, Window, Help");
+    EXPECT_EQ(menubar::lines(bar, { "Window" }), QStringList({ "Minimize Ctrl+M", "Zoom" }));
+
+    /* Machine is greyed while none is picked, as there is none yet */
+    EXPECT_EQ(menubar::lines(bar, { "Machine" }).value(0), "Start (off)");
+    library.add(machine("a", "Alpha"));
+    EXPECT_EQ(menubar::lines(bar, { "Machine" }).value(0), "Start");
+
+    ASSERT_TRUE(menubar::pick(bar, { "View" }, "Table"));
+    EXPECT_EQ(window->property("view").toString(), "table");
+    EXPECT_TRUE(menubar::lines(bar, { "View" }).contains("Table [x]"));
+    ASSERT_TRUE(menubar::pick(bar, { "Machine" }, "Start"));
+    EXPECT_TRUE(library.asked.contains("start a")) << qPrintable(library.asked.join(", "));
 }

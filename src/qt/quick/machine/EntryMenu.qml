@@ -77,6 +77,8 @@ Menu {
                     "ticked": entry.checked || false,
                     "reserveIcon": icons
                 })
+                if (entry.strong)
+                    item.font.weight = Theme.weightSemiBold
                 item.triggered.connect(() => root.pick(entry, entry.args || {}))
                 return item
             }

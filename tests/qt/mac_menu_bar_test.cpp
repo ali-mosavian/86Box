@@ -10,8 +10,8 @@
  *          NativeEntryMenu builds it for the system: the menus in the
  *          Mac's order, every line with its keys, picks that reach the
  *          window and the devices, choices as submenus, and lines made
- *          again only when what they show changes. Qt draws it in no
- *          system's bar here, so the menus are read as built.
+ *          again only when what they show changes; read as
+ *          menu_bar_reader.hpp reads a system's bar.
  *
  * Authors: Ali Mosavian
  *
@@ -21,6 +21,7 @@
 
 #include "machine_fakes.hpp"
 #include "machine_ui_helpers.hpp"
+#include "menu_bar_reader.hpp"
 #include "qstring_print.hpp"
 #include "qt_quick_sound.hpp"
 #include "qt_quick_staticdevices.hpp"
@@ -85,86 +86,8 @@ machineRows()
     };
 }
 
-/* The bar, with ways to read its menus by their titles' paths, such as
-   ["Devices", "A: Floppy"], as the system shows them: a submenu's title
-   and ›, a separator as -, a line's text with [x] when ticked, (off) when
-   greyed, and its keys */
-const QByteArray bar = R"qml(
-MacMenuBar {
-    function menuOf(path) {
-        let menu = null
-        for (let i = 0; i < count; i++) {
-            if (menuAt(i).title === path[0])
-                menu = menuAt(i)
-        }
-        for (const title of path.slice(1)) {
-            let found = null
-            for (let i = 0; menu && i < menu.count; i++) {
-                const item = menu.itemAt(i)
-                if (item.subMenu && item.subMenu.title.startsWith(title))
-                    found = item.subMenu
-            }
-            menu = found
-        }
-        return menu
-    }
-
-    function lines(path) {
-        const menu = menuOf(path)
-        const result = []
-        for (let i = 0; menu && i < menu.count; i++) {
-            const item = menu.itemAt(i)
-            if (item.subMenu)
-                result.push(item.subMenu.title + " ›" + (item.subMenu.enabled ? "" : " (off)"))
-            else if (!item.action)
-                result.push("-")
-            else
-                result.push(item.action.text + (item.action.checked ? " [x]" : "") + (item.action.enabled ? "" : " (off)")
-                            + (String(item.action.shortcut) !== "" ? " " + String(item.action.shortcut) : ""))
-        }
-        return result
-    }
-
-    function lineOf(path, text) {
-        const menu = menuOf(path)
-        for (let i = 0; menu && i < menu.count; i++) {
-            const item = menu.itemAt(i)
-            if (item.action && item.action.text === text)
-                return item
-        }
-        return null
-    }
-
-    function pick(path, text) {
-        const item = lineOf(path, text)
-        if (item)
-            item.action.trigger()
-        return item !== null
-    }
-
-    // Every line of every menu, by its text
-    function allLines(menu) {
-        let result = []
-        for (let i = 0; i < (menu ? menu.count : count); i++) {
-            const item = menu ? menu.itemAt(i) : null
-            if (!menu)
-                result = result.concat(allLines(menuAt(i)))
-            else if (item.subMenu)
-                result = result.concat([item.subMenu.title]).concat(allLines(item.subMenu))
-            else if (item.action)
-                result.push(item.action.text)
-        }
-        return result
-    }
-
-    function titles() {
-        const result = []
-        for (let i = 0; i < count; i++)
-            result.push(menuAt(i).title)
-        return result
-    }
-}
-)qml";
+/* The bar, read as menu_bar_reader.hpp reads it */
+const QByteArray bar = "MacMenuBar {}\n";
 
 class MacMenuBarTest : public ::testing::Test {
 protected:
@@ -193,21 +116,9 @@ protected:
         EXPECT_TRUE(complaints().isEmpty()) << complaints().join("\n").toStdString();
     }
 
-    /* A call to one of the bar's ways, once the menus have caught up */
-    QVariant call(const char *name, const QVariant &path, const QVariant &text = {})
-    {
-        QCoreApplication::processEvents();
-        QVariant result;
-        if (text.isValid())
-            QMetaObject::invokeMethod(object.get(), name, Q_RETURN_ARG(QVariant, result), Q_ARG(QVariant, path), Q_ARG(QVariant, text));
-        else
-            QMetaObject::invokeMethod(object.get(), name, Q_RETURN_ARG(QVariant, result), Q_ARG(QVariant, path));
-        return result;
-    }
-
-    QStringList lines(const QStringList &path) { return call("lines", path).toStringList(); }
-    bool        pick(const QStringList &path, const QString &text) { return call("pick", path, text).toBool(); }
-    QObject    *lineOf(const QStringList &path, const QString &text) { return call("lineOf", path, text).value<QObject *>(); }
+    QStringList lines(const QStringList &path) { return menubar::lines(object.get(), path); }
+    bool        pick(const QStringList &path, const QString &text) { return menubar::pick(object.get(), path, text); }
+    QObject    *lineOf(const QStringList &path, const QString &text) { return menubar::lineOf(object.get(), path, text); }
 
     Complaints               collecting;
     FakeMachine              machine;
@@ -221,9 +132,7 @@ protected:
 
 TEST_F(MacMenuBarTest, TheMenusComeInTheMacsOrder)
 {
-    QVariant titles;
-    QMetaObject::invokeMethod(object.get(), "titles", Q_RETURN_ARG(QVariant, titles));
-    EXPECT_EQ(titles.toStringList().join(", "), "Machine, View, Devices, Tools, Window, Help");
+    EXPECT_EQ(menubar::titles(object.get()).join(", "), "Machine, View, Devices, Tools, Window, Help");
 }
 
 /* Every command of the top bar, with the keys the user set; Close has the
@@ -338,15 +247,14 @@ TEST_F(MacMenuBarTest, OnlyAboutAndPreferencesGoToTheApplicationMenu)
     machine.setFullScreen(true);
     sound.setMidiDevices({ QStringLiteral("None"), QStringLiteral("FluidSynth") });
     QCoreApplication::processEvents();
-    QVariant all;
-    QMetaObject::invokeMethod(object.get(), "allLines", Q_RETURN_ARG(QVariant, all), Q_ARG(QVariant, QVariant()));
+    const QStringList        all = menubar::allLines(object.get());
     const QRegularExpression taken(QStringLiteral("^(about|config|preference|options|setting|setup|quit|exit)|about$"),
                                    QRegularExpression::CaseInsensitiveOption);
     QStringList              moved;
-    for (const QString &line : all.toStringList())
+    for (const QString &line : all)
         if (taken.match(line).hasMatch())
             moved << line;
-    EXPECT_EQ(moved, QStringList({ "About Beigebox", "Preferences…" })) << all.toStringList().join(", ").toStdString();
+    EXPECT_EQ(moved, QStringList({ "About Beigebox", "Preferences…" })) << all.join(", ").toStdString();
 }
 
 /* Qt draws the system's line for a submenu put in from code only when the

@@ -5,7 +5,8 @@
 // An entry is a map. kind is action (the default), check, radio, submenu,
 // separator, section, header, history or choice; then text, subtext,
 // detail, iconName, hint (the keys in words), shortcut (the keys in Qt's
-// portable text), mono, danger, enabled (false greys it) and checked.
+// portable text), mono, danger, strong (the menu's main line), enabled
+// (false greys it) and checked.
 // A submenu has entries; a history has items { text, file }, newest
 // first, and clear; a choice has choices and current. run, a function,
 // is called with the arguments when the entry is picked; an entry

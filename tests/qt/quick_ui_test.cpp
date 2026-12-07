@@ -17,6 +17,7 @@
 
 #include "fake_library.hpp"
 #include "fake_updates.hpp"
+#include "menu_bar_reader.hpp"
 #include "qstring_print.hpp"
 #include "qt_quick_appearance.hpp"
 #include "qt_quick_colorscheme.hpp"
@@ -416,6 +417,42 @@ settle(QQuickWindow *window)
 {
     QCoreApplication::processEvents();
     window->grabWindow();
+}
+
+/* The window's menu bar where the system draws it, as on macOS; none where
+   the window's own bar holds its menus */
+QObject *
+systemMenuBar(QQuickWindow *window)
+{
+    return findItem(window->contentItem(), [](const QQuickItem *item) { return item->inherits("QQuickMenuBar"); });
+}
+
+/* The texts of one of the window's menus, wherever the system puts them;
+   the window's own is opened and closed again */
+QStringList
+menuTexts(QQuickWindow *window, const QString &menu)
+{
+    if (QObject *bar = systemMenuBar(window))
+        return menubar::lines(bar, { menu });
+    if (!clickText(window, menu))
+        return {};
+    settle(window);
+    const QStringList texts = popupTexts(window);
+    QTest::keyClick(window, Qt::Key_Escape);
+    settle(window);
+    return texts;
+}
+
+/* Picks a line of one of the window's menus, wherever the system puts them */
+bool
+pickMenuLine(QQuickWindow *window, const QString &menu, const QString &line)
+{
+    if (QObject *bar = systemMenuBar(window))
+        return menubar::pick(bar, { menu }, line);
+    if (!clickText(window, menu))
+        return false;
+    settle(window);
+    return clickMenuItem(window, line);
 }
 
 std::unique_ptr<QObject>
@@ -1682,9 +1719,7 @@ TEST_F(QuickUi, LibraryShowsPreferencesInItsPlace)
     window->requestActivate();
     settle(window);
 
-    ASSERT_TRUE(clickText(window, QStringLiteral("Tools")));
-    settle(window);
-    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Preferences…")));
+    ASSERT_TRUE(pickMenuLine(window, QStringLiteral("Tools"), QStringLiteral("Preferences…")));
     ASSERT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000));
     QStringList texts = shownTexts(window);
     EXPECT_TRUE(texts.contains(QStringLiteral("Pause machines in the background")));
@@ -1739,11 +1774,10 @@ TEST_F(QuickUi, LibraryTellsOfANewerVersion)
     EXPECT_EQ(updates.skips, 1);
     EXPECT_FALSE(shownTexts(window).contains(QStringLiteral("Beigebox 1.1 is out")));
 
-    ASSERT_TRUE(clickText(window, QStringLiteral("Help")));
-    settle(window);
-    EXPECT_FALSE(popupTexts(window).contains(QStringLiteral("Documentation")));
-    EXPECT_TRUE(popupTexts(window).contains(QStringLiteral("Check for updates…")));
-    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("About Beigebox")));
+    const QStringList help = menuTexts(window, QStringLiteral("Help"));
+    EXPECT_FALSE(help.contains(QStringLiteral("Documentation")));
+    EXPECT_TRUE(help.contains(QStringLiteral("Check for updates…")));
+    ASSERT_TRUE(pickMenuLine(window, QStringLiteral("Help"), QStringLiteral("About Beigebox")));
     settle(window);
     EXPECT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).contains(QStringLiteral("Old PCs, running on this one.")); }, 2000));
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));

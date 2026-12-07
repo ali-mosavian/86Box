@@ -6,6 +6,7 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Window
 import Beigebox.Ui
+import "MachineStates.js" as MachineStates
 
 Window {
     id: window
@@ -27,6 +28,9 @@ Window {
     property int shownState: -1
     // Preferences show in place of the machines
     property bool showingPreferences: false
+    // The menus are in the system's menu bar, as in every Mac app, and the
+    // window's bar leaves them out
+    property bool systemMenuBar: Qt.platform.os === "osx"
     // The list's width beside the detail, which dragging its edge changes
     property int listWidth: 408
     // Where the window is and how big while it is a plain window, which
@@ -139,6 +143,22 @@ Window {
         window: window
     }
 
+    Loader {
+        active: window.systemMenuBar
+
+        sourceComponent: LibraryMenuBar {
+            owner: window
+            fileEntries: window.fileEntries
+            machineEntries: window.machineEntries
+            viewEntries: window.viewEntries
+            toolsEntries: [
+                { "text": qsTr("Commands…"), "hint": "Ctrl K", "shortcut": "Ctrl+K", "enabled": !window.firstRun && !window.showingPreferences,
+                  "run": () => palette.open() }
+            ].concat(window.toolsEntries)
+            helpEntries: window.helpEntries
+        }
+    }
+
     Connections {
         target: window.romSet
 
@@ -194,6 +214,39 @@ Window {
         removeDialog.machineIds = [].concat(ids)
         removeDialog.open()
     }
+
+    // The window's menus as entries (MenuEntries.js), which its bar and, on
+    // macOS, the system's menu bar draw
+    readonly property var fileEntries: commands.libraryEntries().concat([
+        { "kind": "separator" },
+        { "text": qsTr("Quit"), "hint": "Ctrl Q", "shortcut": "Ctrl+Q", "run": () => window.close() }
+    ])
+    readonly property var toolsEntries: !window.preferences ? [] : [
+        { "text": qsTr("Preferences…"), "hint": "Ctrl ,", "shortcut": "Ctrl+,", "run": () => window.showPreferences() }
+    ]
+    // Documentation only once the build names Beigebox's own
+    readonly property var helpEntries: !window.about ? [] : (window.about.documentationUrl === "" ? [] : [
+        { "text": qsTr("Documentation"), "run": () => Qt.openUrlExternally(window.about.documentationUrl) }
+    ]).concat(!window.updates ? [] : [
+        { "text": qsTr("Check for updates…"), "run": () => aboutDialogs.item.checkForUpdates() }
+    ]).concat([
+        { "kind": "separator" },
+        { "text": qsTr("About %1").arg(window.productName), "run": () => aboutDialogs.item.showAbout() }
+    ])
+    // The picked machine's; while none is picked or Preferences show, an off
+    // machine's, greyed
+    readonly property var machineEntries: window.hasSelection && !window.showingPreferences
+                                          ? commands.machineEntries(window.picked)
+                                          : commands.machineEntries({ "status": Library.Off }).map(entry => Object.assign({}, entry, { "enabled": false }))
+    // Only the menu bar has these: the window has its own switches
+    readonly property var viewEntries: [
+        { "kind": "radio", "text": qsTr("List with details"), "checked": window.view === "list", "run": () => window.view = "list" },
+        { "kind": "radio", "text": qsTr("Table"), "checked": window.view === "table", "run": () => window.view = "table" },
+        { "kind": "separator" }
+    ].concat([-1, Library.Running, Library.Paused].map(state => ({
+        "kind": "radio", "text": state === -1 ? qsTr("All machines") : MachineStates.words(state),
+        "checked": window.shownState === state, "run": () => window.shownState = state
+    })))
 
     LibraryCommands {
         id: commands
@@ -254,27 +307,14 @@ Window {
         TopBar {
             Layout.fillWidth: true
             productName: window.productName
+            menusShown: !window.systemMenuBar
             onNewMachineRequested: commands.newMachine.run()
             onCommandsRequested: palette.open()
 
             MenuBarButton {
                 text: qsTr("File")
-                menu: Menu {
-                    CommandItem {
-                        command: commands.newMachine
-                    }
-
-                    CommandItem {
-                        command: commands.importMachines
-                    }
-
-                    MenuSeparator {}
-
-                    MenuItem {
-                        text: qsTr("Quit")
-                        hint: "Ctrl Q"
-                        onTriggered: window.close()
-                    }
+                menu: EntryMenu {
+                    entries: window.fileEntries
                 }
             }
 
@@ -290,40 +330,16 @@ Window {
             MenuBarButton {
                 text: qsTr("Tools")
                 visible: window.preferences !== null
-                menu: Menu {
-                    MenuItem {
-                        text: qsTr("Preferences…")
-                        hint: "Ctrl ,"
-                        onTriggered: window.showPreferences()
-                    }
+                menu: EntryMenu {
+                    entries: window.toolsEntries
                 }
             }
 
             MenuBarButton {
                 text: qsTr("Help")
                 visible: window.about !== null
-                menu: Menu {
-                    // Only once the build names Beigebox's own documentation
-                    MenuItem {
-                        visible: (window.about?.documentationUrl ?? "") !== ""
-                        height: visible ? implicitHeight : 0
-                        text: qsTr("Documentation")
-                        onTriggered: Qt.openUrlExternally(window.about.documentationUrl)
-                    }
-
-                    MenuItem {
-                        visible: window.updates !== null
-                        height: visible ? implicitHeight : 0
-                        text: qsTr("Check for updates…")
-                        onTriggered: aboutDialogs.item.checkForUpdates()
-                    }
-
-                    MenuSeparator {}
-
-                    MenuItem {
-                        text: qsTr("About %1").arg(window.productName)
-                        onTriggered: aboutDialogs.item.showAbout()
-                    }
+                menu: EntryMenu {
+                    entries: window.helpEntries
                 }
             }
         }
@@ -558,16 +574,10 @@ Window {
     }
 
     // The library's own commands, where the user right-clicks no machine
-    Menu {
+    EntryMenu {
         id: libraryMenu
 
-        CommandItem {
-            command: commands.newMachine
-        }
-
-        CommandItem {
-            command: commands.importMachines
-        }
+        entries: commands.libraryEntries()
     }
 
     RenameDialog {

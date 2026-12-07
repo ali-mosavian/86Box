@@ -12,8 +12,9 @@ TitleBar {
     // The new machine button is the page's main action, unless the page has
     // another one
     property bool newMachineIsPrimary: true
-    // MenuBarButtons
+    // MenuBarButtons, unless the system's menu bar holds the menus
     default property alias menus: menuRow.data
+    property bool menusShown: true
 
     signal commandsRequested
     signal newMachineRequested
@@ -44,6 +45,7 @@ TitleBar {
     Row {
         id: menuRow
 
+        visible: root.menusShown
         spacing: 2
     }
 

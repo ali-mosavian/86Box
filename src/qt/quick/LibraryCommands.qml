@@ -196,6 +196,51 @@ QtObject {
 
     readonly property var libraryCommands: [newMachine, importMachines]
 
+    // Menus as entries (MenuEntries.js), drawn in the window and in the
+    // macOS menu bar
+
+    // A command on a subject as a menu's entry, or none where it is not
+    // shown. Its keys go with it only where they hold a modifier: a menu
+    // bar's key works even in a text field, where Delete must stay Delete.
+    function entry(command, subject, extra) {
+        if (!command.shown(subject))
+            return []
+        const keys = command.sequences.find(keys => /(Ctrl|Alt|Meta)\+/.test(keys)) || ""
+        return [Object.assign({ "text": command.text(subject), "iconName": command.iconName, "hint": command.hint,
+                                "shortcut": keys, "danger": command.danger, "enabled": command.can(subject),
+                                "run": () => command.run(subject) }, extra || {})]
+    }
+
+    // What can be done with one machine, as its row holds it
+    function machineEntries(machine) {
+        const separator = [{ "kind": "separator" }]
+        return [].concat(
+            entry(start, machine, { "strong": true }),
+            entry(editHardware, machine),
+            // A running machine's, as its window has them
+            isOn(machine) ? separator : [],
+            entry(pause, machine),
+            entry(resume, machine),
+            entry(ctrlAltDel, machine),
+            entry(restart, machine),
+            entry(turnOff, machine),
+            entry(kill, machine),
+            separator,
+            entry(rename, machine),
+            entry(duplicate, machine),
+            separator,
+            entry(openFolder, machine),
+            entry(openScreenshots, machine, { "detail": machine.screenshots > 0 ? String(machine.screenshots) : "" }),
+            entry(printedPages, machine),
+            separator,
+            entry(wipeNvram, machine),
+            entry(remove, machine))
+    }
+
+    function libraryEntries() {
+        return [].concat(entry(newMachine), entry(importMachines))
+    }
+
     // On a setup
 
     readonly property var newMachineFromSetup: command({

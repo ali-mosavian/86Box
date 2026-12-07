@@ -70,7 +70,6 @@ qt_add_qml_module(bbquick
         PictureRow.qml
         CheckList.qml
         LibraryCommands.qml
-        CommandItem.qml
         CommandButton.qml
         CommandKeys.qml
         MachineMenu.qml
@@ -83,6 +82,7 @@ qt_add_qml_module(bbquick
         MachineDetail.qml
         CommandField.qml
         CommandPalette.qml
+        LibraryMenuBar.qml
         MenuBarButton.qml
         TitleBar.qml
         TopBar.qml
@@ -340,6 +340,7 @@ qt_target_qml_sources(bbquick
         machine/DeviceEntries.qml
         machine/SoundEntries.qml
         machine/MacMenuBar.qml
+        machine/WindowMenu.qml
         machine/MoreMenu.qml
         machine/ScreenViewMenu.qml
         machine/CloseDialog.qml

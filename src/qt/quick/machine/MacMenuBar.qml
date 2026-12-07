@@ -162,18 +162,14 @@ T.MenuBar {
         entries: root.tools.entries.filter(entry => entry.id !== "screenshot")
     }
 
-    NativeEntryMenu {
+    WindowMenu {
         id: windowEntries
 
-        title: qsTr("Window")
-        entries: !root.window ? [] : [
-            { "text": qsTr("Minimize"), "shortcut": "Ctrl+M", "run": () => root.window.showMinimized() },
-            { "text": qsTr("Zoom"),
-              "run": () => root.window.visibility === Window.Maximized ? root.window.showNormal() : root.window.showMaximized() }
-        ].concat(!root.machine || root.machine.screens.length < 2 ? [] : [
+        window: root.window
+        more: !root.machine || root.machine.screens.length < 2 ? [] : [
             { "kind": "separator" },
             { "kind": "section", "text": qsTr("This machine's screens") }
-        ].concat(root.screens.entries))
+        ].concat(root.screens.entries)
     }
 
     // About and Preferences… go to the application menu
