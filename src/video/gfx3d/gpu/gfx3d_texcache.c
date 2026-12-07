@@ -73,6 +73,8 @@ key_of(const gfx3d_memory_t *tmem, const gfx3d_texture_t *tex, uint64_t *key)
         key[GFX3D_KEY_LEVELS + 2 * level]     = tex->level_offset[level];
         key[GFX3D_KEY_LEVELS + 2 * level + 1] = tex->level_pitch[level];
     }
+    for (int k = 0; k < 2; k++)
+        key[GFX3D_KEY_CHROMA + k] = tex->chroma_offset[k] | ((uint64_t) tex->chroma_pitch[k] << 32);
 }
 
 static uint64_t

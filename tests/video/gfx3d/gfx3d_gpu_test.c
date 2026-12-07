@@ -2624,6 +2624,28 @@ test_yuv_matrix(gfx3d_renderer_t *gpu)
     check_on_device(gpu, "yuv of a matrix", &st, NULL, 1);
 }
 
+/* Planar YUV texels, 4:2:0 and 4:1:0, as the interpreter converts them: their U and V planes follow Y, where touch
+   changes them in the second and third rounds, and a state with the planes swapped draws between. */
+static void
+test_planar_yuv(gfx3d_renderer_t *gpu)
+{
+    for (int f = 0; f < 2; f++) {
+        gfx3d_state_t st;
+        gfx3d_state_t swapped;
+
+        reset_memory();
+        target(&st, GFX3D_FMT_ARGB8888);
+        texture(&st, f ? GFX3D_FMT_YUV410 : GFX3D_FMT_YUV420, 3, 1, TEXELS); /* Y 64 bytes, U and V 16 or 4 */
+        st.texture_function                 = GFX3D_TEX_REPLACE;
+        st.texture[0].chroma_offset[0]      = TEXELS + 64;
+        st.texture[0].chroma_offset[1]      = TEXELS + 128;
+        swapped                             = st;
+        swapped.texture[0].chroma_offset[0] = TEXELS + 128;
+        swapped.texture[0].chroma_offset[1] = TEXELS + 64;
+        check_on_device(gpu, f ? "yuv 4:1:0" : "yuv 4:2:0", &st, &swapped, 1);
+    }
+}
+
 /* Buffers of every other row, as each card of a Voodoo 2 pair keeps its rows, at 16 and 32 bits: the device refuses
    them, and the renderer draws them in memory as software does. */
 static void
@@ -3364,6 +3386,7 @@ main(int argc, char **argv)
     test_selected_copy_lands(gpu, backend);
     test_fill_other_memory(gpu);
     test_yuv_matrix(gpu);
+    test_planar_yuv(gpu);
     test_interleaved_rows(gpu);
     gfx3d_renderer_close(gpu);
     test_refused_draws_land_in_memory(backend);

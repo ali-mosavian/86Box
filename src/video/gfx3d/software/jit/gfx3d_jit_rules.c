@@ -258,6 +258,8 @@ gfx3d_jit_decode_of(const gfx3d_texture_t *tex, gfx3d_jit_layout_t *layout)
 {
     if (gfx3d_jit_indexed(tex->format))
         return tex->palette ? GFX3D_JIT_DECODE_PALETTE : GFX3D_JIT_DECODE_TABLE;
+    if (gfx3d_chroma_log2(tex->format)) /* a texel of three planes */
+        return GFX3D_JIT_DECODE_NONE;
     if (gfx3d_bytes_per_pixel(tex->format) == 1)
         return GFX3D_JIT_DECODE_TABLE;
     if (tex->format == GFX3D_FMT_RGB888)

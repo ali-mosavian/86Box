@@ -58,8 +58,8 @@ typedef enum gfx3d_format_t {
     /* red, green and blue of 10 bits: their top 8 bits as XRGB8888 holds them, their low 2 in bits 29-28, 27-26 and
        25-24; as XRGB8888 but in a blit at GFX3D_BLIT_RGB10 */
     GFX3D_FMT_XRGB8888_LOW2,
-    /* planar 4:2:0, a blit source's: Y a byte a texel, U and V a byte each of 2 x 2 texels in planes of their own;
-       converts to RGB as a 4:2:2 pixel does */
+    /* planar 4:2:0, a blit source's and a texture's: Y a byte a texel, U and V a byte each of 2 x 2 texels in planes of
+       their own; converts to RGB as a 4:2:2 pixel does */
     GFX3D_FMT_YUV420,
     /* alpha of 2 bits in 31-30, red, green and blue of 10 in 29-20, 19-10 and 9-0: as ARGB8888 the alpha times 55h and
        each channel's top 8 bits, packed with zero low bits; all 10 in a blit at GFX3D_BLIT_RGB10 */
@@ -73,8 +73,8 @@ typedef enum gfx3d_format_t {
     /* values of 1 and 4 bits, a blit's alone (gfx3d_surface_t) */
     GFX3D_FMT_I1,
     GFX3D_FMT_I4,
-    /* planar 4:1:0, an overlay's source alone: Y a byte a texel, U and V a byte each of 4 x 4 texels in planes of their
-       own */
+    /* planar 4:1:0, an overlay's source and a texture's: Y a byte a texel, U and V a byte each of 4 x 4 texels in
+       planes of their own */
     GFX3D_FMT_YUV410
 } gfx3d_format_t;
 
@@ -665,6 +665,10 @@ typedef struct gfx3d_texture_t {
     uint32_t             level_offset[GFX3D_MAX_LEVELS];
     uint32_t             level_pitch[GFX3D_MAX_LEVELS]; /* row pitch in texels; 0: the level width */
     gfx3d_layout_t       layout;                        /* rows: level_pitch apart */
+    /* YUV420 and YUV410, of one level: U (0) and V (1), a byte each of 2 x 2 texels, 4 x 4 for YUV410, in planes of
+       their own in its memory, in rows chroma_pitch bytes apart; 0: the map's width over 2 or 4, at least 1 */
+    uint32_t chroma_offset[2];
+    uint32_t chroma_pitch[2];
     /* one a level, in place of layout and level_pitch; they stay as they are while the texture is drawn with. NULL:
        layout */
     const gfx3d_texel_order_t *order;
@@ -699,7 +703,7 @@ typedef struct gfx3d_texture_t {
        an axis */
     unsigned int       weight_bits;
     gfx3d_filter_rule_t filter_rule;
-    gfx3d_yuv_matrix_t  yuv;          /* of a YUYV, UYVY or AYUV8888 texel */
+    gfx3d_yuv_matrix_t  yuv;           /* of a YUYV, UYVY, AYUV8888, YUV420 or YUV410 texel */
     int                signed_chroma; /* YUV: U and V are two's complement */
     int                pair_chroma;   /* 4:2:2: an odd texel takes its own pair's chroma, not the mean with the next */
     int                 zero_extend;   /* channels under 8 bits widen with zero low bits, not their high bits; of
@@ -1895,6 +1899,9 @@ extern unsigned int gfx3d_rop_operands(uint8_t rop);
 
 /* Bytes per pixel: 0 for CI4, 2 for a 4:2:2 pixel. */
 extern unsigned int gfx3d_bytes_per_pixel(gfx3d_format_t format);
+
+/* Of a planar YUV format, the log2 of the texels a side its U and V each cover: 1 for YUV420, 2 for YUV410; else 0. */
+extern unsigned int gfx3d_chroma_log2(gfx3d_format_t format);
 
 /* ARGB8888 to the format, without dithering; bits beyond the format are zero. */
 extern uint32_t gfx3d_pack_color(gfx3d_format_t format, uint32_t argb);

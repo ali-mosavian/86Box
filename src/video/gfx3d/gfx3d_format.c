@@ -40,6 +40,19 @@ argb(uint32_t a, uint32_t r, uint32_t g, uint32_t b)
 }
 
 unsigned int
+gfx3d_chroma_log2(gfx3d_format_t format)
+{
+    switch (format) {
+        case GFX3D_FMT_YUV420:
+            return 1;
+        case GFX3D_FMT_YUV410:
+            return 2;
+        default:
+            return 0;
+    }
+}
+
+unsigned int
 gfx3d_bytes_per_pixel(gfx3d_format_t format)
 {
     switch (format) {

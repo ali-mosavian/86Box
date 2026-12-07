@@ -5872,6 +5872,85 @@ test_yuv_matrix(void)
     CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 0, 0, NULL) == 0x80408061);
 }
 
+/* A planar YUV texture: Y a byte a texel in the level's rows, U and V a byte each of 2 x 2 texels, 4 x 4 for 4:1:0, in
+   planes of their own, rows chroma_pitch apart or the map's width over 2 or 4; its bytes take in the planes, ahead
+   of Y or after it. The compiler draws it as the interpreter does. */
+static void
+test_planar_yuv_texture(void)
+{
+    gfx3d_texture_t tex;
+    uint64_t        begin;
+    uint64_t        end;
+
+    memset(vram, 0, sizeof(vram));
+    for (int i = 0; i < 16; i++)
+        vram[i] = vram[128 + i] = (uint8_t) (0x20 + 9 * i); /* Y */
+    for (int i = 0; i < 4; i++) {
+        vram[64 + i]                      = (uint8_t) (0x30 + 0x21 * i); /* U: rows 2 apart */
+        vram[96 + (i >> 1) * 8 + (i & 1)] = (uint8_t) (0xe0 - 0x1d * i); /* V: rows 8 apart */
+    }
+    small_texture(&tex, 0);
+    tex.format           = GFX3D_FMT_YUV420;
+    tex.chroma_offset[0] = 64;
+    tex.chroma_offset[1] = 96;
+    tex.chroma_pitch[1]  = 8;
+    for (int v = 0; v < 4; v++)
+        for (int u = 0; u < 4; u++) {
+            const int     c  = (v >> 1) * 2 + (u >> 1);
+            const uint8_t cv = vram[96 + (c >> 1) * 8 + (c & 1)];
+
+            CHECK(gfx3d_fetch_texel(&mem, &tex, 0, u, v, NULL)
+                  == gfx3d_yuv_argb(&gfx3d_bt601, 0xff, vram[v * 4 + u], vram[64 + c], cv));
+        }
+    gfx3d_level_bytes(&tex, 0, &begin, &end);
+    CHECK((begin == 0) && (end == 96 + 8 + 2));
+    tex.signed_chroma = 1;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 3, 3, NULL)
+          == gfx3d_yuv_argb(&gfx3d_bt601, 0xff, vram[15], vram[64 + 3] ^ 0x80, vram[96 + 8 + 1] ^ 0x80));
+
+    /* 4:1:0, its planes ahead of Y: one U and one V for the 4 x 4 */
+    small_texture(&tex, 128);
+    tex.format           = GFX3D_FMT_YUV410;
+    tex.chroma_offset[0] = 65;
+    tex.chroma_offset[1] = 97;
+    for (int i = 0; i < 16; i++)
+        CHECK(gfx3d_fetch_texel(&mem, &tex, 0, i & 3, i >> 2, NULL)
+              == gfx3d_yuv_argb(&gfx3d_bt601, 0xff, vram[128 + i], vram[65], vram[97]));
+    gfx3d_level_bytes(&tex, 0, &begin, &end);
+    CHECK((begin == 65) && (end == 128 + 16));
+
+    if (gfx3d_jit_host_compile) {
+        gfx3d_jit_t   *jit = gfx3d_jit_create(gfx3d_jit_host_compile);
+        gfx3d_vertex_t v[3];
+
+        compiled_init();
+        v[0] = vertex(0, 0, 0, 0xffffffff);
+        v[1] = vertex(48, 0, 0, 0xffffffff);
+        v[2] = vertex(0, 48, 0, 0xffffffff);
+        for (int k = 0; k < 3; k++) {
+            v[k].attr.tex[0].s = (k == 1) ? 1.25f : -0.25f;
+            v[k].attr.tex[0].t = (k == 2) ? 1.25f : -0.25f;
+        }
+        for (int format = 0; format < 2; format++)
+            for (int filter = 0; filter < 2; filter++) {
+                gfx3d_state_t    st;
+                gfx3d_texture_t *t = &st.texture[0];
+
+                compiled_texture_state(&st); /* 8x8: Y 64 bytes, then U and V 16 bytes each, or 4 */
+                t->format           = format ? GFX3D_FMT_YUV410 : GFX3D_FMT_YUV420;
+                t->chroma_offset[0] = t->level_offset[0] + 64;
+                t->chroma_offset[1] = t->level_offset[0] + 80;
+                t->mag_filter       = filter ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
+                t->min_filter       = t->mag_filter;
+                if (!compiled_draw_matches(jit, &st, v)) {
+                    fprintf(stderr, "compiled planar YUV differs: format %d filter %d\n", format, filter);
+                    failures++;
+                }
+            }
+        gfx3d_jit_close(jit);
+    }
+}
+
 /* S3TC blocks of one 4x4 texture: DXT1 with four colours and with three and transparent black, made opaque, DXT3's
    4-bit alphas and DXT5's alphas with six between and with four and 0 and 255. Texel i of a block is (i & 3, i >> 2),
    its selector bits 2i. */
@@ -9570,6 +9649,7 @@ main(void)
     test_vq_texture();
     test_zero_extend_color();
     test_yuv_matrix();
+    test_planar_yuv_texture();
     test_filter_cells();
     test_lod_rules();
     test_triangle_lod();

@@ -267,8 +267,33 @@ texel_422(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int le
     return gfx3d_yuv_argb(gfx3d_yuv_matrix_of(&tex->yuv), 0xff, luma, uv & 0xff, uv >> 8);
 }
 
-void
-gfx3d_level_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begin, uint64_t *end)
+/* Bytes the rows of a planar YUV texture's plane k of U or V lie apart. */
+static uint32_t
+chroma_pitch(const gfx3d_texture_t *tex, unsigned int k)
+{
+    if (tex->chroma_pitch[k])
+        return tex->chroma_pitch[k];
+    return gfx3d_level_size(tex->log2_width, gfx3d_chroma_log2(tex->format));
+}
+
+/* A planar YUV texel, luma its Y: U and V of the 2 x 2 or 4 x 4 texels it lies in, from their planes. */
+static uint32_t
+texel_planar(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, int u, int v, uint32_t luma)
+{
+    const unsigned int shift = gfx3d_chroma_log2(tex->format);
+    const uint32_t     row   = (uint32_t) v >> shift;
+    const uint32_t     col   = (uint32_t) u >> shift;
+    uint32_t           uv[2];
+
+    for (unsigned int k = 0; k < 2; k++) /* U and V, unsigned */
+        uv[k] = gfx3d_read_mem(mem, tex->chroma_offset[k] + row * chroma_pitch(tex, k) + col, 1)
+            ^ (tex->signed_chroma ? 0x80 : 0);
+    return gfx3d_yuv_argb(gfx3d_yuv_matrix_of(&tex->yuv), 0xff, luma & 0xff, uv[0], uv[1]);
+}
+
+/* gfx3d_level_bytes of the texels as the format stores them, a planar YUV texture's Y alone. */
+static void
+stored_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begin, uint64_t *end)
 {
     const int      ci4   = tex->format == GFX3D_FMT_CI4;
     const uint64_t w     = gfx3d_level_size(tex->log2_width, level);
@@ -308,6 +333,25 @@ gfx3d_level_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begi
     else
         last = (h - 1) * pitch + (w - 1);
     *end = *begin + (ci4 ? ((last >> 1) + 1) : ((last + 1) * bpp));
+}
+
+void
+gfx3d_level_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begin, uint64_t *end)
+{
+    const unsigned int shift = gfx3d_chroma_log2(tex->format);
+
+    stored_bytes(tex, level, begin, end);
+    if (!shift)
+        return;
+    for (unsigned int k = 0; k < 2; k++) { /* and from the first plane's first byte to the last's last */
+        const uint64_t cols = ((gfx3d_level_size(tex->log2_width, level) - 1) >> shift) + 1;
+        const uint64_t rows = ((gfx3d_level_size(tex->log2_height, level) - 1) >> shift) + 1;
+        const uint64_t at   = tex->chroma_offset[k];
+        const uint64_t past = at + (rows - 1) * chroma_pitch(tex, k) + cols;
+
+        *begin = (at < *begin) ? at : *begin;
+        *end   = (past > *end) ? past : *end;
+    }
 }
 
 uint32_t
@@ -350,6 +394,8 @@ texel_stored(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int
 {
     if ((tex->format == GFX3D_FMT_YUYV) || (tex->format == GFX3D_FMT_UYVY))
         return texel_422(mem, tex, level, u, u_next, v);
+    if (gfx3d_chroma_log2(tex->format))
+        return texel_planar(mem, tex, u, v, raw);
     return decode_stored(tex, raw);
 }
 
@@ -421,6 +467,8 @@ reads_alone(const gfx3d_texture_t *tex, unsigned int level)
         case GFX3D_FMT_VQ8:
         case GFX3D_FMT_YUYV:
         case GFX3D_FMT_UYVY:
+        case GFX3D_FMT_YUV420:
+        case GFX3D_FMT_YUV410:
             return 0;
         default:
             break;
