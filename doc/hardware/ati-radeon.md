@@ -689,6 +689,13 @@ installed the driver) to shutdown.
   C2387B8Ch). Before it, SURFACE1 is set over the texture (TILE_MODE 1)
   and cleared again with no CPU write in between. The cube's 256x256 RGB565 texture shows no
   surface write and no blit.
+- On the Radeon 7200 AGP, Plug and Play installs the same driver during
+  the first boot (services.exe), but that boot stays on VGA at the
+  welcome screen. The second boot comes up on it: "Default Monitor on
+  RADEON 7200 (Microsoft Corporation)", 640x480 in 32 bpp. The 7000
+  switches in its first boot. Before the switch, the 7200's miniport
+  enumerates the BIOS multimedia table's Rage Theater children, and
+  their start fails.
 
 ### Linux, Debian 6.0 (KMS, Mesa 7.7.1 R100 DRI)
 
