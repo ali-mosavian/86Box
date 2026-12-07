@@ -2182,6 +2182,9 @@ threed_vertex_buffer_tests(void)
 #define TCL_MAT_SEL_0   0x225c
 #define TCL_MAT_SEL_1   0x2260
 #define TCL_UCP_BLEND   0x2264
+#define TCL_LIGHT_MODEL 0x226c
+#define TCL_PER_LIGHT_0 0x2270
+#define TCL_SHININESS   0x2250
 #define TCL_DRAW(n)     (0x000003d4u | ((n) << VF_NUM_SHIFT)) /* the driver's: a list by index, RGBA, TCL */
 #define RED_RGBA        0xff0000ff
 
@@ -2220,12 +2223,11 @@ tcl_open(const float m[16])
     tcl_matrix(16, m);
 }
 
-/* Vertices of n of position floats each and a packed colour, apart, as
-   the driver lays them out, drawn by the indices idx. */
+/* Vertices of format fmt: n of floats each, then a packed colour, apart,
+   as the driver lays them out, drawn by the indices idx. */
 static void
-tcl_draw(unsigned floats, const float *pos, unsigned n, const uint16_t *idx, unsigned count)
+tcl_draw_format(uint32_t fmt, unsigned floats, const float *pos, unsigned n, const uint16_t *idx, unsigned count)
 {
-    const uint32_t fmt   = (floats == 4) ? (VF_Z | VF_W0 | VF_PKCOLOR) : (VF_Z | VF_PKCOLOR);
     uint32_t       vb[6] = { 2, floats | (floats << 8) | (1u << 16) | (1u << 24), FB + R3D_VTX, FB + R3D_VTX + 0x1000 };
     uint32_t       pkt[2 + 16];
 
@@ -2245,6 +2247,42 @@ tcl_draw(unsigned floats, const float *pos, unsigned n, const uint16_t *idx, uns
     for (unsigned i = 0; i < count; i += 2)
         pkt[2 + i / 2] = idx[i] | ((i + 1 < count) ? ((uint32_t) idx[i + 1] << 16) : 0);
     packet3(0x28, 2 + (count + 1) / 2, pkt);
+}
+
+/* Positions of n floats each (x, y, z, and w for 4). */
+static void
+tcl_draw(unsigned floats, const float *pos, unsigned n, const uint16_t *idx, unsigned count)
+{
+    tcl_draw_format((floats == 4) ? (VF_Z | VF_W0 | VF_PKCOLOR) : (VF_Z | VF_PKCOLOR), floats, pos, n, idx, count);
+}
+
+static void
+tcl_vector(unsigned octword, float x, float y, float z, float w)
+{
+    wr(TCL_VECTOR_INDX, octword | (1u << 16));
+    wr(TCL_VECTOR_DATA, fl(x));
+    wr(TCL_VECTOR_DATA, fl(y));
+    wr(TCL_VECTOR_DATA, fl(z));
+    wr(TCL_VECTOR_DATA, fl(w));
+}
+
+/* The TCL as the 7189 Direct3D driver drives it for 3DMark2000 (trace):
+   MATRIX_SELECT_0 76543210h and _1 FEDCBA98h, MODELVIEW_0,
+   IT_MODELVIEW_0 and MODELPROJECT_0 in slots 0, 4 and 8, the eye looking
+   down +z (VS_EYE_VECTOR 0, 0, 1), UCP_VERT_BLEND_CTL 80408001h. Every
+   matrix the identity here: eye space is clip space. */
+static void
+tcl_d3d_open(void)
+{
+    static const float identity[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+
+    tcl_open(identity);
+    wr(TCL_MAT_SEL_0, 0x76543210);
+    wr(TCL_MAT_SEL_1, 0xfedcba98);
+    wr(TCL_UCP_BLEND, 0x80408001);
+    tcl_matrix(0, identity);
+    tcl_matrix(32, identity);
+    tcl_vector(124, 0.0f, 0.0f, 1.0f, 0.0f);
 }
 
 static void
@@ -2272,6 +2310,87 @@ tcl_port_tests(void)
     CHECK(rd(TCL_VECTOR_DATA) == fl(4.0f) && rd(TCL_VECTOR_DATA) == fl(5.0f));
     wr(TCL_SCALAR_INDX, 9 | (8u << 16));
     CHECK(rd(TCL_SCALAR_DATA) == fl(11.0f) && rd(TCL_SCALAR_DATA) == fl(12.0f));
+
+    /* The specular exponent: ATI's driver writes scalar 60, Mesa
+       SHININESS; one word. */
+    wr(TCL_SHININESS, fl(8.0f));
+    CHECK(dev->tcl.scalar[60] == 8.0f);
+    wr(TCL_SCALAR_INDX, 60 | (1u << 16));
+    wr(TCL_SCALAR_DATA, fl(2.0f));
+    CHECK(rd(TCL_SHININESS) == fl(2.0f));
+    ati_radeon7200_agp_device.close(dev);
+}
+
+/* A triangle over the whole viewport at z 0.5, its vertices floats
+   apart: position, then any normal. */
+static const uint16_t tcl_tri[] = { 0, 1, 2 };
+
+/* Linear TCL fog as the 7189 Direct3D driver sets it (trace):
+   UCP_VERT_BLEND_CTL's TCL_FOG 3, VS_FOG_PARAM (0, C, D, 0) at octword
+   123, f = C + D d, d the eye-space depth along VS_EYE_VECTOR; f goes to
+   the specular alpha COMPUTE_SPECULAR gives, lighting off, which
+   PP_FOG_COLOR's source 3 reads. Without COMPUTE_SPECULAR the input's
+   specular alpha passes. */
+static void
+tcl_fog_tests(void)
+{
+    static const float tri[] = { -1, -1, 0.5f, 3, -1, 0.5f, -1, 3, 0.5f };
+
+    tcl_d3d_open();
+    wr(R3D_PP_CNTL, PP_FOG);
+    wr(R3D_PP_FOG_COLOR, 0x060000ff); /* blue, by the specular alpha */
+    tcl_vector(123, 0.0f, 1.0f, -0.5f, 0.0f);
+    wr(TCL_UCP_BLEND, 0x80408301);
+    wr(TCL_OUT_FMT, 0x800000c9);
+    wr(TCL_OUT_SEL, 0x00000005);
+    tcl_draw(3, tri, 3, tcl_tri, 3); /* f = 0.75 */
+    CHECK(near565(px(128, 128), 191, 0, 64) && near565(px(10, 245), 191, 0, 64));
+    wr(TCL_OUT_SEL, 0x00000001);
+    tcl_draw(3, tri, 3, tcl_tri, 3);
+    CHECK(px(128, 128) == 0x001f);
+    ati_radeon7200_agp_device.close(dev);
+}
+
+/* TCL lighting as the 7189 Direct3D driver sets it (trace):
+   LIGHT_MODEL_CTL 20Dh (lighting in eye space, a local viewer, normals
+   normalised, every colour source STATE_PREMULT: the light colours and
+   VS_GLOBAL_AMBIENT come already times the material), PER_LIGHT_CTL 27h
+   for a directional light: its ambient, diffuse and specular colours at
+   octwords 64, 72 and 80 + i, the direction towards it at 88 + i.
+   COMPUTE_DIFFUSE replaces the input colour; a normal facing away keeps
+   the ambient terms. With SPECULAR_LIGHTS, an infinite viewer's
+   specular takes the light's half vector at 96 + i, and
+   DIFFUSE_SPECULAR_COMBINE adds it to the diffuse colour. */
+static void
+tcl_light_tests(void)
+{
+    float lit[] = { -1, -1, 0.5f, 0, 0, 2, 3, -1, 0.5f, 0, 0, 2, -1, 3, 0.5f, 0, 0, 2 };
+
+    tcl_d3d_open();
+    wr(TCL_LIGHT_MODEL, 0x20d);
+    wr(TCL_PER_LIGHT_0, 0x27);
+    tcl_vector(122, 0.1f, 0.0f, 0.0f, 1.0f);
+    tcl_vector(64, 0.0f, 0.1f, 0.0f, 0.0f);
+    tcl_vector(72, 0.5f, 0.25f, 1.0f, 0.0f);
+    tcl_vector(80, 0.25f, 0.25f, 0.25f, 0.0f);
+    tcl_vector(88, 0.0f, 0.0f, 1.0f, 0.0f);
+    tcl_vector(96, 0.0f, 0.0f, 1.0f, 0.0f);
+    wr(TCL_OUT_FMT, 0x80000089);
+    wr(TCL_OUT_SEL, 0x00000003);
+    tcl_draw_format(VF_Z | VF_N0 | VF_PKCOLOR, 6, lit, 3, tcl_tri, 3);
+    CHECK(near565(px(128, 128), 153, 89, 255) && near565(px(10, 245), 153, 89, 255));
+
+    for (unsigned v = 0; v < 3; v++)
+        lit[v * 6 + 5] = -2.0f;
+    tcl_draw_format(VF_Z | VF_N0 | VF_PKCOLOR, 6, lit, 3, tcl_tri, 3);
+    CHECK(near565(px(128, 128), 25, 25, 0));
+
+    for (unsigned v = 0; v < 3; v++)
+        lit[v * 6 + 5] = 2.0f;
+    wr(TCL_LIGHT_MODEL, 0x269); /* SPECULAR_LIGHTS, DIFFUSE_SPECULAR_COMBINE, no local viewer */
+    wr(TCL_SHININESS, fl(4.0f));
+    tcl_draw_format(VF_Z | VF_N0 | VF_PKCOLOR, 6, lit, 3, tcl_tri, 3);
+    CHECK(near565(px(128, 128), 217, 153, 255));
     ati_radeon7200_agp_device.close(dev);
 }
 
@@ -2549,6 +2668,8 @@ main(void)
     tcl_draw_tests();
     tcl_clip_tests();
     tcl_guard_tests();
+    tcl_fog_tests();
+    tcl_light_tests();
     engine_time_tests();
     trace_tests();
     printf("ATI Radeon 7000 PCI: %u failures\n", failures);

@@ -134,6 +134,7 @@ typedef enum field_kind_t {
     F_Z,
     F_W,
     F_SKIP,
+    F_NORMAL,
     F_FPCOLOR,
     F_FPALPHA,
     F_PKCOLOR,
@@ -156,7 +157,7 @@ typedef struct field_t {
 static const field_t fields[] = {
     { VF_Z,       1, F_Z,       0 },
     { VF_W0,      1, F_W,       0 },
-    { VF_N0,      3, F_SKIP,    0 },
+    { VF_N0,      3, F_NORMAL,  0 },
     { VF_FPCOLOR, 3, F_FPCOLOR, 0 },
     { VF_FPALPHA, 1, F_FPALPHA, 0 },
     { VF_PKCOLOR, 1, F_PKCOLOR, 0 },
@@ -243,6 +244,10 @@ decode(uint32_t fmt, int rgba, const uint32_t *d, radeon_vertex_t *v, float *w)
                 break;
             case F_W:
                 *w = as_float(d[0]);
+                break;
+            case F_NORMAL:
+                for (unsigned k = 0; k < 3; k++)
+                    v->normal[k] = as_float(d[k]);
                 break;
             case F_FPCOLOR:
                 for (unsigned k = 0; k < 3; k++)

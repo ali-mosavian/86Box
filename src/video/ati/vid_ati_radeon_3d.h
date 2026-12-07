@@ -75,6 +75,18 @@
 #define R3D_SE_VF_CNTL            0x2084
 #define R3D_SE_CNTL_STATUS        0x2140
 #define R3D_SE_TCL_FIRST          0x2200 /* the TCL block's registers, to SE_TCL_STATE_FLUSH */
+#define R3D_TCL_VECTOR_INDX       0x2200
+#define R3D_TCL_VECTOR_DATA       0x2204
+#define R3D_TCL_SCALAR_INDX       0x2208
+#define R3D_TCL_SCALAR_DATA       0x220c
+#define R3D_TCL_MATERIAL          0x2210 /* emissive, ambient, diffuse, specular: R, G, B, A floats each */
+#define R3D_TCL_SHININESS         0x2250 /* a port to the scalar SS_SHININESS */
+#define R3D_TCL_OUTPUT_VTX_SEL    0x2258
+#define R3D_TCL_MATRIX_SELECT_0   0x225c
+#define R3D_TCL_MATRIX_SELECT_1   0x2260
+#define R3D_TCL_UCP_VERT_BLEND    0x2264
+#define R3D_TCL_LIGHT_MODEL_CTL   0x226c
+#define R3D_TCL_PER_LIGHT_CTL     0x2270 /* _0 to _3: lights 2n [7:0] and 2n + 1 [23:16] */
 #define R3D_SE_TCL_LAST           0x2284
 #define R3D_RE_TOP_LEFT           0x26c0
 #define R3D_RE_MISC               0x26c4
@@ -196,6 +208,7 @@ typedef struct radeon_vertex_t {
     float fog;      /* FPFOG, 0 to 1; -1 none */
     float st[R3D_COORD_SETS][3];
     float rhw;
+    float normal[3]; /* N0, the TCL's input */
 } radeon_vertex_t;
 
 /* A vertex as the TCL hands it on: its position in clip space, then the
@@ -212,6 +225,39 @@ typedef struct radeon_clip_vertex_t {
 #define RADEON_TCL_DISCARD        0x0000000fu /* the outcode bits of the discard planes */
 #define RADEON_TCL_PLANES         (RADEON_TCL_DISCARD_PLANES + 6 + RADEON_TCL_UCPS)
 
+#define RADEON_TCL_LIGHTS         8
+#define RADEON_TCL_SS_SHININESS   60 /* the scalar of the specular exponent */
+
+/* A light as a TCL draw takes it: its PER_LIGHT_CTL byte, its colours,
+   where it is (a direction towards it, or a local one's position), its
+   half vector or spot direction, its attenuation and spot terms. */
+typedef struct radeon_tcl_light_t {
+    uint8_t ctl;
+    float   ambient[3], diffuse[3], specular[3];
+    float   position[3];
+    float   spot[3];
+    float   attenuation[3]; /* constant, linear, quadratic */
+    float   constant;       /* the 1 / constant attenuation CONSTANT_RANGE_ATTEN takes */
+    float   spot_exponent, spot_cutoff;
+} radeon_tcl_light_t;
+
+/* A TCL draw's colour work (vid_ati_radeon_tcl_color.c): what computes
+   the colours a vertex leaves with, lit, and the fog factor. */
+typedef struct radeon_tcl_color_t {
+    uint32_t           select; /* OUTPUT_VTX_SEL */
+    uint32_t           model;  /* LIGHT_MODEL_CTL */
+    unsigned           fog;    /* UCP_VERT_BLEND_CTL's TCL_FOG; 0 none */
+    int                range;  /* its RNG_BASED_FOG */
+    float              fog_c, fog_d;
+    float              modelview[4][4], normal[4][4]; /* MODELVIEW_0's and IT_MODELVIEW_0's rows */
+    float              eye[4];                        /* VS_EYE_VECTOR: the view direction, the normals' rescale */
+    float              global[4];                     /* VS_GLOBAL_AMBIENT */
+    float              material[4][4];                /* emissive, ambient, diffuse, specular */
+    float              shininess;
+    unsigned           lights;
+    radeon_tcl_light_t light[RADEON_TCL_LIGHTS];
+} radeon_tcl_color_t;
+
 /* A TCL draw's work, read from the TCL's registers and memories at its
    packet. */
 typedef struct radeon_tcl_t {
@@ -219,16 +265,22 @@ typedef struct radeon_tcl_t {
     uint8_t            tex[R3D_COORD_SETS]; /* each output set's input set */
     gfx3d_clip_plane_t plane[RADEON_TCL_PLANES];
     unsigned           planes;
+    radeon_tcl_color_t color;
 } radeon_tcl_t;
 
-/* vid_ati_radeon_tcl.c: begin reads a TCL draw's work; vertex transforms
-   the vertex the input format gave (its x, y and z, and w) into clip
-   space and returns its outcode on the planes; clip cuts a primitive of
-   n vertices across a plane that cuts into out (room for
-   n + RADEON_TCL_PLANES), returning the vertices left, 0 for none. */
+/* vid_ati_radeon_tcl.c: begin reads a TCL draw's work; vertex transforms the vertex the input format gave (its x,
+   y and z, and w) into clip space, with its colours, and returns its
+   outcode on the planes; clip cuts a primitive of n vertices across a
+   plane that cuts into out (room for n + RADEON_TCL_PLANES), returning
+   the vertices left, 0 for none. */
 void     radeon_tcl_begin(const radeon_t *dev, radeon_tcl_t *t);
 uint32_t radeon_tcl_vertex(const radeon_tcl_t *t, const radeon_vertex_t *in, float w, radeon_clip_vertex_t *out);
 unsigned radeon_tcl_clip(const radeon_tcl_t *t, const radeon_clip_vertex_t *in, unsigned n, radeon_clip_vertex_t *out);
+
+/* vid_ati_radeon_tcl_color.c: color_begin reads a draw's colour work;
+   color gives out the colours and fog of the vertex in, at w. */
+void radeon_tcl_color_begin(const radeon_t *dev, radeon_tcl_color_t *c);
+void radeon_tcl_color(const radeon_tcl_color_t *c, const radeon_vertex_t *in, float w, radeon_vertex_t *out);
 
 /* How a mip level lies in video memory. */
 typedef struct radeon_level_t {

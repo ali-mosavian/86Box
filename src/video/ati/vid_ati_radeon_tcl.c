@@ -27,7 +27,10 @@
  *          there, then the address moves on. Both memories hold 512
  *          entries [2] and wrap. Reading a data port gives the word at
  *          the address and moves on as a write does (inferred: no driver
- *          reads them). STATE_FLUSH, written ahead of each vector upload
+ *          reads them). SHININESS is a port to scalar 60, SS_SHININESS:
+ *          Mesa writes the specular exponent there [1], ATI's Direct3D
+ *          driver to the scalar (trace), and both light on the chip
+ *          (inferred). STATE_FLUSH, written ahead of each vector upload
  *          [1], needs nothing here: a draw reads the memories as they are
  *          at its packet.
  *
@@ -59,13 +62,15 @@
  *            sets, octword 116 + n, in clip space as Mesa gives them
  *            under UCP_IN_CLIP_SPACE [1], cut.
  *
- *          Not modelled, as no trace yet shows them: lighting
- *          (COMPUTE_DIFFUSE, COMPUTE_SPECULAR and LIGHT_MODEL_CTL),
- *          texture generation and the texture matrices (a computed set
- *          goes on as its input set), the TCL's fog and culling, vertex
- *          blending, user planes in model space, OUTPUT_VTX_FMT's
- *          leaving fields out (ATI's driver leaves Z out with the depth
- *          buffer off, trace), and SE_CNTL_STATUS's TCL_BYPASS.
+ *          The colours a vertex leaves with, lit, and its fog are
+ *          vid_ati_radeon_tcl_color.c's.
+ *
+ *          Not modelled, as no trace yet shows them: texture
+ *          generation and the texture matrices (a computed set goes on
+ *          as its input set), the TCL's culling, vertex blending, user
+ *          planes in model space, OUTPUT_VTX_FMT's leaving fields out
+ *          (ATI's driver leaves Z out with the depth buffer off, trace),
+ *          and SE_CNTL_STATUS's TCL_BYPASS.
  *
  *          Relevant literature:
  *
@@ -102,14 +107,6 @@
 #include <86box/plat_unused.h>
 #include "vid_ati_radeon_3d.h"
 
-#define TCL_VECTOR_INDX     0x2200
-#define TCL_VECTOR_DATA     0x2204
-#define TCL_SCALAR_INDX     0x2208
-#define TCL_SCALAR_DATA     0x220c
-#define TCL_OUTPUT_VTX_SEL  0x2258
-#define TCL_MATRIX_SELECT_1 0x2260
-#define TCL_UCP_VERT_BLEND  0x2264
-
 #define INDX_START          0x0000ffff
 #define INDX_STRIDE_SHIFT   16 /* [23:16], as the DRM carries it */
 
@@ -139,19 +136,30 @@ float_word(float f)
     return v;
 }
 
-/* The word a data port reaches, and its move on to the next. */
+/* The word a data port reaches, and its move on to the next; SHININESS
+   reaches its scalar and stays. */
 static float *
 port_word(radeon_t *dev, uint32_t off)
 {
-    if (off == TCL_VECTOR_DATA)
+    if (off == R3D_TCL_VECTOR_DATA)
         return &dev->tcl.vector[dev->tcl.vector_at][dev->tcl.vector_dword];
+    if (off == R3D_TCL_SHININESS)
+        return &dev->tcl.scalar[RADEON_TCL_SS_SHININESS];
     return &dev->tcl.scalar[dev->tcl.scalar_at];
+}
+
+static int
+is_port(uint32_t off)
+{
+    return (off == R3D_TCL_VECTOR_DATA) || (off == R3D_TCL_SCALAR_DATA) || (off == R3D_TCL_SHININESS);
 }
 
 static void
 port_step(radeon_t *dev, uint32_t off)
 {
-    if (off == TCL_SCALAR_DATA) {
+    if (off == R3D_TCL_SHININESS)
+        return;
+    if (off == R3D_TCL_SCALAR_DATA) {
         dev->tcl.scalar_at = (dev->tcl.scalar_at + dev->tcl.scalar_stride) % RADEON_TCL_SCALARS;
         return;
     }
@@ -166,7 +174,7 @@ tcl_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t *val)
 {
     radeon_t *dev = (radeon_t *) regs->priv;
 
-    if ((off != TCL_VECTOR_DATA) && (off != TCL_SCALAR_DATA)) {
+    if (!is_port(off)) {
         *val = ati_regs_stored(regs, off);
         return 1;
     }
@@ -182,17 +190,18 @@ tcl_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
     float    *word;
 
     switch (off) {
-        case TCL_VECTOR_DATA:
-        case TCL_SCALAR_DATA:
+        case R3D_TCL_VECTOR_DATA:
+        case R3D_TCL_SCALAR_DATA:
+        case R3D_TCL_SHININESS:
             word  = port_word(dev, off);
             *word = word_float((float_word(*word) & ~mask) | (val & mask));
             port_step(dev, off);
             return 1;
-        case TCL_VECTOR_INDX:
-        case TCL_SCALAR_INDX:
+        case R3D_TCL_VECTOR_INDX:
+        case R3D_TCL_SCALAR_INDX:
             ati_regs_store(regs, off, val, mask);
             val = ati_regs_stored(regs, off);
-            if (off == TCL_VECTOR_INDX) {
+            if (off == R3D_TCL_VECTOR_INDX) {
                 dev->tcl.vector_at     = (val & INDX_START) % RADEON_TCL_VECTORS;
                 dev->tcl.vector_stride = (uint8_t) (val >> INDX_STRIDE_SHIFT);
                 dev->tcl.vector_dword  = 0;
@@ -225,9 +234,9 @@ plane(gfx3d_clip_plane_t *p, float a, float b, float c, float d)
 void
 radeon_tcl_begin(const radeon_t *dev, radeon_tcl_t *t)
 {
-    const uint32_t sel   = ati_regs_stored(&dev->regs, TCL_OUTPUT_VTX_SEL);
-    const uint32_t ucp   = ati_regs_stored(&dev->regs, TCL_UCP_VERT_BLEND);
-    const unsigned slot  = ati_regs_stored(&dev->regs, TCL_MATRIX_SELECT_1) & 15;
+    const uint32_t sel   = ati_regs_stored(&dev->regs, R3D_TCL_OUTPUT_VTX_SEL);
+    const uint32_t ucp   = ati_regs_stored(&dev->regs, R3D_TCL_UCP_VERT_BLEND);
+    const unsigned slot  = ati_regs_stored(&dev->regs, R3D_TCL_MATRIX_SELECT_1) & 15;
     const float   *guard = &dev->tcl.scalar[SS_VERT_GUARD_CLIP];
     /* the discard planes, then those that cut: x and y by the guard
        band's adjustments, z by w */
@@ -256,6 +265,7 @@ radeon_tcl_begin(const radeon_t *dev, radeon_tcl_t *t)
 
             plane(&t->plane[t->planes++], u[0], u[1], u[2], u[3]);
         }
+    radeon_tcl_color_begin(dev, &t->color);
 }
 
 uint32_t
@@ -268,6 +278,7 @@ radeon_tcl_vertex(const radeon_tcl_t *t, const radeon_vertex_t *in, float w, rad
     out->v = *in;
     for (unsigned n = 0; n < R3D_COORD_SETS; n++)
         memcpy(out->v.st[n], in->st[t->tex[n]], sizeof(out->v.st[n]));
+    radeon_tcl_color(&t->color, in, w, &out->v);
     return gfx3d_clip_outcode(t->plane, t->planes, out->pos);
 }
 

@@ -274,10 +274,19 @@ file and the PLL file; a register no table names keeps what is written.
     HORZ/VERT_GUARD_CLIP_ADJ × w (scalars 48 to 51, 1.0 no guard band,
     after the R5xx's VAP_GB_*), z cuts at ±w, and each enabled user
     plane at octword 116 + n cuts. The setup engine then divides by W.
-    Not modelled: lighting, texture generation and the texture
-    matrices, the TCL's fog and culling, vertex blending,
-    OUTPUT_VTX_FMT's leaving fields out, TCL_BYPASS, and cutting a TCL
-    draw's rectangles.
+    OUTPUT_VTX_SEL's COMPUTE_DIFFUSE and COMPUTE_SPECULAR give the
+    TCL's own colours. Lighting is GL's equation on Mesa's layout: in
+    eye space (MODELVIEW_0, IT_MODELVIEW_0 for the normal), each
+    enabled light's ambient, diffuse by N.L and, with SPECULAR_LIGHTS,
+    specular by (N.H)^SS_SHININESS (scalar 60; SHININESS, 2250h, is a
+    port to it), each term times its LIGHT_MODEL_CTL source
+    (STATE_PREMULT 1, STATE_MULT the material at 2210h, or the vertex
+    colours), from VS_GLOBAL_AMBIENT. TCL_FOG puts the fog factor in
+    the computed specular alpha: f = C + D d (LINEAR), e^(D d),
+    e^(D d²), d the eye-space depth along VS_EYE_VECTOR. Not modelled:
+    texture generation and the texture matrices, the TCL's culling,
+    two-sided lighting, vertex blending, OUTPUT_VTX_FMT's leaving
+    fields out, TCL_BYPASS, and cutting a TCL draw's rectangles.
   - Pixel pipe: the enabled blend stages (A×B+C, A×B−C, A×B+C−½,
     A×(1−C)+B×C, DOT3; COMP_ARG, SCALE) become gfx3d register combiner
     stages, TFACTOR each stage's constant; then specular, fog towards
@@ -545,6 +554,21 @@ Traced from boot on the Radeon 7200 AGP.
   (1536 entries of 16×8 for 512×384), [2] 3FC03FC0h, the HiZ data at its
   top and the state bits 00. With the RV100's rule (any bit keeps) the
   clear did nothing and the demo's world failed the Z test.
+- Its Direct3D driver uses the TCL for hardware T&L (3DMark2000 Game 1,
+  trace): DRAW_INDX (2Ah) of formats 80040088h (position, normal,
+  colour, ST0), 80040080h and 80040180h; MATRIX_SELECT_0 76543210h and
+  _1 FEDCBA98h (MODELVIEW_0, IT_MODELVIEW_0, MODELPROJECT_0 in slots 0,
+  4 and 8), the projection also at octword 112; VS_EYE_VECTOR (0, 0, 1);
+  LIGHT_MODEL_CTL 20Dh (lighting, local viewer, normalised normals,
+  every source STATE_PREMULT) or 20Ch (off), 225h with Direct3D's
+  specular; two directional lights, PER_LIGHT_CTL 27h (26h off), their
+  colours premultiplied (diffuse up to 3.5); the specular exponent in
+  scalar 60, never SHININESS (2250h), which Mesa writes instead. Its fog
+  is the TCL's: UCP_VERT_BLEND_CTL 80408301h (LINEAR), VS_FOG_PARAM
+  (0, 3, -1/150) for fog from 300 to 450, PP_FOG_COLOR 06B0B0B0h (grey,
+  by the specular alpha), with COMPUTE_SPECULAR and lighting off on its
+  commonest draws. Without the TCL's fog every such vertex read as
+  fully fogged and the scene drew grey.
 - Its clear value goes with every state block to 1C30h (FFFFh), and 0
   to 1C34h, after ZSTENCILCNTL; it never writes 3230h. Read from 3230h
   the cleared depth was 0 and every LEQUAL draw failed. With it, demo
