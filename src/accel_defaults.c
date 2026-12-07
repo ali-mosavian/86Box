@@ -91,7 +91,7 @@ struct accelKey def_acc_keys[NUM_ACCELS] = {
     {
         .name="mute",
         .desc="Toggle mute",
-        .seq="Ctrl+Shift+M"
+        .seq="Ctrl+M"
     },
     {
         .name="force_interpretation",

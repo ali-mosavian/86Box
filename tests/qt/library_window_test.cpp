@@ -668,7 +668,7 @@ TEST_F(LibraryWindow, TheSystemsMenuBarHoldsTheMenus)
     QObject *bar = findItem(window->contentItem(), [](const QQuickItem *item) { return item->inherits("QQuickMenuBar"); });
     ASSERT_NE(bar, nullptr);
     EXPECT_EQ(menubar::titles(bar).join(", "), "File, Machine, View, Tools, Window, Help");
-    EXPECT_EQ(menubar::lines(bar, { "Window" }), QStringList({ "Minimize Ctrl+M", "Zoom" }));
+    EXPECT_EQ(menubar::lines(bar, { "Window" }), QStringList({ "Minimize", "Zoom" }));
 
     /* Machine is greyed while none is picked, as there is none yet */
     EXPECT_EQ(menubar::lines(bar, { "Machine" }).value(0), "Start (off)");

@@ -57,6 +57,7 @@ TEST(MachineCommands, TheDefaultsAreTheApprovedKeys)
         { "copy_raw_screenshot",  ""                },
         { "paste_as_typing",      "Ctrl+Shift+V"    },
         { "hard_reset",           ""                },
+        { "mute",                 "Ctrl+M"          },
         { "fast_forward",         "Ctrl+F12"        },
         { "force_interpretation", ""                },
         { "next_disk",            "Ctrl+PgDown"     },

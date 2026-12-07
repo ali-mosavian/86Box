@@ -23,6 +23,7 @@
 #define MENU_BAR_READER_HPP
 
 #include <QCoreApplication>
+#include <QMultiMap>
 #include <QQmlListReference>
 #include <QQuickItem>
 #include <QStringList>
@@ -139,6 +140,26 @@ pick(QObject *bar, const QStringList &path, const QString &text)
     if (line)
         QMetaObject::invokeMethod(actionOf(line), "trigger");
     return line != nullptr;
+}
+
+/* The text of every line that has keys, by its keys, in a menu and its
+   submenus or in the whole bar */
+inline QMultiMap<QString, QString>
+keyedLines(QObject *bar, QObject *menu = nullptr)
+{
+    QMultiMap<QString, QString> found;
+    if (!menu) {
+        for (QObject *top : menus(bar))
+            found.unite(keyedLines(bar, top));
+        return found;
+    }
+    for (const QQuickItem *item : items(menu)) {
+        if (QObject *sub = subMenuOf(item))
+            found.unite(keyedLines(bar, sub));
+        else if (const QObject *action = actionOf(item); action && !action->property("shortcut").toString().isEmpty())
+            found.insert(action->property("shortcut").toString(), action->property("text").toString());
+    }
+    return found;
 }
 
 /* Every line's text in a menu and its submenus, or in the whole bar */

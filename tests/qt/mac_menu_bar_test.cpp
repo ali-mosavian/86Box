@@ -28,6 +28,7 @@
 
 #include <QQuickItem>
 #include <QRegularExpression>
+#include <QSet>
 #include <QSignalSpy>
 
 using namespace machineui;
@@ -101,7 +102,7 @@ protected:
             { QStringLiteral("send_ctrl_alt_del"), QStringLiteral("Ctrl+F12")       },
             { QStringLiteral("fullscreen"),        QStringLiteral("Ctrl+Alt+PgUp")  },
             { QStringLiteral("hard_reset"),        QStringLiteral("Ctrl+Shift+F12") },
-            { QStringLiteral("mute"),              QStringLiteral("Ctrl+Shift+M")   }
+            { QStringLiteral("mute"),              QStringLiteral("Ctrl+M")         }
         };
         object = create(engine, bar, {
                                          { "machine",     QVariant::fromValue<QObject *>(&machine) },
@@ -226,6 +227,23 @@ TEST_F(MacMenuBarTest, LinesAreMadeAgainOnlyWhenWhatTheyShowChanges)
                           { QStringLiteral("image"), QStringLiteral("DRIVERS") }
     });
     EXPECT_TRUE(lines({ "Devices" }).contains("D: CD-ROM — DRIVERS ›"));
+}
+
+/* A key does one thing: lines that share keys are one command in two
+   places, as Ctrl+Alt+Del in Machine and Send keys, never two commands, as
+   Mute and Minimize would be with Command M, which Mute has */
+TEST_F(MacMenuBarTest, AKeyDoesOneThing)
+{
+    const auto host = create(engine, "Window {}\n");
+    ASSERT_NE(host, nullptr);
+    object->setProperty("window", QVariant::fromValue(host.get()));
+    const QMultiMap<QString, QString> keyed = menubar::keyedLines(object.get());
+    for (const QString &keys : keyed.uniqueKeys()) {
+        const QList<QString> texts = keyed.values(keys);
+        EXPECT_EQ(QSet<QString>(texts.begin(), texts.end()).size(), 1) << keys.toStdString() << ": " << QStringList(texts).join(", ").toStdString();
+    }
+    EXPECT_EQ(keyed.values(QStringLiteral("Ctrl+M")), QList<QString>({ QStringLiteral("Mute") }));
+    EXPECT_EQ(lines({ "Window" }).value(0), "Minimize");
 }
 
 /* About and Preferences… move to the application menu by their names; the
