@@ -65,6 +65,7 @@
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 #include <86box/86box.h>
@@ -325,13 +326,93 @@ lod_bias(uint32_t filter)
     return (b < 0) ? ((float) b * 2.0f / 255.0f) : ((float) b * 8.0f / 255.0f);
 }
 
-/* Texture unit u as gfx3d texture t; 0 when it cannot be sampled. */
+/* The places of a texture's texels in its levels, as gfx3d's texel
+   orders give them: element (x, y) of level l, a texel or a 4x4 block,
+   at u[x] ^ v[y] elements from the level's offset. A tiled level's byte
+   address is a sum of a column's part and a row's, and the levels'
+   power-of-two pitches keep their bits apart, so the sum is the XOR. One
+   set a shape (format, size, tiling), built at its first use and kept
+   unchanged until the card closes, so a draw still pending reads it. */
+struct radeon_orders {
+    struct radeon_orders *next;
+    uint32_t              shape;
+    gfx3d_texel_order_t   level[GFX3D_MAX_LEVELS];
+    uint32_t              entries[];
+};
+
+/* The elements across 2^log2 texels at level l: blocks of 4 with block. */
+static unsigned
+elements(unsigned log2, unsigned l, int block)
+{
+    const unsigned n = 1u << ((log2 > l) ? (log2 - l) : 0);
+
+    return block ? ((n + 3) >> 2) : n;
+}
+
+static const gfx3d_texel_order_t *
+orders(radeon_t *dev, unsigned f, unsigned lw, unsigned lh, uint32_t tiling)
+{
+    const uint32_t        shape  = f | (lw << 5) | (lh << 9) | (tiling << 13);
+    const unsigned        levels = MAX(lw, lh) + 1;
+    int                   block;
+    const unsigned        bytes = radeon_3d_texel_bytes(f, &block);
+    struct radeon_orders *o;
+    uint32_t             *e;
+    size_t                n = 0;
+
+    for (o = dev->r3d.orders; o; o = o->next)
+        if (o->shape == shape)
+            return o->level;
+    for (unsigned l = 0; l < levels; l++)
+        n += elements(lw, l, block) + elements(lh, l, block);
+    o = calloc(1, sizeof(*o) + n * sizeof(uint32_t));
+    if (!o)
+        return NULL;
+    o->shape = shape;
+    e        = o->entries;
+    for (unsigned l = 0; l < levels; l++) {
+        const radeon_level_t lv   = radeon_3d_level(f, lw, lh, tiling, l);
+        const unsigned       cols = elements(lw, l, block);
+        const unsigned       rows = elements(lh, l, block);
+        gfx3d_buffer_t       b;
+
+        radeon_tile_buffer(&b, lv.tiling, 0, lv.pitch);
+        for (unsigned x = 0; x < cols; x++)
+            e[x] = gfx3d_address_rows(&b, (int) x, 0, bytes) / bytes;
+        for (unsigned y = 0; y < rows; y++)
+            e[cols + y] = gfx3d_address_rows(&b, 0, (int) y, bytes) / bytes;
+        o->level[l].u = e;
+        o->level[l].v = e + cols;
+        e += cols + rows;
+    }
+    o->next         = dev->r3d.orders;
+    dev->r3d.orders = o;
+    return o->level;
+}
+
+void
+radeon_gfx3d_close(radeon_t *dev)
+{
+    while (dev->r3d.orders) {
+        struct radeon_orders *o = dev->r3d.orders;
+
+        dev->r3d.orders = o->next;
+        free(o);
+    }
+}
+
+/* Texture unit u as gfx3d texture t; 0 when it cannot be sampled. A
+   texture with a tiled level is read through its shape's orders. gfx3d
+   reads S3TC blocks in rows, and takes an order's level to span its
+   texel count: a tiled S3TC level, and a level its tiles pad, draw
+   wrong (a gap). */
 static int
-texture(const radeon_t *dev, unsigned u, gfx3d_texture_t *t)
+texture(radeon_t *dev, unsigned u, gfx3d_texture_t *t)
 {
     const uint32_t filter = reg(dev, R3D_PP_TXFILTER(u));
     const uint32_t format = reg(dev, R3D_PP_TXFORMAT(u));
     const uint32_t offset = reg(dev, R3D_PP_TXOFFSET(u));
+    const uint32_t tiling = (offset >> 2) & 7;
     const unsigned f      = format & 0x1f;
     const unsigned lw     = (format >> 8) & 0xf;
     const unsigned lh     = (format >> 12) & 0xf;
@@ -339,7 +420,7 @@ texture(const radeon_t *dev, unsigned u, gfx3d_texture_t *t)
     int            block;
     const unsigned bytes = radeon_3d_texel_bytes(f, &block);
     uint32_t       base;
-    unsigned       shape = RADEON_TILE_LINEAR;
+    int            tiled = 0;
 
     gfx3d_texture_reset(t);
     if (!texel_format(f, !!(format & 0x40), &t->format) || !radeon_mc_vram(dev, offset & ~0x1fu, &base))
@@ -362,28 +443,15 @@ texture(const radeon_t *dev, unsigned u, gfx3d_texture_t *t)
     t->wrap_t       = wrap(filter >> 27);
     t->border_color = reg(dev, R3D_PP_BORDER_COLOR(u));
     for (unsigned l = 0; l < t->levels; l++) {
-        const radeon_level_t lv = radeon_3d_level(f, lw, lh, offset & 0x1c, l);
+        const radeon_level_t lv = radeon_3d_level(f, lw, lh, tiling << 2, l);
 
         t->level_offset[l] = base + lv.offset;
         t->level_pitch[l]  = block ? (lv.pitch / bytes * 4) : (lv.pitch / bytes);
-        /* gfx3d has one tile shape a texture and keeps no S3TC blocks in
-           tiles: a level of another shape, and a tiled S3TC level, read
-           as linear (a gap) */
-        if ((lv.tiling != RADEON_TILE_LINEAR) && !block) {
-            if (shape == RADEON_TILE_LINEAR)
-                shape = lv.tiling;
-            if (lv.tiling == shape)
-                t->tiled_levels |= 1u << l;
-        }
+        tiled |= lv.tiling != RADEON_TILE_LINEAR;
     }
-    if (shape != RADEON_TILE_LINEAR) {
-        gfx3d_buffer_t b;
-
-        radeon_tile_buffer(&b, (radeon_tiling_t) shape, 0, 0);
-        t->log2_tile_width  = b.log2_tile_width;
-        t->log2_tile_height = b.log2_tile_height;
-    }
-    return 1;
+    if (tiled)
+        t->order = orders(dev, f, lw, lh, tiling << 2);
+    return !tiled || t->order;
 }
 
 /* The inputs a stage's arithmetic needs besides its arguments. */
@@ -493,7 +561,7 @@ stage_half(uint32_t v, int alpha_half, unsigned stage, const int *slot, gfx3d_rc
 /* The textures the enabled units read, in gfx3d's slots from 0: slot[u]
    unit u's, -1 for none. A unit past gfx3d's slots is not drawn. */
 static void
-texturing(const radeon_t *dev, gfx3d_state_t *st, int *slot)
+texturing(radeon_t *dev, gfx3d_state_t *st, int *slot)
 {
     const uint32_t pp = reg(dev, R3D_PP_CNTL);
 

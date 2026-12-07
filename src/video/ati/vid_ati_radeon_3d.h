@@ -217,5 +217,7 @@ void radeon_gfx3d_point(radeon_t *dev, const radeon_vertex_t *v);
 /* Depth rectangle left, top, right, bottom (exclusive) cleared to
    RB3D_DEPTHCLEARVALUE. */
 void radeon_gfx3d_clear_depth(radeon_t *dev, int left, int top, int right, int bottom);
+/* Frees what the translation keeps, once nothing draws. */
+void radeon_gfx3d_close(radeon_t *dev);
 
 #endif /*VIDEO_ATI_RADEON_3D_H*/

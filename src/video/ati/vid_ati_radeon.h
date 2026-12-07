@@ -247,8 +247,9 @@ typedef struct radeon_t {
     /* The 3D engine's state on gfx3d, as radeon_gfx3d_begin translated
        the registers at the draw packet (vid_ati_radeon_gfx3d.c). */
     struct {
-        gfx3d_state_t state;
-        float         pixel_center; /* SE_CNTL's PIX_CENTER: 0 Direct3D's, 0.5 OpenGL's */
+        gfx3d_state_t         state;
+        float                 pixel_center; /* SE_CNTL's PIX_CENTER: 0 Direct3D's, 0.5 OpenGL's */
+        struct radeon_orders *orders;       /* the tiled textures' texel orders, a set a shape */
     } r3d;
 
     struct {
@@ -356,6 +357,7 @@ void                          radeon_2d_written(radeon_t *dev, uint32_t off, uin
    radeon_3d_packet3 returns 0 for a packet that is not the 3D engine's. */
 extern const ati_regs_table_t radeon_3d_regs;
 int                           radeon_3d_packet3(radeon_t *dev, uint32_t hdr, const uint32_t *pl, uint32_t count);
+void                          radeon_3d_close(radeon_t *dev); /* after radeon_2d_close */
 
 /* vid_ati_radeon_display.c: the primary display. radeon_recalctimings
    is the svga core's hook. */

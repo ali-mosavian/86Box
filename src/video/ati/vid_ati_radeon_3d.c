@@ -577,6 +577,12 @@ radeon_3d_packet3(radeon_t *dev, uint32_t hdr, const uint32_t *pl, uint32_t coun
     }
 }
 
+void
+radeon_3d_close(radeon_t *dev)
+{
+    radeon_gfx3d_close(dev);
+}
+
 unsigned
 radeon_3d_texel_bytes(unsigned format, int *block)
 {

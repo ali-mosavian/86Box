@@ -707,6 +707,7 @@ radeon_close(void *priv)
     ati_trace_flush(&dev->trace);
     radeon_gpio_close(dev);
     radeon_2d_close(dev);
+    radeon_3d_close(dev);
     svga_close(&dev->svga);
     ati_regs_close(&dev->regs);
     ati_regs_close(&dev->pll);

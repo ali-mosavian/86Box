@@ -1382,6 +1382,62 @@ threed_texture_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* A level of another tiling than the first's: a 128x128 RGB565 texture
+   macro and micro tiled, its level 0 in macro tiles (256-byte rows), its
+   level 1 in micro tiles (128-byte rows) at +8000h, drawn half size. */
+static void
+threed_mixed_level_tests(void)
+{
+    const uint32_t fmt = VF_D3D | VF_ST0;
+    uint32_t       p[2 + 6 * 8];
+    const float    c[6][2] = {
+        { 0,  0  },
+        { 64, 0  },
+        { 0,  64 },
+        { 64, 0  },
+        { 64, 64 },
+        { 0,  64 }
+    };
+    int ok = 1;
+
+    threed_open();
+    memset(&dev->svga.vram[R3D_TEX], 0xff, 0x8000);
+    for (unsigned v = 0; v < 64; v++)
+        for (unsigned u = 0; u < 64; u++) {
+            const uint16_t texel = (uint16_t) (((u >> 1) << 11) | (v << 5) | 1);
+            const uint32_t at    = (v >> 1) * 128 * 2 + (u * 2 / 16) * 32 + (v & 1) * 16 + (u * 2) % 16;
+
+            memcpy(&dev->svga.vram[R3D_TEX + 0x8000 + at], &texel, 2);
+        }
+    wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0));
+    wr(R3D_PP_TXFILTER(0), (2u << 1) | (1u << 16));     /* nearest, the nearest level, to level 1 */
+    wr(R3D_PP_TXFORMAT(0), 4 | (7u << 8) | (7u << 12)); /* RGB565, 128x128 */
+    wr(R3D_PP_TXOFFSET(0), FB + R3D_TEX + 0x0c);        /* macro and micro tiled */
+    wr(R3D_PP_TXCBLEND(0), 0x0081000a);
+    wr(R3D_PP_TXABLEND(0), 0x00811005);
+    wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
+    p[0] = fmt;
+    p[1] = VF_TRIS | (6u << VF_NUM_SHIFT);
+    for (unsigned v = 0; v < 6; v++) {
+        uint32_t *d = &p[2 + 8 * v];
+
+        d[0] = fl(c[v][0]);
+        d[1] = fl(c[v][1]);
+        d[2] = fl(0.5f);
+        d[3] = fl(1.0f);
+        d[4] = 0xffffffff;
+        d[5] = 0xff000000;
+        d[6] = fl(c[v][0] / 64.0f);
+        d[7] = fl(c[v][1] / 64.0f);
+    }
+    packet3(0x29, sizeof(p) / 4, p);
+    for (int y = 0; y < 64; y++)
+        for (int x = 0; x < 64; x++)
+            ok &= px(x, y) == (((x >> 1) << 11) | (y << 5) | 1);
+    CHECK(ok);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* A texture's levels follow each other from TXOFFSET, a level in macro
    tiles where a row fills one, in micro tiles below that, as Catalyst
    uploads them in Quake III (trace). */
@@ -1463,6 +1519,7 @@ main(void)
     threed_depth_tests();
     threed_pixel_tests();
     threed_texture_tests();
+    threed_mixed_level_tests();
     threed_level_tests();
     trace_tests();
     printf("ATI Radeon 7000 PCI: %u failures\n", failures);

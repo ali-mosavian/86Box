@@ -182,12 +182,14 @@ file and the PLL file; a register no table names keeps what is written.
     where TXOFFSET bit 2 is set and a row fills 256 bytes, else micro
     tiled (16-byte rows at least, an even row count) where bits 4:3 are
     set, else in rows of 32 bytes. DXT levels count rows of 4×4 blocks.
+    A texture with a tiled level is read through gfx3d texel orders, a
+    texel's place a column's part XOR a row's, built once a shape.
     The anisotropic filters filter as their plain kin; the mirror-once
     clamps and GL's clamp as the nearest gfx3d wrap.
   - Not modelled: texture unit 2 and blend stage 2 (gfx3d has two of
-    each); tiled DXT levels and the micro tiled levels of a macro tiled
-    texture, which read as rows (gfx3d keeps one tile shape a texture,
-    and no blocks in tiles); textures outside video memory; HyperZ (the
+    each); tiled DXT levels, which read as rows (gfx3d's orders do not
+    place S3TC blocks); the last rows of a level its tiles pad, past
+    the span gfx3d gives an order; textures outside video memory; HyperZ (the
     depth stays in rows); depth fog; stipple, RB3D_ROPCNTL, colour keys;
     DOT3 into alpha; vertex buffers and indices; occlusion counts
     (ZPASS); the TCL, whose registers keep what is written.
