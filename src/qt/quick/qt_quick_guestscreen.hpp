@@ -32,6 +32,8 @@
 #include "qt_quick_screeneffects.hpp"
 #include "qt_quick_screenfit.hpp"
 
+class ScreenPresents;
+
 /* Shows the frames of a FrameSource. The picture fills the item as fill
    and shape say; the item's smooth decides whether it is scaled smooth or
    sharp. Nothing is drawn around it: put it on black. */
@@ -57,8 +59,9 @@ class GuestScreen : public QQuickItem {
     /* At most this many new frames a second, or 0 for each as it comes */
     Q_PROPERTY(int framesPerSecond READ framesPerSecond WRITE setFramesPerSecond NOTIFY framesPerSecondChanged)
     /* Whether the window's update for a new frame is sent as soon as the
-       frame is shown, instead of when the window's system sends it: for a
-       system that sends it on the display's refresh and skips it once sent
+       frame is shown, instead of when the window's system sends it, while
+       the screen keeps up (qt_quick_screenpresents): for a system that
+       sends it on the display's refresh and skips it once sent
        (qt_quick_windowupdate) */
     Q_PROPERTY(bool drawsAtOnce READ drawsAtOnce WRITE setDrawsAtOnce NOTIFY drawsAtOnceChanged)
 
@@ -124,13 +127,18 @@ private:
     /* A new frame is there: shown now, or when the pace allows */
     void   frameArrived();
     void   showFrame();
+    /* Whether the window's last frame has yet to reach the screen */
+    bool   screenBehind();
+    void   screenCaughtUp();
     void   answerPicture(int tag);
     bool   sendPointer(GuestPointer::Kind kind, const QPointF &at, Qt::MouseButton button,
                        Qt::MouseButtons buttons, Qt::KeyboardModifiers modifiers);
 
     QPointer<FrameSource> frames;
     QPointer<GuestInput>  guestInput;
-    QPointer<ScreenEffects> screenEffects;
+    /* The window's, while drawn at once */
+    QPointer<ScreenPresents> presents;
+    QPointer<ScreenEffects>  screenEffects;
     ScreenFit::Fill       fillMode   = ScreenFit::Stretch;
     qreal                 shapeRatio = 0;
     int                   snapPixels = 0;

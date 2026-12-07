@@ -6,14 +6,15 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          The lag meter; see qt_quick_lagmeter.hpp. The system's present
- *          times are in qt_quick_lagmeter_macos.mm on macOS.
+ *          The lag meter; see qt_quick_lagmeter.hpp. Screen times come
+ *          through the window's ScreenPresents.
  *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
  */
 #include "qt_quick_lagmeter.hpp"
+#include "qt_quick_screenpresents.hpp"
 
 #include <QCoreApplication>
 #include <QEvent>
@@ -89,7 +90,11 @@ LagMeter::watchWindow(QQuickWindow *window)
         watchedWindow = window;
     }
     QObject::connect(window, &QQuickWindow::frameSwapped, window, [this] { swapped(now()); }, Qt::DirectConnection);
-    watchPresents(window);
+    /* Each frame the window draws shows the one it took last */
+    ScreenPresents::of(window)->setWatcher([this] {
+        const quint64 frame = lastTaken();
+        return ScreenPresents::Shown([this, frame](qint64 at) { presented(frame, at); });
+    });
 }
 
 void
@@ -289,11 +294,3 @@ LagMeter::giveUpOn(qint64 at)
         press = 0;
     }
 }
-
-#ifndef Q_OS_MACOS
-void
-LagMeter::watchPresents(QQuickWindow *)
-{
-    /* Only macOS says when a frame reached the screen */
-}
-#endif

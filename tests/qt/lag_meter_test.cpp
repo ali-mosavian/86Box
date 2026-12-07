@@ -18,10 +18,12 @@
 
 #include <QCoreApplication>
 #include <QImage>
+#include <QQuickWindow>
 #include <QRegularExpression>
 #include <QThread>
 
 #include "qt_quick_lagmeter.hpp"
+#include "qt_quick_screenpresents.hpp"
 
 namespace {
 
@@ -63,6 +65,20 @@ TEST(LagMeter, CountsEachFrameOnceAndLeavesOutFramesNeverDrawn)
     EXPECT_TRUE(line.contains("frames made 2 drawn 1")) << qPrintable(line);
     EXPECT_TRUE(line.contains("to swap ms avg 4.0 p50 4.0 p95 4.0 max 4.0")) << qPrintable(line);
     EXPECT_TRUE(line.contains("to screen ms avg 10.0 p50 10.0 p95 10.0 max 10.0")) << qPrintable(line);
+}
+
+/* The window's presents tell when each frame reached the screen, as a Metal
+   drawable does on macOS */
+TEST(LagMeter, TimesFramesToTheScreenByTheWindowsPresents)
+{
+    LagMeter     meter;
+    QQuickWindow window;
+    meter.watchWindow(&window);
+    meter.published(1, 1 * ms, dark);
+    meter.taken(1, 3 * ms);
+    ScreenPresents::of(&window)->drawing()(12 * ms);
+    const QString line = meter.report(20 * ms);
+    EXPECT_TRUE(line.contains("to screen ms avg 11.0")) << qPrintable(line);
 }
 
 /* A window drawing a frame it drew already shows as more swaps than frames */

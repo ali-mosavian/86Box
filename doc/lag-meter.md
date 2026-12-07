@@ -38,8 +38,8 @@ Times are in milliseconds: average, median (p50), 95th percentile and maximum.
 - The emulator calls `input_press_hook` when a key goes down or a mouse button is newly pressed, whichever UI path
   sent it.
 - Frames are numbered as the emulator publishes them. The window reports the number it draws and each swap. On macOS,
-  each Metal drawable of the watched window adds a handler that reports when it was presented; this wraps the layer's
-  `nextDrawable`, and only while the switch is on.
+  each Metal drawable of the watched window reports when it was presented, through the hook on the layer's
+  `nextDrawable` that a window drawing at once also paces its frames by.
 - Another thread sends the window's thread an event every 5 ms; how long each waits there is how long input waits
   before the emulator gets it.
 - A press is answered by the first frame that differs from the frame shown at the press at its middle and four points

@@ -23,6 +23,7 @@
 #include "qt_quick_guestinput.hpp"
 #include "qt_quick_guestscreen.hpp"
 #include "qt_quick_screenfit.hpp"
+#include "qt_quick_screenpresents.hpp"
 
 #include <QCoreApplication>
 #include <QKeyEvent>
@@ -357,6 +358,26 @@ TEST_F(GuestScreenTest, SendsTheWindowsUpdateForANewFrameAtOnceWhenAsked)
     EXPECT_FALSE(window.handle()->hasPendingUpdateRequest());
     settle();
     EXPECT_EQ(QColor(shot.pixel(200, 150)), QColor(Qt::blue));
+}
+
+/* With VSync off, a busy Mac's display showed a Metal window's frames in
+   order at each refresh, three or four deep: about 72 ms from the emulator
+   to the screen. A screen drawn at once waits for the last frame to reach
+   the screen, then draws the newest. */
+TEST_F(GuestScreenTest, WaitsForTheScreenToCatchUpBeforeDrawingAtOnceAgain)
+{
+    UpdateRequests requests(&window);
+    screen->setDrawsAtOnce(true);
+    const ScreenPresents::Shown onItsWay = ScreenPresents::of(&window)->drawing();
+    frames.draw({ 200, 100 }, qRgb(0, 0, 255));
+    QCoreApplication::sendPostedEvents();
+    /* Left to the window's next update, unless the screen catches up first */
+    EXPECT_EQ(requests.count, 0);
+    EXPECT_TRUE(window.handle()->hasPendingUpdateRequest());
+    onItsWay(5000);
+    QCoreApplication::sendPostedEvents();
+    EXPECT_EQ(requests.count, 1);
+    EXPECT_FALSE(window.handle()->hasPendingUpdateRequest());
 }
 
 TEST_F(GuestScreenTest, LeavesANewFrameToTheWindowsNextUpdateOtherwise)

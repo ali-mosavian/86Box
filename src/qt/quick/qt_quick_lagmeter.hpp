@@ -55,8 +55,9 @@ public:
     /* The monitor whose frames it times */
     void watch(const FrameSource *source);
     bool watches(const FrameSource *source) const;
-    /* The window showing them: its swaps and, where the system tells, when
-       its frames reach the screen */
+    /* The window showing them, on its thread: its swaps and, where the
+       system tells (qt_quick_screenpresents), when its frames reach the
+       screen */
     void watchWindow(QQuickWindow *window);
 
     /* A key or mouse button press reached the guest: the first frame since
@@ -98,8 +99,6 @@ private:
 
     Frame *find(quint64 number);
     void   giveUpOn(qint64 at);
-    /* Hooks the system's present times for the window, where it has them */
-    static void watchPresents(QQuickWindow *window);
 
     mutable std::mutex    lock;
     const FrameSource    *source        = nullptr;

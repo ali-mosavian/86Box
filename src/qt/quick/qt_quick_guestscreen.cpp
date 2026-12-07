@@ -26,6 +26,7 @@
 
 #include "qt_quick_lagmeter.hpp"
 #include "qt_quick_screenpipeline.hpp"
+#include "qt_quick_screenpresents.hpp"
 #include "qt_quick_windowupdate.hpp"
 
 namespace {
@@ -93,6 +94,34 @@ GuestScreen::showFrame()
 {
     pace.shown(clock.elapsed());
     update();
+    if (LagMeter *meter = LagMeter::active(); meter && window() && meter->watches(frames))
+        meter->watchWindow(window());
+    /* While the screen has yet to show the last frame, this one waits for
+       the window's own update, or for the screen to catch up if it is
+       sooner: drawn at once, frames would queue for the screen */
+    if (atOnce && !screenBehind())
+        WindowUpdate::sendNow(window());
+}
+
+bool
+GuestScreen::screenBehind()
+{
+    QQuickWindow *shownIn = window();
+    if (!shownIn)
+        return false;
+    if (!presents || (presents->parent() != shownIn)) {
+        if (presents)
+            disconnect(presents, nullptr, this, nullptr);
+        presents = ScreenPresents::of(shownIn);
+        connect(presents, &ScreenPresents::caughtUp, this, &GuestScreen::screenCaughtUp);
+    }
+    return presents->behind();
+}
+
+void
+GuestScreen::screenCaughtUp()
+{
+    /* Draws the frame that waited, if one did */
     if (atOnce)
         WindowUpdate::sendNow(window());
 }
@@ -253,10 +282,8 @@ GuestScreen::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
     node->pipeline->prepare(window(), fresh ? frame : QImage(), target, smooth());
     if (fresh) {
         node->shown = frame.cacheKey();
-        if (LagMeter *meter = LagMeter::active(); meter && meter->watches(frames)) {
+        if (LagMeter *meter = LagMeter::active(); meter && meter->watches(frames))
             meter->taken(number, LagMeter::now());
-            meter->watchWindow(window());
-        }
     }
     const QHash<QString, QString> problems = node->pipeline->takeProblems();
     if (!problems.isEmpty()) {
