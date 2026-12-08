@@ -1022,5 +1022,13 @@ ati_ov0_format(const ati_ov0_t *ov0)
 {
     return (ov0->active[ATI_OV0_REG(ATI_OV0_SCALE_CNTL)] & ATI_OV0_SURFACE_FORMAT) >> ATI_OV0_FORMAT_SHIFT;
 }
+/* OV0_FLIP (the Radeon's OV0_SURFACE_IS_FREE), the level WAIT_UNTIL's
+   overlay flip wait holds the engine on while it is low; the chip's
+   flip_high callback tells it the level went high. */
+static inline int
+ati_ov0_surface_free(const ati_ov0_t *ov0)
+{
+    return !ov0->flip_low;
+}
 
 #endif /*VIDEO_ATI_H*/

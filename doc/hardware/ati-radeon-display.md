@@ -902,7 +902,8 @@ Model rules (vid_ati_ov0.c, from the guide and the drivers' sequences):
 - A change of OV0_AUTO_FLIP_CNTRL.SOFT_EOF_TOGGLE submits a flip: at the next unlocked vertical blank the scaler takes
   SOFT_BUF_NUM, SOFT_BUF_ODD and SOFT_REPEAT_FIELD for the next field and keeps the last three (NEXT, CURR, PREV,
   readable in OV0_SUBMIT_HISTORY [2:0], [10:8], [18:16], each odd flag four bits up).
-- With STALL_GUI_UNTIL_FLIP, the engine's OV0_FLIP wait goes low at unlock and high at the vblank that takes it.
+- With STALL_GUI_UNTIL_FLIP, OV0_SURFACE_IS_FREE goes low at unlock and high at the vblank that takes it; the CP's
+  WAIT_OV0_FLIP holds the stream while it is low ([CP](ati-radeon-cp.md)).
 - The overlay shows while OVERLAY_EN is set, SOFT_RESET is clear and the window has lines.
 
 ### Buffers and formats

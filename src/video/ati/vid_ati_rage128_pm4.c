@@ -2758,7 +2758,7 @@ rage128_pm4_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
                        && (((ev & 2) && atomic_load(&dev->vline_rise_seq) == rise0)
                            || ((ev & 4) && atomic_load(&dev->vline_fall_seq) == fall0)
                            || ((ev & 8) && !atomic_load(&dev->vline_in_window))
-                           || ((ev & 0x800) && atomic_load(&dev->ov0.flip_low))))
+                           || ((ev & 0x800) && !ati_ov0_surface_free(&dev->ov0))))
                     thread_wait_event(dev->cce_flip_event, 1);
                 atomic_store(&dev->cce_flip_stalled, 0);
             }

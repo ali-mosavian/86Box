@@ -72,11 +72,15 @@
  *          releases it); with ENG_DISPLAY_SELECT it is the second
  *          CRTC's, which is not modelled and counts as met. The VLINE
  *          conditions wait on CRTC_GUI_TRIG_VLINE's signal, which the
- *          display shows the stream at each line (radeon_cp_line). The
- *          DMA, overlay and external conditions are not modelled and
- *          count as met. A WAIT_UNTIL the host writes holds the command
- *          FIFO instead of the stream. A read gives 000FDBF1h, as
- *          boards read, not what was written.
+ *          display shows the stream at each line (radeon_cp_line).
+ *          WAIT_OV0_FLIP waits while the overlay's OV0_SURFACE_IS_FREE
+ *          is low, from an unlock with OV0_STALL_GUI_UNTIL_FLIP to the
+ *          vertical blank that takes the fields [1] (the overlay's
+ *          flip_high releases it). The DMA, overlay slice and external
+ *          conditions are not modelled and count as met. A WAIT_UNTIL
+ *          the host writes holds the command FIFO instead of the
+ *          stream. A read gives 000FDBF1h, as boards read, not what was
+ *          written.
  *          Windows XP's Direct3D driver starts each frame's indirect
  *          buffer with WAIT_CRTC_PFLIP after flipping from the ring:
  *          without the wait it clears and draws the buffer on show.
@@ -99,7 +103,7 @@
  *              2-77), RBBM_SOFT_RESET and RBBM_STATUS (pp. 2-78 to
  *              2-79), ISYNC_CNTL (p. 2-80), WAIT_UNTIL (p. 2-82),
  *              CP_RB_CNTL to CP_STAT (pp. 2-126 to 2-134), SCRATCH_REG0
- *              (p. 2-132).
+ *              (p. 2-132), OV0_REG_LOAD_CNTL (p. 2-228).
  *
  *          [2] Linux radeon driver, drivers/gpu/drm/radeon/r100.c
  *              r100_cp_init, r100_cp_load_microcode and (2.6.32)
@@ -172,6 +176,7 @@
 #define WAIT_RE_CRTC_VLINE 0x00000002
 #define WAIT_FE_CRTC_VLINE 0x00000004
 #define WAIT_CRTC_VLINE    0x00000008
+#define WAIT_OV0_FLIP      0x00000800
 #define WAIT_VLINES        0x0000000e
 #define WAIT_2D_IDLE       0x00004000
 #define WAIT_3D_IDLE       0x00008000
@@ -328,8 +333,9 @@ static const struct {
 
 /* The conditions of wait not met yet, all looked at together [1]: the
    first CRTC's pending flip, its VLINE signal on, or rising or falling
-   since the waiter last looked, and the engines' work. An engine
-   condition not met has the engines look again when the work is done.
+   since the waiter last looked; the overlay's OV0_SURFACE_IS_FREE low, a
+   level, not an edge; and the engines' work. An engine condition not
+   met has the engines look again when the work is done.
    ENG_DISPLAY_SELECT's second CRTC is not modelled: its conditions are
    met. */
 uint32_t
@@ -350,6 +356,8 @@ radeon_cp_wait_unmet(radeon_t *dev, uint32_t wait, int *vline)
         unmet |= ((wait & WAIT_FE_CRTC_VLINE) && !(was && !now)) ? WAIT_FE_CRTC_VLINE : 0;
     }
     *vline = now;
+    if ((wait & WAIT_OV0_FLIP) && !ati_ov0_surface_free(&dev->ov0))
+        unmet |= WAIT_OV0_FLIP;
     for (size_t i = 0; i < (sizeof(engine_waits) / sizeof(engine_waits[0])); i++) {
         if ((wait & engine_waits[i].wait) && (busy & engine_waits[i].blocks)) {
             unmet |= wait & engine_waits[i].wait;

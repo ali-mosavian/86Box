@@ -297,7 +297,7 @@ WAIT_UNTIL (M6 RRG pp. 2-82 to 2-83):
 | 8 | WAIT_DMA_VID_IDLE | Video DMA channel idle |
 | 9 | WAIT_DMA_GUI_IDLE | GUI DMA channel idle |
 | 10 | WAIT_CMDFIFO | At least CMDFIFO_ENTRIES entries occupied in the command FIFO, to batch writes |
-| 11 | WAIT_OV0_FLIP | The overlay flip signal |
+| 11 | WAIT_OV0_FLIP | The overlay flip signal: OV0_SURFACE_IS_FREE high, a level ([Display](ati-radeon-display.md)) |
 | 12 | WAIT_OV0_SLICEDONE | The overlay slice-done signal |
 | 14 | WAIT_2D_IDLE | 2D engine and 2D backend idle |
 | 15 | WAIT_3D_IDLE | 3D engine and 3D backend idle |
@@ -812,6 +812,7 @@ The tests are in `tests/video/ati/vid_ati_radeon_test.c` and run as the `ATI.Rad
 | `wait_vline_tests` | WAIT_CRTC_VLINE, WAIT_RE_CRTC_VLINE and WAIT_FE_CRTC_VLINE line by line: the window, INV, a frame's first line, edges only after the write, ENG_DISPLAY_SELECT met |
 | `soft_reset_tests` | SOFT_RESET_CP: nothing runs while it is set, the ring runs when it clears; the reset sequence drops an IB held at a wait, and a new packet runs at once |
 | `cp_wait_tests` | WAIT_CRTC_PFLIP in an IB holds the IB and the ring (RBBM_STATUS 80018140h, CP_STAT C0001800h) until vertical sync takes the flip; a wait with no flip pending, and one on CRTC2, pass at once |
+| `ov0_flip_wait_tests` | WAIT_OV0_FLIP passes with no stall asked for, holds from an unlock with STALL_GUI_UNTIL_FLIP and goes on at the vertical blank |
 | `engine_time_tests` | Engine time and the CP hold: the 129.3 µs fill, RBBM_STATUS 80070140h, the fence landing when the timer fires, the 3D busy bits, 32 bytes a clock on the R100 |
 | `dma_tests` | GUI and video DMA tables, DTAQ_AVAIL 2 and 8, register-space destinations, end-of-table interrupts |
 | `irq_tests` | GEN_INT latching, enables, W1C and SW_INT_SET |
@@ -902,9 +903,12 @@ Environment switches:
   - Without ENG_DISPLAY_SELECT, CRTC1's VLINE conditions hold it on CRTC_GUI_TRIG_VLINE's signal (bit 31), looked at
     as each line starts: WAIT_CRTC_VLINE until it is on, WAIT_RE_CRTC_VLINE and WAIT_FE_CRTC_VLINE until it rises or
     falls after the wait is written. All conditions are looked at together.
+  - WAIT_OV0_FLIP holds it while OV0_SURFACE_IS_FREE is low: from an unlock with STALL_GUI_UNTIL_FLIP to the
+    vertical blank that takes the overlay's fields, which releases it (M6 RRG pp. 2-82, 2-228). Low only after such
+    an unlock, so with none it passes at once.
   - The 2D and 3D idle and idle-clean conditions wait out the engines' time; with no destination caches, idle is
     clean. From the stream they are met, because the CP waits for the engines before every packet.
-  - CRTC2's flip and VLINE, and the DMA, overlay, external, host and FIFO conditions count as met.
+  - CRTC2's flip and VLINE, and the DMA, overlay slice-done, external, host and FIFO conditions count as met.
   - A WAIT_UNTIL the host writes stalls at the command FIFO's bottom.
   - WAIT_UNTIL reads 000FDBF1h, the dumps' value, whatever was written; a wait goes by the written value. The
     RV100's bits 3 and 10, set in some dumps, read 0.

@@ -168,6 +168,7 @@ static const ati_ov0_field_t radeon_ov0_fields[] = {
 };
 
 static void radeon_ov0_update(void *priv);
+static void radeon_ov0_flip_high(void *priv);
 
 static const ati_ov0_chip_t radeon_ov0_chip = {
     .buffered       = radeon_ov0_buffered,
@@ -187,7 +188,7 @@ static const ati_ov0_chip_t radeon_ov0_chip = {
     .packed_p23     = 1,
     .predownscale   = 1,
     .update         = radeon_ov0_update,
-    .flip_high      = NULL,
+    .flip_high      = radeon_ov0_flip_high,
 };
 
 static uint32_t
@@ -236,6 +237,14 @@ radeon_ov0_update(void *priv)
     svga->overlay.xoff      = 0;
     svga->overlay.yoff      = 0;
     svga->overlay.cur_ysize = w.lines;
+}
+
+/* OV0_SURFACE_IS_FREE went high: a CP stream WAIT_OV0_FLIP held goes
+   on. */
+static void
+radeon_ov0_flip_high(void *priv)
+{
+    radeon_cp_wait_check((radeon_t *) priv);
 }
 
 /* ------------------------------------------------------------------ */

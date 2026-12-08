@@ -3494,6 +3494,30 @@ cp_wait_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* WAIT_UNTIL's WAIT_OV0_FLIP waits while the overlay's
+   OV0_SURFACE_IS_FREE is low: from an unlock with
+   OV0_STALL_GUI_UNTIL_FLIP set under the lock to the vertical blank that
+   takes the fields. It is a level: high, nothing waits (M6 RRG pp. 2-82,
+   2-228). */
+static void
+ov0_flip_wait_tests(void)
+{
+    open_decoded(NULL);
+    harness_ram_alloc();
+    cp_setup();
+    wr(RADEON_CP_CSQ_CNTL, CP_ON);
+    cp_wait_scratch(0, 0x800, 0x40);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0x40);
+    wr(OV0_REG_LOAD_CNTL, 5);
+    wr(0x0470, 0x240);
+    wr(OV0_REG_LOAD_CNTL, 4);
+    cp_wait_scratch(4, 0x800, 0x41);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0x40 && rd(RADEON_RBBM_STATUS) == 0x80018140);
+    dev->svga.vblank_start(&dev->svga);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0x41 && rd(RADEON_CP_RB_RPTR) == 8);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The 2D engine as Catalyst 6.2 drives it on Windows 98, through CP
    packets: the desktop is a macro-tiled 8 bpp surface, 768 bytes a line
    at E0118000h, in DEFAULT_PITCH_OFFSET, and the default scissor is
@@ -7633,6 +7657,7 @@ main(void)
     soft_reset_tests();
     wait_vline_tests();
     cp_wait_tests();
+    ov0_flip_wait_tests();
     twod_tests();
     gart_tiled_tests();
     overlap_blit_tests();
