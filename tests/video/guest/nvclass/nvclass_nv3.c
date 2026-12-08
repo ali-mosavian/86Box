@@ -1203,9 +1203,11 @@ static void c_itm(nvc *n, u32 fmt)
 }
 
 /* Plane mask: a rectangle through a plane stage (16h) in the order of the ROP and blend stages' inputs: an image
-   solid (17h) holding the mask 204h, the surface as destination 208h, the rectangle as source 20Ch; the rectangle
-   writes the mask's bits only. Both RMs keep the stage, set CTX_SWITCH bit 14 on the rectangle and load the mask
-   into a chroma object (03h); no NVIDIA driver draws through a plane stage.
+   solid (17h) holding the mask 204h, the surface as destination 208h, the rectangle as source 20Ch. Both RMs keep
+   the stage, set CTX_SWITCH bit 14 on the rectangle and load the mask into a chroma object (03h); no NVIDIA driver
+   draws through a plane stage. The rectangle writes every plane: NV3 has no plane mask in its ROP, and envytools'
+   hwtest runs it with CTX_SWITCH bit 14 random and expects every plane written (nv03_pgraph_rop); PLANE is NV1's.
+   The rectangle's colour is neither key, so the chroma test passes it.
 
    An image solid keeps one value (object +840) for both roles. Its 304h goes to CHROMA: mthdStaticImage loads it
    as the colour key (grLoadColorKey) and resends 304h to its 03h object. grLoadPlaneMask writes PLANE (400628h)
@@ -1251,8 +1253,8 @@ static void c_plane(nvc *n, int saved)
     m(n, o, 0x404, xy16(30, 17));
     for (y = 3; y < 20; y++)
         for (x = 4; x < 34; x++)
-            nvc_ref_raw(&t, (int) x, (int) y, (t.ref[y * t.w + x] & 0xFF00FF00u) | 0x00F800F8u);
-    t.note = "mask 00FF00FFh: red and blue written, green kept";
+            nvc_ref_raw(&t, (int) x, (int) y, 0x00F8F8F8u);
+    t.note = "mask 00FF00FFh: every plane written (envytools hwtest, nv03_pgraph_rop)";
     nv3_sync(n, "draw");
     end_case(n, &t);
 }

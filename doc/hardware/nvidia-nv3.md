@@ -383,7 +383,7 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   envytools has `PLANE` on NV1 only, and its hwtest runs NV3's ROP with
   `CTX_SWITCH` bit 14 random and expects every plane written
   (`nv03_pgraph_rop`); bit 14 only matters to ROP `AAh` above. So the
-  `16-plane` class cases' masked pixels are NV1's rule, not NV3's.
+  `16-plane` class cases expect every plane written.
 - Switches: as in the [NV15 reference](nvidia-nv15.md#verify), with
   `NV3_TRACE` and `NV3_VRAM_DUMP` the old names of `NV4_TRACE` and
   `NV_VRAM_DUMP`. The trace logs each method PGRAPH takes with its class
