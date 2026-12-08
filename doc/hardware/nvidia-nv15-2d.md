@@ -1494,8 +1494,8 @@ where no NV15 measurement exists.
 - NV1's beta class (`12h`) is on the GeForce2 GTS's list too, as on the TNT
   and NV10. nouveau's DDX (Debian 6 and 7) creates it and sets `BETA_1D31`
   (`300h` = `7F800000h`); without it that method stayed in CACHE1
-  (`NV4_TRACE=errors`: BLOCKED `class=12 method=0300`) and X stopped. Its
-  factor is stored, not used (as on NV4).
+  (`NV4_TRACE=errors`: BLOCKED `class=12 method=0300`) and X stopped.
+  BLEND_AND weighs by its factor (as on NV4).
 - NV5's scaled image from memory (class `63h`) is `77h` with `89h`'s colour
   conversion (`02FCh`), on the GeForce2 GTS as on NV10. NVIDIA's Linux 71.86
   creates it and sets the conversion first; refused there (`NV4_TRACE=errors`:

@@ -238,7 +238,7 @@ window in `102h`, `104h` and `106h`, as in its packed modes.
 - NV1's beta class (`12h`) is on the GeForce 256's class list, as on the TNT:
   Linux 3.2's NV10 PGRAPH code registers it ("beta1"), and the Debian 7 DDX
   creates it and sets `BETA_1D31` (`300h` = `7F800000h`). Without it that
-  method stayed in CACHE1 and X stopped. Its factor is stored, not used (as on
+  method stayed in CACHE1 and X stopped. BLEND_AND weighs by its factor (as on
   NV4).
 - A method of a class the GeForce 256 does not have raises PGRAPH's ERROR
   interrupt with `NSOURCE` ILLEGAL_MTHD and is taken

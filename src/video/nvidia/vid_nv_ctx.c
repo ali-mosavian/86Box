@@ -655,7 +655,7 @@ NV4_OP_CLASS(nv4_op_srccopy_class, NV3_OP_SRCCOPY_CLASS);
 NV4_OP_CLASS(nv4_op_srccopy_premult_class, NV4_OP_SRCCOPY_PREMULT_CLASS);
 NV4_OP_CLASS(nv4_op_blend_premult_class, NV4_OP_BLEND_PREMULT_CLASS);
 
-/* NV1's beta class, which the TNT still takes: BETA_1D31 at 300h, the factor of BLEND_AND (not modelled). */
+/* NV1's beta class, which the TNT still takes: BETA_1D31 at 300h, the factor BLEND_AND weighs by. */
 const nv_class_t nv1_ctx_beta_class = {
     .id       = NV1_BETA_CLASS,
     .rules    = NV_CLASS_NOTIFY_DMA,
