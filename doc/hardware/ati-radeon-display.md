@@ -889,7 +889,7 @@ eight-entry one. The DDX's GAMMA_SEL mask is 60h, but it writes the 3-bit index 
 | 1 | OV0_VBLANK_DURING_LOCK | R | A vertical blank passed while locked |
 | 2 | OV0_STALL_GUI_UNTIL_FLIP | RW | Stall the GUI engine until the flip is taken |
 | 3 | OV0_LOCK_READBACK | R | The lock has taken effect |
-| 4 | OV0_FLIP_READBACK | R | 0 from a toggle write until the flip is taken (R100 addition) |
+| 4 | OV0_FLIP_READBACK | R | 0 after reset and from a toggle write until the flip is taken (R100 addition) |
 
 Model rules (vid_ati_ov0.c, from the guide and the drivers' sequences):
 
@@ -1340,6 +1340,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `display_fifo_tests` | GRPH_BUFFER_CNTL's reset and its hardwired bits |
 | `overlay_tests` | OV0 resets, the 7189 lock and flip sequence, its LIN_TRANS, the window delay, graphics keys at 8 and 16 bpp, the RV100's S3.8 coefficients |
 | `overlay_gamma_tests` (called from `overlay_tests`) | The 7189 gamma 1.1 segments through the overlay |
+| `overlay_flip_readback_tests` | OV0_FLIP_READBACK 0 after reset |
 | `irq_tests` | GEN_INT_CNTL and GEN_INT_STATUS as Linux drives them |
 | `trace_tests` | BOX_VIDEO_TRACE lines for MMIO, PLL and VGA accesses, and unclaimed registers |
 

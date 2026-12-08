@@ -416,8 +416,9 @@ ati_ov0_reset(ati_ov0_t *ov0)
     atomic_store_explicit(&ov0->vblank_seq, 0, memory_order_relaxed);
     atomic_store_explicit(&ov0->pending, 0, memory_order_relaxed);
     atomic_store(&ov0->flip_low, 0);
-    /* No flip is waiting: OV0_FLIP_READBACK reads taken. */
-    ov0->flip_taken = 1;
+    /* No flip has occurred since the reset: the Radeon's
+       OV0_FLIP_READBACK reads 0 (M6 RRG: OV0_REG_LOAD_CNTL, p. 2-228). */
+    ov0->flip_taken = 0;
     ov0_update(ov0);
 }
 

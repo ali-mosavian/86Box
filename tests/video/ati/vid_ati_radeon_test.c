@@ -2302,6 +2302,16 @@ overlay_tests(void)
     overlay_gamma_tests();
 }
 
+/* OV0_FLIP_READBACK reads 0 after reset: no flip has occurred yet (M6
+   RRG p. 2-228). */
+static void
+overlay_flip_readback_tests(void)
+{
+    open_decoded_card(&ati_radeon7200_agp_device, NULL);
+    CHECK(rd(OV0_REG_LOAD_CNTL) == 0);
+    ati_radeon7200_agp_device.close(dev);
+}
+
 /* The memory controller as the video BIOS's memory init waits for it,
    powered up and idle, and CONFIG_MEMSIZE as POST leaves it: 0 until the
    BIOS writes the size's high word. */
@@ -7426,6 +7436,7 @@ main(void)
     display_fifo_tests();
     crtc_reset_tests();
     overlay_tests();
+    overlay_flip_readback_tests();
     irq_tests();
     address_space_tests();
     master_abort_tests();
