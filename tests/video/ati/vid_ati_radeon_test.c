@@ -2810,6 +2810,59 @@ threed_three_units_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* All three blend stages. As both of ATI's drivers fold three Direct3D
+   stages (MSTAGE probe traces): stage 0 T0 * diffuse + T1, stage 1 T2 *
+   current with T1's alpha, a texture two stages read, on the register
+   combiners; then a third stage adding its TFACTOR, which no other stage
+   reads. On combine units, two textures' and the colour unit: three
+   stages a texel or none each, TFACTORs of two values; of three, the
+   register combiners. T0 is grey, T1 (20h, 0, 10h), T2 (80h, FFh, 40h),
+   the diffuse colour white. */
+static void
+threed_three_stages_tests(void)
+{
+    const float    off[1] = { 0.0f };
+    gfx3d_state_t *st;
+
+    threed_open();
+    st = &dev->r3d.state;
+    plain_texture(0, R3D_TEX, 0xff808080);
+    plain_texture(1, R3D_TEX + 0x1000, 0xff200010);
+    plain_texture(2, R3D_TEX + 0x2000, 0xff80ff40);
+    for (unsigned s = 0; s < 3; s++)
+        wr(R3D_PP_TFACTOR(s), 0x80080000);
+    wr(R3D_PP_CNTL, 0x00007070);
+    wr(R3D_PP_TXCBLEND(0), 0x0080308a); /* T0 * diffuse + T1 */
+    wr(R3D_PP_TXABLEND(0), 0x00800025);
+    wr(R3D_PP_TXCBLEND(1), 0x0080004e); /* T2 * current */
+    wr(R3D_PP_TXABLEND(1), 0x00810006); /* T1's alpha */
+    wr(R3D_PP_TXCBLEND(2), 0x00800800); /* current */
+    wr(R3D_PP_TXABLEND(2), 0x00810001);
+    d3d_textured_quad(16.0f, 1, off, 1.0f);
+    CHECK(!st->combine && st->register_combine && near565(px(8, 8), 0x50, 0x80, 0x24));
+    wr(R3D_PP_TFACTOR(2), 0x00102030);
+    wr(R3D_PP_TXCBLEND(2), 0x00812002); /* current * 1 + TFACTOR */
+    d3d_textured_quad(16.0f, 1, off, 1.0f);
+    CHECK(st->register_combine && near565(px(8, 8), 0x60, 0xa0, 0x54));
+
+    wr(R3D_PP_TXCBLEND(0), 0x0080008a); /* T0 * diffuse */
+    wr(R3D_PP_TXCBLEND(1), 0x00800182); /* current * T1 */
+    wr(R3D_PP_TXABLEND(1), 0x00800061);
+    d3d_textured_quad(16.0f, 1, off, 1.0f);
+    CHECK(st->combine && !st->register_combine && near565(px(8, 8), 0x20, 0x20, 0x38));
+    wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_TEX_ENABLE(1) | PP_BLEND_ENABLE(0) | PP_BLEND_ENABLE(1) | PP_BLEND_ENABLE(2));
+    wr(R3D_PP_TFACTOR(1), 0x80808080);
+    wr(R3D_PP_TXCBLEND(1), 0x00800102); /* current * TFACTOR */
+    wr(R3D_PP_TXABLEND(1), 0x00810001);
+    d3d_textured_quad(16.0f, 1, off, 1.0f);
+    CHECK(st->combine && !st->register_combine && near565(px(8, 8), 0x50, 0x60, 0x70));
+    wr(R3D_PP_TFACTOR(0), 0x00080808);
+    wr(R3D_PP_TXCBLEND(0), 0x0081200a); /* T0 * 1 + TFACTOR */
+    d3d_textured_quad(16.0f, 1, off, 1.0f);
+    CHECK(!st->combine && st->register_combine && near565(px(8, 8), 0x54, 0x64, 0x74));
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* Texel (u, v) of a 64x64 RGB565 texture in rows (128 bytes a row) at
    BUS_TEX in the GART's window, its two pages apart in system memory. */
 static void
@@ -4052,6 +4105,7 @@ main(void)
     threed_bus_texture_tests();
     threed_bump_tests();
     threed_three_units_tests();
+    threed_three_stages_tests();
     threed_mixed_level_tests();
     threed_dxt_tiled_tests();
     threed_padded_level_tests();

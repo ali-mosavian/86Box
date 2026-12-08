@@ -15,8 +15,7 @@
  *          argument complemented by COMP_ARG, scaled by SCALE [1].
  *          CURRENT is the stage before's output, the diffuse colour in
  *          the first; TFACTOR the stage's own. PP_CNTL's SPECULAR adds
- *          the specular colour after them. gfx3d draws the first two
- *          stages enabled: a third is not drawn.
+ *          the specular colour after them.
  *
  *          Stages that gfx3d's combine units can take run on them, which
  *          the span compiler draws: each stage in turn on a unit, the
@@ -24,14 +23,15 @@
  *          reading the unit before's output; a stage that reads a
  *          texture on the texture stage of that texture, the textures
  *          reordered so, and a stage reading two, but not CURRENT, after
- *          a unit passing the second's texel on. ADD and ADDSIGNED are
- *          a * c + d, BLEND (b - a) * c + a. The others, those with
- *          SUBTRACT or DOT3, a specular argument, a texture two units
- *          read and more units than gfx3d has, become register combiner
- *          stages writing SPARE0, the final stage passing it on, which
- *          only the interpreter draws. The textures they read take the
- *          first slots, as the register combiner reads two; a third
- *          they read reads zero.
+ *          a unit passing the second's texel on; TFACTOR the combine
+ *          constant that holds the stage's, two of them. ADD and
+ *          ADDSIGNED are a * c + d, BLEND (b - a) * c + a. The others,
+ *          those with SUBTRACT or DOT3, a specular argument, a texture
+ *          two units read, more units than gfx3d has and TFACTORs of
+ *          three values, become register combiner stages writing
+ *          SPARE0, each with its TFACTOR as its constant, the final stage
+ *          passing it on, which only the interpreter draws. The textures
+ *          they read take the first slots, in their units' order.
  *
  *          Relevant literature:
  *
@@ -56,7 +56,7 @@
 #include <86box/vid_svga.h>
 #include "vid_ati_radeon_3d.h"
 
-#define STAGES GFX3D_RC_STAGES /* the blend stages drawn, the first enabled, on either model */
+_Static_assert((R3D_UNITS <= GFX3D_RC_STAGES) && (R3D_UNITS <= GFX3D_RC_CONSTANTS), "the register combiners take every blend stage");
 
 /* A stage's operations [1]. */
 #define OP_ADD       0
@@ -121,15 +121,14 @@ arg_source(unsigned code, int alpha_half, int *alpha)
     return (src < ARG_PAST) ? src : ARG_ZERO;
 }
 
-/* The blend stages PP_CNTL enables, the first drawn of them, in order;
-   how many. */
+/* The blend stages PP_CNTL enables, in order; how many. */
 static unsigned
-enabled_stages(const radeon_t *dev, unsigned stage[STAGES])
+enabled_stages(const radeon_t *dev, unsigned stage[R3D_UNITS])
 {
     const uint32_t pp = reg(dev, R3D_PP_CNTL);
     unsigned       n  = 0;
 
-    for (unsigned s = 0; (s < R3D_UNITS) && (n < STAGES); s++)
+    for (unsigned s = 0; s < R3D_UNITS; s++)
         if (pp & PP_BLEND_ENABLE(s))
             stage[n++] = s;
     return n;
@@ -150,32 +149,67 @@ typedef struct chain_t {
 
 /* How stage k of the stages reads its arguments on the chain's next
    unit: the texture units whose texel it reads, and whose texel the unit
-   before it passes on, -1 none. */
+   before it passes on, -1 none; the constant its TFACTOR is. */
 typedef struct unit_reads_t {
-    unsigned k;
-    int      color_unit;
-    int      texel;
-    int      passed;
+    unsigned       k;
+    int            color_unit;
+    int            texel;
+    int            passed;
+    gfx3d_source_t factor;
 } unit_reads_t;
 
+/* The combiner's constants, COLOR0 and COLOR1, as the stages' TFACTORs
+   take them: one a value. */
+typedef struct constants_t {
+    uint32_t value[2];
+    unsigned n;
+} constants_t;
+
 /* The texture units a stage's half reads that gfx3d has a texture of, as
-   a mask; whether it reads CURRENT. */
+   a mask. */
 static unsigned
-half_reads(const half_t *h, int alpha_half, const int8_t *slot, int *current)
+half_reads(const half_t *h, int alpha_half, const int8_t *slot)
 {
     unsigned mask = 0;
 
     for (unsigned i = 0; i < 3; i++) {
         int            alpha;
-        const unsigned src = arg_source(h->arg[i], alpha_half, &alpha);
-        const unsigned u   = src - ARG_T0;
+        const unsigned u = arg_source(h->arg[i], alpha_half, &alpha) - ARG_T0;
 
-        if (src == ARG_CURRENT)
-            *current = 1;
-        else if ((src >= ARG_T0) && (u < R3D_UNITS) && (slot[u] >= 0))
+        if ((u < R3D_UNITS) && (slot[u] >= 0))
             mask |= 1u << u;
     }
     return mask;
+}
+
+/* Whether a stage's colour or alpha half reads src. */
+static int
+stage_reads(const half_t *rgb, const half_t *alpha, unsigned src)
+{
+    for (unsigned i = 0; i < 3; i++) {
+        int a;
+
+        if ((arg_source(rgb->arg[i], 0, &a) == src) || (arg_source(alpha->arg[i], 1, &a) == src))
+            return 1;
+    }
+    return 0;
+}
+
+/* The constant that holds value, the next one for a value none holds; 0
+   when both hold others. */
+static int
+constant_of(constants_t *c, uint32_t value, gfx3d_source_t *source)
+{
+    unsigned i = 0;
+
+    while ((i < c->n) && (c->value[i] != value))
+        i++;
+    if (i == 2)
+        return 0;
+    if (i == c->n)
+        c->value[c->n++] = value;
+    *source = i ? GFX3D_SOURCE_COLOR1 : GFX3D_SOURCE_COLOR0;
+    return 1;
 }
 
 /* The output of the unit before the one r reads for: the next texture
@@ -187,8 +221,8 @@ before(const unit_reads_t *r)
 }
 
 /* An argument as a combine operand: current the diffuse colour in the
-   first stage, then the unit before's output; TFACTOR the stage's
-   constant, COLOR0 or COLOR1; texture unit u the unit's own texel or the
+   first stage, then the unit before's output; TFACTOR the constant that
+   holds the stage's; texture unit u the unit's own texel or the
    one the unit before passes on, zero for one gfx3d has no texture of
    (slot[u] -1). 0 for an argument the units cannot read: specular, or
    a texture neither. */
@@ -212,7 +246,7 @@ operand_of(unsigned code, int alpha_half, int comp, const int8_t *slot, const un
             o->source = GFX3D_SOURCE_ITERATED;
             return 1;
         case ARG_TFACTOR:
-            o->source = r->k ? GFX3D_SOURCE_COLOR1 : GFX3D_SOURCE_COLOR0;
+            o->source = r->factor;
             return 1;
         case ARG_SPECULAR:
             return 0;
@@ -290,18 +324,18 @@ append(chain_t *ch, const gfx3d_unit_t *unit, int texel)
     return 1;
 }
 
-/* Stage k on the chain's next unit: its own texel the first texture it
-   reads; a second, unless it reads CURRENT past the first stage, passed
-   on by a unit of its own before it. 0 when the units cannot take it. */
+/* Stage k on the chain's next unit, its TFACTOR the constant factor: its
+   own texel the first texture it reads; a second, unless it reads
+   CURRENT past the first stage, passed on by a unit of its own before
+   it. 0 when the units cannot take it. */
 static int
-append_stage(chain_t *ch, const half_t *rgb, const half_t *alpha, unsigned k, const int8_t *slot)
+append_stage(chain_t *ch, const half_t *rgb, const half_t *alpha, unsigned k, gfx3d_source_t factor, const int8_t *slot)
 {
-    int          current = 0;
-    unsigned     mask    = half_reads(rgb, 0, slot, &current) | half_reads(alpha, 1, slot, &current);
-    unit_reads_t r       = { k, 0, -1, -1 };
+    const int    current = (k > 0) && stage_reads(rgb, alpha, ARG_CURRENT);
+    unsigned     mask    = half_reads(rgb, 0, slot) | half_reads(alpha, 1, slot);
+    unit_reads_t r       = { k, 0, -1, -1, factor };
     gfx3d_unit_t unit;
 
-    current &= k > 0;
     for (unsigned u = R3D_UNITS; u-- > 0;)
         if ((mask & (1u << u)) && (mask & ~(1u << u))) { /* the last of two or more */
             if (current || (r.passed >= 0))
@@ -365,16 +399,23 @@ static int
 combine_units(const radeon_t *dev, gfx3d_state_t *st, int8_t *slot)
 {
     const unsigned    t = st->textures;
-    unsigned          stage[STAGES];
-    const unsigned    n  = enabled_stages(dev, stage);
-    chain_t           ch = { .textures = t };
-    gfx3d_combiner_t *c  = &st->combiner;
+    unsigned          stage[R3D_UNITS];
+    const unsigned    n         = enabled_stages(dev, stage);
+    chain_t           ch        = { .textures = t };
+    constants_t       constants = {
+        { 0, 0 },
+        0
+    };
+    gfx3d_combiner_t *c = &st->combiner;
 
     for (unsigned k = 0; k < n; k++) {
-        const half_t rgb   = half_of(reg(dev, R3D_PP_TXCBLEND(stage[k])), 0);
-        const half_t alpha = half_of(reg(dev, R3D_PP_TXABLEND(stage[k])), 1);
+        const half_t   rgb    = half_of(reg(dev, R3D_PP_TXCBLEND(stage[k])), 0);
+        const half_t   alpha  = half_of(reg(dev, R3D_PP_TXABLEND(stage[k])), 1);
+        gfx3d_source_t factor = GFX3D_SOURCE_COLOR0;
 
-        if (!append_stage(&ch, &rgb, &alpha, k, slot))
+        if (stage_reads(&rgb, &alpha, ARG_TFACTOR) && !constant_of(&constants, reg(dev, R3D_PP_TFACTOR(stage[k])), &factor))
+            return 0;
+        if (!append_stage(&ch, &rgb, &alpha, k, factor, slot))
             return 0;
     }
     reorder(st, slot, &ch);
@@ -395,8 +436,8 @@ combine_units(const radeon_t *dev, gfx3d_state_t *st, int8_t *slot)
         c->color.rgb   = pass(ch.n ? GFX3D_SOURCE_TEXTURE : GFX3D_SOURCE_ITERATED);
         c->color.alpha = c->color.rgb;
     }
-    c->color0 = n ? reg(dev, R3D_PP_TFACTOR(stage[0])) : 0;
-    c->color1 = (n > 1) ? reg(dev, R3D_PP_TFACTOR(stage[1])) : 0;
+    c->color0 = constants.value[0];
+    c->color1 = constants.value[1];
     /* fog colour + (colour - fog colour) * fog */
     c->fog.rgb          = pass(GFX3D_SOURCE_COLOR);
     c->fog.rgb.b.source = GFX3D_SOURCE_FOG_COLOR;
@@ -430,25 +471,26 @@ expanded(gfx3d_rc_input_t in)
     return in;
 }
 
-/* The textures gfx3d's register combiner reads: slots 0 and 1. */
-#define RC_TEXTURES 2
+/* What texture slot s and stage k's constant are on the register
+   combiners. */
+static const uint8_t rc_texture[GFX3D_MAX_TEXTURES] = { GFX3D_RC_TEXTURE0, GFX3D_RC_TEXTURE1, GFX3D_RC_TEXTURE2 };
+static const uint8_t rc_constant[R3D_UNITS]         = { GFX3D_RC_CONSTANT0, GFX3D_RC_CONSTANT1, GFX3D_RC_CONSTANT2 };
 
 /* The textures the stages read on the first slots, in their units'
    order, so the register combiner reads them; the others after. */
 static void
 rc_reorder(const radeon_t *dev, gfx3d_state_t *st, int8_t *slot)
 {
-    unsigned stage[STAGES];
+    unsigned stage[R3D_UNITS];
     unsigned mask          = 0;
     int      to[R3D_UNITS] = { -1, -1, -1 };
     int      next          = 0;
-    int      current       = 0;
 
     for (unsigned k = 0, n = enabled_stages(dev, stage); k < n; k++) {
         const half_t rgb   = half_of(reg(dev, R3D_PP_TXCBLEND(stage[k])), 0);
         const half_t alpha = half_of(reg(dev, R3D_PP_TXABLEND(stage[k])), 1);
 
-        mask |= half_reads(&rgb, 0, slot, &current) | half_reads(&alpha, 1, slot, &current);
+        mask |= half_reads(&rgb, 0, slot) | half_reads(&alpha, 1, slot);
     }
     for (unsigned u = 0; u < R3D_UNITS; u++)
         if (mask & (1u << u))
@@ -458,8 +500,7 @@ rc_reorder(const radeon_t *dev, gfx3d_state_t *st, int8_t *slot)
 
 /* An argument of general stage k as a register combiner input: CURRENT
    the diffuse colour in stage 0, SPARE0 after it; TFACTOR the stage's
-   constant; texture unit u the gfx3d texture slot[u], none for -1 or
-   past the register combiner's RC_TEXTURES. */
+   constant; texture unit u the gfx3d texture slot[u], none for -1. */
 static gfx3d_rc_input_t
 rc_input(unsigned code, int alpha_half, int comp, unsigned k, const int8_t *slot)
 {
@@ -480,11 +521,11 @@ rc_input(unsigned code, int alpha_half, int comp, unsigned k, const int8_t *slot
             in.reg = GFX3D_RC_SECONDARY;
             break;
         case ARG_TFACTOR:
-            in.reg = k ? GFX3D_RC_CONSTANT1 : GFX3D_RC_CONSTANT0;
+            in.reg = rc_constant[k];
             break;
         default:
-            if (((src - ARG_T0) < R3D_UNITS) && (slot[src - ARG_T0] >= 0) && (slot[src - ARG_T0] < RC_TEXTURES))
-                in.reg = slot[src - ARG_T0] ? GFX3D_RC_TEXTURE1 : GFX3D_RC_TEXTURE0;
+            if (((src - ARG_T0) < R3D_UNITS) && (slot[src - ARG_T0] >= 0))
+                in.reg = rc_texture[slot[src - ARG_T0]];
             break;
     }
     return in;
@@ -536,7 +577,7 @@ register_combiners(const radeon_t *dev, gfx3d_state_t *st, const int8_t *slot)
 {
     gfx3d_register_combiner_t *rc  = &st->register_combiner;
     gfx3d_rc_input_t           out = { GFX3D_RC_PRIMARY, 0, GFX3D_RC_UNSIGNED_IDENTITY };
-    unsigned                   stage[STAGES];
+    unsigned                   stage[R3D_UNITS];
     const unsigned             n = enabled_stages(dev, stage);
 
     st->register_combine = 1;
