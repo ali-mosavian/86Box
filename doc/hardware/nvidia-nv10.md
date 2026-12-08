@@ -1363,8 +1363,11 @@ interrupt traces on the emulated card. Offsets are relative to BAR0.
    state, the miniport writes zero to DMA_CTL and polls VALID
    again. NV10 emulation supplies a valid reset context and
    restores VALID for selected PIO channels while PFIFO is enabled.
-   PIO channels have no pushbuffer descriptor to fetch. DMA
-   channels update VALID through the descriptor path.
+   PIO channels have no pushbuffer descriptor to fetch. A DMA
+   channel reloads VALID from its pushbuffer object whenever it is
+   clear, the pusher stopped or not: 71.89's manual switch on a
+   client free polls for it
+   ([PFIFO](nvidia-nv15-pfifo.md#channels-and-switching)).
 3. **Complete installation and initialize the desktop.** With both
    waits satisfied, SetupAPI records a successful device install.
    Desktop setup uploads the shared class `44h` color-pattern table

@@ -251,6 +251,11 @@ The video overlay is the TNT's ([NV4](nvidia-nv4.md#video-overlay)).
   as on the TNT (`0x100000D1`, a DPC at address 0, IRQL 2) a few seconds
   after logon: its resource manager polls DMA_CTL bit 31 of the PIO channel it
   loads by hand ([NV4 driver behaviour](nvidia-nv4.md#driver-behaviour)).
+  A DMA channel reloads it with the pusher off too: 71.84 (Win98) and 72.14
+  (XP) free a client with commands pending by switching to its channel by
+  hand and poll bit 31 200,000 times
+  ([PFIFO](nvidia-nv15-pfifo.md#channels-and-switching)); before, each free
+  took the whole poll.
 
 - `PMC_INTR_0` bit 31 is the software interrupt, which `PMC_INTR_EN_0` = 2
   lets reach INTA (`pmc_soft_intr`), as on NV4 (`nv4ref.h`; not isolated on a

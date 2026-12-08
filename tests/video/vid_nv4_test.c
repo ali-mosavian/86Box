@@ -348,6 +348,43 @@ test_pfifo_linear_pushbuffer_pte(void)
     nv3_rig_destroy(r);
 }
 
+/* NVIDIA's resource managers from 29.57 on free a client whose DMA channel still has commands pending by switching
+   CACHE1 to that channel by hand (RmFreeClient, RmIdleClient, nvHalFifoIdleChannel_NV04/_NV10): REASSIGN, PUSH0,
+   the pusher and the puller off, the channel's RAMFC record into CACHE1, PUSH1 = 1Fh, then the channel, then the
+   channel in DMA mode, DMA_CTL = 21000h, and a poll of DMA_CTL for bit 31 (nvHalFifoContextSwitch_NV04/_NV10). 29.57
+   polls for good, 71.84 to 72.14 200,000 times. The chip reloads its copy of the DMA object without the pusher;
+   before, the bit stayed clear and the free took the whole poll. */
+static void
+test_pfifo_manual_switch_dma_ctl(void)
+{
+    nv3_rig_t     *r       = tnt_rig();
+    const uint32_t words[] = { 0x00040000, 0x1004, 0x00040300, 0xab };
+
+    dma_channel(r, 0x0002303d, 0x00001002, words, 4); /* PCI, page table present, linear */
+    wr(r, NV4_PFIFO_CACHES, 0);
+    wr(r, NV4_PFIFO_CACHE1_PUSH0, 0);
+    wr(r, 0x3220, 0x100);
+    wr(r, 0x3250, 0);
+    wr(r, NV4_PFIFO_CACHE1_PUSH1, 0x1f);
+    wr(r, 0x3240, 16); /* the channel's record: PUT past its four words, GET 0, its pushbuffer object */
+    wr(r, 0x3244, 0);
+    wr(r, 0x322c, 0x1490);
+    wr(r, NV4_PFIFO_CACHE1_PUSH1, 0);
+    wr(r, NV4_PFIFO_CACHE1_PUSH1, 0x100);
+    wr(r, NV4_PFIFO_CACHE1_DMA_CTL, 0x21000);
+    CHECK(rd(r, NV4_PFIFO_CACHE1_DMA_CTL) == 0x80023000u, "with the pusher off DMA_CTL reads %08x, not 80023000",
+          rd(r, NV4_PFIFO_CACHE1_DMA_CTL));
+    CHECK(!rd(r, 0x3244), "the pusher fetched while off: GET %x", rd(r, 0x3244));
+    wr(r, 0x3220, 1);
+    wr(r, 0x3250, 1);
+    wr(r, NV4_PFIFO_CACHE1_PUSH0, 1);
+    wr(r, NV4_PFIFO_CACHES, 1);
+    nv3_rig_run_to(r, nv3_rig_now(r) + 1000000);
+    CHECK(rd(r, 0x3244) == 16 && rd(r, 0x400604) == 0xab, "the channel ran on: GET %x, ROP %02x", rd(r, 0x3244),
+          rd(r, 0x400604));
+    nv3_rig_destroy(r);
+}
+
 /* 256 bytes of pushbuffer: the ROP object's bind, then 31 ROPs, the last 3Eh. */
 #define PUSH_WORDS 64
 
@@ -5390,6 +5427,7 @@ static const test_t card_tests[] = {
 static const test_t pfifo_tests[] = {
     { "PIO channel DMA_CTL valid", test_pfifo_pio_channel_dma_ctl_valid },
     { "linear pushbuffer PTE",     test_pfifo_linear_pushbuffer_pte     },
+    { "manual switch DMA_CTL",     test_pfifo_manual_switch_dma_ctl     },
     { "pushbuffer bus time",       test_pfifo_pushbuffer_bus_time       },
     { "pushbuffer bus shared",     test_pfifo_pushbuffer_bus_shared     },
     { "timeslice FLIP_WAIT",       test_pfifo_timeslice_flip_wait       },

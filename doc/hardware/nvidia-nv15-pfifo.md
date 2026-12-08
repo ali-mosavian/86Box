@@ -211,7 +211,7 @@ method. Its registers mirror CACHE1's.
 | `3224h` | DMA_FETCH | RW | ? | [7:3] TRIG: (TRIG + 1) × 8 bytes. [15:13] SIZE: (SIZE + 1) × 32 bytes. [20:16] MAX_REQS: outstanding requests. Fetch tuning; the exact use of each field is undocumented. Bit 31 (byte order) exists from NV1A on. |
 | `3228h` | DMA_STATE | RW | ? | Pusher decoder state. Bit 0 NONINC, [12:2] METHOD, [15:13] SUBCHANNEL, [28:18] METHOD_COUNT, [31:29] ERROR. See [Pushbuffer commands](#pushbuffer-commands). |
 | `322Ch` | DMA_INSTANCE | RW | ? | [15:0] instance of the pushbuffer DMA object. |
-| `3230h` | DMA_CTL | RW | ? | The pusher's copy of the DMA object. [11:2] ADJUST, bit 12 PT_PRESENT, bit 13 PT_LINEAR, [17:16] TARGET, bit 31 VALID (nouveau: AT_INFO), set while the copy is current. NVIDIA's drivers clear bit 31 (writing 0, or by read-modify-write) whenever they set PUSH1 or DMA_INSTANCE by hand, and never touch this register otherwise. |
+| `3230h` | DMA_CTL | RW | ? | The pusher's copy of the DMA object. [11:2] ADJUST, bit 12 PT_PRESENT, bit 13 PT_LINEAR, [17:16] TARGET, bit 31 VALID (nouveau: AT_INFO), set while the copy is current. The chip reloads the copy whenever bit 31 is clear, with the pusher off too. NVIDIA's drivers clear bit 31 (writing 0, `21000h`, or by read-modify-write) whenever they set PUSH1 or DMA_INSTANCE by hand, and some wait for it to set again. |
 | `3234h` | DMA_LIMIT | RW | ? | The copy's inclusive limit. |
 | `3238h` | DMA_TLB_TAG | RW | ? | Tag of the cached page-table entry. |
 | `323Ch` | DMA_TLB_PTE | RW | ? | The cached page-table entry. |
@@ -769,10 +769,22 @@ bit 31 cleared.
  read 3240h ... 3254h into RAMFC[old] ---> state saved
  write RAMFC[new] into 3240h ... 3254h --> state loaded
  3204h = 100h | new, 3270h = 3210h = 0 --> new channel owns CACHE1
- 3230h bit 31 = 0 -----------------------> DMA object reloaded on fetch
+ 3230h bit 31 = 0 -----------------------> DMA object reloaded, bit 31 set
  3220h = 1, 3200h = 1, 3250h = 1 --------> running
  2500h = 1 ------------------------------> automatic switching again
 ```
+
+NVIDIA's resource managers from 29.57 on switch by hand when they free a
+client whose channel still holds commands (`RmFreeClient`, `RmIdleClient`,
+`nvHalFifoIdleChannel_NV04`/`_NV10`, then `nvHalFifoContextSwitch_NV04`/`_NV10`).
+Traced on 71.89 (NV10) and the same on 29.57 (NV4), 71.84 and 72.14 (NV5)
+and 71.86 for Linux (NV15): `2500h` = 0, PUSH0 = 0, DMA_PUSH = `100h`, PULL0
+= 0; the old channel's RAMFC words saved; PUSH1 = `1Fh`; the new channel's
+words loaded (DMA_PUT, DMA_GET, DMA_INSTANCE, ...); PUSH1 = channel, then
+`100h` | channel; DMA_CTL read, written `21000h`, then polled for bit 31 with
+the pusher still off. 29.57 polls with no bound. The 71.xx managers give up
+after 200,000 reads and turn DMA_PUSH, PULL0 and PUSH0 back on. The copy
+must therefore reload without the pusher.
 
 ## Interrupts
 
@@ -1193,8 +1205,12 @@ The worked control example above runs as a scratch probe; the
   linear pushbuffer objects, and their channels run on the hardware
   (nouveau stopped at `PFIFO_INTR 00010000h` on the TNT while linear PTEs
   needed it).
-- DMA_CTL VALID is set when the pusher loads the DMA object, which it does even
-  with GET equal to PUT while VALID is clear. A DMA_INSTANCE write that
+- DMA_CTL VALID is set when PFIFO loads the DMA object
+  (`nv4_fifo_load_dma_object`), which it does whenever VALID is clear in a
+  DMA channel while PFIFO is enabled, with GET equal to PUT and with the
+  pusher and CACHE1 off. Before, only a running pusher loaded it, and the
+  resource managers' manual switch on a client free polled in vain: 29.57
+  for good, 71.84 to 72.14 200,000 times. A DMA_INSTANCE write that
   changes the value and a channel switch clear it. While PFIFO is enabled, a
   PIO channel selected in PUSH1 reads VALID set.
 - The pusher starts fetching 2 µs after a USER DMA PUT write. For an
@@ -1248,9 +1264,9 @@ The worked control example above runs as a scratch probe; the
   access field [15:14] is enforced. What PFIFO and PGRAPH do with a DMA
   object whose bit 12 (P) is clear; NVIDIA's drivers never create one.
 - Whether a DMA_INSTANCE write clears DMA_CTL VALID by itself (NVIDIA's
-  drivers clear it themselves), and whether the pusher loads the DMA object
-  while GET equals PUT. A channel switch must reload it; see
-  [Channels and switching](#channels-and-switching).
+  drivers clear it themselves), and how long the reload takes. That it
+  reloads with the pusher off follows from the resource managers' manual
+  switch; see [Channels and switching](#channels-and-switching).
 - Whether REF waits for PGRAPH to finish earlier methods.
 - PIO writes to `0004h`–`00FCh`, including `0050h`; reads of DMA PUT and of
   method offsets in the USER window. NVIDIA's drivers submit by DMA only and

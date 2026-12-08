@@ -113,38 +113,52 @@ nv4_fifo_enqueue(nv_t *d, uint32_t method, uint32_t data)
     return 1;
 }
 
+/* Copies the pushbuffer's DMA object at DMA_INSTANCE into DMA_CTL and DMA_LIMIT and returns its flags word, or 0 when
+   the pusher cannot use it (a target it does not reach, or no page table). */
+static uint32_t
+nv4_fifo_load_dma_object(nv_t *d)
+{
+    nv_fifo_t     *fifo     = &d->fifo;
+    const uint32_t instance = fifo->dma_instance << 4;
+    const uint32_t flags    = nv_ramin_readl(d, instance);
+    const unsigned target   = (flags >> 16) & 3;
+    if (target == 1 || (target == 0 && !d->chip->fifo_vram_pushbuffer) || !(flags & 0x1000))
+        return 0;
+    fifo->dma_ctl   = NV4_PFIFO_DMA_CTL_VALID | (flags & 0x33000u) | ((flags >> 20) & 0xffcu);
+    fifo->dma_limit = nv_ramin_readl(d, instance + 4);
+    return flags;
+}
+
 static void
 nv4_fifo_pump(nv_t *d)
 {
     nv_fifo_t *fifo = &d->fifo;
-    const int dma_ctl_valid = d->chip->fifo_dma_ctl_valid;
     const unsigned channel = fifo->push1 & d->channel_mask;
-    const int empty = fifo->dma_get == fifo->dma_put;
-    if (dma_ctl_valid && nv_pmc_enabled(d, NV4_PFIFO_ENABLE) && !(fifo->push1 & 0x100)) {
-        // PIO channels have no pushbuffer descriptor to load.
-        fifo->dma_ctl |= NV4_PFIFO_DMA_CTL_VALID;
+    if (!nv_pmc_enabled(d, NV4_PFIFO_ENABLE))
         return;
+    /* The copy reloads whenever VALID is clear, with the pusher and CACHE1 off too: the resource managers' manual
+       switch (nvHalFifoContextSwitch_NV04/_NV10) loads a RAMFC record, writes DMA_CTL 21000h and polls bit 31.
+       PIO channels have no pushbuffer descriptor to load. */
+    if (d->chip->fifo_dma_ctl_valid && !(fifo->dma_ctl & NV4_PFIFO_DMA_CTL_VALID)) {
+        if (fifo->push1 & 0x100)
+            nv4_fifo_load_dma_object(d);
+        else
+            fifo->dma_ctl |= NV4_PFIFO_DMA_CTL_VALID;
     }
-    if (!nv_pmc_enabled(d, NV4_PFIFO_ENABLE) || !(d->pci[4] & PCI_COMMAND_L_BM) ||
-        !(fifo->push0 & 1) || !(fifo->push1 & 0x100) || !(fifo->channel_mode & (1u << channel)) ||
-        (fifo->dma_push & 0x1001) != 1 ||
-        (empty && (!dma_ctl_valid || (fifo->dma_ctl & NV4_PFIFO_DMA_CTL_VALID))))
+    if (!(d->pci[4] & PCI_COMMAND_L_BM) || !(fifo->push0 & 1) || !(fifo->push1 & 0x100) ||
+        !(fifo->channel_mode & (1u << channel)) || (fifo->dma_push & 0x1001) != 1 || fifo->dma_get == fifo->dma_put)
         return;
 
-    const uint32_t instance = fifo->dma_instance << 4;
-    const uint32_t flags = nv_ramin_readl(d, instance);
-    const uint32_t limit = nv_ramin_readl(d, instance + 4);
-    const unsigned target = (flags >> 16) & 3;
-    const uint32_t adjust = flags >> 20;
-    const int local = target == 0 && d->chip->fifo_vram_pushbuffer;
-    const uint32_t end = local ? d->svga.vram_mask : UINT32_MAX;
-    if ((!local && target < 2) || !(flags & 0x1000)) {
-        if (!empty)
-            nv4_fifo_fault(fifo, 6, NV4_PFIFO_DMA_ERROR);
+    const uint32_t flags = nv4_fifo_load_dma_object(d);
+    if (!flags) {
+        nv4_fifo_fault(fifo, 6, NV4_PFIFO_DMA_ERROR);
         return;
     }
-    fifo->dma_ctl = NV4_PFIFO_DMA_CTL_VALID | (flags & 0x33000u) | (adjust & 0xffcu);
-    fifo->dma_limit = limit;
+    const uint32_t instance = fifo->dma_instance << 4;
+    const uint32_t limit    = fifo->dma_limit;
+    const uint32_t adjust   = flags >> 20;
+    const int      local    = !(flags & 0x30000); /* target 0 loads only where the pusher reads VRAM */
+    const uint32_t end      = local ? d->svga.vram_mask : UINT32_MAX;
     if (nv4_fifo_slice_over(d))
         return;
     for (unsigned budget = 0; budget < 8192 && fifo->dma_get != fifo->dma_put; ++budget) {

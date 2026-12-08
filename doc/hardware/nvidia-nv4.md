@@ -455,6 +455,11 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   as on NV10. Without it XP's in-box driver timed out after 6 s, enabled
   interrupts with the 3 s PTIMER alarm pending, and bugchecked
   (`0x100000D1`, a DPC at address 0, IRQL 2) a few seconds after logon.
+  A DMA channel reloads it with the pusher off too: 29.57 (XP) frees a
+  client with commands pending by switching to its channel by hand and
+  polls DMA_CTL bit 31 with no bound
+  ([PFIFO](nvidia-nv15-pfifo.md#channels-and-switching)). Before, the free
+  never returned.
 - NV4's 2D takes NV10's surface formats (`graph_2d_formats`): X8R8G8B8
   sources into 8-, 16- and 32-bit surfaces, 8- and 32-bit blits; and its class 61 takes NV10's image formats and operations
   (`NV_CLASS_FORMATS_2D`): R5G6B5, A8R8G8B8 and X8R8G8B8 into R5G6B5,
