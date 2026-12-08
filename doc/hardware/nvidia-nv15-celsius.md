@@ -1280,9 +1280,17 @@ color/zeta offsets at `53h:030Ch/0310h`.
 | | 31:30 | Z format: 1 fixed, 2 float |
 | CONTROL1 | 0, 7:4 | Stencil enable, function 1–8 (bits 3:1 zero) |
 | | 15:8, 23:16, 31:24 | Reference, read mask, write mask |
-| CONTROL2 | 3:0, 7:4, 11:8 | Fail, Z-fail, Z-pass operations, each 1–8 |
+| CONTROL2 | 3:0, 7:4, 11:8 | Fail, Z-fail, Z-pass operations, each 1–8: KEEP, ZERO, REPLACE, INCRSAT, DECRSAT, INVERT, INCR, DECR |
 | COMBINE | per argument n = 0–3 | INVERSE bit 8n, ALPHA bit 8n + 1 (color only), ARGUMENT bits 8n + 4:8n + 2 (nonzero); for n = 0–2 bits 8n + 7:8n + 5 must be 0 |
 | | 31:29 | MAP, nonzero: 1 identity, 2 ×2, 3 ×4, 4 bias, 5 mux, 6 complement, 7 bias then ×2 |
+
+The `55h` stencil test uses a 32-bit target's Z24S8 zeta, depth in bits 31:8
+and stencil in 7:0; the model gives a 16-bit target's Z16 no stencil. NVIDIA's
+Direct3D driver enables it only with a Z24S8 buffer (`nvStencilBufferInUse`,
+false at 16 bpp), then builds the state for `55h` and sets CONTROL0 bit 25,
+CONTROL1 and CONTROL2 from the render states (`nvSetDX6State`, XP 29.57; the
+same in W9x 3.68, 5.32, 30.82). `nvClear2` fills the zeta with depth << 8 |
+stencil.
 
 Combine arguments are 1 ZERO, 2 CONSTANT (`55h:0334h`), 3 PRIMARY_COLOR, 4 PREVIOUS
 (the stage 0 result), 5 TEXTURE0, 6 TEXTURE1, 7 TEXTURELOD (class `55h` stage 0

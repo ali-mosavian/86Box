@@ -122,6 +122,39 @@ nv_d3d_compare(unsigned value)
     return value >= 1 && value <= 8 ? (gfx3d_compare_t) (value - 1) : GFX3D_CMP_ALWAYS;
 }
 
+/* The stencil operation of a 1-based CONTROL2 field, in Direct3D's order (KEEP, ZERO, REPLACE, INCRSAT, DECRSAT,
+   INVERT, INCR, DECR); others keep. */
+static gfx3d_stencil_op_t
+nv_d3d_stencil_op(unsigned value)
+{
+    return value >= 1 && value <= 8 ? (gfx3d_stencil_op_t) (value - 1) : GFX3D_STENCIL_KEEP;
+}
+
+/* Whether a draw of class 55h's state tests the stencil: CONTROL1 bit 0. */
+static int
+nv_d3d_stencil_enabled(const nv4_triangle_state_t *state, int multitexture)
+{
+    return multitexture && (state->stencil_func & 1);
+}
+
+/* Class 55h's stencil test (CONTROL1) and operations (CONTROL2) on a 32-bit target's Z24S8 zeta, the stencil in bits
+   7:0 below the depth; CONTROL0 bit 25 enables its writes. A 16-bit target's Z16 holds no stencil. */
+static void
+nv_d3d_stencil(const nv4_triangle_state_t *state, gfx3d_state_t *st)
+{
+    if (st->depth_bits != 24)
+        return;
+    st->stencil_test = 1;
+    st->stencil_shift = 0;
+    st->stencil_func = nv_d3d_compare((state->stencil_func >> 4) & 15);
+    st->stencil_ref = state->stencil_func >> 8;
+    st->stencil_mask = state->stencil_func >> 16;
+    st->stencil_write_mask = (state->control & 0x2000000) ? state->stencil_func >> 24 : 0;
+    st->stencil_fail = nv_d3d_stencil_op(state->stencil_operation & 15);
+    st->stencil_depth_fail = nv_d3d_stencil_op((state->stencil_operation >> 4) & 15);
+    st->stencil_pass = nv_d3d_stencil_op((state->stencil_operation >> 8) & 15);
+}
+
 /* The blend factor of a 1-based factor field; others are one. */
 static gfx3d_blend_t
 nv_d3d_blend_factor(unsigned value)
@@ -193,7 +226,7 @@ nv_d3d_write_mask(gfx3d_format_t format, uint32_t control)
 /* Translates a channel's Direct3D state into the gfx3d state of draws to a surface of SURFACE_FORMAT color format
    `color_format`, with the textures bound that `units` has a bit for; class 55h with `multitexture`. Returns 1, 0 for
    a state that draws nothing (a color format 53h does not set, or a texture or blend value the methods take only as
-   a data error), or -1 for one the model does not draw: the X1A7R8G8B8 targets and a stencil test. BLEND's texture map is Direct3D's legacy texture blend: DECAL (1) and COPY (7)
+   a data error), or -1 for one the model does not draw: the X1A7R8G8B8 targets. BLEND's texture map is Direct3D's legacy texture blend: DECAL (1) and COPY (7)
    take the texel's colour and alpha, as the TNT's GL drivers' GL_REPLACE does. DECALMASK and MODULATEMASK keep the
    vertex alpha and draw the texel's colour, and its product with the vertex colour, where the texel alpha's MSB is
    set, else the vertex colour. */
@@ -224,6 +257,8 @@ nv_d3d_translate(const nv4_triangle_state_t *state, uint32_t color_format, unsig
     st->depth_func = nv_d3d_compare((state->control >> 16) & 15);
     st->depth_write = (state->control & 0x1000000) != 0;
     st->depth_bits = gfx3d_bytes_per_pixel(st->color_format) == 2 ? 16 : 24;
+    /* Z24S8: the depth in bits 31:8 above the stencil, as nvClear2 fills it (depth << 8 | stencil) */
+    st->depth_shift = st->depth_bits == 24 ? 8 : 0;
     st->dither = (state->control & 0x400000) != 0;
     st->gouraud = ((state->blend >> 6) & 3) != 1;
     st->perspective = (state->blend & 0x100) != 0;
@@ -247,9 +282,9 @@ nv_d3d_translate(const nv4_triangle_state_t *state, uint32_t color_format, unsig
         st->texture[0].format = GFX3D_FMT_ARGB8888;
         st->texture[0].memory = &nv_d3d_zero_texture;
     }
+    if (nv_d3d_stencil_enabled(state, multitexture))
+        nv_d3d_stencil(state, st);
     if (multitexture) {
-        if (state->stencil_func & 1)
-            return -1;
         st->register_combine = 1;
         nv4_combiner_decode(state->combine_alpha, state->combine_color, state->combine_constant,
                             &st->register_combiner);
@@ -404,7 +439,9 @@ nv4_graph_draw_triangles(nv_t *d, unsigned channel, unsigned subchannel, int mul
 
     const unsigned format = (nv_surface_formats(d) >> 8) & 15;
     const unsigned pixel_bytes = format == 2 || format == 3 || format == 5 ? 2 : 4;
-    const unsigned depth_bytes = state->control & 0x01004000 ? pixel_bytes : 0;
+    /* the zeta for a Z test or write, or a stencil test */
+    const unsigned depth_bytes =
+        (state->control & 0x01004000) || nv_d3d_stencil_enabled(state, multitexture) ? pixel_bytes : 0;
     nv4_triangle_target_t target;
     int32_t clip[4];
     nv_ctx_clip_3d(d, clip);

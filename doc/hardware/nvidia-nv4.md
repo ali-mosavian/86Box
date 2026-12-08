@@ -202,8 +202,9 @@ family `pgraph_class_emu_d3d56.cc`):
   objects are not set up, is taken and draws nothing, as the 2D draws
   without their state ([2D chapter](nvidia-nv15-2d.md)). So is a `55h`
   triangle naming a vertex past its eight. envytools leaves draws untested.
-- Not drawn yet, and held in CACHE1: X1A7R8G8B8 targets, swizzled targets
-  and `55h`'s stencil test.
+- Not drawn yet, and held in CACHE1: X1A7R8G8B8 targets and swizzled
+  targets. `55h`'s stencil test draws on a 32-bit target's Z24S8 zeta
+  ([Celsius chapter](nvidia-nv15-celsius.md)).
 
 ## Driver behaviour
 

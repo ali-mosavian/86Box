@@ -387,7 +387,7 @@ test_color_key(void)
     CHECK(draw.state.texture[0].key[0].func == GFX3D_CMP_NEVER, "a key past 16 bits never matches");
 }
 
-/* Class 55h's combiner on the register combiner, its write mask, and STENCIL_FUNC that it does not draw. */
+/* Class 55h's combiner on the register combiner and its write mask. */
 static void
 test_translate_dx6(void)
 {
@@ -413,8 +413,35 @@ test_translate_dx6(void)
     CHECK(draw.state.color_write_mask == 0xf81f, "R and B written: %08x", draw.state.color_write_mask);
     CHECK(draw.state.textures == 2 && draw.state.texture[0].memory && draw.state.texture[1].format == GFX3D_FMT_RGB565,
           "unit 1 alone keeps its stage, unit 0 reads 0");
-    state.stencil_func = 1;
-    CHECK(nv_d3d_translate(&state, 5, 2, 1, &draw) < 0, "the model does not draw a stencil test");
+}
+
+/* Class 55h's stencil test (CONTROL1) and operations (CONTROL2) on a 32-bit target's Z24S8 zeta, the depth in bits
+   31:8 and the stencil in 7:0 as nvClear2 fills it, written under CONTROL0 bit 25. A 16-bit target's Z16 holds no
+   stencil. */
+static void
+test_translate_stencil(void)
+{
+    nv4_triangle_state_t state;
+    nv_d3d_draw_t draw;
+    const gfx3d_state_t *st = &draw.state;
+    memset(&state, 0, sizeof(state));
+    state.control = 0x3eu << 24;
+    state.stencil_func = 1 | (4u << 4) | (0x81u << 8) | (0x7fu << 16) | (0xfeu << 24);
+    state.stencil_operation = 3 | (7u << 4) | (6u << 8);
+    CHECK(nv_d3d_translate(&state, 0xc, 0, 1, &draw) == 1, "a stencil test draws");
+    CHECK(st->depth_bits == 24 && st->depth_shift == 8 && st->stencil_shift == 0, "Z24S8: depth shift %u",
+          st->depth_shift);
+    CHECK(st->stencil_test && st->stencil_func == GFX3D_CMP_LESS_EQUAL && st->stencil_ref == 0x81 &&
+          st->stencil_mask == 0x7f && st->stencil_write_mask == 0xfe, "stencil test");
+    CHECK(st->stencil_fail == GFX3D_STENCIL_REPLACE && st->stencil_depth_fail == GFX3D_STENCIL_INCR_WRAP &&
+          st->stencil_pass == GFX3D_STENCIL_INVERT, "stencil operations");
+    state.control &= ~(1u << 25);
+    nv_d3d_translate(&state, 0xc, 0, 1, &draw);
+    CHECK(st->stencil_test && !st->stencil_write_mask, "CONTROL0 bit 25 clear writes no stencil");
+    nv_d3d_translate(&state, 5, 0, 1, &draw);
+    CHECK(!st->stencil_test && st->depth_bits == 16 && st->depth_shift == 0, "Z16 has no stencil");
+    nv_d3d_translate(&state, 0xc, 1, 0, &draw);
+    CHECK(!st->stencil_test, "class 54h has no stencil");
 }
 
 /* The combiner of NV4's two stages, channel by channel: (a * b + c * d + 127) / 255, less 128 and scaled as the
@@ -606,6 +633,46 @@ test_translate_once(void)
     free(d);
 }
 
+/* A class 55h triangle under an ALWAYS stencil test that replaces draws, its reference written below the depth it
+   keeps; a second pass under NOTEQUAL to that reference draws nothing there. */
+static void
+test_stencil_draw(void)
+{
+    nv_t *d = calloc(1, sizeof(nv_t));
+    const nv_class_t *cls = &nv_d3d6_class;
+    const float corners[3][2] = { { 0, 0 }, { 8, 0 }, { 0, 8 } };
+    uint32_t zeta = 0xabcdef00, pixel;
+    surface_format = 0xc << 8;
+    memset(vram, 0, sizeof(vram));
+    for (unsigned i = 0; i < 64 * 64; i++)
+        memcpy(&vram[32768 + 4 * i], &zeta, sizeof(zeta));
+    for (unsigned v = 0; v < 3; v++) {
+        cls->method(d, cls, 0, 0, 0x400 + v * 0x28, float_word(corners[v][0]));
+        cls->method(d, cls, 0, 0, 0x404 + v * 0x28, float_word(corners[v][1]));
+        cls->method(d, cls, 0, 0, 0x40c + v * 0x28, float_word(1.0f));
+        cls->method(d, cls, 0, 0, 0x410 + v * 0x28, 0xff00ff00);
+    }
+    cls->method(d, cls, 0, 0, 0x320, 0x2404050c);            /* diffuse alpha and colour */
+    cls->method(d, cls, 0, 0, 0x324, 0x2404050c);
+    cls->method(d, cls, 0, 0, 0x32c, 0x24040510);
+    cls->method(d, cls, 0, 0, 0x330, 0x24040510);
+    cls->method(d, cls, 0, 0, 0x33c, (0x3eu << 24) | (1u << 20)); /* stencil and colour writes, no culling */
+    cls->method(d, cls, 0, 0, 0x340, 0xffff5a81);            /* ALWAYS, reference 5Ah */
+    cls->method(d, cls, 0, 0, 0x344, 0x311);                 /* KEEP, KEEP, REPLACE */
+    draws = 0;
+    CHECK(cls->method(d, cls, 0, 0, 0x540, 0x210) == 1 && draws == 1, "the stencil pass draws: %u", draws);
+    memcpy(&zeta, &vram[32768 + (1 * 64 + 1) * 4], sizeof(zeta));
+    CHECK(zeta == 0xabcdef5a, "stencil 5Ah below depth ABCDEFh: %08x", zeta);
+    for (unsigned v = 0; v < 3; v++)
+        cls->method(d, cls, 0, 0, 0x410 + v * 0x28, 0xffff0000);
+    cls->method(d, cls, 0, 0, 0x340, 0xffff5a61); /* NOTEQUAL 5Ah */
+    cls->method(d, cls, 0, 0, 0x540, 0x210);
+    memcpy(&pixel, &vram[(1 * 64 + 1) * 4], sizeof(pixel));
+    CHECK((pixel & 0xffffff) == 0x00ff00, "NOTEQUAL to the stencil draws nothing: %08x", pixel);
+    surface_format = 5 << 8;
+    free(d);
+}
+
 /* A class 54h triangle whose texture comes through a DMA object in system memory draws its texels. */
 static void
 test_dma_texture(void)
@@ -645,11 +712,13 @@ main(void)
     test_translate_dx5();
     test_color_key();
     test_translate_dx6();
+    test_translate_stencil();
     test_combiner_pixels();
     test_combiner_complement();
     test_mask_functions();
     test_translate_once();
     test_dma_texture();
+    test_stencil_draw();
     if (failures)
         fprintf(stderr, "%d failures\n", failures);
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
