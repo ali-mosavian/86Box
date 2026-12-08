@@ -2153,10 +2153,19 @@ static void case_overlay_stop_once(nvc *n)
     if (!sw_step(n, 0x2FC, 0)) {
         for (i = 0; i < 9 && !n->case_methods; i++)
             sw_step(n, mthd[i], data[i]);
-        /* the stop's notifier may wait for the PVIDEO interrupt that ends it, so the kick after it goes either way */
+        /* 3.68, 5.32 and 6.50 complete an armed notifier only for 100h and methods from 200h (their
+           notifyMethodComplete), so they write none for the stop; 29.57 and the 71.x RMs complete every method but
+           104h and 180h. The kick after the stop decides: the RM gives the overlay back once the PVIDEO interrupt
+           ends the stopped buffer. */
         if (!n->case_methods && !overlay_kick(n, format, 0, "kick")
             && !overlay_kick(n, format, 1000, "kick again once the buffer is shown")) {
-            sw_step(n, 0x120, 0);
+            int r = sw_method(n, 0x120, 0);
+            if (r == -1)
+                nvc_log(n, "  stop 0120: no notifier (3.68 to 6.50 complete none for 120h)");
+            else
+                nvc_log(n, "  stop 0120: notifier status %04X", (u32) r);
+            if (r > 0)
+                sw_result(n, r);
             overlay_kick(n, format, 1000, "kick after one stop");
         }
         sw_method(n, 0x120, 0);
