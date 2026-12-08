@@ -252,6 +252,9 @@ nv_d3d_translate(const nv4_triangle_state_t *state, uint32_t color_format, unsig
     st->depth_bits = gfx3d_bytes_per_pixel(st->color_format) == 2 ? 16 : 24;
     /* Z24S8: the depth in bits 31:8 above the stencil, as nvClear2 fills it (depth << 8 | stencil) */
     st->depth_shift = st->depth_bits == 24 ? 8 : 0;
+    /* Bit 23, the W buffer: the depth is 1/RHW, which the drivers' RHW scale puts at 1 on the far plane. FLOAT Z
+       (bits 31:30 = 2) goes in fixed point too: how the chip encodes it is not known. */
+    st->depth_source = (state->control & 0x800000) ? GFX3D_DEPTH_W_FIXED : GFX3D_DEPTH_Z;
     st->dither = (state->control & 0x400000) != 0;
     st->gouraud = ((state->blend >> 6) & 3) != 1;
     st->perspective = (state->blend & 0x100) != 0;
@@ -357,6 +360,7 @@ nv_d3d_vertex(const uint32_t *words, int multitexture, int tnt)
     vertex.attr.fog = (words[5] >> 24) / 255.0f;
     vertex.attr.tex[0] = (gfx3d_coord_t) { values[6], values[7], values[3] };
     vertex.attr.tex[1] = (gfx3d_coord_t) { multitexture ? values[8] : 0.0f, multitexture ? values[9] : 0.0f, values[3] };
+    vertex.attr.w = values[3]; /* the W buffer's depth */
     return vertex;
 }
 

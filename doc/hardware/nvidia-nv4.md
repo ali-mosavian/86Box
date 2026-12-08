@@ -229,6 +229,25 @@ family `pgraph_class_emu_d3d56.cc`):
   toward zero, held to −2048..2047.9375) and clears the low 6 bits of TU,
   TV and RHW; SZ stays a float (envytools' `pgraph_class_d3d56.cc`). The
   model converts the words so as it draws; the NV10 family keeps the floats.
+- W buffer (CONTROL bit 23): the depth is 1/RHW, not SZ, in unsigned fixed
+  point over the zeta's range, held to 1. For D3DZB_USEW `nvSetDX6State`
+  and `nvSetDx5TriangleState` (XP 29.57; 3.68 `sub_B00DC170`) set bit 23
+  with Z format FIXED at 16 bpp and FLOAT at 32 (registry defaults), and
+  `nvCalcRWFar` has the inner loop scale RHW by the far W, so 1/RHW is 1 on
+  the far plane; only with both formats FLOAT does it scale by far W / 256
+  at 16 bpp and by 1 at 32. A far W of 0 becomes 65536 at 16 bpp and 2^24
+  at 32 (`nvSetWRange`). `nvClear2` (3.68 alike) fills the zeta with depth
+  × FFFFh, or × FFFFFFh << 8, whatever the format.
+- FLOAT Z (CONTROL bits 31:30 = 2): how the chip encodes the depth is not
+  known; the model stores it as FIXED, which keeps the order. Searched:
+  the drivers above (their clears and W setup treat it as FIXED), envytools
+  (the name; NV10 moves bit 31 to RASTER `400E88h` bit 29). The one layout
+  found is
+  [xemu's NV2A](https://github.com/xemu-project/xemu/blob/v0.7.0/hw/xbox/nv2a/pgraph.c)
+  (`convert_f16_to_float`, `convert_f24_to_float`): no sign, 0 only at 0;
+  16 bits a 4-bit exponent biased by 7 over a 12-bit mantissa (largest
+  511.9375), 24 bits the IEEE single's bits 30:7. It fits the drivers'
+  ranges (far W / 256 stays under 512) but is not checked on the TNT.
 - A swizzled target (`53h` FORMAT type 2, log2 width and height in bits
   23:16 and 31:24) draws in Morton order as the swizzled 2D surfaces lie,
   clipped to its size; it draws only if all of it lies inside its limit
@@ -834,4 +853,6 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   brightness.
 - NVIDIA XP 29.57 `nv4_disp.dll` and `nv4_mini.sys`, Linux 71.86
   `nvidia_drv.o` and `nv-kernel.o`, read in a disassembler: the overlay's
-  initialisation and colour control, standby and resume.
+  initialisation and colour control, standby and resume; with W9x 3.68
+  `nvdd32.dll`, the W buffer's formats, RHW scale and clears.
+- xemu `hw/xbox/nv2a/pgraph.c` (v0.7.0): the NV2A's float depth layouts.

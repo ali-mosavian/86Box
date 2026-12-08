@@ -891,6 +891,68 @@ test_tnt_vertices(void)
     }
 }
 
+/* Class 54h's two triangles over (0, 0), (16, 0), (0, 16) on a zeta held at its greatest value, under LESS with Z
+   writes and Z format `format` (CONTROL bits 31:30) and, with `w`, bit 23: green at SZ 0.75 and RHW 4, then red at
+   SZ 0.125 and RHW 2. Returns pixel (1, 1) and puts its zeta word in *zeta. */
+static uint32_t
+w_buffer_pixel(int celsius, uint32_t target, uint32_t format, int w, uint32_t *zeta)
+{
+    static const float corners[3][2] = { { 0, 0 }, { 16, 0 }, { 0, 16 } };
+    static const struct {
+        float    z, rhw;
+        uint32_t color;
+    } tris[2] = { { 0.75f, 4.0f, 0xff00ff00 }, { 0.125f, 2.0f, 0xffff0000 } };
+    nv_t *d = new_device(celsius);
+    const nv_class_t *cls = &nv_d3d5_class;
+    const unsigned bytes = target == 5 ? 2 : 4;
+    uint32_t pixel = 0;
+    surface_format = target << 8;
+    memset(vram, 0, sizeof(vram));
+    memset(&vram[32768], 0xff, 64 * 64 * bytes);
+    cls->method(d, cls, 0, 0, 0x314, 0x4000 | (2u << 16) | (1u << 20) | 0x1000000 | (format << 30) |
+                ((uint32_t) w << 23));
+    for (unsigned t = 0; t < 2; t++) {
+        for (unsigned v = 0; v < 3; v++) {
+            cls->method(d, cls, 0, 0, 0x400 + v * 32, float_word(corners[v][0]));
+            cls->method(d, cls, 0, 0, 0x404 + v * 32, float_word(corners[v][1]));
+            cls->method(d, cls, 0, 0, 0x408 + v * 32, float_word(tris[t].z));
+            cls->method(d, cls, 0, 0, 0x40c + v * 32, float_word(tris[t].rhw));
+            cls->method(d, cls, 0, 0, 0x410 + v * 32, tris[t].color);
+        }
+        cls->method(d, cls, 0, 0, 0x600, 0x210);
+    }
+    *zeta = 0;
+    memcpy(&pixel, &vram[(1 * 64 + 1) * bytes], bytes);
+    memcpy(zeta, &vram[32768 + (1 * 64 + 1) * bytes], bytes);
+    surface_format = 5 << 8;
+    free(d);
+    return pixel;
+}
+
+/* The W buffer, CONTROL bit 23 (Z_PERSPECTIVE), which nvSetDX6State and nvSetDx5TriangleState (XP 29.57; 3.68's DX5
+   state) set for D3DZB_USEW: the depth is 1/RHW, which nvCalcRWFar's scale of RHW by the far W puts at 1 on the far
+   plane, in unsigned fixed point over the zeta's range. The green triangle's W of 0.25 is nearer than the red one's
+   0.5, so red fails LESS although its SZ is nearer. FLOAT (Z format 2), which the drivers send at 32 bpp, is stored
+   in fixed point too: how the chip encodes it is not known. */
+static void
+test_w_buffer(void)
+{
+    for (int celsius = 0; celsius < 2; celsius++) {
+        const char *chip = celsius ? "NV10" : "TNT";
+        uint32_t zeta, pixel;
+        pixel = w_buffer_pixel(celsius, 5, 1, 1, &zeta);
+        CHECK(pixel == 0x07e0 && zeta == 0x3fff, "%s Z16 W buffer: pixel %04x, zeta %04x", chip, pixel, zeta);
+        pixel = w_buffer_pixel(celsius, 5, 1, 0, &zeta);
+        CHECK(pixel == 0xf800 && zeta == 0x1fff, "%s Z16 by SZ: pixel %04x, zeta %04x", chip, pixel, zeta);
+        pixel = w_buffer_pixel(celsius, 0xc, 2, 1, &zeta);
+        CHECK((pixel & 0xffffff) == 0x00ff00 && zeta == 0x3fffffff, "%s Z24S8 FLOAT W buffer: pixel %08x, zeta %08x",
+              chip, pixel, zeta);
+        pixel = w_buffer_pixel(celsius, 0xc, 1, 1, &zeta);
+        CHECK((pixel & 0xffffff) == 0x00ff00 && zeta == 0x3fffffff, "%s Z24S8 W buffer: pixel %08x, zeta %08x", chip,
+              pixel, zeta);
+    }
+}
+
 int
 main(void)
 {
@@ -907,6 +969,7 @@ main(void)
     test_stencil_draw();
     test_cylindrical_wrap();
     test_tnt_vertices();
+    test_w_buffer();
     if (failures)
         fprintf(stderr, "%d failures\n", failures);
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;

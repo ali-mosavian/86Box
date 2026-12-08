@@ -1516,7 +1516,9 @@ the bypass offset from transform row `0Eh` instead of `0Dh`.
 On NV10 the CONTROL word becomes CONFIG_A (`MMIO 400E70h`): bits masked with
 `3FCF5FFFh`, both comparison codes minus 1 and, for `54h`, bits 29:25 = `1Eh`.
 Z format bit 31 (FLOAT) goes to RASTER (`MMIO 400E88h`) bit 29, which
-`96h:0290h` bit 12 also sets. How FLOAT Z is stored is not documented.
+`96h:0290h` bit 12 also sets; bit 23, the W buffer, stays in CONFIG_A
+bit 23, which `96h:0290h` bit 16 also sets. How FLOAT Z is stored is not
+documented ([NV4 chapter](nvidia-nv4.md#direct3d), W buffer and FLOAT Z).
 [NV4 3D class fields](https://github.com/envytools/envytools/blob/master/rnndb/graph/nv4_3d.xml) · [D3D5/D3D6 method tests](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_class_d3d56.cc) · [NV10 translation tests](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_class_emu_d3d56.cc) · [TEXTUREMAPBLEND](https://techshelps.github.io/MSDN/DXFOUND/devdoc/good/directx/d3dimref_7fs4.htm)
 
 ## PIPE and bundle state
