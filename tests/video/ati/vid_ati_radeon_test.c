@@ -2774,9 +2774,9 @@ sum565(uint16_t a, uint16_t b, uint16_t c)
     return out;
 }
 
-/* Three texture units, as 3DMark 2000's emboss test draws (traces): one RGB565 texture on units 0, 1 and 2 over
-   coordinate sets 0, 1 and 2 (00003070h), stage 0 adding T0 and T1 (0081300Ah), stage 1 adding T2 to it
-   (0081080Eh). Each pixel is the sum of the texels the three sets cover, here two and four texels apart. */
+/* Three texture units, as 3DMark 2000's multi-texturing fill rate test draws (traces): one RGB565 texture on units 0,
+   1 and 2 over coordinate sets 0, 1 and 2 (00003070h), stage 0 adding T0 and T1 (0081300Ah), stage 1 adding T2 to
+   it (0081080Eh). Each pixel is the sum of the texels the three sets cover, here two and four texels apart. */
 static void
 threed_three_units_tests(void)
 {

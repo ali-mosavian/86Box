@@ -612,7 +612,7 @@ Arithmetic: [Blend stage arithmetic](#blend-stage-arithmetic).
 | 0080008Ah | T0 colour × diffuse | model tests, Catalyst-style modulate |
 | 00800182h | current × T1 colour | second stage of a lightmap |
 | 0081300Ah | T0 × 1 + T1 | 3DMark 2000 (13% of its draws) |
-| 0081080Eh | T2 × 1 + current | 3DMark 2000's emboss test, stage 1 after 0081300Ah: T0 + T1 + T2 |
+| 0081080Eh | T2 × 1 + current | 3DMark 2000's multi-texturing fill rate test, stage 1 after 0081300Ah: T0 + T1 + T2 |
 | 0081000Ah | T0 × 1 | replace |
 | 00800800h | 0 × 0 + current | Mesa pass-through |
 | C = T0_COLOR, A = B = 0, CLAMP_TX | T0 | xf86-video-ati Xv, every planar stage |
@@ -1211,7 +1211,7 @@ The 3D functions:
 | `threed_combine_tests` | Two modulating stages, T0 + T1, BLEND, ADDSIGNED, SUBTRACT, SUBTRACT reading unit 2 |
 | `threed_bus_texture_tests` | Textures outside VRAM re-read at each draw |
 | `threed_bump_tests` | PP_ROT_MATRIX's rows and halves, the bump map's own set, behind the GART, 3DMark 2000's shared set, three sets |
-| `threed_three_units_tests` | 3DMark 2000's emboss: one texture on three units over sets 0, 1 and 2, T0 + T1 + T2 |
+| `threed_three_units_tests` | 3DMark 2000's multi-texturing fill rate: one texture on three units over sets 0, 1 and 2, T0 + T1 + T2 |
 | `threed_mixed_level_tests`, `threed_padded_level_tests`, `threed_level_tests` | Level offsets, pitches and tilings |
 | `threed_dxt_tiled_tests` | DXT levels in tiles |
 | `threed_yuv_texture_tests`, `threed_planar_yuv_texture_tests` | 4:2:2 byte orders, planar 4:2:0 |

@@ -467,9 +467,11 @@ RB2D_DSTCACHE_CTLSTAT's alias, and reads MMIO 3268h (traces).
   and LSCALE and LOFFSET into PP_LUM_MATRIX even for plain BUMPENVMAP, and re-sends the whole state with each draw
   (traces; [registers](ati-radeon-3d.md#bump-mapping-registers)). 3DMark 2000's bump test draws with its bump map
   on unit 2 and BUMPED_MAP 1 (PP_CNTL 0C002070h).
-- 3DMark 2000's emboss test puts one RGB565 256x256 texture on all three units over coordinate sets 0, 1 and 2
-  (TXFORMAT 80008804h, 81008804h, 82008804h), stage 0 0081300Ah (T0 + T1) and stage 1 0081080Eh (T2 + current),
-  PP_CNTL 00003070h; between them, base passes of one unit (00001010h, 0081000Ah) (traces).
+- 3DMark 2000's multi-texturing fill rate test puts one RGB565 256x256 texture on all three units over coordinate
+  sets 0, 1 and 2 (TXFORMAT 80008804h, 81008804h, 82008804h), stage 0 0081300Ah (T0 + T1) and stage 1 0081080Eh
+  (T2 + current), PP_CNTL 00003070h, drawn opaque (RB3D_BLENDCNTL 01020000h); two passes of one unit (00001010h,
+  0081000Ah) follow each, added (02020000h) (traces). Its frames brighten by the third layer once unit 2 is drawn;
+  the emboss test's do not change.
 - DxDiag's DirectDraw and Direct3D 7, 8 and 9 tests pass on both boards under 6.11 and on the 7200 under 6.13.3276;
   so do modes 1024x768 and 800x600 at 16 and 32 bpp on the 7200 under both and under the in-box driver (traces).
 
