@@ -55,6 +55,9 @@
  *              (7200)", QD to QG) and radeon_state.c
  *              (radeonStencilOpSeparate: the R100's stencil-op bug).
  *
+ *          [10] ATI Technologies, "Mobility M6 Pinout Specifications",
+ *               June 2000: the pin and ROM straps (Tables 2-25 to 2-27).
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -118,6 +121,7 @@ typedef struct radeon_board_t {
     int                    agp;         /* the memory controller's AGP window reaches the bus */
     double                 ref_freq_hz; /* Xtalin, as the BIOS's PLL table gives it */
     uint32_t               monitor_pad; /* GPIO_*_DDC */
+    uint32_t               pin_straps;  /* CONFIG_XSTRAP: BUSCFG and ROMIDCFG */
 } radeon_board_t;
 
 enum {
@@ -160,6 +164,7 @@ static const radeon_board_t radeon_boards[] = {
                                .timing      = &timing_radeon_pci,
                                .ref_freq_hz = 27000000.0,
                                .monitor_pad = RADEON_GPIO_VGA_DDC,
+                               .pin_straps  = RADEON_XSTRAP_BUSCFG_PCI33 | RADEON_XSTRAP_ROMIDCFG_ST,
                                },
     /* The Radeon 7200 AGP (the retail Radeon 64MB DDR, BIOS 113-70702-100)
        as R100 AGP boards show it [5]: STATUS 02B0h, adding 66 MHz, the
@@ -190,6 +195,7 @@ static const radeon_board_t radeon_boards[] = {
                                .agp         = 1,
                                .ref_freq_hz = 27000000.0,
                                .monitor_pad = RADEON_GPIO_VGA_DDC,
+                               .pin_straps  = RADEON_XSTRAP_ROMIDCFG_ST,
                                },
 };
 
@@ -421,11 +427,33 @@ radeon_config_aper_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t 
     return 1;
 }
 
+/* CONFIG_XSTRAP reads the pin straps latched at reset, VGA_DISABLE on a
+   secondary card, and the ROM's AP_SIZE; CONFIG_BONDS reads 0, as on
+   every dump [4] [10]. */
+static int
+radeon_config_strap_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t *val)
+{
+    const radeon_t *dev = (radeon_t *) regs->priv;
+    const uint8_t  *rom = dev->bios_rom.rom;
+
+    (void) mask;
+    *val = 0;
+    if (off != RADEON_CONFIG_XSTRAP)
+        return 1;
+    *val = dev->pin_straps;
+    if (dev->pci.vga_disabled)
+        *val |= RADEON_XSTRAP_VGA_DISABLE;
+    if (rom && (dev->bios_rom.sz > RADEON_ROM_STRAP_AP_SIZE))
+        *val |= ((rom[RADEON_ROM_STRAP_AP_SIZE] >> 4) & 3u) << RADEON_XSTRAP_AP_SIZE_SHIFT;
+    return 1;
+}
+
 static const ati_regs_block_t bus_blocks[] = {
-    { RADEON_MM_DATA,            RADEON_MM_DATA,                 radeon_mm_data_read,     radeon_mm_data_write     },
-    { RADEON_CONFIG_CNTL,        RADEON_CONFIG_CNTL,             radeon_config_cntl_read, radeon_config_cntl_write },
-    { RADEON_CONFIG_APER_0_BASE, RADEON_CONFIG_MEMSIZE_EMBEDDED, radeon_config_aper_read, radeon_mirror_write      },
-    { RADEON_CONFIG_MIRROR,      RADEON_CONFIG_MIRROR_END,       radeon_mirror_read,      radeon_mirror_write      },
+    { RADEON_MM_DATA,            RADEON_MM_DATA,                 radeon_mm_data_read,      radeon_mm_data_write     },
+    { RADEON_CONFIG_CNTL,        RADEON_CONFIG_CNTL,             radeon_config_cntl_read,  radeon_config_cntl_write },
+    { RADEON_CONFIG_XSTRAP,      RADEON_CONFIG_BONDS,            radeon_config_strap_read, radeon_mirror_write      },
+    { RADEON_CONFIG_APER_0_BASE, RADEON_CONFIG_MEMSIZE_EMBEDDED, radeon_config_aper_read,  radeon_mirror_write      },
+    { RADEON_CONFIG_MIRROR,      RADEON_CONFIG_MIRROR_END,       radeon_mirror_read,       radeon_mirror_write      },
 };
 
 /* BIOS_0_SCRATCH to BIOS_7_SCRATCH are the BIOS's and the drivers'
@@ -738,6 +766,7 @@ radeon_init(const device_t *info)
     dev->pci.desc         = board->pci;
     dev->ref_freq_hz      = board->ref_freq_hz;
     dev->agp              = board->agp;
+    dev->pin_straps       = board->pin_straps;
     dev->pci.has_rom      = 1;
     dev->pci.vga_disabled = device_get_instance() > 1;
     dev->vram_size        = (uint32_t) device_get_config_int("memory") << 20;

@@ -37,9 +37,16 @@
 #define RADEON_ROM_SIZE  0x00020000 /* the flash: 128 KB */
 #define RADEON_PLL_SIZE  0x00000100 /* 64 PLL registers */
 
-/* The ROM based straps: the subsystem ids at 74h-77h (M6 pinout
-   specification, Table 2-25). */
-#define RADEON_ROM_STRAP_SUBSYS 0x74
+/* The ROM based straps: AP_SIZE in 73h [5:4], the subsystem ids at
+   74h-77h (M6 pinout specification, Table 2-25). */
+#define RADEON_ROM_STRAP_AP_SIZE 0x73
+#define RADEON_ROM_STRAP_SUBSYS  0x74
+
+/* CONFIG_XSTRAP: the straps as latched (M6 pinout Table 2-27). */
+#define RADEON_XSTRAP_VGA_DISABLE   0x00000001 /* [0] pin GPIO[7] */
+#define RADEON_XSTRAP_AP_SIZE_SHIFT 16         /* [17:16] from ROM 73h [5:4] */
+#define RADEON_XSTRAP_ROMIDCFG_ST   0x00600000 /* [22:20] pins GPIO[13:11]: 6, an ST serial ROM */
+#define RADEON_XSTRAP_BUSCFG_PCI33  0x05000000 /* [26:24] pins GPIO[6:4]: 5, PCI 33 MHz; 0, AGP */
 
 /* The register windows (M6 RRG: MM_INDEX, MM_DATA, CLOCK_CNTL_INDEX and
    CLOCK_CNTL_DATA). */
@@ -67,6 +74,8 @@
 #define RADEON_PALETTE_DATA            0x00b4
 #define RADEON_PALETTE_30_DATA         0x00b8
 #define RADEON_CONFIG_CNTL             0x00e0
+#define RADEON_CONFIG_XSTRAP           0x00e4
+#define RADEON_CONFIG_BONDS            0x00e8
 #define RADEON_CONFIG_MEMSIZE          0x00f8
 #define RADEON_CONFIG_APER_0_BASE      0x0100
 #define RADEON_CONFIG_APER_1_BASE      0x0104
@@ -238,6 +247,7 @@ typedef struct radeon_t {
 
     double          ref_freq_hz; /* the board's reference clock, Xtalin */
     uint8_t         agp;         /* an AGP board: the AGP window reaches the bus at AGP_BASE */
+    uint32_t        pin_straps;  /* CONFIG_XSTRAP's fields the board's pins set */
     ati_pll_count_t pll_test;    /* PLL_TEST_CNTL.TEST_COUNT (vid_ati_clock.c) */
     ati_ppll_t      ppll;        /* the pixel clock PLL's working dividers (vid_ati_clock.c) */
 

@@ -399,6 +399,36 @@ config_block_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* CONFIG_XSTRAP reads the straps latched at reset: the board's pins
+   (BUSCFG PCI 33 MHz on the 7000, AGP on the 7200; ROMIDCFG the serial
+   ROM), VGA_DISABLE on a secondary card and AP_SIZE from ROM 73h [5:4]
+   (M6 pinout Tables 2-25 and 2-27). It and CONFIG_BONDS ignore writes. */
+static void
+strap_tests(void)
+{
+    static uint8_t rom[RADEON_ROM_SIZE];
+
+    open_decoded(NULL);
+    CHECK(rd(RADEON_CONFIG_XSTRAP) == 0x05600000);
+    wr(RADEON_CONFIG_XSTRAP, 0xfa9fffff);
+    CHECK(rd(RADEON_CONFIG_XSTRAP) == 0x05600000);
+    wr(RADEON_CONFIG_BONDS, 0xffffffff);
+    CHECK(rd(RADEON_CONFIG_BONDS) == 0);
+
+    rom[0x73]             = 0x20; /* AP_SIZE 10: 64 MB */
+    dev->bios_rom.rom     = rom;
+    dev->bios_rom.sz      = sizeof(rom);
+    dev->pci.vga_disabled = 1;
+    ati_radeon7000_pci_device.reset(dev);
+    CHECK(rd(RADEON_CONFIG_XSTRAP) == 0x05620001);
+    dev->bios_rom.rom = NULL;
+    ati_radeon7000_pci_device.close(dev);
+
+    open_decoded_card(&ati_radeon7200_agp_device, NULL);
+    CHECK(rd(RADEON_CONFIG_XSTRAP) == 0x00600000);
+    ati_radeon7200_agp_device.close(dev);
+}
+
 /* An I2C master bit-banging a pad pair as the video BIOS does
    (c000:597b): both output bits 0, a pin pulled low by enabling its
    output, the data pin read in bit 8. */
@@ -5901,6 +5931,7 @@ main(void)
     mc_channel_tests();
     register_tests();
     config_block_tests();
+    strap_tests();
     ddc_tests();
     i2c_tests();
     clock_tests();

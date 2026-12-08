@@ -218,7 +218,7 @@ MM_INDEX = 80200000h      MM_DATA reaches VRAM 200000h (2 MB), as the 7200 BIOS'
 | MMIO | Name | Access | Reset | Fields and behaviour |
 | --- | --- | --- | --- | --- |
 | 00E0h | CONFIG_CNTL | RW | 00010100h (RV100), 00030100h (R100, m) | APER_REG_ENDIAN [5:4] RW (stored, no effect, m); CFG_VGA_RAM_EN [8] R, a copy of GENMO_WT VGA_RAM_EN (MISC bit 1); CFG_VGA_IO_DIS [9] RW, turns the legacy VGA I/O decode off; CFG_ATI_REV_ID [19:16] R, the stepping (Linux: A11 0, A12 1, A13 2). Writable mask 230h (m) |
-| 00E4h | CONFIG_XSTRAP | R | straps | The pin straps as latched, see [Straps](#straps). 00600000h on an AGP RV100, 0 on an M6 (dumps); 0 (m) |
+| 00E4h | CONFIG_XSTRAP | R | straps | The pin straps as latched, see [Straps](#straps). 00600000h on an AGP RV100, 0 on an M6 (dumps); 05600000h on the 7000, 00600000h on the 7200 (m) |
 | 00E8h | CONFIG_BONDS | R | 0 | 0 on every dump |
 | 00F8h | CONFIG_MEMSIZE | RW | 0 | CONFIG_MEMSIZE [28:24]: the memory size in bytes, 16 MB steps. POST writes it; drivers read it as the size and, when non-zero, as "the BIOS has run" |
 | 0100h | CONFIG_APER_0_BASE | R | BAR0 | [31:25] the first frame-buffer aperture |
@@ -229,7 +229,7 @@ MM_INDEX = 80200000h      MM_DATA reaches VRAM 200000h (2 MB), as the 7200 BIOS'
 | 0114h | CONFIG_MEMSIZE_EMBEDDED | R | 0 | |
 
 Sources: M6 RRG pp. 2-6, 2-7, 2-387; dumps (CONFIG_CNTL 00010100h on an RV100 "QY", 00030100h on an M6;
-CONFIG_MEMSIZE 04000000h on 64 MB boards); model (`config_block_tests`, `memory_tests`). The read-only registers
+CONFIG_MEMSIZE 04000000h on 64 MB boards); model (`config_block_tests`, `strap_tests`, `memory_tests`). The read-only registers
 ignore writes. Linux sets or clears CFG_VGA_IO_DIS to switch a card's legacy decode (r100_vga_set_state).
 
 ### Straps
@@ -261,8 +261,10 @@ With a ROM attached the chip then reads these ROM straps (M6 pinout pp. 2-25, 2-
 
 After reset the chip latches the pin straps, reads the ROM straps, lets the AGP PLL lock for 8192 PCICLKs (skipped
 when BUSCFG selects no PLL clock, as PCI 33 MHz does), and answers configuration cycles 12 PCICLKs later (M6 pinout
-Table 2-26, p. 2-27). The model takes the subsystem from ROM 74h-77h, or 1002h and the device id with no ROM; it
-does not model AP_SIZE (BAR0 is always 128 MB) or the pin straps.
+Table 2-26, p. 2-27). The model takes the subsystem from ROM 74h-77h, or 1002h and the device id with no ROM.
+CONFIG_XSTRAP reads the board's pins (BUSCFG 101 on the 7000, a PCI 33 MHz board; 000 on the 7200, an AGP 4x one;
+ROMIDCFG 110, the serial ROM), VGA_DISABLE on a secondary card and AP_SIZE from ROM 73h; BAR0 stays 128 MB whatever
+AP_SIZE says.
 
 ## Bus interface
 
@@ -920,6 +922,7 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | `mc_channel_tests` | the BIOS sizing walk on both boards at 32 and 64 MB, per channel and both channels |
 | `register_tests` | undeclared registers by lanes, MM_INDEX/MM_DATA with and without MM_APER, PLL_WR_EN, CLOCK_CNTL_INDEX mask, BIOS scratch, the configuration mirror, BAR0 wrapping |
 | `config_block_tests` | CONFIG apertures, read-only registers, CONFIG_CNTL and the VGA decode, HOST_PATH_CNTL mask, register aperture 1 |
+| `strap_tests` | CONFIG_XSTRAP on both boards, VGA_DISABLE and ROM 73h's AP_SIZE; CONFIG_BONDS 0; both read only |
 | `clock_tests` | the test counter as the BIOS delay routine polls it |
 | `ppll_tests` | PPLL resets, Catalyst's atomic update, vsync-synchronous update, VGA set selection, post code 5 |
 | `clk_pwrmgt_tests` | MC_BUSY 0 and DLL_READY 1, read only |
@@ -978,7 +981,9 @@ the renderer backend and does not affect this block.
   engines run at its memory clock; codes 0, 5 and 6 read as the PLL undivided, as Linux does.
 - Engine time as in [Bandwidth](#bandwidth-model); no time while the clocks read 0.
 - The test counter counts XTALIN only and holds its whole count while PLL_MASK_READ_B is set.
-- BAR0 is 128 MB whatever AP_SIZE says; CONFIG_XSTRAP reads 0; PMCSR is stored only.
+- BAR0 is 128 MB whatever AP_SIZE says; PMCSR is stored only.
+- ROMIDCFG reads 6 (ST serial ROM) on both boards: the 7000's flash is a Winbond W25P10, an M25P10-compatible part,
+  and the AGP RV100 dump reads 6; the 7200's ROM part is not known.
 - Surfaces: first match wins; colour tilings only, macro with micro as macro; no byte swaps; HOST_PATH_CNTL stored
   only.
 - A second instance of a board is the secondary card.
