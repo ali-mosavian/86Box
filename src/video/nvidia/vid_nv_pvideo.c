@@ -66,9 +66,10 @@ nv10_pvideo_write(nv_t *d, uint32_t addr, uint32_t value)
             case NV10_PVIDEO_STOP:
                 video->stop = value & 0x11;
                 if (video->stop & 1) {
-                    // The buffer in use ends at the next vblank with its interrupt, which the RMs wait on before they
-                    // give the overlay back (videoStopOverlay_NV10, videoServiceEvent_NV10).
-                    video->stopping = video->scanning | (video->display ? 1u << (video->slot * 4) : 0);
+                    // The buffers BUFFER shows, in use or queued, end at the next vblank with their interrupts, which
+                    // the RMs wait on before they give the overlay back (videoStopOverlay_NV10,
+                    // videoServiceEvent_NV10).
+                    video->stopping = video->scanning | nv10_pvideo_read(d, NV10_PVIDEO_BUFFER, 0);
                     video->pending = 0;
                     video->scanning = 0;
                     if (!video->stopping)
