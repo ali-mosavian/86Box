@@ -37,7 +37,10 @@
  *            (traces); the DDX keys with 4 too, noting the Rage 128's
  *            documents say otherwise [2], and ATI's radeon.h names 4
  *            COMPARE_SRC_NOT_EQUAL [4].
- *          - A source CLUT of 256 entries in the destination format
+ *          - Host data passes through a ring of eight dwords kept from op
+            to op; an op HOST_DATA_LAST ends short takes the rest from
+            the ring's slots in turn (ati-tests' host-data fixture [5]).
+          - A source CLUT of 256 entries in the destination format
  *            translates an 8 bpp source, source datatype 5 (GMC bit 27
  *            GMC_SRC_DATATYPE2 and GMC_SRC_DATATYPE 1) [1]. It is
  *            loaded through SRC_CLUT_ADDRESS and SRC_CLUT_DATA, each
@@ -85,6 +88,10 @@
  *
  *          [4] Linux, include/video/radeon.h (radeonfb), the CLR_CMP_CNTL
  *              constants.
+ *
+ *          [5] cjab, ati-tests, tests/r100/host_data.c and its fixture
+ *              host_data_256_bit_buffer (video memory dumped from a real
+ *              R100), https://codeberg.org/cjab/ati-tests.
  *
  * Authors: Ali Mosavian
  *
@@ -306,6 +313,7 @@ static const ati_2d_chip_t radeon_2d_chip = {
     .defaults_at_use   = 1,
     .scissor_exclusive = 1,
     .clr_cmp_4_unequal = 1,
+    .hostdata_ring     = 1,
     .pitch_offset      = radeon_2d_pitch_offset,
     .window            = radeon_2d_window,
     .commit            = radeon_2d_commit,

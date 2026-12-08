@@ -200,6 +200,12 @@ typedef struct ati_2d_chip_t {
        DDX key transparent blits with 4), rather than the RRG's way round
        (the Rage 128, whose Windows 2000 driver keys with 5). */
     int clr_cmp_4_unequal;
+    /* Host data passes through a ring of eight dwords kept from op to
+       op: dword i of an op is slot i mod 8, and an op that HOST_DATA_LAST
+       ends short takes the rest from the slots as they stand (the R100:
+       ati-tests' host_data_256_bit_buffer fixture), rather than drawing
+       what came (the Rage 128: not measured). */
+    int hostdata_ring;
     /* Decodes a SRC_PITCH_OFFSET or DST_PITCH_OFFSET value into the side's
        surface. */
     void (*pitch_offset)(ati_2d_t *e, ati_2d_side_t side, uint32_t val);
@@ -320,6 +326,10 @@ struct ati_2d_t {
     uint32_t hostdata_nbits;
     uint32_t hostdata_cap;
     uint8_t *hostdata_buf;
+    /* The chip's host-data ring (hostdata_ring) and the op's dwords so
+       far. */
+    uint32_t hostdata_slot[8];
+    uint32_t hostdata_dwords;
 };
 
 /* A signed 14-bit coordinate field, "range -8192 to 8191" [1][2]. */

@@ -210,7 +210,7 @@ pattern x for its 8x8 fills (DDX radeon_accelfuncs.c).
 | Bit order | Bit 7 of each byte is the leftmost pixel; BYTE_PIX_ORDER (GMC [14]) makes it bit 0. Bytes in address order. | M6 RRG p. 2-117 |
 | Colour | W source pixels a row, rows back to back. | model; DDX radeon_accel.c |
 | Clipping | Pixels outside the scissor are consumed and not written. The DDX pads mono widths to 32 pixels and colour rows to a dword, and trims the excess with the scissor. | DDX radeon_accelfuncs.c, radeon_accel.c |
-| Buffer | A 256-bit buffer. A new operation resets the position but keeps the data; an early HOST_DATA_LAST completes the operation from the buffer, wrapping; writes outside an operation are ignored. | ati-tests host_data.c (a disabled test with its hardware fixture) |
+| Buffer | A ring of eight dwords: dword i of an operation goes to slot i mod 8. A new operation starts again at slot 0 and keeps the slots; an early HOST_DATA_LAST completes the operation from the slots in turn, wrapping; writes outside an operation are ignored. Fixture rows: AAh to EEh ended at dword 5 of 12 give AA BB CC DD EE 00 00 00 AA BB CC DD; then one dword, 55h, gives 55 BB CC DD EE 00 00 00 55 BB CC DD. | ati-tests host_data.c (a disabled test with its hardware fixture, host_data_256_bit_buffer); model test `hostdata_ring_tests` |
 | Direction | Right-to-left host data is undefined; bottom-to-top colour host data gives "strange results". Use DP_CNTL 3. | ati-tests host_data.c |
 | Position | DST_X and DST_Y are not advanced by a host-data or memory blit. | ati-tests host_data.c, rop3.c |
 | Byte swap | RBBM_GUICNTL HOST_DATA_SWAP [1:0] for big-endian hosts: 0 none, 1 16-bit, 2 32-bit, 3 half-dword. | DDX radeon_reg.h |
@@ -903,6 +903,7 @@ running ctest):
 | `clut_tests` | LOAD_PALETTE and a HOSTDATA_BLT through the CLUT (GMC 5CCC14F2h); a memory blit through it (5ACC14F3h); datatype 6 not drawn; SRC_CLUT_DATA and SRC_CLUT_DATA_RD stepping the index |
 | `hostdata32_tests` | The XP taskbar's colour HOSTDATA_BLT after a SET_SCISSORS: the default scissor applies |
 | `smalltext_tests` | SMALLTEXT with one header a glyph under a microcode build not known (Catalyst 6.2's layout), two under a build that takes two (7189's); a microcode write drops the build |
+| `hostdata_ring_tests` | The host-data ring: an operation HOST_DATA_LAST ends short completes from the slots, against ati-tests' fixture |
 | `overlap_blit_tests` | Register-started copies over their own source in each DP_CNTL direction, against ati-tests' fixtures |
 | `trans_blit_tests` | Catalyst 6.11's TRANS_BITBLT: function 4 skips the key, 5 draws only the key, under a mask that leaves alpha out |
 | `engine_time_tests` | A 2D paint's engine time: RBBM_STATUS reads 80070140h until it is done |
@@ -927,7 +928,7 @@ The shared engine also runs under the Rage 128 register harness (`tests/video/ra
 | Source scissor | Whether and how SRC_SC_RIGHT and SRC_SC_BOTTOM clip the source. |
 | AUX scissors | Whether the R100's 2D engine has AUX_SC_CNTL and the AUX rectangles (not in the M6 RRG), their offsets, and how an additive rectangle combines with the main scissor. |
 | GMC readback | ati-tests reads written values back but disables its check after setting bit 2, noting the GMC looks read-only. |
-| Host data | The 256-bit buffer and its wrap; whether HOST_DATA_LAST differs from HOST_DATA0 (M6 RRG: a mirror); right-to-left and bottom-to-top host data. |
+| Host data | Whether colour host data completes from the ring as mono does (the fixture is mono); whether HOST_DATA_LAST differs from HOST_DATA0 (M6 RRG: a mirror); right-to-left and bottom-to-top host data. |
 | HOSTDATA_BLT mono rows | Byte-aligned or bit-packed rows in the packet form for each SRC_SOURCE and source datatype. |
 | SMALLTEXT | What 7189's microcode takes from the second header. |
 | Destination position | Whether DST_WIDTH, DST_WIDTH_X and DST_WIDTH_X_INCY advance DST_Y as the RRG text says; ati-tests sees no advance after a host-data or memory blit. |
@@ -953,9 +954,9 @@ measurement exists:
   before the rect.
 - The exclusive scissor is the stored edge minus one. Additive AUX rectangles never clip a 2D operation; subtractive
   ones cut with inclusive bounds. The source scissor is stored, not applied.
-- Host data has no 256-bit buffer: rows are drawn as they complete; writes with no operation waiting are ignored; at
-  HOST_DATA_LAST a short colour row is drawn as far as it goes and a short mono row is dropped. Mono source 3 rows are
-  W bits, source 4 rows start on a byte, sources 5 to 7 on a dword.
+- Host data: rows are drawn as they complete; writes with no operation waiting, or past its last row, are ignored. At
+  HOST_DATA_LAST the operation completes from the ring of eight dwords, colour data as mono. Mono source 3 rows are W
+  bits, source 4 rows start on a byte, sources 5 to 7 on a dword.
 - DST_X and DST_Y stay after an operation, except DST_WIDTH_X_INCY (y += height) and the DP_CNTL [3], [4] advance.
 - HOSTDATA_BLT sizes colour data by the geometry and ignores the count; its mono rows start on a byte; source 3 with
   source datatype 1 takes the multi-record glyph form.

@@ -2002,6 +2002,64 @@ hostdata32_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* Host data passes through a ring of eight dwords, kept from op to op:
+   dword i of an op is slot i mod 8, and an op that HOST_DATA_LAST ends
+   short takes the rest from the slots as they stand. ati-tests'
+   host_data_256_bit_buffer fixture, video memory dumped from a real
+   R100 (host_data.c): a 256-pixel mono row of zeros, a 384-pixel row of
+   AAh to EEh ended at the fifth dword, four writes with no op waiting,
+   then a 384-pixel row at y 5 of one dword, 55h. 32 bpp, 2560 bytes a
+   line, red for set bits and green for clear, LSB first. */
+#define HD_SURF 0x0a380000 /* DEFAULT_PITCH_OFFSET: E0000000h, 2560 bytes a line */
+
+static int
+hostdata_row_is(int y, const uint32_t *words)
+{
+    int ok = 1;
+
+    for (int x = 0; x < 384; x++)
+        ok &= vram32((uint32_t) (y * 2560 + x * 4)) == (((words[x / 32] >> (x & 31)) & 1) ? 0x00ff0000 : 0x0000ff00);
+    return ok && vram32((uint32_t) (y * 2560 + 384 * 4)) == 0;
+}
+
+static void
+hostdata_ring_tests(void)
+{
+    static const uint32_t row0[12] = { 0xaaaaaaaa, 0xbbbbbbbb, 0xcccccccc, 0xdddddddd, 0xeeeeeeee, 0, 0, 0,
+                                       0xaaaaaaaa, 0xbbbbbbbb, 0xcccccccc, 0xdddddddd };
+    static const uint32_t row5[12] = { 0x55555555, 0xbbbbbbbb, 0xcccccccc, 0xdddddddd, 0xeeeeeeee, 0, 0, 0,
+                                       0x55555555, 0xbbbbbbbb, 0xcccccccc, 0xdddddddd };
+
+    open_decoded(NULL);
+    wr(RADEON_MC_FB_LOCATION, FB_LOC);
+    memset(dev->svga.vram, 0, 8 * 2560);
+    wr(0x15d8, 0x00ff0000); /* DP_SRC_FRGD_CLR */
+    wr(0x15dc, 0x0000ff00); /* DP_SRC_BKGD_CLR */
+    wr(0x16e0, HD_SURF);
+    wr(0x16e8, 0x1fff1fff);
+    wr(0x16cc, 0xffffffff);
+    wr(0x146c, 0x03cc46f0); /* defaults, no brush, 32 bpp, mono, LSB first, SRCCOPY, host data */
+    wr(0x1438, 0);
+    wr(0x143c, (1u << 16) | 256);
+    for (uint32_t i = 0; i < 8; i++)
+        wr(0x17c0 + i * 4, 0);
+    wr(0x1438, 0);
+    wr(0x143c, (1u << 16) | 384);
+    for (uint32_t i = 0; i < 4; i++)
+        wr(0x17c0 + i * 4, row0[i]);
+    wr(0x17e0, 0xeeeeeeee);
+    for (uint32_t i = 0; i < 4; i++)
+        wr(0x17c0 + i * 4, 0xffffffff); /* no op waiting */
+    wr(0x1438, 5u << 16);
+    wr(0x143c, (1u << 16) | 384);
+    wr(0x17e0, 0x55555555);
+    gfx3d_guard_synchronize(dev->lane.guard);
+    CHECK(hostdata_row_is(0, row0));
+    CHECK(hostdata_row_is(5, row5));
+    CHECK(vram32(2560) == 0 && vram32(4 * 2560) == 0);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* SMALLTEXT (93h) as the micro engine build the driver loaded lays a
    glyph out (vid_ati_radeon_cp.c): GMC 73CC12FAh, an 8 bpp surface 256
    bytes wide at 135000h, a scissor, the colour, the baseline, then per
@@ -4703,6 +4761,7 @@ main(void)
     overlap_blit_tests();
     clut_tests();
     hostdata32_tests();
+    hostdata_ring_tests();
     smalltext_tests();
     trans_blit_tests();
     mpeg_tests();

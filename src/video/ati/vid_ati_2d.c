@@ -2174,7 +2174,8 @@ ati_2d_bit_put(uint8_t *b, uint32_t k, int lsb, int v)
    is drawn once all of it is in (the pixels of a row still arriving
    wait: modeled); at the end of the data, last set, a color row that
    came in short is drawn as far as its pixels go, and a short mono row
-   is not drawn. The mono and color executors do the drawing. */
+   is not drawn (a chip with the host-data ring has completed the op
+   from it by then). The mono and color executors do the drawing. */
 static void
 ati_2d_hostdata_paint(ati_2d_t *e, int last)
 {
@@ -2282,19 +2283,15 @@ ati_2d_flush(ati_2d_t *e)
         e->chip->flush(e);
 }
 
-/* One dword written to HOST_DATA0-7 or HOST_DATA_LAST. It joins the
-   waiting op's data, the rows it completes are painted, and the
-   HOST_DATA_LAST write ends the data, so the op is closed. Data past the
-   op's last row, and writes with no op waiting, are ignored. */
+/* One dword of the waiting op's data: it joins the stream, and the rows
+   it completes are painted. Data past the op's last row is ignored. */
 static void
-ati_2d_hostdata_word(ati_2d_t *e, uint32_t off, uint32_t val)
+ati_2d_hostdata_take(ati_2d_t *e, uint32_t val)
 {
-    int last = (off == ATI_2D_HOST_DATA_LAST);
-
-    if (!e->hostdata_active)
+    if (e->hostdata_row >= e->hostdata_h)
         return;
-    if (e->hostdata_row < e->hostdata_h
-        && e->hostdata_nbits + 32 <= e->hostdata_cap * 8) {
+    e->hostdata_slot[e->hostdata_dwords++ & 7] = val;
+    if (e->hostdata_nbits + 32 <= e->hostdata_cap * 8) {
         uint8_t b[4] = { (uint8_t) val, (uint8_t) (val >> 8), (uint8_t) (val >> 16),
                          (uint8_t) (val >> 24) };
 
@@ -2306,14 +2303,30 @@ ati_2d_hostdata_word(ati_2d_t *e, uint32_t off, uint32_t val)
                                ati_2d_bit_get(b, k, e->hostdata_lsb));
         e->hostdata_nbits += 32;
     }
-    if (last || e->hostdata_nbits >= e->hostdata_rowbits)
-        ati_2d_hostdata_paint(e, last);
-    if (last) {
-        e->hostdata_nbits  = 0;
-        e->hostdata_active = 0;
-        ati_2d_dst_traj_advance(e, e->hostdata_w, e->hostdata_h);
-        ati_2d_charge(e, ati_2d_rect_clocks(e, e->hostdata_w, e->hostdata_h, 0));
-    }
+    if (e->hostdata_nbits >= e->hostdata_rowbits)
+        ati_2d_hostdata_paint(e, 0);
+}
+
+/* One dword written to HOST_DATA0-7 or HOST_DATA_LAST, taken by the
+   waiting op; writes with no op waiting are ignored. The HOST_DATA_LAST
+   write ends the data and closes the op: on a chip with the host-data
+   ring the op's missing dwords come from the ring's slots in turn. */
+static void
+ati_2d_hostdata_word(ati_2d_t *e, uint32_t off, uint32_t val)
+{
+    if (!e->hostdata_active)
+        return;
+    ati_2d_hostdata_take(e, val);
+    if (off != ATI_2D_HOST_DATA_LAST)
+        return;
+    if (e->chip->hostdata_ring && e->hostdata_rowbits)
+        while (e->hostdata_row < e->hostdata_h)
+            ati_2d_hostdata_take(e, e->hostdata_slot[e->hostdata_dwords & 7]);
+    ati_2d_hostdata_paint(e, 1);
+    e->hostdata_nbits  = 0;
+    e->hostdata_active = 0;
+    ati_2d_dst_traj_advance(e, e->hostdata_w, e->hostdata_h);
+    ati_2d_charge(e, ati_2d_rect_clocks(e, e->hostdata_w, e->hostdata_h, 0));
 }
 
 /* GMC_3D_FCN_EN set on a chip whose bit 27 means it: an op a register
@@ -2423,6 +2436,7 @@ ati_2d_gui_op_run(ati_2d_t *e, int w, int h)
         e->hostdata_lsb    = ati_2d_lsb_first(e);
         e->hostdata_row    = 0;
         e->hostdata_nbits  = 0;
+        e->hostdata_dwords = 0; /* the ring's slots stay */
         /* bits per row: color w source pixels; mono w bits for the
            source-3 stream, the width padded to a byte for source 4 and
            to a dword otherwise */
