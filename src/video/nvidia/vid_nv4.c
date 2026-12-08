@@ -20,7 +20,7 @@ const nv_engines_t nv4_engines = {
     .fifo_timer   = nv_pfifo_dma_start,
     .graph_reset  = nv_pgraph_reset,
     .graph_timer  = nv_pgraph_finish_work,
-    .graph_vblank = NULL,
+    .graph_vblank = nv_surface_flip_vblank,
     .service      = NULL,
     .close        = NULL
 };

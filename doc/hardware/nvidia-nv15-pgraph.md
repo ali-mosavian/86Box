@@ -1126,7 +1126,7 @@ CPU round trip.
 | `0128h` | Set the modulus. |
 | `012Ch` | Write index + 1, wrapping to 0 when it reaches the modulus. |
 | `0130h` | With data 0, stall the FIFO while read index equals write index. |
-| `0134h` (`9Fh`) | With data 0, read index + 1 with the same wrap. |
+| `0134h` (`9Fh`) | With data 0 (head 0), read index + 1 with the same wrap at the head's next vertical blank. |
 
 envytools names `0120h` FLIP_WRITE and `0124h` FLIP_READ, but its model sets the
 same bit fields as the table above: `0120h` writes bits 26:24 (Celsius bank),
@@ -1142,9 +1142,14 @@ loaded, the resource manager instead sets bits 26:24 of its saved `SURF_TYPE` to
 (bits 26:24 + 1) mod bits 30:28, leaving them unchanged when the modulus is 0.
 So the CPU advances bits 26:24, the field envytools' model writes with
 `0120h`: bits 26:24 are the read index, as the table above says, and
-envytools' two names are swapped. No traced driver sends `0134h`, sends
-`012Ch`/`0130h` on `9Fh`, or sets `40071Ch` bit 0, so the 2D bank's roles rest
-on symmetry with the Celsius bank.
+envytools' two names are swapped. No traced driver sets `40071Ch` bit 0.
+Linux 71.86's X driver syncs an Xv blit to the vertical blank on `9Fh`
+(`_nv000906X` sets `0120h`–`0128h` to 0, 1, 2; `_nv000487X` sends `012Ch`,
+`0134h = 0`, `0100h`, `0130h` before each blit), and Win98 5.32's OpenGL
+swaps by blit the same way (`sub_696461A0`). After `012Ch` the indices are
+equal, so `0130h` holds until `0134h`'s advance: a wait for the next vblank,
+which the attribute's name (XV_SYNC_TO_VBLANK) asks for. envytools leaves
+`0134h` untested, so the vblank timing rests on those drivers.
 
 ```text
  driver                      PGRAPH (96h or 9Fh)             PCRTC
@@ -1155,7 +1160,8 @@ on symmetry with the Celsius bank.
  0130h = 0 ---------------> FIFO waits while read == write
  START = shown buffer -----------------------------------> latched (HSYNC mode)
  40071Ch = 2 (Celsius) or
- 9Fh 0134h = 0 (2D) ------> read index + 1, waiter retires
+ 9Fh 0134h = 0 (2D), at
+ the next vblank ---------> read index + 1, waiter retires
 ```
 
 NVIDIA's drivers write START before advancing the read index, as drawn.

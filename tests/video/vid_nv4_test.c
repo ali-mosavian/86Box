@@ -5152,6 +5152,39 @@ test_2d_flip_values(void)
     nv3_rig_destroy(r);
 }
 
+/* FLIP_HEAD_INCR_READ (134h) for head 0 advances 9Fh's read index at the head's next vertical blank, so a FLIP_WAIT
+   after it holds until then. Linux 71.86's X driver syncs an Xv blit to the vblank so (_nv000906X sets READ 0,
+   WRITE 1, MAX 2; _nv000487X sends 12Ch, 134h = 0, NOP and 130h), and Win98 5.32's OpenGL its blit swaps. Before,
+   134h advanced the index at once and FLIP_WAIT never held. */
+static void
+test_2d_flip_head_vblank(void)
+{
+    if (tnt->board < NV3_RIG_GEFORCE2)
+        return; /* NV15 */
+    nv3_rig_t *r = nv4_2d_setup(4, 0x9f, 0);
+
+    nv4_method(r, 1, 0x120, 0);
+    nv4_method(r, 1, 0x124, 1);
+    nv4_method(r, 1, 0x128, 2);
+    for (unsigned frame = 0; frame < 2; frame++) {
+        nv4_method(r, 1, 0x12c, 0);
+        nv4_method(r, 1, 0x134, 0);
+        nv4_method(r, 1, 0x100, 0);
+        nv4_method(r, 1, 0x130, 0);
+        CHECK(rd(r, 0x3210) != rd(r, 0x3270) && ((rd(r, 0x400710) >> 12) & 7) == frame,
+              "frame %u: FLIP_WAIT held before the vblank: PUT %03x GET %03x, SURFACE_TYPE %08x", frame, rd(r, 0x3210),
+              rd(r, 0x3270), rd(r, 0x400710));
+        nv3_rig_vblank(r, 0, 0);
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && ((rd(r, 0x400710) >> 12) & 7) == (frame ^ 1),
+              "frame %u: the vblank advanced the read index: PUT %03x GET %03x, SURFACE_TYPE %08x", frame,
+              rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400710));
+    }
+    nv3_rig_vblank(r, 0, 0);
+    CHECK(((rd(r, 0x400710) >> 12) & 7) == 0, "a vblank with no 134h left the read index: SURFACE_TYPE %08x",
+          rd(r, 0x400710));
+    nv3_rig_destroy(r);
+}
+
 /* M2MF's methods never wait (envytools' pgraph_class_m2mf.cc). BUFFER_NOTIFY takes any value; without its notifier,
    input and output DMA objects it is a state error (STATE_INVALID under DEBUG_3 bit 28, 24 on the NV10 family) and
    copies nothing, as binding the output before the input is a state error. A line length from 400000h, a line count
@@ -6557,6 +6590,7 @@ static const test_t twod_tests[] = {
     { "alternative class IDs", test_2d_alt_class_ids },
     { "WAIT_FOR_IDLE",         test_2d_wait_for_idle },
     { "flip values",           test_2d_flip_values },
+    { "flip at vblank",        test_2d_flip_head_vblank },
     { "NV3 GDI binds",         test_2d_nv3_gdi_binds },
     { "NV1 solid classes",     test_2d_nv1_solid_classes },
     { "NV1 blit",              test_2d_nv1_blit },

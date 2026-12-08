@@ -503,6 +503,7 @@ typedef struct {
     uint32_t format; /* SURFACE_FORMAT */
     uint32_t type;   /* SURFACE_TYPE, with the flip state */
     uint32_t swizzle[2];
+    uint32_t flip_vblank; /* the read indices, as SURFACE_FLIP's bits, the next vertical blank advances */
 } nv_surface_state_t;
 
 /* vid_nv_ctx.c: the clip, pattern, chroma, ROP and beta objects. */
@@ -1355,6 +1356,7 @@ void                    nv_surface_set_offset(nv_t *d, unsigned index, uint32_t 
 void                    nv_surface_reset(nv_t *d);
 int                     nv_surface_flip_method(nv_t *d, unsigned base, unsigned method, uint32_t data);
 void                    nv_surface_flip_increment(nv_t *d, uint32_t value);
+void                    nv_surface_flip_vblank(nv_t *d);
 uint32_t                nv_surface_register_read(nv_t *d, uint32_t addr, int completes);
 void                    nv_surface_register_write(nv_t *d, uint32_t addr, uint32_t value);
 void                    nv_surface_bind(nv_t *d, unsigned index, unsigned expected, unsigned alignment_mask,

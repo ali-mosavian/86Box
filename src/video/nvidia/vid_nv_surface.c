@@ -390,6 +390,13 @@ nv15_surface_flip_bump(nv_surface_state_t *state, unsigned base, unsigned shift)
     state->type = (state->type & ~(7u << shift)) | (index << shift);
 }
 
+/* The SURFACE_FLIP bit (71Ch) of the flip state at SURFACE_TYPE bit `base`: 0 the 2D's at 8, 1 the 3D's at 20. */
+static uint32_t
+nv15_surface_flip_bit(unsigned base)
+{
+    return base == 8 ? 1 : 2;
+}
+
 /* The flip methods 120h-134h, on the flip state at SURFACE_TYPE bit `base`. */
 int
 nv_surface_flip_method(nv_t *d, unsigned base, unsigned method, uint32_t data)
@@ -408,10 +415,12 @@ nv_surface_flip_method(nv_t *d, unsigned base, unsigned method, uint32_t data)
             // index. envytools leaves the method untested and the drivers send 0, so the data is not looked at.
             return ((state->type >> base) & 7) != ((state->type >> (base + 4)) & 7);
         case NV15_GRAPH_FLIP_CRTC_INCR_READ:
-            // FLIP_HEAD_INCR_READ's data is the head. The NV15 has head 0 alone; another head's advance is taken
-            // without effect (envytools leaves the method untested, and the drivers never send it).
+            // FLIP_HEAD_INCR_READ's data is the head, whose next vertical blank advances the read index
+            // (nv_surface_flip_vblank), so a FLIP_WAIT after it holds until then: Linux 71.86's X driver syncs Xv
+            // blits to the vblank so (_nv000487X), and Win98 5.32's OpenGL its blit swaps. The NV15 has head 0 alone;
+            // another head's advance is taken without effect (envytools leaves the method untested).
             if (!data)
-                nv15_surface_flip_bump(state, base, base + 4);
+                state->flip_vblank |= nv15_surface_flip_bit(base);
             return 1;
         default: return 0;
     }
@@ -422,7 +431,7 @@ nv_surface_flip_method(nv_t *d, unsigned base, unsigned method, uint32_t data)
     return 1;
 }
 
-/* SURFACE_FLIP's increments: bit 0 the 2D and bit 1 the 3D write index. */
+/* SURFACE_FLIP's increments: bit 0 the 2D and bit 1 the 3D read index. */
 void
 nv_surface_flip_increment(nv_t *d, uint32_t value)
 {
@@ -430,6 +439,19 @@ nv_surface_flip_increment(nv_t *d, uint32_t value)
         nv15_surface_flip_bump(&d->graph.surface, 8, 12);
     if (value & 2)
         nv15_surface_flip_bump(&d->graph.surface, 20, 24);
+}
+
+/* The start of vertical blank: the read indices FLIP_HEAD_INCR_READ armed advance, and a FLIP_WAIT held on them
+   goes on. */
+void
+nv_surface_flip_vblank(nv_t *d)
+{
+    nv_surface_state_t *state = &d->graph.surface;
+    if (!state->flip_vblank)
+        return;
+    nv_surface_flip_increment(d, state->flip_vblank);
+    state->flip_vblank = 0;
+    nv_pfifo_service(d);
 }
 
 /* Offsets, bases, pitches, limits and swizzle sizes at 640h-6A0h, SURFACE_FORMAT

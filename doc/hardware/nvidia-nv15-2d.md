@@ -849,7 +849,7 @@ A blit copies a rectangle between two surfaces of the bound surface pair.
 | `0128h` | FLIP_MAX (`9Fh`) | 0–7 | Number of buffers (modulus), bits 18:16. |
 | `012Ch` | FLIP_INCR_WRITE (`9Fh`) | Any | Write index + 1, wrapping to 0 at the modulus. |
 | `0130h` | FLIP_WAIT (`9Fh`) | Any | Holds the FIFO while the read index equals the write index. |
-| `0134h` | FLIP_HEAD_INCR_READ (`9Fh`) | Head | Head 0: read index + 1, wrapping at the modulus. Another head: no effect. |
+| `0134h` | FLIP_HEAD_INCR_READ (`9Fh`) | Head | Head 0: read index + 1, wrapping at the modulus, at the head's next vertical blank. Another head: no effect. |
 | `0184h` | COLOR_KEY | `5Fh`, `9Fh`: `57h`; `1Fh`: `17h` | On the TNT and TNT2, `1Fh` binds `57h` (envytools' MthdCtxChroma). |
 | `0188h` | CLIP | `19h` | User clip applies to destination pixels. |
 | `018Ch` | PATTERN | `5Fh`, `9Fh`: `44h`; `1Fh`: `18h` | |
@@ -1300,7 +1300,10 @@ being shown. With two buffers at `VRAM 0` and `VRAM 96000h`:
 
 A held `0130h` blocks every later method of its channel. A driver that
 advances the read index from the command stream with `9Fh:0134h=0` must
-queue it before the `0130h` it is meant to release.
+queue it before the `0130h` it is meant to release; the index then advances
+at the next vertical blank, so the `0130h` waits for it. Linux 71.86's X
+driver syncs Xv blits to the vblank that way (`_nv000487X`: `012Ch`,
+`0134h = 0`, `0100h`, `0130h`), and Win98 5.32's OpenGL its blit swaps.
 
 | Step | Write | Read | Result |
 | --- | --- | --- | --- |

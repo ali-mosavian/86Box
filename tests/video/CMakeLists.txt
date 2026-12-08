@@ -478,6 +478,7 @@ if(BUILD_TESTING)
         "2d:DVD overlay formats"
         "2d:GDI text"
         "2d:NV1 pattern on 16-bit"
+        "2d:flip at vblank"
         "3d:Celsius 96h logic op" "3d:Celsius spot methods" "3d:DMA texture bus time" "3d:vertex array bus time")
     foreach(entry IN LISTS nv15_tests)
         string(FIND "${entry}" ":" colon)
