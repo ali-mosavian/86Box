@@ -20,7 +20,8 @@ Build with `sh build.sh OUTDIR` (needs `gcc -m32`).
 | `greg-cursor-image` | NV4-NV15 | NVIDIA's `riva_hw.c` (rivafb) and `nv_hw.c` (nvidiafb) | a 32x32 red cursor image at (64,64), from instance memory on NV4/NV5 (CR30 bit 7 clear) |
 
 `-cursor` runs only the last case. It needs a mode with the cursor address already set, and nvidiafb or rivafb
-sets both. The screenshot decides the result.
+sets both. It returns after two vertical retraces (3DAh bit 3), so the screenshot the job takes next shows a frame
+scanned out after the change. The screenshot decides the result.
 
 ## Running
 

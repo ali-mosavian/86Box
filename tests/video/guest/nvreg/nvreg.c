@@ -41,6 +41,25 @@ static void crtc_wr(u8 index, u8 value)
     plat_outb(0x3d5, value);
 }
 
+/* Waits until `frames` vertical retraces have begun (input status 1, 3DAh bit 3), so that a screenshot the job takes
+   after the program exits shows a frame scanned out after the change. Each wait is bounded by a count of port reads,
+   not a time: a display that never retraces is logged. */
+static void wait_retraces(unsigned frames)
+{
+    enum { SPINS = 5000000 };
+    for (unsigned f = 0; f < frames; f++) {
+        u32 spins = 0;
+        while ((plat_inb(0x3da) & 8) && ++spins < SPINS)
+            ;
+        while (!(plat_inb(0x3da) & 8) && ++spins < SPINS)
+            ;
+        if (spins >= SPINS) {
+            nvr_logf("  no vertical retrace after %u port reads", (unsigned) SPINS);
+            return;
+        }
+    }
+}
+
 /* ---- F5: PMC INTR_LN (160h) ---- */
 
 /* envytools docs/hw/bus/pmc.rst: INTR_LINE_HOST "provides a way to peek at the status of the output interrupt line.
@@ -693,7 +712,7 @@ void nvr_run_registers(nvr *n)
    clear. ShowHideCursor sets CR31 bit 0, and the position, x | y << 16, goes to PRAMDAC 680300h. NV_ARCH_10 sets CR30
    bit 7 and keeps the image in video memory. With the fbdev driver's mode up, this shows a 32x32 opaque red image
    (A1R5G5B5 FC00h) at (64,64) from the address the driver programmed, for the host to find in a screenshot, or
-   hides it. */
+   hides it; either way it returns after two vertical retraces, so the job's screenshot is not a race. */
 void nvr_cursor(nvr *n, int on)
 {
     static const char *id = "greg-cursor-image";
@@ -710,6 +729,7 @@ void nvr_cursor(nvr *n, int on)
              ramin ? "instance memory" : "VRAM", addr, rd32(n, 0x680300));
     if (!on) {
         crtc_wr(0x31, cr31 & ~1);
+        wait_retraces(2);
         n->info++;
         nvr_logf("RESULT %s INFO hidden", id);
         return;
@@ -726,6 +746,7 @@ void nvr_cursor(nvr *n, int on)
     }
     wr32(n, 0x680300, 64u << 16 | 64);
     crtc_wr(0x31, cr31 | 1);
+    wait_retraces(2);
     n->info++;
     nvr_logf("RESULT %s INFO shown: 32x32 FC00h at (64,64) from %s %x (the screenshot decides)", id,
              ramin ? "instance memory" : "VRAM", addr);
