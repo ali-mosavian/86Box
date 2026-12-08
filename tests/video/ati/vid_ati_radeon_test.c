@@ -2343,6 +2343,19 @@ overlay_window_fields_tests(void)
     ati_radeon7200_agp_device.close(dev);
 }
 
+/* OV1_Y_X_START and OV1_Y_X_END keep X [12:0] and Y [28:16],
+   OV1_PIPELINE_CNTL OV1_DISP_PIPE_DELAY [3:0], reset 8 (M6 RRG p. 2-252). */
+static void
+ov1_tests(void)
+{
+    open_decoded(NULL);
+    CHECK(rd(0x0600) == 0 && rd(0x0604) == 0 && rd(0x0608) == 8);
+    for (uint32_t off = 0x0600; off <= 0x0608; off += 4)
+        wr(off, 0xffffffff);
+    CHECK(rd(0x0600) == 0x1fff1fff && rd(0x0604) == 0x1fff1fff && rd(0x0608) == 0xf);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The memory controller as the video BIOS's memory init waits for it,
    powered up and idle, and CONFIG_MEMSIZE as POST leaves it: 0 until the
    BIOS writes the size's high word. */
@@ -7470,6 +7483,7 @@ main(void)
     overlay_flip_readback_tests();
     overlay_submit_history_tests();
     overlay_window_fields_tests();
+    ov1_tests();
     irq_tests();
     address_space_tests();
     master_abort_tests();

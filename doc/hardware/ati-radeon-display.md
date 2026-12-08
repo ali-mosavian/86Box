@@ -847,13 +847,14 @@ OV0_DOUBLE_BUFFER_REGS list). Pages are M6 RRG.
 | D20h-D34h | OV0_LIN_TRANS_A..F | see [Colour](#colour-transform) | | 2-249, 2-250 |
 | D40h-D54h | OV0_GAMMA_0_F .. OV0_GAMMA_3C0_3FF | see [Gamma](#gamma) | | 2-250 to 2-252 |
 | D60h | DISP_MERGE_CNTL | FFFF0000h | | 2-143 |
-| 600h-608h | OV1_Y_X_START, OV1_Y_X_END, OV1_PIPELINE_CNTL | 0 | | |
+| 600h, 604h | OV1_Y_X_START, OV1_Y_X_END | 0 | | 2-252 |
+| 608h | OV1_PIPELINE_CNTL | 8 | | 2-252 |
 
 The DDX names 408h OV0_EXCLUSIVE_HORZ and 40Ch OV0_EXCLUSIVE_VERT and writes 408h 0; 4E0h is its OV0_COLOUR_CNTL.
 Both video BIOSes write OV0_FLAG_CNTRL 108h (FORCE) at POST (traced).
-Bits outside the guide's fields read 0 in OV0_Y_X_START and _END ([12:0], [28:16]) and OV0_PIPELINE_CNTL ([3:0]);
-the other registers keep every bit written.
-OV1_* place the overlay on CRTC2 (with OV0_SCALE_CNTL.CRTC_SEL); not modelled.
+Bits outside the guide's fields read 0 in OV0_Y_X_START and _END ([12:0], [28:16]) and OV0_PIPELINE_CNTL ([3:0]),
+and in their OV1 copies; the other registers keep every bit written.
+OV1_* place the overlay on CRTC2 (with OV0_SCALE_CNTL.CRTC_SEL); kept, not shown.
 
 ### OV0_SCALE_CNTL (MMIO 420h)
 
@@ -1345,6 +1346,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `overlay_flip_readback_tests` | OV0_FLIP_READBACK 0 after reset |
 | `overlay_submit_history_tests` | OV0_SUBMIT_HISTORY after three flips, read only |
 | `overlay_window_fields_tests` | The window and pipeline registers' fields |
+| `ov1_tests` | OV1's window and delay: resets and fields |
 | `irq_tests` | GEN_INT_CNTL and GEN_INT_STATUS as Linux drives them |
 | `trace_tests` | BOX_VIDEO_TRACE lines for MMIO, PLL and VGA accesses, and unclaimed registers |
 

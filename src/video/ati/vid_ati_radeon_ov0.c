@@ -97,6 +97,9 @@
 #define OV0_LIN_TRANS_A    0x0d20 /* to _F at 0D34h */
 #define OV0_GAMMA_0_F      0x0d40 /* to _3C0_3FF at 0D54h */
 #define DISP_MERGE_CNTL    0x0d60
+#define OV1_Y_X_START      0x0600
+#define OV1_Y_X_END        0x0604
+#define OV1_PIPELINE_CNTL  0x0608
 
 #define DISP_PIPE_DELAY    0x0000000f /* OV0_PIPELINE_CNTL */
 #define SIGNED_UV          0x00000010 /* OV0_SCALE_CNTL */
@@ -588,7 +591,8 @@ static const ati_regs_block_t ov0_blocks[] = {
 
 /* The transform, gamma and merge, kept by the register file, their reset
    values the guide's: BT.601 at 1.164 (the DDX's R100 values too [2]),
-   gamma 1.0, both global alphas FFh [1]. */
+   gamma 1.0, both global alphas FFh [1]. OV1's window and delay, OV0's
+   fields for CRTC2, are kept and not shown. */
 static const ati_regs_def_t ov0_defs[] = {
     { OV0_LIN_TRANS_A,      0x12a00000, 0xfffefffe },
     { OV0_LIN_TRANS_A + 4,  0x1990190e, 0xfffe1fff },
@@ -603,6 +607,9 @@ static const ati_regs_def_t ov0_defs[] = {
     { OV0_GAMMA_0_F + 16,   0x01000100, 0x01ff01ff },
     { OV0_GAMMA_0_F + 20,   0x01000100, 0x01ff01ff },
     { DISP_MERGE_CNTL,      0xffff0000, 0xffff010f },
+    { OV1_Y_X_START,        0,          0x1fff1fff },
+    { OV1_Y_X_END,          0,          0x1fff1fff },
+    { OV1_PIPELINE_CNTL,    8,          0x0000000f },
 };
 
 const ati_regs_table_t radeon_ov0_regs = {
