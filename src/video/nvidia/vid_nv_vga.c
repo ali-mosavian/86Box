@@ -468,7 +468,11 @@ nv_vga_out(uint16_t port, uint8_t value, void *priv)
 {
     nv_t *d = priv;
     svga_t *s = &d->svga;
-    if (d->trace && ((port >= 0x3d0 && port <= 0x3d5) || (port >= 0x3b4 && port <= 0x3b5) || port == 0x3c5))
+    // Every port write; an attribute write adds the index and the flip-flop it meets (FF=0: this byte is an index).
+    if (d->trace && port == 0x3c0)
+        pclog("NV VGA OUT %04x %02x CR=%02x SR=%02x AR=%02x FF=%d\n", port, value, s->crtcreg, s->seqaddr, s->attraddr,
+              s->attrff & 1);
+    else if (d->trace)
         pclog("NV VGA OUT %04x %02x CR=%02x SR=%02x\n", port, value, s->crtcreg, s->seqaddr);
     if (port >= 0x3d0 && port <= 0x3d3) {
         if (!d->chip->crtc_lock || d->crtc_unlocked)
