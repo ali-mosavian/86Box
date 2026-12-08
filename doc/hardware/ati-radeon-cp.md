@@ -192,8 +192,8 @@ CSQ_PRIMARY_BUSY at bit 10 and CSQ_INDIRECT_BUSY at bit 11. This chapter follows
 
 Microcode:
 
-- The ME RAM holds 256 words of a 6-bit high part and a 32-bit low part, so 38 bits a word (RRG). The R5xx guide
-  describes 40-bit words (hint).
+- The ME RAM holds 256 words of a 6-bit high part and a 32-bit low part, so 38 bits a word (RRG p. 2-131;
+  `cp_tests`). The R5xx guide describes 40-bit words (hint), a later chip's.
 - R100_cp.bin is 2048 bytes: 256 big-endian (DATAH, DATAL) pairs. Its largest high part is 21h, which fits 6 bits.
 - To load: CP_ME_RAM_ADDR = 0, then 256 × (CP_ME_RAM_DATAH, CP_ME_RAM_DATAL) (Linux r100_cp_load_microcode;
   Catalyst 6.2, 6.13.3276 and 7189 traces).
@@ -218,6 +218,10 @@ Both traced Windows 98 drivers upload all 256 entries:
 | Catalyst 6.2, Windows 98 (7000) | BC295A5Ah | 1 |
 | ATI 4.13.7189, Windows 98 (7200) | 0A478540h | 2, the second the first with [7:0] and [15:8] swapped |
 | Any other | — | 1, as the Rage 128 SDK documents |
+
+Both hashes come out of the images: R100_cp.bin (linux-firmware, the same 256 entries as Catalyst 6.2's upload) hashes
+to BC295A5Ah, and the 7189 image as its trace uploads it to 0A478540h. `cp_tests` checks the hash, `smalltext_tests`
+the two layouts by build; the guest case `rreg-cp-microcode-images` needs the 7189 image on its job CD.
 
 - The packet does not say which layout it has. Both drivers draw the same 8x7 cross at boot; 7189's packet is one dword
   longer ([2D chapter](ati-radeon-2d.md#smalltext-string)). Read with one header, 7189's string still fills its count:
@@ -356,8 +360,12 @@ The RRG names these registers but describes none of their bits. The bits below c
 | 1714h | DSTCACHE_CTLSTAT | [1:0] DC_FLUSH (3), [3:2] DC_FREE (3), 31 DC_BUSY | 2D destination cache. Fh flushes and frees it. The RRG lists it as W (p. 2-123), but Linux fbdev polls bit 31 (DDX radeon_reg.h, Linux) |
 | 342Ch | RB2D_DSTCACHE_CTLSTAT | as 1714h | The same cache. Linux radeonfb calls this offset broken; NetBSD polls its bit 31; XP in-box flushes it from the ring |
 | 325Ch | RB3D_DSTCACHE_CTLSTAT | [1:0] DC_FLUSH, [3:2] DC_FREE, 31 DC_BUSY | 3D colour cache; Fh flushes all. Linux UMS and X set Fh and poll bit 31 on R100 to RV280 |
-| 3254h | RB3D_ZCACHE_CTLSTAT | 0 ZC_FLUSH, 2 ZC_FREE, 31 ZC_BUSY | Z cache; 5 flushes all; Linux writes it from the ring only |
-| 130h | HOST_PATH_CNTL | 26 HDP_SOFT_RESET, 27 HDP_READ_BUFFER_INVALIDATE, [30:28] WC_TIMEOUT | Host data path; the Linux KMS fence writes bit 27 and then the old value ([Bus](ati-radeon-bus.md)) |
+| 3254h | RB3D_ZCACHE_CTLSTAT | 0 ZC_FLUSH, 2 ZC_FREE, 31 ZC_BUSY | Z cache; 5 flushes all; Linux writes it from the ring only (r100_fence_ring_emit) |
+| 130h | HOST_PATH_CNTL | 26 HDP_SOFT_RESET, 27 HDP_READ_BUFFER_INVALIDATE, [30:28] WC_TIMEOUT | Host data path; the Linux KMS fence writes bit 27 and then the old value (r100_ring_hdp_flush; [Bus](ati-radeon-bus.md)) |
+
+The model keeps no colour, Z or host-path read cache: a flush has nothing to write back, so the CTLSTAT registers read
+0, DC_BUSY and ZC_BUSY clear, after any write, from the ring or the CPU (`dstcache_ctlstat_tests`,
+`threed_cache_ctlstat_tests`), and a CPU read after engine writes sees them with or without the HDP flush (`hdp_tests`).
 
 ### GUI and video DMA
 
@@ -477,7 +485,7 @@ pitch-offset, colours, coordinates) are in [2D](ati-radeon-2d.md); VTX_FMT, VF_C
 | 23h | 3D_RNDR_GEN_INDX_PRIM | [0] MC address of the vertices, [1] vertex count (KMS: largest index), [2] VTX_FMT, [3] VF_CNTL, then 16-bit indices two to a dword, the first in the low half | Mesa R100 under Linux (every draw); R100 and R200 only (Linux) |
 | 24h | LOAD_MICROCODE | unknown | Named only |
 | 25h | (unnamed) | Laid out as 29h: VTX_FMT, VF_CNTL, vertices | Catalyst 6.2 OpenGL; 7189 depth-box clears; Catalyst 6.11 menu fade |
-| 26h | WAIT_FOR_IDLE | COUNT + 1 dwords, meaning unknown | In the Linux UMS allow-list |
+| 26h | WAIT_FOR_IDLE | COUNT + 1 dwords; the stream goes on once the engines are idle (Linux radeon_drv.h) | In the Linux UMS allow-list; ATI's XP 2D, Direct3D and OpenGL drivers (decompiled) |
 | 28h | 3D_DRAW_VBUF | [0] VTX_FMT, [1] VF_CNTL; vertices from the 2Fh arrays | Mesa (non-default path) |
 | 29h | 3D_DRAW_IMMD | [0] VTX_FMT, [1] VF_CNTL (walk 3), then vertices | Catalyst and XP in-box Direct3D; Linux UMS depth clear; EXA Composite |
 | 2Ah | 3D_DRAW_INDX | [0] VTX_FMT, [1] VF_CNTL (walk 1), then 16-bit indices two to a dword | Mesa (non-default path) |
@@ -799,6 +807,7 @@ The tests are in `tests/video/ati/vid_ati_radeon_test.c` and run as the `ATI.Rad
 | Test function | Checks |
 | --- | --- |
 | `cp_tests` | Reset status (RBBM_STATUS 140h at both offsets, CP_STAT 0, ME_CNTL 40000000h); RBBM_SOFT_RESET and its mirror; WAIT_UNTIL's read value and ISYNC_CNTL's mask; scratch copies, including CPU writes; the ME RAM's 6-bit high part; type 0, type 2, NOP and an IB from the ring; nothing running before CSQ_MODE; partial packets waiting; ME_MODE 0; RB_RPTR_WR_ENA; wrap on an 8-dword ring; RB_NO_UPDATE; BUF_SWAP 2 |
+| `max_fetch_tests` | MAX_FETCH 0, 1 and 2 kept in CP_RB_CNTL; a ring runs alike under each |
 | `rptr_copy_tests` | The RPTR copy at RB_BLKSZ 1 while held mid-block and when the ring empties; with a block longer than the ring, only as it empties |
 | `rbbm_cntl_tests` | RBBM_CNTL at ECh and E44h, Fh at reset, its fields only |
 | `csq_stat_tests` | CP_CSQ_STAT's pointers: equal when empty, apart by the dwords behind a hold in the ring or an IB, wrapping at 128 |
@@ -819,13 +828,16 @@ The tests are in `tests/video/ati/vid_ati_radeon_test.c` and run as the `ATI.Rad
 | `cp_wait_tests` | WAIT_CRTC_PFLIP in an IB holds the IB and the ring (RBBM_STATUS 80018140h, CP_STAT C0001800h) until vertical sync takes the flip; a wait with no flip pending, and one on CRTC2, pass at once |
 | `ov0_flip_wait_tests` | WAIT_OV0_FLIP passes with no stall asked for, holds from an unlock with STALL_GUI_UNTIL_FLIP and goes on at the vertical blank |
 | `engine_time_tests` | Engine time and the CP hold: the 129.3 µs fill, RBBM_STATUS 80070140h, the fence landing when the timer fires, the 3D busy bits, 32 bytes a clock on the R100 |
+| `wait_for_idle_packet_tests` | 26h after a fill: the scratch write behind it lands with the fill's engine time, the engines idle |
+| `threed_cache_ctlstat_tests` | RB3D_DSTCACHE_CTLSTAT and RB3D_ZCACHE_CTLSTAT: Linux's flush from the ring, DC_BUSY and ZC_BUSY reading 0 |
+| `hdp_tests` | HOST_PATH_CNTL from the ring as Linux's HDP flush writes it |
 | `dma_tests` | GUI and video DMA tables, DTAQ_AVAIL 2 and 8, register-space destinations, end-of-table interrupts |
 | `irq_tests` | GEN_INT latching, enables, W1C and SW_INT_SET |
 | `address_space_tests` | MC routing of the addresses the CP and DMA use |
 | `bus_master_gate_tests` | Bus mastering off: the ring in the GART held until BUS_MASTER_EN is set; from a ring in video memory, an IB in the GART and the ring behind it held until BUS_MASTER_DIS clears |
 | `buf_swap_vram_tests` | BUF_SWAP 2: a ring in video memory runs unswapped, the IB it starts in the GART swapped |
 | `wptr_delay_tests` | CP_RB_WPTR_DELAY: a WPTR write held its SCLKs, the timer started again by a second write, PRE_WRITE_LIMIT 1 and 0 forcing, timer 0 and SCLK stopped at once |
-| `twod_tests`, `clut_tests`, `hostdata32_tests`, `smalltext_tests` | 2D packets (9Ah, 9Bh, 94h, 93h, 1Eh, 2Ch) from the ring |
+| `twod_tests`, `clut_tests`, `hostdata32_tests`, `smalltext_tests` | 2D packets (9Ah, 9Bh, 94h, 93h, 1Eh, 2Ch) from the ring; SMALLTEXT under the 7189 build and an unknown one |
 | `threed_setup_tests`, `threed_rect_tests`, `threed_pixel_tests`, `threed_depth_tests`, `threed_vertex_buffer_tests` | 3D packets 25h, 29h, 32h, 23h, 28h, 2Ah and 2Fh from the ring |
 | `trace_tests` | `BOX_VIDEO_TRACE` lines |
 
@@ -843,8 +855,8 @@ Environment switches:
   ME_STAT values.
 - **WAIT_UNTIL read-back.** What the read value (000FDBF1h and similar) reports.
 - **Opcodes.**
-  - 24h, 26h and 30h. For 31h, which pitch registers the engine reads and what a scrambled packet does without a
-    session ([3D](ati-radeon-3d.md#mpeg-2-motion-compensation)).
+  - 24h and 30h; whether 26h waits for more than the engines. For 31h, which pitch registers the engine reads and
+    what a scrambled packet does without a session ([3D](ati-radeon-3d.md#mpeg-2-motion-compensation)).
   - 25h: its name and how it differs from 29h.
   - The non-GMC 2D forms 11h–1Ch on the R100.
   - What an unknown opcode does.
@@ -888,8 +900,9 @@ Environment switches:
   body cut short by the end of an IB runs with the dwords present.
 - **Ring registers.** The RPTR copy is written as a run reads past the end of an RB_BLKSZ block, with that block's
   end, and as the ring empties, with RPTR, as the R5xx guide has it; between, it keeps its value. MAX_FETCH is
-  stored only. BUF_SWAP applies to fetches outside video memory, through the GART or the AGP
-  window, and an IB uses the ring's BUF_SWAP.
+  stored only: the CP fetches whole packets, so a fetch's size shows nowhere (RRG p. 2-126; `max_fetch_tests`).
+  BUF_SWAP applies to fetches outside video memory, through the GART or the AGP window, and an IB uses the ring's
+  BUF_SWAP.
 - **CP_RB_WPTR_DELAY.** A WPTR write takes effect PRE_WRITE_TIMER SCLKs later, each write starting the timer again,
   or at once with the write that passes PRE_WRITE_LIMIT writes held. RB_RPTR_WR_ENA's move comes as it takes
   effect, and CP_RB_WPTR reads the pointer in effect. Timer 0, or SCLK stopped, holds nothing.

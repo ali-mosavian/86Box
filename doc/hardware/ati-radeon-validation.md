@@ -42,6 +42,9 @@ documents; each fixed gap added a check that failed before its fix.
 | `irq_tests`, `dma_tests` | GEN_INT_CNTL/STATUS, vblank and vline, bus-master DMA |
 | `dma_regs_tests` | DMA_*_STATUS mask and depths, TABLE_ADDR reading 0, ACT_DSCRPTR and COMMAND after a table |
 | `cp_tests`, `cp_wait_tests`, `ov0_flip_wait_tests` | Ring, indirect buffers, microcode RAM, PM4 types, WAIT_UNTIL (the overlay flip too), scratch writeback |
+| `max_fetch_tests` | CP_RB_CNTL MAX_FETCH kept; a ring runs alike under each fetch size |
+| `wait_for_idle_packet_tests` | PACKET3 26h met as it runs: the packet behind it lands with the engine time before it |
+| `threed_cache_ctlstat_tests` | RB3D_DSTCACHE_CTLSTAT and RB3D_ZCACHE_CTLSTAT: Linux's ring flush, busy bits reading 0 |
 | `rptr_copy_tests` | The RPTR copy per RB_BLKSZ block and as the ring empties |
 | `buf_swap_vram_tests` | BUF_SWAP on system memory only: a ring in video memory unswapped, its IB in the GART swapped |
 | `wptr_delay_tests` | CP_RB_WPTR_DELAY's timer and limit on WPTR writes |

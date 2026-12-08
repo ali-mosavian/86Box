@@ -3540,6 +3540,28 @@ cp_stat_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* CP_RB_CNTL MAX_FETCH [19:18], the largest read the CP makes, 16, 32
+   or 64 bytes (M6 RRG p. 2-126; Linux 2.6.32 r100_cp_init writes 1,
+   Catalyst 6.2 2), is kept. The CP fetches whole packets, so a ring runs
+   alike under each. */
+static void
+max_fetch_tests(void)
+{
+    for (uint32_t f = 0; f < 3; f++) {
+        open_decoded(NULL);
+        harness_ram_alloc();
+        cp_setup();
+        wr(RADEON_CP_RB_CNTL, 0x00000f0b | (f << 18));
+        CHECK(rd(RADEON_CP_RB_CNTL) == (0x00000f0b | (f << 18)));
+        wr(RADEON_CP_CSQ_CNTL, CP_ON);
+        ring_put(0, 0x00000579); /* SCRATCH_REG1 */
+        ring_put(1, 0xcafe0000 + f);
+        wr(RADEON_CP_RB_WPTR, 2);
+        CHECK(rd(RADEON_CP_RB_RPTR) == 2 && rd(RADEON_SCRATCH_REG0 + 4) == 0xcafe0000 + f);
+        ati_radeon7000_pci_device.close(dev);
+    }
+}
+
 /* The read pointer's copy is written as each block of 2^RB_BLKSZ qwords
    is read (M6 RRG p. 2-126) and, as the R5xx guide has it (hint), when
    the ring empties; between, it keeps what was written. */
@@ -4879,6 +4901,30 @@ dstcache_ctlstat_tests(void)
     wr(0x342c, 0x8000000f);
     CHECK(rd(0x1714) == 0);
     CHECK(rd(0x342c) == 0);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* RB3D_DSTCACHE_CTLSTAT (325Ch) and RB3D_ZCACHE_CTLSTAT (3254h) as Linux
+   flushes the 3D caches from the ring, DC_FLUSH_ALL Fh then ZC_FLUSH_ALL 5
+   (r100_fence_ring_emit), and as its idle wait and the DDX poll DC_BUSY
+   and ZC_BUSY [31] (radeon_reg.h). The model keeps neither cache: both
+   read 0 after a write, by the ring or the CPU. */
+static void
+threed_cache_ctlstat_tests(void)
+{
+    const uint32_t flush[] = { R3D_RB3D_DSTCACHE_CTLSTAT >> 2, 0x0000000f, R3D_RB3D_ZCACHE_CTLSTAT >> 2, 0x00000005 };
+
+    open_decoded(NULL);
+    harness_ram_alloc();
+    cp_setup();
+    wr(RADEON_CP_CSQ_CNTL, CP_ON);
+    ring_end = 0;
+    cp_put(sizeof(flush) / 4, flush);
+    CHECK(rd(RADEON_CP_RB_RPTR) == ring_end);
+    CHECK(rd(R3D_RB3D_DSTCACHE_CTLSTAT) == 0 && rd(R3D_RB3D_ZCACHE_CTLSTAT) == 0);
+    wr(R3D_RB3D_DSTCACHE_CTLSTAT, 0x8000000f);
+    wr(R3D_RB3D_ZCACHE_CTLSTAT, 0x80000005);
+    CHECK(rd(R3D_RB3D_DSTCACHE_CTLSTAT) == 0 && rd(R3D_RB3D_ZCACHE_CTLSTAT) == 0);
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -8427,6 +8473,35 @@ engine_time_tests(void)
     ati_radeon7200_agp_device.close(dev);
 }
 
+/* PACKET3 26h WAIT_FOR_IDLE (Linux radeon_drv.h; allowed by the UMS
+   checker, radeon_state.c), which ATI's XP 2D, Direct3D and OpenGL
+   drivers emit: the stream goes on once the engines are idle. The CP
+   holds each packet until the engine work before it has taken its time,
+   so a 26h is met as it runs: the scratch write behind it lands with the
+   desktop fill's 1,293 cycles, the engines idle. */
+static void
+wait_for_idle_packet_tests(void)
+{
+    const uint32_t paint[] = { 0x00000000 | (0x16e0 >> 2), DESKTOP, 0x00000000 | (0x16e8 >> 2), 0x01e00280,
+                               0xc0039a00, GMC_FILL, 0x06060606, 0, (700u << 16) | 500,
+                               0xc0002600, 0, 0x00000579, 0xcafe0001 };
+    uint64_t       t0;
+
+    threed_open();
+    bios_clocks();
+    t0 = tsc;
+    cp_put(sizeof(paint) / 4, paint);
+    CHECK(desk(639, 479) == 6 && rd(RADEON_SCRATCH_REG0 + 4) == 0);
+    tsc = t0 + 1292;
+    dev->eng.timer.callback(dev->eng.timer.priv);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 4) == 0);
+    tsc = t0 + 1293;
+    dev->eng.timer.callback(dev->eng.timer.priv);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 4) == 0xcafe0001 && rd(RADEON_CP_RB_RPTR) == ring_end);
+    CHECK(rd(RADEON_RBBM_STATUS) == 0x140);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* CP_RB_WPTR_DELAY (M6 RRG p. 2-128): a WPTR write takes effect
    PRE_WRITE_TIMER SCLKs later, each write starting the timer again, and
    at once when more than PRE_WRITE_LIMIT writes came while one was held
@@ -8611,6 +8686,7 @@ main(void)
     cp_stat_tests();
     csq_stat_tests();
     me_busy_tests();
+    max_fetch_tests();
     rptr_copy_tests();
     me_step_tests();
     pio_tests();
@@ -8639,6 +8715,7 @@ main(void)
     brush_8x8_order_tests();
     dstcache_mode_tests();
     dstcache_ctlstat_tests();
+    threed_cache_ctlstat_tests();
     smalltext_tests();
     trans_blit_tests();
     mpeg_tests();
@@ -8695,6 +8772,7 @@ main(void)
     tcl_tween_tests();
     tcl_texgen_tests();
     engine_time_tests();
+    wait_for_idle_packet_tests();
     wptr_delay_tests();
     mc_idle_tests();
     cpu_wait_tests();
