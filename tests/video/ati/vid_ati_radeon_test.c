@@ -1687,9 +1687,10 @@ display_tests(void)
         later_line(20, 0);
         CHECK(row[101] == bare);
 
-        /* Catalyst 6.2's colour cursors (mode 1): bit 31 is an AND bit, 0
-           shows the colour, 1 XORs it onto the screen. Mode 3's alpha is
-           not premultiplied [M6 RRG p. 2-209]. */
+        /* Catalyst 6.2's colour cursors (mode 1), the guide's colour
+           AND/XOR: bit 31 is the AND bit, 0 shows the colour, 1 XORs it
+           onto the screen. Mode 3's alpha is not premultiplied [M6 RRG
+           p. 2-211]. */
         wr(RADEON_CRTC_GEN_CNTL, 0x03110200);
         dev->svga.vram[0x14004] = 0xff;
         dev->svga.vram[0x14005] = 0xff;
@@ -1703,6 +1704,17 @@ display_tests(void)
         dev->svga.vram[0x14007] = 0x80;
         later_line(20, 1);
         CHECK(row[101] == 0xffff8080);
+
+        /* Mode 2's colour comes premultiplied by its alpha [p. 2-211]:
+           Linux's ARGB cursor, which DCE4 shows as CURSOR_24_8_PRE_MULT
+           (radeon_cursor.c). 20h + FFh * 7Fh / FFh = 9Fh on red. */
+        wr(RADEON_CRTC_GEN_CNTL, 0x03210200);
+        dev->svga.vram[0x14004] = 0x60;
+        dev->svga.vram[0x14005] = 0x40;
+        dev->svga.vram[0x14006] = 0x20;
+        dev->svga.vram[0x14007] = 0x80;
+        later_line(20, 1);
+        CHECK(row[101] == 0xff9f4060);
     }
 
     target_free(bm);
@@ -1736,6 +1748,53 @@ vga_port_tests(void)
     CHECK(vga_in(0x3d4) == 0x0e && rd(RADEON_CRTC_EXT_CNTL) == 0x4e000040);
     vga_out(0x3d4, 0x7f);
     CHECK(rd(RADEON_CRTC_EXT_CNTL) == 0x7f000040);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* The VGA CRTC's ports: MISC's GENMO_MONO_ADDRESS_B [0] puts them at
+   3D4h and 3D5h, clear at 3B4h and 3B5h (M6 RRG p. 2-16); the index has
+   six bits, VCRTC_IDX [5:0] (p. 2-172); CRT11's C0T7_WR_ONLY [7]
+   protects CRT00 to CRT06, and CRT07 but its bit 4, LINE_CMP_B8
+   (pp. 2-174, 2-178). */
+static void
+vga_crtc_tests(void)
+{
+    uint8_t before[8];
+
+    open_decoded(NULL);
+    dev->svga.miscout = 0x67;
+    vga_out(0x3d4, 0x0e);
+    vga_out(0x3d5, 0x12);
+    CHECK(vga_in(0x3d5) == 0x12);
+    dev->svga.miscout = 0x66;
+    vga_out(0x3d4, 0x0f); /* the colour index port, gone */
+    CHECK(vga_in(0x3b4) == 0x0e && vga_in(0x3b5) == 0x12);
+    vga_out(0x3b4, 0x0f);
+    vga_out(0x3b5, 0x34);
+    CHECK(dev->svga.crtc[0x0f] == 0x34 && (rd(RADEON_CRTC_EXT_CNTL) >> 24) == 0x0f);
+    dev->svga.miscout = 0x67;
+    vga_out(0x3d4, 0xff);
+    CHECK(vga_in(0x3d4) == 0x3f);
+
+    for (uint8_t i = 0; i < 8; i++) {
+        vga_out(0x3d4, i);
+        before[i] = vga_in(0x3d5);
+    }
+    vga_out(0x3d4, 0x11);
+    vga_out(0x3d5, 0x80);
+    for (uint8_t i = 0; i < 8; i++) {
+        vga_out(0x3d4, i);
+        vga_out(0x3d5, (uint8_t) ~before[i]);
+        CHECK(vga_in(0x3d5) == ((i < 7) ? before[i] : (before[7] ^ 0x10)));
+    }
+    vga_out(0x3d4, 0x08);
+    vga_out(0x3d5, 0x5a);
+    CHECK(vga_in(0x3d5) == 0x5a);
+    vga_out(0x3d4, 0x11);
+    vga_out(0x3d5, 0x00);
+    vga_out(0x3d4, 0x00);
+    vga_out(0x3d5, (uint8_t) ~before[0]);
+    CHECK(vga_in(0x3d5) == (uint8_t) ~before[0]);
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -1892,6 +1951,63 @@ vstat_mode_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* CRTC_OFFSET_LOCK [31] is one bit: CRTC_OFFSET_RIGHT's and
+   CRTC_OFFSET_CNTL's are mirrors of CRTC_OFFSET's (M6 RRG pp. 2-203 to
+   2-206). A write to any of the three sets or clears it in all. */
+static void
+offset_lock_tests(void)
+{
+    static const uint32_t offs[3] = { RADEON_CRTC_OFFSET_RIGHT, RADEON_CRTC_OFFSET, RADEON_CRTC_OFFSET_CNTL };
+
+    open_decoded(NULL);
+    for (unsigned i = 0; i < 3; i++) {
+        wr(offs[i], rd(offs[i]) | 0x80000000);
+        for (unsigned j = 0; j < 3; j++)
+            CHECK(rd(offs[j]) & 0x80000000);
+        wr(offs[i], rd(offs[i]) & ~0x80000000u);
+        for (unsigned j = 0; j < 3; j++)
+            CHECK(!(rd(offs[j]) & 0x80000000));
+    }
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* CRTC_VLINE [11:0] names the line whose start raises CRTC_VLINE_STAT,
+   GEN_INT_STATUS [1]; CRTC_CRNT_VLINE [27:16] reads the raster's line
+   (M6 RRG pp. 2-86, 2-202), which Linux reads for the scan position
+   (radeon_display.c, radeon_get_crtc_scanoutpos). The harness's lines
+   take 2000 ticks and VSYNC starts on line 490 of 525: line 100 comes
+   135 lines after it. A line past the total never comes. */
+static void
+vline_tests(void)
+{
+    pc_timer_t *t;
+
+    open_decoded(NULL);
+    t = &dev->disp.vline_timer;
+    wr(RADEON_CRTC_H_TOTAL_DISP, 0x004f0063);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 4, 0x008c0290);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 8, 0x01df020c);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 12, 0x008201e9);
+    wr(RADEON_CRTC_GEN_CNTL, 0x03000200);
+    wr(RADEON_CRTC_VLINE_CRNT_VLINE, 0xffffffff);
+    dev->svga.vc = 200;
+    CHECK(rd(RADEON_CRTC_VLINE_CRNT_VLINE) == ((200u << 16) | 0xfff));
+    wr(RADEON_CRTC_VLINE_CRNT_VLINE, 100);
+    wr(RADEON_GEN_INT_STATUS, RADEON_INT_EVENTS);
+    dev->svga.vsync_callback(&dev->svga);
+    CHECK(t->ts_integer - tsc == 135 * 2000);
+    CHECK(!(rd(RADEON_GEN_INT_STATUS) & RADEON_INT_VLINE));
+    t->callback(t->priv);
+    CHECK(rd(RADEON_GEN_INT_STATUS) & RADEON_INT_VLINE);
+    wr(RADEON_GEN_INT_STATUS, RADEON_INT_VLINE);
+    CHECK(!(rd(RADEON_GEN_INT_STATUS) & RADEON_INT_VLINE));
+    t->ts_integer = 1; /* the harness's timers keep no enable flag */
+    wr(RADEON_CRTC_VLINE_CRNT_VLINE, 600);
+    dev->svga.vsync_callback(&dev->svga);
+    CHECK(t->ts_integer == 1);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* Stereo: with CRTC_STEREO_OFFSET_EN frames alternate between the left
    eye and the right's offset, pitch and tiling; CRTC_STEREO_SYNC reads
    STEREOSYNC as CRTC_STEREO_SYNC_EN drives it: 0 low, 1 high on the
@@ -2000,6 +2116,38 @@ dpms_modes_tests(void)
     CHECK(dev->svga.render == svga_render_blank && !dev->svga.dpms);
     wr(RADEON_DAC_CNTL, rd(RADEON_DAC_CNTL) & ~DAC_PDWN);
     wr(RADEON_DAC_MACRO_CNTL, rd(RADEON_DAC_MACRO_CNTL) & ~DAC_PDWN_RGB);
+    CHECK(dev->svga.render != svga_render_blank);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* CRTC_GEN_CNTL's scan bits on an 800x600 frame, its vertical registers
+   703 lines, 600 shown, sync at 611. CRTC_DBL_SCAN_EN [0] adds the pitch
+   every second line and leaves the vertical programming as it is (M6
+   RRG p. 2-209): the core shows each row twice. Under CRTC_INTERLACE_EN
+   [1] the registers hold whole-frame counts, as Linux programs them
+   (radeon_legacy_mode_fixup sets the mode's timings without
+   CRTC_INTERLACE_HALVE_V; radeon_set_crtc_timing writes crtc_vtotal - 1):
+   each field has half. CRTC_DISP_REQ_EN_B [26] stops the graphics'
+   memory requests (p. 2-212): the screen blanks. */
+static void
+crtc_gen_cntl_tests(void)
+{
+    open_decoded(NULL);
+    wr(RADEON_CRTC_H_TOTAL_DISP, 0x00630083);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 8, 0x025702be);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 12, 0x00020262);
+    wr(RADEON_CRTC_GEN_CNTL, 0x03000200);
+    CHECK(dev->svga.vtotal == 703 && dev->svga.dispend == 600 && dev->svga.vsyncstart == 611);
+    CHECK(!dev->svga.rowcount && !dev->svga.interlace && dev->svga.render != svga_render_blank);
+    wr(RADEON_CRTC_GEN_CNTL, 0x03000201);
+    CHECK(dev->svga.vtotal == 703 && dev->svga.dispend == 600 && dev->svga.vsyncstart == 611);
+    CHECK(dev->svga.rowcount == 1);
+    wr(RADEON_CRTC_GEN_CNTL, 0x03000202);
+    CHECK(dev->svga.vtotal == 352 && dev->svga.dispend == 300 && dev->svga.vsyncstart == 306);
+    CHECK(!dev->svga.rowcount && dev->svga.interlace);
+    wr(RADEON_CRTC_GEN_CNTL, 0x07000200);
+    CHECK(dev->svga.render == svga_render_blank);
+    wr(RADEON_CRTC_GEN_CNTL, 0x03000200);
     CHECK(dev->svga.render != svga_render_blank);
     ati_radeon7000_pci_device.close(dev);
 }
@@ -2314,6 +2462,76 @@ dac_output_tests(void)
     wr(RADEON_DAC_EXT_CNTL, 0x20 | 0xc0);
     ati_radeon7000_pci_device.reset(dev);
     CHECK(dev->svga.pallook[5] == makecol32(0x10, 0x20, 0x30));
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* DAC_CNTL resets to FF00000Ah, DAC_RANGE_CNTL 2 with DAC_CMP_EN and
+   DAC_MASK FFh, and keeps its RW fields (M6 RRG p. 2-151); [10] and [23],
+   where the guide's fields and the model's mask disagree, are left out.
+   DAC_RANGE_CNTL [1:0] and DAC_BLANKING [2] set the DAC's analogue
+   levels: the colours are unchanged. Linux's mode set keeps both while
+   it writes DAC_MASK, DAC_VGA_ADR_EN and DAC_8BIT_EN
+   (radeon_legacy_primary_dac_mode_set). */
+#define DAC_CNTL_FIELDS 0xff7ee30f
+static void
+dac_cntl_tests(void)
+{
+    open_decoded(NULL);
+    CHECK(rd(RADEON_DAC_CNTL) == 0xff00000a);
+    wr(RADEON_DAC_CNTL, 0xffffffff);
+    CHECK((rd(RADEON_DAC_CNTL) & DAC_CNTL_FIELDS) == DAC_CNTL_FIELDS);
+    wr(RADEON_DAC_CNTL, 0);
+    CHECK((rd(RADEON_DAC_CNTL) & DAC_CNTL_FIELDS) == 0);
+
+    wr(RADEON_DAC_CNTL, 0xff000100);
+    wr8(RADEON_PALETTE_INDEX, 5);
+    wr(RADEON_PALETTE_DATA, 0x00102030);
+    for (uint32_t v = 0; v < 8; v++) {
+        wr(RADEON_DAC_CNTL, (rd(RADEON_DAC_CNTL) & ~7u) | v);
+        wr(RADEON_DAC_CNTL, (rd(RADEON_DAC_CNTL) & 7u) | 0xff002100);
+        CHECK((rd(RADEON_DAC_CNTL) & DAC_CNTL_FIELDS) == (0xff002100 | v));
+        CHECK(dev->svga.pallook[5] == makecol32(0x10, 0x20, 0x30));
+    }
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* Linux loads all 256 palette entries at every depth (radeon_display.c
+   legacy_crtc_load_lut, from radeon_crtc_dpms and the gamma set): the
+   direct depths show through the palette, each channel indexing its own
+   channel of the entries. An inverted ramp inverts a 32 bpp pixel, and
+   a 16 bpp white that DAC_EXPAND_MODE widens to FFh (M6 RRG p. 2-151). */
+static void
+direct_palette_tests(void)
+{
+    bitmap_t *bm;
+
+    open_decoded(NULL);
+    bm = target_alloc();
+    wr(RADEON_MC_FB_LOCATION, 0xe3ffe000);
+    wr(RADEON_DISPLAY_BASE_ADDR, 0xe0000000);
+    wr(RADEON_DAC_CNTL, 0xff604102);
+    wr(RADEON_CRTC_H_TOTAL_DISP, 0x004f0063);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 4, 0x008c0290);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 8, 0x01df020c);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 12, 0x008201e9);
+    wr(RADEON_CRTC_PITCH, 0x50);
+    wr(RADEON_CRTC_OFFSET_CNTL, 0);
+    wr(RADEON_CRTC_OFFSET, 0);
+    wr(RADEON_CRTC_GEN_CNTL, 0x03000600);
+    retrace();
+    wr8(RADEON_PALETTE_INDEX, 0);
+    for (uint32_t i = 0; i < 256; i++)
+        wr(RADEON_PALETTE_DATA, (255 - i) * 0x010101u);
+    dev->svga.vram[0] = 0x30;
+    dev->svga.vram[1] = 0x20;
+    dev->svga.vram[2] = 0x10;
+    CHECK(draw_line(0)[0] == 0xffefdfcf);
+    wr(RADEON_CRTC_GEN_CNTL, 0x03000400);
+    retrace();
+    dev->svga.vram[0] = 0xff;
+    dev->svga.vram[1] = 0xff;
+    CHECK(draw_line(0)[0] == 0xff000000);
+    target_free(bm);
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -8817,6 +9035,7 @@ main(void)
     display_tests();
     load_detect_tests();
     vga_port_tests();
+    vga_crtc_tests();
     vga_start_tests();
     vga_page_tests();
     dac_pdwn_vga_tests();
@@ -8824,14 +9043,19 @@ main(void)
     pmcsr_tests();
     dpms_wake_tests();
     dpms_modes_tests();
+    crtc_gen_cntl_tests();
     redraw_tests();
     disp_pwr_man_tests();
     vstat_mode_tests();
+    offset_lock_tests();
+    vline_tests();
     stereo_tests();
     vga_dac_tests();
     vga_dac_gate_tests();
     palette_index_tests();
     dac_output_tests();
+    dac_cntl_tests();
+    direct_palette_tests();
     dac_crc_tests();
     blank_screen_tests();
     display_fifo_tests();

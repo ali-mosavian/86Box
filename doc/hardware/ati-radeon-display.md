@@ -64,8 +64,9 @@ and the cursor over both (svga core order), and the overscan border round the ac
 ## VGA compatibility
 
 The VGA core answers at ports 3B0h to 3DFh and at the same offsets in the register aperture (MMIO 3B0h to 3DFh,
-DDX radeon_reg.h). MISC bit 0 swaps colour and mono CRTC ports; CR11 bit 7 protects CR00 to CR07 except CR07 bit 4
-(model, vid_ati_vga.c). Linux turns VGA memory decode off by clearing GENMO_WT (MMIO 3C2h) bit 1 (Linux r100.c).
+DDX radeon_reg.h). MISC bit 0, GENMO_MONO_ADDRESS_B, puts the CRTC ports at 3D4h/3D5h, clear at 3B4h/3B5h (M6 RRG
+p. 2-16); the CRTC index has six bits (p. 2-172); CR11 bit 7, C0T7_WR_ONLY, protects CR00 to CR06 and CR07 but its
+bit 4 (pp. 2-174, 2-178; vid_ati_vga.c, `vga_crtc_tests`). What indices past CR18h hold the guide does not say. Linux turns VGA memory decode off by clearing GENMO_WT (MMIO 3C2h) bit 1 (Linux r100.c).
 
 | MMIO | Register | Bits | Reset | Acc | Meaning | Source |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -158,8 +159,8 @@ reads 0 after reset, and BOX_VIDEO_TRACE marks the first access unclaimed.
 
 | Bits | Field | Meaning | Source |
 | --- | --- | --- | --- |
-| 0 | CRTC_DBL_SCAN_EN | Each line shown twice: the pitch is added every second line, the cursor's too | M6 RRG p. 2-209 |
-| 1 | CRTC_INTERLACE_EN | Interlaced scan | p. 2-209 |
+| 0 | CRTC_DBL_SCAN_EN | Each line shown twice: the pitch is added every second line, the cursor's too; the vertical programming unchanged | M6 RRG p. 2-209 |
+| 1 | CRTC_INTERLACE_EN | Interlaced scan; the vertical registers hold whole-frame counts | p. 2-209; Linux radeon_legacy_mode_fixup, radeon_set_crtc_timing |
 | 4 | CRTC_C_SYNC_EN | Composite sync | p. 2-209 |
 | [11:8] | CRTC_PIX_WIDTH | Depth: 0 off, 1 4 bpp, 2 8 bpp, 3 aRGB1555, 4 RGB565, 5 RGB888, 6 aRGB8888, 7 aRGB4444, 8 aIndex88 | p. 2-209 |
 | 15 | CRTC_ICON_EN | Hardware icon (not modelled: its image format and size are not in the guide) | p. 2-209 |
@@ -168,7 +169,7 @@ reads 0 after reset, and BOX_VIDEO_TRACE marks the first access unclaimed.
 | [22:20] | CRTC_CUR_MODE | Cursor format, see [Hardware cursor](#hardware-cursor) | p. 2-209 |
 | 24 | CRTC_EXT_DISP_EN | Extended display | p. 2-209 |
 | 25 | CRTC_EN | CRTC runs; clear holds the counters in reset | p. 2-209 |
-| 26 | CRTC_DISP_REQ_EN_B | 1 stops display memory requests (not the cursor's or overlay's); reset 1 | p. 2-209 |
+| 26 | CRTC_DISP_REQ_EN_B | 1 stops the graphics' and VGA text's memory requests (not the cursor's, overlay's or subpicture's); reset 1. The model blanks extended modes | p. 2-212 |
 
 ICON_OFFSET's BLANK_SCREEN1 (27) blanks the screen but for the icon (p. 2-260); the model blanks an extended display
 with it, the icon not drawn.
@@ -211,9 +212,10 @@ write `hsync_start − 8` as a 13-bit pixel value into [12:0] and `vsync_start �
 0 as 1 (DDX legacy_crtc.c, Linux radeon_legacy_crtc.c). The model follows the guide. The DDX and Linux field widths for
 V_TOTAL, V_DISP and CRNT_VLINE are 11 bits; the guide's and the model's are 12.
 
-Interlace: the vertical fields hold whole-frame counts, and the model halves them per field. No R100 source says so;
-it is what the Rage 128's XP driver programs for an interlaced 800x600 (model, vid_ati_crtc.c). Double scan shows
-each line twice.
+Interlace: the vertical fields hold whole-frame counts, and the model halves them per field. Linux programs them so on
+the R100 (radeon_legacy_mode_fixup sets the mode's timings without CRTC_INTERLACE_HALVE_V, radeon_set_crtc_timing writes
+crtc_vtotal − 1), as the Rage 128's XP driver does for an interlaced 800x600 (vid_ati_crtc.c). Double scan shows each
+line twice and leaves the vertical programming alone (M6 RRG p. 2-209; `crtc_gen_cntl_tests`).
 
 ### Overscan
 
@@ -311,7 +313,7 @@ RW, reset 10000000h (GUI_TRIG_OFFSET_LEFT_EN). M6 RRG p. 2-205.
 | 21 | CRTC_STEREO_SYNC | Read-only STEREOSYNC |
 | 28 | CRTC_GUI_TRIG_OFFSET_LEFT_EN | Left offset triggers GUI_TRIG_OFFSET; reset 1 |
 | 29 | CRTC_GUI_TRIG_OFFSET_RIGHT_EN | Right offset likewise |
-| 31 | CRTC_OFFSET_LOCK | Mirror of the offset lock (model) |
+| 31 | CRTC_OFFSET_LOCK | Mirror of CRTC_OFFSET's lock (p. 2-206) |
 
 A DDX comment (legacy_crtc.c: with FLIP_CNTL the CRTC picks up a new offset at the end of each scanline) agrees with
 the guide; the model follows both. In stereo the model shows the left eye on even frames (CRTC_CRNT_FRAME) and the
@@ -328,7 +330,8 @@ right on odd ones; CRTC_OFFSET_RIGHT applies from the next frame start, and TILE
 
 Rules (model, checked against Linux's and Catalyst's flips):
 
-- The lock is one bit; it reads and writes as bit 31 of CRTC_OFFSET, CRTC_OFFSET_RIGHT and CRTC_OFFSET_CNTL alike.
+- The lock is one bit; it reads and writes as bit 31 of CRTC_OFFSET, CRTC_OFFSET_RIGHT and CRTC_OFFSET_CNTL alike: the
+  guide calls the other two mirrors of CRTC_OFFSET's (pp. 2-203 to 2-206; `offset_lock_tests`).
 - A written offset is taken in the next vertical retrace while the lock is clear: at the start of its last line, or at
   the leading edge of VSYNC with CRTC_GEN_CNTL.CRTC_VSTAT_MODE's upper bit (M6 RRG p. 2-210); with FLIP_CNTL set, at the
   end of the line instead (p. 2-205).
@@ -420,7 +423,9 @@ r100.c r100_bandwidth_update). No driver reads back a derived value; the model k
 ### DAC_CNTL (MMIO 58h)
 
 RW. The guide's field defaults give FF00000Ah (RANGE 2, CMP_EN, DAC_MASK FFh); the model stores 0000000Ah and reads
-DAC_MASK from the VGA pel mask. Model mask FF7EE70Fh. M6 RRG p. 2-151.
+DAC_MASK from the VGA pel mask. Model mask FF7EE70Fh; the guide names [23] and no [10]. DAC_RANGE_CNTL and
+DAC_BLANKING are analogue levels: the model keeps them and the colours do not change (`dac_cntl_tests`). M6 RRG
+p. 2-151.
 
 | Bits | Field | Reset | Meaning |
 | --- | --- | --- | --- |
@@ -551,7 +556,8 @@ The display always goes through the palette (model, vid_ati_palette.c):
 | 24, 32 bpp | Each 8-bit channel indexes its own channel of the palette |
 
 Drivers load an identity ramp at direct-colour depths; a game's gamma setting loads another (Quake III's r_gamma).
-Linux loads all 256 entries (radeon_display.c). The model keeps 8 bits a channel for display and keeps
+Linux loads all 256 entries at every depth (radeon_display.c legacy_crtc_load_lut, from radeon_crtc_dpms and the
+gamma set), so the direct depths go through them (`direct_palette_tests`). The model keeps 8 bits a channel for display and keeps
 PALETTE_30_DATA's two low bits for read-back until a VGA write changes the entry's high bits.
 
 The secondary palette (DAC_CNTL2.PALETTE_ACCESS_CNTL, DAC_LUT_READ_SEL) belongs to CRTC2 and is not modelled.
@@ -572,8 +578,8 @@ Formats by CRTC_GEN_CNTL.CRTC_CUR_MODE (64 × 64 pixels):
 | CUR_MODE | Format | Row | Model | Source |
 | --- | --- | --- | --- | --- |
 | 0 | Mono: 64 AND bits then 64 XOR bits a row, leftmost pixel in the top bit. AND 0 XOR 0 → CUR_CLR0, 0/1 → CUR_CLR1, 1/0 → transparent, 1/1 → inverted | 16 bytes | Drawn | M6 RRG p. 2-209, NetBSD radeonfb.c |
-| 1 | ARGB8888 with an AND bit in bit 31: 0 shows the colour (23:0), 1 XORs it onto the screen | 256 bytes | Drawn | M6 RRG p. 2-209; AND semantics model |
-| 2 | Premultiplied ARGB8888 | 256 bytes | Drawn | M6 RRG, Linux radeon_cursor.c |
+| 1 | Colour AND/XOR: ARGB8888 with the AND bit in bit 31: 0 shows the colour (23:0), 1 XORs it onto the screen | 256 bytes | Drawn | M6 RRG p. 2-211 |
+| 2 | Premultiplied ARGB8888: c + d·(255 − a) / 255. Linux's ARGB cursor; DCE4 shows the same image as CURSOR_24_8_PRE_MULT | 256 bytes | Drawn | M6 RRG p. 2-211, Linux radeon_cursor.c |
 | 3 | Unmultiplied ARGB8888: (c·a + d·(255 − a)) / 255 | 256 bytes | Drawn | M6 RRG p. 2-209 |
 
 Rules:
@@ -1342,14 +1348,18 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `ppll_select_tests` | A PPLL_DIV_SEL write alone retiming an extended mode |
 | `htotal_slip_tests` | HTOT_PIX_SLIP in extended and VGA modes, HTOT_CNTL_VGA_EN, SEQ_PCLKBY2; HTOTAL_CNTL's mask |
 | `cutoff_tests` | CRTC_MORE_CNTL's active size cut to a smaller panel, each way; a panel size written with the cut on; a larger panel; the mask |
-| `display_tests` | Catalyst 6.2's desktop: offset lock and take, vblank and vsync events, palette, tiled and row starts, FLIP_CNTL's take at a line's end, DISPLAY_DIS and DAC_PDWN blanking, cursor lock and drawing |
+| `display_tests` | Catalyst 6.2's desktop: offset lock and take, vblank and vsync events, palette, tiled and row starts, FLIP_CNTL's take at a line's end, DISPLAY_DIS and DAC_PDWN blanking, cursor lock and drawing; DAC_CNTL's reset; cursor modes 1 (AND/XOR), 2 (premultiplied) and 3 |
 | `load_detect_tests` | Linux's load detection: each DAC_FORCE_DATA_SEL's comparator, CMP_OUTPUT, DAC_CMP_EN clear; CRT_SENSE under CRT_DETECTION_ON |
 | `vga_port_tests` | The VGA ports against the extended registers: VCRTC_IDX_MASTER and the CRTC index port |
+| `vga_crtc_tests` | MISC bit 0 moving the CRTC ports between 3Dxh and 3Bxh, the six-bit index, CR11's protection of CR00-CR07 but CR07 bit 4 |
 | `vga_start_tests` | CR0C/CR0D leaving an extended frame's start, moving a VGA mode's |
 | `vga_page_tests` | VGA_MEM_PS_EN paging the window, VGA_ATI_LINEAR packing chain 4 and setting the page unit ([Bus](ati-radeon-bus.md#vga-window-pages)) |
 | `vstat_mode_tests` | The offset taken at the start of the retrace's last line, or at VSYNC with VSTAT_MODE's upper bit |
+| `offset_lock_tests` | CRTC_OFFSET_LOCK set and cleared through each of CRTC_OFFSET, _RIGHT and _CNTL, read in all three |
+| `vline_tests` | CRTC_VLINE's mask and CRNT_VLINE; CRTC_VLINE_STAT raised at the programmed line, W1C; no event for a line past the total |
 | `stereo_tests` | Stereo frames: right offset, pitch and tiling on odd frames; STEREO_SYNC under each STEREO_SYNC_EN |
 | `dpms_wake_tests` | A wake from HSYNC_DIS/VSYNC_DIS asking for the screen size and a full redraw, as a mode set ends |
+| `crtc_gen_cntl_tests` | DBL_SCAN_EN doubling rows with the vertical programming unchanged; INTERLACE_EN halving whole-frame counts per field; DISP_REQ_EN_B blanking |
 | `dpms_modes_tests` | The DDX 6.9.0's standby, suspend and off and Linux's off with the DAC powered down: each blanks and sleeps the display, on undoes it |
 | `redraw_tests` | An offset taken and a pitch write redrawing lines whose video memory did not change |
 | `disp_pwr_man_tests` | DISP_PWR_MAN's reset and mask; DISP_PWR_MAN_DPMS sleeping and waking the display and blocking the syncs in the CRC |
@@ -1359,6 +1369,8 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `palette_index_tests` | PALETTE_INDEX's one index: byte writes of either field, a write of both, data accesses moving it |
 | `blank_screen_tests` | BLANK_SCREEN1 blanking an extended display and letting it go; ICON_OFFSET's mask |
 | `dac_crc_tests` | The CRC's recurrence and window on a black frame, a red pixel and a border; one-shot and continuous runs; DISPLAY_DIS, the sync widths and STEREOSYNC in the controls; a reset |
+| `dac_cntl_tests` | DAC_CNTL's reset and RW fields; RANGE and BLANKING kept through Linux's mode set with the colours unchanged |
+| `direct_palette_tests` | 32 and 16 bpp frames through an inverted palette |
 | `dac_output_tests` | Forced DAC data on each channel selection; each gun powered down; palette writes under them; VGA and extended borders; DAC_MACRO_CNTL's reset and mask; a reset |
 | `display_fifo_tests` | GRPH_BUFFER_CNTL's reset and its hardwired bits |
 | `overlay_tests` | OV0 resets, the 7189 lock and flip sequence, its LIN_TRANS, the window delay, graphics keys at 8 and 16 bpp, the RV100's S3.8 coefficients |
@@ -1387,12 +1399,10 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
 | --- | --- | --- |
 | Sync start | Whether CRTC_H_SYNC_STRT_CHAR and CRTC_V_SYNC_STRT are exact (guide) or one less (DDX, Linux) | Sources disagree by one character and one line |
 | Start latch | Where FLIP_CNTL takes the offset | Guide text and a DDX comment only |
-| Interlace | Whole-frame vertical counts | Taken from a Rage 128 trace |
 | CRTC_GEN_CNTL bit 14 | radeonfb's BYPASS_LUT_EN | Not in the guide |
-| Palette at direct depths | That 15, 16, 24 and 32 bpp go through the palette as a ramp | Model and drivers' LUT loads; no document |
 | PPLL | Effect of PPLL_RESET and PPLL_SLEEP; the guide's swapped descriptions; the real input range (ATI runs 5.4 MHz) | Catalyst's recorded sequence leaves 1A701h (RESET set) |
 | HTOTAL_CNTL | Which way HTOT_PPLL_SLIP moves the line | Guide text only |
-| Cursor | How CUR_MODE 1's AND bit and mode 3's alpha combine with the screen; Catalyst's CUR_HORZ_VERT_OFF 200020h with mode 1 | Guide gives formats only |
+| Cursor | How mode 3's alpha rounds; Catalyst's CUR_HORZ_VERT_OFF 200020h with mode 1 | Guide gives formats only |
 | DAC comparator | Real thresholds and settle time | The model reads forced channels as 1 |
 | GRPH_BUFFER_CNTL | Underflow behaviour | Not modelled |
 | Hardware icon | Image format, size and colours | ICON_* registers only in the guide |
@@ -1408,8 +1418,7 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
 
 ## Model choices
 
-- One offset lock bit shared by CRTC_OFFSET, CRTC_OFFSET_RIGHT and CRTC_OFFSET_CNTL. CUR_OFFSET is not held to
-  CRTC_VSTAT_MODE's point.
+- CUR_OFFSET is not held to CRTC_VSTAT_MODE's point.
 - BLANK_SCREEN1 blanks the extended display whether or not CRTC_ICON_EN is set.
 - The DAC CRC's raster: the border's left and top parts end the line and the frame, HSYNC and VSYNC count high
   during their pulses whatever their polarity, AUXWIN is 0, and interlaced fields are not told apart.
@@ -1430,12 +1439,14 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
 - While CRTC_EN holds the CRTC, the svga core runs a fixed blank 640x480 raster at 25.175 MHz (60 Hz), whatever the
   timing registers hold, and raises no raster events; the PPLL update and the offset are still taken in its retrace. The
   registers read the vertical counter as CRTC_V_DISP.
-- Interlaced vertical counts are whole-frame and halved per field; the horizontal blank is the sync pulse.
+- Interlaced vertical counts are whole-frame, as Linux programs them, and halved per field; the horizontal blank is
+  the sync pulse.
 - Not modelled: the hardware icon, CRTC2 and the secondary palette, aRGB4444 and aIndex88, a display outside
   video memory, DAC_CRC_FIELD, CRTC_MORE_CNTL's retrace modes, auto-centring and stretch, the display FIFO, HTOTAL_CNTL's PLL slip, the FP, TMDS,
   LVDS and TV blocks, the DVI I2C master, CRTC_GUI_TRIG_VLINE's stall.
-- Cursor mode 1: an AND bit of 0 shows the colour, 1 XORs it onto the screen, as a Windows colour cursor's AND and
-  XOR masks combine. Mode 3 blends by alpha, rounding down. Modes 4 to 7 show nothing.
+- Cursor mode 3 blends by alpha, rounding down. Modes 4 to 7 show nothing.
+- CRTC_DISP_REQ_EN_B blanks extended modes only: the guide has it stop VGA text requests too, but whether the BIOS
+  clears its reset 1 before the boot screen is not traced.
 - DAC comparators read 1 for forced channels with DAC_CMP_EN set, and CRT_SENSE 1 with CRT_DETECTION_ON: the board's
   monitor is on the primary DAC.
 - Pixel clock: VCLK_SRC_SEL 0 is the bus clock; PSCANCLK, BYTE_CLK and non-XTALIN references give none; a stopped PPLL

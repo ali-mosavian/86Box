@@ -98,8 +98,10 @@ ati_crtc_geometry(svga_t *svga, const ati_crtc_layout_t *layout, const ati_crtc_
     /* In interlaced modes CRTC_V_TOTAL_DISP and CRTC_V_SYNC_STRT_WID
        hold whole-frame line counts. The guide does not say so; it is
        what the Rage 128's Windows XP driver programs for an interlaced
-       800x600 mode at 36 MHz (total 703, display 600, sync start 611).
-       The svga core counts lines per field, so it gets half of each. */
+       800x600 mode at 36 MHz (total 703, display 600, sync start 611),
+       and what Linux's radeon programs on the R100 (radeon_legacy_crtc.c
+       radeon_set_crtc_timing, its mode's timings not halved). The svga
+       core counts lines per field, so it gets half of each. */
     if (svga->interlace) {
         svga->vtotal     = (svga->vtotal + 1) >> 1;
         svga->dispend    = (svga->dispend + 1) >> 1;

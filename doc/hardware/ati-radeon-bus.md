@@ -402,9 +402,10 @@ puts the PPLL on the pixel clock, 0 the bus clock (model, `ppll_tests`). Example
 | Both VBIOSes, DIV_1 and DIV_3 | 3Ch | 000381F7h: FB 503, post code 3 | 226.35 MHz | 28.29 MHz |
 | Catalyst 6.2, Windows 98, 640x480 on the 7000 | 5 | 00078038h: FB 38h (56), post code 7 | 302.4 MHz | 25.2 MHz |
 
-Catalyst's comparator input, 27 MHz / 5 = 5.4 MHz, is outside the RRG's range. Its sequence: VCLK_ECP_CNTL 80h (pixel
-clock on the bus clock), PPLL_CNTL 1A701h (atomic update on), PPLL_REF_DIV 5, PPLL_DIV_3 38038h then 78038h,
-PPLL_REF_DIV 8005h, then a poll of PPLL_REF_DIV until bit 15 reads 0 (trace). With ATOMIC_UPDATE_SYNC
+Catalyst's comparator input, 27 MHz / 5 = 5.4 MHz, is outside the RRG's range, so the model checks no range: the
+divider gives the clock it names (`ppll_tests`). Its sequence: VCLK_ECP_CNTL 80h (pixel clock on the bus clock),
+PPLL_CNTL 1A701h (atomic update on), PPLL_REF_DIV 5, PPLL_DIV_3 38038h then 78038h, PPLL_REF_DIV 8005h, then a poll
+of PPLL_REF_DIV until bit 15 reads 0 (trace). With ATOMIC_UPDATE_SYNC
 the move waits for vertical sync (model). The Display chapter covers mode programming.
 
 ### Engine and memory clocks

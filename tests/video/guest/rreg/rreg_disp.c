@@ -1600,7 +1600,7 @@ palette_ramp(rr *r)
 static void
 blank(rr *r)
 {
-    if (!rr_case(r, "rreg-disp-blank", "M6 RRG p. 2-211 CRTC_DISP_REQ_EN_B: no graphics requests"))
+    if (!rr_case(r, "rreg-disp-blank", "M6 RRG p. 2-212 CRTC_DISP_REQ_EN_B: no graphics requests"))
         return;
     std_screen(r, 2);
     wr(r, CRTC_GEN_CNTL, rd(r, CRTC_GEN_CNTL) | DISP_REQ_EN_B);
@@ -1806,7 +1806,7 @@ cursor_mono(rr *r)
 static void
 cursor_argb(rr *r)
 {
-    if (!rr_case(r, "rreg-disp-cursor-argb", "M6 RRG p. 2-209 CUR_MODE 1 to 3; Linux radeon_cursor.c; Cat 6.2 trace"))
+    if (!rr_case(r, "rreg-disp-cursor-argb", "M6 RRG p. 2-211 CUR_MODE 1 to 3; Linux radeon_cursor.c; Cat 6.2 trace"))
         return;
     static const u32   imgs[3]  = { CUR_ARGB1, CUR_ARGB2, CUR_ARGB3 };
     static const char *names[3] = { "cur-argb1", "cur-argb2", "cur-argb3" };
@@ -1817,7 +1817,7 @@ cursor_argb(rr *r)
         shot(r, names[m - 1]);
     }
     cursor_hide(r);
-    rr_note(r, "cur-argbN: CUR_MODE N at (100, 100); mode 1's AND = 1 pixels are the model's XOR (INFO)");
+    rr_note(r, "cur-argbN: CUR_MODE N at (100, 100); mode 1's AND = 1 pixels XOR the screen (M6 RRG p. 2-211 colour AND/XOR)");
 }
 
 static void
