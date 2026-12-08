@@ -105,6 +105,9 @@
  *              command processor's read pointer copy (a hint for the
  *              R100).
  *
+ *          [5] X.org kdrive, hw/kdrive/ati/ati_dma.c (xorg-server 1.4),
+ *              ATIGetAvailPrimary: the CSQ in PIO mode on an R100.
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -135,6 +138,7 @@
 #define CSQ_MODE_SHIFT     28         /* CP_CSQ_CNTL */
 #define CSQ_CNT_INDIRECT   8          /* CP_CSQ_CNTL: the indirect queue's count */
 #define CSQ_ROOM           0x7f       /* the dwords a queue holds: CP_CSQ_CNTL's count when empty */
+#define CSQ_PTR            0x7f       /* CP_CSQ_STAT's pointers wrap at a queue's 128 dwords */
 #define ME_MODE            0x40000000 /* CP_ME_CNTL */
 #define ME_CNTL_RW         0x401f0000 /* ME_STATMUX, ME_MODE */
 #define ME_BUSY            0x20000000
@@ -344,6 +348,7 @@ ib_go(radeon_t *dev)
     dev->cp.ib_busy = 1;
     while (!stalled(dev) && (stream_get(&s, &hdr) == ATI_PM4_GOT))
         ati_pm4_packet(&cp_ops, dev, &src, hdr, dev->cp.pl, RADEON_CP_PAYLOAD);
+    dev->cp.csq_taken[1] += (uint8_t) (s.pos - dev->cp.ib.pos);
     dev->cp.ib.pos  = s.pos;
     dev->cp.ib.held = s.pos != s.end;
     dev->cp.ib_busy = 0;
@@ -458,6 +463,7 @@ ring_go(radeon_t *dev, unsigned packets)
         (void) stream_get(&s, &hdr);
         ati_pm4_packet(&cp_ops, dev, &src, hdr, dev->cp.pl, RADEON_CP_PAYLOAD);
         dev->cp.rptr = (dev->cp.rptr + size) & s.mask;
+        dev->cp.csq_taken[0] += (uint8_t) size;
     }
     dev->cp.ring_busy = 0;
     rptr_copy(dev, cntl, from);
@@ -527,6 +533,26 @@ cp_csq_cntl_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t
         *val |= CSQ_ROOM - csq_primary_dwords(dev);
     if (indirect_queue_on(mode))
         *val |= (CSQ_ROOM - csq_indirect_dwords(dev)) << CSQ_CNT_INDIRECT;
+    return 1;
+}
+
+/* CP_CSQ_STAT: each queue's read pointer, the dwords the micro engine
+   took from it, and its write pointer, ahead by the dwords waiting [1].
+   They wrap at the queue's 128 dwords: X.org kdrive's ATIGetAvailPrimary
+   counts the free dwords as RPTR - WPTR once WPTR has wrapped [5]. */
+static uint32_t
+csq_pointers(unsigned taken, uint32_t waiting)
+{
+    return (taken & CSQ_PTR) | (((taken + waiting) & CSQ_PTR) << 8);
+}
+
+static int
+cp_csq_stat_read(ati_regs_t *regs, UNUSED(uint32_t off), UNUSED(uint32_t mask), uint32_t *val)
+{
+    radeon_t *dev = (radeon_t *) regs->priv;
+
+    *val = csq_pointers(dev->cp.csq_taken[0], csq_primary_dwords(dev))
+        | (csq_pointers(dev->cp.csq_taken[1], csq_indirect_dwords(dev)) << 16);
     return 1;
 }
 
@@ -688,6 +714,7 @@ static const ati_regs_block_t cp_blocks[] = {
     { RADEON_CP_ME_CNTL,         RADEON_CP_ME_CNTL,                            cp_me_cntl_read,     cp_start_write       },
     { RADEON_CP_ME_RAM_ADDR,     RADEON_CP_ME_RAM_DATAL,                       cp_ucode_read,       cp_ucode_write       },
     { RADEON_CP_STAT,            RADEON_CP_STAT,                               cp_status_read,      cp_read_only         },
+    { RADEON_CP_CSQ_STAT,        RADEON_CP_CSQ_STAT,                           cp_csq_stat_read,    cp_read_only         },
     { RADEON_RBBM_STATUS,        RADEON_RBBM_STATUS,                           cp_status_read,      cp_read_only         },
     { RADEON_RBBM_STATUS_MIRROR, RADEON_RBBM_STATUS_MIRROR,                    cp_status_read,      cp_read_only         },
     { RADEON_RBBM_CNTL,          RADEON_RBBM_SOFT_RESET,                       cp_stored_read,      cp_rbbm_write        },
@@ -696,7 +723,6 @@ static const ati_regs_block_t cp_blocks[] = {
     { RADEON_WAIT_UNTIL,         RADEON_WAIT_UNTIL,                            cp_wait_until_read,  NULL                 },
 };
 
-/* CP_CSQ_STAT's pointers read 0. */
 static const ati_regs_def_t cp_defs[] = {
     { RADEON_RBBM_CNTL,         RBBM_CNTL_RESET, RBBM_CNTL_RW    },
     { RADEON_RBBM_SOFT_RESET,   0,               SOFT_RESET_RW   },
@@ -736,6 +762,8 @@ radeon_cp_reset(radeon_t *dev)
     dev->cp.ib_busy     = 0;
     dev->cp.wait        = 0;
     dev->cp.vline       = 0;
+    dev->cp.csq_taken[0] = 0;
+    dev->cp.csq_taken[1] = 0;
     dev->cp.ib.held     = 0;
     dev->cp.ucode.addr  = 0;
     dev->cp.ucode.raddr = 0;

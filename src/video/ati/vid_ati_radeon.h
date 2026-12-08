@@ -262,6 +262,7 @@ typedef struct radeon_t {
         int             ib_busy;               /* running an indirect buffer */
         uint32_t        wait;                  /* the WAIT_UNTIL conditions the stream is held on */
         int             vline;                 /* the VLINE signal as the wait last saw it */
+        uint8_t         csq_taken[2];          /* the dwords the ME took from each queue: CP_CSQ_STAT's RPTRs */
         struct {
             uint32_t base, pos, end; /* its first dword's address, the next dword, its length */
             unsigned swap;

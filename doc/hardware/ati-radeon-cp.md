@@ -135,7 +135,7 @@ follows the RRG.
 | 7ECh | CP_DEBUG | RW | – | [31:0] | Debug (p. 2-134) |
 | 7F0h | CP_CSQ_ADDR | W | – | [9:2] | Debug: CSQ entry to read (p. 2-131) |
 | 7F4h | CP_CSQ_DATA | R | 0 | [31:0] | Debug: that entry (p. 2-131) |
-| 7F8h | CP_CSQ_STAT | R | 0 | [7:0] RPTR_PRIMARY, [15:8] WPTR_PRIMARY, [23:16] RPTR_INDIRECT, [31:24] WPTR_INDIRECT | CSQ pointers (p. 2-132) |
+| 7F8h | CP_CSQ_STAT | R | 0 | [7:0] RPTR_PRIMARY, [15:8] WPTR_PRIMARY, [23:16] RPTR_INDIRECT, [31:24] WPTR_INDIRECT | CSQ pointers (p. 2-132); they wrap at a queue's 128 dwords, as kdrive's free count assumes |
 | 1000h–11FCh | CP_CSQ_APER_PRIMARY | RW | – | [31:0] | PIO window of the primary stream (p. 2-133) |
 | 1300h–13FCh | CP_CSQ_APER_INDIRECT | RW | – | [31:0] | PIO window of the indirect stream (p. 2-133) |
 
@@ -790,6 +790,7 @@ The tests are in `tests/video/ati/vid_ati_radeon_test.c` and run as the `ATI.Rad
 | `cp_tests` | Reset status (RBBM_STATUS 140h at both offsets, CP_STAT 0, ME_CNTL 40000000h); RBBM_SOFT_RESET and its mirror; WAIT_UNTIL's read value and ISYNC_CNTL's mask; scratch copies, including CPU writes; the ME RAM's 6-bit high part; type 0, type 2, NOP and an IB from the ring; nothing running before CSQ_MODE; partial packets waiting; ME_MODE 0; RB_RPTR_WR_ENA; wrap on an 8-dword ring; RB_NO_UPDATE; BUF_SWAP 2 |
 | `rptr_copy_tests` | The RPTR copy at RB_BLKSZ 1 while held mid-block and when the ring empties; with a block longer than the ring, only as it empties |
 | `rbbm_cntl_tests` | RBBM_CNTL at ECh and E44h, Fh at reset, its fields only |
+| `csq_stat_tests` | CP_CSQ_STAT's pointers: equal when empty, apart by the dwords behind a hold in the ring or an IB, wrapping at 128 |
 | `cp_stat_tests` | CP_STAT's CSQ_PRIMARY_BUSY and CSQ_INDIRECT_BUSY while dwords wait behind a hold |
 | `csq_count_tests` | CP_CSQ_CNTL's counts: 0 for a queue that is off, 7Fh empty, less the dwords behind a wait in the ring or an IB |
 | `me_busy_tests` | CP_ME_CNTL's ME_BUSY while a hold has the stream, clear once it runs out |
@@ -867,8 +868,9 @@ Environment switches:
   the engines: the primary queue then holds the ring's dwords left, the indirect queue an IB's, 7Fh at most each.
   The rest of a packet whose last dword has not come counts as the ME's, not the queue's. CP_CSQ_CNTL's counts read
   each queue's free dwords.
-- **Status.** CP_CSQ_STAT reads 0. CMDFIFO_AVAIL always reads 40h and HIRQ_ON_RBB 1: the
-  command FIFO takes each write at once.
+- **Status.** CP_CSQ_STAT's read pointers count the dwords the ME took from each queue, the write pointers are ahead
+  by the dwords waiting, both modulo 128. CMDFIFO_AVAIL always reads 40h and HIRQ_ON_RBB 1: the command FIFO takes
+  each write at once.
   - With packets left or a hold: RBBM_STATUS adds 80010000h, CP_ME_CNTL ME_BUSY, and CP_STAT reads C0000000h, with
     CSQ_PRIMARY_BUSY and CSQ_INDIRECT_BUSY while dwords wait in their queues. The other unit bits read 0.
   - While the stream waits at a WAIT_UNTIL: RBBM_STATUS's ENG_EV_BUSY.

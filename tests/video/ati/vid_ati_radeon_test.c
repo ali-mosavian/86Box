@@ -1700,6 +1700,37 @@ csq_count_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* CP_CSQ_STAT's pointers into each queue (M6 RRG p. 2-132): the read
+   pointer moves as the micro engine takes a dword, the write pointer is
+   ahead of it by the dwords waiting; equal while the queue is empty.
+   They wrap at the queue's 128 dwords, as kdrive's free count assumes. */
+static void
+csq_stat_tests(void)
+{
+    open_decoded(NULL);
+    harness_ram_alloc();
+    cp_setup();
+    wr(RADEON_CP_CSQ_CNTL, CP_ON);
+    CHECK(rd(RADEON_CP_CSQ_STAT) == 0);
+    cp_hold(5);
+    CHECK(rd(RADEON_CP_CSQ_STAT) == 0x0e04);
+    dev->svga.vsync_callback(&dev->svga);
+    CHECK(rd(RADEON_CP_CSQ_STAT) == 0x0e0e);
+    cp_hold_ib(14);
+    CHECK(rd(RADEON_CP_CSQ_STAT) == 0x04021513);
+    dev->svga.vsync_callback(&dev->svga);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 21 && rd(RADEON_CP_CSQ_STAT) == 0x04041515);
+
+    /* The pointers wrap at the queue's 128 dwords. */
+    for (uint32_t i = 0; i < 60; i++) {
+        ring_put(21 + 2 * i, 0x0000057a);
+        ring_put(22 + 2 * i, i);
+    }
+    wr(RADEON_CP_RB_WPTR, 141);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 141 && rd(RADEON_CP_CSQ_STAT) == 0x04040d0d);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* CP_STAT's queue bits, CSQ_PRIMARY_BUSY and CSQ_INDIRECT_BUSY, while
    dwords wait in the queue (M6 RRG p. 2-134). */
 static void
@@ -5819,6 +5850,7 @@ main(void)
     rbbm_cntl_tests();
     csq_count_tests();
     cp_stat_tests();
+    csq_stat_tests();
     me_busy_tests();
     rptr_copy_tests();
     me_step_tests();
