@@ -2557,14 +2557,16 @@ static void
 hostdata_dir(rr *r)
 {
     if (!open_case(r, "rreg-2d-hostdata-dir",
-                   "ati-tests host_data.c: right-to-left host data undefined, bottom-to-top colour strange"))
+                   "ati-tests host_data.c and its ltr_btt fixtures: bottom-to-top mono rows go up from DST_Y; "
+                   "right-to-left host data undefined, bottom-to-top colour strange"))
         return;
-    static const char *what[3] = { "right to left mono pixels changed", "bottom to top mono pixels changed",
+    static const char *what[3] = { "right to left mono pixels changed", "bottom to top mono rows up from DST_Y",
                                    "bottom to top colour pixels changed" };
-    rr_note(r, "the docs give no rule: the pixels changed and the drawn pixels' sum are logged");
+    rr_note(r, "right to left and bottom-to-top colour have no rule: changed pixels and their sum are logged");
     for (u32 k = 0; k < 3; k++) {
         rr_surf s   = canvas(r, 48, 12, 4, 910 + k);
         u32    *ref = ref_of(&s, 910 + k);
+        box     all = whole(&s);
         u32     sum = 0, colour = k == 2, n = colour ? 16 : 4;
         fill_words(hd, n, 915 + k);
         mm_op(r,
@@ -2582,6 +2584,12 @@ hostdata_dir(rr *r)
             start_rect(r, k ? 4 : 4 + 31, k ? 4 + 3 : 4, 32, 4);
         host_write(r, hd, n, HD_ATI);
         settle(r);
+        if (k == 1) { /* row j, one dword, on line 7 - j (ati-radeon-2d.md, Host data) */
+            for (int j = 0; j < 4; j++)
+                ref_mono(ref, &s, &all, 4, 7 - j, 32, 1, hd + j, 32, 0, 0x00ff0000, 0x000000ff, 0);
+            rr_compare(r, what[k], &s, ref, 0);
+            continue;
+        }
         for (u32 y = 0; y < s.h; y++)
             for (u32 x = 0; x < s.w; x++)
                 if (rr_px(r, &s, x, y) != ref[y * s.w + x])

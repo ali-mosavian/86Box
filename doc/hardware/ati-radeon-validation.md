@@ -56,6 +56,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `twod_tests`, `clut_tests`, `hostdata32_tests`, `smalltext_tests` | 2D engine, LOAD_PALETTE and the CLUT onto 16 and 8 bpp, 32 bpp host data scissor, SMALLTEXT headers by microcode build |
 | `gart_tiled_tests` | Tiled surfaces outside video memory, through the GART |
 | `hostdata_ring_tests` | Host data through the ring of eight dwords, completed from it at HOST_DATA_LAST |
+| `hostdata_btt_tests` | Mono host data under DST_Y_DIR 0: rows up from DST_Y, scissored, against ati-tests' fixtures |
 | `hostdata_swap_tests` | RBBM_GUICNTL HOST_DATA_SWAP on host-data writes |
 | `host_big_endian_tests` | DP_DATATYPE HOST_BIG_ENDIAN_EN on colour host data |
 | `endian_tests` | DP_SRC_ENDIAN and DP_DST_ENDIAN dword swaps |

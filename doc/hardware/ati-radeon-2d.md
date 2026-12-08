@@ -220,7 +220,7 @@ pattern x for its 8x8 fills (DDX radeon_accelfuncs.c).
 | Colour | W source pixels a row, rows back to back. | model; DDX radeon_accel.c |
 | Clipping | Pixels outside the scissor are consumed and not written. The DDX pads mono widths to 32 pixels and colour rows to a dword, and trims the excess with the scissor. | DDX radeon_accelfuncs.c, radeon_accel.c |
 | Buffer | A ring of eight dwords: dword i of an operation goes to slot i mod 8. A new operation starts again at slot 0 and keeps the slots; an early HOST_DATA_LAST completes the operation from the slots in turn, wrapping; writes outside an operation are ignored. Fixture rows: AAh to EEh ended at dword 5 of 12 give AA BB CC DD EE 00 00 00 AA BB CC DD; then one dword, 55h, gives 55 BB CC DD EE 00 00 00 55 BB CC DD. | ati-tests host_data.c (a disabled test with its hardware fixture, host_data_256_bit_buffer); model test `hostdata_ring_tests` |
-| Direction | Right-to-left host data is undefined; bottom-to-top colour host data gives "strange results". Use DP_CNTL 3. | ati-tests host_data.c |
+| Direction | Under DST_Y_DIR 0, left to right, the first row lands on DST_Y and the rows after it go up, cut by the scissor as ever: each bottom-to-top fixture is the top-to-bottom picture upside down. Right-to-left host data is undefined (its fixtures follow no rule found); bottom-to-top colour host data gives "strange results" and has no fixture. | ati-tests host_data.c and its host_data_ltr_btt fixtures (the Rage 128 and R100 tests share them); model test `hostdata_btt_tests` |
 | Position | DST_X and DST_Y are not advanced by a host-data or memory blit. | ati-tests host_data.c, rop3.c |
 | Byte swap | RBBM_GUICNTL HOST_DATA_SWAP [1:0] swaps each dword written to HOST_DATA0 to HOST_DATA_LAST, for big-endian hosts: 0 none, 1 16-bit (AABBCCDDh to BBAADDCCh), 2 32-bit (DDCCBBAAh), 3 half-dword (CCDDAABBh). | M6 RRG p. 2-81; DDX radeon_reg.h; model test `hostdata_swap_tests` |
 | Big-endian pixels | DP_DATATYPE [29] HOST_BIG_ENDIAN_EN translates colour host data: the bytes of each 16-bit word swapped at 15 and 16 bpp, the four bytes of each dword reversed at 32 bpp; mono and 8 bpp data pass as written. The model applies it after HOST_DATA_SWAP. | RAGE 128 VR/GL RRG p. 7-36 (the R100 keeps the bit: DDX RADEONEngineRestore, radeonfb); model test `host_big_endian_tests` |
@@ -929,6 +929,7 @@ running ctest):
 | `hostdata32_tests` | The XP taskbar's colour HOSTDATA_BLT after a SET_SCISSORS: the default scissor applies |
 | `smalltext_tests` | SMALLTEXT with one header a glyph under a microcode build not known (Catalyst 6.2's layout), two under a build that takes two (7189's); a microcode write drops the build |
 | `hostdata_ring_tests` | The host-data ring: an operation HOST_DATA_LAST ends short completes from the slots, against ati-tests' fixture |
+| `hostdata_btt_tests` | Mono host data under DST_Y_DIR 0: rows go up from DST_Y, whole and scissored, against ati-tests' ltr_btt fixtures; an 8-pixel-wide box drawn several rows at once |
 | `hostdata_swap_tests` | RBBM_GUICNTL's four host-data swaps on the RRG's example dword |
 | `host_big_endian_tests` | HOST_BIG_ENDIAN_EN at 32, 16 and 8 bpp |
 | `endian_tests` | A 32 bpp copy under each DP_SRC_ENDIAN and DP_DST_ENDIAN swap; two 16 bpp pixels at x = 1 under the half-dword swap land at x = 0 and 3 |
@@ -964,7 +965,7 @@ The shared engine also runs under the Rage 128 register harness (`tests/video/ra
 | Source scissor | Whether and how SRC_SC_RIGHT and SRC_SC_BOTTOM clip the source. |
 | AUX scissors | Whether the R100's 2D engine has AUX_SC_CNTL and the AUX rectangles (not in the M6 RRG), their offsets, and how an additive rectangle combines with the main scissor. |
 | GMC readback | ati-tests reads written values back but disables its check after setting bit 2, noting the GMC looks read-only. |
-| Host data | Whether colour host data completes from the ring as mono does (the fixture is mono); whether HOST_DATA_LAST differs from HOST_DATA0 (M6 RRG: a mirror); right-to-left and bottom-to-top host data. |
+| Host data | Whether colour host data completes from the ring as mono does (the fixture is mono); whether HOST_DATA_LAST differs from HOST_DATA0 (M6 RRG: a mirror); right-to-left host data; bottom-to-top colour host data. |
 | HOSTDATA_BLT mono rows | Byte-aligned or bit-packed rows in the packet form for each SRC_SOURCE and source datatype. |
 | SMALLTEXT | What 7189's microcode takes from the second header. |
 | Destination position | Whether DST_WIDTH, DST_WIDTH_X and DST_WIDTH_X_INCY advance DST_Y as the RRG text says; ati-tests sees no advance after a host-data or memory blit. |
@@ -991,7 +992,8 @@ measurement exists:
   ones cut with inclusive bounds. The source scissor is stored, not applied.
 - Host data: rows are drawn as they complete; writes with no operation waiting, or past its last row, are ignored. At
   HOST_DATA_LAST the operation completes from the ring of eight dwords, colour data as mono. Mono source 3 rows are W
-  bits, source 4 rows start on a byte, sources 5 to 7 on a dword.
+  bits, source 4 rows start on a byte, sources 5 to 7 on a dword. Rows go DST_Y_DIR's way from DST_Y, colour rows as
+  mono; under DST_X_DIR 0 they still go right from DST_X.
 - DST_X and DST_Y stay after an operation, except DST_WIDTH_X_INCY (y += height).
 - HOSTDATA_BLT sizes colour data by the geometry and ignores the count; its mono rows start on a byte; source 3 with
   source datatype 1 takes the multi-record glyph form.

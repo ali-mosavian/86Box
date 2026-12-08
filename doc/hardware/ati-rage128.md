@@ -219,7 +219,9 @@ Rage 128 guides leave out, and the source says so at each spot.
 PAINT packets read each corner coordinate as signed 16-bit, so a right
 edge of 0x7fff clips to the scissor, as ATI's Windows 95 driver expects.
 The SDK's sign-extended -8192 to 8191 coordinates retain their values;
-the wider decode is modeled.
+the wider decode is modeled. Register-started host data puts its first
+row on DST_Y and walks DP_CNTL DST_Y_DIR's way (ati-tests' bottom-to-top
+fixtures, shared by its Rage 128 and R100 tests).
 
 `vid_ati_rage128_pm4.c` is the CCE command processor. The drivers submit
 2D and 3D work as PM4 packets in a ring buffer in system memory; the

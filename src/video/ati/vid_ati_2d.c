@@ -47,6 +47,12 @@
  *              RRG-216M6-00-01OEM Rev 0.01, August 2000. Cited as
  *              "M6 RRG: <register>, p. <page>".
  *
+ *          [6] Chad Jablonski, ati-tests (GPL-2.0-or-later), bare-metal
+ *              tests with video memory fixtures dumped from real Rage
+ *              128 and R100 cards: rop3.c (overlapping blits) and
+ *              host_data.c (the host-data row direction),
+ *              https://codeberg.org/cjab/ati-tests. Cited as ati-tests.
+ *
  * Authors: skiretic, Ali Mosavian
  *
  *          Copyright 2026 skiretic.
@@ -1058,6 +1064,25 @@ ati_2d_mono_byte_row_bits(int w)
     return ((uint32_t) w + 7) & ~7u;
 }
 
+/* Begins a blit of h host-data rows whose first row is on line y and
+   whose rows go down the screen, or up it with up set: the rect runs
+   from its top line, and under up the source is read from its last row
+   there, so that its first row lands on the bottom line. A
+   register-started host-data op walks DP_CNTL DST_Y_DIR's way from DST_Y
+   (ati_2d_hostdata_paint); a packet's rows go down. */
+static int
+ati_2d_host_begin(ati_2d_t *e, int x, int y, int w, int h, int up,
+                  ati_2d_window_t *dst, gfx3d_blit_t *op, gfx3d_blit_rect_t *rect)
+{
+    if (!ati_2d_blit_begin(e, x, up ? y - h + 1 : y, w, h, 1, ati_2d_rop3(e), dst, op, rect))
+        return 0;
+    if (up) {
+        op->source.y.phase = (uint32_t) (h - 1);
+        op->source.y.step  = UINT32_MAX; /* a row back each line down */
+    }
+    return 1;
+}
+
 /* Mono expansion: set bits paint the source foreground color; clear
    bits paint the source background or are left alone, by
    GMC_SRC_DATATYPE (0 = foreground and background, 1 = foreground and
@@ -1069,9 +1094,10 @@ ati_2d_mono_byte_row_bits(int w)
    from the brush: solid foreground, or a screen-aligned 8x8 mono or
    color pattern (pat8x8 and patcol as in ati_2d_paint_rect; both
    NULL = solid). pat_la: brush type 1, a clear pattern cell leaves the
-   destination alone. */
+   destination alone. The rows go down from y, or up from it with up set
+   (ati_2d_host_begin). */
 static void
-ati_2d_mono_rect(ati_2d_t *e, int x, int y, int w, int h,
+ati_2d_mono_rect(ati_2d_t *e, int x, int y, int w, int h, int up,
                  const uint8_t *bits, uint32_t bitpitch,
                  const uint8_t *pat8x8, const uint8_t *patcol, int pat_la)
 {
@@ -1082,7 +1108,7 @@ ati_2d_mono_rect(ati_2d_t *e, int x, int y, int w, int h,
     gfx3d_blit_t      op;
     gfx3d_blit_rect_t rect;
 
-    if (!ati_2d_blit_begin(e, x, y, w, h, 1, ati_2d_rop3(e), &dst, &op, &rect))
+    if (!ati_2d_host_begin(e, x, y, w, h, up, &dst, &op, &rect))
         return;
     /* The expanded mono is the source operand and the brush the pattern
        operand. They must stay separate for ROP 0xB8 (S ? D : P), which
@@ -1115,9 +1141,10 @@ ati_2d_mono_rect(ati_2d_t *e, int x, int y, int w, int h,
    traffic the uploads of the smallest mipmap levels give the 8-pixel
    tile in the size fields but carry only the level's real pixels (8
    pixels wide, 1 row, one data dword, scissor fully open), so pixels
-   whose source bytes lie past avail are not written. */
+   whose source bytes lie past avail are not written. The rows go down
+   from y, or up from it with up set (ati_2d_host_begin). */
 static void
-ati_2d_host_color_rect(ati_2d_t *e, int x, int y, int w, int h,
+ati_2d_host_color_rect(ati_2d_t *e, int x, int y, int w, int h, int up,
                        const uint8_t *px, uint32_t avail,
                        const uint8_t *pat8x8, const uint8_t *patcol,
                        int pat_la)
@@ -1129,7 +1156,7 @@ ati_2d_host_color_rect(ati_2d_t *e, int x, int y, int w, int h,
     gfx3d_blit_rect_t rect;
     int               sbytes;
 
-    if (!ati_2d_blit_begin(e, x, y, w, h, 1, ati_2d_rop3(e), &dst, &op, &rect))
+    if (!ati_2d_host_begin(e, x, y, w, h, up, &dst, &op, &rect))
         return;
     sbytes = ati_2d_color_source(e, &op);
     if (!sbytes) {
@@ -1769,7 +1796,7 @@ pkt3_smalltext(ati_2d_t *e, int cntl, const uint32_t *pl, uint32_t count)
         if (count - p < nd) {
             break;
         }
-        ati_2d_mono_rect(e, x, y - ascent, w, h,
+        ati_2d_mono_rect(e, x, y - ascent, w, h, 0,
                          (const uint8_t *) &pl[p], (uint32_t) w,
                          NULL, NULL, 0);
         p += nd;
@@ -1852,7 +1879,7 @@ pkt3_hostdata_blt(ati_2d_t *e, int cntl, const uint32_t *pl, uint32_t count)
             p += 3;
             if (w <= 0 || h <= 0 || count - p < nd)
                 return 0;
-            ati_2d_mono_rect(e, x, y, w, h,
+            ati_2d_mono_rect(e, x, y, w, h, 0,
                              (const uint8_t *) &pl[p], (uint32_t) w,
                              NULL, NULL, 0);
             p += nd;
@@ -1912,7 +1939,7 @@ pkt3_hostdata_blt(ati_2d_t *e, int cntl, const uint32_t *pl, uint32_t count)
            the 8-pixel tile, the data only the level's real pixels);
            ati_2d_host_color_rect limits the write to the dwords
            present. */
-        ati_2d_host_color_rect(e, x, y, w, h,
+        ati_2d_host_color_rect(e, x, y, w, h, 0,
                                (const uint8_t *) &pl[p],
                                (count - p) * 4, bpat, bcol, bmono_la);
     } else {
@@ -1927,7 +1954,7 @@ pkt3_hostdata_blt(ati_2d_t *e, int cntl, const uint32_t *pl, uint32_t count)
         if (count - p < nd
             || (uint64_t) nd * 4 < (uint64_t) (rowbits / 8) * (uint32_t) h)
             return 0;
-        ati_2d_mono_rect(e, x, y, w, h, (const uint8_t *) &pl[p],
+        ati_2d_mono_rect(e, x, y, w, h, 0, (const uint8_t *) &pl[p],
                          rowbits, bpat, bcol, bmono_la);
     }
     return 1;
@@ -1973,14 +2000,14 @@ pkt3_hostrow(ati_2d_t *e, int cntl, const uint32_t *pl, uint32_t count)
     if (!ati_2d_src_dt_mono((int) srcdt)) {
         if (nd * 4 < (uint32_t) w * (uint32_t) h * (uint32_t) ati_2d_color_source_bytes(e))
             return 0;
-        ati_2d_host_color_rect(e, x, y, w, h,
+        ati_2d_host_color_rect(e, x, y, w, h, 0,
                                (const uint8_t *) &pl[2],
                                (count - 2) * 4, NULL, NULL, 0);
     } else {
         /* mono glyph: w bits per row, rows packed back to back */
         if ((uint64_t) nd * 32 < (uint64_t) w * (uint64_t) h)
             return 0;
-        ati_2d_mono_rect(e, x, y, w, h,
+        ati_2d_mono_rect(e, x, y, w, h, 0,
                          (const uint8_t *) &pl[2], (uint32_t) w,
                          NULL, NULL, 0);
     }
@@ -2172,6 +2199,13 @@ ati_2d_bit_put(uint8_t *b, uint32_t k, int lsb, int v)
     b[k >> 3] = v ? (uint8_t) (b[k >> 3] | m) : (uint8_t) (b[k >> 3] & ~m);
 }
 
+/* The line the waiting op's next row lands on. */
+static int
+ati_2d_hostdata_line(const ati_2d_t *e)
+{
+    return e->hostdata_y + (e->hostdata_up ? -e->hostdata_row : e->hostdata_row);
+}
+
 /* Paint the rows of a register-started host-data op whose data is in.
    The op latched the destination rect, the source and the source
    datatype; the data arrives through HOST_DATA0 to HOST_DATA7 and
@@ -2194,7 +2228,16 @@ ati_2d_bit_put(uint8_t *b, uint32_t k, int lsb, int v)
    wait: modeled); at the end of the data, last set, a color row that
    came in short is drawn as far as its pixels go, and a short mono row
    is not drawn (a chip with the host-data ring has completed the op
-   from it by then). The mono and color executors do the drawing. */
+   from it by then). The mono and color executors do the drawing.
+   The first row lands on DST_Y and the rows after it go down, or up
+   under DP_CNTL DST_Y_DIR 0, cut by the scissor as ever: ati-tests'
+   host_data_ltr_btt fixtures (Chad Jablonski's ati-tests, GPL-2.0-or-
+   later; host_data.c do_clipping, video memory dumped from real cards,
+   the set its Rage 128 and R100 tests share) are the top-to-bottom
+   mono picture upside down. Color rows take the same walk; ati-tests
+   calls bottom-to-top color "strange" on hardware and has no fixture
+   of it. Under DST_X_DIR 0 the rows still go right from DST_X: the
+   right-to-left fixtures follow no rule found. */
 static void
 ati_2d_hostdata_paint(ati_2d_t *e, int last)
 {
@@ -2204,22 +2247,20 @@ ati_2d_hostdata_paint(ati_2d_t *e, int last)
     if (rows > e->hostdata_h - e->hostdata_row)
         rows = e->hostdata_h - e->hostdata_row;
     if (rows > 0) {
-        int y = e->hostdata_y + e->hostdata_row;
-
         if (!ati_2d_src_dt_mono(e->hostdata_srcdt))
-            ati_2d_host_color_rect(e, e->hostdata_x, y, e->hostdata_w, rows,
-                                   e->hostdata_buf, (uint32_t) rows * e->hostdata_rowbits / 8,
-                                   NULL, NULL, 0);
+            ati_2d_host_color_rect(e, e->hostdata_x, ati_2d_hostdata_line(e), e->hostdata_w, rows,
+                                   e->hostdata_up, e->hostdata_buf,
+                                   (uint32_t) rows * e->hostdata_rowbits / 8, NULL, NULL, 0);
         else
-            ati_2d_mono_rect(e, e->hostdata_x, y, e->hostdata_w, rows,
-                             e->hostdata_buf, e->hostdata_rowbits, NULL, NULL, 0);
+            ati_2d_mono_rect(e, e->hostdata_x, ati_2d_hostdata_line(e), e->hostdata_w, rows,
+                             e->hostdata_up, e->hostdata_buf, e->hostdata_rowbits, NULL, NULL, 0);
         e->hostdata_row += rows;
     }
     done = (uint32_t) rows * e->hostdata_rowbits;
     if (last && !ati_2d_src_dt_mono(e->hostdata_srcdt) && e->hostdata_row < e->hostdata_h
         && e->hostdata_nbits > done)
-        ati_2d_host_color_rect(e, e->hostdata_x, e->hostdata_y + e->hostdata_row,
-                               e->hostdata_w, 1, e->hostdata_buf + done / 8,
+        ati_2d_host_color_rect(e, e->hostdata_x, ati_2d_hostdata_line(e), e->hostdata_w, 1,
+                               e->hostdata_up, e->hostdata_buf + done / 8,
                                (e->hostdata_nbits - done) / 8, NULL, NULL, 0);
     /* Drop the bits drawn; the rest starts the next row. */
     if (!done)
@@ -2492,6 +2533,7 @@ ati_2d_gui_op_run(ati_2d_t *e, int w, int h)
         e->hostdata_src    = src;
         e->hostdata_srcdt  = (uint32_t) ati_2d_src_dt(e);
         e->hostdata_lsb    = ati_2d_lsb_first(e);
+        e->hostdata_up     = !(e->dp_cntl & ATI_2D_DP_CNTL_DST_Y_DIR);
         e->hostdata_row    = 0;
         e->hostdata_nbits  = 0;
         e->hostdata_dwords = 0; /* the ring's slots stay */

@@ -334,12 +334,14 @@ struct ati_2d_t {
        HOST_DATA_LAST write ends the op. hostdata_buf holds the data not
        painted yet, from the first bit of row hostdata_row:
        hostdata_nbits bits in stream order, bytes in memory order and
-       bits within a byte in the op's DP_BYTE_PIX_ORDER. */
+       bits within a byte in the op's DP_BYTE_PIX_ORDER. hostdata_up:
+       DST_Y_DIR was 0, the rows go up from hostdata_y. */
     int      hostdata_active;
     int      hostdata_x, hostdata_y, hostdata_w, hostdata_h;
     int      hostdata_src;
     int      hostdata_srcdt;
     int      hostdata_lsb;
+    int      hostdata_up;
     int      hostdata_row;
     uint32_t hostdata_rowbits;
     uint32_t hostdata_nbits;

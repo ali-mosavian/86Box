@@ -4325,6 +4325,89 @@ hostdata_ring_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* Under DP_CNTL DST_Y_DIR 0 a host-data op's first row lands on DST_Y and
+   the rows after it go up the screen, cut by the scissor as ever: the
+   host_data_ltr_btt fixtures of Chad Jablonski's ati-tests (GPL-2.0-or-
+   later; host_data.c do_clipping, video memory dumped from real cards,
+   the set its Rage 128 and R100 tests share), each the top-to-bottom
+   picture upside down. Their 32x32 box, ati-tests' mono_box_word, one
+   dword a row, LSB first, from DST_Y_X (41, 10): whole (no_clip) and
+   with 3 pixels cut from each side (clip_all). An 8-pixel-wide box, four
+   rows a dword, has the engine draw several rows at once. 32 bpp, 2560
+   bytes a line, as the fixtures' 640x480 screen. */
+#define BTT_FG 0x00cc3355 /* the fixtures' DP_SRC_FRGD_CLR */
+#define BTT_BG 0x0055cc33 /* and DP_SRC_BKGD_CLR */
+
+/* Whether the 64x64 corner of the screen holds row r of a w-wide box's
+   bits on line y0 - r, inside the scissor (l, t) to (r, b) exclusive, and
+   0 everywhere else. */
+static int
+hostdata_up_is(int x0, int y0, int w, int h, const uint32_t *bits, int l, int t, int rt, int b)
+{
+    int ok = 1;
+
+    for (int y = 0; y < 64; y++)
+        for (int x = 0; x < 64; x++) {
+            const int row  = y0 - y;
+            uint32_t  want = 0;
+
+            if ((x >= x0) && (x < x0 + w) && (row >= 0) && (row < h) && (x >= l) && (x < rt) && (y >= t) && (y < b)) {
+                const uint32_t k = (uint32_t) (row * w + x - x0);
+
+                want = ((bits[k >> 5] >> (k & 31)) & 1) ? BTT_FG : BTT_BG;
+            }
+            ok &= vram32((uint32_t) (y * 2560 + x * 4)) == want;
+        }
+    return ok;
+}
+
+static void
+hostdata_btt_tests(void)
+{
+    static const uint32_t box[32] = {
+        0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xf000000f, 0xf000000f, 0xf000000f, 0xf000000f,
+        0xf0f0010f, 0xf0f0030f, 0xf0f0070f, 0xf0f00f0f, 0xf0001f0f, 0xf0003f0f, 0xf0007f0f, 0xf000ff0f,
+        0xf001ff0f, 0xf003ff0f, 0xf007ff0f, 0xf00fff0f, 0xf01fff0f, 0xf03fff0f, 0xf07fff0f, 0xf0ffff0f,
+        0xf000000f, 0xf000000f, 0xf000000f, 0xf000000f, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff
+    };
+    static const uint32_t narrow[2] = { 0x0f070301, 0xff7f3f1f };
+    static const struct {
+        int             x, y, w, h; /* DST_X, DST_Y: the first row's line */
+        int             l, t, r, b; /* SC_TOP_LEFT, SC_BOTTOM_RIGHT */
+        const uint32_t *bits;
+    } cases[] = {
+        { 10, 41, 32, 32, 10, 10, 42,     42,     box    }, /* no_clip */
+        { 10, 41, 32, 32, 13, 13, 39,     39,     box    }, /* clip_all */
+        { 20, 50, 8,  8,  0,  0,  0x1fff, 0x1fff, narrow }
+    };
+
+    open_decoded(NULL);
+    wr(RADEON_MC_FB_LOCATION, FB_LOC);
+    wr(0x15d8, BTT_FG);
+    wr(0x15dc, BTT_BG);
+    wr(0x16e0, HD_SURF);
+    wr(0x16e8, 0x1fff1fff);
+    wr(0x16cc, 0xffffffff);
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        const uint32_t n = (uint32_t) (cases[c].w * cases[c].h + 31) / 32;
+
+        memset(dev->svga.vram, 0, 64 * 2560);
+        wr(0x146c, 0x03cc46f8); /* defaults but the scissor, no brush, 32 bpp, mono, LSB first, SRCCOPY, host data */
+        wr(0x16c0, 1);          /* left to right, bottom to top: after the GMC, whose write sets both */
+        wr(0x16ec, ((uint32_t) cases[c].t << 16) | (uint32_t) cases[c].l);
+        wr(0x16f0, ((uint32_t) cases[c].b << 16) | (uint32_t) cases[c].r);
+        wr(0x1438, ((uint32_t) cases[c].y << 16) | (uint32_t) cases[c].x);
+        wr(0x143c, ((uint32_t) cases[c].h << 16) | (uint32_t) cases[c].w);
+        for (uint32_t i = 0; i + 1 < n; i++)
+            wr(0x17c0 + (i & 7) * 4, cases[c].bits[i]);
+        wr(0x17e0, cases[c].bits[n - 1]);
+        gfx3d_guard_synchronize(dev->lane.guard);
+        CHECK(hostdata_up_is(cases[c].x, cases[c].y, cases[c].w, cases[c].h, cases[c].bits,
+                             cases[c].l, cases[c].t, cases[c].r, cases[c].b));
+    }
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* RBBM_GUICNTL HOST_DATA_SWAP [1:0] swaps each dword written to the
    host-data registers: 0AABBCCDDh becomes 0BBAADDCCh under 1, 0DDCCBBAAh
    under 2 and 0CCDDAABBh under 3 (M6 RRG p. 2-81). A 32 bpp colour row of
@@ -8355,6 +8438,7 @@ main(void)
     clut_tests();
     hostdata32_tests();
     hostdata_ring_tests();
+    hostdata_btt_tests();
     hostdata_swap_tests();
     endian_tests();
     host_big_endian_tests();
