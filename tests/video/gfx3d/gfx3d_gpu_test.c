@@ -2846,6 +2846,26 @@ test_blend_constant(gfx3d_backend_t backend)
     refused_draw_lands_in_memory(backend, "refused constant colour and alpha", &st, &other, 0);
 }
 
+/* A slope term in the depth bias, which the depth the shader writes leaves the device's own no part in: refused and
+   drawn in memory, triangle and line. Run last, as test_blend_constant. */
+static void
+test_depth_slope_bias(gfx3d_backend_t backend)
+{
+    gfx3d_state_t st;
+    gfx3d_state_t refused;
+
+    for (int line = 0; line < 2; line++) {
+        reset_memory();
+        target(&st, GFX3D_FMT_RGB565);
+        st.depth_test            = 1;
+        st.depth_write           = 1;
+        st.depth_func            = GFX3D_CMP_LESS;
+        refused                  = st;
+        refused.depth_slope_bias = 0.5f;
+        refused_draw_lands_in_memory(backend, line ? "refused slope bias line" : "refused slope bias", &st, &refused, line);
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -3589,6 +3609,7 @@ main(int argc, char **argv)
     test_copy_on_paged_memory(backend);
     test_copy_to_a_position(backend);
     test_blend_constant(backend);
+    test_depth_slope_bias(backend);
 
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);

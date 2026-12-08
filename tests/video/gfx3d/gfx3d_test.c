@@ -1246,6 +1246,110 @@ test_depth_sources(void)
     }
 }
 
+/* A triangle's depth takes depth_slope_bias times its greater depth step, in the depth's stored units, before
+   depth_bias, the sum held to the range: the plane z = 0.25 + x / 1024 - y / 2048 of a 16-bit depth is at pixel
+   (2, 1) 16496 less a quarter, as stored, 16495 rounded down, and its greater step a 1024th, 63.999 as stored; a
+   factor of a half adds 31.9995 and a bias of 3 three, 16530; one of minus a half 16466; a sum below 0 rounds down
+   before the bias. A factor past the range holds it, and a NaN factor adds nothing. Lines and points take none, as
+   glPolygonOffset offsets polygons alone: a line along the plane's row and a point draw as with no factor. A
+   renderer's compiler leaves it to the interpreter, and its four threads draw it as one by one. */
+static void
+test_depth_slope_bias(void)
+{
+    static const struct {
+        float    factor;
+        uint32_t want;
+    } cases[] = {
+        { 0.0f,     16498  },
+        { 0.5f,     16530  },
+        { -0.5f,    16466  },
+        { 1e9f,     0xffff },
+        { -1e9f,    0      },
+        { NAN,      16498  },
+        { -257.76f, 2      }  /* 16495.75 less 16496.39 is -0.64: -1 rounded down, and the bias 3 */
+    };
+    static uint8_t       expected[sizeof(vram)];
+    gfx3d_renderer_t    *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    const gfx3d_vertex_t v[3]     = { vertex(0, 0, 0.25f, 0xff4080c0), vertex(32, 0, 0.28125f, 0xff4080c0),
+                                      vertex(0, 32, 0.234375f, 0xff4080c0) };
+    const gfx3d_vertex_t l[2]     = { vertex(0, 1.5f, 0.25f, 0xff4080c0), vertex(30, 1.5f, 0.279296875f, 0xff4080c0) };
+    const uint32_t       at       = PITCH * HEIGHT + 1 * PITCH + 2 * 2;
+    gfx3d_state_t        st;
+
+    state_rgb565(&st);
+    CHECK(st.depth_slope_bias == 0.0f);
+    st.depth_test  = 1;
+    st.depth_write = 1;
+    st.depth_func  = GFX3D_CMP_ALWAYS;
+    st.depth_bias  = 3;
+    for (size_t i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++) {
+        st.depth_slope_bias = cases[i].factor;
+        memset(vram, 0, sizeof(vram));
+        gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        CHECK(gfx3d_load_le(vram + at, 2) == cases[i].want);
+    }
+
+    /* lines and points */
+    for (int k = 0; k < 3; k++)
+        for (int pass = 0; pass < 2; pass++) {
+            st.depth_slope_bias = pass ? 0.5f : 0.0f;
+            memset(vram, 0, sizeof(vram));
+            if (k == 0)
+                gfx3d_draw_line(&mem, &st, &l[0], &l[1], 1, 0.5f);
+            else if (k == 1)
+                gfx3d_draw_wide_line(&mem, &st, &l[0], &l[1], 3.0f, 0.5f);
+            else if (renderer) {
+                gfx3d_point(renderer, &st, &l[1], 4.0f, 0.5f);
+                gfx3d_synchronize(renderer);
+            }
+            if (pass)
+                CHECK(!memcmp(vram, expected, sizeof(vram)));
+            else
+                memcpy(expected, vram, sizeof(vram));
+        }
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        st.depth_slope_bias = 0.0f;
+        st.depth_bias       = 0;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+        st.depth_slope_bias = 0.5f;
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+    }
+#endif
+
+    /* triangles of their own factors side by side, a quarter the size, by a renderer's compiler and threads; no
+       depth_bias, which the compiler leaves to the interpreter too */
+    st.depth_bias = 0;
+    for (int pass = 0; renderer && (pass < 3); pass++) {
+        memset(vram, 0, sizeof(vram));
+        gfx3d_renderer_set_jit(renderer, GFX3D_JIT_ON);
+        gfx3d_renderer_set_threads(renderer, (pass == 2) ? 4 : 1);
+        for (int i = 0; i < 6; i++) {
+            gfx3d_vertex_t t[3];
+
+            for (int k = 0; k < 3; k++) {
+                t[k]   = v[k];
+                t[k].x = v[k].x / 4.0f + (float) (10 * (i % 3));
+                t[k].y = v[k].y / 4.0f + (float) (10 * (i / 3));
+            }
+            st.depth_slope_bias = 0.25f * (float) (i - 2);
+            if (pass)
+                gfx3d_draw(renderer, &st, &t[0], &t[1], &t[2], 0.5f);
+            else
+                gfx3d_draw_triangle(&mem, &st, &t[0], &t[1], &t[2], 0.5f);
+        }
+        if (pass) {
+            gfx3d_synchronize(renderer);
+            CHECK(!memcmp(vram, expected, sizeof(vram)));
+        } else
+            memcpy(expected, vram, sizeof(vram));
+    }
+    gfx3d_renderer_close(renderer);
+}
+
 /* The dither matrices, 0 to 15, as the chips have them: the 3dfx Voodoo's two, and the ATI Rage Pro's. */
 static const uint32_t dither_matrices[3][8][4] = {
     { { 0, 8, 2, 10 },  { 12, 4, 14, 6 }, { 3, 11, 1, 9 },  { 15, 7, 13, 5 }, { 0, 8, 2, 10 },  { 12, 4, 14, 6 }, { 3, 11, 1, 9 },  { 15, 7, 13, 5 } },
@@ -10959,6 +11063,7 @@ main(void)
     test_combine_keys();
     test_w_float();
     test_depth_sources();
+    test_depth_slope_bias();
     test_paged_memory();
     test_morton_index();
     test_morton_texture();

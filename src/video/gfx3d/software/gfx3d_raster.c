@@ -697,12 +697,29 @@ write_color(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t 
     return left;
 }
 
-/* A pixel's depth as stored, as the state's depth source and bias say: its z of 0 to 1 over the depth's range, or its
-   w as the 3dfx Voodoo's W buffer or a float W buffer stores it; the bias added, held to the range. */
+/* The slope term of a triangle's depth bias, in the depth's stored units (gfx3d_state_t's depth_slope_bias), from its
+   depth planes along a row and down a column: held within twice the range, so the sum it joins converts as C defines;
+   0 for a NaN, and for a depth from w. */
+static double
+depth_slope(const gfx3d_state_t *st, const gfx3d_attr_t *dx, const gfx3d_attr_t *dy, uint32_t zmax)
+{
+    const double range = 2.0 * zmax;
+    double       s;
+
+    if ((st->depth_slope_bias == 0.0f) || (st->depth_source != GFX3D_DEPTH_Z))
+        return 0.0;
+    s = (double) st->depth_slope_bias * fmax(fabs((double) dx->z), fabs((double) dy->z)) * zmax;
+    return (s > range) ? range : ((s < -range) ? -range : ((s == s) ? s : 0.0));
+}
+
+/* A pixel's depth as stored, as the state's depth source and bias say: its z of 0 to 1 over the depth's range with the
+   slope term, rounded down, or its w as the 3dfx Voodoo's W buffer or a float W buffer stores it; the bias added,
+   held to the range. */
 static uint32_t
-pixel_depth(const gfx3d_state_t *st, float zc, float w, uint32_t zmax)
+pixel_depth(const gfx3d_state_t *st, float zc, float w, uint32_t zmax, double slope)
 {
     int64_t d;
+    double  z;
 
     switch (st->depth_source) {
         case GFX3D_DEPTH_W_FLOAT16:
@@ -712,7 +729,9 @@ pixel_depth(const gfx3d_state_t *st, float zc, float w, uint32_t zmax)
             d = gfx3d_w_float(w, st->depth_bits);
             break;
         default:
-            d = (int64_t) ((double) zc * zmax);
+            z = (double) zc * zmax + slope;
+            d = (int64_t) z;
+            d -= z < (double) d; /* a sum a slope took below 0, which the conversion rounded up */
             break;
     }
     d += st->depth_bias;
@@ -830,6 +849,7 @@ shade_pixels(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t
     const int             xs     = (x0 > st->clip_left) ? x0 : st->clip_left;
     const int             xe     = (x1 < st->clip_right) ? x1 : st->clip_right;
     const unsigned int    floats = gfx3d_attr_floats(st);
+    const double          slope  = fixed ? 0.0 : depth_slope(st, dx, dy, zmax);
     gfx3d_combiner_t      combiner;
     int                   keyed;
     gfx3d_attr_t          p;
@@ -853,7 +873,7 @@ shade_pixels(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t
     for (int x = xs; x < xe; x++, fixed ? span_skip(&q, 1) : attr_step(&p, dx, 1.0f, floats)) {
         const uint32_t      zaddr       = pixel_address(flat, &st->depth_buffer, x, y, zbytes);
         const float         zc          = fixed ? 0.0f : ((p.z > 0.0f) ? ((p.z < 1.0f) ? p.z : 1.0f) : 0.0f); /* NaN is 0 */
-        const uint32_t      z           = fixed ? min_u32(fixed_value(&st->span_depth, q.z.at), zmax) : pixel_depth(st, zc, p.w, zmax);
+        const uint32_t      z           = fixed ? min_u32(fixed_value(&st->span_depth, q.z.at), zmax) : pixel_depth(st, zc, p.w, zmax, slope);
         const gfx3d_attr_t *c           = (fixed || st->gouraud) ? &p : start;
         uint32_t            color       = fixed ? fixed_color(st, &q) : attr_color(c);
         const uint32_t      diffuse_a   = color >> 24;
@@ -1684,6 +1704,18 @@ line_planes(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_verte
     }
 }
 
+/* The state a line draws with: st, or own, st without a slope term in its depth bias, which a line, a polygon's edge
+   or not, never takes (glPolygonOffset offsets polygons). */
+static const gfx3d_state_t *
+line_state(const gfx3d_state_t *st, gfx3d_state_t *own)
+{
+    if (st->depth_slope_bias == 0.0f)
+        return st;
+    *own                  = *st;
+    own->depth_slope_bias = 0.0f;
+    return own;
+}
+
 /* A pixel coordinate held to lo to hi; NaN is lo. */
 static int
 held_pixel(double p, int lo, int hi)
@@ -1799,10 +1831,10 @@ gfx3d_draw_wide_line(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const g
     return gfx3d_draw_stippled_wide_line(mem, st, v0, v1, width, pixel_center, NULL);
 }
 
-unsigned int
-gfx3d_draw_stippled_wide_line(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0,
-                              const gfx3d_vertex_t *v1, float width, float pixel_center,
-                              const gfx3d_line_stipple_t *stipple)
+/* gfx3d_draw_stippled_wide_line of the state the line draws with (line_state). */
+static unsigned int
+draw_wide_line(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
+               float width, float pixel_center, const gfx3d_line_stipple_t *stipple)
 {
     const double       dx    = (double) v1->x - v0->x;
     const double       dy    = (double) v1->y - v0->y;
@@ -1868,6 +1900,16 @@ gfx3d_draw_stippled_wide_line(const gfx3d_memory_t *mem, const gfx3d_state_t *st
 }
 
 unsigned int
+gfx3d_draw_stippled_wide_line(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0,
+                              const gfx3d_vertex_t *v1, float width, float pixel_center,
+                              const gfx3d_line_stipple_t *stipple)
+{
+    gfx3d_state_t own;
+
+    return draw_wide_line(mem, line_state(st, &own), v0, v1, width, pixel_center, stipple);
+}
+
+unsigned int
 gfx3d_draw_line(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
                 int last_pixel, float pixel_center)
 {
@@ -1887,14 +1929,15 @@ gfx3d_draw_line_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const g
                      const gfx3d_vertex_t *v1, int last_pixel, float pixel_center, unsigned int row, unsigned int rows,
                      const gfx3d_compiled_t *compiled, const gfx3d_line_stipple_t *stipple)
 {
-    line_t ln;
-    draw_t d;
+    line_t        ln;
+    draw_t        d;
+    gfx3d_state_t own;
 
     if (!line_setup(v0, v1, last_pixel, pixel_center, &ln))
         return 0;
     DRAW_CLEAR(&d);
     line_planes(st, v0, v1, &ln, pixel_center, &d.planes);
-    draw_init(&d, mem, st, pixel_center, row, rows, compiled);
+    draw_init(&d, mem, line_state(st, &own), pixel_center, row, rows, compiled);
     walk_line(st, &ln, stipple, draw_span, &d);
     return d.covered;
 }

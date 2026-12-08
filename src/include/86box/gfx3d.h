@@ -832,6 +832,10 @@ typedef struct gfx3d_state_t {
     unsigned int    depth_shift; /* the depth's lowest bit in its word: 0, or 8 for 24 bits in [31:8] */
     gfx3d_depth_source_t depth_source;
     int32_t              depth_bias; /* added to the depth as stored, held to its range */
+    /* times a triangle's greater depth step, along a row or down a column, in the depth's stored units, added before
+       depth_bias, the sum held to the range, as glPolygonOffset's factor and Direct3D 9's slope-scaled depth bias
+       weigh the slope: lines and points take none, nor a depth from w */
+    float depth_slope_bias;
     /* the depth test compares depth_constant, as stored, in place of the pixel's depth, which a write still stores */
     int      depth_test_constant;
     uint32_t depth_constant;
