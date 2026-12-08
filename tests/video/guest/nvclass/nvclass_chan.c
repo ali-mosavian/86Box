@@ -14,8 +14,8 @@
    - RmFreeClient idles every channel of the client (RmIdleClient). nvHalFifoIdleChannel_NV04/_NV10 switch CACHE1
      to a channel by hand when it is a DMA channel with work pending that is not in CACHE1;
      nvHalFifoContextSwitch_NV04/_NV10 then clear CACHE1_DMA_CTL (3230h) bit 31 and wait for the chip to set it
-     with the pusher off. 29.57 waits for good; 45.23, 71.84 and 71.86 give up after 4 to 5 s; 3.68, 5.32 and 6.50
-     have no such wait.
+     with the pusher off. 29.57 polls for good; 71.84, 71.86, 71.89 and 72.14 give up after 200,000 polls paced
+     by PTIMER (45.23's code has a bound too); 3.68, 5.32 and 6.50 have no such wait.
    Method numbers: doc/hardware/nvidia-nv15-2d.md (5Ch, 5Eh, 61h, 4Ah) and nvidia-nv15-celsius.md (56h, 96h);
    context switching: nvidia-nv15-pgraph.md. */
 #include "nvclass.h"
@@ -288,11 +288,11 @@ static double as_double(u64 v)
 }
 
 /* Channel B queues NOPs on its clip object, as much as its push buffer takes without waiting, while channel A holds
-   CACHE1; the kick is still on the bus when the client is freed. RmFreeClient then idles B: on 71.84, 71.86 and
-   later the RM switches CACHE1 to B by hand and waits for DMA_CTL bit 31 with the pusher off. On the chip the bit
-   comes back at once (the driver's loop expects it); a free that takes a second or more is STUCK. The time comes
-   from the time stamp counter, which runs while the RM holds the CPU, scaled by the guest clock over the suite.
-   The case frees the client, so it ends the run. */
+   CACHE1; the kick is still on the bus when the client is freed. RmFreeClient then idles B: from 29.57 on the RM
+   switches CACHE1 to B by hand and waits for DMA_CTL bit 31 with the pusher off. On the chip the bit comes back at
+   once (the driver's loop expects it); a free that takes a second or more is STUCK. The guest clock times it; the
+   time stamp counter, which runs on where the RM holds the CPU with interrupts off, is logged with it and scaled by
+   the guest clock since the suite began. The case frees the client, so it ends the run. */
 static void free_client_pending(nvc *n)
 {
     struct nvc_push *b;
@@ -331,13 +331,15 @@ static void free_client_pending(nvc *n)
     c1     = nvc_cycles();
     ms1    = plat_ms();
     ticks  = ms0 - clock_ms;
-    if (ticks >= 200)
-        took = (u32) (s32) (as_double(c1 - c0) * (double) ticks / as_double(c0 - clock_cycles));
     nvc_log(n, "  channel B GET %08X PUT %08X at the free (%u NOPs queued)", get, put, room / 2);
     nvc_log(n, "  free client: RM status %08X", status);
-    nvc_log(n, "  the free took %u ms by the time stamp counter (%u cycles, scaled over %u ms), %u ms by the guest "
-               "clock",
-            took, (u32) (as_double(c1 - c0) > 4.0e9 ? 0xFFFFFFFFu : (u32) (c1 - c0)), ticks, ms1 - ms0);
+    nvc_log(n, "  the free took %u ms by the guest clock and %u thousand time stamp counter cycles", ms1 - ms0,
+            (u32) (s32) (as_double(c1 - c0) / 1000.0));
+    /* The counter's rate comes from the guest clock since the suite began; too short a span gives none. */
+    if (ticks >= 200) {
+        took = (u32) (s32) (as_double(c1 - c0) * (double) ticks / as_double(c0 - clock_cycles));
+        nvc_log(n, "  that is %u ms at the counter's rate over the %u ms before it", took, ticks);
+    }
     if (get == put) {
         nvc_case_skip(n, "precondition not met: channel B's commands were taken before the free");
         return;
