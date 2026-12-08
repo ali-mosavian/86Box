@@ -29,7 +29,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `hdp_scratch_tests` | SW_SEMAPHORE and HDP_DEBUG |
 | `display_tests`, `crtc_reset_tests` | Extended CRTC, pitch, offset, palette, cursor, scanout; CRTC1 with its timing at reset, held at CRTC_V_DISP |
 | `load_detect_tests` | The DAC's comparators under forced data, by channel; CRT_SENSE |
-| `vga_port_tests`, `vga_dac_tests`, `vga_dac_gate_tests`, `palette_index_tests`, `display_fifo_tests` | The VGA ports against the extended registers; the VGA DAC's width and DAC_VGA_ADR_EN; the palette's one index; GRPH_BUFFER_CNTL |
+| `vga_port_tests`, `vga_start_tests`, `vga_dac_tests`, `vga_dac_gate_tests`, `palette_index_tests`, `display_fifo_tests` | The VGA ports against the extended registers; the VGA start address; the VGA DAC's width and DAC_VGA_ADR_EN; the palette's one index; GRPH_BUFFER_CNTL |
 | `overlay_tests`, `overlay_gamma_tests` | OV0 lock, flip, window, transform (S3.11 and S3.8), keys, gamma unit |
 | `irq_tests`, `dma_tests` | GEN_INT_CNTL/STATUS, vblank and vline, bus-master DMA |
 | `cp_tests`, `cp_wait_tests` | Ring, indirect buffers, microcode RAM, PM4 types, WAIT_UNTIL, scratch writeback |

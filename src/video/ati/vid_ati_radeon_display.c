@@ -843,6 +843,16 @@ radeon_display_palette_touched(radeon_t *dev)
     dev->disp.palette.lut_dirty = 1;
 }
 
+/* CR0C and CR0D, the VGA start address, move a VGA mode's frame only:
+   an extended frame starts at CRTC_OFFSET [1]. The VGA CRTC latches a
+   write at once; an extended frame keeps its scan from 0. */
+void
+radeon_display_vga_start(radeon_t *dev)
+{
+    if (extended(dev))
+        dev->svga.memaddr_latch = 0;
+}
+
 /* In extended modes the VGA DAC ports reach the palette only with
    DAC_VGA_ADR_EN [1]. */
 int

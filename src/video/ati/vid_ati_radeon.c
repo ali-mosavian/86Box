@@ -741,6 +741,7 @@ radeon_vga_out(uint16_t addr, uint8_t val, void *priv)
             break;
         case 0x3d5:
             ati_vga_crtc_write(svga, val, RADEON_VGA_CRTC_LAST);
+            radeon_display_vga_start(dev);
             break;
         case 0x3c7:
         case 0x3c8:

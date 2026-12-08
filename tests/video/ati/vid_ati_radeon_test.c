@@ -1432,6 +1432,27 @@ vga_port_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* CR0C and CR0D, the VGA start address, move a VGA mode's frame only:
+   an extended frame starts at CRTC_OFFSET [M6 RRG pp. 2-204, 2-209]. */
+static void
+vga_start_tests(void)
+{
+    open_decoded(NULL);
+    dev->svga.miscout = 0x67;
+    wr(RADEON_CRTC_H_TOTAL_DISP, 0x004f0063);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 8, 0x01df020c);
+    wr(RADEON_CRTC_GEN_CNTL, 0x03000200);
+    vga_out(0x3d4, 0x0c);
+    vga_out(0x3d5, 0x01);
+    vga_out(0x3d4, 0x0d);
+    vga_out(0x3d5, 0x40);
+    CHECK(dev->svga.memaddr_latch == 0);
+    wr(RADEON_CRTC_GEN_CNTL, 0);
+    vga_out(0x3d5, 0x50);
+    CHECK(dev->svga.memaddr_latch == 0x150);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The VGA DAC ports and PALETTE_DATA reach one palette RAM of 8 bits a
    channel; with DAC_8BIT_EN clear a 6-bit write at 3C9h shifts left by
    2 and a read right by 2 [M6 RRG p. 2-152]. The harness stubs the
@@ -6522,6 +6543,7 @@ main(void)
     display_tests();
     load_detect_tests();
     vga_port_tests();
+    vga_start_tests();
     vga_dac_tests();
     vga_dac_gate_tests();
     palette_index_tests();

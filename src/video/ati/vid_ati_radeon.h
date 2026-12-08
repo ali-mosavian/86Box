@@ -600,6 +600,8 @@ void                          radeon_display_reset(radeon_t *dev);
 void                          radeon_recalctimings(svga_t *svga);
 /* The VGA DAC wrote a palette entry. */
 void radeon_display_palette_touched(radeon_t *dev);
+/* A VGA CRTC register written: the start address it may have moved. */
+void radeon_display_vga_start(radeon_t *dev);
 /* Whether the VGA DAC ports 3C7h to 3C9h reach the palette. */
 int radeon_display_vga_dac(const radeon_t *dev);
 /* A CRTC_OFFSET written and not yet taken: WAIT_UNTIL's pending flip. */

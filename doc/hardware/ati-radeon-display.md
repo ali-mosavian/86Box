@@ -110,7 +110,7 @@ CRTC_GEN_CNTL.DISP_REQ_EN_B (Linux radeon_legacy_crtc.c, DDX legacy_crtc.c).
 | PPLL atomic update | PPLL_CNTL.PPLL_VGA_ATOMIC_UPDATE_EN | PPLL_CNTL.PPLL_ATOMIC_UPDATE_EN | M6 RRG p. 2-34 |
 | DAC_CNTL.DAC_MASK [31:24] | Mirrors the VGA pel mask (3C6h) | No effect | M6 RRG p. 2-151, model |
 | VGA DAC ports 3C7h-3C9h | Reach the palette | Reach it only with DAC_CNTL.DAC_VGA_ADR_EN | M6 RRG p. 2-151 |
-| VGA panning | Active | Off | model |
+| VGA start address CR0C/CR0D, panning | Active | Off: the frame starts at DISPLAY_BASE_ADDR + CRTC_OFFSET | M6 RRG p. 2-204, model |
 
 The model clocks the VGA core from the PPLL when VCLK_ECP_CNTL.VCLK_SRC_SEL = 3 and keeps the core's own clock
 otherwise.
@@ -1282,6 +1282,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `display_tests` | Catalyst 6.2's desktop: offset lock and take, vblank and vsync events, palette, tiled and row starts, FLIP_CNTL, DISPLAY_DIS and DAC_PDWN blanking, cursor lock and drawing |
 | `load_detect_tests` | Linux's load detection: each DAC_FORCE_DATA_SEL's comparator, CMP_OUTPUT, DAC_CMP_EN clear; CRT_SENSE under CRT_DETECTION_ON |
 | `vga_port_tests` | The VGA ports against the extended registers: VCRTC_IDX_MASTER and the CRTC index port |
+| `vga_start_tests` | CR0C/CR0D leaving an extended frame's start, moving a VGA mode's |
 | `vga_dac_tests` | The VGA DAC port's 8-bit RAMDAC and its 6-bit shift by DAC_8BIT_EN, from reset |
 | `vga_dac_gate_tests` | 3C7h to 3C9h closed in an extended mode without DAC_VGA_ADR_EN, open with it and in VGA modes; 3C6h open |
 | `palette_index_tests` | PALETTE_INDEX's one index: byte writes of either field, a write of both, data accesses moving it |
