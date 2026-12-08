@@ -68,7 +68,7 @@
  *              radeon_combios_asic_init's PLL table walk: MC_BUSY and
  *              DLL_READY waits.
  *
- *          [6] Linux drivers/gpu/drm/radeon/radeon_clocks.c (GPL-2.0),
+ *          [6] Linux drivers/gpu/drm/radeon/radeon_clocks.c (MIT),
  *              radeon_legacy_get_engine_clock and
  *              radeon_legacy_get_memory_clock.
  *
