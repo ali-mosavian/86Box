@@ -405,15 +405,20 @@ static u32 nv3_format(u32 fmt)
     }
 }
 
-/* An image-in-memory surface (3Eh) over a target, as nv3dd32 programs its primary surface. */
-static u32 surface(nvc *n, const nvc_target *t)
+/* An image-in-memory surface (3Eh) over a target from row `row` down, as nv3dd32 programs its primary surface. */
+static u32 surface_rows(nvc *n, const nvc_target *t, unsigned row)
 {
     u32 s = object(n, 0x3E, 0);
     m(n, s, 0x304, H_FBDMA);
     m(n, s, 0x300, nv3_format(t->fmt));
     m(n, s, 0x308, t->pitch);
-    m(n, s, 0x30C, test_off + t->offset);
+    m(n, s, 0x30C, test_off + t->offset + row * t->pitch);
     return s;
+}
+
+static u32 surface(nvc *n, const nvc_target *t)
+{
+    return surface_rows(n, t, 0);
 }
 
 static u32 xy16(int x, int y)
@@ -618,6 +623,31 @@ static void s_rm(nvc *n, int phase)
 /* ---- 2D ---- */
 
 static const u32 colors[4] = { 0xF80000u, 0x00F800u, 0x0000F8u, 0x8040C0u };
+
+/* Bit k of a word of monochrome image data: CGA6 order (bit 7 of each byte leftmost, 304h = 1 as the display
+   drivers set it) or LE (bit 0 leftmost, 304h = 0). */
+static int mono_bit(u32 word, unsigned k, int cga6)
+{
+    return (int) ((word >> (cga6 ? (k & ~7u) + 7 - (k & 7) : k)) & 1);
+}
+
+/* The reference of a w x h monochrome image at (x, y) whose bits run on across rows, 32 a word, as PGRAPH takes
+   them (the cursor of envytools' IFC machine): columns from w_out on are not drawn; set bits are colour 1, clear
+   ones colour 0 when `opaque`. */
+static void ref_mono(nvc_target *t, const nvc_pipe *p, int x, int y, unsigned w, unsigned w_out, unsigned h,
+                     const u32 *words, int cga6, u32 c0, u32 c1, int opaque)
+{
+    unsigned i;
+    for (i = 0; i < w * h; i++) {
+        const int px = x + (int) (i % w), py = y + (int) (i / w);
+        if (i % w >= w_out)
+            continue;
+        if (mono_bit(words[i / 32], i % 32, cga6))
+            nvc_ref_plot(t, p, px, py, 0xFF000000u | c1);
+        else if (opaque)
+            nvc_ref_plot(t, p, px, py, 0xFF000000u | c0);
+    }
+}
 
 /* Rectangles 1Eh: three rectangles of distinct colors. */
 static void c_rect(nvc *n, u32 fmt)
@@ -1120,7 +1150,7 @@ static void c_bitmap(nvc *n, u32 fmt)
     static nvc_target t;
     static const u32  rows[4] = { 0xF00FF00Fu, 0x81422418u, 0x00FF00FFu, 0x5AA5C33Cu };
     nvc_pipe          p;
-    u32               s, o, x, y;
+    u32               s, o;
     nvc_case_begin(n, "22-bitmap-s%X", fmt);
     nvc_target_init(n, &t, fmt, 40, 24, 0);
     nvc_target_pattern(n, &t);
@@ -1141,11 +1171,7 @@ static void c_bitmap(nvc *n, u32 fmt)
     m(n, o, 0x314, xy16(32, 4));
     m(n, o, 0x318, xy16(32, 4));
     m_data(n, o, 0x400, 32, rows, 4);
-    for (y = 0; y < 4; y++)
-        for (x = 0; x < 32; x++) {
-            const u32 bit = (rows[y] >> ((x & ~7u) + 7 - (x & 7))) & 1;
-            nvc_ref_plot(&t, &p, 4 + (int) x, 6 + (int) y, 0xFF000000u | colors[bit ? 1 : 2]);
-        }
+    ref_mono(&t, &p, 4, 6, 32, 32, 4, rows, 1, colors[2], colors[1], 1);
     t.note = "rows of 32 bits, CGA6 bit order";
     nv3_sync(n, "draw");
     end_case(n, &t);
@@ -1727,7 +1753,15 @@ typedef struct image_split {
     void (*setup)(nvc *n, u32 o, int x, int y, int w, int h); /* the methods before the data */
     u32 data_method;
     unsigned per_row; /* data words a row */
+    int      opaque;  /* a monochrome image whose clear bits draw colour 0 */
 } image_split;
+
+/* Colour 0 of the opaque monochrome images: each channel its own, so the first channel's clear bits show whose
+   BITMAP_COLOR_0 they took. */
+static u32 color0_here(void)
+{
+    return in_other ? colors[3] : colors[2];
+}
 
 static void ifc_setup(nvc *n, u32 o, int x, int y, int w, int h)
 {
@@ -1763,10 +1797,38 @@ static void gdi_d_setup(nvc *n, u32 o, int x, int y, int w, int h)
     m(n, o, 0xFFC, xy16(x, y));
 }
 
+/* GDI type E: an opaque monochrome image of colours 0 (13ECh) and 1 (13F0h), clipped to the target. */
+static void gdi_e_setup(nvc *n, u32 o, int x, int y, int w, int h)
+{
+    m(n, o, 0x300, 1);
+    m(n, o, 0x304, 1);
+    m(n, o, 0x13E4, xy16(0, 0));
+    m(n, o, 0x13E8, xy16(40, 24));
+    m(n, o, 0x13EC, color0_here());
+    m(n, o, 0x13F0, colors[1]);
+    m(n, o, 0x13F4, xy16(w, h));
+    m(n, o, 0x13F8, xy16(w, h));
+    m(n, o, 0x13FC, xy16(x, y));
+}
+
+/* Monochrome image from CPU 22h: colours 0 (308h) and 1 (30Ch), the point and sizes as c_bitmap sends them. */
+static void bitmap_setup(nvc *n, u32 o, int x, int y, int w, int h)
+{
+    m(n, o, 0x300, 1);
+    m(n, o, 0x304, 1);
+    m(n, o, 0x308, color0_here());
+    m(n, o, 0x30C, colors[1]);
+    m(n, o, 0x310, xy16(x, y));
+    m(n, o, 0x314, xy16(w, h));
+    m(n, o, 0x318, xy16(w, h));
+}
+
 static const image_split image_splits[] = {
-    { "21-ifc-two-channels",   0x21, ifc_setup,   0x400,  8 },
-    { "36-sifc-two-channels",  0x36, sifc_setup,  0x400,  8 },
-    { "4B-gdi-d-two-channels", 0x4B, gdi_d_setup, 0x1000, 1 },
+    { "21-ifc-two-channels",    0x21, ifc_setup,    0x400,  8, 0 },
+    { "36-sifc-two-channels",   0x36, sifc_setup,   0x400,  8, 0 },
+    { "4B-gdi-d-two-channels",  0x4B, gdi_d_setup,  0x1000, 1, 0 },
+    { "4B-gdi-e-two-channels",  0x4B, gdi_e_setup,  0x1400, 1, 1 },
+    { "22-bitmap-two-channels", 0x22, bitmap_setup, 0x400,  1, 1 },
 };
 
 static void c_image_channels(nvc *n, const image_split *c)
@@ -1774,7 +1836,7 @@ static void c_image_channels(nvc *n, const image_split *c)
     static nvc_target t, u;
     static const u32  bits[4] = { 0xF00FF00Fu, 0x81422418u, 0x00FF00FFu, 0x5AA5C33Cu };
     nvc_pipe          p;
-    u32               s, o, s2, o2, data[32], data2[32], x, y;
+    u32               s, o, s2, o2, data[32], data2[32];
     const int         mono = c->per_row == 1, w = mono ? 32 : 8;
     unsigned          i;
     nvc_case_begin(n, "%s", c->id);
@@ -1810,14 +1872,68 @@ static void c_image_channels(nvc *n, const image_split *c)
     free_other_objects();
     leave_other();
     m_data(n, o, c->data_method, 32, data + 2 * c->per_row, 2 * c->per_row);
-    for (y = 0; y < 4; y++)
-        for (x = 0; x < (u32) w; x++) {
-            if (!mono)
-                nvc_ref_plot(&t, &p, 5 + (int) x, 4 + (int) y, 0xFF000000u | data[y * 8 + x]);
-            else if ((bits[y] >> ((x & ~7u) + 7 - (x & 7))) & 1)
-                nvc_ref_plot(&t, &p, 5 + (int) x, 4 + (int) y, 0xFF000000u | colors[1]);
-        }
+    if (mono)
+        ref_mono(&t, &p, 5, 4, 32, 32, 4, bits, 1, colors[2], colors[1], c->opaque);
+    else
+        for (i = 0; i < 32; i++)
+            nvc_ref_plot(&t, &p, 5 + (int) (i % 8), 4 + (int) (i / 8), 0xFF000000u | data[i]);
     t.note = "the last two rows under the first two";
+    nv3_sync(n, "first channel again");
+    end_case(n, &t);
+}
+
+/* R4. A polyline split between two channels, as 3.37 draws GDI's polylines on LIN (1Ch): a LIN pair, then colour and
+   point pairs (600h-60Ch). The first channel draws a pair and one point, the second a pair and a point of its own,
+   then the first sends one more point, which draws from its last one: the vertex index and the slots holding a
+   vertex are PGRAPH registers (XY_MISC_0 bits 31:28, VALID; envytools nvhw pgraph_bump_vtxid) that the RM's
+   channel switch saves. LIN leaves each segment's last pixel. */
+static void c_polyline_channels(nvc *n)
+{
+    static nvc_target t, u;
+    nvc_pipe          p;
+    u32               s, o, s2, o2;
+    nvc_case_begin(n, "1C-polyline-two-channels");
+    nvc_target_init(n, &t, NVC_S_X8R8G8B8, 40, 24, 0);
+    nvc_target_pattern(n, &t);
+    nvc_target_init(n, &u, NVC_S_X8R8G8B8, 40, 24, 0);
+    nvc_pipe_init(&p);
+    p.op = 3;
+    s    = surface(n, &t);
+    o    = object(n, 0x1C, 0);
+    if (n->case_refused) {
+        skip_case(n, "class refused");
+        return;
+    }
+    link(n, o, s, 0x204, 0x0E);
+    m(n, o, 0x300, 1);
+    m(n, o, 0x304, colors[0]);
+    m(n, o, 0x400, xy16(3, 2));
+    m(n, o, 0x404, xy16(30, 2));
+    m(n, o, 0x600, colors[1]);
+    m(n, o, 0x604, xy16(30, 12));
+    if (!n->skipping && enter_other(n)) {
+        n->case_refused = 1;
+        skip_case(n, "second channel refused");
+        return;
+    }
+    s2 = surface(n, &u);
+    o2 = object(n, 0x1C, 0);
+    link(n, o2, s2, 0x204, 0x0E);
+    m(n, o2, 0x300, 1);
+    m(n, o2, 0x304, colors[3]);
+    m(n, o2, 0x400, xy16(1, 20));
+    m(n, o2, 0x404, xy16(20, 20));
+    m(n, o2, 0x608, colors[3]);
+    m(n, o2, 0x60C, xy16(20, 5));
+    nv3_sync(n, "second channel");
+    free_other_objects();
+    leave_other();
+    m(n, o, 0x608, colors[2]);
+    m(n, o, 0x60C, xy16(8, 20));
+    nvc_ref_line(&t, &p, 3, 2, 30, 2, 0xFF000000u | colors[0]);
+    nvc_ref_line(&t, &p, 30, 2, 30, 12, 0xFF000000u | colors[1]);
+    nvc_ref_line(&t, &p, 30, 12, 8, 20, 0xFF000000u | colors[2]);
+    t.note = "the last point draws from the first channel's last one";
     nv3_sync(n, "first channel again");
     end_case(n, &t);
 }
@@ -1831,6 +1947,7 @@ static void s_chan(nvc *n, int phase)
     c_itm_channels(n);
     for (i = 0; i < sizeof(image_splits) / sizeof(image_splits[0]); i++)
         c_image_channels(n, &image_splits[i]);
+    c_polyline_channels(n);
 }
 
 /* ---- the FIFO ---- */
