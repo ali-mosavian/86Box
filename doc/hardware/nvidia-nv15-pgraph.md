@@ -1403,10 +1403,7 @@ where no NV15 measurement exists:
   is held, so reads with bit 16 clear reach `CTX_USER`'s copy. Windows 98
   71.84 loads with the channel already held. A new channel does not get
   the seed `400E88h = 08000000h`, `400E9Ch = 4B7FFFFFh`, which the model
-  does not keep. `DEBUG_1`, `DEBUG_3` and
-  `DEBUG_4` reads only feed single-bit read-modify-writes in NVIDIA's
-  drivers, and they never access `STATE3D`, so reading 0 there does not
-  change what they do.
+  does not keep. NVIDIA's drivers never access `STATE3D`.
 - Power-on and a PMC bit 12 reset set every PGRAPH register, the Celsius state
   and the PGRAPH tile map to 0. That includes FIFO access, so PGRAPH takes no
   method until a driver writes `FIFO = 1`. NVIDIA's drivers write FIFO access
@@ -1446,23 +1443,32 @@ where no NV15 measurement exists:
   `NSTATUS` PROTECTION_FAULT, and clears FIFO access; the
   [software methods](#software-methods) are such methods. Methods envytools models as missing hardware raise
   MISSING_HW (`INTR` bit 4) and clear FIFO access. The context-object binds
-  need `DEBUG_3` bit 29, OPERATION bit 30 and PM_TRIGGER (`0140h`) bit 15.
-  Writing the ERROR or NOTIFY bit to `INTR` clears `NSOURCE` and `NSTATUS`.
+  need `DEBUG_3` bit 29, OPERATION bit 30 and PM_TRIGGER (`0140h`) bit 15;
+  PM_TRIGGER is then taken without effect, as no performance counter is
+  modelled. Writing the ERROR or NOTIFY bit to `INTR` clears `NSOURCE` and
+  `NSTATUS`. Each error is logged under `NV4_TRACE=errors` ("NV4 PGRAPH ERROR"
+  with `NSOURCE`, the trapped address and data; "NV4 PGRAPH MISSING_HW").
 - A method whose [trap bit](#trap-bits) is set in the object's word T raises
   MISSING_HW and does not run (envytools' hwtest). It fails no data check, and
   a trapped bind at `0180h`–`01FFh` gets no `STATE3D` exemption. Before, the
-  word was loaded and saved only. `PATCH_VALID` is not checked.
+  word was loaded and saved only. The NV10 family does not check
+  `PATCH_VALID`; the TNT family's check is in [NV4](nvidia-nv4.md).
 - With `DEBUG_3` bit 27 set, a 3D class's method outside `0180h`–`01FFh` from
   an object that does not own `STATE3D` (see `STATE3D` above) waits in the
   queue and raises `INTR` bit 13 with FIFO access off (envytools'
   `pgraph_state3d_ok`). The object's bind is not checked. No driver sets bit
   27. Before, `INTR` bit 13 was never raised (`greg-pgraph-state3d-check`).
-- A valid method the model does not implement, an invalid `0104h` (value above 1,
-  already armed, or no notifier DMA) and an invalid flip method stay at the
-  head of the queue instead of raising an error. NVIDIA's drivers set
-  `DEBUG_3` bit 20 (data checks), and their handler reports such errors to the
-  client and continues; in the traced workloads they send `0104h` only with 0
-  or 1 and flip data 0–3, so the stalls are not exercised by them.
+- An invalid `0104h` raises DATA_ERROR (value above 1, under `DEBUG_3` bit 20),
+  DOUBLE_NOTIFY (already armed) or STATE_INVALID (no notifier DMA, under the
+  state check), as envytools' `MthdNotify`; the TNT's `010Ch` above 1 raises
+  DATA_ERROR. A valid method the model does not implement and an invalid flip
+  method stay at the head of the queue instead of raising an error; in the
+  traced workloads NVIDIA's drivers send flip data 0–3 only, so the stalls are
+  not exercised by them. Not raised: `NSOURCE` RANGE_EXCEPTION, LIMIT_COLOR and
+  LIMIT_ZETA (the model clips to the surface instead), DMA_R/W_PROTECTION,
+  FORMAT_EXCEPTION, METHOD_CNT, BFR_NOTIFICATION, DMA_VTX_PROTECTION and
+  DMA_WIDTH_A/B, and `INTR` bits 8 and 9 (TLB_PRESENT_A/B): see
+  [Open hardware checks](#open-hardware-checks).
 - With `DEBUG_3` bits 20 and 21 set, every method but `0000h` raises DATA_ERROR
   before it runs, and a method that checks its value stores nothing
   (envytools' `MthdTest::mutate`; no driver sets bit 21). Before, bit 21 was
@@ -1505,10 +1511,10 @@ where no NV15 measurement exists:
 - Methods `0000h`, `0104h` and `0180h` do not complete an armed notifier; every
   other method does.
 - An M2MF DMA fault writes notifier status `4000h`.
-- Classes without method handling in the model: `12h` (except as an attached
-  context), `17h`, `18h`, `1Ch`–`1Fh`, `21h`, `36h`, `37h`, `4Bh`, `58h`–`5Bh`
-  (NV4 and NV5 take `18h`, `4Bh` and `58h`–`5Bh`), `63h`, `9Eh`. Class `88h`
-  accepts its bind methods only.
+- Every class the chips list has method handling, the NV1- and NV3-style
+  classes (`12h`, `17h`, `18h`, `1Ch`–`1Fh`, `21h`, `36h`, `37h`, `4Bh`,
+  `58h`–`5Bh`, `63h`) and NV15's `9Eh` included. Class `88h` accepts its bind
+  methods only.
 
 ## Open hardware checks
 
