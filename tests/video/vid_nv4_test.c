@@ -134,6 +134,27 @@ test_card_bios_memory_config(void)
     nv3_rig_destroy(r);
 }
 
+/* STRAPS (101000h) bit 31 enables the override (envytools pstraps.rst): a write with it set replaces the straps with
+   the written bits 30:0 and reads back with bit 31; a write with it clear returns to the straps sampled at reset. The
+   TNT's BIOS writes 9BFh at POST, bit 31 clear; before, any write replaced the straps, so that write turned AGP fast
+   writes off (bit 11) and sideband addressing on (bit 10) on the TNT, where the board's straps read 5BFh. */
+static void
+test_card_straps_override(void)
+{
+    nv3_rig_t     *r       = tnt_rig();
+    const uint32_t flipped = tnt->straps ^ 0xc00;
+
+    wr(r, PEXTDEV_STRAPS, flipped);
+    CHECK(rd(r, PEXTDEV_STRAPS) == tnt->straps, "straps after %08x, override off: %08x", flipped,
+          rd(r, PEXTDEV_STRAPS));
+    wr(r, PEXTDEV_STRAPS, flipped | 0x80000000);
+    CHECK(rd(r, PEXTDEV_STRAPS) == (flipped | 0x80000000), "straps after %08x: %08x", flipped | 0x80000000,
+          rd(r, PEXTDEV_STRAPS));
+    wr(r, PEXTDEV_STRAPS, 0);
+    CHECK(rd(r, PEXTDEV_STRAPS) == tnt->straps, "straps after 0: %08x", rd(r, PEXTDEV_STRAPS));
+    nv3_rig_destroy(r);
+}
+
 /* The RIVA TNT datasheet (NVIDIA, 1997-98): straps on TVD[10:0], bit 5 AGP; with it, STATUS has CAP_LIST, the
    66 MHz bit follows strap bit 0, and an AGP 1.0 capability at 44h ends the list, with RQ 4. riva_hw.c takes the
    memory width from strap bit 4. The RIVA TNT2 datasheet (0.24, 1998): straps on TVD[10:0] and MPD[6:4] in another
@@ -6823,6 +6844,7 @@ static const test_t card_tests[] = {
     { "PRAMIN write protect",  test_card_pramin_write_protect },
     { "PBUS and PMEDIA interrupts", test_card_pbus_pmedia_interrupts },
     { "PFB registers",         test_card_pfb_registers        },
+    { "straps override",       test_card_straps_override      },
     { "VGA window onto RAMIN", test_card_vga_window_ramin     },
     { "PGRAPH DEBUG",          test_card_pgraph_debug         },
     { "vertex state reset",    test_card_vertex_state_reset   },

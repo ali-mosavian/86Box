@@ -1462,8 +1462,13 @@ these choices where no NV15 measurement exists:
   overlap, and no driver traced sets overlapping regions). PFB regions apply to
   BAR1, RMA VRAM accesses, scanout, the cursor and the overlay, not to
   PRAMIN.
-- PEXTDEV reads 0 at reset (13.5 MHz crystal, RAMCFG 0, PCI bus type) and
-  a write stores the whole value. POST therefore picks memory table entry
+- PEXTDEV reads 0 at reset (13.5 MHz crystal, RAMCFG 0, PCI bus type). A
+  write with bit 31 set overrides the straps with its bits 30:0 and reads
+  back with bit 31; one with bit 31 clear returns to the reset value
+  (envytools `pstraps.rst`). Before, any write stored the whole value: the
+  TNT's POST writes `9BFh` with bit 31 clear, which turned its straps from
+  `5BFh` to `9BFh` (AGP fast writes off, sideband on); a greg case checks
+  it (`greg-pextdev-override`). POST therefore picks memory table entry
   0, an SDR entry, and leaves CFG0 at `08B11110h`. NVIDIA's drivers work
   with this: they compute NVCLK from a 13.5 MHz crystal, never write
   CFG0, and see TV standard 0 rather than "no TV".

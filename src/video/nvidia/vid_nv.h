@@ -347,7 +347,7 @@ typedef struct nv_chip_t {
     uint32_t pmc_enable_reset;            /* PMC_ENABLE at reset */
     uint8_t  pmc_resets;                  /* disabling an engine in PMC_ENABLE resets it */
     uint32_t strap;                       /* PEXTDEV_BOOT_0 at reset */
-    uint8_t  strap_override;              /* writes replace the straps */
+    uint8_t  strap_override;              /* STRAPS bit 31: writes with it override the straps */
     uint8_t  ptimer_memory_clock;         /* PTIMER counts MPLL, not NVPLL, times its ratio */
     uint8_t  ptimer_ungated;              /* PTIMER runs and interrupts whatever PMC_ENABLE holds */
     uint8_t  ptimer_wake_on_enable;       /* the alarm wakes the host only while its interrupt is enabled */
