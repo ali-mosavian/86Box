@@ -1331,7 +1331,9 @@ where no NV15 measurement exists:
   `400570h`–`40058Ch`, `400600h`, `400608h`, `400774h` and `400778h`, with the
   masks in the register tables. Storage only, with envytools' masks:
   `LIMIT_VIOL_PIX` and `400614h`, the input queue `400730h`–`400760h`,
-  `FFINTFC_ST2_DH`, `STATE3D` (on NV10 a write's bit 28 sets bits 30:28;
+  `FFINTFC_ST2_DH` (each method copies it to `TRAPPED_DATA_HIGH`, as envytools'
+  `nv04_pgraph_mthd` has it for a method staged through the registers; PFIFO's
+  methods leave `ST2_DH` as it is, which no source confirms), `STATE3D` (on NV10 a write's bit 28 sets bits 30:28;
   envytools' `MMIOWriteControlNv4Test`), `MMIO 401020h`/`401024h` and the DMA
   translation units `401040h`–`4010A0h`. `CTX_CACHE_A`/`_B` keep their masks and
   ignore writes while FIFO access is set, and `CTX_USER` keeps bit 31 on NV15.

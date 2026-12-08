@@ -238,10 +238,12 @@
 #define NV4_PGRAPH_STATUS 0x700u
 #define NV4_PGRAPH_TRAPPED_ADDR 0x704u
 #define NV4_PGRAPH_TRAPPED_DATA 0x708u
+#define NV10_PGRAPH_TRAPPED_DATA_HIGH 0x70cu /* the NV10 family: FFINTFC_ST2_DH at the method */
 #define NV15_PGRAPH_FLIP_INCREMENT 0x71cu /* advances the flip read indices; no public name */
 #define NV4_PGRAPH_FIFO_ACCESS 0x720u
 #define NV10_PGRAPH_FFINTFC_ST2 0x764u    /* the staged method */
 #define NV10_PGRAPH_FFINTFC_ST2_DL 0x768u /* its data */
+#define NV10_PGRAPH_FFINTFC_ST2_DH 0x76cu /* its high data word */
 #define NV10_PGRAPH_STATE3D 0x77cu        /* the owner of the Celsius state */
 
 /* Methods of every object, and those PFIFO takes itself */

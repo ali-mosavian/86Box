@@ -702,7 +702,7 @@ typedef struct {
     nv_held_stream_t held;
     uint32_t intr, intr_enable, ctx_control, ctx_user, access, state3d;
     uint32_t debug[5]; /* DEBUG_0-DEBUG_4's writable bits; NV5 runs the 2D context and operation methods by DEBUG_3 */
-    uint32_t trap_addr, trap_data, notify, status, source;
+    uint32_t trap_addr, trap_data, trap_data_high, notify, status, source;
     nv_notifier_t deferred_notifier;
     int notify_deferred;
     uint32_t fifo_stage_method, fifo_stage_data;

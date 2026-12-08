@@ -217,6 +217,9 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
 
     graph->trap_addr = nv4_graph_trap_address(d, channel, entry);
     graph->trap_data = data;
+    // The NV10 family traps the staged high data word too (envytools' nv04_pgraph_mthd: trap_data[1]).
+    if (d->chip->graph_fifo_stage)
+        graph->trap_data_high = graph->saved_words[(NV10_PGRAPH_FFINTFC_ST2_DH - NV4_PGRAPH_SAVED_BASE) >> 2];
     const unsigned subchannel = (entry >> 13) & 7;
     if (!nv_pgraph_loaded(d) || nv_pgraph_channel(d) != channel) {
         graph->intr |= NV4_PGRAPH_CONTEXT_SWITCH;
@@ -673,6 +676,7 @@ nv_pgraph_read(nv_t *d, uint32_t addr, int completes)
         case NV4_PGRAPH_STATUS: return d->chip->graph_busy && timer_is_enabled(&d->graph_event) ? NV10_PGRAPH_BUSY : 0;
         case NV4_PGRAPH_TRAPPED_ADDR: return graph->trap_addr;
         case NV4_PGRAPH_TRAPPED_DATA: return graph->trap_data;
+        case NV10_PGRAPH_TRAPPED_DATA_HIGH: return stage ? graph->trap_data_high : 0;
         case NV4_PGRAPH_FIFO_ACCESS: return graph->access;
         case NV10_PGRAPH_FFINTFC_ST2: return stage ? graph->fifo_stage_method : 0;
         case NV10_PGRAPH_FFINTFC_ST2_DL: return stage ? graph->fifo_stage_data : 0;
