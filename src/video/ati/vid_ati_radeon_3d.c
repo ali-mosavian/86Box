@@ -1113,6 +1113,8 @@ static const ati_regs_def_t r3d_defs[] = {
     { R3D_PP_TXCBLEND(2),        0, 0xffffffff },
     { R3D_PP_TXABLEND(2),        0, 0xffffffff },
     { R3D_PP_TFACTOR(2),         0, 0xffffffff },
+    { R3D_PP_CHROMA_COLOR,       0, 0xffffffff },
+    { R3D_PP_CHROMA_MASK,        0, 0xffffffff },
     { R3D_RE_LINE_PATTERN,       0, 0xffffffff },
     { R3D_RE_LINE_STATE,         0, 0xffffffff },
     { R3D_SCISSOR_TL(0),         0, 0xffffffff },

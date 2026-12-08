@@ -58,6 +58,8 @@
 #define R3D_PP_TEX_PITCH(u)       (0x1d08 + 8 * (u))
 #define R3D_PP_CUBIC_FACES(u)     (0x1d24 + 4 * (u))
 #define R3D_PP_CUBIC_OFFSET(u, f) (((u) ? (0x1dec + 0x14 * (u)) : 0x1dd0) + 4 * (f)) /* faces 0-4: 1DD0h, 1E00h, 1E14h */
+#define R3D_PP_CHROMA_COLOR       0x1d38                                             /* the texture colour key; names ours */
+#define R3D_PP_CHROMA_MASK        0x1d3c
 #define R3D_PP_BORDER_COLOR(u)    (0x1d40 + 4 * (u))
 #define R3D_PP_ROT_MATRIX_0       0x1d58
 #define R3D_PP_ROT_MATRIX_1       0x1d5c
@@ -181,7 +183,11 @@
 
 /* PP_TXFORMAT */
 #define TXFORMAT_CUBIC       0x40000000 /* CUBIC_MAP_ENABLE: a cube map */
+#define TXFORMAT_CHROMA_KEY  0x20000000 /* the unit's texels are keyed */
 #define TXFORMAT_PERSPECTIVE 0x80000000 /* the unit divides S and T by its own W */
+
+/* PP_MISC */
+#define PP_MISC_CHROMA_ZERO 0x00040000 /* CHROMA_KEY: keyed texels read as 0, else the nearest is tested */
 
 /* RE_MISC: the stipple's offsets, X [4:0] and Y [12:8], and bit order */
 #define RE_MISC_BIG_BIT_ORDER 0x00010000 /* a row's bit 31 is its first column, else bit 0 */

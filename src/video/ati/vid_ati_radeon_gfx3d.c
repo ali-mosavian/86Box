@@ -86,6 +86,10 @@
  *              its state emit (RE_MISC at 1CC4h, the stipple rows) and
  *              glBitmap through the stipple.
  *
+ *          [5] ati3d1ag.dll of ATI's XP driver 6.13.3276, decompiled:
+ *              UpdateTextureContext, SetChromaKey and
+ *              InitHWRegistersToD3DRenderStates (the colour key).
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -627,6 +631,28 @@ faces(const radeon_t *dev, unsigned u, uint32_t addr[GFX3D_CUBE_FACES])
     return GFX3D_CUBE_FACES;
 }
 
+/* TXFORMAT's CHROMA_KEY_ENABLE [29]: a texel is keyed where PP_MISC's
+   CHROMA_FUNC [17:16] holds for it and the key at 1D38h, both under the
+   mask at 1D3Ch as the texture stores them: 0 never, 1 always, 2 not
+   equal, 3 equal. ATI's Direct3D driver writes 3, the surface's colour
+   key and its format's colour masks [5]. CHROMA_KEY [18] clear tests
+   the nearest texel and drops the pixel; set, a keyed texel reads as 0
+   in the filter (modelled as gfx3d's KEY_RULE_ZERO). */
+static void
+keying(const radeon_t *dev, uint32_t format, gfx3d_texture_t *t)
+{
+    static const gfx3d_compare_t funcs[4] = { GFX3D_CMP_NEVER, GFX3D_CMP_ALWAYS, GFX3D_CMP_NOT_EQUAL, GFX3D_CMP_EQUAL };
+    const uint32_t               misc     = reg(dev, R3D_PP_MISC);
+
+    if (!(format & TXFORMAT_CHROMA_KEY))
+        return;
+    t->key[0].func = funcs[(misc >> 16) & 3];
+    t->key[0].key  = gfx3d_unpack_color(t->format, reg(dev, R3D_PP_CHROMA_COLOR), NULL);
+    t->key[0].mask = gfx3d_unpack_color(t->format, reg(dev, R3D_PP_CHROMA_MASK), NULL);
+    t->key_nearest = !(misc & PP_MISC_CHROMA_ZERO);
+    t->key_rule    = GFX3D_KEY_RULE_ZERO;
+}
+
 /* Texture unit u as gfx3d texture slot t; 0 when it cannot be sampled. A
    texture with a tiled level is read through its shape's orders, which
    place an S3TC level's blocks as the tiles do, every face of a cube map
@@ -678,6 +704,7 @@ texture(radeon_t *dev, unsigned u, unsigned slot, gfx3d_texture_t *t)
     t->wrap_s       = wrap(filter >> 23);
     t->wrap_t       = wrap(filter >> 27);
     t->border_color = reg(dev, R3D_PP_BORDER_COLOR(u));
+    keying(dev, format, t);
     if (planar(dev))
         return planar_texture(dev, slot, t);
     if (format & 0x80)

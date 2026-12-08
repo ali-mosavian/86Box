@@ -2634,16 +2634,19 @@ threed_pixel_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* Every pixel of the RGB565 colour buffer as v. */
+static void
+fill565(uint16_t v)
+{
+    gfx3d_guard_synchronize(dev->lane.guard);
+    for (unsigned i = 0; i < 256 * 256; i++)
+        memcpy(&dev->svga.vram[R3D_COLOR + i * 2], &v, 2);
+}
+
 /* The polygon stipple: the RAM's 32 rows, loaded from RE_STIPPLE_ADDR
    through RE_STIPPLE_DATA, a pixel kept where row (y + Y_OFFSET) & 31
    has column (x + X_OFFSET) & 31's bit set (RE_MISC [12:8] and [4:0]),
    bit c for column c, or bit 31 - c in big bit order [16]. */
-static void
-stipple_clear(void)
-{
-    gfx3d_guard_synchronize(dev->lane.guard);
-    memset(&dev->svga.vram[R3D_COLOR], 0, 256 * 256 * 2);
-}
 
 static void
 threed_stipple_tests(void)
@@ -2658,7 +2661,7 @@ threed_stipple_tests(void)
     wr(R3D_RE_STIPPLE_ADDR, 0);
     for (unsigned r = 0; r < 32; r++)
         wr(R3D_RE_STIPPLE_DATA, 1u << r);
-    stipple_clear();
+    fill565(0);
     wr(R3D_PP_CNTL, PP_STIPPLE);
     d3d_triangle(0.0f, 0.0f, 100.0f, 0.5f, 0xffffffff);
     CHECK(px(5, 5) == 0xffff && px(37, 5) == 0xffff && px(6, 38) == 0xffff);
@@ -2667,7 +2670,7 @@ threed_stipple_tests(void)
     /* Big bit order, offset 2 across and 3 down: row 8 at y 5 keeps bit
        8, column 23, at x 21. */
     wr(R3D_RE_MISC, 0x00010302);
-    stipple_clear();
+    fill565(0);
     d3d_triangle(0.0f, 0.0f, 100.0f, 0.5f, 0xffffffff);
     CHECK(px(21, 5) == 0xffff && px(53, 5) == 0xffff);
     CHECK(px(5, 5) == 0 && px(22, 5) == 0 && px(26, 5) == 0);
@@ -2680,7 +2683,7 @@ threed_stipple_tests(void)
         gl[4 + r] = 0x80000000u >> r;
     cp_put(36, gl);
     CHECK(rd(R3D_RE_MISC) == gl[1]);
-    stipple_clear();
+    fill565(0);
     d3d_triangle(0.0f, 0.0f, 100.0f, 0.5f, 0xffffffff);
     CHECK(px(40, 20) == 0xffff && px(47, 27) == 0xffff && px(8, 20) == 0xffff);
     CHECK(px(41, 20) == 0 && px(40, 21) == 0 && px(21, 5) == 0);
@@ -2785,6 +2788,62 @@ threed_texture_tests(void)
     wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
     d3d_textured_quad(16.0f, 1, off, 1.0f);
     CHECK(level_drawn(16));
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* Texture colour keys as ATI's Direct3D driver sets them: the unit's
+   TXFORMAT CHROMA_KEY_ENABLE, PP_MISC CHROMA_FUNC 3, the surface's key
+   at 1D38h and its format's colour masks at 1D3Ch. CHROMA_KEY 0 drops a
+   pixel whose nearest texel is keyed; 1 reads keyed texels as 0 and
+   drops a pixel only when all it reads are. */
+static void
+threed_color_key_tests(void)
+{
+    const float    off[1] = { 0.0f };
+    const uint16_t bg     = 0x1234;
+
+    threed_open();
+    micro_level(R3D_TEX, 16);
+    wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0));
+    wr(R3D_PP_TXFILTER(0), 0);
+    wr(R3D_PP_TXFORMAT(0), 4 | (4u << 8) | (4u << 12) | TXFORMAT_CHROMA_KEY);
+    wr(R3D_PP_TXOFFSET(0), FB + R3D_TEX + 0x08);
+    wr(R3D_PP_TXCBLEND(0), 0x0081000a);
+    wr(R3D_PP_TXABLEND(0), 0x00811005);
+    wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
+    wr(R3D_PP_CHROMA_COLOR, texel565(3, 5, 16));
+    wr(R3D_PP_CHROMA_MASK, 0xffff);
+
+    /* Equal: the key's texel alone dropped. */
+    wr(R3D_PP_MISC, 0x00030000);
+    fill565(bg);
+    d3d_textured_quad(16.0f, 1, off, 1.0f);
+    CHECK(px(3, 5) == bg && px(4, 5) == texel565(4, 5, 16) && px(3, 6) == texel565(3, 6, 16));
+
+    /* Not equal: every other texel. */
+    wr(R3D_PP_MISC, 0x00020000);
+    fill565(bg);
+    d3d_textured_quad(16.0f, 1, off, 1.0f);
+    CHECK(px(3, 5) == texel565(3, 5, 16) && px(4, 5) == bg);
+
+    /* Magnified twice, filtered: pixel (7, 11)'s nearest texel is the key's,
+       the other three it reads are not. */
+    wr(R3D_PP_MISC, 0x00030000);
+    wr(R3D_PP_TXFILTER(0), 1);
+    fill565(bg);
+    d3d_textured_quad(32.0f, 1, off, 1.0f);
+    CHECK(px(7, 11) == bg && px(9, 11) != bg);
+    wr(R3D_PP_MISC, 0x00070000);
+    fill565(bg);
+    d3d_textured_quad(32.0f, 1, off, 1.0f);
+    CHECK(px(7, 11) != bg);
+
+    /* Off on the unit. */
+    wr(R3D_PP_TXFORMAT(0), 4 | (4u << 8) | (4u << 12));
+    wr(R3D_PP_TXFILTER(0), 0);
+    wr(R3D_PP_MISC, 0x00030000);
+    d3d_textured_quad(16.0f, 1, off, 1.0f);
+    CHECK(px(3, 5) == texel565(3, 5, 16));
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -4381,6 +4440,7 @@ main(void)
     threed_pixel_tests();
     threed_stipple_tests();
     threed_texture_tests();
+    threed_color_key_tests();
     threed_route_tests();
     threed_combine_tests();
     threed_bus_texture_tests();

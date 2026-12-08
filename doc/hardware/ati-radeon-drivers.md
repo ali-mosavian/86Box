@@ -201,7 +201,8 @@ unit and stage 2, ROPs, colour keys, non-power-of-two textures, stipple, ZPASS (
   boards behave the same (trace, RE).
 - The CP start polls memory copies with no time-out and no register reads: without a working CP and scratch
   write-back it hangs on the boot logo (trace).
-- The 3DMark99 state also writes 1D38h, 1D3Ch, 1D60h, 1DBCh, 2D64h and 3260h, whose meaning is unknown (trace).
+- The 3DMark99 state also writes 1D38h and 1D3Ch, the texture colour key and mask (decompiled on XP), and 1D60h,
+  1DBCh, 2D64h and 3260h, whose meaning is unknown (trace).
 - Its cursors are CUR_MODE 1, colour with an AND bit. The model drew only modes 0 and 2 until e3562b68f5, so the
   cursor was invisible.
 - From a550e0d178 to 127eebf9c2 the model read two SMALLTEXT headers a glyph on every R100, as 7189 sends them; under
@@ -530,10 +531,10 @@ RB2D_DSTCACHE_CTLSTAT's alias, and reads MMIO 3268h (traces).
   registry DVD_SWDECRYPT, use a software copy of the port; only on the RV200 and M7 does the driver also descramble.
 - A private FOURCC `MIAM` surface hands ATI's own player the buffers; its packets are built in the player.
 
-### Stipple (decompiled)
+### Stipple and colour keys (decompiled)
 
 6.13.3276's Direct3D and OpenGL drivers both load the polygon stipple RAM ([3D](ati-radeon-3d.md#stipple-and-line-pattern)).
-Nothing here was traced: no test workload stipples yet.
+Nothing here was traced: no test workload stipples or keys textures yet.
 
 - Direct3D: D3DRS_STIPPLEDPOLYGON sets PP_CNTL bit 0. STIPPLEPATTERN00-31 go to RE_STIPPLE_ADDR 0, then 32 single
   writes to RE_STIPPLE_DATA. RE_MISC is never written, so the rows are read in little bit order.
@@ -542,6 +543,9 @@ Nothing here was traced: no test workload stipples yet.
 - glPolygonStipple turns the rows over and offsets them by the window's left and bottom.
 - glBitmap draws as a stippled quad. The bitmap's top row goes at RAM row 0, offset by its left and top; an active
   glLogicOp also sets RB3D_ROPCNTL.
+- Direct3D colour keys: init writes PP_MISC CHROMA_FUNC 3 and FFFFFFFFh to 1D3Ch. D3DRS_COLORKEYENABLE with a
+  keyed texture sets TXFORMAT bit 29 on its unit and sends the surface's key to 1D38h and its format's colour masks
+  to 1D3Ch in one state block ([3D](ati-radeon-3d.md#pp_misc-and-pp_fog_color)).
 
 ### What it probes
 
@@ -805,7 +809,7 @@ too); `RADEON_GFX3D` names the gfx3d backend (default `software`); `RADEON_JIT` 
 | A10h | What MMIO A10h is and when [15:0] reads 3333h on an R100; whether the 7189 driver waits on it. |
 | AMCGPIO | What Catalyst 6.2's 5Ah board id on AMCGPIO selects. |
 | Microcode | Whether any ATI driver reads the CP microcode back. |
-| Unknown registers | Catalyst 6.2's 1D38h, 1D3Ch, 1D60h, 1DBCh, 2D64h, 3260h; XP's 3268h, A0h, A4h, A1Ch. |
+| Unknown registers | Catalyst 6.2's 1D60h, 1DBCh, 2D64h, 3260h; XP's 3268h, A0h, A4h, A1Ch. |
 | Composite | The 16 bpp Composite path once drew black; it was not seen again, and the change that fixed it is not known. |
 | XP hardware T&L | Where 3DMark 2000's time goes on the 7200 under XP. |
 

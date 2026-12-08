@@ -111,6 +111,7 @@ reach all of them (BASE_INDEX [12:0] on the R100, Linux r100d.h). Fields are in 
 | 1D04h+8n | PP_TEX_SIZE_n | 0 | RW | NON_POWER2 size | [NPOT](#pp_tex_size-and-pp_tex_pitch) |
 | 1D08h+8n | PP_TEX_PITCH_n | 0 | RW | NON_POWER2 pitch − 32 | [NPOT](#pp_tex_size-and-pp_tex_pitch) |
 | 1D24h+4n | PP_CUBIC_FACES_n | 0 | RW | Cube faces 1-4 sizes | [Cube maps](#cube-maps-and-border-colour) |
+| 1D38h, 1D3Ch | PP_CHROMA_COLOR, PP_CHROMA_MASK (names ours) | 0 | RW | Texture colour key and its mask, in the texel's format | [PP_MISC](#pp_misc-and-pp_fog_color) |
 | 1D40h+4n | PP_BORDER_COLOR_n | 0 | RW | Border colour, ARGB8888 | [Border](#cube-maps-and-border-colour) |
 | 1D58h, 1D5Ch | PP_ROT_MATRIX_0, _1 | 0 | RW | Bump map 2×2 matrix, a shared exponent per register | [Bump](#bump-mapping-registers) |
 | 1D7Ch | RB3D_STENCILREFMASK | 0 | RW | Stencil reference, mask, write mask | [Depth](#depth-and-stencil) |
@@ -142,7 +143,7 @@ reach all of them (BASE_INDEX [12:0] on the R100, Linux r100d.h). Fields are in 
 Reset is the model's (hardware: undefined, see above). Offsets and names follow Mesa radeon_reg.h, Linux
 radeon_drv.h and xf86-video-ati radeon_reg.h; SCISSOR_TL/BR_n and AUX_SCISSOR_CNTL carry their R200 names
 (xf86-video-ati `R200_RE_SCISSOR_*`, `R200_RE_AUX_SCISSOR_CNTL`), but Catalyst writes them on the RV100 (trace).
-Catalyst 6.2 also writes 1D38h, 1D3Ch, 1D60h, 1DBCh, 2D64h and 3260h, whose meaning is unknown; the model keeps what
+Catalyst 6.2 also writes 1D60h, 1DBCh, 2D64h and 3260h, whose meaning is unknown; the model keeps what
 is written. The cache CTLSTAT registers read 0 in the model (their flush is done when written). The model takes
 the table-fog, cube-offset and SE_PORT_DATA0 registers as plain storage too.
 
@@ -530,7 +531,7 @@ xf86-video-ati's Xv writes 11100003h: linear, clamp to the last texel, YUV_TO_RG
 | [25:24] | ST_ROUTE | Coordinate set the unit reads: 0-2; Mesa and X write the unit number, X's planar U and V read set 1 |
 | [27:26] | ENDIAN | 0 none, 1 16-bit, 2 32-bit, 3 half-dword swap |
 | 28 | ALPHA_MASK_ENABLE | |
-| 29 | CHROMA_KEY_ENABLE | |
+| 29 | CHROMA_KEY_ENABLE | The unit's texels are keyed ([PP_MISC](#pp_misc-and-pp_fog_color)) |
 | 30 | CUBIC_MAP_ENABLE | ATI's XP Direct3D driver sets it (C0555506h); Mesa: "fglrx does not set it" |
 | 31 | PERSPECTIVE_ENABLE | Divide S and T by Q per pixel; every Catalyst and Mesa unit sets it |
 
@@ -692,6 +693,14 @@ arithmetic](#blend-stage-arithmetic).
 Mesa initialises PP_MISC to 700h (always pass) and PP_FOG_COLOR to 0, commenting that the source bits are unused
 for vertex fog. Catalyst writes source 3: 06808080h (Catalyst 6.2 Direct3D), 06B0B0B0h (7189 Direct3D with the TCL's
 fog) (traces). No driver programs table fog (FOG_3D_TABLE_*, FOG_TABLE_INDEX/DATA, Mesa header).
+
+A unit with TXFORMAT's CHROMA_KEY_ENABLE keys its texels. A texel is keyed where CHROMA_FUNC holds between the texel
+and PP_CHROMA_COLOR (1D38h), both masked by PP_CHROMA_MASK (1D3Ch) in the texel's format. Under CHROMA_KEY 0 a pixel
+whose nearest texel is keyed is dropped; under 1 the filter reads keyed texels as 0 (modelled: dropped when all are).
+Method: ATI's XP Direct3D driver (6.13.3276's ati3d1ag.dll, decompiled) writes CHROMA_FUNC 3 at init, the surface's
+colour key to 1D38h and its format's R, G and B masks to 1D3Ch (FFFFFFFFh at init), and sets bit 29 on the unit of
+the keyed texture for D3DRS_COLORKEYENABLE. Direct3D drops the texels equal to the key, so 3 (EQUAL) names the dropping
+test, as the Rage 128's CLR_CMP_FCN 3 does. Catalyst 6.2 writes both registers in 3DMark99's state (trace).
 
 ### Bump mapping registers
 
@@ -1358,11 +1367,11 @@ backend (`software`, `opengl`, `vulkan`, `metal`); `RADEON_JIT` turns gfx3d's sp
 - The RV100 Z-mask: which mask bits keep a tile (Catalyst's FFFFFFFFh keeps, 0 clears), and the DRM's "2x8 4x1
   tiles"; the R100 HiZ data encoding; ZMASKOFFSET; Z-mask RAM size; the compressed tile format; whether 1C30h-1C34h
   are the same flip-flops as 3230h-3234h.
-- Catalyst's unknown registers 1D38h, 1D3Ch, 1D60h, 1DBCh, 2D64h, 3260h.
+- Catalyst's unknown registers 1D60h, 1DBCh, 2D64h, 3260h.
 - The in-tile order of macro tiles (16-line checkerboard) and MICRO_TILE_OPT; macro and micro together.
 - The dither matrices and error diffusion; ZBLOCK16, DEPTH_XZ_OFFSET, CLRCMP_FLIP, T0-T3_EQ_TCUR, MC_ENABLE.
 - Whether the bump map can sit on unit 0 or 1; formats 18 and 19 and whether the luminance applies; whether du and
-  dv are over 127 or 128; shadow compare; chroma keys; anti-aliasing; 3D textures.
+  dv are over 127 or 128; shadow compare; which texels a CHROMA_KEY 1 filter reads; anti-aliasing; 3D textures.
 - DOT_ALPHA_DONT_REPLICATE at bit 12 (Mesa) or 9 (X, kernel).
 - The R100 stencil-op bug as Mesa describes it.
 - Anisotropic filtering, LOD selection, YUV_TEMPERATURE and the YUV matrix.
@@ -1403,7 +1412,7 @@ These are 86Box's choices where no source decides, not hardware behaviour.
   convert by BT.601 whatever YUV_TO_RGB and YUV_TEMPERATURE say; planar U and V filtered at Y's texels, 4:2:0 or
   4:1:0 only; cube maps with faces of one size, no filter across faces, RIGHT_HAND_CUBE not read. Textures outside
   VRAM are copied through the memory controller at each draw that samples them.
-- Fog: source 0 gives no fog; FPFOG overrides the source; table fog, line pattern, ROP, colour and chroma keys,
+- Fog: source 0 gives no fog; FPFOG overrides the source; table fog, line pattern, ROP, colour keys,
   shadow compare, anti-aliasing and occlusion counts are stored, not drawn.
 - Time: a draw lasts the longer of fragments ÷ pipes and bytes at the memory's peak, at SCLK; the setup engine's
   per-triangle time and the texture cache are not modelled.
@@ -1444,7 +1453,8 @@ These are 86Box's choices where no source decides, not hardware behaviour.
   motion-compensation path and the authentication port. Microsoft, `dxva.h` and the DXVA_TCoef4Group reference page.
 - ATI `atioglxx.dll` and `ati3d1ag.dll` of the Windows XP driver 6.13.3276, decompiled: the stipple RAM loads,
   RE_MISC at 1CC4h, glBitmap through the stipple, D3DRS_STIPPLEDPOLYGON (Rend2Reg_STIPPLEENABLE,
-  Rad1SetRenderStateToHw).
+  Rad1SetRenderStateToHw), the texture colour key (UpdateTextureContext, SetChromaKey,
+  InitHWRegistersToD3DRenderStates).
 - RV100 register dumps after POST, under X and under DRI, Launchpad bug 272991,
   https://bugs.launchpad.net/ubuntu/+source/xserver-xorg-video-ati/+bug/272991.
 - OpenGL and DirectX caps dumps of the Radeon 7200 and 7000, Windows XP, Catalyst 6.5:
