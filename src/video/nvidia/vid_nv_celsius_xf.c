@@ -867,6 +867,13 @@ nv10_celsius_transform(const nv10_celsius_raster_t *state, const nv10_celsius_wi
         nv10_xf_color(state, lit, &result->attr);
     }
 
+    // TEX_FORMAT bits 27 and 31 wrap s and t cylindrically (D3DRS_WRAPn), before clipping cuts the primitive.
+    for (unsigned unit = 0; unit < 2 && count > 1; unit++) {
+        const uint32_t format = state->texture[unit].format;
+        const unsigned axes = ((format >> 27) & 1) | ((format >> 30) & 2);
+        gfx3d_attr_t *const attr[3] = { &input[0].attr, &input[1].attr, &input[2].attr };
+        nv_texture_cylindrical(attr, count, unit, axes);
+    }
     if (!visible)
         return 0;
     if (count == 1) {

@@ -415,9 +415,9 @@ the stored value; methods and bundles order the words differently.
 | 19:16 | BASE_SIZE_U | log2 width, 0–11 |
 | 23:20 | BASE_SIZE_V | log2 height, 0–11 |
 | 26:24 | WRAP_S | 1–5 ([wrap modes](#texture-formats-and-layouts)) |
-| 27 | — | Stored, not checked |
+| 27 | WRAP_S cylindrical | Not checked. S takes the short way round between a primitive's vertices (D3DRS_WRAPn: `nvSetCelsiusTextureState`, XP 29.57); the legacy classes' FORMAT bit 27, which NV10 carries here |
 | 30:28 | WRAP_T | 1–5 |
-| 31 | — | Stored, not checked |
+| 31 | WRAP_T cylindrical | Not checked. As bit 27, for T |
 
 Formats `10h` and above are rectangle formats: bit 2 must be 0, both wraps 3
 (clamp to edge) and LEVELS 1.
@@ -1935,6 +1935,10 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   The target clip (`96h:0200h/0204h`) takes bit 15 as a sign (no NVIDIA driver
   sets it). It is kept with the channel's Celsius state and is visible at
   `MMIO 400550h`–`40055Ch` for the channel in `CTX_USER`.
+- TEX_FORMAT bits 27 and 31 wrap S and T cylindrically under any wrap mode, on
+  the vertices before clipping, as the legacy classes' bits do with mode 1
+  (one shared rule, `nv_texture_cylindrical`); texture coordinates are taken
+  after the divide by Q.
 - Textures decode only the listed pixel codes. A disabled unit keeps its own
   sampler index, so unit 1 alone
   still resolves its coordinates and texture. The level count is TEX_FORMAT
@@ -2016,9 +2020,10 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   texgen modes, packed and compressed texture formats, all sampler and blend
   modes, raster edge and dither rules, PIPE save coverage and timing. A completed
   Windows benchmark shows which paths a driver uses, not that each mode matches.
-- Texture format bits 4:3 and 6:5 (compare the DX6 origin fields), bits 27 and
-  31, TEX_CONTROL_C, the TEX_ENABLE CULL field, and the meaning of the level
-  count versus MAX_LOD.
+- Texture format bits 4:3 and 6:5 (compare the DX6 origin fields),
+  TEX_CONTROL_C, the TEX_ENABLE CULL field, and the meaning of the level
+  count versus MAX_LOD. Whether the cylindrical wrap of bits 27 and 31 needs
+  wrap mode 1 on Celsius as the legacy translation does.
 - Texture codes `03h`, `08h`–`0Ah` and `14h`–`18h`; L8's alpha (1 here); DXT block
   order; palette DMA selection and entry format; cube face alignment;
   border color for CLAMP_TO_BORDER; color-key filtering at a keyed texel's edge

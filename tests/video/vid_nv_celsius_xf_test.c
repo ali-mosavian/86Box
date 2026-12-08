@@ -262,6 +262,51 @@ test_cull(void)
 /* Bypass scales the submitted position by transform row 0Ch and offsets it by row 0Dh, the 0440h and 0450h rows
    (envytools' XF model; nvSetCelsiusTransform writes 1, 1, the depth scale and 1, and -2047.53125 twice). The window
    keeps the -2048 bias. */
+static int
+near(float value, float want)
+{
+    return value - want < 1e-5f && want - value < 1e-5f;
+}
+
+/* TEX_FORMAT bits 27 (S) and 31 (T), which nvSetCelsiusTextureState (XP 29.57) sets for D3DRS_WRAPn: the cylindrical
+   wrap of the legacy classes, whose FORMAT bits NV10 carries into these. A wrapped coordinate takes the short way
+   round between a triangle's vertices: the second and third move by whole maps to within half a map of the first. */
+static void
+test_cylindrical_wrap(void)
+{
+    static const float st[3][2] = { { 0.9f, 0.9f }, { 0.1f, 0.2f }, { 0.8f, 0.1f } };
+    nv10_celsius_raster_t raster;
+    nv10_celsius_window_t window;
+    nv10_celsius_vertex_t v[3];
+    nv10_celsius_primitive_t out;
+    identity(&raster, &window);
+    raster.tl_mode = 1;
+    vertex(&v[0], 10.0f, 10.0f, 1.0f);
+    vertex(&v[1], 60.0f, 10.0f, 1.0f);
+    vertex(&v[2], 10.0f, 60.0f, 1.0f);
+    for (unsigned i = 0; i < 3; i++) {
+        v[i].texture[1][0] = bits(st[i][0]);
+        v[i].texture[1][1] = bits(st[i][1]);
+        v[i].texture[1][3] = bits(1.0f);
+    }
+    raster.texture[1].format = 0x11001000u | 1u << 27; /* repeat, wrap S */
+    nv10_celsius_transform(&raster, &window, v, 3, &out);
+    CHECK(out.count == 1 && near(out.vertex[0][1].attr.tex[1].s, 1.1f) && near(out.vertex[0][2].attr.tex[1].s, 0.8f) &&
+              near(out.vertex[0][1].attr.tex[1].t, 0.2f),
+          "S wraps: %f %f, T %f", out.vertex[0][1].attr.tex[1].s, out.vertex[0][2].attr.tex[1].s,
+          out.vertex[0][1].attr.tex[1].t);
+    raster.texture[1].format = 0x11001000u | 1u << 31; /* wrap T */
+    nv10_celsius_transform(&raster, &window, v, 3, &out);
+    CHECK(out.count == 1 && near(out.vertex[0][1].attr.tex[1].s, 0.1f) && near(out.vertex[0][1].attr.tex[1].t, 1.2f) &&
+              near(out.vertex[0][2].attr.tex[1].t, 1.1f),
+          "T wraps: S %f, T %f %f", out.vertex[0][1].attr.tex[1].s, out.vertex[0][1].attr.tex[1].t,
+          out.vertex[0][2].attr.tex[1].t);
+    raster.texture[1].format = 0x11001000u;
+    nv10_celsius_transform(&raster, &window, v, 3, &out);
+    CHECK(out.count == 1 && near(out.vertex[0][1].attr.tex[1].s, 0.1f) && near(out.vertex[0][2].attr.tex[1].t, 0.1f),
+          "without the bits: %f %f", out.vertex[0][1].attr.tex[1].s, out.vertex[0][2].attr.tex[1].t);
+}
+
 static void
 test_bypass_rows(void)
 {
@@ -772,6 +817,7 @@ main(void)
         return record_vectors(record) ? EXIT_SUCCESS : EXIT_FAILURE;
     test_vectors();
     test_bypass_rows();
+    test_cylindrical_wrap();
     test_depth_range();
     test_cube_coordinates();
     test_fog();

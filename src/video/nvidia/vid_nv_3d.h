@@ -5,6 +5,7 @@
 #ifndef VIDEO_NV_3D_H
 #define VIDEO_NV_3D_H
 
+#include <math.h>
 #include <stdint.h>
 #include "vid_nv_combiner.h"
 #include "vid_nv_celsius.h"
@@ -175,6 +176,23 @@ nv_texture_key(gfx3d_texture_t *texture, uint32_t raw)
     const unsigned bytes = gfx3d_bytes_per_pixel(texture->format);
     key->func = bytes < 4 && (raw >> (8 * bytes)) ? GFX3D_CMP_NEVER : GFX3D_CMP_EQUAL;
     key->key = gfx3d_unpack_color(texture->format, raw, NULL);
+}
+
+/* Cylindrical wrap (D3DRS_WRAPn) of a primitive's texture coordinates on unit `unit`, `axes` bit 0 for s and bit 1
+   for t: a wrapped coordinate takes the short way round between vertices, each vertex after the first moving by whole
+   maps to within half a map of the first's. The legacy classes' FORMAT bits 27 and 31 and Celsius TEX_FORMAT's. */
+static inline void
+nv_texture_cylindrical(gfx3d_attr_t *const attr[], unsigned count, unsigned unit, unsigned axes)
+{
+    for (unsigned axis = 0; axis < 2; axis++) {
+        if (!(axes & (1u << axis)))
+            continue;
+        const float first = axis ? attr[0]->tex[unit].t : attr[0]->tex[unit].s;
+        for (unsigned v = 1; v < count; v++) {
+            float *coord = axis ? &attr[v]->tex[unit].t : &attr[v]->tex[unit].s;
+            *coord -= roundf(*coord - first);
+        }
+    }
 }
 
 /* A Celsius vertex as the class receives it: IEEE floats, and colors as A8B8G8R8. */

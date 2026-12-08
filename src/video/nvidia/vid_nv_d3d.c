@@ -374,26 +374,23 @@ nv_d3d_state(nv_t *d, unsigned channel, const nv4_triangle_target_t *target, con
     return 1;
 }
 
-/* Cylindrical wrap of a triangle's texture coordinates: FORMAT bit 27 for U and 31 for V, which NV10 keeps only with
-   that axis's address mode wrap (1). A wrapped coordinate takes the short way round between vertices: the second and
-   third vertices' move by whole maps to within half a map of the first's. */
+/* Cylindrical wrap of a triangle's texture coordinates (nv_texture_cylindrical): FORMAT bit 27 for U and 31 for V,
+   which NV10 keeps only with that axis's address mode wrap (1). */
 static void
 nv_d3d_cylindrical(const nv4_triangle_state_t *state, const nv4_triangle_target_t *target, gfx3d_vertex_t vertices[3])
 {
+    gfx3d_attr_t *const attr[3] = { &vertices[0].attr, &vertices[1].attr, &vertices[2].attr };
     for (unsigned unit = 0; unit < 2; unit++) {
         const uint32_t format = state->texture[unit].format;
+        unsigned axes = 0;
         if (!target->texture_bytes[unit])
             continue;
         for (unsigned axis = 0; axis < 2; axis++) {
             const unsigned shift = axis ? 28 : 24;
-            if (!(format & (8u << shift)) || ((format >> shift) & 7) != 1)
-                continue;
-            for (unsigned v = 1; v < 3; v++) {
-                float *coord = axis ? &vertices[v].attr.tex[unit].t : &vertices[v].attr.tex[unit].s;
-                const float first = axis ? vertices[0].attr.tex[unit].t : vertices[0].attr.tex[unit].s;
-                *coord -= roundf(*coord - first);
-            }
+            if ((format & (8u << shift)) && ((format >> shift) & 7) == 1)
+                axes |= 1u << axis;
         }
+        nv_texture_cylindrical(attr, 3, unit, axes);
     }
 }
 
