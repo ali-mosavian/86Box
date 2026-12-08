@@ -421,7 +421,7 @@ Formats `10h` and above are rectangle formats: bit 2 must be 0, both wraps 3
 
 | TEX_FILTER bits | Field | Values |
 | --- | --- | --- |
-| 12:0 | LOD bias and other | Stored. rnndb names bits 11:8 LOD_BIAS; Mesa writes an integer bias 0–15 there. |
+| 12:0 | LOD_BIAS | Signed, in 256ths of a level. `nvTranslateLODBias` (XP 29.57) sends round(bias × 256), held to −4096…4095, for Celsius (eighths for the NV4 classes); rnndb names bits 11:8 and Mesa writes an integer bias there, the same levels. |
 | 23:13 | — | Must be 0 |
 | 27:24 | MINIFY | 1 NEAREST, 2 LINEAR, 3 NEAREST_MIPMAP_NEAREST, 4 LINEAR_MIPMAP_NEAREST, 5 NEAREST_MIPMAP_LINEAR, 6 LINEAR_MIPMAP_LINEAR |
 | 31:28 | MAGNIFY | 1 NEAREST, 2 LINEAR |
@@ -1768,7 +1768,7 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   in 6 s (`NV4_TRACE=1`: BLOCKED `class=96 method=0d40`).
 - These body values follow envytools and driver behavior and are not measured
   on an NV15: the `96h:0208h` swizzle exponents (23:16, 31:24), the `104h` 32-bit
-  target with color code 7, the max mip level (17:14) and LOD bias (15:8) bits,
+  target with color code 7, the max mip level (17:14) bits,
   the texture pixel codes, the fog sources and modes, combiner registers Eh/Fh, the `PIPE 6C10h` range scale and the window
   transform formulas.
 - Targets: color codes 1–8 draw as the `53h`/`93h` triangles draw them: both
@@ -1817,10 +1817,8 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
 - Textures decode only the listed pixel codes. Indexed (palette) decoding needs
   more coverage. A disabled unit keeps its own sampler index, so unit 1 alone
   still resolves its coordinates and texture. The level count is TEX_FORMAT
-  bits 15:12 (at least 1), limited to the full chain and to MAX_LOD + 1. The
-  filter's LOD bias is a signed byte in bits 15:8 in
-  sixteenths (NVIDIA's drivers write 0). Texture format words with 0 in bits
-  4:3 and 6:5 are accepted.
+  bits 15:12 (at least 1), limited to the full chain and to MAX_LOD + 1.
+  Texture format words with 0 in bits 4:3 and 6:5 are accepted.
 - A texture outside VRAM's linear map is fetched through its DMA object into
   memory of its own. That memory stays the same until no held draw samples
   it, so a held draw samples its own texture after later draws fetch others.
@@ -1888,8 +1886,8 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   modes, raster edge and dither rules, PIPE save coverage and timing. A completed
   Windows benchmark shows which paths a driver uses, not that each mode matches.
 - Texture format bits 4:3 and 6:5 (compare the DX6 origin fields), bits 27 and
-  31, TEX_CONTROL_C, the TEX_ENABLE CULL field, the exact LOD bias encoding in
-  TEX_FILTER bits 12:0, and the meaning of the level count versus MAX_LOD.
+  31, TEX_CONTROL_C, the TEX_ENABLE CULL field, and the meaning of the level
+  count versus MAX_LOD.
 - Texture codes `03h`, `08h`–`0Ah` and `14h`–`18h`; L8's alpha (1 here); DXT block
   order; palette DMA selection and entry format; cube face order and alignment;
   border color for CLAMP_TO_BORDER; color-key behaviour (`96h:02ACh`).

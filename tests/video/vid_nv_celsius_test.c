@@ -363,6 +363,26 @@ test_eight_bit_formats(void)
     }
 }
 
+/* The LOD bias is TEX_FILTER bits 12:0, signed, in 256ths of a level: nvTranslateLODBias (XP 29.57) sends
+   round(bias x 256) & 1FFFh for Celsius, and Mesa an integer level count in bits 11:8. */
+static void
+test_lod_bias(void)
+{
+    static const struct {
+        uint32_t filter;
+        float    bias;
+    } cases[] = { { 0x1f00, -1.0f }, { 0x0100, 1.0f }, { 0x0080, 0.5f }, { 0x1000, -16.0f }, { 0x0fff, 4095.0f / 256 } };
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        nv10_celsius_raster_t raster;
+        nv10_celsius_draw_t draw;
+        memset(&raster, 0, sizeof(raster));
+        raster.texture[0].format = (5u << 7) | (2u << 16) | (2u << 20);
+        raster.texture[0].filter = (1u << 24) | (1u << 28) | cases[i].filter;
+        CHECK(nv10_celsius_translate(&raster, 5, 16, 1, &draw) && draw.state.texture[0].lod_bias == cases[i].bias,
+              "filter %04x biases %f levels, not %f", cases[i].filter, draw.state.texture[0].lod_bias, cases[i].bias);
+    }
+}
+
 /* A two-level 2x2 texture drawn at two texels a pixel samples level 1, with MAX_LOD 1 as the Direct3D driver writes
    it and 15 as the OpenGL ICD does: the level count is TEX_FORMAT bits 15:12. */
 static void
@@ -682,6 +702,7 @@ main(void)
     test_target_formats();
     test_rectangular();
     test_eight_bit_formats();
+    test_lod_bias();
     test_levels();
     test_dxt();
     test_translate_once();

@@ -114,7 +114,8 @@ nv10_celsius_texture(const nv10_celsius_texture_t *texture, gfx3d_texture_t *out
     out->min_filter = minify == 2 || minify == 4 || minify == 6 ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
     out->mag_filter = ((texture->filter >> 28) & 15) == 2 ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
     out->mip_filter = minify >= 5 ? GFX3D_MIP_LINEAR : minify >= 3 ? GFX3D_MIP_NEAREST : GFX3D_MIP_NONE;
-    out->lod_bias = (int8_t) (texture->filter >> 8) / 16.0f;
+    /* TEX_FILTER bits 12:0, signed, in 256ths of a level: nvTranslateLODBias sends round(bias x 256) */
+    out->lod_bias = (float) ((int32_t) (texture->filter << 19) >> 19) / 256.0f;
     const unsigned texel = gfx3d_bytes_per_pixel(out->format);
     size[0] = size[1] = 1.0f;
     if (format >= NV10_3D_TEX_FORMAT_FORMAT_A1R5G5B5_RECT) {
