@@ -1033,18 +1033,6 @@ static void suite_gdi(nvc *n, u32 cls, int phase)
 
 /* ---- texture from CPU into a swizzled surface ---- */
 
-static u32 morton(u32 x, u32 y, u32 lw, u32 lh)
-{
-    u32 index = 0, bit = 0, i;
-    for (i = 0; i < 11; i++) {
-        if (i < lw)
-            index |= ((x >> i) & 1) << bit++;
-        if (i < lh)
-            index |= ((y >> i) & 1) << bit++;
-    }
-    return index;
-}
-
 /* An 8x8 R5G6B5 swizzled texture is read back as 64 texels in Morton order (target 64x1). */
 static void case_tfc(nvc *n, u32 cls, u32 swz)
 {
@@ -1057,8 +1045,8 @@ static void case_tfc(nvc *n, u32 cls, u32 swz)
             u32 a = pack_pixel(NVC_K_R5G6B5, image_argb((int) x, (int) y));
             u32 b = pack_pixel(NVC_K_R5G6B5, image_argb((int) x + 1, (int) y));
             words[(y * 8 + x) / 2] = a | b << 16;
-            t.ref[morton(x, y, 3, 3)]     = a;
-            t.ref[morton(x + 1, y, 3, 3)] = b;
+            t.ref[nvc_morton(x, y, 3, 3)]     = a;
+            t.ref[nvc_morton(x + 1, y, 3, 3)] = b;
         }
     s = nvc_object_get(n, swz, 0);
     h = nvc_object_get(n, cls, 0);

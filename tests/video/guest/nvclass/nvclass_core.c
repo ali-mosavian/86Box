@@ -541,6 +541,18 @@ void nvc_target_pattern(nvc *n, nvc_target *t)
                                                        : nvc_encode(t->fmt, colors[(x / 4 + y / 4) & 7]));
 }
 
+u32 nvc_morton(u32 x, u32 y, u32 lw, u32 lh)
+{
+    u32 index = 0, bit = 0, i;
+    for (i = 0; i < 11; i++) {
+        if (i < lw)
+            index |= ((x >> i) & 1) << bit++;
+        if (i < lh)
+            index |= ((y >> i) & 1) << bit++;
+    }
+    return index;
+}
+
 /* ---- cases ---- */
 
 void nvc_case_begin(nvc *n, const char *fmt, ...)

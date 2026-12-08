@@ -810,26 +810,36 @@ static void c_stencil(nvc *n)
 
 /* ---- legacy triangle classes 54h/55h on surface 53h, and NV10's 94h/95h on 93h ---- */
 
+/* Binds 3D surface class `s` at SURF: FORMAT word `format`, a w x h clip, PITCH (zeta pitch high, color pitch low)
+   and the color and zeta offsets. */
+static int surf3d_set(nvc *n, u32 s, u32 format, u32 w, u32 h, u32 pitches, u32 color, u32 zeta)
+{
+    u32 hs = nvc_object_get(n, s, 0);
+    if (!hs)
+        return -1;
+    nvc_use(n, SURF, hs);
+    nvc_m(n, SURF, 0x184, n->vram.handle);
+    nvc_m(n, SURF, 0x188, n->vram.handle);
+    nvc_m(n, SURF, 0x300, format);
+    nvc_m(n, SURF, 0x304, h << 16 | w);
+    nvc_m(n, SURF, 0x308, pitches);
+    nvc_m(n, SURF, 0x30C, color);
+    nvc_m(n, SURF, 0x310, zeta);
+    return 0;
+}
+
 /* Each pair of triangle classes follows its 3D surface class `s`: D3D5 is s + 1 and D3D6 s + 2. */
 static int surf3d(nvc *n, u32 s, nvc_target *t, u32 *zeta, u32 zclear)
 {
-    u32 h = nvc_object_get(n, s, 0), size = t->pitch * t->h, i, words[64];
-    if (!h)
+    u32 size = t->pitch * t->h, i, words[64];
+    if (!nvc_object_get(n, s, 0))
         return -1;
     *zeta = nvc_vram_alloc(n, size, 256);
     for (i = 0; i < 64; i++)
         words[i] = t->bpp == 4 ? zclear : (zclear & 0xFFFF) * 0x10001u;
     for (i = 0; i < size; i += sizeof(words))
         nvc_vram_write(n, *zeta + i, words, size - i < sizeof(words) ? size - i : sizeof(words));
-    nvc_use(n, SURF, h);
-    nvc_m(n, SURF, 0x184, n->vram.handle);
-    nvc_m(n, SURF, 0x188, n->vram.handle);
-    nvc_m(n, SURF, 0x300, t->bpp == 4 ? 0x108u : 0x103u);
-    nvc_m(n, SURF, 0x304, t->h << 16 | t->w);
-    nvc_m(n, SURF, 0x308, t->pitch << 16 | t->pitch);
-    nvc_m(n, SURF, 0x30C, t->offset);
-    nvc_m(n, SURF, 0x310, *zeta);
-    return 0;
+    return surf3d_set(n, s, t->bpp == 4 ? 0x108u : 0x103u, t->w, t->h, t->pitch << 16 | t->pitch, t->offset, *zeta);
 }
 
 /* A 2x2 texture whose texels are all `raw` (R5G6B5), in VRAM or system memory. */
@@ -846,24 +856,47 @@ static u32 flat_texture(nvc *n, u32 raw, int from_sys)
     return off;
 }
 
-/* COLOR and SPECULAR are B [7:0], G, R, A [31:24]; SPECULAR alpha 255 is no fog. */
-static void tlvertex(nvc *n, u32 m, float x, float y, u32 argb, int uv_pairs)
+/* A vertex slot at method `m`: SX, SY, SZ and RHW from `pos`, COLOR, SPECULAR, then `uv_pairs` U, V pairs. COLOR and
+   SPECULAR are B [7:0], G, R, A [31:24]; SPECULAR alpha 255 is no fog. */
+static void tlvertex_at(nvc *n, u32 m, const float *pos, u32 argb, const float *uv, int uv_pairs)
 {
     int i;
-    nvc_mf(n, OBJ, m, x);
-    nvc_mf(n, OBJ, m + 4, y);
-    nvc_mf(n, OBJ, m + 8, 0.5f);
-    nvc_mf(n, OBJ, m + 12, 1.0f);
+    for (i = 0; i < 4; i++)
+        nvc_mf(n, OBJ, m + 4 * (u32) i, pos[i]);
     nvc_m(n, OBJ, m + 16, argb);
     nvc_m(n, OBJ, m + 20, 0xFF000000u);
     for (i = 0; i < 2 * uv_pairs; i++)
-        nvc_mf(n, OBJ, m + 24 + 4 * (u32) i, 0.5f);
+        nvc_mf(n, OBJ, m + 24 + 4 * (u32) i, uv[i]);
+}
+
+/* A vertex at depth 0.5 and RHW 1 whose every coordinate is 0.5. */
+static void tlvertex(nvc *n, u32 m, float x, float y, u32 argb, int uv_pairs)
+{
+    const float pos[4] = { x, y, 0.5f, 1.0f }, uv[4] = { 0.5f, 0.5f, 0.5f, 0.5f };
+    tlvertex_at(n, m, pos, argb, uv, uv_pairs);
 }
 
 static int legacy_phase(const nvc *n)
 {
     /* NVIDIA's TNT and TNT2 drivers draw through 54h/55h; none creates them on the GeForce chips. */
     return n->chip >= 0x10;
+}
+
+/* The D3D5 object `h` with its texture at `tex`: FORMAT, FILTER nearest, BLEND, CONTROL ALWAYS without Z (origin
+   corner, cull none, fixed Z), no color key, no fog color. */
+static void d3d5_state(nvc *n, u32 s, u32 h, u32 tex, u32 format, u32 blend)
+{
+    nvc_use(n, OBJ, h);
+    nvc_m(n, OBJ, 0x184, n->vram.handle);
+    nvc_m(n, OBJ, 0x188, n->sys.size ? n->sys.handle : n->vram.handle);
+    nvc_m(n, OBJ, 0x18C, nvc_object_get(n, s, 0));
+    nvc_m(n, OBJ, 0x300, 0);
+    nvc_m(n, OBJ, 0x304, tex);
+    nvc_m(n, OBJ, 0x308, format);
+    nvc_m(n, OBJ, 0x30C, 0x11000000u);
+    nvc_m(n, OBJ, 0x310, blend);
+    nvc_m(n, OBJ, 0x314, 0x40182800u);
+    nvc_m(n, OBJ, 0x318, 0);
 }
 
 static void l_d3d5(nvc *n, u32 s, int from_sys)
@@ -884,17 +917,8 @@ static void l_d3d5(nvc *n, u32 s, int from_sys)
         nvc_case_skip(n, "class refused");
         return;
     }
-    nvc_use(n, OBJ, h);
-    nvc_m(n, OBJ, 0x184, n->vram.handle);
-    nvc_m(n, OBJ, 0x188, n->sys.size ? n->sys.handle : n->vram.handle);
-    nvc_m(n, OBJ, 0x18C, nvc_object_get(n, s, 0));
-    nvc_m(n, OBJ, 0x300, 0);
-    nvc_m(n, OBJ, 0x304, tex);
-    nvc_m(n, OBJ, 0x308, (from_sys ? 2u : 1u) | 0x331115A0u);
-    nvc_m(n, OBJ, 0x30C, 0x11000000u);
-    nvc_m(n, OBJ, 0x310, 0x120001A2u); /* MODULATE, mask bit MSB, Gouraud, perspective, ONE/ZERO */
-    nvc_m(n, OBJ, 0x314, 0x40182800u); /* ALWAYS, origin corner, cull none, fixed Z */
-    nvc_m(n, OBJ, 0x318, 0);
+    /* MODULATE, mask bit MSB, Gouraud, perspective, ONE/ZERO */
+    d3d5_state(n, s, h, tex, (from_sys ? 2u : 1u) | 0x331115A0u, 0x120001A2u);
     for (i = 0; i < 3; i++)
         tlvertex(n, 0x400 + 0x20 * i, tri_main[2 * i], tri_main[2 * i + 1], green, 1);
     nvc_m(n, OBJ, 0x600, 0x00000210u);
@@ -981,6 +1005,361 @@ static void l_d3d6_stencil(nvc *n, u32 s)
     nvc_sync(n, OBJ, "draw");
     ref_inside(&t, tri_main, const_color, &green);
     nvc_case_end(n, &t);
+}
+
+/* ---- TNT Direct3D state the drivers send: 54h/55h on 53h, and 94h/95h on 93h ---- */
+
+/* The method words follow XP 29.57's nv4_disp (nvSetD3DSurfaceState, nvSetDX6State, nvSetDX6TextureState,
+   nvTranslateLODBias, nvSetMultiTextureHardwareState, nvCalcRWFar) and the DX5 state routine of 3.68's nvdd32
+   (B00DC170h); the fields follow the legacy chapter of doc/hardware/nvidia-nv15-celsius.md, and envytools' NV10
+   translation tests (hwtest/pgraph_class_emu_d3d56.cc) tell what NV10 makes of each word. */
+
+static nvc_target tnt_t;
+
+static const float tnt_uv_mid[6] = { 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f };
+
+/* Texture coordinates of a triangle's vertices from their positions: u = du x, v = dv y. */
+static void uv_from_xy(const float *xy, float du, float dv, float *uv)
+{
+    unsigned i;
+    for (i = 0; i < 3; i++) {
+        uv[2 * i]     = du * xy[2 * i];
+        uv[2 * i + 1] = dv * xy[2 * i + 1];
+    }
+}
+
+/* One triangle on the D3D5 class (`d3d6` 0) or the D3D6 class: vertices at `xy` with coordinates `uv` (both units of
+   D3D6 the same), depth `z`, RHW `rhw` and color `argb`, then the draw word for slots 0, 1, 2. */
+static void tnt_triangle(nvc *n, int d3d6, const float *xy, const float *uv, float z, float rhw, u32 argb)
+{
+    unsigned i;
+    for (i = 0; i < 3; i++) {
+        const float pos[4] = { xy[2 * i], xy[2 * i + 1], z, rhw };
+        const float tc[4]  = { uv[2 * i], uv[2 * i + 1], uv[2 * i], uv[2 * i + 1] };
+        tlvertex_at(n, 0x400 + (d3d6 ? 0x28u : 0x20u) * i, pos, argb, tc, d3d6 ? 2 : 1);
+    }
+    nvc_m(n, OBJ, d3d6 ? 0x540 : 0x600, 0x00000210u);
+}
+
+/* Begins a D3D6 case: a 32x32 target of `fmt` with the pattern, its 3D surface with a zeta cleared to the farthest,
+   and d3d6_state with a flat green texture and CONTROL0 `control0`. Returns 0 after ending the case as refused. */
+static u32 tnt_d3d6_begin(nvc *n, u32 s, u32 fmt, u32 control0)
+{
+    u32 h, zeta;
+    nvc_target_init(n, &tnt_t, fmt, 32, 32, 0);
+    nvc_target_pattern(n, &tnt_t);
+    h = nvc_object_get(n, s + 2, 0);
+    if (!h || surf3d(n, s, &tnt_t, &zeta, 0xFFFFFFFFu)) {
+        nvc_case_skip(n, "class refused");
+        return 0;
+    }
+    d3d6_state(n, s, h, flat_texture(n, 0x07E0, 0), control0);
+    return h;
+}
+
+/* A 64x64 R5G6B5 texture of seven levels packed one after another, each level one color of `tnt_levels`. */
+static const u32 tnt_levels[7] = { 0xF800, 0x07E0, 0x001F, 0xFFFF, 0xFFE0, 0x07FF, 0xF81F };
+
+static u32 mip_texture(nvc *n)
+{
+    u32 off = nvc_vram_alloc(n, 12288, 256), at = off, level, size, i, words[64];
+    for (level = 0; level < 7; level++) {
+        size = (64u >> level) * (64u >> level) * 2;
+        for (i = 0; i < 64; i++)
+            words[i] = tnt_levels[level] * 0x10001u;
+        for (i = 0; i < size; i += sizeof(words))
+            nvc_vram_write(n, at + i, words, size - i < sizeof(words) ? size - i : sizeof(words));
+        at += size;
+    }
+    return off;
+}
+
+/* LOD bias, FILTER bits 23:16: eighths of a level in a signed byte. nvTranslateLODBias sends NV4-class chips the bias
+   times 8, rounded and held to -128..127, and nvSetDX6TextureState adds 4 (half a level) for every mip filter; NV10's
+   translation puts the byte in Celsius FILTER bits 12:5, 256ths of a level, so eighths there too. FILTER minify 3 is
+   nearest level, nearest texel. The texture is 2^lod texels a pixel on both axes, so the level sampled is
+   floor(lod + bias / 8); each bias leaves a quarter level over, where truncating and rounding to the nearest level
+   agree. */
+static void t_lod_bias(nvc *n, u32 s, unsigned lod, u32 bias)
+{
+    const int level = (8 * (int) lod + (bias & 0x80 ? (int) bias - 256 : (int) bias)) >> 3;
+    const float du = (float) (1u << lod) / 64.0f;
+    float       uv[6];
+    u32         color;
+    nvc_case_begin(n, "%02X-lod-bias-%02X", s + 2, bias);
+    if (!tnt_d3d6_begin(n, s, NVC_S_R5G6B5, 0x7C182800u))
+        return;
+    nvc_m(n, OBJ, 0x308, mip_texture(n));
+    nvc_m(n, OBJ, 0x310, 0x116675A1u);              /* DMA A, corner origins, R5G6B5, 7 levels, 64x64, wrap */
+    nvc_m(n, OBJ, 0x318, 0x13000000u | bias << 16); /* minify 3, magnify 1 */
+    uv_from_xy(tri_main, du, du, uv);
+    tnt_triangle(n, 1, tri_main, uv, 0.5f, 1.0f, 0xFFFFFFFFu);
+    nvc_sync(n, OBJ, "draw");
+    color = nvc_decode(NVC_S_R5G6B5, tnt_levels[level]);
+    ref_inside(&tnt_t, tri_main, const_color, &color);
+    tnt_t.note = "level floor(lod + bias / 8), bias in eighths as nvTranslateLODBias sends it";
+    nvc_case_end(n, &tnt_t);
+}
+
+/* Stage 0's combine word `word` at `method` (320h alpha, 324h color) over the flat green texture, with diffuse `argb`
+   and COMBINE_FACTOR `factor`. The other word keeps d3d6_state's: alpha the diffuse alpha, color the texture times
+   the diffuse color. Stage 1 passes stage 0 on. */
+static void t_combine(nvc *n, u32 s, const char *name, u32 method, u32 word, u32 argb, u32 factor, u32 want,
+                      const char *note)
+{
+    nvc_case_begin(n, "%02X-%s", s + 2, name);
+    if (!tnt_d3d6_begin(n, s, NVC_S_A8R8G8B8, 0x7C182800u))
+        return;
+    nvc_m(n, OBJ, method, word);
+    nvc_m(n, OBJ, 0x334, factor);
+    tlmt_draw(n, tri_main, argb);
+    nvc_sync(n, OBJ, "draw");
+    ref_inside(&tnt_t, tri_main, const_color, &want);
+    tnt_t.tolerance = 2;
+    tnt_t.note      = note;
+    nvc_case_end(n, &tnt_t);
+}
+
+/* D3DTOP_SUBTRACT as nvSetMultiTextureHardwareState builds it: operation 6 (ADDCOMPLEMENT) of argument 1 with its
+   inversion flipped, one, argument 2 and one, C5000500h with the arguments, so that 1 - ((1 - arg1) + arg2) is
+   arg1 - arg2. Diffuse C0h, 80h, 40h less factor 40h each. */
+static void t_subtract(nvc *n, u32 s)
+{
+    t_combine(n, s, "combine-op6", 0x324, 0xC508050Du, 0xFFC08040u, 0xFF404040u, 0xFF804000u,
+              "D3DTOP_SUBTRACT: diffuse less factor");
+}
+
+/* Operation 5 (MUX), which no Direct3D path builds: a * b where the select is below one half, c * d where not. With
+   a * b equal to c * d every reading of the select gives the diffuse color; a plain add gives twice it. */
+static void t_mux(nvc *n, u32 s)
+{
+    t_combine(n, s, "combine-op5", 0x324, 0xA50C050Cu, 0xFF402060u, 0, 0xFF402060u,
+              "a*b equals c*d, so the select is not compared");
+}
+
+/* MAP 6 in the stage 0 alpha word: D3DTSS_ALPHAOP SUBTRACT as nvSetMultiTextureHardwareState (XP 29.57; 71.84's
+   sub_B02796B0 holds the same constants) builds it, F1400140h with the arguments shifted up 2, C508050Dh for
+   DIFFUSE less TFACTOR. Diffuse alpha 40h less factor alpha 20h is 20h; MAP 1's (1 - 40h) + 20h is DFh. */
+static void t_map6(nvc *n, u32 s)
+{
+    t_combine(n, s, "map6", 0x320, 0xC508050Du, 0x40FFFFFFu, 0x20000000u, 0x2000FF00u,
+              "D3DTOP_SUBTRACT on alpha: diffuse alpha less factor alpha");
+}
+
+/* MAP 5 in the stage 0 alpha word. No stage setup sends it: nvSetMultiTextureHardwareState,
+   nvCalculateDirectHardwareState, nvCalculateBumpMapState and nvSetDefaultMultiTextureHardwareState (XP 29.57, and
+   71.84's sub_B02796B0 and sub_B0277190) build MAP 1, 2, 3, 4, 6 and 7 only. a * b equals c * d, the diffuse alpha
+   40h, so every reading of the select gives 40h; MAP 1 gives 80h. */
+static void t_map5(nvc *n, u32 s)
+{
+    t_combine(n, s, "map5", 0x320, 0xA50C050Cu, 0x40FFFFFFu, 0, 0x4000FF00u,
+              "no driver sends MAP 5; a*b equals c*d, so the select is not compared");
+}
+
+/* Stage 0 argument 4 (PREVIOUS), which the drivers never send there (D3DTA_CURRENT in stage 0 becomes argument 3):
+   NV10 reads it as texture 0 (envytools' translation), here green under a red diffuse. */
+static void t_previous_stage0(nvc *n, u32 s)
+{
+    t_combine(n, s, "previous-stage0", 0x324, 0x24040510u, 0xFFFF0000u, 0, 0xFF00FF00u,
+              "texture 0 as NV10 translates it; NV4's own reading is not documented");
+}
+
+/* W buffer: for D3DZB_USEW nvSetDX6State (and 3.68's DX5 state) set CONTROL0 bit 23 with Z enable, and Z format
+   FIXED at 16 bits per pixel; nvCalcRWFar then scales RHW by the far W, so 1/RHW lies in (0, 1]. A far red triangle
+   (1/RHW 0.5), then a near green one (0.25), both at SZ 0.5, LESS with Z writes: by W the near one is in front where
+   they overlap, by SZ it fails there. */
+static void t_wbuffer(nvc *n, u32 s)
+{
+    tri3d tris[2];
+    nvc_case_begin(n, "%02X-wbuffer", s + 2);
+    if (!tnt_d3d6_begin(n, s, NVC_S_R5G6B5, 0x79926800u)) /* RGB writes, fixed, Z write, bit 23, LESS, Z on */
+        return;
+    nvc_m(n, OBJ, 0x324, 0x2404050Cu); /* color: diffuse */
+    nvc_copy(tris[0].xy, tri_back, sizeof(tri_back));
+    tris[0].z    = 0.5f;
+    tris[0].argb = 0xFFFF0000u;
+    nvc_copy(tris[1].xy, tri_main, sizeof(tri_main));
+    tris[1].z    = 0.25f;
+    tris[1].argb = 0xFF00FF00u;
+    tnt_triangle(n, 1, tris[0].xy, tnt_uv_mid, 0.5f, 1.0f / tris[0].z, tris[0].argb);
+    tnt_triangle(n, 1, tris[1].xy, tnt_uv_mid, 0.5f, 1.0f / tris[1].z, tris[1].argb);
+    nvc_sync(n, OBJ, "draw");
+    ref_scene(&tnt_t, tris, 2, 1, 1.0f);
+    tnt_t.note = "W depth compared only by order: 1/RHW 0.25 before 0.5";
+    nvc_case_end(n, &tnt_t);
+}
+
+/* 54h DECALMASK (5) and MODULATEMASK (6), which 3.68's DX5 state passes on from TEXTUREMAPBLEND with the mask bit
+   MSB (BLEND low byte A0h): where the texel alpha's mask bit is clear the pixel takes the diffuse color, where it is
+   set the texel (DECALMASK) or its product with the diffuse color (MODULATEMASK). A 4x4 A4R4G4B4 texture, red of
+   alpha 6 in the left half and magenta of alpha 9 in the right (6 and 9 agree on MSB, LSB and alpha >= 0.5), under
+   a cyan diffuse. The two columns about the texel boundary are not compared. */
+static void t_mask(nvc *n, u32 s, u32 function)
+{
+    const u32 left = 0xFF00FFFFu, right = function == 5 ? 0xFFFF00FFu : 0xFF0000FFu;
+    u16       texels[16];
+    u32       h, zeta, tex, x, y, words[8];
+    float     uv[6];
+    nvc_case_begin(n, "%02X-%s", s + 1, function == 5 ? "decalmask" : "modulatemask");
+    nvc_target_init(n, &tnt_t, NVC_S_R5G6B5, 32, 32, 0);
+    nvc_target_pattern(n, &tnt_t);
+    for (y = 0; y < 4; y++)
+        for (x = 0; x < 4; x++)
+            texels[nvc_morton(x, y, 2, 2)] = x < 2 ? 0x6F00 : 0x9F0F;
+    for (x = 0; x < 8; x++)
+        words[x] = texels[2 * x] | (u32) texels[2 * x + 1] << 16;
+    tex = nvc_vram_alloc(n, 256, 256);
+    nvc_vram_write(n, tex, words, sizeof(words));
+    h = nvc_object_get(n, s + 1, 0);
+    if (!h || surf3d(n, s, &tnt_t, &zeta, 0xFFFFFFFFu)) {
+        nvc_case_skip(n, "class refused");
+        return;
+    }
+    /* DMA A, corner origins, A4R4G4B4, 1 level, 4x4, clamp; mask bit MSB, Gouraud, perspective, ONE/ZERO */
+    d3d5_state(n, s, h, tex, 0x332214A1u, 0x120001A0u | function);
+    uv_from_xy(tri_main, 1.0f / 32.0f, 1.0f / 32.0f, uv);
+    tnt_triangle(n, 0, tri_main, uv, 0.5f, 1.0f, left);
+    nvc_sync(n, OBJ, "draw");
+    for (y = 0; y < 32; y++)
+        for (x = 0; x < 32; x++) {
+            int c = coverage(tri_main, (float) x + 0.25f, (float) y + 0.25f, 0.8f);
+            u32 k = y * 32 + x;
+            if (c < 0 || (c > 0 && (x == 15 || x == 16)))
+                tnt_t.care[k] = 0;
+            else if (c > 0)
+                tnt_t.ref[k] = nvc_encode(tnt_t.fmt, x < 16 ? left : right);
+        }
+    nvc_case_end(n, &tnt_t);
+}
+
+/* Cylindrical wrap, FORMAT bit 27 (U) or 31 (V), which nvSetDX6TextureState sets from D3DRENDERSTATE_WRAPU/V and
+   WRAPn (NV10 keeps the bits with address mode wrap): between vertices a coordinate takes the short way round, so
+   0.875 to 0.125 runs through 1.0. An 8x8 texture green in columns (rows) 6, 7, 0 and 1 and red in 2-5: wrapped,
+   the triangle samples green alone; unwrapped it crosses the red. */
+static void t_wrap(nvc *n, u32 s, int axis_v)
+{
+    static const float uv_u[6] = { 0.875f, 0.5f, 0.125f, 0.5f, 0.875f, 0.5f };
+    static const float uv_v[6] = { 0.5f, 0.875f, 0.5f, 0.875f, 0.5f, 0.125f };
+    u32                green = 0xFF00FF00u, tex, x, y, words[32];
+    u16                texels[64];
+    nvc_case_begin(n, "%02X-wrap-cylindrical-%c", s + 2, axis_v ? 'v' : 'u');
+    if (!tnt_d3d6_begin(n, s, NVC_S_R5G6B5, 0x7C182800u))
+        return;
+    for (y = 0; y < 8; y++)
+        for (x = 0; x < 8; x++)
+            texels[nvc_morton(x, y, 3, 3)] = (((axis_v ? y : x) + 2) & 7) < 4 ? 0x07E0 : 0xF800;
+    for (x = 0; x < 32; x++)
+        words[x] = texels[2 * x] | (u32) texels[2 * x + 1] << 16;
+    tex = nvc_vram_alloc(n, 256, 256);
+    nvc_vram_write(n, tex, words, sizeof(words));
+    nvc_m(n, OBJ, 0x308, tex);
+    /* DMA A, corner origins, R5G6B5, 1 level, 8x8, wrap, and WRAPU or WRAPV */
+    nvc_m(n, OBJ, 0x310, axis_v ? 0x913315A1u : 0x193315A1u);
+    tnt_triangle(n, 1, tri_main, axis_v ? uv_v : uv_u, 0.5f, 1.0f, 0xFFFFFFFFu);
+    nvc_sync(n, OBJ, "draw");
+    ref_inside(&tnt_t, tri_main, const_color, &green);
+    nvc_case_end(n, &tnt_t);
+}
+
+/* X1A7R8G8B8 target: 53h color 6, which nvSetD3DSurfaceState's table gives a 32-bit surface whose alpha mask is
+   7F000000h. The driver writes red, green and blue (CONTROL0 bits 29:27); the top byte is not compared. */
+static void t_target_x1a7(nvc *n, u32 s)
+{
+    u32 h, green = 0xFF00FF00u;
+    nvc_case_begin(n, "%02X-target-x1a7", s + 2);
+    nvc_target_init(n, &tnt_t, 8, 32, 32, 0); /* 62h numbering: X1A7R8G8B8_Z1A7R8G8B8 */
+    nvc_target_pattern(n, &tnt_t);
+    h = nvc_object_get(n, s + 2, 0);
+    if (!h || surf3d_set(n, s, 0x106u, 32, 32, tnt_t.pitch << 16 | tnt_t.pitch, tnt_t.offset, 0)) {
+        nvc_case_skip(n, "class refused");
+        return;
+    }
+    d3d6_state(n, s, h, flat_texture(n, 0x07E0, 0), 0x78182800u);
+    tlmt_draw(n, tri_main, green);
+    nvc_sync(n, OBJ, "draw");
+    ref_inside(&tnt_t, tri_main, const_color, &green);
+    nvc_case_end(n, &tnt_t);
+}
+
+/* Swizzled render target: when nvSetRenderTargetDX7 marked a texture target swizzled, nvSetD3DSurfaceState sends 53h
+   FORMAT type 2 with log2 width in bits 23:16 and log2 height in 31:24. A 32x32 R5G6B5 surface, without Z, read
+   back as 1024 pixels in Morton order. */
+static void t_target_swizzled(nvc *n, u32 s)
+{
+    u32 h, x, y, green = 0xFF00FF00u;
+    nvc_case_begin(n, "%02X-target-swizzled", s + 2);
+    nvc_target_init(n, &tnt_t, NVC_S_R5G6B5, 64, 16, 0);
+    nvc_target_pattern(n, &tnt_t);
+    h = nvc_object_get(n, s + 2, 0);
+    if (!h || surf3d_set(n, s, 5u << 24 | 5u << 16 | 0x203u, 32, 32, 64u << 16 | 64u, tnt_t.offset, 0)) {
+        nvc_case_skip(n, "class refused");
+        return;
+    }
+    d3d6_state(n, s, h, flat_texture(n, 0x07E0, 0), 0x7C182800u);
+    tlmt_draw(n, tri_main, green);
+    nvc_sync(n, OBJ, "draw");
+    for (y = 0; y < 32; y++)
+        for (x = 0; x < 32; x++) {
+            int c = coverage(tri_main, (float) x + 0.25f, (float) y + 0.25f, 0.8f);
+            u32 k = nvc_morton(x, y, 5, 5);
+            if (c < 0)
+                tnt_t.care[k] = 0;
+            else if (c > 0)
+                tnt_t.ref[k] = nvc_encode(tnt_t.fmt, green);
+        }
+    nvc_case_end(n, &tnt_t);
+}
+
+/* The 3D surface class the TNT cases draw on in `phase`, or 0 where they do not run: 53h on NV4 and NV5, 93h on
+   NV10 and NV15, where no driver creates the legacy classes and everything runs in phase 1. */
+static u32 tnt_surface(nvc *n, int phase)
+{
+    const u32 s = n->chip >= 0x10 ? 0x93 : 0x53;
+    if (n->chip < 4 || phase < legacy_phase(n))
+        return 0;
+    if (s == 0x93) {
+        /* The RMs refuse 94h and 95h in a channel that holds a Celsius object (56h, or 96h on NV15). */
+        nvc_object_free(n, 0x56);
+        nvc_object_free(n, 0x96);
+    }
+    return s;
+}
+
+/* Phase 0 holds what the TNT drivers send, on NV4 and NV5; phase 1 the rest, and last the targets the emulator held
+   in CACHE1 when these cases were written, since a held draw costs the channel. */
+static void s_tnt(nvc *n, int phase)
+{
+    const u32 s = tnt_surface(n, phase);
+    if (!s)
+        return;
+    if (phase == legacy_phase(n)) {
+        t_lod_bias(n, s, 1, 0x12);
+        t_lod_bias(n, s, 3, 0xF2);
+        t_subtract(n, s);
+        t_wbuffer(n, s);
+        t_mask(n, s, 5);
+        t_mask(n, s, 6);
+        t_wrap(n, s, 0);
+        t_wrap(n, s, 1);
+    }
+    if (phase != 1)
+        return;
+    t_mux(n, s);
+    t_previous_stage0(n, s);
+    t_target_x1a7(n, s);
+    t_target_swizzled(n, s);
+}
+
+/* MAP 6 and 5 in the stage 0 alpha word, beside the tnt suite's color word cases (combine-op6, combine-op5). */
+static void s_tnt_map(nvc *n, int phase)
+{
+    const u32 s = tnt_surface(n, phase);
+    if (!s)
+        return;
+    if (phase == legacy_phase(n))
+        t_map6(n, s);
+    if (phase == 1)
+        t_map5(n, s);
 }
 
 /* ---- NV3 Direct3D 5 class 48h ---- */
@@ -1170,5 +1549,7 @@ const nvc_suite nvc_suites_3d[] = {
     { "legacy", s_legacy },
     { "legacy-rest", s_legacy_rest },
     { "48", s_nv3_d3d },
+    { "tnt", s_tnt },
+    { "tnt-map", s_tnt_map },
     { 0, 0 }
 };

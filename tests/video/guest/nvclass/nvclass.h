@@ -168,6 +168,9 @@ void nvc_target_skip_top_byte(nvc_target *t);
 void nvc_target_set(nvc *n, nvc_target *t, u32 x, u32 y, u32 raw);
 /* Fills a target with a pattern of distinct colors, in VRAM and in the reference. */
 void nvc_target_pattern(nvc *n, nvc_target *t);
+/* The index of texel (x, y) of a 2^lw x 2^lh swizzled surface: x and y bits interleaved from bit 0, x first, the
+   larger size's bits alone once the smaller runs out. */
+u32  nvc_morton(u32 x, u32 y, u32 lw, u32 lh);
 /* Reserves raw bytes in test VRAM (images, palettes, textures) and returns their offset. */
 u32  nvc_vram_alloc(nvc *n, u32 size, u32 align);
 void nvc_vram_write(nvc *n, u32 offset, const void *data, u32 size);
