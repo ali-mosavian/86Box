@@ -140,6 +140,7 @@ otherwise.
 | 238h | OVR_WID_TOP_BOTTOM | RW | 0 | 03FF03FFh | p. 2-260 |
 | 23Ch | DISPLAY_BASE_ADDR | RW | 0 | FFC00000h | p. 2-142 |
 | 27Ch | CRTC_MORE_CNTL | RW | 0 | 0000003Fh | p. 2-208 |
+| 2B0h | ICON_OFFSET | RW, [4:0] 0 | 0 | 9FFFFFE0h | p. 2-260 |
 | 2F0h | GRPH_BUFFER_CNTL | RW | 20205C5Ch | F07F7C7Ch | p. 2-163 |
 
 GRPH_BUFFER_CNTL's reset is assembled from the guide's field defaults (START_REQ 5Ch, STOP_REQ 5Ch, CRITICAL_POINT
@@ -154,13 +155,16 @@ reads 0 after reset, and BOX_VIDEO_TRACE marks the first access unclaimed.
 | 1 | CRTC_INTERLACE_EN | Interlaced scan | p. 2-209 |
 | 4 | CRTC_C_SYNC_EN | Composite sync | p. 2-209 |
 | [11:8] | CRTC_PIX_WIDTH | Depth: 0 off, 1 4 bpp, 2 8 bpp, 3 aRGB1555, 4 RGB565, 5 RGB888, 6 aRGB8888, 7 aRGB4444, 8 aIndex88 | p. 2-209 |
-| 15 | CRTC_ICON_EN | Hardware icon (not modelled) | p. 2-209 |
+| 15 | CRTC_ICON_EN | Hardware icon (not modelled: its image format and size are not in the guide) | p. 2-209 |
 | 16 | CRTC_CUR_EN | Cursor on; held by CUR_LOCK like the cursor registers | p. 2-209, model |
 | [18:17] | CRTC_VSTAT_MODE | Outside VGA only bit 18 counts: 0 the last line of the retrace, 1 the leading edge of VSYNC | p. 2-209 |
 | [22:20] | CRTC_CUR_MODE | Cursor format, see [Hardware cursor](#hardware-cursor) | p. 2-209 |
 | 24 | CRTC_EXT_DISP_EN | Extended display | p. 2-209 |
 | 25 | CRTC_EN | CRTC runs; clear holds the counters in reset | p. 2-209 |
 | 26 | CRTC_DISP_REQ_EN_B | 1 stops display memory requests (not the cursor's or overlay's); reset 1 | p. 2-209 |
+
+ICON_OFFSET's BLANK_SCREEN1 (27) blanks the screen but for the icon (p. 2-260); the model blanks an extended display
+with it, the icon not drawn.
 
 radeonfb names bit 14 BYPASS_LUT_EN; the M6 RRG lists no field there and the model does not keep it. Linux keeps
 CRTC_GEN_CNTL & 00718000h (icon, cursor, VSTAT_MODE, CUR_MODE) when it reprograms the CRTC (Linux
@@ -1328,6 +1332,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `vga_dac_tests` | The VGA DAC port's 8-bit RAMDAC and its 6-bit shift by DAC_8BIT_EN, from reset |
 | `vga_dac_gate_tests` | 3C7h to 3C9h closed in an extended mode without DAC_VGA_ADR_EN, open with it and in VGA modes; 3C6h open |
 | `palette_index_tests` | PALETTE_INDEX's one index: byte writes of either field, a write of both, data accesses moving it |
+| `blank_screen_tests` | BLANK_SCREEN1 blanking an extended display and letting it go; ICON_OFFSET's mask |
 | `dac_crc_tests` | The CRC's recurrence and window on a black frame, a red pixel and a border; one-shot and continuous runs; DISPLAY_DIS, the sync widths and STEREOSYNC in the controls; a reset |
 | `dac_output_tests` | Forced DAC data on each channel selection; each gun powered down; palette writes under them; VGA and extended borders; DAC_MACRO_CNTL's reset and mask; a reset |
 | `display_fifo_tests` | GRPH_BUFFER_CNTL's reset and its hardwired bits |
@@ -1355,6 +1360,7 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
 | Cursor | How CUR_MODE 1's AND bit and mode 3's alpha combine with the screen; Catalyst's CUR_HORZ_VERT_OFF 200020h with mode 1 | Guide gives formats only |
 | DAC comparator | Real thresholds and settle time | The model reads forced channels as 1 |
 | GRPH_BUFFER_CNTL | Underflow behaviour | Not modelled |
+| Hardware icon | Image format, size and colours | ICON_* registers only in the guide |
 | DAC CRC | Which signature registers the R100 has (Linux 2CCh, M6 D18h/D1Ch); the data in the blank; the 10-bit input's low bits; sync polarity in the controls | Guide gives the recurrence and the window only |
 | OV0 gamma | The hard-coded curves; GAMMA_3C0_3FF's base at 380h | Inferred from resets and the DDX segments |
 | LIN_TRANS | Whether the R100 uses the S3.11 low bits | The DDX and ATI's driver write them; the guide says S3.8 |
@@ -1369,6 +1375,7 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
 
 - One offset lock bit shared by CRTC_OFFSET, CRTC_OFFSET_RIGHT and CRTC_OFFSET_CNTL. CUR_OFFSET is not held to
   CRTC_VSTAT_MODE's point.
+- BLANK_SCREEN1 blanks the extended display whether or not CRTC_ICON_EN is set.
 - The DAC CRC's raster: the border's left and top parts end the line and the frame, HSYNC and VSYNC count high
   during their pulses whatever their polarity, AUXWIN is 0, and interlaced fields are not told apart.
 - The DAC's forcing and gun power-downs act through the core's palette lookup, so the cursor and the overlay escape

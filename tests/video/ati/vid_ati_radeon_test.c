@@ -1838,6 +1838,26 @@ dac_crc_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* ICON_OFFSET's BLANK_SCREEN1 blanks the screen but for the hardware
+   icon [M6 RRG p. 2-260]; bits 4:0 of the offset are hardwired to 0. */
+static void
+blank_screen_tests(void)
+{
+    open_decoded(NULL);
+    wr(RADEON_ICON_OFFSET, 0xffffffff);
+    CHECK(rd(RADEON_ICON_OFFSET) == 0x9fffffe0);
+    wr(RADEON_ICON_OFFSET, 0);
+    wr(RADEON_CRTC_H_TOTAL_DISP, 0x004f0063);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 8, 0x01df020c);
+    wr(RADEON_CRTC_GEN_CNTL, 0x03000200);
+    CHECK(dev->svga.render != svga_render_blank);
+    wr(RADEON_ICON_OFFSET, 0x08000000);
+    CHECK(dev->svga.render == svga_render_blank);
+    wr(RADEON_ICON_OFFSET, 0);
+    CHECK(dev->svga.render != svga_render_blank);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* PALETTE_INDEX: one internal index, which W_INDEX and R_INDEX both
    read; a byte write of either sets it, a write of both sets the write
    index's, and each PALETTE_DATA or PALETTE_30_DATA access moves it on
@@ -6882,6 +6902,7 @@ main(void)
     palette_index_tests();
     dac_output_tests();
     dac_crc_tests();
+    blank_screen_tests();
     display_fifo_tests();
     crtc_reset_tests();
     overlay_tests();

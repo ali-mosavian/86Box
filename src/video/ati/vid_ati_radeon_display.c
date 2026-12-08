@@ -75,6 +75,7 @@
  *          DAC_EXT_CNTL's forced data and DAC_MACRO_CNTL's gun
  *          power-downs [1]; the cursor and the overlay escape them.
  *          DAC_CRC_EN runs the DAC's CRC over a frame from VSYNC [1].
+ *          BLANK_SCREEN1 blanks the extended display.
  *
  *          CRTC_MORE_CNTL's cut-off ends an extended mode's active area
  *          at a smaller panel's size [1].
@@ -93,15 +94,15 @@
  *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
  *              RRG-216M6-00-01OEM Rev 0.01, August 2000: HTOTAL_CNTL
  *              (p. 2-45), DAC_CNTL (pp. 2-151, 2-152), DAC_EXT_CNTL and
- *              DAC_CRC_SIG1/2 (p. 2-155),
- *              DAC_CNTL2 (p. 2-157), DAC_MACRO_CNTL (p. 2-159),
- *              GRPH_BUFFER_CNTL (p. 2-163), CRTC_H_TOTAL_DISP to
- *              CRTC_PITCH (pp. 2-200 to 2-207), CRTC_MORE_CNTL (p.
- *              2-208), CRTC_GEN_CNTL and CRTC_EXT_CNTL (pp. 2-209 to
- *              2-213), CRTC_STATUS (p. 2-223), CUR_OFFSET to CUR_CLR1 (pp.
- *              2-253 to 2-255), OVR_CLR to OVR_WID_TOP_BOTTOM (pp. 2-259 to
- *              2-261), FP_HORZ_STRETCH and FP_VERT_STRETCH (pp. 2-296,
- *              2-297), PALETTE_INDEX to PALETTE_30_DATA (p. 2-303).
+ *              DAC_CRC_SIG1/2 (p. 2-155), DAC_CNTL2 (p. 2-157),
+ *              DAC_MACRO_CNTL (p. 2-159), GRPH_BUFFER_CNTL (p. 2-163),
+ *              CRTC_H_TOTAL_DISP to CRTC_PITCH (pp. 2-200 to 2-207),
+ *              CRTC_MORE_CNTL (p. 2-208), CRTC_GEN_CNTL and CRTC_EXT_CNTL
+ *              (pp. 2-209 to 2-213), CRTC_STATUS (p. 2-223), CUR_OFFSET to
+ *              CUR_CLR1 (pp. 2-253 to 2-255), OVR_CLR to OVR_WID_TOP_BOTTOM
+ *              and ICON_OFFSET (pp. 2-259 to 2-261), FP_HORZ_STRETCH and
+ *              FP_VERT_STRETCH (pp. 2-296, 2-297), PALETTE_INDEX to
+ *              PALETTE_30_DATA (p. 2-303).
  *
  *          [2] Linux drivers/gpu/drm/radeon (GPL-2.0): r100.c
  *              r100_page_flip, radeon_cursor.c radeon_cursor_move_locked,
@@ -239,6 +240,10 @@
 #define FP_HORZ_PANEL_SIZE       0x1ff
 #define FP_VERT_PANEL_SIZE_SHIFT 12
 #define FP_VERT_PANEL_SIZE       0xfff
+
+/* ICON_OFFSET: bits 4:0 are hardwired to 0 [1]. */
+#define BLANK_SCREEN1  0x08000000
+#define ICON_OFFSET_RW 0x9fffffe0
 
 /* The CRTC's field widths [1]. */
 static const ati_crtc_layout_t radeon_crtc_layout = { 0x3ff, 0x1ff, 0x3ff, 0xfff, 0x7f, 0x3ff };
@@ -749,9 +754,10 @@ radeon_recalctimings(svga_t *svga)
 
     /* Blank while CRTC_EN holds the CRTC in reset, CRTC_DISP_REQ_EN_B
        stops the display's requests, CRTC_DISPLAY_DIS forces the blank,
-       or DAC_PDWN powers the DAC down [1]. */
+       DAC_PDWN powers the DAC down, or BLANK_SCREEN1 blanks all but the
+       hardware icon (not modelled) [1]. */
     dev->disp.shown = shown && dev->disp.scan_shown && (gen & CRTC_EN) && !(gen & CRTC_DISP_REQ_EN_B)
-        && !(ext & CRTC_DISPLAY_DIS) && !(dac & DAC_PDWN);
+        && !(ext & CRTC_DISPLAY_DIS) && !(dac & DAC_PDWN) && !(stored(dev, RADEON_ICON_OFFSET) & BLANK_SCREEN1);
     svga->render = dev->disp.shown ? radeon_render : svga_render_blank;
 
     ati_crtc_overscan(svga, &radeon_crtc_layout, stored(dev, RADEON_OVR_WID_LEFT_RIGHT),
@@ -1097,6 +1103,7 @@ static const ati_regs_block_t display_blocks[] = {
     { RADEON_CUR_OFFSET,        RADEON_CUR_CLR1,          display_read, display_write },
     { RADEON_CRTC_MORE_CNTL,    RADEON_DAC_EXT_CNTL,      display_read, display_write },
     { RADEON_FP_HORZ_STRETCH,   RADEON_FP_VERT_STRETCH,   display_read, display_write },
+    { RADEON_ICON_OFFSET,       RADEON_ICON_OFFSET,       display_read, display_write },
     { RADEON_DAC_MACRO_CNTL,    RADEON_DAC_MACRO_CNTL,    display_read, display_write },
     { RADEON_DAC_CRC_SIG1,      RADEON_DAC_CRC_SIG1 + 4,  display_read, display_write },
 };
@@ -1122,6 +1129,7 @@ static const ati_regs_def_t display_defs[] = {
     { RADEON_OVR_WID_LEFT_RIGHT + 4, 0,                                 0x03ff03ff          },
     { RADEON_DISPLAY_BASE_ADDR,      0,                                 DISPLAY_BASE_RW     },
     { RADEON_CRTC_MORE_CNTL,         0,                                 CRTC_MORE_CNTL_RW   },
+    { RADEON_ICON_OFFSET,            0,                                 ICON_OFFSET_RW      },
     { RADEON_GRPH_BUFFER_CNTL,       GRPH_BUFFER_CNTL_RESET,            GRPH_BUFFER_CNTL_RW },
     { RADEON_CUR_CLR0,               0,                                 COLOR_RW            },
     { RADEON_CUR_CLR1,               0,                                 COLOR_RW            },
