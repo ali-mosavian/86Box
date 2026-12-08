@@ -4320,8 +4320,9 @@ test_jit_cache(void)
 }
 
 /* States that differ only in texture stages past their count draw alike: the span cache compiles once for them, by
-   the block used last and by the hash, and the batch keeps one state; a stage read, or the bytes before or past the
-   stages, tell them apart. */
+   the block used last and by the hash, and the batch keeps one state; a stage read, the last of two or three among
+   them, or the bytes before or past the stages, tell them apart. A stage past the count is never read, not even a
+   palette it points at. */
 static void
 test_unread_stages(void)
 {
@@ -4380,6 +4381,26 @@ test_unread_stages(void)
     st.texture[0].log2_width = 3;
     gfx3d_batch_draw(batch, &st, NULL, &v[0], &v[1], &v[2], 0.5f);
     CHECK(gfx3d_batch_states(batch) == 2);
+    st.texture[1] = st.texture[0];
+    st.texture[2] = st.texture[0];
+    for (unsigned int n = 2; n <= GFX3D_MAX_TEXTURES; n++) { /* states that differ only in the last stage read */
+        const unsigned int before = gfx3d_batch_states(batch);
+
+        st.textures                  = n;
+        st.texture[n - 1].log2_width = 2;
+        gfx3d_batch_draw(batch, &st, NULL, &v[0], &v[1], &v[2], 0.5f);
+        st.texture[n - 1].log2_width = 3;
+        gfx3d_batch_draw(batch, &st, NULL, &v[0], &v[1], &v[2], 0.5f);
+        CHECK(gfx3d_batch_states(batch) == (before + 2));
+    }
+    st.textures           = 1;
+    st.texture[1].format  = GFX3D_FMT_CI8;
+    st.texture[1].palette = (const uint32_t *) (uintptr_t) 64; /* unmapped: following it faults */
+    st.texture[2].format  = GFX3D_FMT_CI8;
+    st.texture[2].palette = (const uint32_t *) (uintptr_t) 128;
+    gfx3d_batch_draw(batch, &st, NULL, &v[0], &v[1], &v[2], 0.5f);
+    gfx3d_batch_draw(batch, &st, NULL, &v[0], &v[1], &v[2], 0.5f);
+    CHECK(gfx3d_batch_states(batch) == 7);
     gfx3d_batch_flush(batch);
     gfx3d_batch_close(batch);
     gfx3d_jit_close(jit);

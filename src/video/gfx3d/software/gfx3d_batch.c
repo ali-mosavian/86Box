@@ -77,7 +77,8 @@ typedef struct range_t {
     uint64_t hi;
 } range_t;
 
-/* A state as it was drawn with, its palettes copied: the caller may change them before the batch is drawn. */
+/* A state as it was drawn with, the palettes of the stages it reads copied: the caller may change them before the
+   batch is drawn. */
 typedef struct stored_state_t {
     gfx3d_state_t    state;
     gfx3d_compiled_t compiled; /* looked up by the thread that fills the batch; the workers only call it */
@@ -429,11 +430,12 @@ same_state(const stored_state_t *s, const gfx3d_state_t *st)
     return 1;
 }
 
-/* Points a stored state's paletted textures at its own copies of the palettes. */
+/* Points the paletted textures a stored state reads at its own copies of the palettes; a stage past the count, never
+   read, keeps what it held. */
 static void
 bind_palettes(stored_state_t *s)
 {
-    for (unsigned int i = 0; i < GFX3D_MAX_TEXTURES; i++)
+    for (unsigned int i = 0; i < gfx3d_stages_read(&s->state); i++)
         if (s->state.texture[i].palette)
             s->state.texture[i].palette = s->palette[i];
 }
@@ -463,7 +465,7 @@ intern_state(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, uint32
     s->state           = *st;
     s->compiled.fn     = fn;
     s->compiled.verify = 0;
-    for (unsigned int i = 0; i < GFX3D_MAX_TEXTURES; i++)
+    for (unsigned int i = 0; i < gfx3d_stages_read(st); i++)
         if (st->texture[i].palette)
             memcpy(s->palette[i], st->texture[i].palette, sizeof(s->palette[i]));
     bind_palettes(s);
