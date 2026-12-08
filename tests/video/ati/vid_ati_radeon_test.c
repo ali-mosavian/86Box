@@ -659,6 +659,19 @@ pll_storage_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* PLL_PWRMGT_CNTL resets with the suspend and state-change conditions
+   on (bits 14-18); APM_PWRSTATE_RD [12:11] and TCL_CLOCK_ACTIVE_RD [21]
+   read only, [23:22] undefined (M6 RRG p. 2-31). */
+static void
+pll_pwrmgt_tests(void)
+{
+    open_decoded(NULL);
+    CHECK(pll_rd(RADEON_PLL_PLL_PWRMGT_CNTL) == 0x0007c000);
+    pll_wr(RADEON_PLL_PLL_PWRMGT_CNTL, 0xffffffff);
+    CHECK(pll_rd(RADEON_PLL_PLL_PWRMGT_CNTL) == 0xff1fe7ff);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The pixel clock PLL as Catalyst 6.2's Windows 98 mode set programs it
    for 640x480 (trace): the pixel clock on the CPU clock, the atomic update
    enabled, PPLL_REF_DIV 5 and PPLL_DIV_3 38038h then 78038h, the update
@@ -5988,6 +6001,7 @@ main(void)
     clk_pwrmgt_tests();
     pll_reset_tests();
     pll_storage_tests();
+    pll_pwrmgt_tests();
     memory_tests();
     surface_tests();
     display_tests();

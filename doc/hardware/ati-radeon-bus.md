@@ -334,7 +334,7 @@ The model keeps the PLL file as 64 dwords; undeclared indices keep what is writt
 | 12h | MCLK_CNTL | 00350000h (RRG) | MCLKA_SRC_SEL [2:0], YCLKA_SRC_SEL [6:4] (below); FORCE_MCLKA [16], FORCE_MCLKB [17], FORCE_YCLKA [18], FORCE_YCLKB [19], FORCE_MC [20], FORCE_AIC [21]; MRDCKA0/1_SOUTSEL [27:24]. [17] and [19] are R100 (DDX) |
 | 13h | PLL_TEST_CNTL | 00000200h | [below](#test-counter) |
 | 14h | CLK_PWRMGT_CNTL | ? | [below](#clock-power-management) |
-| 15h | PLL_PWRMGT_CNTL | ? | [below](#clock-power-management) |
+| 15h | PLL_PWRMGT_CNTL | 0007C000h (RRG) | [below](#clock-power-management) |
 | 16h-19h, 1Ah-1Dh | CG_TEST_MACRO_RW_*, DISP_TEST_MACRO_RW_* | 0 (RRG) | test access: WRITE [27:0], READ [31:0], DATA read only, CNTL [17:0] with MISMATCH [15] read only |
 | 1Fh | MCLK_MISC | 0 (RRG) | SCLK_SOURCED_FROM_MPLL_SEL [1:0], MCLK_FROM_SPLL_DIV_SEL [2], ENABLE_SCLK_FROM_MPLL [3], DLL_READY_LAT [8], CGM_CLK_TO_OUTPIN [16], CLK_OR_COUNT_SEL [17], CGM_SPARE [18], CGM_SPARE_RD [21:20] read only |
 | 20h-22h | TV_PLL_FINE_CNTL, TV_PLL_CNTL, TV_PLL_CNTL1 | ? | TV out (DDX) |
@@ -342,7 +342,7 @@ The model keeps the PLL file as 64 dwords; undeclared indices keep what is writt
 | 2Dh | PIXCLKS_CNTL | ? | pixel clock gating; F8C0h after the 7000's DYN_CLK_1 table |
 | 2Eh | HTOTAL2_CNTL | ? | [Display](ati-radeon-display.md) |
 
-Sources: M6 RRG pp. 2-30 to 2-63; DDX radeon_reg.h; ROM tables; model (`pll_reset_tests`, `pll_storage_tests`). Values with no RRG tag
+Sources: M6 RRG pp. 2-30 to 2-63; DDX radeon_reg.h; ROM tables; model (`pll_reset_tests`, `pll_storage_tests`, `pll_pwrmgt_tests`). Values with no RRG tag
 are the model's resets; the model takes the RRG's where tagged, the five clock registers keeping all 32 bits.
 
 ### Pixel PLL
@@ -413,7 +413,9 @@ MC_BUSY 0 and DLL_READY 1 and ignores writes to both (`clk_pwrmgt_tests`).
 PLL_PWRMGT_CNTL (PLL 15h, p. 2-31): M/S/P/P2/TV PLL_TURNOFF [4:0], AGPCLK_DYN_STOP_LAT [8:5], APM_POWER_STATE
 [10:9], APM_PWRSTATE_RD [12:11] R, PM_MODE_SEL [13], EN_PWRSEQ_DONE_COND [14], EN_DISP_PARKED_COND [15], MOBILE_SU
 [16], SU_SCLK_USE_BCLK [17], SU_MCLK_USE_BCLK [18], SU_SUSTAIN_DISABLE [19], TCL_BYPASS_DISABLE [20],
-TCL_CLOCK_ACTIVE_RD [21] R, CG_NO2_DEBUG [31:24]. The 7000 writes 0007C000h, the 7200 01000007h (ROM PLL_INIT).
+TCL_CLOCK_ACTIVE_RD [21] R, CG_NO2_DEBUG [31:24]; reset 0007C000h. The 7000 writes 0007C000h, the 7200 01000007h
+(ROM PLL_INIT). The model's writable mask is FF1FE7FFh; the two readbacks read 0, D0 with the TCL idle
+(`pll_pwrmgt_tests`).
 
 The 7000's DYN_CLK_1 table turns dynamic clock gating on: CLK_PWRMGT_CNTL [15:12] 3 (ENGINE_DYNCLK_MODE,
 ACTIVE_HILO_LAT 1) and DYN_STOP_MODE 0, CLK_PIN_CNTL SCLK_DYN_START_CNTL, SCLK_CNTL 00000002h (every FORCE bit
@@ -929,6 +931,7 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | `clk_pwrmgt_tests` | MC_BUSY 0 and DLL_READY 1, read only |
 | `pll_reset_tests` | CLK_PIN_CNTL, SPLL_CNTL, SCLK_CNTL, MPLL_CNTL, MCLK_CNTL resets; the 7000 BIOS's CLK_PIN_CNTL byte write |
 | `pll_storage_tests` | AGP_PLL_CNTL reset and ROM gains, MCLK_MISC and test macro masks |
+| `pll_pwrmgt_tests` | PLL_PWRMGT_CNTL reset and its read-only readbacks |
 | `memory_tests` | MC_STATUS 7, CONFIG_MEMSIZE high-word write and mask |
 | `surface_tests` | Catalyst's macro-tiled desktop through SURFACE0, both apertures, tile-crossing accesses |
 | `irq_tests` | GUI_IDLE at reset, latching, W1C, SW_INT_SET, GEN_INT_CNTL mask |
@@ -971,6 +974,7 @@ the renderer backend and does not affect this block.
 
 - The R100's CFG_ATI_REV_ID is 3, the value the 7189 driver names plain "Radeon"; the RV100's 1 is a dump's.
 - MC_STATUS always reads 7; CLK_PWRMGT_CNTL MC_BUSY 0 and DLL_READY 1: emulated memory has nothing in flight.
+- PLL_PWRMGT_CNTL's APM_PWRSTATE_RD and TCL_CLOCK_ACTIVE_RD read 0: the chip stays in D0, its TCL clock idle.
 - Memory wraps by the channels reached; MEM_ADDR_MAPPING, timing and pad registers are stored without effect.
 - The FB window is tested before the AGP window; the PCI board's AGP window reads 0 and drops writes; AGP_BASE keeps
   all 32 bits.

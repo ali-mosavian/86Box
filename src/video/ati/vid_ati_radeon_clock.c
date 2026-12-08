@@ -362,7 +362,9 @@ static const ati_regs_block_t pll_blocks[] = {
    AGP_PLL_CNTL resets with REF_SKEW 4, PUMP_GAIN 4 and VCO_GAIN 5
    (p. 2-38), or with a ROM the ROM's gains (agp_pll_straps). MCLK_MISC's
    CGM_SPARE_RD, the test macros' DATA and MISMATCH read 0; the macros'
-   WRITE has 28 bits (pp. 2-55, 2-56, 2-301). */
+   WRITE has 28 bits (pp. 2-55, 2-56, 2-301). PLL_PWRMGT_CNTL resets with
+   EN_PWRSEQ_DONE_COND to SU_MCLK_USE_BCLK; APM_PWRSTATE_RD and
+   TCL_CLOCK_ACTIVE_RD read 0, the chip in D0 with the TCL idle (p. 2-31). */
 #define CLK_PWRMGT_MC_BUSY   0x00010000
 #define CLK_PWRMGT_DLL_READY 0x00080000
 #define CORE_PLL_CNTL_RESET  0x04006403
@@ -395,6 +397,7 @@ static const ati_regs_def_t pll_defs[] = {
     { (RADEON_PLL_PPLL_DIV_0 + 3) << 2,      0x000001bb,             0x000707ff                                   },
     { RADEON_PLL_TEST_CNTL << 2,             RADEON_PLL_MASK_READ_B, PLL_TEST_CNTL_RW                             },
     { RADEON_PLL_CLK_PWRMGT_CNTL << 2,       CLK_PWRMGT_DLL_READY,   ~(CLK_PWRMGT_MC_BUSY | CLK_PWRMGT_DLL_READY) },
+    { RADEON_PLL_PLL_PWRMGT_CNTL << 2,       0x0007c000,             0xff1fe7ff                                   },
 };
 
 const ati_regs_table_t radeon_clock_pll = {
