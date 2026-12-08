@@ -91,10 +91,10 @@ TNT2's and the RIVA 128's are the same). Interrupt status `680100h` and enable `
 | Register | Holds |
 | --- | --- |
 | `680200h` STEP_SIZE | Source texels a pixel in 2048ths, x in 15:0, y in 31:16. 71.86 writes `03FB0400h` for 320×240 in 640×480 |
-| `680204h`, `680208h` CONTROL_Y, CONTROL_X | Filters (not modelled) |
+| `680204h`, `680208h` CONTROL_Y, CONTROL_X | Filters. CONTROL_Y bit 0 mixes each row with the next, CONTROL_X bit 8 each texel with the next, by the step's fraction. NVIDIA's drivers write `1` and `110h` and nothing else (29.57 `videoInit_NV04`, 71.86, Win98 3.68, NT4's NV3 `class63VideoInit`), nouveau `1` and `111h`; their kickoffs clear CONTROL_Y bit 4. Bit names from nouveau's comments, read from bit 0 up (CONTROL_Y `1` is "BLUR_ON, LINE_HALF"): CONTROL_Y bit 0 BLUR, bit 4 LINE; CONTROL_X bit 0 WEIGHT, bit 4 SHARPENING, bit 8 SMOOTHING. What LINE, WEIGHT and SHARPENING do is not known (not modelled) |
 | `68020Ch`, `680210h` | Each buffer's start, a byte offset in video memory |
 | `680214h`, `680218h` | Each buffer's pitch |
-| `68021Ch`, `680220h` | Each buffer's OFFSET; 71.86 sets bit 5 for a source that starts half a line down (not modelled) |
+| `68021Ch`, `680220h` | Each buffer's OFFSET. Bits 5:4 start its rows that many quarter lines down: 29.57's `class047KickoffBuffer_NV04` and 71.86 set bit 5 for a source half a line down (POINT_IN's t, bit 3), `class63KickoffBuffer_NV04` both from the low bits of the class's pitch. Of the drivers run under nvdisp's gsys-ovl, only XP 72.14 set bit 5. The other bits are not modelled (none seen) |
 | `680224h` OE_STATE | The overlay engine's state: notify bits 0 and 4, in-use bits 16 and 20 (buffers 0 and 1), bit 24 the buffer shown last |
 | `680228h` SU_STATE | The driver's in-use bits 16 and 20 |
 | `68022Ch` RM_STATE | The interrupt handler's copies of the notify bits |
@@ -103,7 +103,7 @@ TNT2's and the RIVA 128's are the same). Interrupt status `680100h` and enable `
 | `680240h` KEY | The color key, in the screen's pixel format |
 | `680244h` OVERLAY | Bit 0 on, bit 4 where the key matches, bit 8 Y0 U Y1 V (clear: U Y0 V Y1) |
 | `680280h`–`680288h` | Red, green and blue offsets of the YUV conversion; NVIDIA's defaults `69h`, `3Eh`, `89h` |
-| `68028Ch` CSC_ADJUST | 71.86 writes `10000h`, nouveau 0 (not modelled) |
+| `68028Ch` CSC_ADJUST | NVIDIA's drivers write `10000h` once (the same routines as the filters), nouveau 0, no driver anything else. What it adjusts is not known (not modelled) |
 
 A buffer is free while its OE_STATE and SU_STATE bits differ. The driver hands it over by toggling its SU_STATE bit.
 When the engine has shown it, it toggles the buffer's OE_STATE in-use and notify bits and raises the interrupt; the
@@ -379,7 +379,9 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   buffer is done at the vertical blank that ends its first frame. Whether the chip frees it there or at the window's
   end is not known. The conversion is BT.601, with the color offsets moving each channel by two levels a unit from
   their defaults: the defaults fit coefficients near BT.601's at that scale only. A picture's pixels are taken
-  nearest, as NV10's are. A 15- or 16-bit screen's key is compared as scanout expands it. Without the overlay Xv
+  nearest unless CONTROL_Y bit 0 and CONTROL_X bit 8 mix them linearly, from OFFSET bits 5:4 quarter lines down
+  (see Video overlay). With both ignored, a DirectDraw overlay at twice its size showed its one-texel stripes with no
+  shade between black and white under every driver (nvdisp's gsys-ovl). A 15- or 16-bit screen's key is compared as scanout expands it. Without the overlay Xv
   showed its blue color key.
 - Class `77h` draws into linear surfaces too, with any of its operations, and
   from 4:2:2 pixels. It took only the swizzled copy of the

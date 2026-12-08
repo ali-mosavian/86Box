@@ -5732,6 +5732,72 @@ test_display_overlay(void)
     nv3_rig_destroy(r);
 }
 
+/* The overlay's filters, which NVIDIA's resource managers turn on for every overlay (29.57's videoInit_NV04, Linux
+   71.86, Win98 3.68: CONTROL_Y 680204h = 1, CONTROL_X 680208h = 110h; nouveau CONTROL_X = 111h, "BLUR_ON" and
+   "SHARPENING_ON, SMOOTHING_ON"): CONTROL_Y bit 0 mixes a row with the next, CONTROL_X bit 8 a texel with the next,
+   each by the step's fraction. A buffer's OFFSET bits 5:4 (68021Ch, 680220h) start its rows that many quarter lines
+   down: 29.57's class047KickoffBuffer_NV04 sets bit 5 for a source half a line down, class63KickoffBuffer_NV04 both
+   from its pitch's low bits. The model showed the nearest texel and ignored OFFSET: a DirectDraw overlay at twice its
+   size showed its one-texel stripes with no shade between black and white (nvdisp's gsys-ovl). */
+static void
+test_display_overlay_filters(void)
+{
+    /* two rows of four YUYV texels, grey: black and white in turn, then white */
+    static const uint8_t source[2][8] = { { 16, 128, 235, 128, 16, 128, 235, 128 },
+                                          { 235, 128, 235, 128, 235, 128, 235, 128 } };
+    /* the red of pixels (0, 0), (1, 0) and (0, 1) (window x, y), as levels: 0 black, 1 a quarter, 2 half way, 4
+       white; -1 unchecked */
+    static const struct {
+        uint32_t control_y, control_x, offset;
+        int      levels[3];
+    } cases[] = {
+        { 0x001, 0x110, 0x00, { 0, 2, 2 } },   /* NVIDIA's */
+        { 0x001, 0x111, 0x00, { 0, 2, 2 } },   /* nouveau's */
+        { 0x000, 0x000, 0x00, { 0, 0, 0 } },   /* the texel at or before the place */
+        { 0x010, 0x011, 0x00, { 0, 0, 0 } },   /* the other bits alone */
+        { 0x001, 0x110, 0x20, { 2, -1, 4 } },  /* half a line down */
+        { 0x001, 0x110, 0x10, { 1, -1, -1 } }, /* a quarter */
+        { 0x000, 0x110, 0x20, { 0, -1, 4 } },  /* half a line down, unfiltered */
+    };
+    static const int pixels[3][2] = { { 2, 3 }, { 3, 3 }, { 2, 4 } }; /* screen x, y */
+
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        nv3_rig_t *r = tnt_rig();
+        uint32_t   line[16];
+
+        wr(r, PMC_ENABLE, 0xffffffff);
+        crtc_write(r, 0x28, 3);
+        for (unsigned row = 0; row < 2; row++)
+            memcpy(nv3_rig_vram(r) + 0x10000 + 0x10 * row, source[row], sizeof(source[row]));
+        wr(r, 0x680204, cases[c].control_y);
+        wr(r, 0x680208, cases[c].control_x);
+        wr(r, 0x680224, 0x01000000);
+        wr(r, 0x680228, 0x00110000);
+        wr(r, 0x68020c, 0x10000);
+        wr(r, 0x680214, 0x10);
+        wr(r, 0x68021c, cases[c].offset);
+        wr(r, 0x680230, 0x00030002); /* x 2, y 3 */
+        wr(r, 0x680234, 0x00040008); /* 8x4 */
+        wr(r, 0x680200, 0x04000400); /* half a texel a pixel */
+        wr(r, 0x680244, 0x101);      /* on, YUYV, no key */
+        wr(r, 0x680228, rd(r, 0x680228) ^ 0x10000);
+        nv3_rig_frame(r);
+        for (unsigned p = 0; p < 3; p++) {
+            static const int low[5] = { 0, 0x38, 0x78, 0, 0xf8 }, high[5] = { 4, 0x48, 0x88, 0, 0xff };
+            const int        level = cases[c].levels[p];
+            if (level < 0)
+                continue;
+            for (unsigned x = 0; x < 16; x++)
+                line[x] = 0x0101fe;
+            nv3_rig_overlay_line(r, pixels[p][1], line, 16);
+            const int red = (line[pixels[p][0]] >> 16) & 0xff;
+            CHECK(red >= low[level] && red <= high[level], "CONTROL_Y %03x CONTROL_X %03x OFFSET %02x: pixel %u red %02x",
+                  cases[c].control_y, cases[c].control_x, cases[c].offset, p, red);
+        }
+        nv3_rig_destroy(r);
+    }
+}
+
 /* The ASUS TNT2 and GeForce2 BIOSes set their 320- and 400-wide VBE modes (10Eh, 10Fh, 130h-136h) with SR01 = 09h,
    the VGA half dot clock, and a VPLL at half the 640-wide modes' rate: mode 10Eh, CR01 = 27h and CR28 = 2, runs a
    12.59 MHz pixel clock over 50 characters of 8 pixels, 31.5 kHz. Extended scanout counts 8 pixels a character
@@ -5934,6 +6000,7 @@ static const test_t display_tests[] = {
     { "half dot clock",   test_display_half_dot_clock   },
     { "PLL lock",         test_display_pll_lock         },
     { "overlay",          test_display_overlay          },
+    { "overlay filters",  test_display_overlay_filters  },
     { NULL,               NULL                          }
 };
 
