@@ -439,8 +439,8 @@ The BIOS delay routine (7000 ROM code C000:6EF9, 7200 C000:62B7) sets TEST_CLK0 
 to TEST_COUNT's byte (MMIO 0Fh with PLL_TEST_CNTL selected) and polls that byte until it reaches 27 (1 µs, up to 160
 reads) or 135 (5 µs, up to 800 reads); BX times. Linux radeon_wait_pll_lock does the same. A counter that never
 moves makes every poll time out, about 117,000 times in a 7000 POST, which still completes (trace). The model counts
-the reference only, restarts on a write to TEST_COUNT and holds the count while PLL_MASK_READ_B is set
-(`clock_tests`); the RRG says that bit masks only the counter's three low bits.
+the reference only and restarts on a write to TEST_COUNT; PLL_MASK_READ_B set masks the count's three low bits, the
+count running on, as the RRG gives it (`clock_tests`).
 
 ## Memory controller
 
@@ -948,7 +948,7 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | `bios_dis_rom_tests` | BIOS_DIS_ROM hiding the ROM BAR and showing it again; SEPROM_CNTL1 reset and mask |
 | `pad_tests` | PAD_CTLR_STRENGTH, PAD_CTLR_UPDATE, PAD_AGPINPUT_DELAY resets and masks; the BIOSes' strength update |
 | `hdp_scratch_tests` | SW_SEMAPHORE and HDP_DEBUG masks |
-| `clock_tests` | the test counter as the BIOS delay routine polls it |
+| `clock_tests` | the test counter as the BIOS delay routine polls it; PLL_MASK_READ_B's three masked bits |
 | `ppll_tests` | PPLL resets, Catalyst's atomic update, vsync-synchronous update, VGA set selection, post code 5 |
 | `clk_pwrmgt_tests` | MC_BUSY 0 and DLL_READY 1, read only |
 | `pll_reset_tests` | CLK_PIN_CNTL, SPLL_CNTL, SCLK_CNTL, MPLL_CNTL, MCLK_CNTL resets; the 7000 BIOS's CLK_PIN_CNTL byte write |
@@ -981,7 +981,7 @@ the renderer backend and does not affect this block.
 - MEM_ADDR_MAPPING smaller or larger than the devices: which addresses alias; why the table gives 25h 16 MB.
 - AGP_CNTL [7:0] (MAX_IDLE_CLK or aperture size) and the effect of PENDING_SLOTS (000E0000h).
 - AP_SIZE 01 (256 MB) and 10 (64 MB): BAR0 and CONFIG_APER_SIZE values.
-- PLL_MASK_READ_B: only the counter's three low bits, or the whole count; TEST_CLK0 codes other than 1.
+- TEST_CLK0 codes other than 1.
 - When GUI_IDLE_STAT latches again after reset (each busy-to-idle edge, as on the Rage 128?).
 - HDP_APER_CNTL 1, the HDP read cache, APER_REG_ENDIAN; which of two overlapping surfaces wins; the macro tile's
   16-line checkerboard the RRG names.
@@ -1020,7 +1020,7 @@ the renderer backend and does not affect this block.
   engines run at its memory clock; MCLK code 0 is the bus clock; SCLK code 0 and codes 5 and 6 read as the PLL
   undivided, as Linux does.
 - Engine time as in [Bandwidth](#bandwidth-model); no time while the clocks read 0.
-- The test counter counts XTALIN only and holds its whole count while PLL_MASK_READ_B is set.
+- The test counter counts XTALIN only (TEST_CLK0 1); other codes count nothing.
 - BAR0 is 128 MB whatever AP_SIZE says; PMCSR is stored only.
 - ROMIDCFG reads 6 (ST serial ROM) on both boards: the 7000's flash is a Winbond W25P10, an M25P10-compatible part,
   and the AGP RV100 dump reads 6; the 7200's ROM part is not known.

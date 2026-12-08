@@ -646,7 +646,7 @@ static void
 clock_tests(void)
 {
     open_decoded(NULL);
-    /* At reset PLL_MASK_READ_B holds the count. */
+    /* At reset no clock is on the test mux. */
     wr(RADEON_CLOCK_CNTL_INDEX, RADEON_PLL_TEST_CNTL);
     CHECK(rd(RADEON_CLOCK_CNTL_DATA) == RADEON_PLL_MASK_READ_B);
     CHECK(reads_to(1, 50) == 50);
@@ -658,6 +658,20 @@ clock_tests(void)
     CHECK(reads_to(27, 160) < 160);
     dev->mmio_mapping.write_b(REGS + RADEON_CLOCK_CNTL_DATA + 3, 0, dev);
     CHECK(reads_to(135, 800) < 800);
+
+    /* PLL_MASK_READ_B masks the count's three low bits; the count runs
+       on (M6 RRG: PLL_TEST_CNTL). */
+    dev->mmio_mapping.write_w(REGS + RADEON_CLOCK_CNTL_DATA, RADEON_PLL_MASK_READ_B, dev);
+    dev->mmio_mapping.write_b(REGS + RADEON_CLOCK_CNTL_DATA + 3, 5, dev);
+    {
+        unsigned odd = 0;
+        unsigned reads;
+
+        for (reads = 0; (reads < 400) && (test_count() < 64); reads++)
+            odd |= test_count() & 7;
+        CHECK(reads < 400 && !odd);
+    }
+    dev->mmio_mapping.write_w(REGS + RADEON_CLOCK_CNTL_DATA, 0, dev);
 
     /* With no clock on the mux the count holds. */
     wr(RADEON_TEST_DEBUG_MUX, 0);

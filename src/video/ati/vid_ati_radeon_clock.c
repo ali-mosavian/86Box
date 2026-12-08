@@ -28,7 +28,10 @@
  *          27 MHz reference. The M6 RRG lists TEST_CLK0 without its codes;
  *          code 1 is Xtalin on the Rage 128, whose TEST_DEBUG_MUX the
  *          R100 keeps at 124h, and its BIOS's delay routine is the same.
- *          Other codes count no clock until a trace shows them.
+ *          Other codes count no clock until a trace shows them. The
+ *          count runs whatever PLL_MASK_READ_B says; set, it masks the
+ *          count's three low bits [1], so the BIOS and Linux clear it
+ *          before they poll.
  *
  *          CLK_PWRMGT_CNTL's MC_BUSY [16] and DLL_READY [19] are read
  *          only [1]. The R100 BIOS's memory init script waits for
@@ -284,19 +287,25 @@ radeon_clock_data_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t m
     return 1;
 }
 
-/* PLL_TEST_CNTL: TEST_COUNT reads the counter; writing it restarts the
+/* PLL_TEST_CNTL: TEST_COUNT reads the counter, its three low bits
+   masked while PLL_MASK_READ_B is set [1]; writing it restarts the
    count. */
+#define TEST_COUNT_MASKED 0xf8
+
 static int
 radeon_pll_test_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t *val)
 {
     radeon_t      *dev  = (radeon_t *) regs->priv;
     const uint32_t cntl = ati_regs_stored(regs, off);
+    uint32_t       count;
 
     *val = cntl;
-    if (mask >> RADEON_TEST_COUNT_SHIFT)
-        *val |= (uint32_t) ati_pll_count_read(&dev->pll_test, radeon_test_clock_hz(dev),
-                                              !!(cntl & RADEON_PLL_MASK_READ_B))
-            << RADEON_TEST_COUNT_SHIFT;
+    if (mask >> RADEON_TEST_COUNT_SHIFT) {
+        count = ati_pll_count_read(&dev->pll_test, radeon_test_clock_hz(dev), 0);
+        if (cntl & RADEON_PLL_MASK_READ_B)
+            count &= TEST_COUNT_MASKED;
+        *val |= count << RADEON_TEST_COUNT_SHIFT;
+    }
     return 1;
 }
 
