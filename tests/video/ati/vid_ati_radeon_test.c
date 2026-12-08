@@ -3266,6 +3266,36 @@ threed_color_key_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* I8 reads (I, I, I, I) with or without ALPHA_IN_MAP: the chip forces
+   alpha 1 for formats without alpha, but not for I8 [Mesa
+   radeon_texstate.c, radeonUpdateTextureEnv]. Its alpha through an
+   alpha test, GREATER than 80h. */
+static void
+threed_i8_alpha_tests(void)
+{
+    static const uint8_t i[2]   = { 0x40, 0xc0 };
+    const float          off[1] = { 0.0f };
+    const uint16_t       bg     = 0x1234;
+
+    threed_open();
+    wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0) | PP_ALPHA_TEST);
+    wr(R3D_PP_MISC, 0x00000580);
+    wr(R3D_PP_TXFILTER(0), 0);
+    wr(R3D_PP_TXOFFSET(0), FB + R3D_TEX);
+    wr(R3D_PP_TXCBLEND(0), 0x0081000a);
+    wr(R3D_PP_TXABLEND(0), 0x00811005);
+    wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
+    for (unsigned map = 0; map < 2; map++)
+        for (unsigned k = 0; k < 2; k++) {
+            memset(&dev->svga.vram[R3D_TEX], i[k], 1024);
+            wr(R3D_PP_TXFORMAT(0), 0 | (4u << 8) | (4u << 12) | (map ? 0x40 : 0)); /* I8, 16x16 */
+            fill565(bg);
+            d3d_textured_quad(16.0f, 1, off, 1.0f);
+            CHECK(px(5, 5) == (k ? 0xc618 : bg));
+        }
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* A 16x16 ARGB8888 texture of one colour at offset, in rows, on unit u. */
 static void
 plain_texture(unsigned u, uint32_t offset, uint32_t argb)
@@ -4868,6 +4898,7 @@ main(void)
     threed_line_pattern_tests();
     threed_texture_tests();
     threed_color_key_tests();
+    threed_i8_alpha_tests();
     threed_route_tests();
     threed_combine_tests();
     threed_bus_texture_tests();

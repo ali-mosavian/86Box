@@ -364,14 +364,15 @@ clipping(const radeon_t *dev, gfx3d_state_t *st)
 }
 
 /* The gfx3d format of TXFORMAT's format; 0 for one it does not have. A
-   format without ALPHA_IN_MAP reads opaque; I8 without it is luminance
-   [1]. VYUY422 is bytes Y0 U Y1 V, YVYU422 U Y0 V Y1, their names the
-   dword's bytes from the top: the X server draws YUY2 with the first
-   and UYVY with the second [2]. DUDV88 (18) and 20, under which ATI's
+   format without ALPHA_IN_MAP reads opaque, but I8 reads (I, I, I, I)
+   with or without it: the chip does not force its alpha [1]
+   (radeonUpdateTextureEnv). VYUY422 is bytes Y0 U Y1 V, YVYU422
+   U Y0 V Y1, their names the dword's bytes from the top: the X server
+   draws YUY2 with the first and UYVY with the second [2]. DUDV88 (18) and 20, under which ATI's
    XP driver keeps V8U8 texels (traces), are du/dv maps: a bump map's,
    and a stage's as du + 128 red and dv + 128 green (modelled). */
 static int
-texel_format(unsigned f, int alpha, gfx3d_format_t *out)
+texel_format(unsigned f, gfx3d_format_t *out)
 {
     static const struct {
         int8_t  ok;
@@ -402,7 +403,7 @@ texel_format(unsigned f, int alpha, gfx3d_format_t *out)
 
     if ((f >= 21) || !formats[f].ok)
         return 0;
-    *out = ((f == 0) && !alpha) ? GFX3D_FMT_Y8 : (gfx3d_format_t) formats[f].fmt;
+    *out = (gfx3d_format_t) formats[f].fmt;
     return 1;
 }
 
@@ -729,7 +730,7 @@ texture(radeon_t *dev, unsigned u, unsigned slot, gfx3d_texture_t *t)
     int            tiled = 0;
 
     gfx3d_texture_reset(t);
-    if (!texel_format(f, !!(format & 0x40), &t->format))
+    if (!texel_format(f, &t->format))
         return 0;
     t->log2_width  = lw;
     t->log2_height = lh;

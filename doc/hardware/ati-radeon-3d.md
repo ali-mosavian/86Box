@@ -560,7 +560,7 @@ Traced values: 80008803h (256×256 ARGB1555, XP in-box on AGP memory), 86h and C
 
 | Code | Format | Bytes | Expansion | Model |
 | --- | --- | --- | --- | --- |
-| 0 | I8 | 1 | (I, I, I, I) with ALPHA_IN_MAP; (I, I, I, 1) without | drawn |
+| 0 | I8 | 1 | (I, I, I, I) with or without ALPHA_IN_MAP | drawn |
 | 1 | AI88 | 2 | luminance and alpha | drawn |
 | 2 | RGB332 | 1 | | drawn |
 | 3 | ARGB1555 | 2 | | drawn |
@@ -581,9 +581,9 @@ Traced values: 80008803h (256×256 ARGB1555, XP in-box on AGP memory), 86h and C
 | 19 | LDUDV655 | 2 | bump map with a luminance (Mesa name) | not drawn |
 | 20 | LDUDUV8888 (Mesa) | 2 | du in byte 0, dv in byte 1: ATI's XP driver stores V8U8 under it ([bump](#bump-mapping-registers)) | drawn |
 
-Sources: Mesa radeon_reg.h, radeon_tex.h and radeon_texstate.c (alpha forced to 1 without ALPHA_IN_MAP "except for
-luminance textures realized with I8"); xf86-video-ati radeon_exa_render.c (I8 with ALPHA_IN_MAP), radeon_reg.h (Y8)
-and radeon_textured_videofuncs.c (YUY2, UYVY); Linux r100.c (sizes).
+Sources: Mesa radeon_reg.h, radeon_tex.h and radeon_texstate.c (alpha forced to 1 without ALPHA_IN_MAP, which "doesn't
+work for luminance textures realized with I8 and ALPHA_IN_MAP not set"); xf86-video-ati radeon_exa_render.c (I8 with
+ALPHA_IN_MAP), radeon_reg.h (Y8) and radeon_textured_videofuncs.c (YUY2, UYVY); Linux r100.c (sizes).
 
 ### PP_TXOFFSET
 
@@ -1375,6 +1375,7 @@ The 3D functions:
 | `threed_line_pattern_tests` | RE_LINE_PATTERN's bits, repeat counts, AUTO_RESET, big order, RE_LINE_STATE carried to the next line |
 | `threed_rop_tests` | RB3D_ROPCNTL under ROP_ENABLE: XOR, COPY_INVERTED, COPY, off |
 | `threed_color_key_tests` | Texture colour keys: CHROMA_FUNC equal and not equal, the nearest texel's test, the zero rule under a linear filter |
+| `threed_i8_alpha_tests` | I8's alpha is I with and without ALPHA_IN_MAP, through an alpha test |
 | `threed_w_buffer_tests` | DEPTH_FORMAT 7, 9, 11, SE_W0_RANGE under W0_NORMALIZE, the drivers' W clears |
 | `threed_cube_map_tests` | Faces at PP_CUBIC_OFFSET and TXOFFSET on each unit, both face orders, faces behind the GART, a bump map on a cube map's set |
 | `threed_vertex_buffer_tests` | 2Fh with 28h and 2Ah, two arrays, 23h listed and indexed, a TCL draw on the RV100 |
@@ -1444,7 +1445,7 @@ These are 86Box's choices where no source decides, not hardware behaviour.
   the slot no texture takes (ATI's two-stage layout, and three sets); a map of a format other than 18 or 20 is not
   drawn. PP_LUM_MATRIX is not modelled. A stage sampling a du/dv texture reads du + 128 as
   red and dv + 128 as green.
-- Textures: RGBA8888, codes 9, 13, 16, 17 and 19 not drawn; I8 without ALPHA_IN_MAP is luminance; anisotropic filters
+- Textures: RGBA8888, codes 9, 13, 16, 17 and 19 not drawn; anisotropic filters
   as their plain kin; mirror-once and GL clamp as the nearest gfx3d wrap; one NON_POWER2 level, no NON_POWER2 DXT,
   NON_POWER2 wraps other than clamps wrap at the next power of two; 4:2:2 texels take their own pair's chroma and
   convert by BT.601 whatever YUV_TO_RGB and YUV_TEMPERATURE say; planar U and V filtered at Y's texels, 4:2:0 or
