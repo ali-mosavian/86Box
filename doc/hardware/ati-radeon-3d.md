@@ -660,13 +660,20 @@ Stage n runs while PP_CNTL TEX_BLEND_n_ENABLE is set. PP_TXCBLEND_n (Mesa radeon
 | [20:18] | BLEND_CTL | 0 ADD, 1 SUBTRACT, 2 ADDSIGNED, 3 BLEND, 4 DOT3 |
 | [22:21] | SCALE | 0 ×1, 1 ×2, 2 ×4 |
 | 23 | CLAMP_TX | Clamp the result to 0.0-1.0 |
-| [27:24] | T0-T3_EQ_TCUR | ATI's Direct3D drivers set bits 24-26 for a TEMP result and for pixel shaders, as also writing the result to T0-T2 (decompiled, not traced); not modelled |
+| [27:24] | T0-T3_EQ_TCUR | The stage's output goes to Tn as well as on (xf86-video-ati radeon_reg.h names); ATI's XP Direct3D driver sets one of bits 24-26 for D3DTA_TEMP (decompiled, not traced). Modelled for T0-T2 in both registers; T3 open |
 
 PP_TXABLEND_n has 4-bit alpha arguments at [3:0], [7:4], [11:8] and the same COMP_ARG, BLEND_CTL, SCALE and CLAMP_TX
 bits. DOT_ALPHA_DONT_REPLICATE is bit 12 in Mesa's header and bit 9 in xf86-video-ati's and the kernel's, where it
 would fall in ALPHA_ARG_C. Mesa sets bit 12 for GL_DOT3_RGB, the alpha its own, and leaves it clear for GL_DOT3_RGBA,
 the alpha the sum (radeon_texstate.c). ATI's Direct3D drivers set it in a DOTPRODUCT3 stage's alpha unit (00811001h),
 so that unit's alpha stays its ALPHAOP's (traces).
+
+T0-T3_EQ_TCUR sits in TXABLEND too. ATI's XP Direct3D driver writes a stage's D3DTA_TEMP result through one bit, the
+stage's own texture register or the highest one free, and reads TEMP as that Tn after it: colour codes 10, 12, 14,
+alpha codes 5, 6, 7 (GetColorBlenderOutputReg, GetAlphaBlenderOutputReg). It reads CURRENT after a TEMP stage as the
+diffuse colour or a register it saved the stage before into, so the stage's output is CURRENT too. The model writes
+the output to CURRENT and to each Tn whose bit is set, colour and alpha apart; later reads of Tn get it, not the
+texel. Such stages run on gfx3d's register combiners.
 
 | Colour code | Argument | Alpha code | Argument |
 | --- | --- | --- | --- |
@@ -1402,6 +1409,7 @@ The 3D functions:
 | `threed_bump_tests` | PP_ROT_MATRIX's rows and halves, the bump map's own set, behind the GART, 3DMark 2000's shared set, three sets |
 | `threed_three_units_tests` | 3DMark 2000's multi-texturing fill rate: one texture on three units over sets 0, 1 and 2, T0 + T1 + T2 |
 | `threed_three_stages_tests` | Three stages as ATI's drivers fold them, T1 read twice; a TFACTOR a stage, two values on combine units, three on register combiners |
+| `threed_temp_tests` | T0-T2_EQ_TCUR: a stage's output read as T0 (textured) and T1 (not), CURRENT too, kept past a later stage, the alpha alone, a DOT3 sum in T0's alpha |
 | `threed_mixed_level_tests`, `threed_padded_level_tests`, `threed_level_tests` | Level offsets, pitches and tilings |
 | `threed_dxt_tiled_tests` | DXT levels in tiles |
 | `threed_yuv_texture_tests`, `threed_planar_yuv_texture_tests` | 4:2:2 byte orders, planar 4:2:0 |
@@ -1448,7 +1456,8 @@ backend (`software`, `opengl`, `vulkan`, `metal`); `RADEON_JIT` turns gfx3d's sp
   are the same flip-flops as 3230h-3234h.
 - Catalyst's unknown registers 1D60h, 2D64h, 3260h.
 - The in-tile order of macro tiles (16-line checkerboard) and MICRO_TILE_OPT; macro and micro together.
-- The dither matrices and error diffusion; ZBLOCK16, DEPTH_XZ_OFFSET, CLRCMP_FLIP, T0-T3_EQ_TCUR, MC_ENABLE.
+- The dither matrices and error diffusion; ZBLOCK16, DEPTH_XZ_OFFSET, CLRCMP_FLIP, MC_ENABLE.
+- T0-T2_EQ_TCUR on hardware (decompiled only); T3_EQ_TCUR and what T3 reads on a three-unit chip.
 - Whether the bump map can sit on unit 0 or 1; formats 18 and 19 and whether the luminance applies; whether du and
   dv are over 127 or 128; shadow compare; which texels a CHROMA_KEY 1 filter reads; anti-aliasing; 3D textures.
 - DOT_ALPHA_DONT_REPLICATE at bit 12 (Mesa) or 9 (X, kernel).
@@ -1481,7 +1490,9 @@ These are 86Box's choices where no source decides, not hardware behaviour.
 - Pixel pipe: gfx3d draws the three textures and the three stages, on its interpreter. SUBTRACT, DOT3, specular
   arguments, a texture two units read and TFACTORs of three values run on gfx3d's register combiners, a stage each,
   its TFACTOR its constant. A colour stage reading current alpha after a DOT3 sum in alpha reads the alpha stage's
-  own result, as gfx3d's colour inputs read no blue.
+  own result, as gfx3d's colour inputs read no blue. A stage with T0-T2_EQ_TCUR runs there too: its output goes to
+  a spare or texture register no value read later holds, and CURRENT and those Tn name that register after it.
+  T3_EQ_TCUR is ignored.
 - Bump: gfx3d's interpreter draws it. du and dv are over 128; the bumped unit's LOD comes from its unmoved
   coordinates. The map reads its coordinates at the slot of a unit that reads its set alike (3DMark 2000's), else at
   the slot no texture takes (ATI's two-stage layout, and three sets); a map of a format other than 18 or 20 is not

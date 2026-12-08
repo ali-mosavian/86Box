@@ -6357,6 +6357,79 @@ threed_three_stages_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* TXCBLEND's and TXABLEND's T0_EQ_TCUR to T2_EQ_TCUR [26:24] (DDX
+   radeon_reg.h): the stage's colour or alpha goes to texture register n
+   as well as on, the stages after reading it for Tn. ATI's XP Direct3D
+   driver sets one for D3DTA_TEMP and reads TEMP as that Tn, CURRENT
+   after it as the saved diffuse or register (GetColorBlenderOutputReg,
+   GetAlphaBlenderOutputReg, decompiled). T0 green, TFACTOR 0 (80h, 0,
+   0) with alpha 40h, TFACTOR 1 blue 80h: stage 0 passes TFACTOR 0 into
+   T0, stage 1 T0 + TFACTOR 1 reads it, not the texel; CURRENT holds it
+   too; T0 keeps it past a stage that writes CURRENT alone; T1, which has
+   no texture, takes it; the alpha half alone puts only the alpha in T0,
+   which stage 1 reads as grey 40h over T0's green. A DOT3 stage's sum
+   (80h, T0 (C0h, 80h, 80h) by white) put in T0's alpha alone is T0's
+   alpha two stages on: the alpha test GREATER than 40h keeps the red. */
+static void
+threed_temp_tests(void)
+{
+    const float    off[1] = { 0.0f };
+    gfx3d_state_t *st;
+
+    threed_open();
+    st = &dev->r3d.state;
+    plain_texture(0, R3D_TEX, 0xff00ff00);
+    wr(R3D_PP_TFACTOR(0), 0x40800000);
+    wr(R3D_PP_TFACTOR(1), 0x00000080);
+    wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0) | PP_BLEND_ENABLE(1));
+    wr(R3D_PP_TXCBLEND(0), 0x01810008); /* TFACTOR, T0_EQ_TCUR */
+    wr(R3D_PP_TXABLEND(0), 0x01810004);
+    wr(R3D_PP_TXCBLEND(1), 0x0081200a); /* T0 * 1 + TFACTOR */
+    wr(R3D_PP_TXABLEND(1), 0x00810001);
+    d3d_textured_quad(16.0f, 1, off, 1.0f);
+    CHECK(st->register_combine && near565(px(8, 8), 0x80, 0x00, 0x80));
+    wr(R3D_PP_TXCBLEND(1), 0x00812002); /* current * 1 + TFACTOR */
+    d3d_textured_quad(16.0f, 1, off, 1.0f);
+    CHECK(near565(px(8, 8), 0x80, 0x00, 0x80));
+
+    wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0) | PP_BLEND_ENABLE(1) | PP_BLEND_ENABLE(2));
+    wr(R3D_PP_TXCBLEND(1), 0x00810008); /* TFACTOR */
+    wr(R3D_PP_TXABLEND(1), 0x00810004);
+    wr(R3D_PP_TXCBLEND(2), 0x0081080a); /* T0 * 1 + current */
+    wr(R3D_PP_TXABLEND(2), 0x00810001);
+    d3d_textured_quad(16.0f, 1, off, 1.0f);
+    CHECK(near565(px(8, 8), 0x80, 0x00, 0x80));
+
+    wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0) | PP_BLEND_ENABLE(1));
+    wr(R3D_PP_TXCBLEND(0), 0x02810008); /* TFACTOR, T1_EQ_TCUR */
+    wr(R3D_PP_TXABLEND(0), 0x02810004);
+    wr(R3D_PP_TXCBLEND(1), 0x0081200c); /* T1 * 1 + TFACTOR */
+    wr(R3D_PP_TXABLEND(1), 0x00810001);
+    d3d_textured_quad(16.0f, 1, off, 1.0f);
+    CHECK(near565(px(8, 8), 0x80, 0x00, 0x80));
+
+    wr(R3D_PP_TXCBLEND(0), 0x00810008); /* TFACTOR; its alpha alone T0_EQ_TCUR */
+    wr(R3D_PP_TXABLEND(0), 0x01810004);
+    wr(R3D_PP_TXCBLEND(1), 0x0081280b); /* T0's alpha * 1 + T0 */
+    d3d_textured_quad(16.0f, 1, off, 1.0f);
+    CHECK(near565(px(8, 8), 0x40, 0xff, 0x40));
+
+    plain_texture(0, R3D_TEX, 0xffc08080);
+    wr(R3D_PP_TFACTOR(1), 0x00ff0000);
+    wr(R3D_PP_MISC, 0x00000540);
+    wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0) | PP_BLEND_ENABLE(1) | PP_BLEND_ENABLE(2) | PP_ALPHA_TEST);
+    wr(R3D_PP_TXCBLEND(0), 0x00d0008a); /* DOT3 of T0 and diffuse */
+    wr(R3D_PP_TXABLEND(0), 0x01810002); /* its alpha, the sum, T0_EQ_TCUR */
+    wr(R3D_PP_TXCBLEND(1), 0x00810008); /* TFACTOR */
+    wr(R3D_PP_TXABLEND(1), 0x00810004);
+    wr(R3D_PP_TXCBLEND(2), 0x00800800); /* current */
+    wr(R3D_PP_TXABLEND(2), 0x00810005); /* T0's alpha */
+    memset(&dev->svga.vram[R3D_COLOR], 0, 256 * 256 * 2);
+    d3d_textured_quad(16.0f, 1, off, 1.0f);
+    CHECK(px(8, 8) == 0xf800);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* Texel (u, v) of a 64x64 RGB565 texture in rows (128 bytes a row) at
    BUS_TEX in the GART's window, its two pages apart in system memory. */
 static void
@@ -8279,6 +8352,7 @@ main(void)
     threed_bump_tests();
     threed_three_units_tests();
     threed_three_stages_tests();
+    threed_temp_tests();
     threed_mixed_level_tests();
     threed_dxt_tiled_tests();
     threed_padded_level_tests();
