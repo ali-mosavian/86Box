@@ -202,9 +202,15 @@ family `pgraph_class_emu_d3d56.cc`):
   objects are not set up, is taken and draws nothing, as the 2D draws
   without their state ([2D chapter](nvidia-nv15-2d.md)). So is a `55h`
   triangle naming a vertex past its eight. envytools leaves draws untested.
-- Not drawn yet, and held in CACHE1: swizzled targets. `55h`'s stencil
-  test draws on a 32-bit target's Z24S8 zeta
+- `55h`'s stencil test draws on a 32-bit target's Z24S8 zeta
   ([Celsius chapter](nvidia-nv15-celsius.md)).
+- A swizzled target (`53h` FORMAT type 2, log2 width and height in bits
+  23:16 and 31:24) draws in Morton order as the swizzled 2D surfaces lie,
+  clipped to its size; it draws only if all of it lies inside its limit
+  and video memory. Its zeta is taken as swizzled alike, which is not
+  checked. `nvSetRenderTargetDX7` (XP 29.57, W9x 3.68 and 5.32) makes a
+  texture target swizzled when it has no Z buffer or one of its depth, and
+  `nvSetD3DSurfaceState` then sends type 2; 30.82 always sends type 1.
 - X1A7R8G8B8 targets (`53h` color 6 and 7) draw their colour into the low
   24 bits and keep the top byte: gfx3d has no format for the 7-bit alpha
   under the X bit, so alpha writes and DST_ALPHA reads are not modelled.

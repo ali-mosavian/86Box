@@ -696,12 +696,18 @@ nv_gfx3d_run_vram(nv_gfx3d_t *gfx3d, const uint32_t *pages, unsigned kind, uint6
     out[1] = last->vram[1];
 }
 
-/* The PGRAPH addresses a draw of `state` writes in its color buffer, or in its depth buffer, across its clip. */
+/* The PGRAPH addresses a draw of `state` writes in its color buffer, or in its depth buffer, across its clip; all of
+   a buffer in Morton order. */
 static void
 nv_gfx3d_run_rows(const gfx3d_state_t *state, int depth, uint64_t out[2])
 {
     const gfx3d_buffer_t *buffer = depth ? &state->depth_buffer : &state->color_buffer;
     const unsigned bytes = depth ? (state->depth_bits == 16 ? 2 : 4) : gfx3d_bytes_per_pixel(state->color_format);
+    if (gfx3d_layout_morton(buffer->layout)) {
+        out[0] = buffer->offset;
+        out[1] = buffer->offset + ((uint64_t) bytes << (buffer->log2_width + buffer->log2_height));
+        return;
+    }
     out[0] = buffer->offset + (uint64_t) state->clip_top * buffer->pitch + (uint64_t) state->clip_left * bytes;
     out[1] = buffer->offset + (uint64_t) (state->clip_bottom - 1) * buffer->pitch + (uint64_t) state->clip_right * bytes;
 }
@@ -728,6 +734,14 @@ nv_gfx3d_run_apart(const gfx3d_state_t *state, const nv_gfx3d_texels_t *texels)
     return 1;
 }
 
+/* Whether two buffers lie alike: at one offset, in rows of one pitch or in one Morton order. */
+static int
+nv_gfx3d_same_buffer(const gfx3d_buffer_t *a, const gfx3d_buffer_t *b)
+{
+    return a->offset == b->offset && a->pitch == b->pitch && a->layout == b->layout && a->log2_width == b->log2_width &&
+           a->log2_height == b->log2_height;
+}
+
 /* Adds a draw of `state` that covers `covered` to the batch; one to other buffers, or past the batch's 512 draws,
    starts the next. */
 static void
@@ -749,10 +763,9 @@ nv_gfx3d_run_add(nv_t *d, const gfx3d_state_t *state, gfx3d_coverage_t covered, 
         .stencil_write_mask = state->stencil_write_mask,
         .clip = { state->clip_left, state->clip_top, state->clip_right, state->clip_bottom },
     };
-    if (run->draws && (run->pages != key.pages || run->color_buffer.offset != key.color_buffer.offset ||
-                       run->color_buffer.pitch != key.color_buffer.pitch || run->color_format != key.color_format ||
-                       run->depth_buffer.offset != key.depth_buffer.offset ||
-                       run->depth_buffer.pitch != key.depth_buffer.pitch || run->depth_bits != key.depth_bits ||
+    if (run->draws && (run->pages != key.pages || !nv_gfx3d_same_buffer(&run->color_buffer, &key.color_buffer) ||
+                       run->color_format != key.color_format ||
+                       !nv_gfx3d_same_buffer(&run->depth_buffer, &key.depth_buffer) || run->depth_bits != key.depth_bits ||
                        run->depth_shift != key.depth_shift || run->stencil != key.stencil ||
                        run->stencil_write_mask != key.stencil_write_mask || run->depth_test != key.depth_test ||
                        run->depth_write != key.depth_write || memcmp(run->clip, key.clip, sizeof(key.clip))))

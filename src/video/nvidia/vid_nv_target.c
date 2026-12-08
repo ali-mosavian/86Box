@@ -8,33 +8,42 @@
 #include <86box/86box.h>
 #include "vid_nv.h"
 
+/* The bytes from `surface`'s base to the end of its limit or of video memory, whichever comes first. */
+static uint64_t
+nv_target_end(const nv_t *d, const nv_2d_surface_t *surface)
+{
+    return MIN((uint64_t) (surface->limit & 0x7fffffff) + 1, (uint64_t) d->svga.vram_mask + 1 - surface->base);
+}
+
 /* Keeps the target's bottom to the rows that lie inside `surface`'s limit and video memory; a clip may be open
-   (16384x16384), and the pixels past them are not drawn. Returns 0 when its first row does not. */
+   (16384x16384), and the pixels past them are not drawn. A swizzled surface lies in Morton order, its rows
+   interleaved: all of it must lie inside. Returns 0 when its first row, or the swizzled surface, does not. */
 static int
 nv_target_rows(const nv_t *d, const nv_2d_surface_t *surface, unsigned bytes, nv4_triangle_target_t *target)
 {
-    const uint64_t end = MIN((uint64_t) (surface->limit & 0x7fffffff) + 1, (uint64_t) d->svga.vram_mask + 1 - surface->base);
-    const uint64_t row = surface->offset + (uint64_t) target->right * bytes;
+    const uint64_t end = nv_target_end(d, surface);
 
+    if (surface->swizzled)
+        return surface->offset + ((uint64_t) bytes << (surface->log_width + surface->log_height)) <= end;
+    const uint64_t row = surface->offset + (uint64_t) target->right * bytes;
     if (row > end || !surface->pitch)
         return 0;
     target->bottom = (int) MIN((uint64_t) target->bottom, (end - row) / surface->pitch + 1);
     return target->bottom > target->top;
 }
 
-/* Fills the color and depth targets of the 3D surfaces, clipped to `clip`. Returns 1 when ready, 0 when the draw
-   draws nothing: nothing is visible, or the surfaces it needs are not bound and set up or start past their limit or
-   video memory. -1 for a swizzled target, which the model does not draw. */
+/* Fills the color and depth targets of the 3D surfaces, clipped to `clip` and to a swizzled target's size. Returns 1
+   when ready, 0 when the draw draws nothing: nothing is visible, or the surfaces it needs are not bound and set up or
+   start past their limit or video memory. The zeta of a swizzled target is swizzled as its color surface is. */
 int
 nv_target_surfaces(const nv_t *d, unsigned color_bytes, unsigned depth_bytes, const int32_t clip[4],
                    nv4_triangle_target_t *target)
 {
     nv_2d_surface_t color, depth;
-    nv_surface_linear(d, 2, color_bytes, &color);
-    nv_surface_linear(d, 3, depth_bytes, &depth);
-    if ((nv_surface_type(d) & 3) == 2)
-        return -1;
-    if ((nv_surface_type(d) & 3) != 1 || !(nv_pgraph_valid(d) & 4) || !color.pitch)
+    nv_surface_3d(d, 2, color_bytes, &color);
+    nv_surface_3d(d, 3, depth_bytes, &depth);
+    const unsigned type = nv_surface_type(d) & 3;
+    if (!type || type > 2 || !(nv_pgraph_valid(d) & 4) || (!color.swizzled && !color.pitch))
         return 0;
 
     *target = (nv4_triangle_target_t) {
@@ -43,23 +52,30 @@ nv_target_surfaces(const nv_t *d, unsigned color_bytes, unsigned depth_bytes, co
         .depth_offset = depth.base + depth.offset,
         .depth_pitch = depth.pitch,
         .color_format = (nv_surface_formats(d) >> 8) & 15,
+        .swizzled = color.swizzled,
+        .log2_width = color.log_width,
+        .log2_height = color.log_height,
         .left = clip[0],
         .top = clip[1],
         .right = clip[2],
         .bottom = clip[3],
     };
+    const int width = color.swizzled ? 1 << color.log_width : (int) (target->color_pitch / color_bytes);
     if (target->left < 0)
         target->left = 0;
     if (target->top < 0)
         target->top = 0;
-    if (target->right > (int) (target->color_pitch / color_bytes))
-        target->right = target->color_pitch / color_bytes;
+    if (target->right > width)
+        target->right = width;
+    if (color.swizzled && target->bottom > 1 << color.log_height)
+        target->bottom = 1 << color.log_height;
     if (target->right <= target->left || target->bottom <= target->top)
         return 0;
 
     if (!nv_target_rows(d, &color, color_bytes, target))
         return 0;
-    if (depth_bytes && (!(nv_pgraph_valid(d) & 8) || target->depth_pitch < target->right * depth_bytes ||
+    if (depth_bytes && (!(nv_pgraph_valid(d) & 8) ||
+                        (!depth.swizzled && target->depth_pitch < target->right * depth_bytes) ||
                         !nv_target_rows(d, &depth, depth_bytes, target)))
         return 0;
     return 1;

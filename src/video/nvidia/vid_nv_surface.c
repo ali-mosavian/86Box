@@ -110,6 +110,20 @@ nv_surface_swizzled(const nv_t *d, unsigned bytes, nv_2d_surface_t *surface)
     };
 }
 
+/* 3D surface `index`, 2 the color and 3 the zeta, at `bytes` per pixel: in rows, or of SURFACE_3D FORMAT type 2
+   swizzled, 2^log2 width x 2^log2 height pixels in Morton order with the sizes from FORMAT bits 23:16 and 31:24. */
+void
+nv_surface_3d(const nv_t *d, unsigned index, unsigned bytes, nv_2d_surface_t *surface)
+{
+    const nv_surface_state_t *state = &d->graph.surface;
+    nv_surface_linear(d, index, bytes, surface);
+    if ((nv_surface_type(d) & 3) != 2)
+        return;
+    surface->swizzled = 1;
+    surface->log_width = (state->swizzle[0] >> 16) & 0xf;
+    surface->log_height = (state->swizzle[0] >> 24) & 0xf;
+}
+
 void
 nv_surface_set_pitch(nv_t *d, unsigned index, uint32_t pitch)
 {

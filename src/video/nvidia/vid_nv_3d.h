@@ -104,12 +104,32 @@ typedef struct {
 typedef struct {
     uint32_t color_offset, color_pitch, depth_offset, depth_pitch;
     uint32_t color_format, depth_bits;
+    int swizzled; /* both surfaces 2^log2_width x 2^log2_height pixels in Morton order, not in rows */
+    unsigned log2_width, log2_height;
     uint32_t texture_offset[2], texture_bytes[2];
     uint16_t texture_dma[2];
     int dma_textures; /* DMA objects outside VRAM's linear map may hold its textures */
     int multitexture;
     int left, top, right, bottom;
 } nv4_triangle_target_t;
+
+/* Points a gfx3d state's color and depth buffers at a target's surfaces, and its clip at the target's. */
+static inline void
+nv_target_buffers(const nv4_triangle_target_t *target, gfx3d_state_t *st)
+{
+    gfx3d_buffer_t *buffers[2] = { &st->color_buffer, &st->depth_buffer };
+    for (unsigned i = 0; i < 2; i++) {
+        buffers[i]->offset = i ? target->depth_offset : target->color_offset;
+        buffers[i]->pitch = i ? target->depth_pitch : target->color_pitch;
+        buffers[i]->layout = target->swizzled ? GFX3D_LAYOUT_COMPACT_MORTON : GFX3D_LAYOUT_ROWS;
+        buffers[i]->log2_width = target->log2_width;
+        buffers[i]->log2_height = target->log2_height;
+    }
+    st->clip_left = target->left;
+    st->clip_top = target->top;
+    st->clip_right = target->right;
+    st->clip_bottom = target->bottom;
+}
 
 /* A Celsius vertex as the class receives it: IEEE floats, and colors as A8B8G8R8. */
 typedef struct {

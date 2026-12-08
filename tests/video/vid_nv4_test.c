@@ -1761,6 +1761,25 @@ test_3d_open_clip(void)
     nv3_rig_destroy(r);
 }
 
+/* A swizzled 3D target: 53h FORMAT type 2 with log2 width and height in bits 23:16 and 31:24, as
+   nvSetD3DSurfaceState sends a texture that nvSetRenderTargetDX7 made the target. nv4_d3d_triangle's red triangle on a
+   32x32 R5G6B5 target lands in Morton order, clipped to the target. Before, the draw stayed in CACHE1. */
+static void
+test_3d_swizzled_target(void)
+{
+    nv3_rig_t *r = nv4_3d_setup(0x54);
+
+    nv4_method(r, 2, 0x300, 0x05050203);
+    nv4_d3d_triangle(r, 0x314, 8, 0x600);
+    CHECK(vram16_at(r, 0xf0 * 2) == 0xf800 && vram16_at(r, 0x330 * 2) == 0xf800,
+          "pixels (12, 12) and (20, 20) in Morton order: %04x %04x", vram16_at(r, 0xf0 * 2), vram16_at(r, 0x330 * 2));
+    CHECK(vram16_at(r, 0) == 0 && vram16_at(r, 0x3ff * 2) == 0, "(0, 0) and (31, 31) outside the triangle: %04x %04x",
+          vram16_at(r, 0), vram16_at(r, 0x3ff * 2));
+    CHECK(vram16_at(r, 32 * 32 * 2) == 0, "past the target: %04x", vram16_at(r, 32 * 32 * 2));
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270), "CACHE1 PUT %03x GET %03x", rd(r, 0x3210), rd(r, 0x3270));
+    nv3_rig_destroy(r);
+}
+
 /* The GeForce 256 has the TNT's triangle classes under its own numbers too: 94h (D3D5) and 95h (D3D6) beside 54h and 55h
    (envytools' hardware test). Utah-GLX (Debian 3.0) creates 94h on the GeForce 256 and its first method (300h) was
    refused: glxgears stopped at a black window. 94h draws nv4_d3d_triangle's red triangle; 95h, whose combiners are
@@ -5458,6 +5477,7 @@ static const test_t twod_tests[] = {
 
 static const test_t threed_tests[] = {
     { "open clip",           test_3d_open_clip           },
+    { "swizzled target",     test_3d_swizzled_target     },
     { "NV10 triangle classes", test_3d_nv10_triangle_classes },
     { "D3D methods",         test_3d_d3d_methods         },
     { "Celsius state methods", test_3d_celsius_state_methods },

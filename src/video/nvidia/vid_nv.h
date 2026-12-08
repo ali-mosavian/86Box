@@ -1305,6 +1305,7 @@ void                    nv_surface_2d_destination(const nv_t *d, nv_2d_surface_t
 void                    nv_surface_2d_source(const nv_t *d, nv_2d_surface_t *surface);
 uint32_t                nv_surface_2d_target(const nv_t *d, uint32_t context_a, nv_2d_surface_t *surface);
 void                    nv_surface_swizzled(const nv_t *d, unsigned bytes, nv_2d_surface_t *surface);
+void                    nv_surface_3d(const nv_t *d, unsigned index, unsigned bytes, nv_2d_surface_t *surface);
 void                    nv_surface_set_pitch(nv_t *d, unsigned index, uint32_t pitch);
 void                    nv_surface_set_offset(nv_t *d, unsigned index, uint32_t offset);
 void                    nv_surface_reset(nv_t *d);

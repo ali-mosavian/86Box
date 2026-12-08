@@ -240,14 +240,7 @@ nv10_celsius_state(nv_t *d, nv10_celsius_t *celsius, const nv4_triangle_target_t
     if (!draw->drawable)
         return NULL;
     gfx3d_state_t *st = &draw->state;
-    st->color_buffer.offset = target->color_offset;
-    st->color_buffer.pitch = target->color_pitch;
-    st->depth_buffer.offset = target->depth_offset;
-    st->depth_buffer.pitch = target->depth_pitch;
-    st->clip_left = target->left;
-    st->clip_top = target->top;
-    st->clip_right = target->right;
-    st->clip_bottom = target->bottom;
+    nv_target_buffers(target, st);
     memset(texels, 0, sizeof(*texels));
     texels->apart = 1;
     for (unsigned unit = 0; unit < 2; unit++) {
@@ -302,17 +295,8 @@ nv10_graph_draw_primitive(nv_t *d, unsigned subchannel, nv10_celsius_t *celsius,
     const int stencil = depth_bits == 24 && (raster->raster_enables & NV10_CELSIUS_STENCIL_ENABLE);
     const unsigned depth_bytes = (raster->depth_enable || stencil) ? color_bytes : 0;
     nv4_triangle_target_t target;
-    const int ready = nv_target_surfaces(d, color_bytes, depth_bytes, celsius->target_clip, &target);
-    if (ready <= 0) {
-        if (ready < 0 && d->trace_errors && !d->trace_method_blocked) {
-            nv_2d_surface_t color, zeta;
-            nv_surface_linear(d, 2, color_bytes, &color);
-            nv_surface_linear(d, 3, depth_bytes, &zeta);
-            pclog("NV10 CELSIUS TARGET format=%x valid=%x color_pitch=%x zeta_pitch=%x depth_bits=%u\n",
-                  format, nv_pgraph_valid(d), color.pitch, zeta.pitch, depth_bits);
-        }
-        return ready == 0;
-    }
+    if (!nv_target_surfaces(d, color_bytes, depth_bytes, celsius->target_clip, &target))
+        return 1;
 
     target.depth_bits = depth_bits;
     target.dma_textures = 1;

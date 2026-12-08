@@ -368,14 +368,7 @@ nv_d3d_state(nv_t *d, unsigned channel, const nv4_triangle_target_t *target, con
     if (!draw->drawable)
         return 0;
     gfx3d_state_t *st = &draw->state;
-    st->color_buffer.offset = target->color_offset;
-    st->color_buffer.pitch = target->color_pitch;
-    st->depth_buffer.offset = target->depth_offset;
-    st->depth_buffer.pitch = target->depth_pitch;
-    st->clip_left = target->left;
-    st->clip_top = target->top;
-    st->clip_right = target->right;
-    st->clip_bottom = target->bottom;
+    nv_target_buffers(target, st);
     for (unsigned unit = 0; unit < 2; unit++) {
         if (!(units & (1u << unit)))
             continue;
@@ -433,8 +426,7 @@ nv_d3d_triangles(nv_t *d, unsigned channel, const nv4_triangle_target_t *target,
 }
 
 /* A draw method: its triangles into the 3D surfaces. One without a 3D surface bound, or whose surfaces or texture DMA
-   objects are not set up, is taken and draws nothing, as the 2D classes' draws without their state are. Returns 0 when
-   the model does not draw it (a swizzled target). */
+   objects are not set up, is taken and draws nothing, as the 2D classes' draws without their state are. */
 static int
 nv4_graph_draw_triangles(nv_t *d, unsigned channel, unsigned subchannel, int multitexture, uint32_t indices)
 {
@@ -450,9 +442,8 @@ nv4_graph_draw_triangles(nv_t *d, unsigned channel, unsigned subchannel, int mul
     nv4_triangle_target_t target;
     int32_t clip[4];
     nv_ctx_clip_3d(d, clip);
-    const int ready = nv_target_surfaces(d, pixel_bytes, depth_bytes, clip, &target);
-    if (ready <= 0)
-        return ready == 0;
+    if (!nv_target_surfaces(d, pixel_bytes, depth_bytes, clip, &target))
+        return 1;
 
     target.multitexture = multitexture;
     target.dma_textures = 1;
