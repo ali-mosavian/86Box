@@ -629,7 +629,8 @@ static const ati_regs_block_t bus_blocks[] = {
 };
 
 /* BIOS_0_SCRATCH to BIOS_7_SCRATCH are the BIOS's and the drivers'
-   scratch pad (M6 RRG: BIOS_0_SCRATCH, p. 2-389). CONFIG_MEMSIZE reads 0 until the
+   scratch pad (M6 RRG: BIOS_0_SCRATCH, p. 2-389), MEDIA_0_SCRATCH and
+   MEDIA_1_SCRATCH two more (p. 2-391). CONFIG_MEMSIZE reads 0 until the
    video BIOS has sized video memory and written it (M6 RRG:
    CONFIG_MEMSIZE, p. 2-6); Linux and xf86-video-ati take 0 for a card the
    BIOS has not run on. HOST_PATH_CNTL resets to 0, as both dumps [4]
@@ -665,6 +666,8 @@ static const ati_regs_def_t bus_defs[] = {
     { RADEON_BIOS_0_SCRATCH + 20, 0,          0xffffffff               },
     { RADEON_BIOS_0_SCRATCH + 24, 0,          0xffffffff               },
     { RADEON_BIOS_0_SCRATCH + 28, 0,          0xffffffff               },
+    { RADEON_MEDIA_0_SCRATCH,     0,          0xffffffff               },
+    { RADEON_MEDIA_0_SCRATCH + 4, 0,          0xffffffff               },
     { RADEON_CONFIG_CNTL,         0,          RADEON_CONFIG_CNTL_RW    },
     { RADEON_CONFIG_MEMSIZE,      0,          RADEON_CONFIG_MEMSIZE_RW },
     { RADEON_HOST_PATH_CNTL,      0,          RADEON_HOST_PATH_CNTL_RW },

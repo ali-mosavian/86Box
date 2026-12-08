@@ -113,6 +113,7 @@
 #define RADEON_AIC_HI_ADDR             0x01e0
 #define RADEON_AIC_TLB_ADDR            0x01e4
 #define RADEON_AIC_TLB_DATA            0x01e8
+#define RADEON_MEDIA_0_SCRATCH         0x01f0 /* then MEDIA_1_SCRATCH */
 #define RADEON_CRTC_H_TOTAL_DISP       0x0200 /* then H_SYNC_STRT_WID, V_TOTAL_DISP, V_SYNC_STRT_WID */
 #define RADEON_CRTC_VLINE_CRNT_VLINE   0x0210
 #define RADEON_CRTC_CRNT_FRAME         0x0214

@@ -744,7 +744,8 @@ RBBM_SOFT_RESET (both offsets, writable 1FFFh); only SOFT_RESET_CP acts ([CP](at
 ## BIOS scratch registers
 
 BIOS_0_SCRATCH to BIOS_7_SCRATCH (MMIO 10h-2Ch, RW, 0 at reset; M6 RRG p. 2-390) hold what the VBIOS and the drivers
-agree on; MEDIA_0/1_SCRATCH (1F0h, 1F4h) are the multimedia ones.
+agree on; MEDIA_0/1_SCRATCH (1F0h, 1F4h; RW [31:0], 0 at reset, p. 2-391) are the multimedia ones
+(`media_scratch_tests`).
 
 | Register | Meaning (DDX radeon_reg.h) |
 | --- | --- |
@@ -988,6 +989,7 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | `pad_tests` | PAD_CTLR_STRENGTH, PAD_CTLR_UPDATE, PAD_AGPINPUT_DELAY resets and masks; the BIOSes' strength update |
 | `hdp_scratch_tests` | SW_SEMAPHORE and HDP_DEBUG masks |
 | `hdp_tests` | HOST_PATH_CNTL reset and mask; a BAR0 read after a fill with no flush, after the DDX's HDP reset; Linux's ring flush |
+| `media_scratch_tests` | MEDIA_0/1_SCRATCH reset and storage, declared in the trace |
 | `vga_page_tests` | MEM_VGA_WP_SEL and _RP_SEL: their mask and the BIOS's word write; the window unpaged in VGA and extended modes; VGA_MEM_PS_EN paging each half for writes and reads, with VGA_ATI_LINEAR (32 KB) and without (8 KB of the window); the 128 KB window's B0000h half and MISC's RAM enable; a reset |
 | `clock_tests` | the test counter as the BIOS delay routine polls it; PLL_MASK_READ_B's three masked bits |
 | `ppll_tests` | PPLL resets, Catalyst's atomic update, vsync-synchronous update, VGA set selection, post code 5 |

@@ -610,6 +610,24 @@ hdp_scratch_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* MEDIA_0_SCRATCH and MEDIA_1_SCRATCH: RW, [31:0], reset 0 (M6 RRG
+   p. 2-391); declared, so the trace does not take them for a gap. */
+static void
+media_scratch_tests(void)
+{
+    CS           = 0xc000;
+    cpu_state.pc = 0x0042;
+    open_decoded("1");
+    nlines = 0;
+    CHECK(rd(0x01f0) == 0 && rd(0x01f4) == 0);
+    wr(0x01f0, 0x12345678);
+    wr(0x01f4, 0xfedcba98);
+    CHECK(rd(0x01f0) == 0x12345678 && rd(0x01f4) == 0xfedcba98);
+    CHECK(logged("RADEON MMIO R [c000:00000042] off=01f0 size=4 value=00000000\n"));
+    CHECK(logged("RADEON MMIO R [c000:00000042] off=01f4 size=4 value=00000000\n"));
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* An I2C master bit-banging a pad pair as the video BIOS does
    (c000:597b): both output bits 0, a pin pulled low by enabling its
    output, the data pin read in bit 8. */
@@ -8406,6 +8424,7 @@ main(void)
     bios_dis_rom_tests();
     pad_tests();
     hdp_scratch_tests();
+    media_scratch_tests();
     ddc_tests();
     i2c_tests();
     clock_tests();

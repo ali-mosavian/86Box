@@ -31,6 +31,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `surface_swap_tests` | The surface and NONSURF byte swaps of both apertures |
 | `surface_flags_tests` | SURFACE_ACCESS_FLAGS, its SURFn_INFO mirrors and SURFACE_ACCESS_CLR |
 | `hdp_scratch_tests` | SW_SEMAPHORE and HDP_DEBUG |
+| `media_scratch_tests` | MEDIA_0/1_SCRATCH reset and storage, declared in the trace |
 | `display_tests`, `crtc_reset_tests` | Extended CRTC, pitch, offset, palette, cursor, scanout; CRTC1 with its timing at reset, held at CRTC_V_DISP |
 | `load_detect_tests`, `dpms_wake_tests`, `redraw_tests`, `disp_pwr_man_tests`, `vstat_mode_tests`, `stereo_tests`, `dac_pdwn_vga_tests` | The DAC's comparators under forced data, by channel; CRT_SENSE; the DPMS wake; DISP_PWR_MAN; a redraw at an offset taken and a display register written; the offset's retrace point; stereo; DAC_PDWN in VGA modes |
 | `vga_port_tests`, `vga_start_tests`, `vga_page_tests`, `vga_dac_tests`, `vga_dac_gate_tests`, `palette_index_tests`, `dac_output_tests`, `dac_crc_tests`, `blank_screen_tests`, `display_fifo_tests` | The VGA ports against the extended registers; the VGA start address; the VGA window's pages; the VGA DAC's width and DAC_VGA_ADR_EN; the palette's one index; forced DAC data and gun power-downs on screen; the DAC CRC; BLANK_SCREEN1; GRPH_BUFFER_CNTL |
