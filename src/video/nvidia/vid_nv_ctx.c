@@ -177,6 +177,18 @@ nv_ctx_clip_3d(const nv_t *d, int32_t clip[4])
     clip[3] = ctx->clip_max[0][1];
 }
 
+/* A bitmap word as PGRAPH takes it from an object of `subchannel` (envytools' pgraph_expand_mono): under the object's
+   bitmap format 1 (CGA6, word 1 bits 1:0) each byte's bits reversed into the LE order, else as sent. */
+uint32_t
+nv_ctx_mono_word(nv_t *d, unsigned subchannel, uint32_t word)
+{
+    if ((nv_pgraph_object(d, subchannel)[1] & 3) != 1)
+        return word;
+    word = ((word & 0x55555555u) << 1) | ((word >> 1) & 0x55555555u);
+    word = ((word & 0x33333333u) << 2) | ((word >> 2) & 0x33333333u);
+    return ((word & 0x0f0f0f0fu) << 4) | ((word >> 4) & 0x0f0f0f0fu);
+}
+
 /* BITMAP_COLOR_0 (400600h): the clear bits' colour of the GDI's opaque bitmaps. Setting it sets VALID bit 17
    (envytools' MthdBitmapColor0 and BitmapColor0Register). */
 uint32_t
@@ -547,13 +559,7 @@ nv_ctx_pattern_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned
         case NV3_PATTERN_BITMAP_1: {
             const unsigned which = (method - NV3_PATTERN_BITMAP_0) >> 2;
             const uint32_t bit_order = nv_pgraph_object(d, subchannel)[1] & 3;
-            if (bit_order == 1) {
-                // CGA6 order: each byte's bits reversed (envytools' pgraph_expand_mono)
-                data = ((data & 0x55555555u) << 1) | ((data >> 1) & 0x55555555u);
-                data = ((data & 0x33333333u) << 2) | ((data >> 2) & 0x33333333u);
-                data = ((data & 0x0f0f0f0fu) << 4) | ((data >> 4) & 0x0f0f0f0fu);
-            }
-            ctx->pattern.bitmap[which] = data;
+            ctx->pattern.bitmap[which] = nv_ctx_mono_word(d, subchannel, data);
             if (cls->id == NV1_PATTERN_CLASS) {
                 if (bit_order != 1 && bit_order != 2)
                     nv_pgraph_state_error(d);

@@ -86,7 +86,7 @@ nv4_graph_gdi_mono(nv_t *d, const nv_class_t *cls, unsigned subchannel, uint32_t
                    unsigned first, unsigned last)
 {
     nv_gdi_state_t *gdi = &d->graph.gdi;
-    nv_xy_set_data(d, cls, 0, data, NV_XY_DATA_DRAWS | NV_XY_DATA_BITMAP);
+    nv_xy_set_data(d, cls, 0, nv_ctx_mono_word(d, subchannel, data), NV_XY_DATA_DRAWS | NV_XY_DATA_BITMAP);
     // The class's state cannot change while it holds words: anything else settles them first.
     if (gdi->held_words) {
         nv_gdi_hold(d, data);

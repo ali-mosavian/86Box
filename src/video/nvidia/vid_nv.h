@@ -1369,6 +1369,7 @@ void                    nv_ctx_clip_3d(const nv_t *d, int32_t clip[4]);
 void                    nv_ctx_set_clip(nv_t *d, const nv_class_t *cls, unsigned which, unsigned corner, uint32_t data);
 void                    nv_ctx_set_clip_size(nv_t *d, const nv_class_t *cls, uint32_t data);
 void                    nv_ctx_set_clip_axis(nv_t *d, const nv_class_t *cls, unsigned which, unsigned axis, uint32_t data);
+uint32_t                nv_ctx_mono_word(nv_t *d, unsigned subchannel, uint32_t word);
 uint32_t                nv_ctx_bitmap_color0(const nv_t *d);
 void                    nv_ctx_set_bitmap_color0(nv_t *d, uint32_t color);
 void                    nv_ctx_bitmap_color0_method(nv_t *d, const nv_class_t *cls, unsigned subchannel, uint32_t data);

@@ -3095,6 +3095,29 @@ test_2d_xy_data_words(void)
     nv3_rig_destroy(r);
 }
 
+/* A bitmap's data word reaches MISC32_0 (40050Ch) as envytools' pgraph_expand_mono gives it (MthdBitmapData): under
+   the object's bitmap format 1 (CGA6, word 1 bits 1:0) each byte's bits reversed, under 2 (LE) as sent; 4Bh's
+   words too. Before, MISC32_0 took the word as sent. */
+static void
+test_2d_bitmap_data_word(void)
+{
+    static const struct {
+        uint32_t cls, format, method, expected;
+    } cases[] = {
+        { 0x0101804a, 0x0e01, 0x800, 0x010380c0 },
+        { 0x0101804a, 0x0e02, 0x800, 0x80c00103 },
+        { 0x0101804a, 0x0e01, 0xc00, 0x010380c0 },
+        { 0x0101804b, 0x0e01, 0xc00, 0x010380c0 },
+    };
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        nv3_rig_t *r = nv4_2d_setup(6, cases[i].cls, cases[i].format);
+        nv4_method(r, 1, cases[i].method, 0x80c00103);
+        CHECK(rd(r, 0x40050c) == cases[i].expected, "class %02x format %u at %03x: MISC32_0 %08x",
+              cases[i].cls & 0xff, cases[i].format & 3, cases[i].method, rd(r, 0x40050c));
+        nv3_rig_destroy(r);
+    }
+}
+
 /* The solid-shape forms envytools' hwtest gives classes 5Ch and 5Dh (pgraph_class_solid.cc) beside the 16-bit ones:
    5Ch's CPOLYLINE (600h + 8i the color, 604h + 8i the point it draws to); 5Dh's TRIANGLE32 (320h-334h, X then Y of three
    vertices, 334h draws), its 32-bit mesh (480h + 8i X, 484h + 8i Y, which draws), CTRIANGLE (500h + 10h·i the color,
@@ -7985,6 +8008,7 @@ static const test_t twod_tests[] = {
     { "XY image sizes",        test_2d_xy_image_sizes        },
     { "XY clip statuses",      test_2d_xy_clip_statuses      },
     { "XY data words",         test_2d_xy_data_words         },
+    { "bitmap data word",      test_2d_bitmap_data_word      },
     { "solid shape forms",         test_2d_solid_shape_forms       },
     { "unbound surfaces",          test_2d_unbound_surfaces        },
     { "linear notifier PTE",       test_2d_linear_notifier_pte     },

@@ -382,8 +382,8 @@ nv_xy_set_scaled_size(nv_t *d, const nv_class_t *cls, uint32_t size)
     nv_xy_bump(d, cls);
 }
 
-/* A data word of an image (envytools' MthdIfcData, MthdIifcData and MthdBitmapData): MISC32_`which` takes it, and
-   one that `draws` clears XY_C bit 4, a bitmap's only while XY_C bit 12 is clear and the stretched image's never. */
+/* A data word of an image (envytools' MthdIfcData, MthdIifcData and MthdBitmapData): MISC32_`which` takes it, a
+   bitmap's as nv_ctx_mono_word expands it, and one that `draws` clears XY_C bit 4, a bitmap's only while XY_C bit 12 is clear and the stretched image's never. */
 void
 nv_xy_set_data(nv_t *d, const nv_class_t *cls, unsigned which, uint32_t word, unsigned how)
 {
