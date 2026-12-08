@@ -77,6 +77,10 @@ documents; each fixed gap added a check that failed before its fix.
 | `dp_cntl_tile_tests` | DP_CNTL [4:3] as DST_TILE |
 | `dst_line_tests` | DST_LINE_START, DST_LINE_END and DST_LINE_PATCOUNT: polylines and a dashed line |
 | `overlap_blit_tests` | Overlapping register copies walk in DP_CNTL's directions with no buffer |
+| `packet_overlap_blit_tests` | An overlapping 9Bh copy reads its source as it was before the rect |
+| `gmc_dp_cntl_tests` | A GMC write sets DP_CNTL X_DIR, Y_DIR and POLY_LINE |
+| `brush_origin_tests` | The 9Ah brush origin from GMC [31]'s BRUSH_Y_X, XP's 8 − (origin & 7) |
+| `polyline_tests` | 95h: joints once, no closing segment, LAST_PEL, the 32x1 phase carried |
 | `trans_blit_tests` | The colour compare's sense: function 4 skips the key |
 | `mpeg_tests` | Packet 31h as ATI's DXVA driver sends it: intra and inter macroblocks from 19E4h's base, the pitch from RB3D_COLORPITCH, the authentication port's handshake, scrambled blocks and the key's steps |
 | `threed_reset_tests` | RE_WIDTH_HEIGHT's reset, the RV100's after POST |

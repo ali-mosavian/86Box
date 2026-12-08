@@ -205,8 +205,10 @@ bit 0, as the M6 RRG gives it.
 | 15 | None (DDX BRUSH_NONE); the M6 RRG says solid foreground | — | none | M6 RRG; DDX |
 
 "[BKGD]" is present for the even (background) types only. BRUSH_Y_X sets the pattern origin, added to the screen
-coordinate before the modulo (model; the direction is undocumented). The DDX writes BRUSH_Y_X = pattern y << 8 |
-pattern x for its 8x8 fills (DDX radeon_accelfuncs.c).
+coordinate before the modulo. The DDX writes BRUSH_Y_X = pattern y << 8 | pattern x for its 8x8 fills (DDX
+radeon_accelfuncs.c). ATI's XP 2D driver sends 8 − (origin & 7) in each field, through GMC [31], so the brush's pixel
+(0, 0) lands on GDI's origin only if the field is added; 0808h then acts as 0 (XP 2D sub_1BF50, sub_114B0; test
+`brush_origin_tests`).
 
 ### Host data
 
@@ -324,8 +326,8 @@ DP_GUI_MASTER_CNTL, MMIO 146Ch, W (the model reads it back), reset 0 (M6 RRG pp.
 | [30] | GMC_WR_MSK_DIS | 1 sets DP_WRITE_MASK and CLR_CMP_MSK to FFFFFFFFh | — | M6 RRG p. 2-95 names it; R128 RRG |
 | [31] | GMC_LD_BRUSH_Y_X | A packet carries a BRUSH_Y_X dword after the brush data | — | DDX; R128 SDK |
 
-A GMC write also sets DP_CNTL DST_Y_DIR to 1 (M6 RRG p. 2-116); the model sets DST_X_DIR and POLY_LINE too, as the
-R128 RRG says.
+A GMC write also sets DP_CNTL DST_Y_DIR to 1 (M6 RRG p. 2-116), and DST_X_DIR and POLY_LINE too (R128 RRG pp.
+7-33-7-34), leaving the other bits (test `gmc_dp_cntl_tests`).
 
 | Offset | Register | Acc | Reset | Fields | Source |
 | --- | --- | --- | --- | --- | --- |
@@ -607,8 +609,9 @@ before each run (XP trace).
 | per point | y << 16 \| x |
 
 Consecutive points are joined; there is no closing segment. Each segment leaves out its last pixel unless DP_CNTL
-DST_LAST_PEL is set, so a joint is drawn once; a 32x1 brush's phase carries on from segment to segment (model, R128
-RRG).
+DST_LAST_PEL is set, so a joint is drawn once; a 32x1 brush's phase carries on from segment to segment and is left in
+BRUSH_Y_X [20:16] (R128 RRG p. 7-33; R128 SDK Table F-1; test `polyline_tests`). Catalyst 6.2 and ATI's XP 2D driver
+send it (XP 2D sub_1DD4E).
 
 ### POLYSCANLINES, 98h
 
@@ -663,8 +666,9 @@ it has already written. ati-tests' four overlapping-blit fixtures (a 32x32 box m
 walk pixel for pixel; a copy that reads the whole source first misses two of them by 159 and 160 pixels (model test
 `overlap_blit_tests`). Choose DST_Y_DIR = 1 when the destination is above the source or on the same rows,
 DST_X_DIR = 1 when it is to the left, and write DP_CNTL after the GMC, whose write sets the direction bits to 1.
-Packet blits carry no direction, and Catalyst 6.2 never writes DP_CNTL; how a packet blit orders an overlapping copy
-is an open check. Catalyst 6.2's type-0 packets under 2D work write only SCRATCH_REG5, WAIT_UNTIL and
+Packet blits carry no direction. Catalyst 6.2 never writes DP_CNTL, and ATI's XP 2D driver writes it once, 3, and
+sends every copy as a 9Bh of top-left rects whatever the overlap (XP 2D sub_18CBA, sub_114B0), so a packet copy reads
+its source as memory held it before the rect (test `packet_overlap_blit_tests`). Catalyst 6.2's type-0 packets under 2D work write only SCRATCH_REG5, WAIT_UNTIL and
 RB3D_DSTCACHE_CTLSTAT (Catalyst 6.2 trace).
 
 ### Scissor test
@@ -942,6 +946,10 @@ running ctest):
 | `dst_line_tests` | DST_LINE_START clears the counter; DST_LINE_END draws without its end pixel and moves START; a dashed line from PATCOUNT 1 across two ENDs |
 | `gart_tiled_tests` | A copy into a macro-tiled GART page across a tile edge, and back out of it into video memory |
 | `overlap_blit_tests` | Register-started copies over their own source in each DP_CNTL direction, against ati-tests' fixtures |
+| `packet_overlap_blit_tests` | A 9Bh copy of a box 16 pixels right and down, against the walk, comes out whole |
+| `gmc_dp_cntl_tests` | A GMC write sets DP_CNTL [1:0] and [15] and keeps DST_LAST_PEL |
+| `brush_origin_tests` | A 9Ah with GMC [31]: BRUSH_Y_X = 8 − (origin & 7) puts the brush's pixel (0, 0) on the origin; 0808h acts as 0 |
+| `polyline_tests` | 95h: joints drawn once under XOR, no closing segment, the end only with DST_LAST_PEL, the 32x1 phase carried and left in BRUSH_Y_X |
 | `trans_blit_tests` | Catalyst 6.11's TRANS_BITBLT: function 4 skips the key, 5 draws only the key, under a mask that leaves alpha out |
 | `engine_time_tests` | A 2D paint's engine time: RBBM_STATUS reads 80070140h until it is done |
 | `trace_tests` | `BOX_VIDEO_TRACE` lines, unclaimed registers marked |
@@ -970,7 +978,7 @@ The shared engine also runs under the Rage 128 register harness (`tests/video/ra
 | SMALLTEXT | What 7189's microcode takes from the second header. |
 | Destination position | Whether DST_WIDTH, DST_WIDTH_X and DST_WIDTH_X_INCY advance DST_Y as the RRG text says; ati-tests sees no advance after a host-data or memory blit. |
 | Tiling | The pitch and offset restrictions of tiled surfaces; the layout of tiling 3. |
-| Brushes | The 8x8 mono brush's bit order with GMC [14] set; reserved types 2-5, 8, 9, 11 and 12, and type 14's packet data, on the R100; BRUSH_Y_X width (M6 RRG [2:0] and [10:8]); the origin's direction. |
+| Brushes | The 8x8 mono brush's bit order with GMC [14] set; reserved types 2-5, 8, 9, 11 and 12, and type 14's packet data, on the R100; BRUSH_Y_X width (M6 RRG [2:0] and [10:8]). |
 | Datatypes | Destination datatype 5 and the DDX-only 7 to 15; source datatypes 6 and 7. |
 | Lines | DST_LINE_START and DST_LINE_END's zero-error rule (the DDX sets the X server's zero-line bias to octants 5 to 8 to match the hardware), whether the counter goes on past a line, its reset; whether DST_BRES_* exist on the R100. |
 | Other registers | DST_HEIGHT_WIDTH_8's zero extent, DP_XOP, DEFAULT2_*, BRUSH_SCALE, PD2_DATA; whether DP_SRC_ENDIAN swaps host data. |
@@ -986,8 +994,7 @@ measurement exists:
 - The R100 inherits the Rage 128's DP_CNTL bits [2] Y_MAJOR, [5] LAST_PEL and [15] POLY_LINE; [4:3] are DST_TILE
   (M6 RRG), not the Rage 128's position advance. A GMC write sets X_DIR, Y_DIR and POLY_LINE.
 - A register-started copy walks pixel by pixel in DP_CNTL's directions, each pixel reading what the walk wrote; a
-  copy within the same rows against its direction is not measured. A packet blit reads its source as memory held it
-  before the rect.
+  copy within the same rows against its direction is not measured.
 - The exclusive scissor is the stored edge minus one. Additive AUX rectangles never clip a 2D operation; subtractive
   ones cut with inclusive bounds. The source scissor is stored, not applied.
 - Host data: rows are drawn as they complete; writes with no operation waiting, or past its last row, are ignored. At
@@ -1005,8 +1012,7 @@ measurement exists:
   to the pixel width; reserved functions and CLR_CMP_SRC 3 always draw.
 - The 8x8 mono brush takes bit 0 as its leftmost pixel with GMC [14] set as well as clear.
 - Brush types 2-5, 8, 9, 11 and 12 follow the R128 SDK; type 14 is solid, its packet data one foreground dword as the
-  R5xx document gives it (a later generation). The brush origin is added to the screen coordinate. BRUSH_Y_X is read
-  as x [4:0], y [12:8], line start [20:16].
+  R5xx document gives it (a later generation). BRUSH_Y_X is read as x [4:0], y [12:8], line start [20:16].
 - Datatype 5 draws 3-byte pixels; 7, 8, 11, 12, 14 and 15 take the DDX's formats; 0, 1, 2, 9, 10 and 13 draw as CI8.
 - Tiling 3 is drawn as macro tiled. A surface outside video memory, tiled or not, is copied in through the MC and
   written back.

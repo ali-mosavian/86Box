@@ -5377,6 +5377,143 @@ brush_8x8_order_tests(void)
     }
 }
 
+/* A DP_GUI_MASTER_CNTL write sets DP_CNTL DST_X_DIR [0], DST_Y_DIR [1]
+   and POLY_LINE [15] and leaves its other bits (M6 RRG: DP_CNTL, p.
+   2-116, DST_Y_DIR; RAGE 128 VR/GL RRG: DP_CNTL, pp. 7-33-7-34, all
+   three). Catalyst 6.2's packets rely on it: it never writes DP_CNTL. */
+static void
+gmc_dp_cntl_tests(void)
+{
+    open_decoded(NULL);
+    wr(0x16c0, 0x20); /* DST_LAST_PEL only */
+    CHECK(rd(0x16c0) == 0x20);
+    wr(0x146c, GMC_FILL);
+    CHECK(rd(0x16c0) == 0x8023);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* A 9Bh BITBLT_MULTI carries no direction: ATI's XP 2D driver (6.13.3276
+   ati2dvag, sub_18CBA and sub_114B0) writes DP_CNTL 3 once and sends
+   every copy as top-left rects whatever its overlap, so a packet copy
+   reads its source as memory held it before the rect. A 32x32 box moved
+   16 pixels right and down, against the walk, comes out whole. 8 bpp,
+   linear, 1024 bytes a line. */
+static void
+packet_overlap_blit_tests(void)
+{
+    const uint32_t copy[] = { 0xc0059b00, GMC_COPY, LINEAR, LINEAR, OVL_Y, (16u << 16) | (OVL_Y + 16),
+                              (32u << 16) | 32 };
+    static uint8_t want[48][48];
+    int            ok = 1;
+
+    open_decoded(NULL);
+    harness_ram_alloc();
+    cp_setup();
+    wr(0x16e8, 0x1fff1fff);
+    wr(0x16c0, 3);
+    memset(want, 0, sizeof(want));
+    for (int y = 0; y < 32; y++)
+        for (int x = 0; x < 32; x++)
+            want[y][x] = (uint8_t) (x * 7 + y * 13 + 1);
+    for (int y = 0; y < 48; y++)
+        memcpy(&dev->svga.vram[(OVL_Y + y) * 1024], want[y], 48);
+    for (int y = 31; y >= 0; y--)
+        for (int x = 31; x >= 0; x--)
+            want[16 + y][16 + x] = want[y][x];
+    wr(RADEON_CP_CSQ_CNTL, CP_ON);
+    ring_end = 0;
+    cp_put(sizeof(copy) / 4, copy);
+    CHECK(rd(RADEON_CP_RB_RPTR) == ring_end);
+    gfx3d_guard_synchronize(dev->lane.guard);
+    for (int y = 0; y < 48; y++)
+        ok &= !memcmp(&dev->svga.vram[(OVL_Y + y) * 1024], want[y], 48);
+    CHECK(ok);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* A 9Ah PAINT_MULTI with GMC_LD_BRUSH_Y_X [31] loads BRUSH_Y_X from the
+   dword after the brush data, and its x [4:0] and y [12:8] are added to
+   the screen position before the mod 8. ATI's XP 2D driver (6.13.3276
+   ati2dvag, sub_1BF50 and sub_114B0) sends 8 - (origin & 7) in each,
+   which puts the brush's pixel (0, 0) on GDI's origin; for origin (0, 0)
+   that is 0808h, which acts as 0. The brush is a diagonal, row r holding
+   pixel r; a 16x16 fill, 8 bpp, linear, 1024 bytes a line. */
+static void
+brush_origin_tests(void)
+{
+    static const int org[2][2] = {
+        { 3, 5 },
+        { 0, 0 }
+    };
+
+    for (unsigned c = 0; c < 2; c++) {
+        const uint32_t yx      = (uint32_t) (8 - org[c][0]) | ((uint32_t) (8 - org[c][1]) << 8);
+        const uint32_t paint[] = { 0x00000000 | (0x16e0 >> 2), LINEAR, 0x00000000 | (0x16e8 >> 2), 0x1fff1fff,
+                                   0xc0079a00, (GMC_FILL & ~0xf0u) | 0x80000000u, 0x11, 0x5a, 0x08040201,
+                                   0x80402010, yx, 0, (16u << 16) | 16 };
+        int            ok      = 1;
+
+        open_decoded(NULL);
+        harness_ram_alloc();
+        cp_setup();
+        wr(RADEON_CP_CSQ_CNTL, CP_ON);
+        ring_end = 0;
+        memset(dev->svga.vram, 0, 16 * 1024);
+        cp_put(sizeof(paint) / 4, paint);
+        CHECK(rd(RADEON_CP_RB_RPTR) == ring_end);
+        gfx3d_guard_synchronize(dev->lane.guard);
+        for (int y = 0; y < 16; y++)
+            for (int x = 0; x < 16; x++)
+                ok &= dev->svga.vram[y * 1024 + x] == ((((x - org[c][0]) & 7) == ((y - org[c][1]) & 7)) ? 0x5a : 0x11);
+        CHECK(ok && rd(0x1474) == yx);
+        ati_radeon7000_pci_device.close(dev);
+    }
+}
+
+/* 95h POLYLINE joins each point to the next, with no closing segment.
+   DP_CNTL DST_LAST_PEL 0 leaves each segment's last pixel out, so a
+   joint is drawn once, by the segment it starts, and the end not at all;
+   1 draws the end (RAGE 128 VR/GL RRG: DP_CNTL, p. 7-33). Catalyst 6.2
+   and ATI's XP 2D driver (6.13.3276 ati2dvag, sub_1DD4E) send it. Under
+   XOR a joint drawn twice would vanish. With the GMC's POLY_LINE the
+   32x1 pattern's pointer runs on from segment to segment and is left in
+   BRUSH_Y_X [20:16] (SDK: Table F-1, p. F-16). 8 bpp, linear, 1024
+   bytes a line. */
+static void
+polyline_tests(void)
+{
+    const uint32_t patinv = (GMC_FILL & ~0x00ff0000u) | 0x005a0000u;  /* PATINVERT */
+    const uint32_t dash   = (GMC_FILL & ~0xf0u) | 0x70 | 0x80000000u; /* brush 7, BRUSH_Y_X given */
+    const uint32_t pkt[]  = { 0x00000000 | (0x16e0 >> 2), LINEAR, 0x00000000 | (0x16e8 >> 2), 0x1fff1fff,
+                              0xc0049500, patinv, 0x5a, yx(2, 2), yx(10, 2), yx(10, 8),
+                              0x00000000 | (0x16c0 >> 2), 0x23,
+                              0xc0039500, GMC_FILL, 0x5a, yx(2, 12), yx(10, 12),
+                              0x00000000 | (0x16c0 >> 2), 0x03,
+                              0xc0079500, dash, 0x5a, 0x00ff00ff, 0, yx(0, 20), yx(8, 20), yx(16, 20), yx(16, 26) };
+    int            ok     = 1;
+
+    open_decoded(NULL);
+    harness_ram_alloc();
+    cp_setup();
+    wr(RADEON_CP_CSQ_CNTL, CP_ON);
+    ring_end = 0;
+    memset(dev->svga.vram, 0, 32 * 1024);
+    cp_put(sizeof(pkt) / 4, pkt);
+    CHECK(rd(RADEON_CP_RB_RPTR) == ring_end);
+    gfx3d_guard_synchronize(dev->lane.guard);
+    for (int y = 0; y < 28; y++)
+        for (int x = 0; x < 20; x++) {
+            int on = ((y == 2) && (x >= 2) && (x < 10)) || ((x == 10) && (y >= 2) && (y < 8))
+                || ((y == 12) && (x >= 2) && (x <= 10))
+                || ((y == 20) && (x < 8)) || ((x == 16) && (y >= 20) && (y < 26));
+
+            ok &= dev->svga.vram[y * 1024 + x] == (on ? 0x5a : 0);
+        }
+    CHECK(ok);
+    CHECK(rd(0x1474) == (22u << 16));
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* RB2D_DSTCACHE_MODE (3428h) reads 300h after POST on an RV100
    (radeontool dump, Launchpad bug 272991; the video BIOS does not write
    it, so it is the reset value) and keeps the 0 radeonfb writes. */
@@ -9276,6 +9413,10 @@ main(void)
     dp_cntl_tile_tests();
     brush_14_tests();
     brush_8x8_order_tests();
+    gmc_dp_cntl_tests();
+    packet_overlap_blit_tests();
+    brush_origin_tests();
+    polyline_tests();
     dstcache_mode_tests();
     dstcache_ctlstat_tests();
     threed_cache_ctlstat_tests();
