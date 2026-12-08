@@ -2056,8 +2056,9 @@ static int overlay_kick(nvc *n, u32 format, u32 ms, const char *what)
 
 /* One overlay stop and the client gets the overlay back: videoStopOverlay_NV10 sets PvideoStopActive when a buffer is
    in use and writes STOP; videoServiceEvent_NV10 clears it on the PVIDEO interrupt that follows. Buffer 0 is a 32x16
-   YUY2 image at (24,24); the luminance and chrominance words are the 1.0 defaults (nouveau). Kicking without a valid
-   overlay DMA (19Ch) would leave the RM a null pointer, so a refused 19Ch ends the case. */
+   YUY2 image at (24,24); the luminance and chrominance words are the 1.0 defaults (nouveau). GET_OFFSET (2FCh) first
+   checks that the RM took the notifier. A 19Ch the RM refuses (a DMA outside the frame buffer) would leave the kick a
+   null overlay DMA; the test VRAM DMA is in the frame buffer. */
 static void case_overlay_stop_once(nvc *n)
 {
     static const u32 mthd[9] = { 0x454, 0x458, 0x460, 0x464, 0x468, 0x46C, 0x470, 0x474, 0x478 };
@@ -2072,6 +2073,12 @@ static void case_overlay_stop_once(nvc *n)
         nvc_case_skip(n, "class refused");
         return;
     }
+    /* class07AGetOffset fills notifier 0 only when 180h took the DMA: no notifier here means none will come */
+    if (sw_step(n, 0x2FC, 0)) {
+        nvc_case_end(n, 0);
+        nvc_object_free(n, 0x7A);
+        return;
+    }
     data[0] = 0x00001000u; /* LUMINANCE */
     data[1] = 0x00001000u; /* CHROMINANCE */
     data[2] = img;          /* OFFSET */
@@ -2081,13 +2088,18 @@ static void case_overlay_stop_once(nvc *n)
     data[6] = 0x100000;       /* DT_DY */
     data[7] = 24u << 16 | 24; /* POINT_OUT */
     data[8] = 16u << 16 | 32; /* SIZE_OUT */
-    if (!sw_step(n, 0x19C, n->vram.handle)) {
+    /* XP 6.50's RM takes an armed 19Ch and writes no notifier, so 19Ch goes unarmed and 2FCh after it confirms the
+       RM got that far */
+    nvc_m(n, OBJ, 0x19C, n->vram.handle);
+    if (!sw_step(n, 0x2FC, 0)) {
         for (i = 0; i < 9 && !n->case_methods; i++)
             sw_step(n, mthd[i], data[i]);
+        /* the stop's notifier may wait for the PVIDEO interrupt that ends it, so the kick after it goes either way */
         if (!n->case_methods && !overlay_kick(n, format, 0, "kick")
-            && !overlay_kick(n, format, 1000, "kick again once the buffer is shown")
-            && !sw_step(n, 0x120, 0))
+            && !overlay_kick(n, format, 1000, "kick again once the buffer is shown")) {
+            sw_step(n, 0x120, 0);
             overlay_kick(n, format, 1000, "kick after one stop");
+        }
         sw_method(n, 0x120, 0);
     }
     nvc_case_end(n, 0);
@@ -2188,10 +2200,10 @@ static void s_dvd_drv(nvc *n, int phase)
 }
 static void s_text(nvc *n, int phase)
 {
+    /* phase 0: phase 1 runs the 1Eh suite first, whose 58h keeps 62h out of the channel */
     if (phase == 0) {
         case_text(n, NVC_S_R5G6B5, 0);
         case_text(n, NVC_S_X8R8G8B8, 0);
-    } else {
         case_text(n, NVC_S_R5G6B5, 1);
     }
 }
@@ -2201,10 +2213,10 @@ static void s_beta12(nvc *n, int phase)
     unsigned         i;
     if (phase != 1)
         return;
+    /* 1Eh only: its NV1 surface (58h) and 5Eh's 62h do not share a channel (the RM refuses the second with 6) */
     for (i = 0; i < 2; i++) {
         case_rect_beta(n, 0x1E, NVC_S_X1R5G5B5, betas[i]);
         case_rect_beta(n, 0x1E, NVC_S_X8R8G8B8, betas[i]);
-        case_rect_beta(n, 0x5E, NVC_S_X8R8G8B8, betas[i]);
     }
 }
 static void s_67_notify(nvc *n, int phase)
