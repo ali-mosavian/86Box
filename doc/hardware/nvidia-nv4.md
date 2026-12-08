@@ -275,6 +275,30 @@ PGRAPH takes its methods into 54h's state, for both textures (envytools'
   nvclass `48-flat` case stopped its channel on every TNT and GeForce 256
   driver.
 
+Open hardware checks for the legacy fields. Searched: envytools' rnndb
+`graph/nv4_3d.xml` (names only), `pgraph_class_d3d56.cc` (value checks, no
+drawing) and `pgraph_class_emu_d3d56.cc` (what NV10 makes of each word),
+and what 3.68's DX5 state (`sub_B00DC170`) and XP 29.57's
+`nvSetDX6TextureState` send. None shows how the TNT draws these,
+so the guest cases (`tnt-matrix` suite) compare what every reading agrees
+on and log the rest:
+
+- Center origins (FORMAT bits 5:4 and 7:6 = 1): how far the texel grid
+  moves. 3.68 sends center unless its texel origin flag is set. The model
+  takes every texture as cornered.
+- Address mode 4 (border): what the TNT takes outside the map; the classes
+  have no border color. NV10 translates it to clamp, and so does the model.
+  No driver sends it.
+- MIPMAP_DITHER (FILTER bit 15): the pattern that picks one of two levels.
+  3.68 sends it; NV10 drops it; the model blends the levels.
+- Kernel sizes (FILTER bits 14:0) and the anisotropic bits 27 and 31. 3.68
+  sends `1F1Fh` with both bits for anisotropic filtering; NV10 drops them;
+  the model filters bilinear.
+- `55h` argument 7 (TEXTURELOD) in stage 0: what it reads. No driver sends
+  it; NV10 reads zero (and refuses it in `95h`); so does the model.
+- BLEND MASK_BIT 1: rnndb names it LSB, but every driver sends MSB. The
+  model tests the MSB either way: gfx3d's combiner mux has no LSB select.
+
 ## Driver behaviour
 
 Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.md).

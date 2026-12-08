@@ -148,3 +148,11 @@ object as on NV10. What else differs from NV10:
 - The 58h-5Bh rule is as on NV4 on every RM, 5.32 included. 71.84, 71.89 and the Linux RM refuse 36h, 66h and 76h.
   71.89 restarts the guest on 82h, 85h and 87h; the Linux RM refuses them.
 - The emulator raises ILLEGAL on 48h's methods as on NV10; 5.32 then freezes the guest.
+
+## TNT matrix
+
+The `tnt-matrix` suite (`nvclass_3d.c`, the `tm_` cases) sends the legacy fields of 54h/55h (94h/95h on NV10 and
+NV15, and 95h on 53h too) one at a time: texture formats, address modes, filters, texture functions, specular, fog,
+blend factors, alpha, depth, dither, origins, the W buffer and the 3D surface clip and formats. Where the TNT's
+reading is an open hardware check, a case compares what every reading agrees on and logs the rest as `INFO`.
+`tnt-errors` runs last: 95h's argument 7, which NV10 refuses as a data error, and 48h's patch slot.
