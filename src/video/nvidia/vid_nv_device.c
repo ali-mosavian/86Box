@@ -657,6 +657,8 @@ nv_device_power_on(nv_t *d)
     d->strap = chip->strap;
     d->fb_boot = chip->pfb_boot;
     d->fb_config[0] = chip->pfb_config_reset;
+    // CR1F's power-on state is not documented: the model starts unlocked. SR06 starts locked.
+    d->crtc_unlocked = chip->crtc_lock == NV_CRTC_LOCK_CR1F ? 3 : 0;
     for (unsigned i = 0; i < 4; i++)
         d->pll[i] = chip->pll_reset[i];
     if (chip->fifo_dma_ctl_valid)

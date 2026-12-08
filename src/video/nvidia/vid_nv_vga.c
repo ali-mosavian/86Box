@@ -408,7 +408,7 @@ nv_vga_crtc_write(svga_t *s, uint8_t value)
 }
 
 /* The scan line on CR34-35, the attribute controller's flip-flop on CR24 bit 7 and its index on CR26 (envytools
-   nv_vga.xml AR_STATE and ARX), and without DDC CR3E reading back the lines CR3F drives. */
+   nv_vga.xml AR_STATE and ARX), CR1F's lock state, and without DDC CR3E reading back the lines CR3F drives. */
 static int
 nv_vga_extended_in(nv_t *d, uint8_t index, uint8_t *value)
 {
@@ -423,11 +423,26 @@ nv_vga_extended_in(nv_t *d, uint8_t index, uint8_t *value)
         *value = index == 0x34 ? (uint8_t) s->displine : (uint8_t) ((s->displine >> 8) & 7);
         return 1;
     }
+    if (d->chip->crtc_lock == NV_CRTC_LOCK_CR1F && index == 0x1f) {
+        *value = (uint8_t) d->crtc_unlocked;
+        return 1;
+    }
     if (!d->chip->ddc && index == 0x3e) {
         *value = (uint8_t) ((((s->crtc[0x3f] >> 4) & 1) << 3) | (((s->crtc[0x3f] >> 5) & 1) << 2));
         return 1;
     }
     return 0;
+}
+
+/* Whether the extended CRTC registers take writes: SR06 or CR1F unlocked for writing, or no lock. */
+static int
+nv_vga_extended_writable(const nv_t *d)
+{
+    switch (d->chip->crtc_lock) {
+        case NV_CRTC_LOCK_SR06: return d->crtc_unlocked;
+        case NV_CRTC_LOCK_CR1F: return d->crtc_unlocked == 3;
+        default: return 1;
+    }
 }
 
 uint8_t
@@ -436,20 +451,20 @@ nv_vga_in(uint16_t port, void *priv)
     nv_t *d = priv;
     svga_t *s = &d->svga;
     if (port >= 0x3d0 && port <= 0x3d3)
-        return d->chip->crtc_lock && !d->crtc_unlocked ? 0xff : d->chip->rma_in(d, port);
+        return d->chip->crtc_lock == NV_CRTC_LOCK_SR06 && !d->crtc_unlocked ? 0xff : d->chip->rma_in(d, port);
     if ((port & 0xfff0) == 0x3b0 || (port & 0xfff0) == 0x3d0) {
         if (((port & 0xfff0) == 0x3d0) != !!(s->miscout & 1))
             return 0xff;
         if (!(s->miscout & 1))
             port ^= 0x60;
     }
-    if (port == 0x3c5 && d->chip->crtc_lock && s->seqaddr == 6)
+    if (port == 0x3c5 && d->chip->crtc_lock == NV_CRTC_LOCK_SR06 && s->seqaddr == 6)
         return d->crtc_unlocked ? 1 : 0;
     if (port == 0x3d4)
         return s->crtcreg;
     if (port == 0x3d5) {
         uint8_t value;
-        if (s->crtcreg >= 0x19 && d->chip->crtc_lock && !d->crtc_unlocked)
+        if (s->crtcreg >= 0x19 && d->chip->crtc_lock == NV_CRTC_LOCK_SR06 && !d->crtc_unlocked)
             return 0;
         if (s->crtcreg >= 0x19 && nv_vga_extended_in(d, s->crtcreg, &value))
             return value;
@@ -475,7 +490,7 @@ nv_vga_out(uint16_t port, uint8_t value, void *priv)
     else if (d->trace)
         pclog("NV VGA OUT %04x %02x CR=%02x SR=%02x\n", port, value, s->crtcreg, s->seqaddr);
     if (port >= 0x3d0 && port <= 0x3d3) {
-        if (!d->chip->crtc_lock || d->crtc_unlocked)
+        if (d->chip->crtc_lock != NV_CRTC_LOCK_SR06 || d->crtc_unlocked)
             d->chip->rma_out(d, port, value);
         return;
     }
@@ -485,12 +500,16 @@ nv_vga_out(uint16_t port, uint8_t value, void *priv)
         if (!(s->miscout & 1))
             port ^= 0x60;
     }
-    if (port == 0x3c5 && d->chip->crtc_lock && s->seqaddr == 6)
+    if (port == 0x3c5 && d->chip->crtc_lock == NV_CRTC_LOCK_SR06 && s->seqaddr == 6)
         d->crtc_unlocked = value == 0x57;
     else if (port == 0x3d4)
         s->crtcreg = value;
     else if (port == 0x3d5) {
-        if (s->crtcreg >= 0x19 && d->chip->crtc_lock && !d->crtc_unlocked)
+        if (s->crtcreg == 0x1f && d->chip->crtc_lock == NV_CRTC_LOCK_CR1F) {
+            d->crtc_unlocked = value == 0x57 ? 3 : value == 0x75 ? 1 : 0;
+            return;
+        }
+        if (s->crtcreg >= 0x19 && !nv_vga_extended_writable(d))
             return;
         if (s->crtcreg < 0x19) {
             nv_vga_crtc_write(s, value);

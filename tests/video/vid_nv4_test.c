@@ -6830,6 +6830,34 @@ test_display_half_dot_clock(void)
     nv3_rig_destroy(r);
 }
 
+/* CR1F locks the extended CRTC registers (CR19 and up): 57h unlocks them, 75h unlocks reads only and any other value
+   locks them; it reads 3, 1 and 0 (envytools nv_vga.xml; 45.23's ReadCRTCLock_NV04 decodes those three and writes
+   the result back to restore the lock). Before, CR1F locked nothing and read back the last value written. */
+static void
+test_display_crtc_lock(void)
+{
+    nv3_rig_t *r = tnt_rig();
+
+    CHECK(crtc_read(r, 0x1f) == 3, "CR1F at power-on %02x", crtc_read(r, 0x1f));
+    crtc_write(r, 0x2b, 0x01);
+    crtc_write(r, 0x1f, 0x75);
+    CHECK(crtc_read(r, 0x1f) == 1, "CR1F after 75h %02x", crtc_read(r, 0x1f));
+    crtc_write(r, 0x2b, 0x02);
+    CHECK(crtc_read(r, 0x2b) == 0x01, "CR2B took a write unlocked for reads only: %02x", crtc_read(r, 0x2b));
+    crtc_write(r, 0x1f, 0x99);
+    CHECK(crtc_read(r, 0x1f) == 0, "CR1F after 99h %02x", crtc_read(r, 0x1f));
+    crtc_write(r, 0x2b, 0x03);
+    crtc_write(r, 0x1f, 0x57);
+    CHECK(crtc_read(r, 0x1f) == 3 && crtc_read(r, 0x2b) == 0x01, "CR1F after 57h %02x, CR2B %02x",
+          crtc_read(r, 0x1f), crtc_read(r, 0x2b));
+    crtc_write(r, 0x01, 0x4f); /* CR00-CR18 ignore the lock */
+    crtc_write(r, 0x1f, 0x99);
+    crtc_write(r, 0x01, 0x63);
+    CHECK(crtc_read(r, 0x01) == 0x63, "CR01 under the lock %02x", crtc_read(r, 0x01));
+    crtc_write(r, 0x1f, 0x57);
+    nv3_rig_destroy(r);
+}
+
 /* 680514h's lock bits: after a VPLL write with a smaller P, NVIDIA's mode set waits for bit 31 to read set twice
    running, up to 100 reads (29.57's nvHalDacProgramPClk_NV04 and _NV10); the NV10 routines also wait for bit 30
    after MPLL and bit 29 after NVPLL. Read as 0, each wait ran out: three runs of 100 reads in a Linux 71.86 mode
@@ -7033,6 +7061,7 @@ static const test_t display_tests[] = {
     { "VGA depth", test_display_vga_depth },
     { "half dot clock",   test_display_half_dot_clock   },
     { "PLL lock",         test_display_pll_lock         },
+    { "CRTC lock",        test_display_crtc_lock        },
     { "overlay",          test_display_overlay          },
     { "overlay filters",  test_display_overlay_filters  },
     { NULL,               NULL                          }

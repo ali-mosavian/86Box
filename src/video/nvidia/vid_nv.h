@@ -301,6 +301,15 @@ typedef struct {
 extern const nv_graph_saved_t nv4_graph_saved[];  /* the TNT and TNT2 */
 extern const nv_graph_saved_t nv10_graph_saved[]; /* the NV10 family */
 
+/* What locks the extended CRTC registers (CR19 and up). */
+enum {
+    NV_CRTC_LOCK_NONE,
+    NV_CRTC_LOCK_SR06, /* NV3: SR06 57h unlocks them; locked, the CRs read 0 and ports 3D0h-3D3h read FFh and ignore
+                          writes */
+    NV_CRTC_LOCK_CR1F  /* NV4 on: CR1F 57h unlocks them, 75h for reads only, other values lock them against writes;
+                          CR1F reads 3, 1 and 0 (envytools nv_vga.xml; 45.23's ReadCRTCLock_NV04) */
+};
+
 /* What one chip is and supports; vid_nv3.c, vid_nv4.c, vid_nv5.c, vid_nv10.c
    and vid_nv15.c define them. */
 typedef struct nv_chip_t {
@@ -360,8 +369,7 @@ typedef struct nv_chip_t {
     uint8_t  pfb_scramble;                /* PFB_SCRAMBLE (100400h-10041Ch) is write-only */
 
     /* Display */
-    uint8_t  crtc_lock;               /* SR06 locks CR19 and up and the RMA ports: 57h unlocks them; locked, the CRs
-                                         read 0 and ports 3D0h-3D3h read FFh and ignore writes */
+    uint8_t  crtc_lock;               /* NV_CRTC_LOCK_* */
     uint8_t  crtc_timing_extensions;  /* CR19, CR25 and CR2D extend the start address, offset and timings */
     uint8_t  crtc_scanline;           /* CR34-35 read the scan line */
     uint8_t  ddc;                     /* DDC on CR3E-3F; without, CR3E reads back the lines CR3F drives */
@@ -857,7 +865,7 @@ typedef struct nv_t {
     uint32_t pmedia[0x400];       /* PMEDIA, 200000h-200FFFh */
     uint32_t pfb[0x400];          /* PFB, 100000h-100FFFh: the registers without behaviour of their own */
     uint32_t pmc_soft_intr;       /* PMC_INTR_0 bit 31 */
-    int      crtc_unlocked;       /* SR06 */
+    int      crtc_unlocked;       /* SR06: 1 unlocked; CR1F: what it reads, 3 unlocked */
     uint8_t  ar13;                /* AR13 as written: VGA scanout pans by it, extended scanout does not */
     uint32_t pramdac_video_intr, pramdac_video_intr_enable;
     uint32_t scanout_bandwidth;   /* the bytes a second scanout reads */

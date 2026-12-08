@@ -1224,9 +1224,12 @@ The emulator makes these choices where no NV15 measurement exists:
   the frame's vertical timings, the odd field a row on. `CR41` is stored
   but not applied; no NVIDIA driver traced writes it.
   `CR28` sets the depth.
-- `CR1F` does not lock anything and reads back the last value written,
-  not the 0, 1 or 3 that NVIDIA's drivers decode ([Lock](#lock)); they
-  pass other values through, so they still work.
+- `CR1F` locks `CR19` and up against writes unless it was last written
+  `57h`, and reads 3 after `57h`, 1 after `75h` and 0 after anything else
+  ([Lock](#lock)). Reads are not locked: what a locked read returns is not
+  documented. The power-on state is not documented either; the model
+  starts unlocked. Before, `CR1F` locked nothing and read back the last
+  value written (`greg-vga-cr1f-lock`).
   `CR1B`, `CR1C`, `CR20`, `CR21`, `CR27`, `CR2B`, `CR2C` and `CR3A`–`CR3C`
   are plain storage: all 8 bits read back. `CR24` bit 7 reads the attribute
   flip-flop and `CR26` the attribute index with PAS (envytools); `CR24`'s

@@ -129,7 +129,7 @@ static const uint32_t nv3_trace_registers[] = {
     .pfb_wr_prot           = 0,                           \
     .pfb_boot_writable     = 1,                           \
                                                           \
-    .crtc_lock              = 1,                          \
+    .crtc_lock              = NV_CRTC_LOCK_SR06,          \
     .vga_ramin_window       = 0,                          \
     .crtc_timing_extensions = 1,                          \
     .crtc_scanline          = 1,                          \

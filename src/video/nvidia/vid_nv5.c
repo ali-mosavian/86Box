@@ -76,7 +76,7 @@ const nv_chip_t nv5_chip = {
     .pfb_scramble          = 1,
 
     /* Display */
-    .crtc_lock              = 0,
+    .crtc_lock              = NV_CRTC_LOCK_CR1F,
     .vga_ramin_window       = 1,
     .crtc_attribute_state   = 1,
     .crtc_timing_extensions = 1,
