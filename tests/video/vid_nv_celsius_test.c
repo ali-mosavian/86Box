@@ -1156,6 +1156,54 @@ test_polygon_outline(void)
     free(d);
 }
 
+/* TEX_ENABLE MIN_LOD (29:26; D3DSAMP_MAXMIPLEVEL, GL_TEXTURE_MIN_LOD): no level below it is sampled. The texture
+   starts at that level, one 1x1 green level 1 here, and a magnified draw samples it rather than the red level 0. */
+static void
+test_min_lod(void)
+{
+    static const uint16_t texels[] = { 0xf800, 0xf800, 0xf800, 0xf800, 0x07e0 };
+    for (unsigned min_lod = 0; min_lod < 3; min_lod += 2) {
+        static uint8_t vram[8192];
+        const gfx3d_memory_t memory = { vram, sizeof(vram) };
+        nv10_celsius_raster_t raster;
+        nv10_celsius_draw_t draw;
+        memset(vram, 0, sizeof(vram));
+        memcpy(&vram[2048], texels, sizeof(texels));
+        memset(&raster, 0, sizeof(raster));
+        raster.color_mask = 0x00010101;
+        raster.texture[0].format = (5u << 7) | (2u << 12) | (1u << 16) | (1u << 20) | (1u << 24) | (1u << 28);
+        raster.texture[0].control_a = (1u << 30) | (min_lod << 26) | (15u << 14);
+        raster.texture[0].filter = (3u << 24) | (1u << 28);
+        raster.combiner.enabled = 1;
+        raster.combiner.final[0] = 8; /* D = texture 0 */
+        const int drawable = nv10_celsius_translate(&raster, 5, 16, 1, &draw);
+        const gfx3d_texture_t *texture = &draw.state.texture[0];
+        CHECK(drawable && texture->levels == (min_lod ? 1 : 2) && texture->log2_width == (min_lod ? 0 : 1) &&
+                  draw.texture_offset[0][0] == (min_lod ? 8 : 0),
+              "MIN_LOD %u: %u levels, log2 width %u, first at %u", min_lod, texture->levels, texture->log2_width,
+              draw.texture_offset[0][0]);
+        gfx3d_state_t *st = &draw.state;
+        st->color_buffer.pitch = 64;
+        st->clip_right = st->clip_bottom = 32;
+        for (unsigned level = 0; level < st->texture[0].levels; level++)
+            st->texture[0].level_offset[level] = 2048 + draw.texture_offset[0][level];
+        gfx3d_vertex_t v[3];
+        memset(v, 0, sizeof(v));
+        const float corners[3][2] = { { 0, 0 }, { 16, 0 }, { 0, 16 } };
+        for (unsigned k = 0; k < 3; k++) {
+            v[k].x = corners[k][0];
+            v[k].y = corners[k][1];
+            v[k].attr.tex[0].s = corners[k][0] / 32;
+            v[k].attr.tex[0].t = corners[k][1] / 32;
+            v[k].attr.z = 0.5f;
+            v[k].attr.tex[0].w = 1.0f;
+        }
+        gfx3d_draw_triangle(&memory, st, &v[0], &v[1], &v[2], 0.5f);
+        const uint16_t pixel = vram[2 * 64 + 2 * 2] | (vram[2 * 64 + 2 * 2 + 1] << 8);
+        CHECK(pixel == (min_lod ? 0x07e0 : 0xf800), "MIN_LOD %u sampled %04x", min_lod, pixel);
+    }
+}
+
 /* Unit 0's texture word that `method` writes. */
 static const uint32_t *
 texture_word(const nv10_celsius_texture_t *texture, unsigned method)
@@ -1241,6 +1289,7 @@ main(void)
     test_texture_palette();
     test_cube_map();
     test_levels();
+    test_min_lod();
     test_dxt();
     test_translate_once();
     test_polygon_outline();

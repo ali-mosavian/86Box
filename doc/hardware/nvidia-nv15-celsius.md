@@ -433,7 +433,7 @@ Formats `10h` and above are rectangle formats: bit 2 must be 0, both wraps 3
 | 3:0 | CULL (rnndb) | 0 disabled; 3 TEST_ALL: a texel equal to TEX_COLOR_KEY reads as 0 and a pixel whose texels all are is not drawn. `nvSetCelsiusTextureState` writes 3 for D3DRS_COLORKEYENABLE. 4 TEST_ALPHA: not modelled, no driver seen writing it |
 | 5:4 | ANISOTROPY | log2 of the maximum anisotropy; bit 5 must be 0, so 1× or 2× |
 | 17:14 | MAX_LOD | Coarsest mipmap level used (Mesa: min(GL max LOD, last level)). NVIDIA's Direct3D driver (45.23) writes the level count − 1; its OpenGL ICD (66.94, 71.89) writes 15 for every mipmapped texture, so MAX_LOD alone does not bound its chains. |
-| 29:26 | MIN_LOD | Finest mipmap level used |
+| 29:26 | MIN_LOD | Finest mipmap level used: the level of detail is at least MIN_LOD (Mesa: GL_TEXTURE_MIN_LOD; `nvSetCelsiusTextureState`, XP 29.57: D3DSAMP_MAXMIPLEVEL) |
 | 30 | ENABLE | Unit enable. Also enables the unit's texture coordinate output in XF. |
 | 31 | — | Must be 0 |
 
@@ -1949,7 +1949,9 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   sampler index, so unit 1 alone
   still resolves its coordinates and texture. The level count is TEX_FORMAT
   bits 15:12 (at least 1), limited to the full chain and to MAX_LOD + 1.
-  Texture format words with 0 in bits 4:3 and 6:5 are accepted.
+  MIN_LOD makes its level, at most the last, the texture's first: the level of
+  detail drops by MIN_LOD, so below MIN_LOD the magnify filter samples that
+  level where the hardware may take the minify filter (gfx3d has no LOD clamp).
 - A texture outside VRAM's linear map is fetched through its DMA object into
   memory of its own. That memory stays the same until no held draw samples
   it, so a held draw samples its own texture after later draws fetch others.

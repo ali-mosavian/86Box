@@ -216,6 +216,15 @@ nv10_celsius_texture(const nv10_celsius_texture_t *texture, gfx3d_texture_t *out
             used = chain;
     }
     *bytes = used;
+    /* TEX_ENABLE MIN_LOD (29:26; D3DSAMP_MAXMIPLEVEL, GL_TEXTURE_MIN_LOD): no level below it, or past the last, is
+       sampled. The texture starts at that level, so its level of detail drops by as much and the magnify filter
+       takes the minified ones below it. */
+    const unsigned first = MIN((texture->control_a >> 26) & 15, out->levels - 1);
+    for (unsigned level = first; level < out->levels; level++)
+        offsets[level - first] = offsets[level];
+    out->log2_width -= MIN(out->log2_width, first);
+    out->log2_height -= MIN(out->log2_height, first);
+    out->levels -= first;
     if (texture->format & NV10_3D_TEX_FORMAT_CUBE_MAP) {
         /* six faces in OpenGL's and Direct3D's order, +X, -X, +Y, -Y, +Z, -Z, each with its stored chain at 128-byte
            alignment (Bochs) */
