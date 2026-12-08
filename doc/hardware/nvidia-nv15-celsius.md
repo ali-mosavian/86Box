@@ -1346,7 +1346,8 @@ NV10 maps the sources to combiner registers: ZERO 0, CONSTANT 2
 (COMBINE_FACTOR writes both constant colors), PRIMARY_COLOR 4, PREVIOUS
 texture 0 (8) in stage 0 and spare0 in stage 1, TEXTURE0 8, TEXTURE1 9 and
 TEXTURELOD 0 (zero). Each stage writes its result to spare0, which stage 1
-reads as PREVIOUS. NV10 runs MAP 6 as MAP 1 with a CONFIG_C bit (20–23) that
+reads as PREVIOUS. NVIDIA's Direct3D driver sends D3DTA_CURRENT in stage 0
+as PRIMARY_COLOR (`nvSetMultiTextureHardwareState`, XP 29.57), never PREVIOUS. NV10 runs MAP 6 as MAP 1 with a CONFIG_C bit (20–23) that
 complements the result. NVIDIA's Direct3D drivers send MAP 6 for
 D3DTOP_SUBTRACT: `nvSetMultiTextureHardwareState` (XP 29.57; the same
 `F1400140h` << 2 in W9x 3.68, 5.32 and 71.84) builds a = arg1 inverted, b = 1,
@@ -1799,9 +1800,10 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   ignored. The flip wait `96h:0130h` succeeds only with data 0 while the read and
   write indices differ; otherwise PFIFO retries it.
 - Legacy classes do not use the [NV10 translation](#legacy-arithmetic-on-nv15).
-  Class `55h` stage 0 reads PREVIOUS as the primary color, not texture 0.
-  A MAP 6 stage writes its sum and the readers of that spare0 part, the
-  stage 1 mux included, take its complement. Class `54h` functions 5 and 6 ignore the mask:
+  Class `55h` reads PREVIOUS as the translation does, texture 0 in stage 0,
+  on NV4 and NV5 too. A MAP 6 stage writes its sum and the readers of that
+  spare0 part, the stage 1 mux included, take its complement. Class `54h`
+  functions 5 and 6 ignore the mask:
   5 draws Ct and 6 Ct × Cv, both with Av. MODULATE uses Av for a texture
   without alpha. The other functions follow the table. DECAL once kept Av,
   and 3DMark2000's smoke puffs (A4R4G4B4 texels fading in alpha) drew as

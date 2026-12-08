@@ -403,7 +403,7 @@ test_translate_dx6(void)
     CHECK(draw.state.register_combine && rc->precision == GFX3D_RC_UNSIGNED && rc->stages == 2, "two unsigned stages");
     CHECK(rc->stage[0].rgb.a.reg == GFX3D_RC_TEXTURE0 && rc->stage[0].rgb.b.reg == GFX3D_RC_PRIMARY &&
           rc->stage[0].rgb.c.reg == GFX3D_RC_CONSTANT0 && rc->stage[0].rgb.c.mapping == GFX3D_RC_UNSIGNED_INVERT &&
-          rc->stage[0].rgb.d.reg == GFX3D_RC_PRIMARY && rc->stage[0].rgb.d.alpha, "stage 0 operands");
+          rc->stage[0].rgb.d.reg == GFX3D_RC_TEXTURE0 && rc->stage[0].rgb.d.alpha, "stage 0 operands, PREVIOUS texture 0");
     CHECK(rc->stage[0].rgb.scale == GFX3D_RC_SCALE_TWO && rc->stage[0].rgb.bias && rc->stage[0].rgb.sum_out == GFX3D_RC_SPARE0,
           "stage 0 operation");
     CHECK(rc->stage[1].alpha.a.reg == GFX3D_RC_SPARE0 && rc->stage[1].alpha.a.alpha && rc->stage[1].alpha.scale == GFX3D_RC_SCALE_FOUR,
@@ -417,14 +417,13 @@ test_translate_dx6(void)
 }
 
 /* The combiner of NV4's two stages, channel by channel: (a * b + c * d + 127) / 255, less 128 and scaled as the
-   operation says, held to 0 to 255. MAP 5 takes c * d alone when the alpha of the result so far (in stage 0
-   texture 0's) is at least 128, else a * b; MAP 6 takes 255 less the held sum. */
+   operation says, held to 0 to 255. PREVIOUS is texture 0 in stage 0 and stage 0's result in stage 1. MAP 5 takes
+   c * d alone when PREVIOUS's alpha is at least 128, else a * b; MAP 6 takes 255 less the held sum. */
 static uint32_t
 reference_combiner(const uint32_t alpha[2], const uint32_t color[2], uint32_t constant, uint32_t primary, uint32_t tex0,
                    uint32_t tex1)
 {
-    uint32_t sources[7] = { 0, 0, constant, primary, primary, tex0, tex1 };
-    unsigned select = tex0 >> 24;
+    uint32_t sources[7] = { 0, 0, constant, primary, tex0, tex0, tex1 };
     for (unsigned stage = 0; stage < 2; stage++) {
         uint32_t out = 0;
         for (unsigned channel = 0; channel < 4; channel++) {
@@ -441,13 +440,12 @@ reference_combiner(const uint32_t alpha[2], const uint32_t color[2], uint32_t co
             const int bias = (operation == 4 || operation == 7) ? -128 : 0;
             const int scale = operation == 3 ? 4 : (operation == 2 || operation == 7) ? 2 : 1;
             const int ab = (values[0] * values[1] + 127) / 255, cd = (values[2] * values[3] + 127) / 255;
-            int sum = operation == 5 ? (select >= 128 ? cd : ab) : (values[0] * values[1] + values[2] * values[3] + 127) / 255;
+            int sum = operation == 5 ? (sources[4] >> 24 >= 128 ? cd : ab) : (values[0] * values[1] + values[2] * values[3] + 127) / 255;
             sum = (sum + bias) * scale;
             sum = sum < 0 ? 0 : sum > 255 ? 255 : sum;
             out |= (uint32_t) (operation == 6 ? 255 - sum : sum) << shift;
         }
         sources[4] = out;
-        select = out >> 24;
     }
     return sources[4];
 }

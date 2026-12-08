@@ -93,13 +93,13 @@ nv4_combiner_read_spare(gfx3d_rc_input_t *input, unsigned complemented)
                                                                       : GFX3D_RC_UNSIGNED_INVERT;
 }
 
-/* An NV4 operand byte read by stage `stage`: source 4 is the diffuse colour in the first stage and the first stage's
-   result, kept in spare 0, in the second. */
+/* An NV4 operand byte read by stage `stage`: source 4 (PREVIOUS) is texture 0 in the first stage, as NV10 translates
+   it, and the first stage's result, kept in spare 0, in the second. */
 static gfx3d_rc_input_t
 nv4_combiner_input(unsigned operand, unsigned stage, int color, unsigned complemented)
 {
     static const uint8_t sources[7] = { GFX3D_RC_ZERO, GFX3D_RC_ZERO, GFX3D_RC_CONSTANT0, GFX3D_RC_PRIMARY,
-                                        GFX3D_RC_PRIMARY, GFX3D_RC_TEXTURE0, GFX3D_RC_TEXTURE1 };
+                                        GFX3D_RC_TEXTURE0, GFX3D_RC_TEXTURE0, GFX3D_RC_TEXTURE1 };
     const unsigned   source = operand >> 2;
     gfx3d_rc_input_t input;
 
