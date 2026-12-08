@@ -439,6 +439,10 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   raised MISSING_HW or DATA_ERROR, RAMIN's word A takes the cached word's
   bits 31–25 with PATCH_VALID clear (envytools' `MthdPatch` and its
   `is_valid_val`). The TNT2 raises MISSING_HW for PATCH whatever the data.
+- A `54h`/`55h` vertex's last word (V, V1) without a 3D colour format
+  (`SURF_FORMAT` bits 11:8 = 0) raises FORMAT_EXCEPTION (`NSOURCE` `200h`,
+  `NSTATUS` `1000h`) under `DEBUG_3` bit 22, which NVIDIA's drivers set; the
+  vertex is taken (envytools' `MthdD3D56TlvUv`).
 - A 2D draw by an object without PATCH_VALID (word A bit 24) raises
   PATCH_EXCEPTION (`INTR` bit 0, `NSOURCE` `400h`, `NSTATUS` `1000h`
   INVALID_STATE), clears FIFO access and draws nothing (envytools rnndb

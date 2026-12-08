@@ -37,6 +37,7 @@
 #define NV4_PGRAPH_DATA_ERROR 0x2u /* NSOURCE: a method's value, or the class of the object it binds, is wrong */
 #define NV4_PGRAPH_PROTECTION_ERROR 0x4u /* NSOURCE: a surface DMA object PGRAPH cannot use */
 #define NV4_PGRAPH_ILLEGAL_METHOD 0x40u
+#define NV4_PGRAPH_FORMAT_EXCEPTION 0x200u /* NSOURCE: a vertex finished without a 3D colour format */
 #define NV4_PGRAPH_PATCH_EXCEPTION 0x400u /* NSOURCE: a 2D object drew without PATCH_VALID (TNT family) */
 #define NV4_PGRAPH_STATE_INVALID 0x800u /* NSOURCE: a method arrived without the state it needs */
 #define NV4_PGRAPH_DOUBLE_NOTIFY 0x1000u /* NSOURCE: a NOTIFY while one is armed */
@@ -64,6 +65,7 @@
 #define NV4_PGRAPH_DEBUG_3_DMA_CHECK (1u << 23) /* a bind of an object of the wrong class raises DATA_ERROR */
 #define NV4_PGRAPH_DEBUG_3_DATA_CHECK (1u << 20) /* a method's bad value raises DATA_ERROR */
 #define NV4_PGRAPH_DEBUG_3_FORCE_FAIL (1u << 21) /* with DATA_CHECK, every method but the bind raises DATA_ERROR */
+#define NV4_PGRAPH_DEBUG_3_FORMAT_CHECK (1u << 22) /* a vertex without a 3D colour format raises FORMAT_EXCEPTION */
 #define NV4_PGRAPH_DEBUG_3_STATE_CHECK (1u << 28) /* a method missing its state raises STATE_INVALID (TNT family) */
 #define NV10_PGRAPH_DEBUG_3_STATE_CHECK (1u << 24) /* the same on the NV10 family */
 #define NV10_PGRAPH_DEBUG_3_STATE3D_CHECK (1u << 27)   /* 3D methods need STATE3D's ownership */

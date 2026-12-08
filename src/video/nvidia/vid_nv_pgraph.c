@@ -140,7 +140,8 @@ nv_pgraph_error(nv_t *d, uint32_t source)
     graph->source |= source;
     // NSTATUS by NSOURCE, as envytools' nv04_pgraph_blowup sets it.
     graph->status |= ((source & (NV4_PGRAPH_DOUBLE_NOTIFY | NV4_PGRAPH_NOTIFY_IN_USE) ? NV4_PGRAPH_STATE_IN_USE : 0) |
-                      (source & (NV4_PGRAPH_STATE_INVALID | NV4_PGRAPH_PATCH_EXCEPTION) ? NV4_PGRAPH_INVALID_STATE : 0) |
+                      (source & (NV4_PGRAPH_STATE_INVALID | NV4_PGRAPH_PATCH_EXCEPTION | NV4_PGRAPH_FORMAT_EXCEPTION) ?
+                       NV4_PGRAPH_INVALID_STATE : 0) |
                       (source & NV4_PGRAPH_DATA_ERROR ? NV4_PGRAPH_BAD_ARGUMENT : 0) |
                       (source & NV4_PGRAPH_ILLEGAL_METHOD ? NV4_PGRAPH_PROTECTION_FAULT : 0) |
                       // INVALID_STATE on the NV10 family, whose NSTATUS sits higher

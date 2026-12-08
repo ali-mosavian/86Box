@@ -78,6 +78,13 @@ nv_pgraph_data_error(nv_t *d)
     (void) d;
 }
 
+void
+nv_pgraph_error(nv_t *d, uint32_t source)
+{
+    (void) d;
+    (void) source;
+}
+
 uint32_t *
 nv_pgraph_object(nv_t *d, unsigned subchannel)
 {

@@ -3455,6 +3455,35 @@ test_3d_state3d_check(void)
     nv3_rig_destroy(r);
 }
 
+/* envytools' MthdD3D56TlvUv: a vertex's last word (54h's V at 41Ch, 55h's V1 at 424h) with no 3D colour format
+   (SURF_FORMAT bits 11:8) raises FORMAT_EXCEPTION, NSTATUS INVALID_STATE, under DEBUG_3 bit 22, which NVIDIA's drivers
+   set; the vertex is taken. With a 3D surface's format, or without the bit, nothing is raised. Before, the vertex was
+   taken without the error. */
+static void
+test_3d_vertex_format_exception(void)
+{
+    static const struct {
+        uint32_t id, last;
+    } classes[] = { { 0x54, 0x41c }, { 0x55, 0x424 } };
+
+    for (unsigned c = 0; c < 2; c++)
+        for (unsigned k = 0; k < 3; k++) {
+            const int  check  = k != 1, surface = k == 2, raised = check && !surface;
+            nv3_rig_t *r      = surface ? nv4_3d_setup(classes[c].id) : nv4_2d_setup(4, 0x01000000u | classes[c].id, 0);
+
+            wr(r, 0x40008c, rd(r, 0x40008c) | (check ? 1u << 22 : 0));
+            nv4_method(r, 1, classes[c].last - 4, 0);
+            nv4_method(r, 1, classes[c].last, 0);
+            CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400108) == (raised ? 0x200u : 0) &&
+                      rd(r, 0x400104) == (raised ? tnt->error_status >> 2 : 0) &&
+                      rd(r, 0x400100) == (raised ? tnt->error_intr : 0),
+                  "%02xh, DEBUG_3 bit 22 %u, 3D surface %u: CACHE1 PUT %03x GET %03x, NSOURCE %08x, NSTATUS %08x, "
+                  "INTR %08x", classes[c].id, check, surface, rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400108),
+                  rd(r, 0x400104), rd(r, 0x400100));
+            nv3_rig_destroy(r);
+        }
+}
+
 /* Utah-GLX leaves the 3D clip open (16384x16384) over surfaces that end sooner: their rows past the limit draw nothing.
    Refused for the clip, the first triangle stopped the FIFO. */
 static void
@@ -8148,6 +8177,7 @@ static const test_t threed_tests[] = {
     { "NV10 triangle classes", test_3d_nv10_triangle_classes },
     { "D3D methods",         test_3d_d3d_methods         },
     { "STATE3D check",       test_3d_state3d_check       },
+    { "vertex format exception", test_3d_vertex_format_exception },
     { "Celsius state methods", test_3d_celsius_state_methods },
     { "Celsius warnings ignore the value", test_3d_celsius_warnings_ignore },
     { "Celsius warning report", test_3d_celsius_warning_report },

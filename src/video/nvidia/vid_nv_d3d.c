@@ -468,6 +468,15 @@ nv4_graph_draw_triangles(nv_t *d, unsigned channel, unsigned subchannel, int mul
     return 1;
 }
 
+/* A vertex's last word (54h's V, 55h's V1) without a 3D colour format (SURFACE_FORMAT bits 11:8) raises
+   FORMAT_EXCEPTION under DEBUG_3 bit 22; the vertex is taken (envytools' MthdD3D56TlvUv). */
+static void
+nv_d3d_vertex_end(nv_t *d)
+{
+    if ((d->graph.debug[3] & NV4_PGRAPH_DEBUG_3_FORMAT_CHECK) && !(nv_surface_formats(d) & 0xf00))
+        nv_pgraph_error(d, NV4_PGRAPH_FORMAT_EXCEPTION);
+}
+
 /* Class 54h: one texture, eight-word vertices. */
 static int
 nv_d3d5_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
@@ -504,6 +513,8 @@ nv_d3d5_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
     }
     if (method >= NV4_TTRI_TLVERTEX && method < NV4_TTRI_DRAWPRIMITIVE) {
         state->vertex[(method - NV4_TTRI_TLVERTEX) >> 5][(method >> 2) & 7] = data;
+        if (((method >> 2) & 7) == 7)
+            nv_d3d_vertex_end(d);
         return 1;
     }
     if (method >= NV4_TTRI_DRAWPRIMITIVE && method < NV4_TTRI_DRAWPRIMITIVE_END)
@@ -569,6 +580,8 @@ nv_d3d6_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
     if (method >= NV4_MTRI_TLMTVERTEX && method < NV4_MTRI_DRAWPRIMITIVE) {
         const unsigned word = (method - NV4_MTRI_TLMTVERTEX) >> 2;
         state->vertex[word / 10][word % 10] = data;
+        if (word % 10 == 9)
+            nv_d3d_vertex_end(d);
         return 1;
     }
     return method >= NV4_MTRI_DRAWPRIMITIVE && method < NV4_MTRI_DRAWPRIMITIVE_END &&
