@@ -551,6 +551,7 @@ void nvc_case_begin(nvc *n, const char *fmt, ...)
     va_end(ap);
     n->case_methods = 0;
     n->case_refused = 0;
+    n->case_check   = 0;
     n->case_lost    = 0;
     vram_next       = 0;
     sys_next        = 0;
@@ -690,6 +691,8 @@ void nvc_case_end(nvc *n, nvc_target *t)
         verdict = "STUCK";
     else if (n->case_methods)
         verdict = "METHOD-ERROR";
+    else if (n->case_check)
+        verdict = "CHECK-FAILED";
     else if (differ)
         verdict = "PIXELS-DIFFER";
     else
@@ -708,12 +711,27 @@ void nvc_case_end(nvc *n, nvc_target *t)
         n->refused++;
     else if (n->case_methods == -1)
         n->stuck++;
-    else if (n->case_methods || differ)
+    else if (n->case_methods || n->case_check || differ)
         n->fail++;
     else
         n->pass++;
     if (n->log)
         plat_sync(n->log);
+}
+
+int nvc_check(nvc *n, int ok, const char *fmt, ...)
+{
+    char    what[160];
+    va_list ap;
+    if (n->skipping)
+        return ok;
+    va_start(ap, fmt);
+    nvc_vfmt(what, sizeof(what), fmt, ap);
+    va_end(ap);
+    nvc_log(n, "  check %s: %s", ok ? "ok" : "FAILED", what);
+    if (!ok)
+        n->case_check = 1;
+    return ok;
 }
 
 void nvc_case_skip(nvc *n, const char *why)

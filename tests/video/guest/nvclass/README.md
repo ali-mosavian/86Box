@@ -35,6 +35,7 @@ and the difference (red differs, green matches, grey is left out of the comparis
 | `PASS` | the methods completed and the pixels match |
 | `PIXELS-DIFFER` | the methods completed and the pixels do not match |
 | `METHOD-ERROR` | the notifier came back with an error status |
+| `CHECK-FAILED` | a check besides the pixels failed (an event, a notifier record); its `check FAILED` line says which |
 | `STUCK` | no notifier within the timeout (1500 ms of guest time); the channel is reopened |
 | `REFUSED` | the RM refused an object the case needs |
 | `SKIP` | not run, for the reason given (a known emulator block, such as `blocked: glyph layout unknown`) |
@@ -67,6 +68,17 @@ the drawing object's context. `nvclass3.exe` reaches every PGRAPH class but 04h 
 The RM keeps an object in software until it has what it needs: 37h takes its image DMA at 304h (108h does
 nothing), 47h needs its colour format (300h), a pattern's monochrome format (304h: 0 LE, else CGA6) is applied when
 the patch is built. The RM sets PGRAPH DEBUG_2 bit 28, so an object switch drops the D3D state.
+
+Phase-1 suites of `nvclass3.exe` test what the RM does with the state the chip leaves:
+
+| Suite | Cases |
+| --- | --- |
+| `notify` | `104h` style 1 with an event (9x call 10, a Win32 event through `OpenVxDHandle`; the NT RM has none, so the case is refused there); `104h` then a trapped `300h`, after which a draw must not notify again; M2MF `328h` = 1, whose record the RM writes into the buffer notifier (`308h`), not the object's own (`100h`) |
+| `chan` | SIFM and image to memory in two PIO channels of one client: the first channel's parameters hold across the second's draw |
+| `fifo` | a handle the channel has no object for (a CACHE1 cache error); an overrun, 262 writes without reading the free count, for the RM's runout handler to resend from RAMRO |
+
+`2d` phase 1 also runs `16-plane-s7-saved`: the mask image solid set and a second one loaded as colour key before
+the links, so the RM has the mask in the object (from CHROMA) when it writes PLANE (400628h) for the patch.
 
 ## NV4
 

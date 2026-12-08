@@ -12,18 +12,38 @@
 
    RM calls go to the VxD with DeviceIoControl code 15h, as nv3ogl makes them, else through nv3api.dll. On Windows
    2000/XP, nv3.dll takes them as ExtEscape 7022h-7029h and passes the same blocks to nv3.sys as IOCTL
-   8000_2000h | function << 16 (the selector words are not used there). */
+   8000_2000h | function << 16 (the selector words are not used there).
+
+   The phase-1 suites notify, chan and fifo test what the RM's interrupt handlers do with the state the chip
+   leaves (grService, grDmaService, fifoService of nv3_mini; their 9x counterparts in nv3rm.vxd): notify styles
+   and events, a second PIO channel, cache errors and FIFO overruns. */
 #include <windows.h>
 #include "nvclass.h"
 
-enum { FN_FREE = 0, FN_ROOT = 1, FN_MEMORY = 2, FN_CTXDMA = 3, FN_CHANNEL_PIO = 4, FN_OBJECT = 5, FN_DEVICE = 6 };
+enum {
+    FN_FREE        = 0,
+    FN_ROOT        = 1,
+    FN_MEMORY      = 2,
+    FN_CTXDMA      = 3,
+    FN_CHANNEL_PIO = 4,
+    FN_OBJECT      = 5,
+    FN_DEVICE      = 6,
+    FN_EVENT       = 10 /* 9x VxD only */
+};
 
-#define H_DEVICE 0x4E0D0001u
-#define H_FB     0x4E0D0002u
-#define H_FBDMA  0x4E0D0003u
-#define H_NOTIFY 0x4E0D0004u
-#define H_CHAN   0x4E0D0100u
-#define H_OBJ    0x4E100000u /* objects and patchcords: H_OBJ plus a running number */
+#define H_DEVICE      0x4E0D0001u
+#define H_FB          0x4E0D0002u
+#define H_FBDMA       0x4E0D0003u
+#define H_NOTIFY      0x4E0D0004u
+#define H_NOTIFY_CASE 0x4E0D0005u /* a case object's own notifier (100h), at REC_CASE of the notifier page */
+#define H_NOTIFY_BUF  0x4E0D0006u /* M2MF's buffer notifier (308h), at REC_BUF */
+#define H_CHAN        0x4E0D0100u
+#define H_CHAN2       0x4E0D0180u /* the second channel of the two-channel cases */
+#define H_EVENT       0x4E0E0000u /* events: H_EVENT plus a running number */
+#define H_OBJ         0x4E100000u /* objects and patchcords: H_OBJ plus a running number */
+
+#define REC_CASE 0x100
+#define REC_BUF  0x200
 
 #define TEST_BYTES (1024u * 1024)
 #define SYNC_SUBC  7
@@ -48,6 +68,7 @@ static unsigned     next_subc;
 static u32          sync_rect;
 static u32          case_objects[MAX_CASE_OBJECTS];
 static unsigned     case_count;
+static int          in_other; /* the second channel is current; its objects stay until the run ends */
 
 /* ---- RM calls ---- */
 
@@ -70,8 +91,9 @@ static u32 call(u32 fn, u32 *block, unsigned status_word)
         DeviceIoControl(vxd, 0x15, &io, sizeof(io), NULL, 0, &ret, NULL);
     } else if (nvio) {
         nvio(fn, block);
-    } else if (ExtEscape(hdc, escapes[fn].code, escapes[fn].size, (LPCSTR) block, escapes[fn].size, (LPSTR) block)
-               <= 0) {
+    } else if (fn >= sizeof(escapes) / sizeof(escapes[0])
+               || ExtEscape(hdc, escapes[fn].code, escapes[fn].size, (LPCSTR) block, escapes[fn].size, (LPSTR) block)
+                      <= 0) {
         return NVC_NO_CALL;
     }
     return block[status_word];
@@ -93,6 +115,111 @@ static u32 ctxdma(u32 handle, u32 flags, volatile void *base, u32 limit)
 {
     u32 b[9] = { client, handle, 0x02, flags, (u32) (UINT_PTR) base, flat_ds, limit, 0, 0 };
     return call(FN_CTXDMA, b, 8);
+}
+
+typedef DWORD(WINAPI *open_vxd_handle_t)(HANDLE);
+
+/* An event the RM sets when a notify with a style completes on `object`. The 9x RM's call 10 (sub_C0043444) puts
+   {event handle, index, class, OS handle} on the object's list; class 79h is a Win32 event by the ring-0 handle
+   OpenVxDHandle gives. notifyMethodComplete signals index 0 through osNotifyEvent (sub_C000C26E), which acts on
+   style 1 only and sets the event with VWIN32_SetWin32Event. The NT RM has no such call: nv3_mini takes IOCTL
+   functions 0-8 and 0Ch-0Fh, its osNotifyEvent walks a list nothing fills, and nv3.dll has no escape for it.
+   0 when there is no event; the reason is logged. */
+static HANDLE rm_event(nvc *n, u32 object)
+{
+    static u32        next_event;
+    open_vxd_handle_t open_vxd;
+    HANDLE            ev;
+    DWORD             ring0;
+    u32               b[8], status;
+    if (vxd == INVALID_HANDLE_VALUE) {
+        nvc_log(n, "  no event call: this RM is not NV3RM.VXD (the NT RM has none)");
+        return 0;
+    }
+    open_vxd = (open_vxd_handle_t) GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "OpenVxDHandle");
+    ev       = CreateEventA(NULL, TRUE, FALSE, NULL);
+    ring0    = ev && open_vxd ? open_vxd(ev) : 0;
+    if (!ring0) {
+        nvc_log(n, "  no ring-0 event handle (OpenVxDHandle %s)", open_vxd ? "failed" : "missing");
+        if (ev)
+            CloseHandle(ev);
+        return 0;
+    }
+    b[0]   = client;
+    b[1]   = object;
+    b[2]   = H_EVENT + next_event++;
+    b[3]   = 0x79;
+    b[4]   = 0;
+    b[5]   = ring0;
+    b[6]   = 0;
+    b[7]   = 0;
+    status = call(FN_EVENT, b, 7);
+    nvc_log(n, "  event %08X class 79h on %08X: RM status %08X", b[2], object, status);
+    if (status) {
+        CloseHandle(ev);
+        return 0;
+    }
+    return ev;
+}
+
+/* ---- notifier records, as the RM's notifyFillNotifier writes them: the time, the object's handle at +8, the
+   method at +12, the status at +14 with its high byte (+15) last. PGRAPH's own writes leave +8-+15 zero. ---- */
+
+static volatile u8 *record(nvc *n, u32 at)
+{
+    return n->notify.cpu + at;
+}
+
+static void record_clear(volatile u8 *r)
+{
+    unsigned i;
+    for (i = 0; i < 16; i++)
+        r[i] = 0xFF;
+}
+
+static int record_written(volatile u8 *r)
+{
+    return r[15] != 0xFF;
+}
+
+static u32 record_method(volatile u8 *r)
+{
+    return (u32) r[12] | (u32) r[13] << 8;
+}
+
+static u32 record_status(volatile u8 *r)
+{
+    return (u32) r[14] | (u32) r[15] << 8;
+}
+
+static u32 record_handle(volatile u8 *r)
+{
+    return (u32) r[8] | (u32) r[9] << 8 | (u32) r[10] << 16 | (u32) r[11] << 24;
+}
+
+static void record_log(nvc *n, const char *what, volatile u8 *r)
+{
+    if (n->skipping)
+        return;
+    if (record_written(r))
+        nvc_log(n, "  %s record: handle %08X method %03Xh status %04X", what, record_handle(r), record_method(r),
+                record_status(r));
+    else
+        nvc_log(n, "  %s record: not written", what);
+}
+
+/* Waits for a record that is due; 1 when it came. */
+static int record_wait(nvc *n, volatile u8 *r)
+{
+    u32 start = plat_ms();
+    if (n->skipping || n->dead || n->case_lost)
+        return 0;
+    while (plat_ms() - start < n->timeout_ms) {
+        if (record_written(r))
+            return 1;
+        plat_pause();
+    }
+    return 0;
 }
 
 /* ---- the PIO channel: subchannel s at +2000h * s, the free FIFO bytes in the word at +10h ---- */
@@ -119,6 +246,19 @@ static void pio_write(nvc *n, unsigned subc, u32 mthd, const u32 *data, unsigned
         *(volatile u32 *) (w + mthd + 4 * i) = data[i];
         free -= 4;
     }
+}
+
+/* Writes without reading the free count, as a client that overruns the FIFO does, the method stepping through a
+   window of `window` words. The writes CACHE1 has no room for run out into RAMRO with the free-count reason, for
+   the RM's runout handler (fifoService, PFIFO INTR bit 4) to resend through CACHE0 once CACHE1 is empty. */
+static void pio_burst(nvc *n, unsigned subc, u32 mthd, const u32 *data, unsigned count, unsigned window)
+{
+    volatile u8 *w = chan + subc * 0x2000;
+    unsigned     i;
+    if (n->skipping || n->dead || n->case_lost || stalled)
+        return;
+    for (i = 0; i < count; i++)
+        *(volatile u32 *) (w + mthd + 4 * (i % window)) = data[i];
 }
 
 static u32 open_channel(nvc *n);
@@ -177,7 +317,7 @@ static u32 object(nvc *n, u32 cls, int keep)
         n->case_refused = 1;
         return 0;
     }
-    if (!keep && case_count < MAX_CASE_OBJECTS)
+    if (!keep && !in_other && case_count < MAX_CASE_OBJECTS)
         case_objects[case_count++] = h;
     return h;
 }
@@ -358,6 +498,75 @@ static void skip_case(nvc *n, const char *why)
 {
     nvc_case_skip(n, why);
     free_case_objects(n);
+}
+
+/* ---- a second PIO channel of the same client: fifoAlloc gives each channel the next free of 32 and
+   dmaBindToChannel binds the client's context DMAs to it. A switch between channels is the RM's: PFIFO runs the
+   other channel's writes out while CACHE1 holds work, and PGRAPH's context switch interrupt has grService unload
+   the registers of one channel (grUnloadCurrentChannelContext) and load the other's (grLoadChannelContext). ---- */
+
+typedef struct channel_state {
+    u32          handle, sync_rect;
+    volatile u8 *chan;
+    int          stalled;
+    u32          bound[8];
+    unsigned     next_subc;
+} channel_state;
+
+static channel_state other;
+static u32           other_status; /* the RM status the second channel's opening came back with */
+static int           other_open;
+
+static void swap_channel(void)
+{
+    channel_state here;
+    unsigned      s;
+    here.handle    = chan_handle;
+    here.sync_rect = sync_rect;
+    here.chan      = chan;
+    here.stalled   = stalled;
+    here.next_subc = next_subc;
+    for (s = 0; s < 8; s++)
+        here.bound[s] = bound[s];
+    chan_handle = other.handle;
+    sync_rect   = other.sync_rect;
+    chan        = other.chan;
+    stalled     = other.stalled;
+    next_subc   = other.next_subc;
+    for (s = 0; s < 8; s++)
+        bound[s] = other.bound[s];
+    other    = here;
+    in_other = !in_other;
+}
+
+/* Makes the second channel current, opening it with its sync objects on first use: 0, else -1 with the first
+   channel still current. */
+static int enter_other(nvc *n)
+{
+    if (other_open) {
+        swap_channel();
+        return 0;
+    }
+    if (other_status)
+        return -1;
+    other.handle = H_CHAN2;
+    swap_channel();
+    other_status = open_channel(n);
+    if (!other_status && sync_objects(n))
+        other_status = NVC_NO_CALL;
+    if (other_status) {
+        nvc_log(n, "  second channel: not usable (status %08X)", other_status);
+        swap_channel();
+        return -1;
+    }
+    other_open = 1;
+    return 0;
+}
+
+static void leave_other(void)
+{
+    if (in_other)
+        swap_channel();
 }
 
 /* ---- the RM's verdict on every class number asked about ---- */
@@ -996,13 +1205,19 @@ static void c_itm(nvc *n, u32 fmt)
 /* Plane mask: a rectangle through a plane stage (16h) in the order of the ROP and blend stages' inputs: an image
    solid (17h) holding the mask 204h, the surface as destination 208h, the rectangle as source 20Ch; the rectangle
    writes the mask's bits only. Both RMs keep the stage, set CTX_SWITCH bit 14 on the rectangle and load the mask
-   into a chroma object (03h); no NVIDIA driver draws through a plane stage. */
-static void c_plane(nvc *n)
+   into a chroma object (03h); no NVIDIA driver draws through a plane stage.
+
+   An image solid keeps one value (object +840) for both roles. Its 304h goes to CHROMA: mthdStaticImage loads it
+   as the colour key (grLoadColorKey) and resends 304h to its 03h object. grLoadPlaneMask writes PLANE (400628h)
+   from +840 when the plane patch is built, and +840 takes CHROMA only when another key is loaded
+   (grUnloadCurrentColorKey). With the mask set after the links, as above, PLANE gets 0. `saved` sets the mask
+   first and loads a second image solid as key, so the patch built after puts the mask in PLANE. */
+static void c_plane(nvc *n, int saved)
 {
     static nvc_target t;
     nvc_pipe          p;
-    u32               s, o, op, mask, x, y;
-    nvc_case_begin(n, "16-plane-s7");
+    u32               s, o, op, mask, key = 0, x, y;
+    nvc_case_begin(n, "16-plane-s7%s", saved ? "-saved" : "");
     nvc_target_init(n, &t, NVC_S_X8R8G8B8, 40, 24, 0);
     nvc_target_pattern(n, &t);
     nvc_pipe_init(&p);
@@ -1010,16 +1225,26 @@ static void c_plane(nvc *n)
     o    = object(n, 0x1E, 0);
     op   = object(n, 0x16, 0);
     mask = object(n, 0x17, 0);
+    if (saved)
+        key = object(n, 0x17, 0);
     if (n->case_refused) {
         skip_case(n, "class refused");
         return;
+    }
+    if (saved) {
+        m(n, mask, 0x300, 1);
+        m(n, mask, 0x304, 0x00FF00FFu);
+        m(n, key, 0x300, 1);
+        m(n, key, 0x304, 0x00123456u);
     }
     link(n, mask, op, 0x204, 0x0E);
     link(n, s, op, 0x208, 0x0E);
     link(n, o, op, 0x20C, 0x0E);
     link(n, op, s, 0x204, 0x0E);
-    m(n, mask, 0x300, 1);
-    m(n, mask, 0x304, 0x00FF00FFu);
+    if (!saved) {
+        m(n, mask, 0x300, 1);
+        m(n, mask, 0x304, 0x00FF00FFu);
+    }
     m(n, o, 0x300, 1);
     m(n, o, 0x304, 0x00F8F8F8u);
     m(n, o, 0x400, xy16(4, 3));
@@ -1160,6 +1385,445 @@ static void c_d3d(nvc *n, int mode)
     end_case(n, &t);
 }
 
+/* ---- notifies the RM delivers: what grService (PGRAPH, PMC bit 12) and grDmaService (PMC bit 13) do with the
+   notify state the chip leaves; no NVIDIA driver sends a notify style or a buffer notify (nv3dd32 polls style-0
+   records and always writes 0 to M2MF 328h) ---- */
+
+static int case_notifiers; /* H_NOTIFY_CASE and H_NOTIFY_BUF were made */
+
+/* A rectangle into `t` with the case notifier as its own (100h), drawn once and synced so the RM has built its
+   patch and PGRAPH takes the rectangle's methods itself: the notify cases need the chip's path, not the RM's
+   resend through CACHE0. */
+static void notify_rect(nvc *n, u32 s, u32 o, nvc_target *t, nvc_pipe *p)
+{
+    link(n, o, s, 0x204, 0x0E);
+    m(n, o, 0x100, H_NOTIFY_CASE);
+    m(n, o, 0x300, 1);
+    m(n, o, 0x304, colors[0]);
+    m(n, o, 0x400, xy16(2, 3));
+    m(n, o, 0x404, xy16(12, 7));
+    nvc_ref_rect(t, p, 2, 3, 12, 7, 0xFF000000u | colors[0]);
+    nv3_sync(n, "patch");
+}
+
+/* R1. NOTIFY (104h) style 1 on a rectangle PGRAPH runs. When the next method completes PGRAPH raises INTR bit 28;
+   grService (9x sub_C00226B0) takes the style from NOTIFY bits 23:20 for notifyMethodComplete, which writes the
+   object's record and, the style being 1, sets the client's event. Needs the 9x RM's event call. */
+static void c_notify_event(nvc *n)
+{
+    static nvc_target t;
+    volatile u8      *own = record(n, REC_CASE);
+    nvc_pipe          p;
+    HANDLE            ev;
+    u32               s, o;
+    int               set;
+    nvc_case_begin(n, "1E-notify-event");
+    nvc_target_init(n, &t, NVC_S_X8R8G8B8, 40, 24, 0);
+    nvc_target_pattern(n, &t);
+    nvc_pipe_init(&p);
+    p.op = 3;
+    s    = surface(n, &t);
+    o    = object(n, 0x1E, 0);
+    if (n->case_refused || !case_notifiers) {
+        n->case_refused = 1;
+        skip_case(n, "class or case notifier refused");
+        return;
+    }
+    ev = n->skipping ? 0 : rm_event(n, o);
+    if (!ev) {
+        n->case_refused = !n->skipping;
+        skip_case(n, "no event call in this RM");
+        return;
+    }
+    notify_rect(n, s, o, &t, &p);
+    record_clear(own);
+    m(n, o, 0x104, 1);
+    m(n, o, 0x304, colors[1]);
+    m(n, o, 0x400, xy16(20, 9));
+    m(n, o, 0x404, xy16(15, 11));
+    nvc_ref_rect(&t, &p, 20, 9, 15, 11, 0xFF000000u | colors[1]);
+    nv3_sync(n, "notify");
+    set = WaitForSingleObject(ev, 500) == WAIT_OBJECT_0;
+    record_log(n, "own", own);
+    nvc_check(n, record_written(own) && record_status(own) == 0 && record_handle(own) == o,
+              "the RM wrote the rectangle's record (notifyMethodComplete)");
+    nvc_check(n, set, "the style-1 notify set the event (osNotifyEvent)");
+    CloseHandle(ev);
+    end_case(n, &t);
+}
+
+/* R5. NOTIFY (104h) and then a method PGRAPH traps (300h, the colour format, a software method of 1Eh): grService
+   sees NOTIFY bit 16 at the trap and marks the object; the software method's notifyMethodComplete writes the
+   record for 300h. The RM never writes NOTIFY afterwards (grForceContext writes it only for an object still
+   marked), so that notify is spent: a later draw without 104h leaves the record alone. */
+static void c_notify_trapped(nvc *n)
+{
+    static nvc_target t;
+    volatile u8      *own = record(n, REC_CASE);
+    nvc_pipe          p;
+    u32               s, o;
+    nvc_case_begin(n, "1E-notify-trapped-300");
+    nvc_target_init(n, &t, NVC_S_X8R8G8B8, 40, 24, 0);
+    nvc_target_pattern(n, &t);
+    nvc_pipe_init(&p);
+    p.op = 3;
+    s    = surface(n, &t);
+    o    = object(n, 0x1E, 0);
+    if (n->case_refused || !case_notifiers) {
+        n->case_refused = 1;
+        skip_case(n, "class or case notifier refused");
+        return;
+    }
+    notify_rect(n, s, o, &t, &p);
+    record_clear(own);
+    m(n, o, 0x104, 0);
+    m(n, o, 0x300, 1);
+    record_wait(n, own);
+    record_log(n, "after 300h", own);
+    nvc_check(n, record_written(own) && record_method(own) == 0x300 && record_status(own) == 0,
+              "the RM notified the trapped 300h");
+    record_clear(own);
+    m(n, o, 0x304, colors[2]);
+    m(n, o, 0x400, xy16(20, 9));
+    m(n, o, 0x404, xy16(15, 11));
+    nvc_ref_rect(&t, &p, 20, 9, 15, 11, 0xFF000000u | colors[2]);
+    nv3_sync(n, "draw");
+    record_log(n, "after the draw", own);
+    nvc_check(n, !record_written(own), "no second record for a draw without 104h");
+    end_case(n, &t);
+}
+
+/* R3. Memory to memory with a buffer notify (328h = 1, write then awaken). grDmaService (PMC bit 13) acts on
+   DMA_INTR bit 16: it swaps the buffer notifier M2MF's 308h set in for the object's own, takes the style from
+   401820h, writes that record for 328h and sets the event, then acks bit 16 and writes 401200h = 1. The object's
+   own notifier (100h) stays untouched. The copy is c_m2mf's. */
+static void c_m2mf_buffer(nvc *n)
+{
+    static nvc_target t;
+    volatile u8      *own = record(n, REC_CASE), *buf = record(n, REC_BUF);
+    u32               o, img, data[16 * 6];
+    unsigned          i;
+    HANDLE            ev  = 0;
+    int               set = 0;
+    nvc_case_begin(n, "39-m2mf-buffer-notify");
+    nvc_target_init(n, &t, NVC_S_X8R8G8B8, 40, 24, 0);
+    nvc_target_pattern(n, &t);
+    for (i = 0; i < 16 * 6; i++)
+        data[i] = image_pixel(i);
+    img = nvc_vram_alloc(n, sizeof(data), 256);
+    nvc_vram_write(n, img, data, sizeof(data));
+    o = object(n, 0x39, 0);
+    if (n->case_refused || !case_notifiers) {
+        n->case_refused = 1;
+        skip_case(n, "class or case notifier refused");
+        return;
+    }
+    if (!n->skipping)
+        ev = rm_event(n, o);
+    m(n, o, 0x100, H_NOTIFY_CASE);
+    m(n, o, 0x300, H_FBDMA);
+    m(n, o, 0x304, H_FBDMA);
+    m(n, o, 0x308, H_NOTIFY_BUF);
+    m(n, o, 0x30C, test_off + img);
+    m(n, o, 0x310, test_off + t.offset + 5 * t.pitch + 6 * 4);
+    m(n, o, 0x314, 16 * 4);
+    m(n, o, 0x318, t.pitch);
+    m(n, o, 0x31C, 16 * 4);
+    m(n, o, 0x320, 6);
+    m(n, o, 0x324, 0x101);
+    if (!n->skipping) {
+        record_clear(own);
+        record_clear(buf);
+    }
+    m(n, o, 0x328, 1);
+    for (i = 0; i < 16 * 6; i++)
+        nvc_ref_raw(&t, 6 + (int) (i % 16), 5 + (int) (i / 16), data[i]);
+    nv3_sync(n, "copy");
+    if (ev)
+        set = WaitForSingleObject(ev, 500) == WAIT_OBJECT_0;
+    record_log(n, "buffer", buf);
+    record_log(n, "own", own);
+    nvc_check(n, record_written(buf) && record_method(buf) == 0x328 && record_status(buf) == 0,
+              "the RM wrote the buffer record for 328h (grDmaService)");
+    nvc_check(n, !record_written(own), "the M2MF object's own record untouched");
+    if (ev) {
+        nvc_check(n, set, "the buffer notify set the event");
+        CloseHandle(ev);
+    } else if (!n->skipping)
+        nvc_log(n, "  event check not run: no event call in this RM");
+    end_case(n, &t);
+}
+
+static void s_notify(nvc *n, int phase)
+{
+    if (!phase)
+        return;
+    c_notify_event(n);
+    c_notify_trapped(n);
+    c_m2mf_buffer(n);
+}
+
+/* ---- two channels: PGRAPH state the RM saves and restores per channel (grUnloadCurrentChannelContext reads
+   400400h-4004FCh, 400500h-40054Ch, 400560h-400570h, 400580h, 4005C0h-4005D4h, 400600h-40065Ch, 400680h-40068Ch,
+   4006A8h, 401210h-401820h every 10h, 401830h and 401840h, CTX_USER and CTX_CACHE) ---- */
+
+static void sifm_out(nvc *n, u32 o, int x, int y, int w, int h, u32 step)
+{
+    m(n, o, 0x300, 1);
+    m(n, o, 0x304, H_FBDMA);
+    m(n, o, 0x308, 0);
+    m(n, o, 0x30C, xy16(40, 24));
+    m(n, o, 0x310, xy16(x, y));
+    m(n, o, 0x314, xy16(w, h));
+    m(n, o, 0x318, step);
+    m(n, o, 0x31C, step);
+}
+
+/* The source methods: an 8x6 X8R8G8B8 image at `img`, 32 bytes a line; 40Ch draws. */
+static void sifm_in(nvc *n, u32 o, u32 img)
+{
+    m(n, o, 0x400, xy16(8, 6));
+    m(n, o, 0x404, 32);
+    m(n, o, 0x408, test_off + img);
+    m(n, o, 0x40C, 0);
+}
+
+/* R4. Scaled image from memory in two channels. The first sets its SIFM up and draws an image at (10, 6) at 1:1;
+   the second draws at (2, 2), 4x3, steps of 2; the first then sends only the source methods (400h-40Ch) with a
+   second image, which lands where its own 310h-31Ch say. */
+static void c_sifm_channels(nvc *n)
+{
+    static nvc_target t, u;
+    nvc_pipe          p;
+    u32               s, o, s2, o2, img, img2, data[48], data2[48];
+    unsigned          i;
+    nvc_case_begin(n, "37-sifm-two-channels");
+    nvc_target_init(n, &t, NVC_S_X8R8G8B8, 40, 24, 0);
+    nvc_target_pattern(n, &t);
+    nvc_target_init(n, &u, NVC_S_X8R8G8B8, 40, 24, 0);
+    nvc_pipe_init(&p);
+    p.op = 3;
+    for (i = 0; i < 48; i++) {
+        data[i]  = image_pixel(i);
+        data2[i] = 0x000080u | (i % 8) << 21 | (i / 8) << 13;
+    }
+    img  = nvc_vram_alloc(n, sizeof(data), 256);
+    img2 = nvc_vram_alloc(n, sizeof(data2), 256);
+    nvc_vram_write(n, img, data, sizeof(data));
+    nvc_vram_write(n, img2, data2, sizeof(data2));
+    s = surface(n, &t);
+    o = object(n, 0x37, 0);
+    if (n->case_refused) {
+        skip_case(n, "class refused");
+        return;
+    }
+    link(n, o, s, 0x204, 0x0E);
+    sifm_out(n, o, 10, 6, 8, 6, 1u << 20);
+    sifm_in(n, o, img);
+    nv3_sync(n, "first channel");
+    if (!n->skipping && enter_other(n)) {
+        n->case_refused = 1;
+        skip_case(n, "second channel refused");
+        return;
+    }
+    s2 = surface(n, &u);
+    o2 = object(n, 0x37, 0);
+    link(n, o2, s2, 0x204, 0x0E);
+    sifm_out(n, o2, 2, 2, 4, 3, 2u << 20);
+    sifm_in(n, o2, img);
+    nv3_sync(n, "second channel");
+    leave_other();
+    sifm_in(n, o, img2);
+    for (i = 0; i < 48; i++)
+        nvc_ref_plot(&t, &p, 10 + (int) (i % 8), 6 + (int) (i / 8), 0xFF000000u | data2[i]);
+    t.note = "the second image where the first channel's 310h-31Ch put it";
+    nv3_sync(n, "first channel again");
+    end_case(n, &t);
+}
+
+/* R4. Image to memory in two channels: the first stores a 12x8 block of its surface at (2, 3) to (20, 10); the
+   second stores a 4x4 block of its own; the first then sends only 314h (the destination offset, which starts the
+   store) for (4, 1), and its point, size and pitch (308h-310h) hold. */
+static void c_itm_channels(nvc *n)
+{
+    static nvc_target src, dst, u;
+    u32               ss, o, ss2, o2, x, y;
+    nvc_case_begin(n, "25-itm-two-channels");
+    nvc_target_init(n, &src, NVC_S_X8R8G8B8, 40, 24, 0);
+    nvc_target_pattern(n, &src);
+    nvc_target_init(n, &dst, NVC_S_X8R8G8B8, 40, 24, 0);
+    nvc_target_pattern(n, &dst);
+    nvc_target_init(n, &u, NVC_S_X8R8G8B8, 40, 24, 0);
+    ss = surface(n, &src);
+    o  = object(n, 0x25, 0);
+    if (n->case_refused) {
+        skip_case(n, "class refused");
+        return;
+    }
+    link(n, ss, o, 0x200, 0x0E);
+    m(n, o, 0x300, nv3_format(NVC_S_X8R8G8B8));
+    m(n, o, 0x304, H_FBDMA);
+    m(n, o, 0x308, xy16(2, 3));
+    m(n, o, 0x30C, xy16(12, 8));
+    m(n, o, 0x310, dst.pitch);
+    m(n, o, 0x314, test_off + dst.offset + 10 * dst.pitch + 20 * 4);
+    nv3_sync(n, "first channel");
+    if (!n->skipping && enter_other(n)) {
+        n->case_refused = 1;
+        skip_case(n, "second channel refused");
+        return;
+    }
+    ss2 = surface(n, &u);
+    o2  = object(n, 0x25, 0);
+    link(n, ss2, o2, 0x200, 0x0E);
+    m(n, o2, 0x300, nv3_format(NVC_S_X8R8G8B8));
+    m(n, o2, 0x304, H_FBDMA);
+    m(n, o2, 0x308, xy16(0, 0));
+    m(n, o2, 0x30C, xy16(4, 4));
+    m(n, o2, 0x310, 64);
+    m(n, o2, 0x314, test_off + u.offset + 12 * u.pitch);
+    nv3_sync(n, "second channel");
+    leave_other();
+    m(n, o, 0x314, test_off + dst.offset + 1 * dst.pitch + 4 * 4);
+    for (y = 0; y < 8; y++)
+        for (x = 0; x < 12; x++) {
+            nvc_ref_raw(&dst, 20 + (int) x, 10 + (int) y, src.ref[(3 + y) * src.w + 2 + x]);
+            nvc_ref_raw(&dst, 4 + (int) x, 1 + (int) y, src.ref[(3 + y) * src.w + 2 + x]);
+        }
+    dst.note = "the second store with the first channel's 308h-310h";
+    nv3_sync(n, "first channel again");
+    end_case(n, &dst);
+}
+
+static void s_chan(nvc *n, int phase)
+{
+    if (!phase)
+        return;
+    c_sifm_channels(n);
+    c_itm_channels(n);
+}
+
+/* ---- the FIFO ---- */
+
+/* R2. A handle the channel has no object for, bound on a spare subchannel, then a method there. The RAMHT lookup
+   fails and CACHE1 stops with a cache error (PFIFO INTR bit 0; 2080h bit 4 is CACHE1's); fifoService hands the
+   entry to fifoSoftwareMethod, whose mthdSetObject finds nothing and sets the subchannel's context to 0, so the
+   method after it is a software method on no object (classSoftwareMethod returns 05010014h). mcService loops
+   while 2080h bit 0 (CACHE0's error) is set, which no client action reaches: the RM resends through CACHE0 only
+   with contexts holding the engine bit. The channel goes on. */
+static void c_unknown_handle(nvc *n)
+{
+    static nvc_target t;
+    nvc_pipe          p;
+    u32               s, o, bad = H_OBJ + 0xFFF0u, data = 0x00F8F8F8u;
+    unsigned          sub;
+    nvc_case_begin(n, "00-cache-error-unknown-handle");
+    nvc_target_init(n, &t, NVC_S_X8R8G8B8, 40, 24, 0);
+    nvc_target_pattern(n, &t);
+    nvc_pipe_init(&p);
+    p.op = 3;
+    s    = surface(n, &t);
+    o    = object(n, 0x1E, 0);
+    if (n->case_refused) {
+        skip_case(n, "class refused");
+        return;
+    }
+    link(n, o, s, 0x204, 0x0E);
+    m(n, o, 0x300, 1);
+    sub        = next_subc++ % SYNC_SUBC;
+    bound[sub] = 0;
+    nvc_log(n, "  handle %08X on subchannel %u, then 304h there", bad, sub);
+    pio_write(n, sub, 0, &bad, 1);
+    pio_write(n, sub, 0x304, &data, 1);
+    nv3_sync(n, "unknown handle");
+    m(n, o, 0x304, colors[3]);
+    m(n, o, 0x400, xy16(4, 3));
+    m(n, o, 0x404, xy16(30, 17));
+    nvc_ref_rect(&t, &p, 4, 3, 30, 17, 0xFF000000u | colors[3]);
+    nv3_sync(n, "draw");
+    end_case(n, &t);
+}
+
+#define BUSY_W 512
+#define BUSY_H 256
+
+static u32 overrun_pixel(unsigned i)
+{
+    return 0x000080u | (i & 15) << 19 | (i >> 4) << 11;
+}
+
+/* F4. An overrun: with the patches built and synced, a 512x256 rectangle fill that keeps PGRAPH busy, then a
+   16x16 image from CPU, 262 writes without reading the free count. CACHE1 takes 31; the rest run out into RAMRO
+   (PFIFO INTR bit 4). fifoService waits for CACHE1 to empty, then resends each RAMRO entry through CACHE0
+   (classSoftwareMethod for 100h and up, fifoSoftwareMethod below) and steps RUNOUT_GET (2420h). Nothing may be
+   lost while RAMRO has room. */
+static void c_overrun(nvc *n)
+{
+    static nvc_target t;
+    static u32        data[256];
+    nvc_pipe          p;
+    u32               s, sb, r, o, big, head[3], fill = 0x00808080u;
+    unsigned          i, rs, os;
+    nvc_case_begin(n, "21-ifc-overrun");
+    nvc_target_init(n, &t, NVC_S_X8R8G8B8, 40, 24, 0);
+    nvc_target_pattern(n, &t);
+    nvc_pipe_init(&p);
+    p.op = 3;
+    big  = nvc_vram_alloc(n, BUSY_W * BUSY_H * 4, 4096);
+    s    = surface(n, &t);
+    sb   = object(n, 0x3E, 0);
+    r    = object(n, 0x1E, 0);
+    o    = object(n, 0x21, 0);
+    if (n->case_refused) {
+        skip_case(n, "class refused");
+        return;
+    }
+    m(n, sb, 0x304, H_FBDMA);
+    m(n, sb, 0x300, nv3_format(NVC_S_X8R8G8B8));
+    m(n, sb, 0x308, BUSY_W * 4);
+    m(n, sb, 0x30C, test_off + big);
+    link(n, r, sb, 0x204, 0x0E);
+    link(n, o, s, 0x204, 0x0E);
+    m(n, r, 0x300, 1);
+    m(n, r, 0x304, 0);
+    m(n, r, 0x400, xy16(0, 0));
+    m(n, r, 0x404, xy16(1, 1));
+    for (i = 0; i < 256; i++)
+        data[i] = overrun_pixel(i);
+    m(n, o, 0x300, 1);
+    m(n, o, 0x304, xy16(2, 2));
+    m(n, o, 0x308, xy16(8, 1));
+    m(n, o, 0x30C, xy16(8, 1));
+    m_data(n, o, 0x400, 32, data + 128, 8);
+    for (i = 0; i < 8; i++)
+        nvc_ref_plot(&t, &p, 2 + (int) i, 2, 0xFF000000u | data[128 + i]);
+    nv3_sync(n, "set-up");
+    rs      = subc_of(n, r);
+    os      = subc_of(n, o);
+    head[0] = xy16(0, 0);
+    head[1] = xy16(BUSY_W, BUSY_H);
+    pio_burst(n, rs, 0x304, &fill, 1, 1);
+    pio_burst(n, rs, 0x400, head, 2, 2);
+    head[0] = xy16(20, 4);
+    head[1] = xy16(16, 16);
+    head[2] = xy16(16, 16);
+    pio_burst(n, os, 0x304, head, 3, 3);
+    pio_burst(n, os, 0x400, data, 256, 32);
+    for (i = 0; i < 256; i++)
+        nvc_ref_plot(&t, &p, 20 + (int) (i % 16), 4 + (int) (i / 16), 0xFF000000u | data[i]);
+    t.note = "262 writes past the free count";
+    nv3_sync(n, "overrun");
+    end_case(n, &t);
+}
+
+static void s_fifo(nvc *n, int phase)
+{
+    if (!phase)
+        return;
+    c_unknown_handle(n);
+    c_overrun(n);
+}
+
 /* ---- suites ---- */
 
 static void s_2d(nvc *n, int phase)
@@ -1169,6 +1833,7 @@ static void s_2d(nvc *n, int phase)
     if (phase) {
         for (i = 0; i < 2; i++)
             c_blend(n, fmts[i]);
+        c_plane(n, 1);
         return;
     }
     for (i = 0; i < 2; i++) {
@@ -1191,7 +1856,7 @@ static void s_2d(nvc *n, int phase)
         c_itm(n, fmts[i]);
     }
     c_m2mf(n);
-    c_plane(n);
+    c_plane(n, 0);
 }
 
 static void s_d3d(nvc *n, int phase)
@@ -1206,7 +1871,10 @@ static void s_d3d(nvc *n, int phase)
             c_d3d(n, mode);
 }
 
-static const nvc_suite nv3_suites[] = { { "rm", s_rm }, { "2d", s_2d }, { "48", s_d3d }, { 0, 0 } };
+/* The FIFO cases last: an overrun that loses its channel costs nothing after it. */
+static const nvc_suite nv3_suites[] = { { "rm", s_rm },         { "2d", s_2d },     { "48", s_d3d },
+                                        { "notify", s_notify }, { "chan", s_chan }, { "fifo", s_fifo },
+                                        { 0, 0 } };
 
 /* ---- start-up ---- */
 
@@ -1302,6 +1970,12 @@ int fe_main(int argc, char **argv)
     n.notify.size   = 0x10;
     n.notify.handle = H_NOTIFY;
     n.notify.cls    = 0x02;
+    {
+        u32 own = ctxdma(H_NOTIFY_CASE, 0, (u8 *) notify_mem + REC_CASE, 0x0F);
+        u32 buf = ctxdma(H_NOTIFY_BUF, 0, (u8 *) notify_mem + REC_BUF, 0x0F);
+        nvc_log(&n, "case notifier context DMAs: RM status %08X, %08X", own, buf);
+        case_notifiers = !own && !buf;
+    }
     status          = ctxdma(H_FBDMA, 0, fb, fb_limit);
     nvc_log(&n, "frame buffer context DMA: RM status %08X", status);
     if (status)
@@ -1319,6 +1993,8 @@ int fe_main(int argc, char **argv)
     nvc_run_lists(&n, argc, argv, lists);
 
 out:
+    if (other_open)
+        nvc_log(&n, "free second channel: RM status %08X", rm_free(H_DEVICE, other.handle));
     nvc_log(&n, "free channel: RM status %08X", rm_free(H_DEVICE, chan_handle));
     nvc_log(&n, "free client: RM status %08X", rm_free(0, client));
 done:

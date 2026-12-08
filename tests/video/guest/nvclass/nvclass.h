@@ -100,6 +100,7 @@ struct nvc {
     char        case_id[80];
     int         case_methods; /* worst sync result in the case: 0 ok, >0 RM or PGRAPH status, -1 stuck */
     int         case_refused; /* an object the case needs was refused by the RM */
+    int         case_check;   /* a check besides the pixels failed (nvc_check) */
     char        resume[80];   /* -resume: cases up to and including this one are skipped */
     int         skipping;     /* the current case is skipped: no RM calls, methods or log lines */
     u32         case_mark;    /* cases begun on NV4 and later, the number each one's NOP carries */
@@ -176,6 +177,9 @@ void nvc_sys_write(nvc *n, u32 offset, const void *data, u32 size);
 void nvc_case_end(nvc *n, nvc_target *t);
 /* Marks the case as refused (a needed class is missing) and ends it. */
 void nvc_case_skip(nvc *n, const char *why);
+/* A check besides the pixels (an event, a notifier record): logs it, and a failure gives the case the verdict
+   CHECK-FAILED. Returns `ok`. */
+int  nvc_check(nvc *n, int ok, const char *fmt, ...);
 
 /* The run: front ends call this after opening the channel and the context DMAs. Every suite runs twice: phase 0
    holds the cases NVIDIA's drivers send on that chip, phase 1 the rest (classes and methods no traced driver uses).
