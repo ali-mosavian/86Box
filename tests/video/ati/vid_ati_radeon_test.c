@@ -31,6 +31,7 @@ extern uint8_t (*harness_pci_read)(int func, int addr, int len, void *priv);
 extern void (*harness_pci_write)(int func, int addr, int len, uint8_t val, void *priv);
 extern int harness_cfg_memory_mb;
 extern int harness_cfg_render_threads;
+extern int      harness_cfg_instance;
 extern int harness_io_count(uint16_t port);
 extern int harness_irq_level;
 extern uint64_t harness_svga_port_calls;
@@ -445,6 +446,57 @@ strap_tests(void)
 
     open_decoded_card(&ati_radeon7200_agp_device, NULL);
     CHECK(rd(RADEON_CONFIG_XSTRAP) == 0x00600000);
+    ati_radeon7200_agp_device.close(dev);
+}
+
+/* A second board is the secondary card, its VGA_DISABLE strap set:
+   CONFIG_XSTRAP [0] reads 1 (M6 RRG p. 2-386), SUB_CLASS_INF 80h, an
+   extended graphics controller (p. 2-5), and it decodes no VGA ports or
+   memory, with CFG_VGA_IO_DIS clear too; its ROM answers at its BAR. */
+static void
+secondary_card_tests(void)
+{
+    harness_cfg_instance = 2;
+    open_decoded(NULL);
+    CHECK(harness_pci_read(0, 0x0a, 1, dev) == 0x80 && (rd(RADEON_CONFIG_XSTRAP) & 1));
+    CHECK(!harness_io_count(0x3c0) && !harness_io_count(0x3d4) && !dev->svga.mapping.enable);
+    wr(RADEON_CONFIG_CNTL, 0);
+    CHECK(!harness_io_count(0x3c0) && !dev->svga.mapping.enable);
+    cfg_wr32(0x30, 0x000e0001);
+    CHECK(dev->bios_rom.mapping.enable && dev->bios_rom.mapping.base == 0x000e0000);
+    ati_radeon7000_pci_device.close(dev);
+
+    harness_cfg_instance = 1;
+    open_decoded(NULL);
+    CHECK(harness_pci_read(0, 0x0a, 1, dev) == 0x00 && !(rd(RADEON_CONFIG_XSTRAP) & 1));
+    CHECK(harness_io_count(0x3c0) == 1 && dev->svga.mapping.enable);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+#define AGP_CNTL 0x0174
+
+/* AGP_COMMAND keeps DATA_RATE [2:0], AGP_EN [8] and RQ_DEPTH [31:24],
+   SBA_EN [9] reads 1, and its MMIO mirror at F60h is read only (M6 RRG
+   p. 2-13). AGP_CNTL resets to 0 and keeps every field, [31:0]
+   (p. 2-13); Linux ORs 000E0000h into it on chips before the R200
+   (radeon_agp.c, radeon_agp_init). */
+static void
+agp_regs_tests(void)
+{
+    open_decoded_card(&ati_radeon7200_agp_device, NULL);
+    CHECK(cfg32(0x60) == 0x00000200);
+    cfg_wr32(0x60, 0xffffffff);
+    CHECK(cfg32(0x60) == 0xff000307);
+    wr(0x0f60, 0);
+    CHECK(rd(0x0f60) == 0xff000307);
+    cfg_wr32(0x60, 0);
+    CHECK(cfg32(0x60) == 0x00000200 && rd(0x0f60) == 0x00000200);
+
+    CHECK(rd(AGP_CNTL) == 0);
+    wr(AGP_CNTL, rd(AGP_CNTL) | 0x000e0000);
+    CHECK(rd(AGP_CNTL) == 0x000e0000);
+    wr(AGP_CNTL, 0xffffffff);
+    CHECK(rd(AGP_CNTL) == 0xffffffff);
     ati_radeon7200_agp_device.close(dev);
 }
 
@@ -2815,6 +2867,44 @@ memory_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* The memory timing, pad and debug registers reset to 0 as the M6 RRG
+   gives them (EXT_MEM_CNTL, MEM_INIT_LATENCY_TIMER, MEM_SDRAM_MODE_REG,
+   MEM_IO_CNTL_A0, MC_DEBUG, MEM_IO_OE_CNTL, pp. 2-67 to 2-73) and NB_TOM
+   as the dumps read it, and keep what the video BIOSes' tables write:
+   the 7000's, and the 7200's with its channel B pads as channel A's
+   (the 7000 writes no channel B, which reads 0). */
+static void
+mc_storage_tests(void)
+{
+    static const uint32_t zero[] = { 0x0144, 0x0154, 0x0158, 0x015c, 0x0178, 0x0188, 0x018c };
+    static const struct {
+        uint32_t reg, v7000, v7200;
+    } post[] = {
+        { 0x0144, 0x1205356b, 0x1605356a }, /* EXT_MEM_CNTL */
+        { 0x0154, 0x77777777, 0x44334244 }, /* MEM_INIT_LATENCY_TIMER */
+        { 0x0158, 0x50320032, 0x403a0000 }, /* MEM_SDRAM_MODE_REG */
+        { 0x0178, 0xff1f7fff, 0xff1f2ddd }, /* MEM_IO_CNTL_A0 */
+        { 0x017c, 0xfecfbfff, 0xfecf0fff }, /* MEM_IO_CNTL_A1 */
+        { 0x0180, 0,          0xff1f2ddd }, /* MEM_IO_CNTL_B0, the R100's */
+        { 0x0184, 0,          0xfecf0fff }, /* MEM_IO_CNTL_B1 */
+        { 0x018c, 0x00010066, 0x00006666 }, /* MEM_IO_OE_CNTL */
+    };
+
+    for (int r100 = 0; r100 < 2; r100++) {
+        const device_t *card = r100 ? &ati_radeon7200_agp_device : &ati_radeon7000_pci_device;
+
+        open_decoded_card(card, NULL);
+        for (unsigned i = 0; i < sizeof(zero) / sizeof(zero[0]); i++)
+            CHECK(rd(zero[i]) == 0);
+        for (unsigned i = 0; i < sizeof(post) / sizeof(post[0]); i++)
+            if (r100 || post[i].v7000)
+                wr(post[i].reg, r100 ? post[i].v7200 : post[i].v7000);
+        for (unsigned i = 0; i < sizeof(post) / sizeof(post[0]); i++)
+            CHECK(rd(post[i].reg) == (r100 ? post[i].v7200 : post[i].v7000));
+        card->close(dev);
+    }
+}
+
 /* The interrupt block as Linux's r100_irq_set and r100_irq_ack drive it:
    GUI_IDLE latched at reset, enables onto INTA bit for bit, a write of 1
    acknowledging an event, and SW_INT_SET raising the software event. */
@@ -3026,6 +3116,38 @@ dma_tests(void)
     CHECK(dev->svga.vram[0x200] == 0x44 && !(rd(RADEON_GEN_INT_STATUS) & RADEON_INT_VIDDMA));
     CHECK(rd(DMA_VID + RADEON_DMA_STATUS) == 0x00000008);
     wr(RADEON_GEN_INT_CNTL, 0);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* DMA_GUI_STATUS and DMA_VID_STATUS keep ABORT_EN [20] and SWAP
+   [23:22]; DTAQ_AVAIL, the table numbers and ACTIVE are read only (M6
+   RRG p. 2-136). The queues stay empty, so DTAQ_AVAIL reads the depths
+   Catalyst 6.2's VXD waits for, 2 and 8, before and after a table, and
+   ACTIVE 0. TABLE_ADDR is write only (p. 2-135) and reads 0; after the
+   table ACT_DSCRPTR reads its last descriptor and COMMAND no bytes left. */
+static void
+dma_regs_tests(void)
+{
+    open_decoded(NULL);
+    harness_ram_alloc();
+    bus_master_on();
+    CHECK(rd(DMA_GUI + RADEON_DMA_STATUS) == 2 && rd(DMA_VID + RADEON_DMA_STATUS) == 8);
+    wr(DMA_GUI + RADEON_DMA_STATUS, 0xffffffff);
+    wr(DMA_VID + RADEON_DMA_STATUS, 0xffffffff);
+    CHECK(rd(DMA_GUI + RADEON_DMA_STATUS) == 0x00d00002 && rd(DMA_VID + RADEON_DMA_STATUS) == 0x00d00008);
+    wr(DMA_GUI + RADEON_DMA_STATUS, 0);
+    wr(DMA_VID + RADEON_DMA_STATUS, 0);
+
+    wr(RADEON_MC_FB_LOCATION, FB_LOC);
+    wr(RADEON_MC_AGP_LOCATION, 0x0000ffff);
+    put32(0x40000, 0x50000);
+    put32(0x40004, 0xe0000100);
+    put32(0x40008, EOL | INTDIS | 4);
+    put32(0x50000, 0x11223344);
+    wr(DMA_GUI, 0x40000);
+    CHECK(vram32(0x100) == 0x11223344 && rd(DMA_GUI) == 0);
+    CHECK(rd(DMA_GUI + RADEON_DMA_ACT_DSCRPTR) == 0x40000 && rd(DMA_GUI + RADEON_DMA_COMMAND) == (EOL | INTDIS));
+    CHECK((rd(DMA_GUI + RADEON_DMA_STATUS) & 0x0020001f) == 2);
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -8417,6 +8539,8 @@ main(void)
     register_tests();
     config_block_tests();
     strap_tests();
+    secondary_card_tests();
+    agp_regs_tests();
     ap_size_tests();
     hdp_aper_tests();
     bus_cntl1_tests();
@@ -8439,6 +8563,7 @@ main(void)
     bus_clock_tests();
     pll_power_tests();
     memory_tests();
+    mc_storage_tests();
     surface_tests();
     surface_swap_tests();
     surface_flags_tests();
@@ -8477,6 +8602,7 @@ main(void)
     address_space_tests();
     master_abort_tests();
     dma_tests();
+    dma_regs_tests();
     cp_tests();
     bus_master_gate_tests();
     buf_swap_vram_tests();

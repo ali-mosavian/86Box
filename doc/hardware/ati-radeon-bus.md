@@ -139,9 +139,10 @@ DISP_PWR_MAN selects for a move from D3hot to D0 are not modelled: the registers
 | --- | --- | --- | --- | --- |
 | 58h | AGP_CAP_ID | R | 00205002h | CAP_ID [7:0] 02h, NEXT_PTR [15:8] 50h, MINOR [19:16] 0, MAJOR [23:20] 2 |
 | 5Ch | AGP_STATUS | R | 2F000207h, 2F000200h | RATE_1X [0], RATE_2X [1], RATE_4X [2], SBA [9] 1, RQ [31:24] 2Fh (48 requests). The PCI board reports no rate |
-| 60h | AGP_COMMAND | RW | 00000200h | DATA_RATE [2:0] one-hot, AGP_EN [8], SBA_EN [9] reads 1, RQ_DEPTH [31:24]. Writable mask FF000107h (m) |
+| 60h | AGP_COMMAND | RW | 00000200h | DATA_RATE [2:0] one-hot, AGP_EN [8], SBA_EN [9] reads 1, RQ_DEPTH [31:24]: writable mask FF000107h, the RRG's RW fields; its MMIO mirror F60h is read only (RRG `:R`) |
 
 Sources: M6 RRG pp. 2-13, 2-14; dumps (00000200h after POST). The OS's AGP driver writes AGP_COMMAND; see [AGP](#agp).
+The rate has nothing to time in the model (`agp_regs_tests`).
 
 ### Placing the BARs
 
@@ -479,17 +480,19 @@ count running on, as the RRG gives it (`clock_tests`).
 | 0148h | MC_FB_LOCATION | RW | 003F0000h | MC_FB_START [15:0], MC_FB_TOP [31:16], in 64 KB units; START [5:0] read 0 and TOP [5:0] read 1, so windows are 4 MB aligned; the video BIOS leaves FFFF0000h, one window over the whole space, address 0 included |
 | 014Ch | MC_AGP_LOCATION | RW | 003F0000h | MC_AGP_START [15:0], MC_AGP_TOP [31:16], the same layout. Also MEM_INTF_CNTL (DDX) |
 | 0150h | MC_STATUS | R | 7 (idle) | MEM_PWRUP_COMPL_A [0], MEM_PWRUP_COMPL_B [1] (DDX), MC_IDLE [2] (no frame buffer request pending or in process; system memory requests not counted); IMP_N/IMP_P_VALUE_R_BACK [10:3], TEST_OUT_R_BACK [11] (DDX). The model clears MC_IDLE while engine work takes its [time](#bandwidth-model) (`mc_idle_tests`) |
-| 0154h | MEM_INIT_LATENCY_TIMER | RW | ? | per-client 4-bit time-outs in 16 MCLK steps; SAME_PAGE_PRIO [30:28] |
+| 0154h | MEM_INIT_LATENCY_TIMER | RW | 0 | per-client 4-bit time-outs in 16 MCLK steps; SAME_PAGE_PRIO [30:28] |
 | 0158h | MEM_SDRAM_MODE_REG | RW | 0 | MEM_MODE_REG [14:0] (the SDRAM mode word), RBS_POSITION_A [17:16], CAS_LATENCY [22:20] (1, 2, 3, 5 = 1.5, 6 = 2.5), WR_LAT_EQ_CAS_LAT [23], ERST_POSITION_A [25:24], MC_INIT_COMPLETE [28] (the MC takes no request until set), MEM_NON_JEDEC [29] (DDR without DLL), MEM_CFG_TYPE [30] (1 DDR), MEM_SDRAM_RESET [31] (a rising edge loads the mode word) |
 | 015Ch | NB_TOM, AGP_BASE_2 | RW | 0 | IGP stolen memory and the R200's AGP_BASE high bits; unused on these chips (dumps read 0) |
 | 0170h | AGP_BASE | RW | 0 | the bus address the AGP window starts at; [21:0] hardwired 0, so 4 MB aligned (RRG) |
-| 0178h, 017Ch | MEM_IO_CNTL_A0, _A1 | RW | ? | channel A pad drive and timing |
+| 0178h, 017Ch | MEM_IO_CNTL_A0, _A1 | RW | 0, ? | channel A pad drive and timing; the M6's _A1 resets to 01800000h (CLKA1_ENABLE, CLKAFB_ENABLE), the R100's is not known (model 0) |
 | 0180h, 0184h | MEM_IO_CNTL_B0, _B1 | RW | ? | channel B (R100) |
-| 0188h | MC_DEBUG | RW | ? | |
-| 018Ch | MEM_IO_OE_CNTL | RW | ? | |
+| 0188h | MC_DEBUG | RW | 0 | |
+| 018Ch | MEM_IO_OE_CNTL | RW | 0 | |
 
 Sources: M6 RRG pp. 2-66 to 2-76; DDX radeon_reg.h; model (`vid_ati_radeon_mc.c`). Linux decodes the R100's
-timing fields differently: tRCD [2:0] + 1, tRP [10:8] + 1, tRAS [15:12] + 4. Values after POST:
+timing fields differently: tRCD [2:0] + 1, tRP [10:8] + 1, tRAS [15:12] + 4, and both BIOSes set MEM_IO_CNTL_A1 [22],
+no M6 field, so the model keeps every bit of the timing, pad and debug registers. They time nothing in the model:
+memory timing has no effect software can see (`mc_storage_tests`). Values after POST:
 
 | Register | 7000 ROM tables | 7200 ROM tables | Dump (RV100, other BIOS) |
 | --- | --- | --- | --- |
@@ -609,8 +612,13 @@ and writes AGP_BASE; Linux KMS does the same in radeon_agp_init. XP's in-box dri
 window and AGP_BASE and runs its indirect buffers and Direct3D 7 textures from there (trace). DxDiag reports AGP
 texture acceleration on the 7200 and Not Available on the 7000 PCI.
 
+AGP_CNTL (MMIO 174h, RW, reset 0) holds the AGP FIFO and strobe tuning, every bit a field: MAX_IDLE_CLK [7:0],
+HOLD_RD_FIFO [8] to DIS_RBF [25], PENDING_SLOTS_VAL [18:17] and _SEL [19], AGP_MISC [31:26] (M6 RRG p. 2-13). The
+model keeps it; nothing in it shows to software (`agp_regs_tests`).
+
 The model reaches the AGP window's bytes at the bus address AGP_BASE + offset; engines that sample a texture outside
-VRAM, behind the AGP window or the PCI GART, get a copy taken at each draw (`vid_ati_stage.c`).
+VRAM, behind the AGP window or the PCI GART, get a copy taken at each draw (`vid_ati_stage.c`), so a change the CPU
+makes between two draws shows in the second, as the chip reads its texels at the draw (`threed_bus_texture_tests`).
 
 ## Host data path and surfaces
 
@@ -688,9 +696,11 @@ one has INTDIS (M6 RRG pp. 2-135 to 2-137). Addresses are MC addresses.
 Catalyst 6.2's VXD waits for DTAQ_AVAIL 2 on the GUI channel and 8 on the video one before starting the engines; its
 R200 path waits for 8 on the GUI channel; registry value EnableUseGUIForVIDDMA moves video transfers to the GUI
 channel (RE of ATI2VXAG.VXD). XP's in-box driver starts a GUI table after each fence (trace). The model runs a table
-whole when TABLE_ADDR is written, so DTAQ_AVAIL always reads the queue's depth; TABLE_ADDR reads 0; the other
-registers show the last descriptor as it ended; a count that is not a multiple of 4 moves its last dword whole; a
-table of 65,536 descriptors without EOL is dropped (`dma_tests`).
+whole when TABLE_ADDR is written, so DTAQ_AVAIL always reads the queue's depth and ACTIVE 0; the status keeps
+ABORT_EN and SWAP, mask D00000h (RRG p. 2-136); TABLE_ADDR, write only (p. 2-135), reads 0; the other registers show
+the last descriptor as it ended, BYTE_COUNT 0; a count that is not a multiple of 4 moves its last dword whole; a
+table of 65,536 descriptors without EOL is dropped (`dma_tests`, `dma_regs_tests`). The end state is that of a
+finished run; a run's middle would need DMA time.
 
 ## Interrupts
 
@@ -908,8 +918,9 @@ decode off at run time and GENMO_WT VGA_RAM_EN the legacy memory. Linux treats a
 or CRTC2_GEN_CNTL has CRTC_EN or CONFIG_MEMSIZE ≠ 0; otherwise KMS runs ASIC_INIT_1, PLL_INIT, ASIC_INIT_2,
 ASIC_INIT_4, the RAM reset, ASIC_INIT_3, the RAM sizing and DYN_CLK_1 itself, and the X server re-POSTs through
 int10 when CONFIG_MEMSIZE reads 0 (Linux radeon_device.c, radeon_combios.c; DDX radeon_driver.c). The model treats
-a second instance of the device as secondary: its VGA decode and VGA memory mapping are off and SUB_CLASS reads
-80h; its ROM stays behind its BAR.
+a second instance of the device as secondary, its VGA_DISABLE strap set: CONFIG_XSTRAP [0] reads 1 (RRG p. 2-386),
+SUB_CLASS_INF 80h (p. 2-5), its VGA decode and VGA memory mapping are off, CFG_VGA_IO_DIS or not, and its ROM stays
+behind its BAR (`secondary_card_tests`). No option sets the strap on the first board.
 
 ## Programming sequences
 
@@ -980,6 +991,8 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | `register_tests` | undeclared registers by lanes, MM_INDEX/MM_DATA with and without MM_APER, PLL_WR_EN, CLOCK_CNTL_INDEX mask, BIOS scratch, the configuration mirror, BAR0 wrapping |
 | `config_block_tests` | CONFIG apertures, read-only registers, CONFIG_CNTL and the VGA decode, HOST_PATH_CNTL mask, register aperture 1 |
 | `strap_tests` | CONFIG_XSTRAP on both boards, VGA_DISABLE and ROM 73h's AP_SIZE; CONFIG_BONDS 0; both read only |
+| `secondary_card_tests` | a second board: VGA_DISABLE, SUB_CLASS 80h, no VGA ports or memory, its ROM at its BAR; the first board VGA |
+| `agp_regs_tests` | AGP_COMMAND's mask and SBA_EN, its read-only MMIO mirror; AGP_CNTL reset, Linux's 000E0000h, every bit kept |
 | `ap_size_tests` | AP_SIZE 00, 01, 10 sizing BAR0, its decode and CONFIG_APER_SIZE; aperture 1 reaching aperture 0's memory |
 | `hdp_aper_tests` | HDP_APER_CNTL 1: aperture 1 above aperture 0 in memory and in the surfaces' bounds; 0: both alike |
 | `bus_cntl1_tests` | BUS_CNTL1 reset, the 7000's ASIC_INIT_2 update, writable mask |
@@ -1000,6 +1013,7 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | `bus_clock_tests` | MCLK code 0 on the PCI and the AGP bus clock; SCLK code 0 undivided |
 | `pll_power_tests` | SPLL and MPLL SLEEP and RESET stopping codes 1-4 and 7, the wake order, MCLK code 0 running on |
 | `memory_tests` | MC_STATUS 7, CONFIG_MEMSIZE high-word write and mask |
+| `mc_storage_tests` | memory timing, pad and debug registers: RRG resets, both BIOSes' table values kept |
 | `mc_idle_tests` | MC_IDLE clear for a fill's time in the bandwidth model |
 | `master_abort_tests` | RECEIVED_MASTER_ABORT on an unclaimed bus-master read and write, W1C |
 | `bus_master_gate_tests` | BUS_MASTER_EN clear and BUS_MASTER_DIS set each stop bus reads, writes and GART table reads, video memory still reached; the CP's ring and an IB in the GART held, then run at the COMMAND or BUS_CNTL write that opens the gate |
@@ -1009,6 +1023,7 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | `irq_tests` | GUI_IDLE at reset, latching, W1C, SW_INT_SET, GEN_INT_CNTL mask |
 | `address_space_tests` | MC window bits, VRAM wrap, PCI GART translation, TLB registers, DIS_OUT_OF_PCI_GART_ACCESS |
 | `dma_tests` | DTAQ_AVAIL depths, a GUI table through the GART to VRAM and to a register with swap, INTDIS |
+| `dma_regs_tests` | DMA_*_STATUS mask D00000h and depths 2, 8; TABLE_ADDR reading 0; ACT_DSCRPTR and COMMAND after a table |
 | `engine_time_tests` | the BIOS clocks (148.5 MHz), bytes per clock, engine time and RBBM_STATUS |
 | `trace_tests` | `BOX_VIDEO_TRACE` lines, "unclaimed" registers and PLL indices, `fb` |
 
@@ -1084,7 +1099,7 @@ the renderer backend and does not affect this block.
   modes as the Rage 128 model does. A page is 32 KB of the window with VGA_ATI_LINEAR and 8 KB without, the BIOSes'
   units. VGA_128KAP_PAGING is stored only: a 128 KB window's B0000h half, and a window MISC's RAM enable turns off,
   keep the VGA's decode.
-- A second instance of a board is the secondary card.
+- A second instance of a board is the secondary card: the strap goes with the instance, not a board option.
 
 ## Sources
 

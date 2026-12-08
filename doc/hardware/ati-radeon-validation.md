@@ -18,6 +18,9 @@ documents; each fixed gap added a check that failed before its fix.
 | Function | Checks |
 | --- | --- |
 | `config_tests`, `r100_agp_tests`, `config_block_tests`, `strap_tests` | PCI header, BARs, ROM, AGP capability and status, CONFIG_*, the straps |
+| `secondary_card_tests` | A second board as the secondary card: VGA_DISABLE, SUB_CLASS 80h, no VGA decode, its ROM at its BAR |
+| `agp_regs_tests` | AGP_COMMAND's mask, SBA_EN and read-only MMIO mirror; AGP_CNTL reset and storage, Linux's 000E0000h |
+| `mc_storage_tests` | The memory timing, pad and debug registers: RRG resets, the BIOSes' table values kept |
 | `ap_size_tests` | ROM strap AP_SIZE sizing BAR0 (128, 256, 64 MB) and CONFIG_APER_SIZE; aperture 1 reaching aperture 0's memory |
 | `hdp_aper_tests` | HOST_PATH_CNTL HDP_APER_CNTL: aperture 1 above aperture 0 in memory and in the surfaces' bounds |
 | `hdp_tests` | HOST_PATH_CNTL reset and mask; BAR0 reads after an engine write with no flush and after the DDX's HDP reset; Linux's ring flush |
@@ -37,6 +40,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `vga_port_tests`, `vga_start_tests`, `vga_page_tests`, `vga_dac_tests`, `vga_dac_gate_tests`, `palette_index_tests`, `dac_output_tests`, `dac_crc_tests`, `blank_screen_tests`, `display_fifo_tests` | The VGA ports against the extended registers; the VGA start address; the VGA window's pages; the VGA DAC's width and DAC_VGA_ADR_EN; the palette's one index; forced DAC data and gun power-downs on screen; the DAC CRC; BLANK_SCREEN1; GRPH_BUFFER_CNTL |
 | `overlay_tests`, `overlay_gamma_tests`, `overlay_flip_readback_tests`, `overlay_submit_history_tests`, `overlay_window_fields_tests`, `ov1_tests`, `overlay_base_addr_tests`, `overlay_coef_fields_tests`, `overlay_bandwidth_tests`, `overlay_packed_chroma_tests`, `overlay_predownscale_tests`, `overlay_swap_uv_tests` | OV0 lock, flip, window, transform (S3.11 and S3.8), keys, gamma unit; FLIP_READBACK at reset, SUBMIT_HISTORY; register fields; OV1's registers; packed chroma on P23, PREDWNSC, SWAP_UV |
 | `irq_tests`, `dma_tests` | GEN_INT_CNTL/STATUS, vblank and vline, bus-master DMA |
+| `dma_regs_tests` | DMA_*_STATUS mask and depths, TABLE_ADDR reading 0, ACT_DSCRPTR and COMMAND after a table |
 | `cp_tests`, `cp_wait_tests`, `ov0_flip_wait_tests` | Ring, indirect buffers, microcode RAM, PM4 types, WAIT_UNTIL (the overlay flip too), scratch writeback |
 | `rptr_copy_tests` | The RPTR copy per RB_BLKSZ block and as the ring empties |
 | `buf_swap_vram_tests` | BUF_SWAP on system memory only: a ring in video memory unswapped, its IB in the GART swapped |
