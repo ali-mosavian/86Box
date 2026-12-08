@@ -381,7 +381,7 @@ the stored value; methods and bundles order the words differently.
 | `0238h/023Ch` | control C | 32 bits stored; meaning unknown | `400E28h/2Ch` | ok |
 | `0240h/0244h` | TEX_NPOT_SIZE | [10:0] height, [26:16] width; each 1–`7FFh`, width even (bit 16 = 0) | `400E30h/34h` | ok |
 | `0248h/024Ch` | TEX_FILTER | Filter word, below | `400E38h/3Ch` | ok |
-| `0250h/0254h` | TEX_PALETTE | [31:6] palette offset, bit 0 stored, bits 5:1 must be 0 | `400E08h/0Ch` | ok |
+| `0250h/0254h` | TEX_PALETTE | [31:6] palette offset, bit 0 DMA B, bits 5:1 must be 0 | `400E08h/0Ch` | ok |
 | `02ACh/02B0h` | TEX_COLOR_KEY | The keyed texel as its format stores it: `nvCalculateColorKey` sends the DirectDraw key, 16 bits for 16-bit formats, 15 for X1R5G5B5, and for INDEX8 the palette entry | `400EA0h/A4h` | W |
 
 ```text
@@ -900,7 +900,12 @@ compositing pass texel coordinates). Normalized and rectangular coordinates are
 different driver paths. Cube maps store six faces with the same size; Bochs
 places the faces one after another, each with its mip chain, at 128-byte
 alignment. INDEX8 texels index a 256-entry palette of 32-bit A8R8G8B8 entries
-at the TEX_PALETTE offset (Bochs model).
+at TEX_PALETTE bits 31:6, in DMA A, or in DMA B with bit 0 set (Bochs model).
+`nvSetCelsiusTexturePalette` writes the palette's offset with its DMA in the
+low bits, and the 5.32 GL ICD the offset with bit 0 clear for DMA A. Each draw
+reads the palette; a colour key on an INDEX8 texture, which the Direct3D driver
+sends as the palette entry, is not applied, as gfx3d keys palette textures on
+the index.
 
 | Wrap | Value |
 | --- | --- |
@@ -1814,8 +1819,8 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   The target clip (`96h:0200h/0204h`) takes bit 15 as a sign (no NVIDIA driver
   sets it). It is kept with the channel's Celsius state and is visible at
   `MMIO 400550h`–`40055Ch` for the channel in `CTX_USER`.
-- Textures decode only the listed pixel codes. Indexed (palette) decoding needs
-  more coverage. A disabled unit keeps its own sampler index, so unit 1 alone
+- Textures decode only the listed pixel codes. A disabled unit keeps its own
+  sampler index, so unit 1 alone
   still resolves its coordinates and texture. The level count is TEX_FORMAT
   bits 15:12 (at least 1), limited to the full chain and to MAX_LOD + 1.
   Texture format words with 0 in bits 4:3 and 6:5 are accepted.

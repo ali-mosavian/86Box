@@ -99,6 +99,7 @@ nv10_celsius_texture(const nv10_celsius_texture_t *texture, gfx3d_texture_t *out
         case 6:
         case NV10_3D_TEX_FORMAT_FORMAT_A8R8G8B8_RECT: out->format = GFX3D_FMT_ARGB8888; break;
         case 7: out->format = GFX3D_FMT_XRGB8888; break;
+        case NV10_3D_TEX_FORMAT_FORMAT_INDEX8: out->format = GFX3D_FMT_CI8; break;
         case NV10_3D_TEX_FORMAT_FORMAT_DXT1: out->format = GFX3D_FMT_DXT1; block = 8; break;
         case NV10_3D_TEX_FORMAT_FORMAT_DXT3: out->format = GFX3D_FMT_DXT3; block = 16; break;
         case NV10_3D_TEX_FORMAT_FORMAT_DXT5: out->format = GFX3D_FMT_DXT5; block = 16; break;
@@ -156,6 +157,19 @@ nv10_celsius_texture(const nv10_celsius_texture_t *texture, gfx3d_texture_t *out
             used += (1u << (width + height)) * texel;
     }
     *bytes = used;
+    return 1;
+}
+
+/* Reads an INDEX8 texture's palette: 256 A8R8G8B8 entries at TEX_PALETTE bits 31:6 in DMA A, or in DMA B with bit 0
+   set, where nvSetCelsiusTexturePalette points it. Returns 0 when the DMA object does not cover them. */
+static int
+nv10_celsius_palette(nv_t *d, unsigned subchannel, const nv10_celsius_texture_t *texture, uint32_t palette[256])
+{
+    uint8_t bytes[1024];
+    if (!nv_target_read(d, subchannel, (texture->palette & 1) ? 2 : 1, texture->palette & ~0x3fu, bytes, sizeof(bytes)))
+        return 0;
+    for (unsigned i = 0; i < 256; i++)
+        palette[i] = bytes[4 * i] | bytes[4 * i + 1] << 8 | bytes[4 * i + 2] << 16 | (uint32_t) bytes[4 * i + 3] << 24;
     return 1;
 }
 
@@ -269,6 +283,7 @@ nv10_celsius_state(nv_t *d, nv10_celsius_t *celsius, const nv4_triangle_target_t
             texture->level_offset[level] = base + draw->texture_offset[unit][level];
         texture->memory = NULL;
         texture->memory_id = 0;
+        texture->palette = texture->format == GFX3D_FMT_CI8 ? draw->palette[unit] : NULL;
         if (dma) {
             texture->memory = nv_dma_texture(d, unit, target->texture_dma[unit], target->texture_offset[unit],
                                              draw->texture_bytes[unit], &texture->memory_id);
@@ -318,7 +333,9 @@ nv10_graph_draw_primitive(nv_t *d, unsigned subchannel, nv10_celsius_t *celsius,
             continue;
         /* The bundle keeps bit 1 of the method's one-hot DMA selector. */
         const unsigned binding = (texture->format & 2) ? 2 : 1;
-        if (!nv_target_texture(d, subchannel, unit, binding, texture->offset, &target)) {
+        if (!nv_target_texture(d, subchannel, unit, binding, texture->offset, &target) ||
+            (((texture->format >> 7) & 31) == NV10_3D_TEX_FORMAT_FORMAT_INDEX8 &&
+             !nv10_celsius_palette(d, subchannel, texture, celsius->draw.palette[unit]))) {
             if (d->trace_errors && !d->trace_method_blocked)
                 pclog("NV10 CELSIUS TEXTURE unit=%u format=%08x offset=%08x context_c=%08x\n",
                       unit, texture->format, texture->offset, nv_pgraph_object(d, subchannel)[2]);

@@ -120,6 +120,22 @@ nv_target_texture(nv_t *d, unsigned subchannel, unsigned unit, unsigned binding,
     return 1;
 }
 
+/* A palette read: entry i is i x 01010101h, and where it was read from. */
+static unsigned palette_binding;
+static uint32_t palette_offset;
+
+int
+nv_target_read(nv_t *d, unsigned subchannel, unsigned binding, uint32_t offset, uint8_t *dest, unsigned bytes)
+{
+    (void) d;
+    (void) subchannel;
+    palette_binding = binding;
+    palette_offset = offset;
+    for (unsigned i = 0; i < bytes; i++)
+        dest[i] = (uint8_t) (i / 4);
+    return 1;
+}
+
 void
 nv_gfx3d_finish(const nv_t *d)
 {
@@ -700,6 +716,33 @@ test_texture_memory(void)
     free(d);
 }
 
+/* INDEX8 (TEX_FORMAT 0Bh) indexes 256 A8R8G8B8 entries at TEX_PALETTE bits 31:6, in DMA A, or in DMA B with bit 0
+   set, where nvSetCelsiusTexturePalette points it; each draw reads them. */
+static void
+test_texture_palette(void)
+{
+    nv_t *d = calloc(1, sizeof(nv_t));
+    const nv_class_t *cls = &nv10_celsius_class;
+    static const nv_chip_t chip = { .celsius_blend_mask = 0xffffffff };
+    d->chip = &chip;
+    cls->method(d, cls, 0, 0, 0x3e8, 1);
+    cls->method(d, cls, 0, 0, 0x220, (0xbu << 7) | (1u << 12) | (1u << 16) | (1u << 20)); /* 2x2 INDEX8 */
+    cls->method(d, cls, 0, 0, 0x228, 0x40000000);
+    cls->method(d, cls, 0, 0, 0x250, 0x00012340);
+    cls->method(d, cls, 0, 0, 0xdfc, 1);
+    cls->method(d, cls, 0, 0, 0xc18, float_word(4.0f));
+    cls->method(d, cls, 0, 0, 0xc1c, float_word(4.0f));
+    cls->method(d, cls, 0, 0, 0xc24, float_word(1.0f));
+    CHECK(drawn.texture[0].format == GFX3D_FMT_CI8 && drawn.texture[0].palette &&
+          drawn.texture[0].palette[5] == 0x05050505u && palette_binding == 1 && palette_offset == 0x12340,
+          "the palette of DMA A at 12340h: format %d, binding %u, offset %x", drawn.texture[0].format, palette_binding,
+          palette_offset);
+    cls->method(d, cls, 0, 0, 0x250, 0x00012341);
+    cls->method(d, cls, 0, 0, 0xc24, float_word(1.0f));
+    CHECK(palette_binding == 2, "bit 0 reads DMA B: binding %u", palette_binding);
+    free(d);
+}
+
 /* The short forms of the immediate vertex attributes (envytools' MthdCelsiusVtxAttrShort and MthdCelsiusVtxAttrNShort,
    pgraph_idx_short_to_float and pgraph_idx_nshort_to_float; the position forms after rnndb's VERTEX_POS_3I and _4I),
    and the 4-float secondary color. A short is exact, but -32768 is -0.0 on NV10; a normalized short is (2v + 1) / 65535
@@ -751,6 +794,7 @@ main(void)
     test_eight_bit_formats();
     test_lod_bias();
     test_texture_key();
+    test_texture_palette();
     test_levels();
     test_dxt();
     test_translate_once();

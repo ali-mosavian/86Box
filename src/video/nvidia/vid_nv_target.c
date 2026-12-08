@@ -81,13 +81,20 @@ nv_target_surfaces(const nv_t *d, unsigned color_bytes, unsigned depth_bytes, co
     return 1;
 }
 
+/* The instance of the DMA object a texture `binding` selects: 1 the object's first, 2 its second. */
+static unsigned
+nv_target_instance(nv_t *d, unsigned subchannel, unsigned binding)
+{
+    const unsigned slot = (binding & 1) ? 0 : 1;
+    return (nv_pgraph_object(d, subchannel)[2] >> (slot * 16)) & 0xffff;
+}
+
 /* Points texture `unit` at `offset` in the DMA object `binding` selects. */
 int
 nv_target_texture(nv_t *d, unsigned subchannel, unsigned unit, unsigned binding,
                   uint32_t offset, nv4_triangle_target_t *target)
 {
-    const unsigned slot = (binding & 1) ? 0 : 1;
-    const unsigned instance = (nv_pgraph_object(d, subchannel)[2] >> (slot * 16)) & 0xffff;
+    const unsigned instance = nv_target_instance(d, subchannel, binding);
     nv_dma_t dma;
     if (!binding || !nv_dma_load(d, instance, &dma) ||
         !nv_dma_span(d, &dma, offset, 0, &target->texture_offset[unit]))
@@ -106,4 +113,14 @@ nv_target_texture(nv_t *d, unsigned subchannel, unsigned unit, unsigned binding,
     if (target->texture_bytes[unit] > available)
         target->texture_bytes[unit] = available;
     return 1;
+}
+
+/* Reads `bytes` bytes at `offset` in the DMA object `binding` selects, as a texture's palette is read; 0 when the
+   object does not cover them. */
+int
+nv_target_read(nv_t *d, unsigned subchannel, unsigned binding, uint32_t offset, uint8_t *dest, unsigned bytes)
+{
+    nv_dma_t dma;
+    return binding && nv_dma_load(d, nv_target_instance(d, subchannel, binding), &dma) &&
+           nv_dma_read(d, &dma, offset, dest, bytes);
 }

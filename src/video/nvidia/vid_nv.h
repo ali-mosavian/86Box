@@ -619,6 +619,7 @@ typedef struct {
     uint32_t      texture_offset[2][GFX3D_MAX_LEVELS]; /* each level's from the texture's first texel */
     uint64_t      texture_bytes[2];                    /* the bytes a texture reads */
     float         texture_size[2][2];                  /* what its coordinates are divided by */
+    uint32_t      palette[2][256];                     /* an INDEX8 texture's, read by each draw */
     uint32_t      color_format;                        /* SURFACE_FORMAT color format */
     uint8_t       depth_bits;
     uint8_t       units;    /* the textures bound, a bit each */
@@ -1427,6 +1428,7 @@ int  nv_target_surfaces(const nv_t *d, unsigned color_bytes, unsigned depth_byte
                         nv4_triangle_target_t *target);
 int  nv_target_texture(nv_t *d, unsigned subchannel, unsigned unit, unsigned binding,
                        uint32_t offset, nv4_triangle_target_t *target);
+int  nv_target_read(nv_t *d, unsigned subchannel, unsigned binding, uint32_t offset, uint8_t *dest, unsigned bytes);
 
 /* vid_nv_d3d.c */
 int                     nv_d3d_translate(const nv4_triangle_state_t *state, uint32_t color_format, unsigned units,
