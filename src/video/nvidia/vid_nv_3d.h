@@ -160,6 +160,11 @@ typedef struct {
     uint32_t scene_ambient[3], material_factor[4], shininess[6];
     uint32_t light_range_scale;
     uint32_t distant_eye[3];
+    uint32_t eye_position[4];
+    uint32_t xf_constant[3][4]; /* transform rows 35h-37h: reflection and sphere map constants, 36h Z the fog's */
+    uint32_t weight_base[4];    /* transform row 3Ah: k of vertex weighting */
+    uint32_t secondary_base[3]; /* light row 2Ch: the unlit secondary colour, X the point size offset */
+    uint32_t point_parameter[8];
     nv10_celsius_light_t light[8];
     uint32_t color_mask, shade_model, provoking_vertex;
     uint32_t alpha_enable, alpha_func, alpha_ref;

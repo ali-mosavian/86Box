@@ -223,27 +223,8 @@
 #define NV10_PIPE_VERTEX_CONTROL 0x48u
 #define NV10_PIPE_VERTEX_STATE 0x4cu
 #define NV10_PIPE_VERTEX_COMPONENTS 0x653cu /* transform row 13h word 3: the arrays' component counts */
-#define NV10_PIPE_LIGHT_POSITION 0x6640u    /* transform rows 24h to 2Bh, light 0 to 7 */
-#define NV10_PIPE_LIGHT_POSITION_END 0x66c0u
-#define NV10_PIPE_SPOT_DIRECTION 0x66c0u /* rows 2Ch to 33h */
-#define NV10_PIPE_SPOT_DIRECTION_END 0x6740u
-#define NV10_PIPE_EYE_POSITION 0x6740u /* row 34h */
-#define NV10_PIPE_EYE_POSITION_END 0x6750u
+#define NV10_PIPE_PRIMARY 0x4410u            /* the current primary colour, then the secondary from 4420h */
+#define NV10_PIPE_SECONDARY 0x4420u
 #define NV10_PIPE_FOG_PLANE 0x6780u /* row 38h */
-#define NV10_PIPE_FOG_PLANE_END 0x6790u
-#define NV10_PIPE_VIEWPORT_TRANSLATE 0x6790u /* row 39h */
-#define NV10_PIPE_VIEWPORT_TRANSLATE_END 0x67a0u
-#define NV10_PIPE_HALF_VECTOR 0x6830u /* light row 5i + 3, 50h apart */
-#define NV10_PIPE_HALF_VECTOR_END 0x6a6cu
-#define NV10_PIPE_DISTANT_EYE 0x6a80u /* light row 28h */
-#define NV10_PIPE_DISTANT_EYE_END 0x6a8cu
-#define NV10_PIPE_LIGHT_RANGE_SCALE 0x6c10u /* SA[1] */
-#define NV10_PIPE_LOCAL_RANGE(i) (0x7030u + 0x10u * (i)) /* SB[3 + i] */
-#define NV10_PIPE_SPOT_CUTOFF_0 0x70b0u /* SB[11 + i] */
-#define NV10_PIPE_SPOT_CUTOFF_0_END 0x7130u
-#define NV10_PIPE_SPOT_CUTOFF_1 0x7440u /* SC[4 + i] */
-#define NV10_PIPE_SPOT_CUTOFF_1_END 0x74c0u
-#define NV10_PIPE_SPOT_CUTOFF_2 0x7830u /* SD[3 + i] */
-#define NV10_PIPE_SPOT_CUTOFF_2_END 0x78b0u
 
 #endif

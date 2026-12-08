@@ -950,7 +950,10 @@ as ILLEGAL_MTHD and the driver performs them. Known cases on the NV10 family:
 | Class | Methods | Driver action |
 | --- | --- | --- |
 | `56h`, `96h` | `072Ch`–`0734h` | NVIDIA's NV10 driver writes the three data words to PIPE `6A80h`–`6A88h` through `PIPE_ADDRESS`/`PIPE_DATA`. |
-| `56h`, `96h` | `1638h`–`1644h` | Listed with the above in NVIDIA's NV10 software method tables. On NV17 (`99h`), nouveau stores them as the LMA window and loads it into PIPE `6790h` on `1644h`. |
+| `56h`, `96h` | `1638h`–`1644h` | NVIDIA's RM keeps the four words and on `1644h` loads them into PIPE `6790h`, the viewport translation, as `1648h` does below (`nvHalGrSetViewportOffset_NV10`). On NV17 (`99h`), nouveau stores them as the LMA window and loads it into PIPE `6790h` on `1644h`. |
+| `56h`, `96h` | `1648h`–`1654h` | `nvHalGrSetViewportOffsetBased_NV10` keeps the four words and on `1654h` loads them into PIPE `64D0h`, the bypass offset (transform row `0Dh`), then moves the vertices under assembly (PIPE `0200h`) by the change and pushes them again in bypass, saving and restoring PIPE `0040h`, `4400h`, `64C0h`, `6A80h` and `6AB0h` around it. The 45.23 GL ICD sends them. |
+| `56h` | `1628h`–`1630h` | `nvHalGrSetMaterialEmission_NV10` writes each word to PIPE `6AA0h`–`6AA8h`, the material factor (light row `2Ah`); class `56h`'s own `03A8h`–`03B0h` are warnings. The 3.68 and 45.23 GL ICDs send them. |
+| `56h`, `96h` | `010Ch` | Data 6 (1 with a DMA object) saves `MMIO 400E70h`–`400E78h`, `400E80h`, `400F48h` and PIPE `4400h` (32 words), `0200h` (48), `0040h` (4), `0000h` (16) and `653Ch` to the RM's memory; 7 (2) writes them back (`nvHalGrGetState_NV10`, `nvHalGrPutState_NV10`). The GL ICDs send 6 and 7. |
 | `99h` (NV17 only) | `1658h` | nouveau sets `DEBUG_4` bit 8 and `MMIO 4006B0h` bit 27 (LMA enable). |
 
 A driver can also make any method a software method by setting its trap bit in
@@ -1411,10 +1414,14 @@ where no NV15 measurement exists:
   and the NV10 family do not. A swizzled `52h` sets bit 14 also where the class
   takes no swizzled surface, which counts as a wrong class.
 - Celsius bundle and PIPE registers address the channel's copy of Celsius
-  state described above. PIPE covers the vertex buffers
-  (`0000h`–`004Fh`), `653Ch`, light positions `6640h`–`66BFh`, half vectors from
-  `6830h`, `6C10h`, local ranges `7030h`–`70A0h`, eye position `6740h`, fog
-  plane `6780h`, viewport `6790h` and `6A80h`–`6A88h`; other PIPE words read 0.
+  state described above. PIPE covers the vertex arrays and vertex state
+  (`0000h`–`004Fh`), the current attributes `4400h`–`446Fh`, transform rows
+  `00h`–`3Ah`, light rows `00h`–`2Eh` and the scalars the class methods set
+  ([PIPE map](nvidia-nv15-celsius.md#pipe-map)); `653Ch` holds the arrays'
+  component counts. The current colours are kept as bytes: they read as
+  byte / 255 and a write converts as LT does (below 0 gives 0, 1 or more 255,
+  else rounded). Other PIPE words, among them the vertices under assembly
+  (`0200h`–`02BFh`) and the output ring, read 0 and ignore writes.
 - `MMIO 40071Ch` bit 0 advances the 2D bank's read index; the hardware use of
   bit 0 is not confirmed, and NVIDIA's drivers only set bit 1. The model wraps
   an index when it reaches the modulus; NVIDIA's resource manager, updating a

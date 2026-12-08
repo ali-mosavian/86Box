@@ -1003,7 +1003,7 @@ nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
         return 1;
     }
     if (method >= NV10_3D_LIGHT_EYE_POSITION && method < NV10_3D_LIGHT_EYE_POSITION_END) {
-        celsius->eye_position[(method - NV10_3D_LIGHT_EYE_POSITION) >> 2] = data;
+        raster->eye_position[(method - NV10_3D_LIGHT_EYE_POSITION) >> 2] = data;
         return 1;
     }
     if (method >= NV10_3D_VIEWPORT_TRANSLATE && method < NV10_3D_VIEWPORT_TRANSLATE_END) {
@@ -1022,7 +1022,7 @@ nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
 
     if (method >= NV10_3D_POINT_PARAMETER(0) && method <= NV10_3D_POINT_PARAMETER(7)) {
         if (nv10_celsius_state_ok(d, celsius, 0))
-            celsius->point_parameter[(method - NV10_3D_POINT_PARAMETER(0)) >> 2] = data;
+            raster->point_parameter[(method - NV10_3D_POINT_PARAMETER(0)) >> 2] = data;
         return 1;
     }
 
@@ -1216,6 +1216,73 @@ nv10_celsius_texture_register(nv10_celsius_t *celsius, uint32_t addr, uint32_t *
     return nv10_celsius_texture_word(texture, (addr - NV10_PGRAPH_TEX_OFFSET) >> 3, mask);
 }
 
+/* PIPE words kept as state, in rows 10h apart (`step` for the five rows of a light): `count` rows from `first`, the
+   first `words` words of each, at `offset` in a channel's state and `stride` bytes from row to row. The PIPE map of
+   envytools' pgraph state and nouveau's nv10_gr context. */
+typedef struct {
+    uint16_t first, count, step, words;
+    uint32_t offset, stride;
+} nv10_pipe_rows_t;
+
+#define NV10_PIPE_STATE(field) offsetof(nv10_celsius_t, field)
+#define NV10_PIPE_RASTER(field) NV10_PIPE_STATE(raster.field)
+#define NV10_PIPE_LIGHT(first, field, words) \
+    { first, 8, 0x50, words, NV10_PIPE_RASTER(light[0].field), sizeof(nv10_celsius_light_t) }
+#define NV10_PIPE_LIGHT_SCALAR(first, field) \
+    { first, 8, 0x10, 1, NV10_PIPE_RASTER(light[0].field), sizeof(nv10_celsius_light_t) }
+#define NV10_PIPE_MATRIX(first, field) { first, 4, 0x10, 4, NV10_PIPE_RASTER(field), 16 }
+#define NV10_PIPE_ROW(first, field, words) { first, 1, 0x10, words, NV10_PIPE_RASTER(field), 0 }
+
+static const nv10_pipe_rows_t nv10_pipe_rows[] = {
+    { 0x4400, 1, 0x10, 4, NV10_PIPE_STATE(vertex.position), 0 }, /* current attributes 0, 3 to 6 */
+    { 0x4430, 2, 0x10, 4, NV10_PIPE_STATE(vertex.texture), 16 },
+    { 0x4450, 1, 0x10, 3, NV10_PIPE_STATE(vertex.normal), 0 },
+    { 0x4460, 1, 0x10, 1, NV10_PIPE_STATE(vertex.weight), 0 },
+    { 0x442c, 1, 0x10, 1, NV10_PIPE_STATE(vertex.fog), 0 },      /* the secondary colour's fourth word */
+    NV10_PIPE_MATRIX(0x6400, modelview[0]),                      /* transform rows 00h-23h */
+    NV10_PIPE_MATRIX(0x6440, inverse_modelview[0]),
+    NV10_PIPE_MATRIX(0x6480, projection),
+    NV10_PIPE_MATRIX(0x64c0, modelview[1]),                      /* 0Ch and 0Dh also the bypass rows */
+    NV10_PIPE_MATRIX(0x6500, inverse_modelview[1]),
+    NV10_PIPE_MATRIX(0x6540, texgen_coeff[0]),
+    NV10_PIPE_MATRIX(0x6580, texture_matrix[0]),
+    NV10_PIPE_MATRIX(0x65c0, texgen_coeff[1]),
+    NV10_PIPE_MATRIX(0x6600, texture_matrix[1]),
+    { 0x6640, 8, 0x10, 3, NV10_PIPE_RASTER(light[0].position), sizeof(nv10_celsius_light_t) },
+    { 0x66c0, 8, 0x10, 4, NV10_PIPE_RASTER(light[0].spot_direction), sizeof(nv10_celsius_light_t) },
+    NV10_PIPE_ROW(0x6740, eye_position, 4),
+    { 0x6750, 3, 0x10, 4, NV10_PIPE_RASTER(xf_constant), 16 },
+    NV10_PIPE_ROW(0x6780, fog_plane, 4),
+    NV10_PIPE_ROW(0x6790, viewport_translate, 4),
+    NV10_PIPE_ROW(0x67a0, weight_base, 4),
+    NV10_PIPE_LIGHT(0x6800, ambient, 3),                         /* light rows 5i to 5i + 4 */
+    NV10_PIPE_LIGHT(0x6810, diffuse, 3),
+    NV10_PIPE_LIGHT(0x6820, specular, 3),
+    NV10_PIPE_LIGHT(0x6830, half_vector, 3),
+    NV10_PIPE_LIGHT(0x6840, direction, 3),
+    NV10_PIPE_ROW(0x6a80, distant_eye, 3),                       /* light rows 28h-2Eh */
+    NV10_PIPE_ROW(0x6a90, scene_ambient, 3),
+    NV10_PIPE_ROW(0x6aa0, material_factor, 3),
+    NV10_PIPE_ROW(0x6ab0, fog_coeff, 3),
+    NV10_PIPE_ROW(0x6ac0, secondary_base, 3),
+    { 0x6ad0, 2, 0x10, 3, NV10_PIPE_RASTER(point_parameter), 12 },
+    NV10_PIPE_ROW(0x6c10, light_range_scale, 1),                 /* the scalars SA, SB, SC and SD */
+    NV10_PIPE_ROW(0x6c20, shininess[3], 1),
+    NV10_PIPE_ROW(0x7010, shininess[0], 1),
+    NV10_PIPE_ROW(0x7020, point_parameter[6], 1),
+    NV10_PIPE_LIGHT_SCALAR(0x7030, local_range),
+    NV10_PIPE_LIGHT_SCALAR(0x70b0, spot[0]),
+    NV10_PIPE_ROW(0x7410, shininess[1], 1),
+    NV10_PIPE_ROW(0x7420, shininess[4], 1),
+    NV10_PIPE_ROW(0x7430, shininess[5], 1),
+    NV10_PIPE_LIGHT_SCALAR(0x7440, spot[1]),
+    NV10_PIPE_ROW(0x7810, point_parameter[7], 1),
+    NV10_PIPE_ROW(0x7820, shininess[2], 1),
+    NV10_PIPE_LIGHT_SCALAR(0x7830, spot[2]),
+    NV10_PIPE_ROW(0x78b0, material_factor[3], 1),
+};
+
+/* The PIPE word at `address` of a channel's state, or NULL for a word the model does not keep or keeps as a byte. */
 static uint32_t *
 nv10_celsius_pipe_word(nv10_celsius_t *celsius, unsigned address)
 {
@@ -1233,32 +1300,67 @@ nv10_celsius_pipe_word(nv10_celsius_t *celsius, unsigned address)
         return &celsius->pipe_vertex_state;
     if (address == NV10_PIPE_VERTEX_COMPONENTS)
         return &celsius->pipe_vertex_components;
-    if (address >= NV10_PIPE_LIGHT_POSITION && address < NV10_PIPE_LIGHT_POSITION_END && (address & 0xf) < 12)
-        return &celsius->raster.light[(address - NV10_PIPE_LIGHT_POSITION) >> 4].position[(address & 0xf) >> 2];
-    if (address >= NV10_PIPE_HALF_VECTOR && address < NV10_PIPE_HALF_VECTOR_END
-        && (address - NV10_PIPE_HALF_VECTOR) % 0x50 < 12)
-        return &celsius->raster.light[(address - NV10_PIPE_HALF_VECTOR) / 0x50].half_vector[(address & 0xf) >> 2];
-    if (address >= NV10_PIPE_SPOT_DIRECTION && address < NV10_PIPE_SPOT_DIRECTION_END)
-        return &celsius->raster.light[(address - NV10_PIPE_SPOT_DIRECTION) >> 4].spot_direction[(address & 0xf) >> 2];
-    if (address >= NV10_PIPE_SPOT_CUTOFF_0 && address < NV10_PIPE_SPOT_CUTOFF_0_END && !(address & 0xf))
-        return &celsius->raster.light[(address - NV10_PIPE_SPOT_CUTOFF_0) >> 4].spot[0];
-    if (address >= NV10_PIPE_SPOT_CUTOFF_1 && address < NV10_PIPE_SPOT_CUTOFF_1_END && !(address & 0xf))
-        return &celsius->raster.light[(address - NV10_PIPE_SPOT_CUTOFF_1) >> 4].spot[1];
-    if (address >= NV10_PIPE_SPOT_CUTOFF_2 && address < NV10_PIPE_SPOT_CUTOFF_2_END && !(address & 0xf))
-        return &celsius->raster.light[(address - NV10_PIPE_SPOT_CUTOFF_2) >> 4].spot[2];
-    if (address == NV10_PIPE_LIGHT_RANGE_SCALE)
-        return &celsius->raster.light_range_scale;
-    if (address >= NV10_PIPE_LOCAL_RANGE(0) && address <= NV10_PIPE_LOCAL_RANGE(7) && !(address & 0xf))
-        return &celsius->raster.light[(address - NV10_PIPE_LOCAL_RANGE(0)) >> 4].local_range;
-    if (address >= NV10_PIPE_EYE_POSITION && address < NV10_PIPE_EYE_POSITION_END)
-        return &celsius->eye_position[(address - NV10_PIPE_EYE_POSITION) >> 2];
-    if (address >= NV10_PIPE_FOG_PLANE && address < NV10_PIPE_FOG_PLANE_END)
-        return &celsius->raster.fog_plane[(address - NV10_PIPE_FOG_PLANE) >> 2];
-    if (address >= NV10_PIPE_VIEWPORT_TRANSLATE && address < NV10_PIPE_VIEWPORT_TRANSLATE_END)
-        return &celsius->raster.viewport_translate[(address - NV10_PIPE_VIEWPORT_TRANSLATE) >> 2];
-    if (address >= NV10_PIPE_DISTANT_EYE && address < NV10_PIPE_DISTANT_EYE_END)
-        return &celsius->raster.distant_eye[(address - NV10_PIPE_DISTANT_EYE) >> 2];
+    for (unsigned i = 0; i < sizeof(nv10_pipe_rows) / sizeof(nv10_pipe_rows[0]); i++) {
+        const nv10_pipe_rows_t *rows = &nv10_pipe_rows[i];
+        const unsigned row = (address - rows->first) / rows->step, word = ((address - rows->first) % rows->step) >> 2;
+        if (address >= rows->first && row < rows->count && word < rows->words)
+            return (uint32_t *) ((uint8_t *) celsius + rows->offset + row * rows->stride) + word;
+    }
     return NULL;
+}
+
+/* The current colours, PIPE 4410h-441Ch and 4420h-4428h, which the model keeps as A8B8G8R8 bytes: the byte's shift,
+   or -1. */
+static int
+nv10_celsius_pipe_color(nv10_celsius_t *celsius, unsigned address, uint32_t **color)
+{
+    if (address < NV10_PIPE_PRIMARY || address >= NV10_PIPE_PRIMARY + 0x1c)
+        return -1;
+    *color = address < NV10_PIPE_SECONDARY ? &celsius->vertex.color : &celsius->vertex.secondary;
+    return (address & 0xc) * 2;
+}
+
+/* A colour byte as PIPE holds it, a float of byte / 255 (envytools' pgraph_idx_ubyte_to_float), and back as LT
+   converts its colours: negative 0, 1 or more 255, else rounded. */
+static uint32_t
+nv10_celsius_byte_float(unsigned byte)
+{
+    const float value = byte / 255.0f;
+    uint32_t bits;
+    memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+static unsigned
+nv10_celsius_float_byte(uint32_t bits)
+{
+    float value;
+    memcpy(&value, &bits, sizeof(value));
+    return !(value > 0.0f) ? 0 : value >= 1.0f ? 255 : (unsigned) (value * 255.0f + 0.5f);
+}
+
+/* Reads and writes PIPE word `address` of a channel's state; 0 for a word it does not keep. */
+static uint32_t
+nv10_celsius_pipe_read(nv10_celsius_t *celsius, unsigned address)
+{
+    const uint32_t *word = nv10_celsius_pipe_word(celsius, address);
+    uint32_t *color;
+    const int shift = nv10_celsius_pipe_color(celsius, address, &color);
+    return word ? *word : shift >= 0 ? nv10_celsius_byte_float((*color >> shift) & 0xff) : 0;
+}
+
+static void
+nv10_celsius_pipe_write(nv10_celsius_t *celsius, unsigned address, uint32_t value)
+{
+    uint32_t *word = nv10_celsius_pipe_word(celsius, address);
+    uint32_t *color;
+    const int shift = nv10_celsius_pipe_color(celsius, address, &color);
+    if (word)
+        *word = value;
+    else if (shift >= 0)
+        *color = (*color & ~(0xffu << shift)) | nv10_celsius_float_byte(value) << shift;
+    if (address < NV10_PIPE_VTXBUF_END && (address & 4))
+        nv10_celsius_vertex_layout(celsius);
 }
 
 static uint32_t *
@@ -1306,14 +1408,7 @@ nv10_celsius_store(nv_t *d, nv10_celsius_t *celsius, const nv10_celsius_write_t 
             celsius->vertex_dma = value & 0xffff;
             celsius->state_dma = value >> 16;
             return;
-        case NV10_PGRAPH_PIPE_DATA: {
-            uint32_t *word = nv10_celsius_pipe_word(celsius, write->pipe_address);
-            if (word)
-                *word = value;
-            if (write->pipe_address < NV10_PIPE_VTXBUF_END && (write->pipe_address & 4))
-                nv10_celsius_vertex_layout(celsius);
-            return;
-        }
+        case NV10_PGRAPH_PIPE_DATA: nv10_celsius_pipe_write(celsius, write->pipe_address, value); return;
         default: return;
     }
 }
@@ -1364,8 +1459,7 @@ nv10_celsius_register_read(nv_t *d, uint32_t addr, int completes)
         case NV10_PGRAPH_CELSIUS_DMA: return celsius->vertex_dma | ((uint32_t) celsius->state_dma << 16);
         case NV10_PGRAPH_PIPE_ADDRESS: return state->pipe_address;
         case NV10_PGRAPH_PIPE_DATA: {
-            const uint32_t *word = nv10_celsius_pipe_word(celsius, state->pipe_address);
-            const uint32_t value = word ? *word : 0;
+            const uint32_t value = nv10_celsius_pipe_read(celsius, state->pipe_address);
             if (completes)
                 state->pipe_address += 4;
             return value;

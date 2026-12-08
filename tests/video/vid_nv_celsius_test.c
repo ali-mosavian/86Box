@@ -478,6 +478,60 @@ test_context_load(void)
     free(d);
 }
 
+static void
+pipe_access(nv_t *d, uint32_t address, uint32_t *words, unsigned count, int write)
+{
+    nv10_celsius_register_write(d, NV10_PGRAPH_PIPE_ADDRESS, address);
+    for (unsigned i = 0; i < count; i++) {
+        if (write)
+            nv10_celsius_register_write(d, NV10_PGRAPH_PIPE_DATA, words[i]);
+        else
+            words[i] = nv10_celsius_register_read(d, NV10_PGRAPH_PIPE_DATA, 1);
+    }
+}
+
+/* The PIPE words NVIDIA's resource manager reaches for software methods are the state the class methods set: 1648h
+   loads the bypass offset row 0Dh (nvHalGrSetViewportOffsetBased_NV10), 1628h the material factor, light row 2Ah
+   (nvHalGrSetMaterialEmission_NV10), and 010Ch = 6, 7 saves and restores the current vertex, PIPE 4400h, colours as
+   floats (nvHalGrGetState_NV10, nvHalGrPutState_NV10; envytools' pgraph_idx_ubyte_to_float). */
+static void
+test_pipe_map(void)
+{
+    nv_t *d = calloc(1, sizeof(nv_t));
+    static const nv_chip_t chip = { .celsius_blend_mask = 0xffffffff };
+    nv10_celsius_t *c = &d->graph.celsius.channel[0];
+    uint32_t offset[4] = { float_word(4.0f - 2048.0f), float_word(2.0f - 2048.0f), 0, 0 };
+    uint32_t emission[3] = { 0, float_word(1.0f), 0 };
+    uint32_t saved[32];
+    d->chip = &chip;
+    d->graph.ctx_control = 0x10010100;
+    pipe_access(d, 0x64d0, offset, 4, 1);
+    CHECK(!memcmp(&c->raster.modelview[1][4], offset, sizeof(offset)), "PIPE 64D0h is the bypass offset");
+    pipe_access(d, 0x6aa0, emission, 3, 1);
+    CHECK(!memcmp(c->raster.material_factor, emission, sizeof(emission)), "PIPE 6AA0h is the material factor");
+
+    c->vertex.color = 0xff00ff00u; /* A8B8G8R8: green */
+    c->vertex.secondary = 0x000000ffu;
+    c->vertex.position[0] = float_word(5.0f);
+    c->vertex.texture[1][3] = float_word(0.5f);
+    c->vertex.normal[2] = float_word(-1.0f);
+    c->vertex.weight = float_word(0.75f);
+    c->vertex.fog = float_word(0.25f);
+    pipe_access(d, 0x4400, saved, 32, 0);
+    CHECK(saved[0] == float_word(5.0f) && !saved[4] && saved[5] == float_word(1.0f) && saved[7] == float_word(1.0f) &&
+              saved[8] == float_word(1.0f) && saved[11] == float_word(0.25f) && saved[19] == float_word(0.5f) &&
+              saved[22] == float_word(-1.0f) && saved[24] == float_word(0.75f),
+          "the current vertex reads as floats: %08x %08x %08x %08x", saved[4], saved[5], saved[8], saved[11]);
+    memset(&c->vertex, 0, sizeof(c->vertex));
+    c->vertex.color = 0xff0000ffu;
+    pipe_access(d, 0x4400, saved, 32, 1);
+    CHECK(c->vertex.color == 0xff00ff00u && c->vertex.secondary == 0xffu && c->vertex.position[0] == float_word(5.0f) &&
+              c->vertex.texture[1][3] == float_word(0.5f) && c->vertex.normal[2] == float_word(-1.0f) &&
+              c->vertex.weight == float_word(0.75f) && c->vertex.fog == float_word(0.25f),
+          "the restore puts it back: colour %08x, secondary %08x", c->vertex.color, c->vertex.secondary);
+    free(d);
+}
+
 /* A primitive its state refuses still starts on the bridge, which charges what was batched before it, as one drawn
    does. */
 static void
@@ -573,6 +627,7 @@ main(void)
     test_dxt();
     test_translate_once();
     test_context_load();
+    test_pipe_map();
     if (failures)
         fprintf(stderr, "%d failures\n", failures);
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;

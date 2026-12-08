@@ -633,9 +633,8 @@ typedef struct {
     uint16_t vertex_dma, state_dma;
     uint32_t viewport_clip[2][8], viewport_clip_mode;
     int32_t target_clip[4];
-    uint32_t config, raster_control, transform_latch, eye_position[4];
+    uint32_t config, raster_control, transform_latch;
     uint32_t texture_color_key[2]; /* 2ACh-2B0h; draws do not use them */
-    uint32_t point_parameter[8];   /* 6F8h-714h; draws do not use them */
     uint32_t raster_3f8;           /* 3F8h, of unknown use (envytools' old_unk3f8) */
     uint32_t light_position_staging[3];
     uint32_t spot_direction_staging[4];
