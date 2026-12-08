@@ -459,6 +459,11 @@ test_point_parameters(void)
     raster.point_parameter[6] = bits(-2000.0f); /* 1/sqrt(1e-6) = 1000 */
     size = point_size(&raster, &window, 10.0f, 20.0f);
     CHECK(size == 3.0f, "a negative scale gives 0: %f", size);
+    raster.point_parameter[6] = 0;
+    raster.point_parameter[0] = bits(-1.0f);
+    size = point_size(&raster, &window, 10.0f, 20.0f);
+    CHECK(size == 19.0f, "the root of a negative sum is +inf, which clamps to 1: %f", size);
+    raster.point_parameter[6] = bits(-2000.0f);
     raster.raster_enables = 0;
     size = point_size(&raster, &window, 10.0f, 20.0f);
     CHECK(size == 3.0f, "without point parameters, 03ECh: %f", size);

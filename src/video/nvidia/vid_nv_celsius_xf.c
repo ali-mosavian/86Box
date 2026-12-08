@@ -39,6 +39,13 @@ nv10_xf_clamp(float value, float low, float high)
     return value < low ? low : high < value ? high : value;
 }
 
+/* LT's reciprocal square root (envytools' LT model): 0 and negative values give +inf, +inf gives 0. */
+static float
+nv10_lt_rsqrt(float x)
+{
+    return x <= 0.0f ? INFINITY : 1.0f / sqrtf(x);
+}
+
 /* The position a vertex was submitted with: object space in T&L, the window in bypass. */
 static void
 nv10_xf_position(const nv10_celsius_vertex_t *vertex, float position[4])
@@ -189,8 +196,8 @@ nv10_xf_fog(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *ver
 
 /* The size in pixels of a point (envytools' LT model). POINT_SIZE (03ECh, eighths) in
    bypass and without point parameters; with them (0318h) T&L takes s = clamp(1/sqrt(P0 + P1 d + P2 d^2) + P6, 0, 1) P3
-   + light row 2Ch X + P7 for the eye distance d, a negative clamp term giving 0. Both reach the rasteriser as nine bits
-   of eighths. */
+   + light row 2Ch X + P7 for the eye distance d. The clamp takes a negative term as 0 and NaN as 1, and the root of 0
+   or less is +inf. Both reach the rasteriser as nine bits of eighths. */
 static float
 nv10_xf_point_size(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *vertex)
 {
@@ -200,9 +207,9 @@ nv10_xf_point_size(const nv10_celsius_raster_t *state, const nv10_celsius_vertex
         float           eye[4], view[3];
         nv10_xf_eye(state, vertex, eye);
         const float d     = nv10_xf_view(state, eye, view);
-        float       scale = 1.0f / sqrtf(nv10_xf_float(p[0]) + nv10_xf_float(p[1]) * d + nv10_xf_float(p[2]) * d * d) +
+        float       scale = nv10_lt_rsqrt(nv10_xf_float(p[0]) + nv10_xf_float(p[1]) * d + nv10_xf_float(p[2]) * d * d) +
                       nv10_xf_float(p[6]);
-        scale = signbit(scale) ? 0.0f : scale < 1.0f ? scale : 1.0f;
+        scale = scale < 0.0f ? 0.0f : scale < 1.0f ? scale : 1.0f;
         size  = scale * nv10_xf_float(p[3]) + nv10_xf_float(state->secondary_base[0]) + nv10_xf_float(p[7]);
         size  = isfinite(size) ? nv10_xf_clamp(floorf(size * 8.0f), 0.0f, 511.0f) / 8.0f : 0.0f;
     }

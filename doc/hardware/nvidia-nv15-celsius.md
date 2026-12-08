@@ -1176,8 +1176,9 @@ computes a per-vertex size (envytools' LT model; bypass keeps POINT_SIZE):
  d = eye distance;  P0-P2 = 06F8h-0700h, P3 = 0704h, P6 = 0710h, P7 = 0714h
 ```
 
-A negative clamp term gives 0. The size reaches the rasteriser in the nine
-bits of eighths that POINT_SIZE uses. NVIDIA's Direct3D driver
+A negative clamp term gives 0 and NaN 1; LT's reciprocal square root of 0 or
+less is +inf. The size reaches the rasteriser in the nine bits of eighths that
+POINT_SIZE uses. NVIDIA's Direct3D driver
 (`nvSetCelsiusMiscState`, XP 29.57) writes D3D's point scale this way:
 `06F8h`–`0700h` = (A, B, C) × (range / (size × height))², `0704h`–`070Ch` =
 range three times, `0710h` = −min / range, `0714h` = min, `03ECh` = size × 8
