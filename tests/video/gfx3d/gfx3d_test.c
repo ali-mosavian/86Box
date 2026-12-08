@@ -700,7 +700,7 @@ test_guard(void)
 }
 
 /* A 4x4 RGB565 environment map at env, texel (u, v) of red u + 1 and green v + 1, and a 4x4 DUDV88 bump map at map
-   of du and dv on every texel but (0, 0), which holds du0 and dv0. */
+   of du and dv on every texel but (2, 2), which holds du0 and dv0. */
 static void
 bump_maps(uint32_t env, uint32_t map, int du, int dv, int du0, int dv0)
 {
@@ -711,8 +711,8 @@ bump_maps(uint32_t env, uint32_t map, int du, int dv, int du0, int dv0)
 
             vram[env + o]     = (uint8_t) c;
             vram[env + o + 1] = (uint8_t) (c >> 8);
-            vram[map + o]     = (uint8_t) ((u || v) ? du : du0);
-            vram[map + o + 1] = (uint8_t) ((u || v) ? dv : dv0);
+            vram[map + o]     = (uint8_t) (((u != 2) || (v != 2)) ? du : du0);
+            vram[map + o + 1] = (uint8_t) (((u != 2) || (v != 2)) ? dv : dv0);
         }
 }
 
@@ -723,8 +723,8 @@ env_texel(int u, int v)
     return (uint16_t) ((((u & 3) + 1) << 11) | (((v & 3) + 1) << 5));
 }
 
-/* Draws a 16x16 square with slot 0's coordinates 0-1 across it and slot 1's the same, or (0.1, 0.1) at every
-   corner under fixed. */
+/* Draws a 16x16 square with slot 0's coordinates 0-1 across it and slot 1's the same, or (0.6, 0.6), texel (2, 2)
+   of a 4x4 map, at every corner under fixed. */
 static void
 draw_square(const gfx3d_state_t *st, int fixed)
 {
@@ -734,8 +734,8 @@ draw_square(const gfx3d_state_t *st, int fixed)
         v[i]               = vertex((float) ((i & 1) * 16), (float) ((i >> 1) * 16), 0.0f, 0xffffffff);
         v[i].attr.tex[0].s = (float) (i & 1);
         v[i].attr.tex[0].t = (float) (i >> 1);
-        v[i].attr.tex[1].s = fixed ? 0.1f : v[i].attr.tex[0].s;
-        v[i].attr.tex[1].t = fixed ? 0.1f : v[i].attr.tex[0].t;
+        v[i].attr.tex[1].s = fixed ? 0.6f : v[i].attr.tex[0].s;
+        v[i].attr.tex[1].t = fixed ? 0.6f : v[i].attr.tex[0].t;
         v[i].attr.tex[1].w = 1.0f;
     }
     gfx3d_draw_triangle(&mem, st, &v[0], &v[1], &v[2], 0.5f);
@@ -767,7 +767,7 @@ test_dudv88_texel(void)
 
 /* Bump mapping moves stage 0's coordinates by the matrix times the map's du and dv over 128 before it samples: the
    environment map shows moved by whole texels. The map samples at slot 1's coordinates, which no stage draws with;
-   held at texel (0, 0) there, every pixel moves by that texel's du. The span compiler leaves the draw to the
+   held at texel (2, 2) there, every pixel moves by that texel's du. The span compiler leaves the draw to the
    interpreter, and its footprint holds the map and its coverage the map's texel. */
 static void
 test_bump_moves_coordinates(void)
@@ -775,7 +775,7 @@ test_bump_moves_coordinates(void)
     static const struct {
         int   du, dv, du0, dv0;
         float m[2][2];
-        int   fixed;  /* slot 1 at texel (0, 0) everywhere */
+        int   fixed;  /* slot 1 at texel (2, 2) everywhere */
         int   mu, mv; /* texels the environment map moves by */
     } cases[] = {
         { 64,  0,  64,  0,  { { 1, 0 }, { 0, 1 } }, 0, 2,  0 }, /* du 0.5 along s */
@@ -784,7 +784,7 @@ test_bump_moves_coordinates(void)
         { 64,  0,  64,  0,  { { 0, 0 }, { 1, 0 } }, 0, 0,  2 }, /* du onto t */
         { 0,   64, 0,   64, { { 0, 0 }, { 0, 1 } }, 0, 0,  2 }, /* dv along t */
         { 32,  0,  32,  0,  { { 2, 0 }, { 0, 0 } }, 0, 2,  0 }, /* du 0.25 doubled */
-        { 0,   0,  64,  0,  { { 1, 0 }, { 0, 1 } }, 1, 2,  0 }, /* the map at slot 1, held on texel (0, 0) */
+        { 0,   0,  64,  0,  { { 1, 0 }, { 0, 1 } }, 1, 2,  0 }, /* the map at slot 1, held on texel (2, 2) */
     };
     const uint32_t env = 2048;
     const uint32_t map = 2048 + 64;
@@ -843,7 +843,7 @@ test_bump_moves_coordinates(void)
 
 /* A guard over a renderer whose held draws read their textures' bytes as they are drawn: a CPU access to a texture a
    held draw samples, outside its buffers' rows, puts the draw in memory first, so a store after it changes no pixel
-   drawn before; an access past both passes. */
+   drawn before; an access past both passes. A bump map is such a texture. */
 static void
 test_guard_sampled(void)
 {
@@ -853,6 +853,7 @@ test_guard_sampled(void)
     gfx3d_renderer_t    *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
     gfx3d_guard_t       *guard;
     gfx3d_state_t        st;
+    gfx3d_vertex_t       moved[3];
 
     if (!renderer)
         return;
@@ -888,6 +889,32 @@ test_guard_sampled(void)
         }
         gfx3d_guard_synchronize(guard);
         CHECK(pixel(2, 2) == 0x07e0);
+
+        /* the environment map at tex moved two texels by the bump map's du of 0.5 on row 24 */
+        for (int i = 0; i < 3; i++) {
+            moved[i]               = v[i];
+            moved[i].attr.tex[0].s = moved[i].x / 16.0f;
+            moved[i].attr.tex[0].t = moved[i].y / 16.0f;
+        }
+        bump_maps(tex, 24 * PITCH, 64, 0, 64, 0);
+        st.texture_function  = GFX3D_TEX_REPLACE;
+        st.bump.enable       = 1;
+        st.bump.matrix[0][0] = 1.0f;
+        st.bump.matrix[1][1] = 1.0f;
+        small_texture(&st.bump.map, 24 * PITCH);
+        st.bump.map.format = GFX3D_FMT_DUDV88;
+        gfx3d_guard_take(guard);
+        gfx3d_draw(renderer, &st, &moved[0], &moved[1], &moved[2], 0.5f);
+        gfx3d_guard_drew(guard, &st, 0, 15);
+        gfx3d_guard_give(guard);
+        CHECK(gfx3d_guard_holds(guard));
+        gfx3d_guard_cpu_access(guard, 28 * PITCH, 2);
+        CHECK(gfx3d_guard_holds(guard));
+        gfx3d_guard_cpu_access(guard, 24 * PITCH, 32);
+        CHECK(!gfx3d_guard_holds(guard));
+        memset(&vram[24 * PITCH], 0, 32);
+        gfx3d_guard_synchronize(guard);
+        CHECK(pixel(2, 2) == env_texel(2, 0));
     }
     gfx3d_guard_close(guard);
     gfx3d_renderer_close(renderer);
