@@ -369,7 +369,8 @@ CRTC_VBLANK; at vertical sync it counts the frame, raises CRTC_VSYNC, applies a 
 the offset, lands pending engine writes, and arms the CRTC_VLINE event.
 
 CRTC_EN clear holds the extended CRTC in reset: the horizontal counter at 0 and the vertical at CRTC_V_DISP (M6 RRG
-p. 2-211). With its counters stopped it latches none of bits 0 to 2, sets no VBLANK_SAVE and counts no frames. Linux's
+p. 2-211). With its counters stopped it latches none of bits 0 to 2, sets no VBLANK_SAVE and counts no frames;
+CRTC_CRNT_VLINE and CRTC_GUI_TRIG_VLINE's window read the held CRTC_V_DISP. Linux's
 X server (xf86-video-ati, UMS) enables the vertical blank interrupt (GEN_INT_CNTL 02000001h), then selects the
 extended CRTC with it off (CRTC_GEN_CNTL 05000000h, CRTC_EXT_CNTL 700h) while the timing registers still hold their
 reset zeros: the console is VGA text, and the video BIOS that X's int10 module runs sets only the VGA CRTC. Before
@@ -1269,7 +1270,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `ddc_tests` | Pad read-back, EDID by bit-banging the monitor's pad, the unused pad, the RW mask |
 | `i2c_tests` | The 7189 miniVDD's stop sequence, NACK with no device, a two-byte read from an EEPROM |
 | `clock_tests` | PLL_TEST_CNTL's counter as the BIOS delay routine uses it |
-| `crtc_reset_tests` | CRTC1 with every timing register at its reset zero: no blank, sync or line events, no frames, a blank 640x480 raster (the UMS X server's early CRTC_GEN_CNTL write) |
+| `crtc_reset_tests` | CRTC1 with every timing register at its reset zero: no blank, sync or line events, no frames, a blank 640x480 raster (the UMS X server's early CRTC_GEN_CNTL write); CRNT_VLINE and the GUI trigger at the held CRTC_V_DISP |
 | `ppll_tests` | PPLL resets, Catalyst 6.2's 640x480 sequence, atomic update with and without ATOMIC_UPDATE_SYNC, VGA sets, masks |
 | `display_tests` | Catalyst 6.2's desktop: offset lock and take, vblank and vsync events, palette, tiled and row starts, FLIP_CNTL, DISPLAY_DIS and DAC_PDWN blanking, cursor lock and drawing |
 | `load_detect_tests` | Linux's load detection: each DAC_FORCE_DATA_SEL's comparator, CMP_OUTPUT, DAC_CMP_EN clear; CRT_SENSE under CRT_DETECTION_ON |
@@ -1318,7 +1319,8 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
   shadow CRTC set bit are stored only.
 - HSYNC_DIS or VSYNC_DIS puts the display to sleep; CRTC_EN clear, DISP_REQ_EN_B, DISPLAY_DIS or DAC_PDWN blank it.
 - While CRTC_EN holds the CRTC, the svga core runs a fixed blank 640x480 raster at 25.175 MHz (60 Hz), whatever the
-  timing registers hold, and raises no raster events; the PPLL update and the offset are still taken at its sync.
+  timing registers hold, and raises no raster events; the PPLL update and the offset are still taken at its sync. The
+  registers read the vertical counter as CRTC_V_DISP.
 - Interlaced vertical counts are whole-frame and halved per field; the horizontal blank is the sync pulse.
 - Not modelled: the hardware icon, stereo, CRTC2 and the secondary palette, aRGB4444 and aIndex88, a display outside
   video memory, forced DAC data on screen, the DAC CRC, CRTC_MORE_CNTL, the display FIFO, HTOTAL_CNTL, the FP, TMDS,

@@ -27,7 +27,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `surface_swap_tests` | The surface and NONSURF byte swaps of both apertures |
 | `surface_flags_tests` | SURFACE_ACCESS_FLAGS, its SURFn_INFO mirrors and SURFACE_ACCESS_CLR |
 | `hdp_scratch_tests` | SW_SEMAPHORE and HDP_DEBUG |
-| `display_tests`, `crtc_reset_tests` | Extended CRTC, pitch, offset, palette, cursor, scanout; CRTC1 with its timing at reset |
+| `display_tests`, `crtc_reset_tests` | Extended CRTC, pitch, offset, palette, cursor, scanout; CRTC1 with its timing at reset, held at CRTC_V_DISP |
 | `load_detect_tests` | The DAC's comparators under forced data, by channel; CRT_SENSE |
 | `vga_port_tests`, `display_fifo_tests` | The VGA ports against the extended registers; GRPH_BUFFER_CNTL |
 | `overlay_tests`, `overlay_gamma_tests` | OV0 lock, flip, window, transform (S3.11 and S3.8), keys, gamma unit |

@@ -214,6 +214,13 @@ crtc_held(const radeon_t *dev)
     return extended(dev) && !(stored(dev, RADEON_CRTC_GEN_CNTL) & CRTC_EN);
 }
 
+/* The vertical counter: CRTC_EN clear holds it at CRTC_V_DISP [1]. */
+static int
+vcount(const radeon_t *dev)
+{
+    return crtc_held(dev) ? (int) ((stored(dev, RADEON_CRTC_H_TOTAL_DISP + 8) >> 16) & 0xfff) : dev->svga.vc;
+}
+
 /* The raster the core keeps while the CRTC is held: VESA 640x480 at 60
    Hz, as Catalyst 6.2 programs it. */
 static const ati_crtc_timing_t held_timing = {
@@ -632,7 +639,7 @@ display_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t *val)
             *val = dev->disp.palette.index;
             return 1;
         case RADEON_CRTC_VLINE_CRNT_VLINE:
-            *val = stored(dev, off) | (((uint32_t) svga->vc & 0xfff) << CRTC_CRNT_SHIFT);
+            *val = stored(dev, off) | (((uint32_t) vcount(dev) & 0xfff) << CRTC_CRNT_SHIFT);
             return 1;
         case RADEON_CRTC_CRNT_FRAME:
             *val = dev->disp.frame;
@@ -792,7 +799,8 @@ int
 radeon_display_vline(const radeon_t *dev)
 {
     const uint32_t v      = stored(dev, RADEON_CRTC_GUI_TRIG_VLINE);
-    const int      line   = (dev->svga.vc == dev->svga.vtotal) ? 0 : dev->svga.vc;
+    const int      vc     = vcount(dev);
+    const int      line   = (vc == dev->svga.vtotal) ? 0 : vc;
     const int      inside = (line >= (int) (v & 0xfff)) && (line <= (int) ((v >> 16) & 0xfff));
 
     return inside != !!(v & GUI_TRIG_INV);
