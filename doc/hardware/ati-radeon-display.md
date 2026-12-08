@@ -101,6 +101,10 @@ radeon_reg.h). M6 RRG p. 2-212.
 DPMS by the DDX and Linux: standby = DISPLAY_DIS + HSYNC_DIS, suspend = DISPLAY_DIS + VSYNC_DIS, off = all three plus
 CRTC_GEN_CNTL.DISP_REQ_EN_B (Linux radeon_legacy_crtc.c, DDX legacy_crtc.c).
 
+The guide recommends DISP_PWR_MAN (D08h) over the two sync bits: DISP_PWR_MAN_DPMS [9:8] is 0 on, 1 standby (no
+HSYNC), 2 suspend (no VSYNC), 3 off (M6 RRG pp. 2-147, 2-212). The model blocks the syncs for either. The register's
+D3hot and D1/D2 reset bits are stored only.
+
 ### VGA mode versus extended mode
 
 | Item | EXT_DISP_EN = 0 (VGA) | EXT_DISP_EN = 1 | Source |
@@ -142,6 +146,7 @@ otherwise.
 | 27Ch | CRTC_MORE_CNTL | RW | 0 | 0000003Fh | p. 2-208 |
 | 2B0h | ICON_OFFSET | RW, [4:0] 0 | 0 | 9FFFFFE0h | p. 2-260 |
 | 2F0h | GRPH_BUFFER_CNTL | RW | 20205C5Ch | F07F7C7Ch | p. 2-163 |
+| D08h | DISP_PWR_MAN | RW | 03FF0011h | 07FF0311h | p. 2-147 |
 
 GRPH_BUFFER_CNTL's reset is assembled from the guide's field defaults (START_REQ 5Ch, STOP_REQ 5Ch, CRITICAL_POINT
 20h, BUFFER_SIZE 1); no video BIOS write to it is traced. "Storage" means the model declares no fields: the register keeps what is written,
@@ -1342,6 +1347,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `stereo_tests` | Stereo frames: right offset, pitch and tiling on odd frames; STEREO_SYNC under each STEREO_SYNC_EN |
 | `dpms_wake_tests` | A wake from HSYNC_DIS/VSYNC_DIS asking for the screen size and a full redraw, as a mode set ends |
 | `redraw_tests` | An offset taken and a pitch write redrawing lines whose video memory did not change |
+| `disp_pwr_man_tests` | DISP_PWR_MAN's reset and mask; DISP_PWR_MAN_DPMS sleeping and waking the display and blocking the syncs in the CRC |
 | `dac_pdwn_vga_tests` | DAC_PDWN blanking a VGA mode and its border; AR11's border back after it |
 | `vga_dac_tests` | The VGA DAC port's 8-bit RAMDAC and its 6-bit shift by DAC_8BIT_EN, from reset |
 | `vga_dac_gate_tests` | 3C7h to 3C9h closed in an extended mode without DAC_VGA_ADR_EN, open with it and in VGA modes; 3C6h open |
@@ -1414,7 +1420,7 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
 - The CRTC scans the whole frame each refresh; the core draws a line again only where its video memory changed. So a
   new scan start (an offset taken, the stereo eye) and each write of a register that sets the display redraw every
   line.
-- HSYNC_DIS or VSYNC_DIS puts the display to sleep, and waking asks the core for the screen size it held back and
+- HSYNC_DIS, VSYNC_DIS or DISP_PWR_MAN_DPMS puts the display to sleep, and waking asks the core for the screen size it held back and
   redraws every line; CRTC_EN clear, DISP_REQ_EN_B, DISPLAY_DIS or DAC_PDWN blank it.
 - While CRTC_EN holds the CRTC, the svga core runs a fixed blank 640x480 raster at 25.175 MHz (60 Hz), whatever the
   timing registers hold, and raises no raster events; the PPLL update and the offset are still taken in its retrace. The

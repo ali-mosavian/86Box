@@ -1704,6 +1704,55 @@ dpms_wake_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* DISP_PWR_MAN [M6 RRG p. 2-147] resets with the D3 CRTC enables and the
+   D3 and D1/D2 reset bits set. DISP_PWR_MAN_DPMS [9:8] blocks HSYNC (1),
+   VSYNC (2) or both (3), as CRTC_EXT_CNTL's CRTC_HSYNC_DIS and
+   CRTC_VSYNC_DIS do, which the guide recommends it over (p. 2-213); the
+   DAC CRC's controls see the blocked sync alike. Catalyst 6.11's XP
+   miniport reads it at start and clears the D3 CRTC enables for the
+   monitor's power states (sub_4E5C2). */
+static void
+disp_pwr_man_tests(void)
+{
+    bitmap_t *bm;
+    uint32_t  sync;
+    uint32_t  hsync_dis;
+
+    open_decoded(NULL);
+    bm = target_alloc();
+    CHECK(rd(RADEON_DISP_PWR_MAN) == 0x03ff0011);
+    wr(RADEON_DISP_PWR_MAN, 0xffffffff);
+    CHECK(rd(RADEON_DISP_PWR_MAN) == 0x07ff0311);
+    wr(RADEON_DISP_PWR_MAN, 0x03ff0011);
+    wr(RADEON_CRTC_H_TOTAL_DISP, 0x004f0063);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 4, 0x008c0290);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 8, 0x01df020c);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 12, 0x008201e9);
+    wr(RADEON_CRTC_GEN_CNTL, 0x03000200);
+    CHECK(!dev->svga.dpms);
+    for (uint32_t dpms = 1; dpms <= 3; dpms++) {
+        wr(RADEON_DISP_PWR_MAN, 0x03ff0011 | dpms << 8);
+        CHECK(dev->svga.dpms);
+        video_force_resize_set_monitor(0, dev->svga.monitor_index);
+        wr(RADEON_DISP_PWR_MAN, 0x03ff0011);
+        CHECK(!dev->svga.dpms && video_force_resize_get_monitor(dev->svga.monitor_index));
+    }
+
+    wr(RADEON_DAC_CNTL, rd(RADEON_DAC_CNTL) | 0xc0000);
+    retrace();
+    retrace();
+    sync = rd(RADEON_DAC_CRC_SIG1 + 4);
+    wr(RADEON_CRTC_EXT_CNTL, 0x100);
+    retrace();
+    hsync_dis = rd(RADEON_DAC_CRC_SIG1 + 4);
+    wr(RADEON_CRTC_EXT_CNTL, 0);
+    wr(RADEON_DISP_PWR_MAN, 0x03ff0111);
+    retrace();
+    CHECK(hsync_dis != sync && rd(RADEON_DAC_CRC_SIG1 + 4) == hsync_dis);
+    target_free(bm);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The CRTC scans the whole frame each refresh [M6 RRG p. 2-209], but the
    core draws a line again only where the video memory under it changed:
    an offset taken, or a register write that changes what the display
@@ -7689,6 +7738,7 @@ main(void)
     dac_pdwn_vga_tests();
     dpms_wake_tests();
     redraw_tests();
+    disp_pwr_man_tests();
     vstat_mode_tests();
     stereo_tests();
     vga_dac_tests();

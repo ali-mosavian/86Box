@@ -98,7 +98,7 @@
  *              RRG-216M6-00-01OEM Rev 0.01, August 2000: HTOTAL_CNTL
  *              (p. 2-45), DAC_CNTL (pp. 2-151, 2-152), DAC_EXT_CNTL and
  *              DAC_CRC_SIG1/2 (p. 2-155), DAC_CNTL2 (p. 2-157),
- *              DAC_MACRO_CNTL (p. 2-159), GRPH_BUFFER_CNTL (p. 2-163),
+ *              DAC_MACRO_CNTL (p. 2-159), DISP_PWR_MAN (p. 2-147), GRPH_BUFFER_CNTL (p. 2-163),
  *              CRTC_H_TOTAL_DISP to CRTC_PITCH (pp. 2-200 to 2-207),
  *              CRTC_MORE_CNTL (p. 2-208), CRTC_GEN_CNTL and CRTC_EXT_CNTL
  *              (pp. 2-209 to 2-213), CRTC_STATUS (p. 2-223), CUR_OFFSET to
@@ -193,6 +193,13 @@
 #define DAC_MACRO_CNTL_RESET 0x00000808
 #define DAC_MACRO_CNTL_RW    0x00070f0f
 
+/* DISP_PWR_MAN [1]: DISP_PWR_MAN_DPMS [9:8] blocks HSYNC (1), VSYNC (2)
+   or both, in CRTC_EXT_CNTL's CRTC_HSYNC_DIS and CRTC_VSYNC_DIS order.
+   The reset sets the D3 CRTC enables [0], [4] and the resets [25:16]. */
+#define DISP_PWR_MAN_DPMS  0x00000300
+#define DISP_PWR_MAN_RESET 0x03ff0011
+#define DISP_PWR_MAN_RW    0x07ff0311
+
 /* CRTC_STATUS [1]. */
 #define CRTC_VBLANK_CUR  0x00000001
 #define CRTC_VBLANK_SAVE 0x00000002
@@ -270,6 +277,15 @@ static void
 redraw(radeon_t *dev)
 {
     dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
+}
+
+/* The syncs blocked: CRTC_EXT_CNTL's CRTC_HSYNC_DIS and CRTC_VSYNC_DIS,
+   or DISP_PWR_MAN_DPMS, which the guide recommends over them [1]. */
+static uint32_t
+syncs_off(const radeon_t *dev)
+{
+    return (stored(dev, RADEON_CRTC_EXT_CNTL) & (CRTC_HSYNC_DIS | CRTC_VSYNC_DIS))
+        | (stored(dev, RADEON_DISP_PWR_MAN) & DISP_PWR_MAN_DPMS);
 }
 
 /* CRTC_EN clear: the extended CRTC is held in reset [1]. */
@@ -452,14 +468,14 @@ crc_capture(radeon_t *dev)
 {
     const svga_t   *svga   = &dev->svga;
     const bitmap_t *bm     = svga->monitor->target_buffer;
-    const uint32_t  ext    = stored(dev, RADEON_CRTC_EXT_CNTL);
+    const uint32_t  syncs  = syncs_off(dev);
     const uint32_t  hsw    = stored(dev, RADEON_CRTC_H_TOTAL_DISP + 4);
     const int       htotal = svga->htotal * 8;
     const int       vtotal = svga->vtotal;
     const int       hs     = (int) (hsw & 0x1fff) % htotal; /* H_SYNC_STRT_CHAR and _PIX */
-    const int       hwid   = (ext & CRTC_HSYNC_DIS) ? 0 : (int) ((hsw >> 16) & 0x3f) * 8;
+    const int       hwid   = (syncs & CRTC_HSYNC_DIS) ? 0 : (int) ((hsw >> 16) & 0x3f) * 8;
     const int       vs     = (svga->vsyncstart - 1) % vtotal;
-    const int       vwid   = (ext & CRTC_VSYNC_DIS) ? 0 : (int) ((stored(dev, RADEON_CRTC_H_TOTAL_DISP + 12) >> 16) & 0x1f);
+    const int       vwid   = (syncs & CRTC_VSYNC_DIS) ? 0 : (int) ((stored(dev, RADEON_CRTC_H_TOTAL_DISP + 12) >> 16) & 0x1f);
     const int       left   = (int) dev->disp.left;
     const int       top    = (int) dev->disp.top;
     const int       right  = MAX(svga->monitor->mon_overscan_x - left, 0);
@@ -710,15 +726,15 @@ radeon_recalctimings(svga_t *svga)
     double            hz;
     int               shown;
 
-    /* CRTC_HSYNC_DIS and CRTC_VSYNC_DIS are the monitor's power controls
-       [1][2]; the core has one sleep state for either. Asleep, the core
-       blacks the screen and holds back a new size (svga_doblit): a wake,
-       as a mode set ends, asks for the size and redraws every line. */
-    if (svga->dpms && !(ext & (CRTC_HSYNC_DIS | CRTC_VSYNC_DIS))) {
+    /* The blocked syncs are the monitor's power controls [1][2]; the core
+       has one sleep state for either. Asleep, the core blacks the screen
+       and holds back a new size (svga_doblit): a wake, as a mode set
+       ends, asks for the size and redraws every line. */
+    if (svga->dpms && !syncs_off(dev)) {
         video_force_resize_set_monitor(1, svga->monitor_index);
         redraw(dev);
     }
-    svga->dpms = !!(ext & (CRTC_HSYNC_DIS | CRTC_VSYNC_DIS));
+    svga->dpms = !!syncs_off(dev);
     cursor_update(dev);
 
     dev->disp.shown = 0;
@@ -1128,7 +1144,7 @@ static const ati_regs_block_t display_blocks[] = {
     { RADEON_CRTC_MORE_CNTL,    RADEON_DAC_EXT_CNTL,      display_read, display_write },
     { RADEON_FP_HORZ_STRETCH,   RADEON_FP_VERT_STRETCH,   display_read, display_write },
     { RADEON_ICON_OFFSET,       RADEON_ICON_OFFSET,       display_read, display_write },
-    { RADEON_DAC_MACRO_CNTL,    RADEON_DAC_MACRO_CNTL,    display_read, display_write },
+    { RADEON_DAC_MACRO_CNTL,    RADEON_DISP_PWR_MAN,      display_read, display_write },
     { RADEON_DAC_CRC_SIG1,      RADEON_DAC_CRC_SIG1 + 4,  display_read, display_write },
 };
 
@@ -1158,6 +1174,7 @@ static const ati_regs_def_t display_defs[] = {
     { RADEON_CUR_CLR0,               0,                                 COLOR_RW            },
     { RADEON_CUR_CLR1,               0,                                 COLOR_RW            },
     { RADEON_DAC_MACRO_CNTL,         DAC_MACRO_CNTL_RESET,              DAC_MACRO_CNTL_RW   },
+    { RADEON_DISP_PWR_MAN,           DISP_PWR_MAN_RESET,                DISP_PWR_MAN_RW     },
 };
 
 const ati_regs_table_t radeon_display_regs = {
