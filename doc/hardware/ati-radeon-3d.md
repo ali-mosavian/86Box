@@ -72,8 +72,10 @@ The M6 is a mobile RV100. The RV200 (7500) has a TCL like the R100 (Mesa, xf86-v
 ## Register map
 
 Every 3D register is a plain stored value in the model, reset to 0 and readable as written, except the two cache
-CTLSTAT registers. On hardware the 3D context is not initialised by POST: a real RV100 read `MMIO 1C80h` as
-FCB4DEEFh after POST (Launchpad bug 272991 register dump). Drivers write every register they use. Type-0 packets
+CTLSTAT registers and RE_WIDTH_HEIGHT. On hardware the 3D context is not initialised by POST: a real RV100 read
+`MMIO 1C80h` as FCB4DEEFh after POST (Launchpad bug 272991 register dump). The same dump reads RE_WIDTH_HEIGHT as
+07FF07FFh, the whole 2048x2048 window; the video BIOS leaves the 3D registers alone, so the model takes that as its
+reset on both boards. Drivers write every register they use. Type-0 packets
 reach all of them (BASE_INDEX [12:0] on the R100, Linux r100d.h). Fields are in the sections linked.
 
 | Offset | Register | Reset | Access | Use | Fields |
@@ -90,7 +92,7 @@ reach all of them (BASE_INDEX [12:0] on the R100, Linux r100d.h). Fields are in 
 | 1C38h | PP_CNTL | 0 | RW | Unit and stage enables, scissor, specular, fog, alpha test | [PP_CNTL](#pp_cntl) |
 | 1C3Ch | RB3D_CNTL | 0 | RW | Blend, plane mask, dither, ROP, stencil, Z enables; colour format | [RB3D_CNTL](#rb3d_cntl) |
 | 1C40h | RB3D_COLOROFFSET | 0 | RW | Colour buffer MC address [31:4] | [Colour](#colour-buffer) |
-| 1C44h | RE_WIDTH_HEIGHT | 0 | RW | Inclusive bottom-right of the clip window | [Window](#clip-window) |
+| 1C44h | RE_WIDTH_HEIGHT | 07FF07FFh | RW | Inclusive bottom-right of the clip window | [Window](#clip-window) |
 | 1C48h | RB3D_COLORPITCH | 0 | RW | Colour pitch in pixels, tiling, endian | [Colour](#colour-buffer) |
 | 1C4Ch | SE_CNTL | 0 | RW | Culling, shading, Z bias, viewport, pixel centre, rounding | [SE_CNTL](#se_cntl) |
 | 1C50h | SE_COORD_FMT | 0 | RW | Which coordinates arrive divided by W | [SE_COORD_FMT](#se_coord_fmt) |
@@ -1374,6 +1376,7 @@ The 3D functions:
 
 | Function | Checks |
 | --- | --- |
+| `threed_reset_tests` | RE_WIDTH_HEIGHT reads 07FF07FFh after reset on both boards and keeps a write |
 | `threed_setup_tests` | Direct3D triangle (first sequence), OpenGL 25h through W and the viewport, flat shading, culling by winding |
 | `threed_threads_tests` | Batched draws on render threads land at frame start and CPU reads |
 | `threed_reads_tests` | A held draw stays held through reads of its texture (aperture, engine) and of bytes between its buffers and textures; a read of its colour or a store to its texture lands it |
@@ -1416,7 +1419,8 @@ backend (`software`, `opengl`, `vulkan`, `metal`); `RADEON_JIT` turns gfx3d's sp
 
 ## Open hardware checks
 
-- Reset values of the 3D registers (POST leaves them undefined on the RV100; the model resets 0).
+- Reset values of the 3D registers (POST leaves them undefined on the RV100; the model resets 0 where the RV100 dump
+  gives no value); RE_WIDTH_HEIGHT's on the R100.
 - The place of FPSPEC and FPFOG in a vertex, and where blend weights and the secondary inputs sit with W0 and
   texture sets; the Rage 128 vertex format behind RADEON_MODE = 0; what MAOS changes.
 - PRIM_TYPE 7, 9 and 10 and PRIM_WALK 0; packet 25h against 29h (no difference seen); what WAIT_FOR_IDLE (26h)
@@ -1446,7 +1450,8 @@ backend (`software`, `opengl`, `vulkan`, `metal`); `RADEON_JIT` turns gfx3d's sp
 
 These are 86Box's choices where no source decides, not hardware behaviour.
 
-- Registers: plain storage reset to 0; the cache CTLSTAT registers read 0; 1C30h-1C34h are 3230h-3234h.
+- Registers: plain storage reset to 0, RE_WIDTH_HEIGHT to 07FF07FFh on both boards (the RV100's after POST); the
+  cache CTLSTAT registers read 0; 1C30h-1C34h are 3230h-3234h.
 - Vertices: FPSPEC and FPFOG in bit order after PKCOLOR. A vertex without colour is opaque white, without W or W1
   has W 1, without Q has Q 1, without weights the last ones a vertex carried (see [TCL](ati-radeon-tcl.md#vertex-blending)).
   Array dwords past the arrays read 0; VC_SWAP swaps array dwords only. 23h's [1] is ignored.

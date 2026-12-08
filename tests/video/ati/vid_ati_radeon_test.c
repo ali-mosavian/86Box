@@ -5025,6 +5025,24 @@ threed_open(void)
     threed_open_card(&ati_radeon7000_pci_device);
 }
 
+/* RE_WIDTH_HEIGHT reads 07FF07FFh after POST on an RV100, the whole
+   2048x2048 window (radeontool dump, Launchpad bug 272991); the video
+   BIOS leaves the 3D registers alone, so it is the reset value, on both
+   boards. A write is kept. */
+static void
+threed_reset_tests(void)
+{
+    const device_t *cards[] = { &ati_radeon7000_pci_device, &ati_radeon7200_agp_device };
+
+    for (unsigned c = 0; c < 2; c++) {
+        open_decoded_card(cards[c], NULL);
+        CHECK(rd(R3D_RE_WIDTH_HEIGHT) == 0x07ff07ff);
+        wr(R3D_RE_WIDTH_HEIGHT, 0x00ff00ff);
+        CHECK(rd(R3D_RE_WIDTH_HEIGHT) == 0x00ff00ff);
+        cards[c]->close(dev);
+    }
+}
+
 /* Direct3D's vertices come on the screen; OpenGL's in clip space, which
    the setup engine divides by W and takes through the viewport. */
 static void
@@ -8080,6 +8098,7 @@ main(void)
     smalltext_tests();
     trans_blit_tests();
     mpeg_tests();
+    threed_reset_tests();
     threed_setup_tests();
     threed_threads_tests();
     threed_reads_tests();
