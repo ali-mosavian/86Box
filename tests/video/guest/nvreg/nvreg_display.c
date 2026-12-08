@@ -37,6 +37,9 @@ static void case_vblank(nvr *n)
     const u32 intr_reg = n->chipset == 3 ? 0x400100 : 0x600100, en_reg = n->chipset == 3 ? 0x400140 : 0x600140;
     const u32 bit = n->chipset == 3 ? 0x100 : 1;
     const u32 en = rd32(n, en_reg), pmc = rd32(n, 0x200);
+    /* The bit sets where the blank starts, lines before the retrace (3DAh bit 3) wait_retraces sees: a clear in
+       between would take that frame's bit and leave the wait none. So the clear happens in the active display. */
+    wait_active();
     wr32(n, en_reg, en & ~bit);
     wr32(n, intr_reg, bit);
     const u32 before = rd32(n, intr_reg) & bit;
