@@ -653,8 +653,15 @@ nv3_pgraph_submit(nv_t *d, uint32_t channel, unsigned subchannel, uint32_t metho
     }
 
     const nv_class_t *object = d->classes[cls];
+    const uint32_t    before = nv3_get(d, NV3_INTR);
     if (!object || !object->method || object->method(d, object, channel, subchannel, method, data) <= 0) {
         nv3_trap(d);
+        return;
+    }
+    // A draw its checks refused did not complete: grService reads NOTIFY bit 16 on the interrupt and notifies the
+    // client itself (06010113h on INTR bit 16), so the next method PGRAPH takes drops the notify, as after a trap.
+    if (nv3_get(d, NV3_INTR) & ~before & NV3_INTR_DRAW_CHECK) {
+        g->notify_trapped = (nv3_get(d, NV3_NOTIFY) & NV3_NOTIFY_PENDING) != 0;
         return;
     }
     nv3_complete_notify(d);

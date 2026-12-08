@@ -28,10 +28,6 @@
 #define NV3_VALID_FIRST   (1u << 21)
 #define NV3_STATUS_M2MF   (1u << 4)
 #define NV3_STATUS_DMA    (1u << 16)
-#define NV3_INTR_XY_RANGE (1u << 12)
-#define NV3_INTR_MISSING  (1u << 16)
-#define NV3_INTR_FORMAT   (1u << 20)
-#define NV3_INTR_CLIP_SW  (1u << 24)
 
 /* How the pipeline holds colours. */
 typedef enum {
@@ -535,7 +531,7 @@ nv3_prep_draw(nv_t *d, uint32_t required, int noclip, uint32_t clear_after)
         intr |= NV3_INTR_MISSING;
     if (intr)
         nv3_pgraph_raise(d, intr);
-    if (intr & (NV3_INTR_CLIP_SW | NV3_INTR_FORMAT | NV3_INTR_MISSING | NV3_INTR_XY_RANGE))
+    if (intr & NV3_INTR_DRAW_CHECK)
         return 0;
     *nv3_reg(d, NV3_VALID) &= ~clear_after;
     return 1;

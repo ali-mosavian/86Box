@@ -330,9 +330,15 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   them and calls `notifyMethodComplete` (9x signals style 1 only). A method
   that traps spends the notify: the next method taken drops it unless the
   handler writes `NOTIFY` again, as `grForceContext` does before a CACHE0
-  resend. M2MF's buffer notify (`328h` bit 0, style at `401820h`) raises
-  `DMA_INTR` bit 16 and holds PGRAPH until `401200h` bit 0 is written, which
-  `grDmaService` (PMC bit 13) does after writing the record. A notifier
+  resend. A draw its checks refuse (`INTR` bits 12, 16, 20, 24) leaves the
+  notify pending too: on bit 16 `grService` reads `NOTIFY` bit 16 and
+  error-notifies the client itself (`06010113h`). Before, the refused draw
+  completed the notify, the RM found none pending, and the client read a
+  record with status 0 (`1E-missing-color`); four 2D vectors held that
+  record and were regenerated. M2MF's buffer notify (`328h` bit 0, style
+  at `401820h`) raises `DMA_INTR` bit 16 and holds PGRAPH until `401200h`
+  bit 0 is written, which `grDmaService` (PMC bit 13) does after writing
+  the record. A notifier
   without a DMA object raises `DMA_INTR` bit 0 (envytools' INSTANCE).
   NVIDIA's display drivers send style 0, poll the record and write 0 to
   `328h`, so only other NV interface clients raise these. Read from 3.37's

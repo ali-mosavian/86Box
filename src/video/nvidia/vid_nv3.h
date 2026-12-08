@@ -104,7 +104,13 @@ enum {
 #define NV3_INTR_INVALID        (1u << 0)
 #define NV3_INTR_CONTEXT_SWITCH (1u << 4)
 #define NV3_INTR_VBLANK         (1u << 8)
+#define NV3_INTR_XY_RANGE       (1u << 12)
+#define NV3_INTR_MISSING        (1u << 16)
+#define NV3_INTR_FORMAT         (1u << 20)
+#define NV3_INTR_CLIP_SW        (1u << 24)
 #define NV3_INTR_NOTIFY         (1u << 28)
+/* The interrupts of the checks before a draw, which suppress it */
+#define NV3_INTR_DRAW_CHECK     (NV3_INTR_XY_RANGE | NV3_INTR_MISSING | NV3_INTR_FORMAT | NV3_INTR_CLIP_SW)
 #define NV3_DMA_INTR_NOTIFY     (1u << 16) /* an M2MF buffer notify that awakens */
 #define NV3_DMA_CONTINUE        0x1200     /* written 1, PGRAPH goes on after a buffer notify's interrupt */
 #define NV3_INVALID_METHOD      (1u << 0)

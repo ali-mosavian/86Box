@@ -42,7 +42,9 @@
  *          bit 16, which the replay acknowledges as grDmaService does,
  *          when SIFM and ITM moved their parameters into PGRAPH's
  *          registers, when ITM's size moved to vertex 3, and when the
- *          image stream moved into PGRAPH's registers.
+ *          image stream moved into PGRAPH's registers. Four line, LIN
+ *          and triangle vectors hold no notify record where the draw
+ *          check refused a draw (left pending for grService).
  *          The vectors (nv3_vectors.h) were recorded from the C++ NV3
  *          core that drew every pixel itself, from seeded random method
  *          streams of every 2D class: rectangles, points, lines,

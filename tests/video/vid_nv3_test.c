@@ -1319,6 +1319,33 @@ test_pgraph_trap_spends_notify(void)
     nv3_rig_destroy(r);
 }
 
+/* A draw the draw check refuses keeps the pending notify for grService: on INTR bit 16 it reads NOTIFY bit 16, marks
+   the object and notifies the client itself with 06010113h (NT4 nv3_mini, 9x nv3rm.vxd). PGRAPH writes no record of
+   its own, and the method after the refused one completes without one, as after a trap. */
+static void
+test_pgraph_draw_check_keeps_notify(void)
+{
+    nv3_rig_t *r = driven(0, MB4, 0, 1);
+
+    dma_object(r, 0x380, 0x200000, 4096);
+    object(r, 0x80000031, CLASS_RECT, 0x356, 0x17100003, 0x380u << 16);
+    memset(vram(r) + 0x200000, 0xff, 0x10);
+    method(r, 0, 0, 0x80000031);
+    method(r, 0, 0x400, 0x00020002);
+    method(r, 0, 0x104, 0);
+    method(r, 0, 0x404, 0x00040004); /* no colour since the bind: VALID bit 16 is clear */
+    CHECK(rd(r, PGRAPH_INTR) & (1u << 16), "the draw check refuses: INTR %08x", rd(r, PGRAPH_INTR));
+    CHECK(rd(r, PGRAPH_NOTIFY) & 0x10000, "grService sees the notify pending: NOTIFY %08x", rd(r, PGRAPH_NOTIFY));
+    CHECK(vram(r)[0x20000f] == 0xff, "PGRAPH wrote no notifier");
+    wr(r, PGRAPH_INTR, 0xffffffff);
+    wr(r, PGRAPH_VALID, 0x33);
+    wr(r, PGRAPH_FIFO, 1);
+    method(r, 0, 0x304, 0x12);
+    CHECK(vram(r)[0x20000f] == 0xff, "no notifier after the refused draw");
+    CHECK(!(rd(r, PGRAPH_NOTIFY) & 0x10000), "nothing pending: NOTIFY %08x", rd(r, PGRAPH_NOTIFY));
+    nv3_rig_destroy(r);
+}
+
 /* A 100 x 100 fill, a pixel a core clock: the RIVA 128's core runs from MPLL, 17E09h at reset (100.227 MHz, as ELSA's
    BIOS programs 1C40Eh). */
 #define FILL_NS 99774u
@@ -2596,6 +2623,7 @@ static const test_t pgraph_tests[] = {
     { "notify",                          test_pgraph_notify                      },
     { "notify keeps its style",          test_pgraph_notify_keeps_style          },
     { "trap spends the notify",          test_pgraph_trap_spends_notify          },
+    { "draw check keeps the notify",     test_pgraph_draw_check_keeps_notify     },
     { "timed fill holds the FIFO",       test_pgraph_timed_fill_holds_fifo       },
     { "core clock",                      test_pgraph_core_clock                  },
     { "alarm during work",               test_pgraph_alarm_during_work           },
