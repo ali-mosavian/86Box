@@ -41,6 +41,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `threed_color_key_tests` | Texture colour keys as ATI's Direct3D driver sets them: CHROMA_FUNC equal and not equal, the nearest texel's test and the zero rule under a linear filter, the unit's enable |
 | `threed_stencil_tests` | Stencil ops on both chips: the RV100's as Mesa's radeon_reg.h names them, the R100's as Mesa's radeonStencilOpSeparate says its bug runs them (DEC and INC_WRAP wrap down, DEC_WRAP inverts) |
 | `threed_i8_alpha_tests` | I8 reads (I, I, I, I) without ALPHA_IN_MAP too, as Mesa's radeon_texstate.c says the R100 does not force its alpha |
+| `threed_vc_swap_tests` | SE_CNTL_STATUS VC_SWAP's three swaps on vertex arrays a big-endian host would write (Mesa sets VC_32BIT_SWAP there); a 29h packet's vertices are not swapped |
 | `threed_mmio_draw_tests` | MMIO draws as the X server's EXA composite draws without the CP: SE_VTX_FMT, SE_VF_CNTL with WALK 3, then each vertex dword to SE_PORT_DATA0; a new SE_VF_CNTL restarts the draw |
 | `threed_walk0_tests` | PRIM_WALK 0, which the Linux command checker refuses, draws nothing from arrays or the packet; WALK 3 draws |
 | `threed_w_buffer_tests` | The W buffer as ATI's drivers set it: DEPTH_FORMAT 7, 9 and 11, W far in SE_W0_RANGE under W0_NORMALIZE, the 16-bit Z-mask clear in 16-bit words; W picks the nearer W where a Z buffer picks the nearer z |

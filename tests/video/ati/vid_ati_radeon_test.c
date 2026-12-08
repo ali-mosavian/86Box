@@ -4157,6 +4157,57 @@ threed_vertex_buffer_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* v swapped as the engines' swap fields 1, 2 and 3 swap: bytes in
+   words, bytes in the dword, words [M6 RRG, RBBM_GUICNTL]. */
+static uint32_t
+swap_dword(uint32_t v, unsigned mode)
+{
+    switch (mode) {
+        case 1:
+            return ((v & 0x00ff00ffu) << 8) | ((v >> 8) & 0x00ff00ffu);
+        case 2:
+            return (v << 24) | ((v & 0xff00u) << 8) | ((v >> 8) & 0xff00u) | (v >> 24);
+        default:
+            return (v << 16) | (v >> 16);
+    }
+}
+
+/* SE_CNTL_STATUS VC_SWAP [1:0] swaps the vertex dwords the vertex fetch
+   reads from memory, as a big-endian host writes them: Mesa sets
+   VC_32BIT_SWAP there for its DMA vertex arrays [Mesa
+   radeon_state_init.c]. A packet's own vertices come through the CP's own swap, not this. */
+static void
+threed_vc_swap_tests(void)
+{
+    const uint32_t one[]  = { 1, 6 | (6u << 8), FB + R3D_VTX };
+    const uint32_t list[] = { VF_D3D, VF_BUF(2, 3) };
+    uint32_t       own[2 + 3 * 6];
+
+    for (unsigned m = 1; m < 4; m++) {
+        vbuf_open();
+        memcpy(&own[2], &dev->svga.vram[R3D_VTX], 3 * 6 * 4);
+        for (unsigned i = 0; i < 3 * 6; i++) {
+            const uint32_t v = swap_dword(own[2 + i], m);
+
+            memcpy(&dev->svga.vram[R3D_VTX + i * 4], &v, 4);
+        }
+        wr(R3D_SE_CNTL_STATUS, m);
+        packet3(0x2f, 3, one);
+        packet3(0x28, 2, list);
+        CHECK(halves(1, 0));
+        ati_radeon7000_pci_device.close(dev);
+    }
+
+    vbuf_open();
+    own[0] = VF_D3D;
+    own[1] = VF_BUF(3, 3);
+    memcpy(&own[2], &dev->svga.vram[R3D_VTX], 3 * 6 * 4);
+    wr(R3D_SE_CNTL_STATUS, 2);
+    packet3(0x29, 2 + 3 * 6, own);
+    CHECK(halves(1, 0));
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* MMIO draws as the X server's EXA composite draws without the CP
    [xf86-video-ati 6.9.0 radeon_exa_render.c, RadeonCompositeTile]:
    SE_VTX_FMT, SE_VF_CNTL with WALK 3, then each vertex dword to
@@ -5031,6 +5082,7 @@ main(void)
     threed_perspective_tests();
     threed_vertex_buffer_tests();
     threed_walk0_tests();
+    threed_vc_swap_tests();
     threed_mmio_draw_tests();
     tcl_port_tests();
     tcl_draw_tests();

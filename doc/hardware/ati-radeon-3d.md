@@ -315,8 +315,10 @@ Traced values: 00000003h (Catalyst and XP Direct3D: screen coordinates, W0 = RHW
 | [1:0] | VC_SWAP | Vertex data byte swap: 0 none, 1 16-bit, 2 32-bit, 3 half-dword |
 | 8 | TCL_BYPASS | Set on chips without TCL by Mesa and xf86-video-ati; 0 on the R100 and RV200. ATI's Windows drivers set it only on the way into VIDEO_POWER_STATE 3-5, on every chip (decompiled) |
 
-A real RV100 read 0 after POST and 100h under X and DRI (Launchpad bug 272991). The model stores it and does not
-act on either field.
+A real RV100 read 0 after POST and 100h under X and DRI (Launchpad bug 272991). Mesa sets VC_32BIT_SWAP on a
+big-endian host (radeon_state_init.c), whose vertex arrays it fills in host order: the model swaps the vertex dwords
+read from memory (2Fh arrays, 23h) by VC_SWAP, as RBBM_GUICNTL's swaps go, and not a packet's own vertices, which
+come through the CP's swap. It does not act on TCL_BYPASS.
 
 ### SE_PORT_DATA0 and MMIO draws
 
@@ -1382,6 +1384,7 @@ The 3D functions:
 | `threed_w_buffer_tests` | DEPTH_FORMAT 7, 9, 11, SE_W0_RANGE under W0_NORMALIZE, the drivers' W clears |
 | `threed_cube_map_tests` | Faces at PP_CUBIC_OFFSET and TXOFFSET on each unit, both face orders, faces behind the GART, a bump map on a cube map's set |
 | `threed_vertex_buffer_tests` | 2Fh with 28h and 2Ah, two arrays, 23h listed and indexed, a TCL draw on the RV100 |
+| `threed_vc_swap_tests` | VC_SWAP 1-3 on vertex arrays stored swapped; a packet's own vertices unswapped |
 | `threed_mmio_draw_tests` | SE_VTX_FMT, SE_VF_CNTL WALK 3 and the vertex dwords through SE_PORT_DATA0 draw at the last; a new SE_VF_CNTL restarts; WALK 2 starts nothing |
 | `threed_walk0_tests` | PRIM_WALK 0 draws nothing from arrays (28h) or the packet (29h); WALK 3 draws |
 | `engine_time_tests` | 3D busy bits in RBBM_STATUS until the draw's time passes |
@@ -1427,7 +1430,7 @@ These are 86Box's choices where no source decides, not hardware behaviour.
 - Registers: plain storage reset to 0; the cache CTLSTAT registers read 0; 1C30h-1C34h are 3230h-3234h.
 - Vertices: FPSPEC and FPFOG in bit order after PKCOLOR. A vertex without colour is opaque white, without W or W1
   has W 1, without Q has Q 1, without weights the last ones a vertex carried (see [TCL](ati-radeon-tcl.md#vertex-blending)).
-  Array dwords past the arrays read 0. 23h's [1] is ignored.
+  Array dwords past the arrays read 0; VC_SWAP swaps array dwords only. 23h's [1] is ignored.
 - Primitives: codes 7 and 9-15 and WALK 0 draw nothing; MAOS and RADEON_MODE are ignored; an MMIO SE_VF_CNTL of a
   walk other than 3 starts no draw, and SE_PORT_DATA0 reads 0; a TCL draw on the RV100 draws nothing.
 - Rectangles: the fourth corner from the right angle, every attribute linear across the rectangle.

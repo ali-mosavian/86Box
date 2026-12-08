@@ -173,6 +173,9 @@
 #define VF_TCL        0x00000200 /* the TCL transforms and lights the vertices */
 #define VF_NUM_SHIFT  16
 
+/* SE_CNTL_STATUS */
+#define SE_VC_SWAP 0x00000003 /* the swap of the vertex dwords read from memory */
+
 /* PP_CNTL */
 #define PP_STIPPLE         0x00000001 /* the stipple RAM masks the pixels */
 #define PP_SCISSOR         0x00000002 /* RE_TOP_LEFT clips */

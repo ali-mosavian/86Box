@@ -111,6 +111,11 @@
  *              (RadeonCompositeTile without the CP: SE_VF_CNTL, then
  *              each vertex dword to SE_PORT_DATA0).
  *
+ *          [9] Mesa, src/mesa/drivers/dri/radeon/radeon_state_init.c
+ *              (SE_CNTL_STATUS VC_32BIT_SWAP on a big-endian host, whose
+ *              DMA vertex arrays radeon_ioctl.c's radeonEmitAOS points
+ *              the vertex fetch at).
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -726,11 +731,14 @@ typedef struct source_t {
 } source_t;
 
 /* Vertex index's size dwords into d; 0 past the packet's own. Dwords
-   the arrays do not give read 0 (modelled). */
+   the arrays do not give read 0 (modelled). Dwords read from memory
+   are swapped by SE_CNTL_STATUS's VC_SWAP, as a big-endian host's
+   arrays need [9]; the packet's own came through the CP's swap. */
 static int
 fetch(radeon_t *dev, const source_t *src, uint32_t index, uint32_t size, uint32_t *d)
 {
-    uint32_t at = 0;
+    const unsigned swap = ati_regs_stored(&dev->regs, R3D_SE_CNTL_STATUS) & SE_VC_SWAP;
+    uint32_t       at   = 0;
 
     if (src->own) {
         if (((uint64_t) index + 1) * size > src->dwords)
@@ -746,6 +754,8 @@ fetch(radeon_t *dev, const source_t *src, uint32_t index, uint32_t size, uint32_
         radeon_mc_read(dev, r->addr + index * r->stride * 4, (uint8_t *) &d[at], n * 4);
         at += n;
     }
+    for (uint32_t i = 0; i < at; i++)
+        d[i] = radeon_mc_swap(d[i], swap);
     return 1;
 }
 
