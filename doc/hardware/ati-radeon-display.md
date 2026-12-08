@@ -109,7 +109,7 @@ CRTC_GEN_CNTL.DISP_REQ_EN_B (Linux radeon_legacy_crtc.c, DDX legacy_crtc.c).
 | PPLL set used | MISC [3:2] (GENMO_WT.VGA_CKSEL) | CLOCK_CNTL_INDEX.PPLL_DIV_SEL [9:8] | M6 RRG p. 2-42 |
 | PPLL atomic update | PPLL_CNTL.PPLL_VGA_ATOMIC_UPDATE_EN | PPLL_CNTL.PPLL_ATOMIC_UPDATE_EN | M6 RRG p. 2-34 |
 | DAC_CNTL.DAC_MASK [31:24] | Mirrors the VGA pel mask (3C6h) | No effect | M6 RRG p. 2-151, model |
-| VGA DAC ports 3C6h-3C9h | Reach the palette | Reach it only with DAC_CNTL.DAC_VGA_ADR_EN | M6 RRG p. 2-151 |
+| VGA DAC ports 3C7h-3C9h | Reach the palette | Reach it only with DAC_CNTL.DAC_VGA_ADR_EN | M6 RRG p. 2-151 |
 | VGA panning | Active | Off | model |
 
 The model clocks the VGA core from the PPLL when VCLK_ECP_CNTL.VCLK_SRC_SEL = 3 and keeps the core's own clock
@@ -1283,6 +1283,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `load_detect_tests` | Linux's load detection: each DAC_FORCE_DATA_SEL's comparator, CMP_OUTPUT, DAC_CMP_EN clear; CRT_SENSE under CRT_DETECTION_ON |
 | `vga_port_tests` | The VGA ports against the extended registers: VCRTC_IDX_MASTER and the CRTC index port |
 | `vga_dac_tests` | The VGA DAC port's 8-bit RAMDAC and its 6-bit shift by DAC_8BIT_EN, from reset |
+| `vga_dac_gate_tests` | 3C7h to 3C9h closed in an extended mode without DAC_VGA_ADR_EN, open with it and in VGA modes; 3C6h open |
 | `display_fifo_tests` | GRPH_BUFFER_CNTL's reset and its hardwired bits |
 | `overlay_tests` | OV0 resets, the 7189 lock and flip sequence, its LIN_TRANS, the window delay, graphics keys at 8 and 16 bpp, the RV100's S3.8 coefficients |
 | `overlay_gamma_tests` (called from `overlay_tests`) | The 7189 gamma 1.1 segments through the overlay |
@@ -1323,8 +1324,8 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
 - One offset lock bit shared by CRTC_OFFSET, CRTC_OFFSET_RIGHT and CRTC_OFFSET_CNTL; the offset taken at vertical sync
   (both VSTAT_MODE points modelled as that one).
 - Separate palette read and write indices; PALETTE_30_DATA low bits kept until a VGA write changes the entry.
-- The VGA DAC ports reach the palette whatever DAC_VGA_ADR_EN says. CRTC_EXT_CNTL's VGA bits and the
-  shadow CRTC set bit are stored only.
+- In an extended mode without DAC_VGA_ADR_EN, writes to 3C7h to 3C9h are dropped and reads give FFh; the pel mask at
+  3C6h stays open. CRTC_EXT_CNTL's VGA bits and the shadow CRTC set bit are stored only.
 - HSYNC_DIS or VSYNC_DIS puts the display to sleep; CRTC_EN clear, DISP_REQ_EN_B, DISPLAY_DIS or DAC_PDWN blank it.
 - While CRTC_EN holds the CRTC, the svga core runs a fixed blank 640x480 raster at 25.175 MHz (60 Hz), whatever the
   timing registers hold, and raises no raster events; the PPLL update and the offset are still taken at its sync. The

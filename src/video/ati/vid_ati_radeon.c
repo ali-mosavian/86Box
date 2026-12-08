@@ -708,6 +708,11 @@ radeon_vga_in(uint16_t addr, void *priv)
 
     addr = ati_vga_port(svga, addr);
     switch (addr) {
+        case 0x3c7:
+        case 0x3c8:
+        case 0x3c9:
+            val = radeon_display_vga_dac(dev) ? svga_in(addr, svga) : 0xff;
+            break;
         case 0x3d4:
             val = svga->crtcreg;
             break;
@@ -737,9 +742,14 @@ radeon_vga_out(uint16_t addr, uint8_t val, void *priv)
         case 0x3d5:
             ati_vga_crtc_write(svga, val, RADEON_VGA_CRTC_LAST);
             break;
+        case 0x3c7:
+        case 0x3c8:
         case 0x3c9:
+            if (!radeon_display_vga_dac(dev))
+                break;
             svga_out(addr, val, svga);
-            radeon_display_palette_touched(dev);
+            if (addr == 0x3c9)
+                radeon_display_palette_touched(dev);
             break;
         default:
             svga_out(addr, val, svga);

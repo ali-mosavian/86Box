@@ -506,6 +506,8 @@ uint64_t         harness_irq_offthread;
 uint64_t harness_svga_offthread;
 uint64_t harness_svga_recalc_calls;
 uint64_t harness_svga_ramdac_calls;
+/* Accesses a card passes on to the core's VGA ports, from any thread. */
+uint64_t harness_svga_port_calls;
 
 static void
 harness_svga_call(uint64_t *calls)
@@ -818,12 +820,14 @@ void
 svga_out(uint16_t addr, uint8_t val, void *priv)
 {
     (void) addr; (void) val; (void) priv;
+    harness_svga_port_calls++;
 }
 
 uint8_t
 svga_in(uint16_t addr, void *priv)
 {
     (void) addr; (void) priv;
+    harness_svga_port_calls++;
     return 0xff;
 }
 

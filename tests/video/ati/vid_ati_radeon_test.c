@@ -33,6 +33,7 @@ extern int harness_cfg_memory_mb;
 extern int harness_cfg_render_threads;
 extern int harness_io_count(uint16_t port);
 extern int harness_irq_level;
+extern uint64_t harness_svga_port_calls;
 extern uint8_t  harness_pci_add_type;
 extern uint8_t *ram;
 extern void     harness_ram_alloc(void);
@@ -1448,6 +1449,43 @@ vga_dac_tests(void)
     wr(RADEON_DAC_CNTL, rd(RADEON_DAC_CNTL) | 0x100);
     ati_radeon7000_pci_device.reset(dev);
     CHECK(dev->svga.adv_flags & FLAG_RAMDAC_SHIFT);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* In extended modes the VGA DAC ports reach the palette only with
+   DAC_CNTL.DAC_VGA_ADR_EN [M6 RRG p. 2-151]: without it 3C7h to 3C9h
+   pass nothing to the core and read FFh; the pel mask at 3C6h is not
+   the palette. VGA modes reach it whatever the bit says. */
+static void
+vga_dac_gate_tests(void)
+{
+    static const uint16_t dac[] = { 0x3c7, 0x3c8, 0x3c9 };
+    uint64_t              calls;
+
+    open_decoded(NULL);
+    dev->svga.miscout = 0x67;
+    wr(RADEON_CRTC_GEN_CNTL, 0x03000200);
+    calls = harness_svga_port_calls;
+    for (unsigned i = 0; i < 3; i++) {
+        vga_out(dac[i], 7);
+        CHECK(vga_in(dac[i]) == 0xff);
+    }
+    CHECK(harness_svga_port_calls == calls);
+    vga_out(0x3c6, 0xff);
+    CHECK(harness_svga_port_calls == calls + 1);
+    wr(RADEON_DAC_CNTL, rd(RADEON_DAC_CNTL) | 0x2000);
+    for (unsigned i = 0; i < 3; i++) {
+        vga_out(dac[i], 7);
+        (void) vga_in(dac[i]);
+    }
+    CHECK(harness_svga_port_calls == calls + 7);
+    wr(RADEON_DAC_CNTL, rd(RADEON_DAC_CNTL) & ~0x2000);
+    wr(RADEON_CRTC_GEN_CNTL, 0);
+    for (unsigned i = 0; i < 3; i++) {
+        vga_out(dac[i], 7);
+        (void) vga_in(dac[i]);
+    }
+    CHECK(harness_svga_port_calls == calls + 13);
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -6455,6 +6493,7 @@ main(void)
     load_detect_tests();
     vga_port_tests();
     vga_dac_tests();
+    vga_dac_gate_tests();
     display_fifo_tests();
     crtc_reset_tests();
     overlay_tests();

@@ -146,6 +146,7 @@
 #define DAC_CMP_EN           0x00000008
 #define DAC_CMP_OUT_SHIFT    4 /* R, G and B, then their AND */
 #define DAC_8BIT_EN          0x00000100
+#define DAC_VGA_ADR_EN       0x00002000
 #define DAC_4BPP_PIX_ORDER   0x00000200
 #define DAC_EXPAND_MODE      0x00004000
 #define DAC_PDWN             0x00008000
@@ -819,6 +820,14 @@ void
 radeon_display_palette_touched(radeon_t *dev)
 {
     dev->disp.palette.lut_dirty = 1;
+}
+
+/* In extended modes the VGA DAC ports reach the palette only with
+   DAC_VGA_ADR_EN [1]. */
+int
+radeon_display_vga_dac(const radeon_t *dev)
+{
+    return !extended(dev) || (stored(dev, RADEON_DAC_CNTL) & DAC_VGA_ADR_EN);
 }
 
 int
