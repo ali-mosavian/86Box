@@ -3646,8 +3646,10 @@ test_2d_draws_without_state(void)
    raises PATCH_EXCEPTION (NSOURCE bit 10, "Causes INVALID_STATE status") and draws nothing, unless the TNT2's DEBUG_3
    bit 31 (IGNORE_PATCHVALID: "PATCH_EXCEPTION never happens") is set; the TNT cannot store that bit. A 5Eh rectangle
    with bit 25 alone (SURFACE1, which NVIDIA's TNT2 drivers set under bit 31) raises it with bit 31 clear and draws with
-   it set; with bit 24 it draws either way. Before, a draw without bit 24 was dropped with no interrupt on the TNT and
-   drawn from bit 25 on the TNT2. */
+   it set; with bit 24 it draws either way. Under bit 31 no bit of word A gates the draw: the TNT2 RMs of 6.50, 71.84
+   and 72.14 clear bit 25 whenever they rewrite word A with DEBUG_3 bits 29-31 set (29.57's
+   nvHalGrSetObjectContext_NV04), as for 65h's colour conversion (word A 00200061h), and their objects draw. Before, a
+   draw without bit 24 was dropped with no interrupt on the TNT, and on the TNT2 drawn only with bit 25. */
 static void
 test_2d_patch_exception(void)
 {
@@ -3666,6 +3668,7 @@ test_2d_patch_exception(void)
         { 0x0001805e, 0, 1, "neither" },
         { 0x0201805e, 1u << 31, !tnt2, "bit 25 alone, DEBUG_3 bit 31" },
         { 0x0101805e, 1u << 31, 0, "bit 24, DEBUG_3 bit 31" },
+        { 0x0021805e, 1u << 31, !tnt2, "neither, DEBUG_3 bit 31" },
     };
 
     for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {

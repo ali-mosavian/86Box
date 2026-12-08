@@ -129,21 +129,25 @@ nv4_pattern_transparent(const nv_ctx_state_t *ctx, int y8)
     return !opaque[0] ? 1 : !opaque[1] ? 2 : 0;
 }
 
-/* Whether an object whose first context word is `context_a` has the state a draw needs. On the TNT family a 2D draw
-   without PATCH_VALID (word A bit 24) raises PATCH_EXCEPTION, which NSTATUS gives as INVALID_STATE, and draws nothing,
-   unless DEBUG_3 bit 31 IGNORE_PATCHVALID is set (envytools rnndb nv4_pgraph.xml; only the TNT2 stores the bit). Then
-   the draw needs a destination surface bound (one of `bound`) and set up (CTX_VALID `valid`), and a format other than
-   the invalid one. A draw without them is taken and draws nothing: envytools leaves such draws untested ("XXX test
-   me"), and NVIDIA's drivers set the state first. */
+/* Whether an object whose first context word is `context_a` has the state a draw needs. On the TNT family PATCH_VALID
+   (word A bit 24) is the whole check of word A: a 2D draw without it raises PATCH_EXCEPTION, which NSTATUS gives as
+   INVALID_STATE, and draws nothing, unless DEBUG_3 bit 31 IGNORE_PATCHVALID is set (envytools rnndb nv4_pgraph.xml;
+   only the TNT2 stores the bit). The bind bits above it are records: under DEBUG_3 bits 29-31 the TNT2 RMs clear
+   SURFACE1 (bit 25) whenever they rewrite word A (29.57's nvHalGrSetObjectContext_NV04), and their objects draw. The
+   NV10 family draws with a destination surface bound (one of `bound`). Then the draw needs the surface set up
+   (CTX_VALID `valid`) and a format other than the invalid one. A draw without them is taken and draws nothing:
+   envytools leaves such draws untested ("XXX test me"), and NVIDIA's drivers set the state first. */
 int
 nv_ctx_can_draw(nv_t *d, uint32_t context_a, uint32_t bound, uint32_t valid, unsigned format)
 {
-    if (d->chip->graph_patch_check && !(context_a & NV4_PGRAPH_PATCH_VALID) &&
-        !(d->graph.debug[3] & NV5_PGRAPH_DEBUG_3_IGNORE_PATCHVALID)) {
-        nv_pgraph_error(d, NV4_PGRAPH_PATCH_EXCEPTION);
+    if (d->chip->graph_patch_check) {
+        if (!(context_a & NV4_PGRAPH_PATCH_VALID) && !(d->graph.debug[3] & NV5_PGRAPH_DEBUG_3_IGNORE_PATCHVALID)) {
+            nv_pgraph_error(d, NV4_PGRAPH_PATCH_EXCEPTION);
+            return 0;
+        }
+    } else if (!(context_a & bound))
         return 0;
-    }
-    return (context_a & bound) && (nv_pgraph_valid(d) & valid) == valid && format;
+    return (nv_pgraph_valid(d) & valid) == valid && format;
 }
 
 /* How an object whose first context word is `context_a` combines what it

@@ -1479,7 +1479,7 @@ The emulator (the class files in [`src/video/nvidia/`](../../src/video/nvidia/),
 where no NV15 measurement exists.
 
 - A 2D object's surface counts as bound with bit 24 or bit 25 of word A
-  (`graph_surface2d_bound`), as on NV5 and NV10. Linux 2.6.32's `nvidiafb`
+  (`graph_surface2d_bound`), as on NV10. Linux 2.6.32's `nvidiafb`
   objects carry the TNT's bit 24 on the GeForce2 GTS (`0100804Ah`), as
   xf86-video-nv's do on the GeForce 256; with bit 25 alone `nvidiafb`'s glyph
   blits (class `4Ah`, method `0C00h`) were refused (`NV4_TRACE=errors`), it

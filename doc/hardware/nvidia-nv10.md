@@ -220,7 +220,8 @@ window in `102h`, `104h` and `106h`, as in its packed modes.
   (envytools' class models). They trapped as software methods before,
   which NVIDIA's drivers complete and nouveau does not.
 - A 2D object's surface counts as bound with bit 24 of word A or bit 25
-  (`graph_surface2d_bound`), as on NV5. xf86-video-nv (Debian 6) patches bit 24
+  (`graph_surface2d_bound`); NV5 checks PATCH_VALID alone, and under
+  IGNORE_PATCHVALID nothing ([NV5](nvidia-nv5.md)). xf86-video-nv (Debian 6) patches bit 24
   into its objects on the GeForce 256 too (`0100804Ah`); with bit 25 alone its
   first rectangle was refused (class `4Ah`, method `404h`) and X hung.
 - NV5's scaled image from memory (class `63h`) is `77h` with `89h`'s colour

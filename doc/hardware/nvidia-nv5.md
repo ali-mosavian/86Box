@@ -188,18 +188,25 @@ The video overlay is the TNT's ([NV4](nvidia-nv4.md#video-overlay)).
   72.14; Win98 3.68, 30.82, 71.84). With neither bit set the methods raise
   ILLEGAL_MTHD. Trapped, Xv hung X under `nv`, and Debian 6's nouveau, which
   handles no bind of class `4Ah`, locked up at its first console text. Object
-  word A keeps bits 20–22 and 24–30 (`graph_ctx_class_mask`), and a surface
-  counts as bound with bit 24 (`nv` patches it into its objects) or 25.
+  word A keeps bits 20–22 and 24–30 (`graph_ctx_class_mask`).
 - With `DEBUG_3` bit 31 (IGNORE_PATCHVALID) clear, a 2D draw by an object
   without PATCH_VALID (word A bit 24) raises PATCH_EXCEPTION (`INTR` bit 0,
   `NSOURCE` `400h`, `NSTATUS` `1000h` INVALID_STATE), clears FIFO access
   and draws nothing, whatever bit 25 says (envytools rnndb
   `nv4_pgraph.xml`: "PATCH_EXCEPTION never happens" with bit 31 set).
   xf86-video-nv runs with bit 31 clear and patches bit 24 into its
-  objects; NVIDIA's Windows drivers and 71.86 set bit 31 (`FAD4xx31h`), so
-  their objects draw from bit 24 or 25. Which bit the chip checks with bit
-  31 set is not stated anywhere; the model takes either. Before, a draw
-  from bit 25 alone went ahead with bit 31 clear.
+  objects; NVIDIA's Windows drivers and 71.86 set bit 31 (`FAD4xx31h`).
+  With bit 31 set no bit of word A gates a draw: bits 25–30 record the
+  binds (envytools' `MthdCtxSurf2D` and the other bind methods set them),
+  and the RMs of 6.50, 71.84 and 72.14 clear bit 25 whenever they rewrite
+  word A with `DEBUG_3` bits 29–31 set (29.57's
+  `nvHalGrSetObjectContext_NV04`). They do so for the colour conversion of
+  `63h`, `65h` and `66h` (`63h`'s handler, `class063SetColorConversion`,
+  sets word A bits 21:20), and 71.84 and 72.14 for `21h`'s colour key: 71.84
+  reads `02000061h` and writes `00200061h`, and the object draws. Before,
+  a draw from bit 25 alone went ahead with bit 31 clear, and one with
+  neither bit drew nothing with bit 31 set, so those RMs' converted images
+  and keyed `21h` images were lost.
 
 - Drawing takes no emulated time (`graph_busy` 0), an open question. The
   charge is there and tested (`NV4.3D` busy time, `NV.Bridge`): a fragment

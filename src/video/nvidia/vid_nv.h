@@ -423,7 +423,7 @@ typedef struct nv_chip_t {
     uint8_t  graph_flip;                  /* SURFACE_FLIP increment register 71Ch */
     uint32_t graph_surface_type_mask;     /* writable SURFACE_TYPE bits, with the flip state */
     uint16_t graph_surface_pitch_mask;    /* surface pitch bits */
-    uint32_t graph_surface2d_bound;       /* object context bits, any of them: a 2D surface is bound */
+    uint32_t graph_surface2d_bound;       /* object context bits, any of them: a 2D surface is bound (NV10+ draws) */
     uint8_t  graph_patch_check;           /* a 2D draw without PATCH_VALID raises PATCH_EXCEPTION (TNT family) */
     const nv_method_list_t *graph_methods; /* each class's methods by class ID (vid_nv_methods.c) */
     uint32_t graph_debug_mask[5];         /* writable DEBUG_0-DEBUG_4 bits (envytools' DEBUG_A-DEBUG_E) */
