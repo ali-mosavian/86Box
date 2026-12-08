@@ -1443,8 +1443,9 @@ these choices where no NV15 measurement exists:
   NV10 and NV15 (envytools `pbus.xml`), and reach PMC bit 28. PMEDIA is a
   register file whose INTR (`200100h`, W1C) and INTR_EN (`200140h`) reach
   PMC bit 4, as on NV3. Nothing raises either: there are no bus errors,
-  GPIO pins or media port. `1104h` and `1144h` are not modelled; NVIDIA's
-  drivers do not use them.
+  GPIO pins or media port. `1104h` and `1144h` read 0 and drop writes:
+  which board line sets which bit is unknown. Linux 71.86 reads them in its
+  PBUS service and so finds nothing pending ([PBUS](#pbus-bus-interface)).
 - PTIMER counts from NVPLL computed from the crystal strap bit 6 selects
   (13.5 MHz here: the straps read 0), and keeps
   counting while PMC bit 16 is clear (ForceWare 71.89's AGP reset polls
@@ -1467,10 +1468,11 @@ these choices where no NV15 measurement exists:
   written): a tile map entry carries it in its low bits, so BAR1, scanout,
   the cursor, the overlay and PGRAPH's draws all see the halves swapped;
   `greg-pfb-tile-ddr128-*` check it through BAR1. Before, NV15 laid odd
-  blocks out as NV10 does. Lower-numbered descriptors win where regions
-  overlap: no source gives the priority (envytools' `nvhw/tile.c` and
-  hwtest's `nv10_tile.cc` test no overlap, and no driver traced sets
-  overlapping regions). PFB regions apply to
+  blocks out as NV10 does. With the straps read 0, POST leaves an SDR CFG0
+  (below), so only software that sets TYPE sees the swap. Lower-numbered
+  descriptors win where regions overlap: no source gives the priority
+  (envytools' `nvhw/tile.c` and hwtest's `nv10_tile.cc` test no overlap,
+  and no driver traced sets overlapping regions). PFB regions apply to
   BAR1, RMA VRAM accesses, scanout, the cursor and the overlay, not to
   PRAMIN.
 - PEXTDEV reads 0 at reset (13.5 MHz crystal, RAMCFG 0, PCI bus type). A
