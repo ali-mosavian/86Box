@@ -30,6 +30,7 @@
     FrameFullScreen *owner;
     NSButton        *button;
     NSWindow        *window;
+    BOOL             turningOn;
 }
 @end
 
@@ -42,15 +43,20 @@
         emit owner->entering();
 }
 
-/* Qt turns it off as the window's size limits change */
+/* Qt turns it off as the window's size limits change. It is turned on
+   once each time: in full screen it won't stay on, and turning it on
+   again as it went off looped until the stack ran out */
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context
 {
     (void) keyPath;
     (void) object;
     (void) change;
     (void) context;
-    if (!button.enabled)
-        button.enabled = YES;
+    if (turningOn || button.enabled)
+        return;
+    turningOn      = YES;
+    button.enabled = YES;
+    turningOn      = NO;
 }
 
 @end

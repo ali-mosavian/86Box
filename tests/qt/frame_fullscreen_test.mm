@@ -25,6 +25,25 @@
 
 #import <AppKit/AppKit.h>
 
+/* Holds the green button off whenever it is turned on, as macOS does in
+   full screen, where the button is the system's */
+@interface BBHoldsOff : NSObject
+@end
+
+@implementation BBHoldsOff
+
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context
+{
+    (void) keyPath;
+    (void) change;
+    (void) context;
+    NSButton *button = object;
+    if (button.enabled)
+        button.enabled = NO;
+}
+
+@end
+
 namespace {
 
 /* Held at one size, as a machine's window fitting its guest */
@@ -78,6 +97,29 @@ TEST(FrameFullScreen, KeepsTheGreenButtonOnAtAFixedSize)
     // The system's own full screen, as on any window
     EXPECT_EQ(green.target, systemTarget);
     EXPECT_TRUE(green.action == systemAction);
+}
+
+/* Qt turns the button off as a window enters full screen, where it won't
+   stay on: turning it back on each time it went off looped until the
+   stack ran out */
+TEST(FrameFullScreen, DoesntFightTheSystemForTheButton)
+{
+    QWindow window;
+    hold(window, { 640, 480 });
+    window.create();
+    NSButton *green = greenButton(window);
+    ASSERT_NE(green, nil);
+    FrameFullScreen frame;
+    frame.setWindow(&window);
+    BBHoldsOff *system = [[BBHoldsOff alloc] init];
+    [green addObserver:system forKeyPath:@"enabled" options:0 context:nullptr];
+    green.enabled = NO;
+    EXPECT_FALSE(green.enabled);
+    [green removeObserver:system forKeyPath:@"enabled"];
+    [system release];
+    // Out of full screen, it stays on again
+    hold(window, { 800, 600 });
+    EXPECT_TRUE(green.enabled);
 }
 
 TEST(FrameFullScreen, SaysAsTheSystemBeginsFullScreen)
