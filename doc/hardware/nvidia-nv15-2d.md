@@ -1005,7 +1005,11 @@ drivers write DX_DS and DY_DT as `(dst << 20) / src + 1` (XP 29.57's
 `bltSlowStoVBlt`, Win9x 30.82's DirectDraw, 3DMark2000's `00100001h`), so
 an unstretched blit steps a little over 1.0; under the centres each pixel
 lands in place, where the left edges took two columns and rows for the
-first pixel and moved the image right and down by one. For 2×
+first pixel and moved the image right and down by one. The NV.2D stretch
+vectors were recorded again for this rule: run under both rules, 194 of
+300 changed (47735 pixels), each pixel where a texel boundary lies in its
+left half and nowhere else; mirrored on both axes at the drivers' steps,
+none changes. For 2×
 horizontal and 1× vertical, write `00200000h` and `00100000h`. A negative
 step mirrors: the pixels run leftwards or upwards from POINT, so with
 `FFF00000h` and POINT at the right edge (exclusive) the image comes out
