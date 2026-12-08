@@ -53,75 +53,31 @@
    p. 3-110 / PDF 128), in force whenever the extended display path is
    on or CRTC_EXT_CNTL.VGA_MEM_PS_EN selects them for the VGA core
    (RRG: CRTC_EXT_CNTL, p. 3-65 / PDF 83). rage128_update_banking turns
-   the page numbers into the bank_r / bank_w byte offsets used here, so
-   a handler only picks the half, adds its bank and takes the svga
-   core's linear path -- the split-bank shape of vid_ati_mach64.c. The
-   GPU barrier orders the access against the gfx3d lane's pending work
-   on a host GPU. A store reports
-   all of VRAM written: the core's linear path still applies the chain
-   and plane modes, so the byte it stores is not known here. */
+   the page numbers into the window's byte offsets, and the shared
+   split-bank handlers (vid_ati_vga.c) add them and take the svga core's
+   linear path -- the split-bank shape of vid_ati_mach64.c. These hooks
+   order the access against the gfx3d lane's pending work on a host GPU
+   and report a store as all of VRAM written: the core's linear path
+   still applies the chain and plane modes, so the byte it stores is not
+   known here. */
 /* ------------------------------------------------------------------ */
-static uint8_t
-rage128_aper_read(uint32_t addr, void *priv)
+static void
+rage128_window_access(void *priv, uint32_t addr, unsigned size, int write)
 {
-    rage128_t *dev = (rage128_t *) priv;
-
-    addr = (addr & 0x7fff) + dev->bank_r[(addr >> 15) & 1];
-    rage128_vram_reads(dev, addr, 1);
-    return svga_read_linear(addr, &dev->svga);
-}
-
-static uint16_t
-rage128_aper_readw(uint32_t addr, void *priv)
-{
-    rage128_t *dev = (rage128_t *) priv;
-
-    addr = (addr & 0x7fff) + dev->bank_r[(addr >> 15) & 1];
-    rage128_vram_reads(dev, addr, 2);
-    return svga_readw_linear(addr, &dev->svga);
-}
-
-static uint32_t
-rage128_aper_readl(uint32_t addr, void *priv)
-{
-    rage128_t *dev = (rage128_t *) priv;
-
-    addr = (addr & 0x7fff) + dev->bank_r[(addr >> 15) & 1];
-    rage128_vram_reads(dev, addr, 4);
-    return svga_readl_linear(addr, &dev->svga);
+    (void) write;
+    rage128_vram_reads((rage128_t *) priv, addr, size);
 }
 
 static void
-rage128_aper_write(uint32_t addr, uint8_t val, void *priv)
+rage128_window_written(void *priv)
 {
-    rage128_t *dev = (rage128_t *) priv;
-
-    addr = (addr & 0x7fff) + dev->bank_w[(addr >> 15) & 1];
-    rage128_vram_reads(dev, addr, 1);
-    svga_write_linear(addr, val, &dev->svga);
-    rage128_vram_written_all(dev);
+    rage128_vram_written_all((rage128_t *) priv);
 }
 
-static void
-rage128_aper_writew(uint32_t addr, uint16_t val, void *priv)
+void
+rage128_vga_init(rage128_t *dev)
 {
-    rage128_t *dev = (rage128_t *) priv;
-
-    addr = (addr & 0x7fff) + dev->bank_w[(addr >> 15) & 1];
-    rage128_vram_reads(dev, addr, 2);
-    svga_writew_linear(addr, val, &dev->svga);
-    rage128_vram_written_all(dev);
-}
-
-static void
-rage128_aper_writel(uint32_t addr, uint32_t val, void *priv)
-{
-    rage128_t *dev = (rage128_t *) priv;
-
-    addr = (addr & 0x7fff) + dev->bank_w[(addr >> 15) & 1];
-    rage128_vram_reads(dev, addr, 4);
-    svga_writel_linear(addr, val, &dev->svga);
-    rage128_vram_written_all(dev);
+    ati_vga_window_init(&dev->vga_win, &dev->svga, rage128_window_access, rage128_window_written, dev);
 }
 
 /* B0000 / B8000 windows. The svga core resolves these through its
@@ -210,17 +166,17 @@ rage128_updatemapping(rage128_t *dev)
     switch (svga->gdcreg[6] & 0x0c) {
         case 0x0: /* 128k at A0000 */
             mem_mapping_set_handler(&svga->mapping,
-                                    rage128_aper_read, rage128_aper_readw, rage128_aper_readl,
-                                    rage128_aper_write, rage128_aper_writew, rage128_aper_writel);
-            mem_mapping_set_p(&svga->mapping, dev);
+                                    ati_vga_window_readb, ati_vga_window_readw, ati_vga_window_readl,
+                                    ati_vga_window_writeb, ati_vga_window_writew, ati_vga_window_writel);
+            mem_mapping_set_p(&svga->mapping, &dev->vga_win);
             mem_mapping_set_addr(&svga->mapping, 0xa0000, 0x20000);
             svga->banked_mask = 0xffff;
             break;
         case 0x4: /* 64k at A0000 */
             mem_mapping_set_handler(&svga->mapping,
-                                    rage128_aper_read, rage128_aper_readw, rage128_aper_readl,
-                                    rage128_aper_write, rage128_aper_writew, rage128_aper_writel);
-            mem_mapping_set_p(&svga->mapping, dev);
+                                    ati_vga_window_readb, ati_vga_window_readw, ati_vga_window_readl,
+                                    ati_vga_window_writeb, ati_vga_window_writew, ati_vga_window_writel);
+            mem_mapping_set_p(&svga->mapping, &dev->vga_win);
             mem_mapping_set_addr(&svga->mapping, 0xa0000, 0x10000);
             svga->banked_mask = 0xffff;
             break;

@@ -267,17 +267,16 @@ typedef struct rage128_t {
        core blink step (see rage128_vblank_start). */
     uint32_t vga_blink_acc;
     uint32_t vga_blink_step;
-    uint32_t bank_w[2]; /* VGA aperture banking: VRAM offsets of the
-                           A0000-A7FFF and A8000-AFFFF halves. With
-                           paging on they are the MEM_VGA_WP_SEL /
-                           MEM_VGA_RP_SEL page numbers times the page
-                           size, 8 KB, or 32 KB when
-                           CRTC_EXT_CNTL.VGA_ATI_LINEAR is set (the
-                           VBIOS VBE window handler programs pages
-                           for either size; RE:
-                           Rage128progl_zerostate.VBI @c000:45a6);
-                           with paging off, 0 and 0x8000. */
-    uint32_t bank_r[2];
+    ati_vga_window_t vga_win; /* VGA aperture banking (vid_ati_vga.c):
+                                 the offsets of the A0000-A7FFF and
+                                 A8000-AFFFF halves. With paging on they
+                                 are the MEM_VGA_WP_SEL / MEM_VGA_RP_SEL
+                                 page numbers times the page size, 8 KB,
+                                 or 32 KB when CRTC_EXT_CNTL.VGA_ATI_LINEAR
+                                 is set (the VBIOS VBE window handler
+                                 programs pages for either size; RE:
+                                 Rage128progl_zerostate.VBI @c000:45a6);
+                                 with paging off, 0 and 0x8000. */
     uint32_t dac_cntl; /* bits 23:0 (bit 7, the read-only
                           DAC_CMP_OUTPUT, kept clear); the DAC_MASK
                           field [31:24] lives in dac_mask_prog */
@@ -1489,6 +1488,7 @@ extern atomic_int rage128_harness_take_nomem;
 #endif
 
 /* Legacy VGA passthrough (vid_ati_rage128_vga.c). */
+extern void    rage128_vga_init(rage128_t *dev);
 extern uint8_t rage128_vga_in(uint16_t addr, void *priv);
 extern void    rage128_vga_out(uint16_t addr, uint8_t val, void *priv);
 

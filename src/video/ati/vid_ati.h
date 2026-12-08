@@ -598,8 +598,8 @@ void ati_regs_span(uint32_t mask, uint32_t *first, unsigned *size);
 uint32_t ati_regs_cpu_read(ati_regs_t *regs, ati_trace_path_t path, uint32_t addr, unsigned size);
 void     ati_regs_cpu_write(ati_regs_t *regs, ati_trace_path_t path, uint32_t addr, uint32_t val, unsigned size);
 
-/* vid_ati_vga.c: the VGA core's CRTC ports as the Rage 128 and the Radeon
-   decode them. */
+/* vid_ati_vga.c: the VGA core's CRTC ports and its paged window as the
+   Rage 128 and the Radeon decode them. */
 /* addr with 3Bx and 3Dx swapped while MISC selects the mono block. */
 uint16_t ati_vga_port(const struct svga_t *svga, uint16_t addr);
 /* The CRTC register CRTC index selects; past last none answers. */
@@ -610,6 +610,40 @@ void    ati_vga_crtc_write(struct svga_t *svga, uint8_t val, uint8_t last);
 typedef uint8_t (*ati_vga_in_t)(uint16_t addr, void *priv);
 typedef void (*ati_vga_out_t)(uint16_t addr, uint8_t val, void *priv);
 void ati_vga_decode(struct svga_t *svga, int on, ati_vga_in_t in, ati_vga_out_t out, void *priv);
+/* The core's fast write path, worked out again after the chip changes
+   packed_chain4 or fb_only, as the core does on its own register writes. */
+void ati_vga_fast_write(struct svga_t *svga);
+
+/* The A0000h window's two 32 KB halves, each paged on its own for writes
+   and reads by MEM_VGA_WP_SEL and MEM_VGA_RP_SEL: A0000h-A7FFFh by the
+   low field, A8000h-AFFFFh by the high one. The offsets are the core's
+   linear addresses; the chip's hooks run before an access, at its paged
+   address, and after a store. */
+typedef struct ati_vga_window_t {
+    struct svga_t *svga;
+    int            paged;     /* the selects are in force */
+    uint32_t       bank_w[2]; /* the halves' write offsets */
+    uint32_t       bank_r[2]; /* and read offsets */
+    void (*access)(void *priv, uint32_t addr, unsigned size, int write);
+    void (*written)(void *priv); /* or NULL */
+    void *priv;
+} ati_vga_window_t;
+
+void ati_vga_window_init(ati_vga_window_t *win, struct svga_t *svga,
+                         void (*access)(void *priv, uint32_t addr, unsigned size, int write),
+                         void (*written)(void *priv), void *priv);
+/* The selects to the halves' offsets: while paged, each select's low and
+   high fields, field wide, times unit; otherwise the window's own
+   halves, 0 and 8000h. */
+void ati_vga_window_page(ati_vga_window_t *win, int paged, uint32_t wp_sel, uint32_t rp_sel, uint32_t field,
+                         uint32_t unit);
+/* An access in the window through its half's page; priv is the window. */
+uint8_t  ati_vga_window_readb(uint32_t addr, void *priv);
+uint16_t ati_vga_window_readw(uint32_t addr, void *priv);
+uint32_t ati_vga_window_readl(uint32_t addr, void *priv);
+void     ati_vga_window_writeb(uint32_t addr, uint8_t val, void *priv);
+void     ati_vga_window_writew(uint32_t addr, uint16_t val, void *priv);
+void     ati_vga_window_writel(uint32_t addr, uint32_t val, void *priv);
 
 /* vid_ati_clock.c: clock generator parts the Rage 128 and the Radeon
    share. The test counter is PLL_TEST_CNTL's TEST_COUNT [31:24], a

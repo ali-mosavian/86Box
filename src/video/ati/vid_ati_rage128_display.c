@@ -547,31 +547,6 @@ rage128_conv_16to32(svga_t *svga, uint16_t color, uint8_t bpp)
     return (video_16to32[color] & 0xff000000) | makecol(r, g, b);
 }
 
-/* The svga core lets a CPU store to the VGA window go straight to VRAM,
-   skipping its byte-at-a-time planar write path, under an identity
-   graphics controller (bit mask FFh, no logical operation, no
-   set/reset) and packed addressing, either chain-4 in the packed layout
-   or the framebuffer-only addressing of an extended mode. With write
-   mode 0, no rotate and all four planes enabled, which is how a packed
-   mode is set up, both paths store the same bytes; the core's test does
-   not look at those three. The core works the test out again only when
-   the graphics controller or sequencer memory mode register is written.
-   The switch between VGA and extended mode changes the packed and
-   framebuffer-only inputs without such a write, so the test is worked
-   out again here, with the core's own expression, each time this file
-   changes either input (modeled; the same recompute the Mach64 and
-   Banshee models make on their own extended-mode switches). Without it,
-   extended mode keeps the byte path the VGA mode left, and a return to
-   a chain-4 VGA mode can keep packed stores where the planes
-   interleave. */
-static void
-rage128_update_fast_write(svga_t *svga)
-{
-    svga->fast = (svga->gdcreg[8] == 0xff && !(svga->gdcreg[3] & 0x18) && !svga->gdcreg[1])
-        && ((svga->chain4 && (svga->packed_chain4 || svga->force_old_addr)) || svga->fb_only)
-        && !(svga->adv_flags & FLAG_ADDR_BY8);
-}
-
 /* ------------------------------------------------------------------ */
 /* VGA aperture banking. MEM_VGA_WP_SEL and MEM_VGA_RP_SEL page the
    A0000 window. The guide enables them with CRTC_EXT_CNTL.VGA_MEM_PS_EN
@@ -607,17 +582,9 @@ rage128_update_banking(rage128_t *dev)
        scrambled although VRAM holds the right bytes (observed in the
        emulator). */
     svga->fb_only = !!(dev->crtc_gen_cntl & RAGE128_CRTC_EXT_DISP_EN);
-    rage128_update_fast_write(svga);
+    ati_vga_fast_write(svga);
 
-    if (paged) {
-        dev->bank_w[0] = (dev->mem_vga_wp_sel & 0x3ff) * unit;
-        dev->bank_w[1] = ((dev->mem_vga_wp_sel >> 16) & 0x3ff) * unit;
-        dev->bank_r[0] = (dev->mem_vga_rp_sel & 0x3ff) * unit;
-        dev->bank_r[1] = ((dev->mem_vga_rp_sel >> 16) & 0x3ff) * unit;
-    } else {
-        dev->bank_w[0] = dev->bank_r[0] = 0x0000;
-        dev->bank_w[1] = dev->bank_r[1] = 0x8000;
-    }
+    ati_vga_window_page(&dev->vga_win, paged, dev->mem_vga_wp_sel, dev->mem_vga_rp_sel, 0x3ff, unit);
 
     /* The A0000 window goes through the split-bank handlers
        (rage128_updatemapping); the legacy B-windows stay unbanked. */
@@ -1794,7 +1761,7 @@ rage128_recalctimings(svga_t *svga)
            that readback. */
         svga->bpp           = 8;
         svga->packed_chain4 = 0;
-        rage128_update_fast_write(svga);
+        ati_vga_fast_write(svga);
         svga->hoverride     = 0;
         svga->lut_map       = 0;
         svga->adv_flags |= FLAG_PANNING_ATI; /* per-line VGA pixel panning */
@@ -1839,7 +1806,7 @@ rage128_recalctimings(svga_t *svga)
     }
 
     ati_crtc_extended(svga);
-    rage128_update_fast_write(svga);
+    ati_vga_fast_write(svga);
 
     /* Geometry (RRG: CRTC, p. 3-61 / PDF 79). The displayed height comes
        from crtc_v_disp_active, not from the CRTC_V_DISP value that reads
@@ -2425,8 +2392,8 @@ rage128_display_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t m
             /* Page selects for the two 32 KB halves of the A0000 window
                (the sources are cited at RAGE128_MEM_VGA_WP_SEL in
                vid_ati_rage128_regs.h). rage128_update_banking turns
-               them into bank_w and bank_r, which the split-bank A0000
-               handlers add for each half. */
+               them into the window's offsets, which the split-bank
+               A0000 handlers add for each half (vid_ati_vga.c). */
             MERGE(dev->mem_vga_wp_sel);
             dev->mem_vga_wp_sel &= 0x03ff03ff;
             rage128_update_banking(dev);

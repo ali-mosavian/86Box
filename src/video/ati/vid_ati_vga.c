@@ -15,7 +15,13 @@
  *          other change redoes the timings. Each chip adds its own
  *          registers around these.
  *
- *          Ported from the Rage 128's VGA ports (skiretic).
+ *          The paged A0000h window both chips have: MEM_VGA_WP_SEL and
+ *          MEM_VGA_RP_SEL page its two 32 KB halves for writes and for
+ *          reads (Rage 128 RRG: MEM_VGA_WP_SEL, p. 3-110; M6 RRG
+ *          p. 2-336), the split-bank shape of vid_ati_mach64.c. The chip
+ *          says when the pages are in force and what a page is.
+ *
+ *          Ported from the Rage 128's VGA ports and window (skiretic).
  *
  * Authors: skiretic
  *          Ali Mosavian
@@ -91,4 +97,127 @@ ati_vga_decode(svga_t *svga, int on, ati_vga_in_t in, ati_vga_out_t out, void *p
     if (!(svga->miscout & 0x01))
         io_sethandler(0x03a0, 0x0020, in, NULL, NULL, out, NULL, NULL, priv);
     io_sethandler(0x03c0, 0x0020, in, NULL, NULL, out, NULL, NULL, priv);
+}
+
+/* The svga core lets a CPU store to the VGA window go straight to VRAM,
+   skipping its byte-at-a-time planar write path, under an identity
+   graphics controller (bit mask FFh, no logical operation, no
+   set/reset) and packed addressing, either chain-4 in the packed layout
+   or the framebuffer-only addressing of an extended mode. With write
+   mode 0, no rotate and all four planes enabled, which is how a packed
+   mode is set up, both paths store the same bytes; the core's test does
+   not look at those three. The core works the test out again only when
+   the graphics controller or sequencer memory mode register is written,
+   so a chip that changes the packed or framebuffer-only input works it
+   out again with the core's own expression (the same recompute the
+   Mach64 and Banshee models make on their own extended-mode switches).
+   Without it a mode switch keeps the byte path the last mode left, or
+   packed stores where the planes interleave. */
+void
+ati_vga_fast_write(svga_t *svga)
+{
+    svga->fast = (svga->gdcreg[8] == 0xff && !(svga->gdcreg[3] & 0x18) && !svga->gdcreg[1])
+        && ((svga->chain4 && (svga->packed_chain4 || svga->force_old_addr)) || svga->fb_only)
+        && !(svga->adv_flags & FLAG_ADDR_BY8);
+}
+
+void
+ati_vga_window_init(ati_vga_window_t *win, svga_t *svga,
+                    void (*access)(void *priv, uint32_t addr, unsigned size, int write),
+                    void (*written)(void *priv), void *priv)
+{
+    win->svga    = svga;
+    win->access  = access;
+    win->written = written;
+    win->priv    = priv;
+    ati_vga_window_page(win, 0, 0, 0, 0, 0);
+}
+
+void
+ati_vga_window_page(ati_vga_window_t *win, int paged, uint32_t wp_sel, uint32_t rp_sel, uint32_t field,
+                    uint32_t unit)
+{
+    win->paged = paged;
+    for (int half = 0; half < 2; half++) {
+        if (paged) {
+            win->bank_w[half] = ((wp_sel >> (half * 16)) & field) * unit;
+            win->bank_r[half] = ((rp_sel >> (half * 16)) & field) * unit;
+        } else
+            win->bank_w[half] = win->bank_r[half] = (uint32_t) half * 0x8000;
+    }
+}
+
+/* An address in the window, in its half's page. */
+static uint32_t
+window_addr(const uint32_t *bank, uint32_t addr)
+{
+    return (addr & 0x7fff) + bank[(addr >> 15) & 1];
+}
+
+/* The access goes to the svga core's linear path at the paged address,
+   where the core still applies the chain and plane modes. */
+uint8_t
+ati_vga_window_readb(uint32_t addr, void *priv)
+{
+    const ati_vga_window_t *win = (ati_vga_window_t *) priv;
+
+    addr = window_addr(win->bank_r, addr);
+    win->access(win->priv, addr, 1, 0);
+    return svga_read_linear(addr, win->svga);
+}
+
+uint16_t
+ati_vga_window_readw(uint32_t addr, void *priv)
+{
+    const ati_vga_window_t *win = (ati_vga_window_t *) priv;
+
+    addr = window_addr(win->bank_r, addr);
+    win->access(win->priv, addr, 2, 0);
+    return svga_readw_linear(addr, win->svga);
+}
+
+uint32_t
+ati_vga_window_readl(uint32_t addr, void *priv)
+{
+    const ati_vga_window_t *win = (ati_vga_window_t *) priv;
+
+    addr = window_addr(win->bank_r, addr);
+    win->access(win->priv, addr, 4, 0);
+    return svga_readl_linear(addr, win->svga);
+}
+
+void
+ati_vga_window_writeb(uint32_t addr, uint8_t val, void *priv)
+{
+    const ati_vga_window_t *win = (ati_vga_window_t *) priv;
+
+    addr = window_addr(win->bank_w, addr);
+    win->access(win->priv, addr, 1, 1);
+    svga_write_linear(addr, val, win->svga);
+    if (win->written)
+        win->written(win->priv);
+}
+
+void
+ati_vga_window_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    const ati_vga_window_t *win = (ati_vga_window_t *) priv;
+
+    addr = window_addr(win->bank_w, addr);
+    win->access(win->priv, addr, 2, 1);
+    svga_writew_linear(addr, val, win->svga);
+    if (win->written)
+        win->written(win->priv);
+}
+
+void
+ati_vga_window_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    const ati_vga_window_t *win = (ati_vga_window_t *) priv;
+
+    addr = window_addr(win->bank_w, addr);
+    win->access(win->priv, addr, 4, 1);
+    svga_writel_linear(addr, val, win->svga);
+    if (win->written)
+        win->written(win->priv);
 }

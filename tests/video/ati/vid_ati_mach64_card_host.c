@@ -364,6 +364,12 @@ svga_readl_linear(uint32_t addr, void *priv)
 }
 
 void
+svga_write_linear(uint32_t addr, uint8_t val, void *priv)
+{
+    window_write(addr, val, priv, 1);
+}
+
+void
 svga_writeb_linear(uint32_t addr, uint8_t val, void *priv)
 {
     window_write(addr, val, priv, 1);

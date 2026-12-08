@@ -1,6 +1,7 @@
 /* The ATI VGA core ports (vid_ati_vga.c): the mono and colour port
    swap, CRTC registers past the last, the protect bit, what a CRTC
-   change redoes, and the legacy decode. */
+   change redoes, and the legacy decode; the fast write test and the
+   paged A0000h window. */
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -66,6 +67,74 @@ svga_recalctimings(svga_t *svga)
 {
     (void) svga;
     recalcs++;
+}
+
+/* The core's linear path: the last access, and the bytes it reaches. */
+static uint8_t  vram[0x100000];
+static uint32_t last_addr;
+static unsigned last_size;
+
+static uint32_t
+vram_get(uint32_t addr, unsigned size)
+{
+    uint32_t v = 0;
+
+    last_addr = addr;
+    last_size = size;
+    for (unsigned i = 0; i < size; i++)
+        v |= (uint32_t) vram[(addr + i) % sizeof(vram)] << (i * 8);
+    return v;
+}
+
+static void
+vram_put(uint32_t addr, uint32_t val, unsigned size)
+{
+    last_addr = addr;
+    last_size = size;
+    for (unsigned i = 0; i < size; i++)
+        vram[(addr + i) % sizeof(vram)] = (uint8_t) (val >> (i * 8));
+}
+
+uint8_t
+svga_read_linear(uint32_t addr, void *priv)
+{
+    (void) priv;
+    return (uint8_t) vram_get(addr, 1);
+}
+
+uint16_t
+svga_readw_linear(uint32_t addr, void *priv)
+{
+    (void) priv;
+    return (uint16_t) vram_get(addr, 2);
+}
+
+uint32_t
+svga_readl_linear(uint32_t addr, void *priv)
+{
+    (void) priv;
+    return vram_get(addr, 4);
+}
+
+void
+svga_write_linear(uint32_t addr, uint8_t val, void *priv)
+{
+    (void) priv;
+    vram_put(addr, val, 1);
+}
+
+void
+svga_writew_linear(uint32_t addr, uint16_t val, void *priv)
+{
+    (void) priv;
+    vram_put(addr, val, 2);
+}
+
+void
+svga_writel_linear(uint32_t addr, uint32_t val, void *priv)
+{
+    (void) priv;
+    vram_put(addr, val, 4);
 }
 
 static svga_t    svga;
@@ -157,12 +226,108 @@ decode_tests(void)
     CHECK(!handlers[0x3a0] && !handlers[0x3b4] && !handlers[0x3c0] && !handlers[0x3df]);
 }
 
+/* The fast write test, as the core works it out: an identity graphics
+   controller and packed addressing, chain 4 packed or framebuffer only. */
+static void
+fast_write_tests(void)
+{
+    fresh();
+    svga.gdcreg[8] = 0xff;
+    svga.chain4    = 0x08;
+    ati_vga_fast_write(&svga);
+    CHECK(!svga.fast);
+    svga.packed_chain4 = 1;
+    ati_vga_fast_write(&svga);
+    CHECK(svga.fast);
+    svga.gdcreg[3] = 0x08;
+    ati_vga_fast_write(&svga);
+    CHECK(!svga.fast);
+    svga.gdcreg[3] = 0;
+    svga.chain4    = 0;
+    ati_vga_fast_write(&svga);
+    CHECK(!svga.fast);
+    svga.fb_only = 1;
+    ati_vga_fast_write(&svga);
+    CHECK(svga.fast);
+}
+
+/* The chip's hooks: what each saw. */
+static uint32_t hook_addr;
+static unsigned hook_size;
+static int      hook_write;
+static unsigned hook_calls;
+static unsigned stores;
+static unsigned hook_order; /* the core's access was made after the hook */
+
+static void
+window_access(void *priv, uint32_t addr, unsigned size, int write)
+{
+    (void) priv;
+    hook_addr  = addr;
+    hook_size  = size;
+    hook_write = write;
+    hook_calls++;
+    last_addr = 0xffffffff;
+}
+
+static void
+window_written(void *priv)
+{
+    (void) priv;
+    hook_order = last_addr != 0xffffffff;
+    stores++;
+}
+
+/* The window's halves: unpaged, their own 0 and 8000h; paged, each
+   select's field times the unit, writes and reads apart. Each access
+   reaches the core at its paged address after the access hook, and each
+   store calls the written hook after it, when the chip has one. */
+static void
+window_tests(void)
+{
+    ati_vga_window_t win;
+
+    fresh();
+    memset(vram, 0, sizeof(vram));
+    ati_vga_window_init(&win, &svga, window_access, window_written, &win);
+    CHECK(!win.paged && !win.bank_w[0] && win.bank_w[1] == 0x8000 && !win.bank_r[0] && win.bank_r[1] == 0x8000);
+    ati_vga_window_writeb(0xa8010, 0x5a, &win);
+    CHECK(vram[0x8010] == 0x5a && hook_addr == 0x8010 && hook_size == 1 && hook_write && stores == 1);
+    CHECK(hook_order);
+
+    ati_vga_window_page(&win, 1, 0x04050302, 0x00090008, 0x3ff, 0x2000);
+    CHECK(win.paged && win.bank_w[0] == 0x302 * 0x2000 && win.bank_w[1] == 0x5 * 0x2000);
+    CHECK(win.bank_r[0] == 0x8 * 0x2000 && win.bank_r[1] == 0x9 * 0x2000);
+    ati_vga_window_writel(0xa0010, 0x12345678, &win);
+    CHECK(last_addr == 0x302 * 0x2000 + 0x10 && last_size == 4 && hook_size == 4 && hook_write && stores == 2);
+    ati_vga_window_writew(0xa8020, 0x9abc, &win);
+    CHECK(last_addr == 0x5 * 0x2000 + 0x20 && last_size == 2 && stores == 3);
+    vram[0x8 * 0x2000 + 0x30] = 0x11;
+    vram[0x9 * 0x2000 + 0x40] = 0x22;
+    vram[0x9 * 0x2000 + 0x41] = 0x33;
+    CHECK(ati_vga_window_readb(0xa0030, &win) == 0x11 && hook_addr == 0x8 * 0x2000 + 0x30 && !hook_write);
+    CHECK(ati_vga_window_readw(0xa8040, &win) == 0x3322 && hook_size == 2);
+    CHECK(ati_vga_window_readl(0xa8040, &win) == 0x3322 && hook_size == 4 && stores == 3);
+
+    /* A 128 KB window's B0000h segment takes the halves again. */
+    ati_vga_window_writeb(0xb8001, 0x66, &win);
+    CHECK(last_addr == 0x5 * 0x2000 + 1);
+
+    /* Paging off, and no written hook. */
+    ati_vga_window_page(&win, 0, 0x04050302, 0x00090008, 0x3ff, 0x2000);
+    win.written = NULL;
+    ati_vga_window_writeb(0xa0003, 0x77, &win);
+    CHECK(!win.paged && vram[3] == 0x77 && hook_calls == 8 && stores == 4);
+}
+
 int
 main(void)
 {
     port_tests();
     crtc_tests();
     decode_tests();
-    printf("ATI VGA ports: %u failures\n", failures);
+    fast_write_tests();
+    window_tests();
+    printf("ATI VGA ports and window: %u failures\n", failures);
     return failures != 0;
 }

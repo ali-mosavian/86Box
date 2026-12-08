@@ -2375,6 +2375,7 @@ rage128_chip_init(const device_t *info, const rage128_chip_cfg_t *cfg)
               rage128_recalctimings,
               rage128_vga_in, rage128_vga_out,
               rage128_hwcursor_draw, rage128_overlay_draw);
+    rage128_vga_init(dev);
     svga->vsync_callback = rage128_vsync_callback;
     svga->vblank_start   = rage128_vblank_start;
     svga->conv_16to32    = rage128_conv_16to32; /* 15/16 bpp scanout through the gamma table */
