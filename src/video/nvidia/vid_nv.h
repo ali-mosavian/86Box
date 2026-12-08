@@ -649,10 +649,19 @@ typedef struct {
     nv10_celsius_draw_t draw;
 } nv10_celsius_t;
 
+/* vid_nv_celsius.c: a Celsius register write PGRAPH took while it held no channel. */
+typedef struct {
+    uint32_t addr, pipe_address, value;
+} nv10_celsius_write_t;
+
+#define NV10_CELSIUS_PENDING 1024 /* a channel's context load writes about 780 (NVIDIA's 5.32 and 71.89) */
+
 /* vid_nv_celsius.c */
 typedef struct {
-    nv10_celsius_t channel[32];
-    uint32_t       pipe_address;
+    nv10_celsius_t       channel[32];
+    uint32_t             pipe_address;
+    unsigned             pending; /* the writes below, the state of the channel PGRAPH holds next */
+    nv10_celsius_write_t pending_write[NV10_CELSIUS_PENDING];
 } nv10_celsius_state_t;
 
 typedef struct {
@@ -1268,6 +1277,7 @@ const nv_class_t                *nv_pgraph_class(const nv_t *d, unsigned id);
 uint32_t                         nv_pgraph_vertex_valid(const nv_t *d);
 void                             nv_pgraph_set_vertex_valid(nv_t *d, uint32_t clear, uint32_t set);
 unsigned                         nv_pgraph_channel(const nv_t *d);
+int                              nv_pgraph_loaded(const nv_t *d);
 void                             nv_pgraph_interrupt(nv_t *d, uint32_t intr);
 void                             nv_pgraph_init(nv_t *d);
 int                              nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data);
@@ -1433,6 +1443,7 @@ int                     nv10_celsius_translate(const nv10_celsius_raster_t *rast
                                                unsigned depth_bits, unsigned units, nv10_celsius_draw_t *draw);
 uint32_t                nv10_celsius_register_read(nv_t *d, uint32_t addr, int completes);
 void                    nv10_celsius_register_write(nv_t *d, uint32_t addr, uint32_t value);
+void                    nv10_celsius_claim(nv_t *d, unsigned channel);
 extern const nv_class_t nv10_celsius_class;
 extern const nv_class_t nv15_celsius_class;
 

@@ -218,13 +218,15 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
     graph->trap_addr = nv4_graph_trap_address(d, channel, entry);
     graph->trap_data = data;
     const unsigned subchannel = (entry >> 13) & 7;
-    if (!(graph->ctx_control & 0x10000) || ((graph->ctx_user >> 24) & d->channel_mask) != channel) {
+    if (!nv_pgraph_loaded(d) || nv_pgraph_channel(d) != channel) {
         graph->intr |= NV4_PGRAPH_CONTEXT_SWITCH;
         graph->access = 0;
         if (d->trace)
             pclog("NV4 PGRAPH CONTEXT SWITCH addr=%08x data=%08x\n", graph->trap_addr, data);
         return 0;
     }
+    if (d->chip->celsius)
+        nv10_celsius_claim(d, channel);
 
     const unsigned method = entry & 0x1ffc;
     const int complete_notify = (graph->notify & NV4_NOTIFY_ARMED) && method && method != NV3_GRAPH_NOTIFY &&
@@ -765,6 +767,14 @@ unsigned
 nv_pgraph_channel(const nv_t *d)
 {
     return (d->graph.ctx_user >> 24) & d->channel_mask;
+}
+
+/* CTX_CONTROL bit 16: PGRAPH holds CTX_USER's channel (nouveau's nv10_gr_channel). It is clear while the resource
+   manager saves and loads a context. */
+int
+nv_pgraph_loaded(const nv_t *d)
+{
+    return (d->graph.ctx_control >> 16) & 1;
 }
 
 /* Raises PGRAPH interrupts `intr`. */

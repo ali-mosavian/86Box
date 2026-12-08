@@ -1334,14 +1334,24 @@ where no NV15 measurement exists:
   other offset, including `DEBUG_0`–`DEBUG_4`, `STATE3D`, the bundle words
   `MMIO 400E70h`–`400E7Ch` and `400E88h`–`400EA8h`, and
   `MMIO 400F00h`–`400F48h`, reads 0 and ignores writes.
-- The model keeps Celsius state per channel (indexed by `CTX_USER[28:24]`)
-  instead of in one set of registers. NVIDIA's resource manager restores a
-  channel while `CTX_USER` names channel 31, so its MMIO restore of
-  Celsius words reaches channel 31's copy, and the channel it switches to
-  runs with the state its own methods left. That matches hardware for
-  drivers that resend their state by methods, as NVIDIA's do (for example
-  `0394h`/`0398h` depth range), but a new channel does not get the seed
-  `400E88h = 08000000h`, `400E9Ch = 4B7FFFFFh`. `DEBUG_1`, `DEBUG_3` and
+- The model keeps Celsius state per channel instead of in one set of
+  registers. Methods reach their own channel's copy; Celsius register and
+  PIPE accesses with `CTX_CONTROL` bit 16 set reach `CTX_USER[28:24]`'s.
+  Writes with bit 16 clear wait (up to 1024, then they go to `CTX_USER`'s
+  copy) and go, in order, to the channel PGRAPH holds next: at its first
+  method or the first Celsius register access with bit 16 set. Hardware's
+  one set behaves so for NVIDIA's resource manager, which loads a channel
+  with bit 16 clear and `CTX_USER` still the last value, 0 for a fresh
+  channel, then writes `CTX_CONTROL = 10010100h` and the channel into
+  `CTX_USER` (`nvHalGrLoadHW` in `nvHalGrLoadChannelContext_NV10`; traced
+  on Windows 98 5.32 and XP 71.89, about 780 Celsius writes a load;
+  nouveau's `nv10_gr_load_context` keeps the order). A fresh channel's
+  load carries the GL fog plane (0, 0, 1, 0) and blend 0, logic op off.
+  The load reads no Celsius register, and the save runs while the channel
+  is held, so reads with bit 16 clear reach `CTX_USER`'s copy. Windows 98
+  71.84 loads with the channel already held. A new channel does not get
+  the seed `400E88h = 08000000h`, `400E9Ch = 4B7FFFFFh`, which the model
+  does not keep. `DEBUG_1`, `DEBUG_3` and
   `DEBUG_4` reads only feed single-bit read-modify-writes in NVIDIA's
   drivers, and they never access `STATE3D`, so reading 0 there does not
   change what they do.
@@ -1400,8 +1410,8 @@ where no NV15 measurement exists:
   TNT2 writes the object's word to PRAMIN before it raises the error; the TNT
   and the NV10 family do not. A swizzled `52h` sets bit 14 also where the class
   takes no swizzled surface, which counts as a wrong class.
-- Celsius bundle and PIPE registers address a separate copy of Celsius state per
-  channel, selected by `CTX_USER[28:24]`. PIPE covers the vertex buffers
+- Celsius bundle and PIPE registers address the channel's copy of Celsius
+  state described above. PIPE covers the vertex buffers
   (`0000h`–`004Fh`), `653Ch`, light positions `6640h`–`66BFh`, half vectors from
   `6830h`, `6C10h`, local ranges `7030h`–`70A0h`, eye position `6740h`, fog
   plane `6780h`, viewport `6790h` and `6A80h`–`6A88h`; other PIPE words read 0.

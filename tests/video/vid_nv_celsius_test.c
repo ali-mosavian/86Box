@@ -97,7 +97,8 @@ nv_dma_texture(nv_t *d, unsigned unit, uint32_t instance, uint32_t offset, uint3
         return NULL;
     return nv_gfx3d_texture_staged(d, unit, bytes, id);
 }
-STUB(unsigned, nv_pgraph_channel, (const nv_t *d), 0)
+STUB(unsigned, nv_pgraph_channel, (const nv_t *d), (d->graph.ctx_user >> 24) & 31)
+STUB(int, nv_pgraph_loaded, (const nv_t *d), (d->graph.ctx_control >> 16) & 1)
 STUB(uint32_t *, nv_pgraph_object, (nv_t * d, unsigned s), object)
 STUB(uint32_t, nv_pgraph_valid, (const nv_t *d), 0xc)
 STUB(uint32_t, nv_ramin_readl, (nv_t * d, uint32_t o), 0)
@@ -432,10 +433,48 @@ test_translate_once(void)
         cls->method(d, cls, 0, 0, 0xc24, float_word(1.0f));
     CHECK(drawn.alpha_ref == 0x60, "ALPHA_REF translates again: %02x", drawn.alpha_ref);
     d->graph.celsius.channel[0].raster.alpha_ref = 0x70;
+    d->graph.ctx_control = 0x10010100; /* PGRAPH holds channel 0 */
     nv10_celsius_register_write(d, 0xe84, 0);
     for (unsigned v = 0; v < 3; v++)
         cls->method(d, cls, 0, 0, 0xc24, float_word(1.0f));
     CHECK(drawn.alpha_ref == 0x70, "a PGRAPH register write translates again: %02x", drawn.alpha_ref);
+    free(d);
+}
+
+/* NVIDIA's resource manager loads a channel's Celsius registers and PIPE with CTX_CONTROL holding no channel, and
+   writes CTX_CONTROL and CTX_USER after (nvHalGrLoadChannelContext_NV10; nouveau's nv10_gr_load_context the same).
+   A fresh channel's load runs with CTX_USER 0. PGRAPH has one set of those registers, so the load is the state of the
+   channel it then holds: not channel 0's, and nothing of what the channel's slot held before stays. */
+static void
+test_context_load(void)
+{
+    nv_t *d = calloc(1, sizeof(nv_t));
+    static const nv_chip_t chip = { .celsius_blend_mask = 0xffffffff };
+    nv10_celsius_t *zero = &d->graph.celsius.channel[0], *one = &d->graph.celsius.channel[1];
+    d->chip = &chip;
+    one->raster.blend = (1u << 16) | (6u << 12); /* the logic op XOR a freed channel left */
+    d->graph.ctx_control = 0x10000000;
+    nv10_celsius_register_write(d, NV10_PGRAPH_PIPE_ADDRESS, NV10_PIPE_FOG_PLANE);
+    for (unsigned i = 0; i < 4; i++)
+        nv10_celsius_register_write(d, NV10_PGRAPH_PIPE_DATA, float_word(i == 2 ? 1.0f : 0.0f));
+    nv10_celsius_register_write(d, NV10_PGRAPH_BLEND, 0);
+    d->graph.ctx_control = 0x10010100;
+    d->graph.ctx_user = 1u << 24;
+    nv10_celsius_register_write(d, NV10_PGRAPH_PIPE_ADDRESS, NV10_PIPE_FOG_PLANE + 8);
+    CHECK(nv10_celsius_register_read(d, NV10_PGRAPH_PIPE_DATA, 1) == float_word(1.0f) &&
+              !nv10_celsius_register_read(d, NV10_PGRAPH_BLEND, 1),
+          "channel 1 reads its load back: fog plane z %08x, blend %08x", one->raster.fog_plane[2], one->raster.blend);
+    CHECK(!zero->raster.fog_plane[2] && !zero->raster.blend, "channel 0 kept its own state");
+
+    /* the next load, and PGRAPH runs one of channel 2's methods before the registers are reached */
+    d->graph.ctx_control = 0x10000000;
+    d->graph.ctx_user = 0;
+    nv10_celsius_register_write(d, NV10_PGRAPH_BLEND_COLOR, 0x12345678);
+    d->graph.ctx_control = 0x10010100;
+    d->graph.ctx_user = 2u << 24;
+    nv10_celsius_claim(d, 2);
+    CHECK(d->graph.celsius.channel[2].raster.blend_color == 0x12345678 && !zero->raster.blend_color,
+          "channel 2's method found its load: %08x", d->graph.celsius.channel[2].raster.blend_color);
     free(d);
 }
 
@@ -533,6 +572,7 @@ main(void)
     test_levels();
     test_dxt();
     test_translate_once();
+    test_context_load();
     if (failures)
         fprintf(stderr, "%d failures\n", failures);
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;

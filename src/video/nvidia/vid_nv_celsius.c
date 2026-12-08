@@ -1209,24 +1209,16 @@ nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
     }
 }
 
-static nv10_celsius_t *
-nv10_celsius_current(nv_t *d)
-{
-    return &d->graph.celsius.channel[nv_pgraph_channel(d)];
-}
-
 static uint32_t *
-nv10_celsius_texture_register(nv_t *d, uint32_t addr, uint32_t *mask)
+nv10_celsius_texture_register(nv10_celsius_t *celsius, uint32_t addr, uint32_t *mask)
 {
-    nv10_celsius_texture_t *texture = &nv10_celsius_current(d)->raster.texture[(addr >> 2) & 1];
+    nv10_celsius_texture_t *texture = &celsius->raster.texture[(addr >> 2) & 1];
     return nv10_celsius_texture_word(texture, (addr - NV10_PGRAPH_TEX_OFFSET) >> 3, mask);
 }
 
 static uint32_t *
-nv10_celsius_pipe_word(nv_t *d)
+nv10_celsius_pipe_word(nv10_celsius_t *celsius, unsigned address)
 {
-    nv10_celsius_t *celsius = nv10_celsius_current(d);
-    const unsigned address = d->graph.celsius.pipe_address;
     if (address < NV10_PIPE_VTXBUF_END) {
         const unsigned attribute = address >> 3;
         return address & 4 ? &celsius->vertex_format[attribute] : &celsius->vertex_offset[attribute];
@@ -1270,65 +1262,33 @@ nv10_celsius_pipe_word(nv_t *d)
 }
 
 static uint32_t *
-nv10_celsius_clip_word(nv_t *d, uint32_t addr, uint32_t *mask)
+nv10_celsius_clip_word(nv10_celsius_t *celsius, uint32_t addr, uint32_t *mask)
 {
     // Celsius 0200h/0204h keep the target clip here: X and Y minimum, then maximum.
     const unsigned field = (addr - NV10_PGRAPH_TARGET_CLIP) >> 2;
     *mask = field < 2 ? 0xffff : 0x3ffff;
-    return (uint32_t *) &nv10_celsius_current(d)->target_clip[field];
+    return (uint32_t *) &celsius->target_clip[field];
 }
 
-/* PGRAPH registers that hold Celsius state: the target clip, the texture,
-   combiner and blend words, the DMA objects and the pipe window.
-   `completes` is set when the access reads the register's last byte. */
-uint32_t
-nv10_celsius_register_read(nv_t *d, uint32_t addr, int completes)
+/* A Celsius register write into a channel's state; PIPE_DATA writes the PIPE word at `pipe_address`. */
+static void
+nv10_celsius_store(nv_t *d, nv10_celsius_t *celsius, const nv10_celsius_write_t *write)
 {
+    const uint32_t addr = write->addr, value = write->value;
     uint32_t mask;
-    if (addr >= NV10_PGRAPH_TARGET_CLIP && addr < NV10_PGRAPH_TARGET_CLIP_END)
-        return *nv10_celsius_clip_word(d, addr, &mask);
-    if (addr >= NV10_PGRAPH_TEX_OFFSET && addr < NV10_PGRAPH_TEX_END)
-        return *nv10_celsius_texture_register(d, addr, &mask);
-    if (addr >= NV10_PGRAPH_COMBINER0_IN_ALPHA && addr < NV10_PGRAPH_COMBINER_END)
-        return *nv10_celsius_combiner_word(&nv10_celsius_current(d)->raster.combiner,
-                                           (addr - NV10_PGRAPH_COMBINER0_IN_ALPHA) >> 2, &mask);
-    switch (addr) {
-        case NV10_PGRAPH_BLEND: return nv10_celsius_current(d)->raster.blend;
-        case NV10_PGRAPH_BLEND_COLOR: return nv10_celsius_current(d)->raster.blend_color;
-        case NV10_PGRAPH_CELSIUS_DMA: {
-            const nv10_celsius_t *state = nv10_celsius_current(d);
-            return state->vertex_dma | ((uint32_t) state->state_dma << 16);
-        }
-        case NV10_PGRAPH_PIPE_ADDRESS: return d->graph.celsius.pipe_address;
-        case NV10_PGRAPH_PIPE_DATA: {
-            const uint32_t *word = nv10_celsius_pipe_word(d);
-            const uint32_t value = word ? *word : 0;
-            if (completes)
-                d->graph.celsius.pipe_address += 4;
-            return value;
-        }
-        default: return 0;
-    }
-}
-
-void
-nv10_celsius_register_write(nv_t *d, uint32_t addr, uint32_t value)
-{
-    nv10_celsius_state_t *celsius = &d->graph.celsius;
-    uint32_t mask;
-    nv10_celsius_current(d)->draw.current = 0;
+    celsius->draw.current = 0;
     if (addr >= NV10_PGRAPH_TARGET_CLIP && addr < NV10_PGRAPH_TARGET_CLIP_END) {
-        uint32_t *word = nv10_celsius_clip_word(d, addr, &mask);
+        uint32_t *word = nv10_celsius_clip_word(celsius, addr, &mask);
         *word = value & mask;
         return;
     }
     if (addr >= NV10_PGRAPH_TEX_OFFSET && addr < NV10_PGRAPH_TEX_END) {
-        uint32_t *reg = nv10_celsius_texture_register(d, addr, &mask);
+        uint32_t *reg = nv10_celsius_texture_register(celsius, addr, &mask);
         *reg = value & mask;
         return;
     }
     if (addr >= NV10_PGRAPH_COMBINER0_IN_ALPHA && addr < NV10_PGRAPH_COMBINER_END) {
-        nv10_combiner_t *combiner = &nv10_celsius_current(d)->raster.combiner;
+        nv10_combiner_t *combiner = &celsius->raster.combiner;
         uint32_t *reg = nv10_celsius_combiner_word(combiner, (addr - NV10_PGRAPH_COMBINER0_IN_ALPHA) >> 2, &mask);
         *reg = value & mask;
         if (*reg)
@@ -1337,31 +1297,100 @@ nv10_celsius_register_write(nv_t *d, uint32_t addr, uint32_t value)
     }
     switch (addr) {
         case NV10_PGRAPH_BLEND:
-            nv10_celsius_current(d)->raster.blend = value & d->chip->celsius_blend_mask;
+            celsius->raster.blend = value & d->chip->celsius_blend_mask;
             return;
         case NV10_PGRAPH_BLEND_COLOR:
-            nv10_celsius_current(d)->raster.blend_color = value;
+            celsius->raster.blend_color = value;
             return;
-        case NV10_PGRAPH_CELSIUS_DMA: {
-            nv10_celsius_t *state = nv10_celsius_current(d);
-            state->vertex_dma = value & 0xffff;
-            state->state_dma = value >> 16;
-            return;
-        }
-        case NV10_PGRAPH_PIPE_ADDRESS:
-            celsius->pipe_address = value & ~3u;
+        case NV10_PGRAPH_CELSIUS_DMA:
+            celsius->vertex_dma = value & 0xffff;
+            celsius->state_dma = value >> 16;
             return;
         case NV10_PGRAPH_PIPE_DATA: {
-            uint32_t *word = nv10_celsius_pipe_word(d);
+            uint32_t *word = nv10_celsius_pipe_word(celsius, write->pipe_address);
             if (word)
                 *word = value;
-            if (celsius->pipe_address < NV10_PIPE_VTXBUF_END && (celsius->pipe_address & 4))
-                nv10_celsius_vertex_layout(nv10_celsius_current(d));
-            celsius->pipe_address += 4;
+            if (write->pipe_address < NV10_PIPE_VTXBUF_END && (write->pipe_address & 4))
+                nv10_celsius_vertex_layout(celsius);
             return;
         }
         default: return;
     }
+}
+
+/* PGRAPH has one set of Celsius registers and one PIPE; the model keeps them per channel. NVIDIA's resource manager
+   loads a channel's with CTX_CONTROL holding no channel and CTX_USER still another's, 0 for a fresh channel, and then
+   writes CTX_CONTROL and CTX_USER (nvHalGrLoadChannelContext_NV10 after nvHalGrLoadHW; nouveau's
+   nv10_gr_load_context in the same order). Those writes wait here and go, in order, to the channel PGRAPH holds next:
+   when it runs one of its methods, or the registers are reached with CTX_CONTROL holding it. */
+void
+nv10_celsius_claim(nv_t *d, unsigned channel)
+{
+    nv10_celsius_state_t *state = &d->graph.celsius;
+    for (unsigned i = 0; i < state->pending; i++)
+        nv10_celsius_store(d, &state->channel[channel], &state->pending_write[i]);
+    state->pending = 0;
+}
+
+/* The Celsius state the registers reach: CTX_USER's channel's. */
+static nv10_celsius_t *
+nv10_celsius_current(nv_t *d)
+{
+    const unsigned channel = nv_pgraph_channel(d);
+    if (nv_pgraph_loaded(d))
+        nv10_celsius_claim(d, channel);
+    return &d->graph.celsius.channel[channel];
+}
+
+/* PGRAPH registers that hold Celsius state: the target clip, the texture,
+   combiner and blend words, the DMA objects and the pipe window.
+   `completes` is set when the access reads the register's last byte. */
+uint32_t
+nv10_celsius_register_read(nv_t *d, uint32_t addr, int completes)
+{
+    nv10_celsius_state_t *state = &d->graph.celsius;
+    nv10_celsius_t *celsius = nv10_celsius_current(d);
+    uint32_t mask;
+    if (addr >= NV10_PGRAPH_TARGET_CLIP && addr < NV10_PGRAPH_TARGET_CLIP_END)
+        return *nv10_celsius_clip_word(celsius, addr, &mask);
+    if (addr >= NV10_PGRAPH_TEX_OFFSET && addr < NV10_PGRAPH_TEX_END)
+        return *nv10_celsius_texture_register(celsius, addr, &mask);
+    if (addr >= NV10_PGRAPH_COMBINER0_IN_ALPHA && addr < NV10_PGRAPH_COMBINER_END)
+        return *nv10_celsius_combiner_word(&celsius->raster.combiner, (addr - NV10_PGRAPH_COMBINER0_IN_ALPHA) >> 2,
+                                           &mask);
+    switch (addr) {
+        case NV10_PGRAPH_BLEND: return celsius->raster.blend;
+        case NV10_PGRAPH_BLEND_COLOR: return celsius->raster.blend_color;
+        case NV10_PGRAPH_CELSIUS_DMA: return celsius->vertex_dma | ((uint32_t) celsius->state_dma << 16);
+        case NV10_PGRAPH_PIPE_ADDRESS: return state->pipe_address;
+        case NV10_PGRAPH_PIPE_DATA: {
+            const uint32_t *word = nv10_celsius_pipe_word(celsius, state->pipe_address);
+            const uint32_t value = word ? *word : 0;
+            if (completes)
+                state->pipe_address += 4;
+            return value;
+        }
+        default: return 0;
+    }
+}
+
+/* A write with CTX_CONTROL holding no channel waits for the channel it loads; with too many waiting it goes to
+   CTX_USER's. */
+void
+nv10_celsius_register_write(nv_t *d, uint32_t addr, uint32_t value)
+{
+    nv10_celsius_state_t *state = &d->graph.celsius;
+    const nv10_celsius_write_t write = { addr, state->pipe_address, value };
+    if (addr == NV10_PGRAPH_PIPE_ADDRESS) {
+        state->pipe_address = value & ~3u;
+        return;
+    }
+    if (addr == NV10_PGRAPH_PIPE_DATA)
+        state->pipe_address += 4;
+    if (!nv_pgraph_loaded(d) && state->pending < NV10_CELSIUS_PENDING)
+        state->pending_write[state->pending++] = write;
+    else
+        nv10_celsius_store(d, nv10_celsius_current(d), &write);
 }
 
 /* What a blocked inline vertex word shows under NV4_TRACE. */
