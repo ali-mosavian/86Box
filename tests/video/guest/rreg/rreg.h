@@ -259,6 +259,7 @@ void rr_cases_2d(rr *r);     /* rreg_2d.c: surfaces, coordinates, scissors, data
 void rr_cases_2dpkt(rr *r);  /* rreg_2dpkt.c: host data, compare, CLUT, triggers, lines and the 2D packets */
 void rr_cases_3dgeom(rr *r); /* rreg_3dgeom.c: the 3D engine outside the TCL, matrix rows E1-E60, E130-E171 */
 void rr_cases_3dtex(rr *r);  /* rreg_3dtex.c: texture units, filters, texel formats, blend stages, colour formats */
+void rr_cases_tcl(rr *r);    /* rreg_tcl.c: the R100 TCL: ports, memories, transform, lighting, fog, texgen, clipping */
 void rr_cases_disp(rr *r);   /* rreg_disp.c: CRTC1, DAC, palette, cursor, PPLL, DDC and I2C */
 
 #endif

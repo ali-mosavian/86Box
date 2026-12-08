@@ -522,7 +522,7 @@ each channel clamped to [0, 1], times 255
 - The output diffuse colour is replaced only under COMPUTE_DIFFUSE (model).
 - ATI's Direct3D drivers premultiply. The 7189 D3D trace has light diffuse colours up to 3.5 and all sources PREMULT.
   The model does not clamp light colours before the sum.
-- The model gates specular by N·L > 0. GL 1.2.1 gates it by N·L ≠ 0.
+- Specular is gated by N·L > 0, as GL 1.2.1 eq. (2.2) gates it: f_i = 1 where n ⊙ VP ≠ 0, with d1 ⊙ d2 = max(d1·d2, 0).
 
 ### Fog
 
