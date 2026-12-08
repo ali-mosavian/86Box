@@ -1758,8 +1758,8 @@ typedef enum gfx3d_guard_mode_t {
 
 /* Told of colour bytes drawn, once they are in memory, as the display refreshes them; told when the renderer starts
    (1) or stops (0) holding drawing the CPU's accesses wait for, as a chip swaps in memory handlers that call
-   gfx3d_guard_cpu_access and gfx3d_guard_cpu_written, so that while nothing is held they cost nothing. Each comes on
-   the thread that draws, or on the CPU's thread from those calls, under the guard. */
+   gfx3d_guard_cpu_read, gfx3d_guard_cpu_access and gfx3d_guard_cpu_written, so that while nothing is held they cost
+   nothing. Each comes on the thread that draws, or on the CPU's thread from those calls, under the guard. */
 typedef void (*gfx3d_drawn_t)(void *priv, uint32_t offset, uint32_t size);
 typedef void (*gfx3d_holding_t)(void *priv, int holding);
 
@@ -1803,11 +1803,15 @@ extern int gfx3d_guard_holds(const gfx3d_guard_t *guard);
 /* Puts every draw into memory and tells every colour byte drawn. */
 extern void gfx3d_guard_synchronize(gfx3d_guard_t *guard);
 
-/* Before the CPU reads or writes [offset, offset + size): what is held over those bytes goes into memory first, so a
-   read sees it and a store lands after it; two compares where nothing is. */
+/* Before the CPU reads or writes [offset, offset + size): what is held over those bytes, drawing to them or reading
+   them, goes into memory first, so a read sees it and a store lands after it; a few compares where nothing is. */
 extern void gfx3d_guard_cpu_access(gfx3d_guard_t *guard, uint32_t offset, uint32_t size);
 
-/* gfx3d_guard_cpu_access for a reader that can ask again, such as scan-out once a frame, as gfx3d_synchronize_try:
+/* gfx3d_guard_cpu_access before a read alone: only drawing to the bytes goes into memory first. A held draw that only
+   reads them, such as one sampling a texture, stays held. */
+extern void gfx3d_guard_cpu_read(gfx3d_guard_t *guard, uint32_t offset, uint32_t size);
+
+/* gfx3d_guard_cpu_read for a reader that can ask again, such as scan-out once a frame, as gfx3d_synchronize_try:
    it waits for no host GPU. Returns GFX3D_SYNC_LANDED when memory took pixels of the bytes, which it tells drawn as
    gfx3d_guard_cpu_access does, and GFX3D_SYNC_BEHIND while drawing over them is not in memory yet. */
 extern int gfx3d_guard_cpu_access_try(gfx3d_guard_t *guard, uint32_t offset, uint32_t size);

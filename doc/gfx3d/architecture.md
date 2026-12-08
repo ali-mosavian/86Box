@@ -85,8 +85,11 @@ Paths are under `src/video/gfx3d/` unless they say otherwise.
   and palette it came from.
 - **A refused operation**, one the backend cannot draw, is drawn in memory between what the backend drew before and
   after it: its bytes are synchronized first, and `gfx3d_cpu_written` tells the copies after.
-- **The CPU** goes through the guard. An access to bytes a backend holds synchronizes them first. Any other access
-  costs two compares. The guard tells the chip which colour bytes landed, for the display.
+- **The CPU** goes through the guard. It keeps two hulls of what a backend holds: the bytes held drawing writes and
+  the bytes held draws read, such as a software batch's textures. A read (`gfx3d_guard_cpu_read`) synchronizes
+  bytes in the first, a store or an access of either kind (`gfx3d_guard_cpu_access`) bytes in either. Any other
+  access costs a few compares, so vertices read between a chip's buffers and its textures do not wait. The guard
+  tells the chip which colour bytes landed, for the display.
 - **Scan-out** synchronizes the bytes it shows once a frame. With `gfx3d_synchronize_try` or
   `gfx3d_guard_cpu_access_try` it never waits and asks again next frame; with `gfx3d_guard_cpu_access` it waits.
 
