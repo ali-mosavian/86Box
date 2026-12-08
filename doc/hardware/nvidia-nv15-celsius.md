@@ -898,8 +898,11 @@ TEX_NPOT_SIZE instead, addressed as offset + y × pitch + x × bytes, and takes
 unnormalized texel coordinates (Mesa's rectangle path and nouveau's
 compositing pass texel coordinates). Normalized and rectangular coordinates are
 different driver paths. Cube maps store six faces with the same size; Bochs
-places the faces one after another, each with its mip chain, at 128-byte
-alignment. INDEX8 texels index a 256-entry palette of 32-bit A8R8G8B8 entries
+places the faces one after another, each with its stored chain (TEX_FORMAT's
+level count, not MAX_LOD's) at 128-byte alignment, in OpenGL's and Direct3D's
+order +X, −X, +Y, −Y, +Z, −Z. The 5.32 GL ICD sets TEX_FORMAT bit 2 for
+GL_TEXTURE_CUBE_MAP. A cube unit reads (S, T, R) after its matrix as the
+direction, not divided by Q, and picks the face as OpenGL does. INDEX8 texels index a 256-entry palette of 32-bit A8R8G8B8 entries
 at TEX_PALETTE bits 31:6, in DMA A, or in DMA B with bit 0 set (Bochs model).
 `nvSetCelsiusTexturePalette` writes the palette's offset with its DMA in the
 low bits, and the 5.32 GL ICD the offset with bit 0 clear for DMA A. Each draw
@@ -1894,7 +1897,7 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   31, TEX_CONTROL_C, the TEX_ENABLE CULL field, and the meaning of the level
   count versus MAX_LOD.
 - Texture codes `03h`, `08h`–`0Ah` and `14h`–`18h`; L8's alpha (1 here); DXT block
-  order; palette DMA selection and entry format; cube face order and alignment;
+  order; palette DMA selection and entry format; cube face alignment;
   border color for CLAMP_TO_BORDER; color-key filtering at a keyed texel's edge
   and TEX_ENABLE CULL 4.
 - `96h:0290h` bits, `96h:03F0h`, `96h:03F8h`, `96h:0114h`, `96h:0CF4h`, the

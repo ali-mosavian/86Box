@@ -231,6 +231,7 @@ typedef struct {
     int32_t clip[4];            /* the target's left, top, right and bottom, right and bottom past it */
     float   depth_max;          /* the largest depth: 65535, or 16777215 */
     float   texture_size[2][2]; /* each unit's s and t divided by it: a rectangular texture's power of two, else 1 */
+    int     cube[2];            /* each unit's coordinates are a cube map's direction (s, t, r) */
 } nv10_celsius_window_t;
 
 /* A triangle clipped by the four target planes and the two of the depth range is a fan of up to nine vertices. */

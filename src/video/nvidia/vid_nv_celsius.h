@@ -172,6 +172,7 @@
 #define NV10_3D_VTXBUF_DATA_BEGIN_END 0x17fcu
 
 /* TEX_FORMAT's FORMAT field, bits 11:7, unshifted (Mesa shifts its values into place). */
+#define NV10_3D_TEX_FORMAT_CUBE_MAP 0x4u
 #define NV10_3D_TEX_FORMAT_FORMAT_INDEX8 0xbu
 #define NV10_3D_TEX_FORMAT_FORMAT_DXT1 0xcu
 #define NV10_3D_TEX_FORMAT_FORMAT_DXT3 0xeu

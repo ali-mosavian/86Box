@@ -334,6 +334,32 @@ test_depth_range(void)
           "a bypass point inside is drawn");
 }
 
+/* A cube map's unit takes (s, t, r) after its matrix as the direction, not divided by q, times the RHW, which gfx3d
+   interpolates as it is; the other unit keeps s / q with the RHW as its w. */
+static void
+test_cube_coordinates(void)
+{
+    nv10_celsius_raster_t raster;
+    nv10_celsius_window_t window;
+    nv10_celsius_vertex_t v;
+    nv10_celsius_primitive_t out;
+    identity(&raster, &window);
+    window.cube[0] = 1;
+    vertex(&v, 10.0f, 20.0f, 2.0f);
+    for (unsigned unit = 0; unit < 2; unit++) {
+        v.texture[unit][0] = bits(0.5f);
+        v.texture[unit][1] = bits(-0.25f);
+        v.texture[unit][2] = bits(2.0f);
+        v.texture[unit][3] = bits(4.0f);
+    }
+    CHECK(nv10_celsius_transform(&raster, &window, &v, 1, &out) == 1 && out.count == 1, "the point is drawn");
+    const gfx3d_coord_t *cube = &out.vertex[0][0].attr.tex[0], *flat = &out.vertex[0][0].attr.tex[1];
+    CHECK(cube->s == 0.25f && cube->t == -0.125f && cube->w == 1.0f, "the direction times the RHW: %f, %f, %f",
+          cube->s, cube->t, cube->w);
+    CHECK(flat->s == 0.125f && flat->t == -0.0625f && flat->w == 0.5f, "unit 1: %f, %f, w %f", flat->s, flat->t,
+          flat->w);
+}
+
 /* The fog factor of a point at (10, 20) with z, w and vertex fog `fog`. */
 static float
 point_fog(const nv10_celsius_raster_t *raster, const nv10_celsius_window_t *window, float z, float w, float fog)
@@ -398,6 +424,7 @@ main(void)
     test_vectors();
     test_bypass_rows();
     test_depth_range();
+    test_cube_coordinates();
     test_fog();
     test_clip_left();
     test_behind_eye();

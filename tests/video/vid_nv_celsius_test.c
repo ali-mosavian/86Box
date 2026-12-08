@@ -446,6 +446,52 @@ test_texture_key(void)
           "no key without bits 3:0 = 3");
 }
 
+/* TEX_FORMAT bit 2 makes a cube map, which the 5.32 GL ICD sets for GL_TEXTURE_CUBE_MAP: six faces in OpenGL's
+   order, each with its stored chain at 128-byte alignment (Bochs). An 8x8 RGB565 map of one level, faces 128 bytes
+   apart, +Z green: direction (0, 0, 1) samples it. Two levels stored and MAX_LOD 0 put the faces 256 bytes apart. */
+static void
+test_cube_map(void)
+{
+    static uint8_t vram[8192];
+    const gfx3d_memory_t memory = { vram, sizeof(vram) };
+    nv10_celsius_raster_t raster;
+    nv10_celsius_draw_t draw;
+    for (unsigned i = 0; i < 6 * 64; i++)
+        ((uint16_t *) &vram[4096])[i] = i / 64 == 4 ? 0x07e0 : 0xf800;
+    memset(vram, 0, 4096);
+    memset(&raster, 0, sizeof(raster));
+    raster.color_mask = 0x00010101;
+    raster.texture[0].format = 4u | (5u << 7) | (1u << 12) | (3u << 16) | (3u << 20) | (3u << 24) | (3u << 28);
+    raster.texture[0].control_a = 1u << 30;
+    raster.texture[0].filter = (1u << 24) | (1u << 28);
+    raster.combiner.enabled = 1;
+    raster.combiner.final[0] = 8; /* D = texture 0 */
+    CHECK(nv10_celsius_translate(&raster, 5, 16, 1, &draw) && draw.texture_ok[0] && draw.state.texture[0].cube &&
+          draw.state.texture[0].face_offset[5] == 640 && draw.texture_bytes[0] == 768,
+          "six faces 128 bytes apart: face 5 at %u, %llu bytes", draw.state.texture[0].face_offset[5],
+          (unsigned long long) draw.texture_bytes[0]);
+    gfx3d_state_t *st = &draw.state;
+    st->color_buffer.pitch = 64;
+    st->clip_right = st->clip_bottom = 32;
+    st->texture[0].level_offset[0] = 4096;
+    gfx3d_vertex_t v[3];
+    memset(v, 0, sizeof(v));
+    const float corners[3][2] = { { 0, 0 }, { 8, 0 }, { 0, 8 } };
+    for (unsigned k = 0; k < 3; k++) {
+        v[k].x = corners[k][0];
+        v[k].y = corners[k][1];
+        v[k].attr.z = 0.5f;
+        v[k].attr.tex[0].w = 1.0f; /* direction (0, 0, 1) */
+    }
+    gfx3d_draw_triangle(&memory, st, &v[0], &v[1], &v[2], 0.5f);
+    const uint16_t pixel = vram[2 * 64 + 2] | (vram[2 * 64 + 3] << 8);
+    CHECK(pixel == 0x07e0, "direction (0, 0, 1) sampled %04x, not face +Z", pixel);
+    raster.texture[0].format = (raster.texture[0].format & ~(15u << 12)) | (2u << 12);
+    CHECK(nv10_celsius_translate(&raster, 5, 16, 1, &draw) && draw.state.texture[0].levels == 1 &&
+          draw.state.texture[0].face_offset[1] == 256, "a stored chain of 160 bytes: face 1 at %u",
+          draw.state.texture[0].face_offset[1]);
+}
+
 /* A two-level 2x2 texture drawn at two texels a pixel samples level 1, with MAX_LOD 1 as the Direct3D driver writes
    it and 15 as the OpenGL ICD does: the level count is TEX_FORMAT bits 15:12. */
 static void
@@ -795,6 +841,7 @@ main(void)
     test_lod_bias();
     test_texture_key();
     test_texture_palette();
+    test_cube_map();
     test_levels();
     test_dxt();
     test_translate_once();

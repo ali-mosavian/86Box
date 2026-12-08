@@ -215,7 +215,7 @@ nv10_xf_color(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *v
 }
 
 /* The texture coordinates of unit `unit` of a vertex, through its texture matrix and divided by q, and by the size of
-   a rectangular texture. */
+   a rectangular texture; a cube map's direction (s, t, r) in s, t and w, not divided. */
 static void
 nv10_xf_texture(const nv10_celsius_raster_t *state, const nv10_celsius_window_t *window,
                 const nv10_celsius_vertex_t *vertex, unsigned unit, gfx3d_coord_t *coord_out)
@@ -227,6 +227,12 @@ nv10_xf_texture(const nv10_celsius_raster_t *state, const nv10_celsius_window_t 
         float mapped[4];
         nv10_xf_transform(state->texture_matrix[unit], coord, mapped);
         memcpy(coord, mapped, sizeof(coord));
+    }
+    if (window->cube[unit]) {
+        coord_out->s = isfinite(coord[0]) ? coord[0] : 0;
+        coord_out->t = isfinite(coord[1]) ? coord[1] : 0;
+        coord_out->w = isfinite(coord[2]) ? coord[2] : 0;
+        return;
     }
     if (coord[3] != 0 && coord[3] != 1.0f) {
         coord[0] /= coord[3];
@@ -256,6 +262,7 @@ nv10_xf_interpolate(const nv10_xf_vertex_t *first, const nv10_xf_vertex_t *secon
     for (unsigned unit = 0; unit < 2; unit++) {
         NV10_XF_LERP(attr.tex[unit].s);
         NV10_XF_LERP(attr.tex[unit].t);
+        NV10_XF_LERP(attr.tex[unit].w);
     }
 #undef NV10_XF_LERP
     return result;
@@ -342,31 +349,40 @@ nv10_xf_finite(const gfx3d_vertex_t *vertex)
 }
 
 /* A window vertex as gfx3d's clipper carries it: X, Y, Z and 1, then what gfx3d interpolates linearly across the
-   window, the colours, the fog, the RHW and the texture coordinates times it (gfx3d's perspective), and the
-   coordinates themselves for where the RHW is 0. */
-#define NV10_XF_FLOATS 21
+   window, the colours and the fog, and for each unit its w with its coordinates times it (gfx3d's perspective), and the
+   coordinates themselves, for where w is 0; a cube map's direction is linear as it is. */
+#define NV10_XF_FLOATS 22
 
 static void
-nv10_xf_pack(const gfx3d_vertex_t *vertex, float *f)
+nv10_xf_pack(const nv10_celsius_window_t *window, const gfx3d_vertex_t *vertex, float *f)
 {
     const gfx3d_attr_t *a = &vertex->attr;
-    const float w = a->tex[0].w;
-    const float packed[NV10_XF_FLOATS] = { vertex->x, vertex->y, a->z, 1.0f, a->r, a->g, a->b, a->a, a->sr, a->sg,
-                                           a->sb, a->fog, w, a->tex[0].s * w, a->tex[0].t * w, a->tex[1].s * w,
-                                           a->tex[1].t * w, a->tex[0].s, a->tex[0].t, a->tex[1].s, a->tex[1].t };
-    memcpy(f, packed, sizeof(packed));
+    const float head[12] = { vertex->x, vertex->y, a->z, 1.0f, a->r, a->g, a->b, a->a, a->sr, a->sg, a->sb, a->fog };
+    memcpy(f, head, sizeof(head));
+    for (unsigned unit = 0; unit < 2; unit++) {
+        const gfx3d_coord_t *coord = &a->tex[unit];
+        const float k = window->cube[unit] ? 1.0f : coord->w;
+        float *u = &f[12 + 5 * unit];
+        u[0] = coord->s * k;
+        u[1] = coord->t * k;
+        u[2] = coord->w;
+        u[3] = coord->s;
+        u[4] = coord->t;
+    }
 }
 
 static gfx3d_vertex_t
-nv10_xf_unpack(const float *f)
+nv10_xf_unpack(const nv10_celsius_window_t *window, const float *f)
 {
     gfx3d_vertex_t vertex = { f[0], f[1], { .z = f[2], .r = f[4], .g = f[5], .b = f[6], .a = f[7], .sr = f[8],
                                             .sg = f[9], .sb = f[10], .fog = f[11] } };
     for (unsigned unit = 0; unit < 2; unit++) {
+        const float *u = &f[12 + 5 * unit];
         gfx3d_coord_t *coord = &vertex.attr.tex[unit];
-        coord->w = f[12];
-        coord->s = f[12] != 0.0f ? f[13 + 2 * unit] / f[12] : f[17 + 2 * unit];
-        coord->t = f[12] != 0.0f ? f[14 + 2 * unit] / f[12] : f[18 + 2 * unit];
+        const float k = window->cube[unit] ? 1.0f : u[2];
+        coord->w = u[2];
+        coord->s = k != 0.0f ? u[0] / k : u[3];
+        coord->t = k != 0.0f ? u[1] / k : u[4];
     }
     return vertex;
 }
@@ -394,14 +410,14 @@ nv10_xf_depth_clip(const nv10_celsius_raster_t *state, const nv10_celsius_window
     float in[7 * NV10_XF_FLOATS], out[9 * NV10_XF_FLOATS];
     uint32_t outside = 0;
     for (unsigned i = 0; i < count; i++) {
-        nv10_xf_pack(&polygon[i], &in[i * NV10_XF_FLOATS]);
+        nv10_xf_pack(window, &polygon[i], &in[i * NV10_XF_FLOATS]);
         outside |= nv10_xf_depth_planes(state, window, planes, &in[i * NV10_XF_FLOATS]);
     }
     if (!outside)
         return count;
     count = gfx3d_clip_polygon(planes, 2, in, count, NV10_XF_FLOATS, out);
     for (unsigned i = 0; i < count; i++)
-        polygon[i] = nv10_xf_unpack(&out[i * NV10_XF_FLOATS]);
+        polygon[i] = nv10_xf_unpack(window, &out[i * NV10_XF_FLOATS]);
     return count;
 }
 
@@ -413,7 +429,7 @@ nv10_xf_depth_clip_line(const nv10_celsius_raster_t *state, const nv10_celsius_w
     float ends[2][NV10_XF_FLOATS];
     uint32_t outside = 0;
     for (unsigned i = 0; i < 2; i++) {
-        nv10_xf_pack(&line[i], ends[i]);
+        nv10_xf_pack(window, &line[i], ends[i]);
         outside |= nv10_xf_depth_planes(state, window, planes, ends[i]);
     }
     if (!outside)
@@ -421,13 +437,14 @@ nv10_xf_depth_clip_line(const nv10_celsius_raster_t *state, const nv10_celsius_w
     if (!gfx3d_clip_segment(planes, 2, ends[0], ends[1], NV10_XF_FLOATS))
         return 0;
     for (unsigned i = 0; i < 2; i++)
-        line[i] = nv10_xf_unpack(ends[i]);
+        line[i] = nv10_xf_unpack(window, ends[i]);
     return 1;
 }
 
 /* A vertex in window coordinates (envytools' XF model). T&L divides by W and adds the viewport translation, transform
    row 39h; bypass scales the submitted position by row 0Ch and offsets it by row 0Dh, the first two rows of modelview
-   1. Celsius biases the screen origin by 2048 on both axes, and Z is in depth units. */
+   1. Celsius biases the screen origin by 2048 on both axes, and Z is in depth units. Each unit's w is the RHW, which
+   gfx3d's perspective divides by, but a cube map's direction is taken times it, as gfx3d interpolates it as given. */
 static gfx3d_vertex_t
 nv10_xf_window(const nv10_celsius_raster_t *state, const nv10_celsius_window_t *window, const nv10_xf_vertex_t *vertex)
 {
@@ -447,7 +464,16 @@ nv10_xf_window(const nv10_celsius_raster_t *state, const nv10_celsius_window_t *
     }
     gfx3d_vertex_t out = { x + 2048.0f, y + 2048.0f, vertex->attr };
     out.attr.z = z / window->depth_max;
-    out.attr.tex[0].w = out.attr.tex[1].w = w;
+    for (unsigned unit = 0; unit < 2; unit++) {
+        gfx3d_coord_t *coord = &out.attr.tex[unit];
+        if (window->cube[unit]) {
+            coord->s *= w;
+            coord->t *= w;
+            coord->w *= w;
+        } else {
+            coord->w = w;
+        }
+    }
     return out;
 }
 
@@ -530,7 +556,7 @@ nv10_celsius_transform(const nv10_celsius_raster_t *state, const nv10_celsius_wi
             return 1;
         float packed[NV10_XF_FLOATS];
         gfx3d_clip_plane_t planes[2];
-        nv10_xf_pack(&point, packed);
+        nv10_xf_pack(window, &point, packed);
         out->vertex[0][0] = point;
         out->count = !nv10_xf_depth_planes(state, window, planes, packed);
         return 1;

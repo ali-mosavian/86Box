@@ -143,20 +143,32 @@ nv10_celsius_texture(const nv10_celsius_texture_t *texture, gfx3d_texture_t *out
     }
     // DXT levels are rows of 4x4 blocks; the others are Morton-ordered.
     out->layout = block ? GFX3D_LAYOUT_ROWS : GFX3D_LAYOUT_COMPACT_MORTON;
-    // TEX_FORMAT bits 15:12 hold the level count; MAX_LOD in TEX_ENABLE bounds it.
-    out->levels = MIN(MIN(MAX(1u, (texture->format >> 12) & 15), 1 + MAX(out->log2_width, out->log2_height)),
-                      1 + ((texture->control_a >> 14) & 15));
-    uint32_t used = 0;
-    for (unsigned level = 0; level < out->levels; level++) {
+    // TEX_FORMAT bits 15:12 hold the level count stored; MAX_LOD in TEX_ENABLE bounds the levels sampled.
+    const unsigned stored = MIN(MAX(1u, (texture->format >> 12) & 15), 1 + MAX(out->log2_width, out->log2_height));
+    out->levels = MIN(stored, 1 + ((texture->control_a >> 14) & 15));
+    uint32_t chain = 0, used = 0;
+    for (unsigned level = 0; level < stored; level++) {
         const unsigned width = out->log2_width - MIN(out->log2_width, level);
         const unsigned height = out->log2_height - MIN(out->log2_height, level);
-        offsets[level] = used;
+        if (level < out->levels)
+            offsets[level] = chain;
         if (block)
-            used += (((1u << width) + 3) >> 2) * (((1u << height) + 3) >> 2) * block;
+            chain += (((1u << width) + 3) >> 2) * (((1u << height) + 3) >> 2) * block;
         else
-            used += (1u << (width + height)) * texel;
+            chain += (1u << (width + height)) * texel;
+        if (level < out->levels)
+            used = chain;
     }
     *bytes = used;
+    if (texture->format & NV10_3D_TEX_FORMAT_CUBE_MAP) {
+        /* six faces in OpenGL's and Direct3D's order, +X, -X, +Y, -Y, +Z, -Z, each with its stored chain at 128-byte
+           alignment (Bochs) */
+        const uint32_t face = (chain + 127) & ~127u;
+        out->cube = 1;
+        for (unsigned f = 0; f < GFX3D_CUBE_FACES; f++)
+            out->face_offset[f] = f * face;
+        *bytes = (uint64_t) (GFX3D_CUBE_FACES - 1) * face + used;
+    }
     return 1;
 }
 
@@ -273,6 +285,7 @@ nv10_celsius_state(nv_t *d, nv10_celsius_t *celsius, const nv4_triangle_target_t
         gfx3d_texture_t *texture = &st->texture[unit];
         window->texture_size[unit][0] = draw->texture_size[unit][0];
         window->texture_size[unit][1] = draw->texture_size[unit][1];
+        window->cube[unit] = (units & (1u << unit)) && texture->cube;
         if (!(units & (1u << unit)))
             continue;
         if (!draw->texture_ok[unit] || draw->texture_bytes[unit] > target->texture_bytes[unit])
@@ -293,12 +306,8 @@ nv10_celsius_state(nv_t *d, nv10_celsius_t *celsius, const nv4_triangle_target_t
         } else if (texture->layout != GFX3D_LAYOUT_COMPACT_MORTON) {
             texels->apart = 0;
         } else {
-            const unsigned last = texture->levels - 1;
-            const unsigned width = texture->log2_width - MIN(texture->log2_width, last);
-            const unsigned height = texture->log2_height - MIN(texture->log2_height, last);
             texels->range[texels->count][0] = texture->level_offset[0];
-            texels->range[texels->count][1] = (uint64_t) texture->level_offset[last] +
-                                              ((uint64_t) 1 << (width + height)) * gfx3d_bytes_per_pixel(texture->format);
+            texels->range[texels->count][1] = (uint64_t) texture->level_offset[0] + draw->texture_bytes[unit];
             texels->count++;
         }
     }
