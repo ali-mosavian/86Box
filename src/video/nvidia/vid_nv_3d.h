@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include "vid_nv_combiner.h"
 #include "vid_nv_celsius.h"
+#include "vid_nv_regs.h"
 
 /* Methods of the 3D surfaces, 53h and 93h. */
 #define NV4_SURFACE_3D_DMA_COLOR       0x184u
@@ -129,6 +130,39 @@ nv_target_buffers(const nv4_triangle_target_t *target, gfx3d_state_t *st)
     st->clip_top = target->top;
     st->clip_right = target->right;
     st->clip_bottom = target->bottom;
+}
+
+/* The gfx3d format a 3D color surface of PGRAPH SURF_FORMAT `format` draws as, and in `kept` the bits of a pixel no
+   gfx3d format stores, which a draw keeps: the top byte of X1A7R8G8B8, an X bit above a 7-bit alpha. Both zeta
+   layouts of a format draw alike. Returns 0 for a format no 3D class draws to. */
+static inline int
+nv_target_color_format(unsigned format, gfx3d_format_t *color, uint32_t *kept)
+{
+    *kept = 0;
+    switch (format) {
+        case NV4_PGRAPH_SURF_FORMAT_X1R5G5B5_Z1R5G5B5:
+        case NV4_PGRAPH_SURF_FORMAT_X1R5G5B5_X1R5G5B5: *color = GFX3D_FMT_XRGB1555; return 1;
+        case NV4_PGRAPH_SURF_FORMAT_R5G6B5: *color = GFX3D_FMT_RGB565; return 1;
+        case NV4_PGRAPH_SURF_FORMAT_X8R8G8B8_Z8R8G8B8:
+        case NV4_PGRAPH_SURF_FORMAT_X8R8G8B8_X8R8G8B8: *color = GFX3D_FMT_XRGB8888; return 1;
+        case NV4_PGRAPH_SURF_FORMAT_A8R8G8B8: *color = GFX3D_FMT_ARGB8888; return 1;
+        case NV4_PGRAPH_SURF_FORMAT_X1A7R8G8B8_Z1A7R8G8B8:
+        case NV4_PGRAPH_SURF_FORMAT_X1A7R8G8B8_X1A7R8G8B8:
+            *color = GFX3D_FMT_XRGB8888;
+            *kept = 0xff000000;
+            return 1;
+        default: return 0;
+    }
+}
+
+/* The bytes of a pixel of a 3D color surface of SURF_FORMAT `format`, and of its zeta: 2 for the 16-bit formats, else
+   4. */
+static inline unsigned
+nv_target_pixel_bytes(unsigned format)
+{
+    gfx3d_format_t color;
+    uint32_t kept;
+    return nv_target_color_format(format, &color, &kept) && gfx3d_bytes_per_pixel(color) == 2 ? 2 : 4;
 }
 
 /* A Celsius vertex as the class receives it: IEEE floats, and colors as A8B8G8R8. */

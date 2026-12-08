@@ -238,24 +238,10 @@ nv_d3d_translate(const nv4_triangle_state_t *state, uint32_t color_format, unsig
                                                   GFX3D_TEX_MODULATE_ALPHA, GFX3D_TEX_DECAL,    GFX3D_TEX_MODULATE,
                                                   GFX3D_TEX_REPLACE,        GFX3D_TEX_ADD };
     gfx3d_state_t *st = &draw->state;
-    uint32_t kept = 0;
+    uint32_t kept;
     gfx3d_state_reset(st);
-    switch (color_format) {
-        case NV4_PGRAPH_SURF_FORMAT_X1R5G5B5_Z1R5G5B5:
-        case NV4_PGRAPH_SURF_FORMAT_X1R5G5B5_X1R5G5B5: st->color_format = GFX3D_FMT_XRGB1555; break;
-        case NV4_PGRAPH_SURF_FORMAT_R5G6B5: st->color_format = GFX3D_FMT_RGB565; break;
-        case NV4_PGRAPH_SURF_FORMAT_X8R8G8B8_Z8R8G8B8:
-        case NV4_PGRAPH_SURF_FORMAT_X8R8G8B8_X8R8G8B8: st->color_format = GFX3D_FMT_XRGB8888; break;
-        case NV4_PGRAPH_SURF_FORMAT_A8R8G8B8: st->color_format = GFX3D_FMT_ARGB8888; break;
-        case NV4_PGRAPH_SURF_FORMAT_X1A7R8G8B8_Z1A7R8G8B8:
-        case NV4_PGRAPH_SURF_FORMAT_X1A7R8G8B8_X1A7R8G8B8:
-            /* the colour in the low 24 bits; the top byte, the X bit above a 7-bit alpha no gfx3d format stores, is
-               kept */
-            st->color_format = GFX3D_FMT_XRGB8888;
-            kept = 0xff000000;
-            break;
-        default: return 0;
-    }
+    if (!nv_target_color_format(color_format, &st->color_format, &kept))
+        return 0;
     st->alpha_ref = state->control & 255;
     st->alpha_func = nv_d3d_compare((state->control >> 8) & 15);
     st->alpha_test = (state->control & 0x1000) != 0;
@@ -459,7 +445,7 @@ nv4_graph_draw_triangles(nv_t *d, unsigned channel, unsigned subchannel, int mul
         return 1;
 
     const unsigned format = (nv_surface_formats(d) >> 8) & 15;
-    const unsigned pixel_bytes = format == 2 || format == 3 || format == 5 ? 2 : 4;
+    const unsigned pixel_bytes = nv_target_pixel_bytes(format);
     /* the zeta for a Z test or write, or a stencil test */
     const unsigned depth_bytes =
         (state->control & 0x01004000) || nv_d3d_stencil_enabled(state, multitexture) ? pixel_bytes : 0;

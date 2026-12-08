@@ -162,14 +162,10 @@ nv10_celsius_translate(const nv10_celsius_raster_t *raster, uint32_t color_forma
                        nv10_celsius_draw_t *draw)
 {
     gfx3d_state_t *st = &draw->state;
+    uint32_t kept;
     gfx3d_state_reset(st);
-    switch (color_format) {
-        case NV4_PGRAPH_SURF_FORMAT_R5G6B5: st->color_format = GFX3D_FMT_RGB565; break;
-        case NV4_PGRAPH_SURF_FORMAT_X8R8G8B8_Z8R8G8B8:
-        case NV4_PGRAPH_SURF_FORMAT_X8R8G8B8_X8R8G8B8: st->color_format = GFX3D_FMT_XRGB8888; break;
-        case NV4_PGRAPH_SURF_FORMAT_A8R8G8B8: st->color_format = GFX3D_FMT_ARGB8888; break;
-        default: return 0;
-    }
+    if (!nv_target_color_format(color_format, &st->color_format, &kept))
+        return 0;
     st->depth_test = raster->depth_enable != 0;
     st->depth_write = st->depth_test && raster->depth_write;
     st->depth_func = (gfx3d_compare_t) (raster->depth_func & 7);
@@ -222,14 +218,12 @@ nv10_celsius_translate(const nv10_celsius_raster_t *raster, uint32_t color_forma
     } else {
         st->textures = units & 1;
     }
-    if (st->color_format == GFX3D_FMT_RGB565) {
-        st->color_write_mask = ((raster->color_mask & 0x10000) ? 0xf800 : 0) | ((raster->color_mask & 0x100) ? 0x07e0 : 0) |
-                               ((raster->color_mask & 1) ? 0x001f : 0);
-    } else {
-        st->color_write_mask = ((raster->color_mask & 0x1000000) ? 0xff000000 : 0) |
-                               ((raster->color_mask & 0x10000) ? 0x00ff0000 : 0) |
-                               ((raster->color_mask & 0x100) ? 0x0000ff00 : 0) | ((raster->color_mask & 1) ? 0x000000ff : 0);
-    }
+    /* COLOR_MASK's A, R, G and B bytes, each enabling its channel's bits in the pixel */
+    const uint32_t channels = ((raster->color_mask & 0x1000000) ? 0xff000000 : 0) |
+                              ((raster->color_mask & 0x10000) ? 0x00ff0000 : 0) |
+                              ((raster->color_mask & 0x100) ? 0x0000ff00 : 0) | ((raster->color_mask & 1) ? 0x000000ff : 0);
+    st->color_write_mask = gfx3d_bytes_per_pixel(st->color_format) == 2 ? gfx3d_pack_color(st->color_format, channels) :
+                                                                           channels & ~kept;
     return 1;
 }
 
@@ -302,7 +296,7 @@ nv10_graph_draw_primitive(nv_t *d, unsigned subchannel, nv10_celsius_t *celsius,
 {
     const nv10_celsius_raster_t *raster = &celsius->raster;
     const unsigned format = (nv_surface_formats(d) >> 8) & 15;
-    const unsigned color_bytes = format == NV4_PGRAPH_SURF_FORMAT_R5G6B5 ? 2 : 4;
+    const unsigned color_bytes = nv_target_pixel_bytes(format);
     // NV10 and NV15 derive depth precision from the color surface format.
     const unsigned depth_bits = color_bytes == 2 ? 16 : 24;
     const int stencil = depth_bits == 24 && (raster->raster_enables & NV10_CELSIUS_STENCIL_ENABLE);

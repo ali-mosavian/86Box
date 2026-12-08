@@ -1771,10 +1771,13 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   target with color code 7, the max mip level (17:14) and LOD bias (15:8) bits,
   the texture pixel codes, the fog sources and modes, combiner registers Eh/Fh, the `PIPE 6C10h` range scale and the window
   transform formulas.
-- Targets: RGB565 (`96h:0208h=103h`) with Z16 and the 32-bit `104h` with Z24S8.
-  Depth precision follows the active target format, also after an MMIO restore.
-  `96h:0208h` with nonzero bits 7:4 is refused, and only color codes 1–8 are
-  accepted, which covers the `103h` and `108h` that NVIDIA's drivers write.
+- Targets: color codes 1–8 draw as the `53h`/`93h` triangles draw them: both
+  X1R5G5B5 layouts, R5G6B5, X8R8G8B8, A8R8G8B8, and X1A7R8G8B8 with its top
+  byte kept; 16-bit targets with Z16, 32-bit ones with Z24S8.
+  `nvSetCelsiusSurfaceFormat` writes code 1 for D3DFMT_X1R5G5B5. Depth
+  precision follows the active target format, also after an MMIO restore.
+  `96h:0208h` with nonzero bits 7:4 is refused, and codes 9 and `0Ah` (Y8, Y16)
+  do not draw.
 - Class `53h`/`93h` methods `02F8h`/`02FCh` set the clip without envytools'
   data check. Class `53h` pitches and offsets need 32-byte
   alignment. Class `55h` with stencil enabled is unsupported.
