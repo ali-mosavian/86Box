@@ -197,6 +197,12 @@ gfx3d_blend_color(gfx3d_blend_t src_factor, gfx3d_blend_t dst_factor, gfx3d_blen
             case GFX3D_BLEND_OP_MAX:
                 c = (s > d) ? s : d;
                 break;
+            case GFX3D_BLEND_OP_ADD_SIGNED: /* the source a two's complement byte */
+                c = d + ((s ^ 0x80) - 0x80);
+                break;
+            case GFX3D_BLEND_OP_REVERSE_SUBTRACT_SIGNED:
+                c = d - ((s ^ 0x80) - 0x80);
+                break;
             default:
                 c = sf + df;
                 break;

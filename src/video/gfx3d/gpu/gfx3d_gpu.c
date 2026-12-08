@@ -162,6 +162,8 @@ GPU_SAME(SH_BLEND_OP_SUBTRACT, GFX3D_BLEND_OP_SUBTRACT);
 GPU_SAME(SH_BLEND_OP_REVERSE_SUBTRACT, GFX3D_BLEND_OP_REVERSE_SUBTRACT);
 GPU_SAME(SH_BLEND_OP_MIN, GFX3D_BLEND_OP_MIN);
 GPU_SAME(SH_BLEND_OP_MAX, GFX3D_BLEND_OP_MAX);
+GPU_SAME(SH_BLEND_OP_ADD_SIGNED, GFX3D_BLEND_OP_ADD_SIGNED);
+GPU_SAME(SH_BLEND_OP_REVERSE_SUBTRACT_SIGNED, GFX3D_BLEND_OP_REVERSE_SUBTRACT_SIGNED);
 _Static_assert(GFX3D_SOURCE_DETAIL < (1 << SH_OPERAND_ALPHA), "a source fits an operand's bits");
 GPU_SAME(SH_PRODUCT_ROUND, GFX3D_PRODUCT_ROUND);
 GPU_SAME(SH_PRODUCT_SHIFT, GFX3D_PRODUCT_SHIFT);
@@ -520,17 +522,19 @@ blend_reads_dest_color(const gfx3d_state_t *st)
 {
     return st->blend
         && ((st->blend_dst != GFX3D_BLEND_ZERO) || (st->blend_src == GFX3D_BLEND_DST_COLOR) || (st->blend_src == GFX3D_BLEND_INV_DST_COLOR)
-            || (st->blend_op == GFX3D_BLEND_OP_MIN) || (st->blend_op == GFX3D_BLEND_OP_MAX));
+            || (st->blend_op == GFX3D_BLEND_OP_MIN) || (st->blend_op == GFX3D_BLEND_OP_MAX) || gfx3d_blend_op_signed(st->blend_op));
 }
 
 /* Whether the device blends the state in the shader, against a copy of the target: blends fixed function cannot do
-   as the interpreter does them, or not within a step of it, as it does truncated products. */
+   as the interpreter does them, or not within a step of it, as it does truncated products, and the signed
+   operations, which it has not. */
 static int
 shader_blended(const gfx3d_state_t *st)
 {
     return st->blend
         && (st->blend_wrap || (st->blend_product == GFX3D_PRODUCT_SHIFT) || (st->blend_src == GFX3D_BLEND_PREFOG_COLOR)
-            || (st->blend_dst == GFX3D_BLEND_PREFOG_COLOR) || (st->dither_subtract && blend_reads_dest_color(st)));
+            || (st->blend_dst == GFX3D_BLEND_PREFOG_COLOR) || (st->dither_subtract && blend_reads_dest_color(st))
+            || gfx3d_blend_op_signed(st->blend_op));
 }
 
 /* Whether a blend factor weighs by each channel of the blend's constant, or by its alpha in every channel. */

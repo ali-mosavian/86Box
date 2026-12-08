@@ -120,7 +120,11 @@ typedef enum gfx3d_blend_op_t {
     GFX3D_BLEND_OP_SUBTRACT,         /* source - destination */
     GFX3D_BLEND_OP_REVERSE_SUBTRACT, /* destination - source */
     GFX3D_BLEND_OP_MIN,
-    GFX3D_BLEND_OP_MAX
+    GFX3D_BLEND_OP_MAX,
+    /* a draw's, not a blit's: the destination plus, or less, the source read as a two's complement byte, both
+       unweighed (doc/gfx3d/rules.md) */
+    GFX3D_BLEND_OP_ADD_SIGNED,
+    GFX3D_BLEND_OP_REVERSE_SUBTRACT_SIGNED
 } gfx3d_blend_op_t;
 
 /* What a pixel does to its stencil value. */
@@ -1267,7 +1271,7 @@ typedef struct gfx3d_blit_blend_t {
     int              enable;
     gfx3d_blend_t    src; /* not GFX3D_BLEND_CONST_COLOR nor the others of a constant: a blit has none */
     gfx3d_blend_t    dst;
-    gfx3d_blend_op_t op;
+    gfx3d_blend_op_t op; /* not the signed ones, a draw's alone */
     int              wrap; /* a channel wraps modulo 256 instead of clamping to 0-255 */
     gfx3d_blend_arithmetic_t arithmetic; /* but at factor_bits */
     /* the source colour on each channel and its alpha, products GFX3D_PRODUCT_ROUND: GFX3D_SOURCE_TEXEL is the

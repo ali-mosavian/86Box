@@ -2878,6 +2878,40 @@ test_blend_constant(gfx3d_backend_t backend)
     refused_draw_lands_in_memory(backend, "refused constant colour and alpha", &st, &other, 0);
 }
 
+/* The signed operations, the source a two's complement byte added to the destination or taken from it, factors
+   unread, which fixed function has not: blended in the shader as software blends them, flat, as a source a step off
+   by interpolation could change sign, held and wrapped. Run last, as test_blend_constant. */
+static void
+test_blend_signed(gfx3d_backend_t backend)
+{
+    static const struct {
+        const char      *name;
+        gfx3d_blend_op_t op;
+        int              wrap;
+    } cases[] = {
+        { "blend signed add",                      GFX3D_BLEND_OP_ADD_SIGNED,              0 },
+        { "blend signed reverse subtract",         GFX3D_BLEND_OP_REVERSE_SUBTRACT_SIGNED, 0 },
+        { "blend signed add wrapped",              GFX3D_BLEND_OP_ADD_SIGNED,              1 },
+        { "blend signed reverse subtract wrapped", GFX3D_BLEND_OP_REVERSE_SUBTRACT_SIGNED, 1 }
+    };
+    gfx3d_renderer_t *gpu = gfx3d_renderer_create(&gpu_mem, backend);
+    gfx3d_state_t     st;
+
+    for (int f = 0; gpu && (f < 2); f++)
+        for (size_t i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++) {
+            reset_memory();
+            target(&st, f ? GFX3D_FMT_ARGB8888 : GFX3D_FMT_RGB565);
+            st.gouraud    = 0;
+            st.blend      = 1;
+            st.blend_src  = GFX3D_BLEND_SRC_ALPHA;
+            st.blend_dst  = GFX3D_BLEND_ZERO;
+            st.blend_op   = cases[i].op;
+            st.blend_wrap = cases[i].wrap;
+            check_on_device(gpu, cases[i].name, &st, NULL, 0);
+        }
+    gfx3d_renderer_close(gpu);
+}
+
 /* A slope term in the depth bias, which the depth the shader writes leaves the device's own no part in: refused and
    drawn in memory, triangle and line. Run last, as test_blend_constant. */
 static void
@@ -3821,6 +3855,7 @@ main(int argc, char **argv)
     test_depth_w_fixed(backend);
     test_key_color(backend);
     test_swizzled_buffers(backend);
+    test_blend_signed(backend);
 
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);

@@ -1006,6 +1006,13 @@ gfx3d_blend_constant(gfx3d_blend_t f)
     return (f >= GFX3D_BLEND_CONST_COLOR) && (f <= GFX3D_BLEND_INV_CONST_ALPHA);
 }
 
+/* Whether a blend operation reads the source as a two's complement byte, its factors unread. */
+static inline int
+gfx3d_blend_op_signed(gfx3d_blend_op_t op)
+{
+    return (op == GFX3D_BLEND_OP_ADD_SIGNED) || (op == GFX3D_BLEND_OP_REVERSE_SUBTRACT_SIGNED);
+}
+
 /* A factor of the blend's constant, ARGB8888, as each channel weighs by it: the constant, its alpha in every channel,
    or 255 less those, as EXT_blend_color has them. */
 static inline uint32_t

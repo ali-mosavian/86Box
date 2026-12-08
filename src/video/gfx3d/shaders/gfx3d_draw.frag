@@ -883,6 +883,12 @@ blended(uvec4 s, uvec4 prefog)
             case SH_BLEND_OP_MAX:
                 c = int(max(s[i], d[i]));
                 break;
+            case SH_BLEND_OP_ADD_SIGNED: /* the source a two's complement byte */
+                c = int(d[i]) + (int(s[i] ^ 128u) - 128);
+                break;
+            case SH_BLEND_OP_REVERSE_SUBTRACT_SIGNED:
+                c = int(d[i]) - (int(s[i] ^ 128u) - 128);
+                break;
             default:
                 c = sf[i] + df[i];
                 break;

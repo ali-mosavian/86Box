@@ -5828,6 +5828,137 @@ test_blend_constant(void)
 #endif
 }
 
+/* The signed operations add the source to the destination, or take it away, as a two's complement byte, the factors
+   unread, each channel held to 0-255 or wrapped: as nxdk_pgraph_tests' SignedAdd and SignedReverseSubtract read them
+   on the NV2A, the destination 0xffc08040 under sources of 0x01, 0xff, 0x7f and 0x80 on every channel. Each draw is
+   held before the next (SignedAddOrder). No compiler takes them: the interpreter draws them for the JIT. */
+static void
+test_blend_signed(void)
+{
+    static const uint32_t sources[4] = { 0x01010101, 0xffffffff, 0x7f7f7f7f, 0x80808080 };
+    static const struct {
+        gfx3d_blend_op_t op;
+        int              wrap;
+        uint32_t         want[4];
+    } cases[] = {
+        { GFX3D_BLEND_OP_ADD_SIGNED,              0, { 0xffc18141, 0xfebf7f3f, 0xffffffbf, 0x7f400000 } },
+        { GFX3D_BLEND_OP_REVERSE_SUBTRACT_SIGNED, 0, { 0xfebf7f3f, 0xffc18141, 0x80410100, 0xffffffc0 } },
+        { GFX3D_BLEND_OP_ADD_SIGNED,              1, { 0x00c18141, 0xfebf7f3f, 0x7e3fffbf, 0x7f4000c0 } },
+        { GFX3D_BLEND_OP_REVERSE_SUBTRACT_SIGNED, 1, { 0xfebf7f3f, 0x00c18141, 0x804101c1, 0x7f4000c0 } }
+    };
+    static const gfx3d_blend_t factors[3][2] = {
+        { GFX3D_BLEND_ONE,       GFX3D_BLEND_ONE           },
+        { GFX3D_BLEND_ZERO,      GFX3D_BLEND_ZERO          },
+        { GFX3D_BLEND_SRC_ALPHA, GFX3D_BLEND_INV_SRC_ALPHA }
+    };
+    const uint32_t at = (1 * WIDTH + 1) * 4;
+    gfx3d_state_t  st;
+
+    state_rgb565(&st);
+    st.color_format       = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch = WIDTH * 4;
+    st.gouraud            = 0;
+    st.blend              = 1;
+    for (size_t c = 0; c < (sizeof(cases) / sizeof(cases[0])); c++)
+        for (size_t f = 0; f < 3; f++)
+            for (size_t i = 0; i < 4; i++) {
+                const gfx3d_vertex_t v[3] = { vertex(0, 0, 0, sources[i]), vertex(8, 0, 0, sources[i]),
+                                              vertex(0, 8, 0, sources[i]) };
+
+                st.blend_op   = cases[c].op;
+                st.blend_wrap = cases[c].wrap;
+                st.blend_src  = factors[f][0];
+                st.blend_dst  = factors[f][1];
+                memset(vram, 0, sizeof(vram));
+                gfx3d_store_le(vram + at, 4, 0xffc08040);
+                gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+                if (gfx3d_load_le(vram + at, 4) != cases[c].want[i]) {
+                    fprintf(stderr, "signed blend op %d wrap %d factors %zu source %08x: %08x, want %08x\n", st.blend_op,
+                            st.blend_wrap, f, sources[i], gfx3d_load_le(vram + at, 4), cases[c].want[i]);
+                    failures++;
+                }
+            }
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        st.blend_wrap = 0;
+        st.blend_src  = GFX3D_BLEND_ONE;
+        st.blend_dst  = GFX3D_BLEND_ONE;
+        st.blend_op   = GFX3D_BLEND_OP_ADD;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+        st.blend_op = GFX3D_BLEND_OP_ADD_SIGNED;
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+        st.blend_op = GFX3D_BLEND_OP_REVERSE_SUBTRACT_SIGNED;
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+    }
+#endif
+}
+
+/* Signed blends drawn over one another by a renderer, compiled or not and on four threads, each held before the next:
+   destination 0xfe, then 0x02 and 0xfe added (0xfd, nxdk_pgraph_tests' SignedAddOrder strip 4), and 0x01 less 0x02
+   and then 0xfe (0x02, SignedReverseSubtractOrder strip 0), as the interpreter draws them one by one. */
+static void
+test_renderer_blend_signed(void)
+{
+    static uint8_t     expected[sizeof(vram)];
+    gfx3d_renderer_t  *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    static const struct {
+        gfx3d_blend_op_t op;
+        uint32_t         destination, first, second, want;
+    } strips[2] = {
+        { GFX3D_BLEND_OP_ADD_SIGNED,              0xfefefefe, 0x02020202, 0xfefefefe, 0xfdfdfdfd },
+        { GFX3D_BLEND_OP_REVERSE_SUBTRACT_SIGNED, 0x01010101, 0x02020202, 0xfefefefe, 0x02020202 }
+    };
+    gfx3d_state_t st;
+
+    if (!renderer)
+        return;
+    state_rgb565(&st);
+    st.color_format       = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch = WIDTH * 4;
+    st.gouraud            = 0;
+    st.blend              = 1;
+    st.blend_src          = GFX3D_BLEND_ONE;
+    st.blend_dst          = GFX3D_BLEND_ONE;
+    for (int pass = 0; pass < 3; pass++) {
+        memset(vram, 0, sizeof(vram));
+        if (pass) {
+            gfx3d_renderer_set_jit(renderer, GFX3D_JIT_ON);
+            gfx3d_renderer_set_threads(renderer, (pass == 2) ? 4 : 1);
+        }
+        for (int s = 0; s < 2; s++) /* a strip of 16 columns each */
+            for (int y = 0; y < HEIGHT; y++)
+                for (int x = 16 * s; x < 16 * s + 16; x++)
+                    gfx3d_store_le(vram + (y * WIDTH + x) * 4, 4, strips[s].destination);
+        for (int s = 0; s < 2; s++) {
+            const float    x0        = (float) (16 * s);
+            const uint32_t colors[2] = { strips[s].first, strips[s].second };
+
+            st.blend_op = strips[s].op;
+            for (int k = 0; k < 2; k++) {
+                const gfx3d_vertex_t v[3] = { vertex(x0, 0, 0, colors[k]), vertex(x0 + 16, 0, 0, colors[k]),
+                                              vertex(x0, 16, 0, colors[k]) };
+
+                if (pass)
+                    gfx3d_draw(renderer, &st, &v[0], &v[1], &v[2], 0.5f);
+                else
+                    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+            }
+        }
+        if (pass) {
+            gfx3d_synchronize(renderer);
+            CHECK(!memcmp(vram, expected, sizeof(vram)));
+        } else {
+            CHECK(gfx3d_load_le(vram + (1 * WIDTH + 1) * 4, 4) == strips[0].want);
+            CHECK(gfx3d_load_le(vram + (1 * WIDTH + 17) * 4, 4) == strips[1].want);
+            memcpy(expected, vram, sizeof(vram));
+        }
+    }
+    gfx3d_renderer_close(renderer);
+}
+
 /* Every constant factor against every factor the compiler compiles, either way round, each operation, wrapped or
    clamped, under both arithmetics and products and through the four-pixel loop and the one of single pixels (a
    destination key that keys nothing), into every target format, draws as the interpreter draws it on x86-64. A state
@@ -11762,6 +11893,8 @@ main(void)
     test_blend_ops();
     test_blend_constant();
     test_renderer_blend_constant();
+    test_blend_signed();
+    test_renderer_blend_signed();
     test_blend_sum_once();
     test_alpha_in_depth();
     test_dest_key();

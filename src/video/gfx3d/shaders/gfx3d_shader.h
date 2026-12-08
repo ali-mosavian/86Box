@@ -187,6 +187,8 @@
 #define SH_BLEND_OP_REVERSE_SUBTRACT 2
 #define SH_BLEND_OP_MIN              3
 #define SH_BLEND_OP_MAX              4
+#define SH_BLEND_OP_ADD_SIGNED       5 /* the shader's blend alone */
+#define SH_BLEND_OP_REVERSE_SUBTRACT_SIGNED 6
 
 /* How a target format keeps red, green and blue. */
 #define SH_MIX_CHANNELS  0
