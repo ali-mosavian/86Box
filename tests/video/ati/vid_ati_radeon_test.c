@@ -870,6 +870,58 @@ surface_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* The host apertures' byte swaps (M6 RRG: SURFACE_CNTL, SURFn_INFO):
+   inside a surface its AP0_SWP or AP1_SWP, outside every surface
+   NONSURF_AP0_SWP or NONSURF_AP1_SWP; 1 swaps each word's bytes, 2
+   reverses each dword's. A surface with PITCHSEL 0 still swaps, as the
+   DDX's big-endian front buffer surface does, and so does one while
+   SURF_TRANSLATION_DIS is set. */
+static void
+surface_swap_tests(void)
+{
+    const uint32_t base = 0x120000;
+    const uint8_t *v    = NULL;
+
+    open_decoded(NULL);
+    v = dev->svga.vram + base;
+    wr(RADEON_SURFACE0_LOWER_BOUND, base);
+    wr(RADEON_SURFACE0_LOWER_BOUND + 4, base + 0x7ff);
+    wr(RADEON_SURFACE0_LOWER_BOUND + 8, (2u << 20) | (1u << 22)); /* AP0 32-bit, AP1 16-bit, no pitch */
+    wr(RADEON_SURFACE_CNTL, (1u << 20) | (2u << 22));             /* outside: AP0 16-bit, AP1 32-bit */
+    dev->lfb_mapping.write_l(LFB + base, 0x11223344, dev);
+    CHECK(v[0] == 0x11 && v[1] == 0x22 && v[2] == 0x33 && v[3] == 0x44);
+    CHECK(dev->lfb_mapping.read_l(LFB + base, dev) == 0x11223344);
+    dev->lfb_mapping.write_l(LFB + RADEON_APER_SIZE + base + 4, 0x11223344, dev);
+    CHECK(v[4] == 0x33 && v[5] == 0x44 && v[6] == 0x11 && v[7] == 0x22);
+    /* A byte and a word take the lanes the dword's bytes take. */
+    dev->lfb_mapping.write_b(LFB + base + 8, 0xab, dev);
+    dev->lfb_mapping.write_w(LFB + base + 12, 0xbeef, dev);
+    CHECK(v[11] == 0xab && v[15] == 0xef && v[14] == 0xbe);
+    CHECK(dev->lfb_mapping.read_w(LFB + base + 12, dev) == 0xbeef);
+    dev->lfb_mapping.write_l(LFB + base + 0x1000, 0x11223344, dev);
+    CHECK(v[0x1000] == 0x33 && v[0x1001] == 0x44 && v[0x1002] == 0x11 && v[0x1003] == 0x22);
+    dev->lfb_mapping.write_l(LFB + RADEON_APER_SIZE + base + 0x1004, 0x11223344, dev);
+    CHECK(v[0x1004] == 0x11 && v[0x1005] == 0x22 && v[0x1006] == 0x33 && v[0x1007] == 0x44);
+    /* Translation off leaves the swaps to the surfaces. */
+    wr(RADEON_SURFACE_CNTL, 0x100);
+    dev->lfb_mapping.write_l(LFB + base + 16, 0x11223344, dev);
+    CHECK(v[16] == 0x11 && v[19] == 0x44);
+    dev->lfb_mapping.write_l(LFB + base + 0x1008, 0x11223344, dev);
+    CHECK(v[0x1008] == 0x44 && v[0x100b] == 0x11);
+    /* With the swaps cleared the bytes read as they lie. */
+    wr(RADEON_SURFACE0_LOWER_BOUND + 8, 0);
+    CHECK(dev->lfb_mapping.read_l(LFB + base, dev) == 0x44332211);
+    /* NONSURF alone swaps; a dword across the surface's end takes each
+       side's swap, as the CPU's two bus cycles do. */
+    wr(RADEON_SURFACE_CNTL, 2u << 20);
+    CHECK(dev->lfb_mapping.read_l(LFB + base + 0x1000, dev) == 0x33441122);
+    wr(RADEON_SURFACE0_LOWER_BOUND + 8, 2u << 20);
+    wr(RADEON_SURFACE_CNTL, 1u << 20);
+    dev->lfb_mapping.write_l(LFB + base + 0x7fe, 0xddccbbaa, dev);
+    CHECK(v[0x7fd] == 0xaa && v[0x7fc] == 0xbb && v[0x801] == 0xcc && v[0x800] == 0xdd);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* A target for the display's lines, as the emulator's monitor has. */
 static bitmap_t *
 target_alloc(void)
@@ -6181,6 +6233,7 @@ main(void)
     bus_clock_tests();
     memory_tests();
     surface_tests();
+    surface_swap_tests();
     display_tests();
     crtc_reset_tests();
     overlay_tests();

@@ -591,24 +591,31 @@ VRAM, behind the AGP window or the PCI GART, get a copy taken at each draw (`vid
 | 0130h | HOST_PATH_CNTL | RW | 0 | HDP_APER_CNTL [23] (0: both apertures reach the same memory from MC_FB_START; 1: aperture 1 continues where 0 ends); HP_LIN_RD_CACHE_DIS [24]; HP_RBBM_LOCK_DIS [25]; HDP_SOFT_RESET [26]; HDP_READ_BUFFER_INVALIDATE [27] (Linux); HDP_WRITE_COMBINER_TIMEOUT [30:28] (0-28 BCLK in steps of 4; 7 recommended); HP_TEST_RST_CNTL [31] |
 | 0138h | HDP_DEBUG | RW | 0 | HDP_0_DEBUG to HDP_7_DEBUG [7:0], spare bits |
 | 013Ch | SW_SEMAPHORE | RW | 0 | [15:0], software's scratch; no effect on the chip |
-| 0B00h | SURFACE_CNTL | RW | 00000100h | SURF_TRANSLATION_DIS [8] (all surfaces off); NONSURF_AP0_SWP [21:20], NONSURF_AP1_SWP [23:22]: byte swap for accesses outside every surface (0 none, 1 16-bit, 2 32-bit) |
+| 0B00h | SURFACE_CNTL | RW | 00000100h | SURF_TRANSLATION_DIS [8] (no surface tiles; the swaps still follow the surfaces); NONSURF_AP0_SWP [21:20], NONSURF_AP1_SWP [23:22]: byte swap for accesses outside every surface (0 none, 1 16-bit, 2 32-bit) |
 | 0B04h + 10h·n | SURFn_LOWER_BOUND | RW | 0 | [27:11] the surface's first byte, as an aperture offset; [10:0] read 0 |
 | 0B08h + 10h·n | SURFn_UPPER_BOUND | RW | 000007FFh | [27:11] its last byte; [10:0] read 1 |
 | 0B0Ch + 10h·n | SURFn_INFO | RW | 0 | PITCHSEL [9:0] in octwords; TILE_MODE [17:16] (0 macro, 1 macro and micro, 2 32-bit depth, 3 16-bit depth); AP0_SWP [21:20]; AP1_SWP [23:22]; WRITE_FLAG [24] R; READ_FLAG [25] R |
 | 0BF8h | SURFACE_ACCESS_FLAGS | R | ? | write flags [10:0] (surfaces 0-7, non-surface, linear, VGA), read flags [26:16] |
 | 0BFCh | SURFACE_ACCESS_CLR | W | | clears the flags |
 
-Sources: M6 RRG pp. 2-335, 2-336, 2-357 to 2-365; Linux; model (`surface_tests`, `hdp_scratch_tests`). n is 0-7. The colour tilings take
-PITCHSEL in steps of 16 octwords; the depth tilings in steps of 2 (32-bit) or 1 (16-bit). Writable masks:
-HOST_PATH_CNTL 77800000h, HDP_DEBUG FFh, SW_SEMAPHORE FFFFh, SURFACE_CNTL F00100h, bounds 0FFFF800h, SURFn_INFO
-F303FFh (m).
+Sources: M6 RRG pp. 2-335, 2-336, 2-357 to 2-365; Linux; DDX radeon_driver.c, legacy_crtc.c; model (`surface_tests`,
+`surface_swap_tests`, `hdp_scratch_tests`). n is 0-7. The colour tilings take PITCHSEL in steps of 16 octwords; the
+depth tilings in steps of 2 (32-bit) or 1 (16-bit). Writable masks: HOST_PATH_CNTL 77800000h, HDP_DEBUG FFh,
+SW_SEMAPHORE FFFFh, SURFACE_CNTL F00100h, bounds 0FFFF800h, SURFn_INFO F303FFh (m).
 
 A host access to BAR0 at an offset inside [LOWER, UPPER] of a surface with PITCHSEL ≠ 0, while translation is on,
 sees the tiled surface as rows of PITCHSEL × 16 bytes from LOWER. The model translates the colour tilings with the
 macro tile of 256 bytes by 8 lines (macro with micro as macro), compares bounds with the offset modulo 64 MB (so
 both apertures see the same surfaces), lets the first matching surface win, splits an access that crosses a tile
-into bytes, and leaves the depth tilings and all byte swaps untranslated. HOST_PATH_CNTL is stored only: both
-apertures reach the same memory.
+into bytes, and leaves the depth tilings untranslated. HOST_PATH_CNTL is stored only: both apertures reach the same
+memory.
+
+Byte swaps: an access inside a surface's bounds takes its AP0_SWP or AP1_SWP by the aperture, one outside every
+surface the NONSURF field; 1 swaps the bytes of each word, 2 reverses each dword. PITCHSEL 0 disables the tiling,
+not the surface: the DDX gives its big-endian front buffer's surface the swaps whether tiled or not, and sets the
+NONSURF swaps by the pixel size. The model takes the first surface whose bounds hold the access, any PITCHSEL, with
+translation on or off (`surface_swap_tests`), and moves each byte to its lane (a word write through a 32-bit swap
+lands in the dword's other half).
 
 Example, Catalyst 6.2 on the 7000: SURFACE0 118000h-171FFFh, SURF0_INFO 30h (a 768-byte pitch, macro tiled),
 SURFACE_CNTL 0. The CPU writes row 10, column 300 at aperture offset 118000h + 10 × 768 + 300. It lands in band 1
@@ -948,6 +955,7 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | `mc_idle_tests` | MC_IDLE clear for a fill's time in the bandwidth model |
 | `master_abort_tests` | RECEIVED_MASTER_ABORT on an unclaimed bus-master read and write, W1C |
 | `surface_tests` | Catalyst's macro-tiled desktop through SURFACE0, both apertures, tile-crossing accesses |
+| `surface_swap_tests` | surface and NONSURF byte swaps per aperture, a surface with PITCHSEL 0, translation off, bytes and words, a dword across a surface's end |
 | `irq_tests` | GUI_IDLE at reset, latching, W1C, SW_INT_SET, GEN_INT_CNTL mask |
 | `address_space_tests` | MC window bits, VRAM wrap, PCI GART translation, TLB registers, DIS_OUT_OF_PCI_GART_ACCESS |
 | `dma_tests` | DTAQ_AVAIL depths, a GUI table through the GART to VRAM and to a register with swap, INTDIS |
@@ -970,8 +978,10 @@ the renderer backend and does not affect this block.
 - AP_SIZE 01 (256 MB) and 10 (64 MB): BAR0 and CONFIG_APER_SIZE values.
 - PLL_MASK_READ_B: only the counter's three low bits, or the whole count; TEST_CLK0 codes other than 1.
 - When GUI_IDLE_STAT latches again after reset (each busy-to-idle edge, as on the Rage 128?).
-- HDP_APER_CNTL 1, the HDP read cache, APER_REG_ENDIAN, the surface and non-surface byte swaps; which of two
-  overlapping surfaces wins; the macro tile's 16-line checkerboard the RRG names.
+- HDP_APER_CNTL 1, the HDP read cache, APER_REG_ENDIAN; which of two overlapping surfaces wins; the macro tile's
+  16-line checkerboard the RRG names.
+- Byte swaps while SURF_TRANSLATION_DIS is set: that field says they still follow the surfaces, the NONSURF fields
+  say they are "always used" then. Swap code 3.
 - What reaches the bus through the PCI board's MC_AGP_LOCATION window; which window wins when FB and AGP overlap.
 - RBBM_SOFT_RESET: which registers each bit resets.
 - DMA ABORT_EN, ACTIVE, and queue behaviour with more than one table queued.
@@ -1009,8 +1019,8 @@ the renderer backend and does not affect this block.
 - BAR0 is 128 MB whatever AP_SIZE says; PMCSR is stored only.
 - ROMIDCFG reads 6 (ST serial ROM) on both boards: the 7000's flash is a Winbond W25P10, an M25P10-compatible part,
   and the AGP RV100 dump reads 6; the 7200's ROM part is not known.
-- Surfaces: first match wins; colour tilings only, macro with micro as macro; no byte swaps; HOST_PATH_CNTL stored
-  only.
+- Surfaces: first match wins; colour tilings only, macro with micro as macro; HOST_PATH_CNTL stored only.
+- Byte swaps follow the surfaces with SURF_TRANSLATION_DIS set, as that field says; code 3 swaps nothing.
 - A second instance of a board is the secondary card.
 
 ## Sources

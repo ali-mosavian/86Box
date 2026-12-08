@@ -23,7 +23,8 @@ documents; each fixed gap added a check that failed before its fix.
 | `mc_channel_tests`, `memory_tests`, `mc_idle_tests` | MEM_CNTL channels, MC_STATUS and MC_IDLE, CONFIG_MEMSIZE as POST leaves it |
 | `clock_tests`, `ppll_tests`, `clk_pwrmgt_tests`, `pll_reset_tests`, `pll_storage_tests`, `pll_pwrmgt_tests`, `bus_clock_tests` | PLL window, test counter, pixel PLL, clock power management, PLL resets and masks |
 | `ddc_tests`, `i2c_tests` | Open-drain DDC pads and EDID, the hardware I2C master |
-| `surface_tests` | SURFACE_CNTL and SURFACE0-7: tiled CPU access (byte swaps are not translated) |
+| `surface_tests` | SURFACE_CNTL and SURFACE0-7: tiled CPU access |
+| `surface_swap_tests` | The surface and NONSURF byte swaps of both apertures |
 | `hdp_scratch_tests` | SW_SEMAPHORE and HDP_DEBUG |
 | `display_tests`, `crtc_reset_tests` | Extended CRTC, pitch, offset, palette, cursor, scanout; CRTC1 with its timing at reset |
 | `overlay_tests`, `overlay_gamma_tests` | OV0 lock, flip, window, transform (S3.11 and S3.8), keys, gamma unit |

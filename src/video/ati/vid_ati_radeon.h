@@ -318,6 +318,7 @@ typedef struct radeon_t {
     } eng;                     /* vid_ati_radeon_engine.c */
 
     uint8_t surfaces; /* the surfaces the host apertures translate (vid_ati_radeon_surface.c) */
+    uint8_t swaps;    /* a surface or SURFACE_CNTL sets a byte swap */
 
     /* The 2D engine (vid_ati_2d.c, its R100 parts in vid_ati_radeon_2d.c).
        Its surfaces hold an engine address and the pitch in bytes [13:0]
@@ -544,6 +545,9 @@ extern const ati_regs_table_t radeon_surface_regs;
 void                          radeon_surface_reset(radeon_t *dev);
 /* The aperture offset a host access to aperture offset addr reaches. */
 uint32_t radeon_surface_translate(const radeon_t *dev, uint32_t addr);
+/* The byte lanes a host access to aperture offset addr flips: 0, 1 (a
+   16-bit swap) or 3 (a 32-bit swap). */
+uint32_t radeon_surface_swap(const radeon_t *dev, uint32_t addr);
 
 /* vid_ati_radeon_2d.c: the 2D engine's R100 parts, its registers, the
    CP's 2D packets, and the lane the engines draw video memory through.

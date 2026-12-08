@@ -29,8 +29,19 @@
  *          same row and column, unless SURFACE_CNTL's
  *          SURF_TRANSLATION_DIS is set or PITCHSEL is 0 [1]. The first
  *          surface whose bounds hold an access takes it (modelled). The
- *          depth tilings (TILE_MODE 2 and 3) and the endian swaps are
- *          not modelled: their accesses reach video memory as they are.
+ *          depth tilings (TILE_MODE 2 and 3) are not modelled: their
+ *          accesses reach video memory as they are.
+ *
+ *          The same apertures swap bytes for a big-endian CPU: an access
+ *          in a surface takes its AP0_SWP or AP1_SWP, by the aperture,
+ *          one outside every surface NONSURF_AP0_SWP or NONSURF_AP1_SWP
+ *          [1]. 1 swaps the bytes of each word, 2 reverses those of each
+ *          dword. A surface with PITCHSEL 0 still swaps, as the DDX's
+ *          front buffer surface does on a big-endian host [4], and the
+ *          swaps keep to the surfaces while SURF_TRANSLATION_DIS is set
+ *          [1] (the guide's NONSURF fields say "always used" then; this
+ *          follows the SURF_TRANSLATION_DIS field). Code 3 is named
+ *          nowhere and swaps nothing (modelled).
  *
  *          Catalyst 6.2's Windows 98 driver puts the 640x480 8 bpp
  *          desktop at 118000h, macro tiled with a 768-byte pitch, and
@@ -52,6 +63,12 @@
  *          [3] Mesa radeon driver, radeon_span.c and radeon_tex.c, and
  *              Linux drivers/gpu/drm/radeon/radeon_state.c: the micro
  *              tile, and the macro tiling of the R100's colour buffers.
+ *
+ *          [4] xf86-video-ati 6.13.1, src/radeon_driver.c
+ *              RADEONChangeSurfaces and src/legacy_crtc.c
+ *              RADEONInitSurfaceCntl (MIT licence): SURF_AP0/AP1_SWP on
+ *              the front buffer's surface, tiled or not, and the
+ *              NONSURF swaps, by the pixel size.
  *
  * Authors: Ali Mosavian
  *
@@ -75,6 +92,8 @@
 #define SURF_BOUND_RW        0x0ffff800 /* SURFn_LOWER and SURFn_UPPER [27:11] */
 #define SURF_UPPER_ONES      0x000007ff /* SURFn_UPPER [10:0] read 1 */
 #define SURF_INFO_RW         0x00f303ff /* PITCHSEL [9:0], TILE_MODE [17:16], AP0_SWP and AP1_SWP */
+#define SURF_SWP_SHIFT       20         /* AP0_SWP [21:20], AP1_SWP [23:22], in SURFn_INFO and SURFACE_CNTL */
+#define SURF_SWPS            0x00f00000
 #define SURF_PITCHSEL        0x000003ff
 #define SURF_TILE_MODE_SHIFT 16
 #define SURF_COLOR_PITCH     0x000003f0 /* the colour tilings take the pitch in 16-octword steps */
@@ -140,17 +159,40 @@ radeon_surface_translate(const radeon_t *dev, uint32_t addr)
     return addr;
 }
 
+/* The swap codes' byte-lane flips [1]. */
+static const uint8_t swap_flip[4] = { 0, 1, 3, 0 };
+
+uint32_t
+radeon_surface_swap(const radeon_t *dev, uint32_t addr)
+{
+    const uint32_t a     = addr & (RADEON_APER_SIZE - 1);
+    const unsigned shift = SURF_SWP_SHIFT + ((addr & RADEON_APER_SIZE) ? 2 : 0);
+    uint32_t       ctl   = ati_regs_stored(&dev->regs, RADEON_SURFACE_CNTL);
+
+    for (unsigned n = 0; n < RADEON_SURFACES; n++) {
+        if ((a >= ati_regs_stored(&dev->regs, SURF_LOWER(n))) && (a <= ati_regs_stored(&dev->regs, SURF_UPPER(n)))) {
+            ctl = ati_regs_stored(&dev->regs, SURF_INFO(n));
+            break;
+        }
+    }
+    return swap_flip[(ctl >> shift) & 3];
+}
+
 /* The surfaces that translate: those with a pitch, while
-   SURF_TRANSLATION_DIS is clear. */
+   SURF_TRANSLATION_DIS is clear; and whether any access swaps. */
 static void
 surfaces_update(radeon_t *dev)
 {
+    const uint32_t ctl = ati_regs_stored(&dev->regs, RADEON_SURFACE_CNTL);
+
     dev->surfaces = 0;
-    if (ati_regs_stored(&dev->regs, RADEON_SURFACE_CNTL) & SURF_TRANSLATION_DIS)
-        return;
+    dev->swaps    = (ctl & SURF_SWPS) != 0;
     for (unsigned n = 0; n < RADEON_SURFACES; n++) {
-        if (ati_regs_stored(&dev->regs, SURF_INFO(n)) & SURF_PITCHSEL)
+        const uint32_t info = ati_regs_stored(&dev->regs, SURF_INFO(n));
+
+        if (!(ctl & SURF_TRANSLATION_DIS) && (info & SURF_PITCHSEL))
             dev->surfaces |= 1u << n;
+        dev->swaps |= (info & SURF_SWPS) != 0;
     }
 }
 

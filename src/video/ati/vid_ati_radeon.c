@@ -205,11 +205,21 @@ static const radeon_board_t radeon_boards[] = {
 /* A host access reaches video memory through the surfaces
    (vid_ati_radeon_surface.c), which keep each octword whole: an access
    inside one reaches consecutive bytes, one across two goes a byte at a
-   time. */
+   time. A byte swap moves each byte to another lane of its dword, so a
+   swapped access goes a byte at a time too. */
 static int
 radeon_fb_split(const radeon_t *dev, uint32_t addr, unsigned size)
 {
-    return dev->surfaces && (((addr & 15) + size) > 16);
+    return (dev->surfaces && (((addr & 15) + size) > 16)) || ((size > 1) && dev->swaps && radeon_surface_swap(dev, addr));
+}
+
+/* The video memory byte a host access at addr reaches first. */
+static uint32_t
+radeon_fb_to(const radeon_t *dev, uint32_t addr)
+{
+    const uint32_t to = dev->surfaces ? radeon_surface_translate(dev, addr) : addr;
+
+    return (dev->swaps ? (to ^ radeon_surface_swap(dev, addr)) : to) & dev->vram_mask;
 }
 
 static uint32_t
@@ -223,7 +233,7 @@ radeon_fb_read(radeon_t *dev, uint32_t addr, unsigned size)
             val |= radeon_fb_read(dev, addr + i, 1) << (i * 8);
         return val;
     }
-    to = (dev->surfaces ? radeon_surface_translate(dev, addr) : addr) & dev->vram_mask;
+    to = radeon_fb_to(dev, addr);
     radeon_2d_read_access(dev, to, size);
     for (unsigned i = 0; i < size; i++)
         val |= (uint32_t) dev->svga.vram[(to + i) & dev->vram_mask] << (i * 8);
@@ -244,7 +254,7 @@ radeon_fb_write(radeon_t *dev, uint32_t addr, uint32_t val, unsigned size)
     }
     if (dev->trace_fb)
         ati_trace_access(&dev->trace, ATI_TRACE_FB, 1, addr, size, val, 0);
-    to = (dev->surfaces ? radeon_surface_translate(dev, addr) : addr) & dev->vram_mask;
+    to = radeon_fb_to(dev, addr);
     radeon_2d_access(dev, to, size);
     for (unsigned i = 0; i < size; i++)
         dev->svga.vram[(to + i) & dev->vram_mask] = (uint8_t) (val >> (i * 8));
