@@ -311,7 +311,9 @@ WAIT_UNTIL (M6 RRG pp. 2-82 to 2-83):
 | 30 | WAIT_BOTH_CRTC_PFLIP | Both CRTCs' pending flips |
 | 31 | ENG_DISPLAY_SELECT | Bits 0–3 refer to CRTC2 instead of CRTC1 |
 
-The DDX and Linux headers put CMDFIFO_ENTRIES at [16:10] and name bit 13 WAIT_AGP_FLUSH. This chapter follows the RRG.
+The DDX and Linux headers put CMDFIFO_ENTRIES at [16:10], over WAIT_CMDFIFO itself and the waits they define at bits
+11 and 13 to 16, and name bit 13 WAIT_AGP_FLUSH. The Rage 128 RRG also has [26:20] (p. 7-56). This chapter follows the
+RRGs.
 On real boards WAIT_UNTIL does not read back what was written: an RV100 reads 000FDBF1h, 000FDFF1h or 000FDBF9h, and an
 M6 reads 000FDBF1h (hardware dumps).
 
@@ -862,7 +864,8 @@ Environment switches:
 - **CP_SYNC.** What it does in DMA_GUI_TABLE_ADDR. The ABORT_EN protocol.
 - **NQWAIT_UNTIL.** Its behaviour from the stream.
 - **Command FIFO.** How the RBBM orders the host's writes against the CP's; whether a read of a queued register waits
-  behind held writes; what the host's bus does on a full FIFO.
+  behind held writes; what the host's bus does on a full FIFO. How the CP's writes fill it, for WAIT_CMDFIFO from the
+  stream: the entries a type-3 packet takes.
 - **Engine time.** Real engine and CP throughput, for the timing model.
 
 ## Model choices

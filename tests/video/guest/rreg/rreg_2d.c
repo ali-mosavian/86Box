@@ -1975,7 +1975,10 @@ odd_source(rr *r, u32 srcdt)
             }
             cand += got == want;
         }
-    rr_check(r, "pixels of the copy drawn", w * h, drawn);
+    /* No source gives either conversion: the M6 RRG (p. 2-117) only names datatypes 6 and 7, and no ATI or open driver
+       sends them (of the CLUT sources, XP's 2D driver uses 5 only). Whether the engine draws them is reported, not
+       checked. */
+    rr_info(r, "pixels of the copy drawn (of 48)", drawn);
     rr_note(r, srcdt == 6 ? "candidate: each byte through the CLUT entry's same byte (a gamma ramp)" : "candidate: the high byte of each 16-bit channel");
     rr_info(r, "pixels matching the candidate", cand);
 }

@@ -1447,11 +1447,15 @@ csq_data(rr *r)
         rr_pkt0_one(r, SCRATCH(2 + i), MK(0x30 + i));
     }
     rr_cp_wait(r, 2000);
+    /* No source gives the CSQ RAM's layout: the M6 RRG's CSQ_ADDR [9:2] reaches 256 entries, Linux's debugfs
+       (r100_debugfs_cp_csq_fifo_show) reads 0-255 as the ring's, 256-512 and 640 up as the IBs', split by CP_CSQ_MODE
+       (744h), which the RRG lacks. Which entry holds ring dword k is a guess: reported, not checked. */
+    rr_note(r, "the CSQ RAM's layout is unknown: the entries are logged against the ring dwords");
     for (u32 k = 0; k < 8; k++) {
-        char what[48];
+        char what[64];
         wr(r, CP_CSQ_ADDR, k << 2);
-        rr_sprintf(what, sizeof(what), "entry %u: ring dword %u", k, k);
-        rr_check(r, what, want[k], rd(r, CP_CSQ_DATA));
+        rr_sprintf(what, sizeof(what), "entry %u (ring dword %u: %x)", k, k, want[k]);
+        rr_info(r, what, rd(r, CP_CSQ_DATA));
     }
 }
 
@@ -2108,7 +2112,10 @@ rbbm_cp_idle(rr *r)
         return;
     rr_flush_idle(r);
     rr_cp_wait(r, 2000);
-    rr_check(r, "CP on, ring empty, engines idle", 0x80010140u, rd(r, RBBM_STATUS));
+    /* The dumps conflict (ati-radeon-cp.md): an RV100 under DRI read 80010140h with the CP on and the ring empty, an M6
+       under KMS 140h. No source says which bits 31 and 16 report then: reported, not checked. */
+    rr_note(r, "the dumps conflict: RV100 under DRI 80010140h, M6 under KMS 140h");
+    rr_info(r, "CP on, ring empty, engines idle (RV100 DRI 80010140h, M6 KMS 140h)", rd(r, RBBM_STATUS));
 }
 
 static void
@@ -2126,10 +2133,13 @@ cmdfifo_debug(rr *r)
     (void) rd(r, SCRATCH(4));
     u32 s1 = rd(r, RBBM_CMDFIFO_STAT);
     rr_note(r, "STAT before %x, after three writes %x", s0, s1);
-    rr_check(r, "WPTR moved by three", (((s0 >> 8) + 3) & 0x3f), (s1 >> 8) & 0x3f);
+    /* No source settles the debug view: the M6 RRG gives _DATAL and _DATAH, Linux's debugfs
+       (r100_debugfs_rbbm_info_show) reads an entry's address with _ADDR bit 8 set and its data without, both at E74h;
+       no driver writes these. Which writes take an entry, and what _DATAL shows, are reported, not checked. */
+    rr_info(r, "WPTR moved by (three writes)", ((s1 >> 8) - (s0 >> 8)) & 0x3f);
     rr_check(r, "the FIFO drained: RPTR = WPTR", (s1 >> 8) & 0x3f, s1 & 0x3f);
     wr(r, RBBM_CMDFIFO_ADDR, ((s1 >> 8) - 1) & 0x3f);
-    rr_check(r, "the last entry's data", MK(0x62), rd(r, RBBM_CMDFIFO_DATAL));
+    rr_info(r, "the last entry's DATAL (written 43500062h)", rd(r, RBBM_CMDFIFO_DATAL));
     rr_note(r, "the RRG gives no DATAH layout beyond [11:0]: logged");
     rr_info(r, "the last entry's DATAH", rd(r, RBBM_CMDFIFO_DATAH));
     core_restart(r);
@@ -3074,7 +3084,9 @@ engine_time_3d(rr *r)
         seen |= rd(r, RBBM_STATUS);
     rr_cp_wait(r, 2000);
     rr_note(r, "RBBM_STATUS bits seen %x", seen);
-    rr_check_mask(r, "SE_BUSY seen while the triangles ran", 0x00100000u, 0x00100000u, seen);
+    /* No source gives the setup engine's rate (nor the texture cache's or HyperZ's), so whether SE_BUSY shows while
+       zero-area triangles run is reported, not checked. */
+    rr_info(r, "SE_BUSY seen while the triangles ran", seen & 0x00100000u);
 }
 
 /* ======== cases that can wedge the CP: last, each recovering with an engine reset and the core's ring ======== */
@@ -3216,7 +3228,11 @@ wait_cmdfifo(rr *r)
     rr_pkt0_one(r, SCRATCH(2), MK(1));
     rr_cp_kick(r);
     spin_ms(2);
-    rr_check(r, "one write behind a wait for 32 entries: held", 0, rd(r, SCRATCH(2)));
+    /* CMDFIFO_ENTRIES is at [26:20] in the M6 and Rage 128 RRGs; the headers' shift 10 would put it over
+       WAIT_CMDFIFO itself and the waits they define at bits 11 and 13 to 16. But no source says how the CP's own
+       writes fill the command FIFO (the entries a type-3 packet takes, their order against the host's), so whether
+       this wait holds the stream is reported, not checked. */
+    rr_info(r, "one write behind a wait for 32 entries: SCRATCH_REG2 (0: held)", rd(r, SCRATCH(2)));
     for (u32 i = 0; i < 48; i++)
         rr_pkt0_one(r, SCRATCH(4), i);
     rr_cp_kick(r);

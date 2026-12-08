@@ -655,12 +655,11 @@ irq_reset(rr *r)
     u32 st = rd(r, GEN_INT_STATUS), ev = INT_GUI_IDLE | INT_VBLANK | INT_VLINE | INT_VSYNC;
     rr_check(r, "GEN_INT_CNTL as POST left it", 0, rd(r, GEN_INT_CNTL));
     rr_check_mask(r, "GEN_INT_STATUS: GUI_IDLE and the CRTC's VBLANK, VLINE, VSYNC latched", ev, ev, st);
-    if (!r100(r))
-        rr_check(r, "GEN_INT_STATUS of an idle RV100", 0x00080c07u, st);
-    else {
-        rr_info(r, "GEN_INT_STATUS of the idle R100", st);
-        rr_note(r, "no R100 dump gives the idle value");
-    }
+    /* The one RV100 dump reads 00080C07h: bits 10 and 11 (FP2_DETECT_STAT, VSYNC_DIFF_OVER_LIMIT_STAT, M6 RRG pp. 2-86,
+       2-87) are the second head's events, and no source says what raised them on an idle board; no R100 dump gives
+       the value. Reported, not checked. */
+    rr_note(r, "idle RV100 dump: 00080C07h; bits 10 and 11 raised by an unknown event; no R100 dump");
+    rr_info(r, r100(r) ? "GEN_INT_STATUS of the idle R100" : "GEN_INT_STATUS of the idle RV100", st);
     rr_note(r, "SNAPSHOT and GEYSERVILLE need events these boards cannot raise here");
 }
 
