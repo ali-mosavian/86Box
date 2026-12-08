@@ -479,9 +479,18 @@ static void case_pfb(nvr *n)
         nvr_logf("  %06x %08x  %06x %08x  %06x %08x", regs[i], rd32(n, regs[i]), regs[i + 1], rd32(n, regs[i + 1]),
                  regs[i + 2], rd32(n, regs[i + 2]));
     if (is_celsius(n)) {
+        /* The boards' POST writes DEBUG_0 from the init script: 00020002h on the AGP-V7700, 0 on the AGP-V6600
+           (ZM_REG 100080h), so the case writes the GeForce2's value and puts the POST value back. */
+        const u32 d0 = rd32(n, 0x100080);
+        wr32(n, 0x100080, 0x00020002u);
+        const u32 d0_set = rd32(n, 0x100080);
+        wr32(n, 0x100080, d0);
+        const u32 d0_back = rd32(n, 0x100080);
+        nvr_logf("  DEBUG_0 %08x, after writing 00020002h %08x, put back %08x", d0, d0_set, d0_back);
         begin("greg-pfb-debug0-post", src);
-        verdict(n, "greg-pfb-debug0-post", rd32(n, 0x100080) != 0, "DEBUG_0 as POST left it (00020002h or 00020000h)",
-                1, rd32(n, 0x100080) != 0);
+        verdict(n, "greg-pfb-debug0-post", d0_set == 0x00020002u && d0_back == d0,
+                "DEBUG_0 after writing 00020002h (AGP-V7700 POST value), then the POST value put back", 0x00020002u,
+                d0_set);
         const u32 t = rd32(n, 0x100228);
         wr32(n, 0x100228, t | 0xffe0u);
         const u32 set = rd32(n, 0x100228);

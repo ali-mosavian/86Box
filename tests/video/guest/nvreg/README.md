@@ -24,7 +24,7 @@ Build with `sh build.sh OUTDIR` (needs `gcc -m32`).
 | `greg-pci-*` | all | PCI 2.2; envytools `pci.xml` | I/O and memory decode, bus master, BAR0/BAR1/ROM sizes, 40h writes 2Ch |
 | `greg-prom-nv3`, `greg-ramin-bar1-nv3`, `greg-rma-*` | all | NT4 nv3_mini; envytools `bars.rst`, `prma.rst` | PROM image, BAR1 RAMIN window, RMA signature, read and write |
 | `greg-pextdev-straps`, `greg-pextdev-override` | all | bus doc PEXTDEV; envytools `pstraps.rst` | the emulated boards' straps; a write with bit 31 overrides them, one without returns to the board's |
-| `greg-pfb-debug0-post`, `-timing-rmw`, `-mode-post`, `-boot0-nv10`, `-scramble` | NV4-NV15 | 6.50 `nvHalMcPower_NV04/NV10`; envytools `nv3_pfb.xml` | POST's PFB values read back; 100228h keeps FFE0h; SCRAMBLE reads 0; NV10 PFB BOOT_0 1Ch |
+| `greg-pfb-debug0-post`, `-timing-rmw`, `-mode-post`, `-boot0-nv10`, `-scramble` | NV4-NV15 | 6.50 `nvHalMcPower_NV04/NV10`; envytools `nv3_pfb.xml` | DEBUG_0 keeps a write (POST leaves 0 on the V6600); 1002C0h as POST left it; 100228h keeps FFE0h; SCRAMBLE reads 0; NV10 PFB BOOT_0 1Ch |
 | `greg-pfifo-runout-*`, `greg-pfifo-free`, `greg-pfifo-cache1-ring` | NV4-NV15 | envytools `hwtest/pfifo.cc`; nv4ref.h; 71.86 runout handler; pfifo doc | RAMRO entries for reasons 5, 2, 1 and 3; RUNOUT_STATUS 10h, 1, 101h; STATUS1 bit 0; FREE 1FCh or 0; overflow; CACHE1 takes 127 PIO writes |
 | `greg-pfifo-intr-en`, `-dma-timeslice`, `-pull1-engine`, `-cache-error`, `-debug0-error`, `-hash-write`, `-dma-pending` | NV4-NV15 | pfifo doc; 29.57 | INTR_EN 11111h; DMA_TIMESLICE; PULL1; CACHE_ERROR and DEBUG_0; HASH write; DMA_PENDING |
 | `greg-nv3-pfifo-*` | NV3 | envytools `hwtest/pfifo.cc` | Gray-code PUT, STATUS, password area, read runout, overflow, REASSIGN |
