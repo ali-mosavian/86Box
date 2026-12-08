@@ -15,12 +15,16 @@ nv4_pextdev_read(nv_t *d, uint32_t addr, int completes)
 }
 
 /* envytools pstraps.rst: a write with bit 31 set overrides the straps with the written bits 30:0; one with bit 31
-   clear returns to the straps sampled at reset. */
+   clear returns to the straps sampled at reset. The straps' crystal clocks the PLLs, and so PTIMER and the display. */
 static void
 nv4_pextdev_write(nv_t *d, uint32_t addr, uint32_t value)
 {
-    if (addr == NV3_PEXTDEV_BOOT_0 && d->chip->strap_override)
-        d->strap = (value & NV4_PEXTDEV_STRAP_OVERRIDE) ? value : d->chip->strap;
+    if (addr != NV3_PEXTDEV_BOOT_0 || !d->chip->strap_override)
+        return;
+    nv_ptimer_update(d);
+    d->strap = (value & NV4_PEXTDEV_STRAP_OVERRIDE) ? value : d->chip->strap;
+    nv_ptimer_schedule(d);
+    nv_vga_recalctimings(d);
 }
 
 /* PEXTDEV: only the boot straps. */

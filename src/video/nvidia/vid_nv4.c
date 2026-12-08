@@ -167,7 +167,6 @@ const nv_chip_t nv4_chip = {
     .rma_in                 = nv4_rma_in,
     .rma_out                = nv4_rma_out,
     .pcrtc_config_mask      = 7,
-    .crystal                = 13500000,
     .pll_reset              = { 0, 0, 0, 0 },
     .pll_select_vpll        = 0,
     .pll_locked             = 0x80000000, /* VPLL (bit 31): see nvidia-nv4.md */

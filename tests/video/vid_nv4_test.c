@@ -6911,6 +6911,28 @@ test_display_raster_position(void)
     nv3_rig_destroy(r);
 }
 
+/* STRAPS bit 6 picks the PLLs' crystal: 14.318 MHz set, 13.5 MHz clear (xf86-video-nv nv_setup.c, envytools
+   pstraps.rst). Every board's straps pick the crystal the model had fixed per chip; an override with bit 31 changes it.
+   Before, the crystal was fixed per chip and the strap ignored. */
+static void
+test_display_crystal_strap(void)
+{
+    nv3_rig_t        *r      = tnt_rig();
+    const uint32_t    straps = rd(r, PEXTDEV_STRAPS);
+    nv3_rig_display_t display;
+
+    nv3_rig_out(r, 0x3c2, nv3_rig_in(r, 0x3cc) | 0x0c); /* the VPLL */
+    wr(r, 0x680508, 0x00023f09);                         /* crystal * 63 / 9 / 4 */
+    nv3_rig_display(r, &display);
+    CHECK(display.pixel_clock == ((straps & 0x40) ? 25056815u : 23625000u), "straps %08x: %u Hz", straps,
+          display.pixel_clock);
+    wr(r, PEXTDEV_STRAPS, (straps ^ 0x40) | 0x80000000);
+    nv3_rig_display(r, &display);
+    CHECK(display.pixel_clock == ((straps & 0x40) ? 23625000u : 25056815u), "straps bit 6 flipped: %u Hz",
+          display.pixel_clock);
+    nv3_rig_destroy(r);
+}
+
 /* CR1F locks the extended CRTC registers (CR19 and up): 57h unlocks them, 75h unlocks reads only and any other value
    locks them; it reads 3, 1 and 0 (envytools nv_vga.xml; 45.23's ReadCRTCLock_NV04 decodes those three and writes
    the result back to restore the lock). Before, CR1F locked nothing and read back the last value written. */
@@ -7148,6 +7170,7 @@ static const test_t display_tests[] = {
     { "PRMVGA",           test_display_prmvga           },
     { "CURSYNC",          test_display_cursync          },
     { "raster position",  test_display_raster_position  },
+    { "crystal strap",    test_display_crystal_strap    },
     { "overlay",          test_display_overlay          },
     { "overlay filters",  test_display_overlay_filters  },
     { NULL,               NULL                          }

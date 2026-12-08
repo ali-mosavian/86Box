@@ -99,6 +99,7 @@
 #define NV4_PRAMDAC_PLL_LOCK 0x680514u /* lock bits, as nv_chip_t pll_locked */
 #define NV3_PEXTDEV_BOOT_0 0x101000u /* the boot straps */
 #define NV4_PEXTDEV_STRAP_OVERRIDE 0x80000000u
+#define NV3_PEXTDEV_STRAP_CRYSTAL 0x40u /* the PLLs' crystal: 14.318 MHz, clear 13.5 MHz */
 #define NV3_PRAMDAC_VIDEO_INTR_ENABLE 0x680140u
 #define NV10_PRAMDAC_GENERAL 0x680600u
 #define NV10_PRAMDAC_PALETTE 0x00000010u

@@ -12,12 +12,15 @@
 #include <86box/vid_svga.h>
 #include "vid_nv.h"
 
+/* The PLLs' reference, from the straps: 14.318 MHz with bit 6 set, 13.5 MHz clear (envytools pstraps.rst;
+   xf86-video-nv nv_setup.c reads it so). */
 static double
 nv_pramdac_pll_frequency(const nv_t *d, uint32_t coefficients)
 {
     const unsigned m = coefficients & 0xff, n = (coefficients >> 8) & 0xff;
     const unsigned p = (coefficients >> 16) & 7;
-    return m ? (double) d->chip->crystal * n / (m << p) : 0.0;
+    const double   crystal = (d->strap & NV3_PEXTDEV_STRAP_CRYSTAL) ? 14318180.0 : 13500000.0;
+    return m ? crystal * n / (m << p) : 0.0;
 }
 
 /* NVPLL, or MPLL on a chip without one: the core clock in Hz, or 0 while the PLL is unset. */

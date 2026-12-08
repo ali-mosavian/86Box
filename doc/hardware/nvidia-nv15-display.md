@@ -1190,9 +1190,12 @@ of the shared [SVGA core](../../src/video/vid_svga.c).
 
 The emulator makes these choices where no NV15 measurement exists:
 
-- Pixel clock: VPLL at 13.5 MHz × N / (M × 2^P) when `MISC` bit 3 is set,
-  otherwise the VGA clocks. PLL_COEFF_SELECT and strap bit 6 are ignored,
-  so the crystal is always 13.5 MHz. The PLL registers keep all 32 bits.
+- Pixel clock: VPLL at the crystal × N / (M × 2^P) when `MISC` bit 3 is set,
+  otherwise the VGA clocks. PLL_COEFF_SELECT is ignored. Strap bit 6 picks
+  the crystal, 14.318 MHz set and 13.5 MHz clear, for every PLL, PTIMER
+  included; the boards' straps leave it clear (13.5 MHz), and an override
+  can set it. Before, the crystal was fixed per chip. The PLL registers keep
+  all 32 bits.
   This differs from the driver rule in [pixel clock
   source](#pixel-clock-source): nouveau's MISC `E3h` gets 25.175 MHz here.
   NVIDIA's drivers pair the VPLL with clock select 2, so they get the

@@ -138,7 +138,6 @@ static const uint32_t nv3_trace_registers[] = {
     .rma_in                 = nv3_rma_in,                 \
     .rma_out                = nv3_rma_out,                \
     .pcrtc_config_mask      = 0,                          \
-    .crystal                = 14318180,                   \
     .core_from_mpll         = 1,                          \
     .pll_reset              = { 0, 0x17e09, 0x23f09, 0 }, \
     .pll_select_vpll        = 1,                          \

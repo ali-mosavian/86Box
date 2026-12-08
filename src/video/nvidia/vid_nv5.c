@@ -14,7 +14,7 @@
 
 /* ASUS's AGP-V3800 Ultra. Straps (the RIVA TNT2 datasheet 0.24, section 12: TVD[10:0] and MPD[6:4], a layout of its
    own): normal PCI address pinout, subsystem IDs from the BIOS (ROM 54h), memory type 0 (64 Mbit 2Mx32, 4 banks: the
-   BIOS's table at ROM 4EAh gives PFB_BOOT_0 24h, 32 MB 128 bits wide), 13.5 MHz crystal (the model's), no TV,
+   BIOS's table at ROM 4EAh gives PFB_BOOT_0 24h, 32 MB 128 bits wide), 13.5 MHz crystal, no TV,
    AGP 1x/2x/4x with sideband, device ID bits 1:0 = 1 (0029h), a 32 MB BAR1, and bit 15, which must strap high. The
    BIOS's init script only sets OVERWRITE (bit 31). The datasheet's configuration space: CAP_PTR 60h, power
    management chained to an AGP 2.0 capability at 44h, RQ 32, the rates and sideband from the straps. STATUS is a
@@ -85,7 +85,6 @@ const nv_chip_t nv5_chip = {
     .rma_in                 = nv4_rma_in,
     .rma_out                = nv4_rma_out,
     .pcrtc_config_mask      = 7,
-    .crystal                = 13500000,
     .pll_reset              = { 0, 0, 0, 0 },
     .pll_select_vpll        = 0,
     .pll_locked             = 0x80000000, /* VPLL (bit 31): see nvidia-nv4.md */

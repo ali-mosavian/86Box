@@ -83,7 +83,7 @@ base and at +31 MiB, and falls through to smaller sizes on a mismatch.
 The tested VBE controller query reports 512 blocks of 64 KiB and sets
 640x480x8. The firmware trace records initial NVPLL/MPLL writes
 0002A30Bh, then NVPLL 00012502h and MPLL 00006409h. The latter decode to
-124.875/150 MHz with the current 13.5 MHz crystal assumption. These are
+124.875/150 MHz with the 13.5 MHz crystal the straps pick (bit 6 clear). These are
 values from this emulator's POST trace. Physical Ultra strap/PLL
 readback and emulated memory bandwidth remain to be verified.
 
