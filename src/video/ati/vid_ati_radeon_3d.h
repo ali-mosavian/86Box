@@ -85,6 +85,7 @@
 #define R3D_TCL_MATRIX_SELECT_0   0x225c
 #define R3D_TCL_MATRIX_SELECT_1   0x2260
 #define R3D_TCL_UCP_VERT_BLEND    0x2264
+#define R3D_TCL_TEXTURE_PROC_CTL  0x2268
 #define R3D_TCL_LIGHT_MODEL_CTL   0x226c
 #define R3D_TCL_PER_LIGHT_CTL     0x2270 /* _0 to _3: lights 2n [7:0] and 2n + 1 [23:16] */
 #define R3D_SE_TCL_LAST           0x2284
@@ -246,31 +247,47 @@ typedef struct radeon_tcl_light_t {
     float   spot_exponent, spot_cutoff;
 } radeon_tcl_light_t;
 
+/* Eye space as a TCL draw takes its vertices there, for lighting, fog
+   and texture generation (vid_ati_radeon_tcl.c). */
+typedef struct radeon_tcl_eye_t {
+    uint32_t model;                         /* LIGHT_MODEL_CTL */
+    float    modelview[4][4], normal[4][4]; /* MODELVIEW_0's and IT_MODELVIEW_0's rows */
+    float    eye[4];                        /* VS_EYE_VECTOR: the view direction, the normals' rescale */
+} radeon_tcl_eye_t;
+
 /* A TCL draw's colour work (vid_ati_radeon_tcl_color.c): what computes
    the colours a vertex leaves with, lit, and the fog factor. */
 typedef struct radeon_tcl_color_t {
     uint32_t           select; /* OUTPUT_VTX_SEL */
-    uint32_t           model;  /* LIGHT_MODEL_CTL */
     unsigned           fog;    /* UCP_VERT_BLEND_CTL's TCL_FOG; 0 none */
     int                range;  /* its RNG_BASED_FOG */
     float              fog_c, fog_d;
-    float              modelview[4][4], normal[4][4]; /* MODELVIEW_0's and IT_MODELVIEW_0's rows */
-    float              eye[4];                        /* VS_EYE_VECTOR: the view direction, the normals' rescale */
-    float              global[4];                     /* VS_GLOBAL_AMBIENT */
-    float              material[4][4];                /* emissive, ambient, diffuse, specular */
+    float              global[4];      /* VS_GLOBAL_AMBIENT */
+    float              material[4][4]; /* emissive, ambient, diffuse, specular */
     float              shininess;
     unsigned           lights;
     radeon_tcl_light_t light[RADEON_TCL_LIGHTS];
 } radeon_tcl_color_t;
 
+/* A TCL draw's texture coordinate work (vid_ati_radeon_tcl_tex.c): each
+   output set's source, OUTPUT_VTX_SEL's TEX_n_OUTPUT (0-3 an input set,
+   8-11 a computed one), TEXTURE_PROC_CTL, and each computed set's
+   TEXMAT slot. */
+typedef struct radeon_tcl_tex_t {
+    uint8_t  source[R3D_COORD_SETS];
+    uint32_t proc;
+    float    matrix[R3D_COORD_SETS][4][4];
+} radeon_tcl_tex_t;
+
 /* A TCL draw's work, read from the TCL's registers and memories at its
    packet. */
 typedef struct radeon_tcl_t {
-    float              matrix[4][4];        /* MODELPROJECT_0's rows */
-    uint8_t            tex[R3D_COORD_SETS]; /* each output set's input set */
+    float              matrix[4][4]; /* MODELPROJECT_0's rows */
     gfx3d_clip_plane_t plane[RADEON_TCL_PLANES];
     unsigned           planes;
+    radeon_tcl_eye_t   eye;
     radeon_tcl_color_t color;
+    radeon_tcl_tex_t   tex;
 } radeon_tcl_t;
 
 /* vid_ati_radeon_tcl.c: begin reads a TCL draw's work; vertex transforms the vertex the input format gave (its x,
@@ -282,10 +299,31 @@ void     radeon_tcl_begin(const radeon_t *dev, radeon_tcl_t *t);
 uint32_t radeon_tcl_vertex(const radeon_tcl_t *t, const radeon_vertex_t *in, float w, radeon_clip_vertex_t *out);
 unsigned radeon_tcl_clip(const radeon_tcl_t *t, const radeon_clip_vertex_t *in, unsigned n, radeon_clip_vertex_t *out);
 
+/* vid_ati_radeon_tcl.c, eye space: eye_begin reads a draw's; position
+   gives the vertex in's position there at w, all four rows of
+   MODELVIEW_0; normal its normal as lighting and texture generation take
+   it, through IT_MODELVIEW_0 unless model_space, times VS_EYE_VECTOR's w
+   under RESCALE_NORMALS, normalised under NORMALIZE_NORMALS; view the
+   unit vector from the eye along which it sees the point pos, towards pos
+   under LOCAL_VIEWER, else along VS_EYE_VECTOR. */
+void  radeon_tcl_eye_begin(const radeon_t *dev, radeon_tcl_eye_t *e);
+void  radeon_tcl_eye_position(const radeon_tcl_eye_t *e, const radeon_vertex_t *in, float w, float pos[4]);
+void  radeon_tcl_eye_normal(const radeon_tcl_eye_t *e, const radeon_vertex_t *in, int model_space, float n[3]);
+void  radeon_tcl_view(const radeon_tcl_eye_t *e, const float *pos, float u[3]);
+float radeon_tcl_dot3(const float *a, const float *b);
+void  radeon_tcl_normalise(float *v);
+
 /* vid_ati_radeon_tcl_color.c: color_begin reads a draw's colour work;
    color gives out the colours and fog of the vertex in, at w. */
 void radeon_tcl_color_begin(const radeon_t *dev, radeon_tcl_color_t *c);
-void radeon_tcl_color(const radeon_tcl_color_t *c, const radeon_vertex_t *in, float w, radeon_vertex_t *out);
+void radeon_tcl_color(const radeon_tcl_color_t *c, const radeon_tcl_eye_t *e, const radeon_vertex_t *in, float w,
+                      radeon_vertex_t *out);
+
+/* vid_ati_radeon_tcl_tex.c: tex_begin reads a draw's texture coordinate
+   work; tex gives out every output set of the vertex in, at w. */
+void radeon_tcl_tex_begin(const radeon_t *dev, radeon_tcl_tex_t *x);
+void radeon_tcl_tex(const radeon_tcl_tex_t *x, const radeon_tcl_eye_t *e, const radeon_vertex_t *in, float w,
+                    radeon_vertex_t *out);
 
 /* How a mip level lies in video memory. */
 typedef struct radeon_level_t {

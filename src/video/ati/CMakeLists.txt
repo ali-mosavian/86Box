@@ -105,6 +105,7 @@ add_library(radeon OBJECT
     vid_ati_radeon_surface.c
     vid_ati_radeon_tcl.c
     vid_ati_radeon_tcl_color.c
+    vid_ati_radeon_tcl_tex.c
 )
 
 target_link_libraries(86Box radeon)

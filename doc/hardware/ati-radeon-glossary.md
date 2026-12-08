@@ -34,6 +34,7 @@ tables list them. Notation (`MMIO 1C38h`, `[31:24]`, W1C) is on the [overview](a
 | CP | Command processor: fetches PM4 packets from the ring and indirect buffers and runs them | [CP](ati-radeon-cp.md#terms) |
 | CRTC, CRTC1, CRTC2 | Timing generator and scanout fetch; CRTC2 exists on the RV100 only | [Display](ati-radeon-display.md#terms) |
 | CSQ | Command stream queue: the CP's internal queue | [CP](ati-radeon-cp.md#terms) |
+| Cube map | A texture of six square faces (+X, −X, +Y, −Y, +Z, −Z) sampled along a direction: the face of its largest component, then a 2D sample of that face. CUBIC_MAP_ENABLE on the R100 | [3D](ati-radeon-3d.md#cube-maps-and-border-colour) |
 | DAC | Digital-to-analogue converter: the primary DAC drives the VGA connector | [Display](ati-radeon-display.md#dac-and-palette) |
 | DDC | Display data channel: the I2C bus in the monitor cable that carries EDID | [Display](ati-radeon-display.md#ddc-and-i2c) |
 | DDX | The X server's device driver, here xf86-video-ati (`radeon_drv.so`) | [Drivers](ati-radeon-drivers.md#xf86-video-ati-6131) |
@@ -114,6 +115,7 @@ tables list them. Notation (`MMIO 1C38h`, `[31:24]`, W1C) is on the [overview](a
 | SW_INT | The interrupt the stream raises by writing GEN_INT_STATUS | [CP](ati-radeon-cp.md#interrupts) |
 | TAM, TDM | The texture address and texture data blocks, as clock and status registers name them | [Bus](ati-radeon-bus.md#clocks) |
 | TCL | Transform, clip and lighting: the R100's vertex engine between VF and SE | [TCL](ati-radeon-tcl.md) |
+| Texgen, computed set | Texture coordinate generation: the TCL computes a set from the vertex's position, normal or reflection, times a texture matrix (TEXMAT), in place of a set the vertex carries | [TCL](ati-radeon-tcl.md#texture-coordinates) |
 | Timedemo | A game demo replayed as fast as the machine draws, reporting frames and frames per second | [Validation](ati-radeon-validation.md) |
 | TMDS, DVI | The digital display link and its connector; the RV100's transmitter is not modelled | [Display](ati-radeon-display.md#crtc2-flat-panel-tv-out-and-routing-not-modelled) |
 | Trace | A `BOX_VIDEO_TRACE` log: every register, PLL, I/O, VGA and CP access with the guest's code address | [Validation](ati-radeon-validation.md#driver-traces) |

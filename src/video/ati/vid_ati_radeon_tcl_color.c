@@ -17,34 +17,32 @@
  *          COMPUTE_SPECULAR alone and lighting off, for the fog.
  *
  *          Lighting, with LIGHT_MODEL_CTL's LIGHTING_ENABLE, is GL's
- *          equation [3] on Mesa's layout [1]: in eye space, the position
- *          through MODELVIEW_0 and the normal through IT_MODELVIEW_0
- *          (MATRIX_SELECT_0's slots), or both as given with
- *          LIGHT_IN_MODELSPACE; the normal times VS_EYE_VECTOR's w with
- *          RESCALE_NORMALS, then normalised with NORMALIZE_NORMALS. Each
- *          light PER_LIGHT_CTL enables adds its ambient colour
- *          (ENABLE_AMBIENT), its diffuse colour by N.L, and with
- *          SPECULAR_LIGHTS and its ENABLE_SPECULAR its specular colour by
- *          (N.H)^SS_SHININESS, while N.L is positive. L is the direction
- *          towards the light, a local one's (IS_LOCAL) from its position;
- *          H the light's half vector at VS_LIGHT_HWVSPOT for an infinite
- *          light and viewer, else L plus the direction to the eye
- *          (LOCAL_VIEWER: from the vertex; else against VS_EYE_VECTOR)
- *          normalised. A local light is attenuated with
- *          ENABLE_RANGE_ATTEN by 1 / (c + l d + q d^2), or by the scalar
- *          1/c with CONSTANT_RANGE_ATTEN, and a spot (IS_SPOT) by
+ *          equation [3] on Mesa's layout [1]: in eye space
+ *          (vid_ati_radeon_tcl.c), or with LIGHT_IN_MODELSPACE the
+ *          position and normal as given, the normal rescaled and
+ *          normalised as in eye space. Each light PER_LIGHT_CTL enables
+ *          adds its ambient colour (ENABLE_AMBIENT), its diffuse colour by
+ *          N.L, and with SPECULAR_LIGHTS and its ENABLE_SPECULAR its
+ *          specular colour by (N.H)^SS_SHININESS, while N.L is positive. L
+ *          is the direction towards the light, a local one's (IS_LOCAL)
+ *          from its position; H the light's half vector at
+ *          VS_LIGHT_HWVSPOT for an infinite light and viewer, else L plus
+ *          the direction to the eye (LOCAL_VIEWER: from the vertex; else
+ *          against VS_EYE_VECTOR) normalised. A local light is attenuated
+ *          with ENABLE_RANGE_ATTEN by 1 / (c + l d + q d^2), or by the
+ *          scalar 1/c with CONSTANT_RANGE_ATTEN, and a spot (IS_SPOT) by
  *          (L.S)^exponent inside its cutoff's cosine, S at HWVSPOT [1].
  *          The sums start at VS_GLOBAL_AMBIENT; each term is times its
  *          LIGHT_MODEL_CTL source: STATE_PREMULT 1 (the driver has
  *          multiplied the material in, the emissive into the global
  *          ambient [1]), STATE_MULT the material registers, VERTEX_DIFFUSE
  *          and VERTEX_SPECULAR the input's colours. The alpha is the
- *          diffuse source's: STATE_PREMULT VS_GLOBAL_AMBIENT's
- *          (inferred: ATI's driver writes 1.0 there and in the
- *          material's). DIFFUSE_SPECULAR_COMBINE adds the specular sum
- *          into the diffuse colour. ATI's driver writes SPECULAR_LIGHTS
- *          with Direct3D's specular on, so it gates the specular sum
- *          (inferred); with lighting off the computed specular is 0.
+ *          diffuse source's: STATE_PREMULT VS_GLOBAL_AMBIENT's (inferred:
+ *          ATI's driver writes 1.0 there and in the material's).
+ *          DIFFUSE_SPECULAR_COMBINE adds the specular sum into the diffuse
+ *          colour. ATI's driver writes SPECULAR_LIGHTS with Direct3D's
+ *          specular on, so it gates the specular sum (inferred); with
+ *          lighting off the computed specular is 0.
  *
  *          The fog, with UCP_VERT_BLEND_CTL's TCL_FOG, goes to the
  *          specular alpha COMPUTE_SPECULAR computes, which PP_FOG_COLOR
@@ -101,8 +99,6 @@
 #define LM_LIGHTING       0x001 /* LIGHT_MODEL_CTL */
 #define LM_MODEL_SPACE    0x002
 #define LM_LOCAL_VIEWER   0x004
-#define LM_NORMALIZE      0x008
-#define LM_RESCALE        0x010
 #define LM_SPECULAR       0x020
 #define LM_COMBINE        0x040
 #define LM_SOURCE_SHIFT   16 /* the emissive, ambient, diffuse and specular sources, 2 bits each */
@@ -126,7 +122,6 @@
 #define VS_LIGHT_ATTEN    104 /* quadratic, linear, constant */
 #define VS_GLOBAL_AMBIENT 122
 #define VS_FOG_PARAM      123 /* -, C, D */
-#define VS_EYE_VECTOR     124
 
 #define SS_SPOT_EXPONENT  8 /* scalars, each + the light */
 #define SS_SPOT_CUTOFF    16
@@ -164,51 +159,22 @@ reg_float(const radeon_t *dev, uint32_t off)
 }
 
 static float
-dot3(const float *a, const float *b)
-{
-    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
-static void
-normalise(float *v)
-{
-    const float length = sqrtf(dot3(v, v));
-
-    if ((length > 0.0f) && isfinite(length))
-        for (unsigned k = 0; k < 3; k++)
-            v[k] /= length;
-}
-
-static float
 clamp01(float f)
 {
     return isfinite(f) ? fminf(fmaxf(f, 0.0f), 1.0f) : 0.0f;
 }
 
-/* The 3 rows of m times v (4 floats, or 3 with w 0). */
-static void
-times(const float m[4][4], const float *v, float w, float *out)
-{
-    for (unsigned i = 0; i < 3; i++)
-        out[i] = m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2] + m[i][3] * w;
-}
-
 void
 radeon_tcl_color_begin(const radeon_t *dev, radeon_tcl_color_t *c)
 {
-    const uint32_t sel = ati_regs_stored(&dev->regs, R3D_TCL_MATRIX_SELECT_0);
     const uint32_t ucp = ati_regs_stored(&dev->regs, R3D_TCL_UCP_VERT_BLEND);
 
     c->select    = ati_regs_stored(&dev->regs, R3D_TCL_OUTPUT_VTX_SEL);
-    c->model     = ati_regs_stored(&dev->regs, R3D_TCL_LIGHT_MODEL_CTL);
     c->fog       = (ucp >> UCP_FOG_SHIFT) & 3;
     c->range     = !!(ucp & UCP_RANGE_FOG);
     c->fog_c     = dev->tcl.vector[VS_FOG_PARAM][1];
     c->fog_d     = dev->tcl.vector[VS_FOG_PARAM][2];
     c->shininess = dev->tcl.scalar[RADEON_TCL_SS_SHININESS];
-    memcpy(c->modelview, dev->tcl.vector[4 * (sel & 15)], sizeof(c->modelview));
-    memcpy(c->normal, dev->tcl.vector[4 * ((sel >> 16) & 15)], sizeof(c->normal));
-    memcpy(c->eye, dev->tcl.vector[VS_EYE_VECTOR], sizeof(c->eye));
     memcpy(c->global, dev->tcl.vector[VS_GLOBAL_AMBIENT], sizeof(c->global));
     for (unsigned k = 0; k < 16; k++)
         c->material[k / 4][k % 4] = reg_float(dev, R3D_TCL_MATERIAL + 4 * k);
@@ -234,11 +200,11 @@ radeon_tcl_color_begin(const radeon_t *dev, radeon_tcl_color_t *c)
     }
 }
 
-/* A term's factor, channel k, by its LIGHT_MODEL_CTL source. */
+/* A term's factor, channel k, by its source in LIGHT_MODEL_CTL, model. */
 static float
-factor(const radeon_tcl_color_t *c, unsigned term, const radeon_vertex_t *in, unsigned k)
+factor(const radeon_tcl_color_t *c, uint32_t model, unsigned term, const radeon_vertex_t *in, unsigned k)
 {
-    switch ((c->model >> (LM_SOURCE_SHIFT + 2 * term)) & 3) {
+    switch ((model >> (LM_SOURCE_SHIFT + 2 * term)) & 3) {
         case SOURCE_PREMULT:
             return (term == TERM_EMISSIVE) ? 0.0f : 1.0f;
         case SOURCE_MULT:
@@ -263,14 +229,14 @@ toward(const radeon_tcl_light_t *l, const float *pos, float *dir)
         return weight;
     for (unsigned k = 0; k < 3; k++)
         dir[k] -= pos[k];
-    d = sqrtf(dot3(dir, dir));
-    normalise(dir);
+    d = sqrtf(radeon_tcl_dot3(dir, dir));
+    radeon_tcl_normalise(dir);
     if (l->ctl & PL_CONSTANT_ATTEN)
         weight = l->constant;
     else if (l->ctl & PL_RANGE_ATTEN)
         weight = 1.0f / (l->attenuation[0] + l->attenuation[1] * d + l->attenuation[2] * d * d);
     if (l->ctl & PL_SPOT) {
-        const float cosine = dot3(dir, l->spot);
+        const float cosine = radeon_tcl_dot3(dir, l->spot);
 
         weight = (cosine < l->spot_cutoff) ? 0.0f : weight * powf(fmaxf(cosine, 0.0f), l->spot_exponent);
     }
@@ -280,21 +246,22 @@ toward(const radeon_tcl_light_t *l, const float *pos, float *dir)
 /* The lit colours of the vertex at pos with the normal n: the diffuse
    (with its alpha) and the specular, 0 to 1. */
 static void
-light(const radeon_tcl_color_t *c, const radeon_vertex_t *in, const float *pos, const float *n, float diffuse[4],
-      float specular[3])
+light(const radeon_tcl_color_t *c, const radeon_tcl_eye_t *e, const radeon_vertex_t *in, const float *pos,
+      const float *n, float diffuse[4], float specular[3])
 {
-    float ambient[3], lit[3] = { 0 }, shine[3] = { 0 };
-    float view[3];
+    const uint32_t model = e->model;
+    float          ambient[3], lit[3] = { 0 }, shine[3] = { 0 };
+    float          view[3];
 
     memcpy(ambient, c->global, sizeof(ambient));
+    radeon_tcl_view(e, pos, view);
     for (unsigned k = 0; k < 3; k++)
-        view[k] = (c->model & LM_LOCAL_VIEWER) ? -pos[k] : -c->eye[k];
-    normalise(view);
+        view[k] = -view[k];
     for (unsigned i = 0; i < c->lights; i++) {
         const radeon_tcl_light_t *l = &c->light[i];
         float                     dir[3], half[3];
         const float               weight = toward(l, pos, dir);
-        const float               nl     = dot3(n, dir);
+        const float               nl     = radeon_tcl_dot3(n, dir);
         float                     nh;
 
         if (l->ctl & PL_AMBIENT)
@@ -304,36 +271,36 @@ light(const radeon_tcl_color_t *c, const radeon_vertex_t *in, const float *pos, 
             continue;
         for (unsigned k = 0; k < 3; k++)
             lit[k] += weight * nl * l->diffuse[k];
-        if (!(c->model & LM_SPECULAR) || !(l->ctl & PL_SPECULAR))
+        if (!(model & LM_SPECULAR) || !(l->ctl & PL_SPECULAR))
             continue;
-        if ((l->ctl & PL_LOCAL) || (c->model & LM_LOCAL_VIEWER)) {
+        if ((l->ctl & PL_LOCAL) || (model & LM_LOCAL_VIEWER)) {
             for (unsigned k = 0; k < 3; k++)
                 half[k] = dir[k] + view[k];
-            normalise(half);
+            radeon_tcl_normalise(half);
         } else
             memcpy(half, l->spot, sizeof(half));
-        if ((nh = dot3(n, half)) > 0.0f)
+        if ((nh = radeon_tcl_dot3(n, half)) > 0.0f)
             for (unsigned k = 0; k < 3; k++)
                 shine[k] += weight * powf(nh, c->shininess) * l->specular[k];
     }
     for (unsigned k = 0; k < 3; k++) {
-        diffuse[k] = factor(c, TERM_EMISSIVE, in, k) + ambient[k] * factor(c, TERM_AMBIENT, in, k)
-            + lit[k] * factor(c, TERM_DIFFUSE, in, k);
-        specular[k] = shine[k] * factor(c, TERM_SPECULAR, in, k);
-        if (c->model & LM_COMBINE) {
+        diffuse[k] = factor(c, model, TERM_EMISSIVE, in, k) + ambient[k] * factor(c, model, TERM_AMBIENT, in, k)
+            + lit[k] * factor(c, model, TERM_DIFFUSE, in, k);
+        specular[k] = shine[k] * factor(c, model, TERM_SPECULAR, in, k);
+        if (model & LM_COMBINE) {
             diffuse[k] += specular[k];
             specular[k] = 0.0f;
         }
     }
-    diffuse[3] = (((c->model >> (LM_SOURCE_SHIFT + 2 * TERM_DIFFUSE)) & 3) == SOURCE_PREMULT) ? c->global[3]
-                                                                                              : factor(c, TERM_DIFFUSE, in, 3);
+    diffuse[3] = (((model >> (LM_SOURCE_SHIFT + 2 * TERM_DIFFUSE)) & 3) == SOURCE_PREMULT) ? c->global[3]
+                                                                                           : factor(c, model, TERM_DIFFUSE, in, 3);
 }
 
 /* The fog factor of the vertex at pos in eye space. */
 static float
-fog(const radeon_tcl_color_t *c, const float *pos)
+fog(const radeon_tcl_color_t *c, const radeon_tcl_eye_t *e, const float *pos)
 {
-    const float d = c->range ? sqrtf(dot3(pos, pos)) : dot3(pos, c->eye);
+    const float d = c->range ? sqrtf(radeon_tcl_dot3(pos, pos)) : radeon_tcl_dot3(pos, e->eye);
 
     switch (c->fog) {
         case FOG_EXP:
@@ -346,31 +313,22 @@ fog(const radeon_tcl_color_t *c, const float *pos)
 }
 
 void
-radeon_tcl_color(const radeon_tcl_color_t *c, const radeon_vertex_t *in, float w, radeon_vertex_t *out)
+radeon_tcl_color(const radeon_tcl_color_t *c, const radeon_tcl_eye_t *e, const radeon_vertex_t *in, float w,
+                 radeon_vertex_t *out)
 {
-    const float p[3]     = { in->x, in->y, in->z };
-    const int   lighting = (c->model & LM_LIGHTING) && (c->select & (SEL_DIFFUSE | SEL_SPECULAR));
-    float       eye[3] = { 0 }, diffuse[4], specular[3] = { 0 };
+    const int lighting = (e->model & LM_LIGHTING) && (c->select & (SEL_DIFFUSE | SEL_SPECULAR));
+    float     eye[4], diffuse[4], specular[3] = { 0 };
 
     if (!lighting && !(c->select & SEL_SPECULAR))
         return;
-    times(c->modelview, p, w, eye);
+    radeon_tcl_eye_position(e, in, w, eye);
     if (lighting) {
-        float n[3], pos[3];
+        const int   model_space = !!(e->model & LM_MODEL_SPACE);
+        const float p[3]        = { in->x, in->y, in->z };
+        float       n[3];
 
-        if (c->model & LM_MODEL_SPACE) {
-            memcpy(pos, p, sizeof(pos));
-            memcpy(n, in->normal, sizeof(n));
-        } else {
-            memcpy(pos, eye, sizeof(pos));
-            times(c->normal, in->normal, 0.0f, n);
-        }
-        if (c->model & LM_RESCALE)
-            for (unsigned k = 0; k < 3; k++)
-                n[k] *= c->eye[3];
-        if (c->model & LM_NORMALIZE)
-            normalise(n);
-        light(c, in, pos, n, diffuse, specular);
+        radeon_tcl_eye_normal(e, in, model_space, n);
+        light(c, e, in, model_space ? p : eye, n, diffuse, specular);
         if (c->select & SEL_DIFFUSE)
             for (unsigned k = 0; k < 4; k++)
                 out->color[k] = clamp01(diffuse[k]) * 255.0f;
@@ -378,6 +336,6 @@ radeon_tcl_color(const radeon_tcl_color_t *c, const radeon_vertex_t *in, float w
     if (c->select & SEL_SPECULAR) {
         for (unsigned k = 0; k < 3; k++)
             out->spec[k] = clamp01(specular[k]) * 255.0f;
-        out->spec[3] = (c->fog ? fog(c, eye) : 1.0f) * 255.0f;
+        out->spec[3] = (c->fog ? fog(c, e, eye) : 1.0f) * 255.0f;
     }
 }

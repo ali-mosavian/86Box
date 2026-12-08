@@ -3149,6 +3149,7 @@ threed_vertex_buffer_tests(void)
 #define TCL_MAT_SEL_0   0x225c
 #define TCL_MAT_SEL_1   0x2260
 #define TCL_UCP_BLEND   0x2264
+#define TCL_TEX_PROC    0x2268
 #define TCL_LIGHT_MODEL 0x226c
 #define TCL_PER_LIGHT_0 0x2270
 #define TCL_SHININESS   0x2250
@@ -3190,13 +3191,16 @@ tcl_open(const float m[16])
     tcl_matrix(16, m);
 }
 
-/* Vertices of format fmt: n of floats each, then a packed colour, apart,
-   as the driver lays them out, drawn by the indices idx. */
+/* Vertices of format fmt: n of floats each, then a packed colour, then
+   with st two coordinates, apart, as the driver lays them out, drawn by
+   the indices idx. */
 static void
-tcl_draw_format(uint32_t fmt, unsigned floats, const float *pos, unsigned n, const uint16_t *idx, unsigned count)
+tcl_draw_arrays(uint32_t fmt, unsigned floats, const float *pos, const float *st, unsigned n, const uint16_t *idx,
+                unsigned count)
 {
-    uint32_t       vb[6] = { 2, floats | (floats << 8) | (1u << 16) | (1u << 24), FB + R3D_VTX, FB + R3D_VTX + 0x1000 };
-    uint32_t       pkt[2 + 16];
+    uint32_t vb[6] = { st ? 3 : 2, floats | (floats << 8) | (1u << 16) | (1u << 24), FB + R3D_VTX, FB + R3D_VTX + 0x1000,
+                       2 | (2u << 8), FB + R3D_VTX + 0x2000 };
+    uint32_t pkt[2 + 16];
 
     for (unsigned v = 0; v < n; v++) {
         const uint32_t c = RED_RGBA;
@@ -3207,13 +3211,24 @@ tcl_draw_format(uint32_t fmt, unsigned floats, const float *pos, unsigned n, con
             memcpy(&dev->svga.vram[R3D_VTX + (v * floats + k) * 4], &d, 4);
         }
         memcpy(&dev->svga.vram[R3D_VTX + 0x1000 + v * 4], &c, 4);
+        for (unsigned k = 0; st && (k < 2); k++) {
+            const uint32_t d = fl(st[v * 2 + k]);
+
+            memcpy(&dev->svga.vram[R3D_VTX + 0x2000 + (v * 2 + k) * 4], &d, 4);
+        }
     }
-    packet3(0x2f, 4, vb);
+    packet3(0x2f, st ? 6 : 4, vb);
     pkt[0] = fmt;
     pkt[1] = TCL_DRAW(count);
     for (unsigned i = 0; i < count; i += 2)
         pkt[2 + i / 2] = idx[i] | ((i + 1 < count) ? ((uint32_t) idx[i + 1] << 16) : 0);
     packet3(0x28, 2 + (count + 1) / 2, pkt);
+}
+
+static void
+tcl_draw_format(uint32_t fmt, unsigned floats, const float *pos, unsigned n, const uint16_t *idx, unsigned count)
+{
+    tcl_draw_arrays(fmt, floats, pos, NULL, n, idx, count);
 }
 
 /* Positions of n floats each (x, y, z, and w for 4). */
@@ -3358,6 +3373,83 @@ tcl_light_tests(void)
     wr(TCL_SHININESS, fl(4.0f));
     tcl_draw_format(VF_Z | VF_N0 | VF_PKCOLOR, 6, lit, 3, tcl_tri, 3);
     CHECK(near565(px(128, 128), 217, 153, 255));
+    ati_radeon7200_agp_device.close(dev);
+}
+
+/* Texture generation as ATI's XP Direct3D driver sets it for a cube map
+   (trace): TEXTURE_PROC_CTL's TEXGEN_TEXMAT_0_ENABLE with TEXGEN_0_INPUT
+   6, the eye-space normal, or 7, the view reflected about it, and
+   TEXMAT_0_ENABLE with TEXMAT_0 in slot 12 (MATRIX_SELECT_1 FEDCBA98h);
+   output set 0 from computed set 0 (OUTPUT_VTX_SEL 00080001h). Here
+   unit 0 samples a 16x16 texture, nearest, with every vertex's normal
+   alike, so each pixel shows the texel of the set computed: (S, T) the
+   normal's x and y; then through a TEXMAT that moves them by its fourth
+   column, the input's w 1; the reflection of the view along
+   VS_EYE_VECTOR (0, 0, 1) about the normal (0, 0.6, 0.8), (0, -0.96,
+   -0.28); with LOCAL_VIEWER the unit vector from the eye to each vertex,
+   interpolated; and input set 0 as a TEXCOORD input, S and T swapped by
+   the TEXMAT. The normal comes through IT_MODELVIEW_0 (slot 4). */
+static void
+tcl_texgen_tests(void)
+{
+    static const float identity[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+    static const float texmat[16]   = { 1, 0, 0, 0.25f, 0, 1, 0, -0.5f, 0, 0, 1, 0, 0, 0, 0, 1 };
+    static const float reflect[16]  = { 0, 0, 1, 0.5f, 0, -0.5f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 };
+    static const float offset[16]   = { 1, 0, 0, 0.53125f, 0, 1, 0, 0.53125f, 0, 0, 1, 0, 0, 0, 0, 1 };
+    static const float swap[16]     = { 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+    static const float st[]         = { 0.28125f, 0.78125f, 0.28125f, 0.78125f, 0.28125f, 0.78125f };
+    static const float pos[]        = { -1, -1, 0.5f, 3, -1, 0.5f, -1, 3, 0.5f };
+    float              tri[]        = { -1, -1, 0.5f, 0.28125f, 0.78125f, 0, 3, -1, 0.5f, 0.28125f, 0.78125f, 0,
+                                        -1, 3,  0.5f, 0.28125f, 0.78125f, 0 };
+
+    tcl_d3d_open();
+    micro_level(R3D_TEX, 16);
+    wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0));
+    wr(R3D_PP_TXFILTER(0), 0);
+    wr(R3D_PP_TXFORMAT(0), 4 | (4u << 8) | (4u << 12)); /* RGB565, 16x16 */
+    wr(R3D_PP_TXOFFSET(0), FB + R3D_TEX + 0x08);        /* micro tiled */
+    wr(R3D_PP_TXCBLEND(0), 0x0081000a);
+    wr(R3D_PP_TXABLEND(0), 0x00811005);
+    wr(TCL_OUT_FMT, 0x80000089);
+    wr(TCL_OUT_SEL, 0x00080001);
+    wr(TCL_TEX_PROC, 0x00060001);
+    tcl_draw_format(VF_Z | VF_N0 | VF_PKCOLOR, 6, tri, 3, tcl_tri, 3);
+    CHECK(px(128, 128) == texel565(4, 12, 16) && px(10, 245) == texel565(4, 12, 16));
+    tcl_matrix(16, swap);
+    tcl_draw_format(VF_Z | VF_N0 | VF_PKCOLOR, 6, tri, 3, tcl_tri, 3);
+    CHECK(px(128, 128) == texel565(12, 4, 16));
+    tcl_matrix(16, identity);
+
+    tcl_matrix(48, texmat);
+    wr(TCL_TEX_PROC, 0x00060011);
+    tcl_draw_format(VF_Z | VF_N0 | VF_PKCOLOR, 6, tri, 3, tcl_tri, 3);
+    CHECK(px(128, 128) == texel565(8, 4, 16));
+
+    for (unsigned v = 0; v < 3; v++) {
+        tri[v * 6 + 3] = 0.0f;
+        tri[v * 6 + 4] = 0.6f;
+        tri[v * 6 + 5] = 0.8f;
+    }
+    tcl_matrix(48, reflect);
+    wr(TCL_TEX_PROC, 0x00070011);
+    tcl_draw_format(VF_Z | VF_N0 | VF_PKCOLOR, 6, tri, 3, tcl_tri, 3);
+    CHECK(px(128, 128) == texel565(3, 7, 16));
+
+    tcl_matrix(48, offset);
+    wr(TCL_TEX_PROC, 0x00080011);
+    tcl_draw_format(VF_Z | VF_N0 | VF_PKCOLOR, 6, tri, 3, tcl_tri, 3);
+    CHECK(px(128, 128) == texel565(8, 8, 16));
+    wr(TCL_LIGHT_MODEL, 0x4);
+    tcl_draw_format(VF_Z | VF_N0 | VF_PKCOLOR, 6, tri, 3, tcl_tri, 3);
+    CHECK(px(128, 128) == texel565(5, 5, 16) && px(64, 192) == texel565(1, 1, 16));
+
+    tcl_matrix(48, swap);
+    wr(TCL_TEX_PROC, 0x00000011);
+    tcl_draw_arrays(VF_Z | VF_PKCOLOR | VF_ST0, 3, pos, st, 3, tcl_tri, 3);
+    CHECK(px(128, 128) == texel565(12, 4, 16));
+    wr(TCL_TEX_PROC, 0);
+    tcl_draw_arrays(VF_Z | VF_PKCOLOR | VF_ST0, 3, pos, st, 3, tcl_tri, 3);
+    CHECK(px(128, 128) == texel565(4, 12, 16));
     ati_radeon7200_agp_device.close(dev);
 }
 
@@ -3660,6 +3752,7 @@ main(void)
     tcl_guard_tests();
     tcl_fog_tests();
     tcl_light_tests();
+    tcl_texgen_tests();
     engine_time_tests();
     trace_tests();
     printf("ATI Radeon 7000 PCI: %u failures\n", failures);

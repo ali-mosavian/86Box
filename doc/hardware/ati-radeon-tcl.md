@@ -210,6 +210,7 @@ Mesa selects COMPUTED_TEX_n exactly when TEXGEN_TEXMAT_n_ENABLE is set (Mesa rad
 - 7189 D3D: `1`, `3`, `5`, `7` and `00100007h`. The last one routes output set 2 from input set 0, with ST2 in
   OUTPUT_VTX_FMT.
 - XP in-box: `3`.
+- XP 6.13.3276 Direct3D: `00080001h` for a cube map from texture generation (output set 0 from computed set 0).
 
 ### SE_TCL_MATRIX_SELECT_0 and _1 (225Ch, 2260h)
 
@@ -262,8 +263,17 @@ The model reads UCP_ENABLE, TCL_FOG and RNG_BASED_FOG only.
 | [7:4] | TEXMAT_0–3_ENABLE | Unit n's coordinate is multiplied by its TEXMAT slot | Mesa radeon_reg.h |
 | [19:16], [23:20], [27:24], [31:28] | TEXGEN_0–3_INPUT | 0–3 TEXCOORD_n, 4 OBJ, 5 EYE, 6 EYE_NORMAL, 7 EYE_REFLECT, 8 EYE_NORMALIZED | Mesa radeon_reg.h |
 
-Every traced ATI driver writes 0 or 00100000h. The second value sets TEXGEN_1_INPUT = TEXCOORD_1 with no enables, which
-changes nothing (7189 GL, 7189 D3D and XP in-box traces). The model does not implement texgen or texture matrices.
+Traced values:
+
+| Value | Meaning | Driver |
+| --- | --- | --- |
+| 0, 00100000h | No texgen; the second sets TEXGEN_1_INPUT = TEXCOORD_1 with no enables, which changes nothing | 7189 GL, 7189 D3D, XP in-box |
+| 00060011h | Unit 0 from EYE_NORMAL times TEXMAT_0 (identity): Direct3D's camera-space normal | XP 6.13.3276 D3D |
+| 00070011h | Unit 0 from EYE_REFLECT times TEXMAT_0 (identity): Direct3D's camera-space reflection vector | XP 6.13.3276 D3D |
+
+The 6.13.3276 values come from a probe that draws a cube map with each Direct3D texgen mode (`TCI_CAMERASPACENORMAL`,
+`TCI_CAMERASPACEREFLECTIONVECTOR`, `TTFF_COUNT3`), with LIGHT_MODEL_CTL 0020020Ch (local viewer, normals normalised,
+lighting off). The model computes the set as [Texture coordinates](#texture-coordinates) says.
 
 ### SE_TCL_LIGHT_MODEL_CTL (226Ch)
 
@@ -533,8 +543,23 @@ f = clamp(C + D·d)       LINEAR (3)
 
 ### Texture coordinates
 
-Output set n takes input set `OUTPUT_VTX_SEL[19+4n:16+4n]` (model; values 8–11 select a computed set, which the model
-treats as input set n). Mesa's use of the TCL's texgen (Mesa radeon_texstate.c, radeon_state.c):
+Output set n takes input set `OUTPUT_VTX_SEL[19+4n:16+4n]`, or with 8–11 computed set k (Mesa radeon_reg.h). Computed
+set k, with TEXGEN_TEXMAT_k_ENABLE, is an input vector times the rows of the TEXMAT_k slot under TEXMAT_k_ENABLE; its
+first three components are S, T and Q (Mesa). The input vectors, in eye space as lighting takes it:
+
+| TEXGEN_k_INPUT | Vector | Source |
+| --- | --- | --- |
+| 0–3 TEXCOORD_n | Input set n: (S, T, Q, 1) | Mesa; the 1 inferred |
+| 4 OBJ | The position as given, (x, y, z, w) | Mesa |
+| 5 EYE | MODELVIEW_0 × position | Mesa |
+| 6 EYE_NORMAL | The normal, rescaled and normalised as for lighting, and 1 | Mesa; XP 6.13.3276 trace |
+| 7 EYE_REFLECT | u − 2 (u·n) n and 1, u the unit vector from the eye to the vertex (LOCAL_VIEWER), else along VS_EYE_VECTOR | XP 6.13.3276 trace (identity TEXMAT for Direct3D's reflection vector) |
+| 8 EYE_NORMALIZED | u and 1 | name; inferred |
+
+Without TEXGEN_TEXMAT_k_ENABLE the model passes input set k (Mesa only selects a computed set with it). The XP driver
+draws Direct3D's reflection vector with an identity TEXMAT, so EYE_REFLECT is Direct3D's reflection, the same formula
+as GL's; Mesa's diag(−1, −1, −1, 1) below is then a sign flip (not checked on hardware). Mesa's use of the TCL's texgen
+(Mesa radeon_texstate.c, radeon_state.c):
 
 | GL setup | TEXGEN_n_INPUT | TEXGEN_TEXMAT_n | TEXMAT_n | TEXMAT slot rows |
 | --- | --- | --- | --- | --- |
@@ -845,7 +870,7 @@ output. The TCL arithmetic itself runs in `src/video/ati/vid_ati_radeon_tcl*.c` 
 - STATE_MULT and the vertex sources when the colour is absent.
 - Whether fog needs LIGHTING_ENABLE (Mesa's comment against the 7189 D3D trace).
 - FOG_PARAM.R, the exact distance and clamping, and RNG_BASED_FOG.
-- Texgen, texture matrices, the fourth input component, the reflection matrix and computed-set output components.
+- The fourth input component of a TEXCOORD input, what an unknown TEXGEN input gives, and Mesa's reflection matrix.
 - TCL culling against SE_CNTL culling: which unit discards, and the facing before the Y flip.
 - Two-sided lighting.
 - Vertex blending and the secondary stream.
@@ -870,8 +895,8 @@ These are choices of the 86Box model, not established hardware behaviour.
 - Ignored fields:
   - TCL_BYPASS, COMPUTE_XYZW and OUTPUT_VTX_FMT. Setup gets every field; a missing colour is opaque white, a missing
     Z is 0, a missing W or Q is 1.
-  - MATRIX_SELECT fields other than MODELVIEW_0, IT_MODELVIEW_0 and MODELPROJECT_0.
-  - TEXTURE_PROC_CTL; an output set of 8–11 is input set n.
+  - MATRIX_SELECT fields other than MODELVIEW_0, IT_MODELVIEW_0, MODELPROJECT_0 and TEXMAT_0–3.
+  - A computed set without TEXGEN_TEXMAT_k_ENABLE, or of an unknown input, is input set k.
   - The blend fields and bits 15, 22 and 31 of UCP_VERT_BLEND_CTL.
   - UCP_IN_MODEL_SPACE: planes are always clip space.
   - The TCL cull bits.

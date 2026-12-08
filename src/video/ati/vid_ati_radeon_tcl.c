@@ -38,12 +38,17 @@
  *          times (x, y, z, w), w 1 when the vertex carries no W0; slot n
  *          is the four octwords from 4n, a row each. ATI's driver puts
  *          Quake III's 2D projection in slot 4 at octword 16 (trace),
- *          Mesa its projection in slot 0 [1]. Each set of texture
- *          coordinates OUTPUT_VTX_SEL routes on is the input set it names
- *          [1]. The vertex is cut in clip space, where the setup engine
- *          divides it by W under SE_COORD_FMT's W0_IS_NOT_1_OVER_W0, as
- *          both drivers set it for TCL [1], then takes it through the
- *          viewport.
+ *          Mesa its projection in slot 0 [1]. The vertex is cut in clip
+ *          space, where the setup engine divides it by W under
+ *          SE_COORD_FMT's W0_IS_NOT_1_OVER_W0, as both drivers set it for
+ *          TCL [1], then takes it through the viewport.
+ *
+ *          Lighting, fog and texture generation see the vertex in eye
+ *          space, through MODELVIEW_0, and its normal through
+ *          IT_MODELVIEW_0 (MATRIX_SELECT_0's slots), times VS_EYE_VECTOR's
+ *          w under LIGHT_MODEL_CTL's RESCALE_NORMALS, then normalised
+ *          under NORMALIZE_NORMALS; the eye at the origin looks at the
+ *          vertex under LOCAL_VIEWER, else along VS_EYE_VECTOR [1].
  *
  *          A primitive wholly outside one plane is dropped; one across a
  *          clip plane is cut (gfx3d_clip_polygon, gfx3d_clip_segment).
@@ -63,14 +68,13 @@
  *            under UCP_IN_CLIP_SPACE [1], cut.
  *
  *          The colours a vertex leaves with, lit, and its fog are
- *          vid_ati_radeon_tcl_color.c's.
+ *          vid_ati_radeon_tcl_color.c's; its texture coordinates
+ *          vid_ati_radeon_tcl_tex.c's.
  *
- *          Not modelled, as no trace yet shows them: texture
- *          generation and the texture matrices (a computed set goes on
- *          as its input set), the TCL's culling, vertex blending, user
- *          planes in model space, OUTPUT_VTX_FMT's leaving fields out
- *          (ATI's driver leaves Z out with the depth buffer off, trace),
- *          and SE_CNTL_STATUS's TCL_BYPASS.
+ *          Not modelled, as no trace yet shows them: the TCL's culling,
+ *          vertex blending, user planes in model space, OUTPUT_VTX_FMT's
+ *          leaving fields out (ATI's driver leaves Z out with the depth
+ *          buffer off, trace), and SE_CNTL_STATUS's TCL_BYPASS.
  *
  *          Relevant literature:
  *
@@ -93,6 +97,7 @@
  *
  *          Copyright 2026 Ali Mosavian.
  */
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -110,10 +115,14 @@
 #define INDX_START          0x0000ffff
 #define INDX_STRIDE_SHIFT   16 /* [23:16], as the DRM carries it */
 
-#define SEL_TEX_SHIFT(n)    (16 + 4 * (n)) /* TEX_n_OUTPUT: 0-3 an input set, 8-11 a computed one */
-#define UCP_ENABLE_SHIFT    2              /* UCP_ENABLE_0 to _5 [7:2] */
+#define UCP_ENABLE_SHIFT    2 /* UCP_ENABLE_0 to _5 [7:2] */
+
+#define LM_LOCAL_VIEWER     0x004 /* LIGHT_MODEL_CTL */
+#define LM_NORMALIZE        0x008
+#define LM_RESCALE          0x010
 
 #define VS_UCP              116 /* octword of user plane 0 */
+#define VS_EYE_VECTOR       124
 #define SS_VERT_GUARD_CLIP  48  /* then VERT_GUARD_DISCARD, HORZ_GUARD_CLIP, HORZ_GUARD_DISCARD */
 
 #define CLIP_FLOATS         (sizeof(radeon_clip_vertex_t) / sizeof(float))
@@ -222,6 +231,61 @@ static const ati_regs_block_t tcl_blocks[] = {
 
 const ati_regs_table_t radeon_tcl_regs = { tcl_blocks, sizeof(tcl_blocks) / sizeof(tcl_blocks[0]), NULL, 0 };
 
+float
+radeon_tcl_dot3(const float *a, const float *b)
+{
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+void
+radeon_tcl_normalise(float *v)
+{
+    const float length = sqrtf(radeon_tcl_dot3(v, v));
+
+    if ((length > 0.0f) && isfinite(length))
+        for (unsigned k = 0; k < 3; k++)
+            v[k] /= length;
+}
+
+void
+radeon_tcl_eye_begin(const radeon_t *dev, radeon_tcl_eye_t *e)
+{
+    const uint32_t sel = ati_regs_stored(&dev->regs, R3D_TCL_MATRIX_SELECT_0);
+
+    e->model = ati_regs_stored(&dev->regs, R3D_TCL_LIGHT_MODEL_CTL);
+    memcpy(e->modelview, dev->tcl.vector[4 * (sel & 15)], sizeof(e->modelview));
+    memcpy(e->normal, dev->tcl.vector[4 * ((sel >> 16) & 15)], sizeof(e->normal));
+    memcpy(e->eye, dev->tcl.vector[VS_EYE_VECTOR], sizeof(e->eye));
+}
+
+void
+radeon_tcl_eye_position(const radeon_tcl_eye_t *e, const radeon_vertex_t *in, float w, float pos[4])
+{
+    const float p[4] = { in->x, in->y, in->z, w };
+
+    for (unsigned i = 0; i < 4; i++)
+        pos[i] = radeon_tcl_dot3(e->modelview[i], p) + e->modelview[i][3] * p[3];
+}
+
+void
+radeon_tcl_eye_normal(const radeon_tcl_eye_t *e, const radeon_vertex_t *in, int model_space, float n[3])
+{
+    for (unsigned i = 0; i < 3; i++)
+        n[i] = model_space ? in->normal[i] : radeon_tcl_dot3(e->normal[i], in->normal);
+    if (e->model & LM_RESCALE)
+        for (unsigned k = 0; k < 3; k++)
+            n[k] *= e->eye[3];
+    if (e->model & LM_NORMALIZE)
+        radeon_tcl_normalise(n);
+}
+
+void
+radeon_tcl_view(const radeon_tcl_eye_t *e, const float *pos, float u[3])
+{
+    memcpy(u, (e->model & LM_LOCAL_VIEWER) ? pos : e->eye, 3 * sizeof(float));
+    radeon_tcl_normalise(u);
+}
+
 static void
 plane(gfx3d_clip_plane_t *p, float a, float b, float c, float d)
 {
@@ -234,7 +298,6 @@ plane(gfx3d_clip_plane_t *p, float a, float b, float c, float d)
 void
 radeon_tcl_begin(const radeon_t *dev, radeon_tcl_t *t)
 {
-    const uint32_t sel   = ati_regs_stored(&dev->regs, R3D_TCL_OUTPUT_VTX_SEL);
     const uint32_t ucp   = ati_regs_stored(&dev->regs, R3D_TCL_UCP_VERT_BLEND);
     const unsigned slot  = ati_regs_stored(&dev->regs, R3D_TCL_MATRIX_SELECT_1) & 15;
     const float   *guard = &dev->tcl.scalar[SS_VERT_GUARD_CLIP];
@@ -254,8 +317,6 @@ radeon_tcl_begin(const radeon_t *dev, radeon_tcl_t *t)
     };
 
     memcpy(t->matrix, dev->tcl.vector[4 * slot], sizeof(t->matrix));
-    for (unsigned n = 0; n < R3D_COORD_SETS; n++)
-        t->tex[n] = (sel >> SEL_TEX_SHIFT(n)) & 3;
     t->planes = 0;
     for (unsigned k = 0; k < sizeof(sides) / sizeof(sides[0]); k++)
         plane(&t->plane[t->planes++], sides[k][0], sides[k][1], sides[k][2], sides[k][3]);
@@ -265,7 +326,9 @@ radeon_tcl_begin(const radeon_t *dev, radeon_tcl_t *t)
 
             plane(&t->plane[t->planes++], u[0], u[1], u[2], u[3]);
         }
+    radeon_tcl_eye_begin(dev, &t->eye);
     radeon_tcl_color_begin(dev, &t->color);
+    radeon_tcl_tex_begin(dev, &t->tex);
 }
 
 uint32_t
@@ -276,9 +339,8 @@ radeon_tcl_vertex(const radeon_tcl_t *t, const radeon_vertex_t *in, float w, rad
     for (unsigned i = 0; i < 4; i++)
         out->pos[i] = t->matrix[i][0] * p[0] + t->matrix[i][1] * p[1] + t->matrix[i][2] * p[2] + t->matrix[i][3] * p[3];
     out->v = *in;
-    for (unsigned n = 0; n < R3D_COORD_SETS; n++)
-        memcpy(out->v.st[n], in->st[t->tex[n]], sizeof(out->v.st[n]));
-    radeon_tcl_color(&t->color, in, w, &out->v);
+    radeon_tcl_tex(&t->tex, &t->eye, in, w, &out->v);
+    radeon_tcl_color(&t->color, &t->eye, in, w, &out->v);
     return gfx3d_clip_outcode(t->plane, t->planes, out->pos);
 }
 

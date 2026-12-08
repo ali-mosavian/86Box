@@ -287,6 +287,7 @@ add_executable(ati_radeon_tests
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_surface.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_tcl.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_tcl_color.c
+    ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_tcl_tex.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_2d.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_clock.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_crtc.c

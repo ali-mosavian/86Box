@@ -507,7 +507,7 @@ xf86-video-ati's Xv writes 11100003h: linear, clamp to the last texel, YUV_TO_RG
 | [27:26] | ENDIAN | 0 none, 1 16-bit, 2 32-bit, 3 half-dword swap |
 | 28 | ALPHA_MASK_ENABLE | |
 | 29 | CHROMA_KEY_ENABLE | |
-| 30 | CUBIC_MAP_ENABLE | Mesa: "fglrx does not set it" |
+| 30 | CUBIC_MAP_ENABLE | ATI's XP Direct3D driver sets it (C0555506h); Mesa: "fglrx does not set it" |
 | 31 | PERSPECTIVE_ENABLE | Divide S and T by Q per pixel; every Catalyst and Mesa unit sets it |
 
 Traced values: 80008803h (256×256 ARGB1555, XP in-box on AGP memory), 86h and C6h (NON_POWER2 ARGB8888), 8Ah and
@@ -568,10 +568,28 @@ XP Catalyst 6.11's menu fade samples an ARGB8888 NON_POWER2 texture with TEX_SIZ
 ### Cube maps and border colour
 
 PP_CUBIC_FACES_n holds log2 width and height of faces 1-4: [3:0], [7:4] face 1; [11:8], [15:12] face 2; [19:16],
-[23:20] face 3; [27:24], [31:28] face 4. Face 0 takes TXFORMAT's size and face 5 its F5 fields. Mesa puts GL faces
-0-4 at PP_CUBIC_OFFSET_Tn_0-4 (bits [31:5]) and face 5 at PP_TXOFFSET_n (Mesa radeon_state_init.c). Mesa clears
-CUBIC_MAP_ENABLE on a disabled unit 2 because leaving it set breaks every other mip level on unit 0 (hardware bug,
-Mesa radeon_texstate.c). PP_BORDER_COLOR_n is ARGB8888 (Mesa radeonPackColor). The model draws no cube maps.
+[23:20] face 3; [27:24], [31:28] face 4. Face 0 takes TXFORMAT's size and face 5 its F5 fields. Faces 0-4 lie at
+PP_CUBIC_OFFSET_Tn_0-4 (bits [31:5]) and face 5 at PP_TXOFFSET_n, its tiling bits for every face (Mesa
+radeon_state_init.c; XP 6.13.3276 trace and video memory). Mesa clears CUBIC_MAP_ENABLE on a disabled unit 2 because
+leaving it set breaks every other mip level on unit 0 (hardware bug, Mesa radeon_texstate.c). PP_BORDER_COLOR_n is
+ARGB8888 (Mesa radeonPackColor).
+
+The XP Direct3D driver (6.13.3276) for a 32x32 ARGB8888 cube map, one level, from a probe that draws it with each
+face's directions, the edges between faces and Direct3D's texgen modes (trace, then video memory read at the faces'
+addresses):
+
+| Register | Value | Meaning |
+| --- | --- | --- |
+| TXFORMAT_0 | C0555506h | ARGB8888, 32x32, F5 32x32, CUBIC_MAP_ENABLE, PERSPECTIVE_ENABLE |
+| TXFILTER_0 | 91000000h, 91000003h | CLAMP_S and CLAMP_T 2, BORDER_MODE Direct3D; nearest, then linear |
+| TXOFFSET_0 | E3FB8008h | Face 5 (−Z), micro tiled |
+| CUBIC_FACES_0 | 55555555h | Faces 1-4 32x32 |
+| CUBIC_OFFSET_T0_0-4 | E3FBD000h down to E3FB9000h | Faces 0-4 (+X, −X, +Y, −Y, +Z), 4 KB apart, descending |
+| PP_MISC | 00030700h | RIGHT_HAND_CUBE clear (Direct3D) |
+| OUTPUT_VTX_FMT | 00004089h | ST0 and Q0: the direction's third component rides in Q0 |
+
+Direct3D's and GL's face tables agree, so what RIGHT_HAND_CUBE changes on the chip is not known. The model draws no
+cube maps.
 
 ### Blend stages
 

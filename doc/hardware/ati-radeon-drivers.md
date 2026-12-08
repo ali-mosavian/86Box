@@ -467,6 +467,12 @@ RB2D_DSTCACHE_CTLSTAT's alias, and reads MMIO 3268h (traces).
   and LSCALE and LOFFSET into PP_LUM_MATRIX even for plain BUMPENVMAP, and re-sends the whole state with each draw
   (traces; [registers](ati-radeon-3d.md#bump-mapping-registers)). 3DMark 2000's bump test draws with its bump map
   on unit 2 and BUMPED_MAP 1 (PP_CNTL 0C002070h).
+- Cube maps (6.13.3276, 7200): the HAL reports CUBEMAP and the TEXGEN vertex-processing cap; a cube map of six faces
+  goes on unit 0 with CUBIC_MAP_ENABLE, faces 0-4 at CUBIC_OFFSET_T0_0-4 and face 5 at TXOFFSET_0, clamped to the
+  last texel on both axes. Pre-transformed vertices carry the direction in ST0 and Q0. Direct3D's camera-space normal
+  and reflection vector go through the TCL's texture generation (TEXTURE_PROC_CTL 00060011h, 00070011h) with an
+  identity TEXMAT_0 and output set 0 from computed set 0; ValidateDevice passes every case (traces;
+  [registers](ati-radeon-3d.md#cube-maps-and-border-colour), [TCL](ati-radeon-tcl.md#texture-coordinates)).
 - 3DMark 2000's multi-texturing fill rate test puts one RGB565 256x256 texture on all three units over coordinate
   sets 0, 1 and 2 (TXFORMAT 80008804h, 81008804h, 82008804h), stage 0 0081300Ah (T0 + T1) and stage 1 0081080Eh
   (T2 + current), PP_CNTL 00003070h, drawn opaque (RB3D_BLENDCNTL 01020000h); two passes of one unit (00001010h,
