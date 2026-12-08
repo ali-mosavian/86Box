@@ -2032,11 +2032,12 @@ static void s_tnt_map(nvc *n, int phase)
 /* Surfaces 5Ah (color) and 5Bh (zeta) take the 58h methods, from the TNT on with a DMA object (184h). The texture and
    the vertices are pure green, so the texture function and the fog leave green whatever their reading. The GeForce2
    GTS has no 48h in PGRAPH (envytools' hwtest, test_invalid_class): its RMs grant the object, and its first method
-   raises ILLEGAL_MTHD, which stops the channel. */
+   raises ILLEGAL_MTHD, which stops the channel. From the TNT on the triangles clip to the user clip, which 48h's 188h
+   loads from a 19h object: unbound, the last case's clip stays, so the case binds one over the target. */
 static void nv3_d3d(nvc *n)
 {
     static nvc_target t;
-    u32               h, hc, hz, zeta, tex, green = 0xFF00FF00u, words[8], i;
+    u32               h, hc, hz, clip = 0, zeta, tex, green = 0xFF00FF00u, words[8], i;
     nvc_case_begin(n, "48-flat");
     nvc_target_init(n, &t, NVC_S_X1R5G5B5, 32, 32, 0);
     nvc_target_pattern(n, &t);
@@ -2074,8 +2075,17 @@ static void nv3_d3d(nvc *n)
         nvc_m(n, CTX, 0x308, t.pitch);
         nvc_m(n, CTX, 0x30C, zeta);
     }
+    if (n->chip >= 4)
+        clip = nvc_object_get(n, 0x19, 0);
+    if (clip) {
+        nvc_use(n, CTX, clip);
+        nvc_m(n, CTX, 0x300, 0);
+        nvc_m(n, CTX, 0x304, t.h << 16 | t.w);
+    }
     nvc_use(n, OBJ, h);
     nvc_m(n, OBJ, 0x184, n->vram.handle);
+    if (clip)
+        nvc_m(n, OBJ, 0x188, clip);
     nvc_m(n, OBJ, 0x18C, hc);
     if (hz)
         nvc_m(n, OBJ, 0x190, hz);
