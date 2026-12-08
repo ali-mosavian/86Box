@@ -852,8 +852,8 @@ OV0_DOUBLE_BUFFER_REGS list). Pages are M6 RRG.
 
 The DDX names 408h OV0_EXCLUSIVE_HORZ and 40Ch OV0_EXCLUSIVE_VERT and writes 408h 0; 4E0h is its OV0_COLOUR_CNTL.
 Both video BIOSes write OV0_FLAG_CNTRL 108h (FORCE) at POST (traced).
-Bits outside the guide's fields read 0 in OV0_Y_X_START and _END ([12:0], [28:16]) and OV0_PIPELINE_CNTL ([3:0]),
-and in their OV1 copies; the other registers keep every bit written.
+Bits outside the guide's fields read 0 in OV0_Y_X_START and _END ([12:0], [28:16]), OV0_PIPELINE_CNTL ([3:0]) and
+their OV1 copies, and OV0_BASE_ADDR ([31:22]); the other registers keep every bit written.
 OV1_* place the overlay on CRTC2 (with OV0_SCALE_CNTL.CRTC_SEL); kept, not shown.
 
 ### OV0_SCALE_CNTL (MMIO 420h)
@@ -911,9 +911,10 @@ buffer MC address = OV0_BASE_ADDR [31:22] + (OV0_VID_BUFn_BASE_ADRS & 07FFFFF0h)
 pitch             = OV0_VID_BUF_PITCHn_VALUE [19:4] bytes; BUFn bit 0 selects PITCH1
 ```
 
-OV0_BASE_ADDR is 4 MB aligned in MC space (MC_FB_START or MC_AGP_START, M6 RRG p. 2-234); the DDX aligns it down to
-the buffers to keep offsets under 128 MB. A buffer address names the 16-byte word holding the first pixel; bit 1 is
-reserved for tiled sources (DDX TILE_ADRS; not modelled). PITCHn [27:26] SKIP_LINES applies to tiled sources only.
+OV0_BASE_ADDR is 4 MB aligned in MC space (MC_FB_START or MC_AGP_START, M6 RRG p. 2-234), so [21:0] read 0 and
+move no buffer, as in DISPLAY_BASE_ADDR; the DDX aligns it down to the buffers to keep offsets under 128 MB. A buffer
+address names the 16-byte word holding the first pixel; bit 1 is reserved for tiled sources (DDX TILE_ADRS; not
+modelled). PITCHn [27:26] SKIP_LINES applies to tiled sources only.
 OV0_AUTO_FLIP_CNTRL.SOFT_BUF_NUM picks the buffer: 0 to 5 for packed surfaces; planar surfaces use BUF0 or BUF3,
 with the next two registers holding U and V (M6 RRG p. 2-234). The model shows buffers inside video memory only.
 
@@ -1347,6 +1348,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `overlay_submit_history_tests` | OV0_SUBMIT_HISTORY after three flips, read only |
 | `overlay_window_fields_tests` | The window and pipeline registers' fields |
 | `ov1_tests` | OV1's window and delay: resets and fields |
+| `overlay_base_addr_tests` | OV0_BASE_ADDR's [21:0]: read 0, no offset |
 | `irq_tests` | GEN_INT_CNTL and GEN_INT_STATUS as Linux drives them |
 | `trace_tests` | BOX_VIDEO_TRACE lines for MMIO, PLL and VGA accesses, and unclaimed registers |
 

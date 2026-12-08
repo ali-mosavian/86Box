@@ -158,6 +158,7 @@ static const ati_ov0_field_t radeon_ov0_fields[] = {
     { ATI_OV0_Y_X_START, 0x1fff1fff      },
     { ATI_OV0_Y_X_END,   0x1fff1fff      },
     { OV0_PIPELINE_CNTL, DISP_PIPE_DELAY },
+    { OV0_BASE_ADDR,     0xffc00000      }, /* 4 MB aligned */
 };
 
 static void radeon_ov0_update(void *priv);

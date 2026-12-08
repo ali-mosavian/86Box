@@ -2356,6 +2356,32 @@ ov1_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* OV0_BASE_ADDR is 4 MB aligned (M6 RRG p. 2-234): [21:0] read 0 and
+   move no buffer. The source's rows from 14 down are black; F00h added,
+   six rows of 640 bytes, line 10 would show row 16. */
+static void
+overlay_base_addr_tests(void)
+{
+    bitmap_t       *bm;
+    const uint32_t *line;
+
+    overlay_open(&ati_radeon7200_agp_device, 2);
+    bm = target_alloc();
+    dev->svga.vblank_start(&dev->svga);
+    for (int y = 14; y < 240; y++)
+        for (int x = 0; x < 640; x += 2) {
+            dev->svga.vram[0x70000 + y * 640 + x]     = 16;
+            dev->svga.vram[0x70000 + y * 640 + x + 1] = 128;
+        }
+    wr(OV0_BASE_ADDR, 0xe0000f00);
+    line = overlay_line(10);
+    CHECK(line[50] == 0xfffcfcfc);
+    wr(OV0_BASE_ADDR, 0xffffffff);
+    CHECK(rd(OV0_BASE_ADDR) == 0xffc00000);
+    target_free(bm);
+    ati_radeon7200_agp_device.close(dev);
+}
+
 /* The memory controller as the video BIOS's memory init waits for it,
    powered up and idle, and CONFIG_MEMSIZE as POST leaves it: 0 until the
    BIOS writes the size's high word. */
@@ -7484,6 +7510,7 @@ main(void)
     overlay_submit_history_tests();
     overlay_window_fields_tests();
     ov1_tests();
+    overlay_base_addr_tests();
     irq_tests();
     address_space_tests();
     master_abort_tests();
