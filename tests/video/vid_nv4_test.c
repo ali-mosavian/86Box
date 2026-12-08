@@ -633,6 +633,79 @@ nv4_method(nv3_rig_t *r, unsigned subchannel, uint32_t method, uint32_t data)
     wr(r, NV4_USER + (subchannel << 13) + method, data);
 }
 
+/* PFIFO logs each PIO write it refuses in RAMRO, as NVIDIA's runout handler reads the ring (Linux 71.86 nv-kernel,
+   nv004595rm_0, shared by NV4 to NV15): an 8-byte entry at RUNOUT_PUT, word 0 the USER address with the reason in
+   bits 31:28 (envytools' NV1_RAMRO), word 1 the data. RUNOUT_PUT advances by 8, RUNOUT_STATUS reads RANOUT, INTR
+   bit 4 rises and the channel owning CACHE1 stays refused (CACHE1_STATUS1 bit 0, nv4ref.h) until the ring drains. A
+   full ring drops the write and raises bit 8. Before, RUNOUT_STATUS always read 10h and the write was lost. */
+
+#define NV4_RAMRO_AT         0x11200u
+#define NV4_RUNOUT_STATUS    0x002400u
+#define NV4_RUNOUT_PUT       0x002410u
+#define NV4_RUNOUT_GET       0x002420u
+#define NV4_CACHE1_STATUS1   0x003218u
+
+static int
+ramro_entry(nv3_rig_t *r, unsigned slot, uint32_t word, uint32_t data)
+{
+    const uint32_t at = NV4_PRAMIN + NV4_RAMRO_AT + slot * 8;
+    const int      ok = rd(r, at) == word && rd(r, at + 4) == data;
+    if (!ok)
+        fprintf(stderr, "    RAMRO slot %u: %08x %08x, not %08x %08x\n", slot, rd(r, at), rd(r, at + 4), word, data);
+    return ok;
+}
+
+static void
+test_pfifo_ramro_runout(void)
+{
+    nv3_rig_t *r = tnt_rig();
+
+    wr(r, PMC_ENABLE, 0xffffffff);
+    wr(r, 0x2218, 0x112); /* RAMRO at 11200h, 512 bytes */
+    wr(r, NV4_PFIFO_CACHE1_PUSH1, 0);
+    wr(r, NV4_PFIFO_CACHE1_PUSH0, 0);
+    nv4_method(r, 1, 0x300, 0xab);
+    CHECK(ramro_entry(r, 0, 0x10002300, 0xab), "PUSH0 off: no cache (reason 1)");
+    CHECK(rd(r, NV4_RUNOUT_PUT) == 8 && rd(r, NV4_RUNOUT_GET) == 0, "RUNOUT_PUT %x, GET %x", rd(r, NV4_RUNOUT_PUT),
+          rd(r, NV4_RUNOUT_GET));
+    CHECK(rd(r, NV4_RUNOUT_STATUS) == 0x01 && (rd(r, 0x2100) & 0x10), "RUNOUT_STATUS %x, INTR %x",
+          rd(r, NV4_RUNOUT_STATUS), rd(r, 0x2100));
+    CHECK(rd(r, NV4_CACHE1_STATUS1) == 1, "CACHE1_STATUS1 %x: channel 0 ran out", rd(r, NV4_CACHE1_STATUS1));
+
+    wr(r, NV4_RUNOUT_GET, 8);
+    wr(r, 0x2100, 0x10);
+    CHECK(rd(r, NV4_RUNOUT_STATUS) == 0x10 && !rd(r, NV4_CACHE1_STATUS1) && !rd(r, 0x2100),
+          "drained: RUNOUT_STATUS %x, CACHE1_STATUS1 %x, INTR %x", rd(r, NV4_RUNOUT_STATUS),
+          rd(r, NV4_CACHE1_STATUS1), rd(r, 0x2100));
+
+    wr(r, NV4_PFIFO_CACHE1_PUSH0, 1);
+    nv4_method(r, 0, 0x04, 0x5a);
+    CHECK(ramro_entry(r, 1, 0x50000004, 0x5a), "a reserved offset (reason 5)");
+    wr(r, NV4_RUNOUT_GET, 16);
+
+    // The puller is off: 127 entries fill CACHE1, the next write overruns the free count and the one after it is
+    // refused because the channel has run out.
+    for (unsigned i = 0; i < 127; i++)
+        nv4_method(r, 0, 0x100, i);
+    nv4_method(r, 0, 0x104, 0x77);
+    nv4_method(r, 0, 0x108, 0x78);
+    CHECK(ramro_entry(r, 2, 0x30000104, 0x77) && ramro_entry(r, 3, 0x20000108, 0x78),
+          "CACHE1 full: free count overrun (3), then ran out (2)");
+    CHECK(!rd(r, NV4_USER + 0x10), "FREE %x while ran out", rd(r, NV4_USER + 0x10));
+    wr(r, NV4_RUNOUT_GET, 32);
+
+    // 63 entries fill the 512-byte ring; the 64th is lost.
+    wr(r, NV4_PFIFO_CACHE1_PUSH0, 0);
+    for (unsigned i = 0; i < 63; i++)
+        nv4_method(r, 1, 0x300, i);
+    CHECK(rd(r, NV4_RUNOUT_STATUS) == 0x101 && !(rd(r, 0x2100) & 0x100), "63 entries: RUNOUT_STATUS %x, INTR %x",
+          rd(r, NV4_RUNOUT_STATUS), rd(r, 0x2100));
+    nv4_method(r, 1, 0x300, 0xff);
+    CHECK((rd(r, 0x2100) & 0x100) && rd(r, NV4_RUNOUT_PUT) == 24, "full: INTR %x, RUNOUT_PUT %x", rd(r, 0x2100),
+          rd(r, NV4_RUNOUT_PUT));
+    nv3_rig_destroy(r);
+}
+
 /* A drawing object's first word, bit 24 (2D surface bound) as the board's. */
 static uint32_t
 object_word(uint32_t word)
@@ -6630,6 +6703,7 @@ static const test_t pfifo_tests[] = {
     { "pushbuffer bus shared",     test_pfifo_pushbuffer_bus_shared     },
     { "timeslice FLIP_WAIT",       test_pfifo_timeslice_flip_wait       },
     { "timeslice one channel",     test_pfifo_timeslice_one_channel     },
+    { "RAMRO runout",              test_pfifo_ramro_runout              },
     { NULL,                        NULL                                 }
 };
 

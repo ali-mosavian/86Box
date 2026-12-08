@@ -7,6 +7,7 @@
 
 #include <stdint.h>
 #include <86box/gfx3d.h>
+#include "vid_nv_runout.h"
 
 struct nv_t;
 
@@ -277,7 +278,8 @@ enum {
    CACHE1. CACHE1's pointers are Gray codes. */
 typedef struct {
     uint32_t wait_retry, intr, intr_enable, config_0;
-    uint32_t ramht, ramfc, ramro, runout_put, runout_get;
+    uint32_t ramht, ramfc;
+    nv_runout_t runout; /* RAMRO */
     uint32_t caches;
     uint32_t cache0_push0, cache0_channel, cache0_put, cache0_get, cache0_pull0;
     uint32_t cache0_context, cache0_address, cache0_data;
@@ -285,7 +287,6 @@ typedef struct {
     uint32_t cache1_context[8];
     uint32_t cache1_address[NV3_CACHE1_ENTRIES], cache1_data[NV3_CACHE1_ENTRIES];
     uint32_t cache1_dma[9]; /* 3218h-3238h: DMA state, control, count, get, target, TLB tag and PTE, page table */
-    int      cache1_runout; /* the current channel ran out into RAMRO */
 } nv3_fifo_t;
 
 /* A DMA object: its instance, flags and limit; ok unless the instance is 0. */

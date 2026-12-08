@@ -1,5 +1,6 @@
 /*
- * 86Box NVIDIA NV4 to NV15 command FIFO (PFIFO): pusher, puller and RAMFC.
+ * 86Box NVIDIA NV4 to NV15 command FIFO (PFIFO): pusher, puller and RAMFC,
+ * and the reasons for logging a PIO write to RAMRO (vid_nv_runout.c).
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <stdint.h>
@@ -397,34 +398,76 @@ nv_pfifo_dma_start(void *priv)
     nv_pfifo_service(priv);
 }
 
+/* Whether PIO channel `channel` owns CACHE1. */
+static int
+nv4_fifo_pio_owner(const nv_t *d, unsigned channel)
+{
+    return (d->fifo.push1 & (0x100 | d->channel_mask)) == channel;
+}
+
+/* Whether CACHE1 can pass to another PIO channel: REASSIGN set, CACHE1 and RAMRO empty, the DMA channel owning it
+   idle. */
+static int
+nv4_fifo_switch_allowed(const nv_fifo_t *fifo)
+{
+    return (fifo->caches & 1) && nv4_fifo_cache_empty(fifo) && nv_runout_empty(&fifo->runout) &&
+           !((fifo->push1 & 0x100) && fifo->dma_get != fifo->dma_put);
+}
+
+/* CACHE1 entries its owner can still write. */
+static unsigned
+nv4_fifo_room(const nv_fifo_t *fifo)
+{
+    return fifo->cache_full ? 0 : (fifo->get - fifo->put - 1) & (NV4_PFIFO_CACHE_ENTRIES - 1);
+}
+
 static unsigned
 nv4_fifo_pio_free(const nv_t *d, unsigned channel)
 {
     const nv_fifo_t *fifo = &d->fifo;
-    if (!nv_pmc_enabled(d, NV4_PFIFO_ENABLE) || !(fifo->push0 & 1) ||
-        (fifo->channel_mode & (1u << channel)) || (fifo->intr & NV4_PFIFO_CACHE_ERROR))
+    if (!nv_pmc_enabled(d, NV4_PFIFO_ENABLE) || !(fifo->push0 & 1) || (fifo->channel_mode & (1u << channel)) ||
+        (fifo->intr & NV4_PFIFO_CACHE_ERROR) || fifo->runout.ran_out)
         return 0;
-
-    const unsigned mask = NV4_PFIFO_CACHE_ENTRIES - 1;
-    if (fifo->cache_full)
-        return 0;
-    if ((fifo->push1 & (0x100 | d->channel_mask)) == channel)
-        return ((fifo->get - fifo->put - 1) & mask) * 4;
-    if (!(fifo->caches & 1) || !nv4_fifo_cache_empty(fifo) ||
-        ((fifo->push1 & 0x100) && fifo->dma_get != fifo->dma_put))
-        return 0;
-    return mask * 4;
+    if (nv4_fifo_pio_owner(d, channel))
+        return nv4_fifo_room(fifo) * 4;
+    return nv4_fifo_switch_allowed(fifo) ? (NV4_PFIFO_CACHE_ENTRIES - 1) * 4 : 0;
 }
 
-static void
-nv4_fifo_pio_write(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
+/* Why the pusher refuses a PIO write from `channel` to `method`, or -1 when CACHE1 takes it: NV3's checks (envytools
+   hwtest/pfifo.cc), whose reasons NVIDIA's runout handler decodes on NV4 to NV15 too. */
+static int
+nv4_fifo_pio_refusal(const nv_t *d, unsigned channel, unsigned method)
 {
-    const unsigned method = entry & 0x1ffc;
-    if ((method && method < NV4_PFIFO_METHODS_END) || !nv4_fifo_pio_free(d, channel))
+    const nv_fifo_t *fifo = &d->fifo;
+    if (method && method < NV4_PFIFO_METHODS_END)
+        return NV_RUNOUT_RESERVED_ACCESS;
+    if (!(fifo->push0 & 1))
+        return NV_RUNOUT_NO_CACHE;
+    if (!nv4_fifo_pio_owner(d, channel))
+        return nv4_fifo_switch_allowed(fifo) ? -1 : NV_RUNOUT_NO_CACHE;
+    if (fifo->runout.ran_out)
+        return NV_RUNOUT_CACHE_RAN_OUT;
+    return nv4_fifo_room(fifo) ? -1 : NV_RUNOUT_FREE_COUNT_OVERRUN;
+}
+
+/* A PIO write to USER offset `address` (channel, subchannel and method): into CACHE1, or logged in RAMRO. */
+static void
+nv4_fifo_pio_write(nv_t *d, unsigned channel, uint32_t address, uint32_t data)
+{
+    nv_fifo_t *fifo = &d->fifo;
+    if (!nv_pmc_enabled(d, NV4_PFIFO_ENABLE))
         return;
-    if ((d->fifo.push1 & (0x100 | d->channel_mask)) != channel)
+    const int refusal = nv4_fifo_pio_refusal(d, channel, address & 0x1ffc);
+    if (refusal >= 0) {
+        if (nv4_fifo_pio_owner(d, channel))
+            fifo->runout.ran_out = 1;
+        fifo->intr |= nv_runout_log(d, &fifo->runout, address, data, (unsigned) refusal, 0, 0xf, 1);
+        nv_pmc_update_irq(d);
+        return;
+    }
+    if (!nv4_fifo_pio_owner(d, channel))
         nv4_fifo_switch(d, channel);
-    nv4_fifo_enqueue(d, entry, data);
+    nv4_fifo_enqueue(d, address & 0xfffc, data);
     nv_pfifo_service(d);
 }
 
@@ -452,8 +495,10 @@ nv_pfifo_read(nv_t *d, uint32_t addr, int completes)
         case NV4_PFIFO_INTR_ENABLE: return fifo->intr_enable;
         case NV4_PFIFO_RAMHT: return fifo->ramht;
         case NV4_PFIFO_RAMFC: return fifo->ramfc;
-        case NV4_PFIFO_RAMRO: return fifo->ramro;
-        case NV4_PFIFO_RUNOUT_STATUS: return 0x10;
+        case NV4_PFIFO_RAMRO: return fifo->runout.base >> 8 | (uint32_t) fifo->runout.large << 16;
+        case NV4_PFIFO_RUNOUT_STATUS: return nv_runout_status(&fifo->runout);
+        case NV4_PFIFO_RUNOUT_PUT: return fifo->runout.put;
+        case NV4_PFIFO_RUNOUT_GET: return fifo->runout.get;
         case NV4_PFIFO_CACHES: return fifo->caches;
         case NV4_PFIFO_CHANNEL_MODE: return fifo->channel_mode;
         case NV4_PFIFO_CHANNEL_DMA_PENDING: return fifo->pending;
@@ -464,6 +509,7 @@ nv_pfifo_read(nv_t *d, uint32_t addr, int completes)
             if (nv4_fifo_cache_empty(fifo))
                 return 0x10;
             return fifo->cache_full ? 0x100 : 0;
+        case NV4_PFIFO_CACHE1_STATUS1: return fifo->runout.ran_out;
         case NV4_PFIFO_CACHE1_DMA_PUSH: return fifo->dma_push | (fifo->dma_get == fifo->dma_put ? 0x100 : 0);
         case NV4_PFIFO_CACHE1_DMA_FETCH: return fifo->dma_fetch;
         case NV4_PFIFO_CACHE1_DMA_STATE: return fifo->dma_state;
@@ -519,7 +565,12 @@ nv_pfifo_write(nv_t *d, uint32_t addr, uint32_t value)
         case NV4_PFIFO_INTR_ENABLE: fifo->intr_enable = value & 0x11111; break;
         case NV4_PFIFO_RAMHT: fifo->ramht = value & 0x030301f0; break;
         case NV4_PFIFO_RAMFC: fifo->ramfc = value & d->chip->fifo_ramfc_mask; break;
-        case NV4_PFIFO_RAMRO: fifo->ramro = value & 0x101fe; break;
+        case NV4_PFIFO_RAMRO:
+            fifo->runout.base  = (value & 0x1fe) << 8;
+            fifo->runout.large = (value >> 16) & 1;
+            break;
+        case NV4_PFIFO_RUNOUT_PUT: nv_runout_set_put(&fifo->runout, value); break;
+        case NV4_PFIFO_RUNOUT_GET: nv_runout_set_get(&fifo->runout, value); break;
         case NV4_PFIFO_CACHES: fifo->caches = value & 1; break;
         case NV4_PFIFO_CHANNEL_MODE: fifo->channel_mode = value & (UINT32_MAX >> (31 - d->channel_mask)); break;
         case NV4_PFIFO_CHANNEL_DMA_PENDING: fifo->pending = value & (UINT32_MAX >> (31 - d->channel_mask)); break;
@@ -528,6 +579,7 @@ nv_pfifo_write(nv_t *d, uint32_t addr, uint32_t value)
         case NV4_PFIFO_CACHE1_PUT:
             fifo->put = (value >> 2) & (NV4_PFIFO_CACHE_ENTRIES - 1);
             fifo->cache_full = 0;
+            fifo->runout.ran_out = 0;
             break;
         case NV4_PFIFO_CACHE1_DMA_PUSH: fifo->dma_push = value & 0x1001; break;
         case NV4_PFIFO_CACHE1_DMA_FETCH: fifo->dma_fetch = value & 0xfe0f8; break;
@@ -622,7 +674,7 @@ nv_pfifo_user_write(nv_t *d, uint32_t addr, uint32_t value)
     if (channel > d->channel_mask)
         return;
     if (!(fifo->channel_mode & (1u << channel))) {
-        nv4_fifo_pio_write(d, channel, addr & 0xfffc, value);
+        nv4_fifo_pio_write(d, channel, addr - NV4_PFIFO_USER_BASE, value);
     } else if ((addr & 0x1fff) == NV4_PFIFO_USER_DMA_PUT) {
         const uint32_t put    = value & ~3u;
         const int      active = channel == (fifo->push1 & d->channel_mask) && (fifo->push1 & 0x100);

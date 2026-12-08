@@ -206,7 +206,8 @@ method. Its registers mirror CACHE1's.
 | `3200h` | PUSH0 | RW | ? | Bit 0 ACCESS: CACHE1 accepts PIO writes and pusher output. |
 | `3204h` | PUSH1 | RW | ? | [4:0] CHID: the channel that owns CACHE1. Bit 8 MODE: 1 DMA, 0 PIO. |
 | `3210h` | PUT | RW | ? | CACHE1 producer pointer in bytes, four per slot. The next entry goes to slot PUT / 4. |
-| `3214h` | STATUS | R | ? | Bit 0 RANOUT, bit 4 EMPTY (`10h`), bit 8 FULL (`100h`). |
+| `3214h` | STATUS | R | ? | Bit 4 EMPTY (`10h`), bit 8 FULL (`100h`). Envytools also puts RANOUT in bit 0; NVIDIA's NV4 header (`nv4ref.h`) puts it in `3218h`. |
+| `3218h` | STATUS1 | R | ? | Bit 0 RANOUT: the channel that owns CACHE1 has run out, so its writes go to RAMRO (`nv4ref.h`). |
 | `3220h` | DMA_PUSH | RW | ? | Bit 0 ACCESS: the pusher may fetch. Bit 4 BUSY. Bit 8 EMPTY: DMA GET equals PUT. Bit 12 SUSPENDED: an error stopped the pusher. |
 | `3224h` | DMA_FETCH | RW | ? | [7:3] TRIG: (TRIG + 1) × 8 bytes. [15:13] SIZE: (SIZE + 1) × 32 bytes. [20:16] MAX_REQS: outstanding requests. Fetch tuning; the exact use of each field is undocumented. Bit 31 (byte order) exists from NV1A on. |
 | `3228h` | DMA_STATE | RW | ? | Pusher decoder state. Bit 0 NONINC, [12:2] METHOD, [15:13] SUBCHANNEL, [28:18] METHOD_COUNT, [31:29] ERROR. See [Pushbuffer commands](#pushbuffer-commands). |
@@ -480,9 +481,11 @@ RAMRO is a ring of 8-byte entries between RUNOUT_GET and RUNOUT_PUT. PFIFO adds
 an entry when it refuses a PIO write, and raises RUNOUT; when the ring is full
 it drops the write and raises RUNOUT_OVERFLOW. The entry format below comes
 from envytools' hardware test for NV1 and NV3. NV15 keeps the same registers,
-but its entry format is unverified. NVIDIA's XP 71.89 runout handler for its
-pre-NV40 chips decodes word 0 the same way and also tests bit 23, dropping
-such entries; see [Handle each interrupt cause](#handle-each-interrupt-cause).
+but its entry format is unverified. NVIDIA's runout handler for its pre-NV40
+chips (XP 71.89; Linux 71.86 `nv004595rm`) decodes word 0 the same way and
+also tests bit 23, dropping such entries; see
+[Handle each interrupt cause](#handle-each-interrupt-cause). `nv4ref.h` gives
+RUNOUT_PUT bits 12:3 and RUNOUT_GET bits 13:3.
 
 ```text
  RAMRO entry word 0 (NV1/NV3); word 1 is the data written
@@ -501,7 +504,8 @@ such entries; see [Handle each interrupt cause](#handle-each-interrupt-cause).
 | 4 | CACHE1 full although the credit promised space |
 | 5 | Reserved access: write to a reserved offset |
 
-Bits [22:0] of word 0 are the USER address of the refused write.
+Bits [22:0] of word 0 are the USER address of the refused write, bits
+[27:24] the inverted byte mask and bit 23 a read.
 
 ### DMA objects
 
@@ -1245,8 +1249,15 @@ The worked control example above runs as a scratch probe; the
 - PIO credit is ((GET − PUT − 1) mod 128) × 4 for the PIO channel that owns
   CACHE1, `1FCh` for another channel when a switch is allowed, and 0 while
   PUSH0 is off, a CACHE error is pending, the ring is full or the channel is in
-  DMA mode. A PIO write without credit is dropped; RAMRO and the runout
-  interrupts are not modelled. CHANNEL_SIZE has no effect.
+  DMA mode. CHANNEL_SIZE has no effect.
+- Runout follows NV3's rules and RAMRO format. A PIO write goes to RAMRO
+  when its offset is reserved (`04h`–`FCh`, reason 5), PUSH0 is off or
+  another channel cannot take CACHE1 (1), the owner has already run out (2),
+  or CACHE1 is full (3). A pending CACHE error does not refuse a write. The
+  entry raises RUNOUT; a full ring drops the write and raises
+  RUNOUT_OVERFLOW. The owner stays refused (`3218h` bit 0) until RUNOUT_GET
+  drains the ring or CACHE1 PUT is written. Reads and partial writes do not
+  run out.
 - After a trap, PULL0 reads `10h` for a missing handle or `100h` for a
   software engine, with bit 0 clear. PULL1 after a software trap reports the
   engine already bound to the subchannel and is unchanged after a missing
@@ -1262,9 +1273,11 @@ The worked control example above runs as a scratch probe; the
 ## Open hardware checks
 
 - Runout: RAMRO execution, DMA spill, and the RUNOUT and CACHE0 queues. The
-  RAMRO entry format and reason codes on NV15 (NVIDIA's handler decodes the
-  NV1/NV3 format plus bit 23), and how CACHE0 entries are injected and
-  arbitrated against CACHE1.
+  RAMRO entry format and reason codes on NV4 to NV15 (NVIDIA's handler
+  decodes the NV1/NV3 format plus bit 23), whether a USER read of a method
+  or a partial write runs out as on NV3, where RANOUT reads (`3214h` bit 0
+  in envytools, `3218h` in `nv4ref.h`), and how CACHE0 entries are injected
+  and arbitrated against CACHE1.
 - Scheduling: timer progression, arbitration and NEXT_CHANNEL behavior. The
   meaning of DMA_SUSPEND_BUSY, DEVICE and the timeslice SELECT and TIMEOUT
   fields.
@@ -1315,6 +1328,7 @@ The worked control example above runs as a scratch probe; the
 - [Envytools puller](https://envytools.readthedocs.io/en/latest/hw/fifo/puller.html): puller methods, RAMHT use, software engine, REF and handle translation.
 - [Envytools NV1:NV4 PFIFO](https://envytools.readthedocs.io/en/latest/hw/fifo/nv1-pfifo.html): CACHE0's purpose, interrupt meanings and RAMRO sizes on NV1 and NV3.
 - [Envytools PFIFO hardware test](https://github.com/envytools/envytools/blob/master/hwtest/pfifo.cc): PIO acceptance checks, runout reasons, RAMRO entries and FREE on NV1 and NV3.
+- [NVIDIA nv4ref.h (Linux 2.6.15)](https://github.com/torvalds/linux/blob/v2.6.15/drivers/video/riva/nv4ref.h): RAMRO, RUNOUT_STATUS, RUNOUT_PUT and GET widths, and RANOUT in CACHE1 STATUS1 (`3218h`) on NV4.
 - [Envytools GPU list](https://envytools.readthedocs.io/en/latest/hw/gpu.html): chip order for ranges such as "NV1A and later".
 - [Envytools graph objects](https://envytools.readthedocs.io/en/latest/hw/graph/intro.html): names of DMA classes `02h`, `03h`, `3Dh` and null class `30h`.
 - [Nouveau NV04 FIFO](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nvkm/engine/fifo/nv04.c): initialization values, channel stop and save, interrupt recovery, RAMHT engine 0 for DMA objects.
@@ -1331,4 +1345,4 @@ The worked control example above runs as a scratch probe; the
 - [Linux rivafb tables](https://github.com/torvalds/linux/blob/master/drivers/video/fbdev/riva/riva_tbl.h): NV10 PIO channel setup and RAMHT slots.
 - [Bochs GeForce model](https://github.com/bochs-emu/Bochs/blob/master/bochs/iodev/display/geforce.cc): cross-check of command decoding and the RAMFC word order for its NV15 model.
 - [Emulator FIFO](../../src/video/nvidia/vid_nv_pfifo.c), [DMA objects](../../src/video/nvidia/vid_nv_dma.c) and [RAMHT](../../src/video/nvidia/vid_nv_ramht.c): the behaviour in Model choices.
-- NVIDIA's Windows drivers, Detonator 45.23 (Windows 98 and XP) and ForceWare 71.84 (Windows 98) and 71.89 (XP): register and instance-memory writes recorded while they ran on the emulator, and static analysis of the XP 71.89 miniport's PFIFO interrupt code. Used for the NVIDIA layout, RAMHT, DMA object and RAMFC contents, channel use and interrupt handling.
+- NVIDIA's drivers, Detonator 45.23 (Windows 98 and XP) and ForceWare 71.84 (Windows 98), 71.89 (XP) and 71.86 (Linux): register and instance-memory writes recorded while they ran on the emulator, and static analysis of the XP 71.89 miniport's PFIFO interrupt code and the Linux 71.86 kernel module's runout handler. Used for the NVIDIA layout, RAMHT, DMA object and RAMFC contents, channel use and interrupt handling.

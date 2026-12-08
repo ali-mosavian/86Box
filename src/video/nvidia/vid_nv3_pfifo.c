@@ -1,8 +1,8 @@
 /*
  * 86Box NVIDIA RIVA 128 (NV3) PFIFO: the PIO pusher and CACHE0 and CACHE1,
- * RAMHT lookups, the RAMRO error log, RAMFC channel switches, the DMA
- * pusher and the puller feeding PGRAPH. The pusher's checks and RAMRO's
- * format follow envytools hwtest/pfifo.cc, the puller its
+ * RAMHT lookups, the reasons for logging to RAMRO (vid_nv_runout.c), RAMFC
+ * channel switches, the DMA pusher and the puller feeding PGRAPH. The
+ * pusher's checks follow envytools hwtest/pfifo.cc, the puller its
  * docs/hw/fifo/puller.rst.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -62,23 +62,12 @@ enum {
 };
 
 #define NV3_INTR_CACHE_ERROR  (1u << 0)
-#define NV3_INTR_RUNOUT       (1u << 4)
-#define NV3_INTR_RUNOUT_FULL  (1u << 8)
 #define NV3_INTR_DMA_PUSHER   (1u << 12)
 #define NV3_INTR_DMA_PTE      (1u << 16)
 #define NV3_PULL0_HASH_FAIL   (1u << 4)
 #define NV3_PULL0_SOFTWARE    (1u << 8)
 #define NV3_PULL1_CONTEXT     (1u << 4)  /* the contexts changed since the channel was loaded */
 #define NV3_PULLS_PER_SERVICE (1u << 20) /* bounds a puller that keeps feeding itself */
-
-/* Why a write ran out into RAMRO. */
-enum {
-    NV3_RUNOUT_ILLEGAL_ACCESS     = 0,
-    NV3_RUNOUT_NO_CACHE           = 1,
-    NV3_RUNOUT_CACHE_RAN_OUT      = 2,
-    NV3_RUNOUT_FREE_COUNT_OVERRUN = 3,
-    NV3_RUNOUT_RESERVED_ACCESS    = 5
-};
 
 static uint32_t
 nv3_ramin_read(nv_t *d, uint32_t offset)
@@ -172,18 +161,6 @@ nv3_cache1_empty(const nv3_fifo_t *f)
 }
 
 static uint32_t
-nv3_ramro_size(const nv3_fifo_t *f)
-{
-    return (f->ramro & 0x10000) ? 0x2000 : 0x200;
-}
-
-static int
-nv3_ramro_empty(const nv3_fifo_t *f)
-{
-    return f->runout_get == f->runout_put;
-}
-
-static uint32_t
 nv3_current_channel(const nv3_fifo_t *f)
 {
     return f->cache1_push1 & 0x7f;
@@ -195,10 +172,10 @@ nv3_free_count(const nv_t *d, uint32_t channel)
 {
     const nv3_fifo_t *f = &d->nv3.fifo;
 
-    if (f->cache1_runout)
+    if (f->runout.ran_out)
         return 0;
     if (channel != nv3_current_channel(f) || !(f->cache1_push0 & 1))
-        return nv3_ramro_empty(f) ? d->chip->fifo_cache1_free * 4 : 0;
+        return nv_runout_empty(&f->runout) ? d->chip->fifo_cache1_free * 4 : 0;
     return nv3_cache1_free_entries(d) * 4;
 }
 
@@ -219,7 +196,7 @@ nv3_pfifo_reset(nv_t *d)
     memcpy(reset.cache1_address, f->cache1_address, sizeof(reset.cache1_address));
     memcpy(reset.cache1_data, f->cache1_data, sizeof(reset.cache1_data));
     reset.ramfc = 0x1c00;
-    reset.ramro = 0x1e00;
+    reset.runout.base = 0x1e00;
     *f          = reset;
 }
 
@@ -255,25 +232,11 @@ nv3_ramht_lookup(nv_t *d, uint32_t handle, uint32_t channel, uint32_t *context)
 static void
 nv3_runout(nv_t *d, uint32_t address, uint32_t value, unsigned reason, int read, unsigned lanes, int interrupt)
 {
-    nv3_fifo_t    *f    = &d->nv3.fifo;
-    const uint32_t next = (f->runout_put + 8) & (nv3_ramro_size(f) - 8);
+    nv3_fifo_t *f = &d->nv3.fifo;
 
     if (((address >> 16) & 0x7f) == nv3_current_channel(f))
-        f->cache1_runout = 1;
-    if (interrupt)
-        f->intr |= NV3_INTR_RUNOUT;
-    if (next == f->runout_get) {
-        if (interrupt)
-            f->intr |= NV3_INTR_RUNOUT_FULL;
-        return;
-    }
-    if (interrupt) {
-        const uint32_t entry = (f->ramro & 0xfe00) + f->runout_put;
-        nv3_ramin_write(d, entry,
-                        (address & 0x7fffff) | (read ? 1u << 23 : 0) | ((~lanes & 0xfu) << 24) | (reason << 28));
-        nv3_ramin_write(d, entry + 4, value);
-    }
-    f->runout_put = next;
+        f->runout.ran_out = 1;
+    f->intr |= nv_runout_log(d, &f->runout, address, value, reason, read, lanes, interrupt);
 }
 
 /* CACHE1 moves to `channel`: the contexts go to the old channel's RAMFC entry (all of them if they changed) and come
@@ -524,18 +487,13 @@ nv3_pfifo_read(nv_t *d, uint32_t addr, int completes)
         case NV3_PFIFO_RAMFC:
             return f->ramfc;
         case NV3_PFIFO_RAMRO:
-            return f->ramro;
+            return f->runout.base | (uint32_t) f->runout.large << 16;
         case NV3_PFIFO_RUNOUT_STATUS:
-            {
-                uint32_t status = nv3_ramro_empty(f) ? 0x10 : 0x01;
-                if (f->runout_get == ((f->runout_put + 8) & (nv3_ramro_size(f) - 8)))
-                    status |= 0x100;
-                return status;
-            }
+            return nv_runout_status(&f->runout);
         case NV3_PFIFO_RUNOUT_PUT:
-            return f->runout_put;
+            return f->runout.put;
         case NV3_PFIFO_RUNOUT_GET:
-            return f->runout_get;
+            return f->runout.get;
         case NV3_PFIFO_CACHES:
             return f->caches;
         case NV3_PFIFO_DEVICE:
@@ -568,7 +526,7 @@ nv3_pfifo_read(nv_t *d, uint32_t addr, int completes)
             return f->cache1_get;
         case NV3_CACHE1_STATUS:
             {
-                uint32_t status = f->cache1_runout ? 1 : 0;
+                uint32_t status = f->runout.ran_out ? 1 : 0;
                 if (nv3_cache1_empty(f))
                     status |= 0x10;
                 if (!nv3_cache1_free_entries(d))
@@ -631,16 +589,14 @@ nv3_pfifo_write_register(nv_t *d, uint32_t reg, uint32_t value)
             f->ramfc = value & 0xfe00;
             break;
         case NV3_PFIFO_RAMRO:
-            f->ramro = value & 0x1fe00;
+            f->runout.base  = value & 0xfe00;
+            f->runout.large = (value >> 16) & 1;
             break;
         case NV3_PFIFO_RUNOUT_PUT:
-            f->runout_put = value & 0x1ff8 & (nv3_ramro_size(f) - 8);
+            nv_runout_set_put(&f->runout, value);
             break;
         case NV3_PFIFO_RUNOUT_GET:
-            f->runout_get = value & 0x3ff8 & (nv3_ramro_size(f) - 8);
-            // The cache runs again once software has drained the error log.
-            if (nv3_ramro_empty(f))
-                f->cache1_runout = 0;
+            nv_runout_set_get(&f->runout, value);
             break;
         case NV3_PFIFO_CACHES:
             f->caches = value & 1;
@@ -677,7 +633,7 @@ nv3_pfifo_write_register(nv_t *d, uint32_t reg, uint32_t value)
             break;
         case NV3_CACHE1_PUT:
             f->cache1_put    = value & nv3_pointer_mask(d);
-            f->cache1_runout = 0;
+            f->runout.ran_out = 0;
             break;
         case NV3_CACHE1_GET:
             f->cache1_get = value & nv3_pointer_mask(d);
@@ -716,29 +672,29 @@ nv3_user_write_lanes(nv_t *d, uint32_t addr, uint32_t value, unsigned lanes)
     if ((address & 0x1ff0) == 0x20) {
         // NV1's password area.
         if (lanes != 0xf)
-            reason = NV3_RUNOUT_ILLEGAL_ACCESS;
-        else if (channel != nv3_current_channel(f) && (!f->caches || !nv3_ramro_empty(f) || !nv3_cache1_empty(f)))
-            reason = NV3_RUNOUT_ILLEGAL_ACCESS;
+            reason = NV_RUNOUT_ILLEGAL_ACCESS;
+        else if (channel != nv3_current_channel(f) && (!f->caches || !nv_runout_empty(&f->runout) || !nv3_cache1_empty(f)))
+            reason = NV_RUNOUT_ILLEGAL_ACCESS;
         interrupt = 0;
     } else if ((address & 0x1ff0) == 0x10 && (lanes == 0x3 || lanes == 0xc || lanes == 0xf))
-        reason = NV3_RUNOUT_RESERVED_ACCESS;
+        reason = NV_RUNOUT_RESERVED_ACCESS;
     else if (lanes != 0xf)
-        reason = NV3_RUNOUT_ILLEGAL_ACCESS;
+        reason = NV_RUNOUT_ILLEGAL_ACCESS;
     else if ((method & 0x1f00) == 0 && method)
-        reason = NV3_RUNOUT_RESERVED_ACCESS;
+        reason = NV_RUNOUT_RESERVED_ACCESS;
     else if (!(f->cache1_push0 & 1))
-        reason = NV3_RUNOUT_NO_CACHE;
+        reason = NV_RUNOUT_NO_CACHE;
     else if (channel == f->cache0_channel && (f->cache0_push0 & 1))
-        reason = NV3_RUNOUT_NO_CACHE;
+        reason = NV_RUNOUT_NO_CACHE;
     else if (channel != nv3_current_channel(f)) {
-        if (!nv3_ramro_empty(f) || !f->caches || !nv3_cache1_empty(f))
-            reason = NV3_RUNOUT_NO_CACHE;
+        if (!nv_runout_empty(&f->runout) || !f->caches || !nv3_cache1_empty(f))
+            reason = NV_RUNOUT_NO_CACHE;
         else
             nv3_switch_channel(d, channel);
-    } else if (f->cache1_runout)
-        reason = NV3_RUNOUT_CACHE_RAN_OUT;
+    } else if (f->runout.ran_out)
+        reason = NV_RUNOUT_CACHE_RAN_OUT;
     else if (!nv3_cache1_free_entries(d))
-        reason = NV3_RUNOUT_FREE_COUNT_OVERRUN;
+        reason = NV_RUNOUT_FREE_COUNT_OVERRUN;
 
     if (reason >= 0) {
         nv3_runout(d, address, value, (unsigned) reason, 0, lanes, interrupt);
@@ -764,7 +720,7 @@ nv3_user_read(nv_t *d, uint32_t addr, int completes)
     (void) completes;
     if ((address & 0x1ffc) == 0x10)
         return nv3_free_count(d, (address >> 16) & 0x7f);
-    nv3_runout(d, address & ~3u, 0, NV3_RUNOUT_ILLEGAL_ACCESS, 1, 0xf, 1);
+    nv3_runout(d, address & ~3u, 0, NV_RUNOUT_ILLEGAL_ACCESS, 1, 0xf, 1);
     nv_pmc_update_irq(d);
     return 0;
 }

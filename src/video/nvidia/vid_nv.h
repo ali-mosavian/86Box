@@ -18,6 +18,7 @@
 #include "vid_nv_regs.h"
 #include "vid_nv_trace.h"
 #include "vid_nv3.h"
+#include "vid_nv_runout.h"
 
 struct nv_t;
 struct nv_class_t;
@@ -467,7 +468,8 @@ typedef struct nv_chip_t {
 } nv_chip_t;
 
 typedef struct {
-    uint32_t intr, intr_enable, ramht, ramfc, ramro;
+    uint32_t intr, intr_enable, ramht, ramfc;
+    nv_runout_t runout; /* RAMRO */
     uint32_t wait_retry, dma_timeslice, pio_timeslice, timeslice;
     uint32_t caches, channel_mode, pending, push0, push1, pull0, pull1, hash, engines;
     uint32_t dma_push, dma_fetch, dma_state, dma_instance, dma_ctl, dma_put, dma_get;
