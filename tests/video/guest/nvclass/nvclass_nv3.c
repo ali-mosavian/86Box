@@ -1590,7 +1590,8 @@ static void sifm_in(nvc *n, u32 o, u32 img)
 
 /* R4. Scaled image from memory in two channels. The first sets its SIFM up and draws an image at (10, 6) at 1:1;
    the second draws at (2, 2), 4x3, steps of 2; the first then sends only the source methods (400h-40Ch) with a
-   second image, which lands where its own 310h-31Ch say. */
+   second image, which lands where its own 310h-31Ch say. The first channel does not sync before the second takes
+   over: the sync rectangle moves vertices 0 and 1, where SIFM keeps its output (envytools' hwtest). */
 static void c_sifm_channels(nvc *n)
 {
     static nvc_target t, u;
@@ -1620,7 +1621,6 @@ static void c_sifm_channels(nvc *n)
     link(n, o, s, 0x204, 0x0E);
     sifm_out(n, o, 10, 6, 8, 6, 1u << 20);
     sifm_in(n, o, img);
-    nv3_sync(n, "first channel");
     if (!n->skipping && enter_other(n)) {
         n->case_refused = 1;
         skip_case(n, "second channel refused");
@@ -1643,7 +1643,8 @@ static void c_sifm_channels(nvc *n)
 
 /* R4. Image to memory in two channels: the first stores a 12x8 block of its surface at (2, 3) to (20, 10); the
    second stores a 4x4 block of its own; the first then sends only 314h (the destination offset, which starts the
-   store) for (4, 1), and its point, size and pitch (308h-310h) hold. */
+   store) for (4, 1), and its point, size and pitch (308h-310h) hold. No sync in the first channel between: the
+   sync rectangle moves vertex 0, ITM's point. */
 static void c_itm_channels(nvc *n)
 {
     static nvc_target src, dst, u;
@@ -1667,7 +1668,6 @@ static void c_itm_channels(nvc *n)
     m(n, o, 0x30C, xy16(12, 8));
     m(n, o, 0x310, dst.pitch);
     m(n, o, 0x314, test_off + dst.offset + 10 * dst.pitch + 20 * 4);
-    nv3_sync(n, "first channel");
     if (!n->skipping && enter_other(n)) {
         n->case_refused = 1;
         skip_case(n, "second channel refused");
