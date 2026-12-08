@@ -7075,6 +7075,70 @@ threed_depth_tiling_tests(void)
     }
 }
 
+/* A depth surface, SURFn_INFO TILE_MODE 2 (32-bit) or 3 (16-bit), shows
+   the CPU the depth tiles as rows of PITCHSEL octwords: the DDX gives
+   the R100's DRI depth buffer one and relies on it to translate
+   (xf86-video-ati 6.9.0 radeon_driver.c, radeon_dri.c), where Mesa
+   without one reads radeon_fbo.c's addresses. PITCHSEL's bits below a
+   tiling's step, 2 octwords for 32-bit depth, are ignored (M6 RRG p.
+   2-365). The R100's 3D depth reads back in rows through one. */
+static void
+surface_depth_tests(void)
+{
+    static uint8_t  rows[256 * 4 * 32];
+    const device_t *cards[2] = { &ati_radeon7000_pci_device, &ati_radeon7200_agp_device };
+
+    for (unsigned c = 0; c < 2; c++) {
+        int ok = 1;
+
+        threed_open_card(cards[c]);
+        wr(RADEON_SURFACE_CNTL, 0);
+        wr(RADEON_SURFACE0_LOWER_BOUND, R3D_DEPTH);
+        wr(RADEON_SURFACE0_LOWER_BOUND + 4, R3D_DEPTH + sizeof(rows) - 1);
+        for (uint32_t mode = 2; mode <= 3; mode++) {
+            const unsigned bytes = (mode == 2) ? 4 : 2;
+            const uint32_t pitch = 256 * bytes;
+
+            wr(RADEON_SURFACE0_LOWER_BOUND + 8, (mode << 16) | (pitch / 16) | (mode == 2));
+            for (uint32_t i = 0; i < pitch * 32; i += 4) {
+                const uint32_t v = (i * 0x9e3779b1u) ^ mode;
+
+                memcpy(&rows[i], &v, 4);
+                dev->lfb_mapping.write_l(LFB + R3D_DEPTH + i, v, dev);
+            }
+            dev->lfb_mapping.write_b(LFB + R3D_DEPTH + 3 * pitch + 65, 0xa5, dev);
+            rows[3 * pitch + 65] = 0xa5;
+            for (uint32_t i = 0; i < pitch * 32; i += bytes) {
+                const uint32_t x = (i % pitch) / bytes, y = i / pitch;
+                const uint32_t at = (bytes == 4) ? mesa_depth_z32(pitch, x, y) : mesa_depth_z16(pitch, x, y);
+
+                ok &= !memcmp(&dev->svga.vram[R3D_DEPTH + at], &rows[i], bytes);
+                ok &= (i & 3) || (dev->lfb_mapping.read_l(LFB + R3D_DEPTH + i, dev) == *(const uint32_t *) &rows[i]);
+            }
+        }
+        CHECK(ok);
+        if (c == 1) {
+            int back = 1;
+
+            wr(RADEON_SURFACE0_LOWER_BOUND + 8, (3u << 16) | (512 / 16));
+            wr(R3D_RB3D_DEPTHOFFSET, FB + R3D_DEPTH);
+            wr(R3D_RB3D_DEPTHPITCH, 256);
+            wr(R3D_RB3D_CNTL, (4 << RB3D_FORMAT_SHIFT) | RB3D_Z);
+            wr(R3D_RB3D_ZSTENCILCNTL, ZS_Z_WRITE | (7u << ZS_Z_TEST_SHIFT));
+            d3d_rect(0, 0, 64, 16, 0.25f);
+            d3d_rect(64, 0, 256, 16, 0.75f);
+            for (int y = 0; y < 16; y++)
+                for (int x = 0; x < 256; x++) {
+                    const int got = dev->lfb_mapping.read_w(LFB + R3D_DEPTH + y * 512 + x * 2, dev);
+
+                    back &= abs(got - ((x < 64) ? 0x4000 : 0xc000)) <= 1;
+                }
+            CHECK(back);
+        }
+        cards[c]->close(dev);
+    }
+}
+
 /* Direct3D's W buffer as ATI's drivers set it (XP 6.13.3276 decompiled,
    its and Windows 98 4.13.7189's traces): DEPTH_FORMAT 7, 9 or 11 under
    ZENABLE D3DZB_USEW, W0 as 1/W, the depth W = 1/W0 as a float, divided
@@ -10924,6 +10988,7 @@ main(void)
     threed_w_buffer_tests();
     threed_stencil_tests();
     threed_depth_tiling_tests();
+    surface_depth_tests();
     threed_rect_tests();
     threed_pixel_tests();
     threed_fog_source_tests();

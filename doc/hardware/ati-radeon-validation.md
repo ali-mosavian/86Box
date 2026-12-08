@@ -31,6 +31,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `clock_tests`, `ppll_tests`, `vclk_ecp_tests`, `ppll_select_tests`, `htotal_slip_tests`, `cutoff_tests`, `clk_pwrmgt_tests`, `pll_reset_tests`, `pll_storage_tests`, `pll_declared_tests`, `pll_pwrmgt_tests`, `bus_clock_tests`, `pll_power_tests`, `dynclk_tests` | PLL window, test counter, pixel PLL and its set, VCLK_ECP_CNTL, line slip, the panel cut-off, clock power management and its reset, PLL resets and masks, the kept PLL registers declared, PLL sleep and reset, the TCL clock readback, dynamic clock gating's fields |
 | `ddc_tests`, `i2c_tests` | Open-drain DDC pads and EDID, the hardware I2C master |
 | `surface_tests` | SURFACE_CNTL and SURFACE0-7: tiled CPU access |
+| `surface_depth_tests` | SURFn_INFO TILE_MODE 2 and 3: the CPU sees the depth tiles as rows at Mesa radeon_fbo.c's addresses, the DDX's R100 DRI depth surface |
 | `surface_swap_tests` | The surface and NONSURF byte swaps of both apertures |
 | `surface_flags_tests` | SURFACE_ACCESS_FLAGS, its SURFn_INFO mirrors and SURFACE_ACCESS_CLR |
 | `hdp_scratch_tests` | SW_SEMAPHORE and HDP_DEBUG |

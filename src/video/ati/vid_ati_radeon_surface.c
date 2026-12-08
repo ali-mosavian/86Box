@@ -46,8 +46,11 @@
  *          same row and column, unless SURFACE_CNTL's
  *          SURF_TRANSLATION_DIS is set or PITCHSEL is 0 [1]. The first
  *          surface whose bounds hold an access takes it (modelled). The
- *          depth tilings (TILE_MODE 2 and 3) are not modelled: their
- *          accesses reach video memory as they are.
+ *          depth tilings, TILE_MODE 2 (32-bit) and 3 (16-bit), show the
+ *          depth tiles as rows the same way, each pixel of a row at its
+ *          place in the tiles: the DDX gives the R100's DRI depth buffer
+ *          such a surface and relies on it to translate [7]. PITCHSEL's
+ *          bits below a tiling's step are ignored [1].
  *
  *          The same apertures swap bytes for a big-endian CPU: an access
  *          in a surface takes its AP0_SWP or AP1_SWP, by the aperture,
@@ -100,6 +103,13 @@
  *              get_depth_z32 and get_depth_z16 (MIT licence): the CPU's
  *              address of a pixel of the R100's tiled depth buffer.
  *
+ *          [7] xf86-video-ati 6.9.0, src/radeon_driver.c
+ *              RADEONChangeSurfaces and src/radeon_dri.c (MIT licence):
+ *              the R100's depth surface, SURF_TILE_DEPTH_16BPP or _32BPP
+ *              with a pitch of the depth's bytes / 16, as "the Radeon has
+ *              depth tiling on all the time. Rely on surface regs to
+ *              translate the addresses".
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -133,7 +143,6 @@
 #define NO_BLOCK             0xffffffff
 #define SURF_PITCHSEL        0x000003ff
 #define SURF_TILE_MODE_SHIFT 16
-#define SURF_COLOR_PITCH     0x000003f0 /* the colour tilings take the pitch in 16-octword steps */
 
 /* A surface's registers from SURFACE0_LOWER_BOUND, 16 bytes each. */
 #define SURF_LOWER(n) (RADEON_SURFACE0_LOWER_BOUND + (n) * 16)
@@ -208,16 +217,26 @@ radeon_tile_buffer(gfx3d_buffer_t *b, radeon_tiling_t tiling, uint32_t offset, u
     b->pitch = pitch << b->log2_tile_height; /* a band's bytes */
 }
 
-/* The tiling of a surface's TILE_MODE that the host translates: the
-   colour ones, macro and macro with micro [1][3]. */
-static int
-surface_tiling(uint32_t info, radeon_tiling_t *tiling, uint32_t *pitch)
+/* The tiling each TILE_MODE translates and the PITCHSEL bits it takes,
+   those below its step ignored [1]: the colour tilings in steps of 16
+   octwords, macro with micro taken as macro [3]; 32-bit depth in steps
+   of 2, 16-bit depth of 1 [6][7]. */
+static const struct {
+    radeon_tiling_t tiling;
+    uint32_t        pitchsel;
+} surface_modes[4] = {
+    { RADEON_TILE_MACRO,   0x3f0 },
+    { RADEON_TILE_MACRO,   0x3f0 },
+    { RADEON_TILE_DEPTH32, 0x3fe },
+    { RADEON_TILE_DEPTH16, 0x3ff },
+};
+
+/* The bytes of the pixels a tiling places: the colour tilings place
+   bytes. */
+static unsigned
+tile_bytes(radeon_tiling_t tiling)
 {
-    if ((info >> SURF_TILE_MODE_SHIFT) & 2) /* the depth tilings */
-        return 0;
-    *tiling = RADEON_TILE_MACRO;
-    *pitch  = (info & SURF_COLOR_PITCH) * 16;
-    return *pitch != 0;
+    return (tiling == RADEON_TILE_DEPTH32) ? 4 : ((tiling == RADEON_TILE_DEPTH16) ? 2 : 1);
 }
 
 uint32_t
@@ -235,14 +254,24 @@ radeon_surface_translate(const radeon_t *dev, uint32_t offset)
         const uint32_t  lower = ati_regs_stored(&dev->regs, SURF_LOWER(n));
         radeon_tiling_t tiling;
         gfx3d_buffer_t  b;
+        unsigned        mode;
+        unsigned        bytes;
+        uint32_t        info;
         uint32_t        pitch;
+        uint32_t        x;
 
         if (!(dev->surfaces & (1u << n)) || (offset < lower) || (offset > ati_regs_stored(&dev->regs, SURF_UPPER(n))))
             continue;
-        if (!surface_tiling(ati_regs_stored(&dev->regs, SURF_INFO(n)), &tiling, &pitch))
+        info  = ati_regs_stored(&dev->regs, SURF_INFO(n));
+        mode  = (info >> SURF_TILE_MODE_SHIFT) & 3;
+        pitch = (info & surface_modes[mode].pitchsel) * 16;
+        if (!pitch)
             return offset;
+        tiling = surface_modes[mode].tiling;
+        bytes  = tile_bytes(tiling);
+        x      = (offset - lower) % pitch;
         radeon_tile_buffer(&b, tiling, lower, pitch);
-        return gfx3d_address_rows(&b, (int) ((offset - lower) % pitch), (int) ((offset - lower) / pitch), 1);
+        return gfx3d_address(&b, (int) (x / bytes), (int) ((offset - lower) / pitch), bytes) + (x % bytes);
     }
     return offset;
 }
