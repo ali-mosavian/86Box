@@ -51,7 +51,7 @@ driver facts come from these traces, read by packet and register tallies and by 
 | Windows 98 SE, ATI 4.13.7189 | 7200 | Boot and the monitor wizard, Quake III demo four (OpenGL through the TCL), 3DMark 2000 Game 1 (Direct3D hardware T&L), a DirectDraw YUY2 overlay probe, the Direct3D 7 bump probe (pixel-pipe and palette writes) |
 | Windows XP SP3, in-box 6.14.10.6462 | 7000, 7200 | First and second boot, desktop, DxDiag's DirectDraw and Direct3D 7, 8 and 9 tests |
 | Windows XP SP3, Catalyst 6.11 and 6.13.3276 | 7000, 7200 | Installs and first boots: every undeclared register touched |
-| Windows XP SP3, ATI 6.13.3276 | 7200 | 3DMark 2000 (its environment bump test), a Direct3D 7 bump mapping probe that sets known matrices and luminance values one per draw, with a dump of video memory while it draws |
+| Windows XP SP3, ATI 6.13.3276 | 7200 | 3DMark 2000 (its environment bump test), a Direct3D 7 bump mapping probe that sets known matrices and luminance values one per draw, with a dump of video memory while it draws, a Direct3D 7 cube map probe (pre-transformed directions, the TCL's normal and reflection vector, point and linear filtering) |
 | Debian 6.0, radeon KMS, xf86-video-ati 6.13.1, Mesa 7.7.1 | 7000, 7200 | X at 16 and 24 bpp, Composite, Xv textured video, Quake III and Enemy Territory timedemos |
 | Debian 6.0, radeon UMS (`radeon.modeset=0`), xf86-video-ati 6.13.1 with XAA, Mesa 7.7.1 DRI1 | 7000, 7200 | X at 16 and 24 bpp, overlay and textured Xv, glxgears (7000); Enemy Territory timedemo (7200) |
 
@@ -81,6 +81,7 @@ Results on the current model unless a build is named. Scores are the guest's own
 | WinXP SP3, Catalyst 6.11 | 7200 | 3DMark 2000, 1024x768x16, hardware T&L | Runs to its score: 2667 3DMarks in 462 emulated s (36 minutes of host time), the same on a second copy; Game 2 drawn right after 5e35710198 |
 | WinXP SP3, Catalyst 6.11 | 7200 | Boot, Need for Speed III, Quake III demo four | Right; the start-up screen's logo, a keyed TRANS_BITBLT, from b316885e8e |
 | WinXP SP3, Catalyst 6.13.3276 | 7200 | 3DMark 2000 (hardware T&L), Need for Speed III, Quake III demo four | 3DMark 2000: 2533 3DMarks in 466 emulated s; the games right |
+| WinXP SP3, Catalyst 6.13.3276 | 7200 | Direct3D 7 cube map probe, 82 draws | Each frame as a reference renders it apart from the emulator, but for samples exactly on a texel or face boundary; ValidateDevice passes each. Before fd332456e5 every draw showed face 5 as a flat texture |
 | Debian 6.0, KMS, EXA | 7000 | x11perf 500x500 copy and fill | 2370 and 4730/s at 16 bpp, 1180 and 2360/s at 24 bpp |
 | Debian 6.0, KMS, Mesa r100 | 7000 | glxgears | 397 fps at 16 bpp, 393 at 24; with Composite at 16 bpp the depth-32 window composites right, 378 fps |
 | Debian 6.0, KMS, textured video | 7000 | Xv YUY2, UYVY, YV12, I420 at 16 and 24 bpp | Right; 320x240 frames at 640x480, 46 to 55 fps |
