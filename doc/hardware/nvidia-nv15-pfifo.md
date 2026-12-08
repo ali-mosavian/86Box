@@ -1189,8 +1189,9 @@ The worked control example above runs as a scratch probe; the
   the documented 20:16.
 - Reset: power-up and clearing PMC bit 8 set all PFIFO state to 0 except
   `3230h`, which reads `80000000h`; `3214h` then reads `10h` and `3220h` reads
-  `100h`. `2400h` always reads `10h`. `2050h`, `2410h`, `2420h`, `250Ch`,
-  `2800h`, CACHE0, `3238h` and `32A0h`–`32ACh` read 0 and ignore writes.
+  `100h`. `2050h`, `250Ch`, `2800h`, CACHE0, `3238h` and `32A0h`–`32ACh`
+  read 0 and ignore writes; RUNOUT_STATUS, PUT and GET follow RAMRO (see
+  the runout bullet below).
 - Channel switching saves the active state to RAMFC. Reassignment needs
   `2500h[0]=1`, the pusher enabled, an empty CACHE1, no CACHE error and a
   drained active DMA stream. The next pending DMA channel is found by
