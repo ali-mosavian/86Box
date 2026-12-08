@@ -30,9 +30,10 @@
  *          yet behind the write pointer waits for the next write.
  *          Packets run as C code, not as the micro engine's code, which
  *          its RAM only keeps, as the Rage 128's CCE does. The micro
- *          engine single stepping (ME_MODE 0) runs nothing (modeled),
- *          nor does the CP while SOFT_RESET_CP holds it in reset; the
- *          reset drops the stream's wait and indirect buffer.
+ *          engine single stepping (ME_MODE 0) runs a packet each ME_STEP
+ *          (modeled), and the CP nothing while SOFT_RESET_CP holds it
+ *          in reset; the reset drops the stream's wait and indirect
+ *          buffer.
  *
  *          The microcode gives the packets their layout, and the builds
  *          the drivers load differ: under Catalyst 6.2's a SMALLTEXT
@@ -108,6 +109,7 @@
  *
  *          Copyright 2026 Ali Mosavian.
  */
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <wchar.h>
@@ -136,6 +138,7 @@
 #define ME_MODE            0x40000000 /* CP_ME_CNTL */
 #define ME_CNTL_RW         0x401f0000 /* ME_STATMUX, ME_MODE */
 #define ME_BUSY            0x20000000
+#define ME_STEP            0x80000000
 #define ME_RAM_HIGH        0x0000003f /* CP_ME_RAM_DATAH */
 #define SCRATCH_REGS       6
 #define SCRATCH_UMSK_RW    0x0003003f
@@ -197,13 +200,19 @@ csq_mode(const radeon_t *dev)
     return ati_regs_stored(&dev->regs, RADEON_CP_CSQ_CNTL) >> CSQ_MODE_SHIFT;
 }
 
-/* Whether the micro engine runs the stream on selects: not while
-   SOFT_RESET_CP holds the CP in reset [1]. */
+/* Whether CSQ_MODE has the stream on selects, and SOFT_RESET_CP does not
+   hold the CP in reset [1]. */
+static int
+stream_on(const radeon_t *dev, int (*on)(unsigned mode))
+{
+    return on(csq_mode(dev)) && !(ati_regs_stored(&dev->regs, RADEON_RBBM_SOFT_RESET) & SOFT_RESET_CP);
+}
+
+/* Whether the micro engine runs the stream free: ME_MODE 1 [1]. */
 static int
 cp_on(const radeon_t *dev, int (*on)(unsigned mode))
 {
-    return (ati_regs_stored(&dev->regs, RADEON_CP_ME_CNTL) & ME_MODE) && on(csq_mode(dev))
-        && !(ati_regs_stored(&dev->regs, RADEON_RBBM_SOFT_RESET) & SOFT_RESET_CP);
+    return (ati_regs_stored(&dev->regs, RADEON_CP_ME_CNTL) & ME_MODE) && stream_on(dev, on);
 }
 
 static void
@@ -342,11 +351,14 @@ ib_go(radeon_t *dev)
 
 /* The indirect buffer CP_IB_BASE and CP_IB_BUFSZ give. One started from
    inside another is not run (modeled: the R100 has one indirect level),
-   nor one the CPU starts while the stream is held. */
+   nor one the CPU starts while the stream is held. While the micro engine
+   single steps, only the ring packet a step runs starts one. */
 static void
 ib_run(radeon_t *dev)
 {
-    if (dev->cp.ib_busy || dev->cp.wait || dev->cp.ib.held || !cp_on(dev, indirect_on))
+    if (dev->cp.ib_busy || dev->cp.wait || dev->cp.ib.held || !stream_on(dev, indirect_on))
+        return;
+    if (!cp_on(dev, indirect_on) && !dev->cp.ring_busy)
         return;
     dev->cp.ib.base = ati_regs_stored(&dev->regs, RADEON_CP_IB_BASE) & ADDR_DWORD;
     dev->cp.ib.pos  = 0;
@@ -412,21 +424,21 @@ rptr_copy(radeon_t *dev, uint32_t cntl, uint32_t from)
         put_dword(dev, at & ADDR_DWORD, dev->cp.rptr & ~block, at & RB_PTR_SWAP);
 }
 
-/* The ring's whole packets up to the write pointer, then the read
-   pointer's copy. A WPTR write from a packet the ring runs is taken up
-   by the same run. */
+/* Up to packets of the ring's whole packets before the write pointer,
+   then the read pointer's copy. A WPTR write from a packet the ring runs
+   is taken up by the same run. */
 static void
-ring_run(radeon_t *dev)
+ring_go(radeon_t *dev, unsigned packets)
 {
     stream_t            s    = { .dev = dev };
     const ati_pm4_src_t src  = { stream_get, &s };
     const uint32_t      from = dev->cp.rptr;
-    uint32_t            cntl;
+    uint32_t            cntl = ati_regs_stored(&dev->regs, RADEON_CP_RB_CNTL);
 
-    if (dev->cp.ring_busy || held(dev) || !cp_on(dev, ring_on))
+    if (dev->cp.ring_busy || held(dev))
         return;
     dev->cp.ring_busy = 1;
-    for (;;) {
+    for (unsigned n = 0; n < packets; n++) {
         uint32_t hdr;
         uint32_t size;
 
@@ -449,6 +461,24 @@ ring_run(radeon_t *dev)
     }
     dev->cp.ring_busy = 0;
     rptr_copy(dev, cntl, from);
+}
+
+/* The ring while the micro engine runs free. */
+static void
+ring_run(radeon_t *dev)
+{
+    if (cp_on(dev, ring_on))
+        ring_go(dev, UINT_MAX);
+}
+
+/* An ME_STEP write with ME_MODE 0 steps the micro engine one
+   instruction [1]. The model's runs packets, not instructions: a step
+   runs the ring's next packet. */
+static void
+me_step(radeon_t *dev)
+{
+    if (stream_on(dev, ring_on))
+        ring_go(dev, 1);
 }
 
 static int
@@ -501,7 +531,7 @@ cp_csq_cntl_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t
 }
 
 /* CP_IB_BUFSZ starts the buffer's fetch, CSQ_MODE and ME_MODE the
-   ring's. */
+   ring's; ME_STEP steps the micro engine. */
 static int
 cp_start_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
 {
@@ -510,6 +540,8 @@ cp_start_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
     ati_regs_store(regs, off, val, mask);
     if (off == RADEON_CP_IB_BUFSZ)
         ib_run(dev);
+    else if ((off == RADEON_CP_ME_CNTL) && (val & mask & ME_STEP) && !(ati_regs_stored(regs, off) & ME_MODE))
+        me_step(dev);
     else
         ring_run(dev);
     return 1;

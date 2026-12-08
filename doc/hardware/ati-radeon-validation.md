@@ -32,6 +32,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `csq_count_tests` | CP_CSQ_CNTL's free dwords of each queue |
 | `cp_stat_tests` | CP_STAT's queue busy bits |
 | `me_busy_tests` | CP_ME_CNTL's ME_BUSY |
+| `me_step_tests` | ME_STEP in single-step mode |
 | `eng_ev_busy_tests` | RBBM_STATUS's ENG_EV_BUSY |
 | `wait_readback_tests` | WAIT_UNTIL's read value |
 | `wait_vline_tests` | WAIT_UNTIL's VLINE level and edges |

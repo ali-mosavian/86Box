@@ -793,6 +793,7 @@ The tests are in `tests/video/ati/vid_ati_radeon_test.c` and run as the `ATI.Rad
 | `cp_stat_tests` | CP_STAT's CSQ_PRIMARY_BUSY and CSQ_INDIRECT_BUSY while dwords wait behind a hold |
 | `csq_count_tests` | CP_CSQ_CNTL's counts: 0 for a queue that is off, 7Fh empty, less the dwords behind a wait in the ring or an IB |
 | `me_busy_tests` | CP_ME_CNTL's ME_BUSY while a hold has the stream, clear once it runs out |
+| `me_step_tests` | ME_MODE 0: each ME_STEP write runs the ring's next packet, an IB it starts whole; with ME_MODE 1 the ring runs free |
 | `eng_ev_busy_tests` | RBBM_STATUS's ENG_EV_BUSY while the stream waits at a WAIT_UNTIL |
 | `wait_readback_tests` | WAIT_UNTIL reads 000FDBF1h after a CPU write and after one from the stream |
 | `wait_vline_tests` | WAIT_CRTC_VLINE, WAIT_RE_CRTC_VLINE and WAIT_FE_CRTC_VLINE line by line: the window, INV, a frame's first line, edges only after the write, ENG_DISPLAY_SELECT met |
@@ -848,8 +849,9 @@ Environment switches:
 `vid_ati_radeon_irq.c`, `vid_ati_timeline.c`.
 
 - **Packets run as C code.** The ME RAM keeps what is written, 6-bit high parts and the address moving after each
-  DATAL access, but is never executed. ME_MODE 0 runs nothing. ME_STEP does nothing. ME_BUSY reads 1 while the
-  stream has packets left or is held. ME_STAT reads 0: the RRG gives no table of its values.
+  DATAL access, but is never executed. With ME_MODE 0 only ME_STEP runs anything: a step runs the ring's next
+  packet, and an IB that packet starts runs whole, since no source gives a packet's instruction count. ME_BUSY reads
+  1 while the stream has packets left or is held. ME_STAT reads 0: the RRG gives no table of its values.
 - **Bus mastering only.** The ring runs in CSQ_MODE 2, 4, 6 and 8, and IBs in modes 3–8. The PIO apertures and the
   PIO streams are not run.
 - **The CP runs at the write that gives it work.** That is a WPTR write, a CP_IB_BUFSZ write, or a CSQ_MODE or ME_MODE

@@ -1779,6 +1779,54 @@ me_busy_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* ME_MODE 0 single steps the micro engine: nothing runs but what each
+   ME_STEP write steps (M6 RRG p. 2-130). The model's micro engine runs
+   packets, so a step runs the ring's next packet, and an IB it starts
+   runs whole. */
+static void
+me_step_tests(void)
+{
+    open_decoded(NULL);
+    harness_ram_alloc();
+    cp_setup();
+    wr(RADEON_CP_CSQ_CNTL, CP_ON);
+    wr(RADEON_CP_ME_CNTL, 0);
+    ring_put(0, 0x0000057a); /* SCRATCH_REG2 */
+    ring_put(1, 0x41);
+    ring_put(2, 0x0000057b); /* SCRATCH_REG3 */
+    ring_put(3, 0x42);
+    wr(RADEON_CP_RB_WPTR, 4);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 0);
+    wr(RADEON_CP_ME_CNTL, 0x80000000); /* ME_STEP */
+    CHECK(rd(RADEON_CP_RB_RPTR) == 2 && rd(RADEON_SCRATCH_REG0 + 8) == 0x41 && rd(RADEON_SCRATCH_REG0 + 12) == 0);
+    CHECK(rd(RADEON_CP_ME_CNTL) == 0);
+    wr(RADEON_CP_ME_CNTL, 0x80000000);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 4 && rd(RADEON_SCRATCH_REG0 + 12) == 0x42);
+
+    ring_put(4, 0x000101ce); /* CP_IB_BASE, CP_IB_BUFSZ */
+    ring_put(5, GART_LO + 0x2000);
+    ring_put(6, 2);
+    ring_put(7, 0x00000579); /* SCRATCH_REG1 */
+    ring_put(8, 0x43);
+    put32(IB, 0x0000057a);
+    put32(IB + 4, 0x44);
+    wr(RADEON_CP_RB_WPTR, 9);
+    wr(RADEON_CP_ME_CNTL, 0x80000000);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 7 && rd(RADEON_SCRATCH_REG0 + 8) == 0x44 && rd(RADEON_SCRATCH_REG0 + 4) == 0);
+    wr(RADEON_CP_ME_CNTL, 0x80000000);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 9 && rd(RADEON_SCRATCH_REG0 + 4) == 0x43);
+
+    /* ME_MODE 1 runs free: ME_STEP steps nothing more. */
+    ring_put(9, 0x0000057a);
+    ring_put(10, 0x45);
+    ring_put(11, 0x0000057b);
+    ring_put(12, 0x46);
+    wr(RADEON_CP_RB_WPTR, 13);
+    wr(RADEON_CP_ME_CNTL, 0xc0000000); /* ME_STEP, ME_MODE */
+    CHECK(rd(RADEON_CP_RB_RPTR) == 13 && rd(RADEON_SCRATCH_REG0 + 12) == 0x46);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* RBBM_STATUS's ENG_EV_BUSY while the stream waits at a WAIT_UNTIL (M6
    RRG p. 2-79). */
 static void
@@ -5773,6 +5821,7 @@ main(void)
     cp_stat_tests();
     me_busy_tests();
     rptr_copy_tests();
+    me_step_tests();
     eng_ev_busy_tests();
     wait_readback_tests();
     soft_reset_tests();
