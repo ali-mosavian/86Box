@@ -413,7 +413,7 @@ if(BUILD_TESTING)
     set_tests_properties(NV5.Card NV5.Pfifo NV5.2D NV5.3D NV5.Display PROPERTIES ENVIRONMENT "NV15_GFX3D=software")
     # Those that hold on ASUS's GeForce 256 (NV10), each its own entry: group, then the test's name.
     set(nv10_tests
-        "card:software interrupt" "card:bus timing" "card:bus wait" "card:PGRAPH DEBUG"
+        "card:software interrupt" "card:interrupt line" "card:bus timing" "card:bus wait" "card:PGRAPH DEBUG"
         "pfifo:PIO channel DMA_CTL valid" "pfifo:linear pushbuffer PTE" "pfifo:manual switch DMA_CTL"
         "pfifo:pushbuffer bus time"
         "pfifo:pushbuffer bus shared"
@@ -453,7 +453,7 @@ if(BUILD_TESTING)
         "display:extended timing" "display:start and offset" "display:long horizontal blank"
         "display:planar banks"
         "2d:patched surface" "2d:line state across a switch" "2d:image cursor across a switch"
-        "card:software interrupt" "card:bus timing" "card:bus wait" "card:PGRAPH DEBUG" "2d:FIFO access at reset"
+        "card:software interrupt" "card:interrupt line" "card:bus timing" "card:bus wait" "card:PGRAPH DEBUG" "2d:FIFO access at reset"
         "pfifo:timeslice FLIP_WAIT" "pfifo:timeslice one channel" "pfifo:pushbuffer bus time"
         "pfifo:pushbuffer bus shared" "pfifo:manual switch DMA_CTL"
         "2d:M2MF bus time" "2d:palette bus time" "2d:notifier bus time"

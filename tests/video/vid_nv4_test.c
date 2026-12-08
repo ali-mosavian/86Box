@@ -195,6 +195,28 @@ test_card_software_interrupt(void)
     nv3_rig_destroy(r);
 }
 
+/* envytools pmc.rst, INTR_LINE_HOST (160h): "On NV1:GF100, 0 if the output line is active, 1 if inactive". A pending
+   software interrupt drives INTA only under INTR_EN 2, so the line reads 1, then 0, then 1 once the interrupt is
+   cleared. Before, 160h read 0 on the TNT and later chips whatever INTA did. */
+static void
+test_card_interrupt_line(void)
+{
+    nv3_rig_t *r = tnt_rig();
+
+    wr(r, PMC_ENABLE, 0xffffffff);
+    wr(r, PMC_INTR_EN_0, 0);
+    wr(r, PMC_INTR_0, PMC_INTR_SOFT);
+    CHECK(rd(r, PMC_INTR_LINE) == 1 && !nv3_rig_irq(r), "masked: PMC_INTR_LINE %08x, INTA %d",
+          rd(r, PMC_INTR_LINE), nv3_rig_irq(r));
+    wr(r, PMC_INTR_EN_0, 2);
+    CHECK(rd(r, PMC_INTR_LINE) == 0 && nv3_rig_irq(r), "driven: PMC_INTR_LINE %08x, INTA %d", rd(r, PMC_INTR_LINE),
+          nv3_rig_irq(r));
+    wr(r, PMC_INTR_0, 0);
+    CHECK(rd(r, PMC_INTR_LINE) == 1 && !nv3_rig_irq(r), "cleared: PMC_INTR_LINE %08x, INTA %d",
+          rd(r, PMC_INTR_LINE), nv3_rig_irq(r));
+    nv3_rig_destroy(r);
+}
+
 /* PGRAPH DEBUG_0 to DEBUG_4 (400080h-400090h) keep the bits envytools' register test finds writable on each chip
    (hwtest pgraph_state.cc, DEBUG_A to DEBUG_E): NV5's context and operation methods (DEBUG_3 bits 29 and 30) and
    NV10's alternative class IDs (DEBUG_3 bit 16) among them. The TNT and TNT2 have no DEBUG_4; on the NV10 family
@@ -5513,6 +5535,7 @@ static const test_t card_tests[] = {
     { "bus wait",           test_card_bus_wait           },
     { "PMC_BOOT_0",         test_card_boot_0             },
     { "software interrupt", test_card_software_interrupt },
+    { "interrupt line",     test_card_interrupt_line     },
     { "PGRAPH DEBUG",       test_card_pgraph_debug       },
     { "reset",              test_card_reset              },
     { "PBUS AGP mirror",    test_card_pbus_agp_mirror    },

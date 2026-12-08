@@ -110,7 +110,6 @@ const nv_chip_t nv15_chip = {
     /* Master control, straps, timer and memory */
     .pmc_interrupts        = nv10_pmc_interrupts,
     .pmc_soft_intr         = 1,
-    .pmc_intr_line         = 0,
     .pmc_enable_reset      = 0,
     .pmc_resets            = 1,
     .strap                 = 0,

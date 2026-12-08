@@ -332,7 +332,6 @@ typedef struct nv_chip_t {
     /* Master control, straps, timer and memory */
     const nv_interrupt_t *pmc_interrupts; /* PMC_INTR_0's sources; mask 0 ends them */
     uint8_t  pmc_soft_intr;               /* PMC_INTR_0 bit 31 is written, and asserts INTA under INTR_EN bit 1 */
-    uint8_t  pmc_intr_line;               /* PMC_INTR_LINE (160h) reads 0 while INTA is asserted */
     uint32_t pmc_enable_reset;            /* PMC_ENABLE at reset */
     uint8_t  pmc_resets;                  /* disabling an engine in PMC_ENABLE resets it */
     uint32_t strap;                       /* PEXTDEV_BOOT_0 at reset */

@@ -116,7 +116,6 @@ static const uint32_t nv3_trace_registers[] = {
                                                           \
     .pmc_interrupts        = nv3_pmc_interrupts,          \
     .pmc_soft_intr         = 1,                           \
-    .pmc_intr_line         = 1,                           \
     .pmc_enable_reset      = 0x11111111,                  \
     .pmc_resets            = 1,                           \
     .strap_override        = 0,                           \

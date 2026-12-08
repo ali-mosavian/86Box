@@ -57,7 +57,8 @@ nv_pmc_read(nv_t *d, uint32_t addr, int completes)
         case NV3_PMC_BOOT_0: return d->chip->pmc_boot;
         case NV3_PMC_INTR: return nv4_pmc_intr(d);
         case NV3_PMC_INTR_ENABLE: return d->pmc_intr_enable;
-        case NV3_PMC_INTR_LINE: return d->chip->pmc_intr_line ? !nv4_pmc_asserted(d) : 0;
+        // envytools pmc.rst, INTR_LINE_HOST: on NV1 to GF100, 0 while INTA is driven, 1 while it is not
+        case NV3_PMC_INTR_LINE: return !nv4_pmc_asserted(d);
         case NV3_PMC_ENABLE: return d->pmc_enable;
         default: return 0;
     }
