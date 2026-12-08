@@ -20,6 +20,7 @@ tables list them. Notation (`MMIO 1C38h`, `[31:24]`, W1C) is on the [overview](a
 | BIOS scratch | BIOS_0_SCRATCH to BIOS_7_SCRATCH: registers the video BIOS and drivers use to pass state | [Bus](ati-radeon-bus.md#bios-scratch-registers) |
 | BM | Bus master: the chip reads or writes memory itself | [CP](ati-radeon-cp.md#terms) |
 | bpp | Bits per pixel | |
+| Bump map, EMBM | Environment bump mapping: a map of du/dv offsets, turned by a 2×2 matrix, moves another texture's coordinates per pixel (Direct3D's BUMPENVMAP) | [3D](ati-radeon-3d.md#bump-mapping-registers) |
 | Brush | The pattern operand of a 2D operation: a mono or colour pattern, or a solid colour | [2D](ati-radeon-2d.md#brushes) |
 | CCE | Concurrent command engine: ATI's and Linux's older name for the CP | [CP](ati-radeon-cp.md#terms) |
 | Character | 8 pixels, the unit of the horizontal CRTC fields | [Display](ati-radeon-display.md#terms) |
@@ -44,6 +45,7 @@ tables list them. Notation (`MMIO 1C38h`, `[31:24]`, W1C) is on the [overview](a
 | DRM | Direct rendering manager: the Linux kernel's graphics driver. It owns the ring, DMA buffers, the GART and interrupts, and under KMS the modes | [Drivers](ati-radeon-drivers.md#linux-debian-60) |
 | DxDiag | Microsoft's DirectX diagnostic tool; its DirectDraw and Direct3D 7, 8 and 9 tests are a workload here | [Validation](ati-radeon-validation.md) |
 | DXT | S3 texture compression, DXT1, DXT3 and DXT5 | [3D](ati-radeon-3d.md#texel-formats) |
+| du/dv | A bump map texel's two signed offsets, along s and t | [3D](ati-radeon-3d.md#bump-mapping-registers) |
 | E2 | The 2D engine, as clock, reset and status registers name it | [Bus](ati-radeon-bus.md#rbbm) |
 | ECP | The overlay's clock, the pixel clock divided down | [Display](ati-radeon-display.md#terms) |
 | EDID | The monitor's identification block, read over DDC | [Display](ati-radeon-display.md#ddc-and-i2c) |

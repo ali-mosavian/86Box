@@ -106,12 +106,12 @@ reach all of them (BASE_INDEX [12:0] on the R100, Linux r100d.h). Fields are in 
 | 1CD4h | RE_LINE_STATE | 0 | RW | Line stipple position | [Stipple](#stipple-and-line-pattern) |
 | 1CD8h+8n | SCISSOR_TL_n | 0 | RW | Auxiliary scissor n top-left, inclusive | [Scissors](#auxiliary-scissors) |
 | 1CDCh+8n | SCISSOR_BR_n | 0 | RW | Auxiliary scissor n bottom-right, inclusive | [Scissors](#auxiliary-scissors) |
-| 1D00h | PP_LUM_MATRIX | 0 | RW | Bump map luminance (layout unknown) | [Bump](#bump-mapping-registers) |
+| 1D00h | PP_LUM_MATRIX | 0 | RW | Bump map luminance scale and offset | [Bump](#bump-mapping-registers) |
 | 1D04h+8n | PP_TEX_SIZE_n | 0 | RW | NON_POWER2 size | [NPOT](#pp_tex_size-and-pp_tex_pitch) |
 | 1D08h+8n | PP_TEX_PITCH_n | 0 | RW | NON_POWER2 pitch − 32 | [NPOT](#pp_tex_size-and-pp_tex_pitch) |
 | 1D24h+4n | PP_CUBIC_FACES_n | 0 | RW | Cube faces 1-4 sizes | [Cube maps](#cube-maps-and-border-colour) |
 | 1D40h+4n | PP_BORDER_COLOR_n | 0 | RW | Border colour, ARGB8888 | [Border](#cube-maps-and-border-colour) |
-| 1D58h, 1D5Ch | PP_ROT_MATRIX_0, _1 | 0 | RW | Bump map 2×2 matrix (layout unknown) | [Bump](#bump-mapping-registers) |
+| 1D58h, 1D5Ch | PP_ROT_MATRIX_0, _1 | 0 | RW | Bump map 2×2 matrix, a shared exponent per register | [Bump](#bump-mapping-registers) |
 | 1D7Ch | RB3D_STENCILREFMASK | 0 | RW | Stencil reference, mask, write mask | [Depth](#depth-and-stencil) |
 | 1D80h | RB3D_ROPCNTL | 0 | RW | Raster operation | [ROP](#rop-plane-mask-and-dither) |
 | 1D84h | RB3D_PLANEMASK | 0 | RW | Colour write mask | [ROP](#rop-plane-mask-and-dither) |
@@ -457,8 +457,8 @@ PP_CNTL STIPPLE_ENABLE (bit 0) and PATTERN_ENABLE (bit 2) turn them on. The mode
 | 22 | FOG_ENABLE | Fog |
 | 23 | ALPHA_TEST_ENABLE | Alpha test, PP_MISC |
 | [25:24] | ANTI_ALIAS | 0 none, 1 lines, 2 polygons, 3 both |
-| 26 | BUMP_MAP_ENABLE | |
-| [28:27] | BUMPED_MAP | Unit the bump map perturbs: 0-2 |
+| 26 | BUMP_MAP_ENABLE | Unit 2's du/dv texel moves BUMPED_MAP's coordinates ([bump](#bump-mapping-registers)) |
+| [28:27] | BUMPED_MAP | Unit whose coordinates the bump map moves: 0 or 1 in ATI's draws |
 | 29, 30 | TEX_3D_ENABLE_0, _1 | Volume textures on units 0, 1 |
 | 31 | MC_ENABLE | (Mesa header; meaning unknown) |
 
@@ -534,7 +534,8 @@ Traced values: 80008803h (256×256 ARGB1555, XP in-box on AGP memory), 86h and C
 | 14 | DXT23 | 16 a block | KMS: at least 2 blocks wide | drawn |
 | 15 | DXT45 | 16 a block | KMS: at least 2 blocks wide | drawn |
 | 16, 17 | SHADOW16, SHADOW32 | 2, 4 | depth textures | not drawn |
-| 18, 19, 20 | DUDV88, LDUDV655, LDUDUV8888 | 2, 2, 4 | bump maps | not drawn |
+| 18, 19 | DUDV88, LDUDV655 | 2, 2 | bump maps (Mesa names) | not drawn |
+| 20 | LDUDUV8888 (Mesa) | 2 | du in byte 0, dv in byte 1: ATI's XP driver stores V8U8 under it ([bump](#bump-mapping-registers)) | not drawn |
 
 Sources: Mesa radeon_reg.h, radeon_tex.h and radeon_texstate.c (alpha forced to 1 without ALPHA_IN_MAP "except for
 luminance textures realized with I8"); xf86-video-ati radeon_exa_render.c (I8 with ALPHA_IN_MAP), radeon_reg.h (Y8)
@@ -634,8 +635,55 @@ fog) (traces). No driver programs table fog (FOG_3D_TABLE_*, FOG_TABLE_INDEX/DAT
 
 ### Bump mapping registers
 
-PP_LUM_MATRIX (1D00h) and PP_ROT_MATRIX_0/1 (1D58h, 1D5Ch) hold the bump map luminance and 2×2 matrix (Mesa
-header names); no driver gives their layout. No traced workload enables BUMP_MAP_ENABLE.
+Environment bump mapping, Direct3D's BUMPENVMAP: with PP_CNTL's BUMP_MAP_ENABLE, the du/dv texel of the map on
+unit 2 moves the coordinates of the unit BUMPED_MAP names before that unit samples. Decoded from ATI's XP driver
+6.13.3276 on the 7200 under a Direct3D 7 probe that sets known matrices and luminance values, one per draw, with
+the full state traced ([validation](ati-radeon-validation.md#driver-traces)).
+
+PP_ROT_MATRIX_0 (1D58h) holds M00 and M10, PP_ROT_MATRIX_1 (1D5Ch) M01 and M11 of Direct3D's BUMPENVMAT
+(s' = s + M00·du + M10·dv, t' = t + M01·du + M11·dv). A register's two values share an exponent:
+
+| Bits | Field |
+| --- | --- |
+| [31:27] | Exponent e, two's complement |
+| 26 | Sign of the first value (M00, M01) |
+| [25:16] | Its magnitude m |
+| [15:11] | 0 |
+| 10 | Sign of the second value (M10, M11) |
+| [9:0] | Its magnitude |
+
+A value is (−1)^sign · m · 2^(e − 9), so 1.0 is e = 1, m = 100h. The driver takes the larger value's exponent, with
+its magnitude in 100h-1FFh, truncates both, and keeps e at −8 or above (0.001 gives C0830000h); a zero pair is
+08000000h, the value the driver also writes at init.
+
+| Matrix (M00, M01, M10, M11) | ROT_0 | ROT_1 |
+| --- | --- | --- |
+| (1, 0, 0, 1) | 09000000h | 08000100h |
+| (0.5, 0, 0, 0.5) | 01000000h | 00000100h |
+| (1.5, −1.5, 0.75, −0.75) | 098000C0h | 0D8004C0h |
+| (0.3, 0.6, −0.9, 1.2) | 009905CCh | 08990133h |
+| (−8, 0, 0, 0) | 25000000h | 08000000h |
+
+PP_LUM_MATRIX (1D00h): [7:0] the luminance scale in sixteenths, two's complement (1.0 is 10h, −1.0 F0h, 0.3 is 4);
+[15:8] the offset in 256ths, as the low byte of offset × 256 (0.5 and −0.5 both give 80h, 1.0 gives 0). The driver
+writes 10h for plain BUMPENVMAP. It does not report D3DTEXOPCAPS_BUMPENVMAPLUMINANCE, and it programs that operation
+as BUMPENVMAP with the scale and offset in this register, so nothing in PP_CNTL or the blend stages turns luminance
+on or off.
+
+How the driver lays out a draw (traces):
+
+| Direct3D stages | PP_CNTL | Units | Blend stages |
+| --- | --- | --- | --- |
+| bump map, then environment map | 04002050h: BUMPED_MAP 0 | 0 environment (coordinate set 1), 2 bump map (set 0) | 1: unit 0's colour |
+| base, bump map, environment map | 0C006070h: BUMPED_MAP 1 | 0 base, 1 environment (set 2), 2 bump map (set 1) | 1: base × diffuse + environment (ADD folded in), 2: CURRENT |
+
+- The bump map always takes unit 2, and blend stage 0 stays off.
+- The only bump format the driver enumerates is V8U8. It programs it as format 20 (Mesa's LDUDUV8888, 4 bytes in
+  Linux's checker), but video memory holds the V8U8 texels as they are: 2 bytes, du in byte 0 and dv in byte 1,
+  two's complement, micro-tiled, 8 KB for a 64×64 map (a dump of the aperture while the probe drew). Format 20
+  then has no luminance, and nothing in the driver's draws exercises PP_LUM_MATRIX.
+- At each change of layout one state block with BUMPED_MAP 2 or BUMP_MAP_ENABLE off comes before the new
+  layout's blocks.
 
 ## Render backend
 
@@ -1193,7 +1241,8 @@ backend (`software`, `opengl`, `vulkan`, `metal`); `RADEON_JIT` turns gfx3d's sp
 - Catalyst's unknown registers 1D38h, 1D3Ch, 1D60h, 1DBCh, 2D64h, 3260h.
 - The in-tile order of macro tiles (16-line checkerboard) and MICRO_TILE_OPT; macro and micro together.
 - The dither matrices and error diffusion; ZBLOCK16, DEPTH_XZ_OFFSET, CLRCMP_FLIP, T0-T3_EQ_TCUR, MC_ENABLE.
-- PP_LUM_MATRIX and PP_ROT_MATRIX layouts and bump mapping; shadow compare; chroma keys; anti-aliasing; 3D textures.
+- Whether the bump map can sit on unit 0 or 1; formats 18 and 19 and whether the luminance applies; shadow compare;
+  chroma keys; anti-aliasing; 3D textures.
 - DOT_ALPHA_DONT_REPLICATE at bit 12 (Mesa) or 9 (X, kernel).
 - The R100 stencil-op bug as Mesa describes it.
 - Anisotropic filtering, LOD selection, YUV_TEMPERATURE and the YUV matrix.

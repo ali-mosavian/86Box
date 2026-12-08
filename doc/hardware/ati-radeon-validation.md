@@ -51,6 +51,7 @@ driver facts come from these traces, read by packet and register tallies and by 
 | Windows 98 SE, ATI 4.13.7189 | 7200 | Boot and the monitor wizard, Quake III demo four (OpenGL through the TCL), 3DMark 2000 Game 1 (Direct3D hardware T&L), a DirectDraw YUY2 overlay probe |
 | Windows XP SP3, in-box 6.14.10.6462 | 7000, 7200 | First and second boot, desktop, DxDiag's DirectDraw and Direct3D 7, 8 and 9 tests |
 | Windows XP SP3, Catalyst 6.11 and 6.13.3276 | 7000, 7200 | Installs and first boots: every undeclared register touched |
+| Windows XP SP3, ATI 6.13.3276 | 7200 | 3DMark 2000 (its environment bump test), a Direct3D 7 bump mapping probe that sets known matrices and luminance values one per draw, with a dump of video memory while it draws |
 | Debian 6.0, radeon KMS, xf86-video-ati 6.13.1, Mesa 7.7.1 | 7000, 7200 | X at 16 and 24 bpp, Composite, Xv textured video, Quake III and Enemy Territory timedemos |
 | Debian 6.0, radeon UMS (`radeon.modeset=0`), xf86-video-ati 6.13.1 with XAA, Mesa 7.7.1 DRI1 | 7000, 7200 | X at 16 and 24 bpp, overlay and textured Xv, glxgears (7000); Enemy Territory timedemo (7200) |
 

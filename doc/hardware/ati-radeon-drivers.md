@@ -452,6 +452,12 @@ RB2D_DSTCACHE_CTLSTAT's alias, and reads MMIO 3268h (traces).
 - The menu fade (GDI AlphaBlend) goes through the 3D engine: one textured quad a step (25h, 14 dwords) from an
   ARGB8888 NON_POWER2 texture (TXFORMAT 86h, TEX_SIZE 017Fh x 006Fh) onto the desktop with blending (RB3D_CNTL
   1801h, PP_CNTL 1012h). The constant alpha is PP_TFACTOR_0 [31:24], one step a frame from 01h up (trace).
+- Environment bump mapping (6.13.3276, 7200): the HAL reports BUMPENVMAP but not BUMPENVMAPLUMINANCE, enumerates
+  V8U8 as its only bump format, and puts the bump map on unit 2 as format 20 with BUMPED_MAP naming the unit of the
+  next stage's texture; blend stage 0 stays off. It converts BUMPENVMAT into PP_ROT_MATRIX's shared-exponent pairs
+  and LSCALE and LOFFSET into PP_LUM_MATRIX even for plain BUMPENVMAP, and re-sends the whole state with each draw
+  (traces; [registers](ati-radeon-3d.md#bump-mapping-registers)). 3DMark 2000's bump test draws with its bump map
+  on unit 2 and BUMPED_MAP 1 (PP_CNTL 0C002070h).
 - DxDiag's DirectDraw and Direct3D 7, 8 and 9 tests pass on both boards under 6.11 and on the 7200 under 6.13.3276;
   so do modes 1024x768 and 800x600 at 16 and 32 bpp on the 7200 under both and under the in-box driver (traces).
 
