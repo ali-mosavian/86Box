@@ -15,8 +15,9 @@
  *          in the middle of the bar. The title is
  *          not drawn, but stays the window's for the Window menu and the
  *          Dock. Moving, resizing, tiling and full screen stay the
- *          system's. Qt resets the window's style as it likes; the title
- *          and the toolbar it never touches.
+ *          system's; in full screen the toolbar hides with the menu bar,
+ *          as Qt's window delegate is given to say. Qt resets the window's
+ *          style as it likes; the title and the toolbar it never touches.
  *
  *          A move starts from a mouse-down made from where the mouse is,
  *          as Qt's own startSystemMove does since qtbase commit
@@ -34,9 +35,29 @@
 #include <QEvent>
 #include <QPlatformSurfaceEvent>
 
+#include <objc/runtime.h>
+
 #if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
 
 namespace {
+
+/* AppKit keeps a window's toolbar in full screen, here an empty band over
+   the window's top, unless the window's delegate says to hide it with the
+   menu bar. Qt's delegate doesn't say: its class is given that answer,
+   unless it has one of its own */
+void
+hideToolbarInFullScreen(id delegate)
+{
+    const SEL asked = @selector(window:willUseFullScreenPresentationOptions:);
+    if (!delegate || [delegate respondsToSelector:asked])
+        return;
+    const objc_method_description method = protocol_getMethodDescription(@protocol(NSWindowDelegate), asked, NO, YES);
+    IMP                           answer = imp_implementationWithBlock(^NSApplicationPresentationOptions(id, NSWindow *, NSApplicationPresentationOptions proposed) {
+        return proposed | NSApplicationPresentationAutoHideToolbar;
+                              });
+    if (!method.types || !class_addMethod([delegate class], asked, answer, method.types))
+        imp_removeBlock(answer);
+}
 
 class MacFrame final : public NativeFrame {
 public:
@@ -144,6 +165,7 @@ private:
         }
         frame.toolbarStyle           = tall ? NSWindowToolbarStyleUnified : NSWindowToolbarStyleUnifiedCompact;
         frame.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+        hideToolbarInFullScreen(frame.delegate);
         measure();
     }
 

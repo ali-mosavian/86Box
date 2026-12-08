@@ -149,6 +149,23 @@ TEST(MacWindowFrame, QtsRestylingKeepsTheFrame)
     EXPECT_NE(frameOf(window).toolbar, nil);
 }
 
+/* AppKit keeps a window's toolbar in full screen, here an empty band over
+   the window's top, unless the window's delegate says to hide it with the
+   menu bar; the window's own toolbar stays as it was */
+TEST(MacWindowFrame, TheToolbarHidesWithTheMenuBarInFullScreen)
+{
+    QWindow window;
+    merge(window, false);
+    NSWindow                              *frame    = frameOf(window);
+    const SEL                              asked    = @selector(window:willUseFullScreenPresentationOptions:);
+    const NSApplicationPresentationOptions proposed = NSApplicationPresentationFullScreen | NSApplicationPresentationAutoHideMenuBar
+        | NSApplicationPresentationAutoHideDock;
+    ASSERT_TRUE([frame.delegate respondsToSelector:asked]);
+    const NSApplicationPresentationOptions used = [(id) frame.delegate window:frame willUseFullScreenPresentationOptions:proposed];
+    EXPECT_EQ(used, proposed | NSApplicationPresentationAutoHideToolbar);
+    EXPECT_TRUE(frame.toolbar.visible);
+}
+
 /* System keeps the system's title bar */
 TEST(MacWindowFrame, SystemKeepsTheTitleBar)
 {
