@@ -3228,8 +3228,9 @@ static void
 wait_ov0(rr *r)
 {
     if (!rr_case(r, "rreg-cp-wait-ov0",
-                 "M6 RRG p. 2-82: WAIT_OV0_FLIP (11), WAIT_OV0_SLICEDONE (12) wait for the overlay's signals; the overlay "
-                 "is off, so none comes"))
+                 "M6 RRG pp. 2-82, 2-228: WAIT_OV0_FLIP (11) stalls while OV0_SURFACE_IS_FREE is low, a level only an "
+                 "unlock with STALL_GUI_UNTIL_FLIP takes low, so with none it does not stall; WAIT_OV0_SLICEDONE (12): "
+                 "the guide gives no level for an idle overlay"))
         return;
     static const u32 bits[2] = { WAIT_OV0_FLIP, WAIT_OV0_SLICEDONE };
     rr_note(r, "OV0_SCALE_CNTL %x (bit 30 OV0_OVERLAY_EN)", rd(r, OV0_SCALE_CNTL));
@@ -3240,8 +3241,11 @@ wait_ov0(rr *r)
         rr_pkt0_one(r, WAIT_UNTIL, bits[k]);
         rr_pkt0_one(r, SCRATCH(2), MK(0x310 + k));
         rr_cp_kick(r);
-        poll_eq(r, SCRATCH(2), MK(0x310 + k), 50);
-        rr_check(r, k ? "WAIT_OV0_SLICEDONE: held" : "WAIT_OV0_FLIP: held", 0, rd(r, SCRATCH(2)));
+        u32 landed = (u32) poll_eq(r, SCRATCH(2), MK(0x310 + k), 50);
+        if (k)
+            rr_info(r, "WAIT_OV0_SLICEDONE: the write behind it landed", landed);
+        else
+            rr_check(r, "WAIT_OV0_FLIP with no stall asked for: the write behind it lands", 1, landed);
         core_recover(r);
     }
 }

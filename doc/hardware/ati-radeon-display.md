@@ -838,7 +838,7 @@ OV0_DOUBLE_BUFFER_REGS list). Pages are M6 RRG.
 | 498h, 49Ch | OV0_P2_X_START_END, P3 | 0 | 000F07FFh | 2-242, 2-243 |
 | 4A0h | OV0_FILTER_CNTL | 0 | | 2-243 |
 | 4B0h-4C0h | OV0_FOUR_TAP_COEF_0..4 | 0 | | 2-244, 2-245 |
-| 4DCh | OV0_FLAG_CNTRL | 8 | | 2-246 |
+| 4DCh | OV0_FLAG_CNTRL | 8; 108h after POST | | 2-246 |
 | 4E0h | OV0_SLICE_CNTL | 0 | | 2-246 |
 | 4E4h, 4E8h | OV0_VID_KEY_CLR_LOW, HIGH | 0 | | 2-246, 2-247 |
 | 4ECh, 4F0h | OV0_GRPH_KEY_CLR_LOW, HIGH | 0 | | 2-247 |
@@ -850,6 +850,7 @@ OV0_DOUBLE_BUFFER_REGS list). Pages are M6 RRG.
 | 600h-608h | OV1_Y_X_START, OV1_Y_X_END, OV1_PIPELINE_CNTL | 0 | | |
 
 The DDX names 408h OV0_EXCLUSIVE_HORZ and 40Ch OV0_EXCLUSIVE_VERT and writes 408h 0; 4E0h is its OV0_COLOUR_CNTL.
+Both video BIOSes write OV0_FLAG_CNTRL 108h (FORCE) at POST (traced).
 OV1_* place the overlay on CRTC2 (with OV0_SCALE_CNTL.CRTC_SEL); not modelled.
 
 ### OV0_SCALE_CNTL (MMIO 420h)
