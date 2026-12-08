@@ -822,6 +822,657 @@ static void c_stencil(nvc *n)
     nvc_case_end(n, &t);
 }
 
+/* ---- Celsius state the drivers send that the emulator holds, stores without applying or reads wrongly ----
+   Each case writes the words of the driver function its comment names (XP 29.57 nv4_disp unless it says otherwise;
+   the GL ICDs are the Windows 98 5.32 and 45.23 nvopengl, the resource manager XP 29.57 nv4_mini) and expects what
+   the API that driver implements asks for. Bypass and fog arithmetic follow envytools' pgraph_celsius_xf_bypass. */
+
+/* Two triangles that cover the whole 32x32 target. */
+static const float screen_a[6] = { -4.0f, -4.0f, 40.0f, -4.0f, -4.0f, 40.0f };
+static const float screen_b[6] = { 40.0f, -4.0f, 40.0f, 40.0f, -4.0f, 40.0f };
+
+/* Pre-transformed vertices as nvSetCelsiusTransform sets them up: 3E8h bit 0, scale row 440h and offset row 450h,
+   window = p x scale + offset + 2048. (ox, oy, oz) are the offsets without the 2048 bias. */
+static void bypass_rows(nvc *n, float sx, float sy, float sz, float ox, float oy, float oz)
+{
+    nvc_m(n, OBJ, 0x3E8, 1);
+    mf4(n, 0x440, sx, sy, sz, 1.0f);
+    mf4(n, 0x450, ox - 2048.0f, oy - 2048.0f, oz, 0.0f);
+}
+
+/* A triangle of pre-transformed vertices through VERTEX_POS_4F (x, y, z, rhw). */
+static void draw_bypass(nvc *n, const float *v, float z, float rhw, u32 argb)
+{
+    unsigned i;
+    nvc_m(n, OBJ, 0xDFC, 5);
+    for (i = 0; i < 3; i++) {
+        nvc_m(n, OBJ, 0xC6C, rgba(argb));
+        mf4(n, 0xC18, v[2 * i], v[2 * i + 1], z, rhw);
+    }
+    nvc_m(n, OBJ, 0xDFC, 0);
+}
+
+/* The input positions that `scale` and the offset (ox, oy) take to the window positions `v`. */
+static void tri_unmap(float *out, const float *v, float scale, float ox, float oy)
+{
+    unsigned i;
+    for (i = 0; i < 3; i++) {
+        out[2 * i]     = (v[2 * i] - ox) / scale;
+        out[2 * i + 1] = (v[2 * i + 1] - oy) / scale;
+    }
+}
+
+/* A textured triangle whose texture coordinates are its window position times `scale`. */
+static void draw_texcoords(nvc *n, const float *v, float scale)
+{
+    unsigned i;
+    nvc_m(n, OBJ, 0xDFC, 5);
+    for (i = 0; i < 3; i++) {
+        nvc_m(n, OBJ, 0xC6C, 0xFFFFFFFFu);
+        nvc_mf(n, OBJ, 0xC90, v[2 * i] * scale);
+        nvc_mf(n, OBJ, 0xC94, v[2 * i + 1] * scale);
+        mf3(n, 0xC00, v[2 * i], v[2 * i + 1], 0);
+    }
+    nvc_m(n, OBJ, 0xDFC, 0);
+}
+
+/* The fog final combiner of nvSetCelsiusSpecularFogCombiner: A = fog alpha, B = primary, C = fog colour. The fog is
+   magenta, whose red and blue bytes are alike in either byte order. */
+static void fog_combiner(nvc *n)
+{
+    nvc_m(n, OBJ, 0x2A8, 0x00FF00FFu);
+    nvc_m(n, OBJ, 0x288, 0x13040300u);
+    nvc_m(n, OBJ, 0x28C, 0x20001400u);
+    nvc_m(n, OBJ, 0x2A4, 1);
+}
+
+/* Green under that fog at factor f: f x green + (1 - f) x magenta. */
+static u32 fogged_green(float f)
+{
+    u32 g = (u32) (f * 255.0f + 0.5f), m = 255 - g;
+    return 0xFF000000u | m << 16 | g << 8 | m;
+}
+
+/* INDEX8 (format 0Bh) through 256 A8R8G8B8 palette entries, which nvSetCelsiusTexturePalette points 250h at: the
+   offset, bit 0 clear for DMA A (the 5.32 GL ICD's sub_696363F0 alike). Every texel is index 5, entry 5 green. */
+static void c_texture_palette(nvc *n)
+{
+    static nvc_target t;
+    static u32        palette[256];
+    celsius           c;
+    u32               green = 0xFF00FF00u, texels = 0x05050505u, off, pal;
+    unsigned          i;
+    nvc_case_begin(n, "%02X-texture-palette", celsius_class(n));
+    if (celsius_begin(n, &c, &t, NVC_S_R5G6B5, 0, 0))
+        return;
+    for (i = 0; i < 256; i++)
+        palette[i] = i == 5 ? green : 0xFFFF0000u;
+    off = nvc_vram_alloc(n, 256, 256);
+    pal = nvc_vram_alloc(n, sizeof(palette), 256);
+    nvc_vram_write(n, off, &texels, sizeof(texels));
+    nvc_vram_write(n, pal, palette, sizeof(palette));
+    unit0(n, off, 0x111115D1u);
+    nvc_m(n, OBJ, 0x250, pal);
+    textured_combiner(n);
+    draw_textured(n, tri_main, 0.25f, 0.25f);
+    nvc_sync(n, OBJ, "draw");
+    ref_inside(&t, tri_main, const_color, &green);
+    nvc_case_end(n, &t);
+}
+
+/* Texture format 1, which the 5.32 GL ICD (sub_69527960) gives GL_ALPHA and GL_INTENSITY textures: either way the
+   texel is the alpha. Constant 0 (green) is the colour, the texel's 40h the alpha, blended SRC_ALPHA,
+   INV_SRC_ALPHA; the texel's colour channels are not read. */
+static void c_texture_a8(nvc *n)
+{
+    static nvc_target t;
+    celsius           c;
+    blend_ctx         b      = { 0x8006, 0x302, 0x303, 0x4000FF00u, 0 };
+    u32               texels = 0x40404040u, off;
+    nvc_case_begin(n, "%02X-texture-a8", celsius_class(n));
+    if (celsius_begin(n, &c, &t, NVC_S_X8R8G8B8, 0, 0))
+        return;
+    off = nvc_vram_alloc(n, 256, 256);
+    nvc_vram_write(n, off, &texels, sizeof(texels));
+    unit0(n, off, 0x111110D1u);
+    textured_combiner(n);
+    nvc_m(n, OBJ, 0x268, 0x01200000u); /* constant 0 x one into spare0; the alpha is texture 0's (028Ch) */
+    nvc_m(n, OBJ, 0x270, 0xFF00FF00u);
+    nvc_m(n, OBJ, 0x304, 1);
+    nvc_m(n, OBJ, 0x344, 0x302);
+    nvc_m(n, OBJ, 0x348, 0x303);
+    nvc_m(n, OBJ, 0x358, 0x00010101u);
+    draw_textured(n, tri_main, 0.25f, 0.25f);
+    nvc_sync(n, OBJ, "draw");
+    ref_inside(&t, tri_main, blended, &b);
+    t.tolerance = 2;
+    t.note      = "blend rounding is not documented";
+    nvc_case_end(n, &t);
+}
+
+/* An 8x8 cube map, faces in OpenGL's order (+X, -X, +Y, -Y, +Z, -Z, each 128 bytes), as the 5.32 GL ICD
+   (sub_69527960) sets TEX_FORMAT bit 2 for GL_TEXTURE_CUBE_MAP. Direction (0, 0, 1) reads face +Z, the green one. */
+static void c_texture_cube(nvc *n)
+{
+    static nvc_target t;
+    static u16        faces[6 * 64];
+    celsius           c;
+    u32               green = 0xFF00FF00u, off;
+    unsigned          i;
+    nvc_case_begin(n, "%02X-texture-cube", celsius_class(n));
+    if (celsius_begin(n, &c, &t, NVC_S_R5G6B5, 0, 0))
+        return;
+    for (i = 0; i < 6 * 64; i++)
+        faces[i] = i / 64 == 4 ? 0x07E0 : 0xF800;
+    off = nvc_vram_alloc(n, sizeof(faces), 256);
+    nvc_vram_write(n, off, faces, sizeof(faces));
+    unit0(n, off, 0x333312D5u); /* 8x8 RGB565, cube, clamp to edge */
+    textured_combiner(n);
+    nvc_m(n, OBJ, 0xDFC, 5);
+    for (i = 0; i < 3; i++) {
+        nvc_m(n, OBJ, 0xC6C, 0xFFFFFFFFu);
+        mf4(n, 0xCA0, 0, 0, 1.0f, 1.0f);
+        mf3(n, 0xC00, tri_main[2 * i], tri_main[2 * i + 1], 0);
+    }
+    nvc_m(n, OBJ, 0xDFC, 0);
+    nvc_sync(n, OBJ, "draw");
+    ref_inside(&t, tri_main, const_color, &green);
+    t.note = "face order as OpenGL and Direct3D number the faces";
+    nvc_case_end(n, &t);
+}
+
+/* Texture colour key as nvSetCelsiusTextureState writes COLORKEYENABLE: control bits 1:0 = 3 and 2ACh = the texel's
+   raw value (nvCalculateColorKey); a matching texel is not drawn (the driver's clip-plane emulation kills pixels the
+   same way). tri_back samples green, then tri_main the keyed red texel. */
+static void c_texture_key(nvc *n)
+{
+    static nvc_target t;
+    celsius           c;
+    u32               green = 0xFF00FF00u;
+    nvc_case_begin(n, "%02X-texture-key", celsius_class(n));
+    if (celsius_begin(n, &c, &t, NVC_S_R5G6B5, 0, 0))
+        return;
+    unit0(n, texture_2x2(n), 0x111112D1u);
+    nvc_m(n, OBJ, 0x228, 0x40000003u);
+    nvc_m(n, OBJ, 0x2AC, 0xF800u);
+    textured_combiner(n);
+    draw_textured(n, tri_back, 0.25f, 0.75f);
+    draw_textured(n, tri_main, 0.25f, 0.25f);
+    nvc_sync(n, OBJ, "draw");
+    ref_inside(&t, tri_back, const_color, &green);
+    nvc_case_end(n, &t);
+}
+
+/* LOD bias as nvTranslateLODBias encodes it (the 5.32 GL ICD's sub_69527C90 alike): round(bias x 256) in 248h bits
+   12:0. Six levels of 32x32, level 0 red, 1 green, 2 blue, 3 and smaller white, nearest mipmap nearest; the texture
+   coordinates step 4 texels of level 0 a pixel, so level 2 without a bias. */
+static void c_lod_bias(nvc *n, int bias)
+{
+    static nvc_target t;
+    static u16        texels[1408];
+    celsius           c;
+    u32               want = bias < 0 ? 0xFF00FF00u : 0xFFFFFFFFu, off;
+    unsigned          i;
+    nvc_case_begin(n, "%02X-lod-bias-%s", celsius_class(n), bias < 0 ? "m1" : "p1");
+    if (celsius_begin(n, &c, &t, NVC_S_R5G6B5, 0, 0))
+        return;
+    for (i = 0; i < 1408; i++)
+        texels[i] = i < 1024 ? 0xF800 : i < 1280 ? 0x07E0 : i < 1344 ? 0x001F : 0xFFFF;
+    off = nvc_vram_alloc(n, sizeof(texels), 256);
+    nvc_vram_write(n, off, texels, sizeof(texels));
+    unit0(n, off, 0x115562D1u);
+    nvc_m(n, OBJ, 0x228, 0x40014000u); /* last level 5 */
+    nvc_m(n, OBJ, 0x248, 0x13000000u | (bias < 0 ? 0x1F00u : 0x0100u));
+    textured_combiner(n);
+    draw_texcoords(n, tri_main, 0.125f);
+    nvc_sync(n, OBJ, "draw");
+    ref_inside(&t, tri_main, const_color, &want);
+    nvc_case_end(n, &t);
+}
+
+/* Window clip rectangle 0 as nvSetCelsiusTransform writes the Direct3D viewport: 2C0h = (x - 800h) & FFFh |
+   (x + w + 7FFh) << 16, 2E0h the same for y. Pixels 8-23 by 4-19 under a fill of the whole target. */
+static void c_window_clip(nvc *n)
+{
+    static nvc_target t;
+    celsius           c;
+    u32               green = 0xFF00FF00u, x, y;
+    nvc_case_begin(n, "%02X-window-clip", celsius_class(n));
+    if (celsius_begin(n, &c, &t, NVC_S_R5G6B5, 0, 0))
+        return;
+    nvc_m(n, OBJ, 0x2C0, 0x08170808u);
+    nvc_m(n, OBJ, 0x2E0, 0x08130804u);
+    draw_flat(n, screen_a, 0.0f, green);
+    draw_flat(n, screen_b, 0.0f, green);
+    nvc_sync(n, OBJ, "draw");
+    for (y = 4; y < 20; y++)
+        for (x = 8; x < 24; x++)
+            t.ref[y * t.w + x] = nvc_encode(t.fmt, green);
+    nvc_case_end(n, &t);
+}
+
+/* ZBIAS 16 as nvSetCelsiusMiscState writes it: the three offset enables, 384h = -0.25 x 16 (factor), 388h = -16
+   (units). A red triangle, then a green one at the same depth, LESS: the offset brings the green one in front. */
+static void c_polygon_offset(nvc *n)
+{
+    static nvc_target t;
+    celsius           c;
+    u32               green = 0xFF00FF00u;
+    float             z;
+    nvc_case_begin(n, "%02X-polygon-offset", celsius_class(n));
+    if (celsius_begin(n, &c, &t, NVC_S_R5G6B5, 1, 0xFFFFFFFFu))
+        return;
+    z = 65535.0f * 0.5f;
+    nvc_m(n, OBJ, 0x30C, 1);
+    nvc_m(n, OBJ, 0x35C, 1);
+    nvc_m(n, OBJ, 0x354, 0x201);
+    draw_flat(n, tri_main, z, 0xFFFF0000u);
+    nvc_m(n, OBJ, 0x330, 1);
+    nvc_m(n, OBJ, 0x334, 1);
+    nvc_m(n, OBJ, 0x338, 1);
+    nvc_mf(n, OBJ, 0x384, -4.0f);
+    nvc_mf(n, OBJ, 0x388, -16.0f);
+    draw_flat(n, tri_main, z, green);
+    nvc_sync(n, OBJ, "draw");
+    ref_inside(&t, tri_main, const_color, &green);
+    t.note = "the size of a unit is open; any positive unit puts the second triangle in front";
+    nvc_case_end(n, &t);
+}
+
+/* The Direct3D viewport's MinZ and MaxZ as nvSetCelsiusTransform writes them in T&L mode: 394h/398h = MinZ, MaxZ x
+   the depth scale, a clip range. Depth range 0.25-0.5: green at 0.375 draws, red at 0.75 and blue at 0.1 do not. The
+   depth test is on with ALWAYS, so a range test at the depth stage and a clip in the transform agree. */
+static void c_depth_range(nvc *n)
+{
+    static nvc_target t;
+    celsius           c;
+    u32               green = 0xFF00FF00u;
+    float             zmax  = 65535.0f;
+    nvc_case_begin(n, "%02X-depth-range", celsius_class(n));
+    if (celsius_begin(n, &c, &t, NVC_S_R5G6B5, 1, 0xFFFFFFFFu))
+        return;
+    nvc_m(n, OBJ, 0x30C, 1);
+    nvc_m(n, OBJ, 0x354, 0x207);
+    nvc_mf(n, OBJ, 0x394, zmax * 0.25f);
+    nvc_mf(n, OBJ, 0x398, zmax * 0.5f);
+    draw_flat(n, tri_main, zmax * 0.375f, green);
+    draw_flat(n, tri_back, zmax * 0.75f, 0xFFFF0000u);
+    draw_flat(n, tri_main, zmax * 0.1f, 0xFF0000FFu);
+    nvc_sync(n, OBJ, "draw");
+    ref_inside(&t, tri_main, const_color, &green);
+    nvc_case_end(n, &t);
+}
+
+/* DX8 point scale as nvSetCelsiusMiscState writes POINTSIZE, POINTSIZE_MIN/MAX and POINTSCALE_A/B/C for a viewport
+   `height` high: min at least 0.0001, both under 63.87; the size doubled and the height halved while the size is
+   under 32; 6F8h-700h = (A, B, C) x (range / size)^2 / height^2, 704h-70Ch = range = max - min, 710h = -min / range,
+   714h = min, 3ECh = the size in eighths, 318h = 1. Direct3D draws size x height / sqrt(A + B d + C d^2) pixels. */
+static void point_scale(nvc *n, float size, float min, float max, float a, float b, float cc, float height)
+{
+    float range, k;
+    min   = min <= 0.0f ? 0.0001f : min > 63.869f ? 63.869f : min;
+    max   = max > 63.87f ? 63.87f : max;
+    range = max - min;
+    while (size < 32.0f && height > 2.0f) {
+        size += size;
+        height *= 0.5f;
+    }
+    k = range / size / height;
+    k *= k;
+    mf3(n, 0x6F8, a * k, b * k, cc * k);
+    mf3(n, 0x704, range, range, range);
+    nvc_mf(n, OBJ, 0x710, -min / range);
+    nvc_mf(n, OBJ, 0x714, min);
+    nvc_m(n, OBJ, 0x3EC, (u32) (size * 8.0f) & 0x1FF);
+    nvc_m(n, OBJ, 0x318, 1);
+    nvc_m(n, OBJ, 0x31C, 0);
+}
+
+/* A point at (16, 16) of 4 pixels: 3ECh = 32 eighths, or the point scale of POINTSIZE 8 with A = 4096 on the 32-pixel
+   viewport, 8 x 32 / 64 = 4. The middle 2x2 is drawn, nothing 4 or more pixels away; the band between is open. */
+static void c_point(nvc *n, int params)
+{
+    static nvc_target t;
+    celsius           c;
+    u32               green = 0xFF00FF00u, x, y;
+    nvc_case_begin(n, "%02X-point-%s", celsius_class(n), params ? "params" : "size");
+    if (celsius_begin(n, &c, &t, NVC_S_R5G6B5, 0, 0))
+        return;
+    if (params)
+        point_scale(n, 8.0f, 0.0f, 64.0f, 4096.0f, 0.0f, 0.0f, 32.0f);
+    else
+        nvc_m(n, OBJ, 0x3EC, 32);
+    nvc_m(n, OBJ, 0xDFC, 1);
+    nvc_m(n, OBJ, 0xC6C, rgba(green));
+    mf3(n, 0xC00, 16.0f, 16.0f, 0);
+    nvc_m(n, OBJ, 0xDFC, 0);
+    nvc_sync(n, OBJ, "draw");
+    for (y = 0; y < t.h; y++)
+        for (x = 0; x < t.w; x++) {
+            float dx = (float) x + 0.5f - 16.0f, dy = (float) y + 0.5f - 16.0f, d;
+            dx = dx < 0 ? -dx : dx;
+            dy = dy < 0 ? -dy : dy;
+            d  = dx > dy ? dx : dy;
+            if (d < 1.0f)
+                t.ref[y * t.w + x] = nvc_encode(t.fmt, green);
+            else if (d < 3.0f)
+                t.care[y * t.w + x] = 0;
+        }
+    t.note = "the point's edge pixels are not compared";
+    nvc_case_end(n, &t);
+}
+
+/* Table fog on pre-transformed vertices as nvCelsiusSetFogMode writes it in bypass: 29Ch the mode, 2A0h 1 (Z) or 2
+   (W), 680h = (k, k, k), 6C4h = (bias, 0, 0). LINEAR: k = -1 / (end - start), bias = end / (end - start) + 1; EXP:
+   k = -0.090168074 x density; EXP2: k = -density / (2 sqrt(5.5452)); bias 1.5. Direct3D's factor: (end - d) /
+   (end - start), e^(-density d), e^(-(density d)^2), d the vertex z or w. */
+typedef struct fog_case {
+    u32   mode;
+    u32   source; /* 1 z, 2 w */
+    float a, b;   /* LINEAR: start and end; EXP and EXP2: the density in a */
+    float d;      /* the vertices' z or w */
+    float f;      /* Direct3D's fog factor */
+} fog_case;
+
+static const fog_case fog_cases[] = {
+    { 0x2601, 2, 10.0f, 30.0f, 20.0f, 0.5f },
+    { 0x2601, 1, 0.2f, 0.8f, 0.5f, 0.5f },
+    { 0x0800, 2, 0.05f, 0.0f, 20.0f, 0.36787944f },
+    { 0x0800, 1, 2.0f, 0.0f, 0.5f, 0.36787944f },
+    { 0x0801, 2, 0.05f, 0.0f, 20.0f, 0.36787944f },
+};
+
+static void c_fog_table(nvc *n, const fog_case *f)
+{
+    static nvc_target t;
+    celsius           c;
+    u32               want = fogged_green(f->f);
+    float             k, bias;
+    nvc_case_begin(n, "%02X-fog-table-%04X-%c", celsius_class(n), f->mode, f->source == 1 ? 'z' : 'w');
+    if (celsius_begin(n, &c, &t, NVC_S_X8R8G8B8, 0, 0))
+        return;
+    if (f->mode == 0x2601) {
+        k    = -1.0f / (f->b - f->a);
+        bias = f->b / (f->b - f->a) + 1.0f;
+    } else {
+        k    = f->mode == 0x0800 ? -0.090168074f * f->a : -f->a / (2.0f * nvc_sqrt(5.5452f));
+        bias = 1.5f;
+    }
+    bypass_rows(n, 1.0f, 1.0f, 16777215.0f, 0, 0, 0);
+    nvc_m(n, OBJ, 0x29C, f->mode);
+    nvc_m(n, OBJ, 0x2A0, f->source);
+    mf3(n, 0x680, k, k, k);
+    mf3(n, 0x6C4, bias, 0, 0);
+    fog_combiner(n);
+    draw_bypass(n, tri_main, f->source == 1 ? f->d : 0.5f, f->source == 2 ? 1.0f / f->d : 1.0f, 0xFF00FF00u);
+    nvc_sync(n, OBJ, "draw");
+    ref_inside(&t, tri_main, const_color, &want);
+    t.tolerance = 8;
+    t.note      = "the fog factor's precision is not documented";
+    nvc_case_end(n, &t);
+}
+
+/* The fog plane of a channel nothing has written 068Ch in: _nvHalGrInitCelsius_NV10 puts (0, 0, 1, 0) at PIPE 6780h
+   and the RM loads it through 400F50h/400F54h on the channel switch, which XP 71.89 and 5.32 do before they write
+   CTX_USER. T&L linear fog from the plane (2A0h = 2), 680h = (bias 2, k -0.005, 0) as nvCelsiusSetFogMode writes
+   start 0, end 200; eye z 100 gives 0.5. A zero plane gives no fog. */
+static void c_fog_plane_default(nvc *n)
+{
+    static nvc_target t;
+    celsius           c;
+    u32               want = fogged_green(0.5f);
+    nvc_case_begin(n, "%02X-fog-plane-default", celsius_class(n));
+    if (celsius_begin(n, &c, &t, NVC_S_X8R8G8B8, 0, 0))
+        return;
+    nvc_m(n, OBJ, 0x29C, 0x2601);
+    nvc_m(n, OBJ, 0x2A0, 2);
+    mf3(n, 0x680, 2.0f, -0.005f, 0);
+    fog_combiner(n);
+    draw_flat(n, tri_main, 100.0f, 0xFF00FF00u);
+    nvc_sync(n, OBJ, "draw");
+    ref_inside(&t, tri_main, const_color, &want);
+    t.tolerance = 8;
+    t.note      = "the fog factor's precision is not documented";
+    nvc_case_end(n, &t);
+}
+
+/* Bypass scale and offset as nvSetCelsiusTransform writes them for 2x antialiasing: 440h = (2, 2, 0, 1), 450h with
+   the offsets 3 and 1. The inputs are tri_main taken back through them. */
+static void c_bypass_rows(nvc *n)
+{
+    static nvc_target t;
+    celsius           c;
+    u32               green = 0xFF00FF00u;
+    float             v[6];
+    nvc_case_begin(n, "%02X-bypass-rows", celsius_class(n));
+    if (celsius_begin(n, &c, &t, NVC_S_R5G6B5, 0, 0))
+        return;
+    bypass_rows(n, 2.0f, 2.0f, 0, 3.0f, 1.0f, 0);
+    tri_unmap(v, tri_main, 2.0f, 3.0f, 1.0f);
+    draw_bypass(n, v, 0, 1.0f, green);
+    nvc_sync(n, OBJ, "draw");
+    ref_inside(&t, tri_main, const_color, &green);
+    nvc_case_end(n, &t);
+}
+
+/* nvSetCelsiusTransform's flipped depth on 24-bit Z: 440h.z = -0.5 x the depth scale, 450h.z = the depth scale, so
+   z 0.2 lands at 0.9 and z 0.8 at 0.6. Green at 0.2, then red at 0.8, LESS: red is the nearer. */
+static void c_bypass_zrows(nvc *n)
+{
+    static nvc_target t;
+    celsius           c;
+    tri3d             tris[2];
+    float             zmax = 16777215.0f;
+    nvc_case_begin(n, "%02X-bypass-zrows", celsius_class(n));
+    if (celsius_begin(n, &c, &t, NVC_S_A8R8G8B8, 1, 0xFFFFFFFFu))
+        return;
+    nvc_copy(tris[0].xy, tri_main, sizeof(tri_main));
+    tris[0].z    = zmax * 0.9f;
+    tris[0].argb = 0xFF00FF00u;
+    nvc_copy(tris[1].xy, tri_back, sizeof(tri_back));
+    tris[1].z    = zmax * 0.6f;
+    tris[1].argb = 0xFFFF0000u;
+    nvc_m(n, OBJ, 0x30C, 1);
+    nvc_m(n, OBJ, 0x35C, 1);
+    nvc_m(n, OBJ, 0x354, 0x201);
+    bypass_rows(n, 1.0f, 1.0f, -0.5f * zmax, 0, 0, zmax);
+    draw_bypass(n, tris[0].xy, 0.2f, 1.0f, tris[0].argb);
+    draw_bypass(n, tris[1].xy, 0.8f, 1.0f, tris[1].argb);
+    nvc_sync(n, OBJ, "draw");
+    ref_scene(&t, tris, 2, 1, zmax + 1.0f);
+    nvc_case_end(n, &t);
+}
+
+/* 1648h-1654h, which the 45.23 GL ICD sends (sub_6958C600) and the RM keeps
+   (nvHalGrSetViewportOffsetBased_NV10): on the fourth word it loads PIPE 64D0h, the bypass offset row 450h also
+   writes. Offset 450h = 0, then 1648h = 4, 2; the inputs are tri_main less (4, 2). */
+static void c_sw_viewport_offset(nvc *n)
+{
+    static nvc_target t;
+    celsius           c;
+    u32               green = 0xFF00FF00u;
+    float             v[6];
+    nvc_case_begin(n, "%02X-sw-1648", celsius_class(n));
+    if (celsius_begin(n, &c, &t, NVC_S_R5G6B5, 0, 0))
+        return;
+    bypass_rows(n, 1.0f, 1.0f, 0, 0, 0, 0);
+    mf4(n, 0x1648, 4.0f - 2048.0f, 2.0f - 2048.0f, 0, 0);
+    tri_unmap(v, tri_main, 1.0f, 4.0f, 2.0f);
+    draw_bypass(n, v, 0, 1.0f, green);
+    nvc_sync(n, OBJ, "draw");
+    ref_inside(&t, tri_main, const_color, &green);
+    nvc_case_end(n, &t);
+}
+
+/* 1628h-1630h on 56h, which the 3.68 and 45.23 GL ICDs send and the RM writes to PIPE 6AA0h, the material factor
+   (nvHalGrSetMaterialEmission_NV10): 56h's own 03A8h-03B0h are warning methods. Lit, no lights, colour material on
+   ambient (0298h bit 1): base = vertex colour x scene ambient (0) + material factor (0, 1, 0), green. */
+static void c_sw_material_emission(nvc *n)
+{
+    static nvc_target t;
+    celsius           c;
+    u32               green = 0xFF00FF00u;
+    nvc_case_begin(n, "56-sw-1628");
+    nvc_target_init(n, &t, NVC_S_R5G6B5, 32, 32, 0);
+    nvc_target_pattern(n, &t);
+    if (celsius_setup(n, &c, 0x56, &t, 0, 0)) {
+        nvc_case_skip(n, "class refused");
+        return;
+    }
+    light_common(n);
+    nvc_m(n, OBJ, 0x298, 2);
+    nvc_m(n, OBJ, 0x3BC, 0);
+    nvc_m(n, OBJ, 0x314, 1);
+    mf3(n, 0x1628, 0, 1.0f, 0);
+    draw_lit(n, tri_main);
+    nvc_sync(n, OBJ, "draw");
+    ref_inside(&t, tri_main, const_color, &green);
+    nvc_case_end(n, &t);
+}
+
+/* 010Ch = 6 then 7, which the GL ICDs send (5.32 sub_69643A60): the RM saves the current vertex (PIPE 4400h), the
+   arrays and the raster words to its own memory and puts them back (_nvHalClass056GetState, nvHalGrGetState_NV10).
+   Green is current at the save, red after it; the restore makes green current for vertices that bring no colour. */
+static void c_sw_state(nvc *n)
+{
+    static nvc_target t;
+    celsius           c;
+    u32               green = 0xFF00FF00u;
+    unsigned          i;
+    nvc_case_begin(n, "%02X-sw-010C", celsius_class(n));
+    if (celsius_begin(n, &c, &t, NVC_S_R5G6B5, 0, 0))
+        return;
+    nvc_m(n, OBJ, 0xC6C, rgba(green));
+    nvc_m(n, OBJ, 0x10C, 6);
+    nvc_m(n, OBJ, 0xC6C, rgba(0xFFFF0000u));
+    nvc_m(n, OBJ, 0x10C, 7);
+    nvc_m(n, OBJ, 0xDFC, 5);
+    for (i = 0; i < 3; i++)
+        mf3(n, 0xC00, tri_main[2 * i], tri_main[2 * i + 1], 0);
+    nvc_m(n, OBJ, 0xDFC, 0);
+    nvc_sync(n, OBJ, "draw");
+    ref_inside(&t, tri_main, const_color, &green);
+    nvc_case_end(n, &t);
+}
+
+/* X1R5G5B5 targets: nvSetCelsiusSurfaceFormat writes code 1 (X1R5G5B5_Z1R5G5B5) for D3DFMT_X1R5G5B5; code 2
+   (X1R5G5B5_X1R5G5B5) is the other 16-bit layout envytools lists. */
+static void c_flat_x1r5g5b5(nvc *n, u32 fmt, u32 code)
+{
+    static nvc_target t;
+    celsius           c;
+    u32               green = 0xFF00FF00u;
+    nvc_case_begin(n, "%02X-flat-s%X", celsius_class(n), fmt);
+    if (celsius_begin(n, &c, &t, fmt, 0, 0))
+        return;
+    nvc_m(n, OBJ, 0x208, 0x100u | code);
+    draw_flat(n, tri_main, 0.0f, green);
+    nvc_sync(n, OBJ, "draw");
+    ref_inside(&t, tri_main, const_color, &green);
+    nvc_case_end(n, &t);
+}
+
+/* Pixel (x, y) of a swizzled 32x32 target: x in the even bits, y in the odd ones. */
+static u32 morton32(u32 x, u32 y)
+{
+    u32      m = 0;
+    unsigned b;
+    for (b = 0; b < 5; b++)
+        m |= ((x >> b) & 1) << (2 * b) | ((y >> b) & 1) << (2 * b + 1);
+    return m;
+}
+
+/* Render to a power-of-two texture: nvSetCelsiusSurfaceFormat writes 208h = code | 200h | log2 W << 16 | log2 H << 24
+   for the texture's swizzled copy. The 64-byte pitch makes memory pixel m the target's linear pixel m. */
+static void c_target_swizzled(nvc *n)
+{
+    static nvc_target t;
+    celsius           c;
+    u32               green = 0xFF00FF00u, x, y;
+    nvc_case_begin(n, "%02X-target-swizzled", celsius_class(n));
+    if (celsius_begin(n, &c, &t, NVC_S_R5G6B5, 0, 0))
+        return;
+    nvc_m(n, OBJ, 0x208, 0x05050203u);
+    draw_flat(n, tri_main, 0.0f, green);
+    nvc_sync(n, OBJ, "draw");
+    for (y = 0; y < t.h; y++)
+        for (x = 0; x < t.w; x++) {
+            int cov = coverage(tri_main, (float) x + 0.25f, (float) y + 0.25f, 0.8f);
+            u32 m   = morton32(x, y);
+            if (cov < 0)
+                t.care[m] = 0;
+            else if (cov > 0)
+                t.ref[m] = nvc_encode(t.fmt, green);
+        }
+    t.note = "the BMP shows memory order";
+    nvc_case_end(n, &t);
+}
+
+/* Warnings (envytools' MthdTest::warn): a raster state method inside a primitive is ignored with warning 4, an enable
+   other than 0 or 1 with warning 1. No NVIDIA driver relies on either, nor reads NOTIFY bits 30:28. */
+static void c_warn_in_primitive(nvc *n)
+{
+    static nvc_target t;
+    celsius           c;
+    u32               green = 0xFF00FF00u;
+    unsigned          i;
+    nvc_case_begin(n, "%02X-warn-in-primitive", celsius_class(n));
+    if (celsius_begin(n, &c, &t, NVC_S_R5G6B5, 0, 0))
+        return;
+    nvc_m(n, OBJ, 0xDFC, 5);
+    for (i = 0; i < 3; i++) {
+        nvc_m(n, OBJ, 0xC6C, rgba(green));
+        mf3(n, 0xC00, tri_main[2 * i], tri_main[2 * i + 1], 0);
+        if (i == 0)
+            nvc_m(n, OBJ, 0x358, 0); /* COLOR_MASK all off, ignored */
+    }
+    nvc_m(n, OBJ, 0xDFC, 0);
+    nvc_m(n, OBJ, 0x358, 0x01010101u);
+    nvc_sync(n, OBJ, "draw");
+    ref_inside(&t, tri_main, const_color, &green);
+    nvc_case_end(n, &t);
+}
+
+static void c_warn_value(nvc *n)
+{
+    static nvc_target t;
+    celsius           c;
+    u32               green = 0xFF00FF00u;
+    nvc_case_begin(n, "%02X-warn-value", celsius_class(n));
+    if (celsius_begin(n, &c, &t, NVC_S_R5G6B5, 1, 0))
+        return;
+    nvc_m(n, OBJ, 0x354, 0x201);
+    nvc_m(n, OBJ, 0x30C, 3); /* DEPTH_TEST_ENABLE 3: ignored, the test stays off; on, LESS against 0 drew nothing */
+    draw_flat(n, tri_main, 65535.0f * 0.5f, green);
+    nvc_sync(n, OBJ, "draw");
+    ref_inside(&t, tri_main, const_color, &green);
+    nvc_case_end(n, &t);
+}
+
+/* FLIP_WAIT with data 1 after read 0, write 1, modulus 2. The drivers send 0130h = 0 only (5.32 nvdd32 sub_B00C1710,
+   5.32 GL ICD sub_696460D0) and envytools leaves the method untested, so the case only shows whether it completes. */
+static void c_flip_wait(nvc *n)
+{
+    u32 h;
+    nvc_case_begin(n, "96-flip-wait");
+    if (n->chip < 0x15) {
+        nvc_case_skip(n, "class 56h has no flip methods");
+        return;
+    }
+    h = nvc_object_get(n, 0x96, 0);
+    if (!h) {
+        nvc_case_skip(n, "class refused");
+        return;
+    }
+    nvc_use(n, OBJ, h);
+    nvc_m(n, OBJ, 0x120, 0);
+    nvc_m(n, OBJ, 0x124, 1);
+    nvc_m(n, OBJ, 0x128, 2);
+    nvc_m(n, OBJ, 0x130, 1);
+    nvc_sync(n, OBJ, "flip wait");
+    nvc_case_end(n, 0);
+}
+
 /* ---- legacy triangle classes 54h/55h on surface 53h, and NV10's 94h/95h on 93h ---- */
 
 /* Binds 3D surface class `s` at SURF: FORMAT word `format`, a w x h clip, PITCH (zeta pitch high, color pitch low)
@@ -1549,6 +2200,43 @@ static void s_nv3_d3d(nvc *n, int phase)
     nv3_d3d(n);
 }
 
+/* Celsius state the drivers send, then warnings and flip data they never send. The cases the emulator holds go last
+   in their phase, since a held draw costs the channel. */
+static void s_celsius_gaps(nvc *n, int phase)
+{
+    unsigned i;
+    if (!has_celsius(n))
+        return;
+    if (phase == 0) {
+        c_fog_plane_default(n);
+        c_texture_a8(n);
+        c_texture_cube(n);
+        c_texture_key(n);
+        c_lod_bias(n, -1);
+        c_lod_bias(n, 1);
+        c_window_clip(n);
+        c_polygon_offset(n);
+        c_depth_range(n);
+        c_point(n, 0);
+        c_point(n, 1);
+        for (i = 0; i < sizeof(fog_cases) / sizeof(fog_cases[0]); i++)
+            c_fog_table(n, &fog_cases[i]);
+        c_bypass_rows(n);
+        c_bypass_zrows(n);
+        c_sw_viewport_offset(n);
+        c_sw_material_emission(n);
+        c_sw_state(n);
+        c_texture_palette(n);
+        c_flat_x1r5g5b5(n, NVC_S_X1R5G5B5_Z, 1);
+        c_target_swizzled(n);
+        return;
+    }
+    c_flat_x1r5g5b5(n, NVC_S_X1R5G5B5, 2);
+    c_warn_in_primitive(n);
+    c_warn_value(n);
+    c_flip_wait(n);
+}
+
 const nvc_suite nvc_suites_3d[] = {
     /* 56h has no method that turns off the logic op that 96-logic-xor leaves on, so it draws first. */
     { "celsius-other", s_celsius_other },
@@ -1558,5 +2246,6 @@ const nvc_suite nvc_suites_3d[] = {
     { "48", s_nv3_d3d },
     { "tnt", s_tnt },
     { "tnt-map", s_tnt_map },
+    { "celsius-gaps", s_celsius_gaps },
     { 0, 0 }
 };
