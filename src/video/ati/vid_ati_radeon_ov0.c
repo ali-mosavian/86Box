@@ -38,6 +38,16 @@
  *            channel, as the DDX keys it [2].
  *          - DISP_MERGE_CNTL's key mode, which shows the overlay where
  *            the key mix is true.
+ *          - The DVD subpicture unit at 540h to 588h (vid_ati_subpic.c),
+ *            with its fields [1]: BTN_HLI_ON shows the button highlight,
+ *            SP_BUF_SELECT fetches from SUBPIC_BUF1_OFFSET, palette
+ *            entries hold Cb at [7:0] and Cr at [15:8]. Its registers go
+ *            into force at a vertical blank with OV0_LOCK clear, as the
+ *            scaler's do [1], and its buffers lie from OV0_BASE_ADDR on,
+ *            the base the guide adds to all overlay requests [1].
+ *            OV0_TEST's OV0_SUBPIC_ONLY shows "pure subpicture data"
+ *            [1]: the model shows each pixel class at full contrast and
+ *            leaves the video out.
  *
  *          Catalyst writes DISP_MERGE_CNTL FF000000h, a graphics alpha
  *          of 0 in key mode, which by the guide would blank graphics
@@ -49,18 +59,19 @@
  *          transform, which gfx3d's overlay does not have; neither driver
  *          uses it), the global and per-pixel alpha modes,
  *          OV0_SIGNED_UV, OV0_LIN_TRANS_BYPASS of a YCbCr source and an
- *          RGB source through the transform, OV0_TEST's OV0_SWAP_UV on
- *          an RGB source (on YCbCr it swaps Cb and Cr ahead of the
- *          transform [1]) and OV0_SUBPIC_ONLY, OV0_CRTC_SEL 1 (CRTC2),
- *          and the second overlay OV1. With BOX_VIDEO_TRACE set, the
- *          first use of each logs.
+ *          RGB source through the transform, OV0_TEST's OV0_SWAP_UV and
+ *          OV0_SUBPIC_ONLY on an RGB source (on YCbCr SWAP_UV swaps Cb
+ *          and Cr ahead of the transform [1]), the subpicture on an RGB
+ *          source, OV0_CRTC_SEL 1 (CRTC2), and the second overlay OV1.
+ *          With BOX_VIDEO_TRACE set, the first use of each logs.
  *
  *          Relevant literature:
  *
  *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
  *              RRG-216M6-00-01OEM Rev 0.01, August 2000: OV0_Y_X_START to
  *              OV0_TEST (pp. 2-227 to 2-248), OV0_LIN_TRANS_A to
- *              OV0_GAMMA_3C0_3FF (pp. 2-249 to 2-252), DISP_MERGE_CNTL
+ *              OV0_GAMMA_3C0_3FF (pp. 2-249 to 2-252), SUBPIC_CNTL to
+ *              SUBPIC_V_ACCUM_INIT (pp. 2-265 to 2-273), DISP_MERGE_CNTL
  *              (p. 2-143), VCLK_ECP_CNTL.
  *
  *          [2] xf86-video-ati 6.9.0, src/radeon_video.c (X.Org
@@ -115,6 +126,8 @@
 #define SWAP_UV            0x00000020
 #define DISP_ALPHA_MODE    0x00000003 /* DISP_MERGE_CNTL */
 #define ECP_DIV_SHIFT      8          /* VCLK_ECP_CNTL [9:8] */
+#define BTN_HLI_ON         0x00000002 /* SUBPIC_CNTL */
+#define SP_BUF_SELECT      0x00000200
 
 /* ------------------------------------------------------------------ */
 /* The chip's fields.                                                  */
@@ -190,6 +203,39 @@ static const ati_ov0_chip_t radeon_ov0_chip = {
     .predownscale   = 1,
     .update         = radeon_ov0_update,
     .flip_high      = radeon_ov0_flip_high,
+};
+
+/* The subpicture registers' fields [1]; SUBPIC_DEFCOLCON and
+   SUBPIC_BTN_HLI_COLCON keep every bit. SUBPIC_CNTL has SUBPIC_ON (0),
+   BTN_HLI_ON (1), SP_HORZ_MODE and SP_VERT_MODE (4, 5), SP_ODD_FIELD (8),
+   SP_BUF_SELECT (9) and SP_NO_R_EDGE_BLEND (10); the buffer offsets and
+   pitches have bits [5:0] hardwired to 0. */
+static const ati_ov0_field_t radeon_subpic_fields[] = {
+    { ATI_SUBPIC_CNTL,              0x00000733 },
+    { ATI_SUBPIC_Y_X_START,         0x03ff03ff },
+    { ATI_SUBPIC_Y_X_END,           0x03ff03ff },
+    { ATI_SUBPIC_V_INC,             0x000ffff0 },
+    { ATI_SUBPIC_H_INC,             0x000ffff0 },
+    { ATI_SUBPIC_BUF0_OFFSET,       0xffffffc0 },
+    { ATI_SUBPIC_BUF1_OFFSET,       0xffffffc0 },
+    { ATI_SUBPIC_LC0_OFFSET,        0xffffffc0 },
+    { ATI_SUBPIC_LC1_OFFSET,        0xffffffc0 },
+    { ATI_SUBPIC_PITCH,             0x0fc00fc0 }, /* SUBPIC_BUF_PITCH, SUBPIC_LC_PITCH */
+    { ATI_SUBPIC_BTN_HLI_Y_X_START, 0x03ff03ff },
+    { ATI_SUBPIC_BTN_HLI_Y_X_END,   0x03ff03ff },
+    { ATI_SUBPIC_PALETTE_INDEX,     0x0000000f },
+    { ATI_SUBPIC_PALETTE_DATA,      0x00ffffff },
+    { ATI_SUBPIC_H_ACCUM_INIT,      0x07fffff0 },
+    { ATI_SUBPIC_V_ACCUM_INIT,      0x07fffff0 },
+};
+
+static const ati_subpic_chip_t radeon_subpic_chip = {
+    .fields     = radeon_subpic_fields,
+    .nfields    = sizeof(radeon_subpic_fields) / sizeof(radeon_subpic_fields[0]),
+    .hli_on     = BTN_HLI_ON,
+    .buf_select = SP_BUF_SELECT,
+    .pitch      = 0x00000fff,
+    .cb_low     = 1,
 };
 
 static uint32_t
@@ -516,6 +562,18 @@ keys(const radeon_t *dev, gfx3d_overlay_keys_t *k)
     return 1;
 }
 
+/* OV0_TEST's OV0_SUBPIC_ONLY: "pure subpicture data" [1]. The model
+   shows each pixel class at full contrast and leaves the video out: the
+   scaler's pixels go into the blend as Y 0, Cb and Cr 80h, black through
+   the driver's transform. The guide says no more. */
+static void
+subpic_only(gfx3d_overlay_t *o)
+{
+    o->subpicture.color_contrast |= 0xffff;
+    o->subpicture.highlight |= 0xffff;
+    o->gains = (gfx3d_video_gains_t) { 1, -255, 0, 0, 0 };
+}
+
 /* ------------------------------------------------------------------ */
 /* The overlay on a line.                                              */
 /* ------------------------------------------------------------------ */
@@ -524,6 +582,7 @@ radeon_ov0_draw(svga_t *svga, int displine)
 {
     radeon_t               *dev   = (radeon_t *) svga->priv;
     const uint32_t          scale = active(dev, ATI_OV0_SCALE_CNTL);
+    const uint32_t          test  = active(dev, OV0_TEST);
     const uint32_t          fmt   = ati_ov0_format(&dev->ov0);
     const int               yuv   = (fmt >= ATI_OV0_SOURCE_YUV9);
     const gfx3d_memory_t    vram  = { svga->vram, dev->vram_mask + 1u };
@@ -563,8 +622,13 @@ radeon_ov0_draw(svga_t *svga, int displine)
     o.palette = gamma_ramp(dev, scale);
     if ((scale & SIGNED_UV) || (!yuv != !!(scale & LIN_TRANS_BYPASS)))
         unmodelled(dev, 3, "OV0_SCALE_CNTL colour", scale);
-    if (active(dev, OV0_TEST) & (SUBPIC_ONLY | (yuv ? 0 : SWAP_UV)))
-        unmodelled(dev, 4, "OV0_TEST", active(dev, OV0_TEST));
+    ati_subpic_describe(&dev->subpic, base, &o.subpicture);
+    if (yuv && (test & SUBPIC_ONLY))
+        subpic_only(&o);
+    if (!yuv && (test & (SUBPIC_ONLY | SWAP_UV)))
+        unmodelled(dev, 4, "OV0_TEST on an RGB source", test);
+    if (!yuv && o.subpicture.enable)
+        unmodelled(dev, 6, "SUBPIC_CNTL on an RGB source", dev->subpic.active[ATI_SUBPIC_REG(ATI_SUBPIC_CNTL)]);
     if (stored(dev, DISP_MERGE_CNTL) & DISP_ALPHA_MODE)
         unmodelled(dev, 5, "DISP_MERGE_CNTL alpha mode", stored(dev, DISP_MERGE_CNTL));
     gfx3d_compose_overlay(&vram, &o, svga->displine, buffer32->line[displine] + svga->x_add, 0, svga->hdisp);
@@ -576,6 +640,9 @@ radeon_ov0_draw(svga_t *svga, int displine)
 void
 radeon_ov0_vblank(radeon_t *dev)
 {
+    /* OV0_LOCK holds the subpicture's registers too [1]. */
+    if (!(dev->ov0.reg_load_cntl & ATI_OV0_LOCK))
+        ati_subpic_latch(&dev->subpic);
     ati_ov0_vblank(&dev->ov0);
 }
 
@@ -583,6 +650,7 @@ void
 radeon_ov0_reset(radeon_t *dev)
 {
     ati_ov0_init(&dev->ov0, &radeon_ov0_chip, dev);
+    ati_subpic_init(&dev->subpic, &radeon_subpic_chip);
     dev->ov0_gamma.built = 0;
 }
 
@@ -604,8 +672,24 @@ ov0_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
     return ret;
 }
 
+static int
+subpic_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t *val)
+{
+    return ati_subpic_read(&((radeon_t *) regs->priv)->subpic, off, val);
+}
+
+static int
+subpic_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
+{
+    return ati_subpic_write(&((radeon_t *) regs->priv)->subpic, off, val, mask);
+}
+
+/* The scaler, and the subpicture around 548h, which is none of its
+   registers [1]. */
 static const ati_regs_block_t ov0_blocks[] = {
-    { ATI_OV0_BASE, ATI_OV0_BASE + 4 * ATI_OV0_REGS - 4, ov0_read, ov0_write },
+    { ATI_OV0_BASE,         ATI_OV0_BASE + 4 * ATI_OV0_REGS - 4, ov0_read,    ov0_write    },
+    { ATI_SUBPIC_BASE,      ATI_SUBPIC_DEFCOLCON,                subpic_read, subpic_write },
+    { ATI_SUBPIC_Y_X_START, ATI_SUBPIC_LAST,                     subpic_read, subpic_write },
 };
 
 /* The transform, gamma and merge, kept by the register file, their reset

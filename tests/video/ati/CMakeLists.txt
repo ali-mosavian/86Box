@@ -302,6 +302,7 @@ add_executable(ati_radeon_tests
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_lane.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_mpeg.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_ov0.c
+    ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_subpic.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_stage.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_palette.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_pci.c

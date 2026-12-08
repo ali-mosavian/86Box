@@ -3187,6 +3187,169 @@ overlay_swap_uv_tests(void)
     ati_radeon7200_agp_device.close(dev);
 }
 
+/* The DVD subpicture registers (M6 RRG pp. 2-265 to 2-273). */
+#define SUBPIC_CNTL              0x0540
+#define SUBPIC_DEFCOLCON         0x0544
+#define SUBPIC_Y_X_START         0x054c
+#define SUBPIC_Y_X_END           0x0550
+#define SUBPIC_V_INC             0x0554
+#define SUBPIC_H_INC             0x0558
+#define SUBPIC_BUF0_OFFSET       0x055c
+#define SUBPIC_BUF1_OFFSET       0x0560
+#define SUBPIC_PITCH             0x056c
+#define SUBPIC_BTN_HLI_COLCON    0x0570
+#define SUBPIC_BTN_HLI_Y_X_START 0x0574
+#define SUBPIC_BTN_HLI_Y_X_END   0x0578
+#define SUBPIC_PALETTE_INDEX     0x057c
+#define SUBPIC_PALETTE_DATA      0x0580
+#define SUBPIC_ON                0x00000001
+#define BTN_HLI_ON               0x00000002
+#define SP_BUF_SELECT            0x00000200
+
+/* The subpicture registers read 0 from reset and keep only their fields
+   (M6 RRG pp. 2-265 to 2-273); SUBPIC_PALETTE_DATA reads the entry
+   SUBPIC_PALETTE_INDEX picks, [23:0]. */
+static void
+overlay_subpic_regs_tests(void)
+{
+    static const uint32_t fields[][2] = {
+        { SUBPIC_CNTL,              0x00000733 },
+        { SUBPIC_DEFCOLCON,         0xffffffff },
+        { SUBPIC_Y_X_START,         0x03ff03ff },
+        { SUBPIC_Y_X_END,           0x03ff03ff },
+        { SUBPIC_V_INC,             0x000ffff0 },
+        { SUBPIC_H_INC,             0x000ffff0 },
+        { SUBPIC_BUF0_OFFSET,       0xffffffc0 },
+        { SUBPIC_BUF1_OFFSET,       0xffffffc0 },
+        { 0x0564,                   0xffffffc0 }, /* SUBPIC_LC0_OFFSET */
+        { 0x0568,                   0xffffffc0 }, /* SUBPIC_LC1_OFFSET */
+        { SUBPIC_PITCH,             0x0fc00fc0 },
+        { SUBPIC_BTN_HLI_COLCON,    0xffffffff },
+        { SUBPIC_BTN_HLI_Y_X_START, 0x03ff03ff },
+        { SUBPIC_BTN_HLI_Y_X_END,   0x03ff03ff },
+        { SUBPIC_PALETTE_INDEX,     0x0000000f },
+        { 0x0584,                   0x07fffff0 }, /* SUBPIC_H_ACCUM_INIT */
+        { 0x0588,                   0x07fffff0 }, /* SUBPIC_V_ACCUM_INIT */
+    };
+
+    for (int rv100 = 0; rv100 < 2; rv100++) {
+        const device_t *card = rv100 ? &ati_radeon7000_pci_device : &ati_radeon7200_agp_device;
+
+        open_decoded_card(card, NULL);
+        for (unsigned i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
+            CHECK(rd(fields[i][0]) == 0);
+            wr(fields[i][0], 0xffffffff);
+            CHECK(rd(fields[i][0]) == fields[i][1]);
+        }
+        wr(SUBPIC_PALETTE_INDEX, 3);
+        wr(SUBPIC_PALETTE_DATA, 0xffd08040);
+        wr(SUBPIC_PALETTE_INDEX, 4);
+        wr(SUBPIC_PALETTE_DATA, 0x00123456);
+        wr(SUBPIC_PALETTE_INDEX, 3);
+        CHECK(rd(SUBPIC_PALETTE_DATA) == 0x00d08040);
+        wr(SUBPIC_PALETTE_INDEX, 4);
+        CHECK(rd(SUBPIC_PALETTE_DATA) == 0x00123456);
+        card->close(dev);
+    }
+}
+
+/* overlay_open's overlay through a transform that puts Cr, Y and Cb
+   straight on R, G and B, with linear gamma: its white shows 80EB80h.
+   Over it a subpicture of 64x240 at (0, 0), 1:1, 64 bytes a line: BUF0
+   holds class 2 (EMPH_PIX1) everywhere, BUF1 class 0. Class 2 is entry 5
+   (Y 60h, Cb 30h, Cr D0h: D06030h) at contrast 15, and entry 6 (A02070h)
+   under the button highlight, columns 0 to 31. */
+static void
+overlay_subpic_open(void)
+{
+    static const uint32_t probe[6] = { 0, 0x10000000, 0x10000000, 0, 0x00001000, 0 };
+
+    overlay_open(&ati_radeon7200_agp_device, 2);
+    for (int i = 0; i < 6; i++)
+        wr(OV0_LIN_TRANS_A + 4 * i, probe[i]);
+    wr(OV0_SCALE_CNTL, rd(OV0_SCALE_CNTL) & ~0xe0u);
+    memset(&dev->svga.vram[0xa0000], 0xaa, 64 * 240);
+    memset(&dev->svga.vram[0xa4000], 0x00, 64 * 240);
+    wr(SUBPIC_Y_X_START, 0);
+    wr(SUBPIC_Y_X_END, (239u << 16) | 63u);
+    wr(SUBPIC_V_INC, 0x10000);
+    wr(SUBPIC_H_INC, 0x10000);
+    wr(SUBPIC_BUF0_OFFSET, 0xa0000);
+    wr(SUBPIC_BUF1_OFFSET, 0xa4000);
+    wr(SUBPIC_PITCH, 64);
+    wr(SUBPIC_DEFCOLCON, (5u << 24) | (15u << 8));
+    wr(SUBPIC_BTN_HLI_COLCON, (6u << 24) | (15u << 8));
+    wr(SUBPIC_BTN_HLI_Y_X_START, 0);
+    wr(SUBPIC_BTN_HLI_Y_X_END, (239u << 16) | 31u);
+    wr(SUBPIC_PALETTE_INDEX, 5);
+    wr(SUBPIC_PALETTE_DATA, 0x0060d030);
+    wr(SUBPIC_PALETTE_INDEX, 6);
+    wr(SUBPIC_PALETTE_DATA, 0x0020a070);
+}
+
+/* The subpicture over the overlay (M6 RRG pp. 2-265 to 2-273): its
+   registers take effect at a vertical blank with OV0_LOCK clear (p.
+   2-228); SUBPIC_ON shows it, BTN_HLI_ON the highlight, SP_BUF_SELECT
+   picks BUF1. OV0_TEST's OV0_SUBPIC_ONLY shows pure subpicture data
+   (p. 2-248): every class at full contrast, the video left out (Y 0, Cb
+   and Cr 80h: 800080h through the transform). */
+static void
+overlay_subpic_tests(void)
+{
+    bitmap_t       *bm;
+    const uint32_t *line;
+
+    overlay_subpic_open();
+    bm = target_alloc();
+    dev->svga.vblank_start(&dev->svga);
+    line = overlay_line(10);
+    CHECK((line[50] & 0xffffff) == 0x80eb80);
+
+    wr(SUBPIC_CNTL, SUBPIC_ON);
+    line = overlay_line(10);
+    CHECK((line[50] & 0xffffff) == 0x80eb80);
+    dev->svga.vblank_start(&dev->svga);
+    line = overlay_line(10);
+    CHECK((line[10] & 0xffffff) == 0xd06030 && (line[50] & 0xffffff) == 0xd06030
+          && (line[100] & 0xffffff) == 0x80eb80);
+
+    wr(SUBPIC_CNTL, SUBPIC_ON | BTN_HLI_ON);
+    dev->svga.vblank_start(&dev->svga);
+    line = overlay_line(10);
+    CHECK((line[10] & 0xffffff) == 0xa02070 && (line[50] & 0xffffff) == 0xd06030);
+
+    wr(SUBPIC_CNTL, SUBPIC_ON | SP_BUF_SELECT);
+    dev->svga.vblank_start(&dev->svga);
+    line = overlay_line(10);
+    CHECK((line[50] & 0xffffff) == 0x80eb80);
+
+    /* Under OV0_LOCK the vertical blank leaves them. */
+    wr(SUBPIC_CNTL, SUBPIC_ON);
+    dev->svga.vblank_start(&dev->svga);
+    wr(OV0_REG_LOAD_CNTL, 1);
+    wr(SUBPIC_CNTL, 0);
+    dev->svga.vblank_start(&dev->svga);
+    line = overlay_line(10);
+    CHECK((line[50] & 0xffffff) == 0xd06030);
+    wr(OV0_REG_LOAD_CNTL, 0);
+    dev->svga.vblank_start(&dev->svga);
+    line = overlay_line(10);
+    CHECK((line[50] & 0xffffff) == 0x80eb80);
+
+    /* Class 2 at contrast 0 leaves the video; OV0_SUBPIC_ONLY shows it
+       whole and nothing of the video. */
+    wr(SUBPIC_DEFCOLCON, 5u << 24);
+    wr(SUBPIC_CNTL, SUBPIC_ON);
+    dev->svga.vblank_start(&dev->svga);
+    line = overlay_line(10);
+    CHECK((line[50] & 0xffffff) == 0x80eb80);
+    wr(0x04f8, 0x08);
+    line = overlay_line(10);
+    CHECK((line[50] & 0xffffff) == 0xd06030 && (line[100] & 0xffffff) == 0x800080);
+    target_free(bm);
+    ati_radeon7200_agp_device.close(dev);
+}
+
 /* The memory controller as the video BIOS's memory init waits for it,
    powered up and idle, and CONFIG_MEMSIZE as POST leaves it: 0 until the
    BIOS writes the size's high word. */
@@ -9071,6 +9234,8 @@ main(void)
     overlay_packed_chroma_tests();
     overlay_predownscale_tests();
     overlay_swap_uv_tests();
+    overlay_subpic_regs_tests();
+    overlay_subpic_tests();
     irq_tests();
     address_space_tests();
     master_abort_tests();

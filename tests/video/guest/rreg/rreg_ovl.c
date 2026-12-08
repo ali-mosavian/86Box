@@ -9,7 +9,8 @@
    before each shot the block logs the register set the documented rules put in force ("ovregs" and "ovscr" lines
    under the case), and the ATI test library's host checker rregshots/ovl.py recomputes the screen from those values
    by the display chapter's rules (fetch, scaling, filters, colour transform, gamma, keys and merge) and decides each
-   shot. At the end the scaler goes back to its resets, MC_FB_LOCATION to POST's window and the console returns.
+   shot. The subpicture's blend has no shot rule there; its case checks it by DAC CRC. At the end the scaler goes back
+   to its resets, MC_FB_LOCATION to POST's window and the console returns.
 
    Sources: ATI "Mobility M6 Register Reference Guide" (RRG-216M6-00-01OEM, cited by page); xf86-video-ati 6.13.1
    radeon_video.c (RADEONDisplayVideo, RADEONResetVideo, gamma_curve_r100) and radeon_reg.h; Linux
@@ -63,6 +64,24 @@
 #define AIC_PT_BASE                0x01d8
 #define AIC_LO_ADDR                0x01dc
 #define AIC_HI_ADDR                0x01e0
+#define SUBPIC_CNTL                0x0540 /* pp. 2-265 to 2-273: the DVD subpicture */
+#define SUBPIC_DEFCOLCON           0x0544
+#define SUBPIC_Y_X_START           0x054c
+#define SUBPIC_Y_X_END             0x0550
+#define SUBPIC_V_INC               0x0554
+#define SUBPIC_H_INC               0x0558
+#define SUBPIC_BUF0_OFFSET         0x055c
+#define SUBPIC_BUF1_OFFSET         0x0560
+#define SUBPIC_LC0_OFFSET          0x0564
+#define SUBPIC_LC1_OFFSET          0x0568
+#define SUBPIC_PITCH               0x056c
+#define SUBPIC_BTN_HLI_COLCON      0x0570
+#define SUBPIC_BTN_HLI_Y_X_START   0x0574
+#define SUBPIC_BTN_HLI_Y_X_END     0x0578
+#define SUBPIC_PALETTE_INDEX       0x057c
+#define SUBPIC_PALETTE_DATA        0x0580
+#define SUBPIC_H_ACCUM_INIT        0x0584
+#define SUBPIC_V_ACCUM_INIT        0x0588
 
 /* OV0_REG_LOAD_CNTL (p. 2-228) */
 #define OV_LOCK               0x01
@@ -113,6 +132,9 @@
 #define WAIT_OV0_FLIP    0x00000800u /* WAIT_UNTIL bit 11 (p. 2-82) */
 #define GART_LO          0xe4000000u /* where the case puts the PCI GART, as rreg_bus.c does */
 
+/* SUBPIC_CNTL (p. 2-265) */
+#define SUBPIC_ON 0x01u
+
 /* ---- video memory: the frame, then the sources (below the CP ring at 3F0000h) ---- */
 
 #define FB0     0x00100000u                         /* the 640x480 graphics frame */
@@ -131,8 +153,11 @@ enum {
     S_NVY,   /* two-plane YUV12: Y plane, pitch 256 */
     S_NVUV,  /* the interleaved UV plane, 80 pairs a line, pitch 256 */
     S_TILED, /* 160x120 VYUY422 probe 0 in macro tiles, pitch 512 (two slots) */
+    /* rreg-ov0-subpic's 160x120 2 bpp subpicture, pitch SUBPIC_PITCH_B */
+    S_SUBPIC = 20,
 };
-#define UV12_V 0x2000u
+#define UV12_V         0x2000u
+#define SUBPIC_PITCH_B 64u
 
 /* the graphics frames and the key rectangle they carry */
 enum { BG32,
@@ -1598,18 +1623,110 @@ merge_alpha(rr *r)
                "outside INFO; the global alpha's rounding open (one step)");
 }
 
+/* The subpicture registers and the fields they keep (pp. 2-265 to 2-273): the buffer offsets and pitches have bits
+   [5:0] hardwired to 0. SUBPIC_PALETTE_DATA reads the entry SUBPIC_PALETTE_INDEX picks. */
+static const struct {
+    u16         reg;
+    u32         fields;
+    const char *name;
+} subpic_fields[] = {
+    { SUBPIC_CNTL,              0x00000733u, "SUBPIC_CNTL"              },
+    { SUBPIC_DEFCOLCON,         0xffffffffu, "SUBPIC_DEFCOLCON"         },
+    { SUBPIC_Y_X_START,         0x03ff03ffu, "SUBPIC_Y_X_START"         },
+    { SUBPIC_Y_X_END,           0x03ff03ffu, "SUBPIC_Y_X_END"           },
+    { SUBPIC_V_INC,             0x000ffff0u, "SUBPIC_V_INC"             },
+    { SUBPIC_H_INC,             0x000ffff0u, "SUBPIC_H_INC"             },
+    { SUBPIC_BUF0_OFFSET,       0xffffffc0u, "SUBPIC_BUF0_OFFSET"       },
+    { SUBPIC_BUF1_OFFSET,       0xffffffc0u, "SUBPIC_BUF1_OFFSET"       },
+    { SUBPIC_LC0_OFFSET,        0xffffffc0u, "SUBPIC_LC0_OFFSET"        },
+    { SUBPIC_LC1_OFFSET,        0xffffffc0u, "SUBPIC_LC1_OFFSET"        },
+    { SUBPIC_PITCH,             0x0fc00fc0u, "SUBPIC_PITCH"             },
+    { SUBPIC_BTN_HLI_COLCON,    0xffffffffu, "SUBPIC_BTN_HLI_COLCON"    },
+    { SUBPIC_BTN_HLI_Y_X_START, 0x03ff03ffu, "SUBPIC_BTN_HLI_Y_X_START" },
+    { SUBPIC_BTN_HLI_Y_X_END,   0x03ff03ffu, "SUBPIC_BTN_HLI_Y_X_END"   },
+    { SUBPIC_PALETTE_INDEX,     0x0000000fu, "SUBPIC_PALETTE_INDEX"     },
+    { SUBPIC_H_ACCUM_INIT,      0x07fffff0u, "SUBPIC_H_ACCUM_INIT"      },
+    { SUBPIC_V_ACCUM_INIT,      0x07fffff0u, "SUBPIC_V_ACCUM_INIT"      },
+};
+#define N_SUBPIC_FIELDS (sizeof subpic_fields / sizeof subpic_fields[0])
+
+/* The CRCs of two frames match. */
+static int
+crc_same(const u32 *a, const u32 *b)
+{
+    return a[0] == b[0] && a[1] == b[1] && a[2] == b[2];
+}
+
 static void
 subpic(rr *r)
 {
-    if (!rr_case(r, "rreg-ov0-subpic", "M6 RRG p. 2-248: OV0_TEST SUBPIC_ONLY forces pure subpicture data"))
+    if (!rr_case(r, "rreg-ov0-subpic",
+                 "M6 RRG pp. 2-265 to 2-273: SUBPIC_* resets 0 and their fields, the palette behind "
+                 "SUBPIC_PALETTE_INDEX/_DATA, SUBPIC_ON, the colour and contrast fields; p. 2-248: OV0_TEST "
+                 "SUBPIC_ONLY forces pure subpicture data"))
         return;
+    for (u32 i = 0; i < N_SUBPIC_FIELDS; i++) {
+        char what[64];
+        rr_sprintf(what, sizeof what, "%s reset", subpic_fields[i].name);
+        rr_check(r, what, 0, rd(r, subpic_fields[i].reg));
+        rr_sprintf(what, sizeof what, "%s all ones: its fields", subpic_fields[i].name);
+        rr_check(r, what, subpic_fields[i].fields, rw(r, subpic_fields[i].reg, ~0u));
+    }
+    wr(r, SUBPIC_PALETTE_INDEX, 3);
+    wr(r, SUBPIC_PALETTE_DATA, 0xffd08040u);
+    wr(r, SUBPIC_PALETTE_INDEX, 4);
+    wr(r, SUBPIC_PALETTE_DATA, 0x00123456u);
+    wr(r, SUBPIC_PALETTE_INDEX, 3);
+    rr_check(r, "SUBPIC_PALETTE_DATA entry 3: SP_DATA [23:0]", 0x00d08040u, rd(r, SUBPIC_PALETTE_DATA));
+    wr(r, SUBPIC_PALETTE_INDEX, 4);
+    rr_check(r, "SUBPIC_PALETTE_DATA entry 4", 0x00123456u, rd(r, SUBPIC_PALETTE_DATA));
+    for (u32 i = 0; i < N_SUBPIC_FIELDS; i++)
+        wr(r, subpic_fields[i].reg, 0);
+
+    /* The blend, by DAC CRC: the standard overlay with a subpicture of one pixel class over the whole window, at
+       contrast 0 and 15. Where the pixels lie and how they scale does not matter here; the M6 guide gives no
+       meaning to the contrast, and the DVD convention's (0 none of the subpicture, 15 all of it) is the one checked. */
     begin(r);
     ovl c;
     cfg_std(r, &c);
+    ov_show(r, &c);
+    for (u32 y = 0; y < 120; y++)
+        for (u32 x = 0; x < SUBPIC_PITCH_B; x += 4)
+            vwr32(r, SLOT(S_SUBPIC) + y * SUBPIC_PITCH_B + x, 0xaaaaaaaau); /* class 2 (EMPH_PIX1) */
+    wr(r, SUBPIC_PALETTE_INDEX, 5);
+    wr(r, SUBPIC_PALETTE_DATA, 0x00ff00ffu); /* Y FFh, Cr 0, Cb FFh */
+    wr(r, SUBPIC_Y_X_START, 0);
+    wr(r, SUBPIC_Y_X_END, YX(119, 159));
+    wr(r, SUBPIC_V_INC, 0x10000);
+    wr(r, SUBPIC_H_INC, 0x10000);
+    wr(r, SUBPIC_BUF0_OFFSET, mc_off(r, SLOT(S_SUBPIC)));
+    wr(r, SUBPIC_PITCH, SUBPIC_PITCH_B);
+    u32 off[3], k0[3], k15[3];
+    crc_frame(r, off);
+    wr(r, SUBPIC_DEFCOLCON, 5u << 24);
+    wr(r, SUBPIC_CNTL, SUBPIC_ON);
+    wait_frames(r, 2, 200); /* in force from a vertical blank (p. 2-228) */
+    crc_frame(r, k0);
+    wr(r, SUBPIC_DEFCOLCON, 5u << 24 | 15u << 8);
+    wait_frames(r, 2, 200);
+    crc_frame(r, k15);
+    rr_note(r, "CRC 2CCh/D18h/D1Ch: no subpicture %x/%x/%x, contrast 0 %x/%x/%x, contrast 15 %x/%x/%x", off[0], off[1],
+            off[2], k0[0], k0[1], k0[2], k15[0], k15[1], k15[2]);
+    rr_check(r, "SUBPIC_ON, class 2 at contrast 0: the screen as without it", 1, crc_same(off, k0));
+    rr_check(r, "class 2 at contrast 15: the screen changes", 0, crc_same(off, k15));
+    for (u32 i = 0; i < N_SUBPIC_FIELDS; i++)
+        wr(r, subpic_fields[i].reg, 0);
+    for (u32 e = 3; e <= 5; e++) {
+        wr(r, SUBPIC_PALETTE_INDEX, e);
+        wr(r, SUBPIC_PALETTE_DATA, 0);
+    }
+    wr(r, SUBPIC_PALETTE_INDEX, 0);
+
     c.v[O_TEST] = TEST_SUBPIC_ONLY;
     ov_show(r, &c);
     ov_shot(r, "subpic", &c);
-    rr_note(r, "subpic decided as 'the video is not shown' (no subpicture is set up)");
+    rr_note(r, "subpic decided as 'the video is not shown' (no subpicture is set up); the blend itself is not "
+               "decided from a shot");
 }
 
 static void

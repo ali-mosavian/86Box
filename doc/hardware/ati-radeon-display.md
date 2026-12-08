@@ -859,6 +859,7 @@ OV0_DOUBLE_BUFFER_REGS list). Pages are M6 RRG.
 | 4ECh, 4F0h | OV0_GRPH_KEY_CLR_LOW, HIGH | 0 | | 2-247 |
 | 4F4h | OV0_KEY_CNTL | 0 | | 2-248 |
 | 4F8h | OV0_TEST | 0 | | 2-248 |
+| 540h-588h | SUBPIC_*, see [Subpicture](#subpicture) | 0 | | 2-265 to 2-273 |
 | D20h-D34h | OV0_LIN_TRANS_A..F | see [Colour](#colour-transform) | | 2-249, 2-250 |
 | D40h-D54h | OV0_GAMMA_0_F .. OV0_GAMMA_3C0_3FF | see [Gamma](#gamma) | | 2-250 to 2-252 |
 | D60h | DISP_MERGE_CNTL | FFFF0000h | | 2-143 |
@@ -1217,12 +1218,43 @@ In key mode the guide weights graphics by GRPH_ALPHA where the key is false and 
 true. Catalyst 7189 writes DISP_MERGE_CNTL FF000000h (graphics alpha 0), which by the guide would black out the
 graphics outside the keyed area; the model treats key mode as a plain key switch.
 
+### Subpicture
+
+The DVD subpicture unit beside the overlay decodes a 2 bpp image and blends it into the overlay's Y, Cb and Cr ahead
+of the transform (model: vid_ati_subpic.c, shared with the [Rage 128](ati-rage128.md)). All RW, reset 0; 548h is not
+one of them. Pages are M6 RRG.
+
+| MMIO | Register | Fields | Page |
+| --- | --- | --- | --- |
+| 540h | SUBPIC_CNTL | 0 SUBPIC_ON, 1 BTN_HLI_ON, 4 SP_HORZ_MODE, 5 SP_VERT_MODE (0 blend, 1 replicate), 8 SP_ODD_FIELD, 9 SP_BUF_SELECT, 10 SP_NO_R_EDGE_BLEND | 2-265 |
+| 544h | SUBPIC_DEFCOLCON | Class n's contrast [4n+3:4n] and palette entry [4n+19:4n+16]; classes background, pattern, emphasis 1 and 2 | 2-265 |
+| 54Ch, 550h | SUBPIC_Y_X_START, _END | X [9:0], Y [25:16] | 2-266 |
+| 554h, 558h | SUBPIC_V_INC, SUBPIC_H_INC | Integer [19:16], fraction [15:4] | 2-266 |
+| 55Ch, 560h | SUBPIC_BUF0_OFFSET, BUF1 | [31:6] | 2-266, 2-267 |
+| 564h, 568h | SUBPIC_LC0_OFFSET, LC1 | [31:6] | 2-267 |
+| 56Ch | SUBPIC_PITCH | SUBPIC_BUF_PITCH [11:6], SUBPIC_LC_PITCH [27:22] | 2-267 |
+| 570h | SUBPIC_BTN_HLI_COLCON | As SUBPIC_DEFCOLCON | 2-268 |
+| 574h, 578h | SUBPIC_BTN_HLI_Y_X_START, _END | X [9:0], Y [25:16] | 2-268 |
+| 57Ch, 580h | SUBPIC_PALETTE_INDEX, _DATA | Index [3:0]; the entry, Cb [7:0], Cr [15:8], Y [23:16] | 2-268, 2-269 |
+| 584h, 588h | SUBPIC_H_ACCUM_INIT, _V_ACCUM_INIT | Integer [26:16], fraction [15:4] | 2-273 |
+
+Model: the registers and the palette go into force at a vertical blank with OV0_LOCK clear (p. 2-228). With
+SUBPIC_ON, window pixel (i, j) shows subpicture pixel ((H_ACCUM_INIT + i H_INC) >> 16, (V_ACCUM_INIT + j V_INC) >>
+16), the nearest, inside the Y_X_START to _END area. Its row counts from the area's top in the buffer SP_BUF_SELECT
+picks, from OV0_BASE_ADDR as the scaler's buffers; pixels are least significant pair first. Class n at contrast k
+gives (video (15 − k) + entry k) / 15; inside the highlight rectangle with BTN_HLI_ON, SUBPIC_BTN_HLI_COLCON stands
+in. OV0_SUBPIC_ONLY ("pure subpicture data", p. 2-248) shows every class at contrast 15 and the video as Y 0, Cb and
+Cr 80h. The pixel order and row origin are the Rage 128 driver's; the base, the contrast scale and SUBPIC_ONLY's
+reading have no source. Not modelled: the blend scaling modes, the line change, SP_ODD_FIELD, the right-edge blend,
+a subpicture on an RGB source. No driver is known to use the block: the DDX and Linux write SUBPIC_CNTL 0 at a mode
+set, and ATI's XP multimedia player writes only 0 to it.
+
 ### OV0_TEST and the other registers
 
 | Register | Bits | Meaning | Model |
 | --- | --- | --- | --- |
 | OV0_TEST | 1 MIN_OFFSET_EN | | Stored |
-| | 3 SUBPIC_ONLY | Show only the subpicture | Logged |
+| | 3 SUBPIC_ONLY | Show only the subpicture | YUV sources, see [Subpicture](#subpicture); logged for RGB |
 | | 5 SWAP_UV | Swap Cb and Cr | YUV sources; logged for RGB |
 | | 6 NOROUNDUP | | Stored |
 | | [13:12] ADAPTIVE_DEINT_ADJ | | Stored |
@@ -1231,8 +1263,8 @@ graphics outside the keyed area; the model treats key mode as a plain key switch
 | OV0_SLICE_CNTL | | | Stored |
 
 Not modelled, each logged once under BOX_VIDEO_TRACE: the video key, the alpha merge modes, SIGNED_UV, a
-LIN_TRANS_BYPASS that does not match the source, SWAP_UV with an RGB source, SUBPIC_ONLY, CRTC_SEL 1 and OV1,
-OV0_BASE_ADDR outside video memory, and unknown formats.
+LIN_TRANS_BYPASS that does not match the source, SWAP_UV, SUBPIC_ONLY or the subpicture with an RGB source,
+CRTC_SEL 1 and OV1, OV0_BASE_ADDR outside video memory, and unknown formats.
 
 ### Worked example: DDX register values
 
@@ -1385,6 +1417,8 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `overlay_packed_chroma_tests` | Packed YUV chroma on P23_H_STEP_BY, P23_H_INC, P23_H_ACCUM_INIT and P2_X_END |
 | `overlay_predownscale_tests` | P1_PREDWNSC and P23_PREDWNSC halving the source |
 | `overlay_swap_uv_tests` | OV0_TEST.SWAP_UV swapping Cb and Cr ahead of the transform |
+| `overlay_subpic_regs_tests` | The subpicture registers' resets and fields, the palette behind its index |
+| `overlay_subpic_tests` | The subpicture over the overlay: taken at an unlocked vertical blank, palette order, BTN_HLI_ON, SP_BUF_SELECT, OV0_SUBPIC_ONLY |
 | `irq_tests` | GEN_INT_CNTL and GEN_INT_STATUS as Linux drives them |
 | `trace_tests` | BOX_VIDEO_TRACE lines for MMIO, PLL and VGA accesses, and unclaimed registers |
 
@@ -1413,6 +1447,7 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
 | Merge | DISP_MERGE_CNTL key mode with GRPH_ALPHA 0 | Catalyst writes it; the guide would black out graphics |
 | Graphics key at 8 bpp | Index or palette colour | The model and DDX use the index |
 | Video key | YCbCr range test | Not modelled |
+| Subpicture | Pixel order, row origin and base; the contrast scale; what OV0_SUBPIC_ONLY shows outside the subpicture | Guide gives the fields only |
 | GEN_INT_STATUS | Reset values of the display bits (an idle RV100 reads 00080C07h) | One hardware dump |
 | Held CRTC | Whether a PPLL atomic update and an offset write wait for the CRTC to run again | Guide gives the counter values only |
 
@@ -1480,6 +1515,6 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
   xf86-video-ati 6.13.1 on the Radeon 7000.
 - The 86Box model: `src/video/ati/vid_ati_radeon_display.c`, `vid_ati_radeon_ov0.c`, `vid_ati_radeon_clock.c`,
   `vid_ati_radeon_gpio.c`, `vid_ati_radeon_i2c.c`, `vid_ati_radeon_irq.c`, and the shared `vid_ati_ov0.c`,
-  `vid_ati_crtc.c`, `vid_ati_cursor.c`, `vid_ati_palette.c`, `vid_ati_vga.c`, `vid_ati_clock.c`,
-  `vid_ati_i2c_master.c`. The shared OV0 scaler, CRTC timing, cursor, palette and I2C master blocks are ported from
-  skiretic's Rage 128 code.
+  `vid_ati_subpic.c`, `vid_ati_crtc.c`, `vid_ati_cursor.c`, `vid_ati_palette.c`, `vid_ati_vga.c`, `vid_ati_clock.c`,
+  `vid_ati_i2c_master.c`. The shared OV0 scaler, subpicture, CRTC timing, cursor, palette and I2C master blocks are
+  ported from skiretic's Rage 128 code.

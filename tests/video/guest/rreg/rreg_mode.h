@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* rreg's display set-up, shared by the display block (rreg_disp.c) and the overlay block (rreg_ovl.c): the CRTC1,
-   DAC, palette and pixel clock register names, the waits on the raster, an extended mode set the way Linux and the
-   DDX set CRTC1 (radeon_legacy_crtc.c radeon_set_crtc_timing and radeon_set_pll, xf86-video-ati legacy_crtc.c), and
-   the display state a block saves before it sets modes and puts back at its end, which brings the console's VGA text
-   mode back. Each block that includes this keeps its own copy of the state below. Sources as rreg_disp.c gives them:
-   the M6 Register Reference Guide (RRG-216M6-00-01OEM, by page), Linux drivers/gpu/drm/radeon and
-   doc/hardware/ati-radeon-display.md. */
+   DAC, palette and pixel clock register names, the waits on the raster, a frame's DAC CRC, an extended mode set the
+   way Linux and the DDX set CRTC1 (radeon_legacy_crtc.c radeon_set_crtc_timing and radeon_set_pll, xf86-video-ati
+   legacy_crtc.c), and the display state a block saves before it sets modes and puts back at its end, which brings
+   the console's VGA text mode back. Each block that includes this keeps its own copy of the state below. Sources as
+   rreg_disp.c gives them: the M6 Register Reference Guide (RRG-216M6-00-01OEM, by page), Linux
+   drivers/gpu/drm/radeon and doc/hardware/ati-radeon-display.md. */
 #ifndef RREG_MODE_H
 #define RREG_MODE_H
 #include "rreg.h"
@@ -52,10 +52,13 @@
 #define ICON_HORZ_VERT_OFF    0x02b8
 #define ICON_CLR0             0x02bc
 #define ICON_CLR1             0x02c0
+#define DAC_CRC_SIG           0x02cc /* Linux radeon_reg.h, NetBSD radeonfbreg.h */
 #define GRPH_BUFFER_CNTL      0x02f0
 #define SURF0_LOWER_BOUND     0x0b04
 #define SURF0_UPPER_BOUND     0x0b08
 #define SURF0_INFO            0x0b0c
+#define DAC_CRC_SIG1          0x0d18
+#define DAC_CRC_SIG2          0x0d1c
 
 /* PLL registers through CLOCK_CNTL_INDEX (M6 RRG pp. 2-34 to 2-45) */
 #define PPLL_CNTL     0x02
@@ -168,6 +171,21 @@ wait_frames(rr *r, u32 n, u32 ms)
             return 0;
     }
     return 1;
+}
+
+/* One CRC of the next frame (one shot): sig[0] DAC_CRC_SIG (2CCh, Linux), sig[1], sig[2] DAC_CRC_SIG1, _SIG2 (D18h,
+   D1Ch, the M6 guide); which the R100 has is open. */
+static inline void
+crc_frame(rr *r, u32 *sig)
+{
+    u32 d = rd(r, DAC_CNTL) & ~(DAC_CRC_EN | DAC_CRC_CONT_EN);
+    wr(r, DAC_CNTL, d);
+    wr(r, DAC_CNTL, d | DAC_CRC_EN);
+    wait_frames(r, 3, 200);
+    sig[0] = rd(r, DAC_CRC_SIG);
+    sig[1] = rd(r, DAC_CRC_SIG1);
+    sig[2] = rd(r, DAC_CRC_SIG2);
+    wr(r, DAC_CNTL, d);
 }
 
 /* Three frames so the screen shows what is set, then the screenshot. */

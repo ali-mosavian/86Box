@@ -28,8 +28,8 @@ against CPU references. Build with `sh build.sh OUTDIR`, which needs `gcc -m32`.
 | `rreg_tcl.c` | `rreg-t-*`: the R100 TCL: its ports and memories, transform, lighting, fog, texgen, clipping and culling, the RV100's lack of one |
 | `rreg_mpeg.c` | `rreg-m-*`: the MPEG-2 engine as ATI's DirectX VA driver drives it: packet 31h, its records and launches, the IDCT, the row orders and scans, motion compensation, the slots, pitches and base, the trailer, the authentication port and scrambled runs |
 | `rreg_disp.c` | `rreg-disp-*`, `rreg-pm-dpms`: CRTC1, the DAC and palette, the PPLL, DDC, the cursor, display triggers and DPMS; it saves the VGA console and puts it back |
-| `rreg_mode.h` | The display set-up the display and overlay blocks share: CRTC1, DAC and PLL names, raster waits, the mode set and the saved console state |
-| `rreg_ovl.c` | `rreg-ov0-*`, `rreg-ov1-regs`: the OV0 overlay (latch, flips, window, buffers, formats, scaling, taps, colour transform, gamma, keys and merge), OV0_CRTC_SEL and OV1; shots decided by the ATI test library's `rregshots/ovl.py` |
+| `rreg_mode.h` | The display set-up the display and overlay blocks share: CRTC1, DAC and PLL names, raster waits, the DAC CRC of a frame, the mode set and the saved console state |
+| `rreg_ovl.c` | `rreg-ov0-*`, `rreg-ov1-regs`: the OV0 overlay (latch, flips, window, buffers, formats, scaling, taps, colour transform, gamma, keys and merge), the DVD subpicture, OV0_CRTC_SEL and OV1; shots decided by the ATI test library's `rregshots/ovl.py` |
 | `job.sh` | The body of a job CD for the ATI Linux images |
 
 ## Running

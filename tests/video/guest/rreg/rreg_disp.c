@@ -25,10 +25,7 @@
 #define I2C_CNTL_0         0x0090
 #define I2C_DATA           0x0098
 #define PALETTE_30_DATA    0x00b8
-#define DAC_CRC_SIG        0x02cc /* Linux radeon_reg.h, NetBSD radeonfbreg.h */
 #define DAC_MACRO_CNTL     0x0d04
-#define DAC_CRC_SIG1       0x0d18
-#define DAC_CRC_SIG2       0x0d1c
 
 #define CUR_LOCK           0x80000000
 
@@ -1623,21 +1620,6 @@ force_data(rr *r)
     shot(r, "force-red");
     wr(r, DAC_EXT_CNTL, 0);
     rr_note(r, "force-grey: R = G = B = 200h (80h) everywhere; force-red: R 3FFh, G = B = 0");
-}
-
-/* One CRC of the next frame (one shot): sig[0] DAC_CRC_SIG (2CCh, Linux), sig[1], sig[2] DAC_CRC_SIG1, _SIG2 (D18h,
-   D1Ch, the M6 guide); which the R100 has is open. */
-static void
-crc_frame(rr *r, u32 *sig)
-{
-    u32 d = rd(r, DAC_CNTL) & ~(DAC_CRC_EN | DAC_CRC_CONT_EN);
-    wr(r, DAC_CNTL, d);
-    wr(r, DAC_CNTL, d | DAC_CRC_EN);
-    wait_frames(r, 3, 200);
-    sig[0] = rd(r, DAC_CRC_SIG);
-    sig[1] = rd(r, DAC_CRC_SIG1);
-    sig[2] = rd(r, DAC_CRC_SIG2);
-    wr(r, DAC_CNTL, d);
 }
 
 static void
