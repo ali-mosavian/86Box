@@ -573,6 +573,23 @@ ov0_kernels(const ati_ov0_t *ov0, uint32_t scale, int four_y, int four_c, gfx3d_
         ov0_blend(v_near, k->taps[1][1]);
 }
 
+/* The log2 spacing of a plane's horizontal taps from OV0_STEP_BY, the
+   plane's fields at shift (0 for P1, 8 for P23): a code n of 1 or more
+   decimates the source by 2^(n - 1) ahead of the H_INC scaler, and 0
+   steps as 1 does (Multimedia supplement: OV0_STEP_BY). The Radeon's
+   OV0_P1_PREDWNSC_RATIO (bit 4) and OV0_P23_PREDWNSC_RATIO (bit 12)
+   pre-downscale the source 2:1 ahead of that (M6 RRG: OV0_STEP_BY, p.
+   2-240). Whether the halving drops or averages pixels is not
+   documented; a drop is modeled. */
+static int
+ov0_spacing(const ati_ov0_t *ov0, uint32_t step_reg, unsigned int shift)
+{
+    const int code = (int) ((step_reg >> shift) & 7);
+    const int pre  = ov0->chip->predownscale && (step_reg & (0x10u << shift));
+
+    return ((code > 1) ? code - 1 : 0) + pre;
+}
+
 ati_ov0_shown_t
 ati_ov0_describe(const ati_ov0_t *ov0, const ati_ov0_scan_t *scan, gfx3d_overlay_t *o, gfx3d_overlay_kernels_t *k)
 {
@@ -613,23 +630,23 @@ ati_ov0_describe(const ati_ov0_t *ov0, const ati_ov0_scan_t *scan, gfx3d_overlay
        within the field and each field starts the accumulator over. Under
        CRTC_DBL_SCAN_EN displine already counts physical lines.
 
-       Horizontal steps. OV0_H_INC holds OV0_P1_H_INC [13:0] for luma and
-       OV0_P23_H_INC [29:16] for chroma, each a 2.12 number. OV0_STEP_BY
-       holds OV0_P1_H_STEP_BY [2:0] and OV0_P23_H_STEP_BY [10:8]; a code
-       n of 1 or more decimates the source by 2^(n - 1) ahead of the H_INC
-       scaler, and 0 steps as 1 does (Multimedia supplement: OV0_H_INC,
-       OV0_STEP_BY). So the .20 step per output is H_INC << 8 in the
-       pixels the decimation leaves, every 2^dsh source pixel, the filter
-       taps 2^dsh source pixels apart. The scaler makes one output pixel
-       per ECP clock, and ECP_DIV sets how many screen pixels each one is
-       repeated across (RRG: VCLK_ECP_CNTL, p. 3-95 / PDF 113), so the DDX
+       Horizontal steps. OV0_H_INC holds OV0_P1_H_INC [13:0] for luma
+       and OV0_P23_H_INC [29:16] for chroma, each a 2.12 number.
+       OV0_STEP_BY holds OV0_P1_H_STEP_BY [2:0] and OV0_P23_H_STEP_BY
+       [10:8], which with the Radeon's pre-downscale set how far apart
+       the source pixels the scaler takes lie (see ov0_spacing). So the
+       .20 step per output is H_INC << 8 in the pixels the decimation
+       leaves, every 2^dsh source pixel, the filter taps 2^dsh source
+       pixels apart. The scaler makes one output pixel per ECP clock,
+       and ECP_DIV sets how many screen pixels each one is repeated
+       across (RRG: VCLK_ECP_CNTL, p. 3-95 / PDF 113), so the DDX
        multiplies H_INC by 2^ECP_DIV (R128DisplayVideo422,
        RADEONDisplayVideo); each output is held for 2^ECP_DIV screen
-       pixels (hold_log2 below), the ECP clocks counted from the window's
-       first pixel, which is modeled. At 1:1 with ECP_DIV 0 the drivers
-       write H_INC 0x1000, which gives 0x100000, 1.0. Bits of either
-       register outside the documented fields are reserved and take no
-       part. */
+       pixels (hold_log2 below), the ECP clocks counted from the
+       window's first pixel, which is modeled. At 1:1 with ECP_DIV 0 the
+       drivers write H_INC 0x1000, which gives 0x100000, 1.0. Bits of
+       either register outside the documented fields are reserved and
+       take no part. */
     const uint32_t h_inc_reg = OV0_ACT(ov0, ATI_OV0_H_INC);
     const uint32_t step_reg  = OV0_ACT(ov0, ATI_OV0_STEP_BY);
     const uint32_t v_inc     = OV0_ACT(ov0, ATI_OV0_V_INC); /* .20 */
@@ -637,8 +654,8 @@ ati_ov0_describe(const ati_ov0_t *ov0, const ati_ov0_scan_t *scan, gfx3d_overlay
     const uint32_t h_step_c  = ((h_inc_reg >> 16) & 0x3fff) << 8;
     const int      four_y    = (step_reg & 7) == 0;
     const int      four_c    = ((step_reg >> 8) & 7) == 0;
-    const int      dsh_y     = ((step_reg & 7) > 1) ? (int) (step_reg & 7) - 1 : 0;
-    const int      dsh_c     = (((step_reg >> 8) & 7) > 1) ? (int) ((step_reg >> 8) & 7) - 1 : 0;
+    const int      dsh_y     = ov0_spacing(ov0, step_reg, 0);
+    const int      dsh_c     = ov0_spacing(ov0, step_reg, 8);
 
     /* Horizontal DDA starts. The drivers load OV0_P1_H_ACCUM_INIT and
        OV0_P23_H_ACCUM_INIT with 2.5 plus half a source step, plus the

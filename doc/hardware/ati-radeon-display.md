@@ -987,7 +987,8 @@ the vertical taps at the first and last active line and the horizontal taps at t
 
 STEP_BY codes (M6 RRG p. 2-240): 0 steps by 1 with the four-tap vertical filter; 1 steps by 1; 2 by 2; 3 by 4;
 4 by 8; 5 by 16. The four-tap mode is not allowed for RGB15/16. The model decimates by 2^(n − 1) for n ≥ 1 ahead of
-the H_INC scaler.
+the H_INC scaler. PREDWNSC pre-downscales that plane 2:1 ahead of the decimation (p. 2-240); the guide does not say
+whether it drops or averages, and the model drops, doubling the tap spacing.
 
 Overlay clock: the scaler makes one output per ECP clock and ECP_DIV (VCLK_ECP_CNTL [9:8]) repeats each output over
 2^ECP_DIV screen pixels. The guide asks for ECP_DIV 1 above a 175 MHz pixel clock; the DDX uses 0 below 175 MHz,
@@ -1357,6 +1358,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `overlay_coef_fields_tests` | OV0_FOUR_TAP_COEF_0 to _4's tap fields |
 | `overlay_bandwidth_tests` | OV0_SCALE_CNTL's read-only BANDWIDTH |
 | `overlay_packed_chroma_tests` | Packed YUV chroma on P23_H_STEP_BY, P23_H_INC, P23_H_ACCUM_INIT and P2_X_END |
+| `overlay_predownscale_tests` | P1_PREDWNSC and P23_PREDWNSC halving the source |
 | `irq_tests` | GEN_INT_CNTL and GEN_INT_STATUS as Linux drives them |
 | `trace_tests` | BOX_VIDEO_TRACE lines for MMIO, PLL and VGA accesses, and unclaimed registers |
 
@@ -1424,6 +1426,7 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
 - The I2C master has no device on its bus and raises no interrupt.
 - OV0: hard-coded taps are the DDX's 1:1 set; phases 5 to 7 mirror phases 3 to 1; two-tap blend 32 − 4f and 4f;
   accumulators read as acc − 3.0 (four-tap) or acc − 2.0 (two-tap); fetch-group origin; packed chroma on P23;
+  PREDWNSC as a 2:1 drop;
   window x = X_START + DISP_PIPE_DELAY − 8; RGB15/16 widened by repeat; gamma curve 1023 (x / 1023)^(1/γ) with GAMMA_3C0_3FF based at 380h; key mode as a plain key
   switch; the 8 bpp graphics key on the index; buffers outside video memory not shown; no blank lines round the
   active lines; filter sums in 32nds rounded to nearest and clamped to a byte.

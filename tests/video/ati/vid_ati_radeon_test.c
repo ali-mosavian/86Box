@@ -2461,6 +2461,26 @@ overlay_packed_chroma_tests(void)
     ati_radeon7200_agp_device.close(dev);
 }
 
+/* OV0_P1_PREDWNSC_RATIO and OV0_P23_PREDWNSC_RATIO halve the source ahead
+   of the step (M6 RRG p. 2-240), the H_INC counting in what is left: at
+   1.0 output i takes luma 2i and chroma pair 2i. */
+static void
+overlay_predownscale_tests(void)
+{
+    bitmap_t       *bm;
+    const uint32_t *line;
+
+    overlay_ramp_open();
+    bm = target_alloc();
+    wr(0x0484, 0x1111);
+    wr(0x0480, 0x10001000);
+    dev->svga.vblank_start(&dev->svga);
+    line = overlay_line(10);
+    CHECK((line[10] & 0xffff) == 0x1414);
+    target_free(bm);
+    ati_radeon7200_agp_device.close(dev);
+}
+
 /* The memory controller as the video BIOS's memory init waits for it,
    powered up and idle, and CONFIG_MEMSIZE as POST leaves it: 0 until the
    BIOS writes the size's high word. */
@@ -7593,6 +7613,7 @@ main(void)
     overlay_coef_fields_tests();
     overlay_bandwidth_tests();
     overlay_packed_chroma_tests();
+    overlay_predownscale_tests();
     irq_tests();
     address_space_tests();
     master_abort_tests();

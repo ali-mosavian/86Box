@@ -185,6 +185,7 @@ static const ati_ov0_chip_t radeon_ov0_chip = {
     .flip_readback  = 0x00000010,
     .submit_history = 1,
     .packed_p23     = 1,
+    .predownscale   = 1,
     .update         = radeon_ov0_update,
     .flip_high      = NULL,
 };
