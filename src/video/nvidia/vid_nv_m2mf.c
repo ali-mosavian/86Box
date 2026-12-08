@@ -16,7 +16,8 @@ nv_m2mf_increments_valid(uint32_t format)
 
 /* BUFFER_NOTIFY starts a transfer (envytools' MthdM2mfTrigger): any value, bit 0 asking for the interrupt as well.
    Without a notifier, input or output DMA object bound it is a state error and copies nothing, as does a FORMAT the
-   methods took only as a data error. Increments other than 1 are not modelled and wait. A notifier record the DMA
+   methods took only as a data error. FORMAT's increments space the bytes of a line on each side (rnndb's INPUT_INC
+   and OUTPUT_INC), as XP's vppConvert packs YV12 planes into YUY2 with 0201h and 0401h. A notifier record the DMA
    object cannot take is not written, as NOTIFY's is not. */
 static int
 nv4_graph_m2mf_transfer(nv_t *d, unsigned subchannel, uint32_t data)
@@ -30,16 +31,15 @@ nv4_graph_m2mf_transfer(nv_t *d, unsigned subchannel, uint32_t data)
     }
     if (!nv_m2mf_increments_valid(m2mf->format))
         return 1;
-    if (m2mf->format != (NV4_M2MF_FORMAT_INPUT_INC_1 | NV4_M2MF_FORMAT_OUTPUT_INC_1))
-        return 0;
     const uint32_t instances = object[2];
     const nv_2d_copy_t copy = {
-        .input  = instances & 0xffff,
-        .output = instances >> 16,
-        .offset = { m2mf->offset[0], m2mf->offset[1] },
-        .pitch  = { (int16_t) m2mf->pitch[0], (int16_t) m2mf->pitch[1] },
-        .width  = m2mf->width,
-        .rows   = m2mf->rows & 0x7ff,
+        .input     = instances & 0xffff,
+        .output    = instances >> 16,
+        .offset    = { m2mf->offset[0], m2mf->offset[1] },
+        .pitch     = { (int16_t) m2mf->pitch[0], (int16_t) m2mf->pitch[1] },
+        .increment = { m2mf->format & 7, (m2mf->format >> 8) & 7 },
+        .width     = m2mf->width,
+        .rows      = m2mf->rows & 0x7ff,
     };
     const int copied = nv_2d_copy(d, &copy);
     if (!copied && !d->chip->graph_m2mf_fault_notify)

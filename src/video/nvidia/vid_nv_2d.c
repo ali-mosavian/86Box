@@ -1175,71 +1175,109 @@ nv_2d_texels(nv_t *d, const nv_2d_texels_t *texels, nv_2d_cursor_t *cursor, cons
 }
 
 /* Pieces of a byte copy, each `length` bytes from `source` to `destination`: a system memory address, or a PGRAPH
-   address in VRAM. Those of a group are staged `at` their offset in a buffer of system memory bytes. */
+   address in VRAM. Byte i of a piece moves from source + i x the input increment to destination + i x the output
+   increment. The bytes a piece reaches on each side are staged `at` their offset in a buffer of system memory bytes,
+   [0] the input's and [1] the output's. */
 #define NV_2D_COPY_PIECES 256
 #define NV_2D_COPY_BYTES  65536
 
 typedef struct {
-    uint32_t source, destination, length, at;
+    uint32_t source, destination, length, at[2];
 } nv_2d_copy_piece_t;
 
 struct nv_2d_copier_t {
     unsigned           from_target, to_target;
+    unsigned           increment[2];
     nv_2d_copy_piece_t pieces[NV_2D_COPY_PIECES];
-    unsigned           count, bytes;
-    uint8_t            buffer[NV_2D_COPY_BYTES];
+    unsigned           count, bytes[2];
+    uint8_t            buffer[2][NV_2D_COPY_BYTES];
 };
 
-/* Moves a group of pieces: system memory bytes through the bus, as one bus transfer each way, and VRAM bytes as one
-   gfx3d copy of bytes, a rectangle a piece, each reading what the ones before it wrote. */
+/* The bytes `length` bytes moved `increment` apart reach, from the first to the last. */
+static uint32_t
+nv_2d_copy_reach(uint32_t length, unsigned increment)
+{
+    return length ? (length - 1) * increment + 1 : 0;
+}
+
+/* How many bytes moved `increment` apart lie in the first `span` bytes. */
+static uint32_t
+nv_2d_copy_fit(uint32_t span, unsigned increment)
+{
+    return span ? (span - 1) / increment + 1 : 0;
+}
+
+/* Moves a group of pieces: system memory bytes through the bus, as one bus transfer each way, and the bytes as one
+   gfx3d copy of bytes, a rectangle a piece, each reading what the ones before it wrote. A piece of increments other
+   than 1 is a column of one byte a row, each side's rows its increment apart, and the system memory bytes between
+   those it writes are read first, so that they stay. */
 static void
 nv_2d_copy_pieces(nv_t *d, nv_2d_copier_t *group)
 {
     const nv_2d_copy_piece_t *pieces = group->pieces;
+    const unsigned *increment = group->increment;
     const int from_system = group->from_target != NV_DMA_TARGET_VRAM;
     const int to_system = group->to_target != NV_DMA_TARGET_VRAM;
+    const int across = increment[0] == 1 && increment[1] == 1;
     if (from_system) {
         for (unsigned i = 0; i < group->count; i++)
-            nv_dma_bus_read(d, pieces[i].source, group->buffer + pieces[i].at, pieces[i].length);
-        nv_bus_master(d, group->from_target, group->bytes);
+            nv_dma_bus_read(d, pieces[i].source, group->buffer[0] + pieces[i].at[0],
+                            nv_2d_copy_reach(pieces[i].length, increment[0]));
+        nv_bus_master(d, group->from_target, group->bytes[0]);
     }
-    if (!from_system || !to_system) {
-        const gfx3d_memory_t staged = { group->buffer, group->bytes };
-        gfx3d_blit_rect_t rects[NV_2D_COPY_PIECES];
-        gfx3d_blit_t op;
-        gfx3d_blit_reset(&op);
-        op.dst.format = GFX3D_FMT_Y8;
-        op.dst.buffer.memory = to_system ? &staged : NULL;
-        op.source.kind = GFX3D_BLIT_SRC_SURFACE;
-        op.source.surface.format = GFX3D_FMT_Y8;
-        op.source.surface.buffer.memory = from_system ? &staged : NULL;
-        for (unsigned i = 0; i < group->count; i++) {
-            const int x = to_system ? (int) pieces[i].at : (int) pieces[i].destination;
-            rects[i] = (gfx3d_blit_rect_t) { x, 0, x + (int) pieces[i].length, 1,
-                                             from_system ? (int) pieces[i].at : (int) pieces[i].source, 0 };
-        }
-        op.rects = rects;
-        op.rect_count = group->count;
-        nv_gfx3d_blit(d, &op);
+    if (to_system && !across) {
+        for (unsigned i = 0; i < group->count; i++)
+            nv_dma_bus_read(d, pieces[i].destination, group->buffer[1] + pieces[i].at[1],
+                            nv_2d_copy_reach(pieces[i].length, increment[1]));
     }
+    const gfx3d_memory_t staged[2] = { { group->buffer[0], group->bytes[0] }, { group->buffer[1], group->bytes[1] } };
+    gfx3d_blit_rect_t rects[NV_2D_COPY_PIECES];
+    gfx3d_blit_t op;
+    gfx3d_blit_reset(&op);
+    op.dst.format = GFX3D_FMT_Y8;
+    op.dst.buffer.pitch = increment[1];
+    op.dst.buffer.memory = to_system ? &staged[1] : NULL;
+    op.source.kind = GFX3D_BLIT_SRC_SURFACE;
+    op.source.surface.format = GFX3D_FMT_Y8;
+    op.source.surface.buffer.pitch = increment[0];
+    op.source.surface.buffer.memory = from_system ? &staged[0] : NULL;
+    for (unsigned i = 0; i < group->count; i++) {
+        const int x = to_system ? (int) pieces[i].at[1] : (int) pieces[i].destination;
+        const int length = (int) pieces[i].length;
+        rects[i] = (gfx3d_blit_rect_t) { x, 0, x + (across ? length : 1), across ? 1 : length,
+                                         from_system ? (int) pieces[i].at[0] : (int) pieces[i].source, 0 };
+    }
+    op.rects = rects;
+    op.rect_count = group->count;
+    nv_gfx3d_blit(d, &op);
     if (to_system) {
         for (unsigned i = 0; i < group->count; i++)
-            nv_dma_bus_write(d, pieces[i].destination, group->buffer + pieces[i].at, pieces[i].length);
-        nv_bus_master(d, group->to_target, group->bytes);
+            nv_dma_bus_write(d, pieces[i].destination, group->buffer[1] + pieces[i].at[1],
+                             nv_2d_copy_reach(pieces[i].length, increment[1]));
+        nv_bus_master(d, group->to_target, group->bytes[1]);
     }
-    group->count = group->bytes = 0;
+    group->count = group->bytes[0] = group->bytes[1] = 0;
 }
 
 nv_2d_copier_t *
-nv_2d_copier_open(unsigned from_target, unsigned to_target)
+nv_2d_copier_open_strided(unsigned from_target, unsigned to_target, unsigned input_increment,
+                          unsigned output_increment)
 {
     nv_2d_copier_t *copier = malloc(sizeof(*copier));
     if (!copier)
         return NULL;
     copier->from_target = from_target;
     copier->to_target = to_target;
-    copier->count = copier->bytes = 0;
+    copier->increment[0] = input_increment;
+    copier->increment[1] = output_increment;
+    copier->count = copier->bytes[0] = copier->bytes[1] = 0;
     return copier;
+}
+
+nv_2d_copier_t *
+nv_2d_copier_open(unsigned from_target, unsigned to_target)
+{
+    return nv_2d_copier_open_strided(from_target, to_target, 1, 1);
 }
 
 /* Adds a piece to a group, moving the group first when it is full. System memory to system memory goes through the
@@ -1247,10 +1285,15 @@ nv_2d_copier_open(unsigned from_target, unsigned to_target)
 void
 nv_2d_copier_add(nv_t *d, nv_2d_copier_t *group, uint32_t source, uint32_t destination, uint32_t length)
 {
-    if (group->count == NV_2D_COPY_PIECES || group->bytes + length > NV_2D_COPY_BYTES)
+    const uint32_t reach[2] = { nv_2d_copy_reach(length, group->increment[0]),
+                                nv_2d_copy_reach(length, group->increment[1]) };
+    if (group->count == NV_2D_COPY_PIECES || group->bytes[0] + reach[0] > NV_2D_COPY_BYTES ||
+        group->bytes[1] + reach[1] > NV_2D_COPY_BYTES)
         nv_2d_copy_pieces(d, group);
-    group->pieces[group->count++] = (nv_2d_copy_piece_t) { source, destination, length, group->bytes };
-    group->bytes += length;
+    group->pieces[group->count++] = (nv_2d_copy_piece_t) { source, destination, length,
+                                                           { group->bytes[0], group->bytes[1] } };
+    group->bytes[0] += reach[0];
+    group->bytes[1] += reach[1];
     if (group->from_target != NV_DMA_TARGET_VRAM && group->to_target != NV_DMA_TARGET_VRAM)
         nv_2d_copy_pieces(d, group);
 }
@@ -1267,6 +1310,7 @@ int
 nv_2d_copy(nv_t *d, const nv_2d_copy_t *copy)
 {
     const unsigned rows = copy->rows;
+    const unsigned *increment = copy->increment;
     nv_dma_t input, output;
     if (!nv_dma_load(d, copy->input, &input) || !nv_dma_load(d, copy->output, &output))
         return 0;
@@ -1276,12 +1320,13 @@ nv_2d_copy(nv_t *d, const nv_2d_copy_t *copy)
             const int64_t first = copy->offset[side];
             const int64_t last = first + (int64_t) (rows - 1) * copy->pitch[side];
             const uint32_t limit = side ? output.limit : input.limit;
-            if (MIN(first, last) < 0 || (uint64_t) MAX(first, last) + copy->width - 1 > limit)
+            if (MIN(first, last) < 0 ||
+                (uint64_t) MAX(first, last) + nv_2d_copy_reach(copy->width, increment[side]) - 1 > limit)
                 return 0;
         }
     }
 
-    nv_2d_copier_t *group = nv_2d_copier_open(input.target, output.target);
+    nv_2d_copier_t *group = nv_2d_copier_open_strided(input.target, output.target, increment[0], increment[1]);
     if (!group)
         return 0;
     int copied = 1;
@@ -1290,9 +1335,10 @@ nv_2d_copy(nv_t *d, const nv_2d_copy_t *copy)
         const uint64_t dst_row = (uint64_t) ((int64_t) copy->offset[1] + (int64_t) row * copy->pitch[1]);
         for (unsigned done = 0; done < copy->width;) {
             uint32_t src, dst;
-            const unsigned src_span = nv_dma_span(d, &input, src_row + done, 0, &src);
-            const unsigned dst_span = nv_dma_span(d, &output, dst_row + done, 1, &dst);
-            unsigned length = MIN(MIN(src_span, dst_span), copy->width - done);
+            const unsigned src_span = nv_dma_span(d, &input, src_row + (uint64_t) done * increment[0], 0, &src);
+            const unsigned dst_span = nv_dma_span(d, &output, dst_row + (uint64_t) done * increment[1], 1, &dst);
+            unsigned length = MIN(MIN(nv_2d_copy_fit(src_span, increment[0]), nv_2d_copy_fit(dst_span, increment[1])),
+                                  copy->width - done);
             if (!length) {
                 copied = 0;
                 break;
@@ -1300,10 +1346,12 @@ nv_2d_copy(nv_t *d, const nv_2d_copy_t *copy)
             // A piece in VRAM stays inside a tile block, which keeps its PGRAPH addresses in a row.
             uint32_t tiled = src;
             if (!input.target)
-                length = nv_pfb_graph_span(d, &tiled, length);
+                length = nv_2d_copy_fit(nv_pfb_graph_span(d, &tiled, nv_2d_copy_reach(length, increment[0])),
+                                        increment[0]);
             tiled = dst;
             if (!output.target)
-                length = nv_pfb_graph_span(d, &tiled, length);
+                length = nv_2d_copy_fit(nv_pfb_graph_span(d, &tiled, nv_2d_copy_reach(length, increment[1])),
+                                        increment[1]);
             nv_2d_copier_add(d, group, src, dst, length);
             done += length;
         }

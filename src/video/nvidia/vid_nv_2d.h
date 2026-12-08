@@ -231,11 +231,14 @@ typedef struct {
 /* A copy of `rows` rows of `width` bytes from DMA object `input` to DMA
    object `output`, with the rows of each `pitch` apart from its `offset`,
    [0] for the input and [1] for the output. A negative pitch walks its rows
-   down through memory. */
+   down through memory. Byte i of a row moves from the input row's start +
+   i x increment[0] to the output row's + i x increment[1] (1, 2 or 4); the
+   bytes between stay. */
 typedef struct {
     uint16_t input, output;
     uint32_t offset[2];
     int32_t  pitch[2];
+    unsigned increment[2];
     uint32_t width, rows;
 } nv_2d_copy_t;
 
@@ -274,12 +277,15 @@ int      nv_2d_texels_inside(const struct nv_t *d, const nv_2d_texels_t *texels,
 void     nv_2d_cursor_advance(nv_2d_cursor_t *cursor, uint64_t count);
 int      nv_2d_copy(struct nv_t *d, const nv_2d_copy_t *copy);
 
-/* Byte copies in pieces, each from system memory or VRAM (a PGRAPH address) to either, VRAM bytes moved as gfx3d
-   copies in the order the pieces came, system memory bytes through the bus. Each side is a DMA target (VRAM, PCI or
-   AGP), which the bus time of its system memory bytes depends on. */
+/* Byte copies in pieces, each from system memory or VRAM (a PGRAPH address) to either, moved as gfx3d copies in the
+   order the pieces came, system memory bytes through the bus. Each side is a DMA target (VRAM, PCI or AGP), which the
+   bus time of its system memory bytes depends on. A piece of `length` bytes moves them one apart on each side, or as
+   nv_2d_copier_open_strided's increments say. */
 typedef struct nv_2d_copier_t nv_2d_copier_t;
 
 nv_2d_copier_t *nv_2d_copier_open(unsigned from_target, unsigned to_target);
+nv_2d_copier_t *nv_2d_copier_open_strided(unsigned from_target, unsigned to_target, unsigned input_increment,
+                                          unsigned output_increment);
 void            nv_2d_copier_add(struct nv_t *d, nv_2d_copier_t *copier, uint32_t source, uint32_t destination,
                                  uint32_t length);
 void            nv_2d_copier_close(struct nv_t *d, nv_2d_copier_t *copier);
@@ -377,8 +383,6 @@ void nv_2d_texels_bytes(const nv_2d_texels_t *texels, const nv_2d_cursor_t *curs
 #define NV4_M2MF_LINE_LENGTH_IN      0x31cu
 #define NV4_M2MF_LINE_COUNT          0x320u
 #define NV4_M2MF_FORMAT              0x324u
-#define NV4_M2MF_FORMAT_INPUT_INC_1  0x001u
-#define NV4_M2MF_FORMAT_OUTPUT_INC_1 0x100u
 #define NV4_M2MF_BUF_NOTIFY          0x328u
 
 /* Class 9Fh, the GeForce2's blit; its other methods are NV3_BLIT_*'s. */

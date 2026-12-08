@@ -1071,13 +1071,22 @@ DMA object with a limit of at least `1Fh` even when the driver never polls.
 | `0310h` | OFFSET_OUT | Byte offset | Start of the first destination line. |
 | `0314h` | PITCH_IN | Signed, 16 bits kept | Bytes from one source line to the next. |
 | `0318h` | PITCH_OUT | Signed, 16 bits kept | Bytes between destination lines. |
-| `031Ch` | LINE_LENGTH_IN | Below `400000h` | Bytes per line. |
+| `031Ch` | LINE_LENGTH_IN | Below `400000h` | Bytes moved per line. |
 | `0320h` | LINE_COUNT | Below `800h` | Lines. |
-| `0324h` | FORMAT | Input increment `[2:0]`, output increment `[10:8]`; each 1, 2 or 4; other bits 0 | `0101h` copies bytes. |
+| `0324h` | FORMAT | Input increment `[2:0]`, output increment `[10:8]`; each 1, 2 or 4; other bits 0 | Bytes between those moved; `0101h` copies bytes. |
 | `0328h` | BUFFER_NOTIFY | Any; bit 0 set also interrupts | Starts the transfer. |
 
-Line `n` copies `LINE_LENGTH_IN` bytes from `OFFSET_IN + n*PITCH_IN` to
-`OFFSET_OUT + n*PITCH_OUT`. NVIDIA's headers declare the pitches signed,
+Line `n` moves `LINE_LENGTH_IN` bytes: byte `i` from `OFFSET_IN +
+n*PITCH_IN + i*in` to `OFFSET_OUT + n*PITCH_OUT + i*out`, `in` and `out`
+FORMAT's increments (rnndb's INPUT_INC and OUTPUT_INC); the bytes between
+stay. XP 29.57's `vppConvert` (from `VppDoFlip`) packs YV12, YVU9 and the
+like into a YUY2 work surface with `0201h` (luma) and `0401h` (chroma),
+LINE_LENGTH_IN the plane's width in samples; `vppColourControl` (TNT, TNT2)
+takes the luma out with `0102h` and back with `0202h`, and `vppFSMirror`
+and `nvMoComp` send `0201h`; 3.68, 5.32 and 30.82 send the same. The model
+moves the bytes of a line as gfx3d byte copies, each side's bytes its
+increment apart, and reads the system memory bytes between those it writes
+first. NVIDIA's headers declare the pitches signed,
 and the pitch register keeps 16 bits of each: NVIDIA's Linux 71.86 reads
 OpenGL's back buffer bottom-up on the TNT with PITCH_IN `FFFFFB00h`
 (−1280). envytools makes a pitch past `7FFFh` a data error; the model
@@ -1587,8 +1596,7 @@ where no NV15 measurement exists.
   other than 0 and the data of `0130h` have no effect: envytools leaves them
   untested. NVIDIA's drivers send FLIP_SET data 0–3, `0130h` only on `96h`,
   and never `010Ch` or `0134h`.
-- `39h`: only FORMAT `0101h` is implemented; other valid increments wait.
-  BUFFER_NOTIFY without its notifier, input or output DMA object is a state
+- `39h`: BUFFER_NOTIFY without its notifier, input or output DMA object is a state
   error and copies nothing, as with a FORMAT taken only as a data error; a
   record the notifier object cannot take is not written. The whole transfer
   is checked against both DMA limits before any write, so a limit fault
@@ -1644,7 +1652,7 @@ where no NV15 measurement exists.
 | TFC | envytools' hardware test rejects POINT and SIZE values with bits 2:0 set; confirm the alignment rule. Linear-target behaviour. |
 | DVD | The blending arithmetic of `38h` and `88h`; the scaling's sample origin, filter and chroma; the A4V6YB6A4U6YA6 bit layout and which alpha belongs to which pixel; what overlay format 3 (TRANSPARENT) does. |
 | AY8 | How SIFM `89h` value 9 (code `15h`) turns its byte into alpha and color. |
-| M2MF | Increments 2 and 4, notifier and interrupt behaviour on a DMA protection fault, the `40100Ch` field layout. |
+| M2MF | Bus time of increments 2 and 4 (the model charges the bytes each side's run reaches), notifier and interrupt behaviour on a DMA protection fault, the `40100Ch` field layout. |
 | `9Fh` flips | `0130h` and `0134h` semantics (envytools leaves them untested). NVIDIA's drivers use `0130h` only on `96h` and never send `0134h`. |
 | Methods | `0108h` semantics, `0140h` on NV15, and which classes accept `62h` at SURFACE (`60h`, `77h`). NVIDIA's drivers send none of these. |
 | Surface validity | Which `400714h` bits NV15 requires before drawing, and the error it raises. |

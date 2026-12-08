@@ -4958,6 +4958,68 @@ test_2d_m2mf_negative_pitch(void)
     nv3_rig_destroy(r);
 }
 
+/* M2MF's FORMAT (rnndb's INPUT_INC and OUTPUT_INC): byte i of a line moves from OFFSET_IN + i x the input increment
+   to OFFSET_OUT + i x the output increment, LINE_LENGTH_IN bytes a line, and the bytes between stay. XP 29.57's
+   vppConvert packs YV12's planes into YUY2 with 0201h (luma) and 0401h (chroma); vppColourControl takes the luma out
+   with 0102h and back with 0202h. Each from and into VRAM and system memory. Before, any FORMAT but 0101h stayed in
+   CACHE1. */
+static void
+test_2d_m2mf_increments(void)
+{
+    static const uint32_t formats[] = { 0x0201, 0x0401, 0x0102, 0x0202, 0x0104 };
+    static const struct {
+        uint32_t    in, out;
+        const char *what;
+    } sides[] = {
+        { H_VRAM, H_VRAM, "VRAM to VRAM" },
+        { H_SYSTEM, H_VRAM, "system to VRAM" },
+        { H_VRAM, H_SYSTEM, "VRAM to system" },
+        { H_SYSTEM, H_SYSTEM, "system to system" },
+    };
+    const unsigned length = 6, lines = 3, pitch = 0x40;
+
+    for (unsigned f = 0; f < sizeof(formats) / sizeof(formats[0]); f++)
+        for (unsigned s = 0; s < sizeof(sides) / sizeof(sides[0]); s++) {
+            nv3_rig_t     *r       = nv4_2d_setup(4, 0x39, 0);
+            const unsigned in_inc  = formats[f] & 0xff;
+            const unsigned out_inc = formats[f] >> 8;
+            uint8_t       *in, *out;
+            unsigned       wrong = 0;
+
+            nv4_system_object(r);
+            in  = sides[s].in == H_SYSTEM ? nv3_rig_system(r) : nv3_rig_vram(r);
+            out = sides[s].out == H_SYSTEM ? nv3_rig_system(r) : nv3_rig_vram(r);
+            for (unsigned i = 0; i < lines * pitch; i++) {
+                in[0x1000 + i]  = (uint8_t) (i * 7 + 3);
+                out[0x2000 + i] = 0xee;
+            }
+            nv4_method(r, 1, 0x180, H_VRAM);
+            nv4_method(r, 1, 0x184, sides[s].in);
+            nv4_method(r, 1, 0x188, sides[s].out);
+            nv4_method(r, 1, 0x30c, 0x1000);
+            nv4_method(r, 1, 0x310, 0x2001);
+            nv4_method(r, 1, 0x314, pitch);
+            nv4_method(r, 1, 0x318, pitch);
+            nv4_method(r, 1, 0x31c, length);
+            nv4_method(r, 1, 0x320, lines);
+            nv4_method(r, 1, 0x324, formats[f]);
+            nv4_method(r, 1, 0x328, 0);
+            CHECK(rd(r, 0x3210) == rd(r, 0x3270), "FORMAT %04x, %s: CACHE1 PUT %03x GET %03x", formats[f],
+                  sides[s].what, rd(r, 0x3210), rd(r, 0x3270));
+            in  = sides[s].in == H_SYSTEM ? nv3_rig_system(r) : nv3_rig_vram(r);
+            out = sides[s].out == H_SYSTEM ? nv3_rig_system(r) : nv3_rig_vram(r);
+            for (unsigned line = 0; line < lines; line++)
+                for (unsigned i = 0; i < pitch - 1; i++) {
+                    const unsigned moved = !(i % out_inc) && i / out_inc < length;
+                    const uint8_t  want  = moved ? in[0x1000 + line * pitch + i / out_inc * in_inc] : 0xee;
+
+                    wrong += out[0x2001 + line * pitch + i] != want;
+                }
+            CHECK(!wrong, "FORMAT %04x, %s: %u bytes wrong", formats[f], sides[s].what, wrong);
+            nv3_rig_destroy(r);
+        }
+}
+
 #define H_NOTIFY_LINEAR 0x100bu
 
 /* nouveau's NV04 notifier is a linear DMA object over 32 bytes of VRAM whose one PTE, 00040002h, leaves the present
@@ -6144,7 +6206,8 @@ static const test_t twod_tests[] = {
     { "blend operations", test_2d_blend_operations },
     { "context notifier binds",    test_2d_context_notify_bind     },
     { "M2MF negative pitch",       test_2d_m2mf_negative_pitch     },
-    { "M2MF bus time",             test_2d_m2mf_bus_time           },
+    { "M2MF increments",           test_2d_m2mf_increments         },
+    { "M2MF bus time",            test_2d_m2mf_bus_time           },
     { "palette bus time",          test_2d_palette_bus_time        },
     { "notifier bus time",         test_2d_notifier_bus_time       },
     { "M2MF methods",              test_2d_m2mf_methods            },
