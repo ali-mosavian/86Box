@@ -238,44 +238,67 @@ nv10_xf_point_size(const nv10_celsius_raster_t *state, const nv10_celsius_vertex
     return 1.0f < size ? size : 1.0f;
 }
 
+/* LT's power curve on three words k: (x + k0) / (x k1 + k2), 0 if x + k0 < 0 or NaN. With k = (a, b, a + 1 - b), as
+   NVIDIA's Direct3D driver writes it from its power table (nvCelsiusSetSpecularParams, nvLightSetLight), it is 1 at
+   x = 1. */
+static float
+nv10_xf_power(float x, const uint32_t k[3])
+{
+    const float numerator = x + nv10_xf_float(k[0]);
+    if (!(numerator >= 0.0f))
+        return 0.0f;
+    return nv10_lt_mul(numerator, nv10_lt_rcp(x * nv10_xf_float(k[1]) + nv10_xf_float(k[2])));
+}
+
 /* The specular factor of light `light` in mode `mode` (envytools' LT model), k0-k5 the shininess words 06A0h-06B4h.
    A nonpositional light without LOCAL_VIEWER (0294h bit 16) takes x = N . H for its half vector H (light row 5i + 3,
-   0828h): s = (x + k0) / (x k1 + k2), 0 if x + k0 < 0. Otherwise H = V + L, V the unit vector to the eye position
-   with LOCAL_VIEWER, else light row 28h, h = |H|^2 and x = N . H: s = (x^2 + h k3) / (x^2 k4 + h k5), 0 if x or the
-   numerator is negative. */
+   0828h): the power curve of k0-k2. Otherwise H = V + L, V the unit vector to the eye position with LOCAL_VIEWER,
+   else light row 28h, h = |H|^2 and x = N . H: s = (x^2 + h k3) / (x^2 k4 + h k5), 0 if x or the numerator is
+   negative. */
 static float
 nv10_xf_specular(const nv10_celsius_raster_t *state, const nv10_celsius_light_t *light, unsigned mode,
                  const float normal[3], const float direction[3], const float view[3])
 {
     const uint32_t *k = state->shininess;
     const int       local = (state->light_model & NV10_CELSIUS_LOCAL_VIEWER) != 0;
-    float           x = 0.0f, t, b;
+    float           x = 0.0f, h = 0.0f;
     if (mode == 1 && !local) {
         for (unsigned c = 0; c < 3; c++)
             x += normal[c] * nv10_xf_float(light->half_vector[c]);
-        t = x + nv10_xf_float(k[0]);
-        b = x * nv10_xf_float(k[1]) + nv10_xf_float(k[2]);
-    } else {
-        float h = 0.0f;
-        for (unsigned c = 0; c < 3; c++) {
-            const float half = (local ? view[c] : nv10_xf_float(state->distant_eye[c])) + direction[c];
-            h += half * half;
-            x += normal[c] * half;
-        }
-        if (x < 0.0f)
-            return 0.0f;
-        t = x * x + h * nv10_xf_float(k[3]);
-        b = x * x * nv10_xf_float(k[4]) + h * nv10_xf_float(k[5]);
+        return nv10_xf_power(x, k);
     }
-    return t < 0.0f ? 0.0f : nv10_lt_mul(t, nv10_lt_rcp(b));
+    for (unsigned c = 0; c < 3; c++) {
+        const float half = (local ? view[c] : nv10_xf_float(state->distant_eye[c])) + direction[c];
+        h += half * half;
+        x += normal[c] * half;
+    }
+    if (x < 0.0f)
+        return 0.0f;
+    const float t = x * x + h * nv10_xf_float(k[3]);
+    return t < 0.0f ? 0.0f : nv10_lt_mul(t, nv10_lt_rcp(x * x * nv10_xf_float(k[4]) + h * nv10_xf_float(k[5])));
 }
 
-/* The primary and secondary colours of a vertex (envytools' LT model), lit when lighting is on; 0 for a light mode the
-   pipeline does not have. Bypass passes both on. Unlit T&L passes the secondary on only with LIGHT_MODEL (0294h) bits
+/* The spot factor of a spot light (mode 3) for L, the unit vector from the vertex to the light: t = L . D + w, with
+   D and w the spot direction words (084Ch-0858h, transform row 2Ch + i), held at 1 at most, through the power curve
+   of the spot words (0840h-0848h). Both drivers' words fit it: Mesa (nv10_get_spot_coeff) makes t 1 on the axis and
+   0 at the cutoff, NVIDIA's Direct3D driver (nvLightSetLight) 1 at the inner cone and 0 at the outer, with the
+   specular power table's words for the falloff, which give 1 at t = 1 and so need t held there inside the inner
+   cone. */
+static float
+nv10_xf_spot(const nv10_celsius_light_t *light, const float direction[3])
+{
+    float t = nv10_xf_float(light->spot_direction[3]);
+    for (unsigned c = 0; c < 3; c++)
+        t += direction[c] * nv10_xf_float(light->spot_direction[c]);
+    return nv10_xf_power(t < 1.0f ? t : 1.0f, light->spot);
+}
+
+/* The primary and secondary colours of a vertex (envytools' LT model), lit when lighting is on. Bypass passes both
+   on. Unlit T&L passes the secondary on only with LIGHT_MODEL (0294h) bits
    0 and 1 set; otherwise, and lit, it starts as light row 2Ch. Lit, each light's specular term goes to the secondary
    with bit 1 (SEPARATE_SPECULAR), else to the primary, times the vertex colour with COLOR_MATERIAL (0298h) bit 3: the
    secondary with bit 0 (VERTEX_SPECULAR), else the primary. */
-static int
+static void
 nv10_xf_color(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *vertex, gfx3d_attr_t *attr)
 {
     float input[4], input_secondary[3];
@@ -295,7 +318,7 @@ nv10_xf_color(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *v
         attr->sr = pass ? (vertex->secondary & 255) : nv10_lt_byte(secondary[0]);
         attr->sg = pass ? ((vertex->secondary >> 8) & 255) : nv10_lt_byte(secondary[1]);
         attr->sb = pass ? ((vertex->secondary >> 16) & 255) : nv10_lt_byte(secondary[2]);
-        return 1;
+        return;
     }
 
     float normal[4];
@@ -328,14 +351,12 @@ nv10_xf_color(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *v
         const unsigned mode = (state->lights >> (index * 2)) & 3;
         if (!mode)
             continue;
-        if (mode == 3)
-            return 0;
         const nv10_celsius_light_t *light = &state->light[index];
         float direction[3];
         float attenuation = 1.0f;
         for (unsigned c = 0; c < 3; c++)
             direction[c] = nv10_xf_float(light->direction[c]);
-        if (mode == 2) {
+        if (mode & 2) { /* positional, and spot */
             float distance_squared = 0;
             for (unsigned c = 0; c < 3; c++) {
                 direction[c] = nv10_xf_float(light->position[c]) - eye[c];
@@ -352,6 +373,8 @@ nv10_xf_color(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *v
                           nv10_xf_float(light->half_vector[2]) * distance_squared;
             if (!(state->light_model & 4))
                 attenuation = attenuation != 0.0f ? 1.0f / attenuation : 0.0f;
+            if (mode == 3)
+                attenuation = nv10_lt_mul(attenuation, nv10_xf_spot(light, direction));
         }
         float diffuse = 0;
         for (unsigned c = 0; c < 3; c++)
@@ -382,7 +405,6 @@ nv10_xf_color(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *v
     attr->sr = nv10_lt_byte(secondary[0]);
     attr->sg = nv10_lt_byte(secondary[1]);
     attr->sb = nv10_lt_byte(secondary[2]);
-    return 1;
 }
 
 /* Replaces the coordinates of unit `unit` that texgen makes in T&L (envytools' XF model), each by its mode
@@ -813,9 +835,8 @@ nv10_xf_outline(const nv10_celsius_raster_t *state, const nv10_celsius_window_t 
     }
 }
 
-/* Takes `count` vertices, one to three, of a primitive through the pipeline into the window of a draw. Returns -1 for
-   a light mode the pipeline does not have, 0 when the primitive shows nothing, before reaching the window, and 1 when
-   it reached it as `out` says. */
+/* Takes `count` vertices, one to three, of a primitive through the pipeline into the window of a draw. Returns 0
+   when the primitive shows nothing, before reaching the window, and 1 when it reached it as `out` says. */
 int
 nv10_celsius_transform(const nv10_celsius_raster_t *state, const nv10_celsius_window_t *window,
                        const nv10_celsius_vertex_t *vertices, unsigned count, nv10_celsius_primitive_t *out)
@@ -842,8 +863,7 @@ nv10_celsius_transform(const nv10_celsius_raster_t *state, const nv10_celsius_wi
             nv10_xf_texture(state, window, vertex, unit, &result->attr.tex[unit]);
         const nv10_celsius_vertex_t *lit = state->shade_model == NV10_3D_SHADE_MODEL_FLAT ?
                                            &vertices[state->provoking_vertex ? 0 : count - 1] : vertex;
-        if (!nv10_xf_color(state, lit, &result->attr))
-            return -1;
+        nv10_xf_color(state, lit, &result->attr);
     }
 
     if (!visible)

@@ -649,6 +649,69 @@ test_specular(void)
           out.vertex[0][0].attr.sr);
 }
 
+/* The colours of a lit point at (10, 20, 0) under spot light 0 at (10, 20, 100), with a red diffuse and a green ambient
+   colour, normal (0, 0, 1) and no attenuation, its spot words k (0840h-0848h) and spot direction d (084Ch-0858h). */
+static gfx3d_attr_t
+spot_point(const float k[3], const float d[4])
+{
+    nv10_celsius_raster_t raster;
+    nv10_celsius_window_t window;
+    nv10_celsius_vertex_t v;
+    nv10_celsius_primitive_t out;
+    identity(&raster, &window);
+    for (unsigned i = 0; i < 4; i++)
+        raster.modelview[0][i * 5] = bits(1.0f);
+    raster.lighting = 1;
+    raster.lights = 3;
+    raster.material_factor[3] = bits(1.0f);
+    raster.inverse_modelview[0][10] = bits(1.0f);
+    nv10_celsius_light_t *light = &raster.light[0];
+    light->position[0] = bits(10.0f);
+    light->position[1] = bits(20.0f);
+    light->position[2] = bits(100.0f);
+    light->half_vector[0] = bits(1.0f); /* attenuation 1 */
+    light->diffuse[0] = bits(1.0f);
+    light->ambient[1] = bits(1.0f);
+    for (unsigned i = 0; i < 3; i++)
+        light->spot[i] = bits(k[i]);
+    for (unsigned i = 0; i < 4; i++)
+        light->spot_direction[i] = bits(d[i]);
+    vertex(&v, 10.0f, 20.0f, 1.0f);
+    v.normal[2] = bits(1.0f);
+    out.count = 0;
+    CHECK(nv10_celsius_transform(&raster, &window, &v, 1, &out) == 1 && out.count == 1, "a spot-lit point is drawn");
+    return out.vertex[0][0].attr;
+}
+
+/* Light mode 3, the spot light (rnndb DIRECTIONAL), is a positional light whose attenuation is times a spot factor.
+   With L the unit vector to the light, t = L . d + d[3], at most 1, and the factor is (t + k0) / (t k1 + k2), 0 when
+   t + k0 < 0: the specular term's form, which both drivers' words fit. Mesa (nv10_get_spot_coeff) sends d = -c axis,
+   d[3] = 1 - c, so t runs from 1 on the axis to 0 at the cutoff, and k from the exponent and c; NVIDIA's Direct3D
+   driver (nvLightSetLight) the same t, 0 at the outer cone and 1 at the inner, and k = (a, b, a + 1 - b) of the
+   specular power table, which is 1 at t = 1 and needs t held at 1 inside the inner cone. */
+static void
+test_spot(void)
+{
+    const float c = 1.0f / (1.0f - 0.8660254f); /* Mesa, a 30 degree cutoff, exponent 0 */
+    const float mesa[3] = { c - 1.0f, -3.80e-05f, c - 0.01f };
+    const float down[4] = { 0, 0, c, 1.0f - c }, away[4] = { 0, 0, -c, 1.0f - c };
+    gfx3d_attr_t attr = spot_point(mesa, down);
+    CHECK(attr.r == 255.0f && attr.g == 255.0f, "on the axis, Mesa's words light it fully: %f, %f", attr.r, attr.g);
+    attr = spot_point(mesa, away);
+    CHECK(attr.r == 0.0f && attr.g == 0.0f, "behind the cone, t + k0 < 0: %f, %f", attr.r, attr.g);
+
+    const float half[3] = { 0, 0, 1.0f }, half_way[4] = { 0, 0, 1.0f, -0.5f };
+    attr = spot_point(half, half_way);
+    CHECK(attr.r == 127.5f && attr.g == 127.5f, "t = 0.5, k = (0, 0, 1): the factor is 0.5 on both terms: %f, %f",
+          attr.r, attr.g);
+    const float flat[3] = { 0, 1.0f, 0 }, outer[4] = { 0, 0, 1.0f, -1.5f };
+    attr = spot_point(flat, outer);
+    CHECK(attr.r == 0.0f, "power 0, (0, 1, 0), is 0 outside the outer cone, t = -0.5: %f", attr.r);
+    const float table[3] = { 0, -1.0f, 2.0f }, inner[4] = { 0, 0, 3.0f, 0 };
+    attr = spot_point(table, inner);
+    CHECK(attr.r == 255.0f, "inside the inner cone t = 3 is held at 1, (a, b, a + 1 - b) gives 1: %f", attr.r);
+}
+
 /* POLYGON_MODE (038Ch front, 0390h back): LINE draws the edge from each vertex with its edge flag to the next as a
    line of LINE_WIDTH, POINT each such vertex as a point of POINT_SIZE, FILL the triangle; culling goes first. */
 static void
@@ -707,6 +770,7 @@ main(void)
     test_vertex_weight();
     test_texgen();
     test_specular();
+    test_spot();
     test_polygon_mode();
     test_clip_left();
     test_behind_eye();

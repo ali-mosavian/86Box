@@ -389,12 +389,13 @@ nv10_graph_draw_primitive(nv_t *d, unsigned subchannel, nv10_celsius_t *celsius,
     nv10_celsius_primitive_t primitive;
     const int batches = nv_gfx3d_celsius_begin(d, target.texture_dma[0] || target.texture_dma[1]);
     const gfx3d_state_t *state = nv10_celsius_state(d, celsius, &target, &window, &texels);
-    if (!state || nv10_celsius_transform(raster, &window, vertices, count, &primitive) < 0) {
+    if (!state) {
         if (d->trace_errors && !d->trace_method_blocked)
             pclog("NV10 CELSIUS RASTER format=%x texture_formats=%08x,%08x blend=%08x\n",
                   format, raster->texture[0].format, raster->texture[1].format, raster->blend);
         return 0;
     }
+    nv10_celsius_transform(raster, &window, vertices, count, &primitive);
     const uint64_t pixels = nv_gfx3d_celsius(d, batches, state, &texels, &primitive);
     if (d->trace && d->trace_celsius_draws++ < 8) {
         pclog("NV10 CELSIUS DRAW pixels=%llu color=%08x scanout=%08x clip=%d,%d,%d,%d\n", (unsigned long long) pixels,

@@ -188,7 +188,7 @@ typedef struct {
     uint32_t ambient[3], diffuse[3], specular[3], half_vector[3], direction[3];
     uint32_t position[3];
     uint32_t local_range;
-    uint32_t spot[3], spot_direction[4]; /* stored, not yet used: the cone needs a driver trace */
+    uint32_t spot[3], spot_direction[4]; /* a spot light's power curve words and direction */
 } nv10_celsius_light_t;
 
 typedef struct {

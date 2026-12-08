@@ -1096,6 +1096,8 @@ vertex's primary and secondary colors, mode bits come from `96h:0294h` and
                   a = k0 + k1*d + k2*d*d   (row 5i+3)
                   att = (0294h bit 2) ? a : 1 / a
                   att = 0 if d * SA[1] + local_range_i < 0
+   spot:          as positional, then att *= power(min(L.D + w, 1), K)
+                  D, w = 084Ch-0858h (row 2Ch+i), K = 0840h-0848h
    base0 += att * ambient_i          (* c0 if 0298h bit 1)
    base0 += att * max(N.L, 0) * diffuse_i   (* c0 if 0298h bit 2)
    spec   = att * s * specular_i     (* c1 if 0294h bit 0, else c0, if 0298h bit 3)
@@ -1103,6 +1105,8 @@ vertex's primary and secondary colors, mode bits come from `96h:0294h` and
  alpha = (0298h bit 2) ? c0.alpha : material alpha (03B4h)
 ```
 
+`power(x, k)` is LT's power curve on three words, `(x + k0) / (x*k1 + k2)`,
+0 if `x + k0 < 0`.
 `scene_ambient` is `96h:06C4h`–`06CCh` and `material_factor` is
 `96h:03A8h`–`03B0h`.
 Mesa writes the scene ambient as the material's base color and the per-light
@@ -1115,7 +1119,7 @@ coefficients:
 ```text
  nonpositional light, no local viewer (0294h bit 16 clear):
    x = N . H_i (half vector 0828h)
-   s = (x + k0) / (x*k1 + k2),  0 if x + k0 < 0
+   s = power(x, k0..k2) = (x + k0) / (x*k1 + k2),  0 if x + k0 < 0
  otherwise:
    H = V' + L, V' = unit eye vector (local viewer) or light row 28h
    h = |H|^2,  x = max(N . H, 0)
@@ -1139,8 +1143,17 @@ its range, position and attenuation as a point light's, `0840h`–`0848h` =
 negated, normalized eye-space direction times s = 1 / (cos(θ/2) − cos(φ/2)),
 and `0858h` = −s·cos(φ/2), with 0.999·cos(θ/2) for a cos(φ/2) not below
 cos(θ/2). With L the unit
-vector from the vertex to the light, L · `084Ch` + `0858h` is then 1 at the
-inner cone and 0 at the outer; how the chip shapes and clamps it is unknown.
+vector from the vertex to the light, t = L · `084Ch` + `0858h` is then 1 at the
+inner cone and 0 at the outer. Mesa (`nv10_get_spot_coeff`) sends the same t,
+1 on the axis and 0 at the cutoff: `084Ch`–`0854h` = −c × the axis and
+`0858h` = 1 − c, c = max(0.9 + 0.278e, 1 / (1 − cos cutoff)), with
+`0840h`–`0848h` fitted to the exponent e and c in the specular slots' pattern.
+Both encodings fit the power curve on t: under it Mesa's words follow
+cos^e (cos α = 0.99, 90° cutoff: e = 8 gives 0.934 against 0.923, e = 128
+0.292 against 0.276).
+NVIDIA's (a, b, a + 1 − b) gives exactly 1 at t = 1 and can fail past it, so
+t is held at 1, which gives Direct3D's 1 inside the inner cone; no measurement
+confirms the hold.
 Without lighting, c1 passes
 through only when `96h:0294h` bits 0 and 1 are both set; otherwise it is light row
 `2Ch`; bypass passes it on. Lit colors convert to bytes: negative gives 0,
@@ -1837,9 +1850,9 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   used. Lighting with both specular forms, local viewer, the secondary color,
   normalization and vertex weighting (`96h:0328h`) follow
   [Lighting equations](#lighting-equations), lit colors without the rounding.
-  Spotlights are not: the hardware's spot rule is unknown (envytools:
-  "XXX spotlight"). Light mode 3 is rejected. The spot methods (`0840h`–`0858h + 80h*i`) are stored where the pipe
-  shows them, not used; before, they stayed in CACHE1.
+  Spot lights (mode 3) follow the rule derived from the drivers' words in
+  [Lighting equations](#lighting-equations); envytools leaves it out ("XXX
+  spotlight") and no hardware run has measured it.
 - Texgen makes EYE_LINEAR, OBJECT_LINEAR, SPHERE_MAP, NORMAL_MAP and
   REFLECTION_MAP in T&L as [Transform and window math](#transform-and-window-math)
   gives them; the emboss map keeps the vertex coordinate. NVIDIA's Direct3D
@@ -1965,7 +1978,7 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   Direct3D driver binds a class `03h` object spanning VRAM, the Windows 98
   OpenGL ICD (66.94) a 420-byte class `03h` buffer in system memory, and the
   XP ICD (71.89) none.
-- The spot cone formula and the exact specular approximation on NV15.
+- The spot curve (derived from the drivers' words, with t held at 1) and the exact specular approximation on NV15.
 - Whether NV15 traps `96h:072Ch`–`0734h` and `96h:1638h`–`1644h` as software
   methods. envytools' hwtest expects ILLEGAL_MTHD for them (its `invalid`
   subtest sends every method outside the class model to the chip); on which
