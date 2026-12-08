@@ -103,6 +103,9 @@
    above it, 0 additive and 1 subtractive. */
 #define ATI_2D_AUX_SC_ENB_MASK 0x15u
 
+/* DP_DATATYPE's HOST_BIG_ENDIAN_EN: host data in big-endian pixels. */
+#define ATI_2D_DP_HOST_BIG_ENDIAN_EN (1u << 29)
+
 /* DP_CNTL. */
 #define ATI_2D_DP_CNTL_DST_X_DIR    (1u << 0)  /* 1 = left to right */
 #define ATI_2D_DP_CNTL_DST_Y_DIR    (1u << 1)  /* 1 = top to bottom */

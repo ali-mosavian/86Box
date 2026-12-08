@@ -2307,6 +2307,28 @@ ati_2d_hostdata_take(ati_2d_t *e, uint32_t val)
         ati_2d_hostdata_paint(e, 0);
 }
 
+/* DP_DATATYPE [29] HOST_BIG_ENDIAN_EN: "big endian data translation
+   for 15 bpp, 16 bpp, and 32 bpp pixel width", the bytes within each
+   16-bit word swapped in 15 and 16 bpp and the four bytes of each dword
+   reversed in 32 bpp (RAGE 128 VR/GL Register Reference Manual:
+   DP_DATATYPE, p. 7-36). The R100 keeps the bit (the DDX's
+   RADEONEngineRestore and radeonfb set it on big-endian hosts). Mono
+   and 8 bpp host data pass as written. */
+static uint32_t
+ati_2d_host_big_endian(const ati_2d_t *e, uint32_t val)
+{
+    if (!(e->dp_datatype & ATI_2D_DP_HOST_BIG_ENDIAN_EN) || ati_2d_src_dt_mono(e->hostdata_srcdt))
+        return val;
+    switch (ati_2d_color_source_bytes(e)) {
+        case 2:
+            return ((val & 0x00ff00ffu) << 8) | ((val >> 8) & 0x00ff00ffu);
+        case 4:
+            return (val << 24) | ((val & 0xff00u) << 8) | ((val >> 8) & 0xff00u) | (val >> 24);
+        default:
+            return val;
+    }
+}
+
 /* One dword written to HOST_DATA0-7 or HOST_DATA_LAST, taken by the
    waiting op; writes with no op waiting are ignored. The HOST_DATA_LAST
    write ends the data and closes the op: on a chip with the host-data
@@ -2316,7 +2338,7 @@ ati_2d_hostdata_word(ati_2d_t *e, uint32_t off, uint32_t val)
 {
     if (!e->hostdata_active)
         return;
-    ati_2d_hostdata_take(e, val);
+    ati_2d_hostdata_take(e, ati_2d_host_big_endian(e, val));
     if (off != ATI_2D_HOST_DATA_LAST)
         return;
     if (e->chip->hostdata_ring && e->hostdata_rowbits)

@@ -2088,6 +2088,40 @@ hostdata_swap_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* DP_DATATYPE [29] HOST_BIG_ENDIAN_EN reverses the bytes of each 32 bpp
+   host-data pixel and swaps those of each 16 bpp one (RAGE 128 VR/GL
+   Register Reference Manual: DP_DATATYPE, p. 7-36), and leaves 8 bpp
+   pixels as written. One dword at each depth, linear, 2560 bytes a
+   line. */
+static void
+host_big_endian_tests(void)
+{
+    static const struct {
+        uint32_t gmc, pixels, want;
+    } depth[3] = {
+        { 0x03cc36f0, 1, 0xddccbbaa }, /* 32 bpp */
+        { 0x03cc34f0, 2, 0xbbaaddcc }, /* 16 bpp */
+        { 0x03cc32f0, 4, 0xaabbccdd }  /* 8 bpp */
+    };
+
+    open_decoded(NULL);
+    wr(RADEON_MC_FB_LOCATION, FB_LOC);
+    wr(0x16e0, HD_SURF);
+    wr(0x16e8, 0x1fff1fff);
+    wr(0x16cc, 0xffffffff);
+    for (uint32_t d = 0; d < 3; d++) {
+        wr(0x146c, depth[d].gmc);
+        wr(0x16c4, rd(0x16c4) | (1u << 29));
+        wr(0x1438, d << 16);
+        wr(0x143c, (1u << 16) | depth[d].pixels);
+        wr(0x17e0, 0xaabbccdd);
+    }
+    gfx3d_guard_synchronize(dev->lane.guard);
+    for (uint32_t d = 0; d < 3; d++)
+        CHECK(vram32(d * 2560) == depth[d].want);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* SMALLTEXT (93h) as the micro engine build the driver loaded lays a
    glyph out (vid_ati_radeon_cp.c): GMC 73CC12FAh, an 8 bpp surface 256
    bytes wide at 135000h, a scissor, the colour, the baseline, then per
@@ -4791,6 +4825,7 @@ main(void)
     hostdata32_tests();
     hostdata_ring_tests();
     hostdata_swap_tests();
+    host_big_endian_tests();
     smalltext_tests();
     trans_blit_tests();
     mpeg_tests();

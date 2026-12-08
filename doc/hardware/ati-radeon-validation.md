@@ -30,6 +30,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `twod_tests`, `clut_tests`, `hostdata32_tests`, `smalltext_tests` | 2D engine, LOAD_PALETTE, 32 bpp host data scissor, SMALLTEXT headers by microcode build |
 | `hostdata_ring_tests` | Host data through the ring of eight dwords, completed from it at HOST_DATA_LAST |
 | `hostdata_swap_tests` | RBBM_GUICNTL HOST_DATA_SWAP on host-data writes |
+| `host_big_endian_tests` | DP_DATATYPE HOST_BIG_ENDIAN_EN on colour host data |
 | `overlap_blit_tests` | Overlapping register copies walk in DP_CNTL's directions with no buffer |
 | `trans_blit_tests` | The colour compare's sense: function 4 skips the key |
 | `mpeg_tests` | Packet 31h as ATI's DXVA driver sends it: intra and inter macroblocks from 19E4h's base, the pitch from RB3D_COLORPITCH, the authentication port's handshake, scrambled blocks and the key's steps |

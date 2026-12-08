@@ -214,6 +214,7 @@ pattern x for its 8x8 fills (DDX radeon_accelfuncs.c).
 | Direction | Right-to-left host data is undefined; bottom-to-top colour host data gives "strange results". Use DP_CNTL 3. | ati-tests host_data.c |
 | Position | DST_X and DST_Y are not advanced by a host-data or memory blit. | ati-tests host_data.c, rop3.c |
 | Byte swap | RBBM_GUICNTL HOST_DATA_SWAP [1:0] swaps each dword written to HOST_DATA0 to HOST_DATA_LAST, for big-endian hosts: 0 none, 1 16-bit (AABBCCDDh to BBAADDCCh), 2 32-bit (DDCCBBAAh), 3 half-dword (CCDDAABBh). | M6 RRG p. 2-81; DDX radeon_reg.h; model test `hostdata_swap_tests` |
+| Big-endian pixels | DP_DATATYPE [29] HOST_BIG_ENDIAN_EN translates colour host data: the bytes of each 16-bit word swapped at 15 and 16 bpp, the four bytes of each dword reversed at 32 bpp; mono and 8 bpp data pass as written. The model applies it after HOST_DATA_SWAP. | RAGE 128 VR/GL RRG p. 7-36 (the R100 keeps the bit: DDX RADEONEngineRestore, radeonfb); model test `host_big_endian_tests` |
 
 Bits a row: mono source 3, W; mono source 4, 8 × ceil(W / 8); colour, 8 × W × bytes a pixel.
 
@@ -318,7 +319,7 @@ R128 RRG says.
 
 | Offset | Register | Acc | Reset | Fields | Source |
 | --- | --- | --- | --- | --- | --- |
-| 16C4h | DP_DATATYPE | RW | 0 | [3:0] destination datatype; [11:8] brush type; [18:16] source datatype; [29] HOST_BIG_ENDIAN_EN (DDX); [30] BYTE_PIX_ORDER | M6 RRG p. 2-117; DDX |
+| 16C4h | DP_DATATYPE | RW | 0 | [3:0] destination datatype; [11:8] brush type; [18:16] source datatype; [29] HOST_BIG_ENDIAN_EN (DDX; Rage 128 RRG); [30] BYTE_PIX_ORDER | M6 RRG p. 2-117; DDX |
 | 16C8h | DP_MIX | RW | 0 | [10:8] DP_SRC_SOURCE; [23:16] DP_ROP3 | M6 RRG p. 2-118 |
 | 16C0h | DP_CNTL | RW | 0 | [0] DST_X_DIR, 1 left to right; [1] DST_Y_DIR, 1 top to bottom; [4:3] DST_TILE mirror (M6 RRG, DDX DP_DST_TILE_*); model: [2] DST_Y_MAJOR, [3] DST_X_TILE, [4] DST_Y_TILE, [5] DST_LAST_PEL, [15] DST_POLY_LINE (R128 RRG) | M6 RRG pp. 2-116, 2-117 |
 | 16D0h | DP_CNTL_XDIR_YDIR_YMAJOR | W | — | [2] DST_Y_MAJOR (DDX); [15] DST_Y_DIR; [31] DST_X_DIR. The model writes them to DP_CNTL [2:0]. | M6 RRG p. 2-96 |
@@ -905,6 +906,7 @@ running ctest):
 | `smalltext_tests` | SMALLTEXT with one header a glyph under a microcode build not known (Catalyst 6.2's layout), two under a build that takes two (7189's); a microcode write drops the build |
 | `hostdata_ring_tests` | The host-data ring: an operation HOST_DATA_LAST ends short completes from the slots, against ati-tests' fixture |
 | `hostdata_swap_tests` | RBBM_GUICNTL's four host-data swaps on the RRG's example dword |
+| `host_big_endian_tests` | HOST_BIG_ENDIAN_EN at 32, 16 and 8 bpp |
 | `overlap_blit_tests` | Register-started copies over their own source in each DP_CNTL direction, against ati-tests' fixtures |
 | `trans_blit_tests` | Catalyst 6.11's TRANS_BITBLT: function 4 skips the key, 5 draws only the key, under a mask that leaves alpha out |
 | `engine_time_tests` | A 2D paint's engine time: RBBM_STATUS reads 80070140h until it is done |
