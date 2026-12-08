@@ -15,12 +15,14 @@
  *          The ring holds 2^(RB_BUFSZ + 1) dwords from CP_RB_BASE. The
  *          host writes packets up to CP_RB_WPTR, the CP reads from
  *          CP_RB_RPTR and copies the read pointer to CP_RB_RPTR_ADDR
- *          unless RB_NO_UPDATE is set [1]. A type-0 write of CP_IB_BASE
- *          and CP_IB_BUFSZ runs an indirect buffer [3]. CSQ_MODE turns
- *          each stream on, as a bus master or fed through the CSQ
- *          apertures; only bus mastering is modeled. The dwords behind
- *          a wait fill the stream's command stream queue, 7Fh dwords,
- *          and CP_CSQ_CNTL counts each queue's free dwords.
+ *          after each block of 2^RB_BLKSZ qwords, unless RB_NO_UPDATE
+ *          is set [1], and as the ring empties [4]. A type-0 write of
+ *          CP_IB_BASE and CP_IB_BUFSZ runs an indirect buffer [3].
+ *          CSQ_MODE turns each stream on, as a bus master or fed
+ *          through the CSQ apertures; only bus mastering is modeled.
+ *          The dwords behind a wait fill the stream's command stream
+ *          queue, 7Fh dwords, and CP_CSQ_CNTL counts each queue's free
+ *          dwords.
  *
  *          The CP runs at the write that gives it work: CP_RB_WPTR,
  *          CP_IB_BUFSZ, or CSQ_MODE, ME_MODE or SOFT_RESET_CP turning
@@ -98,6 +100,10 @@
  *          [3] Linux radeon driver, drivers/gpu/drm/radeon/r100.c
  *              r100_ring_ib_execute.
  *
+ *          [4] AMD, "Radeon R5xx Acceleration", revision 1.5: the
+ *              command processor's read pointer copy (a hint for the
+ *              R100).
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -116,6 +122,7 @@
 #include "vid_ati_radeon.h"
 
 #define RB_BUFSZ           0x0000003f /* CP_RB_CNTL */
+#define RB_BLKSZ_SHIFT     8
 #define RB_BUF_SWAP_SHIFT  16
 #define RB_NO_UPDATE       0x08000000
 #define RB_RPTR_WR_ENA     0x80000000
@@ -388,14 +395,32 @@ csq_indirect_dwords(const radeon_t *dev)
     return dev->cp.ib.held ? MIN(dev->cp.ib.end - dev->cp.ib.pos, CSQ_ROOM) : 0;
 }
 
+/* The read pointer's copy, written as each block of 2^RB_BLKSZ qwords
+   is read [1] and when the ring empties [4]; between, it keeps what was
+   written. from is where the run began. */
+static void
+rptr_copy(radeon_t *dev, uint32_t cntl, uint32_t from)
+{
+    const uint32_t at    = ati_regs_stored(&dev->regs, RADEON_CP_RB_RPTR_ADDR);
+    const uint32_t block = (2u << MIN((cntl >> RB_BLKSZ_SHIFT) & RB_BUFSZ, 22u)) - 1;
+
+    if (cntl & RB_NO_UPDATE)
+        return;
+    if (!((dev->cp.wptr - dev->cp.rptr) & ring_mask(dev)))
+        put_dword(dev, at & ADDR_DWORD, dev->cp.rptr, at & RB_PTR_SWAP);
+    else if ((from & ~block) != (dev->cp.rptr & ~block))
+        put_dword(dev, at & ADDR_DWORD, dev->cp.rptr & ~block, at & RB_PTR_SWAP);
+}
+
 /* The ring's whole packets up to the write pointer, then the read
    pointer's copy. A WPTR write from a packet the ring runs is taken up
    by the same run. */
 static void
 ring_run(radeon_t *dev)
 {
-    stream_t            s   = { .dev = dev };
-    const ati_pm4_src_t src = { stream_get, &s };
+    stream_t            s    = { .dev = dev };
+    const ati_pm4_src_t src  = { stream_get, &s };
+    const uint32_t      from = dev->cp.rptr;
     uint32_t            cntl;
 
     if (dev->cp.ring_busy || held(dev) || !cp_on(dev, ring_on))
@@ -423,12 +448,7 @@ ring_run(radeon_t *dev)
         dev->cp.rptr = (dev->cp.rptr + size) & s.mask;
     }
     dev->cp.ring_busy = 0;
-
-    if (!(cntl & RB_NO_UPDATE)) {
-        const uint32_t at = ati_regs_stored(&dev->regs, RADEON_CP_RB_RPTR_ADDR);
-
-        put_dword(dev, at & ADDR_DWORD, dev->cp.rptr, at & RB_PTR_SWAP);
-    }
+    rptr_copy(dev, cntl, from);
 }
 
 static int

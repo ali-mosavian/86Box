@@ -1720,6 +1720,48 @@ cp_stat_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* The read pointer's copy is written as each block of 2^RB_BLKSZ qwords
+   is read (M6 RRG p. 2-126) and, as the R5xx guide has it (hint), when
+   the ring empties; between, it keeps what was written. */
+static void
+rptr_copy_tests(void)
+{
+    open_decoded(NULL);
+    harness_ram_alloc();
+    cp_setup();
+    wr(RADEON_CP_RB_CNTL, 0x0008010b); /* RB_BLKSZ 1: 4 dwords */
+    wr(RADEON_CP_CSQ_CNTL, CP_ON);
+    put32(WB + 0x20, 0x5eadbeef);
+    ring_put(0, 0x80000000); /* type 2 */
+    ring_put(1, 0x00000089); /* CRTC_OFFSET */
+    ring_put(2, 0x00034000);
+    ring_put(3, 0x000005c8); /* WAIT_UNTIL: WAIT_CRTC_PFLIP */
+    ring_put(4, 1);
+    ring_put(5, 0x0000057a); /* SCRATCH_REG2 */
+    ring_put(6, 0x31);
+    ring_put(7, 0x80000000);
+    wr(RADEON_CP_RB_WPTR, 8);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 5 && get32(WB + 0x20) == 4);
+    dev->svga.vsync_callback(&dev->svga);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 8 && get32(WB + 0x20) == 8);
+
+    /* A block longer than the ring: a copy only as it empties. */
+    wr(RADEON_CP_RB_CNTL, 0x0008140b); /* RB_BLKSZ 20 */
+    ring_put(8, 0x0000057b);           /* SCRATCH_REG3 */
+    ring_put(9, 0x32);
+    ring_put(10, 0x00000089);
+    ring_put(11, 0x00034000);
+    ring_put(12, 0x000005c8);
+    ring_put(13, 1);
+    ring_put(14, 0x0000057a);
+    ring_put(15, 0x33);
+    wr(RADEON_CP_RB_WPTR, 16);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 14 && get32(WB + 0x20) == 8);
+    dev->svga.vsync_callback(&dev->svga);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 16 && get32(WB + 0x20) == 16);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* CP_ME_CNTL's ME_BUSY while the micro engine has packets left or is held
    (M6 RRG p. 2-130). */
 static void
@@ -5631,7 +5673,9 @@ engine_time_tests(void)
     t0 = tsc;
     cp_put(sizeof(paint) / 4, paint);
     CHECK(desk(639, 479) == 6 && rd(RADEON_SCRATCH_REG0 + 4) == 0);
-    CHECK(rd(RADEON_CP_RB_RPTR) == 9 && get32(WB + 0x20) == 9);
+    /* The copy waits for the ring to empty: its RB_BLKSZ block is longer
+       than the ring. */
+    CHECK(rd(RADEON_CP_RB_RPTR) == 9 && get32(WB + 0x20) == 0);
     CHECK(rd(RADEON_RBBM_STATUS) == 0x80070140 && rd(RADEON_CP_STAT) == 0xc0000800);
     CHECK(dev->eng.timer.ts_integer == t0 + 1293);
     tsc = t0 + 1292;
@@ -5728,6 +5772,7 @@ main(void)
     csq_count_tests();
     cp_stat_tests();
     me_busy_tests();
+    rptr_copy_tests();
     eng_ev_busy_tests();
     wait_readback_tests();
     soft_reset_tests();

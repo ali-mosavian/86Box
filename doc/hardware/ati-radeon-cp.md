@@ -604,7 +604,7 @@ never waited and submitted frames as fast as the emulated CPU could. The model t
 **The CP hold.** Before each packet the CP checks the engine timeline. If an earlier op is still running, the CP
 stops and sets a timer for the op's end, then goes on. So these all move at the engines' pace, not the host CPU's:
 
-- CP_RB_RPTR and its copy;
+- CP_RB_RPTR, and its copy at each RB_BLKSZ block and as the ring empties;
 - the scratch fences behind a draw;
 - the RBBM_STATUS busy bits.
 
@@ -788,6 +788,7 @@ The tests are in `tests/video/ati/vid_ati_radeon_test.c` and run as the `ATI.Rad
 | Test function | Checks |
 | --- | --- |
 | `cp_tests` | Reset status (RBBM_STATUS 140h at both offsets, CP_STAT 0, ME_CNTL 40000000h); RBBM_SOFT_RESET and its mirror; WAIT_UNTIL's read value and ISYNC_CNTL's mask; scratch copies, including CPU writes; the ME RAM's 6-bit high part; type 0, type 2, NOP and an IB from the ring; nothing running before CSQ_MODE; partial packets waiting; ME_MODE 0; RB_RPTR_WR_ENA; wrap on an 8-dword ring; RB_NO_UPDATE; BUF_SWAP 2 |
+| `rptr_copy_tests` | The RPTR copy at RB_BLKSZ 1 while held mid-block and when the ring empties; with a block longer than the ring, only as it empties |
 | `rbbm_cntl_tests` | RBBM_CNTL at ECh and E44h, Fh at reset, its fields only |
 | `cp_stat_tests` | CP_STAT's CSQ_PRIMARY_BUSY and CSQ_INDIRECT_BUSY while dwords wait behind a hold |
 | `csq_count_tests` | CP_CSQ_CNTL's counts: 0 for a queue that is off, 7Fh empty, less the dwords behind a wait in the ring or an IB |
@@ -824,7 +825,7 @@ Environment switches:
   - 25h: its name and how it differs from 29h.
   - The non-GMC 2D forms 11h–1Ch on the R100.
   - What an unknown opcode does.
-- **RPTR copy.** When it is written: every RB_BLKSZ block only, or also when the ring empties. Whether BUF_SWAP
+- **RPTR copy.** Whether the R100 also writes it when the ring empties, as the R5xx guide has it. Whether BUF_SWAP
   applies to a ring in video memory.
 - **CP_RB_WPTR_DELAY.** What PRE_WRITE_TIMER and PRE_WRITE_LIMIT do.
 - **CP_CSQ_MODE (744h).** Whether the R100 has it at all; what 4D4Dh selects.
@@ -854,7 +855,8 @@ Environment switches:
 - **The CP runs at the write that gives it work.** That is a WPTR write, a CP_IB_BUFSZ write, or a CSQ_MODE or ME_MODE
   change, or SOFT_RESET_CP clearing. It runs only whole packets: one whose last dword is not yet before WPTR waits for the next write. A type-3
   body cut short by the end of an IB runs with the dwords present.
-- **Ring registers.** The RPTR copy is written after each run, not per RB_BLKSZ block. MAX_FETCH and
+- **Ring registers.** The RPTR copy is written as a run reads past the end of an RB_BLKSZ block, with that block's
+  end, and as the ring empties, with RPTR, as the R5xx guide has it; between, it keeps its value. MAX_FETCH and
   CP_RB_WPTR_DELAY are stored only. BUF_SWAP applies to every fetch, including video memory, and an IB uses the
   ring's BUF_SWAP.
 - **One indirect level.** An IB started from inside an IB is not run, nor one started by a CPU write while the stream
