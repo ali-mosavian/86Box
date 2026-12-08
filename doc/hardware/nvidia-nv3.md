@@ -156,6 +156,26 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   and programs it in `nv4_pvideo`'s order: `680244h` bit 8, the buffer's
   start and pitch, the window, the steps and key, bits 4 and 0 (read,
   changed and written back), `680228h` toggled.
+  Its resource manager can stop XP when a client is freed: bug check
+  `BAD_POOL_CALLER` (C2h) type 7. A context DMA lists the objects bound
+  to it by handle; the list elements are slots of one 16-slot table
+  (`osAllocDmaListElement`), but `dmaDelete` frees any element still
+  listed with `osFreeMem`, handing a table slot to `ExFreePoolWithTag`.
+  Image to memory (class `25h`) drops its element only while its
+  channel's context is loaded (`grDeleteImageMem`), so freeing a second
+  channel after the first sent the last methods leaves it. `fifoFree`
+  zeroes each object's handle before destroying it, and a later
+  destroy's unbind (by handle) takes the first element whose object
+  reads 0: the freed ITM's too, unless the pool has already written its
+  free-list link there. So the stop comes and goes. The free path reads
+  no register, and on a board too the RM loads the context of the
+  channel that sent the last methods (PGRAPH's context switch
+  interrupt): the driver's own bug (NT4's `nv3_mini` has the same
+  `dmaDelete`). Method: decompiles of `nv3.sys` and NT4's
+  `nv3_mini` (whose names these are), and an emulator watch on the slots
+  and the objects' first dwords over nvclass's two-channel cases: 4 runs
+  kept the 0 and went on; in 1 the pool wrote the link, and its crash
+  dump frees the slot the second channel's ITM held.
 - **NVIDIA 3.37 for Windows 9x** (`nv3disp.drv`, `nv3.vxd`, `nv3rm.vxd`,
   `nv3dd32.dll`, `nv3ogl.dll`): PIO into channel 0 as well. Methods for
   objects the hardware does not take raise PFIFO's cache error; the resource
@@ -421,4 +441,5 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
 - xf86-video-nv `riva_hw.c`: initialisation and object setup.
 - NVIDIA's Windows 98 drivers, which settle disagreements, and NVIDIA's NT4
   miniport `nv3_mini`, whose resource manager is 3.37's `nv3rm.vxd` code with
-  its function names (interrupt handlers, notifies, channel switches).
+  its function names (interrupt handlers, notifies, channel switches), and
+  the same code as XP's in-box `nv3.sys` 3.43.
