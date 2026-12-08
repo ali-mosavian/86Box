@@ -1,0 +1,125 @@
+# nvclass
+
+Guest programs that create NVIDIA PGRAPH objects through the resource manager (RM) of NVIDIA's own driver, push
+their methods, read the pixels back and compare them with a CPU reference built from
+`doc/hardware/nvidia-*.md`. The RM decides which classes exist on a chip; the emulator decides what they draw.
+
+| Program | Guest | Path to the RM |
+| --- | --- | --- |
+| `nvclass9.exe` | Windows 95/98, NV4 and later | `nvarch32.dll` `NvIoControl` (Detonator 3.68 to ForceWare 71.84) |
+| `nvclass3.exe` | Windows 95/98 and 2000/XP, NV3 | `NV3RM.VXD` (`DeviceIoControl` 15h), else `nv3api.dll` (3.37); `nv3.dll` `ExtEscape` 7022h-7029h (3.43) |
+| `nvclassx.exe` | Windows 2000/XP | `ExtEscape` 7022h-7054h into `nv4_disp.dll` (6.50 to 72.14) |
+| `nvclass` | Linux i386 | `/dev/nvidiactl` and `/dev/nvidia0` ioctls (71.86 and 96.43 legacy drivers) |
+
+All are C without a C library (Windows system DLLs, or Linux system calls), so one binary runs on every version
+of its OS. On Windows 95/98 with drivers whose RM maps no frame buffer (71.84), the test VRAM is reached through a
+DirectDraw primary-surface lock. Build with `sh build.sh OUTDIR` (needs `i686-w64-mingw32-gcc` and `gcc -m32`).
+
+## Running
+
+    nvclass9.exe -chip 15 -driver 71.84 -o D:\OUT\ [-timeout MS] [-resume CASE] [SUITE...]
+
+`-chip` is hex (3, 4, 5, 10, 15). Without suite names every suite runs, in two phases: phase 0 holds what
+NVIDIA's drivers send on that chip, phase 1 the rest, so a channel that stops in phase 1 costs only phase-1 cases.
+The `rm` suite allocates and frees every graphics class number and logs the RM's status. `nvclass3.exe` always
+runs it; the others run it only when it is named, for chips whose drawing cases cannot all be reached.
+
+## Output
+
+`nvclass.log` has the RM status of every call, then per case `CASE id`, one line per sync step and
+`RESULT id VERDICT methods=N diff=D/C`. A BMP per case shows, pixels doubled, the read-back pixels, the reference
+and the difference (red differs, green matches, grey is left out of the comparison).
+
+| Verdict | Meaning |
+| --- | --- |
+| `PASS` | the methods completed and the pixels match |
+| `PIXELS-DIFFER` | the methods completed and the pixels do not match |
+| `METHOD-ERROR` | the notifier came back with an error status |
+| `STUCK` | no notifier within the timeout (1500 ms of guest time); the channel is reopened |
+| `REFUSED` | the RM refused an object the case needs |
+| `SKIP` | not run, for the reason given (a known emulator block, such as `blocked: glyph layout unknown`) |
+
+A stuck channel is freed and a fresh one opened (on XP the free can take the guest down). When the fresh channel
+does not complete a clip rectangle either, the log says `WEDGED after id` and no further case runs;
+`-resume id` on a fresh boot runs the cases after it. A case whose channel was lost sends nothing more: its
+remaining steps log `not run`, since its objects belong to the old channel. A fault ends the Windows programs
+with an `EXCEPTION code at address` line.
+
+On NV4 and later each case begins with a NOP (method 100h) on the clip object whose data is `4E5Cxxxx`, the number
+the log gives as `trace mark`, so an emulator trace of the methods PFIFO passes (`NV4_TRACE=1`) splits by case.
+
+## NV3
+
+The RIVA 128's RM (3.37, 3.43) has the NV1-style classes: objects are joined by patchcords (0Eh image, 33h ROP,
+31h beta, 46h zeta), stages (10h clip, 11h blend, 13h ROP, 15h colour key, 16h plane) stay in the RM and fold into
+the drawing object's context. `nvclass3.exe` reaches every PGRAPH class but 04h (plane) this way:
+
+| RM class | PGRAPH class | RM class | PGRAPH class | RM class | PGRAPH class |
+| --- | --- | --- | --- | --- | --- |
+| 12h beta | 01h | 1Ah point | 08h | 25h image to memory | 14h |
+| 43h ROP | 02h | 1Bh line | 09h | 36h stretched image from CPU | 15h |
+| 17h image solid | 03h | 1Ch lin | 0Ah | 37h scaled image from memory | 0Eh |
+| 19h clip | 05h | 1Dh triangle | 0Bh | 39h memory to memory | 0Dh |
+| 18h pattern | 06h | 1Eh rectangle | 07h | 47h D3D points with zeta | 18h |
+| 1Fh blit | 10h | 21h image from CPU | 11h | 48h D3D triangles | 17h |
+| 22h bitmap | 12h | 4Bh GDI | 0Ch | 3Eh, 45h surfaces | 1Ch |
+
+The RM keeps an object in software until it has what it needs: 37h takes its image DMA at 304h (108h does
+nothing), 47h needs its colour format (300h), a pattern's monochrome format (304h: 0 LE, else CGA6) is applied when
+the patch is built. The RM sets PGRAPH DEBUG_2 bit 28, so an object switch drops the D3D state.
+
+## NV4
+
+The TNT's RMs (3.68, 71.84, 6.50, 72.14) hand the NV1- and NV3-style classes (17h, 18h, 1Ch-1Fh, 21h, 36h, 37h, 4Bh
+and the surfaces 58h-5Bh) to PGRAPH under the same class numbers. What they require:
+
+- RMs after 3.68 give a channel one of 58h and 59h and one of 5Ah and 5Bh, and refuse the second. So 1Fh, which
+  reads 59h, is refused there, and 48h draws without a zeta surface.
+- The NV1- and NV3-style classes take operations 0-2. PGRAPH raises ILLEGAL on their operation (2FCh, 304h on 37h)
+  and context binds, and the RM writes the object's word A and goes on. On operation 3 the RMs after 3.68 stop the
+  channel.
+- Every RM sets PGRAPH's data check (DEBUG_3 bit 20). 3.68 and 6.50 acknowledge a data error and go on; 71.84 stops
+  the channel. So each value must be one the method takes.
+- 71.84 and 72.14 refuse 36h and 76h. On XP, 72.14 restarts the guest when asked for 82h, 85h or 87h.
+
+## NV5
+
+The TNT2's RMs (3.68, 71.84, 6.50, 72.14) also give 63h, 64h and 65h, and 3.68 and 6.50 give 66h. They hand these
+to PGRAPH as 77h, 60h, 61h and 76h. The colour conversion (2FCh on 63h, 3E0h on 64h, 2F8h on 65h and 66h) is
+ILLEGAL on those hardware classes, and the RM writes it into the object's word A (bits 21:20; on 64h only 3.68
+does). 6.50, 71.84 and 72.14 write word A without bit 25, which the emulator takes as no surface bound, so it draws
+nothing after the write. What else differs from NV4:
+
+- PGRAPH takes the NV1- and NV3-style operation and context methods itself. Binding 17h as the colour key of an
+  NV1-style class is a data error (they take 57h). 3.68, 71.84 and 72.14 then set the key bit themselves; 6.50 goes
+  on.
+- 71.84 and 72.14 refuse 36h, 66h and 76h; 3.68 alone gives 7Ah. The 58h-5Bh rule, the data check and 72.14's
+  restarts on 82h, 85h and 87h are as on NV4.
+
+## NV10
+
+The GeForce 256's RMs (3.68, 71.84, 6.50, 71.89) drop 54h and 55h and add 56h, 62h, 67h, 7Ah, 7Bh, 88h-8Ah and
+93h-95h; 3.68 alone keeps 60h. Every class but 67h reaches PGRAPH under its own number, and no NV1- or NV3-style
+method raises ILLEGAL or a data error. What else differs from NV5:
+
+- With a 56h object in the channel the RMs refuse 94h and 95h, with a status other than the one for a missing
+  class. The 94h and 95h cases free the 56h object first.
+- 67h is a software object (RAMHT engine 0). PFIFO traps each of its methods to the RM, which steps past them all
+  but writes no notifier.
+- The RMs hand 48h to PGRAPH, and the emulator raises ILLEGAL on its methods; 3.68 then freezes the guest.
+- 71.84 and 71.89 refuse 36h, 66h and 76h. The 58h-5Bh rule is as on NV4, and 71.89 restarts the guest on 82h,
+  85h and 87h as 72.14 does.
+
+## NV15
+
+The GeForce2's RMs (5.32, 71.84, 6.50, 71.89 and the Linux 71.86.15) add 96h and 9Fh to the GeForce 256's classes
+and keep 56h; none gives 9Eh or 60h. Every class but 67h reaches PGRAPH under its own number, and 67h is a software
+object as on NV10. What else differs from NV10:
+
+- With a 96h object in the channel 5.32, 71.84, 6.50 and the Linux RM refuse 94h and 95h, as with 56h. The 94h and
+  95h cases free both.
+- 56h has no method that turns off 96h's logic op (D40h). After a stuck `96-logic-xor`, the fresh channel of the
+  Windows RMs still had it on (the Linux RM's did not), so the 56h case runs before the 96h cases.
+- The 58h-5Bh rule is as on NV4 on every RM, 5.32 included. 71.84, 71.89 and the Linux RM refuse 36h, 66h and 76h.
+  71.89 restarts the guest on 82h, 85h and 87h; the Linux RM refuses them.
+- The emulator raises ILLEGAL on 48h's methods as on NV10; 5.32 then freezes the guest.
