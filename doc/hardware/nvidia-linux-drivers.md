@@ -427,6 +427,17 @@ Versions:
   bytes on, still without pixel panning.
 - **Report:** none needed.
 
+### Interlaced modes
+
+- **Linux:** the X driver offers interlaced modes; its 1200×900i on the TNT writes `CR39` = `3Ah` (half the
+  horizontal total), VT `3FFh` (1025 lines) and VDE `383h`: frame values, each field scanning half.
+- **Windows:** no interlaced mode offered (25 to 391 modes per driver, none interlaced; XP refuses `DM_INTERLACED`
+  with `CDS_TEST`); `CR39` stays `FFh`.
+- **Hardware (inferred):** runs; nouveau and rivafb program the same way.
+- **Evidence:** NV4_TRACE of nvdisp's gsys-lx job; gsys-dpm's mode lists under 3.68, 6.50, 29.57, 71.84 and 71.89.
+- **Emulator:** interlaces on `CR39` since `fix(nvidia): interlace on CR39`; before, every field scanned the frame.
+- **Report:** none needed.
+
 ### Software-interrupt test at start-up
 
 - **Linux:** the RM sets `PMC_INTR_EN_0` = 2 and writes `80000000h` to `PMC_INTR_0`, then expects INTA. Without it:

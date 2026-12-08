@@ -84,6 +84,7 @@ typedef struct {
     int      dpms;        /* the svga core's DPMS state: a black frame of the screen's last size */
     unsigned width;       /* pixels a scan line shows */
     int      linear;      /* scanout and the A0000h window address video memory linearly, whatever CR14 and CR17 say */
+    int      interlace;   /* two fields a frame, the vertical timings each field's */
 } nv3_rig_display_t;
 
 void     nv3_rig_display(nv3_rig_t *rig, nv3_rig_display_t *display);

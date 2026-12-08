@@ -535,6 +535,7 @@ nv_test_recompute(svga_t *svga)
         svga->hdisp *= svga->dots_per_clock;
     }
     svga->vtotal = svga->dispend = svga->vsyncstart = svga->vblankstart = 0;
+    svga->interlace = 0; /* as svga_recalctimings, which leaves it to the card */
     /* the horizontal blank and the line compare, as svga_recalctimings computes them */
     svga->hblankstart     = svga->crtc[2];
     svga->hblank_end_val  = (svga->crtc[3] & 0x1f) | ((svga->crtc[5] & 0x80) ? 0x20 : 0x00);

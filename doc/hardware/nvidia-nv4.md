@@ -659,6 +659,15 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   picture on screen, and the screen-off width, in character clocks, made it
   80 pixels wide. Found by reading the VGA registers before and after through
   `/dev/port`.
+- `CR39` other than `FFh` interlaces: the CRTC's vertical timings count a
+  frame's lines and each field scans half, the odd field a row on (nouveau,
+  xf86-video-nv and rivafb write half the horizontal total there, `FFh` for
+  "interlace off"; 29.57's `ActivateInterlacedStereo` doubles every vertical
+  timing as it sets it). Its reset value is `FFh`, as every BIOS traced
+  writes at POST. Linux 71.86 offers 1200×900i: `CR39` = `3Ah`, VT `3FFh`,
+  VDE `383h` (traced); ignored, every field scanned the whole frame. NVIDIA's
+  Windows drivers offer no interlaced mode and write only `FFh`. `CR41`
+  (nouveau's extra vertical bits) is never written by them.
 - Without an extended pixel format (CR28 bits 1:0 clear) the VGA's renderer
   goes by 8 bits a pixel, whatever the mode before left. The svga core kept
   the extended depth: Win98's shutdown splash, a 320×400 VGA mode in 256

@@ -77,6 +77,32 @@ nv_vga_extend_timing(svga_t *s)
         s->split = 0xffffff;
 }
 
+/* The extended CRTC registers at power-on and reset: 0, but CR39 FFh, interlace off, as every BIOS traced writes it
+   at POST. */
+void
+nv_vga_extended_reset(svga_t *s)
+{
+    memset(&s->crtc[0x19], 0, sizeof(s->crtc) - 0x19);
+    s->crtc[0x39] = 0xff;
+}
+
+/* CR39 other than FFh interlaces (nouveau, xf86-video-nv and rivafb write half the horizontal total there, FFh for
+   "interlace off"): the vertical timings count a frame's lines and each field scans half of them, the odd field a row
+   on, as the svga core's interlace does. */
+static void
+nv_vga_interlace(svga_t *s)
+{
+    s->interlace = s->crtc[0x39] != 0xff;
+    if (!s->interlace)
+        return;
+    s->vtotal >>= 1;
+    s->dispend >>= 1;
+    s->vsyncstart >>= 1;
+    s->vblankstart >>= 1;
+    if (s->split != 0xffffff)
+        s->split >>= 1;
+}
+
 /* The bytes a second scanout reads, which PGRAPH's memory shares, at `pixel_clock` Hz. */
 static void
 nv_vga_scanout_bandwidth(nv_t *d, double pixel_clock)
@@ -297,8 +323,10 @@ nv_vga_recalc(svga_t *s)
             s->render = nv_vga_render_off;
         }
     }
-    if (d->chip->crtc_timing_extensions)
+    if (d->chip->crtc_timing_extensions) {
         nv_vga_extend_timing(s);
+        nv_vga_interlace(s);
+    }
     const double frequency = nv_pramdac_pixel_clock(d);
     const int    vpll      = d->chip->pll_select_vpll ? (d->pll[3] & 0x10000) != 0 : (s->miscout & 8) != 0;
     if (vpll && frequency > 0.0)

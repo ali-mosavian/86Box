@@ -5087,6 +5087,34 @@ test_display_extended_timing(void)
     nv3_rig_destroy(r);
 }
 
+/* CR39 other than FFh interlaces: the CRTC's vertical timings stay a frame's and each field scans half of them.
+   nouveau, xf86-video-nv and rivafb write half the horizontal total there for an interlaced mode and FFh ("interlace
+   off") otherwise; NVIDIA's drivers and the BIOSes write FFh (with CR2D bit 4 set, 1FFh). Linux 71.86's 1200x900i
+   writes CR39 = 3Ah with VT 3FFh (1025 lines) and VDE 383h (900), traced. The model ignored CR39 and scanned the
+   whole frame in every field. */
+static void
+test_display_interlace(void)
+{
+    nv3_rig_t        *r = tnt_rig();
+    nv3_rig_display_t display;
+
+    crtc_write(r, 0x25, 0x0f); /* 1024 lines more of each vertical timing */
+    nv3_rig_display(r, &display);
+    CHECK(!display.interlace && display.vtotal == 1024 && display.dispend == 1024, "after a reset: interlace %d, %u %u",
+          display.interlace, display.vtotal, display.dispend);
+    crtc_write(r, 0x39, 0x3a);
+    nv3_rig_display(r, &display);
+    CHECK(display.interlace && display.vtotal == 512 && display.dispend == 512 && display.vsyncstart == 512 &&
+              display.vblankstart == 512,
+          "CR39 3Ah: interlace %d, %u %u %u %u", display.interlace, display.vtotal, display.dispend,
+          display.vsyncstart, display.vblankstart);
+    crtc_write(r, 0x39, 0xff);
+    crtc_write(r, 0x2d, 0x10);
+    nv3_rig_display(r, &display);
+    CHECK(!display.interlace && display.vtotal == 1024, "1FFh: interlace %d, %u", display.interlace, display.vtotal);
+    nv3_rig_destroy(r);
+}
+
 /* Detonator 3.68's Win98 driver shows its cursor through the CRTC on the TNT and the TNT2: an image in video memory at
    CR2F, CR30 (bit 7 set) and CR31 bits 7:2 (CR31 bit 0 the enable), placed by 680300h. Without it no cursor showed. */
 static void
@@ -5994,6 +6022,7 @@ static const test_t display_tests[] = {
     { "32-bit cursor",    test_display_cursor_32bit   },
     { "inverting cursor", test_display_cursor_inverting },
     { "DPMS",             test_display_dpms             },
+    { "interlace",        test_display_interlace        },
     { "extended linear",  test_display_extended_linear  },
     { "extended byte panning", test_display_extended_byte_panning },
     { "VGA depth", test_display_vga_depth },

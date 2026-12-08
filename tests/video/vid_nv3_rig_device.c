@@ -236,6 +236,7 @@ nv3_rig_display(nv3_rig_t *rig, nv3_rig_display_t *display)
     display->dpms         = s->dpms;
     display->width        = (unsigned) s->hdisp;
     display->linear       = s->fb_only;
+    display->interlace    = s->interlace;
 }
 
 uint32_t

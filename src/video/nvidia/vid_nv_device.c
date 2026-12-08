@@ -714,6 +714,7 @@ nv_device_init(const device_t *info, const nv_chip_t *chip)
         d->secondary_ddc_gpio = i2c_gpio_init("ddc_nv5_secondary");
     svga_init(info, &d->svga, d, chip->vram_size, nv_vga_recalc, nv4_port_in, nv4_port_out,
               nv_has_cursor(d) ? nv10_cursor_draw : NULL, chip->pvideo ? nv10_pvideo_draw : NULL);
+    nv_vga_extended_reset(&d->svga);
     const nv_trace_device_t inputs = {
         .priv      = d,
         .board     = ((uint32_t) chip->id << 16) | chip->pci_device,
@@ -824,7 +825,7 @@ nv_device_reset(void *priv)
     if (d->chip->pvideo)
         d->chip->pvideo->reset(d);
     // The extended CRTC registers; the BIOS sets the VGA ones as it starts.
-    memset(&d->svga.crtc[0x19], 0, sizeof(d->svga.crtc) - 0x19);
+    nv_vga_extended_reset(&d->svga);
     nv_vga_pixel_format_changed(&d->svga);
     nv_device_update_vga_window(d);
     if (nv_has_cursor(d))

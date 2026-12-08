@@ -1146,6 +1146,7 @@ uint16_t nv_vga_alias(const nv_t *d, uint32_t addr);
 uint8_t  nv4_rma_in(nv_t *d, uint16_t port);
 void     nv4_rma_out(nv_t *d, uint16_t port, uint8_t value);
 void     nv_vga_recalc(svga_t *s);
+void     nv_vga_extended_reset(svga_t *s);
 void     nv_vga_pixel_format_changed(svga_t *s);
 uint32_t nv_vga_direct_color(svga_t *s, uint16_t color, uint8_t bpp);
 void     nv_vga_frame_start(svga_t *s);

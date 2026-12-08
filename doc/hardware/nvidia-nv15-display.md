@@ -383,7 +383,7 @@ documented for other chips only.
 | `CR36` | I2C bus 1 read | R | ? | yes | 2: SCL. 3: SDA. The board BMP lists this pair. |
 | `CR37` | I2C bus 1 write | RW | ? | yes | 5: SCL. 4: SDA. 0: keep set. |
 | `CR38` | RMA | RW | ? | yes | Selects the RMA register behind ports `3D0h`–`3D3h`. See the [bus chapter](nvidia-nv15-bus.md). |
-| `CR39` | INTERLACE | RW | ? | yes | Half-line position in character clocks, bits 7:0 (bit 8 in `CR2D` bit 4). `FFh` = interlace off; NVIDIA's drivers write `FFh` with `CR2D` bit 4 set (`1FFh`). |
+| `CR39` | INTERLACE | RW | ? | yes | Half-line position in character clocks, bits 7:0 (bit 8 in `CR2D` bit 4). `FFh` = interlace off; NVIDIA's drivers and the BIOSes write `FFh` (with `CR2D` bit 4 set, `1FFh`). Any other value interlaces: the vertical timings stay a frame's and each field scans half. nouveau, xf86-video-nv and rivafb write half the horizontal total; 29.57's `ActivateInterlacedStereo` writes it and doubles every vertical timing; Linux 71.86's 1200×900i writes `3Ah` with VT `3FFh` (1025 lines) and VDE `383h` (traced). NVIDIA's Windows drivers offer no interlaced mode (nvdisp's gsys-dpm: none of 25 to 391 modes). |
 | `CR3A` | Scratch | W; read ? | ? | yes | As `CR2B`: init script 0 writes `00h`; no fields documented. NVIDIA's drivers never access it. |
 | `CR3B`, `CR3C` | Scratch | RW | ? | yes | VBIOS scratch. |
 | `CR3D` | TREG | RW | ? | yes | TV-related (Haiku). NVIDIA's drivers set it to `01h` while they read `CR21` in a mode set, then write `00h`. |
@@ -1176,7 +1176,9 @@ The emulator makes these choices where no NV15 measurement exists:
   GeForce 256's does (VBE probe under `NV4_TRACE=1`, the CRTC state at each
   mode set). Without the extensions those modes drew 1280×200 and
   1600×176. The start address bits are NV4's, not traced from this BIOS.
-  `CR41`, `CR39` and the `CR1A` sync bits are stored but not applied.
+  `CR39` other than `FFh` interlaces (reset `FFh`): each field scans half
+  the frame's vertical timings, the odd field a row on. `CR41` is stored
+  but not applied; no NVIDIA driver traced writes it.
   `CR28` sets the depth.
 - `CR1F` does not lock anything and reads back the last value written,
   not the 0, 1 or 3 that NVIDIA's drivers decode ([Lock](#lock)); they
