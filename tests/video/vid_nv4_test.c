@@ -134,6 +134,24 @@ test_card_bios_memory_config(void)
     nv3_rig_destroy(r);
 }
 
+/* PCI 40h-43h, SUBSYSTEM_ID_WR (envytools pci.xml, every NV chip): a writable alias of the subsystem IDs at 2Ch, which
+   are read-only themselves. Before, only the RIVA 128 had it; on the TNT to the GeForce2 40h read 0 and ignored
+   writes. */
+static void
+test_card_subsystem_alias(void)
+{
+    nv3_rig_t     *r   = tnt_rig();
+    const uint32_t ids = nv3_rig_config_read(r, 0x2c, 4);
+
+    nv3_rig_config_write(r, 0x2c, ids ^ 0xffff, 4);
+    CHECK(nv3_rig_config_read(r, 0x2c, 4) == ids, "2Ch took a write: %08x", nv3_rig_config_read(r, 0x2c, 4));
+    nv3_rig_config_write(r, 0x40, 0x5a5a1234, 4);
+    CHECK(nv3_rig_config_read(r, 0x2c, 4) == 0x5a5a1234 && nv3_rig_config_read(r, 0x40, 4) == 0x5a5a1234,
+          "after 5A5A1234h at 40h: 2Ch %08x, 40h %08x", nv3_rig_config_read(r, 0x2c, 4),
+          nv3_rig_config_read(r, 0x40, 4));
+    nv3_rig_destroy(r);
+}
+
 /* STRAPS (101000h) bit 31 enables the override (envytools pstraps.rst): a write with it set replaces the straps with
    the written bits 30:0 and reads back with bit 31; a write with it clear returns to the straps sampled at reset. The
    TNT's BIOS writes 9BFh at POST, bit 31 clear; before, any write replaced the straps, so that write turned AGP fast
@@ -6845,6 +6863,7 @@ static const test_t card_tests[] = {
     { "PBUS and PMEDIA interrupts", test_card_pbus_pmedia_interrupts },
     { "PFB registers",         test_card_pfb_registers        },
     { "straps override",       test_card_straps_override      },
+    { "subsystem alias",       test_card_subsystem_alias      },
     { "VGA window onto RAMIN", test_card_vga_window_ramin     },
     { "PGRAPH DEBUG",          test_card_pgraph_debug         },
     { "vertex state reset",    test_card_vertex_state_reset   },

@@ -1398,8 +1398,10 @@ these choices where no NV15 measurement exists:
   most. Celsius reads each array attribute of a vertex as one transfer. Before, neither took bus time.
 - PCI: COMMAND resets to `0003h` and keeps only bits 2:0. STATUS is
   read-only. The ROM BAR resets to `000C0001h` (enabled at `C0000h`).
-  MIN_GNT and MAX_LAT read 0. Subsystem IDs always come from ROM `54h`.
-  `PCI 40h`, `50h` and `54h` read 0 and ignore writes.
+  MIN_GNT and MAX_LAT read 0. Subsystem IDs come from ROM `54h`; `PCI 40h`
+  (SUBSYSTEM_ID_WR) is their writable alias on every chip, as envytools'
+  `pci.xml` has it (before, only on the RIVA 128; `greg-pci-subsystem-alias`).
+  `PCI 54h` reads 0 and ignores writes.
 - `PMCSR` at `64h` accepts only D0 and D3hot. D3hot stops BAR1, the ROM,
   the VGA memory and ports, but leaves BAR0: 29.57's `mcPowerEnterL1/L2/L3`
   end with D3 at `1864h`, and `mcPowerResume` runs through BAR0 and writes
