@@ -621,17 +621,22 @@ VRAM, behind the AGP window or the PCI GART, get a copy taken at each draw (`vid
 | 0BF8h | SURFACE_ACCESS_FLAGS | R | 0 | write flags [10:0] (surfaces 0-7, non-surface, linear, VGA), read flags [26:16]: a host write or read since the clear (`surface_flags_tests`) |
 | 0BFCh | SURFACE_ACCESS_CLR | W | | a 1 clears the flag in the same bit |
 
-Sources: M6 RRG pp. 2-335, 2-336, 2-357 to 2-365; Linux; DDX radeon_driver.c, legacy_crtc.c; model (`surface_tests`,
+Sources: M6 RRG pp. 2-335, 2-336, 2-357 to 2-365; Linux r100.c; DDX radeon_driver.c, legacy_crtc.c; model (`surface_tests`,
 `surface_swap_tests`, `surface_flags_tests`, `hdp_scratch_tests`). n is 0-7. The colour tilings take PITCHSEL in steps
 of 16 octwords; the depth tilings in steps of 2 (32-bit) or 1 (16-bit). Writable masks: HOST_PATH_CNTL 77800000h,
 HDP_DEBUG FFh, SW_SEMAPHORE FFFFh, SURFACE_CNTL F00100h, bounds 0FFFF800h, SURFn_INFO F303FFh (m).
 
 A host access to BAR0 at an offset inside [LOWER, UPPER] of a surface with PITCHSEL ≠ 0, while translation is on,
 sees the tiled surface as rows of PITCHSEL × 16 bytes from LOWER. The model translates the colour tilings with the
-macro tile of 256 bytes by 8 lines (macro with micro as macro), compares bounds with the offset modulo CONFIG_APER_SIZE (so
-both apertures see the same surfaces), lets the first matching surface win, splits an access that crosses a tile
-into bytes, and leaves the depth tilings untranslated. HOST_PATH_CNTL is stored only: both apertures reach the same
-memory.
+macro tile of 256 bytes by 8 lines (macro with micro as macro), compares bounds with the offset in BAR0's memory,
+lets the first matching surface win, splits an access that crosses a tile into bytes, and leaves the depth tilings
+untranslated.
+
+The offset: with HDP_APER_CNTL 0 an access reaches its offset in its aperture, so both apertures reach the same
+memory and surfaces; with 1, aperture 1 continues where aperture 0 ends and the bounds cover both (`hdp_aper_tests`).
+Linux writes HDP_APER_CNTL only from the RV280 on ("broken on some ASICs" before) and on an older single-function
+board takes twice CONFIG_APER_SIZE when the BIOS set it (r100_get_accessible_vram). The rest of HOST_PATH_CNTL is
+stored only.
 
 Byte swaps: an access inside a surface's bounds takes its AP0_SWP or AP1_SWP by the aperture, one outside every
 surface the NONSURF field; 1 swaps the bytes of each word, 2 reverses each dword. PITCHSEL 0 disables the tiling,
@@ -967,6 +972,7 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | `config_block_tests` | CONFIG apertures, read-only registers, CONFIG_CNTL and the VGA decode, HOST_PATH_CNTL mask, register aperture 1 |
 | `strap_tests` | CONFIG_XSTRAP on both boards, VGA_DISABLE and ROM 73h's AP_SIZE; CONFIG_BONDS 0; both read only |
 | `ap_size_tests` | AP_SIZE 00, 01, 10 sizing BAR0, its decode and CONFIG_APER_SIZE; aperture 1 reaching aperture 0's memory |
+| `hdp_aper_tests` | HDP_APER_CNTL 1: aperture 1 above aperture 0 in memory and in the surfaces' bounds; 0: both alike |
 | `bus_cntl1_tests` | BUS_CNTL1 reset, the 7000's ASIC_INIT_2 update, writable mask |
 | `bus_cntl_tests` | BUS_CNTL reset and write-only bits, HI_STAT and BM_STATUS read-only fields |
 | `bios_dis_rom_tests` | BIOS_DIS_ROM hiding the ROM BAR and showing it again; SEPROM_CNTL1 reset and mask |
@@ -1010,7 +1016,7 @@ the renderer backend and does not affect this block.
 - AP_SIZE 01 and 10: does CONFIG_APER_SIZE read half of BAR0? AP_SIZE 11.
 - TEST_CLK0 codes other than 1.
 - When GUI_IDLE_STAT latches again after reset (each busy-to-idle edge, as on the Rage 128?).
-- HDP_APER_CNTL 1, the HDP read cache, APER_REG_ENDIAN; which of two overlapping surfaces wins; the macro tile's
+- The HDP read cache, APER_REG_ENDIAN; which of two overlapping surfaces wins; the macro tile's
   16-line checkerboard the RRG names.
 - Byte swaps while SURF_TRANSLATION_DIS is set: that field says they still follow the surfaces, the NONSURF fields
   say they are "always used" then. Swap code 3.
@@ -1055,7 +1061,8 @@ the renderer backend and does not affect this block.
   takes an aperture as a BAR0 offset does. Of PMCSR only the power state is kept; D1 and D2 change only the DAC.
 - ROMIDCFG reads 6 (ST serial ROM) on both boards: the 7000's flash is a Winbond W25P10, an M25P10-compatible part,
   and the AGP RV100 dump reads 6; the 7200's ROM part is not known.
-- Surfaces: first match wins; colour tilings only, macro with micro as macro; HOST_PATH_CNTL stored only.
+- Surfaces: first match wins; colour tilings only, macro with micro as macro; HOST_PATH_CNTL stored but for
+  HDP_APER_CNTL.
 - Byte swaps follow the surfaces with SURF_TRANSLATION_DIS set, as that field says; code 3 swaps nothing.
 - MM_DATA's video memory accesses raise the access flags as BAR0's do.
 - The VGA window is paged by VGA_MEM_PS_EN alone, as the RRG says and both BIOSes program it, not also in extended

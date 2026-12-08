@@ -24,7 +24,12 @@
  *
  *          Each host aperture is half of BAR0 (CONFIG_APER_SIZE), and
  *          both reach the same memory from MC_FB_START: an access
- *          reaches its offset in its aperture [1].
+ *          reaches its offset in its aperture. HOST_PATH_CNTL's
+ *          HDP_APER_CNTL puts aperture 1 above aperture 0, one aperture
+ *          of BAR0's size, and the surfaces' bounds then cover all of it
+ *          [1]. Linux writes it only from the RV280 on, "broken on some
+ *          ASICs" before, and on an older single-function board takes
+ *          twice CONFIG_APER_SIZE when the BIOS set it [5].
  *
  *          The CPU reaches a tiled surface through the SURFACEn
  *          registers: an aperture access from SURFn_LOWER to
@@ -79,6 +84,9 @@
  *              RADEONInitSurfaceCntl (MIT licence): SURF_AP0/AP1_SWP on
  *              the front buffer's surface, tiled or not, and the
  *              NONSURF swaps, by the pixel size.
+ *
+ *          [5] Linux drivers/gpu/drm/radeon/r100.c
+ *              r100_get_accessible_vram (MIT licence).
  *
  * Authors: Ali Mosavian
  *
@@ -158,7 +166,9 @@ surface_tiling(uint32_t info, radeon_tiling_t *tiling, uint32_t *pitch)
 uint32_t
 radeon_aper_offset(const radeon_t *dev, uint32_t addr)
 {
-    return addr & (radeon_aper_size(dev) - 1);
+    const int joined = (ati_regs_stored(&dev->regs, RADEON_HOST_PATH_CNTL) & RADEON_HDP_APER_CNTL) != 0;
+
+    return addr & ((radeon_aper_size(dev) << joined) - 1);
 }
 
 uint32_t

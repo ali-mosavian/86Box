@@ -487,6 +487,39 @@ ap_size_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* HOST_PATH_CNTL's HDP_APER_CNTL puts aperture 1 above aperture 0, one
+   aperture of BAR0's size, and the surfaces' bounds take its offsets; 0
+   maps both from MC_FB_START (M6 RRG p. 2-335). A 64 MB board under the
+   64 MB BAR: its upper 32 MB only through aperture 1 with the bit set. */
+static void
+hdp_aper_tests(void)
+{
+    static uint8_t rom[RADEON_ROM_SIZE];
+    const uint32_t flags = RADEON_SURFACE_ACCESS_FLAGS;
+
+    open_sized_card(&ati_radeon7000_pci_device, NULL, 64);
+    rom[0x73]         = 0x20;
+    dev->bios_rom.rom = rom;
+    dev->bios_rom.sz  = sizeof(rom);
+    ati_radeon7000_pci_device.reset(dev);
+    cfg_wr32(0x10, 0xffffffff);
+    decode_bars();
+    wr(RADEON_SURFACE0_LOWER_BOUND, 0x02000000);
+    wr(RADEON_SURFACE0_LOWER_BOUND + 4, 0x020007ff);
+    wr(RADEON_HOST_PATH_CNTL, 0x00800000);
+    dev->lfb_mapping.write_l(LFB + 0x02000010, 0x5252b023, dev);
+    CHECK(dev->svga.vram[0x02000010] == 0x23 && dev->svga.vram[0x10] == 0);
+    CHECK(rd(flags) == 0x201);
+    CHECK(dev->lfb_mapping.read_l(LFB + 0x10, dev) == 0);
+    wr(RADEON_SURFACE_ACCESS_CLR, 0xffffffff);
+    wr(RADEON_HOST_PATH_CNTL, 0);
+    dev->lfb_mapping.write_l(LFB + 0x02000820, 0x5252b024, dev);
+    CHECK(dev->svga.vram[0x820] == 0x24 && dev->svga.vram[0x02000820] == 0);
+    CHECK(rd(flags) == 0x300);
+    dev->bios_rom.rom = NULL;
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* BUS_CNTL1 resets with BUS2_STALE_DATA_TIMER Fh; [25:12] are not
    fields (M6 RRG p. 2-11). The 7000's ASIC_INIT_2 ANDs 73FFFFFFh and ORs
    84000000h into it. */
@@ -7905,6 +7938,7 @@ main(void)
     config_block_tests();
     strap_tests();
     ap_size_tests();
+    hdp_aper_tests();
     bus_cntl1_tests();
     bus_cntl_tests();
     bios_dis_rom_tests();
