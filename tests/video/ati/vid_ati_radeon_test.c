@@ -1643,6 +1643,25 @@ cp_hold(uint32_t n)
     wr(RADEON_CP_RB_WPTR, 4 + 2 * n);
 }
 
+/* From ring dword at on: a flip, then an indirect buffer that waits for
+   it before a scratch write, then a scratch write on the ring. */
+static void
+cp_hold_ib(uint32_t at)
+{
+    ring_put(at, 0x00000089); /* CRTC_OFFSET */
+    ring_put(at + 1, 0x00034000);
+    ring_put(at + 2, 0x000101ce); /* CP_IB_BASE, CP_IB_BUFSZ */
+    ring_put(at + 3, GART_LO + 0x2000);
+    ring_put(at + 4, 4);
+    ring_put(at + 5, 0x00000579);
+    ring_put(at + 6, 0x12);
+    put32(IB, 0x000005c8); /* WAIT_UNTIL: WAIT_CRTC_PFLIP */
+    put32(IB + 4, 1);
+    put32(IB + 8, 0x0000057a);
+    put32(IB + 12, 0x13);
+    wr(RADEON_CP_RB_WPTR, at + 7);
+}
+
 /* CP_CSQ_CNTL's counts: the free dwords of each queue CSQ_MODE turns on,
    7Fh while it is empty (40007F7Fh after mode 4 in RV100 and M6 dumps),
    0 while it is off (ati-tests on an RV100). The dwords behind a wait
@@ -1674,21 +1693,30 @@ csq_count_tests(void)
     /* An indirect buffer held at its wait: its last write waits in the
        indirect queue, the ring's after it in the primary. */
     ring_put(205, 0x11);
-    ring_put(206, 0x00000089); /* CRTC_OFFSET */
-    ring_put(207, 0x00034000);
-    ring_put(208, 0x000101ce); /* CP_IB_BASE, CP_IB_BUFSZ */
-    ring_put(209, GART_LO + 0x2000);
-    ring_put(210, 4);
-    ring_put(211, 0x00000579);
-    ring_put(212, 0x12);
-    put32(IB, 0x000005c8); /* WAIT_UNTIL: WAIT_CRTC_PFLIP */
-    put32(IB + 4, 1);
-    put32(IB + 8, 0x0000057a);
-    put32(IB + 12, 0x13);
-    wr(RADEON_CP_RB_WPTR, 213);
+    cp_hold_ib(206);
     CHECK(rd(RADEON_CP_CSQ_CNTL) == (CP_ON | ((0x7f - 2) << 8) | (0x7f - 2)));
     dev->svga.vsync_callback(&dev->svga);
     CHECK(rd(RADEON_CP_RB_RPTR) == 213 && rd(RADEON_CP_CSQ_CNTL) == (CP_ON | 0x7f7f));
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* CP_STAT's queue bits, CSQ_PRIMARY_BUSY and CSQ_INDIRECT_BUSY, while
+   dwords wait in the queue (M6 RRG p. 2-134). */
+static void
+cp_stat_tests(void)
+{
+    open_decoded(NULL);
+    harness_ram_alloc();
+    cp_setup();
+    wr(RADEON_CP_CSQ_CNTL, CP_ON);
+    cp_hold(5);
+    CHECK(rd(RADEON_CP_STAT) == 0xc0000800);
+    dev->svga.vsync_callback(&dev->svga);
+    CHECK(rd(RADEON_CP_STAT) == 0);
+    cp_hold_ib(14);
+    CHECK(rd(RADEON_CP_STAT) == 0xc0001800);
+    dev->svga.vsync_callback(&dev->svga);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 21 && rd(RADEON_CP_STAT) == 0);
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -1718,7 +1746,7 @@ cp_wait_tests(void)
     put32(IB + 12, 0xbeef0002);
     wr(RADEON_CP_RB_WPTR, 7);
     CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0 && rd(RADEON_SCRATCH_REG0 + 4) == 0);
-    CHECK(rd(RADEON_RBBM_STATUS) == 0x80010140 && rd(RADEON_CP_STAT) == 0xc0000000);
+    CHECK(rd(RADEON_RBBM_STATUS) == 0x80010140 && rd(RADEON_CP_STAT) == 0xc0001800);
 
     /* Work queued behind the wait waits too. */
     ring_put(7, 0x00000004); /* BIOS_0_SCRATCH */
@@ -5404,7 +5432,7 @@ engine_time_tests(void)
     cp_put(sizeof(paint) / 4, paint);
     CHECK(desk(639, 479) == 6 && rd(RADEON_SCRATCH_REG0 + 4) == 0);
     CHECK(rd(RADEON_CP_RB_RPTR) == 9 && get32(WB + 0x20) == 9);
-    CHECK(rd(RADEON_RBBM_STATUS) == 0x80070140 && rd(RADEON_CP_STAT) == 0xc0000000);
+    CHECK(rd(RADEON_RBBM_STATUS) == 0x80070140 && rd(RADEON_CP_STAT) == 0xc0000800);
     CHECK(dev->eng.timer.ts_integer == t0 + 1293);
     tsc = t0 + 1292;
     dev->eng.timer.callback(dev->eng.timer.priv);
@@ -5498,6 +5526,7 @@ main(void)
     cp_tests();
     rbbm_cntl_tests();
     csq_count_tests();
+    cp_stat_tests();
     cp_wait_tests();
     twod_tests();
     gart_tiled_tests();

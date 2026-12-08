@@ -29,6 +29,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `cp_tests`, `cp_wait_tests` | Ring, indirect buffers, microcode RAM, PM4 types, WAIT_UNTIL, scratch writeback |
 | `rbbm_cntl_tests` | RBBM_CNTL at both offsets, its reset value and fields |
 | `csq_count_tests` | CP_CSQ_CNTL's free dwords of each queue |
+| `cp_stat_tests` | CP_STAT's queue busy bits |
 | `twod_tests`, `clut_tests`, `hostdata32_tests`, `smalltext_tests` | 2D engine, LOAD_PALETTE and the CLUT onto 16 and 8 bpp, 32 bpp host data scissor, SMALLTEXT headers by microcode build |
 | `gart_tiled_tests` | Tiled surfaces outside video memory, through the GART |
 | `hostdata_ring_tests` | Host data through the ring of eight dwords, completed from it at HOST_DATA_LAST |

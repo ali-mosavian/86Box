@@ -133,6 +133,8 @@
 #define RBBM_CNTL_RW       0xffe2777f /* RB_SETTLE, the ABORTCLKS_*, CPQ_DATA_SWAP, the NO_ABORT_* */
 #define SOFT_RESET_RW      0x00001fff /* SOFT_RESET_CP to SOFT_RESET_CG */
 #define CP_BUSY            0xc0000000 /* CP_STAT: CP_BUSY, CMDSTRM_BUSY */
+#define CSQ_PRIMARY_BUSY   0x00000800 /* CP_STAT */
+#define CSQ_INDIRECT_BUSY  0x00001000
 #define RBBM_BUSY          0x80010000 /* RBBM_STATUS: GUI_ACTIVE, CP_CMDSTRM_BUSY */
 #define WAIT_UNTIL_RW      0xc7ffdfff
 #define WAIT_CRTC_PFLIP    0x00000001
@@ -469,7 +471,8 @@ cp_status_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t *
     const int busy = stream_busy(dev);
 
     if (off == RADEON_CP_STAT)
-        *val = busy ? CP_BUSY : 0;
+        *val = (busy ? CP_BUSY : 0) | (csq_primary_dwords(dev) ? CSQ_PRIMARY_BUSY : 0)
+            | (csq_indirect_dwords(dev) ? CSQ_INDIRECT_BUSY : 0);
     else
         *val = CMDFIFO_AVAIL | HIRQ_ON_RBB | (busy ? RBBM_BUSY : 0) | radeon_engine_status(dev);
     return 1;

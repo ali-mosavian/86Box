@@ -614,7 +614,7 @@ Worked example (engine_time_tests), on the Radeon 7000 PCI after the BIOS clock 
 2. A PAINT_MULTI fill of the 640x480 8 bpp desktop writes 307,200 bytes: 307,200 / 16 = 19,200 clocks, which is
    19,200 / 148.5 MHz = 129.3 µs.
 3. While it runs, RBBM_STATUS reads 80070140h (GUI_ACTIVE, RB2D, E2, CP_CMDSTRM_BUSY, HIRQ_ON_RBB, 64 FIFO entries
-   free) and CP_STAT reads C0000000h.
+   free) and CP_STAT reads C0000800h, the fence's dwords waiting in the primary queue.
 4. The SCRATCH_REG1 write behind the fill lands 129.3 µs later. Then RBBM_STATUS reads 140h and CP_STAT 0.
 
 On the 7200 with both channels and DDR, W = 32.
@@ -789,8 +789,9 @@ The tests are in `tests/video/ati/vid_ati_radeon_test.c` and run as the `ATI.Rad
 | --- | --- |
 | `cp_tests` | Reset status (RBBM_STATUS 140h at both offsets, CP_STAT 0, ME_CNTL 40000000h); RBBM_SOFT_RESET and its mirror; WAIT_UNTIL and ISYNC_CNTL masks; scratch copies, including CPU writes; the ME RAM's 6-bit high part; type 0, type 2, NOP and an IB from the ring; nothing running before CSQ_MODE; partial packets waiting; ME_MODE 0; RB_RPTR_WR_ENA; wrap on an 8-dword ring; RB_NO_UPDATE; BUF_SWAP 2 |
 | `rbbm_cntl_tests` | RBBM_CNTL at ECh and E44h, Fh at reset, its fields only |
+| `cp_stat_tests` | CP_STAT's CSQ_PRIMARY_BUSY and CSQ_INDIRECT_BUSY while dwords wait behind a hold |
 | `csq_count_tests` | CP_CSQ_CNTL's counts: 0 for a queue that is off, 7Fh empty, less the dwords behind a wait in the ring or an IB |
-| `cp_wait_tests` | WAIT_CRTC_PFLIP in an IB holds the IB and the ring (RBBM_STATUS 80010140h, CP_STAT C0000000h) until vertical sync takes the flip; a wait with no flip pending, and one on CRTC2, pass at once |
+| `cp_wait_tests` | WAIT_CRTC_PFLIP in an IB holds the IB and the ring (RBBM_STATUS 80010140h, CP_STAT C0001800h) until vertical sync takes the flip; a wait with no flip pending, and one on CRTC2, pass at once |
 | `engine_time_tests` | Engine time and the CP hold: the 129.3 µs fill, RBBM_STATUS 80070140h, the fence landing when the timer fires, the 3D busy bits, 32 bytes a clock on the R100 |
 | `dma_tests` | GUI and video DMA tables, DTAQ_AVAIL 2 and 8, register-space destinations, end-of-table interrupts |
 | `irq_tests` | GEN_INT latching, enables, W1C and SW_INT_SET |
@@ -859,7 +860,8 @@ Environment switches:
   each queue's free dwords.
 - **Status.** CP_CSQ_STAT reads 0. CMDFIFO_AVAIL always reads 40h and HIRQ_ON_RBB 1: the
   command FIFO takes each write at once.
-  - With packets left or a hold: RBBM_STATUS adds 80010000h and CP_STAT reads C0000000h.
+  - With packets left or a hold: RBBM_STATUS adds 80010000h and CP_STAT reads C0000000h, with CSQ_PRIMARY_BUSY and
+    CSQ_INDIRECT_BUSY while dwords wait in their queues. The other unit bits read 0.
   - While the timeline is busy: the engine bits and GUI_ACTIVE.
 - **WAIT_UNTIL.**
   - From the stream, only a pending CRTC1 flip holds it (CRTC_PFLIP without ENG_DISPLAY_SELECT, or BOTH_CRTC_PFLIP).
