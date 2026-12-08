@@ -2344,10 +2344,13 @@ pm_dac_pdwn(rr *r)
         return;
     u32 dc = rd(r, DAC_CNTL);
     rr_check_mask(r, "DAC_PDWN clear after POST", DAC_PDWN, 0, dc);
+    rr_vga_retraces(3, 300);
     plat_shot("pm-dac-on");
     wr(r, DAC_CNTL, dc | DAC_PDWN);
+    rr_vga_retraces(3, 300);
     plat_shot("pm-dac-pdwn");
     wr(r, DAC_CNTL, dc);
+    rr_vga_retraces(3, 300);
     plat_shot("pm-dac-back");
     rr_note(r, "outcome on the screen: pm-dac-on and pm-dac-back lit, pm-dac-pdwn black");
 }
@@ -2360,8 +2363,10 @@ pm_dac_macro(rr *r)
     u32 m = rd(r, DAC_MACRO_CNTL);
     rr_check_mask(r, "R, G, B powered up after POST", 0x00070000u, 0, m);
     wr(r, DAC_MACRO_CNTL, m | 0x00010000u);
+    rr_vga_retraces(3, 300);
     plat_shot("pm-dac-macro-r");
     wr(r, DAC_MACRO_CNTL, m | 0x00070000u);
+    rr_vga_retraces(3, 300);
     plat_shot("pm-dac-macro-rgb");
     wr(r, DAC_MACRO_CNTL, m);
     rr_note(r, "outcome on the screen: pm-dac-macro-r with no red, pm-dac-macro-rgb black");

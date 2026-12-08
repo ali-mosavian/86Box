@@ -181,6 +181,9 @@ void rr_info(rr *r, const char *what, u32 value); /* RESULT case INFO what value
 void rr_skip(rr *r, const char *why);             /* RESULT case SKIP why */
 void rr_stuck(rr *r, const char *what);           /* RESULT case STUCK what: an engine never went idle */
 void rr_note(rr *r, const char *fmt, ...);        /* a detail line under the case */
+/* n starts of the VGA core's vertical retrace (input status 1, port 3DAh bit 3) within ms milliseconds; 1 if they
+   came. A shot taken after them shows what was set before. */
+int rr_vga_retraces(u32 n, u32 ms);
 
 /* ---- engines ---- */
 

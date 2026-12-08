@@ -300,8 +300,6 @@ hold(u32 ms)
         ;
 }
 
-static int wait_vga_retraces(u32 n, u32 ms);
-
 static u32 dba;       /* DISPLAY_BASE_ADDR the block uses: MC_FB_START, so offsets are video memory offsets */
 static u32 post_ref;  /* PPLL_REF_DIV as POST left it */
 static u32 frame_key; /* what FB0 holds: fmt | width << 8, 0 for not the standard frame */
@@ -329,7 +327,7 @@ save_state(rr *r)
             "VCLK_ECP_CNTL %x MISC %x",
             saved.mmio[0], saved.mmio[1], saved.mmio[2], saved.pll[1], saved.pll[2], saved.pll[3], saved.pll[4],
             saved.pll[5], saved.pll[6], saved.misc);
-    wait_vga_retraces(3, 300);
+    rr_vga_retraces(3, 300);
     plat_shot("vga-saved"); /* the console as the block found it; vga-restored is compared with it */
 }
 
@@ -357,23 +355,6 @@ wait_frames(rr *r, u32 n, u32 ms)
     return 1;
 }
 
-/* n starts of the VGA core's vertical retrace (input status 1, port 3DAh bit 3), at most ms milliseconds. */
-static int
-wait_vga_retraces(u32 n, u32 ms)
-{
-    u32 t0  = plat_ms();
-    int was = !!(plat_inb(0x3da) & 8);
-    while (n) {
-        int now = !!(plat_inb(0x3da) & 8);
-        if (now && !was)
-            n--;
-        was = now;
-        if (plat_ms() - t0 > ms)
-            return 0;
-    }
-    return 1;
-}
-
 /* Three frames so the screen shows what is set, then the screenshot. */
 static void
 shot(rr *r, const char *what)
@@ -381,7 +362,7 @@ shot(rr *r, const char *what)
     if (in_ext(r))
         wait_frames(r, 3, 300);
     else
-        wait_vga_retraces(3, 300);
+        rr_vga_retraces(3, 300);
     rr_note(r, "shot %s", what);
     plat_shot(what);
 }
@@ -430,10 +411,10 @@ frame_mhz(rr *r, u32 n)
 static u32
 vga_mhz(u32 n)
 {
-    if (!wait_vga_retraces(1, 300))
+    if (!rr_vga_retraces(1, 300))
         return 0;
     u32 t0 = plat_ms();
-    if (!wait_vga_retraces(n, n * 100 + 500))
+    if (!rr_vga_retraces(n, n * 100 + 500))
         return 0;
     u32 dt = plat_ms() - t0;
     return dt ? n * 1000000u / dt : 0;
@@ -2492,7 +2473,7 @@ restore_state(rr *r)
             "PPLL_DIV_0..3 %x %x %x %x",
             bad, (u32) N_SAVED, rd(r, CRTC_GEN_CNTL), rd(r, CRTC_EXT_CNTL), rr_pll_rd(r, PPLL_DIV_0),
             rr_pll_rd(r, PPLL_DIV_0 + 1), rr_pll_rd(r, PPLL_DIV_0 + 2), rr_pll_rd(r, PPLL_DIV_0 + 3));
-    wait_vga_retraces(3, 300);
+    rr_vga_retraces(3, 300);
     plat_shot("vga-restored");
 }
 

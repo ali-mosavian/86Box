@@ -206,7 +206,9 @@ plat_us(void)
 
 /* The runner (vmrun.py) saves the screen when it reads the line, up to 0.1 s of real time later. A sleeping guest's
    clock runs well ahead of real time (a 2 s sleep let later states into the shots), so the hold is busy: 3 s of
-   guest time. */
+   guest time. Under a loaded host even that let later states in; an emulator run with HL_PAUSE_ON="SHOT " pauses at
+   the line and the runner resumes it after the screenshot, so the shot is the state at the line. Callers wait for
+   the screen to show their state first (rr_vga_retraces, or frames in extended modes). */
 void
 plat_shot(const char *what)
 {

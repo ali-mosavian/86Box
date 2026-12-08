@@ -258,6 +258,22 @@ rr_note(rr *r, const char *fmt, ...)
     rr_logf("  %s", line);
 }
 
+int
+rr_vga_retraces(u32 n, u32 ms)
+{
+    u32 t0  = plat_ms();
+    int was = !!(plat_inb(0x3da) & 8);
+    while (n) {
+        int now = !!(plat_inb(0x3da) & 8);
+        if (now && !was)
+            n--;
+        was = now;
+        if (plat_ms() - t0 > ms)
+            return 0;
+    }
+    return 1;
+}
+
 /* ---- engines ---- */
 
 int
