@@ -29,9 +29,10 @@
  *          A TCL draw (VF_CNTL's TCL_ENABLE) takes its vertices through
  *          the TCL (vid_ati_radeon_tcl.c) into clip space first, then
  *          into the setup engine; a primitive wholly outside one of the
- *          TCL's planes is dropped, one across a plane that cuts is cut
- *          there, and a cut triangle goes on as the polygon left, its
- *          parts shaded by the triangle's provoking vertex.
+ *          TCL's planes is dropped, as is a triangle the TCL culls by its
+ *          winding, one across a plane that cuts is cut there, and a cut
+ *          triangle goes on as the polygon left, its parts shaded by the
+ *          triangle's provoking vertex.
  *
  *          Packets:
  *          - 3D_DRAW_IMMD (29h): VTX_FMT, VF_CNTL, then the vertices
@@ -638,7 +639,8 @@ cut(radeon_t *dev, const batch_t *b, const uint32_t *at, unsigned n)
 
 /* A primitive of n of the batch's vertices, at at (1 a point, 2 a line,
    3 a triangle). A TCL draw's is dropped wholly outside one of the TCL's
-   planes and cut across one that cuts. */
+   planes or, a triangle, when the TCL culls it, and cut across a plane
+   that cuts. */
 static void
 primitive(radeon_t *dev, const batch_t *b, const uint32_t *at, unsigned n)
 {
@@ -652,6 +654,8 @@ primitive(radeon_t *dev, const batch_t *b, const uint32_t *at, unsigned n)
             all &= b->code[at[k]];
         }
         if (all)
+            return;
+        if ((n == 3) && radeon_tcl_culled(b->tcl, &b->clip[at[0]], &b->clip[at[1]], &b->clip[at[2]]))
             return;
         if (any & ~RADEON_TCL_DISCARD) {
             cut(dev, b, at, n);

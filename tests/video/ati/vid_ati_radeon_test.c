@@ -6917,6 +6917,42 @@ tcl_guard_tests(void)
     ati_radeon7200_agp_device.close(dev);
 }
 
+/* The TCL culls a triangle by its winding in clip space, y up, under
+   UCP_VERT_BLEND_CTL's CULL_FRONT [29] and CULL_BACK [30], CULL_FRONT_IS_CCW
+   [28] naming the front (Mesa radeon_reg.h; radeon_state.c,
+   radeonCullFace and radeonFrontFace). Setup draws both faces (SE_OGL),
+   then culls back faces as Mesa sets it beside the TCL's, which must
+   agree. A winds counter-clockwise on the left, B clockwise on the right. */
+static void
+tcl_cull_tests(void)
+{
+    static const float    identity[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+    static const float    faces[]      = { -1, -1, 0.5f, 0, -1, 0.5f, -1, 1, 0.5f,
+                                           1, 1, 0.5f, 1, -1, 0.5f, 0, 1, 0.5f };
+    static const uint16_t idx[]        = { 0, 1, 2, 3, 4, 5 };
+    static const uint32_t se_back      = SE_OGL & ~(3u << SE_BFACE_SHIFT);
+    static const struct {
+        uint32_t ucp, se;
+        int      a, b;
+    } cases[] = {
+        { 0x10000000, SE_OGL,  1, 1 }, /* no culling */
+        { 0x50000000, SE_OGL,  1, 0 }, /* CULL_BACK, CCW fronts: B */
+        { 0x30000000, SE_OGL,  0, 1 }, /* CULL_FRONT, CCW fronts: A */
+        { 0x40000000, SE_OGL,  0, 1 }, /* CULL_BACK, CW fronts: A */
+        { 0x70000000, SE_OGL,  0, 0 }, /* both */
+        { 0x50000000, se_back, 1, 0 }, /* Mesa's back-face culling: B */
+    };
+
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        tcl_open(identity);
+        wr(R3D_SE_CNTL, cases[c].se);
+        wr(TCL_UCP_BLEND, cases[c].ucp);
+        tcl_draw(3, faces, 6, idx, 6);
+        CHECK(px(32, 192) == (cases[c].a ? 0xf800 : 0) && px(224, 64) == (cases[c].b ? 0xf800 : 0));
+        ati_radeon7200_agp_device.close(dev);
+    }
+}
+
 /* The setup engine's 1/W reaches a unit as its own W: a quad at W 4 has
    each texel where W 1 puts it under TXFORMAT's PERSPECTIVE_ENABLE, which
    both Catalyst drivers set on every unit (traces); without it the unit
@@ -7468,6 +7504,7 @@ main(void)
     tcl_draw_tests();
     tcl_clip_tests();
     tcl_guard_tests();
+    tcl_cull_tests();
     tcl_fog_tests();
     tcl_light_tests();
     tcl_blend_tests();

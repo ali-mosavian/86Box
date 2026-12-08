@@ -241,7 +241,7 @@ driver are under [Vector memory](#vector-memory).
 | [21:18] | VERTEX_BLEND_SRC_0–3 | Bit n: matrix n takes the secondary position and normal (XY1, Z1, W1, NORM1), else the primary | Mesa radeon_reg.h; both ATI Direct3D drivers' tweening traces |
 | 22 | VERTEX_BLEND_WGT_MINUS_ONE | The last matrix's share is one less the weights; both ATI Direct3D drivers set it | Mesa radeon_reg.h; traces; Direct3D's blend rule |
 | 28 | CULL_FRONT_IS_CCW | 0 clockwise, 1 counter-clockwise front faces | Mesa radeon_reg.h, radeon_state.c |
-| 29, 30 | CULL_FRONT, CULL_BACK | TCL face culling | Mesa radeon_state.c |
+| 29, 30 | CULL_FRONT, CULL_BACK | Drop front or back triangles, by their winding in clip space (y up) | Mesa radeon_state.c |
 | 31 | FORCE_W_TO_ONE | Name only; both ATI Direct3D drivers set it | Mesa radeon_reg.h; traces |
 
 Traced values:
@@ -630,7 +630,8 @@ pre-transformed vertices (inferred), not this internal band.
 
 Mesa sets TCL CULL_FRONT and CULL_BACK together with SE_CNTL's face culling. CULL_FRONT_IS_CCW follows glFrontFace, but
 unlike SE_CNTL it is not inverted for FBOs (Mesa radeon_state.c). The Direct3D drivers leave the TCL cull bits clear
-(traces). The model culls in setup only.
+(traces). The model culls a TCL triangle by the sign of the determinant of its vertices' clip-space (x, y, w), positive
+counter-clockwise, before it is cut; setup then culls by SE_CNTL as well. With Mesa's settings the two agree.
 
 ### Divide and viewport handoff
 
@@ -876,6 +877,7 @@ PER_LIGHT_CTL_0 = 27h:
 | `tcl_draw_tests` | Quake III's 2D projection at z = −w draws inside |
 | `tcl_clip_tests` | A triangle behind the eye draws nothing; one across the near plane is cut; user plane 0 (−1, 0, 0, 0) with UCP 10000005h |
 | `tcl_guard_tests` | Scalars 48–51 = 1, 1, 2, 1: a triangle past the discard plane is dropped, one across 2w cut there |
+| `tcl_cull_tests` | CULL_FRONT and CULL_BACK under each CULL_FRONT_IS_CCW drop the clip-space CCW or CW triangle; Mesa's back-face culling in setup and TCL agree |
 | `tcl_fog_tests` | LINEAR fog (0, 1, −0.5) at z 0.5 gives f = 0.75: red under blue fog is (191, 0, 64); without COMPUTE_SPECULAR, blue |
 | `tcl_blend_tests` | The XP driver's 1–3 weight blends move a rectangle by the blend of MODELPROJECT_1–3; no blend operations or positions not blended leave it; normals blend through IT_MODELVIEW_n (N.L 0.25), eye positions through MODELVIEW_n (fog 0.375) |
 | `tcl_tween_tests` | The drivers' tween: a weight kept from the factor's draw (a 1-weight blend moves 48 pixels); t 0.25 to a second position 1 to the right moves 32; normals tweened give N.L 0.75 |
@@ -914,7 +916,7 @@ output. The TCL arithmetic itself runs in `src/video/ati/vid_ati_radeon_tcl*.c` 
 - Whether fog needs LIGHTING_ENABLE (Mesa's comment against the 7189 D3D trace).
 - FOG_PARAM.R, the exact distance and clamping, and RNG_BASED_FOG.
 - The fourth input component of a TEXCOORD input, what an unknown TEXGEN input gives, and Mesa's reflection matrix.
-- TCL culling against SE_CNTL culling: which unit discards, and the facing before the Y flip.
+- TCL culling: before or after the cut, and the facing of a triangle across w = 0.
 - Two-sided lighting.
 - Whether the chip keeps other fields than the weights for vertices that lack them, and whether a draw without TCL
   sets the kept weights.
@@ -942,7 +944,6 @@ These are choices of the 86Box model, not established hardware behaviour.
   - A computed set without TEXGEN_TEXMAT_k_ENABLE, or of an unknown input, is input set k.
   - Bits 15 and 31 of UCP_VERT_BLEND_CTL.
   - UCP_IN_MODEL_SPACE: planes are always clip space.
-  - The TCL cull bits.
   - LIGHT_TWOSIDE, LIGHT_ALPHA, LOCAL_LIGHT_VEC_GL, LIGHT_NO_NORMAL_AMBIENT_ONLY and DUAL_CONE.
   - SPECULAR_THRESH, RANGE_CUTOFF and SS_LIGHT_DCD.
 - On an RV100 a TCL_ENABLE draw draws nothing.
@@ -950,6 +951,8 @@ These are choices of the 86Box model, not established hardware behaviour.
 - Clipping:
   - The planes, kinds and three-way handling in [Clipping](#clipping-and-the-guard-band), with z clipped at ±w.
   - Rectangle lists are not cut.
+- Culling: a TCL triangle is culled whole before it is cut, by the sign of the (x, y, w) determinant; zero is a back
+  face, as in setup. Points, lines and rectangle lists are not culled.
   - Cut pieces take the original provoking vertex.
 - Lighting:
   - The arithmetic is host float32, following GL 1.2.1 on Mesa's layout.

@@ -89,12 +89,22 @@
  *            sets, octword 116 + n, in clip space as Mesa gives them
  *            under UCP_IN_CLIP_SPACE [1], cut.
  *
+ *          UCP_VERT_BLEND_CTL's CULL_FRONT [29] and CULL_BACK [30] drop
+ *          a triangle by its winding in clip space, y up, front faces
+ *          winding counter-clockwise under CULL_FRONT_IS_CCW [28], else
+ *          clockwise [1]. Mesa sets them beside SE_CNTL's culling, from
+ *          glCullFace and glFrontFace, and does not turn CULL_FRONT_IS_CCW
+ *          over for a framebuffer object as it does SE_CNTL's direction
+ *          [1]: the TCL sees the vertices before the viewport turns Y
+ *          over (inferred). The triangle is culled whole, before it is
+ *          cut (modelled).
+ *
  *          The colours a vertex leaves with, lit, and its fog are
  *          vid_ati_radeon_tcl_color.c's; its texture coordinates
  *          vid_ati_radeon_tcl_tex.c's.
  *
- *          Not modelled, as no trace yet shows them: the TCL's culling,
- *          user planes in model space, OUTPUT_VTX_FMT's
+ *          Not modelled, as no trace yet shows them: user planes in
+ *          model space, OUTPUT_VTX_FMT's
  *          leaving fields out (ATI's driver leaves Z out with the depth
  *          buffer off, trace), and SE_CNTL_STATUS's TCL_BYPASS.
  *
@@ -103,8 +113,8 @@
  *          [1] Mesa, src/mesa/drivers/dri/radeon/server/radeon_reg.h (the
  *              TCL registers and the memories' layout), radeon_state_init.c
  *              (the uploads and the scalars 48 to 51), radeon_state.c
- *              (the matrices and the user planes) and radeon_tcl.c (the
- *              unclipped draws).
+ *              (the matrices, the user planes, radeonCullFace and
+ *              radeonFrontFace) and radeon_tcl.c (the unclipped draws).
  *
  *          [2] Mesa, src/mesa/drivers/dri/radeon/radeon_sanity.c (the
  *              ports' stepping and the memories' size); Linux
@@ -148,6 +158,9 @@
 #define UCP_NORMAL_BLEND    0x00020000
 #define UCP_BLEND_SRC_SHIFT 18 /* VERTEX_BLEND_SRC_0 to _3 [21:18] */
 #define UCP_WGT_MINUS_ONE   0x00400000
+#define UCP_FRONT_IS_CCW    0x10000000 /* CULL_FRONT_IS_CCW [28] */
+#define UCP_CULL_FRONT      0x20000000 /* [29] */
+#define UCP_CULL_BACK       0x40000000 /* [30] */
 
 #define IT_FIELD(n)         (4 + (n)) /* MATRIX_SELECT_0's IT_MODELVIEW_n */
 
@@ -429,6 +442,7 @@ radeon_tcl_begin(const radeon_t *dev, radeon_tcl_t *t)
 
     for (unsigned n = 0; n < RADEON_TCL_BLENDS; n++)
         radeon_tcl_select(dev, R3D_TCL_MATRIX_SELECT_1, n, t->matrix[n]);
+    t->cull   = ucp & (UCP_FRONT_IS_CCW | UCP_CULL_FRONT | UCP_CULL_BACK);
     t->planes = 0;
     for (unsigned k = 0; k < sizeof(sides) / sizeof(sides[0]); k++)
         plane(&t->plane[t->planes++], sides[k][0], sides[k][1], sides[k][2], sides[k][3]);
@@ -451,6 +465,23 @@ radeon_tcl_vertex(const radeon_tcl_t *t, const radeon_vertex_t *in, float w, rad
     radeon_tcl_tex(&t->tex, &t->eye, in, w, &out->v);
     radeon_tcl_color(&t->color, &t->eye, in, w, &out->v);
     return gfx3d_clip_outcode(t->plane, t->planes, out->pos);
+}
+
+/* The winding is the sign of the determinant of the vertices' clip-space
+   (x, y, w): positive counter-clockwise, y up, which for w > 0 is the
+   winding after the divide (and holds for a triangle across w = 0,
+   modelled). A front face winds as CULL_FRONT_IS_CCW says; a zero
+   determinant is a back face, as in setup. */
+int
+radeon_tcl_culled(const radeon_tcl_t *t, const radeon_clip_vertex_t *a, const radeon_clip_vertex_t *b,
+                  const radeon_clip_vertex_t *c)
+{
+    const float *p = a->pos, *q = b->pos, *r = c->pos;
+    const float  det = p[0] * (q[1] * r[3] - r[1] * q[3]) - p[1] * (q[0] * r[3] - r[0] * q[3])
+        + p[3] * (q[0] * r[1] - r[0] * q[1]);
+    const int front = (t->cull & UCP_FRONT_IS_CCW) ? (det > 0.0f) : (det < 0.0f);
+
+    return !!(t->cull & (front ? UCP_CULL_FRONT : UCP_CULL_BACK));
 }
 
 unsigned

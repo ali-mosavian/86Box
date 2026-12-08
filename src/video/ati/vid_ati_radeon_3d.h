@@ -336,6 +336,7 @@ typedef struct radeon_tcl_t {
     float              matrix[RADEON_TCL_BLENDS][4][4]; /* MODELPROJECT_n's rows */
     gfx3d_clip_plane_t plane[RADEON_TCL_PLANES];
     unsigned           planes;
+    uint32_t           cull; /* UCP_VERT_BLEND_CTL's CULL_FRONT_IS_CCW, CULL_FRONT and CULL_BACK */
     radeon_tcl_eye_t   eye;
     radeon_tcl_color_t color;
     radeon_tcl_tex_t   tex;
@@ -345,10 +346,13 @@ typedef struct radeon_tcl_t {
    y and z, and w) into clip space, with its colours, and returns its
    outcode on the planes; clip cuts a primitive of n vertices across a
    plane that cuts into out (room for n + RADEON_TCL_PLANES), returning
-   the vertices left, 0 for none. */
+   the vertices left, 0 for none; culled is 1 when the TCL culls the
+   triangle a, b, c by its winding in clip space. */
 void     radeon_tcl_begin(const radeon_t *dev, radeon_tcl_t *t);
 uint32_t radeon_tcl_vertex(const radeon_tcl_t *t, const radeon_vertex_t *in, float w, radeon_clip_vertex_t *out);
 unsigned radeon_tcl_clip(const radeon_tcl_t *t, const radeon_clip_vertex_t *in, unsigned n, radeon_clip_vertex_t *out);
+int      radeon_tcl_culled(const radeon_tcl_t *t, const radeon_clip_vertex_t *a, const radeon_clip_vertex_t *b,
+                           const radeon_clip_vertex_t *c);
 
 /* vid_ati_radeon_tcl.c, eye space: eye_begin reads a draw's; position
    gives the vertex in's position there at w, all four rows of the
