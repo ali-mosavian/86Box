@@ -448,6 +448,45 @@ strap_tests(void)
     ati_radeon7200_agp_device.close(dev);
 }
 
+/* ROM 73h AP_SIZE [5:4] sizes BAR0 at reset (M6 pinout Tables 2-25,
+   2-27): 00 128 MB, 01 256 MB, 10 64 MB; the shipped ROMs hold 00.
+   CONFIG_APER_SIZE reads half of it, aperture 1 starting there (dumps:
+   4000000h under 00). Both apertures reach the same memory: on a 64 MB
+   board under the 64 MB BAR, aperture 1 at 32 MB reaches offset 0, and
+   the memory's upper half none. */
+static void
+ap_size_tests(void)
+{
+    static uint8_t rom[RADEON_ROM_SIZE];
+    static const struct {
+        uint8_t  strap;
+        uint32_t bar;
+    } sizes[] = {
+        { 0x00, 0xf8000008 },
+        { 0x10, 0xf0000008 },
+        { 0x20, 0xfc000008 },
+    };
+
+    open_sized_card(&ati_radeon7000_pci_device, NULL, 64);
+    dev->bios_rom.rom = rom;
+    dev->bios_rom.sz  = sizeof(rom);
+    for (unsigned i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+        const uint32_t size = ~(sizes[i].bar & ~0xfu) + 1;
+
+        rom[0x73] = sizes[i].strap;
+        ati_radeon7000_pci_device.reset(dev);
+        cfg_wr32(0x10, 0xffffffff);
+        CHECK(cfg32(0x10) == sizes[i].bar);
+        decode_bars();
+        CHECK(dev->lfb_mapping.size == size);
+        CHECK(rd(RADEON_CONFIG_APER_SIZE) == size / 2 && rd(RADEON_CONFIG_APER_1_BASE) == LFB + size / 2);
+    }
+    dev->lfb_mapping.write_l(LFB + 0x02000040, 0x5252b033, dev);
+    CHECK(dev->lfb_mapping.read_l(LFB + 0x40, dev) == 0x5252b033 && dev->svga.vram[0x02000040] == 0);
+    dev->bios_rom.rom = NULL;
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* BUS_CNTL1 resets with BUS2_STALE_DATA_TIMER Fh; [25:12] are not
    fields (M6 RRG p. 2-11). The 7000's ASIC_INIT_2 ANDs 73FFFFFFh and ORs
    84000000h into it. */
@@ -979,7 +1018,7 @@ surface_tests(void)
     CHECK(dev->svga.vram[base + 6144 + 2048 + 512 + 44] == 0x5a);
     CHECK(dev->lfb_mapping.read_b(LFB + base + 10 * 768 + 300, dev) == 0x5a);
     /* The second aperture's surface is the first's. */
-    CHECK(dev->lfb_mapping.read_b(LFB + RADEON_APER_SIZE + base + 10 * 768 + 300, dev) == 0x5a);
+    CHECK(dev->lfb_mapping.read_b(LFB + radeon_aper_size(dev) + base + 10 * 768 + 300, dev) == 0x5a);
     /* A dword across two tiles goes a byte at a time. */
     dev->lfb_mapping.write_l(LFB + base + 254, 0x44332211, dev);
     CHECK(dev->svga.vram[base + 254] == 0x11 && dev->svga.vram[base + 255] == 0x22);
@@ -1014,7 +1053,7 @@ surface_swap_tests(void)
     dev->lfb_mapping.write_l(LFB + base, 0x11223344, dev);
     CHECK(v[0] == 0x11 && v[1] == 0x22 && v[2] == 0x33 && v[3] == 0x44);
     CHECK(dev->lfb_mapping.read_l(LFB + base, dev) == 0x11223344);
-    dev->lfb_mapping.write_l(LFB + RADEON_APER_SIZE + base + 4, 0x11223344, dev);
+    dev->lfb_mapping.write_l(LFB + radeon_aper_size(dev) + base + 4, 0x11223344, dev);
     CHECK(v[4] == 0x33 && v[5] == 0x44 && v[6] == 0x11 && v[7] == 0x22);
     /* A byte and a word take the lanes the dword's bytes take. */
     dev->lfb_mapping.write_b(LFB + base + 8, 0xab, dev);
@@ -1023,7 +1062,7 @@ surface_swap_tests(void)
     CHECK(dev->lfb_mapping.read_w(LFB + base + 12, dev) == 0xbeef);
     dev->lfb_mapping.write_l(LFB + base + 0x1000, 0x11223344, dev);
     CHECK(v[0x1000] == 0x33 && v[0x1001] == 0x44 && v[0x1002] == 0x11 && v[0x1003] == 0x22);
-    dev->lfb_mapping.write_l(LFB + RADEON_APER_SIZE + base + 0x1004, 0x11223344, dev);
+    dev->lfb_mapping.write_l(LFB + radeon_aper_size(dev) + base + 0x1004, 0x11223344, dev);
     CHECK(v[0x1004] == 0x11 && v[0x1005] == 0x22 && v[0x1006] == 0x33 && v[0x1007] == 0x44);
     /* Translation off leaves the swaps to the surfaces. */
     wr(RADEON_SURFACE_CNTL, 0x100);
@@ -1062,7 +1101,7 @@ surface_flags_tests(void)
     CHECK(rd(flags) == 0);
     wr(RADEON_SURFACE0_LOWER_BOUND + 16, base); /* SURFACE1, no pitch */
     wr(RADEON_SURFACE0_LOWER_BOUND + 20, base + 0x7ff);
-    dev->lfb_mapping.write_l(LFB + RADEON_APER_SIZE + base + 0x10, 1, dev);
+    dev->lfb_mapping.write_l(LFB + radeon_aper_size(dev) + base + 0x10, 1, dev);
     CHECK(rd(flags) == 0x202);
     CHECK((rd(RADEON_SURFACE0_LOWER_BOUND + 24) & 0x03000000) == 0x01000000);
     (void) dev->lfb_mapping.read_b(LFB + base + 0x800, dev);
@@ -7865,6 +7904,7 @@ main(void)
     register_tests();
     config_block_tests();
     strap_tests();
+    ap_size_tests();
     bus_cntl1_tests();
     bus_cntl_tests();
     bios_dis_rom_tests();

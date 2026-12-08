@@ -22,6 +22,10 @@
  *          apertures here, the CRTC and the engines, takes its layout
  *          from radeon_tile_buffer, so they agree on it.
  *
+ *          Each host aperture is half of BAR0 (CONFIG_APER_SIZE), and
+ *          both reach the same memory from MC_FB_START: an access
+ *          reaches its offset in its aperture [1].
+ *
  *          The CPU reaches a tiled surface through the SURFACEn
  *          registers: an aperture access from SURFn_LOWER to
  *          SURFn_UPPER sees the surface as rows of SURFn_PITCHSEL
@@ -58,8 +62,8 @@
  *
  *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
  *              RRG-216M6-00-01OEM Rev 0.01, August 2000: CRTC_PITCH
- *              (p. 2-207), SURFACE_CNTL to SURFACE7_INFO (pp. 2-356 to
- *              2-372).
+ *              (p. 2-207), HOST_PATH_CNTL (p. 2-335), SURFACE_CNTL to
+ *              SURFACE7_INFO (pp. 2-356 to 2-372).
  *
  *          [2] xf86-video-ati 6.9.0, src/legacy_crtc.c
  *              RADEONInitCrtcBase (MIT licence): a tiled display start
@@ -152,24 +156,28 @@ surface_tiling(uint32_t info, radeon_tiling_t *tiling, uint32_t *pitch)
 }
 
 uint32_t
-radeon_surface_translate(const radeon_t *dev, uint32_t addr)
+radeon_aper_offset(const radeon_t *dev, uint32_t addr)
 {
-    const uint32_t a = addr & (RADEON_APER_SIZE - 1);
+    return addr & (radeon_aper_size(dev) - 1);
+}
 
+uint32_t
+radeon_surface_translate(const radeon_t *dev, uint32_t offset)
+{
     for (unsigned n = 0; n < RADEON_SURFACES; n++) {
         const uint32_t  lower = ati_regs_stored(&dev->regs, SURF_LOWER(n));
         radeon_tiling_t tiling;
         gfx3d_buffer_t  b;
         uint32_t        pitch;
 
-        if (!(dev->surfaces & (1u << n)) || (a < lower) || (a > ati_regs_stored(&dev->regs, SURF_UPPER(n))))
+        if (!(dev->surfaces & (1u << n)) || (offset < lower) || (offset > ati_regs_stored(&dev->regs, SURF_UPPER(n))))
             continue;
         if (!surface_tiling(ati_regs_stored(&dev->regs, SURF_INFO(n)), &tiling, &pitch))
-            return addr;
+            return offset;
         radeon_tile_buffer(&b, tiling, lower, pitch);
-        return (addr - a) + gfx3d_address_rows(&b, (int) ((a - lower) % pitch), (int) ((a - lower) / pitch), 1);
+        return gfx3d_address_rows(&b, (int) ((offset - lower) % pitch), (int) ((offset - lower) / pitch), 1);
     }
-    return addr;
+    return offset;
 }
 
 /* The surface that holds aperture address addr: the first whose bounds
@@ -177,7 +185,7 @@ radeon_surface_translate(const radeon_t *dev, uint32_t addr)
 static unsigned
 surface_holding(radeon_t *dev, uint32_t addr)
 {
-    const uint32_t a = addr & (RADEON_APER_SIZE - 1);
+    const uint32_t a = radeon_aper_offset(dev, addr);
 
     if ((a >> BLOCK_SHIFT) != dev->surf_block) {
         dev->surf_block = a >> BLOCK_SHIFT;
@@ -199,7 +207,7 @@ uint32_t
 radeon_surface_swap(radeon_t *dev, uint32_t addr)
 {
     const unsigned n     = surface_holding(dev, addr);
-    const unsigned shift = SURF_SWP_SHIFT + ((addr & RADEON_APER_SIZE) ? 2 : 0);
+    const unsigned shift = SURF_SWP_SHIFT + ((addr & radeon_aper_size(dev)) ? 2 : 0);
     const uint32_t ctl   = ati_regs_stored(&dev->regs, (n < RADEON_SURFACES) ? SURF_INFO(n) : RADEON_SURFACE_CNTL);
 
     return swap_flip[(ctl >> shift) & 3];

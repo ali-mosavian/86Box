@@ -32,7 +32,7 @@ boards, see Sources), "model".
 | Class, interrupt | `030000h`, INTA | `030000h`, INTA |
 | Bus | PCI 33 MHz, STATUS 0290h | AGP 1x/2x/4x with sideband, STATUS 02B0h |
 | Memory | 32 or 64 MB (32 by default), one 64-bit DDR channel | 32 or 64 MB (64 by default), two 64-bit DDR channels |
-| BAR0, `PCI 10h` | 128 MB prefetchable: two 64 MB frame-buffer apertures | same |
+| BAR0, `PCI 10h` | 128 MB prefetchable (AP_SIZE 00): two 64 MB frame-buffer apertures | same |
 | BAR1, `PCI 14h` | 256 bytes of I/O: register offsets 00h-FFh | same |
 | BAR2, `PCI 18h` | 64 KB: two 32 KB register apertures | 512 KB: the register file repeating |
 | Expansion ROM, `PCI 30h` | 128 KB | 128 KB |
@@ -90,7 +90,7 @@ at ROM 70h-73h, its ADAPTER_ID_W is write only, its BAR0 is 64 MB (local memory,
 | 0Dh | LATENCY | RW | 00h | |
 | 0Eh | HEADER | R | 00h | |
 | 0Fh | BIST | R | 00h | |
-| 10h | MEM_BASE (BAR0) | RW | 00000008h | Base [31:27] (128 MB), PREFETCH [3] 1, 32-bit memory. The RRG gives [31:25] (the M6's 32 MB) |
+| 10h | MEM_BASE (BAR0) | RW | 00000008h | Base [31:27] (128 MB; AP_SIZE 01 [31:28], 10 [31:26]), PREFETCH [3] 1, 32-bit memory. The RRG gives [31:25] (the M6's 32 MB) |
 | 14h | IO_BASE (BAR1) | RW | 00000001h | Base [31:8], [0] I/O space |
 | 18h | REG_BASE (BAR2) | RW | 00000000h | Base [31:16] on the RV100 (64 KB), [31:19] on the R100 (512 KB); not prefetchable |
 | 1Ch-28h | | R | 0 | unused |
@@ -145,9 +145,9 @@ Sources: M6 RRG pp. 2-13, 2-14; dumps (00000200h after POST). The OS's AGP drive
 
 ### Placing the BARs
 
-Sizing writes FFFFFFFFh and reads back: BAR0 F8000008h, BAR1 FFFFFF01h, BAR2 FFFF0000h (7000) or FFF80000h (7200),
+Sizing writes FFFFFFFFh and reads back: BAR0 F8000008h (AP_SIZE 01 F0000008h, 10 FC000008h), BAR1 FFFFFF01h, BAR2 FFFF0000h (7000) or FFF80000h (7200),
 ROM BAR FFFE0001h (model, `config_tests`, `r100_agp_tests`). Memory decode (BAR0, BAR2) opens with COMMAND [1] and a
-non-zero base, I/O decode with COMMAND [0]; the ROM follows its BAR and BIOS_ROM_EN (model).
+non-zero base, I/O decode with COMMAND [0]; the ROM follows its BAR and BIOS_ROM_EN (model, `ap_size_tests`).
 
 Example: a 64 MB RV100 whose BIOS placed BAR0 at F0000000h reads CONFIG_APER_0_BASE F0000000h, CONFIG_APER_1_BASE
 F4000000h, CONFIG_APER_SIZE 04000000h and CONFIG_REG_1_BASE = BAR2 + 8000h (dumps).
@@ -225,8 +225,8 @@ MM_INDEX = 80200000h      MM_DATA reaches VRAM 200000h (2 MB), as the 7200 BIOS'
 | 00E8h | CONFIG_BONDS | R | 0 | 0 on every dump |
 | 00F8h | CONFIG_MEMSIZE | RW | 0 | CONFIG_MEMSIZE [28:24]: the memory size in bytes, 16 MB steps. POST writes it; drivers read it as the size and, when non-zero, as "the BIOS has run" |
 | 0100h | CONFIG_APER_0_BASE | R | BAR0 | [31:25] the first frame-buffer aperture |
-| 0104h | CONFIG_APER_1_BASE | R | BAR0 + 64 MB | [31:24] |
-| 0108h | CONFIG_APER_SIZE | R | 04000000h | [27:24] each aperture's size |
+| 0104h | CONFIG_APER_1_BASE | R | BAR0 + CONFIG_APER_SIZE | [31:24] |
+| 0108h | CONFIG_APER_SIZE | R | 04000000h | [27:24] each aperture's size: half of BAR0 (m) |
 | 010Ch | CONFIG_REG_1_BASE | R | BAR2 + 8000h | REG_APER_1_SELECT [15] 1, REG_1_BASE [31:16] |
 | 0110h | CONFIG_REG_APER_SIZE | R | 00008000h | [15:0] |
 | 0114h | CONFIG_MEMSIZE_EMBEDDED | R | 0 | |
@@ -266,8 +266,8 @@ After reset the chip latches the pin straps, reads the ROM straps, lets the AGP 
 when BUSCFG selects no PLL clock, as PCI 33 MHz does), and answers configuration cycles 12 PCICLKs later (M6 pinout
 Table 2-26, p. 2-27). The model takes the subsystem from ROM 74h-77h, or 1002h and the device id with no ROM.
 CONFIG_XSTRAP reads the board's pins (BUSCFG 101 on the 7000, a PCI 33 MHz board; 000 on the 7200, an AGP 4x one;
-ROMIDCFG 110, the serial ROM), VGA_DISABLE on a secondary card and AP_SIZE from ROM 73h; BAR0 stays 128 MB whatever
-AP_SIZE says.
+ROMIDCFG 110, the serial ROM), VGA_DISABLE on a secondary card and AP_SIZE from ROM 73h. BAR0 decodes the size
+AP_SIZE gives at reset, each aperture half of it (`ap_size_tests`).
 
 ## Bus interface
 
@@ -628,7 +628,7 @@ HDP_DEBUG FFh, SW_SEMAPHORE FFFFh, SURFACE_CNTL F00100h, bounds 0FFFF800h, SURFn
 
 A host access to BAR0 at an offset inside [LOWER, UPPER] of a surface with PITCHSEL ≠ 0, while translation is on,
 sees the tiled surface as rows of PITCHSEL × 16 bytes from LOWER. The model translates the colour tilings with the
-macro tile of 256 bytes by 8 lines (macro with micro as macro), compares bounds with the offset modulo 64 MB (so
+macro tile of 256 bytes by 8 lines (macro with micro as macro), compares bounds with the offset modulo CONFIG_APER_SIZE (so
 both apertures see the same surfaces), lets the first matching surface win, splits an access that crosses a tile
 into bytes, and leaves the depth tilings untranslated. HOST_PATH_CNTL is stored only: both apertures reach the same
 memory.
@@ -966,6 +966,7 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | `register_tests` | undeclared registers by lanes, MM_INDEX/MM_DATA with and without MM_APER, PLL_WR_EN, CLOCK_CNTL_INDEX mask, BIOS scratch, the configuration mirror, BAR0 wrapping |
 | `config_block_tests` | CONFIG apertures, read-only registers, CONFIG_CNTL and the VGA decode, HOST_PATH_CNTL mask, register aperture 1 |
 | `strap_tests` | CONFIG_XSTRAP on both boards, VGA_DISABLE and ROM 73h's AP_SIZE; CONFIG_BONDS 0; both read only |
+| `ap_size_tests` | AP_SIZE 00, 01, 10 sizing BAR0, its decode and CONFIG_APER_SIZE; aperture 1 reaching aperture 0's memory |
 | `bus_cntl1_tests` | BUS_CNTL1 reset, the 7000's ASIC_INIT_2 update, writable mask |
 | `bus_cntl_tests` | BUS_CNTL reset and write-only bits, HI_STAT and BM_STATUS read-only fields |
 | `bios_dis_rom_tests` | BIOS_DIS_ROM hiding the ROM BAR and showing it again; SEPROM_CNTL1 reset and mask |
@@ -1006,7 +1007,7 @@ the renderer backend and does not affect this block.
 - The rate SCLK_SRC_SEL 7 (MPLL) gives on the 7200: the model's 182.25 MHz (MCLK) fits its PLL table's 183 MHz.
 - MEM_ADDR_MAPPING smaller or larger than the devices: which addresses alias; why the table gives 25h 16 MB.
 - AGP_CNTL [7:0] (MAX_IDLE_CLK or aperture size) and the effect of PENDING_SLOTS (000E0000h).
-- AP_SIZE 01 (256 MB) and 10 (64 MB): BAR0 and CONFIG_APER_SIZE values.
+- AP_SIZE 01 and 10: does CONFIG_APER_SIZE read half of BAR0? AP_SIZE 11.
 - TEST_CLK0 codes other than 1.
 - When GUI_IDLE_STAT latches again after reset (each busy-to-idle edge, as on the Rage 128?).
 - HDP_APER_CNTL 1, the HDP read cache, APER_REG_ENDIAN; which of two overlapping surfaces wins; the macro tile's
@@ -1050,7 +1051,8 @@ the renderer backend and does not affect this block.
   undivided, as Linux does.
 - Engine time as in [Bandwidth](#bandwidth-model); no time while the clocks read 0.
 - The test counter counts XTALIN only (TEST_CLK0 1); other codes count nothing.
-- BAR0 is 128 MB whatever AP_SIZE says. Of PMCSR only the power state is kept; D1 and D2 change only the DAC.
+- CONFIG_APER_SIZE is half of BAR0 under every AP_SIZE; the reserved 11 sizes BAR0 as 00. MM_DATA's MM_ADDR
+  takes an aperture as a BAR0 offset does. Of PMCSR only the power state is kept; D1 and D2 change only the DAC.
 - ROMIDCFG reads 6 (ST serial ROM) on both boards: the 7000's flash is a Winbond W25P10, an M25P10-compatible part,
   and the AGP RV100 dump reads 6; the 7200's ROM part is not known.
 - Surfaces: first match wins; colour tilings only, macro with micro as macro; HOST_PATH_CNTL stored only.

@@ -27,10 +27,11 @@
 #include "vid_ati.h"
 #include "vid_ati_2d.h"
 
-/* The apertures. BAR0 decodes 128 MB on every R100 board, whatever the
-   memory fitted; BAR2 64 KB on the RV100; BAR1 256 bytes of I/O, the
-   registers' first 256 bytes (lspci of the boards). */
-#define RADEON_LFB_SIZE  0x08000000
+/* The apertures. BAR0 decodes the size ROM strap AP_SIZE gives, whatever
+   the memory fitted (vid_ati_radeon.c), 128 MB on the shipped boards;
+   BAR2 64 KB on the RV100; BAR1 256 bytes of I/O, the registers' first
+   256 bytes (lspci of the boards). */
+#define RADEON_LFB_SIZE       0x08000000 /* BAR0 under AP_SIZE 00 */
 #define RADEON_REGS_SIZE 0x00010000
 #define RADEON_R100_REGS_SIZE 0x00080000 /* the R100's BAR2: the register file repeats through it */
 #define RADEON_IO_SIZE   0x00000100
@@ -204,10 +205,10 @@
 #define RADEON_VGA_ATI_LINEAR    0x00000008 /* CRTC_EXT_CNTL: VGA memory addressed linearly */
 #define RADEON_VGA_MEM_PS_EN     0x00080000 /* CRTC_EXT_CNTL: MEM_VGA_WP_SEL and _RP_SEL page the window */
 
-/* BAR0 holds two apertures of 64 MB, BAR2 two register apertures of
-   32 KB; CONFIG_APER_SIZE and CONFIG_REG_APER_SIZE report them (M6 RRG
-   p. 2-6, and the registers of two boards, hardware-evidence.md). */
-#define RADEON_APER_SIZE         0x04000000
+/* BAR0 holds two frame-buffer apertures of half its size, BAR2 two
+   register apertures of 32 KB; CONFIG_APER_SIZE and CONFIG_REG_APER_SIZE
+   report them (M6 RRG p. 2-6, and the registers of two boards,
+   hardware-evidence.md). */
 #define RADEON_REG_APER_SIZE     0x00008000
 
 #define RADEON_BUS_MASTER_DIS    0x00000040 /* BUS_CNTL: no bus mastering */
@@ -485,6 +486,8 @@ typedef struct radeon_t {
 /* A ROM strap byte, which the chip reads from its ROM after reset; -1
    with no ROM (vid_ati_radeon.c). */
 int radeon_rom_strap(const radeon_t *dev, uint32_t at);
+/* Each frame-buffer aperture's size: half of BAR0. */
+uint32_t radeon_aper_size(const radeon_t *dev);
 /* The VGA window's pages from CRTC_EXT_CNTL and the selects (vid_ati_radeon.c). */
 void radeon_vga_page(radeon_t *dev);
 
@@ -607,8 +610,10 @@ typedef enum radeon_tiling_t {
 void                          radeon_tile_buffer(gfx3d_buffer_t *b, radeon_tiling_t tiling, uint32_t offset, uint32_t pitch);
 extern const ati_regs_table_t radeon_surface_regs;
 void                          radeon_surface_reset(radeon_t *dev);
-/* The aperture offset a host access to aperture offset addr reaches. */
-uint32_t radeon_surface_translate(const radeon_t *dev, uint32_t addr);
+/* The video memory offset a host access to BAR0 offset addr reaches
+   before the surfaces; then the offset a surface translates it to. */
+uint32_t radeon_aper_offset(const radeon_t *dev, uint32_t addr);
+uint32_t radeon_surface_translate(const radeon_t *dev, uint32_t offset);
 /* The byte lanes a host access to aperture offset addr flips: 0, 1 (a
    16-bit swap) or 3 (a 32-bit swap). */
 uint32_t radeon_surface_swap(radeon_t *dev, uint32_t addr);

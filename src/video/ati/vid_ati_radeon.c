@@ -217,7 +217,8 @@ radeon_fb_split(radeon_t *dev, uint32_t addr, unsigned size)
 static uint32_t
 radeon_fb_to(radeon_t *dev, uint32_t addr)
 {
-    const uint32_t to = dev->surfaces ? radeon_surface_translate(dev, addr) : addr;
+    const uint32_t offset = radeon_aper_offset(dev, addr);
+    const uint32_t to     = dev->surfaces ? radeon_surface_translate(dev, offset) : offset;
 
     return (dev->swaps ? (to ^ radeon_surface_swap(dev, addr)) : to) & dev->vram_mask;
 }
@@ -536,8 +537,8 @@ radeon_vga_page_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mas
     return 1;
 }
 
-/* The apertures as the BARs place them: frame buffer aperture 1 64 MB
-   above aperture 0, register aperture 1 in BAR2's upper half (REG_1_BASE
+/* The apertures as the BARs place them: frame buffer aperture 1 half of
+   BAR0 above aperture 0, register aperture 1 in BAR2's upper half (REG_1_BASE
    with REG_APER_1_SELECT), no embedded memory (M6 RRG: CONFIG_APER_0_BASE
    to CONFIG_REG_APER_SIZE, pp. 2-6-2-7; the dumps [4] read APER_SIZE
    4000000h and REG_APER_SIZE 8000h on a 32 MB and a 64 MB board). */
@@ -552,10 +553,10 @@ radeon_config_aper_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t 
             *val = dev->pci.bar[ATI_PCI_LFB];
             break;
         case RADEON_CONFIG_APER_1_BASE:
-            *val = dev->pci.bar[ATI_PCI_LFB] + RADEON_APER_SIZE;
+            *val = dev->pci.bar[ATI_PCI_LFB] + radeon_aper_size(dev);
             break;
         case RADEON_CONFIG_APER_SIZE:
-            *val = RADEON_APER_SIZE;
+            *val = radeon_aper_size(dev);
             break;
         case RADEON_CONFIG_REG_1_BASE:
             *val = dev->pci.bar[ATI_PCI_REGS] + RADEON_REG_APER_SIZE;
@@ -581,11 +582,30 @@ radeon_rom_strap(const radeon_t *dev, uint32_t at)
     return dev->bios_rom.rom[at];
 }
 
+/* AP_SIZE, ROM 73h [5:4]; 00 with no ROM (M6 pinout Tables 2-25, 2-27). */
+static unsigned
+radeon_ap_size(const radeon_t *dev)
+{
+    const int strap = radeon_rom_strap(dev, RADEON_ROM_STRAP_AP_SIZE);
+
+    return (strap < 0) ? 0 : (((unsigned) strap >> 4) & 3u);
+}
+
+/* BAR0's size by AP_SIZE: 00 128 MB, 01 256 MB, 10 64 MB (M6 pinout
+   Table 2-25); the reserved 11 as 00 (modelled). Each aperture is half
+   of it, as CONFIG_APER_SIZE reads on the dumps [4]. */
+static const uint32_t ap_sizes[4] = { 0x08000000, 0x10000000, 0x04000000, 0x08000000 };
+
+uint32_t
+radeon_aper_size(const radeon_t *dev)
+{
+    return dev->pci.desc.lfb_size / 2;
+}
+
 static int
 radeon_config_strap_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t *val)
 {
-    const radeon_t *dev     = (radeon_t *) regs->priv;
-    const int       ap_size = radeon_rom_strap(dev, RADEON_ROM_STRAP_AP_SIZE);
+    const radeon_t *dev = (radeon_t *) regs->priv;
 
     (void) mask;
     *val = 0;
@@ -594,8 +614,7 @@ radeon_config_strap_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t
     *val = dev->pin_straps;
     if (dev->pci.vga_disabled)
         *val |= RADEON_XSTRAP_VGA_DISABLE;
-    if (ap_size >= 0)
-        *val |= (((uint32_t) ap_size >> 4) & 3u) << RADEON_XSTRAP_AP_SIZE_SHIFT;
+    *val |= radeon_ap_size(dev) << RADEON_XSTRAP_AP_SIZE_SHIFT;
     return 1;
 }
 
@@ -868,7 +887,7 @@ radeon_update_mappings(radeon_t *dev)
     const int     mem     = command & PCI_COMMAND_MEM;
 
     if (mem && dev->pci.bar[ATI_PCI_LFB])
-        mem_mapping_set_addr(&dev->lfb_mapping, dev->pci.bar[ATI_PCI_LFB], RADEON_LFB_SIZE);
+        mem_mapping_set_addr(&dev->lfb_mapping, dev->pci.bar[ATI_PCI_LFB], dev->pci.desc.lfb_size);
     else
         mem_mapping_disable(&dev->lfb_mapping);
     if (mem && dev->pci.bar[ATI_PCI_REGS])
@@ -947,6 +966,7 @@ radeon_reset(void *priv)
 
     ati_pci_subsys_straps(&dev->pci, 0, dev->pci.has_rom ? dev->bios_rom.rom : NULL,
                           dev->pci.has_rom ? dev->bios_rom.sz : 0, RADEON_ROM_STRAP_SUBSYS);
+    dev->pci.desc.lfb_size = ap_sizes[radeon_ap_size(dev)];
     ati_pci_reset(&dev->pci);
     radeon_update_mappings(dev);
     radeon_rom_update(dev);
