@@ -411,7 +411,7 @@ DAC_MASK from the VGA pel mask. Model mask FF7EE70Fh. M6 RRG p. 2-151.
 | 13 | DAC_VGA_ADR_EN | 0 | Palette reachable at the VGA DAC ports in extended mode |
 | 14 | DAC_EXPAND_MODE | 0 | Widening of 4-, 5- and 6-bit channels: 0 zeros, 1 repeat top bits |
 | 15 | DAC_PDWN | 0 | DAC powered down |
-| 16 | DAC_CRT_SENSE | 0 | Read-only monitor sense |
+| 16 | DAC_CRT_SENSE | 0 | Read-only monitor sense: 1 connected; the model reads 1 while CRT_DETECTION_ON is set |
 | 17 | DAC_CRT_DETECTION_ON | 0 | Monitor detection on |
 | 18 | DAC_CRC_CONT_EN | 0 | CRC every frame instead of once |
 | 19 | DAC_CRC_EN | 0 | CRC of the DAC input from the next vblank |
@@ -1272,7 +1272,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `crtc_reset_tests` | CRTC1 with every timing register at its reset zero: no blank, sync or line events, no frames, a blank 640x480 raster (the UMS X server's early CRTC_GEN_CNTL write) |
 | `ppll_tests` | PPLL resets, Catalyst 6.2's 640x480 sequence, atomic update with and without ATOMIC_UPDATE_SYNC, VGA sets, masks |
 | `display_tests` | Catalyst 6.2's desktop: offset lock and take, vblank and vsync events, palette, tiled and row starts, FLIP_CNTL, DISPLAY_DIS and DAC_PDWN blanking, cursor lock and drawing |
-| `load_detect_tests` | Linux's load detection: each DAC_FORCE_DATA_SEL's comparator, CMP_OUTPUT, DAC_CMP_EN clear |
+| `load_detect_tests` | Linux's load detection: each DAC_FORCE_DATA_SEL's comparator, CMP_OUTPUT, DAC_CMP_EN clear; CRT_SENSE under CRT_DETECTION_ON |
 | `overlay_tests` | OV0 resets, the 7189 lock and flip sequence, its LIN_TRANS, the window delay, graphics keys at 8 and 16 bpp, the RV100's S3.8 coefficients |
 | `overlay_gamma_tests` (called from `overlay_tests`) | The 7189 gamma 1.1 segments through the overlay |
 | `irq_tests` | GEN_INT_CNTL and GEN_INT_STATUS as Linux drives them |
@@ -1322,7 +1322,8 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
   LVDS and TV blocks, the DVI I2C master, CRTC_GUI_TRIG_VLINE's stall.
 - Cursor mode 1: an AND bit of 0 shows the colour, 1 XORs it onto the screen, as a Windows colour cursor's AND and
   XOR masks combine. Mode 3 blends by alpha, rounding down. Modes 4 to 7 show nothing.
-- DAC comparators read 1 for forced channels with DAC_CMP_EN set.
+- DAC comparators read 1 for forced channels with DAC_CMP_EN set, and CRT_SENSE 1 with CRT_DETECTION_ON: the board's
+  monitor is on the primary DAC.
 - Pixel clock: VCLK_SRC_SEL 0 is the bus clock; PSCANCLK, BYTE_CLK and non-XTALIN references give none; a stopped PPLL
   leaves the line timer at the reference rate.
 - The I2C master has no device on its bus and raises no interrupt.

@@ -1339,7 +1339,8 @@ display_tests(void)
    (radeon_legacy_primary_dac_detect): DAC_EXT_CNTL forces 1ACh on the
    channels DAC_FORCE_DATA_SEL picks, 0 R, 1 G, 2 B, 3 all three, and with
    DAC_CMP_EN each forced channel's comparator sees the monitor's load;
-   DAC_CMP_OUTPUT is their AND [M6 RRG pp. 2-151, 2-155]. */
+   DAC_CMP_OUTPUT is their AND [M6 RRG pp. 2-151, 2-155]. The monitor
+   detection circuit reports it too. */
 static void
 load_detect_tests(void)
 {
@@ -1357,6 +1358,14 @@ load_detect_tests(void)
     /* Without DAC_CMP_EN the comparators read 0. */
     wr(RADEON_DAC_CNTL, 0xff604102);
     CHECK(!(rd(RADEON_DAC_CNTL) & 0xf0));
+    /* CRT_DETECTION_ON [17]: CRT_SENSE [16] reads the monitor connected;
+       off, it reads 0 [M6 RRG p. 2-152]. */
+    wr(RADEON_DAC_EXT_CNTL, 0);
+    CHECK(!(rd(RADEON_DAC_CNTL) & 0x00010000));
+    wr(RADEON_DAC_CNTL, 0xff624102);
+    CHECK((rd(RADEON_DAC_CNTL) & 0x00030000) == 0x00030000);
+    wr(RADEON_DAC_CNTL, 0xff614102);
+    CHECK(!(rd(RADEON_DAC_CNTL) & 0x00010000));
     ati_radeon7000_pci_device.close(dev);
 }
 

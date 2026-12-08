@@ -146,6 +146,8 @@
 #define DAC_4BPP_PIX_ORDER   0x00000200
 #define DAC_EXPAND_MODE      0x00004000
 #define DAC_PDWN             0x00008000
+#define CRT_SENSE            0x00010000
+#define CRT_DETECTION_ON     0x00020000
 #define DAC_MASK_SHIFT       24
 #define DAC_CNTL_RW          0xff7ee70f
 #define DAC_CNTL2_RW         0x007e40a3
@@ -588,6 +590,9 @@ dac_cntl_read(const radeon_t *dev, uint32_t *val)
 
         v |= (rgb << DAC_CMP_OUT_SHIFT) | ((rgb == 7) ? (8u << DAC_CMP_OUT_SHIFT) : 0);
     }
+    /* The monitor detection circuit finds the same monitor [1]. */
+    if (v & CRT_DETECTION_ON)
+        v |= CRT_SENSE;
     *val = v;
     return 1;
 }
