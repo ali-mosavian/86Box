@@ -1250,8 +1250,14 @@ to 63.87 and height the viewport's. While size < 32 and height > 2 it doubles
 size and halves height first, which changes only `03ECh`.
 
 Smoothing (`96h:031Ch`–`0324h`), polygon modes, polygon offset and the edge flag use
-the OpenGL meanings of their enums. Mesa passes glPolygonOffset's factor and
-units unchanged.
+the OpenGL meanings of their enums. Polygon offset adds FACTOR (`0384h`) times
+the triangle's greater depth step, along a row or down a column, and UNITS
+(`0388h`) stored depth steps to a polygon's depth, under the enable of how the
+polygon is drawn: `0338h` filled, `0334h` as lines, `0330h` as points. Line and
+point primitives take none. Mesa passes glPolygonOffset's factor and units
+unchanged, and the 5.32 GL ICD sends them with the three enables
+(`sub_69630CB0`); `nvSetCelsiusMiscState` sends D3DRS_ZBIAS as all three
+enables, FACTOR = −bias / 4 and UNITS = −bias.
 
 ### Clipping and rasterization
 
@@ -1986,6 +1992,9 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   cannot decode, is refused. The combiner mux always tests spare0 alpha ≥ 0.5
   and ignores `96h:0284h` bit 27. NVIDIA's drivers program the combiners at
   context setup and never use the mux.
+- Polygon offset goes to gfx3d's `depth_bias` (UNITS, rounded, one stored
+  depth step each) and `depth_slope_bias` (FACTOR). A polygon drawn as lines
+  or points takes UNITS alone, as gfx3d gives lines and points no slope.
 - Points draw as squares, sized as [Points and lines](#points-and-lines)
   says, at least one pixel; lines with the programmed width; smoothing is
   ignored. A triangle in POLYGON_MODE LINE or POINT for its facing, after
@@ -2072,6 +2081,8 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
 - DMA class and limit rules for `96h:018Ch/0190h`; the batch first-index width
   (rnndb 15:0, Mesa writes up to 23:0).
 - Whether the dither applies before the logic op, as OpenGL orders them.
+- The size of a polygon offset unit (OpenGL's r): taken as one stored depth
+  step, which Mesa's unscaled UNITS imply; not measured.
 - Whether LINE and POINT polygon modes draw the edges and vertices that
   clipping adds.
 

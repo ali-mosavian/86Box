@@ -219,7 +219,9 @@ typedef struct {
 enum { NV10_CELSIUS_VERTEX_SPECULAR = 1 << 0, NV10_CELSIUS_SEPARATE_SPECULAR = 1 << 1,
        NV10_CELSIUS_LOCAL_VIEWER = 1 << 16 }; /* LIGHT_MODEL */
 enum { NV10_CELSIUS_POINT_PARAMETERS_ENABLE = 1 << 0, NV10_CELSIUS_VERTEX_WEIGHT_ENABLE = 1 << 4,
-       NV10_CELSIUS_STENCIL_ENABLE = 1 << 5, NV10_CELSIUS_TEXTURE_KEY_KILL = 3 };
+       NV10_CELSIUS_STENCIL_ENABLE = 1 << 5, NV10_CELSIUS_OFFSET_POINT_ENABLE = 1 << 6,
+       NV10_CELSIUS_OFFSET_LINE_ENABLE = 1 << 7, NV10_CELSIUS_OFFSET_FILL_ENABLE = 1 << 8,
+       NV10_CELSIUS_TEXTURE_KEY_KILL = 3 };
 enum { NV10_CELSIUS_BLEND_ADD = 2, NV10_CELSIUS_BLEND_ENABLE = 1 << 3, NV15_CELSIUS_LOGIC_OP_SHIFT = 12,
        NV15_CELSIUS_LOGIC_OP_ENABLE = 1 << 16 };
 
@@ -276,6 +278,8 @@ enum {
 typedef struct {
     unsigned       kind;  /* NV10_CELSIUS_* */
     unsigned       count; /* points, lines or triangles to draw */
+    int32_t        depth_bias;       /* its polygon offset, as gfx3d_state_t has it */
+    float          depth_slope_bias;
     float          size[NV10_CELSIUS_TRIANGLES]; /* point i's size or line i's width, in pixels */
     gfx3d_vertex_t vertex[NV10_CELSIUS_TRIANGLES][3];
 } nv10_celsius_primitive_t;

@@ -1198,6 +1198,49 @@ test_constant_blend(void)
           "codes 0Dh and 0Eh: %d %d", draw.state.blend_src, draw.state.blend_dst);
 }
 
+/* Polygon offset (0330h-0338h enables, 0384h factor, 0388h units), as nvSetCelsiusMiscState sends D3D's ZBIAS 16:
+   factor -4 on the triangle's greater depth step, units -16 stored depth steps. A polygon's triangles take it under
+   the FILL enable, its outline under LINE; a line primitive never. */
+static void
+test_polygon_offset(void)
+{
+    nv_t *d = calloc(1, sizeof(nv_t));
+    const nv_class_t *cls = &nv10_celsius_class;
+    static const nv_chip_t chip = { .celsius_blend_mask = 0xffffffff };
+    d->chip = &chip;
+    cls->method(d, cls, 0, 0, 0x3e8, 1);
+    for (unsigned i = 0; i < 4; i++) {
+        cls->method(d, cls, 0, 0, 0x440 + 4 * i, float_word(1.0f));
+        cls->method(d, cls, 0, 0, 0x450 + 4 * i, float_word(i < 2 ? -2048.0f : 0));
+    }
+    cls->method(d, cls, 0, 0, 0x398, float_word(65536.0f));
+    cls->method(d, cls, 0, 0, 0x384, float_word(-4.0f));
+    cls->method(d, cls, 0, 0, 0x388, float_word(-16.0f));
+    cls->method(d, cls, 0, 0, 0x338, 1);
+    draw_triangle(d, cls);
+    CHECK(drawn.depth_slope_bias == -4.0f && drawn.depth_bias == -16, "FILL: slope %g, bias %d",
+          (double) drawn.depth_slope_bias, drawn.depth_bias);
+    cls->method(d, cls, 0, 0, 0x38c, 0x1b01);
+    cls->method(d, cls, 0, 0, 0x390, 0x1b01);
+    cls->method(d, cls, 0, 0, 0xcec, 1);
+    draw_triangle(d, cls);
+    CHECK(drawn.depth_bias == 0, "an outline without the LINE enable: bias %d", drawn.depth_bias);
+    cls->method(d, cls, 0, 0, 0x334, 1);
+    draw_triangle(d, cls);
+    CHECK(drawn.depth_bias == -16, "an outline under LINE: bias %d", drawn.depth_bias);
+    cls->method(d, cls, 0, 0, 0xdfc, 2);
+    for (unsigned v = 0; v < 2; v++) {
+        cls->method(d, cls, 0, 0, 0xc18, float_word(v ? 30.0f : 4.0f));
+        cls->method(d, cls, 0, 0, 0xc1c, float_word(8.0f));
+        cls->method(d, cls, 0, 0, 0xc20, 0);
+        cls->method(d, cls, 0, 0, 0xc24, float_word(1.0f));
+    }
+    cls->method(d, cls, 0, 0, 0xdfc, 0);
+    CHECK(drawn.depth_bias == 0 && drawn.depth_slope_bias == 0.0f, "a line primitive: bias %d",
+          drawn.depth_bias);
+    free(d);
+}
+
 /* TEX_FORMAT wrap modes 1-5 (Mesa's nv10_state_tex.c: GL_REPEAT, GL_MIRRORED_REPEAT, GL_CLAMP_TO_EDGE,
    GL_CLAMP_TO_BORDER, GL_CLAMP): 5 clamps the coordinate to the map like 3, the border colour aside. */
 static void
@@ -1359,6 +1402,7 @@ main(void)
     test_dxt();
     test_translate_once();
     test_polygon_outline();
+    test_polygon_offset();
     test_constant_blend();
     test_window_clip();
     test_texture_data_errors();

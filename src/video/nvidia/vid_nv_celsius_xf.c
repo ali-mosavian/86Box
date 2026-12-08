@@ -814,6 +814,19 @@ nv10_xf_add_line(const nv10_celsius_raster_t *state, const nv10_celsius_window_t
         out->size[out->count++] = 1.0f < state->line_width / 8.0f ? state->line_width / 8.0f : 1.0f;
 }
 
+/* POLYGON_OFFSET_FACTOR and _UNITS (0384h/0388h) for a polygon's triangles, lines or points, whose RASTER enable
+   (0330h FILL, 0334h LINE, 0338h POINT) is `enable`: the factor weighs the triangle's greater depth step and the units
+   count stored depth steps, as glPolygonOffset's (Mesa's nv10_emit_polygon_offset sends both unchanged;
+   nvSetCelsiusMiscState sends ZBIAS as -bias / 4 and -bias). gfx3d gives lines and points none of the slope. */
+static void
+nv10_xf_polygon_offset(const nv10_celsius_raster_t *state, unsigned enable, nv10_celsius_primitive_t *out)
+{
+    const float factor = nv10_xf_float(state->polygon_offset[0]), units = nv10_xf_float(state->polygon_offset[1]);
+    const int   on = (state->raster_enables & enable) != 0;
+    out->depth_slope_bias = on && isfinite(factor) ? factor : 0.0f;
+    out->depth_bias = on && isfinite(units) ? (int32_t) lrintf(fmaxf(-16777216.0f, fminf(16777216.0f, units))) : 0;
+}
+
 /* Draws a triangle facing `front` in POLYGON_MODE LINE or POINT (038Ch front, 0390h back) after culling: the edge
    from each vertex with its edge flag to the next, or that vertex, as lines of LINE_WIDTH or points. The edges are the
    triangle's own; those its clipping makes are not drawn. */
@@ -824,6 +837,7 @@ nv10_xf_outline(const nv10_celsius_raster_t *state, const nv10_celsius_window_t 
 {
     const int lines = state->polygon_mode[!front] == NV10_3D_POLYGON_MODE_LINE;
     out->kind       = lines ? NV10_CELSIUS_LINE : NV10_CELSIUS_POINT;
+    nv10_xf_polygon_offset(state, lines ? NV10_CELSIUS_OFFSET_LINE_ENABLE : NV10_CELSIUS_OFFSET_POINT_ENABLE, out);
     if (nv10_xf_cull(state, front))
         return;
     for (unsigned i = 0; i < 3; i++) {
@@ -890,6 +904,7 @@ nv10_celsius_transform(const nv10_celsius_raster_t *state, const nv10_celsius_wi
         return 1;
     }
     out->kind = NV10_CELSIUS_TRIANGLE;
+    nv10_xf_polygon_offset(state, NV10_CELSIUS_OFFSET_FILL_ENABLE, out);
     nv10_xf_vertex_t clipped[7];
     const nv10_xf_vertex_t *corners = input;
     unsigned corner_count = 3;
