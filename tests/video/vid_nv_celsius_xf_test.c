@@ -156,6 +156,7 @@ identity(nv10_celsius_raster_t *raster, nv10_celsius_window_t *window)
     raster->modelview[1][3] = bits(1.0f);
     raster->point_size = 8;
     raster->line_width = 8;
+    raster->depth_range[1] = bits(65536.0f);
     window->clip[2] = window->clip[3] = 100;
     window->depth_max = 65535.0f;
     window->texture_size[0][0] = window->texture_size[0][1] = 1.0f;
@@ -282,6 +283,57 @@ test_bypass_rows(void)
           "window %f, %f, z %f, w %f", p->x, p->y, p->attr.z, p->attr.tex[0].w);
 }
 
+/* The depth range (0394h/0398h, depth units) is the view volume's near and far: nothing outside it is drawn, as
+   nvSetCelsiusTransform gives it the viewport's MinZ and MaxZ times the Z scale. A triangle from Z 0.375 to 0.75 of
+   the range 0.25 to 0.5 keeps the part up to 0.5, its texture coordinate cut perspective-correct; one at 0.75 and
+   points and lines outside draw nothing, in T&L and bypass alike. */
+static void
+test_depth_range(void)
+{
+    nv10_celsius_raster_t raster;
+    nv10_celsius_window_t window;
+    nv10_celsius_vertex_t v[3];
+    nv10_celsius_primitive_t out;
+    identity(&raster, &window);
+    raster.depth_range[0] = bits(0.25f * 65535.0f);
+    raster.depth_range[1] = bits(0.5f * 65535.0f);
+    vertex(&v[0], 10.0f, 10.0f, 1.0f);
+    vertex(&v[1], 10.0f, 60.0f, 1.0f);
+    vertex(&v[2], 60.0f, 10.0f, 2.0f);
+    v[0].position[2] = v[1].position[2] = bits(0.375f * 65535.0f);
+    v[2].position[2] = bits(0.75f * 65535.0f * 2.0f);
+    v[2].texture[0][0] = bits(1.0f);
+    v[0].texture[0][3] = v[1].texture[0][3] = v[2].texture[0][3] = bits(1.0f);
+    CHECK(nv10_celsius_transform(&raster, &window, v, 3, &out) == 1 && out.count == 2,
+          "a triangle across far is a quad, %u triangles", out.count);
+    float largest = 0.0f, s = -1.0f;
+    for (unsigned t = 0; t < out.count; t++)
+        for (unsigned i = 0; i < 3; i++) {
+            const gfx3d_vertex_t *p = &out.vertex[t][i];
+            largest = largest < p->attr.z ? p->attr.z : largest;
+            if (p->y == 10.0f && p->x > 10.0f)
+                s = p->attr.tex[0].s;
+        }
+    /* the cut on y = 10 is at x = 10 + 50 x (1/3) in the window; s = (1/3 x 0.5) / (2/3 x 1 + 1/3 x 0.5) */
+    CHECK(fabsf(largest - 0.5f) < 1e-6f && fabsf(s - 0.2f) < 1e-5f, "the cut at Z %f, s %f", largest, s);
+
+    v[0].position[2] = v[1].position[2] = bits(0.75f * 65535.0f);
+    CHECK(nv10_celsius_transform(&raster, &window, v, 3, &out) == 1 && out.count == 0, "a triangle past far is gone");
+    CHECK(nv10_celsius_transform(&raster, &window, v, 1, &out) == 1 && out.count == 0, "a point past far is gone");
+    v[0].position[2] = bits(0.375f * 65535.0f);
+    CHECK(nv10_celsius_transform(&raster, &window, v, 2, &out) == 1 && out.count == 1 &&
+          fabsf(out.vertex[0][1].attr.z - 0.5f) < 1e-6f, "a line across far ends at it, Z %f", out.vertex[0][1].attr.z);
+
+    raster.tl_mode = 1;
+    vertex(&v[0], 10.0f, 10.0f, 1.0f);
+    v[0].position[2] = bits(0.1f);
+    CHECK(nv10_celsius_transform(&raster, &window, v, 1, &out) == 1 && out.count == 0,
+          "a bypass point before near is gone");
+    v[0].position[2] = bits(0.375f);
+    CHECK(nv10_celsius_transform(&raster, &window, v, 1, &out) == 1 && out.count == 1,
+          "a bypass point inside is drawn");
+}
+
 /* The fog factor of a point at (10, 20) with z, w and vertex fog `fog`. */
 static float
 point_fog(const nv10_celsius_raster_t *raster, const nv10_celsius_window_t *window, float z, float w, float fog)
@@ -345,6 +397,7 @@ main(void)
         return record_vectors(record) ? EXIT_SUCCESS : EXIT_FAILURE;
     test_vectors();
     test_bypass_rows();
+    test_depth_range();
     test_fog();
     test_clip_left();
     test_behind_eye();

@@ -122,7 +122,8 @@ if(BUILD_TESTING)
     target_link_libraries(nv_combiner_tests PRIVATE Threads::Threads gfx3d)
     add_test(NAME NV10.Combiner COMMAND nv_combiner_tests)
 
-    add_executable(nv_celsius_xf_tests vid_nv_celsius_xf_test.c ../../src/video/nvidia/vid_nv_celsius_xf.c)
+    add_executable(nv_celsius_xf_tests vid_nv_celsius_xf_test.c ../../src/video/nvidia/vid_nv_celsius_xf.c
+        ../../src/video/gfx3d/gfx3d_clip.c)
     if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
         set_source_files_properties(../../src/video/nvidia/vid_nv_celsius_xf.c PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
     endif()

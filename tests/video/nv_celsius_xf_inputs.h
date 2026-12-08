@@ -202,6 +202,8 @@ nv_xf_input(uint32_t seed, nv_xf_input_t *in)
     for (unsigned c = 0; c < 4; c++)
         r->weight_base[c] = nv_xf_bits(1.0f);
     r->eye_position[3] = r->distant_eye[2] = nv_xf_bits(1.0f);
+    r->depth_range[0] = nv_xf_bits(-3.0e38f); /* a depth range that clips nothing */
+    r->depth_range[1] = nv_xf_bits(3.0e38f);
     if (r->tl_mode) {
         const float rows[8] = { 1.0f, 1.0f, w->depth_max, 1.0f, -2048.0f, -2048.0f, 0.0f, 0.0f };
         for (unsigned i = 0; i < 8; i++)

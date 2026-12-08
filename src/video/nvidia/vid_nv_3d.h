@@ -187,8 +187,8 @@ typedef struct {
     float   texture_size[2][2]; /* each unit's s and t divided by it: a rectangular texture's power of two, else 1 */
 } nv10_celsius_window_t;
 
-/* A triangle clipped by the four target planes is a fan of up to seven vertices. */
-#define NV10_CELSIUS_TRIANGLES 5
+/* A triangle clipped by the four target planes and the two of the depth range is a fan of up to nine vertices. */
+#define NV10_CELSIUS_TRIANGLES 7
 
 enum {
     NV10_CELSIUS_NOTHING,

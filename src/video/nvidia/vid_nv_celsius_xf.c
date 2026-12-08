@@ -341,6 +341,90 @@ nv10_xf_finite(const gfx3d_vertex_t *vertex)
     return isfinite(vertex->x) && isfinite(vertex->y) && isfinite(vertex->attr.z) && isfinite(vertex->attr.tex[0].w);
 }
 
+/* A window vertex as gfx3d's clipper carries it: X, Y, Z and 1, then what gfx3d interpolates linearly across the
+   window, the colours, the fog, the RHW and the texture coordinates times it (gfx3d's perspective), and the
+   coordinates themselves for where the RHW is 0. */
+#define NV10_XF_FLOATS 21
+
+static void
+nv10_xf_pack(const gfx3d_vertex_t *vertex, float *f)
+{
+    const gfx3d_attr_t *a = &vertex->attr;
+    const float w = a->tex[0].w;
+    const float packed[NV10_XF_FLOATS] = { vertex->x, vertex->y, a->z, 1.0f, a->r, a->g, a->b, a->a, a->sr, a->sg,
+                                           a->sb, a->fog, w, a->tex[0].s * w, a->tex[0].t * w, a->tex[1].s * w,
+                                           a->tex[1].t * w, a->tex[0].s, a->tex[0].t, a->tex[1].s, a->tex[1].t };
+    memcpy(f, packed, sizeof(packed));
+}
+
+static gfx3d_vertex_t
+nv10_xf_unpack(const float *f)
+{
+    gfx3d_vertex_t vertex = { f[0], f[1], { .z = f[2], .r = f[4], .g = f[5], .b = f[6], .a = f[7], .sr = f[8],
+                                            .sg = f[9], .sb = f[10], .fog = f[11] } };
+    for (unsigned unit = 0; unit < 2; unit++) {
+        gfx3d_coord_t *coord = &vertex.attr.tex[unit];
+        coord->w = f[12];
+        coord->s = f[12] != 0.0f ? f[13 + 2 * unit] / f[12] : f[17 + 2 * unit];
+        coord->t = f[12] != 0.0f ? f[14 + 2 * unit] / f[12] : f[18 + 2 * unit];
+    }
+    return vertex;
+}
+
+/* The depth range, near and far in depth units (96h:0394h/0398h), as planes of the window: hardware draws nothing
+   whose Z lies outside it, so it is the near and far planes of the view volume. NVIDIA's Direct3D driver
+   (nvSetCelsiusTransform) gives it the viewport's MinZ and MaxZ times the Z scale. Returns the planes a vertex packed
+   at `f` lies outside. */
+static uint32_t
+nv10_xf_depth_planes(const nv10_celsius_raster_t *state, const nv10_celsius_window_t *window,
+                     gfx3d_clip_plane_t planes[2], const float *f)
+{
+    planes[0] = (gfx3d_clip_plane_t) { { 0.0f, 0.0f, 1.0f, -nv10_xf_float(state->depth_range[0]) / window->depth_max } };
+    planes[1] = (gfx3d_clip_plane_t) { { 0.0f, 0.0f, -1.0f, nv10_xf_float(state->depth_range[1]) / window->depth_max } };
+    return gfx3d_clip_outcode(planes, 2, f);
+}
+
+/* Clips a window polygon of up to seven vertices to the depth range in place, where Z, the colours and the fog are
+   linear, so the cut is exact. Returns the vertices left, up to nine, or 0. */
+static unsigned
+nv10_xf_depth_clip(const nv10_celsius_raster_t *state, const nv10_celsius_window_t *window, gfx3d_vertex_t *polygon,
+                   unsigned count)
+{
+    gfx3d_clip_plane_t planes[2];
+    float in[7 * NV10_XF_FLOATS], out[9 * NV10_XF_FLOATS];
+    uint32_t outside = 0;
+    for (unsigned i = 0; i < count; i++) {
+        nv10_xf_pack(&polygon[i], &in[i * NV10_XF_FLOATS]);
+        outside |= nv10_xf_depth_planes(state, window, planes, &in[i * NV10_XF_FLOATS]);
+    }
+    if (!outside)
+        return count;
+    count = gfx3d_clip_polygon(planes, 2, in, count, NV10_XF_FLOATS, out);
+    for (unsigned i = 0; i < count; i++)
+        polygon[i] = nv10_xf_unpack(&out[i * NV10_XF_FLOATS]);
+    return count;
+}
+
+/* Clips a window line to the depth range in place; 0 when nothing of it is left. */
+static int
+nv10_xf_depth_clip_line(const nv10_celsius_raster_t *state, const nv10_celsius_window_t *window, gfx3d_vertex_t line[2])
+{
+    gfx3d_clip_plane_t planes[2];
+    float ends[2][NV10_XF_FLOATS];
+    uint32_t outside = 0;
+    for (unsigned i = 0; i < 2; i++) {
+        nv10_xf_pack(&line[i], ends[i]);
+        outside |= nv10_xf_depth_planes(state, window, planes, ends[i]);
+    }
+    if (!outside)
+        return 1;
+    if (!gfx3d_clip_segment(planes, 2, ends[0], ends[1], NV10_XF_FLOATS))
+        return 0;
+    for (unsigned i = 0; i < 2; i++)
+        line[i] = nv10_xf_unpack(ends[i]);
+    return 1;
+}
+
 /* A vertex in window coordinates (envytools' XF model). T&L divides by W and adds the viewport translation, transform
    row 39h; bypass scales the submitted position by row 0Ch and offsets it by row 0Dh, the first two rows of modelview
    1. Celsius biases the screen origin by 2048 on both axes, and Z is in depth units. */
@@ -380,13 +464,12 @@ nv10_xf_culled(const nv10_celsius_raster_t *state, const gfx3d_vertex_t *first, 
         || (front ? state->cull_face == NV10_3D_CULL_FACE_FRONT : state->cull_face == NV10_3D_CULL_FACE_BACK);
 }
 
-/* Adds a triangle unless it has a vertex that is not finite or the cull state discards it. */
+/* Adds a triangle unless the cull state discards it. */
 static void
 nv10_xf_add_triangle(const nv10_celsius_raster_t *state, nv10_celsius_primitive_t *out, const gfx3d_vertex_t *first,
                      const gfx3d_vertex_t *second, const gfx3d_vertex_t *third)
 {
-    if (!nv10_xf_finite(first) || !nv10_xf_finite(second) || !nv10_xf_finite(third) ||
-        nv10_xf_culled(state, first, second, third))
+    if (nv10_xf_culled(state, first, second, third))
         return;
     out->vertex[out->count][0] = *first;
     out->vertex[out->count][1] = *second;
@@ -445,8 +528,11 @@ nv10_celsius_transform(const nv10_celsius_raster_t *state, const nv10_celsius_wi
         if (!nv10_xf_finite(&point) || !isfinite(point.x - half) || !isfinite(point.x + half) ||
             !isfinite(point.y - half) || !isfinite(point.y + half))
             return 1;
+        float packed[NV10_XF_FLOATS];
+        gfx3d_clip_plane_t planes[2];
+        nv10_xf_pack(&point, packed);
         out->vertex[0][0] = point;
-        out->count = 1;
+        out->count = !nv10_xf_depth_planes(state, window, planes, packed);
         return 1;
     }
     const float x = nv10_xf_float(state->viewport_translate[0]) + 2048.0f;
@@ -459,27 +545,27 @@ nv10_celsius_transform(const nv10_celsius_raster_t *state, const nv10_celsius_wi
             return 1;
         out->vertex[0][0] = nv10_xf_window(state, window, &input[0]);
         out->vertex[0][1] = nv10_xf_window(state, window, &input[1]);
-        out->count = nv10_xf_finite(&out->vertex[0][0]) && nv10_xf_finite(&out->vertex[0][1]);
+        out->count = nv10_xf_finite(&out->vertex[0][0]) && nv10_xf_finite(&out->vertex[0][1]) &&
+                     nv10_xf_depth_clip_line(state, window, out->vertex[0]);
         return 1;
     }
     out->kind = NV10_CELSIUS_TRIANGLE;
-    if (visible == 3) {
-        const gfx3d_vertex_t first = nv10_xf_window(state, window, &input[0]);
-        const gfx3d_vertex_t second = nv10_xf_window(state, window, &input[1]);
-        const gfx3d_vertex_t third = nv10_xf_window(state, window, &input[2]);
-        nv10_xf_add_triangle(state, out, &first, &second, &third);
-        return 1;
-    }
     nv10_xf_vertex_t clipped[7];
-    const unsigned clipped_count = nv10_xf_clip_triangle(limits, input, clipped);
-    if (clipped_count < 3)
-        return 1;
-    const gfx3d_vertex_t root = nv10_xf_window(state, window, &clipped[0]);
-    gfx3d_vertex_t previous = nv10_xf_window(state, window, &clipped[1]);
-    for (unsigned i = 2; i < clipped_count; i++) {
-        const gfx3d_vertex_t current = nv10_xf_window(state, window, &clipped[i]);
-        nv10_xf_add_triangle(state, out, &root, &previous, &current);
-        previous = current;
+    const nv10_xf_vertex_t *corners = input;
+    unsigned corner_count = 3;
+    if (visible != 3) {
+        corner_count = nv10_xf_clip_triangle(limits, input, clipped);
+        corners = clipped;
     }
+    gfx3d_vertex_t polygon[9];
+    for (unsigned i = 0; i < corner_count; i++) {
+        polygon[i] = nv10_xf_window(state, window, &corners[i]);
+        if (!nv10_xf_finite(&polygon[i]))
+            return 1;
+    }
+    if (corner_count >= 3)
+        corner_count = nv10_xf_depth_clip(state, window, polygon, corner_count);
+    for (unsigned i = 2; i < corner_count; i++)
+        nv10_xf_add_triangle(state, out, &polygon[0], &polygon[i - 1], &polygon[i]);
     return 1;
 }

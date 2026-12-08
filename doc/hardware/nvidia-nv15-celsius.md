@@ -558,8 +558,8 @@ All are **W**.
 | `0388h` | POLYGON_OFFSET_UNITS | float | `400E94h` |
 | `038Ch` | POLYGON_MODE_FRONT | `1B00h` POINT, `1B01h` LINE, `1B02h` FILL | `400E88h[1:0]` = 1, 2, 0 |
 | `0390h` | POLYGON_MODE_BACK | Same values | `400E88h[3:2]` |
-| `0394h` | DEPTH_RANGE_NEAR | float, in depth units | `400E98h` |
-| `0398h` | DEPTH_RANGE_FAR | float, in depth units | `400E9Ch` |
+| `0394h` | DEPTH_RANGE_NEAR | float, in depth units: the view volume's near plane in window Z | `400E98h` |
+| `0398h` | DEPTH_RANGE_FAR | float, in depth units: its far plane | `400E9Ch` |
 | `039Ch` | CULL_FACE | `0404h` FRONT, `0405h` BACK, `0408h` FRONT_AND_BACK | `400E88h[22:21]` = 1, 2, 3 |
 | `03A0h` | FRONT_FACE | `0900h` CW, `0901h` CCW | `400E88h` bit 23 = data bit 0 |
 | `03A4h` | NORMALIZE_ENABLE | 0 or 1 | `400F44h` bit 30 |
@@ -1027,9 +1027,13 @@ transform is:
 
 The Z line gives window Z as a fraction of the depth range. Drivers produce Z
 in depth units: Mesa folds the depth scale into the projection matrix and
-writes DEPTH_RANGE 0 and 16777216.0 (2^24) for Z24, nouveau 0 and 65536.0. XF
-truncates window X and Y toward zero to a multiple of 1/16 and returns 0 for
-|value| < 1/16. The hardware defines finite-value conversion and fixed-point
+writes DEPTH_RANGE 0 and 16777216.0 (2^24) for Z24, nouveau 0 and 65536.0.
+Nothing whose window Z lies outside DEPTH_RANGE is drawn, in T&L and bypass:
+the projection folds the viewport in, so DEPTH_RANGE is the only near and far
+plane the chip has. NVIDIA's Direct3D driver (`nvSetCelsiusTransform`) writes
+the viewport's MinZ and MaxZ times the Z scale in T&L, and 0 and the Z scale in
+bypass or when MinZ equals MaxZ. XF truncates window X and Y toward zero to a
+multiple of 1/16 and returns 0 for |value| < 1/16. The hardware defines finite-value conversion and fixed-point
 behaviour that plain floating point does not reproduce. In bypass XF applies
 only the row `0Ch` scale and row `0Dh` offset to the submitted screen X/Y, depth
 and RHW. NVIDIA's Direct3D driver (`nvSetCelsiusTransform`, XP 29.57; the
@@ -1795,6 +1799,9 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   Matrix rows, light vectors, material and viewport commit per word instead of
   per row or triple; only the light position is staged. NVIDIA's drivers write
   whole vectors, except the lone `96h:04FCh` into unused row `13h`.
+- Window primitives are clipped to DEPTH_RANGE with gfx3d's clipper, where Z,
+  colours and fog are linear and texture coordinates are cut
+  perspective-correct; a polygon with a vertex that is not finite is dropped.
 - Transformed triangles are clipped against four homogeneous target planes
   before the W divide, carrying color, fog and texture through edge
   intersections. Unbounded projected vertices never become integer scanline
@@ -1865,7 +1872,7 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   and 3 (the method controls several XF bits; NVIDIA's drivers also write 1, 2
   and 6). What transform row `0Eh` does in bypass.
 - Window transform footprint, rounding, Z and guard-band clipping, and negative
-  or special W. The meaning of DEPTH_RANGE near/far, the fill convention,
+  or special W. Whether DEPTH_RANGE cuts geometry or pixels, the fill convention,
   winding sign and the pixel center.
 - The fog functions' precision (the shapes follow from both drivers'
   constants), the meaning of the `0802h/0803h` variant, and which byte of
