@@ -3981,8 +3981,8 @@ static void nv3_d3d(nvc *n)
         nvc_case_skip(n, "no 48h in NV15's PGRAPH: its methods raise ILLEGAL_MTHD");
         return;
     }
-    /* NV4's RMs after 3.68 give one of 5Ah and 5Bh per channel. The case neither tests nor writes Z, so it then
-       draws without a zeta surface. */
+    /* The RMs after 3.68 give one of 5Ah and 5Bh per channel. The case neither tests nor writes Z, so from the TNT2
+       on it then draws without a zeta surface. */
     hz = nvc_object_try(n, 0x5B, 0);
     if (!hz)
         t.note = "no zeta surface: the RM gives one of 5Ah and 5Bh per channel";
@@ -4014,6 +4014,14 @@ static void nv3_d3d(nvc *n)
     nvc_m(n, OBJ, 0x18C, hc);
     if (hz)
         nvc_m(n, OBJ, 0x190, hz);
+    /* On NV4 the RM runs the binds and sets PATCH_VALID once both surfaces are bound (29.57 class048Validate; 3.68
+       at the zeta bind, and 71.84, 6.50 and 72.14 not on the colour bind alone): with one, the draw raises
+       PATCH_EXCEPTION, which 71.84 and 72.14 stop the channel on, and draws nothing. The binds still run. */
+    if (n->chip == 4 && !hz) {
+        nvc_sync(n, OBJ, "binds");
+        nvc_case_skip(n, "no zeta surface: NV4's RM sets PATCH_VALID only with both 5Ah and 5Bh bound");
+        return;
+    }
     nvc_m(n, OBJ, 0x304, tex);
     nvc_m(n, OBJ, 0x308, 1u << 20 | 2u << 24 | 2u << 28); /* X1R5G5B5, 4x4 */
     nvc_m(n, OBJ, 0x30C, 0);
@@ -4146,6 +4154,11 @@ static void s_nv3_d3d(nvc *n, int phase)
     if (phase != (n->chip == 3 ? 0 : 1))
         return;
     nv3_d3d(n);
+    /* The RMs after 3.68 refuse 93h in a channel that holds 5Ah, as they refuse 5Bh (6.50 status 6, 71.84
+       02010106h), so the 93h cases after this suite get the channel without them. */
+    nvc_object_free(n, 0x48);
+    nvc_object_free(n, 0x5A);
+    nvc_object_free(n, 0x5B);
 }
 
 /* Celsius state the drivers send, then warnings and flip data they never send. The cases the emulator holds go last
