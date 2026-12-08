@@ -111,6 +111,8 @@ NV10 family on only; on the TNT2 it is an invalid method. `38h` got its DMA bind
 the Win98 overlays ([NV4](nvidia-nv4.md#driver-behaviour)).
 
 - **Context methods**: every Windows driver above and 71.86 set `DEBUG_3` bits 29 and 30 here ([below](#model-choices)).
+- **3D clip methods**: 71.84 and 72.14 also set `DEBUG_3` bit 25, so PGRAPH runs `53h`'s `02F8h`/`02FCh` (nvclass
+  `pg-surf3d-clip`, no error in the trace). The TNT has no such bit and reports them as ILLEGAL_MTHD.
 - **AGP**: all run the board as AGP ("RIVA TNT2/AGP"; DxDiag's AGP Texture Acceleration is Enabled).
 - **OpenGL**: Quake III names OpenGL 1.1.4 (3.68), 1.2.1 (6.50), 1.3.1 (29.57, 30.82), 1.4.0 (45.23) and 1.5.3 (71.84, 72.14). XP's
   in-box driver has no ICD: Quake III finds 35 pixel formats and none accelerated, and quits.
