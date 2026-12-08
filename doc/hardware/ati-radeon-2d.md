@@ -418,14 +418,19 @@ radeon_commonfuncs.c, 6.9.0).
 | 15D0h | DP_DST_ENDIAN | W | 0 | [1:0] 0 none, 1 16-bit swap, 2 32-bit swap, 3 half-dword swap; kept, not acted on | M6 RRG p. 2-113 |
 | 15D4h | DP_SRC_ENDIAN | W | 0 | as DP_DST_ENDIAN | M6 RRG p. 2-113 |
 | 17F8h | DP_XOP | W | — | [7:0] A, [15:8] B, [23:16] C, [25:24] XOP_OP: 0 normal, 1 D3D/OpenGL blend, 2 alpha blend (32 bpp only); replaces the ROP; not modelled | M6 RRG p. 2-122 |
-| 1710h | DSTCACHE_MODE | W | 0 | No fields documented; kept | M6 RRG p. 2-123 |
+| 1710h | DSTCACHE_MODE | W | 0 | No fields documented; kept. The DDX names 1710h FLUSH_4 | M6 RRG p. 2-123; DDX radeon_reg.h |
 | 1714h | DSTCACHE_CTLSTAT | W | — | [1:0] RB2D_DC_FLUSH, [3:2] RB2D_DC_FREE, Fh flushes all; [31] RB2D_DC_BUSY | M6 RRG p. 2-123; DDX radeon_reg.h |
-| 3428h | RB2D_DSTCACHE_MODE | — | — | Same register as 1710h by the DDX's names; radeonfb and NetBSD write 0 | DDX; Linux 6.12 radeonfb |
-| 342Ch | RB2D_DSTCACHE_CTLSTAT | — | — | Same bits as 1714h; radeonfb calls it broken | DDX; Linux 6.12 radeonfb |
+| 3428h | RB2D_DSTCACHE_MODE | RW | 300h after POST (RV100) | [8] RB2D_DC_AUTOFLUSH_ENABLE, [17] RB2D_DC_DC_DISABLE_IGNORE_PE, which radeonfb sets on the R300; radeonfb and NetBSD write 0 before the R300; kept | Linux 6.12 radeon.h, radeonfb; radeontool dump |
+| 342Ch | RB2D_DSTCACHE_CTLSTAT | — | — | Same bits as 1714h; not in the M6 RRG. radeonfb calls it broken; the DDX's R300 list says to use 1714h instead; kept apart from 1714h | DDX radeon_reg.h; Linux 6.12 radeon.h |
 | 1718h | PD2_DATA | W | — | No description; not modelled | M6 RRG p. 2-123 |
 
 The model has no destination cache: DSTCACHE_CTLSTAT keeps what is written, so a poll of bit 31 after writing Fh reads
-0.
+0. The M6 RRG lists DSTCACHE_CTLSTAT at 1714h only, write-only with no fields, and names RB2D_DSTCACHE_CTLSTAT with no
+offset among ISYNC_CNTL's 2D trigger registers, as it names the RB2D registers the 2D block writes, such as
+RB2D_WRITEMASK for DP_WRITE_MSK (M6 RRG pp. 2-80, 2-118, 2-123). It does not make 1714h and 342Ch one register, so the
+model keeps them apart; every driver flushes through 1714h. RB2D_DSTCACHE_MODE reads 300h after POST on an RV100
+(radeontool dump, Launchpad bug 272991); the video BIOS does not write it, so the model takes 300h as its reset on both
+boards.
 
 ## Packets
 
@@ -917,6 +922,7 @@ running ctest):
 | `hostdata_swap_tests` | RBBM_GUICNTL's four host-data swaps on the RRG's example dword |
 | `host_big_endian_tests` | HOST_BIG_ENDIAN_EN at 32, 16 and 8 bpp |
 | `height_width_8_tests` | DST_HEIGHT_WIDTH_8 starts a 9x5 fill at DST_X and DST_Y |
+| `dstcache_mode_tests` | RB2D_DSTCACHE_MODE reads 300h after reset and keeps a write |
 | `brush_14_tests` | A PAINT_MULTI with brush 14 and one foreground dword fills |
 | `dp_cntl_tile_tests` | DP_CNTL [4:3] and DST_TILE set each other; a fill after DP_CNTL 0Bh is macro tiled and leaves DST_X |
 | `dst_line_tests` | DST_LINE_START clears the counter; DST_LINE_END draws without its end pixel and moves START; a dashed line from PATCOUNT 1 across two ENDs |
@@ -954,7 +960,7 @@ The shared engine also runs under the Rage 128 register harness (`tests/video/ra
 | Datatypes | Destination datatype 5 and the DDX-only 7 to 15; source datatypes 6 and 7. |
 | Lines | DST_LINE_START and DST_LINE_END's zero-error rule (the DDX sets the X server's zero-line bias to octants 5 to 8 to match the hardware), whether the counter goes on past a line, its reset; whether DST_BRES_* exist on the R100. |
 | Other registers | DST_HEIGHT_WIDTH_8's zero extent, DP_XOP, DP_SRC_ENDIAN and DP_DST_ENDIAN, DEFAULT2_*, BRUSH_SCALE, PD2_DATA. |
-| Destination cache | DSTCACHE_MODE's fields and reset (300h after POST); whether 1714h and 342Ch are one register. |
+| Destination cache | DSTCACHE_MODE's (1710h) fields and whether it reaches RB2D_DSTCACHE_MODE; RB2D_DSTCACHE_MODE's reset on the R100; whether a write to 1714h shows at 342Ch. |
 | Engine time | Real 2D throughput by operation and format. |
 
 ## Model choices
@@ -993,6 +999,8 @@ measurement exists:
 - The forms 11h to 18h and 1Ah to 1Ch and the DST_BRES_* lines are taken from the Rage 128. DST_WIDTH_BW is a fill.
 - DST_LINE_END draws as a packet line does; DST_LINE_PATCOUNT counts every pixel of a line, any brush, and the line
   registers read 0 after a reset.
+- RB2D_DSTCACHE_MODE resets to 300h on both boards, the RV100's value after POST. DSTCACHE_MODE and DSTCACHE_CTLSTAT
+  (1710h, 1714h) are registers apart from RB2D_DSTCACHE_MODE and RB2D_DSTCACHE_CTLSTAT (3428h, 342Ch).
 - Not modelled, kept as written: DP_XOP, DP_DST_ENDIAN, DP_SRC_ENDIAN, DEFAULT2_PITCH_OFFSET, DEFAULT2_SC_BOTTOM_RIGHT, DSTCACHE_MODE,
   the cache busy bits and sign-magnitude scissors.
 - Engine time is memory bytes at the MC's rate; no per-operation setup time.

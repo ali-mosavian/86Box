@@ -455,7 +455,8 @@ The in-box driver's packets plus TRANS_BITBLT (9Ch, GMC 02CC36FBh) for GDI's tra
 00FFFFFFh written in the ring, then CLR_CMP_CNTL 01000004h with the transparent colour as the source key, so function
 4 skips the key, the reverse of the Rage 128's RRG (traces; [2D chapter](ati-radeon-2d.md#colour-compare)). Indirect
 buffers are padded with NOP (10h) packets of up to 1567 dwords. `ati2dvag` writes DSTCACHE_CTLSTAT at MMIO 1714h (Fh),
-RB2D_DSTCACHE_CTLSTAT's alias, and reads MMIO 3268h (traces).
+the 2D engine's register for the destination cache, not RB2D_DSTCACHE_CTLSTAT at 342Ch, and reads MMIO 3268h
+(traces; [2D chapter](ati-radeon-2d.md#host-data-line-clut-and-cache-registers)).
 
 ### 3D use
 

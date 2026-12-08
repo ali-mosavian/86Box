@@ -112,6 +112,11 @@
  *              host_data_256_bit_buffer (video memory dumped from a real
  *              R100), https://codeberg.org/cjab/ati-tests.
  *
+ *          [6] radeontool register dumps of an RV100 (1002:053A) after
+ *              POST, Launchpad bug 272991,
+ *              https://bugs.launchpad.net/ubuntu/+source/
+ *              xserver-xorg-video-ati/+bug/272991.
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -151,6 +156,7 @@
 #define SRC_CLUT_ADDRESS         0x1780
 #define SRC_CLUT_DATA            0x1784
 #define SRC_CLUT_DATA_RD         0x1788
+#define RB2D_DSTCACHE_MODE       0x3428
 
 #define OP_LOAD_PALETTE          0x2c
 
@@ -516,16 +522,18 @@ static const ati_regs_block_t twod_blocks[] = {
 
 /* What the engine keeps but does not act on: the second default
    surface and scissor, which no driver traced so far uses, the source
-   and destination byte swaps, and the destination cache's mode; and
-   RBBM_GUICNTL, whose host-data swap radeon_2d_host_word reads at each
-   host-data write. */
+   and destination byte swaps, and the destination cache's modes,
+   RB2D_DSTCACHE_MODE 300h after POST on an RV100 (a radeontool dump
+   [6]; the video BIOS leaves it alone); and RBBM_GUICNTL, whose
+   host-data swap radeon_2d_host_word reads at each host-data write. */
 static const ati_regs_def_t twod_defs[] = {
-    { DEFAULT2_SC_BOTTOM_RIGHT, 0, 0x3fff3fff },
-    { DEFAULT2_PITCH_OFFSET,    0, 0xffffffff },
-    { DP_DST_ENDIAN,            0, 0x00000003 },
-    { DP_SRC_ENDIAN,            0, 0x00000003 },
-    { DSTCACHE_MODE,            0, 0xffffffff },
-    { RBBM_GUICNTL,             0, 0x00000003 },
+    { DEFAULT2_SC_BOTTOM_RIGHT, 0,     0x3fff3fff },
+    { DEFAULT2_PITCH_OFFSET,    0,     0xffffffff },
+    { DP_DST_ENDIAN,            0,     0x00000003 },
+    { DP_SRC_ENDIAN,            0,     0x00000003 },
+    { DSTCACHE_MODE,            0,     0xffffffff },
+    { RB2D_DSTCACHE_MODE,       0x300, 0xffffffff },
+    { RBBM_GUICNTL,             0,     0x00000003 },
 };
 
 const ati_regs_table_t radeon_2d_regs = {

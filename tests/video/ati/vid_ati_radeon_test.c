@@ -2304,6 +2304,19 @@ brush_14_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* RB2D_DSTCACHE_MODE (3428h) reads 300h after POST on an RV100
+   (radeontool dump, Launchpad bug 272991; the video BIOS does not write
+   it, so it is the reset value) and keeps the 0 radeonfb writes. */
+static void
+dstcache_mode_tests(void)
+{
+    open_decoded(NULL);
+    CHECK(rd(0x3428) == 0x300);
+    wr(0x3428, 0);
+    CHECK(rd(0x3428) == 0);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* DP_DATATYPE [29] HOST_BIG_ENDIAN_EN reverses the bytes of each 32 bpp
    host-data pixel and swaps those of each 16 bpp one (RAGE 128 VR/GL
    Register Reference Manual: DP_DATATYPE, p. 7-36), and leaves 8 bpp
@@ -5370,6 +5383,7 @@ main(void)
     dst_line_tests();
     dp_cntl_tile_tests();
     brush_14_tests();
+    dstcache_mode_tests();
     smalltext_tests();
     trans_blit_tests();
     mpeg_tests();
