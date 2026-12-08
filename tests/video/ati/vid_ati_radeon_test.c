@@ -1295,7 +1295,7 @@ display_tests(void)
     wr(RADEON_PALETTE_INDEX, 1);
     wr(RADEON_PALETTE_DATA, 0x00ff0000);
     wr(RADEON_PALETTE_DATA, 0x0000ff00);
-    wr(RADEON_PALETTE_INDEX, 0x00010000);
+    wr8(RADEON_PALETTE_INDEX + 2, 1);
     CHECK(rd(RADEON_PALETTE_DATA) == 0x00ff0000);
     dev->lfb_mapping.write_b(LFB + base + 10 * 768 + 300, 1, dev);
     dev->lfb_mapping.write_b(LFB + base + 9 * 768, 2, dev);
@@ -1486,6 +1486,36 @@ vga_dac_gate_tests(void)
         (void) vga_in(dac[i]);
     }
     CHECK(harness_svga_port_calls == calls + 13);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* PALETTE_INDEX: one internal index, which W_INDEX and R_INDEX both
+   read; a byte write of either sets it, a write of both sets the write
+   index's, and each PALETTE_DATA or PALETTE_30_DATA access moves it on
+   [M6 RRG p. 2-303]. */
+static void
+palette_index_tests(void)
+{
+    open_decoded(NULL);
+    wr(RADEON_DAC_CNTL, rd(RADEON_DAC_CNTL) | 0x100);
+    wr8(RADEON_PALETTE_INDEX, 10);
+    CHECK(rd(RADEON_PALETTE_INDEX) == 0x000a000a);
+    wr(RADEON_PALETTE_DATA, 0x00112233);
+    wr(RADEON_PALETTE_DATA, 0x00445566);
+    CHECK(rd(RADEON_PALETTE_INDEX) == 0x000c000c);
+    wr8(RADEON_PALETTE_INDEX + 2, 10);
+    CHECK(rd(RADEON_PALETTE_DATA) == 0x00112233 && rd(RADEON_PALETTE_INDEX) == 0x000b000b);
+    wr(RADEON_PALETTE_INDEX, 0x000c000a);
+    CHECK(rd(RADEON_PALETTE_DATA) == 0x00112233);
+    wr8(RADEON_PALETTE_INDEX + 2, 11);
+    wr(RADEON_PALETTE_DATA, 0x00abcdef);
+    wr8(RADEON_PALETTE_INDEX + 2, 11);
+    CHECK(rd(RADEON_PALETTE_DATA) == 0x00abcdef);
+    wr8(RADEON_PALETTE_INDEX, 20);
+    wr(RADEON_PALETTE_30_DATA, 0x3ff00000);
+    CHECK(rd(RADEON_PALETTE_INDEX) == 0x00150015);
+    wr8(RADEON_PALETTE_INDEX + 2, 20);
+    CHECK(rd(RADEON_PALETTE_30_DATA) == 0x3ff00000 && rd(RADEON_PALETTE_INDEX) == 0x00150015);
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -6494,6 +6524,7 @@ main(void)
     vga_port_tests();
     vga_dac_tests();
     vga_dac_gate_tests();
+    palette_index_tests();
     display_fifo_tests();
     crtc_reset_tests();
     overlay_tests();

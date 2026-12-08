@@ -187,6 +187,8 @@
 #define CUR_POSN_RW            0x3fff0fff
 #define CUR_OFF_RW             0x003f003f
 #define COLOR_RW               0x00ffffff
+#define PALETTE_W_INDEX        0 /* PALETTE_INDEX's fields */
+#define PALETTE_R_INDEX        16
 #define HTOT_PIX_SLIP          0x0000000f /* HTOTAL_CNTL */
 #define HTOT_CNTL_VGA_EN       0x10000000
 
@@ -647,6 +649,17 @@ dac_width(radeon_t *dev)
         dev->svga.adv_flags |= FLAG_RAMDAC_SHIFT;
 }
 
+/* The palette has one internal index, which W_INDEX [7:0] and R_INDEX
+   [23:16] both read: the field at shift of index, just set or moved on
+   by a data access, sets it [1]. */
+static void
+palette_index(radeon_t *dev, uint32_t index, unsigned shift)
+{
+    const uint32_t i = (index >> shift) & 0xff;
+
+    dev->disp.palette.index = i | (i << PALETTE_R_INDEX);
+}
+
 static int
 display_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t *val)
 {
@@ -666,9 +679,11 @@ display_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t *val)
             return 1;
         case RADEON_PALETTE_DATA:
             *val = ati_palette_read(&dev->disp.palette, &dev->svga, !!(stored(dev, RADEON_DAC_CNTL) & DAC_8BIT_EN));
+            palette_index(dev, dev->disp.palette.index, PALETTE_R_INDEX);
             return 1;
         case RADEON_PALETTE_30_DATA:
             *val = ati_palette_read30(&dev->disp.palette, &dev->svga);
+            palette_index(dev, dev->disp.palette.index, PALETTE_R_INDEX);
             return 1;
         case RADEON_PALETTE_INDEX:
             *val = dev->disp.palette.index;
@@ -723,13 +738,19 @@ display_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
                 dev->disp.vblank_save = 0;
             return 1;
         case RADEON_PALETTE_INDEX:
-            dev->disp.palette.index = (dev->disp.palette.index & ~mask) | (val & mask & ATI_PALETTE_INDEX_RW);
+            /* A write of both indices sets the write index's [1]. */
+            if (mask & 0xff)
+                palette_index(dev, val, PALETTE_W_INDEX);
+            else if (mask & (0xffu << PALETTE_R_INDEX))
+                palette_index(dev, val, PALETTE_R_INDEX);
             return 1;
         case RADEON_PALETTE_DATA:
             ati_palette_write(&dev->disp.palette, svga, val, mask, !!(stored(dev, RADEON_DAC_CNTL) & DAC_8BIT_EN));
+            palette_index(dev, dev->disp.palette.index, PALETTE_W_INDEX);
             return 1;
         case RADEON_PALETTE_30_DATA:
             ati_palette_write30(&dev->disp.palette, svga, val, mask);
+            palette_index(dev, dev->disp.palette.index, PALETTE_W_INDEX);
             return 1;
         case RADEON_CRTC_OFFSET:
             dev->disp.offset  = ((dev->disp.offset & ~mask) | (val & mask)) & CRTC_OFFSET_ADDR;

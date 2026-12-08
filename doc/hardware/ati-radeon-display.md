@@ -476,15 +476,15 @@ DAC_CMP_OUT_R, _G and _B (bits 4, 5, 6), and bit 7 when all three are forced (M6
 
 | MMIO | Register | Bits | Meaning | Source |
 | --- | --- | --- | --- | --- |
-| B0h | PALETTE_INDEX | [7:0] W_INDEX | Write index | M6 RRG p. 2-303 |
-| | | [23:16] R_INDEX | Read index | p. 2-303 |
+| B0h | PALETTE_INDEX | [7:0] W_INDEX | Write: sets the index for writes. Read: the index | M6 RRG p. 2-303 |
+| | | [23:16] R_INDEX | Write: sets the index for reads. Read: the index | p. 2-303 |
 | B4h | PALETTE_DATA | [7:0] B, [15:8] G, [23:16] R | Entry, 8 bits a channel; 6 bits with DAC_8BIT_EN clear | p. 2-303 |
 | B8h | PALETTE_30_DATA | [9:0] B, [19:10] G, [29:20] R | Entry, 10 bits a channel | p. 2-303 |
 
-Each data access moves its index on by one. The guide recommends byte writes to PALETTE_INDEX and says a dword write
-of both indices leaves the write index in force, and that there is only one internal index. The model keeps the
-read and write indices apart and moves each on its own access; the open drivers write the index and then 256 data
-words in a row, or set R_INDEX then read (Linux radeon_display.c, DDX radeon_driver.c), which works either way.
+There is one internal index: a byte write of either field sets it, a write of both sets the write index's, both fields
+read it, and each PALETTE_DATA or PALETTE_30_DATA access moves it on by one (M6 RRG p. 2-303). The guide recommends
+byte writes; the open drivers write the index and then 256 data words in a row, or set R_INDEX then read (Linux
+radeon_display.c, DDX radeon_driver.c).
 
 With DAC_8BIT_EN clear a 6-bit PALETTE_DATA or DAC_DATA (3C9h) channel goes into the RAM shifted left by 2 and reads
 back shifted right by 2 (M6 RRG p. 2-152). The VGA ports 3C7h to 3C9h reach the same RAM: the model gives the svga
@@ -1284,6 +1284,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `vga_port_tests` | The VGA ports against the extended registers: VCRTC_IDX_MASTER and the CRTC index port |
 | `vga_dac_tests` | The VGA DAC port's 8-bit RAMDAC and its 6-bit shift by DAC_8BIT_EN, from reset |
 | `vga_dac_gate_tests` | 3C7h to 3C9h closed in an extended mode without DAC_VGA_ADR_EN, open with it and in VGA modes; 3C6h open |
+| `palette_index_tests` | PALETTE_INDEX's one index: byte writes of either field, a write of both, data accesses moving it |
 | `display_fifo_tests` | GRPH_BUFFER_CNTL's reset and its hardwired bits |
 | `overlay_tests` | OV0 resets, the 7189 lock and flip sequence, its LIN_TRANS, the window delay, graphics keys at 8 and 16 bpp, the RV100's S3.8 coefficients |
 | `overlay_gamma_tests` (called from `overlay_tests`) | The 7189 gamma 1.1 segments through the overlay |
@@ -1300,7 +1301,6 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
 | Area | What is unknown | Why |
 | --- | --- | --- |
 | Sync start | Whether CRTC_H_SYNC_STRT_CHAR and CRTC_V_SYNC_STRT are exact (guide) or one less (DDX, Linux) | Sources disagree by one character and one line |
-| Palette index | One shared index (guide) or separate read and write indices (model) | Guide text only |
 | Start latch | Where FLIP_CNTL takes the offset; the two VSTAT_MODE points | Guide text and a DDX comment only |
 | Interlace | Whole-frame vertical counts | Taken from a Rage 128 trace |
 | CRTC_GEN_CNTL bit 14 | radeonfb's BYPASS_LUT_EN | Not in the guide |
@@ -1323,7 +1323,7 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
 
 - One offset lock bit shared by CRTC_OFFSET, CRTC_OFFSET_RIGHT and CRTC_OFFSET_CNTL; the offset taken at vertical sync
   (both VSTAT_MODE points modelled as that one).
-- Separate palette read and write indices; PALETTE_30_DATA low bits kept until a VGA write changes the entry.
+- PALETTE_30_DATA low bits kept until a VGA write changes the entry.
 - In an extended mode without DAC_VGA_ADR_EN, writes to 3C7h to 3C9h are dropped and reads give FFh; the pel mask at
   3C6h stays open. CRTC_EXT_CNTL's VGA bits and the shadow CRTC set bit are stored only.
 - HSYNC_DIS or VSYNC_DIS puts the display to sleep; CRTC_EN clear, DISP_REQ_EN_B, DISPLAY_DIS or DAC_PDWN blank it.
