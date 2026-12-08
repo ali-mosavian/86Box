@@ -3,7 +3,8 @@
    7022h-702Bh, each passing one NVOS parameter block in and out at its exact size). 6.50 packs the 64-bit fields at
    4 bytes and 29.57 and later at 8; the device call tells them apart. 72.14 returns no frame buffer pointer from
    memory class 40h: VRAM is then mapped with escape 704Eh, and memory the legacy context DMA call refuses comes from
-   class 70h memory and escape 7054h, as its OpenGL driver does. */
+   class 70h memory and escape 7054h, as its OpenGL driver does. The two-channel cases get a second channel in the
+   same client. */
 #include <windows.h>
 #include "nvclass.h"
 
@@ -20,15 +21,25 @@ enum {
 #define H_SYS    0x4E0D0006u
 #define H_MEM    0x4E0D0010u /* class 70h memory behind a context DMA, one per buffer */
 #define H_CHAN   0x4E0D0100u
+#define H_PUSH1  0x4E0D0008u /* channel 1's push buffer */
+#define H_CHAN1  0x4E0D0200u
 
-#define PUSH_BYTES (256u * 1024)
-#define SYS_BYTES  (256u * 1024)
-#define TEST_BYTES (1024u * 1024)
+#define PUSH_BYTES  (256u * 1024)
+#define PUSH1_BYTES (1024u * 1024) /* room to keep a large kick in flight (the two-channel FIFO case) */
+#define SYS_BYTES   (256u * 1024)
+#define TEST_BYTES  (1024u * 1024)
 
-static HDC      hdc;
-static int      packed; /* 6.50 layouts */
-static u32      client, chan_handle, chan_class;
-static nvc_push push;
+/* A DMA channel: its handle (the next one after a free), class and push buffer. */
+typedef struct chan_slot {
+    u32      handle, cls, push_handle, push_bytes;
+    int      open;
+    nvc_push push;
+} chan_slot;
+
+static HDC       hdc;
+static int       packed; /* 6.50 layouts */
+static u32       client;
+static chan_slot chans[2], *cur = &chans[0];
 
 /* One escape: returns the RM status, NVC_NO_CALL when the driver refused the escape itself. */
 static u32 esc(u32 code, u32 *block, u32 size, unsigned status_word)
@@ -127,21 +138,22 @@ static u32 sysmem_ctxdma(nvc *n, u32 handle, u32 flags, u32 bytes, u32 limit, vo
     return status;
 }
 
-static u32 open_channel(nvc *n)
+static u32 open_channel(nvc *n, chan_slot *c)
 {
     static const u32 classes[] = { 0x6E, 0x206E, 0x6C };
     unsigned         i;
     u32              status = NVC_NO_CALL;
     for (i = 0; i < 3; i++) {
-        u32 b[12] = { client, H_DEVICE, chan_handle, classes[i], 0, H_PUSH, 0, 0, 0, 0, 0, 0 };
+        u32 b[12] = { client, H_DEVICE, c->handle, classes[i], 0, c->push_handle, 0, 0, 0, 0, 0, 0 };
         u32 control;
         status = esc(ESC_CHANNEL, b, packed ? 0x28 : 0x30, packed ? 9 : 10);
         control = packed ? b[7] : b[8];
-        nvc_log(n, "channel class %Xh handle %08X: RM status %08X control %08X", classes[i], chan_handle, status,
+        nvc_log(n, "channel class %Xh handle %08X: RM status %08X control %08X", classes[i], c->handle, status,
                 control);
         if (!status) {
-            chan_class = classes[i];
-            nvc_push_init(&push, push.buf, PUSH_BYTES, (volatile u32 *) (UINT_PTR) control, n->timeout_ms);
+            c->cls  = classes[i];
+            c->open = 1;
+            nvc_push_init(&c->push, c->push.buf, c->push_bytes, (volatile u32 *) (UINT_PTR) control, n->timeout_ms);
             return 0;
         }
     }
@@ -150,7 +162,7 @@ static u32 open_channel(nvc *n)
 
 static u32 fe_alloc(nvc *n, u32 handle, u32 cls)
 {
-    u32 b[8] = { client, chan_handle, handle, cls, 0, 0, 0, 0 };
+    u32 b[8] = { client, cur->handle, handle, cls, 0, 0, 0, 0 };
     (void) n;
     return esc(ESC_ALLOC, b, packed ? 0x1C : 0x20, 6);
 }
@@ -158,19 +170,19 @@ static u32 fe_alloc(nvc *n, u32 handle, u32 cls)
 static u32 fe_free(nvc *n, u32 handle)
 {
     (void) n;
-    return rm_free(chan_handle, handle);
+    return rm_free(cur->handle, handle);
 }
 
 static void fe_methods(nvc *n, unsigned subc, u32 mthd, const u32 *data, unsigned count)
 {
     (void) n;
-    nvc_push_methods(&push, subc, mthd, data, count);
+    nvc_push_methods(&cur->push, subc, mthd, data, count);
 }
 
 static int fe_kick(nvc *n)
 {
     (void) n;
-    return nvc_push_kick(&push);
+    return nvc_push_kick(&cur->push);
 }
 
 /* Freeing the stuck channel makes the RM drop what it still holds of it, so a fresh channel runs. On XP the free
@@ -178,14 +190,63 @@ static int fe_kick(nvc *n)
 static int fe_reopen(nvc *n)
 {
     u32 status;
-    nvc_log(n, "  freeing channel %08X", chan_handle);
-    status = rm_free(H_DEVICE, chan_handle);
-    nvc_log(n, "  free channel: RM status %08X; opening %08X", status, chan_handle + 1);
-    chan_handle++;
-    return open_channel(n) ? -1 : 0;
+    nvc_log(n, "  freeing channel %08X", cur->handle);
+    status = rm_free(H_DEVICE, cur->handle);
+    nvc_log(n, "  free channel: RM status %08X; opening %08X", status, cur->handle + 1);
+    cur->handle++;
+    cur->open = 0;
+    return open_channel(n, cur) ? -1 : 0;
 }
 
-static const nvc_rm rm = { "xp-escape", fe_alloc, fe_free, fe_methods, fe_kick, fe_reopen };
+/* Channel 1 gets its push buffer and context DMA on first use, in the same client: the RM binds the client's
+   other context DMAs to it when it opens. */
+static int fe_select(nvc *n, unsigned chan)
+{
+    chan_slot *c = &chans[chan & 1];
+    if (!c->open) {
+        if (!c->push.buf) {
+            volatile u8 *cpu;
+            if (sysmem_ctxdma(n, H_PUSH1, 0, PUSH1_BYTES, PUSH1_BYTES - 1, &cpu))
+                return -1;
+            c->push.buf    = (volatile u32 *) cpu;
+            c->push_bytes  = PUSH1_BYTES;
+            c->push_handle = H_PUSH1;
+            c->handle      = H_CHAN1;
+        }
+        if (open_channel(n, c))
+            return -1;
+    }
+    cur     = c;
+    n->push = &c->push;
+    return 0;
+}
+
+static u32 fe_close(nvc *n, unsigned chan)
+{
+    chan_slot *c = &chans[chan & 1];
+    u32        status;
+    (void) n;
+    if (!c->open)
+        return NVC_NO_CALL;
+    status  = rm_free(H_DEVICE, c->handle);
+    c->open = 0;
+    c->handle++;
+    return status;
+}
+
+/* The case that frees the client: the exit path then only logs its status, as the last line. */
+static u32 released = NVC_NO_CALL;
+
+static u32 fe_release(nvc *n)
+{
+    (void) n;
+    released = rm_free(0, client);
+    client   = 0;
+    return released;
+}
+
+static const nvc_rm rm = { "xp-escape", fe_alloc, fe_free,    fe_methods, fe_kick,
+                           fe_reopen,   fe_select, fe_close, fe_release };
 
 int fe_main(int argc, char **argv)
 {
@@ -253,7 +314,9 @@ int fe_main(int argc, char **argv)
     status = sysmem_ctxdma(&n, H_PUSH, 0, PUSH_BYTES, PUSH_BYTES - 1, &cpu);
     if (status)
         goto out;
-    push.buf = (volatile u32 *) cpu;
+    chans[0].push.buf    = (volatile u32 *) cpu;
+    chans[0].push_bytes  = PUSH_BYTES;
+    chans[0].push_handle = H_PUSH;
     status   = sysmem_ctxdma(&n, H_NOTIFY, 2, 4096, 0x1F, &cpu);
     if (status)
         goto out;
@@ -277,13 +340,17 @@ int fe_main(int argc, char **argv)
         n.sys.cls    = 0x02;
     }
 
-    chan_handle = H_CHAN;
-    if (open_channel(&n))
+    chans[0].handle = H_CHAN;
+    if (open_channel(&n, &chans[0]))
         goto out;
+    n.push = &chans[0].push;
     nvc_run(&n, argc, argv);
 
 out:
-    nvc_log(&n, "free client: RM status %08X", rm_free(0, client));
+    if (client)
+        nvc_log(&n, "free client: RM status %08X", rm_free(0, client));
+    else if (released != NVC_NO_CALL)
+        nvc_log(&n, "free client: RM status %08X (by the last case)", released);
 done:
     plat_close(n.log);
     return 0;

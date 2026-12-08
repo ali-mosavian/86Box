@@ -49,6 +49,17 @@ with an `EXCEPTION code at address` line.
 On NV4 and later each case begins with a NOP (method 100h) on the clip object whose data is `4E5Cxxxx`, the number
 the log gives as `trace mark`, so an emulator trace of the methods PFIFO passes (`NV4_TRACE=1`) splits by case.
 
+## Two channels
+
+The `chan` suite (`nvclass_chan.c`, NV4 and later) opens a second DMA channel in the same client, with its own
+1 MB push buffer, and runs last, since its final case frees the client:
+
+| Case | Phase | What it checks |
+| --- | --- | --- |
+| `5E-chan-split-color`, `5C-chan-split-polyline`, `61-chan-split-ifc-rows`, `4A-chan-split-color1a` | 0 | Channel A begins a drawing (a colour, a line's first vertex pair, an image's first rows), channel B draws its own, A finishes. The RM saves and loads the 2D state at each PGRAPH context switch, so A's drawing comes out whole. |
+| `56-chan-fresh-after-96-xor` (NV15) | 1 | Channel B turns 96h's logic op on and is freed; channel A takes PGRAPH; a fresh channel draws with 56h. The RM cleared the fresh channel's saved context, so the triangle is plain. |
+| `fifo-chan-free-client-pending` | 1 | Channel B's large kick is still on the bus, with channel A in CACHE1, when the client is freed. The 29.57 and later RMs switch CACHE1 to B by hand and wait for CACHE1_DMA_CTL bit 31; a free that takes 1 s or more is `STUCK`. The time comes from the time stamp counter, which runs while the RM holds the CPU. |
+
 ## NV3
 
 The RIVA 128's RM (3.37, 3.43) has the NV1-style classes: objects are joined by patchcords (0Eh image, 33h ROP,

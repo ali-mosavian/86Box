@@ -278,6 +278,20 @@ static int celsius_begin(nvc *n, celsius *c, nvc_target *t, u32 fmt, int zeta, u
     return 0;
 }
 
+int nvc_celsius_flat(nvc *n, u32 cls, nvc_target *t)
+{
+    static const u32 green = 0xFF00FF00u;
+    celsius          c;
+    nvc_target_init(n, t, NVC_S_R5G6B5, 32, 32, 0);
+    nvc_target_pattern(n, t);
+    if (celsius_setup(n, &c, cls, t, 0, 0))
+        return -1;
+    draw_flat(n, tri_main, 0.0f, green);
+    nvc_sync(n, OBJ, "draw");
+    ref_inside(t, tri_main, const_color, &green);
+    return 0;
+}
+
 static void c_flat(nvc *n, u32 fmt)
 {
     static nvc_target t;
@@ -1480,8 +1494,6 @@ static void s_celsius(nvc *n, int phase)
 static void s_celsius_other(nvc *n, int phase)
 {
     static nvc_target t;
-    celsius           c;
-    u32               green = 0xFF00FF00u;
     if (!has_celsius(n) || phase != 1)
         return;
     if (n->chip < 0x15) {
@@ -1491,15 +1503,10 @@ static void s_celsius_other(nvc *n, int phase)
         return;
     }
     nvc_case_begin(n, "56-flat");
-    nvc_target_init(n, &t, NVC_S_R5G6B5, 32, 32, 0);
-    nvc_target_pattern(n, &t);
-    if (celsius_setup(n, &c, 0x56, &t, 0, 0)) {
+    if (nvc_celsius_flat(n, 0x56, &t)) {
         nvc_case_skip(n, "class refused");
         return;
     }
-    draw_flat(n, tri_main, 0.0f, green);
-    nvc_sync(n, OBJ, "draw");
-    ref_inside(&t, tri_main, const_color, &green);
     nvc_case_end(n, &t);
 }
 

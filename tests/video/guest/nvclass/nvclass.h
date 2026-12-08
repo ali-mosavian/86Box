@@ -2,8 +2,8 @@
 /* Guest programs that create NVIDIA PGRAPH objects through the installed driver's resource manager (RM), push their
    methods, read the pixels back and compare them with a CPU reference built from doc/hardware/nvidia-*.md.
 
-   The core (nvclass_core.c, the CPU reference in nvclass_ref.c and the class scripts in nvclass_2d.c and
-   nvclass_3d.c) is shared. Each front end gives it a channel, context DMAs and an RM allocator:
+   The core (nvclass_core.c, the CPU reference in nvclass_ref.c and the class scripts in nvclass_2d.c,
+   nvclass_3d.c and nvclass_chan.c) is shared. Each front end gives it a channel, context DMAs and an RM allocator:
      nvclass_win9x.c  Windows 9x, nvarch32.dll (Detonator and ForceWare for NV4 and later)
      nvclass_nv3.c    Windows 9x, nv3api.dll and nv3rm.vxd (RIVA 128 3.37)
      nvclass_xp.c     Windows XP, the RM escape of nv4_disp.dll
@@ -56,6 +56,14 @@ typedef struct nvc_rm {
     int (*kick)(nvc *n);
     /* After the channel stopped: frees it if it can and opens a fresh one with the same context DMAs. 0 on success. */
     int (*reopen)(nvc *n);
+    /* The rest is for the two-channel cases; a front end with one channel leaves it NULL. */
+    /* Makes channel `chan` (0 or 1) the one the calls above work on. Channel 1 opens on first use, in the same
+       client and with its own push buffer. 0 on success. */
+    int (*select)(nvc *n, unsigned chan);
+    /* Frees channel `chan` (not the selected one); the next select of it opens a fresh channel. RM status. */
+    u32 (*close)(nvc *n, unsigned chan);
+    /* Frees the client, as the end of the process does. RM status. */
+    u32 (*release)(nvc *n);
 } nvc_rm;
 
 /* Test memory a front end maps: a CPU pointer, its size and the handle of a DMA object that starts at it. */
@@ -78,6 +86,14 @@ typedef struct nvc_object {
     int notify_bound;
     u32 user;             /* what the scripts already set up on it */
 } nvc_object;
+
+/* What the core keeps per channel; the channel not selected waits here. */
+typedef struct nvc_chan {
+    nvc_object objects[NVC_MAX_OBJECTS];
+    unsigned   object_count;
+    u32        subc_handle[8];
+    u32        generation;
+} nvc_chan;
 
 struct nvc {
     const nvc_rm *rm;
@@ -110,6 +126,12 @@ struct nvc {
     nvc_object  objects[NVC_MAX_OBJECTS];
     unsigned    object_count;
 
+    /* Two channels: the selected one (its objects are the fields above), the other one's objects, and the selected
+       channel's push buffer where the front end has one (NV4 and later). */
+    unsigned         chan;
+    nvc_chan         parked;
+    struct nvc_push *push;
+
     /* Counters for the summary. */
     unsigned pass, fail, stuck, refused, skipped;
 };
@@ -134,6 +156,19 @@ void nvc_use(nvc *n, unsigned subc, u32 handle);
 int  nvc_sync(nvc *n, unsigned subc, const char *step);
 /* Sends one method alone and syncs, for per-method results of stubbed classes. */
 int  nvc_probe(nvc *n, unsigned subc, u32 mthd, u32 data);
+/* Hands the queued methods to the chip without waiting. 0, or -1 when nothing was sent. */
+int  nvc_kick(nvc *n);
+
+/* Two channels of one client. nvc_channel makes `chan` (0 or 1) the one objects and methods go to, opening
+   channel 1 on first use; each channel keeps its own objects. 0 on success, -1 when the front end has one channel
+   or the RM refuses. Cases leave channel 0 selected. */
+int  nvc_channel(nvc *n, unsigned chan);
+/* Frees channel `chan` (not the selected one) with its objects; the next nvc_channel to it opens a fresh one. */
+u32  nvc_channel_close(nvc *n, unsigned chan);
+/* Frees the client, as the end of the process does. Nothing reaches the RM after it, so it ends the run. */
+u32  nvc_release(nvc *n);
+/* The CPU's time stamp counter, which runs on while the RM holds the CPU with interrupts off. */
+u64  nvc_cycles(void);
 
 /* Targets: a rectangle of pixels in test VRAM with a CPU reference copy. */
 #define NVC_MAX_W 64
@@ -194,6 +229,11 @@ typedef struct nvc_suite {
 
 extern const nvc_suite nvc_suites_2d[];
 extern const nvc_suite nvc_suites_3d[];
+extern const nvc_suite nvc_suites_chan[];
+
+/* Class 56h or 96h on a 32 x 32 R5G6B5 target: the Celsius set-up of the 3D cases, then a flat green triangle,
+   synced; `t` gets its reference. -1 when the RM refuses the class (the case is then skipped). */
+int nvc_celsius_flat(nvc *n, u32 cls, nvc_target *t);
 
 int  nvc_run(nvc *n, int argc, char **argv);
 /* nvc_run with other suite lists (NULL-terminated): phase 0 of every list, then phase 1. */

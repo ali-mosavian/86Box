@@ -206,7 +206,8 @@ u32 nvc_object_try(nvc *n, u32 cls, u32 index)
         o->cls          = cls;
         o->index        = index;
         o->generation   = n->generation;
-        o->handle       = 0x4E000000u | (n->generation & 0xF) << 20 | (cls & 0xFF) << 8 | (index & 0xFF);
+        o->handle       = 0x4E000000u | (n->generation & 0xF) << 20 | (n->chan & 1) << 16 | (cls & 0xFF) << 8 |
+                    (index & 0xFF);
         o->notify_bound = 0;
         o->user         = 0;
         o->status       = n->rm->alloc(n, o->handle, cls);
@@ -374,6 +375,81 @@ int nvc_probe(nvc *n, unsigned subc, u32 mthd, u32 data)
     nvc_fmt(step, sizeof(step), "%04X=%08X", mthd, data);
     nvc_m(n, subc, mthd, data);
     return nvc_sync(n, subc, step);
+}
+
+int nvc_kick(nvc *n)
+{
+    if (n->dead || n->skipping || n->case_lost)
+        return -1;
+    return n->rm->kick(n);
+}
+
+/* ---- two channels ---- */
+
+/* Swaps the selected channel's objects with the parked ones. */
+static void swap_channel(nvc *n)
+{
+    static nvc_chan c;
+    nvc_copy(c.objects, n->objects, sizeof(c.objects));
+    c.object_count = n->object_count;
+    nvc_copy(c.subc_handle, n->subc_handle, sizeof(c.subc_handle));
+    c.generation = n->generation;
+    nvc_copy(n->objects, n->parked.objects, sizeof(c.objects));
+    n->object_count = n->parked.object_count;
+    nvc_copy(n->subc_handle, n->parked.subc_handle, sizeof(c.subc_handle));
+    n->generation = n->parked.generation;
+    n->parked     = c;
+}
+
+int nvc_channel(nvc *n, unsigned chan)
+{
+    if (n->skipping)
+        return 0;
+    if (n->dead || !n->rm->select)
+        return -1;
+    chan &= 1;
+    if (chan == n->chan)
+        return 0;
+    if (n->rm->select(n, chan)) {
+        nvc_log(n, "  channel %u: not available", chan);
+        return -1;
+    }
+    swap_channel(n);
+    n->chan = chan;
+    return 0;
+}
+
+u32 nvc_channel_close(nvc *n, unsigned chan)
+{
+    u32 status;
+    if (n->skipping || n->dead)
+        return 0;
+    chan &= 1;
+    if (chan == n->chan || !n->rm->close)
+        return NVC_NO_CALL;
+    status = n->rm->close(n, chan);
+    nvc_log(n, "  free channel %u: RM status %08X", chan, status);
+    n->parked.object_count = 0;
+    nvc_fill(n->parked.subc_handle, 0, sizeof(n->parked.subc_handle));
+    n->parked.generation++;
+    return status;
+}
+
+u32 nvc_release(nvc *n)
+{
+    u32 status;
+    if (n->skipping || n->dead || !n->rm->release)
+        return NVC_NO_CALL;
+    status  = n->rm->release(n);
+    n->dead = 1;
+    return status;
+}
+
+u64 nvc_cycles(void)
+{
+    u32 lo, hi;
+    __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
+    return (u64) hi << 32 | lo;
 }
 
 /* ---- targets ---- */
@@ -853,7 +929,8 @@ static void run_suites(nvc *n, const nvc_suite *s, int phase)
 
 int nvc_run(nvc *n, int argc, char **argv)
 {
-    static const nvc_suite *const lists[] = { nvc_suites_rm, nvc_suites_2d, nvc_suites_3d, 0 };
+    /* The two-channel list is last: its final case frees the client. */
+    static const nvc_suite *const lists[] = { nvc_suites_rm, nvc_suites_2d, nvc_suites_3d, nvc_suites_chan, 0 };
     return nvc_run_lists(n, argc, argv, lists);
 }
 

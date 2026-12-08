@@ -8,7 +8,7 @@ set -e
 here=$(cd "$(dirname "$0")" && pwd)
 out=${1:-$here/out}
 mkdir -p "$out"
-common="nvclass_core.c nvclass_ref.c nvclass_2d.c nvclass_3d.c"
+common="nvclass_core.c nvclass_ref.c nvclass_2d.c nvclass_3d.c nvclass_chan.c"
 flags="-std=gnu99 -O2 -Wall -Wextra -ffreestanding -fno-builtin -march=pentium2 -mno-sse -mno-mmx"
 win="i686-w64-mingw32-gcc $flags -nostdlib -mwindows -e __start
   -Wl,--major-subsystem-version,4,--minor-subsystem-version,0,--major-os-version,4,--minor-os-version,0"
