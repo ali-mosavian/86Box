@@ -1341,6 +1341,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `vstat_mode_tests` | The offset taken at the start of the retrace's last line, or at VSYNC with VSTAT_MODE's upper bit |
 | `stereo_tests` | Stereo frames: right offset, pitch and tiling on odd frames; STEREO_SYNC under each STEREO_SYNC_EN |
 | `dpms_wake_tests` | A wake from HSYNC_DIS/VSYNC_DIS asking for the screen size and a full redraw, as a mode set ends |
+| `redraw_tests` | An offset taken and a pitch write redrawing lines whose video memory did not change |
 | `dac_pdwn_vga_tests` | DAC_PDWN blanking a VGA mode and its border; AR11's border back after it |
 | `vga_dac_tests` | The VGA DAC port's 8-bit RAMDAC and its 6-bit shift by DAC_8BIT_EN, from reset |
 | `vga_dac_gate_tests` | 3C7h to 3C9h closed in an extended mode without DAC_VGA_ADR_EN, open with it and in VGA modes; 3C6h open |
@@ -1410,6 +1411,9 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
   3C6h stays open. CRTC_EXT_CNTL's VGA bits and the shadow CRTC set bit are stored only, but VGA_MEM_PS_EN, which
   pages the window, and VGA_ATI_LINEAR, which packs chain 4 in VGA modes for the window and the display alike (the
   svga core's packed_chain4; the BIOSes set it only with chain 4).
+- The CRTC scans the whole frame each refresh; the core draws a line again only where its video memory changed. So a
+  new scan start (an offset taken, the stereo eye) and each write of a register that sets the display redraw every
+  line.
 - HSYNC_DIS or VSYNC_DIS puts the display to sleep, and waking asks the core for the screen size it held back and
   redraws every line; CRTC_EN clear, DISP_REQ_EN_B, DISPLAY_DIS or DAC_PDWN blank it.
 - While CRTC_EN holds the CRTC, the svga core runs a fixed blank 640x480 raster at 25.175 MHz (60 Hz), whatever the

@@ -48,7 +48,10 @@
  *          it is: at each frame's start, and when an offset is taken
  *          within one, what the lane holds over their bytes lands first
  *          (with render threads the lane batches draws), as NVIDIA's
- *          frame start does.
+ *          frame start does. The core draws a line again only where its
+ *          video memory changed, so a new scan start and each write of a
+ *          display register redraw every line, as the CRTC scans the
+ *          whole frame each refresh.
  *
  *          CRTC_STATUS reads the raster's vertical blank, a vertical
  *          blank since the last clear, and the line's and frame's
@@ -260,6 +263,15 @@ extended(const radeon_t *dev)
     return !!(stored(dev, RADEON_CRTC_GEN_CNTL) & RADEON_CRTC_EXT_DISP_EN);
 }
 
+/* The CRTC scans the whole frame each refresh [1], but the core draws a
+   line again only where its video memory changed: a new scan start, or a
+   register that sets what the display shows, redraws every line. */
+static void
+redraw(radeon_t *dev)
+{
+    dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
+}
+
 /* CRTC_EN clear: the extended CRTC is held in reset [1]. */
 static int
 crtc_held(const radeon_t *dev)
@@ -371,7 +383,7 @@ dac_lookup(radeon_t *dev)
 
     for (unsigned i = 0; i < 256; i++)
         svga->pallook[i] = dac_out(dev, makecol32(svga->vgapal[i].r, svga->vgapal[i].g, svga->vgapal[i].b));
-    svga->fullchange            = svga->monitor->mon_changeframecount;
+    redraw(dev);
     dev->disp.palette.lut_dirty = 1;
 }
 
@@ -515,8 +527,13 @@ static void
 scan_update(radeon_t *dev)
 {
     const uint32_t offset = right_eye(dev) ? (stored(dev, RADEON_CRTC_OFFSET_RIGHT) & CRTC_OFFSET_ADDR) : dev->disp.taken;
+    uint32_t       vram   = dev->disp.scan_vram;
+    const int      shown  = radeon_mc_vram(dev, stored(dev, RADEON_DISPLAY_BASE_ADDR) + offset, &vram);
 
-    dev->disp.scan_shown = radeon_mc_vram(dev, stored(dev, RADEON_DISPLAY_BASE_ADDR) + offset, &dev->disp.scan_vram);
+    if ((shown != dev->disp.scan_shown) || (vram != dev->disp.scan_vram))
+        redraw(dev);
+    dev->disp.scan_shown = shown;
+    dev->disp.scan_vram  = vram;
 }
 
 /* The frame's eye: its pitch, tiling and start. */
@@ -699,7 +716,7 @@ radeon_recalctimings(svga_t *svga)
        as a mode set ends, asks for the size and redraws every line. */
     if (svga->dpms && !(ext & (CRTC_HSYNC_DIS | CRTC_VSYNC_DIS))) {
         video_force_resize_set_monitor(1, svga->monitor_index);
-        svga->fullchange = svga->monitor->mon_changeframecount;
+        redraw(dev);
     }
     svga->dpms = !!(ext & (CRTC_HSYNC_DIS | CRTC_VSYNC_DIS));
     cursor_update(dev);
@@ -1096,7 +1113,8 @@ display_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
             ati_regs_store(regs, off, val, mask);
             break;
     }
-    /* The rest change the display. */
+    /* The rest set the display. */
+    redraw(dev);
     svga_recalctimings(svga);
     return 1;
 }

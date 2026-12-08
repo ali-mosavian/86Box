@@ -1699,9 +1699,59 @@ dpms_wake_tests(void)
     wr(RADEON_CRTC_EXT_CNTL, 0x00008040);
     CHECK(!dev->svga.dpms && video_force_resize_get_monitor(dev->svga.monitor_index) && (dev->svga.fullchange == 2));
     video_force_resize_set_monitor(0, dev->svga.monitor_index);
-    dev->svga.fullchange = 0;
     wr(RADEON_CRTC_PITCH, 0x00500050);
-    CHECK(!video_force_resize_get_monitor(dev->svga.monitor_index) && !dev->svga.fullchange);
+    CHECK(!video_force_resize_get_monitor(dev->svga.monitor_index));
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* The CRTC scans the whole frame each refresh [M6 RRG p. 2-209], but the
+   core draws a line again only where the video memory under it changed:
+   an offset taken, or a register write that changes what the display
+   shows, redraws every line. Without it the guest's screenshots after a
+   flip, a DAC_EXPAND_MODE or a DBL_SCAN_EN write kept the old frame. */
+static void
+redraw_tests(void)
+{
+    bitmap_t       *bm;
+    const uint32_t *row;
+
+    open_decoded(NULL);
+    bm                                      = target_alloc();
+    dev->svga.monitor->mon_changeframecount = 2;
+    wr(RADEON_CRTC_H_TOTAL_DISP, 0x004f0063);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 8, 0x01df020c);
+    wr(RADEON_CRTC_GEN_CNTL, 0x03000200);
+    wr(RADEON_CRTC_PITCH, 0x50);
+    wr(RADEON_DAC_CNTL, rd(RADEON_DAC_CNTL) | 0x100);
+    wr8(RADEON_PALETTE_INDEX, 1);
+    wr(RADEON_PALETTE_DATA, 0x00ff0000);
+    wr(RADEON_PALETTE_DATA, 0x0000ff00);
+    wr(RADEON_PALETTE_DATA, 0x000000ff);
+    dev->svga.vram[0]                 = 1;
+    dev->svga.vram[0x10000]           = 2;
+    dev->svga.vram[0x10000 + 2 * 640] = 3;
+
+    /* Line 0 drawn: palette entry 1. */
+    row = draw_line(0);
+    CHECK(row[0] == 0xffff0000);
+
+    /* An offset taken: line 0 shows the other frame's row 0. */
+    for (int f = 0; f < 3; f++)
+        frame_end();
+    wr(RADEON_CRTC_OFFSET, 0x10000);
+    retrace();
+    later_line(0, 0);
+    CHECK(row[0] == 0xff00ff00);
+
+    /* A pitch twice as wide: line 1 reads what was row 2. */
+    row = draw_line(1);
+    CHECK(row[0] == 0xff000000);
+    for (int f = 0; f < 3; f++)
+        frame_end();
+    wr(RADEON_CRTC_PITCH, 0xa0);
+    later_line(1, 0);
+    CHECK(row[0] == 0xff0000ff);
+    target_free(bm);
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -7638,6 +7688,7 @@ main(void)
     vga_page_tests();
     dac_pdwn_vga_tests();
     dpms_wake_tests();
+    redraw_tests();
     vstat_mode_tests();
     stereo_tests();
     vga_dac_tests();
