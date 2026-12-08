@@ -378,7 +378,7 @@ documented for other chips only.
 | `CR1E` | READ_BANK | RW | ? | yes | Bank for CPU reads through the VGA window, in 32 KiB units. |
 | `CR1F` | LOCK | RW | ? | yes | See [Lock](#lock). |
 | `CR20` | FIFO_LWM | RW | ? | yes | Scanout FIFO low-water mark in 8-byte units. The NV4 reference gives bits 5:0 and a FIFO reset in bit 7; NV10 drivers write a full byte. |
-| `CR21` | Shadow lock | RW | ? | yes | Connects the shadow timing registers to the real ones. 7: unlocks HT, HBS, HBE, HRS, HRE and `CR2D`. 6: affects `CR09`. 5: unlocks HDE. 4: unlocks VDE. 3: unlocks VT, `CR07`, VRS, VRE, VBS, VBE, `CR25`, `CR41`. 2: mirrors PCRTC CONFIG bit 1. 0: mirrors CONFIG bit 0. nouveau ORs in `FAh` ("unlock all"); xf86-video-nv writes `FAh` only for flat panels; NVIDIA's drivers write `FAh` in every mode set, CRT included. They also write it while CONFIG is 1 or 2 and leave CONFIG so (XP 71.89 five to seven times a boot, 6.50, Windows 98 7184 and 3.68 once; traced), so a write to bits 2 and 0 cannot clear CONFIG; whether a read shows CONFIG is not known. |
+| `CR21` | Shadow lock | RW | ? | yes | Connects the shadow timing registers to the real ones. 7: unlocks HT, HBS, HBE, HRS, HRE and `CR2D`. 6: affects `CR09`. 5: unlocks HDE. 4: unlocks VDE. 3: unlocks VT, `CR07`, VRS, VRE, VBS, VBE, `CR25`, `CR41`. 2: mirrors PCRTC CONFIG bit 1. 0: mirrors CONFIG bit 0. nouveau ORs in `FAh` ("unlock all"); xf86-video-nv writes `FAh` only for flat panels; NVIDIA's drivers write `FAh` in every mode set, CRT included. They also write it while CONFIG is 1 or 2 and leave CONFIG so (XP 71.89 and 6.50 eight or nine times in nvdisp's gsys run on NV10 and NV15, Windows 98 7184, 5.32 and 3.68 at most once a boot; traced), so a write to bits 2 and 0 cannot clear CONFIG; whether a read shows CONFIG is not known. |
 | `CR22` | MEM_LATCH | R | ? | yes | Memory latch (envytools name); no fields documented. |
 | `CR24` | AR_STATE | R | ? | yes | 7: attribute flip-flop, 0 = next write is an index. |
 | `CR25` | EXTRA (LSR) | RW | ? | yes | 0: VT bit 10. 1: VDE bit 10. 2: VRS bit 10. 3: VBS bit 10. 4: HBE bit 6. 5: offset bit 11 on NV4 (NV4 reference). |
@@ -463,7 +463,7 @@ The cursor address registers are shown in [Hardware cursor](#hardware-cursor).
 | `60080Ch` | CURSOR | RW | ? | Cursor image address in VRAM. Haiku writes it 2 KiB aligned. |
 | `600810h` | CURSOR_CONFIG | RW | ? | See below. |
 | `600818h` | GPIO | – | ? | Not present on NV10: the address aliases `600810h` (nouveau). NVIDIA's drivers (66.94, 71.84, 71.89) set bit 16 here once at start-up, before any CURSOR_CONFIG write. |
-| `60081Ch` | GPIO_EXT | RW | ? | Used on NV30 and later (nouveau); Haiku calls it panel power. Unknown on NV15. |
+| `60081Ch` | GPIO_EXT | RW | ? | nouveau saves it from NV30 on and drives bits 1:0 for the backlight of Apple's NV17, NV18 and NV34 panels; Haiku calls it panel power. 29.57 reads and writes it in its mobile-panel, stereo-adapter and L3/L7 power functions. No NV10 or NV15 driver traced writes it (Windows 98 5.32 and 71.84, XP 6.50 and 71.89, Linux 71.86, nouveau). Unknown on NV15; the model has no handler and reads 0. |
 | `600830h` | (830) | RW | ? | NV10-class drivers write vertical display − 3. Meaning undocumented. NVIDIA's drivers write `1DDh` for 480 lines from a 3D software method, and 0 when restoring state. |
 | `600834h` | (834) | RW | ? | NV10-class drivers write vertical display − 1 (NVIDIA's: `1DFh` for 480 lines). Meaning undocumented. |
 | `600860h` | ENGINE_CTRL | RW | ? | Two-head chips only: 4 routes I2C, 12 routes the overlay to this head. |
@@ -497,7 +497,7 @@ PCRTC sits behind PMC_ENABLE bit 24 and raises PMC_INTR bit 24.
 | `680520h` | VPLL2_COEFF | RW | ? | Second head; NV11 and later. |
 | `680524h` | SEL_CLK | RW | ? | Two-head chips. |
 | `680528h` | DITHER_NV11 | RW | ? | NV11 flat-panel dither. |
-| `68052Ch` | DACCLK | RW | ? | 0: DAC clock select. Bit 8 selects the head on two-head chips. |
+| `68052Ch` | DACCLK | RW | ? | 0: DAC clock select. Bit 8 selects the head on two-head chips. nouveau uses it only on NV17 and later (DAC load detection, TV-out); 29.57 reaches it from its mode set, DAC reset and power functions. No NV10 or NV15 driver traced writes it (as `60081Ch`). Unknown on NV15; the model has no handler and reads 0. |
 | `680600h` | GENERAL_CONTROL | RW | ? | See [GENERAL_CONTROL](#general_control). |
 | `680608h` | TEST_CONTROL | RW | ? | 12: test point insert enable. 16: DAC power down. 28: sense, all comparators high (read). |
 | `680610h` | TESTPOINT_DATA | RW | ? | 31: not blank. 29:20, 19:10, 9:0: red, green, blue test levels (10 bits each). |
@@ -707,7 +707,10 @@ CURSOR_CONFIG bit 4. XP 71.89 on an NV10 writes `CR31` = `02h` for
 320×240 and enables the cursor with CURSOR_CONFIG `101h` and `04010101h`,
 bit 4 clear (traced, gsys-mode); nouveau sets both bits, 29.57's
 `dacProgramCRTC` sets `CR31` bit 1, and xf86-video-nv gives the position
-in mode lines.
+in mode lines. XP 6.50 leaves both bits clear there and gives the position
+in frame lines (`00F000A0h` at the mode's centre), so its pointer covers
+32 frame lines; Windows 98 71.84 lists no double-scanned mode (traced,
+gsys-mode).
 
 ## DDC over I2C
 
@@ -743,6 +746,11 @@ busses accessible"). Unlock `CR1F` first.
 
 Hold each SCL phase at least 5 µs for 100 kHz operation. The board's TV
 encoder also sits on an I2C bus; it is out of scope.
+
+Every driver traced reads the EDID this way: XP 71.89, 6.50, 29.57 and the
+NV3 in-box driver store it in the registry, the Windows 98 ones too, and
+Linux 71.86 logs it at X log level 5 and up (traced: `CR3F` writes, the
+monitor's 128 bytes with a good checksum; nvdisp gsys).
 
 ## PVIDEO overlay
 
@@ -804,7 +812,9 @@ SIZE_OUT and FORMAT.
 ```
 
 The pitch field is the source pitch in bytes with bits 1:0 zero (mask
-`0000FFFCh`). Drivers use multiples of 64 bytes.
+`0000FFFCh`). Drivers use multiples of 64 bytes. Linux 71.86 sets bit 24
+for the Xv attribute `XV_ITURBT_709` = 1 (`01110100h`); the Windows
+drivers traced never set it (traced, gsys-lx-xv and gsys-ovl).
 
 ```text
  YUY2 (FORMAT bit 16 = 1), one DWORD = two pixels
@@ -823,9 +833,16 @@ The pitch field is the source pitch in bytes with bits 1:0 zero (mask
   limit.
 - Colour key: the key is compared with the framebuffer pixel in the
   framebuffer's own format. Drivers paint the key colour into the
-  rectangle themselves.
+  rectangle themselves. For a DirectDraw destination key, XP 71.89 and
+  6.50 and Windows 98 71.84 set FORMAT bit 20 and write the key as given,
+  the pixel GDI paints: teal is `8080h` at 32 bits and at 16 `0410h` under
+  XP, `03EFh` under Windows 98 (traced, gsys-ovl). The TNT drivers write
+  the same to KEY `680240h` with OVERLAY bit 4 (29.57 on the TNT2
+  `FF008080h`).
 - Formats: YUY2 and UYVY. nouveau offers NV12 only on NV17 and later; it
-  lists NV15 (chipset `15h`) among the packed-only chips.
+  lists NV15 (chipset `15h`) among the packed-only chips. Linux 71.86 takes
+  YV12 and I420 on NV10 and NV15 but hands PVIDEO packed YUY2 (FORMAT bit 0
+  clear, no UVPLANE write); no driver traced sets bit 0 (gsys-lx-xv).
 - Double-scan modes: drivers double the destination Y coordinates and
   height before computing POINT_OUT, SIZE_OUT and DT_DY.
 - Two-head chips route the overlay with PCRTC ENGINE_CTRL bit 12; NV15
@@ -1180,12 +1197,14 @@ The emulator makes these choices where no NV15 measurement exists:
   source](#pixel-clock-source): nouveau's MISC `E3h` gets 25.175 MHz here.
   NVIDIA's drivers pair the VPLL with clock select 2, so they get the
   VPLL under either rule.
-- Start address: any non-zero CONFIG makes START the whole scanout
-  address; with CONFIG = 0 the start comes from `CR0C`/`CR0D` and `CR08`
-  only, without `CR19` bits 4:0. CONFIG keeps bits 1:0 on NV10 and NV15
-  (bits 0 and 2 on TNT). In HSYNC mode the display start latches before
-  the first active line, and the host renderer synchronizes the latched
-  buffer at that point. Otherwise it latches at vertical sync start.
+- Start address: in an extended pixel format (`CR28` bits 1:0 not 0) any
+  non-zero CONFIG makes START the whole scanout address; with CONFIG = 0,
+  and in every VGA mode, the start comes from `CR0C`/`CR0D`, `CR19` bits
+  4:0, `CR2D` bits 6:5 and `CR08`'s byte pan. CONFIG keeps bits 1:0 on
+  NV10 and NV15 (bits 2:0 on the TNT and TNT2). In HSYNC mode the display
+  start latches before the first active line, and the host renderer
+  synchronizes the latched buffer at that point. Otherwise it latches at
+  vertical sync start.
 - Vblank: INTR_0 bit 0 is set on the first line after the vertical display
   end, only while PMC_ENABLE bit 24 is set. PVIDEO latches at the same
   point.
@@ -1211,7 +1230,8 @@ The emulator makes these choices where no NV15 measurement exists:
   `CR1B`, `CR1C`, `CR20`, `CR21`, `CR27`, `CR2B`, `CR2C` and `CR3A`–`CR3C`
   are plain storage: all 8 bits read back. `CR24` bit 7 reads the attribute
   flip-flop and `CR26` the attribute index with PAS (envytools); `CR24`'s
-  other bits read back. `CR22` reads back too: its latch byte is unknown. `CR1D`/`CR1E` bank the VGA window in 32 KiB units in
+  other bits read back. `CR22` reads back too: its latch byte is unknown.
+  `CR1D`/`CR1E` bank the VGA window in 32 KiB units in
   chain-4 and planar modes alike (`vga_bank_planar_32k`): the ASUS V7700 BIOS steps them by 2 for each 64 KB window in
   its planar VBE modes (`102h`, `104h`, `106h`) as in its packed ones (VBE probe under `NV4_TRACE=1`). With 8 KiB units
   in planar modes, mode `104h` lost its bottom part.
@@ -1238,10 +1258,10 @@ The emulator makes these choices where no NV15 measurement exists:
   both bits were ignored. Where the svga core draws a 320-wide mode on 400
   lines or more twice as wide, the cursor and the overlay cover two columns
   a pixel from twice their X; before, XP's pointer in 320×240 showed half
-  way across and half as wide. The address comes
-  only from `MMIO 60080Ch` with bit 0 cleared; `CR2F`–`CR31` address bits are
-  ignored. A 16-bit pixel with A = 0 XORs its colour onto the screen
-  (`0000h` transparent, `7FFFh` inverts), as on NV4; drawn transparent,
+  way across and half as wide. The address is `MMIO 60080Ch`'s with bit 0
+  cleared; a `CR2F` or `CR30` write replaces it with the CRTC address
+  (`CR31` alone leaves it). A 16-bit pixel with A = 0 XORs its colour onto
+  the screen (`0000h` transparent, `7FFFh` inverts), as on NV4; drawn transparent,
   Windows' I-beam was invisible under every XP and Windows 98 driver
   above. The position keeps `0FFF0FFFh` and each half is sign-extended from 12 bits.
 - PVIDEO draws packed YUV. Planar format bit 0 bypasses overlay drawing.
@@ -1277,6 +1297,7 @@ The emulator makes these choices where no NV15 measurement exists:
 | Extended CRTC | The effect of `CR1A` bit 2 (envytools says it shifts the row offset); `CR1C`; `CR21` bits 7:3 (the shadow registers) and whether bits 2 and 0 read CONFIG; `CR22`'s latch byte; offset bit 11 location; `CR35`, which the VBIOS init script writes; whether `CR1F` reads 0, 1 and 3 as NVIDIA's drivers expect; read-back and reset values of `CR2B`, `CR2C` and `CR3A`; `CR3D`, `CR4A`, `MMIO 008088h` and `00808Ch`. |
 | Cursor | Legacy cursor address precedence between `CR2F`–`CR31` and `60080Ch`; XOR of 16-bit A = 0 pixels; 32-bit alpha mode and CURSOR_CONFIG bit 28; 64 × 64 16-bit cursors on NV15; CURSYNC timing; whether `CR31` bit 1 alone double-scans a GeForce cursor (71.89 relies on it, nouveau also sets CURSOR_CONFIG bit 4). |
 | Flat panel | FP_TG_CONTROL bit 13 and whether the flat-panel registers affect an analog-only board. |
+| GPIO, DAC clock | Whether GPIO_EXT (`60081Ch`) and DACCLK (`68052Ch`) exist on NV10 and NV15, and what they read. |
 | DDC | The secondary connector and DDC: what sits on `CR37`/`CR36` on the TVR board, and whether PMC_ENABLE bit 0 gates the buses. |
 | Overlay | Interrupt timing and completion semantics, STOP bit 4, POINT_IN bit 16 (29.57 never sets it) and a Y before the first row, colour-key comparison format, filtering, BASE versus OFFSET_BUFF versus LIMIT, and the conversion coefficients. |
 | FIFO | `CR1B` and `CR20` field widths on NV15 and the effect of underflow; CFG1's reset value and meaning on NV15 (only the Linux calculations read it). |

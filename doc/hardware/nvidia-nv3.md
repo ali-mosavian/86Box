@@ -460,7 +460,13 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   the ELSA BIOS's for the RIVA 128 and `04h` for the 128ZX boards. Read-only,
   it kept the CT6730 at `04h`, which the drivers read as 8 MB SGRAM.
 - Unknown PFB, PEXTDEV and PRAMDAC registers do not read back, and the PLL
-  registers take every bit.
+  registers take every bit. Among them are `PFB 1000C0h` GREEN_0 (memory
+  power saving: the NT4 miniport's `stateFb` writes 1 on load and unload)
+  and `100300h` RTL (arbitration: the miniport writes the registry's
+  RTLOverride, else `0` or `00101100h`, and `UpdateArbitrationSettings` sets
+  bits 24 and 28 from its calculation). The XP and Windows 98 drivers write
+  `0` and `1`, and `0`, to them (traced, nvdisp gsys); neither would change
+  what the model draws.
 - Cases left undefined, where the model's output is not checked: pattern
   shape 3; beta blends into 8- or 16-bit index surfaces; one draw into
   surfaces of different sizes; blits between surface sizes; Z points on
@@ -511,6 +517,8 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   is modelled, only its words and `INTR`/`INTR_EN`.
 - PMC `ENABLE` (`200h`) at reset: the ELSA BIOS writes it at POST (through
   RMA, traced), so no guest reads the reset value.
+- What GREEN_0 (`1000C0h`) and RTL (`100300h`) read back, and the RTL fields
+  other than bits 24 and 28.
 
 ## Verify
 

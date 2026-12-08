@@ -481,10 +481,14 @@ driver later pulse bit 12 alone (`FFFFEFFFh`) and bits 8 and 16 together
 | --- | --- | --- | --- | --- |
 | `001080h` | ? | RW | ? | Written by POST from the memory table: `0` for SDR entries, `07070707h` or `04040404h` for DDR entries. Function unknown. |
 | `001084h` | DEBUG_1 | RW | ? | POST writes `00005748h`. Its documented field (bit 28, heads tied) exists only on two-head chips. Other fields unknown. |
-| `001088h`, `00108Ch` | ? | RW | ? | POST writes `000011F0h` and `000000D1h`. Function unknown. NVIDIA's drivers read `1084h`, `1088h` and `108Ch` and write them back changed: from a zero read they write `0` or `20h`, `1`, and `50h` or `F0h`. |
+| `001088h`, `00108Ch` | ? | RW | ? | POST writes `000011F0h` and `000000D1h`. Function unknown. NVIDIA's drivers read `1084h`, `1088h` and `108Ch` and write them back changed: from a zero read they write `0` or `20h`, `1`, and `50h` or `F0h`. 29.57 calls `108Ch` PbusDebug3: it saves it on entering L3 and restores it on resume (`mcPowerSavePLLs`, `mcPowerRestorePLLs`). |
 | `0010B0h–0010BCh`, `0010CCh` | ? | RW | ? | POST writes `0`, `2000h`, `0`, `0` and `0`. Function unknown. |
 | `0010C4h`, `0010C8h` | ? | RW | ? | Written from the memory table (for example `58956666h` and `0777FFF0h`). Function unknown. |
 | `0010E0h` | ? | RW | ? | POST writes `80800080h`. Function unknown. |
+| `0010BCh`, `0010D4h` | ? | RW | ? | 29.57's `dacAdjustCRTC_PH` (the Philips TV encoder) reads both and writes them back changed; it tests `10D4h` bit 26. Function unknown. |
+| `0010F0h` | PWM | RW | ? | Panel backlight PWM (29.57 `dacSetFlatPanelBrightness`, `dacSetPWMController`): bit 31 on, bits 30:16 the period in ticks, bits 14:0 the duty. |
+| `001310h` | ? | RW | ? | envytools: HWSQ FLAG_0 from NV17. 29.57 sets and clears bits 19:16 of it on resume from L3 and L7, on mobile chips only (`mcPowerResumeFromL3`, `mcPowerResumeFromL7`). |
+| `001588h` | ? | RW | ? | envytools: CLOCK_GATING_2 from NV17 (PGRAPH bits 1:0, PCRTC 9:8, PCRTC2 11:10, PVIDEO 13:12). 29.57 reaches it (`mcPowerChipTarget_NV10`, `nvHalVideoFree_NV10`) only on NV17 and later. |
 | `001100h` | INTR | W1C | ? | Bit 0 BUS_ERROR (cause unknown), bit 4 GPIO 0 rising edge, bit 8 GPIO 0 falling edge. Any pending, enabled bit raises PMC bit 28. |
 | `001104h` | INTR_GPIO | W1C | ? | nouveau's NV10 GPIO code reads per-line edge bits here: bits 15:0 one group of lines, bits 31:16 the other. |
 | `001140h` | INTR_EN | RW | ? | Same bits as INTR. nouveau writes `111h`. |
@@ -1408,7 +1412,9 @@ these choices where no NV15 measurement exists:
   as configuration cycles. `PCI 50h` keeps bit 0, but the model has no ROM
   shadow, so the bit changes nothing.
 - PBUS `1080h–10FFh` keep the values written to them; their functions are
-  not modelled.
+  not modelled: the emulator has no clock slow-down, TV encoder or panel
+  backlight for them to drive. `1310h` and `1588h` read 0 and drop writes;
+  clock gating would change nothing it draws.
 - BAR0 register writes take effect only as aligned DWORDs; byte writes
   reach only PRAMIN and the VGA aliases. Byte and unaligned reads return
   the bytes of the aligned registers.
@@ -1436,7 +1442,9 @@ these choices where no NV15 measurement exists:
   registers and the DRAM commands are ignored.
 - The tile bank formula follows envytools and driver behaviour; it is not
   a measured layout. The NV15 128-bit DDR swizzle is not modelled. Lower-
-  numbered descriptors win where regions overlap. PFB regions apply to
+  numbered descriptors win where regions overlap: no source gives the
+  priority (envytools' `nvhw/tile.c` and hwtest's `nv10_tile.cc` test no
+  overlap, and no driver traced sets overlapping regions). PFB regions apply to
   BAR1, RMA VRAM accesses, scanout, the cursor and the overlay, not to
   PRAMIN.
 - PEXTDEV reads 0 at reset (13.5 MHz crystal, RAMCFG 0, PCI bus type) and
@@ -1474,7 +1482,8 @@ these choices where no NV15 measurement exists:
 | PFB | Whether `10020Ch` follows CFG0; PFB BOOT_0 and the NV4-era SCRAMBLE table (`100400h`, documented up to NV5) on NV15; DEBUG_0, `100218h`, `100220h–100228h`, `1002C0h`, `1002C4h` and `10033Ch` fields; MPLL doubling for DDR; refresh counters; PRAMIN_WR_PROT; tile STATUS (`10024Ch`) for an invalid pitch and for a disabled region (NVIDIA's drivers never read STATUS). |
 | Tiling | The physical tile layout on an AGP-V7700 (including the bank_row order for F ≠ 1), the 128-bit DDR swizzle, and overlap priority. |
 | 440BX GART | Which entry flag bits make an entry valid (Linux writes `17h`, Windows XP `1`), and where an access through an invalid entry goes. Whether AGPCTRL bit 9 is writable (no Windows or NVIDIA code sets it). |
-| PBUS POST writes | Meaning of `1080h`, `1084h`, `1088h`, `108Ch`, `10B0h–10BCh`, `10C4h`, `10C8h`, `10CCh`, `10E0h` and `ROM_TIMINGS`. |
+| PBUS POST writes | Meaning of `1080h`, `1084h`, `1088h`, `108Ch`, `10B0h–10BCh`, `10C4h`, `10C8h`, `10CCh`, `10D4h`, `10E0h` and `ROM_TIMINGS`. |
+| PBUS power | Whether `1310h` and `1588h` exist on NV10 and NV15 and what they read (envytools lists them from NV17; 29.57 touches them only on mobile chips and NV17 on); what `10F0h` does on a board without a panel. |
 
 ## Sources
 
