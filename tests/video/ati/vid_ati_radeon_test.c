@@ -757,6 +757,42 @@ htotal_slip_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* CRTC_MORE_CNTL's CRTC_H_CUTOFF_ACTIVE_EN [4] and CRTC_V_CUTOFF_ACTIVE_EN
+   [5] force the active size to the panel's: FP_HORZ_STRETCH's
+   FP_HORZ_PANEL_SIZE [24:16] characters and FP_VERT_STRETCH's
+   FP_VERT_PANEL_SIZE [23:12] lines, each less one [M6 RRG pp. 2-208,
+   2-296, 2-297]. A smaller panel cuts the active area off. */
+static void
+cutoff_tests(void)
+{
+    open_decoded(NULL);
+    wr(RADEON_CRTC_H_TOTAL_DISP, 0x004f0063);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 8, 0x01df020c);
+    wr(RADEON_CRTC_GEN_CNTL, 0x03000200);
+    wr(RADEON_CRTC_MORE_CNTL, 0xffffffff);
+    CHECK(rd(RADEON_CRTC_MORE_CNTL) == 0x3f);
+    wr(RADEON_CRTC_MORE_CNTL, 0);
+    wr(RADEON_FP_HORZ_STRETCH, 39u << 16);
+    wr(RADEON_FP_VERT_STRETCH, 239u << 12);
+    CHECK(dev->svga.dispend == 480 && dev->svga.hdisp == 640);
+    wr(RADEON_CRTC_MORE_CNTL, 0x20);
+    CHECK(dev->svga.dispend == 240 && dev->svga.hdisp == 640);
+    wr(RADEON_CRTC_MORE_CNTL, 0x10);
+    CHECK(dev->svga.dispend == 480 && dev->svga.hdisp == 320);
+    wr(RADEON_CRTC_MORE_CNTL, 0x30);
+    CHECK(dev->svga.dispend == 240 && dev->svga.hdisp == 320);
+
+    /* A panel size written with the cut on takes effect. A larger panel
+       is met by stretching (the RMX, not modelled): the size stays. */
+    wr(RADEON_FP_VERT_STRETCH, 99u << 12);
+    CHECK(dev->svga.dispend == 100);
+    wr(RADEON_FP_HORZ_STRETCH, 99u << 16);
+    CHECK(dev->svga.hdisp == 640);
+    wr(RADEON_FP_VERT_STRETCH, 599u << 12);
+    CHECK(dev->svga.dispend == 480);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* CLK_PWRMGT_CNTL's status bits, which the R100 BIOS's memory init script
    waits on (opcodes 3 and 4, RE: 113-70702-100 @c000:5e9a): the memory
    controller idle (MC_BUSY 0) and the memory DLL locked (DLL_READY 1).
@@ -6646,6 +6682,7 @@ main(void)
     ppll_tests();
     ppll_select_tests();
     htotal_slip_tests();
+    cutoff_tests();
     clk_pwrmgt_tests();
     pll_reset_tests();
     pll_storage_tests();

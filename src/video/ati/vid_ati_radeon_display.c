@@ -72,11 +72,13 @@
  *          board's monitor is on the primary DAC [2]. DAC_PDWN blanks the
  *          display. DAC_CNTL's DAC_MASK is the VGA core's pixel mask.
  *
- *          Not modelled: the hardware icon, stereo, CRTC2 and the
- *          secondary palette (DAC_CNTL2 PALETTE_ACCESS_CNTL), the aRGB
- *          4444 and aIndex 88 depths (no gfx3d frame source), a display
- *          outside video memory, the forced DAC data on screen and the
- *          DAC CRC.
+ *          CRTC_MORE_CNTL's cut-off ends an extended mode's active area
+ *          at a smaller panel's size [1].
+ *
+ *          Not modelled: the hardware icon, CRTC2 and the secondary
+ *          palette (DAC_CNTL2 PALETTE_ACCESS_CNTL), the aRGB 4444 and
+ *          aIndex 88 depths (no gfx3d frame source), a display outside
+ *          video memory, the forced DAC data on screen and the DAC CRC.
  *
  *          Ported from the Rage 128's display (skiretic): the timings,
  *          palette, frame line, cursor and overscan are the shared ATI
@@ -88,11 +90,12 @@
  *              RRG-216M6-00-01OEM Rev 0.01, August 2000: HTOTAL_CNTL
  *              (p. 2-45), DAC_CNTL (p. 2-151), DAC_CNTL2 (p. 2-157),
  *              GRPH_BUFFER_CNTL (p. 2-163), CRTC_H_TOTAL_DISP to
- *              CRTC_PITCH (pp. 2-200 to 2-207), CRTC_GEN_CNTL and
- *              CRTC_EXT_CNTL (pp. 2-209 to 2-213), CRTC_STATUS (p. 2-223),
- *              CUR_OFFSET to CUR_CLR1 (pp. 2-253 to 2-255), OVR_CLR to
- *              OVR_WID_TOP_BOTTOM (pp. 2-259 to 2-261), PALETTE_INDEX to
- *              PALETTE_30_DATA (p. 2-303).
+ *              CRTC_PITCH (pp. 2-200 to 2-207), CRTC_MORE_CNTL (p.
+ *              2-208), CRTC_GEN_CNTL and CRTC_EXT_CNTL (pp. 2-209 to
+ *              2-213), CRTC_STATUS (p. 2-223), CUR_OFFSET to CUR_CLR1 (pp.
+ *              2-253 to 2-255), OVR_CLR to OVR_WID_TOP_BOTTOM (pp. 2-259 to
+ *              2-261), FP_HORZ_STRETCH and FP_VERT_STRETCH (pp. 2-296,
+ *              2-297), PALETTE_INDEX to PALETTE_30_DATA (p. 2-303).
  *
  *          [2] Linux drivers/gpu/drm/radeon (GPL-2.0): r100.c
  *              r100_page_flip, radeon_cursor.c radeon_cursor_move_locked,
@@ -203,6 +206,16 @@
 #define GRPH_BUFFER_CNTL_RESET 0x20205c5c
 #define GRPH_BUFFER_CNTL_RW    0xf07f7c7c
 
+/* CRTC_MORE_CNTL's active size forcing, and the panel sizes it takes from
+   FP_HORZ_STRETCH and FP_VERT_STRETCH [1]. */
+#define CRTC_H_CUTOFF_ACTIVE_EN  0x10
+#define CRTC_V_CUTOFF_ACTIVE_EN  0x20
+#define CRTC_MORE_CNTL_RW        0x3f
+#define FP_HORZ_PANEL_SIZE_SHIFT 16
+#define FP_HORZ_PANEL_SIZE       0x1ff
+#define FP_VERT_PANEL_SIZE_SHIFT 12
+#define FP_VERT_PANEL_SIZE       0xfff
+
 /* The CRTC's field widths [1]. */
 static const ati_crtc_layout_t radeon_crtc_layout = { 0x3ff, 0x1ff, 0x3ff, 0xfff, 0x7f, 0x3ff };
 
@@ -247,6 +260,35 @@ htotal_slip(const radeon_t *dev, svga_t *svga)
     svga->multiplier = 1.0;
     if ((extended(dev) || (htc & HTOT_CNTL_VGA_EN)) && (clocks > 0.0))
         svga->multiplier = (clocks + (double) (htc & HTOT_PIX_SLIP)) / clocks;
+}
+
+/* A TOTAL_DISP register's display field, at bit 16, cut to a panel size;
+   both count less one. */
+static uint32_t
+cut_off(uint32_t total_disp, uint32_t panel, uint32_t mask)
+{
+    const uint32_t disp = (total_disp >> 16) & mask;
+
+    return (panel < disp) ? ((total_disp & ~(mask << 16)) | (panel << 16)) : total_disp;
+}
+
+/* CRTC_H_CUTOFF_ACTIVE_EN and CRTC_V_CUTOFF_ACTIVE_EN force the active
+   size to the panel's by stretching or cutting off the CRTC timings [1]:
+   a smaller panel cuts the active area off. A larger one is met in the
+   RMX (not modelled), so the size stays. */
+static void
+active_cut_off(const radeon_t *dev, ati_crtc_timing_t *t)
+{
+    const uint32_t more = stored(dev, RADEON_CRTC_MORE_CNTL);
+
+    if (more & CRTC_H_CUTOFF_ACTIVE_EN)
+        t->h_total_disp = cut_off(t->h_total_disp,
+                                  (stored(dev, RADEON_FP_HORZ_STRETCH) >> FP_HORZ_PANEL_SIZE_SHIFT) & FP_HORZ_PANEL_SIZE,
+                                  radeon_crtc_layout.h_disp);
+    if (more & CRTC_V_CUTOFF_ACTIVE_EN)
+        t->v_total_disp = cut_off(t->v_total_disp,
+                                  (stored(dev, RADEON_FP_VERT_STRETCH) >> FP_VERT_PANEL_SIZE_SHIFT) & FP_VERT_PANEL_SIZE,
+                                  radeon_crtc_layout.v_total);
 }
 
 /* The raster the core keeps while the CRTC is held: VESA 640x480 at 60
@@ -529,6 +571,7 @@ radeon_recalctimings(svga_t *svga)
         t.v_sync_strt_wid = stored(dev, RADEON_CRTC_H_TOTAL_DISP + 12);
         t.dbl_scan        = !!(gen & CRTC_DBL_SCAN_EN);
         t.interlace       = !!(gen & CRTC_INTERLACE_EN);
+        active_cut_off(dev, &t);
     }
     ati_crtc_geometry(svga, &radeon_crtc_layout, &t);
     svga->hdisp *= 8;
@@ -881,7 +924,8 @@ static const ati_regs_block_t display_blocks[] = {
     { RADEON_PALETTE_INDEX,     RADEON_PALETTE_30_DATA,   display_read, display_write },
     { RADEON_CRTC_H_TOTAL_DISP, RADEON_DISPLAY_BASE_ADDR, display_read, display_write },
     { RADEON_CUR_OFFSET,        RADEON_CUR_CLR1,          display_read, display_write },
-    { RADEON_DAC_EXT_CNTL,      RADEON_DAC_EXT_CNTL,      display_read, display_write },
+    { RADEON_CRTC_MORE_CNTL,    RADEON_DAC_EXT_CNTL,      display_read, display_write },
+    { RADEON_FP_HORZ_STRETCH,   RADEON_FP_VERT_STRETCH,   display_read, display_write },
 };
 
 /* Reset values and writable bits [1]. */
@@ -904,6 +948,7 @@ static const ati_regs_def_t display_defs[] = {
     { RADEON_OVR_WID_LEFT_RIGHT,     0,                                 0x007f007f          },
     { RADEON_OVR_WID_LEFT_RIGHT + 4, 0,                                 0x03ff03ff          },
     { RADEON_DISPLAY_BASE_ADDR,      0,                                 DISPLAY_BASE_RW     },
+    { RADEON_CRTC_MORE_CNTL,         0,                                 CRTC_MORE_CNTL_RW   },
     { RADEON_GRPH_BUFFER_CNTL,       GRPH_BUFFER_CNTL_RESET,            GRPH_BUFFER_CNTL_RW },
     { RADEON_CUR_CLR0,               0,                                 COLOR_RW            },
     { RADEON_CUR_CLR1,               0,                                 COLOR_RW            },

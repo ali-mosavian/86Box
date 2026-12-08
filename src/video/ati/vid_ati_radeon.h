@@ -126,7 +126,10 @@
 #define RADEON_CUR_HORZ_VERT_OFF       0x0268
 #define RADEON_CUR_CLR0                0x026c
 #define RADEON_CUR_CLR1                0x0270
+#define RADEON_CRTC_MORE_CNTL          0x027c
 #define RADEON_DAC_EXT_CNTL            0x0280
+#define RADEON_FP_HORZ_STRETCH         0x028c
+#define RADEON_FP_VERT_STRETCH         0x0290
 #define RADEON_GRPH_BUFFER_CNTL        0x02f0
 #define RADEON_DMA_GUI_TABLE_ADDR      0x0780 /* the GUI DMA channel's registers */
 #define RADEON_DMA_VID_TABLE_ADDR      0x07a0 /* the video DMA channel's, alike */

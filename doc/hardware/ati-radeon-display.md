@@ -139,7 +139,7 @@ otherwise.
 | 234h | OVR_WID_LEFT_RIGHT | RW | 0 | 007F007Fh | p. 2-260 |
 | 238h | OVR_WID_TOP_BOTTOM | RW | 0 | 03FF03FFh | p. 2-260 |
 | 23Ch | DISPLAY_BASE_ADDR | RW | 0 | FFC00000h | p. 2-142 |
-| 27Ch | CRTC_MORE_CNTL | RW | 0 | storage | p. 2-208 |
+| 27Ch | CRTC_MORE_CNTL | RW | 0 | 0000003Fh | p. 2-208 |
 | 2F0h | GRPH_BUFFER_CNTL | RW | 20205C5Ch | F07F7C7Ch | p. 2-163 |
 
 GRPH_BUFFER_CNTL's reset is assembled from the guide's field defaults (START_REQ 5Ch, STOP_REQ 5Ch, CRITICAL_POINT
@@ -219,7 +219,13 @@ OVR_WID_LEFT_RIGHT 10001h and OVR_WID_TOP_BOTTOM 80008h with a black border (tra
 ### CRTC_MORE_CNTL (MMIO 27Ch)
 
 Bits 0 and 1 select fixed or traditional horizontal and vertical retrace, 2 and 3 enable auto-centring, 4 and 5 force
-the active size (M6 RRG p. 2-208). The DDX sets bit 4 on RS100/RS200 only. Not modelled (storage).
+the active size (M6 RRG p. 2-208). The DDX sets bit 4 on RS100/RS200 only.
+
+CRTC_H_CUTOFF_ACTIVE_EN (4) and CRTC_V_CUTOFF_ACTIVE_EN (5) force the active width and height to the panel's,
+FP_HORZ_STRETCH.FP_HORZ_PANEL_SIZE [24:16] characters and FP_VERT_STRETCH.FP_VERT_PANEL_SIZE [23:12] lines, each less
+one, "by stretching or cutting off CRTC timings" (pp. 2-208, 2-296, 2-297). The model cuts an extended mode's active
+area to a smaller panel; a larger panel needs the RMX's stretch, which is not modelled, so the size stays. Bits 0 to 3
+are stored only.
 
 ## Scanout
 
@@ -747,7 +753,7 @@ report none.
 | 360h-370h | CUR2_* | Cursor 2, CUR_* + 100h | DDX radeon_reg.h |
 | 250h, 254h, 278h, 2C4h, 2C8h | FP_CRTC_*, FP_HORZ_VERT_ACTIVE, FP_H/V_SYNC_STRT_WID | Ratiometric expander (RMX) timing copies | DDX radeon_reg.h, M6 RRG pp. 2-289 to 2-300 |
 | 284h, 288h | FP_GEN_CNTL, FP2_GEN_CNTL | Panel outputs: FP_FPON 0, FP_TMDS_EN 2, FP_DETECT_SENSE 8 (hot-plug), FP_SEL_CRTC2 13; FP2_ON 2, FP2_SRC_SEL [14:13], FP2_DVO_EN 25 | Linux radeon_reg.h |
-| 28Ch, 290h | FP_HORZ_STRETCH, FP_VERT_STRETCH | RMX ratios, 4096 = 1.0 | Linux radeon_reg.h |
+| 28Ch, 290h | FP_HORZ_STRETCH, FP_VERT_STRETCH | RMX ratios, 4096 = 1.0; the panel sizes CRTC_MORE_CNTL's cut-off reads (modelled) | Linux radeon_reg.h, M6 RRG pp. 2-296, 2-297 |
 | 294h-2A8h | TMDS_CNTL, TMDS_CRC, TMDS_TRANSMITTER_CNTL, TMDS_PLL_CNTL | Internal TMDS. Drivers enabling it set TMDS_PLLEN (TRANSMITTER_CNTL bit 0) on RV parts and clear it on the R100 | M6 RRG pp. 2-281 to 2-283, Linux radeon_legacy_encoders.c |
 | 2D0h, 2D4h, 2ECh | LVDS_GEN_CNTL, LVDS_PLL_CNTL, LVDS_SS_GEN_CNTL | LVDS (mobility M6) | M6 RRG pp. 2-284 to 2-286 |
 | 2E0h-2E8h | DVI_I2C_CNTL_0/1, DVI_I2C_DATA | Second I2C master on GPIO_DVI_DDC | M6 RRG pp. 2-287, 2-288 |
@@ -1284,6 +1290,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `ppll_tests` | PPLL resets, Catalyst 6.2's 640x480 sequence, atomic update with and without ATOMIC_UPDATE_SYNC, VGA sets, masks |
 | `ppll_select_tests` | A PPLL_DIV_SEL write alone retiming an extended mode |
 | `htotal_slip_tests` | HTOT_PIX_SLIP in extended and VGA modes, HTOT_CNTL_VGA_EN, SEQ_PCLKBY2; HTOTAL_CNTL's mask |
+| `cutoff_tests` | CRTC_MORE_CNTL's active size cut to a smaller panel, each way; a panel size written with the cut on; a larger panel; the mask |
 | `display_tests` | Catalyst 6.2's desktop: offset lock and take, vblank and vsync events, palette, tiled and row starts, FLIP_CNTL, DISPLAY_DIS and DAC_PDWN blanking, cursor lock and drawing |
 | `load_detect_tests` | Linux's load detection: each DAC_FORCE_DATA_SEL's comparator, CMP_OUTPUT, DAC_CMP_EN clear; CRT_SENSE under CRT_DETECTION_ON |
 | `vga_port_tests` | The VGA ports against the extended registers: VCRTC_IDX_MASTER and the CRTC index port |
@@ -1333,6 +1340,8 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
 
 - One offset lock bit shared by CRTC_OFFSET, CRTC_OFFSET_RIGHT and CRTC_OFFSET_CNTL. CUR_OFFSET is not held to
   CRTC_VSTAT_MODE's point.
+- CRTC_MORE_CNTL's cut-off shortens the extended CRTC's display fields, so the frame and its vertical blank end at the
+  panel size, as the core's screen does; VGA modes are left alone.
 - PALETTE_30_DATA low bits kept until a VGA write changes the entry.
 - In an extended mode without DAC_VGA_ADR_EN, writes to 3C7h to 3C9h are dropped and reads give FFh; the pel mask at
   3C6h stays open. CRTC_EXT_CNTL's VGA bits and the shadow CRTC set bit are stored only.
@@ -1343,7 +1352,7 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
   registers read the vertical counter as CRTC_V_DISP.
 - Interlaced vertical counts are whole-frame and halved per field; the horizontal blank is the sync pulse.
 - Not modelled: the hardware icon, CRTC2 and the secondary palette, aRGB4444 and aIndex88, a display outside
-  video memory, forced DAC data on screen, the DAC CRC, CRTC_MORE_CNTL, the display FIFO, HTOTAL_CNTL's PLL slip, the FP, TMDS,
+  video memory, forced DAC data on screen, the DAC CRC, CRTC_MORE_CNTL's retrace modes, auto-centring and stretch, the display FIFO, HTOTAL_CNTL's PLL slip, the FP, TMDS,
   LVDS and TV blocks, the DVI I2C master, CRTC_GUI_TRIG_VLINE's stall.
 - Cursor mode 1: an AND bit of 0 shows the colour, 1 XORs it onto the screen, as a Windows colour cursor's AND and
   XOR masks combine. Mode 3 blends by alpha, rounding down. Modes 4 to 7 show nothing.
