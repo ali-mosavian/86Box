@@ -111,6 +111,37 @@ Bind offsets of the NV5-style source objects, DVD and M2MF:
 
 The NV1/NV3-style binds are listed with each class below.
 
+### What the resource managers let a channel hold
+
+NVIDIA's resource managers refuse some classes in a channel that already
+holds another, whatever PGRAPH could do with both. XP 29.57's `grCreateObj`
+keeps a bit per channel for a slot that a class's declaration names, and
+refuses a class whose slot is taken. The class programs (nvclass, one channel)
+saw these, with the status each RM returns:
+
+| Refused | While the channel holds | 3.68 | 5.32 | 6.50 | 71.84, 71.86, 71.89, 72.14 |
+| --- | --- | --- | --- | --- | --- |
+| `58h` | `42h` | 5 | 5 | 6 | `02010106h` |
+| `17h`, `18h` | `57h`, `44h` | — | — | 6 | `02010106h` |
+| `5Bh` | `42h` and `5Ah` | taken | — | 6 | `02010106h` |
+| `88h` | `38h` | — | 5 | 6 | `02010106h` |
+| a second `38h` | `38h` | 5 | — | — | — |
+
+The last column holds what any of those RMs returned (`17h` and `18h` were
+tried on 71.84 and 72.14 only). `42h` is refused once `58h` exists, too
+(3.68, status 5). The 71.x and 72.x RMs refuse `66h`
+and `76h` with `0Bh`, as 71.84 refuses classes it does not offer (`10h`, `11h`,
+`13h`, `15h`); 3.68, 5.32 and 6.50 allocate them. A case that needs
+the NV1-style surfaces or the other DVD class runs in a channel of its own
+or frees the conflicting object first.
+
+The slots are per channel: two channels each hold a `38h` on every RM tried
+(3.68 and 6.50 on NV4, 71.84 on NV5, 71.89 on NV10, 5.32, 6.50 and 71.86 on
+NV15). A channel's DVD methods sent before another channel's DVD draw, and
+its `033Ch` OVERLAY_POINT sent after, still draw its own picture: the DVD state
+goes with the channel through the context switch (nvclass
+`38-chan-split-dvd`).
+
 ### Object context words
 
 A PGRAPH object is four words in PRAMIN. Binding it to a subchannel loads
