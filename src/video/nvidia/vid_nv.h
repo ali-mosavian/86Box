@@ -310,6 +310,19 @@ enum {
                           CR1F reads 3, 1 and 0 (envytools nv_vga.xml; 45.23's ReadCRTCLock_NV04) */
 };
 
+/* A run of BAR0 registers the chip keeps whose effect the model leaves out: each word reads back what was last
+   written, under `mask`. A table ends at a run whose `last` is 0; the block handlers fall back on it for the
+   addresses they do not take (vid_nv_mmio.c). */
+typedef struct {
+    uint32_t first, last;
+    uint32_t mask;
+} nv_kept_t;
+
+#define NV_KEPT_WORDS 64 /* the words of a chip's table, at most */
+
+extern const nv_kept_t nv4_kept[];  /* the TNT and TNT2 */
+extern const nv_kept_t nv10_kept[]; /* the NV10 family */
+
 /* What one chip is and supports; vid_nv3.c, vid_nv4.c, vid_nv5.c, vid_nv10.c
    and vid_nv15.c define them. */
 typedef struct nv_chip_t {
@@ -347,6 +360,7 @@ typedef struct nv_chip_t {
     uint32_t prom_window;         /* the bytes it spans there, the BIOS repeated */
     uint32_t bar1_ramin;          /* instance memory from this BAR1 offset on; 0: none */
     uint8_t  bar0_lanes;          /* byte and word accesses reach every BAR0 register, a write merging into it */
+    const nv_kept_t *kept;               /* registers kept without effect; NULL: none */
     const uint32_t *bar0_clear_on_write; /* registers a write of 1 clears, which a byte write does not merge;
                                             0-terminated */
     const uint32_t (*vga_aliases)[2];    /* the BAR0 ranges that reach the VGA ports; {0, 0}-terminated */
@@ -865,6 +879,7 @@ typedef struct nv_t {
     uint32_t bar[2];
     uint32_t rma_address, rma_data;
     uint32_t pbus_post[NV4_PBUS_POST_COUNT], strap, fb_boot, fb_config[2], fb_refctrl, fb_wr_prot;
+    uint32_t kept[NV_KEPT_WORDS]; /* the chip's kept registers, in its table's order */
     uint32_t pbus_intr, pbus_intr_enable;
     uint32_t pmedia[0x400];       /* PMEDIA, 200000h-200FFFh */
     uint32_t pfb[0x400];          /* PFB, 100000h-100FFFh: the registers without behaviour of their own */
@@ -1126,6 +1141,8 @@ int                              nv_mmio_write_byte(nv_t *d, uint32_t addr, uint
 uint32_t                         nv_mmio_read_lanes(nv_t *d, uint32_t addr, unsigned size);
 void                             nv_mmio_write_lanes(nv_t *d, uint32_t addr, uint32_t value, unsigned size);
 void                             nv_mmio_init(nv_t *d);
+uint32_t                         nv_kept_read(const nv_t *d, uint32_t addr);
+void                             nv_kept_write(nv_t *d, uint32_t addr, uint32_t value);
 extern const nv_register_block_t nv_pextdev_registers;
 
 /* vid_nv_pci.c */

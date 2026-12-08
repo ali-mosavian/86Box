@@ -35,7 +35,7 @@ nv10_pvideo_read(nv_t *d, uint32_t addr, int completes)
         case NV10_PVIDEO_BUFFER: return video->pending | (video->display ? 1u << (video->slot * 4) : 0);
         case NV10_PVIDEO_STOP: return video->stop;
         case NV10_PVIDEO_COLOR_KEY: return video->key;
-        default: return 0;
+        default: return nv_kept_read(d, addr);
     }
 }
 
@@ -81,6 +81,7 @@ nv10_pvideo_write(nv_t *d, uint32_t addr, uint32_t value)
                 video->key = value & 0xffffff;
                 break;
             default:
+                nv_kept_write(d, addr, value);
                 return;
         }
     }

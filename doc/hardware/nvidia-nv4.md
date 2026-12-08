@@ -450,6 +450,10 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   the NV10 family's XY_A and VALID[1] bits and those two words at
   `400774h`–`400778h`, and the pulse cleared only VALID[0]. Found by greg's
   `greg-pgraph-debug0-reset` on NV4 and NV5.
+- PBUS ROM_TIMINGS (bits 5:0, envytools `pbus.xml`), PRAMDAC
+  TESTPOINT_DATA and the TV block `680700h`–`68073Ch` keep what is
+  written, with no effect: 29.57's `initDac` sets `680714h` bits 31:30 by
+  read-modify-write. Before, they read 0.
 - FFINTFC_ST2 (`400754h`, the method staged after the input queue) keeps
   bits 19:0 and its data (`400758h`) every bit (envytools' register test).
   The resource managers write `80000h` there at start-up (29.57

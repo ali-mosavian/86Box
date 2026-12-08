@@ -73,7 +73,7 @@ nv_pramdac_read(nv_t *d, uint32_t addr, int completes)
         case NV10_PRAMDAC_GENERAL: return d->ramdac_general;
         case NV10_PRAMDAC_FP_TG_CONTROL: return d->fp_tg_control;
         case NV10_PRAMDAC_FP_DEBUG_0: return d->fp_debug_0;
-        default: return 0;
+        default: return nv_kept_read(d, addr);
     }
 }
 
@@ -119,7 +119,7 @@ nv_pramdac_write(nv_t *d, uint32_t addr, uint32_t value)
             if (d->chip->flat_panel)
                 d->fp_debug_0 = value & NV10_PRAMDAC_FP_DEBUG_0_MASK;
             break;
-        default: break;
+        default: nv_kept_write(d, addr, value); break;
     }
 }
 

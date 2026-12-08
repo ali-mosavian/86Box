@@ -80,7 +80,7 @@ nv_pcrtc_read(nv_t *d, uint32_t addr, int completes)
         // nouveau's nv04 head rgpos, NV4 to NV40: whether NV15 has it is not documented.
         case NV4_PCRTC_RASTER_POSITION:
             return (d->svga.vc & 0xffff) | (MIN(nv_pcrtc_horizontal(&d->svga), 0xffff) << 16);
-        default: return 0;
+        default: return nv_kept_read(d, addr);
     }
 }
 
@@ -107,7 +107,7 @@ nv_pcrtc_write(nv_t *d, uint32_t addr, uint32_t value)
             d->pcrtc_config = value & d->chip->pcrtc_config_mask;
             nv_pcrtc_scanout_latch(d);
             break;
-        default: break;
+        default: nv_kept_write(d, addr, value); break;
     }
 }
 

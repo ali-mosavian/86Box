@@ -2619,6 +2619,50 @@ test_card_power_state(void)
     }
 }
 
+/* Registers NVIDIA's drivers write and read back whose effect the model leaves out keep what is written, under the
+   fields the sources give (the chip references' register tables; envytools rnndb pbus.xml for ROM_TIMINGS; nouveau
+   nvreg.h for TESTPOINT_DATA): the TV block (29.57 initDac sets 680714h bits 31:30), TESTPOINT_DATA; on the NV10
+   family the overlay FIFO words 8088h/808Ch (29.57 nvHalDacUpdateArbSettings_NV10), PCRTC 830h/834h,
+   PLL_SETUP_CONTROL and the flat-panel words. Before, they read 0. PFB's words are "PFB registers". Each entry: what
+   all ones read back as on the TNT family and on the NV10 family, 0 where the chip has no such register. */
+static void
+test_card_kept_registers(void)
+{
+    static const struct {
+        uint32_t reg, tnt, celsius;
+    } regs[] = {
+        { 0x001200, 0x0000003f, 0x000000ff }, /* PBUS ROM_TIMINGS */
+        { 0x008088, 0,          0xffffffff }, /* PVIDEO overlay FIFO words */
+        { 0x00808c, 0,          0xffffffff },
+        { 0x600830, 0,          0xffffffff },
+        { 0x600834, 0,          0xffffffff },
+        { 0x680510, 0,          0xffffffff }, /* PLL_SETUP_CONTROL */
+        { 0x680610, 0xbfffffff, 0xbfffffff }, /* TESTPOINT_DATA */
+        { 0x680700, 0xffffffff, 0xffffffff }, /* TV_SETUP */
+        { 0x680714, 0xffffffff, 0xffffffff },
+        { 0x680738, 0xffffffff, 0xffffffff }, /* TV_HSYNC_DELAY2 */
+        { 0x68083c, 0,          0xffffffff }, /* FP_DITHER */
+        { 0x680844, 0,          0xffffffff }, /* FP_TST_CTRL */
+        { 0x68084c, 0,          0xffffffff }, /* FP_MARGIN_COLOR */
+        { 0x680884, 0,          0xffffffff }, /* FP_DEBUG_1 */
+        { 0x68088c, 0,          0xffffffff }, /* FP_DEBUG_3 */
+    };
+    const int  celsius = tnt->board >= NV3_RIG_GEFORCE256;
+    nv3_rig_t *r       = tnt_rig();
+
+    wr(r, PMC_ENABLE, 0xffffffff);
+    for (size_t i = 0; i < sizeof(regs) / sizeof(regs[0]); i++) {
+        const uint32_t want = celsius ? regs[i].celsius : regs[i].tnt;
+        wr(r, regs[i].reg, 0xffffffff);
+        CHECK(rd(r, regs[i].reg) == want, "%06x: all ones read back %08x, not %08x", regs[i].reg, rd(r, regs[i].reg),
+              want);
+        wr(r, regs[i].reg, 0x12345678);
+        CHECK(rd(r, regs[i].reg) == (0x12345678 & want), "%06x: 12345678h read back %08x", regs[i].reg,
+              rd(r, regs[i].reg));
+    }
+    nv3_rig_destroy(r);
+}
+
 /* The staged method after PGRAPH's input queue keeps its bits (envytools hwtest pgraph_state.cc): on the TNT and TNT2
    FFINTFC_ST2 at 400754h keeps bits 19:0 and its data at 400758h every bit; the NV10 family has them at 400764h and
    400768h, ST2 keeping 3FF71FFCh. At start-up NVIDIA's resource managers write 80000h to 400754h (29.57
@@ -7134,6 +7178,7 @@ static const test_t card_tests[] = {
     { "power state",           test_card_power_state          },
     { "VGA enable",            test_card_vga_enable           },
     { "FIFO stage",            test_card_fifo_stage           },
+    { "kept registers",        test_card_kept_registers       },
     { "AGP",                   test_card_agp                  },
     { NULL,                    NULL                           }
 };

@@ -68,3 +68,20 @@ nv_bus_master(nv_t *d, unsigned target, uint32_t bytes)
     }
     return 0;
 }
+
+/* The kept registers (vid_nv_mmio.c), which these tests do not reach. */
+uint32_t
+nv_kept_read(const nv_t *d, uint32_t addr)
+{
+    (void) d;
+    (void) addr;
+    return 0;
+}
+
+void
+nv_kept_write(nv_t *d, uint32_t addr, uint32_t value)
+{
+    (void) d;
+    (void) addr;
+    (void) value;
+}

@@ -1462,9 +1462,10 @@ these choices where no NV15 measurement exists:
   effect: NVIDIA's 6.50 driver saves DEBUG_0, CFG0, CFG1, the timings and the
   DRAM mode registers before a power change and writes them back after
   (`nvHalMcPower_NV04`, `nvHalMcPower_NV10`), and its NV4 FB code writes
-  `100300h` (`nvHalFbControl_NV04`). NV4's and NV5's SCRAMBLE table
-  (`100400h–10041Ch`) is write-only (envytools) and reads 0; its remap is
-  not modelled.
+  `100300h` (`nvHalFbControl_NV04`). The 71.84 (Windows 98) and 45.23 (XP)
+  drivers read the timings back, 71.84 DEBUG_0 on the TNT. NV4's and NV5's
+  SCRAMBLE table (`100400h–10041Ch`) is write-only (envytools) and reads 0;
+  its remap is not modelled.
 - The tile bank formula follows envytools and driver behaviour; it is not
   a measured layout. The NV15 128-bit DDR swap follows envytools' rule
   (CFG0 TYPE and WIDTH as they read at the time a region or CFG0 is
@@ -1503,6 +1504,9 @@ these choices where no NV15 measurement exists:
   other values read 0. A write happens on the lane-3 byte. Addresses from
   `01000000h` reach `VRAM (address − 01000000h)` modulo the VRAM size,
   through the PFB tile regions.
+- PBUS ROM_TIMINGS keeps what is written (bits 7:0, 5:0 on the TNT family,
+  envytools `pbus.xml`), with no effect on the ROM's timing. Before, it read
+  0.
 
 ## Open hardware checks
 

@@ -32,6 +32,63 @@ const nv_register_block_t nv_pextdev_registers = { 0x101000, 0x101fff, nv4_pextd
 
 static const nv_register_block_t *nv4_mmio_block(const nv_t *d, uint32_t addr);
 
+/* Registers NVIDIA's drivers write and read back whose effect the model leaves out, under the fields the sources
+   give: the chip references' register tables (RW), envytools rnndb pbus.xml (ROM_TIMINGS) and nouveau nvreg.h
+   (TESTPOINT_DATA). TEST_CONTROL, FP_TG_CONTROL and FP_DEBUG_0 have handlers of their own; PFB's words are its
+   own register file (vid_nv_pfb.c). */
+const nv_kept_t nv4_kept[] = {
+    { 0x001200, 0x001200, 0x0000003f }, // PBUS ROM_TIMINGS, bits 3:0 and 5:4
+    { 0x680610, 0x680610, 0xbfffffff }, // PRAMDAC TESTPOINT_DATA: 31 not blank, 29:0 test levels
+    { 0x680700, 0x68073c, UINT32_MAX }, // PRAMDAC TV_SETUP to TV_HSYNC_DELAY2 (29.57 initDac sets 680714h 31:30)
+    { 0 }
+};
+
+const nv_kept_t nv10_kept[] = {
+    { 0x001200, 0x001200, 0x000000ff }, // PBUS ROM_TIMINGS, bits 5:0 and 7:6
+    { 0x008088, 0x00808c, UINT32_MAX }, // PVIDEO overlay FIFO words (29.57 nvHalDacUpdateArbSettings_NV10)
+    { 0x600830, 0x600834, UINT32_MAX }, // PCRTC vertical display - 3 and - 1
+    { 0x680510, 0x680510, UINT32_MAX }, // PRAMDAC PLL_SETUP_CONTROL
+    { 0x680610, 0x680610, 0xbfffffff }, // PRAMDAC TESTPOINT_DATA
+    { 0x680700, 0x68073c, UINT32_MAX }, // PRAMDAC TV block
+    { 0x68083c, 0x680844, UINT32_MAX }, // FP_DITHER, FP_CHKSUM, FP_TST_CTRL (Haiku nv_macros.h)
+    { 0x68084c, 0x68084c, UINT32_MAX }, // FP_MARGIN_COLOR
+    { 0x680884, 0x68088c, UINT32_MAX }, // FP_DEBUG_1 to FP_DEBUG_3
+    { 0 }
+};
+
+/* The kept word at `addr` and its mask; NULL when the chip keeps none there. */
+static const uint32_t *
+nv_kept_word(const nv_t *d, uint32_t addr, uint32_t *mask)
+{
+    unsigned index = 0;
+    for (const nv_kept_t *run = d->chip->kept; run && run->last; run++) {
+        if (addr >= run->first && addr <= run->last && !(addr & 3)) {
+            index += (addr - run->first) >> 2;
+            *mask = run->mask;
+            return index < NV_KEPT_WORDS ? &d->kept[index] : NULL;
+        }
+        index += ((run->last - run->first) >> 2) + 1;
+    }
+    return NULL;
+}
+
+uint32_t
+nv_kept_read(const nv_t *d, uint32_t addr)
+{
+    uint32_t        mask;
+    const uint32_t *word = nv_kept_word(d, addr, &mask);
+    return word ? *word : 0;
+}
+
+void
+nv_kept_write(nv_t *d, uint32_t addr, uint32_t value)
+{
+    uint32_t        mask;
+    const uint32_t *word = nv_kept_word(d, addr, &mask);
+    if (word)
+        d->kept[word - d->kept] = value & mask;
+}
+
 /* Maps each 4 KB page of BAR0 to the engine the chip has there. */
 void
 nv_mmio_init(nv_t *d)

@@ -136,6 +136,7 @@ const nv_chip_t nv4_chip = {
     .prom_window         = 0x8000,
     .bar1_ramin          = 0,
     .bar0_lanes          = 0,
+    .kept                = nv4_kept,
     .bar0_clear_on_write = NULL,
     .vga_aliases         = nv4_vga_aliases,
 

@@ -1258,6 +1258,12 @@ The emulator makes these choices where no NV15 measurement exists:
   the svga core's tables do, within one level of the widened component.
 - The flat-panel registers keep their documented fields (FP_TG_CONTROL
   mask `31100333h`, FP_DEBUG_0 mask `11101191h`); scanout is analog.
+- Registers whose effect is left out keep what is written: FP_DITHER,
+  FP_CHKSUM, FP_TST_CTRL, FP_MARGIN_COLOR and FP_DEBUG_1-3, the TV block
+  `680700h`–`68073Ch` (29.57's `initDac` sets `680714h` bits 31:30, no
+  source names it), PLL_SETUP_CONTROL, TESTPOINT_DATA (mask `BFFFFFFFh`),
+  PCRTC `830h`/`834h` and PVIDEO `8088h`/`808Ch`, which NVIDIA's drivers
+  update by read-modify-write in every mode set. Before, they read 0.
 - Cursor: drawn for images in VRAM (CURSOR_CONFIG bit 8), 32 or 64 pixels
   wide (bit 16) and high (bit 26), as 16-bit ARGB1555 or, on NV15, 32-bit
   premultiplied ARGB8888 (bit 12) on both chips (71.89 draws NV10's colour

@@ -50,7 +50,7 @@ nv_pbus_read(nv_t *d, uint32_t addr, int completes)
         return d->pbus_intr;
     if (d->chip->pbus_intr && addr == NV3_PBUS_INTR_ENABLE)
         return d->pbus_intr_enable;
-    return 0;
+    return nv_kept_read(d, addr);
 }
 
 void
@@ -69,7 +69,8 @@ nv_pbus_write(nv_t *d, uint32_t addr, uint32_t value)
         else
             d->pbus_intr_enable = value & d->chip->pbus_intr;
         nv_pmc_update_irq(d);
-    }
+    } else
+        nv_kept_write(d, addr, value);
 }
 
 /* The capability list: PM at 60h, then AGP at 44h, each when the chip has it. */
