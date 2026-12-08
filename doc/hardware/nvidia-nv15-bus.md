@@ -1396,8 +1396,9 @@ these choices where no NV15 measurement exists:
   the VGA memory and ports, but leaves BAR0: 29.57's `mcPowerEnterL1/L2/L3`
   end with D3 at `1864h`, and `mcPowerResume` runs through BAR0 and writes
   D0 there last (45.23 alike). With BAR0 off too, XP 29.57 on the TNT never
-  came back from standby. On the GeForce boards XP's PCI driver writes D3 and
-  D0 through `64h` itself.
+  came back from standby. NVIDIA's Linux 71.86 writes D3 through `64h` and
+  wakes the TNT and TNT2 the same way, through `1864h`. On the GeForce boards
+  XP's PCI driver writes D3 and D0 through `64h` itself.
 - AGP_COMMAND keeps bits 2:0, 4, 8 and 31:24. DMA to system memory needs
   only COMMAND bit 2; AGP_COMMAND's enable and rate set only how long it takes. AGP_STATUS is fixed at
   `1F000017h` and ignores strap bits 9–11 (known divergence: NVIDIA's

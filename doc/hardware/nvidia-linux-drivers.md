@@ -438,6 +438,19 @@ Versions:
 - **Emulator:** interlaces on `CR39` since `fix(nvidia): interlace on CR39`; before, every field scanned the frame.
 - **Report:** none needed.
 
+### Standby: D3 through configuration space, D0 through BAR0
+
+- **Linux:** on the TNT and TNT2, `echo standby > /sys/power/state` writes D3 to `PMCSR` through configuration
+  space (`64h`); on resume the resource manager reads `1864h` (3) and writes 0 there through BAR0. Nothing writes D0
+  through configuration space.
+- **Windows:** XP 29.57 on the TNT writes both D3 and D0 at `1864h` through BAR0 (`mcPowerEnterL1/L2/L3`,
+  `mcPowerResume`). On the GeForce boards XP's PCI driver writes D3 and D0 through `64h`, and 71.89 adds `1864h` = 0.
+- **Hardware (inferred):** BAR0 keeps decoding in D3; both drivers depend on it to wake the chip.
+- **Evidence:** nvdisp's gsys-lx and gsys-pwr recordings (`NV_TRACE_RECORD`). With BAR0 off in D3, 71.86 spun in
+  the kernel for 300 s with no access reaching the card, and XP 29.57 never returned from `SetSuspendState`.
+- **Emulator:** BAR0 decodes in D3 since `fix(nvidia): keep BAR0 decoding in PCI power state D3`.
+- **Report:** none needed.
+
 ### Software-interrupt test at start-up
 
 - **Linux:** the RM sets `PMC_INTR_EN_0` = 2 and writes `80000000h` to `PMC_INTR_0`, then expects INTA. Without it:
