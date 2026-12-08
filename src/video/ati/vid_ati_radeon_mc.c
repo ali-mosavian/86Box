@@ -223,7 +223,9 @@ bus_master_on(const radeon_t *dev)
         && !(ati_regs_stored(&dev->regs, RADEON_BUS_CNTL) & RADEON_BUS_MASTER_DIS);
 }
 
-/* The bytes of the window at loc from addr on; 0: addr is outside it. */
+/* The bytes of the window at loc from addr on, at most 4 GB - 1 (a
+   window over all of the space, as the video BIOS leaves MC_FB_LOCATION
+   at FFFF0000h, has 4 GB from address 0); 0: addr is outside it. */
 static uint32_t
 window_left(uint32_t loc, uint32_t addr)
 {
@@ -232,7 +234,7 @@ window_left(uint32_t loc, uint32_t addr)
 
     if ((start > top) || (addr < start) || (addr > top))
         return 0;
-    return top - addr + 1;
+    return MAX(top - addr + 1, top - addr);
 }
 
 double

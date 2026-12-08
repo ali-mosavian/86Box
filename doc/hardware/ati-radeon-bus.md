@@ -456,7 +456,7 @@ count running on, as the RRG gives it (`clock_tests`).
 | --- | --- | --- | --- | --- |
 | 0140h | MEM_CNTL | RW | 0 | MEM_NUM_CHANNELS [0] (R100: both channels, a 128-bit bus); MEM_USE_B_CH_ONLY [1] (R100); DISABLE_AP [2] (auto-precharge off, for detection); RV100_HALF_MODE [3] (RV100: a 32-bit channel); MEM_BANK_MAPPING_A [7:4]; MEM_ADDR_MAPPING_A [15:8]; MEM_ADDR_MAPPING_B [31:24] (R100) |
 | 0144h | EXT_MEM_CNTL | RW | 0 | (also MEM_TIMING_CNTL) TRP [1:0], TRCD [3:2], TRAS [6:4], TRRD [9:8], TR2W [11:10], TWR [13:12], TW2R [15:14], TR2R [17:16], each its value + 1 clocks; TWR_MODE [18]; REFRESH_DIS [20]; REFRESH_RATE [31:24]: a refresh every (rate + 1) × 64 MCLK |
-| 0148h | MC_FB_LOCATION | RW | 003F0000h | MC_FB_START [15:0], MC_FB_TOP [31:16], in 64 KB units; START [5:0] read 0 and TOP [5:0] read 1, so windows are 4 MB aligned |
+| 0148h | MC_FB_LOCATION | RW | 003F0000h | MC_FB_START [15:0], MC_FB_TOP [31:16], in 64 KB units; START [5:0] read 0 and TOP [5:0] read 1, so windows are 4 MB aligned; the video BIOS leaves FFFF0000h, one window over the whole space, address 0 included |
 | 014Ch | MC_AGP_LOCATION | RW | 003F0000h | MC_AGP_START [15:0], MC_AGP_TOP [31:16], the same layout. Also MEM_INTF_CNTL (DDX) |
 | 0150h | MC_STATUS | R | 7 (idle) | MEM_PWRUP_COMPL_A [0], MEM_PWRUP_COMPL_B [1] (DDX), MC_IDLE [2] (no frame buffer request pending or in process; system memory requests not counted); IMP_N/IMP_P_VALUE_R_BACK [10:3], TEST_OUT_R_BACK [11] (DDX). The model clears MC_IDLE while engine work takes its [time](#bandwidth-model) (`mc_idle_tests`) |
 | 0154h | MEM_INIT_LATENCY_TIMER | RW | ? | per-client 4-bit time-outs in 16 MCLK steps; SAME_PAGE_PRIO [30:28] |

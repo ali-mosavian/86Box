@@ -2302,6 +2302,19 @@ address_space_tests(void)
     radeon_mc_read(dev, 0xe2000040, b, 1);
     CHECK(b[0] == 0x5a);
 
+    /* A window over all 4 GB, as the video BIOS leaves it (FFFF0000h):
+       its first byte, MC address 0, is video memory too. */
+    {
+        uint32_t off = 1;
+
+        wr(RADEON_MC_FB_LOCATION, 0xffff0000);
+        dev->svga.vram[0] = 0xa5;
+        CHECK(radeon_mc_vram(dev, 0, &off) && off == 0);
+        radeon_mc_read(dev, 0, b, 1);
+        CHECK(b[0] == 0xa5);
+        wr(RADEON_MC_FB_LOCATION, FB_LOC);
+    }
+
     /* The GART: two pages, the second elsewhere. */
     put32(PT, 0x20000);
     put32(PT + 4, 0x30000);
