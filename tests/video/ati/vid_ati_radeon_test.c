@@ -3375,6 +3375,40 @@ plain_texture(unsigned u, uint32_t offset, uint32_t argb)
     wr(R3D_PP_TXOFFSET(u), FB + offset);
 }
 
+/* TXFILTER's BORDER_MODE [31] under the GL clamps: Mesa writes
+   GL_CLAMP_TO_BORDER as CLAMP 6 with it and GL_MIRROR_CLAMP_TO_BORDER
+   as 7 with it, GL_CLAMP and GL_MIRROR_CLAMP as 6 and 7 without [Mesa
+   radeon_tex.c, radeonSetTexWrap]. A green texture, a red border, S and
+   T from 0.5 to 1.5, nearest: past S or T 1 the border, or without
+   BORDER_MODE the last texel. */
+static void
+threed_border_mode_tests(void)
+{
+    static const struct {
+        uint32_t filter;
+        uint16_t past;
+    } cases[] = {
+        { (6u << 23) | (6u << 27) | 0x80000000u, 0xf800 },
+        { (7u << 23) | (7u << 27) | 0x80000000u, 0xf800 },
+        { (6u << 23) | (6u << 27),               0x07e0 },
+    };
+    const float off[1] = { 0.5f };
+
+    threed_open();
+    plain_texture(0, R3D_TEX, 0xff00ff00);
+    wr(R3D_PP_BORDER_COLOR(0), 0xffff0000);
+    wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0));
+    wr(R3D_PP_TXCBLEND(0), 0x0081000a);
+    wr(R3D_PP_TXABLEND(0), 0x00811005);
+    wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
+    for (unsigned k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
+        wr(R3D_PP_TXFILTER(0), cases[k].filter);
+        d3d_textured_quad(32.0f, 1, off, 1.0f);
+        CHECK((px(4, 4) == 0x07e0) && (px(24, 4) == cases[k].past) && (px(4, 24) == cases[k].past));
+    }
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* With render threads the bytes a held draw only samples are read
    without landing it: its texture, read through the aperture or by the
    engines as vertices, indices or the ring are, and bytes between its
@@ -5089,6 +5123,7 @@ main(void)
     threed_texture_tests();
     threed_color_key_tests();
     threed_i8_alpha_tests();
+    threed_border_mode_tests();
     threed_route_tests();
     threed_combine_tests();
     threed_bus_texture_tests();

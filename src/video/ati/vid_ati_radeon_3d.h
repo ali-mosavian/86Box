@@ -190,6 +190,9 @@
 #define PP_BUMPED_SHIFT    27         /* [28:27] BUMPED_MAP: the unit they move */
 #define R3D_BUMP_UNIT      2          /* the unit a bump map takes */
 
+/* PP_TXFILTER */
+#define TXFILTER_BORDER_MODE 0x80000000 /* D3D's border: GL's clamps clamp to the border */
+
 /* PP_TXFORMAT */
 #define TXFORMAT_CUBIC       0x40000000 /* CUBIC_MAP_ENABLE: a cube map */
 #define TXFORMAT_CHROMA_KEY  0x20000000 /* the unit's texels are keyed */

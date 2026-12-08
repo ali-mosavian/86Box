@@ -533,7 +533,7 @@ Unit n's six registers are at 1C54h + 18h·n (TXFILTER, TXFORMAT, TXOFFSET, TXCB
 | [25:23] | CLAMP_S | [Wrap codes](#filters-lod-and-wraps) |
 | 26 | WRAPEN_T | No driver sets it |
 | [29:27] | CLAMP_T | As CLAMP_S |
-| 31 | BORDER_MODE | 0 OpenGL, 1 Direct3D (Mesa sets it for GL_CLAMP_TO_BORDER) |
+| 31 | BORDER_MODE | 0 OpenGL, 1 Direct3D (Mesa sets it for GL_CLAMP_TO_BORDER and GL_MIRROR_CLAMP_TO_BORDER, radeonSetTexWrap) |
 
 xf86-video-ati's Xv writes 11100003h: linear, clamp to the last texel, YUV_TO_RGB.
 
@@ -1179,8 +1179,8 @@ LOD bias: the byte is signed, −1.0 ≤ bias < 4.0; Mesa maps [−1, 0] onto [�
 | 3 | MIRROR_CLAMP_LAST | GL_MIRROR_CLAMP_TO_EDGE | clamp |
 | 4 | CLAMP_BORDER | (unused) | border colour |
 | 5 | MIRROR_CLAMP_BORDER | (unused) | border colour |
-| 6 | CLAMP_GL | GL_CLAMP; with BORDER_MODE 1 GL_CLAMP_TO_BORDER | clamp |
-| 7 | MIRROR_CLAMP_GL | GL_MIRROR_CLAMP(_TO_BORDER) | clamp |
+| 6 | CLAMP_GL | GL_CLAMP; with BORDER_MODE 1 GL_CLAMP_TO_BORDER | clamp; with BORDER_MODE 1 border colour |
+| 7 | MIRROR_CLAMP_GL | GL_MIRROR_CLAMP; with BORDER_MODE 1 GL_MIRROR_CLAMP_TO_BORDER | clamp; with BORDER_MODE 1 border colour |
 
 ### Blend stage arithmetic
 
@@ -1366,6 +1366,7 @@ The 3D functions:
 | `threed_pixel_tests` | D3D and GL blend codes, alpha test, auxiliary scissors, RE_TOP_LEFT under SCISSOR_ENABLE, fog, TFACTOR stage |
 | `threed_fog_source_tests` | FOG_USE 0 under vertex fog fogs by the specular alpha (0, 80h, FFh); not under FOG_TABLE |
 | `threed_texture_tests` | Micro-tiled RGB565 texture |
+| `threed_border_mode_tests` | CLAMP 6 and 7 with BORDER_MODE read the border colour past S or T 1; 6 without it the last texel |
 | `threed_route_tests` | ST_ROUTE and a texture behind the GART |
 | `threed_combine_tests` | Two modulating stages, T0 + T1, BLEND, ADDSIGNED, SUBTRACT, SUBTRACT reading unit 2, DOT3 at ×4, its sum in alpha but with DOT_ALPHA_DONT_REPLICATE |
 | `threed_bus_texture_tests` | Textures outside VRAM re-read at each draw |

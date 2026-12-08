@@ -129,6 +129,10 @@
  *              unused for vertex fog") and radeon_swtcl.c (the fog
  *              factor in PKSPEC's alpha).
  *
+ *          [8] Mesa, src/mesa/drivers/dri/radeon/radeon_tex.c
+ *              (radeonSetTexWrap: the GL wraps' CLAMP codes and
+ *              BORDER_MODE_D3D).
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -423,15 +427,18 @@ texel_format(unsigned f, gfx3d_format_t *out)
 }
 
 static gfx3d_wrap_t
-wrap(unsigned clamp)
+wrap(unsigned clamp, int border_mode)
 {
     /* wrap, mirror, clamp to the last texel, mirror once, clamp to the
        border, mirror once to it, GL's clamp, mirror once to it: the
-       mirror-once modes and GL's clamp as their nearest kin (modelled) */
+       mirror-once modes and GL's clamp as their nearest kin (modelled).
+       Under BORDER_MODE GL's clamps clamp to the border, as Mesa writes
+       GL_CLAMP_TO_BORDER and GL_MIRROR_CLAMP_TO_BORDER [8]. */
     static const gfx3d_wrap_t modes[8] = { GFX3D_WRAP_REPEAT, GFX3D_WRAP_MIRROR, GFX3D_WRAP_CLAMP, GFX3D_WRAP_CLAMP,
                                            GFX3D_WRAP_BORDER, GFX3D_WRAP_BORDER, GFX3D_WRAP_CLAMP, GFX3D_WRAP_CLAMP };
 
-    return modes[clamp & 7];
+    clamp &= 7;
+    return (border_mode && (clamp >= 6)) ? GFX3D_WRAP_BORDER : modes[clamp];
 }
 
 /* TXFILTER's LOD_BIAS: a signed byte, -1 at -128 and 4 at 127 [1]. */
@@ -766,8 +773,8 @@ texture(radeon_t *dev, unsigned u, unsigned slot, gfx3d_texture_t *t)
     if (t->mip_filter == GFX3D_MIP_NONE)
         t->levels = 1;
     t->lod_bias     = lod_bias(filter);
-    t->wrap_s       = wrap(filter >> 23);
-    t->wrap_t       = wrap(filter >> 27);
+    t->wrap_s       = wrap(filter >> 23, !!(filter & TXFILTER_BORDER_MODE));
+    t->wrap_t       = wrap(filter >> 27, !!(filter & TXFILTER_BORDER_MODE));
     t->border_color = reg(dev, R3D_PP_BORDER_COLOR(u));
     keying(dev, format, t);
     if (planar(dev))
