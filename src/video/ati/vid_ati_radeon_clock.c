@@ -49,8 +49,9 @@
  *              RRG-216M6-00-01OEM Rev 0.01, August 2000: CLOCK_CNTL_INDEX,
  *              PPLL_CNTL, PPLL_REF_DIV, PPLL_DIV_0 to PPLL_DIV_3,
  *              VCLK_ECP_CNTL, SCLK_CNTL (p. 2-36), HTOTAL_CNTL (p. 2-45),
- *              M_SPLL_REF_FB_DIV and
- *              PLL_TEST_CNTL (p. 2-46), MCLK_CNTL (p. 2-54), TEST_DEBUG_MUX
+ *              SPLL_CNTL (p. 2-35), M_SPLL_REF_FB_DIV and
+ *              PLL_TEST_CNTL (p. 2-46), MPLL_CNTL (p. 2-52), MCLK_CNTL
+ *              (p. 2-54), TEST_DEBUG_MUX
  *              (p. 2-392).
  *
  *          [2] ATI Technologies, "Rage 128 Register Reference Guide":
@@ -75,6 +76,11 @@
  *              Graphics Hardware 2000 hot3D session: measured at 166 MHz
  *              core and 166 MHz DDR memory; the Radeon 7200's BIOS
  *              113-70702-100, PLL table: 183 MHz SCLK and MCLK.
+ *
+ *          [8] Linux drivers/gpu/drm/radeon/radeon_clocks.c (MIT
+ *              licence), radeon_legacy_set_engine_clock: SCLK_SRC_SEL
+ *              0, then SPLL_SLEEP and SPLL_RESET, the dividers, and the
+ *              wake.
  *
  * Authors: Ali Mosavian
  *
@@ -167,22 +173,30 @@ radeon_clock_vsync(radeon_t *dev)
    calls "not PCICLK", an external or test clock) are read as the PLL
    undivided, as Linux reads them [6]. The Radeon 7000 PCI's BIOS
    writes 0142420Ch and code 2 to both: 148.5 MHz from the 27 MHz
-   reference (T1 trace). */
+   reference (T1 trace).
+
+   A PLL gives no clock while SPLL_CNTL's or MPLL_CNTL's SLEEP or RESET
+   is set, as both are at reset [1]: the codes that take it, 1 to 4 and
+   the other domain's 7, read 0 until PLL_INIT wakes it (ROM), and
+   Linux moves SCLK_SRC_SEL to 0 before it puts the SPLL to sleep [8].
+   The PLL runs as soon as both are clear, with no lock time. */
 #define PLL_REF_DIV       0xff
 #define MPLL_FB_DIV_SHIFT 8
 #define SPLL_FB_DIV_SHIFT 16
+#define PLL_CNTL_OFF      0x3 /* SLEEP and RESET, [1:0] in either order */
 #define CLK_SRC_SEL       0x7
 #define CLK_SRC_PCICLK    0
 #define CLK_SRC_OTHER     7
 
 typedef struct clock_domain_t {
     unsigned fb_shift; /* its PLL's feedback divider in M_SPLL_REF_FB_DIV */
+    unsigned pll_cntl; /* its PLL's control register */
     unsigned cntl;     /* the PLL register with its source select */
     int      pciclk;   /* source code 0 is PCICLK */
 } clock_domain_t;
 
-static const clock_domain_t engine_domain = { SPLL_FB_DIV_SHIFT, RADEON_PLL_SCLK_CNTL, 0 };
-static const clock_domain_t memory_domain = { MPLL_FB_DIV_SHIFT, RADEON_PLL_MCLK_CNTL, 1 };
+static const clock_domain_t engine_domain = { SPLL_FB_DIV_SHIFT, RADEON_PLL_SPLL_CNTL, RADEON_PLL_SCLK_CNTL, 0 };
+static const clock_domain_t memory_domain = { MPLL_FB_DIV_SHIFT, RADEON_PLL_MPLL_CNTL, RADEON_PLL_MCLK_CNTL, 1 };
 
 /* The clock on the PCICLK pin: the AGP clock on an AGP board. */
 static double
@@ -208,6 +222,20 @@ source(const radeon_t *dev, const clock_domain_t *d)
     return ati_regs_stored(&dev->pll, d->cntl << 2) & CLK_SRC_SEL;
 }
 
+/* Whether a source code divides the domain's own PLL. */
+static int
+divides(unsigned sel)
+{
+    return (sel >= 1) && (sel <= 4);
+}
+
+/* Whether a domain's PLL is awake and out of reset. */
+static int
+pll_running(const radeon_t *dev, const clock_domain_t *d)
+{
+    return !(ati_regs_stored(&dev->pll, d->pll_cntl << 2) & PLL_CNTL_OFF);
+}
+
 /* A domain's PLL divided by its own source code; undivided for a code
    that does not divide it. */
 static double
@@ -216,7 +244,7 @@ divided_hz(const radeon_t *dev, const clock_domain_t *d)
     const unsigned sel = source(dev, d);
     const double   hz  = pll_hz(dev, d->fb_shift);
 
-    return ((sel >= 1) && (sel <= 4)) ? hz / (double) (1u << (sel - 1)) : hz;
+    return divides(sel) ? hz / (double) (1u << (sel - 1)) : hz;
 }
 
 static double
@@ -225,9 +253,11 @@ domain_hz(const radeon_t *dev, const clock_domain_t *own, const clock_domain_t *
     const unsigned sel = source(dev, own);
 
     if (sel == CLK_SRC_OTHER)
-        return divided_hz(dev, other);
+        return pll_running(dev, other) ? divided_hz(dev, other) : 0.0;
     if ((sel == CLK_SRC_PCICLK) && own->pciclk)
         return bus_clock_hz(dev);
+    if (divides(sel) && !pll_running(dev, own))
+        return 0.0;
     return divided_hz(dev, own);
 }
 

@@ -28,7 +28,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `register_tests`, `address_space_tests`, `master_abort_tests` | Register file, MM_INDEX, the aperture's repeats, the MC address space, master aborts |
 | `bus_master_gate_tests` | Bus mastering gated by COMMAND BUS_MASTER_EN and BUS_CNTL BUS_MASTER_DIS: no bus access, GART table reads included; the CP held and resumed |
 | `mc_channel_tests`, `memory_tests`, `mc_idle_tests` | MEM_CNTL channels, MC_STATUS and MC_IDLE, CONFIG_MEMSIZE as POST leaves it |
-| `clock_tests`, `ppll_tests`, `ppll_select_tests`, `htotal_slip_tests`, `cutoff_tests`, `clk_pwrmgt_tests`, `pll_reset_tests`, `pll_storage_tests`, `pll_pwrmgt_tests`, `bus_clock_tests` | PLL window, test counter, pixel PLL and its set, line slip, the panel cut-off, clock power management, PLL resets and masks |
+| `clock_tests`, `ppll_tests`, `ppll_select_tests`, `htotal_slip_tests`, `cutoff_tests`, `clk_pwrmgt_tests`, `pll_reset_tests`, `pll_storage_tests`, `pll_pwrmgt_tests`, `bus_clock_tests`, `pll_power_tests` | PLL window, test counter, pixel PLL and its set, line slip, the panel cut-off, clock power management, PLL resets and masks, PLL sleep and reset |
 | `ddc_tests`, `i2c_tests` | Open-drain DDC pads and EDID, the hardware I2C master |
 | `surface_tests` | SURFACE_CNTL and SURFACE0-7: tiled CPU access |
 | `surface_swap_tests` | The surface and NONSURF byte swaps of both apertures |

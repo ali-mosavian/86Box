@@ -980,6 +980,41 @@ bus_clock_tests(void)
     ati_radeon7200_agp_device.close(dev);
 }
 
+/* A PLL gives no clock while its SLEEP or RESET bit is set: SPLL_CNTL
+   [0] and [1], MPLL_CNTL [1] and [0], both set at reset (M6 RRG
+   pp. 2-35, 2-52). The source codes that take a PLL, 1-4 and 7 (the
+   other PLL), read 0 until PLL_INIT wakes it, SLEEP then RESET (ROM);
+   MCLK code 0, PCICLK, runs on. */
+static void
+pll_power_tests(void)
+{
+    open_decoded(NULL);
+    pll_wr(RADEON_PLL_M_SPLL_REF_FB_DIV, 0x0142420c);
+    pll_wr(RADEON_PLL_SCLK_CNTL, 2);
+    pll_wr(RADEON_PLL_MCLK_CNTL, 0x0a350012);
+    CHECK(radeon_engine_clock_hz(dev) == 0.0 && radeon_memory_clock_hz(dev) == 0.0);
+    pll_wr(RADEON_PLL_MPLL_CNTL, 0x0400fc31); /* awake, in reset */
+    CHECK(radeon_memory_clock_hz(dev) == 0.0);
+    pll_wr(RADEON_PLL_MPLL_CNTL, 0x0400fc30);
+    CHECK(fabs(radeon_memory_clock_hz(dev) - 148.5e6) < 1.0 && radeon_engine_clock_hz(dev) == 0.0);
+    pll_wr(RADEON_PLL_SPLL_CNTL, 0x0400bc32); /* awake, in reset */
+    CHECK(radeon_engine_clock_hz(dev) == 0.0);
+    pll_wr(RADEON_PLL_SPLL_CNTL, 0x0400bc31); /* asleep, out of reset */
+    CHECK(radeon_engine_clock_hz(dev) == 0.0);
+    pll_wr(RADEON_PLL_SPLL_CNTL, 0x0400bc30);
+    CHECK(fabs(radeon_engine_clock_hz(dev) - 148.5e6) < 1.0);
+
+    /* SCLK code 7 follows the MPLL alone. */
+    pll_wr(RADEON_PLL_SCLK_CNTL, 7);
+    pll_wr(RADEON_PLL_SPLL_CNTL, 0x0400bc33);
+    CHECK(fabs(radeon_engine_clock_hz(dev) - 148.5e6) < 1.0);
+    pll_wr(RADEON_PLL_MPLL_CNTL, 0x0400fc32);
+    CHECK(radeon_engine_clock_hz(dev) == 0.0);
+    pll_wr(RADEON_PLL_MCLK_CNTL, 0x0a350010);
+    CHECK(radeon_memory_clock_hz(dev) == cpu_pci_speed);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The pixel clock PLL as Catalyst 6.2's Windows 98 mode set programs it
    for 640x480 (trace): the pixel clock on the CPU clock, the atomic update
    enabled, PPLL_REF_DIV 5 and PPLL_DIV_3 38038h then 78038h, the update
@@ -7489,12 +7524,14 @@ threed_level_tests(void)
 }
 
 /* The clocks and memory bus the Radeon 7000 PCI's BIOS sets up (T1
-   trace): SCLK and MCLK at 148.5 MHz from the 27 MHz reference, a
-   64-bit DDR bus, 16 bytes a memory clock. */
+   trace): SCLK and MCLK at 148.5 MHz from the 27 MHz reference, both
+   PLLs woken, a 64-bit DDR bus, 16 bytes a memory clock. */
 static void
 bios_clocks(void)
 {
     pll_wr(RADEON_PLL_M_SPLL_REF_FB_DIV, 0x0142420c);
+    pll_wr(RADEON_PLL_MPLL_CNTL, 0x0400fc30);
+    pll_wr(RADEON_PLL_SPLL_CNTL, 0x0400bc30);
     pll_wr(RADEON_PLL_SCLK_CNTL, 2);
     pll_wr(RADEON_PLL_MCLK_CNTL, 0x0a350012);
     wr(RADEON_MEM_CNTL, 0x2d00);
@@ -7818,6 +7855,7 @@ engine_time_tests(void)
        7) and memory at MPLL/2: 182.25 MHz each, its PLL table's 183/183
        (trace, ROM 113-70702-100). */
     pll_wr(RADEON_PLL_M_SPLL_REF_FB_DIV, 0x0151510c);
+    pll_wr(RADEON_PLL_MPLL_CNTL, 0x0400fc30);
     pll_wr(RADEON_PLL_MCLK_CNTL, 0xaa3f1212);
     pll_wr(RADEON_PLL_SCLK_CNTL, 0x1fff0007);
     CHECK(fabs(radeon_memory_clock_hz(dev) - 182.25e6) < 1.0);
@@ -7956,6 +7994,7 @@ main(void)
     pll_storage_tests();
     pll_pwrmgt_tests();
     bus_clock_tests();
+    pll_power_tests();
     memory_tests();
     surface_tests();
     surface_swap_tests();

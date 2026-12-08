@@ -352,9 +352,9 @@ The model keeps the PLL file as 64 dwords; undeclared indices keep what is writt
 | 09h | HTOTAL_CNTL | ? | [Display](ati-radeon-display.md) |
 | 0Ah | M_SPLL_REF_FB_DIV | 0 | REF_DIV [7:0], MPLL_FB_DIV [15:8], SPLL_FB_DIV [23:16], MPLL_REF_SRC_SEL [24]. The DDX calls it X_MPLL_REF_FB_DIV |
 | 0Bh | AGP_PLL_CNTL | 58000200h (RRG) | the AGP PLL: SLEEP [0], RESET [1], XSEL [3:2], TST_EN [4], TCPOFF [5], TVCOMAX [6], REF_SKEW [9:7], FB_SKEW [12:10], X0-X4 clock skews [24:13], PUMP_GAIN [27:25], VCO_GAIN [30:28]. With a ROM the gains load from ROM 70h (pinout Table 2-27): 78000200h on both boards |
-| 0Ch | SPLL_CNTL | 04006403h (RRG) | SLEEP [0], RESET [1], TST_EN [2], REFCLK_SEL [4], FBCLK_SEL [5], TCPOFF [6], TVCOMAX [7], PCP [10:8], PVG [13:11], PDC [15:14], X1_CLK_SKEW [18:16], X2_CLK_SKEW [22:20], SPLL_MODE [27:24], MYCLK_SOURCED_FROM_SPLL_SEL [29:28], ENABLE_MYCLK_FROM_SPLL [30] |
+| 0Ch | SPLL_CNTL | 04006403h (RRG) | SLEEP [0], RESET [1] (either set: no SPLL clock), TST_EN [2], REFCLK_SEL [4], FBCLK_SEL [5], TCPOFF [6], TVCOMAX [7], PCP [10:8], PVG [13:11], PDC [15:14], X1_CLK_SKEW [18:16], X2_CLK_SKEW [22:20], SPLL_MODE [27:24], MYCLK_SOURCED_FROM_SPLL_SEL [29:28], ENABLE_MYCLK_FROM_SPLL [30] |
 | 0Dh | SCLK_CNTL | FFFFFFF8h (RRG) | SCLK_SRC_SEL [2:0] (below); per-block MAX_DYN_STOP_LAT [14:3] (CP, HDP, TV, E2, SE, IDCT, VIP, RE, PB, TAM, TDM, RB); FORCE_DISP2 [15], FORCE_CP [16], HDP [17], DISP1 [18], TOP [19], E2 [20], SE [21], IDCT [22], VIP [23], RE [24], PB [25], TAM [26], TDM [27], RB [28], TV_SCLK [29], SUBPIC [30], OV0 [31]: each keeps its block's clock running. The 7000's DYN_CLK_1 table writes 00000002h after POST (trace) |
-| 0Eh | MPLL_CNTL | 04006403h (RRG) | RESET [0], SLEEP [1], then SPLL_CNTL's layout; MPLL_MODE [27:24] |
+| 0Eh | MPLL_CNTL | 04006403h (RRG) | RESET [0], SLEEP [1] (either set: no MPLL clock), then SPLL_CNTL's layout; MPLL_MODE [27:24] |
 | 0Fh, 10h | MDLL_CKO, MDLL_RDCKA | ? | memory clock DLLs |
 | 11h | (unnamed) | ? | written like MDLL_RDCKA by the R100 BIOS (channel B); in neither the RRG nor the DDX |
 | 12h | MCLK_CNTL | 00350000h (RRG) | MCLKA_SRC_SEL [2:0], YCLKA_SRC_SEL [6:4] (below); FORCE_MCLKA [16], FORCE_MCLKB [17], FORCE_YCLKA [18], FORCE_YCLKB [19], FORCE_MC [20], FORCE_AIC [21]; MRDCKA0/1_SOUTSEL [27:24]. [17] and [19] are R100 (DDX) |
@@ -417,6 +417,10 @@ Sources: M6 RRG pp. 2-36, 2-46, 2-54; M6 pinout Tables 2-2, 2-4 (PCICLK is the b
 The model reads MCLK code 0 as PCICLK: 33.33 MHz on the 7000, the 66.67 MHz AGP clock on the 7200
 (`bus_clock_tests`). The RRG calls SCLK code 0 "not PCICLK"; the model reads it and codes 5 and 6 as the PLL
 undivided, as Linux reads codes 0, 5, 6 and 7 in both domains.
+
+A PLL gives no clock while its SLEEP or RESET bit is set, as both are at reset (M6 RRG pp. 2-35, 2-52): codes 1-4,
+and the other domain's code 7, read 0 until PLL_INIT wakes it; MCLK code 0 runs on (`pll_power_tests`). Linux sets
+SCLK_SRC_SEL 0 before it puts the SPLL to sleep and wakes it again (radeon_legacy_set_engine_clock).
 
 | Board | M_SPLL_REF_FB_DIV | f_spll, f_mpll | SCLK_CNTL | MCLK_CNTL | SCLK, MCLK | BIOS PLL table |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -987,6 +991,7 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | `pll_storage_tests` | AGP_PLL_CNTL reset and ROM gains, MCLK_MISC and test macro masks |
 | `pll_pwrmgt_tests` | PLL_PWRMGT_CNTL reset and its read-only readbacks |
 | `bus_clock_tests` | MCLK code 0 on the PCI and the AGP bus clock; SCLK code 0 undivided |
+| `pll_power_tests` | SPLL and MPLL SLEEP and RESET stopping codes 1-4 and 7, the wake order, MCLK code 0 running on |
 | `memory_tests` | MC_STATUS 7, CONFIG_MEMSIZE high-word write and mask |
 | `mc_idle_tests` | MC_IDLE clear for a fill's time in the bandwidth model |
 | `master_abort_tests` | RECEIVED_MASTER_ABORT on an unclaimed bus-master read and write, W1C |
@@ -1011,6 +1016,7 @@ the renderer backend and does not affect this block.
   BIOS waits for the opposite.
 - CFG_ATI_REV_ID of a retail R100: no public dump.
 - The rate SCLK_SRC_SEL 7 (MPLL) gives on the 7200: the model's 182.25 MHz (MCLK) fits its PLL table's 183 MHz.
+- SCLK code 0's source: Linux clears CLK_PIN_CNTL's DONT_USE_XTALIN and moves SCLK to it while the SPLL sleeps.
 - MEM_ADDR_MAPPING smaller or larger than the devices: which addresses alias; why the table gives 25h 16 MB.
 - AGP_CNTL [7:0] (MAX_IDLE_CLK or aperture size) and the effect of PENDING_SLOTS (000E0000h).
 - AP_SIZE 01 and 10: does CONFIG_APER_SIZE read half of BAR0? AP_SIZE 11.
@@ -1054,7 +1060,8 @@ the renderer backend and does not affect this block.
 - DMA tables run whole when written; DTAQ_AVAIL reads the full depth; the dword and 65,536-descriptor rules above.
 - SCLK and MCLK source code 7 (the other PLL) reads as that PLL divided by its own domain's code, so the 7200's
   engines run at its memory clock; MCLK code 0 is the bus clock; SCLK code 0 and codes 5 and 6 read as the PLL
-  undivided, as Linux does.
+  undivided, as Linux does, and run on while it sleeps. A PLL runs as soon as SLEEP and RESET are clear, with no
+  lock time.
 - Engine time as in [Bandwidth](#bandwidth-model); no time while the clocks read 0.
 - The test counter counts XTALIN only (TEST_CLK0 1); other codes count nothing.
 - CONFIG_APER_SIZE is half of BAR0 under every AP_SIZE; the reserved 11 sizes BAR0 as 00. MM_DATA's MM_ADDR
