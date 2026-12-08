@@ -58,6 +58,10 @@
  *          texels moving the coordinates of the unit BUMPED_MAP names
  *          by PP_ROT_MATRIX (ATI's XP driver, traces).
  *
+ *          PP_CNTL's STIPPLE_ENABLE [0] keeps the pixels the stipple
+ *          RAM's pattern sets (vid_ati_radeon_3d.c), RE_MISC's offsets
+ *          and bit order folded into gfx3d's pattern [4].
+ *
  *          RB3D_BLENDCNTL takes its factors as GL's (32 to 42) or as
  *          Direct3D's D3DBLEND values (1 to 13): Catalyst's Direct3D
  *          driver writes 01020000h (ONE, ZERO), 06050000h (SRCALPHA,
@@ -77,6 +81,10 @@
  *          [3] xf86-video-ati, commit 9243791322 "r200: fixup scissors
  *              for DDX" (Dave Airlie, 2009): SCISSOR_ENABLE off "save[s]
  *              us emitting R200_RE_TOP_LEFT".
+ *
+ *          [4] atioglxx.dll of ATI's XP driver 6.13.3276, decompiled:
+ *              its state emit (RE_MISC at 1CC4h, the stipple rows) and
+ *              glBitmap through the stipple.
  *
  * Authors: Ali Mosavian
  *
@@ -829,6 +837,37 @@ bumping(radeon_t *dev, gfx3d_state_t *st)
     rot_row(reg(dev, R3D_PP_ROT_MATRIX_1), b->matrix[1]);
 }
 
+/* PP_CNTL's STIPPLE_ENABLE [0]: a pixel is kept where row
+   (y + Y_OFFSET) & 31 of the stipple RAM has column (x + X_OFFSET) & 31's
+   bit set, bit c for column c, or bit 31 - c in BIG_BIT_ORDER (RE_MISC).
+   ATI's OpenGL driver writes the offsets negated: a glBitmap's left and
+   top, and its polygon stipple's window's left and bottom with the rows
+   turned over [4]. Folded into gfx3d's pattern, bit 31 its first column. */
+static void
+stippling(const radeon_t *dev, gfx3d_state_t *st)
+{
+    const uint32_t misc = reg(dev, R3D_RE_MISC);
+    const unsigned dx   = misc & 0x1f;
+    const unsigned dy   = (misc >> 8) & 0x1f;
+    const int      big  = !!(misc & RE_MISC_BIG_BIT_ORDER);
+
+    if (!(reg(dev, R3D_PP_CNTL) & PP_STIPPLE))
+        return;
+    st->stipple = 1;
+    for (unsigned y = 0; y < 32; y++) {
+        const uint32_t row = dev->stipple[(y + dy) & 0x1f];
+        uint32_t       out = 0;
+
+        for (unsigned x = 0; x < 32; x++) {
+            const unsigned c = (x + dx) & 0x1f;
+
+            if ((row >> (big ? (31 - c) : c)) & 1)
+                out |= 0x80000000u >> x;
+        }
+        st->stipple_pattern[y] = out;
+    }
+}
+
 int
 radeon_gfx3d_begin(radeon_t *dev)
 {
@@ -845,6 +884,7 @@ radeon_gfx3d_begin(radeon_t *dev)
     texturing(dev, st, dev->r3d.slot);
     radeon_gfx3d_combine(dev, st, dev->r3d.slot);
     bumping(dev, st);
+    stippling(dev, st);
     st->dither            = (cntl & RB3D_DITHER) ? GFX3D_DITHER_TRUNCATED : GFX3D_DITHER_NONE;
     st->round             = !!(cntl & RB3D_ROUND);
     st->alpha_test        = !!(pp & PP_ALPHA_TEST);

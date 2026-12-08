@@ -100,6 +100,7 @@ reach all of them (BASE_INDEX [12:0] on the R100, Linux r100d.h). Fields are in 
 | 1C60h+18h·n | PP_TXCBLEND_n | 0 | RW | Blend stage n, colour | [Blend stages](#blend-stages) |
 | 1C64h+18h·n | PP_TXABLEND_n | 0 | RW | Blend stage n, alpha | [Blend stages](#blend-stages) |
 | 1C68h+18h·n | PP_TFACTOR_n | 0 | RW | Stage n constant colour, ARGB8888 | [Blend stages](#blend-stages) |
+| 1CC4h | RE_MISC | 0 | RW | RE_MISC at a second address | [Stipple](#stipple-and-line-pattern) |
 | 1CC8h | RE_STIPPLE_ADDR | 0 | RW | Stipple RAM index | [Stipple](#stipple-and-line-pattern) |
 | 1CCCh | RE_STIPPLE_DATA | 0 | W | Stipple RAM port | [Stipple](#stipple-and-line-pattern) |
 | 1CD0h | RE_LINE_PATTERN | 0 | RW | Line stipple pattern | [Stipple](#stipple-and-line-pattern) |
@@ -435,13 +436,31 @@ engine ([2D](ati-radeon-2d.md)).
 
 | Register | Bits | Meaning (Mesa radeon_reg.h, Linux radeon_state.c) |
 | --- | --- | --- |
-| RE_STIPPLE_ADDR (1CC8h) | [31:0] | Index into the 32×32 polygon stipple RAM; drivers write 0 |
-| RE_STIPPLE_DATA (1CCCh) | [31:0] | Port; drivers send 32 dwords with a ONE_REG_WR type-0 packet |
-| RE_MISC (26C4h) | [4:0] X offset, [12:8] Y offset, 16 bit order (0 little, 1 big) | Stipple alignment; Mesa writes 00010000h |
+| RE_STIPPLE_ADDR (1CC8h) | [4:0] | The polygon stipple RAM row RE_STIPPLE_DATA writes next; drivers write 0 |
+| RE_STIPPLE_DATA (1CCCh) | [31:0] | Port; each write moves the index on (modelled; reads 0) |
+| RE_MISC (26C4h, 1CC4h) | [4:0] X offset, [12:8] Y offset, 16 bit order (0 little, 1 big) | Stipple alignment |
 | RE_LINE_PATTERN (1CD0h) | [15:0] pattern, [23:16] repeat count, [27:24] start, 28 bit order, 29 auto reset | Line stipple; Mesa default 0001FFFFh |
 | RE_LINE_STATE (1CD4h) | [7:0] current pointer, [15:8] current count | Mesa default 00000100h |
 
-PP_CNTL STIPPLE_ENABLE (bit 0) and PATTERN_ENABLE (bit 2) turn them on. The model stores them and draws neither.
+PP_CNTL STIPPLE_ENABLE (bit 0) and PATTERN_ENABLE (bit 2) turn them on. The model draws the polygon stipple and
+stores the line pattern.
+
+A stippled pixel is kept where RAM row `(y + Y_OFFSET) & 31` has column `(x + X_OFFSET) & 31`'s bit set: bit c for
+column c, or bit 31 − c in big bit order. x and y are the colour buffer's. Method: ATI's XP OpenGL driver
+(6.13.3276's atioglxx.dll, decompiled) and Mesa both place the pattern exactly only under this rule:
+
+- ATI OpenGL writes RE_MISC only at 1CC4h, in one type-0 packet with RE_STIPPLE_ADDR, and never 26C4h. It writes
+  the offsets negated: −left and −bottom of the window for glPolygonStipple, its rows turned over; −left and −top of
+  the bitmap for glBitmap, which it draws as a stippled quad. It sets big order and packs row bytes big-endian.
+  The rows go to the port in one ONE_REG_WR burst.
+- Mesa writes RE_MISC only at 26C4h, 00010000h (big order, no offsets), and never 1CC4h. It turns the rows over
+  and leaves the window offsets as a FIXME.
+- ATI Direct3D (ati3d1ag, decompiled) maps D3DRS_STIPPLEDPOLYGON to STIPPLE_ENABLE. It loads
+  STIPPLEPATTERN00-31 with RE_STIPPLE_ADDR 0, then 32 single writes to the port. It writes RE_MISC at neither
+  address.
+
+Both drivers get their big order only if the hardware has one register at both addresses, so the model aliases
+1CC4h to RE_MISC (inferred).
 
 ## Pixel pipe
 
@@ -1384,8 +1403,8 @@ These are 86Box's choices where no source decides, not hardware behaviour.
   convert by BT.601 whatever YUV_TO_RGB and YUV_TEMPERATURE say; planar U and V filtered at Y's texels, 4:2:0 or
   4:1:0 only; cube maps with faces of one size, no filter across faces, RIGHT_HAND_CUBE not read. Textures outside
   VRAM are copied through the memory controller at each draw that samples them.
-- Fog: source 0 gives no fog; FPFOG overrides the source; table fog, stipple, line pattern, ROP, colour and chroma
-  keys, shadow compare, anti-aliasing and occlusion counts are stored, not drawn.
+- Fog: source 0 gives no fog; FPFOG overrides the source; table fog, line pattern, ROP, colour and chroma keys,
+  shadow compare, anti-aliasing and occlusion counts are stored, not drawn.
 - Time: a draw lasts the longer of fragments ÷ pipes and bytes at the memory's peak, at SCLK; the setup engine's
   per-triangle time and the texture cache are not modelled.
 - Code: [3D engine and packets](../../src/video/ati/vid_ati_radeon_3d.c) ·
@@ -1423,6 +1442,9 @@ These are 86Box's choices where no source decides, not hardware behaviour.
 - DirectFB gfxdrivers/radeon (Claudio Ciccani, 2006), https://github.com/deniskropp/DirectFB: the MMIO vertex port.
 - ATI `ati2dvag.dll` 6.13.3276 (Windows XP) and `ati3d1ag.dll` 4.13.7189 (Windows 98), decompiled: the DXVA
   motion-compensation path and the authentication port. Microsoft, `dxva.h` and the DXVA_TCoef4Group reference page.
+- ATI `atioglxx.dll` and `ati3d1ag.dll` of the Windows XP driver 6.13.3276, decompiled: the stipple RAM loads,
+  RE_MISC at 1CC4h, glBitmap through the stipple, D3DRS_STIPPLEDPOLYGON (Rend2Reg_STIPPLEENABLE,
+  Rad1SetRenderStateToHw).
 - RV100 register dumps after POST, under X and under DRI, Launchpad bug 272991,
   https://bugs.launchpad.net/ubuntu/+source/xserver-xorg-video-ati/+bug/272991.
 - OpenGL and DirectX caps dumps of the Radeon 7200 and 7000, Windows XP, Catalyst 6.5:

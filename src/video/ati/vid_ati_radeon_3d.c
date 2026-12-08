@@ -97,6 +97,11 @@
  *              2005): RB3D_DEPTHCLEARVALUE at 3230h, ZMASKOFFSET moved
  *              from 1C34h to 3234h.
  *
+ *          [6] Mesa, src/mesa/drivers/dri/radeon/radeon_state_init.c
+ *              (RE_MISC) and radeon_state.c (radeonPolygonStipple);
+ *              atioglxx.dll of ATI's XP driver 6.13.3276, its OpenGL
+ *              driver, decompiled (its state emit and glBitmap).
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -994,34 +999,82 @@ radeon_3d_level(unsigned format, unsigned log2_width, unsigned log2_height, uint
     }
 }
 
-/* RB3D_DEPTHCLEARVALUE and RB3D_ZMASKOFFSET at their other addresses,
-   1C30h and 1C34h, after RB3D_ZSTENCILCNTL in the context block. The
-   R100's 7189 GL driver writes its clear value only there (1C30h FFFFh
-   with every state block, 3230h never) and Catalyst 6.2 to both alike
-   (traces); the DRM had ZMASKOFFSET at 1C34h until HyperZ moved it to
-   3234h [5]. One register at both addresses (inferred). */
+/* Registers at a second address, one register at both (inferred):
+
+   - RB3D_DEPTHCLEARVALUE and RB3D_ZMASKOFFSET at 1C30h and 1C34h, after
+     RB3D_ZSTENCILCNTL in the context block. The R100's 7189 GL driver
+     writes its clear value only there (1C30h FFFFh with every state
+     block, 3230h never) and Catalyst 6.2 to both alike (traces); the DRM
+     had ZMASKOFFSET at 1C34h until HyperZ moved it to 3234h [5].
+   - RE_MISC at 1CC4h, before RE_STIPPLE_ADDR: ATI's XP OpenGL driver
+     writes the stipple's offsets and bit order only there, the two in
+     one packet, and Mesa only at 26C4h [6]; each packs its rows for the
+     big bit order it sets. */
+static const struct {
+    uint32_t from;
+    uint32_t last;
+    uint32_t to;
+} aliases[] = {
+    { R3D_RB3D_CLEAR_ALIAS, R3D_RB3D_CLEAR_ALIAS_LAST, R3D_RB3D_DEPTHCLEARVALUE },
+    { R3D_RE_MISC_ALIAS,    R3D_RE_MISC_ALIAS,         R3D_RE_MISC              },
+};
+
 static uint32_t
-clear_alias(uint32_t off)
+alias_of(uint32_t off)
 {
-    return off - R3D_RB3D_CLEAR_ALIAS + R3D_RB3D_DEPTHCLEARVALUE;
+    for (size_t i = 0; i < sizeof(aliases) / sizeof(aliases[0]); i++)
+        if ((off >= aliases[i].from) && (off <= aliases[i].last))
+            return off - aliases[i].from + aliases[i].to;
+    return off;
 }
 
 static int
-clear_alias_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t *val)
+alias_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t *val)
 {
-    *val = ati_regs_stored(regs, clear_alias(off));
+    *val = ati_regs_stored(regs, alias_of(off));
     return 1;
 }
 
 static int
-clear_alias_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
+alias_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
 {
-    ati_regs_store(regs, clear_alias(off), val, mask);
+    ati_regs_store(regs, alias_of(off), val, mask);
+    return 1;
+}
+
+/* The polygon stipple RAM: RE_STIPPLE_ADDR [4:0] is the row
+   RE_STIPPLE_DATA writes next, each write moving it on. ATI's Direct3D
+   driver loads the 32 rows from 0 a write each, its OpenGL driver and
+   the DRM [2] in one burst to the port. The port reads 0 (modelled). */
+static int
+stipple_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t *val)
+{
+    const radeon_t *dev = (const radeon_t *) regs->priv;
+
+    *val = (off == R3D_RE_STIPPLE_ADDR) ? dev->stipple_addr : 0;
+    return 1;
+}
+
+static int
+stipple_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
+{
+    radeon_t *dev = (radeon_t *) regs->priv;
+    uint32_t *row = &dev->stipple[dev->stipple_addr];
+
+    if (off == R3D_RE_STIPPLE_ADDR) {
+        if (mask & 0x1f)
+            dev->stipple_addr = val & 0x1f;
+        return 1;
+    }
+    *row              = (*row & ~mask) | (val & mask);
+    dev->stipple_addr = (dev->stipple_addr + 1) & 0x1f;
     return 1;
 }
 
 static const ati_regs_block_t r3d_blocks[] = {
-    { R3D_RB3D_CLEAR_ALIAS, R3D_RB3D_CLEAR_ALIAS_LAST, clear_alias_read, clear_alias_write },
+    { R3D_RB3D_CLEAR_ALIAS, R3D_RB3D_CLEAR_ALIAS_LAST, alias_read,   alias_write   },
+    { R3D_RE_MISC_ALIAS,    R3D_RE_MISC_ALIAS,         alias_read,   alias_write   },
+    { R3D_RE_STIPPLE_ADDR,  R3D_RE_STIPPLE_DATA,       stipple_read, stipple_write },
 };
 
 /* The engine's state, as the drivers program it. The cache control
@@ -1060,8 +1113,6 @@ static const ati_regs_def_t r3d_defs[] = {
     { R3D_PP_TXCBLEND(2),        0, 0xffffffff },
     { R3D_PP_TXABLEND(2),        0, 0xffffffff },
     { R3D_PP_TFACTOR(2),         0, 0xffffffff },
-    { R3D_RE_STIPPLE_ADDR,       0, 0xffffffff },
-    { R3D_RE_STIPPLE_DATA,       0, 0xffffffff },
     { R3D_RE_LINE_PATTERN,       0, 0xffffffff },
     { R3D_RE_LINE_STATE,         0, 0xffffffff },
     { R3D_SCISSOR_TL(0),         0, 0xffffffff },

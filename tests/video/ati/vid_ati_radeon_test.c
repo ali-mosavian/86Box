@@ -2634,6 +2634,64 @@ threed_pixel_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* The polygon stipple: the RAM's 32 rows, loaded from RE_STIPPLE_ADDR
+   through RE_STIPPLE_DATA, a pixel kept where row (y + Y_OFFSET) & 31
+   has column (x + X_OFFSET) & 31's bit set (RE_MISC [12:8] and [4:0]),
+   bit c for column c, or bit 31 - c in big bit order [16]. */
+static void
+stipple_clear(void)
+{
+    gfx3d_guard_synchronize(dev->lane.guard);
+    memset(&dev->svga.vram[R3D_COLOR], 0, 256 * 256 * 2);
+}
+
+static void
+threed_stipple_tests(void)
+{
+    uint32_t gl[4 + 32] = { 0x00010731, 0, 0, 0x001f8733 };
+
+    threed_open();
+
+    /* As ATI's Direct3D driver loads D3DRS_STIPPLEPATTERN00-31: the
+       address, 0, then each row by itself, RE_MISC as reset. Row r keeps
+       column r alone. */
+    wr(R3D_RE_STIPPLE_ADDR, 0);
+    for (unsigned r = 0; r < 32; r++)
+        wr(R3D_RE_STIPPLE_DATA, 1u << r);
+    stipple_clear();
+    wr(R3D_PP_CNTL, PP_STIPPLE);
+    d3d_triangle(0.0f, 0.0f, 100.0f, 0.5f, 0xffffffff);
+    CHECK(px(5, 5) == 0xffff && px(37, 5) == 0xffff && px(6, 38) == 0xffff);
+    CHECK(px(6, 5) == 0 && px(26, 5) == 0 && px(5, 6) == 0);
+
+    /* Big bit order, offset 2 across and 3 down: row 8 at y 5 keeps bit
+       8, column 23, at x 21. */
+    wr(R3D_RE_MISC, 0x00010302);
+    stipple_clear();
+    d3d_triangle(0.0f, 0.0f, 100.0f, 0.5f, 0xffffffff);
+    CHECK(px(21, 5) == 0xffff && px(53, 5) == 0xffff);
+    CHECK(px(5, 5) == 0 && px(22, 5) == 0 && px(26, 5) == 0);
+
+    /* As ATI's OpenGL driver draws a glBitmap at (40, 20): the offsets
+       at 1CC4h with the address, -40 and -20, the bitmap's top row at 0
+       sent in one burst, bit 31 its first column. Row k keeps column k. */
+    gl[1] = 0x00010000 | ((-20u & 31) << 8) | (-40u & 31);
+    for (unsigned r = 0; r < 32; r++)
+        gl[4 + r] = 0x80000000u >> r;
+    cp_put(36, gl);
+    CHECK(rd(R3D_RE_MISC) == gl[1]);
+    stipple_clear();
+    d3d_triangle(0.0f, 0.0f, 100.0f, 0.5f, 0xffffffff);
+    CHECK(px(40, 20) == 0xffff && px(47, 27) == 0xffff && px(8, 20) == 0xffff);
+    CHECK(px(41, 20) == 0 && px(40, 21) == 0 && px(21, 5) == 0);
+
+    /* Off, every pixel. */
+    wr(R3D_PP_CNTL, 0);
+    d3d_triangle(0.0f, 0.0f, 100.0f, 0.5f, 0xffffffff);
+    CHECK(px(41, 20) == 0xffff);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* A white quad from (0, 0) to (side, side) of two Direct3D triangles,
    each corner at a reciprocal W of rhw, with sets coordinate sets: set
    k's S and T the corner's, 0 or 1, plus off[k]. */
@@ -4321,6 +4379,7 @@ main(void)
     threed_depth_tests();
     threed_rect_tests();
     threed_pixel_tests();
+    threed_stipple_tests();
     threed_texture_tests();
     threed_route_tests();
     threed_combine_tests();

@@ -530,6 +530,19 @@ RB2D_DSTCACHE_CTLSTAT's alias, and reads MMIO 3268h (traces).
   registry DVD_SWDECRYPT, use a software copy of the port; only on the RV200 and M7 does the driver also descramble.
 - A private FOURCC `MIAM` surface hands ATI's own player the buffers; its packets are built in the player.
 
+### Stipple (decompiled)
+
+6.13.3276's Direct3D and OpenGL drivers both load the polygon stipple RAM ([3D](ati-radeon-3d.md#stipple-and-line-pattern)).
+Nothing here was traced: no test workload stipples yet.
+
+- Direct3D: D3DRS_STIPPLEDPOLYGON sets PP_CNTL bit 0. STIPPLEPATTERN00-31 go to RE_STIPPLE_ADDR 0, then 32 single
+  writes to RE_STIPPLE_DATA. RE_MISC is never written, so the rows are read in little bit order.
+- OpenGL: one type-0 packet writes RE_MISC at 1CC4h with RE_STIPPLE_ADDR; a ONE_REG_WR burst sends the rows. 26C4h
+  is never written. Rows are packed big-endian under big bit order, the offsets negated.
+- glPolygonStipple turns the rows over and offsets them by the window's left and bottom.
+- glBitmap draws as a stippled quad. The bitmap's top row goes at RAM row 0, offset by its left and top; an active
+  glLogicOp also sets RB3D_ROPCNTL.
+
 ### What it probes
 
 - Panel (FP, LVDS, TMDS), CRTC2 and TV-out registers, which the CRT-only boards lack; they read 0, as off (traces).

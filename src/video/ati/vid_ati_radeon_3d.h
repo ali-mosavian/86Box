@@ -46,6 +46,7 @@
 #define R3D_PP_TXCBLEND(u)        (0x1c60 + 0x18 * (u))
 #define R3D_PP_TXABLEND(u)        (0x1c64 + 0x18 * (u))
 #define R3D_PP_TFACTOR(u)         (0x1c68 + 0x18 * (u))
+#define R3D_RE_MISC_ALIAS         0x1cc4 /* RE_MISC again */
 #define R3D_RE_STIPPLE_ADDR       0x1cc8
 #define R3D_RE_STIPPLE_DATA       0x1ccc
 #define R3D_RE_LINE_PATTERN       0x1cd0
@@ -166,6 +167,7 @@
 #define VF_NUM_SHIFT  16
 
 /* PP_CNTL */
+#define PP_STIPPLE         0x00000001 /* the stipple RAM masks the pixels */
 #define PP_SCISSOR         0x00000002 /* RE_TOP_LEFT clips */
 #define PP_TEX_ENABLE(u)   (0x00000010u << (u))
 #define PP_BLEND_ENABLE(u) (0x00001000u << (u))
@@ -180,6 +182,9 @@
 /* PP_TXFORMAT */
 #define TXFORMAT_CUBIC       0x40000000 /* CUBIC_MAP_ENABLE: a cube map */
 #define TXFORMAT_PERSPECTIVE 0x80000000 /* the unit divides S and T by its own W */
+
+/* RE_MISC: the stipple's offsets, X [4:0] and Y [12:8], and bit order */
+#define RE_MISC_BIG_BIT_ORDER 0x00010000 /* a row's bit 31 is its first column, else bit 0 */
 
 /* RB3D_CNTL */
 #define RB3D_ALPHA_BLEND  0x00000001
