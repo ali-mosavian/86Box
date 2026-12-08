@@ -429,7 +429,7 @@ run(int argc, char **argv)
         return 1;
     }
     /* The cases keep the first 4 MB (the screen and the ring); the rest is the heap. */
-    r->heap_base = r->heap = 4u << 20;
+    r->heap_base = r->heap = RR_HEAP_OFF;
     for (const rr_block *b = rr_blocks; b->name; b++) {
         rr_logf("BLOCK %s", b->name);
         b->run(r);

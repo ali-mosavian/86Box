@@ -303,7 +303,8 @@ rr_engine_reset(rr *r)
 
 /* ---- command processor ---- */
 
-#define RING_OFF  (7u << 20) /* below the heap, above any screen the cases set */
+#define RING_MAX  (64u << 10)               /* the largest ring rr_cp_start places */
+#define RING_OFF  (RR_HEAP_OFF - RING_MAX) /* just below the heap, above any screen the cases set */
 #define FW_DWORDS 512
 
 static u32
@@ -346,6 +347,10 @@ rr_cp_start(rr *r, u32 ring_dw)
     wr(r, CP_CSQ_CNTL, 0);
     if (r->fw && !load_microcode(r))
         return 0;
+    if (ring_dw * 4 > RING_MAX) {
+        rr_logf("FATAL ring of %x dwords is over %x bytes", ring_dw, RING_MAX);
+        return 0;
+    }
     r->ring_off = RING_OFF;
     r->ring_dw  = ring_dw;
     rr_vfill32(r, r->ring_off, ring_dw * 4, RR_PKT2);

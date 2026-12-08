@@ -168,8 +168,8 @@
 #define GART_LO    0xe4000000u
 #define GART_PAGES 4
 
-/* Video memory for the big buffers: the core's heap starts at 4 MB and its ring sits at 7 MB, so rr_alloc can only
-   give 3 MB before the ring; 8 MB on is clear of both on 32 and 64 MB boards. */
+/* Video memory for the big buffers, above what the cases' small rr_alloc buffers reach from the heap's 4 MB; 8 MB on
+   is clear on 32 and 64 MB boards. */
 #define BIG_OFF  (8u << 20)
 #define LOW_SAVE (256u << 10) /* the VGA planes the text console uses */
 

@@ -20,6 +20,9 @@ void *memset(void *d, int c, unsigned long n);
 void *memcpy(void *d, const void *s, unsigned long n);
 
 /* The board as the platform found it. */
+/* The cases keep video memory below this: the screen, then the CP ring just under it. */
+#define RR_HEAP_OFF (4u << 20)
+
 typedef struct rr {
     volatile u8 *mmio;      /* BAR2: the register aperture */
     volatile u8 *vram;      /* BAR0: video memory from byte 0 */
@@ -32,7 +35,7 @@ typedef struct rr {
     const char  *only; /* run only cases whose id starts with this */
     const char  *dump; /* folder for BMPs of failed image checks, or 0 */
 
-    /* video memory above what the cases keep, handed out by rr_alloc and reset at each case */
+    /* video memory above what the cases keep (RR_HEAP_OFF on), handed out by rr_alloc and reset at each case */
     u32 heap_base, heap;
 
     /* system memory for bus mastering (rr_sys_alloc) */
