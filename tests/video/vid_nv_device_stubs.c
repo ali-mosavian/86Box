@@ -611,9 +611,10 @@ svga_out(uint16_t addr, uint8_t val, void *priv)
             break;
         case 0x3c0: /* the attribute controller's index and data, as svga_out */
         case 0x3c1:
-            if (!svga->attrff)
-                svga->attraddr = val & 0x1f;
-            else
+            if (!svga->attrff) {
+                svga->attraddr            = val & 0x1f;
+                svga->attr_palette_enable = val & 0x20;
+            } else
                 svga->attrregs[svga->attraddr & 0x1f] = val;
             svga->attrff ^= 1;
             break;

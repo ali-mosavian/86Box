@@ -365,6 +365,7 @@ typedef struct nv_chip_t {
     uint8_t  vga_bank_planar_32k;     /* CR1D-1E count 32 KB of plane address in planar modes, as in chained ones;
                                          without, 8 KB */
     uint8_t  vga_ramin_window;        /* CR1C bit 7 sends the A0000h window's writes to instance memory */
+    uint8_t  crtc_attribute_state;    /* CR24 bit 7 reads the attribute flip-flop, CR26 the attribute index */
     nv_rma_in_fn  rma_in;             /* real mode access on ports 3D0h-3D3h */
     nv_rma_out_fn rma_out;
     uint8_t  pcrtc_config_mask;       /* PCRTC_CONFIG bits kept; any set scans out from PCRTC_START, bit 1 latches it

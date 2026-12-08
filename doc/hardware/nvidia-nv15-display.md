@@ -378,7 +378,7 @@ documented for other chips only.
 | `CR1E` | READ_BANK | RW | ? | yes | Bank for CPU reads through the VGA window, in 32 KiB units. |
 | `CR1F` | LOCK | RW | ? | yes | See [Lock](#lock). |
 | `CR20` | FIFO_LWM | RW | ? | yes | Scanout FIFO low-water mark in 8-byte units. The NV4 reference gives bits 5:0 and a FIFO reset in bit 7; NV10 drivers write a full byte. |
-| `CR21` | Shadow lock | RW | ? | yes | Connects the shadow timing registers to the real ones. 7: unlocks HT, HBS, HBE, HRS, HRE and `CR2D`. 6: affects `CR09`. 5: unlocks HDE. 4: unlocks VDE. 3: unlocks VT, `CR07`, VRS, VRE, VBS, VBE, `CR25`, `CR41`. 2: mirrors PCRTC CONFIG bit 1. 0: mirrors CONFIG bit 0. nouveau ORs in `FAh` ("unlock all"); xf86-video-nv writes `FAh` only for flat panels; NVIDIA's drivers write `FAh` in every mode set, CRT included. |
+| `CR21` | Shadow lock | RW | ? | yes | Connects the shadow timing registers to the real ones. 7: unlocks HT, HBS, HBE, HRS, HRE and `CR2D`. 6: affects `CR09`. 5: unlocks HDE. 4: unlocks VDE. 3: unlocks VT, `CR07`, VRS, VRE, VBS, VBE, `CR25`, `CR41`. 2: mirrors PCRTC CONFIG bit 1. 0: mirrors CONFIG bit 0. nouveau ORs in `FAh` ("unlock all"); xf86-video-nv writes `FAh` only for flat panels; NVIDIA's drivers write `FAh` in every mode set, CRT included. They also write it while CONFIG is 1 or 2 and leave CONFIG so (XP 71.89 five to seven times a boot, 6.50, Windows 98 7184 and 3.68 once; traced), so a write to bits 2 and 0 cannot clear CONFIG; whether a read shows CONFIG is not known. |
 | `CR22` | MEM_LATCH | R | ? | yes | Memory latch (envytools name); no fields documented. |
 | `CR24` | AR_STATE | R | ? | yes | 7: attribute flip-flop, 0 = next write is an index. |
 | `CR25` | EXTRA (LSR) | RW | ? | yes | 0: VT bit 10. 1: VDE bit 10. 2: VRS bit 10. 3: VBS bit 10. 4: HBE bit 6. 5: offset bit 11 on NV4 (NV4 reference). |
@@ -1208,8 +1208,10 @@ The emulator makes these choices where no NV15 measurement exists:
 - `CR1F` does not lock anything and reads back the last value written,
   not the 0, 1 or 3 that NVIDIA's drivers decode ([Lock](#lock)); they
   pass other values through, so they still work.
-  `CR1B`, `CR1C`, `CR20`, `CR21`, `CR24`, `CR26`, `CR27`, `CR2B`, `CR2C`
-  and `CR3A`–`CR3C` are plain storage: all 8 bits read back. `CR1D`/`CR1E` bank the VGA window in 32 KiB units in
+  `CR1B`, `CR1C`, `CR20`, `CR21`, `CR27`, `CR2B`, `CR2C` and `CR3A`–`CR3C`
+  are plain storage: all 8 bits read back. `CR24` bit 7 reads the attribute
+  flip-flop and `CR26` the attribute index with PAS (envytools); `CR24`'s
+  other bits read back. `CR22` reads back too: its latch byte is unknown. `CR1D`/`CR1E` bank the VGA window in 32 KiB units in
   chain-4 and planar modes alike (`vga_bank_planar_32k`): the ASUS V7700 BIOS steps them by 2 for each 64 KB window in
   its planar VBE modes (`102h`, `104h`, `106h`) as in its packed ones (VBE probe under `NV4_TRACE=1`). With 8 KiB units
   in planar modes, mode `104h` lost its bottom part.
@@ -1272,7 +1274,7 @@ The emulator makes these choices where no NV15 measurement exists:
 | Raster and vblank | Whether RASTER bit 11 exists (NVIDIA's drivers mask 10:0), whether `600868h` exists on NV15, and the line on which INTR_0 bit 0 sets. |
 | Pixel clock | That `MISC` bits 3:2 have no effect while PLL_COEFF_SELECT bit 9 is set (Linux drivers imply it; NVIDIA's always select 2), and the clocks for selects 2 and 3 while it is clear; the meaning of VCLK_DB2; the VPLL VCO limits (NVIDIA's drivers use 252–418.5 MHz and M = 1); the board's crystal strap. |
 | DAC and palette | GENERAL_CONTROL bits 5:4 at 1 and 2, and bits 8, 16–19, 24, 28 and 29; `CR1A` bit 1 against GENERAL bit 20; whether the overlay and the cursor pass through the palette. |
-| Extended CRTC | The effect of `CR1A` bit 2 (envytools says it shifts the row offset); `CR1C`; `CR21` bits; offset bit 11 location; `CR35`, which the VBIOS init script writes; whether `CR1F` reads 0, 1 and 3 as NVIDIA's drivers expect; read-back and reset values of `CR2B`, `CR2C` and `CR3A`; `CR3D`, `CR4A`, `MMIO 008088h` and `00808Ch`. |
+| Extended CRTC | The effect of `CR1A` bit 2 (envytools says it shifts the row offset); `CR1C`; `CR21` bits 7:3 (the shadow registers) and whether bits 2 and 0 read CONFIG; `CR22`'s latch byte; offset bit 11 location; `CR35`, which the VBIOS init script writes; whether `CR1F` reads 0, 1 and 3 as NVIDIA's drivers expect; read-back and reset values of `CR2B`, `CR2C` and `CR3A`; `CR3D`, `CR4A`, `MMIO 008088h` and `00808Ch`. |
 | Cursor | Legacy cursor address precedence between `CR2F`–`CR31` and `60080Ch`; XOR of 16-bit A = 0 pixels; 32-bit alpha mode and CURSOR_CONFIG bit 28; 64 × 64 16-bit cursors on NV15; CURSYNC timing; whether `CR31` bit 1 alone double-scans a GeForce cursor (71.89 relies on it, nouveau also sets CURSOR_CONFIG bit 4). |
 | Flat panel | FP_TG_CONTROL bit 13 and whether the flat-panel registers affect an analog-only board. |
 | DDC | The secondary connector and DDC: what sits on `CR37`/`CR36` on the TVR board, and whether PMC_ENABLE bit 0 gates the buses. |

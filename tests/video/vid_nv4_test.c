@@ -5791,6 +5791,29 @@ test_display_dpms(void)
     nv3_rig_destroy(r);
 }
 
+/* CR24 bit 7 reads the attribute controller's flip-flop (1: the next 3C0h write is data) and CR26 its index as 3C0h
+   reads it, palette address source bit 5 included (envytools nv_vga.xml AR_STATE and ARX; nouveau nvreg.h: "ro copy of
+   0x60.3c0"). The model kept them as plain storage, so a write read back in place of the state. */
+static void
+test_display_attribute_state(void)
+{
+    nv3_rig_t *r = tnt_rig();
+
+    crtc_write(r, 0x24, 0x00);
+    crtc_write(r, 0x26, 0x00);
+    (void) nv3_rig_in(r, 0x3da);
+    nv3_rig_out(r, 0x3c0, 0x33); /* index 13h, palette address source set */
+    CHECK((crtc_read(r, 0x24) & 0x80) && crtc_read(r, 0x26) == 0x33, "%s: after an index CR24 %02x CR26 %02x",
+          tnt->name, crtc_read(r, 0x24), crtc_read(r, 0x26));
+    nv3_rig_out(r, 0x3c0, 0x00);
+    CHECK(!(crtc_read(r, 0x24) & 0x80), "%s: after the data CR24 %02x", tnt->name, crtc_read(r, 0x24));
+    nv3_rig_out(r, 0x3c0, 0x20);
+    (void) nv3_rig_in(r, 0x3da);
+    CHECK(!(crtc_read(r, 0x24) & 0x80) && crtc_read(r, 0x26) == 0x20, "%s: after 3DAh CR24 %02x CR26 %02x", tnt->name,
+          crtc_read(r, 0x24), crtc_read(r, 0x26));
+    nv3_rig_destroy(r);
+}
+
 /* Detonator 6.50 for Windows 2000 leaves CR17 at A3h (word mode) in its 1024x768x32 mode, where 72.14 writes E3h;
    both show their desktops on a TNT, so extended scanout reads video memory linearly whatever CR17 and CR14 say.
    Before, the svga core applied word-mode addressing to it: two side-by-side copies of the desktop, lines doubled. */
@@ -6177,6 +6200,7 @@ static const test_t display_tests[] = {
     { "DPMS",             test_display_dpms             },
     { "interlace",        test_display_interlace        },
     { "extended linear",  test_display_extended_linear  },
+    { "attribute state",  test_display_attribute_state  },
     { "extended byte panning", test_display_extended_byte_panning },
     { "VGA depth", test_display_vga_depth },
     { "half dot clock",   test_display_half_dot_clock   },

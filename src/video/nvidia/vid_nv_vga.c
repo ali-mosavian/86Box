@@ -407,12 +407,18 @@ nv_vga_crtc_write(svga_t *s, uint8_t value)
     }
 }
 
-/* The scan line on CR34-35, and without DDC CR3E reading back the lines CR3F drives. */
+/* The scan line on CR34-35, the attribute controller's flip-flop on CR24 bit 7 and its index on CR26 (envytools
+   nv_vga.xml AR_STATE and ARX), and without DDC CR3E reading back the lines CR3F drives. */
 static int
 nv_vga_extended_in(nv_t *d, uint8_t index, uint8_t *value)
 {
     const svga_t *s = &d->svga;
 
+    if (d->chip->crtc_attribute_state && (index == 0x24 || index == 0x26)) {
+        *value = index == 0x24 ? (uint8_t) ((s->crtc[0x24] & 0x7f) | ((s->attrff & 1) << 7))
+                               : (uint8_t) (s->attraddr | s->attr_palette_enable);
+        return 1;
+    }
     if (d->chip->crtc_scanline && (index == 0x34 || index == 0x35)) {
         *value = index == 0x34 ? (uint8_t) s->displine : (uint8_t) ((s->displine >> 8) & 7);
         return 1;

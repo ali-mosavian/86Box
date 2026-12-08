@@ -574,6 +574,9 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   and half way up in 320×240. Where the svga core draws a 320-wide mode on
   400 lines or more twice as wide, the cursor and the overlay cover two
   columns a pixel (`nv_pixel_shift`).
+- CR24 bit 7 reads the attribute flip-flop and CR26 the attribute index with
+  bit 5 (`crtc_attribute_state`, envytools `nv_vga.xml`); before, both read
+  back the last write.
 - `680514h` reads the PLL lock bits (`pll_locked`), bit 31 the VPLL's, set:
   the model's PLLs lock at once. After a VPLL write with a smaller P,
   NVIDIA's mode set waits for bit 31 to read set twice running, up to 100

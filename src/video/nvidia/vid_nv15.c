@@ -126,6 +126,7 @@ const nv_chip_t nv15_chip = {
     /* Display */
     .crtc_lock              = 0,
     .vga_ramin_window       = 1,
+    .crtc_attribute_state   = 1,
     .crtc_timing_extensions = 1,
     .ddc                    = 1,
     .vga_bank_planar_32k    = 1,
