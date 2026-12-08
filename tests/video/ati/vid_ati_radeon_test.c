@@ -7068,6 +7068,84 @@ cmdfifo_avail_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* ISYNC_CNTL isync, the engines busy with the blocks' work, then a host
+   write of val to reg: 1 when the command FIFO holds the write until the
+   work is done, the engines' timer armed for it; 0 when it goes at once;
+   -1 otherwise. */
+static int
+isync_held(uint32_t isync, uint32_t blocks, uint32_t reg, uint32_t val)
+{
+    const gfx3d_coverage_t work = { 0, 307200 };
+    const uint64_t         t0   = tsc;
+    int                    held;
+    int                    armed;
+
+    wr(RADEON_ISYNC_CNTL, isync);
+    radeon_engine_draw(dev, blocks, work);
+    wr(reg, val);
+    held  = (rd(RADEON_RBBM_STATUS) & 0x7f) == 0x3f;
+    armed = dev->eng.timer.ts_integer == t0 + 1293;
+    tsc   = t0 + 1293;
+    dev->eng.timer.callback(dev->eng.timer.priv);
+    if (rd(RADEON_RBBM_STATUS) != 0x140)
+        return -1;
+    return held ? (armed ? 1 : -1) : 0;
+}
+
+/* ISYNC_CNTL's bits 0 to 3 hold a host write in the command FIFO while
+   the other engine works: one to any 2D engine register, or a 2D
+   trigger, while the 3D engine is busy; one to any 3D engine register,
+   or a 3D trigger, while the 2D engine is (M6 RRG pp. 2-80, 2-81).
+   Catalyst writes 3. A WAIT_UNTIL behind a held write counts its VLINE
+   edges from when it reaches the bottom. */
+static void
+isync_engine_tests(void)
+{
+    const gfx3d_coverage_t work = { 0, 307200 };
+
+    open_decoded(NULL);
+    bios_clocks();
+    CHECK(isync_held(0, RADEON_ENGINE_3D, 0x16e0, LINEAR) == 0); /* DEFAULT_PITCH_OFFSET */
+    CHECK(isync_held(1, RADEON_ENGINE_3D, 0x16e0, DESKTOP) == 1);
+    CHECK(rd(0x16e0) == DESKTOP);
+    CHECK(isync_held(1, RADEON_ENGINE_2D, 0x16e0, LINEAR) == 0);
+    CHECK(isync_held(1, RADEON_ENGINE_3D, 0x342c, 0) == 1); /* RB2D_DSTCACHE_CTLSTAT */
+    CHECK(isync_held(1, RADEON_ENGINE_3D, R3D_PP_MISC, 0) == 0);
+    CHECK(isync_held(1, RADEON_ENGINE_3D, RADEON_SCRATCH_REG0, 0) == 0);
+    CHECK(isync_held(1, RADEON_ENGINE_3D, RADEON_WAIT_UNTIL, 0) == 0);
+    CHECK(isync_held(2, RADEON_ENGINE_2D, R3D_PP_MISC, 0) == 1);
+    CHECK(isync_held(2, RADEON_ENGINE_2D, R3D_RB3D_ZCACHE_MODE, 0) == 1);
+    CHECK(isync_held(2, RADEON_ENGINE_3D, R3D_PP_MISC, 0) == 0);
+    CHECK(isync_held(2, RADEON_ENGINE_2D, 0x16e0, DESKTOP) == 0);
+    CHECK(isync_held(4, RADEON_ENGINE_3D, 0x16e0, DESKTOP) == 0);
+    CHECK(isync_held(4, RADEON_ENGINE_3D, 0x146c, GMC_FILL) == 1); /* DP_GUI_MASTER_CNTL */
+    CHECK(isync_held(8, RADEON_ENGINE_2D, R3D_PP_MISC, 0) == 0);
+    CHECK(isync_held(8, RADEON_ENGINE_2D, R3D_RB3D_CNTL, 0) == 1);
+
+    /* The signal falls while a held 2D write is at the bottom: no fall
+       for the wait behind it. */
+    dev->svga.vtotal = 525;
+    dev->svga.vc     = 0;
+    wr(RADEON_CRTC_GUI_TRIG_VLINE, (40 << 16) | 20);
+    raster_to(30);
+    wr(RADEON_ISYNC_CNTL, 1);
+    radeon_engine_draw(dev, RADEON_ENGINE_3D, work);
+    wr(0x16e0, LINEAR);
+    wr(RADEON_WAIT_UNTIL, 4); /* WAIT_FE_CRTC_VLINE */
+    wr(RADEON_SCRATCH_REG0 + 8, 0x5a);
+    raster_to(41);
+    tsc = dev->eng.timer.ts_integer;
+    dev->eng.timer.callback(dev->eng.timer.priv);
+    CHECK(rd(0x16e0) == LINEAR && rd(RADEON_SCRATCH_REG0 + 8) == 0);
+    raster_to(525);
+    dev->svga.vc = 0;
+    raster_to(40);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0);
+    raster_to(41);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0x5a);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The engines take time, and the CP waits for them before its next
    packet: the desktop fill (640x480 at 8 bpp, PATCOPY: 307,200 bytes
    written, 19,200 clocks at 16 bytes a clock) lasts 129.3 us, 1,292.9
@@ -7298,6 +7376,7 @@ main(void)
     mc_idle_tests();
     cpu_wait_tests();
     cmdfifo_avail_tests();
+    isync_engine_tests();
     trace_tests();
     printf("ATI Radeon 7000 PCI: %u failures\n", failures);
     return failures != 0;
