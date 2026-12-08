@@ -295,7 +295,7 @@ gfx3d_point(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_
 /* A line the backend refused, drawn in memory, as draw_refused draws a triangle. */
 __attribute__((noinline)) static void
 line_refused(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
-             int last_pixel, float pixel_center)
+             int last_pixel, float pixel_center, const gfx3d_line_stipple_t *stipple)
 {
     gfx3d_extent_t writes[2];
     unsigned int   nwrites;
@@ -307,28 +307,56 @@ line_refused(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d
     if (!gfx3d_line_bounds(v0, v1, last_pixel, pixel_center, &x0, &y0, &x1, &y1))
         return;
     nwrites = draw_in_memory(renderer, state, x0, y0, x1, y1, writes);
-    gfx3d_draw_line(&renderer->mem, state, v0, v1, last_pixel, pixel_center);
+    gfx3d_draw_stippled_line(&renderer->mem, state, v0, v1, last_pixel, pixel_center, stipple);
     after_memory(renderer, writes, nwrites);
 }
 
-gfx3d_coverage_t
-gfx3d_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
-           int last_pixel, float pixel_center)
+/* Moves a stipple, if any, on past pixels major pixels. */
+static void
+stipple_advance(gfx3d_line_stipple_t *stipple, uint32_t pixels)
+{
+    if (stipple)
+        gfx3d_line_place_advance(&stipple->position, &stipple->repeated, stipple->length, stipple->repeat, pixels);
+}
+
+/* gfx3d_stippled_line but for moving the stipple on. */
+static gfx3d_coverage_t
+line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
+     int last_pixel, float pixel_center, const gfx3d_line_stipple_t *stipple)
 {
     gfx3d_coverage_t covered = { 0, 0 };
 
     if (span_state(state))
         return covered;
     if (renderer->coverage)
-        covered = gfx3d_coverage_of(state, gfx3d_count_line(state, v0, v1, last_pixel, pixel_center));
-    if (!renderer->ops->draw_line || !renderer->ops->draw_line(renderer->priv, state, v0, v1, last_pixel, pixel_center))
-        line_refused(renderer, state, v0, v1, last_pixel, pixel_center);
+        covered = gfx3d_coverage_of(state, gfx3d_count_line(state, v0, v1, last_pixel, pixel_center, stipple));
+    if (!renderer->ops->draw_line
+        || !renderer->ops->draw_line(renderer->priv, state, v0, v1, last_pixel, pixel_center, stipple))
+        line_refused(renderer, state, v0, v1, last_pixel, pixel_center, stipple);
     return covered;
 }
 
 gfx3d_coverage_t
-gfx3d_wide_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
-                const gfx3d_vertex_t *v1, float width, float pixel_center)
+gfx3d_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
+           int last_pixel, float pixel_center)
+{
+    return line(renderer, state, v0, v1, last_pixel, pixel_center, NULL);
+}
+
+gfx3d_coverage_t
+gfx3d_stippled_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
+                    const gfx3d_vertex_t *v1, int last_pixel, float pixel_center, gfx3d_line_stipple_t *stipple)
+{
+    const gfx3d_coverage_t covered = line(renderer, state, v0, v1, last_pixel, pixel_center, stipple);
+
+    stipple_advance(stipple, gfx3d_line_walked(v0, v1, last_pixel, pixel_center));
+    return covered;
+}
+
+/* gfx3d_stippled_wide_line but for moving the stipple on. */
+static gfx3d_coverage_t
+wide_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
+          float width, float pixel_center, const gfx3d_line_stipple_t *stipple)
 {
     const float      half = (width > 0.0f) ? (width * 0.5f) : 0.0f;
     gfx3d_extent_t   writes[2];
@@ -343,10 +371,27 @@ gfx3d_wide_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gf
                              bound(fminf(v0->y, v1->y) - half, -1, state->clip_top),
                              bound(fmaxf(v0->x, v1->x) + half, 1, state->clip_right),
                              bound(fmaxf(v0->y, v1->y) + half, 1, state->clip_bottom), writes);
-    pixels  = gfx3d_draw_wide_line(&renderer->mem, state, v0, v1, width, pixel_center);
+    pixels  = gfx3d_draw_stippled_wide_line(&renderer->mem, state, v0, v1, width, pixel_center, stipple);
     after_memory(renderer, writes, nwrites);
     if (renderer->coverage)
         covered = gfx3d_coverage_of(state, pixels);
+    return covered;
+}
+
+gfx3d_coverage_t
+gfx3d_wide_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
+                const gfx3d_vertex_t *v1, float width, float pixel_center)
+{
+    return wide_line(renderer, state, v0, v1, width, pixel_center, NULL);
+}
+
+gfx3d_coverage_t
+gfx3d_stippled_wide_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
+                         const gfx3d_vertex_t *v1, float width, float pixel_center, gfx3d_line_stipple_t *stipple)
+{
+    const gfx3d_coverage_t covered = wide_line(renderer, state, v0, v1, width, pixel_center, stipple);
+
+    stipple_advance(stipple, gfx3d_wide_line_walked(v0, v1, pixel_center));
     return covered;
 }
 

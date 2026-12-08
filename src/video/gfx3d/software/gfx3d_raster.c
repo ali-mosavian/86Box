@@ -1567,10 +1567,47 @@ line_span(const gfx3d_state_t *st, int64_t y, int64_t x0, int64_t x1, gfx3d_span
         span(priv, (int) y, (int) x0, (int) x1);
 }
 
-/* Calls span for the pixels of a line inside the clip: the major pixels inside it, then a pixel a row, or the run
-   of a row. */
+/* Whether a stipple draws walked pixel i of a line; NULL draws every pixel. */
+static int
+stipple_draws(const gfx3d_line_stipple_t *stipple, uint32_t i)
+{
+    unsigned int position;
+    unsigned int repeated;
+
+    if (!stipple)
+        return 1;
+    position = stipple->position;
+    repeated = stipple->repeated;
+    gfx3d_line_place_advance(&position, &repeated, stipple->length, stipple->repeat, i);
+    return (stipple->bits >> (position & 31)) & 1;
+}
+
+/* Calls span for the major pixels a to b of a line at minor pixel q that its stipple draws, walked from its first:
+   a pixel a row, or runs of a row. */
 static void
-walk_line(const gfx3d_state_t *st, const line_t *ln, gfx3d_span_t span, void *priv)
+line_run(const gfx3d_state_t *st, const line_t *ln, const gfx3d_line_stipple_t *stipple, int64_t q, int64_t a,
+         int64_t b, gfx3d_span_t span, void *priv)
+{
+    for (int64_t s = a, e; s <= b; s = e + 1) {
+        const int drawn = stipple_draws(stipple, (uint32_t) ((s - ln->m0) * ln->mstep));
+
+        e = stipple ? s : b;
+        while (stipple && (e < b) && (stipple_draws(stipple, (uint32_t) ((e + 1 - ln->m0) * ln->mstep)) == drawn))
+            e++;
+        if (!drawn)
+            continue;
+        if (ln->ymajor)
+            line_span(st, s, q, q + 1, span, priv);
+        else
+            line_span(st, q, s, e + 1, span, priv);
+    }
+}
+
+/* Calls span for the pixels of a line inside the clip that its stipple draws: the major pixels inside it, then a
+   pixel a row, or the runs of a row. */
+static void
+walk_line(const gfx3d_state_t *st, const line_t *ln, const gfx3d_line_stipple_t *stipple, gfx3d_span_t span,
+          void *priv)
 {
     int64_t              lo = ln->p_lo;
     int64_t              hi = ln->p_hi;
@@ -1586,14 +1623,18 @@ walk_line(const gfx3d_state_t *st, const line_t *ln, gfx3d_span_t span, void *pr
         const int64_t q = line_minor(ln, p);
 
         end = p;
-        if (ln->ymajor) {
-            line_span(st, p, q, q + 1, span, priv);
-            continue;
-        }
-        while ((end < hi) && (line_minor(ln, end + 1) == q))
+        while (!ln->ymajor && (end < hi) && (line_minor(ln, end + 1) == q))
             end++;
-        line_span(st, q, p, end + 1, span, priv);
+        line_run(st, ln, stipple, q, p, end, span, priv);
     }
+}
+
+uint32_t
+gfx3d_line_walked(const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, int last_pixel, float pixel_center)
+{
+    line_t ln;
+
+    return line_setup(v0, v1, last_pixel, pixel_center, &ln) ? (uint32_t) (ln.p_hi - ln.p_lo + 1) : 0;
 }
 
 /* The attribute planes of a line: along its major axis from v0's at the centre of its first pixel to v1's at the
@@ -1707,9 +1748,43 @@ gfx3d_draw_fixed_spans(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const
     return covered;
 }
 
+/* A wide line's major pixels, clipped or not (gfx3d_draw_wide_line): the one at v0's end in first, and how many; a
+   run down the axis takes them from first down. 0 when it has none. */
+static uint32_t
+wide_major(const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, float pixel_center, int64_t *first)
+{
+    const double dx  = (double) v1->x - v0->x;
+    const double dy  = (double) v1->y - v0->y;
+    const int    xm  = fabs(dx) >= fabs(dy);
+    const double run = xm ? dx : dy;
+    const double ms  = (xm ? v0->x : v0->y) - pixel_center;
+    const double me  = (xm ? v1->x : v1->y) - pixel_center;
+
+    if (!isfinite(run) || (run == 0.0) || !isfinite(ms) || !isfinite(me))
+        return 0;
+    *first = line_held((run > 0.0) ? ceil(ms) : floor(ms));
+    return (uint32_t) ((run > 0.0) ? (line_held(ceil(me)) - *first) : (*first - line_held(floor(me))));
+}
+
+uint32_t
+gfx3d_wide_line_walked(const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, float pixel_center)
+{
+    int64_t first;
+
+    return wide_major(v0, v1, pixel_center, &first);
+}
+
 unsigned int
 gfx3d_draw_wide_line(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0,
                      const gfx3d_vertex_t *v1, float width, float pixel_center)
+{
+    return gfx3d_draw_stippled_wide_line(mem, st, v0, v1, width, pixel_center, NULL);
+}
+
+unsigned int
+gfx3d_draw_stippled_wide_line(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0,
+                              const gfx3d_vertex_t *v1, float width, float pixel_center,
+                              const gfx3d_line_stipple_t *stipple)
 {
     const double       dx    = (double) v1->x - v0->x;
     const double       dy    = (double) v1->y - v0->y;
@@ -1731,9 +1806,12 @@ gfx3d_draw_wide_line(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const g
     unsigned int       covered = 0;
     int                first;
     int                last;
+    int64_t            m0 = 0; /* the major pixel at v0's end */
 
     if (!isfinite(run) || (run == 0.0) || (lo >= hi) || (nlo >= nhi) || !isfinite(ms) || !isfinite(me))
         return 0;
+    if (stipple)
+        wide_major(v0, v1, pixel_center, &m0);
     /* the end the line starts at taken, the other not, whichever way it runs */
     first = held_pixel((run > 0.0) ? ceil(fmin(ms, me) - c) : (floor(fmin(ms, me) - c) + 1.0), lo, hi);
     last  = held_pixel((run > 0.0) ? ceil(fmax(ms, me) - c) : (floor(fmax(ms, me) - c) + 1.0), lo, hi);
@@ -1751,7 +1829,7 @@ gfx3d_draw_wide_line(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const g
         const int    q1 = held_pixel(floor(m + width * 0.5) + 1.0, nlo, nhi);
         gfx3d_attr_t at;
 
-        if (q0 >= q1)
+        if ((q0 >= q1) || !stipple_draws(stipple, (uint32_t) ((run > 0.0) ? (p - m0) : (m0 - p))))
             continue;
 #define WIDE_AT(f) at.f = start.f + delta.f * (float) t;
         GFX3D_ATTR_FIELDS(WIDE_AT)
@@ -1775,13 +1853,21 @@ unsigned int
 gfx3d_draw_line(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
                 int last_pixel, float pixel_center)
 {
-    return gfx3d_draw_line_rows(mem, st, v0, v1, last_pixel, pixel_center, 0, 1, NULL);
+    return gfx3d_draw_line_rows(mem, st, v0, v1, last_pixel, pixel_center, 0, 1, NULL, NULL);
+}
+
+unsigned int
+gfx3d_draw_stippled_line(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0,
+                         const gfx3d_vertex_t *v1, int last_pixel, float pixel_center,
+                         const gfx3d_line_stipple_t *stipple)
+{
+    return gfx3d_draw_line_rows(mem, st, v0, v1, last_pixel, pixel_center, 0, 1, NULL, stipple);
 }
 
 unsigned int
 gfx3d_draw_line_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0,
                      const gfx3d_vertex_t *v1, int last_pixel, float pixel_center, unsigned int row, unsigned int rows,
-                     const gfx3d_compiled_t *compiled)
+                     const gfx3d_compiled_t *compiled, const gfx3d_line_stipple_t *stipple)
 {
     line_t ln;
     draw_t d;
@@ -1791,13 +1877,14 @@ gfx3d_draw_line_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const g
     DRAW_CLEAR(&d);
     line_planes(st, v0, v1, &ln, pixel_center, &d.planes);
     draw_init(&d, mem, st, pixel_center, row, rows, compiled);
-    walk_line(st, &ln, draw_span, &d);
+    walk_line(st, &ln, stipple, draw_span, &d);
     return d.covered;
 }
 
 int
 gfx3d_line_runs(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, int last_pixel,
-                float pixel_center, gfx3d_attr_t planes[3], gfx3d_span_t span, void *priv)
+                float pixel_center, const gfx3d_line_stipple_t *stipple, gfx3d_attr_t planes[3], gfx3d_span_t span,
+                void *priv)
 {
     line_t   ln;
     planes_t p;
@@ -1808,13 +1895,13 @@ gfx3d_line_runs(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_v
     planes[0] = p.base;
     planes[1] = p.dx;
     planes[2] = p.dy;
-    walk_line(st, &ln, span, priv);
+    walk_line(st, &ln, stipple, span, priv);
     return 1;
 }
 
 unsigned int
 gfx3d_count_line(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, int last_pixel,
-                 float pixel_center)
+                 float pixel_center, const gfx3d_line_stipple_t *stipple)
 {
     line_t ln;
     draw_t d;
@@ -1824,7 +1911,7 @@ gfx3d_count_line(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_
     DRAW_CLEAR(&d);
     d.state = st;
     d.rows  = 1;
-    walk_line(st, &ln, count_span, &d);
+    walk_line(st, &ln, stipple, count_span, &d);
     return d.covered;
 }
 

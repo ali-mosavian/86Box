@@ -2312,7 +2312,7 @@ line_run(void *priv, int y, int x0, int x1)
 
 static int
 gpu_draw_line(void *priv, const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, int last_pixel,
-              float pixel_center)
+              float pixel_center, const gfx3d_line_stipple_t *stipple)
 {
     gpu_t      *v = (gpu_t *) priv;
     line_draw_t l;
@@ -2333,7 +2333,7 @@ gpu_draw_line(void *priv, const gfx3d_state_t *st, const gfx3d_vertex_t *v0, con
     l.v            = v;
     l.st           = st;
     l.pixel_center = pixel_center;
-    gfx3d_line_runs(st, v0, v1, last_pixel, pixel_center, l.planes, line_run, &l);
+    gfx3d_line_runs(st, v0, v1, last_pixel, pixel_center, stipple, l.planes, line_run, &l);
     line_rectangle(&l);
     drawn(v);
     return 1;

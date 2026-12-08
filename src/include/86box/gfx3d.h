@@ -1417,6 +1417,17 @@ typedef struct gfx3d_line_pattern_t {
     unsigned int         repeated; /* pixels position has had */
 } gfx3d_line_pattern_t;
 
+/* A line's stipple: walked pixel i of a line, from v0's end and clipped or not, is drawn only where bit c of bits is
+   set, c the position mod 32 its place reaches i pixels on, counted as along a line pattern (gfx3d_line_pattern_t):
+   repeat pixels at each position, then the next, back to 0 at length. */
+typedef struct gfx3d_line_stipple_t {
+    uint32_t     bits;
+    unsigned int length; /* positions, the last length - 1 */
+    unsigned int repeat; /* pixels at each position */
+    unsigned int position;
+    unsigned int repeated; /* pixels position has had */
+} gfx3d_line_stipple_t;
+
 #define GFX3D_BLIT_HELD   1 /* the pixels reach video memory at a synchronize */
 #define GFX3D_BLIT_LANDED 2 /* the pixels are in memory on return */
 
@@ -1495,6 +1506,12 @@ extern gfx3d_coverage_t gfx3d_draw(gfx3d_renderer_t *renderer, const gfx3d_state
 extern gfx3d_coverage_t gfx3d_wide_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
                                         const gfx3d_vertex_t *v1, float width, float pixel_center);
 
+/* As gfx3d_wide_line, under a stipple (gfx3d_draw_stippled_wide_line), whose place on return is past the line's major
+   pixels, clipped or not. */
+extern gfx3d_coverage_t gfx3d_stippled_wide_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state,
+                                                 const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, float width,
+                                                 float pixel_center, gfx3d_line_stipple_t *stipple);
+
 /* Draws spans of a span state, the rows of a trapezoid engine such as the ATI 3D Rage's, each with its sums: in memory
    on every backend, on the caller's thread, after what was drawn over their bytes, as gfx3d_wide_line draws. The pixels
    are in memory on return. A state gfx3d_spans_drawn refuses draws nothing. carry is the X error diffusion's, which
@@ -1505,6 +1522,12 @@ extern gfx3d_coverage_t gfx3d_draw_spans(gfx3d_renderer_t *renderer, const gfx3d
 /* As gfx3d_draw_line, as gfx3d_draw draws a triangle. */
 extern gfx3d_coverage_t gfx3d_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
                                    const gfx3d_vertex_t *v1, int last_pixel, float pixel_center);
+
+/* As gfx3d_line, under a stipple (gfx3d_draw_stippled_line), whose place on return is past the line's walk, its
+   major pixels clipped or not. */
+extern gfx3d_coverage_t gfx3d_stippled_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state,
+                                            const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, int last_pixel,
+                                            float pixel_center, gfx3d_line_stipple_t *stipple);
 
 /* Draws a point of a size as Celsius and Direct3D draw one: the square of side size about v, as gfx3d_draw draws the
    triangle of its top left, top right and bottom left corners and that of its top right, bottom right and bottom
@@ -1875,6 +1898,12 @@ extern unsigned int gfx3d_draw_triangle(const gfx3d_memory_t *mem, const gfx3d_s
 extern unsigned int gfx3d_draw_line(const gfx3d_memory_t *mem, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
                                     const gfx3d_vertex_t *v1, int last_pixel, float pixel_center);
 
+/* As gfx3d_draw_line, drawing only the major pixels the stipple draws, walked from v0's end; it stays as it was.
+   NULL: none. */
+extern unsigned int gfx3d_draw_stippled_line(const gfx3d_memory_t *mem, const gfx3d_state_t *state,
+                                             const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, int last_pixel,
+                                             float pixel_center, const gfx3d_line_stipple_t *stipple);
+
 /* Rasterizes a wide line as Celsius draws one: along its major axis, x unless it runs further in y, the pixels p from
    the end it starts at, taken, to the other, not, inside the clip (ceil(c - pixel_center) of each end c running
    up, floor(c - pixel_center) + 1 running down); on each, at t = (p + pixel_center - the start's coordinate) / its
@@ -1883,6 +1912,12 @@ extern unsigned int gfx3d_draw_line(const gfx3d_memory_t *mem, const gfx3d_state
    rectangle, before depth and alpha tests. */
 extern unsigned int gfx3d_draw_wide_line(const gfx3d_memory_t *mem, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
                                          const gfx3d_vertex_t *v1, float width, float pixel_center);
+
+/* As gfx3d_draw_wide_line, drawing a major pixel's minor pixels only where the stipple draws that major pixel, walked
+   from v0's end; it stays as it was. NULL: none. */
+extern unsigned int gfx3d_draw_stippled_wide_line(const gfx3d_memory_t *mem, const gfx3d_state_t *state,
+                                                  const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, float width,
+                                                  float pixel_center, const gfx3d_line_stipple_t *stipple);
 
 /* Rasterizes spans of a span state, each pixel's colour and depth its sums read as the state's span rules say, inside
    the clip; a state gfx3d_draw_spans draws nothing of draws nothing here either. Returns the pixels inside the clip,

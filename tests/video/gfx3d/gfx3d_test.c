@@ -1483,9 +1483,9 @@ test_paged_memory(void)
             if (i == 20) {
                 gfx3d_draw_line(&unpaged, &ref, &v[0], &v[1], 1, 0.5f);
                 if (batch)
-                    gfx3d_batch_draw_line(batch, &st, NULL, &v[0], &v[1], 1, 0.5f);
+                    gfx3d_batch_draw_line(batch, &st, NULL, &v[0], &v[1], 1, 0.5f, NULL);
                 else
-                    gfx3d_draw_line_rows(&paged, &st, &v[0], &v[1], 1, 0.5f, 0, 1, &code);
+                    gfx3d_draw_line_rows(&paged, &st, &v[0], &v[1], 1, 0.5f, 0, 1, &code, NULL);
             }
         }
         if (batch) {
@@ -2484,6 +2484,89 @@ test_line_renderer(void)
             memcpy(expected, vram, sizeof(vram));
             CHECK(lit_pixels() > 200);
         }
+    }
+    gfx3d_renderer_close(renderer);
+}
+
+/* A stipple's place n pixels on, counted afresh from one inside its counts: the pixels from position 0 on. */
+static void
+stipple_after(const gfx3d_line_stipple_t *s, unsigned int n, gfx3d_line_stipple_t *after)
+{
+    const unsigned int total = s->position * s->repeat + s->repeated + n;
+
+    *after          = *s;
+    after->position = (total / s->repeat) % s->length;
+    after->repeated = total % s->repeat;
+}
+
+/* Whether a stipple draws walked pixel i, counted afresh. */
+static int
+stipple_bit(const gfx3d_line_stipple_t *s, unsigned int i)
+{
+    gfx3d_line_stipple_t at;
+
+    stipple_after(s, i, &at);
+    return (s->bits >> at.position) & 1;
+}
+
+/* Draws a stippled line, or a wide one of width 3, from (x0, y0) to (x1, y1) on a clear target with a renderer; 1
+   when the pixels lit, the fragments counted and the place left are those of walked pixel i, of n, at major pixel
+   m0 + i * step, the minor pixels across it q0 to q0 + across - 1, clipped or not, drawn where its bit is set. */
+static int
+stippled_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *st, float x0, float y0, float x1, float y1,
+              int last_pixel, int wide, int m0, int step, unsigned int n, int q0, int across)
+{
+    static const gfx3d_line_stipple_t start = { 0x5b3, 12, 2, 3, 1 };
+    const gfx3d_vertex_t              a     = vertex(x0, y0, 0, 0xffffffff);
+    const gfx3d_vertex_t              b     = vertex(x1, y1, 0, 0xffffffff);
+    const int                         ymaj  = fabsf(y1 - y0) > fabsf(x1 - x0);
+    gfx3d_line_stipple_t              s     = start;
+    gfx3d_line_stipple_t              past;
+    gfx3d_coverage_t                  c;
+    int                               ok    = 1;
+    int                               drawn = 0;
+
+    memset(vram, 0, PITCH * HEIGHT);
+    c = wide ? gfx3d_stippled_wide_line(renderer, st, &a, &b, 3.0f, 0.5f, &s)
+             : gfx3d_stippled_line(renderer, st, &a, &b, last_pixel, 0.5f, &s);
+    gfx3d_synchronize(renderer);
+    for (unsigned int i = 0; i < n; i++)
+        for (int q = q0; q < (q0 + across); q++) {
+            const int m  = m0 + (int) i * step;
+            const int in = (ymaj ? m : q) >= st->clip_top;
+            const int on = stipple_bit(&start, i) && in;
+
+            ok &= !pixel(ymaj ? q : m, ymaj ? m : q) == !on;
+            drawn += on;
+        }
+    stipple_after(&start, n, &past);
+    return ok && (lit_pixels() == drawn) && (c.fragments == (uint64_t) drawn) && (s.position == past.position)
+        && (s.repeated == past.repeated);
+}
+
+/* A line under a stipple draws walked pixel i, from v0's end and clipped or not, where the stipple's bit at its place
+   i pixels on is set, and leaves the place past its major pixels: left to right and back, steep and clipped, and
+   wide both ways; interpreted, compiled and by four threads. */
+static void
+test_line_stipple(void)
+{
+    gfx3d_renderer_t *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    gfx3d_state_t     st;
+
+    if (!renderer)
+        return;
+    gfx3d_renderer_set_coverage(renderer, 1);
+    state_rgb565(&st);
+    for (int pass = 0; pass < 3; pass++) {
+        gfx3d_renderer_set_jit(renderer, pass ? GFX3D_JIT_ON : GFX3D_JIT_OFF);
+        gfx3d_renderer_set_threads(renderer, (pass == 2) ? 4 : 1);
+        CHECK(stippled_line(renderer, &st, 1, 3.5f, 29, 3.5f, 1, 0, 1, 1, 29, 3, 1));
+        CHECK(stippled_line(renderer, &st, 30, 7.5f, 2, 7.5f, 0, 0, 30, -1, 28, 7, 1));
+        st.clip_top = 12;
+        CHECK(stippled_line(renderer, &st, 5.5f, 2, 5.5f, 30, 1, 0, 2, 1, 29, 5, 1));
+        st.clip_top = 0;
+        CHECK(stippled_line(renderer, &st, 1, 16.5f, 29, 16.5f, 1, 1, 1, 1, 28, 15, 3));
+        CHECK(stippled_line(renderer, &st, 29, 22.5f, 1, 22.5f, 1, 1, 28, -1, 28, 21, 3));
     }
     gfx3d_renderer_close(renderer);
 }
@@ -10741,6 +10824,7 @@ main(void)
     test_line_walk();
     test_line_attributes();
     test_line_renderer();
+    test_line_stipple();
     test_batch_flushes_on_target_change();
     test_batch_draws_past_the_row_at_once();
     test_batch_tiled_level_bands();

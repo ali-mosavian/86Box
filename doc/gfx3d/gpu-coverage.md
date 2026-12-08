@@ -19,9 +19,9 @@ A phase lands only with its exact path: a draw the GPU takes today is never refu
 
 | Operation | On the GPU | Otherwise |
 |---|---|---|
-| `gfx3d_draw`, `gfx3d_line`, `gfx3d_point` | yes, but for the refusals below | |
+| `gfx3d_draw`, `gfx3d_line`, `gfx3d_stippled_line`, `gfx3d_point` | yes, but for the refusals below; a stippled line as the runs its stipple leaves | |
 | `gfx3d_draw_spans` | never | by design: spans step wide fixed point sums, and X error diffusion reads the pixel before |
-| `gfx3d_wide_line` | never | debt, G1: every NV10 and NV15 Celsius line; as the runs of pixels the walk covers, as a thin line is drawn |
+| `gfx3d_wide_line`, `gfx3d_stippled_wide_line` | never | debt, G1: every NV10 and NV15 Celsius line; as the runs of pixels the walk covers, as a thin line is drawn |
 | `gfx3d_fill` | into memory when no copy overlaps; into the one overlapping copy of the same buffer and pixel size when it holds the value exactly | refused: G2; into an interleaved buffer that a copy overlaps: debt, until SLI draws on the GPU |
 | `gfx3d_blit` | a plain copy (`plain_copy`) from a copy holding drawing memory lacks | nothing held, overlap, or a split page: in memory, by design, as the CPU is cheaper there; any other blit: G2 |
 | `gfx3d_blit_line`, `gfx3d_blit_triangle` | never: the backend has no such operation | G2 |

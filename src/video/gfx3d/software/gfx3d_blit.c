@@ -305,24 +305,31 @@ line_pattern_value(const gfx3d_line_pattern_t *pat, unsigned int i, uint32_t *p)
 }
 
 void
-gfx3d_line_pattern_advance(gfx3d_line_pattern_t *pattern, uint32_t pixels)
+gfx3d_line_place_advance(unsigned int *position, unsigned int *repeated, unsigned int length, unsigned int repeat,
+                         uint32_t pixels)
 {
-    const uint64_t repeat = pattern->repeat ? pattern->repeat : 1;
-    const uint64_t length = pattern->length ? pattern->length : 1;
+    const uint64_t r = repeat ? repeat : 1;
+    const uint64_t n = length ? length : 1;
     uint64_t       left;
-    uint64_t       position;
+    uint64_t       next;
 
     /* the pixels the position has left, this one among them; a start past repeat leaves it at this one */
-    left = (pattern->repeated < repeat) ? (repeat - pattern->repeated) : 1;
+    left = (*repeated < r) ? (r - *repeated) : 1;
     if (pixels < left) {
-        pattern->repeated += pixels;
+        *repeated += pixels;
         return;
     }
     /* then whole positions, from the next one on */
-    position          = ((pattern->position + (uint64_t) 1) < length) ? (pattern->position + (uint64_t) 1) : 0;
-    pixels            = (uint32_t) (pixels - left);
-    pattern->position = (unsigned int) ((position + pixels / repeat) % length);
-    pattern->repeated = (unsigned int) (pixels % repeat);
+    next      = ((*position + (uint64_t) 1) < n) ? (*position + (uint64_t) 1) : 0;
+    pixels    = (uint32_t) (pixels - left);
+    *position = (unsigned int) ((next + pixels / r) % n);
+    *repeated = (unsigned int) (pixels % r);
+}
+
+void
+gfx3d_line_pattern_advance(gfx3d_line_pattern_t *pattern, uint32_t pixels)
+{
+    gfx3d_line_place_advance(&pattern->position, &pattern->repeated, pattern->length, pattern->repeat, pixels);
 }
 
 int

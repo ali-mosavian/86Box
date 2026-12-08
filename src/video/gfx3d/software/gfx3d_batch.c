@@ -85,6 +85,7 @@ typedef struct draw_call_t {
     int                   line;       /* a line from v[0] to v[1] */
     int                   last_pixel; /* the line's */
     const gfx3d_vertex_t *v[3];
+    const gfx3d_line_stipple_t *stipple; /* the line's; NULL: none */
 } draw_call_t;
 
 /* A draw the batch keeps: a draw_call_t with its vertices copied. */
@@ -94,6 +95,8 @@ typedef struct batch_draw_t {
     int            line;
     int            last_pixel;
     gfx3d_vertex_t v[3];
+    int                  stippled;
+    gfx3d_line_stipple_t stipple;
 } batch_draw_t;
 
 typedef struct worker_t {
@@ -251,7 +254,8 @@ draw_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const draw_call_t 
           const gfx3d_compiled_t *compiled)
 {
     if (c->line)
-        gfx3d_draw_line_rows(mem, st, c->v[0], c->v[1], c->last_pixel, c->pixel_center, row, rows, compiled);
+        gfx3d_draw_line_rows(mem, st, c->v[0], c->v[1], c->last_pixel, c->pixel_center, row, rows, compiled,
+                             c->stipple);
     else
         gfx3d_draw_triangle_rows(mem, st, c->v[0], c->v[1], c->v[2], c->pixel_center, row, rows, compiled);
 }
@@ -263,7 +267,8 @@ batch_run(gfx3d_batch_t *b, unsigned int row)
         const batch_draw_t   *d = &b->draws[i];
         const stored_state_t *s = &b->states[d->state];
         const draw_call_t     c = {
-            d->pixel_center, d->line, d->last_pixel, { &d->v[0], &d->v[1], &d->v[2] }
+            d->pixel_center, d->line, d->last_pixel, { &d->v[0], &d->v[1], &d->v[2] },
+               d->stippled ? &d->stipple : NULL
         };
 
         draw_rows(&b->quiet, &s->state, &c, row, b->workers, &s->compiled);
@@ -545,6 +550,9 @@ batch_add(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, const dra
     d->last_pixel   = call->last_pixel;
     for (unsigned int k = 0; k < 3; k++)
         d->v[k] = *call->v[k];
+    d->stippled = call->stipple != NULL;
+    if (d->stippled)
+        d->stipple = *call->stipple;
 }
 
 void
@@ -575,10 +583,11 @@ gfx3d_batch_draw(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, co
 
 void
 gfx3d_batch_draw_line(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, const gfx3d_vertex_t *v0,
-                      const gfx3d_vertex_t *v1, int last_pixel, float pixel_center)
+                      const gfx3d_vertex_t *v1, int last_pixel, float pixel_center, const gfx3d_line_stipple_t *stipple)
 {
     const draw_call_t call = {
-        pixel_center, 1, last_pixel, { v0, v1, v1 }
+        pixel_center, 1, last_pixel, { v0, v1, v1 },
+           stipple
     };
     int x0;
     int y0;

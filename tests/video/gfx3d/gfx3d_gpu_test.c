@@ -1344,6 +1344,48 @@ test_color_op_and_texel_offset(gfx3d_renderer_t *gpu)
         }
 }
 
+/* Stippled lines drawn on the backend as software draws them: Gouraud and depth-tested, each from a place of its own,
+   drawn by the backend itself, then in memory under a raster operation it refuses. */
+static void
+test_stippled_lines(gfx3d_renderer_t *gpu)
+{
+    gfx3d_state_t     st;
+    gfx3d_transfers_t before;
+    gfx3d_transfers_t after;
+    int               diff;
+
+    for (int refused = 0; refused < 2; refused++) {
+        reset_memory();
+        target(&st, GFX3D_FMT_RGB565);
+        st.depth_test  = 1;
+        st.depth_write = 1;
+        st.depth_func  = GFX3D_CMP_LESS;
+        st.rop         = refused ? 0x66 : GFX3D_ROP_SRCCOPY; /* S xor D */
+        gfx3d_synchronize(gpu);
+        before = gfx3d_transfers(gpu);
+        for (unsigned int i = 0; i < 50; i++) {
+            const gfx3d_vertex_t       a = random_vertex();
+            const gfx3d_vertex_t       b = random_vertex();
+            const gfx3d_line_stipple_t s = { 0x3c5au + i * 0x1111u, 3 + i % 14, 1 + i % 4, i % 3, i % 2 };
+            gfx3d_line_stipple_t       g = s;
+
+            gfx3d_stippled_line(gpu, &st, &a, &b, (int) (i & 1), 0.5f, &g);
+            gfx3d_draw_stippled_line(&cpu_mem, &st, &a, &b, (int) (i & 1), 0.5f, &s);
+        }
+        gfx3d_synchronize(gpu);
+        after = gfx3d_transfers(gpu);
+        if (!refused && (after.draws == before.draws)) {
+            fprintf(stderr, "stippled lines: the backend drew none\n");
+            failures++;
+        }
+        diff = differences(&st, 1);
+        if (diff > OUTLIERS) {
+            fprintf(stderr, "stippled lines%s: %d pixels differ\n", refused ? ", refused" : "", diff);
+            failures++;
+        }
+    }
+}
+
 /* Wide lines, which every backend draws in memory, land between the triangles the backend draws as on software. */
 static void
 test_wide_lines(gfx3d_renderer_t *gpu)
@@ -3454,6 +3496,7 @@ main(int argc, char **argv)
     test_texels_without_identity(gpu);
     test_coverage(gpu);
     test_lines(gpu);
+    test_stippled_lines(gpu);
     test_wide_clip(gpu);
     test_points(gpu);
     test_wide_lines(gpu);

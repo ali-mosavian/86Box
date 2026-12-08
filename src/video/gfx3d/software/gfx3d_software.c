@@ -76,16 +76,16 @@ software_draw(void *priv, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, 
 
 static int
 software_draw_line(void *priv, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
-                   int last_pixel, float pixel_center)
+                   int last_pixel, float pixel_center, const gfx3d_line_stipple_t *stipple)
 {
     software_t            *sw       = (software_t *) priv;
     const gfx3d_compiled_t compiled = { sw->jit ? gfx3d_jit_span(sw->jit, state) : NULL,
                                         sw->jit_mode == GFX3D_JIT_VERIFY };
 
     if (sw->batch)
-        gfx3d_batch_draw_line(sw->batch, state, compiled.fn, v0, v1, last_pixel, pixel_center);
+        gfx3d_batch_draw_line(sw->batch, state, compiled.fn, v0, v1, last_pixel, pixel_center, stipple);
     else
-        gfx3d_draw_line_rows(&sw->mem, state, v0, v1, last_pixel, pixel_center, 0, 1, &compiled);
+        gfx3d_draw_line_rows(&sw->mem, state, v0, v1, last_pixel, pixel_center, 0, 1, &compiled, stipple);
     return 1;
 }
 

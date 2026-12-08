@@ -36,9 +36,9 @@ typedef struct gfx3d_backend_ops_t {
     /* 0 when the backend cannot draw the triangle */
     int (*draw)(void *priv, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
                 const gfx3d_vertex_t *v2, float pixel_center);
-    /* NULL, or 0: the backend cannot draw the line */
+    /* NULL, or 0: the backend cannot draw the line; stipple NULL: none, else read at the call */
     int (*draw_line)(void *priv, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
-                     int last_pixel, float pixel_center);
+                     int last_pixel, float pixel_center, const gfx3d_line_stipple_t *stipple);
     void (*synchronize)(void *priv);
     int (*synchronize_range)(void *priv, uint32_t offset, uint32_t size);  /* NULL: synchronize everything */
     void (*synchronize_begin)(void *priv, uint32_t offset, uint32_t size); /* NULL: nothing to start */
@@ -114,22 +114,30 @@ extern unsigned int gfx3d_draw_triangle_rows(const gfx3d_memory_t *mem, const gf
                                              const gfx3d_vertex_t *v2, float pixel_center, unsigned int row,
                                              unsigned int rows, const gfx3d_compiled_t *compiled);
 
-/* The pixels gfx3d_draw_triangle and gfx3d_draw_line return, without drawing them. */
+/* The pixels gfx3d_draw_triangle and gfx3d_draw_stippled_line return, without drawing them. */
 extern unsigned int gfx3d_count_triangle(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
                                          const gfx3d_vertex_t *v2, float pixel_center);
 extern unsigned int gfx3d_count_line(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
-                                     int last_pixel, float pixel_center);
+                                     int last_pixel, float pixel_center, const gfx3d_line_stipple_t *stipple);
 
-/* As gfx3d_draw_line, drawing only the rows of row of rows, as gfx3d_draw_triangle_rows. */
+/* As gfx3d_draw_stippled_line, drawing only the rows of row of rows, as gfx3d_draw_triangle_rows. */
 extern unsigned int gfx3d_draw_line_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0,
                                          const gfx3d_vertex_t *v1, int last_pixel, float pixel_center, unsigned int row,
-                                         unsigned int rows, const gfx3d_compiled_t *compiled);
+                                         unsigned int rows, const gfx3d_compiled_t *compiled,
+                                         const gfx3d_line_stipple_t *stipple);
 
-/* A line as gfx3d_draw_line draws it: its attribute planes, the value at (x, y) planes[0] + planes[1] * x +
+/* A line as gfx3d_draw_stippled_line draws it: its attribute planes, the value at (x, y) planes[0] + planes[1] * x +
    planes[2] * y of the attributes perspective takes as s * w and t * w, and span(priv, y, x0, x1) for each run of
    pixels it draws inside the clip rows; 0 when it draws none. */
 extern int gfx3d_line_runs(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, int last_pixel,
-                           float pixel_center, gfx3d_attr_t planes[3], gfx3d_span_t span, void *priv);
+                           float pixel_center, const gfx3d_line_stipple_t *stipple, gfx3d_attr_t planes[3],
+                           gfx3d_span_t span, void *priv);
+
+/* The major pixels a line walks (gfx3d_stippled_line) and a wide line has (gfx3d_stippled_wide_line), clipped or
+   not. */
+extern uint32_t gfx3d_line_walked(const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, int last_pixel,
+                                  float pixel_center);
+extern uint32_t gfx3d_wide_line_walked(const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, float pixel_center);
 
 /* The columns x0 to x1 and rows y0 to y1 of the pixels a line draws, unclipped; 0 when it draws none. */
 extern int gfx3d_line_bounds(const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, int last_pixel, float pixel_center,
@@ -180,6 +188,11 @@ gfx3d_step_hold(const gfx3d_step_t *s, int64_t t)
 
 /* Moves a line pattern on past pixels walked pixels. */
 extern void gfx3d_line_pattern_advance(gfx3d_line_pattern_t *pattern, uint32_t pixels);
+
+/* Moves the place of a line pattern or stipple, its position and the pixels that has had, on past pixels walked
+   pixels, as gfx3d_line_pattern_t counts them. */
+extern void gfx3d_line_place_advance(unsigned int *position, unsigned int *repeated, unsigned int length,
+                                     unsigned int repeat, uint32_t pixels);
 
 /* Bytes [begin, end) that pixels x0 to x1 of rows y0 to y1 of a buffer, inclusive, span: from the first to the last,
    whole bands of tiles of a tiled buffer, all of one in a Morton order. */
@@ -442,7 +455,8 @@ extern void           gfx3d_batch_draw(gfx3d_batch_t *batch, const gfx3d_state_t
                                        const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2,
                                        float pixel_center);
 extern void           gfx3d_batch_draw_line(gfx3d_batch_t *batch, const gfx3d_state_t *st, gfx3d_span_fn fn,
-                                            const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, int last_pixel, float pixel_center);
+                                            const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, int last_pixel, float pixel_center,
+                                            const gfx3d_line_stipple_t *stipple);
 /* Draws the batch into video memory and empties it. */
 extern void         gfx3d_batch_flush(gfx3d_batch_t *batch);
 extern unsigned int gfx3d_batch_pending(const gfx3d_batch_t *batch); /* draws waiting */
