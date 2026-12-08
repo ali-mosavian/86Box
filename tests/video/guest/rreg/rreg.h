@@ -67,6 +67,24 @@ long plat_read_fw(const char *path, u8 *buf, u32 size);
 /* bytes of locked system memory (pages = bytes / 4096, at most 1024); bus[i] gets page i's bus address (0 if the
    kernel would not say). */
 volatile u8 *plat_sysmem(u32 bytes, u32 *bus, u32 pages);
+u32  plat_us(void); /* a microsecond count (the guest's clock; wraps every 71 minutes) */
+u16  plat_inw(u16 port);
+u32  plat_inl(u16 port);
+void plat_outw(u16 port, u16 value);
+void plat_outl(u16 port, u32 value);
+
+/* The board's PCI configuration space through DEVICE/config (the kernel's own configuration cycles): size 1, 2 or 4
+   bytes at an offset aligned to it. A read that fails gives FFFFFFFFh; a write returns 0 on success. */
+u32 plat_cfg_read(u32 off, u32 size);
+int plat_cfg_write(u32 off, u32 size, u32 value);
+/* BAR n (0-5, 6 the expansion ROM) as the kernel placed it, from DEVICE/resource: 0 and its bus address and size,
+   or -1. */
+int plat_bar(int n, u32 *start, u32 *size);
+/* BAR n's first bytes mapped through DEVICE/resource<n>, uncached; 0 on failure. */
+volatile u8 *plat_map_bar(int n, u32 bytes);
+/* Physical memory from phys (page aligned) through /dev/mem, uncached: the expansion ROM, the VGA window. */
+volatile u8 *plat_map_phys(u32 phys, u32 bytes);
+void         plat_unmap(volatile u8 *p, u32 bytes);
 
 /* ---- formatting ---- */
 
@@ -232,6 +250,7 @@ typedef struct rr_block {
 extern const rr_block rr_blocks[];
 
 void rr_cases_core(rr *r);   /* rreg_core_cases.c: the board's identity and the core's own checks */
+void rr_cases_bus(rr *r);    /* rreg_bus.c: configuration space, apertures, clocks, MC, GART, surfaces, DMA, interrupts */
 void rr_cases_cp(rr *r);     /* rreg_cp.c: the command processor, the RBBM, synchronisation, engine time */
 void rr_cases_2d(rr *r);     /* rreg_2d.c: surfaces, coordinates, scissors, datatypes, ROP3, sources, brushes */
 void rr_cases_2dpkt(rr *r);  /* rreg_2dpkt.c: host data, compare, CLUT, triggers, lines and the 2D packets */

@@ -7,7 +7,9 @@
 
    DEVICE is the board's /sys/bus/pci/devices/<slot>: its resource0 (BAR0, video memory) and resource2 (BAR2,
    registers) are mapped, and its device and revision files name the chip. iopl(3) gives port E9h, where every log
-   line also goes for the host's runner. Based on nvreg_linux.c (tests/video/guest/nvreg). */
+   line also goes for the host's runner, and the board's I/O BAR. Its config file gives the cases configuration
+   space, its resource files the other BARs, and /dev/mem the expansion ROM and the VGA window. Based on
+   nvreg_linux.c (tests/video/guest/nvreg). */
 #include "rreg.h"
 #include "rreg_regs.h"
 
@@ -52,10 +54,13 @@ enum { SYS_EXIT         = 1,
        SYS_OPEN         = 5,
        SYS_CLOSE        = 6,
        SYS_GETTIMEOFDAY = 78,
+       SYS_MUNMAP       = 91,
        SYS_IOPL         = 110,
        SYS_LLSEEK       = 140,
        SYS_FSYNC        = 118,
        SYS_NANOSLEEP    = 162,
+       SYS_PREAD64      = 180,
+       SYS_PWRITE64     = 181,
        SYS_MMAP2        = 192 };
 
 #define O_RDONLY   0
@@ -68,15 +73,22 @@ enum { SYS_EXIT         = 1,
 #define MAP_SHARED 1
 #define MAP_SYSMEM 0xa022 /* MAP_PRIVATE | MAP_ANONYMOUS | MAP_LOCKED | MAP_POPULATE */
 
+/* length bytes of path from page pg, shared and (O_SYNC) uncached. */
 static volatile u8 *
-map(const char *path, u32 length)
+map_at(const char *path, u32 length, u32 pg)
 {
     long fd = sys3(SYS_OPEN, (long) path, O_RDWR | O_SYNC, 0);
     if (fd < 0)
         return 0;
-    long r = sys6(SYS_MMAP2, 0, (long) length, PROT_RW, MAP_SHARED, fd, 0);
+    long r = sys6(SYS_MMAP2, 0, (long) length, PROT_RW, MAP_SHARED, fd, (long) pg);
     sys3(SYS_CLOSE, fd, 0, 0);
     return (r < 0 && r > -4096) ? 0 : (volatile u8 *) r;
+}
+
+static volatile u8 *
+map(const char *path, u32 length)
+{
+    return map_at(path, length, 0);
 }
 
 /* gcc may emit these for structure copies. */
@@ -117,6 +129,34 @@ plat_outb(u16 port, u8 value)
     __asm__ volatile("outb %0, %1" : : "a"(value), "Nd"(port));
 }
 
+u16
+plat_inw(u16 port)
+{
+    u16 v;
+    __asm__ volatile("inw %1, %0" : "=a"(v) : "Nd"(port));
+    return v;
+}
+
+u32
+plat_inl(u16 port)
+{
+    u32 v;
+    __asm__ volatile("inl %1, %0" : "=a"(v) : "Nd"(port));
+    return v;
+}
+
+void
+plat_outw(u16 port, u16 value)
+{
+    __asm__ volatile("outw %0, %1" : : "a"(value), "Nd"(port));
+}
+
+void
+plat_outl(u16 port, u32 value)
+{
+    __asm__ volatile("outl %0, %1" : : "a"(value), "Nd"(port));
+}
+
 static unsigned
 length(const char *s)
 {
@@ -154,6 +194,14 @@ plat_ms(void)
     long tv[2];
     sys3(SYS_GETTIMEOFDAY, (long) tv, 0, 0);
     return (u32) tv[0] * 1000u + (u32) tv[1] / 1000u;
+}
+
+u32
+plat_us(void)
+{
+    long tv[2];
+    sys3(SYS_GETTIMEOFDAY, (long) tv, 0, 0);
+    return (u32) tv[0] * 1000000u + (u32) tv[1];
 }
 
 /* The runner (vmrun.py) pauses the machine on the line and saves the screen; the hold covers the line's trip, as
@@ -209,6 +257,29 @@ same(const char *a, const char *b)
     return *a == *b;
 }
 
+/* A hex number ("0x5159", leading blanks skipped) as a value, its low 32 bits; *end past it. */
+static u32
+hex_at(const char *p, const char **end)
+{
+    while (*p == ' ')
+        p++;
+    if (p[0] == '0' && p[1] == 'x')
+        p += 2;
+    u32 v = 0;
+    for (;; p++) {
+        u32 d = (*p >= '0' && *p <= '9') ? (u32) (*p - '0')
+            : (*p >= 'a' && *p <= 'f')   ? (u32) (*p - 'a' + 10)
+            : (*p >= 'A' && *p <= 'F')   ? (u32) (*p - 'A' + 10)
+                                         : 16;
+        if (d > 15)
+            break;
+        v = v * 16 + d;
+    }
+    if (end)
+        *end = p;
+    return v;
+}
+
 /* A sysfs number file ("0x5159\n") as a value. */
 static u32
 sysfs_hex(const char *dir, const char *name)
@@ -219,17 +290,86 @@ sysfs_hex(const char *dir, const char *name)
     if (n <= 0)
         return 0;
     text[n] = 0;
-    u32 v   = 0;
-    for (const char *p = text[0] == '0' && text[1] == 'x' ? text + 2 : text; *p; p++) {
-        u32 d = (*p >= '0' && *p <= '9') ? (u32) (*p - '0')
-            : (*p >= 'a' && *p <= 'f')   ? (u32) (*p - 'a' + 10)
-            : (*p >= 'A' && *p <= 'F')   ? (u32) (*p - 'A' + 10)
-                                         : 16;
-        if (d > 15)
-            break;
-        v = v * 16 + d;
+    return hex_at(text, 0);
+}
+
+/* ---- the board's configuration space, BARs and physical memory ---- */
+
+static const char *dev_dir; /* DEVICE, as run() got it */
+static long        cfg_fd = -1;
+
+static long
+cfg_file(void)
+{
+    if (cfg_fd < 0 && dev_dir) {
+        char path[256];
+        rr_sprintf(path, sizeof(path), "%s/config", dev_dir);
+        cfg_fd = sys3(SYS_OPEN, (long) path, O_RDWR, 0);
     }
+    return cfg_fd;
+}
+
+/* pread64/pwrite64 take the 64-bit offset as two registers on i386. */
+u32
+plat_cfg_read(u32 off, u32 size)
+{
+    u32 v = 0;
+    if (cfg_file() < 0 || sys6(SYS_PREAD64, cfg_fd, (long) &v, (long) size, (long) off, 0, 0) != (long) size)
+        return 0xffffffffu;
     return v;
+}
+
+int
+plat_cfg_write(u32 off, u32 size, u32 value)
+{
+    if (cfg_file() < 0)
+        return -1;
+    return sys6(SYS_PWRITE64, cfg_fd, (long) &value, (long) size, (long) off, 0, 0) == (long) size ? 0 : -1;
+}
+
+/* DEVICE/resource has one line a resource, "start end flags" in hex: BARs 0-5, then the ROM. */
+int
+plat_bar(int n, u32 *start, u32 *size)
+{
+    char path[256], text[1024];
+    rr_sprintf(path, sizeof(path), "%s/resource", dev_dir);
+    long len = read_file(path, text, sizeof(text) - 1);
+    if (len <= 0)
+        return -1;
+    text[len]     = 0;
+    const char *p = text;
+    for (int line = 0; line < n; line++) {
+        while (*p && *p != '\n')
+            p++;
+        if (!*p)
+            return -1;
+        p++;
+    }
+    u32 first = hex_at(p, &p), last = hex_at(p, &p);
+    *start    = first;
+    *size     = (first || last) && last >= first ? last - first + 1 : 0;
+    return 0;
+}
+
+volatile u8 *
+plat_map_bar(int n, u32 bytes)
+{
+    char path[256];
+    rr_sprintf(path, sizeof(path), "%s/resource%d", dev_dir, n);
+    return map(path, bytes);
+}
+
+/* /dev/mem lets root map what is not RAM, and the first megabyte (CONFIG_STRICT_DEVMEM). */
+volatile u8 *
+plat_map_phys(u32 phys, u32 bytes)
+{
+    return map_at("/dev/mem", bytes, phys >> 12);
+}
+
+void
+plat_unmap(volatile u8 *p, u32 bytes)
+{
+    sys3(SYS_MUNMAP, (long) p, (long) bytes, 0);
 }
 
 /* The R100's ids are 5144h-5147h (QD-QG), the RV100's 5159h-515Ah (QY, QZ); Linux radeon_family.h, pci ids. */
@@ -267,6 +407,7 @@ run(int argc, char **argv)
         plat_log("FATAL usage: rreg DEVICE [-fw R100_cp.bin] [-o LOG] [-only PREFIX] [-dump DIR]");
         return 1;
     }
+    dev_dir = dev;
     char path[256];
     rr_sprintf(path, sizeof(path), "%s/resource2", dev);
     r->mmio = map(path, 0x10000);
