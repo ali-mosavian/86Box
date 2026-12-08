@@ -1371,6 +1371,12 @@ The 3D functions:
 | `threed_yuv_texture_tests`, `threed_planar_yuv_texture_tests` | 4:2:2 byte orders, planar 4:2:0 |
 | `threed_npot_texture_tests` | NON_POWER2 size and pitch |
 | `threed_perspective_tests` | PERSPECTIVE_ENABLE on and off |
+| `threed_stipple_tests` | The polygon stipple RAM through RE_STIPPLE_ADDR/DATA, RE_MISC offsets, little and big bit order, the 1CC4h alias |
+| `threed_line_pattern_tests` | RE_LINE_PATTERN's bits, repeat counts, AUTO_RESET, big order, RE_LINE_STATE carried to the next line |
+| `threed_rop_tests` | RB3D_ROPCNTL under ROP_ENABLE: XOR, COPY_INVERTED, COPY, off |
+| `threed_color_key_tests` | Texture colour keys: CHROMA_FUNC equal and not equal, the nearest texel's test, the zero rule under a linear filter |
+| `threed_w_buffer_tests` | DEPTH_FORMAT 7, 9, 11, SE_W0_RANGE under W0_NORMALIZE, the drivers' W clears |
+| `threed_cube_map_tests` | Faces at PP_CUBIC_OFFSET and TXOFFSET on each unit, both face orders, faces behind the GART, a bump map on a cube map's set |
 | `threed_vertex_buffer_tests` | 2Fh with 28h and 2Ah, two arrays, 23h listed and indexed, a TCL draw on the RV100 |
 | `engine_time_tests` | 3D busy bits in RBBM_STATUS until the draw's time passes |
 
@@ -1424,7 +1430,8 @@ These are 86Box's choices where no source decides, not hardware behaviour.
   widths above 1.
 - Colour: formats 3, 4, 6, 7, 8, 15; a buffer outside MC_FB_LOCATION draws nothing; macro wins when both tile bits
   are set; macro tiles as eight 256-byte rows. Dither is an ordered 4×4 dither for every mode; ROUND_ENABLE rounds.
-- Depth: always rows, on the R100 too; formats other than 2 and 4 are 16-bit; stencil only in format 2; the R100
+- Depth: always rows, on the R100 too; formats 0 and 7 are 16-bit, 2, 3 and 9 24-bit with the stencil byte above, 4,
+  5 and 11 32-bit (7, 9 and 11 W as a float, 3 and 5 as integer Z); stencil on the 24-bit formats; the R100
   stencil-op bug is not reproduced. Z compression and HiZ are not modelled; 3D_CLEAR_ZMASK fills the depth at the
   packet within the clip window; on the RV100 any mask bit keeps a tile.
 - Blend: factor codes outside 1-13 and 32-42 read as zero; clamped and unclamped forms alike.

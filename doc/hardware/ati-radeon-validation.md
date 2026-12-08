@@ -22,8 +22,8 @@ documents; each fixed gap added a check that failed before its fix.
 | `mc_channel_tests`, `memory_tests` | MEM_CNTL channels, MC_STATUS, CONFIG_MEMSIZE as POST leaves it |
 | `clock_tests`, `ppll_tests`, `clk_pwrmgt_tests` | PLL window, test counter, pixel PLL, clock power management |
 | `ddc_tests`, `i2c_tests` | Open-drain DDC pads and EDID, the hardware I2C master |
-| `surface_tests` | SURFACE_CNTL and SURFACE0-7: byte swaps and tiled CPU access |
-| `display_tests` | Extended CRTC, pitch, offset, palette, cursor, scanout |
+| `surface_tests` | SURFACE_CNTL and SURFACE0-7: tiled CPU access (byte swaps are not translated) |
+| `display_tests`, `crtc_reset_tests` | Extended CRTC, pitch, offset, palette, cursor, scanout; CRTC1 with its timing at reset |
 | `overlay_tests`, `overlay_gamma_tests` | OV0 lock, flip, window, transform (S3.11 and S3.8), keys, gamma unit |
 | `irq_tests`, `dma_tests` | GEN_INT_CNTL/STATUS, vblank and vline, bus-master DMA |
 | `cp_tests`, `cp_wait_tests` | Ring, indirect buffers, microcode RAM, PM4 types, WAIT_UNTIL, scratch writeback |
@@ -36,7 +36,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `threed_color_key_tests` | Texture colour keys as ATI's Direct3D driver sets them: CHROMA_FUNC equal and not equal, the nearest texel's test and the zero rule under a linear filter, the unit's enable |
 | `threed_w_buffer_tests` | The W buffer as ATI's drivers set it: DEPTH_FORMAT 7, 9 and 11, W far in SE_W0_RANGE under W0_NORMALIZE, the 16-bit Z-mask clear in 16-bit words; W picks the nearer W where a Z buffer picks the nearer z |
 | `threed_setup_tests` … `threed_vertex_buffer_tests` (23 functions) | Setup, threads, depth and Z-mask, rectangles, pixel pipe, textures, routes, combine units, AGP textures, bump maps, three units and three blend stages, cube maps, mip levels, DXT and tiling, YUV and NPOT textures, planar YUV, perspective, vertex buffers |
-| `tcl_port_tests`, `tcl_draw_tests`, `tcl_clip_tests`, `tcl_guard_tests`, `tcl_fog_tests`, `tcl_light_tests` | TCL memories, transform, clipping, guard band, fog, lighting |
+| `tcl_port_tests`, `tcl_draw_tests`, `tcl_clip_tests`, `tcl_guard_tests`, `tcl_fog_tests`, `tcl_blend_tests`, `tcl_tween_tests`, `tcl_texgen_tests`, `tcl_light_tests` | TCL memories, transform, clipping, guard band, fog, vertex blending, tweening, texture coordinate generation, lighting |
 | `engine_time_tests` | The time the 2D and 3D engines take, the CP hold |
 | `trace_tests` | `BOX_VIDEO_TRACE` output and loop folding |
 

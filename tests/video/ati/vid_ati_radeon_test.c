@@ -1655,7 +1655,7 @@ cp_wait_tests(void)
     CHECK(rd(RADEON_BIOS_0_SCRATCH) == 0x55 && rd(RADEON_CP_RB_RPTR) == 9 && get32(WB + 0x20) == 9);
     CHECK(rd(RADEON_RBBM_STATUS) == 0x140 && rd(RADEON_CP_STAT) == 0);
 
-    /* With no flip pending it holds at once; so does a wait on the
+    /* With no flip pending the wait is met at once; so is a wait on the
        second CRTC's flip (ENG_DISPLAY_SELECT), which this model lacks. */
     ring_put(9, 0x000005c8);
     ring_put(10, 1);

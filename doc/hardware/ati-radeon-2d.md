@@ -955,9 +955,11 @@ measurement exists:
 - DST_X and DST_Y stay after an operation, except DST_WIDTH_X_INCY (y += height) and the DP_CNTL [3], [4] advance.
 - HOSTDATA_BLT sizes colour data by the geometry and ignores the count; its mono rows start on a byte; source 3 with
   source datatype 1 takes the multi-record glyph form.
-- SMALLTEXT reads the first header and skips the second; dX and dY are signed. PAINT corners are signed 16-bit.
+- SMALLTEXT reads one header a glyph, or two under ATI 4.13.7189's microcode build, told by the RAM's hash
+  ([CP](ati-radeon-cp.md#microcode-builds)); dX and dY are signed. PAINT corners are signed 16-bit.
   TRANS_BITBLT puts x in [29:16].
-- Colour compare follows the M6 RRG: function 4 draws on equal. Function 7 stores the source XOR DP_SRC_FRGD_CLR cut
+- Colour compare: on the R100 function 4 skips a pixel on equal and 5 on unequal, the reverse of the M6 RRG's text
+  (Catalyst 6.11's keyed TRANS_BITBLT; `trans_blit_tests`). Function 7 stores the source XOR DP_SRC_FRGD_CLR cut
   to the pixel width; reserved functions and CLR_CMP_SRC 3 always draw.
 - Brush types 2-5, 8, 9, 11 and 12 follow the R128 SDK; type 14 is solid in registers and rejects a packet. The brush
   origin is added to the screen coordinate. BRUSH_Y_X is read as x [4:0], y [12:8], line start [20:16].

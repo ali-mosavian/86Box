@@ -1267,6 +1267,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `ddc_tests` | Pad read-back, EDID by bit-banging the monitor's pad, the unused pad, the RW mask |
 | `i2c_tests` | The 7189 miniVDD's stop sequence, NACK with no device, a two-byte read from an EEPROM |
 | `clock_tests` | PLL_TEST_CNTL's counter as the BIOS delay routine uses it |
+| `crtc_reset_tests` | CRTC1 with every timing register at its reset zero: no blank, sync or line events, no frames, a blank 640x480 raster (the UMS X server's early CRTC_GEN_CNTL write) |
 | `ppll_tests` | PPLL resets, Catalyst 6.2's 640x480 sequence, atomic update with and without ATOMIC_UPDATE_SYNC, VGA sets, masks |
 | `display_tests` | Catalyst 6.2's desktop: offset lock and take, vblank and vsync events, palette, tiled and row starts, FLIP_CNTL, DISPLAY_DIS and DAC_PDWN blanking, cursor lock and drawing, DAC comparators |
 | `overlay_tests` | OV0 resets, the 7189 lock and flip sequence, its LIN_TRANS, the window delay, graphics keys at 8 and 16 bpp, the RV100's S3.8 coefficients |

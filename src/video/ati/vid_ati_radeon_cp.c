@@ -56,9 +56,10 @@
  *          engines before every packet. WAIT_CRTC_PFLIP waits while a
  *          written CRTC_OFFSET is not yet taken (the display's
  *          radeon_cp_wait_check releases it); with ENG_DISPLAY_SELECT
- *          it is the second CRTC's, which is not modelled and holds.
- *          The raster line, DMA, overlay and external conditions are
- *          not modelled and hold, as does a WAIT_UNTIL the CPU writes.
+ *          it is the second CRTC's, which is not modelled and counts as
+ *          met. The raster line, DMA, overlay and external conditions
+ *          are not modelled and count as met, as does a WAIT_UNTIL the
+ *          CPU writes.
  *          Windows XP's Direct3D driver starts each frame's indirect
  *          buffer with WAIT_CRTC_PFLIP after flipping from the ring:
  *          without the wait it clears and draws the buffer on show.

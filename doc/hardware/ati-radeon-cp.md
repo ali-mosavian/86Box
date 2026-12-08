@@ -488,8 +488,8 @@ pitch-offset, colours, coordinates) are in [2D](ati-radeon-2d.md); VTX_FMT, VF_C
 | 9Ch | CNTL_TRANS_BITBLT | GMC settings, CLR_CMP_CNTL, source reference, destination reference, source xy, destination xy, size | Catalyst 6.11 |
 
 The "GMC settings" are the GMC dword and the optional dwords its low bits select: source and destination
-pitch-offset, scissors, then the brush ([2D](ati-radeon-2d.md)). The model also takes 99h as a GMC form of 19h; no
-header names it.
+pitch-offset, scissors, then the brush ([2D](ati-radeon-2d.md)). The model also takes 99h as a GMC form of 19h, as the
+Rage 128 SDK's CNTL_NEXT_CHAR; no R100 header names it.
 
 ### Worked example
 

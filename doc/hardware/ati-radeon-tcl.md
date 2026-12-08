@@ -879,6 +879,7 @@ PER_LIGHT_CTL_0 = 27h:
 | `tcl_fog_tests` | LINEAR fog (0, 1, −0.5) at z 0.5 gives f = 0.75: red under blue fog is (191, 0, 64); without COMPUTE_SPECULAR, blue |
 | `tcl_blend_tests` | The XP driver's 1–3 weight blends move a rectangle by the blend of MODELPROJECT_1–3; no blend operations or positions not blended leave it; normals blend through IT_MODELVIEW_n (N.L 0.25), eye positions through MODELVIEW_n (fog 0.375) |
 | `tcl_tween_tests` | The drivers' tween: a weight kept from the factor's draw (a 1-weight blend moves 48 pixels); t 0.25 to a second position 1 to the right moves 32; normals tweened give N.L 0.75 |
+| `tcl_texgen_tests` | Texture coordinates from the eye normal, through a TEXMAT, the reflection vector, LOCAL_VIEWER, and input set 0 with S and T swapped |
 | `tcl_light_tests` | The worked lighting example |
 
 `BOX_VIDEO_TRACE=1` logs every register and CP access, including each index and data port dword. The driver tables in
