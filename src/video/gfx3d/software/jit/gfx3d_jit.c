@@ -13,9 +13,11 @@
  *          The cache has a fixed number of blocks, each a slot of
  *          executable memory and the state it was compiled for. A lookup
  *          tries the block used last, then compares a hash of the state
- *          and the state itself; a miss compiles into a free block or the
- *          one used longest ago. A state the compiler refuses is cached
- *          too, so it is not tried again while it stays.
+ *          and the state itself, both over the bytes that decide its draws
+ *          (gfx3d_states_alike): the texture stages it does not read are
+ *          left out. A miss compiles into a free block or the one used
+ *          longest ago. A state the compiler refuses is cached too, so it
+ *          is not tried again while it stays.
  *
  *          On Apple arm64 a thread may write or run its JIT pages, never
  *          both: writes happen between pthread_jit_write_protect_np(0) and
@@ -70,15 +72,24 @@ struct gfx3d_jit_t {
 
 static unsigned int verify_mismatches;
 
+/* FNV-1a of size bytes, from the hash h of those before them. */
 static uint64_t
-fnv1a(const void *data, size_t size)
+fnv1a(uint64_t h, const void *data, size_t size)
 {
     const uint8_t *p = (const uint8_t *) data;
-    uint64_t       h = 0xcbf29ce484222325ull;
 
     for (size_t i = 0; i < size; i++)
         h = (h ^ p[i]) * 0x100000001b3ull;
     return h;
+}
+
+/* The hash of the bytes that decide a state's draws (gfx3d_states_alike), those the blocks are keyed by. */
+static uint64_t
+state_hash(const gfx3d_state_t *st)
+{
+    const uint64_t head = fnv1a(0xcbf29ce484222325ull, st, gfx3d_state_head(st));
+
+    return fnv1a(head, (const uint8_t *) st + GFX3D_STATE_TAIL, sizeof(*st) - GFX3D_STATE_TAIL);
 }
 
 gfx3d_jit_t *
@@ -148,14 +159,14 @@ gfx3d_jit_span(gfx3d_jit_t *jit, const gfx3d_state_t *st)
     uint64_t     hash;
     unsigned int slot = 0;
 
-    if (b->valid && !memcmp(&b->key, st, sizeof(*st))) {
+    if (b->valid && gfx3d_states_alike(&b->key, st)) {
         b->last_used = ++jit->generation;
         return b->fn;
     }
-    hash = fnv1a(st, sizeof(*st));
+    hash = state_hash(st);
     for (unsigned int i = 0; i < JIT_BLOCKS; i++) {
         b = &jit->blocks[i];
-        if (b->valid && (b->hash == hash) && !memcmp(&b->key, st, sizeof(*st))) {
+        if (b->valid && (b->hash == hash) && gfx3d_states_alike(&b->key, st)) {
             b->last_used = ++jit->generation;
             jit->mru     = i;
             return b->fn;

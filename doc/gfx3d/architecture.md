@@ -12,8 +12,9 @@ them into the chip's memory, byte for byte as the chip does, on the host CPU or 
 - **Memory is the truth.** What a backend holds reaches memory at a synchronize, before the CPU or scan-out reads it.
 - **Open/closed.** A chip's behaviour is a field or enum value whose zero leaves everything as it was. A backend is a
   table of operations.
-- **Plain values.** A description holds what it means, with no calls back into the chip. Draws batch while their
-  states match byte for byte.
+- **Plain values.** A description holds what it means, with no calls back into the chip. Draws batch, and share a
+  compiled span, while their states match byte for byte, the texture stages past a state's count left out
+  (`gfx3d_states_alike`).
 
 ## Layers
 

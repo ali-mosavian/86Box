@@ -30,13 +30,13 @@ typedef struct draw_t {
     const gfx3d_memory_t *mem;
     const gfx3d_state_t  *state;
     planes_t              planes;
+    unsigned int          floats; /* the planes' first floats a span steps: gfx3d_attr_floats; the rest are 0 */
     float                 pixel_center;
     unsigned int          covered;
     unsigned int          row; /* the rows drawn: the colour buffer's own rows % rows == row */
     unsigned int          rows;
     gfx3d_compiled_t      compiled;
     int                   reports; /* a buffer's memory is told of the bytes written */
-    int                   counts;  /* covered is counted and nothing drawn */
     gfx3d_span_memory_t   span;    /* last, set only for a compiled span: the memory it draws in */
 } draw_t;
 
@@ -75,12 +75,33 @@ channel(uint32_t argb, unsigned int shift)
     return (argb >> shift) & 0xff;
 }
 
-static inline void
-attr_step(gfx3d_attr_t *a, const gfx3d_attr_t *d, float n)
+/* a += d * n over count floats, a constant where it is inlined, so the loop unrolls. */
+__attribute__((always_inline)) static inline void
+step_floats(float *a, const float *d, float n, unsigned int count)
 {
-#define STEP(f) a->f += d->f * n;
-    GFX3D_ATTR_FIELDS(STEP)
-#undef STEP
+    for (unsigned int i = 0; i < count; i++)
+        a[i] += d[i] * n;
+}
+
+/* a += d * n over the attributes' first floats, those a draw reads: 12, 16 or all of them (gfx3d_attr_floats), each
+   count unrolled. */
+static inline void
+attr_step(gfx3d_attr_t *a, const gfx3d_attr_t *d, float n, unsigned int floats)
+{
+    float       *af = (float *) a;
+    const float *df = (const float *) d;
+
+    switch (floats) {
+        case 12:
+            step_floats(af, df, n, 12);
+            break;
+        case 16:
+            step_floats(af, df, n, 16);
+            break;
+        default:
+            step_floats(af, df, n, GFX3D_ATTR_FLOATS);
+            break;
+    }
 }
 
 /* Blend factor for one channel; src, prefog and dst are ARGB8888. */
@@ -694,6 +715,7 @@ shade_pixels(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t
     const gfx3d_memory_t *zmem   = gfx3d_buffer_memory(mem, &st->depth_buffer);
     const int             xs     = (x0 > st->clip_left) ? x0 : st->clip_left;
     const int             xe     = (x1 < st->clip_right) ? x1 : st->clip_right;
+    const unsigned int    floats = gfx3d_attr_floats(st);
     gfx3d_combiner_t      combiner;
     int                   keyed;
     gfx3d_attr_t          p;
@@ -711,10 +733,10 @@ shade_pixels(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t
     } else {
         p = *start;
         if (xs != x0)
-            attr_step(&p, dx, (float) (xs - x0));
+            attr_step(&p, dx, (float) (xs - x0), floats);
     }
 
-    for (int x = xs; x < xe; x++, fixed ? span_skip(&q, 1) : attr_step(&p, dx, 1.0f)) {
+    for (int x = xs; x < xe; x++, fixed ? span_skip(&q, 1) : attr_step(&p, dx, 1.0f, floats)) {
         const uint32_t      zaddr       = pixel_address(flat, &st->depth_buffer, x, y, zbytes);
         const float         zc          = fixed ? 0.0f : ((p.z > 0.0f) ? ((p.z < 1.0f) ? p.z : 1.0f) : 0.0f); /* NaN is 0 */
         const uint32_t      z           = fixed ? min_u32(fixed_value(&st->span_depth, q.z.at), zmax) : pixel_depth(st, zc, p.w, zmax);
@@ -856,16 +878,29 @@ setup_plane(float a0, float a1, float a2, double x0, double y0, double ex1, doub
     *base = (float) ((double) a0 - ddx * x0 - ddy * y0);
 }
 
-static gfx3d_attr_t
-prepare(const gfx3d_state_t *st, const gfx3d_attr_t *a)
+/* Slot i's coordinates of a vertex's attributes as their planes take them: with perspective, s and t times w. */
+static inline gfx3d_coord_t
+coord_taken(const gfx3d_state_t *st, const gfx3d_attr_t *a, unsigned int i)
+{
+    gfx3d_coord_t c = a->tex[i];
+
+    if (st->perspective) {
+        c.s *= c.w;
+        c.t *= c.w;
+    }
+    return c;
+}
+
+/* A vertex's attributes as its planes take them: the coordinates of the slots read (bit i for slot i) as coord_taken
+   takes them. */
+static inline gfx3d_attr_t
+prepare(const gfx3d_state_t *st, const gfx3d_attr_t *a, unsigned int slots)
 {
     gfx3d_attr_t out = *a;
 
-    if (st->perspective)
-        for (int i = 0; i < GFX3D_MAX_TEXTURES; i++) {
-            out.tex[i].s *= a->tex[i].w;
-            out.tex[i].t *= a->tex[i].w;
-        }
+    for (unsigned int i = 0; i < GFX3D_MAX_TEXTURES; i++)
+        if ((slots >> i) & 1)
+            out.tex[i] = coord_taken(st, a, i);
     return out;
 }
 
@@ -1033,18 +1068,19 @@ paged_span(const gfx3d_span_memory_t *at, const gfx3d_state_t *st, int y, int x0
            const gfx3d_attr_t *dx, const gfx3d_attr_t *dy)
 {
     const gfx3d_memory_t *mem    = &at->mem;
-    const unsigned int  cbytes = gfx3d_bytes_per_pixel(st->color_format);
+    const unsigned int    cbytes = gfx3d_bytes_per_pixel(st->color_format);
     const unsigned int    zbytes = gfx3d_depth_bytes(st);
-    const int           depth  = st->depth_test || st->depth_write;
-    const int           xs     = (x0 > st->clip_left) ? x0 : st->clip_left;
-    const int           xe     = (x1 < st->clip_right) ? x1 : st->clip_right;
+    const int             depth  = st->depth_test || st->depth_write;
+    const int             xs     = (x0 > st->clip_left) ? x0 : st->clip_left;
+    const int             xe     = (x1 < st->clip_right) ? x1 : st->clip_right;
+    const unsigned int    floats = gfx3d_attr_floats(st);
     gfx3d_span_memory_t   span   = *at;
-    gfx3d_attr_t        p      = *start;
+    gfx3d_attr_t          p      = *start;
 
     if ((y < st->clip_top) || (y >= st->clip_bottom) || (xs >= xe))
         return;
     if (xs != x0)
-        attr_step(&p, dx, (float) (xs - x0));
+        attr_step(&p, dx, (float) (xs - x0), floats);
     for (int x = xs, n; x < xe; x += n) {
         n = paged_run(mem, &st->color_buffer, x, xe, y, cbytes, &span.color_delta);
         if (depth && n) {
@@ -1059,7 +1095,7 @@ paged_span(const gfx3d_span_memory_t *at, const gfx3d_state_t *st, int y, int x0
             gfx3d_shade_span(mem, st, y, x, x + 1, &p, dx, dy);
         }
         for (int i = 0; i < n; i++)
-            attr_step(&p, dx, 1.0f);
+            attr_step(&p, dx, 1.0f, floats);
     }
 }
 
@@ -1088,7 +1124,7 @@ shade_run(const draw_t *d, int y, int x0, int x1, int x_start, const gfx3d_attr_
     gfx3d_attr_t         at = *start;
 
     if (x0 != x_start)
-        attr_step(&at, &d->planes.dx, (float) (x0 - x_start));
+        attr_step(&at, &d->planes.dx, (float) (x0 - x_start), d->floats);
     if (!d->compiled.fn)
         gfx3d_shade_span(d->mem, st, y, x0, x1, &at, &d->planes.dx, &d->planes.dy);
     else if (!d->compiled.verify)
@@ -1106,7 +1142,7 @@ paged_compiled(const gfx3d_state_t *st)
 {
     if ((st->color_buffer.layout == GFX3D_LAYOUT_TILES) || ((st->depth_test || st->depth_write) && (st->depth_buffer.layout == GFX3D_LAYOUT_TILES)))
         return 0;
-    for (unsigned int i = 0; (i < st->textures) && (i < GFX3D_MAX_TEXTURES); i++)
+    for (unsigned int i = 0; i < gfx3d_stages_read(st); i++)
         if (!st->texture[i].memory)
             return 0;
     return 1;
@@ -1119,6 +1155,7 @@ draw_init(draw_t *d, const gfx3d_memory_t *mem, const gfx3d_state_t *st, float p
 {
     d->mem          = mem;
     d->state        = st;
+    d->floats       = gfx3d_attr_floats(st);
     d->pixel_center = pixel_center;
     d->row          = row;
     d->rows         = rows;
@@ -1147,27 +1184,49 @@ count_runs(const gfx3d_state_t *st, int y, int x0, int x1)
     return count;
 }
 
+/* Whether the draw takes row y of a span, its columns x0 to x1 clipped to cx0 to cx1: some of them, a row of its own
+   and one its colour buffer holds. */
+static int
+takes_row(const draw_t *d, int y, int x0, int x1, int *cx0, int *cx1)
+{
+    const gfx3d_state_t *st = d->state;
+
+    *cx0 = (x0 > st->clip_left) ? x0 : st->clip_left;
+    *cx1 = (x1 < st->clip_right) ? x1 : st->clip_right;
+    return (*cx0 < *cx1) && ((((unsigned int) y >> st->color_buffer.log2_interleave) % d->rows) == d->row)
+        && gfx3d_buffer_holds_row(&st->color_buffer, y);
+}
+
+/* Counts the pixels of a span the draw would cover, drawing none: the walk of a count, apart from draw_span so that
+   neither branches on which it is. */
+static void
+count_span(void *priv, int y, int x0, int x1)
+{
+    draw_t              *d  = (draw_t *) priv;
+    const gfx3d_state_t *st = d->state;
+    int                  cx0;
+    int                  cx1;
+
+    if (takes_row(d, y, x0, x1, &cx0, &cx1))
+        d->covered += st->clip_rects ? count_runs(st, y, cx0, cx1) : (unsigned int) (cx1 - cx0);
+}
+
 static void
 draw_span(void *priv, int y, int x0, int x1)
 {
-    draw_t              *d   = (draw_t *) priv;
-    const gfx3d_state_t *st  = d->state;
-    const int            cx0 = (x0 > st->clip_left) ? x0 : st->clip_left;
-    const int            cx1 = (x1 < st->clip_right) ? x1 : st->clip_right;
+    draw_t              *d  = (draw_t *) priv;
+    const gfx3d_state_t *st = d->state;
+    int                  cx0;
+    int                  cx1;
     gfx3d_attr_t         start;
     gfx3d_clip_run_t     runs[2 * GFX3D_MAX_CLIP_RECTS];
     unsigned int         n;
 
-    if ((cx0 >= cx1) || ((((unsigned int) y >> st->color_buffer.log2_interleave) % d->rows) != d->row)
-        || !gfx3d_buffer_holds_row(&st->color_buffer, y))
+    if (!takes_row(d, y, x0, x1, &cx0, &cx1))
         return;
-    if (d->counts) {
-        d->covered += st->clip_rects ? count_runs(st, y, cx0, cx1) : (unsigned int) (cx1 - cx0);
-        return;
-    }
     start = d->planes.base;
-    attr_step(&start, &d->planes.dx, (float) x0 + d->pixel_center);
-    attr_step(&start, &d->planes.dy, (float) y + d->pixel_center);
+    attr_step(&start, &d->planes.dx, (float) x0 + d->pixel_center, d->floats);
+    attr_step(&start, &d->planes.dy, (float) y + d->pixel_center, d->floats);
     if (!st->clip_rects) {
         d->covered += (unsigned int) (cx1 - cx0);
         shade_run(d, y, x0, x1, x0, &start);
@@ -1203,10 +1262,9 @@ gfx3d_count_triangle(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gf
     if (!has_area(gfx3d_triangle_area(v0, v1, v2)))
         return 0;
     DRAW_CLEAR(&d);
-    d.state  = st;
-    d.rows   = 1;
-    d.counts = 1;
-    gfx3d_walk_triangle(v0, v1, v2, st->clip_top, st->clip_bottom, pixel_center, draw_span, &d);
+    d.state = st;
+    d.rows  = 1;
+    gfx3d_walk_triangle(v0, v1, v2, st->clip_top, st->clip_bottom, pixel_center, count_span, &d);
     return d.covered;
 }
 
@@ -1217,7 +1275,7 @@ triangle_state(const gfx3d_state_t *st, const gfx3d_vertex_t *v, gfx3d_state_t *
 {
     const gfx3d_state_t *drawn = st;
 
-    for (unsigned int i = 0; (i < st->textures) && (i < GFX3D_MAX_TEXTURES); i++)
+    for (unsigned int i = 0; i < gfx3d_stages_read(st); i++)
         if (st->texture[i].lod_rule == GFX3D_LOD_TRIANGLE_W) {
             if (drawn == st) {
                 *own  = *st;
@@ -1233,39 +1291,51 @@ gfx3d_draw_triangle_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, con
                          const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2, float pixel_center, unsigned int row,
                          unsigned int rows, const gfx3d_compiled_t *compiled)
 {
-    const double ex1  = (double) v1->x - v0->x;
-    const double ey1  = (double) v1->y - v0->y;
-    const double ex2  = (double) v2->x - v0->x;
-    const double ey2  = (double) v2->y - v0->y;
-    const double area = gfx3d_triangle_area(v0, v1, v2);
-    gfx3d_attr_t a0;
-    gfx3d_attr_t a1;
-    gfx3d_attr_t a2;
-    gfx3d_state_t own;
-    draw_t        d;
-    double        inv_area;
+    const double        ex1  = (double) v1->x - v0->x;
+    const double        ey1  = (double) v1->y - v0->y;
+    const double        ex2  = (double) v2->x - v0->x;
+    const double        ey2  = (double) v2->y - v0->y;
+    const double        area = gfx3d_triangle_area(v0, v1, v2);
+    const gfx3d_attr_t *a0   = &v0->attr;
+    const gfx3d_attr_t *a1   = &v1->attr;
+    const gfx3d_attr_t *a2   = &v2->attr;
+    gfx3d_state_t       own;
+    draw_t              d;
+    double              inv_area;
+    unsigned int        slots;
 
     if (!has_area(area))
         return 0;
     inv_area = 1.0 / area;
 
-    a0 = prepare(st, &v0->attr);
-    a1 = prepare(st, &v1->attr);
-    a2 = prepare(st, &v2->attr);
+    /* the planes from the vertices' attributes as prepare takes them, the attributes not copied whole: copies cost the
+       small triangles more than their planes */
+    slots = gfx3d_slots_read(st);
     DRAW_CLEAR(&d);
-#define PLANE(f) setup_plane(a0.f, a1.f, a2.f, v0->x, v0->y, ex1, ey1, ex2, ey2, inv_area, &d.planes.base.f, &d.planes.dx.f, &d.planes.dy.f);
+#define PLANE_OF(x0, x1, x2, f) setup_plane(x0, x1, x2, v0->x, v0->y, ex1, ey1, ex2, ey2, inv_area, &d.planes.base.f, &d.planes.dx.f, &d.planes.dy.f);
+#define PLANE(f)                PLANE_OF(a0->f, a1->f, a2->f, f)
     GFX3D_SHARED_FIELDS(PLANE)
     for (unsigned int i = 0; i < GFX3D_MAX_TEXTURES; i++)
-        if (gfx3d_reads_coords(st, i)) { /* the others stay 0 */
-            GFX3D_COORD_FIELDS(PLANE, i)
+        if ((slots >> i) & 1) { /* the others stay 0 */
+            const gfx3d_coord_t c0 = coord_taken(st, a0, i);
+            const gfx3d_coord_t c1 = coord_taken(st, a1, i);
+            const gfx3d_coord_t c2 = coord_taken(st, a2, i);
+
+            PLANE_OF(c0.s, c1.s, c2.s, tex[i].s)
+            PLANE_OF(c0.t, c1.t, c2.t, tex[i].t)
+            PLANE_OF(c0.w, c1.w, c2.w, tex[i].w)
         }
+    if (gfx3d_reads_w(st)) {
+        PLANE(w)
+    }
 #undef PLANE
+#undef PLANE_OF
 
     if (!st->gouraud) {
         /* flat shading takes the colour of the first vertex */
-#define FLAT(f)             \
-    d.planes.base.f = a0.f; \
-    d.planes.dx.f   = 0.0f; \
+#define FLAT(f)              \
+    d.planes.base.f = a0->f; \
+    d.planes.dx.f   = 0.0f;  \
     d.planes.dy.f   = 0.0f;
         GFX3D_COLOR_FIELDS(FLAT)
 #undef FLAT
@@ -1435,8 +1505,8 @@ static void
 line_planes(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, const line_t *ln,
             float pixel_center, planes_t *planes)
 {
-    const gfx3d_attr_t a0    = prepare(st, &v0->attr);
-    const gfx3d_attr_t a1    = prepare(st, &v1->attr);
+    const gfx3d_attr_t a0    = prepare(st, &v0->attr, gfx3d_slots_read(st));
+    const gfx3d_attr_t a1    = prepare(st, &v1->attr, gfx3d_slots_read(st));
     gfx3d_attr_t      *along = ln->ymajor ? &planes->dy : &planes->dx;
     const double       step  = ln->len ? ((double) ln->mstep / (double) ln->len) : 0.0;
     const double       first = (double) ln->m0 + pixel_center;
@@ -1557,8 +1627,8 @@ gfx3d_draw_wide_line(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const g
     const int          nlo   = xm ? st->clip_top : st->clip_left;
     const int          nhi   = xm ? st->clip_bottom : st->clip_right;
     const double       c     = pixel_center;
-    const gfx3d_attr_t start = prepare(st, &v0->attr);
-    gfx3d_attr_t       delta = prepare(st, &v1->attr);
+    const gfx3d_attr_t start = prepare(st, &v0->attr, gfx3d_slots_read(st));
+    gfx3d_attr_t       delta = prepare(st, &v1->attr, gfx3d_slots_read(st));
     gfx3d_attr_t       along;
     gfx3d_attr_t       across;
     unsigned int       covered = 0;
@@ -1655,10 +1725,9 @@ gfx3d_count_line(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_
     if (!line_setup(v0, v1, last_pixel, pixel_center, &ln))
         return 0;
     DRAW_CLEAR(&d);
-    d.state  = st;
-    d.rows   = 1;
-    d.counts = 1;
-    walk_line(st, &ln, draw_span, &d);
+    d.state = st;
+    d.rows  = 1;
+    walk_line(st, &ln, count_span, &d);
     return d.covered;
 }
 

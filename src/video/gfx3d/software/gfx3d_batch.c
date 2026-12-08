@@ -79,11 +79,20 @@ typedef struct stored_state_t {
     uint32_t         palette[GFX3D_MAX_TEXTURES][256];
 } stored_state_t;
 
+/* A draw as its caller hands it over, its vertices the caller's. */
+typedef struct draw_call_t {
+    float                 pixel_center;
+    int                   line;       /* a line from v[0] to v[1] */
+    int                   last_pixel; /* the line's */
+    const gfx3d_vertex_t *v[3];
+} draw_call_t;
+
+/* A draw the batch keeps: a draw_call_t with its vertices copied. */
 typedef struct batch_draw_t {
     uint32_t       state; /* index into the batch's states */
     float          pixel_center;
-    int            line;       /* a line from v[0] to v[1] */
-    int            last_pixel; /* the line's */
+    int            line;
+    int            last_pixel;
     gfx3d_vertex_t v[3];
 } batch_draw_t;
 
@@ -238,13 +247,13 @@ texture_range(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, int *other)
 
 /* Draws the rows of row of rows of a draw, as gfx3d_draw_triangle_rows. */
 static void
-draw_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const batch_draw_t *d, unsigned int row, unsigned int rows,
+draw_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const draw_call_t *c, unsigned int row, unsigned int rows,
           const gfx3d_compiled_t *compiled)
 {
-    if (d->line)
-        gfx3d_draw_line_rows(mem, st, &d->v[0], &d->v[1], d->last_pixel, d->pixel_center, row, rows, compiled);
+    if (c->line)
+        gfx3d_draw_line_rows(mem, st, c->v[0], c->v[1], c->last_pixel, c->pixel_center, row, rows, compiled);
     else
-        gfx3d_draw_triangle_rows(mem, st, &d->v[0], &d->v[1], &d->v[2], d->pixel_center, row, rows, compiled);
+        gfx3d_draw_triangle_rows(mem, st, c->v[0], c->v[1], c->v[2], c->pixel_center, row, rows, compiled);
 }
 
 static void
@@ -253,8 +262,11 @@ batch_run(gfx3d_batch_t *b, unsigned int row)
     for (uint32_t i = 0; i < b->draw_count; i++) {
         const batch_draw_t   *d = &b->draws[i];
         const stored_state_t *s = &b->states[d->state];
+        const draw_call_t     c = {
+            d->pixel_center, d->line, d->last_pixel, { &d->v[0], &d->v[1], &d->v[2] }
+        };
 
-        draw_rows(&b->quiet, &s->state, d, row, b->workers, &s->compiled);
+        draw_rows(&b->quiet, &s->state, &c, row, b->workers, &s->compiled);
     }
 }
 
@@ -341,6 +353,12 @@ gfx3d_batch_pending(const gfx3d_batch_t *b)
     return b->draw_count;
 }
 
+unsigned int
+gfx3d_batch_states(const gfx3d_batch_t *b)
+{
+    return b->state_count;
+}
+
 void
 gfx3d_batch_sampled(const gfx3d_batch_t *b, gfx3d_extent_t *sampled)
 {
@@ -350,19 +368,19 @@ gfx3d_batch_sampled(const gfx3d_batch_t *b, gfx3d_extent_t *sampled)
     sampled->size   = some ? (uint32_t) (b->sampled.hi - b->sampled.lo) : 0;
 }
 
-/* The state as stored: st with its palettes in the stored copy's. Equal byte for byte means the same draw state. The
-   textures are compared one by one, and the bytes around them in place. */
+/* The state as stored: st with its palettes in the stored copy's. Equal in the bytes that decide its draws
+   (gfx3d_states_alike) means the same draw state. The texture stages st reads are compared one by one, and the bytes
+   around the stages in place. */
 static int
 same_state(const stored_state_t *s, const gfx3d_state_t *st)
 {
     const size_t   before = offsetof(gfx3d_state_t, texture);
-    const size_t   after  = before + sizeof(st->texture);
     const uint8_t *a      = (const uint8_t *) &s->state;
     const uint8_t *b      = (const uint8_t *) st;
 
-    if (memcmp(a, b, before) || memcmp(a + after, b + after, sizeof(*st) - after))
+    if (memcmp(a, b, before) || memcmp(a + GFX3D_STATE_TAIL, b + GFX3D_STATE_TAIL, sizeof(*st) - GFX3D_STATE_TAIL))
         return 0;
-    for (unsigned int i = 0; i < GFX3D_MAX_TEXTURES; i++) {
+    for (unsigned int i = 0; i < gfx3d_stages_read(st); i++) {
         const gfx3d_texture_t *tex = &st->texture[i];
         gfx3d_texture_t        probe;
 
@@ -455,7 +473,7 @@ gfx3d_batch_conflicts(const gfx3d_batch_t *b, const gfx3d_extent_t *written, con
 /* Adds a draw whose pixels lie in columns x0 to x1 and rows y0 to y1 of the clip, or draws it on the caller's thread
    when the batch cannot hold it. */
 static void
-batch_add(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, const batch_draw_t *draw, int x0, int x1, int y0,
+batch_add(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, const draw_call_t *call, int x0, int x1, int y0,
           int y1)
 {
     const int          uses_depth = st->depth_test || st->depth_write || st->stencil_test;
@@ -493,7 +511,7 @@ batch_add(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, const bat
         const gfx3d_compiled_t compiled = { fn, 0 };
 
         gfx3d_batch_flush(b);
-        draw_rows(&b->mem, st, draw, 0, 1, &compiled);
+        draw_rows(&b->mem, st, call, 0, 1, &compiled);
         return;
     }
 
@@ -518,35 +536,38 @@ batch_add(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, const bat
             keep_told(b, &depth);
     }
 
-    d        = &b->draws[b->draw_count++];
-    *d       = *draw;
-    d->state = index;
+    /* filled in place from the caller's vertices: a record built on the stack and copied in reloads its vertices'
+       stores across their bounds, which a vertex not a multiple of 16 bytes stalls */
+    d               = &b->draws[b->draw_count++];
+    d->state        = index;
+    d->pixel_center = call->pixel_center;
+    d->line         = call->line;
+    d->last_pixel   = call->last_pixel;
+    for (unsigned int k = 0; k < 3; k++)
+        d->v[k] = *call->v[k];
 }
 
 void
 gfx3d_batch_draw(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, const gfx3d_vertex_t *v0,
                  const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2, float pixel_center)
 {
-    const float  xmin = fminf(v0->x, fminf(v1->x, v2->x));
-    const float  xmax = fmaxf(v0->x, fmaxf(v1->x, v2->x));
-    const float  ymin = fminf(v0->y, fminf(v1->y, v2->y));
-    const float  ymax = fmaxf(v0->y, fmaxf(v1->y, v2->y));
-    double       xlo;
-    double       xhi;
-    batch_draw_t draw;
+    const float       xmin = fminf(v0->x, fminf(v1->x, v2->x));
+    const float       xmax = fmaxf(v0->x, fmaxf(v1->x, v2->x));
+    const float       ymin = fminf(v0->y, fminf(v1->y, v2->y));
+    const float       ymax = fmaxf(v0->y, fmaxf(v1->y, v2->y));
+    const draw_call_t call = {
+        pixel_center, 0, 0, { v0, v1, v2 }
+    };
+    double xlo;
+    double xhi;
 
     if (!(ymin <= ymax) || !isfinite(ymin) || !isfinite(ymax))
         return; /* draws nothing, as gfx3d_draw_triangle */
-    memset(&draw, 0, sizeof(draw));
-    draw.pixel_center = pixel_center;
-    draw.v[0]         = *v0;
-    draw.v[1]         = *v1;
-    draw.v[2]         = *v2;
     /* every row the walk can reach, one more each way; every column, exactly, so a draw that reaches the end of its
        rows stays in the batch; NaN reaches the whole clip */
     xlo = walk_column(xmin, pixel_center);
     xhi = walk_column(xmax, pixel_center) - 1.0;
-    batch_add(b, st, fn, &draw, (xlo > (double) st->clip_left) ? (int) xlo : st->clip_left,
+    batch_add(b, st, fn, &call, (xlo > (double) st->clip_left) ? (int) xlo : st->clip_left,
               (xhi < (double) (st->clip_right - 1)) ? (int) xhi : (st->clip_right - 1),
               (ymin - 1.0f > (float) st->clip_top) ? (int) floorf(ymin) - 1 : st->clip_top,
               (ymax + 1.0f < (float) (st->clip_bottom - 1)) ? (int) ceilf(ymax) + 1 : (st->clip_bottom - 1));
@@ -556,23 +577,18 @@ void
 gfx3d_batch_draw_line(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, const gfx3d_vertex_t *v0,
                       const gfx3d_vertex_t *v1, int last_pixel, float pixel_center)
 {
-    batch_draw_t draw;
-    int          x0;
-    int          y0;
-    int          x1;
-    int          y1;
+    const draw_call_t call = {
+        pixel_center, 1, last_pixel, { v0, v1, v1 }
+    };
+    int x0;
+    int y0;
+    int x1;
+    int y1;
 
     if (!gfx3d_line_bounds(v0, v1, last_pixel, pixel_center, &x0, &y0, &x1, &y1))
         return; /* draws nothing, as gfx3d_draw_line */
-    memset(&draw, 0, sizeof(draw));
-    draw.pixel_center = pixel_center;
-    draw.line         = 1;
-    draw.last_pixel   = last_pixel;
-    draw.v[0]         = *v0;
-    draw.v[1]         = *v1;
-    draw.v[2]         = *v1;
     /* exactly the pixels it draws, inside the clip */
-    batch_add(b, st, fn, &draw, (x0 > st->clip_left) ? x0 : st->clip_left, (x1 < (st->clip_right - 1)) ? x1 : (st->clip_right - 1),
+    batch_add(b, st, fn, &call, (x0 > st->clip_left) ? x0 : st->clip_left, (x1 < (st->clip_right - 1)) ? x1 : (st->clip_right - 1),
               (y0 > st->clip_top) ? y0 : st->clip_top, (y1 < (st->clip_bottom - 1)) ? y1 : (st->clip_bottom - 1));
 }
 

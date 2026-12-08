@@ -20,6 +20,7 @@
 #define VIDEO_GFX3D_INTERNAL_H
 
 #include <stddef.h>
+#include <string.h>
 #include <86box/gfx3d.h>
 
 /* Bytes of memory from offset on. */
@@ -203,6 +204,79 @@ gfx3d_reads_coords(const gfx3d_state_t *st, unsigned int i)
     return (i < st->textures) || (gfx3d_bumps(st) && (st->bump.coord == i));
 }
 
+/* gfx3d_attr_t's attributes as floats, in the fields' order: those every draw reads, the stages' coordinates, w; its
+   pad after them aside. */
+#define GFX3D_ATTR_FLOATS  ((offsetof(gfx3d_attr_t, w) / sizeof(float)) + 1)
+#define GFX3D_COORD_FLOATS (sizeof(gfx3d_coord_t) / sizeof(float))
+_Static_assert((sizeof(gfx3d_attr_t) % (4 * sizeof(float))) == 0, "gfx3d_attr_t is whole vectors of four floats");
+_Static_assert(sizeof(gfx3d_attr_t) < ((GFX3D_ATTR_FLOATS + 4) * sizeof(float)), "only the pad follows w");
+_Static_assert(offsetof(gfx3d_attr_t, tex) == (9 * sizeof(float)), "the coordinates follow the nine shared floats");
+
+/* Whether a draw reads the attributes' w: for its depth or its fog. */
+static inline int
+gfx3d_reads_w(const gfx3d_state_t *st)
+{
+    return (st->depth_source == GFX3D_DEPTH_W_FLOAT16) || (st->fog_from_table == GFX3D_FOG_TABLE_W);
+}
+
+/* The coordinate slots a draw reads, bit i for slot i (gfx3d_reads_coords). */
+static inline unsigned int
+gfx3d_slots_read(const gfx3d_state_t *st)
+{
+    unsigned int slots = 0;
+
+    for (unsigned int i = 0; i < GFX3D_MAX_TEXTURES; i++)
+        if (gfx3d_reads_coords(st, i))
+            slots |= 1u << i;
+    return slots;
+}
+
+/* The floats of gfx3d_attr_t from the first that a draw reads, a multiple of four or all of them: its triangles set up
+   and step those alone, so a draw of fewer stages, or none, pays for none of the others. */
+static inline unsigned int
+gfx3d_attr_floats(const gfx3d_state_t *st)
+{
+    const unsigned int slots = gfx3d_slots_read(st);
+    unsigned int       n     = offsetof(gfx3d_attr_t, tex) / sizeof(float);
+
+    if (gfx3d_reads_w(st))
+        return GFX3D_ATTR_FLOATS;
+    for (unsigned int i = 0; i < GFX3D_MAX_TEXTURES; i++)
+        if ((slots >> i) & 1)
+            n = (offsetof(gfx3d_attr_t, tex) / sizeof(float)) + ((i + 1) * GFX3D_COORD_FLOATS);
+    n = (n + 3) & ~3u;
+    return (n < GFX3D_ATTR_FLOATS) ? n : GFX3D_ATTR_FLOATS;
+}
+
+/* The texture stages a draw reads, from stage 0: those that sample. No draw reads state->texture past them. */
+static inline unsigned int
+gfx3d_stages_read(const gfx3d_state_t *st)
+{
+    return (st->textures < GFX3D_MAX_TEXTURES) ? st->textures : GFX3D_MAX_TEXTURES;
+}
+
+/* The bytes of a state that decide its draws run from its start through the texture stages it reads
+   (gfx3d_state_head of them), and from GFX3D_STATE_TAIL, past state->texture, to its end: those between are the
+   unread stages'. */
+#define GFX3D_STATE_TAIL (offsetof(gfx3d_state_t, texture) + sizeof(((gfx3d_state_t *) 0)->texture))
+
+static inline size_t
+gfx3d_state_head(const gfx3d_state_t *st)
+{
+    return offsetof(gfx3d_state_t, texture) + (gfx3d_stages_read(st) * sizeof(gfx3d_texture_t));
+}
+
+/* Whether two states draw alike, equal in the bytes that decide their draws: a state compiled or kept for a, as the
+   span compiler's cache and the batch keep one, draws b. */
+static inline int
+gfx3d_states_alike(const gfx3d_state_t *a, const gfx3d_state_t *b)
+{
+    const uint8_t *x = (const uint8_t *) a;
+    const uint8_t *y = (const uint8_t *) b;
+
+    return !memcmp(x, y, gfx3d_state_head(b)) && !memcmp(x + GFX3D_STATE_TAIL, y + GFX3D_STATE_TAIL, sizeof(*b) - GFX3D_STATE_TAIL);
+}
+
 #define GFX3D_SAMPLED_TEXTURES (GFX3D_MAX_TEXTURES + 1)
 
 /* The textures a draw samples into out: its stages', then its bump map. Returns how many. */
@@ -211,7 +285,7 @@ gfx3d_sampled_textures(const gfx3d_state_t *st, const gfx3d_texture_t *out[GFX3D
 {
     unsigned int n = 0;
 
-    for (unsigned int i = 0; (i < st->textures) && (i < GFX3D_MAX_TEXTURES); i++)
+    for (unsigned int i = 0; i < gfx3d_stages_read(st); i++)
         out[n++] = &st->texture[i];
     if (gfx3d_bumps(st))
         out[n++] = &st->bump.map;
@@ -362,6 +436,7 @@ extern void           gfx3d_batch_draw_line(gfx3d_batch_t *batch, const gfx3d_st
 /* Draws the batch into video memory and empties it. */
 extern void         gfx3d_batch_flush(gfx3d_batch_t *batch);
 extern unsigned int gfx3d_batch_pending(const gfx3d_batch_t *batch); /* draws waiting */
+extern unsigned int gfx3d_batch_states(const gfx3d_batch_t *batch);  /* states kept for them */
 /* The bytes of video memory the batch's draws sample, empty for none. */
 extern void gfx3d_batch_sampled(const gfx3d_batch_t *batch, gfx3d_extent_t *sampled);
 /* Whether work drawn at once that writes bytes written and reads bytes read of video memory needs the batch drawn
@@ -562,13 +637,17 @@ gfx3d_depth_bytes(const gfx3d_state_t *st)
     return (st->depth_bits == 16) ? 2 : 4;
 }
 
-/* Every interpolated attribute, and the colours among them, for operations that treat them alike: those but the
-   stages' coordinates, and a stage's coordinates. */
-#define GFX3D_SHARED_FIELDS(X)   X(z) X(r) X(g) X(b) X(a) X(sr) X(sg) X(sb) X(fog) X(w)
+/* Every interpolated attribute, and the colours among them, for operations that treat them alike: those every draw
+   reads, a stage's coordinates, and w, in gfx3d_attr_t's order. */
+#define GFX3D_SHARED_FIELDS(X)   X(z) X(r) X(g) X(b) X(a) X(sr) X(sg) X(sb) X(fog)
 #define GFX3D_COORD_FIELDS(X, i) X(tex[i].s) X(tex[i].t) X(tex[i].w)
 _Static_assert(GFX3D_MAX_TEXTURES == 3, "GFX3D_ATTR_FIELDS lists three stages' coordinates");
 #define GFX3D_ATTR_FIELDS(X) \
-    GFX3D_SHARED_FIELDS(X) GFX3D_COORD_FIELDS(X, 0) GFX3D_COORD_FIELDS(X, 1) GFX3D_COORD_FIELDS(X, 2)
+    GFX3D_SHARED_FIELDS(X)   \
+    GFX3D_COORD_FIELDS(X, 0) \
+    GFX3D_COORD_FIELDS(X, 1) \
+    GFX3D_COORD_FIELDS(X, 2) \
+    X(w)
 #define GFX3D_COLOR_FIELDS(X) X(r) X(g) X(b) X(a) X(sr) X(sg) X(sb)
 
 /* Twice a triangle's signed area; one of 0, or not finite, draws nothing. */

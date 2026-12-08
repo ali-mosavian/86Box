@@ -724,9 +724,9 @@ env_texel(int u, int v)
 }
 
 /* Draws a 16x16 square with slot 0's coordinates 0-1 across it and slot 1's the same, or (0.6, 0.6), texel (2, 2)
-   of a 4x4 map, at every corner under fixed. */
+   of a 4x4 map, at every corner under fixed; slot 1's w is q. */
 static void
-draw_square(const gfx3d_state_t *st, int fixed)
+draw_square(const gfx3d_state_t *st, int fixed, float q)
 {
     gfx3d_vertex_t v[4];
 
@@ -736,10 +736,46 @@ draw_square(const gfx3d_state_t *st, int fixed)
         v[i].attr.tex[0].t = (float) (i >> 1);
         v[i].attr.tex[1].s = fixed ? 0.6f : v[i].attr.tex[0].s;
         v[i].attr.tex[1].t = fixed ? 0.6f : v[i].attr.tex[0].t;
-        v[i].attr.tex[1].w = 1.0f;
+        v[i].attr.tex[1].w = q;
     }
     gfx3d_draw_triangle(&mem, st, &v[0], &v[1], &v[2], 0.5f);
     gfx3d_draw_triangle(&mem, st, &v[1], &v[3], &v[2], 0.5f);
+}
+
+/* A triangle's planes take each vertex's own attributes: flat shading the first vertex's colour, whatever the others',
+   and perspective a stage's s and t over a w of its own plane, so coordinates the same at every vertex sample one
+   texel however w varies across the triangle. */
+static void
+test_triangle_planes(void)
+{
+    const uint32_t env = 2048;
+    gfx3d_state_t  st;
+    gfx3d_vertex_t v[3]  = { vertex(0, 0, 0.0f, 0xffff0000), vertex(16, 0, 0.0f, 0xff00ff00), vertex(0, 16, 0.0f, 0xff0000ff) };
+    int            wrong = 0;
+
+    memset(vram, 0, sizeof(vram));
+    state_rgb565(&st);
+    st.clip_bottom = 16;
+    st.gouraud     = 0;
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    CHECK(pixel(4, 4) == 0xf800);
+
+    bump_maps(env, env + 64, 0, 0, 0, 0);
+    st.gouraud          = 1;
+    st.textures         = 1;
+    st.perspective      = 1;
+    st.texture_function = GFX3D_TEX_REPLACE;
+    small_texture(&st.texture[0], env);
+    for (int i = 0; i < 3; i++) {
+        v[i].attr.tex[0].w = (float) (1 << i);
+        v[i].attr.tex[0].s = 0.6f; /* texel (2, 2) */
+        v[i].attr.tex[0].t = 0.6f;
+    }
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    for (int y = 0; y < 14; y++)
+        for (int x = 0; x < 14 - y; x++)
+            wrong += pixel(x, y) != env_texel(2, 2);
+    CHECK(!wrong);
 }
 
 /* A DUDV88 texel reads as du + 128 on red and dv + 128 on green, blue and alpha FFh. */
@@ -760,15 +796,16 @@ test_dudv88_texel(void)
     st.texture_function = GFX3D_TEX_REPLACE;
     small_texture(&st.texture[0], tex);
     st.texture[0].format = GFX3D_FMT_DUDV88;
-    draw_square(&st, 0);
+    draw_square(&st, 0, 1.0f);
     CHECK(gfx3d_bytes_per_pixel(GFX3D_FMT_DUDV88) == 2);
     CHECK(pixel(5, 5) == (((0xc0 >> 3) << 11) | ((0x40 >> 2) << 5) | 0x1f));
 }
 
 /* Bump mapping moves stage 0's coordinates by the matrix times the map's du and dv over 128 before it samples: the
    environment map shows moved by whole texels. The map samples at slot 1's coordinates, which no stage draws with;
-   held at texel (2, 2) there, every pixel moves by that texel's du. The span compiler leaves the draw to the
-   interpreter, and its footprint holds the map and its coverage the map's texel. */
+   held at texel (2, 2) there, every pixel moves by that texel's du. Those coordinates go through perspective as a
+   stage's do, so a w of 2 at every corner draws as 1. The span compiler leaves the draw to the interpreter, and its
+   footprint holds the map and its coverage the map's texel. */
 static void
 test_bump_moves_coordinates(void)
 {
@@ -776,15 +813,17 @@ test_bump_moves_coordinates(void)
         int   du, dv, du0, dv0;
         float m[2][2];
         int   fixed;  /* slot 1 at texel (2, 2) everywhere */
+        float q;      /* slot 1's w */
         int   mu, mv; /* texels the environment map moves by */
     } cases[] = {
-        { 64,  0,  64,  0,  { { 1, 0 }, { 0, 1 } }, 0, 2,  0 }, /* du 0.5 along s */
-        { -64, 0,  -64, 0,  { { 1, 0 }, { 0, 1 } }, 0, -2, 0 }, /* du -0.5 */
-        { 0,   64, 0,   64, { { 0, 1 }, { 0, 0 } }, 0, 2,  0 }, /* dv onto s */
-        { 64,  0,  64,  0,  { { 0, 0 }, { 1, 0 } }, 0, 0,  2 }, /* du onto t */
-        { 0,   64, 0,   64, { { 0, 0 }, { 0, 1 } }, 0, 0,  2 }, /* dv along t */
-        { 32,  0,  32,  0,  { { 2, 0 }, { 0, 0 } }, 0, 2,  0 }, /* du 0.25 doubled */
-        { 0,   0,  64,  0,  { { 1, 0 }, { 0, 1 } }, 1, 2,  0 }, /* the map at slot 1, held on texel (2, 2) */
+        { 64,  0,  64,  0,  { { 1, 0 }, { 0, 1 } }, 0, 1, 2,  0 }, /* du 0.5 along s */
+        { -64, 0,  -64, 0,  { { 1, 0 }, { 0, 1 } }, 0, 1, -2, 0 }, /* du -0.5 */
+        { 0,   64, 0,   64, { { 0, 1 }, { 0, 0 } }, 0, 1, 2,  0 }, /* dv onto s */
+        { 64,  0,  64,  0,  { { 0, 0 }, { 1, 0 } }, 0, 1, 0,  2 }, /* du onto t */
+        { 0,   64, 0,   64, { { 0, 0 }, { 0, 1 } }, 0, 1, 0,  2 }, /* dv along t */
+        { 32,  0,  32,  0,  { { 2, 0 }, { 0, 0 } }, 0, 1, 2,  0 }, /* du 0.25 doubled */
+        { 0,   0,  64,  0,  { { 1, 0 }, { 0, 1 } }, 1, 1, 2,  0 }, /* the map at slot 1, held on texel (2, 2) */
+        { 0,   0,  64,  0,  { { 1, 0 }, { 0, 1 } }, 1, 2, 2,  0 }, /* the same at a w of 2 */
     };
     const uint32_t env = 2048;
     const uint32_t map = 2048 + 64;
@@ -808,7 +847,7 @@ test_bump_moves_coordinates(void)
         memcpy(st.bump.matrix, cases[c].m, sizeof(st.bump.matrix));
         small_texture(&st.bump.map, map);
         st.bump.map.format = GFX3D_FMT_DUDV88;
-        draw_square(&st, cases[c].fixed);
+        draw_square(&st, cases[c].fixed, cases[c].q);
         for (int y = 0; y < 16; y++)
             for (int x = 0; x < 16; x++) {
                 const int mu = off ? 0 : cases[c].mu;
@@ -2727,6 +2766,72 @@ test_jit_cache(void)
     st.specular = 0;
     CHECK(gfx3d_jit_span(jit, &st) == interpreted_span);
     CHECK(compiles == 3);
+    gfx3d_jit_close(jit);
+}
+
+/* States that differ only in texture stages past their count draw alike: the span cache compiles once for them, by
+   the block used last and by the hash, and the batch keeps one state; a stage read, or the bytes before or past the
+   stages, tell them apart. */
+static void
+test_unread_stages(void)
+{
+    gfx3d_jit_t         *jit   = gfx3d_jit_create(compile_to_interpreter);
+    gfx3d_batch_t       *batch = gfx3d_batch_create(&mem, 4);
+    const gfx3d_vertex_t v[3]  = { vertex(0, 0, 0, 0xffffffff), vertex(8, 0, 0, 0xffffffff), vertex(0, 8, 0, 0xffffffff) };
+    gfx3d_state_t        st;
+    gfx3d_state_t        other;
+
+    CHECK((jit != NULL) && (batch != NULL));
+    if (!jit || !batch)
+        return;
+    textured_state(&st, 20 * PITCH); /* below the rows drawn, so the batch keeps the draws */
+    other                       = st;
+    other.texture[1].log2_width = 5;
+    other.texture[2].format     = GFX3D_FMT_ARGB8888;
+    CHECK(gfx3d_states_alike(&st, &other));
+    other.textures = 2; /* stage 1 read */
+    st.textures    = 2;
+    CHECK(!gfx3d_states_alike(&st, &other));
+    st.textures = 1;
+    other       = st;
+    other.fog   = 1; /* past the stages */
+    CHECK(!gfx3d_states_alike(&st, &other));
+    other         = st;
+    other.gouraud = 0; /* before them */
+    CHECK(!gfx3d_states_alike(&st, &other));
+    other                        = st;
+    other.texture[0].log2_height = 3;
+    CHECK(!gfx3d_states_alike(&st, &other));
+
+    compiles = 0;
+    (void) gfx3d_jit_span(jit, &st);
+    st.texture[2].log2_width = 5;
+    (void) gfx3d_jit_span(jit, &st); /* the block used last */
+    CHECK(compiles == 1);
+    st.texture[0].log2_width = 3;
+    (void) gfx3d_jit_span(jit, &st);
+    CHECK(compiles == 2);
+    st.texture[0].log2_width = 2;
+    st.texture[2].log2_width = 6;
+    (void) gfx3d_jit_span(jit, &st); /* the hash */
+    CHECK(compiles == 2);
+    st.textures = 3;
+    (void) gfx3d_jit_span(jit, &st);
+    st.texture[2].log2_width = 5;
+    (void) gfx3d_jit_span(jit, &st);
+    CHECK(compiles == 4);
+
+    st.textures = 1;
+    gfx3d_batch_draw(batch, &st, NULL, &v[0], &v[1], &v[2], 0.5f);
+    st.texture[1].log2_width = 4;
+    st.texture[2].log2_width = 4;
+    gfx3d_batch_draw(batch, &st, NULL, &v[0], &v[1], &v[2], 0.5f);
+    CHECK(gfx3d_batch_states(batch) == 1);
+    st.texture[0].log2_width = 3;
+    gfx3d_batch_draw(batch, &st, NULL, &v[0], &v[1], &v[2], 0.5f);
+    CHECK(gfx3d_batch_states(batch) == 2);
+    gfx3d_batch_flush(batch);
+    gfx3d_batch_close(batch);
     gfx3d_jit_close(jit);
 }
 
@@ -5757,6 +5862,69 @@ test_fog_preset(void)
                 wrong += gfx3d_fog_pixel(&c, &in, color) != want;
             }
     CHECK(wrong == 0);
+}
+
+/* The attributes' pad is unread: a triangle, a line and a wide line draw the same bytes whatever the vertices' pad
+   holds, NaN too, in a draw that steps every float, its fog from W. */
+static void
+test_attr_pad_unread(void)
+{
+    static uint8_t first[sizeof(vram)];
+    gfx3d_state_t  st;
+    gfx3d_vertex_t v[3] = { vertex(0, 0, 0.5f, 0xff336699), vertex(20, 2, 0.5f, 0xff996633), vertex(3, 18, 0.5f, 0xff669933) };
+
+    state_rgb565(&st);
+    st.fog            = 1;
+    st.fog_color      = 0x00ff00;
+    st.fog_from_table = GFX3D_FOG_TABLE_W;
+    for (int i = 0; i < 64; i++)
+        st.fog_table[i] = (uint8_t) (i * 4);
+    CHECK(gfx3d_attr_floats(&st) == GFX3D_ATTR_FLOATS);
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < 3; i++) {
+            v[i].attr.w   = 0.25f * (float) (i + 1);
+            v[i].attr.pad = pass ? NAN : 0.0f;
+        }
+        memset(vram, 0, sizeof(vram));
+        gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        gfx3d_draw_line(&mem, &st, &v[1], &v[2], 1, 0.5f);
+        gfx3d_draw_wide_line(&mem, &st, &v[0], &v[2], 3.0f, 0.5f);
+        if (!pass)
+            memcpy(first, vram, sizeof(first));
+    }
+    CHECK(!memcmp(vram, first, sizeof(vram)));
+}
+
+/* A draw steps the attributes' first floats it reads, four at a time: the shared nine and a stage's coordinates each,
+   so a draw of two stages or fewer steps no more than the span compiler's 16 floats, nor a bump map's slot past them;
+   a third stage, or w for a W depth or W fog, steps them all. */
+static void
+test_attr_floats(void)
+{
+    gfx3d_state_t st;
+
+    state_rgb565(&st);
+    CHECK(gfx3d_attr_floats(&st) == 12);
+    st.textures = 1;
+    CHECK(gfx3d_attr_floats(&st) == 12);
+    st.textures = 2;
+    CHECK(gfx3d_attr_floats(&st) == 16);
+    st.textures = 3;
+    CHECK(gfx3d_attr_floats(&st) == GFX3D_ATTR_FLOATS);
+
+    st.textures    = 1;
+    st.bump.enable = 1;
+    st.bump.coord  = 1;
+    CHECK(gfx3d_attr_floats(&st) == 16);
+    st.bump.coord = 2;
+    CHECK(gfx3d_attr_floats(&st) == GFX3D_ATTR_FLOATS);
+
+    state_rgb565(&st);
+    st.depth_source = GFX3D_DEPTH_W_FLOAT16;
+    CHECK(gfx3d_attr_floats(&st) == GFX3D_ATTR_FLOATS);
+    state_rgb565(&st);
+    st.fog_from_table = GFX3D_FOG_TABLE_W;
+    CHECK(gfx3d_attr_floats(&st) == GFX3D_ATTR_FLOATS);
 }
 
 /* Three texture stages, as the Radeon R100's units: stage 2 samples its own texture at its own coordinates, here s
@@ -10022,8 +10190,11 @@ main(void)
     test_coverage();
     test_guard();
     test_guard_sampled();
+    test_triangle_planes();
     test_dudv88_texel();
     test_bump_moves_coordinates();
+    test_attr_floats();
+    test_attr_pad_unread();
     test_three_textures();
     test_batch_keeps_each_state();
     test_guard_drew_triangle();
@@ -10099,6 +10270,7 @@ main(void)
     test_batch_keeps_palette();
     test_batch_keeps_palettes_of_many_states();
     test_jit_cache();
+    test_unread_stages();
     test_jit_verify();
     test_compiled_rows();
     test_texel_fast_path();

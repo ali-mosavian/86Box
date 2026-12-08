@@ -907,7 +907,9 @@ typedef struct gfx3d_coord_t {
 
 /* Attributes interpolated across a span. Colours are 0-255, z is 0-1, fog is 0-1; w is a W apart from z and the
    stages' w, which a depth or fog may take, as the 3dfx Voodoo's from its own iterator. The span compiler holds the
-   first 16 floats, the first two stages' coordinates among them. */
+   first 16 floats, the first two stages' coordinates among them. pad, unread, rounds the size up to whole vectors of
+   four floats, so a copy moves whole vectors: one that ended in part of a vector would leave the span compiler's next
+   load of it waiting on two stores. */
 typedef struct gfx3d_attr_t {
     float         z;
     float         r, g, b, a;
@@ -915,6 +917,7 @@ typedef struct gfx3d_attr_t {
     float         fog;
     gfx3d_coord_t tex[GFX3D_MAX_TEXTURES];
     float         w;
+    float         pad;
 } gfx3d_attr_t;
 
 typedef struct gfx3d_vertex_t {
