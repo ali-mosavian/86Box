@@ -1462,6 +1462,7 @@ dma_tests(void)
    copies at E4000020h and E4000000h. */
 #define RING       0x60000    /* the ring's pages, in system memory */
 #define RING_PAGES 4          /* room for a long packet: 4096 dwords */
+#define RING_DWORDS (RING_PAGES * 1024)
 #define WB      0x20000    /* the copies' page */
 #define IB      0x22000    /* an indirect buffer's */
 #define CP_ON   0x80000000 /* CSQ_MODE 8: both streams bus master */
@@ -1498,7 +1499,7 @@ cp_setup(void)
     wr(RADEON_AIC_HI_ADDR, 0xe7ffffff);
     wr(RADEON_AIC_CNTL, 3);
 
-    wr(RADEON_CP_RB_CNTL, 0x00080f11); /* a 1 MB ring */
+    wr(RADEON_CP_RB_CNTL, 0x00080f0b); /* a 16 KB ring: its pages */
     wr(RADEON_CP_RB_BASE, GART_LO + 0x100000);
     wr(RADEON_SCRATCH_UMSK, 0xff);
     wr(RADEON_SCRATCH_ADDR, GART_LO);
@@ -1683,11 +1684,15 @@ cp_wait_tests(void)
 
 static uint32_t ring_end;
 
+/* Puts n dwords on the ring after the last, wrapping at its end as a
+   driver does, and moves the write pointer past them. */
 static void
 cp_put(uint32_t n, const uint32_t *p)
 {
-    for (uint32_t i = 0; i < n; i++)
-        ring_put(ring_end++, p[i]);
+    for (uint32_t i = 0; i < n; i++) {
+        ring_put(ring_end, p[i]);
+        ring_end = (ring_end + 1) % RING_DWORDS;
+    }
     wr(RADEON_CP_RB_WPTR, ring_end);
 }
 
