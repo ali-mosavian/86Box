@@ -238,6 +238,14 @@
 #define RADEON_INT_VIDDMA   0x80000000 /* VIDDMA_STAT */
 #define RADEON_INT_EVENTS   0xfa080eff /* every event bit: [7:0], [11:9], 19, 25, [31:27] */
 
+/* The command FIFO's entries, and a host write one holds
+   (vid_ati_radeon_fifo.c). */
+#define RADEON_CMDFIFO_ENTRIES 64
+typedef struct radeon_cmdfifo_entry_t {
+    uint32_t         off, val, mask;
+    ati_trace_path_t path;
+} radeon_cmdfifo_entry_t;
+
 /* A chip's Z mask as 3D_CLEAR_ZMASK counts it: an entry covers a block
    of tiles side by side, and each tile has its own state field in the
    packet's mask, 32 / tiles bits from the low end; any of the field's
@@ -327,6 +335,14 @@ typedef struct radeon_t {
         const struct radeon_ucode_build_t *build;
         uint32_t        pl[RADEON_CP_PAYLOAD]; /* a type-3 packet's body */
     } cp;                                      /* vid_ati_radeon_cp.c */
+
+    struct {
+        radeon_cmdfifo_entry_t q[RADEON_CMDFIFO_ENTRIES]; /* the writes held, the bottom at head */
+        unsigned               head, n;
+        uint32_t               wait;  /* the bottom's WAIT_UNTIL while its conditions hold it */
+        int                    vline; /* the VLINE signal as that wait last saw it */
+        int                    busy;  /* letting writes go */
+    } fifo;                           /* vid_ati_radeon_fifo.c */
 
     struct {
         ati_timeline_t line;   /* the work the engines were given */
@@ -535,13 +551,27 @@ typedef struct radeon_ucode_build_t {
 } radeon_ucode_build_t;
 /* The build in the micro engine's RAM, or the layout of a build not known. */
 const radeon_ucode_build_t *radeon_cp_ucode_build(radeon_t *dev);
-/* A block whose state a held stream waits on changed it, a WAIT_UNTIL
-   condition or the engines' work: the stream goes on once nothing holds
-   it. */
+/* A block whose state a held stream or the command FIFO waits on changed
+   it, a WAIT_UNTIL condition or the engines' work: the FIFO's writes go
+   on, then the stream, once nothing holds them. */
 void radeon_cp_wait_check(radeon_t *dev);
 /* The raster started a line: a stream held on the VLINE signal looks at
    it. */
 void radeon_cp_line(radeon_t *dev);
+/* The conditions of the WAIT_UNTIL value wait not met yet; vline is the
+   VLINE signal as its waiter last saw it. */
+uint32_t radeon_cp_wait_unmet(radeon_t *dev, uint32_t wait, int *vline);
+
+/* vid_ati_radeon_fifo.c: the RBBM's command FIFO for the host's writes. */
+void radeon_fifo_reset(radeon_t *dev);
+/* The register file's queue: 1 when the FIFO holds the host's write. */
+int radeon_fifo_write(ati_regs_t *regs, ati_trace_path_t path, uint32_t off, uint32_t val, uint32_t mask);
+/* The writes at the bottom go on, in order, until one stalls. */
+void radeon_fifo_drain(radeon_t *dev);
+/* The writes held. */
+unsigned radeon_fifo_entries(const radeon_t *dev);
+/* The WAIT_UNTIL at the bottom while its conditions hold it; 0: none. */
+uint32_t radeon_fifo_wait(const radeon_t *dev);
 
 /* vid_ati_radeon_engine.c: the engines' time: the 2D engine's blocks
    and the 3D pipeline's in RBBM_STATUS. */

@@ -53,8 +53,10 @@
  *          copy and the scratch writes after it move at the engines'
  *          pace. RBBM_STATUS, CP_STAT and CP_ME_CNTL read the stream
  *          busy while it has packets left or is held, and the engines'
- *          blocks while their work lasts [1]. The command FIFO takes a
- *          CPU write at once: CMDFIFO_AVAIL reads its 64 entries free.
+ *          blocks while their work lasts [1]. The host's writes go
+ *          through the command FIFO (vid_ati_radeon_fifo.c), held only
+ *          behind a write that stalls: CMDFIFO_AVAIL reads its 64
+ *          entries free.
  *          HIRQ_ON_RBB, the host's request on the register backbone,
  *          reads 1: real boards read 140h when idle
  *          (hardware-evidence.md), the read itself being such a request.
@@ -62,17 +64,19 @@
  *          A WAIT_UNTIL the stream writes holds it, after that packet,
  *          until all its conditions are met [1], RBBM_STATUS reading
  *          ENG_EV_BUSY meanwhile; the ring and an indirect buffer go on
- *          where they stopped. The engines' idle conditions are met by
- *          then, since the CP waits for the engines before every
- *          packet. WAIT_CRTC_PFLIP waits while a written CRTC_OFFSET
+ *          where they stopped. The engines' idle conditions wait out
+ *          their time; from the stream they are met by then, since the
+ *          CP waits for the engines before every packet.
+ *          WAIT_CRTC_PFLIP waits while a written CRTC_OFFSET
  *          is not yet taken (the display's radeon_cp_wait_check
  *          releases it); with ENG_DISPLAY_SELECT it is the second
  *          CRTC's, which is not modelled and counts as met. The VLINE
  *          conditions wait on CRTC_GUI_TRIG_VLINE's signal, which the
  *          display shows the stream at each line (radeon_cp_line). The
  *          DMA, overlay and external conditions are not modelled and
- *          count as met, as does a WAIT_UNTIL the CPU writes. A
- *          read gives 000FDBF1h, as boards read, not what was written.
+ *          count as met. A WAIT_UNTIL the host writes holds the command
+ *          FIFO instead of the stream. A read gives 000FDBF1h, as
+ *          boards read, not what was written.
  *          Windows XP's Direct3D driver starts each frame's indirect
  *          buffer with WAIT_CRTC_PFLIP after flipping from the ring:
  *          without the wait it clears and draws the buffer on show.
@@ -161,6 +165,7 @@
 #define CSQ_PRIMARY_BUSY   0x00000800 /* CP_STAT */
 #define CSQ_INDIRECT_BUSY  0x00001000
 #define RBBM_BUSY          0x80010000 /* RBBM_STATUS: GUI_ACTIVE, CP_CMDSTRM_BUSY */
+#define GUI_ACTIVE         0x80000000
 #define ENG_EV_BUSY        0x00008000
 #define WAIT_UNTIL_RW      0xc7ffdfff
 #define WAIT_UNTIL_READ    0x000fdbf1 /* what RV100 and M6 boards read */
@@ -169,6 +174,10 @@
 #define WAIT_FE_CRTC_VLINE 0x00000004
 #define WAIT_CRTC_VLINE    0x00000008
 #define WAIT_VLINES        0x0000000e
+#define WAIT_2D_IDLE       0x00004000
+#define WAIT_3D_IDLE       0x00008000
+#define WAIT_2D_IDLECLEAN  0x00010000
+#define WAIT_3D_IDLECLEAN  0x00020000
 #define WAIT_BOTH_PFLIP    0x40000000 /* WAIT_BOTH_CRTC_PFLIP */
 #define ENG_DISPLAY_SELECT 0x80000000 /* the second CRTC's PFLIP and VLINE */
 #define ISYNC_CNTL_RW      0x0000003f
@@ -308,17 +317,30 @@ stream_get(void *priv, uint32_t *val)
     return ATI_PM4_GOT;
 }
 
+/* The engines' WAIT_UNTIL conditions: an engine idle and, as the model
+   keeps no destination caches, clean [1]. */
+static const struct {
+    uint32_t wait;   /* the conditions */
+    uint32_t blocks; /* RBBM_STATUS's busy bits they wait out */
+} engine_waits[] = {
+    { WAIT_2D_IDLE | WAIT_2D_IDLECLEAN, RADEON_ENGINE_2D },
+    { WAIT_3D_IDLE | WAIT_3D_IDLECLEAN, RADEON_ENGINE_3D },
+};
+
 /* The conditions of wait not met yet, all looked at together [1]: the
-   first CRTC's pending flip, and its VLINE signal on, or rising or
-   falling since the stream last looked. ENG_DISPLAY_SELECT's second CRTC
-   is not modelled: its conditions are met. */
-static uint32_t
-wait_unmet(radeon_t *dev, uint32_t wait)
+   first CRTC's pending flip, its VLINE signal on, or rising or falling
+   since the waiter last looked, and the engines' work. An engine
+   condition not met has the engines look again when the work is done.
+   ENG_DISPLAY_SELECT's second CRTC is not modelled: its conditions are
+   met. */
+uint32_t
+radeon_cp_wait_unmet(radeon_t *dev, uint32_t wait, int *vline)
 {
     const uint32_t flips = wait & (WAIT_CRTC_PFLIP | WAIT_BOTH_PFLIP);
     const int      crtc1 = !(wait & ENG_DISPLAY_SELECT);
-    const int      was   = dev->cp.vline;
+    const int      was   = *vline;
     const int      now   = radeon_display_vline(dev);
+    const uint32_t busy  = radeon_engine_status(dev);
     uint32_t       unmet = 0;
 
     if (((wait & WAIT_BOTH_PFLIP) || ((wait & WAIT_CRTC_PFLIP) && crtc1)) && radeon_display_flip_pending(dev))
@@ -328,7 +350,13 @@ wait_unmet(radeon_t *dev, uint32_t wait)
         unmet |= ((wait & WAIT_RE_CRTC_VLINE) && !(now && !was)) ? WAIT_RE_CRTC_VLINE : 0;
         unmet |= ((wait & WAIT_FE_CRTC_VLINE) && !(was && !now)) ? WAIT_FE_CRTC_VLINE : 0;
     }
-    dev->cp.vline = now;
+    *vline = now;
+    for (size_t i = 0; i < (sizeof(engine_waits) / sizeof(engine_waits[0])); i++) {
+        if ((wait & engine_waits[i].wait) && (busy & engine_waits[i].blocks)) {
+            unmet |= wait & engine_waits[i].wait;
+            radeon_engine_wake(dev);
+        }
+    }
     return unmet;
 }
 
@@ -340,7 +368,7 @@ cp_reg_write(void *priv, uint32_t reg, uint32_t val)
     ati_regs_write(&dev->regs, ATI_TRACE_ENGINE, reg, val, 0xffffffff);
     if (reg == RADEON_WAIT_UNTIL) {
         dev->cp.vline = radeon_display_vline(dev);
-        dev->cp.wait  = wait_unmet(dev, ati_regs_stored(&dev->regs, RADEON_WAIT_UNTIL));
+        dev->cp.wait  = radeon_cp_wait_unmet(dev, ati_regs_stored(&dev->regs, RADEON_WAIT_UNTIL), &dev->cp.vline);
     }
 }
 
@@ -710,8 +738,8 @@ cp_status_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t *
         *val = (busy ? CP_BUSY : 0) | (csq_primary_dwords(dev) ? CSQ_PRIMARY_BUSY : 0)
             | (csq_indirect_dwords(dev) ? CSQ_INDIRECT_BUSY : 0);
     else
-        *val = CMDFIFO_AVAIL | HIRQ_ON_RBB | (busy ? RBBM_BUSY : 0) | (dev->cp.wait ? ENG_EV_BUSY : 0)
-            | radeon_engine_status(dev);
+        *val = CMDFIFO_AVAIL | HIRQ_ON_RBB | (busy ? RBBM_BUSY : 0) | (radeon_fifo_entries(dev) ? GUI_ACTIVE : 0)
+            | ((dev->cp.wait || radeon_fifo_wait(dev)) ? ENG_EV_BUSY : 0) | radeon_engine_status(dev);
     return 1;
 }
 
@@ -903,8 +931,9 @@ radeon_cp_reset(radeon_t *dev)
 void
 radeon_cp_wait_check(radeon_t *dev)
 {
+    radeon_fifo_drain(dev);
     if (dev->cp.wait)
-        dev->cp.wait = wait_unmet(dev, ati_regs_stored(&dev->regs, RADEON_WAIT_UNTIL));
+        dev->cp.wait = radeon_cp_wait_unmet(dev, ati_regs_stored(&dev->regs, RADEON_WAIT_UNTIL), &dev->cp.vline);
     if (dev->cp.ring_busy || dev->cp.ib_busy || stalled(dev))
         return;
     if (dev->cp.ib.held)
@@ -912,11 +941,13 @@ radeon_cp_wait_check(radeon_t *dev)
     ring_run(dev);
 }
 
-/* A stream held by a wait with a VLINE condition looks at every line,
-   so that it sees each edge. */
+/* A stream, or the command FIFO's bottom, held by a wait with a VLINE
+   condition looks at every line, so that it sees each edge. */
 void
 radeon_cp_line(radeon_t *dev)
 {
-    if (dev->cp.wait && (ati_regs_stored(&dev->regs, RADEON_WAIT_UNTIL) & WAIT_VLINES))
+    const uint32_t stream = dev->cp.wait ? ati_regs_stored(&dev->regs, RADEON_WAIT_UNTIL) : 0;
+
+    if ((stream | radeon_fifo_wait(dev)) & WAIT_VLINES)
         radeon_cp_wait_check(dev);
 }

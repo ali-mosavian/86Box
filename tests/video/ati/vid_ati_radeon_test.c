@@ -6959,6 +6959,92 @@ mc_idle_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* A WAIT_UNTIL the CPU writes stalls at the bottom of the command FIFO
+   until its conditions are met, and the CPU's later writes to queued
+   registers wait behind it, in order; RBBM_STATUS reads GUI_ACTIVE and
+   ENG_EV_BUSY meanwhile (M6 RRG pp. 2-79, 2-83). A write outside the
+   queued range, 1400h-1EFFh and 2000h up, goes at once (R5xx guide
+   10.1.14); one through MM_DATA queues as well. The DDX's WAIT_UNTIL by MMIO after a fill waits out the 2D
+   engine's time (xf86-video-ati RADEONDoneSolid). A write to a full
+   FIFO lets the bottom one go first (modeled). */
+static void
+cpu_wait_tests(void)
+{
+    const gfx3d_coverage_t fill = { 0, 307200 };
+    uint64_t               t0;
+
+    open_decoded(NULL);
+    harness_ram_alloc();
+    cp_setup();
+    put32(WB + 8, 0);
+
+    /* A flip pending: WAIT_CRTC_PFLIP holds until vertical sync takes it. */
+    wr(RADEON_CRTC_OFFSET, 0x0013b000);
+    wr(RADEON_WAIT_UNTIL, 1);
+    wr(RADEON_SCRATCH_REG0 + 8, 0xcafe0001);
+    wr(RADEON_SCRATCH_REG0 + 8, 0xcafe0002);
+    wr(RADEON_BIOS_0_SCRATCH, 0x55);
+    wr(RADEON_MM_INDEX, RADEON_SCRATCH_REG0 + 12);
+    wr(RADEON_MM_DATA, 0x77);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0 && get32(WB + 8) == 0 && rd(RADEON_BIOS_0_SCRATCH) == 0x55);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 12) == 0);
+    CHECK((rd(RADEON_RBBM_STATUS) & 0x80018000) == 0x80008000);
+    retrace();
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0xcafe0002 && get32(WB + 8) == 0xcafe0002);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 12) == 0x77);
+    CHECK(rd(RADEON_RBBM_STATUS) == 0x140);
+
+    /* The VLINE conditions look at each line, a wait's edges from when it
+       reaches the bottom: a fall written with the signal off waits for it
+       to go on and off. */
+    dev->svga.vtotal = 525;
+    dev->svga.vc     = 0;
+    wr(RADEON_CRTC_GUI_TRIG_VLINE, (40 << 16) | 20);
+    wr(RADEON_WAIT_UNTIL, 2); /* WAIT_RE_CRTC_VLINE */
+    wr(RADEON_SCRATCH_REG0 + 8, 0xcafe0003);
+    raster_to(19);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0xcafe0002);
+    raster_to(20);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0xcafe0003);
+    raster_to(41);
+    wr(RADEON_WAIT_UNTIL, 4); /* WAIT_FE_CRTC_VLINE */
+    wr(RADEON_SCRATCH_REG0 + 8, 0xcafe0004);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0xcafe0003);
+    raster_to(525);
+    dev->svga.vc = 0;
+    raster_to(40);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0xcafe0003);
+    raster_to(41);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0xcafe0004);
+
+    /* The engines' conditions: while the 2D engine works, a 3D wait is
+       met and the DDX's 2D_IDLECLEAN | DMA_GUI_IDLE holds until the
+       engine's time is done. */
+    bios_clocks();
+    t0 = tsc;
+    radeon_engine_draw(dev, RADEON_ENGINE_2D, fill);
+    wr(RADEON_WAIT_UNTIL, 0x00020000);
+    wr(RADEON_SCRATCH_REG0 + 8, 0xcafe0005);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0xcafe0005);
+    wr(RADEON_WAIT_UNTIL, 0x00010200);
+    wr(RADEON_SCRATCH_REG0 + 8, 0xcafe0006);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0xcafe0005 && dev->eng.timer.ts_integer == t0 + 1293);
+    tsc = t0 + 1293;
+    dev->eng.timer.callback(dev->eng.timer.priv);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0xcafe0006 && rd(RADEON_RBBM_STATUS) == 0x140);
+
+    /* The wait and 63 writes fill the FIFO; the next write lets the wait
+       go, and the writes behind it follow. */
+    wr(RADEON_CRTC_OFFSET, 0x00034000);
+    wr(RADEON_WAIT_UNTIL, 1);
+    for (uint32_t i = 0; i < 63; i++)
+        wr(RADEON_SCRATCH_REG0 + 8, i);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0xcafe0006);
+    wr(RADEON_SCRATCH_REG0 + 8, 63);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 63 && rd(RADEON_RBBM_STATUS) == 0x140);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The engines take time, and the CP waits for them before its next
    packet: the desktop fill (640x480 at 8 bpp, PATCOPY: 307,200 bytes
    written, 19,200 clocks at 16 bytes a clock) lasts 129.3 us, 1,292.9
@@ -7187,6 +7273,7 @@ main(void)
     tcl_texgen_tests();
     engine_time_tests();
     mc_idle_tests();
+    cpu_wait_tests();
     trace_tests();
     printf("ATI Radeon 7000 PCI: %u failures\n", failures);
     return failures != 0;

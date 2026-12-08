@@ -424,7 +424,9 @@ radeon_vga_page(radeon_t *dev)
 /* ------------------------------------------------------------------ */
 /* MM_DATA reaches the register or, with MM_APER set, the video memory
    byte at MM_INDEX's address (M6 RRG: MM_INDEX). The index is a byte
-   address; the access keeps MM_DATA's lanes. */
+   address; the access keeps MM_DATA's lanes. A write goes through the
+   command FIFO as one to the register's own offset does
+   (vid_ati_radeon_fifo.c). */
 static int
 radeon_mm_data_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t *val)
 {
@@ -453,7 +455,7 @@ radeon_mm_data_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask
 
     (void) off;
     if (!(index & RADEON_MM_APER)) {
-        ati_regs_write(regs, ATI_TRACE_INDEX, index & RADEON_MM_ADDR, val, mask);
+        ati_regs_host_write(regs, ATI_TRACE_INDEX, index & RADEON_MM_ADDR, val, mask);
         return 1;
     }
     ati_regs_span(mask, &first, &size);
@@ -940,6 +942,7 @@ radeon_reset(void *priv)
     radeon_gart_reset(dev);
     radeon_dma_reset(dev);
     radeon_cp_reset(dev);
+    radeon_fifo_reset(dev);
     radeon_engine_reset(dev);
     radeon_2d_reset(dev);
     radeon_surface_reset(dev);
@@ -982,6 +985,7 @@ radeon_init(const device_t *info)
         return NULL;
     }
     dev->regs.trace = &dev->trace;
+    dev->regs.queue = radeon_fifo_write;
     dev->pll.trace  = &dev->trace;
 
     video_inform(VIDEO_FLAG_TYPE_SPECIAL, board->timing);

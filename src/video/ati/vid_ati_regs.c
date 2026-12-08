@@ -20,6 +20,8 @@
  *          registers, and drivers make them (RAGE 128 PRO Register
  *          Reference Guide, Accessing Bytes, Words, and Dwords, Table
  *          2-2, p. 2-7), so a partial write changes only its lanes.
+ *          A chip with a command FIFO is offered each dword the host
+ *          writes first, and makes the writes it holds later.
  *
  * Authors: Ali Mosavian
  *
@@ -199,6 +201,14 @@ ati_regs_write(ati_regs_t *regs, ati_trace_path_t path, uint32_t off, uint32_t v
     trace(regs, path, 1, off, val, mask, gap);
 }
 
+void
+ati_regs_host_write(ati_regs_t *regs, ati_trace_path_t path, uint32_t off, uint32_t val, uint32_t mask)
+{
+    off &= (regs->size - 1) & ~3u;
+    if (!regs->queue || !regs->queue(regs, path, off, val & mask, mask))
+        ati_regs_write(regs, path, off, val, mask);
+}
+
 /* An access that crosses a dword goes a byte at a time, as the bus splits
    it. */
 uint32_t
@@ -222,5 +232,5 @@ ati_regs_cpu_write(ati_regs_t *regs, ati_trace_path_t path, uint32_t addr, uint3
             ati_regs_cpu_write(regs, path, addr + i, (val >> (i * 8)) & 0xff, 1);
         return;
     }
-    ati_regs_write(regs, path, addr, val << ((addr & 3) * 8), lanes(addr, size));
+    ati_regs_host_write(regs, path, addr, val << ((addr & 3) * 8), lanes(addr, size));
 }

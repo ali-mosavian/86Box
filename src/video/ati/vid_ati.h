@@ -575,6 +575,9 @@ struct ati_regs_t {
     uint8_t                       *flags;
     uint32_t                      *writable;
     uint32_t                      *store; /* what the registers no block models hold */
+    /* A chip's command FIFO: offered each dword the host writes, 1 when
+       it took the write to make later with ati_regs_write. NULL: none. */
+    int (*queue)(ati_regs_t *regs, ati_trace_path_t path, uint32_t off, uint32_t val, uint32_t mask);
 };
 
 /* The file of the blocks' tables. The first block listed for an offset,
@@ -592,6 +595,8 @@ void     ati_regs_store(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t m
 /* An access to the dword at off with the lanes in mask, traced on path. */
 uint32_t ati_regs_read(ati_regs_t *regs, ati_trace_path_t path, uint32_t off, uint32_t mask);
 void     ati_regs_write(ati_regs_t *regs, ati_trace_path_t path, uint32_t off, uint32_t val, uint32_t mask);
+/* A dword the host writes: through the chip's queue when it takes it. */
+void ati_regs_host_write(ati_regs_t *regs, ati_trace_path_t path, uint32_t off, uint32_t val, uint32_t mask);
 /* The first byte and the bytes of the contiguous lanes in mask. */
 void ati_regs_span(uint32_t mask, uint32_t *first, unsigned *size);
 /* A CPU access of size bytes at addr, val in its low bytes. */

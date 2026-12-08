@@ -2,13 +2,15 @@
    first table's block winning an offset, a block declining an offset,
    declared registers' reset values and
    writable bits, undeclared registers kept and traced on first access,
-   byte lanes, accesses split at a dword, and offsets wrapping. */
+   byte lanes, accesses split at a dword, offsets wrapping, and a chip's
+   queue taking the host's writes. */
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <wchar.h>
 #include <86box/86box.h>
+#include <86box/plat_unused.h>
 #include "../../../src/video/ati/vid_ati.h"
 #include "cpu.h"
 
@@ -221,12 +223,43 @@ untraced_tests(void)
     CHECK(nlines == 0);
 }
 
+/* A chip's queue is offered each dword the host writes, at its dword
+   offset with the written lanes; a write it takes is not made, one it
+   declines is. The chip's own writes do not go through it. */
+static uint32_t queued_off;
+static uint32_t queued_val;
+static uint32_t queued_mask;
+
+static int
+queue_odd(UNUSED(ati_regs_t *r), UNUSED(ati_trace_path_t path), uint32_t off, uint32_t val, uint32_t mask)
+{
+    queued_off  = off;
+    queued_val  = val;
+    queued_mask = mask;
+    return (off & 0x100) != 0;
+}
+
+static void
+queue_tests(void)
+{
+    fresh();
+    regs.queue = queue_odd;
+    ati_regs_cpu_write(&regs, ATI_TRACE_MMIO, 0x10302, 0xabcd, 2);
+    CHECK(queued_off == 0x300 && queued_val == 0xabcd0000 && queued_mask == 0xffff0000);
+    CHECK(ati_regs_stored(&regs, 0x300) == 0 && nlines == 0);
+    ati_regs_cpu_write(&regs, ATI_TRACE_MMIO, 0x200, 7, 4);
+    CHECK(queued_off == 0x200 && ati_regs_stored(&regs, 0x200) == 7);
+    ati_regs_write(&regs, ATI_TRACE_ENGINE, 0x300, 9, 0xffffffff);
+    CHECK(queued_off == 0x200 && ati_regs_stored(&regs, 0x300) == 9);
+}
+
 int
 main(void)
 {
     block_tests();
     store_tests();
     untraced_tests();
+    queue_tests();
     ati_regs_close(&regs);
     printf("ATI register file: %u failures\n", failures);
     return failures != 0;

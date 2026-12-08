@@ -545,7 +545,9 @@ to that point (hint).
 ### Explicit: WAIT_UNTIL
 
 A WAIT_UNTIL write stalls in the command FIFO until all its conditions hold, and later writes queue behind it (RRG).
-From the stream, it holds every packet after it. Typical uses:
+From the stream, it holds every packet after it. The host's writes to 1400h–1EFFh and from 2000h up go through the
+command FIFO (R5xx guide 10.1.14); the DDX writes WAIT_UNTIL by MMIO after its fills (radeon_exa_funcs.c). Typical
+uses:
 
 - **Flip, then draw** (XP in-box Direct3D):
   1. From the ring: CRTC_OFFSET_CNTL, WAIT_UNTIL 30000h, CRTC_OFFSET.
@@ -802,6 +804,7 @@ The tests are in `tests/video/ati/vid_ati_radeon_test.c` and run as the `ATI.Rad
 | `pio_tests` | CSQ_MODE 1: aperture dwords run as whole packets, wait behind a hold, the queue's 7Fh limit, CP_CSQ_CNTL and CP_CSQ_STAT; mode 15: IBs from the indirect aperture |
 | `eng_ev_busy_tests` | RBBM_STATUS's ENG_EV_BUSY while the stream waits at a WAIT_UNTIL |
 | `wait_readback_tests` | WAIT_UNTIL reads 000FDBF1h after a CPU write and after one from the stream |
+| `cpu_wait_tests` | A WAIT_UNTIL the host writes holds the host's later writes to queued registers, MM_DATA's too, in order: on a pending flip until vertical sync, on VLINE edges from when it reaches the bottom, on the 2D engine's time (the DDX's 2D_IDLECLEAN); GUI_ACTIVE and ENG_EV_BUSY meanwhile; a write outside the queued range at once; a full FIFO lets the wait go |
 | `wait_vline_tests` | WAIT_CRTC_VLINE, WAIT_RE_CRTC_VLINE and WAIT_FE_CRTC_VLINE line by line: the window, INV, a frame's first line, edges only after the write, ENG_DISPLAY_SELECT met |
 | `soft_reset_tests` | SOFT_RESET_CP: nothing runs while it is set, the ring runs when it clears; the reset sequence drops an IB held at a wait, and a new packet runs at once |
 | `cp_wait_tests` | WAIT_CRTC_PFLIP in an IB holds the IB and the ring (RBBM_STATUS 80018140h, CP_STAT C0001800h) until vertical sync takes the flip; a wait with no flip pending, and one on CRTC2, pass at once |
@@ -848,6 +851,8 @@ Environment switches:
   since the RRG lists it as W.
 - **CP_SYNC.** What it does in DMA_GUI_TABLE_ADDR. The ABORT_EN protocol.
 - **NQWAIT_UNTIL.** Its behaviour from the stream.
+- **Command FIFO.** How the RBBM orders the host's writes against the CP's; whether a read of a queued register waits
+  behind held writes; what the host's bus does on a full FIFO.
 - **Engine time.** Real engine and CP throughput, for the timing model.
 
 ## Model choices
@@ -880,11 +885,11 @@ Environment switches:
   The rest of a packet whose last dword has not come counts as the ME's, not the queue's. CP_CSQ_CNTL's counts read
   each queue's free dwords.
 - **Status.** CP_CSQ_STAT's read pointers count the dwords the ME took from each queue, the write pointers are ahead
-  by the dwords waiting, both modulo 128. CMDFIFO_AVAIL always reads 40h and HIRQ_ON_RBB 1: the command FIFO takes
-  each write at once.
+  by the dwords waiting, both modulo 128. CMDFIFO_AVAIL always reads 40h and HIRQ_ON_RBB 1.
   - With packets left or a hold: RBBM_STATUS adds 80010000h, CP_ME_CNTL ME_BUSY, and CP_STAT reads C0000000h, with
     CSQ_PRIMARY_BUSY and CSQ_INDIRECT_BUSY while dwords wait in their queues. The other unit bits read 0.
-  - While the stream waits at a WAIT_UNTIL: RBBM_STATUS's ENG_EV_BUSY.
+  - While the stream, or the command FIFO's bottom, waits at a WAIT_UNTIL: RBBM_STATUS's ENG_EV_BUSY.
+  - While the command FIFO holds writes: GUI_ACTIVE.
   - While the timeline is busy: the engine bits and GUI_ACTIVE.
 - **WAIT_UNTIL.**
   - From the stream, a pending CRTC1 flip holds it (CRTC_PFLIP without ENG_DISPLAY_SELECT, or BOTH_CRTC_PFLIP).
@@ -892,11 +897,18 @@ Environment switches:
   - Without ENG_DISPLAY_SELECT, CRTC1's VLINE conditions hold it on CRTC_GUI_TRIG_VLINE's signal (bit 31), looked at
     as each line starts: WAIT_CRTC_VLINE until it is on, WAIT_RE_CRTC_VLINE and WAIT_FE_CRTC_VLINE until it rises or
     falls after the wait is written. All conditions are looked at together.
-  - The engine idle conditions are already met, because the CP waits for the engines before every packet.
-  - CRTC2's flip and VLINE, and the DMA, overlay, external and FIFO conditions count as met.
-  - A WAIT_UNTIL written by the CPU has no effect.
+  - The 2D and 3D idle and idle-clean conditions wait out the engines' time; with no destination caches, idle is
+    clean. From the stream they are met, because the CP waits for the engines before every packet.
+  - CRTC2's flip and VLINE, and the DMA, overlay, external, host and FIFO conditions count as met.
+  - A WAIT_UNTIL the host writes stalls at the command FIFO's bottom.
   - WAIT_UNTIL reads 000FDBF1h, the dumps' value, whatever was written; a wait goes by the written value. The
     RV100's bits 3 and 10, set in some dumps, read 0.
+- **Command FIFO.** The host's writes to 1400h–1EFFh and from 2000h up, through MMIO or MM_DATA, go through it; the
+  others go at once, past any it holds. It holds writes only while the write at its bottom stalls: it takes no time
+  of its own. A held write goes on when the display or the engines signal the change it waits for, the FIFO before
+  the CP's stream; it is made, and traced, then. The CP's stream does not go through it, and reads are never held.
+  A write to a full FIFO first lets the bottom one go, as though met: no write is lost or reordered, but that wait
+  ends early, since the processor cannot be held on its bus.
 - **Stored only.** ISYNC_CNTL ([5:0]) and RBBM_GUICNTL ([1:0]) are kept but have no effect. RBBM_SOFT_RESET keeps
   [12:0] at both offsets; only SOFT_RESET_CP acts.
 - **SOFT_RESET_CP.** While it is set the CP runs nothing. Setting it drops a WAIT_UNTIL hold and the IB, as Linux's
