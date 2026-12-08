@@ -115,9 +115,9 @@ attr_step(gfx3d_attr_t *a, const gfx3d_attr_t *d, float n, unsigned int floats)
     }
 }
 
-/* Blend factor for one channel; src, prefog and dst are ARGB8888. */
+/* Blend factor for one channel; src, prefog, dst and the blend's constant are ARGB8888. */
 static uint32_t
-blend_factor(gfx3d_blend_t f, uint32_t src, uint32_t prefog, uint32_t dst, unsigned int shift)
+blend_factor(gfx3d_blend_t f, uint32_t src, uint32_t prefog, uint32_t dst, uint32_t constant, unsigned int shift)
 {
     const uint32_t sa = src >> 24;
     const uint32_t da = dst >> 24;
@@ -145,19 +145,25 @@ blend_factor(gfx3d_blend_t f, uint32_t src, uint32_t prefog, uint32_t dst, unsig
             return (shift == 24) ? 255 : min_u32(sa, 255 - da);
         case GFX3D_BLEND_PREFOG_COLOR:
             return channel(prefog, shift);
+        case GFX3D_BLEND_CONST_COLOR:
+        case GFX3D_BLEND_INV_CONST_COLOR:
+        case GFX3D_BLEND_CONST_ALPHA:
+        case GFX3D_BLEND_INV_CONST_ALPHA:
+            return channel(gfx3d_constant_factor(f, constant), shift);
         default:
             return 255;
     }
 }
 
 uint32_t
-gfx3d_blend_sum_once(gfx3d_blend_t src_factor, gfx3d_blend_t dst_factor, int wrap, uint32_t src, uint32_t prefog, uint32_t dst)
+gfx3d_blend_sum_once(gfx3d_blend_t src_factor, gfx3d_blend_t dst_factor, int wrap, uint32_t src, uint32_t prefog, uint32_t dst,
+                     uint32_t constant)
 {
     uint32_t out = 0;
 
     for (unsigned int sh = 0; sh < 32; sh += 8) {
-        const uint32_t sum = channel(src, sh) * blend_factor(src_factor, src, prefog, dst, sh)
-            + channel(dst, sh) * blend_factor(dst_factor, src, prefog, dst, sh) + 127;
+        const uint32_t sum = channel(src, sh) * blend_factor(src_factor, src, prefog, dst, constant, sh)
+            + channel(dst, sh) * blend_factor(dst_factor, src, prefog, dst, constant, sh) + 127;
         const uint32_t c = sum / 255;
 
         out |= (wrap ? (c & 0xff) : min_u32(c, 255)) << sh;
@@ -167,15 +173,15 @@ gfx3d_blend_sum_once(gfx3d_blend_t src_factor, gfx3d_blend_t dst_factor, int wra
 
 uint32_t
 gfx3d_blend_color(gfx3d_blend_t src_factor, gfx3d_blend_t dst_factor, gfx3d_blend_op_t op, gfx3d_product_t product, int wrap,
-                  uint32_t src, uint32_t prefog, uint32_t dst)
+                  uint32_t src, uint32_t prefog, uint32_t dst, uint32_t constant)
 {
     uint32_t out = 0;
 
     for (unsigned int sh = 0; sh < 32; sh += 8) {
         const int32_t s  = (int32_t) channel(src, sh);
         const int32_t d  = (int32_t) channel(dst, sh);
-        const int32_t sf = gfx3d_weigh(product, s, (int32_t) blend_factor(src_factor, src, prefog, dst, sh));
-        const int32_t df = gfx3d_weigh(product, d, (int32_t) blend_factor(dst_factor, src, prefog, dst, sh));
+        const int32_t sf = gfx3d_weigh(product, s, (int32_t) blend_factor(src_factor, src, prefog, dst, constant, sh));
+        const int32_t df = gfx3d_weigh(product, d, (int32_t) blend_factor(dst_factor, src, prefog, dst, constant, sh));
         int32_t       c;
 
         switch (op) {
@@ -661,9 +667,10 @@ write_color(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t 
             dst = subtract_dither(st, dst, x, y);
     }
     if (st->blend && (st->blend_arithmetic == GFX3D_BLEND_SUM_ONCE) && (st->blend_op == GFX3D_BLEND_OP_ADD))
-        color = gfx3d_blend_sum_once(st->blend_src, st->blend_dst, st->blend_wrap, color, prefog, dst);
+        color = gfx3d_blend_sum_once(st->blend_src, st->blend_dst, st->blend_wrap, color, prefog, dst, st->blend_color);
     else if (st->blend)
-        color = gfx3d_blend_color(st->blend_src, st->blend_dst, st->blend_op, st->blend_product, st->blend_wrap, color, prefog, dst);
+        color = gfx3d_blend_color(st->blend_src, st->blend_dst, st->blend_op, st->blend_product, st->blend_wrap, color, prefog,
+                                  dst, st->blend_color);
     if (dest)
         color = (color & 0xffffff) | (dest_alpha(st->dest_alpha, src_a, dst >> 24) << 24);
     if (keeps)

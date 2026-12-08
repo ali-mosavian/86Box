@@ -177,6 +177,10 @@
 #define SH_BLEND_INV_DST_COLOR       9
 #define SH_BLEND_SRC_ALPHA_SATURATE  10
 #define SH_BLEND_PREFOG_COLOR        11
+#define SH_BLEND_CONST_COLOR         12
+#define SH_BLEND_INV_CONST_COLOR     13
+#define SH_BLEND_CONST_ALPHA         14
+#define SH_BLEND_INV_CONST_ALPHA     15
 #define SH_BLEND_OP_ADD              0
 #define SH_BLEND_OP_SUBTRACT         1
 #define SH_BLEND_OP_REVERSE_SUBTRACT 2

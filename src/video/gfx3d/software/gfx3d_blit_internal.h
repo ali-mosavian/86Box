@@ -322,8 +322,8 @@ static inline uint32_t
 blit_blend(const gfx3d_blit_blend_t *bl, uint32_t s, uint32_t d)
 {
     if ((bl->arithmetic == GFX3D_BLEND_SUM_ONCE) && (bl->op == GFX3D_BLEND_OP_ADD))
-        return gfx3d_blend_sum_once(bl->src, bl->dst, bl->wrap, s, s, d);
-    return gfx3d_blend_color(bl->src, bl->dst, bl->op, GFX3D_PRODUCT_ROUND, bl->wrap, s, s, d);
+        return gfx3d_blend_sum_once(bl->src, bl->dst, bl->wrap, s, s, d, 0);
+    return gfx3d_blend_color(bl->src, bl->dst, bl->op, GFX3D_PRODUCT_ROUND, bl->wrap, s, s, d, 0);
 }
 
 /* Whether a source's texels become colours: CHANNELS, and YUV_FILTERED, which is CHANNELS but of a 4:2:2 source. */

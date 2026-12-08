@@ -957,14 +957,40 @@ gfx3d_fixed_value(const gfx3d_fixed_rule_t *rule, int64_t sum)
     return ((rule->zero_bit < rule->bits) && ((v >> rule->zero_bit) & 1)) ? 0 : v;
 }
 
+/* Whether a blend factor weighs by the blend's constant. */
+static inline int
+gfx3d_blend_constant(gfx3d_blend_t f)
+{
+    return (f >= GFX3D_BLEND_CONST_COLOR) && (f <= GFX3D_BLEND_INV_CONST_ALPHA);
+}
+
+/* A factor of the blend's constant, ARGB8888, as each channel weighs by it: the constant, its alpha in every channel,
+   or 255 less those, as EXT_blend_color has them. */
+static inline uint32_t
+gfx3d_constant_factor(gfx3d_blend_t f, uint32_t constant)
+{
+    switch (f) {
+        case GFX3D_BLEND_CONST_COLOR:
+            return constant;
+        case GFX3D_BLEND_INV_CONST_COLOR:
+            return ~constant;
+        case GFX3D_BLEND_CONST_ALPHA:
+            return (constant >> 24) * 0x01010101u;
+        default:
+            return ((constant >> 24) ^ 0xff) * 0x01010101u;
+    }
+}
+
 /* The blend of GFX3D_BLEND_SUM_ONCE on each channel: (s * fs + d * fd + 127) / 255, wrapped or held to 255. */
 extern uint32_t gfx3d_blend_sum_once(gfx3d_blend_t src_factor, gfx3d_blend_t dst_factor, int wrap, uint32_t src, uint32_t prefog,
-                                     uint32_t dst);
+                                     uint32_t dst, uint32_t constant);
 
 /* A source colour blended with a destination colour, both ARGB8888, by the factors, product and operation of the 3D
-   blend unit, each channel wrapping or clamped; prefog is the source as it was before the fog. */
+   blend unit, each channel wrapping or clamped; prefog is the source as it was before the fog, constant the one the
+   constant factors weigh by. */
 extern uint32_t gfx3d_blend_color(gfx3d_blend_t src_factor, gfx3d_blend_t dst_factor, gfx3d_blend_op_t op,
-                                  gfx3d_product_t product, int wrap, uint32_t src, uint32_t prefog, uint32_t dst);
+                                  gfx3d_product_t product, int wrap, uint32_t src, uint32_t prefog, uint32_t dst,
+                                  uint32_t constant);
 
 /* Each byte of a and b weighed, b by f of 256 and a by the rest, rounded down. */
 static inline uint32_t

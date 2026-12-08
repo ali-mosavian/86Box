@@ -40,14 +40,29 @@ typedef struct gfx3d_rect_t {
 
 /* Fixed-function state of a draw: gfx3d_compare_t functions, gfx3d_blend_t factors, gfx3d_blend_op_t operations,
    write masks of bit 0 to 3 for red, green, blue and alpha, and the stencil test of gfx3d_state_t with its
-   gfx3d_stencil_op_t operations, which only a depth and stencil image takes. */
+   gfx3d_stencil_op_t operations, which only a depth and stencil image takes. Of the constant factors only
+   GFX3D_BLEND_CONST_COLOR and GFX3D_BLEND_INV_CONST_COLOR come: they weigh by blend_constant, which a backend sets
+   with each draw, as it does stencil_ref. */
 typedef struct gfx3d_pipeline_t {
-    uint8_t depth_test, depth_func, depth_write;
-    uint8_t blend, src_color, dst_color, src_alpha, dst_alpha, color_op, alpha_op;
-    uint8_t color_mask, written_mask;
-    uint8_t stencil_test, stencil_func, stencil_ref, stencil_mask, stencil_write_mask;
-    uint8_t stencil_fail, stencil_depth_fail, stencil_pass;
+    uint8_t  depth_test, depth_func, depth_write;
+    uint8_t  blend, src_color, dst_color, src_alpha, dst_alpha, color_op, alpha_op;
+    uint8_t  color_mask, written_mask;
+    uint8_t  stencil_test, stencil_func, stencil_ref, stencil_mask, stencil_write_mask;
+    uint8_t  stencil_fail, stencil_depth_fail, stencil_pass;
+    uint32_t blend_constant; /* ARGB8888; after the 20 bytes before it, so the key has no padding */
 } gfx3d_pipeline_t;
+
+/* Whether a draw's blend weighs by its constant. */
+static inline int
+gfx3d_pipeline_constant(const gfx3d_pipeline_t *p)
+{
+    const uint8_t f[4] = { p->src_color, p->dst_color, p->src_alpha, p->dst_alpha };
+
+    for (int i = 0; i < 4; i++)
+        if ((f[i] == GFX3D_BLEND_CONST_COLOR) || (f[i] == GFX3D_BLEND_INV_CONST_COLOR))
+            return p->blend;
+    return 0;
+}
 
 #define GFX3D_MAX_UNIFORMS 1024 /* bytes of a draw's uniforms */
 

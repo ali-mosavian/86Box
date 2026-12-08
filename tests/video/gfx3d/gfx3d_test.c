@@ -5115,6 +5115,164 @@ test_blend_ops(void)
     CHECK(gfx3d_load_le(vram + (1 * WIDTH + 1) * 2, 2) == 0xffff);
 }
 
+/* The constant factors weigh by the state's blend_color as EXT_blend_color weighs: the source 0x80ff4080 and the
+   destination 0xc080c0ff by the constant 0x40206080, each channel its own (r 0xff by 0x20 is 0x20, by 0xdf 0xdf), or
+   its alpha 0x40 in every channel; under both arithmetics alike. A reset state's constant is 0, which weighs as
+   GFX3D_BLEND_ZERO. The x86-64 compiler compiles them; the arm64 one leaves them to the interpreter. */
+static void
+test_blend_constant(void)
+{
+    static const struct {
+        gfx3d_blend_t src;
+        gfx3d_blend_t dst;
+        uint32_t      want;
+    } pairs[] = {
+        { GFX3D_BLEND_CONST_COLOR,     GFX3D_BLEND_INV_CONST_COLOR, 0xb09090bf },
+        { GFX3D_BLEND_CONST_ALPHA,     GFX3D_BLEND_INV_CONST_ALPHA, 0xb0a0a0df },
+        { GFX3D_BLEND_INV_CONST_COLOR, GFX3D_BLEND_CONST_ALPHA,     0x90ff5880 },
+        { GFX3D_BLEND_INV_CONST_ALPHA, GFX3D_BLEND_CONST_COLOR,     0x90cf78e0 }
+    };
+    gfx3d_state_t        st;
+    const gfx3d_vertex_t v[3] = { vertex(0, 0, 0, 0x80ff4080), vertex(8, 0, 0, 0x80ff4080), vertex(0, 8, 0, 0x80ff4080) };
+    const uint32_t       at   = (1 * WIDTH + 1) * 4;
+
+    state_rgb565(&st);
+    CHECK(st.blend_color == 0);
+    st.color_format       = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch = WIDTH * 4;
+    st.gouraud            = 0;
+    st.blend              = 1;
+    st.blend_src          = GFX3D_BLEND_CONST_COLOR;
+    st.blend_dst          = GFX3D_BLEND_ONE;
+    memset(vram, 0, sizeof(vram));
+    gfx3d_store_le(vram + at, 4, 0xc080c0ff);
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    CHECK(gfx3d_load_le(vram + at, 4) == 0xc080c0ff);
+
+    st.blend_color = 0x40206080;
+    for (int arithmetic = GFX3D_BLEND_TERMS; arithmetic <= GFX3D_BLEND_SUM_ONCE; arithmetic++)
+        for (size_t i = 0; i < (sizeof(pairs) / sizeof(pairs[0])); i++) {
+            st.blend_arithmetic = (gfx3d_blend_arithmetic_t) arithmetic;
+            st.blend_src        = pairs[i].src;
+            st.blend_dst        = pairs[i].dst;
+            memset(vram, 0, sizeof(vram));
+            gfx3d_store_le(vram + at, 4, 0xc080c0ff);
+            gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+            CHECK(gfx3d_load_le(vram + at, 4) == pairs[i].want);
+        }
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        CHECK(gfx3d_jit_covered(&st, &layout) == defined_x86_64_jit());
+    }
+#endif
+}
+
+/* Every constant factor against every factor the compiler compiles, either way round, each operation, wrapped or
+   clamped, under both arithmetics and products and through the four-pixel loop and the one of single pixels (a
+   destination key that keys nothing), into every target format, draws as the interpreter draws it on x86-64. A state
+   of another constant is another span. */
+static void
+test_jit_blend_constant(void)
+{
+    static const gfx3d_format_t formats[] = { GFX3D_FMT_RGB565, GFX3D_FMT_ARGB1555, GFX3D_FMT_ARGB4444, GFX3D_FMT_ARGB8888 };
+    gfx3d_jit_t                *jit       = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_vertex_t              v[3];
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    compiled_init();
+    v[0] = vertex(0, 0, 0.2f, 0x10ff8000);
+    v[1] = vertex(40, 2, 0.6f, 0xf000ff40);
+    v[2] = vertex(3, 30, 0.9f, 0x8040a0ff);
+    for (size_t f = 0; f < (sizeof(formats) / sizeof(formats[0])); f++)
+        for (int k = GFX3D_BLEND_CONST_COLOR; k <= GFX3D_BLEND_INV_CONST_ALPHA; k++)
+            for (int other = GFX3D_BLEND_ZERO; other <= GFX3D_BLEND_INV_CONST_ALPHA; other++)
+                for (int side = 0; side < 2; side++) {
+                    const uint32_t bpp    = gfx3d_bytes_per_pixel(formats[f]);
+                    const int      single = (k + other + side) & 1;
+                    gfx3d_state_t  st;
+                    int            match;
+
+                    if (other == GFX3D_BLEND_PREFOG_COLOR)
+                        continue; /* never compiled */
+                    gfx3d_state_reset(&st);
+                    st.color_format       = formats[f];
+                    st.color_buffer.pitch = 64 * bpp;
+                    st.clip_right         = 64;
+                    st.clip_bottom        = 64;
+                    st.gouraud            = 1;
+                    st.blend              = 1;
+                    st.blend_src          = (gfx3d_blend_t) (side ? other : k);
+                    st.blend_dst          = (gfx3d_blend_t) (side ? k : other);
+                    st.blend_op           = (gfx3d_blend_op_t) ((k + other) % 5);
+                    st.blend_wrap         = (other >> 1) & 1;
+                    st.blend_color        = 0x40206080u + (uint32_t) (other * 0x0b170d05);
+                    st.dither             = (other & 1) ? GFX3D_DITHER_TRUNCATED : GFX3D_DITHER_NONE;
+                    if (single) {
+                        st.blend_product    = (gfx3d_product_t) (other % 3);
+                        st.blend_arithmetic = (gfx3d_blend_arithmetic_t) ((other >> 2) & 1);
+                        st.dest_key.mode    = GFX3D_KEY_NOT_EQUAL;
+                        st.dest_key.mask    = 0;
+                    }
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+                    CHECK(gfx3d_jit_soa(&st) == !single);
+#endif
+                    match = compiled_draw_matches(jit, &st, v);
+                    if ((match == 0) || (defined_x86_64_jit() && (match != 1))) {
+                        fprintf(stderr, "compiled constant blend %s: format %d factors %d %d op %d single %d\n",
+                                match ? "not compiled" : "differs", formats[f], st.blend_src, st.blend_dst, st.blend_op, single);
+                        failures++;
+                    }
+                }
+    gfx3d_jit_close(jit);
+}
+
+/* Draws alike but for their blend constant, by a renderer's compiler and its four threads, draw each by its own
+   constant: as the interpreter draws them one by one. */
+static void
+test_renderer_blend_constant(void)
+{
+    static uint8_t       expected[sizeof(vram)];
+    gfx3d_renderer_t    *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    gfx3d_state_t        st;
+    const gfx3d_vertex_t v[3] = { vertex(0, 0, 0, 0x80ff4080), vertex(40, 0, 0, 0x80ff4080), vertex(0, 40, 0, 0x80ff4080) };
+
+    if (!renderer)
+        return;
+    state_rgb565(&st);
+    st.color_format       = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch = WIDTH * 4;
+    st.blend              = 1;
+    st.blend_src          = GFX3D_BLEND_CONST_COLOR;
+    st.blend_dst          = GFX3D_BLEND_INV_CONST_ALPHA;
+    for (int pass = 0; pass < 3; pass++) {
+        memset(vram, 0x5a, sizeof(vram));
+        if (pass) {
+            gfx3d_renderer_set_jit(renderer, GFX3D_JIT_ON);
+            gfx3d_renderer_set_threads(renderer, (pass == 2) ? 4 : 1);
+        }
+        for (uint32_t i = 0; i < 8; i++) {
+            st.blend_color = 0x40206080u + i * 0x1c0b2913u;
+            if (pass)
+                gfx3d_draw(renderer, &st, &v[0], &v[1], &v[2], 0.5f);
+            else
+                gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        }
+        if (pass) {
+            gfx3d_synchronize(renderer);
+            CHECK(!memcmp(vram, expected, sizeof(vram)));
+        } else
+            memcpy(expected, vram, sizeof(vram));
+    }
+    gfx3d_renderer_close(renderer);
+}
+
 /* The alpha planes, blended by and adding to the destination alpha in the depth words, draw as the interpreter draws
    them: the host's compiler leaves them to the interpreter. */
 static void
@@ -10884,6 +11042,7 @@ main(void)
     test_jit_depth_shift();
     test_jit_blends();
     test_jit_blend_arithmetic();
+    test_jit_blend_constant();
     test_jit_cells_triangle_w_order();
     test_jit_depth_under_color();
     test_jit_perspective_odd_w();
@@ -10905,6 +11064,8 @@ main(void)
     test_jit_filter_cells();
     test_jit_lod_rules();
     test_blend_ops();
+    test_blend_constant();
+    test_renderer_blend_constant();
     test_blend_sum_once();
     test_alpha_in_depth();
     test_dest_key();

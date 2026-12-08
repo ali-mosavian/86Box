@@ -44,6 +44,7 @@ The conditions `begin` tests before a draw, and the predicates it calls.
 | `color_constant` | | debt, G1 |
 | `rop` other than `GFX3D_ROP_SRCCOPY` | the shader has no raster operation | debt, G1 |
 | `blend_arithmetic` other than `GFX3D_BLEND_TERMS` | a sum rounded once | debt, G1 |
+| a fixed-function blend by a constant's colour and by its alpha, the colour not its alpha in every channel (`constant_drawable`) | the device has one blend constant and no factor of its alpha | by design |
 | `GFX3D_DITHER_FULL_RANGE_GREEN`, `dither_red_max`, `GFX3D_DITHER_4X8` with a dither or `dither_subtract` (`dither_drawable`) | the dither tables | debt, G1 |
 | `combiner.select_bits`, a combine unit that is not plain, as a quantized operand (`combiner_drawable`) | | debt, G1 |
 | a texture keyed on its nearest texel or by a `key_rule`; `GFX3D_FILTER_RULE_CELLS`; `GFX3D_LOD_TRIANGLE_W` (`samplable`) | | debt, G1 |

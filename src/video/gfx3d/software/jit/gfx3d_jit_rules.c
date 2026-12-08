@@ -74,9 +74,9 @@ dither_compiled(const gfx3d_state_t *st)
 #endif
 }
 
-/* The blends and destination keys a compiler emits: on x86-64 every product and arithmetic, and the keys EQUAL and
-   NOT_EQUAL; on arm64, so far, the rounded terms and no key. Neither has a destination with the dither taken back,
-   the colour before the fog as a factor or a key of ranges. */
+/* The blends and destination keys a compiler emits: on x86-64 every product and arithmetic, the constant factors,
+   and the keys EQUAL and NOT_EQUAL; on arm64, so far, the rounded terms of the other factors and no key. Neither has a
+   destination with the dither taken back, the colour before the fog as a factor or a key of ranges. */
 static int
 blend_compiled(const gfx3d_state_t *st)
 {
@@ -93,7 +93,9 @@ blend_compiled(const gfx3d_state_t *st)
         return 1;
     if (st->dither_subtract || (st->blend_src == GFX3D_BLEND_PREFOG_COLOR) || (st->blend_dst == GFX3D_BLEND_PREFOG_COLOR))
         return 0;
-    return !arm64 || ((st->blend_arithmetic == GFX3D_BLEND_TERMS) && (st->blend_product == GFX3D_PRODUCT_ROUND));
+    return !arm64
+        || ((st->blend_arithmetic == GFX3D_BLEND_TERMS) && (st->blend_product == GFX3D_PRODUCT_ROUND)
+            && !gfx3d_blend_constant(st->blend_src) && !gfx3d_blend_constant(st->blend_dst));
 }
 
 /* The keys of a texture are those a compiler compares: none, or the first alone, on every texel the filter reads,

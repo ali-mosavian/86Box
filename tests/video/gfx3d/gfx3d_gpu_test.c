@@ -2796,6 +2796,56 @@ test_interleaved_rows(gfx3d_renderer_t *gpu)
     }
 }
 
+/* The constant factors of EXT_blend_color, by the device's blend constant, which changes from draw to draw: its
+   colour; its alpha alone, as a constant of that alpha in every channel; both, of a constant whose channels are its
+   alpha; and wrapped, blended in the shader, exactly. The constants keep the destination's weight at three quarters
+   or less, so the device's rounding, a step a layer, does not pile up. Fixed function by its colour and by an alpha
+   unlike it is refused and drawn in memory. Run last: its random draws leave the other checks' as they were. */
+static void
+test_blend_constant(gfx3d_backend_t backend)
+{
+    static const struct {
+        const char   *name;
+        gfx3d_blend_t src;
+        gfx3d_blend_t dst;
+        uint32_t      color[2]; /* the constant of the draws, and of every other draw */
+        int           wrap;
+    } cases[] = {
+        { "blend constant colour",  GFX3D_BLEND_CONST_COLOR, GFX3D_BLEND_INV_CONST_COLOR, { 0x80406080, 0xc0a08060 }, 0 },
+        { "blend constant alpha",   GFX3D_BLEND_SRC_ALPHA,   GFX3D_BLEND_INV_CONST_ALPHA, { 0x80406080, 0xc0a08060 }, 0 },
+        { "blend constant grey",    GFX3D_BLEND_CONST_COLOR, GFX3D_BLEND_CONST_ALPHA,     { 0x60606060, 0xa0a0a0a0 }, 0 },
+        { "blend constant wrapped", GFX3D_BLEND_CONST_COLOR, GFX3D_BLEND_INV_CONST_ALPHA, { 0x80406080, 0xc0a08060 }, 1 }
+    };
+    gfx3d_renderer_t *gpu = gfx3d_renderer_create(&gpu_mem, backend);
+    gfx3d_state_t     st;
+    gfx3d_state_t     other;
+
+    for (int f = 0; gpu && (f < 2); f++)
+        for (size_t i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++) {
+            reset_memory();
+            target(&st, f ? GFX3D_FMT_ARGB8888 : GFX3D_FMT_RGB565);
+            st.gouraud        = !cases[i].wrap; /* flat where a step off by interpolation could wrap */
+            st.blend          = 1;
+            st.blend_src      = cases[i].src;
+            st.blend_dst      = cases[i].dst;
+            st.blend_wrap     = cases[i].wrap;
+            st.blend_color    = cases[i].color[0];
+            other             = st;
+            other.blend_color = cases[i].color[1];
+            check_on_device(gpu, cases[i].name, &st, &other, cases[i].wrap ? 0 : 2);
+        }
+    gfx3d_renderer_close(gpu);
+
+    reset_memory();
+    target(&st, GFX3D_FMT_ARGB8888);
+    other             = st;
+    other.blend       = 1;
+    other.blend_src   = GFX3D_BLEND_CONST_COLOR;
+    other.blend_dst   = GFX3D_BLEND_INV_CONST_ALPHA;
+    other.blend_color = 0x40206080;
+    refused_draw_lands_in_memory(backend, "refused constant colour and alpha", &st, &other, 0);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -3537,6 +3587,7 @@ main(int argc, char **argv)
     test_paged_memory(backend);
     test_copy_on_paged_memory(backend);
     test_copy_to_a_position(backend);
+    test_blend_constant(backend);
 
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);

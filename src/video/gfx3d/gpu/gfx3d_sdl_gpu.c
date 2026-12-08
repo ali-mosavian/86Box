@@ -213,10 +213,23 @@ blend_factor(unsigned int f)
         [GFX3D_BLEND_INV_DST_ALPHA]      = SDL_GPU_BLENDFACTOR_ONE_MINUS_DST_ALPHA,
         [GFX3D_BLEND_DST_COLOR]          = SDL_GPU_BLENDFACTOR_DST_COLOR,
         [GFX3D_BLEND_INV_DST_COLOR]      = SDL_GPU_BLENDFACTOR_ONE_MINUS_DST_COLOR,
-        [GFX3D_BLEND_SRC_ALPHA_SATURATE] = SDL_GPU_BLENDFACTOR_SRC_ALPHA_SATURATE
+        [GFX3D_BLEND_SRC_ALPHA_SATURATE] = SDL_GPU_BLENDFACTOR_SRC_ALPHA_SATURATE,
+        [GFX3D_BLEND_PREFOG_COLOR]       = SDL_GPU_BLENDFACTOR_ONE, /* never: blended in the shader */
+        [GFX3D_BLEND_CONST_COLOR]        = SDL_GPU_BLENDFACTOR_CONSTANT_COLOR,
+        [GFX3D_BLEND_INV_CONST_COLOR]    = SDL_GPU_BLENDFACTOR_ONE_MINUS_CONSTANT_COLOR
     };
 
     return (f < (sizeof(factors) / sizeof(factors[0]))) ? factors[f] : SDL_GPU_BLENDFACTOR_ONE;
+}
+
+/* An ARGB8888 blend constant as the device takes it. */
+static SDL_FColor
+constant_of(uint32_t c)
+{
+    const SDL_FColor f = { (float) ((c >> 16) & 0xff) / 255.0f, (float) ((c >> 8) & 0xff) / 255.0f, (float) (c & 0xff) / 255.0f,
+                           (float) (c >> 24) / 255.0f };
+
+    return f;
 }
 
 static SDL_GPUColorComponentFlags
@@ -287,7 +300,8 @@ draw_pipeline(sdl_gpu_t *s, const gfx3d_pipeline_t *state, SDL_GPUTextureFormat 
     SDL_GPUDepthStencilState      depth;
     pipeline_t                   *p;
 
-    key.stencil_ref = 0;
+    key.stencil_ref    = 0;
+    key.blend_constant = 0;
     for (int i = 0; i < s->npipelines; i++)
         if ((s->pipelines[i].depth_format == format) && !memcmp(&s->pipelines[i].key, &key, sizeof(gfx3d_pipeline_t)))
             return s->pipelines[i].pipeline;
@@ -863,6 +877,8 @@ record_draw(sdl_gpu_t *s, pass_t *p, const gfx3d_op_t *op)
     SDL_BindGPUGraphicsPipeline(p->render, pipe);
     if (b->pipeline.stencil_test)
         SDL_SetGPUStencilReference(p->render, b->pipeline.stencil_ref);
+    if (gfx3d_pipeline_constant(&b->pipeline))
+        SDL_SetGPUBlendConstants(p->render, constant_of(b->pipeline.blend_constant));
     viewport_of(p->render, color->width, color->height, &b->clip);
     for (int i = 0; i < GFX3D_GPU_TEXTURES; i++) {
         textures[i].texture = b->texture[i] ? ((const image_t *) b->texture[i])->texture : s->no_texture->texture;

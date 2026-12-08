@@ -39,6 +39,7 @@
     X(void, BindFramebuffer, (GLenum target, GLuint framebuffer)) \
     X(void, BindTexture, (GLenum target, GLuint texture)) \
     X(void, BindVertexArray, (GLuint array)) \
+    X(void, BlendColor, (GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha)) \
     X(void, BlendEquationi, (GLuint buf, GLenum mode)) \
     X(void, BlendEquationSeparatei, (GLuint buf, GLenum mode_rgb, GLenum mode_alpha)) \
     X(void, BlendFuncSeparatei, (GLuint buf, GLenum src_rgb, GLenum dst_rgb, GLenum src_alpha, GLenum dst_alpha)) \
@@ -408,7 +409,10 @@ blend_factor(unsigned int f)
         [GFX3D_BLEND_INV_DST_ALPHA]      = GL_ONE_MINUS_DST_ALPHA,
         [GFX3D_BLEND_DST_COLOR]          = GL_DST_COLOR,
         [GFX3D_BLEND_INV_DST_COLOR]      = GL_ONE_MINUS_DST_COLOR,
-        [GFX3D_BLEND_SRC_ALPHA_SATURATE] = GL_SRC_ALPHA_SATURATE
+        [GFX3D_BLEND_SRC_ALPHA_SATURATE] = GL_SRC_ALPHA_SATURATE,
+        [GFX3D_BLEND_PREFOG_COLOR]       = GL_ONE, /* never: blended in the shader */
+        [GFX3D_BLEND_CONST_COLOR]        = GL_CONSTANT_COLOR,
+        [GFX3D_BLEND_INV_CONST_COLOR]    = GL_ONE_MINUS_CONSTANT_COLOR
     };
 
     return (f < (sizeof(factors) / sizeof(factors[0]))) ? factors[f] : GL_ONE;
@@ -442,6 +446,9 @@ run_draw(gl_t *g, const gfx3d_op_t *op)
         g->gl.Enablei(GL_BLEND, 0);
         g->gl.BlendFuncSeparatei(0, blend_factor(p->src_color), blend_factor(p->dst_color), blend_factor(p->src_alpha), blend_factor(p->dst_alpha));
         g->gl.BlendEquationSeparatei(0, blend_equation(p->color_op), blend_equation(p->alpha_op));
+        if (gfx3d_pipeline_constant(p))
+            g->gl.BlendColor((GLfloat) ((p->blend_constant >> 16) & 0xff) / 255.0f, (GLfloat) ((p->blend_constant >> 8) & 0xff) / 255.0f,
+                             (GLfloat) (p->blend_constant & 0xff) / 255.0f, (GLfloat) (p->blend_constant >> 24) / 255.0f);
     } else
         g->gl.Disablei(GL_BLEND, 0);
     g->gl.Disablei(GL_BLEND, 1);

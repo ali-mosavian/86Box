@@ -797,6 +797,14 @@ blend_factor(int f, uvec4 s, uvec4 p, uvec4 d, int i)
             return (i == 3) ? 255u : min(s.a, 255u - d.a);
         case SH_BLEND_PREFOG_COLOR:
             return p[i];
+        case SH_BLEND_CONST_COLOR:
+            return argb(u.blend_color)[i];
+        case SH_BLEND_INV_CONST_COLOR:
+            return 255u - argb(u.blend_color)[i];
+        case SH_BLEND_CONST_ALPHA:
+            return u.blend_color >> 24u;
+        case SH_BLEND_INV_CONST_ALPHA:
+            return 255u - (u.blend_color >> 24u);
         default:
             return 255u;
     }

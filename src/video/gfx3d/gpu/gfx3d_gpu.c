@@ -48,10 +48,12 @@
  *          A draw the device cannot run at all, colour and depth in the
  *          same bytes, a stencil its depth's words do not hold apart or
  *          that a destination alpha drawn apart would run twice, a fog
- *          table, alpha planes a blend or depth test reads, or a raster
- *          operation, is refused, and the renderer draws it in memory, that draw
- *          alone. A depth above other bits of its word, as 24 bits over
- *          a stencil byte, is written back into its bits alone; a
+ *          table, alpha planes a blend or depth test reads, a raster
+ *          operation, or a fixed-function blend by a constant's colour and
+ *          by its alpha apart, which the device's one constant cannot
+ *          hold, is refused, and the renderer draws it in memory, that
+ *          draw alone. A depth above other bits of its word, as 24 bits
+ *          over a stencil byte, is written back into its bits alone; a
  *          stencil draw's copy holds the stencil byte too, and draws
  *          without the stencil share it. A target whose destination
  *          widens with zero bits has a copy of its own that holds its
@@ -149,6 +151,10 @@ GPU_SAME(SH_BLEND_DST_COLOR, GFX3D_BLEND_DST_COLOR);
 GPU_SAME(SH_BLEND_INV_DST_COLOR, GFX3D_BLEND_INV_DST_COLOR);
 GPU_SAME(SH_BLEND_SRC_ALPHA_SATURATE, GFX3D_BLEND_SRC_ALPHA_SATURATE);
 GPU_SAME(SH_BLEND_PREFOG_COLOR, GFX3D_BLEND_PREFOG_COLOR);
+GPU_SAME(SH_BLEND_CONST_COLOR, GFX3D_BLEND_CONST_COLOR);
+GPU_SAME(SH_BLEND_INV_CONST_COLOR, GFX3D_BLEND_INV_CONST_COLOR);
+GPU_SAME(SH_BLEND_CONST_ALPHA, GFX3D_BLEND_CONST_ALPHA);
+GPU_SAME(SH_BLEND_INV_CONST_ALPHA, GFX3D_BLEND_INV_CONST_ALPHA);
 GPU_SAME(SH_BLEND_OP_ADD, GFX3D_BLEND_OP_ADD);
 GPU_SAME(SH_BLEND_OP_SUBTRACT, GFX3D_BLEND_OP_SUBTRACT);
 GPU_SAME(SH_BLEND_OP_REVERSE_SUBTRACT, GFX3D_BLEND_OP_REVERSE_SUBTRACT);
@@ -269,6 +275,7 @@ typedef struct draw_t {
     int32_t  alpha_in_depth, dest_alpha;
     int32_t  shader_blend, blend_src, blend_dst, blend_op, blend_product, blend_wrap, dither_subtract;
     int32_t  stipple;
+    uint32_t blend_color;
 } draw_t;
 _Static_assert(sizeof(draw_t) <= GFX3D_MAX_UNIFORMS, "a draw's uniforms fit a queued draw");
 
@@ -521,6 +528,48 @@ shader_blended(const gfx3d_state_t *st)
     return st->blend
         && (st->blend_wrap || (st->blend_product == GFX3D_PRODUCT_SHIFT) || (st->blend_src == GFX3D_BLEND_PREFOG_COLOR)
             || (st->blend_dst == GFX3D_BLEND_PREFOG_COLOR) || (st->dither_subtract && blend_reads_dest_color(st)));
+}
+
+/* Whether a blend factor weighs by each channel of the blend's constant, or by its alpha in every channel. */
+static int
+weighs_constant_color(gfx3d_blend_t f)
+{
+    return (f == GFX3D_BLEND_CONST_COLOR) || (f == GFX3D_BLEND_INV_CONST_COLOR);
+}
+
+static int
+weighs_constant_alpha(gfx3d_blend_t f)
+{
+    return (f == GFX3D_BLEND_CONST_ALPHA) || (f == GFX3D_BLEND_INV_CONST_ALPHA);
+}
+
+/* The factor fixed function weighs by for a blend factor: a device has one constant colour and no constant alpha
+   (SDL_gpu), so a factor of the alpha weighs by the constant colour of that alpha in every channel. */
+static uint8_t
+device_factor(gfx3d_blend_t f)
+{
+    if (weighs_constant_alpha(f))
+        return (uint8_t) ((f == GFX3D_BLEND_CONST_ALPHA) ? GFX3D_BLEND_CONST_COLOR : GFX3D_BLEND_INV_CONST_COLOR);
+    return (uint8_t) f;
+}
+
+/* The constant fixed function weighs by under device_factor: the blend's own, or its alpha in every channel where no
+   factor weighs by its colour. */
+static uint32_t
+device_constant(const gfx3d_state_t *st)
+{
+    if (weighs_constant_color(st->blend_src) || weighs_constant_color(st->blend_dst))
+        return st->blend_color;
+    return gfx3d_constant_factor(GFX3D_BLEND_CONST_ALPHA, st->blend_color);
+}
+
+/* Whether device_constant serves every factor of the blend: none weighs by the constant's alpha in every channel, or
+   that is the constant itself. */
+static int
+constant_drawable(const gfx3d_state_t *st)
+{
+    return !(weighs_constant_alpha(st->blend_src) || weighs_constant_alpha(st->blend_dst))
+        || (device_constant(st) == gfx3d_constant_factor(GFX3D_BLEND_CONST_ALPHA, st->blend_color));
 }
 
 /* How the GPU writes the destination's alpha; 0 when the shader would have to change an alpha the colour blend
@@ -1461,12 +1510,13 @@ pipeline_key(const gfx3d_state_t *st, int has_depth)
         key.stencil_pass       = (uint8_t) st->stencil_pass;
     }
     key.blend     = (uint8_t) (fixed || (alpha.src != GFX3D_BLEND_ONE) || (alpha.dst != GFX3D_BLEND_ZERO));
-    key.src_color = (uint8_t) (fixed ? st->blend_src : GFX3D_BLEND_ONE);
-    key.dst_color = (uint8_t) (fixed ? st->blend_dst : GFX3D_BLEND_ZERO);
+    key.src_color = device_factor(fixed ? st->blend_src : GFX3D_BLEND_ONE);
+    key.dst_color = device_factor(fixed ? st->blend_dst : GFX3D_BLEND_ZERO);
     key.color_op  = (uint8_t) (fixed ? st->blend_op : GFX3D_BLEND_OP_ADD);
-    key.src_alpha = (uint8_t) alpha.src;
-    key.dst_alpha = (uint8_t) alpha.dst;
+    key.src_alpha = device_factor(alpha.src);
+    key.dst_alpha = device_factor(alpha.dst);
     key.alpha_op  = (uint8_t) alpha.op;
+    key.blend_constant = device_constant(st);
     for (unsigned int i = 0; i < 4; i++) {
         if (bits[i] && (st->color_write_mask & packed_bits(st->color_format, mix, i)))
             key.color_mask |= (uint8_t) (1u << i);
@@ -1662,6 +1712,7 @@ fill_draw(const gpu_t *v, const gfx3d_state_t *st, const setup_t *setup, draw_t 
     d->blend_op            = (int32_t) st->blend_op;
     d->blend_product       = (int32_t) st->blend_product;
     d->blend_wrap          = st->blend_wrap;
+    d->blend_color         = st->blend_color;
     d->dither_subtract     = st->dither_subtract ? (SH_DITHER_ON | ((st->dither_matrix == GFX3D_DITHER_2X2) ? SH_DITHER_2X2 : 0)) : 0;
     d->stipple             = st->stipple;
     memcpy(d->stipple_rows, st->stipple_pattern, sizeof(d->stipple_rows));
@@ -2015,16 +2066,16 @@ begin(gpu_t *v, const gfx3d_state_t *st, const rect_t *reach)
         || (st->stencil_test && !stencil_fits(&dtarget)) || (st->fog_from_table == GFX3D_FOG_TABLE_DEPTH)
         || (st->depth_test_constant && st->depth_write) || (st->alpha_in_depth && !planes_drawable(st))
         || (st->dest_key.mode != GFX3D_KEY_OFF) || st->color_constant || (st->rop != GFX3D_ROP_SRCCOPY)
-        || (st->blend && (st->blend_arithmetic != GFX3D_BLEND_TERMS))
+        || (st->blend && (st->blend_arithmetic != GFX3D_BLEND_TERMS)) || (st->blend && !shader_blended(st) && !constant_drawable(st))
         || !dither_drawable(st) || !combiner_drawable(st) || gfx3d_bumps(st)
         || !textures_samplable(st) || st->color_buffer.memory || (uses_depth && st->depth_buffer.memory)
         || !pages_hold(&v->mem, &ctarget) || (uses_depth && !pages_hold(&v->mem, &dtarget))
         || gfx3d_format_ten_bits(st->color_format) || st->color_buffer.log2_interleave || (uses_depth && st->depth_buffer.log2_interleave))
         /* no stencil that would run in both of a split alpha's draws or that its words do not hold apart, fog
            table, alpha planes read or tested, destination key, constant colour, raster operation, blend rounding its
-           sum once, dither or combiner the shader has not, a bump map, nearest keys, split chains, buffers outside
-           video memory, pixels across pages, a target of 10 bits a channel, whose low bits software clears, or
-           buffers of every other row */
+           sum once, fixed function weighing by a constant's colour and by its alpha apart, dither or combiner the
+           shader has not, a bump map, nearest keys, split chains, buffers outside video memory, pixels across pages,
+           a target of 10 bits a channel, whose low bits software clears, or buffers of every other row */
         return PATH_REFUSED;
 
     /* colour and depth in the same bytes interleave pixel by pixel, which no device draws */

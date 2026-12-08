@@ -79,5 +79,6 @@ GFX3D_UNIFORMS uniform Draw {
     int   blend_wrap;
     int   dither_subtract; /* 0, or SH_DITHER_ON with SH_DITHER_2X2 for the matrix the dither comes back by */
     int   stipple;         /* a pixel draws where its stipple_rows bit is set */
+    uint  blend_color;     /* ARGB8888, the constant SH_BLEND_CONST_COLOR and the others weigh by */
 }
 u;
