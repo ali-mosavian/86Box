@@ -83,6 +83,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `polyline_tests` | 95h: joints once, no closing segment, LAST_PEL, the 32x1 phase carried |
 | `trans_blit_tests` | The colour compare's sense: function 4 skips the key |
 | `mpeg_tests` | Packet 31h as ATI's DXVA driver sends it: intra and inter macroblocks from 19E4h's base, the pitch from RB3D_COLORPITCH, the authentication port's handshake, scrambled blocks and the key's steps |
+| `mpeg_row_order_tests` | The mode word's luma orders 0-2 and chroma order 1 on intra macroblocks |
 | `threed_reset_tests` | RE_WIDTH_HEIGHT's reset, the RV100's after POST |
 | `threed_dstcache_mode_tests` | RB3D_DSTCACHE_MODE's reset, the RV100's after POST |
 | `threed_stipple_tests` | The polygon stipple: rows loaded as ATI's Direct3D driver loads them in little bit order, RE_MISC's offsets and big order, and a glBitmap as ATI's OpenGL driver draws it through RE_MISC at 1CC4h and a burst |

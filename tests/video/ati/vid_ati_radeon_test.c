@@ -5720,14 +5720,16 @@ mpeg_header(uint32_t at)
     mpeg_buf[at] = 0xc0003100u | ((mpeg_n - at - 2) << 16);
 }
 
-/* An intra macroblock at (x, y): the luma 16x16, U and V 8x8 each. */
-static void
-mpeg_intra(unsigned x, unsigned y, const int dc[6], int scrambled, uint32_t *key)
+/* An intra macroblock's packet at (x, y) under the mode word, up to its
+   blocks: the luma 16x16, U and V 8x8 each. Returns where its header
+   goes. */
+static uint32_t
+mpeg_intra_open(unsigned x, unsigned y, uint32_t mode)
 {
     const uint32_t at = mpeg_n;
 
     mpeg_n += 1;
-    mpeg_buf[mpeg_n++] = scrambled ? 0x420 : 0x20;
+    mpeg_buf[mpeg_n++] = mode;
     mpeg_buf[mpeg_n++] = 7;
     mpeg_buf[mpeg_n++] = y | (x << 16) | (1u << 30);
     mpeg_buf[mpeg_n++] = MPEG_Y | 0xc0000000u;
@@ -5736,6 +5738,15 @@ mpeg_intra(unsigned x, unsigned y, const int dc[6], int scrambled, uint32_t *key
     mpeg_buf[mpeg_n++] = MPEG_U | MPEG_8X8;
     mpeg_buf[mpeg_n++] = 3;
     mpeg_buf[mpeg_n++] = MPEG_V | MPEG_8X8;
+    return at;
+}
+
+/* An intra macroblock at (x, y), a DC a block. */
+static void
+mpeg_intra(unsigned x, unsigned y, const int dc[6], int scrambled, uint32_t *key)
+{
+    const uint32_t at = mpeg_intra_open(x, y, scrambled ? 0x420 : 0x20);
+
     mpeg_blocks(dc, scrambled, key);
     mpeg_header(at);
 }
@@ -5769,32 +5780,20 @@ mpeg_px(uint32_t plane, uint32_t pitch, unsigned x, unsigned y)
     return dev->svga.vram[plane + y * pitch + x];
 }
 
+/* A card with the ring on and the picture's planes cleared; the buffer
+   opens with the prefix and the preamble: the pixel pipe in Y8 at the
+   base pitch, the base, the reference's planes (at MPEG_REF, then ref_u
+   and ref_v) in slots 0, 2 and 4, and the base pitch >> 3 in the
+   scaler's and the 2D engine's pitches. */
 static void
-mpeg_tests(void)
+mpeg_open(uint32_t ref_u, uint32_t ref_v)
 {
-    static const int intra[6] = { 800, 0, 0, 0, 400, 0 };
-    static const int both[6]  = { 800, 400, 0, 0, 0, 0 };
-    const uint32_t   ref_u    = MPEG_REF + MPEG_PITCH * 64;
-    const uint32_t   ref_v    = ref_u + MPEG_PITCH / 2 * 32;
-    uint32_t         challenge;
-    uint32_t         key;
-    int              ok = 1;
-
     open_decoded(NULL);
     harness_ram_alloc();
     cp_setup();
     wr(RADEON_CP_CSQ_CNTL, CP_ON);
     ring_end = 0;
     memset(&dev->svga.vram[MPEG_Y], 0, 0x100000);
-    for (unsigned y = 0; y < 64; y++)
-        for (unsigned x = 0; x < MPEG_PITCH; x++)
-            dev->svga.vram[MPEG_REF + y * MPEG_PITCH + x] = (uint8_t) (x + 3 * y);
-    for (unsigned i = 0; i < MPEG_PITCH * 32; i++)
-        dev->svga.vram[ref_u + i] = (uint8_t) (i * 7);
-
-    /* The prefix and the preamble: the pixel pipe in Y8 at the base
-       pitch, the base, the reference's planes in slots 0, 2 and 4, and the
-       base pitch >> 3 in the scaler's and the 2D engine's pitches. */
     mpeg_n = 0;
     mpeg_reg(0x1c38, 0x80000000u); /* PP_CNTL: MC_ENABLE */
     mpeg_reg(0x1c3c, 0x00002000u); /* RB3D_CNTL: Y8 */
@@ -5807,6 +5806,25 @@ mpeg_tests(void)
     mpeg_reg(0x199c, MPEG_PITCH >> 4);
     mpeg_reg(0x1980, MPEG_PITCH >> 4);
     mpeg_reg(0x1408, MPEG_PITCH >> 4);
+}
+
+static void
+mpeg_tests(void)
+{
+    static const int intra[6] = { 800, 0, 0, 0, 400, 0 };
+    static const int both[6]  = { 800, 400, 0, 0, 0, 0 };
+    const uint32_t   ref_u    = MPEG_REF + MPEG_PITCH * 64;
+    const uint32_t   ref_v    = ref_u + MPEG_PITCH / 2 * 32;
+    uint32_t         challenge;
+    uint32_t         key;
+    int              ok = 1;
+
+    mpeg_open(ref_u, ref_v);
+    for (unsigned y = 0; y < 64; y++)
+        for (unsigned x = 0; x < MPEG_PITCH; x++)
+            dev->svga.vram[MPEG_REF + y * MPEG_PITCH + x] = (uint8_t) (x + 3 * y);
+    for (unsigned i = 0; i < MPEG_PITCH * 32; i++)
+        dev->svga.vram[ref_u + i] = (uint8_t) (i * 7);
     mpeg_intra(16, 32, intra, 0, NULL);
     mpeg_inter(48, 32);
     mpeg_buf[mpeg_n++] = 0xc0003100u; /* the trailer: flush, reset, 0 */
@@ -5863,6 +5881,65 @@ mpeg_tests(void)
     CHECK(mpeg_px(MPEG_Y, MPEG_PITCH, 80, 0) == 228 && mpeg_px(MPEG_Y, MPEG_PITCH, 88, 0) == 178);
     CHECK(mpeg_px(MPEG_Y, MPEG_PITCH, 112, 0) == 228 && mpeg_px(MPEG_Y, MPEG_PITCH, 127, 7) == 178);
     CHECK(mpeg_px(MPEG_Y, MPEG_PITCH, 112, 8) == 128);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* The mode word's row orders, laid out as IDCT_CONTROL (M6 RRG p.
+   2-124): LUMA_RD_FORMAT [1:0] 1 takes rows 0, 2 ... 14 then 1, 3 ... 15
+   and 2 rows 0, 8, 1, 9 ... 7, 15; CHROMA_RD_FORMAT [3:2] 1 takes rows
+   0, 2, 4, 6 then 1, 3, 5, 7, which ATI's DXVA driver (ati2dvag.dll
+   6.13.3276) sends as bit 2. Luma: blocks 0 and 2 of DC 800 and 400
+   (rows 228 and 178), so a row's left half shows which block it came
+   from. Chroma: U's DC and one vertical AC coefficient (zigzag position
+   2) give eight rows that differ; under order 1 output row r holds the
+   sequential row the RRG's list names. */
+static void
+mpeg_row_order_tests(void)
+{
+    static const int     luma[6]     = { 800, 0, 400, 0, 0, 0 };
+    static const uint8_t even_odd[8] = { 0, 2, 4, 6, 1, 3, 5, 7 };
+    uint8_t              seq[8];
+    int                  ok = 1;
+
+    mpeg_open(MPEG_REF, MPEG_REF);
+    for (uint32_t order = 0; order < 3; order++) {
+        const uint32_t at = mpeg_intra_open(16 * order, 0, 0x20 | order);
+
+        mpeg_blocks(luma, 0, NULL);
+        mpeg_header(at);
+    }
+    for (uint32_t c = 0; c < 2; c++) {
+        const uint32_t at = mpeg_intra_open(48 + 16 * c, 0, 0x20 | (c << 2));
+
+        for (int b = 0; b < 6; b++) {
+            if (b == 4) {
+                mpeg_buf[mpeg_n++] = 1;
+                mpeg_buf[mpeg_n++] = 0x00013f3f; /* runs 0 and 1: zigzag positions 0 and 2 */
+                mpeg_buf[mpeg_n++] = 0;
+                mpeg_buf[mpeg_n++] = (200u << 16) | 300u; /* DC 200, AC 300 */
+            }
+            mpeg_buf[mpeg_n++] = 0;
+        }
+        mpeg_header(at);
+    }
+    cp_put(mpeg_n, mpeg_buf);
+    CHECK(rd(RADEON_CP_RB_RPTR) == ring_end);
+    for (unsigned r = 0; r < 16; r++) {
+        const int top = (r < 4) || ((r >= 8) && (r < 12)); /* order 1's rows from block 0 */
+
+        ok &= mpeg_px(MPEG_Y, MPEG_PITCH, 0, r) == ((r < 8) ? 228 : 178);
+        ok &= mpeg_px(MPEG_Y, MPEG_PITCH, 16, r) == (top ? 228 : 178);
+        ok &= mpeg_px(MPEG_Y, MPEG_PITCH, 32, r) == ((r & 1) ? 178 : 228);
+    }
+    CHECK(ok);
+    ok = 1;
+    for (unsigned r = 0; r < 8; r++)
+        seq[r] = mpeg_px(MPEG_U, MPEG_PITCH / 2, 24, r);
+    for (unsigned r = 1; r < 8; r++)
+        ok &= seq[r] != seq[r - 1];
+    for (unsigned r = 0; r < 8; r++)
+        ok &= mpeg_px(MPEG_U, MPEG_PITCH / 2, 32, r) == seq[even_odd[r]];
+    CHECK(ok);
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -9789,6 +9866,7 @@ main(void)
     smalltext_tests();
     trans_blit_tests();
     mpeg_tests();
+    mpeg_row_order_tests();
     threed_reset_tests();
     threed_dstcache_mode_tests();
     threed_setup_tests();

@@ -1036,7 +1036,8 @@ or 1.
 
 The packet body is a mode word laid out as IDCT_CONTROL (1FBCh): [1:0] LUMA_RD_FORMAT, the luma row order (0
 sequential, 1 even rows then odd, 2 0, 8, 1, 9 ..., 3 reserved); [3:2] CHROMA_RD_FORMAT (0 sequential, 1 even then
-odd, 2 and 3 reserved); 4 SCAN_PATTERN, alternate scan; 5 INTRA (+128, clamped); 6 FLUSH; 7 PASSTHRU; 8 SW_RESET; 9
+odd, 2 and 3 reserved), which the model reads as bit 2 alone, the same outside the reserved codes
+(`mpeg_row_order_tests`); 4 SCAN_PATTERN, alternate scan; 5 INTRA (+128, clamped); 6 FLUSH; 7 PASSTHRU; 8 SW_RESET; 9
 CONSTREQ; 10 SCRAMBLE. The RRG describes none of the three IDCT registers further. They are the CP's only
 non-queued registers (NQWAIT_UNTIL, p. 2-83). The model stores MMIO writes to 1FBCh, 1F80h and 1F84h; what
 they do outside packet 31h is not documented (rreg-m-idct-control logs it), and PASSTHRU, CONSTREQ and the reserved
@@ -1393,6 +1394,7 @@ The 3D functions:
 | Function | Checks |
 | --- | --- |
 | `threed_reset_tests` | RE_WIDTH_HEIGHT reads 07FF07FFh after reset on both boards and keeps a write |
+| `mpeg_row_order_tests` | Packet 31h's mode word: luma row orders 0-2 and chroma order 1 by bit 2 |
 | `threed_dstcache_mode_tests` | RB3D_DSTCACHE_MODE reads 300h after reset on both boards and keeps a write |
 | `threed_setup_tests` | Direct3D triangle (first sequence), OpenGL 25h through W and the viewport, flat shading, culling by winding |
 | `threed_threads_tests` | Batched draws on render threads land at frame start and CPU reads |
