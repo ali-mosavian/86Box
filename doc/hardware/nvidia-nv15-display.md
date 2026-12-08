@@ -462,7 +462,7 @@ The cursor address registers are shown in [Hardware cursor](#hardware-cursor).
 | `600808h` | RASTER | R | ? | Bits 11:0 (Haiku masks 10:0): current scanline. 16: in vertical blank. NVIDIA's XP display driver (45.23) masks the line with `7FFh` and busy-waits on bit 16. |
 | `60080Ch` | CURSOR | RW | ? | Cursor image address in VRAM. Haiku writes it 2 KiB aligned. |
 | `600810h` | CURSOR_CONFIG | RW | ? | See below. |
-| `600818h` | GPIO | – | ? | Not present on NV10: the address aliases `600810h` (nouveau). NVIDIA's drivers (66.94, 71.84, 71.89) set bit 16 here once at start-up, before any CURSOR_CONFIG write. |
+| `600818h` | GPIO | RW | ? | Not present on NV10: the address aliases `600810h` (nouveau, Linux 6.12 `dispnv04/nvreg.h` line 168). NVIDIA's drivers (66.94, 71.84 for Windows 98, 71.86 for Linux, 71.89) set bit 16 here once at start-up, before any CURSOR_CONFIG write, and clear it by read-modify-write later. On NV10 every traced write lands while CURSOR_CONFIG bit 0 is clear and is followed by a full CURSOR_CONFIG write before the cursor is enabled. Which bits are lines, directions or inputs is not documented for NV15. |
 | `60081Ch` | GPIO_EXT | RW | ? | nouveau saves it from NV30 on and drives bits 1:0 for the backlight of Apple's NV17, NV18 and NV34 panels; Haiku calls it panel power. 29.57 reads and writes it in its mobile-panel, stereo-adapter and L3/L7 power functions. No NV10 or NV15 driver traced writes it (Windows 98 5.32 and 71.84, XP 6.50 and 71.89, Linux 71.86, nouveau). Unknown on NV15; the model has no handler and reads 0. |
 | `600830h` | (830) | RW | ? | NV10-class drivers write vertical display − 3. Meaning undocumented. NVIDIA's drivers write `1DDh` for 480 lines from a 3D software method, and 0 when restoring state. |
 | `600834h` | (834) | RW | ? | NV10-class drivers write vertical display − 1 (NVIDIA's: `1DFh` for 480 lines). Meaning undocumented. |
@@ -1264,6 +1264,11 @@ The emulator makes these choices where no NV15 measurement exists:
   source names it), PLL_SETUP_CONTROL, TESTPOINT_DATA (mask `BFFFFFFFh`),
   PCRTC `830h`/`834h` and PVIDEO `8088h`/`808Ch`, which NVIDIA's drivers
   update by read-modify-write in every mode set. Before, they read 0.
+- PCRTC GPIO (`600818h`) keeps every bit on NV15 and drives nothing; on
+  NV10 the address reaches CURSOR_CONFIG, as nouveau says, so a write there
+  also sets the cursor's double scan (bit 4) and width (bit 16). The drivers
+  write it only with the cursor off and rewrite CURSOR_CONFIG before they
+  enable it. Before, it read 0 on both.
 - Cursor: drawn for images in VRAM (CURSOR_CONFIG bit 8), 32 or 64 pixels
   wide (bit 16) and high (bit 26), as 16-bit ARGB1555 or, on NV15, 32-bit
   premultiplied ARGB8888 (bit 12) on both chips (71.89 draws NV10's colour
@@ -1320,6 +1325,7 @@ The emulator makes these choices where no NV15 measurement exists:
 | Load detection | The INP0 bit 4 trigger level, which channels it compares and how termination moves it; whether TEST_CONTROL bit 28 and TESTPOINT_DATA work on NV15. |
 | Engine enable | What PMC_ENABLE bit 24 does to scanout besides the interrupt. |
 | VGA retrace interrupt | Whether the VGA vertical retrace interrupt (`CR11` bit 5 clear enables it, bit 4 clears it, INP0 bit 7 shows it pending) works and reaches PCI INTA. Only the IBM VGA definition describes it; the model never raises it. |
+| GPIO | Which bits of `600818h` exist on NV15, which are inputs, and what bit 16 drives; whether NV10 aliases it to CURSOR_CONFIG as nouveau says (NVIDIA's drivers write it there only with the cursor off, before a full CURSOR_CONFIG write, which fits). |
 | Interlace | `CR39` behaviour on NV15. |
 
 ## Sources
@@ -1331,7 +1337,7 @@ The emulator makes these choices where no NV15 measurement exists:
 - [envytools PVIDEO rnndb](https://github.com/envytools/envytools/blob/master/rnndb/display/nv10_pvideo.xml) — PVIDEO register list and fields.
 - [envytools PCRTC page](https://envytools.readthedocs.io/en/latest/hw/display/nv3/pcrtc.html) — `CR19`, `CR1A`, `CR1D`, `CR1E`, `CR25`, `CR28`, `CR38`, `CR3E`/`CR3F` descriptions.
 - [NVIDIA nv4ref.h (Linux 2.6.15)](https://github.com/torvalds/linux/blob/v2.6.15/drivers/video/riva/nv4ref.h) — NV4 reference: CRTC field names, `CR1A`, `CR1B`, `CR20`, `CR25`, `CR28`, `CR2D`, `CR1F` values, GENERAL_CONTROL and strap fields.
-- [nouveau nvreg.h](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/dispnv04/nvreg.h) — register offsets and field names for PCRTC, PRAMDAC, PVIDEO and extended CRTC registers; the `CR4B` note on scratch patterns.
+- [nouveau nvreg.h](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/dispnv04/nvreg.h) — register offsets and field names for PCRTC, PRAMDAC, PVIDEO and extended CRTC registers; the `CR4B` note on scratch patterns; the note that `600818h` aliases CURSOR_CONFIG on NV10 (line 168 in Linux 6.12).
 - [nouveau crtc.c](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/dispnv04/crtc.c) — mode-set register values (including MISC and PLL_COEFF_SELECT), DPMS bits, cursor upload and alpha modes.
 - [nouveau hw.c](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/dispnv04/hw.c) and [hw.h](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/dispnv04/hw.h) — register save/load order, `CR21`, `CR11` lock, palette load, PVIDEO init, pitch alignment.
 - [nouveau cursor.c](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/dispnv04/cursor.c) — cursor address split and position.

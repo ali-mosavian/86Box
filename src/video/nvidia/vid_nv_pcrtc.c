@@ -77,6 +77,7 @@ nv_pcrtc_read(nv_t *d, uint32_t addr, int completes)
             const int blank = line >= d->svga.vblankstart && line < d->svga.vblankend;
             return (line & 0x7ff) | (blank ? 0x10000 : 0);
         }
+        case NV10_PCRTC_GPIO: return d->chip->pcrtc_gpio == NV_PCRTC_GPIO_REGISTER ? d->pcrtc_gpio : 0;
         // nouveau's nv04 head rgpos, NV4 to NV40: whether NV15 has it is not documented.
         case NV4_PCRTC_RASTER_POSITION:
             return (d->svga.vc & 0xffff) | (MIN(nv_pcrtc_horizontal(&d->svga), 0xffff) << 16);
@@ -106,6 +107,11 @@ nv_pcrtc_write(nv_t *d, uint32_t addr, uint32_t value)
             // Celsius moves the HSYNC start-address selection from bit 2 to bit 1.
             d->pcrtc_config = value & d->chip->pcrtc_config_mask;
             nv_pcrtc_scanout_latch(d);
+            break;
+        case NV10_PCRTC_GPIO:
+            // No source gives the bits: every one is kept, the lines drive nothing.
+            if (d->chip->pcrtc_gpio == NV_PCRTC_GPIO_REGISTER)
+                d->pcrtc_gpio = value;
             break;
         default: nv_kept_write(d, addr, value); break;
     }

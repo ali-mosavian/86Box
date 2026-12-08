@@ -187,6 +187,7 @@
 #define NV4_PCRTC_START 0x600800u
 #define NV4_PCRTC_CONFIG 0x600804u
 #define NV4_PCRTC_RASTER 0x600808u
+#define NV10_PCRTC_GPIO 0x600818u
 #define NV4_PCRTC_RASTER_POSITION 0x600868u /* nouveau: 15:0 the line, 31:16 the horizontal position */
 
 /* PFIFO registers, BAR0 offsets */

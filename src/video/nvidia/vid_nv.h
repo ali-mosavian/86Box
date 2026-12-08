@@ -320,6 +320,10 @@ typedef struct {
 
 #define NV_KEPT_WORDS 64 /* the words of a chip's table, at most */
 
+/* What PCRTC 600818h is: the GeForce2's GPIO register, or on the GeForce 256 an alias of CURSOR_CONFIG (nouveau). */
+#define NV_PCRTC_GPIO_REGISTER 1
+#define NV_PCRTC_GPIO_ALIAS    2
+
 extern const nv_kept_t nv4_kept[];  /* the TNT and TNT2 */
 extern const nv_kept_t nv10_kept[]; /* the NV10 family */
 
@@ -394,6 +398,7 @@ typedef struct nv_chip_t {
     uint8_t  crtc_attribute_state;    /* CR24 bit 7 reads the attribute flip-flop, CR26 the attribute index */
     nv_rma_in_fn  rma_in;             /* real mode access on ports 3D0h-3D3h */
     nv_rma_out_fn rma_out;
+    uint8_t  pcrtc_gpio;              /* 600818h: NV_PCRTC_GPIO_REGISTER, NV_PCRTC_GPIO_ALIAS (CURSOR_CONFIG); 0: none */
     uint8_t  pcrtc_config_mask;       /* PCRTC_CONFIG bits kept; any set scans out from PCRTC_START, bit 1 latches it
                                          per frame (NV4 also keeps nouveau's bit 2) */
     uint32_t pll_reset[4];            /* NVPLL, MPLL, VPLL and PLL_SELECT at reset */
@@ -902,6 +907,7 @@ typedef struct nv_t {
     uint32_t pcrtc_intr, pcrtc_intr_enable;
     uint32_t pcrtc_start, pcrtc_config;
     int      line_pixels; /* a line's pixels as the CRTC scans them, before the svga core doubles a low-res mode */
+    uint32_t pcrtc_gpio; /* the GPIO register, where the chip has one */
     uint8_t  start_pending; /* the start address the HSYNC selects waits for the frame's last line */
     /* a tiled aperture's scanout address remap (nv10_scanout_address), put over the svga core's own */
     uint32_t (*scanout_remap)(svga_t *s, uint32_t address);

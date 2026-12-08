@@ -179,6 +179,8 @@ nv10_cursor_read(const nv_t *d, uint32_t addr, uint32_t *value)
 {
     if (!d->chip->cursor && addr != NV10_CURSOR_POSITION)
         return 0;
+    if (addr == NV10_PCRTC_GPIO && d->chip->pcrtc_gpio == NV_PCRTC_GPIO_ALIAS)
+        addr = NV10_CURSOR_CONFIG;
     switch (addr) {
         case NV10_CURSOR_OFFSET: *value = d->cursor_offset; return 1;
         case NV10_CURSOR_CONFIG: *value = d->cursor_config; return 1;
@@ -193,6 +195,10 @@ nv10_cursor_write(nv_t *d, uint32_t addr, uint32_t value)
 {
     if (!d->chip->cursor && addr != NV10_CURSOR_POSITION)
         return 0;
+    // NV10 has no GPIO register: 600818h reaches CURSOR_CONFIG, double scan and width included (nouveau
+    // dispnv04/nvreg.h line 168, Linux 6.12). NVIDIA's drivers write it only with the cursor off.
+    if (addr == NV10_PCRTC_GPIO && d->chip->pcrtc_gpio == NV_PCRTC_GPIO_ALIAS)
+        addr = NV10_CURSOR_CONFIG;
     switch (addr) {
         case NV10_CURSOR_OFFSET:
             d->cursor_offset = value & d->svga.vram_mask & ~1u;

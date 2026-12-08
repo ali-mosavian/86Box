@@ -6838,6 +6838,29 @@ test_display_attribute_state(void)
     nv3_rig_destroy(r);
 }
 
+/* PCRTC 600818h. On the GeForce2 GTS the GPIO register keeps what is written: NVIDIA's drivers set bit 16 at start-up
+   and clear it by read-modify-write later (71.84 for Windows 98; 66.94 and 71.89 alike). The GeForce 256 has
+   no GPIO register there: the address aliases CURSOR_CONFIG (nouveau nvreg.h), and the drivers write it before any
+   CURSOR_CONFIG write. The TNT family has neither. Before, it read 0 on every chip. */
+static void
+test_display_pcrtc_gpio(void)
+{
+    nv3_rig_t *r = tnt_rig();
+
+    wr(r, 0x600810, 0x02000100);
+    wr(r, 0x600818, 0x00010000);
+    if (tnt->board == NV3_RIG_GEFORCE256)
+        CHECK(rd(r, 0x600818) == 0x00010000 && rd(r, 0x600810) == 0x00010000,
+              "GeForce 256: 600818h %08x, CURSOR_CONFIG %08x after 10000h to 600818h", rd(r, 0x600818),
+              rd(r, 0x600810));
+    else if (tnt->board == NV3_RIG_GEFORCE2)
+        CHECK(rd(r, 0x600818) == 0x00010000 && rd(r, 0x600810) == 0x02000100,
+              "GeForce2: GPIO %08x, CURSOR_CONFIG %08x after 10000h to 600818h", rd(r, 0x600818), rd(r, 0x600810));
+    else
+        CHECK(!rd(r, 0x600818), "TNT family: 600818h reads %08x", rd(r, 0x600818));
+    nv3_rig_destroy(r);
+}
+
 /* Detonator 6.50 for Windows 2000 leaves CR17 at A3h (word mode) in its 1024x768x32 mode, where 72.14 writes E3h;
    both show their desktops on a TNT, so extended scanout reads video memory linearly whatever CR17 and CR14 say.
    Before, the svga core applied word-mode addressing to it: two side-by-side copies of the desktop, lines doubled. */
@@ -7338,6 +7361,7 @@ static const test_t display_tests[] = {
     { "inverting cursor", test_display_cursor_inverting },
     { "double-scanned cursor", test_display_cursor_double_scan },
     { "DPMS",             test_display_dpms             },
+    { "PCRTC GPIO",       test_display_pcrtc_gpio       },
     { "interlace",        test_display_interlace        },
     { "extended linear",  test_display_extended_linear  },
     { "attribute state",  test_display_attribute_state  },

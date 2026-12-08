@@ -173,6 +173,7 @@ const nv_chip_t nv10_chip = {
     .vga_bank_planar_32k    = 1,
     .rma_in                 = nv4_rma_in,
     .rma_out                = nv4_rma_out,
+    .pcrtc_gpio             = NV_PCRTC_GPIO_ALIAS,
     .pcrtc_config_mask      = 3,
     .pll_reset              = { 0, 0, 0, 0 },
     .pll_select_vpll        = 0,
