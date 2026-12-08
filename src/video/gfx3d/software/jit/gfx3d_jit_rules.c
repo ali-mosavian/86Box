@@ -179,10 +179,10 @@ gfx3d_jit_covered(const gfx3d_state_t *st, gfx3d_jit_layout_t *layout)
             || (st->texture[i].wrap_t == GFX3D_WRAP_MIRROR_COMPLEMENT))
             return 0;
     if (!gfx3d_jit_layout_of(st->color_format, layout) || (st->color_buffer.pitch > 0x7fffffff) || st->color_buffer.memory
-        || gfx3d_layout_morton(st->color_buffer.layout))
+        || !gfx3d_layout_rows(st->color_buffer.layout))
         return 0;
     if (depth
-        && ((st->depth_buffer.pitch > 0x7fffffff) || st->depth_buffer.memory || gfx3d_layout_morton(st->depth_buffer.layout)
+        && ((st->depth_buffer.pitch > 0x7fffffff) || st->depth_buffer.memory || !gfx3d_layout_rows(st->depth_buffer.layout)
             || ((st->depth_bits != 16) && (st->depth_bits != 24) && (st->depth_bits != 32))))
         return 0;
     return 1;

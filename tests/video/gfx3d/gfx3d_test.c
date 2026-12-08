@@ -26,6 +26,7 @@
 #include <86box/gfx3d.h>
 #include "gfx3d_atlas.h"
 #include "gfx3d_internal.h"
+#include "gfx3d_swizzle_blocks.h"
 #include "gfx3d_texcache.h"
 #include "software/jit/gfx3d_jit.h"
 #if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
@@ -2500,6 +2501,389 @@ test_morton_buffers(void)
     }
 }
 
+/* A buffer in a block swizzle, pitch bytes a row, from offset. */
+static gfx3d_buffer_t
+swizzled_buffer(const gfx3d_swizzle_t *s, uint32_t offset, uint32_t pitch)
+{
+    gfx3d_buffer_t b;
+
+    memset(&b, 0, sizeof(b));
+    b.offset  = offset;
+    b.pitch   = pitch;
+    b.layout  = GFX3D_LAYOUT_SWIZZLE;
+    b.swizzle = s;
+    return b;
+}
+
+/* The depth swizzles put each pixel where their formulas do, at pitches of an odd and an even number of blocks and
+   past a group's 4096 bytes, from an offset; buffers alike but for their swizzle's place are the same buffer, and
+   are not with another swizzle. */
+static void
+test_swizzle_address(void)
+{
+    static const uint32_t pitches[] = { 64, 128, 192, 320, 1024, 2112 };
+    gfx3d_swizzle_t       copy      = depth32_blocks;
+    gfx3d_buffer_t        a         = swizzled_buffer(&depth32_blocks, 0x10040, 256);
+    gfx3d_buffer_t        b         = swizzled_buffer(&copy, 0x10040, 256);
+
+    for (int k = 0; k < 2; k++) {
+        const gfx3d_swizzle_t *s     = k ? &depth16_blocks : &depth32_blocks;
+        const unsigned int     bytes = k ? 2 : 4;
+
+        for (size_t p = 0; p < (sizeof(pitches) / sizeof(pitches[0])); p++) {
+            const gfx3d_buffer_t buf = swizzled_buffer(s, 0x10040, pitches[p]);
+            int                  bad = 0;
+
+            for (uint32_t y = 0; y < 100; y++)
+                for (uint32_t x = 0; x < (pitches[p] / bytes); x++)
+                    bad += gfx3d_address(&buf, (int) x, (int) y, bytes) != (buf.offset + swizzle_reference(s, buf.pitch, x, y));
+            if (bad)
+                fprintf(stderr, "swizzle address: %d of %u-byte pixels misplaced at pitch %u\n", bad, bytes, pitches[p]);
+            CHECK(!bad);
+        }
+    }
+    CHECK(gfx3d_same_buffer(&a, &b));
+    b.swizzle = &depth16_blocks;
+    CHECK(!gfx3d_same_buffer(&a, &b));
+}
+
+/* A block swizzle's run is the pixels its low x bits put one after another, from x up to the next multiple of 2^r for
+   r of them: 3 in both depth swizzles; 2 where x2's address bit also takes y0, or the block number's bit 0, and where
+   x2 lies past a block 4 wide. Each run's pixels follow one another. */
+static void
+test_swizzle_run(void)
+{
+    /* 8 x 2 blocks of 4-byte pixels: x0 and x1, then x2 ^ y0, then y0 */
+    static const gfx3d_swizzle_t shared = {
+        .log2_block_width  = 3,
+        .log2_block_height = 1,
+        .low_bits          = 6,
+        .block_bits        = 0,
+        .bit[2]            = { .x = 1 },
+        .bit[3]            = { .x = 2 },
+        .bit[4]            = { .x = 4, .y = 1 },
+        .bit[5]            = { .y = 1 },
+    };
+    /* the same, x2 ^ the block number's bit 0 in place of x2 ^ y0 */
+    static const gfx3d_swizzle_t blocked = {
+        .log2_block_width  = 3,
+        .log2_block_height = 1,
+        .low_bits          = 6,
+        .block_bits        = 0,
+        .bit[2]            = { .x = 1 },
+        .bit[3]            = { .x = 2 },
+        .bit[4]            = { .x = 4, .block = 1 },
+        .bit[5]            = { .y = 1 },
+    };
+    /* 4 x 2 blocks of 4-byte pixels: x0 and x1, then x2, which the block number holds too, then y0 */
+    static const gfx3d_swizzle_t past = {
+        .log2_block_width  = 2,
+        .log2_block_height = 1,
+        .low_bits          = 6,
+        .block_bits        = 0,
+        .bit[2]            = { .x = 1 },
+        .bit[3]            = { .x = 2 },
+        .bit[4]            = { .x = 4 },
+        .bit[5]            = { .y = 1 },
+    };
+    static const struct {
+        const gfx3d_swizzle_t *swizzle;
+        unsigned int           bytes;
+        int                    bits;
+    } cases[] = {
+        { &depth32_blocks, 4, 3 },
+        { &depth16_blocks, 2, 3 },
+        { &shared,         4, 2 },
+        { &blocked,        4, 2 },
+        { &past,           4, 2 }
+    };
+
+    for (size_t c = 0; c < (sizeof(cases) / sizeof(cases[0])); c++) {
+        const gfx3d_buffer_t b     = swizzled_buffer(cases[c].swizzle, 64, 384);
+        const unsigned int   bytes = cases[c].bytes;
+        const int            whole = 1 << cases[c].bits;
+        int                  bad   = 0;
+
+        for (int y = 0; y < 40; y++)
+            for (int x = 0; x < 96; x++)
+                for (int len = 1; len <= 12; len += 11) {
+                    const int left = whole - (x & (whole - 1));
+                    const int n    = gfx3d_run(&b, x, x + len, bytes);
+
+                    bad += n != ((left < len) ? left : len);
+                    for (int i = 1; i < n; i++)
+                        bad += gfx3d_address(&b, x + i, y, bytes) != (gfx3d_address(&b, x, y, bytes) + (uint32_t) i * bytes);
+                }
+        if (bad)
+            fprintf(stderr, "swizzle run: case %d, %d runs wrong\n", (int) c, bad);
+        CHECK(!bad);
+    }
+}
+
+/* The bytes a rectangle of a swizzled buffer spans hold every pixel of it. */
+static void
+test_swizzle_span(void)
+{
+    uint32_t seed = 5;
+
+    for (int k = 0; k < 2; k++)
+        for (int p = 0; p < 2; p++) {
+            const unsigned int   bytes = k ? 2 : 4;
+            const gfx3d_buffer_t b     = swizzled_buffer(k ? &depth16_blocks : &depth32_blocks, 0x4000, p ? 320 : 192);
+            int                  bad   = 0;
+
+            for (int i = 0; i < 200; i++) {
+                int      x0;
+                int      y0;
+                int      x1;
+                int      y1;
+                uint64_t begin;
+                uint64_t end;
+
+                seed = seed * 1103515245u + 12345u;
+                x0   = (int) ((seed >> 8) % (b.pitch / bytes));
+                x1   = x0 + (int) ((seed >> 16) % ((b.pitch / bytes) - (uint32_t) x0));
+                y0   = (int) ((seed >> 4) % 70);
+                y1   = y0 + (int) ((seed >> 20) % 40);
+                gfx3d_buffer_span(&b, bytes, x0, y0, x1, y1, &begin, &end);
+                for (int y = y0; y <= y1; y++)
+                    for (int x = x0; x <= x1; x++) {
+                        const uint32_t at = swizzle_place(&b, x, y, bytes);
+
+                        bad += (at < begin) || ((at + bytes) > end);
+                    }
+            }
+            CHECK(!bad);
+        }
+}
+
+/* Two block swizzles' colour and depth buffers, of 16-bit pixels and of 32-bit ones, draw, fill and blit each pixel
+   where their formulas put it, as the same buffers in rows do: on the interpreter, on four threads, through the
+   software renderer with its rows compiled, and in a paged memory on the interpreter and on four threads. The span
+   compiler takes no state with either buffer in a swizzle. */
+static void
+test_swizzle_buffers(void)
+{
+    enum { TEXELS = 2 * 16384,
+           SIZE   = TEXELS + 1024,
+           PAGES  = SIZE >> PAGED_LOG2 };
+    static uint8_t    rows_ram[SIZE];
+    static uint8_t    swizzled_ram[SIZE];
+    static uint32_t   table[PAGES];
+    gfx3d_jit_t      *jit  = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_blit_rect_t rect = { 3, 40, 51, 60, 7, 2 };
+    gfx3d_blit_rect_t over = { 10, 12, 50, 40, 7, 9 };
+
+    for (uint32_t i = 0; i < PAGES; i++)
+        table[i] = ((i * 37u + 11u) % PAGES) << PAGED_LOG2;
+    for (int wide = 0; wide < 2; wide++)
+        for (int mode = 0; mode < 5; mode++) {
+            const gfx3d_swizzle_t *swizzle      = wide ? &depth32_blocks : &depth16_blocks;
+            const unsigned int     bytes        = wide ? 4 : 2;
+            gfx3d_memory_t         rows_mem     = { rows_ram, sizeof(rows_ram) };
+            gfx3d_memory_t         swizzled_mem = { swizzled_ram, sizeof(swizzled_ram) };
+            gfx3d_renderer_t      *renderer     = NULL;
+            gfx3d_batch_t         *batch        = NULL;
+            gfx3d_state_t          rows;
+            gfx3d_state_t          swizzled;
+            gfx3d_vertex_t         v[3];
+            gfx3d_fill_t           fill;
+            gfx3d_blit_t           op;
+            uint32_t               seed = 17;
+            int                    bad  = 0;
+
+            if (mode >= 3) {
+                swizzled_mem.pages      = table;
+                swizzled_mem.page_shift = PAGED_LOG2;
+            }
+            textured_state(&rows, TEXELS);
+            rows.color_format        = wide ? GFX3D_FMT_ARGB8888 : GFX3D_FMT_RGB565;
+            rows.color_buffer.pitch  = 64 * bytes;
+            rows.depth_buffer.offset = 16384;
+            rows.depth_buffer.pitch  = 64 * bytes;
+            rows.depth_bits          = wide ? 24 : 16;
+            rows.clip_right          = 64;
+            rows.clip_bottom         = 64;
+            swizzled                 = rows;
+            swizzled.color_buffer    = swizzled_buffer(swizzle, 0, rows.color_buffer.pitch);
+            swizzled.depth_buffer    = swizzled_buffer(swizzle, 16384, rows.depth_buffer.pitch);
+            if (jit) {
+                gfx3d_state_t one = rows;
+
+                CHECK(gfx3d_jit_span(jit, &rows) != NULL);
+                CHECK(gfx3d_jit_span(jit, &swizzled) == NULL);
+                one.color_buffer = swizzled.color_buffer; /* the colour alone in a swizzle, then the depth alone */
+                CHECK(gfx3d_jit_span(jit, &one) == NULL);
+                one              = rows;
+                one.depth_buffer = swizzled.depth_buffer;
+                CHECK(gfx3d_jit_span(jit, &one) == NULL);
+            }
+
+            /* the same bytes but for the buffers, whose pixels are alike where each layout puts them */
+            for (uint32_t a = 0; a < SIZE; a++)
+                rows_ram[a] = *gfx3d_memory_ptr(&swizzled_mem, a) = (uint8_t) (a * 7 + (a >> 8));
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 64; x++)
+                    for (int z = 0; z < 2; z++) {
+                        const uint32_t value = ((uint32_t) (x * 131 + y * 71 + z * 29) * 2654435761u) >> 3;
+
+                        gfx3d_store_le(rows_ram + gfx3d_address(z ? &rows.depth_buffer : &rows.color_buffer, x, y, bytes), bytes, value);
+                        gfx3d_store_le(gfx3d_memory_ptr(&swizzled_mem, swizzle_place(z ? &swizzled.depth_buffer : &swizzled.color_buffer, x, y, bytes)),
+                                       bytes, value);
+                    }
+
+            if ((mode == 1) || (mode == 4))
+                batch = gfx3d_batch_create(&swizzled_mem, 4);
+            if (mode == 2) {
+                renderer = gfx3d_renderer_create(&swizzled_mem, GFX3D_BACKEND_SOFTWARE);
+                if (!renderer)
+                    continue;
+                gfx3d_renderer_set_threads(renderer, 4);
+                gfx3d_renderer_set_jit(renderer, GFX3D_JIT_ON);
+            }
+            for (int i = 0; i < 30; i++) {
+                random_triangle(&seed, v);
+                for (int k = 0; k < 3; k++) {
+                    v[k].x *= 2.0f;
+                    v[k].y *= 2.0f;
+                }
+                gfx3d_draw_triangle(&rows_mem, &rows, &v[0], &v[1], &v[2], 0.5f);
+                if (renderer)
+                    gfx3d_draw(renderer, &swizzled, &v[0], &v[1], &v[2], 0.5f);
+                else if (batch)
+                    gfx3d_batch_draw(batch, &swizzled, NULL, &v[0], &v[1], &v[2], 0.5f);
+                else
+                    gfx3d_draw_triangle(&swizzled_mem, &swizzled, &v[0], &v[1], &v[2], 0.5f);
+                if (i == 20) {
+                    gfx3d_draw_line(&rows_mem, &rows, &v[0], &v[1], 1, 0.5f);
+                    if (renderer)
+                        gfx3d_line(renderer, &swizzled, &v[0], &v[1], 1, 0.5f);
+                    else if (batch)
+                        gfx3d_batch_draw_line(batch, &swizzled, NULL, &v[0], &v[1], 1, 0.5f, NULL);
+                    else
+                        gfx3d_draw_line(&swizzled_mem, &swizzled, &v[0], &v[1], 1, 0.5f);
+                }
+            }
+            if (batch) {
+                gfx3d_batch_flush(batch);
+                gfx3d_batch_close(batch);
+            }
+
+            /* a fill; a blit from the depth into the colour; the colour over itself as copied, and walked */
+            memset(&fill, 0, sizeof(fill));
+            fill.bytes  = bytes;
+            fill.left   = 5;
+            fill.top    = 3;
+            fill.right  = 47;
+            fill.bottom = 21;
+            fill.value  = 0x12345678;
+            gfx3d_blit_reset(&op);
+            op.dst.format            = rows.color_format;
+            op.source.kind           = GFX3D_BLIT_SRC_SURFACE;
+            op.source.surface.format = rows.color_format;
+            op.rect_count            = 1;
+            for (int k = 0; k < 2; k++) {
+                const gfx3d_state_t  *st = k ? &swizzled : &rows;
+                const gfx3d_memory_t *m  = k ? &swizzled_mem : &rows_mem;
+
+                fill.buffer = st->color_buffer;
+                if (k && renderer)
+                    gfx3d_fill(renderer, &fill);
+                else
+                    gfx3d_fill_memory(m, &fill);
+                op.dst.buffer = st->color_buffer;
+                for (int b = 0; b < 3; b++) {
+                    op.source.surface.buffer = b ? st->color_buffer : st->depth_buffer;
+                    op.rects                 = b ? &over : &rect;
+                    op.order                 = (b == 2) ? GFX3D_BLIT_WALKED : GFX3D_BLIT_AS_COPIED;
+                    op.outcome[0].rop        = b ? 0xcc : 0x66;
+                    if (k && renderer)
+                        gfx3d_blit(renderer, &op);
+                    else
+                        gfx3d_blit_memory(m, &op);
+                }
+            }
+            if (renderer) {
+                gfx3d_synchronize(renderer);
+                gfx3d_renderer_close(renderer);
+            }
+
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 64; x++)
+                    for (int z = 0; z < 2; z++) {
+                        const gfx3d_buffer_t *r = z ? &rows.depth_buffer : &rows.color_buffer;
+                        const gfx3d_buffer_t *s = z ? &swizzled.depth_buffer : &swizzled.color_buffer;
+
+                        bad += memcmp(rows_ram + gfx3d_address(r, x, y, bytes), gfx3d_memory_ptr(&swizzled_mem, swizzle_place(s, x, y, bytes)), bytes) != 0;
+                    }
+            if (bad)
+                fprintf(stderr, "swizzled buffers: %d-byte pixels, mode %d, %d pixels differ\n", bytes, mode, bad);
+            CHECK(!bad);
+        }
+    gfx3d_jit_close(jit);
+}
+
+/* A copy as copied within a swizzled buffer, or from one over the same bytes some blocks on, takes each texel as
+   memory held it before the copy: wherever the rectangles' bytes interleave, and whichever way their addresses run
+   against their rows. */
+static void
+test_swizzle_copies(void)
+{
+    static uint8_t       ram[32768];
+    static uint8_t       before[sizeof(ram)];
+    static uint8_t       expected[sizeof(ram)];
+    const gfx3d_memory_t m    = { ram, sizeof(ram) };
+    uint32_t             seed = 23;
+
+    for (int k = 0; k < 2; k++) {
+        const unsigned int bytes = k ? 2 : 4;
+        int                bad   = 0;
+
+        for (int i = 0; i < 300; i++) {
+            gfx3d_blit_t      op;
+            gfx3d_blit_rect_t rect;
+            int               w;
+            int               h;
+            uint32_t          from;
+
+            for (uint32_t a = 0; a < sizeof(ram); a++)
+                ram[a] = before[a] = expected[a] = (uint8_t) (a * 13 + i + (a >> 9));
+            /* a rectangle w by h, read from a buffer some blocks on, or from the buffer itself */
+            seed        = seed * 1103515245u + 12345u;
+            w           = 1 + (int) ((seed >> 8) % 48);
+            h           = 1 + (int) ((seed >> 16) % 48);
+            from        = ((seed >> 4) % 12) * 1024;
+            seed        = seed * 1103515245u + 12345u;
+            rect.left   = (int) ((seed >> 8) % (uint32_t) (65 - w));
+            rect.top    = (int) ((seed >> 16) % (uint32_t) (65 - h));
+            rect.right  = rect.left + w;
+            rect.bottom = rect.top + h;
+            seed        = seed * 1103515245u + 12345u;
+            rect.src_x  = (int) ((seed >> 8) % (uint32_t) (65 - w));
+            rect.src_y  = (int) ((seed >> 16) % (uint32_t) (65 - h));
+            gfx3d_blit_reset(&op);
+            op.dst.format            = k ? GFX3D_FMT_RGB565 : GFX3D_FMT_ARGB8888;
+            op.dst.buffer            = swizzled_buffer(k ? &depth16_blocks : &depth32_blocks, 0, 64 * bytes);
+            op.source.kind           = GFX3D_BLIT_SRC_SURFACE;
+            op.source.surface.format = op.dst.format;
+            op.source.surface.buffer = swizzled_buffer(op.dst.buffer.swizzle, from, 64 * bytes);
+            op.rects                 = &rect;
+            op.rect_count            = 1;
+            op.order                 = GFX3D_BLIT_AS_COPIED;
+            op.outcome[0].rop        = 0xcc;
+            gfx3d_blit_memory(&m, &op);
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                    memcpy(expected + swizzle_place(&op.dst.buffer, rect.left + x, rect.top + y, bytes),
+                           before + swizzle_place(&op.source.surface.buffer, rect.src_x + x, rect.src_y + y, bytes), bytes);
+            bad += memcmp(ram, expected, sizeof(ram)) != 0;
+        }
+        if (bad)
+            fprintf(stderr, "swizzled copies: %d-byte pixels, %d of 300 copies differ\n", bytes, bad);
+        CHECK(!bad);
+    }
+}
+
 /* Many triangles drawn by four threads leave video memory exactly as drawing them one by one does. */
 static void
 test_batch_matches_serial(void)
@@ -2994,16 +3378,19 @@ test_batch_flushes_on_target_change(void)
 
 /* Only the clip bounds a draw, not its rows: a draw whose columns pass the end of its colour or depth rows writes
    bytes of later rows, which other workers draw, so it is drawn at once, after the batch. One that reaches the last
-   column of its rows and no further is batched. */
+   column of its rows and no further is batched. In a swizzle, the columns past a row's last whole block lie in the
+   next row of blocks. */
 static void
 test_batch_draws_past_the_row_at_once(void)
 {
     gfx3d_batch_t       *batch = gfx3d_batch_create(&mem, 4);
     gfx3d_state_t        st;
-    const gfx3d_vertex_t eighth[3] = { vertex(0, 0, 0, 0xffffffff), vertex(8, 0, 0, 0xffffffff), vertex(0, 8, 0, 0xffffffff) };
-    const gfx3d_vertex_t half[3]   = { vertex(0, 0, 0, 0xffffffff), vertex(16, 0, 0, 0xffffffff), vertex(0, 8, 0, 0xffffffff) };
-    const gfx3d_vertex_t full[3]   = { vertex(0, 0, 0, 0xffffffff), vertex(WIDTH, 0, 0, 0xffffffff), vertex(0, 8, 0, 0xffffffff) };
-    const gfx3d_vertex_t past[3]   = { vertex(24, 0, 0, 0xffffffff), vertex(48, 0, 0, 0xffffffff), vertex(24, 8, 0, 0xffffffff) };
+    const gfx3d_vertex_t eighth[3]  = { vertex(0, 0, 0, 0xffffffff), vertex(8, 0, 0, 0xffffffff), vertex(0, 8, 0, 0xffffffff) };
+    const gfx3d_vertex_t half[3]    = { vertex(0, 0, 0, 0xffffffff), vertex(16, 0, 0, 0xffffffff), vertex(0, 8, 0, 0xffffffff) };
+    const gfx3d_vertex_t full[3]    = { vertex(0, 0, 0, 0xffffffff), vertex(WIDTH, 0, 0, 0xffffffff), vertex(0, 8, 0, 0xffffffff) };
+    const gfx3d_vertex_t past[3]    = { vertex(24, 0, 0, 0xffffffff), vertex(48, 0, 0, 0xffffffff), vertex(24, 8, 0, 0xffffffff) };
+    const gfx3d_vertex_t blocks[3]  = { vertex(0, 0, 0, 0xffffffff), vertex(60, 0, 0, 0xffffffff), vertex(0, 8, 0, 0xffffffff) };
+    const gfx3d_vertex_t partial[3] = { vertex(64, 0, 0, 0xffffffff), vertex(76, 0, 0, 0xffffffff), vertex(64, 8, 0, 0xffffffff) };
 
     if (!batch)
         return;
@@ -3037,6 +3424,15 @@ test_batch_draws_past_the_row_at_once(void)
     gfx3d_batch_draw(batch, &st, NULL, &full[0], &full[1], &full[2], 0.5f);
     CHECK(gfx3d_batch_pending(batch) == 1);
     gfx3d_batch_draw(batch, &st, NULL, &past[0], &past[1], &past[2], 0.5f);
+    CHECK(gfx3d_batch_pending(batch) == 0);
+
+    /* swizzled rows of 80 pixels: two blocks 32 wide, and columns past them that are the next row of blocks' */
+    st.color_buffer = swizzled_buffer(&depth16_blocks, 0, 80 * 2);
+    st.clip_right   = 80;
+    gfx3d_batch_flush(batch);
+    gfx3d_batch_draw(batch, &st, NULL, &blocks[0], &blocks[1], &blocks[2], 0.5f);
+    CHECK(gfx3d_batch_pending(batch) == 1);
+    gfx3d_batch_draw(batch, &st, NULL, &partial[0], &partial[1], &partial[2], 0.5f);
     CHECK(gfx3d_batch_pending(batch) == 0);
     gfx3d_batch_close(batch);
 }
@@ -11264,6 +11660,11 @@ main(void)
     test_lod_rules();
     test_triangle_lod();
     test_morton_buffers();
+    test_swizzle_address();
+    test_swizzle_run();
+    test_swizzle_span();
+    test_swizzle_buffers();
+    test_swizzle_copies();
     test_memory_written();
     test_batch_other_pages();
     test_nan_attributes_draw_zero();

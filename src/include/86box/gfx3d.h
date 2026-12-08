@@ -508,21 +508,29 @@ typedef struct gfx3d_memory_t {
 } gfx3d_memory_t;
 
 /* How the pixels of a buffer or a texture level follow one another in memory: in rows; in tiles side by side along
-   bands of rows (a buffer's; a texture's levels take theirs from tiled_levels); or in a Morton order, the bits of x
+   bands of rows (a buffer's; a texture's levels take theirs from tiled_levels); in a Morton order, the bits of x
    and y interleaved from x's lowest, or compact, only the bits both axes have, the longer axis's others above them,
-   so a level that is not square lies without gaps. */
+   so a level that is not square lies without gaps; or in a block swizzle (a buffer's alone, gfx3d_swizzle_t). */
 typedef enum gfx3d_layout_t {
     GFX3D_LAYOUT_ROWS,
     GFX3D_LAYOUT_TILES,
     GFX3D_LAYOUT_MORTON,
-    GFX3D_LAYOUT_COMPACT_MORTON
+    GFX3D_LAYOUT_COMPACT_MORTON,
+    GFX3D_LAYOUT_SWIZZLE
 } gfx3d_layout_t;
+
+/* Whether a layout keeps pixels along rows, in rows or in tiles, where gfx3d_address_rows finds them. */
+static inline int
+gfx3d_layout_rows(gfx3d_layout_t layout)
+{
+    return (layout == GFX3D_LAYOUT_ROWS) || (layout == GFX3D_LAYOUT_TILES);
+}
 
 /* Whether a layout is a Morton order. */
 static inline int
 gfx3d_layout_morton(gfx3d_layout_t layout)
 {
-    return layout >= GFX3D_LAYOUT_MORTON;
+    return (layout == GFX3D_LAYOUT_MORTON) || (layout == GFX3D_LAYOUT_COMPACT_MORTON);
 }
 
 /* The 16 low bits of v at the even bits. */
@@ -557,12 +565,36 @@ gfx3d_morton_index(gfx3d_layout_t layout, uint32_t x, uint32_t y, unsigned int l
 #define GFX3D_MAX_LEVELS 12
 #define GFX3D_CUBE_FACES 6 /* +X, -X, +Y, -Y, +Z, -Z */
 
+#define GFX3D_SWIZZLE_BITS 12
+
+/* An address bit of a block swizzle: the parity (XOR) of the bits it picks of x, of y and of the block number. */
+typedef struct gfx3d_swizzle_bit_t {
+    uint32_t x;
+    uint32_t y;
+    uint32_t block;
+} gfx3d_swizzle_bit_t;
+
+/* A block swizzle: pixels in blocks of 2^log2_block_width x 2^log2_block_height, numbered along rows of
+   pitch / (2^log2_block_width * a pixel's bytes) blocks, pixel (x, y)'s block being
+   (y >> log2_block_height) * that + (x >> log2_block_width). Bit i of a pixel's byte address from the buffer's
+   offset, below low_bits, is the parity of the bits bit[i] picks; the bits from low_bits up are the block number
+   >> block_bits, the block number's low bits the masks place below them. The bits under a pixel's size pick
+   nothing. */
+typedef struct gfx3d_swizzle_t {
+    unsigned int        log2_block_width; /* pixels */
+    unsigned int        log2_block_height;
+    unsigned int        low_bits; /* at most GFX3D_SWIZZLE_BITS */
+    unsigned int        block_bits;
+    gfx3d_swizzle_bit_t bit[GFX3D_SWIZZLE_BITS];
+} gfx3d_swizzle_t;
+
 /* Where a buffer keeps its pixels, as its layout says: rows pitch bytes apart; tiles of 2^log2_tile_width bytes by
    2^log2_tile_height rows side by side along bands of rows, the bands pitch bytes apart, a tile row holding whole
-   pixels; or a Morton order of 2^log2_width x 2^log2_height pixels. In rows or tiles a buffer may hold every
-   2^log2_interleave-th row alone, as each of two cards drawing alternate rows keeps them: rows y with
-   (y & (2^log2_interleave - 1)) == phase, row y as its own row y >> log2_interleave. Draws and fills leave out the
-   rows their buffers do not hold; a blit's buffers and a compose layer's source hold every row. */
+   pixels; a Morton order of 2^log2_width x 2^log2_height pixels; or the block swizzle swizzle, pitch bytes a row of
+   pixels. In rows or tiles a buffer may hold every 2^log2_interleave-th row alone, as each of two cards drawing
+   alternate rows keeps them: rows y with (y & (2^log2_interleave - 1)) == phase, row y as its own row
+   y >> log2_interleave. Draws and fills leave out the rows their buffers do not hold; a blit's buffers and a compose
+   layer's source hold every row. */
 typedef struct gfx3d_buffer_t {
     uint32_t       offset; /* bytes of pixel (0, 0) */
     uint32_t       pitch;  /* bytes */
@@ -576,6 +608,8 @@ typedef struct gfx3d_buffer_t {
     const gfx3d_memory_t *memory;
     unsigned int          log2_interleave; /* 0: every row */
     unsigned int          phase;
+    /* GFX3D_LAYOUT_SWIZZLE's; it stays as it is while the buffer is drawn to or read */
+    const gfx3d_swizzle_t *swizzle;
 } gfx3d_buffer_t;
 
 /* Whether a buffer holds row y. */
@@ -585,8 +619,14 @@ gfx3d_buffer_holds_row(const gfx3d_buffer_t *b, int y)
     return ((uint32_t) y & ((1u << b->log2_interleave) - 1)) == b->phase;
 }
 
-/* Byte address of pixel (x, y), bytes wide, of a buffer stored in rows or tiles, not in a Morton order; of a row the
-   buffer holds when it interleaves. */
+/* Of a buffer in a block swizzle: the byte offset of pixel (x, y), bytes wide, from its offset; and the pixels from x
+   towards x_end that follow it in memory without a gap, as far as the address bits above the pixel's bytes are x's
+   lowest bits alone: never across a bit that another bit turns too, nor into the next block. */
+extern uint32_t gfx3d_swizzle_offset(const gfx3d_buffer_t *b, uint32_t x, uint32_t y, unsigned int bytes);
+extern int      gfx3d_swizzle_run(const gfx3d_buffer_t *b, int x, int x_end, unsigned int bytes);
+
+/* Byte address of pixel (x, y), bytes wide, of a buffer stored in rows or tiles, not in a Morton order nor a swizzle;
+   of a row the buffer holds when it interleaves. */
 static inline uint32_t
 gfx3d_address_rows(const gfx3d_buffer_t *b, int x, int y, unsigned int bytes)
 {
@@ -604,9 +644,11 @@ gfx3d_address_rows(const gfx3d_buffer_t *b, int x, int y, unsigned int bytes)
 static inline uint32_t
 gfx3d_address(const gfx3d_buffer_t *b, int x, int y, unsigned int bytes)
 {
-    if (gfx3d_layout_morton(b->layout))
-        return b->offset + gfx3d_morton_index(b->layout, (uint32_t) x, (uint32_t) y, b->log2_width, b->log2_height) * bytes;
-    return gfx3d_address_rows(b, x, y, bytes);
+    if (gfx3d_layout_rows(b->layout))
+        return gfx3d_address_rows(b, x, y, bytes);
+    if (b->layout == GFX3D_LAYOUT_SWIZZLE)
+        return b->offset + gfx3d_swizzle_offset(b, (uint32_t) x, (uint32_t) y, bytes);
+    return b->offset + gfx3d_morton_index(b->layout, (uint32_t) x, (uint32_t) y, b->log2_width, b->log2_height) * bytes;
 }
 
 /* Pixels from x towards x_end that follow pixel (x, y) in memory without a gap. */
@@ -616,8 +658,11 @@ gfx3d_run(const gfx3d_buffer_t *b, int x, int x_end, unsigned int bytes)
     const uint32_t in_row = (uint32_t) x * bytes;
     int            n;
 
-    if (gfx3d_layout_morton(b->layout)) /* an even pixel and the next */
-        return ((x & 1) || ((x_end - x) < 2)) ? 1 : 2;
+    if (!gfx3d_layout_rows(b->layout)) {
+        if (b->layout == GFX3D_LAYOUT_SWIZZLE)
+            return gfx3d_swizzle_run(b, x, x_end, bytes);
+        return ((x & 1) || ((x_end - x) < 2)) ? 1 : 2; /* Morton: an even pixel and the next */
+    }
     if (b->layout != GFX3D_LAYOUT_TILES)
         return x_end - x;
     n = (int) ((((in_row >> b->log2_tile_width) + 1) << b->log2_tile_width) - in_row) / (int) bytes;
@@ -1795,12 +1840,12 @@ typedef struct gfx3d_overlay_t {
    + i, src_y + (j >> y_shift)), widened and through its palette, and covers line columns ((x + i) << x_shift) to ((x
    + i + 1) << x_shift) - 1; x, width, left and right are in pixels. A pixel outside the source's memory shows
    nothing, but with the source's wrap its address wraps modulo the memory's size, a power of two. An I4 source's
-   pixels lie as gfx3d_surface_t says, in rows or tiles (in a Morton order it shows nothing); each is an index into the
+   pixels lie as gfx3d_surface_t says, in rows or tiles (in a Morton order or a swizzle it shows nothing); each is an index into the
    palette, or without one its grey, the value times 11h. */
 typedef struct gfx3d_frame_t {
     int             x, y;
     unsigned int    width, height;
-    gfx3d_surface_t source; /* CI8, I4, RGB565, ARGB1555, RGB888, XRGB8888 or ARGB8888; rows, tiles or a Morton order */
+    gfx3d_surface_t source; /* CI8, I4, RGB565, ARGB1555, RGB888, XRGB8888 or ARGB8888; in any layout */
     int             src_x, src_y;
     gfx3d_widen_t   widen;
     const uint32_t *palette; /* 256 XRGB8888 entries; NULL: none */

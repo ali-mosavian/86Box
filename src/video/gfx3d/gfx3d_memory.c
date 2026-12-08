@@ -6,9 +6,10 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Triangle pipeline: the bytes of a paged memory, the bytes a
- *          draw spans, and telling a memory's owner of the bytes drawing
- *          wrote, where its pages put them.
+ *          Triangle pipeline: the bytes of a paged memory, where a block
+ *          swizzle puts a buffer's pixels, the bytes a draw spans, and
+ *          telling a memory's owner of the bytes drawing wrote, where its
+ *          pages put them.
  *
  * Authors: Ali Mosavian
  *
@@ -39,6 +40,66 @@ gfx3d_write_paged(const gfx3d_memory_t *mem, uint32_t addr, unsigned int bytes, 
     }
     for (unsigned int i = 0; i < bytes; i++)
         *gfx3d_memory_ptr(mem, addr + i) = (uint8_t) (value >> (8 * i));
+}
+
+/* The parity of v's bits. */
+static uint32_t
+parity(uint32_t v)
+{
+#if defined(__GNUC__)
+    return (uint32_t) __builtin_parity(v);
+#else
+    v ^= v >> 16;
+    v ^= v >> 8;
+    v ^= v >> 4;
+    v ^= v >> 2;
+    v ^= v >> 1;
+    return v & 1;
+#endif
+}
+
+/* The block number of pixel (x, y), bytes wide, of a buffer in a block swizzle. */
+static uint32_t
+swizzle_block(const gfx3d_buffer_t *b, uint32_t x, uint32_t y, unsigned int bytes)
+{
+    const gfx3d_swizzle_t *s = b->swizzle;
+
+    return (y >> s->log2_block_height) * (b->pitch / ((bytes ? bytes : 1) << s->log2_block_width)) + (x >> s->log2_block_width);
+}
+
+uint32_t
+gfx3d_swizzle_offset(const gfx3d_buffer_t *b, uint32_t x, uint32_t y, unsigned int bytes)
+{
+    const gfx3d_swizzle_t *s     = b->swizzle;
+    const uint32_t         block = swizzle_block(b, x, y, bytes);
+    uint32_t               low   = 0;
+
+    for (unsigned int i = 0; i < s->low_bits; i++) {
+        const gfx3d_swizzle_bit_t *m = &s->bit[i];
+
+        low |= parity((x & m->x) ^ (y & m->y) ^ (block & m->block)) << i;
+    }
+    return ((block >> s->block_bits) << s->low_bits) | low;
+}
+
+int
+gfx3d_swizzle_run(const gfx3d_buffer_t *b, int x, int x_end, unsigned int bytes)
+{
+    const gfx3d_swizzle_t *s     = b->swizzle;
+    unsigned int           first = 0;
+    unsigned int           n     = 0;
+    int                    run;
+
+    /* past the bits under the pixel, which pick nothing, the bits that are x's lowest alone, inside the block */
+    while ((first < s->low_bits) && !s->bit[first].x && !s->bit[first].y && !s->bit[first].block)
+        first++;
+    if ((1u << first) != bytes)
+        return 1;
+    while (((first + n) < s->low_bits) && (n < s->log2_block_width) && (s->bit[first + n].x == (1u << n))
+           && !s->bit[first + n].y && !s->bit[first + n].block)
+        n++;
+    run = (int) ((1u << n) - ((uint32_t) x & ((1u << n) - 1)));
+    return (run < (x_end - x)) ? run : (x_end - x);
 }
 
 void
@@ -75,6 +136,12 @@ gfx3d_buffer_span(const gfx3d_buffer_t *b, unsigned int bytes, int x0, int y0, i
     if (gfx3d_layout_morton(b->layout)) {
         *begin = b->offset;
         *end   = b->offset + gfx3d_morton_bytes(b, bytes);
+        return;
+    }
+    if (b->layout == GFX3D_LAYOUT_SWIZZLE) { /* the low bits' groups of bytes of the blocks from (x0, y0)'s to (x1, y1)'s */
+        *begin = b->offset + ((uint64_t) (swizzle_block(b, (uint32_t) x0, (uint32_t) y0, bytes) >> b->swizzle->block_bits) << b->swizzle->low_bits);
+        *end   = b->offset
+            + (((uint64_t) (swizzle_block(b, (uint32_t) x1, (uint32_t) y1, bytes) >> b->swizzle->block_bits) + 1) << b->swizzle->low_bits);
         return;
     }
     y0 = (int) ((uint32_t) y0 >> b->log2_interleave);

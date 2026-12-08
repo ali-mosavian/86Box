@@ -161,8 +161,8 @@ widen(range_t *r, const range_t *by)
         r->hi = by->hi;
 }
 
-/* The bytes of rows y0 to y1 of a buffer of pixels of bytes: whole rows, whole rows of tiles, or all of a buffer in
-   a Morton order. */
+/* The bytes of rows y0 to y1 of a buffer of pixels of bytes: whole rows, whole rows of tiles or of a swizzle's blocks,
+   or all of a buffer in a Morton order. */
 static range_t
 rows_range(const gfx3d_buffer_t *b, unsigned int bytes, int y0, int y1)
 {
@@ -175,6 +175,10 @@ rows_range(const gfx3d_buffer_t *b, unsigned int bytes, int y0, int y1)
         r.hi = b->offset + gfx3d_morton_bytes(b, bytes);
         return r;
     }
+    if (b->layout == GFX3D_LAYOUT_SWIZZLE) {
+        gfx3d_buffer_span(b, bytes, 0, y0, (int) (b->pitch / bytes) - 1, y1, &r.lo, &r.hi);
+        return r;
+    }
     y0   = (int) ((uint32_t) y0 >> (b->log2_interleave + b->log2_tile_height));
     y1   = (int) ((uint32_t) y1 >> (b->log2_interleave + b->log2_tile_height));
     r.lo = b->offset + (uint64_t) (uint32_t) y0 * b->pitch;
@@ -183,8 +187,8 @@ rows_range(const gfx3d_buffer_t *b, unsigned int bytes, int y0, int y1)
 }
 
 /* Whether columns x0 to x1 of rows y0 to y1 of a buffer, pixels of bytes each, reach past the bytes of their row:
-   before its start, or past its end into the next row, or the next row of tiles; or of a buffer in a Morton order,
-   past its size, where they wrap to other rows. */
+   before its start, or past its end into the next row, or the next row of tiles or of a swizzle's blocks; or of a
+   buffer in a Morton order, past its size, where they wrap to other rows. */
 static int
 passes_row(const gfx3d_buffer_t *b, int x0, int x1, int y0, int y1, unsigned int bytes)
 {
@@ -192,6 +196,8 @@ passes_row(const gfx3d_buffer_t *b, int x0, int x1, int y0, int y1, unsigned int
 
     if (gfx3d_layout_morton(b->layout))
         return (x0 < 0) || (y0 < 0) || ((uint32_t) x1 >> b->log2_width) || ((uint32_t) y1 >> b->log2_height);
+    if (b->layout == GFX3D_LAYOUT_SWIZZLE)
+        return (x0 < 0) || (y0 < 0) || (((uint32_t) x1 >> b->swizzle->log2_block_width) >= (b->pitch / (bytes << b->swizzle->log2_block_width)));
     return (x0 < 0) || (((uint64_t) (uint32_t) x1 + 1) * bytes > row);
 }
 

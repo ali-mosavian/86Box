@@ -195,7 +195,8 @@ extern void gfx3d_line_place_advance(unsigned int *position, unsigned int *repea
                                      unsigned int repeat, uint32_t pixels);
 
 /* Bytes [begin, end) that pixels x0 to x1 of rows y0 to y1 of a buffer, inclusive, span: from the first to the last,
-   whole bands of tiles of a tiled buffer, all of one in a Morton order. */
+   whole bands of tiles of a tiled buffer, all of one in a Morton order, and in a block swizzle the whole groups of
+   2^low_bits bytes from the first pixel's block to the last's. */
 extern void gfx3d_buffer_span(const gfx3d_buffer_t *b, unsigned int bytes, int x0, int y0, int x1, int y1, uint64_t *begin,
                               uint64_t *end);
 
@@ -748,7 +749,9 @@ gfx3d_same_buffer(const gfx3d_buffer_t *a, const gfx3d_buffer_t *b)
     return (a->offset == b->offset) && (a->pitch == b->pitch) && (a->layout == b->layout) && (a->memory == b->memory)
         && (a->log2_interleave == b->log2_interleave) && (a->phase == b->phase)
         && ((a->layout != GFX3D_LAYOUT_TILES) || ((a->log2_tile_width == b->log2_tile_width) && (a->log2_tile_height == b->log2_tile_height)))
-        && (!gfx3d_layout_morton(a->layout) || ((a->log2_width == b->log2_width) && (a->log2_height == b->log2_height)));
+        && (!gfx3d_layout_morton(a->layout) || ((a->log2_width == b->log2_width) && (a->log2_height == b->log2_height)))
+        && ((a->layout != GFX3D_LAYOUT_SWIZZLE) || (a->swizzle == b->swizzle)
+            || (a->swizzle && b->swizzle && !memcmp(a->swizzle, b->swizzle, sizeof(*a->swizzle))));
 }
 
 /* The memory a buffer lies in: its own, or the memory drawn to. */

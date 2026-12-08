@@ -1197,7 +1197,7 @@ reads_destination(const blit_t *b)
 /* The bytes a blit touches. */
 
 /* The first and last bytes of pixels x0 to x1 of rows y0 to y1 of a buffer; for a tiled one, of their tiles; for
-   one in a Morton order, of all of it. */
+   one in a Morton order, of all of it; for one in a swizzle, of the groups of bytes their blocks lie in. */
 static void
 box_bytes(const gfx3d_buffer_t *buf, unsigned int bytes, int x0, int y0, int x1, int y1, uint32_t *first,
           uint32_t *last)
@@ -1207,6 +1207,15 @@ box_bytes(const gfx3d_buffer_t *buf, unsigned int bytes, int x0, int y0, int x1,
     if (gfx3d_layout_morton(buf->layout)) {
         *first = buf->offset;
         *last  = (uint32_t) (buf->offset + gfx3d_morton_bytes(buf, bytes) - 1);
+        return;
+    }
+    if (buf->layout == GFX3D_LAYOUT_SWIZZLE) {
+        uint64_t begin;
+        uint64_t end;
+
+        gfx3d_buffer_span(buf, bytes, x0, y0, x1, y1, &begin, &end);
+        *first = (uint32_t) begin;
+        *last  = (uint32_t) (end - 1);
         return;
     }
     if (buf->layout != GFX3D_LAYOUT_TILES) {
@@ -1489,7 +1498,7 @@ reads_written(const blit_t *b, const gfx3d_blit_rect_t *r, int x0, int y0, int x
 }
 
 /* Whether walking a rectangle in address order, back to front when it writes above where it reads, has every pixel
-   read its texel before a pixel writes over it: the texel alone at unit steps, between untiled buffers of one
+   read its texel before a pixel writes over it: the texel alone at unit steps, between untiled, unswizzled buffers of one
    pitch and pixel size of whole bytes whose rows do not overlap, neither wrapping nor running past 2^32; *reverse
    the order. */
 static int
@@ -1505,8 +1514,8 @@ address_order(const blit_t *b, const gfx3d_blit_rect_t *r, int x0, int y0, int x
 
     if ((src->kind != GFX3D_BLIT_SRC_SURFACE) || reads_pairs(src) || !unit_step(&src->x) || !unit_step(&src->y)
         || !same_places(b->src_mem, b->dst_mem) || (b->src_bytes != b->bytes) || b->sub || b->src_sub
-        || (db->layout == GFX3D_LAYOUT_TILES) || (sb->layout == GFX3D_LAYOUT_TILES)
-        || (db->pitch != sb->pitch) || b->op->dst.wrap || src->surface.wrap || (row > db->pitch))
+        || (db->layout == GFX3D_LAYOUT_TILES) || (sb->layout == GFX3D_LAYOUT_TILES) || (db->layout == GFX3D_LAYOUT_SWIZZLE)
+        || (sb->layout == GFX3D_LAYOUT_SWIZZLE) || (db->pitch != sb->pitch) || b->op->dst.wrap || src->surface.wrap || (row > db->pitch))
         return 0;
     d = gfx3d_address(db, x0, y0, b->bytes);
     s = gfx3d_address(sb, column_of(b, r, x0), row_of(b, r, y0), b->bytes);
@@ -1879,8 +1888,8 @@ select_path(blit_t *b, int line, const gfx3d_line_pattern_t *pattern)
         return PATH_GENERIC;
     if (line)
         return line_values(b, pattern) ? PATH_LINE : PATH_GENERIC;
-    /* the rows' runs follow rows of pixels, which a Morton order does not keep */
-    if (gfx3d_layout_morton(b->op->dst.buffer.layout) || (reads && gfx3d_layout_morton(b->op->source.surface.buffer.layout)))
+    /* the rows' runs follow rows of pixels, which a Morton order and a swizzle do not keep */
+    if (!gfx3d_layout_rows(b->op->dst.buffer.layout) || (reads && !gfx3d_layout_rows(b->op->source.surface.buffer.layout)))
         return PATH_GENERIC;
     switch (b->op->source.kind) {
         case GFX3D_BLIT_SRC_NONE:

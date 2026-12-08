@@ -410,7 +410,7 @@ span_overlaps(const span_t *a, const span_t *b)
 }
 
 /* Bytes the rows of a rectangle cover in a buffer: for a tiled one, the bands of tiles they cross; for one in a
-   Morton order, all of it. */
+   Morton order, all of it; for one in a swizzle, the groups of bytes of its blocks. */
 static span_t
 span_of(const gfx3d_buffer_t *b, unsigned int bytes, const rect_t *r)
 {

@@ -988,7 +988,7 @@ static int
 shades_flat(const gfx3d_memory_t *mem, const gfx3d_state_t *st)
 {
     return !mem->pages && !gfx3d_buffer_memory(mem, &st->color_buffer)->pages && !gfx3d_buffer_memory(mem, &st->depth_buffer)->pages
-        && !gfx3d_layout_morton(st->color_buffer.layout) && !gfx3d_layout_morton(st->depth_buffer.layout) && !st->register_combine;
+        && gfx3d_layout_rows(st->color_buffer.layout) && gfx3d_layout_rows(st->depth_buffer.layout) && !st->register_combine;
 }
 
 void

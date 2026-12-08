@@ -23,6 +23,7 @@
 #include <time.h>
 #include <86box/gfx3d.h>
 #include "gfx3d_queue.h"
+#include "gfx3d_swizzle_blocks.h"
 
 #define SKIPPED 77 /* the exit code ctest counts as skipped */
 #define WIDTH   96
@@ -381,12 +382,28 @@ load(const uint8_t *p, unsigned int bytes)
     return v;
 }
 
+static void
+store(uint8_t *p, unsigned int bytes, uint32_t v)
+{
+    for (unsigned int i = 0; i < bytes; i++)
+        p[i] = (uint8_t) (v >> (8 * i));
+}
+
+/* Where pixel (x, y) of a buffer lies in the GPU's memory m: where its layout puts it, through m's pages. */
+static uint32_t
+gpu_place(const gfx3d_memory_t *m, const gfx3d_buffer_t *b, int x, int y, unsigned int bytes)
+{
+    const uint32_t at = swizzle_place(b, x, y, bytes);
+
+    return m->pages ? (m->pages[at >> m->page_shift] + (at & ((1u << m->page_shift) - 1))) : at;
+}
+
 /* Pixels whose depth differs by more than 1 at 16 bits, whose depth word differs in any other bit, as a stencil's, or
-   whose colour differs by more than steps in a channel at the format's precision. The GPU interpolates in single
-   precision where the software pipeline sets up its planes in double, so values right on a step may round the other
-   way. */
+   whose colour differs by more than steps in a channel at the format's precision, between the GPU's buffers of gst in
+   its memory gm and software's of st, of one format and depth. The GPU interpolates in single precision where the
+   software pipeline sets up its planes in double, so values right on a step may round the other way. */
 static int
-differences(const gfx3d_state_t *st, int steps)
+differences_between(const gfx3d_memory_t *gm, const gfx3d_state_t *gst, const gfx3d_state_t *st, int steps)
 {
     const gfx3d_format_t format  = st->color_format;
     const unsigned int   bpp     = gfx3d_bytes_per_pixel(format);
@@ -402,10 +419,10 @@ differences(const gfx3d_state_t *st, int steps)
         for (int x = 0; x < WIDTH; x++) {
             const uint32_t za  = gfx3d_address(&st->depth_buffer, x, y, zbytes);
             const uint32_t ca  = gfx3d_address(&st->color_buffer, x, y, bpp);
-            const uint32_t gz  = load(gpu_vram + za, zbytes);
+            const uint32_t gz  = load(gpu_vram + gpu_place(gm, &gst->depth_buffer, x, y, zbytes), zbytes);
             const uint32_t cz  = load(cpu_vram + za, zbytes);
             const int      d   = (int) (((gz & zmask) >> st->depth_shift) >> zdrop) - (int) (((cz & zmask) >> st->depth_shift) >> zdrop);
-            const uint32_t g   = gfx3d_unpack_color(format, load(gpu_vram + ca, bpp), NULL);
+            const uint32_t g   = gfx3d_unpack_color(format, load(gpu_vram + gpu_place(gm, &gst->color_buffer, x, y, bpp), bpp), NULL);
             const uint32_t c   = gfx3d_unpack_color(format, load(cpu_vram + ca, bpp), NULL);
             int            off = (d > 1) || (d < -1) || (((gz ^ cz) & ~zmask) != 0);
 
@@ -417,6 +434,13 @@ differences(const gfx3d_state_t *st, int steps)
             count += off;
         }
     return count;
+}
+
+/* differences of the GPU's buffers and software's, both of st, in memories unpaged. */
+static int
+differences(const gfx3d_state_t *st, int steps)
+{
+    return differences_between(&gpu_mem, st, st, steps);
 }
 
 /* Stores a value in the top byte of 16 pixels of row y of a buffer, as the CPU would: the same in both memories,
@@ -2939,6 +2963,117 @@ test_key_color(gfx3d_backend_t backend)
     gfx3d_renderer_close(gpu);
 }
 
+/* A colour and a depth buffer in a block swizzle, of 16-bit pixels and of 32-bit ones, in video memory unpaged and
+   paged: drawn by the device, filled and copied, each pixel where the swizzle's formula puts it holds what software
+   leaves in the same buffers in rows. */
+static void
+test_swizzled_buffers(gfx3d_backend_t backend)
+{
+    static const int color_rect[4] = { 8, 4, 40, 30 };
+    static const int depth_rect[4] = { 20, 10, 90, 70 };
+
+    for (uint32_t i = 0; i < (VRAM >> PAGE_LOG2); i++)
+        pages[i] = ((i * 173u + 5u) % (VRAM >> PAGE_LOG2)) << PAGE_LOG2;
+    for (int paged = 0; paged < 2; paged++)
+        for (int wide = 0; wide < 2; wide++) {
+            gfx3d_memory_t    memory = gpu_mem;
+            gfx3d_renderer_t *gpu;
+            gfx3d_state_t     rows;
+            gfx3d_state_t     swizzled;
+            gfx3d_transfers_t before;
+            gfx3d_blit_t      op[2];
+            gfx3d_blit_rect_t rect = { 30, 20, 80, 60, 4, 6 };
+            unsigned int      cbytes;
+            int               diff;
+
+            if (paged) {
+                memory.pages      = pages;
+                memory.page_shift = PAGE_LOG2;
+            }
+            gpu = gfx3d_renderer_create(&memory, backend);
+            if (!gpu)
+                continue;
+            reset_memory();
+            target(&rows, wide ? GFX3D_FMT_ARGB8888 : GFX3D_FMT_RGB565);
+            rows.depth_test  = 1;
+            rows.depth_write = 1;
+            rows.depth_func  = GFX3D_CMP_LESS;
+            if (wide)
+                depth_stencil(&rows, 0);
+            cbytes   = gfx3d_bytes_per_pixel(rows.color_format);
+            swizzled = rows;
+            for (int z = 0; z < 2; z++) {
+                gfx3d_buffer_t *b = z ? &swizzled.depth_buffer : &swizzled.color_buffer;
+
+                b->layout  = GFX3D_LAYOUT_SWIZZLE;
+                b->swizzle = wide ? &depth32_blocks : &depth16_blocks;
+            }
+            /* each pixel alike where each layout puts it */
+            for (int y = 0; y < HEIGHT; y++)
+                for (int x = 0; x < WIDTH; x++)
+                    for (int z = 0; z < 2; z++) {
+                        const unsigned int bytes = z ? depth_bytes(&rows) : cbytes;
+                        const uint32_t     value = ((uint32_t) (x * 131 + y * 71 + z * 29) * 2654435761u) >> 5;
+
+                        store(cpu_vram + gfx3d_address(z ? &rows.depth_buffer : &rows.color_buffer, x, y, bytes), bytes, value);
+                        store(gpu_vram + gpu_place(&memory, z ? &swizzled.depth_buffer : &swizzled.color_buffer, x, y, bytes), bytes, value);
+                    }
+            /* a copy of the colour over itself, which the device may take */
+            for (int k = 0; k < 2; k++) {
+                gfx3d_blit_reset(&op[k]);
+                op[k].dst.buffer            = k ? swizzled.color_buffer : rows.color_buffer;
+                op[k].dst.format            = rows.color_format;
+                op[k].source.kind           = GFX3D_BLIT_SRC_SURFACE;
+                op[k].source.surface.buffer = op[k].dst.buffer;
+                op[k].source.surface.format = rows.color_format;
+                op[k].rects                 = &rect;
+                op[k].rect_count            = 1;
+            }
+            before = gfx3d_transfers(gpu);
+            for (int i = 0; i < 48; i++) {
+                const gfx3d_vertex_t a = random_vertex();
+                const gfx3d_vertex_t b = random_vertex();
+                const gfx3d_vertex_t c = random_vertex();
+
+                if ((i == 16) || (i == 32)) {
+                    const int      depth = i == 32;
+                    const int     *r     = depth ? depth_rect : color_rect;
+                    const uint32_t value = depth ? depth_fill(&rows, 1) : gfx3d_pack_color(rows.color_format, 0x80c08040u);
+                    gfx3d_fill_t   f;
+
+                    memset(&f, 0, sizeof(f));
+                    f.bytes  = depth ? depth_bytes(&rows) : cbytes;
+                    f.left   = r[0];
+                    f.top    = r[1];
+                    f.right  = r[2];
+                    f.bottom = r[3];
+                    f.value  = value;
+                    f.buffer = depth ? rows.depth_buffer : rows.color_buffer;
+                    gfx3d_fill_memory(&cpu_mem, &f);
+                    f.buffer = depth ? swizzled.depth_buffer : swizzled.color_buffer;
+                    gfx3d_fill(gpu, &f);
+                }
+                if (i == 24) {
+                    gfx3d_blit_memory(&cpu_mem, &op[0]);
+                    gfx3d_blit(gpu, &op[1]);
+                }
+                gfx3d_draw(gpu, &swizzled, &a, &b, &c, 0.5f);
+                gfx3d_draw_triangle(&cpu_mem, &rows, &a, &b, &c, 0.5f);
+            }
+            gfx3d_synchronize(gpu);
+            if (gfx3d_transfers(gpu).draws == before.draws) {
+                fprintf(stderr, "swizzled buffers: not drawn by the device\n");
+                failures++;
+            }
+            gfx3d_renderer_close(gpu);
+            diff = differences_between(&memory, &swizzled, &rows, 1);
+            if (diff > OUTLIERS) {
+                fprintf(stderr, "swizzled buffers, %u-byte pixels%s: %d pixels differ\n", cbytes, paged ? ", paged" : "", diff);
+                failures++;
+            }
+        }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -3685,6 +3820,7 @@ main(int argc, char **argv)
     test_depth_slope_bias(backend);
     test_depth_w_fixed(backend);
     test_key_color(backend);
+    test_swizzled_buffers(backend);
 
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);
