@@ -396,6 +396,12 @@ the stored value; methods and bundles order the words differently.
 | `0250h/0254h` | TEX_PALETTE | [31:6] palette offset, bit 0 DMA B, bits 5:1 must be 0 | `400E08h/0Ch` | ok |
 | `02ACh/02B0h` | TEX_COLOR_KEY | The keyed texel as its format stores it: `nvCalculateColorKey` sends the DirectDraw key, 16 bits for 16-bit formats, 15 for X1R5G5B5, and for INDEX8 the palette entry | `400EA0h/A4h` | W |
 
+A value outside the rules of `0218h`–`0254h` (and the format word's, below) is a
+data error, DATA_ERROR under DEBUG_3 bit 20, which NVIDIA's resource managers
+set (`F5DE0830h` on NV15, `F5DE0030h` on NV10), and stores nothing; without the bit it is stored as the
+MMIO column says (envytools' MthdCelsiusTexOffset to TexPalette). TEX_FORMAT
+stores a level count past the larger side's as that side's (LEVELS below).
+
 ```text
  TEX_FORMAT (0220h/0224h)
  31 30  28 27 26  24 23  20 19  16 15  12 11      7 6 5 4 3 2  1   0

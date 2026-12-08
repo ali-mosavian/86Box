@@ -915,7 +915,7 @@ test_texture_palette(void)
     static const nv_chip_t chip = { .celsius_blend_mask = 0xffffffff };
     d->chip = &chip;
     cls->method(d, cls, 0, 0, 0x3e8, 1);
-    cls->method(d, cls, 0, 0, 0x220, (0xbu << 7) | (1u << 12) | (1u << 16) | (1u << 20)); /* 2x2 INDEX8 */
+    cls->method(d, cls, 0, 0, 0x220, 0x111115d1); /* 2x2 INDEX8 in DMA A */
     cls->method(d, cls, 0, 0, 0x228, 0x40000000);
     cls->method(d, cls, 0, 0, 0x250, 0x00012340);
     cls->method(d, cls, 0, 0, 0xdfc, 1);
@@ -1156,6 +1156,74 @@ test_polygon_outline(void)
     free(d);
 }
 
+/* Unit 0's texture word that `method` writes. */
+static const uint32_t *
+texture_word(const nv10_celsius_texture_t *texture, unsigned method)
+{
+    switch ((method - 0x218) >> 3) {
+        case 0: return &texture->offset;
+        case 1: return &texture->format;
+        case 2: return &texture->control_a;
+        case 3: return &texture->control_b;
+        case 4: return &texture->control_c;
+        case 5: return &texture->size;
+        case 6: return &texture->filter;
+        default: return &texture->palette;
+    }
+}
+
+/* The texture words take only the values envytools' hwtest found PGRAPH takes (MthdCelsiusTexOffset to TexPalette,
+   is_valid_val): another is a data error (the stub takes nv_pgraph_data_valid's word for it) and stores nothing.
+   TEX_FORMAT stores a level count past the larger side's as that side's count. */
+static void
+test_texture_data_errors(void)
+{
+    static const struct {
+        unsigned method;
+        uint32_t good, bad;
+    } words[] = {
+        { 0x218, 0x00000100, 0x00000240 }, /* offset: 128-byte aligned */
+        { 0x250, 0x00000041, 0x00000002 }, /* palette: bits 5:1 clear */
+        { 0x220, 0x111112d1, 0x111116d1 }, /* format: code 0Dh */
+        { 0x220, 0x111112d1, 0x111112d3 }, /* format: DMA 3 */
+        { 0x220, 0x111112d1, 0x111112c1 }, /* format: bits 4:3 0 */
+        { 0x220, 0x111112d1, 0x111102d1 }, /* format: no level */
+        { 0x220, 0x111112d1, 0x611112d1 }, /* format: wrap 6 */
+        { 0x220, 0x111112d1, 0x111c12d1 }, /* format: height past 2048 */
+        { 0x220, 0x111112d5, 0x111212d5 }, /* format: a cube map not square */
+        { 0x220, 0x331218d1, 0x111218d1 }, /* format: a rectangle code with repeat */
+        { 0x220, 0x331218d1, 0x331228d1 }, /* format: a rectangle code with two levels */
+        { 0x220, 0x111112d1, 0x11111cd1 }, /* format: code 19h, class 99h only */
+        { 0x228, 0x40000000, 0x40000020 }, /* control A: bit 5 */
+        { 0x230, 0x00080000, 0x00000000 }, /* pitch: 0 */
+        { 0x230, 0x00080000, 0x00090001 }, /* pitch: bits 15:0 */
+        { 0x240, 0x00040002, 0x00030002 }, /* size: bit 16 */
+        { 0x240, 0x00040002, 0x00040000 }, /* size: height 0 */
+        { 0x248, 0x22000000, 0x22002001 }, /* filter: bit 13 */
+        { 0x248, 0x22000000, 0x32000000 }, /* filter: magnify 3 */
+    };
+    nv_t *d = calloc(1, sizeof(nv_t));
+    const nv_class_t *cls = &nv15_celsius_class;
+    static const nv_chip_t chip = { .celsius_blend_mask = 0xffffffff };
+    const nv10_celsius_texture_t *texture = &d->graph.celsius.channel[0].raster.texture[0];
+    d->chip = &chip;
+    for (unsigned i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
+        const uint32_t *stored = texture_word(texture, words[i].method);
+        cls->method(d, cls, 0, 0, words[i].method, words[i].good);
+        const uint32_t before = *stored;
+        CHECK(before == (words[i].good & (words[i].method == 0x220 ? 0xffffffd6u : 0xffffffffu)),
+              "%03xh %08x is taken: %08x", words[i].method, words[i].good, before);
+        cls->method(d, cls, 0, 0, words[i].method, words[i].bad);
+        CHECK(*stored == before, "%03xh %08x is a data error storing nothing: %08x", words[i].method, words[i].bad,
+              *stored);
+    }
+    cls->method(d, cls, 0, 0, 0x220, 0x111152d1);
+    CHECK(((texture->format >> 12) & 15) == 2, "five levels of a 2x2 map store two: %08x", texture->format);
+    cls->method(d, cls, 0, 0, 0x220, 0x113142d1);
+    CHECK(((texture->format >> 12) & 15) == 4, "four levels of a 2x8 map stay: %08x", texture->format);
+    free(d);
+}
+
 int
 main(void)
 {
@@ -1177,6 +1245,7 @@ main(void)
     test_translate_once();
     test_polygon_outline();
     test_window_clip();
+    test_texture_data_errors();
     test_context_load();
     test_pipe_map();
     test_bundle_words();

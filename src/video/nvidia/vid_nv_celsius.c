@@ -893,6 +893,47 @@ nv10_celsius_texture_word(nv10_celsius_texture_t *texture, unsigned word, uint32
     return (uint32_t *) ((char *) texture + registers[word].offset);
 }
 
+/* Whether a texture method, bundle word `word` in nv10_celsius_texture_word's order, takes `data`; another value is a
+   data error (envytools' hwtest, the is_valid_val of MthdCelsiusTexOffset to TexPalette). TEX_FORMAT takes DMA A or
+   B, origin fields (4:3, 6:5) 1 or 2, a code below 19h but 0Dh (19h-1Ch are class 99h's), 1-12 levels, sides to 2048
+   and wraps 1-5: a cube map square, to 1024 and to 512 in codes 6, 7, 0Bh, 0Eh and 0Fh; a rectangle code no cube map,
+   clamp to edge and one level. TEX_NPOT_PITCH takes a pitch and no low half, TEX_NPOT_SIZE an even width and sides
+   1-2047, TEX_FILTER no bits 23:13, minify 1-6 and magnify 1-2. */
+static int
+nv10_celsius_texture_valid(unsigned word, uint32_t data)
+{
+    const unsigned code = (data >> 7) & 31, levels = (data >> 12) & 15, log2_u = (data >> 16) & 15;
+    const unsigned log2_v = (data >> 20) & 15, wrap_s = (data >> 24) & 7, wrap_t = (data >> 28) & 7;
+    const unsigned dma = data & 3, zoh = (data >> 3) & 3, foh = (data >> 5) & 3;
+    switch (word) {
+        case 0: return !(data & 0x7f);
+        case 1: return !(data & 0x3e);
+        case 3: return !(data & 0x80000020u);
+        case 4: return !(data & 0xffff) && (data & 0x3ff80000u);
+        case 5: return 1;
+        case 6: return !(data & 0x10000) && (data & 0xffff) - 1u < 0x7ff && (data >> 17) - 1u < 0x7ff;
+        case 7: return !(data & 0x00ffe000u) && ((data >> 24) & 15) - 1u < 6 && (data >> 28) - 1u < 2;
+        default: break;
+    }
+    if (!dma || dma == 3 || !zoh || zoh == 3 || !foh || foh == 3 || code == 0xd || code >= 0x19 || !levels ||
+        levels > 12 || log2_u > 11 || log2_v > 11 || wrap_s - 1u >= 5 || wrap_t - 1u >= 5)
+        return 0;
+    if ((data & NV10_3D_TEX_FORMAT_CUBE_MAP) &&
+        (log2_u != log2_v || log2_u > 10 || (log2_u == 10 && ((0xc8c0u >> code) & 1))))
+        return 0;
+    return code < NV10_3D_TEX_FORMAT_FORMAT_A1R5G5B5_RECT ||
+           (!(data & NV10_3D_TEX_FORMAT_CUBE_MAP) && wrap_s == 3 && wrap_t == 3 && levels == 1);
+}
+
+/* TEX_FORMAT as the method stores it: a level count past the larger side's as that side's (envytools'
+   MthdCelsiusTexFormat). */
+static uint32_t
+nv10_celsius_format_levels(uint32_t data)
+{
+    const unsigned levels = (data >> 12) & 15, side = MAX((data >> 16) & 15, (data >> 20) & 15);
+    return levels > side ? (data & ~0xf000u) | (side + 1) << 12 : data;
+}
+
 static uint32_t *
 nv10_celsius_combiner_word(nv10_combiner_t *combiner, unsigned word, uint32_t *mask)
 {
@@ -1113,9 +1154,11 @@ nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
         const unsigned word = bundle_word[(method - NV10_3D_TEX_OFFSET) >> 3];
         uint32_t mask;
         uint32_t *reg = nv10_celsius_texture_word(texture, word, &mask);
+        if (!nv_pgraph_data_valid(d, nv10_celsius_texture_valid(word, data)))
+            return 1;
         if (word == 0)
             mask &= ~0x7fu;
-        *reg = data & mask;
+        *reg = (word == 2 ? nv10_celsius_format_levels(data) : data) & mask;
         return 1;
     }
     if (method >= NV10_3D_RC_IN_ALPHA && method < NV10_3D_RC_END) {
