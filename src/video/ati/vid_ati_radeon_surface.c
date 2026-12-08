@@ -6,9 +6,9 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          ATI Radeon R100 family: how a colour surface lies in video
- *          memory, and the host apertures' surfaces that let the CPU
- *          see a tiled one as rows.
+ *          ATI Radeon R100 family: how a colour or depth surface lies
+ *          in video memory, and the host apertures' surfaces that let
+ *          the CPU see a tiled one as rows.
  *
  *          A surface lies in rows of pitch bytes, in 2 KB macro tiles of
  *          256 bytes by 8 lines, or in 32-byte micro tiles of 16 bytes
@@ -21,6 +21,14 @@
  *          [3]. Every block that reaches a tiled surface, the host
  *          apertures here, the CRTC and the engines, takes its layout
  *          from radeon_tile_buffer, so they agree on it.
+ *
+ *          A depth surface lies in rows, or in the depth tiles the
+ *          R100's 3D engine always writes [6]: 32-bit depth in blocks of
+ *          16 x 16 pixels, 16-bit in blocks of 32 x 16, numbered along
+ *          rows of the pitch's 64-byte steps. Each address bit of a
+ *          pixel below 4 KB is an x or y bit, two of them XORed, or one
+ *          of the block number's two low bits; from 4 KB up the address
+ *          is the block number over 4.
  *
  *          Each host aperture is half of BAR0 (CONFIG_APER_SIZE), and
  *          both reach the same memory from MC_FB_START: an access
@@ -88,6 +96,10 @@
  *          [5] Linux drivers/gpu/drm/radeon/r100.c
  *              r100_get_accessible_vram (MIT licence).
  *
+ *          [6] Mesa, src/mesa/drivers/dri/radeon/radeon_fbo.c
+ *              get_depth_z32 and get_depth_z16 (MIT licence): the CPU's
+ *              address of a pixel of the R100's tiled depth buffer.
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -128,6 +140,46 @@
 #define SURF_UPPER(n) (SURF_LOWER(n) + 4)
 #define SURF_INFO(n)  (SURF_LOWER(n) + 8)
 
+/* The depth tiles as gfx3d block swizzles [6]. 32-bit: address bits
+   [4:2] x[2:0], [6:5] y[1:0], 7 x4 ^ y2, [9:8] the block's [1:0], 10 y3,
+   11 x3 ^ y4, the block >> 2 above. */
+static const gfx3d_swizzle_t depth32_tiles = {
+    .log2_block_width  = 4,
+    .log2_block_height = 4,
+    .low_bits          = 12,
+    .block_bits        = 2,
+    .bit[2]            = { .x = 0x01 },
+    .bit[3]            = { .x = 0x02 },
+    .bit[4]            = { .x = 0x04 },
+    .bit[5]            = { .y = 0x01 },
+    .bit[6]            = { .y = 0x02 },
+    .bit[7]            = { .x = 0x10, .y = 0x04 },
+    .bit[8]            = { .block = 1 },
+    .bit[9]            = { .block = 2 },
+    .bit[10]           = { .y = 0x08 },
+    .bit[11]           = { .x = 0x08, .y = 0x10 },
+};
+
+/* 16-bit: [3:1] x[2:0], [6:4] y[2:0], 7 x3, [9:8] the block's [1:0], 10
+   y3, 11 x4 ^ y4, the block >> 2 above. */
+static const gfx3d_swizzle_t depth16_tiles = {
+    .log2_block_width  = 5,
+    .log2_block_height = 4,
+    .low_bits          = 12,
+    .block_bits        = 2,
+    .bit[1]            = { .x = 0x01 },
+    .bit[2]            = { .x = 0x02 },
+    .bit[3]            = { .x = 0x04 },
+    .bit[4]            = { .y = 0x01 },
+    .bit[5]            = { .y = 0x02 },
+    .bit[6]            = { .y = 0x04 },
+    .bit[7]            = { .x = 0x08 },
+    .bit[8]            = { .block = 1 },
+    .bit[9]            = { .block = 2 },
+    .bit[10]           = { .y = 0x08 },
+    .bit[11]           = { .x = 0x10, .y = 0x10 },
+};
+
 void
 radeon_tile_buffer(gfx3d_buffer_t *b, radeon_tiling_t tiling, uint32_t offset, uint32_t pitch)
 {
@@ -135,6 +187,11 @@ radeon_tile_buffer(gfx3d_buffer_t *b, radeon_tiling_t tiling, uint32_t offset, u
     b->offset = offset;
     b->pitch  = pitch;
     switch (tiling) {
+        case RADEON_TILE_DEPTH32:
+        case RADEON_TILE_DEPTH16:
+            b->layout  = GFX3D_LAYOUT_SWIZZLE;
+            b->swizzle = (tiling == RADEON_TILE_DEPTH32) ? &depth32_tiles : &depth16_tiles;
+            return;
         case RADEON_TILE_MACRO:
             b->layout           = GFX3D_LAYOUT_TILES;
             b->log2_tile_width  = 8;

@@ -52,11 +52,18 @@
  *
  *          [9] Mesa, src/mesa/drivers/dri/radeon/radeon_screen.c
  *              (RADEON_CHIPSET_BROKEN_STENCIL on "all original radeons
- *              (7200)", QD to QG) and radeon_state.c
+ *              (7200)", QD to QG, with RADEON_CHIPSET_DEPTH_ALWAYS_TILED,
+ *              which the RV100 lacks) and radeon_state.c
  *              (radeonStencilOpSeparate: the R100's stencil-op bug).
  *
  *          [10] ATI Technologies, "Mobility M6 Pinout Specifications",
  *               June 2000: the pin and ROM straps (Tables 2-25 to 2-27).
+ *
+ *          [11] xf86-video-ati 6.9.0, src/radeon_driver.c
+ *               RADEONChangeSurfaces (MIT licence): a depth surface for
+ *               DRI on the R100, none on the RV100, "rv100 and probably
+ *               the derivative igps don't have depth tiling on all the
+ *               time?".
  *
  * Authors: Ali Mosavian
  *
@@ -94,7 +101,8 @@
    8x8 tiles, each kept by its state bits [15:14] or [31:30] (00:
    cleared; the rest HiZ data), its first entry counted in tiles (the
    7189 driver's clears; the DRM's [8]). The R100's stencil ops have
-   the bug Mesa works around [9]. */
+   the bug Mesa works around [9], and it always writes its depth tiled,
+   the RV100 in rows [9][11]. */
 static const radeon_chip_t radeon_rv100 = {
     .ati_rev = 1, .pipes = 1, .channels = 1, .half_mode = 1, .ov0_coef = 12, .zmask = { 16, 16, 1, 32, 0xffffffff }
 };
@@ -106,6 +114,7 @@ static const radeon_chip_t radeon_r100 = {
     .ov0_coef    = 15,
     .zmask       = { 16, 8, 2, 2, 0xc000 },
     .stencil_bug = 1,
+    .depth_tiled = 1,
 };
 
 static const video_timings_t timing_radeon_pci = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 20, .read_w = 20, .read_l = 21 };

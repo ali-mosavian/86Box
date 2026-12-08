@@ -974,7 +974,7 @@ Technology"); Mesa enables Z_COMPRESSION and Z_DECOMPRESSION with HyperZ, adds F
 get lots of lockups with q3", and leaves Z_HIERARCHY_ENABLE off for "slight rendering errors with glxgears" (Mesa
 radeon_state_init.c). The Z-mask RAM, its size and the compressed tile format are not documented. No driver clears
 the R100's HiZ with 37h. ATI's Windows 98 drivers read registry values DisableHyperZ, DisableHierarchicalZ,
-FastZClearEnabled and ZMaskEnable. The model keeps depth uncompressed in rows and fills a cleared tile's depth with
+FastZClearEnabled and ZMaskEnable. The model keeps depth uncompressed in its layout and fills a cleared tile's depth with
 RB3D_DEPTHCLEARVALUE at the packet, clipped to the clip window.
 
 ### Occlusion count
@@ -1103,8 +1103,10 @@ On the R100 the 3D engine always writes depth tiled; the pitch must be a multipl
 ```
 
 The X server gives the CPU a linear view through a SURFACEn with SURF_TILE_DEPTH_16BPP/32BPP on the R100 and RV200
-only (xf86-video-ati radeon_driver.c). The RV100 keeps depth linear without HyperZ (Mesa; xf86-video-ati: "rv100 and
-probably the derivative igps don't have depth tiling on all the time?"). The model keeps depth linear on both.
+only (xf86-video-ati radeon_driver.c). The RV100 keeps depth linear without HyperZ (Mesa radeon_screen.c gives it no
+DEPTH_ALWAYS_TILED; xf86-video-ati: "rv100 and probably the derivative igps don't have depth tiling on all the
+time?"). The model draws, tests and clears the R100's depth at these addresses, gfx3d's block swizzle (32-bit blocks
+of 16×16 pixels, 16-bit of 32×16, `vid_ati_radeon_surface.c`), and the RV100's in rows (`threed_depth_tiling_tests`).
 
 ### Textures
 
@@ -1432,6 +1434,7 @@ The 3D functions:
 | `threed_color_key_tests` | Texture colour keys: CHROMA_FUNC equal and not equal, the nearest texel's test, the zero rule under a linear filter |
 | `threed_i8_alpha_tests` | I8's alpha is I with and without ALPHA_IN_MAP, through an alpha test |
 | `threed_stencil_tests` | Stencil ops 3-7 on the RV100 as Mesa's header has them, and on the R100 with its stencil-op bug |
+| `threed_depth_tiling_tests` | The R100's depth at Mesa's tiled addresses in formats 0, 2 and 4 and through a Z-mask clear; the RV100's in rows |
 | `threed_w_buffer_tests` | DEPTH_FORMAT 7, 9, 11, SE_W0_RANGE under W0_NORMALIZE, the drivers' W clears |
 | `threed_cube_map_tests` | Faces at PP_CUBIC_OFFSET and TXOFFSET on each unit, both face orders, faces behind the GART, a bump map on a cube map's set |
 | `threed_vertex_buffer_tests` | 2Fh with 28h and 2Ah, two arrays, 23h listed and indexed, with [1] 4 and 0, a TCL draw on the RV100 |
@@ -1495,7 +1498,8 @@ These are 86Box's choices where no source decides, not hardware behaviour.
   widths above 1.
 - Colour: formats 3, 4, 6, 7, 8, 15; a buffer outside MC_FB_LOCATION draws nothing; macro wins when both tile bits
   are set; macro tiles as eight 256-byte rows. Dither is an ordered 4×4 dither for every mode; ROUND_ENABLE rounds.
-- Depth: always rows, on the R100 too; formats 0 and 7 are 16-bit, 2, 3 and 9 24-bit with the stencil byte above, 4,
+- Depth: the R100's tiles count from RB3D_DEPTHOFFSET, aligned or not; the RV100's depth is in rows whatever
+  DEPTH_HYPERZ says; formats 0 and 7 are 16-bit, 2, 3 and 9 24-bit with the stencil byte above, 4,
   5 and 11 32-bit (7, 9 and 11 W as a float, 3 and 5 as integer Z); stencil on the 24-bit formats. Z compression and HiZ are not modelled; 3D_CLEAR_ZMASK fills the depth at the
   packet within the clip window; on the RV100 any mask bit keeps a tile.
 - Blend: factor codes outside 1-13 and 32-42 read as zero; clamped and unclamped forms alike.

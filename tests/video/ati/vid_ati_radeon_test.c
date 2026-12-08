@@ -6558,7 +6558,8 @@ twod_no_gmc_tests(void)
 /* The 3D engine (vid_ati_radeon_3d.c, vid_ati_radeon_gfx3d.c) as
    Catalyst 6.2 drives it on Windows 98: inline vertices in its OpenGL
    driver's packet 25h and its Direct3D driver's 29h, Z-mask clears in
-   32h. The buffers are linear, 256 pixels a line. */
+   32h. The buffers are 256 pixels a line, linear but for the R100's
+   depth, which is always tiled. */
 #define FB        0xe0000000 /* video memory's engine address */
 #define R3D_COLOR 0x200000   /* RGB565 */
 #define R3D_DEPTH 0x300000   /* 16 bits */
@@ -6599,24 +6600,58 @@ px(int x, int y)
     return v;
 }
 
+/* Whether the open card writes its depth tiled: the R100 (7200) does
+   always, the RV100 (7000) not (Mesa radeon_screen.c gives
+   RADEON_CHIPSET_DEPTH_ALWAYS_TILED to the R100's QD to QG alone). */
+static int r3d_depth_tiled;
+
+/* Where Mesa's radeon_fbo.c (get_depth_z32, get_depth_z16) finds depth
+   pixel (x, y) of the R100's tiled depth buffer, pitch bytes a row, from
+   its start. */
+static uint32_t
+mesa_depth_z32(uint32_t pitch, uint32_t x, uint32_t y)
+{
+    const uint32_t ba = (y >> 4) * (pitch >> 6) + (x >> 4);
+
+    return ((x & 0x7) << 2) | ((y & 0x3) << 5) | ((((x & 0x10) >> 2) ^ (y & 0x4)) << 5) | ((ba & 3) << 8)
+        | ((y & 0x8) << 7) | ((((x & 0x8) << 1) ^ (y & 0x10)) << 7) | ((ba & ~0x3u) << 10);
+}
+
+static uint32_t
+mesa_depth_z16(uint32_t pitch, uint32_t x, uint32_t y)
+{
+    const uint32_t ba = (y / 16) * (pitch >> 6) + (x / 32);
+
+    return ((x & 0x7) << 1) | ((y & 0x7) << 4) | ((x & 0x8) << 4) | ((ba & 0x3) << 8) | ((y & 0x8) << 7)
+        | (((x & 0x10) ^ (y & 0x10)) << 7) | ((ba & ~0x3u) << 10);
+}
+
+/* Depth pixel (x, y), bytes wide, of the depth buffer at R3D_DEPTH, 256
+   pixels a line: in rows, or where Mesa finds it on the R100. */
+static uint32_t
+depth_of(int x, int y, unsigned bytes)
+{
+    const uint32_t pitch = 256 * bytes;
+    uint32_t       at    = (uint32_t) y * pitch + (uint32_t) x * bytes;
+    uint32_t       v     = 0;
+
+    if (r3d_depth_tiled)
+        at = (bytes == 4) ? mesa_depth_z32(pitch, (uint32_t) x, (uint32_t) y) : mesa_depth_z16(pitch, (uint32_t) x, (uint32_t) y);
+    gfx3d_guard_synchronize(dev->lane.guard);
+    memcpy(&v, &dev->svga.vram[R3D_DEPTH + at], bytes);
+    return v;
+}
+
 static uint16_t
 depth(int x, int y)
 {
-    uint16_t v;
-
-    gfx3d_guard_synchronize(dev->lane.guard);
-    memcpy(&v, &dev->svga.vram[R3D_DEPTH + (y * 256 + x) * 2], 2);
-    return v;
+    return (uint16_t) depth_of(x, y, 2);
 }
 
 static uint32_t
 depth32(int x, int y)
 {
-    uint32_t v;
-
-    gfx3d_guard_synchronize(dev->lane.guard);
-    memcpy(&v, &dev->svga.vram[R3D_DEPTH + (y * 256 + x) * 4], 4);
-    return v;
+    return depth_of(x, y, 4);
 }
 
 /* A Direct3D triangle, its corners at (x, y), (x + w, y), (x, y + w),
@@ -6657,8 +6692,9 @@ near565(uint16_t v, int r, int g, int b)
 static void
 threed_open_card(const device_t *card)
 {
-    CS           = 0xc000;
-    cpu_state.pc = 0x0042;
+    CS              = 0xc000;
+    cpu_state.pc    = 0x0042;
+    r3d_depth_tiled = card == &ati_radeon7200_agp_device;
     open_decoded_card(card, NULL);
     harness_ram_alloc();
     cp_setup();
@@ -6965,6 +7001,77 @@ threed_stencil_tests(void)
         }
         CHECK(ok);
         ati_radeon7000_pci_device.close(dev);
+    }
+}
+
+/* A Direct3D rectangle over pixels x0 to x1 - 1 and y0 to y1 - 1 at
+   depth z, its corners in the DRM's depth clear's order. */
+static void
+d3d_rect(int x0, int y0, int x1, int y1, float z)
+{
+    const float    l = (float) x0 - 0.5f, t = (float) y0 - 0.5f, r = (float) x1 - 0.5f, b = (float) y1 - 0.5f;
+    const uint32_t p[] = { VF_D3D, (VF_TRIS & ~0xfu) | 8 | (3u << VF_NUM_SHIFT),
+                           fl(l), fl(t), fl(z), fl(1.0f), 0xffffffff, 0xff000000,
+                           fl(l), fl(b), fl(z), fl(1.0f), 0xffffffff, 0xff000000,
+                           fl(r), fl(b), fl(z), fl(1.0f), 0xffffffff, 0xff000000 };
+
+    packet3(0x29, sizeof(p) / 4, p);
+}
+
+/* The R100 writes its depth tiled where Mesa's radeon_fbo.c reads it
+   (get_depth_z16, get_depth_z32), in each depth format, its Z-mask
+   clears too; the RV100 in rows (Mesa radeon_screen.c gives it no
+   DEPTH_ALWAYS_TILED, xf86-video-ati radeon_driver.c no depth surface:
+   "rv100 ... don't have depth tiling on all the time"). Blocks of 8 x 4
+   pixels at depths k / 80, as rreg-e-depth-tiled draws them. */
+static void
+threed_depth_tiling_tests(void)
+{
+    static const struct {
+        unsigned format, bytes, bits;
+    } formats[3] = {
+        { 0, 2, 16 },
+        { 2, 4, 24 },
+        { 4, 4, 32 },
+    };
+    const device_t *cards[2] = { &ati_radeon7000_pci_device, &ati_radeon7200_agp_device };
+
+    for (unsigned c = 0; c < 2; c++) {
+        const uint32_t clear[] = { 0, 16, 0 }; /* a row of entries: 16 lines on the RV100, 8 on the R100 */
+        const int      lines   = (c == 0) ? 16 : 8;
+        int            ok      = 1;
+
+        threed_open_card(cards[c]);
+        wr(R3D_RB3D_DEPTHOFFSET, FB + R3D_DEPTH);
+        wr(R3D_RB3D_DEPTHPITCH, 256);
+        wr(R3D_RB3D_CNTL, (4 << RB3D_FORMAT_SHIFT) | RB3D_Z);
+        for (unsigned f = 0; f < 3; f++) {
+            const uint32_t mask = 0xffffffffu >> (32 - formats[f].bits);
+            unsigned       bad  = 0;
+
+            wr(R3D_RB3D_ZSTENCILCNTL, formats[f].format | ZS_Z_WRITE | (7u << ZS_Z_TEST_SHIFT)); /* ALWAYS */
+            for (int b = 0; b < 64; b++)
+                d3d_rect(8 * (b % 8), 4 * (b / 8), 8 * (b % 8) + 8, 4 * (b / 8) + 4, (float) (b + 1) / 80.0f);
+            for (int y = 0; y < 32; y++) {
+                for (int x = 0; x < 64; x++) {
+                    const int want = (int) ((float) ((y / 4) * 8 + x / 8 + 1) / 80.0f * 65535.0f + 0.5f);
+                    const int got  = (int) ((depth_of(x, y, formats[f].bytes) & mask) >> (formats[f].bits - 16));
+
+                    bad += abs(got - want) > 2;
+                }
+            }
+            CHECK(bad == 0);
+        }
+        wr(R3D_RB3D_ZSTENCILCNTL, 0);
+        wr(R3D_RB3D_DEPTHCLEARVALUE, 0xabcd);
+        gfx3d_guard_synchronize(dev->lane.guard);
+        memset(&dev->svga.vram[R3D_DEPTH], 0x11, 256 * 32 * 2);
+        packet3(0x32, 3, clear);
+        for (int y = 0; y < 32; y++)
+            for (int x = 0; x < 256; x++)
+                ok &= depth(x, y) == ((y < lines) ? 0xabcd : 0x1111);
+        CHECK(ok);
+        cards[c]->close(dev);
     }
 }
 
@@ -10816,6 +10923,7 @@ main(void)
     threed_depth_tests();
     threed_w_buffer_tests();
     threed_stencil_tests();
+    threed_depth_tiling_tests();
     threed_rect_tests();
     threed_pixel_tests();
     threed_fog_source_tests();

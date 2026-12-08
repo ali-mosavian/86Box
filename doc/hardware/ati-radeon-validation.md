@@ -101,6 +101,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `threed_fog_table_tests` | Table fog as ATI's XP Direct3D driver loads it through 1D50h/1D54h, by depth under a Z buffer; none under a W buffer |
 | `threed_temp_tests` | TXCBLEND and TXABLEND's T0-T2_EQ_TCUR as ATI's XP Direct3D driver sets them for D3DTA_TEMP: the output read as Tn after, CURRENT too, colour and alpha apart |
 | `threed_stencil_tests` | Stencil ops on both chips: the RV100's as Mesa's radeon_reg.h names them, the R100's as Mesa's radeonStencilOpSeparate says its bug runs them (DEC and INC_WRAP wrap down, DEC_WRAP inverts) |
+| `threed_depth_tiling_tests` | The R100's depth where Mesa's radeon_fbo.c reads it (get_depth_z16, get_depth_z32) in 16-, 24- and 32-bit formats and after a Z-mask clear; the RV100's in rows, as Mesa's radeon_screen.c and the DDX's surfaces have it |
 | `threed_i8_alpha_tests` | I8 reads (I, I, I, I) without ALPHA_IN_MAP too, as Mesa's radeon_texstate.c says the R100 does not force its alpha |
 | `threed_vc_swap_tests` | SE_CNTL_STATUS VC_SWAP's three swaps on vertex arrays a big-endian host would write (Mesa sets VC_32BIT_SWAP there); a 29h packet's vertices are not swapped |
 | `threed_mmio_draw_tests` | MMIO draws as the X server's EXA composite draws without the CP: SE_VTX_FMT, SE_VF_CNTL with WALK 3, then each vertex dword to SE_PORT_DATA0; a new SE_VF_CNTL restarts the draw |

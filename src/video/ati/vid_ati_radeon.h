@@ -280,6 +280,7 @@ typedef struct radeon_chip_t {
     uint8_t        ov0_coef;  /* OV0_LIN_TRANS's coefficient field bits: S3.11 (15) on the R100, S3.8 (12) on the RV100 */
     radeon_zmask_t zmask;
     uint8_t        stencil_bug; /* the R100's stencil ops: DEC and INC_WRAP do DEC_WRAP, DEC_WRAP and INVERT do INVERT */
+    uint8_t        depth_tiled; /* the 3D engine's depth in the depth tiles (the R100's), not in rows */
 } radeon_chip_t;
 
 #define RADEON_TCL_VECTORS 512 /* the TCL's vector memory, octwords of four floats */
@@ -627,12 +628,14 @@ uint32_t radeon_engine_status(radeon_t *dev);
    done. */
 void radeon_engine_wake(radeon_t *dev);
 
-/* vid_ati_radeon_surface.c: how a colour surface lies in video memory,
-   and the host apertures' surfaces. */
+/* vid_ati_radeon_surface.c: how a colour or depth surface lies in
+   video memory, and the host apertures' surfaces. */
 typedef enum radeon_tiling_t {
     RADEON_TILE_LINEAR,
-    RADEON_TILE_MACRO, /* 256 bytes by 8 lines */
-    RADEON_TILE_MICRO  /* 16 bytes by 2 lines */
+    RADEON_TILE_MACRO,   /* 256 bytes by 8 lines */
+    RADEON_TILE_MICRO,   /* 16 bytes by 2 lines */
+    RADEON_TILE_DEPTH32, /* the 32-bit depth tiles: 16 x 16 pixels */
+    RADEON_TILE_DEPTH16  /* the 16-bit depth tiles: 32 x 16 pixels */
 } radeon_tiling_t;
 /* A surface of pitch bytes a line from offset, as gfx3d addresses it. */
 void                          radeon_tile_buffer(gfx3d_buffer_t *b, radeon_tiling_t tiling, uint32_t offset, uint32_t pitch);

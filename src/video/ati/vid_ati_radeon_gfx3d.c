@@ -20,10 +20,12 @@
  *          RB3D_CNTL's PLANE_MASK. A buffer outside video memory or of
  *          another format draws nothing.
  *
- *          Depth: RB3D_DEPTHOFFSET and RB3D_DEPTHPITCH (pixels [12:3]) in
- *          rows: the RV100 keeps its depth linear without HyperZ, and
- *          its HyperZ tiling is not described anywhere (modelled linear
- *          whatever DEPTH_HYPERZ says). DEPTH_FORMAT 0 is 16 bits, 2 24
+ *          Depth: RB3D_DEPTHOFFSET and RB3D_DEPTHPITCH (pixels [12:3]),
+ *          in the depth tiles on the R100, which always tiles its depth,
+ *          and in rows on the RV100, which keeps it linear without
+ *          HyperZ [6][9] (vid_ati_radeon_surface.c); the RV100's HyperZ
+ *          tiling is not described anywhere (modelled in rows whatever
+ *          DEPTH_HYPERZ says). DEPTH_FORMAT 0 is 16 bits, 2 24
  *          bits under 8 of stencil, 4 32 bits; 7, 9 and 11 the same of
  *          the W buffer's float of W (gfx3d's W float), W divided by
  *          SE_W0_RANGE under SE_COORD_FMT's W0_NORMALIZE, as ATI's
@@ -126,7 +128,9 @@
  *
  *          [6] Mesa, src/mesa/drivers/dri/radeon/radeon_state.c
  *              (radeonStencilOpSeparate: "radeon 7200 have stencil bug")
- *              and radeon_screen.c (RADEON_CHIPSET_BROKEN_STENCIL).
+ *              and radeon_screen.c (RADEON_CHIPSET_BROKEN_STENCIL, and
+ *              RADEON_CHIPSET_DEPTH_ALWAYS_TILED on the R100, not the
+ *              RV100), radeon_fbo.c (get_depth_z32, get_depth_z16).
  *
  *          [7] Mesa, src/mesa/drivers/dri/radeon/radeon_state_init.c
  *              (PP_FOG_COLOR FOG_VERTEX | FOG_USE_DEPTH, "this bit
@@ -136,6 +140,11 @@
  *          [8] Mesa, src/mesa/drivers/dri/radeon/radeon_tex.c
  *              (radeonSetTexWrap: the GL wraps' CLAMP codes and
  *              BORDER_MODE_D3D).
+ *
+ *          [9] xf86-video-ati 6.9.0, src/radeon_driver.c
+ *              RADEONChangeSurfaces: no depth surface on the RV100, "rv100
+ *              and probably the derivative igps don't have depth tiling
+ *              on all the time?".
  *
  * Authors: Ali Mosavian
  *
@@ -296,6 +305,18 @@ depth_format(const radeon_t *dev)
     return f->bits ? f : &depth_formats[0];
 }
 
+/* The depth buffer at off of bytes a pixel: in the depth tiles on a
+   chip that always tiles its depth, else in rows [6][9]. */
+static void
+depth_buffer(const radeon_t *dev, gfx3d_buffer_t *b, uint32_t off, unsigned bytes)
+{
+    radeon_tiling_t tiling = RADEON_TILE_LINEAR;
+
+    if (dev->chip->depth_tiled)
+        tiling = (bytes == 4) ? RADEON_TILE_DEPTH32 : RADEON_TILE_DEPTH16;
+    radeon_tile_buffer(b, tiling, off, (reg(dev, R3D_RB3D_DEPTHPITCH) & PITCH_PIXELS) * bytes);
+}
+
 /* The buffers, or 0 when the colour buffer is one the pipe cannot draw. */
 static int
 buffers(const radeon_t *dev, gfx3d_state_t *st)
@@ -324,8 +345,7 @@ buffers(const radeon_t *dev, gfx3d_state_t *st)
         st->depth_test = 0;
         return 1;
     }
-    radeon_tile_buffer(&st->depth_buffer, RADEON_TILE_LINEAR, off,
-                       (reg(dev, R3D_RB3D_DEPTHPITCH) & PITCH_PIXELS) * zf->bytes);
+    depth_buffer(dev, &st->depth_buffer, off, zf->bytes);
     st->depth_func  = compares[(zs >> ZS_Z_TEST_SHIFT) & 7];
     st->depth_write = st->depth_test && (zs & ZS_Z_WRITE);
     if ((cntl & RB3D_STENCIL) && (st->depth_bits == 24)) {
@@ -1237,7 +1257,7 @@ radeon_gfx3d_clear_depth(radeon_t *dev, int left, int top, int right, int bottom
         return (gfx3d_coverage_t) { 0, 0 };
     fill.bytes = zf->bytes;
     fill.value = reg(dev, R3D_RB3D_DEPTHCLEARVALUE) & ((zf->bytes == 2) ? 0xffff : 0xffffffff);
-    radeon_tile_buffer(&fill.buffer, RADEON_TILE_LINEAR, off, (reg(dev, R3D_RB3D_DEPTHPITCH) & PITCH_PIXELS) * fill.bytes);
+    depth_buffer(dev, &fill.buffer, off, fill.bytes);
     gfx3d_guard_take(dev->lane.guard);
     (void) gfx3d_fill(dev->lane.renderer, &fill);
     gfx3d_guard_filled(dev->lane.guard, &fill);
