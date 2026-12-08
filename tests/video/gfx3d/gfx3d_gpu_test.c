@@ -585,27 +585,41 @@ reset_memory(void)
         palette[i] = 0x01000193u * (uint32_t) i;
 }
 
-/* Video memory of 256-byte pages in a scrambled order. */
+/* Video memory of 256-byte pages in a scrambled order, the odd ones swapping the 16-byte halves of every 32 bytes. */
 #define PAGE_LOG2 8
 static uint32_t pages[VRAM >> PAGE_LOG2];
 
-/* Puts both memories' bytes back in the order of their addresses. */
+/* Pages both memories, which share the page table. */
+static void
+page_both(gfx3d_memory_t *gpu_paged, gfx3d_memory_t *cpu_paged)
+{
+    for (uint32_t i = 0; i < (VRAM >> PAGE_LOG2); i++)
+        pages[i] = (((i * 173u + 5u) % (VRAM >> PAGE_LOG2)) << PAGE_LOG2) | ((i & 1) << 4);
+    gpu_paged->pages = cpu_paged->pages = pages;
+    gpu_paged->page_shift = cpu_paged->page_shift = PAGE_LOG2;
+}
+
+/* Puts both memories' bytes back in the order of their addresses, as gfx3d_memory_t pages them. */
 static void
 unpage(void)
 {
     static uint8_t scratch[VRAM];
+    const uint32_t mask = (1u << PAGE_LOG2) - 1;
 
     for (int k = 0; k < 2; k++) {
         uint8_t *ram = k ? cpu_vram : gpu_vram;
 
-        for (uint32_t a = 0; a < VRAM; a++)
-            scratch[a] = ram[pages[a >> PAGE_LOG2] + (a & ((1u << PAGE_LOG2) - 1))];
+        for (uint32_t a = 0; a < VRAM; a++) {
+            const uint32_t e = pages[a >> PAGE_LOG2];
+
+            scratch[a] = ram[(e & ~mask) + ((a & mask) ^ (e & mask))];
+        }
         memcpy(ram, scratch, VRAM);
     }
 }
 
-/* A paged video memory: textured, depth-tested draws and a fill land where its pages put them, as software draws
-   them, and the renderer stays on its backend. */
+/* A paged video memory, some pages swapping blocks: textured, depth-tested draws and a fill land where its pages put
+   them, as software draws them, and the renderer stays on its backend. */
 static void
 test_paged_memory(gfx3d_backend_t backend)
 {
@@ -616,11 +630,8 @@ test_paged_memory(gfx3d_backend_t backend)
     gfx3d_fill_t      fill;
     int               diff;
 
-    for (uint32_t i = 0; i < (VRAM >> PAGE_LOG2); i++)
-        pages[i] = ((i * 173u + 5u) % (VRAM >> PAGE_LOG2)) << PAGE_LOG2;
-    gpu_paged.pages = cpu_paged.pages = pages;
-    gpu_paged.page_shift = cpu_paged.page_shift = PAGE_LOG2;
-    gpu                                         = gfx3d_renderer_create(&gpu_paged, backend);
+    page_both(&gpu_paged, &cpu_paged);
+    gpu = gfx3d_renderer_create(&gpu_paged, backend);
     reset_memory();
     target(&st, GFX3D_FMT_RGB565);
     texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
@@ -675,11 +686,8 @@ test_copy_on_paged_memory(gfx3d_backend_t backend)
     int               taken;
     int               diff;
 
-    for (uint32_t i = 0; i < (VRAM >> PAGE_LOG2); i++)
-        pages[i] = ((i * 173u + 5u) % (VRAM >> PAGE_LOG2)) << PAGE_LOG2;
-    gpu_paged.pages = cpu_paged.pages = pages;
-    gpu_paged.page_shift = cpu_paged.page_shift = PAGE_LOG2;
-    gpu                                         = gfx3d_renderer_create(&gpu_paged, backend);
+    page_both(&gpu_paged, &cpu_paged);
+    gpu = gfx3d_renderer_create(&gpu_paged, backend);
     reset_memory();
     target(&first, GFX3D_FMT_RGB565);
     target(&second, GFX3D_FMT_RGB565);

@@ -383,8 +383,20 @@ test_tiled_buffer(void)
     CHECK(count == (2 * 10 * 4));
 }
 
-/* A fill in a memory of 256-byte pages in a shuffled order stores what it stores in flat memory, page by page, pixels
-   of 3 bytes across the pages' edges too, and nothing past the memory's end. */
+/* Where byte a of a paged memory lies, as gfx3d_memory_t says: in its page, the offset's bits its entry's low bits
+   name flipped. */
+static uint32_t
+paged_byte(const uint32_t *pages, unsigned int shift, uint32_t a)
+{
+    const uint32_t mask = (1u << shift) - 1;
+    const uint32_t e    = pages[a >> shift];
+
+    return (e & ~mask) + ((a & mask) ^ (e & mask));
+}
+
+/* A fill in a memory of 256-byte pages in a shuffled order, the odd ones swapping the 16-byte halves of every 32
+   bytes, stores what it stores in flat memory, page by page, pixels of 3 bytes across the pages' and halves' edges
+   too, and nothing past the memory's end. */
 /* The seeded steps of test_fill_paged. */
 static uint32_t
 fill_random(uint32_t *seed)
@@ -404,7 +416,7 @@ test_fill_paged(void)
     uint32_t             seed      = 77;
 
     for (uint32_t p = 0; p < ((1 << 14) >> 8); p++)
-        page_at[p] = ((p * 37u) % ((1 << 14) >> 8)) << 8;
+        page_at[p] = (((p * 37u) % ((1 << 14) >> 8)) << 8) | ((p & 1) << 4);
     for (int n = 0; n < 200; n++) {
         gfx3d_fill_t fill;
         int          same = 1;
@@ -421,11 +433,11 @@ test_fill_paged(void)
         for (size_t i = 0; i < sizeof(flat); i++)
             flat[i] = (uint8_t) (i * 13);
         for (uint32_t a = 0; a < sizeof(flat); a++)
-            paged[page_at[a >> 8] + (a & 255)] = flat[a];
+            paged[paged_byte(page_at, 8, a)] = flat[a];
         gfx3d_fill_memory(&flat_mem, &fill);
         gfx3d_fill_memory(&paged_mem, &fill);
         for (uint32_t a = 0; a < sizeof(flat); a++)
-            same = same && (paged[page_at[a >> 8] + (a & 255)] == flat[a]);
+            same = same && (paged[paged_byte(page_at, 8, a)] == flat[a]);
         CHECK(same);
     }
 }
@@ -1586,8 +1598,8 @@ test_dither_red_max(void)
 #endif
 }
 
-/* A paged memory of 32-byte pages in a scrambled order, the same bytes as an unpaged one: 64 rows of 64 RGB565
-   pixels of colour, then of 16-bit depth, then texels. */
+/* A paged memory of 32-byte pages in a scrambled order, the odd ones with their 16-byte halves swapped, the same
+   bytes as an unpaged one: 64 rows of 64 RGB565 pixels of colour, then of 16-bit depth, then texels. */
 enum { PAGED_LOG2  = 5,
        PAGED_SIZE  = 64 * 128 * 2 + 1024,
        PAGED_PAGES = PAGED_SIZE >> PAGED_LOG2 };
@@ -1629,11 +1641,11 @@ paged_init(gfx3d_memory_t *paged, gfx3d_memory_t *unpaged)
     memset(paged, 0, sizeof(*paged));
     memset(unpaged, 0, sizeof(*unpaged));
     for (uint32_t i = 0; i < PAGED_PAGES; i++)
-        paged_table[i] = ((i * 37u + 11u) % PAGED_PAGES) << PAGED_LOG2;
+        paged_table[i] = (((i * 37u + 11u) % PAGED_PAGES) << PAGED_LOG2) | ((i & 1) << 4);
     for (uint32_t a = 0; a < PAGED_SIZE; a++)
         unpaged_ram[a] = (uint8_t) (a * 7 + (a >> 8));
     for (uint32_t a = 0; a < PAGED_SIZE; a++)
-        paged_ram[paged_table[a >> PAGED_LOG2] + (a & ((1u << PAGED_LOG2) - 1))] = unpaged_ram[a];
+        paged_ram[paged_byte(paged_table, PAGED_LOG2, a)] = unpaged_ram[a];
     paged->base       = paged_ram;
     paged->size       = PAGED_SIZE;
     paged->pages      = paged_table;
@@ -1647,8 +1659,32 @@ static int
 paged_matches(void)
 {
     for (uint32_t a = 0; a < PAGED_SIZE; a++)
-        if (paged_ram[paged_table[a >> PAGED_LOG2] + (a & ((1u << PAGED_LOG2) - 1))] != unpaged_ram[a])
+        if (paged_ram[paged_byte(paged_table, PAGED_LOG2, a)] != unpaged_ram[a])
             return 0;
+    return 1;
+}
+
+/* Whether scan-out shows a 64x64 RGB565 frame of a buffer in the paged memory as in the unpaged one. */
+static int
+paged_frame_matches(const gfx3d_memory_t *paged, const gfx3d_memory_t *unpaged, const gfx3d_buffer_t *b)
+{
+    gfx3d_frame_t f;
+    uint32_t      line[64];
+    uint32_t      expected[64];
+
+    memset(&f, 0, sizeof(f));
+    f.width         = 64;
+    f.height        = 64;
+    f.source.format = GFX3D_FMT_RGB565;
+    f.source.buffer = *b;
+    for (int y = 0; y < 64; y++) {
+        memset(line, 0, sizeof(line));
+        memset(expected, 0xff, sizeof(expected));
+        gfx3d_compose_frame(paged, &f, y, line, 0, 64);
+        gfx3d_compose_frame(unpaged, &f, y, expected, 0, 64);
+        if (memcmp(line, expected, sizeof(line)))
+            return 0;
+    }
     return 1;
 }
 
@@ -1667,8 +1703,9 @@ paged_state(gfx3d_state_t *st, const gfx3d_memory_t *texels)
 }
 
 /* A paged memory draws, fills and blits where its pages put the bytes, as the same memory unpaged does, on the
-   interpreter, on four threads and in compiled spans, which run a page at a time; textures read it through its
-   pages, from it or a memory of their own, and read a paged memory of their own through its pages. */
+   interpreter, on four threads and in compiled spans, which run a block of a page at a time; textures read it through
+   its pages, from it or a memory of their own, and read a paged memory of their own through its pages; scan-out
+   shows its frame as the unpaged one's. */
 static void
 test_paged_memory(void)
 {
@@ -1741,6 +1778,7 @@ test_paged_memory(void)
         gfx3d_blit_memory(&paged, &op);
         gfx3d_blit_memory(&unpaged, &op);
         CHECK(paged_matches());
+        CHECK(paged_frame_matches(&paged, &unpaged, &st.color_buffer));
     }
     gfx3d_jit_close(jit);
 }
@@ -1821,13 +1859,13 @@ test_memory_written(void)
             }
         /* the colour of row 30, which neither group of draws reaches, is not told */
         for (uint32_t a = 30 * 128; (mode == 4) && (a < (31 * 128)); a++)
-            if (covered[paged_table[a >> PAGED_LOG2] + (a & ((1u << PAGED_LOG2) - 1))]) {
+            if (covered[paged_byte(paged_table, PAGED_LOG2, a)]) {
                 CHECK(!"bytes between two draws were told");
                 break;
             }
         /* nor the colour past the 32 rows a buffer of every other row holds */
         for (uint32_t a = 32 * 128; (mode == 5) && (a < (64 * 128)); a++)
-            if (covered[paged_table[a >> PAGED_LOG2] + (a & ((1u << PAGED_LOG2) - 1))]) {
+            if (covered[paged_byte(paged_table, PAGED_LOG2, a)]) {
                 CHECK(!"rows a buffer does not hold were told");
                 break;
             }

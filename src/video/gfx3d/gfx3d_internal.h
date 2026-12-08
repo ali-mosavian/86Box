@@ -592,7 +592,19 @@ gfx3d_memory_at(const gfx3d_memory_t *mem, uint32_t addr)
 {
     if (!mem->pages)
         return addr;
-    return mem->pages[addr >> mem->page_shift] + (addr & ((1u << mem->page_shift) - 1));
+    /* the entry's low bits, 0 but in a page that swaps its blocks, flip those of the offset in the page */
+    return mem->pages[addr >> mem->page_shift] ^ (addr & ((1u << mem->page_shift) - 1));
+}
+
+/* The bytes about byte addr of a paged memory that lie together, as a mask of the offsets in them: the blocks of its
+   page as large as the lowest bit its entry swaps, or the page; the page outside the memory. */
+static inline uint32_t
+gfx3d_memory_block(const gfx3d_memory_t *mem, uint32_t addr)
+{
+    const uint32_t mask = (1u << mem->page_shift) - 1;
+    const uint32_t swap = (addr < mem->size) ? (mem->pages[addr >> mem->page_shift] & mask) : 0;
+
+    return swap ? ((swap & (~swap + 1)) - 1) : mask;
 }
 
 /* Whether a key matches the value v as stored. */
@@ -628,15 +640,17 @@ gfx3d_memory_ptr(const gfx3d_memory_t *mem, uint32_t addr)
     return mem->base + gfx3d_memory_at(mem, addr);
 }
 
-/* Bytes from addr on, at most size, that lie together: to the end of its page. */
+/* Bytes from addr on, at most size, that lie together: to the end of its block (gfx3d_memory_block). */
 static inline uint32_t
 gfx3d_memory_run(const gfx3d_memory_t *mem, uint32_t addr, uint32_t size)
 {
+    uint32_t block;
     uint32_t left;
 
     if (!mem->pages)
         return size;
-    left = (1u << mem->page_shift) - (addr & ((1u << mem->page_shift) - 1));
+    block = gfx3d_memory_block(mem, addr);
+    left  = block - (addr & block) + 1;
     return (left < size) ? left : size;
 }
 

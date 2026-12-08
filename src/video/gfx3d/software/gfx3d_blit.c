@@ -1941,17 +1941,19 @@ run_generic(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1, 
 }
 
 /* Of n pixels, bytes wide, from the one at addr on in a memory, or back from it with reverse, those that lie wholly in
-   addr's page: n in a memory that is not paged or a buffer that wraps, and at least 1, a pixel across a page's edge
-   alone. */
+   addr's block of its page (gfx3d_memory_block): n in a memory that is not paged or a buffer that wraps, and at
+   least 1, a pixel across a block's edge alone. */
 static uint32_t
 page_pixels(const gfx3d_memory_t *mem, int wrap, uint32_t addr, uint32_t n, unsigned int bytes, int reverse)
 {
-    const uint32_t size = 1u << mem->page_shift;
-    const uint32_t at   = addr & (size - 1);
-    uint32_t       k;
+    uint32_t size;
+    uint32_t at;
+    uint32_t k;
 
     if (!mem->pages || wrap)
         return n;
+    size = gfx3d_memory_block(mem, addr) + 1;
+    at   = addr & (size - 1);
     if (reverse)
         k = ((at + bytes) <= size) ? (at / bytes + 1) : 0;
     else
@@ -2329,8 +2331,8 @@ run_mono(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1, int
         if ((!d || !bits) && paged(b, 1) && !sf->wrap) {
             n = page_piece(b, r, y, 0, x0, x1, 0, 0, n);
             if (b->src_mem->pages) {
-                const uint32_t at   = (sf->buffer.offset + (uint32_t) (k >> 3)) & ((1u << b->src_mem->page_shift) - 1);
-                const uint64_t room = ((uint64_t) ((1u << b->src_mem->page_shift) - at) << 3) - first;
+                const uint32_t bytes = page_pixels(b->src_mem, 0, sf->buffer.offset + (uint32_t) (k >> 3), UINT32_MAX, 1, 0);
+                const uint64_t room  = ((uint64_t) bytes << 3) - first;
 
                 n = (room < (uint64_t) n) ? (int) room : n;
             }

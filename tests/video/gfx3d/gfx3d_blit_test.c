@@ -5193,14 +5193,32 @@ random_clip_rects(gfx3d_blit_t *op)
     }
 }
 
-/* A paged copy of vram: its page p at paged_vram + page_at[p], the pages in another order, and the bytes the paged
-   memory was told were written, at their places in paged_vram. */
+/* A paged copy of vram: its page p at paged_vram + page_at[p], the pages in another order, the odd ones swapping the
+   16-byte halves of every 32 bytes, and the bytes the paged memory was told were written, at their places in
+   paged_vram. */
 #define PAGE_SHIFT 10
 #define PAGES      (VRAM >> PAGE_SHIFT)
 static uint8_t  paged_vram[VRAM];
 static uint8_t  paged_before[VRAM];
 static uint8_t  paged_told[VRAM];
 static uint32_t page_at[PAGES];
+
+static void
+scramble_pages(void)
+{
+    for (uint32_t p = 0; p < PAGES; p++)
+        page_at[p] = (((p * 7u) % PAGES) << PAGE_SHIFT) | ((p & 1) << 4); /* 7 is odd, so every page once */
+}
+
+/* Where byte a of vram lies in paged_vram, as gfx3d_memory_t says. */
+static uint32_t
+paged_at(uint32_t a)
+{
+    const uint32_t mask = (1u << PAGE_SHIFT) - 1;
+    const uint32_t e    = page_at[a >> PAGE_SHIFT];
+
+    return (e & ~mask) + ((a & mask) ^ (e & mask));
+}
 
 /* A copy of vram that is not paged and asks to be told of what is written, and the bytes it was told of. */
 static uint8_t told_vram[VRAM];
@@ -5260,11 +5278,10 @@ paged_draw(const gfx3d_blit_t *op)
 
     if (as_lines || as_triangles || op->dst.buffer.memory || (bytes == 3) || (op->source.surface.buffer.memory == NULL && (op->source.kind == GFX3D_BLIT_SRC_SURFACE) && (gfx3d_bytes_per_pixel(op->source.surface.format) == 3)))
         return 0;
-    for (uint32_t p = 0; p < PAGES; p++)
-        page_at[p] = ((p * 7u) % PAGES) << PAGE_SHIFT; /* 7 is odd, so every page once */
+    scramble_pages();
     memcpy(paged_before, vram, VRAM);
     for (uint32_t a = 0; a < VRAM; a++)
-        paged_vram[page_at[a >> PAGE_SHIFT] + (a & ((1u << PAGE_SHIFT) - 1))] = vram[a];
+        paged_vram[paged_at(a)] = vram[a];
     memset(paged_told, 0, VRAM);
     gfx3d_blit_memory(&paged, op);
     return 1;
@@ -5274,7 +5291,7 @@ static void
 paged_check(const char *name)
 {
     for (uint32_t a = 0; a < VRAM; a++) {
-        const uint32_t at = page_at[a >> PAGE_SHIFT] + (a & ((1u << PAGE_SHIFT) - 1));
+        const uint32_t at = paged_at(a);
 
         if (paged_vram[at] != vram[a]) {
             fprintf(stderr, "%s case %d: paged byte %05x is %02x, flat %02x\n", name, cases, a, paged_vram[at], vram[a]);
@@ -6461,8 +6478,7 @@ test_verify(void)
         const gfx3d_memory_t paged = { paged_vram, VRAM, page_at, PAGE_SHIFT, NULL, NULL };
         int                  logs;
 
-        for (uint32_t p = 0; p < PAGES; p++)
-            page_at[p] = ((p * 7u) % PAGES) << PAGE_SHIFT;
+        scramble_pages();
         randomize(paged_vram, VRAM);
         random_blit(&op, GFX3D_FMT_RGB565);
         random_source(&op, GFX3D_BLIT_SRC_SOLID, 0);

@@ -490,14 +490,16 @@ typedef enum gfx3d_wrap_t {
 /* Telling of bytes written into a memory, at base + offset, after they were written. */
 typedef void (*gfx3d_written_t)(void *priv, uint32_t offset, uint32_t size);
 
-/* Emulated memory: byte a at base + a, or in a paged memory at base + pages[a >> page_shift] + (a % 2^page_shift),
-   as tile regions remap video memory in blocks or a page table maps system memory. Reads at a beyond
-   size return 0, writes there are dropped. Every page holds whole pixels of each buffer drawn into it. A memory is
-   paged or not for good; its pages change only while nothing draws, after a synchronize. */
+/* Emulated memory: byte a at base + a, or in a paged memory at base + (e - e % 2^page_shift) + ((a % 2^page_shift)
+   xor (e % 2^page_shift)), e = pages[a >> page_shift], as tile regions remap video memory in blocks or a page table
+   maps system memory: an entry's low bits swap the blocks of its page they name, as memory interleaved across banks
+   lies, 0 where the page lies in order. Reads at a beyond size return 0, writes there are dropped. Every page, and
+   every block its entry's lowest set bit spans, holds whole pixels of each buffer drawn into it. A memory is paged or
+   not for good; its pages change only while nothing draws, after a synchronize. */
 typedef struct gfx3d_memory_t {
     uint8_t        *base;
     uint32_t        size;
-    const uint32_t *pages; /* byte offsets of the pages from base; NULL: not paged */
+    const uint32_t *pages; /* byte offsets of the pages from base, the bits below page_shift the swap; NULL: not paged */
     unsigned int    page_shift;
     /* told of the bytes drawing writes, on the thread that draws, by the time they are in memory, as for memory the
        CPU runs code from; NULL: nothing told */

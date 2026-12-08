@@ -44,6 +44,7 @@ evidence for each. A change that adds such a rule adds its row. "None cited" mar
 | `texel_offset` | coordinates offset by a fraction of a texel | NV3 class 17h, CONFIG bits 1:0 | rnndb nv3_3d.xml D3D0 CONFIG INTERPOLATOR lists ZOH_CORNER, ZOH_CENTER, FOH_CENTER, its values unwritten, taken in list order: 0.5 for 0, 0 for 1; checked against the earlier NV3 renderer's 48 D3D0 vectors, not hardware or a driver trace; FOH_CENTER at 0.5 unverified |
 | `gfx3d_fixed_rule_t` | how a span's fixed-point sum reads | 3D Rage spans; the Mach64 scaler's alpha | Mach64 RRG-G02700 ch. 6; the Windows 95 HAL carries a colour outside S.8.12 and back |
 | `gfx3d_draw_spans` | spans a trapezoid engine walks | 3D Rage, Rage Pro trapezoids and 3D lines | Mach64 RRG-G02700 ch. 6; VT/RAGE RRG 4-46; ATI3DCIF 4.03.2510 |
+| `gfx3d_memory_t` entries' low bits | a page entry's bits below `page_shift` XOR into the offset in its page, swapping blocks of it | NV15, 128-bit DDR tiles | envytools tile_translate_addr |
 | `log2_interleave`, `phase` | a buffer holds every 2^n-th row alone; draws and fills leave out the rest, dither and stipple read the screen's row | Voodoo 2, each board of an SLI pair | as 86Box's Voodoo 2 SLI keeps them: the board by initEnable's master/slave bit, screen row y at its row y >> 1; no trace |
 
 ## Blits
