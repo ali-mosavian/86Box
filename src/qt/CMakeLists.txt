@@ -50,6 +50,13 @@ find_package(Threads REQUIRED)
 find_package(Qt6 6.4 COMPONENTS Core Widgets Network OpenGL Gui REQUIRED)
 find_package(Qt6LinguistTools REQUIRED NO_CMAKE_FIND_ROOT_PATH)
 
+# rcc is the build host's: resources it packs with zstd need a target QtCore
+# that unpacks them, which a cross-built one may lack. Qt's own guard for this
+# covers only targets made with qt_add_executable and qt_add_library
+if(DEFINED QT_FEATURE_zstd AND NOT QT_FEATURE_zstd)
+    list(APPEND CMAKE_AUTORCC_OPTIONS --no-zstd)
+endif()
+
 if(APPLE AND MOLTENVK)
     include(CheckCXXSourceCompiles)
     set(CMAKE_REQUIRED_LIBRARIES Qt6::Gui)
@@ -417,14 +424,17 @@ if(WIN32)
         endif()
     else()
         # With the QML modules the Qt Quick UI imports, found by a scan of
-        # its folder
-        install(CODE "
-            get_filename_component(CMAKE_INSTALL_PREFIX_ABSOLUTE \${CMAKE_INSTALL_PREFIX} ABSOLUTE)
-            execute_process(
-                COMMAND $<TARGET_FILE:Qt6::windeployqt>
-                --qmldir \"${CMAKE_CURRENT_SOURCE_DIR}/quick\"
-                \"\${CMAKE_INSTALL_PREFIX_ABSOLUTE}/$<TARGET_FILE_NAME:86Box>\")
-        ")
+        # its folder. Builds on other hosts have no windeployqt: their Qt
+        # host tools come from a kit for that host.
+        if(TARGET Qt6::windeployqt)
+            install(CODE "
+                get_filename_component(CMAKE_INSTALL_PREFIX_ABSOLUTE \${CMAKE_INSTALL_PREFIX} ABSOLUTE)
+                execute_process(
+                    COMMAND $<TARGET_FILE:Qt6::windeployqt>
+                    --qmldir \"${CMAKE_CURRENT_SOURCE_DIR}/quick\"
+                    \"\${CMAKE_INSTALL_PREFIX_ABSOLUTE}/$<TARGET_FILE_NAME:86Box>\")
+            ")
+        endif()
 
         # The Qt plugins live in the vcpkg tree rather than next to the
         # binary, so point Qt at them to make the build tree runnable
