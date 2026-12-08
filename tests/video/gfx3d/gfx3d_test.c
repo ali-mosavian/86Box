@@ -7026,11 +7026,15 @@ test_clip_rects(void)
     gfx3d_renderer_t              *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
     gfx3d_state_t                  st;
     const gfx3d_vertex_t           v[3]    = { vertex(-4, -4, 0, 0xff8040c0), vertex(80, -4, 0, 0xff8040c0), vertex(-4, 80, 0, 0xff8040c0) };
-    static const gfx3d_clip_rect_t rects[] = {
+    static const gfx3d_clip_rect_t rects[GFX3D_MAX_CLIP_RECTS] = {
         { 2,  3,  20, 25, 0 }, /* including */
         { 10, 10, 30, 14, 0 }, /* including, overlapping the first */
         { 5,  5,  9,  30, 1 }, /* excluding, across the first */
-        { 12, 11, 14, 13, 1 }  /* excluding, inside both */
+        { 12, 11, 14, 13, 1 }, /* excluding, inside both */
+        { 22, 16, 27, 30, 0 }, /* including, apart from the others */
+        { 3,  20, 8,  23, 1 }, /* excluding, inside the first, overlapping the third */
+        { 24, 18, 26, 20, 1 }, /* excluding, inside the fifth */
+        { 0,  27, 32, 29, 0 }  /* including, a band across the bottom rows, past the clip */
     };
 
     state_rgb565(&st);

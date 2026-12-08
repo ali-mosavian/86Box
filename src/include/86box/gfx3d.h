@@ -621,7 +621,7 @@ gfx3d_run(const gfx3d_buffer_t *b, int x, int x_end, unsigned int bytes)
     return (n < (x_end - x)) ? n : (x_end - x);
 }
 
-#define GFX3D_MAX_CLIP_RECTS 4
+#define GFX3D_MAX_CLIP_RECTS 8
 
 /* A rectangle of pixels, right and bottom exclusive, that clips a draw: with any including rectangle a pixel is
    drawn only inside one of them, and never inside an excluding one. */

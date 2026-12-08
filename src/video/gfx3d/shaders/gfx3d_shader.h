@@ -139,7 +139,7 @@
 #define SH_RC_STAGES                3
 
 #define SH_MAX_TEXTURES    2
-#define SH_MAX_CLIP_RECTS  4
+#define SH_MAX_CLIP_RECTS  8
 #define SH_COMBINE_KEYS             2
 #define SH_MAX_PAGES       16 /* the pages of the texture atlas */
 

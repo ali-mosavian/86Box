@@ -3012,21 +3012,22 @@ main(int argc, char **argv)
 
         reset_memory();
         target(&st, format);
-        st.clip_rects           = 3;
-        st.clip_rect[0].left    = 6;
-        st.clip_rect[0].top     = 4;
-        st.clip_rect[0].right   = 50;
-        st.clip_rect[0].bottom  = 40;
-        st.clip_rect[1].left    = 30;
-        st.clip_rect[1].top     = 20;
-        st.clip_rect[1].right   = 90;
-        st.clip_rect[1].bottom  = 60;
-        st.clip_rect[2].left    = 20;
-        st.clip_rect[2].top     = 10;
-        st.clip_rect[2].right   = 40;
-        st.clip_rect[2].bottom  = 30;
-        st.clip_rect[2].exclude = 1;
-        check(gpu, "clip rectangles", &st, NULL, 1);
+        {
+            static const gfx3d_clip_rect_t rects[GFX3D_MAX_CLIP_RECTS] = {
+                { 6,  4,  50, 40, 0 }, /* including */
+                { 30, 20, 90, 60, 0 }, /* including, overlapping the first */
+                { 20, 10, 40, 30, 1 }, /* excluding, across both */
+                { 60, 2,  80, 16, 0 }, /* including, apart */
+                { 64, 6,  70, 12, 1 }, /* excluding, inside the fourth */
+                { 2,  44, 24, 62, 0 }, /* including, apart */
+                { 44, 34, 56, 46, 1 }, /* excluding, across the first two */
+                { 82, 40, 94, 64, 1 }  /* excluding, across the second's right edge */
+            };
+
+            st.clip_rects = GFX3D_MAX_CLIP_RECTS;
+            memcpy(st.clip_rect, rects, sizeof(rects));
+        }
+        check_on_device(gpu, "clip rectangles", &st, NULL, 1);
 
         reset_memory();
         target(&st, format);
