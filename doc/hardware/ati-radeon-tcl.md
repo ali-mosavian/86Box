@@ -349,8 +349,9 @@ treats it as storage: a draw reads the memories as they stand at its packet.
 | `PLL_PWRMGT_CNTL` `PLL 15h` | 20 | TCL_BYPASS_DISABLE: 0 enables power management of TCL_SCLK, 1 disables it | M6 RRG p. 2-31 to 2-32 |
 | | 21 | TCL_CLOCK_ACTIVE_RD (R): 1 while TCL_SCLK runs | M6 RRG p. 2-32 |
 
-The Linux kernel sets `PLL 15h` bit 20 on RV200 and RV250 before revision A13 (Linux radeon_clocks.c). The model gives
-`PLL 15h` no TCL behaviour.
+The Linux kernel sets `PLL 15h` bit 20 on RV200 and RV250 before revision A13 (Linux radeon_clocks.c). The model
+reads bit 21 as 1 while bit 20 is set on the R100, and 0 otherwise and on the RV100, which has no TCL
+(`pll_pwrmgt_tests`).
 
 ## Vector and scalar memory
 
@@ -873,6 +874,7 @@ PER_LIGHT_CTL_0 = 27h:
 | Function | Checks |
 | --- | --- |
 | `threed_vertex_buffer_tests` | A TCL_ENABLE draw on the RV100 draws nothing |
+| `pll_pwrmgt_tests` | `PLL 15h` bit 21 reading 1 under bit 20 on the 7200, 0 on the 7000 |
 | `tcl_port_tests` | Mesa's 24-dword light upload at stride 8; scalar stride; data-port reads walk; SHININESS and scalar 60 are one word |
 | `tcl_draw_tests` | Quake III's 2D projection at z = −w draws inside |
 | `tcl_clip_tests` | A triangle behind the eye draws nothing; one across the near plane is cut; user plane 0 (−1, 0, 0, 0) with UCP 10000005h |
@@ -890,8 +892,7 @@ output. The TCL arithmetic itself runs in `src/video/ati/vid_ati_radeon_tcl*.c` 
 
 ## Open hardware checks
 
-- What TCL_BYPASS does, and what a TCL_ENABLE draw does on an RV100. The same question applies to `PLL 15h` bits 20
-  and 21.
+- What TCL_BYPASS does, and what a TCL_ENABLE draw does on an RV100, and what `PLL 15h` bits 20 and 21 do there.
 - COMPUTE_XYZW clear.
 - OUTPUT_VTX_FMT fields left out: both ATI drivers drop Z0 with depth off, and the 7189 D3D driver sends 80000081h
   under COMPUTE_DIFFUSE despite Mesa's "Errors if DIFFUSE is missing". What does setup then receive?
@@ -929,6 +930,7 @@ These are choices of the 86Box model, not established hardware behaviour.
 
 - Registers and memories:
   - Every register resets to 0 and stores 32 bits.
+  - With `PLL 15h` bit 20 clear the TCL clock reads stopped: the TCL is idle between draws.
   - The vector and scalar memories and the port addresses are zeroed at power-on and kept across reset.
   - Each memory holds 512 entries and addresses wrap.
   - INDX takes the start from [15:0] and the stride from [23:16]; DWORD_COUNT is ignored.

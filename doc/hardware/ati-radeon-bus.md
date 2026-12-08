@@ -446,8 +446,9 @@ PLL_PWRMGT_CNTL (PLL 15h, p. 2-31): M/S/P/P2/TV PLL_TURNOFF [4:0], AGPCLK_DYN_ST
 [10:9], APM_PWRSTATE_RD [12:11] R, PM_MODE_SEL [13], EN_PWRSEQ_DONE_COND [14], EN_DISP_PARKED_COND [15], MOBILE_SU
 [16], SU_SCLK_USE_BCLK [17], SU_MCLK_USE_BCLK [18], SU_SUSTAIN_DISABLE [19], TCL_BYPASS_DISABLE [20],
 TCL_CLOCK_ACTIVE_RD [21] R, CG_NO2_DEBUG [31:24]; reset 0007C000h. The 7000 writes 0007C000h, the 7200 01000007h
-(ROM PLL_INIT). The model's writable mask is FF1FE7FFh; the two readbacks read 0, D0 with the TCL idle
-(`pll_pwrmgt_tests`).
+(ROM PLL_INIT). TCL_BYPASS_DISABLE turns the TCL clock's power management off, so TCL_CLOCK_ACTIVE_RD reads 1
+(p. 2-32); Linux sets it only on RV200 and RV250 before A13. The model's writable mask is FF1FE7FFh; APM_PWRSTATE_RD
+reads 0 (D0), TCL_CLOCK_ACTIVE_RD 1 under TCL_BYPASS_DISABLE on the R100, else 0 (`pll_pwrmgt_tests`).
 
 The 7000's DYN_CLK_1 table turns dynamic clock gating on: CLK_PWRMGT_CNTL [15:12] 3 (ENGINE_DYNCLK_MODE,
 ACTIVE_HILO_LAT 1) and DYN_STOP_MODE 0, CLK_PIN_CNTL SCLK_DYN_START_CNTL, SCLK_CNTL 00000002h (every FORCE bit
@@ -989,7 +990,7 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | `clk_pwrmgt_tests` | MC_BUSY 0 and DLL_READY 1, read only |
 | `pll_reset_tests` | CLK_PIN_CNTL, SPLL_CNTL, SCLK_CNTL, MPLL_CNTL, MCLK_CNTL resets; the 7000 BIOS's CLK_PIN_CNTL byte write |
 | `pll_storage_tests` | AGP_PLL_CNTL reset and ROM gains, MCLK_MISC and test macro masks |
-| `pll_pwrmgt_tests` | PLL_PWRMGT_CNTL reset and its read-only readbacks |
+| `pll_pwrmgt_tests` | PLL_PWRMGT_CNTL reset and its read-only readbacks; TCL_CLOCK_ACTIVE_RD under TCL_BYPASS_DISABLE on the 7200 |
 | `bus_clock_tests` | MCLK code 0 on the PCI and the AGP bus clock; SCLK code 0 undivided |
 | `pll_power_tests` | SPLL and MPLL SLEEP and RESET stopping codes 1-4 and 7, the wake order, MCLK code 0 running on |
 | `memory_tests` | MC_STATUS 7, CONFIG_MEMSIZE high-word write and mask |
@@ -1042,7 +1043,8 @@ the renderer backend and does not affect this block.
 - The R100's CFG_ATI_REV_ID is 3, the value the 7189 driver names plain "Radeon"; the RV100's 1 is a dump's.
 - MC_STATUS reads 7 but while engine work takes its time, when MC_IDLE reads 0; CP fetches and DMA take no time.
   CLK_PWRMGT_CNTL MC_BUSY 0 and DLL_READY 1.
-- PLL_PWRMGT_CNTL's APM_PWRSTATE_RD and TCL_CLOCK_ACTIVE_RD read 0: the chip stays in D0, its TCL clock idle.
+- PLL_PWRMGT_CNTL's APM_PWRSTATE_RD reads 0, the chip in D0; TCL_CLOCK_ACTIVE_RD reads 0 with the TCL clock's power
+  management on, the TCL idle between draws, and on the RV100.
 - Memory wraps by the channels reached; MEM_ADDR_MAPPING, timing and pad registers are stored without effect.
 - The pad readbacks read 0 and the ROM's pad strengths (71h, 72h) load nowhere: the pinout ties them to
   PAD_CTLR_STRENGTH's override but names no field.

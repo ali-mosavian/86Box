@@ -948,7 +948,10 @@ pll_storage_tests(void)
 
 /* PLL_PWRMGT_CNTL resets with the suspend and state-change conditions
    on (bits 14-18); APM_PWRSTATE_RD [12:11] and TCL_CLOCK_ACTIVE_RD [21]
-   read only, [23:22] undefined (M6 RRG p. 2-31). */
+   read only, [23:22] undefined (M6 RRG p. 2-31). TCL_BYPASS_DISABLE
+   [20] turns the TCL clock's power management off, so the clock runs
+   and TCL_CLOCK_ACTIVE_RD reads 1 (p. 2-32), on the R100 only: the
+   RV100 has no TCL. Clear, the idle TCL's clock is stopped. */
 static void
 pll_pwrmgt_tests(void)
 {
@@ -957,6 +960,13 @@ pll_pwrmgt_tests(void)
     pll_wr(RADEON_PLL_PLL_PWRMGT_CNTL, 0xffffffff);
     CHECK(pll_rd(RADEON_PLL_PLL_PWRMGT_CNTL) == 0xff1fe7ff);
     ati_radeon7000_pci_device.close(dev);
+
+    open_decoded_card(&ati_radeon7200_agp_device, NULL);
+    pll_wr(RADEON_PLL_PLL_PWRMGT_CNTL, 0x01100007);
+    CHECK(pll_rd(RADEON_PLL_PLL_PWRMGT_CNTL) == 0x01300007);
+    pll_wr(RADEON_PLL_PLL_PWRMGT_CNTL, 0x01000007); /* the 7200 BIOS's */
+    CHECK(pll_rd(RADEON_PLL_PLL_PWRMGT_CNTL) == 0x01000007);
+    ati_radeon7200_agp_device.close(dev);
 }
 
 /* MCLKA_SRC_SEL 0 is PCICLK (M6 RRG p. 2-54), the bus clock: PCI's on

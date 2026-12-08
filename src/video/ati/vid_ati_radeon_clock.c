@@ -419,10 +419,31 @@ radeon_vclk_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
     return 1;
 }
 
+/* PLL_PWRMGT_CNTL's TCL_BYPASS_DISABLE turns the TCL clock's power
+   management off: the clock runs, and TCL_CLOCK_ACTIVE_RD reads 1 [1]
+   (p. 2-32). Linux sets it only on the RV200 and RV250 before A13 [6].
+   Only a chip with a TCL has the clock; with the bit clear the model's
+   TCL, idle between draws, has it stopped. */
+#define TCL_BYPASS_DISABLE  0x00100000
+#define TCL_CLOCK_ACTIVE_RD 0x00200000
+
+static int
+radeon_pll_pwrmgt_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t *val)
+{
+    const radeon_t *dev = (radeon_t *) regs->priv;
+
+    (void) mask;
+    *val = ati_regs_stored(regs, off);
+    if (dev->chip->tcl && (*val & TCL_BYPASS_DISABLE))
+        *val |= TCL_CLOCK_ACTIVE_RD;
+    return 1;
+}
+
 static const ati_regs_block_t pll_blocks[] = {
-    { RADEON_PLL_PPLL_REF_DIV << 2,  (RADEON_PLL_PPLL_DIV_0 + 3) << 2, radeon_ppll_read,     radeon_ppll_write     },
-    { RADEON_PLL_VCLK_ECP_CNTL << 2, RADEON_PLL_HTOTAL_CNTL << 2,      NULL,                 radeon_vclk_write     },
-    { RADEON_PLL_TEST_CNTL << 2,     RADEON_PLL_TEST_CNTL << 2,        radeon_pll_test_read, radeon_pll_test_write },
+    { RADEON_PLL_PPLL_REF_DIV << 2,    (RADEON_PLL_PPLL_DIV_0 + 3) << 2, radeon_ppll_read,       radeon_ppll_write     },
+    { RADEON_PLL_VCLK_ECP_CNTL << 2,   RADEON_PLL_HTOTAL_CNTL << 2,      NULL,                   radeon_vclk_write     },
+    { RADEON_PLL_TEST_CNTL << 2,       RADEON_PLL_TEST_CNTL << 2,        radeon_pll_test_read,   radeon_pll_test_write },
+    { RADEON_PLL_PLL_PWRMGT_CNTL << 2, RADEON_PLL_PLL_PWRMGT_CNTL << 2,  radeon_pll_pwrmgt_read, NULL                  },
 };
 
 /* PPLL_CNTL resets with the PLL held in reset and asleep, its charge
@@ -437,8 +458,9 @@ static const ati_regs_block_t pll_blocks[] = {
    (p. 2-38), or with a ROM the ROM's gains (agp_pll_straps). MCLK_MISC's
    CGM_SPARE_RD, the test macros' DATA and MISMATCH read 0; the macros'
    WRITE has 28 bits (pp. 2-55, 2-56, 2-301). PLL_PWRMGT_CNTL resets with
-   EN_PWRSEQ_DONE_COND to SU_MCLK_USE_BCLK; APM_PWRSTATE_RD and
-   TCL_CLOCK_ACTIVE_RD read 0, the chip in D0 with the TCL idle (p. 2-31). */
+   EN_PWRSEQ_DONE_COND to SU_MCLK_USE_BCLK; APM_PWRSTATE_RD reads 0, the
+   chip in D0, and TCL_CLOCK_ACTIVE_RD as radeon_pll_pwrmgt_read gives
+   it (p. 2-31). */
 #define CLK_PWRMGT_MC_BUSY   0x00010000
 #define CLK_PWRMGT_DLL_READY 0x00080000
 #define CORE_PLL_CNTL_RESET  0x04006403
