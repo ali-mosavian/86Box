@@ -1851,6 +1851,66 @@ test_pgraph_gdi_image_context(void)
     nv3_rig_destroy(r);
 }
 
+/* GDI type E's colour 0 lives in BITMAP_COLOR_0 only (envytools hwtest MthdBitmapColor0): an opaque image's clear
+   bits after another channel's own colour 0 take the first channel's. */
+static void
+test_pgraph_gdi_color0_context(void)
+{
+    nv3_rig_t     *r      = driven(0, MB4, 0, 1);
+    const uint32_t handle = 0x1080;
+    uint32_t       first[RM_CONTEXT_WORDS];
+
+    object(r, handle, CLASS_GDI, 0x500, 0x17100003, 0);
+    method(r, 7, 0, handle);
+    method(r, 7, 0x13e4, 0);
+    method(r, 7, 0x13e8, 64u << 16 | 64u);
+    method(r, 7, 0x13ec, 0x11);
+    method(r, 7, 0x13f0, 0x77);
+    method(r, 7, 0x13f4, 2u << 16 | 32u);
+    method(r, 7, 0x13f8, 2u << 16 | 32u);
+    method(r, 7, 0x13fc, 3u << 16 | 4u);
+    method(r, 7, 0x1400, 0x5);
+    rm_context_switch(r, first, 0);
+
+    method(r, 7, 0x13ec, 0x22);
+    method(r, 7, 0x13f4, 1u << 16 | 8u);
+    method(r, 7, 0x13f8, 1u << 16 | 8u);
+    method(r, 7, 0x13fc, 20u << 16 | 40u);
+    method(r, 7, 0x1400, 0x1);
+    CHECK(px8(r, 40, 20) == 0x77 && px8(r, 41, 20) == 0x22, "the second channel's image: %02x %02x", px8(r, 40, 20),
+          px8(r, 41, 20));
+
+    rm_context_switch(r, first, 1);
+    method(r, 7, 0x1404, 0x3);
+    CHECK(px8(r, 4, 4) == 0x77 && px8(r, 5, 4) == 0x77 && px8(r, 6, 4) == 0x11,
+          "the first channel's second row: %02x %02x %02x", px8(r, 4, 4), px8(r, 5, 4), px8(r, 6, 4));
+    nv3_rig_destroy(r);
+}
+
+/* A polyline goes on after another channel started a line of its own: the vertex index and the slots that hold a
+   vertex are PGRAPH registers (XY_MISC_0 bits 31:28, VALID), so its next point draws from its last one. */
+static void
+test_pgraph_polyline_context(void)
+{
+    nv3_rig_t *r = driven(0, MB4, 0, 1);
+    uint32_t   first[RM_CONTEXT_WORDS];
+
+    method(r, 0, 0, H_LIN);
+    method(r, 0, 0x304, 0x33);
+    method(r, 0, 0x400, 0u << 16 | 1u);
+    method(r, 0, 0x404, 0u << 16 | 5u);
+    method(r, 0, 0x500, 4u << 16 | 5u);
+    rm_context_switch(r, first, 0);
+
+    method(r, 0, 0x304, 0x44);
+    method(r, 0, 0x400, 30u << 16 | 30u);
+    rm_context_switch(r, first, 1);
+    method(r, 0, 0x500, 4u << 16 | 9u);
+    for (unsigned x = 5; x < 9; x++)
+        CHECK(px8(r, x, 4) == 0x33, "5,4 to 9,4 at %u: %02x", x, px8(r, x, 4));
+    nv3_rig_destroy(r);
+}
+
 static void
 test_pgraph_m2mf_limit_fault(void)
 {
@@ -2550,6 +2610,8 @@ static const test_t pgraph_tests[] = {
     { "IFC context",                     test_pgraph_ifc_context                 },
     { "SIFC context",                    test_pgraph_sifc_context                },
     { "GDI image context",               test_pgraph_gdi_image_context           },
+    { "GDI colour 0 context",            test_pgraph_gdi_color0_context          },
+    { "polyline context",                test_pgraph_polyline_context            },
     { "M2MF limit fault",                test_pgraph_m2mf_limit_fault            },
     { "invalid channel context",         test_pgraph_invalid_channel_context     },
     { "channel switch keeps the method", test_pgraph_channel_switch_keeps_method },

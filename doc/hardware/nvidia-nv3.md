@@ -300,11 +300,21 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   when empty, the wait passed with 32 methods queued, and fills still queued
   drew over what the CPU then wrote to device bitmaps: Explorer's web-view
   pane lost rows on `nv3_ct6730`, not on `nv3_pci`.
-- A polyline's point after a LINE or LINE32 pair draws from the pair's end.
-  3.37's polylines need it (traced), and nothing else shows what the chip
-  does. Taken as a new start, the point's own segment was lost. A triangle
-  mesh's point after a TRIANGLE starts a mesh, as before: no traced driver
-  uses class `0Bh`. Registers stay as a pair leaves them until the point.
+- Line and triangle vertices follow envytools' hwtest (`MthdVtxXy`,
+  `MthdVtxX32`, `MthdVtxY32`) and nvhw (`pgraph_bump_vtxid`,
+  `pgraph_prep_draw`): a vertex takes the slot the vertex index
+  (`XY_MISC_0` bits 31:28) names, its Y steps the index (0, 1 for lines; 0
+  to 2 for triangles), a first vertex (LINE, LINE32 or TRIANGLE's first)
+  clears it and `VALID` bits 15:0 and sets bit 21. Each vertex sets its
+  slot's held bits (`VALID` 4–6, 12–14); a polyline or mesh vertex draws from
+  the other slots only with bit 21 and them held (`213030h`, `217070h`), and
+  then clears the next slot's held bits; a missing bit raises `INTR` bit 16
+  and nothing draws. So a polyline goes on from a pair's end (3.37's
+  polylines, traced) and needs a pair before it; a mesh goes on from a
+  TRIANGLE. Both are channel state the RM saves (`1C-polyline-two-channels`).
+  Before, a vertex count and a pair-end flag sat outside the registers, one
+  set for all channels, and a polyline or mesh after a bind started afresh.
+  82 line, LIN and triangle vectors hold this core's drawing since.
 - A line compare of `3FFh` never matches; any other value splits the screen
   as on a VGA. Matching at line 1024 repeated the top of 1600×1200 modes
   over their last 176 lines. No register is known to extend the line
@@ -368,6 +378,14 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   outside the registers, one copy for all channels, and SIFC held its image
   until the last pixel. The vectors' state digests were regenerated again;
   their drawing did not change.
+- The bitmap colour 0 (`12h` `308h`, GDI `13ECh`) is kept only as
+  `BITMAP_COLOR_0`, A1R10G10B10 of the colour in the object's format
+  (envytools' `MthdBitmapColor0`, `pgraph_to_a1r10g10b10`), and drawn from
+  it: its alpha one bit, which the object switch's reset clears; into Y8 and
+  Y16 surfaces it gives what the pattern and chroma registers give. So it
+  is channel state too (`4B-gdi-e-two-channels`, `22-bitmap-two-channels`).
+  Before, the colour as written sat outside the registers; a Y16 colour 0
+  drew its own 16 bits (one bitmap vector changed).
 - Direct3D 5 triangles keep their vertices in PGRAPH's TLV and vertex
   registers. Their gfx3d state is translated again when `D3D0_CONFIG`,
   `D3D0_ALPHA`, the texture format, the fog colour, `DEBUG_3` or `CTX_SWITCH`

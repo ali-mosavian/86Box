@@ -1137,6 +1137,23 @@ nv3_image_colors(nv_t *d, const uint32_t *values, unsigned count)
         }
 }
 
+/* Colour 0 for drawing, from BITMAP_COLOR_0: its alpha one bit (the object switch's reset clears it), its mode the
+   object's colour format's, and into Y8 and Y16 surfaces the register's value as the pattern and chroma colours
+   give it (nv3_downconvert). */
+static nv3_color_t
+nv3_bitmap_color0(const nv_t *d)
+{
+    const uint32_t reg = nv3_get(d, NV3_BITMAP_COLOR_0);
+    nv3_color_t    c   = nv3_expand_color(d, 0);
+    c.r                = (reg >> 20) & 0x3ff;
+    c.g                = (reg >> 10) & 0x3ff;
+    c.b                = reg & 0x3ff;
+    c.a                = (nv3_context(d) & 8) && !(reg & (1u << 30)) ? 0 : 0xff;
+    c.i                = nv3_downconvert(NV3_MODE_Y8, reg);
+    c.i16              = nv3_downconvert(NV3_MODE_Y16, reg);
+    return c;
+}
+
 /* 32 bits of a monochrome image: set bits colour 1, clear ones colour 0 or nothing; a colour of alpha 0 stores
    nothing. */
 static void
@@ -1145,7 +1162,7 @@ nv3_image_bits(nv_t *d, uint32_t bits, int opaque)
     const nv3_stream_t s         = nv3_stream(d);
     const nv_2d_rect_t bounds    = nv3_clip_bounds(d, 0);
     const unsigned     from      = (unsigned) (s.cy * s.w_in + s.cx);
-    const nv3_color_t  colors[2] = { nv3_expand_color(d, d->nv3.classes.color0),
+    const nv3_color_t  colors[2] = { nv3_bitmap_color0(d),
                                      nv3_expand_color(d, nv3_get(d, NV3_MISC32_1)) };
     const nv_2d_mono_t mono      = {
              .width      = (unsigned) s.w_in,
@@ -1509,15 +1526,63 @@ nv3_solid_color(nv_t *d, uint32_t data)
     nv3_set_valid(d, NV3_VALID_COLOR);
 }
 
-/* The first vertex of a polyline or a mesh. */
+/* The vertex index, XY_MISC_0 bits 31:28 (envytools' vtxid, nvhw pgraph_bump_vtxid): the slot the next vertex of a
+   line or triangle object takes, stepped by every vertex, 0 and 1 for lines and 0 to 2 for triangles. With it in a
+   register the RM saves per channel, a polyline or mesh goes on after another channel drew. VALID bits 4-6 and 12-14
+   mark the slots that hold a vertex, as envytools sets them for every vertex of those classes. */
+static unsigned
+nv3_vtxid(const nv_t *d)
+{
+    return nv3_get(d, NV3_XY_MISC_0) >> 28;
+}
+
+static void
+nv3_bump_vtxid(nv_t *d, unsigned slots)
+{
+    unsigned id = nv3_vtxid(d) + 1;
+    id          = slots == 2 ? id & 1 : id == slots ? 0 : id & 15;
+    *nv3_reg(d, NV3_XY_MISC_0) = (nv3_get(d, NV3_XY_MISC_0) & 0x0fffffffu) | (id << 28);
+}
+
+/* The first vertex of a line, triangle or mesh: the vertex index and the slots start over. */
 static void
 nv3_first_vertex(nv_t *d)
 {
     *nv3_reg(d, NV3_VALID) &= ~0xffffu;
     *nv3_reg(d, NV3_VALID) |= NV3_VALID_FIRST;
     *nv3_reg(d, NV3_XY_MISC_0) &= 0x0fffffffu;
-    d->nv3.graph.vertices = 0;
-    d->nv3.graph.line_end = 0;
+}
+
+enum {
+    NV3_PART_X  = 1,
+    NV3_PART_Y  = 2,
+    NV3_PART_XY = 3
+};
+
+/* A vertex of a line or triangle object, or its X or Y (envytools hwtest MthdVtxXy, MthdVtxX32, MthdVtxY32): a first
+   one starts over; it takes the slot the vertex index names, and its Y steps the index. VALID: the slot's X and Y
+   bits (0-3, 8-11) unless it is a polyline or mesh vertex, its held-vertex bits (4-7, 12-15) always; a polyline or
+   mesh vertex while X or Y bits are set clears bit 21, so it does not draw from half a pair. The slot it took. */
+static unsigned
+nv3_line_vertex(nv_t *d, unsigned parts, int first, int poly, int32_t x, int32_t y, unsigned slots)
+{
+    if (first)
+        nv3_first_vertex(d);
+    const unsigned slot = nv3_vtxid(d) & 3;
+    nv3_point_t    p    = nv3_vertex(d, slot);
+    if (poly && (nv3_get(d, NV3_VALID) & 0xf0f))
+        *nv3_reg(d, NV3_VALID) &= ~NV3_VALID_FIRST;
+    if (parts & NV3_PART_X) {
+        p.x = x;
+        nv3_set_valid(d, (poly ? 0 : 1u << slot) | (0x10u << slot));
+    }
+    if (parts & NV3_PART_Y) {
+        p.y = y;
+        nv3_set_valid(d, (poly ? 0 : 0x100u << slot) | (0x1000u << slot));
+        nv3_bump_vtxid(d, slots);
+    }
+    nv3_set_vertex(d, slot, p.x, p.y);
+    return slot;
 }
 
 static int
@@ -1588,13 +1653,23 @@ nv3_point_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subc
     return 1;
 }
 
-/* Draws the line of a LINE or LINE32 pair. Its end is where a polyline's next point draws from. */
+/* Draws the line of a LINE or LINE32 pair; its X and Y bits go, the slots stay held, so a polyline goes on from its
+   end. */
 static void
 nv3_line_pair(nv_t *d, int lin)
 {
     if (nv3_prep_draw(d, 0x210303, 0, 0x0f0f))
         nv3_draw_line(d, nv3_vertex(d, 0), nv3_vertex(d, 1), lin);
-    d->nv3.graph.line_end = 1;
+}
+
+/* A polyline point draws from the other slot's vertex, whose held bits it then clears (envytools nvhw
+   pgraph_prep_draw): a point needs a pair or a point before it, else PGRAPH raises its missing-data interrupt. */
+static void
+nv3_polyline_point(nv_t *d, unsigned slot, int lin)
+{
+    const unsigned other = nv3_vtxid(d) & 1;
+    if (nv3_prep_draw(d, 0x213030, 0, 0x1010u << other))
+        nv3_draw_line(d, nv3_vertex(d, other), nv3_vertex(d, slot), lin);
 }
 
 static int
@@ -1609,73 +1684,37 @@ nv3_line_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
         return 1;
     }
     if (method >= NV3_LINE_LINE && method < NV3_LINE_LINE32) {
-        if (!(method & 4)) {
-            nv3_first_vertex(d);
-            nv3_set_vertex(d, 0, nv3_s16(data), nv3_s16(data >> 16));
-            nv3_set_valid(d, 0x101);
-            return 1;
-        }
-        nv3_set_vertex(d, 1, nv3_s16(data), nv3_s16(data >> 16));
-        nv3_set_valid(d, 0x202);
-        nv3_line_pair(d, lin);
+        const int end = (method & 4) != 0;
+        nv3_line_vertex(d, NV3_PART_XY, !end, 0, nv3_s16(data), nv3_s16(data >> 16), 2);
+        if (end)
+            nv3_line_pair(d, lin);
         return 1;
     }
     if (method >= NV3_LINE_LINE32 && method < NV3_LINE_POLYLINE) {
         const unsigned which = (method >> 2) & 3;
-        const unsigned slot  = which >> 1;
-        if (!which)
-            nv3_first_vertex(d);
-        nv3_point_t p = nv3_vertex(d, slot);
-        if (which & 1)
-            p.y = (int32_t) data;
-        else
-            p.x = (int32_t) data;
-        nv3_set_vertex(d, slot, p.x, p.y);
-        nv3_set_valid(d, (which & 1) ? (0x100u << slot) : (1u << slot));
+        nv3_line_vertex(d, (which & 1) ? NV3_PART_Y : NV3_PART_X, !which, 0, (int32_t) data, (int32_t) data, 2);
         if (which == 3)
             nv3_line_pair(d, lin);
         return 1;
     }
     if (method < NV3_LINE_POLYLINE || method >= NV3_LINE_CPOLYLINE_END)
         return 0;
-    // Polylines: every vertex after the first, or after a pair's end, draws a line from the one before.
-    nv3_point_t p;
-    if (d->nv3.graph.line_end && (method < NV3_LINE_CPOLYLINE || (method & 4))) {
-        const nv3_point_t end = nv3_vertex(d, 1);
-        nv3_set_vertex(d, 0, end.x, end.y);
-        nv3_set_valid(d, 0x1010 | NV3_VALID_FIRST);
-        d->nv3.graph.vertices = 1;
-        d->nv3.graph.line_end = 0;
-    }
+    unsigned slot;
     if (method < NV3_LINE_POLYLINE32)
-        p = (nv3_point_t) { nv3_s16(data), nv3_s16(data >> 16) };
+        slot = nv3_line_vertex(d, NV3_PART_XY, 0, 1, nv3_s16(data), nv3_s16(data >> 16), 2);
     else if (method < NV3_LINE_CPOLYLINE) {
-        const unsigned slot = d->nv3.graph.vertices ? 1 : 0;
-        p                   = nv3_vertex(d, slot);
-        if (!(method & 4)) {
-            nv3_set_vertex(d, slot, (int32_t) data, p.y);
+        const int y = (method & 4) != 0;
+        slot        = nv3_line_vertex(d, y ? NV3_PART_Y : NV3_PART_X, 0, 1, (int32_t) data, (int32_t) data, 2);
+        if (!y)
             return 1;
-        }
-        p.y = (int32_t) data;
     } else {
         if (!(method & 4)) {
             nv3_solid_color(d, data);
             return 1;
         }
-        p = (nv3_point_t) { nv3_s16(data), nv3_s16(data >> 16) };
+        slot = nv3_line_vertex(d, NV3_PART_XY, 0, 1, nv3_s16(data), nv3_s16(data >> 16), 2);
     }
-    if (!d->nv3.graph.vertices) {
-        nv3_set_vertex(d, 0, p.x, p.y);
-        nv3_set_valid(d, 0x1010 | NV3_VALID_FIRST);
-        d->nv3.graph.vertices = 1;
-        return 1;
-    }
-    nv3_set_vertex(d, 1, p.x, p.y);
-    nv3_set_valid(d, 0x2020);
-    if (nv3_prep_draw(d, 0x213030, 0, 0x2020))
-        nv3_draw_line(d, nv3_vertex(d, 0), nv3_vertex(d, 1), lin);
-    nv3_set_vertex(d, 0, p.x, p.y);
-    d->nv3.graph.vertices++;
+    nv3_polyline_point(d, slot, lin);
     return 1;
 }
 
@@ -1698,28 +1737,17 @@ nv3_triangle_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
         return 1;
     }
     if (method >= NV3_TRI_TRIANGLE && method < NV3_TRI_TRIANGLE_END) {
-        const unsigned slot = (method - NV3_TRI_TRIANGLE) / 4;
-        if (!slot)
-            nv3_first_vertex(d);
-        nv3_set_vertex(d, slot, nv3_s16(data), nv3_s16(data >> 16));
-        nv3_set_valid(d, 0x101u << slot);
-        if (slot == 2)
+        const unsigned k = (method - NV3_TRI_TRIANGLE) / 4;
+        nv3_line_vertex(d, NV3_PART_XY, !k, 0, nv3_s16(data), nv3_s16(data >> 16), 3);
+        if (k == 2)
             nv3_triangle_draw(d, 0x210707, 0x0f0f);
         return 1;
     }
     if (method >= NV3_TRI_TRIANGLE32 && method < NV3_TRI_TRIANGLE32_END) {
-        const unsigned slot = (method - NV3_TRI_TRIANGLE32) / 8;
+        const unsigned k    = (method - NV3_TRI_TRIANGLE32) / 8;
         const int      is_y = (method & 4) != 0;
-        if (!slot && !is_y)
-            nv3_first_vertex(d);
-        nv3_point_t p = nv3_vertex(d, slot);
-        if (is_y)
-            p.y = (int32_t) data;
-        else
-            p.x = (int32_t) data;
-        nv3_set_vertex(d, slot, p.x, p.y);
-        nv3_set_valid(d, is_y ? (0x100u << slot) : (1u << slot));
-        if (slot == 2 && is_y)
+        nv3_line_vertex(d, is_y ? NV3_PART_Y : NV3_PART_X, !k && !is_y, 0, (int32_t) data, (int32_t) data, 3);
+        if (k == 2 && is_y)
             nv3_triangle_draw(d, 0x210707, 0x0f0f);
         return 1;
     }
@@ -1729,48 +1757,37 @@ nv3_triangle_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
             nv3_solid_color(d, data);
             return 1;
         }
-        if (k == 1)
-            nv3_first_vertex(d);
-        nv3_set_vertex(d, k - 1, nv3_s16(data), nv3_s16(data >> 16));
-        nv3_set_valid(d, 0x101u << (k - 1));
+        nv3_line_vertex(d, NV3_PART_XY, k == 1, 0, nv3_s16(data), nv3_s16(data >> 16), 3);
         if (k == 3)
             nv3_triangle_draw(d, 0x210707, 0x0f0f);
         return 1;
     }
-    nv3_point_t p;
     if (method >= NV3_TRI_TRIMESH && method < NV3_TRI_TRIMESH32)
-        p = (nv3_point_t) { nv3_s16(data), nv3_s16(data >> 16) };
+        nv3_line_vertex(d, NV3_PART_XY, 0, 1, nv3_s16(data), nv3_s16(data >> 16), 3);
     else if (method >= NV3_TRI_TRIMESH32 && method < NV3_TRI_CTRIANGLE) {
-        p = nv3_vertex(d, d->nv3.graph.vertices % 3);
-        if (!(method & 4)) {
-            nv3_set_vertex(d, d->nv3.graph.vertices % 3, (int32_t) data, p.y);
+        const int y = (method & 4) != 0;
+        nv3_line_vertex(d, y ? NV3_PART_Y : NV3_PART_X, 0, 1, (int32_t) data, (int32_t) data, 3);
+        if (!y)
             return 1;
-        }
-        p.y = (int32_t) data;
     } else if (method >= NV3_TRI_CTRIMESH && method < NV3_TRI_CTRIMESH_END) {
         if (!(method & 4)) {
             nv3_solid_color(d, data);
             return 1;
         }
-        p = (nv3_point_t) { nv3_s16(data), nv3_s16(data >> 16) };
+        nv3_line_vertex(d, NV3_PART_XY, 0, 1, nv3_s16(data), nv3_s16(data >> 16), 3);
     } else
         return 0;
-    // A mesh: every vertex after the second replaces the oldest and draws.
-    const unsigned slot = d->nv3.graph.vertices % 3;
-    if (!d->nv3.graph.vertices)
-        nv3_set_valid(d, NV3_VALID_FIRST);
-    nv3_set_vertex(d, slot, p.x, p.y);
-    nv3_set_valid(d, 0x1010u << slot);
-    if (++d->nv3.graph.vertices >= 3)
-        nv3_triangle_draw(d, 0x217070, 0);
+    // A mesh vertex replaces the oldest of the three and draws; then the next oldest's held bits go (envytools nvhw
+    // pgraph_prep_draw), so a mesh needs a triangle or two vertices before it, else the missing-data interrupt.
+    nv3_triangle_draw(d, 0x217070, 0x1010u << (nv3_vtxid(d) & 3));
     return 1;
 }
 
-/* The bitmap colour 0 of GDI type E and BITMAP: as written, and as BITMAP_COLOR_0 holds it. */
+/* The bitmap colour 0 of GDI type E and BITMAP, which PGRAPH keeps only as BITMAP_COLOR_0: A1R10G10B10 of the
+   colour in the object's format (envytools hwtest MthdBitmapColor0, nvhw pgraph_to_a1r10g10b10). */
 static void
 nv3_color0(nv_t *d, uint32_t data)
 {
-    d->nv3.classes.color0           = data;
     *nv3_reg(d, NV3_BITMAP_COLOR_0) = nv3_color_register(d, data);
     nv3_set_valid(d, 1u << 17);
 }
@@ -2587,14 +2604,12 @@ nv3_zpoint_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned sub
     return 1;
 }
 
-/* No image streams in after a reset: a full one clears the registers, the image's height with them, and forgets
-   the bitmap colour 0 too; DEBUG_0's leaves the vertices, so the cursor goes idle. */
+/* No image streams in after a reset: a full one clears the registers, the image's height with them; DEBUG_0's
+   leaves the vertices, so the cursor goes idle. */
 void
 nv3_classes_reset(nv_t *d, int full)
 {
-    if (full)
-        d->nv3.classes.color0 = 0;
-    else
+    if (!full)
         nv3_set_cursor(d, 0, NV3_IMAGE_IDLE);
 }
 

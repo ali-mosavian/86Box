@@ -618,7 +618,6 @@ nv3_pgraph_submit(nv_t *d, uint32_t channel, unsigned subchannel, uint32_t metho
             *nv3_reg(d, NV3_DEBUG_1) |= 1;
         } else
             *nv3_reg(d, NV3_DEBUG_1) &= ~1u;
-        g->vertices = 0;
         if (nv3_get(d, NV3_NOTIFY) & NV3_NOTIFY_PENDING) {
             *nv3_reg(d, NV3_INVALID) |= NV3_INVALID_SWITCH;
             nv3_pgraph_raise(d, NV3_INTR_INVALID);

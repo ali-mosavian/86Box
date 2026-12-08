@@ -308,8 +308,6 @@ typedef struct {
 typedef struct {
     uint32_t         regs[0x800];
     uint32_t         previous_context; /* CTX_SWITCH before the current method's object switch */
-    unsigned         vertices;         /* since the start of a polyline or mesh */
-    int              line_end;         /* a LINE or LINE32 pair ended in vertex 1 */
     uint64_t         deadline;         /* ns; 0: idle */
     uint32_t         busy;             /* STATUS bits */
     nv3_completion_t completions[2];   /* a method may complete an M2MF buffer and its object */
@@ -340,17 +338,12 @@ typedef struct {
     uint32_t      level_offset[GFX3D_MAX_LEVELS]; /* from the texture's first texel */
 } nv3_d3d_t;
 
-typedef struct {
-    uint32_t color0; /* the bitmap and GDI colour 0 as written */
-} nv3_classes_t;
-
 /* NV3's own engines; PRM and PME are register files the driver and BIOS keep values in. */
 typedef struct {
     uint32_t      prm[0x400]; /* PRM, 4000h-4FFFh */
     uint32_t      pme[0x400]; /* PME, 200000h-200FFFh; 200100h is its interrupt, 200140h the enable */
     nv3_fifo_t    fifo;
     nv3_graph_t   graph;
-    nv3_classes_t classes;
     nv3_d3d_t     d3d;
 } nv3_state_t;
 

@@ -28,7 +28,13 @@
  *
  *          30 line and LIN vectors draw a polyline point after a LINE or
  *          LINE32 pair, which the oracle took as a new start; they hold
- *          what this core draws from the pair's end on.
+ *          what this core draws from the pair's end on. Since the vertex
+ *          index and the slots holding a vertex follow envytools (a
+ *          polyline or mesh vertex draws only with VALID bit 21 and the
+ *          other slots held, else the missing-data interrupt; a mesh goes
+ *          on from a triangle), 82 line, LIN and triangle vectors hold
+ *          what this core draws; and one bitmap vector, whose Y16 colour
+ *          0 now comes from BITMAP_COLOR_0.
  *          The state digests were regenerated ("states" mode) when the
  *          core clock moved from a fixed 100 MHz to MPLL's 100.227 MHz:
  *          the run checks that no drawing digest changed. They were
