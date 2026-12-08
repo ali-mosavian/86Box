@@ -737,7 +737,7 @@ tile_micro(rr *r)
     mw(r, DST_OFFSET, rr_mc(r, t.off));
     mw(r, DST_PITCH, 128);
     mw(r, DST_TILE, 2);
-    mw(r, DP_CNTL, 3);
+    mw(r, DP_CNTL, 3 | (2u << 3)); /* [4:3] write through to DST_TILE (M6 RRG p. 2-117): keep micro tiling */
     mw(r, SRC_Y_X, yx(0, 0));
     mw(r, DST_Y_X, yx(2, 1));
     mw(r, DST_HEIGHT_WIDTH, (6u << 16) | 12);
