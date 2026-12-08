@@ -857,7 +857,7 @@ read back as 6, short types as 5, and color types 0 and 4 unchanged.
 | Code | rnndb name | Texel | Layout |
 | --- | --- | --- | --- |
 | `00h` | L8 | 8-bit luminance (Y8) | swizzled |
-| `01h` | I8 | 8-bit intensity (Y8, also alpha) | swizzled |
+| `01h` | I8 | 8-bit intensity: the byte as color and alpha. The 5.32 GL ICD gives it GL_ALPHA and GL_INTENSITY textures, Mesa A8 and I8 | swizzled |
 | `02h` | A1R5G5B5 | 16 bits | swizzled |
 | `03h` | — (X1R5G5B5 in Bochs) | 16 bits | swizzled |
 | `04h` | A4R4G4B4 | 16 bits | swizzled |
@@ -873,7 +873,7 @@ read back as 6, short types as 5, and color types 0 and 4 unchanged.
 | `10h` | A1R5G5B5_RECT | 16 bits | pitched |
 | `11h` | R5G6B5_RECT | 16 bits | pitched |
 | `12h` | A8R8G8B8_RECT | 32 bits | pitched |
-| `13h` | I8_RECT | 8 bits | pitched |
+| `13h` | I8_RECT | 8 bits, as `01h` | pitched |
 | `14h`–`18h` | — | accepted, unknown | |
 
 The format field holds the code shifted left by 7: nouveau writes `280h` for
@@ -1887,7 +1887,7 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
 - Texture format bits 4:3 and 6:5 (compare the DX6 origin fields), bits 27 and
   31, TEX_CONTROL_C, the TEX_ENABLE CULL field, the exact LOD bias encoding in
   TEX_FILTER bits 12:0, and the meaning of the level count versus MAX_LOD.
-- Texture codes `03h`, `08h`–`0Ah` and `14h`–`18h`; I8 versus L8 alpha; DXT block
+- Texture codes `03h`, `08h`–`0Ah` and `14h`–`18h`; L8's alpha (1 here); DXT block
   order; palette DMA selection and entry format; cube face order and alignment;
   border color for CLAMP_TO_BORDER; color-key behaviour (`96h:02ACh`).
 - `96h:0290h` bits, `96h:03F0h`, `96h:03F8h`, `96h:0114h`, `96h:0CF4h`, the

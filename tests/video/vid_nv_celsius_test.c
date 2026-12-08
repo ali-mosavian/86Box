@@ -314,6 +314,28 @@ test_rectangular(void)
     CHECK(!draw.texture_ok[0], "a pitch short of the width does not draw");
 }
 
+/* TEX_FORMAT codes 0 L8 and 1 I8 (nouveau's nv10_3d.xml): L8 reads its byte as the colour, I8 as the alpha too,
+   which the 5.32 GL ICD gives GL_ALPHA and GL_INTENSITY textures and Mesa A8 and I8 ones; 13h is I8 in rows. */
+static void
+test_eight_bit_formats(void)
+{
+    static const struct {
+        unsigned       code;
+        gfx3d_format_t format;
+    } cases[] = { { 0, GFX3D_FMT_Y8 }, { 1, GFX3D_FMT_I8 }, { 0x13, GFX3D_FMT_I8 } };
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        nv10_celsius_raster_t raster;
+        nv10_celsius_draw_t draw;
+        memset(&raster, 0, sizeof(raster));
+        raster.texture[0].format = (cases[i].code << 7) | (2u << 16) | (2u << 20);
+        raster.texture[0].size = (4u << 16) | 4;
+        raster.texture[0].control_b = 4u << 16;
+        CHECK(nv10_celsius_translate(&raster, 5, 16, 1, &draw) && draw.texture_ok[0] &&
+              draw.state.texture[0].format == cases[i].format, "code %02x samples as gfx3d's %d", cases[i].code,
+              draw.state.texture[0].format);
+    }
+}
+
 /* A two-level 2x2 texture drawn at two texels a pixel samples level 1, with MAX_LOD 1 as the Direct3D driver writes
    it and 15 as the OpenGL ICD does: the level count is TEX_FORMAT bits 15:12. */
 static void
@@ -631,6 +653,7 @@ main(void)
     test_texture_memory();
     test_translate();
     test_rectangular();
+    test_eight_bit_formats();
     test_levels();
     test_dxt();
     test_translate_once();

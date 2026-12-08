@@ -87,9 +87,9 @@ nv10_celsius_texture(const nv10_celsius_texture_t *texture, gfx3d_texture_t *out
     unsigned block = 0; /* bytes a 4x4 block of a DXT format */
     gfx3d_texture_reset(out);
     switch (format) {
-        case 0:
-        case 1:
-        case NV10_3D_TEX_FORMAT_FORMAT_I8_RECT: out->format = GFX3D_FMT_Y8; break;
+        case 0: out->format = GFX3D_FMT_Y8; break;
+        case 1: /* the byte as the alpha too: GL_ALPHA and GL_INTENSITY textures */
+        case NV10_3D_TEX_FORMAT_FORMAT_I8_RECT: out->format = GFX3D_FMT_I8; break;
         case 2:
         case NV10_3D_TEX_FORMAT_FORMAT_A1R5G5B5_RECT: out->format = GFX3D_FMT_ARGB1555; break;
         case 3: out->format = GFX3D_FMT_XRGB1555; break;
