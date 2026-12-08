@@ -2619,6 +2619,31 @@ test_card_power_state(void)
     }
 }
 
+/* The staged method after PGRAPH's input queue keeps its bits (envytools hwtest pgraph_state.cc): on the TNT and TNT2
+   FFINTFC_ST2 at 400754h keeps bits 19:0 and its data at 400758h every bit; the NV10 family has them at 400764h and
+   400768h, ST2 keeping 3FF71FFCh. At start-up NVIDIA's resource managers write 80000h to 400754h (29.57
+   nvHalGrControl_NV04) and nouveau 08000000h to 400764h; both save and restore the words with each channel. Before,
+   the TNT family read them as 0. */
+static void
+test_card_fifo_stage(void)
+{
+    const int      celsius = tnt->board >= NV3_RIG_GEFORCE256;
+    const uint32_t method  = celsius ? 0x400764 : 0x400754;
+    const uint32_t mask    = celsius ? 0x3bf71ffc : 0x000fffff;
+    const uint32_t start   = celsius ? 0x08000000 : 0x00080000;
+    nv3_rig_t     *r       = tnt_rig();
+
+    wr(r, PMC_ENABLE, 0xffffffff);
+    wr(r, 0x400720, 0);           /* FIFO access off */
+    wr(r, method, 0xfbffffff);    /* all but the NV10 family's valid bit 26, which would run the method */
+    wr(r, method + 4, 0xffffffff);
+    CHECK(rd(r, method) == mask && rd(r, method + 4) == 0xffffffff, "%06x and %06x: all ones read back %08x %08x",
+          method, method + 4, rd(r, method), rd(r, method + 4));
+    wr(r, method, start);
+    CHECK(rd(r, method) == start, "%06x: the start-up %08x read back %08x", method, start, rd(r, method));
+    nv3_rig_destroy(r);
+}
+
 /* PCI 54h VGA_ENABLE bit 0 (envytools rnndb bus/pci.xml): clear, the board decodes no legacy VGA memory or ports;
    set, it does again. NVIDIA's drivers set it by read-modify-write through the mirror at 1854h at start-up and on
    resume (71.84 for Windows 98, 71.89 for XP, traced). Before, 54h read 0, ignored writes, and VGA always decoded. */
@@ -7108,6 +7133,7 @@ static const test_t card_tests[] = {
     { "PBUS AGP mirror",       test_card_pbus_agp_mirror      },
     { "power state",           test_card_power_state          },
     { "VGA enable",            test_card_vga_enable           },
+    { "FIFO stage",            test_card_fifo_stage           },
     { "AGP",                   test_card_agp                  },
     { NULL,                    NULL                           }
 };

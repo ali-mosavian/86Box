@@ -450,6 +450,12 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   the NV10 family's XY_A and VALID[1] bits and those two words at
   `400774h`–`400778h`, and the pulse cleared only VALID[0]. Found by greg's
   `greg-pgraph-debug0-reset` on NV4 and NV5.
+- FFINTFC_ST2 (`400754h`, the method staged after the input queue) keeps
+  bits 19:0 and its data (`400758h`) every bit (envytools' register test).
+  The resource managers write `80000h` there at start-up (29.57
+  `nvHalGrControl_NV04`) and save and restore both with each channel. The
+  model never runs a staged method on the TNT family: no source gives the
+  TNT's field layout. Before, both read 0.
 - Class 76h draws, with NV5's class 66h methods less colour conversion.
   Before, it took only its context binds: 29.57's SIZE_IN stayed in CACHE1,
   the pushbuffer stopped with 1.5 MB to go, and the resource manager spun

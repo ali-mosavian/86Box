@@ -586,6 +586,8 @@ static const nv_graph_saved_t nv_graph_saved_common[] = {
 
 const nv_graph_saved_t nv4_graph_saved[] = {
     { 0x578, 0x578, 0x1fffffff }, // VALID[1]
+    { 0x754, 0x754, 0x000fffff }, // FFINTFC_ST2, the staged method: kept, never run
+    { 0x758, 0x758, UINT32_MAX }, // FFINTFC_ST2_DL, its data
     { 0x764, 0x764, 0x0000033f }, // DVD_FORMAT
     { 0x768, 0x768, 0x01030000 }, // SIFM_MODE
     { 0 }
