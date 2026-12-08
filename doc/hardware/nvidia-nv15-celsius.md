@@ -981,6 +981,13 @@ factors use BLEND_COLOR. On class `96h`, `96h:0D40h/0D44h` enable one of the 16
 OpenGL logic operations (`1500h` CLEAR to `150Fh` SET) on the color bits.
 Mesa requires class `96h` or later for logic op.
 
+The logic op replaces the blend, as OpenGL orders them: Mesa's
+`nv10_emit_blend_equation` keeps BLEND_FUNC_ENABLE at GL's blend enable while
+`nv10_emit_logic_opcode` turns the logic op on, so GL's rule that a logic op
+skips blending is the chip's. The result goes through COLOR_MASK like any
+color. GL's nibble names the result for each source and destination bit:
+bit `3 − (2s + d)`, so AND is 1, COPY 3 and NOOP 5.
+
 ### Depth, stencil and alpha tests
 
 - Alpha test: pass when fragment alpha (8 bits) FUNC ALPHA_REF.
@@ -1819,9 +1826,8 @@ blend methods.
 These are choices and limits of the 86Box implementation, not hardware behavior.
 
 - `96h:0D40h`/`0D44h` (COLOR_LOGIC_OP enable and operation) are kept in BLEND bits 16 and 15:12; an operation outside
-  `1500h`–`150Fh` is refused. gfx3d draws COPY only, so a draw with the logic op enabled and any other operation is
-  refused. Mesa 8.0.5's `nouveau_vieux` sends `0D40h` = 0 on the GeForce2 GTS; refused before, glxgears drew one frame
-  in 6 s (`NV4_TRACE=1`: BLOCKED `class=96 method=0d40`).
+  `1500h`–`150Fh` is refused. With bit 16 set a draw takes the operation as gfx3d's raster operation of S and D in
+  place of the blend, after the dither, before the write mask; the blend equation is then not checked.
 - These body values follow envytools and driver behavior and are not measured
   on an NV15: the `96h:0208h` swizzle exponents (23:16, 31:24), the `104h` 32-bit
   target with color code 7, the max mip level (17:14) bits,
@@ -1992,7 +1998,7 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   height as a float in `163Ch`.
 - DMA class and limit rules for `96h:018Ch/0190h`; the batch first-index width
   (rnndb 15:0, Mesa writes up to 23:0).
-- Logic op precedence over blending and dithering.
+- Whether the dither applies before the logic op, as OpenGL orders them.
 - Whether LINE and POINT polygon modes draw the edges and vertices that
   clipping adds.
 

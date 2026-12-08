@@ -215,6 +215,19 @@ nv10_celsius_window_clip(const nv10_celsius_t *celsius, gfx3d_state_t *st)
     }
 }
 
+/* BLEND[15:12], the low nibble of OpenGL's logic op (CLEAR 1500h to SET 150Fh), as gfx3d's raster operation of S and
+   D: bit 3 - (2s + d) of the nibble is the result for source bit s and destination bit d (AND 1, COPY 3, NOOP 5), and
+   gfx3d_rop3's bit is (p << 2 | s << 1 | d), the same for either p. */
+static uint8_t
+nv15_celsius_logic_rop(unsigned op)
+{
+    uint8_t rop = 0;
+    for (unsigned sd = 0; sd < 4; sd++)
+        if (op & (8u >> sd))
+            rop |= (uint8_t) (0x11u << sd);
+    return rop;
+}
+
 /* Translates a channel's Celsius state into the gfx3d state of draws to a surface of SURFACE_FORMAT color format
    `color_format` with a depth of `depth_bits`, the textures bound that `units` has a bit for. Returns 0 for a state
    that draws nothing gfx3d can; a texture it cannot draw leaves texture_ok clear. */
@@ -245,13 +258,14 @@ nv10_celsius_translate(const nv10_celsius_raster_t *raster, uint32_t color_forma
     st->alpha_test = raster->alpha_enable != 0;
     st->alpha_func = (gfx3d_compare_t) (raster->alpha_func & 7);
     st->alpha_ref = raster->alpha_ref;
-    st->blend = (raster->blend & NV10_CELSIUS_BLEND_ENABLE) != 0;
-    if (st->blend && !nv10_celsius_blend_op(raster->blend & 7, &st->blend_op))
-        return 0;
-    // NV15's logic op: gfx3d draws COPY only, so another operation leaves the draw refused.
-    if ((raster->blend & NV15_CELSIUS_LOGIC_OP_ENABLE) &&
-        ((raster->blend >> NV15_CELSIUS_LOGIC_OP_SHIFT) & 15) != NV15_CELSIUS_LOGIC_OP_COPY)
-        return 0;
+    /* NV15's logic op replaces the blend, as OpenGL orders them; the dither stays before it */
+    if (raster->blend & NV15_CELSIUS_LOGIC_OP_ENABLE)
+        st->rop = nv15_celsius_logic_rop((raster->blend >> NV15_CELSIUS_LOGIC_OP_SHIFT) & 15);
+    else if (raster->blend & NV10_CELSIUS_BLEND_ENABLE) {
+        st->blend = 1;
+        if (!nv10_celsius_blend_op(raster->blend & 7, &st->blend_op))
+            return 0;
+    }
     st->blend_src = nv10_celsius_blend((raster->blend >> 4) & 15);
     st->blend_dst = nv10_celsius_blend((raster->blend >> 8) & 15);
     st->dither = raster->dither != 0;

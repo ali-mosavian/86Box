@@ -316,6 +316,64 @@ test_translate(void)
           "no stencil with 16-bit depth");
 }
 
+/* OpenGL's logic op of source bit s and destination bit d, by its operation's low nibble (CLEAR 1500h to SET 150Fh). */
+static unsigned
+gl_logic_op(unsigned op, unsigned s, unsigned d)
+{
+    switch (op) {
+        case 0: return 0;               /* CLEAR */
+        case 1: return s && d;          /* AND */
+        case 2: return s && !d;         /* AND_REVERSE */
+        case 3: return s;               /* COPY */
+        case 4: return !s && d;         /* AND_INVERTED */
+        case 5: return d;               /* NOOP */
+        case 6: return s != d;          /* XOR */
+        case 7: return s || d;          /* OR */
+        case 8: return !(s || d);       /* NOR */
+        case 9: return s == d;          /* EQUIV */
+        case 10: return !d;             /* INVERT */
+        case 11: return s || !d;        /* OR_REVERSE */
+        case 12: return !s;             /* COPY_INVERTED */
+        case 13: return !s || d;        /* OR_INVERTED */
+        case 14: return !(s && d);      /* NAND */
+        default: return 1;              /* SET */
+    }
+}
+
+/* NV15's BLEND bit 16 enables the logic op of [15:12], which replaces the blend as OpenGL orders them: each of the
+   sixteen draws as gfx3d's raster operation of S and D alone, and COLOR_MASK still bounds the write. */
+static void
+test_logic_op(void)
+{
+    nv10_celsius_raster_t raster;
+    nv10_celsius_draw_t draw;
+    memset(&raster, 0, sizeof(raster));
+    raster.color_mask = 0x00010101;
+    raster.dither = 1;
+    for (unsigned op = 0; op < 16; op++) {
+        raster.blend = NV10_CELSIUS_BLEND_ENABLE | NV10_CELSIUS_BLEND_ADD | (4u << 4) | (5u << 8) | (1u << 16) | (op << 12);
+        if (!nv10_celsius_translate(&raster, 0xc, 24, 0, &draw)) {
+            CHECK(0, "logic op %X does not draw", op);
+            continue;
+        }
+        const gfx3d_state_t *st = &draw.state;
+        unsigned wrong = 0;
+        for (unsigned s = 0; s < 2; s++)
+            for (unsigned d = 0; d < 2; d++)
+                for (unsigned p = 0; p < 2; p++)
+                    wrong += (gfx3d_rop3(st->rop, p ? ~0u : 0, s ? ~0u : 0, d ? ~0u : 0) & 1) != gl_logic_op(op, s, d);
+        CHECK(!wrong, "logic op %X draws as raster operation %02X", op, st->rop);
+        CHECK(!st->blend && st->dither && st->color_write_mask == 0x00ffffff,
+              "logic op %X: blend %d, dither %d, write mask %08x", op, st->blend, st->dither, st->color_write_mask);
+    }
+    raster.blend &= ~(1u << 16);
+    CHECK(nv10_celsius_translate(&raster, 0xc, 24, 0, &draw) && draw.state.rop == GFX3D_ROP_SRCCOPY && draw.state.blend,
+          "without bit 16 the blend draws and the raster operation copies: %02X", draw.state.rop);
+    raster.blend = (1u << 16) | (6u << 12) | 7;
+    CHECK(nv10_celsius_translate(&raster, 5, 16, 0, &draw) && draw.state.rop == 0x66 && !draw.state.blend,
+          "XOR on R5G6B5 with the blend off and no equation: %02X", draw.state.rop);
+}
+
 /* The SURF_FORMATs RT_FORMAT's color codes 1-8 store, as the 53h/93h triangles draw them: both X1R5G5B5 layouts
    (nvSetCelsiusSurfaceFormat writes code 1 for D3DFMT_X1R5G5B5), R5G6B5, X8R8G8B8, A8R8G8B8, and X1A7R8G8B8 with its
    top byte kept. COLOR_MASK enables the G and B bits. */
@@ -962,6 +1020,7 @@ main(void)
     test_short_attributes();
     test_texture_memory();
     test_translate();
+    test_logic_op();
     test_target_formats();
     test_rectangular();
     test_eight_bit_formats();
