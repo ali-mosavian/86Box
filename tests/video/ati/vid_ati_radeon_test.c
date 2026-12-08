@@ -1810,6 +1810,59 @@ twod_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* A tiled surface outside video memory: the engine reaches it through
+   the MC as a linear one (M6 RRG p. 2-91: the tiling is the surface's,
+   the offset an MC address). A copy into a macro-tiled GART page, 512
+   bytes a line (two 256-byte by 8-line tiles a band), across the tiles'
+   edge, and back out of it as a tiled source into video memory. */
+static uint8_t
+gart_tiled_src(int x, int y)
+{
+    return (uint8_t) (0x40 + y * 16 + x);
+}
+
+static void
+gart_tiled_tests(void)
+{
+    const uint32_t tiled  = (1u << 30) | (8u << 22) | ((GART_LO + 0x4000) >> 10);
+    const uint32_t to[]   = { 0xc0059b00, GMC_COPY, 0x01000000 | ((GART_LO + 0x3000) >> 10), tiled,
+                              (0u << 16) | 0, (250u << 16) | 2, (16u << 16) | 4 };
+    const uint32_t back[] = { 0xc0059b00, GMC_COPY, tiled, LINEAR, (250u << 16) | 2, (0u << 16) | 0, (16u << 16) | 4 };
+    int            ok     = 1;
+
+    open_decoded(NULL);
+    harness_ram_alloc();
+    cp_setup();
+    put32(PT + 12, SRC_PAGE);
+    put32(PT + 16, DST_PAGE);
+    wr(RADEON_CP_CSQ_CNTL, CP_ON);
+    wr(0x16e8, 0x1fff1fff); /* DEFAULT_SC_BOTTOM_RIGHT */
+    ring_end = 0;
+    for (int y = 0; y < 4; y++)
+        for (int x = 0; x < 16; x++)
+            ram[SRC_PAGE + y * 256 + x] = gart_tiled_src(x, y);
+    memset(&ram[DST_PAGE], 0xee, 0x1000);
+    cp_put(sizeof(to) / 4, to);
+    CHECK(rd(RADEON_CP_RB_RPTR) == ring_end);
+    for (int y = 0; y < 8; y++)
+        for (int x = 240; x < 272; x++) {
+            int in = (x >= 250) && (x < 266) && (y >= 2) && (y < 6);
+
+            ok &= ram[DST_PAGE + (x >> 8) * 2048 + y * 256 + (x & 255)] == (in ? gart_tiled_src(x - 250, y - 2) : 0xee);
+        }
+    CHECK(ok);
+
+    memset(dev->svga.vram, 0, 8 * 1024);
+    cp_put(sizeof(back) / 4, back);
+    gfx3d_guard_synchronize(dev->lane.guard);
+    ok = 1;
+    for (int y = 0; y < 5; y++)
+        for (int x = 0; x < 20; x++)
+            ok &= dev->svga.vram[y * 1024 + x] == (((x < 16) && (y < 4)) ? gart_tiled_src(x, y) : 0);
+    CHECK(ok);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* A register-started copy walks in DP_CNTL's directions from its start
    corners and reads what it has already written, with no buffer:
    ati-tests' overlapping-blit fixtures, video memory dumped from real
@@ -5306,6 +5359,7 @@ main(void)
     cp_tests();
     cp_wait_tests();
     twod_tests();
+    gart_tiled_tests();
     overlap_blit_tests();
     clut_tests();
     hostdata32_tests();

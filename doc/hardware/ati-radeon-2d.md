@@ -75,7 +75,8 @@ clear therefore draws into whatever DEFAULT_PITCH_OFFSET holds when the trigger 
 
 A surface inside MC_FB_LOCATION's window is in video memory. Catalyst 6.2 also blits between GART pages and the desktop
 (BITBLT_MULTI, GMC 72CC32F3h), so the engine reads and writes surfaces outside video memory through the MC (Catalyst
-6.2 trace).
+6.2 trace). A tiled surface there keeps its tiling: the tiling is the surface's and its offset an MC address (M6 RRG
+p. 2-91; model test `gart_tiled_tests`).
 
 ### Coordinates
 
@@ -919,6 +920,7 @@ running ctest):
 | `brush_14_tests` | A PAINT_MULTI with brush 14 and one foreground dword fills |
 | `dp_cntl_tile_tests` | DP_CNTL [4:3] and DST_TILE set each other; a fill after DP_CNTL 0Bh is macro tiled and leaves DST_X |
 | `dst_line_tests` | DST_LINE_START clears the counter; DST_LINE_END draws without its end pixel and moves START; a dashed line from PATCOUNT 1 across two ENDs |
+| `gart_tiled_tests` | A copy into a macro-tiled GART page across a tile edge, and back out of it into video memory |
 | `overlap_blit_tests` | Register-started copies over their own source in each DP_CNTL direction, against ati-tests' fixtures |
 | `trans_blit_tests` | Catalyst 6.11's TRANS_BITBLT: function 4 skips the key, 5 draws only the key, under a mask that leaves alpha out |
 | `engine_time_tests` | A 2D paint's engine time: RBBM_STATUS reads 80070140h until it is done |
@@ -947,7 +949,7 @@ The shared engine also runs under the Rage 128 register harness (`tests/video/ra
 | HOSTDATA_BLT mono rows | Byte-aligned or bit-packed rows in the packet form for each SRC_SOURCE and source datatype. |
 | SMALLTEXT | What 7189's microcode takes from the second header. |
 | Destination position | Whether DST_WIDTH, DST_WIDTH_X and DST_WIDTH_X_INCY advance DST_Y as the RRG text says; ati-tests sees no advance after a host-data or memory blit. |
-| Tiling | The pitch and offset restrictions of tiled surfaces; the layout of tiling 3; tiled surfaces outside video memory. |
+| Tiling | The pitch and offset restrictions of tiled surfaces; the layout of tiling 3. |
 | Brushes | Reserved types 2-5, 8, 9, 11 and 12, and type 14's packet data, on the R100; BRUSH_Y_X width (M6 RRG [2:0] and [10:8]); the origin's direction. |
 | Datatypes | Destination datatype 5 and the DDX-only 7 to 15; source datatypes 6 and 7. |
 | Lines | DST_LINE_START and DST_LINE_END's zero-error rule (the DDX sets the X server's zero-line bias to octants 5 to 8 to match the hardware), whether the counter goes on past a line, its reset; whether DST_BRES_* exist on the R100. |
@@ -984,8 +986,8 @@ measurement exists:
   R5xx document gives it (a later generation). The brush origin is added to the screen coordinate. BRUSH_Y_X is read
   as x [4:0], y [12:8], line start [20:16].
 - Datatype 5 draws 3-byte pixels; 7, 8, 11, 12, 14 and 15 take the DDX's formats; 0, 1, 2, 9, 10 and 13 draw as CI8.
-- Tiling 3 is drawn as macro tiled. A tiled surface outside video memory is not drawn; a linear one is copied in through
-  the MC and written back.
+- Tiling 3 is drawn as macro tiled. A surface outside video memory, tiled or not, is copied in through the MC and
+  written back.
 - The source CLUT index steps on SRC_CLUT_DATA writes and SRC_CLUT_DATA_RD reads. Source datatypes 4, 6 and 7 are not
   drawn.
 - The forms 11h to 18h and 1Ah to 1Ch and the DST_BRES_* lines are taken from the Rage 128. DST_WIDTH_BW is a fill.

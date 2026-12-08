@@ -56,8 +56,8 @@
  *            memory controller (vid_ati_radeon_mc.c): a window inside
  *            MC_FB_LOCATION is drawn in video memory, tiled or not; one
  *            elsewhere, the PCI GART's window or the bus, is copied in
- *            and written back. A tiled surface outside video memory is
- *            not drawn (not modeled).
+ *            and written back, tiled or not: the tiling is the
+ *            surface's, its offset an MC address [1].
  *          - Brush type 14 is a solid foreground ([1], p. 2-94); a packet
  *            sends it in one dword, as type 13 [3].
  *          - DP_CNTL [4:3] is DST_TILE, written and read through either
@@ -89,7 +89,7 @@
  *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
  *              RRG-216M6-00-01OEM Rev 0.01, August 2000: DST_OFFSET and
  *              DST_PITCH (p. 2-89), DST_PITCH_OFFSET and
- *              DEFAULT_PITCH_OFFSET (pp. 2-90 to 2-91),
+ *              DEFAULT_PITCH_OFFSET (pp. 2-90 to 2-91, the tilings),
  *              DP_GUI_MASTER_CNTL (pp. 2-92 to 2-93), SRC_OFFSET and
  *              SRC_PITCH (p. 2-111), DST_LINE_START to
  *              DST_LINE_PATCOUNT (pp. 2-114 to 2-115), DP_CNTL and
@@ -225,7 +225,8 @@ band_lines(radeon_tiling_t tiling)
 
 /* The window of surface s over columns x0 to x1 and rows y0 to y1: in
    video memory when all of its bytes are in MC_FB_LOCATION's window,
-   else copied in through the memory controller. */
+   else copied in through the memory controller, a tiled one by its
+   bands of tiles. */
 static int
 radeon_2d_window(ati_2d_t *e, ati_2d_side_t side, const ati_2d_surface_t *s, int bpp, gfx3d_format_t format,
                  int x0, int y0, int x1, int y1, ati_2d_window_t *w)
@@ -260,7 +261,7 @@ radeon_2d_window(ati_2d_t *e, ati_2d_side_t side, const ati_2d_surface_t *s, int
         w->surface.wrap = 1;
         return 1;
     }
-    if ((tiling != RADEON_TILE_LINEAR) || (lo < 0) || (hi > 0x100000000ll))
+    if ((lo < 0) || (hi > 0x100000000ll))
         return 0;
     st->addr = (uint32_t) lo;
     st->len  = (uint32_t) (hi - lo);
@@ -273,10 +274,9 @@ radeon_2d_window(ati_2d_t *e, ati_2d_side_t side, const ati_2d_surface_t *s, int
         st->room = st->len;
     }
     radeon_mc_read(dev, st->addr, st->buf, st->len);
+    radeon_tile_buffer(&w->surface.buffer, tiling, s->offset - st->addr, pitch);
     w->memory.base           = st->buf;
     w->memory.size           = st->len;
-    w->surface.buffer.offset = s->offset - st->addr;
-    w->surface.buffer.pitch  = pitch;
     w->surface.buffer.memory = &w->memory;
     w->stage                 = st;
     return 1;
