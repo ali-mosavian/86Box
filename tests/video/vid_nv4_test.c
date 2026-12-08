@@ -1172,8 +1172,7 @@ test_2d_scaled_63(void)
    into the buffer the overlay shows: input and output YUYV, the columns one to one, the overlay picture of format 3
    (TRANSPARENT), which has nothing to blend. The three step the rows and place the input's point differently. Refused
    at its output point (300h), CACHE1 stopped: 3.68 and 30.82 hung while an overlay showed, and 71.84's window stayed
-   black. A constant input gives a constant output whatever the filter; an overlay picture of another format stays
-   refused. NV10's class 88h has the same methods (envytools' pgraph_class_sifm.cc) with an output pitch a multiple of
+   black. A constant input gives a constant output whatever the filter. NV10's class 88h has the same methods (envytools' pgraph_class_sifm.cc) with an output pitch a multiple of
    64; it took only its binds before. */
 static void
 test_2d_dvd_transparent(void)
@@ -1181,7 +1180,7 @@ test_2d_dvd_transparent(void)
     static const struct {
         uint32_t dv_dy, point, overlay_format;
     } draws[] = {
-        { 0x055550, 0x00000000, 3 }, { 0x06db6d, 0xfff8fff8, 3 }, { 0x06db6d, 0xfffcfff8, 3 }, { 0x06db6d, 0, 1 }
+        { 0x055550, 0x00000000, 3 }, { 0x06db6d, 0xfff8fff8, 3 }, { 0x06db6d, 0xfffcfff8, 3 }
     };
     static const uint8_t classes[] = { 0x38, 0x88 };
 
@@ -1219,13 +1218,13 @@ test_2d_dvd_transparent(void)
             nv4_method(r, 1, 0x33c, 0);
             for (unsigned y = 0; y < 10; y++)
                 for (unsigned x = 0; x < pitch / 4; x++) {
-                    const uint32_t expected = draws[i].overlay_format == 3 && y < 8 && x < 2 ? 0xf051a551 : 0x11223344;
+                    const uint32_t expected = y < 8 && x < 2 ? 0xf051a551 : 0x11223344;
                     wrong += vram32(r, 0x6000 + y * pitch + x * 4) != expected;
                 }
             CHECK(!wrong, "class %02x draw %u: %u words wrong, the first %08x, the last row's %08x", classes[c], i, wrong,
                   vram32(r, 0x6000), vram32(r, 0x6000 + 7 * pitch));
-            CHECK((rd(r, 0x3210) != rd(r, 0x3270)) == (draws[i].overlay_format != 3),
-                  "class %02x draw %u: CACHE1 PUT %03x GET %03x", classes[c], i, rd(r, 0x3210), rd(r, 0x3270));
+            CHECK(rd(r, 0x3210) == rd(r, 0x3270), "class %02x draw %u: CACHE1 PUT %03x GET %03x", classes[c], i,
+                  rd(r, 0x3210), rd(r, 0x3270));
             nv3_rig_destroy(r);
         }
     }
@@ -1292,6 +1291,59 @@ test_2d_dvd_columns_scaled(void)
                 wrong += vram32(r, 0x6000 + y * 0x20 + 4 * k) != expected[k];
         CHECK(!wrong, "draw %u: %u words wrong: %08x %08x %08x, expected %08x %08x %08x; CACHE1 PUT %03x GET %03x", i,
               wrong, vram32(r, 0x6000), vram32(r, 0x6004), vram32(r, 0x6008), expected[0], expected[1], expected[2],
+              rd(r, 0x3210), rd(r, 0x3270));
+        nv3_rig_destroy(r);
+    }
+}
+
+/* Overlay formats 1 (A8V8U8Y8) and 2 (A4V6YB6A4U6YA6, each pixel's alpha above its Y, the 6-bit values and 4-bit
+   alphas widened by their top bits again) blend the overlay picture over the scaled input by its alpha: 0 leaves the
+   input, full alpha the overlay (Y A0h, U 90h, V B0h; A2h, 92h, B2h from 6 bits). XP 29.57's vppSubPictureEx sends
+   both, format 1 as nvAlphaBlendCombination sets it. Before, both waited in CACHE1. */
+static void
+test_2d_dvd_overlay_formats(void)
+{
+    static const struct {
+        uint32_t format, word, expected;
+    } draws[] = {
+        { 1, 0xffb090a0, 0xb0a090a0 },
+        { 1, 0x00b090a0, 0x80406040 },
+        { 2, 0xfb28f928, 0xb2a292a2 },
+        { 2, 0x0b28092a, 0x80406040 },
+    };
+
+    for (unsigned i = 0; i < sizeof(draws) / sizeof(draws[0]); i++) {
+        nv3_rig_t *r     = nv4_2d_setup(6, 0x01000038, 0);
+        unsigned   wrong = 0;
+
+        for (unsigned at = 0; at < 4 * 0x20; at += 4) {
+            put32(r, 0x4000 + at, 0x80406040); /* Y 40h, U 60h, V 80h */
+            put32(r, 0x5000 + at, draws[i].word);
+            put32(r, 0x6000 + at, 0x11223344);
+        }
+        nv4_method(r, 1, 0x184, H_VRAM);
+        nv4_method(r, 1, 0x188, H_VRAM);
+        nv4_method(r, 1, 0x18c, H_VRAM);
+        nv4_method(r, 1, 0x300, 0);
+        nv4_method(r, 1, 0x304, 0x00040004);
+        nv4_method(r, 1, 0x308, 0x00010020);
+        nv4_method(r, 1, 0x30c, 0x6000);
+        nv4_method(r, 1, 0x310, 0x100000);
+        nv4_method(r, 1, 0x314, 0x100000);
+        nv4_method(r, 1, 0x318, 0x00040004);
+        nv4_method(r, 1, 0x31c, 0x00010020);
+        nv4_method(r, 1, 0x320, 0x4000);
+        nv4_method(r, 1, 0x324, 0);
+        nv4_method(r, 1, 0x328, 0x100000);
+        nv4_method(r, 1, 0x32c, 0x100000);
+        nv4_method(r, 1, 0x330, 0x00040004);
+        nv4_method(r, 1, 0x334, draws[i].format << 16 | 0x20);
+        nv4_method(r, 1, 0x338, 0x5000);
+        nv4_method(r, 1, 0x33c, 0);
+        for (unsigned y = 0; y < 4; y++)
+            for (unsigned x = 0; x < 8; x++)
+                wrong += vram32(r, 0x6000 + y * 0x20 + 4 * x) != (x < 2 ? draws[i].expected : 0x11223344);
+        CHECK(!wrong, "draw %u: %u words wrong, the first %08x; CACHE1 PUT %03x GET %03x", i, wrong, vram32(r, 0x6000),
               rd(r, 0x3210), rd(r, 0x3270));
         nv3_rig_destroy(r);
     }
@@ -6373,6 +6425,7 @@ static const test_t twod_tests[] = {
     { "DVD methods",             test_2d_dvd_methods            },
     { "DVD across a switch",     test_2d_dvd_across_switch      },
     { "DVD columns scaled",      test_2d_dvd_columns_scaled     },
+    { "DVD overlay formats",     test_2d_dvd_overlay_formats    },
     { "context methods",         test_2d_context_methods        },
     { "wrong-class binds",       test_2d_wrong_class_binds      },
     { "invalid methods",         test_2d_invalid_methods        },

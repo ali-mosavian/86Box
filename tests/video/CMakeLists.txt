@@ -436,6 +436,7 @@ if(BUILD_TESTING)
         "2d:mirrored stretched image"
         "2d:DVD across a switch"
         "2d:DVD columns scaled"
+        "2d:DVD overlay formats"
         "3d:open clip" "3d:NV10 triangle classes" "3d:D3D methods" "3d:Celsius state methods" "3d:Celsius warnings ignore the value" "3d:Celsius draws without state" "3d:held across methods" "3d:held across scaled images" "3d:held across texture from CPU"
         "3d:held across surfaces" "3d:held across images" "3d:held across lines and triangles" "3d:held across M2MF"
         "3d:held DMA textures" "3d:DMA texture cache" "3d:texture map" "3d:busy time" "3d:Celsius logic op" "3d:Celsius spot methods"
@@ -472,6 +473,7 @@ if(BUILD_TESTING)
         "2d:mirrored stretched image"
         "2d:DVD across a switch"
         "2d:DVD columns scaled"
+        "2d:DVD overlay formats"
         "3d:Celsius 96h logic op" "3d:Celsius spot methods" "3d:DMA texture bus time" "3d:vertex array bus time")
     foreach(entry IN LISTS nv15_tests)
         string(FIND "${entry}" ":" colon)

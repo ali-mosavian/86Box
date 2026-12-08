@@ -1,11 +1,12 @@
 /*
- * 86Box NVIDIA NV4 to NV15 DVD subpicture (classes 38h and 88h). Both draw with a TRANSPARENT overlay picture, which
- * has nothing to blend: the input image scaled into the output, in either 4:2:2 order. The overlay blends are not drawn
- * yet, and wait.
+ * 86Box NVIDIA NV4 to NV15 DVD subpicture (classes 38h and 88h): the input image scaled into the output, in either
+ * 4:2:2 order, and an overlay picture of format 1 or 2 scaled and blended over it by its alpha; format 3
+ * (TRANSPARENT) blends nothing.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include "vid_nv.h"
 
 /* Where the class keeps each method's value, as envytools' hwtest maps them (pgraph_class_sifm.cc, Dvd::mthds), from
@@ -57,9 +58,86 @@ static const nv_2d_pixel_t nv_dvd_out[2] = {
     { .format = GFX3D_FMT_UYVY, .convert = GFX3D_CONVERT_YUV_FILTERED },
 };
 
+/* A 6-bit value widened to 8 bits by its top bits again. */
+static uint32_t
+nv_dvd_widen6(uint32_t value)
+{
+    return (value << 2) | (value >> 4);
+}
+
+/* Pixel `i` of an overlay row of FORMAT 1 (A8V8U8Y8, a word a pixel) or 2 (A4V6YB6A4U6YA6, a word a pair: the first
+   pixel's Y and alpha in the low half with U, the second's in the high half with V, by the name's order, which no
+   source confirms) as gfx3d's AYUV8888, the 6-bit values and 4-bit alphas widened by their top bits again. */
+static uint32_t
+nv_dvd_overlay_texel(const uint8_t *row, unsigned format, unsigned i)
+{
+    const uint8_t *at   = row + 4 * (format == 1 ? i : i / 2);
+    const uint32_t word = at[0] | at[1] << 8 | at[2] << 16 | (uint32_t) at[3] << 24;
+    if (format == 1)
+        return (word & 0xff00ff00u) | (word & 0xff) << 16 | ((word >> 16) & 0xff);
+    const uint32_t half = (i & 1) ? word >> 16 : word & 0xffff;
+    return ((half >> 12) & 0xf) * 0x11000000u | nv_dvd_widen6(half & 0x3f) << 16 |
+           nv_dvd_widen6((word >> 6) & 0x3f) << 8 | nv_dvd_widen6((word >> 22) & 0x3f);
+}
+
+/* The overlay picture of FORMAT 1 or 2 blended over `rect` of IMAGEOUT by its alpha through `image`, sampled as the
+   input is: output pixel (x, y) at (x0 + x × DU_DX, y0 + y × DV_DY) of the overlay's own, bilinear, held to the picture.
+   Returns 0 when its DMA object or memory cannot be read. */
+static int
+nv_dvd_blend_overlay(nv_t *d, unsigned subchannel, const nv_2d_image_t *image, const nv_2d_rect_t *rect,
+                     unsigned format)
+{
+    const uint32_t size      = nv_pgraph_register(d, NV_DVD_OVERLAY_SIZE);
+    const uint32_t point     = nv_pgraph_register(d, NV_DVD_OVERLAY_POINT);
+    const uint32_t offset    = nv_pgraph_register(d, NV_DVD_OVERLAY_OFFSET);
+    const uint32_t pitch     = nv_pgraph_register(d, d->chip->graph_dma_pitch) >> 16;
+    const unsigned width     = size & 0x7ff;
+    const unsigned height    = (size >> 11) & 0x7ff;
+    const unsigned row_bytes = width * (format == 1 ? 4 : 2);
+    const int64_t  v         = (int16_t) (point >> 16) * 0x10000ll;
+    nv_dma_t       dma;
+
+    if (!width || !height)
+        return 1;
+    if (!nv_dma_load(d, nv_pgraph_object(d, subchannel)[2] >> 16, &dma))
+        return 0;
+    uint32_t *texels = malloc((size_t) width * height * 4);
+    uint8_t  *row    = malloc(row_bytes);
+    int       read   = texels && row;
+    for (unsigned y = 0; read && y < height; y++) {
+        read = nv_dma_read(d, &dma, (uint64_t) offset + (uint64_t) y * pitch, row, row_bytes);
+        for (unsigned x = 0; read && x < width; x++)
+            texels[y * width + x] = nv_dvd_overlay_texel(row, format, x);
+    }
+    if (read) {
+        const gfx3d_memory_t   memory   = { (uint8_t *) texels, width * height * 4 };
+        const nv_2d_resample_t resample = {
+            .image   = *image,
+            .texels  = &memory,
+            .pitch   = width * 4,
+            .format  = GFX3D_FMT_AYUV8888,
+            .convert = GFX3D_CONVERT_YUV_FILTERED,
+            .filter  = GFX3D_FILTER_LINEAR,
+            .round   = 1,
+            .rect    = *rect,
+            .src_x   = ((int16_t) point + 8) >> 4,
+            .src_y   = (int) (v >> 20),
+            .x       = { 0, nv_pgraph_register(d, NV_DVD_OVERLAY_DU), 0x100000, (int32_t) width - 1, 1 },
+            .y       = { (uint32_t) (v & 0xfffff), nv_pgraph_register(d, NV_DVD_OVERLAY_DV), 0x100000,
+                         (int32_t) height - 1, 1 },
+        };
+        nv_2d_resample(d, &resample);
+    }
+    free(row);
+    free(texels);
+    return read;
+}
+
 /* Output pixel (x, y) takes IMAGEIN's Y at (x0 + x × DU_DX, y0 + y × DV_DY), and its pair the U and V of the input's
    pairs at half its first pixel's x, each filtered bilinear as class 77h's centre origin does; x0 is IMAGEIN_POINT's
-   x rounded to a pixel, y0 its y. They are stored in IMAGEOUT's 4:2:2 order. A draw without the output surface bound,
+   x rounded to a pixel, y0 its y. They are stored in IMAGEOUT's 4:2:2 order, and an overlay of format 1 or 2 is
+   blended over them by its alpha (XP 29.57's vppSubPictureEx sends format 1, which nvAlphaBlendCombination sets,
+   or 2). A draw without the output surface bound,
    or with a format, pitch, size or point the methods take only as a data error, is taken and draws nothing; envytools
    leaves the draw untested. Returns 0 for one the model does not draw. */
 static int
@@ -85,7 +163,7 @@ nv_dvd_draw(nv_t *d, unsigned subchannel)
     if (!(nv_pgraph_valid(d) & 0x10) || !in_color || !out_color || !overlay || ((out_x | width) & 1) ||
         !(pitches & 0xffff) || !out.pitch || in_width < 2 || !in_height)
         return 1;
-    if (overlay != 3 || out_x < 0 || out_y < 0)
+    if (out_x < 0 || out_y < 0)
         return 0;
 
     nv_2d_scaled_t scaled = {
@@ -104,7 +182,12 @@ nv_dvd_draw(nv_t *d, unsigned subchannel)
         .rect   = { out_x, out_y, out_x + width, out_y + height },
         .image  = { .surface = out, .combine = { .mode = NV_2D_ROP, .rop = 0xcc }, .pixel = &nv_dvd_out[out_color - 1] },
     };
-    return nv_2d_scaled(d, &scaled);
+    if (!nv_2d_scaled(d, &scaled))
+        return 0;
+    if (overlay == 3)
+        return 1;
+    scaled.image.combine = (nv_2d_combine_t) { .mode = NV_2D_BETA, .beta = 0xff };
+    return nv_dvd_blend_overlay(d, subchannel, &scaled.image, &scaled.rect, overlay);
 }
 
 static int
