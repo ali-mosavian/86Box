@@ -329,6 +329,14 @@ typedef struct radeon_t {
         uint32_t                    *code; /* and their outcodes */
         uint32_t                     room; /* vertices each holds */
         float                        weight[RADEON_TCL_BLENDS]; /* the weights the last vertex that carried them gave */
+        /* An MMIO draw's vertex dwords from SE_PORT_DATA0: those its
+           SE_VF_CNTL wants, those written, and the room for them. */
+        struct {
+            uint32_t *dword;
+            uint32_t  want;
+            uint32_t  at;
+            uint32_t  room;
+        } port;
     } vtx;
 
     /* The TCL's memories, and where each data port goes next

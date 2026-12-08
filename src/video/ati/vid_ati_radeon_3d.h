@@ -77,6 +77,7 @@
 #define R3D_SE_ZBIAS_CONSTANT     0x1db4
 #define R3D_SE_LINE_WIDTH         0x1db8
 #define R3D_SE_W0_RANGE           0x1dbc
+#define R3D_SE_PORT_DATA0         0x2000 /* a vertex dword of an MMIO draw */
 #define R3D_SE_VTX_FMT            0x2080
 #define R3D_SE_VF_CNTL            0x2084
 #define R3D_SE_CNTL_STATUS        0x2140
@@ -167,6 +168,7 @@
 #define VF_PRIM_MASK  0x0000000f
 #define VF_WALK_SHIFT 4          /* 1 indices, 2 a vertex list, 3 the packet's own vertices */
 #define VF_WALK_IND   1
+#define VF_WALK_DATA  3
 #define VF_COLOR_RGBA 0x00000040 /* a packed colour's bytes R, G, B, A; else B, G, R, A */
 #define VF_TCL        0x00000200 /* the TCL transforms and lights the vertices */
 #define VF_NUM_SHIFT  16

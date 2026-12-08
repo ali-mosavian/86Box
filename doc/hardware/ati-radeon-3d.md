@@ -146,7 +146,7 @@ radeon_drv.h and xf86-video-ati radeon_reg.h; SCISSOR_TL/BR_n and AUX_SCISSOR_CN
 (xf86-video-ati `R200_RE_SCISSOR_*`, `R200_RE_AUX_SCISSOR_CNTL`), but Catalyst writes them on the RV100 (trace).
 Catalyst 6.2 also writes 1D60h, 2D64h and 3260h, whose meaning is unknown; the model keeps what
 is written. The cache CTLSTAT registers read 0 in the model (their flush is done when written). The model takes
-the table-fog, cube-offset and SE_PORT_DATA0 registers as plain storage too.
+the table-fog and cube-offset registers as plain storage too.
 
 ## Vertex input
 
@@ -322,8 +322,9 @@ act on either field.
 
 Without the CP a driver writes SE_VTX_FMT, then SE_VF_CNTL with WALK 3, then every vertex dword to SE_PORT_DATA0
 (`MMIO 2000h`) (xf86-video-ati radeon_exa_render.c and radeon_textured_videofuncs.c, MMIO path; DirectFB's radeon
-driver does the same). SE_VF_CNTL is a 3D trigger register (M6 RRG pp. 2-80 to 2-81). The model does not draw MMIO
-vertices.
+driver does the same). SE_VF_CNTL is a 3D trigger register (M6 RRG pp. 2-80 to 2-81). The model starts a draw at
+each SE_VF_CNTL with WALK 3, of its count of SE_VTX_FMT's vertices, and draws it at the last dword written to
+SE_PORT_DATA0; a new SE_VF_CNTL drops a draw not yet whole.
 
 ### Viewport, Z bias, lines and points
 
@@ -1379,6 +1380,7 @@ The 3D functions:
 | `threed_w_buffer_tests` | DEPTH_FORMAT 7, 9, 11, SE_W0_RANGE under W0_NORMALIZE, the drivers' W clears |
 | `threed_cube_map_tests` | Faces at PP_CUBIC_OFFSET and TXOFFSET on each unit, both face orders, faces behind the GART, a bump map on a cube map's set |
 | `threed_vertex_buffer_tests` | 2Fh with 28h and 2Ah, two arrays, 23h listed and indexed, a TCL draw on the RV100 |
+| `threed_mmio_draw_tests` | SE_VTX_FMT, SE_VF_CNTL WALK 3 and the vertex dwords through SE_PORT_DATA0 draw at the last; a new SE_VF_CNTL restarts; WALK 2 starts nothing |
 | `threed_walk0_tests` | PRIM_WALK 0 draws nothing from arrays (28h) or the packet (29h); WALK 3 draws |
 | `engine_time_tests` | 3D busy bits in RBBM_STATUS until the draw's time passes |
 
@@ -1397,7 +1399,7 @@ backend (`software`, `opengl`, `vulkan`, `metal`); `RADEON_JIT` turns gfx3d's sp
 - How the chip picks the fourth corner of a rectangle (all traced orders have the right angle first or second) and
   its rasterization rules: fill convention, snapping detail, pixel centre, strip winding.
 - The Z bias slope (the model uses the larger of the two screen-space slopes); BADVTX_CULL_DISABLE.
-- SOLID shading of specular and fog; MMIO draws through SE_PORT_DATA0.
+- SOLID shading of specular and fog; MMIO draws of walks other than 3, a draw cut short, SE_PORT_DATA0 reads.
 - TCL_BYPASS against VF_CNTL TCL_ENABLE: which one routes a draw, and what a TCL draw does on the RV100.
 - Whether the R100 family honours AUX_SCISSOR_CNTL as the R200 headers define it (Catalyst programs it on the RV100).
 - What the fog factor is for source 0 under vertex fog: Mesa writes source 0 and comments that the source bits are
@@ -1424,8 +1426,8 @@ These are 86Box's choices where no source decides, not hardware behaviour.
 - Vertices: FPSPEC and FPFOG in bit order after PKCOLOR. A vertex without colour is opaque white, without W or W1
   has W 1, without Q has Q 1, without weights the last ones a vertex carried (see [TCL](ati-radeon-tcl.md#vertex-blending)).
   Array dwords past the arrays read 0. 23h's [1] is ignored.
-- Primitives: codes 7 and 9-15 and WALK 0 draw nothing; MAOS and RADEON_MODE are ignored; SE_PORT_DATA0 draws
-  nothing; a TCL draw on the RV100 draws nothing.
+- Primitives: codes 7 and 9-15 and WALK 0 draw nothing; MAOS and RADEON_MODE are ignored; an MMIO SE_VF_CNTL of a
+  walk other than 3 starts no draw, and SE_PORT_DATA0 reads 0; a TCL draw on the RV100 draws nothing.
 - Rectangles: the fourth corner from the right angle, every attribute linear across the rectangle.
 - Setup: snapping, winding by area, face modes, provoking vertex clamp, solid specular and fog 0, Z bias slope as in
   [Formats and arithmetic](#culling-shading-and-z-bias); points one pixel; wide lines only with WIDELINE_ENABLE and

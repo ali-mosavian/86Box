@@ -62,6 +62,8 @@
  *            vertices, their count, VTX_FMT, VF_CNTL, the indices [2][4].
  *            Mesa sends it for the older DRM, the others for the newer.
  *            Catalyst on Windows 98 sends none of them (traces).
+ *          - Without the CP: SE_VTX_FMT, SE_VF_CNTL with WALK 3, then
+ *            each vertex dword to SE_PORT_DATA0, a draw as 29h's [8].
  *
  *          Textures lie as Catalyst lays them out (traces): the levels
  *          one after another from TXOFFSET, a level macro tiled while
@@ -104,6 +106,10 @@
  *
  *          [7] Linux radeon driver, drivers/gpu/drm/radeon/r100.c
  *              (r100_cs_track_check: PRIM_WALK 1 to 3 valid, 0 refused).
+ *
+ *          [8] xf86-video-ati 6.9.0, src/radeon_exa_render.c
+ *              (RadeonCompositeTile without the CP: SE_VF_CNTL, then
+ *              each vertex dword to SE_PORT_DATA0).
  *
  * Authors: Ali Mosavian
  *
@@ -941,6 +947,10 @@ radeon_3d_close(radeon_t *dev)
     free(dev->vtx.vertex);
     free(dev->vtx.clip);
     free(dev->vtx.code);
+    free(dev->vtx.port.dword);
+    dev->vtx.port.dword = NULL;
+    dev->vtx.port.room  = 0;
+    dev->vtx.port.want  = 0;
     dev->vtx.vertex = NULL;
     dev->vtx.clip   = NULL;
     dev->vtx.code   = NULL;
@@ -1070,10 +1080,63 @@ stipple_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
     return 1;
 }
 
+/* MMIO draws [8]: SE_VF_CNTL with WALK 3 starts a draw of its count of
+   SE_VTX_FMT's vertices, their dwords written to SE_PORT_DATA0 one
+   after another, and it draws at the last. Another SE_VF_CNTL drops a
+   draw not yet whole. SE_VF_CNTL's other walks start nothing, and the
+   port holds nothing to read (modelled). */
+static void
+port_start(radeon_t *dev, uint32_t cntl)
+{
+    const uint32_t size  = vertex_dwords(ati_regs_stored(&dev->regs, R3D_SE_VTX_FMT));
+    const uint32_t want  = (cntl >> VF_NUM_SHIFT) * size;
+    uint32_t      *dword = dev->vtx.port.dword;
+
+    dev->vtx.port.at   = 0;
+    dev->vtx.port.want = 0;
+    if ((((cntl >> VF_WALK_SHIFT) & 3) != VF_WALK_DATA) || (size > VERTEX_DWORDS))
+        return;
+    if (want > dev->vtx.port.room) {
+        if (!(dword = realloc(dword, want * 4)))
+            return;
+        dev->vtx.port.dword = dword;
+        dev->vtx.port.room  = want;
+    }
+    dev->vtx.port.want = want;
+}
+
+static void
+port_data(radeon_t *dev, uint32_t val)
+{
+    const source_t own = { dev->vtx.port.dword, dev->vtx.port.want, NULL, 0 };
+
+    if (dev->vtx.port.at >= dev->vtx.port.want)
+        return;
+    dev->vtx.port.dword[dev->vtx.port.at++] = val;
+    if (dev->vtx.port.at == dev->vtx.port.want)
+        draw(dev, ati_regs_stored(&dev->regs, R3D_SE_VTX_FMT), ati_regs_stored(&dev->regs, R3D_SE_VF_CNTL), &own, NULL, 0);
+}
+
+static int
+port_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
+{
+    radeon_t *dev = (radeon_t *) regs->priv;
+
+    if (off == R3D_SE_PORT_DATA0) {
+        port_data(dev, val);
+        return 1;
+    }
+    ati_regs_store(regs, off, val, mask);
+    port_start(dev, ati_regs_stored(regs, off));
+    return 1;
+}
+
 static const ati_regs_block_t r3d_blocks[] = {
     { R3D_RB3D_CLEAR_ALIAS, R3D_RB3D_CLEAR_ALIAS_LAST, alias_read,   alias_write   },
     { R3D_RE_MISC_ALIAS,    R3D_RE_MISC_ALIAS,         alias_read,   alias_write   },
     { R3D_RE_STIPPLE_ADDR,  R3D_RE_STIPPLE_DATA,       stipple_read, stipple_write },
+    { R3D_SE_PORT_DATA0,    R3D_SE_PORT_DATA0,         NULL,         port_write    },
+    { R3D_SE_VF_CNTL,       R3D_SE_VF_CNTL,            NULL,         port_write    },
 };
 
 /* The engine's state, as the drivers program it. The cache control
@@ -1149,6 +1212,7 @@ static const ati_regs_def_t r3d_defs[] = {
     { R3D_SE_ZBIAS_FACTOR,       0, 0xffffffff },
     { R3D_SE_ZBIAS_CONSTANT,     0, 0xffffffff },
     { R3D_SE_LINE_WIDTH,         0, 0xffffffff },
+    { R3D_SE_PORT_DATA0,         0, 0          },
     { R3D_SE_VTX_FMT,            0, 0xffffffff },
     { R3D_SE_VF_CNTL,            0, 0xffffffff },
     { R3D_SE_CNTL_STATUS,        0, 0xffffffff },

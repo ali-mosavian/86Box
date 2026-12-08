@@ -4112,6 +4112,51 @@ threed_vertex_buffer_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* MMIO draws as the X server's EXA composite draws without the CP
+   [xf86-video-ati 6.9.0 radeon_exa_render.c, RadeonCompositeTile]:
+   SE_VTX_FMT, SE_VF_CNTL with WALK 3, then each vertex dword to
+   SE_PORT_DATA0; the primitive draws at its last dword. A new
+   SE_VF_CNTL starts a new draw; one of another walk none (modelled). */
+static void
+threed_mmio_draw_tests(void)
+{
+    static const float xy[4][2] = {
+        { 10, 10 },
+        { 50, 10 },
+        { 10, 50 },
+        { 50, 50 }
+    };
+    uint32_t d[4][6];
+
+    threed_open();
+    for (unsigned v = 0; v < 4; v++) {
+        const uint32_t c[6] = { fl(xy[v][0]), fl(xy[v][1]), fl(0.5f), fl(1.0f), 0xffff0000, 0xff000000 };
+
+        memcpy(d[v], c, sizeof(c));
+    }
+    wr(R3D_SE_VTX_FMT, VF_D3D);
+    wr(R3D_SE_VF_CNTL, (VF_TRIS & ~VF_WALK(3)) | VF_WALK(2) | (3u << VF_NUM_SHIFT));
+    for (unsigned i = 0; i < 18; i++)
+        wr(R3D_SE_PORT_DATA0, d[i / 6][i % 6]);
+    CHECK(halves(0, 0));
+    wr(R3D_SE_VF_CNTL, VF_TRIS | (3u << VF_NUM_SHIFT));
+    for (unsigned i = 0; i < 17; i++)
+        wr(R3D_SE_PORT_DATA0, d[i / 6][i % 6]);
+    CHECK(halves(0, 0));
+    wr(R3D_SE_PORT_DATA0, d[2][5]);
+    CHECK(halves(1, 0));
+
+    /* a draw cut short by the next SE_VF_CNTL draws nothing */
+    wr(R3D_SE_VF_CNTL, VF_TRIS | (3u << VF_NUM_SHIFT));
+    for (unsigned i = 6; i < 18; i++)
+        wr(R3D_SE_PORT_DATA0, d[i / 6][i % 6]);
+    wr(R3D_SE_VF_CNTL, VF_TRIS | (3u << VF_NUM_SHIFT));
+    for (unsigned i = 6; i < 24; i++)
+        wr(R3D_SE_PORT_DATA0, d[i / 6][i % 6]);
+    CHECK(halves(1, 1));
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* PRIM_WALK 0 draws nothing, from the arrays or the packet's own
    vertices: no walk 0 is valid [Linux r100.c, r100_cs_track_check]. */
 static void
@@ -4940,6 +4985,7 @@ main(void)
     threed_perspective_tests();
     threed_vertex_buffer_tests();
     threed_walk0_tests();
+    threed_mmio_draw_tests();
     tcl_port_tests();
     tcl_draw_tests();
     tcl_clip_tests();
