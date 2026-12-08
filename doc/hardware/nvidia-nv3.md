@@ -54,6 +54,14 @@ auto-incrementing forms. The BIOS reaches BAR0 this way:
 Found by tracing XP's boot (`BOX_VIDEO_TRACE`, `NV3_TRACE`) and reading the
 ELSA BIOS's helpers at `C000:3663h`–`3736h`.
 
+nvreg's `greg-nv3-rma-*` cases (Linux, no driver bound) check SIG, the SR06
+lock, DATA in both byte orders, CR38 bit 0, DATA_PARTIAL and DATA_INC (ADDR
+steps 4 a dword) on PGRAPH's pattern bitmaps (`400610h`; the RIVA 128 has no
+PRAMIN at `700000h`). Where an ADDR of 16 MB and up goes has no source; the
+model takes BAR1 and `greg-nv3-rma-bar1` logs it. `greg-nv3-prmfb` checks
+PRMFB (`A0000h`) against the legacy window, `greg-nv3-bar0-lanes` byte and
+word writes to `1084h`.
+
 ## VGA window banks
 
 CR1D (writes) and CR1E (reads) move the `A0000h` window in 32 KB steps of
@@ -218,6 +226,33 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   Traced on `nv3_pci` (60 of 60 full buffers, 0 of 920 others; every word
   kicked reached PGRAPH). The driver's own code; a real board running it
   would do the same (inferred).
+- **Resource manager on errors** (3.37's `nv3rm.vxd`, 3.43's `nv3.sys`;
+  read in NT4's `nv3_mini`, the same code with names; nvclass `trap` and
+  `err` cases on both):
+  - Once an object's patch is built its methods go to PGRAPH, which traps
+    those its hardware class lacks (`INTR` bit 0). `grService` hands
+    200h–308h to the class's software method only where its switch lists
+    them (classes 01h–05h: 200h; 06h, 0Ch, 0Eh, 12h, 14h: 200h, 300h,
+    304h) and error-notifies the rest with `0800010Ah`. So 300h on a built
+    image solid (17h, hardware 03h, which has no 300h) leaves its format
+    X8R8G8B8 (`17-format-after-patch`), and class 38h's ImageIn at
+    500h–514h draws nothing on a built 0Eh, which takes 4:2:0 at 400h–414h
+    (`38-sifm-yuv420`). On a built image to memory (25h, hardware 14h)
+    neither 300h nor a new input (200h) reaches the context:
+    `mthdSetImageInput` invalidates the old patchcord's source, the
+    surface, so an X1R5G5B5 patch from an X8R8G8B8 surface keeps failing
+    the format check (`25-trap-format`).
+  - It resends a method that rebuilds a patch through CACHE0 on the
+    subchannel it last recorded for the object (`grForceContext`).
+    `fifoUpdateContext` records the last subchannel whose context names the
+    object, and its table keeps freed objects, so this can be a subchannel
+    the client never used. The client's next method switches back, PGRAPH
+    resets its volatile state, and the colour is missing (`INTR` bit 16)
+    until the client binds the object again (`mthdSetObject` records its
+    subchannel). The RM's own code: a board does the same.
+  - A rectangle never patched to a surface fails `grValidateRender` on its
+    colour: the RM error-notifies `0C000117h`, and the notify asked for
+    before the patch is never completed (`1E-notify-unwired`).
 - **NVIDIA 3.37 OpenGL ICD** (`nv3ogl.dll`, "RIVA 128/RIVA 128 ZX", "(AGP)"
   on the CT6730): draws through class `17h` alone. In a window of Quake
   III's `demo four`, 3,000,000 class `17h` methods carried 370,000 vertices
@@ -451,6 +486,31 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
 ## Open hardware checks
 
 - The DMA pusher's video memory targets.
+- PGRAPH class 1Dh: `grService` hands its 300h–308h to software beside
+  M2MF's 0Dh, but no RM class creates one (nv3_mini's class tables),
+  envytools' hwtest runs no NV3 class 1Dh and rnndb names none. Not modelled.
+- Blend ops 1Bh and 1Ch: `grValidateBlend` sets them when a pattern is the
+  blend's first or second input. envytools blends the source with the
+  pattern by beta on NV1 (`nv01_pgraph_solid_pixel`); its NV3 ROP
+  (`nv03_pgraph_rop`) takes only 19h, 1Ah and 1Dh, and hwtest runs no other.
+  The model draws 1Bh and 1Ch as 1Dh.
+- SIFC steps of 0 or below: envytools has no rule; `36-sifc-steps` logs
+  what is drawn and compares only the image below.
+- IFC Y16 sources: the RM clears 300h bit 24 (`mthdSetColorFormat` masks
+  `FEEFFFFFh`) and envytools reads format 4 as A16Y16, but nothing says how
+  many pixels a data word holds; YUV 4:2:2 sources (formats 5, 6) have no
+  decoding source. `21-ifc-cf-y16` and `-yuv422` log their pixels.
+- Clip rectangles (`400690h`–`4006A0h`): the RM loads them only in
+  `grLoadPatch`, from patch state whose setter was not found in nv3_mini;
+  no nvclass case reaches them.
+- PRM (`4000h`–`4FFFh`): envytools lists it as `UNK004000` ("???"), and
+  nv3_mini reaches none of it (none of the 250 register offsets in its
+  decompile). Kept as written.
+- PME (`200000h`–`200FFFh`, classes 4Dh–4Fh): the RM's `class04D*`,
+  `class04E*`, `class04F*` and `mpService` are the only source; no engine
+  is modelled, only its words and `INTR`/`INTR_EN`.
+- PMC `ENABLE` (`200h`) at reset: the ELSA BIOS writes it at POST (through
+  RMA, traced), so no guest reads the reset value.
 
 ## Verify
 

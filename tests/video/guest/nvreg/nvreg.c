@@ -690,6 +690,223 @@ static void case_dma_tlb(nvr *n)
     nvr_logf("RESULT greg-pfifo-dma-tlb-tag-write INFO 3238h after writing 12345000h: %08x", tag_rb);
 }
 
+/* ---- the RIVA 128's real mode blocks: RMA, PRMFB and byte lanes ---- */
+
+/* RMA, envytools docs/hw/bus/prma.rst: SIG (always 2B16D065h), ADDR, DATA, DATA_PARTIAL and, on NV3 only, DATA_INC
+   and DATA_PARTIAL_INC, at BAR0 7100h-7117h; docs/hw/display/nv3/pcrtc.rst: ports 3D0h-3D3h reach the one CR38 bits
+   3:1 pick, bit 0 enabling the port. The ELSA BIOS (C000:3663h-3736h) reads BAR0 through them: ADDR with CR38 3,
+   DATA with CR38 5 from 3D2h before 3D0h, bytes back through DATA_PARTIAL (CR38 7). It unlocks the extended
+   registers (SR06 57h) when 3D0h-3D1h read FFFFh, the ports' answer while SR06 locks them (riva_hw.c locks with
+   99h). Reads use CR38 values with bit 0 set, as the BIOS's do. The scratch dwords are PGRAPH's two pattern bitmaps
+   (400610h, 400614h: plain 32-bit storage on NV1 and NV3, envytools hwtest pgraph_state.cc; the RIVA 128 has no
+   PRAMIN at 700000h, mmio.rst) and video memory 1 MiB on, unused with no driver bound; each is put back. */
+enum { RMA_SIG, RMA_ADDR, RMA_DATA, RMA_PART, RMA_DATA_INC, RMA_PART_INC };
+
+#define RMA_SIGNATURE 0x2b16d065u
+#define RMA_SCRATCH   0x400610u
+#define VRAM_SCRATCH  0x100000u
+
+static void seq_wr(u8 index, u8 value)
+{
+    plat_outb(0x3c4, index);
+    plat_outb(0x3c5, value);
+}
+
+static void rma_select(unsigned reg, int write) { crtc_wr(0x38, (u8) (reg << 1 | (write ? 1 : 0))); }
+
+static u32 rma_in32(void)
+{
+    return plat_inb(0x3d0) | (u32) plat_inb(0x3d1) << 8 | (u32) plat_inb(0x3d2) << 16 | (u32) plat_inb(0x3d3) << 24;
+}
+
+static void rma_out32(u32 v)
+{
+    for (unsigned i = 0; i < 4; i++)
+        plat_outb((u16) (0x3d0 + i), (u8) (v >> (8 * i)));
+}
+
+/* DATA at `addr` as the BIOS reads it: the high half first. */
+static u32 rma_read_bios(u32 addr)
+{
+    rma_select(RMA_ADDR, 1);
+    rma_out32(addr);
+    rma_select(RMA_DATA, 1);
+    const u32 hi = plat_inb(0x3d2) | (u32) plat_inb(0x3d3) << 8;
+    return plat_inb(0x3d0) | (u32) plat_inb(0x3d1) << 8 | hi << 16;
+}
+
+/* DATA_PARTIAL and DATA_INC on the scratch registers, skipped where they hold nothing. */
+static void rma_scratch_cases(nvr *n)
+{
+    const u32 keep0 = rd32(n, RMA_SCRATCH), keep1 = rd32(n, RMA_SCRATCH + 4);
+    begin("greg-nv3-rma-partial", "envytools prma.rst DATA_PARTIAL (8/16-bit accesses); the BIOS writes bytes with it");
+    wr32(n, RMA_SCRATCH, 0x11223344u);
+    if (rd32(n, RMA_SCRATCH) != 0x11223344u) {
+        nvr_logf("  %06x read %08x after 11223344h (PMC ENABLE %08x)", RMA_SCRATCH, rd32(n, RMA_SCRATCH), rd32(n, 0x200));
+        skip(n, "greg-nv3-rma-partial", "the scratch register holds no value");
+        skip(n, "greg-nv3-rma-data-inc", "the scratch register holds no value");
+        wr32(n, RMA_SCRATCH, keep0);
+        return;
+    }
+    rma_select(RMA_ADDR, 1);
+    rma_out32(RMA_SCRATCH);
+    rma_select(RMA_PART, 1);
+    const u8 lane2 = plat_inb(0x3d2);
+    plat_outb(0x3d1, 0xab);
+    const u32 merged = rd32(n, RMA_SCRATCH);
+    nvr_logf("  %06x 11223344h: DATA_PARTIAL 3D2h reads %02x; after ABh to 3D1h %08x", RMA_SCRATCH, lane2, merged);
+    verdict(n, "greg-nv3-rma-partial", lane2 == 0x22 && merged == 0x1122ab44u, "the dword after a byte to 3D1h",
+            0x1122ab44u, merged);
+
+    begin("greg-nv3-rma-data-inc", "envytools prma.rst DATA_INC (NV3:NV4); the step of a dword inferred from its name");
+    wr32(n, RMA_SCRATCH, 0x5a5a0001u);
+    wr32(n, RMA_SCRATCH + 4, 0x5a5a0002u);
+    rma_select(RMA_ADDR, 1);
+    rma_out32(RMA_SCRATCH);
+    rma_select(RMA_DATA_INC, 1);
+    const u32 first = rma_in32(), second = rma_in32();
+    rma_select(RMA_ADDR, 1);
+    const u32 moved = rma_in32();
+    nvr_logf("  two DATA_INC reads from %06x: %08x %08x; ADDR then %08x", RMA_SCRATCH, first, second, moved);
+    verdict(n, "greg-nv3-rma-data-inc", first == 0x5a5a0001u && second == 0x5a5a0002u, "the second DATA_INC read",
+            0x5a5a0002u, second);
+    wr32(n, RMA_SCRATCH, keep0);
+    wr32(n, RMA_SCRATCH + 4, keep1);
+}
+
+static void case_rma(nvr *n)
+{
+    static const char *src = "envytools prma.rst (SIG, ADDR, DATA, DATA_PARTIAL, *_INC on NV3) and nv3 pcrtc.rst (CR38)";
+    if (n->chipset != 3) {
+        skip(n, "greg-nv3-rma", "the real mode access window is the RIVA 128's");
+        return;
+    }
+    crtc_wr(0x1f, 0x57);
+    seq_wr(6, 0x57);
+    const u8 cr38 = crtc_rd(0x38);
+
+    begin("greg-nv3-rma-sig", src);
+    const u32 sig_bar0 = rd32(n, 0x7100);
+    rma_select(RMA_SIG, 1);
+    const u32 sig_port = rma_in32();
+    nvr_logf("  7100h %08x, 3D0h-3D3h (CR38 1) %08x", sig_bar0, sig_port);
+    verdict(n, "greg-nv3-rma-sig", sig_bar0 == RMA_SIGNATURE && sig_port == RMA_SIGNATURE,
+            "SIG at 7100h and through the ports", RMA_SIGNATURE, sig_bar0 != RMA_SIGNATURE ? sig_bar0 : sig_port);
+
+    begin("greg-nv3-rma-lock", "ELSA BIOS: unlocks (SR06 57h) when 3D0h-3D1h read FFFFh; riva_hw.c locks with 99h");
+    seq_wr(6, 0x99);
+    const u32 locked = rma_in32();
+    seq_wr(6, 0x57);
+    const u32 unlocked = rma_in32();
+    nvr_logf("  SIG through the ports: locked %08x, unlocked again %08x", locked, unlocked);
+    verdict(n, "greg-nv3-rma-lock", locked == 0xffffffffu && unlocked == RMA_SIGNATURE,
+            "3D0h-3D3h while SR06 locks them", 0xffffffffu, locked);
+
+    begin("greg-nv3-rma-read", "ELSA BIOS C000:3663h-3736h: ADDR (CR38 3), DATA (CR38 5) from 3D2h before 3D0h");
+    static const u32 regs[3] = { 0x000000, 0x100000, 0x101000 }; /* BOOT_0, PFB_BOOT_0, the straps */
+    int same = 1;
+    u32 want = 0, got = 0;
+    for (unsigned i = 0; i < 3; i++) {
+        const u32 bios = rma_read_bios(regs[i]);
+        const u32 ordered = rma_in32();
+        const u32 direct = rd32(n, regs[i]);
+        nvr_logf("  %06x: BAR0 %08x, DATA high half first %08x, low byte first %08x", regs[i], direct, bios, ordered);
+        if (same && (bios != direct || ordered != direct)) {
+            same = 0;
+            want = direct;
+            got = bios != direct ? bios : ordered;
+        }
+    }
+    verdict(n, "greg-nv3-rma-read", same, "DATA against BAR0", want, got);
+
+    begin("greg-nv3-rma-write-enable", "envytools nv3 pcrtc.rst: CR38 bit 0 enables port 3D0h");
+    rma_select(RMA_ADDR, 1);
+    rma_out32(0x101000);
+    rma_select(RMA_ADDR, 0);
+    rma_out32(0x000200);
+    rma_select(RMA_ADDR, 1);
+    const u32 addr = rma_in32();
+    verdict(n, "greg-nv3-rma-write-enable", addr == 0x101000, "ADDR after writes with CR38 bit 0 clear", 0x101000,
+            addr);
+
+    rma_scratch_cases(n);
+
+    /* No source says where an ADDR of 16 MiB and up goes; the model takes BAR1. */
+    begin("greg-nv3-rma-bar1", "no source: ADDR from 16 MiB (the model: BAR1)");
+    if (!n->bar1) {
+        skip(n, "greg-nv3-rma-bar1", "BAR1 not mapped");
+    } else {
+        const u32 keep = vrd32(n, VRAM_SCRATCH);
+        vwr32(n, VRAM_SCRATCH, 0);
+        rma_select(RMA_ADDR, 1);
+        rma_out32((16u << 20) + VRAM_SCRATCH);
+        rma_select(RMA_DATA, 1);
+        rma_out32(0xc33c5aa5u);
+        const u32 landed = vrd32(n, VRAM_SCRATCH);
+        vwr32(n, VRAM_SCRATCH, keep);
+        n->info++;
+        nvr_logf("RESULT greg-nv3-rma-bar1 INFO C33C5AA5h written at ADDR %08x: BAR1 %06x reads %08x",
+                 (16u << 20) + VRAM_SCRATCH, VRAM_SCRATCH, landed);
+    }
+    crtc_wr(0x38, cr38);
+}
+
+/* PRMFB: envytools rnndb nv_vga.xml has it at BAR0 A0000h-BFFFFh from NV3 on, and nv1-vram.rst names it the host's
+   access to the VGA memory area. A byte written through it must read back through the legacy window at the same
+   address (/dev/mem), and the other way round. The address is 7F00h into the window GR06 maps (past an 80x25 text
+   screen), put back after. */
+static void case_prmfb(nvr *n)
+{
+    static const char *id = "greg-nv3-prmfb";
+    begin(id, "envytools rnndb nv_vga.xml PRMFB (A0000h, NV3-), nv1-vram.rst: host access to the VGA memory area");
+    if (n->chipset != 3) {
+        skip(n, id, "a RIVA 128 case (the later chips' PRMFB is not in the matrix)");
+        return;
+    }
+    if (!n->vga) {
+        skip(n, id, "/dev/mem's VGA window not mapped");
+        return;
+    }
+    static const u32 bases[4] = { 0, 0, 0x10000, 0x18000 };
+    plat_outb(0x3ce, 6);
+    const u8 gr06 = plat_inb(0x3cf);
+    const u32 off = bases[(gr06 >> 2) & 3] + 0x7f00;
+    const u8 keep = n->vga[off];
+    wr8(n, 0xa0000 + off, 0x5a);
+    const u8 legacy = n->vga[off];
+    n->vga[off] = 0xa5;
+    const u8 bar0 = rd8(n, 0xa0000 + off);
+    n->vga[off] = keep;
+    nvr_logf("  GR06 %02x, window offset %05x: 5Ah through BAR0 reads %02x at A0000h + offset; A5h there reads %02x "
+             "through BAR0", gr06, off, legacy, bar0);
+    verdict(n, id, legacy == 0x5a && bar0 == 0xa5, "the legacy window and BAR0's PRMFB", 0x5aa5,
+            (u32) legacy << 8 | bar0);
+}
+
+/* Byte and word writes into a register: the ELSA BIOS's POST writes PFB_BOOT_0, PBUS 1084h and the PLLs at
+   680504h-68050Fh a byte at a time (DATA_PARTIAL; NV4_TRACE of POST), and the drivers read the whole values back, so
+   a register takes a byte lane alone (inferred). The case writes lane 2 of 1084h, which keeps every bit
+   (greg-pbus-1084-rmw), then lanes 2-3 as a word, and puts it back. */
+static void case_lanes(nvr *n)
+{
+    static const char *id = "greg-nv3-bar0-lanes";
+    begin(id, "ELSA BIOS POST writes 100000h, 1084h, 680504h-68050Fh by bytes; the drivers read them whole (inferred)");
+    if (n->chipset != 3) {
+        skip(n, id, "a RIVA 128 case");
+        return;
+    }
+    const u32 keep = rd32(n, 0x1084);
+    wr8(n, 0x1086, 0x5a);
+    const u32 byte = rd32(n, 0x1084);
+    wr16(n, 0x1086, 0xa55a);
+    const u32 word = rd32(n, 0x1084);
+    wr32(n, 0x1084, keep);
+    const u32 want_byte = (keep & 0xff00ffffu) | 0x005a0000u, want_word = (keep & 0x0000ffffu) | 0xa55a0000u;
+    nvr_logf("  1084h %08x; after 5Ah to 1086h %08x; after A55Ah to 1086h %08x", keep, byte, word);
+    verdict(n, id, byte == want_byte && word == want_word, "1084h after a byte and a word to its upper half",
+            want_word, byte != want_byte ? byte : word);
+}
+
 void nvr_run_registers(nvr *n)
 {
     case_rom_copy(n); /* first: it reads PRAMIN as POST left it */
@@ -700,6 +917,9 @@ void nvr_run_registers(nvr *n)
     case_pbus(n);
     case_debug0(n);
     case_dma_tlb(n);
+    case_rma(n);
+    case_prmfb(n);
+    case_lanes(n);
 }
 
 /* ---- V2: the cursor image in instance memory ---- */

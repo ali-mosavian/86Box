@@ -37,6 +37,7 @@ enum {
 #define H_NOTIFY      0x4E0D0004u
 #define H_NOTIFY_CASE 0x4E0D0005u /* a case object's own notifier (100h), at REC_CASE of the notifier page */
 #define H_NOTIFY_BUF  0x4E0D0006u /* M2MF's buffer notifier (308h), at REC_BUF */
+#define H_NOTIFY_WIDE 0x4E0D0007u /* four records at REC_WIDE, for a notify style's slot */
 #define H_CHAN        0x4E0D0100u
 #define H_CHAN2       0x4E0D0180u /* the second channel of the two-channel cases */
 #define H_EVENT       0x4E0E0000u /* events: H_EVENT plus a running number */
@@ -44,6 +45,7 @@ enum {
 
 #define REC_CASE 0x100
 #define REC_BUF  0x200
+#define REC_WIDE 0x300
 
 #define TEST_BYTES (1024u * 1024)
 #define SYNC_SUBC  7
@@ -60,7 +62,7 @@ static const struct {
 static HANDLE       vxd = INVALID_HANDLE_VALUE;
 static nvio_t       nvio;
 static HDC          hdc;
-static u32          client, chan_handle, flat_ds, test_off, next_object;
+static u32          client, chan_handle, flat_ds, test_off, fb_end, next_object;
 static volatile u8 *chan;
 static int          stalled;
 static u32          bound[8];
@@ -365,6 +367,13 @@ static unsigned subc_of(nvc *n, u32 h)
     return s;
 }
 
+/* Binds `h` again on its subchannel (method 0). */
+static void rebind(nvc *n, u32 h)
+{
+    if (h)
+        pio_write(n, subc_of(n, h), 0, &h, 1);
+}
+
 static void m(nvc *n, u32 h, u32 mthd, u32 data)
 {
     if (h)
@@ -624,6 +633,12 @@ static void s_rm(nvc *n, int phase)
 
 static const u32 colors[4] = { 0xF80000u, 0x00F800u, 0x0000F8u, 0x8040C0u };
 
+/* An X8R8G8B8 colour of 5-bit levels as X1R5G5B5 (RM colour format 01000000h) when `c15`. */
+static u32 col15(u32 c, int c15)
+{
+    return c15 ? ((c >> 9) & 0x7C00u) | ((c >> 6) & 0x03E0u) | ((c >> 3) & 0x001Fu) : c;
+}
+
 /* Bit k of a word of monochrome image data: CGA6 order (bit 7 of each byte leftmost, 304h = 1 as the display
    drivers set it) or LE (bit 0 leftmost, 304h = 0). */
 static int mono_bit(u32 word, unsigned k, int cga6)
@@ -647,6 +662,25 @@ static void ref_mono(nvc_target *t, const nvc_pipe *p, int x, int y, unsigned w,
         else if (opaque)
             nvc_ref_plot(t, p, px, py, 0xFF000000u | c0);
     }
+}
+
+/* The start of most cases below: a 40x24 target of `fmt` with the pattern, its surface, and an object of `cls`
+   patched into it. 0 when the RM refused one; the case is then skipped. */
+static u32 start_2d(nvc *n, nvc_target *t, nvc_pipe *p, u32 fmt, u32 cls)
+{
+    u32 s, o;
+    nvc_target_init(n, t, fmt, 40, 24, 0);
+    nvc_target_pattern(n, t);
+    nvc_pipe_init(p);
+    p->op = 3;
+    s     = surface(n, t);
+    o     = object(n, cls, 0);
+    if (n->case_refused) {
+        skip_case(n, "class refused");
+        return 0;
+    }
+    link(n, o, s, 0x204, 0x0E);
+    return o;
 }
 
 /* Rectangles 1Eh: three rectangles of distinct colors. */
@@ -1305,13 +1339,15 @@ static void c_plane(nvc *n, int saved)
 
 /* Direct3D 5 points with zeta 47h: a run of eight points from 7FCh, each a color (800h) and a zeta (804h) word, X
    stepping by one; wired as 48h is (clip stage, zeta object, 46h patchcords). 300h is the colour format, as the
-   RM's table gives it the handler of the image classes' 300h. Zeta always, no zeta write. */
-static void c_zpoint(nvc *n)
+   RM's table gives it the handler of the image classes' 300h. Zeta always, no zeta write. With `alpha_test`, 308h
+   (hardware 18h D3D0_ALPHA: bits 11:8 a Direct3D compare, 7:0 the reference) passes alphas above 80h and the odd
+   points carry alpha 40h: they draw nothing. */
+static void c_zpoint(nvc *n, int alpha_test)
 {
     static nvc_target t;
     u32               s, zp, op, c, z, zeta, i;
     nvc_pipe          p;
-    nvc_case_begin(n, "47-zpoint");
+    nvc_case_begin(n, alpha_test ? "47-zpoint-alpha-test" : "47-zpoint");
     nvc_target_init(n, &t, NVC_S_X1R5G5B5, 32, 32, 0);
     nvc_target_pattern(n, &t);
     nvc_pipe_init(&p);
@@ -1343,29 +1379,58 @@ static void c_zpoint(nvc *n)
     m(n, c, 0x304, xy16(t.w, t.h));
     m(n, zp, 0x300, 1);
     m(n, zp, 0x304, 0x44080000u);
+    if (alpha_test)
+        m(n, zp, 0x308, 5u << 8 | 0x80); /* D3DCMP_GREATER than 80h */
     m(n, zp, 0x7FC, xy16(6, 9));
     for (i = 0; i < 8; i++) {
-        m(n, zp, 0x800, 0xFF00F800u);
+        const int dropped = alpha_test && (i & 1);
+        m(n, zp, 0x800, dropped ? 0x4000F800u : 0xFF00F800u);
         m(n, zp, 0x804, 0x80000000u);
-        nvc_ref_plot(&t, &p, 6 + (int) i, 9, 0xFF00F800u);
+        if (!dropped)
+            nvc_ref_plot(&t, &p, 6 + (int) i, 9, 0xFF00F800u);
     }
+    if (alpha_test)
+        t.note = "alpha test GREATER 80h: the odd points (alpha 40h) store nothing";
     nv3_sync(n, "draw");
     end_case(n, &t);
 }
 
 /* ---- Direct3D 5 class 48h ---- */
 
+/* Triangle `tri` (three X, Y pairs) into vertex slots 0-2 of 48h `d3d`: the last vertex closes triangle (2,1,0); every
+   vertex samples the texture's middle and has specular `specular`. */
+static void d3d_triangle(nvc *n, u32 d3d, const float *tri, u32 specular)
+{
+    u32 i;
+    for (i = 0; i < 3; i++) {
+        u32 base = 0x1000 + 0x20 * i, v[8];
+        v[0] = 0xFF000000u | (i == 2 ? 0x222012u : i * 0x111111u);
+        v[1] = specular;
+        v[2] = nvc_fbits(tri[2 * i]);
+        v[3] = nvc_fbits(tri[2 * i + 1]);
+        v[4] = nvc_fbits(0.5f);
+        v[5] = nvc_fbits(1.0f);
+        v[6] = nvc_fbits(0.5f);
+        v[7] = nvc_fbits(0.5f);
+        pio_write(n, subc_of(n, d3d), base, v, 8);
+    }
+}
+
 /* As both drivers wire it: the D3D image through a clip stage (10h, a clip rectangle 19h) into a 16-bit surface;
    zeta through a 45h object, 46h patchcords both ways. The texture and the vertices are pure green. Mode 1 adds
    alpha (318h, outside the RM's 300h-314h window). Mode 2 syncs on the rectangle between the state and the
    vertices: both RMs set PGRAPH DEBUG_2 bit 28, so the object switch drops the D3D state, the vertices raise a
-   missing-state interrupt and nothing is drawn. */
+   missing-state interrupt and nothing is drawn. Mode 3 sets the colour key of 308h (bit 16 on, bits 15:0 the
+   X1R5G5B5 key): a triangle keyed on the texture's green draws nothing, one keyed on red draws green. */
 static void c_d3d(nvc *n, int mode)
 {
-    static const char *const names[3] = { "", "-alpha", "-switch" };
+    static const char *const names[4] = { "", "-alpha", "-switch", "-color-key" };
     const int                alpha    = mode == 1;
     static nvc_target  t;
     static const float tri[6] = { 3.0f, 4.0f, 28.0f, 7.0f, 9.0f, 27.0f };
+    static const float keyed[6] = { 2.0f, 2.0f, 14.0f, 2.0f, 2.0f, 14.0f }, shown[6] = { 17.0f, 17.0f, 30.0f, 17.0f,
+                                                                                         17.0f, 30.0f };
+    const u32          format = 1u << 20 | 2u << 24 | 2u << 28; /* X1R5G5B5, 4x4 */
     u32                s, d3d, op, c, z, zeta, tex, words[8], green = 0xFF00FF00u, i;
     nvc_case_begin(n, "48-flat%s", names[mode]);
     nvc_target_init(n, &t, NVC_S_X1R5G5B5, 32, 32, 0);
@@ -1402,7 +1467,7 @@ static void c_d3d(nvc *n, int mode)
     m(n, d3d, 0x100, H_NOTIFY);
     m(n, d3d, 0x300, H_FBDMA);
     m(n, d3d, 0x304, test_off + tex);
-    m(n, d3d, 0x308, 1u << 20 | 2u << 24 | 2u << 28); /* X1R5G5B5, 4x4 */
+    m(n, d3d, 0x308, mode == 3 ? format | 1u << 16 | 0x03E0 : format);
     m(n, d3d, 0x30C, 0);
     m(n, d3d, 0x310, 0x0000FF00u);
     m(n, d3d, 0x314, 0x440811F0u); /* clamp, normal source, no cull, Z ALWAYS no write, color always */
@@ -1410,23 +1475,19 @@ static void c_d3d(nvc *n, int mode)
         m(n, d3d, 0x318, 0x800);
     if (mode == 2)
         nv3_sync(n, "state");
-    for (i = 0; i < 3; i++) {
-        u32 base = 0x1000 + 0x20 * i, v[8];
-        /* Slot i; the last vertex closes triangle (2,1,0). */
-        v[0] = 0xFF000000u | (i == 2 ? 0x222012u : i * 0x111111u);
-        v[1] = green;
-        v[2] = nvc_fbits(tri[2 * i]);
-        v[3] = nvc_fbits(tri[2 * i + 1]);
-        v[4] = nvc_fbits(0.5f);
-        v[5] = nvc_fbits(1.0f);
-        v[6] = nvc_fbits(0.5f);
-        v[7] = nvc_fbits(0.5f);
-        pio_write(n, subc_of(n, d3d), base, v, 8);
+    if (mode == 3) {
+        d3d_triangle(n, d3d, keyed, green);
+        m(n, d3d, 0x308, format | 1u << 16 | 0x7C00);
+        d3d_triangle(n, d3d, shown, green);
+        nvc_ref_flat_triangle(&t, shown, green);
+        t.note = "upper left keyed on the texture's green: nothing; lower right keyed on red: drawn";
+    } else {
+        d3d_triangle(n, d3d, tri, green);
+        if (mode == 2)
+            t.note = "object switch with DEBUG_2 bit 28: D3D state dropped, nothing drawn";
+        else
+            nvc_ref_flat_triangle(&t, tri, green);
     }
-    if (mode == 2)
-        t.note = "object switch with DEBUG_2 bit 28: D3D state dropped, nothing drawn";
-    else
-        nvc_ref_flat_triangle(&t, tri, green);
     nv3_sync(n, "draw");
     end_case(n, &t);
 }
@@ -1436,14 +1497,15 @@ static void c_d3d(nvc *n, int mode)
    records and always writes 0 to M2MF 328h) ---- */
 
 static int case_notifiers; /* H_NOTIFY_CASE and H_NOTIFY_BUF were made */
+static int wide_notifier;  /* H_NOTIFY_WIDE was made */
 
-/* A rectangle into `t` with the case notifier as its own (100h), drawn once and synced so the RM has built its
+/* A rectangle into `t` with notifier `note` as its own (100h), drawn once and synced so the RM has built its
    patch and PGRAPH takes the rectangle's methods itself: the notify cases need the chip's path, not the RM's
    resend through CACHE0. */
-static void notify_rect(nvc *n, u32 s, u32 o, nvc_target *t, nvc_pipe *p)
+static void notify_rect(nvc *n, u32 s, u32 o, nvc_target *t, nvc_pipe *p, u32 note)
 {
     link(n, o, s, 0x204, 0x0E);
-    m(n, o, 0x100, H_NOTIFY_CASE);
+    m(n, o, 0x100, note);
     m(n, o, 0x300, 1);
     m(n, o, 0x304, colors[0]);
     m(n, o, 0x400, xy16(2, 3));
@@ -1481,7 +1543,7 @@ static void c_notify_event(nvc *n)
         skip_case(n, "no event call in this RM");
         return;
     }
-    notify_rect(n, s, o, &t, &p);
+    notify_rect(n, s, o, &t, &p, H_NOTIFY_CASE);
     record_clear(own);
     m(n, o, 0x104, 1);
     m(n, o, 0x304, colors[1]);
@@ -1520,7 +1582,7 @@ static void c_notify_trapped(nvc *n)
         skip_case(n, "class or case notifier refused");
         return;
     }
-    notify_rect(n, s, o, &t, &p);
+    notify_rect(n, s, o, &t, &p, H_NOTIFY_CASE);
     record_clear(own);
     m(n, o, 0x104, 0);
     m(n, o, 0x300, 1);
@@ -1950,6 +2012,1450 @@ static void s_chan(nvc *n, int phase)
     c_polyline_channels(n);
 }
 
+/* ---- method forms besides the ones above: GDI types B-E, LIN's polylines, and the 32-bit, polyline and mesh
+   forms of 1Bh-1Dh, as envytools' hwtest lists them (pgraph_class_solid.cc: GdiNv3, Line, Tri; rnndb
+   graph/nv3_gdi.xml, nv1_solid.xml). 3.37 fills GDI's clipped rectangles with type B, draws text with C, D and
+   E, and polylines with LIN's 600h-60Ch (traced in its own channel); no NVIDIA driver sends the others. ---- */
+
+static const u32 mono_rows[4] = { 0xF00FF00Fu, 0x81422418u, 0x00FF00FFu, 0x5AA5C33Cu };
+
+/* Type B: a clip (7F4h top left, 7F8h bottom right, exclusive) and colour (7FCh), then rectangles from two
+   corners (800h, 804h), each cut to the clip. */
+static void c_gdi_b(nvc *n, u32 fmt)
+{
+    static nvc_target t;
+    static const int  r[3][4] = { { 2, 2, 14, 10 }, { 20, 6, 37, 22 }, { 9, 15, 17, 19 } };
+    nvc_pipe          p;
+    u32               o;
+    unsigned          i;
+    nvc_case_begin(n, "4B-gdi-b-s%X", fmt);
+    if (!(o = start_2d(n, &t, &p, fmt, 0x4B)))
+        return;
+    m(n, o, 0x300, 1);
+    m(n, o, 0x7F4, xy16(5, 4));
+    m(n, o, 0x7F8, xy16(30, 20));
+    m(n, o, 0x7FC, colors[0]);
+    p.clip = 1;
+    p.cx0  = 5;
+    p.cy0  = 4;
+    p.cx1  = 30;
+    p.cy1  = 20;
+    for (i = 0; i < 3; i++) {
+        m(n, o, 0x800 + 8 * i, xy16(r[i][0], r[i][1]));
+        m(n, o, 0x804 + 8 * i, xy16(r[i][2], r[i][3]));
+        nvc_ref_rect(&t, &p, r[i][0], r[i][1], r[i][2] - r[i][0], r[i][3] - r[i][1], 0xFF000000u | colors[0]);
+    }
+    t.note = "corners and clip exclusive at the bottom right";
+    nv3_sync(n, "draw");
+    end_case(n, &t);
+}
+
+/* Type C: clip (BECh, BF0h), colour 1 (BF4h), size (BF8h) and point (BFCh), then a transparent monochrome image
+   (C00h-DFCh) whose bits run on across rows: 12x4 pixels in two words, the clip cutting its first two columns. */
+static void c_gdi_c(nvc *n, u32 fmt)
+{
+    static nvc_target t;
+    nvc_pipe          p;
+    u32               o;
+    nvc_case_begin(n, "4B-gdi-c-s%X", fmt);
+    if (!(o = start_2d(n, &t, &p, fmt, 0x4B)))
+        return;
+    m(n, o, 0x300, 1);
+    m(n, o, 0x304, 1);
+    m(n, o, 0xBEC, xy16(6, 0));
+    m(n, o, 0xBF0, xy16(40, 24));
+    m(n, o, 0xBF4, colors[1]);
+    m(n, o, 0xBF8, xy16(12, 4));
+    m(n, o, 0xBFC, xy16(4, 5));
+    m_data(n, o, 0xC00, 128, mono_rows, 2);
+    p.clip = 1;
+    p.cx0  = 6;
+    p.cx1  = 40;
+    p.cy1  = 24;
+    ref_mono(&t, &p, 4, 5, 12, 12, 4, mono_rows, 1, 0, colors[1], 0);
+    t.note = "bits run on across rows, CGA6 order";
+    nv3_sync(n, "draw");
+    end_case(n, &t);
+}
+
+/* Type D: clip (FE8h, FECh), colour 1 (FF0h), size sent (FF4h) and drawn (FF8h), point (FFCh), then a transparent
+   image (1000h-11FCh): rows of 32 bits drawn 20 wide, as NV3GeneralText pads glyph rows. */
+static void c_gdi_d(nvc *n, u32 fmt)
+{
+    static nvc_target t;
+    nvc_pipe          p;
+    u32               o;
+    nvc_case_begin(n, "4B-gdi-d-s%X", fmt);
+    if (!(o = start_2d(n, &t, &p, fmt, 0x4B)))
+        return;
+    m(n, o, 0x300, 1);
+    m(n, o, 0x304, 1);
+    m(n, o, 0xFE8, xy16(0, 0));
+    m(n, o, 0xFEC, xy16(40, 24));
+    m(n, o, 0xFF0, colors[1]);
+    m(n, o, 0xFF4, xy16(32, 4));
+    m(n, o, 0xFF8, xy16(20, 4));
+    m(n, o, 0xFFC, xy16(5, 3));
+    m_data(n, o, 0x1000, 128, mono_rows, 4);
+    ref_mono(&t, &p, 5, 3, 32, 20, 4, mono_rows, 1, 0, colors[1], 0);
+    t.note = "32 bits a row, 20 drawn";
+    nv3_sync(n, "draw");
+    end_case(n, &t);
+}
+
+/* Type E: clip (13E4h, 13E8h), colours 0 and 1 (13ECh, 13F0h), sizes (13F4h, 13F8h) and point (13FCh), then an
+   opaque image (1400h-15FCh), as NV3MonoScanlineImageTransfer sends it: 28 of 32 columns drawn, the clip cutting
+   at 24. */
+static void c_gdi_e(nvc *n, u32 fmt)
+{
+    static nvc_target t;
+    nvc_pipe          p;
+    u32               o;
+    nvc_case_begin(n, "4B-gdi-e-s%X", fmt);
+    if (!(o = start_2d(n, &t, &p, fmt, 0x4B)))
+        return;
+    m(n, o, 0x300, 1);
+    m(n, o, 0x304, 1);
+    m(n, o, 0x13E4, xy16(0, 0));
+    m(n, o, 0x13E8, xy16(24, 24));
+    m(n, o, 0x13EC, colors[2]);
+    m(n, o, 0x13F0, colors[1]);
+    m(n, o, 0x13F4, xy16(32, 3));
+    m(n, o, 0x13F8, xy16(28, 3));
+    m(n, o, 0x13FC, xy16(2, 10));
+    m_data(n, o, 0x1400, 128, mono_rows, 3);
+    p.clip = 1;
+    p.cx1  = 24;
+    p.cy1  = 24;
+    ref_mono(&t, &p, 2, 10, 32, 28, 3, mono_rows, 1, colors[2], colors[1], 1);
+    t.note = "32 bits a row, 28 drawn, clipped at 24";
+    nv3_sync(n, "draw");
+    end_case(n, &t);
+}
+
+/* A polyline's points and the colour of the segment that ends at each, for the polyline cases. */
+typedef struct poly_pt {
+    int x, y;
+    u32 color;
+} poly_pt;
+
+/* The reference of a polyline through `count` points; `ends` draws each segment's last pixel too (LINE). */
+static void ref_poly(nvc_target *t, const nvc_pipe *p, const poly_pt *v, unsigned count, int ends)
+{
+    unsigned i;
+    for (i = 1; i < count; i++) {
+        nvc_ref_line(t, p, v[i - 1].x, v[i - 1].y, v[i].x, v[i].y, 0xFF000000u | v[i].color);
+        if (ends)
+            nvc_ref_plot(t, p, v[i].x, v[i].y, 0xFF000000u | v[i].color);
+    }
+}
+
+/* LIN 1Ch polylines as 3.37 draws GDI's: a pair (400h, 404h), points drawn on from the last (500h), then colour
+   and point pairs (600h-614h); each segment leaves its last pixel. */
+static void c_polylin(nvc *n, u32 fmt)
+{
+    static nvc_target    t;
+    static const poly_pt v[7] = { { 2, 2, 0 },          { 36, 2, 0xF80000u }, { 36, 21, 0xF80000u },
+                                  { 4, 21, 0xF80000u }, { 4, 6, 0x0000F8u },  { 30, 6, 0x8040C0u },
+                                  { 12, 16, 0x00F800u } };
+    nvc_pipe             p;
+    u32                  o;
+    unsigned             i;
+    nvc_case_begin(n, "1C-polylin-s%X", fmt);
+    if (!(o = start_2d(n, &t, &p, fmt, 0x1C)))
+        return;
+    m(n, o, 0x300, 1);
+    m(n, o, 0x304, v[1].color);
+    m(n, o, 0x400, xy16(v[0].x, v[0].y));
+    m(n, o, 0x404, xy16(v[1].x, v[1].y));
+    m(n, o, 0x500, xy16(v[2].x, v[2].y));
+    m(n, o, 0x504, xy16(v[3].x, v[3].y));
+    for (i = 4; i < 7; i++) {
+        m(n, o, 0x600 + 8 * (i - 4), v[i].color);
+        m(n, o, 0x604 + 8 * (i - 4), xy16(v[i].x, v[i].y));
+    }
+    ref_poly(&t, &p, v, 7, 0);
+    t.note = "Bresenham reference of the NV4 2D chapter";
+    nv3_sync(n, "draw");
+    end_case(n, &t);
+}
+
+/* LINE 1Bh's other forms: LINE32 (480h-48Ch, X and Y words), then a POLYLINE point (500h), a POLYLINE32 point
+   (580h, 584h) and a CPOLYLINE colour and point (600h, 604h), each drawing on from the last with both ends. */
+static void c_line_forms(nvc *n)
+{
+    static nvc_target    t;
+    static const poly_pt v[5] = {
+        { 2, 2, 0 }, { 30, 2, 0xF80000u }, { 30, 10, 0xF80000u }, { 10, 18, 0xF80000u }, { 3, 9, 0x0000F8u }
+    };
+    nvc_pipe             p;
+    u32                  o;
+    nvc_case_begin(n, "1B-line-forms");
+    if (!(o = start_2d(n, &t, &p, NVC_S_X8R8G8B8, 0x1B)))
+        return;
+    m(n, o, 0x300, 1);
+    m(n, o, 0x304, v[1].color);
+    m(n, o, 0x480, (u32) v[0].x);
+    m(n, o, 0x484, (u32) v[0].y);
+    m(n, o, 0x488, (u32) v[1].x);
+    m(n, o, 0x48C, (u32) v[1].y);
+    m(n, o, 0x500, xy16(v[2].x, v[2].y));
+    m(n, o, 0x580, (u32) v[3].x);
+    m(n, o, 0x584, (u32) v[3].y);
+    m(n, o, 0x600, v[4].color);
+    m(n, o, 0x604, xy16(v[4].x, v[4].y));
+    ref_poly(&t, &p, v, 5, 1);
+    t.note = "Bresenham reference of the NV4 2D chapter, end points drawn";
+    nv3_sync(n, "draw");
+    end_case(n, &t);
+}
+
+/* LIN 1Ch's 32-bit forms: a LIN32 pair (480h-48Ch) and a POLYLIN32 point (580h, 584h), then a second LIN32
+   pair in another colour; last pixels left. */
+static void c_lin_forms(nvc *n)
+{
+    static nvc_target    t;
+    static const poly_pt v[3] = { { 2, 2, 0 }, { 30, 2, 0xF80000u }, { 30, 12, 0xF80000u } };
+    nvc_pipe             p;
+    u32                  o;
+    nvc_case_begin(n, "1C-lin-forms");
+    if (!(o = start_2d(n, &t, &p, NVC_S_X8R8G8B8, 0x1C)))
+        return;
+    m(n, o, 0x300, 1);
+    m(n, o, 0x304, v[1].color);
+    m(n, o, 0x480, (u32) v[0].x);
+    m(n, o, 0x484, (u32) v[0].y);
+    m(n, o, 0x488, (u32) v[1].x);
+    m(n, o, 0x48C, (u32) v[1].y);
+    m(n, o, 0x580, (u32) v[2].x);
+    m(n, o, 0x584, (u32) v[2].y);
+    m(n, o, 0x304, colors[1]);
+    m(n, o, 0x480, 5);
+    m(n, o, 0x484, 20);
+    m(n, o, 0x488, 35);
+    m(n, o, 0x48C, 14);
+    ref_poly(&t, &p, v, 3, 0);
+    nvc_ref_line(&t, &p, 5, 20, 35, 14, 0xFF000000u | colors[1]);
+    t.note = "Bresenham reference of the NV4 2D chapter";
+    nv3_sync(n, "draw");
+    end_case(n, &t);
+}
+
+/* TRIANGLE 1Dh's other forms: TRIANGLE32 (320h-334h), then a strip from it: TRIMESH (400h), TRIMESH32 (480h,
+   484h) and CTRIMESH (580h colour, 584h), each vertex replacing the oldest and drawing; then CTRIANGLE (500h
+   colour, 504h-50Ch). */
+static void c_tri_forms(nvc *n)
+{
+    static nvc_target t;
+    static const int  v[6][2] = { { 2, 2 }, { 2, 12 }, { 12, 2 }, { 12, 12 }, { 22, 2 }, { 22, 12 } };
+    static const int  ct[6]   = { 26, 2, 38, 2, 32, 12 };
+    nvc_pipe          p;
+    u32               o;
+    unsigned          i;
+    nvc_case_begin(n, "1D-tri-forms");
+    if (!(o = start_2d(n, &t, &p, NVC_S_X8R8G8B8, 0x1D)))
+        return;
+    m(n, o, 0x300, 1);
+    m(n, o, 0x304, colors[0]);
+    for (i = 0; i < 3; i++) {
+        m(n, o, 0x320 + 8 * i, (u32) v[i][0]);
+        m(n, o, 0x324 + 8 * i, (u32) v[i][1]);
+    }
+    m(n, o, 0x400, xy16(v[3][0], v[3][1]));
+    m(n, o, 0x480, (u32) v[4][0]);
+    m(n, o, 0x484, (u32) v[4][1]);
+    m(n, o, 0x580, colors[1]);
+    m(n, o, 0x584, xy16(v[5][0], v[5][1]));
+    m(n, o, 0x500, colors[2]);
+    for (i = 0; i < 3; i++)
+        m(n, o, 0x504 + 4 * i, xy16(ct[2 * i], ct[2 * i + 1]));
+    for (i = 0; i < 4; i++) {
+        const int tri[6] = { v[i][0], v[i][1], v[i + 1][0], v[i + 1][1], v[i + 2][0], v[i + 2][1] };
+        nvc_ref_triangle(&t, &p, tri, 0xFF000000u | colors[i < 3 ? 0 : 1]);
+    }
+    nvc_ref_triangle(&t, &p, ct, 0xFF000000u | colors[2]);
+    t.note = "top-left fill rule of the NV4 2D chapter";
+    nv3_sync(n, "draw");
+    end_case(n, &t);
+}
+
+static void s_forms(nvc *n, int phase)
+{
+    static const u32 fmts[2] = { NVC_S_X1R5G5B5, NVC_S_X8R8G8B8 };
+    unsigned         i;
+    if (phase) {
+        c_line_forms(n);
+        c_lin_forms(n);
+        c_tri_forms(n);
+        return;
+    }
+    for (i = 0; i < 2; i++) {
+        c_gdi_b(n, fmts[i]);
+        c_gdi_c(n, fmts[i]);
+        c_gdi_d(n, fmts[i]);
+        c_gdi_e(n, fmts[i]);
+        c_polylin(n, fmts[i]);
+    }
+}
+
+/* ---- software methods on a hardware object. Once its patch is built an object's methods go to PGRAPH, which
+   traps those its class lacks (INTR bit 0, INVALID bit 0). grService (nv3_mini) passes 200h-308h to
+   classSoftwareMethod for the classes and methods its switch names and error-notifies the rest (0800010Ah): 200h
+   re-patches the output (mthdSetImageOutput), 300h sets the colour format (mthdSetColorFormat, which invalidates
+   the patch to rebuild it), 304h the monochrome one. The display drivers send these only before the patch exists,
+   through CACHE1 to the RM (the cases above). Each case below draws once in X8R8G8B8 (300h = 1), the monochrome
+   classes in CGA6 (304h = 1), syncs, then sends 200h to a patchcord into a second surface over the target's lower
+   half, 304h = 0 (LE) and 300h = 01000000h (X1R5G5B5), and draws the same in 15-bit colours: it must land below,
+   in the same colours, the bits in the other order.
+   The RM resends the method that rebuilds the patch on the subchannel it last recorded for the object
+   (grForceContext). fifoUpdateContext records the last subchannel whose CACHE1 context names the object, and its
+   subchannel table keeps entries of freed objects, so the record can name a subchannel the client never used; the
+   client's next method on its own subchannel then switches back, PGRAPH resets its volatile state (DEBUG_2 bit 28)
+   and the colour is missing (INTR bit 16). Each case binds its object again after the format methods, as a client
+   does: mthdSetObject records the subchannel the client uses. ---- */
+
+#define TRAP_ROW 12
+
+typedef struct trap_class {
+    const char *id;
+    u32         cls;
+    int         mono; /* sends 304h, the monochrome format */
+    void (*draw)(nvc *n, u32 o, nvc_target *t, const nvc_pipe *p, int dy, int c15);
+} trap_class;
+
+static void trap_point(nvc *n, u32 o, nvc_target *t, const nvc_pipe *p, int dy, int c15)
+{
+    static const int pt[4][2] = { { 4, 3 }, { 10, 5 }, { 20, 8 }, { 33, 10 } };
+    unsigned         i;
+    m(n, o, 0x304, col15(colors[0], c15));
+    for (i = 0; i < 4; i++) {
+        m(n, o, 0x400 + 4 * i, xy16(pt[i][0], pt[i][1]));
+        nvc_ref_plot(t, p, pt[i][0], pt[i][1] + dy, 0xFF000000u | colors[0]);
+    }
+}
+
+static void trap_line(nvc *n, u32 o, nvc_target *t, const nvc_pipe *p, int dy, int c15)
+{
+    m(n, o, 0x304, col15(colors[1], c15));
+    m(n, o, 0x400, xy16(2, 2));
+    m(n, o, 0x404, xy16(30, 9));
+    nvc_ref_line(t, p, 2, 2 + dy, 30, 9 + dy, 0xFF000000u | colors[1]);
+    nvc_ref_plot(t, p, 30, 9 + dy, 0xFF000000u | colors[1]);
+}
+
+static void trap_lin(nvc *n, u32 o, nvc_target *t, const nvc_pipe *p, int dy, int c15)
+{
+    m(n, o, 0x304, col15(colors[2], c15));
+    m(n, o, 0x400, xy16(5, 10));
+    m(n, o, 0x404, xy16(36, 1));
+    nvc_ref_line(t, p, 5, 10 + dy, 36, 1 + dy, 0xFF000000u | colors[2]);
+}
+
+static void trap_tri(nvc *n, u32 o, nvc_target *t, const nvc_pipe *p, int dy, int c15)
+{
+    const int v[6] = { 2, 1 + dy, 30, 4 + dy, 8, 10 + dy };
+    m(n, o, 0x304, col15(colors[3], c15));
+    m(n, o, 0x310, xy16(2, 1));
+    m(n, o, 0x314, xy16(30, 4));
+    m(n, o, 0x318, xy16(8, 10));
+    nvc_ref_triangle(t, p, v, 0xFF000000u | colors[3]);
+}
+
+/* GDI type E, opaque: the bit order shows 304h. */
+static void trap_gdi(nvc *n, u32 o, nvc_target *t, const nvc_pipe *p, int dy, int c15)
+{
+    m(n, o, 0x13E4, xy16(0, 0));
+    m(n, o, 0x13E8, xy16(40, TRAP_ROW));
+    m(n, o, 0x13EC, col15(colors[2], c15));
+    m(n, o, 0x13F0, col15(colors[1], c15));
+    m(n, o, 0x13F4, xy16(32, 2));
+    m(n, o, 0x13F8, xy16(32, 2));
+    m(n, o, 0x13FC, xy16(4, 3));
+    m_data(n, o, 0x1400, 128, mono_rows, 2);
+    ref_mono(t, p, 4, 3 + dy, 32, 32, 2, mono_rows, !c15, colors[2], colors[1], 1);
+}
+
+static void trap_bitmap(nvc *n, u32 o, nvc_target *t, const nvc_pipe *p, int dy, int c15)
+{
+    m(n, o, 0x308, col15(colors[2], c15));
+    m(n, o, 0x30C, col15(colors[1], c15));
+    m(n, o, 0x310, xy16(4, 3));
+    m(n, o, 0x314, xy16(32, 2));
+    m(n, o, 0x318, xy16(32, 2));
+    m_data(n, o, 0x400, 32, mono_rows, 2);
+    ref_mono(t, p, 4, 3 + dy, 32, 32, 2, mono_rows, !c15, colors[2], colors[1], 1);
+}
+
+/* An image's pixels as IFC and SIFC take them: a word each, or in X1R5G5B5 two a word, the first in the low half. */
+static unsigned image_words(u32 *words, unsigned count, int c15)
+{
+    unsigned i;
+    for (i = 0; i < count; i++)
+        if (!c15)
+            words[i] = image_pixel(i * 3);
+        else if (i & 1)
+            words[i / 2] |= col15(image_pixel(i * 3), 1) << 16;
+        else
+            words[i / 2] = col15(image_pixel(i * 3), 1);
+    return c15 ? count / 2 : count;
+}
+
+static void trap_ifc(nvc *n, u32 o, nvc_target *t, const nvc_pipe *p, int dy, int c15)
+{
+    u32      words[32];
+    unsigned i, k = image_words(words, 32, c15);
+    m(n, o, 0x304, xy16(5, 3));
+    m(n, o, 0x308, xy16(8, 4));
+    m(n, o, 0x30C, xy16(8, 4));
+    m_data(n, o, 0x400, 32, words, k);
+    for (i = 0; i < 32; i++)
+        nvc_ref_plot(t, p, 5 + (int) (i % 8), 3 + dy + (int) (i / 8), 0xFF000000u | image_pixel(i * 3));
+}
+
+static void trap_sifc(nvc *n, u32 o, nvc_target *t, const nvc_pipe *p, int dy, int c15)
+{
+    u32      words[16];
+    unsigned i, k = image_words(words, 16, c15);
+    m(n, o, 0x304, xy16(4, 4));
+    m(n, o, 0x308, 1u << 20);
+    m(n, o, 0x30C, 1u << 20);
+    m(n, o, 0x310, 0);
+    m(n, o, 0x314, xy16(40, TRAP_ROW));
+    m(n, o, 0x318, xy16(6 * 16, 3 * 16));
+    m_data(n, o, 0x400, 32, words, k);
+    for (i = 0; i < 16; i++)
+        nvc_ref_plot(t, p, 6 + (int) (i % 4), 3 + dy + (int) (i / 4), 0xFF000000u | image_pixel(i * 3));
+}
+
+static const trap_class trap_classes[] = {
+    { "1A-trap-output-format", 0x1A, 0, trap_point },  { "1B-trap-output-format", 0x1B, 0, trap_line },
+    { "1C-trap-output-format", 0x1C, 0, trap_lin },    { "1D-trap-output-format", 0x1D, 0, trap_tri },
+    { "4B-trap-output-format", 0x4B, 1, trap_gdi },    { "22-trap-output-format", 0x22, 1, trap_bitmap },
+    { "21-trap-output-format", 0x21, 0, trap_ifc },    { "36-trap-output-format", 0x36, 0, trap_sifc },
+};
+
+static void c_trap(nvc *n, const trap_class *c)
+{
+    static nvc_target t;
+    nvc_pipe          p;
+    u32               o, low;
+    nvc_case_begin(n, "%s", c->id);
+    if (!(o = start_2d(n, &t, &p, NVC_S_X8R8G8B8, c->cls)))
+        return;
+    low = surface_rows(n, &t, TRAP_ROW);
+    m(n, o, 0x300, 1);
+    if (c->mono)
+        m(n, o, 0x304, 1);
+    c->draw(n, o, &t, &p, 0, 0);
+    nv3_sync(n, "patch");
+    link(n, o, low, 0x204, 0x0E);
+    if (c->mono)
+        m(n, o, 0x304, 0);
+    m(n, o, 0x300, 0x01000000u);
+    rebind(n, o);
+    c->draw(n, o, &t, &p, TRAP_ROW, 1);
+    t.note = "the second draw after 200h, 304h and 300h on the built object";
+    nv3_sync(n, "trapped");
+    end_case(n, &t);
+}
+
+/* Pattern 18h (06h) through a ROP stage as c_rop wires it, ROP F0h (the pattern alone): its colour format (300h)
+   and monochrome format (304h) sent again once the patch is built; the second rectangle, in the lower half, takes
+   the pattern's colours in X1R5G5B5 and its bits in LE order. PGRAPH stores the bitmap in the order of the
+   format it has when 318h-31Ch come (envytools MthdPatternMono), so they are sent again after 304h. */
+static void c_trap_pattern(nvc *n)
+{
+    static nvc_target t;
+    nvc_pipe          p;
+    u32               s, o, op, r, pat, bits = 0xC0300C03u;
+    nvc_case_begin(n, "18-trap-format");
+    nvc_target_init(n, &t, NVC_S_X8R8G8B8, 40, 24, 0);
+    nvc_target_pattern(n, &t);
+    nvc_pipe_init(&p);
+    s   = surface(n, &t);
+    o   = object(n, 0x1E, 0);
+    op  = object(n, 0x13, 0);
+    r   = object(n, 0x43, 0);
+    pat = object(n, 0x18, 0);
+    if (n->case_refused) {
+        skip_case(n, "class refused");
+        return;
+    }
+    m(n, pat, 0x300, 0x00000001u);
+    m(n, pat, 0x304, 1);
+    link(n, r, op, 0x204, 0x33);
+    link(n, s, op, 0x208, 0x0E);
+    link(n, o, op, 0x20C, 0x0E);
+    link(n, pat, op, 0x210, 0x0E);
+    link(n, op, s, 0x204, 0x0E);
+    m(n, r, 0x300, 0xF0);
+    m(n, pat, 0x308, 0);
+    m(n, pat, 0x310, colors[2]);
+    m(n, pat, 0x314, colors[0]);
+    m(n, pat, 0x318, bits);
+    m(n, pat, 0x31C, bits);
+    m(n, o, 0x300, 1);
+    m(n, o, 0x304, colors[1]);
+    m(n, o, 0x400, xy16(4, 1));
+    m(n, o, 0x404, xy16(30, 10));
+    p.op           = 1;
+    p.rop          = 0xF0;
+    p.pattern      = 1;
+    p.pat_select   = 1;
+    p.pat_bits[0]  = mirror_bytes(bits);
+    p.pat_bits[1]  = p.pat_bits[0];
+    p.pat_color[0] = 0xFF000000u | colors[2];
+    p.pat_color[1] = 0xFF000000u | colors[0];
+    nvc_ref_rect(&t, &p, 4, 1, 30, 10, 0xFF000000u | colors[1]);
+    nv3_sync(n, "patch");
+    m(n, pat, 0x304, 0);
+    m(n, pat, 0x300, 0x01000000u);
+    rebind(n, pat);
+    m(n, pat, 0x310, col15(colors[2], 1));
+    m(n, pat, 0x314, col15(colors[0], 1));
+    m(n, pat, 0x318, bits);
+    m(n, pat, 0x31C, bits);
+    m(n, o, 0x304, colors[1]); /* the switch back to the rectangle's subchannel reset VALID */
+    m(n, o, 0x400, xy16(4, 13));
+    m(n, o, 0x404, xy16(30, 10));
+    p.pat_bits[0] = bits;
+    p.pat_bits[1] = bits;
+    nvc_ref_rect(&t, &p, 4, 13, 30, 10, 0xFF000000u | colors[1]);
+    t.note = "second rectangle: X1R5G5B5 pattern colours, LE bits";
+    nv3_sync(n, "trapped");
+    end_case(n, &t);
+}
+
+/* Image solid 17h (03h) as the colour key of c_ifc's keyed image. Once the patch is built 300h and 304h go to
+   PGRAPH's 03h, which has no 300h (NV3 takes the format from the context; envytools hwtest MthdCtxFormat is NV4
+   on): it traps, and grService passes only 200h of classes 01h-05h to classSoftwareMethod and error-notifies the
+   rest (0800010Ah). The format stays X8R8G8B8, the key 304h reaches PGRAPH as 000003E0h, and no pixel of the
+   second image, in the lower half, matches it: it draws whole. */
+static void c_trap_key(nvc *n)
+{
+    static nvc_target t;
+    u32               s, o, op, k, data[32];
+    unsigned          i, pass;
+    nvc_pipe          p;
+    nvc_case_begin(n, "17-format-after-patch");
+    nvc_target_init(n, &t, NVC_S_X8R8G8B8, 40, 24, 0);
+    nvc_target_pattern(n, &t);
+    nvc_pipe_init(&p);
+    p.op = 3;
+    s    = surface(n, &t);
+    o    = object(n, 0x21, 0);
+    op   = object(n, 0x15, 0);
+    k    = object(n, 0x17, 0);
+    if (n->case_refused) {
+        skip_case(n, "class refused");
+        return;
+    }
+    for (i = 0; i < 32; i++)
+        data[i] = image_pixel(i);
+    data[5] = data[17] = data[30] = 0x00F800u;
+    link(n, o, op, 0x204, 0x0E);
+    link(n, k, op, 0x208, 0x0E);
+    link(n, op, s, 0x204, 0x0E);
+    m(n, k, 0x300, 0x00100001u);
+    m(n, k, 0x304, 0xFF00F800u);
+    p.key      = 1;
+    p.key_argb = 0xFF00F800u;
+    m(n, o, 0x300, 1);
+    for (pass = 0; pass < 2; pass++) {
+        m(n, o, 0x304, xy16(5, 4 + TRAP_ROW * (int) pass));
+        m(n, o, 0x308, xy16(8, 4));
+        m(n, o, 0x30C, xy16(8, 4));
+        m_data(n, o, 0x400, 32, data, 32);
+        for (i = 0; i < 32; i++)
+            nvc_ref_plot(&t, &p, 5 + (int) (i % 8), 4 + TRAP_ROW * (int) pass + (int) (i / 8),
+                         0xFF000000u | data[i]);
+        nv3_sync(n, pass ? "trapped" : "patch");
+        if (!pass) {
+            m(n, k, 0x300, 0x01000000u);
+            m(n, k, 0x304, col15(0x00F800u, 1));
+            p.key = 0;
+        }
+    }
+    t.note = "the second image whole: 300h on 03h error-notified, the key read as X8R8G8B8";
+    end_case(n, &t);
+}
+
+/* Blit 1Fh (10h): a second source patched into 204h once the patch is built (trapped, mthdSetImageInput): the
+   second blit copies from it, a surface over the source's lower half. */
+static void c_trap_blit(nvc *n)
+{
+    static nvc_target src, dst;
+    u32               ss, ss2, sd, b, x, y;
+    nvc_case_begin(n, "1F-trap-input");
+    nvc_target_init(n, &src, NVC_S_X8R8G8B8, 40, 24, 0);
+    nvc_target_pattern(n, &src);
+    nvc_target_init(n, &dst, NVC_S_X8R8G8B8, 40, 24, 0);
+    nvc_target_pattern(n, &dst);
+    ss  = surface(n, &src);
+    ss2 = surface_rows(n, &src, TRAP_ROW);
+    sd  = surface(n, &dst);
+    b   = object(n, 0x1F, 0);
+    if (n->case_refused) {
+        skip_case(n, "class refused");
+        return;
+    }
+    link(n, ss, b, 0x204, 0x0E);
+    link(n, b, sd, 0x204, 0x0E);
+    m(n, b, 0x300, xy16(2, 3));
+    m(n, b, 0x304, xy16(20, 1));
+    m(n, b, 0x308, xy16(12, 8));
+    nv3_sync(n, "patch");
+    link(n, ss2, b, 0x204, 0x0E);
+    rebind(n, b);
+    m(n, b, 0x300, xy16(2, 3));
+    m(n, b, 0x304, xy16(4, 13));
+    m(n, b, 0x308, xy16(12, 8));
+    for (y = 0; y < 8; y++)
+        for (x = 0; x < 12; x++) {
+            nvc_ref_raw(&dst, 20 + (int) x, 1 + (int) y, src.ref[(3 + y) * src.w + 2 + x]);
+            nvc_ref_raw(&dst, 4 + (int) x, 13 + (int) y, src.ref[(TRAP_ROW + 3 + y) * src.w + 2 + x]);
+        }
+    dst.note = "the second blit from the source's lower half";
+    nv3_sync(n, "trapped");
+    end_case(n, &dst);
+}
+
+/* Image to memory 25h (14h). X1R5G5B5 from an X8R8G8B8 surface fails PGRAPH's draw check (the colour format's
+   depth against the surface's, with DEBUG_3 bit 22, INTR bit 20; envytools pgraph_prep_draw), which grService only
+   acks: nothing is stored. The patch is built in X1R5G5B5: the first store fails. 300h back at X8R8G8B8 on the
+   built object goes to the RM (grService passes 300h of 14h on), which keeps it in the object without touching
+   the context: the second store fails too. 200h, a new input, goes to mthdSetImageInput, which invalidates the
+   old patchcord's source (the surface; grInvalidateImagePatchcord), not 25h's own context (traced: the RM writes
+   no context): the third store fails as well. */
+static void c_trap_itm(nvc *n)
+{
+    static nvc_target src, dst;
+    static const int  at[3][2] = { { 20, 10 }, { 4, 1 }, { 4, 13 } };
+    u32               ss, o, pass;
+    nvc_case_begin(n, "25-trap-format");
+    nvc_target_init(n, &src, NVC_S_X8R8G8B8, 40, 24, 0);
+    nvc_target_pattern(n, &src);
+    nvc_target_init(n, &dst, NVC_S_X8R8G8B8, 40, 24, 0);
+    nvc_target_pattern(n, &dst);
+    ss = surface(n, &src);
+    o  = object(n, 0x25, 0);
+    if (n->case_refused) {
+        skip_case(n, "class refused");
+        return;
+    }
+    link(n, ss, o, 0x200, 0x0E);
+    m(n, o, 0x304, H_FBDMA);
+    for (pass = 0; pass < 3; pass++) {
+        if (pass == 2)
+            link(n, ss, o, 0x200, 0x0E);
+        else
+            m(n, o, 0x300, pass ? nv3_format(NVC_S_X8R8G8B8) : 0x01000000u);
+        m(n, o, 0x308, xy16(2, 3));
+        m(n, o, 0x30C, xy16(12, 8));
+        m(n, o, 0x310, dst.pitch);
+        m(n, o, 0x314, test_off + dst.offset + (u32) at[pass][1] * dst.pitch + (u32) at[pass][0] * 4);
+        nv3_sync(n, pass == 0 ? "patch" : pass == 1 ? "trapped" : "new input");
+    }
+    dst.note = "nothing at (20, 10), (4, 1) or (4, 13): the context stays X1R5G5B5";
+    end_case(n, &dst);
+}
+
+/* Memory to memory 39h (0Dh): its DMA objects (300h, 304h) and buffer notifier (308h) sent again after a copy;
+   PGRAPH traps them and grService passes 300h-308h of 0Dh to classSoftwareMethod; the second copy lands below. */
+static void c_trap_m2mf(nvc *n)
+{
+    static nvc_target t;
+    u32               o, img, data[16 * 6], pass;
+    unsigned          i;
+    nvc_case_begin(n, "39-trap-dma");
+    nvc_target_init(n, &t, NVC_S_X8R8G8B8, 40, 24, 0);
+    nvc_target_pattern(n, &t);
+    for (i = 0; i < 16 * 6; i++)
+        data[i] = image_pixel(i);
+    img = nvc_vram_alloc(n, sizeof(data), 256);
+    nvc_vram_write(n, img, data, sizeof(data));
+    o = object(n, 0x39, 0);
+    if (n->case_refused) {
+        skip_case(n, "class refused");
+        return;
+    }
+    for (pass = 0; pass < 2; pass++) {
+        const u32 y0 = 2 + pass * TRAP_ROW;
+        m(n, o, 0x300, H_FBDMA);
+        m(n, o, 0x304, H_FBDMA);
+        m(n, o, 0x308, H_NOTIFY);
+        m(n, o, 0x30C, test_off + img);
+        m(n, o, 0x310, test_off + t.offset + y0 * t.pitch + 6 * 4);
+        m(n, o, 0x314, 16 * 4);
+        m(n, o, 0x318, t.pitch);
+        m(n, o, 0x31C, 16 * 4);
+        m(n, o, 0x320, 6);
+        m(n, o, 0x324, 0x101);
+        m(n, o, 0x328, 0);
+        for (i = 0; i < 16 * 6; i++)
+            nvc_ref_raw(&t, 6 + (int) (i % 16), (int) y0 + (int) (i / 16), data[i]);
+        nv3_sync(n, pass ? "trapped" : "copy");
+    }
+    end_case(n, &t);
+}
+
+/* Scaled image from memory 37h (0Eh): after a draw from an X8R8G8B8 image, a new output (200h), the image's DMA
+   object (304h) and X1R5G5B5 (300h) on the built object; the second draw reads an X1R5G5B5 image of the same
+   colours into the lower half. The switch from the sync's subchannel reset VALID (DEBUG_2 bit 28), so the clip and
+   output (308h-31Ch) are sent again before the image. */
+static void c_trap_sifm(nvc *n)
+{
+    static nvc_target t;
+    nvc_pipe          p;
+    u32               o, low, img, img15, data[48], half[24];
+    unsigned          i;
+    nvc_case_begin(n, "37-trap-output-format");
+    for (i = 0; i < 48; i++)
+        data[i] = image_pixel(i);
+    for (i = 0; i < 24; i++)
+        half[i] = col15(data[2 * i], 1) | col15(data[2 * i + 1], 1) << 16;
+    img   = nvc_vram_alloc(n, sizeof(data), 256);
+    img15 = nvc_vram_alloc(n, sizeof(half), 256);
+    nvc_vram_write(n, img, data, sizeof(data));
+    nvc_vram_write(n, img15, half, sizeof(half));
+    if (!(o = start_2d(n, &t, &p, NVC_S_X8R8G8B8, 0x37)))
+        return;
+    low = surface_rows(n, &t, TRAP_ROW);
+    sifm_out(n, o, 10, 3, 8, 6, 1u << 20);
+    m(n, o, 0x308, 0); /* a clip size without its point raises MISSING (VALID bit 31) */
+    m(n, o, 0x30C, xy16(40, TRAP_ROW));
+    sifm_in(n, o, img);
+    nv3_sync(n, "patch");
+    link(n, o, low, 0x204, 0x0E);
+    m(n, o, 0x304, H_FBDMA);
+    m(n, o, 0x300, 0x01000000u);
+    rebind(n, o);
+    m(n, o, 0x308, 0);
+    m(n, o, 0x30C, xy16(40, 24 - TRAP_ROW));
+    m(n, o, 0x310, xy16(10, 3));
+    m(n, o, 0x314, xy16(8, 6));
+    m(n, o, 0x318, 1u << 20);
+    m(n, o, 0x31C, 1u << 20);
+    m(n, o, 0x400, xy16(8, 6));
+    m(n, o, 0x404, 16);
+    m(n, o, 0x408, test_off + img15);
+    m(n, o, 0x40C, 0);
+    for (i = 0; i < 48; i++) {
+        nvc_ref_plot(&t, &p, 10 + (int) (i % 8), 3 + (int) (i / 8), 0xFF000000u | data[i]);
+        nvc_ref_plot(&t, &p, 10 + (int) (i % 8), 3 + TRAP_ROW + (int) (i / 8), 0xFF000000u | data[i]);
+    }
+    t.note = "the second image read as X1R5G5B5 into the lower half";
+    nv3_sync(n, "trapped");
+    end_case(n, &t);
+}
+
+static void s_trap(nvc *n, int phase)
+{
+    unsigned i;
+    if (!phase)
+        return;
+    for (i = 0; i < sizeof(trap_classes) / sizeof(trap_classes[0]); i++)
+        c_trap(n, &trap_classes[i]);
+    c_trap_pattern(n);
+    c_trap_key(n);
+    c_trap_blit(n);
+    c_trap_itm(n);
+    c_trap_m2mf(n);
+    c_trap_sifm(n);
+}
+
+/* ---- errors: what grService does with the interrupts PGRAPH raises for a method its class lacks, a draw its
+   check refuses and a notify out of order (NT4 nv3_mini grService, notifyMethodComplete; envytools nvhw/pgraph.c,
+   hwtest pgraph_mthd.cc and pgraph_mthd_misc.cc), and grDmaService with DMA faults. Both RMs set DEBUG_2 bit 28
+   (an object switch resets VALID's colour bit) and DEBUG_3 bits 20 and 22 (data and format checks): 1131F101h,
+   0150F531h in the traces ---- */
+
+/* A 40x24 X8R8G8B8 target and a rectangle with notifier `note` drawn once into it (notify_rect); its surface in
+   `*s`. 0 when the RM refused an object or the notifier; the case is then skipped. */
+static u32 notify_start(nvc *n, nvc_target *t, nvc_pipe *p, u32 note, u32 *s)
+{
+    u32 o;
+    nvc_target_init(n, t, NVC_S_X8R8G8B8, 40, 24, 0);
+    nvc_target_pattern(n, t);
+    nvc_pipe_init(p);
+    p->op = 3;
+    *s    = surface(n, t);
+    o     = object(n, 0x1E, 0);
+    if (n->case_refused || !(note == H_NOTIFY_WIDE ? wide_notifier : case_notifiers)) {
+        n->case_refused = 1;
+        skip_case(n, "class or case notifier refused");
+        return 0;
+    }
+    notify_rect(n, *s, o, t, p, note);
+    return o;
+}
+
+/* A rectangle of colour `c` at (20, 9), 15x11, and its reference. */
+static void second_rect(nvc *n, u32 o, nvc_target *t, const nvc_pipe *p, u32 c)
+{
+    m(n, o, 0x304, c);
+    m(n, o, 0x400, xy16(20, 9));
+    m(n, o, 0x404, xy16(15, 11));
+    nvc_ref_rect(t, p, 20, 9, 15, 11, 0xFF000000u | c);
+}
+
+/* A method class 07h lacks (308h) after a notify: PGRAPH traps it (INVALID bit 0) and grService, finding no
+   software method of the class for it, error-notifies 0800010Ah: the record names 308h with status 010Ah. */
+static void c_err_method(nvc *n)
+{
+    static nvc_target t;
+    volatile u8      *own = record(n, REC_CASE);
+    nvc_pipe          p;
+    u32               s, o;
+    nvc_case_begin(n, "1E-error-no-method");
+    if (!(o = notify_start(n, &t, &p, H_NOTIFY_CASE, &s)))
+        return;
+    record_clear(own);
+    m(n, o, 0x104, 0);
+    m(n, o, 0x308, 0x12345678u);
+    record_wait(n, own);
+    record_log(n, "after 308h", own);
+    nvc_check(n, record_written(own) && record_method(own) == 0x308 && record_status(own) == 0x010A,
+              "the RM error-notified 308h with 0800010Ah");
+    second_rect(n, o, &t, &p, colors[1]);
+    nv3_sync(n, "draw");
+    end_case(n, &t);
+}
+
+/* NOTIFY on a rectangle never patched to a surface: mthdGrSetNotify marks the object, but grLoadNotify writes
+   PGRAPH's NOTIFY only for an object whose patch is valid, and nothing of the object reaches PGRAPH. Its colour
+   (304h) fails grValidateRender (grValidateImagePatchcord: 0C000117h), which the RM error-notifies: the record
+   names 304h with status 0117h, never a completion, and nothing is drawn. Patched afterwards, it draws, and the
+   notify asked for before the patch never comes: the record stays. */
+static void c_notify_unwired(nvc *n)
+{
+    static nvc_target t;
+    volatile u8      *own = record(n, REC_CASE);
+    nvc_pipe          p;
+    u32               s, o;
+    nvc_case_begin(n, "1E-notify-unwired");
+    nvc_target_init(n, &t, NVC_S_X8R8G8B8, 40, 24, 0);
+    nvc_target_pattern(n, &t);
+    nvc_pipe_init(&p);
+    p.op = 3;
+    s    = surface(n, &t);
+    o    = object(n, 0x1E, 0);
+    if (n->case_refused || !case_notifiers) {
+        n->case_refused = 1;
+        skip_case(n, "class or case notifier refused");
+        return;
+    }
+    m(n, o, 0x100, H_NOTIFY_CASE);
+    m(n, o, 0x300, 1);
+    record_clear(own);
+    m(n, o, 0x104, 0);
+    m(n, o, 0x304, colors[0]);
+    m(n, o, 0x400, xy16(2, 3));
+    m(n, o, 0x404, xy16(12, 7));
+    nv3_sync(n, "unwired");
+    record_log(n, "unwired", own);
+    nvc_check(n, record_written(own) && record_method(own) == 0x304 && record_status(own) == 0x0117,
+              "the RM error-notified 304h of the unwired object (0C000117h)");
+    link(n, o, s, 0x204, 0x0E);
+    second_rect(n, o, &t, &p, colors[1]);
+    nv3_sync(n, "wired");
+    record_log(n, "wired", own);
+    nvc_check(n, record_method(own) == 0x304 && record_status(own) == 0x0117,
+              "no completion of the notify asked for before the patch");
+    end_case(n, &t);
+}
+
+/* NOTIFY style 2: PGRAPH writes the record itself in slot 2 of the notifier (20h on), the time and nothing in the
+   RM's fields, with no interrupt; slot 0 stays as it was. */
+static void c_notify_style(nvc *n)
+{
+    static nvc_target t;
+    volatile u8      *slot0 = record(n, REC_WIDE), *slot2 = record(n, REC_WIDE + 0x20);
+    nvc_pipe          p;
+    u32               s, o;
+    nvc_case_begin(n, "1E-notify-style-2");
+    if (!(o = notify_start(n, &t, &p, H_NOTIFY_WIDE, &s)))
+        return;
+    record_clear(slot0);
+    record_clear(slot2);
+    m(n, o, 0x104, 2);
+    second_rect(n, o, &t, &p, colors[1]);
+    nv3_sync(n, "notify");
+    record_log(n, "slot 0", slot0);
+    record_log(n, "slot 2", slot2);
+    nvc_check(n, record_written(slot2) && !record_status(slot2) && !record_method(slot2) && !record_handle(slot2),
+              "PGRAPH wrote slot 2 itself");
+    nvc_check(n, !record_written(slot0), "slot 0 untouched");
+    end_case(n, &t);
+}
+
+/* NOTIFY twice before a method completes: the second raises INVALID bit 12 and is dropped; grService has no
+   software method to run and restarts PGRAPH. The first stands: the colour after it completes it and PGRAPH writes
+   the style-0 record. */
+static void c_notify_double(nvc *n)
+{
+    static nvc_target t;
+    volatile u8      *own = record(n, REC_CASE);
+    nvc_pipe          p;
+    u32               s, o;
+    nvc_case_begin(n, "1E-notify-double");
+    if (!(o = notify_start(n, &t, &p, H_NOTIFY_CASE, &s)))
+        return;
+    record_clear(own);
+    m(n, o, 0x104, 0);
+    m(n, o, 0x104, 0);
+    second_rect(n, o, &t, &p, colors[1]);
+    nv3_sync(n, "draw");
+    record_log(n, "own", own);
+    nvc_check(n, record_written(own) && !record_method(own) && !record_status(own), "PGRAPH wrote the first notify");
+    end_case(n, &t);
+}
+
+/* NOTIFY on one rectangle, then a method of another: the object switch with the notify pending raises INVALID bit
+   16 (hwtest MthdCtxSwitch), which grService acknowledges. Asserted: the second rectangle draws; the record is
+   logged. */
+static void c_notify_switch(nvc *n)
+{
+    static nvc_target t;
+    volatile u8      *own = record(n, REC_CASE);
+    nvc_pipe          p;
+    u32               s, o, o2;
+    nvc_case_begin(n, "1E-notify-switch");
+    if (!(o = notify_start(n, &t, &p, H_NOTIFY_CASE, &s)))
+        return;
+    o2 = object(n, 0x1E, 0);
+    if (n->case_refused) {
+        skip_case(n, "class refused");
+        return;
+    }
+    link(n, o2, s, 0x204, 0x0E);
+    m(n, o2, 0x300, 1);
+    m(n, o2, 0x304, colors[2]);
+    m(n, o2, 0x400, xy16(2, 14));
+    m(n, o2, 0x404, xy16(12, 7));
+    nvc_ref_rect(&t, &p, 2, 14, 12, 7, 0xFF000000u | colors[2]);
+    nv3_sync(n, "patch");
+    record_clear(own);
+    m(n, o, 0x104, 0);
+    second_rect(n, o2, &t, &p, colors[1]);
+    nv3_sync(n, "switch");
+    record_log(n, "own (INFO)", own);
+    end_case(n, &t);
+}
+
+/* NOTIFY with data 10h: with DEBUG_3 bit 20 PGRAPH raises INVALID bit 4 and arms nothing (hwtest MthdNotify), and
+   grService restarts PGRAPH. The rectangle after it draws and no record comes. */
+static void c_notify_data(nvc *n)
+{
+    static nvc_target t;
+    volatile u8      *own = record(n, REC_CASE);
+    nvc_pipe          p;
+    u32               s, o;
+    nvc_case_begin(n, "1E-notify-data");
+    if (!(o = notify_start(n, &t, &p, H_NOTIFY_CASE, &s)))
+        return;
+    record_clear(own);
+    m(n, o, 0x104, 0x10);
+    second_rect(n, o, &t, &p, colors[1]);
+    nv3_sync(n, "draw");
+    record_log(n, "own", own);
+    nvc_check(n, !record_written(own), "no record from a refused notify");
+    end_case(n, &t);
+}
+
+/* NOTIFY on a rectangle that has no notifier (100h never sent): its completion finds no DMA object and PGRAPH
+   raises DMA_INTR bit 0, which grDmaService clears. Asserted: both rectangles draw. */
+static void c_notify_nodma(nvc *n)
+{
+    static nvc_target t;
+    nvc_pipe          p;
+    u32               o;
+    nvc_case_begin(n, "1E-notify-no-dma");
+    if (!(o = start_2d(n, &t, &p, NVC_S_X8R8G8B8, 0x1E)))
+        return;
+    m(n, o, 0x300, 1);
+    m(n, o, 0x304, colors[0]);
+    m(n, o, 0x400, xy16(2, 3));
+    m(n, o, 0x404, xy16(12, 7));
+    nvc_ref_rect(&t, &p, 2, 3, 12, 7, 0xFF000000u | colors[0]);
+    nv3_sync(n, "patch");
+    m(n, o, 0x104, 0);
+    second_rect(n, o, &t, &p, colors[1]);
+    nv3_sync(n, "notify");
+    end_case(n, &t);
+}
+
+/* A LINE32 end past 16 bits (X 10002h): the vertex notes it in X_MISC and the draw check raises INTR bit 12
+   (pgraph_prep_draw), which grService acknowledges: nothing drawn. The line after it, in range, draws. */
+static void c_xy_range(nvc *n)
+{
+    static nvc_target    t;
+    static const poly_pt v[2] = { { 2, 10, 0 }, { 30, 10, 0x00F800u } };
+    nvc_pipe             p;
+    u32                  o;
+    nvc_case_begin(n, "1B-xy-range");
+    if (!(o = start_2d(n, &t, &p, NVC_S_X8R8G8B8, 0x1B)))
+        return;
+    m(n, o, 0x300, 1);
+    m(n, o, 0x304, colors[0]);
+    m(n, o, 0x480, 2);
+    m(n, o, 0x484, 2);
+    m(n, o, 0x488, 0x10002u);
+    m(n, o, 0x48C, 2);
+    nv3_sync(n, "range");
+    m(n, o, 0x304, v[1].color);
+    m(n, o, 0x480, (u32) v[0].x);
+    m(n, o, 0x484, (u32) v[0].y);
+    m(n, o, 0x488, (u32) v[1].x);
+    m(n, o, 0x48C, (u32) v[1].y);
+    ref_poly(&t, &p, v, 2, 1);
+    nv3_sync(n, "line");
+    end_case(n, &t);
+}
+
+/* A rectangle without its colour: the sync's object switch cleared VALID's colour bit, so the draw check raises
+   INTR bit 16. grService error-notifies 06010113h for the object marked by the notify pending at the draw, and
+   writes VALID 33h: the record names 404h with status 0113h, nothing is drawn. The next rectangle, with its
+   colour, draws. */
+static void c_missing(nvc *n)
+{
+    static nvc_target t;
+    volatile u8      *own = record(n, REC_CASE);
+    nvc_pipe          p;
+    u32               s, o;
+    nvc_case_begin(n, "1E-missing-color");
+    if (!(o = notify_start(n, &t, &p, H_NOTIFY_CASE, &s)))
+        return;
+    record_clear(own);
+    m(n, o, 0x400, xy16(20, 9));
+    m(n, o, 0x104, 0);
+    m(n, o, 0x404, xy16(15, 11));
+    record_wait(n, own);
+    record_log(n, "after 404h", own);
+    nvc_check(n, record_written(own) && record_method(own) == 0x404 && record_status(own) == 0x0113,
+              "the RM error-notified 404h with 06010113h");
+    m(n, o, 0x304, colors[1]);
+    m(n, o, 0x400, xy16(4, 14));
+    m(n, o, 0x404, xy16(10, 6));
+    nvc_ref_rect(&t, &p, 4, 14, 10, 6, 0xFF000000u | colors[1]);
+    nv3_sync(n, "draw");
+    end_case(n, &t);
+}
+
+/* A pattern shape of 3: PGRAPH raises INVALID bit 4 (hwtest MthdPatternShape takes 0-2) and grService restarts it.
+   The shape sent after it, 0 (8x8), stands: a pattern-copy rectangle (ROP F0h) shows the 8x8 pattern. */
+static void c_err_data(nvc *n)
+{
+    static nvc_target t;
+    nvc_pipe          p;
+    u32               s, o, op, r, pat, bits = 0xC3A55A3Cu;
+    nvc_case_begin(n, "18-error-shape");
+    nvc_target_init(n, &t, NVC_S_X8R8G8B8, 40, 24, 0);
+    nvc_target_pattern(n, &t);
+    nvc_pipe_init(&p);
+    s   = surface(n, &t);
+    o   = object(n, 0x1E, 0);
+    op  = object(n, 0x13, 0);
+    r   = object(n, 0x43, 0);
+    pat = object(n, 0x18, 0);
+    if (n->case_refused) {
+        skip_case(n, "class refused");
+        return;
+    }
+    m(n, pat, 0x300, 0x00100001u);
+    m(n, pat, 0x304, 1);
+    link(n, r, op, 0x204, 0x33);
+    link(n, s, op, 0x208, 0x0E);
+    link(n, o, op, 0x20C, 0x0E);
+    link(n, pat, op, 0x210, 0x0E);
+    link(n, op, s, 0x204, 0x0E);
+    m(n, r, 0x300, 0xF0);
+    m(n, pat, 0x308, 3);
+    m(n, pat, 0x308, 0);
+    m(n, pat, 0x310, 0xFF0000F8u);
+    m(n, pat, 0x314, 0xFFF80000u);
+    m(n, pat, 0x318, bits);
+    m(n, pat, 0x31C, ~bits);
+    m(n, o, 0x300, 1);
+    m(n, o, 0x304, 0x00F8F800u);
+    m(n, o, 0x400, xy16(4, 3));
+    m(n, o, 0x404, xy16(30, 17));
+    p.op           = 1;
+    p.rop          = 0xF0;
+    p.pattern      = 1;
+    p.pat_select   = 1;
+    p.pat_bits[0]  = mirror_bytes(bits);
+    p.pat_bits[1]  = mirror_bytes(~bits);
+    p.pat_color[0] = 0xFF0000F8u;
+    p.pat_color[1] = 0xFFF80000u;
+    nvc_ref_rect(&t, &p, 4, 3, 30, 17, 0xFFF8F800u);
+    nv3_sync(n, "draw");
+    end_case(n, &t);
+}
+
+/* An M2MF copy whose destination runs past the frame buffer DMA's limit. NV3's 0Dh has one DMA object, its other
+   side raw VRAM (CTX_SWITCH_C bit 16); with both objects in VRAM the RM makes the source the raw side (traced), so
+   the destination is the one checked: PGRAPH raises DMA_INTR bit 12 and copies nothing (nvhw/pgraph.c),
+   grDmaService clears DMA_INTR. The copy after it, in range, lands; the sync between them reset VALID, so it sends
+   every copy method again. */
+static void c_m2mf_limit(nvc *n)
+{
+    static nvc_target t;
+    u32               o, img, data[16 * 6], pass;
+    unsigned          i;
+    nvc_case_begin(n, "39-dma-limit");
+    nvc_target_init(n, &t, NVC_S_X8R8G8B8, 40, 24, 0);
+    nvc_target_pattern(n, &t);
+    for (i = 0; i < 16 * 6; i++)
+        data[i] = image_pixel(i);
+    img = nvc_vram_alloc(n, sizeof(data), 256);
+    nvc_vram_write(n, img, data, sizeof(data));
+    o = object(n, 0x39, 0);
+    if (n->case_refused) {
+        skip_case(n, "class refused");
+        return;
+    }
+    m(n, o, 0x300, H_FBDMA);
+    m(n, o, 0x304, H_FBDMA);
+    m(n, o, 0x308, H_NOTIFY);
+    for (pass = 0; pass < 2; pass++) {
+        m(n, o, 0x30C, test_off + img);
+        m(n, o, 0x310, pass ? test_off + t.offset + 12 * t.pitch + 6 * 4 : fb_end - 0x20);
+        m(n, o, 0x314, 16 * 4);
+        m(n, o, 0x318, t.pitch);
+        m(n, o, 0x31C, 16 * 4);
+        m(n, o, 0x320, 6);
+        m(n, o, 0x324, 0x101);
+        m(n, o, 0x328, 0);
+        if (!pass)
+            nv3_sync(n, "past the limit");
+    }
+    for (i = 0; i < 16 * 6; i++)
+        nvc_ref_raw(&t, 6 + (int) (i % 16), 12 + (int) (i / 16), data[i]);
+    nv3_sync(n, "copy");
+    end_case(n, &t);
+}
+
+static void s_err(nvc *n, int phase)
+{
+    if (!phase)
+        return;
+    c_err_method(n);
+    c_notify_unwired(n);
+    c_notify_style(n);
+    c_notify_double(n);
+    c_notify_switch(n);
+    c_notify_data(n);
+    c_xy_range(n);
+    c_missing(n);
+    c_err_data(n);
+    c_m2mf_limit(n);
+    c_notify_nodma(n);
+}
+
+/* ---- colour formats and what PGRAPH does with them: the RM's 300h through grColorFormatTable gives CTX_SWITCH
+   bits 2:0, bit 20 its alpha bit 3; envytools nvhw/pgraph.c expands colours (pgraph_expand_color), blends
+   (nv03_pgraph_do_blend), dithers 15-bit stores (nv01_pgraph_dither_10to5) and runs the ROP (nv03_pgraph_rop) ----
+   */
+
+enum { CF_15, CF_32, CF_30, CF_Y8, CF_Y16, CF_YUV };
+
+typedef struct ifc_format {
+    const char *id;
+    u32         rm;    /* 300h */
+    int         kind;
+    unsigned    bytes; /* a pixel's in the data words, low pixel first */
+} ifc_format;
+
+static const ifc_format ifc_formats[] = {
+    { "21-ifc-cf-x1r5g5b5", 0x01000000u, CF_15, 2 },  { "21-ifc-cf-x8r8g8b8", 0x00000001u, CF_32, 4 },
+    { "21-ifc-cf-a2r10g10b10", 0x00000002u, CF_30, 4 }, { "21-ifc-cf-y8", 0x01010000u, CF_Y8, 1 },
+    { "21-ifc-cf-y16", 0x01010001u, CF_Y16, 2 },      { "21-ifc-cf-yuv422", 0x00020000u, CF_YUV, 2 },
+};
+
+/* An 8x2 image from CPU 21h in one colour format into X8R8G8B8: each pixel the X8R8G8B8 colour its format
+   expands to (pgraph_expand_color, then the top 8 of 10 bits a channel). Y8 is a grey level. Y16 (format 4) has no
+   source for how many bytes a pixel takes in the data words: the RM drops 300h bit 24 (mthdSetColorFormat masks
+   FEEFFFFFh), so 01010001h and 00010001h reach PGRAPH alike, and envytools reads format 4 as A16Y16; its pixels are
+   sent two a word and logged, not compared. YUV 4:2:2 has no source for its decoding (no YUV case in
+   nv03_pgraph_rop): its pixels are logged, not compared. */
+static void c_ifc_format(nvc *n, const ifc_format *f)
+{
+    static nvc_target t;
+    nvc_pipe          p;
+    u32               o, words[16];
+    unsigned          i;
+    nvc_case_begin(n, "%s", f->id);
+    if (!(o = start_2d(n, &t, &p, NVC_S_X8R8G8B8, 0x21)))
+        return;
+    nvc_fill(words, 0, sizeof(words));
+    for (i = 0; i < 16; i++) {
+        const u32 c = image_pixel(i), y = (i * 17u) & 0xFF, r = c >> 16, g = (c >> 8) & 0xFF, b = c & 0xFF;
+        u32       enc, want = c;
+        switch (f->kind) {
+            case CF_15: enc = col15(c, 1); break;
+            case CF_30: enc = r << 22 | g << 12 | b << 2; break;
+            case CF_Y8: enc = y, want = y * 0x010101u; break;
+            case CF_Y16: enc = y << 8 | 0x55, want = y * 0x010101u; break;
+            case CF_YUV: enc = (i & 1) ? 0x80 | y << 8 : 0x40 | y << 8; break;
+            default: enc = c; break;
+        }
+        words[i * f->bytes / 4] |= enc << (8 * ((i * f->bytes) & 3));
+        if (f->kind == CF_YUV || f->kind == CF_Y16)
+            t.care[(4 + i / 8) * t.w + 5 + i % 8] = 0;
+        else
+            nvc_ref_plot(&t, &p, 5 + (int) (i % 8), 4 + (int) (i / 8), 0xFF000000u | want);
+    }
+    m(n, o, 0x300, f->rm);
+    m(n, o, 0x304, xy16(5, 4));
+    m(n, o, 0x308, xy16(8, 2));
+    m(n, o, 0x30C, xy16(8, 2));
+    m_data(n, o, 0x400, 32, words, 16 * f->bytes / 4);
+    if (f->kind == CF_YUV)
+        t.note = "YUV 4:2:2 pixels not compared: no source decodes them";
+    if (f->kind == CF_Y16)
+        t.note = "Y16 pixels not compared: no source gives their packing";
+    nv3_sync(n, "draw");
+    end_case(n, &t);
+}
+
+/* A channel of an op-1Dh blend into a 32-bit surface: nv03_pgraph_do_blend at 5 bits of alpha over 10-bit channels,
+   the stored 8 bits the top of the 10. */
+static u32 blend8(u32 s, u32 d, u32 a)
+{
+    const u32 f = a >> 3;
+    if (f == 31)
+        return s;
+    return (d * (32 - f) + s * f) >> 5;
+}
+
+/* An 8x2 A8R8G8B8 image with alpha (300h 00100001h): the RM sets OP 1Dh for SRCCOPY, so each pixel goes over the
+   destination by its alpha (nv03_pgraph_rop, op 1Dh); alpha 0 stores nothing. */
+static void c_ifc_alpha(nvc *n)
+{
+    static nvc_target t;
+    static const u32  alphas[4] = { 0x00, 0xFF, 0x80, 0x40 };
+    nvc_pipe          p;
+    u32               o, data[16];
+    unsigned          i;
+    nvc_case_begin(n, "21-ifc-alpha");
+    if (!(o = start_2d(n, &t, &p, NVC_S_X8R8G8B8, 0x21)))
+        return;
+    for (i = 0; i < 16; i++) {
+        const int x = 5 + (int) (i % 8), y = 4 + (int) (i / 8);
+        const u32 c = image_pixel(i), a = alphas[i % 4], d = t.ref[y * t.w + x];
+        data[i] = a << 24 | c;
+        nvc_ref_raw(&t, x, y,
+                    blend8(c >> 16, (d >> 16) & 0xFF, a) << 16 | blend8((c >> 8) & 0xFF, (d >> 8) & 0xFF, a) << 8
+                        | blend8(c & 0xFF, d & 0xFF, a));
+    }
+    m(n, o, 0x300, 0x00100001u);
+    m(n, o, 0x304, xy16(5, 4));
+    m(n, o, 0x308, xy16(8, 2));
+    m(n, o, 0x30C, xy16(8, 2));
+    m_data(n, o, 0x400, 32, data, 16);
+    t.note = "alpha 0, FFh, 80h, 40h; nv03_pgraph_do_blend";
+    nv3_sync(n, "draw");
+    end_case(n, &t);
+}
+
+/* A pattern-copy rectangle (ROP F0h) whose colour 0 has alpha 0: with the ROP ops (09h-15h) a pattern pixel of
+   alpha 0 stores nothing (nv03_pgraph_rop), so only the colour-1 bits draw. */
+static void c_pattern_alpha(nvc *n)
+{
+    static nvc_target t;
+    nvc_pipe          p;
+    u32               s, o, op, r, pat, bits = 0x3CC3A55Au, x, y;
+    nvc_case_begin(n, "18-pattern-alpha");
+    nvc_target_init(n, &t, NVC_S_X8R8G8B8, 40, 24, 0);
+    nvc_target_pattern(n, &t);
+    nvc_pipe_init(&p);
+    s   = surface(n, &t);
+    o   = object(n, 0x1E, 0);
+    op  = object(n, 0x13, 0);
+    r   = object(n, 0x43, 0);
+    pat = object(n, 0x18, 0);
+    if (n->case_refused) {
+        skip_case(n, "class refused");
+        return;
+    }
+    m(n, pat, 0x300, 0x00100001u);
+    m(n, pat, 0x304, 1);
+    link(n, r, op, 0x204, 0x33);
+    link(n, s, op, 0x208, 0x0E);
+    link(n, o, op, 0x20C, 0x0E);
+    link(n, pat, op, 0x210, 0x0E);
+    link(n, op, s, 0x204, 0x0E);
+    m(n, r, 0x300, 0xF0);
+    m(n, pat, 0x308, 0);
+    m(n, pat, 0x310, 0x000000F8u);
+    m(n, pat, 0x314, 0xFFF80000u);
+    m(n, pat, 0x318, bits);
+    m(n, pat, 0x31C, bits);
+    m(n, o, 0x300, 1);
+    m(n, o, 0x304, 0x00F8F800u);
+    m(n, o, 0x400, xy16(4, 3));
+    m(n, o, 0x404, xy16(30, 17));
+    for (y = 3; y < 20; y++)
+        for (x = 4; x < 34; x++)
+            if (mono_bit(bits, (y & 3) * 8 + (x & 7), 1))
+                nvc_ref_raw(&t, (int) x, (int) y, 0xF80000u);
+    nv3_sync(n, "draw");
+    end_case(n, &t);
+}
+
+/* NV3's ordered dither of a 10-bit channel to 5 bits (envytools nvhw/pgraph.c, nv01_pgraph_dither_10to5): the
+   three bits under the kept five pick how many of a 2x2 cell's pixels, by a 4x4 table of 4x4 blocks, step up. */
+static u32 dither5(u32 v10, int x, int y, int g)
+{
+    static const u8 tab[4][4] = { { 0, 1, 1, 0 }, { 0, 0, 1, 0 }, { 0, 0, 1, 1 }, { 1, 1, 1, 1 } };
+    const u32       step = (v10 >> 2) & 7, w = ((u32) (x ^ y) >> 1) & 1;
+    const u32       tx = (u32) x & 1, ty = (u32) y & 1;
+    u32             z = tab[(y >> 2) & 3][(x >> 2) & 3] ^ (u32) g, d, v = v10 >> 5;
+    if (step & 1)
+        z ^= w;
+    switch (step) {
+        case 1: d = !tx && !ty && z; break;
+        case 2: d = !(tx ^ ty) && (tx ^ z); break;
+        case 3: d = !(tx ^ ty) && (!tx || z); break;
+        case 4: d = !(tx ^ ty); break;
+        case 5: d = !(tx ^ ty) || (tx && !ty && z); break;
+        case 6: d = !(tx ^ ty) || (ty ^ z); break;
+        case 7: d = tx || !ty || z; break;
+        default: d = 0; break;
+    }
+    return v < 0x1F ? v + d : v;
+}
+
+/* A rectangle of a colour between 5-bit levels (84h, 45h, 23h) into X1R5G5B5: the colour is taken at 10 bits a
+   channel and the store dithers it to 15 bits (nv01_pgraph_downconvert_to_r5g5b5), green with the table
+   inverted. */
+static void c_dither(nvc *n)
+{
+    static nvc_target t;
+    nvc_pipe          p;
+    u32               o, x, y;
+    nvc_case_begin(n, "1E-dither-s3");
+    if (!(o = start_2d(n, &t, &p, NVC_S_X1R5G5B5, 0x1E)))
+        return;
+    m(n, o, 0x300, 1);
+    m(n, o, 0x304, 0x00844523u);
+    m(n, o, 0x400, xy16(4, 3));
+    m(n, o, 0x404, xy16(32, 16));
+    for (y = 3; y < 19; y++)
+        for (x = 4; x < 36; x++)
+            nvc_ref_raw(&t, (int) x, (int) y,
+                        dither5(0x84u << 2, (int) x, (int) y, 0) << 10 | dither5(0x45u << 2, (int) x, (int) y, 1) << 5
+                            | dither5(0x23u << 2, (int) x, (int) y, 0));
+    t.note = "ordered dither of nv01_pgraph_dither_10to5";
+    nv3_sync(n, "draw");
+    end_case(n, &t);
+}
+
+/* Scaled YUV 4:2:0 from memory 38h (0Eh, colour format 7 from class56Create). Its first render method (308h)
+   builds the patch, so ImageIn (500h-514h: size, pitch, Y, U and V offsets, point) goes to PGRAPH's 0Eh as sent.
+   0Eh's 4:2:0 forms are 400h-414h (envytools hwtest MthdSyfm*); every method outside a class's list raises INVALID
+   bit 0 (hwtest ClassInvalidTests), and grService error-notifies those of 0Eh but 200h, 300h and 304h: the first
+   image draws nothing. The RM resends ImageIn unchanged (class56ImageIn, mthdDmaRender, fifoResend) only while the
+   object is in software. The same methods at 400h-414h on the built object draw the second image. The sync between
+   them switches subchannels, which resets VALID, so each image sends its clip and steps again. Planes of Y 80h and
+   U, V 80h: under any BT.601 reading a grey of 80h-82h, compared within 4. */
+static void c_sifm_yuv(nvc *n)
+{
+    static nvc_target t;
+    static u8         planes[16 * 8 + 2 * 8 * 4];
+    nvc_pipe          p;
+    u32               s, o, img, base;
+    nvc_case_begin(n, "38-sifm-yuv420");
+    nvc_target_init(n, &t, NVC_S_X8R8G8B8, 40, 24, 0);
+    nvc_target_pattern(n, &t);
+    nvc_pipe_init(&p);
+    p.op = 3;
+    nvc_fill(planes, 0x80, sizeof(planes));
+    img = nvc_vram_alloc(n, sizeof(planes), 256);
+    nvc_vram_write(n, img, planes, sizeof(planes));
+    s = surface(n, &t);
+    o = object(n, 0x38, 0);
+    if (n->case_refused) {
+        skip_case(n, "class refused");
+        return;
+    }
+    link(n, o, s, 0x204, 0x0E);
+    m(n, o, 0x304, H_FBDMA);
+    for (base = 0x500; base >= 0x400; base -= 0x100) {
+        m(n, o, 0x308, 0);
+        m(n, o, 0x30C, xy16(40, 24));
+        m(n, o, 0x318, 1u << 20);
+        m(n, o, 0x31C, 1u << 20);
+        m(n, o, 0x310, xy16(10, base == 0x500 ? 2 : 13));
+        m(n, o, 0x314, xy16(16, 8));
+        m(n, o, base, xy16(16, 8));
+        m(n, o, base + 4, 16);
+        m(n, o, base + 8, test_off + img);
+        m(n, o, base + 0xC, test_off + img + 16 * 8);
+        m(n, o, base + 0x10, test_off + img + 16 * 8 + 8 * 4);
+        m(n, o, base + 0x14, 0);
+        nv3_sync(n, base == 0x500 ? "500h" : "400h");
+    }
+    nvc_ref_rect(&t, &p, 10, 13, 16, 8, 0xFF818181u);
+    t.tolerance = 4;
+    t.note      = "500h-514h error-notified, nothing at (10, 2); 400h-414h grey of the luma at (10, 13)";
+    end_case(n, &t);
+}
+
+/* Stretched image from CPU 36h with steps of 0, then of 1: no source says what a step of 0 or below draws (envytools
+   nvhw has no SIFC step rule), so the upper half, where the first image may land (clipped to it), is logged, not
+   compared; the second image below draws as usual. */
+static void c_sifc_steps(nvc *n)
+{
+    static nvc_target t;
+    nvc_pipe          p;
+    u32               o, data[16];
+    unsigned          i;
+    nvc_case_begin(n, "36-sifc-steps");
+    if (!(o = start_2d(n, &t, &p, NVC_S_X8R8G8B8, 0x36)))
+        return;
+    for (i = 0; i < 16; i++)
+        data[i] = image_pixel(i * 2);
+    m(n, o, 0x300, 1);
+    m(n, o, 0x304, xy16(4, 4));
+    m(n, o, 0x308, 0);
+    m(n, o, 0x30C, 0);
+    m(n, o, 0x310, 0);
+    m(n, o, 0x314, xy16(40, 12));
+    m(n, o, 0x318, xy16(6 * 16, 5 * 16));
+    m_data(n, o, 0x400, 32, data, 16);
+    nv3_sync(n, "steps 0");
+    m(n, o, 0x308, 1u << 20);
+    m(n, o, 0x30C, 1u << 20);
+    m(n, o, 0x310, xy16(0, 12));
+    m(n, o, 0x314, xy16(40, 12));
+    m(n, o, 0x318, xy16(20 * 16, 15 * 16));
+    m_data(n, o, 0x400, 32, data, 16);
+    for (i = 0; i < 40 * 12; i++)
+        t.care[i] = 0;
+    for (i = 0; i < 16; i++)
+        nvc_ref_plot(&t, &p, 20 + (int) (i % 4), 15 + (int) (i / 4), 0xFF000000u | data[i]);
+    t.note = "rows 0-11 (steps 0) logged, not compared";
+    nv3_sync(n, "steps 1");
+    end_case(n, &t);
+}
+
+static void s_fmt(nvc *n, int phase)
+{
+    unsigned i;
+    if (!phase)
+        return;
+    for (i = 0; i < sizeof(ifc_formats) / sizeof(ifc_formats[0]); i++)
+        c_ifc_format(n, &ifc_formats[i]);
+    c_ifc_alpha(n);
+    c_pattern_alpha(n);
+    c_rop(n, NVC_S_X8R8G8B8, 0xAA, 1);
+    c_dither(n);
+    c_sifm_yuv(n);
+    c_sifc_steps(n);
+}
+
 /* ---- the FIFO ---- */
 
 /* R2. A handle the channel has no object for, bound on a spare subchannel, then a method there. The RAMHT lookup
@@ -2111,17 +3617,19 @@ static void s_d3d(nvc *n, int phase)
     int mode;
     if (!phase) {
         c_d3d(n, 0);
-        c_zpoint(n);
+        c_zpoint(n, 0);
+        c_zpoint(n, 1);
     }
     else
-        for (mode = 1; mode < 3; mode++)
+        for (mode = 1; mode < 4; mode++)
             c_d3d(n, mode);
 }
 
 /* The FIFO cases last: an overrun that loses its channel costs nothing after it. */
-static const nvc_suite nv3_suites[] = { { "rm", s_rm },         { "2d", s_2d },     { "48", s_d3d },
-                                        { "notify", s_notify }, { "chan", s_chan }, { "fifo", s_fifo },
-                                        { 0, 0 } };
+static const nvc_suite nv3_suites[] = { { "rm", s_rm },     { "2d", s_2d },         { "forms", s_forms },
+                                        { "48", s_d3d },     { "trap", s_trap },     { "fmt", s_fmt },
+                                        { "err", s_err },    { "notify", s_notify }, { "chan", s_chan },
+                                        { "fifo", s_fifo },  { 0, 0 } };
 
 /* ---- start-up ---- */
 
@@ -2219,10 +3727,13 @@ int fe_main(int argc, char **argv)
     n.notify.cls    = 0x02;
     {
         u32 own = ctxdma(H_NOTIFY_CASE, 0, (u8 *) notify_mem + REC_CASE, 0x0F);
-        u32 buf = ctxdma(H_NOTIFY_BUF, 0, (u8 *) notify_mem + REC_BUF, 0x0F);
-        nvc_log(&n, "case notifier context DMAs: RM status %08X, %08X", own, buf);
+        u32 buf  = ctxdma(H_NOTIFY_BUF, 0, (u8 *) notify_mem + REC_BUF, 0x0F);
+        u32 wide = ctxdma(H_NOTIFY_WIDE, 0, (u8 *) notify_mem + REC_WIDE, 0x3F);
+        nvc_log(&n, "case notifier context DMAs: RM status %08X, %08X, %08X", own, buf, wide);
         case_notifiers = !own && !buf;
+        wide_notifier  = !wide;
     }
+    fb_end          = fb_limit;
     status          = ctxdma(H_FBDMA, 0, fb, fb_limit);
     nvc_log(&n, "frame buffer context DMA: RM status %08X", status);
     if (status)

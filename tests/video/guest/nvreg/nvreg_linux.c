@@ -55,12 +55,13 @@ enum { SYS_EXIT = 1, SYS_WRITE = 4, SYS_OPEN = 5, SYS_GETTIMEOFDAY = 78, SYS_IOP
 #define PROT_RW  3
 #define MAP_SHARED 1
 
-static volatile u8 *map(const char *path, u32 length)
+/* `length` bytes of `path` from `offset` (a multiple of 4 KiB). */
+static volatile u8 *map(const char *path, u32 offset, u32 length)
 {
     long fd = sys3(SYS_OPEN, (long) path, O_RDWR | O_SYNC, 0);
     if (fd < 0)
         return 0;
-    long r = sys6(SYS_MMAP2, 0, (long) length, PROT_RW, MAP_SHARED, fd, 0);
+    long r = sys6(SYS_MMAP2, 0, (long) length, PROT_RW, MAP_SHARED, fd, (long) (offset >> 12));
     return (r < 0 && r > -4096) ? 0 : (volatile u8 *) r;
 }
 
@@ -243,7 +244,7 @@ static int run(int argc, char **argv)
         plat_log("FATAL usage: greg RESOURCE0 RESOURCE1 [-o LOG] [-cursor on|off]");
         return 1;
     }
-    n->bar0 = map(res0, 16u << 20);
+    n->bar0 = map(res0, 0, 16u << 20);
     if (!n->bar0) {
         nvr_logf("FATAL cannot map BAR0 %s", res0);
         return 1;
@@ -251,16 +252,23 @@ static int run(int argc, char **argv)
     n->boot0 = rd32(n, 0);
     n->chipset = chipset_of(n->boot0);
     /* NV10 and later give the installed size in 10020Ch (MEM_AMOUNT); the others are mapped as far as the BAR
-       allows, from 32 MiB down. */
+       allows, from 32 MiB down. The RIVA 128's video memory is not sized (vram 0); its real mode cases reach 1 MiB
+       of BAR1 and the legacy VGA window through /dev/mem (its first megabyte, open to root). */
     u32 want = n->chipset >= 0x10 ? (rd32(n, 0x10020c) & 0xfff00000u) : 0;
     if (!want)
         want = 32u << 20;
-    if (n->chipset != 3)
+    if (n->chipset == 3) {
+        if ((n->bar1 = map(res1, 0, 2u << 20)))
+            n->bar1_size = 2u << 20;
+        n->vga = map("/dev/mem", 0xa0000, 0x20000);
+    } else {
         for (u32 size = want; size >= (4u << 20) && !n->bar1; size >>= 1)
-            if ((n->bar1 = map(res1, size)))
+            if ((n->bar1 = map(res1, 0, size)))
                 n->bar1_size = size;
-    n->vram = n->bar1_size;
-    nvr_logf("BOARD boot0 %08x chipset %x bar1 %x vram %x", n->boot0, n->chipset, n->bar1_size, n->vram);
+        n->vram = n->bar1_size;
+    }
+    nvr_logf("BOARD boot0 %08x chipset %x bar1 %x vram %x vga %s", n->boot0, n->chipset, n->bar1_size, n->vram,
+             n->vga ? "mapped" : "-");
     if (!n->chipset) {
         plat_log("FATAL unknown chip");
         return 1;
