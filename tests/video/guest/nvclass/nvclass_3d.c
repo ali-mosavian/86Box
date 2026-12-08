@@ -2628,6 +2628,7 @@ static void l_d3d6_stencil(nvc *n, u32 s)
    translation tests (hwtest/pgraph_class_emu_d3d56.cc) tell what NV10 makes of each word. */
 
 static nvc_target tnt_t;
+static u32        tm_zeta; /* the zeta offset of the last tm_begin */
 
 static const float tnt_uv_mid[6] = { 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f };
 
@@ -2719,6 +2720,7 @@ static int tm_begin(nvc *n, u32 surf, u32 cls, u32 fmt, u32 control)
         nvc_case_skip(n, "class refused");
         return 0;
     }
+    tm_zeta = zeta;
     tex = flat_texture(n, 0x07E0, 0);
     if (cls & 1)
         d3d6_state(n, surf, h, tex, control);
@@ -2847,11 +2849,14 @@ static void t_previous_stage0(nvc *n, u32 s)
 /* W buffer: for D3DZB_USEW nvSetDX6State (and 3.68's DX5 state) set CONTROL0 bit 23 with Z enable, and Z format
    FIXED at 16 bits per pixel or, with `float_z`, FLOAT at 32; nvCalcRWFar then scales RHW by the far W, so 1/RHW
    lies in (0, 1]. A far red triangle (1/RHW 0.5), then a near green one (0.25), both at SZ 0.5, LESS with Z writes:
-   by W the near one is in front where they overlap, by SZ it fails there. 54h draws them through a white texture. */
+   by W the near one is in front where they overlap, by SZ it fails there. 54h draws them through a white texture.
+   The zeta word at (14, 12), where green is in front, is logged as INFO: how the chip stores W, FLOAT's encoding
+   included, is not documented. */
 static void t_wbuffer(nvc *n, u32 surf, u32 cls, int float_z)
 {
-    const int d6 = (int) (cls & 1);
-    tri3d     tris[2];
+    const int  d6 = (int) (cls & 1);
+    tri3d      tris[2];
+    nvc_target zt;
     nvc_case_begin(n, "%02X-wbuffer%s", cls, float_z ? "-float" : "");
     /* RGB writes on 55h, Z format, Z write, bit 23, LESS, Z on */
     if (!tm_begin(n, surf, cls, float_z ? NVC_S_A8R8G8B8 : NVC_S_R5G6B5,
@@ -2870,6 +2875,9 @@ static void t_wbuffer(nvc *n, u32 surf, u32 cls, int float_z)
     tnt_triangle(n, d6, tris[0].xy, tnt_uv_mid, 0.5f, 1.0f / tris[0].z, tris[0].argb);
     tnt_triangle(n, d6, tris[1].xy, tnt_uv_mid, 0.5f, 1.0f / tris[1].z, tris[1].argb);
     nvc_sync(n, OBJ, "draw");
+    zt        = tnt_t;
+    zt.offset = tm_zeta;
+    nvc_log(n, "  INFO zeta at (14, 12) under 1/RHW 0.25: %08X", nvc_target_get(n, &zt, 14, 12));
     ref_scene(&tnt_t, tris, 2, 1, 1.0f);
     tnt_t.note = "W depth compared only by order: 1/RHW 0.25 before 0.5";
     nvc_case_end(n, &tnt_t);
