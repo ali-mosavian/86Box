@@ -46,8 +46,8 @@ pretendedDesktop()
 }
 
 /* The system's piece that merges, or none where it cannot: macOS's needs
-   AppKit's windows, as Windows' will its own; elsewhere any window can go
-   without a frame */
+   AppKit's windows, Windows' its own; elsewhere any window can go without
+   a frame */
 NativeFrame *
 mergedFrame(QWindow *window, bool tall, Host::System system, const FramePolicy::Desktop &desktop)
 {
@@ -60,7 +60,11 @@ mergedFrame(QWindow *window, bool tall, Host::System system, const FramePolicy::
             return nullptr;
 #endif
         case Host::System::Windows:
+#ifdef Q_OS_WINDOWS
+            return makeWindowsFrame(window);
+#else
             return nullptr;
+#endif
         case Host::System::Other:
             break;
     }
@@ -107,6 +111,21 @@ NativeFrame::of(QWindow *window, bool tall)
 }
 
 bool
+NativeFrame::canMaximize(const QWindow *window)
+{
+    return window->maximumSize() == QSize(unlimited, unlimited);
+}
+
+void
+NativeFrame::toggleMaximized(QWindow *window)
+{
+    if (window->windowStates() & Qt::WindowMaximized)
+        window->showNormal();
+    else if (canMaximize(window))
+        window->showMaximized();
+}
+
+bool
 NativeFrame::startMove()
 {
     return window->startSystemMove();
@@ -122,9 +141,16 @@ WindowFrame::setWindow(QWindow *window)
 {
     if (window == target)
         return;
+    if (target)
+        disconnect(target, nullptr, this, nullptr);
     target = window;
+    if (target) {
+        connect(target, &QWindow::maximumWidthChanged, this, &WindowFrame::canMaximizeChanged);
+        connect(target, &QWindow::maximumHeightChanged, this, &WindowFrame::canMaximizeChanged);
+    }
     attach();
     emit windowChanged();
+    emit canMaximizeChanged();
 }
 
 void
@@ -193,7 +219,14 @@ WindowFrame::press(const QString &button)
     if (button == QLatin1String("minimize"))
         target->showMinimized();
     else if (button == QLatin1String("maximize"))
-        (target->windowStates() & Qt::WindowMaximized) ? target->showNormal() : target->showMaximized();
+        NativeFrame::toggleMaximized(target);
     else if (button == QLatin1String("close"))
         target->close();
+}
+
+void
+WindowFrame::place(const QString &button, const QRectF &inWindow)
+{
+    if (native)
+        native->place(button, inWindow);
 }

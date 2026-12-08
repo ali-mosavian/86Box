@@ -18,7 +18,8 @@
  *          FramePolicy says whether it merges, by the Window frame setting
  *          then, so a change applies to windows opened afterwards. How a
  *          system merges is its own: qt_quick_windowframe_macos.mm on
- *          macOS, and elsewhere a frameless window with Beigebox's buttons
+ *          macOS, qt_quick_windowframe_windows.cpp on Windows, and
+ *          elsewhere a frameless window with Beigebox's buttons
  *          (qt_quick_windowframe_frameless.cpp).
  *
  * Authors: Ali Mosavian
@@ -33,6 +34,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QPointF>
+#include <QRectF>
 #include <QStringList>
 #include <QQmlParserStatus>
 #include <QWindow>
@@ -70,11 +72,32 @@ public:
     virtual QStringList leftButtons() const { return {}; }
     virtual QStringList rightButtons() const { return {}; }
     virtual QString     buttonStyle() const { return {}; }
+    /* Where a button Beigebox draws sits in the window, for a system that
+       treats it as its own: Windows opens its snap layouts over the
+       maximise button */
+    virtual void place(const QString &button, const QRectF &inWindow)
+    {
+        Q_UNUSED(button)
+        Q_UNUSED(inWindow)
+    }
+    /* The drawn button that the pointer is over, or holds down, where the
+       system follows the pointer on it in place of the app */
+    virtual QString hoveredButton() const { return {}; }
+    virtual QString pressedButton() const { return {}; }
 
     /* What the title bar does, while the mouse holds the bar */
     virtual bool startMove();
     virtual void doubleClicked() { }
     virtual void openSystemMenu(const QPoint &global) { Q_UNUSED(global) }
+
+    /* A window's largest size until it is given one: Qt's QWINDOWSIZE_MAX,
+       which only its platform headers name */
+    static constexpr int unlimited = (1 << 24) - 1;
+    /* Whether a window can be maximised: as Qt has it for the system's
+       frame, one without a largest size of its own */
+    static bool canMaximize(const QWindow *window);
+    /* Maximises a window that can be, or restores it from maximised */
+    static void toggleMaximized(QWindow *window);
 
 signals:
     void changed();
@@ -100,6 +123,11 @@ class WindowFrame : public QObject, public QQmlParserStatus {
     Q_PROPERTY(QStringList rightButtons READ rightButtons NOTIFY changed)
     /* "windows" or "gnome": the shape of the buttons Beigebox draws */
     Q_PROPERTY(QString buttonStyle READ buttonStyle NOTIFY changed)
+    /* The drawn button the system has the pointer over, or held down */
+    Q_PROPERTY(QString hoveredButton READ hoveredButton NOTIFY changed)
+    Q_PROPERTY(QString pressedButton READ pressedButton NOTIFY changed)
+    /* Whether the window can be maximised (NativeFrame::canMaximize) */
+    Q_PROPERTY(bool canMaximize READ canMaximize NOTIFY canMaximizeChanged)
 
 public:
     explicit WindowFrame(QObject *parent = nullptr);
@@ -116,6 +144,9 @@ public:
     QStringList leftButtons() const { return native ? native->leftButtons() : QStringList(); }
     QStringList rightButtons() const { return native ? native->rightButtons() : QStringList(); }
     QString     buttonStyle() const { return native ? native->buttonStyle() : QString(); }
+    QString     hoveredButton() const { return native ? native->hoveredButton() : QString(); }
+    QString     pressedButton() const { return native ? native->pressedButton() : QString(); }
+    bool        canMaximize() const { return target && NativeFrame::canMaximize(target); }
 
     /* Moves the window with the mouse that holds the bar; false where the
        system cannot */
@@ -125,6 +156,8 @@ public:
     Q_INVOKABLE void openSystemMenu(const QPointF &global);
     /* One of the buttons Beigebox draws, by name */
     Q_INVOKABLE void press(const QString &button);
+    /* Where one of them sits, in the window */
+    Q_INVOKABLE void place(const QString &button, const QRectF &inWindow);
 
     void classBegin() override { }
     void componentComplete() override;
@@ -133,6 +166,7 @@ signals:
     void windowChanged();
     void tallChanged();
     void changed();
+    void canMaximizeChanged();
 
 private:
     void attach();
@@ -147,6 +181,9 @@ private:
 NativeFrame *makeFramelessFrame(QWindow *window, const FramePolicy::Desktop &desktop);
 #ifdef Q_OS_MACOS
 NativeFrame *makeMacFrame(QWindow *window, bool tall);
+#endif
+#ifdef Q_OS_WINDOWS
+NativeFrame *makeWindowsFrame(QWindow *window);
 #endif
 
 #endif

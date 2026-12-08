@@ -43,7 +43,7 @@ public:
     void doubleClicked() override
     {
         if (doubleClick.startsWith(QLatin1String("toggle-maximize")))
-            (window->windowStates() & Qt::WindowMaximized) ? window->showNormal() : window->showMaximized();
+            toggleMaximized(window);
         else if (doubleClick == QLatin1String("minimize"))
             window->showMinimized();
         else if (doubleClick == QLatin1String("lower"))

@@ -366,6 +366,9 @@ if(APPLE)
         qt_quick_windowframe_macos.mm qt_quick_appkit.hpp)
     target_link_libraries(bbquick PRIVATE "-framework AppKit")
 endif()
+if(WIN32)
+    target_sources(bbquick PRIVATE qt_quick_windowframe_windows.cpp)
+endif()
 
 # Preferences and About, in the VM manager's process or a machine's
 qt_target_qml_sources(bbquick

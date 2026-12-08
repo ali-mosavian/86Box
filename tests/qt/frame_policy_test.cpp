@@ -115,3 +115,24 @@ TEST(FramePolicy, ButtonLayoutsNameEachEnd)
     check("close:close", { "close" }, {});
     check("", {}, {});
 }
+
+/* Once Windows' caption is client area, its top edge still resizes the
+   window, over the buttons too, as the system's own caption does */
+TEST(FramePolicy, TheTopEdgeResizesOverTheBar)
+{
+    const QRectF maximize(548, 0, 46, 41);
+    EXPECT_EQ(FramePolicy::hit({ 100, 3 }, 8, maximize), FramePolicy::Hit::TopEdge);
+    EXPECT_EQ(FramePolicy::hit({ 560, 3 }, 8, maximize), FramePolicy::Hit::TopEdge);
+    EXPECT_EQ(FramePolicy::hit({ 100, 8 }, 8, maximize), FramePolicy::Hit::Bar);
+}
+
+/* Beigebox's maximise button stands for the system's, for its snap
+   layouts; maximised, with no edge, it reaches the top of the screen */
+TEST(FramePolicy, TheMaximiseButtonIsTheSystemsBelowTheEdge)
+{
+    const QRectF maximize(548, 0, 46, 41);
+    EXPECT_EQ(FramePolicy::hit({ 560, 20 }, 8, maximize), FramePolicy::Hit::Maximize);
+    EXPECT_EQ(FramePolicy::hit({ 560, 0 }, 0, maximize), FramePolicy::Hit::Maximize);
+    EXPECT_EQ(FramePolicy::hit({ 540, 20 }, 8, maximize), FramePolicy::Hit::Bar);
+    EXPECT_EQ(FramePolicy::hit({ 560, 20 }, 8, QRectF()), FramePolicy::Hit::Bar);
+}

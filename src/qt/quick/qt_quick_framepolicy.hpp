@@ -20,6 +20,8 @@
 
 #include "qt_host_system.hpp"
 
+#include <QPointF>
+#include <QRectF>
 #include <QString>
 #include <QStringList>
 
@@ -69,6 +71,18 @@ bool appsDrawBars(const QString &currentDesktops);
 /* The desktop the app runs on */
 Desktop thisDesktop();
 
+/* What a point in a merged window's top is, where the system leaves the
+   caption's work to the app, as Windows does once the caption is client
+   area: the top edge still resizes the window, Beigebox's maximise button
+   stands for the system's (Windows opens its snap layouts over it), and
+   the rest is the bar's */
+enum class Hit { Bar,
+                 TopEdge,
+                 Maximize };
+
+/* At a point in the window, with the top edge's depth (0 where the window
+   does not resize, as when maximised) and where the maximise button is */
+Hit hit(const QPointF &at, qreal edge, const QRectF &maximize);
 }
 
 #endif

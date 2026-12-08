@@ -85,6 +85,14 @@ buttons(const QString &layout)
     return found;
 }
 
+Hit
+hit(const QPointF &at, qreal edge, const QRectF &maximize)
+{
+    if (at.y() < edge)
+        return Hit::TopEdge;
+    return maximize.contains(at) ? Hit::Maximize : Hit::Bar;
+}
+
 namespace {
 
 #ifndef Q_OS_WINDOWS

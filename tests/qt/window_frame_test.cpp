@@ -157,6 +157,32 @@ TEST_F(WindowFrameTest, TheButtonsDoWhatTheySay)
     EXPECT_FALSE(window->isVisible());
 }
 
+/* A window with a largest size, as a machine's that hugs its picture, has
+   no maximise, as Qt gives the system's frame none: the button is off and a
+   double-click on the bar leaves it be */
+TEST_F(WindowFrameTest, AWindowWithALargestSizeDoesNotMaximise)
+{
+    pretend(desktop(true));
+    QQuickWindow *window = open(oneBar);
+    ASSERT_NE(window, nullptr);
+    window->setMaximumSize(window->size());
+    settle(window);
+
+    EXPECT_FALSE(buttons(window)[1]->isEnabled());
+    const QPoint name = textItem(window->contentItem(), QStringLiteral("Machine name"))->mapToScene({ 4, 4 }).toPoint();
+    QTest::mouseDClick(window, Qt::LeftButton, {}, name);
+    settle(window);
+    EXPECT_FALSE(window->windowStates() & Qt::WindowMaximized);
+
+    /* Without the limit, it maximises again */
+    window->setMaximumSize(QSize(NativeFrame::unlimited, NativeFrame::unlimited));
+    settle(window);
+    EXPECT_TRUE(buttons(window)[1]->isEnabled());
+    QTest::mouseDClick(window, Qt::LeftButton, {}, name);
+    settle(window);
+    EXPECT_TRUE(window->windowStates() & Qt::WindowMaximized);
+}
+
 /* A double-click on what is not a control does what the desktop says */
 TEST_F(WindowFrameTest, ADoubleClickDoesWhatTheDesktopSays)
 {
