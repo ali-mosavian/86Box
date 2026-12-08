@@ -573,6 +573,82 @@ test_texgen(void)
     CHECK(out.count == 1 && tex[0].s == 0.75f && tex[1].t == 0.25f, "bypass: %f, %f", tex[0].s, tex[1].t);
 }
 
+/* The colours of a lit point whose normal (0, 0, 1) faces light 0, nonpositional along `light` (direction 0834h) with
+   only a specular colour, blue, and half vector (0, 0, 1), as nvclass's specular cases set it. */
+static gfx3d_attr_t
+specular_point(nv10_celsius_raster_t *raster, const nv10_celsius_window_t *window, float light, uint32_t secondary)
+{
+    nv10_celsius_vertex_t v;
+    nv10_celsius_primitive_t out;
+    raster->lighting = 1;
+    raster->lights = 1;
+    raster->material_factor[3] = bits(1.0f);
+    raster->inverse_modelview[0][10] = bits(1.0f);
+    raster->light[0].direction[2] = bits(light);
+    raster->light[0].half_vector[2] = bits(1.0f);
+    raster->light[0].specular[2] = bits(1.0f);
+    vertex(&v, 10.0f, 20.0f, 1.0f);
+    v.normal[2] = bits(1.0f);
+    v.color = 0xff00ff00;
+    v.secondary = secondary;
+    nv10_celsius_transform(raster, window, &v, 1, &out);
+    return out.vertex[0][0].attr;
+}
+
+/* Specular (envytools' LT model), k0-k5 the shininess words. Without LOCAL_VIEWER a nonpositional light takes
+   x = N . H for its half vector: s = (x + k0) / (x k1 + k2), 1 for k = (0, 0, 1). With it H = V + L, V the unit vector
+   to the eye position: the eye at (10, 1000, 0) and L = (1, 0, 0) give x = 0, and s = (x^2 + h k3) / (x^2 k4 + h k5)
+   is 0.5 for k3 = 1, k5 = 2 (light row 28h, (0, 0, 1), would give 0.75). A light behind the surface gives none. The term goes to the secondary colour with
+   SEPARATE_SPECULAR, times the vertex secondary with COLOR_MATERIAL bit 3 and VERTEX_SPECULAR. Unlit T&L passes the
+   vertex secondary on only with LIGHT_MODEL bits 0 and 1, else light row 2Ch. */
+static void
+test_specular(void)
+{
+    nv10_celsius_raster_t raster;
+    nv10_celsius_window_t window;
+    identity(&raster, &window);
+    raster.shininess[2] = bits(1.0f);
+    gfx3d_attr_t attr = specular_point(&raster, &window, 1.0f, 0);
+    CHECK(attr.b == 255.0f && attr.sb == 0.0f, "the half vector's highlight in the primary: %f, %f", attr.b, attr.sb);
+    attr = specular_point(&raster, &window, -1.0f, 0);
+    CHECK(attr.b == 0.0f, "a light behind the surface gives no highlight: %f", attr.b);
+
+    identity(&raster, &window);
+    raster.modelview[0][0] = raster.modelview[0][5] = raster.modelview[0][15] = bits(1.0f);
+    raster.light_model = NV10_CELSIUS_LOCAL_VIEWER;
+    raster.eye_position[0] = bits(10.0f);
+    raster.eye_position[1] = bits(1000.0f);
+    raster.distant_eye[2] = bits(1.0f);
+    raster.shininess[3] = bits(1.0f);
+    raster.shininess[5] = bits(2.0f);
+    raster.light[0].direction[0] = bits(1.0f);
+    attr = specular_point(&raster, &window, 0.0f, 0);
+    CHECK(attr.b == 127.5f, "the local viewer's highlight: %f", attr.b);
+
+    raster.light_model |= NV10_CELSIUS_SEPARATE_SPECULAR;
+    raster.secondary_base[0] = bits(0.5f);
+    attr = specular_point(&raster, &window, 0.0f, 0);
+    CHECK(attr.b == 0.0f && attr.sb == 127.5f && attr.sr == 127.5f, "separate: primary %f, secondary %f, %f", attr.b,
+          attr.sb, attr.sr);
+    raster.light_model |= NV10_CELSIUS_VERTEX_SPECULAR;
+    raster.color_material = 8;
+    attr = specular_point(&raster, &window, 0.0f, 0x00330000);
+    CHECK(attr.sb == 25.5f, "times the vertex secondary 33h: %f", attr.sb);
+
+    raster.lighting = 0;
+    nv10_celsius_vertex_t v;
+    nv10_celsius_primitive_t out;
+    vertex(&v, 10.0f, 20.0f, 1.0f);
+    v.secondary = 0x00112233;
+    nv10_celsius_transform(&raster, &window, &v, 1, &out);
+    CHECK(out.vertex[0][0].attr.sr == 0x33 && out.vertex[0][0].attr.sb == 0x11, "unlit, bits 0 and 1 pass it: %f",
+          out.vertex[0][0].attr.sr);
+    raster.light_model = 2;
+    nv10_celsius_transform(&raster, &window, &v, 1, &out);
+    CHECK(out.vertex[0][0].attr.sr == 127.5f && out.vertex[0][0].attr.sb == 0.0f, "unlit, else row 2Ch: %f",
+          out.vertex[0][0].attr.sr);
+}
+
 int
 main(void)
 {
@@ -587,6 +663,7 @@ main(void)
     test_point_parameters();
     test_vertex_weight();
     test_texgen();
+    test_specular();
     test_clip_left();
     test_behind_eye();
     test_clip_line();

@@ -1087,7 +1087,7 @@ vertex's primary and secondary colors, mode bits come from `96h:0294h` and
 ```text
  base0 = (0298h bit 1) ? c0 * scene_ambient + material_factor
                        : scene_ambient + ((0298h bit 0) ? c0 : 0)
- base1 = light row 2Ch (0 after nouveau's initialization)
+ base1 = light row 2Ch (0 after nouveau's and the RM's initialization)
  for each enabled light i:
    nonpositional: L = direction_i (row 5i+4), att = 1
    positional:    v = position_i - eye/eye.w, d = length(v), L = v / d
@@ -1096,8 +1096,8 @@ vertex's primary and secondary colors, mode bits come from `96h:0294h` and
                   att = 0 if d * SA[1] + local_range_i < 0
    base0 += att * ambient_i          (* c0 if 0298h bit 1)
    base0 += att * max(N.L, 0) * diffuse_i   (* c0 if 0298h bit 2)
-   spec   = att * s * specular_i     (* c0 or c1 if 0298h bit 3)
-   add spec to base1 if 0294h bit 1, else to base0
+   spec   = att * s * specular_i     (* c1 if 0294h bit 0, else c0, if 0298h bit 3)
+   add spec to base1 if 0294h bit 1, else to base0; spec = 0 if N.L < 0
  alpha = (0298h bit 2) ? c0.alpha : material alpha (03B4h)
 ```
 
@@ -1121,12 +1121,19 @@ coefficients:
  k0..k5 = 06A0h..06B4h (SB[1], SC[1], SD[2], SA[2], SC[2], SC[3])
 ```
 
+LT's reciprocal and reciprocal square root give +inf for 0, and its products
+give 0 when a factor is 0, also against infinity. NVIDIA's Direct3D driver
+(`nvSetCelsiusLights`, XP 29.57) writes `0294h` = 2, plus `10000h` for
+D3DRS_LOCALVIEWER, when lit with D3DRS_SPECULARENABLE and 0 without; unlit, 3
+with specular and 0 without; and `03B8h` = specular enable.
+`nvCelsiusSetSpecularParams` writes `06A0h`–`06A8h` = (a, b, a + 1 − b) from a
+table of the material power and `06ACh`–`06B4h` the same for half the power.
 Mesa derives the six coefficients from the OpenGL shininess by interpolating a
 table, and the seven spot coefficients from the spot exponent and cutoff; the
 envytools model leaves the spot cone unimplemented. Without lighting, c1 passes
 through only when `96h:0294h` bits 0 and 1 are both set; otherwise it is light row
-`2Ch`. Lit colors convert to bytes: negative gives 0, 1.0 or more gives 255,
-otherwise round(x × 255). LT arithmetic uses floats with a 13-bit fraction.
+`2Ch`; bypass passes it on. Lit colors convert to bytes: negative gives 0,
+1.0 or more, infinity and LT's NaN give 255, otherwise round(x × 255). LT arithmetic uses floats with a 13-bit fraction.
 
 ### Fog equations
 
@@ -1816,9 +1823,10 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   drivers write 0, 1, 2, 3 and 6, with the RHW bit set for every enabled unit,
   so ignoring the bits matches them. Bypass applies rows `0Ch` and `0Dh` as in
   [Transform and window math](#transform-and-window-math); row `0Eh` is not
-  used. Lighting, normalization and vertex weighting (`96h:0328h`) are
-  implemented. Spotlights and their curves, eye-dependent and full specular,
-  and local viewer are not. Light mode 3 is
+  used. Lighting with both specular forms, local viewer, the secondary color,
+  normalization and vertex weighting (`96h:0328h`) follow
+  [Lighting equations](#lighting-equations), lit colors without the rounding.
+  Spotlights are not. Light mode 3 is
   rejected. The spot methods (`0840h`–`0858h + 80h*i`) are stored where the pipe
   shows them, not used; before, they stayed in CACHE1.
 - Texgen makes EYE_LINEAR, OBJECT_LINEAR, SPHERE_MAP, NORMAL_MAP and

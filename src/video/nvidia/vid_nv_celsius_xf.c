@@ -46,6 +46,28 @@ nv10_lt_rsqrt(float x)
     return x <= 0.0f ? INFINITY : 1.0f / sqrtf(x);
 }
 
+/* LT's reciprocal: 0 gives +inf. */
+static float
+nv10_lt_rcp(float x)
+{
+    return x == 0.0f ? INFINITY : 1.0f / x;
+}
+
+/* LT's product: a zero factor gives 0, also against infinity. */
+static float
+nv10_lt_mul(float a, float b)
+{
+    return (a == 0.0f && !isnan(b)) || (b == 0.0f && !isnan(a)) ? 0.0f : a * b;
+}
+
+/* A lit colour component as the byte gfx3d takes, 0 to 255: negative gives 0, 1.0 or more, infinity and LT's NaN 255
+   (envytools' pgraph_celsius_xfrm_f2b). */
+static float
+nv10_lt_byte(float x)
+{
+    return x < 0.0f ? 0.0f : x < 1.0f ? x * 255.0f : 255.0f;
+}
+
 /* The position a vertex was submitted with: object space in T&L, the window in bypass. */
 static void
 nv10_xf_position(const nv10_celsius_vertex_t *vertex, float position[4])
@@ -216,18 +238,63 @@ nv10_xf_point_size(const nv10_celsius_raster_t *state, const nv10_celsius_vertex
     return 1.0f < size ? size : 1.0f;
 }
 
-/* The primary colour of a vertex, lit when lighting is on; 0 for a light mode the pipeline does not have. */
+/* The specular factor of light `light` in mode `mode` (envytools' LT model), k0-k5 the shininess words 06A0h-06B4h.
+   A nonpositional light without LOCAL_VIEWER (0294h bit 16) takes x = N . H for its half vector H (light row 5i + 3,
+   0828h): s = (x + k0) / (x k1 + k2), 0 if x + k0 < 0. Otherwise H = V + L, V the unit vector to the eye position
+   with LOCAL_VIEWER, else light row 28h, h = |H|^2 and x = N . H: s = (x^2 + h k3) / (x^2 k4 + h k5), 0 if x or the
+   numerator is negative. */
+static float
+nv10_xf_specular(const nv10_celsius_raster_t *state, const nv10_celsius_light_t *light, unsigned mode,
+                 const float normal[3], const float direction[3], const float view[3])
+{
+    const uint32_t *k = state->shininess;
+    const int       local = (state->light_model & NV10_CELSIUS_LOCAL_VIEWER) != 0;
+    float           x = 0.0f, t, b;
+    if (mode == 1 && !local) {
+        for (unsigned c = 0; c < 3; c++)
+            x += normal[c] * nv10_xf_float(light->half_vector[c]);
+        t = x + nv10_xf_float(k[0]);
+        b = x * nv10_xf_float(k[1]) + nv10_xf_float(k[2]);
+    } else {
+        float h = 0.0f;
+        for (unsigned c = 0; c < 3; c++) {
+            const float half = (local ? view[c] : nv10_xf_float(state->distant_eye[c])) + direction[c];
+            h += half * half;
+            x += normal[c] * half;
+        }
+        if (x < 0.0f)
+            return 0.0f;
+        t = x * x + h * nv10_xf_float(k[3]);
+        b = x * x * nv10_xf_float(k[4]) + h * nv10_xf_float(k[5]);
+    }
+    return t < 0.0f ? 0.0f : nv10_lt_mul(t, nv10_lt_rcp(b));
+}
+
+/* The primary and secondary colours of a vertex (envytools' LT model), lit when lighting is on; 0 for a light mode the
+   pipeline does not have. Bypass passes both on. Unlit T&L passes the secondary on only with LIGHT_MODEL (0294h) bits
+   0 and 1 set; otherwise, and lit, it starts as light row 2Ch. Lit, each light's specular term goes to the secondary
+   with bit 1 (SEPARATE_SPECULAR), else to the primary, times the vertex colour with COLOR_MATERIAL (0298h) bit 3: the
+   secondary with bit 0 (VERTEX_SPECULAR), else the primary. */
 static int
 nv10_xf_color(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *vertex, gfx3d_attr_t *attr)
 {
-    float input[4];
+    float input[4], input_secondary[3];
     for (unsigned component = 0; component < 4; component++)
         input[component] = ((vertex->color >> (component * 8)) & 255) / 255.0f;
+    for (unsigned component = 0; component < 3; component++)
+        input_secondary[component] = ((vertex->secondary >> (component * 8)) & 255) / 255.0f;
+    float secondary[3];
+    for (unsigned c = 0; c < 3; c++)
+        secondary[c] = nv10_xf_float(state->secondary_base[c]);
     if (!state->lighting || (state->tl_mode & 1)) {
+        const int pass = (state->tl_mode & 1) || (state->light_model & 3) == 3;
         attr->r = input[0] * 255.0f;
         attr->g = input[1] * 255.0f;
         attr->b = input[2] * 255.0f;
         attr->a = input[3] * 255.0f;
+        attr->sr = pass ? (vertex->secondary & 255) : nv10_lt_byte(secondary[0]);
+        attr->sg = pass ? ((vertex->secondary >> 8) & 255) : nv10_lt_byte(secondary[1]);
+        attr->sb = pass ? ((vertex->secondary >> 16) & 255) : nv10_lt_byte(secondary[2]);
         return 1;
     }
 
@@ -242,13 +309,20 @@ nv10_xf_color(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *v
             rgb[component] += input[component];
     }
 
-    float eye[3] = { 0.0f, 0.0f, 0.0f };
+    float eye[3] = { 0.0f, 0.0f, 0.0f }, view[3] = { 0.0f, 0.0f, 0.0f };
     if (state->lights & 0xaaaau) {
         float position[4];
         nv10_xf_eye(state, vertex, position);
         if (position[3] != 0)
             for (unsigned c = 0; c < 3; c++)
                 eye[c] = position[c] / position[3];
+    }
+    if (state->light_model & NV10_CELSIUS_LOCAL_VIEWER) {
+        float position[4];
+        nv10_xf_eye(state, vertex, position);
+        const float distance = nv10_xf_view(state, position, view);
+        for (unsigned c = 0; c < 3; c++)
+            view[c] /= distance;
     }
     for (unsigned index = 0; index < 8; index++) {
         const unsigned mode = (state->lights >> (index * 2)) & 3;
@@ -282,22 +356,32 @@ nv10_xf_color(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *v
         float diffuse = 0;
         for (unsigned c = 0; c < 3; c++)
             diffuse += normal[c] * direction[c];
+        const float specular = diffuse < 0.0f ? 0.0f :
+                               nv10_lt_mul(attenuation, nv10_xf_specular(state, light, mode, normal, direction, view));
         diffuse = 0.0f < diffuse ? diffuse : 0.0f;
         for (unsigned c = 0; c < 3; c++) {
             const float ambient = nv10_xf_float(light->ambient[c]);
             const float reflection = diffuse * nv10_xf_float(light->diffuse[c]);
             rgb[c] += attenuation * ((state->color_material & 2 ? ambient * input[c] : ambient) +
                                      (state->color_material & 4 ? reflection * input[c] : reflection));
+            float highlight = nv10_lt_mul(specular, nv10_xf_float(light->specular[c]));
+            if (state->color_material & 8)
+                highlight = nv10_lt_mul(highlight, state->light_model & NV10_CELSIUS_VERTEX_SPECULAR ?
+                                                       input_secondary[c] : input[c]);
+            if (state->light_model & NV10_CELSIUS_SEPARATE_SPECULAR)
+                secondary[c] += highlight;
+            else
+                rgb[c] += highlight;
         }
     }
 
-    for (unsigned c = 0; c < 3; c++)
-        rgb[c] = isfinite(rgb[c]) ? nv10_xf_clamp(rgb[c], 0.0f, 1.0f) : 0;
-    attr->r = rgb[0] * 255.0f;
-    attr->g = rgb[1] * 255.0f;
-    attr->b = rgb[2] * 255.0f;
-    const float alpha = state->color_material & 4 ? input[3] : nv10_xf_float(state->material_factor[3]);
-    attr->a = isfinite(alpha) ? nv10_xf_clamp(alpha, 0.0f, 1.0f) * 255.0f : 0;
+    attr->r = nv10_lt_byte(rgb[0]);
+    attr->g = nv10_lt_byte(rgb[1]);
+    attr->b = nv10_lt_byte(rgb[2]);
+    attr->a = nv10_lt_byte(state->color_material & 4 ? input[3] : nv10_xf_float(state->material_factor[3]));
+    attr->sr = nv10_lt_byte(secondary[0]);
+    attr->sg = nv10_lt_byte(secondary[1]);
+    attr->sb = nv10_lt_byte(secondary[2]);
     return 1;
 }
 
@@ -682,9 +766,6 @@ nv10_celsius_transform(const nv10_celsius_raster_t *state, const nv10_celsius_wi
                                            &vertices[state->provoking_vertex ? 0 : count - 1] : vertex;
         if (!nv10_xf_color(state, lit, &result->attr))
             return -1;
-        result->attr.sr = lit->secondary & 255;
-        result->attr.sg = (lit->secondary >> 8) & 255;
-        result->attr.sb = (lit->secondary >> 16) & 255;
     }
 
     if (!visible)
