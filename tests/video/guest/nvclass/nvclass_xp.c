@@ -333,7 +333,10 @@ int fe_main(int argc, char **argv)
         goto out;
     n.vram.handle = H_VRAM;
 
-    if (!sysmem_ctxdma(&n, H_SYS, 0, SYS_BYTES, SYS_BYTES - 1, &cpu)) {
+    /* Flags bit 20 (NVOS03 MAPPING_KERNEL) asks the RM for a kernel mapping, which the 71.x RMs write a software
+       method's notifier through (67h, 7Ah); NVIDIA's X driver creates its notifier DMAs with 100002h (71.86
+       nvidia_drv sub_78820). Without it 71.89 completes no such notifier here. */
+    if (!sysmem_ctxdma(&n, H_SYS, 0x100000, SYS_BYTES, SYS_BYTES - 1, &cpu)) {
         n.sys.cpu    = cpu;
         n.sys.size   = SYS_BYTES;
         n.sys.handle = H_SYS;

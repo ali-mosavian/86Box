@@ -1039,13 +1039,23 @@ class's handler (29.57 `classSoftwareMethod`), and `notifyMethodComplete`
 then writes the notifier that `0104h` armed. `180h` takes a notifier DMA of
 at least 90h bytes for `67h` (`class046SetNotifyCtxDma`) and 30h for `7Ah`
 (`class07ASetNotifyCtxDma`). A smaller DMA, such as a 20h-byte one, is
-refused with status 2000h, and no notifier follows. The 71.x RMs write that
+refused with status 2000h, and no notifier follows. Which methods complete
+an armed notifier differs by RM: 3.68, 5.32 and 6.50 (Win9x `nvcore`, W2K
+`nv4_mini`, unnamed functions) complete it only for `0100h` and methods
+from `0200h`, so `7Ah:0120h` STOP_OVERLAY and `67h`'s stops below `0200h`
+write none and the notifier stays armed for the next such method; 29.57
+(`notifyMethodComplete`) and Linux 71.86 (`_nv002903rm`) complete every
+method but `0104h` and `0180h`. The 71.x RMs write that
 notifier only through the context DMA's kernel mapping: Linux 71.86's
 `_nv002906rm` asks the DMA engine's `_nv005266rm` for it and writes nothing
 when that fails. A context DMA on a client's frame-buffer memory (class
 `40h`) has no kernel mapping, so 71.84, 71.89 and 71.86 never complete a
-`67h` or `7Ah` notifier there. 3.68, 5.32 and 6.50 do. The class programs
-keep these notifiers in system memory.
+`67h` or `7Ah` notifier there. 3.68, 5.32 and 6.50 do. XP 71.89 maps a
+context DMA over a client's system memory only when its flags ask (bit 20,
+NVOS03 MAPPING_KERNEL), as NVIDIA's X driver asks for its notifier DMAs
+(71.86 `nvidia_drv`, flags `100002h`); Win98 71.84 and Linux 71.86 complete
+these notifiers in system memory without it. The class programs keep them
+in system memory, and on XP ask for the mapping.
 
 Nouveau's DMA_PUSHER handler reads DMA_GET, DMA_PUT, DMA_PUSH and DMA_STATE,
 discards the rest of the stream with DMA_GET = DMA_PUT when they differ, then
