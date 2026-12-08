@@ -18,7 +18,9 @@
  *          unless RB_NO_UPDATE is set [1]. A type-0 write of CP_IB_BASE
  *          and CP_IB_BUFSZ runs an indirect buffer [3]. CSQ_MODE turns
  *          each stream on, as a bus master or fed through the CSQ
- *          apertures; only bus mastering is modeled.
+ *          apertures; only bus mastering is modeled. The dwords behind
+ *          a wait fill the stream's command stream queue, 7Fh dwords,
+ *          and CP_CSQ_CNTL counts each queue's free dwords.
  *
  *          The CP runs at the write that gives it work: CP_RB_WPTR,
  *          CP_IB_BUFSZ, or CSQ_MODE or ME_MODE turning it on. It runs
@@ -116,6 +118,8 @@
 #define RB_PTR_SWAP        0x00000003 /* CP_RB_RPTR_ADDR */
 #define ADDR_DWORD         0xfffffffc
 #define CSQ_MODE_SHIFT     28         /* CP_CSQ_CNTL */
+#define CSQ_CNT_INDIRECT   8          /* CP_CSQ_CNTL: the indirect queue's count */
+#define CSQ_ROOM           0x7f       /* the dwords a queue holds: CP_CSQ_CNTL's count when empty */
 #define ME_MODE            0x40000000 /* CP_ME_CNTL */
 #define ME_CNTL_RW         0x401f0000 /* ME_STATMUX, ME_MODE */
 #define ME_RAM_HIGH        0x0000003f /* CP_ME_RAM_DATAH */
@@ -150,12 +154,31 @@ indirect_on(unsigned mode)
     return (mode >= 3) && (mode <= 8);
 }
 
+/* The queues CSQ_MODE turns on, by bus master or PIO: the primary in
+   every mode but 0, the indirect in 3 to 8 and 15 [1]. */
+static int
+primary_queue_on(unsigned mode)
+{
+    return (mode != 0) && ((mode <= 8) || (mode == 15));
+}
+
+static int
+indirect_queue_on(unsigned mode)
+{
+    return ((mode >= 3) && (mode <= 8)) || (mode == 15);
+}
+
+static unsigned
+csq_mode(const radeon_t *dev)
+{
+    return ati_regs_stored(&dev->regs, RADEON_CP_CSQ_CNTL) >> CSQ_MODE_SHIFT;
+}
+
 /* Whether the micro engine runs the stream on selects. */
 static int
 cp_on(const radeon_t *dev, int (*on)(unsigned mode))
 {
-    return (ati_regs_stored(&dev->regs, RADEON_CP_ME_CNTL) & ME_MODE)
-        && on(ati_regs_stored(&dev->regs, RADEON_CP_CSQ_CNTL) >> CSQ_MODE_SHIFT);
+    return (ati_regs_stored(&dev->regs, RADEON_CP_ME_CNTL) & ME_MODE) && on(csq_mode(dev));
 }
 
 static void
@@ -306,6 +329,32 @@ stream_busy(const radeon_t *dev)
     return held(dev) || (cp_on(dev, ring_on) && (dev->cp.rptr != dev->cp.wptr));
 }
 
+/* Where the ring's dword index wraps: RB_PTR at most. */
+static uint32_t
+ring_mask(const radeon_t *dev)
+{
+    return (2u << MIN(ati_regs_stored(&dev->regs, RADEON_CP_RB_CNTL) & RB_BUFSZ, 22u)) - 1;
+}
+
+/* The dwords the queues hold: those fetched and not yet run, up to a
+   queue's room. The model fetches as it runs, so dwords wait in a queue
+   only while the stream waits, at a WAIT_UNTIL or for the engines; the
+   rest of a packet whose last dword has not come is the micro engine's,
+   which takes each as it comes. */
+static uint32_t
+csq_primary_dwords(radeon_t *dev)
+{
+    if (!cp_on(dev, ring_on) || !(held(dev) || radeon_engine_busy(dev)))
+        return 0;
+    return MIN((dev->cp.wptr - dev->cp.rptr) & ring_mask(dev), CSQ_ROOM);
+}
+
+static uint32_t
+csq_indirect_dwords(const radeon_t *dev)
+{
+    return dev->cp.ib.held ? MIN(dev->cp.ib.end - dev->cp.ib.pos, CSQ_ROOM) : 0;
+}
+
 /* The ring's whole packets up to the write pointer, then the read
    pointer's copy. A WPTR write from a packet the ring runs is taken up
    by the same run. */
@@ -327,7 +376,7 @@ ring_run(radeon_t *dev)
         if (dev->cp.ib.held || stalled(dev))
             break;
         s.base = ati_regs_stored(&dev->regs, RADEON_CP_RB_BASE) & ADDR_DWORD;
-        s.mask = (2u << MIN(cntl & RB_BUFSZ, 22u)) - 1; /* RB_PTR at most */
+        s.mask = ring_mask(dev);
         s.swap = (cntl >> RB_BUF_SWAP_SHIFT) & 3;
         s.pos  = dev->cp.rptr & s.mask;
         s.end  = dev->cp.wptr & s.mask;
@@ -378,6 +427,23 @@ static int
 cp_stored_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t *val)
 {
     *val = ati_regs_stored(regs, off);
+    return 1;
+}
+
+/* CP_CSQ_CNTL's counts: each queue's free dwords while CSQ_MODE has it
+   on, 7Fh empty (40007F7Fh after mode 4 in RV100 and M6 dumps), 0 while
+   off (ati-tests on an RV100). */
+static int
+cp_csq_cntl_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t *val)
+{
+    radeon_t      *dev  = (radeon_t *) regs->priv;
+    const unsigned mode = csq_mode(dev);
+
+    *val = ati_regs_stored(regs, off);
+    if (primary_queue_on(mode))
+        *val |= CSQ_ROOM - csq_primary_dwords(dev);
+    if (indirect_queue_on(mode))
+        *val |= (CSQ_ROOM - csq_indirect_dwords(dev)) << CSQ_CNT_INDIRECT;
     return 1;
 }
 
@@ -491,7 +557,8 @@ cp_rbbm_mirror_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask
 
 static const ati_regs_block_t cp_blocks[] = {
     { RADEON_CP_RB_RPTR,         RADEON_CP_RB_WPTR,                            cp_ring_read,        cp_ring_write        },
-    { RADEON_CP_IB_BUFSZ,        RADEON_CP_CSQ_CNTL,                           cp_stored_read,      cp_start_write       },
+    { RADEON_CP_IB_BUFSZ,        RADEON_CP_IB_BUFSZ,                           cp_stored_read,      cp_start_write       },
+    { RADEON_CP_CSQ_CNTL,        RADEON_CP_CSQ_CNTL,                           cp_csq_cntl_read,    cp_start_write       },
     { RADEON_CP_ME_CNTL,         RADEON_CP_ME_CNTL,                            cp_stored_read,      cp_start_write       },
     { RADEON_CP_ME_RAM_ADDR,     RADEON_CP_ME_RAM_DATAL,                       cp_ucode_read,       cp_ucode_write       },
     { RADEON_CP_STAT,            RADEON_CP_STAT,                               cp_status_read,      cp_read_only         },
@@ -501,8 +568,7 @@ static const ati_regs_block_t cp_blocks[] = {
     { RADEON_SCRATCH_REG0,       RADEON_SCRATCH_REG0 + 4 * (SCRATCH_REGS - 1), cp_stored_read,      cp_scratch_write     },
 };
 
-/* CP_CSQ_CNTL's queue counts and CP_CSQ_STAT's pointers read 0: the
-   queues are empty between runs. */
+/* CP_CSQ_STAT's pointers read 0. */
 static const ati_regs_def_t cp_defs[] = {
     { RADEON_RBBM_CNTL,         RBBM_CNTL_RESET, RBBM_CNTL_RW    },
     { RADEON_RBBM_SOFT_RESET,   0,               SOFT_RESET_RW   },

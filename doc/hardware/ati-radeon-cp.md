@@ -153,7 +153,8 @@ CSQ_MODE (M6 RRG p. 2-129; the encodings match the Rage 128's):
 | 15 | F0000000h | PIO | PIO | – | – |
 
 The CSQ counts read 7Fh each after a driver writes 40000000h: CP_CSQ_CNTL reads 40007F7Fh in an RV100 dump under DRI
-and in an M6 dump under KMS. Under ati-tests on an RV100 they read 0 while the CSQ is disabled.
+and in an M6 dump under KMS. Under ati-tests on an RV100 they read 0 while the CSQ is disabled. A queue holds 7Fh dwords
+in the model, and a count reads its free dwords while CSQ_MODE has the queue on.
 The CP_CSQ_STAT fields are 8 bits in the RRG and in the headers; Linux KMS debugfs prints them as 10 bits.
 
 CP_STAT (M6 RRG p. 2-134):
@@ -788,6 +789,7 @@ The tests are in `tests/video/ati/vid_ati_radeon_test.c` and run as the `ATI.Rad
 | --- | --- |
 | `cp_tests` | Reset status (RBBM_STATUS 140h at both offsets, CP_STAT 0, ME_CNTL 40000000h); RBBM_SOFT_RESET and its mirror; WAIT_UNTIL and ISYNC_CNTL masks; scratch copies, including CPU writes; the ME RAM's 6-bit high part; type 0, type 2, NOP and an IB from the ring; nothing running before CSQ_MODE; partial packets waiting; ME_MODE 0; RB_RPTR_WR_ENA; wrap on an 8-dword ring; RB_NO_UPDATE; BUF_SWAP 2 |
 | `rbbm_cntl_tests` | RBBM_CNTL at ECh and E44h, Fh at reset, its fields only |
+| `csq_count_tests` | CP_CSQ_CNTL's counts: 0 for a queue that is off, 7Fh empty, less the dwords behind a wait in the ring or an IB |
 | `cp_wait_tests` | WAIT_CRTC_PFLIP in an IB holds the IB and the ring (RBBM_STATUS 80010140h, CP_STAT C0000000h) until vertical sync takes the flip; a wait with no flip pending, and one on CRTC2, pass at once |
 | `engine_time_tests` | Engine time and the CP hold: the 129.3 µs fill, RBBM_STATUS 80070140h, the fence landing when the timer fires, the 3D busy bits, 32 bytes a clock on the R100 |
 | `dma_tests` | GUI and video DMA tables, DTAQ_AVAIL 2 and 8, register-space destinations, end-of-table interrupts |
@@ -851,7 +853,11 @@ Environment switches:
   ring's BUF_SWAP.
 - **One indirect level.** An IB started from inside an IB is not run, nor one started by a CPU write while the stream
   is held.
-- **Status.** CP_CSQ_CNTL's counts and CP_CSQ_STAT read 0. CMDFIFO_AVAIL always reads 40h and HIRQ_ON_RBB 1: the
+- **CSQ.** The CP fetches as it runs, so dwords wait in a queue only while the stream waits, at a WAIT_UNTIL or for
+  the engines: the primary queue then holds the ring's dwords left, the indirect queue an IB's, 7Fh at most each.
+  The rest of a packet whose last dword has not come counts as the ME's, not the queue's. CP_CSQ_CNTL's counts read
+  each queue's free dwords.
+- **Status.** CP_CSQ_STAT reads 0. CMDFIFO_AVAIL always reads 40h and HIRQ_ON_RBB 1: the
   command FIFO takes each write at once.
   - With packets left or a hold: RBBM_STATUS adds 80010000h and CP_STAT reads C0000000h.
   - While the timeline is busy: the engine bits and GUI_ACTIVE.
