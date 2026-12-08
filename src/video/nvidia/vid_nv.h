@@ -371,7 +371,8 @@ typedef struct nv_chip_t {
     uint8_t  cursor;                  /* hardware cursor: CRTC 31h, 60080Ch, 600810h and 680300h */
     uint8_t  cursor_ramin;            /* a 32x32 A1R5G5B5 cursor in instance memory at CR30-31, at 680300h: a clear
                                          alpha bit XORs its colour, channels widen by repeating their top bits */
-    uint8_t  cursor_crtc;             /* the same cursor in video memory, at CR2F, CR30 (bit 7 set) and CR31 */
+    uint8_t  cursor_crtc;             /* the same cursor at CR2F, CR30 and CR31: in video memory with CR30 bit 7 set,
+                                         in instance memory with it clear */
     uint8_t  cursor_argb;             /* ARGB8888 cursor images */
     const struct nv_overlay_t *pvideo; /* the video overlay; NULL: none */
     const uint32_t *trace_registers;  /* BAR0 registers a trace logs as the board closes, 0-terminated; NULL: none */
@@ -726,6 +727,7 @@ typedef struct {
     hwcursor_t     described;
     gfx3d_memory_t ramin;
     uint32_t       ramin_pages[NV_CURSOR_RAMIN_PAGES];
+    uint8_t        in_ramin; /* the rows come through `ramin` */
 } nv10_cursor_t;
 
 /* The color surface a 3D draw went to last, for a replay's frames. */

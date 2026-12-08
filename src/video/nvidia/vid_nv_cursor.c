@@ -1,5 +1,5 @@
 /*
- * 86Box NVIDIA NV3, NV10 and NV15 hardware cursor.
+ * 86Box NVIDIA hardware cursor: the RIVA 128's and the TNT's in instance memory or video memory, the GeForce's.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <stdint.h>
@@ -26,7 +26,7 @@ nv10_cursor_describe(const nv_t *d, const hwcursor_t *cursor, gfx3d_cursor_t *co
         composite->inverts      = 1;
         composite->widen_repeat = 1;
     }
-    if (d->chip->cursor_ramin) {
+    if (d->cursor.in_ramin) {
         composite->buffer.offset = 0;
         composite->buffer.memory = &d->cursor.ramin;
     }
@@ -46,17 +46,24 @@ nv_cursor_crtc_address(const svga_t *svga)
             ((uint32_t) (svga->crtc[0x31] & 0xfc) << 9)) & svga->vram_mask;
 }
 
-/* A 32x32 A1R5G5B5 cursor in video memory at the CRTC's address, CR30 bit 7 set. */
+static void nv_cursor_ramin_update(nv_t *d, uint32_t offset);
+
+/* A 32x32 A1R5G5B5 cursor at the CRTC's address: in video memory with CR30 bit 7 set, an instance memory offset with
+   it clear, where nvidiafb's nv_hw.c and rivafb's riva_hw.c (NV_ARCH_04) keep the TNT's. */
 static void
 nv_cursor_crtc_update(nv_t *d)
 {
     svga_t     *svga   = &d->svga;
     hwcursor_t *cursor = &svga->hwcursor;
 
-    cursor->cur_xsize = cursor->cur_ysize = 32;
-    cursor->pitch = 64;
-    cursor->addr  = nv_cursor_crtc_address(svga);
-    cursor->ena   = (svga->crtc[0x30] & 0x80) && (svga->crtc[0x31] & 1);
+    if (svga->crtc[0x30] & 0x80) {
+        cursor->cur_xsize = cursor->cur_ysize = 32;
+        cursor->pitch    = 64;
+        cursor->addr     = nv_cursor_crtc_address(svga);
+        d->cursor.in_ramin = 0;
+    } else
+        nv_cursor_ramin_update(d, nv_cursor_crtc_address(svga));
+    cursor->ena = svga->crtc[0x31] & 1;
 }
 
 /* NV10's cursor address is 60080Ch's, which a write of CR2F or CR30 replaces with the CRTC's address; CR31 alone
@@ -69,14 +76,13 @@ nv10_cursor_crtc_write(nv_t *d, uint8_t index)
     nv10_cursor_update(d);
 }
 
-/* A 32x32 A1R5G5B5 cursor at the instance memory offset CR30-31 give, whose 16-byte blocks run down video
-   memory: its pages, and the svga cursor over the video memory they span. */
+/* A 32x32 A1R5G5B5 cursor at an instance memory offset, whose 16-byte blocks run down video memory: its pages, and
+   the svga cursor over the video memory they span. */
 static void
-nv_cursor_ramin_update(nv_t *d)
+nv_cursor_ramin_update(nv_t *d, uint32_t offset)
 {
-    svga_t        *svga   = &d->svga;
-    hwcursor_t    *cursor = &svga->hwcursor;
-    const uint32_t offset = ((uint32_t) (svga->crtc[0x30] & 0x7f) << 16) | ((uint32_t) (svga->crtc[0x31] & 0xf8) << 8);
+    svga_t     *svga   = &d->svga;
+    hwcursor_t *cursor = &svga->hwcursor;
 
     for (unsigned page = 0; page < NV_CURSOR_RAMIN_PAGES; page++)
         d->cursor.ramin_pages[page] = nv_ramin_address(d, offset + 16 * page) & ~15u;
@@ -89,7 +95,7 @@ nv_cursor_ramin_update(nv_t *d)
     cursor->cur_xsize = cursor->cur_ysize = 32;
     cursor->pitch                         = 64;
     cursor->addr                          = d->cursor.ramin_pages[NV_CURSOR_RAMIN_PAGES - 1];
-    cursor->ena                           = svga->crtc[0x31] & 1;
+    d->cursor.in_ramin                    = 1;
 }
 
 /* Whether two svga cursors compose alike. */
@@ -113,9 +119,12 @@ nv10_cursor_update(nv_t *d)
     cursor->x = x - ((x & 0x800) ? 0x1000 : 0);
     cursor->y = y - ((y & 0x800) ? 0x1000 : 0);
     cursor->yoff = MAX(0, -cursor->y);
-    if (d->chip->cursor_ramin)
-        nv_cursor_ramin_update(d);
-    else if (d->chip->cursor_crtc)
+    if (d->chip->cursor_ramin) {
+        // The RIVA 128's: CR30-31 give the offset.
+        nv_cursor_ramin_update(d, ((uint32_t) (svga->crtc[0x30] & 0x7f) << 16) |
+                                      ((uint32_t) (svga->crtc[0x31] & 0xf8) << 8));
+        cursor->ena = svga->crtc[0x31] & 1;
+    } else if (d->chip->cursor_crtc)
         nv_cursor_crtc_update(d);
     else {
         // A chip without the 32-bit cursor shows none when it is asked for one.

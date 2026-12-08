@@ -5069,6 +5069,35 @@ test_display_cursor(void)
     nv3_rig_destroy(r);
 }
 
+/* NVIDIA's own Linux code keeps the TNT's and TNT2's cursor in instance memory: nvidiafb's nv_hw.c (NV_ARCH_04) sets
+   CR30 = 00h, CR31 = BCh, CR2F = 00h and writes the 32x32 A1R5G5B5 image at PRAMIN 17800h (rivafb's riva_hw.c at
+   1F800h). With CR30 bit 7 clear the CRTC's address is an instance memory offset. Before, no cursor showed. */
+static void
+test_display_cursor_ramin(void)
+{
+    if (tnt->board >= NV3_RIG_GEFORCE256) {
+        skipped = 1; /* NV_ARCH_10 sets CR30 bit 7: the "cursor address" test */
+        return;
+    }
+    nv3_rig_t        *r = tnt_rig();
+    nv3_rig_display_t display;
+    uint32_t          line[16];
+
+    wr(r, NV4_PRAMIN + 0x17800 + 64, 0x7c00801f); /* row 1: opaque blue 801Fh, then XOR red 7C00h */
+    crtc_write(r, 0x2f, 0x00);
+    crtc_write(r, 0x30, 0x00);
+    crtc_write(r, 0x31, 0xbd); /* 17800h, enabled */
+    wr(r, 0x680300, (9u << 16) | 4u);
+    nv3_rig_display(r, &display);
+    CHECK(display.cursor, "not enabled");
+    for (unsigned i = 0; i < 16; i++)
+        line[i] = 0x11111111;
+    nv3_rig_cursor_line(r, 10, line, 16);
+    CHECK((line[4] & 0xffffff) == 0x0000ff && (line[5] & 0xffffff) == 0xee1111 && line[6] == 0x11111111,
+          "pixels %08x %08x %08x", line[4], line[5], line[6]);
+    nv3_rig_destroy(r);
+}
+
 /* The GeForce 256's cursor address: Detonator 3.68 writes it to 60080Ch, then CR31 = 01h (enable, the address bits 0),
    for each new shape (traced); xf86-video-nv and nouveau (Linux 3.2) write it to CR30, CR31 and then CR2F, and
    600810h = 02000100h, as the TNT's. Both show their 32x32 A1R5G5B5 image. */
@@ -5778,6 +5807,7 @@ static const test_t display_tests[] = {
     { "VGA start",        test_display_vga_start        },
     { "long horizontal blank", test_display_long_horizontal_blank },
     { "cursor",           test_display_cursor           },
+    { "cursor in instance memory", test_display_cursor_ramin },
     { "cursor address",   test_display_cursor_address },
     { "32-bit cursor",    test_display_cursor_32bit   },
     { "DPMS",             test_display_dpms             },

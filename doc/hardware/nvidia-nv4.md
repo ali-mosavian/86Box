@@ -544,9 +544,13 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   on both boards, CR2F `00h` on the TNT (16 MB) and `01h` on the TNT2 (32 MB),
   CR31 `B9h` to `F9h`, at steps 8 (4 KB) apart, `680300h` exactly the cursor's
   position. Without it no cursor showed on Win98. A clear alpha bit XORs the
-  colour and channels widen as on NV3: inferred (no image was read). An image in instance memory (CR30 bit 7 clear) is not modelled: no
-  driver seen uses it. The cursor registers reset before the cursor does, or
-  a warm restart left it shown.
+  colour and channels widen as on NV3: inferred (no image was read). With
+  CR30 bit 7 clear the same address is an instance memory offset, whose
+  16-byte blocks run down video memory as PRAMIN's do. NVIDIA's Linux code
+  puts the image there: nvidiafb's `nv_hw.c` (CR30 `00h`, CR31 `BCh`,
+  PRAMIN `17800h`) and rivafb's `riva_hw.c` (CR31 `FCh`, PRAMIN `1F800h`).
+  The cursor registers reset before the cursor does, or a warm restart left
+  it shown.
 - `PRAMDAC_GENERAL_CONTROL` takes its bits (`pramdac_general`): the DAC
   width and the 16-bit format follow it. Ignored, the DAC stayed 6-bit and
   3.68's 8-bit desktop, which loads an 8-bit palette, lost every colour
@@ -669,3 +673,6 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
 - The Creative BIOS's disassembly and traces of it.
 - nouveau `nvreg.h` and `nv04_crtc.c`: CR25 and CR2D bits and PCRTC
   `CONFIG` bit 0 on every NV4 and later chip.
+- Linux rivafb `riva_hw.c` (NVIDIA, 1993-1999) and nvidiafb `nv_hw.c`
+  and `nv_setup.c` (NVIDIA, 1993-2003): the NV_ARCH_04 cursor in instance
+  memory.
