@@ -441,10 +441,9 @@ engine ([2D](ati-radeon-2d.md)).
 | RE_STIPPLE_DATA (1CCCh) | [31:0] | Port; each write moves the index on (modelled; reads 0) |
 | RE_MISC (26C4h, 1CC4h) | [4:0] X offset, [12:8] Y offset, 16 bit order (0 little, 1 big) | Stipple alignment |
 | RE_LINE_PATTERN (1CD0h) | [15:0] pattern, [23:16] repeat count, [27:24] start, 28 bit order, 29 auto reset | Line stipple; Mesa default 0001FFFFh |
-| RE_LINE_STATE (1CD4h) | [7:0] current pointer, [15:8] current count | Mesa default 00000100h |
+| RE_LINE_STATE (1CD4h) | [3:0] current pointer, [15:8] current count | Mesa default 00000100h |
 
-PP_CNTL STIPPLE_ENABLE (bit 0) and PATTERN_ENABLE (bit 2) turn them on. The model draws the polygon stipple and
-stores the line pattern.
+PP_CNTL STIPPLE_ENABLE (bit 0) and PATTERN_ENABLE (bit 2) turn them on. The model draws both.
 
 A stippled pixel is kept where RAM row `(y + Y_OFFSET) & 31` has column `(x + X_OFFSET) & 31`'s bit set: bit c for
 column c, or bit 31 − c in big bit order. x and y are the colour buffer's. Method: ATI's XP OpenGL driver
@@ -462,6 +461,22 @@ column c, or bit 31 − c in big bit order. x and y are the colour buffer's. Met
 
 Both drivers get their big order only if the hardware has one register at both addresses, so the model aliases
 1CC4h to RE_MISC (inferred).
+
+A line's pixel i, walked from its first vertex, clipped or not, is drawn where the pattern bit at pointer p is set:
+bit p, or bit 15 − p in big order. Each pointer holds for the repeat count of pixels (0 means 256), then moves on,
+back to 0 after 15. A line starts at RE_LINE_STATE's pointer and count, or at the start pointer under auto reset,
+and leaves its place in RE_LINE_STATE. Wide lines step by their major pixels. Method: ATI's XP drivers
+(6.13.3276, decompiled) and Mesa:
+
+- ATI OpenGL writes glLineStipple's pattern and factor (256 as 0) to RE_LINE_PATTERN. Before each line primitive it
+  sends RE_LINE_PATTERN and RE_LINE_STATE in one two-register packet (10734h), auto reset set for GL_LINES and
+  clear for strips and loops, RE_LINE_STATE's bits [3:0] cleared and its count byte 1.
+- Mesa resets RE_LINE_STATE to pointer 0, count 1; r200 sets auto reset for GL_LINES alone.
+- ATI Direct3D writes D3DRS_LINEPATTERN's pattern and repeat (256 as 0) and PATTERN_ENABLE, and turns it off for
+  a repeat of 0 or over 256 or a pattern of FFFFh. It writes neither the top byte nor RE_LINE_STATE.
+
+Count n as the pointer's n-th pixel is inferred: both drivers reset it to 1, and GL holds the first bit for the
+whole factor.
 
 ## Pixel pipe
 
@@ -1414,8 +1429,8 @@ These are 86Box's choices where no source decides, not hardware behaviour.
   convert by BT.601 whatever YUV_TO_RGB and YUV_TEMPERATURE say; planar U and V filtered at Y's texels, 4:2:0 or
   4:1:0 only; cube maps with faces of one size, no filter across faces, RIGHT_HAND_CUBE not read. Textures outside
   VRAM are copied through the memory controller at each draw that samples them.
-- Fog: source 0 gives no fog; FPFOG overrides the source; table fog, line pattern, colour keys,
-  shadow compare, anti-aliasing and occlusion counts are stored, not drawn.
+- Fog: source 0 gives no fog; FPFOG overrides the source; table fog, shadow compare, anti-aliasing and occlusion
+  counts are stored, not drawn.
 - Time: a draw lasts the longer of fragments ÷ pipes and bytes at the memory's peak, at SCLK; the setup engine's
   per-triangle time and the texture cache are not modelled.
 - Code: [3D engine and packets](../../src/video/ati/vid_ati_radeon_3d.c) ·
@@ -1456,7 +1471,8 @@ These are 86Box's choices where no source decides, not hardware behaviour.
 - ATI `atioglxx.dll` and `ati3d1ag.dll` of the Windows XP driver 6.13.3276, decompiled: the stipple RAM loads,
   RE_MISC at 1CC4h, glBitmap through the stipple, D3DRS_STIPPLEDPOLYGON (Rend2Reg_STIPPLEENABLE,
   Rad1SetRenderStateToHw), the texture colour key (UpdateTextureContext, SetChromaKey,
-  InitHWRegistersToD3DRenderStates).
+  InitHWRegistersToD3DRenderStates), the line pattern (glLineStipple and its per-primitive reset,
+  Rend2Reg_LINEPATTERN).
 - RV100 register dumps after POST, under X and under DRI, Launchpad bug 272991,
   https://bugs.launchpad.net/ubuntu/+source/xserver-xorg-video-ati/+bug/272991.
 - OpenGL and DirectX caps dumps of the Radeon 7200 and 7000, Windows XP, Catalyst 6.5:

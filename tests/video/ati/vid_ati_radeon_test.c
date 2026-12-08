@@ -2695,6 +2695,113 @@ threed_stipple_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* A white Direct3D line from (x0, y) to (x1, y), without its last
+   pixel. */
+static void
+d3d_line(float x0, float x1, float y)
+{
+    const uint32_t p[] = { VF_D3D, (VF_TRIS & ~0xfu) | 2 | (2u << VF_NUM_SHIFT),
+                           fl(x0), fl(y), fl(0.5f), fl(1.0f), 0xffffffff, 0xff000000,
+                           fl(x1), fl(y), fl(0.5f), fl(1.0f), 0xffffffff, 0xff000000 };
+
+    packet3(0x29, sizeof(p) / 4, p);
+}
+
+/* Whether pixel i of the line from x = 4 on row y is lit for i < n
+   exactly where want(i) is set. */
+static int
+line_lit(int y, unsigned n, int (*want)(unsigned))
+{
+    int ok = 1;
+
+    for (unsigned i = 0; i < n; i++)
+        ok &= (px(4 + (int) i, y) == 0xffff) == !!want(i);
+    return ok;
+}
+
+static int
+want_little(unsigned i)
+{
+    return (0x00f3 >> ((i / 2 + 4) % 16)) & 1; /* pattern F3h, each bit 2 pixels, from pointer 4 */
+}
+
+static int
+want_big_3(unsigned i)
+{
+    return ((3 + i) % 16) == 15 || ((3 + i) % 16) <= 1; /* C001h big: pointers 0, 1 and 15, from 3 */
+}
+
+static int
+want_big_1(unsigned i)
+{
+    return ((1 + i) % 16) == 15 || ((1 + i) % 16) <= 1; /* the same from 1 */
+}
+
+static int
+want_count(unsigned i)
+{
+    return i == 0; /* pointer 0 alone, its third pixel first */
+}
+
+static int
+want_all(unsigned i)
+{
+    (void) i;
+    return 1;
+}
+
+/* PP_CNTL's PATTERN_ENABLE: pointer p reading RE_LINE_PATTERN's bit p,
+   or 15 - p in big order, for its repeat count of pixels (0: 256), from
+   RE_LINE_STATE's pointer and count, the count n the pointer's n-th
+   pixel, or from the start pointer at each line under AUTO_RESET;
+   RE_LINE_STATE keeps the place a line leaves for the next. */
+static void
+threed_line_pattern_tests(void)
+{
+    threed_open();
+    fill565(0);
+    wr(R3D_PP_CNTL, PP_PATTERN);
+
+    /* AUTO_RESET from start pointer 4, repeat 2: 32 pixels, back to 4. */
+    wr(R3D_RE_LINE_PATTERN, RE_LINE_AUTO_RESET | (4 << 24) | (2 << 16) | 0x00f3);
+    wr(R3D_RE_LINE_STATE, 0x0507);
+    d3d_line(4.25f, 36.25f, 10.25f);
+    CHECK(line_lit(10, 32, want_little) && px(36, 10) == 0);
+    CHECK(rd(R3D_RE_LINE_STATE) == 0x0104);
+
+    /* Big order from RE_LINE_STATE's pointer 3, count 1: 30 pixels leave
+       pointer 1, where the next line goes on. */
+    wr(R3D_RE_LINE_PATTERN, RE_LINE_BIG_ORDER | (1 << 16) | 0xc001);
+    wr(R3D_RE_LINE_STATE, 0x0103);
+    d3d_line(4.25f, 34.25f, 20.25f);
+    CHECK(line_lit(20, 30, want_big_3));
+    CHECK(rd(R3D_RE_LINE_STATE) == 0x0101);
+    d3d_line(4.25f, 34.25f, 22.25f);
+    CHECK(line_lit(22, 30, want_big_1));
+
+    /* Count 3 of repeat 3: one pixel left at pointer 0; 32 pixels leave
+       pointer 11, count 2. */
+    wr(R3D_RE_LINE_PATTERN, (3 << 16) | 0x0001);
+    wr(R3D_RE_LINE_STATE, 0x0300);
+    d3d_line(4.25f, 36.25f, 30.25f);
+    CHECK(line_lit(30, 32, want_count));
+    CHECK(rd(R3D_RE_LINE_STATE) == 0x020b);
+
+    /* Repeat 0 holds pointer 0 for 256 pixels: count 33 after 32. */
+    wr(R3D_RE_LINE_PATTERN, RE_LINE_AUTO_RESET | 0x0001);
+    d3d_line(4.25f, 36.25f, 34.25f);
+    CHECK(line_lit(34, 32, want_all));
+    CHECK(rd(R3D_RE_LINE_STATE) == 0x2100);
+
+    /* Off: every pixel under any pattern, RE_LINE_STATE as it was. */
+    wr(R3D_RE_LINE_PATTERN, RE_LINE_AUTO_RESET | (1 << 16) | 0x5555);
+    wr(R3D_PP_CNTL, 0);
+    d3d_line(4.25f, 36.25f, 40.25f);
+    CHECK(line_lit(40, 32, want_all));
+    CHECK(rd(R3D_RE_LINE_STATE) == 0x2100);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* RB3D_CNTL's ROP_ENABLE with RB3D_ROPCNTL [11:8] as ATI's OpenGL driver
    writes glLogicOp: bit (s << 1 | d) of the operation on each bit of
    the colour and the destination, XOR 6, COPY_INVERTED 3, COPY 12. */
@@ -4471,6 +4578,7 @@ main(void)
     threed_pixel_tests();
     threed_stipple_tests();
     threed_rop_tests();
+    threed_line_pattern_tests();
     threed_texture_tests();
     threed_color_key_tests();
     threed_route_tests();

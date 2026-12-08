@@ -31,6 +31,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `trans_blit_tests` | The colour compare's sense: function 4 skips the key |
 | `mpeg_tests` | Packet 31h as ATI's DXVA driver sends it: intra and inter macroblocks from 19E4h's base, the pitch from RB3D_COLORPITCH, the authentication port's handshake, scrambled blocks and the key's steps |
 | `threed_stipple_tests` | The polygon stipple: rows loaded as ATI's Direct3D driver loads them in little bit order, RE_MISC's offsets and big order, and a glBitmap as ATI's OpenGL driver draws it through RE_MISC at 1CC4h and a burst |
+| `threed_line_pattern_tests` | The line pattern: auto reset from the start pointer, big order from RE_LINE_STATE's pointer carried to the next line, a count part-way through a repeat, RE_LINE_STATE after each line, and off |
 | `threed_rop_tests` | RB3D_ROPCNTL under ROP_ENABLE as ATI's OpenGL driver writes glLogicOp: XOR, COPY_INVERTED, COPY, and off |
 | `threed_color_key_tests` | Texture colour keys as ATI's Direct3D driver sets them: CHROMA_FUNC equal and not equal, the nearest texel's test and the zero rule under a linear filter, the unit's enable |
 | `threed_setup_tests` … `threed_vertex_buffer_tests` (23 functions) | Setup, threads, depth and Z-mask, rectangles, pixel pipe, textures, routes, combine units, AGP textures, bump maps, three units and three blend stages, cube maps, mip levels, DXT and tiling, YUV and NPOT textures, planar YUV, perspective, vertex buffers |

@@ -171,6 +171,7 @@
 /* PP_CNTL */
 #define PP_STIPPLE         0x00000001 /* the stipple RAM masks the pixels */
 #define PP_SCISSOR         0x00000002 /* RE_TOP_LEFT clips */
+#define PP_PATTERN         0x00000004 /* RE_LINE_PATTERN stipples lines */
 #define PP_TEX_ENABLE(u)   (0x00000010u << (u))
 #define PP_BLEND_ENABLE(u) (0x00001000u << (u))
 #define PP_PLANAR_YUV      0x00100000 /* units 1 and 2 give unit 0 its U and V */
@@ -191,6 +192,10 @@
 
 /* RE_MISC: the stipple's offsets, X [4:0] and Y [12:8], and bit order */
 #define RE_MISC_BIG_BIT_ORDER 0x00010000 /* a row's bit 31 is its first column, else bit 0 */
+
+/* RE_LINE_PATTERN: the pattern [15:0], its repeat count [23:16] (0: 256) and start pointer [27:24] */
+#define RE_LINE_BIG_ORDER  0x10000000 /* pointer p reads bit 15 - p, else bit p */
+#define RE_LINE_AUTO_RESET 0x20000000 /* each line starts at the start pointer */
 
 /* RB3D_CNTL */
 #define RB3D_ALPHA_BLEND  0x00000001

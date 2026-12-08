@@ -531,10 +531,10 @@ RB2D_DSTCACHE_CTLSTAT's alias, and reads MMIO 3268h (traces).
   registry DVD_SWDECRYPT, use a software copy of the port; only on the RV200 and M7 does the driver also descramble.
 - A private FOURCC `MIAM` surface hands ATI's own player the buffers; its packets are built in the player.
 
-### Stipple, colour keys and ROPs (decompiled)
+### Stipple, line patterns, colour keys and ROPs (decompiled)
 
 6.13.3276's Direct3D and OpenGL drivers both load the polygon stipple RAM ([3D](ati-radeon-3d.md#stipple-and-line-pattern)).
-Nothing here was traced: no test workload stipples, keys textures or draws with a ROP yet.
+Nothing here was traced: no test workload stipples, keys textures, patterns lines or draws with a ROP yet.
 
 - Direct3D: D3DRS_STIPPLEDPOLYGON sets PP_CNTL bit 0. STIPPLEPATTERN00-31 go to RE_STIPPLE_ADDR 0, then 32 single
   writes to RE_STIPPLE_DATA. RE_MISC is never written, so the rows are read in little bit order.
@@ -543,6 +543,10 @@ Nothing here was traced: no test workload stipples, keys textures or draws with 
 - glPolygonStipple turns the rows over and offsets them by the window's left and bottom.
 - glBitmap draws as a stippled quad. The bitmap's top row goes at RAM row 0, offset by its left and top; an active
   glLogicOp also sets RB3D_ROPCNTL.
+- Line patterns: OpenGL puts glLineStipple's pattern and factor in RE_LINE_PATTERN and, before each line
+  primitive, sends it with RE_LINE_STATE in one packet: auto reset for GL_LINES alone, pointer 0, count 1.
+  Direct3D writes D3DRS_LINEPATTERN's pattern and repeat alone, never RE_LINE_STATE, so its lines carry the place
+  on from line to line ([3D](ati-radeon-3d.md#stipple-and-line-pattern)).
 - Direct3D colour keys: init writes PP_MISC CHROMA_FUNC 3 and FFFFFFFFh to 1D3Ch. D3DRS_COLORKEYENABLE with a
   keyed texture sets TXFORMAT bit 29 on its unit and sends the surface's key to 1D38h and its format's colour masks
   to 1D3Ch in one state block ([3D](ati-radeon-3d.md#pp_misc-and-pp_fog_color)).

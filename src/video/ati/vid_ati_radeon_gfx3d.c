@@ -69,6 +69,19 @@
  *          GL_XOR 6 [4], and its Direct3D driver D3DRS_ROP2's, but for
  *          R2_COPYPEN, which turns the bit off [5].
  *
+ *          PP_CNTL's PATTERN_ENABLE [2] stipples lines by
+ *          RE_LINE_PATTERN's 16 bits, pointer p reading bit p, or bit
+ *          15 - p in big order [28], each held for its repeat count
+ *          [23:16] of pixels, 0 for 256. A line starts at RE_LINE_STATE's
+ *          pointer [3:0] and count [15:8], or under AUTO_RESET [29] at
+ *          the start pointer [27:24], and leaves its place there. Count n
+ *          is the pointer's n-th pixel (inferred: ATI's OpenGL driver and
+ *          Mesa reset it to 1, and GL holds the first bit for the whole
+ *          repeat). ATI's OpenGL driver sets AUTO_RESET for GL_LINES and
+ *          clears it for strips and loops, writing RE_LINE_STATE's
+ *          pointer 0 and count 1 before each [4]; its Direct3D driver
+ *          writes D3DRS_LINEPATTERN's pattern and repeat alone [5].
+ *
  *          RB3D_BLENDCNTL takes its factors as GL's (32 to 42) or as
  *          Direct3D's D3DBLEND values (1 to 13): Catalyst's Direct3D
  *          driver writes 01020000h (ONE, ZERO), 06050000h (SRCALPHA,
@@ -91,12 +104,12 @@
  *
  *          [4] atioglxx.dll of ATI's XP driver 6.13.3276, decompiled:
  *              its state emit (RE_MISC at 1CC4h, the stipple rows,
- *              glLogicOp) and glBitmap through the stipple.
+ *              glLogicOp, glLineStipple) and glBitmap through the stipple.
  *
  *          [5] ati3d1ag.dll of ATI's XP driver 6.13.3276, decompiled:
  *              UpdateTextureContext, SetChromaKey and
  *              InitHWRegistersToD3DRenderStates (the colour key);
- *              Rend2Reg_ROP2.
+ *              Rend2Reg_ROP2; Rend2Reg_LINEPATTERN.
  *
  * Authors: Ali Mosavian
  *
@@ -903,6 +916,34 @@ stippling(const radeon_t *dev, gfx3d_state_t *st)
     }
 }
 
+/* PP_CNTL's PATTERN_ENABLE [2]: a line's stipple from RE_LINE_PATTERN,
+   its place from RE_LINE_STATE or, under AUTO_RESET, the start pointer.
+   0 when it is off. */
+static int
+line_pattern(const radeon_t *dev, gfx3d_line_stipple_t *s)
+{
+    const uint32_t pattern = reg(dev, R3D_RE_LINE_PATTERN);
+    const uint32_t state   = reg(dev, R3D_RE_LINE_STATE);
+    const unsigned repeat  = (pattern >> 16) & 0xff;
+    const unsigned count   = (state >> 8) & 0xff;
+
+    if (!(reg(dev, R3D_PP_CNTL) & PP_PATTERN))
+        return 0;
+    s->bits = 0;
+    for (unsigned p = 0; p < 16; p++)
+        s->bits |= ((pattern >> ((pattern & RE_LINE_BIG_ORDER) ? (15 - p) : p)) & 1) << p;
+    s->length = 16;
+    s->repeat = repeat ? repeat : 256;
+    if (pattern & RE_LINE_AUTO_RESET) {
+        s->position = (pattern >> 24) & 0xf;
+        s->repeated = 0;
+    } else {
+        s->position = state & 0xf;
+        s->repeated = (count ? count : 256) - 1;
+    }
+    return 1;
+}
+
 int
 radeon_gfx3d_begin(radeon_t *dev)
 {
@@ -1013,21 +1054,26 @@ radeon_gfx3d_triangle(radeon_t *dev, const radeon_vertex_t *v0, const radeon_ver
     return c;
 }
 
-/* A line's width: SE_LINE_WIDTH, U6.4 pixels, with WIDELINE_ENABLE. */
+/* A line's width: SE_LINE_WIDTH, U6.4 pixels, with WIDELINE_ENABLE; its
+   pattern (line_pattern), whose place it leaves in RE_LINE_STATE. */
 gfx3d_coverage_t
 radeon_gfx3d_line(radeon_t *dev, const radeon_vertex_t *v0, const radeon_vertex_t *v1)
 {
-    const float      width = (float) (reg(dev, R3D_SE_LINE_WIDTH) & 0x3ff) / 16.0f;
-    gfx3d_vertex_t   v[2];
-    gfx3d_coverage_t c;
+    const float           width = (float) (reg(dev, R3D_SE_LINE_WIDTH) & 0x3ff) / 16.0f;
+    gfx3d_line_stipple_t  pattern;
+    gfx3d_line_stipple_t *s = line_pattern(dev, &pattern) ? &pattern : NULL;
+    gfx3d_vertex_t        v[2];
+    gfx3d_coverage_t      c;
 
     to_gfx3d(dev, v0, &v[0]);
     to_gfx3d(dev, v1, &v[1]);
     gfx3d_guard_take(dev->lane.guard);
     if ((reg(dev, R3D_SE_CNTL) & SE_WIDELINE) && (width > 1.0f))
-        c = gfx3d_wide_line(dev->lane.renderer, &dev->r3d.state, &v[0], &v[1], width, dev->r3d.pixel_center);
+        c = gfx3d_stippled_wide_line(dev->lane.renderer, &dev->r3d.state, &v[0], &v[1], width, dev->r3d.pixel_center, s);
     else
-        c = gfx3d_line(dev->lane.renderer, &dev->r3d.state, &v[0], &v[1], 0, dev->r3d.pixel_center);
+        c = gfx3d_stippled_line(dev->lane.renderer, &dev->r3d.state, &v[0], &v[1], 0, dev->r3d.pixel_center, s);
+    if (s)
+        ati_regs_store(&dev->regs, R3D_RE_LINE_STATE, (s->position & 0xf) | (((s->repeated + 1) & 0xff) << 8), 0xffff);
     gfx3d_guard_drew(dev->lane.guard, &dev->r3d.state, (int) floorf(fminf(v[0].y, v[1].y)) - (int) width,
                      (int) ceilf(fmaxf(v[0].y, v[1].y)) + (int) width + 1);
     gfx3d_guard_give(dev->lane.guard);
