@@ -66,6 +66,7 @@ nv_pramdac_read(nv_t *d, uint32_t addr, int completes)
     if (d->chip->pvideo == &nv4_pvideo && nv4_pvideo_owns(addr))
         return nv4_pvideo_read(d, addr);
     switch (addr) {
+        case NV4_PRAMDAC_PLL_LOCK: return d->chip->pll_locked;
         case NV10_PRAMDAC_GENERAL: return d->ramdac_general;
         case NV10_PRAMDAC_FP_TG_CONTROL: return d->fp_tg_control;
         case NV10_PRAMDAC_FP_DEBUG_0: return d->fp_debug_0;

@@ -560,6 +560,12 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   PRAMIN `17800h`) and rivafb's `riva_hw.c` (CR31 `FCh`, PRAMIN `1F800h`).
   The cursor registers reset before the cursor does, or a warm restart left
   it shown.
+- `680514h` reads the PLL lock bits (`pll_locked`), bit 31 the VPLL's, set:
+  the model's PLLs lock at once. After a VPLL write with a smaller P,
+  NVIDIA's mode set waits for bit 31 to read set twice running, up to 100
+  reads (29.57's `nvHalDacProgramPClk_NV04`; its MPLL and NVPLL routines do
+  not wait). Read as 0, each wait ran out: three runs of 100 reads in a
+  Linux 71.86 mode set on the TNT and the TNT2 (traced).
 - `PRAMDAC_GENERAL_CONTROL` takes its bits (`pramdac_general`): the DAC
   width and the 16-bit format follow it. Ignored, the DAC stayed 6-bit and
   3.68's 8-bit desktop, which loads an 8-bit palette, lost every colour

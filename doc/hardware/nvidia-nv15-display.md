@@ -480,6 +480,7 @@ PCRTC sits behind PMC_ENABLE bit 24 and raises PMC_INTR bit 24.
 | `680508h` | VPLL_COEFF | RW | ? | Pixel clock. Same layout. |
 | `68050Ch` | PLL_COEFF_SELECT | RW | ? | See [PLL_COEFF_SELECT](#pll_coeff_select). |
 | `680510h` | PLL_SETUP_CONTROL | RW | ? | Not documented. |
+| `680514h` | PLL lock | R | ? | Lock bits: 31 VPLL, 30 MPLL, 29 NVPLL, 27 VPLL2 (two heads). After a PLL change NVIDIA's drivers wait for the PLL's bit to read set twice running, up to 100 reads (29.57's `nvHalDacProgramPClk_NV10`, `MClk_NV10`, `NVClk_NV10`). Not in nouveau or envytools. The model's PLLs lock at once: it reads `E0000000h` (`pll_locked`). |
 | `680520h` | VPLL2_COEFF | RW | ? | Second head; NV11 and later. |
 | `680524h` | SEL_CLK | RW | ? | Two-head chips. |
 | `680528h` | DITHER_NV11 | RW | ? | NV11 flat-panel dither. |

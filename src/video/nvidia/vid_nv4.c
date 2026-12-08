@@ -161,6 +161,7 @@ const nv_chip_t nv4_chip = {
     .crystal                = 13500000,
     .pll_reset              = { 0, 0, 0, 0 },
     .pll_select_vpll        = 0,
+    .pll_locked             = 0x80000000, /* VPLL (bit 31): see nvidia-nv4.md */
     .pramdac_general        = 0x11131113,
     .pramdac_video_intr     = 1,
     .flat_panel             = 0,

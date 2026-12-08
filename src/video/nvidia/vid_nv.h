@@ -374,6 +374,7 @@ typedef struct nv_chip_t {
     uint8_t  core_from_mpll;          /* no NVPLL: the core runs from MPLL, as the RIVA 128's does */
     uint8_t  pll_select_vpll;         /* PLL_SELECT bit 16 picks VPLL for the pixel clock, else the VGA clock of
                                          MISC bit 2; without, MISC bit 3 picks VPLL */
+    uint32_t pll_locked;              /* 680514h's lock bits, every one set: the PLLs lock as they are written */
     uint32_t pramdac_general;         /* writable PRAMDAC_GENERAL_CONTROL bits: DAC width and the 16-bit scanout
                                          format; 0: none */
     uint8_t  pramdac_video_intr;      /* the video interrupt at 680100h-680140h, on PMC_INTR_0 bit 16 */

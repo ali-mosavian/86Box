@@ -5711,6 +5711,23 @@ test_display_half_dot_clock(void)
     nv3_rig_destroy(r);
 }
 
+/* 680514h's lock bits: after a VPLL write with a smaller P, NVIDIA's mode set waits for bit 31 to read set twice
+   running, up to 100 reads (29.57's nvHalDacProgramPClk_NV04 and _NV10); the NV10 routines also wait for bit 30
+   after MPLL and bit 29 after NVPLL. Read as 0, each wait ran out: three runs of 100 reads in a Linux 71.86 mode
+   set on the TNT and the TNT2 (traced). */
+static void
+test_display_pll_lock(void)
+{
+    nv3_rig_t     *r      = tnt_rig();
+    const uint32_t locked = tnt->board >= NV3_RIG_GEFORCE256 ? 0xe0000000u : 0x80000000u;
+
+    wr(r, 0x680508, 0x0003d10d); /* VPLL, P 3 */
+    wr(r, 0x680508, 0x0001d10d); /* P 1 */
+    for (unsigned i = 0; i < 2; i++)
+        CHECK((rd(r, 0x680514) & locked) == locked, "read %u: %08x, lock bits %08x", i, rd(r, 0x680514), locked);
+    nv3_rig_destroy(r);
+}
+
 typedef struct {
     const char *name;
     void (*run)(void);
@@ -5873,6 +5890,7 @@ static const test_t display_tests[] = {
     { "extended byte panning", test_display_extended_byte_panning },
     { "VGA depth", test_display_vga_depth },
     { "half dot clock",   test_display_half_dot_clock   },
+    { "PLL lock",         test_display_pll_lock         },
     { "overlay",          test_display_overlay          },
     { NULL,               NULL                          }
 };
