@@ -215,6 +215,7 @@ typedef struct radeon_chip_t {
 #define RADEON_TCL_VECTORS 512 /* the TCL's vector memory, octwords of four floats */
 #define RADEON_TCL_SCALARS 512 /* its scalar memory, floats */
 #define RADEON_TCL_UCPS    6   /* user clip planes */
+#define RADEON_TCL_BLENDS  4   /* matrices the TCL blends a vertex by, a weight each */
 
 typedef struct radeon_t {
     const radeon_chip_t *chip;
@@ -319,6 +320,7 @@ typedef struct radeon_t {
         struct radeon_clip_vertex_t *clip; /* a TCL draw's, in clip space */
         uint32_t                    *code; /* and their outcodes */
         uint32_t                     room; /* vertices each holds */
+        float                        weight[RADEON_TCL_BLENDS]; /* the weights the last vertex that carried them gave */
     } vtx;
 
     /* The TCL's memories, and where each data port goes next

@@ -3329,14 +3329,16 @@ tcl_open(const float m[16])
 }
 
 /* Vertices of format fmt: n of floats each, then a packed colour, then
-   with st two coordinates, apart, as the driver lays them out, drawn by
-   the indices idx. */
+   with after its floats each (texture coordinates, or the secondary
+   position and normal), apart, as the drivers lay them out, drawn by the
+   indices idx. */
 static void
-tcl_draw_arrays(uint32_t fmt, unsigned floats, const float *pos, const float *st, unsigned n, const uint16_t *idx,
-                unsigned count)
+tcl_draw_arrays(uint32_t fmt, unsigned floats, const float *pos, const float *after, unsigned after_floats, unsigned n,
+                const uint16_t *idx, unsigned count)
 {
-    uint32_t vb[6] = { st ? 3 : 2, floats | (floats << 8) | (1u << 16) | (1u << 24), FB + R3D_VTX, FB + R3D_VTX + 0x1000,
-                       2 | (2u << 8), FB + R3D_VTX + 0x2000 };
+    uint32_t vb[6] = { after ? 3 : 2, floats | (floats << 8) | (1u << 16) | (1u << 24),
+                       FB + R3D_VTX, FB + R3D_VTX + 0x1000,
+                       after_floats | (after_floats << 8), FB + R3D_VTX + 0x2000 };
     uint32_t pkt[2 + 16];
 
     for (unsigned v = 0; v < n; v++) {
@@ -3348,13 +3350,13 @@ tcl_draw_arrays(uint32_t fmt, unsigned floats, const float *pos, const float *st
             memcpy(&dev->svga.vram[R3D_VTX + (v * floats + k) * 4], &d, 4);
         }
         memcpy(&dev->svga.vram[R3D_VTX + 0x1000 + v * 4], &c, 4);
-        for (unsigned k = 0; st && (k < 2); k++) {
-            const uint32_t d = fl(st[v * 2 + k]);
+        for (unsigned k = 0; after && (k < after_floats); k++) {
+            const uint32_t d = fl(after[v * after_floats + k]);
 
-            memcpy(&dev->svga.vram[R3D_VTX + 0x2000 + (v * 2 + k) * 4], &d, 4);
+            memcpy(&dev->svga.vram[R3D_VTX + 0x2000 + (v * after_floats + k) * 4], &d, 4);
         }
     }
-    packet3(0x2f, st ? 6 : 4, vb);
+    packet3(0x2f, after ? 6 : 4, vb);
     pkt[0] = fmt;
     pkt[1] = TCL_DRAW(count);
     for (unsigned i = 0; i < count; i += 2)
@@ -3365,7 +3367,7 @@ tcl_draw_arrays(uint32_t fmt, unsigned floats, const float *pos, const float *st
 static void
 tcl_draw_format(uint32_t fmt, unsigned floats, const float *pos, unsigned n, const uint16_t *idx, unsigned count)
 {
-    tcl_draw_arrays(fmt, floats, pos, NULL, n, idx, count);
+    tcl_draw_arrays(fmt, floats, pos, NULL, 0, n, idx, count);
 }
 
 /* Positions of n floats each (x, y, z, and w for 4). */
@@ -3616,6 +3618,79 @@ tcl_blend_tests(void)
     ati_radeon7200_agp_device.close(dev);
 }
 
+/* The weight the chip keeps, set as ATI's Direct3D drivers set the tween
+   factor (XP 6.13.3276 and Windows 98 4.13.7189 traces): with
+   UCP_VERT_BLEND_CTL 80408001h, a TCL draw of six vertices at one point,
+   X, Y and the one weight each (VTX_FMT 00008000h, VF_CNTL 000603B4h). */
+static void
+tcl_weight(float t)
+{
+    uint32_t pkt[2 + 6 * 3] = { 1u << 15, 0x000603b4 };
+
+    for (unsigned v = 0; v < 6; v++) {
+        pkt[2 + v * 3] = fl(1.0f);
+        pkt[3 + v * 3] = fl(1.0f);
+        pkt[4 + v * 3] = fl(t);
+    }
+    wr(TCL_UCP_BLEND, 0x80408001);
+    packet3(0x29, sizeof(pkt) / sizeof(pkt[0]), pkt);
+}
+
+/* Tweening as ATI's Direct3D drivers draw it (XP 6.13.3276 and Windows
+   98 4.13.7189 traces): the tween factor t is a weight the chip keeps
+   (tcl_weight) for the vertices after it that carry none. The tween
+   draw's vertices carry their second position and normal after the
+   first's and the colour (VTX_FMT D8040008h: XY1, Z1, N1), and
+   UCP_VERT_BLEND_CTL 80479001h blends two matrices, the first taking the
+   secondary input (VERTEX_BLEND_SRC_0) by t, the second the primary by
+   1 - t: Direct3D's (1 - t) POSITION + t POSITION2, W1 1 where the
+   vertex has none. A kept weight serves blending too: weight 0.25, then
+   vertices with none, MODELPROJECT_1 moving x by 0.5, move the rectangle
+   48 pixels. Tweened to a second position 1 to the right by 0.25, it
+   moves 32; normals (1, 0, 0) and (0, 1, 0) tweened by 0.25, lit along x
+   with normals not normalised, give N.L 0.75. */
+static void
+tcl_tween_tests(void)
+{
+    static const float    identity[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+    static const float    move[16]     = { 1, 0, 0, 0.5f, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+    static const float    n0[]         = { 1, 0, 0 };
+    static const float    n1[]         = { 0, 1, 0 };
+    static const uint16_t idx[]        = { 0, 1, 2, 2, 1, 3 };
+    const uint32_t        tween        = VF_Z | VF_N0 | VF_PKCOLOR | VF_XY1 | VF_Z1 | VF_N1;
+    float                 rect[4 * 6];
+    float                 second[4 * 6];
+
+    tcl_d3d_open();
+    tcl_matrix(36, move);
+    tcl_weight(0.25f);
+    wr(TCL_UCP_BLEND, 0x80439001);
+    tcl_draw_format(VF_Z | VF_PKCOLOR, tcl_rect(rect, n0, 0), rect, 4, idx, 6);
+    CHECK(tcl_covers(48, 176));
+
+    tcl_matrix(4, identity);
+    tcl_matrix(20, identity);
+    tcl_matrix(36, identity);
+    tcl_rect(rect, n0, 3);
+    tcl_rect(second, n1, 3);
+    for (unsigned v = 0; v < 4; v++)
+        second[v * 6] += 1.0f;
+    memset(&dev->svga.vram[R3D_COLOR], 0, 256 * 256 * 2);
+    wr(TCL_UCP_BLEND, 0x80479001);
+    tcl_draw_arrays(tween, 6, rect, second, 6, 4, idx, 6);
+    CHECK(tcl_covers(32, 160));
+
+    wr(TCL_LIGHT_MODEL, 0x205);
+    wr(TCL_PER_LIGHT_0, 0x27);
+    tcl_vector(72, 1.0f, 1.0f, 1.0f, 0.0f);
+    tcl_vector(88, 1.0f, 0.0f, 0.0f, 0.0f);
+    wr(TCL_OUT_FMT, 0x80000089);
+    wr(TCL_OUT_SEL, 0x00000003);
+    tcl_draw_arrays(tween, 6, rect, second, 6, 4, idx, 6);
+    CHECK(near565(px(128, 128), 191, 191, 191));
+    ati_radeon7200_agp_device.close(dev);
+}
+
 /* Texture generation as ATI's XP Direct3D driver sets it for a cube map
    (trace): TEXTURE_PROC_CTL's TEXGEN_TEXMAT_0_ENABLE with TEXGEN_0_INPUT
    6, the eye-space normal, or 7, the view reflected about it, and
@@ -3685,10 +3760,10 @@ tcl_texgen_tests(void)
 
     tcl_matrix(48, swap);
     wr(TCL_TEX_PROC, 0x00000011);
-    tcl_draw_arrays(VF_Z | VF_PKCOLOR | VF_ST0, 3, pos, st, 3, tcl_tri, 3);
+    tcl_draw_arrays(VF_Z | VF_PKCOLOR | VF_ST0, 3, pos, st, 2, 3, tcl_tri, 3);
     CHECK(px(128, 128) == texel565(12, 4, 16));
     wr(TCL_TEX_PROC, 0);
-    tcl_draw_arrays(VF_Z | VF_PKCOLOR | VF_ST0, 3, pos, st, 3, tcl_tri, 3);
+    tcl_draw_arrays(VF_Z | VF_PKCOLOR | VF_ST0, 3, pos, st, 2, 3, tcl_tri, 3);
     CHECK(px(128, 128) == texel565(4, 12, 16));
     ati_radeon7200_agp_device.close(dev);
 }
@@ -3994,6 +4069,7 @@ main(void)
     tcl_fog_tests();
     tcl_light_tests();
     tcl_blend_tests();
+    tcl_tween_tests();
     tcl_texgen_tests();
     engine_time_tests();
     trace_tests();

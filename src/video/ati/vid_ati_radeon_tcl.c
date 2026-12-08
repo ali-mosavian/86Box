@@ -63,7 +63,14 @@
  *          MODELPROJECT_n, as many blend operations as weights, and
  *          WGT_MINUS_ONE always, which Direct3D's last weight needs; it
  *          draws D3DVBLEND_DISABLE with no operations and the weights
- *          still in the vertices (trace).
+ *          still in the vertices (trace). Matrix n takes the secondary
+ *          position XY1, Z1, W1 (W1 1 when absent) and normal N1 under
+ *          VERTEX_BLEND_SRC_n, else the primary [4]. A vertex without
+ *          weights takes those the last vertex that carried them gave:
+ *          ATI's Direct3D drivers tween with VERTEX_BLEND_SRC_0 and two
+ *          matrices, the tween factor sent before as the one weight of a
+ *          draw of six vertices at one point (XP 6.13.3276 and Windows 98
+ *          4.13.7189 traces).
  *
  *          A primitive wholly outside one plane is dropped; one across a
  *          clip plane is cut (gfx3d_clip_polygon, gfx3d_clip_segment).
@@ -87,7 +94,6 @@
  *          vid_ati_radeon_tcl_tex.c's.
  *
  *          Not modelled, as no trace yet shows them: the TCL's culling,
- *          VERTEX_BLEND_SRC's secondary position and normal (tweening),
  *          user planes in model space, OUTPUT_VTX_FMT's
  *          leaving fields out (ATI's driver leaves Z out with the depth
  *          buffer off, trace), and SE_CNTL_STATUS's TCL_BYPASS.
@@ -140,6 +146,7 @@
 #define UCP_BLEND_OPS_SHIFT 12 /* BLEND_OP_COUNT [14:12] */
 #define UCP_POSITION_BLEND  0x00010000
 #define UCP_NORMAL_BLEND    0x00020000
+#define UCP_BLEND_SRC_SHIFT 18 /* VERTEX_BLEND_SRC_0 to _3 [21:18] */
 #define UCP_WGT_MINUS_ONE   0x00400000
 
 #define IT_FIELD(n)         (4 + (n)) /* MATRIX_SELECT_0's IT_MODELVIEW_n */
@@ -283,7 +290,7 @@ blend_matrices(uint32_t ctl, uint32_t enable)
 
     if (!(ctl & enable))
         return 1;
-    return (n < R3D_BLEND_MATRICES) ? n : R3D_BLEND_MATRICES;
+    return (n < RADEON_TCL_BLENDS) ? n : RADEON_TCL_BLENDS;
 }
 
 /* Each of matrices m's share of the vertex in: weight n for matrix n, the
@@ -301,25 +308,40 @@ blend_shares(const radeon_tcl_blend_t *b, unsigned m, const radeon_vertex_t *in,
     share[m - 1] = (b->minus_one || (m == 1)) ? rest : in->weight[m - 1];
 }
 
-/* The blend of the vertex in's p by the first m matrices: the sum of each
-   one's share times its first size rows by p's size components. */
+/* The blend of the vertex in's input by the first m matrices: the sum of
+   each one's share times its first size rows by the size components of
+   the primary input p[0], or of the secondary p[1] for a matrix
+   VERTEX_BLEND_SRC gives it. */
 static void
 blend(const radeon_tcl_blend_t *b, unsigned m, const float (*matrix)[4][4], const radeon_vertex_t *in,
-      const float *p, unsigned size, float *out)
+      const float *const p[2], unsigned size, float *out)
 {
-    float share[R3D_BLEND_MATRICES];
+    float share[RADEON_TCL_BLENDS];
 
     blend_shares(b, m, in, share);
     for (unsigned i = 0; i < size; i++) {
         out[i] = 0.0f;
         for (unsigned n = 0; n < m; n++) {
-            float row = 0.0f;
+            const float *x   = p[(b->secondary >> n) & 1];
+            float        row = 0.0f;
 
             for (unsigned k = 0; k < size; k++)
-                row += matrix[n][i][k] * p[k];
+                row += matrix[n][i][k] * x[k];
             out[i] += share[n] * row;
         }
     }
+}
+
+/* The blend of the vertex in's position at w, its primary input X, Y, Z
+   and w, its secondary XY1, Z1 and W1, by matrix. */
+static void
+blend_position(const radeon_tcl_blend_t *b, const float (*matrix)[4][4], const radeon_vertex_t *in, float w,
+               float *out)
+{
+    const float        p0[4] = { in->x, in->y, in->z, w };
+    const float *const p[2]  = { p0, in->pos1 };
+
+    blend(b, b->positions, matrix, in, p, 4, out);
 }
 
 void
@@ -339,7 +361,8 @@ radeon_tcl_eye_begin(const radeon_t *dev, radeon_tcl_eye_t *e)
     e->blend.positions = blend_matrices(ctl, UCP_POSITION_BLEND);
     e->blend.normals   = blend_matrices(ctl, UCP_NORMAL_BLEND);
     e->blend.minus_one = !!(ctl & UCP_WGT_MINUS_ONE);
-    for (unsigned n = 0; n < R3D_BLEND_MATRICES; n++) {
+    e->blend.secondary = (ctl >> UCP_BLEND_SRC_SHIFT) & 15;
+    for (unsigned n = 0; n < RADEON_TCL_BLENDS; n++) {
         radeon_tcl_select(dev, R3D_TCL_MATRIX_SELECT_0, n, e->modelview[n]);
         radeon_tcl_select(dev, R3D_TCL_MATRIX_SELECT_0, IT_FIELD(n), e->normal[n]);
     }
@@ -349,18 +372,18 @@ radeon_tcl_eye_begin(const radeon_t *dev, radeon_tcl_eye_t *e)
 void
 radeon_tcl_eye_position(const radeon_tcl_eye_t *e, const radeon_vertex_t *in, float w, float pos[4])
 {
-    const float p[4] = { in->x, in->y, in->z, w };
-
-    blend(&e->blend, e->blend.positions, e->modelview, in, p, 4, pos);
+    blend_position(&e->blend, e->modelview, in, w, pos);
 }
 
 void
 radeon_tcl_eye_normal(const radeon_tcl_eye_t *e, const radeon_vertex_t *in, int model_space, float n[3])
 {
+    const float *const p[2] = { in->normal, in->normal1 };
+
     if (model_space)
         memcpy(n, in->normal, 3 * sizeof(float));
     else
-        blend(&e->blend, e->blend.normals, e->normal, in, in->normal, 3, n);
+        blend(&e->blend, e->blend.normals, e->normal, in, p, 3, n);
     if (e->model & LM_RESCALE)
         for (unsigned k = 0; k < 3; k++)
             n[k] *= e->eye[3];
@@ -404,7 +427,7 @@ radeon_tcl_begin(const radeon_t *dev, radeon_tcl_t *t)
         { 0,  0,  -1, 1        },
     };
 
-    for (unsigned n = 0; n < R3D_BLEND_MATRICES; n++)
+    for (unsigned n = 0; n < RADEON_TCL_BLENDS; n++)
         radeon_tcl_select(dev, R3D_TCL_MATRIX_SELECT_1, n, t->matrix[n]);
     t->planes = 0;
     for (unsigned k = 0; k < sizeof(sides) / sizeof(sides[0]); k++)
@@ -423,9 +446,7 @@ radeon_tcl_begin(const radeon_t *dev, radeon_tcl_t *t)
 uint32_t
 radeon_tcl_vertex(const radeon_tcl_t *t, const radeon_vertex_t *in, float w, radeon_clip_vertex_t *out)
 {
-    const float p[4] = { in->x, in->y, in->z, w };
-
-    blend(&t->eye.blend, t->eye.blend.positions, t->matrix, in, p, 4, out->pos);
+    blend_position(&t->eye.blend, t->matrix, in, w, out->pos);
     out->v = *in;
     radeon_tcl_tex(&t->tex, &t->eye, in, w, &out->v);
     radeon_tcl_color(&t->color, &t->eye, in, w, &out->v);

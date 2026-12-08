@@ -134,7 +134,7 @@ typedef enum field_kind_t {
     F_Z,
     F_W,
     F_WEIGHT,
-    F_SKIP,
+    F_POS1,
     F_NORMAL,
     F_FPCOLOR,
     F_FPALPHA,
@@ -150,12 +150,13 @@ typedef struct field_t {
     uint32_t bit;
     uint8_t  dwords;
     uint8_t  kind;
-    uint8_t  set; /* a coordinate set's */
+    uint8_t  at; /* its coordinate set, its normal (0 N0, 1 N1), or its first component of the secondary position */
 } field_t;
 
 /* The fields after X and Y, in the order a vertex holds them [1]: each
    set's Q after its S and T; the blend weights after the position (XP
-   Direct3D trace); the TCL's secondary inputs after the colours'. */
+   Direct3D trace); the TCL's secondary inputs after the colours (the
+   Direct3D drivers' tweening arrays, traces). */
 static const field_t fields[] = {
     { VF_Z,          1, F_Z,       0 },
     { VF_W0,         1, F_W,       0 },
@@ -175,10 +176,10 @@ static const field_t fields[] = {
     { VF_Q2,         1, F_Q,       2 },
     { VF_ST3,        2, F_ST,      3 },
     { VF_Q3,         1, F_Q,       3 },
-    { VF_XY1,        2, F_SKIP,    0 },
-    { VF_Z1,         1, F_SKIP,    0 },
-    { VF_W1,         1, F_SKIP,    0 },
-    { VF_N1,         3, F_SKIP,    0 },
+    { VF_XY1,        2, F_POS1,    0 },
+    { VF_Z1,         1, F_POS1,    2 },
+    { VF_W1,         1, F_POS1,    3 },
+    { VF_N1,         3, F_NORMAL,  1 },
 };
 
 /* How many of field f a vertex of format fmt holds: its bits' value
@@ -229,16 +230,20 @@ unpack_color(uint32_t v, int rgba, float *c)
 }
 
 /* The vertex the dwords at d hold, as given: no colour reads opaque white
-   (modelled), no W 1, no Q 1. */
+   (modelled), no W or W1 1, no Q 1; its weights those it carries, the
+   others those the last vertex that carried them gave, kept in weight
+   (traces: ATI's Direct3D drivers set the tween factor by a draw of one
+   weight). */
 static void
-decode(uint32_t fmt, int rgba, const uint32_t *d, radeon_vertex_t *v, float *w)
+decode(uint32_t fmt, int rgba, const uint32_t *d, radeon_vertex_t *v, float *w, float *weight)
 {
     memset(v, 0, sizeof(*v));
     v->x = as_float(d[0]);
     v->y = as_float(d[1]);
     d += 2;
-    *w     = 1.0f;
-    v->fog = -1.0f;
+    *w         = 1.0f;
+    v->pos1[3] = 1.0f;
+    v->fog     = -1.0f;
     for (unsigned k = 0; k < 4; k++)
         v->color[k] = 255.0f;
     for (unsigned s = 0; s < R3D_COORD_SETS; s++)
@@ -257,12 +262,16 @@ decode(uint32_t fmt, int rgba, const uint32_t *d, radeon_vertex_t *v, float *w)
                 *w = as_float(d[0]);
                 break;
             case F_WEIGHT:
-                for (unsigned k = 0; (k < n) && (k < R3D_BLEND_MATRICES); k++)
-                    v->weight[k] = as_float(d[k]);
+                for (unsigned k = 0; (k < n) && (k < RADEON_TCL_BLENDS); k++)
+                    weight[k] = as_float(d[k]);
+                break;
+            case F_POS1:
+                for (unsigned k = 0; k < f->dwords; k++)
+                    v->pos1[f->at + k] = as_float(d[k]);
                 break;
             case F_NORMAL:
                 for (unsigned k = 0; k < 3; k++)
-                    v->normal[k] = as_float(d[k]);
+                    (f->at ? v->normal1 : v->normal)[k] = as_float(d[k]);
                 break;
             case F_FPCOLOR:
                 for (unsigned k = 0; k < 3; k++)
@@ -285,17 +294,18 @@ decode(uint32_t fmt, int rgba, const uint32_t *d, radeon_vertex_t *v, float *w)
                 unpack_color(d[0], rgba, v->spec);
                 break;
             case F_ST:
-                v->st[f->set][0] = as_float(d[0]);
-                v->st[f->set][1] = as_float(d[1]);
+                v->st[f->at][0] = as_float(d[0]);
+                v->st[f->at][1] = as_float(d[1]);
                 break;
             case F_Q:
-                v->st[f->set][2] = as_float(d[0]);
+                v->st[f->at][2] = as_float(d[0]);
                 break;
             default:
                 break;
         }
         d += n * f->dwords;
     }
+    memcpy(v->weight, weight, sizeof(v->weight));
 }
 
 /* x rounded to 2^-bits by mode: truncated, to the nearest, to the even
@@ -784,7 +794,7 @@ draw(radeon_t *dev, uint32_t fmt, uint32_t cntl, const source_t *src, const uint
 
         if (!fetch(dev, src, index, size, d))
             break;
-        decode(fmt, !!(cntl & VF_COLOR_RGBA), d, v, &w);
+        decode(fmt, !!(cntl & VF_COLOR_RGBA), d, v, &w, dev->vtx.weight);
         if (!tcl) {
             transform(dev, v, w);
             continue;

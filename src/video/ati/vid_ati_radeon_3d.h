@@ -105,7 +105,6 @@
 #define R3D_UNITS                 3 /* texture units and blend stages */
 #define R3D_SCISSORS              3 /* the auxiliary scissors */
 #define R3D_COORD_SETS            4 /* texture coordinate sets a vertex can carry */
-#define R3D_BLEND_MATRICES        4 /* matrices the TCL blends a vertex by */
 
 /* SE_CNTL */
 #define SE_FFACE_CULL_CCW   0x00000001 /* front faces wind counter-clockwise */
@@ -217,8 +216,10 @@ typedef struct radeon_vertex_t {
     float fog;      /* FPFOG, 0 to 1; -1 none */
     float st[R3D_COORD_SETS][3];
     float rhw;
-    float normal[3];                  /* N0, the TCL's input */
-    float weight[R3D_BLEND_MATRICES]; /* the blend weights, the TCL's input */
+    float normal[3];                 /* N0, the TCL's input */
+    float weight[RADEON_TCL_BLENDS]; /* the blend weights, the TCL's input */
+    float pos1[4];                   /* XY1, Z1, W1: the TCL's secondary position */
+    float normal1[3];                /* N1, its secondary normal */
 } radeon_vertex_t;
 
 /* A vertex as the TCL hands it on: its position in clip space, then the
@@ -252,11 +253,14 @@ typedef struct radeon_tcl_light_t {
 } radeon_tcl_light_t;
 
 /* The vertex blend UCP_VERT_BLEND_CTL sets up: the matrices a position
-   and a normal blend, 1 when not blended, and whether the last takes one
-   less the other weights (VERTEX_BLEND_WGT_MINUS_ONE). */
+   and a normal blend, 1 when not blended, whether the last takes one
+   less the other weights (VERTEX_BLEND_WGT_MINUS_ONE), and the matrices
+   that take the secondary position and normal, a bit each
+   (VERTEX_BLEND_SRC_n). */
 typedef struct radeon_tcl_blend_t {
     unsigned positions, normals;
     int      minus_one;
+    unsigned secondary;
 } radeon_tcl_blend_t;
 
 /* Eye space as a TCL draw takes its vertices there, for lighting, fog
@@ -264,8 +268,8 @@ typedef struct radeon_tcl_blend_t {
 typedef struct radeon_tcl_eye_t {
     uint32_t           model; /* LIGHT_MODEL_CTL */
     radeon_tcl_blend_t blend;
-    float              modelview[R3D_BLEND_MATRICES][4][4]; /* MODELVIEW_n's rows */
-    float              normal[R3D_BLEND_MATRICES][4][4];    /* IT_MODELVIEW_n's rows */
+    float              modelview[RADEON_TCL_BLENDS][4][4];  /* MODELVIEW_n's rows */
+    float              normal[RADEON_TCL_BLENDS][4][4];     /* IT_MODELVIEW_n's rows */
     float              eye[4];                              /* VS_EYE_VECTOR: the view direction, the normals' rescale */
 } radeon_tcl_eye_t;
 
@@ -296,7 +300,7 @@ typedef struct radeon_tcl_tex_t {
 /* A TCL draw's work, read from the TCL's registers and memories at its
    packet. */
 typedef struct radeon_tcl_t {
-    float              matrix[R3D_BLEND_MATRICES][4][4]; /* MODELPROJECT_n's rows */
+    float              matrix[RADEON_TCL_BLENDS][4][4]; /* MODELPROJECT_n's rows */
     gfx3d_clip_plane_t plane[RADEON_TCL_PLANES];
     unsigned           planes;
     radeon_tcl_eye_t   eye;
