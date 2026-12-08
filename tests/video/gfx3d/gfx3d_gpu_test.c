@@ -2859,8 +2859,8 @@ main(int argc, char **argv)
         st.fog_color = 0x204080;
         check(gpu, "fog", &st, NULL, 1);
 
-        /* a depth from w as the 3dfx Voodoo's and the ATI Radeon R100's W buffers store it, a biased depth, and a
-           depth test on a constant that writes no depth, drawn by the device */
+        /* a depth from w as the 3dfx Voodoo's W buffer stores it, a biased depth, and a depth test on a constant that
+           writes no depth, drawn by the device */
         reset_memory();
         target(&st, format);
         st.depth_test   = 1;
@@ -2868,8 +2868,6 @@ main(int argc, char **argv)
         st.depth_func   = GFX3D_CMP_LESS;
         st.depth_source = GFX3D_DEPTH_W_FLOAT16;
         check_on_device(gpu, "depth from w", &st, NULL, 1);
-        st.depth_source = GFX3D_DEPTH_W_FLOAT;
-        check_on_device(gpu, "depth from w as a float", &st, NULL, 1);
         st.depth_source = GFX3D_DEPTH_Z;
         st.depth_bias   = -3000;
         check_on_device(gpu, "depth bias", &st, NULL, 1);
@@ -3400,13 +3398,6 @@ main(int argc, char **argv)
         other.stencil_pass       = GFX3D_STENCIL_ZERO;
         check_on_device(gpu, "stencil and depth alone", &st, &other, 1);
 
-        /* a 24-bit depth from w as the ATI Radeon R100's W buffer stores it, the stencil above it */
-        reset_memory();
-        target(&st, format);
-        depth_stencil(&st, 0);
-        st.depth_source = GFX3D_DEPTH_W_FLOAT;
-        check_on_device(gpu, "depth from w as a 24-bit float", &st, NULL, 1);
-
         /* alpha and intensity, opaque in every other draw */
         reset_memory();
         target(&st, format);
@@ -3442,6 +3433,20 @@ main(int argc, char **argv)
         other.texture[0].key[1].key = 0x400000;
         check(gpu, "texture keys", &st, &other, 1);
     }
+    /* a depth from w as the ATI Radeon R100's W buffer stores it, in 16 bits and in 24 below the stencil byte, drawn
+       by the device; after the loop above, so its draws' random vertices stay as they were */
+    for (int wide = 0; wide < 2; wide++) {
+        reset_memory();
+        target(&st, GFX3D_FMT_RGB565);
+        st.depth_test  = 1;
+        st.depth_write = 1;
+        st.depth_func  = GFX3D_CMP_LESS;
+        if (wide)
+            depth_stencil(&st, 0);
+        st.depth_source = GFX3D_DEPTH_W_FLOAT;
+        check_on_device(gpu, wide ? "depth from w as a 24-bit float" : "depth from w as a float", &st, NULL, 1);
+    }
+
     /* texels decoded after a target upload of an odd number of pixels, which leaves the staged bytes short of the
        alignment a texel upload needs */
     reset_memory();
