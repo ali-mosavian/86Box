@@ -105,6 +105,8 @@ enum {
 #define NV3_INTR_CONTEXT_SWITCH (1u << 4)
 #define NV3_INTR_VBLANK         (1u << 8)
 #define NV3_INTR_NOTIFY         (1u << 28)
+#define NV3_DMA_INTR_NOTIFY     (1u << 16) /* an M2MF buffer notify that awakens */
+#define NV3_DMA_CONTINUE        0x1200     /* written 1, PGRAPH goes on after a buffer notify's interrupt */
 #define NV3_INVALID_METHOD      (1u << 0)
 #define NV3_INVALID_DATA        (1u << 4)
 #define NV3_INVALID_DOUBLE      (1u << 12)
@@ -286,11 +288,19 @@ typedef struct {
     int      ok;
 } nv3_dma_t;
 
+/* The interrupt a notifier raises once written: none (write only), PGRAPH's NOTIFY for a 104h notify, or DMA_INTR
+   bit 16 for an M2MF buffer notify. */
+typedef enum {
+    NV3_AWAKEN_NONE,
+    NV3_AWAKEN_NOTIFY,
+    NV3_AWAKEN_BUFFER
+} nv3_awaken_t;
+
 /* A notifier PGRAPH writes once its work completes. */
 typedef struct {
-    uint32_t instance;
-    unsigned slot;
-    int      interrupt;
+    uint32_t     instance;
+    unsigned     slot;
+    nv3_awaken_t awaken;
 } nv3_completion_t;
 
 /* vid_nv3_pgraph.c: the register file, and work that takes guest time: PGRAPH is busy until `deadline` and holds
@@ -304,6 +314,8 @@ typedef struct {
     uint32_t         busy;             /* STATUS bits */
     nv3_completion_t completions[2];   /* a method may complete an M2MF buffer and its object */
     unsigned         completion_count;
+    int              notify_trapped;   /* the pending notify went with a trapped method: the next one drops it */
+    int              buffer_wait;      /* a buffer notify's interrupt holds PGRAPH until DMA_CONTINUE */
     double           now; /* ns of guest time */
     uint64_t         now_tsc;
     int              untimed; /* the work takes no time, as tests run it */

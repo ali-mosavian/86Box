@@ -293,6 +293,22 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   key, and its high bit from `CTX_SWITCH` bit 9. Beta blends weigh at 5 bits.
   A Z point is a one-pixel blit that weighs at 4 bits at the destination's
   channel bits, with gfx3d's depth stage.
+- Notifies: a method after `104h` writes the object's record (time, status
+  0) as it completes; with style 1 it also raises `INTR` bit 28 and leaves
+  `NOTIFY`'s instance and style (bits 23:20) for `grService`, which reads
+  them and calls `notifyMethodComplete` (9x signals style 1 only). A method
+  that traps spends the notify: the next method taken drops it unless the
+  handler writes `NOTIFY` again, as `grForceContext` does before a CACHE0
+  resend. M2MF's buffer notify (`328h` bit 0, style at `401820h`) raises
+  `DMA_INTR` bit 16 and holds PGRAPH until `401200h` bit 0 is written, which
+  `grDmaService` (PMC bit 13) does after writing the record. A notifier
+  without a DMA object raises `DMA_INTR` bit 0 (envytools' INSTANCE).
+  NVIDIA's display drivers send style 0, poll the record and write 0 to
+  `328h`, so only other NV interface clients raise these. Read from 3.37's
+  `nv3rm.vxd` and NT4's `nv3_mini` (the same code; NT4 has the names).
+  Before, the style was cleared with the pending bit, a trapped notify wrote
+  a second record at the next draw, and the buffer notify raised `INTR`
+  bit 28.
 - Direct3D 5 triangles keep their vertices in PGRAPH's TLV and vertex
   registers. Their gfx3d state is translated again when `D3D0_CONFIG`,
   `D3D0_ALPHA`, the texture format, the fog colour, `DEBUG_3` or `CTX_SWITCH`
@@ -370,4 +386,6 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
 - envytools: `nvhw/pgraph.c` (draw-time checks), `hwtest/pgraph_class_d3d0.cc`
   and `nvhw/pgraph_d3d_nv3.c` (Direct3D 5 methods and float conversions).
 - xf86-video-nv `riva_hw.c`: initialisation and object setup.
-- NVIDIA's Windows 98 drivers, which settle disagreements.
+- NVIDIA's Windows 98 drivers, which settle disagreements, and NVIDIA's NT4
+  miniport `nv3_mini`, whose resource manager is 3.37's `nv3rm.vxd` code with
+  its function names (interrupt handlers, notifies, channel switches).

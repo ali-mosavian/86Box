@@ -381,7 +381,8 @@ nv3_pgraph_charge(nv_t *d, uint64_t engine_cycles, uint64_t vram_bytes, uint32_t
     nv3_schedule(d);
 }
 
-/* Writes notifier `slot` of DMA object `instance`: the time, and status 0, done. */
+/* Writes notifier `slot` of DMA object `instance`: the time, and status 0, done. Without a DMA object it faults as
+   any DMA access does (DMA_INTR bit 0); bit 16 is the buffer notify's. */
 static void
 nv3_write_notifier(nv_t *d, uint32_t instance, unsigned slot)
 {
@@ -391,7 +392,7 @@ nv3_write_notifier(nv_t *d, uint32_t instance, unsigned slot)
     uint8_t         record[16];
 
     if (!dma.ok) {
-        *nv3_reg(d, NV3_DMA_INTR) |= 1u << 16;
+        *nv3_reg(d, NV3_DMA_INTR) |= 1u << 0;
         return;
     }
     memset(record, 0, sizeof(record));
@@ -426,19 +427,32 @@ nv3_write_notifier(nv_t *d, uint32_t instance, unsigned slot)
     }
 }
 
-/* A notifier written now, or when PGRAPH's work completes; with `interrupt`, the notify interrupt with it. */
+/* The interrupt after a notifier that awakens. A 104h notify raises PGRAPH's NOTIFY, which grService takes. An M2MF
+   buffer notify raises DMA_INTR bit 16, which grDmaService takes with the method still in TRAPPED_*: PGRAPH takes
+   nothing more until it writes DMA_CONTINUE (NT4 nv3_mini, 9x nv3rm.vxd). */
+static void
+nv3_awaken(nv_t *d, nv3_awaken_t awaken)
+{
+    if (awaken == NV3_AWAKEN_NOTIFY)
+        nv3_pgraph_raise(d, NV3_INTR_NOTIFY);
+    else if (awaken == NV3_AWAKEN_BUFFER) {
+        *nv3_reg(d, NV3_DMA_INTR) |= NV3_DMA_INTR_NOTIFY;
+        d->nv3.graph.buffer_wait = 1;
+    }
+}
+
+/* A notifier written now, or when PGRAPH's work completes, and the interrupt `awaken` names after it. */
 void
-nv3_pgraph_notify(nv_t *d, uint32_t instance, unsigned slot, int interrupt)
+nv3_pgraph_notify(nv_t *d, uint32_t instance, unsigned slot, nv3_awaken_t awaken)
 {
     nv3_graph_t *g = &d->nv3.graph;
 
     if (g->deadline) {
-        g->completions[g->completion_count++] = (nv3_completion_t) { instance, slot, interrupt };
+        g->completions[g->completion_count++] = (nv3_completion_t) { instance, slot, awaken };
         return;
     }
     nv3_write_notifier(d, instance, slot);
-    if (interrupt)
-        nv3_pgraph_raise(d, NV3_INTR_NOTIFY);
+    nv3_awaken(d, awaken);
 }
 
 /* The work done by `now`: the notifiers it held are written, and PGRAPH is idle. */
@@ -454,8 +468,7 @@ nv3_retire(nv_t *d, uint64_t now)
     for (unsigned i = 0; i < g->completion_count; i++) {
         const nv3_completion_t *completion = &g->completions[i];
         nv3_write_notifier(d, completion->instance, completion->slot);
-        if (completion->interrupt)
-            nv3_pgraph_raise(d, NV3_INTR_NOTIFY);
+        nv3_awaken(d, completion->awaken);
     }
     g->completion_count = 0;
     timer_disable(&d->graph_event);
@@ -486,7 +499,7 @@ nv3_pgraph_timer(void *priv)
 int
 nv3_pgraph_accept(nv_t *d, uint32_t channel, unsigned subchannel, uint32_t method, uint32_t data, uint32_t context)
 {
-    if (d->nv3.graph.deadline || !(nv3_get(d, NV3_FIFO) & 1))
+    if (d->nv3.graph.deadline || d->nv3.graph.buffer_wait || !(nv3_get(d, NV3_FIFO) & 1))
         return 0;
     if (nv3_bit(d, NV3_CTX_CONTROL, 16) && ((nv3_get(d, NV3_CTX_USER) >> 24) & 0x7f) == channel)
         return 1;
@@ -497,7 +510,8 @@ nv3_pgraph_accept(nv_t *d, uint32_t channel, unsigned subchannel, uint32_t metho
     return 0;
 }
 
-/* A method no class takes. */
+/* A method no class takes. It takes a pending notify with it: grService reads NOTIFY bit 16 while it handles the trap
+   and the software method delivers the notification, so the next method PGRAPH takes drops it. */
 static void
 nv3_trap(nv_t *d)
 {
@@ -508,6 +522,7 @@ nv3_trap(nv_t *d)
     const uint32_t notify = nv3_get(d, NV3_NOTIFY);
     if (!nv3_bit(d, NV3_INVALID, 4) && (notify & NV3_NOTIFY_PENDING) && ((notify >> 20) & 0xf))
         intr |= NV3_INTR_NOTIFY;
+    d->nv3.graph.notify_trapped = (notify & NV3_NOTIFY_PENDING) != 0;
     nv3_pgraph_raise(d, intr);
 }
 
@@ -558,6 +573,8 @@ nv3_notify_method(nv_t *d, uint32_t data)
         *notify = (*notify & 0xffff) | NV3_NOTIFY_PENDING | ((data & 0xf) << 20);
 }
 
+/* The notify of a method done. NOTIFY keeps its style (bits 23:20), which grService reads on the interrupt to pick the
+   client's event. */
 static void
 nv3_complete_notify(nv_t *d)
 {
@@ -566,8 +583,8 @@ nv3_complete_notify(nv_t *d)
     if (!(*notify & NV3_NOTIFY_PENDING))
         return;
     const unsigned type = (*notify >> 20) & 0xf;
-    nv3_pgraph_notify(d, *notify & 0xffff, type == 1 ? 0 : type, type == 1);
-    *notify &= ~(NV3_NOTIFY_PENDING | 0xf00000u);
+    nv3_pgraph_notify(d, *notify & 0xffff, type == 1 ? 0 : type, type == 1 ? NV3_AWAKEN_NOTIFY : NV3_AWAKEN_NONE);
+    *notify &= ~NV3_NOTIFY_PENDING;
 }
 
 /* The method of the object `context` names, on a subchannel of a channel: method 0 binds the object, switching the
@@ -581,6 +598,10 @@ nv3_pgraph_submit(nv_t *d, uint32_t channel, unsigned subchannel, uint32_t metho
 
     if (d->trace)
         pclog("NV3 PGRAPH ch=%u sub=%u class=%02x method=%04x data=%08x\n", channel, subchannel, cls, method, data);
+    if (g->notify_trapped) {
+        *nv3_reg(d, NV3_NOTIFY) &= ~NV3_NOTIFY_PENDING;
+        g->notify_trapped = 0;
+    }
     g->previous_context           = nv3_get(d, NV3_CTX_SWITCH);
     *nv3_reg(d, NV3_TRAPPED_ADDR) = (method & 0x1ffc) | (subchannel << 13) | (cls << 16) | ((channel & 0x7f) << 24);
     *nv3_reg(d, NV3_TRAPPED_DATA) = data;
@@ -681,6 +702,14 @@ nv3_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
         case NV3_BETA:
             if (value & 0x80000000u)
                 value = 0;
+            break;
+        case NV3_NOTIFY:
+            // Written pending again, as grForceContext does before a resend: the next method notifies.
+            d->nv3.graph.notify_trapped = 0;
+            break;
+        case NV3_DMA_CONTINUE:
+            if (value & 1)
+                d->nv3.graph.buffer_wait = 0;
             break;
         default:
             if (reg >= NV3_CTX_CACHE && reg < NV3_CTX_CACHE + 0x20 && (nv3_get(d, NV3_FIFO) & 1)) {

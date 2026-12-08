@@ -1236,6 +1236,59 @@ test_pgraph_notify(void)
     nv3_rig_destroy(r);
 }
 
+/* The notify interrupt leaves its style in NOTIFY bits 23:20: grService (NT4 nv3_mini, 9x nv3rm.vxd) reads them on
+   INTR bit 28 to pick the client's event, after the pending bit went. */
+static void
+test_pgraph_notify_keeps_style(void)
+{
+    nv3_rig_t *r = driven(0, MB4, 0, 1);
+
+    dma_object(r, 0x380, 0x200000, 4096);
+    object(r, 0x80000031, CLASS_RECT, 0x356, 0x17100003, 0x380u << 16);
+    method(r, 0, 0, 0x80000031);
+    method(r, 0, 0x104, 1);
+    method(r, 0, 0x304, 0x12);
+    CHECK(rd(r, PGRAPH_INTR) & PGRAPH_INTR_NOTIFY, "INTR %08x", rd(r, PGRAPH_INTR));
+    CHECK((rd(r, PGRAPH_NOTIFY) & 0x00f10000) == 0x00100000, "style 1, no longer pending: NOTIFY %08x",
+          rd(r, PGRAPH_NOTIFY));
+    nv3_rig_destroy(r);
+}
+
+/* A trapped method takes the pending notify with it. grService reads NOTIFY bit 16 while it handles the trap, marks
+   the object and delivers the notification with the software method; it never writes NOTIFY back. The method after
+   the trap completes without one. grForceContext writes NOTIFY pending again before it resends a method, and that
+   method notifies. */
+static void
+test_pgraph_trap_spends_notify(void)
+{
+    nv3_rig_t *r = driven(0, MB4, 0, 1);
+
+    dma_object(r, 0x380, 0x200000, 4096);
+    object(r, 0x80000031, CLASS_RECT, 0x356, 0x17100003, 0x380u << 16);
+    memset(vram(r) + 0x200000, 0xff, 0x10);
+    method(r, 0, 0, 0x80000031);
+    method(r, 0, 0x104, 0);
+    method(r, 0, 0x300, 1); /* the colour format, which the resource manager takes */
+    CHECK(rd(r, PGRAPH_INTR) & PGRAPH_INTR_INVALID, "the method traps: INTR %08x", rd(r, PGRAPH_INTR));
+    CHECK(rd(r, PGRAPH_NOTIFY) & 0x10000, "the handler sees the notify pending: NOTIFY %08x", rd(r, PGRAPH_NOTIFY));
+    wr(r, PGRAPH_INTR, 0xffffffff);
+    wr(r, PGRAPH_INVALID, 0xffffffff);
+    wr(r, PGRAPH_FIFO, 1);
+    method(r, 0, 0x304, 0x12);
+    CHECK(vram(r)[0x20000f] == 0xff, "no notifier after the trap");
+    CHECK(!(rd(r, PGRAPH_NOTIFY) & 0x10000), "nothing pending: NOTIFY %08x", rd(r, PGRAPH_NOTIFY));
+
+    method(r, 0, 0x104, 0);
+    method(r, 0, 0x300, 1);
+    wr(r, PGRAPH_INTR, 0xffffffff);
+    wr(r, PGRAPH_INVALID, 0xffffffff);
+    wr(r, PGRAPH_NOTIFY, 0x10000 | 0x380);
+    wr(r, PGRAPH_FIFO, 1);
+    method(r, 0, 0x304, 0x12);
+    CHECK(vram(r)[0x20000f] == 0, "the notify armed again is written");
+    nv3_rig_destroy(r);
+}
+
 /* A 100 x 100 fill, a pixel a core clock: the RIVA 128's core runs from MPLL, 17E09h at reset (100.227 MHz, as ELSA's
    BIOS programs 1C40Eh). */
 #define FILL_NS 99774u
@@ -1419,15 +1472,26 @@ test_pgraph_m2mf_readback(void)
     CHECK(system[0x400f] == 0, "the buffer notifier is written");
     CHECK(rd(r, PGRAPH_DMA_INTR) == 0, "DMA_INTR %08x", rd(r, PGRAPH_DMA_INTR));
 
+    /* Write then awaken: grDmaService (PMC bit 13) takes DMA_INTR bit 16 with the method in TRAPPED_*, writes the
+       record again for 328h and signals the event, acks the bit and writes 401200h = 1, which lets PGRAPH go on. */
     nv3_rig_scanout_bandwidth(r, 16000000);
     system[0x400f] = 0xff;
+    wr(r, PGRAPH_DMA_INTR_EN, 0x11111);
     method(r, 7, 0x328, 1);
     CHECK(nv3_rig_wakeup(r) == 76, "scanout takes memory cycles: wakeup %llu",
           (unsigned long long) nv3_rig_wakeup(r));
-    CHECK(!(rd(r, PGRAPH_INTR) & PGRAPH_INTR_NOTIFY), "no interrupt yet");
+    CHECK(!rd(r, PGRAPH_DMA_INTR), "no interrupt yet: DMA_INTR %08x", rd(r, PGRAPH_DMA_INTR));
     nv3_rig_run_to(r, nv3_rig_now(r) + 76);
     CHECK(system[0x400f] == 0, "the buffer notifier is written");
-    CHECK(rd(r, PGRAPH_INTR) & PGRAPH_INTR_NOTIFY, "the notify interrupt");
+    CHECK(rd(r, PGRAPH_DMA_INTR) == PGRAPH_DMA_INTR_NOTIFY, "DMA_INTR %08x", rd(r, PGRAPH_DMA_INTR));
+    CHECK(rd(r, PMC_INTR_0) & PMC_INTR_PGRAPH_DMA, "PMC_INTR_0 %08x", rd(r, PMC_INTR_0));
+    CHECK(!(rd(r, PGRAPH_INTR) & PGRAPH_INTR_NOTIFY), "not PGRAPH's notify: INTR %08x", rd(r, PGRAPH_INTR));
+    CHECK((rd(r, PGRAPH_TRAPPED_ADDR) & 0x1ffc) == 0x328, "TRAPPED_ADDR %08x", rd(r, PGRAPH_TRAPPED_ADDR));
+    method(r, 7, 0x320, 1);
+    CHECK(free_count(r) == 0x78, "PGRAPH waits for 401200h: free %x", free_count(r));
+    wr(r, PGRAPH_DMA_INTR, PGRAPH_DMA_INTR_NOTIFY);
+    wr(r, PGRAPH_DMA_CONTINUE, 1);
+    CHECK(free_count(r) == 0x7c, "then goes on: free %x", free_count(r));
     nv3_rig_destroy(r);
 }
 
@@ -2193,6 +2257,8 @@ static const test_t pgraph_tests[] = {
     { "RGB555 overlapping copy",         test_pgraph_rgb555_overlapping_copy     },
     { "invalid method traps",            test_pgraph_invalid_method_traps        },
     { "notify",                          test_pgraph_notify                      },
+    { "notify keeps its style",          test_pgraph_notify_keeps_style          },
+    { "trap spends the notify",          test_pgraph_trap_spends_notify          },
     { "timed fill holds the FIFO",       test_pgraph_timed_fill_holds_fifo       },
     { "core clock",                      test_pgraph_core_clock                  },
     { "alarm during work",               test_pgraph_alarm_during_work           },

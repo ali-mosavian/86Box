@@ -2216,10 +2216,11 @@ nv3_memory_to_memory(nv_t *d)
     free(sources);
     if (faulted)
         return;
+    // The buffer notify, which with 328h bit 0 (write then awaken) raises DMA_INTR bit 16, not PGRAPH's NOTIFY.
     const uint32_t buffer_notify = nv3_get(d, NV3_CTX_SWITCH_C) & 0xffff;
     nv3_pgraph_charge(d, 0, (uint64_t) length * lines * (system ? 1 : 2), NV3_STATUS_M2MF | NV3_STATUS_DMA);
     nv3_pgraph_notify(d, buffer_notify ? buffer_notify : nv3_get(d, NV3_NOTIFY) & 0xffff, 0,
-                      nv3_get(d, NV3_DMA_OFFSET + 0x20) & 1);
+                      (nv3_get(d, NV3_DMA_OFFSET + 0x20) & 1) ? NV3_AWAKEN_BUFFER : NV3_AWAKEN_NONE);
 }
 
 static int

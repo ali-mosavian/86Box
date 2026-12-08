@@ -998,7 +998,7 @@ uint32_t                        *nv3_pgraph_reg(nv_t *d, uint32_t reg);
 void                             nv3_pgraph_raise(nv_t *d, uint32_t intr);
 void                             nv3_pgraph_charge(nv_t *d, uint64_t engine_cycles, uint64_t vram_bytes,
                                                    uint32_t unit);
-void                             nv3_pgraph_notify(nv_t *d, uint32_t instance, unsigned slot, int interrupt);
+void                             nv3_pgraph_notify(nv_t *d, uint32_t instance, unsigned slot, nv3_awaken_t awaken);
 uint64_t                         nv3_pgraph_now(nv_t *d);
 void                             nv3_pgraph_service(nv_t *d);
 void                             nv3_pgraph_timer(void *priv);
