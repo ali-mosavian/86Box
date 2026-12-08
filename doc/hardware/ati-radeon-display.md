@@ -98,8 +98,10 @@ radeon_reg.h). M6 RRG p. 2-212.
 | 19 | VGA_MEM_PS_EN | VGA page select enable: MEM_VGA_WP_SEL and _RP_SEL page the window | Pages the window ([Bus](ati-radeon-bus.md#vga-window-pages)) |
 | [30:24] | VCRTC_IDX_MASTER | Bits 5:0 are the VGA CRTC index (3B4h/3D4h); bit 6 selects the master or shadow set | Bits 5:0 are the index both ways; bit 6 stored |
 
-DPMS by the DDX and Linux: standby = DISPLAY_DIS + HSYNC_DIS, suspend = DISPLAY_DIS + VSYNC_DIS, off = all three plus
-CRTC_GEN_CNTL.DISP_REQ_EN_B (Linux radeon_legacy_crtc.c, DDX legacy_crtc.c).
+DPMS by the DDX 6.9.0: standby = DISPLAY_DIS + HSYNC_DIS, suspend = DISPLAY_DIS + VSYNC_DIS, off = all three plus
+CRTC_GEN_CNTL.DISP_REQ_EN_B (legacy_crtc.c). Linux and the DDX 6.13 set the off state for all three, CRTC_EN clear,
+and power the primary DAC down with DAC_PDWN and DAC_PDWN_R/G/B (radeon_legacy_crtc.c, radeon_legacy_encoders.c,
+legacy_crtc_dpms). Each blanks the screen and stops the syncs it names; on undoes it (`dpms_modes_tests`).
 
 The guide recommends DISP_PWR_MAN (D08h) over the two sync bits: DISP_PWR_MAN_DPMS [9:8] is 0 on, 1 standby (no
 HSYNC), 2 suspend (no VSYNC), 3 off (M6 RRG pp. 2-147, 2-212). The model blocks the syncs for either. The register's
@@ -1348,6 +1350,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `vstat_mode_tests` | The offset taken at the start of the retrace's last line, or at VSYNC with VSTAT_MODE's upper bit |
 | `stereo_tests` | Stereo frames: right offset, pitch and tiling on odd frames; STEREO_SYNC under each STEREO_SYNC_EN |
 | `dpms_wake_tests` | A wake from HSYNC_DIS/VSYNC_DIS asking for the screen size and a full redraw, as a mode set ends |
+| `dpms_modes_tests` | The DDX 6.9.0's standby, suspend and off and Linux's off with the DAC powered down: each blanks and sleeps the display, on undoes it |
 | `redraw_tests` | An offset taken and a pitch write redrawing lines whose video memory did not change |
 | `disp_pwr_man_tests` | DISP_PWR_MAN's reset and mask; DISP_PWR_MAN_DPMS sleeping and waking the display and blocking the syncs in the CRC |
 | `dac_pdwn_vga_tests` | DAC_PDWN blanking a VGA mode and its border; AR11's border back after it |

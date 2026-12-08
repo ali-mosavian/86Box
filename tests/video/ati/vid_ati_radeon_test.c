@@ -1950,6 +1950,60 @@ dpms_wake_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* The DPMS states as the drivers set them on CRTC 1. DDX 6.9.0
+   (legacy_crtc.c): standby CRTC_DISPLAY_DIS and CRTC_HSYNC_DIS, suspend
+   CRTC_DISPLAY_DIS and CRTC_VSYNC_DIS, off all three and
+   CRTC_DISP_REQ_EN_B. Linux and DDX 6.13 (radeon_crtc_dpms,
+   legacy_crtc_dpms): each state CRTC_EN clear, CRTC_DISP_REQ_EN_B and
+   all three; the primary DAC's DAC_PDWN and DAC_PDWN_R, _G and _B
+   (radeon_legacy_primary_dac_dpms). Each blanks the screen and stops the
+   syncs it names; on undoes it. */
+#define CRTC_DISP_REQ_EN_B 0x04000000
+#define CRTC_EN            0x02000000
+#define CRTC_DPMS_MASK     0x00000700 /* CRTC_DISPLAY_DIS, CRTC_VSYNC_DIS, CRTC_HSYNC_DIS */
+#define DAC_PDWN           0x00008000
+#define DAC_PDWN_RGB       0x00070000
+static void
+dpms_modes_tests(void)
+{
+    static const struct {
+        uint32_t gen;
+        uint32_t ext;
+    } ddx69[] = {
+        { 0,                  0x00000500 }, /* standby */
+        { 0,                  0x00000600 }, /* suspend */
+        { CRTC_DISP_REQ_EN_B, 0x00000700 }, /* off */
+    };
+
+    open_decoded(NULL);
+    wr(RADEON_CRTC_H_TOTAL_DISP, 0x004f0063);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 8, 0x01df020c);
+    wr(RADEON_CRTC_GEN_CNTL, 0x03000200);
+    CHECK(dev->svga.render != svga_render_blank && !dev->svga.dpms);
+    for (unsigned i = 0; i < sizeof(ddx69) / sizeof(ddx69[0]); i++) {
+        wr(RADEON_CRTC_GEN_CNTL, (rd(RADEON_CRTC_GEN_CNTL) & ~CRTC_DISP_REQ_EN_B) | ddx69[i].gen);
+        wr(RADEON_CRTC_EXT_CNTL, (rd(RADEON_CRTC_EXT_CNTL) & ~CRTC_DPMS_MASK) | ddx69[i].ext);
+        CHECK(dev->svga.render == svga_render_blank && dev->svga.dpms);
+        wr(RADEON_CRTC_GEN_CNTL, rd(RADEON_CRTC_GEN_CNTL) & ~CRTC_DISP_REQ_EN_B);
+        wr(RADEON_CRTC_EXT_CNTL, rd(RADEON_CRTC_EXT_CNTL) & ~CRTC_DPMS_MASK);
+        CHECK(dev->svga.render != svga_render_blank && !dev->svga.dpms);
+    }
+
+    /* Linux: the CRTC, then the DAC. */
+    wr(RADEON_CRTC_GEN_CNTL, (rd(RADEON_CRTC_GEN_CNTL) & ~CRTC_EN) | CRTC_DISP_REQ_EN_B);
+    wr(RADEON_CRTC_EXT_CNTL, rd(RADEON_CRTC_EXT_CNTL) | CRTC_DPMS_MASK);
+    wr(RADEON_DAC_CNTL, rd(RADEON_DAC_CNTL) | DAC_PDWN);
+    wr(RADEON_DAC_MACRO_CNTL, rd(RADEON_DAC_MACRO_CNTL) | DAC_PDWN_RGB);
+    CHECK(dev->svga.render == svga_render_blank && dev->svga.dpms);
+    wr(RADEON_CRTC_GEN_CNTL, (rd(RADEON_CRTC_GEN_CNTL) & ~CRTC_DISP_REQ_EN_B) | CRTC_EN);
+    wr(RADEON_CRTC_EXT_CNTL, rd(RADEON_CRTC_EXT_CNTL) & ~CRTC_DPMS_MASK);
+    CHECK(dev->svga.render == svga_render_blank && !dev->svga.dpms);
+    wr(RADEON_DAC_CNTL, rd(RADEON_DAC_CNTL) & ~DAC_PDWN);
+    wr(RADEON_DAC_MACRO_CNTL, rd(RADEON_DAC_MACRO_CNTL) & ~DAC_PDWN_RGB);
+    CHECK(dev->svga.render != svga_render_blank);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* DISP_PWR_MAN [M6 RRG p. 2-147] resets with the D3 CRTC enables and the
    D3 and D1/D2 reset bits set. DISP_PWR_MAN_DPMS [9:8] blocks HSYNC (1),
    VSYNC (2) or both (3), as CRTC_EXT_CNTL's CRTC_HSYNC_DIS and
@@ -2108,6 +2162,33 @@ power_state_tests(void)
     CHECK(dev->mmio_mapping.enable && dev->lfb_mapping.enable && (harness_io_count(IO) == io));
     CHECK(dev->bios_rom.mapping.enable && dev->svga.mapping.enable && (harness_io_count(0x3c0) == vga));
     ati_radeon7000_pci_device.close(dev);
+}
+
+/* PMI_STATUS (PCI 54h) keeps POWER_STATE [1:0] alone; PMI_PMC_REG 0602h
+   lists D1 and D2, so both are taken (PCI PM 1.1 3.2.4). Its reserved
+   bits, PME_EN [8], DATA_SELECT [12:9], DATA_SCALE [14:13], PME_STATUS
+   [15] and PMI_DATA (57h) read 0; the MMIO mirror F54h reads it and
+   is read only (M6 RRG pp. 2-28, 2-29). */
+static void
+pmcsr_tests(void)
+{
+    for (int r100 = 0; r100 < 2; r100++) {
+        const device_t *card = r100 ? &ati_radeon7200_agp_device : &ati_radeon7000_pci_device;
+
+        open_decoded_card(card, NULL);
+        CHECK(cfg32(0x50) == 0x06020001 && cfg32(0x54) == 0);
+        for (uint32_t state = 1; state <= 3; state++) {
+            cfg_wr32(0x54, state);
+            CHECK(cfg32(0x54) == state);
+            cfg_wr32(0x54, 0);
+        }
+        cfg_wr32(0x54, 0xfffffffc);
+        CHECK(cfg32(0x54) == 0);
+        cfg_wr32(0x54, 1);
+        wr(0x0f54, 2);
+        CHECK(cfg32(0x54) == 1 && rd(0x0f54) == 1);
+        card->close(dev);
+    }
 }
 
 /* The VGA DAC ports and PALETTE_DATA reach one palette RAM of 8 bits a
@@ -8740,7 +8821,9 @@ main(void)
     vga_page_tests();
     dac_pdwn_vga_tests();
     power_state_tests();
+    pmcsr_tests();
     dpms_wake_tests();
+    dpms_modes_tests();
     redraw_tests();
     disp_pwr_man_tests();
     vstat_mode_tests();

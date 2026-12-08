@@ -128,7 +128,8 @@ The M6 RRG gives CAP_PTR 50h (p. 2-6) and AGP next 50h (p. 2-14): the PCI strap'
 | 57h | PMI_DATA | R | 00h | |
 
 Sources: M6 RRG pp. 2-28, 2-29; dumps (`01 00 02 06`). The model keeps POWER_STATE only, takes D1 and D2 only as the
-PMC allows (PCI PM 1.1 §3.2.4) and ignores the other fields. Outside D0 the DAC powers down by itself (M6 RRG
+PMC allows (PCI PM 1.1 §3.2.4) and ignores the other fields, PMI_DATA among them; the MMIO mirror F54h reads PMCSR and
+is read only (`pmcsr_tests`). Outside D0 the DAC powers down by itself (M6 RRG
 p. 2-20; [Display](ati-radeon-display.md#dac_cntl-mmio-58h)). In D3hot the chip answers configuration cycles only
 (PCI PM 1.1): the BARs, the expansion ROM and the VGA ports and window close until D0. The display resets
 DISP_PWR_MAN selects for a move from D3hot to D0 are not modelled: the registers keep their values.
@@ -1004,6 +1005,7 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | `bus_cntl_tests` | BUS_CNTL reset and write-only bits, HI_STAT and BM_STATUS read-only fields |
 | `bios_dis_rom_tests` | BIOS_DIS_ROM hiding the ROM BAR and showing it again; SEPROM_CNTL1 reset and mask |
 | `power_state_tests` | D1 blanking the display and border; D3hot closing the BARs, ROM and VGA decodes; D0 opening them and redrawing |
+| `pmcsr_tests` | PMI_PMC_REG 0602h; POWER_STATE taking D1, D2 and D3 on both boards; the other fields and PMI_DATA reading 0; the read-only F54h mirror |
 | `pad_tests` | PAD_CTLR_STRENGTH, PAD_CTLR_UPDATE, PAD_AGPINPUT_DELAY resets and masks; the BIOSes' strength update |
 | `hdp_scratch_tests` | SW_SEMAPHORE and HDP_DEBUG masks |
 | `hdp_tests` | HOST_PATH_CNTL reset and mask; a BAR0 read after a fill with no flush, after the DDX's HDP reset; Linux's ring flush |
