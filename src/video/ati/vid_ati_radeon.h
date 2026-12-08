@@ -317,6 +317,10 @@ typedef struct radeon_t {
     struct {
         uint32_t        rptr;                  /* CP_RB_RPTR: the next ring dword */
         uint32_t        wptr;                  /* CP_RB_WPTR */
+        uint32_t        wptr_written;          /* CP_RB_WPTR as last written, ahead of wptr while held */
+        uint32_t        wptr_held;             /* the writes CP_RB_WPTR_DELAY holds */
+        ati_timeline_t  wptr_line;             /* until PRE_WRITE_TIMER runs out */
+        pc_timer_t      wptr_timer;            /* when it does */
         int             ring_busy;             /* running the primary stream */
         int             ib_busy;               /* running an indirect buffer */
         uint32_t        wait;                  /* the WAIT_UNTIL conditions the stream is held on */
@@ -542,6 +546,7 @@ void                          radeon_dma_reset(radeon_t *dev);
 /* vid_ati_radeon_cp.c: the command processor, its scratch registers,
    and the RBBM's status of the engines it feeds. */
 extern const ati_regs_table_t radeon_cp_regs;
+void                          radeon_cp_init(radeon_t *dev);
 void                          radeon_cp_reset(radeon_t *dev);
 /* A micro engine build: what it uploads, and how it lays out the packets
    whose layout differs between builds. */

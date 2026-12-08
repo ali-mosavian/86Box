@@ -73,7 +73,7 @@ reset in the model, which matches the RRG default wherever the RRG gives one. Of
 | 70Ch | CP_RB_RPTR_ADDR | RW | 0 | [31:2] RB_RPTR_ADDR, [1:0] RB_RPTR_SWAP | Where the CP copies the read pointer, and the copy's byte swap (p. 2-127) |
 | 710h | CP_RB_RPTR | R | 0 | [22:0] | The next ring dword the CP will read (p. 2-127) |
 | 714h | CP_RB_WPTR | RW | 0 | [22:0] | One past the last dword the host has written; a write starts the fetch (p. 2-128) |
-| 718h | CP_RB_WPTR_DELAY | RW | 0 | [27:0] PRE_WRITE_TIMER, [31:28] PRE_WRITE_LIMIT | Delays a WPTR write by the timer's clocks; after the limit's number of writes the pointer updates anyway (p. 2-128) |
+| 718h | CP_RB_WPTR_DELAY | RW | 0 | [27:0] PRE_WRITE_TIMER, [31:28] PRE_WRITE_LIMIT | Delays a WPTR write by the timer's clocks; after the limit's number of writes the pointer updates anyway (p. 2-128). Linux: limit 0 forces the second write (r100_cp_init). Drivers run the ring with 0 |
 | 71Ch | CP_RB_RPTR_WR | RW | 0 | [22:0] | A read pointer to load, for restarting after a power-down (p. 2-127) |
 
 CP_RB_CNTL (M6 RRG p. 2-126; the model's writable mask is 880F3F3Fh):
@@ -819,6 +819,7 @@ The tests are in `tests/video/ati/vid_ati_radeon_test.c` and run as the `ATI.Rad
 | `address_space_tests` | MC routing of the addresses the CP and DMA use |
 | `bus_master_gate_tests` | Bus mastering off: the ring in the GART held until BUS_MASTER_EN is set; from a ring in video memory, an IB in the GART and the ring behind it held until BUS_MASTER_DIS clears |
 | `buf_swap_vram_tests` | BUF_SWAP 2: a ring in video memory runs unswapped, the IB it starts in the GART swapped |
+| `wptr_delay_tests` | CP_RB_WPTR_DELAY: a WPTR write held its SCLKs, the timer started again by a second write, PRE_WRITE_LIMIT 1 and 0 forcing, timer 0 and SCLK stopped at once |
 | `twod_tests`, `clut_tests`, `hostdata32_tests`, `smalltext_tests` | 2D packets (9Ah, 9Bh, 94h, 93h, 1Eh, 2Ch) from the ring |
 | `threed_setup_tests`, `threed_rect_tests`, `threed_pixel_tests`, `threed_depth_tests`, `threed_vertex_buffer_tests` | 3D packets 25h, 29h, 32h, 23h, 28h, 2Ah and 2Fh from the ring |
 | `trace_tests` | `BOX_VIDEO_TRACE` lines |
@@ -843,7 +844,8 @@ Environment switches:
   - The non-GMC 2D forms 11h–1Ch on the R100.
   - What an unknown opcode does.
 - **RPTR copy.** Whether the R100 also writes it when the ring empties, as the R5xx guide has it.
-- **CP_RB_WPTR_DELAY.** What PRE_WRITE_TIMER and PRE_WRITE_LIMIT do.
+- **CP_RB_WPTR_DELAY.** Whether a held write starts PRE_WRITE_TIMER again, which clock it counts, and what CP_RB_WPTR
+  reads meanwhile.
 - **CP_CSQ_MODE (744h).** Whether the R100 has it at all; what 4D4Dh selects.
 - **ME RAM.** Width (38 or 40 bits) and read-back. Whether 7189's image and R100_cp.bin behave alike. A full
   comparison of every driver's image with R100_cp.bin.
@@ -878,9 +880,12 @@ Environment switches:
   change, SOFT_RESET_CP clearing, or bus mastering opening. It runs only whole packets: one whose last dword is not yet before WPTR waits for the next write. A type-3
   body cut short by the end of an IB runs with the dwords present.
 - **Ring registers.** The RPTR copy is written as a run reads past the end of an RB_BLKSZ block, with that block's
-  end, and as the ring empties, with RPTR, as the R5xx guide has it; between, it keeps its value. MAX_FETCH and
-  CP_RB_WPTR_DELAY are stored only. BUF_SWAP applies to fetches outside video memory, through the GART or the AGP
+  end, and as the ring empties, with RPTR, as the R5xx guide has it; between, it keeps its value. MAX_FETCH is
+  stored only. BUF_SWAP applies to fetches outside video memory, through the GART or the AGP
   window, and an IB uses the ring's BUF_SWAP.
+- **CP_RB_WPTR_DELAY.** A WPTR write takes effect PRE_WRITE_TIMER SCLKs later, each write starting the timer again,
+  or at once with the write that passes PRE_WRITE_LIMIT writes held. RB_RPTR_WR_ENA's move comes as it takes
+  effect, and CP_RB_WPTR reads the pointer in effect. Timer 0, or SCLK stopped, holds nothing.
 - **Bus mastering off.** A packet with a dword on the bus is not fetched; an IB held there counts its dwords in
   the indirect queue, as one held at a wait. The RPTR and scratch copies to the bus are lost.
 - **One indirect level.** An IB started from inside an IB is not run, nor one started by a CPU write while the stream

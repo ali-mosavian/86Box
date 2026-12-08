@@ -1018,6 +1018,7 @@ radeon_init(const device_t *info)
     if (!radeon_2d_init(dev))
         fatal("Radeon: no gfx3d backend for the 2D engine\n");
     radeon_engine_init(dev);
+    radeon_cp_init(dev);
     radeon_display_init(dev);
     if (dev->pci.vga_disabled)
         mem_mapping_disable(&dev->svga.mapping);

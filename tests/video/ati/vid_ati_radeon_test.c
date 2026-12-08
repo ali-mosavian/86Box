@@ -7753,6 +7753,77 @@ engine_time_tests(void)
     ati_radeon7200_agp_device.close(dev);
 }
 
+/* CP_RB_WPTR_DELAY (M6 RRG p. 2-128): a WPTR write takes effect
+   PRE_WRITE_TIMER SCLKs later, each write starting the timer again, and
+   at once when more than PRE_WRITE_LIMIT writes came while one was held
+   (Linux r100_cp_init: limit 0 forces the second). 1485 clocks at the
+   7000 BIOS's 148.5 MHz are 10 us, 100 cycles of the harness's
+   processor. Timer 0 holds nothing. */
+static void
+wptr_delay_tests(void)
+{
+    uint64_t t0;
+
+    open_decoded(NULL);
+    harness_ram_alloc();
+    bios_clocks();
+    cp_setup();
+    wr(RADEON_CP_CSQ_CNTL, CP_ON);
+    for (uint32_t i = 0; i < 8; i++) {
+        ring_put(2 * i, 0x00000579); /* SCRATCH_REG1 */
+        ring_put(2 * i + 1, 0xcafe0000 + i);
+    }
+    wr(RADEON_CP_RB_WPTR_DELAY, 1485);
+    t0 = tsc;
+    wr(RADEON_CP_RB_WPTR, 2);
+    CHECK(rd(RADEON_CP_RB_WPTR) == 0 && rd(RADEON_CP_RB_RPTR) == 0 && rd(RADEON_SCRATCH_REG0 + 4) == 0);
+    CHECK(dev->cp.wptr_timer.ts_integer == t0 + 100);
+    tsc = t0 + 99;
+    dev->cp.wptr_timer.callback(dev->cp.wptr_timer.priv);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 0);
+    tsc = t0 + 100;
+    dev->cp.wptr_timer.callback(dev->cp.wptr_timer.priv);
+    CHECK(rd(RADEON_CP_RB_WPTR) == 2 && rd(RADEON_CP_RB_RPTR) == 2 && rd(RADEON_SCRATCH_REG0 + 4) == 0xcafe0000);
+
+    /* Limit 1: a second write 50 cycles on starts the timer again; the
+       third takes effect at once, and the timer then finds none held: no
+       second RB_RPTR_WR_ENA move to run the ring again. */
+    wr(RADEON_CP_RB_WPTR_DELAY, 0x10000000 | 1485);
+    t0 = tsc;
+    wr(RADEON_CP_RB_WPTR, 4);
+    tsc = t0 + 50;
+    wr(RADEON_CP_RB_WPTR, 6);
+    CHECK(dev->cp.wptr_timer.ts_integer == t0 + 150 && rd(RADEON_CP_RB_RPTR) == 2);
+    wr(RADEON_CP_RB_WPTR, 8);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 8 && rd(RADEON_SCRATCH_REG0 + 4) == 0xcafe0003);
+    wr(RADEON_CP_RB_CNTL, 0x80080f0b);
+    wr(RADEON_CP_RB_RPTR_WR, 2);
+    wr(RADEON_SCRATCH_REG0 + 4, 0);
+    tsc = t0 + 150;
+    dev->cp.wptr_timer.callback(dev->cp.wptr_timer.priv);
+    CHECK(rd(RADEON_CP_RB_WPTR) == 8 && rd(RADEON_CP_RB_RPTR) == 8 && rd(RADEON_SCRATCH_REG0 + 4) == 0);
+    wr(RADEON_CP_RB_CNTL, 0x00080f0b);
+
+    /* Limit 0, as Linux sets it: the second write at once. */
+    wr(RADEON_CP_RB_WPTR_DELAY, 1485);
+    wr(RADEON_CP_RB_WPTR, 10);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 8);
+    wr(RADEON_CP_RB_WPTR, 12);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 12 && rd(RADEON_SCRATCH_REG0 + 4) == 0xcafe0005);
+
+    /* Timer 0, whatever the limit, as the drivers run the ring. */
+    wr(RADEON_CP_RB_WPTR_DELAY, 0xf0000000);
+    wr(RADEON_CP_RB_WPTR, 14);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 14 && rd(RADEON_SCRATCH_REG0 + 4) == 0xcafe0006);
+
+    /* SCLK stopped: no clock to count, at once. */
+    wr(RADEON_CP_RB_WPTR_DELAY, 1485);
+    pll_wr(RADEON_PLL_M_SPLL_REF_FB_DIV, 0);
+    wr(RADEON_CP_RB_WPTR, 16);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 16 && rd(RADEON_SCRATCH_REG0 + 4) == 0xcafe0007);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* Under BOX_VIDEO_TRACE each access is a line; video memory only with
    "fb" in it. */
 static void
@@ -7933,6 +8004,7 @@ main(void)
     tcl_tween_tests();
     tcl_texgen_tests();
     engine_time_tests();
+    wptr_delay_tests();
     mc_idle_tests();
     cpu_wait_tests();
     cmdfifo_avail_tests();

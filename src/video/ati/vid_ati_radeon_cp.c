@@ -27,8 +27,10 @@
  *
  *          The CP runs at the write that gives it work: CP_RB_WPTR,
  *          CP_IB_BUFSZ, or CSQ_MODE, ME_MODE or SOFT_RESET_CP turning
- *          it on. It runs whole packets; one whose last dword is not
- *          yet behind the write pointer waits for the next write, and
+ *          it on. CP_RB_WPTR_DELAY holds a CP_RB_WPTR write for its
+ *          timer's SCLKs [1][2]; the drivers leave it 0. It runs whole
+ *          packets; one whose last dword is not yet behind the write
+ *          pointer waits for the next write, and
  *          one with a dword on the bus while the chip may not master it
  *          for the write that lets it (vid_ati_radeon_mc.c).
  *          Packets run as C code, not as the micro engine's code, which
@@ -145,6 +147,9 @@
 #define RB_CNTL_RW         0x880f3f3f /* RB_BUFSZ, RB_BLKSZ, BUF_SWAP, MAX_FETCH, RB_NO_UPDATE, RB_RPTR_WR_ENA */
 #define RB_PTR             0x007fffff /* RPTR, WPTR, RPTR_WR and IB_BUFSZ: [22:0] */
 #define RB_PTR_SWAP        0x00000003 /* CP_RB_RPTR_ADDR */
+#define PRE_WRITE_TIMER    0x0fffffff /* CP_RB_WPTR_DELAY */
+#define PRE_WRITE_LIMIT    28         /* [31:28] */
+#define WAKE_MAX           0x7fffffff /* the processor cycles a timer is set for at most */
 #define ADDR_DWORD         0xfffffffc
 #define CSQ_MODE_SHIFT     28         /* CP_CSQ_CNTL */
 #define CSQ_CNT_INDIRECT   8          /* CP_CSQ_CNTL: the indirect queue's count */
@@ -642,18 +647,71 @@ cp_ring_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t *va
     return 1;
 }
 
-/* CP_RB_RPTR is read only. A WPTR write first moves the read pointer to
+/* The last WPTR write takes effect, first moving the read pointer to
    CP_RB_RPTR_WR while RB_RPTR_WR_ENA is set [1]. */
+static void
+wptr_take(radeon_t *dev)
+{
+    dev->cp.wptr_held = 0;
+    dev->cp.wptr      = dev->cp.wptr_written;
+    if (ati_regs_stored(&dev->regs, RADEON_CP_RB_CNTL) & RB_RPTR_WR_ENA)
+        dev->cp.rptr = ati_regs_stored(&dev->regs, RADEON_CP_RB_RPTR_WR);
+    ring_run(dev);
+}
+
+/* At PRE_WRITE_TIMER's end, a whole processor cycle late at most. */
+static void
+wptr_wake(radeon_t *dev)
+{
+    const uint64_t due = ati_timeline_due(&dev->cp.wptr_line);
+
+    timer_set_delay_u64(&dev->cp.wptr_timer, MIN((due + 255) >> 8, WAKE_MAX) << 32);
+}
+
+static void
+wptr_timer_done(void *priv)
+{
+    radeon_t *dev = (radeon_t *) priv;
+
+    if (!dev->cp.wptr_held)
+        return;
+    if (ati_timeline_busy(&dev->cp.wptr_line))
+        wptr_wake(dev);
+    else
+        wptr_take(dev);
+}
+
+/* Whether CP_RB_WPTR_DELAY holds the WPTR write just made: for
+   PRE_WRITE_TIMER clocks of SCLK, the CP's clock, each write starting the
+   timer again, until a write passes PRE_WRITE_LIMIT writes while one is
+   held, which takes effect at once [1]. Linux's r100_cp_init reads limit
+   0 so: "force CP_RB_WPTR write if written more than one time before the
+   delay expire" [2]. Timer 0, or SCLK stopped, holds nothing. */
+static int
+wptr_delayed(radeon_t *dev)
+{
+    const uint32_t delay = ati_regs_stored(&dev->regs, RADEON_CP_RB_WPTR_DELAY);
+    const double   sclk  = radeon_engine_clock_hz(dev);
+
+    if (!(delay & PRE_WRITE_TIMER) || (sclk <= 0.0) || (dev->cp.wptr_held > (delay >> PRE_WRITE_LIMIT)))
+        return 0;
+    dev->cp.wptr_held++;
+    ati_timeline_reset(&dev->cp.wptr_line, 0);
+    ati_timeline_add(&dev->cp.wptr_line, (double) (delay & PRE_WRITE_TIMER), sclk);
+    wptr_wake(dev);
+    return 1;
+}
+
+/* CP_RB_RPTR is read only; CP_RB_WPTR reads the write pointer in effect. */
 static int
 cp_ring_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
 {
     radeon_t *dev = (radeon_t *) regs->priv;
 
     if (off == RADEON_CP_RB_WPTR) {
-        dev->cp.wptr = ((dev->cp.wptr & ~mask) | (val & mask)) & RB_PTR;
-        if (ati_regs_stored(regs, RADEON_CP_RB_CNTL) & RB_RPTR_WR_ENA)
-            dev->cp.rptr = ati_regs_stored(regs, RADEON_CP_RB_RPTR_WR);
-        ring_run(dev);
+        dev->cp.wptr_written = ((dev->cp.wptr_written & ~mask) | (val & mask)) & RB_PTR;
+        if (!wptr_delayed(dev))
+            wptr_take(dev);
     }
     return 1;
 }
@@ -920,12 +978,23 @@ const ati_regs_table_t radeon_cp_regs = {
     cp_blocks, sizeof(cp_blocks) / sizeof(cp_blocks[0]), cp_defs, sizeof(cp_defs) / sizeof(cp_defs[0])
 };
 
-/* The pointers clear; the micro engine's RAM keeps its contents. */
+void
+radeon_cp_init(radeon_t *dev)
+{
+    timer_add(&dev->cp.wptr_timer, wptr_timer_done, dev, 0);
+}
+
+/* The pointers clear, a held WPTR write goes; the micro engine's RAM
+   keeps its contents. */
 void
 radeon_cp_reset(radeon_t *dev)
 {
     dev->cp.rptr         = 0;
     dev->cp.wptr         = 0;
+    dev->cp.wptr_written = 0;
+    dev->cp.wptr_held    = 0;
+    ati_timeline_reset(&dev->cp.wptr_line, 0);
+    timer_disable(&dev->cp.wptr_timer);
     dev->cp.ring_busy    = 0;
     dev->cp.ib_busy      = 0;
     dev->cp.wait         = 0;
