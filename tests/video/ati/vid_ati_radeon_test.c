@@ -1453,6 +1453,29 @@ vga_start_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* Waking from CRTC_HSYNC_DIS or CRTC_VSYNC_DIS: while the display slept
+   the core blacked the screen and kept its size back (svga_doblit), so
+   the wake asks for the size again and redraws every line. Mode sets
+   wake this way (Linux radeon_crtc_dpms; the first switch from VGA text
+   to an extended mode stayed black). */
+static void
+dpms_wake_tests(void)
+{
+    open_decoded(NULL);
+    dev->svga.monitor->mon_changeframecount = 2;
+    wr(RADEON_CRTC_EXT_CNTL, 0x00000740);
+    CHECK(dev->svga.dpms);
+    video_force_resize_set_monitor(0, dev->svga.monitor_index);
+    dev->svga.fullchange = 0;
+    wr(RADEON_CRTC_EXT_CNTL, 0x00008040);
+    CHECK(!dev->svga.dpms && video_force_resize_get_monitor(dev->svga.monitor_index) && (dev->svga.fullchange == 2));
+    video_force_resize_set_monitor(0, dev->svga.monitor_index);
+    dev->svga.fullchange = 0;
+    wr(RADEON_CRTC_PITCH, 0x00500050);
+    CHECK(!video_force_resize_get_monitor(dev->svga.monitor_index) && !dev->svga.fullchange);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* DAC_PDWN powers the DAC down in a VGA mode too: black, the border
    with it [M6 RRG p. 2-151]. Powered up again, the border is AR11's
    colour and the core's VGA renderer stays. */
@@ -6563,6 +6586,7 @@ main(void)
     vga_port_tests();
     vga_start_tests();
     dac_pdwn_vga_tests();
+    dpms_wake_tests();
     vga_dac_tests();
     vga_dac_gate_tests();
     palette_index_tests();

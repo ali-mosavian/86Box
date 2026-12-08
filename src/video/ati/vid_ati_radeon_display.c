@@ -447,7 +447,13 @@ radeon_recalctimings(svga_t *svga)
     int               shown;
 
     /* CRTC_HSYNC_DIS and CRTC_VSYNC_DIS are the monitor's power controls
-       [1][2]; the core has one sleep state for either. */
+       [1][2]; the core has one sleep state for either. Asleep, the core
+       blacks the screen and holds back a new size (svga_doblit): a wake,
+       as a mode set ends, asks for the size and redraws every line. */
+    if (svga->dpms && !(ext & (CRTC_HSYNC_DIS | CRTC_VSYNC_DIS))) {
+        video_force_resize_set_monitor(1, svga->monitor_index);
+        svga->fullchange = svga->monitor->mon_changeframecount;
+    }
     svga->dpms = !!(ext & (CRTC_HSYNC_DIS | CRTC_VSYNC_DIS));
     cursor_update(dev);
 

@@ -1284,6 +1284,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `load_detect_tests` | Linux's load detection: each DAC_FORCE_DATA_SEL's comparator, CMP_OUTPUT, DAC_CMP_EN clear; CRT_SENSE under CRT_DETECTION_ON |
 | `vga_port_tests` | The VGA ports against the extended registers: VCRTC_IDX_MASTER and the CRTC index port |
 | `vga_start_tests` | CR0C/CR0D leaving an extended frame's start, moving a VGA mode's |
+| `dpms_wake_tests` | A wake from HSYNC_DIS/VSYNC_DIS asking for the screen size and a full redraw, as a mode set ends |
 | `dac_pdwn_vga_tests` | DAC_PDWN blanking a VGA mode and its border; AR11's border back after it |
 | `vga_dac_tests` | The VGA DAC port's 8-bit RAMDAC and its 6-bit shift by DAC_8BIT_EN, from reset |
 | `vga_dac_gate_tests` | 3C7h to 3C9h closed in an extended mode without DAC_VGA_ADR_EN, open with it and in VGA modes; 3C6h open |
@@ -1329,7 +1330,8 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
 - PALETTE_30_DATA low bits kept until a VGA write changes the entry.
 - In an extended mode without DAC_VGA_ADR_EN, writes to 3C7h to 3C9h are dropped and reads give FFh; the pel mask at
   3C6h stays open. CRTC_EXT_CNTL's VGA bits and the shadow CRTC set bit are stored only.
-- HSYNC_DIS or VSYNC_DIS puts the display to sleep; CRTC_EN clear, DISP_REQ_EN_B, DISPLAY_DIS or DAC_PDWN blank it.
+- HSYNC_DIS or VSYNC_DIS puts the display to sleep, and waking asks the core for the screen size it held back and
+  redraws every line; CRTC_EN clear, DISP_REQ_EN_B, DISPLAY_DIS or DAC_PDWN blank it.
 - While CRTC_EN holds the CRTC, the svga core runs a fixed blank 640x480 raster at 25.175 MHz (60 Hz), whatever the
   timing registers hold, and raises no raster events; the PPLL update and the offset are still taken at its sync. The
   registers read the vertical counter as CRTC_V_DISP.
