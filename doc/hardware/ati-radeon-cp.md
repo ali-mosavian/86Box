@@ -460,7 +460,7 @@ pitch-offset, colours, coordinates) are in [2D](ati-radeon-2d.md); VTX_FMT, VF_C
 
 | Opcode | Name | Body | Seen in |
 | --- | --- | --- | --- |
-| 10h | NOP | COUNT + 1 ignored dwords | 7189 ICD (C00A1000h ahead of state); Catalyst 6.11 IB padding; Mesa KMS (one dword after each packet, its relocation index) |
+| 10h | NOP | COUNT + 1 ignored dwords | 7189 ICD (C00A1000h ahead of state); Catalyst 6.11 IB padding; 6.13.3276's XP 2D driver (decompiled); Mesa KMS (one dword after each packet, its relocation index) |
 | 11h–18h, 1Ah–1Ch | non-GMC 2D forms | The 91h–98h, 9Ah–9Ch body without the GMC dword and its settings, using the latched state | Named in the Rage 128 headers; the R5xx guide says opcode bit 7 marks a GMC dword (hint) |
 | 19h | NEXT_CHAR | y << 16 \| x, h << 16 \| w, host data | XP in-box glyphs, after an empty 94h |
 | 1Dh | PLY_NEXTSCAN | h << 16 \| top, then (end << 16 \| start) dashes | – |
@@ -474,7 +474,7 @@ pitch-offset, colours, coordinates) are in [2D](ati-radeon-2d.md); VTX_FMT, VF_C
 | 2Ah | 3D_DRAW_INDX | [0] VTX_FMT, [1] VF_CNTL (walk 1), then 16-bit indices two to a dword | Mesa (non-default path) |
 | 2Ch | LOAD_PALETTE | [0] SCALE_DATATYPE: 1 = 16 entries, 2 = 256; then the entries into the source CLUT | XP in-box Direct3D (256 RGB565 entries); layout from the R5xx guide (hint) |
 | 2Fh | 3D_LOAD_VBPNTR | [0] array count n (≤ 12 for Linux UMS). Per pair of arrays: size0 [7:0] \| stride0 [15:8] \| size1 [23:16] \| stride1 [31:24], then addr0, addr1. An odd last array: size \| stride << 8, then its address. Sizes and strides in dwords | 7189 Direct3D (loads, draws no VBUF); Mesa |
-| 30h, 31h | MPEG_IDCT_MACROBLOCK(_REV) | unknown | Named in Linux UMS |
+| 30h, 31h | MPEG_IDCT_MACROBLOCK(_REV) | 31h: one MPEG-2 macroblock for the IDCT engine; dropped by the model | ATI's XP 2D driver 6.13.3276 and 4.13.7189's Direct3D driver emit 31h for hardware IDCT, none 30h (decompiled); both named in Linux UMS |
 | 32h | 3D_CLEAR_ZMASK | [0] first tile, [1] tile count, [2] clear mask | Catalyst 6.2 and 7189 each frame; Linux UMS |
 | 33h–37h | INDX_BUFFER, 3D_DRAW_*_2, 3D_CLEAR_HIZ | R200 microcode only (Linux UMS) | – |
 | 91h | CNTL_PAINT | GMC settings, then rectangles as corner pairs (y << 16 \| x), bottom-right excluded | Catalyst 6.2 |
@@ -810,7 +810,7 @@ Environment switches:
   fed in PIO mode as the R5xx guide says.
 - **WAIT_UNTIL read-back.** What the read value (000FDBF1h and similar) reports.
 - **Opcodes.**
-  - 24h, 26h, 30h and 31h.
+  - 24h, 26h and 30h; 31h's body and what the IDCT engine writes.
   - 25h: its name and how it differs from 29h.
   - The non-GMC 2D forms 11h–1Ch on the R100.
   - What an unknown opcode does.

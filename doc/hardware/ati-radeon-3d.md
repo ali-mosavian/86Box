@@ -58,7 +58,7 @@ depth test, alpha blend, dither, then the colour, depth and stencil writes (ATI 
 
 | | R100 (7200) | RV100 (7000) | Source |
 | --- | --- | --- | --- |
-| TCL | yes | no; SE_CNTL_STATUS TCL_BYPASS set by drivers | Mesa radeon_screen.c, DDX radeon_commonfuncs.c |
+| TCL | yes | no; SE_CNTL_STATUS TCL_BYPASS set by Mesa and the DDX | Mesa radeon_screen.c, DDX radeon_commonfuncs.c |
 | Pixel pipelines | 2 | 1 | model (Wikipedia "Radeon R100 series"; AnandTech "ATI Radeon VE 32MB") |
 | Texture units, blend stages | 3, 3 | 3, 3 | SDK; Mesa |
 | Hierarchical Z | yes | no | Linux radeon_cp.c (RADEON_HAS_HIERZ) |
@@ -310,7 +310,7 @@ Traced values: 00000003h (Catalyst and XP Direct3D: screen coordinates, W0 = RHW
 | Bits | Field | Meaning |
 | --- | --- | --- |
 | [1:0] | VC_SWAP | Vertex data byte swap: 0 none, 1 16-bit, 2 32-bit, 3 half-dword |
-| 8 | TCL_BYPASS | Set on chips without TCL by Mesa and xf86-video-ati; 0 on the R100 and RV200 |
+| 8 | TCL_BYPASS | Set on chips without TCL by Mesa and xf86-video-ati; 0 on the R100 and RV200. ATI's Windows drivers set it only on the way into VIDEO_POWER_STATE 3-5, on every chip (decompiled) |
 
 A real RV100 read 0 after POST and 100h under X and DRI (Launchpad bug 272991). The model stores it and does not
 act on either field.

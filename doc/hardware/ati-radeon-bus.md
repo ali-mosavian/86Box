@@ -954,7 +954,11 @@ the renderer backend and does not affect this block.
 - RBBM_SOFT_RESET: which registers each bit resets.
 - DMA ABORT_EN, ACTIVE, and queue behaviour with more than one table queued.
 - The PPLL with a 5.4 MHz comparator input (Catalyst 6.2's REF_DIV 5).
-- MMIO A10h, which Catalyst 6.2 polls for 3333h on an R100; MMIO A0h and A4h written by Catalyst 6.11.
+- MMIO A10h, which Catalyst 6.2 polls for 3333h on an R100. 4.13.7189's VxD polls it after a DMA start and after
+  a capture event, on chips other than the RV100 and M6, unless CONFIG_XSTRAP bit 13 sets its skip flag: with
+  XSTRAP 0 the model's never polls (decompiled). A20h-A50h take DMA table addresses for channels 1-4 beside
+  DMA_GUI and DMA_VID, so A10h [15:0] is plausibly four 4-bit VIP queue counts. MMIO A0h and A4h written by
+  Catalyst 6.11.
 - CONFIG_XSTRAP on the two boards.
 
 ## Model choices

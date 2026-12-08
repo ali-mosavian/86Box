@@ -723,7 +723,9 @@ ATI 4.13.7189's miniVDD on the Radeon 7200 under Windows 98 (trace) stops the bu
 
 The R100 has one CRTC, no TV encoder and no TV DAC; the RV100 adds CRTC2, the TV DAC and the TV encoder. The
 modelled boards drive one CRT from CRTC1 and the primary DAC. All registers below are storage in the model. Catalyst
-6.11's XP miniport reads the FP, LVDS, TMDS, CRTC2 and TV-out registers and gets 0 (trace).
+6.11's XP miniport reads the FP, LVDS, TMDS, CRTC2 and TV-out registers and gets 0 (trace). 6.13.3276's miniport
+also writes them once it finds a panel, a TV or a second head by its device mask (decompiled); the modelled boards
+report none.
 
 | MMIO | Registers | What they are | Source |
 | --- | --- | --- | --- |
