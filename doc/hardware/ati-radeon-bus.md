@@ -595,13 +595,13 @@ VRAM, behind the AGP window or the PCI GART, get a copy taken at each draw (`vid
 | 0B04h + 10h·n | SURFn_LOWER_BOUND | RW | 0 | [27:11] the surface's first byte, as an aperture offset; [10:0] read 0 |
 | 0B08h + 10h·n | SURFn_UPPER_BOUND | RW | 000007FFh | [27:11] its last byte; [10:0] read 1 |
 | 0B0Ch + 10h·n | SURFn_INFO | RW | 0 | PITCHSEL [9:0] in octwords; TILE_MODE [17:16] (0 macro, 1 macro and micro, 2 32-bit depth, 3 16-bit depth); AP0_SWP [21:20]; AP1_SWP [23:22]; WRITE_FLAG [24] R; READ_FLAG [25] R |
-| 0BF8h | SURFACE_ACCESS_FLAGS | R | ? | write flags [10:0] (surfaces 0-7, non-surface, linear, VGA), read flags [26:16] |
-| 0BFCh | SURFACE_ACCESS_CLR | W | | clears the flags |
+| 0BF8h | SURFACE_ACCESS_FLAGS | R | 0 | write flags [10:0] (surfaces 0-7, non-surface, linear, VGA), read flags [26:16]: a host write or read since the clear (`surface_flags_tests`) |
+| 0BFCh | SURFACE_ACCESS_CLR | W | | a 1 clears the flag in the same bit |
 
 Sources: M6 RRG pp. 2-335, 2-336, 2-357 to 2-365; Linux; DDX radeon_driver.c, legacy_crtc.c; model (`surface_tests`,
-`surface_swap_tests`, `hdp_scratch_tests`). n is 0-7. The colour tilings take PITCHSEL in steps of 16 octwords; the
-depth tilings in steps of 2 (32-bit) or 1 (16-bit). Writable masks: HOST_PATH_CNTL 77800000h, HDP_DEBUG FFh,
-SW_SEMAPHORE FFFFh, SURFACE_CNTL F00100h, bounds 0FFFF800h, SURFn_INFO F303FFh (m).
+`surface_swap_tests`, `surface_flags_tests`, `hdp_scratch_tests`). n is 0-7. The colour tilings take PITCHSEL in steps
+of 16 octwords; the depth tilings in steps of 2 (32-bit) or 1 (16-bit). Writable masks: HOST_PATH_CNTL 77800000h,
+HDP_DEBUG FFh, SW_SEMAPHORE FFFFh, SURFACE_CNTL F00100h, bounds 0FFFF800h, SURFn_INFO F303FFh (m).
 
 A host access to BAR0 at an offset inside [LOWER, UPPER] of a surface with PITCHSEL ≠ 0, while translation is on,
 sees the tiled surface as rows of PITCHSEL × 16 bytes from LOWER. The model translates the colour tilings with the
@@ -616,6 +616,10 @@ not the surface: the DDX gives its big-endian front buffer's surface the swaps w
 NONSURF swaps by the pixel size. The model takes the first surface whose bounds hold the access, any PITCHSEL, with
 translation on or off (`surface_swap_tests`), and moves each byte to its lane (a word write through a 32-bit swap
 lands in the dword's other half).
+
+Access flags: a host access through BAR0 raises LINEAR's flag and that of the surface that holds it (the first whose
+bounds hold it, as for the swaps) or NONSURF's; one through the VGA window raises VGA's. SURFn_INFO [24] and [25]
+read surface n's write and read flags.
 
 Example, Catalyst 6.2 on the 7000: SURFACE0 118000h-171FFFh, SURF0_INFO 30h (a 768-byte pitch, macro tiled),
 SURFACE_CNTL 0. The CPU writes row 10, column 300 at aperture offset 118000h + 10 × 768 + 300. It lands in band 1
@@ -956,6 +960,7 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | `master_abort_tests` | RECEIVED_MASTER_ABORT on an unclaimed bus-master read and write, W1C |
 | `surface_tests` | Catalyst's macro-tiled desktop through SURFACE0, both apertures, tile-crossing accesses |
 | `surface_swap_tests` | surface and NONSURF byte swaps per aperture, a surface with PITCHSEL 0, translation off, bytes and words, a dword across a surface's end |
+| `surface_flags_tests` | SURFACE_ACCESS_FLAGS for a surface, NONSURF, LINEAR and the VGA window; the SURFn_INFO mirrors; SURFACE_ACCESS_CLR; moved bounds |
 | `irq_tests` | GUI_IDLE at reset, latching, W1C, SW_INT_SET, GEN_INT_CNTL mask |
 | `address_space_tests` | MC window bits, VRAM wrap, PCI GART translation, TLB registers, DIS_OUT_OF_PCI_GART_ACCESS |
 | `dma_tests` | DTAQ_AVAIL depths, a GUI table through the GART to VRAM and to a register with swap, INTDIS |
@@ -1021,6 +1026,7 @@ the renderer backend and does not affect this block.
   and the AGP RV100 dump reads 6; the 7200's ROM part is not known.
 - Surfaces: first match wins; colour tilings only, macro with micro as macro; HOST_PATH_CNTL stored only.
 - Byte swaps follow the surfaces with SURF_TRANSLATION_DIS set, as that field says; code 3 swaps nothing.
+- MM_DATA's video memory accesses raise the access flags as BAR0's do.
 - A second instance of a board is the secondary card.
 
 ## Sources

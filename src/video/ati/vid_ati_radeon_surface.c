@@ -43,6 +43,12 @@
  *          follows the SURF_TRANSLATION_DIS field). Code 3 is named
  *          nowhere and swaps nothing (modelled).
  *
+ *          SURFACE_ACCESS_FLAGS records the host's writes and reads since
+ *          SURFACE_ACCESS_CLR cleared them: by the surface that holds an
+ *          access, or NONSURF, and LINEAR for BAR0, VGA for the VGA
+ *          window [1]. MM_DATA's memory accesses count as BAR0's
+ *          (modelled).
+ *
  *          Catalyst 6.2's Windows 98 driver puts the 640x480 8 bpp
  *          desktop at 118000h, macro tiled with a 768-byte pitch, and
  *          maps it with SURFACE0: 118000h to 171FFFh, PITCHSEL 30h,
@@ -94,6 +100,13 @@
 #define SURF_INFO_RW         0x00f303ff /* PITCHSEL [9:0], TILE_MODE [17:16], AP0_SWP and AP1_SWP */
 #define SURF_SWP_SHIFT       20         /* AP0_SWP [21:20], AP1_SWP [23:22], in SURFn_INFO and SURFACE_CNTL */
 #define SURF_SWPS            0x00f00000
+#define SURF_INFO_FLAGS      24         /* SURFn_INFO [24] the write flag, [25] the read flag */
+#define FLAGS_RW             0x07ff07ff /* SURFACE_ACCESS_FLAGS: the writes [10:0], the reads [26:16] */
+#define FLAG_READS           16
+#define FLAG_LINEAR          9 /* surfaces 0-7 [7:0], NONSURF [8], then LINEAR and VGA */
+#define FLAG_VGA             10
+#define BLOCK_SHIFT          11 /* the bounds' 2 KB step */
+#define NO_BLOCK             0xffffffff
 #define SURF_PITCHSEL        0x000003ff
 #define SURF_TILE_MODE_SHIFT 16
 #define SURF_COLOR_PITCH     0x000003f0 /* the colour tilings take the pitch in 16-octword steps */
@@ -159,23 +172,57 @@ radeon_surface_translate(const radeon_t *dev, uint32_t addr)
     return addr;
 }
 
+/* The surface that holds aperture address addr: the first whose bounds
+   hold it, or RADEON_SURFACES for none, kept for its 2 KB block. */
+static unsigned
+surface_holding(radeon_t *dev, uint32_t addr)
+{
+    const uint32_t a = addr & (RADEON_APER_SIZE - 1);
+
+    if ((a >> BLOCK_SHIFT) != dev->surf_block) {
+        dev->surf_block = a >> BLOCK_SHIFT;
+        dev->surf_held  = RADEON_SURFACES;
+        for (unsigned n = 0; n < RADEON_SURFACES; n++) {
+            if ((a >= ati_regs_stored(&dev->regs, SURF_LOWER(n))) && (a <= ati_regs_stored(&dev->regs, SURF_UPPER(n)))) {
+                dev->surf_held = n;
+                break;
+            }
+        }
+    }
+    return dev->surf_held;
+}
+
 /* The swap codes' byte-lane flips [1]. */
 static const uint8_t swap_flip[4] = { 0, 1, 3, 0 };
 
 uint32_t
-radeon_surface_swap(const radeon_t *dev, uint32_t addr)
+radeon_surface_swap(radeon_t *dev, uint32_t addr)
 {
-    const uint32_t a     = addr & (RADEON_APER_SIZE - 1);
+    const unsigned n     = surface_holding(dev, addr);
     const unsigned shift = SURF_SWP_SHIFT + ((addr & RADEON_APER_SIZE) ? 2 : 0);
-    uint32_t       ctl   = ati_regs_stored(&dev->regs, RADEON_SURFACE_CNTL);
+    const uint32_t ctl   = ati_regs_stored(&dev->regs, (n < RADEON_SURFACES) ? SURF_INFO(n) : RADEON_SURFACE_CNTL);
 
-    for (unsigned n = 0; n < RADEON_SURFACES; n++) {
-        if ((a >= ati_regs_stored(&dev->regs, SURF_LOWER(n))) && (a <= ati_regs_stored(&dev->regs, SURF_UPPER(n)))) {
-            ctl = ati_regs_stored(&dev->regs, SURF_INFO(n));
-            break;
-        }
-    }
     return swap_flip[(ctl >> shift) & 3];
+}
+
+/* Raises flags, a write's or a read's. */
+static void
+flags_raise(radeon_t *dev, uint32_t flags, int write)
+{
+    flags <<= write ? 0 : FLAG_READS;
+    ati_regs_store(&dev->regs, RADEON_SURFACE_ACCESS_FLAGS, flags, flags);
+}
+
+void
+radeon_surface_access(radeon_t *dev, uint32_t addr, int write)
+{
+    flags_raise(dev, (1u << surface_holding(dev, addr)) | (1u << FLAG_LINEAR), write);
+}
+
+void
+radeon_surface_vga_access(radeon_t *dev, int write)
+{
+    flags_raise(dev, 1u << FLAG_VGA, write);
 }
 
 /* The surfaces that translate: those with a pitch, while
@@ -185,8 +232,9 @@ surfaces_update(radeon_t *dev)
 {
     const uint32_t ctl = ati_regs_stored(&dev->regs, RADEON_SURFACE_CNTL);
 
-    dev->surfaces = 0;
-    dev->swaps    = (ctl & SURF_SWPS) != 0;
+    dev->surfaces   = 0;
+    dev->swaps      = (ctl & SURF_SWPS) != 0;
+    dev->surf_block = NO_BLOCK;
     for (unsigned n = 0; n < RADEON_SURFACES; n++) {
         const uint32_t info = ati_regs_stored(&dev->regs, SURF_INFO(n));
 
@@ -204,16 +252,45 @@ surface_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
     return 1;
 }
 
+/* SURFn_INFO reads its surface's two flags [1]. */
+static int
+surface_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t *val)
+{
+    const uint32_t n = (off - RADEON_SURFACE0_LOWER_BOUND) / 16;
+    uint32_t       flags;
+
+    (void) mask;
+    if ((off < RADEON_SURFACE0_LOWER_BOUND) || (off != SURF_INFO(n)))
+        return 0;
+    flags = ati_regs_stored(regs, RADEON_SURFACE_ACCESS_FLAGS);
+    *val  = ati_regs_stored(regs, off) | (((flags >> n) & 1) << SURF_INFO_FLAGS)
+        | (((flags >> (FLAG_READS + n)) & 1) << (SURF_INFO_FLAGS + 1));
+    return 1;
+}
+
+/* SURFACE_ACCESS_FLAGS is read only; SURFACE_ACCESS_CLR clears the flags
+   its ones name [1]. */
+static int
+flags_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
+{
+    if (off == RADEON_SURFACE_ACCESS_CLR)
+        ati_regs_store(regs, RADEON_SURFACE_ACCESS_FLAGS, 0, val & mask);
+    return 1;
+}
+
 static const ati_regs_block_t surface_blocks[] = {
-    { RADEON_SURFACE_CNTL, SURF_INFO(RADEON_SURFACES - 1), NULL, surface_write },
+    { RADEON_SURFACE_CNTL,         SURF_INFO(RADEON_SURFACES - 1), surface_read, surface_write },
+    { RADEON_SURFACE_ACCESS_FLAGS, RADEON_SURFACE_ACCESS_CLR,      NULL,         flags_write   },
 };
 
 #define SURFACE_DEFS(n) \
     { SURF_LOWER(n), 0, SURF_BOUND_RW }, { SURF_UPPER(n), SURF_UPPER_ONES, SURF_BOUND_RW }, { SURF_INFO(n), 0, SURF_INFO_RW }
 
-/* Translation is off at reset [1]. */
+/* Translation is off and the flags clear at reset [1]. */
 static const ati_regs_def_t surface_defs[] = {
-    { RADEON_SURFACE_CNTL, SURF_TRANSLATION_DIS, SURFACE_CNTL_RW },
+    { RADEON_SURFACE_CNTL,         SURF_TRANSLATION_DIS, SURFACE_CNTL_RW },
+    { RADEON_SURFACE_ACCESS_FLAGS, 0,                    FLAGS_RW        },
+    { RADEON_SURFACE_ACCESS_CLR,   0,                    0               },
     SURFACE_DEFS(0),
     SURFACE_DEFS(1),
     SURFACE_DEFS(2),

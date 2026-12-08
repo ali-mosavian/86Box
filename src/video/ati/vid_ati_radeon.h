@@ -163,6 +163,8 @@
 #define RADEON_SURFACE_CNTL            0x0b00
 #define RADEON_SURFACE0_LOWER_BOUND    0x0b04 /* then UPPER_BOUND and INFO; SURFACE1 16 bytes on */
 #define RADEON_SURFACES                8
+#define RADEON_SURFACE_ACCESS_FLAGS    0x0bf8
+#define RADEON_SURFACE_ACCESS_CLR      0x0bfc
 #define RADEON_SCRATCH_REG0            0x15e0 /* to SCRATCH_REG5 at 15F4h */
 #define RADEON_WAIT_UNTIL              0x1720
 #define RADEON_ISYNC_CNTL              0x1724
@@ -317,8 +319,10 @@ typedef struct radeon_t {
         pc_timer_t     timer;  /* at its end, for a stream that waits */
     } eng;                     /* vid_ati_radeon_engine.c */
 
-    uint8_t surfaces; /* the surfaces the host apertures translate (vid_ati_radeon_surface.c) */
-    uint8_t swaps;    /* a surface or SURFACE_CNTL sets a byte swap */
+    uint8_t  surfaces;   /* the surfaces the host apertures translate (vid_ati_radeon_surface.c) */
+    uint8_t  swaps;      /* a surface or SURFACE_CNTL sets a byte swap */
+    uint8_t  surf_held;  /* the surface that holds surf_block, or RADEON_SURFACES */
+    uint32_t surf_block; /* the 2 KB block of the aperture last looked up */
 
     /* The 2D engine (vid_ati_2d.c, its R100 parts in vid_ati_radeon_2d.c).
        Its surfaces hold an engine address and the pitch in bytes [13:0]
@@ -547,7 +551,11 @@ void                          radeon_surface_reset(radeon_t *dev);
 uint32_t radeon_surface_translate(const radeon_t *dev, uint32_t addr);
 /* The byte lanes a host access to aperture offset addr flips: 0, 1 (a
    16-bit swap) or 3 (a 32-bit swap). */
-uint32_t radeon_surface_swap(const radeon_t *dev, uint32_t addr);
+uint32_t radeon_surface_swap(radeon_t *dev, uint32_t addr);
+/* A host access to aperture offset addr, or to the VGA window, raises
+   its SURFACE_ACCESS_FLAGS. */
+void radeon_surface_access(radeon_t *dev, uint32_t addr, int write);
+void radeon_surface_vga_access(radeon_t *dev, int write);
 
 /* vid_ati_radeon_2d.c: the 2D engine's R100 parts, its registers, the
    CP's 2D packets, and the lane the engines draw video memory through.

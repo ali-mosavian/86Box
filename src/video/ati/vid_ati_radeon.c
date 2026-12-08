@@ -208,14 +208,14 @@ static const radeon_board_t radeon_boards[] = {
    time. A byte swap moves each byte to another lane of its dword, so a
    swapped access goes a byte at a time too. */
 static int
-radeon_fb_split(const radeon_t *dev, uint32_t addr, unsigned size)
+radeon_fb_split(radeon_t *dev, uint32_t addr, unsigned size)
 {
     return (dev->surfaces && (((addr & 15) + size) > 16)) || ((size > 1) && dev->swaps && radeon_surface_swap(dev, addr));
 }
 
 /* The video memory byte a host access at addr reaches first. */
 static uint32_t
-radeon_fb_to(const radeon_t *dev, uint32_t addr)
+radeon_fb_to(radeon_t *dev, uint32_t addr)
 {
     const uint32_t to = dev->surfaces ? radeon_surface_translate(dev, addr) : addr;
 
@@ -233,6 +233,7 @@ radeon_fb_read(radeon_t *dev, uint32_t addr, unsigned size)
             val |= radeon_fb_read(dev, addr + i, 1) << (i * 8);
         return val;
     }
+    radeon_surface_access(dev, addr, 0);
     to = radeon_fb_to(dev, addr);
     radeon_2d_read_access(dev, to, size);
     for (unsigned i = 0; i < size; i++)
@@ -254,6 +255,7 @@ radeon_fb_write(radeon_t *dev, uint32_t addr, uint32_t val, unsigned size)
     }
     if (dev->trace_fb)
         ati_trace_access(&dev->trace, ATI_TRACE_FB, 1, addr, size, val, 0);
+    radeon_surface_access(dev, addr, 1);
     to = radeon_fb_to(dev, addr);
     radeon_2d_access(dev, to, size);
     for (unsigned i = 0; i < size; i++)
@@ -308,6 +310,53 @@ radeon_lfb_writel(uint32_t addr, uint32_t val, void *priv)
     radeon_t *dev = (radeon_t *) priv;
 
     radeon_fb_write(dev, addr - dev->pci.bar[ATI_PCI_LFB], val, 4);
+}
+
+/* The VGA window: the SVGA core's, the access flags told first
+   (vid_ati_radeon_surface.c). */
+static svga_t *
+radeon_vga_access(void *priv, int write)
+{
+    svga_t *svga = (svga_t *) priv;
+
+    radeon_surface_vga_access((radeon_t *) svga->priv, write);
+    return svga;
+}
+
+static uint8_t
+radeon_vga_readb(uint32_t addr, void *priv)
+{
+    return svga_read(addr, radeon_vga_access(priv, 0));
+}
+
+static uint16_t
+radeon_vga_readw(uint32_t addr, void *priv)
+{
+    return svga_readw(addr, radeon_vga_access(priv, 0));
+}
+
+static uint32_t
+radeon_vga_readl(uint32_t addr, void *priv)
+{
+    return svga_readl(addr, radeon_vga_access(priv, 0));
+}
+
+static void
+radeon_vga_writeb(uint32_t addr, uint8_t val, void *priv)
+{
+    svga_write(addr, val, radeon_vga_access(priv, 1));
+}
+
+static void
+radeon_vga_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    svga_writew(addr, val, radeon_vga_access(priv, 1));
+}
+
+static void
+radeon_vga_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    svga_writel(addr, val, radeon_vga_access(priv, 1));
 }
 
 /* ------------------------------------------------------------------ */
@@ -847,6 +896,8 @@ radeon_init(const device_t *info)
 
     video_inform(VIDEO_FLAG_TYPE_SPECIAL, board->timing);
     svga_init(info, &dev->svga, dev, dev->vram_size, radeon_recalctimings, radeon_vga_in, radeon_vga_out, NULL, radeon_ov0_draw);
+    mem_mapping_set_handler(&dev->svga.mapping, radeon_vga_readb, radeon_vga_readw, radeon_vga_readl, radeon_vga_writeb,
+                            radeon_vga_writew, radeon_vga_writel);
     if (!radeon_2d_init(dev))
         fatal("Radeon: no gfx3d backend for the 2D engine\n");
     radeon_engine_init(dev);

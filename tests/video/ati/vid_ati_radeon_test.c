@@ -922,6 +922,50 @@ surface_swap_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* SURFACE_ACCESS_FLAGS (M6 RRG pp. 2-357 to 2-359): a write or read
+   through BAR0 raises the flag of the surface that holds it, or
+   NONSURF's, and LINEAR's; one through the VGA window VGA's. Each
+   surface's two flags read in SURFn_INFO [24] and [25];
+   SURFACE_ACCESS_CLR clears the flags its ones name. */
+static void
+surface_flags_tests(void)
+{
+    const uint32_t base  = 0x120000;
+    svga_t        *svga  = NULL;
+    const uint32_t flags = RADEON_SURFACE_ACCESS_FLAGS;
+
+    open_decoded(NULL);
+    svga = &dev->svga;
+    CHECK(rd(flags) == 0);
+    wr(RADEON_SURFACE0_LOWER_BOUND + 16, base); /* SURFACE1, no pitch */
+    wr(RADEON_SURFACE0_LOWER_BOUND + 20, base + 0x7ff);
+    dev->lfb_mapping.write_l(LFB + RADEON_APER_SIZE + base + 0x10, 1, dev);
+    CHECK(rd(flags) == 0x202);
+    CHECK((rd(RADEON_SURFACE0_LOWER_BOUND + 24) & 0x03000000) == 0x01000000);
+    (void) dev->lfb_mapping.read_b(LFB + base + 0x800, dev);
+    CHECK(rd(flags) == 0x03000202);
+    svga->mapping.write_b(0xa0000, 0x12, svga);
+    (void) svga->mapping.read_b(0xa0000, svga);
+    CHECK(rd(flags) == 0x07000602);
+    /* The writes do nothing to the flags; the clear's ones do. */
+    wr(flags, 0);
+    wr(RADEON_SURFACE0_LOWER_BOUND + 24, 0x03000000);
+    CHECK(rd(flags) == 0x07000602 && (rd(RADEON_SURFACE0_LOWER_BOUND + 24) & 0x03000000) == 0x01000000);
+    wr(RADEON_SURFACE_ACCESS_CLR, 0x01000002);
+    CHECK(rd(flags) == 0x06000600 && !(rd(RADEON_SURFACE0_LOWER_BOUND + 24) & 0x03000000));
+    (void) dev->lfb_mapping.read_w(LFB + base + 2, dev);
+    CHECK(rd(flags) == 0x06020600 && (rd(RADEON_SURFACE0_LOWER_BOUND + 24) & 0x03000000) == 0x02000000);
+    wr(RADEON_SURFACE_ACCESS_CLR, 0xffffffff);
+    CHECK(rd(flags) == 0);
+    /* Moved bounds hold other addresses at once. */
+    wr(RADEON_SURFACE0_LOWER_BOUND + 16, base + 0x800);
+    wr(RADEON_SURFACE0_LOWER_BOUND + 20, base + 0xfff);
+    dev->lfb_mapping.write_b(LFB + base, 1, dev);
+    dev->lfb_mapping.write_b(LFB + base + 0x800, 1, dev);
+    CHECK(rd(flags) == 0x302);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* A target for the display's lines, as the emulator's monitor has. */
 static bitmap_t *
 target_alloc(void)
@@ -6234,6 +6278,7 @@ main(void)
     memory_tests();
     surface_tests();
     surface_swap_tests();
+    surface_flags_tests();
     display_tests();
     crtc_reset_tests();
     overlay_tests();
