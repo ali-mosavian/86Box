@@ -372,6 +372,13 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   triangle once for each include rectangle, so overlaps blend twice; ROP
   `AAh` with `DEBUG_0` bit 20 and `CTX_SWITCH` bit 14 clear writes nothing; a
   YUV SIFM into an 8-bit surface stores index 0.
+- The plane mask masks nothing. 3.37's resource manager takes class `04h`'s
+  `304h` itself, writes `PLANE` (`400628h`: `7FC003FCh` for `00FF00FFh`,
+  traced) and saves it with a channel, code NV1's resource manager has too.
+  envytools has `PLANE` on NV1 only, and its hwtest runs NV3's ROP with
+  `CTX_SWITCH` bit 14 random and expects every plane written
+  (`nv03_pgraph_rop`); bit 14 only matters to ROP `AAh` above. So the
+  `16-plane` class cases' masked pixels are NV1's rule, not NV3's.
 - Switches: as in the [NV15 reference](nvidia-nv15.md#verify), with
   `NV3_TRACE` and `NV3_VRAM_DUMP` the old names of `NV4_TRACE` and
   `NV_VRAM_DUMP`. The trace logs each method PGRAPH takes with its class
