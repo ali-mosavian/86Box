@@ -392,6 +392,29 @@ nv_d3d_state(nv_t *d, unsigned channel, const nv4_triangle_target_t *target, con
     return 1;
 }
 
+/* Cylindrical wrap of a triangle's texture coordinates: FORMAT bit 27 for U and 31 for V, which NV10 keeps only with
+   that axis's address mode wrap (1). A wrapped coordinate takes the short way round between vertices: the second and
+   third vertices' move by whole maps to within half a map of the first's. */
+static void
+nv_d3d_cylindrical(const nv4_triangle_state_t *state, const nv4_triangle_target_t *target, gfx3d_vertex_t vertices[3])
+{
+    for (unsigned unit = 0; unit < 2; unit++) {
+        const uint32_t format = state->texture[unit].format;
+        if (!target->texture_bytes[unit])
+            continue;
+        for (unsigned axis = 0; axis < 2; axis++) {
+            const unsigned shift = axis ? 28 : 24;
+            if (!(format & (8u << shift)) || ((format >> shift) & 7) != 1)
+                continue;
+            for (unsigned v = 1; v < 3; v++) {
+                float *coord = axis ? &vertices[v].attr.tex[unit].t : &vertices[v].attr.tex[unit].s;
+                const float first = axis ? vertices[0].attr.tex[unit].t : vertices[0].attr.tex[unit].s;
+                *coord -= roundf(*coord - first);
+            }
+        }
+    }
+}
+
 /* Draws the two triangles of a draw method's word, each three 4-bit vertex indices from bit 0 and from bit 12, those
    the cull mode lets through; a triangle that repeats an index is none, and so is one of 55h that names a vertex past
    its eight (envytools leaves the draw methods untested). */
@@ -414,9 +437,10 @@ nv_d3d_triangles(nv_t *d, unsigned channel, const nv4_triangle_target_t *target,
             continue;
         if (target->multitexture && (i0 >= 8 || i1 >= 8 || i2 >= 8))
             continue;
-        const gfx3d_vertex_t vertices[3] = { nv_d3d_vertex(state->vertex[i0], target->multitexture),
-                                             nv_d3d_vertex(state->vertex[i1], target->multitexture),
-                                             nv_d3d_vertex(state->vertex[i2], target->multitexture) };
+        gfx3d_vertex_t vertices[3] = { nv_d3d_vertex(state->vertex[i0], target->multitexture),
+                                       nv_d3d_vertex(state->vertex[i1], target->multitexture),
+                                       nv_d3d_vertex(state->vertex[i2], target->multitexture) };
+        nv_d3d_cylindrical(state, target, vertices);
         const float area = (vertices[1].x - vertices[0].x) * (vertices[2].y - vertices[0].y) -
                            (vertices[1].y - vertices[0].y) * (vertices[2].x - vertices[0].x);
         if (!isfinite(area) || (cull == 2 && area > 0.0f) || (cull == 3 && area < 0.0f))

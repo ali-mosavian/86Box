@@ -694,6 +694,58 @@ test_stencil_draw(void)
     free(d);
 }
 
+/* The red pixels of a class 54h triangle from (0, 0) to (16, 0) and (0, 16) on a 4x1 (or with `v`, 1x4) A8R8G8B8
+   texture green in texels 0 and 3 and red in 1 and 2, its U (V) coordinates 0.875, 0.125 and 0.875, under FORMAT
+   address mode `address` and WRAPU (WRAPV) `cylindrical`. */
+static unsigned
+cylindrical_red(int v, unsigned address, int cylindrical)
+{
+    static const uint32_t texels[4] = { 0xff00ff00, 0xffff0000, 0xffff0000, 0xff00ff00 };
+    static const float corners[3][3] = { { 0, 0, 0.875f }, { 16, 0, 0.125f }, { 0, 16, 0.875f } };
+    nv_t *d = calloc(1, sizeof(nv_t));
+    const nv_class_t *cls = &nv_d3d5_class;
+    const unsigned shift = v ? 28 : 24;
+    unsigned red = 0;
+    memset(vram, 0, 64 * 64 * 4);
+    memcpy(&vram[16384], texels, sizeof(texels));
+    surface_format = 0xc << 8;
+    for (unsigned i = 0; i < 3; i++) {
+        cls->method(d, cls, 0, 0, 0x400 + i * 32, float_word(corners[i][0]));
+        cls->method(d, cls, 0, 0, 0x404 + i * 32, float_word(corners[i][1]));
+        cls->method(d, cls, 0, 0, 0x40c + i * 32, float_word(1.0f));
+        cls->method(d, cls, 0, 0, 0x418 + i * 32, float_word(v ? 0.5f : corners[i][2]));
+        cls->method(d, cls, 0, 0, 0x41c + i * 32, float_word(v ? corners[i][2] : 0.5f));
+    }
+    /* DMA A, A8R8G8B8, one level, 4x1 or 1x4, the other axis wrapping */
+    cls->method(d, cls, 0, 0, 0x308, 1 | (6u << 8) | (1u << 12) | (2u << (v ? 20 : 16)) | (1u << (v ? 24 : 28)) |
+                (address << shift) | ((unsigned) cylindrical << (shift + 3)));
+    cls->method(d, cls, 0, 0, 0x310, 1);         /* DECAL */
+    cls->method(d, cls, 0, 0, 0x314, 1u << 20);  /* no culling */
+    cls->method(d, cls, 0, 0, 0x600, 0x210);
+    for (unsigned y = 0; y < 16; y++)
+        for (unsigned x = 0; x + y < 15; x++) {
+            uint32_t pixel;
+            memcpy(&pixel, &vram[(y * 64 + x) * 4], sizeof(pixel));
+            red += (pixel & 0xffffff) == 0xff0000;
+        }
+    surface_format = 5 << 8;
+    free(d);
+    return red;
+}
+
+/* Cylindrical wrap, FORMAT bit 27 for U and 31 for V, as nvSetDX6TextureState sets them from D3DRENDERSTATE_WRAPU
+   and WRAPV: between vertices a coordinate takes the short way round, 0.875 to 0.125 through 1.0, and the triangle
+   samples green alone. NV10 keeps the bits only with that axis's address mode wrap (1). */
+static void
+test_cylindrical_wrap(void)
+{
+    for (int v = 0; v < 2; v++) {
+        CHECK(cylindrical_red(v, 1, 0), "%c unwrapped crosses red", v ? 'V' : 'U');
+        CHECK(!cylindrical_red(v, 1, 1), "%c cylindrical: %u red pixels", v ? 'V' : 'U', cylindrical_red(v, 1, 1));
+        CHECK(cylindrical_red(v, 3, 1), "%c clamped ignores the bit", v ? 'V' : 'U');
+    }
+}
+
 /* A class 54h triangle whose texture comes through a DMA object in system memory draws its texels. */
 static void
 test_dma_texture(void)
@@ -741,6 +793,7 @@ main(void)
     test_translate_once();
     test_dma_texture();
     test_stencil_draw();
+    test_cylindrical_wrap();
     if (failures)
         fprintf(stderr, "%d failures\n", failures);
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;

@@ -1258,7 +1258,7 @@ color/zeta offsets at `53h:030Ch/0310h`.
 | | 15:12 | Mipmap levels, nonzero |
 | | 19:16, 23:20 | log2 width, height, at most `0Bh` |
 | | 26:24, 30:28 | ADDRESSU/V: 1 wrap, 2 mirror, 3 clamp, 4 border |
-| | 27, 31 | WRAPU, WRAPV (cylindrical wrapping) |
+| | 27, 31 | WRAPU, WRAPV, cylindrical wrapping: the coordinate takes the short way round between vertices; NV10 keeps each only with its address mode 1 |
 | FILTER | 7:0, 14:8 | Kernel size X, Y (bits 7:5 and 14:13 must be 0) |
 | | 15 | Mipmap dither enable |
 | | 23:16 | Mipmap LOD bias, signed, in eighths of a level |
@@ -1313,6 +1313,11 @@ method checks (envytools). NV10-family PGRAPH, NV15 included, has no separate
 NV4 pipeline: it translates each legacy method into class `96h` state, which
 envytools' NV10 tests record. The arithmetic below follows from that
 translation and the [combiner arithmetic](#combiner-arithmetic).
+
+Cylindrical wrapping comes from D3DRENDERSTATE_WRAPU/V and WRAPn
+(`nvSetDX6TextureState`, XP 29.57; 3.68's DX5 state). The model shifts the
+second and third vertices' coordinates by whole maps to within half a map
+of the first's; which vertex the chip measures from is not known.
 
 The LOD bias is in eighths of a level: `nvTranslateLODBias` (XP 29.57) sends
 the bias × 8, rounded and held to −128..127, and adds 4 for the nearest-level
