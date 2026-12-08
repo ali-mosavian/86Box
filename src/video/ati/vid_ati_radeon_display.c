@@ -173,8 +173,12 @@
 #define CRTC_OFFSET_RW         0x07ffffff
 #define CRTC_GUI_TRIG_OFFSET   0x40000000
 #define CRTC_OFFSET_LOCK       0x80000000
+#define CRTC_TILE_EN_RIGHT     0x00004000
 #define CRTC_TILE_EN           0x00008000
 #define CRTC_OFFSET_FLIP_CNTL  0x00010000
+#define CRTC_STEREO_OFFSET_EN  0x00020000
+#define CRTC_STEREO_SYNC_SHIFT 18 /* CRTC_STEREO_SYNC_EN [19:18] */
+#define CRTC_STEREO_SYNC       0x00200000
 #define CRTC_OFFSET_CNTL_RW    0x301fc0ff
 #define CRTC_OFFSET_CNTL_RESET 0x10000000 /* CRTC_GUI_TRIG_OFFSET_LEFT_EN */
 
@@ -276,13 +280,53 @@ pixel_format(uint32_t pix_width, int *shown)
     return *shown ? formats[pix_width] : GFX3D_FMT_CI8;
 }
 
-/* Where the display scans from: DISPLAY_BASE_ADDR + the offset taken, in
-   video memory. */
+/* Stereo: frames alternate between the left eye and, with
+   CRTC_STEREO_OFFSET_EN, the right eye's offset, pitch and tiling [1].
+   The even frames show the left eye (modelled). */
+static int
+right_eye(const radeon_t *dev)
+{
+    return (stored(dev, RADEON_CRTC_OFFSET_CNTL) & CRTC_STEREO_OFFSET_EN) && (dev->disp.frame & 1);
+}
+
+/* STEREOSYNC as CRTC_STEREO_SYNC_EN drives it: low, high on the left
+   eye's frames, high, or high on the right's [1]. */
+static uint32_t
+stereo_sync(const radeon_t *dev)
+{
+    const int right = dev->disp.frame & 1;
+
+    switch ((stored(dev, RADEON_CRTC_OFFSET_CNTL) >> CRTC_STEREO_SYNC_SHIFT) & 3) {
+        case 1:
+            return right ? 0 : CRTC_STEREO_SYNC;
+        case 2:
+            return CRTC_STEREO_SYNC;
+        case 3:
+            return right ? CRTC_STEREO_SYNC : 0;
+        default:
+            return 0;
+    }
+}
+
+/* Where the display scans from: DISPLAY_BASE_ADDR + the offset taken, or
+   the right eye's, in video memory. */
 static void
 scan_update(radeon_t *dev)
 {
-    dev->disp.scan_shown = radeon_mc_vram(dev, stored(dev, RADEON_DISPLAY_BASE_ADDR) + dev->disp.taken,
-                                          &dev->disp.scan_vram);
+    const uint32_t offset = right_eye(dev) ? (stored(dev, RADEON_CRTC_OFFSET_RIGHT) & CRTC_OFFSET_ADDR) : dev->disp.taken;
+
+    dev->disp.scan_shown = radeon_mc_vram(dev, stored(dev, RADEON_DISPLAY_BASE_ADDR) + offset, &dev->disp.scan_vram);
+}
+
+/* The frame's eye: its pitch, tiling and start. */
+static void
+eye_update(radeon_t *dev)
+{
+    const int right = right_eye(dev);
+
+    dev->disp.pitch = ((stored(dev, RADEON_CRTC_PITCH) >> (right ? 16 : 0)) & 0x7ff) * dev->disp.bits;
+    dev->disp.tiled = !!(stored(dev, RADEON_CRTC_OFFSET_CNTL) & (right ? CRTC_TILE_EN_RIGHT : CRTC_TILE_EN));
+    scan_update(dev);
 }
 
 /* Display line n's frame: its pixels, and the column and row of the
@@ -499,14 +543,12 @@ radeon_recalctimings(svga_t *svga)
 
     dev->disp.format = pixel_format((gen >> CRTC_PIX_WIDTH_SHIFT) & 0xf, &shown);
     dev->disp.bits   = ati_frame_bits(dev->disp.format);
-    dev->disp.pitch  = (stored(dev, RADEON_CRTC_PITCH) & 0x7ff) * dev->disp.bits;
-    dev->disp.tiled  = !!(stored(dev, RADEON_CRTC_OFFSET_CNTL) & CRTC_TILE_EN);
     svga->bpp        = (int) dev->disp.bits;
     /* The scan address counts lines (radeon_render). */
     svga->rowoffset         = 1;
     svga->memaddr_latch     = 0;
     svga->vram_display_mask = dev->vram_mask;
-    scan_update(dev);
+    eye_update(dev);
 
     /* Blank while CRTC_EN holds the CRTC in reset, CRTC_DISP_REQ_EN_B
        stops the display's requests, CRTC_DISPLAY_DIS forces the blank,
@@ -594,6 +636,8 @@ radeon_vsync(svga_t *svga)
     if (!crtc_held(dev)) {
         dev->disp.frame = (dev->disp.frame + 1) & CRTC_FRAME_COUNT;
         radeon_irq_raise(dev, RADEON_INT_VSYNC);
+        if (stored(dev, RADEON_CRTC_OFFSET_CNTL) & CRTC_STEREO_OFFSET_EN)
+            eye_update(dev);
     }
     radeon_clock_vsync(dev);
     /* CRTC_VSTAT_MODE's upper bit: the offset is taken at the leading
@@ -733,7 +777,8 @@ display_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t *val)
         case RADEON_CRTC_OFFSET_RIGHT:
         case RADEON_CRTC_OFFSET_CNTL:
             *val = ((off == RADEON_CRTC_OFFSET) ? dev->disp.offset : stored(dev, off))
-                | (dev->disp.pending ? CRTC_GUI_TRIG_OFFSET : 0) | (dev->disp.lock ? CRTC_OFFSET_LOCK : 0);
+                | (dev->disp.pending ? CRTC_GUI_TRIG_OFFSET : 0) | (dev->disp.lock ? CRTC_OFFSET_LOCK : 0)
+                | ((off == RADEON_CRTC_OFFSET_CNTL) ? stereo_sync(dev) : 0);
             return 1;
         case RADEON_CUR_OFFSET:
         case RADEON_CUR_HORZ_VERT_POSN:

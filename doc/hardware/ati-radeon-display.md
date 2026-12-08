@@ -288,16 +288,17 @@ RW, reset 10000000h (GUI_TRIG_OFFSET_LEFT_EN). M6 RRG p. 2-205.
 | 14 | CRTC_TILE_EN_RIGHT | Right eye tiled |
 | 15 | CRTC_TILE_EN | Frame macro tiled |
 | 16 | CRTC_OFFSET_FLIP_CNTL | Take a new offset at any horizontal blank, not only at vertical sync (can tear) |
-| 17 | CRTC_STEREO_OFFSET_EN | Stereo offsets |
-| [19:18] | CRTC_STEREO_SYNC_EN | Stereo sync |
-| 20 | CRTC_STEREO_SYNC_OUT_EN | Stereo sync output |
-| 21 | CRTC_STEREO_SYNC | Read-only stereo state |
+| 17 | CRTC_STEREO_OFFSET_EN | Frames alternate between the left eye and CRTC_OFFSET_RIGHT, CRTC_PITCH_RIGHT, TILE_EN_RIGHT |
+| [19:18] | CRTC_STEREO_SYNC_EN | STEREOSYNC: 0 low, 1 high on left frames, 2 high, 3 high on right frames |
+| 20 | CRTC_STEREO_SYNC_OUT_EN | Stereo sync output; the model's read-back ignores it |
+| 21 | CRTC_STEREO_SYNC | Read-only STEREOSYNC |
 | 28 | CRTC_GUI_TRIG_OFFSET_LEFT_EN | Left offset triggers GUI_TRIG_OFFSET; reset 1 |
 | 29 | CRTC_GUI_TRIG_OFFSET_RIGHT_EN | Right offset likewise |
 | 31 | CRTC_OFFSET_LOCK | Mirror of the offset lock (model) |
 
 A DDX comment (legacy_crtc.c: with FLIP_CNTL the CRTC picks up a new offset at the end of each scanline) agrees with
-the guide; the model follows both.
+the guide; the model follows both. In stereo the model shows the left eye on even frames (CRTC_CRNT_FRAME) and the
+right on odd ones; CRTC_OFFSET_RIGHT applies from the next frame start, and TILE_LINE fields are stored only.
 
 ### Start address latch
 
@@ -1288,6 +1289,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `vga_port_tests` | The VGA ports against the extended registers: VCRTC_IDX_MASTER and the CRTC index port |
 | `vga_start_tests` | CR0C/CR0D leaving an extended frame's start, moving a VGA mode's |
 | `vstat_mode_tests` | The offset taken at the start of the retrace's last line, or at VSYNC with VSTAT_MODE's upper bit |
+| `stereo_tests` | Stereo frames: right offset, pitch and tiling on odd frames; STEREO_SYNC under each STEREO_SYNC_EN |
 | `dpms_wake_tests` | A wake from HSYNC_DIS/VSYNC_DIS asking for the screen size and a full redraw, as a mode set ends |
 | `dac_pdwn_vga_tests` | DAC_PDWN blanking a VGA mode and its border; AR11's border back after it |
 | `vga_dac_tests` | The VGA DAC port's 8-bit RAMDAC and its 6-bit shift by DAC_8BIT_EN, from reset |
@@ -1340,7 +1342,7 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
   timing registers hold, and raises no raster events; the PPLL update and the offset are still taken in its retrace. The
   registers read the vertical counter as CRTC_V_DISP.
 - Interlaced vertical counts are whole-frame and halved per field; the horizontal blank is the sync pulse.
-- Not modelled: the hardware icon, stereo, CRTC2 and the secondary palette, aRGB4444 and aIndex88, a display outside
+- Not modelled: the hardware icon, CRTC2 and the secondary palette, aRGB4444 and aIndex88, a display outside
   video memory, forced DAC data on screen, the DAC CRC, CRTC_MORE_CNTL, the display FIFO, HTOTAL_CNTL's PLL slip, the FP, TMDS,
   LVDS and TV blocks, the DVI I2C master, CRTC_GUI_TRIG_VLINE's stall.
 - Cursor mode 1: an AND bit of 0 shows the colour, 1 XORs it onto the screen, as a Windows colour cursor's AND and

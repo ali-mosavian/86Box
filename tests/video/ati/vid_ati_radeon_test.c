@@ -1491,6 +1491,42 @@ vstat_mode_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* Stereo: with CRTC_STEREO_OFFSET_EN frames alternate between the left
+   eye and the right's offset, pitch and tiling; CRTC_STEREO_SYNC reads
+   STEREOSYNC as CRTC_STEREO_SYNC_EN drives it: 0 low, 1 high on the
+   left, 2 high, 3 high on the right [M6 RRG pp. 2-203, 2-205, 2-207].
+   The even frames show the left eye (modelled). */
+static void
+stereo_tests(void)
+{
+    uint32_t left;
+
+    open_decoded(NULL);
+    wr(RADEON_CRTC_H_TOTAL_DISP, 0x004f0063);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 8, 0x01df020c);
+    wr(RADEON_CRTC_GEN_CNTL, 0x03000200);
+    wr(RADEON_CRTC_PITCH, 0x00a00050);
+    wr(RADEON_CRTC_OFFSET_RIGHT, 0x20000);
+    wr(RADEON_CRTC_OFFSET_CNTL, 0x10164000);
+    wr(RADEON_CRTC_OFFSET, 0x1000);
+    retrace();
+    if (dev->disp.frame & 1)
+        retrace();
+    left = dev->disp.scan_vram;
+    CHECK((rd(RADEON_CRTC_OFFSET_CNTL) & 0x00200000) && !dev->disp.tiled && dev->disp.pitch == 0x50 * 8);
+    retrace();
+    CHECK(!(rd(RADEON_CRTC_OFFSET_CNTL) & 0x00200000) && dev->disp.tiled && dev->disp.pitch == 0xa0 * 8);
+    CHECK(dev->disp.scan_vram == left - 0x1000 + 0x20000);
+    wr(RADEON_CRTC_OFFSET_CNTL, 0x101c0000);
+    CHECK(rd(RADEON_CRTC_OFFSET_CNTL) & 0x00200000);
+    CHECK(dev->disp.scan_vram == left && dev->disp.pitch == 0x50 * 8);
+    wr(RADEON_CRTC_OFFSET_CNTL, 0x10180000);
+    CHECK(rd(RADEON_CRTC_OFFSET_CNTL) & 0x00200000);
+    wr(RADEON_CRTC_OFFSET_CNTL, 0x10100000);
+    CHECK(!(rd(RADEON_CRTC_OFFSET_CNTL) & 0x00200000));
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* Waking from CRTC_HSYNC_DIS or CRTC_VSYNC_DIS: while the display slept
    the core blacked the screen and kept its size back (svga_doblit), so
    the wake asks for the size again and redraws every line. Mode sets
@@ -6626,6 +6662,7 @@ main(void)
     dac_pdwn_vga_tests();
     dpms_wake_tests();
     vstat_mode_tests();
+    stereo_tests();
     vga_dac_tests();
     vga_dac_gate_tests();
     palette_index_tests();
