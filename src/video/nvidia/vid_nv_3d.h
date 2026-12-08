@@ -165,6 +165,17 @@ nv_target_pixel_bytes(unsigned format)
     return nv_target_color_format(format, &color, &kept) && gfx3d_bytes_per_pixel(color) == 2 ? 2 : 4;
 }
 
+/* Keys a texture on `raw`, a texel as its format stores it (54h COLOR_KEY_VALUE, Celsius TEX_COLOR_KEY), which
+   nothing past the texel's bytes matches: a keyed texel reads as 0, and a pixel whose texels all are is not drawn. */
+static inline void
+nv_texture_key(gfx3d_texture_t *texture, uint32_t raw)
+{
+    gfx3d_texel_key_t *key = &texture->key[0];
+    const unsigned bytes = gfx3d_bytes_per_pixel(texture->format);
+    key->func = bytes < 4 && (raw >> (8 * bytes)) ? GFX3D_CMP_NEVER : GFX3D_CMP_EQUAL;
+    key->key = gfx3d_unpack_color(texture->format, raw, NULL);
+}
+
 /* A Celsius vertex as the class receives it: IEEE floats, and colors as A8B8G8R8. */
 typedef struct {
     uint32_t position[4], normal[3];
@@ -180,9 +191,10 @@ typedef struct {
 
 typedef struct {
     uint32_t offset, palette, format, control_a, control_b, control_c, size, filter;
+    uint32_t color_key; /* TEX_COLOR_KEY, 2ACh-2B0h */
 } nv10_celsius_texture_t;
 
-enum { NV10_CELSIUS_STENCIL_ENABLE = 1 << 5 };
+enum { NV10_CELSIUS_STENCIL_ENABLE = 1 << 5, NV10_CELSIUS_TEXTURE_KEY_KILL = 3 };
 enum { NV10_CELSIUS_BLEND_ADD = 2, NV10_CELSIUS_BLEND_ENABLE = 1 << 3, NV15_CELSIUS_LOGIC_OP_SHIFT = 12,
        NV15_CELSIUS_LOGIC_OP_COPY = 3, NV15_CELSIUS_LOGIC_OP_ENABLE = 1 << 16 };
 

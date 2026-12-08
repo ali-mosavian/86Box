@@ -116,6 +116,10 @@ nv10_celsius_texture(const nv10_celsius_texture_t *texture, gfx3d_texture_t *out
     out->mip_filter = minify >= 5 ? GFX3D_MIP_LINEAR : minify >= 3 ? GFX3D_MIP_NEAREST : GFX3D_MIP_NONE;
     /* TEX_FILTER bits 12:0, signed, in 256ths of a level: nvTranslateLODBias sends round(bias x 256) */
     out->lod_bias = (float) ((int32_t) (texture->filter << 19) >> 19) / 256.0f;
+    /* TEX_ENABLE bits 3:0 (rnndb's CULL) 3: the texels TEX_COLOR_KEY matches are not drawn, which
+       nvSetCelsiusTextureState writes for D3DRS_COLORKEYENABLE */
+    if ((texture->control_a & 15) == NV10_CELSIUS_TEXTURE_KEY_KILL)
+        nv_texture_key(out, texture->color_key);
     const unsigned texel = gfx3d_bytes_per_pixel(out->format);
     size[0] = size[1] = 1.0f;
     if (format >= NV10_3D_TEX_FORMAT_FORMAT_A1R5G5B5_RECT) {
@@ -1083,7 +1087,7 @@ nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
         case NV10_3D_TEX_COLOR_KEY(0):
         case NV10_3D_TEX_COLOR_KEY(1):
             if (nv10_celsius_state_ok(d, celsius, 0))
-                celsius->texture_color_key[(method - NV10_3D_TEX_COLOR_KEY(0)) >> 2] = data;
+                raster->texture[(method - NV10_3D_TEX_COLOR_KEY(0)) >> 2].color_key = data;
             return 1;
         case NV10_3D_VIEWPORT_CLIP_MODE:
             if (nv_pgraph_data_valid(d, data < 2))

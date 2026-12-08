@@ -383,6 +383,53 @@ test_lod_bias(void)
     }
 }
 
+/* Texture colour key: TEX_ENABLE bits 3:0 = 3 (rnndb's CULL) and TEX_COLOR_KEY the texel as stored, as
+   nvSetCelsiusTextureState writes D3DRS_COLORKEYENABLE through nvCalculateColorKey. A 2x2 RGB565 texture, red texels
+   keyed, drawn a texel a pixel over a blue target: the red ones leave blue, the green ones draw. */
+static void
+test_texture_key(void)
+{
+    static const uint16_t texels[] = { 0xf800, 0x07e0, 0x07e0, 0xf800 };
+    static uint8_t vram[8192];
+    const gfx3d_memory_t memory = { vram, sizeof(vram) };
+    nv10_celsius_raster_t raster;
+    nv10_celsius_draw_t draw;
+    for (unsigned i = 0; i < 1024; i++)
+        ((uint16_t *) vram)[i] = 0x001f;
+    memcpy(&vram[4096], texels, sizeof(texels));
+    memset(&raster, 0, sizeof(raster));
+    raster.color_mask = 0x00010101;
+    raster.texture[0].format = (5u << 7) | (1u << 12) | (1u << 16) | (1u << 20) | (1u << 24) | (1u << 28);
+    raster.texture[0].control_a = (1u << 30) | 3;
+    raster.texture[0].filter = (1u << 24) | (1u << 28);
+    raster.texture[0].color_key = 0xf800;
+    raster.combiner.enabled = 1;
+    raster.combiner.final[0] = 8; /* D = texture 0 */
+    CHECK(nv10_celsius_translate(&raster, 5, 16, 1, &draw) && draw.state.texture[0].key[0].func == GFX3D_CMP_EQUAL &&
+          draw.state.texture[0].key[0].key == 0xffff0000, "the key is the red texel");
+    gfx3d_state_t *st = &draw.state;
+    st->color_buffer.pitch = 64;
+    st->clip_right = st->clip_bottom = 32;
+    st->texture[0].level_offset[0] = 4096;
+    gfx3d_vertex_t v[3];
+    memset(v, 0, sizeof(v));
+    const float corners[3][2] = { { 0, 0 }, { 8, 0 }, { 0, 8 } };
+    for (unsigned k = 0; k < 3; k++) {
+        v[k].x = corners[k][0];
+        v[k].y = corners[k][1];
+        v[k].attr.tex[0].s = corners[k][0] / 2;
+        v[k].attr.tex[0].t = corners[k][1] / 2;
+        v[k].attr.z = 0.5f;
+        v[k].attr.tex[0].w = 1.0f;
+    }
+    gfx3d_draw_triangle(&memory, st, &v[0], &v[1], &v[2], 0.5f);
+    const uint16_t keyed = ((uint16_t *) vram)[0], drawn = ((uint16_t *) vram)[1];
+    CHECK(keyed == 0x001f && drawn == 0x07e0, "the red texel left %04x, the green one drew %04x", keyed, drawn);
+    raster.texture[0].control_a = 1u << 30;
+    CHECK(nv10_celsius_translate(&raster, 5, 16, 1, &draw) && draw.state.texture[0].key[0].func == GFX3D_CMP_NEVER,
+          "no key without bits 3:0 = 3");
+}
+
 /* A two-level 2x2 texture drawn at two texels a pixel samples level 1, with MAX_LOD 1 as the Direct3D driver writes
    it and 15 as the OpenGL ICD does: the level count is TEX_FORMAT bits 15:12. */
 static void
@@ -703,6 +750,7 @@ main(void)
     test_rectangular();
     test_eight_bit_formats();
     test_lod_bias();
+    test_texture_key();
     test_levels();
     test_dxt();
     test_translate_once();

@@ -297,13 +297,8 @@ nv_d3d_translate(const nv4_triangle_state_t *state, uint32_t color_format, unsig
             nv4_combiner_decode(alpha, color, 0, &st->register_combiner);
         } else
             st->texture_function = functions[function - 1];
-        if (state->texture[0].format & 4) {
-            /* COLOR_KEY_VALUE is a texel as the texture's format stores it, which nothing past its bytes matches */
-            gfx3d_texel_key_t *key = &st->texture[0].key[0];
-            const unsigned bytes = gfx3d_bytes_per_pixel(st->texture[0].format);
-            key->func = bytes < 4 && (state->key >> (8 * bytes)) ? GFX3D_CMP_NEVER : GFX3D_CMP_EQUAL;
-            key->key = gfx3d_unpack_color(st->texture[0].format, state->key, NULL);
-        }
+        if (state->texture[0].format & 4)
+            nv_texture_key(&st->texture[0], state->key);
     }
     st->color_write_mask &= ~kept;
     return 1;

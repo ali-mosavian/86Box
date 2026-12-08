@@ -382,7 +382,7 @@ the stored value; methods and bundles order the words differently.
 | `0240h/0244h` | TEX_NPOT_SIZE | [10:0] height, [26:16] width; each 1–`7FFh`, width even (bit 16 = 0) | `400E30h/34h` | ok |
 | `0248h/024Ch` | TEX_FILTER | Filter word, below | `400E38h/3Ch` | ok |
 | `0250h/0254h` | TEX_PALETTE | [31:6] palette offset, bit 0 stored, bits 5:1 must be 0 | `400E08h/0Ch` | ok |
-| `02ACh/02B0h` | TEX_COLOR_KEY | 32-bit key | `400EA0h/A4h` | W |
+| `02ACh/02B0h` | TEX_COLOR_KEY | The keyed texel as its format stores it: `nvCalculateColorKey` sends the DirectDraw key, 16 bits for 16-bit formats, 15 for X1R5G5B5, and for INDEX8 the palette entry | `400EA0h/A4h` | W |
 
 ```text
  TEX_FORMAT (0220h/0224h)
@@ -412,7 +412,7 @@ Formats `10h` and above are rectangle formats: bit 2 must be 0, both wraps 3
 
 | TEX_ENABLE bits | Field | Values |
 | --- | --- | --- |
-| 3:0 | CULL (rnndb) | 0 disabled, 3 TEST_ALL, 4 TEST_ALPHA; behaviour undocumented |
+| 3:0 | CULL (rnndb) | 0 disabled; 3 TEST_ALL: a texel equal to TEX_COLOR_KEY reads as 0 and a pixel whose texels all are is not drawn. `nvSetCelsiusTextureState` writes 3 for D3DRS_COLORKEYENABLE. 4 TEST_ALPHA: not modelled, no driver seen writing it |
 | 5:4 | ANISOTROPY | log2 of the maximum anisotropy; bit 5 must be 0, so 1× or 2× |
 | 17:14 | MAX_LOD | Coarsest mipmap level used (Mesa: min(GL max LOD, last level)). NVIDIA's Direct3D driver (45.23) writes the level count − 1; its OpenGL ICD (66.94, 71.89) writes 15 for every mipmapped texture, so MAX_LOD alone does not bound its chains. |
 | 29:26 | MIN_LOD | Finest mipmap level used |
@@ -1890,7 +1890,8 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   count versus MAX_LOD.
 - Texture codes `03h`, `08h`–`0Ah` and `14h`–`18h`; L8's alpha (1 here); DXT block
   order; palette DMA selection and entry format; cube face order and alignment;
-  border color for CLAMP_TO_BORDER; color-key behaviour (`96h:02ACh`).
+  border color for CLAMP_TO_BORDER; color-key filtering at a keyed texel's edge
+  and TEX_ENABLE CULL 4.
 - `96h:0290h` bits, `96h:03F0h`, `96h:03F8h`, `96h:0114h`, `96h:0CF4h`, the
   combiner stage-count bit 27 and RC_FINAL1 bits 6:5, VIEWPORT_CLIP_MODE semantics.
   The legacy translation suggests meanings: `0290h` bits 0, 16 and 12 fill the
