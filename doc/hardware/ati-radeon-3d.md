@@ -588,6 +588,9 @@ addresses):
 | PP_MISC | 00030700h | RIGHT_HAND_CUBE clear (Direct3D) |
 | OUTPUT_VTX_FMT | 00004089h | ST0 and Q0: the direction's third component rides in Q0 |
 
+The Windows 98 driver (4.13.7189) writes the same values, TEXTURE_PROC_CTL and OUTPUT_VTX_SEL too, but lays the
+faces out ascending, 8 KB apart: CUBIC_OFFSET_T0_0-4 E3000000h up to E3008000h, TXOFFSET_0 E300A008h (trace).
+
 Direct3D's and GL's face tables agree, so what RIGHT_HAND_CUBE changes on the chip is not known (not read). The model
 draws a cube map as gfx3d's: the unit's S, T and Q, times 1/W as the setup engine leaves them, are the direction,
 interpolated as they are; the face is that of its largest component, x before y before z on a tie, at GL's face
