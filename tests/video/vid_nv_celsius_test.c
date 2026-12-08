@@ -105,6 +105,7 @@ STUB(uint32_t *, nv_pgraph_object, (nv_t * d, unsigned s), object)
 STUB(uint32_t, nv_pgraph_valid, (const nv_t *d), 0xc)
 STUB(uint32_t, nv_ramin_readl, (nv_t * d, uint32_t o), 0)
 STUB(uint32_t, nv_surface_formats, (const nv_t *d), 5 << 8)
+STUB(uint32_t, nv_surface_type, (const nv_t *d), 1)
 /* Bound textures are at 4 KB in VRAM, or in DMA object texture_dma when it is set. */
 static unsigned texture_dma;
 
@@ -206,10 +207,11 @@ nv_surface_offset(nv_t *d, unsigned index, uint32_t alignment_mask, uint32_t dat
 }
 
 int
-nv_target_surfaces(const nv_t *d, unsigned color_bytes, unsigned depth_bytes, const int32_t clip[4],
+nv_target_surfaces(const nv_t *d, unsigned type, unsigned color_bytes, unsigned depth_bytes, const int32_t clip[4],
                    nv4_triangle_target_t *target)
 {
     (void) d;
+    (void) type;
     (void) depth_bytes;
     (void) clip;
     memset(target, 0, sizeof(*target));

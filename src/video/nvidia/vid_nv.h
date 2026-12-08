@@ -128,6 +128,7 @@ enum {
     NV4_SURFACE_2D_CLASS         = 0x42,
     NV3_ROP_CLASS                = 0x43,
     NV4_PATTERN_CLASS            = 0x44,
+    NV3_TEXTURED_TRIANGLE_CLASS  = 0x48,
     NV4_GDI_CLASS                = 0x4a,
     NV3_GDI_CLASS                = 0x4b,
     NV4_SURFACE_SWZ_CLASS        = 0x52,
@@ -903,7 +904,9 @@ enum {
     NV1_2D_PATTERN, /* NV1's pattern 18h, at the pattern's bit */
     NV3_2D_DST,     /* NV3's destination surface 58h */
     NV3_2D_SRC,     /* NV3's source surface 59h */
-    NV1_2D_CHROMA   /* NV1's chroma: 57h, 17h on the NV10 family */
+    NV1_2D_CHROMA,  /* NV1's chroma: 57h, 17h on the NV10 family */
+    NV3_3D_COLOR,   /* NV3's colour surface 5Ah, at the 3D colour surface's bit */
+    NV3_3D_ZETA     /* NV3's zeta surface 5Bh */
 };
 
 /* Which context object each NV10 context method binds. */
@@ -915,6 +918,7 @@ extern const uint8_t nv3_context_slots_gdi[4];    /* NV1 pattern, ROP, beta, NV3
 extern const uint8_t nv1_context_slots_solid[5];  /* clip, NV1 pattern, ROP, beta, NV3 destination */
 extern const uint8_t nv1_context_slots_ifc[6];    /* NV1 chroma, clip, NV1 pattern, ROP, beta, NV3 destination */
 extern const uint8_t nv1_context_slots_sifc[5];   /* NV1 chroma, NV1 pattern, ROP, beta, NV3 destination */
+extern const uint8_t nv3_context_slots_d3d0[3];   /* clip, NV3 colour, NV3 zeta */
 extern const uint8_t nv1_context_slots_blit[7];   /* NV1 chroma, clip, NV1 pattern, ROP, beta, NV3 source and
                                                      destination */
 
@@ -1350,7 +1354,8 @@ void                    nv_surface_2d_destination(const nv_t *d, nv_2d_surface_t
 void                    nv_surface_2d_source(const nv_t *d, nv_2d_surface_t *surface);
 uint32_t                nv_surface_2d_target(const nv_t *d, uint32_t context_a, nv_2d_surface_t *surface);
 void                    nv_surface_swizzled(const nv_t *d, unsigned bytes, nv_2d_surface_t *surface);
-void                    nv_surface_3d(const nv_t *d, unsigned index, unsigned bytes, nv_2d_surface_t *surface);
+void                    nv_surface_3d(const nv_t *d, unsigned index, unsigned bytes, int swizzled,
+                                      nv_2d_surface_t *surface);
 void                    nv_surface_set_pitch(nv_t *d, unsigned index, uint32_t pitch);
 void                    nv_surface_set_offset(nv_t *d, unsigned index, uint32_t offset);
 void                    nv_surface_reset(nv_t *d);
@@ -1433,8 +1438,8 @@ void                    nv_m2mf_register_write(nv_t *d, uint32_t addr, uint32_t 
 extern const nv_class_t nv_m2mf_class;
 
 /* vid_nv_target.c */
-int  nv_target_surfaces(const nv_t *d, unsigned color_bytes, unsigned depth_bytes, const int32_t clip[4],
-                        nv4_triangle_target_t *target);
+int  nv_target_surfaces(const nv_t *d, unsigned type, unsigned color_bytes, unsigned depth_bytes,
+                        const int32_t clip[4], nv4_triangle_target_t *target);
 int  nv_target_texture(nv_t *d, unsigned subchannel, unsigned unit, unsigned binding,
                        uint32_t offset, nv4_triangle_target_t *target);
 int  nv_target_read(nv_t *d, unsigned subchannel, unsigned binding, uint32_t offset, uint8_t *dest, unsigned bytes);
@@ -1445,7 +1450,7 @@ int                     nv_d3d_translate(const nv4_triangle_state_t *state, uint
 extern const nv_class_t nv_d3d5_class;
 extern const nv_class_t nv_d3d6_class;
 extern const nv_class_t nv10_d3d5_class, nv10_d3d6_class;
-extern const nv_class_t nv3_d3d0_class;
+extern const nv_class_t nv3_d3d0_class, nv4_d3d0_class;
 
 /* vid_nv_celsius.c */
 int                     nv10_celsius_translate(const nv10_celsius_raster_t *raster, uint32_t color_format,

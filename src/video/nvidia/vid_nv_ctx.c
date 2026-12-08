@@ -36,6 +36,9 @@ const uint8_t nv1_context_slots_sifc[5] = {
 const uint8_t nv10_context_slots_solid[5] = {
     NV10_2D_CLIP, NV10_2D_PATTERN, NV10_2D_ROP, NV10_2D_BETA, NV10_2D_BETA4
 };
+const uint8_t nv3_context_slots_d3d0[3] = {
+    NV10_2D_CLIP, NV3_3D_COLOR, NV3_3D_ZETA
+};
 
 static void
 nv4_graph_set_clip(nv_t *d, unsigned method, uint32_t data)

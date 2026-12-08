@@ -32,17 +32,17 @@ nv_target_rows(const nv_t *d, const nv_2d_surface_t *surface, unsigned bytes, nv
     return target->bottom > target->top;
 }
 
-/* Fills the color and depth targets of the 3D surfaces, clipped to `clip` and to a swizzled target's size. Returns 1
-   when ready, 0 when the draw draws nothing: nothing is visible, or the surfaces it needs are not bound and set up or
-   start past their limit or video memory. The zeta of a swizzled target is swizzled as its color surface is. */
+/* Fills the color and depth targets of the 3D surfaces of `type`, 1 in rows and 2 swizzled, clipped to `clip` and to
+   a swizzled target's size. Returns 1 when ready, 0 when the draw draws nothing: another type, nothing is visible, or
+   the surfaces it needs are not bound and set up or start past their limit or video memory. The zeta of a swizzled
+   target is swizzled as its color surface is. */
 int
-nv_target_surfaces(const nv_t *d, unsigned color_bytes, unsigned depth_bytes, const int32_t clip[4],
+nv_target_surfaces(const nv_t *d, unsigned type, unsigned color_bytes, unsigned depth_bytes, const int32_t clip[4],
                    nv4_triangle_target_t *target)
 {
     nv_2d_surface_t color, depth;
-    nv_surface_3d(d, 2, color_bytes, &color);
-    nv_surface_3d(d, 3, depth_bytes, &depth);
-    const unsigned type = nv_surface_type(d) & 3;
+    nv_surface_3d(d, 2, color_bytes, type == 2, &color);
+    nv_surface_3d(d, 3, depth_bytes, type == 2, &depth);
     if (!type || type > 2 || !(nv_pgraph_valid(d) & 4) || (!color.swizzled && !color.pitch))
         return 0;
 

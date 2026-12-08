@@ -1,6 +1,7 @@
 /*
- * 86Box NVIDIA NV4 to NV15 Direct3D triangles (classes 54h and 55h): the methods' state, the gfx3d state it
- * translates to, and the vertices of the triangles a draw method names.
+ * 86Box NVIDIA NV4 to NV15 Direct3D triangles (classes 54h and 55h, and NV3's 48h, which PGRAPH takes into 54h's
+ * state up to the GeForce 256): the methods' state, the gfx3d state it translates to, and the vertices of the
+ * triangles a draw method names.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <math.h>
@@ -430,15 +431,12 @@ nv_d3d_triangles(nv_t *d, unsigned channel, const nv4_triangle_target_t *target,
     }
 }
 
-/* A draw method: its triangles into the 3D surfaces. One without a 3D surface bound, or whose surfaces or texture DMA
-   objects are not set up, is taken and draws nothing, as the 2D classes' draws without their state are. */
-static int
-nv4_graph_draw_triangles(nv_t *d, unsigned channel, unsigned subchannel, int multitexture, uint32_t indices)
+/* Draws the triangles of a draw method's word into the 3D surfaces of `type` (nv_target_surfaces). A draw whose
+   surfaces or texture DMA objects are not set up draws nothing, as the 2D classes' draws without their state do. */
+static void
+nv_d3d_draw(nv_t *d, unsigned channel, unsigned subchannel, int multitexture, unsigned type, uint32_t indices)
 {
     const nv4_triangle_state_t *state = &d->graph.d3d.channel[channel];
-    if (!(nv_pgraph_object(d, subchannel)[0] & 0x02000000))
-        return 1;
-
     const unsigned format = (nv_surface_formats(d) >> 8) & 15;
     const unsigned pixel_bytes = nv_target_pixel_bytes(format);
     /* the zeta for a Z test or write, or a stencil test */
@@ -447,8 +445,8 @@ nv4_graph_draw_triangles(nv_t *d, unsigned channel, unsigned subchannel, int mul
     nv4_triangle_target_t target;
     int32_t clip[4];
     nv_ctx_clip_3d(d, clip);
-    if (!nv_target_surfaces(d, pixel_bytes, depth_bytes, clip, &target))
-        return 1;
+    if (!nv_target_surfaces(d, type, pixel_bytes, depth_bytes, clip, &target))
+        return;
 
     target.multitexture = multitexture;
     target.dma_textures = 1;
@@ -457,10 +455,19 @@ nv4_graph_draw_triangles(nv_t *d, unsigned channel, unsigned subchannel, int mul
         if (!(texture->format & 3))
             continue;
         if (!nv_target_texture(d, subchannel, unit, texture->format & 3, texture->offset, &target))
-            return 1;
+            return;
     }
     nv_gfx3d_note_target(d, &target);
     nv_d3d_triangles(d, channel, &target, indices);
+}
+
+/* A draw method of 54h or 55h: its triangles into the surfaces of 53h's SURFACE_TYPE. One without a 3D surface bound
+   (word A bit 25) is taken and draws nothing. */
+static int
+nv4_graph_draw_triangles(nv_t *d, unsigned channel, unsigned subchannel, int multitexture, uint32_t indices)
+{
+    if (nv_pgraph_object(d, subchannel)[0] & 0x02000000)
+        nv_d3d_draw(d, channel, subchannel, multitexture, nv_surface_type(d) & 3, indices);
     return 1;
 }
 
@@ -571,6 +578,161 @@ nv_d3d6_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
            nv4_graph_draw_triangles(d, channel, subchannel, 1, data);
 }
 
+/* Class 48h, NV3's Direct3D 5 triangles, which the TNT family and the GeForce 256 have and the GeForce2 GTS has not
+   (envytools' hwtest pgraph.cc). PGRAPH takes its methods into 54h's state, for both textures (envytools' EmuD3D0 in
+   pgraph_class_d3d56.cc, and EmuEmuD3D0 in pgraph_class_emu_d3d56.cc, which agrees); a value they find invalid is a
+   data error, taken all the same. Where 54h's state has fields 48h leaves alone, two model choices: the texture
+   comes through DMA object A (TEXTURE_FORMAT bits 1:0, whose bit 0 PGRAPH keeps), and the texture map blend is
+   MODULATEALPHA (BLEND bits 3:0, which CONFIG keeps), the texel times the vertex colour, as NV3 draws the class and
+   NV10's emulation combines it (register combiner inputs 08040000h). */
+
+/* TEXTURE_FORMAT: bits 23:22, 19:17 and 30 clear (bits 31:28 at most 11), and levels from bits 27:24, at least 2, up
+   to bits 31:28 (EmuD3D0TexFormat). */
+static int
+nv4_d3d0_format_valid(uint32_t data)
+{
+    const unsigned max = data >> 28, min = (data >> 24) & 15;
+    return !(data & ~0xff31ffffu) && min >= 2 && min <= max && max <= 11;
+}
+
+/* TEXTURE_FORMAT into a texture's FORMAT: NV3's color format in bits 23:20 (A1R5G5B5, X1R5G5B5, A4R4G4B4, R5G6B5
+   and the rest R5G6B5) as 54h's 2-5, the color key enable (bit 16) into bit 2, the levels from bits 31:28 down to
+   27:24 into bits 15:12 and the square's size 2^(bits 31:28) into both sizes; bit 7 cleared. */
+static uint32_t
+nv4_d3d0_format(uint32_t format, uint32_t data)
+{
+    const unsigned max = data >> 28, min = (data >> 24) & 15, color = (data >> 20) & 15;
+    return (format & ~0x00fff787u) | 1u | ((data >> 14) & 4) | (color < 4 ? color + 2 : 5) << 8 |
+           ((max - min + 1) & 15) << 12 | max << 16 | max << 20;
+}
+
+/* FILTER into a texture's FILTER (EmuD3D0TexFilter): bits 4:1 and 12:9 kept, the LOD bias in bits 23:17 sign-extended
+   into bits 23:16, bit 15 cleared and bits 27 and 31 set. */
+static uint32_t
+nv4_d3d0_filter(uint32_t filter, uint32_t data)
+{
+    uint32_t bias = (data >> 17) & 0x7f;
+    bias |= (bias & 0x40) << 1;
+    return (filter & ~0x88ff9e1eu) | (data & 0x1e1e) | bias << 16 | 0x88000000u;
+}
+
+/* CONFIG: bits 9 and 14 clear, a cull mode, a Z compare 1-8, zeta and colour write modes up to 4, and a texel
+   interpolation up to 2 (EmuD3D0Config). */
+static int
+nv4_d3d0_config_valid(uint32_t data)
+{
+    return !(data & 0x4200) && (data & 0x3000) && nv_d3d_in(data, 16, 4, 1, 8) && nv_d3d_in(data, 20, 4, 0, 4) &&
+           nv_d3d_in(data, 24, 4, 0, 4) && nv_d3d_in(data, 0, 4, 0, 2);
+}
+
+/* CONFIG into both textures, BLEND and CONTROL (EmuD3D0Config). Texel interpolation 0 sets FORMAT's origin to 2,
+   interpolation 2 both filters to linear (2), others nearest (1); address modes 0 become 9. BLEND takes a 54h
+   shading of its own (mask bit 1, Gouraud, perspective, fog and blending on, no specular) and the factors, source
+   alpha and its complement, or destination colour and its complement (bit 29), one and one (28), with a zero
+   destination (30) or source (31). CONTROL: Z test and Z write while the zeta write mode (bits 22:20) is not 0, the Z
+   compare, cull 1, 1, 3 or 2 for bits 13:12, dithering, bit 15 into bit 23, colour writes while the colour write
+   mode is not 0, and the Z format; CONTROL1 and CONTROL2 become 80h and 222h. */
+static void
+nv4_d3d0_config(nv4_triangle_state_t *state, uint32_t data)
+{
+    static const uint8_t culls[4] = { 1, 1, 3, 2 };
+    const unsigned interpolation = data & 15;
+    const unsigned origin = interpolation ? 0 : 2, filter = interpolation == 2 ? 2 : 1;
+    const unsigned wrap_u = (data >> 4) & 3 ? (data >> 4) & 3 : 9, wrap_v = (data >> 6) & 3 ? (data >> 6) & 3 : 9;
+    const uint32_t depth = ((data >> 20) & 7) != 0;
+    unsigned source = 5, destination = 6;
+    if (data & 0x20000000) {
+        source = 9;
+        destination = 0xa;
+    }
+    if (data & 0x10000000)
+        source = destination = 2;
+    if (data & 0x40000000)
+        destination = 1;
+    if (data & 0x80000000)
+        source = 1;
+    for (unsigned unit = 0; unit < 2; unit++) {
+        nv4_texture_state_t *texture = &state->texture[unit];
+        texture->format = (texture->format & 0x00ffffcfu) | origin << 4 | wrap_u << 24 | wrap_v << 28;
+        texture->filter = (texture->filter & 0x88ffffffu) | filter << 24 | filter << 28;
+    }
+    state->blend = (state->blend & 0x00eeee00u) | 4 | 1u << 4 | 2u << 6 | 1u << 8 | 1u << 16 | 1u << 20 |
+                   source << 24 | (uint32_t) destination << 28;
+    state->control = (state->control & 0x0000bfffu) | depth << 14 | (data & 0xf0000) |
+                     (uint32_t) culls[(data >> 12) & 3] << 20 | 1u << 22 | ((data >> 15) & 1) << 23 | depth << 24 |
+                     (((data >> 24) & 7) ? 7u << 27 : 0) | 1u << 30;
+    state->stencil_func = 0x80;
+    state->stencil_operation = 0x222;
+}
+
+/* A draw: on the TNT family with PATCH_VALID, which the TNT's RM sets once colour and zeta surfaces are bound
+   (29.57's class048Validate), or under IGNORE_PATCHVALID; on the GeForce 256 with the colour surface bound (word A
+   bit 25). Into 5Ah's and 5Bh's surfaces in rows, or swizzled where the colour surface bound is a 52h (word A bit
+   14, envytools' MthdCtxSurf), whatever 53h's SURFACE_TYPE holds: a model choice, as envytools leaves the draw
+   untested. */
+static int
+nv4_d3d0_draw(nv_t *d, unsigned channel, unsigned subchannel, uint32_t indices)
+{
+    const uint32_t context_a = nv_pgraph_object(d, subchannel)[0];
+    if (nv_ctx_can_draw(d, context_a, 0x02000000, 0, (nv_surface_formats(d) >> 8) & 15))
+        nv_d3d_draw(d, channel, subchannel, 0, (context_a & 0x4000) ? 2 : 1, indices);
+    return 1;
+}
+
+/* Word `word` of a vertex (1000h-1FFCh), into PGRAPH's TLV registers in 54h's word order: the first, FOG_TRI, is
+   54h's specular word with the fog byte inverted (EmuD3D0TlvFogTri). The last, V, stores them in vertex slot FOG_TRI
+   bits 3:0 and draws the triangles of FOG_TRI bits 23:0, two of three indices as 54h's draw method's word, as NV3's
+   class 17h draws at each vertex. */
+static int
+nv4_d3d0_vertex(nv_t *d, unsigned channel, unsigned subchannel, unsigned word, uint32_t data)
+{
+    static const uint8_t order[8] = { 5, 4, 0, 1, 2, 3, 6, 7 };
+    nv4_triangle_state_t *state = &d->graph.d3d.channel[channel];
+    state->tlv[order[word]] = word ? data : data ^ 0xff000000u;
+    if (word != 7)
+        return 1;
+    const uint32_t fog_tri = state->tlv[5];
+    memcpy(state->vertex[fog_tri & 15], state->tlv, sizeof(state->tlv));
+    return nv4_d3d0_draw(d, channel, subchannel, fog_tri & 0xffffff);
+}
+
+static int
+nv4_d3d0_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
+{
+    nv4_triangle_state_t *state = &d->graph.d3d.channel[channel];
+    (void) cls;
+    if (method >= NV3_D3D_TEXTURE_OFFSET && method <= NV3_D3D_ALPHA)
+        d->graph.d3d.draw[channel].current = 0;
+    switch (method) {
+        case NV4_GRAPH_DMA_A: nv_bind_dma_aligned(d, subchannel, NV_BIND_DMA_A, 2, data); return 1;
+        case NV3_D3D_TEXTURE_OFFSET:
+            // any offset, into both textures (envytools' MthdD3D56TexOffset)
+            state->texture[0].offset = state->texture[1].offset = data;
+            return 1;
+        case NV3_D3D_TEXTURE_FORMAT:
+            nv_d3d_check(d, nv4_d3d0_format_valid(data));
+            for (unsigned unit = 0; unit < 2; unit++)
+                state->texture[unit].format = nv4_d3d0_format(state->texture[unit].format, data);
+            return 1;
+        case NV3_D3D_FILTER:
+            for (unsigned unit = 0; unit < 2; unit++)
+                state->texture[unit].filter = nv4_d3d0_filter(state->texture[unit].filter, data);
+            return 1;
+        case NV3_D3D_FOG_COLOR: state->fog = data & 0xffffff; return 1;
+        case NV3_D3D_CONFIG:
+            nv_d3d_check(d, nv4_d3d0_config_valid(data));
+            nv4_d3d0_config(state, data);
+            return 1;
+        case NV3_D3D_ALPHA:
+            // the alpha reference and compare into CONTROL bits 11:0, alpha test on (EmuD3D0Alpha)
+            nv_d3d_check(d, nv_d3d_in(data, 8, 4, 1, 8) && !(data >> 12));
+            state->control = (state->control & ~0x1fffu) | (data & 0xfff) | 0x1000;
+            return 1;
+        default: break;
+    }
+    return method >= NV3_D3D_TLVERTEX && nv4_d3d0_vertex(d, channel, subchannel, (method >> 2) & 7, data);
+}
+
 /* With NV4_TRACE=errors, after a refused method: the channel's texture, control and blend state, and the DMA objects
    the object's textures come through. */
 static void
@@ -622,6 +784,19 @@ const nv_class_t nv10_d3d6_class = {
     .gpu_safe = { 0, 0x1ffc },
     .method   = nv_d3d6_method,
     .report   = nv_d3d_report
+};
+
+/* 48h binds its clip (188h) and its colour and zeta surfaces (18Ch, 190h) where PGRAPH runs context methods; the
+   TNT's RM runs them itself (29.57's class048SetContextClip, class048SetContextSurfaceColor and
+   class048SetContextSurfaceZeta). */
+const nv_class_t nv4_d3d0_class = {
+    .id            = NV3_TEXTURED_TRIANGLE_CLASS,
+    .rules         = NV_CLASS_NOTIFY_DMA,
+    .gpu_safe      = { 0, 0x1ffc },
+    .context       = { 0x188, 0x190 },
+    .context_slots = nv3_context_slots_d3d0,
+    .method        = nv4_d3d0_method,
+    .report        = nv_d3d_report
 };
 
 /* NV3 (RIVA 128) class 17h, Direct3D 5 TLVERTEX triangles. The methods and their float conversions follow envytools

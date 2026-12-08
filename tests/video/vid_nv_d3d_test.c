@@ -93,6 +93,23 @@ nv_surface_formats(const nv_t *d)
     return surface_format;
 }
 
+const uint8_t nv3_context_slots_d3d0[3];
+
+uint32_t
+nv_surface_type(const nv_t *d)
+{
+    (void) d;
+    return 1;
+}
+
+int
+nv_ctx_can_draw(nv_t *d, uint32_t context_a, uint32_t bound, uint32_t valid, unsigned format)
+{
+    (void) d;
+    (void) valid;
+    return (context_a & bound) && format;
+}
+
 void
 nv_ctx_clip_3d(const nv_t *d, int32_t clip[4])
 {
@@ -102,10 +119,11 @@ nv_ctx_clip_3d(const nv_t *d, int32_t clip[4])
 }
 
 int
-nv_target_surfaces(const nv_t *d, unsigned color_bytes, unsigned depth_bytes, const int32_t clip[4],
+nv_target_surfaces(const nv_t *d, unsigned type, unsigned color_bytes, unsigned depth_bytes, const int32_t clip[4],
                    nv4_triangle_target_t *target)
 {
     (void) d;
+    (void) type;
     (void) depth_bytes;
     memset(target, 0, sizeof(*target));
     target->color_pitch = 64 * color_bytes;

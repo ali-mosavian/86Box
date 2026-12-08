@@ -331,7 +331,7 @@ nv10_graph_draw_primitive(nv_t *d, unsigned subchannel, nv10_celsius_t *celsius,
     const int stencil = depth_bits == 24 && (raster->raster_enables & NV10_CELSIUS_STENCIL_ENABLE);
     const unsigned depth_bytes = (raster->depth_enable || stencil) ? color_bytes : 0;
     nv4_triangle_target_t target;
-    if (!nv_target_surfaces(d, color_bytes, depth_bytes, celsius->target_clip, &target))
+    if (!nv_target_surfaces(d, nv_surface_type(d) & 3, color_bytes, depth_bytes, celsius->target_clip, &target))
         return 1;
 
     target.depth_bits = depth_bits;

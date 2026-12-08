@@ -55,7 +55,8 @@ const nv_register_block_t *const nv4_bar0[] = {
 #define NV4_FAMILY_CLASSES                                                                                             \
     &nv_ctx_clip_class, &nv_dvd_class, &nv_m2mf_class, &nv_surface_2d_class, &nv_ctx_rop_class,                        \
         &nv_ctx_pattern_class, &nv1_ctx_pattern_class, &nv_gdi_class, &nv3_gdi_4b_class, &nv_surface_swizzled_class,   \
-        &nv_surface_3d_class, &nv_d3d5_class, &nv_d3d6_class, &nv_ctx_chroma_class, &nv1_ctx_chroma_class,             \
+        &nv_surface_3d_class, &nv_d3d5_class, &nv_d3d6_class, &nv4_d3d0_class, &nv_ctx_chroma_class,                 \
+        &nv1_ctx_chroma_class,                                                                                         \
         &nv1_ctx_beta_class, &nv4_line_class, &nv4_triangle_class, &nv4_rect_class, &nv3_surface_destination_class,    \
         &nv3_surface_source_class, &nv3_surface_color_class, &nv3_surface_zeta_class, &nv_blit_class, &nv_iifc_class,  \
         &nv_ifc_class, &nv_ctx_beta4_class, &nv_sifc76_class, &nv_sifm_class, &nv1_line_class, &nv1_triangle_class,  \
@@ -85,10 +86,12 @@ const nv_class_t *const nv5_classes[] = {
 };
 
 /* The classes the TNT and the TNT2 have, from envytools' hardware test of invalid classes (nv04_pgraph.cc,
-   test_invalid_class): the TNT alone has the patchcord operations 10h, 11h, 13h, 15h and 67h. */
-const uint8_t nv4_hw_classes[] = { NV4_HW_CLASSES,       NV1_OP_CLIP_CLASS,          NV1_OP_BLEND_AND_CLASS,
-                                   NV1_OP_ROP_AND_CLASS, NV1_OP_CHROMA_CLASS,        NV4_OP_BLEND_PREMULT_CLASS, 0 };
-const uint8_t nv5_hw_classes[] = { NV4_HW_CLASSES, 0 };
+   test_invalid_class): NV3's D3D0 48h, which the GeForce2 GTS drops, and the TNT alone the patchcord operations 10h,
+   11h, 13h, 15h and 67h. */
+const uint8_t nv4_hw_classes[] = { NV4_HW_CLASSES,       NV3_TEXTURED_TRIANGLE_CLASS, NV1_OP_CLIP_CLASS,
+                                   NV1_OP_BLEND_AND_CLASS, NV1_OP_ROP_AND_CLASS,      NV1_OP_CHROMA_CLASS,
+                                   NV4_OP_BLEND_PREMULT_CLASS, 0 };
+const uint8_t nv5_hw_classes[] = { NV4_HW_CLASSES, NV3_TEXTURED_TRIANGLE_CLASS, 0 };
 
 /* Creative's AGP TNT. Straps (the TNT datasheet's TVD[10:0], NVIDIA's nv4ref.h): 66 MHz bus, subsystem IDs from the
    BIOS, 1024K 2-bank memory 128 bits wide, AGP, 13.5 MHz crystal, no TV, AGP 2x pipelined, which the BIOS turns into

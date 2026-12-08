@@ -233,6 +233,38 @@ family `pgraph_class_emu_d3d56.cc`):
   alpha mask is `7F000000h` (`nvCalculateSurfaceParams`,
   `nvSetD3DSurfaceState`, XP 29.57) and never sets `55h`'s alpha write.
 
+Class 48h, NV3's Direct3D 5 triangles, is on the TNT, the TNT2 and the
+GeForce 256, not on the GeForce2 GTS (envytools' `test_invalid_class`).
+PGRAPH takes its methods into 54h's state, for both textures (envytools'
+`EmuD3D0`; `EmuEmuD3D0` on the GeForce 256 agrees):
+
+- `304h` takes any texture offset. `308h` FORMAT gives NV3's colour format
+  (bits 23:20) as 54h's 2-5, the colour key bit, the levels from bits
+  31:28 down to 27:24 and a 2^(bits 31:28) square. `30Ch` FILTER keeps bits
+  4:1 and 12:9 and the LOD bias of bits 23:17. `310h` is the fog colour.
+- `314h` CONFIG sets the origin, filters and address modes (0 becomes 9)
+  of both textures, BLEND's shading and factors, and CONTROL's Z test and
+  write, compare, cull, dithering and colour writes; CONTROL1 and 2 become
+  `80h` and `222h`. `318h` ALPHA sets CONTROL bits 11:0 and the alpha test.
+- The vertex words (`1000h` on, `20h` each) go to the TLV registers;
+  FOG_TRI is 54h's specular word with the fog byte inverted. The last word
+  stores them in slot FOG_TRI bits 3:0 and draws the triangles of its bits
+  23:0, two of three indices as 54h's draw word.
+- `188h`-`190h` bind the clip, the colour surface (`5Ah`, word A bit 25,
+  bit 14 for a swizzled `52h`) and the zeta (`5Bh`, bit 26) where PGRAPH
+  runs context methods. On the TNT they trap and the RM runs them (29.57
+  `class048SetContextSurfaceColor`, `...Zeta`, `...Clip`);
+  `class048Validate` sets PATCH_VALID once both surfaces are bound, the
+  rule nouveau's NV4 code keeps.
+- Model choices, as envytools leaves the draw untested: the texture comes
+  through DMA object A, its map is MODULATEALPHA (NV10's emulation
+  combines texture times diffuse, `08040000h`, as NV3 draws the class),
+  and the surfaces are 5Ah's and 5Bh's in rows, swizzled only under word A
+  bit 14, whatever 53h's SURFACE_TYPE holds.
+- Before, the class was missing and its methods raised ILLEGAL_MTHD; the
+  nvclass `48-flat` case stopped its channel on every TNT and GeForce 256
+  driver.
+
 ## Driver behaviour
 
 Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.md).
@@ -717,7 +749,9 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
 - nouveau `nvreg.h` and `nv04_crtc.c`: CR25 and CR2D bits and PCRTC
   `CONFIG` bit 0 on every NV4 and later chip.
 - envytools `hwtest/pgraph_state.cc`: the vertex state's masks and what
-  DEBUG_0 and DEBUG_1 writes reset.
+  DEBUG_0 and DEBUG_1 writes reset; `hwtest/pgraph_class_d3d56.cc` and
+  `pgraph_class_emu_d3d56.cc`: class 48h's methods (`EmuD3D0`,
+  `EmuEmuD3D0`).
 - Linux rivafb `riva_hw.c` (NVIDIA, 1993-1999) and nvidiafb `nv_hw.c`
   and `nv_setup.c` (NVIDIA, 1993-2003): the NV_ARCH_04 cursor in instance
   memory.

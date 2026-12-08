@@ -99,6 +99,7 @@ typedef struct {
     uint32_t combine_alpha[2], combine_color[2], combine_constant;
     uint32_t stencil_func, stencil_operation;
     uint32_t vertex[16][10];
+    uint32_t tlv[8]; /* class 48h's vertex words (PGRAPH's TLV registers) in 54h's order, until V stores them */
 } nv4_triangle_state_t;
 
 /* Where a 3D draw goes: the color and depth surfaces, clipped, and where each texture's texels are. */

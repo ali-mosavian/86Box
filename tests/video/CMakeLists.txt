@@ -439,6 +439,7 @@ if(BUILD_TESTING)
         "2d:DVD overlay formats"
         "2d:GDI text"
         "2d:NV1 pattern on 16-bit"
+        "3d:D3D0 triangle"
         "3d:open clip" "3d:NV10 triangle classes" "3d:D3D methods" "3d:Celsius state methods" "3d:Celsius warnings ignore the value" "3d:Celsius draws without state" "3d:held across methods" "3d:held across scaled images" "3d:held across texture from CPU"
         "3d:held across surfaces" "3d:held across images" "3d:held across lines and triangles" "3d:held across M2MF"
         "3d:held DMA textures" "3d:DMA texture cache" "3d:texture map" "3d:busy time" "3d:Celsius logic op" "3d:Celsius spot methods"

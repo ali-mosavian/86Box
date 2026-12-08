@@ -182,18 +182,20 @@ nv10_bind_surface_2d(nv_t *d, unsigned subchannel, int swizzled, uint32_t instan
 
 /* NV10 patches the chroma, pattern, ROP, beta or clip object a 2D object uses, or an NV3 surface (envytools'
    nv04_pgraph_set_ctx and MthdCtxSurf): the slot's bit in word A, set unless the object is NULL (30h). A destination
-   surface also sets bit 14 for a swizzled one (52h, NV15's 9Eh), though only 58h is the right class. */
+   or colour surface also sets bit 14 for a swizzled one (52h, NV15's 9Eh), though only 58h or 5Ah is the right
+   class. */
 void
 nv10_bind_context(nv_t *d, unsigned subchannel, unsigned slot, uint32_t instance)
 {
-    static const uint8_t classes[] = { NV4_CHROMA_CLASS,  NV4_PATTERN_CLASS,     NV3_ROP_CLASS,
-                                       NV1_BETA_CLASS,    NV4_BETA4_CLASS,       NV1_CLIP_CLASS,
-                                       NV1_PATTERN_CLASS, NV3_SURFACE_DST_CLASS, NV3_SURFACE_SRC_CLASS, 0 };
-    static const uint32_t masks[] = { 1u << 12, 1u << 27, 1u << 28, 1u << 29, 1u << 30, 1u << 13, 1u << 27, 1u << 25,
-                                      1u << 26, 1u << 12 };
+    static const uint8_t classes[] = { NV4_CHROMA_CLASS,        NV4_PATTERN_CLASS,       NV3_ROP_CLASS,
+                                       NV1_BETA_CLASS,          NV4_BETA4_CLASS,         NV1_CLIP_CLASS,
+                                       NV1_PATTERN_CLASS,       NV3_SURFACE_DST_CLASS,   NV3_SURFACE_SRC_CLASS,
+                                       0,                       NV3_SURFACE_COLOR_CLASS, NV3_SURFACE_ZETA_CLASS };
+    static const uint32_t masks[] = { 1u << 12, 1u << 27, 1u << 28, 1u << 29, 1u << 30, 1u << 13,
+                                      1u << 27, 1u << 25, 1u << 26, 1u << 12, 1u << 25, 1u << 26 };
     const unsigned object_class = nv_ramin_readl(d, instance << 4) & 0xfff;
     const unsigned expected = slot == NV1_2D_CHROMA ? d->chip->graph_nv1_chroma : classes[slot];
-    const uint32_t swizzle = slot == NV3_2D_DST ? 0x4000u : 0;
+    const uint32_t swizzle = slot == NV3_2D_DST || slot == NV3_3D_COLOR ? 0x4000u : 0;
     nv_bind_checked(d, subchannel, object_class != NV1_NULL_CLASS && object_class != expected, 0, masks[slot] | swizzle,
                     (object_class != NV1_NULL_CLASS ? masks[slot] : 0)
                         | (nv_bind_swizzled(d, object_class) ? swizzle : 0));

@@ -2397,6 +2397,73 @@ test_3d_swizzled_target(void)
     nv3_rig_destroy(r);
 }
 
+#define H_D3D0_CLIP 0x1014u
+
+/* Class 48h, NV3's Direct3D 5 triangles, which every chip here but the GeForce2 GTS has (envytools' hwtest EmuD3D0
+   and EmuEmuD3D0). A 5Ah colour surface, X1R5G5B5 at 0, 128 bytes a row, and a 19h clip of 64x64; a white 4x4
+   X1R5G5B5 texture at 8000h through DMA object A; red vertices at (8, 8), (40, 8) and (8, 40), the third's FOG_TRI
+   naming triangle (2, 1, 0). Their fog byte 0, which PGRAPH stores inverted, leaves the colour unfogged under the
+   blue fog colour. The TNT's RM runs 188h-190h itself (29.57's class048SetContextSurfaceColor) and sets PATCH_VALID
+   (class048Validate); the TNT2 and the GeForce 256 bind in PGRAPH. Before, the class's methods raised ILLEGAL_MTHD on
+   every chip, and the 3.68 RM's channel stopped there. */
+static void
+test_3d_d3d0_triangle(void)
+{
+    static const float corners[3][2] = { { 8, 8 }, { 40, 8 }, { 8, 40 } };
+    const int          software = !tnt->context_methods;
+
+    if (tnt->board == NV3_RIG_GEFORCE2)
+        return; /* no 48h: "hardware class lists" */
+    nv3_rig_t *r = nv4_2d_setup(4, software ? 0x01000048u : 0x48u, 0);
+    if (!software) /* IGNORE_PATCHVALID, as NVIDIA's drivers set DEBUG_3 (FAD4FF31h, F5DE0830h) */
+        wr(r, 0x40008c, tnt->context_methods | tnt->operation_method | 0x80000000u);
+    nv4_ramht(r, H_SURFACE_3D, 0x14800);
+    wr(r, NV4_PRAMIN + 0x14800, 0x5a);
+    nv4_method(r, 2, 0, H_SURFACE_3D);
+    nv4_method(r, 2, 0x184, H_VRAM);
+    nv4_method(r, 2, 0x300, 0x01000000);
+    nv4_method(r, 2, 0x308, 128);
+    nv4_method(r, 2, 0x30c, 0);
+    nv4_ramht(r, H_D3D0_CLIP, 0x14810);
+    wr(r, NV4_PRAMIN + 0x14810, 0x19);
+    nv4_method(r, 3, 0, H_D3D0_CLIP);
+    nv4_method(r, 3, 0x300, 0);
+    nv4_method(r, 3, 0x304, 64 << 16 | 64);
+    for (unsigned texel = 0; texel < 16; texel += 2)
+        put32(r, 0x8000 + texel * 2, 0x7fff7fff);
+
+    nv4_method(r, 1, 0x184, H_VRAM);
+    if (!software) {
+        nv4_method(r, 1, 0x188, H_D3D0_CLIP);
+        nv4_method(r, 1, 0x18c, H_SURFACE_3D);
+    }
+    nv4_method(r, 1, 0x304, 0x8000);
+    nv4_method(r, 1, 0x308, 1u << 20 | 2u << 24 | 2u << 28);
+    nv4_method(r, 1, 0x30c, 0);
+    nv4_method(r, 1, 0x310, 0x000000ff);
+    nv4_method(r, 1, 0x314, 0x440811f0);
+    nv4_method(r, 1, 0x318, 0x800);
+    for (unsigned v = 0; v < 3; v++) {
+        const uint32_t base = 0x1000 + v * 0x20;
+        nv4_method(r, 1, base, v == 2 ? 0x00222012u : v * 0x111111u);
+        nv4_method(r, 1, base + 4, 0xffff0000);
+        nv4_method(r, 1, base + 8, f32(corners[v][0]));
+        nv4_method(r, 1, base + 12, f32(corners[v][1]));
+        nv4_method(r, 1, base + 16, f32(0.5f));
+        nv4_method(r, 1, base + 20, f32(1.0f));
+        nv4_method(r, 1, base + 24, f32(0.5f));
+        nv4_method(r, 1, base + 28, f32(0.5f));
+    }
+    CHECK(vram16_at(r, 12 * 128 + 16 * 2) == 0x7c00 && vram16_at(r, 36 * 128 + 10 * 2) == 0x7c00,
+          "(16, 12) and (10, 36) inside the triangle: %04x %04x", vram16_at(r, 12 * 128 + 16 * 2),
+          vram16_at(r, 36 * 128 + 10 * 2));
+    CHECK(vram16_at(r, 44 * 128 + 44 * 2) == 0 && vram16_at(r, 4 * 128 + 4 * 2) == 0,
+          "(44, 44) and (4, 4) outside it: %04x %04x", vram16_at(r, 44 * 128 + 44 * 2), vram16_at(r, 4 * 128 + 4 * 2));
+    CHECK(!rd(r, 0x400100) && rd(r, 0x3210) == rd(r, 0x3270), "INTR %08x, CACHE1 PUT %03x GET %03x", rd(r, 0x400100),
+          rd(r, 0x3210), rd(r, 0x3270));
+    nv3_rig_destroy(r);
+}
+
 /* The GeForce 256 has the TNT's triangle classes under its own numbers too: 94h (D3D5) and 95h (D3D6) beside 54h and 55h
    (envytools' hardware test). Utah-GLX (Debian 3.0) creates 94h on the GeForce 256 and its first method (300h) was
    refused: glxgears stopped at a black window. 94h draws nv4_d3d_triangle's red triangle; 95h, whose combiners are
@@ -6618,6 +6685,7 @@ static const test_t twod_tests[] = {
 static const test_t threed_tests[] = {
     { "open clip",           test_3d_open_clip           },
     { "swizzled target",     test_3d_swizzled_target     },
+    { "D3D0 triangle",       test_3d_d3d0_triangle       },
     { "NV10 triangle classes", test_3d_nv10_triangle_classes },
     { "D3D methods",         test_3d_d3d_methods         },
     { "Celsius state methods", test_3d_celsius_state_methods },

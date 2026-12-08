@@ -2029,8 +2029,10 @@ static void s_tnt_map(nvc *n, int phase)
 
 /* ---- NV3 Direct3D 5 class 48h ---- */
 
-/* Surfaces 5Ah (color) and 5Bh (zeta) take the 58h methods. The texture and the vertices are pure green, so the
-   texture function and the fog leave green whatever their reading. */
+/* Surfaces 5Ah (color) and 5Bh (zeta) take the 58h methods, from the TNT on with a DMA object (184h). The texture and
+   the vertices are pure green, so the texture function and the fog leave green whatever their reading. The GeForce2
+   GTS has no 48h in PGRAPH (envytools' hwtest, test_invalid_class): its RMs grant the object, and its first method
+   raises ILLEGAL_MTHD, which stops the channel. */
 static void nv3_d3d(nvc *n)
 {
     static nvc_target t;
@@ -2049,17 +2051,25 @@ static void nv3_d3d(nvc *n)
         nvc_case_skip(n, "class refused");
         return;
     }
+    if (n->chip >= 0x15) {
+        nvc_case_skip(n, "no 48h in NV15's PGRAPH: its methods raise ILLEGAL_MTHD");
+        return;
+    }
     /* NV4's RMs after 3.68 give one of 5Ah and 5Bh per channel. The case neither tests nor writes Z, so it then
        draws without a zeta surface. */
     hz = nvc_object_try(n, 0x5B, 0);
     if (!hz)
         t.note = "no zeta surface: the RM gives one of 5Ah and 5Bh per channel";
     nvc_use(n, SURF, hc);
+    if (n->chip >= 4)
+        nvc_m(n, SURF, 0x184, n->vram.handle);
     nvc_m(n, SURF, 0x300, 0x01000000u);
     nvc_m(n, SURF, 0x308, t.pitch);
     nvc_m(n, SURF, 0x30C, t.offset);
     if (hz) {
         nvc_use(n, CTX, hz);
+        if (n->chip >= 4)
+            nvc_m(n, CTX, 0x184, n->vram.handle);
         nvc_m(n, CTX, 0x300, 0x01010001u);
         nvc_m(n, CTX, 0x308, t.pitch);
         nvc_m(n, CTX, 0x30C, zeta);

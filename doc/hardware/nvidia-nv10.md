@@ -284,6 +284,10 @@ window in `102h`, `104h` and `106h`, as in its packed modes.
   ([Celsius](nvidia-nv15-celsius.md); envytools' hardware test lists all four on the GeForce 256). Utah-GLX
   (Debian 3.0) creates `94h` on the GeForce 256; its first COLOR_KEY (`300h`) was refused and glxgears stopped at a
   black window.
+- NV3's Direct3D class `48h` is there too (the GeForce2 GTS drops it): PGRAPH takes its methods into `54h`'s state,
+  as on the TNT ([NV4](nvidia-nv4.md#direct3d); envytools' `EmuEmuD3D0`, which feeds the same state to Celsius).
+  Its context methods bind the clip and the `5Ah`/`5Bh` surfaces (word A bits 13, 25 and 26), and a draw needs the
+  colour surface bound. Before, its methods raised ILLEGAL_MTHD.
 - The cursor takes 32-bit A8R8G8B8 images (`cursor_argb`, `600810h` bit 12), as on NV15. NVIDIA's drivers disagree
   here, and the later one decides; no hardware test was made. ForceWare 71.89 (XP), the last driver for the chip,
   draws the pointer as a 64×64 32-bit image (`600810h` = `14011101h`, from the boot desktop on), and turns to
