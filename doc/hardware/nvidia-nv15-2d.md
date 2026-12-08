@@ -1057,6 +1057,15 @@ index 4.
 A value outside these ranges is a data error under DEBUG_3 bit 20 and is stored all the same (envytools'
 `pgraph_class_sifm.cc`).
 
+PGRAPH keeps each value in a context word (envytools' `Dvd::mthds`): IMAGEOUT_POINT at vertex 0's X and vertex 4's Y,
+IMAGEOUT_SIZE as vertex 1 (the right edge, the height), IMAGEOUT_FORMAT and _OFFSET as surface 4's pitch, offset and
+SURFACE_FORMAT bits 19:16 (`Eh`, `Fh`), the DU_DX steps in `40050Ch` and `400584h`, the DV_DY steps at vertex 3 (Y the
+input's, X the overlay's), the sizes in MISC24 (`400510h`, `400570h`, `400574h`), the points in `40057Ch` and `400580h`,
+the pitches in DMA_PITCH's halves, the offsets in `401000h` and `401004h`, and the colour formats in DVD_FORMAT
+(`400764h`; `400774h` on the NV10 family). The resource managers save and restore all of them with a channel
+(`nvHalGrUnloadChannelContext_NV04` and `_NV10`), so a channel switched out between its setup and OVERLAY_POINT draws
+its own picture when it returns.
+
 Detonator 3.68, 30.82 and 71.84 for Win98 send one `38h` draw for a YUY2 overlay on the TNT and TNT2 (`NV4_TRACE`):
 IMAGEIN is the application's 320×240 surface (`031Ch` `00010280h`), IMAGEOUT the buffer the overlay then shows (`0304h`
 `01E00140h`, 480 rows; 3.68 322 wide), DU_DX 1.0, and OVERLAY the same buffer, size and steps as IMAGEIN with format 3 and

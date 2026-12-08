@@ -1927,6 +1927,72 @@ test_2d_image_cursor_across_switch(void)
     nv3_rig_destroy(r);
 }
 
+/* A DVD subpicture (38h) of a 4x4 YUY2 image at `in` into a 4x4 output at `out`, pitch 20h each, the overlay picture
+   TRANSPARENT; with `draw` OVERLAY_POINT (33Ch) last. */
+static void
+dvd_setup(nv3_rig_t *r, uint32_t out, uint32_t in, int draw)
+{
+    static const uint32_t methods[] = {
+        0, 0x00040004, 0x00010020, 0, 0x100000, 0x100000, 0x00040004, 0x00010020, 0, 0, 0x100000, 0x100000,
+        0x00040004, 0x00030020, 0,
+    };
+
+    nv4_method(r, 1, 0x184, H_VRAM);
+    nv4_method(r, 1, 0x188, H_VRAM);
+    nv4_method(r, 1, 0x18c, H_VRAM);
+    for (unsigned i = 0; i < sizeof(methods) / sizeof(methods[0]); i++)
+        nv4_method(r, 1, 0x300 + 4 * i, i == 3 ? out : i == 8 || i == 14 ? in : methods[i]);
+    if (draw)
+        nv4_method(r, 1, 0x33c, 0);
+}
+
+/* The DVD subpicture keeps its methods' values in the PGRAPH words envytools' hwtest maps them to
+   (pgraph_class_sifm.cc): the vertex RAM, SOURCE_COLOR, MISC24, MISC32, surface 4, DMA_PITCH, DVD_FORMAT and the DMA
+   offsets. NVIDIA's resource managers save all of them with a channel (nvHalGrUnloadChannelContext_NV04 and _NV10), so
+   a channel switched out between its setup and its OVERLAY_POINT draws its own picture when it comes back. Before, the
+   class kept them apart from PGRAPH, and the draw took the other channel's. */
+static void
+test_2d_dvd_across_switch(void)
+{
+    const uint32_t dma_pitch = tnt->board < NV3_RIG_GEFORCE256 ? 0x400760 : 0x400770;
+    const struct {
+        uint32_t first, last;
+    } ranges[] = {
+        { 0x400570, 0x400584 }, { 0x400640, 0x400680 }, { 0x400724, 0x400724 }, { dma_pitch, dma_pitch + 4 },
+        { 0x401000, 0x401004 },
+    };
+    nv3_rig_t *r = nv4_2d_setup(6, 0x01000038, 0);
+    uint32_t   saved[RM_2D_WORDS], dvd[32];
+    unsigned   n = 0, wrong = 0;
+
+    for (unsigned at = 0; at < 4 * 0x20; at += 4) {
+        put32(r, 0x4000 + at, 0xf051a551); /* this channel's image */
+        put32(r, 0x5000 + at, 0x12345678); /* the other's */
+        put32(r, 0x6000 + at, 0x11223344);
+        put32(r, 0x7000 + at, 0x11223344);
+    }
+    dvd_setup(r, 0x6000, 0x4000, 0);
+    rm_2d_unload(r, saved);
+    for (unsigned i = 0; i < sizeof(ranges) / sizeof(ranges[0]); i++)
+        for (uint32_t addr = ranges[i].first; addr <= ranges[i].last; addr += 4)
+            dvd[n++] = rd(r, addr);
+    dvd_setup(r, 0x7000, 0x5000, 1);
+    rm_2d_load(r, saved);
+    n = 0;
+    for (unsigned i = 0; i < sizeof(ranges) / sizeof(ranges[0]); i++)
+        for (uint32_t addr = ranges[i].first; addr <= ranges[i].last; addr += 4)
+            wr(r, addr, dvd[n++]);
+    nv4_method(r, 1, 0x33c, 0);
+    for (unsigned y = 0; y < 4; y++)
+        for (unsigned x = 0; x < 2; x++) {
+            wrong += vram32(r, 0x6000 + y * 0x20 + x * 4) != 0xf051a551;
+            wrong += vram32(r, 0x7000 + y * 0x20 + x * 4) != 0x12345678;
+        }
+    CHECK(!wrong, "%u words wrong: this channel's first %08x, the other's %08x, CACHE1 PUT %03x GET %03x", wrong,
+          vram32(r, 0x6000), vram32(r, 0x7000), rd(r, 0x3210), rd(r, 0x3270));
+    nv3_rig_destroy(r);
+}
+
 /* The solid-shape forms envytools' hwtest gives classes 5Ch and 5Dh (pgraph_class_solid.cc) beside the 16-bit ones:
    5Ch's CPOLYLINE (600h + 8i the color, 604h + 8i the point it draws to); 5Dh's TRIANGLE32 (320h-334h, X then Y of three
    vertices, 334h draws), its 32-bit mesh (480h + 8i X, 484h + 8i Y, which draws), CTRIANGLE (500h + 10h·i the color,
@@ -6239,6 +6305,7 @@ static const test_t twod_tests[] = {
     { "scaled image (class 63)", test_2d_scaled_63 },
     { "DVD subpicture",          test_2d_dvd_transparent        },
     { "DVD methods",             test_2d_dvd_methods            },
+    { "DVD across a switch",     test_2d_dvd_across_switch      },
     { "context methods",         test_2d_context_methods        },
     { "wrong-class binds",       test_2d_wrong_class_binds      },
     { "invalid methods",         test_2d_invalid_methods        },

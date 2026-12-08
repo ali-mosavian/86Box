@@ -16,6 +16,18 @@ nv_image_cursor(nv_t *d)
     return &d->graph.image.cursor;
 }
 
+/* SIZE_IN of an image from the CPU or a texture upload: the cursor starts again at its first pixel, and vertex 3 holds
+   the width and the height negated (envytools' MthdIfcSize). */
+void
+nv_image_set_size(nv_t *d, uint32_t data)
+{
+    nv_image_state_t *state = &d->graph.image;
+    state->cursor.in_size = data;
+    state->cursor.column = state->cursor.row = 0;
+    state->vertex3[0] = data & 0xffff;
+    state->vertex3[1] = -(data >> 16);
+}
+
 /* Sets the low (`half` 0) or high 16 bits of `word`. */
 static void
 nv_image_set_half(uint32_t *word, unsigned half, uint32_t value)
@@ -36,7 +48,7 @@ nv_image_register_read(nv_t *d, uint32_t addr, int completes)
     const unsigned        axis   = (addr >> 7) & 1;
     nv_pgraph_settle(d);
     switch ((addr >> 2) & 0x1f) {
-        case 3: return axis ? -(cursor->in_size >> 16) : cursor->in_size & 0xffff;
+        case 3: return d->graph.image.vertex3[axis];
         case 4: return (uint32_t) (int16_t) (cursor->point >> (axis * 16));
         case 5: return (cursor->out_size >> (axis * 16)) & 0xffff;
         case 6: return axis ? cursor->row : cursor->column;
@@ -51,7 +63,10 @@ nv_image_register_write(nv_t *d, uint32_t addr, uint32_t value)
     const unsigned  axis   = (addr >> 7) & 1;
     nv_pgraph_settle(d);
     switch ((addr >> 2) & 0x1f) {
-        case 3: nv_image_set_half(&cursor->in_size, axis, axis ? -value : value); return;
+        case 3:
+            d->graph.image.vertex3[axis] = value;
+            nv_image_set_half(&cursor->in_size, axis, axis ? -value : value);
+            return;
         case 4: nv_image_set_half(&cursor->point, axis, value); return;
         case 5: nv_image_set_half(&cursor->out_size, axis, value); return;
         case 6: *(axis ? &cursor->row : &cursor->column) = value; return;
@@ -197,8 +212,7 @@ nv_image_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
             state->cursor.out_size = data;
             return 1;
         case 8:
-            state->cursor.in_size = data;
-            state->cursor.column = state->cursor.row = 0;
+            nv_image_set_size(d, data);
             return 1;
         default:
             if (method < NV4_IFC_COLOR)

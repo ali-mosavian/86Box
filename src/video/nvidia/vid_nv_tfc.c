@@ -58,8 +58,7 @@ nv10_tfc_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
             cursor->point = data;
             return 1;
         case NV10_TFC_SIZE:
-            cursor->in_size = data;
-            cursor->column = cursor->row = 0;
+            nv_image_set_size(d, data);
             return 1;
         case NV10_TFC_CLIP_HORIZONTAL:
         case NV10_TFC_CLIP_VERTICAL:

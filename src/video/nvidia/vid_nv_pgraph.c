@@ -833,4 +833,18 @@ nv4_graph_bar0_write(nv_t *d, uint32_t addr, uint32_t value)
     nv_pgraph_write(d, addr - 0x400000, value);
 }
 
+/* PGRAPH register `addr` (from 400000h) as BAR0 reads and writes it, for a class that keeps its methods' values in the
+   context words the resource managers save with a channel. */
+uint32_t
+nv_pgraph_register(nv_t *d, uint32_t addr)
+{
+    return nv_pgraph_read(d, addr, 1);
+}
+
+void
+nv_pgraph_set_register(nv_t *d, uint32_t addr, uint32_t value)
+{
+    nv_pgraph_write(d, addr, value);
+}
+
 const nv_register_block_t nv_pgraph_registers = { 0x400000, 0x40100f, nv4_graph_bar0_read, nv4_graph_bar0_write };

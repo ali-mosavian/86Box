@@ -551,6 +551,7 @@ typedef struct {
 
 typedef struct {
     nv_2d_cursor_t       cursor;
+    uint32_t             vertex3[2]; /* vertex 3's X and Y words: SIZE_IN's width and height negated, or a DVD step */
     uint32_t             low; /* the first word of a 64-bit pair */
     uint32_t             palette_offset, index_format;
     nv_stretched_image_t stretched;
@@ -581,13 +582,6 @@ typedef struct {
     uint32_t clip_point, clip_size, output_point, output_size;
     uint32_t du_dx, dv_dy, input_size, input_format, input_offset;
 } nv_scaled_state_t;
-
-/* vid_nv_dvd.c */
-typedef struct {
-    uint32_t out_point, out_size, out_format, out_offset;
-    uint32_t in_du_dx, in_dv_dy, in_size, in_format, in_offset, in_point;
-    uint32_t overlay_format;
-} nv_dvd_state_t;
 
 /* vid_nv_m2mf.c */
 typedef struct {
@@ -709,7 +703,6 @@ typedef struct {
     nv_tfc_state_t       tfc;
     nv_blit_state_t      blit;
     nv_scaled_state_t    scaled;
-    nv_dvd_state_t       dvd;
     nv_m2mf_state_t      m2mf;
     nv_d3d_state_t       d3d;
     nv10_celsius_state_t celsius;
@@ -1299,6 +1292,8 @@ void                             nv_pgraph_finish_work(void *priv);
 void                             nv10_pgraph_charge(nv_t *d, uint64_t core_cycles, uint64_t bytes);
 void                             nv10_pgraph_charge_each(nv_t *d, uint64_t core_cycles, uint64_t bytes,
                                                          uint64_t count);
+uint32_t                         nv_pgraph_register(nv_t *d, uint32_t addr);
+void                             nv_pgraph_set_register(nv_t *d, uint32_t addr, uint32_t value);
 extern const nv_register_block_t nv_pgraph_registers;
 
 /* vid_nv_held.c */
@@ -1402,6 +1397,7 @@ extern const nv_class_t nv3_surface_zeta_class;
 
 /* vid_nv_image.c */
 nv_2d_cursor_t         *nv_image_cursor(nv_t *d);
+void                    nv_image_set_size(nv_t *d, uint32_t data);
 uint32_t                nv_image_register_read(nv_t *d, uint32_t addr, int completes);
 void                    nv_image_register_write(nv_t *d, uint32_t addr, uint32_t value);
 extern const nv_class_t nv_iifc_class;

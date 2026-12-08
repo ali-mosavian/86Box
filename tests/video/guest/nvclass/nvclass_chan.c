@@ -719,6 +719,95 @@ static void free_client_pending(nvc *n)
     nvc_case_end(n, 0);
 }
 
+/* ---- the DVD subpicture across a switch ---- */
+
+/* 38h, as NVIDIA's drivers draw on every chip: A sends every method but OVERLAY_POINT (33Ch), B draws a picture of its
+   own, then A's OVERLAY_POINT draws A's. PGRAPH keeps the values in context words the RM saves (envytools'
+   Dvd::mthds: the vertex RAM, MISC24, MISC32, surface 4, DMA_PITCH, DVD_FORMAT and DMA_OFFSET; see
+   nvidia-nv15-2d.md). 4x4 YUY2 images of one pair word each, steps 1.0, the overlay TRANSPARENT (3), into the target's
+   pairs 0-1 (A) and 4-5 (B), one 32-bit word a pair. */
+static void dvd_methods(nvc *n, const nvc_target *t, u32 in, u32 x)
+{
+    u32 m[15];
+    nvc_m(n, OBJ, 0x184, n->vram.handle);
+    nvc_m(n, OBJ, 0x188, n->vram.handle);
+    nvc_m(n, OBJ, 0x18C, n->vram.handle);
+    m[0]  = x;
+    m[1]  = 4u << 16 | 4;
+    m[2]  = 1u << 16 | t->pitch;
+    m[3]  = t->offset;
+    m[4]  = 0x100000;
+    m[5]  = 0x100000;
+    m[6]  = 4u << 16 | 4;
+    m[7]  = 1u << 16 | 64;
+    m[8]  = in;
+    m[9]  = 0;
+    m[10] = 0x100000;
+    m[11] = 0x100000;
+    m[12] = 4u << 16 | 4;
+    m[13] = 3u << 16 | 64;
+    m[14] = in;
+    nvc_mv(n, OBJ, 0x300, m, 15);
+}
+
+/* A 4x4 picture of `word` at 64-byte pitch, and its reference at pairs `pair` and `pair` + 1. */
+static u32 dvd_picture(nvc *n, nvc_target *t, u32 word, int pair)
+{
+    u32 in = nvc_vram_alloc(n, 64 * 4, 256), x, y;
+    for (y = 0; y < 4; y++)
+        for (x = 0; x < 16; x++)
+            nvc_vram_write(n, in + y * 64 + 4 * x, &word, 4);
+    for (y = 0; y < 4; y++)
+        for (x = 0; x < 2; x++)
+            nvc_ref_raw(t, pair + (int) x, (int) y, word);
+    return in;
+}
+
+static void dvd_split(nvc *n)
+{
+    static nvc_target t;
+    u32               h, in_a, in_b;
+    nvc_case_begin(n, "38-chan-split-dvd");
+    nvc_kick(n);
+    nvc_target_init(n, &t, NVC_S_Y32, 8, 4, 0x80108010u);
+    in_a = dvd_picture(n, &t, 0xF051A551u, 0);
+    in_b = dvd_picture(n, &t, 0x80408040u, 4);
+    if (nvc_channel(n, 1)) {
+        skip(n, "no second channel");
+        return;
+    }
+    h = nvc_object_get(n, 0x38, CHAN_INDEX);
+    if (!h) {
+        skip(n, "class refused in channel B");
+        return;
+    }
+    nvc_use(n, OBJ, h);
+    nvc_sync(n, OBJ, "B set-up");
+    nvc_channel(n, 0);
+    h = nvc_object_get(n, 0x38, CHAN_INDEX);
+    if (!h) {
+        skip(n, "class refused in channel A");
+        return;
+    }
+    nvc_use(n, OBJ, h);
+    dvd_methods(n, &t, in_a, 0);
+    nvc_kick(n);
+    nvc_channel(n, 1);
+    dvd_methods(n, &t, in_b, 8);
+    nvc_m(n, OBJ, 0x33C, 0);
+    nvc_sync(n, OBJ, "B draws");
+    nvc_channel(n, 0);
+    nvc_m(n, OBJ, 0x33C, 0);
+    nvc_sync(n, OBJ, "A ends");
+    nvc_case_end(n, &t);
+}
+
+static void s_dvd_chan(nvc *n, int phase)
+{
+    if (n->chip >= 4 && phase == 0)
+        dvd_split(n);
+}
+
 /* ---- suite ---- */
 
 static void s_chan(nvc *n, int phase)
@@ -742,5 +831,6 @@ static void s_chan(nvc *n, int phase)
 
 const nvc_suite nvc_suites_chan[] = {
     { "chan", s_chan },
+    { "dvd-chan", s_dvd_chan },
     { 0, 0 }
 };
