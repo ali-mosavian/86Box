@@ -24,8 +24,11 @@
  *          rows: the RV100 keeps its depth linear without HyperZ, and
  *          its HyperZ tiling is not described anywhere (modelled linear
  *          whatever DEPTH_HYPERZ says). DEPTH_FORMAT 0 is 16 bits, 2 24
- *          bits under 8 of stencil, 4 32 bits. RB3D_CNTL's Z_ENABLE tests
- *          and ZSTENCILCNTL's Z_WRITE_ENABLE writes.
+ *          bits under 8 of stencil, 4 32 bits; 7, 9 and 11 the same of
+ *          the W buffer's float of W (gfx3d's W float), W divided by
+ *          SE_W0_RANGE under SE_COORD_FMT's W0_NORMALIZE, as ATI's
+ *          drivers set them for Direct3D's D3DZB_USEW [5]. RB3D_CNTL's
+ *          Z_ENABLE tests and ZSTENCILCNTL's Z_WRITE_ENABLE writes.
  *
  *          Textures: a TXOFFSET in MC_FB_LOCATION's window is read in
  *          place; one elsewhere, in the AGP aperture or behind the PCI
@@ -112,7 +115,10 @@
  *              UpdateTextureContext, SetChromaKey and
  *              InitHWRegistersToD3DRenderStates (the colour key, the
  *              line pattern's top byte); Rend2Reg_ROP2;
- *              Rend2Reg_LINEPATTERN.
+ *              Rend2Reg_LINEPATTERN; Rend2Reg_ZENABLE and
+ *              ComputeWBufferDepth (the W buffer's formats, range and
+ *              clear values, which its and Windows 98 4.13.7189's
+ *              traces of WDEPTH.EXE show alike).
  *
  * Authors: Ali Mosavian
  *
@@ -237,15 +243,46 @@ blending(const radeon_t *dev, gfx3d_state_t *st)
     st->blend_op = (((b >> 12) & 3) >= 2) ? GFX3D_BLEND_OP_SUBTRACT : GFX3D_BLEND_OP_ADD;
 }
 
+/* RB3D_ZSTENCILCNTL's DEPTH_FORMAT: the depth's bits, its word's bytes,
+   its stencil byte's place (0: none) and where it comes from: Z, or the
+   W buffer's float of W (7, 9, 11; ATI's drivers under Direct3D's
+   D3DZB_USEW). No driver writes the float Z formats, 3 and 5, taken as
+   integer Z; the codes not named are 16-bit Z. */
+typedef struct depth_format_t {
+    uint8_t              bits;
+    uint8_t              bytes;
+    uint8_t              stencil_shift;
+    gfx3d_depth_source_t source;
+} depth_format_t;
+
+static const depth_format_t depth_formats[16] = {
+    [0]  = { 16, 2, 0,  GFX3D_DEPTH_Z       },
+    [2]  = { 24, 4, 24, GFX3D_DEPTH_Z       },
+    [3]  = { 24, 4, 24, GFX3D_DEPTH_Z       },
+    [4]  = { 32, 4, 0,  GFX3D_DEPTH_Z       },
+    [5]  = { 32, 4, 0,  GFX3D_DEPTH_Z       },
+    [7]  = { 16, 2, 0,  GFX3D_DEPTH_W_FLOAT },
+    [9]  = { 24, 4, 24, GFX3D_DEPTH_W_FLOAT },
+    [11] = { 32, 4, 0,  GFX3D_DEPTH_W_FLOAT },
+};
+
+static const depth_format_t *
+depth_format(const radeon_t *dev)
+{
+    const depth_format_t *f = &depth_formats[reg(dev, R3D_RB3D_ZSTENCILCNTL) & ZS_FORMAT_MASK];
+
+    return f->bits ? f : &depth_formats[0];
+}
+
 /* The buffers, or 0 when the colour buffer is one the pipe cannot draw. */
 static int
 buffers(const radeon_t *dev, gfx3d_state_t *st)
 {
     const uint32_t cntl   = reg(dev, R3D_RB3D_CNTL);
     const uint32_t cpitch = reg(dev, R3D_RB3D_COLORPITCH);
-    const uint32_t zs     = reg(dev, R3D_RB3D_ZSTENCILCNTL);
-    uint32_t       off;
-    unsigned       zbytes;
+    const uint32_t        zs     = reg(dev, R3D_RB3D_ZSTENCILCNTL);
+    const depth_format_t *zf     = depth_format(dev);
+    uint32_t              off;
 
     if (!color_format((cntl >> RB3D_FORMAT_SHIFT) & 0xf, &st->color_format)
         || !radeon_mc_vram(dev, reg(dev, R3D_RB3D_COLOROFFSET) & ~0xfu, &off))
@@ -258,27 +295,15 @@ buffers(const radeon_t *dev, gfx3d_state_t *st)
     st->depth_test = !!(cntl & RB3D_Z);
     if (!st->depth_test && !(cntl & RB3D_STENCIL))
         return 1;
-    switch (zs & ZS_FORMAT_MASK) {
-        case 2:
-            st->depth_bits    = 24;
-            st->stencil_shift = 24;
-            zbytes            = 4;
-            break;
-        case 4:
-            st->depth_bits = 32;
-            zbytes         = 4;
-            break;
-        default:
-            st->depth_bits = 16;
-            zbytes         = 2;
-            break;
-    }
+    st->depth_bits    = zf->bits;
+    st->stencil_shift = zf->stencil_shift;
+    st->depth_source  = zf->source;
     if (!radeon_mc_vram(dev, reg(dev, R3D_RB3D_DEPTHOFFSET) & ~0xfu, &off)) {
         st->depth_test = 0;
         return 1;
     }
     radeon_tile_buffer(&st->depth_buffer, RADEON_TILE_LINEAR, off,
-                       (reg(dev, R3D_RB3D_DEPTHPITCH) & PITCH_PIXELS) * zbytes);
+                       (reg(dev, R3D_RB3D_DEPTHPITCH) & PITCH_PIXELS) * zf->bytes);
     st->depth_func  = compares[(zs >> ZS_Z_TEST_SHIFT) & 7];
     st->depth_write = st->depth_test && (zs & ZS_Z_WRITE);
     if ((cntl & RB3D_STENCIL) && (st->depth_bits == 24)) {
@@ -973,6 +998,7 @@ radeon_gfx3d_begin(radeon_t *dev)
     st->fog               = !!(pp & PP_FOG);
     st->fog_color         = reg(dev, R3D_PP_FOG_COLOR) & 0xffffff;
     dev->r3d.pixel_center = (reg(dev, R3D_SE_CNTL) & SE_PIX_CENTER_OGL) ? 0.5f : 0.0f;
+    dev->r3d.w_scale      = (reg(dev, R3D_SE_COORD_FMT) & SE_W0_NORMALIZE) ? radeon_reg_float(dev, R3D_SE_W0_RANGE) : 1.0f;
     return 1;
 }
 
@@ -1033,7 +1059,7 @@ to_gfx3d(const radeon_t *dev, const radeon_vertex_t *v, gfx3d_vertex_t *g)
     g->attr.sg  = v->spec[1];
     g->attr.sb  = v->spec[2];
     g->attr.fog = fog_of(dev, v);
-    g->attr.w   = v->rhw;
+    g->attr.w   = v->rhw * dev->r3d.w_scale;
     for (unsigned u = 0; u < R3D_UNITS; u++)
         if (dev->r3d.slot[u] >= 0)
             unit_coords(dev, v, u, &st->texture[dev->r3d.slot[u]], &g->attr.tex[dev->r3d.slot[u]]);
@@ -1103,10 +1129,10 @@ radeon_gfx3d_point(radeon_t *dev, const radeon_vertex_t *p)
 gfx3d_coverage_t
 radeon_gfx3d_clear_depth(radeon_t *dev, int left, int top, int right, int bottom)
 {
-    const uint32_t zs = reg(dev, R3D_RB3D_ZSTENCILCNTL) & ZS_FORMAT_MASK;
-    gfx3d_fill_t   fill;
-    uint32_t       off;
-    int            r, b;
+    const depth_format_t *zf = depth_format(dev);
+    gfx3d_fill_t          fill;
+    uint32_t              off;
+    int                   r, b;
 
     memset(&fill, 0, sizeof(fill));
     window(dev, &fill.left, &fill.top, &r, &b);
@@ -1117,8 +1143,8 @@ radeon_gfx3d_clear_depth(radeon_t *dev, int left, int top, int right, int bottom
     if ((fill.left >= fill.right) || (fill.top >= fill.bottom)
         || !radeon_mc_vram(dev, reg(dev, R3D_RB3D_DEPTHOFFSET) & ~0xfu, &off))
         return (gfx3d_coverage_t) { 0, 0 };
-    fill.bytes = (zs == 0) ? 2 : 4;
-    fill.value = reg(dev, R3D_RB3D_DEPTHCLEARVALUE) & ((zs == 0) ? 0xffff : 0xffffffff);
+    fill.bytes = zf->bytes;
+    fill.value = reg(dev, R3D_RB3D_DEPTHCLEARVALUE) & ((zf->bytes == 2) ? 0xffff : 0xffffffff);
     radeon_tile_buffer(&fill.buffer, RADEON_TILE_LINEAR, off, (reg(dev, R3D_RB3D_DEPTHPITCH) & PITCH_PIXELS) * fill.bytes);
     gfx3d_guard_take(dev->lane.guard);
     (void) gfx3d_fill(dev->lane.renderer, &fill);

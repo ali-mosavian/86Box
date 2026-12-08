@@ -2292,17 +2292,35 @@ depth(int x, int y)
     return v;
 }
 
+static uint32_t
+depth32(int x, int y)
+{
+    uint32_t v;
+
+    gfx3d_guard_synchronize(dev->lane.guard);
+    memcpy(&v, &dev->svga.vram[R3D_DEPTH + (y * 256 + x) * 4], 4);
+    return v;
+}
+
 /* A Direct3D triangle, its corners at (x, y), (x + w, y), (x, y + w),
-   at depth z in colour argb, its specular colour and fog spec. */
+   at depth z and 1/W rhw in colour argb, its specular colour and fog
+   spec. */
+static void
+d3d_vertex_w(float x, float y, float w, float z, float rhw, uint32_t argb, uint32_t spec)
+{
+    const uint32_t p[] = { VF_D3D, VF_TRIS | (3u << VF_NUM_SHIFT),
+                           fl(x), fl(y), fl(z), fl(rhw), argb, spec,
+                           fl(x + w), fl(y), fl(z), fl(rhw), argb, spec,
+                           fl(x), fl(y + w), fl(z), fl(rhw), argb, spec };
+
+    packet3(0x29, sizeof(p) / 4, p);
+}
+
+/* As d3d_vertex_w at W 1. */
 static void
 d3d_lit(float x, float y, float w, float z, uint32_t argb, uint32_t spec)
 {
-    const uint32_t p[] = { VF_D3D, VF_TRIS | (3u << VF_NUM_SHIFT),
-                           fl(x), fl(y), fl(z), fl(1.0f), argb, spec,
-                           fl(x + w), fl(y), fl(z), fl(1.0f), argb, spec,
-                           fl(x), fl(y + w), fl(z), fl(1.0f), argb, spec };
-
-    packet3(0x29, sizeof(p) / 4, p);
+    d3d_vertex_w(x, y, w, z, 1.0f, argb, spec);
 }
 
 /* Unfogged and without a specular colour. */
@@ -2519,6 +2537,66 @@ threed_depth_tests(void)
         CHECK(depth(0, 0) == 0xabcd && depth(255, 31) == 0xabcd);
     }
     ati_radeon7200_agp_device.close(dev);
+}
+
+/* Direct3D's W buffer as ATI's drivers set it (XP 6.13.3276 decompiled,
+   its and Windows 98 4.13.7189's traces): DEPTH_FORMAT 7, 9 or 11 under
+   ZENABLE D3DZB_USEW, W0 as 1/W, the depth W = 1/W0 as a float, divided
+   by SE_W0_RANGE under SE_COORD_FMT's W0_NORMALIZE (16 bits past W far
+   256: W far / 256; 24 and 32 bits: W far). Red at z 0.2 and W 80, then
+   green at z 0.8 and W 5: the W buffer keeps green where a Z buffer
+   keeps red. The drivers' clears: W 100, D900h in 16 bits, 16-bit
+   words; 4242C800h in 24 (WDEPTH.EXE). */
+static void
+threed_w_buffer_tests(void)
+{
+    const uint32_t clear[] = { 0, 16 * 16, 0 };
+    const uint32_t zs      = ZS_Z_WRITE | (1u << ZS_Z_TEST_SHIFT); /* LESS */
+
+    threed_open();
+    wr(R3D_RB3D_DEPTHOFFSET, FB + R3D_DEPTH);
+    wr(R3D_RB3D_DEPTHPITCH, 256);
+    wr(R3D_RB3D_CNTL, (4 << RB3D_FORMAT_SHIFT) | RB3D_Z);
+    wr(R3D_RB3D_ZSTENCILCNTL, zs | 7);
+    wr(R3D_RB3D_DEPTHCLEARVALUE, 0xd900);
+    packet3(0x32, 3, clear);
+    CHECK(depth(0, 0) == 0xd900 && depth(1, 0) == 0xd900 && depth(255, 255) == 0xd900);
+    d3d_vertex_w(0.0f, 0.0f, 100.0f, 0.2f, 1.0f / 80, 0xffff0000, 0xff000000);
+    d3d_vertex_w(0.0f, 0.0f, 100.0f, 0.8f, 1.0f / 5, 0xff00ff00, 0xff000000);
+    CHECK(px(20, 20) == 0x07e0 && depth(20, 20) == 0x9400); /* W 5: 1.25 x 2^2 */
+
+    wr(R3D_RB3D_ZSTENCILCNTL, zs);
+    wr(R3D_RB3D_DEPTHCLEARVALUE, 0xffff);
+    packet3(0x32, 3, clear);
+    d3d_vertex_w(0.0f, 0.0f, 100.0f, 0.2f, 1.0f / 80, 0xffff0000, 0xff000000);
+    d3d_vertex_w(0.0f, 0.0f, 100.0f, 0.8f, 1.0f / 5, 0xff00ff00, 0xff000000);
+    CHECK(px(20, 20) == 0xf800);
+
+    /* W far 1000 in 16 bits: W 900 and 950 over 1000 / 256 are 230.4
+       and 243.2; unscaled, both would be past 2^9 and alike */
+    wr(R3D_RB3D_ZSTENCILCNTL, zs | 7);
+    wr(R3D_SE_COORD_FMT, SE_XY_PRE_MULT | SE_Z_PRE_MULT | SE_W0_NORMALIZE);
+    wr(R3D_SE_W0_RANGE, fl(1000.0f / 256));
+    packet3(0x32, 3, clear);
+    d3d_vertex_w(0.0f, 0.0f, 100.0f, 0.2f, 1.0f / 950, 0xffff0000, 0xff000000);
+    d3d_vertex_w(0.0f, 0.0f, 100.0f, 0.8f, 1.0f / 900, 0xff00ff00, 0xff000000);
+    CHECK(px(20, 20) == 0x07e0 && depth(20, 20) == 0xeccc);
+
+    /* 24 bits beside the stencil byte, W far 100: W 5 over 100 is 0.05 */
+    wr(R3D_RB3D_ZSTENCILCNTL, zs | 9);
+    wr(R3D_SE_W0_RANGE, fl(100.0f));
+    for (int i = 0; i < 256 * 128; i++)
+        memcpy(&dev->svga.vram[R3D_DEPTH + i * 4], &(uint32_t) { 0x4242c800 }, 4);
+    d3d_vertex_w(0.0f, 0.0f, 100.0f, 0.2f, 1.0f / 80, 0xffff0000, 0xff000000);
+    d3d_vertex_w(0.0f, 0.0f, 100.0f, 0.8f, 1.0f / 5, 0xff00ff00, 0xff000000);
+    CHECK(px(20, 20) == 0x07e0 && (depth32(20, 20) & 0xffffff) == 0x3d4ccc && depth32(200, 20) == 0x4242c800);
+
+    /* 32 bits: the IEEE single */
+    wr(R3D_RB3D_ZSTENCILCNTL, zs | 11);
+    memset(&dev->svga.vram[R3D_DEPTH], 0xff, 256 * 128 * 4);
+    d3d_vertex_w(0.0f, 0.0f, 100.0f, 0.8f, 1.0f / 5, 0xff00ff00, 0xff000000);
+    CHECK(depth32(20, 20) == 0x3d4ccccd);
+    ati_radeon7000_pci_device.close(dev);
 }
 
 /* Rectangle lists take three corners in any order. The 7189 GL
@@ -4574,6 +4652,7 @@ main(void)
     threed_threads_tests();
     threed_reads_tests();
     threed_depth_tests();
+    threed_w_buffer_tests();
     threed_rect_tests();
     threed_pixel_tests();
     threed_stipple_tests();

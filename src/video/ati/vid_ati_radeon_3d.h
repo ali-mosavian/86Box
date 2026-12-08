@@ -21,6 +21,7 @@
 #define VIDEO_ATI_RADEON_3D_H
 
 #include <stdint.h>
+#include <string.h>
 #include "vid_ati_radeon.h"
 
 /* The pixel pipe, render backend and setup engine state. */
@@ -75,6 +76,7 @@
 #define R3D_SE_ZBIAS_FACTOR       0x1db0
 #define R3D_SE_ZBIAS_CONSTANT     0x1db4
 #define R3D_SE_LINE_WIDTH         0x1db8
+#define R3D_SE_W0_RANGE           0x1dbc
 #define R3D_SE_VTX_FMT            0x2080
 #define R3D_SE_VF_CNTL            0x2084
 #define R3D_SE_CNTL_STATUS        0x2140
@@ -132,6 +134,7 @@
 #define SE_XY_PRE_MULT       0x00000001 /* X and Y come divided by W */
 #define SE_Z_PRE_MULT        0x00000002
 #define SE_ST_NONPARAM_SHIFT 8          /* set n's coordinates in texels */
+#define SE_W0_NORMALIZE      0x00001000 /* W0 times SE_W0_RANGE: the W buffer's W divided by it */
 #define SE_W0_IS_W           0x00010000 /* W0_IS_NOT_1_OVER_W0: the setup engine takes the reciprocal */
 #define SE_ST_PRE_MULT(n)    (0x00020000u << (2 * (n)))
 #define SE_TEX1_W_Q1         0x04000000 /* TEX1_W_ROUTING: set 1 divides by its own Q */
@@ -208,7 +211,7 @@
 #define RB3D_FORMAT_SHIFT 10
 
 /* RB3D_ZSTENCILCNTL */
-#define ZS_FORMAT_MASK         0x0000000f /* 0 16 bits, 2 24 bits and 8 of stencil, 4 32 bits */
+#define ZS_FORMAT_MASK         0x0000000f /* 0, 2, 4: 16, 24 (and 8 of stencil), 32 bits of Z; 7, 9, 11 of float W */
 #define ZS_Z_TEST_SHIFT        4
 #define ZS_STENCIL_TEST_SHIFT  12
 #define ZS_STENCIL_FAIL_SHIFT  16
@@ -376,6 +379,17 @@ radeon_level_t radeon_3d_level(unsigned format, unsigned log2_width, unsigned lo
 /* The bytes a texel takes, or for a compressed format the bytes of a
    4x4 block; 0 for a format the chip does not have. */
 unsigned radeon_3d_texel_bytes(unsigned format, int *block);
+
+/* A register that holds an IEEE single, as written. */
+static inline float
+radeon_reg_float(const radeon_t *dev, uint32_t off)
+{
+    const uint32_t v = ati_regs_stored(&dev->regs, off);
+    float          f;
+
+    memcpy(&f, &v, sizeof(f));
+    return f;
+}
 
 /* vid_ati_radeon_gfx3d.c: the pixel pipe on gfx3d. Begin translates the
    registers for the primitives that follow, 0 when they draw nothing;

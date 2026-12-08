@@ -215,12 +215,6 @@ as_float(uint32_t v)
     return f;
 }
 
-static float
-reg_float(const radeon_t *dev, uint32_t off)
-{
-    return as_float(ati_regs_stored(&dev->regs, off));
-}
-
 /* A packed colour's channels R, G, B, A, 0 to 255. */
 static void
 unpack_color(uint32_t v, int rgba, float *c)
@@ -356,11 +350,11 @@ transform(const radeon_t *dev, radeon_vertex_t *v, float w)
     if (!(coord & SE_Z_PRE_MULT))
         v->z *= rhw;
     if (se & SE_VPORT_XY) {
-        v->x = v->x * reg_float(dev, R3D_SE_VPORT_XSCALE) + reg_float(dev, R3D_SE_VPORT_XOFFSET);
-        v->y = v->y * reg_float(dev, R3D_SE_VPORT_YSCALE) + reg_float(dev, R3D_SE_VPORT_YOFFSET);
+        v->x = v->x * radeon_reg_float(dev, R3D_SE_VPORT_XSCALE) + radeon_reg_float(dev, R3D_SE_VPORT_XOFFSET);
+        v->y = v->y * radeon_reg_float(dev, R3D_SE_VPORT_YSCALE) + radeon_reg_float(dev, R3D_SE_VPORT_YOFFSET);
     }
     if (se & SE_VPORT_Z)
-        v->z = v->z * reg_float(dev, R3D_SE_VPORT_ZSCALE) + reg_float(dev, R3D_SE_VPORT_ZOFFSET);
+        v->z = v->z * radeon_reg_float(dev, R3D_SE_VPORT_ZSCALE) + radeon_reg_float(dev, R3D_SE_VPORT_ZOFFSET);
     v->x = snap(v->x, (se >> SE_ROUND_MODE_SHIFT) & 3, 4 - (se >> SE_ROUND_PREC_SHIFT));
     v->y = snap(v->y, (se >> SE_ROUND_MODE_SHIFT) & 3, 4 - (se >> SE_ROUND_PREC_SHIFT));
 
@@ -435,7 +429,7 @@ shade(const radeon_t *dev, radeon_vertex_t *v, unsigned n, const radeon_vertex_t
 static float
 zbias(const radeon_t *dev, const radeon_vertex_t *v, unsigned n, uint32_t enable)
 {
-    const float k     = reg_float(dev, R3D_SE_ZBIAS_CONSTANT);
+    const float k     = radeon_reg_float(dev, R3D_SE_ZBIAS_CONSTANT);
     float       slope = 0.0f;
 
     if (!(ati_regs_stored(&dev->regs, R3D_SE_CNTL) & enable))
@@ -453,7 +447,7 @@ zbias(const radeon_t *dev, const radeon_vertex_t *v, unsigned n, uint32_t enable
             break;
         }
     }
-    return reg_float(dev, R3D_SE_ZBIAS_FACTOR) * slope + k;
+    return radeon_reg_float(dev, R3D_SE_ZBIAS_FACTOR) * slope + k;
 }
 
 static void

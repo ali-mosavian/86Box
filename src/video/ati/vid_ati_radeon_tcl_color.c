@@ -149,16 +149,6 @@ enum {
 };
 
 static float
-reg_float(const radeon_t *dev, uint32_t off)
-{
-    const uint32_t v = ati_regs_stored(&dev->regs, off);
-    float          f;
-
-    memcpy(&f, &v, sizeof(f));
-    return f;
-}
-
-static float
 clamp01(float f)
 {
     return isfinite(f) ? fminf(fmaxf(f, 0.0f), 1.0f) : 0.0f;
@@ -177,7 +167,7 @@ radeon_tcl_color_begin(const radeon_t *dev, radeon_tcl_color_t *c)
     c->shininess = dev->tcl.scalar[RADEON_TCL_SS_SHININESS];
     memcpy(c->global, dev->tcl.vector[VS_GLOBAL_AMBIENT], sizeof(c->global));
     for (unsigned k = 0; k < 16; k++)
-        c->material[k / 4][k % 4] = reg_float(dev, R3D_TCL_MATERIAL + 4 * k);
+        c->material[k / 4][k % 4] = radeon_reg_float(dev, R3D_TCL_MATERIAL + 4 * k);
     c->lights = 0;
     for (unsigned i = 0; i < RADEON_TCL_LIGHTS; i++) {
         const uint8_t       ctl = (uint8_t) (ati_regs_stored(&dev->regs, R3D_TCL_PER_LIGHT_CTL + 4 * (i / 2)) >> (16 * (i & 1)));

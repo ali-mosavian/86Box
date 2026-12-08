@@ -120,6 +120,7 @@ reach all of them (BASE_INDEX [12:0] on the R100, Linux r100d.h). Fields are in 
 | 1D98h-1DACh | SE_VPORT_XSCALE, XOFFSET, YSCALE, YOFFSET, ZSCALE, ZOFFSET | 0 | RW | Viewport, IEEE floats | [Viewport](#viewport-z-bias-lines-and-points) |
 | 1DB0h, 1DB4h | SE_ZBIAS_FACTOR, SE_ZBIAS_CONSTANT | 0 | RW | Polygon offset, floats | [Viewport](#viewport-z-bias-lines-and-points) |
 | 1DB8h | SE_LINE_WIDTH | 0 | RW | Line width, U6.4 | [Viewport](#viewport-z-bias-lines-and-points) |
+| 1DBCh | SE_W0_RANGE | 0 | RW | The W buffer's W range, float (name ours) | [Depth](#depth-and-stencil) |
 | 1DD0h-1DE0h, 1E00h-1E10h, 1E14h-1E24h | PP_CUBIC_OFFSET_T0_0-4, T1_0-4, T2_0-4 | 0 | RW | Cube face addresses | [Cube maps](#cube-maps-and-border-colour) |
 | 2000h | SE_PORT_DATA0 | — | W | Vertex data port for MMIO draws | [MMIO draws](#se_port_data0-and-mmio-draws) |
 | 2080h | SE_VTX_FMT | 0 | RW | Vertex format of MMIO draws | [Vertex format](#vertex-format) |
@@ -143,7 +144,7 @@ reach all of them (BASE_INDEX [12:0] on the R100, Linux r100d.h). Fields are in 
 Reset is the model's (hardware: undefined, see above). Offsets and names follow Mesa radeon_reg.h, Linux
 radeon_drv.h and xf86-video-ati radeon_reg.h; SCISSOR_TL/BR_n and AUX_SCISSOR_CNTL carry their R200 names
 (xf86-video-ati `R200_RE_SCISSOR_*`, `R200_RE_AUX_SCISSOR_CNTL`), but Catalyst writes them on the RV100 (trace).
-Catalyst 6.2 also writes 1D60h, 1DBCh, 2D64h and 3260h, whose meaning is unknown; the model keeps what
+Catalyst 6.2 also writes 1D60h, 2D64h and 3260h, whose meaning is unknown; the model keeps what
 is written. The cache CTLSTAT registers read 0 in the model (their flush is done when written). The model takes
 the table-fog, cube-offset and SE_PORT_DATA0 registers as plain storage too.
 
@@ -265,7 +266,7 @@ TCL: Mesa on the R100), 0164h (list, Radeon, RGBA: Mesa on the RV100), 0138h and
 | 1 | VTX_Z_PRE_MULT_1_OVER_W0 | Z arrives divided |
 | [7:2] | — | |
 | [11:8] | VTX_STn_NONPARAMETRIC | Set n's S and T are in texels, not 0.0-1.0 |
-| 12 | VTX_W0_NORMALIZE | (Mesa header; no driver sets it, not modelled) |
+| 12 | VTX_W0_NORMALIZE | The W buffer's W divided by SE_W0_RANGE (ATI's drivers, see [Depth](#depth-and-stencil)) |
 | [15:13] | — | |
 | 16 | VTX_W0_IS_NOT_1_OVER_W0 | W0 holds W; the SE takes 1/W0. Clear: W0 holds 1/W |
 | 17, 19, 21, 23 | VTX_STn_PRE_MULT_1_OVER_W0 | Set n's S and T arrive multiplied by 1/W |
@@ -845,7 +846,14 @@ draws nothing when the format is not drawn or the colour offset lies outside MC_
 | | 31 Z_DECOMPRESSION_ENABLE | Read compressed and cleared tiles |
 | RB3D_STENCILREFMASK (1D7Ch) | [7:0] ref, [23:16] mask, [31:24] write mask | Mesa default FFFF0000h |
 
-Drivers use depth formats 0 and 2 only. In format 2 the depth is [23:0] and the stencil [31:24] (DRM clear value
+Z buffers use depth formats 0, 2 and 4 (ATI's drivers offer 16, 24 and 24 with 8 of stencil). W buffers, ATI's
+drivers under Direct3D's D3DZB_USEW, use 7, 9 and 11: W = 1/W0 as a float. 32-bit is the IEEE single, 24-bit its top 24
+bits, 16-bit a 4-bit exponent biased by 7 over 12 mantissa bits, W from 2^-6 to 2^9, FFFFh above. With
+SE_COORD_FMT's W0_NORMALIZE set, W is divided by SE_W0_RANGE (1DBCh, float). The drivers write the W far plane there,
+or W far/256 for 16 bits when W far > 256; 16-bit W with W far ≤ 256 leaves the bit clear. Their clears write W far
+in the buffer's format: W 100 is D900h (16) and 4242C800h (24, the top byte the float's). Below 2^-6 the 16-bit
+form is the model's (W × 2^18). Float Z (3, 5) no driver writes; the model takes it as integer Z. In format 2 the
+depth is [23:0] and the stencil [31:24] (DRM clear value
 depth | stencil << 24). Stencil is 8 bits (SDK). On the R100, but not the RV200, decrement and increment-wrap both
 decrement with wrap, and decrement-wrap and invert both invert (Mesa radeon_state.c). Stencil codes 6 and 7 are in
 Mesa's header only. Traced ZSTENCILCNTL: C0000070h (always, written, decompression: 7189 box clear), C0000020h
@@ -1380,7 +1388,7 @@ backend (`software`, `opengl`, `vulkan`, `metal`); `RADEON_JIT` turns gfx3d's sp
   waits for.
 - How the chip picks the fourth corner of a rectangle (all traced orders have the right angle first or second) and
   its rasterization rules: fill convention, snapping detail, pixel centre, strip winding.
-- The Z bias slope (the model uses the larger of the two screen-space slopes); BADVTX_CULL_DISABLE; W0_NORMALIZE.
+- The Z bias slope (the model uses the larger of the two screen-space slopes); BADVTX_CULL_DISABLE.
 - SOLID shading of specular and fog; MMIO draws through SE_PORT_DATA0.
 - TCL_BYPASS against VF_CNTL TCL_ENABLE: which one routes a draw, and what a TCL draw does on the RV100.
 - Whether the R100 family honours AUX_SCISSOR_CNTL as the R200 headers define it (Catalyst programs it on the RV100).
@@ -1389,7 +1397,7 @@ backend (`software`, `opengl`, `vulkan`, `metal`); `RADEON_JIT` turns gfx3d's sp
 - The RV100 Z-mask: which mask bits keep a tile (Catalyst's FFFFFFFFh keeps, 0 clears), and the DRM's "2x8 4x1
   tiles"; the R100 HiZ data encoding; ZMASKOFFSET; Z-mask RAM size; the compressed tile format; whether 1C30h-1C34h
   are the same flip-flops as 3230h-3234h.
-- Catalyst's unknown registers 1D60h, 1DBCh, 2D64h, 3260h.
+- Catalyst's unknown registers 1D60h, 2D64h, 3260h.
 - The in-tile order of macro tiles (16-line checkerboard) and MICRO_TILE_OPT; macro and micro together.
 - The dither matrices and error diffusion; ZBLOCK16, DEPTH_XZ_OFFSET, CLRCMP_FLIP, T0-T3_EQ_TCUR, MC_ENABLE.
 - Whether the bump map can sit on unit 0 or 1; formats 18 and 19 and whether the luminance applies; whether du and
@@ -1397,7 +1405,8 @@ backend (`software`, `opengl`, `vulkan`, `metal`); `RADEON_JIT` turns gfx3d's sp
 - DOT_ALPHA_DONT_REPLICATE at bit 12 (Mesa) or 9 (X, kernel).
 - The R100 stencil-op bug as Mesa describes it.
 - Anisotropic filtering, LOD selection, YUV_TEMPERATURE and the YUV matrix.
-- Colour formats 2, 9, 11, 12 and 14; depth formats 3, 5, 7, 9 and 11; COLOR and DEPTH endian swaps.
+- Colour formats 2, 9, 11, 12 and 14; float Z depth formats 3 and 5; the 16-bit W below 2^-6; COLOR and DEPTH endian
+  swaps.
 
 ## Model choices
 

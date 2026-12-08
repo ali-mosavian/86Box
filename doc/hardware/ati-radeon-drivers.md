@@ -201,8 +201,8 @@ unit and stage 2, ROPs, colour keys, non-power-of-two textures, stipple, ZPASS (
   boards behave the same (trace, RE).
 - The CP start polls memory copies with no time-out and no register reads: without a working CP and scratch
   write-back it hangs on the boot logo (trace).
-- The 3DMark99 state also writes 1D38h and 1D3Ch, the texture colour key and mask (decompiled on XP), and 1D60h,
-  1DBCh, 2D64h and 3260h, whose meaning is unknown (trace).
+- The 3DMark99 state also writes 1D38h and 1D3Ch, the texture colour key and mask (decompiled on XP), 1DBCh, the W
+  range (traced with WDEPTH.EXE), and 1D60h, 2D64h and 3260h, whose meaning is unknown (trace).
 - Its cursors are CUR_MODE 1, colour with an AND bit. The model drew only modes 0 and 2 until e3562b68f5, so the
   cursor was invisible.
 - From a550e0d178 to 127eebf9c2 the model read two SMALLTEXT headers a glyph on every R100, as 7189 sends them; under
@@ -559,6 +559,20 @@ same registers in every case, and every frame as the rules below draw it. The Op
   clears bit 6 for R2_COPYPEN: XORPEN 600h, NOT 500h, MERGEPEN E00h, COPYPEN C00h (traces;
   [3D](ati-radeon-3d.md#rop-plane-mask-and-dither)).
 
+### W buffer (traced)
+
+Direct3D's D3DZB_USEW, decompiled on XP (Rend2Reg_ZENABLE, ComputeWBufferDepth) and traced with a W buffer probe
+on Windows 98's 4.13.7189 and XP's 6.13.3276: the same registers on both
+([3D](ati-radeon-3d.md#depth-and-stencil)).
+
+- Depth formats offered: 16 bits, 24 bits, and 24 bits with 8 of stencil; no 32-bit one.
+- ZENABLE TRUE picks DEPTH_FORMAT 0 or 2, and USEW picks 7 or 9 (11 for a 32-bit buffer without stencil).
+- SE_W0_RANGE (1DBCh) gets the runtime's W far as it comes (42C8003Fh for 100, 447A000Ah for 1000), or W far/256
+  (407A000Ah) for 16 bits when W far > 256. SE_COORD_FMT's W0_NORMALIZE is set then and for 24 bits, and clear for
+  16 bits with W far ≤ 256.
+- The clear writes W far in the buffer's format to RB3D_DEPTHCLEARVALUE, then a Z-mask clear: D900h, FFFFh (1000
+  in 16 bits) or 4242C800h.
+
 ### What it probes
 
 - Panel (FP, LVDS, TMDS), CRTC2 and TV-out registers, which the CRT-only boards lack; they read 0, as off (traces).
@@ -821,7 +835,7 @@ too); `RADEON_GFX3D` names the gfx3d backend (default `software`); `RADEON_JIT` 
 | A10h | What MMIO A10h is and when [15:0] reads 3333h on an R100; whether the 7189 driver waits on it. |
 | AMCGPIO | What Catalyst 6.2's 5Ah board id on AMCGPIO selects. |
 | Microcode | Whether any ATI driver reads the CP microcode back. |
-| Unknown registers | Catalyst 6.2's 1D60h, 1DBCh, 2D64h, 3260h; XP's 3268h, A0h, A4h, A1Ch. |
+| Unknown registers | Catalyst 6.2's 1D60h, 2D64h, 3260h; XP's 3268h, A0h, A4h, A1Ch. |
 | Composite | The 16 bpp Composite path once drew black; it was not seen again, and the change that fixed it is not known. |
 | XP hardware T&L | Where 3DMark 2000's time goes on the 7200 under XP. |
 
