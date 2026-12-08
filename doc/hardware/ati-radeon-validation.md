@@ -28,6 +28,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `irq_tests`, `dma_tests` | GEN_INT_CNTL/STATUS, vblank and vline, bus-master DMA |
 | `cp_tests`, `cp_wait_tests` | Ring, indirect buffers, microcode RAM, PM4 types, WAIT_UNTIL, scratch writeback |
 | `twod_tests`, `clut_tests`, `hostdata32_tests`, `smalltext_tests` | 2D engine, LOAD_PALETTE, 32 bpp host data scissor, SMALLTEXT headers by microcode build |
+| `overlap_blit_tests` | Overlapping register copies walk in DP_CNTL's directions with no buffer |
 | `trans_blit_tests` | The colour compare's sense: function 4 skips the key |
 | `mpeg_tests` | Packet 31h as ATI's DXVA driver sends it: intra and inter macroblocks from 19E4h's base, the pitch from RB3D_COLORPITCH, the authentication port's handshake, scrambled blocks and the key's steps |
 | `threed_stipple_tests` | The polygon stipple: rows loaded as ATI's Direct3D driver loads them in little bit order, RE_MISC's offsets and big order, and a glBitmap as ATI's OpenGL driver draws it through RE_MISC at 1CC4h and a burst |

@@ -640,8 +640,10 @@ The XP in-box driver sends C1002C00h, 2 and 256 entries before its palettized te
 DP_CNTL DST_X_DIR 1 walks left to right and DST_Y_DIR 1 top to bottom. With a direction bit 0 the start coordinates
 name the first pixel processed, at the far edge: the driver adds w − 1 to the source and destination x for right to
 left and h − 1 to y for bottom to top (DDX RADEONCopy, RADEONSubsequentScreenToScreenCopy; ati-tests rop3.c). The
-hardware copies in the programmed order without a buffer (ati-tests overlapping-blit fixtures: one wrongly ordered
-case leaves an artifact). Choose DST_Y_DIR = 1 when the destination is above the source or on the same rows,
+hardware copies in the programmed order without a buffer: a copy whose directions go against the overlap reads rows
+it has already written. ati-tests' four overlapping-blit fixtures (a 32x32 box moved 16 pixels each way) match such a
+walk pixel for pixel; a copy that reads the whole source first misses two of them by 159 and 160 pixels (model test
+`overlap_blit_tests`). Choose DST_Y_DIR = 1 when the destination is above the source or on the same rows,
 DST_X_DIR = 1 when it is to the left, and write DP_CNTL after the GMC, whose write sets the direction bits to 1.
 Packet blits carry no direction, and Catalyst 6.2 never writes DP_CNTL; how a packet blit orders an overlapping copy
 is an open check. Catalyst 6.2's type-0 packets under 2D work write only SCRATCH_REG5, WAIT_UNTIL and
@@ -901,6 +903,7 @@ running ctest):
 | `clut_tests` | LOAD_PALETTE and a HOSTDATA_BLT through the CLUT (GMC 5CCC14F2h); a memory blit through it (5ACC14F3h); datatype 6 not drawn; SRC_CLUT_DATA and SRC_CLUT_DATA_RD stepping the index |
 | `hostdata32_tests` | The XP taskbar's colour HOSTDATA_BLT after a SET_SCISSORS: the default scissor applies |
 | `smalltext_tests` | SMALLTEXT with one header a glyph under a microcode build not known (Catalyst 6.2's layout), two under a build that takes two (7189's); a microcode write drops the build |
+| `overlap_blit_tests` | Register-started copies over their own source in each DP_CNTL direction, against ati-tests' fixtures |
 | `trans_blit_tests` | Catalyst 6.11's TRANS_BITBLT: function 4 skips the key, 5 draws only the key, under a mask that leaves alpha out |
 | `engine_time_tests` | A 2D paint's engine time: RBBM_STATUS reads 80070140h until it is done |
 | `trace_tests` | `BOX_VIDEO_TRACE` lines, unclaimed registers marked |
@@ -945,8 +948,9 @@ measurement exists:
 - The R100 inherits the Rage 128's DP_CNTL bits: [2] Y_MAJOR, [3] and [4] DST_X_TILE and DST_Y_TILE (the position
   advances by the width or height after a draw), [5] LAST_PEL, [15] POLY_LINE; the M6 RRG's DST_TILE mirror in [4:3]
   is not modelled. A GMC write sets X_DIR, Y_DIR and POLY_LINE.
-- Overlapping copies come out as if the whole source were read first, whatever the direction bits; the hardware copies
-  in the programmed order.
+- A register-started copy walks pixel by pixel in DP_CNTL's directions, each pixel reading what the walk wrote; a
+  copy within the same rows against its direction is not measured. A packet blit reads its source as memory held it
+  before the rect.
 - The exclusive scissor is the stored edge minus one. Additive AUX rectangles never clip a 2D operation; subtractive
   ones cut with inclusive bounds. The source scissor is stored, not applied.
 - Host data has no 256-bit buffer: rows are drawn as they complete; writes with no operation waiting are ignored; at

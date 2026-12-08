@@ -1810,6 +1810,63 @@ twod_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* A register-started copy walks in DP_CNTL's directions from its start
+   corners and reads what it has already written, with no buffer:
+   ati-tests' overlapping-blit fixtures, video memory dumped from real
+   cards (rop3.c, test_r100_overlapping_mem_blit). Its four cases move a
+   32x32 box by 16 pixels; DP_CNTL 3 and 2 walk against the overlap and
+   copy rows they have written. The fifth moves the box 16 pixels right
+   within its rows, right to left, and comes out whole. 8 bpp, linear,
+   1024 bytes a line. */
+#define OVL_Y 128 /* the box's first line */
+
+static void
+overlap_blit_tests(void)
+{
+    static const struct {
+        uint32_t dp_cntl;
+        int      sx, sy, dx, dy; /* the start corners */
+    } cases[] = {
+        { 3, 0,  0,  16, 16 },
+        { 1, 0,  31, 16, 48 },
+        { 0, 31, 31, 48, 48 },
+        { 2, 31, 0,  48, 16 },
+        { 2, 31, 0,  47, 0  }
+    };
+    static uint8_t want[80][80];
+
+    open_decoded(NULL);
+    wr(RADEON_MC_FB_LOCATION, FB_LOC); /* video memory at E0000000h, as LINEAR has it */
+    wr(0x16e8, 0x1fff1fff);            /* DEFAULT_SC_BOTTOM_RIGHT, as the fixtures' */
+    for (unsigned c = 0; c < 5; c++) {
+        const int xs = (cases[c].dp_cntl & 1) ? 1 : -1;
+        const int ys = (cases[c].dp_cntl & 2) ? 1 : -1;
+        int       ok = 1;
+
+        memset(want, 0, sizeof(want));
+        for (int y = 0; y < 32; y++)
+            for (int x = 0; x < 32; x++)
+                want[y][x] = (uint8_t) (x * 7 + y * 13 + 1);
+        for (int y = 0; y < 80; y++)
+            memcpy(&dev->svga.vram[(OVL_Y + y) * 1024], want[y], 80);
+        for (int j = 0; j < 32; j++)
+            for (int i = 0; i < 32; i++)
+                want[cases[c].dy + j * ys][cases[c].dx + i * xs] = want[cases[c].sy + j * ys][cases[c].sx + i * xs];
+        wr(0x146c, GMC_COPY);
+        wr(0x1428, LINEAR);
+        wr(0x142c, LINEAR);
+        wr(0x16c0, cases[c].dp_cntl); /* after the GMC, whose write sets both directions */
+        wr(0x1434, ((uint32_t) (OVL_Y + cases[c].sy) << 16) | (uint32_t) cases[c].sx);
+        wr(0x1438, ((uint32_t) (OVL_Y + cases[c].dy) << 16) | (uint32_t) cases[c].dx);
+        wr(0x143c, (32u << 16) | 32);
+        gfx3d_guard_synchronize(dev->lane.guard);
+        for (int y = 0; y < 80; y++)
+            ok &= !memcmp(&dev->svga.vram[(OVL_Y + y) * 1024], want[y], 80);
+        CHECK(ok);
+    }
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The source CLUT, as the XP in-box Direct3D driver uploads a palettized
    texture: LOAD_PALETTE (2Ch) with 256 RGB565 entries, then 0x94 packets
    of 8 bpp indices, GMC 5CCC14F2h (source datatype 5 through
@@ -4643,6 +4700,7 @@ main(void)
     cp_tests();
     cp_wait_tests();
     twod_tests();
+    overlap_blit_tests();
     clut_tests();
     hostdata32_tests();
     smalltext_tests();

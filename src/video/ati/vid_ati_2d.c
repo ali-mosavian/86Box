@@ -948,18 +948,24 @@ ati_2d_bres_line(ati_2d_t *e, uint32_t dir)
     ati_2d_line_phase_done(e, ptr_en, (int) pat.position);
 }
 
-/* Screen-to-screen blit through the ROP3, with the source read from
-   card memory as it was before the rect (GFX3D_BLIT_AS_COPIED), so
-   overlapping copies come out right. A ROP that uses the pattern takes
-   it from the brush: pat8x8 or col8x8 gives the pattern value per
-   destination pixel, lined up with the screen as in the paint executors
-   (both NULL = solid foreground). The source window is staged even for
-   a ROP that does not read it, so the op is skipped whenever it cannot
-   be. */
+/* Screen-to-screen blit through the ROP3. A register-started copy
+   (walked) walks from its start corners in DP_CNTL's directions and
+   reads what the walk has already written, with no buffer, so a copy
+   whose directions go against the overlap repeats rows (ati-tests'
+   overlapping-blit fixtures: video memory dumped from real cards, one
+   set its Rage 128 and R100 tests both compare against; rop3.c
+   test_r128_overlapping_mem_blit, test_r100_overlapping_mem_blit). A
+   packet blit carries no direction; it reads the source as card memory
+   held it before the rect (GFX3D_BLIT_AS_COPIED), its hardware order
+   not known. A ROP that uses the pattern takes it from the brush:
+   pat8x8 or col8x8 gives the pattern value per destination pixel, lined
+   up with the screen as in the paint executors (both NULL = solid
+   foreground). The source window is staged even for a ROP that does
+   not read it, so the op is skipped whenever it cannot be. */
 static void
 ati_2d_blit_rect_pat(ati_2d_t *e, int sx, int sy, int dx, int dy,
                      int w, int h, const uint8_t *pat8x8,
-                     const uint8_t *col8x8, int mono_la)
+                     const uint8_t *col8x8, int mono_la, int walked)
 {
     ati_2d_window_t   dst;
     ati_2d_window_t   src;
@@ -973,7 +979,11 @@ ati_2d_blit_rect_pat(ati_2d_t *e, int sx, int sy, int dx, int dy,
         return;
     }
     ati_2d_pattern(e, ati_2d_bpp(ati_2d_dst_dt(e)), pat8x8, col8x8, mono_la, &op.pattern);
-    op.order = GFX3D_BLIT_AS_COPIED;
+    op.order = walked ? GFX3D_BLIT_WALKED : GFX3D_BLIT_AS_COPIED;
+    if (walked) {
+        op.x_reverse = !(e->dp_cntl & ATI_2D_DP_CNTL_DST_X_DIR);
+        op.y_reverse = !(e->dp_cntl & ATI_2D_DP_CNTL_DST_Y_DIR);
+    }
     ati_2d_blit_end(e, &dst, &src, &op);
 }
 
@@ -1599,7 +1609,7 @@ ati_2d_blit_multi(ati_2d_t *e, int cntl, const uint32_t *pl, uint32_t count)
         int h  = pl[p + 2] & 0x3fff;
 
         ati_2d_blit_rect_pat(e, sx, sy, dx, dy, w, h,
-                             pat, col, mono_la);
+                             pat, col, mono_la, 0);
     }
     return 1;
 }
@@ -1674,7 +1684,7 @@ pkt3_trans_bitblt(ati_2d_t *e, int cntl, const uint32_t *pl, uint32_t count)
                                  cc.fn_src == 5);
         else
             ati_2d_blit_rect_pat(e, sx, sy, dx, dy, w, h,
-                                 pat, col, mono_la);
+                                 pat, col, mono_la, 0);
     }
     return 1;
 }
@@ -2373,8 +2383,8 @@ ati_2d_gui_op_run(ati_2d_t *e, int w, int h)
            y when going bottom to top, so an overlapping copy comes out
            right (xf86-video-r128 r128_exa.c R128Copy; r128_accel.c, XAA
            version, R128SubsequentScreenToScreenCopy). The top-left
-           corner is worked back out here; ati_2d_blit_rect_pat then
-           picks its own safe row order for the rect. */
+           corner is worked back out here; ati_2d_blit_rect_pat walks
+           the rect in DP_CNTL's directions. */
         int sx = e->gui_src_x, sy = e->gui_src_y;
         int dx = e->gui_dst_x, dy = e->gui_dst_y;
 
@@ -2393,7 +2403,7 @@ ati_2d_gui_op_run(ati_2d_t *e, int w, int h)
             int            mono_la;
 
             ati_2d_brush_regs(e, &mono, &col, &mono_la);
-            ati_2d_blit_rect_pat(e, sx, sy, dx, dy, w, h, mono, col, mono_la);
+            ati_2d_blit_rect_pat(e, sx, sy, dx, dy, w, h, mono, col, mono_la, 1);
         }
     } else if (src >= 3) {
         /* Set up a host-data op (the X driver's color expansion). The
