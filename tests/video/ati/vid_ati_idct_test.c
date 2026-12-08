@@ -186,6 +186,13 @@ mia_tests(void)
     ati_mia_write_status(&mia, 0);
     CHECK(!ati_mia_armed(&mia) && mia.key == 0 && ati_mia_status(&mia) == 8);
 
+    /* Held in reset, a 4 written and its 0 not yet, STATUS reads 0: ATI's
+       R100 driver waits for that before it writes the 0. */
+    ati_mia_write_status(&mia, 4);
+    CHECK(ati_mia_status(&mia) == 0);
+    ati_mia_write_status(&mia, 0);
+    CHECK(ati_mia_status(&mia) == 8);
+
     /* Writes before the challenge is read are ignored. */
     ati_mia_write(&mia, 0x78d828afu);
     CHECK(ati_mia_status(&mia) == 8);

@@ -155,7 +155,12 @@ ati_idct(int16_t *b)
    The decoder computes both H values and the drivers only pass them on.
 
    STATUS after a wrong response reads 0, which matches none of the values
-   the drivers check for; what the chip returns then is not documented. */
+   the drivers check for; what the chip returns then is not documented.
+
+   ATI's R100 display driver runs the same sequence with one more wait: it
+   polls STATUS for 0 between the 4 and the 0, with no time limit (RE:
+   ati2dvag.dll 6.13.3276 @256a0). So the port held in reset reads 0. The
+   Rage 128's and the XL's drivers read nothing there. */
 static const uint32_t mia_status[] = { 8, 8, 1, 9, 0x1a, 0 };
 
 /* H, the decoder's hash (RE: cinmst32.dll @4b246740; the Rage XL's
@@ -216,7 +221,7 @@ ati_mia_hash(uint32_t v)
 uint32_t
 ati_mia_status(const ati_mia_t *mia)
 {
-    return mia_status[mia->state];
+    return mia->reset_armed ? 0 : mia_status[mia->state];
 }
 
 /* Both drivers open a session by writing 4 and then 0, and atimiaxx.dll
