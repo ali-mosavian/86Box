@@ -48,6 +48,7 @@ The conditions `begin` tests before a draw, and the predicates it calls.
 | a texture keyed on its nearest texel or by a `key_rule`; `GFX3D_FILTER_RULE_CELLS`; `GFX3D_LOD_TRIANGLE_W` (`samplable`) | | debt, G1 |
 | `GFX3D_LOD_MAX_DERIVATIVE`, `GFX3D_MIP_OTHER_ALPHA` (`samplable`) | span rules: spans draw in memory | by design |
 | a texture chain split between memories (`gfx3d_texture_split`) | | by design |
+| a cube map (`samplable`) | the shader samples one face of a 2D map | debt: a cube sampler in the shader |
 | a colour or depth buffer in a `gfx3d_memory_t` of its own | copies come from video memory | by design |
 | a colour buffer that interleaves, or a depth buffer that does and that the draw uses (`log2_interleave`) | copies hold every row of a buffer | debt, until SLI draws on the GPU |
 | a target whose pixels a page splits (`pages_hold`) | copies go a page at a time | by design |

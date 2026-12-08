@@ -335,12 +335,32 @@ stored_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begin, ui
     *end = *begin + (ci4 ? ((last >> 1) + 1) : ((last + 1) * bpp));
 }
 
+/* A cube map level's bytes over its faces, from face 0's at their offset from it. */
+static void
+cube_bytes(const gfx3d_texture_t *tex, uint64_t *begin, uint64_t *end)
+{
+    const uint64_t bytes = *end - *begin;
+    uint64_t       lo    = UINT64_MAX;
+    uint64_t       hi    = 0;
+
+    for (unsigned int f = 0; f < GFX3D_CUBE_FACES; f++) {
+        const uint64_t at = (uint32_t) (*begin + tex->face_offset[f]);
+
+        lo = (at < lo) ? at : lo;
+        hi = ((at + bytes) > hi) ? (at + bytes) : hi;
+    }
+    *begin = lo;
+    *end   = hi;
+}
+
 void
 gfx3d_level_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begin, uint64_t *end)
 {
     const unsigned int shift = gfx3d_chroma_log2(tex->format);
 
     stored_bytes(tex, level, begin, end);
+    if (tex->cube)
+        cube_bytes(tex, begin, end);
     if (!shift)
         return;
     for (unsigned int k = 0; k < 2; k++) { /* and from the first plane's first byte to the last's last */

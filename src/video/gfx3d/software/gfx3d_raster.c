@@ -9,6 +9,17 @@
  *          Triangle pipeline: the software rasterizer, span shading
  *          (the per-pixel pipeline) and fills.
  *
+ *          A cube map's face and face coordinates are OpenGL's [1], its
+ *          ties broken as Mesa's software rasterizer breaks them [2].
+ *
+ *          Relevant literature:
+ *
+ *          [1] M. Segal, K. Akeley, "The OpenGL Graphics System: A
+ *              Specification", version 1.3, 2001, "Cube Map Texture
+ *              Selection".
+ *
+ *          [2] Mesa, src/mesa/swrast/s_texfilter.c (choose_cube_face).
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -294,40 +305,36 @@ w_lod(float w)
     return (float) (1 - e) - (float) gfx3d_w_sixteenths[j] / 16.0f;
 }
 
+/* log2 of the texel footprint of one pixel, from the screen-space derivatives of a texture's coordinates s and t,
+   normalized. */
+static float
+footprint_lod(const gfx3d_texture_t *tex, float dsdx, float dtdx, float dsdy, float dtdy)
+{
+    const float tw    = (float) (1u << tex->log2_width);
+    const float th    = (float) (1u << tex->log2_height);
+    float       rho_x = (dsdx * tw) * (dsdx * tw) + (dtdx * th) * (dtdx * th);
+    const float rho_y = (dsdy * tw) * (dsdy * tw) + (dtdy * th) * (dtdy * th);
+
+    if (rho_y > rho_x)
+        rho_x = rho_y;
+    return gfx3d_footprint_lod(rho_x);
+}
+
 /* log2 of the texel footprint of one pixel, from the screen-space derivatives of a stage's coordinates, or as the
    texture's rule says. */
 static float
 texture_lod(const gfx3d_state_t *st, const gfx3d_texture_t *tex, const gfx3d_coord_t *p, const gfx3d_coord_t *dx,
             const gfx3d_coord_t *dy, float s, float t)
 {
-    const float tw   = (float) (1u << tex->log2_width);
-    const float th   = (float) (1u << tex->log2_height);
-    float       dsdx = dx->s;
-    float       dtdx = dx->t;
-    float       dsdy = dy->s;
-    float       dtdy = dy->t;
-    float       rho_x;
-    float       rho_y;
-
     if (tex->lod_rule == GFX3D_LOD_TRIANGLE_W)
         return tex->lod + w_lod(p->w);
     if (st->perspective && (p->w != 0.0f)) {
         const float iw = 1.0f / p->w;
 
-        dsdx = (dx->s - s * dx->w) * iw;
-        dtdx = (dx->t - t * dx->w) * iw;
-        dsdy = (dy->s - s * dy->w) * iw;
-        dtdy = (dy->t - t * dy->w) * iw;
+        return footprint_lod(tex, (dx->s - s * dx->w) * iw, (dx->t - t * dx->w) * iw, (dy->s - s * dy->w) * iw,
+                             (dy->t - t * dy->w) * iw);
     }
-    dsdx *= tw;
-    dsdy *= tw;
-    dtdx *= th;
-    dtdy *= th;
-    rho_x = dsdx * dsdx + dtdx * dtdx;
-    rho_y = dsdy * dsdy + dtdy * dtdy;
-    if (rho_y > rho_x)
-        rho_x = rho_y;
-    return gfx3d_footprint_lod(rho_x);
+    return footprint_lod(tex, dx->s, dx->t, dy->s, dy->t);
 }
 
 static inline uint32_t
@@ -388,34 +395,118 @@ bump_coords(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_attr
     *t += b->matrix[1][0] * du + b->matrix[1][1] * dv;
 }
 
-int
-gfx3d_sample_stage(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned int i, const gfx3d_attr_t *p,
-                   const gfx3d_attr_t *dx, const gfx3d_attr_t *dy, gfx3d_inputs_t *in)
+/* Stage i's texel of the texture tex at (s, t) and a level of detail, into a pixel's inputs. 0 when no pixel is drawn. */
+static int
+sample_at(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned int i, const gfx3d_texture_t *tex, float s, float t,
+          float lod, gfx3d_inputs_t *in)
 {
-    const gfx3d_texture_t *tex       = &st->texture[i];
-    const gfx3d_coord_t   *c         = &p->tex[i];
-    const gfx3d_memory_t  *tmem      = tex->memory ? tex->memory : mem;
-    const int              needs_lod = gfx3d_stage_needs_lod(tex);
-    float                  s         = c->s;
-    float                  t         = c->t;
-    float                  lod;
-    uint32_t               texel;
-    unsigned int           level;
-    unsigned int           fraction;
-    int                    keyed = 0;
+    const gfx3d_memory_t *tmem  = tex->memory ? tex->memory : mem;
+    int                   keyed = 0;
+    const uint32_t        texel = gfx3d_sample_texture(tmem, tex, s, t, lod, &keyed);
+    unsigned int          level;
+    unsigned int          fraction;
 
-    if (st->perspective && (c->w != 0.0f)) {
-        s /= c->w;
-        t /= c->w;
-    }
-    lod = needs_lod ? texture_lod(st, tex, c, &dx->tex[i], &dy->tex[i], s, t) : 0.0f;
-    if (gfx3d_bumps(st) && (st->bump.target == i))
-        bump_coords(mem, st, p, dx, dy, &s, &t);
-    texel = gfx3d_sample_texture(tmem, tex, s, t, lod, &keyed);
     if (keyed)
         return 0;
     gfx3d_texture_detail(tex, lod, &level, &fraction);
     return stage_texel(st, i, texel, masks_alpha(st, i) ? gfx3d_nearest_texel(tmem, tex, s, t, lod) : 0, level, fraction, in);
+}
+
+/* A cube map's faces as a direction (x, y, z) picks them: sc, tc and ma, a component each with its sign, and the
+   face's coordinates (sc / ma + 1) / 2 and (tc / ma + 1) / 2 [1]. */
+static const struct {
+    uint8_t s, t, m;
+    int8_t  s_sign, t_sign, m_sign;
+} cube_axes[GFX3D_CUBE_FACES] = {
+    { 2, 1, 0, -1, -1, 1  }, /* +X: -z, -y */
+    { 2, 1, 0, 1,  -1, -1 }, /* -X: z, -y */
+    { 0, 2, 1, 1,  1,  1  }, /* +Y: x, z */
+    { 0, 2, 1, 1,  -1, -1 }, /* -Y: x, -z */
+    { 0, 1, 2, 1,  -1, 1  }, /* +Z: x, -y */
+    { 0, 1, 2, -1, -1, -1 }, /* -Z: -x, -y */
+};
+
+/* The face of a cube map a direction picks: its largest component's, x before y before z on a tie [2], the negative
+   face for a component below 0. */
+static unsigned int
+cube_face(const float d[3])
+{
+    const float ax = fabsf(d[0]);
+    const float ay = fabsf(d[1]);
+    const float az = fabsf(d[2]);
+
+    if ((ax >= ay) && (ax >= az))
+        return d[0] < 0.0f;
+    if (ay >= az)
+        return 2 + (d[1] < 0.0f);
+    return 4 + (d[2] < 0.0f);
+}
+
+/* Stage i's texel of a cube map: the face its direction picks, at the face's coordinates, and the level of detail of
+   their derivatives, from the direction's by the quotient rule. */
+static int
+sample_cube(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned int i, const gfx3d_attr_t *p, const gfx3d_attr_t *dx,
+            const gfx3d_attr_t *dy, gfx3d_inputs_t *in)
+{
+    const gfx3d_texture_t *tex     = &st->texture[i];
+    const float            d[3]    = { p->tex[i].s, p->tex[i].t, p->tex[i].w };
+    const float            g[2][3] = {
+        { dx->tex[i].s, dx->tex[i].t, dx->tex[i].w },
+        { dy->tex[i].s, dy->tex[i].t, dy->tex[i].w }
+    };
+    unsigned int    f     = cube_face(d);
+    float           ma    = (float) cube_axes[f].m_sign * d[cube_axes[f].m];
+    float           sc    = (float) cube_axes[f].s_sign * d[cube_axes[f].s];
+    float           tc    = (float) cube_axes[f].t_sign * d[cube_axes[f].t];
+    float           lod   = 0.0f;
+    float           ds[2] = { 0.0f, 0.0f };
+    float           dt[2] = { 0.0f, 0.0f };
+    gfx3d_texture_t face;
+
+    if (!(ma > 0.0f) || !isfinite(ma) || isnan(sc) || isnan(tc)) { /* no direction: face 0's centre */
+        f  = 0;
+        ma = 1.0f;
+        sc = 0.0f;
+        tc = 0.0f;
+    }
+    if (gfx3d_stage_needs_lod(tex)) {
+        for (int k = 0; k < 2; k++) {
+            const float dsc = (float) cube_axes[f].s_sign * g[k][cube_axes[f].s];
+            const float dtc = (float) cube_axes[f].t_sign * g[k][cube_axes[f].t];
+            const float dma = (float) cube_axes[f].m_sign * g[k][cube_axes[f].m];
+
+            ds[k] = 0.5f * (dsc * ma - sc * dma) / (ma * ma);
+            dt[k] = 0.5f * (dtc * ma - tc * dma) / (ma * ma);
+        }
+        lod = footprint_lod(tex, ds[0], dt[0], ds[1], dt[1]);
+    }
+    face      = *tex;
+    face.cube = 0;
+    for (unsigned int l = 0; l < GFX3D_MAX_LEVELS; l++)
+        face.level_offset[l] += tex->face_offset[f];
+    return sample_at(mem, st, i, &face, 0.5f * (sc / ma + 1.0f), 0.5f * (tc / ma + 1.0f), lod, in);
+}
+
+int
+gfx3d_sample_stage(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned int i, const gfx3d_attr_t *p,
+                   const gfx3d_attr_t *dx, const gfx3d_attr_t *dy, gfx3d_inputs_t *in)
+{
+    const gfx3d_texture_t *tex = &st->texture[i];
+    const gfx3d_coord_t   *c   = &p->tex[i];
+    float                  s   = c->s;
+    float                  t   = c->t;
+    float                  lod;
+
+    if (tex->cube)
+        return sample_cube(mem, st, i, p, dx, dy, in);
+    if (st->perspective && (c->w != 0.0f)) {
+        s /= c->w;
+        t /= c->w;
+    }
+    lod = gfx3d_stage_needs_lod(tex) ? texture_lod(st, tex, c, &dx->tex[i], &dy->tex[i], s, t) : 0.0f;
+    if (gfx3d_bumps(st) && (st->bump.target == i))
+        bump_coords(mem, st, p, dx, dy, &s, &t);
+    return sample_at(mem, st, i, tex, s, t, lod, in);
 }
 
 /* The first stage of a span's pixel, its coordinates and their derivatives the span's sums at it, as
@@ -878,13 +969,14 @@ setup_plane(float a0, float a1, float a2, double x0, double y0, double ex1, doub
     *base = (float) ((double) a0 - ddx * x0 - ddy * y0);
 }
 
-/* Slot i's coordinates of a vertex's attributes as their planes take them: with perspective, s and t times w. */
+/* Slot i's coordinates of a vertex's attributes as their planes take them: with perspective, s and t times w, unless
+   they are a cube map's direction. */
 static inline gfx3d_coord_t
 coord_taken(const gfx3d_state_t *st, const gfx3d_attr_t *a, unsigned int i)
 {
     gfx3d_coord_t c = a->tex[i];
 
-    if (st->perspective) {
+    if (st->perspective && !gfx3d_slot_cube(st, i)) {
         c.s *= c.w;
         c.t *= c.w;
     }
@@ -1558,12 +1650,12 @@ shade_clipped(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0,
         gfx3d_shade_span(mem, st, y, runs[k].x0, runs[k].x1, at, dx, dy);
 }
 
-/* Whether a span state's texture samples from the spans' fixed-point coordinates. */
+/* Whether a span state's texture samples from the spans' fixed-point coordinates: not a cube map. */
 static int
 span_texture(const gfx3d_texture_t *tex)
 {
     return (tex->lod_rule == GFX3D_LOD_MAX_DERIVATIVE) && (tex->span_coord_shift >= 8) && (tex->span_coord_shift <= 32) && !tex->weight_bits
-        && (tex->wrap_s != GFX3D_WRAP_MIRROR_COMPLEMENT) && (tex->wrap_t != GFX3D_WRAP_MIRROR_COMPLEMENT);
+        && (tex->wrap_s != GFX3D_WRAP_MIRROR_COMPLEMENT) && (tex->wrap_t != GFX3D_WRAP_MIRROR_COMPLEMENT) && !tex->cube;
 }
 
 int

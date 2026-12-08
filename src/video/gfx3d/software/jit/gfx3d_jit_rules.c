@@ -172,7 +172,8 @@ gfx3d_jit_covered(const gfx3d_state_t *st, gfx3d_jit_layout_t *layout)
         || !dither_compiled(st)) /* on the interpreter */
         return 0;
     for (unsigned int i = 0; i < st->textures; i++)
-        if (!keys_compiled(&st->texture[i]) || gfx3d_texture_split(&st->texture[i]) || (st->texture[i].wrap_s == GFX3D_WRAP_MIRROR_COMPLEMENT)
+        if (!keys_compiled(&st->texture[i]) || gfx3d_texture_split(&st->texture[i]) || st->texture[i].cube
+            || (st->texture[i].wrap_s == GFX3D_WRAP_MIRROR_COMPLEMENT)
             || (st->texture[i].wrap_t == GFX3D_WRAP_MIRROR_COMPLEMENT))
             return 0;
     if (!gfx3d_jit_layout_of(st->color_format, layout) || (st->color_buffer.pitch > 0x7fffffff) || st->color_buffer.memory

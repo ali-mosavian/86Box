@@ -1698,13 +1698,13 @@ passes_again(gfx3d_compare_t func)
 
 /* Whether the shaders sample a texture as gfx3d does: not one keyed on the nearest texel alone or by a key rule of its
    own, nor one whose chain is split between memories, nor one of a filter, level of detail or mipmap rule of its own
-   (GFX3D_MIP_OTHER_ALPHA, of spans). */
+   (GFX3D_MIP_OTHER_ALPHA, of spans), nor a cube map. */
 static int
 samplable(const gfx3d_texture_t *tex)
 {
     return !((tex->key_nearest || (tex->key_rule != GFX3D_KEY_RULE_ZERO)) && gfx3d_texture_keyed(tex)) && !gfx3d_texture_split(tex)
         && (tex->filter_rule == GFX3D_FILTER_RULE_FLOOR) && (tex->lod_rule == GFX3D_LOD_FOOTPRINT)
-        && (tex->mip_filter != GFX3D_MIP_OTHER_ALPHA);
+        && (tex->mip_filter != GFX3D_MIP_OTHER_ALPHA) && !tex->cube;
 }
 
 static int

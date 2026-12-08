@@ -189,12 +189,14 @@ extern void gfx3d_buffer_span(const gfx3d_buffer_t *b, unsigned int bytes, int x
 /* The bytes of a memory of size bytes that a fill writes; none when its rectangle is empty or not of whole rows. */
 extern gfx3d_extent_t gfx3d_fill_footprint(const gfx3d_fill_t *fill, uint32_t size);
 
-/* Whether a state bumps: its bump on, onto a stage that samples, from a slot there is. */
+/* Whether a state bumps: its bump on, onto a stage that samples, from a slot there is, no cube map among the map, the
+   stage and the stage whose slot the map reads. */
 static inline int
 gfx3d_bumps(const gfx3d_state_t *st)
 {
     return st->bump.enable && (st->bump.target < st->textures) && (st->bump.target < GFX3D_MAX_TEXTURES)
-        && (st->bump.coord < GFX3D_MAX_TEXTURES);
+        && (st->bump.coord < GFX3D_MAX_TEXTURES) && !st->bump.map.cube && !st->texture[st->bump.target].cube
+        && !((st->bump.coord < st->textures) && st->texture[st->bump.coord].cube);
 }
 
 /* Whether a draw reads slot i's coordinates: a stage's that samples, or its bump map's. */
@@ -253,6 +255,14 @@ static inline unsigned int
 gfx3d_stages_read(const gfx3d_state_t *st)
 {
     return (st->textures < GFX3D_MAX_TEXTURES) ? st->textures : GFX3D_MAX_TEXTURES;
+}
+
+/* Whether slot i's coordinates are a cube map's direction (gfx3d_texture_t's cube): never divided by w, nor taken times
+   it. */
+static inline int
+gfx3d_slot_cube(const gfx3d_state_t *st, unsigned int i)
+{
+    return (i < gfx3d_stages_read(st)) && st->texture[i].cube;
 }
 
 /* The bytes of a state that decide its draws run from its start through the texture stages it reads
@@ -756,7 +766,7 @@ gfx3d_level_pitch(const gfx3d_texture_t *tex, unsigned int level)
 }
 
 /* The bytes a level spans in its memory, from its first texel's to past its last's; a level stored in tiles spans
-   whole bands of rows. */
+   whole bands of rows, a cube map's level its six faces' from the first's to past the last's. */
 extern void gfx3d_level_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begin, uint64_t *end);
 
 /* Texels across a level that wrapping keeps to on an axis: the level's size, or for clamping the extent it

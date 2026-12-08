@@ -6073,6 +6073,265 @@ test_three_textures(void)
 #endif
 }
 
+/* A cube map at CUBE, its faces CUBE_FACE bytes apart, each 4x4 with three levels: face f's texel (x, y) of level l
+   holds red f + 1, green l and blue 4y + x, so a pixel names the face, level and texel sampled. */
+#define CUBE      2048
+#define CUBE_FACE 64
+
+static uint16_t
+cube_texel(unsigned int f, unsigned int l, unsigned int x, unsigned int y)
+{
+    return (uint16_t) (((f + 1) << 11) | (l << 5) | (4 * y + x));
+}
+
+static void
+cube_map(gfx3d_texture_t *tex, gfx3d_layout_t layout)
+{
+    static const uint32_t level_offset[3] = { 0, 32, 40 };
+
+    gfx3d_texture_reset(tex);
+    tex->log2_width  = 2;
+    tex->log2_height = 2;
+    tex->levels      = 3;
+    tex->layout      = layout;
+    tex->wrap_s      = GFX3D_WRAP_CLAMP;
+    tex->wrap_t      = GFX3D_WRAP_CLAMP;
+    tex->cube        = 1;
+    for (unsigned int l = 0; l < 3; l++)
+        tex->level_offset[l] = CUBE + level_offset[l];
+    for (unsigned int f = 0; f < GFX3D_CUBE_FACES; f++) {
+        tex->face_offset[f] = f * CUBE_FACE;
+        for (unsigned int l = 0; l < 3; l++)
+            for (unsigned int y = 0; y < (4u >> l); y++)
+                for (unsigned int x = 0; x < (4u >> l); x++) {
+                    const uint32_t i = (layout == GFX3D_LAYOUT_ROWS) ? (y * (4u >> l) + x) : gfx3d_morton_index(layout, x, y, 2 - l, 2 - l);
+
+                    gfx3d_store_le(vram + tex->level_offset[l] + tex->face_offset[f] + 2 * i, 2, cube_texel(f, l, x, y));
+                }
+    }
+}
+
+/* Draws, under st, a 4x4 square at the top left and a line along row 8 whose ends all look along d; returns the
+   square's pixel, the line's in *line. */
+static uint16_t
+cube_drawn(const gfx3d_state_t *st, const float d[3], uint16_t *line)
+{
+    gfx3d_vertex_t v[4];
+
+    memset(vram, 0, PITCH * HEIGHT);
+    for (int i = 0; i < 4; i++) {
+        v[i]               = vertex((float) ((i & 1) * 4), (float) ((i >> 1) * 4), 0.0f, 0xffffffff);
+        v[i].attr.tex[0].s = d[0];
+        v[i].attr.tex[0].t = d[1];
+        v[i].attr.tex[0].w = d[2];
+    }
+    gfx3d_draw_triangle(&mem, st, &v[0], &v[1], &v[2], 0.5f);
+    gfx3d_draw_triangle(&mem, st, &v[1], &v[3], &v[2], 0.5f);
+    v[0].y = 8.5f;
+    v[1].y = 8.5f;
+    gfx3d_draw_line(&mem, st, &v[0], &v[1], 1, 0.5f);
+    *line = pixel(2, 8);
+    return pixel(1, 1);
+}
+
+/* What stage 0 of st samples at the direction d, its derivatives along x and y ddx and ddy. */
+static gfx3d_inputs_t
+cube_sampled(const gfx3d_state_t *st, const float d[3], const float ddx[3], const float ddy[3])
+{
+    gfx3d_attr_t   a[3];
+    gfx3d_inputs_t in;
+    const float   *from[3] = { d, ddx, ddy };
+
+    memset(a, 0, sizeof(a));
+    memset(&in, 0, sizeof(in));
+    for (int k = 0; k < 3; k++) {
+        a[k].tex[0].s = from[k][0];
+        a[k].tex[0].t = from[k][1];
+        a[k].tex[0].w = from[k][2];
+    }
+    CHECK(gfx3d_sample_stage(&mem, st, 0, &a[0], &a[1], &a[2], &in));
+    return in;
+}
+
+/* The level stage 0 of st samples at d, ddx and ddy, a whole level. */
+static unsigned int
+cube_level(const gfx3d_state_t *st, const float d[3], const float ddx[3], const float ddy[3])
+{
+    const gfx3d_inputs_t in = cube_sampled(st, d, ddx, ddy);
+
+    CHECK(in.fraction[0] == 0);
+    return in.level[0];
+}
+
+/* A cube map samples the face its direction (s, t, w) looks along most, x before y before z on a tie, at OpenGL's face
+   coordinates, at any scale, the same with perspective (never divided by w nor taken times it), in a triangle and a
+   line, in rows or in a Morton order; a direction of no length, infinite or not a number samples face 0's centre. A
+   direction is interpolated across the screen as given, from face to face. The level of detail is that of the face
+   coordinates' derivatives, by the quotient rule, or fixed_lod. A level's bytes span its six faces', which a draw's
+   footprint holds; neither the span compiler nor a bump takes a cube map, nor a bump a cube map's coordinates. */
+static void
+test_cube_map(void)
+{
+    static const struct {
+        float        d[3];
+        unsigned int face;
+    } faces[] = {
+        { { 1.0f, -0.75f, 0.25f },   0 }, /* +X: s -z, t -y */
+        { { -1.0f, -0.75f, -0.25f }, 1 }, /* -X: s z, t -y */
+        { { -0.25f, 1.0f, 0.75f },   2 }, /* +Y: s x, t z */
+        { { -0.25f, -1.0f, -0.75f }, 3 }, /* -Y: s x, t -z */
+        { { -0.25f, -0.75f, 1.0f },  4 }, /* +Z: s x, t -y */
+        { { 0.25f, -0.75f, -1.0f },  5 }, /* -Z: s -x, t -y */
+    };
+    static const struct {
+        float        d[3];
+        unsigned int face;
+    } ties[] = {
+        { { 1.0f, 1.0f, 0.5f },   0 },
+        { { 1.0f, 1.0f, 1.0f },   0 },
+        { { -1.0f, 1.0f, 1.0f },  1 },
+        { { 0.5f, 1.0f, 1.0f },   2 },
+        { { 0.25f, -1.0f, 1.0f }, 3 },
+    };
+    static const float none[][3] = {
+        { 0.0f, 0.0f, 0.0f },
+        { NAN,  0.0f, 1.0f },
+        { 0.0f, 1.0f, NAN  },
+    };
+    static const float infinite[3] = { 0.0f, INFINITY, 0.0f }; /* which no plane carries to a pixel */
+    static const float still[3]    = { 0.0f, 0.0f, 0.0f };
+    static const float scales[]    = { 1.0f, 3.0f, 0.5f };
+    /* a row from (-0.875, -0.375, -0.375) to (0.1875, 0.125, 0.375), through -X and +Z: column, face, texel */
+    static const struct {
+        int          x;
+        unsigned int face, s, t;
+    } row[] = {
+        { 0,  1, 1, 2 },
+        { 10, 1, 3, 2 },
+        { 11, 4, 0, 2 },
+        { 12, 4, 1, 1 },
+        { 15, 4, 2, 1 }
+    };
+    static const struct {
+        float        d[3], ddx[3], ddy[3];
+        unsigned int level;
+    } lods[] = {
+        { { 0.0f, 0.0f, 1.0f }, { 1.0f, 0.0f, 0.0f },  { 0 },                1 }, /* +Z's s, two texels a pixel */
+        { { 0.0f, 0.0f, 1.0f }, { 0 },                 { 0.0f, 1.0f, 0.0f }, 1 }, /* its t along y */
+        { { 0.5f, 0.0f, 1.0f }, { 0.0f, 0.0f, -2.0f }, { 0 },                1 }, /* ma alone */
+        { { 0.5f, 0.0f, 1.0f }, { 1.0f, 0.0f, 2.0f },  { 0 },                0 }, /* along the direction */
+        { { 0.0f, 0.0f, 2.0f }, { 2.0f, 0.0f, 0.0f },  { 0 },                1 }, /* over ma squared */
+        { { 1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 1.0f },  { 0 },                1 }, /* +X's s is -z */
+        { { 1.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f },  { 0 },                0 }, /* not x */
+    };
+    gfx3d_state_t st;
+    uint16_t      line;
+    int           wrong = 0;
+
+    state_rgb565(&st);
+    st.textures         = 1;
+    st.texture_function = GFX3D_TEX_REPLACE;
+    for (int layout = 0; layout < 2; layout++)
+        for (int perspective = 0; perspective < 2; perspective++) {
+            memset(vram, 0, sizeof(vram));
+            cube_map(&st.texture[0], layout ? GFX3D_LAYOUT_MORTON : GFX3D_LAYOUT_ROWS);
+            st.perspective = perspective;
+            for (size_t k = 0; k < sizeof(faces) / sizeof(faces[0]); k++)
+                for (size_t m = 0; m < sizeof(scales) / sizeof(scales[0]); m++) {
+                    const float d[3] = { faces[k].d[0] * scales[m], faces[k].d[1] * scales[m], faces[k].d[2] * scales[m] };
+
+                    wrong += cube_drawn(&st, d, &line) != cube_texel(faces[k].face, 0, 1, 3);
+                    wrong += line != cube_texel(faces[k].face, 0, 1, 3);
+                }
+            for (size_t k = 0; k < sizeof(ties) / sizeof(ties[0]); k++)
+                wrong += (cube_drawn(&st, ties[k].d, &line) >> 11) != (ties[k].face + 1);
+            for (size_t k = 0; k < sizeof(none) / sizeof(none[0]); k++)
+                wrong += cube_drawn(&st, none[k], &line) != cube_texel(0, 0, 2, 2);
+        }
+    CHECK(!wrong);
+    CHECK(cube_sampled(&st, infinite, still, still).texel[0] == gfx3d_unpack_color(GFX3D_FMT_RGB565, cube_texel(0, 0, 2, 2), NULL));
+
+    for (int perspective = 0; perspective < 2; perspective++) {
+        gfx3d_vertex_t v[4];
+
+        memset(vram, 0, PITCH * HEIGHT);
+        st.perspective = perspective;
+        for (int i = 0; i < 4; i++) {
+            v[i]               = vertex((float) ((i & 1) * 16), (float) (16 + (i >> 1) * 16), 0.0f, 0xffffffff);
+            v[i].attr.tex[0].s = (i & 1) ? 0.1875f : -0.875f;
+            v[i].attr.tex[0].t = (i & 1) ? 0.125f : -0.375f;
+            v[i].attr.tex[0].w = (i & 1) ? 0.375f : -0.375f;
+        }
+        gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        gfx3d_draw_triangle(&mem, &st, &v[1], &v[3], &v[2], 0.5f);
+        for (size_t k = 0; k < sizeof(row) / sizeof(row[0]); k++)
+            CHECK(pixel(row[k].x, 20) == cube_texel(row[k].face, 0, row[k].s, row[k].t));
+    }
+
+    st.texture[0].mip_filter = GFX3D_MIP_LINEAR;
+    for (size_t k = 0; k < sizeof(lods) / sizeof(lods[0]); k++)
+        CHECK(cube_level(&st, lods[k].d, lods[k].ddx, lods[k].ddy) == lods[k].level);
+    st.texture[0].fixed_lod = 1;
+    st.texture[0].lod       = 2.0f;
+    CHECK(cube_level(&st, lods[0].d, lods[0].ddx, lods[0].ddy) == 2);
+    st.texture[0].fixed_lod = 0;
+
+    {
+        gfx3d_texture_t *tex = &st.texture[0];
+        gfx3d_extent_t   writes[2];
+        gfx3d_extent_t   reads[GFX3D_DRAW_READS];
+        unsigned int     nreads = 0;
+        int              held   = 0;
+        uint64_t         begin;
+        uint64_t         end;
+
+        gfx3d_level_bytes(tex, 1, &begin, &end);
+        CHECK((begin == (CUBE + 32)) && (end == (CUBE + 32 + 5 * CUBE_FACE + 8)));
+        gfx3d_draw_footprint(&st, sizeof(vram), 0, 0, 15, 15, writes, reads, &nreads);
+        for (unsigned int i = 0; i < nreads; i++)
+            held |= (reads[i].offset <= CUBE) && ((reads[i].offset + reads[i].size) >= (CUBE + 5 * CUBE_FACE + 32));
+        CHECK(held);
+        /* the faces below the first, as the Radeon R100 keeps them */
+        tex->level_offset[0] = CUBE + 5 * CUBE_FACE;
+        for (unsigned int f = 0; f < GFX3D_CUBE_FACES; f++)
+            tex->face_offset[f] = 0u - f * CUBE_FACE;
+        gfx3d_level_bytes(tex, 0, &begin, &end);
+        CHECK((begin == CUBE) && (end == (CUBE + 5 * CUBE_FACE + 32)));
+    }
+
+    cube_map(&st.texture[0], GFX3D_LAYOUT_ROWS);
+    st.bump.enable = 1;
+    st.bump.target = 0;
+    st.bump.coord  = 1;
+    small_texture(&st.bump.map, 0);
+    st.bump.map.format = GFX3D_FMT_DUDV88;
+    CHECK(!gfx3d_bumps(&st));
+    st.bump.map.cube   = 1;
+    st.texture[0].cube = 0;
+    CHECK(!gfx3d_bumps(&st));
+    st.bump.map.cube = 0;
+    CHECK(gfx3d_bumps(&st));
+    st.textures        = 2; /* onto stage 1 from stage 0's slot, a cube map's */
+    st.texture[0].cube = 1;
+    small_texture(&st.texture[1], 0);
+    st.bump.target = 1;
+    st.bump.coord  = 0;
+    CHECK(!gfx3d_bumps(&st));
+    st.bump.coord = 1;
+    CHECK(gfx3d_bumps(&st));
+    st.textures    = 1;
+    st.bump.enable = 0;
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+        st.texture[0].cube = 0;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+    }
+#endif
+}
+
 /* A batch keeps each draw's own state: four squares, two by two, through four threads, each state differing from the
    one before in a texture (green, then red), past the textures (the diffuse colour for the texel: white) or before
    them (a clip through the fourth square), each draw as its state says. */
@@ -8546,8 +8805,8 @@ test_spans_pack_as_the_3d_rage(void)
 /* Only gfx3d_draw_spans draws a span state, and it draws only a span state it can: a span state draws nothing through
    gfx3d_draw, gfx3d_point, gfx3d_line or gfx3d_wide_line, and gfx3d_draw_spans draws nothing of a triangle state or
    of a span state with specular, a register combiner, a stencil, a stipple or table fog, two textures, or a texture
-   of another level of detail rule, a span_coord_shift outside 8 to 32, weight_bits or GFX3D_WRAP_MIRROR_COMPLEMENT;
-   it reads no perspective. */
+   of another level of detail rule, a span_coord_shift outside 8 to 32, weight_bits or GFX3D_WRAP_MIRROR_COMPLEMENT,
+   or a cube map; it reads no perspective. */
 static void
 test_span_states_refused(void)
 {
@@ -8579,7 +8838,7 @@ test_span_states_refused(void)
         CHECK(!c[i].fragments && !c[i].bytes);
     CHECK(!memcmp(vram, zeros, sizeof(vram)));
 
-    for (int refusal = 0; refusal < 14; refusal++) {
+    for (int refusal = 0; refusal < 15; refusal++) {
         gfx3d_texture_t *tex = &st.texture[0];
 
         span_state(&st);
@@ -8634,6 +8893,9 @@ test_span_states_refused(void)
                 break;
             case 13:
                 tex->wrap_t = GFX3D_WRAP_MIRROR_COMPLEMENT;
+                break;
+            case 14:
+                tex->cube = 1;
                 break;
         }
         c[4] = gfx3d_draw_spans(renderer, &st, &s, 1, NULL);
@@ -10267,6 +10529,7 @@ main(void)
     test_attr_floats();
     test_attr_pad_unread();
     test_three_textures();
+    test_cube_map();
     test_batch_keeps_each_state();
     test_guard_drew_triangle();
     test_dither_full_range();

@@ -2327,13 +2327,13 @@ test_blit_lands_between_draws(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
     }
 }
 
-/* A draw no device runs is drawn in memory, that draw alone, between what the backend drew before and after it,
-   and the renderer stays on its backend: one with its colour and depth in the same bytes, one keyed on the nearest
-   texel, one sampling a level in a memory of its own, one to a buffer outside video memory, one with a stencil and
-   its destination alpha in a draw of its own, one whose blend rounds its sum once, one dithered as the Rage Pro
-   dithers, one with a destination key, one with a bump map, and one with three textures. The device runs the other two draws alone, which
-   its count of draws says where the pixels differ by no more than the steps allowed. A line between two draws is
-   drawn by the device as runs, and is checked by its pixels. */
+/* A draw no device runs is drawn in memory, that draw alone, between what the backend drew before and after it, and the
+   renderer stays on its backend: one with its colour and depth in the same bytes, one keyed on the nearest texel, one
+   sampling a level in a memory of its own, one to a buffer outside video memory, one with a stencil and its destination
+   alpha in a draw of its own, one whose blend rounds its sum once, one dithered as the Rage Pro dithers, one with a
+   destination key, one with a bump map, one with three textures, and one with a cube map. The device runs the other two
+   draws alone, which its count of draws says where the pixels differ by no more than the steps allowed. A line between
+   two draws is drawn by the device as runs, and is checked by its pixels. */
 static void
 refused_draw_lands_in_memory(gfx3d_backend_t backend, const char *name, const gfx3d_state_t *st,
                              const gfx3d_state_t *refused, int line)
@@ -2550,6 +2550,14 @@ test_refused_draws_land_in_memory(gfx3d_backend_t backend)
     refused.texture[1] = refused.texture[0];
     refused.texture[2] = refused.texture[0];
     refused_draw_lands_in_memory(backend, "refused three textures", &st, &refused, 0);
+
+    /* a cube map, which only the interpreter draws */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+    refused                 = st;
+    refused.texture[0].cube = 1;
+    refused_draw_lands_in_memory(backend, "refused cube map", &st, &refused, 0);
 
     /* a texture of the Rage Pro's filter rule */
     reset_memory();

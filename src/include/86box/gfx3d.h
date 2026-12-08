@@ -542,6 +542,7 @@ gfx3d_morton_index(gfx3d_layout_t layout, uint32_t x, uint32_t y, unsigned int l
 }
 
 #define GFX3D_MAX_LEVELS 12
+#define GFX3D_CUBE_FACES 6 /* +X, -X, +Y, -Y, +Z, -Z */
 
 /* Where a buffer keeps its pixels, as its layout says: rows pitch bytes apart; tiles of 2^log2_tile_width bytes by
    2^log2_tile_height rows side by side along bands of rows, the bands pitch bytes apart, a tile row holding whole
@@ -670,6 +671,17 @@ typedef struct gfx3d_texture_t {
     uint32_t             level_offset[GFX3D_MAX_LEVELS];
     uint32_t             level_pitch[GFX3D_MAX_LEVELS]; /* row pitch in texels; 0: the level width */
     gfx3d_layout_t       layout;                        /* rows: level_pitch apart */
+    /* A cube map: six faces of the map's size, face f's level l at level_offset[l] + face_offset[f], modulo 2^32. Its
+       stage reads its coordinates (s, t, w) as the direction (x, y, z) it looks along, at any positive scale, and
+       interpolates them linearly across the screen, never divided by w nor, under perspective, taken times it: a caller
+       gives them times the reciprocal W for perspective. The face is that of the direction's largest component, x
+       before y before z on a tie (Mesa's swrast); its coordinates are OpenGL's and Direct3D's (OpenGL 1.3, "Cube Map
+       Texture Selection"), and it is sampled as a map of its own, with the texture's wraps and filters, no filter
+       reading across faces, at the footprint its face coordinates' derivatives give (or fixed_lod), under any lod_rule
+       but GFX3D_LOD_TRIANGLE_W, which it does not take. A direction of no length, infinite or not a number samples the
+       centre of face 0. Drawn by the interpreter alone, never bumped nor a bump map, never in spans. */
+    int      cube;
+    uint32_t face_offset[GFX3D_CUBE_FACES];
     /* YUV420 and YUV410, of one level: U (0) and V (1), a byte each of 2 x 2 texels, 4 x 4 for YUV410, in planes of
        their own in its memory, in rows chroma_pitch bytes apart; 0: the map's width over 2 or 4, at least 1 */
     uint32_t chroma_offset[2];
@@ -1871,7 +1883,8 @@ extern unsigned int gfx3d_draw_fixed_spans(const gfx3d_memory_t *mem, const gfx3
 
 /* Whether gfx3d_draw_spans draws spans of the state: a span state without specular, a register combiner, a stencil, a
    stipple or table fog, of one texture at most, of GFX3D_LOD_MAX_DERIVATIVE and a span_coord_shift of 8 to 32, without
-   weight_bits or GFX3D_WRAP_MIRROR_COMPLEMENT. Spans read no perspective: S and T are as they give them. */
+   weight_bits or GFX3D_WRAP_MIRROR_COMPLEMENT, not a cube map. Spans read no perspective: S and T are as they give
+   them. */
 extern int gfx3d_spans_drawn(const gfx3d_state_t *state);
 
 /* Calls span(priv, y, x0, x1) for every row a triangle covers, with the fill rule of gfx3d_draw_triangle. Only
