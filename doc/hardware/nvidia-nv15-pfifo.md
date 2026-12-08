@@ -1244,7 +1244,16 @@ The worked control example above runs as a scratch probe; the
 - Scheduling: timer progression, arbitration and NEXT_CHANNEL behavior. The
   meaning of DMA_SUSPEND_BUSY, DEVICE and the timeslice SELECT and TIMEOUT
   fields.
-- DMA_FETCH field and `3238h` TLB tag readback; precise fault restart semantics.
+- The pusher's TLB tag (`3238h`): what it holds, and whether the pusher
+  fetches a new PTE for each word or only when the tag misses. The drivers
+  give no hint: NVIDIA's 29.57 for XP (`nvHalFifoFree_NV04` and `_NV10`)
+  writes 0 to `323Ch` when it frees the active DMA channel, the Linux 71.86
+  resource manager reads `323Ch` in a FIFO dump, and neither reads or
+  writes `3238h`. envytools names no fields of either register and its NV4
+  register test leaves both out. The model reads `3238h` as 0 and fetches
+  the PTE for every word, keeping it at `323Ch`; NV3's pusher keeps a tag
+  (`1230h`) and refetches on a page change.
+- DMA_FETCH field; precise fault restart semantics.
   Where GET points after INVALID_CMD (envytools' pseudocode advances it before
   decoding; NVIDIA's XP skip branch assumes it stays on the faulting word),
   whether clearing DMA_STATE or INTR bit 12 also clears DMA_PUSH bit 12, and
