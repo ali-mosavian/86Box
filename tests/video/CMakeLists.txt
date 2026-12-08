@@ -416,7 +416,7 @@ if(BUILD_TESTING)
     # Those that hold on ASUS's GeForce 256 (NV10), each its own entry: group, then the test's name.
     set(nv10_tests
         "card:software interrupt" "card:interrupt line" "card:PRAMIN write protect" "card:VGA window onto RAMIN" "card:bus timing" "card:bus wait" "card:PGRAPH DEBUG" "card:power state"
-        "card:PBUS and PMEDIA interrupts" "card:PFB registers" "card:PGRAPH state registers"
+        "card:PBUS and PMEDIA interrupts" "card:PFB registers" "card:PGRAPH state registers" "pfifo:invalid method"
         "card:straps override" "card:subsystem alias" "card:PMC engine reset" "card:VGA enable" "card:FIFO stage" "card:kept registers"
         "pfifo:PIO channel DMA_CTL valid" "pfifo:linear pushbuffer PTE" "pfifo:manual switch DMA_CTL"
         "pfifo:pushbuffer bus time"

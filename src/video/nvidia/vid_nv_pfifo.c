@@ -87,12 +87,26 @@ nv4_fifo_pull(nv_t *d)
     return 0;
 }
 
+/* Stops the pusher with DMA_STATE error `error` and PFIFO interrupt `intr`; NV4_TRACE logs it. */
 static void
-nv4_fifo_fault(nv_fifo_t *fifo, unsigned error, uint32_t intr)
+nv4_fifo_fault(nv_t *d, unsigned error, uint32_t intr)
 {
+    nv_fifo_t *fifo = &d->fifo;
+    if (d->trace)
+        pclog("NV4 PUSHER ERROR ch=%u error=%u get=%08x state=%08x\n", fifo->push1 & d->channel_mask, error,
+              fifo->dma_get, fifo->dma_state);
     fifo->dma_state = (fifo->dma_state & 0x1fffffffu) | (error << 29);
     fifo->dma_push |= 0x1000;
     fifo->intr |= intr;
+}
+
+/* Whether the puller takes `method`: every method from 100h, which go to the engines, and of PFIFO's own below it
+   the bind at 0 and, on the NV10 family, REF_CNT. The pusher stops at a data word for any other with INVALID_MTHD
+   (envytools' DMA pusher and puller documentation). */
+static int
+nv4_fifo_puller_knows(const nv_t *d, unsigned method)
+{
+    return !method || method >= NV4_PFIFO_METHODS_END || (method == NV10_SUBCHAN_REF_CNT && d->chip->fifo_reference);
 }
 
 static int
@@ -152,7 +166,7 @@ nv4_fifo_pump(nv_t *d)
 
     const uint32_t flags = nv4_fifo_load_dma_object(d);
     if (!flags) {
-        nv4_fifo_fault(fifo, 6, NV4_PFIFO_DMA_ERROR);
+        nv4_fifo_fault(d, 6, NV4_PFIFO_DMA_ERROR);
         return;
     }
     const uint32_t instance = fifo->dma_instance << 4;
@@ -165,7 +179,7 @@ nv4_fifo_pump(nv_t *d)
     for (unsigned budget = 0; budget < 8192 && fifo->dma_get != fifo->dma_put; ++budget) {
         const uint32_t get = fifo->dma_get;
         if ((get & 3) || get > limit || limit - get < 3 || get > UINT32_MAX - adjust) {
-            nv4_fifo_fault(fifo, 6, NV4_PFIFO_DMA_ERROR);
+            nv4_fifo_fault(d, 6, NV4_PFIFO_DMA_ERROR);
             return;
         }
 
@@ -175,14 +189,14 @@ nv4_fifo_pump(nv_t *d)
         fifo->dma_tlb_pte = pte;
         // A linear object's one PTE needs no present bit: nouveau's and xf86-video-nv's leave it clear.
         if (!(flags & 0x2000) && !(pte & 1)) {
-            nv4_fifo_fault(fifo, 6, NV4_PFIFO_DMA_PTE);
+            nv4_fifo_fault(d, 6, NV4_PFIFO_DMA_PTE);
             return;
         }
 
         const uint32_t base = pte & 0xfffff000u;
         const uint32_t displacement = (flags & 0x2000) ? offset : offset & 0xfff;
         if (base > end || displacement > end - base || end - base - displacement < 3) {
-            nv4_fifo_fault(fifo, 6, NV4_PFIFO_DMA_ERROR);
+            nv4_fifo_fault(d, 6, NV4_PFIFO_DMA_ERROR);
             return;
         }
         const uint32_t addr = base + displacement;
@@ -209,6 +223,10 @@ nv4_fifo_pump(nv_t *d)
         const uint32_t count = (fifo->dma_state >> 18) & 0x7ff;
         if (count) {
             const uint32_t method = fifo->dma_state & 0xfffdu;
+            if (!nv4_fifo_puller_knows(d, method & 0x1ffc)) {
+                nv4_fifo_fault(d, 2, NV4_PFIFO_DMA_ERROR);
+                return;
+            }
             if (!nv4_fifo_enqueue(d, method, word))
                 return;
             const uint32_t next = (method & 1) ? method : (method & 0xe000) | ((method + 4) & 0x1ffc);
@@ -221,7 +239,7 @@ nv4_fifo_pump(nv_t *d)
         } else if (d->chip->fifo_non_increasing && (word & 0xe0030003) == NV10_PFIFO_CMD_NON_INCREASING) {
             fifo->dma_state = (word & 0x1ffcfffcu) | 1;
         } else {
-            nv4_fifo_fault(fifo, 4, NV4_PFIFO_DMA_ERROR);
+            nv4_fifo_fault(d, 4, NV4_PFIFO_DMA_ERROR);
             return;
         }
         fifo->dma_get = get + 4;

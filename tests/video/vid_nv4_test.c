@@ -686,6 +686,32 @@ test_pfifo_linear_pushbuffer_pte(void)
     nv3_rig_destroy(r);
 }
 
+/* A data word for a method below 100h that the puller does not know stops the pusher with DMA_PUSHER error 2
+   (INVALID_MTHD) and reaches neither CACHE1 nor PGRAPH: the TNT family's puller knows only the bind at 0, the NV10
+   family's REF_CNT (50h) too (envytools' DMA pusher and puller documentation). GET stays on the word, as for
+   INVALID_CMD. Before, the word went to PGRAPH. */
+static void
+test_pfifo_invalid_method(void)
+{
+    static const uint32_t methods[] = { 0x40, 0x50, 0xfc };
+
+    for (unsigned i = 0; i < 3; i++) {
+        nv3_rig_t     *r       = tnt_rig();
+        const uint32_t words[] = { 0x00040000, 0x1004, 0x00040000 | methods[i], 0xab };
+        const int      invalid = methods[i] != 0x50 || tnt->nouveau_chipset < 0x10;
+
+        dma_channel(r, 0x0002303d, 0x00001002, words, 4);
+        wr(r, 0x800040, 16);
+        nv3_rig_run_to(r, nv3_rig_now(r) + 1000000);
+        CHECK(!!(rd(r, 0x2100) & 0x1000) == invalid && rd(r, 0x3228) >> 29 == (invalid ? 2u : 0u) &&
+                  rd(r, 0x3244) == (invalid ? 12u : 16u) && !rd(r, 0x400100) && rd(r, 0x3210) == rd(r, 0x3270),
+              "method %02xh: PFIFO_INTR %08x, DMA_STATE %08x, DMA_GET %x, PGRAPH_INTR %08x, CACHE1 PUT %03x GET %03x",
+              methods[i], rd(r, 0x2100), rd(r, 0x3228), rd(r, 0x3244), rd(r, 0x400100), rd(r, 0x3210),
+              rd(r, 0x3270));
+        nv3_rig_destroy(r);
+    }
+}
+
 /* NVIDIA's resource managers from 29.57 on free a client whose DMA channel still has commands pending by switching
    CACHE1 to that channel by hand (RmFreeClient, RmIdleClient, nvHalFifoIdleChannel_NV04/_NV10): REASSIGN, PUSH0,
    the pusher and the puller off, the channel's RAMFC record into CACHE1, PUSH1 = 1Fh, then the channel, then the
@@ -8207,6 +8233,7 @@ static const test_t card_tests[] = {
 static const test_t pfifo_tests[] = {
     { "PIO channel DMA_CTL valid", test_pfifo_pio_channel_dma_ctl_valid },
     { "linear pushbuffer PTE",     test_pfifo_linear_pushbuffer_pte     },
+    { "invalid method",            test_pfifo_invalid_method            },
     { "manual switch DMA_CTL",     test_pfifo_manual_switch_dma_ctl     },
     { "pushbuffer bus time",       test_pfifo_pushbuffer_bus_time       },
     { "pushbuffer bus shared",     test_pfifo_pushbuffer_bus_shared     },

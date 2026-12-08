@@ -127,7 +127,9 @@ DMA_CTL VALID included: while PFIFO is enabled, a PIO channel selected in
 PUSH1 reads VALID set. XP's in-box resource manager waits for it on NV4 (see
 below). A linear DMA object's PTE needs no present bit, for the pusher and
 for PGRAPH's DMA alike: nouveau's NV04 pushbuffers and notifiers leave it
-clear.
+clear. Its puller knows no method below `0100h` but the bind at `0000h`, not
+REF_CNT (`0050h`): a data word for any other stops the pusher with
+INVALID_MTHD (envytools' puller documentation).
 
 ## 2D
 

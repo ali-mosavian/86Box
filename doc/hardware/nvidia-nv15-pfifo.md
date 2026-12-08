@@ -643,7 +643,9 @@ either a command or one of the data words that follow a method command.
   DMA_STATE. Each data word becomes one CACHE1 entry with that subchannel,
   method and flag. If CACHE1 is full, the pusher waits.
 - A data word for a method below `0100h` other than `0000h` and `0050h` raises
-  INVALID_MTHD: the pusher only passes PFIFO methods that the puller knows.
+  INVALID_MTHD: the pusher only passes PFIFO methods that the puller knows
+  (envytools' DMA pusher and puller documentation). The TNT family's puller
+  knows only `0000h`, so there `0050h` raises it too.
 - Every word must lie within the object's limit. Jump targets are byte offsets
   in the same object.
 - Header formula: `(count << 18) | (subchannel << 13) | method`, plus
@@ -1219,9 +1221,12 @@ The worked control example above runs as a scratch probe; the
   The DMA TLB tag is not implemented. A pushbuffer requires PCI bus mastering,
   even in VRAM. On the PIO path, methods below `0100h` other than method 0 are
   ignored. The notifier record has zero in bytes 8–13.
-- The pusher never raises INVALID_MTHD: data for methods `0004h`–`00FCh` other
-  than `0050h` goes to PGRAPH. On INVALID_CMD and MEM_FAULT, GET stays on the
-  faulting word.
+- A data word for a method `0004h`–`00FCh` the puller does not know stops the
+  pusher with INVALID_MTHD before CACHE1, as the envytools documentation has
+  it; before, it went to PGRAPH. On INVALID_MTHD, INVALID_CMD and MEM_FAULT,
+  GET stays on the faulting word ([Open hardware checks](#open-hardware-checks)).
+  `NV4_TRACE` logs each pusher error
+  ("NV4 PUSHER ERROR").
 - A paged pushbuffer object's PTE with bit 0 clear raises DMA_PTE; a linear
   object's one PTE needs no present bit. Other fetch faults raise
   DMA_PUSHER. Both set error 6 and SUSPENDED. An object with P clear or
@@ -1295,8 +1300,9 @@ The worked control example above runs as a scratch probe; the
   the PTE for every word, keeping it at `323Ch`; NV3's pusher keeps a tag
   (`1230h`) and refetches on a page change.
 - DMA_FETCH field; precise fault restart semantics.
-  Where GET points after INVALID_CMD (envytools' pseudocode advances it before
-  decoding; NVIDIA's XP skip branch assumes it stays on the faulting word),
+  Where GET points after INVALID_CMD and INVALID_MTHD (envytools' pseudocode
+  advances it before decoding; NVIDIA's XP skip branch assumes it stays on the
+  faulting word after INVALID_CMD),
   whether clearing DMA_STATE or INTR bit 12 also clears DMA_PUSH bit 12, and
   whether a missing pushbuffer page raises DMA_PTE or DMA_PUSHER with
   MEM_FAULT.
