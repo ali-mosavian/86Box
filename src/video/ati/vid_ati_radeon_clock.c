@@ -358,35 +358,68 @@ static const ati_regs_block_t pll_blocks[] = {
    read the memory idle and its DLL locked. CLK_PIN_CNTL resets with
    OSC_EN, XTL_LOW_GAIN and SCLK_DYN_START_CNTL; SPLL_CNTL and MPLL_CNTL
    as PPLL_CNTL with MODE 4; SCLK_CNTL and MCLK_CNTL with source 0 and
-   their blocks forced on (M6 RRG pp. 2-33, 2-35, 2-36, 2-52, 2-54). */
+   their blocks forced on (M6 RRG pp. 2-33, 2-35, 2-36, 2-52, 2-54).
+   AGP_PLL_CNTL resets with REF_SKEW 4, PUMP_GAIN 4 and VCO_GAIN 5
+   (p. 2-38), or with a ROM the ROM's gains (agp_pll_straps). MCLK_MISC's
+   CGM_SPARE_RD, the test macros' DATA and MISMATCH read 0; the macros'
+   WRITE has 28 bits (pp. 2-55, 2-56, 2-301). */
 #define CLK_PWRMGT_MC_BUSY   0x00010000
 #define CLK_PWRMGT_DLL_READY 0x00080000
 #define CORE_PLL_CNTL_RESET  0x04006403
+#define APLL_PUMP_GAIN_SHIFT 25
+#define APLL_VCO_GAIN_SHIFT  28
+#define APLL_GAINS           0x7e000000
+#define TEST_MACRO_WRITE_RW  0x0fffffff
+#define TEST_MACRO_CNTL_RW   0x00037fff
 static const ati_regs_def_t pll_defs[] = {
-    { RADEON_PLL_CLK_PIN_CNTL << 2,     0x00008005,             0xffffffff                                   },
-    { RADEON_PLL_SPLL_CNTL << 2,        CORE_PLL_CNTL_RESET,    0xffffffff                                   },
-    { RADEON_PLL_SCLK_CNTL << 2,        0xfffffff8,             0xffffffff                                   },
-    { RADEON_PLL_MPLL_CNTL << 2,        CORE_PLL_CNTL_RESET,    0xffffffff                                   },
-    { RADEON_PLL_MCLK_CNTL << 2,        0x00350000,             0xffffffff                                   },
-    { RADEON_PLL_PPLL_CNTL << 2,        0x00006403,             0x0007fff7                                   },
-    { RADEON_PLL_PPLL_REF_DIV << 2,     0x0000003f,             0x000303ff                                   },
-    { RADEON_PLL_PPLL_DIV_0 << 2,       0x000001bb,             0x000707ff                                   },
-    { (RADEON_PLL_PPLL_DIV_0 + 1) << 2, 0x000001f2,             0x000707ff                                   },
-    { (RADEON_PLL_PPLL_DIV_0 + 2) << 2, 0x000001bb,             0x000707ff                                   },
-    { (RADEON_PLL_PPLL_DIV_0 + 3) << 2, 0x000001bb,             0x000707ff                                   },
-    { RADEON_PLL_TEST_CNTL << 2,        RADEON_PLL_MASK_READ_B, PLL_TEST_CNTL_RW                             },
-    { RADEON_PLL_CLK_PWRMGT_CNTL << 2,  CLK_PWRMGT_DLL_READY,   ~(CLK_PWRMGT_MC_BUSY | CLK_PWRMGT_DLL_READY) },
+    { RADEON_PLL_AGP_PLL_CNTL << 2,          0x58000200,             0x7fffffff                                   },
+    { RADEON_PLL_MCLK_MISC << 2,             0,                      0x0007010f                                   },
+    { RADEON_PLL_CG_TEST_MACRO << 2,         0,                      TEST_MACRO_WRITE_RW                          },
+    { (RADEON_PLL_CG_TEST_MACRO + 1) << 2,   0,                      0xffffffff                                   },
+    { (RADEON_PLL_CG_TEST_MACRO + 2) << 2,   0,                      0                                            },
+    { (RADEON_PLL_CG_TEST_MACRO + 3) << 2,   0,                      TEST_MACRO_CNTL_RW                           },
+    { RADEON_PLL_DISP_TEST_MACRO << 2,       0,                      TEST_MACRO_WRITE_RW                          },
+    { (RADEON_PLL_DISP_TEST_MACRO + 1) << 2, 0,                      0xffffffff                                   },
+    { (RADEON_PLL_DISP_TEST_MACRO + 2) << 2, 0,                      0                                            },
+    { (RADEON_PLL_DISP_TEST_MACRO + 3) << 2, 0,                      TEST_MACRO_CNTL_RW                           },
+    { RADEON_PLL_CLK_PIN_CNTL << 2,          0x00008005,             0xffffffff                                   },
+    { RADEON_PLL_SPLL_CNTL << 2,             CORE_PLL_CNTL_RESET,    0xffffffff                                   },
+    { RADEON_PLL_SCLK_CNTL << 2,             0xfffffff8,             0xffffffff                                   },
+    { RADEON_PLL_MPLL_CNTL << 2,             CORE_PLL_CNTL_RESET,    0xffffffff                                   },
+    { RADEON_PLL_MCLK_CNTL << 2,             0x00350000,             0xffffffff                                   },
+    { RADEON_PLL_PPLL_CNTL << 2,             0x00006403,             0x0007fff7                                   },
+    { RADEON_PLL_PPLL_REF_DIV << 2,          0x0000003f,             0x000303ff                                   },
+    { RADEON_PLL_PPLL_DIV_0 << 2,            0x000001bb,             0x000707ff                                   },
+    { (RADEON_PLL_PPLL_DIV_0 + 1) << 2,      0x000001f2,             0x000707ff                                   },
+    { (RADEON_PLL_PPLL_DIV_0 + 2) << 2,      0x000001bb,             0x000707ff                                   },
+    { (RADEON_PLL_PPLL_DIV_0 + 3) << 2,      0x000001bb,             0x000707ff                                   },
+    { RADEON_PLL_TEST_CNTL << 2,             RADEON_PLL_MASK_READ_B, PLL_TEST_CNTL_RW                             },
+    { RADEON_PLL_CLK_PWRMGT_CNTL << 2,       CLK_PWRMGT_DLL_READY,   ~(CLK_PWRMGT_MC_BUSY | CLK_PWRMGT_DLL_READY) },
 };
 
 const ati_regs_table_t radeon_clock_pll = {
     pll_blocks, sizeof(pll_blocks) / sizeof(pll_blocks[0]), pll_defs, sizeof(pll_defs) / sizeof(pll_defs[0])
 };
 
+/* With a ROM the chip loads the AGP PLL's gains from its byte 70h after
+   reset (M6 pinout Tables 2-25 and 2-27). */
+static void
+agp_pll_straps(radeon_t *dev)
+{
+    const int gains = radeon_rom_strap(dev, RADEON_ROM_STRAP_AGP_GAINS);
+
+    if (gains >= 0)
+        ati_regs_store(&dev->pll, RADEON_PLL_AGP_PLL_CNTL << 2,
+                       (((uint32_t) gains & 7) << APLL_VCO_GAIN_SHIFT) | ((((uint32_t) gains >> 4) & 7) << APLL_PUMP_GAIN_SHIFT),
+                       APLL_GAINS);
+}
+
 void
 radeon_clock_reset(radeon_t *dev)
 {
     uint32_t prog[1 + ATI_PPLL_SETS];
 
+    agp_pll_straps(dev);
     ati_pll_count_restart(&dev->pll_test, 0);
     ppll_prog(dev, prog);
     ati_ppll_reset(&dev->ppll, prog);

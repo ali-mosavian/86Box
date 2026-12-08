@@ -629,6 +629,36 @@ pll_reset_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* AGP_PLL_CNTL resets with REF_SKEW 4 and the gains the RRG gives, or
+   with a ROM the gains of its byte 70h: VCO [2:0], charge pump [6:4]
+   (M6 pinout Tables 2-25 and 2-27; both boards' ROMs hold 47h).
+   MCLK_MISC's CGM_SPARE_RD and the test macros' DATA and MISMATCH read
+   only, the macros' WRITE [27:0] (M6 RRG pp. 2-38, 2-55, 2-56, 2-301). */
+static void
+pll_storage_tests(void)
+{
+    static uint8_t rom[RADEON_ROM_SIZE];
+
+    open_decoded(NULL);
+    CHECK(pll_rd(RADEON_PLL_AGP_PLL_CNTL) == 0x58000200);
+    pll_wr(RADEON_PLL_MCLK_MISC, 0xffffffff);
+    CHECK(pll_rd(RADEON_PLL_MCLK_MISC) == 0x0007010f);
+    for (uint32_t macro = RADEON_PLL_CG_TEST_MACRO; macro <= RADEON_PLL_DISP_TEST_MACRO; macro += 4) {
+        for (uint32_t i = 0; i < 4; i++)
+            pll_wr(macro + i, 0xffffffff);
+        CHECK(pll_rd(macro) == 0x0fffffff && pll_rd(macro + 1) == 0xffffffff);
+        CHECK(pll_rd(macro + 2) == 0 && pll_rd(macro + 3) == 0x00037fff);
+    }
+
+    rom[0x70]         = 0x47;
+    dev->bios_rom.rom = rom;
+    dev->bios_rom.sz  = sizeof(rom);
+    ati_radeon7000_pci_device.reset(dev);
+    CHECK(pll_rd(RADEON_PLL_AGP_PLL_CNTL) == 0x78000200);
+    dev->bios_rom.rom = NULL;
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The pixel clock PLL as Catalyst 6.2's Windows 98 mode set programs it
    for 640x480 (trace): the pixel clock on the CPU clock, the atomic update
    enabled, PPLL_REF_DIV 5 and PPLL_DIV_3 38038h then 78038h, the update
@@ -5920,15 +5950,15 @@ trace_tests(void)
     open_decoded("1");
     nlines = 0;
     wr(0x3ff0, 7); /* an offset no guide names */
-    wr(RADEON_CLOCK_CNTL_INDEX, 0x1f); /* a PLL index no guide names */
+    wr(RADEON_CLOCK_CNTL_INDEX, 0x3e); /* a PLL index no guide names */
     (void) rd(RADEON_CLOCK_CNTL_DATA);
     dev->lfb_mapping.write_b(LFB, 1, dev);
     dev->svga.video_out(0x3c2, 0x01, dev);
     wr(RADEON_BIOS_0_SCRATCH + 4, 0x48); /* declared: no gap */
     CHECK(logged("RADEON MMIO W [c000:00000042] off=3ff0 size=4 value=00000007 unclaimed\n"));
     CHECK(logged("RADEON MMIO W [c000:00000042] off=0014 size=4 value=00000048\n"));
-    CHECK(logged("RADEON MMIO W [c000:00000042] off=0008 size=4 value=0000001f\n"));
-    CHECK(logged("RADEON PLL R [c000:00000042] index=1f size=4 value=00000000 unclaimed\n"));
+    CHECK(logged("RADEON MMIO W [c000:00000042] off=0008 size=4 value=0000003e\n"));
+    CHECK(logged("RADEON PLL R [c000:00000042] index=3e size=4 value=00000000 unclaimed\n"));
     CHECK(logged("RADEON MMIO R [c000:00000042] off=000c size=4 value=00000000\n"));
     CHECK(logged("RADEON VGA W [c000:00000042] port=3c2 size=1 value=01\n"));
     for (unsigned i = 0; i < nlines; i++)
@@ -5957,6 +5987,7 @@ main(void)
     ppll_tests();
     clk_pwrmgt_tests();
     pll_reset_tests();
+    pll_storage_tests();
     memory_tests();
     surface_tests();
     display_tests();

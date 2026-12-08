@@ -325,7 +325,7 @@ The model keeps the PLL file as 64 dwords; undeclared indices keep what is writt
 | 08h | VCLK_ECP_CNTL | 0 (m) | VCLK_SRC_SEL [1:0]: 0 CPUCLK (the bus clock), 1 PSCANCLK, 2 BYTE_CLK, 3 the PPLL; VCLK_INVERT [4]; PIXCLK_ALWAYS_ONb [6]; PIXCLK_DAC_ALWAYS_ONb [7]; ECP_DIV [9:8] (0 VCLK, 1 VCLK/2, for pixel clocks above 175 MHz); ECP_FORCE_ON [18]; SUBCLK_FORCE_ON [19] |
 | 09h | HTOTAL_CNTL | ? | [Display](ati-radeon-display.md) |
 | 0Ah | M_SPLL_REF_FB_DIV | 0 | REF_DIV [7:0], MPLL_FB_DIV [15:8], SPLL_FB_DIV [23:16], MPLL_REF_SRC_SEL [24]. The DDX calls it X_MPLL_REF_FB_DIV |
-| 0Bh | AGP_PLL_CNTL | ? | the AGP PLL |
+| 0Bh | AGP_PLL_CNTL | 58000200h (RRG) | the AGP PLL: SLEEP [0], RESET [1], XSEL [3:2], TST_EN [4], TCPOFF [5], TVCOMAX [6], REF_SKEW [9:7], FB_SKEW [12:10], X0-X4 clock skews [24:13], PUMP_GAIN [27:25], VCO_GAIN [30:28]. With a ROM the gains load from ROM 70h (pinout Table 2-27): 78000200h on both boards |
 | 0Ch | SPLL_CNTL | 04006403h (RRG) | SLEEP [0], RESET [1], TST_EN [2], REFCLK_SEL [4], FBCLK_SEL [5], TCPOFF [6], TVCOMAX [7], PCP [10:8], PVG [13:11], PDC [15:14], X1_CLK_SKEW [18:16], X2_CLK_SKEW [22:20], SPLL_MODE [27:24], MYCLK_SOURCED_FROM_SPLL_SEL [29:28], ENABLE_MYCLK_FROM_SPLL [30] |
 | 0Dh | SCLK_CNTL | FFFFFFF8h (RRG) | SCLK_SRC_SEL [2:0] (below); per-block MAX_DYN_STOP_LAT [14:3] (CP, HDP, TV, E2, SE, IDCT, VIP, RE, PB, TAM, TDM, RB); FORCE_DISP2 [15], FORCE_CP [16], HDP [17], DISP1 [18], TOP [19], E2 [20], SE [21], IDCT [22], VIP [23], RE [24], PB [25], TAM [26], TDM [27], RB [28], TV_SCLK [29], SUBPIC [30], OV0 [31]: each keeps its block's clock running. The 7000's DYN_CLK_1 table writes 00000002h after POST (trace) |
 | 0Eh | MPLL_CNTL | 04006403h (RRG) | RESET [0], SLEEP [1], then SPLL_CNTL's layout; MPLL_MODE [27:24] |
@@ -335,14 +335,14 @@ The model keeps the PLL file as 64 dwords; undeclared indices keep what is writt
 | 13h | PLL_TEST_CNTL | 00000200h | [below](#test-counter) |
 | 14h | CLK_PWRMGT_CNTL | ? | [below](#clock-power-management) |
 | 15h | PLL_PWRMGT_CNTL | ? | [below](#clock-power-management) |
-| 16h-19h, 1Ah-1Dh | CG_TEST_MACRO_RW_*, DISP_TEST_MACRO_RW_* | ? | test access |
-| 1Fh | MCLK_MISC | ? | |
+| 16h-19h, 1Ah-1Dh | CG_TEST_MACRO_RW_*, DISP_TEST_MACRO_RW_* | 0 (RRG) | test access: WRITE [27:0], READ [31:0], DATA read only, CNTL [17:0] with MISMATCH [15] read only |
+| 1Fh | MCLK_MISC | 0 (RRG) | SCLK_SOURCED_FROM_MPLL_SEL [1:0], MCLK_FROM_SPLL_DIV_SEL [2], ENABLE_SCLK_FROM_MPLL [3], DLL_READY_LAT [8], CGM_CLK_TO_OUTPIN [16], CLK_OR_COUNT_SEL [17], CGM_SPARE [18], CGM_SPARE_RD [21:20] read only |
 | 20h-22h | TV_PLL_FINE_CNTL, TV_PLL_CNTL, TV_PLL_CNTL1 | ? | TV out (DDX) |
 | 2Ah-2Ch | P2PLL_CNTL, P2PLL_REF_DIV, P2PLL_DIV_0 | ? | the second pixel PLL, for CRTC2 |
 | 2Dh | PIXCLKS_CNTL | ? | pixel clock gating; F8C0h after the 7000's DYN_CLK_1 table |
 | 2Eh | HTOTAL2_CNTL | ? | [Display](ati-radeon-display.md) |
 
-Sources: M6 RRG pp. 2-30 to 2-63; DDX radeon_reg.h; ROM tables; model (`pll_reset_tests`). Values with no RRG tag
+Sources: M6 RRG pp. 2-30 to 2-63; DDX radeon_reg.h; ROM tables; model (`pll_reset_tests`, `pll_storage_tests`). Values with no RRG tag
 are the model's resets; the model takes the RRG's where tagged, the five clock registers keeping all 32 bits.
 
 ### Pixel PLL
@@ -928,6 +928,7 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | `ppll_tests` | PPLL resets, Catalyst's atomic update, vsync-synchronous update, VGA set selection, post code 5 |
 | `clk_pwrmgt_tests` | MC_BUSY 0 and DLL_READY 1, read only |
 | `pll_reset_tests` | CLK_PIN_CNTL, SPLL_CNTL, SCLK_CNTL, MPLL_CNTL, MCLK_CNTL resets; the 7000 BIOS's CLK_PIN_CNTL byte write |
+| `pll_storage_tests` | AGP_PLL_CNTL reset and ROM gains, MCLK_MISC and test macro masks |
 | `memory_tests` | MC_STATUS 7, CONFIG_MEMSIZE high-word write and mask |
 | `surface_tests` | Catalyst's macro-tiled desktop through SURFACE0, both apertures, tile-crossing accesses |
 | `irq_tests` | GUI_IDLE at reset, latching, W1C, SW_INT_SET, GEN_INT_CNTL mask |
@@ -937,7 +938,7 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | `trace_tests` | `BOX_VIDEO_TRACE` lines, "unclaimed" registers and PLL indices, `fb` |
 
 `BOX_VIDEO_TRACE` set to anything logs every register, PLL and VGA access, with the code address
-(`RADEON MMIO W [c000:00000042] off=3ff0 size=4 value=00000007 unclaimed`, `RADEON PLL R ... index=1f ...`); with
+(`RADEON MMIO W [c000:00000042] off=3ff0 size=4 value=00000007 unclaimed`, `RADEON PLL R ... index=3e ...`); with
 `fb` in its value video memory accesses too (`RADEON FB W ... addr=00000010 size=1 value=5a`). `RADEON_GFX3D` picks
 the renderer backend and does not affect this block.
 

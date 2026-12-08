@@ -430,11 +430,19 @@ radeon_config_aper_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t 
 /* CONFIG_XSTRAP reads the pin straps latched at reset, VGA_DISABLE on a
    secondary card, and the ROM's AP_SIZE; CONFIG_BONDS reads 0, as on
    every dump [4] [10]. */
+int
+radeon_rom_strap(const radeon_t *dev, uint32_t at)
+{
+    if (!dev->pci.has_rom || !dev->bios_rom.rom || (dev->bios_rom.sz <= (int) at))
+        return -1;
+    return dev->bios_rom.rom[at];
+}
+
 static int
 radeon_config_strap_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t *val)
 {
-    const radeon_t *dev = (radeon_t *) regs->priv;
-    const uint8_t  *rom = dev->bios_rom.rom;
+    const radeon_t *dev     = (radeon_t *) regs->priv;
+    const int       ap_size = radeon_rom_strap(dev, RADEON_ROM_STRAP_AP_SIZE);
 
     (void) mask;
     *val = 0;
@@ -443,8 +451,8 @@ radeon_config_strap_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t
     *val = dev->pin_straps;
     if (dev->pci.vga_disabled)
         *val |= RADEON_XSTRAP_VGA_DISABLE;
-    if (rom && (dev->bios_rom.sz > RADEON_ROM_STRAP_AP_SIZE))
-        *val |= ((rom[RADEON_ROM_STRAP_AP_SIZE] >> 4) & 3u) << RADEON_XSTRAP_AP_SIZE_SHIFT;
+    if (ap_size >= 0)
+        *val |= (((uint32_t) ap_size >> 4) & 3u) << RADEON_XSTRAP_AP_SIZE_SHIFT;
     return 1;
 }
 

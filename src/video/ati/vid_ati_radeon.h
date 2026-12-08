@@ -37,8 +37,10 @@
 #define RADEON_ROM_SIZE  0x00020000 /* the flash: 128 KB */
 #define RADEON_PLL_SIZE  0x00000100 /* 64 PLL registers */
 
-/* The ROM based straps: AP_SIZE in 73h [5:4], the subsystem ids at
-   74h-77h (M6 pinout specification, Table 2-25). */
+/* The ROM based straps: the AGP PLL's VCO and charge pump gains in 70h
+   [2:0] and [6:4], AP_SIZE in 73h [5:4], the subsystem ids at 74h-77h
+   (M6 pinout specification, Table 2-25). */
+#define RADEON_ROM_STRAP_AGP_GAINS 0x70
 #define RADEON_ROM_STRAP_AP_SIZE 0x73
 #define RADEON_ROM_STRAP_SUBSYS  0x74
 
@@ -163,12 +165,16 @@
 #define RADEON_PLL_PPLL_DIV_0    0x04
 #define RADEON_PLL_VCLK_ECP_CNTL 0x08
 #define RADEON_PLL_M_SPLL_REF_FB_DIV 0x0a
+#define RADEON_PLL_AGP_PLL_CNTL      0x0b
 #define RADEON_PLL_SPLL_CNTL         0x0c
 #define RADEON_PLL_SCLK_CNTL         0x0d
 #define RADEON_PLL_MPLL_CNTL         0x0e
 #define RADEON_PLL_MCLK_CNTL         0x12
 #define RADEON_PLL_TEST_CNTL     0x13
 #define RADEON_PLL_CLK_PWRMGT_CNTL 0x14
+#define RADEON_PLL_CG_TEST_MACRO     0x16 /* CG_TEST_MACRO_RW_WRITE, _READ, _DATA, _CNTL */
+#define RADEON_PLL_DISP_TEST_MACRO   0x1a /* DISP_TEST_MACRO_RW_WRITE, _READ, _DATA, _CNTL */
+#define RADEON_PLL_MCLK_MISC         0x1f
 
 #define RADEON_CRTC_EXT_DISP_EN  0x01000000 /* CRTC_GEN_CNTL: the extended display, not VGA */
 
@@ -418,6 +424,10 @@ typedef struct radeon_t {
     uint32_t vram_mask;
     int      render_threads; /* the lane's software renderer's threads, the option's */
 } radeon_t;
+
+/* A ROM strap byte, which the chip reads from its ROM after reset; -1
+   with no ROM (vid_ati_radeon.c). */
+int radeon_rom_strap(const radeon_t *dev, uint32_t at);
 
 /* vid_ati_radeon_clock.c: the clock generator. Its registers in the
    register file (the CLOCK_CNTL window, TEST_DEBUG_MUX) and its PLL
