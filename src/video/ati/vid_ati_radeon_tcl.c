@@ -50,6 +50,21 @@
  *          under NORMALIZE_NORMALS; the eye at the origin looks at the
  *          vertex under LOCAL_VIEWER, else along VS_EYE_VECTOR [1].
  *
+ *          Vertex blending sums a vertex through up to four matrices,
+ *          each times its share [4]: under UCP_VERT_BLEND_CTL's
+ *          POSITION_BLEND_OP_ENABLE a position takes 1 + BLEND_OP_COUNT
+ *          of them, MODELPROJECT_n into clip space and MODELVIEW_n into
+ *          eye space, and under NORMAL_BLEND_OP_ENABLE a normal as many
+ *          IT_MODELVIEW_n. Matrix n's share is the vertex's weight n
+ *          (WEIGHT_COUNT of them after its position), the last matrix's
+ *          one less the others under VERTEX_BLEND_WGT_MINUS_ONE, else
+ *          its own weight (inferred). ATI's XP Direct3D driver
+ *          (6.13.3276) gives Direct3D's world matrix n MODELVIEW_n and
+ *          MODELPROJECT_n, as many blend operations as weights, and
+ *          WGT_MINUS_ONE always, which Direct3D's last weight needs; it
+ *          draws D3DVBLEND_DISABLE with no operations and the weights
+ *          still in the vertices (trace).
+ *
  *          A primitive wholly outside one plane is dropped; one across a
  *          clip plane is cut (gfx3d_clip_polygon, gfx3d_clip_segment).
  *          The planes, on the R5xx's guard band's terms [3], with
@@ -72,7 +87,8 @@
  *          vid_ati_radeon_tcl_tex.c's.
  *
  *          Not modelled, as no trace yet shows them: the TCL's culling,
- *          vertex blending, user planes in model space, OUTPUT_VTX_FMT's
+ *          VERTEX_BLEND_SRC's secondary position and normal (tweening),
+ *          user planes in model space, OUTPUT_VTX_FMT's
  *          leaving fields out (ATI's driver leaves Z out with the depth
  *          buffer off, trace), and SE_CNTL_STATUS's TCL_BYPASS.
  *
@@ -92,6 +108,11 @@
  *              7.4.12 and 7.4.13: the guard band moved out of the scalar
  *              memory into VAP_GB_VERT_CLIP_ADJ to VAP_GB_HORZ_DISC_ADJ,
  *              each "set to 1.0 for no guard band".
+ *
+ *          [4] ATI, RADEON SDK, "ATI RADEON Skinning and Tweening"
+ *              (SkinTween.html): the blend b0 MV0 v{0|1} + ... +
+ *              b3 MV3 v{0|1}, the normals through each MVn's inverse
+ *              transpose.
  *
  * Authors: Ali Mosavian
  *
@@ -115,7 +136,13 @@
 #define INDX_START          0x0000ffff
 #define INDX_STRIDE_SHIFT   16 /* [23:16], as the DRM carries it */
 
-#define UCP_ENABLE_SHIFT    2 /* UCP_ENABLE_0 to _5 [7:2] */
+#define UCP_ENABLE_SHIFT    2  /* UCP_ENABLE_0 to _5 [7:2] */
+#define UCP_BLEND_OPS_SHIFT 12 /* BLEND_OP_COUNT [14:12] */
+#define UCP_POSITION_BLEND  0x00010000
+#define UCP_NORMAL_BLEND    0x00020000
+#define UCP_WGT_MINUS_ONE   0x00400000
+
+#define IT_FIELD(n)         (4 + (n)) /* MATRIX_SELECT_0's IT_MODELVIEW_n */
 
 #define LM_LOCAL_VIEWER     0x004 /* LIGHT_MODEL_CTL */
 #define LM_NORMALIZE        0x008
@@ -247,14 +274,75 @@ radeon_tcl_normalise(float *v)
             v[k] /= length;
 }
 
+/* The matrices UCP_VERT_BLEND_CTL's ctl blends a vertex by, under the
+   enable given: 1 + BLEND_OP_COUNT, else 1. */
+static unsigned
+blend_matrices(uint32_t ctl, uint32_t enable)
+{
+    const unsigned n = 1 + ((ctl >> UCP_BLEND_OPS_SHIFT) & 7);
+
+    if (!(ctl & enable))
+        return 1;
+    return (n < R3D_BLEND_MATRICES) ? n : R3D_BLEND_MATRICES;
+}
+
+/* Each of matrices m's share of the vertex in: weight n for matrix n, the
+   last one less the others under WGT_MINUS_ONE (XP Direct3D trace), else
+   its own (inferred); a lone matrix all of it. */
+static void
+blend_shares(const radeon_tcl_blend_t *b, unsigned m, const radeon_vertex_t *in, float *share)
+{
+    float rest = 1.0f;
+
+    for (unsigned n = 0; (n + 1) < m; n++) {
+        share[n] = in->weight[n];
+        rest -= share[n];
+    }
+    share[m - 1] = (b->minus_one || (m == 1)) ? rest : in->weight[m - 1];
+}
+
+/* The blend of the vertex in's p by the first m matrices: the sum of each
+   one's share times its first size rows by p's size components. */
+static void
+blend(const radeon_tcl_blend_t *b, unsigned m, const float (*matrix)[4][4], const radeon_vertex_t *in,
+      const float *p, unsigned size, float *out)
+{
+    float share[R3D_BLEND_MATRICES];
+
+    blend_shares(b, m, in, share);
+    for (unsigned i = 0; i < size; i++) {
+        out[i] = 0.0f;
+        for (unsigned n = 0; n < m; n++) {
+            float row = 0.0f;
+
+            for (unsigned k = 0; k < size; k++)
+                row += matrix[n][i][k] * p[k];
+            out[i] += share[n] * row;
+        }
+    }
+}
+
+void
+radeon_tcl_select(const radeon_t *dev, uint32_t off, unsigned n, float m[4][4])
+{
+    const unsigned slot = (ati_regs_stored(&dev->regs, off) >> (4 * n)) & 15;
+
+    memcpy(m, dev->tcl.vector[4 * slot], 4 * sizeof(m[0]));
+}
+
 void
 radeon_tcl_eye_begin(const radeon_t *dev, radeon_tcl_eye_t *e)
 {
-    const uint32_t sel = ati_regs_stored(&dev->regs, R3D_TCL_MATRIX_SELECT_0);
+    const uint32_t ctl = ati_regs_stored(&dev->regs, R3D_TCL_UCP_VERT_BLEND);
 
-    e->model = ati_regs_stored(&dev->regs, R3D_TCL_LIGHT_MODEL_CTL);
-    memcpy(e->modelview, dev->tcl.vector[4 * (sel & 15)], sizeof(e->modelview));
-    memcpy(e->normal, dev->tcl.vector[4 * ((sel >> 16) & 15)], sizeof(e->normal));
+    e->model           = ati_regs_stored(&dev->regs, R3D_TCL_LIGHT_MODEL_CTL);
+    e->blend.positions = blend_matrices(ctl, UCP_POSITION_BLEND);
+    e->blend.normals   = blend_matrices(ctl, UCP_NORMAL_BLEND);
+    e->blend.minus_one = !!(ctl & UCP_WGT_MINUS_ONE);
+    for (unsigned n = 0; n < R3D_BLEND_MATRICES; n++) {
+        radeon_tcl_select(dev, R3D_TCL_MATRIX_SELECT_0, n, e->modelview[n]);
+        radeon_tcl_select(dev, R3D_TCL_MATRIX_SELECT_0, IT_FIELD(n), e->normal[n]);
+    }
     memcpy(e->eye, dev->tcl.vector[VS_EYE_VECTOR], sizeof(e->eye));
 }
 
@@ -263,15 +351,16 @@ radeon_tcl_eye_position(const radeon_tcl_eye_t *e, const radeon_vertex_t *in, fl
 {
     const float p[4] = { in->x, in->y, in->z, w };
 
-    for (unsigned i = 0; i < 4; i++)
-        pos[i] = radeon_tcl_dot3(e->modelview[i], p) + e->modelview[i][3] * p[3];
+    blend(&e->blend, e->blend.positions, e->modelview, in, p, 4, pos);
 }
 
 void
 radeon_tcl_eye_normal(const radeon_tcl_eye_t *e, const radeon_vertex_t *in, int model_space, float n[3])
 {
-    for (unsigned i = 0; i < 3; i++)
-        n[i] = model_space ? in->normal[i] : radeon_tcl_dot3(e->normal[i], in->normal);
+    if (model_space)
+        memcpy(n, in->normal, 3 * sizeof(float));
+    else
+        blend(&e->blend, e->blend.normals, e->normal, in, in->normal, 3, n);
     if (e->model & LM_RESCALE)
         for (unsigned k = 0; k < 3; k++)
             n[k] *= e->eye[3];
@@ -299,7 +388,6 @@ void
 radeon_tcl_begin(const radeon_t *dev, radeon_tcl_t *t)
 {
     const uint32_t ucp   = ati_regs_stored(&dev->regs, R3D_TCL_UCP_VERT_BLEND);
-    const unsigned slot  = ati_regs_stored(&dev->regs, R3D_TCL_MATRIX_SELECT_1) & 15;
     const float   *guard = &dev->tcl.scalar[SS_VERT_GUARD_CLIP];
     /* the discard planes, then those that cut: x and y by the guard
        band's adjustments, z by w */
@@ -316,7 +404,8 @@ radeon_tcl_begin(const radeon_t *dev, radeon_tcl_t *t)
         { 0,  0,  -1, 1        },
     };
 
-    memcpy(t->matrix, dev->tcl.vector[4 * slot], sizeof(t->matrix));
+    for (unsigned n = 0; n < R3D_BLEND_MATRICES; n++)
+        radeon_tcl_select(dev, R3D_TCL_MATRIX_SELECT_1, n, t->matrix[n]);
     t->planes = 0;
     for (unsigned k = 0; k < sizeof(sides) / sizeof(sides[0]); k++)
         plane(&t->plane[t->planes++], sides[k][0], sides[k][1], sides[k][2], sides[k][3]);
@@ -336,8 +425,7 @@ radeon_tcl_vertex(const radeon_tcl_t *t, const radeon_vertex_t *in, float w, rad
 {
     const float p[4] = { in->x, in->y, in->z, w };
 
-    for (unsigned i = 0; i < 4; i++)
-        out->pos[i] = t->matrix[i][0] * p[0] + t->matrix[i][1] * p[1] + t->matrix[i][2] * p[2] + t->matrix[i][3] * p[3];
+    blend(&t->eye.blend, t->eye.blend.positions, t->matrix, in, p, 4, out->pos);
     out->v = *in;
     radeon_tcl_tex(&t->tex, &t->eye, in, w, &out->v);
     radeon_tcl_color(&t->color, &t->eye, in, w, &out->v);

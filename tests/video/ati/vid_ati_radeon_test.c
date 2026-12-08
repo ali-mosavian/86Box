@@ -3513,6 +3513,109 @@ tcl_light_tests(void)
     ati_radeon7200_agp_device.close(dev);
 }
 
+/* A rectangle from x -1 to 0 over the viewport's height at z 0.5, each
+   vertex's position followed by the n floats of tail; returns the floats
+   a vertex. */
+static unsigned
+tcl_rect(float *rect, const float *tail, unsigned n)
+{
+    for (unsigned v = 0; v < 4; v++) {
+        rect[v * (3 + n)]     = (v & 1) ? 0.0f : -1.0f;
+        rect[v * (3 + n) + 1] = (v & 2) ? 1.0f : -1.0f;
+        rect[v * (3 + n) + 2] = 0.5f;
+        memcpy(&rect[v * (3 + n) + 3], tail, n * sizeof(float));
+    }
+    return 3 + n;
+}
+
+/* Whether row 128 is red from x0 to x1 and clear just outside them. */
+static int
+tcl_covers(unsigned x0, unsigned x1)
+{
+    return ((x0 < 4) || (px(x0 - 4, 128) == 0)) && (px(x0 + 4, 128) == 0xf800) && (px(x1 - 4, 128) == 0xf800)
+        && ((x1 + 4 >= 256) || (px(x1 + 4, 128) == 0));
+}
+
+/* Vertex blending as ATI's XP Direct3D driver (6.13.3276) sets it for
+   D3DVBLEND_1WEIGHT to _3WEIGHTS (trace): MATRIX_SELECT_0 76543210h and
+   _1 FEDCBA98h, blend matrix n MODELVIEW_n in slot n, IT_MODELVIEW_n in
+   4 + n, MODELPROJECT_n in 8 + n; the weights after each vertex's
+   position, WEIGHT_COUNT of them, and UCP_VERT_BLEND_CTL's
+   BLEND_OP_COUNT as many, POSITION and NORMAL_BLEND_OP_ENABLE and
+   WGT_MINUS_ONE. Matrix n takes weight n, the last one less the others;
+   without WGT_MINUS_ONE, which the driver always sets, its own weight
+   (inferred). MODELPROJECT_1 to _3 move x by 0.5, 1 and -0.25, so a rectangle from
+   x -1 to 0 moves by their blend. With no blend operations, as the
+   driver draws D3DVBLEND_DISABLE with weights in the vertices, or with
+   positions not blended, MODELPROJECT_0 places it alone; the colour
+   after the weights reads red either way. Normals blend through
+   IT_MODELVIEW_n: (1, 0, 0) and a quarter turn of it, (0, 1, 0), weight
+   0.25, lit along x with normals not normalised (LIGHT_MODEL_CTL 205h,
+   the driver's), give N.L 0.25. Eye-space positions blend through
+   MODELVIEW_n: linear fog f = 1 - 0.5 d of the depth, MODELVIEW_1
+   moving z by 1, weight 0.25: d = 0.5 + 0.75, f 0.375. */
+static void
+tcl_blend_tests(void)
+{
+    static const float    turn[16]   = { 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+    static const float    deeper[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 1 };
+    static const float    moves[]    = { 0.5f, 1.0f, -0.25f };
+    static const uint16_t idx[]      = { 0, 1, 2, 2, 1, 3 };
+    static const struct {
+        uint32_t ctl;
+        unsigned weights;
+        float    w[3];
+        unsigned shift; /* pixels the rectangle moves right */
+    } cases[] = {
+        { 0x80439001, 1, { 0.25f },               48 },
+        { 0x8043a001, 2, { 0.25f, 0.5f },         64 },
+        { 0x8043b001, 3, { 0.5f, 0.25f, 0.125f }, 28 },
+        { 0x80408001, 3, { 0.5f, 0.25f, 0.125f }, 0  },
+        { 0x80429001, 1, { 0.25f },               0  },
+        { 0x00039001, 2, { 0.25f, 0.25f },        32 }, /* no WGT_MINUS_ONE: shares 0.25, w 0.5 */
+    };
+    static const float normal[] = { 0.25f, 1, 0, 0 }; /* a weight, then the normal */
+    float              rect[4 * 7];
+
+    tcl_d3d_open();
+    for (unsigned n = 0; n < 3; n++) {
+        const float move[16] = { 1, 0, 0, moves[n], 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+
+        tcl_matrix(4 * (9 + n), move);
+    }
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        const unsigned floats = tcl_rect(rect, cases[c].w, cases[c].weights);
+
+        memset(&dev->svga.vram[R3D_COLOR], 0, 256 * 256 * 2);
+        wr(TCL_UCP_BLEND, cases[c].ctl);
+        tcl_draw_format(VF_Z | (cases[c].weights << 15) | VF_PKCOLOR, floats, rect, 4, idx, 6);
+        CHECK(tcl_covers(cases[c].shift, 128 + cases[c].shift));
+    }
+
+    tcl_matrix(20, turn);
+    wr(TCL_LIGHT_MODEL, 0x205);
+    wr(TCL_PER_LIGHT_0, 0x27);
+    tcl_vector(72, 1.0f, 1.0f, 1.0f, 0.0f);
+    tcl_vector(88, 1.0f, 0.0f, 0.0f, 0.0f);
+    wr(TCL_UCP_BLEND, 0x80439001);
+    wr(TCL_OUT_FMT, 0x80000089);
+    wr(TCL_OUT_SEL, 0x00000003);
+    tcl_draw_format(VF_Z | (1u << 15) | VF_N0 | VF_PKCOLOR, tcl_rect(rect, normal, 4), rect, 4, idx, 6);
+    CHECK(near565(px(128, 128), 64, 64, 64));
+
+    tcl_matrix(4, deeper);
+    wr(TCL_LIGHT_MODEL, 0);
+    wr(R3D_PP_CNTL, PP_FOG);
+    wr(R3D_PP_FOG_COLOR, 0x060000ff);
+    tcl_vector(123, 0.0f, 1.0f, -0.5f, 0.0f);
+    wr(TCL_UCP_BLEND, 0x80439301);
+    wr(TCL_OUT_FMT, 0x800000c9);
+    wr(TCL_OUT_SEL, 0x00000005);
+    tcl_draw_format(VF_Z | (1u << 15) | VF_PKCOLOR, tcl_rect(rect, normal, 1), rect, 4, idx, 6);
+    CHECK(near565(px(128, 128), 96, 0, 159));
+    ati_radeon7200_agp_device.close(dev);
+}
+
 /* Texture generation as ATI's XP Direct3D driver sets it for a cube map
    (trace): TEXTURE_PROC_CTL's TEXGEN_TEXMAT_0_ENABLE with TEXGEN_0_INPUT
    6, the eye-space normal, or 7, the view reflected about it, and
@@ -3890,6 +3993,7 @@ main(void)
     tcl_guard_tests();
     tcl_fog_tests();
     tcl_light_tests();
+    tcl_blend_tests();
     tcl_texgen_tests();
     engine_time_tests();
     trace_tests();

@@ -69,7 +69,7 @@
 #define PROC_TEXGEN(k)      (1u << (k))    /* TEXGEN_TEXMAT_k_ENABLE */
 #define PROC_TEXMAT(k)      (1u << (4 + (k)))
 #define PROC_INPUT_SHIFT(k) (16 + 4 * (k)) /* TEXGEN_k_INPUT */
-#define TEXMAT_SHIFT(k)     (16 + 4 * (k)) /* MATRIX_SELECT_1's TEXMAT_k */
+#define TEXMAT_FIELD(k)     (4 + (k))      /* MATRIX_SELECT_1's TEXMAT_k */
 
 enum {
     INPUT_OBJ = 4,
@@ -82,13 +82,12 @@ enum {
 void
 radeon_tcl_tex_begin(const radeon_t *dev, radeon_tcl_tex_t *x)
 {
-    const uint32_t sel    = ati_regs_stored(&dev->regs, R3D_TCL_OUTPUT_VTX_SEL);
-    const uint32_t select = ati_regs_stored(&dev->regs, R3D_TCL_MATRIX_SELECT_1);
+    const uint32_t sel = ati_regs_stored(&dev->regs, R3D_TCL_OUTPUT_VTX_SEL);
 
     x->proc = ati_regs_stored(&dev->regs, R3D_TCL_TEXTURE_PROC_CTL);
     for (unsigned n = 0; n < R3D_COORD_SETS; n++) {
         x->source[n] = (uint8_t) ((sel >> SEL_TEX_SHIFT(n)) & 15);
-        memcpy(x->matrix[n], dev->tcl.vector[4 * ((select >> TEXMAT_SHIFT(n)) & 15)], sizeof(x->matrix[n]));
+        radeon_tcl_select(dev, R3D_TCL_MATRIX_SELECT_1, TEXMAT_FIELD(n), x->matrix[n]);
     }
 }
 

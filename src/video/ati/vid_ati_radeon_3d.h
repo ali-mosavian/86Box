@@ -105,6 +105,7 @@
 #define R3D_UNITS                 3 /* texture units and blend stages */
 #define R3D_SCISSORS              3 /* the auxiliary scissors */
 #define R3D_COORD_SETS            4 /* texture coordinate sets a vertex can carry */
+#define R3D_BLEND_MATRICES        4 /* matrices the TCL blends a vertex by */
 
 /* SE_CNTL */
 #define SE_FFACE_CULL_CCW   0x00000001 /* front faces wind counter-clockwise */
@@ -149,7 +150,7 @@
 #define VF_ST3        0x00001000
 #define VF_Q3         0x00002000
 #define VF_Q0         0x00004000
-#define VF_BLND_SHIFT 15 /* BLND_WEIGHT_CNT [17:15] */
+#define VF_WEIGHT_CNT 0x00038000 /* BLND_WEIGHT_CNT [17:15]: the blend weights a vertex carries */
 #define VF_N0         0x00040000
 #define VF_XY1        0x08000000
 #define VF_Z1         0x10000000
@@ -216,7 +217,8 @@ typedef struct radeon_vertex_t {
     float fog;      /* FPFOG, 0 to 1; -1 none */
     float st[R3D_COORD_SETS][3];
     float rhw;
-    float normal[3]; /* N0, the TCL's input */
+    float normal[3];                  /* N0, the TCL's input */
+    float weight[R3D_BLEND_MATRICES]; /* the blend weights, the TCL's input */
 } radeon_vertex_t;
 
 /* A vertex as the TCL hands it on: its position in clip space, then the
@@ -249,12 +251,22 @@ typedef struct radeon_tcl_light_t {
     float   spot_exponent, spot_cutoff;
 } radeon_tcl_light_t;
 
+/* The vertex blend UCP_VERT_BLEND_CTL sets up: the matrices a position
+   and a normal blend, 1 when not blended, and whether the last takes one
+   less the other weights (VERTEX_BLEND_WGT_MINUS_ONE). */
+typedef struct radeon_tcl_blend_t {
+    unsigned positions, normals;
+    int      minus_one;
+} radeon_tcl_blend_t;
+
 /* Eye space as a TCL draw takes its vertices there, for lighting, fog
    and texture generation (vid_ati_radeon_tcl.c). */
 typedef struct radeon_tcl_eye_t {
-    uint32_t model;                         /* LIGHT_MODEL_CTL */
-    float    modelview[4][4], normal[4][4]; /* MODELVIEW_0's and IT_MODELVIEW_0's rows */
-    float    eye[4];                        /* VS_EYE_VECTOR: the view direction, the normals' rescale */
+    uint32_t           model; /* LIGHT_MODEL_CTL */
+    radeon_tcl_blend_t blend;
+    float              modelview[R3D_BLEND_MATRICES][4][4]; /* MODELVIEW_n's rows */
+    float              normal[R3D_BLEND_MATRICES][4][4];    /* IT_MODELVIEW_n's rows */
+    float              eye[4];                              /* VS_EYE_VECTOR: the view direction, the normals' rescale */
 } radeon_tcl_eye_t;
 
 /* A TCL draw's colour work (vid_ati_radeon_tcl_color.c): what computes
@@ -284,7 +296,7 @@ typedef struct radeon_tcl_tex_t {
 /* A TCL draw's work, read from the TCL's registers and memories at its
    packet. */
 typedef struct radeon_tcl_t {
-    float              matrix[4][4]; /* MODELPROJECT_0's rows */
+    float              matrix[R3D_BLEND_MATRICES][4][4]; /* MODELPROJECT_n's rows */
     gfx3d_clip_plane_t plane[RADEON_TCL_PLANES];
     unsigned           planes;
     radeon_tcl_eye_t   eye;
@@ -302,13 +314,16 @@ uint32_t radeon_tcl_vertex(const radeon_tcl_t *t, const radeon_vertex_t *in, flo
 unsigned radeon_tcl_clip(const radeon_tcl_t *t, const radeon_clip_vertex_t *in, unsigned n, radeon_clip_vertex_t *out);
 
 /* vid_ati_radeon_tcl.c, eye space: eye_begin reads a draw's; position
-   gives the vertex in's position there at w, all four rows of
-   MODELVIEW_0; normal its normal as lighting and texture generation take
-   it, through IT_MODELVIEW_0 unless model_space, times VS_EYE_VECTOR's w
-   under RESCALE_NORMALS, normalised under NORMALIZE_NORMALS; view the
-   unit vector from the eye along which it sees the point pos, towards pos
-   under LOCAL_VIEWER, else along VS_EYE_VECTOR. */
+   gives the vertex in's position there at w, all four rows of the
+   MODELVIEW_n it blends; normal its normal as lighting and texture
+   generation take it, through the IT_MODELVIEW_n it blends unless
+   model_space, times VS_EYE_VECTOR's w under RESCALE_NORMALS, normalised
+   under NORMALIZE_NORMALS; view the unit vector from the eye along which
+   it sees the point pos, towards pos under LOCAL_VIEWER, else along
+   VS_EYE_VECTOR; select copies into m the four rows of the slot that the
+   MATRIX_SELECT register at off names in its field n, 4 bits each. */
 void  radeon_tcl_eye_begin(const radeon_t *dev, radeon_tcl_eye_t *e);
+void  radeon_tcl_select(const radeon_t *dev, uint32_t off, unsigned n, float m[4][4]);
 void  radeon_tcl_eye_position(const radeon_tcl_eye_t *e, const radeon_vertex_t *in, float w, float pos[4]);
 void  radeon_tcl_eye_normal(const radeon_tcl_eye_t *e, const radeon_vertex_t *in, int model_space, float n[3]);
 void  radeon_tcl_view(const radeon_tcl_eye_t *e, const float *pos, float u[3]);

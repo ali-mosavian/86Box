@@ -128,11 +128,12 @@
 
 #define VERTEX_DWORDS    64 /* more than the longest vertex format's */
 
-/* A vertex field: the format bit that carries it, its dwords, and where
-   it goes. */
+/* A vertex field: the format bits that carry it, a flag or a count, its
+   dwords each, and where it goes. */
 typedef enum field_kind_t {
     F_Z,
     F_W,
+    F_WEIGHT,
     F_SKIP,
     F_NORMAL,
     F_FPCOLOR,
@@ -153,40 +154,49 @@ typedef struct field_t {
 } field_t;
 
 /* The fields after X and Y, in the order a vertex holds them [1]: each
-   set's Q after its S and T; the TCL's inputs after the colours'. */
+   set's Q after its S and T; the blend weights after the position (XP
+   Direct3D trace); the TCL's secondary inputs after the colours'. */
 static const field_t fields[] = {
-    { VF_Z,       1, F_Z,       0 },
-    { VF_W0,      1, F_W,       0 },
-    { VF_N0,      3, F_NORMAL,  0 },
-    { VF_FPCOLOR, 3, F_FPCOLOR, 0 },
-    { VF_FPALPHA, 1, F_FPALPHA, 0 },
-    { VF_PKCOLOR, 1, F_PKCOLOR, 0 },
-    { VF_FPSPEC,  3, F_FPSPEC,  0 },
-    { VF_FPFOG,   1, F_FPFOG,   0 },
-    { VF_PKSPEC,  1, F_PKSPEC,  0 },
-    { VF_ST0,     2, F_ST,      0 },
-    { VF_Q0,      1, F_Q,       0 },
-    { VF_ST1,     2, F_ST,      1 },
-    { VF_Q1,      1, F_Q,       1 },
-    { VF_ST2,     2, F_ST,      2 },
-    { VF_Q2,      1, F_Q,       2 },
-    { VF_ST3,     2, F_ST,      3 },
-    { VF_Q3,      1, F_Q,       3 },
-    { VF_XY1,     2, F_SKIP,    0 },
-    { VF_Z1,      1, F_SKIP,    0 },
-    { VF_W1,      1, F_SKIP,    0 },
-    { VF_N1,      3, F_SKIP,    0 },
+    { VF_Z,          1, F_Z,       0 },
+    { VF_W0,         1, F_W,       0 },
+    { VF_WEIGHT_CNT, 1, F_WEIGHT,  0 },
+    { VF_N0,         3, F_NORMAL,  0 },
+    { VF_FPCOLOR,    3, F_FPCOLOR, 0 },
+    { VF_FPALPHA,    1, F_FPALPHA, 0 },
+    { VF_PKCOLOR,    1, F_PKCOLOR, 0 },
+    { VF_FPSPEC,     3, F_FPSPEC,  0 },
+    { VF_FPFOG,      1, F_FPFOG,   0 },
+    { VF_PKSPEC,     1, F_PKSPEC,  0 },
+    { VF_ST0,        2, F_ST,      0 },
+    { VF_Q0,         1, F_Q,       0 },
+    { VF_ST1,        2, F_ST,      1 },
+    { VF_Q1,         1, F_Q,       1 },
+    { VF_ST2,        2, F_ST,      2 },
+    { VF_Q2,         1, F_Q,       2 },
+    { VF_ST3,        2, F_ST,      3 },
+    { VF_Q3,         1, F_Q,       3 },
+    { VF_XY1,        2, F_SKIP,    0 },
+    { VF_Z1,         1, F_SKIP,    0 },
+    { VF_W1,         1, F_SKIP,    0 },
+    { VF_N1,         3, F_SKIP,    0 },
 };
+
+/* How many of field f a vertex of format fmt holds: its bits' value
+   counted from their lowest, 0 or 1 for a flag. */
+static unsigned
+field_count(const field_t *f, uint32_t fmt)
+{
+    return (fmt & f->bit) / (f->bit & (0u - f->bit));
+}
 
 /* The dwords of a vertex of format fmt. */
 static uint32_t
 vertex_dwords(uint32_t fmt)
 {
-    uint32_t n = 2 + ((fmt >> VF_BLND_SHIFT) & 7);
+    uint32_t n = 2;
 
     for (unsigned i = 0; i < sizeof(fields) / sizeof(fields[0]); i++)
-        if (fmt & fields[i].bit)
-            n += fields[i].dwords;
+        n += field_count(&fields[i], fmt) * fields[i].dwords;
     return n;
 }
 
@@ -235,8 +245,9 @@ decode(uint32_t fmt, int rgba, const uint32_t *d, radeon_vertex_t *v, float *w)
         v->st[s][2] = 1.0f;
     for (unsigned i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
         const field_t *f = &fields[i];
+        const unsigned n = field_count(f, fmt);
 
-        if (!(fmt & f->bit))
+        if (!n)
             continue;
         switch (f->kind) {
             case F_Z:
@@ -244,6 +255,10 @@ decode(uint32_t fmt, int rgba, const uint32_t *d, radeon_vertex_t *v, float *w)
                 break;
             case F_W:
                 *w = as_float(d[0]);
+                break;
+            case F_WEIGHT:
+                for (unsigned k = 0; (k < n) && (k < R3D_BLEND_MATRICES); k++)
+                    v->weight[k] = as_float(d[k]);
                 break;
             case F_NORMAL:
                 for (unsigned k = 0; k < 3; k++)
@@ -279,7 +294,7 @@ decode(uint32_t fmt, int rgba, const uint32_t *d, radeon_vertex_t *v, float *w)
             default:
                 break;
         }
-        d += f->dwords;
+        d += n * f->dwords;
     }
 }
 
