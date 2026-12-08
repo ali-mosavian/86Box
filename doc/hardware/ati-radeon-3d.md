@@ -619,9 +619,10 @@ Stage n runs while PP_CNTL TEX_BLEND_n_ENABLE is set. PP_TXCBLEND_n (Mesa radeon
 | [27:24] | T0-T3_EQ_TCUR | ATI's Direct3D drivers set bits 24-26 for a TEMP result and for pixel shaders, as also writing the result to T0-T2 (decompiled, not traced); not modelled |
 
 PP_TXABLEND_n has 4-bit alpha arguments at [3:0], [7:4], [11:8] and the same COMP_ARG, BLEND_CTL, SCALE and CLAMP_TX
-bits. DOT_ALPHA_DONT_REPLICATE is bit 12 in Mesa's header and bit 9 in xf86-video-ati's and the kernel's. ATI's
-Direct3D drivers set bit 12 in a DOTPRODUCT3 stage's alpha unit (00811001h), where Direct3D wants the dot product in
-alpha too (traces); what the chip does with it is unknown.
+bits. DOT_ALPHA_DONT_REPLICATE is bit 12 in Mesa's header and bit 9 in xf86-video-ati's and the kernel's, where it
+would fall in ALPHA_ARG_C. Mesa sets bit 12 for GL_DOT3_RGB, the alpha its own, and leaves it clear for GL_DOT3_RGBA,
+the alpha the sum (radeon_texstate.c). ATI's Direct3D drivers set it in a DOTPRODUCT3 stage's alpha unit (00811001h),
+so that unit's alpha stays its ALPHAOP's (traces).
 
 | Colour code | Argument | Alpha code | Argument |
 | --- | --- | --- | --- |
@@ -1246,7 +1247,7 @@ The 3D functions:
 | `threed_pixel_tests` | D3D and GL blend codes, alpha test, auxiliary scissors, RE_TOP_LEFT under SCISSOR_ENABLE, fog, TFACTOR stage |
 | `threed_texture_tests` | Micro-tiled RGB565 texture |
 | `threed_route_tests` | ST_ROUTE and a texture behind the GART |
-| `threed_combine_tests` | Two modulating stages, T0 + T1, BLEND, ADDSIGNED, SUBTRACT, SUBTRACT reading unit 2, DOT3 at ×4 |
+| `threed_combine_tests` | Two modulating stages, T0 + T1, BLEND, ADDSIGNED, SUBTRACT, SUBTRACT reading unit 2, DOT3 at ×4, its sum in alpha but with DOT_ALPHA_DONT_REPLICATE |
 | `threed_bus_texture_tests` | Textures outside VRAM re-read at each draw |
 | `threed_bump_tests` | PP_ROT_MATRIX's rows and halves, the bump map's own set, behind the GART, 3DMark 2000's shared set, three sets |
 | `threed_three_units_tests` | 3DMark 2000's multi-texturing fill rate: one texture on three units over sets 0, 1 and 2, T0 + T1 + T2 |
@@ -1314,7 +1315,8 @@ These are 86Box's choices where no source decides, not hardware behaviour.
 - Blend: factor codes outside 1-13 and 32-42 read as zero; clamped and unclamped forms alike.
 - Pixel pipe: gfx3d draws the three textures and the three stages, on its interpreter. SUBTRACT, DOT3, specular
   arguments, a texture two units read and TFACTORs of three values run on gfx3d's register combiners, a stage each,
-  its TFACTOR its constant. DOT3 into alpha and TXABLEND bit 12 are not modelled.
+  its TFACTOR its constant. A colour stage reading current alpha after a DOT3 sum in alpha reads the alpha stage's
+  own result, as gfx3d's colour inputs read no blue.
 - Bump: gfx3d's interpreter draws it. du and dv are over 128; the bumped unit's LOD comes from its unmoved
   coordinates. The map reads its coordinates at the slot of a unit that reads its set alike (3DMark 2000's), else at
   the slot no texture takes (ATI's two-stage layout, and three sets); a map of a format other than 18 or 20 is not

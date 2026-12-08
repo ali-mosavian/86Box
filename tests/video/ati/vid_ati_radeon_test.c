@@ -2585,9 +2585,9 @@ threed_reads_tests(void)
    draws, where they fit: Catalyst's two modulating stages, a texture
    each, stage 0's texture on the texture stage evaluated first; 3DMark
    2000's stage adding two textures, the second passed on by a unit of
-   its own; BLEND and ADDSIGNED. SUBTRACT and DOT3 stay on the register
-   combiners, which read the textures the stages read, the third unit's
-   too. T0 is grey, T1 magenta, T2 white, the diffuse colour white,
+   its own; BLEND and ADDSIGNED. SUBTRACT and DOT3, its sum in alpha
+   too, stay on the register combiners, which read the textures the
+   stages read, the third unit's too. T0 is grey, T1 magenta, T2 white, the diffuse colour white,
    TFACTOR 40404040h. */
 static void
 threed_combine_tests(void)
@@ -2638,6 +2638,25 @@ threed_combine_tests(void)
     wr(R3D_PP_TXCBLEND(0), 0x00d0008a);
     d3d_textured_quad(16.0f, 1, off, 1.0f);
     CHECK(!st->combine && st->register_combine && near565(px(8, 8), 0x80, 0x80, 0x80));
+    /* The sum in the stage's alpha too, from the last stage or the one
+       before, but with DOT_ALPHA_DONT_REPLICATE: T0's alpha 0, the alpha
+       test GREATER than 40h. */
+    plain_texture(0, R3D_TEX, 0x00c08080);
+    wr(R3D_PP_TXFORMAT(0), 6 | (1u << 6) | (4u << 8) | (4u << 12)); /* ALPHA_IN_MAP */
+    wr(R3D_PP_TXABLEND(0), 0x00810005);                             /* T0's alpha */
+    wr(R3D_PP_MISC, 0x00000540);
+    for (unsigned stages = 1; stages <= 2; stages++) {
+        wr(R3D_PP_TXCBLEND(1), 0x00800800); /* current */
+        wr(R3D_PP_TXABLEND(1), 0x00810001);
+        wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0) | ((stages > 1) ? PP_BLEND_ENABLE(1) : 0) | PP_ALPHA_TEST);
+        memset(&dev->svga.vram[R3D_COLOR], 0, 256 * 256 * 2);
+        d3d_textured_quad(16.0f, 1, off, 1.0f);
+        CHECK(near565(px(8, 8), 0x80, 0x80, 0x80));
+    }
+    wr(R3D_PP_TXABLEND(0), 0x00811005);
+    memset(&dev->svga.vram[R3D_COLOR], 0, 256 * 256 * 2);
+    d3d_textured_quad(16.0f, 1, off, 1.0f);
+    CHECK(px(8, 8) == 0);
     ati_radeon7000_pci_device.close(dev);
 }
 

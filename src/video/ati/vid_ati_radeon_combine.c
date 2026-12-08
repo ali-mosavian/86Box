@@ -13,7 +13,8 @@
  *          A * B - C (SUBTRACT), A * B + C - 1/2 (ADDSIGNED), A * (1 - C)
  *          + B * C (BLEND) or (A - 1/2) . (B - 1/2) over R, G and B
  *          (DOT3), each argument complemented by COMP_ARG, scaled by
- *          SCALE [1].
+ *          SCALE [1]. DOT3 puts its sum in the stage's alpha too, but
+ *          with TXABLEND's DOT_ALPHA_DONT_REPLICATE [1].
  *          CURRENT is the stage before's output, the diffuse colour in
  *          the first; TFACTOR the stage's own. PP_CNTL's SPECULAR adds
  *          the specular colour after them.
@@ -32,7 +33,10 @@
  *          three values, become register combiner stages writing
  *          SPARE0, each with its TFACTOR as its constant, the final stage
  *          passing it on, which only the interpreter draws. The textures
- *          they read take the first slots, in their units' order.
+ *          they read take the first slots, in their units' order. A DOT3
+ *          sum in alpha is SPARE0's blue, which the alphas after it read;
+ *          a colour reading that alpha reads the alpha stage's own, as
+ *          gfx3d's colour inputs read no blue.
  *
  *          Relevant literature:
  *
@@ -65,6 +69,8 @@ _Static_assert((R3D_UNITS <= GFX3D_RC_STAGES) && (R3D_UNITS <= GFX3D_RC_CONSTANT
 #define OP_ADDSIGNED 2
 #define OP_BLEND     3
 #define OP_DOT3      4
+
+#define DOT_ALPHA_DONT_REPLICATE 0x00001000u /* TXABLEND: a DOT3 stage's alpha its own, not the sum [1] */
 
 /* What an argument reads [1]. Colour codes: 0 zero, then a colour and
    an alpha each of current, diffuse, specular, TFACTOR, T0 to T3 from 2;
@@ -501,10 +507,11 @@ rc_reorder(const radeon_t *dev, gfx3d_state_t *st, int8_t *slot)
 }
 
 /* An argument of general stage k as a register combiner input: CURRENT
-   the diffuse colour in stage 0, SPARE0 after it; TFACTOR the stage's
+   the diffuse colour in stage 0, SPARE0 after it, its blue in an alpha
+   after a stage that put its DOT3 sum in alpha (sum); TFACTOR the stage's
    constant; texture unit u the gfx3d texture slot[u], none for -1. */
 static gfx3d_rc_input_t
-rc_input(unsigned code, int alpha_half, int comp, unsigned k, const int8_t *slot)
+rc_input(unsigned code, int alpha_half, int comp, unsigned k, int sum, const int8_t *slot)
 {
     int              alpha;
     const unsigned   src = arg_source(code, alpha_half, &alpha);
@@ -515,6 +522,8 @@ rc_input(unsigned code, int alpha_half, int comp, unsigned k, const int8_t *slot
             break;
         case ARG_CURRENT:
             in.reg = k ? GFX3D_RC_SPARE0 : GFX3D_RC_PRIMARY;
+            if (alpha_half && sum)
+                in.alpha = 0;
             break;
         case ARG_DIFFUSE:
             in.reg = GFX3D_RC_PRIMARY;
@@ -536,11 +545,11 @@ rc_input(unsigned code, int alpha_half, int comp, unsigned k, const int8_t *slot
 /* A stage's half as general stage k's, writing SPARE0; DOT3 a product
    alone in the alpha half. */
 static void
-rc_half_of(const half_t *h, int alpha_half, unsigned k, const int8_t *slot, gfx3d_rc_half_t *out)
+rc_half_of(const half_t *h, int alpha_half, unsigned k, int sum, const int8_t *slot, gfx3d_rc_half_t *out)
 {
-    const gfx3d_rc_input_t a = rc_input(h->arg[0], alpha_half, h->comp[0], k, slot);
-    const gfx3d_rc_input_t b = rc_input(h->arg[1], alpha_half, h->comp[1], k, slot);
-    const gfx3d_rc_input_t c = rc_input(h->arg[2], alpha_half, h->comp[2], k, slot);
+    const gfx3d_rc_input_t a = rc_input(h->arg[0], alpha_half, h->comp[0], k, sum, slot);
+    const gfx3d_rc_input_t b = rc_input(h->arg[1], alpha_half, h->comp[1], k, sum, slot);
+    const gfx3d_rc_input_t c = rc_input(h->arg[2], alpha_half, h->comp[2], k, sum, slot);
 
     memset(out, 0, sizeof(*out));
     out->a       = a;
@@ -580,24 +589,27 @@ register_combiners(const radeon_t *dev, gfx3d_state_t *st, const int8_t *slot)
     gfx3d_register_combiner_t *rc  = &st->register_combiner;
     gfx3d_rc_input_t           out = { GFX3D_RC_PRIMARY, 0, GFX3D_RC_UNSIGNED_IDENTITY };
     unsigned                   stage[R3D_UNITS];
-    const unsigned             n = enabled_stages(dev, stage);
+    const unsigned             n   = enabled_stages(dev, stage);
+    int                        sum = 0;
 
     st->register_combine = 1;
     rc->precision        = GFX3D_RC_UNSIGNED;
     for (unsigned k = 0; k < n; k++) {
         const half_t rgb   = half_of(reg(dev, R3D_PP_TXCBLEND(stage[k])), 0);
-        const half_t alpha = half_of(reg(dev, R3D_PP_TXABLEND(stage[k])), 1);
+        const uint32_t txablend = reg(dev, R3D_PP_TXABLEND(stage[k]));
+        const half_t   alpha    = half_of(txablend, 1);
 
         rc->constant[k] = reg(dev, R3D_PP_TFACTOR(stage[k]));
-        rc_half_of(&rgb, 0, k, slot, &rc->stage[k].rgb);
-        rc_half_of(&alpha, 1, k, slot, &rc->stage[k].alpha);
+        rc_half_of(&rgb, 0, k, sum, slot, &rc->stage[k].rgb);
+        rc_half_of(&alpha, 1, k, sum, slot, &rc->stage[k].alpha);
         out.reg = GFX3D_RC_SPARE0;
+        sum     = (rgb.op == OP_DOT3) && !(txablend & DOT_ALPHA_DONT_REPLICATE);
     }
     rc->stages        = (uint8_t) n;
     rc->final.a       = rc_one;
     rc->final.b       = out;
     rc->final.g       = out;
-    rc->final.g.alpha = 1;
+    rc->final.g.alpha = !sum;
 }
 
 void
