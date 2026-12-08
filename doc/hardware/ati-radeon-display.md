@@ -448,6 +448,11 @@ RW, reset 0, model mask 0003FFF3h. M6 RRG p. 2-155.
 | [7:6] | DAC_FORCE_DATA_SEL | Channels forced: 0 R, 1 G, 2 B, 3 all |
 | [17:8] | DAC_FORCE_DATA | 10-bit level forced |
 
+With DAC_FORCE_DATA_EN the DAC's input is the forced level on the selected channels and black on the others (p. 2-155),
+so the screen shows it. The model puts the DAC's output in the core's palette lookup: each entry as the palette holds
+it, then forced and with powered-down guns dark (DAC_MACRO_CNTL). The VGA renderers, the frame, the VGA border and
+OVR_CLR take it; the palette keeps its entries. The hardware cursor and the overlay do not go through it (model).
+
 ### DAC_CNTL2 (MMIO 7Ch)
 
 RW, reset 80h, model mask 007E40A3h. M6 RRG p. 2-157. On the R100 only the palette select is meaningful (no CRTC2).
@@ -465,8 +470,10 @@ RW, reset 80h, model mask 007E40A3h. M6 RRG p. 2-157. On the R100 only the palet
 | [20:18] | DAC_CRC2 controls | As DAC_CNTL [20:18] |
 | [22:21] | DAC2_LUT_COUNTER_LIMIT | As DAC_CNTL [22:21] |
 
-DAC_MACRO_CNTL (MMIO D04h) bits 16 to 18 power the primary DAC's R, G and B down; drivers clear them to turn the CRT
-on (Linux radeon_legacy_encoders.c). Not modelled (storage).
+DAC_MACRO_CNTL (MMIO D04h): DAC_WHITE_CNTL [3:0] and DAC_BG_ADJ [11:8], reset 8 each, and DAC_PDWN_R, _G and _B
+(16 to 18), model mask 00070F0Fh (M6 RRG p. 2-159). DAC_PDWN asks for the three power-downs too (p. 2-151); Linux sets
+them for DPMS off and clears them to turn the CRT on (radeon_legacy_encoders.c). A powered-down gun shows black on its
+channel (the DAC's output, above). The BIOS writes 6 at POST (trace).
 
 ### Load detection
 
@@ -1302,6 +1309,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `vga_dac_tests` | The VGA DAC port's 8-bit RAMDAC and its 6-bit shift by DAC_8BIT_EN, from reset |
 | `vga_dac_gate_tests` | 3C7h to 3C9h closed in an extended mode without DAC_VGA_ADR_EN, open with it and in VGA modes; 3C6h open |
 | `palette_index_tests` | PALETTE_INDEX's one index: byte writes of either field, a write of both, data accesses moving it |
+| `dac_output_tests` | Forced DAC data on each channel selection; each gun powered down; palette writes under them; VGA and extended borders; DAC_MACRO_CNTL's reset and mask; a reset |
 | `display_fifo_tests` | GRPH_BUFFER_CNTL's reset and its hardwired bits |
 | `overlay_tests` | OV0 resets, the 7189 lock and flip sequence, its LIN_TRANS, the window delay, graphics keys at 8 and 16 bpp, the RV100's S3.8 coefficients |
 | `overlay_gamma_tests` (called from `overlay_tests`) | The 7189 gamma 1.1 segments through the overlay |
@@ -1340,6 +1348,8 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
 
 - One offset lock bit shared by CRTC_OFFSET, CRTC_OFFSET_RIGHT and CRTC_OFFSET_CNTL. CUR_OFFSET is not held to
   CRTC_VSTAT_MODE's point.
+- The DAC's forcing and gun power-downs act through the core's palette lookup, so the cursor and the overlay escape
+  them.
 - CRTC_MORE_CNTL's cut-off shortens the extended CRTC's display fields, so the frame and its vertical blank end at the
   panel size, as the core's screen does; VGA modes are left alone.
 - PALETTE_30_DATA low bits kept until a VGA write changes the entry.
@@ -1352,7 +1362,7 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
   registers read the vertical counter as CRTC_V_DISP.
 - Interlaced vertical counts are whole-frame and halved per field; the horizontal blank is the sync pulse.
 - Not modelled: the hardware icon, CRTC2 and the secondary palette, aRGB4444 and aIndex88, a display outside
-  video memory, forced DAC data on screen, the DAC CRC, CRTC_MORE_CNTL's retrace modes, auto-centring and stretch, the display FIFO, HTOTAL_CNTL's PLL slip, the FP, TMDS,
+  video memory, the DAC CRC, CRTC_MORE_CNTL's retrace modes, auto-centring and stretch, the display FIFO, HTOTAL_CNTL's PLL slip, the FP, TMDS,
   LVDS and TV blocks, the DVI I2C master, CRTC_GUI_TRIG_VLINE's stall.
 - Cursor mode 1: an AND bit of 0 shows the colour, 1 XORs it onto the screen, as a Windows colour cursor's AND and
   XOR masks combine. Mode 3 blends by alpha, rounding down. Modes 4 to 7 show nothing.

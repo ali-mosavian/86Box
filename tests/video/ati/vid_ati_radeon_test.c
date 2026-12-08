@@ -1661,6 +1661,75 @@ vga_dac_gate_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* The DAC's output: DAC_EXT_CNTL's DAC_FORCE_DATA_EN puts DAC_FORCE_DATA
+   [17:8], 10 bits, on the channels DAC_FORCE_DATA_SEL picks and black on
+   the others [M6 RRG p. 2-155]; DAC_MACRO_CNTL's DAC_PDWN_R, _G and _B
+   [18:16] power a gun down [M6 RRG pp. 2-151, 2-159; Linux
+   radeon_legacy_primary_dac_dpms]. Both the VGA renderers and the frame
+   see it through the core's palette lookup, borders too; the palette
+   keeps its entries. */
+static void
+dac_output_tests(void)
+{
+    open_decoded(NULL);
+    CHECK(rd(RADEON_DAC_MACRO_CNTL) == 0x00000808);
+    wr(RADEON_DAC_MACRO_CNTL, 0xffffffff);
+    CHECK(rd(RADEON_DAC_MACRO_CNTL) == 0x00070f0f);
+    wr(RADEON_DAC_MACRO_CNTL, 0x00000808);
+    wr(RADEON_DAC_CNTL, rd(RADEON_DAC_CNTL) | 0x100);
+    wr8(RADEON_PALETTE_INDEX, 5);
+    wr(RADEON_PALETTE_DATA, 0x00102030);
+    dev->svga.attrregs[0x11] = 5;
+
+    wr(RADEON_DAC_EXT_CNTL, 0x20 | 0xc0 | 0x200u << 8);
+    CHECK(dev->svga.pallook[5] == makecol32(0x80, 0x80, 0x80) && dev->svga.pallook[0] == dev->svga.pallook[5]);
+    CHECK(dev->svga.overscan_color == makecol32(0x80, 0x80, 0x80));
+    wr(RADEON_DAC_EXT_CNTL, 0x20 | 0x00 | 0x3ffu << 8);
+    CHECK(dev->svga.pallook[5] == makecol32(0xff, 0, 0));
+    wr(RADEON_DAC_EXT_CNTL, 0x20 | 0x40 | 0x3ffu << 8);
+    CHECK(dev->svga.pallook[5] == makecol32(0, 0xff, 0));
+    wr(RADEON_DAC_EXT_CNTL, 0x20 | 0x80 | 0x3ffu << 8);
+    CHECK(dev->svga.pallook[5] == makecol32(0, 0, 0xff));
+    wr8(RADEON_PALETTE_INDEX, 6);
+    wr(RADEON_PALETTE_DATA, 0x00405060);
+    CHECK(dev->svga.pallook[6] == makecol32(0, 0, 0xff));
+    wr8(RADEON_PALETTE_INDEX + 2, 6);
+    CHECK(rd(RADEON_PALETTE_DATA) == 0x00405060);
+    wr(RADEON_DAC_EXT_CNTL, 0);
+    CHECK(dev->svga.pallook[5] == makecol32(0x10, 0x20, 0x30) && dev->svga.pallook[6] == makecol32(0x40, 0x50, 0x60));
+    CHECK(dev->svga.overscan_color == makecol32(0x10, 0x20, 0x30));
+
+    /* A gun powered down. The harness's VGA port is a stub, so the entry
+       a 3C9h write would set is set here. */
+    wr(RADEON_DAC_MACRO_CNTL, 0x00010808);
+    CHECK(dev->svga.pallook[5] == makecol32(0, 0x20, 0x30) && dev->svga.overscan_color == dev->svga.pallook[5]);
+    dev->svga.vgapal[7].r = 0x70;
+    dev->svga.vgapal[7].g = 0x71;
+    dev->svga.vgapal[7].b = 0x72;
+    vga_out(0x3c9, 0x70);
+    CHECK(dev->svga.pallook[7] == makecol32(0, 0x71, 0x72));
+    wr(RADEON_DAC_MACRO_CNTL, 0x00060808);
+    CHECK(dev->svga.pallook[5] == makecol32(0x10, 0, 0));
+    wr(RADEON_DAC_MACRO_CNTL, 0x00070808);
+    CHECK(dev->svga.pallook[5] == makecol32(0, 0, 0));
+
+    /* An extended mode's border. */
+    wr(RADEON_CRTC_H_TOTAL_DISP, 0x004f0063);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 8, 0x01df020c);
+    wr(RADEON_CRTC_GEN_CNTL, 0x03000200);
+    wr(RADEON_OVR_CLR, 0x00405060);
+    wr(RADEON_DAC_MACRO_CNTL, 0x00020808);
+    CHECK(dev->svga.overscan_color == makecol32(0x40, 0, 0x60));
+    wr(RADEON_DAC_MACRO_CNTL, 0x00000808);
+    CHECK(dev->svga.overscan_color == makecol32(0x40, 0x50, 0x60) && dev->svga.pallook[5] == makecol32(0x10, 0x20, 0x30));
+
+    /* A reset clears both. */
+    wr(RADEON_DAC_EXT_CNTL, 0x20 | 0xc0);
+    ati_radeon7000_pci_device.reset(dev);
+    CHECK(dev->svga.pallook[5] == makecol32(0x10, 0x20, 0x30));
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* PALETTE_INDEX: one internal index, which W_INDEX and R_INDEX both
    read; a byte write of either sets it, a write of both sets the write
    index's, and each PALETTE_DATA or PALETTE_30_DATA access moves it on
@@ -6703,6 +6772,7 @@ main(void)
     vga_dac_tests();
     vga_dac_gate_tests();
     palette_index_tests();
+    dac_output_tests();
     display_fifo_tests();
     crtc_reset_tests();
     overlay_tests();

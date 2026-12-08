@@ -161,6 +161,7 @@
 #define RADEON_CP_CSQ_STAT             0x07f8
 #define RADEON_CP_CSQ_APER_PRIMARY     0x1000 /* to 11FCh */
 #define RADEON_CP_CSQ_APER_INDIRECT    0x1300 /* to 13FCh */
+#define RADEON_DAC_MACRO_CNTL          0x0d04
 #define RADEON_RBBM_STATUS             0x0e40
 #define RADEON_RBBM_CNTL_MIRROR        0x0e44
 #define RADEON_RBBM_SOFT_RESET_MIRROR  0x0e48

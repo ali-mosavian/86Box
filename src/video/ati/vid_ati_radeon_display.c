@@ -70,7 +70,10 @@
  *          The DAC's comparators report a load on each forced channel
  *          while DAC_EXT_CNTL forces data and DAC_CMP_EN is set: the
  *          board's monitor is on the primary DAC [2]. DAC_PDWN blanks the
- *          display. DAC_CNTL's DAC_MASK is the VGA core's pixel mask.
+ *          display. DAC_CNTL's DAC_MASK is the VGA core's pixel mask. The
+ *          core's palette lookup is the DAC's output: the palette, then
+ *          DAC_EXT_CNTL's forced data and DAC_MACRO_CNTL's gun
+ *          power-downs [1]; the cursor and the overlay escape them.
  *
  *          CRTC_MORE_CNTL's cut-off ends an extended mode's active area
  *          at a smaller panel's size [1].
@@ -78,7 +81,7 @@
  *          Not modelled: the hardware icon, CRTC2 and the secondary
  *          palette (DAC_CNTL2 PALETTE_ACCESS_CNTL), the aRGB 4444 and
  *          aIndex 88 depths (no gfx3d frame source), a display outside
- *          video memory, the forced DAC data on screen and the DAC CRC.
+ *          video memory and the DAC CRC.
  *
  *          Ported from the Rage 128's display (skiretic): the timings,
  *          palette, frame line, cursor and overscan are the shared ATI
@@ -88,7 +91,8 @@
  *
  *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
  *              RRG-216M6-00-01OEM Rev 0.01, August 2000: HTOTAL_CNTL
- *              (p. 2-45), DAC_CNTL (p. 2-151), DAC_CNTL2 (p. 2-157),
+ *              (p. 2-45), DAC_CNTL (p. 2-151), DAC_EXT_CNTL (p. 2-155),
+ *              DAC_CNTL2 (p. 2-157), DAC_MACRO_CNTL (p. 2-159),
  *              GRPH_BUFFER_CNTL (p. 2-163), CRTC_H_TOTAL_DISP to
  *              CRTC_PITCH (pp. 2-200 to 2-207), CRTC_MORE_CNTL (p.
  *              2-208), CRTC_GEN_CNTL and CRTC_EXT_CNTL (pp. 2-209 to
@@ -99,7 +103,8 @@
  *
  *          [2] Linux drivers/gpu/drm/radeon (GPL-2.0): r100.c
  *              r100_page_flip, radeon_cursor.c radeon_cursor_move_locked,
- *              radeon_legacy_encoders.c radeon_legacy_primary_dac_detect.
+ *              radeon_legacy_encoders.c radeon_legacy_primary_dac_detect,
+ *              radeon_legacy_primary_dac_dpms.
  *
  *          [3] xf86-video-ati 6.9.0, src/legacy_crtc.c
  *              RADEONInitCrtcBase (MIT licence).
@@ -163,7 +168,14 @@
 #define DAC2_CMP_EN          0x00000080
 #define DAC_FORCE_DATA_EN    0x00000020
 #define DAC_FORCE_DATA_SEL   6 /* [7:6]: R, G, B or all three */
+#define DAC_FORCE_DATA_SHIFT 8 /* [17:8], 10 bits */
 #define DAC_EXT_CNTL_RW      0x0003fff3
+
+/* DAC_MACRO_CNTL [1]. */
+#define DAC_PDWN_SHIFT       16 /* DAC_PDWN_R, then _G and _B */
+#define DAC_PDWN_RGB         0x00070000
+#define DAC_MACRO_CNTL_RESET 0x00000808
+#define DAC_MACRO_CNTL_RW    0x00070f0f
 
 /* CRTC_STATUS [1]. */
 #define CRTC_VBLANK_CUR  0x00000001
@@ -305,6 +317,45 @@ static uint32_t
 color(uint32_t rgb)
 {
     return makecol32((rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff);
+}
+
+/* The DAC's output for a colour c [1]: DAC_FORCE_DATA_EN puts
+   DAC_FORCE_DATA's high 8 bits on the channels DAC_FORCE_DATA_SEL picks
+   and black on the others; DAC_PDWN_R, _G and _B each power a gun down
+   (Linux radeon_legacy_primary_dac_dpms sets all three with DAC_PDWN). */
+static uint32_t
+dac_out(const radeon_t *dev, uint32_t c)
+{
+    static const uint32_t sel[4] = { 0xff0000, 0x00ff00, 0x0000ff, 0xffffff };
+    const uint32_t        ext    = stored(dev, RADEON_DAC_EXT_CNTL);
+    const uint32_t        pdwn   = stored(dev, RADEON_DAC_MACRO_CNTL) >> DAC_PDWN_SHIFT;
+
+    if (ext & DAC_FORCE_DATA_EN)
+        c = (c & 0xff000000) | ((((ext >> (DAC_FORCE_DATA_SHIFT + 2)) & 0xff) * 0x010101u) & sel[(ext >> DAC_FORCE_DATA_SEL) & 3]);
+    for (unsigned g = 0; g < 3; g++)
+        if (pdwn & (1u << g))
+            c &= ~(0xff0000u >> (8 * g));
+    return c;
+}
+
+static int
+dac_forced(const radeon_t *dev)
+{
+    return (stored(dev, RADEON_DAC_EXT_CNTL) & DAC_FORCE_DATA_EN) || (stored(dev, RADEON_DAC_MACRO_CNTL) & DAC_PDWN_RGB);
+}
+
+/* The core's palette lookup is the DAC's output, which the VGA renderers,
+   the frame and the VGA border take: the 8-bit palette (an 8-bit RAMDAC,
+   radeon_display_init) through dac_out. */
+static void
+dac_lookup(radeon_t *dev)
+{
+    svga_t *svga = &dev->svga;
+
+    for (unsigned i = 0; i < 256; i++)
+        svga->pallook[i] = dac_out(dev, makecol32(svga->vgapal[i].r, svga->vgapal[i].g, svga->vgapal[i].b));
+    svga->fullchange            = svga->monitor->mon_changeframecount;
+    dev->disp.palette.lut_dirty = 1;
 }
 
 /* ------------------------------------------------------------------ */
@@ -602,7 +653,8 @@ radeon_recalctimings(svga_t *svga)
 
     ati_crtc_overscan(svga, &radeon_crtc_layout, stored(dev, RADEON_OVR_WID_LEFT_RIGHT),
                       stored(dev, RADEON_OVR_WID_LEFT_RIGHT + 4),
-                      (dac & DAC_PDWN) ? 0 : color(stored(dev, RADEON_OVR_CLR)), &dev->disp.left, &dev->disp.top);
+                      (dac & DAC_PDWN) ? 0 : dac_out(dev, color(stored(dev, RADEON_OVR_CLR))), &dev->disp.left,
+                      &dev->disp.top);
 }
 
 /* ------------------------------------------------------------------ */
@@ -867,10 +919,12 @@ display_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
         case RADEON_PALETTE_DATA:
             ati_palette_write(&dev->disp.palette, svga, val, mask, !!(stored(dev, RADEON_DAC_CNTL) & DAC_8BIT_EN));
             palette_index(dev, dev->disp.palette.index, PALETTE_W_INDEX);
+            radeon_display_palette_touched(dev);
             return 1;
         case RADEON_PALETTE_30_DATA:
             ati_palette_write30(&dev->disp.palette, svga, val, mask);
             palette_index(dev, dev->disp.palette.index, PALETTE_W_INDEX);
+            radeon_display_palette_touched(dev);
             return 1;
         case RADEON_CRTC_OFFSET:
             dev->disp.offset  = ((dev->disp.offset & ~mask) | (val & mask)) & CRTC_OFFSET_ADDR;
@@ -906,9 +960,13 @@ display_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
         case RADEON_CRTC_VLINE_CRNT_VLINE:
         case RADEON_CRTC_GUI_TRIG_VLINE:
         case RADEON_DAC_CNTL2:
-        case RADEON_DAC_EXT_CNTL:
             ati_regs_store(regs, off, val, mask);
             return 1;
+        case RADEON_DAC_EXT_CNTL:
+        case RADEON_DAC_MACRO_CNTL:
+            ati_regs_store(regs, off, val, mask);
+            dac_lookup(dev);
+            break;
         default:
             ati_regs_store(regs, off, val, mask);
             break;
@@ -926,6 +984,7 @@ static const ati_regs_block_t display_blocks[] = {
     { RADEON_CUR_OFFSET,        RADEON_CUR_CLR1,          display_read, display_write },
     { RADEON_CRTC_MORE_CNTL,    RADEON_DAC_EXT_CNTL,      display_read, display_write },
     { RADEON_FP_HORZ_STRETCH,   RADEON_FP_VERT_STRETCH,   display_read, display_write },
+    { RADEON_DAC_MACRO_CNTL,    RADEON_DAC_MACRO_CNTL,    display_read, display_write },
 };
 
 /* Reset values and writable bits [1]. */
@@ -952,6 +1011,7 @@ static const ati_regs_def_t display_defs[] = {
     { RADEON_GRPH_BUFFER_CNTL,       GRPH_BUFFER_CNTL_RESET,            GRPH_BUFFER_CNTL_RW },
     { RADEON_CUR_CLR0,               0,                                 COLOR_RW            },
     { RADEON_CUR_CLR1,               0,                                 COLOR_RW            },
+    { RADEON_DAC_MACRO_CNTL,         DAC_MACRO_CNTL_RESET,              DAC_MACRO_CNTL_RW   },
 };
 
 const ati_regs_table_t radeon_display_regs = {
@@ -959,10 +1019,14 @@ const ati_regs_table_t radeon_display_regs = {
     sizeof(display_defs) / sizeof(display_defs[0])
 };
 
+/* A palette entry written: the DAC's output follows while it forces
+   data or powers a gun down. */
 void
 radeon_display_palette_touched(radeon_t *dev)
 {
     dev->disp.palette.lut_dirty = 1;
+    if (dac_forced(dev))
+        dac_lookup(dev);
 }
 
 /* CR0C and CR0D, the VGA start address, move a VGA mode's frame only:
@@ -1038,5 +1102,6 @@ radeon_display_reset(radeon_t *dev)
     dev->disp.cur_en            = 0;
     dev->svga.dac_mask          = 0xff;
     dac_width(dev);
+    dac_lookup(dev);
     svga_recalctimings(&dev->svga);
 }
