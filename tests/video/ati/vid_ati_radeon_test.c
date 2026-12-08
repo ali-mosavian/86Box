@@ -1999,6 +1999,203 @@ smalltext_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* The MPEG-2 engine through packet 31h, as ATI's DirectX VA driver for
+   the R100 sends it (ati2dvag.dll 6.13.3276): its prefix and frame
+   preamble as type-0 writes, one packet a macroblock with every block
+   ended by a code-0 record, and the trailer. Its surfaces are offsets from
+   the base at 19E4h. The luma pitch, 704, written >> 4 to DST_PITCH, has
+   low bits the R100's DST_PITCH drops; RB3D_COLORPITCH holds the base
+   pitch, 352. */
+#define MPEG_PITCH 704
+#define MPEG_Y     0x100000 /* the picture's planes, from the base */
+#define MPEG_U     (MPEG_Y + MPEG_PITCH * 64)
+#define MPEG_V     (MPEG_U + MPEG_PITCH / 2 * 32)
+#define MPEG_REF   0x200000    /* a reference picture's */
+#define MPEG_8X8   0x20000000u /* MC_START_CNTL's geometry; 16x16 is C0000000h */
+#define MPEG_PRED  0x02000000u /* ALPHA_EN: prediction plus residual */
+
+static uint32_t mpeg_n;
+static uint32_t mpeg_buf[256];
+
+static void
+mpeg_reg(uint32_t reg, uint32_t val)
+{
+    mpeg_buf[mpeg_n++] = reg >> 2;
+    mpeg_buf[mpeg_n++] = val;
+}
+
+/* The six blocks' records: a DC of dc[i] in block i, none for 0, each run
+   word scrambled under the key when it is on, which steps once a block. */
+static void
+mpeg_blocks(const int dc[6], int scrambled, uint32_t *key)
+{
+    for (int b = 0; b < 6; b++) {
+        if (dc[b]) {
+            const uint32_t level = ((uint32_t) dc[b] << 16) | ((uint32_t) dc[b] & 0xffff);
+
+            mpeg_buf[mpeg_n++] = 1;
+            mpeg_buf[mpeg_n++] = 0x003f3f3fu ^ (scrambled ? (*key & 0x7f7f7f7fu) : 0); /* run 0, then padding */
+            mpeg_buf[mpeg_n++] = level;
+            mpeg_buf[mpeg_n++] = level;
+        }
+        mpeg_buf[mpeg_n++] = 0;
+        if (scrambled)
+            *key = ati_mia_step(*key);
+    }
+}
+
+static void
+mpeg_header(uint32_t at)
+{
+    mpeg_buf[at] = 0xc0003100u | ((mpeg_n - at - 2) << 16);
+}
+
+/* An intra macroblock at (x, y): the luma 16x16, U and V 8x8 each. */
+static void
+mpeg_intra(unsigned x, unsigned y, const int dc[6], int scrambled, uint32_t *key)
+{
+    const uint32_t at = mpeg_n;
+
+    mpeg_n += 1;
+    mpeg_buf[mpeg_n++] = scrambled ? 0x420 : 0x20;
+    mpeg_buf[mpeg_n++] = 7;
+    mpeg_buf[mpeg_n++] = y | (x << 16) | (1u << 30);
+    mpeg_buf[mpeg_n++] = MPEG_Y | 0xc0000000u;
+    mpeg_buf[mpeg_n++] = 7;
+    mpeg_buf[mpeg_n++] = (y / 2) | ((x / 2) << 16);
+    mpeg_buf[mpeg_n++] = MPEG_U | MPEG_8X8;
+    mpeg_buf[mpeg_n++] = 3;
+    mpeg_buf[mpeg_n++] = MPEG_V | MPEG_8X8;
+    mpeg_blocks(dc, scrambled, key);
+    mpeg_header(at);
+}
+
+/* An inter macroblock at (x, y), copied from the reference at the same
+   place: code 6 for luma then U, code 3 for V, all six blocks empty. */
+static void
+mpeg_inter(unsigned x, unsigned y)
+{
+    static const int none[6] = { 0 };
+    const uint32_t   at      = mpeg_n;
+
+    mpeg_n += 1;
+    mpeg_buf[mpeg_n++] = 0;
+    mpeg_buf[mpeg_n++] = 6;
+    mpeg_buf[mpeg_n++] = 0x50000000u | ((2 * y) << 16) | (2 * x); /* IDCT_EN, pitch x2, half pels */
+    mpeg_buf[mpeg_n++] = y | (x << 16) | (1u << 30);
+    mpeg_buf[mpeg_n++] = MPEG_PRED | 0xc0000000u | MPEG_Y; /* slot 0: the reference's Y */
+    mpeg_buf[mpeg_n++] = 0x10000000u | (y << 16) | x;
+    mpeg_buf[mpeg_n++] = (y / 2) | ((x / 2) << 16);
+    mpeg_buf[mpeg_n++] = 2 | MPEG_PRED | MPEG_8X8 | MPEG_U; /* slot 2: its U */
+    mpeg_buf[mpeg_n++] = 3;
+    mpeg_buf[mpeg_n++] = 4 | MPEG_PRED | MPEG_8X8 | MPEG_V; /* slot 4: its V */
+    mpeg_blocks(none, 0, NULL);
+    mpeg_header(at);
+}
+
+static uint8_t
+mpeg_px(uint32_t plane, uint32_t pitch, unsigned x, unsigned y)
+{
+    return dev->svga.vram[plane + y * pitch + x];
+}
+
+static void
+mpeg_tests(void)
+{
+    static const int intra[6] = { 800, 0, 0, 0, 400, 0 };
+    static const int both[6]  = { 800, 400, 0, 0, 0, 0 };
+    const uint32_t   ref_u    = MPEG_REF + MPEG_PITCH * 64;
+    const uint32_t   ref_v    = ref_u + MPEG_PITCH / 2 * 32;
+    uint32_t         challenge;
+    uint32_t         key;
+    int              ok = 1;
+
+    open_decoded(NULL);
+    harness_ram_alloc();
+    cp_setup();
+    wr(RADEON_CP_CSQ_CNTL, CP_ON);
+    ring_end = 0;
+    memset(&dev->svga.vram[MPEG_Y], 0, 0x100000);
+    for (unsigned y = 0; y < 64; y++)
+        for (unsigned x = 0; x < MPEG_PITCH; x++)
+            dev->svga.vram[MPEG_REF + y * MPEG_PITCH + x] = (uint8_t) (x + 3 * y);
+    for (unsigned i = 0; i < MPEG_PITCH * 32; i++)
+        dev->svga.vram[ref_u + i] = (uint8_t) (i * 7);
+
+    /* The prefix and the preamble: the pixel pipe in Y8 at the base
+       pitch, the base, the reference's planes in slots 0, 2 and 4, and the
+       base pitch >> 3 in the scaler's and the 2D engine's pitches. */
+    mpeg_n = 0;
+    mpeg_reg(0x1c38, 0x80000000u); /* PP_CNTL: MC_ENABLE */
+    mpeg_reg(0x1c3c, 0x00002000u); /* RB3D_CNTL: Y8 */
+    mpeg_reg(0x1c48, MPEG_PITCH / 2);
+    mpeg_reg(0x19e4, 0xe0000000u);
+    mpeg_reg(0x19d8, 0x10000000u); /* MC_SRC1_CNTL: IDCT_EN */
+    mpeg_reg(0x1840, MPEG_REF);
+    mpeg_reg(0x1848, ref_u);
+    mpeg_reg(0x1850, ref_v);
+    mpeg_reg(0x199c, MPEG_PITCH >> 4);
+    mpeg_reg(0x1980, MPEG_PITCH >> 4);
+    mpeg_reg(0x1408, MPEG_PITCH >> 4);
+    mpeg_intra(16, 32, intra, 0, NULL);
+    mpeg_inter(48, 32);
+    mpeg_buf[mpeg_n++] = 0xc0003100u; /* the trailer: flush, reset, 0 */
+    mpeg_buf[mpeg_n++] = 0x40;
+    mpeg_buf[mpeg_n++] = 0xc0003100u;
+    mpeg_buf[mpeg_n++] = 0x100;
+    mpeg_buf[mpeg_n++] = 0xc0003100u;
+    mpeg_buf[mpeg_n++] = 0;
+    cp_put(mpeg_n, mpeg_buf);
+    CHECK(rd(RADEON_CP_RB_RPTR) == ring_end);
+
+    /* Intra: the DC's +128 picture, a line a luma pitch down. */
+    CHECK(mpeg_px(MPEG_Y, MPEG_PITCH, 16, 32) == 228 && mpeg_px(MPEG_Y, MPEG_PITCH, 23, 39) == 228);
+    CHECK(mpeg_px(MPEG_Y, MPEG_PITCH, 24, 32) == 128 && mpeg_px(MPEG_Y, MPEG_PITCH, 31, 47) == 128);
+    CHECK(mpeg_px(MPEG_Y, MPEG_PITCH, 15, 32) == 0 && mpeg_px(MPEG_Y, MPEG_PITCH, 16, 48) == 0);
+    CHECK(mpeg_px(MPEG_U, MPEG_PITCH / 2, 8, 16) == 178 && mpeg_px(MPEG_U, MPEG_PITCH / 2, 15, 23) == 178);
+    CHECK(mpeg_px(MPEG_V, MPEG_PITCH / 2, 8, 16) == 128 && mpeg_px(MPEG_V, MPEG_PITCH / 2, 16, 16) == 0);
+
+    /* Inter: the reference's macroblock, from the slots. */
+    for (unsigned y = 0; y < 16; y++)
+        for (unsigned x = 0; x < 16; x++)
+            ok &= mpeg_px(MPEG_Y, MPEG_PITCH, 48 + x, 32 + y) == mpeg_px(MPEG_REF, MPEG_PITCH, 48 + x, 32 + y);
+    for (unsigned y = 0; y < 8; y++)
+        for (unsigned x = 0; x < 8; x++) {
+            ok &= mpeg_px(MPEG_U, MPEG_PITCH / 2, 24 + x, 16 + y) == mpeg_px(ref_u, MPEG_PITCH / 2, 24 + x, 16 + y);
+            ok &= mpeg_px(MPEG_V, MPEG_PITCH / 2, 24 + x, 16 + y) == mpeg_px(ref_v, MPEG_PITCH / 2, 24 + x, 16 + y);
+        }
+    CHECK(ok && mpeg_px(MPEG_Y, MPEG_PITCH, 64, 32) == 0);
+
+    /* The authentication port as the driver opens a session: STATUS 0
+       while held in reset, then 8, 1, 9 and 1Ah. */
+    wr(0x1f88, 4);
+    CHECK(rd(0x1f88) == 0);
+    wr(0x1f88, 0);
+    CHECK(rd(0x1f88) == 8);
+    challenge = rd(0x1f8c);
+    wr(0x1f8c, ati_mia_hash(challenge));
+    CHECK((rd(0x1f88) & 3) == 1);
+    wr(0x1f8c, 0x2468ace0u);
+    CHECK((rd(0x1f88) & 0xf) == 9);
+    CHECK(rd(0x1f8c) == ati_mia_hash(0x2468ace0u) && rd(0x1f88) == 0x1a);
+    key = ati_mia_hash(ati_mia_hash(0x2468ace0u) ^ (ati_mia_hash(challenge) & 0x9009000cu));
+
+    /* Scrambled intra macroblocks with an inter one between: each block's
+       run words under the key stepped once a block, and each macroblock
+       packet six steps on. */
+    mpeg_n = 0;
+    mpeg_intra(80, 0, both, 1, &key);
+    mpeg_inter(96, 0);
+    for (int i = 0; i < 6; i++)
+        key = ati_mia_step(key);
+    mpeg_intra(112, 0, both, 1, &key);
+    cp_put(mpeg_n, mpeg_buf);
+    CHECK(mpeg_px(MPEG_Y, MPEG_PITCH, 80, 0) == 228 && mpeg_px(MPEG_Y, MPEG_PITCH, 88, 0) == 178);
+    CHECK(mpeg_px(MPEG_Y, MPEG_PITCH, 112, 0) == 228 && mpeg_px(MPEG_Y, MPEG_PITCH, 127, 7) == 178);
+    CHECK(mpeg_px(MPEG_Y, MPEG_PITCH, 112, 8) == 128);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* TRANS_BITBLT (9Ch) as Catalyst 6.11 sends it on XP (traces): CLR_CMP_MSK
    00FFFFFFh in a register write, then GMC 02CC36FBh (both pitch-offsets,
    the destination scissor, no brush, 32 bpp, SRCCOPY from memory) and
@@ -4117,6 +4314,7 @@ main(void)
     hostdata32_tests();
     smalltext_tests();
     trans_blit_tests();
+    mpeg_tests();
     threed_setup_tests();
     threed_threads_tests();
     threed_reads_tests();

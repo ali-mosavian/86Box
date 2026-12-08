@@ -231,13 +231,14 @@ stalled(radeon_t *dev)
 }
 
 /* A type-3 packet runs on the engine it is for: the 3D engine
-   (vid_ati_radeon_3d.c), else the 2D engine (vid_ati_radeon_2d.c). */
+   (vid_ati_radeon_3d.c), the MPEG-2 engine (vid_ati_radeon_mpeg.c), else
+   the 2D engine (vid_ati_radeon_2d.c). */
 static void
 cp_packet3(void *priv, uint32_t hdr, const uint32_t *pl, uint32_t n)
 {
     radeon_t *dev = (radeon_t *) priv;
 
-    if (!radeon_3d_packet3(dev, hdr, pl, n))
+    if (!radeon_3d_packet3(dev, hdr, pl, n) && !radeon_mpeg_packet3(dev, hdr, pl, n))
         radeon_2d_packet3(dev, hdr, pl, n);
 }
 

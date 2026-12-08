@@ -514,6 +514,22 @@ RB2D_DSTCACHE_CTLSTAT's alias, and reads MMIO 3268h (traces).
 - DxDiag's DirectDraw and Direct3D 7, 8 and 9 tests pass on both boards under 6.11 and on the 7200 under 6.13.3276;
   so do modes 1024x768 and 800x600 at 16 and 32 bpp on the 7200 under both and under the in-box driver (traces).
 
+### DirectX VA (decompiled)
+
+6.13.3276's `ati2dvag.dll` decodes MPEG-2 for DirectX VA clients on the chip's IDCT and motion-compensation engine
+([3D](ati-radeon-3d.md#mpeg-2-motion-compensation)). Nothing here was traced: a guest run needs a DXVA player.
+
+- Registry DXVA, default 1, installs the motion-compensation callbacks. They offer DXVA_ModeMPEG2_C and _D only (no
+  MoComp-only or VLD mode); _D adds the DVD subpicture buffers. The accepted configuration is raster-order
+  macroblocks, off-host IDCT and grouped coefficients.
+- RenderMoComp builds one indirect buffer from the macroblock-control and residual buffers: the family prefix
+  (R100, RV100 and M6 one form, R200 another), a frame preamble per picture, one 31h packet per macroblock and a
+  trailer. DXVA_MacroBlockPerBuffer (400) and DXVA_PM4Size (256 KB) size the buffers.
+- Encryption only when the client asks with ATI's protocol GUID. Then RenderMoComp fails until a session on the
+  authentication port is open, the handshake running through Locks of an `M2IA` surface. The RV200 and M7, or
+  registry DVD_SWDECRYPT, use a software copy of the port; only on the RV200 and M7 does the driver also descramble.
+- A private FOURCC `MIAM` surface hands ATI's own player the buffers; its packets are built in the player.
+
 ### What it probes
 
 - Panel (FP, LVDS, TMDS), CRTC2 and TV-out registers, which the CRT-only boards lack; they read 0, as off (traces).

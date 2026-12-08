@@ -29,6 +29,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `cp_tests`, `cp_wait_tests` | Ring, indirect buffers, microcode RAM, PM4 types, WAIT_UNTIL, scratch writeback |
 | `twod_tests`, `clut_tests`, `hostdata32_tests`, `smalltext_tests` | 2D engine, LOAD_PALETTE, 32 bpp host data scissor, SMALLTEXT headers by microcode build |
 | `trans_blit_tests` | The colour compare's sense: function 4 skips the key |
+| `mpeg_tests` | Packet 31h as ATI's DXVA driver sends it: intra and inter macroblocks from 19E4h's base, the pitch from RB3D_COLORPITCH, the authentication port's handshake, scrambled blocks and the key's steps |
 | `threed_setup_tests` … `threed_vertex_buffer_tests` (23 functions) | Setup, threads, depth and Z-mask, rectangles, pixel pipe, textures, routes, combine units, AGP textures, bump maps, three units and three blend stages, cube maps, mip levels, DXT and tiling, YUV and NPOT textures, planar YUV, perspective, vertex buffers |
 | `tcl_port_tests`, `tcl_draw_tests`, `tcl_clip_tests`, `tcl_guard_tests`, `tcl_fog_tests`, `tcl_light_tests` | TCL memories, transform, clipping, guard band, fog, lighting |
 | `engine_time_tests` | The time the 2D and 3D engines take, the CP hold |

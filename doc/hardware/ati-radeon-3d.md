@@ -926,6 +926,62 @@ to 2-83). RBBM_STATUS shows RB3D_BUSY (19), SE_BUSY (20), RE_BUSY (21), TAM_BUSY
 the draw's time has passed: the longer of its fragments over the pixel pipelines (a fragment a pipeline a clock) and
 its memory bytes at the memory's peak rate, at SCLK ([CP](ati-radeon-cp.md)).
 
+## MPEG-2 motion compensation
+
+Method: Hex-Rays decompile of ATI's Windows XP display driver `ati2dvag.dll` 6.13.3276, its DirectX VA (DXVA) path,
+checked against the 4.13.7189 Windows 98 Direct3D driver, which has the same code. No guest has run it yet.
+
+The R100 keeps the Rage 128's MPEG-2 engine: packet 31h carries one macroblock, the records write the same motion
+compensation (MC) registers, and the chip runs the inverse DCT, fetches the prediction, adds the two and writes the
+result ([Rage 128](ati-rage128.md); the model shares the engine, `vid_ati_mpeg.c`). DXVA's "MPEG-2 C" and "D" modes
+use it: the host parses the bitstream and sends run-level coefficients; the chip does IDCT and motion compensation.
+
+| Offset | Register | Contents |
+| --- | --- | --- |
+| 1840h-1868h, 1880h | Source 1 slots 0-11 | Forward Y, Y + pitch, U, U + pitch, V, V + pitch, then the backward picture's six |
+| 1884h-1898h | Source 2 slots 0-5 | The second reference's six planes |
+| 1980h, 199Ch | SECONDARY_SCALE_PITCH, SCALE_PITCH | Base pitch >> 3: half the luma pitch |
+| 19D4h-19E0h | MC_SRC2_CNTL, MC_SRC1_CNTL, MC_DST_CNTL, MC_START_CNTL | Half-pel positions, pitch adjust [31:30] (x1, x2, x4), IDCT_EN, the launch |
+| 19E4h | (no name) | The surfaces' base: the 16 MB-aligned MC address under them |
+| 1F88h, 1F8Ch | Authentication STATUS and DATA | The DVD decoder's handshake |
+
+Every surface address, slot or MC_START_CNTL's DST_OFFSET [24:4], is an offset from 19E4h's base; the driver fails a
+frame whose surfaces end more than 32 MB above it. Luma launches use pitch adjust 1 (frame) or 2 (field), chroma 0
+or 1.
+
+The packet body is a mode word laid out as IDCT_CONTROL (1FBCh): [1:0] luma row order, bit 2 chroma row order, 4
+alternate scan, 5 intra (+128, clamped), 6 flush, 8 reset, 10 scrambled. Records follow:
+
+| Code | Arguments | Use |
+| --- | --- | --- |
+| 0 | – | Ends a block: transform it; the sixth ends the macroblock |
+| 1 | Runs, then two words of levels | Four run-level pairs, a DXVA_TCoef4Group copied as it is: first run in [31:24], first level in the third word's [31:16] |
+| 3 | MC_START_CNTL | The last launch: V |
+| 5 | SRC2, SRC1, DST, START; twice | Two references: luma, then chroma |
+| 6 | SRC1, DST, START; twice | One reference: luma, then chroma |
+| 7 | DST, START | Intra: no reference |
+
+ATI's driver sends one packet per macroblock: intra `7` (16x16 luma), `7` (U), `3` (V), or inter `5` or `6` then `3`;
+then every block's records, each block ended by `0`, uncoded blocks too. A group short of four is padded with run
+63, which falls past the block. Each buffer opens with a prefix: PP_CNTL 80000000h (bit 31, MC_ENABLE in Mesa's
+header), RB3D_CNTL 2000h (Y8), RB3D_COLORPITCH the base pitch, three texture units in Y8 with bilinear filtering,
+19E4h and MC_SRC1_CNTL IDCT_EN. A frame preamble loads the slots and the three pitches, DST_PITCH among them. The
+buffer ends `31h[40h]`, 70 writes to DP_WRITE_MSK as a delay, `31h[100h]`, `31h[0]`.
+
+The R100 seems to run the MC through its pixel pipe (I): the prefix sets the render backend and three texture units
+to Y8 at the base pitch. Its DST_PITCH keeps bits 13:4 only ([2D](ati-radeon-2d.md#surfaces)), so the base pitch
+>> 3 survives there only for a luma pitch that is a multiple of 256; the model takes the destination pitch from
+RB3D_COLORPITCH and the sources' from the scaler pitches. ATI's driver keeps all of them equal.
+
+Authentication is off unless the DXVA client asks for ATI's encryption protocol. With it, the driver opens a session
+on the port as the Rage 128's drivers do (write 4 then 0 to STATUS; read the challenge; write its response and a
+host key; read the key's response) but waits for STATUS to read 0 between the 4 and the 0. Intra packets then carry
+mode bit 400h and scrambled run words: XOR with the running key & 7F7F7F7Fh, the key stepping once a block, and six
+steps per macroblock packet. The RV200 and M7 descramble in the driver instead.
+
+The model runs launches as gfx3d blits of Y8 planes, timed as the 3D engine's. Open: which pitch registers the chip
+reads; what a SCRAMBLE packet does with no session (the driver's DVD_SWDECRYPT setting sends one); packet 30h.
+
 ## Memory layouts
 
 ### Colour buffer tiling
@@ -1365,6 +1421,8 @@ These are 86Box's choices where no source decides, not hardware behaviour.
   radeon_accel.c, radeon_driver.c), 6.9.0 (legacy_crtc.c), and commit 9243791322 "r200: fixup scissors for DDX"
   (Dave Airlie, 2009), https://gitlab.freedesktop.org/xorg/driver/xf86-video-ati.
 - DirectFB gfxdrivers/radeon (Claudio Ciccani, 2006), https://github.com/deniskropp/DirectFB: the MMIO vertex port.
+- ATI `ati2dvag.dll` 6.13.3276 (Windows XP) and `ati3d1ag.dll` 4.13.7189 (Windows 98), decompiled: the DXVA
+  motion-compensation path and the authentication port. Microsoft, `dxva.h` and the DXVA_TCoef4Group reference page.
 - RV100 register dumps after POST, under X and under DRI, Launchpad bug 272991,
   https://bugs.launchpad.net/ubuntu/+source/xserver-xorg-video-ati/+bug/272991.
 - OpenGL and DirectX caps dumps of the Radeon 7200 and 7000, Windows XP, Catalyst 6.5:

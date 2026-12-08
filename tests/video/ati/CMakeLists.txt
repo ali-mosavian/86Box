@@ -284,6 +284,7 @@ add_executable(ati_radeon_tests
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_i2c.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_irq.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_mc.c
+    ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_mpeg.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_surface.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_tcl.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_radeon_tcl_color.c
@@ -296,7 +297,9 @@ add_executable(ati_radeon_tests
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_frame.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_i2c.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_i2c_master.c
+    ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_idct.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_lane.c
+    ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_mpeg.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_ov0.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_stage.c
     ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_palette.c

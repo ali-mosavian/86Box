@@ -148,7 +148,7 @@ MC_AGP_LOCATION the AGP aperture, and everything else goes through the chip's ow
 | `0B00h`-`0BFFh` | Surfaces: byte swap and tiling for host access | [Bus](ati-radeon-bus.md#host-data-path-and-surfaces) |
 | `1000h`-`13FFh` | CP queue windows | [CP](ati-radeon-cp.md) |
 | `1400h`-`17FFh` | 2D engine; WAIT_UNTIL, ISYNC_CNTL, scratch registers | [2D](ati-radeon-2d.md), [CP](ati-radeon-cp.md) |
-| `1800h`-`1FFFh`, `3000h`-`34FFh` | 3D: render backend, rasterizer, pixel pipe, texture units | [3D](ati-radeon-3d.md) |
+| `1800h`-`1FFFh`, `3000h`-`34FFh` | 3D: render backend, rasterizer, pixel pipe, texture units; the MPEG-2 engine | [3D](ati-radeon-3d.md) |
 | `2000h`-`2FFFh` | Setup engine and TCL | [TCL](ati-radeon-tcl.md) |
 | `0F00h`-`0FFFh` | PCI configuration mirror | [Bus](ati-radeon-bus.md#configuration-mirror-mmio-f00h-fffh) |
 
@@ -217,6 +217,7 @@ by its printed page; the M6 is the RV100's mobile part and shares its register m
 | `2Ah` | 3D_DRAW_INDX | Indexed draw from the arrays | [3D](ati-radeon-3d.md#indices-and-arrays) |
 | `2Ch` | LOAD_PALETTE | The 2D source CLUT | [2D](ati-radeon-2d.md#load_palette-2ch) |
 | `2Fh` | 3D_LOAD_VBPNTR | Vertex array addresses, sizes, strides | [3D](ati-radeon-3d.md#indices-and-arrays) |
+| `31h` | MPEG_IDCT_MACROBLOCK_REV | One MPEG-2 macroblock: IDCT and motion compensation (DirectX VA) | [3D](ati-radeon-3d.md#mpeg-2-motion-compensation) |
 | `32h` | 3D_CLEAR_ZMASK | Fast Z clear | [3D](ati-radeon-3d.md#z-clear-with-3d_clear_zmask) |
 | `91h`, `9Ah` | CNTL_PAINT, PAINT_MULTI | Solid and pattern fills | [2D](ati-radeon-2d.md#paint-91h) |
 | `92h`, `9Bh` | CNTL_BITBLT, BITBLT_MULTI | Copies | [2D](ati-radeon-2d.md#bitblt-92h-and-bitblt_multi-9bh) |

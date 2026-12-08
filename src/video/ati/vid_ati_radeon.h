@@ -282,6 +282,9 @@ typedef struct radeon_t {
        with the tiling in [31:30], as DST_PITCH and DST_TILE give them. */
     ati_2d_t   gui;
     ati_lane_t lane; /* what it draws video memory through */
+    /* The MPEG-2 macroblock engine (vid_ati_mpeg.c, placed by
+       vid_ati_radeon_mpeg.c). */
+    ati_mpeg_t mpeg;
     /* A window outside video memory: its bytes, copied in through the
        memory controller and written back when drawn; one for the
        destination, one for the source. */
@@ -488,6 +491,12 @@ void                          radeon_2d_read_access(radeon_t *dev, uint32_t off,
 void                          radeon_2d_written(radeon_t *dev, uint32_t off, uint32_t size);
 /* All the lane holds back lands in video memory. */
 void radeon_2d_synchronize(radeon_t *dev);
+
+/* vid_ati_radeon_mpeg.c: the MPEG-2 macroblock engine's registers and
+   packet 31h (vid_ati_mpeg.c). */
+extern const ati_regs_table_t radeon_mpeg_regs;
+int                           radeon_mpeg_packet3(radeon_t *dev, uint32_t hdr, const uint32_t *pl, uint32_t count);
+void                          radeon_mpeg_reset(radeon_t *dev);
 
 /* vid_ati_radeon_3d.c: the 3D engine's registers and the CP's 3D
    packets, drawn through the 2D engine's lane (vid_ati_radeon_gfx3d.c);

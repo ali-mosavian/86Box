@@ -103,6 +103,7 @@ add_library(radeon OBJECT
     vid_ati_radeon_i2c.c
     vid_ati_radeon_irq.c
     vid_ati_radeon_mc.c
+    vid_ati_radeon_mpeg.c
     vid_ati_radeon_surface.c
     vid_ati_radeon_tcl.c
     vid_ati_radeon_tcl_color.c

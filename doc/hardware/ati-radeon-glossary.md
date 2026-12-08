@@ -45,6 +45,7 @@ tables list them. Notation (`MMIO 1C38h`, `[31:24]`, W1C) is on the [overview](a
 | DMA | Transfers the chip makes as bus master; the GUI and video DMA channels copy by descriptor table | [Bus](ati-radeon-bus.md#bus-master-dma-channels) |
 | DPMS | Display power management: standby, suspend and off, by stopping the syncs | [Display](ati-radeon-display.md) |
 | DRI, DRI1, DRI2 | Direct rendering infrastructure: how a Linux OpenGL client draws through the DRM without the X server. DRI1 shares a hardware lock with X (UMS); DRI2 has the kernel manage buffers (KMS) | [Drivers](ati-radeon-drivers.md#linux-debian-60) |
+| DXVA | DirectX Video Acceleration: Microsoft's interface for MPEG-2 decoding on the chip, through DirectDraw's motion-compensation callbacks | [Drivers](ati-radeon-drivers.md#directx-va-decompiled) |
 | DRM | Direct rendering manager: the Linux kernel's graphics driver. It owns the ring, DMA buffers, the GART and interrupts, and under KMS the modes | [Drivers](ati-radeon-drivers.md#linux-debian-60) |
 | DxDiag | Microsoft's DirectX diagnostic tool; its DirectDraw and Direct3D 7, 8 and 9 tests are a workload here | [Validation](ati-radeon-validation.md) |
 | DXT | S3 texture compression, DXT1, DXT3 and DXT5 | [3D](ati-radeon-3d.md#texel-formats) |
@@ -73,15 +74,17 @@ tables list them. Notation (`MMIO 1C38h`, `[31:24]`, W1C) is on the [overview](a
 | I2C | A two-wire serial bus; DDC runs on it, and the chip has a hardware I2C master | [Display](ati-radeon-display.md#ddc-and-i2c) |
 | IB | Indirect buffer: a block of packets a ring packet starts | [CP](ati-radeon-cp.md#terms) |
 | ICD | Installable client driver: a vendor's OpenGL implementation, which Windows' `opengl32.dll` loads | [Drivers](ati-radeon-drivers.md) |
-| IDCT | Inverse discrete cosine transform: an MPEG decode block, named in the registers but neither documented nor modelled | [Bus](ati-radeon-bus.md#clocks) |
+| IDCT | Inverse discrete cosine transform: the MPEG-2 step from coefficients back to pixels, which the chip runs for packet 31h | [3D](ati-radeon-3d.md#mpeg-2-motion-compensation) |
 | In-box driver | The display driver that ships with Windows XP | [Drivers](ati-radeon-drivers.md) |
 | INT 10h, VBE | The video BIOS's software interrupt and its VESA BIOS Extensions (modes, linear frame buffer) | [Bus](ati-radeon-bus.md#int-10h-and-vbe) |
 | KMS, UMS | Kernel and user modesetting: whether the Linux kernel's DRM or the X server's DDX sets modes and owns the hardware | [Drivers](ati-radeon-drivers.md#linux-debian-60) |
 | LOD | Level of detail: which mip level a texel comes from | [3D](ati-radeon-3d.md#pixel-pipe) |
+| Macroblock | MPEG-2's 16x16 unit: four 8x8 luma blocks and one each of U and V; one 31h packet each | [3D](ati-radeon-3d.md#mpeg-2-motion-compensation) |
 | M6 RRG | ATI's Mobility M6 Register Reference Guide, the register document these pages cite by page | [Overview](ati-radeon.md#notation) |
 | Macro tile, micro tile | 2 KB tiles of 256 bytes by 8 lines; 32-byte tiles of 16 bytes by 2 lines | [3D](ati-radeon-3d.md#memory-layouts) |
 | MC, MC address | Memory controller; an address in its 32-bit space, where video memory, AGP and the PCI GART sit | [Bus](ati-radeon-bus.md#memory-controller) |
 | MCLK, SCLK | The memory clock and the engine clock | [Bus](ati-radeon-bus.md#engine-and-memory-clocks) |
+| Motion compensation | Building a picture from blocks of earlier ones at a motion vector's offset, plus a residual | [3D](ati-radeon-3d.md#mpeg-2-motion-compensation) |
 | ME | Micro engine: the CP's programmable core, running microcode | [CP](ati-radeon-cp.md#terms) |
 | Mesa | The open-source OpenGL library; its classic R100 driver is `radeon_dri.so` | [Drivers](ati-radeon-drivers.md#mesa-771-r100-classic-dri) |
 | Microcode | The ME's program, loaded by the driver; ATI's builds differ in detail (SMALLTEXT headers) | [CP](ati-radeon-cp.md#microcode-builds) |
