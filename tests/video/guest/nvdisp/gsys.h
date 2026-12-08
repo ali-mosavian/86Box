@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Shared layer of the nvdisp Windows programs (gsys-cur, gsys-dpm, gsys-ovl, gsys-pwr): a log file, one full-screen
+/* Shared layer of the nvdisp Windows programs (gsys-cur, -dpm, -ovl, -pwr, -mode, -flip): a log file, one full-screen
    window and the step marker the host's runner reads from the screen. They drive the display, cursor, overlay and
    power paths of NVIDIA's own drivers through plain Win32 and DirectDraw calls; the emulator's screen and its
    NV4_TRACE log show what the chip did. No C runtime (kernel32, user32 and gdi32 only), so one binary runs on
@@ -38,6 +38,15 @@ void gsys_set_background(COLORREF c);
 void gsys_set_painter(void (*paint)(HDC dc));
 /* The window's pointer (WM_SETCURSOR). */
 void gsys_set_cursor(HCURSOR c);
+/* A 32x32 monochrome pointer, hot spot top left: left[r] and right[r] give row r's columns 0-15 and 16-31 as 'i'
+   (inverting: AND 1, XOR 1), 'b' (black: AND 0, XOR 0), 'w' (white: AND 0, XOR 1) or '.' (clear: AND 1, XOR 0). */
+HCURSOR gsys_pointer(const char *left, const char *right);
+/* Off: WM_PAINT leaves the screen alone (a program that owns the primary through DirectDraw). */
+void gsys_set_painting(int on);
+/* Paints the marker for (step, action) into dc, at its top left. */
+void gsys_paint_marker(HDC dc, int step, int action);
+/* After a mode change: the screen size again, the window over all of it, repainted. */
+void gsys_resize(void);
 /* Shows the marker for (step, action), repaints, logs it and waits for F9. */
 void gsys_step(int step, int action, const char *what);
 /* Waits for F9 without changing the marker. */

@@ -91,14 +91,10 @@ int gsys_main(int argc, char **argv)
         log_mode("set interlaced mode", &found);
         gsys_log("ChangeDisplaySettings: %ld", (long) r);
         if (r == DISP_CHANGE_SUCCESSFUL) {
-            gsys_w = GetSystemMetrics(SM_CXSCREEN);
-            gsys_h = GetSystemMetrics(SM_CYSCREEN);
-            MoveWindow(gsys_wnd, 0, 0, gsys_w, gsys_h, TRUE);
+            gsys_resize();
             gsys_step(3, GSYS_SHOT, "interlaced mode");
             ChangeDisplaySettingsA(NULL, 0);
-            gsys_w = GetSystemMetrics(SM_CXSCREEN);
-            gsys_h = GetSystemMetrics(SM_CYSCREEN);
-            MoveWindow(gsys_wnd, 0, 0, gsys_w, gsys_h, TRUE);
+            gsys_resize();
         }
     }
     gsys_step(4, GSYS_SHOT, interlaced ? "back in the desktop mode" : "no interlaced mode offered");

@@ -1,11 +1,14 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* gsys-xv: one YUY2 picture through an Xv overlay adaptor (gap V4 on Linux; NVIDIA's 71.86 X driver on the TNT has
-   "NV04 Video Overlay"). The picture is gsys-ovl's 128x96 source (stripes, a hard edge both ways, colour bars),
-   shown in a window at (64,64). NVIDIA's resource manager turns the PVIDEO filters on and sets a buffer's OFFSET
-   bit 5 for a source that starts half a line down; the emulator's screen and NV4_TRACE show what the chip did.
+/* gsys-xv: one YUY2 or YV12 picture through an Xv overlay adaptor (gap V4 on Linux; NVIDIA's 71.86 X driver on the
+   TNT has "NV04 Video Overlay"). The picture is gsys-ovl's 128x96 source (stripes, a hard edge both ways, colour
+   bars), shown in a window at (64,64). NVIDIA's resource manager turns the PVIDEO filters on and sets a buffer's
+   OFFSET bit 5 for a source that starts half a line down; the emulator's screen and NV4_TRACE show what the chip did.
 
-   gsys-xv ADAPTOR SRC_Y SRC_H DST_W DST_H: ADAPTOR is part of the adaptor's name. Prints "ready" once the image is
-   up, then keeps it there until killed. Xlib and Xv are declared here, so it builds without their headers:
+   gsys-xv ADAPTOR SRC_Y SRC_H DST_W DST_H [YV12] [ATTRIBUTE=VALUE]: ADAPTOR is part of the adaptor's name; YV12 the
+   planar format (its chroma per 2x2 block) in place of YUY2, which shows whether the driver gives the GeForce's
+   PVIDEO a planar buffer (FORMAT bit 0, UVPLANE 8800h) or packs it; ATTRIBUTE a port attribute set first if the
+   port has it (XV_ITURBT_709=1: the BT.709 matrix, PVIDEO FORMAT bit 24 on the GeForce). Prints "ready" once the
+   image is up, then keeps it there until killed. Xlib and Xv are declared here, so it builds without their headers:
    gcc -O -o gsys-xv gsys-xv.c /usr/lib/libXv.so.1 /usr/lib/libX11.so.6 (the Linux job builds it in the guest). */
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,6 +19,7 @@ typedef struct { char depth; unsigned long visual_id; } XvFormat;
 typedef struct { unsigned long base_id, num_ports; char type; char *name; unsigned long num_formats; XvFormat *formats;
                  unsigned long num_adaptors; } XvAdaptorInfo;
 typedef struct { int id, width, height, data_size, num_planes; int *pitches, *offsets; char *data; char *obdata; } XvImage;
+typedef struct { int flags, min_value, max_value; char *name; } XvAttribute;
 typedef struct { long pad[24]; } XEvent;
 typedef void Display;
 Display *XOpenDisplay(const char *);
@@ -28,10 +32,13 @@ void *XCreateGC(Display *, unsigned long, unsigned long, void *);
 int XvQueryAdaptors(Display *, unsigned long, unsigned *, XvAdaptorInfo **);
 int XvGrabPort(Display *, unsigned long, unsigned long);
 XvImage *XvCreateImage(Display *, unsigned long, int, char *, int, int);
+XvAttribute *XvQueryPortAttributes(Display *, unsigned long, int *);
+unsigned long XInternAtom(Display *, const char *, int);
+int XvSetPortAttribute(Display *, unsigned long, unsigned long, int);
 int XvPutImage(Display *, unsigned long, unsigned long, void *, XvImage *, int, int, unsigned, unsigned, int, int,
                unsigned, unsigned);
 
-enum { W = 128, H = 96, EXPOSURE = 1L << 15 };
+enum { W = 128, H = 96, EXPOSURE = 1L << 15, YUY2 = 0x32595559, YV12 = 0x32315659 };
 
 static const unsigned char bars[8][3] = { { 235, 128, 128 }, { 210, 16, 146 }, { 170, 166, 16 }, { 145, 54, 34 },
                                           { 106, 202, 222 }, { 81, 90, 240 },  { 41, 240, 110 }, { 16, 128, 128 } };
@@ -54,6 +61,45 @@ static void texel(int x, int y, unsigned char yuv[3])
     yuv[0] = l;
 }
 
+/* YUY2: Y0 U Y1 V, each pair's chroma the mean of its two texels. */
+static void fill_packed(XvImage *im)
+{
+    int x, y;
+    for (y = 0; y < H; y++)
+        for (x = 0; x < W; x += 2) {
+            unsigned char a[3], b[3], *p = (unsigned char *) im->data + im->offsets[0] + y * im->pitches[0] + 2 * x;
+            texel(x, y, a);
+            texel(x + 1, y, b);
+            p[0] = a[0];
+            p[1] = (a[1] + b[1]) / 2;
+            p[2] = b[0];
+            p[3] = (a[2] + b[2]) / 2;
+        }
+}
+
+/* YV12: the Y plane, then V and U at half size each way, each the mean of its 2x2 block. */
+static void fill_planar(XvImage *im)
+{
+    int x, y, i, c[2];
+    unsigned char t[3];
+    for (y = 0; y < H; y++)
+        for (x = 0; x < W; x++) {
+            texel(x, y, t);
+            im->data[im->offsets[0] + y * im->pitches[0] + x] = (char) t[0];
+        }
+    for (y = 0; y < H; y += 2)
+        for (x = 0; x < W; x += 2) {
+            c[0] = c[1] = 0;
+            for (i = 0; i < 4; i++) {
+                texel(x + (i & 1), y + (i >> 1), t);
+                c[0] += t[2];
+                c[1] += t[1];
+            }
+            im->data[im->offsets[1] + y / 2 * im->pitches[1] + x / 2] = (char) (c[0] / 4);
+            im->data[im->offsets[2] + y / 2 * im->pitches[2] + x / 2] = (char) (c[1] / 4);
+        }
+}
+
 int main(int argc, char **argv)
 {
     Display       *d = XOpenDisplay(0);
@@ -62,7 +108,7 @@ int main(int argc, char **argv)
     XEvent         ev;
     unsigned       n = 0, i;
     unsigned long  win, port = 0, k;
-    int            x, y, src_y, src_h, dst_w, dst_h;
+    int            src_y, src_h, dst_w, dst_h, na = 0, a, arg, fourcc = YUY2;
     void          *gc;
     if (argc < 6 || !d || XvQueryAdaptors(d, XDefaultRootWindow(d), &n, &ad)) {
         printf("gsys-xv: no display or no Xv\n");
@@ -87,26 +133,38 @@ int main(int argc, char **argv)
     for (k = 0; k < ad[i].num_ports && !port; k++)
         if (!XvGrabPort(d, ad[i].base_id + k, 0))
             port = ad[i].base_id + k;
-    im = port ? XvCreateImage(d, port, 0x32595559, 0, W, H) : 0;
+    for (arg = 6; arg < argc; arg++)
+        if (!strcmp(argv[arg], "YV12"))
+            fourcc = YV12;
+    im = port ? XvCreateImage(d, port, fourcc, 0, W, H) : 0;
     if (!im) {
-        printf("gsys-xv: no port or no YUY2 image on %s\n", ad[i].name);
+        printf("gsys-xv: no port or no %s image on %s\n", fourcc == YV12 ? "YV12" : "YUY2", ad[i].name);
         return 1;
     }
+    for (arg = 6; arg < argc; arg++) {
+        XvAttribute *at;
+        char        *eq = strchr(argv[arg], '=');
+        if (!eq)
+            continue;
+        at  = XvQueryPortAttributes(d, port, &na);
+        *eq = 0;
+        for (a = 0; a < na && strcmp(at[a].name, argv[arg]); a++)
+            ;
+        if (a == na)
+            printf("gsys-xv: no attribute %s\n", argv[arg]);
+        else
+            printf("gsys-xv: %s=%d: %d\n", argv[arg], atoi(eq + 1),
+                   XvSetPortAttribute(d, port, XInternAtom(d, argv[arg], 0), atoi(eq + 1)));
+    }
     im->data = calloc(1, im->data_size);
-    for (y = 0; y < H; y++)
-        for (x = 0; x < W; x += 2) {
-            unsigned char a[3], b[3], *p = (unsigned char *) im->data + im->offsets[0] + y * im->pitches[0] + 2 * x;
-            texel(x, y, a);
-            texel(x + 1, y, b);
-            p[0] = a[0];
-            p[1] = (a[1] + b[1]) / 2;
-            p[2] = b[0];
-            p[3] = (a[2] + b[2]) / 2;
-        }
+    if (fourcc == YV12)
+        fill_planar(im);
+    else
+        fill_packed(im);
     XvPutImage(d, port, win, gc, im, 0, src_y, W, src_h, 0, 0, dst_w, dst_h);
     XSync(d, 0);
-    printf("gsys-xv: %s port %lu, pitch %d, source 0,%d %dx%d, window 64,64 %dx%d\nready\n", ad[i].name, port,
-           im->pitches[0], src_y, W, src_h, dst_w, dst_h);
+    printf("gsys-xv: %s port %lu, %s, pitch %d, source 0,%d %dx%d, window 64,64 %dx%d\nready\n", ad[i].name, port,
+           fourcc == YV12 ? "YV12" : "YUY2", im->pitches[0], src_y, W, src_h, dst_w, dst_h);
     fflush(stdout);
     for (;;)
         pause();

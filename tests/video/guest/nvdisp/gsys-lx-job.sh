@@ -1,6 +1,7 @@
 # Job body of the nvdisp Linux run (NVIDIA 71.86 on Debian 5 or 6): job.sh sources the harness's lib.sh ($J is the
 # job CD, $R the results), then this. It loads the NVIDIA module, builds gsys-xv in the guest and starts X with
-# gsys-xorg.conf and the client gsys-lx-x.sh, which makes the mode sets, DPMS, Xv and standby requests.
+# gsys-xorg.conf and the client gsys-lx-x.sh, which makes the mode sets, DPMS, Xv and standby requests. Log
+# verbosity 6 makes the X driver print the EDID it read, in hex (71.86 prints it from level 5, the hex from 6).
 sysinfo
 modprobe nvidia > $R/modprobe-nvidia.txt 2>&1
 echo "rc=$?" >> $R/modprobe-nvidia.txt
@@ -16,7 +17,7 @@ say "gsys-xv build rc=$?"
 say "PHASE x"
 rm -f /tmp/.X0-lock /tmp/.X11-unix/X0
 xinit /bin/sh $J/gsys-lx-x.sh -- $XSERVER :0 vt7 -nolisten tcp -config $J/gsys-xorg.conf -logfile $R/Xorg-gsys.log \
-    > $R/xinit.txt 2>&1
+    -logverbose 6 > $R/xinit.txt 2>&1
 say "X ended rc=$?"
 finish
 power_off

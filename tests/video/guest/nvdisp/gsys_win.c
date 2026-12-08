@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* The nvdisp programs' Windows layer (gsys.h): entry point, log, the full-screen window, the step marker and the
-   host's F9. Formatting is user32's wvsprintfA, so there is no C runtime and the same binary runs on 98 and XP. */
+/* The nvdisp programs' Windows layer (gsys.h): entry point, log, the full-screen window, the step marker, monochrome
+   pointers and the host's F9. Formatting is user32's wvsprintfA, so there is no C runtime and the same binary runs on
+   98 and XP. */
 #include <stdarg.h>
 #include "gsys.h"
 
@@ -12,6 +13,7 @@ static COLORREF background;
 static void (*painter)(HDC dc);
 static HCURSOR  pointer;
 static int      marker[3]; /* program, step, action */
+static int      painting = 1;
 static volatile int key_seen;
 
 static const COLORREF colours[8] = {
@@ -82,21 +84,50 @@ void gsys_set_cursor(HCURSOR c)
     SetCursor(c);
 }
 
+HCURSOR gsys_pointer(const char *left, const char *right)
+{
+    static BYTE and_mask[32 * 4], xor_mask[32 * 4];
+    int         row, b;
+    for (row = 0; row < 32; row++)
+        for (b = 0; b < 4; b++) {
+            const char kind = (b < 2 ? left : right)[row];
+            and_mask[row * 4 + b] = (kind == 'i' || kind == '.') ? 0xff : 0x00;
+            xor_mask[row * 4 + b] = (kind == 'i' || kind == 'w') ? 0xff : 0x00;
+        }
+    return CreateCursor(GetModuleHandleA(NULL), 0, 0, 32, 32, and_mask, xor_mask);
+}
+
+void gsys_set_painting(int on)
+{
+    painting = on;
+}
+
+static void paint_squares(HDC dc, const int *digits)
+{
+    int i;
+    for (i = 0; i < 4; i++) {
+        RECT   m = { 16 * i, 0, 16 * i + 16, 16 };
+        HBRUSH c = CreateSolidBrush(colours[i ? digits[i - 1] : GSYS_MAGENTA]);
+        FillRect(dc, &m, c);
+        DeleteObject(c);
+    }
+}
+
+void gsys_paint_marker(HDC dc, int step, int action)
+{
+    const int digits[3] = { gsys_program, step, action };
+    paint_squares(dc, digits);
+}
+
 static void paint(HDC dc)
 {
     RECT   r = { 0, 0, gsys_w, gsys_h };
     HBRUSH b = CreateSolidBrush(background);
-    int    i;
     FillRect(dc, &r, b);
     DeleteObject(b);
     if (painter)
         painter(dc);
-    for (i = 0; i < 4; i++) {
-        RECT   m = { 16 * i, 0, 16 * i + 16, 16 };
-        HBRUSH c = CreateSolidBrush(colours[i ? marker[i - 1] : GSYS_MAGENTA]);
-        FillRect(dc, &m, c);
-        DeleteObject(c);
-    }
+    paint_squares(dc, marker);
 }
 
 static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
@@ -105,7 +136,8 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
         case WM_PAINT: {
             PAINTSTRUCT ps;
             HDC         dc = BeginPaint(w, &ps);
-            paint(dc);
+            if (painting)
+                paint(dc);
             EndPaint(w, &ps);
             return 0;
         }
@@ -140,6 +172,14 @@ void gsys_pump(DWORD ms)
         }
         Sleep(10);
     } while (GetTickCount() - start < ms);
+}
+
+void gsys_resize(void)
+{
+    gsys_w = GetSystemMetrics(SM_CXSCREEN);
+    gsys_h = GetSystemMetrics(SM_CYSCREEN);
+    MoveWindow(gsys_wnd, 0, 0, gsys_w, gsys_h, TRUE);
+    gsys_repaint();
 }
 
 void gsys_repaint(void)

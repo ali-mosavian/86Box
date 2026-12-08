@@ -16,19 +16,6 @@
 const char gsys_name[]   = "gsys-cur";
 const int  gsys_program  = 1;
 
-static HCURSOR block_pointer(void)
-{
-    static BYTE and_mask[32 * 4], xor_mask[32 * 4];
-    int         row, b;
-    for (row = 0; row < 32; row++)
-        for (b = 0; b < 4; b++) {
-            const int inverting = row < 16, black = !inverting && b < 2;
-            and_mask[row * 4 + b] = black ? 0x00 : 0xff;
-            xor_mask[row * 4 + b] = inverting ? 0xff : 0x00;
-        }
-    return CreateCursor(GetModuleHandleA(NULL), 0, 0, 32, 32, and_mask, xor_mask);
-}
-
 static void place(void)
 {
     POINT p;
@@ -41,7 +28,8 @@ static void place(void)
 int gsys_main(int argc, char **argv)
 {
     BOOL    shadow = FALSE, had_shadow;
-    HCURSOR ibeam = LoadCursorA(NULL, (LPCSTR) IDC_IBEAM), block = block_pointer();
+    HCURSOR ibeam = LoadCursorA(NULL, (LPCSTR) IDC_IBEAM),
+            block = gsys_pointer("iiiiiiiiiiiiiiiibbbbbbbbbbbbbbbb", "iiiiiiiiiiiiiiii................");
     (void) argc;
     (void) argv;
     had_shadow = SystemParametersInfoA(SPI_GETCURSORSHADOW, 0, &shadow, 0);

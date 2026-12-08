@@ -4,7 +4,11 @@
 #            pixel PLL's lock bit (680514h bit 31, _nv007465rm) when the post divider gets smaller (gap V5)
 #   dpms     xset dpms force off, standby, suspend: CR1A bits 7:6; the screen must go black (gap V3)
 #   inter    the interlaced 1200x900 mode of gsys-xorg.conf, if the driver kept it (gap V3: CR39)
-#   xv       gsys-xv at 2x, from source line 1, at 1.5x and 1:1 (gap V4: filters, OFFSET bit 5)
+#   edid     the EDID the driver read over DDC (CR3F/CR3E), from the X log (its hex block at log level 6)
+#   gamma    a grey root before and under xgamma -gamma 0.5 (out = in^2): the driver loads the palette as a ramp
+#   xv       gsys-xv at 2x, from source line 1, at 1.5x and 1:1 (gap V4: filters, OFFSET bit 5), then at 2x with
+#            XV_ITURBT_709=1 where the port has it (the GeForce's PVIDEO FORMAT bit 24, the BT.709 matrix) and as
+#            YV12 (whether the driver hands PVIDEO a planar buffer, FORMAT bit 0)
 #   standby  echo standby > /sys/power/state; the host wakes the machine (SLEEP on E9 tells it to watch); then a
 #            mode set and an Xv picture show whether the chip came back (gap F2)
 n=gsys
@@ -28,7 +32,7 @@ xv() {
     /tmp/gsys-xv Overlay "$@" > $R/xv-$tag.txt 2>&1 &
     p=$!
     if waitfor 60 grep -q ready $R/xv-$tag.txt; then
-        e9 "xv $tag: $(head -1 $R/xv-$tag.txt)"
+        e9 "xv $tag: $(grep -v '^ready' $R/xv-$tag.txt | tr '\n' ' ')"
         shot xv-$tag
     else
         e9 "xv $tag failed: $(tail -1 $R/xv-$tag.txt)"
@@ -78,11 +82,27 @@ else
     e9 "no 1200x900 (interlaced) size: $(grep -i -A2 'interlace\|1200x900' $R/../Xorg-gsys.log 2>/dev/null | tr '\n' ';')"
 fi
 
+e9 "PHASE edid"
+{ grep -i 'connected display\|monitor name\|manufacturer\|edid freq' $R/../Xorg-gsys.log
+    sed -n '/EDID Information for/,/End of EDID Information/p' $R/../Xorg-gsys.log; } > $R/edid.txt 2>&1
+while read -r line; do e9 "x log: $line"; done < $R/edid.txt
+
+e9 "PHASE gamma"
+xsetroot -solid '#808080'
+shot gamma-off
+xgamma -gamma 0.5 > $R/xgamma.txt 2>&1
+e9 "xgamma 0.5 rc=$? $(tr '\n' ' ' < $R/xgamma.txt)"
+shot gamma-on
+xgamma -gamma 1.0 > /dev/null 2>&1
+xsetroot -solid '#204060'
+
 e9 "PHASE xv"
 xv 2x 0 96 256 192
 xv line1 1 95 256 190
 xv 1.5x 0 96 192 144
 xv 1x 0 96 128 96
+xv 709 0 96 256 192 XV_ITURBT_709=1
+xv yv12 0 96 256 192 YV12
 
 e9 "PHASE standby"
 # The results so far (with the X log) go to the results disk first: a machine that does not come back loses nothing.

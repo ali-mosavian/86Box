@@ -7,6 +7,9 @@
    IDirectDrawColorControl's brightness reaches the chip only as the three CSC offsets (680280h-680288h): 29.57's
    ColourControl turns lBrightness into them on NV4 and NV5 and keeps contrast, hue and saturation in the driver.
    Step 5 logs what the driver reports before the first Set: DirectDraw writes that back when the overlay hides.
+   A destination colour key (DDOVER_KEYDESTOVERRIDE) shows the overlay only where the screen holds the key: on the
+   GeForce PVIDEO FORMAT bit 20 with COLOR_KEY 008B00h, on the TNT OVERLAY 680244h bit 4 with KEY 680240h, the key
+   in the screen's pixel format (the chip references).
 
    The 128x96 source (Y 16 black, 235 white, 128 grey; U = V = 128):
      x 8-55,   y 8-39   one-pixel vertical stripes (x even black): a horizontal filter mixes them
@@ -18,13 +21,17 @@
    Shown at (64,64), 256x192.
 
    Steps (marker program 3, GSYS_SHOT):
-     1  progressive, the whole source
+     1  progressive, the whole source, and a pointer at screen (258,242), on the blue bar: rows 0-7 white, 8-15
+        black, the rest clear. The cursor goes on top of the overlay (the chip reference's model choice): those rows
+        show white and black there, not blue
      2  progressive, the source from line 1 (a whole line down)
      3  bob of the interleaved fields, even field (DDOVER_BOB | DDOVER_INTERLEAVED, Flip DDFLIP_EVEN)
      4  the same, odd field (DDFLIP_ODD)
      5  progressive again, IDirectDrawColorControl brightness 750 (DirectDraw's default)
      6  the same, brightness 10000
-     7  no overlay (the log says why) */
+     7  (after 4, at the driver's first brightness) the window teal (0,128,128) on the overlay's left half and white
+        on its right, the overlay keyed to teal: it shows on the left half only (skipped at 8 bits)
+     0  no overlay (the log says why) */
 #define COBJMACROS
 #include <ddraw.h>
 #include "gsys.h"
@@ -37,6 +44,8 @@ static const GUID iid_color_control = { 0x4b9f0ee0, 0x0d7e, 0x11d0,
                                         { 0x9b, 0x06, 0x00, 0xa0, 0xc9, 0x03, 0xa3, 0xb8 } };
 
 enum { W = 128, H = 96, X0 = 64, Y0 = 64 };
+
+#define KEY RGB(0, 128, 128)
 
 static const BYTE bars[8][3] = { { 235, 128, 128 }, { 210, 16, 146 }, { 170, 166, 16 }, { 145, 54, 34 },
                                  { 106, 202, 222 }, { 81, 90, 240 },  { 41, 240, 110 }, { 16, 128, 128 } };
@@ -171,12 +180,72 @@ static void brightness(IDirectDrawSurface4 *ovl, int step, LONG value)
     gsys_step(step, GSYS_SHOT, value == 750 ? "brightness 750" : "brightness 10000");
 }
 
+/* The key's half of the overlay's rectangle teal, the other half white. */
+static void paint_key(HDC dc)
+{
+    RECT   keyed = { X0, Y0, X0 + W, Y0 + 2 * H }, open = { X0 + W, Y0, X0 + 2 * W, Y0 + 2 * H };
+    HBRUSH k = CreateSolidBrush(KEY), w = CreateSolidBrush(RGB(255, 255, 255));
+    FillRect(dc, &keyed, k);
+    FillRect(dc, &open, w);
+    DeleteObject(k);
+    DeleteObject(w);
+}
+
+/* The key as the screen holds it: the painted teal pixel read back from the primary (Windows 98's GDI rounds teal to
+   03EFh at 16 bits, not the 0410h its top bits give). 0 when the primary cannot be locked. */
+static DWORD painted_key(IDirectDrawSurface4 *primary, DWORD bits)
+{
+    RECT           at = { X0 + 4, Y0 + 4, X0 + 5, Y0 + 5 };
+    DDSURFACEDESC2 d;
+    DWORD          v;
+    HRESULT        hr;
+    memset(&d, 0, sizeof(d));
+    d.dwSize = sizeof(d);
+    hr       = IDirectDrawSurface4_Lock(primary, &at, &d, DDLOCK_WAIT | DDLOCK_READONLY, NULL);
+    if (FAILED(hr)) {
+        gsys_log("primary lock: %08lX", (DWORD) hr);
+        return 0;
+    }
+    v = bits == 32 ? *(DWORD *) d.lpSurface : *(WORD *) d.lpSurface;
+    IDirectDrawSurface4_Unlock(primary, &at);
+    return v;
+}
+
+/* Step 7: the overlay keyed to teal over the painted window. */
+static void keyed(IDirectDrawSurface4 *ovl, IDirectDrawSurface4 *primary)
+{
+    RECT          src = { 0, 0, W, H }, dst = { X0, Y0, X0 + 2 * W, Y0 + 2 * H };
+    DDPIXELFORMAT f;
+    DDOVERLAYFX   fx;
+    HRESULT       hr;
+    memset(&f, 0, sizeof(f));
+    f.dwSize = sizeof(f);
+    hr       = IDirectDrawSurface4_GetPixelFormat(primary, &f);
+    gsys_log("primary format %08lX: %lu bits, masks %08lX %08lX %08lX", (DWORD) hr, f.dwRGBBitCount, f.dwRBitMask,
+             f.dwGBitMask, f.dwBBitMask);
+    if (FAILED(hr) || !(f.dwFlags & DDPF_RGB) || (f.dwRGBBitCount != 16 && f.dwRGBBitCount != 32))
+        return;
+    gsys_set_painter(paint_key);
+    gsys_repaint();
+    memset(&fx, 0, sizeof(fx));
+    fx.dwSize                                = sizeof(fx);
+    fx.dckDestColorkey.dwColorSpaceLowValue  = painted_key(primary, f.dwRGBBitCount);
+    fx.dckDestColorkey.dwColorSpaceHighValue = fx.dckDestColorkey.dwColorSpaceLowValue;
+    hr = IDirectDrawSurface4_UpdateOverlay(ovl, &src, primary, &dst, DDOVER_SHOW | DDOVER_KEYDESTOVERRIDE, &fx);
+    gsys_log("UpdateOverlay keyed to %08lX: %08lX", fx.dckDestColorkey.dwColorSpaceLowValue, (DWORD) hr);
+    if (SUCCEEDED(hr))
+        gsys_step(7, GSYS_SHOT, "overlay keyed to teal, left half");
+    gsys_set_painter(NULL);
+    gsys_repaint();
+}
+
 int gsys_main(int argc, char **argv)
 {
     HRESULT(WINAPI * create)(GUID *, LPDIRECTDRAW *, IUnknown *);
     IDirectDraw         *dd1 = NULL;
     IDirectDraw4        *dd  = NULL;
     IDirectDrawSurface4 *primary = NULL, *ovl = NULL, *back = NULL;
+    HCURSOR              pointer = gsys_pointer("wwwwwwwwbbbbbbbb................", "wwwwwwwwbbbbbbbb................");
     DDSURFACEDESC2       d;
     DDSCAPS2             caps;
     HRESULT              hr;
@@ -226,7 +295,12 @@ int gsys_main(int argc, char **argv)
 
     if (FAILED(show(ovl, primary, 0, DDOVER_SHOW)))
         goto fail;
-    gsys_step(1, GSYS_SHOT, "progressive 2x");
+    gsys_set_cursor(pointer);
+    SetCursorPos(X0 + 2 * 96 + 2, Y0 + 2 * 88 + 2);
+    ShowCursor(TRUE);
+    gsys_step(1, GSYS_SHOT, "progressive 2x, pointer on the blue bar");
+    ShowCursor(FALSE);
+    SetCursorPos(gsys_w - 1, gsys_h - 1);
     if (SUCCEEDED(show(ovl, primary, 1, DDOVER_SHOW)))
         gsys_step(2, GSYS_SHOT, "progressive 2x from source line 1");
     if (back) {
@@ -242,6 +316,7 @@ int gsys_main(int argc, char **argv)
             gsys_step(4, GSYS_SHOT, "bob, odd field");
         }
     }
+    keyed(ovl, primary);
     if (SUCCEEDED(show(ovl, primary, 0, DDOVER_SHOW))) {
         brightness(ovl, 5, 750);
         brightness(ovl, 6, 10000);
@@ -254,7 +329,7 @@ int gsys_main(int argc, char **argv)
     ShowCursor(TRUE);
     return 0;
 fail:
-    gsys_step(7, GSYS_SHOT, "no overlay");
+    gsys_step(0, GSYS_SHOT, "no overlay");
     ShowCursor(TRUE);
     return 1;
 }
