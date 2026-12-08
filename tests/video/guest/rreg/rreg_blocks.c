@@ -13,5 +13,6 @@ const rr_block rr_blocks[] = {
     { "tcl",    rr_cases_tcl    },
     { "mpeg",   rr_cases_mpeg   },
     { "disp",   rr_cases_disp   },
+    { "ovl",    rr_cases_ovl    },
     { 0,        0               }
 };

@@ -265,5 +265,6 @@ void rr_cases_3dtex(rr *r);  /* rreg_3dtex.c: texture units, filters, texel form
 void rr_cases_tcl(rr *r);    /* rreg_tcl.c: the R100 TCL: ports, memories, transform, lighting, fog, texgen, clipping */
 void rr_cases_mpeg(rr *r);   /* rreg_mpeg.c: the MPEG-2 engine: packet 31h, motion compensation, the IDCT, the port */
 void rr_cases_disp(rr *r);   /* rreg_disp.c: CRTC1, DAC, palette, cursor, PPLL, DDC and I2C */
+void rr_cases_ovl(rr *r);    /* rreg_ovl.c: the OV0 overlay, OV0_CRTC_SEL and the OV1 window registers */
 
 #endif
