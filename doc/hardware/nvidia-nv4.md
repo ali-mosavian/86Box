@@ -566,6 +566,14 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   PRAMIN `17800h`) and rivafb's `riva_hw.c` (CR31 `FCh`, PRAMIN `1F800h`).
   The cursor registers reset before the cursor does, or a warm restart left
   it shown.
+- CR31 bit 1 double-scans the cursor: each row on two lines, its `680300h` Y
+  in mode lines (29.57's `dacProgramCRTC` sets it with CR09 bit 7; nouveau
+  and xf86-video-nv). XP 29.57 on a TNT writes CR31 `02h` in its 320×240
+  mode set and keeps the bit in each later write (`7Bh` shown, `7Ah`
+  hidden; traced, gsys-mode). Ignored before, XP's pointer showed at half height
+  and half way up in 320×240. Where the svga core draws a 320-wide mode on
+  400 lines or more twice as wide, the cursor and the overlay cover two
+  columns a pixel (`nv_pixel_shift`).
 - `680514h` reads the PLL lock bits (`pll_locked`), bit 31 the VPLL's, set:
   the model's PLLs lock at once. After a VPLL write with a smaller P,
   NVIDIA's mode set waits for bit 31 to read set twice running, up to 100

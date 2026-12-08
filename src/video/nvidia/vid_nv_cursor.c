@@ -20,7 +20,7 @@ nv10_cursor_describe(const nv_t *d, const hwcursor_t *cursor, gfx3d_cursor_t *co
         .kind    = cursor->pitch == (uint32_t) cursor->cur_xsize * 4 ? GFX3D_CURSOR_PREMULTIPLIED : GFX3D_CURSOR_MASKED,
         .x       = cursor->x,
         .width   = cursor->cur_xsize,
-        .height  = cursor->cur_ysize,
+        .height  = cursor->cur_ysize >> cursor->v_acc,
         .buffer  = { .offset = cursor->addr, .pitch = cursor->pitch },
         .inverts = 1,
     };
@@ -102,8 +102,8 @@ nv_cursor_ramin_update(nv_t *d, uint32_t offset)
 static int
 nv10_cursor_alike(const hwcursor_t *a, const hwcursor_t *b)
 {
-    return a->x == b->x && a->cur_xsize == b->cur_xsize && a->cur_ysize == b->cur_ysize && a->addr == b->addr &&
-           a->pitch == b->pitch;
+    return a->x == b->x && a->cur_xsize == b->cur_xsize && a->cur_ysize == b->cur_ysize && a->v_acc == b->v_acc &&
+           a->addr == b->addr && a->pitch == b->pitch;
 }
 
 void
@@ -117,8 +117,6 @@ nv10_cursor_update(nv_t *d)
     const int y = (d->cursor_position >> 16) & 0xfff;
 
     cursor->x = x - ((x & 0x800) ? 0x1000 : 0);
-    cursor->y = y - ((y & 0x800) ? 0x1000 : 0);
-    cursor->yoff = MAX(0, -cursor->y);
     if (d->chip->cursor_ramin) {
         // The RIVA 128's: CR30-31 give the offset.
         nv_cursor_ramin_update(d, ((uint32_t) (svga->crtc[0x30] & 0x7f) << 16) |
@@ -136,10 +134,24 @@ nv10_cursor_update(nv_t *d)
         cursor->ena = ((config & NV10_CURSOR_ENABLE) || (svga->crtc[0x31] & 1)) &&
                       (config & NV10_CURSOR_VRAM) && (bpp32 || !(config & NV10_CURSOR_BPP32));
     }
+    // A double-scanned mode's cursor shows each row on two lines from twice the position's line, whose unit is the
+    // mode's line: CR31 bit 1 on the TNT and later, or CURSOR_CONFIG bit 4 on the GeForce (71.89 sets only CR31's on
+    // an NV10, nouveau both); v_acc keeps the shift.
+    cursor->v_acc = (d->chip->cursor_crtc || d->chip->cursor) &&
+                    ((svga->crtc[0x31] & 2) || (d->chip->cursor && (config & NV10_CURSOR_DOUBLE_SCAN)));
+    cursor->y = (y - ((y & 0x800) ? 0x1000 : 0)) * (1 << cursor->v_acc);
+    cursor->cur_ysize <<= cursor->v_acc;
+    cursor->yoff = MAX(0, -cursor->y);
     if (cursor->ena || was_enabled)
         svga->fullchange = svga->monitor->mon_changeframecount;
     d->cursor.described = *cursor;
     nv10_cursor_describe(d, cursor, &d->cursor.composite);
+}
+
+int
+nv10_cursor_row(const hwcursor_t *cursor, int line)
+{
+    return line >> cursor->v_acc;
 }
 
 void
@@ -153,14 +165,13 @@ nv10_cursor_draw(svga_t *svga, int displine)
     if (target_y >= target->h)
         return;
     // A cursor latched before its registers changed composes as it was.
-    gfx3d_cursor_t latched;
-    const gfx3d_cursor_t *cursor = &d->cursor.composite;
-    if (!nv10_cursor_alike(latch, &d->cursor.described)) {
-        nv10_cursor_describe(d, latch, &latched);
-        cursor = &latched;
-    }
-    nv_gfx3d_compose_cursor(d, cursor, latch->cur_ysize - svga->hwcursor_on, target->line[target_y] + svga->x_add,
-                            MAX(0, -svga->x_add), MIN(svga->hdisp, target->w - svga->x_add));
+    gfx3d_cursor_t cursor = d->cursor.composite;
+    if (!nv10_cursor_alike(latch, &d->cursor.described))
+        nv10_cursor_describe(d, latch, &cursor);
+    cursor.x_shift = nv_pixel_shift(d);
+    nv_gfx3d_compose_cursor(d, &cursor, nv10_cursor_row(latch, latch->cur_ysize - svga->hwcursor_on),
+                            target->line[target_y] + svga->x_add, MAX(0, -svga->x_add) >> cursor.x_shift,
+                            MIN(svga->hdisp, target->w - svga->x_add) >> cursor.x_shift);
 }
 
 int

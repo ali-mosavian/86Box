@@ -222,16 +222,13 @@ nv10_pvideo_draw(svga_t *svga, int displine)
     if (!d->pvideo.drawable || y < window->y || displine < 0 || displine >= target->h)
         return;
     // A window latched apart from the active buffer's composes where it lies.
-    gfx3d_overlay_t latched;
-    if (window->x != overlay->x || window->y != overlay->y || window->cur_xsize != (int) overlay->width) {
-        latched = *overlay;
-        latched.x = window->x;
-        latched.y = window->y;
-        latched.width = window->cur_xsize;
-        overlay = &latched;
-    }
-    nv_gfx3d_compose_overlay(d, overlay, d->pvideo.limit, y, target->line[displine] + svga->x_add, -svga->x_add,
-                             MIN(svga->hdisp, target->w - svga->x_add));
+    gfx3d_overlay_t shown = *overlay;
+    shown.x = window->x;
+    shown.y = window->y;
+    shown.width = window->cur_xsize;
+    shown.x_shift = nv_pixel_shift(d);
+    nv_gfx3d_compose_overlay(d, &shown, d->pvideo.limit, y, target->line[displine] + svga->x_add,
+                             -(svga->x_add >> shown.x_shift), MIN(svga->hdisp, target->w - svga->x_add) >> shown.x_shift);
 }
 
 const nv_overlay_t nv10_pvideo = { nv10_pvideo_reset, nv10_pvideo_latch, NULL };

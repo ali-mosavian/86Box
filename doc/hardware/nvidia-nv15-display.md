@@ -701,6 +701,14 @@ drivers rely on each alone. Set `MMIO 680404h` bit 25 so that position and image
 changes apply in vertical retrace. NV10-class chips update the position
 during retrace in hardware (Haiku).
 
+In a double-scanned mode (`CR09` bit 7) the cursor shows each image row on
+two lines and its position's Y counts mode lines: set `CR31` bit 1 or
+CURSOR_CONFIG bit 4. XP 71.89 on an NV10 writes `CR31` = `02h` for
+320×240 and enables the cursor with CURSOR_CONFIG `101h` and `04010101h`,
+bit 4 clear (traced, gsys-mode); nouveau sets both bits, 29.57's
+`dacProgramCRTC` sets `CR31` bit 1, and xf86-video-nv gives the position
+in mode lines.
+
 ## DDC over I2C
 
 DDC is I2C bit-banged through CRTC registers. The board VBIOS BMP lists
@@ -1216,9 +1224,15 @@ The emulator makes these choices where no NV15 measurement exists:
   mask `31100333h`, FP_DEBUG_0 mask `11101191h`); scanout is analog.
 - Cursor: drawn for images in VRAM (CURSOR_CONFIG bit 8), 32 or 64 pixels
   wide (bit 16) and high (bit 26), as 16-bit ARGB1555 or, on NV15, 32-bit
-  premultiplied ARGB8888 (bit 12); bit 28 is ignored. NV10 hides 32-bit
-  cursors.
-  It is enabled by CURSOR_CONFIG bit 0 or `CR31` bit 0. The address comes
+  premultiplied ARGB8888 (bit 12) on both chips (71.89 draws NV10's colour
+  pointers so); bit 28 is ignored.
+  It is enabled by CURSOR_CONFIG bit 0 or `CR31` bit 0, and double-scanned
+  ([Hardware cursor](#hardware-cursor)) by CURSOR_CONFIG bit 4 or `CR31`
+  bit 1, each row on two lines from twice the position's line; before,
+  both bits were ignored. Where the svga core draws a 320-wide mode on 400
+  lines or more twice as wide, the cursor and the overlay cover two columns
+  a pixel from twice their X; before, XP's pointer in 320×240 showed half
+  way across and half as wide. The address comes
   only from `MMIO 60080Ch` with bit 0 cleared; `CR2F`–`CR31` address bits are
   ignored. A 16-bit pixel with A = 0 XORs its colour onto the screen
   (`0000h` transparent, `7FFFh` inverts), as on NV4; drawn transparent,
@@ -1253,7 +1267,7 @@ The emulator makes these choices where no NV15 measurement exists:
 | Pixel clock | That `MISC` bits 3:2 have no effect while PLL_COEFF_SELECT bit 9 is set (Linux drivers imply it; NVIDIA's always select 2), and the clocks for selects 2 and 3 while it is clear; the meaning of VCLK_DB2; the VPLL VCO limits (NVIDIA's drivers use 252–418.5 MHz and M = 1); the board's crystal strap. |
 | DAC and palette | GENERAL_CONTROL bits 5:4 at 1 and 2, and bits 8, 16–19, 24, 28 and 29; `CR1A` bit 1 against GENERAL bit 20; whether the overlay and the cursor pass through the palette. |
 | Extended CRTC | The effect of `CR1A` bit 2 (envytools says it shifts the row offset); `CR1C`; `CR21` bits; offset bit 11 location; `CR35`, which the VBIOS init script writes; whether `CR1F` reads 0, 1 and 3 as NVIDIA's drivers expect; read-back and reset values of `CR2B`, `CR2C` and `CR3A`; `CR3D`, `CR4A`, `MMIO 008088h` and `00808Ch`. |
-| Cursor | Legacy cursor address precedence between `CR2F`–`CR31` and `60080Ch`; XOR of 16-bit A = 0 pixels; 32-bit alpha mode and CURSOR_CONFIG bit 28; 64 × 64 16-bit cursors on NV15; CURSYNC timing. |
+| Cursor | Legacy cursor address precedence between `CR2F`–`CR31` and `60080Ch`; XOR of 16-bit A = 0 pixels; 32-bit alpha mode and CURSOR_CONFIG bit 28; 64 × 64 16-bit cursors on NV15; CURSYNC timing; whether `CR31` bit 1 alone double-scans a GeForce cursor (71.89 relies on it, nouveau also sets CURSOR_CONFIG bit 4). |
 | Flat panel | FP_TG_CONTROL bit 13 and whether the flat-panel registers affect an analog-only board. |
 | DDC | The secondary connector and DDC: what sits on `CR37`/`CR36` on the TVR board, and whether PMC_ENABLE bit 0 gates the buses. |
 | Overlay | Interrupt timing and completion semantics, STOP bit 4, POINT_IN Y units, colour-key comparison format, filtering, BASE versus OFFSET_BUFF versus LIMIT, and the conversion coefficients. |

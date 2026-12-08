@@ -437,6 +437,7 @@ if(BUILD_TESTING)
         "3d:DMA texture bus time" "3d:vertex array bus time"
         "display:extended timing" "display:start and offset" "display:long horizontal blank"
         "display:planar banks" "display:cursor address" "display:32-bit cursor" "display:inverting cursor"
+        "display:double-scanned cursor"
         "display:general control" "display:direct palette" "display:DPMS" "display:VGA depth"
         "display:extended pel panning" "display:extended linear" "display:extended byte panning"
         "display:half dot clock" "display:PLL lock" "display:interlace")
@@ -452,7 +453,8 @@ if(BUILD_TESTING)
     # Those that hold on ASUS's GeForce2 GTS (NV15), the same way.
     set(nv15_tests
         "display:extended timing" "display:start and offset" "display:long horizontal blank"
-        "display:planar banks" "display:inverting cursor" "display:PLL lock" "display:interlace"
+        "display:planar banks" "display:inverting cursor" "display:double-scanned cursor" "display:PLL lock"
+        "display:interlace"
         "2d:patched surface" "2d:line state across a switch" "2d:image cursor across a switch"
         "card:software interrupt" "card:interrupt line" "card:PRAMIN write protect" "card:VGA window onto RAMIN" "card:bus timing" "card:bus wait" "card:PGRAPH DEBUG" "card:power state" "2d:FIFO access at reset"
         "pfifo:timeslice FLIP_WAIT" "pfifo:timeslice one channel" "pfifo:pushbuffer bus time"

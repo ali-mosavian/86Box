@@ -5351,6 +5351,53 @@ test_display_cursor_32bit(void)
     nv3_rig_destroy(r);
 }
 
+/* A double-scanned mode shows each cursor row on two lines, from twice the position's line: NVIDIA's drivers set the
+   cursor's double-scan bit with CR09 bit 7, CR31 bit 1 on the TNT and TNT2 (29.57 dacProgramCRTC). The GeForce takes
+   CR31 bit 1 too, which 71.89 sets on an NV10 with CURSOR_CONFIG 101h, or CURSOR_CONFIG bit 4, which nouveau's crtc.c
+   sets beside it; nouveau and xf86-video-nv's nv_dac.c give the position in the mode's lines. The model ignored the
+   bits, and XP's pointer in 320x240 showed half its height and half way up. */
+static void
+test_display_cursor_double_scan(void)
+{
+    static const struct {
+        uint32_t config; /* 0: the TNT's CR2F-31 address */
+        uint8_t  cr31;
+    } routes[] = {
+        { 0x00000000, 0x23 }, /* 4000h, double scan, enabled */
+        { 0x02000110, 0x01 }, /* 32x32 A1R5G5B5, double scan, enabled by CR31 */
+        { 0x02000101, 0x02 }, /* enabled by CURSOR_CONFIG, double scan by CR31 */
+    };
+    const int geforce = tnt->board >= NV3_RIG_GEFORCE256;
+    for (unsigned c = geforce ? 1 : 0; c < (geforce ? 3u : 1u); c++) {
+        nv3_rig_t     *r    = tnt_rig();
+        uint8_t       *vram = nv3_rig_vram(r);
+        uint32_t       line[16];
+        const uint32_t address = 0x4000;
+
+        vram[address + 64 + 0] = 0x1f; /* row 1, column 0: A1R5G5B5 801Fh, opaque blue */
+        vram[address + 64 + 1] = 0x80;
+        if (geforce) {
+            wr(r, 0x60080c, address);
+            wr(r, 0x600810, routes[c].config);
+        } else {
+            crtc_write(r, 0x2f, 0x00);
+            crtc_write(r, 0x30, 0x80);
+        }
+        crtc_write(r, 0x31, routes[c].cr31);
+        wr(r, 0x680300, (9u << 16) | 4u);
+        for (int y = 17; y <= 22; y++) {
+            const int blue = y == 20 || y == 21; /* the position's line 9 is display line 18; row 1 is lines 20-21 */
+            for (unsigned i = 0; i < 16; i++)
+                line[i] = 0x11111111;
+            nv3_rig_cursor_line(r, y, line, 16);
+            CHECK(blue ? (line[4] & 0xffffff) == 0x0000ff : line[4] == 0x11111111,
+                  "%s, CURSOR_CONFIG %08x CR31 %02x: line %d column 4: %08x", tnt->name, routes[c].config,
+                  routes[c].cr31, y, line[4]);
+        }
+        nv3_rig_destroy(r);
+    }
+}
+
 /* The GeForce's 16-bit cursor inverts as the TNT's does: a pixel with A = 0 XORs its colour onto the screen, so 7FFFh
    inverts and 0000h is transparent (Haiku, Bochs). Windows' I-beam is all inverting pixels; the model drew them
    transparent and the I-beam vanished under 45.23 and 71.84 (32x32, 02000100h with CR31 bit 0) and 71.89 (64x64,
@@ -6126,6 +6173,7 @@ static const test_t display_tests[] = {
     { "cursor address",   test_display_cursor_address },
     { "32-bit cursor",    test_display_cursor_32bit   },
     { "inverting cursor", test_display_cursor_inverting },
+    { "double-scanned cursor", test_display_cursor_double_scan },
     { "DPMS",             test_display_dpms             },
     { "interlace",        test_display_interlace        },
     { "extended linear",  test_display_extended_linear  },

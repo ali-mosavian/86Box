@@ -254,6 +254,97 @@ key_16bpp(void)
     return nv.pvideo.composite.key.key != 0xf800f8;
 }
 
+/* Composes line `row` of an 8x8 YUYV overlay at (x, 0), each source row its own grey, with POINT_IN and DT_DY, over a
+   line of 11111111h; doubled, in a 320-pixel mode the svga core draws on 640 columns. */
+static void
+overlay_line(uint32_t point_in, uint32_t dt_dy, int x, int row, int doubled)
+{
+    svga_t *svga = &nv.svga;
+
+    seed_world(0x9017);
+    nv.fb_map.active = 0;
+    for (unsigned i = 0; i < LINE_W; i++)
+        line[i] = 0x11111111;
+    for (int r = 0; r < 8; r++)
+        for (int i = 0; i < 16; i += 2) {
+            vram[0x1000 + r * 16 + i]     = (uint8_t) (32 + 24 * r); /* Y */
+            vram[0x1000 + r * 16 + i + 1] = 128;                     /* U, V */
+        }
+    nv10_pvideo_reset(&nv);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_BASE + PVIDEO_OFFSET * 8, 0x1000);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_BASE + PVIDEO_SIZE_IN * 8, 0x00080008);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_BASE + PVIDEO_POINT_IN * 8, point_in);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_BASE + PVIDEO_DS_DX * 8, 1u << 20);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_BASE + PVIDEO_DT_DY * 8, dt_dy);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_BASE + PVIDEO_POINT_OUT * 8, (uint32_t) x);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_BASE + PVIDEO_SIZE_OUT * 8, 0x00100008);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_BASE + PVIDEO_FORMAT * 8, NV10_PVIDEO_FORMAT_YUYV | 16);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_BUFFER, 1);
+    nv10_pvideo_latch(&nv);
+    svga->overlay_latch = svga->overlay;
+    svga->x_add         = 0;
+    svga->y_add         = 0;
+    svga->hdisp         = doubled ? 640 : LINE_W;
+    nv.line_pixels      = doubled ? 320 : 0;
+    target.w            = LINE_W;
+    target.h            = 2048;
+    nv10_pvideo_draw(svga, row);
+    nv.line_pixels = 0;
+}
+
+/* Whether columns [from, to) of the line, of the first 96, hold the colour `inside` (the others still `outside`);
+   counts the columns that do not. */
+static unsigned
+columns_hold(const char *what, unsigned from, unsigned to, uint32_t inside, uint32_t outside)
+{
+    unsigned failed = 0;
+
+    for (unsigned x = 0; x < 96; x++) {
+        const uint32_t want = x >= from && x < to ? inside : outside;
+
+        if ((line[x] & 0xffffff) != (want & 0xffffff) && failed++ < 4)
+            fprintf(stderr, "%s: column %u is %08x, not %06x\n", what, x, line[x], want & 0xffffff);
+    }
+    return failed;
+}
+
+/* The svga core draws a 320-wide mode on 400 lines or more twice as wide (vid_svga.c, "keeping 4:3"); the chip scans
+   320 pixels, so its cursor and its overlay cover two columns a pixel from twice their X. The model drew them at
+   their X and width in columns: XP's pointer in 320x240 under 71.89 showed half way across and half as wide. Returns
+   the failures. */
+static unsigned
+doubled_line(void)
+{
+    svga_t  *svga   = &nv.svga;
+    unsigned failed = 0;
+
+    seed_world(0x320);
+    nv.fb_map.active = 0;
+    for (unsigned i = 0; i < 32; i++) {
+        vram[0x2000 + 2 * i]     = 0x1f; /* row 0: A1R5G5B5 801Fh, opaque blue */
+        vram[0x2000 + 2 * i + 1] = 0x80;
+    }
+    nv10_cursor_write(&nv, NV10_CURSOR_OFFSET, 0x2000);
+    nv10_cursor_write(&nv, NV10_CURSOR_POSITION, 8);
+    nv10_cursor_write(&nv, NV10_CURSOR_CONFIG, 0x02000101);
+    svga->hwcursor_latch = svga->hwcursor;
+    svga->hwcursor_on    = 32;
+    svga->x_add          = 0;
+    svga->hdisp          = 640;
+    nv.line_pixels       = 320;
+    target.w             = LINE_W;
+    target.h             = 2048;
+    for (unsigned x = 0; x < LINE_W; x++)
+        line[x] = 0x11111111;
+    nv10_cursor_draw(svga, 0);
+    failed += columns_hold("a cursor at 8 in a doubled line", 16, 80, 0x0000ff, 0x11111111);
+    nv.line_pixels = 0;
+    overlay_line(0, 1u << 20, 8, 0, 1);
+    failed += columns_hold("an overlay at 8 in a doubled line", 16, 32, line[16], 0x11111111);
+    failed += line[16] == 0x11111111;
+    return failed;
+}
+
 static void
 attach(void)
 {
@@ -300,6 +391,7 @@ main(void)
         fprintf(stderr, "a 16 bpp color key is %06x\n", nv.pvideo.composite.key.key);
         failed++;
     }
+    failed += doubled_line();
     for (unsigned kind = 0; kind < SCANOUTS; kind++)
         printf("%-8s %4u vectors, %u failed\n", scanout_names[kind], cases[kind], failures[kind]);
     return failed ? EXIT_FAILURE : EXIT_SUCCESS;

@@ -340,7 +340,7 @@ nv3_rig_cursor_line(nv3_rig_t *rig, int y, uint32_t *line, unsigned width)
     const int         row    = y - cursor->y;
 
     if (cursor->ena && row >= 0 && row < cursor->cur_ysize)
-        nv_gfx3d_compose_cursor(rig->d, &rig->d->cursor.composite, row, line, 0, (int) width);
+        nv_gfx3d_compose_cursor(rig->d, &rig->d->cursor.composite, nv10_cursor_row(cursor, row), line, 0, (int) width);
 }
 
 void

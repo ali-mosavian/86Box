@@ -332,6 +332,7 @@ nv_vga_recalc(svga_t *s)
     if (vpll && frequency > 0.0)
         s->clock = cpuclock * (double) (1ULL << 32) / frequency;
     nv_vga_scanout_bandwidth(d, vpll && frequency > 0.0 ? frequency : ((s->miscout & 4) ? 28322000.0 : 25175000.0));
+    d->line_pixels = s->hdisp;
 }
 
 /* NV4's real mode access: CR38 1 shows the signature, 3 the address, 5 reads and 7 writes through it. */

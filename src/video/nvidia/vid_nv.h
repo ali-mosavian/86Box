@@ -869,6 +869,7 @@ typedef struct nv_t {
     uint32_t ptimer_intr, ptimer_intr_enable;
     uint32_t pcrtc_intr, pcrtc_intr_enable;
     uint32_t pcrtc_start, pcrtc_config;
+    int      line_pixels; /* a line's pixels as the CRTC scans them, before the svga core doubles a low-res mode */
     uint8_t  start_pending; /* the start address the HSYNC selects waits for the frame's last line */
     /* a tiled aperture's scanout address remap (nv10_scanout_address), put over the svga core's own */
     uint32_t (*scanout_remap)(svga_t *s, uint32_t address);
@@ -1191,6 +1192,15 @@ int  nv_has_cursor(const nv_t *d);
 void nv10_cursor_update(nv_t *d);
 void nv10_cursor_crtc_write(nv_t *d, uint8_t index);
 void nv10_cursor_draw(svga_t *svga, int displine);
+/* The image row a cursor shows on its line `line` (from its first): a double-scanned cursor's rows take two lines. */
+int  nv10_cursor_row(const hwcursor_t *cursor, int line);
+/* 1 where the svga core draws each pixel the CRTC scans on two columns (a 320-wide mode on 400 lines or more, as
+   vid_svga.c doubles it to keep 4:3), else 0: the cursor and the overlay cover as many. */
+static inline unsigned
+nv_pixel_shift(const nv_t *d)
+{
+    return d->line_pixels > 0 && d->svga.hdisp >= 2 * d->line_pixels;
+}
 int  nv10_cursor_read(const nv_t *d, uint32_t addr, uint32_t *value);
 int  nv10_cursor_write(nv_t *d, uint32_t addr, uint32_t value);
 
