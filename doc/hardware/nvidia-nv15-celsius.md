@@ -269,8 +269,7 @@ enabling stencil on Z16.
   send no state methods inside a primitive, so they never rely on warnings.
 - The emulation warns on `0108h`, `02ACh`/`02B0h`, `03ECh`–`03F8h`,
   `06F8h`–`0714h`, `0CF0h`/`0CF4h`, `0D40h`/`0D44h` and BEGIN_END; the other
-  W methods still take their value inside a primitive. It stores the texture
-  color keys and point parameters, but draws do not use them yet.
+  W methods still take their value inside a primitive.
 - Vectors are staged and committed together: a matrix row on its fourth word,
   an RGB or XYZ triple on its third word, an XYZW vector on its fourth word.
   Writing only part of a vector leaves the PIPE unchanged. NVIDIA's drivers
@@ -1161,13 +1160,22 @@ the final combiner once.
 ### Points and lines
 
 POINT_SIZE and LINE_WIDTH are in 1/8 pixel (Mesa writes size × 8; nouveau and
-Mesa initialize both to 8). With point parameters enabled (`96h:0318h`), XF
-computes a per-vertex size:
+Mesa initialize both to 8). With point parameters enabled (`96h:0318h`), T&L
+computes a per-vertex size (envytools' LT model; bypass keeps POINT_SIZE):
 
 ```text
  s = clamp(1/sqrt(P0 + P1*d + P2*d*d) + P6, 0, 1) * P3 + (row 2Ch.x + P7)
  d = eye distance;  P0-P2 = 06F8h-0700h, P3 = 0704h, P6 = 0710h, P7 = 0714h
 ```
+
+A negative clamp term gives 0. The size reaches the rasteriser in the nine
+bits of eighths that POINT_SIZE uses. NVIDIA's Direct3D driver
+(`nvSetCelsiusMiscState`, XP 29.57) writes D3D's point scale this way:
+`06F8h`–`0700h` = (A, B, C) × (range / (size × height))², `0704h`–`070Ch` =
+range three times, `0710h` = −min / range, `0714h` = min, `03ECh` = size × 8
+and `0318h` = D3DRS_POINTSCALEENABLE, with range = max − min, sizes clamped
+to 63.87 and height the viewport's. While size < 32 and height > 2 it doubles
+size and halves height first, which changes only `03ECh`.
 
 Smoothing (`96h:031Ch`–`0324h`), polygon modes, polygon offset and the edge flag use
 the OpenGL meanings of their enums. Mesa passes glPolygonOffset's factor and
@@ -1851,7 +1859,8 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   cannot decode, is refused. The combiner mux always tests spare0 alpha ≥ 0.5
   and ignores `96h:0284h` bit 27. NVIDIA's drivers program the combiners at
   context setup and never use the mux.
-- Points draw as squares and lines with the programmed width; smoothing is
+- Points draw as squares, sized as [Points and lines](#points-and-lines)
+  says, at least one pixel; lines with the programmed width; smoothing is
   ignored. The flip wait `96h:0130h` succeeds only with data 0 while the read and
   write indices differ; otherwise PFIFO retries it.
 - Legacy classes do not use the [NV10 translation](#legacy-arithmetic-on-nv15).

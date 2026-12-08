@@ -415,6 +415,60 @@ test_fog(void)
     CHECK(fabsf(f - 1.0f) < 1e-5f, "T&L EXP fog: v = 1 + 0.25 + 0.25, %f", f);
 }
 
+/* The size of a point at (x, y, 0) in eye space. */
+static float
+point_size(const nv10_celsius_raster_t *raster, const nv10_celsius_window_t *window, float x, float y)
+{
+    nv10_celsius_vertex_t v;
+    nv10_celsius_primitive_t out;
+    vertex(&v, x, y, 1.0f);
+    nv10_celsius_transform(raster, window, &v, 1, &out);
+    return out.count ? out.size : -1.0f;
+}
+
+/* Point parameters (0318h) size T&L points by the eye distance d (envytools' LT model): s = clamp(1/sqrt(P0 + P1 d +
+   P2 d^2) + P6, 0, 1) P3 + light row 2Ch X + P7, truncated to eighths. nvSetCelsiusMiscState writes Direct3D's point
+   scale as P0-P2 = (A, B, C) (range / (size height))^2, P3 = range, P6 = -min / range and P7 = min: POINTSIZE 8, A
+   4096 and maximum 64 on a 32-pixel viewport give 8 x 32 / 64 = 4 pixels. Without them, and in bypass, 03ECh. */
+static void
+test_point_parameters(void)
+{
+    nv10_celsius_raster_t raster;
+    nv10_celsius_window_t window;
+    identity(&raster, &window);
+    for (unsigned i = 0; i < 4; i++)
+        raster.modelview[0][i * 5] = bits(1.0f);
+    raster.eye_position[3] = bits(1.0f);
+    raster.point_size = 24;
+    raster.raster_enables = NV10_CELSIUS_POINT_PARAMETERS_ENABLE;
+    raster.point_parameter[0] = bits(4096.0f / 16.0f);
+    raster.point_parameter[3] = bits(64.0f);
+    float size = point_size(&raster, &window, 10.0f, 20.0f);
+    CHECK(size == 4.0f, "Direct3D's point scale of A alone: %f", size);
+    raster.point_parameter[0] = 0;
+    raster.point_parameter[2] = bits(1.0f / 16.0f);
+    size = point_size(&raster, &window, 30.0f, 40.0f);
+    CHECK(size == 5.0f, "C alone at distance 50: 256 / 50 truncated to eighths, %f", size);
+    raster.point_parameter[2] = 0;
+    raster.point_parameter[0] = bits(1.0e-6f);
+    raster.point_parameter[3] = bits(16.0f);
+    raster.point_parameter[7] = bits(1.0f);
+    raster.secondary_base[0] = bits(2.0f);
+    size = point_size(&raster, &window, 10.0f, 20.0f);
+    CHECK(size == 19.0f, "the scale clamps at 1, plus row 2Ch X and P7: %f", size);
+    raster.point_parameter[6] = bits(-2000.0f); /* 1/sqrt(1e-6) = 1000 */
+    size = point_size(&raster, &window, 10.0f, 20.0f);
+    CHECK(size == 3.0f, "a negative scale gives 0: %f", size);
+    raster.raster_enables = 0;
+    size = point_size(&raster, &window, 10.0f, 20.0f);
+    CHECK(size == 3.0f, "without point parameters, 03ECh: %f", size);
+    raster.raster_enables = NV10_CELSIUS_POINT_PARAMETERS_ENABLE;
+    raster.point_parameter[6] = 0;
+    raster.tl_mode = 1;
+    size = point_size(&raster, &window, 10.0f, 20.0f);
+    CHECK(size == 3.0f, "bypass takes 03ECh: %f", size);
+}
+
 int
 main(void)
 {
@@ -426,6 +480,7 @@ main(void)
     test_depth_range();
     test_cube_coordinates();
     test_fog();
+    test_point_parameters();
     test_clip_left();
     test_behind_eye();
     test_clip_line();
