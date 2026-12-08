@@ -1459,6 +1459,12 @@ where no NV15 measurement exists:
   modelled. Writing the ERROR or NOTIFY bit to `INTR` clears `NSOURCE` and
   `NSTATUS`. Each error is logged under `NV4_TRACE=errors` ("NV4 PGRAPH ERROR"
   with `NSOURCE`, the trapped address and data; "NV4 PGRAPH MISSING_HW").
+- An object switch does the volatile reset of
+  [2D vertex and clip state](#2d-vertex-and-clip-state) under `DEBUG_3` bit 19
+  (`DEBUG_2` bit 28 on the TNT family), as NVIDIA's resource managers enable
+  it, except `DVD_COLORFMT` and, at a method's switch, `NOTIFY` bit 16. Before,
+  the state outlived the switch: a colour set before it drew after it (nvclass
+  `pg-volatile-color`).
 - A method whose [trap bit](#trap-bits) is set in the object's word T raises
   MISSING_HW and does not run (envytools' hwtest). It fails no data check, and
   a trapped bind at `0180h`–`01FFh` gets no `STATE3D` exemption. Before, the
@@ -1540,7 +1546,8 @@ where no NV15 measurement exists:
 | Flip | `MMIO 40071Ch` bit 0 on the 2D bank, what a read returns, and a write with both bits set (NVIDIA's drivers only set bit 1); whether `0120h`–`0128h` reject data above 7 (drivers send 0–3). |
 | Stage 2 | Meaning of `MMIO 400764h` bits 25 and 27–29; whether the stage runs with `CTX_CONTROL` bit 16 clear. |
 | Queue | Use of the second data word (`FIFO_DATA` high, `ST2_DH`, `TRAPPED_DATA_HIGH`); `FIFO_MTHD` bits 20 and 24. |
-| Notifiers | Timing of the record and interrupt relative to drawing; behaviour of `0104h` when the record's DMA object faults; CTXSW_NOTIFY reporting on NV15. |
+| Notifiers | Timing of the record and interrupt relative to drawing; behaviour of `0104h` when the record's DMA object faults or is too small for the record (envytools' `MthdNotify` leaves it untested; the nvclass front ends cannot create such an object, so no case covers it); CTXSW_NOTIFY reporting on NV15. |
+| Errors never raised | What raises `NSOURCE` RANGE_EXCEPTION, LIMIT_COLOR and LIMIT_ZETA, DMA_R/W_PROTECTION, BFR_NOTIFICATION, DMA_VTX_PROTECTION and DMA_WIDTH_A/B, and `INTR` bits 8 and 9 (TLB_PRESENT_A/B). Searched: envytools' hwtest (`pgraph_mthd*.cc`, `pgraph_class_*.cc`) and the callers of nvhw's `nv04_pgraph_blowup` raise none of them, except RANGE_EXCEPTION (with METHOD_CNT) in its model of the M2MF trigger, which it marks "XXX do it right" and which NVIDIA's working transfers contradict; rnndb `nv4_pgraph.xml` and nouveau's decode tables only name them; NVIDIA's TNT handler (29.57 `nvHalGrService_NV04`) acknowledges TLB_PRESENT and does nothing else with it. The model raises none, and clips a draw at the surface's limit. |
 | `53h`/`93h` `02F8h`/`02FCh` | The emulator sets the clip as envytools' `MthdClipHv` does (without its data check); no traced workload creates a `53h` or `93h` object, so NVIDIA's drivers do not exercise it. |
 | Sync form of `0100h` | envytools' model of `0100h` data 0–3 for the synchronising classes (`DEBUG_3` bit 12 or `CTX_SWITCH_A` bit 26), and what `DEBUG_3` bit 14 (reload the object on a subchannel switch) changes. NVIDIA's drivers leave both `DEBUG_3` bits clear, so the model stores them only. |
 | Patch | Whether NV15 computes PATCH_VALID itself, with which rule, and what `DEBUG_1` bit 20 and `DEBUG_3` bit 14 change on NV15. |

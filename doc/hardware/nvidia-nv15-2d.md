@@ -1744,7 +1744,7 @@ where no NV15 measurement exists.
 | Area | Evidence needed |
 | --- | --- |
 | Format and ROP cross-products | Every source and surface format pair with every operation, including the `_Z` and `_X` surface variants (zeroed or preserved high bits). |
-| Operations | SRCCOPY_AND alpha discard, BLEND_AND and BETA4 arithmetic and rounding, dither patterns. |
+| Operations | SRCCOPY_AND alpha discard: whether NV4 and later drop a source pixel of alpha 0 under operation 0. Searched: envytools models the operations for NV1 and NV3 only, where every operation (all of them the `_AND` kind there) drops it (`nv01_pgraph_rop`, `nv03_pgraph_rop`), and leaves NV4 and later out; rnndb `nv1_2d.xml` gives the name only. The model draws it; the guest image cases (`*-op0`) leave those pixels out of the comparison. BLEND_AND and BETA4 arithmetic and rounding, dither patterns. |
 | Chroma key | Compare value (source or ROP result), the enable rule and format conversion on NV15. |
 | Clipping | Surface bounds (`400534h`, `400538h`) on NV5-style classes; inclusive or exclusive GDI object clip maxima. |
 | Lines and triangles | Edge, tie and diamond-exit rules, polyline and mesh chaining, 32-bit coordinates beyond the signed 16-bit range. |
