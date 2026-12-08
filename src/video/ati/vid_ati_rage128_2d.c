@@ -933,7 +933,7 @@ rage128_2d_scale_reg_op(rage128_t *dev)
     if (rage128_2d_scale_pair_ok(dev, sdt, dev->scale_offset_0)) {
         drawn = 1;
         rage128_2d_stretch_rect(dev, dev->scale_offset_0,
-                                rage128_2d_scale_pitch_px(dev->mc.scale_pitch),
+                                rage128_2d_scale_pitch_px(dev->mpeg.mc.scale_pitch),
                                 0, 0,
                                 dev->scale_hacc & 0x0ffffff0u,
                                 dev->scale_vacc & 0x07fffff0u,

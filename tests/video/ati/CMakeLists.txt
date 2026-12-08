@@ -200,7 +200,7 @@ endforeach()
 # The card as a whole: every file of the Mach64, against stand-ins for the
 # 86Box services it calls.
 file(GLOB MACH64_CARD_SOURCES ../../../src/video/ati/vid_ati_*.c)
-list(FILTER MACH64_CARD_SOURCES EXCLUDE REGEX "vid_ati_(rage128|radeon|i2c_master)") # the Rage 128 and the Radeon are cards of their own, with their I2C master
+list(FILTER MACH64_CARD_SOURCES EXCLUDE REGEX "vid_ati_(rage128|radeon|i2c_master|mpeg)") # the Rage 128 and the Radeon are cards of their own, with their I2C master and MPEG engine
 add_executable(mach64_card_tests
     vid_ati_mach64_card_test.c
     vid_ati_mach64_card_host.c

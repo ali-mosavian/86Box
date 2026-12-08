@@ -12451,6 +12451,57 @@ vectors_mpeg_mb(rage128_t *dev)
 #undef MC_PX
 }
 
+/* An armed session's out-of-line lane (mode 0x420): every coefficient
+   record after the register list is scrambled with the running key, which
+   steps once a block, after the 0xff run that ends it (RE: cinmst32.dll
+   @4b246e80). Block 0 decodes under the key the session armed, block 1
+   under one step of it; an empty block is a clear FFFFFFFFh. */
+static void
+vectors_mpeg_scrambled(rage128_t *dev)
+{
+    const uint32_t dst = 0x00300000, pitch = 352;
+    uint32_t       pl[32];
+    uint32_t       key;
+    uint32_t       p = 4;
+
+#define MC_PX(y, x) dev->svga.vram[dst + (y) * pitch + (x)]
+    wr(dev, RAGE128_M2IA_STATUS, 4);
+    wr(dev, RAGE128_M2IA_STATUS, 0);
+    wr(dev, RAGE128_M2IA_DATA, ati_mia_hash(rd(dev, RAGE128_M2IA_DATA)));
+    wr(dev, RAGE128_M2IA_DATA, 0x13572468);
+    (void) rd(dev, RAGE128_M2IA_DATA); /* the key's response: armed */
+    check32("mpeg: session armed", ati_mia_armed(&dev->mpeg.mc.mia), 1);
+    key = dev->mpeg.mc.mia.key;
+
+    wr(dev, RAGE128_DST_PITCH, pitch / 8);
+    wr(dev, RAGE128_MC_SRC1_CNTL, RAGE128_MC_SRC1_IDCT_EN);
+    memset(&dev->svga.vram[dst], 0, 16 * pitch);
+    pl[0] = 0x420; /* mode: intra, out of line */
+    pl[1] = 7;     /* DST + START */
+    pl[2] = 0;
+    pl[3] = 0xc0000000u | dst; /* 16x16, no prediction */
+    for (int b = 0; b < 6; b++) {
+        pl[p++] = 1;
+        if (b < 2) {
+            pl[p++] = 0x00ffffffu ^ (key & 0x7f7f7f7fu); /* run 0, then the end */
+            pl[p++] = 0;
+            pl[p++] = (b ? 400u : 800u) << 16;
+            key     = ati_mia_step(key);
+        } else {
+            pl[p++] = 0xffffffffu; /* an empty block, in the clear */
+            pl[p++] = 0;
+            pl[p++] = 0;
+        }
+    }
+    rage128_mpeg_packet3(dev, 0x31u << 8, pl, p);
+    check32("mpeg: scrambled block 0 under the armed key", MC_PX(0, 0), 228);
+    check32("mpeg: scrambled block 1 under one step", MC_PX(0, 8), 178);
+    check32("mpeg: empty scrambled block at the +128 offset", MC_PX(8, 0), 128);
+    wr(dev, RAGE128_M2IA_STATUS, 4);
+    wr(dev, RAGE128_M2IA_STATUS, 0);
+#undef MC_PX
+}
+
 /* MPEG motion compensation against 3D draws still queued, in the gfx3d
    lane on a host GPU or in the render workers' deferred batch. The
    command FIFO runs operations in the order they were issued (RRG:
@@ -13395,6 +13446,7 @@ run_agp_32mb(void)
     vectors_vertex_page_straddle(dev);
     vectors_rt_geom_key(dev, 0); /* serial reference for the threaded run */
     vectors_mpeg_mb(dev);
+    vectors_mpeg_scrambled(dev);
     vectors_mpeg_random(dev);
     vectors_mpeg_gpu_order(dev);
     vectors_3d_line_bresenham(dev);
@@ -17596,28 +17648,29 @@ vectors_lanegap_monid(rage128_t *dev)
             rd(dev, RAGE128_BUS_CNTL), RAGE128_BUS_CNTL_DEFAULT);
 }
 
-/* MC/MPEG state must not survive RST#: prime dev->mc through the
+/* MC/MPEG state must not survive RST#: prime the engine through the
    register path plus the packet-only fields (ncmd, scramble key), then
-   assert the whole block reads zero after rage128_reset. */
+   assert its whole state and TEX_CNTL read zero after rage128_reset. */
 static void
 vectors_mc_reset(rage128_t *dev)
 {
-    static const uint8_t zero[sizeof(dev->mc)] = { 0 };
+    static const uint8_t zero[sizeof(dev->mpeg.mc)] = { 0 };
 
     wr(dev, RAGE128_PRIM_TEX_OFFSET(0), 0x00123450);
     wr(dev, RAGE128_SEC_TEX_OFFSET(3), 0x00234560);
     wr(dev, RAGE128_TEX_CNTL, 0x00000011);
     wr(dev, RAGE128_SCALE_PITCH, 0x000000a0);
-    dev->mc.ncmd       = 3;
-    dev->mc.start_cntl = 0x00000001;
-    dev->mc.mia.key    = 0x5a5a5a5a;
-    dev->mc.resid[0][0] = 7;
-    check32("mem: mc primed (tex_off[0])", dev->mc.tex_off[0], 0x00123450);
+    dev->mpeg.mc.ncmd        = 3;
+    dev->mpeg.mc.start_cntl  = 0x00000001;
+    dev->mpeg.mc.mia.key     = 0x5a5a5a5a;
+    dev->mpeg.mc.resid[0][0] = 7;
+    check32("mem: mc primed (tex_off[0])", dev->mpeg.mc.tex_off[0], 0x00123450);
     check_true("mem: mc primed (non-zero block)",
-               memcmp(&dev->mc, zero, sizeof(dev->mc)) != 0);
+               memcmp(&dev->mpeg.mc, zero, sizeof(dev->mpeg.mc)) != 0);
     rage128_reset(dev);
-    check_true("mem: RST# zeroes dev->mc", memcmp(&dev->mc, zero, sizeof(dev->mc)) == 0);
+    check_true("mem: RST# zeroes the MPEG engine", memcmp(&dev->mpeg.mc, zero, sizeof(dev->mpeg.mc)) == 0);
     check32("mem: PRIM_TEX_OFFSET(0) reads 0 after RST#", rd(dev, RAGE128_PRIM_TEX_OFFSET(0)), 0);
+    check32("mem: TEX_CNTL reads 0 after RST#", rd(dev, RAGE128_TEX_CNTL), 0);
 }
 
 /* PM4_VC_DEBUG_CONFIG clears on SOFT_RESET_GUI as the RRG specifies,

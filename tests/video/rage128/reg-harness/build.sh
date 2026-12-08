@@ -72,6 +72,7 @@ esac
     "$SRC/video/ati/vid_ati_cursor.c" \
     "$SRC/video/ati/vid_ati_i2c.c" \
     "$SRC/video/ati/vid_ati_idct.c" \
+    "$SRC/video/ati/vid_ati_mpeg.c" \
     "$SRC/video/ati/vid_ati_lane.c" \
     "$SRC/video/ati/vid_ati_pci.c" \
     "$SRC/video/ati/vid_ati_vram.c" \

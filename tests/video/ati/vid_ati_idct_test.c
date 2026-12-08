@@ -224,6 +224,12 @@ mia_tests(void)
     key = mia.key;
     CHECK(ati_mia_descramble(&mia, 0x3f3f3fffu ^ (key & 0x7f7f7f7fu)) == 0x3f3f3fffu);
     CHECK(mia.key == ati_mia_step(key));
+
+    /* Unscrambled alone, an FFh run leaves the key for the caller to step. */
+    key = mia.key;
+    CHECK(ati_mia_unscramble(&mia, 0x00ffffffu ^ (key & 0x7f7f7f7fu)) == 0x00ffffffu);
+    CHECK(ati_mia_unscramble(&mia, 0xffffffffu) == 0xffffffffu);
+    CHECK(mia.key == key);
 }
 
 int

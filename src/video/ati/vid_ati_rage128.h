@@ -67,20 +67,6 @@ extern int rage128_do_log;
 
 void rage128_log(const char *fmt, ...);
 
-/* One queued MPEG-2 motion-compensation launch: a copy of the MC control
-   registers taken at the MC_START_CNTL write that launched it. Launches
-   wait in a queue because the residual they add is complete only after
-   the macroblock's sixth 8x8 block has been transformed. */
-typedef struct rage128_mc_cmd_t {
-    uint32_t x1, y1; /* SRC1 half-pel accumulators           */
-    uint32_t adj1, idct_en, sec_tex;
-    uint32_t x2, y2, adj2; /* SRC2, second reference               */
-    uint32_t dx, dy, adjd; /* DST position within the surface      */
-    uint32_t slot1;        /* reference slot indices               */
-    int32_t  slot2;        /* -1 = no second reference             */
-    uint32_t dst_addr, pred, w, h;
-} rage128_mc_cmd_t;
-
 /* Monotonic nanosecond clock for every profiling timestamp (the GPU
    backend's prof_now is this function). Some probes stamp an access path
    that takes under 100 ns several times, so the clock must cost far less
@@ -470,8 +456,8 @@ typedef struct rage128_t {
     uint32_t scale_scr_height_width;
     /* The front-end scaler's register-started stretch (0x1998 and
        0x19a0-0x19b4, as written; the write to SCALE_DST_HEIGHT_WIDTH
-       starts it). SCALE_PITCH (0x199c) is the motion-compensation
-       block's mc.scale_pitch. */
+       starts it). SCALE_PITCH (0x199c) is the MPEG-2 engine's
+       mpeg.mc.scale_pitch. */
     uint32_t scale_offset_0;
     uint32_t scale_x_inc;
     uint32_t scale_y_inc;
@@ -1027,34 +1013,10 @@ typedef struct rage128_t {
         int      armed; /* GPU result saved, compare at the end  */
     } vq2d;
 
-    /* MPEG-2 macroblock assist (vid_ati_rage128_mpeg.c). The four MC
-       control registers persist between packets -- a packet is a list of
-       writes to them -- so the decoded fields live here, not per packet. */
-    struct {
-        uint32_t tex_off[11]; /* 0x1840..0x1868: src1 reference slots 0-10 */
-        uint32_t sec_off[11]; /* 0x1880..0x18a8: slot 11, then src2 0-5    */
-        uint32_t tex_cntl;
-        uint32_t scale_pitch;     /* 0x199c, bytes >> 3 */
-        uint32_t sec_scale_pitch; /* 0x1980, bytes >> 3 */
-        uint32_t src1_cntl, src2_cntl, dst_cntl, start_cntl;
-        uint32_t x1, y1, adj1, idct_en, sec_tex;
-        uint32_t x2, y2, adj2;
-        uint32_t dx, dy, adjd;
-
-        int     intra, alt_scan, rowperm, cperm; /* current packet mode */
-        int     blk, pos, dirty;                 /* block / scan position */
-        int16_t blk_data[6][64];                 /* coefficients, then pixels */
-        int16_t resid[32][16];                   /* assembled residual rows */
-
-        rage128_mc_cmd_t cmd[6];
-        int              ncmd;
-
-        /* M2IA authentication port (0x1f88 / 0x1f8c), which the guides
-           do not describe (vid_ati_idct.c), and the coefficient scramble
-           a completed session turns on. */
-        ati_mia_t mia;
-        uint32_t  m2ia_w88, m2ia_w8c; /* STATUS and DATA as written, for byte writes */
-    } mc;
+    /* The MPEG-2 macroblock engine (vid_ati_mpeg.c, placed by
+       vid_ati_rage128_mpeg.c), and TEX_CNTL, kept with its registers. */
+    ati_mpeg_t mpeg;
+    uint32_t   tex_cntl;
 } rage128_t;
 
 /* Card address routing, shared by every engine that masters memory (2D
@@ -1557,7 +1519,7 @@ extern void     rage128_gen_int_vsync(rage128_t *dev);
 
 /* OV0 hardware video overlay window and front-end scaler
    (vid_ati_rage128_ov0.c); its entry points follow the MPEG-2 ones. */
-/* vid_ati_rage128_mpeg.c: MPEG-2 macroblock assist (PACKET3 op 0x31). */
+/* vid_ati_rage128_mpeg.c: the MPEG-2 macroblock engine (PACKET3 op 0x31). */
 extern int  rage128_mpeg_reg_read(rage128_t *dev, uint32_t off, uint32_t *val);
 extern int  rage128_mpeg_reg_write(rage128_t *dev, uint32_t off, uint32_t val,
                                    uint32_t mask);

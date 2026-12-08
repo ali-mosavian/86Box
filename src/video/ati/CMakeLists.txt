@@ -22,6 +22,7 @@ add_library(ati OBJECT
     vid_ati_i2c.c
     vid_ati_i2c_master.c
     vid_ati_idct.c
+    vid_ati_mpeg.c
     vid_ati_lane.c
     vid_ati_ov0.c
     vid_ati_stage.c

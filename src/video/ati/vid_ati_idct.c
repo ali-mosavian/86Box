@@ -296,17 +296,24 @@ ati_mia_write(ati_mia_t *mia, uint32_t val)
 /* The inverse of the decoder's coefficient scramble (RE: cinmst32.dll
    @4b246e80; the XL's CINMST32 @4b1b95b0). It XORs a coefficient record's
    run word with the running key masked to 7F7F7F7Fh, but leaves a word of
-   FFFFFFFFh in the clear, and steps the key once for each plaintext run
-   word with an FFh byte: FFh ends a block, so that is once a block.
+   FFFFFFFFh in the clear.
 
    The mask leaves bit 7 of every byte alone, so a scrambled word reads
    FFFFFFFFh only if every byte of its plaintext has bit 7 set. A run byte
    is 0..63 or FFh, so that plaintext is FFFFFFFFh itself, and a clear word
    is told from a scrambled one without error. */
 uint32_t
+ati_mia_unscramble(const ati_mia_t *mia, uint32_t c)
+{
+    return (c == 0xffffffffu) ? c : (c ^ (mia->key & 0x7f7f7f7fu));
+}
+
+/* The same, stepping the key once for each plaintext run word with an FFh
+   byte: FFh ends a block, so that is once a block. */
+uint32_t
 ati_mia_descramble(ati_mia_t *mia, uint32_t c)
 {
-    const uint32_t p = (c == 0xffffffffu) ? c : (c ^ (mia->key & 0x7f7f7f7fu));
+    const uint32_t p = ati_mia_unscramble(mia, c);
 
     for (int i = 0; i < 32; i += 8)
         if (((p >> i) & 0xff) == 0xff) {

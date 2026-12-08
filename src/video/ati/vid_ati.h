@@ -17,6 +17,7 @@
 #define VIDEO_ATI_H
 
 #include <stdint.h>
+#include <stdio.h>
 #include <86box/gfx3d.h>
 #include <86box/thread.h>
 
@@ -57,12 +58,97 @@ void     ati_mia_write_status(ati_mia_t *mia, uint32_t val);
 uint32_t ati_mia_read(ati_mia_t *mia);
 void     ati_mia_write(ati_mia_t *mia, uint32_t val);
 uint32_t ati_mia_descramble(ati_mia_t *mia, uint32_t runs);
+/* A run word in the clear under the running key, which it does not step. */
+uint32_t ati_mia_unscramble(const ati_mia_t *mia, uint32_t runs);
 
 static inline int
 ati_mia_armed(const ati_mia_t *mia)
 {
     return mia->state == ATI_MIA_ARMED;
 }
+
+/* vid_ati_mpeg.c: the MPEG-2 macroblock engine of the Rage 128 and the
+   Radeon R100 family, type-3 packet 31h: the motion-compensation (MC)
+   registers, the IDCT of a macroblock's six blocks and the launches that
+   add them to their prediction. Its registers sit at the same offsets on
+   both chips. */
+#define ATI_MPEG_PACKET                0x31
+#define ATI_MPEG_SRC1_SLOT(n)          (0x1840 + (n) * 4) /* source 1's slots 0-10 */
+#define ATI_MPEG_SEC_SLOT(n)           (0x1880 + (n) * 4) /* source 1's slot 11, then source 2's 0-5 */
+#define ATI_MPEG_SECONDARY_SCALE_PITCH 0x1980             /* source 2's base pitch >> 3 */
+#define ATI_MPEG_SCALE_PITCH           0x199c             /* source 1's base pitch >> 3 */
+#define ATI_MPEG_MC_SRC2_CNTL          0x19d4
+#define ATI_MPEG_MC_SRC1_CNTL          0x19d8
+#define ATI_MPEG_MC_DST_CNTL           0x19dc
+#define ATI_MPEG_MC_START_CNTL         0x19e0
+#define ATI_MPEG_AUTH_STATUS           0x1f88
+#define ATI_MPEG_AUTH_DATA             0x1f8c
+
+/* One queued launch: the MC registers as the MC_START_CNTL write that
+   launched it found them. Launches wait because the residual they add is
+   complete only after the macroblock's sixth block. */
+typedef struct ati_mpeg_launch_t {
+    uint32_t x1, y1; /* source 1's half-pel accumulators */
+    uint32_t adj1, idct_en, sec_tex;
+    uint32_t x2, y2, adj2; /* source 2, the second reference */
+    uint32_t dx, dy, adjd; /* the destination's position */
+    uint32_t slot1;        /* the reference slots */
+    int32_t  slot2;        /* -1: no second reference */
+    uint32_t dst_addr, pred, w, h;
+} ati_mpeg_launch_t;
+
+/* What the chip gives the engine. */
+typedef struct ati_mpeg_ops_t {
+    const char *name;     /* in its log lines */
+    const char *dump_env; /* the developer switch that dumps an armed session's packets */
+    void (*log)(const char *fmt, ...);
+    /* draws what the chip holds back, before a launch; NULL: it holds none */
+    void (*flush)(void *chip);
+    void (*blit)(void *chip, const gfx3d_blit_t *op);
+    /* the destination's base pitch in bytes */
+    uint32_t (*dst_pitch)(void *chip);
+    /* the video memory offset of engine address addr in *off; 0 outside
+       video memory */
+    int (*vram)(void *chip, uint32_t addr, uint32_t *off);
+} ati_mpeg_ops_t;
+
+typedef struct ati_mpeg_t {
+    const ati_mpeg_ops_t *ops;
+    void                 *chip;
+    FILE                 *dump;
+    int                   dump_tried;
+    /* The engine, all zero at reset. The MC registers keep their values
+       between packets, as a packet is a list of writes to them. */
+    struct {
+        uint32_t tex_off[11]; /* 1840h-1868h: source 1's slots 0-10 */
+        uint32_t sec_off[11]; /* 1880h-18A8h: slot 11, then source 2's 0-5 */
+        uint32_t scale_pitch;
+        uint32_t sec_scale_pitch;
+        uint32_t src1_cntl, src2_cntl, dst_cntl, start_cntl;
+        uint32_t x1, y1, adj1, idct_en, sec_tex;
+        uint32_t x2, y2, adj2;
+        uint32_t dx, dy, adjd;
+
+        int     intra, alt_scan, rowperm, cperm, scrambled; /* the packet's mode */
+        int     blk, pos, dirty;                            /* block and scan position */
+        int16_t blk_data[6][64];                            /* coefficients, then pixels */
+        int16_t resid[32][16];                              /* the assembled residual */
+
+        ati_mpeg_launch_t cmd[6];
+        int               ncmd;
+
+        ati_mia_t mia;                /* the authentication port */
+        uint32_t  auth_w88, auth_w8c; /* its STATUS and DATA as written, for byte writes */
+    } mc;
+} ati_mpeg_t;
+
+/* The engine bound to chip through ops, its state zero. */
+void ati_mpeg_reset(ati_mpeg_t *m, const ati_mpeg_ops_t *ops, void *chip);
+/* 1 when the engine models the register at off. */
+int ati_mpeg_read(ati_mpeg_t *m, uint32_t off, uint32_t *val);
+int ati_mpeg_write(ati_mpeg_t *m, uint32_t off, uint32_t val, uint32_t mask);
+/* 1 when the type-3 packet is the engine's. */
+int ati_mpeg_packet3(ati_mpeg_t *m, uint32_t hdr, const uint32_t *pl, uint32_t count);
 
 /* vid_ati_timeline.c: a drawing engine's time line in emulated time, tsc
    << 8: when the work given so far is done, and when each register write

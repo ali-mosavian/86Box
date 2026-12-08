@@ -48,6 +48,7 @@ set(R128_DEVICE_SOURCES
     ${R128_SRC}/video/ati/vid_ati_i2c.c
     ${R128_SRC}/video/ati/vid_ati_i2c_master.c
     ${R128_SRC}/video/ati/vid_ati_idct.c
+    ${R128_SRC}/video/ati/vid_ati_mpeg.c
     ${R128_SRC}/video/ati/vid_ati_lane.c
     ${R128_SRC}/video/ati/vid_ati_ov0.c
     ${R128_SRC}/video/ati/vid_ati_pci.c

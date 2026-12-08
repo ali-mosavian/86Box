@@ -274,8 +274,9 @@ alpha test, 16-, 24- and 32-bit depth with stencil, alpha blending,
 dithering, polygon stipple, chroma key, scissors and plane masks, into
 ARGB 1555, RGB 565, ARGB 4444 and ARGB 8888 targets.
 
-`vid_ati_rage128_mpeg.c` is the MPEG-2 macroblock assist, the IDCT and
-motion-compensation back end that ATI's DVD player uses. One type-3
+`vid_ati_mpeg.c` is the MPEG-2 macroblock assist, the IDCT and
+motion-compensation back end that ATI's DVD player uses, shared with the
+Radeon; `vid_ati_rage128_mpeg.c` places it in the chip. One type-3
 packet carries one macroblock: writes to the four motion-compensation
 control registers followed by the run-level coefficients of its six 8x8
 blocks; the device expands them, runs the inverse DCT, fetches the

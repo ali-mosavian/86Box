@@ -1580,7 +1580,7 @@
 /* One MPEG-2 macroblock for the IDCT and motion compensation path: a
    mode word, then a list of records that write the MC control registers
    and carry the run-level DCT coefficients of the six blocks
-   (vid_ati_rage128_mpeg.c). No public document names this opcode; the
+   (vid_ati_mpeg.c). No public document names this opcode; the
    format is that of the parser in ATI's software model of the block
    (RE: ATIMCRAA.DLL @b0102770). */
 #define RAGE128_PM4_OP_MPEG_MB               0x31

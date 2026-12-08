@@ -57,7 +57,7 @@
  *          are those of IDCT_RUNS, IDCT_LEVELS and IDCT_CONTROL of the Rage
  *          128 (1F80h, 1F84h, 1FBCh, the same offsets within the 1K
  *          aperture), whose MPEG packet carries the same three dwords as
- *          one coefficient record (vid_ati_rage128_mpeg.c, mc_coefs, from
+ *          one coefficient record (vid_ati_mpeg.c, mc_coefs, from
  *          atimcraa.dll @b0103020). The word formats below are that
  *          record's:
  *

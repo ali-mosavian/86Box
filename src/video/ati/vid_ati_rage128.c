@@ -1121,7 +1121,7 @@ rage128_reg_read32(rage128_t *dev, uint32_t off)
         /* 3D engine CCE context (vid_ati_rage128_3d.c). */
         if (rage128_3d_reg_read(dev, off, &v))
             return v;
-        /* MPEG-2 macroblock assist (vid_ati_rage128_mpeg.c). */
+        /* The MPEG-2 macroblock engine (vid_ati_rage128_mpeg.c). */
         if (rage128_mpeg_reg_read(dev, off, &v))
             return v;
         /* Hardware-assisted I2C master (vid_ati_rage128_i2c.c). */
