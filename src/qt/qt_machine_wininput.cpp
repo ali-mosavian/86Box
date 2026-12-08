@@ -39,6 +39,10 @@
 #include <windows.h>
 #include <dbt.h>
 
+/* NEXTRAWINPUTBLOCK aligns by QWORD, which neither Microsoft's windows.h nor
+   MinGW's defines (sspi.h does, with this same type) */
+typedef ULONG64 QWORD;
+
 extern "C" {
 #include <86box/86box.h>
 #include <86box/cdrom.h>
