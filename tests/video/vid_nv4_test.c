@@ -4565,7 +4565,9 @@ test_2d_blend_operations(void)
    first warning's code (1 a value it does not take, 2 one out of range, 4 inside a primitive). WARNING (108h) arms the
    report, and takes 0-2. VERTEX_DMA (18Ch) and STATE_DMA (190h) of another class are data errors under DEBUG_3 bit 23;
    a vertex DMA object neither paged nor linear raises PGRAPH_INTR bit 10, and an unaligned one is a protection error.
-   SYNC (110h) takes any value. Before, each of these stayed in CACHE1. */
+   SYNC (110h) takes any value. Before, each of these stayed in CACHE1. COLOR_MATERIAL checks only its value; the fog
+   plane, shininess and light colours load inside a primitive. Before, most state methods took any value, and inside a
+   primitive too. */
 static void
 test_3d_celsius_state_methods(void)
 {
@@ -4594,6 +4596,28 @@ test_3d_celsius_state_methods(void)
         { 5, 0x17fc, 5, 0, 0, 0x40000000, 0, "BEGIN inside a primitive" },
         { 5, 0xcf4, 0, 0, 0, 0x40000000, 0, "CF4h inside a primitive" },
         { 5, 0x3ec, 8, 0, 0, 0x40000000, 0, "POINT_SIZE inside a primitive" },
+        { 5, 0x3f0, 4, 2, 0, 0x40000000, 0, "3F0h 4 inside a primitive" },
+        { 5, 0x358, 0, 0, 0, 0x40000000, 0, "COLOR_MASK inside a primitive" },
+        { 0, 0x30c, 3, 0, 0, 0x10000000, 0, "DEPTH_TEST_ENABLE 3" },
+        { 5, 0x30c, 3, 0, 0, 0x50000000, 0, "DEPTH_TEST_ENABLE 3 inside a primitive" },
+        { 0, 0x298, 0x10, 0, 0, 0x10000000, 0, "COLOR_MATERIAL 10h" },
+        { 5, 0x298, 1, 0, 0, 0, 0, "COLOR_MATERIAL inside a primitive" },
+        { 0, 0x29c, 0x2600, 0, 0, 0x10000000, 0, "FOG_MODE 2600h" },
+        { 0, 0x340, 0x100, 0, 0, 0x20000000, 0, "ALPHA_FUNC_REF 100h" },
+        { 0, 0x344, 0x309, 0, 0, 0x10000000, 0, "BLEND_FUNC_SRC 309h" },
+        { 0, 0x350, 0x8009, 0, 0, 0x10000000, 0, "BLEND_EQUATION 8009h" },
+        { 0, 0x370, 0x1e04, 0, 0, 0x10000000, 0, "STENCIL_OP_FAIL 1E04h" },
+        { 0, 0x380, 0x200, 0, 0, 0x20000000, 0, "LINE_WIDTH 200h" },
+        { 0, 0x38c, 0x1b03, 0, 0, 0x10000000, 0, "POLYGON_MODE_FRONT 1B03h" },
+        { 0, 0x3c0, 0x855f, 0, 0, 0, 0, "TEX_GEN_MODE_S 855Fh" },
+        { 0, 0x3c8, 0x2402, 0, 0, 0x10000000, 0, "TEX_GEN_MODE_R SPHERE_MAP" },
+        { 0, 0x3dc, 0x8511, 0, 0, 0x10000000, 0, "TEX_GEN_MODE_Q 1 NORMAL_MAP" },
+        { 0, 0x3e8, 8, 0, 0, 0x10000000, 0, "TL_MODE 8" },
+        { 5, 0x400, 0, 0, 0, 0x40000000, 0, "MODELVIEW inside a primitive" },
+        { 5, 0x68c, 0, 0, 0, 0, 0, "FOG_PLANE inside a primitive" },
+        { 5, 0x6a0, 0, 0, 0, 0, 0, "MATERIAL_SHININESS inside a primitive" },
+        { 5, 0x800, 0, 0, 0, 0, 0, "LIGHT_AMBIENT inside a primitive" },
+        { 5, 0x824, 0, 0, 0, 0x40000000, 0, "LIGHT_LOCAL_RANGE inside a primitive" },
         { 5, 0x17fc, 0, 0, 0, 0, 0, "END" },
         { 0, 0x114, 1, 0, 0, 0, 1, "114h" },
         { 0, 0xd44, 0x1600, 0, 0, 0x10000000, 1, "COLOR_LOGIC_OP_OP 1600h" },
@@ -4617,6 +4641,54 @@ test_3d_celsius_state_methods(void)
               rd(r, 0x3270), rd(r, 0x400108), rd(r, 0x400100), rd(r, 0x400718));
         nv3_rig_destroy(r);
     }
+}
+
+/* A Celsius method that warns has no effect (envytools' pgraph_class_celsius.cc): BLEND_FUNC_ENABLE 2 and
+   BLEND_EQUATION 8009h leave BLEND (400E80h), BLEND_COLOR inside a primitive leaves 400E84h, and a light's range
+   (PIPE 7030h) keeps its value inside a primitive while its ambient colour (6800h) and the fog plane (6780h) load.
+   The material factor row (03A8h, PIPE 6AA0h) loads inside a primitive on class 96h and warns on 56h. Before, each
+   took the value, the enable's bit 0 and the equation as code 7. */
+static void
+test_3d_celsius_warnings_ignore(void)
+{
+    static const struct {
+        uint32_t method, pipe;
+        int      loads;
+    } rows[] = {
+        { 0x824, 0x7030, 0 },
+        { 0x800, 0x6800, 1 },
+        { 0x68c, 0x6780, 1 },
+        { 0x3a8, 0x6aa0, -1 },
+    };
+    const int one = 0x3f800000;
+
+    if (tnt->board < NV3_RIG_GEFORCE256)
+        return; /* no Celsius */
+    const int  nv15 = tnt->board >= NV3_RIG_GEFORCE2;
+    nv3_rig_t *r    = nv4_2d_setup(4, nv15 ? 0x96 : 0x56, 0);
+
+    nv4_method(r, 1, 0x304, 1);
+    nv4_method(r, 1, 0x350, 0x8007); /* MIN */
+    const uint32_t blend = rd(r, 0x400e80);
+    nv4_method(r, 1, 0x304, 2);
+    nv4_method(r, 1, 0x350, 0x8009);
+    CHECK(rd(r, 0x400e80) == blend, "BLEND %08x, was %08x", rd(r, 0x400e80), blend);
+    nv4_method(r, 1, 0x34c, 0x11223344);
+    nv4_method(r, 1, 0x17fc, 5);
+    nv4_method(r, 1, 0x34c, 0x55667788);
+    CHECK(rd(r, 0x400e84) == 0x11223344, "BLEND_COLOR %08x", rd(r, 0x400e84));
+    for (unsigned i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        const int loads = rows[i].loads < 0 ? nv15 : rows[i].loads;
+        for (unsigned word = 0; word < 4; word++)
+            nv4_method(r, 1, rows[i].method + 4 * word, one);
+        wr(r, 0x400f50, rows[i].pipe);
+        const uint32_t value = rd(r, 0x400f54);
+        CHECK((value == (uint32_t) one) == loads, "%03xh inside a primitive: PIPE %04x %08x", rows[i].method,
+              rows[i].pipe, value);
+    }
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270) && !rd(r, 0x400100), "CACHE1 PUT %03x GET %03x, INTR %08x", rd(r, 0x3210),
+          rd(r, 0x3270), rd(r, 0x400100));
+    nv3_rig_destroy(r);
 }
 
 /* Celsius's array and inline draw data without the state to draw it: outside a primitive, without a vertex DMA object,
@@ -6015,6 +6087,7 @@ static const test_t threed_tests[] = {
     { "NV10 triangle classes", test_3d_nv10_triangle_classes },
     { "D3D methods",         test_3d_d3d_methods         },
     { "Celsius state methods", test_3d_celsius_state_methods },
+    { "Celsius warnings ignore the value", test_3d_celsius_warnings_ignore },
     { "Celsius draws without state", test_3d_celsius_draws_without_state },
     { "vertex array bus time", test_3d_vertex_array_bus_time },
     { "held across methods", test_3d_held_across_methods },

@@ -721,6 +721,10 @@ nv10_celsius_vertex_layout(nv10_celsius_t *celsius)
     celsius->pipe_vertex_components = components;
 }
 
+/* A GL value no Celsius code stands for: the method warns 1 (envytools' pgraph_class_celsius.cc). */
+#define NV10_CELSIUS_UNKNOWN 0xffu
+
+/* BLEND_FUNC's GL factor as BLEND's 4-bit code. */
 static unsigned
 nv10_celsius_blend_factor(uint32_t value)
 {
@@ -730,7 +734,16 @@ nv10_celsius_blend_factor(uint32_t value)
         return value - NV10_3D_BLEND_FUNC_SRC_SRC_COLOR + 2;
     if (value >= NV10_3D_BLEND_FUNC_SRC_CONSTANT_COLOR && value <= NV10_3D_BLEND_FUNC_SRC_ONE_MINUS_CONSTANT_ALPHA)
         return value - NV10_3D_BLEND_FUNC_SRC_CONSTANT_COLOR + 12;
-    return 1;
+    return NV10_CELSIUS_UNKNOWN;
+}
+
+/* BLEND_EQUATION's GL equation as BLEND's code in bits 2:0: FUNC_ADD 2, MIN 3, MAX 4, SUBTRACT 0, REVERSE_SUBTRACT 1. */
+static unsigned
+nv10_celsius_blend_equation(uint32_t value)
+{
+    static const uint8_t equations[] = { NV10_CELSIUS_BLEND_ADD, 3, 4, NV10_CELSIUS_UNKNOWN, 0, 1 };
+    const uint32_t       index       = value - NV10_3D_BLEND_EQUATION_FUNC_ADD;
+    return index < sizeof(equations) ? equations[index] : NV10_CELSIUS_UNKNOWN;
 }
 
 static uint32_t *
@@ -833,15 +846,131 @@ nv10_celsius_bind_dma(nv_t *d, nv10_celsius_t *celsius, int vertex, uint32_t ins
     *(vertex ? &celsius->vertex_dma : &celsius->state_dma) = dma_class == NV1_NULL_CLASS ? 0 : instance & 0xffff;
 }
 
-/* A state method marked W in the Celsius chapter, with `code` warning 1 or 2 for a value it does not take: inside a
-   primitive it also warns 4. With a warning the method has no effect; returns whether to store the value. */
+/* Whether `value` is one of the `count` GL values in `list`. */
 static int
-nv10_celsius_state_ok(nv_t *d, const nv10_celsius_t *celsius, unsigned code)
+nv10_celsius_listed(uint32_t value, const uint16_t *list, unsigned count)
 {
-    code |= celsius->primitive ? 4 : 0;
+    for (unsigned i = 0; i < count; i++) {
+        if (value == list[i])
+            return 1;
+    }
+    return 0;
+}
+
+/* The warning a state method gives for a value it does not take: 1 one it does not know, 2 one out of range; 0 for a
+   value it takes and for a method that checks none (envytools' pgraph_class_celsius.cc). */
+static unsigned
+nv10_celsius_value_warning(unsigned method, uint32_t data)
+{
+    /* Coordinates S and T take every mode, R all but SPHERE_MAP, Q the linear ones. */
+    static const uint16_t texgen_modes[] = { 0, NV10_3D_TEX_GEN_MODE_EYE_LINEAR, NV10_3D_TEX_GEN_MODE_OBJECT_LINEAR,
+                                             NV10_3D_TEX_GEN_MODE_NORMAL_MAP, NV10_3D_TEX_GEN_MODE_REFLECTION_MAP,
+                                             NV10_3D_TEX_GEN_MODE_EMBOSS_MAP, NV10_3D_TEX_GEN_MODE_SPHERE_MAP };
+    static const uint8_t  texgen_count[] = { 7, 7, 6, 3 };
+    static const uint16_t fog_modes[]    = { NV10_3D_FOG_MODE_EXP, NV10_3D_GL_EXP2, NV10_3D_FOG_MODE_EXP_ABS,
+                                             NV10_3D_FOG_MODE_EXP2, NV10_3D_FOG_MODE_LINEAR };
+    static const uint16_t stencil_ops[]  = { 0, NV10_3D_STENCIL_OP_FAIL_INVERT, NV10_3D_STENCIL_OP_FAIL_KEEP,
+                                             NV10_3D_STENCIL_OP_FAIL_REPLACE, NV10_3D_STENCIL_OP_FAIL_INCR,
+                                             NV10_3D_STENCIL_OP_FAIL_DECR, NV10_3D_STENCIL_OP_FAIL_INCR_WRAP,
+                                             NV10_3D_STENCIL_OP_FAIL_DECR_WRAP };
+    static const uint16_t cull_faces[]   = { NV10_3D_CULL_FACE_FRONT, NV10_3D_CULL_FACE_BACK,
+                                             NV10_3D_CULL_FACE_FRONT_AND_BACK };
+
+    if (method >= NV10_3D_TEX_GEN_MODE && method < NV10_3D_TEX_GEN_MODE_END)
+        return !nv10_celsius_listed(data, texgen_modes, texgen_count[(method >> 2) & 3]);
+    if ((method >= NV10_3D_ALPHA_FUNC_ENABLE && method <= NV10_3D_POLYGON_OFFSET_FILL_ENABLE) ||
+        method == NV10_3D_TEX_MATRIX_ENABLE(0) || method == NV10_3D_TEX_MATRIX_ENABLE(1))
+        return data > 1;
+    if (method >= NV10_3D_STENCIL_OP_FAIL && method <= NV10_3D_STENCIL_OP_ZPASS)
+        return !nv10_celsius_listed(data, stencil_ops, sizeof(stencil_ops) / sizeof(stencil_ops[0]));
+    switch (method) {
+        case NV10_3D_COLOR_MATERIAL: return data > 15;
+        case NV10_3D_FOG_MODE: return !nv10_celsius_listed(data, fog_modes, sizeof(fog_modes) / sizeof(fog_modes[0]));
+        case NV10_3D_FOG_COORD:
+        case NV10_3D_UNK03F8: return data > 3;
+        case NV10_3D_FOG_ENABLE:
+        case NV10_3D_DEPTH_WRITE_ENABLE:
+        case NV10_3D_NORMALIZE_ENABLE:
+        case NV10_3D_SEPARATE_SPECULAR_ENABLE:
+        case NV15_3D_COLOR_LOGIC_OP_ENABLE: return data > 1;
+        case NV10_3D_ALPHA_FUNC_FUNC:
+        case NV10_3D_DEPTH_FUNC:
+        case NV10_3D_STENCIL_FUNC_FUNC: return data - NV10_3D_FUNC_NEVER > 7;
+        case NV10_3D_ALPHA_FUNC_REF:
+        case NV10_3D_STENCIL_FUNC_REF: return data > 0xff ? 2 : 0;
+        case NV10_3D_LINE_WIDTH:
+        case NV10_3D_POINT_SIZE: return data >= 0x200 ? 2 : 0;
+        case NV10_3D_BLEND_FUNC_SRC:
+        case NV10_3D_BLEND_FUNC_DST: return nv10_celsius_blend_factor(data) == NV10_CELSIUS_UNKNOWN;
+        case NV10_3D_BLEND_EQUATION: return nv10_celsius_blend_equation(data) == NV10_CELSIUS_UNKNOWN;
+        case NV10_3D_COLOR_MASK: return (data & ~0x01010101u) != 0;
+        case NV10_3D_SHADE_MODEL: return data - NV10_3D_SHADE_MODEL_FLAT > 1;
+        case NV10_3D_POLYGON_MODE_FRONT:
+        case NV10_3D_POLYGON_MODE_BACK: return data - NV10_3D_POLYGON_MODE_POINT > 2;
+        case NV10_3D_CULL_FACE: return !nv10_celsius_listed(data, cull_faces, sizeof(cull_faces) / sizeof(cull_faces[0]));
+        case NV10_3D_FRONT_FACE: return data - NV10_3D_FRONT_FACE_CW > 1;
+        case NV10_3D_VIEW_MATRIX_ENABLE: return data > 7;
+        case NV15_3D_COLOR_LOGIC_OP_OP: return (data & ~15u) != NV15_3D_COLOR_LOGIC_OP_OP_CLEAR;
+        default: return 0;
+    }
+}
+
+/* Whether a method is state the hardware refuses inside a primitive (envytools' can_warn methods): the fog words and
+   colour keys, the raster, light and texgen switches and the transform state from 0300h, the matrices, texgen planes,
+   fog coefficients, viewport, point parameters and eye position, each light's rows past its colours, 0CF0h/0CF4h, the
+   logic op, and on class 56h the material factor row and the array formats. Material colours, shininess, the scene
+   ambient, the fog plane and the light colours load inside a primitive. */
+static int
+nv10_celsius_primitive_state(const nv_class_t *cls, unsigned method)
+{
+    static const struct {
+        uint16_t first, end;
+    } ranges[] = {
+        { NV10_3D_FOG_MODE, NV10_3D_VIEWPORT_CLIP_MODE },
+        { NV10_3D_ALPHA_FUNC_ENABLE, NV10_3D_MATERIAL_FACTOR_R },
+        { NV10_3D_SEPARATE_SPECULAR_ENABLE, NV10_3D_TEX_MATRIX_END },
+        { NV10_3D_TEX_GEN_COEFF, NV10_3D_FOG_PLANE },
+        { NV10_3D_VIEWPORT_TRANSLATE, NV10_3D_LIGHT_EYE_POSITION_END },
+        { NV10_3D_VTXBUF_VALIDATE, NV10_3D_XF_NOP },
+        { NV15_3D_COLOR_LOGIC_OP_ENABLE, NV15_3D_COLOR_LOGIC_OP_OP + 4 },
+    };
+    const int class56 = cls->id == NV10_3D_CLASS;
+
+    if (method >= NV10_3D_LIGHT && method < NV10_3D_LIGHT_END)
+        return (method & 0x7f) >= NV10_3D_LIGHT_LOCAL_RANGE;
+    if (method >= NV10_3D_MATERIAL_FACTOR_R && method < NV10_3D_MATERIAL_FACTOR_A)
+        return class56;
+    if (method >= NV10_3D_VTXBUF_OFFSET && method < NV10_3D_VTXBUF_END)
+        return class56 && (method & 4);
+    for (unsigned i = 0; i < sizeof(ranges) / sizeof(ranges[0]); i++) {
+        if (method >= ranges[i].first && method < ranges[i].end)
+            return 1;
+    }
+    return 0;
+}
+
+/* A state method takes no effect and warns (MthdTest::warn: NOTIFY bits 30:28) for a value it does not take, and for
+   an open primitive (BEGIN_END's flag, 400F48h bit 8) if it is primitive state. Returns whether it warned. */
+static int
+nv10_celsius_warns(nv_t *d, const nv_class_t *cls, const nv10_celsius_t *celsius, unsigned method, uint32_t data)
+{
+    const unsigned code = nv10_celsius_value_warning(method, data) |
+                          (celsius->primitive && nv10_celsius_primitive_state(cls, method) ? 4 : 0);
     if (code)
         nv_pgraph_warning(d, code);
-    return !code;
+    return code != 0;
+}
+
+/* 03F0h and 03F4h: a value past 3 (03F0h) or 1 (03F4h) is a data error, raised before the method warns; without the
+   warning the value is stored masked unless the error raised (envytools' MthdCelsiusUnk3f0 and FlatshadeFirst). */
+static int
+nv10_celsius_raster_control(nv_t *d, const nv_class_t *cls, nv10_celsius_t *celsius, unsigned method, uint32_t data)
+{
+    const uint32_t mask  = method == NV10_3D_UNK03F0 ? 3 : 1;
+    const int      valid = nv_pgraph_data_valid(d, data <= mask);
+    if (!nv10_celsius_warns(d, cls, celsius, method, data) && valid)
+        *(method == NV10_3D_UNK03F0 ? &celsius->raster_control : &celsius->raster.provoking_vertex) = data & mask;
+    return 1;
 }
 
 static int
@@ -852,6 +981,10 @@ nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
 
     if (method >= NV10_3D_VTXBUF_DATA)
         return nv10_graph_celsius_inline(d, subchannel, celsius, data);
+    if (method == NV10_3D_UNK03F0 || method == NV10_3D_PROVOKING_VERTEX)
+        return nv10_celsius_raster_control(d, cls, celsius, method, data);
+    if (nv10_celsius_warns(d, cls, celsius, method, data))
+        return 1;
     if (method >= NV10_3D_RT_HORIZ && method < NV10_3D_MODELVIEW_MATRIX)
         celsius->draw.current = 0;
 
@@ -1092,8 +1225,7 @@ nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
     }
 
     if (method >= NV10_3D_POINT_PARAMETER(0) && method <= NV10_3D_POINT_PARAMETER(7)) {
-        if (nv10_celsius_state_ok(d, celsius, 0))
-            raster->point_parameter[(method - NV10_3D_POINT_PARAMETER(0)) >> 2] = data;
+        raster->point_parameter[(method - NV10_3D_POINT_PARAMETER(0)) >> 2] = data;
         return 1;
     }
 
@@ -1145,8 +1277,7 @@ nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
         case NV10_3D_FOG_COLOR: raster->fog_color = data; return 1;
         case NV10_3D_TEX_COLOR_KEY(0):
         case NV10_3D_TEX_COLOR_KEY(1):
-            if (nv10_celsius_state_ok(d, celsius, 0))
-                raster->texture[(method - NV10_3D_TEX_COLOR_KEY(0)) >> 2].color_key = data;
+            raster->texture[(method - NV10_3D_TEX_COLOR_KEY(0)) >> 2].color_key = data;
             return 1;
         case NV10_3D_VIEWPORT_CLIP_MODE:
             if (nv_pgraph_data_valid(d, data < 2))
@@ -1184,20 +1315,15 @@ nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
         }
         case NV10_3D_BLEND_COLOR: raster->blend_color = data; return 1;
         case NV15_3D_COLOR_LOGIC_OP_ENABLE: /* COLOR_LOGIC_OP_ENABLE: class 96h only, 56h lists it as illegal */
-            if (nv10_celsius_state_ok(d, celsius, data > 1))
-                raster->blend = (raster->blend & ~NV15_CELSIUS_LOGIC_OP_ENABLE) | (data ? NV15_CELSIUS_LOGIC_OP_ENABLE : 0);
+            raster->blend = (raster->blend & ~NV15_CELSIUS_LOGIC_OP_ENABLE) | (data ? NV15_CELSIUS_LOGIC_OP_ENABLE : 0);
             return 1;
         case NV15_3D_COLOR_LOGIC_OP_OP: /* COLOR_LOGIC_OP_OP: GL's CLEAR (1500h) to SET (150Fh) */
-            if (nv10_celsius_state_ok(d, celsius, (data & ~15u) != NV15_3D_COLOR_LOGIC_OP_OP_CLEAR))
-                raster->blend = (raster->blend & ~(15u << NV15_CELSIUS_LOGIC_OP_SHIFT)) |
-                                ((data & 15) << NV15_CELSIUS_LOGIC_OP_SHIFT);
+            raster->blend = (raster->blend & ~(15u << NV15_CELSIUS_LOGIC_OP_SHIFT)) |
+                            ((data & 15) << NV15_CELSIUS_LOGIC_OP_SHIFT);
             return 1;
-        case NV10_3D_BLEND_EQUATION: {
-            static const uint8_t equations[] = { NV10_CELSIUS_BLEND_ADD, 3, 4, 7, 0, 1 };
-            const unsigned index = data - NV10_3D_BLEND_EQUATION_FUNC_ADD;
-            raster->blend = (raster->blend & ~7u) | (index < sizeof(equations) ? equations[index] : 7);
+        case NV10_3D_BLEND_EQUATION:
+            raster->blend = (raster->blend & ~7u) | nv10_celsius_blend_equation(data);
             return 1;
-        }
         case NV10_3D_DEPTH_FUNC: raster->depth_func = data; return 1;
         case NV10_3D_COLOR_MASK: raster->color_mask = data & 0x01010101; return 1;
         case NV10_3D_DEPTH_WRITE_ENABLE: raster->depth_write = data & 1; return 1;
@@ -1225,31 +1351,15 @@ nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
             raster->texture_matrix_enable[(method - NV10_3D_TEX_MATRIX_ENABLE(0)) >> 2] = data & 1;
             return 1;
         case NV10_3D_VIEW_MATRIX_ENABLE: raster->tl_mode = data & 7; return 1;
-        case NV10_3D_POINT_SIZE:
-            if (nv10_celsius_state_ok(d, celsius, data >= 0x200 ? 2 : 0))
-                raster->point_size = data;
-            return 1;
-        case NV10_3D_UNK03F0:
-        case NV10_3D_PROVOKING_VERTEX: {
-            // A value past 3 (3F0h) or 1 (3F4h) is a data error, stored masked unless it raised.
-            const uint32_t mask  = method == NV10_3D_UNK03F0 ? 3 : 1;
-            const int      valid = nv_pgraph_data_valid(d, data <= mask);
-            if (nv10_celsius_state_ok(d, celsius, 0) && valid)
-                *(method == NV10_3D_UNK03F0 ? &celsius->raster_control : &raster->provoking_vertex) = data & mask;
-            return 1;
-        }
-        case NV10_3D_UNK03F8:
-            if (nv10_celsius_state_ok(d, celsius, data > 3))
-                celsius->raster_3f8 = data;
-            return 1;
+        case NV10_3D_POINT_SIZE: raster->point_size = data; return 1;
+        case NV10_3D_UNK03F8: celsius->raster_3f8 = data; return 1;
         case NV10_3D_VERTEX_COL_4I: celsius->vertex.color = data; return 1;
         case NV10_3D_VERTEX_COL2_3I: celsius->vertex.secondary = data; return 1;
         case NV10_3D_VERTEX_FOG_1F: celsius->vertex.fog = data; return 1;
         case NV10_3D_VERTEX_WGH_1F: celsius->vertex.weight = data; return 1;
         case NV10_3D_EDGEFLAG_ENABLE: celsius->vertex.edge = data & 1; return 1;
         case NV10_3D_VTXBUF_VALIDATE:
-        case NV10_3D_UNK0CF4: /* envytools' unkcf4 */
-            nv10_celsius_state_ok(d, celsius, 0);
+        case NV10_3D_UNK0CF4: /* envytools' unkcf0 and unkcf4: no effect known but the warning */
             return 1;
         case NV10_3D_XF_NOP:
         case NV10_3D_XF_SYNC:

@@ -431,7 +431,7 @@ if(BUILD_TESTING)
         "2d:DVD subpicture" "2d:DVD methods" "2d:M2MF negative pitch" "2d:M2MF methods" "2d:scaled image from YUV"
         "2d:scaled image (class 63)"
         "2d:M2MF bus time" "2d:palette bus time" "2d:notifier bus time"
-        "3d:open clip" "3d:NV10 triangle classes" "3d:D3D methods" "3d:Celsius state methods" "3d:Celsius draws without state" "3d:held across methods" "3d:held across scaled images" "3d:held across texture from CPU"
+        "3d:open clip" "3d:NV10 triangle classes" "3d:D3D methods" "3d:Celsius state methods" "3d:Celsius warnings ignore the value" "3d:Celsius draws without state" "3d:held across methods" "3d:held across scaled images" "3d:held across texture from CPU"
         "3d:held across surfaces" "3d:held across images" "3d:held across lines and triangles" "3d:held across M2MF"
         "3d:held DMA textures" "3d:DMA texture cache" "3d:texture map" "3d:busy time" "3d:Celsius logic op" "3d:Celsius spot methods"
         "3d:DMA texture bus time" "3d:vertex array bus time"
@@ -459,7 +459,7 @@ if(BUILD_TESTING)
         "pfifo:pushbuffer bus shared" "pfifo:manual switch DMA_CTL"
         "2d:M2MF bus time" "2d:palette bus time" "2d:notifier bus time"
         "2d:NV1 pattern (class 18)" "2d:NV3 GDI (class 4B)" "2d:NV3 surfaces (58h to 5Bh)" "2d:NV3 surface format"
-        "2d:context notifier binds" "2d:wrong-class binds" "2d:invalid methods" "2d:notify errors" "2d:notify without object" "2d:pattern R5G5B5 colours" "2d:context object formats" "2d:format methods" "2d:draws without state" "2d:surface methods" "2d:operation values" "3d:3D surface clip" "2d:rectangle slots" "3d:NV10 triangle classes" "3d:D3D methods" "3d:Celsius state methods" "3d:Celsius draws without state" "2d:beta1 class (12h)" "2d:hardware class lists" "2d:NV5 images" "2d:alternative class IDs" "2d:WAIT_FOR_IDLE" "2d:NV3 GDI binds" "2d:NV1 solid classes" "2d:NV1 blit" "2d:NV1 IFC" "2d:NV1 SIFC" "2d:NV1 SIFM" "2d:GDI fonts" "2d:15-bit images" "2d:solid color formats" "2d:image surface formats" "2d:blit surface formats" "2d:swizzled destinations" "2d:SIFM values" "2d:blend operations" "2d:methods never wait" "2d:flip values" "2d:DVD subpicture" "2d:DVD methods" "2d:M2MF methods" "2d:scaled image (class 63)" "2d:drawing takes no time" "2d:solid shape forms"
+        "2d:context notifier binds" "2d:wrong-class binds" "2d:invalid methods" "2d:notify errors" "2d:notify without object" "2d:pattern R5G5B5 colours" "2d:context object formats" "2d:format methods" "2d:draws without state" "2d:surface methods" "2d:operation values" "3d:3D surface clip" "2d:rectangle slots" "3d:NV10 triangle classes" "3d:D3D methods" "3d:Celsius state methods" "3d:Celsius warnings ignore the value" "3d:Celsius draws without state" "2d:beta1 class (12h)" "2d:hardware class lists" "2d:NV5 images" "2d:alternative class IDs" "2d:WAIT_FOR_IDLE" "2d:NV3 GDI binds" "2d:NV1 solid classes" "2d:NV1 blit" "2d:NV1 IFC" "2d:NV1 SIFC" "2d:NV1 SIFM" "2d:GDI fonts" "2d:15-bit images" "2d:solid color formats" "2d:image surface formats" "2d:blit surface formats" "2d:swizzled destinations" "2d:SIFM values" "2d:blend operations" "2d:methods never wait" "2d:flip values" "2d:DVD subpicture" "2d:DVD methods" "2d:M2MF methods" "2d:scaled image (class 63)" "2d:drawing takes no time" "2d:solid shape forms"
         "3d:Celsius 96h logic op" "3d:Celsius spot methods" "3d:DMA texture bus time" "3d:vertex array bus time")
     foreach(entry IN LISTS nv15_tests)
         string(FIND "${entry}" ":" colon)

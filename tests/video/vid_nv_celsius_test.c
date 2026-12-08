@@ -620,7 +620,9 @@ test_translate_once(void)
     for (unsigned v = 0; v < 3; v++)
         cls->method(d, cls, 0, 0, 0xc24, float_word(1.0f)); /* each completes a vertex */
     CHECK(draws == 2 && drawn.alpha_ref == 0x40, "no method changed the state: alpha ref %02x", drawn.alpha_ref);
+    cls->method(d, cls, 0, 0, 0xdfc, 0); /* state methods warn inside a primitive */
     cls->method(d, cls, 0, 0, 0x340, 0x60);
+    cls->method(d, cls, 0, 0, 0xdfc, 5);
     for (unsigned v = 0; v < 3; v++)
         cls->method(d, cls, 0, 0, 0xc24, float_word(1.0f));
     CHECK(drawn.alpha_ref == 0x60, "ALPHA_REF translates again: %02x", drawn.alpha_ref);
@@ -734,9 +736,9 @@ test_refused_starts(void)
     static const nv_chip_t chip = { .celsius_blend_mask = 0xffffffff };
     d->chip = &chip;
     cls->method(d, cls, 0, 0, 0x3e8, 1);
-    cls->method(d, cls, 0, 0, 0x304, 1);      /* blending */
-    cls->method(d, cls, 0, 0, 0x350, 0x8009); /* 8009h, no equation */
-    cls->method(d, cls, 0, 0, 0xdfc, 1);      /* points */
+    d->graph.ctx_control = 0x10010100;      /* PGRAPH holds channel 0 */
+    nv10_celsius_register_write(d, 0xe80, 8 | 7); /* blending, equation code 7: BLEND_EQUATION stores no such code */
+    cls->method(d, cls, 0, 0, 0xdfc, 1);    /* points */
     begins = draws = 0;
     CHECK(!cls->method(d, cls, 0, 0, 0xc24, float_word(1.0f)), "the refused point stalls the method");
     CHECK(begins == 1 && draws == 0, "it started once and drew nothing: %u, %u", begins, draws);

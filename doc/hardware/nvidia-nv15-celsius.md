@@ -267,9 +267,11 @@ enabling stencil on Z16.
   ignored with warning 4. Methods marked ok are accepted. Texture and combiner
   methods have no such check. NVIDIA's drivers never write `96h:0108h` and
   send no state methods inside a primitive, so they never rely on warnings.
-- The emulation warns on `0108h`, `02ACh`/`02B0h`, `03ECh`–`03F8h`,
-  `06F8h`–`0714h`, `0CF0h`/`0CF4h`, `0D40h`/`0D44h` and BEGIN_END; the other
-  W methods still take their value inside a primitive.
+- The emulation applies these rules to every W method and every value check
+  in the tables (envytools' `can_warn` methods): the method warns and the
+  state stays as it was. `03F0h` and `03F4h` raise their data error first,
+  then warn. Not modelled: VTXBUF_FMT's value warnings (`0D04h + 8a`), and
+  ENABLED_LIGHTS' data error for lights that are not contiguous.
 - Vectors are staged and committed together: a matrix row on its fourth word,
   an RGB or XYZ triple on its third word, an XYZW vector on its fourth word.
   Writing only part of a vector leaves the PIPE unchanged. NVIDIA's drivers
@@ -531,7 +533,7 @@ All take 0 or 1; other values give warning 1. All are **W**.
 
 ### Raster state methods
 
-All are **W**.
+All are **W**. A value the Data column does not list gives warning 1.
 
 | Method | Name | Data | MMIO |
 | --- | --- | --- | --- |
@@ -1904,10 +1906,6 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   ADD go through the class `55h` combiner, which can pair those colours with
   Av. CONTROL
   ORIGIN CORNER puts pixel centres at +0.5, CENTER at integers.
-- Warnings are not modelled. Values that hardware ignores with a warning are
-  stored or refused, and state changes inside a primitive are accepted, except
-  `96h:03ECh` and `96h:03F0h`, which are refused there. `96h:0110h` and
-  `96h:0CF0h` accept only 0.
 - Drawing: triangles go through the gfx3d bridge to gfx3d's software
   pipeline or to the host GPU backend chosen once per board (see
   [Verify](nvidia-nv15.md#verify)); there is no other renderer.
