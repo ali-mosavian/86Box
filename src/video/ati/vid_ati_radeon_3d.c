@@ -22,9 +22,10 @@
  *          whose viewport turns Y over [3]. A face's mode draws it, its
  *          edges or its corners. Flat shading takes FLAT_SHADE_VTX's
  *          vertex, 3 the last; solid shading RE_SOLID_COLOR (modelled).
- *          The Z bias adds SE_ZBIAS_CONSTANT and SE_ZBIAS_FACTOR times
- *          the triangle's steepest depth slope a pixel (modelled on
- *          Direct3D's and GL's offsets).
+ *          The Z bias adds SE_ZBIAS_CONSTANT to the depth of each
+ *          primitive whose kind's enable is set; SE_ZBIAS_FACTOR times a
+ *          triangle's depth slope is gfx3d's (vid_ati_radeon_gfx3d.c), so
+ *          a face drawn as its edges or corners takes the constant alone.
  *
  *          A TCL draw (VF_CNTL's TCL_ENABLE) takes its vertices through
  *          the TCL (vid_ati_radeon_tcl.c) into clip space first, then
@@ -453,38 +454,20 @@ shade(const radeon_t *dev, radeon_vertex_t *v, unsigned n, const radeon_vertex_t
     }
 }
 
-/* The Z bias of a primitive of n vertices while its kind's enable
-   (SE_ZBIAS_POINT, _LINE or _TRI) is set: a polygon's slope is that of
-   the first triangle of its fan with an area, a line's or a point's
-   none. */
+/* The Z bias the setup engine adds to a primitive while its kind's enable
+   (SE_ZBIAS_POINT, _LINE or _TRI) is set: SE_ZBIAS_CONSTANT. */
 static float
-zbias(const radeon_t *dev, const radeon_vertex_t *v, unsigned n, uint32_t enable)
+zbias(const radeon_t *dev, uint32_t enable)
 {
-    const float k     = radeon_reg_float(dev, R3D_SE_ZBIAS_CONSTANT);
-    float       slope = 0.0f;
-
     if (!(ati_regs_stored(&dev->regs, R3D_SE_CNTL) & enable))
         return 0.0f;
-    for (unsigned i = 1; (enable == SE_ZBIAS_TRI) && ((i + 1) < n); i++) {
-        const float ax = v[i].x - v[0].x, ay = v[i].y - v[0].y, az = v[i].z - v[0].z;
-        const float bx = v[i + 1].x - v[0].x, by = v[i + 1].y - v[0].y, bz = v[i + 1].z - v[0].z;
-        const float area = ax * by - bx * ay;
-
-        if (area != 0.0f) {
-            const float dzdx = (az * by - bz * ay) / area;
-            const float dzdy = (ax * bz - bx * az) / area;
-
-            slope = fmaxf(fabsf(dzdx), fabsf(dzdy));
-            break;
-        }
-    }
-    return radeon_reg_float(dev, R3D_SE_ZBIAS_FACTOR) * slope + k;
+    return radeon_reg_float(dev, R3D_SE_ZBIAS_CONSTANT);
 }
 
 static void
 biased(const radeon_t *dev, radeon_vertex_t *v, unsigned n, uint32_t enable)
 {
-    const float b = zbias(dev, v, n, enable);
+    const float b = zbias(dev, enable);
 
     for (unsigned i = 0; i < n; i++)
         v[i].z += b;

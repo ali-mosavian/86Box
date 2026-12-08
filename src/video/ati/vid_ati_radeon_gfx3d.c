@@ -90,6 +90,13 @@
  *          AUTO_RESET and start 0 its init sets, so every Direct3D line
  *          starts the pattern again [5].
  *
+ *          SE_ZBIAS_FACTOR, while SE_CNTL's ZBIAS_ENABLE_TRI is set, is
+ *          gfx3d's slope-scaled depth bias: each triangle's depth moves by
+ *          the factor times its steeper depth slope a pixel, Mesa writing
+ *          glPolygonOffset's factor there as it is [6] (the larger slope
+ *          modelled on GL's and Direct3D's offsets). The setup engine
+ *          adds SE_ZBIAS_CONSTANT itself (vid_ati_radeon_3d.c).
+ *
  *          RB3D_BLENDCNTL takes its factors as GL's (32 to 42) or as
  *          Direct3D's D3DBLEND values (1 to 13): Catalyst's Direct3D
  *          driver writes 01020000h (ONE, ZERO), 06050000h (SRCALPHA,
@@ -127,7 +134,9 @@
  *              TXFILTER's WRAPEN_S [22] and WRAPEN_T [26]).
  *
  *          [6] Mesa, src/mesa/drivers/dri/radeon/radeon_state.c
- *              (radeonStencilOpSeparate: "radeon 7200 have stencil bug")
+ *              (radeonStencilOpSeparate: "radeon 7200 have stencil bug";
+ *              radeonPolygonOffset: SE_ZBIAS_FACTOR glPolygonOffset's
+ *              factor, SE_ZBIAS_CONSTANT its units over the depth's range)
  *              and radeon_screen.c (RADEON_CHIPSET_BROKEN_STENCIL, and
  *              RADEON_CHIPSET_DEPTH_ALWAYS_TILED on the R100, not the
  *              RV100), radeon_fbo.c (get_depth_z32, get_depth_z16).
@@ -1062,6 +1071,7 @@ radeon_gfx3d_begin(radeon_t *dev)
     st->fog               = !!(pp & PP_FOG);
     st->fog_color         = reg(dev, R3D_PP_FOG_COLOR) & 0xffffff;
     fog_table(dev, st);
+    st->depth_slope_bias  = (reg(dev, R3D_SE_CNTL) & SE_ZBIAS_TRI) ? radeon_reg_float(dev, R3D_SE_ZBIAS_FACTOR) : 0.0f;
     dev->r3d.pixel_center = (reg(dev, R3D_SE_CNTL) & SE_PIX_CENTER_OGL) ? 0.5f : 0.0f;
     dev->r3d.w_scale      = (reg(dev, R3D_SE_COORD_FMT) & SE_W0_NORMALIZE) ? radeon_reg_float(dev, R3D_SE_W0_RANGE) : 1.0f;
     return 1;

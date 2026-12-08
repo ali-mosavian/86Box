@@ -7075,6 +7075,42 @@ threed_depth_tiling_tests(void)
     }
 }
 
+/* The Z bias: Mesa writes glPolygonOffset's factor to SE_ZBIAS_FACTOR and
+   its units over the depth's maximum to SE_ZBIAS_CONSTANT
+   (radeonPolygonOffset), so the factor weighs GL's depth slope, which GL
+   1.2.1 (3.5.5) lets be the larger of |dz/dx| and |dz/dy|: gfx3d's
+   slope-scaled depth bias, under ZBIAS_ENABLE_TRI. Z 0.25 to 0.75 across
+   56 pixels, factor 2: 2 x 0.5 / 56 of the range above the plain depth. */
+static void
+threed_zbias_tests(void)
+{
+    const uint32_t tri[] = { VF_D3D, VF_TRIS | (3u << VF_NUM_SHIFT),
+                             fl(4.0f), fl(4.0f), fl(0.25f), fl(1.0f), 0xffffffff, 0xff000000,
+                             fl(60.0f), fl(4.0f), fl(0.75f), fl(1.0f), 0xffffffff, 0xff000000,
+                             fl(4.0f), fl(60.0f), fl(0.25f), fl(1.0f), 0xffffffff, 0xff000000 };
+    const double   plain = 0.5 * 65535.0;
+    const double   slope = 2.0 * 0.5 / 56.0 * 65535.0;
+
+    threed_open();
+    wr(R3D_RB3D_DEPTHOFFSET, FB + R3D_DEPTH);
+    wr(R3D_RB3D_DEPTHPITCH, 256);
+    wr(R3D_RB3D_CNTL, (4 << RB3D_FORMAT_SHIFT) | RB3D_Z);
+    wr(R3D_RB3D_ZSTENCILCNTL, ZS_Z_WRITE | (7u << ZS_Z_TEST_SHIFT));
+    wr(R3D_SE_ZBIAS_FACTOR, fl(2.0f));
+    wr(R3D_SE_CNTL, SE_D3D | SE_ZBIAS_TRI);
+    packet3(0x29, sizeof(tri) / 4, tri);
+    CHECK(dev->r3d.state.depth_slope_bias == 2.0f);
+    CHECK(fabs(depth(32, 10) - (plain + slope)) <= 2.0);
+    wr(R3D_SE_ZBIAS_CONSTANT, fl(0.125f));
+    packet3(0x29, sizeof(tri) / 4, tri);
+    CHECK(fabs(depth(32, 10) - (plain + slope + 0.125 * 65535.0)) <= 2.0);
+    wr(R3D_SE_CNTL, SE_D3D | SE_ZBIAS_LINE | SE_ZBIAS_POINT);
+    packet3(0x29, sizeof(tri) / 4, tri);
+    CHECK(dev->r3d.state.depth_slope_bias == 0.0f);
+    CHECK(fabs(depth(32, 10) - plain) <= 2.0);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* A depth surface, SURFn_INFO TILE_MODE 2 (32-bit) or 3 (16-bit), shows
    the CPU the depth tiles as rows of PITCHSEL octwords: the DDX gives
    the R100's DRI depth buffer one and relies on it to translate
@@ -10988,6 +11024,7 @@ main(void)
     threed_w_buffer_tests();
     threed_stencil_tests();
     threed_depth_tiling_tests();
+    threed_zbias_tests();
     surface_depth_tests();
     threed_rect_tests();
     threed_pixel_tests();

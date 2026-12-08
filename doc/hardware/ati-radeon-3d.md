@@ -340,7 +340,7 @@ SE_PORT_DATA0; a new SE_VF_CNTL drops a draw not yet whole.
 | SE_VPORT_XSCALE, XOFFSET (1D98h, 1D9Ch) | float | X = x·XSCALE + XOFFSET under VPORT_XY |
 | SE_VPORT_YSCALE, YOFFSET (1DA0h, 1DA4h) | float | Y = y·YSCALE + YOFFSET under VPORT_XY |
 | SE_VPORT_ZSCALE, ZOFFSET (1DA8h, 1DACh) | float | Z = z·ZSCALE + ZOFFSET under VPORT_Z |
-| SE_ZBIAS_FACTOR (1DB0h) | float | Times the depth slope |
+| SE_ZBIAS_FACTOR (1DB0h) | float | Times a triangle's depth slope |
 | SE_ZBIAS_CONSTANT (1DB4h) | float | Added in depth units (0.0-1.0) |
 | SE_LINE_WIDTH (1DB8h) | U6.4 in [9:0], 1.0 = 10h | Width with WIDELINE_ENABLE |
 
@@ -1178,7 +1178,8 @@ provoking vertex (flat: FLAT_SHADE_VTX, clamped to the primitive's last vertex),
 diffuse (packed B [7:0], G, R, A [31:24]) and 0 for specular and fog (model).
 
 Z bias (model, after Direct3D's and OpenGL's polygon offsets; Mesa's units): for triangles under ZBIAS_ENABLE_TRI,
-Z += ZBIAS_FACTOR × max(|∂Z/∂X|, |∂Z/∂Y|) + ZBIAS_CONSTANT; for lines and points under their enables, Z +=
+Z += ZBIAS_FACTOR × max(|∂Z/∂X|, |∂Z/∂Y|) + ZBIAS_CONSTANT, the slope term gfx3d's slope-scaled depth bias, taken
+per triangle; for lines and points under their enables, and a face drawn as its edges or corners, Z +=
 ZBIAS_CONSTANT.
 
 ### Filters, LOD and wraps
@@ -1435,6 +1436,7 @@ The 3D functions:
 | `threed_i8_alpha_tests` | I8's alpha is I with and without ALPHA_IN_MAP, through an alpha test |
 | `threed_stencil_tests` | Stencil ops 3-7 on the RV100 as Mesa's header has them, and on the R100 with its stencil-op bug |
 | `threed_depth_tiling_tests` | The R100's depth at Mesa's tiled addresses in formats 0, 2 and 4 and through a Z-mask clear; the RV100's in rows |
+| `threed_zbias_tests` | ZBIAS_FACTOR as gfx3d's slope-scaled depth bias under ZBIAS_ENABLE_TRI only, the constant added on top |
 | `threed_w_buffer_tests` | DEPTH_FORMAT 7, 9, 11, SE_W0_RANGE under W0_NORMALIZE, the drivers' W clears |
 | `threed_cube_map_tests` | Faces at PP_CUBIC_OFFSET and TXOFFSET on each unit, both face orders, faces behind the GART, a bump map on a cube map's set |
 | `threed_vertex_buffer_tests` | 2Fh with 28h and 2Ah, two arrays, 23h listed and indexed, with [1] 4 and 0, a TCL draw on the RV100 |
@@ -1459,7 +1461,8 @@ backend (`software`, `opengl`, `vulkan`, `metal`); `RADEON_JIT` turns gfx3d's sp
 - How the chip picks the fourth corner of a rectangle (all traced orders have the right angle first or second) and
   its rasterization rules: snapping detail and the pixel centre. The fill convention is Direct3D's top-left rule,
   which the part's Direct3D drivers must meet (DirectX 7 SDK, Rasterization Rules; `threed_fill_rule_tests`).
-- The Z bias slope (the model uses the larger of the two screen-space slopes); BADVTX_CULL_DISABLE.
+- The Z bias slope (the model uses the larger of the two screen-space slopes) and whether a face drawn as its edges
+  or corners takes it; BADVTX_CULL_DISABLE.
 - SOLID shading of specular and fog; MMIO draws of walks other than 3, a draw cut short, SE_PORT_DATA0 reads.
 - TCL_BYPASS against VF_CNTL TCL_ENABLE: which one routes a draw, and what a TCL draw does on the RV100.
 - Whether the R100 family honours AUX_SCISSOR_CNTL as the R200 headers define it (Catalyst programs it on the RV100).
@@ -1494,8 +1497,8 @@ These are 86Box's choices where no source decides, not hardware behaviour.
   walk other than 3 starts no draw, and SE_PORT_DATA0 reads 0; a TCL draw on the RV100 draws nothing.
 - Rectangles: the fourth corner from the right angle, every attribute linear across the rectangle.
 - Setup: snapping, winding by area, face modes, provoking vertex clamp, solid specular and fog 0, Z bias slope as in
-  [Formats and arithmetic](#culling-shading-and-z-bias); points one pixel; wide lines only with WIDELINE_ENABLE and
-  widths above 1.
+  [Formats and arithmetic](#culling-shading-and-z-bias), none for a face's edges or corners; points one pixel; wide
+  lines only with WIDELINE_ENABLE and widths above 1.
 - Colour: formats 3, 4, 6, 7, 8, 15; a buffer outside MC_FB_LOCATION draws nothing; macro wins when both tile bits
   are set; macro tiles as eight 256-byte rows. Dither is an ordered 4×4 dither for every mode; ROUND_ENABLE rounds.
 - Depth: the R100's tiles count from RB3D_DEPTHOFFSET, aligned or not; the RV100's depth is in rows whatever
