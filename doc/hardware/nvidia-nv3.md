@@ -175,7 +175,8 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   `nv3_mini` (whose names these are), and an emulator watch on the slots
   and the objects' first dwords over nvclass's two-channel cases: 4 runs
   kept the 0 and went on; in 1 the pool wrote the link, and its crash
-  dump frees the slot the second channel's ITM held.
+  dump frees the slot the second channel's ITM held. nvclass syncs its
+  second channel before freeing it, which loads that context.
 - **NVIDIA 3.37 for Windows 9x** (`nv3disp.drv`, `nv3.vxd`, `nv3rm.vxd`,
   `nv3dd32.dll`, `nv3ogl.dll`): PIO into channel 0 as well. Methods for
   objects the hardware does not take raise PFIFO's cache error; the resource

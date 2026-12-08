@@ -1995,8 +1995,16 @@ int fe_main(int argc, char **argv)
     nvc_run_lists(&n, argc, argv, lists);
 
 out:
-    if (other_open)
+    if (other_open) {
+        /* The RM drops an image to memory's element in its DMA's list only while the object's channel has PGRAPH
+           (grDeleteImageMem); one left makes dmaDelete free a slot of the element table with the client, a bug
+           check on XP. A sync in the second channel loads its context before it goes. */
+        if (!enter_other(&n)) {
+            nv3_sync(&n, "second channel before its free");
+            leave_other();
+        }
         nvc_log(&n, "free second channel: RM status %08X", rm_free(H_DEVICE, other.handle));
+    }
     nvc_log(&n, "free channel: RM status %08X", rm_free(H_DEVICE, chan_handle));
     nvc_log(&n, "free client: RM status %08X", rm_free(0, client));
 done:
