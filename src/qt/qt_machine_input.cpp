@@ -193,6 +193,18 @@ EmulatorInput::eventFilter(QObject *watched, QEvent *event)
     return true;
 }
 
+/* The screen the pointer last met, in the captured window; the whole
+   window before it met one there */
+QRect
+EmulatorInput::heldScreen() const
+{
+    if (!held)
+        return {};
+    if (lastScreen && (lastScreen->window() == held))
+        return lastScreen->mapRectToScene(QRectF(0, 0, lastScreen->width(), lastScreen->height())).toAlignedRect();
+    return QRect(QPoint(), held->size());
+}
+
 bool
 EmulatorInput::captured() const
 {
@@ -212,7 +224,7 @@ EmulatorInput::setCaptured(bool on)
         mouse_capture = 1;
         held          = window;
         QGuiApplication::setOverrideCursor(Qt::BlankCursor);
-        grab->capture(window);
+        grab->capture(window, heldScreen());
     } else {
         mouse_capture = 0;
         grab->release();
@@ -309,13 +321,13 @@ EmulatorInput::pointer(const GuestPointer &event)
             mouse_tablet_in_proximity = 0;
             updateCursor();
             if (mouse_capture && held)
-                grab->left(held);
+                grab->left(held, heldScreen());
             return true;
 
         case GuestPointer::Move:
             place(event);
             if (mouse_capture && held)
-                return grab->moved(held, event.windowPosition.toPoint());
+                return grab->moved(held, heldScreen(), event.windowPosition.toPoint());
             return mouse_input_mode >= 1;
 
         case GuestPointer::Press:

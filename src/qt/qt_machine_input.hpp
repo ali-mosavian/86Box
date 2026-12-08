@@ -88,6 +88,8 @@ private:
     void buttons(const GuestPointer &event, bool down);
     void place(const GuestPointer &event);
     int  screenOf(const GuestPointer &event) const;
+    /* Where the captured pointer stays, in its window */
+    QRect heldScreen() const;
 
     EmulatorKeyPort              keyboard;
     MachineShortcuts             commandKeys;

@@ -29,6 +29,7 @@
 #include <QCoreApplication>
 #include <QGuiApplication>
 #include <QPointer>
+#include <QRectF>
 #include <QWindow>
 
 #include <atomic>
@@ -305,7 +306,8 @@ private:
 };
 
 /* The mouse's raw movement, buttons and wheel, read on a thread of its own
-   while captured; the pointer stays hidden in the window */
+   while captured; the pointer stays hidden on the guest's screen, kept off
+   the window's bars and edges, whose clicks would be the window's */
 class RawInputGrab final : public PointerGrab {
 public:
     RawInputGrab()
@@ -341,10 +343,10 @@ public:
         free(buffer);
     }
 
-    void capture(QWindow *window) override
+    void capture(QWindow *window, const QRect &screen) override
     {
         held = window;
-        clip();
+        clip(screen);
     }
 
     void release() override
@@ -354,22 +356,27 @@ public:
     }
 
     /* The raw input is the movement; the window's own moves only keep the
-       clip on a window that moved or grew */
-    bool moved(QWindow *, const QPoint &) override
+       clip on a screen that moved or grew */
+    bool moved(QWindow *, const QRect &screen, const QPoint &) override
     {
-        clip();
+        clip(screen);
         return true;
     }
 
-    void left(QWindow *) override { clip(); }
+    void left(QWindow *, const QRect &screen) override { clip(screen); }
     bool takesButtons() const override { return true; }
 
 private:
-    void clip()
+    /* The screen in Windows' pixels, from the window's client area, which
+       Qt's window coordinates start at */
+    void clip(const QRect &screen)
     {
-        RECT rect;
-        if (held && GetWindowRect(reinterpret_cast<HWND>(held->winId()), &rect))
-            ClipCursor(&rect);
+        POINT origin { 0, 0 };
+        if (!held || !ClientToScreen(reinterpret_cast<HWND>(held->winId()), &origin))
+            return;
+        const QRect native = QRectF(QPointF(screen.topLeft()) * held->devicePixelRatio(), QSizeF(screen.size()) * held->devicePixelRatio()).toRect();
+        const RECT  rect { origin.x + native.left(), origin.y + native.top(), origin.x + native.left() + native.width(), origin.y + native.top() + native.height() };
+        ClipCursor(&rect);
     }
 
     static DWORD WINAPI run(void *param)

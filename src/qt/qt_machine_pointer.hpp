@@ -19,6 +19,7 @@
 #define QT_MACHINE_POINTER_HPP
 
 #include <QPoint>
+#include <QRect>
 
 #include <memory>
 
@@ -33,15 +34,16 @@ public:
        EMU86BOX_MOUSE names: "xinput2", "wayland", "evdev" or "qt" */
     static std::unique_ptr<PointerGrab> make();
 
-    /* Holds the pointer in a window, hidden */
-    virtual void capture(QWindow *window) = 0;
-    virtual void release()                = 0;
+    /* Holds the pointer hidden in a window, on the guest's screen there (in
+       the window's coordinates): a click is the guest's, never the bars' */
+    virtual void capture(QWindow *window, const QRect &screen) = 0;
+    virtual void release()                                     = 0;
 
-    /* The window's pointer moved while captured, to a point in it. Returns
-       whether the move is used up. */
-    virtual bool moved(QWindow *window, const QPoint &at) = 0;
-    /* The pointer left the window while captured */
-    virtual void left(QWindow *window) = 0;
+    /* The window's pointer moved while captured, to a point in it; the
+       screen is where it is now. Returns whether the move is used up. */
+    virtual bool moved(QWindow *window, const QRect &screen, const QPoint &at) = 0;
+    /* The pointer left the screen while captured */
+    virtual void left(QWindow *window, const QRect &screen) = 0;
     /* Whether the guest's mouse buttons and wheel come from somewhere other
        than the window while captured */
     virtual bool takesButtons() const { return false; }

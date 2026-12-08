@@ -141,10 +141,10 @@ private:
    movement, the buttons and the wheel */
 class CocoaGrab final : public PointerGrab {
 public:
-    void capture(QWindow *) override { CGAssociateMouseAndMouseCursorPosition(false); }
+    void capture(QWindow *, const QRect &) override { CGAssociateMouseAndMouseCursorPosition(false); }
     void release() override { CGAssociateMouseAndMouseCursorPosition(true); }
-    bool moved(QWindow *, const QPoint &) override { return true; }
-    void left(QWindow *) override { }
+    bool moved(QWindow *, const QRect &, const QPoint &) override { return true; }
+    void left(QWindow *, const QRect &) override { }
     bool takesButtons() const override { return true; }
 };
 

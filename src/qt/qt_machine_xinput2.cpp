@@ -114,11 +114,11 @@ public:
             XCloseDisplay(display);
     }
 
-    void capture(QWindow *window) override
+    void capture(QWindow *window, const QRect &screen) override
     {
         window->setMouseGrabEnabled(true);
         held = window;
-        follow(window);
+        follow(window, screen);
     }
 
     void release() override
@@ -128,25 +128,25 @@ public:
         held = nullptr;
     }
 
-    bool moved(QWindow *window, const QPoint &) override
+    bool moved(QWindow *window, const QRect &screen, const QPoint &) override
     {
-        follow(window);
+        follow(window, screen);
         QCursor::setPos(window->screen(), QPoint(middleX, middleY));
         return true;
     }
 
-    void left(QWindow *window) override
+    void left(QWindow *window, const QRect &screen) override
     {
-        follow(window);
+        follow(window, screen);
         QCursor::setPos(window->screen(), QPoint(middleX, middleY));
     }
 
 private:
-    /* Where the reader keeps the pointer: the window's middle on the
-       screen, which moves with the window */
-    void follow(QWindow *window)
+    /* Where the reader keeps the pointer: the middle of the guest's screen
+       in the window, which moves with the window */
+    void follow(QWindow *window, const QRect &screen)
     {
-        const QPoint middle = window->mapToGlobal(QPoint(window->width() / 2, window->height() / 2));
+        const QPoint middle = window->mapToGlobal(screen.center());
         middleX             = middle.x();
         middleY             = middle.y();
         target              = window->winId();

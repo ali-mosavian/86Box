@@ -43,14 +43,8 @@ std::unique_ptr<PointerGrab> makeXInput2Grab();
 
 namespace {
 
-QPoint
-middleOf(const QWindow *window)
-{
-    return QPoint(window->width() / 2, window->height() / 2);
-}
-
 /* The window's own pointer moves are the movement; each puts the pointer
-   back in the middle. Where nothing better is there. */
+   back in the screen's middle. Where nothing better is there. */
 class WindowGrab : public PointerGrab {
 public:
     /* Moves may come from elsewhere, so the window only keeps the pointer
@@ -60,11 +54,11 @@ public:
     {
     }
 
-    void capture(QWindow *window) override
+    void capture(QWindow *window, const QRect &screen) override
     {
         window->setMouseGrabEnabled(true);
         held = window;
-        centre(window);
+        centre(window, screen);
     }
 
     void release() override
@@ -74,23 +68,23 @@ public:
         held = nullptr;
     }
 
-    bool moved(QWindow *window, const QPoint &at) override
+    bool moved(QWindow *window, const QRect &screen, const QPoint &at) override
     {
         /* Putting the pointer back moves it to the middle, which counts
            for nothing */
-        const QPoint step = at - middleOf(window);
+        const QPoint step = at - screen.center();
         if (step.isNull())
             return true;
         if (counting)
             mouse_scale(step.x(), step.y());
-        centre(window);
+        centre(window, screen);
         return true;
     }
 
-    void left(QWindow *window) override { centre(window); }
+    void left(QWindow *window, const QRect &screen) override { centre(window, screen); }
 
 private:
-    static void centre(QWindow *window) { QCursor::setPos(window->screen(), window->mapToGlobal(middleOf(window))); }
+    static void centre(QWindow *window, const QRect &screen) { QCursor::setPos(window->screen(), window->mapToGlobal(screen.center())); }
 
     bool     counting;
     QWindow *held = nullptr;
@@ -103,10 +97,10 @@ public:
     WaylandGrab() { wl_init(); }
 
     /* The desktop's shortcuts follow the app's system keys instead */
-    void capture(QWindow *window) override { wl_pointer_capture(window); }
+    void capture(QWindow *window, const QRect &) override { wl_pointer_capture(window); }
     void release() override { wl_mouse_uncapture(); }
-    bool moved(QWindow *, const QPoint &) override { return true; }
-    void left(QWindow *) override { }
+    bool moved(QWindow *, const QRect &, const QPoint &) override { return true; }
+    void left(QWindow *, const QRect &) override { }
 };
 #endif
 
