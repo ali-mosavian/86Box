@@ -150,6 +150,13 @@ static const ati_ov0_field_t radeon_ov0_resets[] = {
     { 0x04dc,                   0x00000008 }, /* OV0_FLAG_CNTRL */
 };
 
+/* The registers that keep only their fields [1]; the other bits read 0. */
+static const ati_ov0_field_t radeon_ov0_fields[] = {
+    { ATI_OV0_Y_X_START, 0x1fff1fff      },
+    { ATI_OV0_Y_X_END,   0x1fff1fff      },
+    { OV0_PIPELINE_CNTL, DISP_PIPE_DELAY },
+};
+
 static void radeon_ov0_update(void *priv);
 
 static const ati_ov0_chip_t radeon_ov0_chip = {
@@ -157,6 +164,8 @@ static const ati_ov0_chip_t radeon_ov0_chip = {
     .nbuffered      = sizeof(radeon_ov0_buffered) / sizeof(radeon_ov0_buffered[0]),
     .resets         = radeon_ov0_resets,
     .nresets        = sizeof(radeon_ov0_resets) / sizeof(radeon_ov0_resets[0]),
+    .fields         = radeon_ov0_fields,
+    .nfields        = sizeof(radeon_ov0_fields) / sizeof(radeon_ov0_fields[0]),
     .window         = 0x1fff1fff,
     .p1_end         = 0x0fff,
     .p23_end        = 0x07ff,

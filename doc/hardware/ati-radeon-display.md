@@ -851,6 +851,8 @@ OV0_DOUBLE_BUFFER_REGS list). Pages are M6 RRG.
 
 The DDX names 408h OV0_EXCLUSIVE_HORZ and 40Ch OV0_EXCLUSIVE_VERT and writes 408h 0; 4E0h is its OV0_COLOUR_CNTL.
 Both video BIOSes write OV0_FLAG_CNTRL 108h (FORCE) at POST (traced).
+Bits outside the guide's fields read 0 in OV0_Y_X_START and _END ([12:0], [28:16]) and OV0_PIPELINE_CNTL ([3:0]);
+the other registers keep every bit written.
 OV1_* place the overlay on CRTC2 (with OV0_SCALE_CNTL.CRTC_SEL); not modelled.
 
 ### OV0_SCALE_CNTL (MMIO 420h)
@@ -1342,6 +1344,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `overlay_gamma_tests` (called from `overlay_tests`) | The 7189 gamma 1.1 segments through the overlay |
 | `overlay_flip_readback_tests` | OV0_FLIP_READBACK 0 after reset |
 | `overlay_submit_history_tests` | OV0_SUBMIT_HISTORY after three flips, read only |
+| `overlay_window_fields_tests` | The window and pipeline registers' fields |
 | `irq_tests` | GEN_INT_CNTL and GEN_INT_STATUS as Linux drives them |
 | `trace_tests` | BOX_VIDEO_TRACE lines for MMIO, PLL and VGA accesses, and unclaimed registers |
 

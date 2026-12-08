@@ -69,6 +69,17 @@
 /* Latch model.                                                        */
 /* ------------------------------------------------------------------ */
 
+/* The mask a chip's table gives block register idx, none for a
+   register the table does not list. */
+static uint32_t
+ov0_field(const ati_ov0_field_t *table, unsigned int n, int idx, uint32_t none)
+{
+    for (unsigned int i = 0; i < n; i++)
+        if (ATI_OV0_REG(table[i].off) == (uint32_t) idx)
+            return table[i].mask;
+    return none;
+}
+
 /* The double-buffered field mask of block register idx, 0 for a
    register with none. With OV0_DOUBLE_BUFFER_REGS (bit 24 of
    OV0_SCALE_CNTL) set, these fields move from the programmed register
@@ -82,10 +93,7 @@
 static uint32_t
 ov0_buffered_mask(const ati_ov0_t *ov0, int idx)
 {
-    for (unsigned int i = 0; i < ov0->chip->nbuffered; i++)
-        if (ATI_OV0_REG(ov0->chip->buffered[i].off) == (uint32_t) idx)
-            return ov0->chip->buffered[i].mask;
-    return 0;
+    return ov0_field(ov0->chip->buffered, ov0->chip->nbuffered, idx, 0);
 }
 
 /* Whether the double-buffered fields wait for the vertical blank. The
@@ -386,7 +394,9 @@ ati_ov0_write(ati_ov0_t *ov0, uint32_t off, uint32_t val, uint32_t mask)
     if ((off == ATI_OV0_AUTO_FLIP_CNTL) && (mask & ATI_OV0_SOFT_EOF_TOGGLE)
         && ((val ^ ov0->shadow[idx]) & ATI_OV0_SOFT_EOF_TOGGLE))
         ov0->flip_taken = 0;
-    ov0->shadow[idx] = (ov0->shadow[idx] & ~mask) | (val & mask);
+    /* A register keeps only the bits its chip gives it; the rest read 0. */
+    ov0->shadow[idx] = ((ov0->shadow[idx] & ~mask) | (val & mask))
+        & ov0_field(ov0->chip->fields, ov0->chip->nfields, idx, 0xffffffff);
 
     /* With the lock clear, a write is published at once: its bits
        outside the double-buffered fields reach the active set, and the

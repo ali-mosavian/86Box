@@ -911,7 +911,8 @@ void ati_mark_changed(struct svga_t *svga, uint32_t vram_mask, uint32_t addr, ui
 #define ATI_OV0_DEINT_PAT_PNTR_SHIFT 24
 #define ATI_OV0_DEINT_PAT_LEN_SHIFT  28
 
-/* A register's double-buffered bits. */
+/* A register's bits of one kind: double buffered, its reset value or
+   the bits it keeps. */
 typedef struct ati_ov0_field_t {
     uint32_t off;
     uint32_t mask;
@@ -923,6 +924,8 @@ typedef struct ati_ov0_chip_t {
     unsigned int           nbuffered;
     const ati_ov0_field_t *resets; /* registers not 0 at reset: their values in mask */
     unsigned int           nresets;
+    const ati_ov0_field_t *fields; /* registers that keep only some bits: those bits, the rest read 0 */
+    unsigned int           nfields;
     uint32_t               window;        /* OV0_Y_X_START and OV0_Y_X_END: x in the low half, y in the high */
     uint32_t               p1_end;        /* OV0_P1_X_END */
     uint32_t               p23_end;       /* OV0_P2_X_END and OV0_P3_X_END */
