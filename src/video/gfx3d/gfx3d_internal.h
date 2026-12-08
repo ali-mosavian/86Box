@@ -188,12 +188,35 @@ extern void gfx3d_buffer_span(const gfx3d_buffer_t *b, unsigned int bytes, int x
 /* The bytes of a memory of size bytes that a fill writes; none when its rectangle is empty or not of whole rows. */
 extern gfx3d_extent_t gfx3d_fill_footprint(const gfx3d_fill_t *fill, uint32_t size);
 
-#define GFX3D_DRAW_READS (GFX3D_MAX_TEXTURES * GFX3D_MAX_LEVELS)
+/* Whether a state bumps: its bump on, onto a stage that samples, from a slot there is. */
+static inline int
+gfx3d_bumps(const gfx3d_state_t *st)
+{
+    return st->bump.enable && (st->bump.target < st->textures) && (st->bump.target < GFX3D_MAX_TEXTURES)
+        && (st->bump.coord < GFX3D_MAX_TEXTURES);
+}
+
+#define GFX3D_SAMPLED_TEXTURES (GFX3D_MAX_TEXTURES + 1)
+
+/* The textures a draw samples into out: its stages', then its bump map. Returns how many. */
+static inline unsigned int
+gfx3d_sampled_textures(const gfx3d_state_t *st, const gfx3d_texture_t *out[GFX3D_SAMPLED_TEXTURES])
+{
+    unsigned int n = 0;
+
+    for (unsigned int i = 0; (i < st->textures) && (i < GFX3D_MAX_TEXTURES); i++)
+        out[n++] = &st->texture[i];
+    if (gfx3d_bumps(st))
+        out[n++] = &st->bump.map;
+    return n;
+}
+
+#define GFX3D_DRAW_READS (GFX3D_SAMPLED_TEXTURES * GFX3D_MAX_LEVELS)
 
 /* The bytes of the memory drawn to, of size bytes, that a draw of the state over columns x0 to x1 and rows y0 to y1,
-   inclusive and inside its clip, writes, its colour and depth buffers, and reads besides, its textures' levels; none
-   of those in memory of their own. Returns the writes, up to 2, and puts the reads, up to GFX3D_DRAW_READS, in
-   *nreads. */
+   inclusive and inside its clip, writes, its colour and depth buffers, and reads besides, the levels of the textures
+   it samples (gfx3d_sampled_textures); none of those in memory of their own. Returns the writes, up to 2, and puts
+   the reads, up to GFX3D_DRAW_READS, in *nreads. */
 extern unsigned int gfx3d_draw_footprint(const gfx3d_state_t *st, uint32_t size, int x0, int y0, int x1, int y1,
                                          gfx3d_extent_t writes[2], gfx3d_extent_t reads[GFX3D_DRAW_READS],
                                          unsigned int *nreads);

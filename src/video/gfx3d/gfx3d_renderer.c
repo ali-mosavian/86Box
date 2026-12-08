@@ -142,16 +142,18 @@ gfx3d_renderer_set_coverage(gfx3d_renderer_t *renderer, int count)
 gfx3d_coverage_t
 gfx3d_coverage_of(const gfx3d_state_t *state, uint64_t fragments)
 {
-    const unsigned int written = (state->color_write_mask & gfx3d_pack_color(state->color_format, 0xffffffff)) != 0;
-    const unsigned int color   = written ? gfx3d_bytes_per_pixel(state->color_format) : 0;
-    const unsigned int depth   = gfx3d_depth_bytes(state);
-    const unsigned int reads   = state->depth_test || state->stencil_test;
-    const unsigned int writes  = state->depth_write || (state->stencil_test && state->stencil_write_mask);
-    gfx3d_coverage_t   c;
-    uint64_t           bytes = (uint64_t) color * (1 + (state->blend != 0)) + (uint64_t) depth * (reads + writes);
+    const unsigned int     written = (state->color_write_mask & gfx3d_pack_color(state->color_format, 0xffffffff)) != 0;
+    const unsigned int     color   = written ? gfx3d_bytes_per_pixel(state->color_format) : 0;
+    const unsigned int     depth   = gfx3d_depth_bytes(state);
+    const unsigned int     reads   = state->depth_test || state->stencil_test;
+    const unsigned int     writes  = state->depth_write || (state->stencil_test && state->stencil_write_mask);
+    const gfx3d_texture_t *sampled[GFX3D_SAMPLED_TEXTURES];
+    const unsigned int     textures = gfx3d_sampled_textures(state, sampled);
+    gfx3d_coverage_t       c;
+    uint64_t               bytes = (uint64_t) color * (1 + (state->blend != 0)) + (uint64_t) depth * (reads + writes);
 
-    for (unsigned int i = 0; (i < state->textures) && (i < GFX3D_MAX_TEXTURES); i++) {
-        const unsigned int texel = gfx3d_bytes_per_pixel(state->texture[i].format);
+    for (unsigned int i = 0; i < textures; i++) {
+        const unsigned int texel = gfx3d_bytes_per_pixel(sampled[i]->format);
 
         bytes += texel ? texel : 1;
     }

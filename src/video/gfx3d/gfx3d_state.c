@@ -45,4 +45,6 @@ gfx3d_state_reset(gfx3d_state_t *state)
     state->blend_dst        = GFX3D_BLEND_ZERO;
     for (int i = 0; i < GFX3D_MAX_TEXTURES; i++)
         gfx3d_texture_reset(&state->texture[i]);
+    gfx3d_texture_reset(&state->bump.map);
+    state->bump.map.format = GFX3D_FMT_DUDV88;
 }

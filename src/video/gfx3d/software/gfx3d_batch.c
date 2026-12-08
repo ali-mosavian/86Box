@@ -450,14 +450,16 @@ batch_add(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, const bat
     const range_t      depth      = uses_depth ? rows_range(&st->depth_buffer, zbytes, y0, y1) : (range_t) { 0, 0 };
     const int          past       = (x0 <= x1)
         && (passes_row(&st->color_buffer, x0, x1, y0, y1, cbytes) || (uses_depth && passes_row(&st->depth_buffer, x0, x1, y0, y1, zbytes)));
-    const range_t none          = { 0, 0 };
-    range_t       sampled       = { 0, 0 };
-    int           sampled_other = 0;
-    uint32_t      index;
-    batch_draw_t *d;
+    const range_t          none          = { 0, 0 };
+    range_t                sampled       = { 0, 0 };
+    int                    sampled_other = 0;
+    uint32_t               index;
+    batch_draw_t          *d;
+    const gfx3d_texture_t *textures[GFX3D_SAMPLED_TEXTURES];
+    const unsigned int     ntextures = gfx3d_sampled_textures(st, textures);
 
-    for (unsigned int i = 0; (i < st->textures) && (i < GFX3D_MAX_TEXTURES); i++) {
-        const range_t t = texture_range(&b->mem, &st->texture[i], &sampled_other);
+    for (unsigned int i = 0; i < ntextures; i++) {
+        const range_t t = texture_range(&b->mem, textures[i], &sampled_other);
 
         widen(&sampled, &t);
     }

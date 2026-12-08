@@ -119,10 +119,12 @@ unsigned int
 gfx3d_draw_footprint(const gfx3d_state_t *st, uint32_t size, int x0, int y0, int x1, int y1, gfx3d_extent_t writes[2],
                      gfx3d_extent_t reads[GFX3D_DRAW_READS], unsigned int *nreads)
 {
-    const int    depth   = st->depth_test || st->depth_write || st->stencil_test;
-    unsigned int nwrites = 0;
-    uint64_t     begin;
-    uint64_t     end;
+    const int              depth = st->depth_test || st->depth_write || st->stencil_test;
+    const gfx3d_texture_t *sampled[GFX3D_SAMPLED_TEXTURES];
+    const unsigned int     textures = gfx3d_sampled_textures(st, sampled);
+    unsigned int           nwrites  = 0;
+    uint64_t               begin;
+    uint64_t               end;
 
     *nreads = 0;
     if ((x0 > x1) || (y0 > y1) || (x0 < 0) || (y0 < 0))
@@ -133,8 +135,8 @@ gfx3d_draw_footprint(const gfx3d_state_t *st, uint32_t size, int x0, int y0, int
     gfx3d_buffer_span(&st->depth_buffer, gfx3d_depth_bytes(st), x0, y0, x1, y1, &begin, &end);
     if (depth && !st->depth_buffer.memory)
         nwrites += (unsigned int) extent_of(begin, end, size, &writes[nwrites]);
-    for (unsigned int i = 0; (i < st->textures) && (i < GFX3D_MAX_TEXTURES); i++) {
-        const gfx3d_texture_t *tex = &st->texture[i];
+    for (unsigned int i = 0; i < textures; i++) {
+        const gfx3d_texture_t *tex = sampled[i];
 
         if (tex->memory)
             continue;

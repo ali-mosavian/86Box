@@ -339,6 +339,34 @@ stage_texel(const gfx3d_state_t *st, unsigned int i, uint32_t texel, uint32_t ma
     return 1;
 }
 
+/* Moves a stage's coordinates (s, t) by the bump map's texel at the pixel, as gfx3d_bump_t says. */
+static void
+bump_coords(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_attr_t *p, const gfx3d_attr_t *dx,
+            const gfx3d_attr_t *dy, float *s, float *t)
+{
+    const gfx3d_bump_t    *b     = &st->bump;
+    const gfx3d_texture_t *map   = &b->map;
+    const gfx3d_coord_t   *c     = &p->tex[b->coord];
+    float                  ms    = c->s;
+    float                  mt    = c->t;
+    int                    keyed = 0;
+    float                  lod;
+    uint32_t               texel;
+    float                  du;
+    float                  dv;
+
+    if (st->perspective && (c->w != 0.0f)) {
+        ms /= c->w;
+        mt /= c->w;
+    }
+    lod   = gfx3d_stage_needs_lod(map) ? texture_lod(st, map, c, &dx->tex[b->coord], &dy->tex[b->coord], ms, mt) : 0.0f;
+    texel = gfx3d_sample_texture(map->memory ? map->memory : mem, map, ms, mt, lod, &keyed);
+    du    = ((float) ((texel >> 16) & 0xff) - 128.0f) / 128.0f;
+    dv    = ((float) ((texel >> 8) & 0xff) - 128.0f) / 128.0f;
+    *s += b->matrix[0][0] * du + b->matrix[0][1] * dv;
+    *t += b->matrix[1][0] * du + b->matrix[1][1] * dv;
+}
+
 int
 gfx3d_sample_stage(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned int i, const gfx3d_attr_t *p,
                    const gfx3d_attr_t *dx, const gfx3d_attr_t *dy, gfx3d_inputs_t *in)
@@ -359,7 +387,9 @@ gfx3d_sample_stage(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned 
         s /= c->w;
         t /= c->w;
     }
-    lod   = needs_lod ? texture_lod(st, tex, c, &dx->tex[i], &dy->tex[i], s, t) : 0.0f;
+    lod = needs_lod ? texture_lod(st, tex, c, &dx->tex[i], &dy->tex[i], s, t) : 0.0f;
+    if (gfx3d_bumps(st) && (st->bump.target == i))
+        bump_coords(mem, st, p, dx, dy, &s, &t);
     texel = gfx3d_sample_texture(tmem, tex, s, t, lod, &keyed);
     if (keyed)
         return 0;

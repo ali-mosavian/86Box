@@ -60,6 +60,7 @@ gfx3d_bytes_per_pixel(gfx3d_format_t format)
         case GFX3D_FMT_YUYV:
         case GFX3D_FMT_UYVY:
         case GFX3D_FMT_Y16:
+        case GFX3D_FMT_DUDV88:
             return 2;
         case GFX3D_FMT_RGB888:
             return 3;
@@ -160,6 +161,8 @@ gfx3d_unpack_color(gfx3d_format_t format, uint32_t p, const uint32_t *palette)
         case GFX3D_FMT_AI88:
             i = p & 0xff;
             return argb((p >> 8) & 0xff, i, i, i);
+        case GFX3D_FMT_DUDV88:
+            return argb(0xff, (p & 0xff) ^ 0x80, ((p >> 8) & 0xff) ^ 0x80, 0xff);
         default:
             return 0;
     }

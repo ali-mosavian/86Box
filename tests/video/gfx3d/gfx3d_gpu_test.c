@@ -2331,9 +2331,9 @@ test_blit_lands_between_draws(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
    and the renderer stays on its backend: one with its colour and depth in the same bytes, one keyed on the nearest
    texel, one sampling a level in a memory of its own, one to a buffer outside video memory, one with a stencil and
    its destination alpha in a draw of its own, one whose blend rounds its sum once, one dithered as the Rage Pro
-   dithers, and one with a destination key. The device runs the other two draws alone, which its count of draws says
-   where the pixels differ by no more than the steps allowed. A line between two draws is drawn by the device as runs,
-   and is checked by its pixels. */
+   dithers, one with a destination key, and one with a bump map. The device runs the other two draws alone, which
+   its count of draws says where the pixels differ by no more than the steps allowed. A line between two draws is
+   drawn by the device as runs, and is checked by its pixels. */
 static void
 refused_draw_lands_in_memory(gfx3d_backend_t backend, const char *name, const gfx3d_state_t *st,
                              const gfx3d_state_t *refused, int line)
@@ -2525,6 +2525,21 @@ test_refused_draws_land_in_memory(gfx3d_backend_t backend)
     refused.combiner.color0                  = 0x00ff8040;
     refused.combiner.select_bits             = 1;
     refused_draw_lands_in_memory(backend, "refused selecting bits", &st, &refused, 0);
+
+    /* an environment bump map, which only the interpreter draws */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+    refused                          = st;
+    refused.bump.enable              = 1;
+    refused.bump.coord               = 1;
+    refused.bump.matrix[0][0]        = 0.25f;
+    refused.bump.matrix[1][1]        = 0.25f;
+    refused.bump.map.log2_width      = 5;
+    refused.bump.map.log2_height     = 5;
+    refused.bump.map.levels          = 1;
+    refused.bump.map.level_offset[0] = TEXELS + 32 * 32 * 2;
+    refused_draw_lands_in_memory(backend, "refused bump map", &st, &refused, 0);
 
     /* a texture of the Rage Pro's filter rule */
     reset_memory();

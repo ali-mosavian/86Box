@@ -75,7 +75,10 @@ typedef enum gfx3d_format_t {
     GFX3D_FMT_I4,
     /* planar 4:1:0, an overlay's source and a texture's: Y a byte a texel, U and V a byte each of 4 x 4 texels in
        planes of their own */
-    GFX3D_FMT_YUV410
+    GFX3D_FMT_YUV410,
+    /* a bump map's (gfx3d_bump_t): du in byte 0 and dv in byte 1, two's complement; as ARGB8888 du + 128 on red and
+       dv + 128 on green, so that a filter weighs them linearly, blue and alpha FFh */
+    GFX3D_FMT_DUDV88
 } gfx3d_format_t;
 
 typedef enum gfx3d_compare_t {
@@ -730,6 +733,20 @@ typedef struct gfx3d_texture_t {
     unsigned int span_coord_shift;
 } gfx3d_texture_t;
 
+/* Environment bump mapping, Direct3D's BUMPENVMAP: before stage target samples, a texel of map, sampled at the
+   coordinates of slot coord (the vertex's tex[coord], a stage's or one no stage draws with), moves that stage's
+   coordinates: s += matrix[0][0] du + matrix[0][1] dv and t += matrix[1][0] du + matrix[1][1] dv, du and dv the
+   texel's red and green less 128, over 128, as a GFX3D_FMT_DUDV88 texel reads. The stage's level of detail stays its
+   unmoved coordinates'; the map's keys and alpha mask do not apply. gfx3d_draw draws it in the interpreter, the span
+   compiler and the host backends leaving such draws to it; fixed spans do not bump. */
+typedef struct gfx3d_bump_t {
+    int             enable;
+    unsigned int    target; /* a stage that samples */
+    unsigned int    coord;  /* below GFX3D_MAX_TEXTURES */
+    float           matrix[2][2];
+    gfx3d_texture_t map;
+} gfx3d_bump_t;
+
 /* Compares a value as stored, a texel's or a destination pixel's, with a key. */
 typedef enum gfx3d_key_mode_t {
     GFX3D_KEY_OFF,      /* never matches */
@@ -812,6 +829,7 @@ typedef struct gfx3d_state_t {
     int                      perspective; /* texture coordinates are divided by w per pixel */
     gfx3d_tex_func_t         texture_function;
     gfx3d_texture_t          texture[GFX3D_MAX_TEXTURES];
+    gfx3d_bump_t             bump;
     int                      combine; /* the combiner makes the colour, not texture_function */
     gfx3d_combiner_t         combiner;
     /* the register combiner makes the colour, not the combiner or texture_function; specular and fog follow it */
