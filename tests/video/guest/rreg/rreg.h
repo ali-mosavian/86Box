@@ -231,10 +231,11 @@ typedef struct rr_block {
 
 extern const rr_block rr_blocks[];
 
-void rr_cases_core(rr *r);  /* rreg_core_cases.c: the board's identity and the core's own checks */
-void rr_cases_cp(rr *r);    /* rreg_cp.c: the command processor, the RBBM, synchronisation, engine time */
-void rr_cases_2d(rr *r);    /* rreg_2d.c: surfaces, coordinates, scissors, datatypes, ROP3, sources, brushes */
-void rr_cases_2dpkt(rr *r); /* rreg_2dpkt.c: host data, compare, CLUT, triggers, lines and the 2D packets */
-void rr_cases_3dtex(rr *r); /* rreg_3dtex.c: texture units, filters, texel formats, blend stages, colour formats */
+void rr_cases_core(rr *r);   /* rreg_core_cases.c: the board's identity and the core's own checks */
+void rr_cases_cp(rr *r);     /* rreg_cp.c: the command processor, the RBBM, synchronisation, engine time */
+void rr_cases_2d(rr *r);     /* rreg_2d.c: surfaces, coordinates, scissors, datatypes, ROP3, sources, brushes */
+void rr_cases_2dpkt(rr *r);  /* rreg_2dpkt.c: host data, compare, CLUT, triggers, lines and the 2D packets */
+void rr_cases_3dgeom(rr *r); /* rreg_3dgeom.c: the 3D engine outside the TCL, matrix rows E1-E60, E130-E171 */
+void rr_cases_3dtex(rr *r);  /* rreg_3dtex.c: texture units, filters, texel formats, blend stages, colour formats */
 
 #endif
