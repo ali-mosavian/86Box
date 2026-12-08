@@ -47,10 +47,10 @@
  *          The blend stages are gfx3d's combine units or register
  *          combiners (vid_ati_radeon_combine.c), which may reorder the
  *          textures. PP_CNTL's FOG blends towards PP_FOG_COLOR by the
- *          specular or diffuse alpha. gfx3d has two textures: texture
- *          unit 2 is not drawn, but under PP_CNTL's PLANAR_YUV [20]
- *          units 1 and 2 give unit 0 its U and V (the X server's planar
- *          video [2]), one gfx3d planar YUV texture, and under its
+ *          specular or diffuse alpha. Each texture unit is a gfx3d
+ *          texture, but under PP_CNTL's PLANAR_YUV [20] units 1 and 2
+ *          give unit 0 its U and V (the X server's planar video [2]),
+ *          one gfx3d planar YUV texture, and under its
  *          BUMP_MAP_ENABLE [26] unit 2 is gfx3d's bump map, its du/dv
  *          texels moving the coordinates of the unit BUMPED_MAP names
  *          by PP_ROT_MATRIX (ATI's XP driver, traces).
@@ -672,8 +672,7 @@ bump_mapping(const radeon_t *dev)
 
 /* The textures the enabled units read, in gfx3d's slots from 0: slot[u]
    unit u's, -1 for none, as for units 1 and 2 under PLANAR_YUV and the
-   bump map's unit; perspective if one of them divides. A unit past
-   gfx3d's slots is not drawn. */
+   bump map's unit; perspective if one of them divides. */
 static void
 texturing(radeon_t *dev, gfx3d_state_t *st, int8_t *slot)
 {
@@ -750,9 +749,9 @@ rot_row(uint32_t r, float row[2])
    PP_ROT_MATRIX_0's row and t by PP_ROT_MATRIX_1's, as gfx3d_bump_t
    moves them. The map reads its coordinates at the slot of a unit that
    reads them alike, else at the slot no texture takes, which its own
-   fill (bump_coord); with neither, as for three sets, the draw is not
-   bumped (modelled). PP_LUM_MATRIX is not modelled: no format the
-   driver writes has a luminance. */
+   fill (bump_coord): with the bump map's unit, two units at most are
+   textures. PP_LUM_MATRIX is not modelled: no format the driver writes
+   has a luminance. */
 static void
 bumping(radeon_t *dev, gfx3d_state_t *st)
 {

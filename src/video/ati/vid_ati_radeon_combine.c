@@ -29,7 +29,9 @@
  *          SUBTRACT or DOT3, a specular argument, a texture two units
  *          read and more units than gfx3d has, become register combiner
  *          stages writing SPARE0, the final stage passing it on, which
- *          only the interpreter draws.
+ *          only the interpreter draws. The textures they read take the
+ *          first slots, as the register combiner reads two; a third
+ *          they read reads zero.
  *
  *          Relevant literature:
  *
@@ -318,23 +320,18 @@ append_stage(chain_t *ch, const half_t *rgb, const half_t *alpha, unsigned k, co
     return combine_of(rgb, 0, slot, &r, &unit.rgb) && combine_of(alpha, 1, slot, &r, &unit.alpha) && append(ch, &unit, r.texel);
 }
 
-/* The textures in the order the units read them: unit i's texel on
-   texture stage textures - 1 - i, the others on the stages left, in
-   their units' order. */
+/* Puts texture unit u's texture on slot to[u], the units to[] leaves -1
+   on the slots left, in their units' order; slot[] follows. */
 static void
-reorder(gfx3d_state_t *st, int8_t *slot, const chain_t *ch)
+move_textures(gfx3d_state_t *st, int8_t *slot, int *to)
 {
-    const unsigned  t = st->textures;
     gfx3d_texture_t was[GFX3D_MAX_TEXTURES];
-    int             to[R3D_UNITS]             = { -1, -1, -1 };
     int             taken[GFX3D_MAX_TEXTURES] = { 0 };
     unsigned        next                      = 0;
 
-    for (unsigned i = 0; i < ch->n; i++)
-        if (ch->texel[i] >= 0) {
-            to[ch->texel[i]] = (int) (t - 1 - i);
-            taken[t - 1 - i] = 1;
-        }
+    for (unsigned u = 0; u < R3D_UNITS; u++)
+        if (to[u] >= 0)
+            taken[to[u]] = 1;
     for (unsigned u = 0; u < R3D_UNITS; u++)
         if ((slot[u] >= 0) && (to[u] < 0)) {
             while (taken[next])
@@ -348,6 +345,19 @@ reorder(gfx3d_state_t *st, int8_t *slot, const chain_t *ch)
             st->texture[to[u]] = was[slot[u]];
             slot[u]            = (int8_t) to[u];
         }
+}
+
+/* The textures in the order the units read them: unit i's texel on
+   texture stage textures - 1 - i, the others on the stages left. */
+static void
+reorder(gfx3d_state_t *st, int8_t *slot, const chain_t *ch)
+{
+    int to[R3D_UNITS] = { -1, -1, -1 };
+
+    for (unsigned i = 0; i < ch->n; i++)
+        if (ch->texel[i] >= 0)
+            to[ch->texel[i]] = (int) (st->textures - 1 - i);
+    move_textures(st, slot, to);
 }
 
 /* The stages on combine units; 0 when one is not for them. */
@@ -420,9 +430,36 @@ expanded(gfx3d_rc_input_t in)
     return in;
 }
 
+/* The textures gfx3d's register combiner reads: slots 0 and 1. */
+#define RC_TEXTURES 2
+
+/* The textures the stages read on the first slots, in their units'
+   order, so the register combiner reads them; the others after. */
+static void
+rc_reorder(const radeon_t *dev, gfx3d_state_t *st, int8_t *slot)
+{
+    unsigned stage[STAGES];
+    unsigned mask          = 0;
+    int      to[R3D_UNITS] = { -1, -1, -1 };
+    int      next          = 0;
+    int      current       = 0;
+
+    for (unsigned k = 0, n = enabled_stages(dev, stage); k < n; k++) {
+        const half_t rgb   = half_of(reg(dev, R3D_PP_TXCBLEND(stage[k])), 0);
+        const half_t alpha = half_of(reg(dev, R3D_PP_TXABLEND(stage[k])), 1);
+
+        mask |= half_reads(&rgb, 0, slot, &current) | half_reads(&alpha, 1, slot, &current);
+    }
+    for (unsigned u = 0; u < R3D_UNITS; u++)
+        if (mask & (1u << u))
+            to[u] = next++;
+    move_textures(st, slot, to);
+}
+
 /* An argument of general stage k as a register combiner input: CURRENT
    the diffuse colour in stage 0, SPARE0 after it; TFACTOR the stage's
-   constant; texture unit u the gfx3d texture slot[u], none for -1. */
+   constant; texture unit u the gfx3d texture slot[u], none for -1 or
+   past the register combiner's RC_TEXTURES. */
 static gfx3d_rc_input_t
 rc_input(unsigned code, int alpha_half, int comp, unsigned k, const int8_t *slot)
 {
@@ -446,7 +483,7 @@ rc_input(unsigned code, int alpha_half, int comp, unsigned k, const int8_t *slot
             in.reg = k ? GFX3D_RC_CONSTANT1 : GFX3D_RC_CONSTANT0;
             break;
         default:
-            if (((src - ARG_T0) < R3D_UNITS) && (slot[src - ARG_T0] >= 0))
+            if (((src - ARG_T0) < R3D_UNITS) && (slot[src - ARG_T0] >= 0) && (slot[src - ARG_T0] < RC_TEXTURES))
                 in.reg = slot[src - ARG_T0] ? GFX3D_RC_TEXTURE1 : GFX3D_RC_TEXTURE0;
             break;
     }
@@ -523,7 +560,9 @@ register_combiners(const radeon_t *dev, gfx3d_state_t *st, const int8_t *slot)
 void
 radeon_gfx3d_combine(const radeon_t *dev, gfx3d_state_t *st, int8_t *slot)
 {
-    if (!combine_units(dev, st, slot))
+    if (!combine_units(dev, st, slot)) {
+        rc_reorder(dev, st, slot);
         register_combiners(dev, st, slot);
+    }
     st->specular = !!(reg(dev, R3D_PP_CNTL) & PP_SPECULAR);
 }

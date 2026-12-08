@@ -2544,8 +2544,9 @@ plain_texture(unsigned u, uint32_t offset, uint32_t argb)
    each, stage 0's texture on the texture stage evaluated first; 3DMark
    2000's stage adding two textures, the second passed on by a unit of
    its own; BLEND and ADDSIGNED. SUBTRACT stays on the register
-   combiners. T0 is grey, T1 magenta, the diffuse colour white, TFACTOR
-   40404040h. */
+   combiners, which read the textures the stages read, the third unit's
+   too. T0 is grey, T1 magenta, T2 white, the diffuse colour white,
+   TFACTOR 40404040h. */
 static void
 threed_combine_tests(void)
 {
@@ -2584,6 +2585,12 @@ threed_combine_tests(void)
     wr(R3D_PP_TXCBLEND(0), 0x0085200a); /* SUBTRACT: T0 * 1 - TFACTOR */
     d3d_textured_quad(16.0f, 1, off, 1.0f);
     CHECK(!st->combine && st->register_combine && near565(px(8, 8), 0x40, 0x40, 0x40));
+    /* the third unit's texture, white, on the register combiners beside unit 0's, unit 1's unread */
+    plain_texture(2, R3D_TEX + 0x2000, 0xffffffff);
+    wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_TEX_ENABLE(1) | PP_TEX_ENABLE(2) | PP_BLEND_ENABLE(0));
+    wr(R3D_PP_TXCBLEND(0), 0x0085280e); /* SUBTRACT: T2 * 1 - T0 */
+    d3d_textured_quad(16.0f, 1, off, 1.0f);
+    CHECK(!st->combine && st->register_combine && near565(px(8, 8), 0x7f, 0x7f, 0x7f));
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -2647,8 +2654,7 @@ level_moved(int mu, int mv, int mu_left)
    M10, then M01 and M11. The bump map (set 0) and the environment map (unit 0, set 1) on sets of their own
    (04002050h): each matrix moves the environment map by whole texels, the bump map read at set 0's coordinates,
    and from behind the GART. 3DMark 2000's layout, a base on unit 0 and the environment map on unit 1 sharing set 1
-   with the bump map (0C002070h). Three sets, more than gfx3d's two coordinate slots, leave the environment map
-   unmoved (modelled). */
+   with the bump map (0C002070h). With three sets in use the bump map's own takes gfx3d's third slot. */
 static void
 threed_bump_tests(void)
 {
@@ -2702,10 +2708,63 @@ threed_bump_tests(void)
     wr(R3D_PP_CNTL, 0x0c002070);
     d3d_textured_quad(16.0f, 2, zero, 1.0f);
     CHECK(level_moved(0, -8, 0));
-    /* the environment map on set 2: no slot left for the bump map's set 1 */
+    /* the environment map on set 2: the bump map's set 1 on gfx3d's third slot */
     wr(R3D_PP_TXFORMAT(1), 4 | (4u << 8) | (4u << 12) | (2u << 24));
     d3d_textured_quad(16.0f, 3, zero, 1.0f);
-    CHECK(level_moved(0, 0, 0));
+    CHECK(level_moved(0, -8, 0));
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* Three texels of RGB565 added on each channel as 8-bit values, held to 255, back to RGB565. */
+static uint16_t
+sum565(uint16_t a, uint16_t b, uint16_t c)
+{
+    static const unsigned shift[3] = { 11, 5, 0 };
+    static const unsigned bits[3]  = { 5, 6, 5 };
+    const uint16_t        texel[3] = { a, b, c };
+    uint16_t              out      = 0;
+
+    for (unsigned i = 0; i < 3; i++) {
+        unsigned sum = 0;
+
+        for (unsigned k = 0; k < 3; k++) {
+            const unsigned x = (texel[k] >> shift[i]) & ((1u << bits[i]) - 1);
+
+            sum += (x << (8 - bits[i])) | (x >> (2 * bits[i] - 8));
+        }
+        out |= (uint16_t) ((MIN(sum, 255) >> (8 - bits[i])) << shift[i]);
+    }
+    return out;
+}
+
+/* Three texture units, as 3DMark 2000's emboss test draws (traces): one RGB565 texture on units 0, 1 and 2 over
+   coordinate sets 0, 1 and 2 (00003070h), stage 0 adding T0 and T1 (0081300Ah), stage 1 adding T2 to it
+   (0081080Eh). Each pixel is the sum of the texels the three sets cover, here two and four texels apart. */
+static void
+threed_three_units_tests(void)
+{
+    const float off[3] = { 0.0f, 2.0f / 16.0f, 4.0f / 16.0f };
+    int         ok     = 1;
+
+    threed_open();
+    micro_level(R3D_TEX, 16);
+    for (unsigned u = 0; u < 3; u++) {
+        wr(R3D_PP_TXFILTER(u), 0);
+        wr(R3D_PP_TXFORMAT(u), 4 | (4u << 8) | (4u << 12) | (u << 24)); /* RGB565, 16x16, set u */
+        wr(R3D_PP_TXOFFSET(u), FB + R3D_TEX + 0x08);
+    }
+    wr(R3D_PP_TXCBLEND(0), 0x0081300a);
+    wr(R3D_PP_TXABLEND(0), 0x00800100);
+    wr(R3D_PP_TXCBLEND(1), 0x0081080e);
+    wr(R3D_PP_TXABLEND(1), 0x00800100);
+    wr(R3D_PP_CNTL, 0x00003070);
+    wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
+    d3d_textured_quad(16.0f, 3, off, 1.0f);
+    for (unsigned y = 0; y < 16; y++)
+        for (unsigned x = 0; x < 16; x++)
+            ok &= px((int) x, (int) y)
+                == sum565(texel565(x, y, 16), texel565((x + 2) & 15, (y + 2) & 15, 16), texel565((x + 4) & 15, (y + 4) & 15, 16));
+    CHECK(ok);
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -3547,6 +3606,7 @@ main(void)
     threed_combine_tests();
     threed_bus_texture_tests();
     threed_bump_tests();
+    threed_three_units_tests();
     threed_mixed_level_tests();
     threed_dxt_tiled_tests();
     threed_padded_level_tests();

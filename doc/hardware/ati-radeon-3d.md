@@ -462,7 +462,7 @@ PP_CNTL STIPPLE_ENABLE (bit 0) and PATTERN_ENABLE (bit 2) turn them on. The mode
 | 29, 30 | TEX_3D_ENABLE_0, _1 | Volume textures on units 0, 1 |
 | 31 | MC_ENABLE | (Mesa header; meaning unknown) |
 
-Traced values: 1012h, 1032h, 1030h (Catalyst, XP), at most 3032h in 3DMark 2000, Quake III and DxDiag; 1010h and
+Traced values: 1012h, 1032h, 1030h (Catalyst, XP), 3032h and 3070h in 3DMark 2000, Quake III and DxDiag; 1010h and
 00107070h (xf86-video-ati Xv); 2 (Mesa init); 0 (DRM depth clear). Mesa draws untextured primitives with every
 TEX and TEX_BLEND enable clear (radeon_texstate.c), so with no stage enabled the diffuse colour goes on.
 
@@ -612,6 +612,7 @@ Arithmetic: [Blend stage arithmetic](#blend-stage-arithmetic).
 | 0080008Ah | T0 colour × diffuse | model tests, Catalyst-style modulate |
 | 00800182h | current × T1 colour | second stage of a lightmap |
 | 0081300Ah | T0 × 1 + T1 | 3DMark 2000 (13% of its draws) |
+| 0081080Eh | T2 × 1 + current | 3DMark 2000's emboss test, stage 1 after 0081300Ah: T0 + T1 + T2 |
 | 0081000Ah | T0 × 1 | replace |
 | 00800800h | 0 × 0 + current | Mesa pass-through |
 | C = T0_COLOR, A = B = 0, CLAMP_TX | T0 | xf86-video-ati Xv, every planar stage |
@@ -1206,9 +1207,10 @@ The 3D functions:
 | `threed_pixel_tests` | D3D and GL blend codes, alpha test, auxiliary scissors, RE_TOP_LEFT under SCISSOR_ENABLE, fog, TFACTOR stage |
 | `threed_texture_tests` | Micro-tiled RGB565 texture |
 | `threed_route_tests` | ST_ROUTE and a texture behind the GART |
-| `threed_combine_tests` | Two modulating stages, T0 + T1, BLEND, ADDSIGNED, SUBTRACT |
+| `threed_combine_tests` | Two modulating stages, T0 + T1, BLEND, ADDSIGNED, SUBTRACT, SUBTRACT reading unit 2 |
 | `threed_bus_texture_tests` | Textures outside VRAM re-read at each draw |
 | `threed_bump_tests` | PP_ROT_MATRIX's rows and halves, the bump map's own set, behind the GART, 3DMark 2000's shared set, three sets |
+| `threed_three_units_tests` | 3DMark 2000's emboss: one texture on three units over sets 0, 1 and 2, T0 + T1 + T2 |
 | `threed_mixed_level_tests`, `threed_padded_level_tests`, `threed_level_tests` | Level offsets, pitches and tilings |
 | `threed_dxt_tiled_tests` | DXT levels in tiles |
 | `threed_yuv_texture_tests`, `threed_planar_yuv_texture_tests` | 4:2:2 byte orders, planar 4:2:0 |
@@ -1270,13 +1272,13 @@ These are 86Box's choices where no source decides, not hardware behaviour.
   stencil-op bug is not reproduced. Z compression and HiZ are not modelled; 3D_CLEAR_ZMASK fills the depth at the
   packet within the clip window; on the RV100 any mask bit keeps a tile.
 - Blend: factor codes outside 1-13 and 32-42 read as zero; clamped and unclamped forms alike.
-- Pixel pipe: gfx3d draws two textures and the first two enabled stages; unit 2 only feeds planar YUV or the bump
-  map, stage 2 not at all. SUBTRACT, DOT3 and specular arguments run on gfx3d's register combiners; DOT3 into alpha
-  is not modelled.
+- Pixel pipe: gfx3d draws the three textures, on its interpreter, and the first two enabled stages; stage 2 not at
+  all. SUBTRACT, DOT3 and specular arguments run on gfx3d's register combiners, which read two textures: the ones
+  the stages read go first, a third reads zero. DOT3 into alpha is not modelled.
 - Bump: gfx3d's interpreter draws it. du and dv are over 128; the bumped unit's LOD comes from its unmoved
   coordinates. The map reads its coordinates at the slot of a unit that reads its set alike (3DMark 2000's), else at
-  the slot no texture takes (ATI's two-stage layout); with three sets in use the draw is not bumped, nor with a map
-  of a format other than 18 or 20. PP_LUM_MATRIX is not modelled. A stage sampling a du/dv texture reads du + 128 as
+  the slot no texture takes (ATI's two-stage layout, and three sets); a map of a format other than 18 or 20 is not
+  drawn. PP_LUM_MATRIX is not modelled. A stage sampling a du/dv texture reads du + 128 as
   red and dv + 128 as green.
 - Textures: RGBA8888, codes 9, 13, 16, 17 and 19 not drawn; I8 without ALPHA_IN_MAP is luminance; anisotropic filters
   as their plain kin; mirror-once and GL clamp as the nearest gfx3d wrap; one NON_POWER2 level, no NON_POWER2 DXT,
