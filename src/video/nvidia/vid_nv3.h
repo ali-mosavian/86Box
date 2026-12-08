@@ -272,7 +272,7 @@ enum {
 typedef struct {
     uint32_t wait_retry, intr, intr_enable, config_0;
     uint32_t ramht, ramfc, ramro, runout_put, runout_get;
-    uint32_t caches, cache_error;
+    uint32_t caches;
     uint32_t cache0_push0, cache0_channel, cache0_put, cache0_get, cache0_pull0;
     uint32_t cache0_context, cache0_address, cache0_data;
     uint32_t cache1_push0, cache1_push1, cache1_put, cache1_get, cache1_pull0, cache1_pull1;

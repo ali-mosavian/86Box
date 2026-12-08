@@ -378,13 +378,23 @@ nv3_push_dma_start(nv_t *d)
         timer_set_delay_u64(&d->dma_event, delay);
 }
 
+/* CACHE_ERROR, which no write reaches: the pullers holding an error in their PULL0 status, CACHE0 in bit 0 and CACHE1
+   in bit 4. An error clears with that status when the handler writes PULL0 again. mcService loops while bit 0 is set
+   (NT4 nv3_mini, 9x nv3rm.vxd). */
+static uint32_t
+nv3_cache_errors(const nv3_fifo_t *f)
+{
+    const uint32_t error = NV3_PULL0_HASH_FAIL | NV3_PULL0_SOFTWARE;
+
+    return ((f->cache0_pull0 & error) ? 0x01u : 0) | ((f->cache1_pull0 & error) ? 0x10u : 0);
+}
+
 static void
 nv3_cache_error(nv_t *d, uint32_t status, int cache1)
 {
     nv3_fifo_t *f = &d->nv3.fifo;
 
     f->intr |= NV3_INTR_CACHE_ERROR;
-    f->cache_error |= cache1 ? 0x10 : 0x01;
     if (cache1)
         f->cache1_pull0 |= status;
     else
@@ -502,7 +512,7 @@ nv3_pfifo_read(nv_t *d, uint32_t addr, int completes)
         case NV3_PFIFO_WAIT_RETRY:
             return f->wait_retry;
         case NV3_PFIFO_CACHE_ERROR:
-            return f->cache_error;
+            return nv3_cache_errors(f);
         case NV3_PFIFO_INTR:
             return f->intr;
         case NV3_PFIFO_INTR_ENABLE:

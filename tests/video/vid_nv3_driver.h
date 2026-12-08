@@ -37,6 +37,7 @@
 #define PFIFO_RAMHT            0x002210u
 #define PFIFO_RAMFC            0x002214u
 #define PFIFO_RAMRO            0x002218u
+#define PFIFO_CACHE_ERROR      0x002080u
 #define PFIFO_RUNOUT_STATUS    0x002400u
 #define PFIFO_RUNOUT_PUT       0x002410u
 #define PFIFO_RUNOUT_GET       0x002420u

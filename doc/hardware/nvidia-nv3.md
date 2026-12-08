@@ -309,6 +309,14 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   Before, the style was cleared with the pending bit, a trapped notify wrote
   a second record at the next draw, and the buffer notify raised `INTR`
   bit 28.
+- `CACHE_ERROR` (`2080h`), which no write reaches, shows the pullers whose
+  `PULL0` holds an error: CACHE0 in bit 0, CACHE1 in bit 4. Each clears when
+  the handler writes that `PULL0` again: `fifoService` writes `CACHE1_PULL0`
+  1 after a software method, a CACHE0 resend (`fifoResend`, `fbSendCache0`)
+  ends with `CACHE0_PULL0` 0. `mcService` loops while bit 0 is set, and the
+  resource manager's resends never raise it (their contexts have the engine
+  bit). Before, both bits stayed set from the first error; the inference is
+  that a register no write reaches follows live state.
 - SIFM (`0Eh`) and ITM (`14h`) keep their parameters in PGRAPH's registers,
   where envytools' hwtest finds them: SIFM's output in `VTX_X[0]`, `VTX_X[1]`
   (far X), `VTX_Y[4]` and `VTX_Y[1]` (height), its steps in `MISC32_0` and

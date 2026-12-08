@@ -838,6 +838,36 @@ test_pfifo_unknown_handle(void)
     nv3_rig_destroy(r);
 }
 
+/* CACHE_ERROR (2080h), which no write reaches, shows the pullers that hold an error: CACHE1 in bit 4, CACHE0 in bit 0,
+   which mcService loops on. Each clears when the handler writes the cache's PULL0 again, as fifoService does for
+   CACHE1 and a CACHE0 resend does at its end. */
+static void
+test_pfifo_cache_error_clears(void)
+{
+    nv3_rig_t     *r       = driven(0, MB4, 0, 1);
+    const uint32_t context = (CLASS_M2MF << 16) | 0x500; /* without the engine bit */
+
+    method(r, 0, 0, 0x12345678);
+    CHECK(rd(r, PFIFO_CACHE_ERROR) == 0x10, "CACHE1's error: %08x", rd(r, PFIFO_CACHE_ERROR));
+    object(r, 0x12345678, CLASS_RECT, 0x370, 0x17100003, 0);
+    wr(r, PFIFO_CACHE1_PULL0, 0);
+    wr(r, PFIFO_INTR_0, PFIFO_INTR_CACHE_ERROR);
+    CHECK(rd(r, PFIFO_CACHE_ERROR) == 0, "cleared with CACHE1_PULL0: %08x", rd(r, PFIFO_CACHE_ERROR));
+    wr(r, PFIFO_CACHE1_PULL0, 1);
+    CHECK(free_count(r) == 0x7c, "free %x", free_count(r));
+
+    wr(r, PFIFO_CACHE0_CTX, context);
+    wr(r, PFIFO_CACHE0_ADDR, 0xe30c);
+    wr(r, PFIFO_CACHE0_DATA, 0x6414);
+    wr(r, PFIFO_CACHE0_PUT, 4);
+    wr(r, PFIFO_CACHE0_PULL0, 1);
+    CHECK(rd(r, PFIFO_CACHE_ERROR) == 0x01, "CACHE0's error: %08x", rd(r, PFIFO_CACHE_ERROR));
+    wr(r, PFIFO_CACHE0_PULL0, 0);
+    wr(r, PFIFO_INTR_0, PFIFO_INTR_CACHE_ERROR);
+    CHECK(rd(r, PFIFO_CACHE_ERROR) == 0, "cleared with CACHE0_PULL0: %08x", rd(r, PFIFO_CACHE_ERROR));
+    nv3_rig_destroy(r);
+}
+
 static void
 test_pfifo_partial_write_runs_out(void)
 {
@@ -2344,6 +2374,7 @@ static const test_t pfifo_tests[] = {
     { "ZX free count",              test_pfifo_zx_free_count              },
     { "unknown handle",             test_pfifo_unknown_handle             },
     { "partial write runs out",     test_pfifo_partial_write_runs_out     },
+    { "cache error clears",         test_pfifo_cache_error_clears         },
     { "channel switch saves RAMFC", test_pfifo_channel_switch_saves_ramfc },
     { "DMA pusher",                 test_pfifo_dma_pusher                 },
     { "DMA pusher from AGP",        test_pfifo_dma_pusher_agp             },
