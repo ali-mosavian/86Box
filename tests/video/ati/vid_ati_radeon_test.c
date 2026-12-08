@@ -2395,6 +2395,17 @@ overlay_coef_fields_tests(void)
     ati_radeon7200_agp_device.close(dev);
 }
 
+/* OV0_SCALE_CNTL's OV0_BANDWIDTH (26) is read-only status, 0 NORMAL
+   (M6 RRG p. 2-231): a write of 1 reads 0. */
+static void
+overlay_bandwidth_tests(void)
+{
+    open_decoded_card(&ati_radeon7200_agp_device, NULL);
+    wr(OV0_SCALE_CNTL, 0x847f0000);
+    CHECK(rd(OV0_SCALE_CNTL) == 0x807f0000);
+    ati_radeon7200_agp_device.close(dev);
+}
+
 /* The memory controller as the video BIOS's memory init waits for it,
    powered up and idle, and CONFIG_MEMSIZE as POST leaves it: 0 until the
    BIOS writes the size's high word. */
@@ -7525,6 +7536,7 @@ main(void)
     ov1_tests();
     overlay_base_addr_tests();
     overlay_coef_fields_tests();
+    overlay_bandwidth_tests();
     irq_tests();
     address_space_tests();
     master_abort_tests();

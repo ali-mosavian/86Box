@@ -875,7 +875,7 @@ M6 RRG p. 2-229, plus DDX names marked.
 | 15 | SMART_SWITCH (DDX) | | Latched, stored |
 | [22:16] | BURST_PER_PLANE | Fetch burst; reset 7Fh | Latched, stored |
 | 24 | DOUBLE_BUFFER_REGS | Latch the double-buffered fields at vblank; clear, they go into force at unlock | Yes |
-| 26 | BANDWIDTH | Read-only bandwidth status | Not modelled |
+| 26 | BANDWIDTH | Read-only bandwidth status, 0 NORMAL (p. 2-231) | Reads 0 |
 | 27 | DIS_LIMIT (DDX) | | Stored |
 | 28 | LIN_TRANS_BYPASS | Skip the colour transform (RGB sources) | Mismatch logged |
 | 29 | INT_EMU | Interrupt emulation | Stored |
@@ -1351,6 +1351,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `ov1_tests` | OV1's window and delay: resets and fields |
 | `overlay_base_addr_tests` | OV0_BASE_ADDR's [21:0]: read 0, no offset |
 | `overlay_coef_fields_tests` | OV0_FOUR_TAP_COEF_0 to _4's tap fields |
+| `overlay_bandwidth_tests` | OV0_SCALE_CNTL's read-only BANDWIDTH |
 | `irq_tests` | GEN_INT_CNTL and GEN_INT_STATUS as Linux drives them |
 | `trace_tests` | BOX_VIDEO_TRACE lines for MMIO, PLL and VGA accesses, and unclaimed registers |
 

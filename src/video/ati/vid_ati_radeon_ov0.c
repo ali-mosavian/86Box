@@ -158,6 +158,7 @@ static const ati_ov0_field_t radeon_ov0_fields[] = {
     { ATI_OV0_Y_X_START,            0x1fff1fff      },
     { ATI_OV0_Y_X_END,              0x1fff1fff      },
     { OV0_PIPELINE_CNTL,            DISP_PIPE_DELAY },
+    { ATI_OV0_SCALE_CNTL,           0xfbffffff      }, /* OV0_BANDWIDTH (26) is status, 0 NORMAL */
     { OV0_BASE_ADDR,                0xffc00000      }, /* 4 MB aligned */
     { ATI_OV0_FOUR_TAP_COEF_0,      0x0f7f7f0f      }, /* the four taps */
     { ATI_OV0_FOUR_TAP_COEF_0 + 4,  0x0f7f7f0f      },
