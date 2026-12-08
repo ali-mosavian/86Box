@@ -82,7 +82,7 @@ radeon_reg.h). M6 RRG p. 2-212.
 | --- | --- | --- | --- |
 | 0 | VGA_XOVERSCAN | Extended VGA overscan | Stored |
 | [2:1] | VGA_BLINK_RATE | VGA text blink rate | Stored |
-| 3 | VGA_ATI_LINEAR | Linear VGA memory addressing (NetBSD sets it at mode set) | Stored |
+| 3 | VGA_ATI_LINEAR | Linear VGA memory addressing (NetBSD sets it at mode set; the BIOSes with chain 4) | Packs chain 4 in VGA modes, for the window and the display (the RRG marks it HDP and DISPLAY); sets the window's page unit |
 | 4 | VGA_128KAP_PAGING | 128 KB VGA aperture paging | Stored |
 | 5 | VGA_TEXT_132 | 132-column text | Stored |
 | 6 | VGA_XCRT_CNT_EN | Extended CRTC counters; DDX and Linux set it at mode set | Stored |
@@ -95,7 +95,7 @@ radeon_reg.h). M6 RRG p. 2-212.
 | 15 | CRT_ON | Primary output on. Linux sets it on single-CRTC parts at DPMS on | Stored |
 | 17 | VGA_CUR_B_TEST | Test | Stored |
 | 18 | VGA_PACK_DIS | VGA packing off | Stored |
-| 19 | VGA_MEM_PS_EN | VGA memory power save | Stored |
+| 19 | VGA_MEM_PS_EN | VGA page select enable: MEM_VGA_WP_SEL and _RP_SEL page the window | Pages the window ([Bus](ati-radeon-bus.md#vga-window-pages)) |
 | [30:24] | VCRTC_IDX_MASTER | Bits 5:0 are the VGA CRTC index (3B4h/3D4h); bit 6 selects the master or shadow set | Bits 5:0 are the index both ways; bit 6 stored |
 
 DPMS by the DDX and Linux: standby = DISPLAY_DIS + HSYNC_DIS, suspend = DISPLAY_DIS + VSYNC_DIS, off = all three plus
@@ -1325,6 +1325,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `load_detect_tests` | Linux's load detection: each DAC_FORCE_DATA_SEL's comparator, CMP_OUTPUT, DAC_CMP_EN clear; CRT_SENSE under CRT_DETECTION_ON |
 | `vga_port_tests` | The VGA ports against the extended registers: VCRTC_IDX_MASTER and the CRTC index port |
 | `vga_start_tests` | CR0C/CR0D leaving an extended frame's start, moving a VGA mode's |
+| `vga_page_tests` | VGA_MEM_PS_EN paging the window, VGA_ATI_LINEAR packing chain 4 and setting the page unit ([Bus](ati-radeon-bus.md#vga-window-pages)) |
 | `vstat_mode_tests` | The offset taken at the start of the retrace's last line, or at VSYNC with VSTAT_MODE's upper bit |
 | `stereo_tests` | Stereo frames: right offset, pitch and tiling on odd frames; STEREO_SYNC under each STEREO_SYNC_EN |
 | `dpms_wake_tests` | A wake from HSYNC_DIS/VSYNC_DIS asking for the screen size and a full redraw, as a mode set ends |
@@ -1384,7 +1385,9 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
   panel size, as the core's screen does; VGA modes are left alone.
 - PALETTE_30_DATA low bits kept until a VGA write changes the entry.
 - In an extended mode without DAC_VGA_ADR_EN, writes to 3C7h to 3C9h are dropped and reads give FFh; the pel mask at
-  3C6h stays open. CRTC_EXT_CNTL's VGA bits and the shadow CRTC set bit are stored only.
+  3C6h stays open. CRTC_EXT_CNTL's VGA bits and the shadow CRTC set bit are stored only, but VGA_MEM_PS_EN, which
+  pages the window, and VGA_ATI_LINEAR, which packs chain 4 in VGA modes for the window and the display alike (the
+  svga core's packed_chain4; the BIOSes set it only with chain 4).
 - HSYNC_DIS or VSYNC_DIS puts the display to sleep, and waking asks the core for the screen size it held back and
   redraws every line; CRTC_EN clear, DISP_REQ_EN_B, DISPLAY_DIS or DAC_PDWN blank it.
 - While CRTC_EN holds the CRTC, the svga core runs a fixed blank 640x480 raster at 25.175 MHz (60 Hz), whatever the

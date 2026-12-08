@@ -279,11 +279,12 @@ AP_SIZE says.
 | 016Ch | PAD_CTLR_UPDATE | RW | 08180616h (RRG) | UPDATE_RATE [4:0], SAMPLE_DELAY [12:8], INC_THRESHOLD [20:16], DEC_THRESHOLD [28:24] |
 | 0174h | AGP_CNTL | RW | 0 (RRG) | MAX_IDLE_CLK [7:0], HOLD_RD_FIFO [8], HOLD_RQ_FIFO [9], EN_2X_STBB [10], FORCE_FULL_SBA [11], SBA_DIS [12], AGP_REV_ID [13], REG_CRIPPLE_AGP4X [14], REG_CRIPPLE_AGP2X4X [15], FORCE_INT_VREF [16], PENDING_SLOTS_VAL [18:17], PENDING_SLOTS_SEL [19], EN_EXTENDED_AD_STB_2X [20], DIS_QUEUED_GNT_FIX [21], EN_RDATA2X4X_MULTIRESET [22], EN_RBFCALM [23], FORCE_EXT_VREF [24], DIS_RBF [25], AGP_MISC [31:26] |
 | 01C0h | SEPROM_CNTL1 | RW | 04FF0000h (RRG) | command bits [5:0], READY_BUSY [7] R, SEPROM_BUSY [8] R, BCNT_OVER_WTE_EN [9], RB_MASKB [10], SOFT_RESET [11], STATE_IDLEb [12] R, BYTE_CNT [23:16], SCK_PRESCALE [31:24]: serial ROM clock period = (prescale + 1) × 2 system clocks |
-| 0038h, 003Ch | MEM_VGA_WP_SEL, MEM_VGA_RP_SEL | RW | ? | the VGA window's write and read pages: two 32 KB page numbers, [11:0] for A0000h and [27:16] for A8000h; 00010000h on a dump |
+| 0038h, 003Ch | MEM_VGA_WP_SEL, MEM_VGA_RP_SEL | RW | 0 (RRG) | the VGA window's write and read pages while CRTC_EXT_CNTL.VGA_MEM_PS_EN is set: two 32 KB page numbers, [11:0] for A0000h-A7FFFh and [27:16] for A8000h-AFFFFh ([VGA window pages](#vga-window-pages)); 00010000h on a dump |
 
 Sources: M6 RRG pp. 2-10 to 2-16, 2-336, 2-394; dumps; ROM tables; model (`bus_cntl1_tests`, `bus_cntl_tests`,
-`bios_dis_rom_tests`, `pad_tests`). The model declares BUS_CNTL (MSTR_RESET and FLUSH_BUF read 0; BIOS_DIS_ROM
-unmaps the ROM BAR), BUS_CNTL1 (writable mask FC000FFFh), HI_STAT, BM_STATUS, SEPROM_CNTL1 and the pad registers;
+`bios_dis_rom_tests`, `pad_tests`, `vga_page_tests`). The model declares BUS_CNTL (MSTR_RESET and FLUSH_BUF read 0;
+BIOS_DIS_ROM unmaps the ROM BAR), BUS_CNTL1 (writable mask FC000FFFh), HI_STAT, BM_STATUS, SEPROM_CNTL1, the pad
+registers and MEM_VGA_WP_SEL and _RP_SEL (writable mask 0FFF0FFFh);
 AGP_BUSY, BM_STATUS, the serial ROM's status bits and the pad readbacks read 0, the bus and ROM idle. The others
 keep what is written. BUS_MASTER_DIS gates bus mastering (below).
 
@@ -309,6 +310,17 @@ Notes:
   contradicts. On parts before the R200 the DDX and Linux OR in 000E0000h as a "hardware bug workaround"; by the
   RRG's fields that is PENDING_SLOTS_SEL with PENDING_SLOTS_VAL 3. The 7000's own ASIC_INIT_2 does the same:
   AGP_CNTL & FFEFFF00h | 001E0000h. Dumps read 00100000h after POST and 001E0000h under the DRI.
+
+### VGA window pages
+
+While CRTC_EXT_CNTL.VGA_MEM_PS_EN [19] is set, MEM_VGA_WP_SEL and MEM_VGA_RP_SEL page the A0000h window's two 32 KB
+halves for writes and for reads, each "into 128 MByte video memory" on 32 KB boundaries (M6 RRG pp. 2-213, 2-336).
+Clear, the window is the VGA's own. Both BIOSes clear VGA_MEM_PS_EN and VGA_ATI_LINEAR at every INT 10h mode set
+and set VGA_MEM_PS_EN for their paged modes, with VGA_ATI_LINEAR and chain 4 for the packed ones (RE: 7000
+C000:6C84, C000:6CD9-6D14; 7200 C000:60A0, C000:60E0-610F). Their VBE window function (4F05h) reads VGA_ATI_LINEAR
+and writes pages 2N and 2N+1 for 64 KB window N with it, 8N and 8N+4 without (RE: 7000 C000:4FCA, 7200 C000:4789):
+a page is 32 KB of memory, which the linear window reaches byte for byte and the planar window spreads over four
+planes, 8 KB of the window. The 7000's VBE memory clear pages its 64 KB windows as 2N and 2N+1 (C000:4E1B).
 
 ## Clocks
 
@@ -956,6 +968,7 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | `bios_dis_rom_tests` | BIOS_DIS_ROM hiding the ROM BAR and showing it again; SEPROM_CNTL1 reset and mask |
 | `pad_tests` | PAD_CTLR_STRENGTH, PAD_CTLR_UPDATE, PAD_AGPINPUT_DELAY resets and masks; the BIOSes' strength update |
 | `hdp_scratch_tests` | SW_SEMAPHORE and HDP_DEBUG masks |
+| `vga_page_tests` | MEM_VGA_WP_SEL and _RP_SEL: their mask and the BIOS's word write; the window unpaged in VGA and extended modes; VGA_MEM_PS_EN paging each half for writes and reads, with VGA_ATI_LINEAR (32 KB) and without (8 KB of the window); the 128 KB window's B0000h half and MISC's RAM enable; a reset |
 | `clock_tests` | the test counter as the BIOS delay routine polls it; PLL_MASK_READ_B's three masked bits |
 | `ppll_tests` | PPLL resets, Catalyst's atomic update, vsync-synchronous update, VGA set selection, post code 5 |
 | `clk_pwrmgt_tests` | MC_BUSY 0 and DLL_READY 1, read only |
@@ -1039,6 +1052,10 @@ the renderer backend and does not affect this block.
 - Surfaces: first match wins; colour tilings only, macro with micro as macro; HOST_PATH_CNTL stored only.
 - Byte swaps follow the surfaces with SURF_TRANSLATION_DIS set, as that field says; code 3 swaps nothing.
 - MM_DATA's video memory accesses raise the access flags as BAR0's do.
+- The VGA window is paged by VGA_MEM_PS_EN alone, as the RRG says and both BIOSes program it, not also in extended
+  modes as the Rage 128 model does. A page is 32 KB of the window with VGA_ATI_LINEAR and 8 KB without, the BIOSes'
+  units. VGA_128KAP_PAGING is stored only: a 128 KB window's B0000h half, and a window MISC's RAM enable turns off,
+  keep the VGA's decode.
 - A second instance of a board is the secondary card.
 
 ## Sources

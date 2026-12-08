@@ -1067,8 +1067,8 @@ surface_flags_tests(void)
     CHECK((rd(RADEON_SURFACE0_LOWER_BOUND + 24) & 0x03000000) == 0x01000000);
     (void) dev->lfb_mapping.read_b(LFB + base + 0x800, dev);
     CHECK(rd(flags) == 0x03000202);
-    svga->mapping.write_b(0xa0000, 0x12, svga);
-    (void) svga->mapping.read_b(0xa0000, svga);
+    svga->mapping.write_b(0xa0000, 0x12, svga->mapping.priv);
+    (void) svga->mapping.read_b(0xa0000, svga->mapping.priv);
     CHECK(rd(flags) == 0x07000602);
     /* The writes do nothing to the flags; the clear's ones do. */
     wr(flags, 0);
@@ -1511,6 +1511,109 @@ vga_start_tests(void)
     wr(RADEON_CRTC_GEN_CNTL, 0);
     vga_out(0x3d5, 0x50);
     CHECK(dev->svga.memaddr_latch == 0x150);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* The VGA window as the CPU reaches it, and video memory's dwords. */
+static void
+vga_wb(uint32_t addr, uint8_t val)
+{
+    dev->svga.mapping.write_b(addr, val, dev->svga.mapping.priv);
+}
+
+static void
+vga_wl(uint32_t addr, uint32_t val)
+{
+    dev->svga.mapping.write_l(addr, val, dev->svga.mapping.priv);
+}
+
+static uint32_t
+vga_rl(uint32_t addr)
+{
+    return dev->svga.mapping.read_l(addr, dev->svga.mapping.priv);
+}
+
+static uint32_t
+vram32(uint32_t addr)
+{
+    uint32_t v;
+
+    memcpy(&v, &dev->svga.vram[addr], 4);
+    return v;
+}
+
+/* MEM_VGA_WP_SEL and MEM_VGA_RP_SEL page the VGA window's two 32 KB
+   halves, A0000h with [11:0] and A8000h with [27:16], while
+   CRTC_EXT_CNTL's VGA_MEM_PS_EN uses them [M6 RRG pp. 2-213, 2-336]; the
+   extended display alone does not. A page is 32 KB of video memory:
+   VGA_ATI_LINEAR packs chain 4, so the window's bytes are memory's and 64
+   KB window N is pages 2N and 2N+1; without it the core spreads the
+   window over four planes and window N is pages 8N and 8N+4 (both BIOSes'
+   VBE 4F05h). A 64 MB board shows all twelve bits. A paged access raises
+   the VGA's access flags. The harness's core keeps the CPU address, so
+   an unpaged access lands there. */
+static void
+vga_page_tests(void)
+{
+    const uint32_t ext = 0x00080008; /* VGA_MEM_PS_EN, VGA_ATI_LINEAR */
+
+    open_sized_card(&ati_radeon7000_pci_device, NULL, 64);
+    decode_bars();
+    dev->svga.miscout   = 0x67;
+    dev->svga.gdcreg[6] = 0x04; /* 64 KB at A0000h; the harness stubs svga_out */
+    dev->svga.gdcreg[8] = 0xff;
+    dev->svga.chain4    = 0x08;
+    wr(RADEON_MEM_VGA_WP_SEL, 0xffffffff);
+    CHECK(rd(RADEON_MEM_VGA_WP_SEL) == 0x0fff0fff);
+    wr(RADEON_MEM_VGA_WP_SEL, 0x00050004);
+    dev->mmio_mapping.write_w(REGS + RADEON_MEM_VGA_WP_SEL + 2, 0x0405, dev); /* the BIOS's word write */
+    wr(RADEON_MEM_VGA_RP_SEL, 0x00090008);
+    memcpy(&dev->svga.vram[0x8 * 0x8000 + 0x30], &(uint32_t) { 0x5252b380 }, 4);
+    memcpy(&dev->svga.vram[0x9 * 0x8000 + 0x40], &(uint32_t) { 0x5252b381 }, 4);
+    memcpy(&dev->svga.vram[0x8 * 0x2000 + 0x30], &(uint32_t) { 0x5252b382 }, 4);
+
+    /* Unpaged, in a VGA mode and in an extended one. */
+    vga_wl(0xa0010, 0x5252b300);
+    CHECK(vram32(0xa0010) == 0x5252b300 && !vga_rl(0xa0030));
+    wr(RADEON_CRTC_GEN_CNTL, 0x03000200);
+    vga_wl(0xa0010, 0x5252b301);
+    CHECK(vram32(0xa0010) == 0x5252b301 && !vga_rl(0xa0030));
+    wr(RADEON_CRTC_GEN_CNTL, 0);
+    CHECK(!vram32(0x4 * 0x8000 + 0x10));
+
+    wr(RADEON_CRTC_EXT_CNTL, ext);
+    CHECK(dev->svga.packed_chain4 && dev->svga.fast);
+    wr(RADEON_SURFACE_ACCESS_CLR, 0xffffffff);
+    vga_wl(0xa0010, 0x5252b310);
+    vga_wl(0xa8020, 0x5252b311);
+    CHECK(vram32(0x4 * 0x8000 + 0x10) == 0x5252b310 && vram32(0x405 * 0x8000 + 0x20) == 0x5252b311);
+    CHECK(vga_rl(0xa0030) == 0x5252b380 && vga_rl(0xa8040) == 0x5252b381);
+    CHECK(rd(RADEON_SURFACE_ACCESS_FLAGS) == 0x04000400); /* the VGA's, as unpaged */
+    wr(RADEON_MEM_VGA_WP_SEL, 0x00060004);                /* VBE 4F05h, pages already on */
+    vga_wb(0xa8018, 0x5a);
+    CHECK(dev->svga.vram[0x6 * 0x8000 + 0x18] == 0x5a);
+
+    wr(RADEON_CRTC_EXT_CNTL, ext & ~0x8u);
+    CHECK(!dev->svga.packed_chain4 && !dev->svga.fast);
+    vga_wb(0xa0010, 0x77);
+    CHECK(dev->svga.vram[0x4 * 0x2000 + 0x10] == 0x77 && vga_rl(0xa0030) == 0x5252b382);
+
+    /* A 128 KB window's B0000h half and a window MISC does not decode
+       keep the VGA's decode. */
+    dev->svga.gdcreg[6] = 0x00;
+    vga_wb(0xb0010, 0x78);
+    CHECK(dev->svga.vram[0xb0010] == 0x78);
+    dev->svga.miscout = 0x65;
+    vga_wb(0xa0011, 0x79);
+    CHECK(dev->svga.vram[0xa0011] == 0x79 && !dev->svga.vram[0x4 * 0x2000 + 0x11]);
+
+    /* A reset clears the selects and VGA_MEM_PS_EN. */
+    ati_radeon7000_pci_device.reset(dev);
+    dev->svga.miscout   = 0x67;
+    dev->svga.gdcreg[6] = 0x04;
+    CHECK(!rd(RADEON_MEM_VGA_WP_SEL) && !rd(RADEON_MEM_VGA_RP_SEL));
+    vga_wb(0xa0012, 0x7a);
+    CHECK(dev->svga.vram[0xa0012] == 0x7a);
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -3251,15 +3354,6 @@ static uint32_t
 mip_word(uint32_t i)
 {
     return 0x01010101u * (i + 1);
-}
-
-static uint32_t
-vram32(uint32_t addr)
-{
-    uint32_t v;
-
-    memcpy(&v, &dev->svga.vram[addr], 4);
-    return v;
 }
 
 static void
@@ -6996,6 +7090,7 @@ main(void)
     load_detect_tests();
     vga_port_tests();
     vga_start_tests();
+    vga_page_tests();
     dac_pdwn_vga_tests();
     dpms_wake_tests();
     vstat_mode_tests();

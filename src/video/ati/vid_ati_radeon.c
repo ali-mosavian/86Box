@@ -313,50 +313,109 @@ radeon_lfb_writel(uint32_t addr, uint32_t val, void *priv)
 }
 
 /* The VGA window: the SVGA core's, the access flags told first
-   (vid_ati_radeon_surface.c). */
+   (vid_ati_radeon_surface.c). While CRTC_EXT_CNTL's VGA_MEM_PS_EN pages
+   it, A0000h-AFFFFh goes through the pages (vid_ati_vga.c) as long as
+   MISC's RAM enable is on; the B0000h half of a 128 KB window keeps the
+   VGA's decode (VGA_128KAP_PAGING, not modelled). */
 static svga_t *
-radeon_vga_access(void *priv, int write)
+radeon_vga_access(radeon_t *dev, int write)
 {
-    svga_t *svga = (svga_t *) priv;
+    radeon_surface_vga_access(dev, write);
+    return &dev->svga;
+}
 
-    radeon_surface_vga_access((radeon_t *) svga->priv, write);
-    return svga;
+static void
+radeon_vga_window_access(void *priv, uint32_t addr, unsigned size, int write)
+{
+    (void) addr;
+    (void) size;
+    radeon_vga_access((radeon_t *) priv, write);
+}
+
+static int
+radeon_vga_paged(const radeon_t *dev, uint32_t addr)
+{
+    return dev->vga_win.paged && (addr < 0xb0000) && (dev->svga.miscout & 0x02);
 }
 
 static uint8_t
 radeon_vga_readb(uint32_t addr, void *priv)
 {
-    return svga_read(addr, radeon_vga_access(priv, 0));
+    radeon_t *dev = (radeon_t *) priv;
+
+    if (radeon_vga_paged(dev, addr))
+        return ati_vga_window_readb(addr, &dev->vga_win);
+    return svga_read(addr, radeon_vga_access(dev, 0));
 }
 
 static uint16_t
 radeon_vga_readw(uint32_t addr, void *priv)
 {
-    return svga_readw(addr, radeon_vga_access(priv, 0));
+    radeon_t *dev = (radeon_t *) priv;
+
+    if (radeon_vga_paged(dev, addr))
+        return ati_vga_window_readw(addr, &dev->vga_win);
+    return svga_readw(addr, radeon_vga_access(dev, 0));
 }
 
 static uint32_t
 radeon_vga_readl(uint32_t addr, void *priv)
 {
-    return svga_readl(addr, radeon_vga_access(priv, 0));
+    radeon_t *dev = (radeon_t *) priv;
+
+    if (radeon_vga_paged(dev, addr))
+        return ati_vga_window_readl(addr, &dev->vga_win);
+    return svga_readl(addr, radeon_vga_access(dev, 0));
 }
 
 static void
 radeon_vga_writeb(uint32_t addr, uint8_t val, void *priv)
 {
-    svga_write(addr, val, radeon_vga_access(priv, 1));
+    radeon_t *dev = (radeon_t *) priv;
+
+    if (radeon_vga_paged(dev, addr))
+        ati_vga_window_writeb(addr, val, &dev->vga_win);
+    else
+        svga_write(addr, val, radeon_vga_access(dev, 1));
 }
 
 static void
 radeon_vga_writew(uint32_t addr, uint16_t val, void *priv)
 {
-    svga_writew(addr, val, radeon_vga_access(priv, 1));
+    radeon_t *dev = (radeon_t *) priv;
+
+    if (radeon_vga_paged(dev, addr))
+        ati_vga_window_writew(addr, val, &dev->vga_win);
+    else
+        svga_writew(addr, val, radeon_vga_access(dev, 1));
 }
 
 static void
 radeon_vga_writel(uint32_t addr, uint32_t val, void *priv)
 {
-    svga_writel(addr, val, radeon_vga_access(priv, 1));
+    radeon_t *dev = (radeon_t *) priv;
+
+    if (radeon_vga_paged(dev, addr))
+        ati_vga_window_writel(addr, val, &dev->vga_win);
+    else
+        svga_writel(addr, val, radeon_vga_access(dev, 1));
+}
+
+/* VGA_MEM_PS_EN puts MEM_VGA_WP_SEL and _RP_SEL in force, each half of
+   the window on a 32 KB page of video memory (M6 RRG: CRTC_EXT_CNTL and
+   MEM_VGA_WP_SEL, pp. 2-213, 2-336). The BIOSes' VBE window function
+   pages 64 KB window N as 2N and 2N+1 with VGA_ATI_LINEAR, 8N and 8N+4
+   without (RE: Radeon 7000 PCI 113-85534-101 @c000:4fca, Radeon 7200
+   113-70702-100 @c000:4789): a page is 32 KB of the window linear, 8 KB
+   of it planar, which the core spreads over the four planes. */
+void
+radeon_vga_page(radeon_t *dev)
+{
+    const uint32_t ext = ati_regs_stored(&dev->regs, RADEON_CRTC_EXT_CNTL);
+
+    ati_vga_window_page(&dev->vga_win, !!(ext & RADEON_VGA_MEM_PS_EN), ati_regs_stored(&dev->regs, RADEON_MEM_VGA_WP_SEL),
+                        ati_regs_stored(&dev->regs, RADEON_MEM_VGA_RP_SEL), 0xfff,
+                        (ext & RADEON_VGA_ATI_LINEAR) ? 0x8000 : 0x2000);
 }
 
 /* ------------------------------------------------------------------ */
@@ -467,6 +526,14 @@ radeon_config_cntl_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t 
     return 1;
 }
 
+static int
+radeon_vga_page_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
+{
+    ati_regs_store(regs, off, val, mask);
+    radeon_vga_page((radeon_t *) regs->priv);
+    return 1;
+}
+
 /* The apertures as the BARs place them: frame buffer aperture 1 64 MB
    above aperture 0, register aperture 1 in BAR2's upper half (REG_1_BASE
    with REG_APER_1_SELECT), no embedded memory (M6 RRG: CONFIG_APER_0_BASE
@@ -533,6 +600,7 @@ radeon_config_strap_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t
 static const ati_regs_block_t bus_blocks[] = {
     { RADEON_MM_DATA,            RADEON_MM_DATA,                 radeon_mm_data_read,      radeon_mm_data_write     },
     { RADEON_BUS_CNTL,           RADEON_BUS_CNTL,                NULL,                     radeon_bus_cntl_write    },
+    { RADEON_MEM_VGA_WP_SEL,     RADEON_MEM_VGA_RP_SEL,          NULL,                     radeon_vga_page_write    },
     { RADEON_CONFIG_CNTL,        RADEON_CONFIG_CNTL,             radeon_config_cntl_read,  radeon_config_cntl_write },
     { RADEON_CONFIG_XSTRAP,      RADEON_CONFIG_BONDS,            radeon_config_strap_read, radeon_mirror_write      },
     { RADEON_CONFIG_APER_0_BASE, RADEON_CONFIG_MEMSIZE_EMBEDDED, radeon_config_aper_read,  radeon_mirror_write      },
@@ -553,12 +621,14 @@ static const ati_regs_block_t bus_blocks[] = {
    bits read the serial ROM idle (p. 2-394). PAD_CTLR_STRENGTH resets to
    manual strengths, its readbacks [7:0] and [18:17] reading 0;
    PAD_CTLR_UPDATE to its rate, delay and thresholds (pp. 2-15, 2-16).
-   SW_SEMAPHORE keeps 16 bits for software, HDP_DEBUG eight spare bits
-   (p. 2-336). */
+   SW_SEMAPHORE keeps 16 bits for software, HDP_DEBUG eight spare bits,
+   MEM_VGA_WP_SEL and _RP_SEL two 12-bit pages (p. 2-336). */
 static const ati_regs_def_t bus_defs[] = {
     { RADEON_MM_INDEX,            0,          0xffffffff               },
     { RADEON_BUS_CNTL,            0x880f4041, 0xfffffff9               },
     { RADEON_BUS_CNTL1,           0x000000f0, 0xfc000fff               },
+    { RADEON_MEM_VGA_WP_SEL,      0,          0x0fff0fff               },
+    { RADEON_MEM_VGA_RP_SEL,      0,          0x0fff0fff               },
     { RADEON_HI_STAT,             0,          0x00000007               },
     { RADEON_BM_STATUS,           0,          0                        },
     { RADEON_SEPROM_CNTL1,        0x04ff0000, 0xffff0e3f               },
@@ -860,6 +930,7 @@ radeon_reset(void *priv)
     ati_trace_flush(&dev->trace);
     ati_regs_reset(&dev->regs);
     ati_regs_reset(&dev->pll);
+    radeon_vga_page(dev);
     radeon_mc_reset(dev);
     radeon_vga_decode_update(dev);
     radeon_clock_reset(dev);
@@ -917,6 +988,8 @@ radeon_init(const device_t *info)
     svga_init(info, &dev->svga, dev, dev->vram_size, radeon_recalctimings, radeon_vga_in, radeon_vga_out, NULL, radeon_ov0_draw);
     mem_mapping_set_handler(&dev->svga.mapping, radeon_vga_readb, radeon_vga_readw, radeon_vga_readl, radeon_vga_writeb,
                             radeon_vga_writew, radeon_vga_writel);
+    mem_mapping_set_p(&dev->svga.mapping, dev);
+    ati_vga_window_init(&dev->vga_win, &dev->svga, radeon_vga_window_access, NULL, dev);
     if (!radeon_2d_init(dev))
         fatal("Radeon: no gfx3d backend for the 2D engine\n");
     radeon_engine_init(dev);

@@ -706,8 +706,13 @@ radeon_recalctimings(svga_t *svga)
 
     dev->disp.shown = 0;
     if (!extended(dev)) {
+        /* VGA_ATI_LINEAR addresses VGA memory linearly [1]: chain 4
+           packed, for the window and the display alike, as the BIOSes
+           set it with chain 4 (RE: Radeon 7000 PCI 113-85534-101
+           @c000:6cd9). */
         svga->hoverride     = 0;
-        svga->packed_chain4 = 0;
+        svga->packed_chain4 = !!(ext & RADEON_VGA_ATI_LINEAR);
+        ati_vga_fast_write(svga);
         svga->adv_flags |= FLAG_PANNING_ATI;
         if (radeon_pixel_clock_ppll(dev) && ((hz = radeon_pixel_clock_hz(dev)) >= 1000000.0))
             svga->clock = (cpuclock * (double) (1ULL << 32)) / hz;
@@ -1012,6 +1017,7 @@ display_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
             ati_regs_store(regs, off, val, mask);
             if (mask & (VCRTC_IDX << VCRTC_IDX_SHIFT))
                 svga->crtcreg = (val >> VCRTC_IDX_SHIFT) & VCRTC_IDX;
+            radeon_vga_page(dev);
             break;
         case RADEON_DAC_CNTL:
             {

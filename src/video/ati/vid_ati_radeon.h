@@ -62,6 +62,8 @@
 #define RADEON_BIOS_0_SCRATCH          0x0010 /* to BIOS_7_SCRATCH at 2Ch */
 #define RADEON_BUS_CNTL                0x0030
 #define RADEON_BUS_CNTL1               0x0034
+#define RADEON_MEM_VGA_WP_SEL          0x0038 /* the VGA window's write pages */
+#define RADEON_MEM_VGA_RP_SEL          0x003c /* and read pages */
 #define RADEON_GEN_INT_CNTL            0x0040
 #define RADEON_GEN_INT_STATUS          0x0044
 #define RADEON_HI_STAT                 0x004c
@@ -198,6 +200,8 @@
 #define RADEON_PLL_MCLK_MISC         0x1f
 
 #define RADEON_CRTC_EXT_DISP_EN  0x01000000 /* CRTC_GEN_CNTL: the extended display, not VGA */
+#define RADEON_VGA_ATI_LINEAR    0x00000008 /* CRTC_EXT_CNTL: VGA memory addressed linearly */
+#define RADEON_VGA_MEM_PS_EN     0x00080000 /* CRTC_EXT_CNTL: MEM_VGA_WP_SEL and _RP_SEL page the window */
 
 /* BAR0 holds two apertures of 64 MB, BAR2 two register apertures of
    32 KB; CONFIG_APER_SIZE and CONFIG_REG_APER_SIZE report them (M6 RRG
@@ -270,6 +274,8 @@ typedef struct radeon_t {
     rom_t         bios_rom;
     mem_mapping_t lfb_mapping;  /* BAR0 */
     mem_mapping_t mmio_mapping; /* BAR2 */
+
+    ati_vga_window_t vga_win; /* A0000h as MEM_VGA_WP_SEL and _RP_SEL page it (vid_ati_radeon.c) */
 
     ati_pci_t   pci; /* the configuration space (vid_ati_pci.c) */
     ati_regs_t  regs;
@@ -457,6 +463,8 @@ typedef struct radeon_t {
 /* A ROM strap byte, which the chip reads from its ROM after reset; -1
    with no ROM (vid_ati_radeon.c). */
 int radeon_rom_strap(const radeon_t *dev, uint32_t at);
+/* The VGA window's pages from CRTC_EXT_CNTL and the selects (vid_ati_radeon.c). */
+void radeon_vga_page(radeon_t *dev);
 
 /* vid_ati_radeon_clock.c: the clock generator. Its registers in the
    register file (the CLOCK_CNTL window, TEST_DEBUG_MUX) and its PLL
