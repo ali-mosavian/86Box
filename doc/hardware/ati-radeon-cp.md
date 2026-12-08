@@ -792,7 +792,8 @@ The tests are in `tests/video/ati/vid_ati_radeon_test.c` and run as the `ATI.Rad
 | `cp_stat_tests` | CP_STAT's CSQ_PRIMARY_BUSY and CSQ_INDIRECT_BUSY while dwords wait behind a hold |
 | `csq_count_tests` | CP_CSQ_CNTL's counts: 0 for a queue that is off, 7Fh empty, less the dwords behind a wait in the ring or an IB |
 | `me_busy_tests` | CP_ME_CNTL's ME_BUSY while a hold has the stream, clear once it runs out |
-| `cp_wait_tests` | WAIT_CRTC_PFLIP in an IB holds the IB and the ring (RBBM_STATUS 80010140h, CP_STAT C0001800h) until vertical sync takes the flip; a wait with no flip pending, and one on CRTC2, pass at once |
+| `eng_ev_busy_tests` | RBBM_STATUS's ENG_EV_BUSY while the stream waits at a WAIT_UNTIL |
+| `cp_wait_tests` | WAIT_CRTC_PFLIP in an IB holds the IB and the ring (RBBM_STATUS 80018140h, CP_STAT C0001800h) until vertical sync takes the flip; a wait with no flip pending, and one on CRTC2, pass at once |
 | `engine_time_tests` | Engine time and the CP hold: the 129.3 µs fill, RBBM_STATUS 80070140h, the fence landing when the timer fires, the 3D busy bits, 32 bytes a clock on the R100 |
 | `dma_tests` | GUI and video DMA tables, DTAQ_AVAIL 2 and 8, register-space destinations, end-of-table interrupts |
 | `irq_tests` | GEN_INT latching, enables, W1C and SW_INT_SET |
@@ -863,6 +864,7 @@ Environment switches:
   command FIFO takes each write at once.
   - With packets left or a hold: RBBM_STATUS adds 80010000h, CP_ME_CNTL ME_BUSY, and CP_STAT reads C0000000h, with
     CSQ_PRIMARY_BUSY and CSQ_INDIRECT_BUSY while dwords wait in their queues. The other unit bits read 0.
+  - While the stream waits at a WAIT_UNTIL: RBBM_STATUS's ENG_EV_BUSY.
   - While the timeline is busy: the engine bits and GUI_ACTIVE.
 - **WAIT_UNTIL.**
   - From the stream, only a pending CRTC1 flip holds it (CRTC_PFLIP without ENG_DISPLAY_SELECT, or BOTH_CRTC_PFLIP).

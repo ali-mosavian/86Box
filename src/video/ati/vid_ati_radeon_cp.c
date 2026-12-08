@@ -52,16 +52,16 @@
  *          (hardware-evidence.md), the read itself being such a request.
  *
  *          A WAIT_UNTIL the stream writes holds it, after that packet,
- *          until all its conditions are met [1]; the ring and an
- *          indirect buffer go on where they stopped. The engines' idle
- *          conditions are met by then, since the CP waits for the
- *          engines before every packet. WAIT_CRTC_PFLIP waits while a
- *          written CRTC_OFFSET is not yet taken (the display's
- *          radeon_cp_wait_check releases it); with ENG_DISPLAY_SELECT
- *          it is the second CRTC's, which is not modelled and counts as
- *          met. The raster line, DMA, overlay and external conditions
- *          are not modelled and count as met, as does a WAIT_UNTIL the
- *          CPU writes.
+ *          until all its conditions are met [1], RBBM_STATUS reading
+ *          ENG_EV_BUSY meanwhile; the ring and an indirect buffer go on
+ *          where they stopped. The engines' idle conditions are met by
+ *          then, since the CP waits for the engines before every
+ *          packet. WAIT_CRTC_PFLIP waits while a written CRTC_OFFSET
+ *          is not yet taken (the display's radeon_cp_wait_check
+ *          releases it); with ENG_DISPLAY_SELECT it is the second
+ *          CRTC's, which is not modelled and counts as met. The raster
+ *          line, DMA, overlay and external conditions are not modelled
+ *          and count as met, as does a WAIT_UNTIL the CPU writes.
  *          Windows XP's Direct3D driver starts each frame's indirect
  *          buffer with WAIT_CRTC_PFLIP after flipping from the ring:
  *          without the wait it clears and draws the buffer on show.
@@ -137,6 +137,7 @@
 #define CSQ_PRIMARY_BUSY   0x00000800 /* CP_STAT */
 #define CSQ_INDIRECT_BUSY  0x00001000
 #define RBBM_BUSY          0x80010000 /* RBBM_STATUS: GUI_ACTIVE, CP_CMDSTRM_BUSY */
+#define ENG_EV_BUSY        0x00008000
 #define WAIT_UNTIL_RW      0xc7ffdfff
 #define WAIT_CRTC_PFLIP    0x00000001
 #define WAIT_BOTH_PFLIP    0x40000000 /* WAIT_BOTH_CRTC_PFLIP */
@@ -475,7 +476,8 @@ cp_status_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t *
         *val = (busy ? CP_BUSY : 0) | (csq_primary_dwords(dev) ? CSQ_PRIMARY_BUSY : 0)
             | (csq_indirect_dwords(dev) ? CSQ_INDIRECT_BUSY : 0);
     else
-        *val = CMDFIFO_AVAIL | HIRQ_ON_RBB | (busy ? RBBM_BUSY : 0) | radeon_engine_status(dev);
+        *val = CMDFIFO_AVAIL | HIRQ_ON_RBB | (busy ? RBBM_BUSY : 0) | (dev->cp.wait ? ENG_EV_BUSY : 0)
+            | radeon_engine_status(dev);
     return 1;
 }
 

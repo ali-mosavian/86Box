@@ -1737,6 +1737,22 @@ me_busy_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* RBBM_STATUS's ENG_EV_BUSY while the stream waits at a WAIT_UNTIL (M6
+   RRG p. 2-79). */
+static void
+eng_ev_busy_tests(void)
+{
+    open_decoded(NULL);
+    harness_ram_alloc();
+    cp_setup();
+    wr(RADEON_CP_CSQ_CNTL, CP_ON);
+    cp_hold(1);
+    CHECK(rd(RADEON_RBBM_STATUS) == 0x80018140);
+    dev->svga.vsync_callback(&dev->svga);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 6 && rd(RADEON_RBBM_STATUS) == 0x140);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* WAIT_UNTIL holds the stream until its conditions are met. Windows XP's
    Direct3D driver writes CRTC_OFFSET from the ring at the end of a frame
    and starts the next frame's indirect buffer with WAIT_CRTC_PFLIP, so
@@ -1763,7 +1779,7 @@ cp_wait_tests(void)
     put32(IB + 12, 0xbeef0002);
     wr(RADEON_CP_RB_WPTR, 7);
     CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0 && rd(RADEON_SCRATCH_REG0 + 4) == 0);
-    CHECK(rd(RADEON_RBBM_STATUS) == 0x80010140 && rd(RADEON_CP_STAT) == 0xc0001800);
+    CHECK(rd(RADEON_RBBM_STATUS) == 0x80018140 && rd(RADEON_CP_STAT) == 0xc0001800);
 
     /* Work queued behind the wait waits too. */
     ring_put(7, 0x00000004); /* BIOS_0_SCRATCH */
@@ -5545,6 +5561,7 @@ main(void)
     csq_count_tests();
     cp_stat_tests();
     me_busy_tests();
+    eng_ev_busy_tests();
     cp_wait_tests();
     twod_tests();
     gart_tiled_tests();
