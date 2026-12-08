@@ -709,17 +709,35 @@ nv10_xf_window(const nv10_celsius_raster_t *state, const nv10_celsius_window_t *
     return out;
 }
 
+/* Twice the signed area of a window triangle, negative when it winds counter-clockwise on screen. */
+static float
+nv10_xf_area(const gfx3d_vertex_t *first, const gfx3d_vertex_t *second, const gfx3d_vertex_t *third)
+{
+    return (second->x - first->x) * (third->y - first->y) - (second->y - first->y) * (third->x - first->x);
+}
+
+/* Whether a window polygon of signed area `area` faces front under FRONT_FACE. */
+static int
+nv10_xf_front(const nv10_celsius_raster_t *state, float area)
+{
+    return (area < 0) == (state->front_face == NV10_3D_FRONT_FACE_CCW);
+}
+
+/* Whether the cull state discards a polygon facing front, or back. */
+static int
+nv10_xf_cull(const nv10_celsius_raster_t *state, int front)
+{
+    return state->cull_enable &&
+           (state->cull_face == NV10_3D_CULL_FACE_FRONT_AND_BACK ||
+            (front ? state->cull_face == NV10_3D_CULL_FACE_FRONT : state->cull_face == NV10_3D_CULL_FACE_BACK));
+}
+
 /* Whether the cull state discards a triangle. */
 static int
 nv10_xf_culled(const nv10_celsius_raster_t *state, const gfx3d_vertex_t *first, const gfx3d_vertex_t *second,
                const gfx3d_vertex_t *third)
 {
-    if (!state->cull_enable)
-        return 0;
-    const float area = (second->x - first->x) * (third->y - first->y) - (second->y - first->y) * (third->x - first->x);
-    const int front = (area < 0) == (state->front_face == NV10_3D_FRONT_FACE_CCW);
-    return state->cull_face == NV10_3D_CULL_FACE_FRONT_AND_BACK
-        || (front ? state->cull_face == NV10_3D_CULL_FACE_FRONT : state->cull_face == NV10_3D_CULL_FACE_BACK);
+    return nv10_xf_cull(state, nv10_xf_front(state, nv10_xf_area(first, second, third)));
 }
 
 /* Adds a triangle unless the cull state discards it. */
@@ -733,6 +751,66 @@ nv10_xf_add_triangle(const nv10_celsius_raster_t *state, nv10_celsius_primitive_
     out->vertex[out->count][1] = *second;
     out->vertex[out->count][2] = *third;
     out->count++;
+}
+
+/* Adds the point at `vertex`, of `source`'s size, unless the depth range leaves it out. */
+static void
+nv10_xf_add_point(const nv10_celsius_raster_t *state, const nv10_celsius_window_t *window,
+                  const nv10_xf_vertex_t *vertex, const nv10_celsius_vertex_t *source, nv10_celsius_primitive_t *out)
+{
+    const gfx3d_vertex_t point = nv10_xf_window(state, window, vertex);
+    const float          size  = nv10_xf_point_size(state, source);
+    const float          half  = size * 0.5f;
+    if (!nv10_xf_finite(&point) || !isfinite(point.x - half) || !isfinite(point.x + half) ||
+        !isfinite(point.y - half) || !isfinite(point.y + half))
+        return;
+    float              packed[NV10_XF_FLOATS];
+    gfx3d_clip_plane_t planes[2];
+    nv10_xf_pack(window, &point, packed);
+    if (nv10_xf_depth_planes(state, window, planes, packed))
+        return;
+    out->vertex[out->count][0] = point;
+    out->size[out->count++]    = size;
+}
+
+/* Adds the line from `first` to `second`, either behind the eye when `transform` says, cut by the target planes
+   `limits` and the depth range. */
+static void
+nv10_xf_add_line(const nv10_celsius_raster_t *state, const nv10_celsius_window_t *window, int transform,
+                 const float limits[4], const nv10_xf_vertex_t *first, const nv10_xf_vertex_t *second,
+                 nv10_celsius_primitive_t *out)
+{
+    nv10_xf_vertex_t line[2] = { *first, *second };
+    const int        visible = (!transform || line[0].position[3] > 0) && (!transform || line[1].position[3] > 0);
+    if (!visible && !nv10_xf_clip_line(limits, line))
+        return;
+    gfx3d_vertex_t *ends = out->vertex[out->count];
+    ends[0] = nv10_xf_window(state, window, &line[0]);
+    ends[1] = nv10_xf_window(state, window, &line[1]);
+    if (nv10_xf_finite(&ends[0]) && nv10_xf_finite(&ends[1]) && nv10_xf_depth_clip_line(state, window, ends))
+        out->size[out->count++] = 1.0f < state->line_width / 8.0f ? state->line_width / 8.0f : 1.0f;
+}
+
+/* Draws a triangle facing `front` in POLYGON_MODE LINE or POINT (038Ch front, 0390h back) after culling: the edge
+   from each vertex with its edge flag to the next, or that vertex, as lines of LINE_WIDTH or points. The edges are the
+   triangle's own; those its clipping makes are not drawn. */
+static void
+nv10_xf_outline(const nv10_celsius_raster_t *state, const nv10_celsius_window_t *window, int transform,
+                const float limits[4], const nv10_celsius_vertex_t *vertices, const nv10_xf_vertex_t *input, int front,
+                nv10_celsius_primitive_t *out)
+{
+    const int lines = state->polygon_mode[!front] == NV10_3D_POLYGON_MODE_LINE;
+    out->kind       = lines ? NV10_CELSIUS_LINE : NV10_CELSIUS_POINT;
+    if (nv10_xf_cull(state, front))
+        return;
+    for (unsigned i = 0; i < 3; i++) {
+        if (!(vertices[i].edge & 1))
+            continue;
+        if (lines)
+            nv10_xf_add_line(state, window, transform, limits, &input[i], &input[(i + 1) % 3], out);
+        else if (!transform || input[i].position[3] > 0)
+            nv10_xf_add_point(state, window, &input[i], &vertices[i], out);
+    }
 }
 
 /* Takes `count` vertices, one to three, of a primitive through the pipeline into the window of a draw. Returns -1 for
@@ -771,19 +849,8 @@ nv10_celsius_transform(const nv10_celsius_raster_t *state, const nv10_celsius_wi
     if (!visible)
         return 0;
     if (count == 1) {
-        const gfx3d_vertex_t point = nv10_xf_window(state, window, &input[0]);
-        const float          size  = nv10_xf_point_size(state, &vertices[0]);
-        const float half = size * 0.5f;
         out->kind = NV10_CELSIUS_POINT;
-        out->size = size;
-        if (!nv10_xf_finite(&point) || !isfinite(point.x - half) || !isfinite(point.x + half) ||
-            !isfinite(point.y - half) || !isfinite(point.y + half))
-            return 1;
-        float packed[NV10_XF_FLOATS];
-        gfx3d_clip_plane_t planes[2];
-        nv10_xf_pack(window, &point, packed);
-        out->vertex[0][0] = point;
-        out->count = !nv10_xf_depth_planes(state, window, planes, packed);
+        nv10_xf_add_point(state, window, &input[0], &vertices[0], out);
         return 1;
     }
     const float x = nv10_xf_float(state->viewport_translate[0]) + 2048.0f;
@@ -791,13 +858,7 @@ nv10_celsius_transform(const nv10_celsius_raster_t *state, const nv10_celsius_wi
     const float limits[4] = { x - window->clip[0], x - window->clip[2], y - window->clip[1], y - window->clip[3] };
     if (count == 2) {
         out->kind = NV10_CELSIUS_LINE;
-        out->size = 1.0f < state->line_width / 8.0f ? state->line_width / 8.0f : 1.0f;
-        if (visible != count && !nv10_xf_clip_line(limits, input))
-            return 1;
-        out->vertex[0][0] = nv10_xf_window(state, window, &input[0]);
-        out->vertex[0][1] = nv10_xf_window(state, window, &input[1]);
-        out->count = nv10_xf_finite(&out->vertex[0][0]) && nv10_xf_finite(&out->vertex[0][1]) &&
-                     nv10_xf_depth_clip_line(state, window, out->vertex[0]);
+        nv10_xf_add_line(state, window, transform, limits, &input[0], &input[1], out);
         return 1;
     }
     out->kind = NV10_CELSIUS_TRIANGLE;
@@ -816,6 +877,17 @@ nv10_celsius_transform(const nv10_celsius_raster_t *state, const nv10_celsius_wi
     }
     if (corner_count >= 3)
         corner_count = nv10_xf_depth_clip(state, window, polygon, corner_count);
+    if (corner_count >= 3) {
+        float area = 0.0f;
+        for (unsigned i = 2; i < corner_count; i++)
+            area += nv10_xf_area(&polygon[0], &polygon[i - 1], &polygon[i]);
+        const int      front = nv10_xf_front(state, area);
+        const uint32_t mode  = state->polygon_mode[!front];
+        if (mode == NV10_3D_POLYGON_MODE_LINE || mode == NV10_3D_POLYGON_MODE_POINT) {
+            nv10_xf_outline(state, window, transform, limits, vertices, input, front, out);
+            return 1;
+        }
+    }
     for (unsigned i = 2; i < corner_count; i++)
         nv10_xf_add_triangle(state, out, &polygon[0], &polygon[i - 1], &polygon[i]);
     return 1;

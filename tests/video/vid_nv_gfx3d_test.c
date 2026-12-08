@@ -215,7 +215,7 @@ test_batch(void)
     /* a line completes the batch and charges its own time at once */
     nv10_celsius_primitive_t line = triangle(0.0f);
     line.kind = NV10_CELSIUS_LINE;
-    line.size = 1.0f;
+    line.size[0] = 1.0f;
     line.vertex[0][1].x = 30.0f;
     line.vertex[0][1].y = 5.0f;
     charges = 0;
@@ -339,10 +339,10 @@ test_texels_over_the_bus(void)
     const nv10_celsius_primitive_t tri = triangle(32.0f);
     nv10_celsius_primitive_t       point = triangle(0.0f), line = triangle(0.0f);
     point.kind = NV10_CELSIUS_POINT;
-    point.size = 4.0f;
+    point.size[0] = 4.0f;
     point.vertex[0][0].x = point.vertex[0][0].y = 16.0f;
     line.kind = NV10_CELSIUS_LINE;
-    line.size = 2.0f;
+    line.size[0] = 2.0f;
     line.vertex[0][1].x = 6.0f;
     line.vertex[0][1].y = 8.0f;
     const struct {

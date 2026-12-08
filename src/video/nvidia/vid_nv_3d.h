@@ -180,6 +180,7 @@ nv_texture_key(gfx3d_texture_t *texture, uint32_t raw)
 typedef struct {
     uint32_t position[4], normal[3];
     uint32_t color, secondary, texture[2][4], weight, fog;
+    uint32_t edge; /* EDGEFLAG bit 0: LINE and POINT polygon modes draw the edge from this vertex to the next */
 } nv10_celsius_vertex_t;
 
 typedef struct {
@@ -248,11 +249,12 @@ enum {
 };
 
 /* A primitive in window coordinates: what it reached the window as, and the points, lines or triangles of it left
-   to draw. A point's vertex is vertex[0][0], a line's vertex[0][0] and vertex[0][1]. */
+   to draw, a triangle in a LINE or POINT polygon mode as up to three lines or points. Point i's vertex is
+   vertex[i][0], line i's vertex[i][0] and vertex[i][1]. */
 typedef struct {
     unsigned       kind;  /* NV10_CELSIUS_* */
     unsigned       count; /* points, lines or triangles to draw */
-    float          size;  /* a point's size or a line's width, in pixels */
+    float          size[NV10_CELSIUS_TRIANGLES]; /* point i's size or line i's width, in pixels */
     gfx3d_vertex_t vertex[NV10_CELSIUS_TRIANGLES][3];
 } nv10_celsius_primitive_t;
 

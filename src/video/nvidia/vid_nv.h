@@ -641,7 +641,7 @@ typedef struct {
     uint32_t vertex_offset[8], vertex_format[8];
     nv10_celsius_raster_t raster;
     nv10_celsius_vertex_t vertex, assembly[4];
-    uint32_t primitive, edge_flag, pipe_vertex_control, pipe_vertex_state, pipe_vertex_components;
+    uint32_t primitive, pipe_vertex_control, pipe_vertex_state, pipe_vertex_components;
     unsigned vertex_count, odd_triangle;
     unsigned inline_words, inline_vertex_words;
     uint32_t inline_data[32];

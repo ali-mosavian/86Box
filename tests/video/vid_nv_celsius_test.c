@@ -34,6 +34,8 @@ static int failures;
 /* What the class reaches besides gfx3d and the vertex pipeline: a 64 x 64 R5G6B5 target, and the draws it makes. */
 static uint32_t      object[5];
 static gfx3d_state_t drawn;
+static unsigned      drawn_lines;    /* lines the draws carry */
+static float         drawn_ends[16][4]; /* x0, y0, x1, y1 of each */
 static unsigned      draws;
 
 void
@@ -236,9 +238,13 @@ nv_gfx3d_celsius(nv_t *d, int batches, const gfx3d_state_t *state, const nv_gfx3
     (void) d;
     (void) batches;
     (void) texels;
-    (void) primitive;
     drawn = *state;
     draws++;
+    for (unsigned i = 0; primitive->kind == NV10_CELSIUS_LINE && i < primitive->count && drawn_lines < 16; i++) {
+        const gfx3d_vertex_t *v = primitive->vertex[i];
+        const float ends[4] = { v[0].x, v[0].y, v[1].x, v[1].y };
+        memcpy(drawn_ends[drawn_lines++], ends, sizeof(ends));
+    }
     return 0;
 }
 
@@ -828,6 +834,61 @@ test_short_attributes(void)
     }
 }
 
+/* Whether a line was drawn between (x0, y0) and (x1, y1), either way round. */
+static int
+drawn_line(float x0, float y0, float x1, float y1)
+{
+    for (unsigned i = 0; i < drawn_lines; i++) {
+        const float *e = drawn_ends[i];
+        if ((e[0] == x0 && e[1] == y0 && e[2] == x1 && e[3] == y1) ||
+            (e[0] == x1 && e[1] == y1 && e[2] == x0 && e[3] == y0))
+            return 1;
+    }
+    return 0;
+}
+
+/* In the LINE polygon mode a quad draws its four sides, not the diagonal its triangles share, and a POLYGON its own
+   edges, not the fan's: the last fan triangle waits for END to draw its closing edge. */
+static void
+test_polygon_outline(void)
+{
+    nv_t *d = calloc(1, sizeof(nv_t));
+    const nv_class_t *cls = &nv10_celsius_class;
+    static const nv_chip_t chip = { .celsius_blend_mask = 0xffffffff };
+    static const float corners[5][2] = { { 10, 10 }, { 40, 10 }, { 50, 30 }, { 30, 50 }, { 10, 40 } };
+    d->chip = &chip;
+    cls->method(d, cls, 0, 0, 0x3e8, 1); /* pretransformed vertices */
+    for (unsigned i = 0; i < 4; i++) {
+        cls->method(d, cls, 0, 0, 0x440 + 4 * i, float_word(1.0f));           /* bypass scale */
+        cls->method(d, cls, 0, 0, 0x450 + 4 * i, float_word(i < 2 ? -2048.0f : 0)); /* bypass offset */
+    }
+    cls->method(d, cls, 0, 0, 0x398, float_word(65536.0f)); /* DEPTH_RANGE far */
+    cls->method(d, cls, 0, 0, 0x38c, 0x1b01);               /* POLYGON_MODE LINE, both faces */
+    cls->method(d, cls, 0, 0, 0x390, 0x1b01);
+    cls->method(d, cls, 0, 0, 0xcec, 1); /* EDGEFLAG */
+    static const unsigned primitives[2] = { 8, 10 }, counts[2] = { 4, 5 };
+    for (unsigned p = 0; p < 2; p++) {
+        cls->method(d, cls, 0, 0, 0xdfc, primitives[p]);
+        draws = drawn_lines = 0;
+        for (unsigned v = 0; v < counts[p]; v++) {
+            cls->method(d, cls, 0, 0, 0xc18, float_word(corners[v][0]));
+            cls->method(d, cls, 0, 0, 0xc1c, float_word(corners[v][1]));
+            cls->method(d, cls, 0, 0, 0xc20, 0);
+            cls->method(d, cls, 0, 0, 0xc24, float_word(1.0f));
+        }
+        if (p)
+            CHECK(draws == 2, "a POLYGON holds its last triangle until END: %u draws", draws);
+        cls->method(d, cls, 0, 0, 0xdfc, 0);
+        unsigned sides = 0;
+        for (unsigned v = 0; v < counts[p]; v++)
+            sides += drawn_line(corners[v][0], corners[v][1], corners[(v + 1) % counts[p]][0],
+                                corners[(v + 1) % counts[p]][1]);
+        CHECK(drawn_lines == counts[p] && sides == counts[p], "primitive %u: %u lines, %u of them sides", primitives[p],
+              drawn_lines, sides);
+    }
+    free(d);
+}
+
 int
 main(void)
 {
@@ -845,6 +906,7 @@ main(void)
     test_levels();
     test_dxt();
     test_translate_once();
+    test_polygon_outline();
     test_context_load();
     test_pipe_map();
     if (failures)

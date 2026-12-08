@@ -383,9 +383,11 @@ nv10_graph_submit_quad(nv_t *d, unsigned subchannel, nv10_celsius_t *celsius,
         return 1;
     }
 
+    /* Two triangles that share the quad's diagonal, which LINE and POINT polygon modes do not draw. */
     const int strip = celsius->primitive == NV10_PRIMITIVE_QUAD_STRIP;
-    const nv10_celsius_vertex_t first[3] = { quad[0], quad[1], quad[strip ? 3 : 2] };
-    const nv10_celsius_vertex_t second[3] = { quad[0], first[2], quad[strip ? 2 : 3] };
+    nv10_celsius_vertex_t first[3] = { quad[0], quad[1], quad[strip ? 3 : 2] };
+    nv10_celsius_vertex_t second[3] = { quad[0], first[2], quad[strip ? 2 : 3] };
+    first[2].edge = second[0].edge = 0;
     if (!nv10_graph_draw_primitive(d, subchannel, celsius, first, 3) ||
         !nv10_graph_draw_primitive(d, subchannel, celsius, second, 3))
         return 0;
@@ -398,12 +400,43 @@ nv10_graph_submit_quad(nv_t *d, unsigned subchannel, nv10_celsius_t *celsius,
     return 1;
 }
 
+/* Draws the fan triangle of a POLYGON held in assembly[0..2]. LINE and POINT polygon modes draw only the polygon's
+   own edges: the one from the first vertex on the first triangle, the closing one on the `last`. */
+static int
+nv10_graph_polygon_triangle(nv_t *d, unsigned subchannel, nv10_celsius_t *celsius, int last)
+{
+    nv10_celsius_vertex_t fan[3] = { celsius->assembly[0], celsius->assembly[1], celsius->assembly[2] };
+    if (celsius->odd_triangle)
+        fan[0].edge = 0;
+    if (!last)
+        fan[2].edge = 0;
+    celsius->odd_triangle = 1;
+    return nv10_graph_draw_primitive(d, subchannel, celsius, fan, 3);
+}
+
+/* A POLYGON vertex: the polygon is a fan from its first vertex, each triangle drawn once the next vertex or END shows
+   whether it is the last. */
+static int
+nv10_graph_polygon_vertex(nv_t *d, unsigned subchannel, nv10_celsius_t *celsius, const nv10_celsius_vertex_t *vertex)
+{
+    if (celsius->vertex_count == 3) {
+        if (!nv10_graph_polygon_triangle(d, subchannel, celsius, 0))
+            return 0;
+        celsius->assembly[1] = celsius->assembly[2];
+        celsius->vertex_count = 2;
+    }
+    celsius->assembly[celsius->vertex_count++] = *vertex;
+    return 1;
+}
+
 static int
 nv10_graph_submit_vertex(nv_t *d, unsigned subchannel, nv10_celsius_t *celsius,
                          const nv10_celsius_vertex_t *vertex)
 {
     if (!celsius->primitive)
         return 1;
+    if (celsius->primitive == NV10_PRIMITIVE_POLYGON)
+        return nv10_graph_polygon_vertex(d, subchannel, celsius, vertex);
     if (celsius->primitive == NV10_PRIMITIVE_POINTS) {
         celsius->assembly[0] = *vertex;
         return nv10_graph_draw_primitive(d, subchannel, celsius, celsius->assembly, 1);
@@ -1213,7 +1246,7 @@ nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
         case NV10_3D_VERTEX_COL2_3I: celsius->vertex.secondary = data; return 1;
         case NV10_3D_VERTEX_FOG_1F: celsius->vertex.fog = data; return 1;
         case NV10_3D_VERTEX_WGH_1F: celsius->vertex.weight = data; return 1;
-        case NV10_3D_EDGEFLAG_ENABLE: celsius->edge_flag = data & 1; return 1;
+        case NV10_3D_EDGEFLAG_ENABLE: celsius->vertex.edge = data & 1; return 1;
         case NV10_3D_VTXBUF_VALIDATE:
         case NV10_3D_UNK0CF4: /* envytools' unkcf4 */
             nv10_celsius_state_ok(d, celsius, 0);
@@ -1237,6 +1270,9 @@ nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
                 if (!nv10_graph_draw_primitive(d, subchannel, celsius, celsius->assembly, 2))
                     return 0;
             }
+            if (!data && celsius->primitive == NV10_PRIMITIVE_POLYGON && celsius->vertex_count == 3 &&
+                !nv10_graph_polygon_triangle(d, subchannel, celsius, 1))
+                return 0;
             celsius->primitive = data;
             celsius->pipe_vertex_state &= ~0x70000000u;
             celsius->vertex_count = celsius->odd_triangle = celsius->inline_words = 0;
@@ -1331,7 +1367,7 @@ nv10_celsius_pipe_word(nv10_celsius_t *celsius, unsigned address)
     if (address == NV10_PIPE_PRIMITIVE)
         return &celsius->primitive;
     if (address == NV10_PIPE_EDGE_FLAG)
-        return &celsius->edge_flag;
+        return &celsius->vertex.edge;
     if (address == NV10_PIPE_VERTEX_CONTROL)
         return &celsius->pipe_vertex_control;
     if (address == NV10_PIPE_VERTEX_STATE)

@@ -751,7 +751,7 @@ All are ok inside a primitive except `96h:0CF0h` and `96h:0CF4h`.
 | `0CB8h`–`0CDCh` | VERTEX_TX1_* | Same layout as unit 0, from `0CB8h` | Texture 1 |
 | `0CE0h` | VERTEX_FOG_1F | float | Fog value (stored as the secondary color's alpha) |
 | `0CE4h` | VERTEX_WGH_1F | float | Vertex weight |
-| `0CECh` | EDGEFLAG | Bit 0 | Edge flag for the following vertices |
+| `0CECh` | EDGEFLAG | Bit 0 | Edge flag for the following vertices: LINE and POINT polygon modes draw the edge from a vertex with it set, and that vertex |
 | `0CF0h` | VTXBUF_VALIDATE | 0 | No state change; Mesa writes it before each batch. **W** |
 | `0CF4h` | (envytools unkcf4) | ? | No state change seen. **W** |
 | `0CF8h` | XF_NOP | any | Copied to the PIPE staging words (`PIPE 4478h/447Ch`) |
@@ -1884,7 +1884,13 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   context setup and never use the mux.
 - Points draw as squares, sized as [Points and lines](#points-and-lines)
   says, at least one pixel; lines with the programmed width; smoothing is
-  ignored. The flip wait `96h:0130h` succeeds only with data 0 while the read and
+  ignored. A triangle in POLYGON_MODE LINE or POINT for its facing, after
+  culling, draws the edges or vertices whose edge flag is set as lines or
+  points. Quads hide the diagonal of their two triangles and a POLYGON its
+  fan's inner edges; its last fan triangle draws at END, which closes it.
+  Edges that clipping adds are not drawn (an open check). NVIDIA's Direct3D
+  driver writes only FILL (`CAAState__CelsiusImageModeTexBlt`); Mesa writes
+  glPolygonMode and EDGEFLAG 1 at setup. The flip wait `96h:0130h` succeeds only with data 0 while the read and
   write indices differ; otherwise PFIFO retries it.
 - Legacy classes do not use the [NV10 translation](#legacy-arithmetic-on-nv15).
   Class `55h` reads PREVIOUS as the translation does, texture 0 in stage 0,
@@ -1958,6 +1964,8 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
 - DMA class and limit rules for `96h:018Ch/0190h`; the batch first-index width
   (rnndb 15:0, Mesa writes up to 23:0).
 - Logic op precedence over blending and dithering.
+- Whether LINE and POINT polygon modes draw the edges and vertices that
+  clipping adds, and EDGEFLAG's value in a new context.
 
 ## Sources
 

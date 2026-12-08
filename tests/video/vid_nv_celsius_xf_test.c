@@ -61,7 +61,7 @@ output_of(int result, const nv10_celsius_primitive_t *primitive)
     nv_xf_output_t out = { result < 0, primitive->kind == NV10_CELSIUS_LINE, 0, 0, 0xcbf29ce484222325ull };
     if (primitive->kind == NV10_CELSIUS_POINT && primitive->count) {
         const gfx3d_vertex_t *v = &primitive->vertex[0][0];
-        const float half = primitive->size * 0.5f;
+        const float half = primitive->size[0] * 0.5f;
         gfx3d_vertex_t c[4];
         for (int i = 0; i < 4; i++) {
             c[i] = *v;
@@ -80,7 +80,7 @@ output_of(int result, const nv10_celsius_primitive_t *primitive)
     } else if (primitive->kind == NV10_CELSIUS_LINE && primitive->count) {
         out.hash = nv_xf_hash_vertex(out.hash, &primitive->vertex[0][0]);
         out.hash = nv_xf_hash_vertex(out.hash, &primitive->vertex[0][1]);
-        out.hash = nv_xf_hash_word(out.hash, nv_xf_bits(primitive->size));
+        out.hash = nv_xf_hash_word(out.hash, nv_xf_bits(primitive->size[0]));
         out.lines = 1;
     }
     return out;
@@ -226,7 +226,7 @@ test_clip_line(void)
           "a line half behind the eye is drawn");
     CHECK(out.vertex[0][0].x >= -0.001f && out.vertex[0][0].x <= 100.001f, "its first end moved to x %f",
           out.vertex[0][0].x);
-    CHECK(out.size == 1.0f, "a LINE_WIDTH of 8 is one pixel wide, not %f", out.size);
+    CHECK(out.size[0] == 1.0f, "a LINE_WIDTH of 8 is one pixel wide, not %f", out.size[0]);
     vertex(&v[0], -30.0f, 30.0f, -1.0f);
     vertex(&v[1], -70.0f, 30.0f, 1.0f);
     CHECK(nv10_celsius_transform(&raster, &window, v, 2, &out) == 1 && out.kind == NV10_CELSIUS_LINE && !out.count,
@@ -423,7 +423,7 @@ point_size(const nv10_celsius_raster_t *raster, const nv10_celsius_window_t *win
     nv10_celsius_primitive_t out;
     vertex(&v, x, y, 1.0f);
     nv10_celsius_transform(raster, window, &v, 1, &out);
-    return out.count ? out.size : -1.0f;
+    return out.count ? out.size[0] : -1.0f;
 }
 
 /* Point parameters (0318h) size T&L points by the eye distance d (envytools' LT model): s = clamp(1/sqrt(P0 + P1 d +
@@ -649,6 +649,49 @@ test_specular(void)
           out.vertex[0][0].attr.sr);
 }
 
+/* POLYGON_MODE (038Ch front, 0390h back): LINE draws the edge from each vertex with its edge flag to the next as a
+   line of LINE_WIDTH, POINT each such vertex as a point of POINT_SIZE, FILL the triangle; culling goes first. */
+static void
+test_polygon_mode(void)
+{
+    nv10_celsius_raster_t raster;
+    nv10_celsius_window_t window;
+    nv10_celsius_vertex_t v[3];
+    nv10_celsius_primitive_t out;
+    identity(&raster, &window);
+    raster.front_face = 0x0901; /* CCW */
+    raster.polygon_mode[0] = 0x1b01; /* front LINE */
+    raster.polygon_mode[1] = 0x1b00; /* back POINT */
+    raster.line_width = 16;
+    raster.point_size = 24;
+    vertex(&v[0], 10.0f, 10.0f, 1.0f);
+    vertex(&v[1], 10.0f, 60.0f, 1.0f);
+    vertex(&v[2], 60.0f, 10.0f, 1.0f);
+    for (unsigned i = 0; i < 3; i++)
+        v[i].edge = 1;
+    nv10_celsius_transform(&raster, &window, v, 3, &out);
+    CHECK(out.kind == NV10_CELSIUS_LINE && out.count == 3 && out.size[0] == 2.0f && out.vertex[2][0].x == 60.0f &&
+          out.vertex[2][1].x == 10.0f, "a front face in LINE: kind %u, %u lines", out.kind, out.count);
+    v[1].edge = 0;
+    nv10_celsius_transform(&raster, &window, v, 3, &out);
+    CHECK(out.count == 2 && out.vertex[1][0].x == 60.0f, "an edge flag of 0 hides its edge: %u lines", out.count);
+    const nv10_celsius_vertex_t swap = v[1];
+    v[1] = v[2];
+    v[2] = swap;
+    nv10_celsius_transform(&raster, &window, v, 3, &out);
+    CHECK(out.kind == NV10_CELSIUS_POINT && out.count == 2 && out.size[1] == 3.0f && out.vertex[1][0].x == 60.0f,
+          "a back face in POINT: kind %u, %u points", out.kind, out.count);
+    raster.cull_enable = 1;
+    raster.cull_face = 0x0405; /* BACK */
+    nv10_celsius_transform(&raster, &window, v, 3, &out);
+    CHECK(out.count == 0, "a culled face draws nothing: %u", out.count);
+    raster.polygon_mode[0] = 0x1b02;
+    v[2] = v[1];
+    v[1] = swap;
+    nv10_celsius_transform(&raster, &window, v, 3, &out);
+    CHECK(out.kind == NV10_CELSIUS_TRIANGLE && out.count == 1, "FILL: kind %u", out.kind);
+}
+
 int
 main(void)
 {
@@ -664,6 +707,7 @@ main(void)
     test_vertex_weight();
     test_texgen();
     test_specular();
+    test_polygon_mode();
     test_clip_left();
     test_behind_eye();
     test_clip_line();

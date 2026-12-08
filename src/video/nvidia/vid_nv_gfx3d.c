@@ -826,33 +826,37 @@ nv_gfx3d_celsius(nv_t *d, int batches, const gfx3d_state_t *state, const nv_gfx3
     uint64_t fragments = 0;
     switch (primitive->kind) {
         case NV10_CELSIUS_POINT:
-            if (!primitive->count)
-                break;
-            covered = gfx3d_point(gfx3d->renderer, state, &primitive->vertex[0][0], primitive->size, 0.5f);
-            if (gfx3d->holds) {
-                const gfx3d_vertex_t *v = &primitive->vertex[0][0];
-                const float half = primitive->size * 0.5f;
-                gfx3d_guard_drew(gfx3d->guard, state, (int) floorf(v->y - half) - 1, (int) ceilf(v->y + half) + 1);
-            }
-            nv_gfx3d_charge_texels(d, state, (uint64_t) ceilf(primitive->size * primitive->size));
-            fragments += covered.fragments;
-            covered = nv_gfx3d_weigh(d, state, covered);
-            if (batches && nv_gfx3d_run_apart(state, texels)) {
-                nv_gfx3d_run_add(d, state, covered, 2);
-            } else {
-                nv_gfx3d_complete(gfx3d);
-                now = covered;
+            for (unsigned i = 0; i < primitive->count; i++) {
+                const gfx3d_vertex_t *v = &primitive->vertex[i][0];
+                const float size = primitive->size[i];
+                covered = gfx3d_point(gfx3d->renderer, state, v, size, 0.5f);
+                if (gfx3d->holds) {
+                    const float half = size * 0.5f;
+                    gfx3d_guard_drew(gfx3d->guard, state, (int) floorf(v->y - half) - 1, (int) ceilf(v->y + half) + 1);
+                }
+                nv_gfx3d_charge_texels(d, state, (uint64_t) ceilf(size * size));
+                fragments += covered.fragments;
+                covered = nv_gfx3d_weigh(d, state, covered);
+                if (batches && nv_gfx3d_run_apart(state, texels)) {
+                    nv_gfx3d_run_add(d, state, covered, 2);
+                } else {
+                    nv_gfx3d_complete(gfx3d);
+                    now.fragments += covered.fragments;
+                    now.bytes += covered.bytes;
+                }
             }
             break;
         case NV10_CELSIUS_LINE:
             nv_gfx3d_complete(gfx3d);
-            if (primitive->count) {
-                const gfx3d_vertex_t *v = primitive->vertex[0];
-                now = gfx3d_wide_line(gfx3d->renderer, state, &v[0], &v[1], primitive->size, 0.5f);
-                nv_gfx3d_charge_texels(d, state, (uint64_t) ceilf(hypotf(v[1].x - v[0].x, v[1].y - v[0].y) *
-                                                                  primitive->size));
-                fragments += now.fragments;
-                now = nv_gfx3d_weigh(d, state, now);
+            for (unsigned i = 0; i < primitive->count; i++) {
+                const gfx3d_vertex_t *v = primitive->vertex[i];
+                const float width = primitive->size[i];
+                covered = gfx3d_wide_line(gfx3d->renderer, state, &v[0], &v[1], width, 0.5f);
+                nv_gfx3d_charge_texels(d, state, (uint64_t) ceilf(hypotf(v[1].x - v[0].x, v[1].y - v[0].y) * width));
+                fragments += covered.fragments;
+                covered = nv_gfx3d_weigh(d, state, covered);
+                now.fragments += covered.fragments;
+                now.bytes += covered.bytes;
             }
             break;
         case NV10_CELSIUS_TRIANGLE:
