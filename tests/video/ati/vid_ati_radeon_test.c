@@ -1365,6 +1365,19 @@ vga_port_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* The display FIFO's GRPH_BUFFER_CNTL: the guide's field defaults at
+   reset, no video BIOS write having been traced; START_REQ's and
+   STOP_REQ's bits 1:0 are hardwired to 0 [M6 RRG p. 2-163]. */
+static void
+display_fifo_tests(void)
+{
+    open_decoded(NULL);
+    CHECK(rd(RADEON_GRPH_BUFFER_CNTL) == 0x20205c5c);
+    wr(RADEON_GRPH_BUFFER_CNTL, 0xffffffff);
+    CHECK(rd(RADEON_GRPH_BUFFER_CNTL) == 0xf07f7c7c);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* Load detection as Linux senses the monitor on the primary DAC
    (radeon_legacy_primary_dac_detect): DAC_EXT_CNTL forces 1ACh on the
    channels DAC_FORCE_DATA_SEL picks, 0 R, 1 G, 2 B, 3 all three, and with
@@ -6353,6 +6366,7 @@ main(void)
     display_tests();
     load_detect_tests();
     vga_port_tests();
+    display_fifo_tests();
     crtc_reset_tests();
     overlay_tests();
     irq_tests();

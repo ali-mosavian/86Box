@@ -1141,8 +1141,8 @@ grph_buffer(rr *r)
         return;
     u32 g = rd(r, GRPH_BUFFER_CNTL);
     rr_check(r, "GRPH_BUFFER_CNTL as POST left it: the guide's defaults (no BIOS write traced)", 0x20205c5c, g);
-    wr(r, GRPH_BUFFER_CNTL, 0xf07f7c7f); /* STOP_REQ [1:0] stay 0 */
-    rr_check(r, "every field set reads back", 0xf07f7c7f, rd(r, GRPH_BUFFER_CNTL));
+    wr(r, GRPH_BUFFER_CNTL, 0xf07f7c7f); /* START_REQ and STOP_REQ [1:0] stay 0 */
+    rr_check(r, "every field set reads back", 0xf07f7c7c, rd(r, GRPH_BUFFER_CNTL));
     wr(r, GRPH_BUFFER_CNTL, g);
     rr_note(r, "underflow is not observable from the host");
 }

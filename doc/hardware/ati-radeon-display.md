@@ -140,10 +140,10 @@ otherwise.
 | 238h | OVR_WID_TOP_BOTTOM | RW | 0 | 03FF03FFh | p. 2-260 |
 | 23Ch | DISPLAY_BASE_ADDR | RW | 0 | FFC00000h | p. 2-142 |
 | 27Ch | CRTC_MORE_CNTL | RW | 0 | storage | p. 2-208 |
-| 2F0h | GRPH_BUFFER_CNTL | RW | 20205C5Ch | storage | p. 2-163 |
+| 2F0h | GRPH_BUFFER_CNTL | RW | 20205C5Ch | F07F7C7Ch | p. 2-163 |
 
 GRPH_BUFFER_CNTL's reset is assembled from the guide's field defaults (START_REQ 5Ch, STOP_REQ 5Ch, CRITICAL_POINT
-20h, BUFFER_SIZE 1). "Storage" means the model declares no fields: the register keeps what is written,
+20h, BUFFER_SIZE 1); no video BIOS write to it is traced. "Storage" means the model declares no fields: the register keeps what is written,
 reads 0 after reset, and BOX_VIDEO_TRACE marks the first access unclaimed.
 
 ### CRTC_GEN_CNTL (MMIO 50h)
@@ -380,7 +380,7 @@ handler (trace).
 
 | Bits | Field | Reset | Meaning | Source |
 | --- | --- | --- | --- | --- |
-| [6:0] | GRPH_START_REQ | 5Ch | Refill start level | M6 RRG p. 2-163 |
+| [6:0] | GRPH_START_REQ | 5Ch | Refill start level, bits [1:0] 0 | M6 RRG p. 2-163 |
 | [14:8] | GRPH_STOP_REQ | 5Ch | Refill stop level, bits [1:0] 0 | p. 2-163 |
 | [22:16] | GRPH_CRITICAL_POINT | 20h | Level that raises the fetch priority | p. 2-163 |
 | 28 | GRPH_CRITICAL_CNTL | 0 | Critical mode | p. 2-163 |
@@ -390,7 +390,7 @@ handler (trace).
 
 DDX and Linux: STOP_REQ = START_REQ = min(hdisplay × bytes_per_pixel / 16, limit), limit 5Ch on RV100-class parts
 and 7Ch otherwise; BUFFER_SIZE 1; CRITICAL_POINT from the memory latencies, or 0 when within 4 of the limit (Linux
-r100.c r100_bandwidth_update). No driver reads back a derived value; the model keeps it as storage.
+r100.c r100_bandwidth_update). No driver reads back a derived value; the model keeps the fields without acting on them.
 
 ## DAC and palette
 
@@ -1274,6 +1274,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `display_tests` | Catalyst 6.2's desktop: offset lock and take, vblank and vsync events, palette, tiled and row starts, FLIP_CNTL, DISPLAY_DIS and DAC_PDWN blanking, cursor lock and drawing |
 | `load_detect_tests` | Linux's load detection: each DAC_FORCE_DATA_SEL's comparator, CMP_OUTPUT, DAC_CMP_EN clear; CRT_SENSE under CRT_DETECTION_ON |
 | `vga_port_tests` | The VGA ports against the extended registers: VCRTC_IDX_MASTER and the CRTC index port |
+| `display_fifo_tests` | GRPH_BUFFER_CNTL's reset and its hardwired bits |
 | `overlay_tests` | OV0 resets, the 7189 lock and flip sequence, its LIN_TRANS, the window delay, graphics keys at 8 and 16 bpp, the RV100's S3.8 coefficients |
 | `overlay_gamma_tests` (called from `overlay_tests`) | The 7189 gamma 1.1 segments through the overlay |
 | `irq_tests` | GEN_INT_CNTL and GEN_INT_STATUS as Linux drives them |
@@ -1320,7 +1321,7 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
   timing registers hold, and raises no raster events; the PPLL update and the offset are still taken at its sync.
 - Interlaced vertical counts are whole-frame and halved per field; the horizontal blank is the sync pulse.
 - Not modelled: the hardware icon, stereo, CRTC2 and the secondary palette, aRGB4444 and aIndex88, a display outside
-  video memory, forced DAC data on screen, the DAC CRC, CRTC_MORE_CNTL, GRPH_BUFFER_CNTL, HTOTAL_CNTL, the FP, TMDS,
+  video memory, forced DAC data on screen, the DAC CRC, CRTC_MORE_CNTL, the display FIFO, HTOTAL_CNTL, the FP, TMDS,
   LVDS and TV blocks, the DVI I2C master, CRTC_GUI_TRIG_VLINE's stall.
 - Cursor mode 1: an AND bit of 0 shows the colour, 1 XORs it onto the screen, as a Windows colour cursor's AND and
   XOR masks combine. Mode 3 blends by alpha, rounding down. Modes 4 to 7 show nothing.

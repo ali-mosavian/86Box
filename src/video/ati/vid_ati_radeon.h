@@ -127,6 +127,7 @@
 #define RADEON_CUR_CLR0                0x026c
 #define RADEON_CUR_CLR1                0x0270
 #define RADEON_DAC_EXT_CNTL            0x0280
+#define RADEON_GRPH_BUFFER_CNTL        0x02f0
 #define RADEON_DMA_GUI_TABLE_ADDR      0x0780 /* the GUI DMA channel's registers */
 #define RADEON_DMA_VID_TABLE_ADDR      0x07a0 /* the video DMA channel's, alike */
 #define RADEON_DMA_SRC_ADDR            0x04   /* a channel's registers from its TABLE_ADDR */

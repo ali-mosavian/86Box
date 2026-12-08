@@ -86,7 +86,8 @@
  *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
  *              RRG-216M6-00-01OEM Rev 0.01, August 2000: DAC_CNTL
  *              (p. 2-151), DAC_CNTL2 (p. 2-157), CRTC_H_TOTAL_DISP to
- *              CRTC_PITCH (pp. 2-200 to 2-207), CRTC_GEN_CNTL and
+ *              CRTC_PITCH (pp. 2-200 to 2-207), GRPH_BUFFER_CNTL
+ *              (p. 2-163), CRTC_GEN_CNTL and
  *              CRTC_EXT_CNTL (pp. 2-209 to 2-213), CRTC_STATUS (p. 2-223),
  *              CUR_OFFSET to CUR_CLR1 (pp. 2-253 to 2-255), OVR_CLR to
  *              OVR_WID_TOP_BOTTOM (pp. 2-259 to 2-261), PALETTE_INDEX to
@@ -185,6 +186,11 @@
 #define CUR_POSN_RW            0x3fff0fff
 #define CUR_OFF_RW             0x003f003f
 #define COLOR_RW               0x00ffffff
+
+/* GRPH_BUFFER_CNTL: the field defaults; START_REQ's and STOP_REQ's bits
+   1:0 are hardwired to 0 [1]. */
+#define GRPH_BUFFER_CNTL_RESET 0x20205c5c
+#define GRPH_BUFFER_CNTL_RW    0xf07f7c7c
 
 /* The CRTC's field widths [1]. */
 static const ati_crtc_layout_t radeon_crtc_layout = { 0x3ff, 0x1ff, 0x3ff, 0xfff, 0x7f, 0x3ff };
@@ -757,6 +763,7 @@ static const ati_regs_def_t display_defs[] = {
     { RADEON_OVR_WID_LEFT_RIGHT,     0,                                 0x007f007f          },
     { RADEON_OVR_WID_LEFT_RIGHT + 4, 0,                                 0x03ff03ff          },
     { RADEON_DISPLAY_BASE_ADDR,      0,                                 DISPLAY_BASE_RW     },
+    { RADEON_GRPH_BUFFER_CNTL,       GRPH_BUFFER_CNTL_RESET,            GRPH_BUFFER_CNTL_RW },
     { RADEON_CUR_CLR0,               0,                                 COLOR_RW            },
     { RADEON_CUR_CLR1,               0,                                 COLOR_RW            },
 };
