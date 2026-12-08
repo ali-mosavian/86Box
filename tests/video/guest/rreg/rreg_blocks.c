@@ -1,0 +1,8 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* rreg's blocks in the order they run: the core's own checks first, then one entry a block (rreg_<block>.c). */
+#include "rreg.h"
+
+const rr_block rr_blocks[] = {
+    { "core", rr_cases_core },
+    { 0,      0             }
+};
