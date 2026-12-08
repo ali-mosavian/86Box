@@ -58,8 +58,8 @@ nv10_combiner_decode(const nv10_combiner_t *regs, gfx3d_register_combiner_t *rc)
 
     memset(rc, 0, sizeof(*rc));
     rc->precision = GFX3D_RC_SIGNED;
-    rc->stages    = (stages < GFX3D_RC_STAGES) ? stages : GFX3D_RC_STAGES;
-    for (unsigned int stage = 0; stage < GFX3D_RC_STAGES; stage++) {
+    rc->stages    = (stages < NV10_COMBINER_STAGES) ? stages : NV10_COMBINER_STAGES;
+    for (unsigned int stage = 0; stage < NV10_COMBINER_STAGES; stage++) {
         nv10_combiner_half(regs->input_color[stage], regs->output_color[stage], 1, &rc->stage[stage].rgb);
         nv10_combiner_half(regs->input_alpha[stage], regs->output_alpha[stage], 0, &rc->stage[stage].alpha);
     }

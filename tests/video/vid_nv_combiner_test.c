@@ -87,7 +87,7 @@ test_fields(void)
     regs.final[1]        = 0x02030480;
     nv10_combiner_decode(&regs, &rc);
 
-    CHECK(rc.stages == GFX3D_RC_STAGES, "stages %u from 3", rc.stages);
+    CHECK(rc.stages == 2, "stages %u from 3, NV10 having two", rc.stages);
     CHECK(same_input(rc.stage[1].rgb.a, GFX3D_RC_SECONDARY, 0, GFX3D_RC_SIGNED_NEGATE), "A");
     CHECK(same_input(rc.stage[1].rgb.b, GFX3D_RC_SPARE0, 1, GFX3D_RC_UNSIGNED_INVERT), "B");
     CHECK(same_input(rc.stage[1].rgb.c, GFX3D_RC_ZERO, 0, GFX3D_RC_EXPAND_NORMAL), "C, no register 6");
