@@ -152,7 +152,7 @@ Source datatypes, DP_DATATYPE [18:16] (GMC [13:12] plus GMC [27] as bit 2; M6 RR
 | 1 | Mono, 1 bits to DP_SRC_FRGD_CLR, 0 bits leave the destination | drawn |
 | 2, 4 | Reserved | not drawn |
 | 3 | Colour, destination format | drawn |
-| 5 | 8 bpp index through the source CLUT | drawn; not onto an 8 bpp destination |
+| 5 | 8 bpp index through the source CLUT | drawn; onto an 8 bpp destination the entry's low byte |
 | 6 | 32 bpp through the CLUT | not drawn |
 | 7 | "Obuffer", 64 bits in and 32 out | not drawn |
 
@@ -243,8 +243,9 @@ driver key with 5. GMC_CLR_CMP_FCN_DIS clears both function fields and keeps CLR
 ### Source CLUT
 
 R100 only. Source datatype 5 reads one byte a pixel and writes the CLUT entry it indexes (M6 RRG p. 2-117). The CLUT
-has 256 entries held in the destination's pixel format and copied as they are (model; the XP in-box driver loads 256
-16-bit entries and uploads 8 bpp indices into a datatype-4 destination).
+has 256 entries held in the destination's pixel format and copied as they are (R5xx Acceleration 6.2.2.12: "in
+destination format"; the XP in-box driver loads 256 16-bit entries and uploads 8 bpp indices into a datatype-4
+destination). Onto an 8 bpp destination, pseudocolour included, an entry's low byte is stored.
 
 - SRC_CLUT_ADDRESS [7:0] sets the index; each SRC_CLUT_DATA write stores an entry and steps the index; each
   SRC_CLUT_DATA_RD read returns one and steps it (M6 RRG p. 2-120 names the registers; the stepping is the model's,
@@ -908,7 +909,7 @@ running ctest):
 | Test function | What it checks |
 | --- | --- |
 | `twod_tests` | Catalyst's desktop PAINT_MULTI with the defaults and the exclusive scissor; BITBLT_MULTI between GART pages and the tiled desktop; a register fill that takes DEFAULT_PITCH_OFFSET at the trigger; the surface register views; a register host-data mip upload into a micro-tiled level |
-| `clut_tests` | LOAD_PALETTE and a HOSTDATA_BLT through the CLUT (GMC 5CCC14F2h); a memory blit through it (5ACC14F3h); datatype 6 not drawn; SRC_CLUT_DATA and SRC_CLUT_DATA_RD stepping the index |
+| `clut_tests` | LOAD_PALETTE and a HOSTDATA_BLT through the CLUT (GMC 5CCC14F2h); a memory blit through it (5ACC14F3h) and onto an 8 bpp pseudocolour destination; datatype 6 not drawn; SRC_CLUT_DATA and SRC_CLUT_DATA_RD stepping the index |
 | `hostdata32_tests` | The XP taskbar's colour HOSTDATA_BLT after a SET_SCISSORS: the default scissor applies |
 | `smalltext_tests` | SMALLTEXT with one header a glyph under a microcode build not known (Catalyst 6.2's layout), two under a build that takes two (7189's); a microcode write drops the build |
 | `hostdata_ring_tests` | The host-data ring: an operation HOST_DATA_LAST ends short completes from the slots, against ati-tests' fixture |
@@ -985,8 +986,8 @@ measurement exists:
 - Datatype 5 draws 3-byte pixels; 7, 8, 11, 12, 14 and 15 take the DDX's formats; 0, 1, 2, 9, 10 and 13 draw as CI8.
 - Tiling 3 is drawn as macro tiled. A tiled surface outside video memory is not drawn; a linear one is copied in through
   the MC and written back.
-- The source CLUT index steps on SRC_CLUT_DATA writes and SRC_CLUT_DATA_RD reads. Source datatypes 4, 6 and 7, and a
-  CLUT source onto an 8 bpp destination, are not drawn.
+- The source CLUT index steps on SRC_CLUT_DATA writes and SRC_CLUT_DATA_RD reads. Source datatypes 4, 6 and 7 are not
+  drawn.
 - The forms 11h to 18h and 1Ah to 1Ch and the DST_BRES_* lines are taken from the Rage 128. DST_WIDTH_BW is a fill.
 - DST_LINE_END draws as a packet line does; DST_LINE_PATCOUNT counts every pixel of a line, any brush, and the line
   registers read 0 after a reset.

@@ -27,7 +27,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `overlay_tests`, `overlay_gamma_tests` | OV0 lock, flip, window, transform (S3.11 and S3.8), keys, gamma unit |
 | `irq_tests`, `dma_tests` | GEN_INT_CNTL/STATUS, vblank and vline, bus-master DMA |
 | `cp_tests`, `cp_wait_tests` | Ring, indirect buffers, microcode RAM, PM4 types, WAIT_UNTIL, scratch writeback |
-| `twod_tests`, `clut_tests`, `hostdata32_tests`, `smalltext_tests` | 2D engine, LOAD_PALETTE, 32 bpp host data scissor, SMALLTEXT headers by microcode build |
+| `twod_tests`, `clut_tests`, `hostdata32_tests`, `smalltext_tests` | 2D engine, LOAD_PALETTE and the CLUT onto 16 and 8 bpp, 32 bpp host data scissor, SMALLTEXT headers by microcode build |
 | `hostdata_ring_tests` | Host data through the ring of eight dwords, completed from it at HOST_DATA_LAST |
 | `hostdata_swap_tests` | RBBM_GUICNTL HOST_DATA_SWAP on host-data writes |
 | `host_big_endian_tests` | DP_DATATYPE HOST_BIG_ENDIAN_EN on colour host data |

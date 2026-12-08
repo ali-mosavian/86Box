@@ -646,10 +646,14 @@ ati_2d_line_draw(ati_2d_t *e, gfx3d_blit_t *op, int x0, int y0, int x1, int y1, 
    set on op's source: the destination's (datatype 3, and the mono ones a
    memory source reads as color), or 8 bpp ones translated through the
    chip's source CLUT (5), which gfx3d widens through src_palette and
-   packs to the destination format. Returns a source pixel's bytes; 0 when
-   the op is not drawn: the other CLUT datatypes (4, 6 and 7, not
+   packs to the destination format. The entries are destination pixels
+   (AMD R5xx Acceleration 6.2.2.12, LOAD_PALETTE: "in destination
+   format"); a destination gfx3d stores as CI8, whose pixels it does not
+   pack from a color, is drawn as RGB332, a byte format whose every
+   value packs back as it unpacks. Returns a source pixel's bytes; 0
+   when the op is not drawn: the other CLUT datatypes (4, 6 and 7, not
    modeled), and a CLUT whose entries the destination format does not
-   pack back as the CLUT holds them (8 bpp pseudocolor, the YUV formats).
+   pack back as the CLUT holds them (the YUV formats).
    ati_2d_color_source_bytes is a source pixel's bytes alone. */
 static int
 ati_2d_color_source_bytes(const ati_2d_t *e)
@@ -670,6 +674,8 @@ ati_2d_color_source(ati_2d_t *e, gfx3d_blit_t *op)
     if (dt != ATI_2D_SRC_DT_CLUT8)
         return 0;
     clut = e->chip->src_clut(e);
+    if (op->dst.format == GFX3D_FMT_CI8)
+        op->dst.format = GFX3D_FMT_RGB332;
     for (int i = 0; i < 256; i++) {
         e->src_palette[i] = gfx3d_unpack_color(op->dst.format, clut[i] & pm, NULL);
         if (gfx3d_pack_color(op->dst.format, e->src_palette[i]) != (clut[i] & pm))

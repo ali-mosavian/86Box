@@ -1900,6 +1900,8 @@ clut_tests(void)
     uint32_t        host[]  = { 0xc0089400, GMC_CLUT_HD, CLUT_DST, 0, 0, (1u << 16) | 2, (2u << 16) | 4, 2, 0, 0 };
     const uint32_t  blit[]  = { 0xc0059b00, GMC_CLUT_MEM, CLUT_SRC, CLUT_DST, (0u << 16) | 0, (10u << 16) | 5,
                                 (4u << 16) | 2 };
+    const uint32_t  blit8[] = { 0xc0059b00, (GMC_CLUT_MEM & ~0xf00u) | 0x200, CLUT_SRC, CLUT_DST, (0u << 16) | 0,
+                                (40u << 16) | 12, (4u << 16) | 2 };
     const uint32_t  gamma[] = { 0xc0079400, GMC_CLUT_HD ^ 0x3000, CLUT_DST, 0, 0, (8u << 16) | 0, (1u << 16) | 1, 1,
                                 0x12345678 };
     int             ok;
@@ -1931,6 +1933,15 @@ clut_tests(void)
     for (int i = 0; i < 8; i++)
         ok &= clut_px(10 + (i & 3), 5 + (i >> 2)) == clut_entry(idx[i]);
     CHECK(ok && clut_px(14, 5) == 0);
+
+    /* Onto an 8 bpp pseudocolor destination: the entries are in the
+       destination's format (R5xx Acceleration 6.2.2.12), its low byte. */
+    cp_put(sizeof(blit8) / 4, blit8);
+    gfx3d_guard_synchronize(dev->lane.guard);
+    ok = 1;
+    for (int i = 0; i < 8; i++)
+        ok &= dev->svga.vram[0x200000 + (12 + (i >> 2)) * 512 + 40 + (i & 3)] == (clut_entry(idx[i]) & 0xff);
+    CHECK(ok && dev->svga.vram[0x200000 + 12 * 512 + 44] == 0);
 
     /* Datatype 6, a 32 bpp source through the CLUT as a gamma ramp, is
        not drawn. */
