@@ -451,6 +451,15 @@ ati_2d_compare(const ati_2d_t *e, int has_src, int sbpp, int dbpp, uint8_t rop, 
     }
 }
 
+/* The brush's bit order: DP_BYTE_PIX_ORDER's, except that the 8x8 mono
+   brush (types 0 and 1) of a chip whose brush_8x8_lsb_first is set has
+   its leftmost pixel in bit 0 either way. */
+static int
+ati_2d_brush_lsb_first(const ati_2d_t *e)
+{
+    return ati_2d_lsb_first(e) || (e->chip->brush_8x8_lsb_first && (ati_2d_brush_dt(e) <= 1));
+}
+
 /* The brush of ati_2d_brush_regs as gfx3d's pattern: an 8x8 mono
    tile, the 32x1 or 32x32 mono pattern, an 8x8 color tile of
    destination pixels, or the solid foreground when both are NULL.
@@ -474,7 +483,8 @@ ati_2d_compare(const ati_2d_t *e, int has_src, int sbpp, int dbpp, uint8_t rop, 
    32-pixel row is four such bytes in memory order, pixels 0-7 from the
    low byte of the dword. With the bit set that is what the X driver's
    dashed line expects (xf86-video-r128 r128_accel.c, XAA version,
-   R128SetupForDashedLine). */
+   R128SetupForDashedLine). A chip's brush_8x8_lsb_first reads the 8x8
+   mono brush from bit 0 whatever the bit (ati_2d_brush_lsb_first). */
 void
 ati_2d_pattern(const ati_2d_t *e, int bpp, const uint8_t *mono, const uint8_t *col, int mono_la,
                gfx3d_pattern_t *p)
@@ -486,7 +496,7 @@ ati_2d_pattern(const ati_2d_t *e, int bpp, const uint8_t *mono, const uint8_t *c
     p->background  = e->dp_brush_bkgd_clr & pm;
     p->origin_x    = (int) (e->brush_yx & 0x1f);
     p->origin_y    = (int) ((e->brush_yx >> 8) & 0x1f);
-    p->lsb_first   = ati_2d_lsb_first(e);
+    p->lsb_first   = ati_2d_brush_lsb_first(e);
     p->transparent = mono_la;
     p->log2_width  = 3;
     p->log2_height = 3;

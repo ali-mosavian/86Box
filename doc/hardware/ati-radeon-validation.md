@@ -57,6 +57,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `height_width_8_tests` | DST_HEIGHT_WIDTH_8 as an op trigger |
 | `dstcache_mode_tests` | RB2D_DSTCACHE_MODE's reset |
 | `brush_14_tests` | Brush 14 by packet: one foreground dword |
+| `brush_8x8_order_tests` | The 8x8 mono brush's bit order: bit 0 leftmost under GMC [14] clear |
 | `dp_cntl_tile_tests` | DP_CNTL [4:3] as DST_TILE |
 | `dst_line_tests` | DST_LINE_START, DST_LINE_END and DST_LINE_PATCOUNT: polylines and a dashed line |
 | `overlap_blit_tests` | Overlapping register copies walk in DP_CNTL's directions with no buffer |

@@ -133,6 +133,15 @@ pxmask(u32 bytes)
                                                  : 0xffu;
 }
 
+/* The 8x8 mono brush's pixel (x, y) from BRUSH_DATA0-1 d, byte y & 7 a row: on the R100 and RV100 the leftmost pixel
+   is bit 0, GMC [14] clear (ATI's XP 2D driver bit-reverses GDI's rows for them, not for the R200; DDX
+   RADEONAccelInit: LSB first before the RV200) or set (M6 RRG p. 2-94). */
+static inline u32
+brush8_bit(const u32 *d, u32 x, u32 y)
+{
+    return (d[(y >> 2) & 1] >> (8 * (y & 3) + (x & 7))) & 1;
+}
+
 /* The CP for a packet case: the ring an earlier block started, or started here when -only left that block out. */
 static inline int
 ring(rr *r)

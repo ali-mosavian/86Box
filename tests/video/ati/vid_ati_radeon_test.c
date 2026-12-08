@@ -3987,6 +3987,40 @@ brush_14_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* The 8x8 mono brush takes its leftmost pixel from bit 0 of each row on
+   the R100 and RV100 with GMC [14] clear: ATI's XP 2D driver (6.13.3276
+   ati2dvag) draws it so and bit-reverses GDI's rows for them, and the
+   DDX flags the bits LSB first before the RV200 (RADEONAccelInit). With
+   the bit set, bit 0 too (M6 RRG p. 2-94). Row r holds r + 1 pixels from
+   the leftmost; a register fill of 16x16, 8 bpp, 1024 bytes a line. */
+static void
+brush_8x8_order_tests(void)
+{
+    for (uint32_t lsb = 0; lsb < 2; lsb++) {
+        int ok = 1;
+
+        open_decoded(NULL);
+        wr(RADEON_MC_FB_LOCATION, FB_LOC);
+        memset(dev->svga.vram, 0, 32 * 1024);
+        wr(0x16e0, LINEAR);
+        wr(0x16e8, 0x1fff1fff);
+        wr(0x16c0, 3); /* DP_CNTL: left to right, top to bottom */
+        wr(0x146c, (GMC_FILL & ~0xf0u) | (lsb << 14));
+        wr(0x1478, 0x11); /* DP_BRUSH_BKGD_CLR */
+        wr(0x147c, 0x5a);
+        wr(0x1480, 0x0f070301); /* BRUSH_DATA0, rows 0-3 */
+        wr(0x1484, 0xff7f3f1f); /* BRUSH_DATA1, rows 4-7 */
+        wr(0x1438, 0);
+        wr(0x143c, (16u << 16) | 16);
+        gfx3d_guard_synchronize(dev->lane.guard);
+        for (int y = 0; y < 16; y++)
+            for (int x = 0; x < 16; x++)
+                ok &= dev->svga.vram[y * 1024 + x] == (((x & 7) <= (y & 7)) ? 0x5a : 0x11);
+        CHECK(ok);
+        ati_radeon7000_pci_device.close(dev);
+    }
+}
+
 /* RB2D_DSTCACHE_MODE (3428h) reads 300h after POST on an RV100
    (radeontool dump, Launchpad bug 272991; the video BIOS does not write
    it, so it is the reset value) and keeps the 0 radeonfb writes. */
@@ -7372,6 +7406,7 @@ main(void)
     dst_line_tests();
     dp_cntl_tile_tests();
     brush_14_tests();
+    brush_8x8_order_tests();
     dstcache_mode_tests();
     smalltext_tests();
     trans_blit_tests();

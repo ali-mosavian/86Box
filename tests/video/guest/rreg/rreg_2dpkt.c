@@ -470,7 +470,7 @@ walk(int x0, int y0, int x1, int y1, int last, int *px, int *py)
 
 /* An 8x8 pattern from BRUSH_DATA0-63 painted by MMIO (PATCOPY) over a 29x17 rectangle at (5, 3): the pattern pixel is
    the screen coordinate mod 8 with BRUSH_Y_X 0. Colour (type 10): 64 pixels packed in the destination format. Mono
-   (type 0): BRUSH_DATA0 rows 0-3, BRUSH_DATA1 rows 4-7, a byte a row, the leftmost pixel in bit 7. */
+   (type 0): BRUSH_DATA0 rows 0-3, BRUSH_DATA1 rows 4-7, a byte a row, the leftmost pixel in bit 0 (brush8_bit). */
 static void
 brush_data(rr *r)
 {
@@ -500,10 +500,9 @@ brush_data(rr *r)
         for (int y = 3; y < 20; y++)
             for (int x = 5; x < 34; x++) {
                 u32 v;
-                if (mono) {
-                    u32 row = (pat[(y & 7) >> 2] >> (8 * (y & 3))) & 0xff;
-                    v       = ((row >> (7 - (x & 7))) & 1) ? fg : bg;
-                } else
+                if (mono)
+                    v = brush8_bit(pat, (u32) x, (u32) y) ? fg : bg;
+                else
                     v = stream_px(pat, (u32) ((y & 7) * 8 + (x & 7)), bpp);
                 ref_set(ref, &s, &all, x, y, v);
             }
@@ -1664,8 +1663,7 @@ pkt_settings(rr *r)
         for (int y = 0; y < 11; y++)
             for (int x = 0; x < 28; x++) {
                 int dx = 2 + x, dy = y;
-                u32 row = (pat[(dy & 7) >> 2] >> (8 * (dy & 3))) & 0xff;
-                u32 p   = ((row >> (7 - (dx & 7))) & 1) ? fg : bg;
+                u32 p = brush8_bit(pat, (u32) dx, (u32) dy) ? fg : bg;
                 ref_set(ref, &s, &clip, dx, dy, p ^ hash((u32) (4 + x), (u32) (1 + y), 1275));
             }
         rr_compare(r, "BITBLT_MULTI takes every setup dword and BRUSH_Y_X", &s, ref, 0);

@@ -303,13 +303,14 @@ mono_bit(u32 byte, u32 x, int lsb)
 }
 
 /* The mono brushes (doc "Brushes"): 8x8 rows 0-3 in BRUSH_DATA0, 4-7 in BRUSH_DATA1, byte n row n; 8x1 the low byte;
-   32x1 four bytes in address order; 32x32 one dword a row. */
+   32x1 four bytes in address order; 32x32 one dword a row. The 8x8 one's bit order is brush8_bit's whatever lsb. */
 typedef u32 (*pat_fn)(const u32 *d, u32 x, u32 y, int lsb);
 
 static u32
 pat8x8(const u32 *d, u32 x, u32 y, int lsb)
 {
-    return mono_bit((d[(y >> 2) & 1] >> (8 * (y & 3))) & 0xff, x, lsb);
+    (void) lsb;
+    return brush8_bit(d, x, y);
 }
 
 static u32
@@ -2302,12 +2303,12 @@ brush_15(rr *r)
 static void
 brush_bit_order(rr *r)
 {
-    if (!begin(r, "rreg-2d-brush-bit-order", "doc Brushes: bit 7 leftmost unless BYTE_PIX_ORDER (M6 RRG p. 2-117)"))
+    if (!begin(r, "rreg-2d-brush-bit-order",
+               "doc Brushes: the R100/RV100 8x8 brush has bit 0 leftmost under GMC [14] clear (XP 2D driver, DDX)"))
         return;
     if (!ring(r))
         return;
-    rr_note(r, "xf86-video-ati 6.13.1 flags R100/RV100 8x8 patterns LSB-first with GMC [14] clear "
-               "(RADEON accelfuncs Mono8x8PatternFillFlags, before RV200): a conflict with the doc's rule");
+    rr_note(r, "GMC [14] set: bit 0 as the M6 RRG gives it; no driver sets it for this brush");
     mono_brush(r, "8x8 mono, GMC [14] clear", BR_8X8, pat8, 2, pat8x8, 0, 172);
     mono_brush(r, "8x8 mono, GMC [14] set", BR_8X8, pat8, 2, pat8x8, 1, 173);
 }

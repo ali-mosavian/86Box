@@ -215,6 +215,13 @@ typedef struct ati_2d_chip_t {
        AMD R5xx Acceleration 6.2.2, BRUSH_TYPE), rather than reserved, its
        packet rejected (the Rage 128: SDK Table F-2). */
     int brush_14_solid;
+    /* The 8x8 mono brush (types 0 and 1) takes its leftmost pixel from
+       bit 0 of each row, GMC_BYTE_PIX_ORDER clear or set (the R100 and
+       RV100: ATI's XP 2D driver draws it with the bit clear and
+       bit-reverses GDI's rows for them, and the DDX flags the bits LSB
+       first before the RV200, RADEONAccelInit), rather than as the bit
+       says (the Rage 128; the M6 RRG's rule, p. 2-94). */
+    int brush_8x8_lsb_first;
     /* A dword written to HOST_DATA0-7 or HOST_DATA_LAST as the chip's
        byte swap for a big-endian host leaves it; NULL: as written. */
     uint32_t (*host_word)(ati_2d_t *e, uint32_t val);

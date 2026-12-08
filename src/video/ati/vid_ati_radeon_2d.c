@@ -63,6 +63,12 @@
  *            swaps host data [1].
  *          - Brush type 14 is a solid foreground ([1], p. 2-94); a packet
  *            sends it in one dword, as type 13 [3].
+ *          - The 8x8 mono brush takes its leftmost pixel from bit 0 with
+ *            GMC [14] clear, not bit 7 as [1] (p. 2-94) gives for mono
+ *            data: ATI's XP 2D driver draws it with the bit clear and
+ *            bit-reverses GDI's rows for the R100 and RV100, not for the
+ *            R200 [7]; the DDX flags the bits LSB first before the RV200
+ *            [2]. No driver sets the bit for it; set, bit 0 as [1] says.
  *          - DP_CNTL [4:3] is DST_TILE, written and read through either
  *            register [1], [2], not the Rage 128's DST_X_TILE and
  *            DST_Y_TILE, which move the position after an operation.
@@ -102,7 +108,8 @@
  *              SRC_CLUT_DATA_RD (p. 2-120).
  *
  *          [2] xf86-video-ati, radeon_reg.h (DP_DST_TILE_*) and
- *              radeon_accelfuncs.c (RADEONSetClippingRectangle,
+ *              radeon_accelfuncs.c (RADEONAccelInit,
+ *              RADEONSetupForMono8x8PatternFill, RADEONSetClippingRectangle,
  *              RADEONSetTransparency, RADEONSubsequentSolidTwoPointLine,
  *              RADEONSubsequentDashedTwoPointLine).
  *
@@ -120,6 +127,11 @@
  *              POST, Launchpad bug 272991,
  *              https://bugs.launchpad.net/ubuntu/+source/
  *              xserver-xorg-video-ati/+bug/272991.
+ *
+ *          [7] ATI 6.13.3276 for Windows XP (wxpradeon6133276.exe): the 2D
+ *              driver ati2dvag's brush realisation and GMC templates
+ *              (520030F0h to 520036F0h), the miniport ati2mtag's chip
+ *              family table (decompiled).
  *
  * Authors: Ali Mosavian
  *
@@ -378,20 +390,21 @@ radeon_2d_host_word(ati_2d_t *e, uint32_t val)
 }
 
 static const ati_2d_chip_t radeon_2d_chip = {
-    .defaults_at_use   = 1,
-    .scissor_exclusive = 1,
-    .clr_cmp_4_unequal = 1,
-    .hostdata_ring     = 1,
-    .brush_14_solid    = 1,
-    .host_word         = radeon_2d_host_word,
-    .pitch_offset      = radeon_2d_pitch_offset,
-    .window            = radeon_2d_window,
-    .commit            = radeon_2d_commit,
-    .release           = radeon_2d_release,
-    .blit              = radeon_2d_blit,
-    .blit_line         = radeon_2d_blit_line,
-    .src_clut          = radeon_2d_src_clut,
-    .glyph_headers     = radeon_2d_glyph_headers,
+    .defaults_at_use     = 1,
+    .scissor_exclusive   = 1,
+    .clr_cmp_4_unequal   = 1,
+    .hostdata_ring       = 1,
+    .brush_14_solid      = 1,
+    .brush_8x8_lsb_first = 1,
+    .host_word           = radeon_2d_host_word,
+    .pitch_offset        = radeon_2d_pitch_offset,
+    .window              = radeon_2d_window,
+    .commit              = radeon_2d_commit,
+    .release             = radeon_2d_release,
+    .blit                = radeon_2d_blit,
+    .blit_line           = radeon_2d_blit_line,
+    .src_clut            = radeon_2d_src_clut,
+    .glyph_headers       = radeon_2d_glyph_headers,
 };
 
 /* An entry to the source CLUT at its address, which steps on. */

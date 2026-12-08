@@ -180,14 +180,15 @@ DDX maps the X11 operations to these codes (DDX radeon_accel.c RADEON_ROP):
 The brush is the pattern operand. GMC [7:4] (DP_DATATYPE [11:8]) selects it. The M6 RRG lists types 0, 1, 6, 7, 10, 13,
 14 and 15 and marks the others reserved (M6 RRG p. 2-94); the DDX names 0 to 13 and 15, and the model implements all
 of them after the R128 SDK. Mono patterns are one bit a pixel, a byte a row, the leftmost pixel in bit 7 unless
-BYTE_PIX_ORDER is set; a 32-pixel row is four such bytes in address order.
+BYTE_PIX_ORDER is set; a 32-pixel row is four such bytes in address order. The 8x8 mono brush is the exception.
 
-The sources disagree on the 8x8 mono brush of the R100 and RV100. The M6 RRG gives one pixel order for mono data,
-GMC [14] (p. 2-94), with no exception for the brush. The DDX writes its 8x8 brushes with GMC [14] clear, yet tells
-XAA the pattern's bits are LSB first on chips before the RV200 and MSB first from the RV200 on (DDX RADEONAccelInit,
-RADEONSetupForMono8x8PatternFill). The one mono brush in ATI's traced drivers, Catalyst 6.2's halftone drag outline,
-cannot tell the two apart without a frame from the hardware, and no hardware result exists, so the model keeps the M6
-RRG's order.
+On the R100 and RV100 the 8x8 mono brush (types 0 and 1) takes its leftmost pixel from bit 0 with GMC [14] clear,
+unlike the M6 RRG's rule for mono data (p. 2-94). ATI's XP 2D driver draws it with GMC [14] clear (GMC templates
+520030F0h to 520036F0h) and bit-reverses GDI's rows for chip families 5 to 7, the R100, RV100 and M6, but not for the
+R200 (ati2dvag brush realisation; the miniport's family table). The DDX also writes it with GMC [14] clear and tells
+XAA the bits are LSB first before the RV200, MSB first from the RV200 on (RADEONAccelInit,
+RADEONSetupForMono8x8PatternFill). Neither driver sets GMC [14] for this brush, so with the bit set the model keeps
+bit 0, as the M6 RRG gives it.
 
 | Type | Pattern | Held in | Packet brush data | Source |
 | --- | --- | --- | --- | --- |
@@ -932,6 +933,7 @@ running ctest):
 | `height_width_8_tests` | DST_HEIGHT_WIDTH_8 starts a 9x5 fill at DST_X and DST_Y |
 | `dstcache_mode_tests` | RB2D_DSTCACHE_MODE reads 300h after reset and keeps a write |
 | `brush_14_tests` | A PAINT_MULTI with brush 14 and one foreground dword fills |
+| `brush_8x8_order_tests` | A register fill with the 8x8 mono brush: bit 0 leftmost with GMC [14] clear and set |
 | `dp_cntl_tile_tests` | DP_CNTL [4:3] and DST_TILE set each other; a fill after DP_CNTL 0Bh is macro tiled and leaves DST_X |
 | `dst_line_tests` | DST_LINE_START clears the counter; DST_LINE_END draws without its end pixel and moves START; a dashed line from PATCOUNT 1 across two ENDs |
 | `gart_tiled_tests` | A copy into a macro-tiled GART page across a tile edge, and back out of it into video memory |
@@ -964,7 +966,7 @@ The shared engine also runs under the Rage 128 register harness (`tests/video/ra
 | SMALLTEXT | What 7189's microcode takes from the second header. |
 | Destination position | Whether DST_WIDTH, DST_WIDTH_X and DST_WIDTH_X_INCY advance DST_Y as the RRG text says; ati-tests sees no advance after a host-data or memory blit. |
 | Tiling | The pitch and offset restrictions of tiled surfaces; the layout of tiling 3. |
-| Brushes | The 8x8 mono brush's bit order with GMC [14] clear (M6 RRG: bit 7 leftmost; DDX: LSB first before the RV200); reserved types 2-5, 8, 9, 11 and 12, and type 14's packet data, on the R100; BRUSH_Y_X width (M6 RRG [2:0] and [10:8]); the origin's direction. |
+| Brushes | The 8x8 mono brush's bit order with GMC [14] set; reserved types 2-5, 8, 9, 11 and 12, and type 14's packet data, on the R100; BRUSH_Y_X width (M6 RRG [2:0] and [10:8]); the origin's direction. |
 | Datatypes | Destination datatype 5 and the DDX-only 7 to 15; source datatypes 6 and 7. |
 | Lines | DST_LINE_START and DST_LINE_END's zero-error rule (the DDX sets the X server's zero-line bias to octants 5 to 8 to match the hardware), whether the counter goes on past a line, its reset; whether DST_BRES_* exist on the R100. |
 | Other registers | DST_HEIGHT_WIDTH_8's zero extent, DP_XOP, DEFAULT2_*, BRUSH_SCALE, PD2_DATA; whether DP_SRC_ENDIAN swaps host data. |
@@ -996,6 +998,7 @@ measurement exists:
 - Colour compare: on the R100 function 4 skips a pixel on equal and 5 on unequal, the reverse of the M6 RRG's text
   (Catalyst 6.11's keyed TRANS_BITBLT; `trans_blit_tests`). Function 7 stores the source XOR DP_SRC_FRGD_CLR cut
   to the pixel width; reserved functions and CLR_CMP_SRC 3 always draw.
+- The 8x8 mono brush takes bit 0 as its leftmost pixel with GMC [14] set as well as clear.
 - Brush types 2-5, 8, 9, 11 and 12 follow the R128 SDK; type 14 is solid, its packet data one foreground dword as the
   R5xx document gives it (a later generation). The brush origin is added to the screen coordinate. BRUSH_Y_X is read
   as x [4:0], y [12:8], line start [20:16].
