@@ -4127,7 +4127,8 @@ test_jit_register_combiner(void)
 
 /* The host's compiler draws what the interpreter does, or leaves the draw to it, under the keys it does not
    compile: the second key, a key on an opaque texture's stored alpha, a key on the nearest texel, and the two rules
-   that leave the texels' colour as it is. Each keys the ARGB1555 texels whose alpha is 0. */
+   that leave the texels' colour as it is. Each keys the ARGB1555 texels whose alpha is 0. A key on a CI8 texel's
+   palette colour it compiles. */
 static void
 test_jit_texel_keys(void)
 {
@@ -4167,6 +4168,21 @@ test_jit_texel_keys(void)
             fprintf(stderr, "compiled keys differ: variant %d\n", variant);
             failures++;
         }
+    }
+
+    /* a CI8 texture keyed on the palette colour of its texel (3, 3): compiled */
+    {
+        gfx3d_state_t    st;
+        gfx3d_texture_t *tex = &st.texture[0];
+
+        compiled_texture_state(&st);
+        tex->format    = GFX3D_FMT_CI8;
+        tex->palette   = compiled_palette;
+        tex->key_color = 1;
+        memcpy(compiled_vram, compiled_start, sizeof(compiled_vram));
+        tex->key[0].key  = gfx3d_fetch_texel(&compiled_mem, tex, 0, 3, 3, NULL);
+        tex->key[0].func = GFX3D_CMP_EQUAL;
+        CHECK(compiled_draw_matches(jit, &st, v) == 1);
     }
     gfx3d_jit_close(jit);
 }
@@ -7597,8 +7613,8 @@ test_texture_border(void)
     CHECK((gfx3d_sample_texture(&mem, &tex, 1.6f, 0.6f, 0.0f, &keyed) == border) && !keyed);
 }
 
-/* The keys compare a texel as it is stored, alpha included and before opaque, and either key matches it. Under
-   key_nearest they compare the texel the nearest filter reads in the first level sampled, the border colour
+/* The keys compare a texel as it is stored, alpha included and before opaque, a CI8 texel's index or under
+   key_color its palette colour, and either key matches it. Under key_nearest they compare the texel the nearest filter reads in the first level sampled, the border colour
    included: a match discards the pixel, and the filter reads every texel as it is. */
 static void
 test_texel_keys(void)
@@ -7688,6 +7704,33 @@ test_texel_keys(void)
     CHECK(keyed);
     gfx3d_sample_texture(&mem, &tex, 0.6f, 0.6f, 0.3f, &keyed);
     CHECK(!keyed);
+
+    /* CI8: texels (1, 1) and (0, 1) of indices 7 and 9, which the palette gives one colour, every other one of index
+       2; the keys compare the index, or under key_color the colour */
+    {
+        static uint32_t palette[256];
+
+        small_texture(&tex, 64);
+        tex.format  = GFX3D_FMT_CI8;
+        tex.palette = palette;
+        palette[2]  = 0xff123456;
+        palette[7] = palette[9] = 0xff00ff00;
+        for (int i = 0; i < 16; i++)
+            vram[64 + i] = (uint8_t) ((i == 5) ? 7 : ((i == 4) ? 9 : 2));
+        CHECK(!tex.key_color);
+        tex.key[0].func = GFX3D_CMP_EQUAL;
+        tex.key[0].key  = 7;
+        CHECK((gfx3d_fetch_texel(&mem, &tex, 0, 1, 1, &keyed) == 0) && keyed);
+        CHECK((gfx3d_fetch_texel(&mem, &tex, 0, 0, 1, &keyed) == 0xff00ff00) && !keyed);
+        tex.key[0].key = 0xff00ff00;
+        CHECK((gfx3d_fetch_texel(&mem, &tex, 0, 1, 1, &keyed) == 0xff00ff00) && !keyed);
+        tex.key_color = 1;
+        CHECK((gfx3d_fetch_texel(&mem, &tex, 0, 1, 1, &keyed) == 0) && keyed);
+        CHECK((gfx3d_fetch_texel(&mem, &tex, 0, 0, 1, &keyed) == 0) && keyed);
+        CHECK((gfx3d_fetch_texel(&mem, &tex, 0, 0, 0, &keyed) == 0xff123456) && !keyed);
+        tex.key[0].key = 7;
+        CHECK((gfx3d_fetch_texel(&mem, &tex, 0, 1, 1, &keyed) == 0xff00ff00) && !keyed);
+    }
 }
 
 /* The rules a keyed texel takes: under ANY the taps keep their colour and one keyed tap of any level discards the

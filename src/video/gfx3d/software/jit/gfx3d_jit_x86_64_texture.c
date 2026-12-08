@@ -491,8 +491,8 @@ emit_load(x64_t *a, unsigned int bytes)
 }
 
 /* A texel the first key discards: eax = 0; one it keeps: r9 = 0, as not every texel was keyed. The key compares the
-   index in edx of an indexed format, else eax's colour, which is the one stored: gfx3d_jit_covered leaves opaque
-   keyed textures to the interpreter. Uses ecx and r10. */
+   index in edx of an indexed format keyed on it (gfx3d_texture_keys_index), else eax's colour, which is the one
+   stored: gfx3d_jit_covered leaves opaque keyed textures to the interpreter. Uses ecx and r10. */
 static void
 emit_key(x64_t *a, const gfx3d_texture_t *tex)
 {
@@ -501,7 +501,7 @@ emit_key(x64_t *a, const gfx3d_texture_t *tex)
     int    fails;
 
     x64_mov_rr(a, 0, X64_R10, X64_RAX);
-    if (gfx3d_jit_indexed(tex->format))
+    if (gfx3d_texture_keys_index(tex))
         x64_mov_rr(a, 0, X64_RAX, X64_RDX);
     x64_alu_ri(a, X64_AND, 0, X64_RAX, (int32_t) tex->key[0].mask);
     x64_mov_ri32(a, X64_RCX, tex->key[0].key & tex->key[0].mask);

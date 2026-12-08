@@ -2915,6 +2915,30 @@ test_depth_w_fixed(gfx3d_backend_t backend)
     gfx3d_renderer_close(gpu);
 }
 
+/* A CI8 texture keyed by one key on its texels' palette colour, which two indices share, and on their index, the
+   draws alternating, drawn by the device as in memory: texels decoded under one are not taken for the other. Run
+   last, as test_blend_constant. */
+static void
+test_key_color(gfx3d_backend_t backend)
+{
+    gfx3d_renderer_t *gpu = gfx3d_renderer_create(&gpu_mem, backend);
+    gfx3d_state_t     st;
+    gfx3d_state_t     other;
+
+    if (!gpu)
+        return;
+    reset_memory();
+    palette[0x50] = palette[0x51] = 0x40; /* reset_memory sets the palette */
+    target(&st, GFX3D_FMT_RGB565);
+    texture(&st, GFX3D_FMT_CI8, 5, 1, TEXELS);
+    st.texture[0].key[0].func = GFX3D_CMP_EQUAL;
+    st.texture[0].key[0].key  = 0x40;
+    other                     = st;
+    st.texture[0].key_color   = 1;
+    check_on_device(gpu, "key on the palette colour and on the index", &st, &other, 1);
+    gfx3d_renderer_close(gpu);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -3660,6 +3684,7 @@ main(int argc, char **argv)
     test_blend_constant(backend);
     test_depth_slope_bias(backend);
     test_depth_w_fixed(backend);
+    test_key_color(backend);
 
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);

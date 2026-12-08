@@ -739,14 +739,15 @@ typedef struct gfx3d_texture_t {
     int                 zero_extend;   /* channels under 8 bits widen with zero low bits, not their high bits; of
                                           GFX3D_ZERO_EXTEND_COLOR the colours alone, the alpha with its high bits */
     int                opaque;        /* a texel read from memory has an alpha of FFh; the border keeps its own */
-    /* a texel matches the keys when any of them holds for its value: the palette index of CI4 and CI8 texels, else
-       their ARGB8888 as stored, before opaque. A texel the filter reads that matches reads as 0, and the pixel is
-       discarded when every one does, or as key_rule says. Under key_nearest the keys compare only the texel the
-       nearest filter reads in the first level sampled, the border colour included: a match discards the pixel, and
-       the filter reads every texel as it is. */
+    /* a texel matches the keys when any of them holds for its value: the palette index of CI4 and CI8 texels, or
+       under key_color their colour from the palette, else their ARGB8888 as stored, before opaque. A texel the filter
+       reads that matches reads as 0, and the pixel is discarded when every one does, or as key_rule says. Under
+       key_nearest the keys compare only the texel the nearest filter reads in the first level sampled, the border
+       colour included: a match discards the pixel, and the filter reads every texel as it is. */
     gfx3d_texel_key_t     key[GFX3D_TEXEL_KEYS];
     int                   key_nearest;
     gfx3d_key_rule_t      key_rule;  /* unless key_nearest */
+    int                   key_color; /* the keys compare CI4 and CI8 texels' palette colour, not their index */
     const gfx3d_memory_t *memory;    /* texel memory; NULL: the memory drawn to */
     /* identity of the texels in memory of their own, for a backend that keeps copies, as long as they stay as they
        are: an owner that counts the writes to the memory names them cheaply by that count; 0: none, compared with

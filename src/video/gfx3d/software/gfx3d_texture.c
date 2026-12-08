@@ -447,8 +447,9 @@ texel_keyed(const gfx3d_texture_t *tex, uint32_t value)
     return 0;
 }
 
-/* Texel (u, v) of a level, wrapped, as ARGB8888, and in *value what the keys compare: its palette index, or its
-   ARGB8888 as stored. Outside the map under the border wrap both are the border colour, and *border is set. */
+/* Texel (u, v) of a level, wrapped, as ARGB8888, and in *value what the keys compare: its palette index
+   (gfx3d_texture_keys_index), or its ARGB8888 as stored. Outside the map under the border wrap both are the border
+   colour, and *border is set. */
 static uint32_t
 read_wrapped(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level, int u, int v, uint32_t *value,
              int *border)
@@ -457,7 +458,7 @@ read_wrapped(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int
     const unsigned int h     = gfx3d_wrap_size(tex->log2_height, tex->clamp_height, level, tex->wrap_t);
     const int          x     = wrap_coord(u, w, tex->wrap_s);
     const int          y     = wrap_coord(v, h, tex->wrap_t);
-    const int          index = (tex->format == GFX3D_FMT_CI4) || (tex->format == GFX3D_FMT_CI8);
+    const int          index = gfx3d_texture_keys_index(tex);
     int                x_next;
     uint32_t           raw;
     uint32_t           color;

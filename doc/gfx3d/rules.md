@@ -32,6 +32,7 @@ evidence for each. A change that adds such a rule adds its row. "None cited" mar
 | `blend_wrap` | a blended channel wraps, not clamped | Rage 128, triangles and blits | Rage 128 SDK Table 6-17 |
 | `dest_zero_extend` | a destination under 8 bits widens with zero bits | Rage 128 | Rage 128 RRG DP_DATATYPE; how the chip widens is not documented |
 | `gfx3d_operand_t.quantize` | an operand weighs by its top 4 bits | Rage Pro composite modulate | fitted to 1352 RGB565 combinations; alpha not measured |
+| `key_color` | a CI4 or CI8 texel's keys compare its colour from the palette, not its index | NV10, NV15 Celsius (TEX_COLOR_KEY of an INDEX8 texture) | NVIDIA's GeForce Direct3D driver sends the palette entry's colour as TEX_COLOR_KEY for an INDEX8 texture |
 | `gfx3d_combine_key_t` | drops a pixel on a combiner source's key | Voodoo chroma key and alpha mask; 3D Rage TEX_AMASK_AEN; Rage Pro alpha test | as 86Box's Voodoo renderer tests them (Voodoo); none cited (ATI) |
 | `gfx3d_detail_t` | a detail texture's factor | Voodoo | MAME's Voodoo renderer, no hardware trace |
 | `GFX3D_WRAP_MIRROR_COMPLEMENT` | mirrors by complementing, taps wrap | Voodoo, tLOD's mirror bits | S and T complemented in odd repeats, as 86Box's Voodoo renderer and both its recompilers do; no spec or trace |

@@ -785,6 +785,13 @@ gfx3d_texture_keyed(const gfx3d_texture_t *tex)
     return 0;
 }
 
+/* Whether a texture's keys compare its texels' palette index: CI4 and CI8 texels', but under key_color. */
+static inline int
+gfx3d_texture_keys_index(const gfx3d_texture_t *tex)
+{
+    return ((tex->format == GFX3D_FMT_CI4) || (tex->format == GFX3D_FMT_CI8)) && !tex->key_color;
+}
+
 /* Texel coordinates are held within +-2^30, beyond every level's size. */
 #define GFX3D_TEXEL_LIMIT (1 << 30)
 
