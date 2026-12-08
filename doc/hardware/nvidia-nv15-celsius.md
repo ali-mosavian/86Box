@@ -1282,7 +1282,7 @@ color/zeta offsets at `53h:030Ch/0310h`.
 | | 15:8, 23:16, 31:24 | Reference, read mask, write mask |
 | CONTROL2 | 3:0, 7:4, 11:8 | Fail, Z-fail, Z-pass operations, each 1–8 |
 | COMBINE | per argument n = 0–3 | INVERSE bit 8n, ALPHA bit 8n + 1 (color only), ARGUMENT bits 8n + 4:8n + 2 (nonzero); for n = 0–2 bits 8n + 7:8n + 5 must be 0 |
-| | 31:29 | MAP, nonzero: 1 identity, 2 ×2, 3 ×4, 4 bias, 5 mux, 6 unknown, 7 bias then ×2 |
+| | 31:29 | MAP, nonzero: 1 identity, 2 ×2, 3 ×4, 4 bias, 5 mux, 6 complement, 7 bias then ×2 |
 
 Combine arguments are 1 ZERO, 2 CONSTANT (`55h:0334h`), 3 PRIMARY_COLOR, 4 PREVIOUS
 (the stage 0 result), 5 TEXTURE0, 6 TEXTURE1, 7 TEXTURELOD (class `55h` stage 0
@@ -1339,14 +1339,19 @@ arguments 0–3 as a, b, c, d:
  result = clamp((a*b + c*d + bias) * scale, -1, 1)
           MAP 1: x1, 2: x2, 3: x4, 4: bias -0.5, 7: bias -0.5 then x2
           MAP 5: spare0 alpha < 0.5 ? a*b : c*d
+          MAP 6: 1 - clamp(a*b + c*d, 0, 1)
 ```
 
 NV10 maps the sources to combiner registers: ZERO 0, CONSTANT 2
 (COMBINE_FACTOR writes both constant colors), PRIMARY_COLOR 4, PREVIOUS
 texture 0 (8) in stage 0 and spare0 in stage 1, TEXTURE0 8, TEXTURE1 9 and
 TEXTURELOD 0 (zero). Each stage writes its result to spare0, which stage 1
-reads as PREVIOUS. MAP 6 acts as MAP 1 and sets a CONFIG_C bit whose effect is
-unknown. If both stage 1 words masked with `1F1F1F1Fh` equal `04040510h`
+reads as PREVIOUS. NV10 runs MAP 6 as MAP 1 with a CONFIG_C bit (20–23) that
+complements the result. NVIDIA's Direct3D drivers send MAP 6 for
+D3DTOP_SUBTRACT: `nvSetMultiTextureHardwareState` (XP 29.57; the same
+`F1400140h` << 2 in W9x 3.68, 5.32 and 71.84) builds a = arg1 inverted, b = 1,
+c = arg2, d = 1, so `C508050Dh` is DIFFUSE − TFACTOR; no traced driver sends
+MAP 5. If both stage 1 words masked with `1F1F1F1Fh` equal `04040510h`
 (a = PREVIOUS, b = inverted ZERO, c = d = ZERO), only stage 0 runs; otherwise
 both do. `55h:0338h` sets the final combiner and blend as `54h` BLEND does.
 What TEXTURELOD meant on NV4 is not documented.
@@ -1794,8 +1799,9 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   ignored. The flip wait `96h:0130h` succeeds only with data 0 while the read and
   write indices differ; otherwise PFIFO retries it.
 - Legacy classes do not use the [NV10 translation](#legacy-arithmetic-on-nv15).
-  Class `55h` stage 0 reads PREVIOUS as the primary color, not texture 0, and
-  MAP 5 and 6 act as MAP 1. Class `54h` functions 5 and 6 ignore the mask:
+  Class `55h` stage 0 reads PREVIOUS as the primary color, not texture 0.
+  A MAP 6 stage writes its sum and the readers of that spare0 part, the
+  stage 1 mux included, take its complement. Class `54h` functions 5 and 6 ignore the mask:
   5 draws Ct and 6 Ct × Cv, both with Av. MODULATE uses Av for a texture
   without alpha. The other functions follow the table. DECAL once kept Av,
   and 3DMark2000's smoke puffs (A4R4G4B4 texels fading in alpha) drew as
@@ -1843,7 +1849,7 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   the alpha MSB (1) or LSB (0). NVIDIA's drivers never write `03F8h`, `0114h`
   or `0CF4h`; they write `03F0h` = 3 (Direct3D), RC_FINAL1 bits 6:5 = 0 and
   mode 0, and never enable the mux.
-- Legacy classes on NV15: what TEXTURELOD and MAP 6 do, how FLOAT Z is stored,
+- Legacy classes on NV15: what TEXTURELOD does, how FLOAT Z is stored,
   what transform rows `0Dh` and `0Eh` hold for ORIGIN CORNER and CENTER, and
   whether a 2048 bias applies to SX/SY. The texel alpha of a texture format
   without alpha.

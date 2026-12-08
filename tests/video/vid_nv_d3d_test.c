@@ -417,12 +417,14 @@ test_translate_dx6(void)
 }
 
 /* The combiner of NV4's two stages, channel by channel: (a * b + c * d + 127) / 255, less 128 and scaled as the
-   operation says, held to 0 to 255. */
+   operation says, held to 0 to 255. MAP 5 takes c * d alone when the alpha of the result so far (in stage 0
+   texture 0's) is at least 128, else a * b; MAP 6 takes 255 less the held sum. */
 static uint32_t
 reference_combiner(const uint32_t alpha[2], const uint32_t color[2], uint32_t constant, uint32_t primary, uint32_t tex0,
                    uint32_t tex1)
 {
     uint32_t sources[7] = { 0, 0, constant, primary, primary, tex0, tex1 };
+    unsigned select = tex0 >> 24;
     for (unsigned stage = 0; stage < 2; stage++) {
         uint32_t out = 0;
         for (unsigned channel = 0; channel < 4; channel++) {
@@ -438,11 +440,14 @@ reference_combiner(const uint32_t alpha[2], const uint32_t color[2], uint32_t co
             const unsigned operation = word >> 29;
             const int bias = (operation == 4 || operation == 7) ? -128 : 0;
             const int scale = operation == 3 ? 4 : (operation == 2 || operation == 7) ? 2 : 1;
-            int sum = (values[0] * values[1] + values[2] * values[3] + 127) / 255;
+            const int ab = (values[0] * values[1] + 127) / 255, cd = (values[2] * values[3] + 127) / 255;
+            int sum = operation == 5 ? (select >= 128 ? cd : ab) : (values[0] * values[1] + values[2] * values[3] + 127) / 255;
             sum = (sum + bias) * scale;
-            out |= (uint32_t) (sum < 0 ? 0 : sum > 255 ? 255 : sum) << shift;
+            sum = sum < 0 ? 0 : sum > 255 ? 255 : sum;
+            out |= (uint32_t) (operation == 6 ? 255 - sum : sum) << shift;
         }
         sources[4] = out;
+        select = out >> 24;
     }
     return sources[4];
 }
@@ -456,6 +461,46 @@ next(uint32_t *seed)
     return *seed;
 }
 
+/* A class 55h combiner program's pixel on an A8R8G8B8 target, from a diffuse colour and two 1x1 A8R8G8B8 textures;
+   1 when the program translates. */
+static int
+combiner_pixel(const uint32_t alpha[2], const uint32_t color[2], uint32_t constant, uint32_t primary, uint32_t tex0,
+               uint32_t tex1, uint32_t *pixel)
+{
+    nv4_triangle_state_t state;
+    nv_d3d_draw_t draw;
+    memset(&state, 0, sizeof(state));
+    memcpy(state.combine_alpha, alpha, sizeof(state.combine_alpha));
+    memcpy(state.combine_color, color, sizeof(state.combine_color));
+    state.combine_constant = constant;
+    state.texture[0].format = state.texture[1].format = 6u << 8;
+    state.control = 0x3cu << 24;
+    if (nv_d3d_translate(&state, 0xc, 3, 1, &draw) <= 0)
+        return 0;
+    memcpy(&vram[16384], &tex0, 4);
+    memcpy(&vram[16388], &tex1, 4);
+    gfx3d_state_t *st = &draw.state;
+    st->color_buffer.pitch = 256;
+    st->clip_right = st->clip_bottom = 4;
+    st->texture[0].level_offset[0] = 16384;
+    st->texture[1].level_offset[0] = 16388;
+    gfx3d_vertex_t v[3];
+    memset(v, 0, sizeof(v));
+    for (unsigned k = 0; k < 3; k++) {
+        v[k].attr.r = (primary >> 16) & 255;
+        v[k].attr.g = (primary >> 8) & 255;
+        v[k].attr.b = primary & 255;
+        v[k].attr.a = primary >> 24;
+        v[k].attr.tex[0] = v[k].attr.tex[1] = (gfx3d_coord_t) { 0.5f, 0.5f, 1.0f };
+    }
+    v[1].x = 4.0f;
+    v[2].y = 4.0f;
+    memset(vram, 0, 1024);
+    gfx3d_draw_triangle(&memory, st, &v[0], &v[1], &v[2], 0.5f);
+    memcpy(pixel, vram, 4);
+    return 1;
+}
+
 /* Pixels of random combiner programs on 1x1 textures match the reference. */
 static void
 test_combiner_pixels(void)
@@ -463,47 +508,37 @@ test_combiner_pixels(void)
     uint32_t seed = 0x2545f491;
     unsigned differ = 0;
     for (unsigned i = 0; i < 2000; i++) {
-        nv4_triangle_state_t state;
-        nv_d3d_draw_t draw;
-        memset(&state, 0, sizeof(state));
+        uint32_t alpha[2], color[2], pixel;
         for (unsigned stage = 0; stage < 2; stage++) {
-            state.combine_alpha[stage] = next(&seed);
-            state.combine_color[stage] = next(&seed);
+            alpha[stage] = next(&seed);
+            color[stage] = next(&seed);
         }
-        state.combine_constant = next(&seed);
-        state.texture[0].format = state.texture[1].format = 6u << 8;
-        state.control = 0x3cu << 24;
-        if (!nv_d3d_translate(&state, 0xc, 3, 1, &draw))
+        const uint32_t constant = next(&seed), primary = next(&seed), tex0 = next(&seed), tex1 = next(&seed);
+        if (!combiner_pixel(alpha, color, constant, primary, tex0, tex1, &pixel))
             continue;
-        const uint32_t primary = next(&seed), tex0 = next(&seed), tex1 = next(&seed);
-        memcpy(&vram[16384], &tex0, 4);
-        memcpy(&vram[16388], &tex1, 4);
-        gfx3d_state_t *st = &draw.state;
-        st->color_buffer.pitch = 256;
-        st->clip_right = st->clip_bottom = 4;
-        st->texture[0].level_offset[0] = 16384;
-        st->texture[1].level_offset[0] = 16388;
-        gfx3d_vertex_t v[3];
-        memset(v, 0, sizeof(v));
-        for (unsigned k = 0; k < 3; k++) {
-            v[k].attr.r = (primary >> 16) & 255;
-            v[k].attr.g = (primary >> 8) & 255;
-            v[k].attr.b = primary & 255;
-            v[k].attr.a = primary >> 24;
-            v[k].attr.tex[0] = v[k].attr.tex[1] = (gfx3d_coord_t) { 0.5f, 0.5f, 1.0f };
-        }
-        v[1].x = 4.0f;
-        v[2].y = 4.0f;
-        memset(vram, 0, 1024);
-        gfx3d_draw_triangle(&memory, st, &v[0], &v[1], &v[2], 0.5f);
-        uint32_t pixel;
-        memcpy(&pixel, vram, 4);
-        const uint32_t expected = reference_combiner(state.combine_alpha, state.combine_color, state.combine_constant,
-                                                     primary, tex0, tex1);
+        const uint32_t expected = reference_combiner(alpha, color, constant, primary, tex0, tex1);
         if (pixel != expected && differ++ < 5)
             CHECK(0, "program %u: %08x, expected %08x", i, pixel, expected);
     }
     CHECK(!differ, "%u combiner pixels differ", differ);
+}
+
+/* D3DTOP_SUBTRACT as both drivers' nvSetMultiTextureHardwareState builds it, C508050Dh: MAP 6 of the inverted
+   diffuse and TFACTOR gives diffuse less TFACTOR. A stage 1 mux then selects on that stage's MAP 6 alpha. */
+static void
+test_combiner_complement(void)
+{
+    const uint32_t alpha[2] = { 0x2404050c, 0x24040510 }, color[2] = { 0xc508050d, 0x24040510 };
+    uint32_t pixel = 0;
+    CHECK(combiner_pixel(alpha, color, 0x00204080, 0x80c08040, 0, 0, &pixel) && pixel == 0x80a04000,
+          "diffuse less TFACTOR: %08x", pixel);
+    /* stage 0's alpha, MAP 6 of the inverted diffuse alpha, is the diffuse alpha: 40h selects a * b (texture 0), C0h
+       c * d (texture 1) */
+    const uint32_t mux_alpha[2] = { 0xc404050d, 0x24040510 }, mux_color[2] = { 0x24040510, 0xa5180514 };
+    CHECK(combiner_pixel(mux_alpha, mux_color, 0, 0x40000000, 0x00ff0000, 0x0000ff00, &pixel) &&
+          (pixel & 0xffffff) == 0xff0000, "complemented alpha 40h selects a * b: %08x", pixel);
+    CHECK(combiner_pixel(mux_alpha, mux_color, 0, 0xc0000000, 0x00ff0000, 0x0000ff00, &pixel) &&
+          (pixel & 0xffffff) == 0x00ff00, "complemented alpha C0h selects c * d: %08x", pixel);
 }
 
 /* A draw method translates the state once, again only after a method changed it or the target's format changed. */
@@ -578,6 +613,7 @@ main(void)
     test_color_key();
     test_translate_dx6();
     test_combiner_pixels();
+    test_combiner_complement();
     test_translate_once();
     test_dma_texture();
     if (failures)
