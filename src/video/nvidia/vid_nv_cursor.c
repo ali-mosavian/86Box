@@ -183,6 +183,7 @@ nv10_cursor_read(const nv_t *d, uint32_t addr, uint32_t *value)
         case NV10_CURSOR_OFFSET: *value = d->cursor_offset; return 1;
         case NV10_CURSOR_CONFIG: *value = d->cursor_config; return 1;
         case NV10_CURSOR_POSITION: *value = d->cursor_position; return 1;
+        case NV10_CURSYNC: *value = d->cursor_sync; return 1;
         default: return 0;
     }
 }
@@ -210,6 +211,9 @@ nv10_cursor_write(nv_t *d, uint32_t addr, uint32_t value)
                 nv_vga_recalctimings(d);
             return 1;
         }
+        // Storage: the svga core latches the cursor at each frame's start, so updates apply between frames whatever
+        // bit 25 says, as with it set.
+        case NV10_CURSYNC: d->cursor_sync = value; return 1;
         default: return 0;
     }
 }

@@ -200,6 +200,12 @@ nv3_rig_vblank(nv3_rig_t *rig, uint32_t scanout_offset, uint32_t scanout_size)
 }
 
 void
+nv3_rig_set_line(nv3_rig_t *rig, int line)
+{
+    rig->d->svga.vc = line;
+}
+
+void
 nv3_rig_display(nv3_rig_t *rig, nv3_rig_display_t *display)
 {
     svga_t *s = &rig->d->svga;

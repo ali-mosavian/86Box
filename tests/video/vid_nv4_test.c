@@ -6844,6 +6844,33 @@ test_display_prmvga(void)
     nv3_rig_destroy(r);
 }
 
+/* NV10_CURSYNC (680404h, the NV10 family): bit 25 applies cursor updates in vertical retrace (xf86-video-nv and Haiku
+   set it with a read-modify-write). The register keeps what is written. Before, it read 0. */
+static void
+test_display_cursync(void)
+{
+    nv3_rig_t *r = tnt_rig();
+
+    if (tnt->board >= NV3_RIG_GEFORCE256) {
+        wr(r, 0x680404, rd(r, 0x680404) | 0x02000000);
+        CHECK(rd(r, 0x680404) == 0x02000000, "CURSYNC after setting bit 25: %08x", rd(r, 0x680404));
+    }
+    nv3_rig_destroy(r);
+}
+
+/* 600868h (nouveau's nv04 head rgpos, NV4 to NV40): bits 15:0 the scan line, as RASTER (600808h) counts it, 31:16 the
+   horizontal position. Before, it read 0. */
+static void
+test_display_raster_position(void)
+{
+    nv3_rig_t *r = tnt_rig();
+
+    nv3_rig_set_line(r, 123);
+    CHECK((rd(r, 0x600808) & 0x7ff) == 123 && (rd(r, 0x600868) & 0xffff) == 123, "RASTER %08x, 600868h %08x",
+          rd(r, 0x600808), rd(r, 0x600868));
+    nv3_rig_destroy(r);
+}
+
 /* CR1F locks the extended CRTC registers (CR19 and up): 57h unlocks them, 75h unlocks reads only and any other value
    locks them; it reads 3, 1 and 0 (envytools nv_vga.xml; 45.23's ReadCRTCLock_NV04 decodes those three and writes
    the result back to restore the lock). Before, CR1F locked nothing and read back the last value written. */
@@ -7077,6 +7104,8 @@ static const test_t display_tests[] = {
     { "PLL lock",         test_display_pll_lock         },
     { "CRTC lock",        test_display_crtc_lock        },
     { "PRMVGA",           test_display_prmvga           },
+    { "CURSYNC",          test_display_cursync          },
+    { "raster position",  test_display_raster_position  },
     { "overlay",          test_display_overlay          },
     { "overlay filters",  test_display_overlay_filters  },
     { NULL,               NULL                          }

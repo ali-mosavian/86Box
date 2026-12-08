@@ -4,6 +4,9 @@
  */
 #include <stdint.h>
 #include <stdio.h>
+
+#include <86box/86box.h>
+#include <86box/timer.h>
 #include "vid_nv.h"
 
 /* Whether scanout starts at PCRTC_START: CONFIG's bits select it for an extended pixel format (CR28 bits 1:0). The VGA's
@@ -41,6 +44,20 @@ nv_pcrtc_start_changed(nv_t *d)
         nv_pcrtc_scanout_latch(d);
 }
 
+/* The dot the scanout is at in its line: the time into the line over the line's time, of the line's dots. The svga
+   core runs a line in two parts, the display (linepos 0) and the rest. */
+static uint32_t
+nv_pcrtc_horizontal(const svga_t *s)
+{
+    const uint64_t line = s->dispontime + s->dispofftime;
+    if (!line)
+        return 0;
+    const uint64_t left = (uint64_t) timer_get_remaining_u64((pc_timer_t *) &s->timer);
+    const uint64_t part_end = s->linepos ? line : s->dispontime;
+    const uint64_t into = left < part_end ? part_end - left : 0;
+    return (uint32_t) ((double) into / (double) line * (double) (s->htotal * s->dots_per_clock));
+}
+
 int
 nv_pcrtc_pending(const nv_t *d)
 {
@@ -60,6 +77,9 @@ nv_pcrtc_read(nv_t *d, uint32_t addr, int completes)
             const int blank = line >= d->svga.vblankstart && line < d->svga.vblankend;
             return (line & 0x7ff) | (blank ? 0x10000 : 0);
         }
+        // nouveau's nv04 head rgpos, NV4 to NV40: whether NV15 has it is not documented.
+        case NV4_PCRTC_RASTER_POSITION:
+            return (d->svga.vc & 0xffff) | (MIN(nv_pcrtc_horizontal(&d->svga), 0xffff) << 16);
         default: return 0;
     }
 }

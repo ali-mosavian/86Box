@@ -467,7 +467,7 @@ The cursor address registers are shown in [Hardware cursor](#hardware-cursor).
 | `600830h` | (830) | RW | ? | NV10-class drivers write vertical display − 3. Meaning undocumented. NVIDIA's drivers write `1DDh` for 480 lines from a 3D software method, and 0 when restoring state. |
 | `600834h` | (834) | RW | ? | NV10-class drivers write vertical display − 1 (NVIDIA's: `1DFh` for 480 lines). Meaning undocumented. |
 | `600860h` | ENGINE_CTRL | RW | ? | Two-head chips only: 4 routes I2C, 12 routes the overlay to this head. |
-| `600868h` | Raster position | R | ? | nouveau's NV4–NV40 path reads bits 15:0 as the scanline and 31:16 as the horizontal position. Unknown on NV15. |
+| `600868h` | Raster position | R | ? | nouveau's NV4–NV40 path reads bits 15:0 as the scanline and 31:16 as the horizontal position. Modelled so on every chip; unconfirmed on NV15. |
 
 PCRTC sits behind PMC_ENABLE bit 24 and raises PMC_INTR bit 24.
 
@@ -1209,8 +1209,10 @@ The emulator makes these choices where no NV15 measurement exists:
   end, only while PMC_ENABLE bit 24 is set. PVIDEO latches at the same
   point.
 - RASTER returns the line in bits 10:0 and sets bit 16 from vertical blank
-  start to vertical blank end. `MMIO 600868h`, `600830h`, `600834h` and
-  `680404h` read 0 and ignore writes.
+  start to vertical blank end. `MMIO 600868h` returns the line in bits 15:0
+  and the dot within the line in bits 31:16 (nouveau's rgpos, all chips).
+  `680404h` (CURSYNC) is storage; the cursor already updates once a frame.
+  `600830h` and `600834h` read 0 and ignore writes.
 - Timing: `CR25` and `CR2D` extend the VGA timings, and `CR19` and `CR2D`
   the start address and offset (`crtc_timing_extensions`), as on NV4 to
   NV10. The ASUS V7700 BIOS (2.15.01.13) writes `CR25` = `15h` in its

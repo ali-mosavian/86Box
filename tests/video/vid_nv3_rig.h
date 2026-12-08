@@ -62,6 +62,8 @@ uint64_t nv3_rig_wakeup(const nv3_rig_t *rig);
 
 /* The start of vertical blank, scanning out size bytes of video memory from offset. */
 void nv3_rig_vblank(nv3_rig_t *rig, uint32_t scanout_offset, uint32_t scanout_size);
+/* Puts the display on scan line `line`, as the svga core counts it. */
+void nv3_rig_set_line(nv3_rig_t *rig, int line);
 
 /* What the extended CRTC and PRAMDAC registers make of the display. */
 typedef struct {

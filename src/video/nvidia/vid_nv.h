@@ -886,7 +886,7 @@ typedef struct nv_t {
     uint8_t  start_pending; /* the start address the HSYNC selects waits for the frame's last line */
     /* a tiled aperture's scanout address remap (nv10_scanout_address), put over the svga core's own */
     uint32_t (*scanout_remap)(svga_t *s, uint32_t address);
-    uint32_t cursor_offset, cursor_config, cursor_position;
+    uint32_t cursor_offset, cursor_config, cursor_position, cursor_sync;
     nv10_cursor_t cursor;
     uint16_t ptimer_div, ptimer_mul;
     uint64_t ptimer_tsc, ptimer_ticks;

@@ -110,6 +110,7 @@
 #define NV10_CURSOR_OFFSET 0x60080cu
 #define NV10_CURSOR_CONFIG 0x600810u
 #define NV10_CURSOR_POSITION 0x680300u
+#define NV10_CURSYNC 0x680404u /* bit 25: cursor updates in vertical retrace */
 #define NV10_CURSOR_ENABLE 1u
 #define NV10_CURSOR_DOUBLE_SCAN (1u << 4)
 #define NV10_CURSOR_VRAM (1u << 8)
@@ -178,6 +179,7 @@
 #define NV4_PCRTC_START 0x600800u
 #define NV4_PCRTC_CONFIG 0x600804u
 #define NV4_PCRTC_RASTER 0x600808u
+#define NV4_PCRTC_RASTER_POSITION 0x600868u /* nouveau: 15:0 the line, 31:16 the horizontal position */
 
 /* PFIFO registers, BAR0 offsets */
 #define NV4_PFIFO_DELAY 0x2040u

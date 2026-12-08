@@ -818,7 +818,7 @@ nv_device_reset(void *priv)
     d->ptimer_ticks = 0;
     d->ptimer_fraction = 0.0;
     d->pcrtc_intr = d->pcrtc_intr_enable = d->pcrtc_start = d->pcrtc_config = 0;
-    d->cursor_offset = d->cursor_config = d->cursor_position = 0;
+    d->cursor_offset = d->cursor_config = d->cursor_position = d->cursor_sync = 0;
     if (engines->fifo_reset)
         engines->fifo_reset(d);
     if (engines->graph_reset)
