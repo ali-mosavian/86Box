@@ -20,7 +20,11 @@
  *          edge of the line, and YUYV and UYVY overlays at their scales,
  *          source points, limits, colour keys, BT.601 and BT.709 and
  *          video controls. Composition keeps the line's top byte, which
- *          the digests leave out.
+ *          the digests leave out. The A1R5G5B5 cursors' digests were
+ *          recorded again when a pixel with A = 0 came to XOR its colour:
+ *          the code before still gave every old digest, and each pixel
+ *          that moved had been the line's and became it XOR a widened
+ *          15-bit colour.
  */
 #include <stdint.h>
 #include <stdio.h>

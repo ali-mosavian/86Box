@@ -286,7 +286,9 @@ window in `102h`, `104h` and `106h`, as in its packed modes.
 - The cursor takes 32-bit A8R8G8B8 images (`cursor_argb`, `600810h` bit 12), as on NV15. NVIDIA's drivers disagree
   here, and the later one decides; no hardware test was made. ForceWare 71.89 (XP), the last driver for the chip,
   draws the pointer as a 64×64 32-bit image (`600810h` = `14011101h`, from the boot desktop on), and turns to
-  64×64 A1R5G5B5 (`04010101h`) only for some shapes; it reads the register before each write, never after.
+  64×64 A1R5G5B5 (`04010101h`) only for shapes with inverting pixels, such as the I-beam; it reads the register
+  before each write, never after. A 16-bit pixel with A = 0 XORs its colour onto the screen, as on NV4 (see
+  nvidia-nv15-display.md); drawn transparent, the I-beam was invisible (nvdisp's gsys-cur).
   Detonator 45.23 and 6.50 (XP) use 32×32 A1R5G5B5 (`02000100h`) on the GeForce 256, though 45.23 uses 32-bit on
   NV15; xf86-video-nv leaves the 32-bit cursor off on `10DE:010x` and nouveau enables it from chipset `11h`. With
   the bit refused, 71.89 showed no pointer at all and XP's D2 session stopped where only the pointer changes.

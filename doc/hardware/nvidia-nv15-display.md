@@ -629,16 +629,23 @@ GeForce 256 (`10DE:010x`); nouveau enables it on chips numbered `11h` and
 up. Rows are stored top to bottom with no padding; pixels are
 little-endian.
 
-NVIDIA's XP drivers (45.23, 71.89) draw the pointer only in 32-bit
-format: 64 × 64 `04011101h` (32 × 32 `02001101h` at start-up), enabled by
-CURSOR_CONFIG bit 0 with `CR31` = `00h`. Their Windows 98 drivers (45.23,
-66.94, 71.84) use 32 × 32 ARGB1555 (`02000100h` or `02000101h`) and set
-`CR31` bit 0 by read-modify-write. All of them write the image address
-only to `MMIO 60080Ch`, never `CR2F` or `CR30`; the XP drivers alternate
-between two 16 KiB images and park the cursor at `0FC00FC0h` (−64, −64).
-Their 16-bit images use only `0000h`, `8000h` and `FFFFh`, and their
-32-bit images only opaque pixels and black with partial alpha, so they
-exercise neither the XOR rule nor bit 28.
+NVIDIA's XP drivers draw colour pointers in 32-bit format: 71.89
+64 × 64 `04011101h` (`14011101h` on NV10; 32 × 32 `02001101h` at
+start-up), enabled by CURSOR_CONFIG bit 0 with `CR31` = `00h`; 6.50
+`04011100h` with `CR31` bit 0. A pointer with inverting pixels (AND = 1,
+XOR = 1: the I-beam) goes to the 16-bit format: 71.89 64 × 64
+`04010101h`, 6.50 32 × 32 `02000100h`, the inverting pixels `7FFFh`
+(traced with nvdisp's gsys-cur; 6.50's I-beam read from a recording).
+29.57's `NVSetPointerShapeOn32BppHwMode` does the same: AND = 0 pixels
+become the colour with alpha `FFh`, transparent ones 0, and a pointer
+with inverting pixels goes to `Nv1BppToHw16BppCursor`. 45.23 (XP, on
+NV10) and the Windows 98 drivers (45.23, 66.94, 71.84) use 32 × 32
+ARGB1555 (`02000100h` or `02000101h`) for every pointer and set `CR31`
+bit 0 by read-modify-write. All of them write the image address only to
+`MMIO 60080Ch`, never `CR2F` or `CR30`; 71.89 alternates between two
+16 KiB images and parks the cursor at `0FC00FC0h` (−64, −64). Their
+32-bit images hold no inverting pixels, so bit 28 decides only how alpha
+blends.
 
 ```text
  16-bit cursor pixel
@@ -1198,8 +1205,10 @@ The emulator makes these choices where no NV15 measurement exists:
   cursors.
   It is enabled by CURSOR_CONFIG bit 0 or `CR31` bit 0. The address comes
   only from `MMIO 60080Ch` with bit 0 cleared; `CR2F`–`CR31` address bits are
-  ignored. Pixels with A = 0 are transparent whatever their colour. The
-  position keeps `0FFF0FFFh` and each half is sign-extended from 12 bits.
+  ignored. A 16-bit pixel with A = 0 XORs its colour onto the screen
+  (`0000h` transparent, `7FFFh` inverts), as on NV4; drawn transparent,
+  Windows' I-beam was invisible under every XP and Windows 98 driver
+  above. The position keeps `0FFF0FFFh` and each half is sign-extended from 12 bits.
 - PVIDEO draws packed YUV. Planar format bit 0 bypasses overlay drawing.
   A buffer's completion bit rises after it has been scanned, at the vblank
   that ends its first frame. Sampling is nearest-neighbour. The POINT_IN Y

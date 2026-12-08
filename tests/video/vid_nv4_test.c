@@ -5220,6 +5220,47 @@ test_display_cursor_32bit(void)
     nv3_rig_destroy(r);
 }
 
+/* The GeForce's 16-bit cursor inverts as the TNT's does: a pixel with A = 0 XORs its colour onto the screen, so 7FFFh
+   inverts and 0000h is transparent (Haiku, Bochs). Windows' I-beam is all inverting pixels; the model drew them
+   transparent and the I-beam vanished under 45.23 and 71.84 (32x32, 02000100h with CR31 bit 0) and 71.89 (64x64,
+   04010101h), traced. */
+static void
+test_display_cursor_inverting(void)
+{
+    if (tnt->board < NV3_RIG_GEFORCE256)
+        return; /* the TNT's and TNT2's cursor is the "cursor" test's */
+    static const struct {
+        uint32_t config;
+        uint8_t  cr31;
+        uint32_t pitch;
+    } configs[] = {
+        { 0x02000100, 0x01, 64 },  /* 32x32, enabled by CR31 */
+        { 0x04010101, 0x00, 128 }, /* 64x64, enabled by CURSOR_CONFIG */
+    };
+    for (unsigned c = 0; c < sizeof(configs) / sizeof(configs[0]); c++) {
+        nv3_rig_t        *r = tnt_rig();
+        nv3_rig_display_t display;
+        uint8_t          *vram = nv3_rig_vram(r);
+        uint32_t          line[16];
+        const uint32_t    address = 0x8000;
+        static const uint16_t row[3] = { 0x801f, 0x7fff, 0x0000 }; /* opaque blue, inverting, transparent */
+
+        memcpy(&vram[address + configs[c].pitch], row, sizeof(row));
+        wr(r, 0x60080c, address);
+        wr(r, 0x600810, configs[c].config);
+        crtc_write(r, 0x31, configs[c].cr31);
+        wr(r, 0x680300, (9u << 16) | 4u);
+        nv3_rig_display(r, &display);
+        CHECK(display.cursor, "%08x: not enabled", configs[c].config);
+        for (unsigned i = 0; i < 16; i++)
+            line[i] = 0x11111111;
+        nv3_rig_cursor_line(r, 10, line, 16);
+        CHECK((line[4] & 0xffffff) == 0x0000ff && (line[5] & 0xffffff) == 0xeeeeee && line[6] == 0x11111111,
+              "%08x: pixels %08x %08x %08x", configs[c].config, line[4], line[5], line[6]);
+        nv3_rig_destroy(r);
+    }
+}
+
 /* NVIDIA's drivers end the horizontal blank at the line's last character, a seven-bit end with bit 6 in CR25 bit 4.
    XP's in-box 1600x1200 blanks from 199 to 269 (0x10D) in a 270-character line, CR25 bit 4 clear. On six bits the
    blank ended at 205, and the svga core drew the rest of the line as a 512-pixel left border, past its 2048-pixel
@@ -5885,6 +5926,7 @@ static const test_t display_tests[] = {
     { "cursor in instance memory", test_display_cursor_ramin },
     { "cursor address",   test_display_cursor_address },
     { "32-bit cursor",    test_display_cursor_32bit   },
+    { "inverting cursor", test_display_cursor_inverting },
     { "DPMS",             test_display_dpms             },
     { "extended linear",  test_display_extended_linear  },
     { "extended byte panning", test_display_extended_byte_panning },

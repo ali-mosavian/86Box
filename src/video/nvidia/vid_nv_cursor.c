@@ -10,22 +10,22 @@
 #include "vid_nv.h"
 
 /* The composite of an svga cursor: ARGB8888 premultiplied or A1R5G5B5, its rows from `addr` on, or from the start of
-   the instance memory pages of a cursor there, whose clear alpha bit XORs its colour and whose channels widen by
+   the instance memory pages of a cursor there. Every chip's A1R5G5B5 pixel with a clear alpha bit XORs its colour
+   (Haiku's and Bochs' NV10 encoding; the Windows I-beam is all such pixels). NV3's and NV4's channels widen by
    repeating their top bits; scanout gives the row. */
 static void
 nv10_cursor_describe(const nv_t *d, const hwcursor_t *cursor, gfx3d_cursor_t *composite)
 {
     *composite = (gfx3d_cursor_t) {
-        .kind   = cursor->pitch == (uint32_t) cursor->cur_xsize * 4 ? GFX3D_CURSOR_PREMULTIPLIED : GFX3D_CURSOR_MASKED,
-        .x      = cursor->x,
-        .width  = cursor->cur_xsize,
-        .height = cursor->cur_ysize,
-        .buffer = { .offset = cursor->addr, .pitch = cursor->pitch },
+        .kind    = cursor->pitch == (uint32_t) cursor->cur_xsize * 4 ? GFX3D_CURSOR_PREMULTIPLIED : GFX3D_CURSOR_MASKED,
+        .x       = cursor->x,
+        .width   = cursor->cur_xsize,
+        .height  = cursor->cur_ysize,
+        .buffer  = { .offset = cursor->addr, .pitch = cursor->pitch },
+        .inverts = 1,
     };
-    if (d->chip->cursor_ramin || d->chip->cursor_crtc) {
-        composite->inverts      = 1;
+    if (d->chip->cursor_ramin || d->chip->cursor_crtc)
         composite->widen_repeat = 1;
-    }
     if (d->cursor.in_ramin) {
         composite->buffer.offset = 0;
         composite->buffer.memory = &d->cursor.ramin;
