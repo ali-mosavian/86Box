@@ -2406,6 +2406,61 @@ overlay_bandwidth_tests(void)
     ati_radeon7200_agp_device.close(dev);
 }
 
+/* The 7189 driver's overlay of overlay_open on a ramp: Y of pixel x is x,
+   Cb of pair p is p, Cr 128, through a transform that gives G = Y and
+   B = Cb with linear gamma, both horizontal starts at 3.0 (phase 0 on
+   COEF_0, which passes one tap). */
+static void
+overlay_ramp_open(void)
+{
+    overlay_open(&ati_radeon7200_agp_device, 2);
+    for (int y = 0; y < 240; y++)
+        for (int x = 0; x < 320; x += 2) {
+            uint8_t *p = &dev->svga.vram[0x70000 + y * 640 + x * 2];
+
+            p[0] = (uint8_t) x;
+            p[1] = (uint8_t) (x / 2);
+            p[2] = (uint8_t) (x + 1);
+            p[3] = 128;
+        }
+    for (int i = 0; i < 6; i++)
+        wr(OV0_LIN_TRANS_A + 4 * i, 0);
+    wr(OV0_LIN_TRANS_A + 8, 0x10000000);  /* C: Y to G */
+    wr(OV0_LIN_TRANS_A + 16, 0x00001000); /* E: Cb to B */
+    wr(OV0_SCALE_CNTL, rd(OV0_SCALE_CNTL) & ~0xe0u);
+    wr(0x0488, 0x30000000);
+    wr(0x048c, 0x30000000);
+}
+
+/* A packed YUV source's chroma steps on the P23 fields the guide gives
+   for U and V: P23_H_STEP_BY, P23_H_INC, P23_H_ACCUM_INIT and the end at
+   P2_X_END (M6 RRG pp. 2-240 to 2-242). Luma by 2 and chroma by 1 take
+   luma 2i and chroma pair i; P23_H_INC 2.0 from 4.0 takes pair 2i + 1,
+   held at P2_X_END. */
+static void
+overlay_packed_chroma_tests(void)
+{
+    bitmap_t       *bm;
+    const uint32_t *line;
+
+    overlay_ramp_open();
+    bm = target_alloc();
+    wr(0x0484, 0x0102);
+    wr(0x0480, 0x10001000);
+    dev->svga.vblank_start(&dev->svga);
+    line = overlay_line(10);
+    CHECK((line[11] & 0xffff) == 0x160b);
+    wr(0x0484, 0x0101);
+    wr(0x0480, 0x20001000);
+    wr(0x048c, 0x40000000);
+    wr(0x0498, 99);
+    dev->svga.vblank_start(&dev->svga);
+    line = overlay_line(10);
+    CHECK((line[10] & 0xffff) == 0x0a15 && (line[60] & 0xff) == 99);
+    target_free(bm);
+    ati_radeon7200_agp_device.close(dev);
+}
+
 /* The memory controller as the video BIOS's memory init waits for it,
    powered up and idle, and CONFIG_MEMSIZE as POST leaves it: 0 until the
    BIOS writes the size's high word. */
@@ -7537,6 +7592,7 @@ main(void)
     overlay_base_addr_tests();
     overlay_coef_fields_tests();
     overlay_bandwidth_tests();
+    overlay_packed_chroma_tests();
     irq_tests();
     address_space_tests();
     master_abort_tests();

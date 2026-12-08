@@ -934,6 +934,7 @@ typedef struct ati_ov0_chip_t {
     uint32_t               pix_expand;    /* OV0_SCALE_CNTL: 15 and 16 bpp widen repeating their top bits; 0: always */
     uint32_t               flip_readback; /* OV0_REG_LOAD_CNTL: OV0_FLIP_READBACK, 0: none */
     int                    submit_history; /* OV0_SUBMIT_HISTORY reads the last three fields submitted; 0: storage */
+    int                    packed_p23;     /* packed YUV chroma steps on the P23 fields; 0: on P1's, at half */
     void (*update)(void *priv);           /* the window or its enable in force changed */
     void (*flip_high)(void *priv);        /* OV0_FLIP went high at a vertical blank */
 } ati_ov0_chip_t;

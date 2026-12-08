@@ -819,9 +819,13 @@ ati_ov0_describe(const ati_ov0_t *ov0, const ati_ov0_scan_t *scan, gfx3d_overlay
        (Multimedia supplement: OV0_P1_BLANK_LINES_AT_TOP; M6 RRG, p.
        2-232), which the model does not do. Addresses wrap at the video
        memory's size. */
+    /* Whether chroma steps along x on the P23 fields (see below). */
+    const int packed = (fmt == ATI_OV0_SOURCE_VYUY422) || (fmt == ATI_OV0_SOURCE_YVYU422);
+    const int p23_x  = planar || (chip->packed_p23 && packed);
+
     ov0_kernels(ov0, scale, four_y, planar ? four_c : four_y, k);
     k->x_spacing_log2[0]    = (unsigned int) dsh_y;
-    k->x_spacing_log2[1]    = (unsigned int) (planar ? dsh_c : dsh_y);
+    k->x_spacing_log2[1]    = (unsigned int) (p23_x ? dsh_c : dsh_y);
     o->kernels              = k;
     o->source.buffer.offset = scan->base + (buf0 & chip->buf_addr);
     o->source.buffer.pitch  = (buf0 & 1) ? pitch1 : pitch0;
@@ -842,9 +846,19 @@ ati_ov0_describe(const ati_ov0_t *ov0, const ati_ov0_scan_t *scan, gfx3d_overlay
         case ATI_OV0_SOURCE_VYUY422: /* YUY2: Y0 U Y1 V */
         case ATI_OV0_SOURCE_YVYU422: /* UYVY: U Y0 V Y1 */
             /* One Cb and one Cr per two luma pixels, sited with the even
-               pixel, so the chroma position is half the luma position. */
+               pixel. On the Radeon (chip->packed_p23) the pairs step on
+               the P23 fields, which its guide gives for U and V in YUV (M6
+               RRG: OV0_H_INC, OV0_STEP_BY, p. 2-240), counted in pairs
+               from the luma origin's pair and held at P2_X_END. Its
+               P23_H_ACCUM_INIT says planar modes only (p. 2-242), but the
+               DDX and the 7189 driver (trace) program it for packed
+               sources too. On the Rage 128 the chroma position is half
+               the luma position. */
             o->source.format = (fmt == ATI_OV0_SOURCE_VYUY422) ? GFX3D_FMT_YUYV : GFX3D_FMT_UYVY;
-            o->chroma_x      = (gfx3d_step_t) { h_rel0_y, h_step_y, 1u << 21, p1_xe >> 1, 1 };
+            if (p23_x)
+                o->chroma_x = (gfx3d_step_t) { h_rel0_c, h_step_c, 1u << 20, p2_xe, 1 };
+            else
+                o->chroma_x = (gfx3d_step_t) { h_rel0_y, h_step_y, 1u << 21, p1_xe >> 1, 1 };
             break;
         default: /* YUV9 and YUV12: the U and V planes on the P23 DDA, each held at its own end */
             o->source.format    = (fmt == ATI_OV0_SOURCE_YUV9) ? GFX3D_FMT_YUV410 : GFX3D_FMT_YUV420;

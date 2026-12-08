@@ -1002,6 +1002,10 @@ x_src(output i)   = acc − 3.0 + i * step                (source pixels from th
 fetch group       = 2 pixels for RGB15/16 or four-tap mode, else 4; chroma 2
 ```
 
+Chroma steps the same way on the P23 fields: planar U and V, and packed YUV's pairs, counted from the luma origin's
+pair and held at P2_X_END. The guide gives P23 for U and V in YUV (p. 2-240) but P23_H_ACCUM_INIT for planar modes
+only (p. 2-242); the DDX and the 7189 driver (trace) program P23 for packed sources too, which the model follows.
+
 The four-tap filter interpolates between its second and third taps, so an accumulator of 3.0 puts output 0 on the
 group's first pixel at phase 0. The DDX loads 2.5 plus half a step, which centres each output on the source:
 
@@ -1352,6 +1356,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `overlay_base_addr_tests` | OV0_BASE_ADDR's [21:0]: read 0, no offset |
 | `overlay_coef_fields_tests` | OV0_FOUR_TAP_COEF_0 to _4's tap fields |
 | `overlay_bandwidth_tests` | OV0_SCALE_CNTL's read-only BANDWIDTH |
+| `overlay_packed_chroma_tests` | Packed YUV chroma on P23_H_STEP_BY, P23_H_INC, P23_H_ACCUM_INIT and P2_X_END |
 | `irq_tests` | GEN_INT_CNTL and GEN_INT_STATUS as Linux drives them |
 | `trace_tests` | BOX_VIDEO_TRACE lines for MMIO, PLL and VGA accesses, and unclaimed registers |
 
@@ -1418,7 +1423,7 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
   leaves the line timer at the reference rate.
 - The I2C master has no device on its bus and raises no interrupt.
 - OV0: hard-coded taps are the DDX's 1:1 set; phases 5 to 7 mirror phases 3 to 1; two-tap blend 32 − 4f and 4f;
-  accumulators read as acc − 3.0 (four-tap) or acc − 2.0 (two-tap); fetch-group origin;
+  accumulators read as acc − 3.0 (four-tap) or acc − 2.0 (two-tap); fetch-group origin; packed chroma on P23;
   window x = X_START + DISP_PIPE_DELAY − 8; RGB15/16 widened by repeat; gamma curve 1023 (x / 1023)^(1/γ) with GAMMA_3C0_3FF based at 380h; key mode as a plain key
   switch; the 8 bpp graphics key on the index; buffers outside video memory not shown; no blank lines round the
   active lines; filter sums in 32nds rounded to nearest and clamped to a byte.
