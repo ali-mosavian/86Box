@@ -961,7 +961,8 @@ test_guard_sampled(void)
 
 /* A guard keeps the bytes held draws write apart from those they only read: a read of a texture a held draw samples
    leaves it held, as does an access between the colour rows and the texture, as a chip's vertices between its
-   buffers and its textures; a read of a row it draws puts it in memory first, and a store to the texture does too. */
+   buffers and its textures; a read of a row it draws puts it in memory first, and a store to the texture does too.
+   Once nothing is held, draws after forget what those before read: a store to that texture leaves them held. */
 static void
 test_guard_reads(void)
 {
@@ -1014,6 +1015,16 @@ test_guard_reads(void)
         gfx3d_guard_synchronize(guard);
         memset(vram, 0, 16 * PITCH);
     }
+    st.textures = 0;
+    gfx3d_guard_take(guard);
+    gfx3d_draw(renderer, &st, &v[0], &v[1], &v[2], 0.5f);
+    gfx3d_guard_drew(guard, &st, 0, 15);
+    gfx3d_guard_give(guard);
+    if (gfx3d_guard_holds(guard)) {
+        gfx3d_guard_cpu_access(guard, tex, 32);
+        CHECK(gfx3d_guard_holds(guard));
+    }
+    gfx3d_guard_synchronize(guard);
     gfx3d_guard_close(guard);
     gfx3d_renderer_close(renderer);
 }
