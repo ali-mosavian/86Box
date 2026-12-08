@@ -435,10 +435,10 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   ([PGRAPH](nvidia-nv15-pgraph.md)); before, it stayed in CACHE1. PATCH
   (`10Ch`) with data 1, or 0 with `DEBUG_1` bit 8 clear, raises MISSING_HW;
   data 0 with the bit set clears PATCH_VALID (word A bit 24) in the context
-  cache. Unless it raised MISSING_HW, RAMIN's word A takes the cached word's
-  bits 31–25 with PATCH_VALID clear (envytools' `MthdPatch`; its data error
-  for values above 1 under `DEBUG_3` bit 20 is not modelled). The TNT2
-  raises MISSING_HW for PATCH whatever the data.
+  cache. Data above 1 raises DATA_ERROR under `DEBUG_3` bit 20. Unless it
+  raised MISSING_HW or DATA_ERROR, RAMIN's word A takes the cached word's
+  bits 31–25 with PATCH_VALID clear (envytools' `MthdPatch` and its
+  `is_valid_val`). The TNT2 raises MISSING_HW for PATCH whatever the data.
 - A 2D draw by an object without PATCH_VALID (word A bit 24) raises
   PATCH_EXCEPTION (`INTR` bit 0, `NSOURCE` `400h`, `NSTATUS` `1000h`
   INVALID_STATE), clears FIFO access and draws nothing (envytools rnndb

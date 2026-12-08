@@ -60,15 +60,17 @@ nv_bind_checked(nv_t *d, unsigned subchannel, int wrong, unsigned field, uint32_
 }
 
 /* The TNT's PATCH (10Ch; envytools' MthdPatch). Value 0 with DEBUG_1 bit 8 set clears PATCH_VALID (word A bit 24) in
-   the subchannel's context cache; 0 without the bit, and 1, raise MISSING_HW. Unless that was raised, RAMIN's word A
-   takes word A's bits 31:25, with PATCH_VALID clear. envytools clears the bit in the current object's word A too
-   under DEBUG_1 bit 20; the TNT's model keeps no word A apart from the cache. The TNT2 raises MISSING_HW for any
-   value (vid_nv_methods.c). */
+   the subchannel's context cache; 0 without the bit, and 1, raise MISSING_HW; above 1 is a data error (is_valid_val).
+   Unless one of those was raised, RAMIN's word A takes word A's bits 31:25, with PATCH_VALID clear. envytools clears
+   the bit in the current object's word A too under DEBUG_1 bit 20; the TNT's model keeps no word A apart from the
+   cache. The TNT2 raises MISSING_HW for any value (vid_nv_methods.c). */
 void
 nv4_bind_patch(nv_t *d, unsigned subchannel, uint32_t data)
 {
     nv_graph_t *graph   = &d->graph;
     uint32_t   *context = nv_pgraph_context(d, subchannel);
+    if (!nv_pgraph_data_valid(d, data < 2))
+        return;
     if (data < 2) {
         if (data || !(graph->debug[1] & NV4_PGRAPH_DEBUG_1_PATCH_RESET)) {
             graph->intr |= NV4_PGRAPH_MISSING_HW;

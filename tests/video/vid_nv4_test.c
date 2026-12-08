@@ -6599,19 +6599,22 @@ test_2d_methods_never_wait(void)
 }
 
 /* The TNT's PATCH (10Ch, envytools' MthdPatch): 0 with DEBUG_1 bit 8 set clears PATCH_VALID, bit 24 of word A, in the
-   context cache; without the bit, or with 1, it raises MISSING_HW, as the TNT2 does for any value. Unless it raised
-   MISSING_HW, RAMIN's word A takes the cached word's bits 31:25 and PATCH_VALID clear. Before, it stayed in CACHE1. */
+   context cache; without the bit, or with 1, it raises MISSING_HW, as the TNT2 does for any value. A value above 1 is
+   one the TNT does not take: under DEBUG_3 bit 20 it raises DATA_ERROR. Unless it raised MISSING_HW or DATA_ERROR,
+   RAMIN's word A takes the cached word's bits 31:25 and PATCH_VALID clear. Before, it stayed in CACHE1, and 2 under
+   the data check cleared PATCH_VALID in RAMIN without an error. */
 static void
 test_2d_patch(void)
 {
     static const struct {
-        uint32_t debug_1, data, word;
-        int      missing;
+        uint32_t debug_1, debug_3, data, word;
+        int      missing, error;
     } cases[] = {
-        { 1u << 8, 0, 0x0001805c, 0 },
-        { 0, 0, 0x0101805c, 1 },
-        { 1u << 8, 1, 0x0101805c, 1 },
-        { 0, 2, 0x0001805c, 0 },
+        { 1u << 8, 0, 0, 0x0001805c, 0, 0 },
+        { 0, 0, 0, 0x0101805c, 1, 0 },
+        { 1u << 8, 0, 1, 0x0101805c, 1, 0 },
+        { 0, 0, 2, 0x0001805c, 0, 0 },
+        { 0, 1u << 20, 2, 0x0101805c, 0, 1 },
     };
 
     if (tnt->board >= NV3_RIG_GEFORCE256)
@@ -6619,12 +6622,16 @@ test_2d_patch(void)
     for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
         nv3_rig_t *r       = nv4_2d_setup(4, 0x0101805c, 0);
         const int  missing = cases[c].missing || tnt->board == NV3_RIG_TNT2;
+        const int  error   = cases[c].error && !missing;
 
         wr(r, 0x400084, cases[c].debug_1);
+        wr(r, 0x40008c, rd(r, 0x40008c) | cases[c].debug_3);
         nv4_method(r, 1, 0x10c, cases[c].data);
-        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400100) == (missing ? 0x10u : 0),
-              "PATCH %u, DEBUG_1 %08x: INTR %08x, CACHE1 PUT %03x GET %03x", cases[c].data, cases[c].debug_1,
-              rd(r, 0x400100), rd(r, 0x3210), rd(r, 0x3270));
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) &&
+                  rd(r, 0x400100) == (missing ? 0x10u : error ? tnt->error_intr : 0) &&
+                  rd(r, 0x400108) == (error ? 2u : 0),
+              "PATCH %u, DEBUG_1 %08x, DEBUG_3 %08x: INTR %08x, NSOURCE %08x, CACHE1 PUT %03x GET %03x", cases[c].data,
+              cases[c].debug_1, cases[c].debug_3, rd(r, 0x400100), rd(r, 0x400108), rd(r, 0x3210), rd(r, 0x3270));
         CHECK(missing || rd(r, NV4_PRAMIN + 0x147e0) == cases[c].word, "PATCH %u, DEBUG_1 %08x: word A %08x",
               cases[c].data, cases[c].debug_1, rd(r, NV4_PRAMIN + 0x147e0));
         nv3_rig_destroy(r);
