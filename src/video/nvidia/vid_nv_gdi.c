@@ -4,6 +4,7 @@
  */
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <86box/86box.h>
@@ -137,18 +138,58 @@ nv_gdi_font(nv_t *d, uint32_t data)
 }
 
 /* A character of groups F (1000h + 4i: code bits 7:0, X bits 19:8, Y bits 31:20) and G (1804h + 8i: code bits 15:0,
-   after its point at 1800h + 8i). The code goes into DMA_MISC bits 15:0 (envytools' MthdCharXyc and MthdCharCode).
-   Without the state a draw needs it draws nothing. The glyph's layout in the font is not known: envytools leaves the
-   draw untested ("XXX: do it right") and no traced driver sends it, so with that state it is unimplemented work. */
+   after its point at 1800h + 8i), at (x, y). The code goes into DMA_MISC bits 15:0 (envytools' MthdCharXyc and
+   MthdCharCode). The glyph is at FONT's offset + (code << n) in the DMA object at 184h, n FONT bits 31:28: a word of
+   its width | its height << 16, then its rows of width bits end to end, which draw as group C's bits do, set bits in
+   COLOR1 through the object's clip. envytools leaves the draw untested; the layout is the one the NT4 driver's
+   _NV4_DrawFastGlyphs writes and NV4DmaPushTextOut draws from (the width a multiple of 8, the slots 128 bytes).
+   Without the state a draw needs it draws nothing; a font the DMA object cannot read waits. */
 static int
-nv_gdi_character(nv_t *d, unsigned subchannel, uint32_t code)
+nv_gdi_character(nv_t *d, unsigned subchannel, uint32_t code, int x, int y)
 {
-    const uint32_t context_a = nv_pgraph_object(d, subchannel)[0];
-    const unsigned format = (nv_pgraph_object(d, subchannel)[1] >> 8) & 0x3f;
+    const nv_gdi_state_t *gdi = &d->graph.gdi;
+    const uint32_t *object = nv_pgraph_object(d, subchannel);
+    const unsigned bit_order = object[1] & 3;
+    const unsigned format = (object[1] >> 8) & 0x3f;
+    const uint32_t font = d->graph.m2mf.offset[0];
+    const uint64_t at = (uint64_t) (font & 0x0fffffff) + ((uint64_t) (code & 0xffff) << (font >> 28));
     nv_2d_surface_t surface;
-    const uint32_t valid = nv_surface_2d_target(d, context_a, &surface);
+    const uint32_t valid = nv_surface_2d_target(d, object[0], &surface);
     d->graph.m2mf.rows = code & 0xffff;
-    return !nv_ctx_can_draw(d, context_a, nv_surface_2d_bound_mask(d), valid | 0x400000, format);
+    if (!nv_ctx_can_draw(d, object[0], nv_surface_2d_bound_mask(d), valid | 0x400000, format) || !surface.bytes ||
+        (bit_order != 1 && bit_order != 2))
+        return 1;
+
+    nv_dma_t dma;
+    uint8_t  header[4];
+    if (!nv_dma_load(d, object[2] & 0xffff, &dma) || !nv_dma_read(d, &dma, at, header, sizeof(header)))
+        return 0;
+    const unsigned width = header[0] | header[1] << 8;
+    const unsigned height = header[2] | header[3] << 8;
+    const uint32_t bits = width * height;
+    uint32_t *words = calloc((bits + 31) / 32 + 1, 4);
+    if (!words || !nv_dma_read(d, &dma, at + 4, (uint8_t *) words, (bits + 7) / 8)) {
+        free(words);
+        return 0;
+    }
+    nv_2d_mono_t mono = {
+        .colors     = { 0, nv_2d_solid_color(format, &surface, gdi->color) },
+        .argb       = { 0, nv_2d_solid_argb(format, gdi->color) },
+        .msb_first  = bit_order == 1,
+        .width      = width,
+        .height     = height,
+        .stride     = width,
+        .out_width  = width,
+        .out_height = height,
+        .x          = x,
+        .y          = y,
+        .clip       = nv4_graph_object_clip_rect(gdi),
+        .surface    = surface,
+    };
+    nv_ctx_combine(d, object[0], &mono.combine);
+    nv_2d_mono(d, &mono, words, 0, bits);
+    free(words);
+    return 1;
 }
 
 static int
@@ -201,10 +242,10 @@ nv_gdi_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchan
             break;
     }
     if (method >= NV4_GDI_CHARACTER_COLOR1_F && method < NV4_GDI_CHARACTER_COLOR1_F_END)
-        return nv_gdi_character(d, subchannel, data & 0xff);
+        return nv_gdi_character(d, subchannel, data & 0xff, (int32_t) (data << 12) >> 20, (int32_t) data >> 20);
     if (method >= NV4_GDI_CHARACTER_COLOR1_G_POINT && method < NV4_GDI_CHARACTER_COLOR1_G_END) {
         if (method & 4)
-            return nv_gdi_character(d, subchannel, data);
+            return nv_gdi_character(d, subchannel, data, (int16_t) gdi->position, (int16_t) (gdi->position >> 16));
         gdi->position = data;
         return 1;
     }

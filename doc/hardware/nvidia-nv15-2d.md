@@ -815,11 +815,17 @@ length in the stream and SIZE_OUT the drawn area; bits beyond SIZE_OUT are
 consumed but not drawn. Linux's driver pads each glyph row to a multiple of 8
 bits in SIZE_IN, sets SIZE_OUT to the real width, and sends the total rounded
 up to whole 32-bit words. Groups F and G read glyphs from DMA_FONTS starting
-at the FONT offset (envytools' MthdFont, MthdCharXyc and MthdCharCode). The
-layout of a glyph is not known: envytools leaves the character draws
-untested, and no traced driver sends them. A character without the state a
-draw needs (surface bound and set, a color format, VALID1 bit 22) draws
-nothing.
+at the FONT offset (envytools' MthdFont, MthdCharXyc and MthdCharCode):
+glyph `i` at offset + (`i` << n), n FONT bits 31:28, a word of its width |
+its height << 16 and then its rows of width bits end to end, in the object's
+monochrome bit order. Set bits draw COLOR1 through the object's clip, as
+group C's do. envytools leaves the character draws untested; the layout is
+the one the NT4 driver's `_NV4_DrawFastGlyphs` writes (slots of 128 bytes,
+FONT `7xxxxxxxh`, the width rounded up to 8, GDI's glyph bits copied after
+the word) and `NV4DmaPushTextOut` draws from with FONT_F and
+CHARACTER_COLOR1_F, the clip and color sent through group C's methods. A
+character without the state a draw needs (surface bound and set, a color
+format, VALID1 bit 22) draws nothing.
 
 ### `5Fh`, `9Fh` and `1Fh` blit
 
@@ -1511,11 +1517,7 @@ where no NV15 measurement exists.
 - Unimplemented work: a valid method the model does not implement, of a class
   the chip has, stays queued in CACHE1, which stalls the channel;
   `NV4_TRACE=errors` logs it as BLOCKED.
-  Not implemented: `4Ah` groups F and G's character draws (FONT, clip, color
-  and points are stored); and `38h` and `88h` draws with an overlay format other than 3 or
-  with DU_DX other than 1.0. Neither is used by NVIDIA's drivers in the traced
-  workloads (45.23, 71.84, 71.89: desktop, DirectDraw, Direct3D, OpenGL): they
-  bind `88h` without further methods and use operations 0, 1, 3, 4 and 5 only. Every other method leaves CACHE1 or
+  Not implemented: `38h` and `88h` draws with a negative output point. Every other method leaves CACHE1 or
   raises an interrupt: the test `2d:methods never wait` sends every method
   `0100h`–`1FFCh` of every class, with no surface bound, on each board.
 - Context and operation methods of the NV4-style 2D classes (`4Ah`, `5Ch`–`5Fh`,

@@ -4149,6 +4149,43 @@ test_2d_gdi_fonts(void)
     }
 }
 
+/* GDI text (class 4Ah groups F and G) from a font in memory, as the NT4 driver's _NV4_DrawFastGlyphs lays it out and
+   NV4DmaPushTextOut draws it: glyph i at FONT's offset + (i << n), n FONT bits 31:28; its first word the width (a
+   multiple of 8) | the height << 16, then its rows end to end, in the object's monochrome bit order; set bits draw
+   COLOR1 through the object's clip. F's character is index | x << 8 | y << 20, G's a point and then the index.
+   Before, each stayed in CACHE1. */
+static void
+test_2d_gdi_text(void)
+{
+    static const struct {
+        int x, y;
+    } set[] = { { 2, 1 }, { 9, 1 }, { 4, 2 }, { 7, 2 }, { 10, 5 }, { 13, 5 }, { 22, 5 }, { 25, 5 } },
+      clear[] = { { 3, 1 }, { 3, 2 }, { 8, 2 }, { 14, 5 }, { 21, 5 }, { 26, 5 }, { 2, 0 } };
+    nv3_rig_t *r = nv4_2d_setup(6, 0x0101804a, 0x0e01);
+
+    put32(r, 0x8000, 0x00020008); /* glyph 0: 8 x 2, rows 81h and 3Ch */
+    put32(r, 0x8004, 0x00003c81);
+    put32(r, 0x8080, 0x00010010); /* glyph 1: 16 x 1, F0h 0Fh */
+    put32(r, 0x8084, 0x00000ff0);
+    nv4_method(r, 1, 0x184, H_VRAM);
+    nv4_method(r, 1, 0x7ec, 0);
+    nv4_method(r, 1, 0x7f0, 0x00640064);
+    nv4_method(r, 1, 0x7f4, 0x00336699);
+    nv4_method(r, 1, 0xff0, 0x70008000);
+    nv4_method(r, 1, 0x1000, 0x00100200); /* glyph 0 at (2, 1) */
+    nv4_method(r, 1, 0x17f0, 0x70008000);
+    nv4_method(r, 1, 0x1800, 0x0005000a); /* glyph 1 at (10, 5) */
+    nv4_method(r, 1, 0x1804, 1);
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270), "CACHE1 PUT %03x GET %03x", rd(r, 0x3210), rd(r, 0x3270));
+    for (unsigned i = 0; i < sizeof(set) / sizeof(set[0]); i++)
+        CHECK((vram32(r, set[i].y * SURFACE_PITCH + set[i].x * 4) & 0xffffff) == 0x336699, "(%d, %d) %08x", set[i].x,
+              set[i].y, vram32(r, set[i].y * SURFACE_PITCH + set[i].x * 4));
+    for (unsigned i = 0; i < sizeof(clear) / sizeof(clear[0]); i++)
+        CHECK(!vram32(r, clear[i].y * SURFACE_PITCH + clear[i].x * 4), "(%d, %d) %08x", clear[i].x, clear[i].y,
+              vram32(r, clear[i].y * SURFACE_PITCH + clear[i].x * 4));
+    nv3_rig_destroy(r);
+}
+
 /* Images from 15-bit pixels: IFC (61h) and SIFC (76h) FORMAT 2 A1R5G5B5 and 3 X1R5G5B5, two to a word, and SIFM (77h)
    FORMAT 1 and 2, convert by their channels into R5G6B5 and 32-bit surfaces, as 16- and 32-bit pixels do. Before, they
    stayed in CACHE1 at the first pixels. */
@@ -6426,6 +6463,7 @@ static const test_t twod_tests[] = {
     { "DVD across a switch",     test_2d_dvd_across_switch      },
     { "DVD columns scaled",      test_2d_dvd_columns_scaled     },
     { "DVD overlay formats",     test_2d_dvd_overlay_formats    },
+    { "GDI text",                test_2d_gdi_text               },
     { "context methods",         test_2d_context_methods        },
     { "wrong-class binds",       test_2d_wrong_class_binds      },
     { "invalid methods",         test_2d_invalid_methods        },
