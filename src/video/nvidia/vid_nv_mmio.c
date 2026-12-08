@@ -64,8 +64,14 @@ nv_mmio_write(nv_t *d, uint32_t addr, uint32_t value)
     if (nv_has_cursor(d) && nv10_cursor_write(d, addr, value))
         return;
     const nv_register_block_t *block = nv4_mmio_block(d, addr);
-    if (block && block->write)
-        block->write(d, addr, value);
+    if (!block || !block->write)
+        return;
+    if (block->bytes) {
+        for (unsigned i = 0; i < 4; i++)
+            block->write(d, addr + i, (uint8_t) (value >> (8 * i)));
+        return;
+    }
+    block->write(d, addr, value);
 }
 
 uint32_t
@@ -108,7 +114,7 @@ nv_mmio_read_register(nv_t *d, uint32_t addr)
 }
 
 /* A byte write to a register that takes bytes of its own; whether it does. */
-static int
+int
 nv_mmio_write_byte(nv_t *d, uint32_t addr, uint8_t value)
 {
     const nv_register_block_t *block = nv4_mmio_block(d, addr);

@@ -62,7 +62,7 @@ static const nv_register_block_t *const nv3_bar0[] = {
     &nv3_prm_registers,
     &nv3_prma_registers,
     &nv_ptimer_registers,
-    &nv3_prmfb_registers,
+    &nv_prmvga_registers,
     &nv_pfb_registers,
     &nv_pextdev_registers,
     &nv_pmedia_registers,

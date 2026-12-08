@@ -1240,8 +1240,10 @@ The emulator makes these choices where no NV15 measurement exists:
   in planar modes, mode `104h` lost its bottom part.
 - The MMIO aliases decode the whole ranges `MMIO 0C03C0h`–`0C03CFh`,
   `MMIO 6013B0h`–`6013DFh` and `MMIO 6813C6h`–`6813C9h` to the port with the same
-  low 12 bits, including the `MISC` bit 0 colour/mono check. PRMVGA at
-  `MMIO 0A0000h` is not decoded.
+  low 12 bits, including the `MISC` bit 0 colour/mono check. PRMVGA,
+  `MMIO 0A0000h`–`0BFFFFh`, is the VGA memory window a byte at a time, as
+  PRMFB on the RIVA 128 (envytools' MMIO map); before, it was not decoded
+  and read 0 (`greg-vga-bar0-window`).
 - GENERAL_CONTROL keeps the mask `201F1130h`. Bit 20 selects the 8-bit
   DAC and bit 12 selects RGB565 when `CR28` = 2. Bit 4 passes 15-, 16-
   and 32-bit pixels through the palette (NV3 to NV5 keep no bit 5: mask

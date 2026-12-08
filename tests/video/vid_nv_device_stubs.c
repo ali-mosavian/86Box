@@ -636,20 +636,25 @@ svga_out(uint16_t addr, uint8_t val, void *priv)
     }
 }
 
+/* The VGA window A0000h-BFFFFh as plain bytes, FFh until written: no planes or modes. */
+static uint8_t vga_window[0x20000];
+static uint8_t vga_window_written[0x20000];
+
 uint8_t
 svga_read(uint32_t addr, void *priv)
 {
-    (void) addr;
     (void) priv;
-    return 0xff;
+    addr &= 0x1ffff;
+    return vga_window_written[addr] ? vga_window[addr] : 0xff;
 }
 
 void
 svga_write(uint32_t addr, uint8_t val, void *priv)
 {
-    (void) addr;
-    (void) val;
     (void) priv;
+    addr &= 0x1ffff;
+    vga_window[addr]         = val;
+    vga_window_written[addr] = 1;
 }
 
 void

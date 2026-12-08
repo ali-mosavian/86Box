@@ -95,9 +95,7 @@ nv4_bar0_writeb(uint32_t addr, uint8_t value, void *priv)
         nv_pfb_vram_writeb(d, nv_ramin_address(d, offset - NV4_PRAMIN_BASE), value);
         return;
     }
-    const uint16_t port = nv_vga_alias(d, offset);
-    if (port)
-        nv_vga_out(port, value, d);
+    nv_mmio_write_byte(d, offset, value);
 }
 
 static void

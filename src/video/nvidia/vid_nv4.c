@@ -46,6 +46,7 @@ const nv_register_block_t *const nv4_bar0[] = {
     &nv_pfb_registers,
     &nv_pextdev_registers,
     &nv_pmedia_registers,
+    &nv_prmvga_registers,
     &nv_pgraph_registers,
     &nv_pcrtc_registers,
     &nv_pramdac_registers,

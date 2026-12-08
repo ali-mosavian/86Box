@@ -453,7 +453,7 @@ if(BUILD_TESTING)
         "display:general control" "display:direct palette" "display:DPMS" "display:VGA depth"
         "display:extended pel panning" "display:extended linear" "display:extended byte panning"
         "display:half dot clock" "display:PLL lock" "display:interlace"
-        "display:CRTC lock")
+        "display:CRTC lock" "display:PRMVGA")
     foreach(entry IN LISTS nv10_tests)
         string(FIND "${entry}" ":" colon)
         string(SUBSTRING "${entry}" 0 ${colon} group)
@@ -468,6 +468,7 @@ if(BUILD_TESTING)
         "display:extended timing" "display:start and offset" "display:long horizontal blank"
         "display:planar banks" "display:inverting cursor" "display:double-scanned cursor" "display:PLL lock"
         "display:interlace" "display:attribute state" "display:CRTC lock"
+        "display:PRMVGA"
         "2d:patched surface" "2d:line state across a switch" "2d:image cursor across a switch"
         "card:software interrupt" "card:interrupt line" "card:PRAMIN write protect" "card:VGA window onto RAMIN" "card:bus timing" "card:bus wait" "card:PGRAPH DEBUG" "card:power state" "2d:FIFO access at reset"
         "card:PBUS and PMEDIA interrupts" "card:PFB registers" "card:PGRAPH state registers"

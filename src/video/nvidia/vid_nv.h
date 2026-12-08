@@ -1016,7 +1016,7 @@ uint8_t                          nv3_rma_in(nv_t *d, uint16_t port);
 void                             nv3_rma_out(nv_t *d, uint16_t port, uint8_t value);
 extern const nv_register_block_t nv3_prm_registers;
 extern const nv_register_block_t nv3_prma_registers;
-extern const nv_register_block_t nv3_prmfb_registers;
+extern const nv_register_block_t nv_prmvga_registers; /* vid_nv_vga.c */
 
 /* vid_nv3_pfifo.c */
 void                             nv3_pfifo_reset(nv_t *d);
@@ -1117,6 +1117,7 @@ void                             nv_mmio_write(nv_t *d, uint32_t addr, uint32_t 
 uint32_t                         nv_mmio_read(nv_t *d, uint32_t addr, unsigned size);
 uint8_t                          nv_mmio_read_register(nv_t *d, uint32_t addr);
 int                              nv_mmio_bytewise(const nv_t *d, uint32_t addr);
+int                              nv_mmio_write_byte(nv_t *d, uint32_t addr, uint8_t value);
 uint32_t                         nv_mmio_read_lanes(nv_t *d, uint32_t addr, unsigned size);
 void                             nv_mmio_write_lanes(nv_t *d, uint32_t addr, uint32_t value, unsigned size);
 void                             nv_mmio_init(nv_t *d);

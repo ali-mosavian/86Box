@@ -6830,6 +6830,20 @@ test_display_half_dot_clock(void)
     nv3_rig_destroy(r);
 }
 
+/* PRMVGA (envytools MMIO map, NV4 on): BAR0 0A0000h-0BFFFFh is the VGA memory window, a byte at a time, as PRMFB
+   on the RIVA 128. Before, the range was not decoded and read 0. */
+static void
+test_display_prmvga(void)
+{
+    nv3_rig_t *r = tnt_rig();
+
+    nv3_rig_write(r, 0xb8010, 0x5a, 1);
+    nv3_rig_write(r, 0xb8011, 0xa5, 1);
+    CHECK(nv3_rig_read(r, 0xb8010, 1) == 0x5a && nv3_rig_read(r, 0xb8010, 2) == 0xa55a,
+          "PRMVGA B8010h reads %02x, %04x", nv3_rig_read(r, 0xb8010, 1), nv3_rig_read(r, 0xb8010, 2));
+    nv3_rig_destroy(r);
+}
+
 /* CR1F locks the extended CRTC registers (CR19 and up): 57h unlocks them, 75h unlocks reads only and any other value
    locks them; it reads 3, 1 and 0 (envytools nv_vga.xml; 45.23's ReadCRTCLock_NV04 decodes those three and writes
    the result back to restore the lock). Before, CR1F locked nothing and read back the last value written. */
@@ -7062,6 +7076,7 @@ static const test_t display_tests[] = {
     { "half dot clock",   test_display_half_dot_clock   },
     { "PLL lock",         test_display_pll_lock         },
     { "CRTC lock",        test_display_crtc_lock        },
+    { "PRMVGA",           test_display_prmvga           },
     { "overlay",          test_display_overlay          },
     { "overlay filters",  test_display_overlay_filters  },
     { NULL,               NULL                          }

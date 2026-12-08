@@ -1422,8 +1422,8 @@ these choices where no NV15 measurement exists:
   backlight for them to drive. `1310h` and `1588h` read 0 and drop writes;
   clock gating would change nothing it draws.
 - BAR0 register writes take effect only as aligned DWORDs; byte writes
-  reach only PRAMIN and the VGA aliases. Byte and unaligned reads return
-  the bytes of the aligned registers.
+  reach only PRAMIN, the VGA port aliases and the PRMVGA window. Byte and
+  unaligned reads return the bytes of the aligned registers.
 - BAR1 advertises 128 MiB and masks offsets to the installed VRAM.
 - PMC: BOOT_0 is `015000A3h` and ENABLE resets to 0. Clearing PMC bit 8,
   12 or 28 clears that engine's model state at once. PCRTC vblank and the

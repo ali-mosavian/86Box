@@ -16,6 +16,25 @@
 #include <86box/vid_svga_render.h>
 #include "vid_nv.h"
 
+/* The VGA memory window in BAR0, A0000h-BFFFFh of the VGA's address space, a byte at a time: PRMFB on the RIVA 128,
+   PRMVGA from NV4 on (envytools' MMIO map). */
+static uint32_t
+nv_prmvga_read(nv_t *d, uint32_t addr, int completes)
+{
+    (void) completes;
+    nv_gfx3d_finish(d);
+    return svga_read(addr, &d->svga);
+}
+
+static void
+nv_prmvga_write(nv_t *d, uint32_t addr, uint32_t value)
+{
+    nv_gfx3d_finish(d);
+    svga_write(addr, (uint8_t) value, &d->svga);
+}
+
+const nv_register_block_t nv_prmvga_registers = { 0xa0000, 0xbffff, nv_prmvga_read, nv_prmvga_write, NULL, 1 };
+
 /* NV4's VGA ports in BAR0: the CRTC's (PRMCIO), the sequencer's and graphics' (PRMVIO) and the DAC's (PRMDIO). */
 const uint32_t nv4_vga_aliases[][2] = {
     { 0x6013b0, 0x6013df },
