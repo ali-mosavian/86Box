@@ -402,9 +402,9 @@ radeon_commonfuncs.c, 6.9.0).
 | 17C4h-17DCh | HOST_DATA1-7 | W | — | [31:0] host data | M6 RRG pp. 2-121, 2-122 |
 | 17E0h | HOST_DATA_LAST | W | — | [31:0] last host data dword | M6 RRG p. 2-122 |
 | 172Ch | RBBM_GUICNTL | RW | 0 | [1:0] HOST_DATA_SWAP, the host-data dwords' byte swap | M6 RRG p. 2-81; DDX radeon_reg.h |
-| 1600h | DST_LINE_START | RW | — | x [13:0], y [29:16]; a write clears the pattern counter | M6 RRG p. 2-114 |
-| 1604h | DST_LINE_END | RW | — | x [13:0], y [29:16]; a write draws the line from START, then copies END to START | M6 RRG p. 2-114 |
-| 1608h | DST_LINE_PATCOUNT | RW | — | [4:0] line pattern counter, written after DST_LINE_START. RV200: [15:8] BRES_CNTL, written 55h | M6 RRG p. 2-115; DDX |
+| 1600h | DST_LINE_START | RW | model: 0 | x [13:0], y [29:16]; a write clears the pattern counter | M6 RRG p. 2-114 |
+| 1604h | DST_LINE_END | RW | model: 0 | x [13:0], y [29:16]; a write draws the line from START, then copies END to START | M6 RRG p. 2-114 |
+| 1608h | DST_LINE_PATCOUNT | RW | model: 0 | [4:0] line pattern counter, written after DST_LINE_START. RV200: [15:8] BRES_CNTL, written 55h | M6 RRG p. 2-115; DDX |
 | 1628h | DST_BRES_ERR | — | 0 | Model: [19:0] signed initial error | DDX radeon_reg.h; R128 RRG |
 | 162Ch | DST_BRES_INC | — | 0 | Model: [19:0] signed, added every pixel | DDX; R128 RRG |
 | 1630h | DST_BRES_DEC | — | 0 | Model: [19:0] signed, added on a minor step | DDX; R128 RRG |
@@ -423,7 +423,7 @@ radeon_commonfuncs.c, 6.9.0).
 | 1718h | PD2_DATA | W | — | No description; not modelled | M6 RRG p. 2-123 |
 
 The model has no destination cache: DSTCACHE_CTLSTAT keeps what is written, so a poll of bit 31 after writing Fh reads
-0. DST_LINE_START, DST_LINE_END and DST_LINE_PATCOUNT keep what is written and draw nothing.
+0.
 
 ## Packets
 
@@ -677,8 +677,15 @@ plus 2m every pixel, minus 2M on each minor step, the minor axis stepping while 
 with DST_LAST_PEL. A register line uses DST_Y_X as the start, the direction bits, DST_BRES_ERR, DST_BRES_INC and
 DST_BRES_DEC, and draws DST_BRES_LNTH pixels when that register is written. A zero error steps the minor axis only for
 an X-major line with DST_Y_DIR 0 or a Y-major line with DST_X_DIR 0 (R128 RRG BRES_SIGN), so a line and its reverse
-cover the same pixels. The R100 drivers draw lines with DST_LINE_START and DST_LINE_END instead (DDX), which the model
-does not draw.
+cover the same pixels.
+
+The R100 drivers draw lines with DST_LINE_START and DST_LINE_END instead (DDX RADEONSubsequentSolidTwoPointLine): a
+START write latches the start and clears DST_LINE_PATCOUNT; an END write draws from START to END and copies END to
+START, so further END writes draw a polyline (M6 RRG p. 2-114). The end pixel is left out: the DDX draws it apart
+unless XAA asks to omit it. A dashed line writes START, then PATCOUNT, the pattern position of the first pixel, then
+END, with brush 6 or 7 and bits LSB first (DDX RADEONSubsequentDashedTwoPointLine); pixel i takes pattern bit
+(PATCOUNT + i) mod 32. The model walks the line as a packet line and leaves the counter past the walk, so a chained
+END goes on with the pattern.
 
 ### 24 bpp
 
@@ -908,6 +915,7 @@ running ctest):
 | `hostdata_swap_tests` | RBBM_GUICNTL's four host-data swaps on the RRG's example dword |
 | `host_big_endian_tests` | HOST_BIG_ENDIAN_EN at 32, 16 and 8 bpp |
 | `height_width_8_tests` | DST_HEIGHT_WIDTH_8 starts a 9x5 fill at DST_X and DST_Y |
+| `dst_line_tests` | DST_LINE_START clears the counter; DST_LINE_END draws without its end pixel and moves START; a dashed line from PATCOUNT 1 across two ENDs |
 | `overlap_blit_tests` | Register-started copies over their own source in each DP_CNTL direction, against ati-tests' fixtures |
 | `trans_blit_tests` | Catalyst 6.11's TRANS_BITBLT: function 4 skips the key, 5 draws only the key, under a mask that leaves alpha out |
 | `engine_time_tests` | A 2D paint's engine time: RBBM_STATUS reads 80070140h until it is done |
@@ -939,7 +947,7 @@ The shared engine also runs under the Rage 128 register harness (`tests/video/ra
 | Tiling | The pitch and offset restrictions of tiled surfaces; the layout of tiling 3; tiled surfaces outside video memory. |
 | Brushes | Reserved types 2-5, 8, 9, 11 and 12 and type 14 on the R100; BRUSH_Y_X width (M6 RRG [2:0] and [10:8]); the origin's direction. |
 | Datatypes | Destination datatype 5 and the DDX-only 7 to 15; source datatypes 6 and 7. |
-| Lines | DST_LINE_START and DST_LINE_END's pixel rule, last pixel and pattern; whether DST_BRES_* exist on the R100. |
+| Lines | DST_LINE_START and DST_LINE_END's zero-error rule (the DDX sets the X server's zero-line bias to octants 5 to 8 to match the hardware), whether the counter goes on past a line, its reset; whether DST_BRES_* exist on the R100. |
 | Other registers | DST_HEIGHT_WIDTH_8's zero extent, DP_XOP, DP_SRC_ENDIAN and DP_DST_ENDIAN, DEFAULT2_*, BRUSH_SCALE, PD2_DATA. |
 | Destination cache | DSTCACHE_MODE's fields and reset (300h after POST); whether 1714h and 342Ch are one register. |
 | Engine time | Real 2D throughput by operation and format. |
@@ -978,8 +986,9 @@ measurement exists:
 - The source CLUT index steps on SRC_CLUT_DATA writes and SRC_CLUT_DATA_RD reads. Source datatypes 4, 6 and 7, and a
   CLUT source onto an 8 bpp destination, are not drawn.
 - The forms 11h to 18h and 1Ah to 1Ch and the DST_BRES_* lines are taken from the Rage 128. DST_WIDTH_BW is a fill.
-- Not modelled, kept as written: DST_LINE_START, DST_LINE_END and DST_LINE_PATCOUNT, DP_XOP,
-  DP_DST_ENDIAN, DP_SRC_ENDIAN, DEFAULT2_PITCH_OFFSET, DEFAULT2_SC_BOTTOM_RIGHT, DSTCACHE_MODE,
+- DST_LINE_END draws as a packet line does; DST_LINE_PATCOUNT counts every pixel of a line, any brush, and the line
+  registers read 0 after a reset.
+- Not modelled, kept as written: DP_XOP, DP_DST_ENDIAN, DP_SRC_ENDIAN, DEFAULT2_PITCH_OFFSET, DEFAULT2_SC_BOTTOM_RIGHT, DSTCACHE_MODE,
   the cache busy bits and sign-magnitude scissors.
 - Engine time is memory bytes at the MC's rate; no per-operation setup time.
 

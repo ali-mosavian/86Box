@@ -299,6 +299,11 @@ typedef struct radeon_t {
        SRC_CLUT_DATA and SRC_CLUT_DATA_RD go to next. */
     uint32_t src_clut[256];
     uint8_t  src_clut_addr;
+    /* DST_LINE_START and DST_LINE_END, y [29:16] and x [13:0], and the
+       line pattern counter, DST_LINE_PATCOUNT [4:0]. */
+    uint32_t line_start;
+    uint32_t line_end;
+    uint8_t  line_patcount;
     /* The polygon stipple RAM's 32 rows and the row RE_STIPPLE_DATA goes
        to next (vid_ati_radeon_3d.c). */
     uint32_t stipple[32];

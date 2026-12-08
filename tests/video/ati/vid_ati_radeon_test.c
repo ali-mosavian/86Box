@@ -2114,6 +2114,73 @@ height_width_8_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* DST_LINE_START, DST_LINE_END and DST_LINE_PATCOUNT (M6 RRG pp. 2-114,
+   2-115): a START write latches the start and clears the pattern
+   counter; an END write draws from the start to the end, which it leaves
+   out (the DDX draws it apart unless OMIT_LAST), and moves the start to
+   the end. PATCOUNT written after START is where a 32x1 pattern starts,
+   as the DDX's dashed lines write it; a chained END takes the count on
+   (modelled). 8 bpp, linear, 1024 bytes a line. */
+#define DST_LINE_START    0x1600
+#define DST_LINE_END      0x1604
+#define DST_LINE_PATCOUNT 0x1608
+
+static uint32_t
+yx(int x, int y)
+{
+    return ((uint32_t) y << 16) | (uint32_t) x;
+}
+
+static void
+dst_line_tests(void)
+{
+    int ok = 1;
+
+    open_decoded(NULL);
+    wr(RADEON_MC_FB_LOCATION, FB_LOC);
+    memset(dev->svga.vram, 0, 32 * 1024);
+    wr(0x146c, GMC_FILL);
+    wr(0x147c, 0x5a); /* DP_BRUSH_FRGD_CLR */
+    wr(0x16e0, LINEAR);
+    wr(0x16e8, 0x1fff1fff);
+    wr(DST_LINE_PATCOUNT, 5);
+    CHECK(rd(DST_LINE_PATCOUNT) == 5);
+    wr(DST_LINE_START, yx(2, 2));
+    CHECK(rd(DST_LINE_PATCOUNT) == 0);
+    wr(DST_LINE_END, yx(12, 2));
+    wr(DST_LINE_END, yx(12, 10));
+    CHECK(rd(DST_LINE_START) == yx(12, 10));
+    wr(DST_LINE_START, yx(3, 14));
+    wr(DST_LINE_END, yx(11, 22));
+    CHECK(rd(DST_LINE_START) == yx(11, 22) && rd(DST_LINE_END) == yx(11, 22));
+    CHECK(rd(DST_LINE_PATCOUNT) == 8); /* a solid line counts too */
+    gfx3d_guard_synchronize(dev->lane.guard);
+    for (int y = 0; y < 24; y++)
+        for (int x = 0; x < 16; x++) {
+            int on = ((y == 2) && (x >= 2) && (x <= 12)) || ((x == 12) && (y >= 2) && (y < 10))
+                || ((x - 3 == y - 14) && (x >= 3) && (x < 11));
+
+            ok &= dev->svga.vram[y * 1024 + x] == (on ? 0x5a : 0);
+        }
+    CHECK(ok);
+
+    /* The DDX's dashed line: brush 7, bits LSB first, the pattern
+       0011b repeated, from count 1; the second segment goes on from 8. */
+    wr(0x146c, (GMC_FILL & ~0xf0u) | 0x70 | 0x4000);
+    wr(0x1480, 0x33333333); /* BRUSH_DATA0 */
+    wr(DST_LINE_START, yx(0, 30));
+    wr(DST_LINE_PATCOUNT, 1);
+    wr(DST_LINE_END, yx(7, 30));
+    wr(DST_LINE_END, yx(16, 30));
+    CHECK(rd(DST_LINE_PATCOUNT) == 17);
+    gfx3d_guard_synchronize(dev->lane.guard);
+    ok = 1;
+    for (int x = 0; x < 20; x++)
+        ok &= dev->svga.vram[30 * 1024 + x] == (((x < 16) && (((x + 1) & 3) < 2)) ? 0x5a : 0);
+    CHECK(ok);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* DP_DATATYPE [29] HOST_BIG_ENDIAN_EN reverses the bytes of each 32 bpp
    host-data pixel and swaps those of each 16 bpp one (RAGE 128 VR/GL
    Register Reference Manual: DP_DATATYPE, p. 7-36), and leaves 8 bpp
@@ -5176,6 +5243,7 @@ main(void)
     hostdata_swap_tests();
     host_big_endian_tests();
     height_width_8_tests();
+    dst_line_tests();
     smalltext_tests();
     trans_blit_tests();
     mpeg_tests();

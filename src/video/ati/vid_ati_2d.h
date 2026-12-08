@@ -428,6 +428,12 @@ void ati_2d_apply_gmc(ati_2d_t *e, uint32_t gmc);
    cntl whether pl starts with the GMC. */
 int ati_2d_blit_multi(ati_2d_t *e, int cntl, const uint32_t *pl, uint32_t count);
 
+/* A line a chip's own register starts, from (x0, y0) to (x1, y1) in the
+   latched state: the packet line's walk, end and brush, the pattern of
+   brush types 6 and 7 from position *phase, which is left past the
+   walk. */
+void ati_2d_reg_line(ati_2d_t *e, int x0, int y0, int x1, int y1, int *phase);
+
 /* The brush data a packet's GMC brush type asks for, from pl[*pp] on,
    latched as the brush registers; 0 when the packet is too short. */
 int ati_2d_brush_block(ati_2d_t *e, uint32_t gmc, const uint32_t *pl, uint32_t count, uint32_t *pp);

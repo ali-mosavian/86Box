@@ -58,6 +58,15 @@
  *            elsewhere, the PCI GART's window or the bus, is copied in
  *            and written back. A tiled surface outside video memory is
  *            not drawn (not modeled).
+ *          - DST_LINE_START, DST_LINE_END and DST_LINE_PATCOUNT, at the
+ *            Rage 128's LEAD_BRES offsets, draw a line: a START write
+ *            clears the pattern counter, an END write draws from the
+ *            start to the end and moves the start to the end [1]. The
+ *            end is left out: the DDX draws it apart unless XAA omits it
+ *            [2]. The walk and brush are the packet line's; the counter
+ *            is where a 32x1 pattern starts, as the DDX's dashed lines
+ *            write it after START, and goes on past each line
+ *            (modeled).
  *
  *          The command processor runs packets as they are fetched
  *          (vid_ati_radeon_cp.c), so an operation is drawn at its packet
@@ -79,10 +88,13 @@
  *              DP_GUI_MASTER_CNTL (pp. 2-92 to 2-93), SRC_OFFSET and
  *              SRC_PITCH (p. 2-111), DP_DATATYPE (p. 2-117),
  *              SRC_CLUT_ADDRESS to SRC_CLUT_DATA_RD (p. 2-120), DST_TILE
- *              and SRC_TILE (pp. 2-119 to 2-120).
+ *              and SRC_TILE (pp. 2-119 to 2-120), DST_LINE_START to
+ *              DST_LINE_PATCOUNT (pp. 2-114 to 2-115).
  *
  *          [2] xf86-video-ati, radeon_reg.h and radeon_accelfuncs.c
- *              (RADEONSetClippingRectangle, RADEONSetTransparency).
+ *              (RADEONSetClippingRectangle, RADEONSetTransparency,
+ *              RADEONSubsequentSolidTwoPointLine,
+ *              RADEONSubsequentDashedTwoPointLine).
  *
  *          [3] AMD, "Radeon R5xx Acceleration", v1.5, LOAD_PALETTE
  *              (6.2.2.12).
@@ -125,6 +137,9 @@
 #define DEFAULT2_PITCH_OFFSET    0x16f8
 #define DST_TILE                 0x1700
 #define SRC_TILE                 0x1704
+#define DST_LINE_START           0x1600
+#define DST_LINE_END             0x1604
+#define DST_LINE_PATCOUNT        0x1608
 #define DSTCACHE_MODE            0x1710
 #define RBBM_GUICNTL             0x172c
 #define SRC_CLUT_ADDRESS         0x1780
@@ -141,6 +156,8 @@
 #define SRC_TILES                0x40000000 /* macro only */
 #define PACKED_OFF               0x003fffff
 #define PACKED_PITCH             22
+#define LINE_XY                  0x3fff3fff /* DST_LINE_START and _END: y [29:16], x [13:0] */
+#define LINE_PATCOUNT            0x0000001f
 
 static radeon_t *
 chip_dev(ati_2d_t *e)
@@ -343,6 +360,20 @@ src_clut_write(radeon_t *dev, uint32_t val, uint32_t mask)
     *entry = (*entry & ~mask) | (val & mask);
 }
 
+/* DST_LINE_END's write: the line from the start to the end, the
+   pattern from the counter, which goes on past it; then the start is
+   the end [1]. */
+static void
+dst_line(radeon_t *dev)
+{
+    int phase = dev->line_patcount;
+
+    ati_2d_reg_line(&dev->gui, ati_2d_sx14(dev->line_start), ati_2d_sx14(dev->line_start >> 16),
+                    ati_2d_sx14(dev->line_end), ati_2d_sx14(dev->line_end >> 16), &phase);
+    dev->line_patcount = (uint8_t) (phase & LINE_PATCOUNT);
+    dev->line_start    = dev->line_end;
+}
+
 /* --- Registers --- */
 
 static int
@@ -384,6 +415,15 @@ radeon_2d_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t *
             return 1;
         case SRC_CLUT_DATA_RD:
             *val = dev->src_clut[dev->src_clut_addr++];
+            return 1;
+        case DST_LINE_START:
+            *val = dev->line_start;
+            return 1;
+        case DST_LINE_END:
+            *val = dev->line_end;
+            return 1;
+        case DST_LINE_PATCOUNT:
+            *val = dev->line_patcount;
             return 1;
         default:
             return ati_2d_reg_read(e, off, val);
@@ -427,6 +467,17 @@ radeon_2d_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
             return 1;
         case SRC_CLUT_DATA:
             src_clut_write(dev, val, mask);
+            return 1;
+        case DST_LINE_START:
+            MERGE(dev->line_start, LINE_XY);
+            dev->line_patcount = 0;
+            return 1;
+        case DST_LINE_END:
+            MERGE(dev->line_end, LINE_XY);
+            dst_line(dev);
+            return 1;
+        case DST_LINE_PATCOUNT:
+            MERGE(dev->line_patcount, LINE_PATCOUNT);
             return 1;
         default:
             return ati_2d_reg_write(e, off, val, mask);
@@ -523,7 +574,8 @@ radeon_2d_close(radeon_t *dev)
         free(dev->stage[i].buf);
 }
 
-/* The surfaces' registers read 0 after a reset [1]. */
+/* The surfaces' registers read 0 after a reset [1]; so do the line's,
+   whose reset the RRG does not give. */
 void
 radeon_2d_reset(radeon_t *dev)
 {
@@ -531,6 +583,9 @@ radeon_2d_reset(radeon_t *dev)
     memset(&dev->gui.dst, 0, sizeof(dev->gui.dst));
     memset(&dev->gui.src, 0, sizeof(dev->gui.src));
     memset(&dev->gui.def, 0, sizeof(dev->gui.def));
+    dev->line_start    = 0;
+    dev->line_end      = 0;
+    dev->line_patcount = 0;
 }
 
 void

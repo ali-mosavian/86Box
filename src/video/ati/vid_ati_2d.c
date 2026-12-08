@@ -764,7 +764,8 @@ ati_2d_paint_rect(ati_2d_t *e, int x, int y, int w, int h,
    foreground or background (6) or foreground or leave alone (7).
    The pattern position advances per pixel and carries on into the next
    segment (POLY_LINE "implies BRUSH tiling", RRG: DP_CNTL, p. 3-166 /
-   PDF 184). pat_en 0 = solid foreground. */
+   PDF 184). pat_en 0 = solid foreground. *phase is left past the walk
+   for every brush. */
 static void
 ati_2d_line(ati_2d_t *e, int x0, int y0, int x1, int y1,
             uint32_t pat32, int pat_en, int pat_la, int *phase)
@@ -800,8 +801,7 @@ ati_2d_line(ati_2d_t *e, int x0, int y0, int x1, int y1,
     if (!ati_2d_line_draw(e, &op, (x0 < x1) ? x0 : x1, (y0 < y1) ? y0 : y1, (x0 > x1) ? x0 : x1,
                           (y0 > y1) ? y0 : y1, &walk, &pat))
         pat.position += walk.pixels; /* the walk still uses up its pattern bits */
-    if (pat_en)
-        *phase = (int) pat.position;
+    *phase = (int) pat.position;
 }
 
 /* Bresenham line started by register writes, as the X server's 2D
@@ -2281,6 +2281,23 @@ ati_2d_flush(ati_2d_t *e)
 {
     if (e->chip->flush)
         e->chip->flush(e);
+}
+
+void
+ati_2d_reg_line(ati_2d_t *e, int x0, int y0, int x1, int y1, int *phase)
+{
+    const int      dx = (x1 > x0) ? (x1 - x0) : (x0 - x1);
+    const int      dy = (y1 > y0) ? (y1 - y0) : (y0 - y1);
+    const uint8_t *mono;
+    const uint8_t *col;
+    int            mono_la;
+    uint32_t       linepat;
+    int            line_en;
+
+    ati_2d_flush(e);
+    ati_2d_brush_latched(e, &mono, &col, &mono_la, &linepat, &line_en);
+    ati_2d_line(e, x0, y0, x1, y1, linepat, line_en, mono_la, phase);
+    ati_2d_charge(e, ati_2d_rect_clocks(e, (dx > dy) ? dx : dy, 1, 0));
 }
 
 /* One dword of the waiting op's data: it joins the stream, and the rows
