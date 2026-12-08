@@ -32,6 +32,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `hostdata_ring_tests` | Host data through the ring of eight dwords, completed from it at HOST_DATA_LAST |
 | `hostdata_swap_tests` | RBBM_GUICNTL HOST_DATA_SWAP on host-data writes |
 | `host_big_endian_tests` | DP_DATATYPE HOST_BIG_ENDIAN_EN on colour host data |
+| `endian_tests` | DP_SRC_ENDIAN and DP_DST_ENDIAN dword swaps |
 | `height_width_8_tests` | DST_HEIGHT_WIDTH_8 as an op trigger |
 | `dstcache_mode_tests` | RB2D_DSTCACHE_MODE's reset |
 | `brush_14_tests` | Brush 14 by packet: one foreground dword |

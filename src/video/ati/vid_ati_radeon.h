@@ -286,14 +286,16 @@ typedef struct radeon_t {
     /* The MPEG-2 macroblock engine (vid_ati_mpeg.c, placed by
        vid_ati_radeon_mpeg.c). */
     ati_mpeg_t mpeg;
-    /* A window outside video memory: its bytes, copied in through the
-       memory controller and written back when drawn; one for the
+    /* A window outside video memory, or one whose dwords the side's
+       DP_DST_ENDIAN or DP_SRC_ENDIAN swaps: its bytes, copied in through
+       the memory controller and written back when drawn; one for the
        destination, one for the source. */
     struct radeon_2d_stage {
         uint8_t *buf;
         uint32_t room;
         uint32_t addr; /* the engine address of buf[0] */
         uint32_t len;
+        unsigned swap; /* radeon_mc_swap's mode of each dword, both ways */
     } stage[2];
     /* The source CLUT, entries in the destination format, and the entry
        SRC_CLUT_DATA and SRC_CLUT_DATA_RD go to next. */

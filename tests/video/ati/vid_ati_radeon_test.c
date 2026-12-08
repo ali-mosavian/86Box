@@ -2152,6 +2152,53 @@ hostdata_swap_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* DP_SRC_ENDIAN and DP_DST_ENDIAN [1:0] swap each memory dword the 2D
+   engine reads from the source or writes to the destination, the four
+   swaps of HOST_DATA_SWAP (M6 RRG p. 2-113): a 32 bpp copy of the RRG's
+   example dword through each swap of the source, then of the
+   destination; and two 16 bpp pixels at x = 1 under the half-dword swap,
+   which land at x = 0 and 3. Linear, 1024 bytes a line, the source at
+   E0008000h. */
+static void
+endian_tests(void)
+{
+    static const uint32_t want[4] = { 0xaabbccdd, 0xbbaaddcc, 0xddccbbaa, 0xccddaabb };
+    uint16_t              px[4];
+
+    open_decoded(NULL);
+    wr(RADEON_MC_FB_LOCATION, FB_LOC);
+    memset(dev->svga.vram, 0, 64 * 1024);
+    for (int x = 0; x < 4; x++)
+        memcpy(&dev->svga.vram[0x8000 + x * 4], &want[0], 4);
+    wr(0x16e8, 0x1fff1fff);
+    wr(0x146c, (GMC_COPY & ~0xf00u) | 0x600);
+    wr(0x1428, 0x04380020); /* SRC_PITCH_OFFSET: E0008000h, 1024 bytes a line */
+    wr(0x142c, LINEAR);
+    for (uint32_t i = 0; i < 8; i++) {
+        wr(0x15d4, (i < 4) ? i : 0);     /* DP_SRC_ENDIAN */
+        wr(0x15d0, (i < 4) ? 0 : i - 4); /* DP_DST_ENDIAN */
+        wr(0x1434, 0);
+        wr(0x1438, i << 16);
+        wr(0x143c, (1u << 16) | 4);
+    }
+    gfx3d_guard_synchronize(dev->lane.guard);
+    for (uint32_t i = 0; i < 8; i++)
+        CHECK(vram32(i * 1024) == want[i & 3] && vram32(i * 1024 + 12) == want[i & 3] && vram32(i * 1024 + 16) == 0);
+    CHECK(vram32(0x8000) == want[0]);
+
+    wr(0x15d4, 0);
+    wr(0x15d0, 3);
+    wr(0x146c, (GMC_FILL & ~0xf00u) | 0x400);
+    wr(0x147c, 0x1234);
+    wr(0x16e0, LINEAR);
+    wr(0x1438, (10u << 16) | 1);
+    wr(0x143c, (1u << 16) | 2);
+    gfx3d_guard_synchronize(dev->lane.guard);
+    memcpy(px, &dev->svga.vram[10 * 1024], 8);
+    CHECK(px[0] == 0x1234 && px[1] == 0 && px[2] == 0 && px[3] == 0x1234);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* DST_HEIGHT_WIDTH_8 (158Ch) starts a register op of width [23:16] and
    height [31:24] at DST_X and DST_Y (M6 RRG p. 2-109; RAGE 128 VR/GL
    Register Reference Manual p. 7-5): a 9x5 solid fill at (3, 2), 8 bpp,
@@ -5378,6 +5425,7 @@ main(void)
     hostdata32_tests();
     hostdata_ring_tests();
     hostdata_swap_tests();
+    endian_tests();
     host_big_endian_tests();
     height_width_8_tests();
     dst_line_tests();

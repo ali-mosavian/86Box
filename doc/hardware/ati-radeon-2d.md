@@ -415,8 +415,8 @@ radeon_commonfuncs.c, 6.9.0).
 | 1780h | SRC_CLUT_ADDRESS | RW | 0 | [7:0] CLUT index | M6 RRG p. 2-120 |
 | 1784h | SRC_CLUT_DATA | W | — | [31:0] entry at the index; the index steps | M6 RRG p. 2-120; model |
 | 1788h | SRC_CLUT_DATA_RD | R | — | [31:0] entry at the index; the index steps | M6 RRG p. 2-120; model |
-| 15D0h | DP_DST_ENDIAN | W | 0 | [1:0] 0 none, 1 16-bit swap, 2 32-bit swap, 3 half-dword swap; kept, not acted on | M6 RRG p. 2-113 |
-| 15D4h | DP_SRC_ENDIAN | W | 0 | as DP_DST_ENDIAN | M6 RRG p. 2-113 |
+| 15D0h | DP_DST_ENDIAN | W | 0 | [1:0] 0 none, 1 16-bit swap, 2 32-bit swap, 3 half-dword swap of each memory dword the engine writes to the destination | M6 RRG p. 2-113 |
+| 15D4h | DP_SRC_ENDIAN | W | 0 | as DP_DST_ENDIAN, for each dword it reads from a memory source | M6 RRG p. 2-113 |
 | 17F8h | DP_XOP | W | — | [7:0] A, [15:8] B, [23:16] C, [25:24] XOP_OP: 0 normal, 1 D3D/OpenGL blend, 2 alpha blend (32 bpp only); replaces the ROP; not modelled | M6 RRG p. 2-122 |
 | 1710h | DSTCACHE_MODE | W | 0 | No fields documented; kept. The DDX names 1710h FLUSH_4 | M6 RRG p. 2-123; DDX radeon_reg.h |
 | 1714h | DSTCACHE_CTLSTAT | W | — | [1:0] RB2D_DC_FLUSH, [3:2] RB2D_DC_FREE, Fh flushes all; [31] RB2D_DC_BUSY | M6 RRG p. 2-123; DDX radeon_reg.h |
@@ -921,6 +921,7 @@ running ctest):
 | `hostdata_ring_tests` | The host-data ring: an operation HOST_DATA_LAST ends short completes from the slots, against ati-tests' fixture |
 | `hostdata_swap_tests` | RBBM_GUICNTL's four host-data swaps on the RRG's example dword |
 | `host_big_endian_tests` | HOST_BIG_ENDIAN_EN at 32, 16 and 8 bpp |
+| `endian_tests` | A 32 bpp copy under each DP_SRC_ENDIAN and DP_DST_ENDIAN swap; two 16 bpp pixels at x = 1 under the half-dword swap land at x = 0 and 3 |
 | `height_width_8_tests` | DST_HEIGHT_WIDTH_8 starts a 9x5 fill at DST_X and DST_Y |
 | `dstcache_mode_tests` | RB2D_DSTCACHE_MODE reads 300h after reset and keeps a write |
 | `brush_14_tests` | A PAINT_MULTI with brush 14 and one foreground dword fills |
@@ -959,7 +960,7 @@ The shared engine also runs under the Rage 128 register harness (`tests/video/ra
 | Brushes | Reserved types 2-5, 8, 9, 11 and 12, and type 14's packet data, on the R100; BRUSH_Y_X width (M6 RRG [2:0] and [10:8]); the origin's direction. |
 | Datatypes | Destination datatype 5 and the DDX-only 7 to 15; source datatypes 6 and 7. |
 | Lines | DST_LINE_START and DST_LINE_END's zero-error rule (the DDX sets the X server's zero-line bias to octants 5 to 8 to match the hardware), whether the counter goes on past a line, its reset; whether DST_BRES_* exist on the R100. |
-| Other registers | DST_HEIGHT_WIDTH_8's zero extent, DP_XOP, DP_SRC_ENDIAN and DP_DST_ENDIAN, DEFAULT2_*, BRUSH_SCALE, PD2_DATA. |
+| Other registers | DST_HEIGHT_WIDTH_8's zero extent, DP_XOP, DEFAULT2_*, BRUSH_SCALE, PD2_DATA; whether DP_SRC_ENDIAN swaps host data. |
 | Destination cache | DSTCACHE_MODE's (1710h) fields and whether it reaches RB2D_DSTCACHE_MODE; RB2D_DSTCACHE_MODE's reset on the R100; whether a write to 1714h shows at 342Ch. |
 | Engine time | Real 2D throughput by operation and format. |
 
@@ -1001,7 +1002,10 @@ measurement exists:
   registers read 0 after a reset.
 - RB2D_DSTCACHE_MODE resets to 300h on both boards, the RV100's value after POST. DSTCACHE_MODE and DSTCACHE_CTLSTAT
   (1710h, 1714h) are registers apart from RB2D_DSTCACHE_MODE and RB2D_DSTCACHE_CTLSTAT (3428h, 342Ch).
-- Not modelled, kept as written: DP_XOP, DP_DST_ENDIAN, DP_SRC_ENDIAN, DEFAULT2_PITCH_OFFSET, DEFAULT2_SC_BOTTOM_RIGHT, DSTCACHE_MODE,
+- DP_DST_ENDIAN and DP_SRC_ENDIAN swap the aligned memory dwords of the destination and of a memory source, at every
+  depth; the window is staged through the MC, so a copy under a swap reads its source as staged, not as the walk
+  wrote it. Host data takes only HOST_DATA_SWAP and HOST_BIG_ENDIAN_EN.
+- Not modelled, kept as written: DP_XOP, DEFAULT2_PITCH_OFFSET, DEFAULT2_SC_BOTTOM_RIGHT, DSTCACHE_MODE,
   the cache busy bits and sign-magnitude scissors.
 - Engine time is memory bytes at the MC's rate; no per-operation setup time.
 

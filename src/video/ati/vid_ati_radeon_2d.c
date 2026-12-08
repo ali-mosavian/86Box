@@ -58,6 +58,9 @@
  *            elsewhere, the PCI GART's window or the bus, is copied in
  *            and written back, tiled or not: the tiling is the
  *            surface's, its offset an MC address [1].
+ *          - DP_DST_ENDIAN and DP_SRC_ENDIAN swap each memory dword of
+ *            the destination and of a memory source, as HOST_DATA_SWAP
+ *            swaps host data [1].
  *          - Brush type 14 is a solid foreground ([1], p. 2-94); a packet
  *            sends it in one dword, as type 13 [3].
  *          - DP_CNTL [4:3] is DST_TILE, written and read through either
@@ -87,15 +90,16 @@
  *          Relevant literature:
  *
  *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
- *              RRG-216M6-00-01OEM Rev 0.01, August 2000: DST_OFFSET and
- *              DST_PITCH (p. 2-89), DST_PITCH_OFFSET and
- *              DEFAULT_PITCH_OFFSET (pp. 2-90 to 2-91, the tilings),
- *              DP_GUI_MASTER_CNTL (pp. 2-92 to 2-93), SRC_OFFSET and
- *              SRC_PITCH (p. 2-111), DST_LINE_START to
+ *              RRG-216M6-00-01OEM Rev 0.01, August 2000: RBBM_GUICNTL
+ *              (p. 2-81), DST_OFFSET and DST_PITCH (p. 2-89),
+ *              DST_PITCH_OFFSET and DEFAULT_PITCH_OFFSET (pp. 2-90 to
+ *              2-91, the tilings), DP_GUI_MASTER_CNTL (pp. 2-92 to 2-93),
+ *              SRC_OFFSET and SRC_PITCH (p. 2-111), DP_DST_ENDIAN and
+ *              DP_SRC_ENDIAN (p. 2-113), DST_LINE_START to
  *              DST_LINE_PATCOUNT (pp. 2-114 to 2-115), DP_CNTL and
- *              DP_DATATYPE (pp. 2-116 to 2-117), SRC_CLUT_ADDRESS to
- *              SRC_CLUT_DATA_RD (p. 2-120), DST_TILE and SRC_TILE
- *              (pp. 2-119 to 2-120).
+ *              DP_DATATYPE (pp. 2-116 to 2-117), DST_TILE and SRC_TILE
+ *              (pp. 2-119 to 2-120), SRC_CLUT_ADDRESS to
+ *              SRC_CLUT_DATA_RD (p. 2-120).
  *
  *          [2] xf86-video-ati, radeon_reg.h (DP_DST_TILE_*) and
  *              radeon_accelfuncs.c (RADEONSetClippingRectangle,
@@ -229,10 +233,27 @@ band_lines(radeon_tiling_t tiling)
                                                                              : 1;
 }
 
+/* Swaps each dword of a staged window by its side's swap, which undoes
+   itself. */
+static void
+stage_swap(struct radeon_2d_stage *st)
+{
+    for (uint32_t i = 0; st->swap && (i + 4 <= st->len); i += 4) {
+        uint32_t v;
+
+        memcpy(&v, &st->buf[i], 4);
+        v = radeon_mc_swap(v, st->swap);
+        memcpy(&st->buf[i], &v, 4);
+    }
+}
+
 /* The window of surface s over columns x0 to x1 and rows y0 to y1: in
    video memory when all of its bytes are in MC_FB_LOCATION's window,
    else copied in through the memory controller, a tiled one by its
-   bands of tiles. */
+   bands of tiles. DP_DST_ENDIAN and DP_SRC_ENDIAN swap each memory dword
+   the engine writes to the destination or reads from the source, the
+   swaps of HOST_DATA_SWAP [1]: a window under a swap is copied in by
+   whole dwords, swapped, and swapped back as it is written. */
 static int
 radeon_2d_window(ati_2d_t *e, ati_2d_side_t side, const ati_2d_surface_t *s, int bpp, gfx3d_format_t format,
                  int x0, int y0, int x1, int y1, ati_2d_window_t *w)
@@ -242,6 +263,7 @@ radeon_2d_window(ati_2d_t *e, ati_2d_side_t side, const ati_2d_surface_t *s, int
     const uint32_t          pitch  = s->pitch & PITCH_BYTES;
     const radeon_tiling_t   tiling = surface_tiling(s->pitch);
     const int64_t           band   = band_lines(tiling);
+    const unsigned          swap   = ati_regs_stored(&dev->regs, (side == ATI_2D_DST) ? DP_DST_ENDIAN : DP_SRC_ENDIAN) & 3;
     int64_t                 lo;
     int64_t                 hi;
     uint32_t                vram_lo;
@@ -260,7 +282,11 @@ radeon_2d_window(ati_2d_t *e, ati_2d_side_t side, const ati_2d_surface_t *s, int
     }
     lo += s->offset;
     hi += s->offset;
-    if ((lo >= 0) && (hi <= 0x100000000ll) && radeon_mc_vram(dev, (uint32_t) lo, &vram_lo)
+    if (swap) {
+        lo &= ~3ll;
+        hi = (hi + 3) & ~3ll;
+    }
+    if (!swap && (lo >= 0) && (hi <= 0x100000000ll) && radeon_mc_vram(dev, (uint32_t) lo, &vram_lo)
         && radeon_mc_vram(dev, (uint32_t) (hi - 1), &vram_hi) && (vram_hi >= vram_lo)) {
         radeon_tile_buffer(&w->surface.buffer, tiling, (vram_lo - (uint32_t) (lo - s->offset)) & dev->vram_mask,
                            pitch);
@@ -280,6 +306,8 @@ radeon_2d_window(ati_2d_t *e, ati_2d_side_t side, const ati_2d_surface_t *s, int
         st->room = st->len;
     }
     radeon_mc_read(dev, st->addr, st->buf, st->len);
+    st->swap = swap;
+    stage_swap(st);
     radeon_tile_buffer(&w->surface.buffer, tiling, s->offset - st->addr, pitch);
     w->memory.base           = st->buf;
     w->memory.size           = st->len;
@@ -291,8 +319,9 @@ radeon_2d_window(ati_2d_t *e, ati_2d_side_t side, const ati_2d_surface_t *s, int
 static void
 radeon_2d_commit(ati_2d_t *e, ati_2d_window_t *w)
 {
-    const struct radeon_2d_stage *st = (const struct radeon_2d_stage *) w->stage;
+    struct radeon_2d_stage *st = (struct radeon_2d_stage *) w->stage;
 
+    stage_swap(st);
     radeon_mc_write(chip_dev(e), st->addr, st->buf, st->len);
     w->stage = NULL;
 }
@@ -521,11 +550,12 @@ static const ati_regs_block_t twod_blocks[] = {
 };
 
 /* What the engine keeps but does not act on: the second default
-   surface and scissor, which no driver traced so far uses, the source
-   and destination byte swaps, and the destination cache's modes,
-   RB2D_DSTCACHE_MODE 300h after POST on an RV100 (a radeontool dump
-   [6]; the video BIOS leaves it alone); and RBBM_GUICNTL, whose
-   host-data swap radeon_2d_host_word reads at each host-data write. */
+   surface and scissor, which no driver traced so far uses, and the
+   destination cache's modes, RB2D_DSTCACHE_MODE 300h after POST on an
+   RV100 (a radeontool dump [6]; the video BIOS leaves it alone); and
+   what the engine reads as it draws: the source and destination byte
+   swaps (radeon_2d_window) and RBBM_GUICNTL, whose host-data swap
+   radeon_2d_host_word reads at each host-data write. */
 static const ati_regs_def_t twod_defs[] = {
     { DEFAULT2_SC_BOTTOM_RIGHT, 0,     0x3fff3fff },
     { DEFAULT2_PITCH_OFFSET,    0,     0xffffffff },
