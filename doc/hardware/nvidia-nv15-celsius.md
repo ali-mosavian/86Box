@@ -1243,7 +1243,12 @@ units unchanged.
 - SHADE_MODEL FLAT takes the color of the provoking vertex (`96h:03F4h`: 0 last,
   1 first); SMOOTH interpolates.
 - Celsius has no user clip plane methods; Mesa's clip-plane hook writes
-  nothing.
+  nothing. NVIDIA's Direct3D driver makes up to two planes on a free texture
+  unit (`nvSetCelsiusTextureState`, XP 29.57): EYE_LINEAR S and T from the
+  planes (transformed by the inverse view), a texture matrix whose rows add
+  0.5 to S and T, a clamped 2x2 texture whose texel (1,1) alone is not 0
+  (`nvTextureDefaultAlloc`), and TEX_ENABLE CULL 3 with TEX_COLOR_KEY 0. A
+  pixel outside either plane samples only keyed texels and is not drawn.
 
 ## Surface classes 53h and 93h
 

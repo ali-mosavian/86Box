@@ -803,6 +803,48 @@ static void c_texgen(nvc *n, u32 mode)
     nvc_case_end(n, &t);
 }
 
+/* Direct3D's user clip planes as nvSetCelsiusTextureState makes them on a free unit (XP 29.57): EYE_LINEAR S and T
+   from the two planes, the texture matrix adding 0.5 to each, a clamped 2x2 texture whose texel (1,1) alone is not
+   0, and TEX_ENABLE's CULL 3 with key 0, so a pixel either plane puts outside reads only keyed texels and is not
+   drawn. Celsius has no clip plane of its own. Planes x >= 16 and y >= 12 keep that corner of the green triangle. */
+static void c_user_clip(nvc *n)
+{
+    static const u32  texels[2] = { 0, 0xFFFF0000u };
+    static nvc_target t;
+    celsius           c;
+    u32               green = 0xFF00FF00u, off, x, y;
+    nvc_case_begin(n, "%02X-user-clip", celsius_class(n));
+    if (celsius_begin(n, &c, &t, NVC_S_R5G6B5, 0, 0))
+        return;
+    off = nvc_vram_alloc(n, 256, 256);
+    nvc_vram_write(n, off, texels, sizeof(texels));
+    unit0(n, off, 0x331112D1u);
+    nvc_m(n, OBJ, 0x228, 0x40000003u);
+    nvc_m(n, OBJ, 0x2AC, 0);
+    mf4(n, 0x600, 1.0f, 0, 0, -16.0f);
+    mf4(n, 0x610, 0, 1.0f, 0, -12.0f);
+    nvc_m(n, OBJ, 0x3C0, 0x2400);
+    nvc_m(n, OBJ, 0x3C4, 0x2400);
+    mf4(n, 0x540, 1.0f, 0, 0, 0.5f);
+    mf4(n, 0x550, 0, 1.0f, 0, 0.5f);
+    mf4(n, 0x560, 0, 0, 1.0f, 0);
+    mf4(n, 0x570, 0, 0, 0, 1.0f);
+    nvc_m(n, OBJ, 0x3E0, 1);
+    draw_flat(n, tri_main, 0.0f, green);
+    nvc_sync(n, OBJ, "draw");
+    for (y = 0; y < t.h; y++)
+        for (x = 0; x < t.w; x++) {
+            int cov = coverage(tri_main, (float) x + 0.25f, (float) y + 0.25f, 0.8f);
+            u32 k   = y * t.w + x;
+            if (cov < 0 || x == 15 || x == 16 || y == 11 || y == 12)
+                t.care[k] = 0;
+            else if (cov > 0 && x > 16 && y > 12)
+                t.ref[k] = nvc_encode(t.fmt, green) & nvc_fmt_mask(t.fmt);
+        }
+    t.note = "the pixels beside each plane are not compared";
+    nvc_case_end(n, &t);
+}
+
 /* One 4x4 compressed block whose texels are all green. */
 static void c_dxt(nvc *n, u32 code)
 {
@@ -2227,6 +2269,7 @@ static void s_celsius(nvc *n, int phase)
     c_polygon_edge(n, 0x1B00);
     c_texgen(n, 0x2400);
     c_texgen(n, 0x2401);
+    c_user_clip(n);
     c_dxt(n, 0x0C);
     c_dxt(n, 0x0E);
     c_dxt(n, 0x0F);
