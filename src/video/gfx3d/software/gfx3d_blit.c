@@ -63,14 +63,6 @@ gfx3d_rop3(uint8_t rop, uint32_t p, uint32_t s, uint32_t d)
     return r;
 }
 
-unsigned int
-gfx3d_rop_operands(uint8_t rop)
-{
-    /* an operand counts when flipping it flips a result */
-    return ((((rop >> 4) ^ rop) & 0x0f) ? GFX3D_ROP_P : 0) | ((((rop >> 2) ^ rop) & 0x33) ? GFX3D_ROP_S : 0)
-        | ((((rop >> 1) ^ rop) & 0x55) ? GFX3D_ROP_D : 0);
-}
-
 void
 gfx3d_blit_reset(gfx3d_blit_t *op)
 {

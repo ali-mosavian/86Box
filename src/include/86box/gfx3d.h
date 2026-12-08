@@ -1427,6 +1427,16 @@ typedef struct gfx3d_line_pattern_t {
 
 #define GFX3D_ROP_SRCCOPY 0xcc /* S alone */
 
+/* The operands a raster operation's result depends on: GFX3D_ROP_P, GFX3D_ROP_S and GFX3D_ROP_D. Inline, as the
+   rasterizer asks it for every pixel. */
+static inline unsigned int
+gfx3d_rop_operands(uint8_t rop)
+{
+    /* an operand counts when flipping it flips a result */
+    return ((((rop >> 4) ^ rop) & 0x0f) ? GFX3D_ROP_P : 0) | ((((rop >> 2) ^ rop) & 0x33) ? GFX3D_ROP_S : 0)
+        | ((((rop >> 1) ^ rop) & 0x55) ? GFX3D_ROP_D : 0);
+}
+
 /* Work a host GPU costs: bytes copied between it and video memory, draw targets it switched to, state set in
    its driver, draws, and textures it took from emulated memory. */
 typedef struct gfx3d_transfers_t {
@@ -1945,9 +1955,6 @@ extern void gfx3d_blit_triangle_memory(const gfx3d_memory_t *mem, const gfx3d_bl
 
 /* A raster operation of three operands (a Windows ROP3) on each bit: bit (p << 2 | s << 1 | d) of rop. */
 extern uint32_t gfx3d_rop3(uint8_t rop, uint32_t p, uint32_t s, uint32_t d);
-
-/* The operands a raster operation's result depends on: GFX3D_ROP_P, GFX3D_ROP_S and GFX3D_ROP_D. */
-extern unsigned int gfx3d_rop_operands(uint8_t rop);
 
 /* Bytes per pixel: 0 for CI4, 2 for a 4:2:2 pixel. */
 extern unsigned int gfx3d_bytes_per_pixel(gfx3d_format_t format);
