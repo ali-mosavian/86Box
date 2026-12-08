@@ -3,9 +3,9 @@
    stated source (envytools rnndb and hwtest, NVIDIA's own code: the board ROMs and riva_hw.c, nouveau). One RESULT
    line per case: PASS, FAIL, INFO (the source leaves the outcome open; the value is logged) or SKIP.
 
-   Rows of the gap list: F5 (INTR_LN), F6 (PRAMIN_WR_PROT), F7 (NV15 128-bit DDR tile swizzle), F10 (NV5 DEBUG_3
-   bit 31 and PATCH_VALID), F11 (CR1C bit 7: the ROM copy POST leaves at PRAMIN 0), V2 (TNT/TNT2 cursor in instance
-   memory, nvr_cursor). Everything a case changes is put back before the next one. */
+   Rows of the gap list: F3 (the DMA pusher's TLB), F5 (INTR_LN), F6 (PRAMIN_WR_PROT), F7 (NV15 128-bit DDR tile
+   swizzle), F8 (PBUS 1080h-10FFh), F9 (DEBUG_0 reset), F10 (NV5 DEBUG_3 bit 31 and PATCH_VALID), F11 (CR1C bit 7:
+   the ROM copy POST leaves at PRAMIN 0), V2 (TNT/TNT2 cursor in instance memory, nvr_cursor). Everything a case changes is put back before the next one. */
 #include "nvreg.h"
 
 static void verdict(nvr *n, const char *id, int ok, const char *what, u32 expected, u32 got)
@@ -466,6 +466,211 @@ static void case_patch(nvr *n)
     wr32(n, 0x200, pmc);
 }
 
+/* ---- F8: PBUS 1080h-10FFh ---- */
+
+/* The board ROMs' POST fills 1080h-10E0h from their memory tables (doc/hardware/nvidia-nv15-bus.md); envytools names
+   only 1084h (DEBUG_1, NV17 and later) and no public source gives a function for any of them on these chips. What
+   NVIDIA's drivers need is that they keep what is written: the RIVA 128 resource manager (Win9x 3.37 nv3rm) clears
+   1084h bits 4:3 by read-modify-write, and the XP resource manager (29.57 nv4_mini, RMVideoResetDevice) sets 1084h
+   bit 28 the same way. The case sets the driver's bits, reads them back and puts the register back. */
+static void case_pbus(nvr *n)
+{
+    static const char *id = "greg-pbus-1084-rmw";
+    begin(id, "nv3rm 3.37 (1084h bits 4:3) and nv4_mini 29.57 RMVideoResetDevice (bit 28): read-modify-write of 1084h");
+    u32 post[32];
+    for (u32 i = 0; i < 32; i++)
+        post[i] = rd32(n, 0x1080 + 4 * i);
+    for (u32 i = 0; i < 32; i += 8)
+        nvr_logf("  %04x: %08x %08x %08x %08x %08x %08x %08x %08x", 0x1080 + 4 * i, post[i], post[i + 1], post[i + 2],
+                 post[i + 3], post[i + 4], post[i + 5], post[i + 6], post[i + 7]);
+    const u32 bits = n->chipset < 4 ? 0x18u : 0x10000000u;
+    wr32(n, 0x1084, post[1] | bits);
+    const u32 set = rd32(n, 0x1084);
+    wr32(n, 0x1084, post[1]);
+    nvr_logf("  1084h %08x, with the driver's bits %08x: %08x; put back: %08x", post[1], bits, set, rd32(n, 0x1084));
+    verdict(n, id, (set & bits) == bits && (set & ~bits) == (post[1] & ~bits), "1084h after OR-ing the driver's bits",
+            post[1] | bits, set);
+}
+
+/* ---- F9: PGRAPH DEBUG_0 reset ---- */
+
+/* envytools hwtest pgraph_state.cc, Nv4DebugARegister (NV4, NV5): a DEBUG_0 write with bit 0 or 1 clears VALID
+   (400508h) and sets the XY clip codes (400524h) to 55555555h; with bit 0 or 4 it zeroes the surface offsets
+   (400640h). For the NV10 family envytools has no model ("XXX DEBUG_A"; the register reads 0) and no source says
+   what the reset clears; NVIDIA's drivers pulse bit 0 before every context restore (45.23: 1 then 0) and nouveau
+   writes FFFFFFFFh then 0 at init. The case writes the three registers with FIFO access off, pulses DEBUG_0 as 45.23
+   does and reads them back: checked on NV4 and NV5, logged (INFO) on NV10 and NV15. */
+static void case_debug0(nvr *n)
+{
+    static const char *id = "greg-pgraph-debug0-reset";
+    begin(id, "envytools hwtest pgraph_state.cc Nv4DebugARegister; NV10 family: no source (INFO)");
+    if (n->chipset < 4) {
+        skip(n, id, "the RIVA 128's DEBUG_0 reset is NV1-style (envytools pgraph_reset), outside F9");
+        return;
+    }
+    static const u32 regs[3] = { 0x400508, 0x400524, 0x400640 };
+    static const u32 vals[3] = { 0x00030000u, 0x12345678u, 0x00100000u };
+    const u32 access = rd32(n, 0x400720), debug0 = rd32(n, 0x400080);
+    u32 saved[3], before[3], after[3];
+    wr32(n, 0x400720, 0);
+    for (unsigned i = 0; i < 3; i++) {
+        saved[i] = rd32(n, regs[i]);
+        wr32(n, regs[i], vals[i]);
+    }
+    for (unsigned i = 0; i < 3; i++)
+        before[i] = rd32(n, regs[i]); /* after every write: a SURF_OFFSET write sets a VALID bit */
+    wr32(n, 0x400080, 1);
+    wr32(n, 0x400080, 0);
+    for (unsigned i = 0; i < 3; i++) {
+        after[i] = rd32(n, regs[i]);
+        wr32(n, regs[i], saved[i]);
+    }
+    wr32(n, 0x400080, debug0);
+    wr32(n, 0x400720, access);
+    nvr_logf("  written: VALID %08x CLIP %08x SURF_OFFSET %08x; after DEBUG_0 1 then 0: %08x %08x %08x", before[0],
+             before[1], before[2], after[0], after[1], after[2]);
+    if (n->chipset >= 0x10) {
+        n->info++;
+        nvr_logf("RESULT %s INFO VALID %s, CLIP %s, SURF_OFFSET %s (no source for the NV10 family)", id,
+                 after[0] == before[0] ? "kept" : "changed", after[1] == before[1] ? "kept" : "changed",
+                 after[2] == before[2] ? "kept" : "changed");
+        return;
+    }
+    const int ok = after[0] == 0 && after[1] == 0x55555555u && after[2] == 0;
+    if (ok)
+        n->pass++;
+    else
+        n->fail++;
+    nvr_logf("RESULT %s %s VALID, CLIP, SURF_OFFSET after the pulse: expected 00000000 55555555 00000000; got %08x %08x "
+             "%08x",
+             id, ok ? "PASS" : "FAIL", after[0], after[1], after[2]);
+}
+
+/* ---- F3: the DMA pusher's TLB (3238h tag, 323Ch PTE), NV5 to NV15 ---- */
+
+/* envytools rnndb nv4_pfifo.xml names CACHE1 DMA_TLB_TAG (3238h) and DMA_TLB_PTE (323Ch) with no fields; NVIDIA's
+   resource managers never touch 3238h on NV4 and later and read or clear 323Ch when they save or reset a channel
+   (29.57 nv4_mini, 71.86 nv-kernel). The pusher shows the page-table entry it fetched with at 323Ch
+   (doc/hardware/nvidia-nv10.md). The case runs channel 0 in DMA mode with the puller off, from a paged pushbuffer
+   object in VRAM (NV5 and later fetch from VRAM; the TNT only over the bus): page 0 at A, page 1 at B, each word pair
+   a method 0200h with its own data. Checked: the words fetched and the PTE after a fetch from each page. Logged
+   (INFO; no source): the tag, which page the pusher reads after page 0's PTE changes to C under a cached entry, the
+   same after software clears 323Ch as the resource managers do, and 3238h's readback. */
+#define PB_A    0x420000u
+#define PB_B    0x421000u
+#define PB_C    0x422000u
+#define I_PB    0x12030u
+static u32 pb_save[3 * 1024];
+
+static u32 pb_wait(nvr *n, u32 put)
+{
+    wr32(n, 0x3240, put);
+    const u32 t0 = plat_ms();
+    while (rd32(n, 0x3244) != put && plat_ms() - t0 < 500)
+        ;
+    return rd32(n, 0x3244);
+}
+
+static void case_dma_tlb(nvr *n)
+{
+    static const char *src = "envytools rnndb nv4_pfifo.xml DMA_TLB_TAG/PTE; 323Ch as NVIDIA's RMs save and clear it";
+    if (n->chipset < 5 || !n->bar1 || n->bar1_size < PB_C + 0x1000) {
+        skip(n, "greg-pfifo-dma-tlb", n->chipset < 4 ? "F3 is NV4 to NV15 (the RIVA 128 has its own TLB)"
+                                                     : "the TNT fetches pushbuffers only over the bus");
+        return;
+    }
+    const u32 pmc = rd32(n, 0x200);
+    u32 obj[4];
+    for (unsigned w = 0; w < 4; w++)
+        obj[w] = ramin_rd(n, I_PB + 4 * w);
+    for (u32 o = 0; o < 3 * 0x1000; o += 4)
+        pb_save[o / 4] = vrd32(n, PB_A + o);
+    for (u32 o = 0; o < 0x1000; o += 8) {
+        vwr32(n, PB_A + o, 0x00040200u);
+        vwr32(n, PB_A + o + 4, 0xa0000000u | o);
+        vwr32(n, PB_B + o, 0x00040200u);
+        vwr32(n, PB_B + o + 4, 0xb0000000u | o);
+        vwr32(n, PB_C + o, 0x00040200u);
+        vwr32(n, PB_C + o + 4, 0xc0000000u | o);
+    }
+    /* the old jump to page 1, in A and in C, so the pusher takes it whichever page it reads */
+    vwr32(n, PB_A + 0x30, 0x20000000u | 0x1000);
+    vwr32(n, PB_C + 0x30, 0x20000000u | 0x1000);
+    /* class 3Dh, PT_PRESENT, target 0 (VRAM), not linear; limit 1FFFh; the two PTEs, present and writable */
+    ramin_wr(n, I_PB, 0x0000103d);
+    ramin_wr(n, I_PB + 4, 0x1fff);
+    ramin_wr(n, I_PB + 8, PB_A | 3);
+    ramin_wr(n, I_PB + 12, PB_B | 3);
+
+    graph_reset(n);
+    wr32(n, 0x2500, 0);
+    wr32(n, 0x3200, 0);
+    wr32(n, 0x3250, 0);
+    wr32(n, 0x3210, 0);
+    wr32(n, 0x3270, 0);
+    wr32(n, 0x2100, 0xffffffffu);
+    wr32(n, 0x2504, 1);
+    wr32(n, 0x3204, 0x100);
+    wr32(n, 0x322c, I_PB >> 4);
+    wr32(n, 0x3228, 0);
+    wr32(n, 0x3244, 0);
+    wr32(n, 0x3240, 0);
+    wr32(n, 0x3220, 1);
+    wr32(n, 0x3200, 1);
+    wr32(n, 0x2500, 1);
+
+    const u32 get1 = pb_wait(n, 0x10);
+    const u32 tag1 = rd32(n, 0x3238), pte1 = rd32(n, 0x323c);
+    const u32 d0 = rd32(n, 0x3804), d1 = rd32(n, 0x380c);
+    ramin_wr(n, I_PB + 8, PB_C | 3);
+    const u32 get2 = pb_wait(n, 0x20);
+    const u32 tag2 = rd32(n, 0x3238), pte2 = rd32(n, 0x323c), d2 = rd32(n, 0x3814);
+    wr32(n, 0x323c, 0);
+    const u32 get3 = pb_wait(n, 0x30);
+    const u32 tag3 = rd32(n, 0x3238), pte3 = rd32(n, 0x323c), d4 = rd32(n, 0x3824);
+    const u32 get4 = pb_wait(n, 0x1010);
+    const u32 tag4 = rd32(n, 0x3238), pte4 = rd32(n, 0x323c), d6 = rd32(n, 0x3834);
+    wr32(n, 0x3238, 0x12345000u);
+    const u32 tag_rb = rd32(n, 0x3238);
+    const u32 intr = rd32(n, 0x2100), state = rd32(n, 0x3228);
+
+    wr32(n, 0x2500, 0);
+    wr32(n, 0x3220, 0);
+    wr32(n, 0x3200, 0);
+    wr32(n, 0x3204, 0);
+    wr32(n, 0x2504, 0);
+    wr32(n, 0x2100, 0xffffffffu);
+    graph_reset(n);
+    wr32(n, 0x200, pmc);
+    for (unsigned w = 0; w < 4; w++)
+        ramin_wr(n, I_PB + 4 * w, obj[w]);
+    for (u32 o = 0; o < 3 * 0x1000; o += 4)
+        vwr32(n, PB_A + o, pb_save[o / 4]);
+
+    nvr_logf("  PFIFO INTR %08x DMA_STATE %08x; GET %x %x %x %x", intr, state, get1, get2, get3, get4);
+    nvr_logf("  page 0 fetched: data %08x %08x, TAG %08x PTE %08x", d0, d1, tag1, pte1);
+    nvr_logf("  page 0's PTE changed to C: data %08x, TAG %08x PTE %08x", d2, tag2, pte2);
+    nvr_logf("  323Ch cleared: data %08x, TAG %08x PTE %08x", d4, tag3, pte3);
+    nvr_logf("  after the jump to page 1: data %08x, TAG %08x PTE %08x; 3238h after writing 12345000h: %08x", d6,
+             tag4, pte4, tag_rb);
+    begin("greg-pfifo-dma-tlb-fetch", src);
+    verdict(n, "greg-pfifo-dma-tlb-fetch", get1 == 0x10 && d0 == 0xa0000000u && d1 == 0xa0000008u,
+            "the first data word from page 0", 0xa0000000u, d0);
+    begin("greg-pfifo-dma-tlb-pte0", src);
+    verdict(n, "greg-pfifo-dma-tlb-pte0", (pte1 & 0xfffff000u) == PB_A, "323Ch page after fetching page 0", PB_A,
+            pte1 & 0xfffff000u);
+    begin("greg-pfifo-dma-tlb-pte1", src);
+    verdict(n, "greg-pfifo-dma-tlb-pte1", get4 == 0x1010 && (pte4 & 0xfffff000u) == PB_B,
+            "323Ch page after the jump to page 1", PB_B, pte4 & 0xfffff000u);
+    n->info += 4;
+    nvr_logf("RESULT greg-pfifo-dma-tlb-tag INFO 3238h after page 0 %08x, after page 1 %08x", tag1, tag4);
+    nvr_logf("RESULT greg-pfifo-dma-tlb-stale INFO after page 0's PTE changed under the cached entry: page %c",
+             (d2 >> 28) == 0xa ? 'A' : (d2 >> 28) == 0xc ? 'C' : '?');
+    nvr_logf("RESULT greg-pfifo-dma-tlb-cleared INFO after software cleared 323Ch: page %c",
+             (d4 >> 28) == 0xa ? 'A' : (d4 >> 28) == 0xc ? 'C' : '?');
+    nvr_logf("RESULT greg-pfifo-dma-tlb-tag-write INFO 3238h after writing 12345000h: %08x", tag_rb);
+}
+
 void nvr_run_registers(nvr *n)
 {
     case_rom_copy(n); /* first: it reads PRAMIN as POST left it */
@@ -473,6 +678,9 @@ void nvr_run_registers(nvr *n)
     case_wr_prot(n);
     case_tiling(n);
     case_patch(n);
+    case_pbus(n);
+    case_debug0(n);
+    case_dma_tlb(n);
 }
 
 /* ---- V2: the cursor image in instance memory ---- */

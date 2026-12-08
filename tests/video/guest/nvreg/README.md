@@ -14,6 +14,9 @@ Build with `sh build.sh OUTDIR` (needs `gcc -m32`).
 | `greg-pfb-wr-prot-*` | NV10, NV15 | envytools `nv10_pfb.xml` PRAMIN_WR_PROT | 100214h keeps 11h; BAR1 writes into the top 128 KiB are dropped; the ones below it, and PRAMIN writes, land |
 | `greg-pfb-tile-*` | NV10, NV15 | envytools `nvhw/tile.c`, checked on hardware by `hwtest/nv10_tile.cc` | BAR1 reads through tile region 0 follow the formula, with the 16-byte swap on 128-bit DDR after NV10 |
 | `greg-pgraph-patch-*` | NV4, NV5 | envytools `nv4_pgraph.xml` (PATCH_VALID, IGNORE_PATCHVALID, PATCH_EXCEPTION) | a 4Ah draw without PATCH_VALID raises NSOURCE bit 10 and draws nothing, unless NV5's DEBUG_3 bit 31 is set |
+| `greg-pbus-1084-rmw` | all | NVIDIA's RMs: nv3rm 3.37 clears 1084h bits 4:3, nv4_mini 29.57 `RMVideoResetDevice` sets bit 28 | 1084h keeps the bits set by read-modify-write; 1080h-10FCh as POST left them are logged |
+| `greg-pgraph-debug0-reset` | NV4-NV15 | envytools `hwtest/pgraph_state.cc` `Nv4DebugARegister` | after DEBUG_0 1 then 0: VALID 0, XY clip 55555555h, SURF_OFFSET 0 on NV4/NV5; INFO on NV10/NV15 (no source) |
+| `greg-pfifo-dma-tlb-*` | NV5-NV15 | envytools `nv4_pfifo.xml` (DMA_TLB_TAG, DMA_TLB_PTE), NVIDIA's RMs clear 323Ch | a paged VRAM pushbuffer: the words of page 0, 323Ch holds the PTE of the page fetched; the tag, a PTE changed under a cached entry and 3238h's readback are INFO |
 | `greg-cursor-image` | NV4-NV15 | NVIDIA's `riva_hw.c` (rivafb) and `nv_hw.c` (nvidiafb) | a 32x32 red cursor image at (64,64), from instance memory on NV4/NV5 (CR30 bit 7 clear) |
 
 `-cursor` runs only the last case. It needs a mode with the cursor address already set, and nvidiafb or rivafb
