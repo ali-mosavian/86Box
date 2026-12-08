@@ -20,58 +20,58 @@
 
 /* ---- registers only this block uses (M6 RRG; Linux radeon_reg.h) ---- */
 
-#define CRTC_GEN_CNTL          0x0050
-#define CRTC_EXT_CNTL          0x0054
-#define CRTC_EXT_CNTL_DPMS     0x0055 /* byte alias of [15:8] (DDX radeon_reg.h CRTC_EXT_CNTL_DPMS_BYTE) */
-#define DAC_CNTL               0x0058
-#define CRTC_STATUS            0x005c
-#define GPIO_VGA_DDC           0x0060
-#define GPIO_DVI_DDC           0x0064
-#define GPIO_MONID             0x0068
-#define GPIO_CRT2_DDC          0x006c
-#define DAC_CNTL2              0x007c
-#define I2C_CNTL_0             0x0090
-#define I2C_CNTL_1             0x0094
-#define I2C_DATA               0x0098
-#define PALETTE_INDEX          0x00b0
-#define PALETTE_DATA           0x00b4
-#define PALETTE_30_DATA        0x00b8
-#define CRTC_H_TOTAL_DISP      0x0200
-#define CRTC_H_SYNC_STRT_WID   0x0204
-#define CRTC_V_TOTAL_DISP      0x0208
-#define CRTC_V_SYNC_STRT_WID   0x020c
-#define CRTC_VLINE_CRNT_VLINE  0x0210
-#define CRTC_CRNT_FRAME        0x0214
-#define CRTC_GUI_TRIG_VLINE    0x0218
-#define CRTC_OFFSET_RIGHT      0x0220
-#define CRTC_OFFSET            0x0224
-#define CRTC_OFFSET_CNTL       0x0228
-#define CRTC_PITCH             0x022c
-#define OVR_CLR                0x0230
-#define OVR_WID_LEFT_RIGHT     0x0234
-#define OVR_WID_TOP_BOTTOM     0x0238
-#define DISPLAY_BASE_ADDR      0x023c
-#define CUR_OFFSET             0x0260
-#define CUR_HORZ_VERT_POSN     0x0264
-#define CUR_HORZ_VERT_OFF      0x0268
-#define CUR_CLR0               0x026c
-#define CUR_CLR1               0x0270
-#define CRTC_MORE_CNTL         0x027c
-#define DAC_EXT_CNTL           0x0280
-#define FP_VERT_STRETCH        0x0290
-#define ICON_OFFSET            0x02b0
-#define ICON_HORZ_VERT_POSN    0x02b4
-#define ICON_HORZ_VERT_OFF     0x02b8
-#define ICON_CLR0              0x02bc
-#define ICON_CLR1              0x02c0
-#define GRPH_BUFFER_CNTL       0x02f0
-#define SURF0_LOWER_BOUND      0x0b04
-#define SURF0_UPPER_BOUND      0x0b08
-#define SURF0_INFO             0x0b0c
-#define DAC_CRC_SIG            0x02cc /* Linux radeon_reg.h, NetBSD radeonfbreg.h */
-#define DAC_MACRO_CNTL         0x0d04
-#define DAC_CRC_SIG1           0x0d18
-#define DAC_CRC_SIG2           0x0d1c
+#define CRTC_GEN_CNTL         0x0050
+#define CRTC_EXT_CNTL         0x0054
+#define CRTC_EXT_CNTL_DPMS    0x0055 /* byte alias of [15:8] (DDX radeon_reg.h CRTC_EXT_CNTL_DPMS_BYTE) */
+#define DAC_CNTL              0x0058
+#define CRTC_STATUS           0x005c
+#define GPIO_VGA_DDC          0x0060
+#define GPIO_DVI_DDC          0x0064
+#define GPIO_MONID            0x0068
+#define GPIO_CRT2_DDC         0x006c
+#define DAC_CNTL2             0x007c
+#define I2C_CNTL_0            0x0090
+#define I2C_CNTL_1            0x0094
+#define I2C_DATA              0x0098
+#define PALETTE_INDEX         0x00b0
+#define PALETTE_DATA          0x00b4
+#define PALETTE_30_DATA       0x00b8
+#define CRTC_H_TOTAL_DISP     0x0200
+#define CRTC_H_SYNC_STRT_WID  0x0204
+#define CRTC_V_TOTAL_DISP     0x0208
+#define CRTC_V_SYNC_STRT_WID  0x020c
+#define CRTC_VLINE_CRNT_VLINE 0x0210
+#define CRTC_CRNT_FRAME       0x0214
+#define CRTC_GUI_TRIG_VLINE   0x0218
+#define CRTC_OFFSET_RIGHT     0x0220
+#define CRTC_OFFSET           0x0224
+#define CRTC_OFFSET_CNTL      0x0228
+#define CRTC_PITCH            0x022c
+#define OVR_CLR               0x0230
+#define OVR_WID_LEFT_RIGHT    0x0234
+#define OVR_WID_TOP_BOTTOM    0x0238
+#define DISPLAY_BASE_ADDR     0x023c
+#define CUR_OFFSET            0x0260
+#define CUR_HORZ_VERT_POSN    0x0264
+#define CUR_HORZ_VERT_OFF     0x0268
+#define CUR_CLR0              0x026c
+#define CUR_CLR1              0x0270
+#define CRTC_MORE_CNTL        0x027c
+#define DAC_EXT_CNTL          0x0280
+#define FP_VERT_STRETCH       0x0290
+#define ICON_OFFSET           0x02b0
+#define ICON_HORZ_VERT_POSN   0x02b4
+#define ICON_HORZ_VERT_OFF    0x02b8
+#define ICON_CLR0             0x02bc
+#define ICON_CLR1             0x02c0
+#define GRPH_BUFFER_CNTL      0x02f0
+#define SURF0_LOWER_BOUND     0x0b04
+#define SURF0_UPPER_BOUND     0x0b08
+#define SURF0_INFO            0x0b0c
+#define DAC_CRC_SIG           0x02cc /* Linux radeon_reg.h, NetBSD radeonfbreg.h */
+#define DAC_MACRO_CNTL        0x0d04
+#define DAC_CRC_SIG1          0x0d18
+#define DAC_CRC_SIG2          0x0d1c
 
 /* PLL registers through CLOCK_CNTL_INDEX (M6 RRG pp. 2-34 to 2-45) */
 #define PPLL_CNTL     0x02
@@ -94,16 +94,16 @@
 #define DISP_REQ_EN_B 0x04000000
 
 /* CRTC_EXT_CNTL (p. 2-212) */
-#define XCRT_CNT_EN     0x00000040
-#define HSYNC_DIS       0x00000100
-#define VSYNC_DIS       0x00000200
-#define DISPLAY_DIS     0x00000400
-#define SYNC_TRISTATE   0x00000800
-#define HSYNC_TRISTATE  0x00001000
-#define VSYNC_TRISTATE  0x00002000
-#define CRT_ON          0x00008000
-#define VGA_MEM_PS_EN   0x00080000
-#define DPMS_BITS       (HSYNC_DIS | VSYNC_DIS | DISPLAY_DIS)
+#define XCRT_CNT_EN    0x00000040
+#define HSYNC_DIS      0x00000100
+#define VSYNC_DIS      0x00000200
+#define DISPLAY_DIS    0x00000400
+#define SYNC_TRISTATE  0x00000800
+#define HSYNC_TRISTATE 0x00001000
+#define VSYNC_TRISTATE 0x00002000
+#define CRT_ON         0x00008000
+#define VGA_MEM_PS_EN  0x00080000
+#define DPMS_BITS      (HSYNC_DIS | VSYNC_DIS | DISPLAY_DIS)
 
 /* DAC_CNTL (p. 2-151) */
 #define DAC_RANGE_BLANK 0x00000007
@@ -145,7 +145,7 @@
 #define PPLL_ATOMIC_SYN 0x00040000
 #define PPLL_UPDATE     0x00008000 /* PPLL_REF_DIV and PPLL_DIV_n bit 15: ATOMIC_UPDATE_W / _R */
 
-#define CUR_LOCK 0x80000000
+#define CUR_LOCK        0x80000000
 
 /* I2C_CNTL_0 and I2C_CNTL_1 (pp. 2-287, 2-288; Linux radeon_i2c.c) */
 #define I2C_DONE     0x00000001
@@ -241,26 +241,57 @@ draw(rr *r, u32 off, u32 fmt, u32 w, u32 h, u32 pitch_px)
 /* ---- saved state ---- */
 
 static const u32 saved_mmio[] = {
-    CRTC_GEN_CNTL, CRTC_EXT_CNTL, DAC_CNTL, DAC_CNTL2, DAC_EXT_CNTL, CRTC_H_TOTAL_DISP, CRTC_H_SYNC_STRT_WID,
-    CRTC_V_TOTAL_DISP, CRTC_V_SYNC_STRT_WID, CRTC_VLINE_CRNT_VLINE, CRTC_GUI_TRIG_VLINE, CRTC_OFFSET_RIGHT,
-    CRTC_PITCH, OVR_CLR, OVR_WID_LEFT_RIGHT, OVR_WID_TOP_BOTTOM, DISPLAY_BASE_ADDR, CUR_HORZ_VERT_OFF,
-    CUR_HORZ_VERT_POSN, CUR_CLR0, CUR_CLR1, CRTC_MORE_CNTL, FP_VERT_STRETCH, ICON_HORZ_VERT_POSN,
-    ICON_HORZ_VERT_OFF, ICON_CLR0, ICON_CLR1, GRPH_BUFFER_CNTL, GEN_INT_CNTL, GPIO_VGA_DDC, GPIO_DVI_DDC, GPIO_MONID,
-    GPIO_CRT2_DDC, I2C_CNTL_1, SURFACE_CNTL, SURF0_LOWER_BOUND, SURF0_UPPER_BOUND, SURF0_INFO,
+    CRTC_GEN_CNTL,
+    CRTC_EXT_CNTL,
+    DAC_CNTL,
+    DAC_CNTL2,
+    DAC_EXT_CNTL,
+    CRTC_H_TOTAL_DISP,
+    CRTC_H_SYNC_STRT_WID,
+    CRTC_V_TOTAL_DISP,
+    CRTC_V_SYNC_STRT_WID,
+    CRTC_VLINE_CRNT_VLINE,
+    CRTC_GUI_TRIG_VLINE,
+    CRTC_OFFSET_RIGHT,
+    CRTC_PITCH,
+    OVR_CLR,
+    OVR_WID_LEFT_RIGHT,
+    OVR_WID_TOP_BOTTOM,
+    DISPLAY_BASE_ADDR,
+    CUR_HORZ_VERT_OFF,
+    CUR_HORZ_VERT_POSN,
+    CUR_CLR0,
+    CUR_CLR1,
+    CRTC_MORE_CNTL,
+    FP_VERT_STRETCH,
+    ICON_HORZ_VERT_POSN,
+    ICON_HORZ_VERT_OFF,
+    ICON_CLR0,
+    ICON_CLR1,
+    GRPH_BUFFER_CNTL,
+    GEN_INT_CNTL,
+    GPIO_VGA_DDC,
+    GPIO_DVI_DDC,
+    GPIO_MONID,
+    GPIO_CRT2_DDC,
+    I2C_CNTL_1,
+    SURFACE_CNTL,
+    SURF0_LOWER_BOUND,
+    SURF0_UPPER_BOUND,
+    SURF0_INFO,
 };
 #define N_SAVED (sizeof(saved_mmio) / sizeof(saved_mmio[0]))
 
 static struct {
     u32 mmio[N_SAVED];
     u32 offset, offset_cntl, cur_offset, icon_offset, clock_index;
-    u32 pll[8]; /* PPLL_CNTL .. HTOTAL_CNTL */
+    u32 pll[8];   /* PPLL_CNTL .. HTOTAL_CNTL */
     u8  pal[768]; /* the VGA palette as the VGA ports read it, 6 bits a channel */
     u32 low[LOW_SAVE / 4];
     u8  misc;
 } saved;
 
-/* Busy for ms of guest time. The runner takes a screenshot when it reads SHOT, which can be well after the guest
-   wrote it: an idle guest runs ahead of real time, so plat_shot's sleep alone does not keep the screen in place. */
+/* Busy for ms of guest time. */
 static void
 hold(u32 ms)
 {
@@ -300,7 +331,6 @@ save_state(rr *r)
             saved.pll[5], saved.pll[6], saved.misc);
     wait_vga_retraces(3, 300);
     plat_shot("vga-saved"); /* the console as the block found it; vga-restored is compared with it */
-    hold(3000);
 }
 
 /* ---- waits ---- */
@@ -331,7 +361,7 @@ wait_frames(rr *r, u32 n, u32 ms)
 static int
 wait_vga_retraces(u32 n, u32 ms)
 {
-    u32 t0 = plat_ms();
+    u32 t0  = plat_ms();
     int was = !!(plat_inb(0x3da) & 8);
     while (n) {
         int now = !!(plat_inb(0x3da) & 8);
@@ -354,7 +384,6 @@ shot(rr *r, const char *what)
         wait_vga_retraces(3, 300);
     rr_note(r, "shot %s", what);
     plat_shot(what);
-    hold(3000);
 }
 
 /* Waits for a raster event in GEN_INT_STATUS after clearing it; 1 if it came within ms. */
@@ -460,7 +489,8 @@ static void
 ppll_set(rr *r, u32 ref, u32 fb, u32 code)
 {
     u32 vco = pix_hz(ref, fb, 0) / 1000000u;
-    u32 pvg = vco >= 300 ? 7 : vco >= 180 ? 4 : 1;
+    u32 pvg = vco >= 300 ? 7 : vco >= 180 ? 4
+                                          : 1;
     if ((rr_pll_rd(r, PPLL_DIV_3) & 0x707ff) == (fb | code << 16) && (rr_pll_rd(r, PPLL_REF_DIV) & 0x3ff) == ref
         && (rr_pll_rd(r, VCLK_ECP_CNTL) & 3) == 3 && ((rd(r, CLOCK_CNTL_INDEX) >> 8) & 3) == 3
         && !(rr_pll_rd(r, PPLL_CNTL) & (PPLL_RESET | PPLL_SLEEP | PPLL_ATOMIC_EN | PPLL_VGA_ATOMIC))
@@ -487,7 +517,7 @@ ppll_set(rr *r, u32 ref, u32 fb, u32 code)
 
 typedef struct timing {
     u32 w, h, ht, hss, hse, vt, vss, vse; /* pixels and lines */
-    u32 khz;                             /* pixel clock */
+    u32 khz;                              /* pixel clock */
 } timing;
 
 /* VESA 640x480 at 60 Hz and 800x600 at 60 Hz (the display chapter's worked example for the first) */
@@ -548,7 +578,7 @@ mode_set(rr *r, const timing *t, u32 fmt, u32 off, u32 pitch_px, u32 flags)
     ppll_set(r, cur_ref, cur_fb, cur_code);
     /* GRPH_BUFFER_CNTL as Linux r100_bandwidth_update fills it: start = stop = the line's 16-byte units, capped */
     u32 limit = r->tcl ? 0x7c : 0x5c, req = t->w * fmt_bits[fmt] / 128;
-    req       = (req > limit ? limit : req) & ~3u;
+    req = (req > limit ? limit : req) & ~3u;
     wr(r, GRPH_BUFFER_CNTL, 0x20000000u | (req >= limit - 4 ? 0 : req / 2) << 16 | req << 8 | req);
     wr(r, CRTC_EXT_CNTL, (rd(r, CRTC_EXT_CNTL) & ~DPMS_BITS) | CRT_ON);
     wr(r, DAC_EXT_CNTL, 0);
@@ -978,7 +1008,7 @@ ddc_edid(rr *r)
     int ack = edid_read(r, GPIO_VGA_DDC, e);
     rr_check(r, "GPIO_VGA_DDC: EEPROM 50h acknowledges", 1, ack);
     if (ack) {
-        u32 hdr = 0, sum = 0;
+        u32             hdr = 0, sum = 0;
         static const u8 want[8] = { 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0 };
         for (u32 i = 0; i < 8; i++)
             hdr += e[i] != want[i];
@@ -1122,14 +1152,15 @@ overscan(rr *r)
 {
     if (!rr_case(r, "rreg-disp-overscan", "M6 RRG pp. 2-259, 2-260: OVR_CLR, OVR_WID_LEFT_RIGHT, OVR_WID_TOP_BOTTOM"))
         return;
-    static const u32 regs[3] = { OVR_CLR, OVR_WID_LEFT_RIGHT, OVR_WID_TOP_BOTTOM };
+    static const u32 regs[3]  = { OVR_CLR, OVR_WID_LEFT_RIGHT, OVR_WID_TOP_BOTTOM };
     static const u32 masks[3] = { 0x00ffffff, 0x007f007f, 0x03ff03ff };
     for (u32 i = 0; i < 3; i++) {
         u32 s = rd(r, regs[i]);
         wr(r, regs[i], 0xffffffff);
         u32 one = rd(r, regs[i]);
         wr(r, regs[i], s);
-        rr_check(r, i == 0 ? "OVR_CLR all ones" : i == 1 ? "OVR_WID_LEFT_RIGHT all ones" : "OVR_WID_TOP_BOTTOM all ones",
+        rr_check(r, i == 0 ? "OVR_CLR all ones" : i == 1 ? "OVR_WID_LEFT_RIGHT all ones"
+                                                         : "OVR_WID_TOP_BOTTOM all ones",
                  masks[i], one);
     }
     rr_note(r, "the border is outside the active area, which the runner's screenshots leave out");
@@ -1157,7 +1188,7 @@ timing_case(rr *r)
 {
     if (!rr_case(r, "rreg-disp-timing", "M6 RRG pp. 2-200, 2-201: timing fields; DDX legacy_crtc.c formulas"))
         return;
-    static const u32 regs[4] = { CRTC_H_TOTAL_DISP, CRTC_H_SYNC_STRT_WID, CRTC_V_TOTAL_DISP, CRTC_V_SYNC_STRT_WID };
+    static const u32 regs[4]  = { CRTC_H_TOTAL_DISP, CRTC_H_SYNC_STRT_WID, CRTC_V_TOTAL_DISP, CRTC_V_SYNC_STRT_WID };
     static const u32 masks[4] = { 0x01ff03ff, 0x17bf1fff, 0x0fff0fff, 0x009f0fff };
     u32              got[4];
     std_screen(r, 2);
@@ -1239,10 +1270,10 @@ ppll_sel(rr *r)
     /* VGA: MISC [3:2] picks the set, whatever PPLL_DIV_SEL holds */
     u8  misc = plat_inb(0x3cc);
     u16 cb   = crtc_port();
-    u8  sr1  = vga_rd(0x3c4, 1), c00 = vga_rd(cb, 0), c06 = vga_rd(cb, 6), c07 = vga_rd(cb, 7);
-    u32 ht   = (c00 + 5u) * ((sr1 & 1) ? 8 : 9);
-    u32 vt   = c06 + ((c07 & 1u) << 8) + ((c07 & 0x20u) << 4) + 2;
-    u32 fb1  = (160 * ref + 13) / 27; /* 160 MHz / 6 */
+    u8  sr1 = vga_rd(0x3c4, 1), c00 = vga_rd(cb, 0), c06 = vga_rd(cb, 6), c07 = vga_rd(cb, 7);
+    u32 ht  = (c00 + 5u) * ((sr1 & 1) ? 8 : 9);
+    u32 vt  = c06 + ((c07 & 1u) << 8) + ((c07 & 0x20u) << 4) + 2;
+    u32 fb1 = (160 * ref + 13) / 27; /* 160 MHz / 6 */
     rr_pll_wr(r, PPLL_DIV_0 + 1, fb1 | 6u << 16);
     wr(r, CRTC_GEN_CNTL, rd(r, CRTC_GEN_CNTL) & ~EXT_DISP_EN);
     plat_outb(0x3c2, (u8) ((misc & ~0x0cu) | 0x08)); /* clock select 2 */
@@ -1509,8 +1540,8 @@ offset_take(rr *r)
     wait_line(r, 100);
     wr(r, GEN_INT_STATUS, INT_VSYNC);
     wr(r, CRTC_OFFSET, offset_of(r, FB0 + 8 * 640));
-    u32 o = rd(r, CRTC_OFFSET);
-    u32 l = wait_take(r, 100);
+    u32 o  = rd(r, CRTC_OFFSET);
+    u32 l  = wait_take(r, 100);
     u32 vs = rd(r, GEN_INT_STATUS) & INT_VSYNC;
     rr_check(r, "after the write: the offset with GUI_TRIG_OFFSET", GUI_TRIG_OFFSET | offset_of(r, FB0 + 8 * 640), o);
     rr_note(r, "GUI_TRIG_OFFSET fell on line %u", l);
@@ -1715,7 +1746,7 @@ expand(rr *r)
 {
     if (!rr_case(r, "rreg-disp-expand", "M6 RRG pp. 2-152, 2-209 DAC_EXPAND_MODE: dynamic expansion of 4, 5, 6 bits"))
         return;
-    static const u32 fmts[3] = { 3, 4, 7 };
+    static const u32   fmts[3]  = { 3, 4, 7 };
     static const char *names[3] = { "expand-3", "expand-4", "expand-7" };
     for (u32 i = 0; i < 3; i++) {
         std_screen(r, fmts[i]);
@@ -1796,7 +1827,12 @@ tiled(rr *r)
     wr(r, SURF0_UPPER_BOUND, saved.mmio[N_SAVED - 2]);
     wr(r, SURFACE_CNTL, saved.mmio[N_SAVED - 4]);
     /* starts 8-byte aligned (CRTC_OFFSET [2:0] are 0 at 8 bpp); (104, 10) is the chapter's (100, 10) example so */
-    static const u32 starts[4][2] = { { 0, 0 }, { 104, 10 }, { 0, 8 }, { 0, 24 } };
+    static const u32 starts[4][2] = {
+        { 0,   0  },
+        { 104, 10 },
+        { 0,   8  },
+        { 0,   24 }
+    };
     static const char *names[4] = { "tiled", "tiled-104-10", "tiled-0-8", "tiled-0-24" };
     for (u32 i = 0; i < 4; i++) {
         u32 x = starts[i][0], y = starts[i][1];
@@ -1944,7 +1980,7 @@ palette_ramp(rr *r)
 {
     if (!rr_case(r, "rreg-disp-palette-ramp", "Linux radeon_crtc_load_lut: direct depths go through the palette"))
         return;
-    static const u32 fmts[2] = { 6, 4 };
+    static const u32   fmts[2]  = { 6, 4 };
     static const char *names[2] = { "ramp-6", "ramp-4" };
     for (u32 i = 0; i < 2; i++) {
         std_screen(r, fmts[i]);
@@ -2091,12 +2127,13 @@ cursor_regs(rr *r)
     if (!rr_case(r, "rreg-disp-cursor-regs", "M6 RRG pp. 2-253 to 2-255: CUR_OFFSET, CUR_HORZ_VERT_POSN, CUR_CLR0/1"))
         return;
     std_screen(r, 6);
-    static const u32 regs[4] = { CUR_HORZ_VERT_POSN, CUR_HORZ_VERT_OFF, CUR_CLR0, CUR_CLR1 };
+    static const u32 regs[4]  = { CUR_HORZ_VERT_POSN, CUR_HORZ_VERT_OFF, CUR_CLR0, CUR_CLR1 };
     static const u32 masks[4] = { 0x3fff0fff, 0x003f003f, 0x00ffffff, 0x00ffffff };
     for (u32 i = 0; i < 4; i++) {
         wr(r, regs[i], 0x7fffffff);
         rr_check(r, i == 0 ? "CUR_HORZ_VERT_POSN all ones (bar the lock)" : i == 1 ? "CUR_HORZ_VERT_OFF all ones"
-                    : i == 2 ? "CUR_CLR0 all ones" : "CUR_CLR1 all ones",
+                     : i == 2                                                      ? "CUR_CLR0 all ones"
+                                                                                   : "CUR_CLR1 all ones",
                  masks[i], rd(r, regs[i]));
         wr(r, regs[i], 0);
     }
@@ -2168,7 +2205,7 @@ cursor_argb(rr *r)
 {
     if (!rr_case(r, "rreg-disp-cursor-argb", "M6 RRG p. 2-209 CUR_MODE 1 to 3; Linux radeon_cursor.c; Cat 6.2 trace"))
         return;
-    static const u32 imgs[3] = { CUR_ARGB1, CUR_ARGB2, CUR_ARGB3 };
+    static const u32   imgs[3]  = { CUR_ARGB1, CUR_ARGB2, CUR_ARGB3 };
     static const char *names[3] = { "cur-argb1", "cur-argb2", "cur-argb3" };
     std_screen(r, 6);
     cursor_images(r);
@@ -2216,8 +2253,8 @@ dpms(rr *r)
     if (!rr_case(r, "rreg-pm-dpms", "M6 RRG p. 2-212 CRTC_EXT_CNTL; Linux radeon_crtc_dpms, primary DAC dpms"))
         return;
     std_screen(r, 2);
-    u32 ext = rd(r, CRTC_EXT_CNTL);
-    static const u32 bits[4] = { HSYNC_DIS, VSYNC_DIS, DISPLAY_DIS, HSYNC_DIS | VSYNC_DIS | DISPLAY_DIS };
+    u32                ext      = rd(r, CRTC_EXT_CNTL);
+    static const u32   bits[4]  = { HSYNC_DIS, VSYNC_DIS, DISPLAY_DIS, HSYNC_DIS | VSYNC_DIS | DISPLAY_DIS };
     static const char *names[4] = { "dpms-hsync", "dpms-vsync", "dpms-display", "dpms-off" };
     for (u32 i = 0; i < 4; i++) {
         wr(r, CRTC_EXT_CNTL, ext | bits[i]);
@@ -2456,7 +2493,6 @@ restore_state(rr *r)
             rr_pll_rd(r, PPLL_DIV_0 + 1), rr_pll_rd(r, PPLL_DIV_0 + 2), rr_pll_rd(r, PPLL_DIV_0 + 3));
     wait_vga_retraces(3, 300);
     plat_shot("vga-restored");
-    hold(3000);
 }
 
 void

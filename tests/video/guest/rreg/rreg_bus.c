@@ -96,14 +96,14 @@
 #define DP_WRITE_MSK            0x16cc
 #define DEFAULT_SC_BOTTOM_RIGHT 0x16e8
 
-#define BIOS_DIS_ROM         0x00001000
-#define BUS_MASTER_DIS       0x00000040
-#define HDP_APER_CNTL        0x00800000
-#define VGA_ATI_LINEAR       0x00000008
-#define VGA_MEM_PS_EN        0x00080000
-#define DAC_PDWN             0x00008000
-#define PCIGART_TRANSLATE_EN 0x00000001
-#define DIS_OUT_OF_PCI_GART  0x00000002
+#define BIOS_DIS_ROM            0x00001000
+#define BUS_MASTER_DIS          0x00000040
+#define HDP_APER_CNTL           0x00800000
+#define VGA_ATI_LINEAR          0x00000008
+#define VGA_MEM_PS_EN           0x00080000
+#define DAC_PDWN                0x00008000
+#define PCIGART_TRANSLATE_EN    0x00000001
+#define DIS_OUT_OF_PCI_GART     0x00000002
 
 /* a DMA channel's registers from its TABLE_ADDR (M6 RRG pp. 2-135 to 2-137) */
 #define DMA_TABLE 0x00
@@ -157,12 +157,12 @@
 #define PLL_UNDECLARED        0x38 /* in neither the RRG nor the DDX */
 #define PLL_WR_EN             0x80
 
-#define PKT3_PAINT_MULTI 0x9a
+#define PKT3_PAINT_MULTI      0x9a
 
-#define REG_UNDECLARED 0x3ff0 /* no block claims it: the doc's "unclaimed" trace example */
-#define SCRATCH2       (SCRATCH_REG0 + 8)
-#define XTALIN_KHZ     27000 /* the boards' reference (BIOS PLL_INFO) */
-#define PCICLK_KHZ     33333
+#define REG_UNDECLARED        0x3ff0 /* no block claims it: the doc's "unclaimed" trace example */
+#define SCRATCH2              (SCRATCH_REG0 + 8)
+#define XTALIN_KHZ            27000 /* the boards' reference (BIOS PLL_INFO) */
+#define PCICLK_KHZ            33333
 
 /* The PCI GART window the cases use: Catalyst 6.2's on the 7000 (doc PCI GART). */
 #define GART_LO    0xe4000000u
@@ -896,7 +896,7 @@ bar_size(rr *r)
     if (!rr_case(r, "rreg-bus-bar-size", "dumps; M6 pinout p. 2-26 (ROM 73h AP_SIZE 00: 128 MB): BAR0 F8000008h, BAR1 FFFFFF01h, BAR2 FFFF0000h / FFF80000h, ROM FFFE0001h"))
         return;
     static const u32 reg[7] = { PCI_BAR0, PCI_BAR1, PCI_BAR2, 0x1c, 0x20, 0x24, PCI_ROM };
-    u32 cmd = cfg16(PCI_COMMAND), old[7], got[7], back = 0;
+    u32              cmd = cfg16(PCI_COMMAND), old[7], got[7], back = 0;
     for (u32 i = 0; i < 7; i++)
         old[i] = cfg32(reg[i]);
     plat_cfg_write(PCI_COMMAND, 2, cmd & ~(CMD_IO | CMD_MEM)); /* no decode while a BAR spans the top */
@@ -921,7 +921,7 @@ decode_gate(rr *r)
     if (!rr_case(r, "rreg-bus-decode-gate", "PCI 2.2 COMMAND [1:0]; doc Placing the BARs: memory decode with MEM and a non-zero base, I/O with IO"))
         return;
     u32 cmd = cfg16(PCI_COMMAND), bar2 = cfg32(PCI_BAR2), probe = rr_alloc(r, 4096, 4096);
-    u16 io = (u16) (cfg32(PCI_BAR1) & 0xfffcu);
+    u16 io   = (u16) (cfg32(PCI_BAR1) & 0xfffcu);
     u32 keep = rd(r, BIOS_SCRATCH(1));
     vwr32(r, probe, 0x5252d3c0u);
     plat_cfg_write(PCI_COMMAND, 2, cmd & ~CMD_MEM);
@@ -1002,7 +1002,7 @@ io_bar(rr *r)
 {
     if (!rr_case(r, "rreg-bus-io-bar", "M6 RRG p. 2-14 (IOReg); 7000 POST trace: the 256 ports reach registers 00h-FFh, MM_INDEX/MM_DATA at +0 and +4"))
         return;
-    u16 io = (u16) (cfg32(PCI_BAR1) & 0xfffcu);
+    u16 io  = (u16) (cfg32(PCI_BAR1) & 0xfffcu);
     u32 old = rd(r, BIOS_SCRATCH(1)), index = rd(r, MM_INDEX);
     rr_check(r, "BIOS_0_SCRATCH at port +10h", rd(r, BIOS_SCRATCH(0)), plat_inl((u16) (io + BIOS_SCRATCH(0))));
     plat_outl((u16) (io + BIOS_SCRATCH(1)), 0x52521010u);
@@ -1181,18 +1181,18 @@ config_aper(rr *r)
 {
     if (!rr_case(r, "rreg-bus-config-aper", "M6 RRG p. 2-7; dumps: CONFIG_APER_0/1_BASE, APER_SIZE, REG_1_BASE, REG_APER_SIZE from the BARs, read only; MEMSIZE_EMBEDDED 0"))
         return;
-    static const u32   reg[6]  = { CONFIG_APER_0_BASE, CONFIG_APER_1_BASE,   CONFIG_APER_SIZE,
-                                   CONFIG_REG_1_BASE,  CONFIG_REG_APER_SIZE, CONFIG_MEMSIZE_EMBEDDED };
+    static const u32   reg[6]  = { CONFIG_APER_0_BASE, CONFIG_APER_1_BASE, CONFIG_APER_SIZE,
+                                   CONFIG_REG_1_BASE, CONFIG_REG_APER_SIZE, CONFIG_MEMSIZE_EMBEDDED };
     static const char *name[6] = { "CONFIG_APER_0_BASE = BAR0",
                                    "CONFIG_APER_1_BASE = BAR0 + 64 MB",
                                    "CONFIG_APER_SIZE 64 MB",
                                    "CONFIG_REG_1_BASE = BAR2 + 8000h",
                                    "CONFIG_REG_APER_SIZE 8000h",
                                    "CONFIG_MEMSIZE_EMBEDDED 0" };
-    u32 bar0 = cfg32(PCI_BAR0) & 0xfffffff0u, bar2 = cfg32(PCI_BAR2) & 0xfffffff0u;
-    u32 want[6] = { bar0 & 0xfe000000u, (bar0 + 0x4000000u) & 0xff000000u, 0x04000000u, (bar2 & 0xffff0000u) | 0x8000u,
-                    0x8000u, 0 };
-    u32 kept = 0;
+    u32                bar0 = cfg32(PCI_BAR0) & 0xfffffff0u, bar2 = cfg32(PCI_BAR2) & 0xfffffff0u;
+    u32                want[6] = { bar0 & 0xfe000000u, (bar0 + 0x4000000u) & 0xff000000u, 0x04000000u, (bar2 & 0xffff0000u) | 0x8000u,
+                                   0x8000u, 0 };
+    u32                kept    = 0;
     for (u32 i = 0; i < 6; i++) {
         rr_check(r, name[i], want[i], rd(r, reg[i]));
         kept += rw_reg(r, reg[i], ~want[i]) == want[i];
@@ -1453,7 +1453,7 @@ pll_storage(rr *r)
     rr_check(r, "MCLK_MISC at its reset", 0, misc);
     rr_check_mask(r, "MCLK_MISC CGM_SPARE_RD [21:20] read only", 0x00300000u, misc,
                   rw_pll(r, PLL_MCLK_MISC, misc ^ 0x00300000u));
-    static const u32 write[2] = { PLL_CG_MACRO_WRITE, PLL_DISP_MACRO_WRITE }, data[2] = { PLL_CG_MACRO_DATA, PLL_DISP_MACRO_DATA };
+    static const u32   write[2] = { PLL_CG_MACRO_WRITE, PLL_DISP_MACRO_WRITE }, data[2] = { PLL_CG_MACRO_DATA, PLL_DISP_MACRO_DATA };
     static const char *wname[2] = { "CG_TEST_MACRO_RW_WRITE [27:0] RW", "DISP_TEST_MACRO_RW_WRITE [27:0] RW" };
     static const char *dname[2] = { "CG_TEST_MACRO_RW_DATA read only", "DISP_TEST_MACRO_RW_DATA read only" };
     for (u32 i = 0; i < 2; i++) {
@@ -1710,7 +1710,7 @@ agp_window(rr *r)
     wr(r, SCRATCH2, 0);
     ib_at(r, win, 2);
     rr_cp_wait(r, 2000);
-    u32 ib = rd(r, SCRATCH2);
+    u32 ib  = rd(r, SCRATCH2);
     u32 dst = rr_alloc(r, 64, 16), src = rr_alloc(r, 64, 16);
     rr_vfill32(r, dst, 16, 0xdeadbeefu);
     rr_vfill32(r, src, 16, 0x5252b260u);
@@ -1742,13 +1742,13 @@ pcigart(rr *r)
     wr(r, SCRATCH2, 0);
     ib_at(r, GART_LO + 0x40, 2);
     rr_cp_wait(r, 2000);
-    u32 ib = rd(r, SCRATCH2);
+    u32 ib  = rd(r, SCRATCH2);
     u32 src = rr_alloc(r, 64, 16), dst = rr_alloc(r, 64, 16);
     vram_count(r, src, 0x5252b100u, 4);
     rr_vfill32(r, dst, 16, 0);
     for (u32 i = 0; i < 4; i++)
         put32(g.page[2], 0x100 + 4 * i, 0x5252b200u + i);
-    u32 d[8] = { rr_mc(r, src),  GART_LO + 0x1080, 16, 0, GART_LO + 0x2100, rr_mc(r, dst), DMA_EOL | 16, 0 };
+    u32 d[8] = { rr_mc(r, src), GART_LO + 0x1080, 16, 0, GART_LO + 0x2100, rr_mc(r, dst), DMA_EOL | 16, 0 };
     int ran  = dma_run(r, DMA_GUI, dma_table(r, d, 2), 2000);
     u32 wbad = 0;
     for (u32 i = 0; i < 4; i++)
@@ -1778,12 +1778,12 @@ pcigart_tlb(rr *r)
     put32(g.page[3], 0x10, 0x5252b066u);
     u32 dst = rr_alloc(r, 64, 16);
     rr_vfill32(r, dst, 16, 0);
-    u32 d[4] = { GART_LO + 0x2010, rr_mc(r, dst), DMA_EOL | 4, 0 };
-    u32 t    = dma_table(r, d, 1);
-    int ran  = dma_run(r, DMA_GUI, t, 2000);
+    u32 d[4]  = { GART_LO + 0x2010, rr_mc(r, dst), DMA_EOL | 4, 0 };
+    u32 t     = dma_table(r, d, 1);
+    int ran   = dma_run(r, DMA_GUI, t, 2000);
     u32 first = vrd32(r, dst), addr = rd(r, AIC_TLB_ADDR), data = rd(r, AIC_TLB_DATA), stat = rd(r, AIC_STAT);
     u32 stat_w = rw_reg(r, AIC_STAT, ~stat);
-    g.pt[2]     = rr_sys_bus(r, g.page[3]); /* the entry rewritten with no flush, as Linux does */
+    g.pt[2]    = rr_sys_bus(r, g.page[3]); /* the entry rewritten with no flush, as Linux does */
     vwr32(r, dst, 0);
     dma_run(r, DMA_GUI, t, 2000);
     u32 second = vrd32(r, dst);
@@ -1885,7 +1885,7 @@ surface_macro(rr *r)
     wr(r, SURFACE_CNTL, 0);
     for (u32 i = 0; i < size; i += 4)
         vwr32(r, base + i, 0x52520000u | i);
-    ap1_wr(r, base + 10 * SURF_PITCH + 300, 0x5252b172u); /* Catalyst's example: row 10, column 300 */
+    ap1_wr(r, base + 10 * SURF_PITCH + 300, 0x5252b172u);                    /* Catalyst's example: row 10, column 300 */
     *(volatile u32 *) (r->vram + base + 3 * SURF_PITCH + 254) = 0xd4c3b2a1u; /* across a tile edge */
     wr(r, SURFACE_CNTL, 0x100);
     u32 bad = 0, bad8 = 0;
@@ -2003,7 +2003,8 @@ surface_overlap(rr *r)
     u32 at0 = vrd32(r, base + macro_off(SURF_PITCH, 0, 1)) == 0x5252b077u;
     u32 at1 = vrd32(r, base + macro_off(1024, 768, 0)) == 0x5252b077u;
     surf_restore(r, &s);
-    rr_info(r, "the winner: 0 SURF0, 1 SURF1, FFh neither", at0 ? 0 : at1 ? 1 : 0xff);
+    rr_info(r, "the winner: 0 SURF0, 1 SURF1, FFh neither", at0 ? 0 : at1 ? 1
+                                                                          : 0xff);
     rr_note(r, "which surface wins is open; the doc has the model's first match");
 }
 
@@ -2063,9 +2064,9 @@ dma_table_case(rr *r)
     rr_vfill32(r, dst2, 64, 0);
     for (u32 i = 0; i < 16; i++)
         put32(g.page[0], 0x100 + 4 * i, 0x5252c100u + i);
-    u32 d[8] = { rr_mc(r, src), rr_mc(r, dst), 64, 0, GART_LO + 0x100, rr_mc(r, dst2), DMA_EOL | 64, 0 };
-    u32 t    = dma_table(r, d, 2);
-    int ran  = dma_run(r, DMA_GUI, t, 2000);
+    u32 d[8]  = { rr_mc(r, src), rr_mc(r, dst), 64, 0, GART_LO + 0x100, rr_mc(r, dst2), DMA_EOL | 64, 0 };
+    u32 t     = dma_table(r, d, 2);
+    int ran   = dma_run(r, DMA_GUI, t, 2000);
     u32 table = rd(r, DMA_GUI + DMA_TABLE), act = rd(r, DMA_GUI + DMA_ACT);
     rr_info(r, "DMA_GUI_SRC_ADDR at the end", rd(r, DMA_GUI + DMA_SRC));
     rr_info(r, "DMA_GUI_DST_ADDR at the end", rd(r, DMA_GUI + DMA_DST));
@@ -2084,21 +2085,39 @@ dma_flags(rr *r)
     if (!rr_case(r, "rreg-bus-dma-flags", "M6 RRG p. 2-136: SRC_SWAP, DST_SWAP (1, 2, 3), SAS/DAS a register address, SAIC/DAIC hold the address"))
         return;
     static const u32 data[4] = { 0x11223344u, 0x55667788u, 0x99aabbccu, 0xddeeff00u };
-    u32 src = rr_alloc(r, 16, 16), dst = rr_alloc(r, 6 * 16, 16), b4 = rd(r, BIOS_SCRATCH(4)), b5 = rd(r, BIOS_SCRATCH(5));
+    u32              src = rr_alloc(r, 16, 16), dst = rr_alloc(r, 6 * 16, 16), b4 = rd(r, BIOS_SCRATCH(4)), b5 = rd(r, BIOS_SCRATCH(5));
     for (u32 i = 0; i < 4; i++)
         vwr32(r, src + 4 * i, data[i]);
     rr_vfill32(r, dst, 6 * 16, 0);
     wr(r, BIOS_SCRATCH(4), 0x5252b081u);
     wr(r, BIOS_SCRATCH(5), 0);
     u32 d[24] = {
-        rr_mc(r, src),     rr_mc(r, dst),      DMA_SRC_SWAP(1) | 16,                0,
-        rr_mc(r, src),     rr_mc(r, dst + 16), DMA_SRC_SWAP(2) | 16,                0,
-        rr_mc(r, src),     rr_mc(r, dst + 32), DMA_SRC_SWAP(3) | 16,                0,
-        rr_mc(r, src),     rr_mc(r, dst + 48), DMA_DST_SWAP(2) | 16,                0,
-        BIOS_SCRATCH(4),   rr_mc(r, dst + 64), DMA_SAS | DMA_SAIC | 16,          0,
-        rr_mc(r, src),     BIOS_SCRATCH(5),    DMA_EOL | DMA_DAS | DMA_DAIC | 16,  0,
+        rr_mc(r, src),
+        rr_mc(r, dst),
+        DMA_SRC_SWAP(1) | 16,
+        0,
+        rr_mc(r, src),
+        rr_mc(r, dst + 16),
+        DMA_SRC_SWAP(2) | 16,
+        0,
+        rr_mc(r, src),
+        rr_mc(r, dst + 32),
+        DMA_SRC_SWAP(3) | 16,
+        0,
+        rr_mc(r, src),
+        rr_mc(r, dst + 48),
+        DMA_DST_SWAP(2) | 16,
+        0,
+        BIOS_SCRATCH(4),
+        rr_mc(r, dst + 64),
+        DMA_SAS | DMA_SAIC | 16,
+        0,
+        rr_mc(r, src),
+        BIOS_SCRATCH(5),
+        DMA_EOL | DMA_DAS | DMA_DAIC | 16,
+        0,
     };
-    int ran = dma_run(r, DMA_GUI, dma_table(r, d, 6), 2000);
+    int ran    = dma_run(r, DMA_GUI, dma_table(r, d, 6), 2000);
     u32 bad[4] = { 0, 0, 0, 0 }, held = 0, last = rd(r, BIOS_SCRATCH(5));
     for (u32 i = 0; i < 4; i++) {
         for (u32 code = 1; code <= 3; code++)
@@ -2122,10 +2141,10 @@ dma_irq(rr *r)
 {
     if (!rr_case(r, "rreg-bus-dma-irq", "M6 RRG p. 2-137: a table's EOL raises GUIDMA_STAT or VIDDMA_STAT unless that descriptor has INTDIS"))
         return;
-    static const u32 chan[2] = { DMA_GUI, DMA_VID };
+    static const u32   chan[2]  = { DMA_GUI, DMA_VID };
     static const char *quiet[2] = { "GUI table with INTDIS: GUIDMA_STAT stays clear", "video table with INTDIS: VIDDMA_STAT stays clear" };
-    static const char *loud[2] = { "GUI table without INTDIS: GUIDMA_STAT latches", "video table without INTDIS: VIDDMA_STAT latches" };
-    u32 src = rr_alloc(r, 16, 16), dst = rr_alloc(r, 16, 16);
+    static const char *loud[2]  = { "GUI table without INTDIS: GUIDMA_STAT latches", "video table without INTDIS: VIDDMA_STAT latches" };
+    u32                src = rr_alloc(r, 16, 16), dst = rr_alloc(r, 16, 16);
     for (u32 c = 0; c < 2; c++) {
         u32 bit = dma_int(chan[c]), v = 0x5252b082u + (c << 8);
         vwr32(r, src, v);
@@ -2134,7 +2153,7 @@ dma_irq(rr *r)
         wr(r, GEN_INT_STATUS, bit);
         wr(r, chan[c] + DMA_TABLE, rr_mc(r, dma_table(r, d, 1)));
         int moved = vram_wait(r, dst, v, 2000);
-        u32 st = rd(r, GEN_INT_STATUS) & bit;
+        u32 st    = rd(r, GEN_INT_STATUS) & bit;
         d[2] &= ~DMA_INTDIS;
         int raised = dma_run(r, chan[c], dma_table(r, d, 1), 2000);
         rr_check(r, c ? "the video table moved its dword" : "the GUI table moved its dword", 1, (u32) moved);
@@ -2291,7 +2310,7 @@ bios_scratch(rr *r)
         return;
     static const u32 reg[10] = { BIOS_SCRATCH(0), BIOS_SCRATCH(1), BIOS_SCRATCH(2), BIOS_SCRATCH(3), BIOS_SCRATCH(4),
                                  BIOS_SCRATCH(5), BIOS_SCRATCH(6), BIOS_SCRATCH(7), MEDIA_0_SCRATCH, MEDIA_1_SCRATCH };
-    u32 bad = 0, media = 0;
+    u32              bad = 0, media = 0;
     for (u32 i = 0; i < 10; i++) {
         bad += rw_reg(r, reg[i], 0x55555555u) != 0x55555555u;
         bad += rw_reg(r, reg[i], 0xaaaaaaaau) != 0xaaaaaaaau;
@@ -2469,7 +2488,7 @@ pci_status(rr *r)
     mc_save(r, &s);
     mc_narrow(r);
     wr(r, AIC_CNTL, 0); /* no GART, nothing dropped: MC 40000000h goes to the bus as it is */
-    u32 dst = rr_alloc(r, 16, 16);
+    u32 dst  = rr_alloc(r, 16, 16);
     u32 d[4] = { 0x40000000u, rr_mc(r, dst), DMA_EOL | 4, 0 };
     int ran  = dma_run(r, DMA_GUI, dma_table(r, d, 1), 1000);
     mc_restore(r, &s);

@@ -204,16 +204,17 @@ plat_us(void)
     return (u32) tv[0] * 1000000u + (u32) tv[1];
 }
 
-/* The runner (vmrun.py) pauses the machine on the line and saves the screen; the hold covers the line's trip, as
-   the Linux jobs' shot() does. */
+/* The runner (vmrun.py) saves the screen when it reads the line, up to 0.1 s of real time later. A sleeping guest's
+   clock runs well ahead of real time (a 2 s sleep let later states into the shots), so the hold is busy: 3 s of
+   guest time. */
 void
 plat_shot(const char *what)
 {
-    long ts[2] = { 2, 0 };
     e9("SHOT ");
     e9(what);
     plat_outb(0xe9, '\n');
-    sys3(SYS_NANOSLEEP, (long) ts, 0, 0);
+    for (u32 t0 = plat_ms(); plat_ms() - t0 < 3000;)
+        ;
 }
 
 int

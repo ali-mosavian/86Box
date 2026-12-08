@@ -59,7 +59,7 @@ typedef struct rr {
 /* ---- platform (rreg_linux.c) ---- */
 
 void plat_log(const char *text);  /* one line: the log file, stdout and port E9 ("rreg " first) */
-void plat_shot(const char *what); /* "SHOT what" on port E9: the host saves the screen; returns once it can have */
+void plat_shot(const char *what); /* "SHOT what" on port E9: the host saves the screen; returns 3 s guest time later */
 u32  plat_ms(void);               /* a monotonic millisecond count (the guest's clock) */
 u8   plat_inb(u16 port);
 void plat_outb(u16 port, u8 value);
@@ -253,7 +253,7 @@ typedef struct rr_block {
 extern const rr_block rr_blocks[];
 
 void rr_cases_core(rr *r);   /* rreg_core_cases.c: the board's identity and the core's own checks */
-void rr_cases_bus(rr *r);    /* rreg_bus.c: configuration space, apertures, clocks, MC, GART, surfaces, DMA, interrupts */
+void rr_cases_bus(rr *r);    /* rreg_bus.c: config space, apertures, clocks, MC, GART, surfaces, DMA, interrupts */
 void rr_cases_cp(rr *r);     /* rreg_cp.c: the command processor, the RBBM, synchronisation, engine time */
 void rr_cases_2d(rr *r);     /* rreg_2d.c: surfaces, coordinates, scissors, datatypes, ROP3, sources, brushes */
 void rr_cases_2dpkt(rr *r);  /* rreg_2dpkt.c: host data, compare, CLUT, triggers, lines and the 2D packets */
