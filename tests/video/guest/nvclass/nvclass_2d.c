@@ -1240,22 +1240,31 @@ static void suite_dvd(nvc *n, u32 cls, int phase)
 
 /* ---- classes without documented methods: allocation, binding, NOP and one probe per method ---- */
 
+static u32 sw_object(nvc *n, u32 cls);
+static int sw_step(nvc *n, u32 mthd, u32 data);
+
+/* 67h's methods all run in the RM, whose notifier for it is at least 90h bytes (class046SetNotifyCtxDma), more than
+   the front ends' 20h: its probe binds the software-method notifier and checks each step through it. */
 static void case_probe(nvc *n, u32 cls, const u32 *mthds, const u32 *data, unsigned count)
 {
-    u32      h;
-    unsigned i;
+    const int sw = cls == 0x67;
+    u32       h;
+    unsigned  i;
     nvc_case_begin(n, "%02X-methods", cls);
-    h = nvc_object_get(n, cls, 0);
+    h = sw ? sw_object(n, cls) : nvc_object_get(n, cls, 0);
     if (!h) {
         nvc_case_skip(n, "class refused");
         return;
     }
-    nvc_bind(n, OBJ, h);
+    if (!sw)
+        nvc_bind(n, OBJ, h);
     nvc_m(n, OBJ, 0x100, 0);
     if (n->rm->kick(n) < 0)
         n->case_methods = -1;
     for (i = 0; i < count && n->case_methods != -1; i++) {
-        if (mthds[i] == 0x180) {
+        if (sw) {
+            sw_step(n, mthds[i] == 0x180 ? 0x100 : mthds[i], data[i]);
+        } else if (mthds[i] == 0x180) {
             nvc_use(n, OBJ, h);
             nvc_sync(n, OBJ, "0180=notify");
         } else {
@@ -1473,8 +1482,10 @@ static void s_12(nvc *n, int phase)
 }
 static void s_ops(nvc *n, int phase)
 {
-    /* NV1-style operation objects (10h clip, 11h blend, 13h ROP, 15h chroma, 67h premultiplied blend): the
-       chapter documents no methods, so each takes the bind, NOP, its notifier and the former patchcord method. */
+    /* NV1-style operation objects (10h clip, 11h blend, 13h ROP, 15h chroma): the chapter documents no methods, so
+       each takes the bind, NOP, its notifier and the former patchcord method. 67h, the RM's LUT, cursor and DAC class,
+       takes the bind, NOP and its notifier alone: 200h is not among its methods (the RM answers a missing method),
+       and 300h-30Ch set the desktop's image (class067SetImageValues). */
     static const u32 cls[] = { 0x10, 0x11, 0x13, 0x15, 0x67 };
     static const u32 m[]   = { 0x180, 0x200, 0x300 };
     static const u32 d[]   = { 0, 0, 0 };
@@ -1482,7 +1493,7 @@ static void s_ops(nvc *n, int phase)
     if (phase != 1)
         return;
     for (i = 0; i < 5; i++)
-        case_probe(n, cls[i], m, d, 3);
+        case_probe(n, cls[i], m, d, cls[i] == 0x67 ? 1 : 3);
 }
 static void s_alias(nvc *n, int phase)
 {
@@ -1974,12 +1985,20 @@ static void case_rect_beta(nvc *n, u32 cls, u32 sfmt, u32 beta)
 /* The RM's own classes 67h (video LUT, cursor and DAC) and 7Ah (video overlay) run every method in the RM, which
    writes their notifiers itself: it takes a notifier DMA of at least 90h bytes for 67h (class046SetNotifyCtxDma,
    dmaValidateXlate) and 30h for 7Ah (class07ASetNotifyCtxDma), more than the front ends' 20h. These cases give it
-   the test VRAM DMA, whose first 100h bytes they keep for the notifiers (the RM fills notifier 0 at offset 0).
+   the test system memory, or the test VRAM where a front end has none, and keep its first 100h bytes for the
+   notifiers (the RM fills notifier 0 at offset 0). The 71.x RMs write such a notifier only through the context
+   DMA's kernel mapping (Linux 71.86's notifyFillNotifier, _nv002906rm, asks the DMA engine's _nv005266rm for it),
+   which a context DMA on the client's frame-buffer memory lacks: with the test VRAM no notifier comes there.
    sw_method arms NOTIFY (104h), sends one method and returns the status the RM wrote for it (notifyMethodComplete:
    the method's own result), or -1 when none came. */
+static nvc_mem *sw_notes(nvc *n)
+{
+    return n->sys.size ? &n->sys : &n->vram;
+}
+
 static int sw_method(nvc *n, u32 mthd, u32 data)
 {
-    volatile u8 *note = n->vram.cpu;
+    volatile u8 *note = sw_notes(n)->cpu;
     u32          start;
     if (n->skipping || n->dead || n->case_lost)
         return -1;
@@ -2030,27 +2049,29 @@ static int sw_step(nvc *n, u32 mthd, u32 data)
     return r;
 }
 
-/* Binds an RM class at OBJ with the test VRAM DMA as its notifier. */
+/* Binds an RM class at OBJ with the notifier memory's DMA, whose first 100h bytes it keeps. */
 static u32 sw_object(nvc *n, u32 cls)
 {
     u32         h = nvc_object_get(n, cls, 0);
     nvc_object *o;
     if (!h)
         return 0;
+    if (n->sys.size)
+        nvc_sys_alloc(n, 0x100, 256);
+    else
+        nvc_vram_alloc(n, 0x100, 256);
     nvc_bind(n, OBJ, h);
     o = nvc_object_rec(n, h);
     if (o)
         o->notify_bound = 1;
-    nvc_m(n, OBJ, 0x180, n->vram.handle);
+    nvc_m(n, OBJ, 0x180, sw_notes(n)->handle);
     return h;
 }
 
-/* 67h's NOP with a notifier the RM accepts: the RM completes it (the 67-methods case gives it the 20h-byte notifier,
-   which class046SetNotifyCtxDma refuses, so no notifier comes there). */
+/* 67h's NOP with a notifier the RM accepts: the RM completes it. */
 static void case_lut_cursor_notify(nvc *n)
 {
-    nvc_case_begin(n, "67-notify-vram");
-    nvc_vram_alloc(n, 0x100, 256);
+    nvc_case_begin(n, "67-notify");
     if (!sw_object(n, 0x67)) {
         nvc_case_skip(n, "class refused");
         return;
@@ -2093,14 +2114,13 @@ static void case_overlay_stop_once(nvc *n)
     u32              data[9], img, i, grey = 0x80808080u;
     const u32        format = 1u << 16 | 64; /* YUY2 (nouveau's FORMAT_COLOR_LE_CR8YB8CB8YA8), pitch 64 */
     nvc_case_begin(n, "7A-stop-once");
-    nvc_vram_alloc(n, 0x100, 256);
-    img = nvc_vram_alloc(n, 64 * 16, 256);
-    for (i = 0; i < 16 * 16; i++)
-        nvc_vram_write(n, img + 4 * i, &grey, 4);
     if (!sw_object(n, 0x7A)) {
         nvc_case_skip(n, "class refused");
         return;
     }
+    img = nvc_vram_alloc(n, 64 * 16, 256);
+    for (i = 0; i < 16 * 16; i++)
+        nvc_vram_write(n, img + 4 * i, &grey, 4);
     /* class07AGetOffset fills notifier 0 only when 180h took the DMA: no notifier here means none will come */
     if (sw_step(n, 0x2FC, 0)) {
         nvc_case_end(n, 0);

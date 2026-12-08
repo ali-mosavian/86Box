@@ -1033,6 +1033,20 @@ Nouveau's CACHE_ERROR handler, in order:
 | 7 | `3258h` = 0 | Drop the lookup result |
 | 8 | `3220h` bit 0 = 1, `3250h` = 1 | Restart pusher and puller |
 
+NVIDIA's resource managers run the RM's own classes this way, for example
+`67h` (LUT, cursor and DAC) and `7Ah` (overlay). The method goes to the
+class's handler (29.57 `classSoftwareMethod`), and `notifyMethodComplete`
+then writes the notifier that `0104h` armed. `180h` takes a notifier DMA of
+at least 90h bytes for `67h` (`class046SetNotifyCtxDma`) and 30h for `7Ah`
+(`class07ASetNotifyCtxDma`). A smaller DMA, such as a 20h-byte one, is
+refused with status 2000h, and no notifier follows. The 71.x RMs write that
+notifier only through the context DMA's kernel mapping: Linux 71.86's
+`_nv002906rm` asks the DMA engine's `_nv005266rm` for it and writes nothing
+when that fails. A context DMA on a client's frame-buffer memory (class
+`40h`) has no kernel mapping, so 71.84, 71.89 and 71.86 never complete a
+`67h` or `7Ah` notifier there. 3.68, 5.32 and 6.50 do. The class programs
+keep these notifiers in system memory.
+
 Nouveau's DMA_PUSHER handler reads DMA_GET, DMA_PUT, DMA_PUSH and DMA_STATE,
 discards the rest of the stream with DMA_GET = DMA_PUT when they differ, then
 writes DMA_STATE = 0, DMA_PUSH = 1 and acknowledges INTR bit 12. To resume
