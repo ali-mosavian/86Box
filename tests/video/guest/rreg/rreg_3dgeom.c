@@ -1606,7 +1606,7 @@ e_prim_strip(rr *r)
 {
     g3 g;
     if (!rr_case(r, "rreg-e-prim-strip", "3D chapter Primitive types: TRI_STRIP (i, i+1, i+2), odd (i+1, i, i+2) "
-                                         "(Mesa r100); winding open"))
+                                         "(Mesa r100); odd triangles keep the winding (Mesa culls GL strips)"))
         return;
     if (!g3_open(r, &g, 64, 64, CFMT_ARGB8888))
         return;
@@ -1624,14 +1624,17 @@ e_prim_strip(rr *r)
         ref_tri(t, five[c]);
     }
     ref_check(r, &g, "strip");
-    /* back faces culled, then front faces: a strip whose triangles all wind alike leaves all or none */
-    rr_note(r, "strip winding is open on hardware (the doc's Open hardware checks): pixels drawn logged");
+    /* back faces culled, then front faces: the triangles all wind alike, clockwise being
+       front all are backs, so none drawn, then all (Mesa radeon_swtcl.c hw_prim,
+       radeon_state.c radeonFrontFace) */
+    const u32 all = count_not(r, &g, 0);
     for (u32 k = 0; k < 2; k++) {
         g3_clear(r, &g, 0);
         reg(r, SE_CNTL, SE_FLAT_LAST & ~(k ? SE_FFACE(3) : SE_BFACE(3)));
         g3_draw(r, OP_IMMD, FMT_D3D, VF_IMMD | PRIM_STRIP, v, 5);
         g3_sync(r);
-        rr_info(r, k ? "fronts culled: pixels drawn" : "backs culled: pixels drawn", count_not(r, &g, 0));
+        rr_check(r, k ? "fronts culled: pixels drawn" : "backs culled: pixels drawn", k ? all : 0,
+                 count_not(r, &g, 0));
     }
     g3_close(r);
 }

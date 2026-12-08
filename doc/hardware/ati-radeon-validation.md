@@ -44,7 +44,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `cp_tests`, `cp_wait_tests`, `ov0_flip_wait_tests` | Ring, indirect buffers, microcode RAM, PM4 types, WAIT_UNTIL (the overlay flip too), scratch writeback |
 | `max_fetch_tests` | CP_RB_CNTL MAX_FETCH kept; a ring runs alike under each fetch size |
 | `wait_for_idle_packet_tests` | PACKET3 26h met as it runs: the packet behind it lands with the engine time before it |
-| `threed_cache_ctlstat_tests` | RB3D_DSTCACHE_CTLSTAT and RB3D_ZCACHE_CTLSTAT: Linux's ring flush, busy bits reading 0 |
+| `threed_cache_ctlstat_tests` | RB3D_DSTCACHE_CTLSTAT and RB3D_ZCACHE_CTLSTAT: Linux's ring flush and the UMS DRM's read-modify-write flush, busy bits reading 0 on both boards |
 | `rptr_copy_tests` | The RPTR copy per RB_BLKSZ block and as the ring empties |
 | `buf_swap_vram_tests` | BUF_SWAP on system memory only: a ring in video memory unswapped, its IB in the GART swapped |
 | `wptr_delay_tests` | CP_RB_WPTR_DELAY's timer and limit on WPTR writes |
@@ -100,9 +100,17 @@ documents; each fixed gap added a check that failed before its fix.
 | `threed_mmio_draw_tests` | MMIO draws as the X server's EXA composite draws without the CP: SE_VTX_FMT, SE_VF_CNTL with WALK 3, then each vertex dword to SE_PORT_DATA0; a new SE_VF_CNTL restarts the draw |
 | `threed_walk0_tests` | PRIM_WALK 0, which the Linux command checker refuses, draws nothing from arrays or the packet; WALK 3 draws |
 | `threed_w_buffer_tests` | The W buffer as ATI's drivers set it: DEPTH_FORMAT 7, 9 and 11, W far in SE_W0_RANGE under W0_NORMALIZE, the 16-bit Z-mask clear in 16-bit words; W picks the nearer W where a Z buffer picks the nearer z |
+| `threed_vertex_order_tests` | FPSPEC and FPFOG between the diffuse colour and ST0 |
+| `threed_strip_winding_tests` | A culled strip draws all its triangles or none |
+| `threed_snap_tests` | ROUND_MODE and ROUND_PREC snapping |
+| `threed_fill_rule_tests` | The top-left fill rule |
+| `threed_dxt35_tests` | DXT23 and DXT45 colours and alpha |
+| `threed_color_format_tests` | Colour formats 3, 7, 8 and 15 |
 | `threed_setup_tests` … `threed_vertex_buffer_tests` (23 functions) | Setup, threads, depth and Z-mask, rectangles, pixel pipe, textures, routes, combine units, AGP textures, bump maps, three units and three blend stages, cube maps, mip levels, DXT and tiling, YUV and NPOT textures, planar YUV, perspective, vertex buffers |
 | `tcl_port_tests`, `tcl_draw_tests`, `tcl_clip_tests`, `tcl_ucp_model_tests`, `tcl_guard_tests`, `tcl_cull_tests`, `tcl_fog_tests`, `tcl_blend_tests`, `tcl_tween_tests`, `tcl_texgen_tests`, `tcl_light_tests`, `tcl_twoside_tests` | TCL memories, transform, clipping, model-space user planes, guard band, culling, fog, vertex blending, tweening, texture coordinate generation, lighting, two-sided lighting |
 | `engine_time_tests` | The time the 2D and 3D engines take, the CP hold |
+| `wait_for_idle_tests` | 26h as XP's fence: the scratch writes behind it land when the engines are done |
+| `isync_trig3d_tests` | ISYNC TRIG3D_IDLE2D on every 3D trigger; a 3D trigger in the ring after a 2D fill |
 | `trace_tests` | `BOX_VIDEO_TRACE` output and loop folding |
 
 `RADEON_JIT=verify` draws through both gfx3d's span compiler and its interpreter, on one thread, compares the bytes

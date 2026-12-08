@@ -960,8 +960,10 @@ radeon_3d_packet3(radeon_t *dev, uint32_t hdr, const uint32_t *pl, uint32_t coun
             }
             return 1;
         case OP_RNDR_GEN_INDX:
-            /* the vertices' address, their count, VTX_FMT, VF_CNTL, the
-               indices: an array of whole vertices */
+            /* the vertices' address, the highest index (the DRM
+               checker's bound, Linux r100.c r100_packet3_check; Mesa
+               7.7.1 sends 0 and draws, so not a limit), VTX_FMT,
+               VF_CNTL, the indices: an array of whole vertices */
             if (count >= 4) {
                 const uint8_t             size  = (uint8_t) vertex_dwords(pl[2]);
                 const struct radeon_array whole = { pl[0], size, size };

@@ -482,10 +482,10 @@ pitch-offset, colours, coordinates) are in [2D](ati-radeon-2d.md); VTX_FMT, VF_C
 | 19h | NEXT_CHAR | y << 16 \| x, h << 16 \| w, host data | XP in-box glyphs, after an empty 94h |
 | 1Dh | PLY_NEXTSCAN | h << 16 \| top, then (end << 16 \| start) dashes | – |
 | 1Eh | SET_SCISSORS | SC_TOP_LEFT, SC_BOTTOM_RIGHT | XP in-box |
-| 23h | 3D_RNDR_GEN_INDX_PRIM | [0] MC address of the vertices, [1] vertex count (KMS: largest index), [2] VTX_FMT, [3] VF_CNTL, then 16-bit indices two to a dword, the first in the low half | Mesa R100 under Linux (every draw); R100 and R200 only (Linux) |
+| 23h | 3D_RNDR_GEN_INDX_PRIM | [0] MC address of the vertices, [1] the largest index (KMS checker; Mesa 7.7.1 sends 0 and draws, so not a limit), [2] VTX_FMT, [3] VF_CNTL, then 16-bit indices two to a dword, the first in the low half | Mesa R100 under Linux (every draw); R100 and R200 only (Linux) |
 | 24h | LOAD_MICROCODE | unknown | Named only |
 | 25h | (unnamed) | Laid out as 29h: VTX_FMT, VF_CNTL, vertices | Catalyst 6.2 OpenGL; 7189 depth-box clears; Catalyst 6.11 menu fade |
-| 26h | WAIT_FOR_IDLE | COUNT + 1 dwords; the stream goes on once the engines are idle (Linux radeon_drv.h) | In the Linux UMS allow-list; ATI's XP 2D, Direct3D and OpenGL drivers (decompiled) |
+| 26h | WAIT_FOR_IDLE | One dword (0, 11111111h); the stream goes on once the engines are idle: the CP holds every packet until the engines are done, so the next one waits as 26h asks (`wait_for_idle_packet_tests`, `wait_for_idle_tests`) | XP 2D fence (sub_360DA), XP Direct3D FastZClear, ATI OpenGL (decompiled); Linux radeon_drv.h, UMS allow-list |
 | 28h | 3D_DRAW_VBUF | [0] VTX_FMT, [1] VF_CNTL; vertices from the 2Fh arrays | Mesa (non-default path) |
 | 29h | 3D_DRAW_IMMD | [0] VTX_FMT, [1] VF_CNTL (walk 3), then vertices | Catalyst and XP in-box Direct3D; Linux UMS depth clear; EXA Composite |
 | 2Ah | 3D_DRAW_INDX | [0] VTX_FMT, [1] VF_CNTL (walk 1), then 16-bit indices two to a dword | Mesa (non-default path) |
@@ -831,6 +831,8 @@ The tests are in `tests/video/ati/vid_ati_radeon_test.c` and run as the `ATI.Rad
 | `wait_for_idle_packet_tests` | 26h after a fill: the scratch write behind it lands with the fill's engine time, the engines idle |
 | `threed_cache_ctlstat_tests` | RB3D_DSTCACHE_CTLSTAT and RB3D_ZCACHE_CTLSTAT: Linux's flush from the ring, DC_BUSY and ZC_BUSY reading 0 |
 | `hdp_tests` | HOST_PATH_CNTL from the ring as Linux's HDP flush writes it |
+| `wait_for_idle_tests` | XP's 26h fence: SCRATCH_REG0-1 behind a 2D fill and 26h land when the fill's time is up |
+| `isync_trig3d_tests` | TRIG3D_IDLE2D holds each 3D trigger while 2D works, not while 3D does; in the ring a 3D trigger lands after the 2D fill |
 | `dma_tests` | GUI and video DMA tables, DTAQ_AVAIL 2 and 8, register-space destinations, end-of-table interrupts |
 | `irq_tests` | GEN_INT latching, enables, W1C and SW_INT_SET |
 | `address_space_tests` | MC routing of the addresses the CP and DMA use |

@@ -148,7 +148,9 @@ Reset is the model's (hardware: undefined, see above). Offsets and names follow 
 radeon_drv.h and xf86-video-ati radeon_reg.h; SCISSOR_TL/BR_n and AUX_SCISSOR_CNTL carry their R200 names
 (xf86-video-ati `R200_RE_SCISSOR_*`, `R200_RE_AUX_SCISSOR_CNTL`), but Catalyst writes them on the RV100 (trace).
 Catalyst 6.2 also writes 1D60h, 2D64h and 3260h, whose meaning is unknown; the model keeps what
-is written. The cache CTLSTAT registers read 0 in the model (their flush is done when written). The model takes
+is written. The cache CTLSTAT registers read 0 in the model (their flush is done when written), so the DRM's flush,
+which polls DC_BUSY until clear, ends at its first read (Linux radeon_cp.c radeon_do_pixcache_flush;
+`threed_cache_ctlstat_tests`). The model takes
 the FOG_3D_TABLE_* and cube-offset registers as plain storage too.
 
 ## Vertex input
@@ -196,7 +198,7 @@ weight.
 | 5 | N0 | Mesa radeon_maos_vbtmp.h; 7189 Direct3D lit draws of 80040088h draw right with it here |
 | 6 | FPCOLOR, then FPALPHA | Catalyst 6.2 OpenGL trace |
 | 7 | PKCOLOR | all Direct3D traces |
-| 8 | FPSPEC, FPFOG | Mesa's TCL arrays (radeon_maos_arrays.c) |
+| 8 | FPSPEC, FPFOG | Mesa's TCL arrays (radeon_maos_arrays.c); `threed_vertex_order_tests` |
 | 9 | PKSPEC | Catalyst 6.2 Direct3D (800005C9h), Mesa radeon_swtcl.c |
 | 10 | ST0, Q0; ST1, Q1; ST2, Q2; ST3, Q3 | Catalyst 6.2 OpenGL (Q0 after ST0, 80004387h adds S1 T1 Q1); 3DMark99 (three sets) |
 | 11 | XY1, Z1, W1, N1 | after PKCOLOR in both Direct3D drivers' tween draws (D8040008h, two arrays of 7 and 6 dwords); after the texture sets inferred |
@@ -252,7 +254,7 @@ TCL: Mesa on the R100), 0164h (list, Radeon, RGBA: Mesa on the RV100), 0138h and
 | 3 | LINE_STRIP | ≥ 2 | each vertex to the next |
 | 4 | TRI_LIST | multiple of 3 | triples |
 | 5 | TRI_FAN | ≥ 3 | (0, i, i+1) |
-| 6 | TRI_STRIP | ≥ 3 | (i, i+1, i+2) for even i, (i+1, i, i+2) for odd i |
+| 6 | TRI_STRIP | ≥ 3 | (i, i+1, i+2) for even i, (i+1, i, i+2) for odd i: the strip's winding, as Mesa's hardware-culled GL strips need (radeon_swtcl.c, radeon_state.c; `threed_strip_winding_tests`) |
 | 7 | TRI_TYPE_2 (X: TRIANGLE_FLAG) | — | nothing |
 | 8 | RECT_LIST | multiple of 3 | [rectangles](#rectangle-lists) |
 | 9 | 3VRT_POINT_LIST | multiple of 3 | nothing |
@@ -298,7 +300,7 @@ Traced values: 00000003h (Catalyst and XP Direct3D: screen coordinates, W0 = RHW
 | 24 | VPORT_XY_XFORM_ENABLE | Apply the X and Y viewport |
 | 25 | VPORT_Z_XFORM_ENABLE | Apply the Z viewport |
 | 27 | VTX_PIX_CENTER | 0 Direct3D, 1 OpenGL |
-| [29:28] | ROUND_MODE | 0 truncate, 1 round, 2 round to even, 3 round to odd |
+| [29:28] | ROUND_MODE | 0 truncate, 1 round, 2 round to even, 3 round to odd (Mesa radeon_reg.h; `threed_snap_tests`) |
 | [31:30] | ROUND_PREC | 0 1/16, 1 1/8, 2 1/4, 3 1/2 pixel |
 
 | Value | Decoded | Driver |
@@ -356,9 +358,9 @@ the 2D engine ([2D](ati-radeon-2d.md)).
 
 | Opcode | Name | Payload | Users | Model |
 | --- | --- | --- | --- | --- |
-| 23h | 3D_RNDR_GEN_INDX_PRIM | [0] MC address of whole vertices, [1] vertex count, [2] VTX_FMT, [3] VF_CNTL, [4..] indices for WALK 1 | Mesa 7.7.1, every draw ([1] = 0 in the trace) | stride = vertex size; [1] ignored |
+| 23h | 3D_RNDR_GEN_INDX_PRIM | [0] MC address of whole vertices, [1] the highest index (the DRM checker's bound, Linux r100.c), [2] VTX_FMT, [3] VF_CNTL, [4..] indices for WALK 1 | Mesa 7.7.1, every draw ([1] = 0 in the trace, and it draws) | stride = vertex size; [1] ignored |
 | 25h | (no open-source name) | as 29h | Catalyst 6.2 OpenGL, every draw; 7189 OpenGL non-TCL draws; XP Catalyst 6.11 menu fade | as 29h |
-| 26h | WAIT_FOR_IDLE | none known | DRM allows it | nothing to wait for |
+| 26h | WAIT_FOR_IDLE | one dword: 0 before the XP 2D driver's SCRATCH_REG0-1 fence (sub_360DA), 11111111h after XP Direct3D's FastZClear and in ATI's OpenGL | ATI's XP 2D, Direct3D and OpenGL drivers; DRM allows it | nothing more: the CP holds every packet until the engines are done (`wait_for_idle_tests`) |
 | 28h | 3D_DRAW_VBUF | [0] VTX_FMT, [1] VF_CNTL, [2..] indices for WALK 1 | Mesa non-legacy path (WALK 2); 7189 OpenGL with WALK 1 and indices | vertices from the 2Fh arrays |
 | 29h | 3D_DRAW_IMMD | [0] VTX_FMT, [1] VF_CNTL (WALK 3), [2..] vertices; count = 2 + n·size | Catalyst and XP Direct3D, DRM depth clear, xf86-video-ati | as given |
 | 2Ah | 3D_DRAW_INDX | [0] VTX_FMT, [1] VF_CNTL (WALK 1), [2..] indices; count = 2 + ceil(n/2) | Mesa; 7189 Direct3D | vertices from the 2Fh arrays |
@@ -580,8 +582,8 @@ Traced values: 80008803h (256×256 ARGB1555, XP in-box on AGP memory), 86h and C
 | 11 | YVYU422 | 2 | bytes U Y0 V Y1; X uses it for UYVY | drawn |
 | 12 | DXT1 | 8 a 4×4 block | KMS: at least 4 blocks wide | drawn |
 | 13 | — | | KMS checker: invalid | not drawn |
-| 14 | DXT23 | 16 a block | KMS: at least 2 blocks wide | drawn |
-| 15 | DXT45 | 16 a block | KMS: at least 2 blocks wide | drawn |
+| 14 | DXT23 | 16 a block | KMS: at least 2 blocks wide | drawn as DXT3 (`threed_dxt35_tests`) |
+| 15 | DXT45 | 16 a block | KMS: at least 2 blocks wide | drawn as DXT5 (`threed_dxt35_tests`) |
 | 16, 17 | SHADOW16, SHADOW32 | 2, 4 | depth textures | not drawn |
 | 18 | DUDV88 | 2 | bump map (Mesa name) | drawn as 20 |
 | 19 | LDUDV655 | 2 | bump map with a luminance (Mesa name) | not drawn |
@@ -833,15 +835,15 @@ dither, Z, RGB565, ZBLOCK16), 1801h (XP Catalyst 6.11: blend, ARGB8888), 8002h (
 | COLOR_FORMAT | Format | Bytes | Model |
 | --- | --- | --- | --- |
 | 2 | CI8 | 1 | not drawn |
-| 3 | ARGB1555 | 2 | drawn |
+| 3 | ARGB1555 | 2 | drawn (`threed_color_format_tests`) |
 | 4 | RGB565 | 2 | drawn |
 | 6 | ARGB8888 | 4 | drawn |
-| 7 | RGB332 | 1 | drawn |
-| 8 | Y8 | 1 | drawn |
+| 7 | RGB332 | 1 | drawn (`threed_color_format_tests`) |
+| 8 | Y8 | 1 | drawn; a grey's level checked (`threed_color_format_tests`), other colours open |
 | 9 | RGB8 | 1 | not drawn; X and Mesa use it for A8 targets (alpha written to red) |
 | 11, 12 | YUV422_VYUY, YUV422_YVYU | | not drawn |
 | 14 | aYUV444 | | not drawn; the KMS checker rejects it |
-| 15 | ARGB4444 | 2 | drawn |
+| 15 | ARGB4444 | 2 | drawn (`threed_color_format_tests`) |
 
 COLORPITCH 10380h is a macro-tiled 896-pixel buffer (Catalyst 6.2 and XP in-box Direct3D at 800×600). The model
 draws nothing when the format is not drawn or the colour offset lies outside MC_FB_LOCATION's window.
@@ -1401,6 +1403,10 @@ The 3D functions:
 | `threed_fog_source_tests` | FOG_USE 0 under vertex fog fogs by the specular alpha (0, 80h, FFh) |
 | `threed_fog_table_tests` | The XP driver's table load through 1D50h/1D54h; table fog by depth under a Z buffer, an index restart, FOG_USE 3, none under a W buffer |
 | `threed_texture_tests` | Micro-tiled RGB565 texture |
+| `threed_vertex_order_tests` | FPSPEC and FPFOG after the diffuse colour, before ST0: the specular colour added, the texel S and T pick |
+| `threed_strip_winding_tests` | A culled strip's three triangles: none with back faces culled, all with front faces culled |
+| `threed_snap_tests` | ROUND_MODE and ROUND_PREC: a left edge at 10.25 and 10.0625 under each mode and step |
+| `threed_fill_rule_tests` | Centres on top and left edges drawn, on right and bottom not; a shared diagonal drawn once |
 | `threed_wrapen_tests` | WRAPEN_S and WRAPEN_T alone and together: S and T from 0.875 to 0.125 run through 1.0; a line too |
 | `threed_border_mode_tests` | CLAMP 6 and 7 with BORDER_MODE read the border colour past S or T 1; 6 without it the last texel |
 | `threed_route_tests` | ST_ROUTE and a texture behind the GART |
@@ -1412,22 +1418,26 @@ The 3D functions:
 | `threed_temp_tests` | T0-T2_EQ_TCUR: a stage's output read as T0 (textured) and T1 (not), CURRENT too, kept past a later stage, the alpha alone, a DOT3 sum in T0's alpha |
 | `threed_mixed_level_tests`, `threed_padded_level_tests`, `threed_level_tests` | Level offsets, pitches and tilings |
 | `threed_dxt_tiled_tests` | DXT levels in tiles |
+| `threed_dxt35_tests` | DXT23 and DXT45 blocks: four colours with c0 < c1, DXT3's 4-bit alpha, DXT5's eight-level alpha |
 | `threed_yuv_texture_tests`, `threed_planar_yuv_texture_tests` | 4:2:2 byte orders, planar 4:2:0 |
 | `threed_npot_texture_tests` | NON_POWER2 size and pitch |
 | `threed_perspective_tests` | PERSPECTIVE_ENABLE on and off |
 | `threed_stipple_tests` | The polygon stipple RAM through RE_STIPPLE_ADDR/DATA, RE_MISC offsets, little and big bit order, the 1CC4h alias |
 | `threed_line_pattern_tests` | RE_LINE_PATTERN's bits, repeat counts, AUTO_RESET, big order, RE_LINE_STATE carried to the next line |
 | `threed_rop_tests` | RB3D_ROPCNTL under ROP_ENABLE: XOR, COPY_INVERTED, COPY, off |
+| `threed_color_format_tests` | COLOR_FORMAT 3, 7, 8 and 15: a flat colour packed per format, alpha included |
+| `threed_cache_ctlstat_tests` | The DRM's pixel cache flush: RB3D_DSTCACHE_CTLSTAT and ZCACHE_CTLSTAT read 0, busy clear |
 | `threed_color_key_tests` | Texture colour keys: CHROMA_FUNC equal and not equal, the nearest texel's test, the zero rule under a linear filter |
 | `threed_i8_alpha_tests` | I8's alpha is I with and without ALPHA_IN_MAP, through an alpha test |
 | `threed_stencil_tests` | Stencil ops 3-7 on the RV100 as Mesa's header has them, and on the R100 with its stencil-op bug |
 | `threed_w_buffer_tests` | DEPTH_FORMAT 7, 9, 11, SE_W0_RANGE under W0_NORMALIZE, the drivers' W clears |
 | `threed_cube_map_tests` | Faces at PP_CUBIC_OFFSET and TXOFFSET on each unit, both face orders, faces behind the GART, a bump map on a cube map's set |
-| `threed_vertex_buffer_tests` | 2Fh with 28h and 2Ah, two arrays, 23h listed and indexed, a TCL draw on the RV100 |
+| `threed_vertex_buffer_tests` | 2Fh with 28h and 2Ah, two arrays, 23h listed and indexed, with [1] 4 and 0, a TCL draw on the RV100 |
 | `threed_vc_swap_tests` | VC_SWAP 1-3 on vertex arrays stored swapped; a packet's own vertices unswapped |
 | `threed_mmio_draw_tests` | SE_VTX_FMT, SE_VF_CNTL WALK 3 and the vertex dwords through SE_PORT_DATA0 draw at the last; a new SE_VF_CNTL restarts; WALK 2 starts nothing |
 | `threed_walk0_tests` | PRIM_WALK 0 draws nothing from arrays (28h) or the packet (29h); WALK 3 draws |
 | `engine_time_tests` | 3D busy bits in RBBM_STATUS until the draw's time passes |
+| `isync_trig3d_tests` | ISYNC_CNTL TRIG3D_IDLE2D holds each 3D trigger while 2D works; a 3D trigger in the ring behind a 2D fill lands after it |
 
 The TCL functions (`tcl_*_tests`) are listed in [TCL](ati-radeon-tcl.md). Switches: `BOX_VIDEO_TRACE` logs every
 register access with the guest's CS:EIP (with `fb` in it, video memory too); `RADEON_GFX3D` picks the gfx3d
@@ -1438,12 +1448,12 @@ backend (`software`, `opengl`, `vulkan`, `metal`); `RADEON_JIT` turns gfx3d's sp
 
 - Reset values of the 3D registers (POST leaves them undefined on the RV100; the model resets 0 where the RV100 dump
   gives no value); RE_WIDTH_HEIGHT's on the R100.
-- The place of FPSPEC and FPFOG in a vertex, and where blend weights and the secondary inputs sit with W0 and
-  texture sets; the Rage 128 vertex format behind RADEON_MODE = 0; what MAOS changes.
-- PRIM_TYPE 7, 9 and 10 and PRIM_WALK 0; packet 25h against 29h (no difference seen); what WAIT_FOR_IDLE (26h)
-  waits for.
+- Where blend weights and the secondary inputs sit with W0 and texture sets; the Rage 128 vertex format behind RADEON_MODE = 0; what MAOS changes.
+- PRIM_TYPE 7, 9 and 10 and PRIM_WALK 0; packet 25h against 29h (no difference seen); whether WAIT_FOR_IDLE (26h)
+  waits for more than the engines.
 - How the chip picks the fourth corner of a rectangle (all traced orders have the right angle first or second) and
-  its rasterization rules: fill convention, snapping detail, pixel centre, strip winding.
+  its rasterization rules: snapping detail and the pixel centre. The fill convention is Direct3D's top-left rule,
+  which the part's Direct3D drivers must meet (DirectX 7 SDK, Rasterization Rules; `threed_fill_rule_tests`).
 - The Z bias slope (the model uses the larger of the two screen-space slopes); BADVTX_CULL_DISABLE.
 - SOLID shading of specular and fog; MMIO draws of walks other than 3, a draw cut short, SE_PORT_DATA0 reads.
 - TCL_BYPASS against VF_CNTL TCL_ENABLE: which one routes a draw, and what a TCL draw does on the RV100.
@@ -1472,9 +1482,9 @@ These are 86Box's choices where no source decides, not hardware behaviour.
 
 - Registers: plain storage reset to 0, RE_WIDTH_HEIGHT to 07FF07FFh and RB3D_DSTCACHE_MODE to 300h on both boards
   (the RV100's after POST); the cache CTLSTAT registers read 0; 1C30h-1C34h are 3230h-3234h.
-- Vertices: FPSPEC and FPFOG in bit order after PKCOLOR. A vertex without colour is opaque white, without W or W1
+- Vertices: a vertex without colour is opaque white, without W or W1
   has W 1, without Q has Q 1, without weights the last ones a vertex carried (see [TCL](ati-radeon-tcl.md#vertex-blending)).
-  Array dwords past the arrays read 0; VC_SWAP swaps array dwords only. 23h's [1] is ignored.
+  Array dwords past the arrays read 0; VC_SWAP swaps array dwords only.
 - Primitives: codes 7 and 9-15 and WALK 0 draw nothing; MAOS and RADEON_MODE are ignored; an MMIO SE_VF_CNTL of a
   walk other than 3 starts no draw, and SE_PORT_DATA0 reads 0; a TCL draw on the RV100 draws nothing.
 - Rectangles: the fourth corner from the right angle, every attribute linear across the rectangle.
@@ -1494,8 +1504,9 @@ These are 86Box's choices where no source decides, not hardware behaviour.
   a spare or texture register no value read later holds, and CURRENT and those Tn name that register after it.
   T3_EQ_TCUR is ignored.
 - Bump: gfx3d's interpreter draws it. du and dv are over 128; the bumped unit's LOD comes from its unmoved
-  coordinates. The map reads its coordinates at the slot of a unit that reads its set alike (3DMark 2000's), else at
-  the slot no texture takes (ATI's two-stage layout, and three sets); a map of a format other than 18 or 20 is not
+  coordinates. The map reads the coordinates of unit 2's ST_ROUTE set in each traced layout: ATI's two-stage one,
+  3DMark 2000's shared set and three sets (`threed_bump_tests`); which gfx3d slot carries them is the model's
+  plumbing, not the chip's; a map of a format other than 18 or 20 is not
   drawn. PP_LUM_MATRIX is not modelled. A stage sampling a du/dv texture reads du + 128 as
   red and dv + 128 as green.
 - Textures: RGBA8888, codes 9, 13, 16, 17 and 19 not drawn; anisotropic filters

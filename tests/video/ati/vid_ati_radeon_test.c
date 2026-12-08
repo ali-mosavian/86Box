@@ -5546,12 +5546,17 @@ dstcache_ctlstat_tests(void)
 /* RB3D_DSTCACHE_CTLSTAT (325Ch) and RB3D_ZCACHE_CTLSTAT (3254h) as Linux
    flushes the 3D caches from the ring, DC_FLUSH_ALL Fh then ZC_FLUSH_ALL 5
    (r100_fence_ring_emit), and as its idle wait and the DDX poll DC_BUSY
-   and ZC_BUSY [31] (radeon_reg.h). The model keeps neither cache: both
-   read 0 after a write, by the ring or the CPU. */
+   and ZC_BUSY [31] (radeon_reg.h). The UMS DRM's pixel cache flush reads
+   the first, ORs in FLUSH_ALL and polls DC_BUSY until clear; its CP start
+   and idle write ZCACHE_CTLSTAT 05h (Linux radeon_cp.c,
+   radeon_do_pixcache_flush, radeon_do_cp_start, radeon_do_cp_idle). The
+   model keeps neither cache: both read 0 after a write, by the ring or
+   the CPU, busy clear on both boards, so a poll ends at its first read. */
 static void
 threed_cache_ctlstat_tests(void)
 {
-    const uint32_t flush[] = { R3D_RB3D_DSTCACHE_CTLSTAT >> 2, 0x0000000f, R3D_RB3D_ZCACHE_CTLSTAT >> 2, 0x00000005 };
+    const uint32_t  flush[]  = { R3D_RB3D_DSTCACHE_CTLSTAT >> 2, 0x0000000f, R3D_RB3D_ZCACHE_CTLSTAT >> 2, 0x00000005 };
+    const device_t *cards[] = { &ati_radeon7000_pci_device, &ati_radeon7200_agp_device };
 
     open_decoded(NULL);
     harness_ram_alloc();
@@ -5565,6 +5570,15 @@ threed_cache_ctlstat_tests(void)
     wr(R3D_RB3D_ZCACHE_CTLSTAT, 0x80000005);
     CHECK(rd(R3D_RB3D_DSTCACHE_CTLSTAT) == 0 && rd(R3D_RB3D_ZCACHE_CTLSTAT) == 0);
     ati_radeon7000_pci_device.close(dev);
+
+    for (unsigned c = 0; c < 2; c++) {
+        open_decoded_card(cards[c], NULL);
+        wr(R3D_RB3D_DSTCACHE_CTLSTAT, rd(R3D_RB3D_DSTCACHE_CTLSTAT) | 0xf);
+        CHECK(rd(R3D_RB3D_DSTCACHE_CTLSTAT) == 0);
+        wr(R3D_RB3D_ZCACHE_CTLSTAT, 0x80000005);
+        CHECK(rd(R3D_RB3D_ZCACHE_CTLSTAT) == 0);
+        cards[c]->close(dev);
+    }
 }
 
 /* DP_DATATYPE [29] HOST_BIG_ENDIAN_EN reverses the bytes of each 32 bpp
@@ -6709,6 +6723,39 @@ threed_rop_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* RB3D_CNTL COLOR_FORMAT [13:10] 3 ARGB1555, 7 RGB332, 8 Y8 and 15
+   ARGB4444 (Mesa radeon_reg.h, RADEON_COLOR_FORMAT_*; the DDX renders
+   to 1555, radeon_exa_render.c RADEONGetDestFormat): a flat triangle's
+   colour packed as each names its fields, alpha included, a grey's
+   level in Y8. Values every format holds exactly. */
+static void
+threed_color_format_tests(void)
+{
+    static const struct {
+        unsigned f, bytes;
+        uint32_t argb[2], want[2];
+    } cases[] = {
+        { 3,  2, { 0xffff0000, 0x0000ffff }, { 0xfc00, 0x03ff } },
+        { 7,  1, { 0xffff0000, 0x0000ffff }, { 0xe0, 0x1f }     },
+        { 8,  1, { 0xff808080, 0xff404040 }, { 0x80, 0x40 }     },
+        { 15, 2, { 0xffff0000, 0x0000ffff }, { 0xff00, 0x00ff } },
+    };
+
+    threed_open();
+    for (unsigned k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
+        wr(R3D_RB3D_CNTL, cases[k].f << RB3D_FORMAT_SHIFT);
+        for (unsigned c = 0; c < 2; c++) {
+            uint32_t got = 0;
+
+            d3d_triangle(0.0f, 0.0f, 40.0f, 0.5f, cases[k].argb[c]);
+            gfx3d_guard_synchronize(dev->lane.guard);
+            memcpy(&got, &dev->svga.vram[R3D_COLOR + (10 * 256 + 10) * cases[k].bytes], cases[k].bytes);
+            CHECK(got == cases[k].want[c]);
+        }
+    }
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* A white quad from (0, 0) to (side, side) of two Direct3D triangles,
    each corner at a reciprocal W of rhw, with sets coordinate sets: set
    k's S and T the corner's, 0 or 1, plus off[k]. */
@@ -6802,6 +6849,171 @@ threed_texture_tests(void)
     wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
     d3d_textured_quad(16.0f, 1, off, 1.0f);
     CHECK(level_drawn(16));
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* FPSPEC and FPFOG sit after the diffuse colour and before the texture
+   sets, as Mesa's TCL arrays send them: the position and normal, colour
+   0, FPSPEC, FPFOG, then the coordinates (Mesa radeon_maos_arrays.c,
+   radeonEmitArrays). A vertex of X Y Z W, R G B A, the specular R G B,
+   the fog and S T. Under PP_SPECULAR, diffuse (0.5, 0, 0) and specular
+   (0, 0.5, 0) draw (128, 128, 0); with unit 0 on, S and T after the fog
+   pick texel (5, 9) of the 16x16 texture. */
+static void
+threed_vertex_order_tests(void)
+{
+    uint32_t p[2 + 3 * 14];
+
+    threed_open();
+    micro_level(R3D_TEX, 16);
+    wr(R3D_PP_TXFILTER(0), 0);
+    wr(R3D_PP_TXFORMAT(0), 4 | (4u << 8) | (4u << 12));
+    wr(R3D_PP_TXOFFSET(0), FB + R3D_TEX + 0x08);
+    wr(R3D_PP_TXCBLEND(0), 0x0081000a);
+    wr(R3D_PP_TXABLEND(0), 0x00811005);
+    wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
+    p[0] = VF_Z | VF_W0 | VF_FPCOLOR | VF_FPALPHA | VF_FPSPEC | VF_FPFOG | VF_ST0;
+    p[1] = VF_TRIS | (3u << VF_NUM_SHIFT);
+    for (unsigned v = 0; v < 3; v++) {
+        const uint32_t d[14] = { fl((v == 1) ? 64.0f : 0.0f), fl((v == 2) ? 64.0f : 0.0f), fl(0.5f), fl(1.0f),
+                                 fl(0.5f), 0, 0, fl(1.0f), /* diffuse */
+                                 0, fl(0.5f), 0,           /* specular */
+                                 fl(0.25f),                /* fog */
+                                 fl(5.5f / 16.0f), fl(9.5f / 16.0f) };
+
+        memcpy(&p[2 + 14 * v], d, sizeof(d));
+    }
+    wr(R3D_PP_CNTL, PP_SPECULAR);
+    packet3(0x29, sizeof(p) / 4, p);
+    CHECK(near565(px(10, 10), 128, 128, 0));
+    wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0));
+    packet3(0x29, sizeof(p) / 4, p);
+    CHECK(px(10, 10) == texel565(5, 9, 16));
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* A triangle strip's odd triangles keep its winding: Mesa sends GL
+   strips as TRI_STRIP (radeon_swtcl.c, hw_prim) with the GL front face
+   and cull mode in SE_CNTL (radeon_state.c, radeonFrontFace,
+   radeonCullFace), so a culled strip on the card draws all its
+   triangles or none. Five vertices, three triangles, front clockwise:
+   all three are back faces, none drawn with backs culled and all with
+   fronts culled. */
+static void
+threed_strip_winding_tests(void)
+{
+    static const float pos[5][2] = {
+        { 8,  8  },
+        { 8,  56 },
+        { 32, 8  },
+        { 32, 56 },
+        { 56, 8  }
+    };
+    static const int inside[3][2] = {
+        { 14, 20 },
+        { 26, 46 },
+        { 38, 20 }
+    };
+    uint32_t p[2 + 5 * 6];
+
+    threed_open();
+    p[0] = VF_D3D;
+    p[1] = (VF_TRIS & ~0xfu) | 6 | (5u << VF_NUM_SHIFT);
+    for (unsigned v = 0; v < 5; v++) {
+        const uint32_t d[6] = { fl(pos[v][0]), fl(pos[v][1]), fl(0.5f), fl(1.0f), 0xffff0000, 0xff000000 };
+
+        memcpy(&p[2 + 6 * v], d, sizeof(d));
+    }
+    for (unsigned k = 0; k < 2; k++) {
+        int ok = 1;
+
+        fill565(0x1234);
+        wr(R3D_SE_CNTL, SE_D3D & ~(3u << (k ? SE_FFACE_SHIFT : SE_BFACE_SHIFT)));
+        packet3(0x29, sizeof(p) / 4, p);
+        for (unsigned t = 0; t < 3; t++)
+            ok &= px(inside[t][0], inside[t][1]) == (k ? 0xf800 : 0x1234);
+        CHECK(ok);
+    }
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* SE_CNTL ROUND_MODE [29:28] (0 truncate, 1 round, 2 round to even, 3
+   round to odd) and ROUND_PREC [31:30] (steps of 1/16, 1/8, 1/4 and 1/2
+   pixel) snap X and Y (Mesa radeon_reg.h, RADEON_ROUND_MODE_*,
+   RADEON_ROUND_PREC_*). A triangle's left edge at x: pixel 10 of a row,
+   its Direct3D centre at 10.0, is drawn when x snaps to 10.0 or below.
+   10.25 is a tie at 1/2: truncate and even give 10.0, round and odd
+   10.5; at 1/4 it stays. 10.0625 at 1/8 truncates to 10.0, rounds to
+   10.125, and stays at 1/16. */
+static void
+threed_snap_tests(void)
+{
+    static const struct {
+        float    x;
+        unsigned mode, prec;
+        int      drawn;
+    } cases[] = {
+        { 10.25f,   0, 3, 1 },
+        { 10.25f,   1, 3, 0 },
+        { 10.25f,   2, 3, 1 },
+        { 10.25f,   3, 3, 0 },
+        { 10.25f,   0, 2, 0 },
+        { 10.0625f, 0, 1, 1 },
+        { 10.0625f, 1, 1, 0 },
+        { 10.0625f, 0, 0, 0 },
+    };
+
+    threed_open();
+    for (unsigned k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
+        fill565(0x1234);
+        wr(R3D_SE_CNTL, (SE_D3D & 0x0fffffffu) | (cases[k].mode << SE_ROUND_MODE_SHIFT) | (cases[k].prec << SE_ROUND_PREC_SHIFT));
+        d3d_triangle(cases[k].x, 0.0f, 40.0f, 0.5f, 0xffff0000);
+        CHECK(px(10, 5) == (cases[k].drawn ? 0xf800 : 0x1234) && px(11, 5) == 0xf800);
+    }
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* A Direct3D triangle of the corners t. */
+static void
+d3d_corners(const float t[6], uint32_t argb)
+{
+    uint32_t p[2 + 3 * 6] = { VF_D3D, VF_TRIS | (3u << VF_NUM_SHIFT) };
+
+    for (unsigned v = 0; v < 3; v++) {
+        const uint32_t d[6] = { fl(t[2 * v]), fl(t[2 * v + 1]), fl(0.5f), fl(1.0f), argb, 0xff000000 };
+
+        memcpy(&p[2 + 6 * v], d, sizeof(d));
+    }
+    packet3(0x29, sizeof(p) / 4, p);
+}
+
+/* The fill convention is Direct3D's top-left rule, which the part's
+   Direct3D drivers must meet (DirectX 7 SDK, Rasterization Rules): a
+   pixel whose centre lies on a top or left edge is drawn, on a right or
+   bottom edge not, so two triangles sharing an edge draw its pixels
+   once. Centres at the integers; the edges of each triangle run through
+   them. */
+static void
+threed_fill_rule_tests(void)
+{
+    static const float tl[6]      = { 8, 8, 40, 8, 8, 40 };     /* top, left and a bottom-right diagonal */
+    static const float br[6]      = { 60, 30, 60, 60, 30, 60 }; /* right, bottom and a top-left diagonal */
+    static const float half[2][6] = {
+        { 44, 4, 60, 4,  44, 20 },
+        { 60, 4, 60, 20, 44, 20 }
+    };
+
+    threed_open();
+    fill565(0x1234);
+    d3d_corners(tl, 0xffff0000);
+    CHECK(px(20, 8) == 0xf800 && px(8, 20) == 0xf800 && px(20, 28) == 0x1234 && px(19, 28) == 0xf800);
+    d3d_corners(br, 0xffff0000);
+    CHECK(px(60, 45) == 0x1234 && px(45, 60) == 0x1234 && px(45, 45) == 0xf800 && px(59, 59) == 0xf800);
+    for (unsigned k = 0; k < 2; k++) {
+        fill565(0x1234);
+        d3d_corners(half[k], 0xffff0000);
+        CHECK(px(52, 12) == (k ? 0xf800 : 0x1234));
+    }
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -7503,6 +7715,84 @@ threed_dxt_tiled_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* DXT23 (14) and DXT45 (15) (Mesa radeon_reg.h, radeon_tex.h) read
+   S3TC's DXT3 and DXT5 blocks: 16 bytes a 4x4 block, alpha then a colour
+   block whose four colours are c0, c1, (2c0 + c1)/3 and (c0 + 2c1)/3
+   even when c0 <= c1 (Microsoft DirectX 7 SDK, Compressed Texture
+   Formats). DXT3's alpha is 4 bits a texel from bit 0; DXT5's two
+   endpoints and 3-bit indices, 0 the first, 1 the second, 2 to 7 between
+   when the first is larger. An 8x8 texture of four like blocks, rows of
+   blocks 32 bytes; texel i of a block takes colour index i & 3, blue,
+   red, then two thirds and one third red; alpha i * 17 in DXT3, index
+   i & 7 of 255 and 0 in DXT5: 255, 0, 218, 182, 145, 109, 72, 36, with
+   TXFORMAT's ALPHA_IN_MAP as Mesa sets it. Drawn 1:1, then through an
+   alpha test, GREATER than 80h. */
+static void
+threed_dxt35_tests(void)
+{
+    static const uint8_t colour[8] = { 0x1f, 0x00, 0x00, 0xf8, 0xe4, 0xe4, 0xe4, 0xe4 };
+    const float          off[1]    = { 0.0f };
+    const uint16_t       bg        = 0x1234;
+
+    threed_open();
+    for (unsigned f = 14; f < 16; f++) {
+        uint8_t  block[16];
+        uint64_t idx = 0;
+        int      ok  = 1;
+
+        if (f == 14) {
+            for (unsigned k = 0; k < 8; k++)
+                block[k] = (uint8_t) ((2 * k) | ((2 * k + 1) << 4));
+        } else {
+            for (unsigned i = 0; i < 16; i++)
+                idx |= (uint64_t) (i & 7) << (3 * i);
+            block[0] = 0xff;
+            block[1] = 0x00;
+            for (unsigned k = 0; k < 6; k++)
+                block[2 + k] = (uint8_t) (idx >> (8 * k));
+        }
+        memcpy(&block[8], colour, 8);
+        for (unsigned b = 0; b < 4; b++)
+            memcpy(&dev->svga.vram[R3D_TEX + (b >> 1) * 32 + (b & 1) * 16], block, 16);
+        wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0));
+        wr(R3D_PP_TXFILTER(0), 0);
+        wr(R3D_PP_TXFORMAT(0), f | 0x40 | (3u << 8) | (3u << 12)); /* ALPHA_IN_MAP, as Mesa sets it */
+        wr(R3D_PP_TXOFFSET(0), FB + R3D_TEX);
+        wr(R3D_PP_TXCBLEND(0), 0x0081000a);
+        wr(R3D_PP_TXABLEND(0), 0x00811005);
+        wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
+        d3d_textured_quad(8.0f, 1, off, 1.0f);
+        for (unsigned y = 0; y < 8; y++)
+            for (unsigned x = 0; x < 8; x++) {
+                static const int rgb[4][3] = {
+                    { 0,   0, 255 },
+                    { 255, 0, 0   },
+                    { 85,  0, 170 },
+                    { 170, 0, 85  }
+                };
+
+                ok &= near565(px((int) x, (int) y), rgb[x & 3][0], rgb[x & 3][1], rgb[x & 3][2]);
+            }
+        CHECK(ok);
+
+        wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0) | PP_ALPHA_TEST);
+        wr(R3D_PP_MISC, 0x00000580);
+        fill565(bg);
+        d3d_textured_quad(8.0f, 1, off, 1.0f);
+        ok = 1;
+        for (unsigned y = 0; y < 8; y++)
+            for (unsigned x = 0; x < 8; x++) {
+                const unsigned i    = (y & 3) * 4 + (x & 3);
+                const int      over = (f == 14) ? (i * 17 > 0x80) : ((i & 7) == 0 || ((i & 7) >= 2 && (i & 7) <= 4));
+
+                ok &= (px((int) x, (int) y) == bg) == !over;
+            }
+        CHECK(ok);
+        wr(R3D_PP_MISC, 0);
+    }
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* Texel (u, v) of face f of a cube map as RGB565: red f + 1, green v, blue u. */
 static uint16_t
 cube565(unsigned f, unsigned u, unsigned v)
@@ -7830,8 +8120,12 @@ halves(int first, int second)
    arrays LOAD_VBPNTR loads feed DRAW_VBUF in order and DRAW_INDX by its
    16-bit indices, the first in a dword's low half; two arrays make a
    vertex of their parts one after the other; RNDR_GEN_INDX_PRIM reads
-   whole vertices at its own address, in order or by index. The RV100
-   has no TCL: a TCL draw draws nothing there (not modelled further). */
+   whole vertices at its own address, in order or by index; its second
+   dword, the highest index the DRM's checker allows (Linux r100.c,
+   r100_packet3_check), does not limit the draw: Mesa sends its
+   vertex_max there (radeon_ioctl.c, radeonAllocEltsOpenEnded), 0 in the
+   7.7.1 trace, and draws on the card. The RV100 has no TCL: a TCL draw
+   draws nothing there (not modelled further). */
 static void
 threed_vertex_buffer_tests(void)
 {
@@ -7839,8 +8133,8 @@ threed_vertex_buffer_tests(void)
     const uint32_t list[]    = { VF_D3D, VF_BUF(2, 3) };
     const uint32_t indexed[] = { VF_D3D, VF_BUF(1, 3), 0x00030001, 0x00000002 };
     const uint32_t tcl[]     = { VF_D3D, VF_BUF(2, 3) | VF_TCL };
-    const uint32_t gen[]     = { FB + R3D_VTX, 4, VF_D3D, VF_BUF(2, 3) };
-    const uint32_t gen_ind[] = { FB + R3D_VTX, 4, VF_D3D, VF_BUF(1, 3), 0x00030001, 0x00000002 };
+    uint32_t       gen[]     = { FB + R3D_VTX, 4, VF_D3D, VF_BUF(2, 3) };
+    uint32_t       gen_ind[] = { FB + R3D_VTX, 4, VF_D3D, VF_BUF(1, 3), 0x00030001, 0x00000002 };
     uint32_t       two[4];
 
     vbuf_open();
@@ -7872,6 +8166,15 @@ threed_vertex_buffer_tests(void)
     ati_radeon7000_pci_device.close(dev);
 
     vbuf_open();
+    packet3(0x23, 4, gen);
+    CHECK(halves(1, 0));
+    packet3(0x23, 6, gen_ind);
+    CHECK(halves(1, 1));
+    ati_radeon7000_pci_device.close(dev);
+
+    vbuf_open();
+    gen[1]     = 0;
+    gen_ind[1] = 0;
     packet3(0x23, 4, gen);
     CHECK(halves(1, 0));
     packet3(0x23, 6, gen_ind);
@@ -9047,6 +9350,43 @@ isync_engine_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* ISYNC_CNTL's TRIG3D_IDLE2D (8) holds a host write to a 3D trigger
+   while the 2D engine works, and only then: SE_VF_CNTL, PP_CNTL,
+   RB3D_CNTL, RB3D_PLANEMASK, RB3D_BLENDCNTL, RB3D_ROPCNTL and
+   RB3D_DSTCACHE_CTLSTAT (M6 RRG p. 2-80; offsets Mesa radeon_reg.h).
+   In the ring the CP holds each packet until the engines are done, so a
+   3D trigger behind a 2D fill lands after the fill's time with
+   ISYNC_CNTL 0 too. */
+static void
+isync_trig3d_tests(void)
+{
+    static const uint32_t trig[]  = { R3D_SE_VF_CNTL, R3D_PP_CNTL, R3D_RB3D_CNTL, R3D_RB3D_PLANEMASK,
+                                      R3D_RB3D_BLENDCNTL, R3D_RB3D_ROPCNTL, R3D_RB3D_DSTCACHE_CTLSTAT };
+    const uint32_t        paint[] = { 0x00000000 | (0x16e0 >> 2), DESKTOP, 0x00000000 | (0x16e8 >> 2), 0x01e00280,
+                                      0xc0039a00, GMC_FILL, 0x06060606, 0, (700u << 16) | 500,
+                                      0x00000000 | (R3D_PP_CNTL >> 2), PP_FOG };
+    int                   ok      = 1;
+
+    open_decoded(NULL);
+    bios_clocks();
+    for (unsigned i = 0; i < sizeof(trig) / sizeof(trig[0]); i++) {
+        ok &= isync_held(8, RADEON_ENGINE_2D, trig[i], 0) == 1;
+        ok &= isync_held(8, RADEON_ENGINE_3D, trig[i], 0) == 0;
+    }
+    CHECK(ok);
+    ati_radeon7000_pci_device.close(dev);
+
+    threed_open();
+    bios_clocks();
+    wr(RADEON_ISYNC_CNTL, 0);
+    cp_put(sizeof(paint) / 4, paint);
+    CHECK(rd(R3D_PP_CNTL) == 0 && rd(RADEON_RBBM_STATUS) == 0x80070140);
+    tsc = dev->eng.timer.ts_integer;
+    dev->eng.timer.callback(dev->eng.timer.priv);
+    CHECK(rd(R3D_PP_CNTL) == PP_FOG && rd(RADEON_CP_RB_RPTR) == ring_end);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* ISYNC_CNTL's ISYNC_WAIT_IDLEGUI (4) holds a host WAIT_UNTIL, and
    ISYNC_CPSCRATCH_IDLEGUI (5) a host scratch register write, while the
    2D or the 3D engine works (M6 RRG p. 2-81); Linux writes 33h
@@ -9188,6 +9528,32 @@ wait_for_idle_packet_tests(void)
     dev->eng.timer.callback(dev->eng.timer.priv);
     CHECK(rd(RADEON_SCRATCH_REG0 + 4) == 0xcafe0001 && rd(RADEON_CP_RB_RPTR) == ring_end);
     CHECK(rd(RADEON_RBBM_STATUS) == 0x140);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* 26h WAIT_FOR_IDLE as ATI's XP drivers send it, one dword: the 2D
+   driver's fence, 26h of 0 then SCRATCH_REG0 and 1 (6.13.3276 ati2dvag,
+   sub_360DA), the Direct3D driver's 26h of 11111111h after a Z clear
+   (ati3d1ag, FastZClear). The CP holds each packet until the engines are
+   done with what it gave them, so the fence behind the desktop fill
+   lands only when the fill's time is up. */
+static void
+wait_for_idle_tests(void)
+{
+    const uint32_t paint[] = { 0x00000000 | (0x16e0 >> 2), DESKTOP, 0x00000000 | (0x16e8 >> 2), 0x01e00280,
+                               0xc0039a00, GMC_FILL, 0x06060606, 0, (700u << 16) | 500,
+                               0xc0002600, 0, 0x00010578, 0xcafe0001, 0xcafe0002,
+                               0xc0002600, 0x11111111 };
+
+    threed_open();
+    bios_clocks();
+    cp_put(sizeof(paint) / 4, paint);
+    CHECK(rd(RADEON_SCRATCH_REG0) == 0 && rd(RADEON_SCRATCH_REG0 + 4) == 0);
+    CHECK(rd(RADEON_RBBM_STATUS) == 0x80070140);
+    tsc = dev->eng.timer.ts_integer;
+    dev->eng.timer.callback(dev->eng.timer.priv);
+    CHECK(rd(RADEON_SCRATCH_REG0) == 0xcafe0001 && rd(RADEON_SCRATCH_REG0 + 4) == 0xcafe0002);
+    CHECK(rd(RADEON_CP_RB_RPTR) == ring_end && rd(RADEON_RBBM_STATUS) == 0x140);
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -9437,8 +9803,13 @@ main(void)
     threed_fog_table_tests();
     threed_stipple_tests();
     threed_rop_tests();
+    threed_color_format_tests();
     threed_line_pattern_tests();
     threed_texture_tests();
+    threed_vertex_order_tests();
+    threed_strip_winding_tests();
+    threed_snap_tests();
+    threed_fill_rule_tests();
     threed_color_key_tests();
     threed_i8_alpha_tests();
     threed_border_mode_tests();
@@ -9452,6 +9823,7 @@ main(void)
     threed_temp_tests();
     threed_mixed_level_tests();
     threed_dxt_tiled_tests();
+    threed_dxt35_tests();
     threed_padded_level_tests();
     threed_yuv_texture_tests();
     threed_npot_texture_tests();
@@ -9477,12 +9849,14 @@ main(void)
     tcl_texgen_tests();
     engine_time_tests();
     wait_for_idle_packet_tests();
+    wait_for_idle_tests();
     wptr_delay_tests();
     mc_idle_tests();
     dynclk_tests();
     cpu_wait_tests();
     cmdfifo_avail_tests();
     isync_engine_tests();
+    isync_trig3d_tests();
     isync_idlegui_tests();
     trace_tests();
     printf("ATI Radeon 7000 PCI: %u failures\n", failures);
