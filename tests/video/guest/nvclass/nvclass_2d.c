@@ -921,16 +921,26 @@ static void case_sifm(nvc *n, u32 cls, u32 sfmt, u32 cf, int scale, int from_sys
 
 /* ---- GDI ---- */
 
-static void case_gdi(nvc *n, u32 cls, u32 sfmt, int group)
+/* Pixel `x` of a bitmap word in bit order `order` (304h): 2 LE, bit 0 first; 1 CGA6, each byte's bit 7 first
+   (envytools' pgraph_expand_mono), the order of Windows' glyphs. */
+static u32 gdi_bit(u32 word, u32 x, u32 order)
+{
+    return (word >> (order == 1 ? x ^ 7 : x)) & 1;
+}
+
+/* `fmt` is FORMAT (300h): 3 X8R8G8B8, or 2 X17R5G5B5, in which 4Bh's COLOR0 is widened to 8-bit components
+   (envytools' nv04_pgraph_set_bitmap_color_0_nv01) and must still draw as sent. `order` is the bitmap order. */
+static void case_gdi(nvc *n, u32 cls, u32 sfmt, int group, u32 fmt, u32 order)
 {
     static const char *const names[] = { "A", "B", "C", "D", "E", "F", "G" };
     const cls_info          *ci      = info(cls);
     int                      nv3     = cls == 0x4B;
     static nvc_target t;
     nvc_pipe                 p;
-    u32                      c1 = 0x00FF0000u, c0 = 0x000000FFu, a1 = 0xFFFF0000u, a0 = 0xFF0000FFu, i, x, y;
+    u32                      c1 = fmt == 2 ? 0x7C00u : 0x00FF0000u, c0 = fmt == 2 ? 0x001Fu : 0x000000FFu;
+    u32                      a1 = 0xFFFF0000u, a0 = 0xFF0000FFu, i, x, y;
     static const u32         bitmap[6] = { 0x0F0F00FFu, 0x80000001u, 0x12345678u, 0xFFFF0000u, 0x55AA55AAu, 0x01020408u };
-    nvc_case_begin(n, "%02X-gdi-%s-s%X", cls, names[group], sfmt);
+    nvc_case_begin(n, "%02X-gdi-%s-s%X%s%s", cls, names[group], sfmt, fmt == 2 ? "-f2" : "", order == 1 ? "-cga6" : "");
     /* 4Ah text (groups F and G) reads its glyphs from a font in memory whose layout nothing documents. */
     if (group >= 5) {
         nvc_case_skip(n, "blocked: glyph layout unknown");
@@ -944,8 +954,8 @@ static void case_gdi(nvc *n, u32 cls, u32 sfmt, int group)
         return;
     }
     nvc_m(n, OBJ, 0x2FC, copy_op(ci));
-    nvc_m(n, OBJ, 0x300, 3);
-    nvc_m(n, OBJ, 0x304, 2); /* LE: bit 0 is the first pixel */
+    nvc_m(n, OBJ, 0x300, fmt);
+    nvc_m(n, OBJ, 0x304, order);
     switch (group) {
         case 0: /* unclipped rectangles: point Y low, X high; size H low, W high */
             nvc_m(n, OBJ, 0x3FC, c1);
@@ -977,7 +987,7 @@ static void case_gdi(nvc *n, u32 cls, u32 sfmt, int group)
                 nvc_m(n, OBJ, (nv3 ? 0xC00 : 0x800) + 4 * i, bitmap[i]);
             for (y = 0; y < 6; y++)
                 for (x = 0; x < 32; x++)
-                    if ((bitmap[y] >> x) & 1)
+                    if (gdi_bit(bitmap[y], x, order))
                         nvc_ref_plot(&t, &p, 8 + (int) x, 5 + (int) y, a1);
             break;
         case 3: /* 4Bh group D: transparent bitmap with separate in and out sizes */
@@ -991,7 +1001,7 @@ static void case_gdi(nvc *n, u32 cls, u32 sfmt, int group)
                 nvc_m(n, OBJ, 0x1000 + 4 * i, bitmap[i]);
             for (y = 0; y < 6; y++)
                 for (x = 0; x < 20; x++)
-                    if ((bitmap[y] >> x) & 1)
+                    if (gdi_bit(bitmap[y], x, order))
                         nvc_ref_plot(&t, &p, 8 + (int) x, 5 + (int) y, a1);
             break;
         case 4: { /* opaque bitmap, 32 wide in, 24 wide out */
@@ -1007,7 +1017,7 @@ static void case_gdi(nvc *n, u32 cls, u32 sfmt, int group)
                 nvc_m(n, OBJ, base + 28 + 4 * i, bitmap[i]);
             for (y = 0; y < 6; y++)
                 for (x = 0; x < 24; x++)
-                    nvc_ref_plot(&t, &p, 10 + (int) x, 9 + (int) y, ((bitmap[y] >> x) & 1) ? a1 : a0);
+                    nvc_ref_plot(&t, &p, 10 + (int) x, 9 + (int) y, gdi_bit(bitmap[y], x, order) ? a1 : a0);
             break;
         }
     }
@@ -1025,9 +1035,13 @@ static void suite_gdi(nvc *n, u32 cls, int phase)
         case_phase = cls_phase || g >= 5; /* NVIDIA's drivers draw no 4Ah text groups */
         if (case_phase != phase)
             continue;
-        case_gdi(n, cls, cls == 0x4B ? NVC_S_X1R5G5B5 : NVC_S_R5G6B5, g);
+        case_gdi(n, cls, cls == 0x4B ? NVC_S_X1R5G5B5 : NVC_S_R5G6B5, g, 3, 2);
         if (g == 0)
-            case_gdi(n, cls, NVC_S_X8R8G8B8, g);
+            case_gdi(n, cls, NVC_S_X8R8G8B8, g, 3, 2);
+        if (g == 4 && cls == 0x4B)
+            case_gdi(n, cls, NVC_S_X1R5G5B5, g, 2, 2);
+        if (g == 2 || g == 4)
+            case_gdi(n, cls, cls == 0x4B ? NVC_S_X1R5G5B5 : NVC_S_R5G6B5, g, 3, 1);
     }
 }
 
