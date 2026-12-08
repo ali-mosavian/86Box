@@ -40,6 +40,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `threed_rop_tests` | RB3D_ROPCNTL under ROP_ENABLE as ATI's OpenGL driver writes glLogicOp: XOR, COPY_INVERTED, COPY, and off |
 | `threed_color_key_tests` | Texture colour keys as ATI's Direct3D driver sets them: CHROMA_FUNC equal and not equal, the nearest texel's test and the zero rule under a linear filter, the unit's enable |
 | `threed_i8_alpha_tests` | I8 reads (I, I, I, I) without ALPHA_IN_MAP too, as Mesa's radeon_texstate.c says the R100 does not force its alpha |
+| `threed_walk0_tests` | PRIM_WALK 0, which the Linux command checker refuses, draws nothing from arrays or the packet; WALK 3 draws |
 | `threed_w_buffer_tests` | The W buffer as ATI's drivers set it: DEPTH_FORMAT 7, 9 and 11, W far in SE_W0_RANGE under W0_NORMALIZE, the 16-bit Z-mask clear in 16-bit words; W picks the nearer W where a Z buffer picks the nearer z |
 | `threed_setup_tests` … `threed_vertex_buffer_tests` (23 functions) | Setup, threads, depth and Z-mask, rectangles, pixel pipe, textures, routes, combine units, AGP textures, bump maps, three units and three blend stages, cube maps, mip levels, DXT and tiling, YUV and NPOT textures, planar YUV, perspective, vertex buffers |
 | `tcl_port_tests`, `tcl_draw_tests`, `tcl_clip_tests`, `tcl_guard_tests`, `tcl_fog_tests`, `tcl_blend_tests`, `tcl_tween_tests`, `tcl_texgen_tests`, `tcl_light_tests` | TCL memories, transform, clipping, guard band, fog, vertex blending, tweening, texture coordinate generation, lighting |

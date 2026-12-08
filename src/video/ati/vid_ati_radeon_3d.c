@@ -102,6 +102,9 @@
  *              atioglxx.dll of ATI's XP driver 6.13.3276, its OpenGL
  *              driver, decompiled (its state emit and glBitmap).
  *
+ *          [7] Linux radeon driver, drivers/gpu/drm/radeon/r100.c
+ *              (r100_cs_track_check: PRIM_WALK 1 to 3 valid, 0 refused).
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -765,14 +768,16 @@ room(radeon_t *dev, uint32_t count)
 
 /* A draw of VF_CNTL's count of vertices of format fmt from src, walking
    up from vertex 0, or by the 16-bit indices at idx, two a dword, the
-   first in the low half [1][2]. As many as can be read draw. A TCL draw
-   goes through the TCL first; on a chip without one it draws nothing
-   (not modelled further). */
+   first in the low half [1][2]. As many as can be read draw. PRIM_WALK
+   0 draws nothing: no walk 0 is valid [7]. A TCL draw goes through the
+   TCL first; on a chip without one it draws nothing (not modelled
+   further). */
 static void
 draw(radeon_t *dev, uint32_t fmt, uint32_t cntl, const source_t *src, const uint32_t *idx, uint32_t idx_dwords)
 {
     const uint32_t size    = vertex_dwords(fmt);
-    const int      indexed = ((cntl >> VF_WALK_SHIFT) & 3) == VF_WALK_IND;
+    const unsigned walk    = (cntl >> VF_WALK_SHIFT) & 3;
+    const int      indexed = walk == VF_WALK_IND;
     const int      tcl     = !!(cntl & VF_TCL);
     uint32_t       count   = cntl >> VF_NUM_SHIFT;
     uint32_t       d[VERTEX_DWORDS];
@@ -782,7 +787,7 @@ draw(radeon_t *dev, uint32_t fmt, uint32_t cntl, const source_t *src, const uint
 
     if (indexed)
         count = MIN(count, idx_dwords * 2);
-    if (!count || (tcl && !dev->chip->tcl) || (size > VERTEX_DWORDS) || !room(dev, count) || !radeon_gfx3d_begin(dev))
+    if (!walk || !count || (tcl && !dev->chip->tcl) || (size > VERTEX_DWORDS) || !room(dev, count) || !radeon_gfx3d_begin(dev))
         return;
     if (tcl)
         radeon_tcl_begin(dev, &work);

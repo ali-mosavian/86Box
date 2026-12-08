@@ -4112,6 +4112,30 @@ threed_vertex_buffer_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* PRIM_WALK 0 draws nothing, from the arrays or the packet's own
+   vertices: no walk 0 is valid [Linux r100.c, r100_cs_track_check]. */
+static void
+threed_walk0_tests(void)
+{
+    const uint32_t one[]  = { 1, 6 | (6u << 8), FB + R3D_VTX };
+    const uint32_t list[] = { VF_D3D, VF_BUF(0, 3) };
+    uint32_t       own[2 + 3 * 6];
+
+    vbuf_open();
+    packet3(0x2f, 3, one);
+    packet3(0x28, 2, list);
+    CHECK(halves(0, 0));
+    own[0] = VF_D3D;
+    own[1] = VF_BUF(0, 3);
+    memcpy(&own[2], &dev->svga.vram[R3D_VTX], 3 * 6 * 4);
+    packet3(0x29, 2 + 3 * 6, own);
+    CHECK(halves(0, 0));
+    own[1] = VF_BUF(3, 3);
+    packet3(0x29, 2 + 3 * 6, own);
+    CHECK(halves(1, 0));
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The TCL as ATI's 4.13.7189 OpenGL driver drives it on the Radeon 7200
    for Quake III (trace): its registers, the scalars 48 to 51 at 1.0
    through the scalar port, the projection in MODELPROJECT_0's slot 4 at
@@ -4915,6 +4939,7 @@ main(void)
     threed_level_tests();
     threed_perspective_tests();
     threed_vertex_buffer_tests();
+    threed_walk0_tests();
     tcl_port_tests();
     tcl_draw_tests();
     tcl_clip_tests();

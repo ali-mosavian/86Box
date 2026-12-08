@@ -225,7 +225,7 @@ radeon_reg.h).
 | Bits | Field | Meaning |
 | --- | --- | --- |
 | [3:0] | PRIM_TYPE | [Primitive types](#primitive-types) |
-| [5:4] | PRIM_WALK | 0 state (meaning unknown), 1 indices, 2 list (vertices in order), 3 data (vertices in the packet) |
+| [5:4] | PRIM_WALK | 0 state (meaning unknown; Linux r100.c refuses it; draws nothing), 1 indices, 2 list (vertices in order), 3 data (vertices in the packet) |
 | 6 | COLOR_ORDER | 0: a packed colour is B [7:0], G [15:8], R [23:16], A [31:24]; 1: R, G, B, A from bit 0 |
 | 7 | MAOS_ENABLE | Multiple arrays of structures; every R100 Mesa and DRM draw sets it, Catalyst's 25h does not |
 | 8 | RADEON_MODE | 1: the Radeon vertex format above; 0: the Rage 128 compatible one (Mesa header) |
@@ -1379,6 +1379,7 @@ The 3D functions:
 | `threed_w_buffer_tests` | DEPTH_FORMAT 7, 9, 11, SE_W0_RANGE under W0_NORMALIZE, the drivers' W clears |
 | `threed_cube_map_tests` | Faces at PP_CUBIC_OFFSET and TXOFFSET on each unit, both face orders, faces behind the GART, a bump map on a cube map's set |
 | `threed_vertex_buffer_tests` | 2Fh with 28h and 2Ah, two arrays, 23h listed and indexed, a TCL draw on the RV100 |
+| `threed_walk0_tests` | PRIM_WALK 0 draws nothing from arrays (28h) or the packet (29h); WALK 3 draws |
 | `engine_time_tests` | 3D busy bits in RBBM_STATUS until the draw's time passes |
 
 The TCL functions (`tcl_*_tests`) are listed in [TCL](ati-radeon-tcl.md). Switches: `BOX_VIDEO_TRACE` logs every
