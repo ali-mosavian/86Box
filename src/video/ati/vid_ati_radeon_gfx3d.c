@@ -120,6 +120,10 @@
  *              clear values, which its and Windows 98 4.13.7189's
  *              traces of WDEPTH.EXE show alike).
  *
+ *          [6] Mesa, src/mesa/drivers/dri/radeon/radeon_state.c
+ *              (radeonStencilOpSeparate: "radeon 7200 have stencil bug")
+ *              and radeon_screen.c (RADEON_CHIPSET_BROKEN_STENCIL).
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -145,9 +149,14 @@ static const gfx3d_compare_t compares[8] = {
     GFX3D_CMP_GREATER_EQUAL, GFX3D_CMP_GREATER, GFX3D_CMP_NOT_EQUAL, GFX3D_CMP_ALWAYS
 };
 
-static const gfx3d_stencil_op_t stencil_ops[8] = {
-    GFX3D_STENCIL_KEEP, GFX3D_STENCIL_ZERO, GFX3D_STENCIL_REPLACE, GFX3D_STENCIL_INCR_SAT,
-    GFX3D_STENCIL_DECR_SAT, GFX3D_STENCIL_INVERT, GFX3D_STENCIL_INCR_WRAP, GFX3D_STENCIL_DECR_WRAP
+/* The stencil ops [1]; a chip's with the stencil bug: DEC and INC_WRAP
+   do DEC_WRAP, DEC_WRAP and INVERT do INVERT, as Mesa says of the R100
+   [6]. */
+static const gfx3d_stencil_op_t stencil_ops[2][8] = {
+    { GFX3D_STENCIL_KEEP, GFX3D_STENCIL_ZERO, GFX3D_STENCIL_REPLACE, GFX3D_STENCIL_INCR_SAT,
+     GFX3D_STENCIL_DECR_SAT,  GFX3D_STENCIL_INVERT, GFX3D_STENCIL_INCR_WRAP, GFX3D_STENCIL_DECR_WRAP },
+    { GFX3D_STENCIL_KEEP, GFX3D_STENCIL_ZERO, GFX3D_STENCIL_REPLACE, GFX3D_STENCIL_INCR_SAT,
+     GFX3D_STENCIL_DECR_WRAP, GFX3D_STENCIL_INVERT, GFX3D_STENCIL_DECR_WRAP, GFX3D_STENCIL_INVERT    }
 };
 
 static uint32_t
@@ -307,13 +316,14 @@ buffers(const radeon_t *dev, gfx3d_state_t *st)
     st->depth_func  = compares[(zs >> ZS_Z_TEST_SHIFT) & 7];
     st->depth_write = st->depth_test && (zs & ZS_Z_WRITE);
     if ((cntl & RB3D_STENCIL) && (st->depth_bits == 24)) {
-        const uint32_t ref = reg(dev, R3D_RB3D_STENCILREFMASK);
+        const uint32_t            ref = reg(dev, R3D_RB3D_STENCILREFMASK);
+        const gfx3d_stencil_op_t *ops = stencil_ops[!!dev->chip->stencil_bug];
 
         st->stencil_test       = 1;
         st->stencil_func       = compares[(zs >> ZS_STENCIL_TEST_SHIFT) & 7];
-        st->stencil_fail       = stencil_ops[(zs >> ZS_STENCIL_FAIL_SHIFT) & 7];
-        st->stencil_pass       = stencil_ops[(zs >> ZS_STENCIL_ZPASS_SHIFT) & 7];
-        st->stencil_depth_fail = stencil_ops[(zs >> ZS_STENCIL_ZFAIL_SHIFT) & 7];
+        st->stencil_fail       = ops[(zs >> ZS_STENCIL_FAIL_SHIFT) & 7];
+        st->stencil_pass       = ops[(zs >> ZS_STENCIL_ZPASS_SHIFT) & 7];
+        st->stencil_depth_fail = ops[(zs >> ZS_STENCIL_ZFAIL_SHIFT) & 7];
         st->stencil_ref        = (uint8_t) ref;
         st->stencil_mask       = (uint8_t) (ref >> 16);
         st->stencil_write_mask = (uint8_t) (ref >> 24);

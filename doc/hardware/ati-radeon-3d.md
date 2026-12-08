@@ -856,8 +856,9 @@ in the buffer's format: W 100 is D900h (16) and 4242C800h (24, the top byte the 
 form is the model's (W × 2^18). Float Z (3, 5) no driver writes; the model takes it as integer Z. In format 2 the
 depth is [23:0] and the stencil [31:24] (DRM clear value
 depth | stencil << 24). Stencil is 8 bits (SDK). On the R100, but not the RV200, decrement and increment-wrap both
-decrement with wrap, and decrement-wrap and invert both invert (Mesa radeon_state.c). Stencil codes 6 and 7 are in
-Mesa's header only. Traced ZSTENCILCNTL: C0000070h (always, written, decompression: 7189 box clear), C0000020h
+decrement with wrap, and decrement-wrap and invert both invert (Mesa radeon_state.c, radeonStencilOpSeparate; its
+radeon_screen.c flags QD to QG); the model does so on the 7200 (the chip's `stencil_bug`). Stencil codes 6 and 7 are
+in Mesa's header only. Traced ZSTENCILCNTL: C0000070h (always, written, decompression: 7189 box clear), C0000020h
 (lequal) and 80000030h (equal, no write) for the 7189's world passes; Mesa init 40007010h (less, written, stencil
 always).
 
@@ -1377,6 +1378,7 @@ The 3D functions:
 | `threed_rop_tests` | RB3D_ROPCNTL under ROP_ENABLE: XOR, COPY_INVERTED, COPY, off |
 | `threed_color_key_tests` | Texture colour keys: CHROMA_FUNC equal and not equal, the nearest texel's test, the zero rule under a linear filter |
 | `threed_i8_alpha_tests` | I8's alpha is I with and without ALPHA_IN_MAP, through an alpha test |
+| `threed_stencil_tests` | Stencil ops 3-7 on the RV100 as Mesa's header has them, and on the R100 with its stencil-op bug |
 | `threed_w_buffer_tests` | DEPTH_FORMAT 7, 9, 11, SE_W0_RANGE under W0_NORMALIZE, the drivers' W clears |
 | `threed_cube_map_tests` | Faces at PP_CUBIC_OFFSET and TXOFFSET on each unit, both face orders, faces behind the GART, a bump map on a cube map's set |
 | `threed_vertex_buffer_tests` | 2Fh with 28h and 2Ah, two arrays, 23h listed and indexed, a TCL draw on the RV100 |
@@ -1413,7 +1415,7 @@ backend (`software`, `opengl`, `vulkan`, `metal`); `RADEON_JIT` turns gfx3d's sp
 - Whether the bump map can sit on unit 0 or 1; formats 18 and 19 and whether the luminance applies; whether du and
   dv are over 127 or 128; shadow compare; which texels a CHROMA_KEY 1 filter reads; anti-aliasing; 3D textures.
 - DOT_ALPHA_DONT_REPLICATE at bit 12 (Mesa) or 9 (X, kernel).
-- The R100 stencil-op bug as Mesa describes it.
+- The R100 stencil-op bug as Mesa describes it (modelled so).
 - Anisotropic filtering, LOD selection, YUV_TEMPERATURE and the YUV matrix.
 - Colour formats 2, 9, 11, 12 and 14; float Z depth formats 3 and 5; the 16-bit W below 2^-6; COLOR and DEPTH endian
   swaps.
@@ -1435,8 +1437,7 @@ These are 86Box's choices where no source decides, not hardware behaviour.
 - Colour: formats 3, 4, 6, 7, 8, 15; a buffer outside MC_FB_LOCATION draws nothing; macro wins when both tile bits
   are set; macro tiles as eight 256-byte rows. Dither is an ordered 4×4 dither for every mode; ROUND_ENABLE rounds.
 - Depth: always rows, on the R100 too; formats 0 and 7 are 16-bit, 2, 3 and 9 24-bit with the stencil byte above, 4,
-  5 and 11 32-bit (7, 9 and 11 W as a float, 3 and 5 as integer Z); stencil on the 24-bit formats; the R100
-  stencil-op bug is not reproduced. Z compression and HiZ are not modelled; 3D_CLEAR_ZMASK fills the depth at the
+  5 and 11 32-bit (7, 9 and 11 W as a float, 3 and 5 as integer Z); stencil on the 24-bit formats. Z compression and HiZ are not modelled; 3D_CLEAR_ZMASK fills the depth at the
   packet within the clip window; on the RV100 any mask bit keeps a tile.
 - Blend: factor codes outside 1-13 and 32-42 read as zero; clamped and unclamped forms alike.
 - Pixel pipe: gfx3d draws the three textures and the three stages, on its interpreter. SUBTRACT, DOT3, specular

@@ -50,6 +50,11 @@
  *              3D_CLEAR_ZMASK units, and the R100's mask, whose bits 15,
  *              16, 31 and 32 alone "indicate clear".
  *
+ *          [9] Mesa, src/mesa/drivers/dri/radeon/radeon_screen.c
+ *              (RADEON_CHIPSET_BROKEN_STENCIL on "all original radeons
+ *              (7200)", QD to QG) and radeon_state.c
+ *              (radeonStencilOpSeparate: the R100's stencil-op bug).
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -85,12 +90,19 @@
    (Catalyst 6.2 traces; the DRM's clear [8]); the R100's a dword of two
    8x8 tiles, each kept by its state bits [15:14] or [31:30] (00:
    cleared; the rest HiZ data), its first entry counted in tiles (the
-   7189 driver's clears; the DRM's [8]). */
+   7189 driver's clears; the DRM's [8]). The R100's stencil ops have
+   the bug Mesa works around [9]. */
 static const radeon_chip_t radeon_rv100 = {
     .ati_rev = 1, .pipes = 1, .channels = 1, .half_mode = 1, .ov0_coef = 12, .zmask = { 16, 16, 1, 32, 0xffffffff }
 };
 static const radeon_chip_t radeon_r100 = {
-    .ati_rev = 3, .pipes = 2, .channels = 2, .tcl = 1, .ov0_coef = 15, .zmask = { 16, 8, 2, 2, 0xc000 }
+    .ati_rev     = 3,
+    .pipes       = 2,
+    .channels    = 2,
+    .tcl         = 1,
+    .ov0_coef    = 15,
+    .zmask       = { 16, 8, 2, 2, 0xc000 },
+    .stencil_bug = 1,
 };
 
 static const video_timings_t timing_radeon_pci = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 20, .read_w = 20, .read_l = 21 };

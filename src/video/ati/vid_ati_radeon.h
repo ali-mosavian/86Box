@@ -210,6 +210,7 @@ typedef struct radeon_chip_t {
     uint8_t tcl;       /* a TCL unit: the R100's; the RV100 has none */
     uint8_t        ov0_coef;  /* OV0_LIN_TRANS's coefficient field bits: S3.11 (15) on the R100, S3.8 (12) on the RV100 */
     radeon_zmask_t zmask;
+    uint8_t        stencil_bug; /* the R100's stencil ops: DEC and INC_WRAP do DEC_WRAP, DEC_WRAP and INVERT do INVERT */
 } radeon_chip_t;
 
 #define RADEON_TCL_VECTORS 512 /* the TCL's vector memory, octwords of four floats */

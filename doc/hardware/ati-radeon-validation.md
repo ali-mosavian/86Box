@@ -39,6 +39,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `threed_line_pattern_tests` | The line pattern: auto reset from the start pointer, big order from RE_LINE_STATE's pointer carried to the next line, a count part-way through a repeat, RE_LINE_STATE after each line, and off |
 | `threed_rop_tests` | RB3D_ROPCNTL under ROP_ENABLE as ATI's OpenGL driver writes glLogicOp: XOR, COPY_INVERTED, COPY, and off |
 | `threed_color_key_tests` | Texture colour keys as ATI's Direct3D driver sets them: CHROMA_FUNC equal and not equal, the nearest texel's test and the zero rule under a linear filter, the unit's enable |
+| `threed_stencil_tests` | Stencil ops on both chips: the RV100's as Mesa's radeon_reg.h names them, the R100's as Mesa's radeonStencilOpSeparate says its bug runs them (DEC and INC_WRAP wrap down, DEC_WRAP inverts) |
 | `threed_i8_alpha_tests` | I8 reads (I, I, I, I) without ALPHA_IN_MAP too, as Mesa's radeon_texstate.c says the R100 does not force its alpha |
 | `threed_mmio_draw_tests` | MMIO draws as the X server's EXA composite draws without the CP: SE_VTX_FMT, SE_VF_CNTL with WALK 3, then each vertex dword to SE_PORT_DATA0; a new SE_VF_CNTL restarts the draw |
 | `threed_walk0_tests` | PRIM_WALK 0, which the Linux command checker refuses, draws nothing from arrays or the packet; WALK 3 draws |

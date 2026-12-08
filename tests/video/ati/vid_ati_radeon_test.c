@@ -2742,6 +2742,51 @@ threed_depth_tests(void)
     ati_radeon7200_agp_device.close(dev);
 }
 
+/* The stencil ops ZSTENCILCNTL's ZPASS [22:20] names, on the 24-bit
+   depth's stencil byte: the RV100 as Mesa's radeon_reg.h has them; the
+   R100's with the bug Mesa works around, DEC and INC_WRAP doing
+   DEC_WRAP and DEC_WRAP and INVERT doing INVERT [Mesa radeon_state.c,
+   radeonStencilOpSeparate]. */
+static void
+threed_stencil_tests(void)
+{
+    static const struct {
+        unsigned op;
+        uint8_t  from;
+        uint8_t  to[2]; /* RV100, R100 */
+    } cases[] = {
+        { 3, 0xff, { 0xff, 0xff } }, /* INC */
+        { 4, 0x00, { 0x00, 0xff } }, /* DEC */
+        { 5, 0x05, { 0xfa, 0xfa } }, /* INVERT */
+        { 6, 0x05, { 0x06, 0x04 } }, /* INC_WRAP */
+        { 6, 0xff, { 0x00, 0xfe } },
+        { 7, 0x05, { 0x04, 0xfa } }, /* DEC_WRAP */
+    };
+    const device_t *cards[2] = { &ati_radeon7000_pci_device, &ati_radeon7200_agp_device };
+
+    for (unsigned c = 0; c < 2; c++) {
+        int ok = 1;
+
+        threed_open_card(cards[c]);
+        wr(R3D_RB3D_DEPTHOFFSET, FB + R3D_DEPTH);
+        wr(R3D_RB3D_DEPTHPITCH, 256);
+        wr(R3D_RB3D_CNTL, (4 << RB3D_FORMAT_SHIFT) | RB3D_STENCIL);
+        wr(R3D_RB3D_STENCILREFMASK, 0xffff0000);
+        for (unsigned k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
+            const uint32_t from = (uint32_t) cases[k].from << 24;
+
+            gfx3d_guard_synchronize(dev->lane.guard);
+            for (unsigned i = 0; i < 256 * 256; i++)
+                memcpy(&dev->svga.vram[R3D_DEPTH + i * 4], &from, 4);
+            wr(R3D_RB3D_ZSTENCILCNTL, 2 | (7u << ZS_STENCIL_TEST_SHIFT) | (cases[k].op << ZS_STENCIL_ZPASS_SHIFT));
+            d3d_triangle(0.0f, 0.0f, 100.0f, 0.5f, 0xffff0000);
+            ok &= (depth32(20, 20) >> 24) == cases[k].to[c];
+        }
+        CHECK(ok);
+        ati_radeon7000_pci_device.close(dev);
+    }
+}
+
 /* Direct3D's W buffer as ATI's drivers set it (XP 6.13.3276 decompiled,
    its and Windows 98 4.13.7189's traces): DEPTH_FORMAT 7, 9 or 11 under
    ZENABLE D3DZB_USEW, W0 as 1/W, the depth W = 1/W0 as a float, divided
@@ -4960,6 +5005,7 @@ main(void)
     threed_reads_tests();
     threed_depth_tests();
     threed_w_buffer_tests();
+    threed_stencil_tests();
     threed_rect_tests();
     threed_pixel_tests();
     threed_stipple_tests();
