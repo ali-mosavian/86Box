@@ -587,8 +587,8 @@ VRAM, behind the AGP window or the PCI GART, get a copy taken at each draw (`vid
 | MMIO | Name | Access | Reset | Fields and behaviour |
 | --- | --- | --- | --- | --- |
 | 0130h | HOST_PATH_CNTL | RW | 0 | HDP_APER_CNTL [23] (0: both apertures reach the same memory from MC_FB_START; 1: aperture 1 continues where 0 ends); HP_LIN_RD_CACHE_DIS [24]; HP_RBBM_LOCK_DIS [25]; HDP_SOFT_RESET [26]; HDP_READ_BUFFER_INVALIDATE [27] (Linux); HDP_WRITE_COMBINER_TIMEOUT [30:28] (0-28 BCLK in steps of 4; 7 recommended); HP_TEST_RST_CNTL [31] |
-| 0138h | HDP_DEBUG | RW | ? | |
-| 013Ch | SW_SEMAPHORE | RW | 0 | [15:0] |
+| 0138h | HDP_DEBUG | RW | 0 | HDP_0_DEBUG to HDP_7_DEBUG [7:0], spare bits |
+| 013Ch | SW_SEMAPHORE | RW | 0 | [15:0], software's scratch; no effect on the chip |
 | 0B00h | SURFACE_CNTL | RW | 00000100h | SURF_TRANSLATION_DIS [8] (all surfaces off); NONSURF_AP0_SWP [21:20], NONSURF_AP1_SWP [23:22]: byte swap for accesses outside every surface (0 none, 1 16-bit, 2 32-bit) |
 | 0B04h + 10h·n | SURFn_LOWER_BOUND | RW | 0 | [27:11] the surface's first byte, as an aperture offset; [10:0] read 0 |
 | 0B08h + 10h·n | SURFn_UPPER_BOUND | RW | 000007FFh | [27:11] its last byte; [10:0] read 1 |
@@ -596,9 +596,10 @@ VRAM, behind the AGP window or the PCI GART, get a copy taken at each draw (`vid
 | 0BF8h | SURFACE_ACCESS_FLAGS | R | ? | write flags [10:0] (surfaces 0-7, non-surface, linear, VGA), read flags [26:16] |
 | 0BFCh | SURFACE_ACCESS_CLR | W | | clears the flags |
 
-Sources: M6 RRG pp. 2-335, 2-336, 2-357 to 2-365; Linux; model (`surface_tests`). n is 0-7. The colour tilings take
+Sources: M6 RRG pp. 2-335, 2-336, 2-357 to 2-365; Linux; model (`surface_tests`, `hdp_scratch_tests`). n is 0-7. The colour tilings take
 PITCHSEL in steps of 16 octwords; the depth tilings in steps of 2 (32-bit) or 1 (16-bit). Writable masks:
-HOST_PATH_CNTL 77800000h, SURFACE_CNTL F00100h, bounds 0FFFF800h, SURFn_INFO F303FFh (m).
+HOST_PATH_CNTL 77800000h, HDP_DEBUG FFh, SW_SEMAPHORE FFFFh, SURFACE_CNTL F00100h, bounds 0FFFF800h, SURFn_INFO
+F303FFh (m).
 
 A host access to BAR0 at an offset inside [LOWER, UPPER] of a surface with PITCHSEL ≠ 0, while translation is on,
 sees the tiled surface as rows of PITCHSEL × 16 bytes from LOWER. The model translates the colour tilings with the
@@ -933,6 +934,7 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | `bus_cntl_tests` | BUS_CNTL reset and write-only bits, HI_STAT and BM_STATUS read-only fields |
 | `bios_dis_rom_tests` | BIOS_DIS_ROM hiding the ROM BAR and showing it again; SEPROM_CNTL1 reset and mask |
 | `pad_tests` | PAD_CTLR_STRENGTH, PAD_CTLR_UPDATE, PAD_AGPINPUT_DELAY resets and masks; the BIOSes' strength update |
+| `hdp_scratch_tests` | SW_SEMAPHORE and HDP_DEBUG masks |
 | `clock_tests` | the test counter as the BIOS delay routine polls it |
 | `ppll_tests` | PPLL resets, Catalyst's atomic update, vsync-synchronous update, VGA set selection, post code 5 |
 | `clk_pwrmgt_tests` | MC_BUSY 0 and DLL_READY 1, read only |

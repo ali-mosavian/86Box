@@ -506,6 +506,19 @@ pad_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* SW_SEMAPHORE is software's scratch in [15:0], HDP_DEBUG eight spare
+   bits (M6 RRG p. 2-336). */
+static void
+hdp_scratch_tests(void)
+{
+    open_decoded(NULL);
+    CHECK(rd(RADEON_SW_SEMAPHORE) == 0 && rd(RADEON_HDP_DEBUG) == 0);
+    wr(RADEON_SW_SEMAPHORE, 0xffffffff);
+    wr(RADEON_HDP_DEBUG, 0xffffffff);
+    CHECK(rd(RADEON_SW_SEMAPHORE) == 0xffff && rd(RADEON_HDP_DEBUG) == 0xff);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* An I2C master bit-banging a pad pair as the video BIOS does
    (c000:597b): both output bits 0, a pin pulled low by enabling its
    output, the data pin read in bit 8. */
@@ -6075,6 +6088,7 @@ main(void)
     bus_cntl_tests();
     bios_dis_rom_tests();
     pad_tests();
+    hdp_scratch_tests();
     ddc_tests();
     i2c_tests();
     clock_tests();

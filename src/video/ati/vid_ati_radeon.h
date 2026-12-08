@@ -89,6 +89,8 @@
 #define RADEON_CONFIG_REG_APER_SIZE    0x0110
 #define RADEON_CONFIG_MEMSIZE_EMBEDDED 0x0114
 #define RADEON_HOST_PATH_CNTL          0x0130
+#define RADEON_HDP_DEBUG               0x0138
+#define RADEON_SW_SEMAPHORE            0x013c
 #define RADEON_TEST_DEBUG_MUX    0x0124
 #define RADEON_MEM_CNTL                0x0140
 #define RADEON_MC_FB_LOCATION          0x0148

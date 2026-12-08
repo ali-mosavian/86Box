@@ -489,7 +489,9 @@ static const ati_regs_block_t bus_blocks[] = {
    SEPROM_CNTL1 resets with BYTE_CNT FFh and SCK_PRESCALE 4; its status
    bits read the serial ROM idle (p. 2-394). PAD_CTLR_STRENGTH resets to
    manual strengths, its readbacks [7:0] and [18:17] reading 0;
-   PAD_CTLR_UPDATE to its rate, delay and thresholds (pp. 2-15, 2-16). */
+   PAD_CTLR_UPDATE to its rate, delay and thresholds (pp. 2-15, 2-16).
+   SW_SEMAPHORE keeps 16 bits for software, HDP_DEBUG eight spare bits
+   (p. 2-336). */
 static const ati_regs_def_t bus_defs[] = {
     { RADEON_MM_INDEX,            0,          0xffffffff               },
     { RADEON_BUS_CNTL,            0x880f4041, 0xfffffff9               },
@@ -511,6 +513,8 @@ static const ati_regs_def_t bus_defs[] = {
     { RADEON_CONFIG_CNTL,         0,          RADEON_CONFIG_CNTL_RW    },
     { RADEON_CONFIG_MEMSIZE,      0,          RADEON_CONFIG_MEMSIZE_RW },
     { RADEON_HOST_PATH_CNTL,      0,          RADEON_HOST_PATH_CNTL_RW },
+    { RADEON_HDP_DEBUG,           0,          0x000000ff               },
+    { RADEON_SW_SEMAPHORE,        0,          0x0000ffff               },
 };
 
 static const ati_regs_table_t radeon_bus_regs = {
