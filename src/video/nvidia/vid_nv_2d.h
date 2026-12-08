@@ -189,7 +189,8 @@ typedef struct {
    0Eh X8R8G8B8, 12h Y0 U Y1 V and 13h U Y0 V Y1 pairs, 15h AY8, `bytes`
    each), rows `pitch` apart from `offset`. Destination pixel (x, y) of `rect`
    samples the source at (u + (x - left) * du, v + (y - top) * dv), in 12.20
-   fixed point. */
+   fixed point; 4:2:2 pixels filtered apart (YUV_FILTERED) take their pair's U and V at half the step of its first
+   pixel, from pair floor(u / 2). */
 typedef struct {
     uint16_t      dma;
     uint32_t      offset, pitch;
@@ -216,6 +217,7 @@ typedef struct {
     nv_2d_rect_t          rect;
     int                   src_x, src_y;
     gfx3d_step_t          x, y;
+    gfx3d_step_t          chroma_x; /* 4:2:2 under YUV_FILTERED: the pairs U and V are read at; 0: gfx3d's copy */
 } nv_2d_resample_t;
 
 /* Texels packed into 64-bit words of `source_bytes` texels, written as they

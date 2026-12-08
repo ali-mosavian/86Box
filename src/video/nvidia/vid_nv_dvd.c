@@ -1,7 +1,7 @@
 /*
  * 86Box NVIDIA NV4 to NV15 DVD subpicture (classes 38h and 88h). Both draw with a TRANSPARENT overlay picture, which
- * has nothing to blend: the input image's rows scaled. The overlay blends, horizontal scaling and a format change
- * between input and output are not drawn yet, and wait.
+ * has nothing to blend: the input image scaled into the output, in either 4:2:2 order. The overlay blends are not drawn
+ * yet, and wait.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <stdint.h>
@@ -51,9 +51,16 @@ nv_dvd_color(uint32_t kept, uint32_t base)
     return kept == base || kept == base + 1 ? kept - base + 1 : 0;
 }
 
-/* The 4:2:2 pixels, taken as their pairs of four bytes, so columns do not scale; a point takes the nearest pixel. Rows
-   are interpolated as class 77h's bilinear does, with its centre origin. A draw without the output surface bound, or
-   with a format, pitch, size or point the methods take only as a data error, is taken and draws nothing; envytools
+/* IMAGEOUT's 4:2:2 order, which the draw stores Y, U and V in as the input's filter gives them. */
+static const nv_2d_pixel_t nv_dvd_out[2] = {
+    { .format = GFX3D_FMT_YUYV, .convert = GFX3D_CONVERT_YUV_FILTERED },
+    { .format = GFX3D_FMT_UYVY, .convert = GFX3D_CONVERT_YUV_FILTERED },
+};
+
+/* Output pixel (x, y) takes IMAGEIN's Y at (x0 + x × DU_DX, y0 + y × DV_DY), and its pair the U and V of the input's
+   pairs at half its first pixel's x, each filtered bilinear as class 77h's centre origin does; x0 is IMAGEIN_POINT's
+   x rounded to a pixel, y0 its y. They are stored in IMAGEOUT's 4:2:2 order. A draw without the output surface bound,
+   or with a format, pitch, size or point the methods take only as a data error, is taken and draws nothing; envytools
    leaves the draw untested. Returns 0 for one the model does not draw. */
 static int
 nv_dvd_draw(nv_t *d, unsigned subchannel)
@@ -62,7 +69,6 @@ nv_dvd_draw(nv_t *d, unsigned subchannel)
     const uint32_t pitches    = nv_pgraph_register(d, d->chip->graph_dma_pitch);
     const uint32_t in_point   = nv_pgraph_register(d, NV_DVD_IN_POINT);
     const uint32_t in_size    = nv_pgraph_register(d, NV_DVD_IN_SIZE);
-    const uint32_t in_du_dx   = nv_pgraph_register(d, NV_DVD_IN_DU);
     const unsigned in_width   = nv_pgraph_register(d, NV_DVD_IN_WIDTH) & 0xffff;
     const unsigned in_height  = (in_size >> 11) & 0x7ff;
     const unsigned in_color   = nv_dvd_color(dvd_format & 0x3f, 0x12);
@@ -75,28 +81,28 @@ nv_dvd_draw(nv_t *d, unsigned subchannel)
     const int      height     = (int32_t) nv_pgraph_register(d, NV_DVD_OUT_HEIGHT);
     nv_2d_surface_t out;
 
-    nv_surface_linear(d, 4, 4, &out);
+    nv_surface_linear(d, 4, 2, &out);
     if (!(nv_pgraph_valid(d) & 0x10) || !in_color || !out_color || !overlay || ((out_x | width) & 1) ||
         !(pitches & 0xffff) || !out.pitch || in_width < 2 || !in_height)
         return 1;
-    if (overlay != 3 || out_color != in_color || in_du_dx != 0x100000 || (in_x & 1) || out_x < 0 || out_y < 0)
+    if (overlay != 3 || out_x < 0 || out_y < 0)
         return 0;
 
     nv_2d_scaled_t scaled = {
         .dma    = nv_pgraph_object(d, subchannel)[2] & 0xffff,
         .offset = nv_pgraph_register(d, NV_DVD_IN_OFFSET),
         .pitch  = pitches & 0xffff,
-        .format = 0xd, /* the pairs' bytes as they are */
-        .bytes  = 4,
-        .width  = in_width / 2,
+        .format = in_color == 1 ? NV_COLOR_V8YB8U8YA8 : NV_COLOR_YB8V8YA8U8,
+        .bytes  = 2,
+        .width  = in_width,
         .height = in_height,
         .filter = 1,
-        .u      = in_x / 2 * 0x100000ll,
+        .u      = in_x * 0x100000ll,
         .v      = (int16_t) (in_point >> 16) * 0x10000ll,
-        .du     = 0x100000,
+        .du     = (int32_t) nv_pgraph_register(d, NV_DVD_IN_DU),
         .dv     = (int32_t) nv_pgraph_register(d, NV_DVD_IN_DV),
-        .rect   = { out_x / 2, out_y, (out_x + width) / 2, out_y + height },
-        .image  = { .surface = out, .combine = { .mode = NV_2D_ROP, .rop = 0xcc }, .pixels = NV_2D_PIXELS_A8R8G8B8 },
+        .rect   = { out_x, out_y, out_x + width, out_y + height },
+        .image  = { .surface = out, .combine = { .mode = NV_2D_ROP, .rop = 0xcc }, .pixel = &nv_dvd_out[out_color - 1] },
     };
     return nv_2d_scaled(d, &scaled);
 }

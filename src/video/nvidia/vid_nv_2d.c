@@ -1037,7 +1037,7 @@ nv_2d_scaled(nv_t *d, const nv_2d_scaled_t *scaled)
     // The rows read, as a source of their own, sampled at the steps, held to the texels read, with NV's rounded
     // bilinear filter.
     const gfx3d_memory_t texels = { pixels, (uint32_t) image_bytes };
-    const nv_2d_resample_t resample = {
+    nv_2d_resample_t resample = {
         .image   = scaled->image,
         .texels  = &texels,
         .pitch   = row_bytes,
@@ -1051,6 +1051,10 @@ nv_2d_scaled(nv_t *d, const nv_2d_scaled_t *scaled)
         .x       = { (uint32_t) (scaled->u & 0xfffff), (uint32_t) scaled->du, 0x100000, (int32_t) (src_right - src_x), 1 },
         .y       = { (uint32_t) (scaled->v & 0xfffff), (uint32_t) scaled->dv, 0x100000, (int32_t) (src_bottom - src_y), 1 },
     };
+    // The read starts at a pair, so u's pixel within its pair is its bit 20.
+    if (pair)
+        resample.chroma_x = (gfx3d_step_t) { (uint32_t) (scaled->u & 0x1fffff), (uint32_t) scaled->du, 0x200000,
+                                             (int32_t) ((src_right - src_x + 1) / 2 - 1), 1 };
     nv_2d_resample(d, &resample);
     free(pixels);
     return 1;
@@ -1075,6 +1079,8 @@ nv_2d_resample(nv_t *d, const nv_2d_resample_t *resample)
     op.source.round = resample->round;
     op.source.x = resample->x;
     op.source.y = resample->y;
+    if (resample->chroma_x.denominator)
+        op.source.chroma_x = resample->chroma_x;
     op.rects = &pixels_drawn;
     op.rect_count = 1;
     nv_gfx3d_blit(d, &op);

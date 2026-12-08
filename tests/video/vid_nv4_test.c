@@ -1231,6 +1231,72 @@ test_2d_dvd_transparent(void)
     }
 }
 
+/* The DVD subpicture steps IMAGEIN's columns by DU_DX from IMAGEIN_POINT's x (rounded to a pixel): each output
+   pixel takes the Y at its own step, and each pair the U and V at its first pixel's step in pairs, at half of it,
+   filtered as the rows are, and stores them in IMAGEOUT's 4:2:2 order. An 8-pixel ramp (Y 10h + 20h a pixel, U 40h
+   + 10h and V 80h + 8 a pair) stretched to 14 pixels gives the ramp at half the steps; an input of the other 4:2:2
+   order swaps the bytes; an odd x starts the chroma between two pairs. Before, all three waited in CACHE1. */
+static void
+test_2d_dvd_columns_scaled(void)
+{
+    static const struct {
+        uint32_t du, out_format, point;
+        unsigned width; /* output pixels */
+    } draws[] = {
+        { 0x80000, 1, 0, 14 },
+        { 0x100000, 2, 0, 8 },
+        { 0x100000, 1, 0x10, 6 },
+    };
+
+    for (unsigned i = 0; i < sizeof(draws) / sizeof(draws[0]); i++) {
+        nv3_rig_t *r     = nv4_2d_setup(6, 0x01000038, 0);
+        unsigned   wrong = 0;
+        uint32_t   expected[8];
+
+        for (unsigned y = 0; y < 2; y++)
+            for (unsigned k = 0; k < 4; k++)
+                put32(r, 0x4000 + y * 0x20 + 4 * k,
+                      (0x80u + 8 * k) << 24 | (0x30u + 0x40 * k) << 16 | (0x40u + 0x10 * k) << 8 | (0x10u + 0x40 * k));
+        for (unsigned at = 0; at < 2 * 0x20; at += 4)
+            put32(r, 0x6000 + at, 0x11223344);
+        nv4_method(r, 1, 0x184, H_VRAM);
+        nv4_method(r, 1, 0x188, H_VRAM);
+        nv4_method(r, 1, 0x18c, H_VRAM);
+        nv4_method(r, 1, 0x300, 0);
+        nv4_method(r, 1, 0x304, 0x00020000 | draws[i].width);
+        nv4_method(r, 1, 0x308, draws[i].out_format << 16 | 0x20);
+        nv4_method(r, 1, 0x30c, 0x6000);
+        nv4_method(r, 1, 0x310, draws[i].du);
+        nv4_method(r, 1, 0x314, 0x100000);
+        nv4_method(r, 1, 0x318, 0x00020008);
+        nv4_method(r, 1, 0x31c, 0x00010020);
+        nv4_method(r, 1, 0x320, 0x4000);
+        nv4_method(r, 1, 0x324, draws[i].point);
+        nv4_method(r, 1, 0x328, 0x100000);
+        nv4_method(r, 1, 0x32c, 0x100000);
+        nv4_method(r, 1, 0x330, 0x00020008);
+        nv4_method(r, 1, 0x334, 0x00030020);
+        nv4_method(r, 1, 0x338, 0x4000);
+        nv4_method(r, 1, 0x33c, 0);
+        for (unsigned k = 0; k < 8; k++) {
+            /* pixels 2k and 2k + 1 at input pixels c0 / 2 and c1 / 2, the ramps linear between them */
+            const unsigned step2 = draws[i].du / 0x80000;
+            const unsigned c0 = 2 * (draws[i].point >> 4) + 2 * k * step2, c1 = c0 + step2;
+            const unsigned y0 = 0x10 + 0x10 * c0, y1 = 0x10 + 0x10 * c1, u = 0x40 + 4 * c0, v = 0x80 + 2 * c0;
+            expected[k] = 2 * k >= draws[i].width ? 0x11223344
+                          : draws[i].out_format == 2 ? y1 << 24 | v << 16 | y0 << 8 | u
+                                                     : v << 24 | y1 << 16 | u << 8 | y0;
+        }
+        for (unsigned y = 0; y < 2; y++)
+            for (unsigned k = 0; k < 8; k++)
+                wrong += vram32(r, 0x6000 + y * 0x20 + 4 * k) != expected[k];
+        CHECK(!wrong, "draw %u: %u words wrong: %08x %08x %08x, expected %08x %08x %08x; CACHE1 PUT %03x GET %03x", i,
+              wrong, vram32(r, 0x6000), vram32(r, 0x6004), vram32(r, 0x6008), expected[0], expected[1], expected[2],
+              rd(r, 0x3210), rd(r, 0x3270));
+        nv3_rig_destroy(r);
+    }
+}
+
 /* From NV5 on PGRAPH runs the methods that bind a 2D object's surface and context objects with DEBUG_3 bit 29 set,
    and its operation with bit 30 set (envytools' MthdCtx* and MthdOperation); with the bit clear they raise the
    illegal-method error, and the TNT has no such methods. nouveau and NVIDIA's 71.86 set both bits, xf86-video-nv bit
@@ -6306,6 +6372,7 @@ static const test_t twod_tests[] = {
     { "DVD subpicture",          test_2d_dvd_transparent        },
     { "DVD methods",             test_2d_dvd_methods            },
     { "DVD across a switch",     test_2d_dvd_across_switch      },
+    { "DVD columns scaled",      test_2d_dvd_columns_scaled     },
     { "context methods",         test_2d_context_methods        },
     { "wrong-class binds",       test_2d_wrong_class_binds      },
     { "invalid methods",         test_2d_invalid_methods        },

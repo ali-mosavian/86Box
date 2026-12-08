@@ -1073,7 +1073,8 @@ OVERLAY_POINT 0, so there is nothing to blend. DV_DY is 3.68's `(((H − 1) << 1
 `7F330h`, and 30.82's and 71.84's `((H − 1) << 20) / (N − 1)`, `7FBB9h`: 239 rows over 479. IMAGEIN_POINT is 0 (3.68), −½
 and −½ (30.82, `FFF8FFF8h`) and x −½, y −¼ (71.84, `FFFCFFF8h`, minus half a step each way). Not seen from them: another
 overlay format, or columns scaled (3.68's code scales them when the source is wider than the window by more than the
-overlay's own reduction). The model draws that case only ([model choices](#model-choices)).
+overlay's own reduction; XP 29.57's `vppPreScale` with DU_DX `((W − 1) << 20) / (N − 1)` and IMAGEIN_POINT −½, −½). The
+model draws format 3 with columns scaled and either 4:2:2 order ([model choices](#model-choices)).
 
 ### `39h` memory to memory format (M2MF)
 
@@ -1628,15 +1629,15 @@ where no NV15 measurement exists.
   status `4000h` to the transfer notifier. The model keeps `40100Ch` as
   line count `[15:0]`, input increment `[18:16]` and output increment
   `[22:20]`. Binding `0184h` clears word C bits 31:16.
-- DVD, `38h` with overlay format 3 (TRANSPARENT): IMAGEIN's rows are scaled into IMAGEOUT, its 4:2:2 pixels taken as
-  their pairs, which step 1.0 copies column for column. The geometry is traced (3.68, 30.82, 71.84). The filter and
-  sample origin are class `77h`'s (bilinear rows, centre origin: `v` = IMAGEIN_POINT + y × DV_DY, held to the image), and
-  the point's x is rounded to a pixel. None of the three is established: the drivers' points disagree by half a step and
-  half a texel. 30.82's and 71.84's last row comes to 238.999, which shows row 239 only where rows are interpolated. A
+- DVD, `38h` with overlay format 3 (TRANSPARENT): output pixel (x, y) takes IMAGEIN's Y at (x0 + x × DU_DX, y0 + y ×
+  DV_DY), and its pair the U and V of IMAGEIN's pairs at half its first pixel's x, each bilinear with class `77h`'s
+  centre origin and held to the image (gfx3d's YUV_FILTERED, which splits Y from U and V as the ATI Mach64's scaler
+  does). x0 is IMAGEIN_POINT's x rounded to a pixel, y0 its y. They are stored in IMAGEOUT's 4:2:2 order, so an input
+  of the other order comes out swapped. The geometry is traced (3.68, 30.82, 71.84). None of the filter, the sample
+  origin and the chroma siting is established: the drivers' points disagree by half a step and half a texel. 30.82's and 71.84's last row comes to 238.999, which shows row 239 only where rows are interpolated. A
   capture of the output buffer from a real TNT2 with rows of alternating values would settle them, and chroma with them.
   A draw without the output surface bound, or with a value the methods take only as a data error, is taken and draws
-  nothing. Overlay formats 1 and 2, a format change, columns scaled, an odd input x or a negative output point are not
-  drawn yet and wait. Without this one `0300h` stayed in CACHE1: 3.68 and 30.82 hung while an overlay showed, and
+  nothing. Overlay formats 1 and 2 and a negative output point are not drawn yet and wait. Without this one `0300h` stayed in CACHE1: 3.68 and 30.82 hung while an overlay showed, and
   71.84's window stayed black.
 - DVD (`38h`, `88h`): `0184h` stores the overlay DMA in word C bits 31:16 and
   `0188h` the input DMA in bits 15:0; `018Ch` binds surface index 4 with
