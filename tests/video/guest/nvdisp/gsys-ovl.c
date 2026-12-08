@@ -1,0 +1,215 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* gsys-ovl: a DirectDraw YUY2 overlay shown at twice its size (gap V4, the TNT's PVIDEO overlay). NVIDIA's resource
+   managers turn the overlay's filters on (XP 29.57 videoInit_NV04: CONTROL_Y 680204h = 1, CONTROL_X 680208h = 110h,
+   CSC_ADJUST 68028Ch = 10000h) and set a buffer's OFFSET bit 5 (68021Ch, 680220h) when the source starts half a line
+   down (class047KickoffBuffer_NV04, point-in t with its 0.5 bit; of the drivers run, only XP 72.14 set it, and only
+   in the progressive steps). The host's screenshots show the overlay; NV4_TRACE shows the register writes.
+
+   The 128x96 source (Y 16 black, 235 white, 128 grey; U = V = 128):
+     x 8-55,   y 8-39   one-pixel vertical stripes (x even black): a horizontal filter mixes them
+     x 72-119, y 8-39   one-line horizontal stripes (y even black): a vertical filter mixes them; in a bob field
+                        they are all black (even field) or all white (odd field)
+     x 8-119,  y 48-87  black above white from line 66 left of x 64, white above black right of it: a hard edge
+                        both ways, the same in both fields (field line 33)
+     y 88-95            eight colour bars (BT.601: white, yellow, cyan, green, magenta, red, blue, black)
+   Shown at (64,64), 256x192.
+
+   Steps (marker program 3, GSYS_SHOT):
+     1  progressive, the whole source
+     2  progressive, the source from line 1 (a whole line down)
+     3  bob of the interleaved fields, even field (DDOVER_BOB | DDOVER_INTERLEAVED, Flip DDFLIP_EVEN)
+     4  the same, odd field (DDFLIP_ODD)
+     7  no overlay (the log says why) */
+#define COBJMACROS
+#include <ddraw.h>
+#include "gsys.h"
+
+const char gsys_name[]  = "gsys-ovl";
+const int  gsys_program = 3;
+
+static const GUID iid_ddraw4 = { 0x9c59509a, 0x39bd, 0x11d1, { 0x8c, 0x4a, 0x00, 0xc0, 0x4f, 0xd9, 0x30, 0xc5 } };
+
+enum { W = 128, H = 96, X0 = 64, Y0 = 64 };
+
+static const BYTE bars[8][3] = { { 235, 128, 128 }, { 210, 16, 146 }, { 170, 166, 16 }, { 145, 54, 34 },
+                                 { 106, 202, 222 }, { 81, 90, 240 },  { 41, 240, 110 }, { 16, 128, 128 } };
+
+static void texel(int x, int y, BYTE yuv[3])
+{
+    BYTE l = 128;
+    yuv[1] = yuv[2] = 128;
+    if (y >= 88) {
+        yuv[0] = bars[x / 16][0];
+        yuv[1] = bars[x / 16][1];
+        yuv[2] = bars[x / 16][2];
+        return;
+    }
+    if (y >= 8 && y < 40 && x >= 8 && x < 56)
+        l = (x & 1) ? 235 : 16;
+    else if (y >= 8 && y < 40 && x >= 72 && x < 120)
+        l = (y & 1) ? 235 : 16;
+    else if (y >= 48 && y < 88 && x >= 8 && x < 120)
+        l = ((y >= 66) ^ (x >= 64)) ? 235 : 16;
+    yuv[0] = l;
+}
+
+static HRESULT fill(IDirectDrawSurface4 *s)
+{
+    DDSURFACEDESC2 d;
+    HRESULT        hr;
+    int            x, y;
+    memset(&d, 0, sizeof(d));
+    d.dwSize = sizeof(d);
+    hr       = IDirectDrawSurface4_Lock(s, NULL, &d, DDLOCK_WAIT | DDLOCK_WRITEONLY, NULL);
+    if (FAILED(hr))
+        return hr;
+    gsys_log("locked: pitch %ld at %08lX", d.lPitch, (DWORD) (UINT_PTR) d.lpSurface);
+    for (y = 0; y < H; y++) {
+        BYTE *row = (BYTE *) d.lpSurface + y * d.lPitch;
+        for (x = 0; x < W; x += 2) {
+            BYTE a[3], b[3];
+            texel(x, y, a);
+            texel(x + 1, y, b);
+            row[2 * x]     = a[0];
+            row[2 * x + 1] = (BYTE) ((a[1] + b[1]) / 2);
+            row[2 * x + 2] = b[0];
+            row[2 * x + 3] = (BYTE) ((a[2] + b[2]) / 2);
+        }
+    }
+    return IDirectDrawSurface4_Unlock(s, NULL);
+}
+
+static void log_caps(IDirectDraw4 *dd)
+{
+    DDCAPS hal, hel;
+    DWORD  n = 0, codes[32], i;
+    memset(&hal, 0, sizeof(hal));
+    memset(&hel, 0, sizeof(hel));
+    hal.dwSize = hel.dwSize = sizeof(hal);
+    gsys_log("GetCaps %08lX", (DWORD) IDirectDraw4_GetCaps(dd, &hal, &hel));
+    gsys_log("caps %08lX caps2 %08lX ckey %08lX fx %08lX", hal.dwCaps, hal.dwCaps2, hal.dwCKeyCaps, hal.dwFXCaps);
+    gsys_log("overlays %lu visible %lu, stretch %lu-%lu, align src %lu/%lu dest %lu/%lu", hal.dwMaxVisibleOverlays,
+             hal.dwCurrVisibleOverlays, hal.dwMinOverlayStretch, hal.dwMaxOverlayStretch, hal.dwAlignBoundarySrc,
+             hal.dwAlignSizeSrc, hal.dwAlignBoundaryDest, hal.dwAlignSizeDest);
+    if (SUCCEEDED(IDirectDraw4_GetFourCCCodes(dd, &n, NULL)) && n) {
+        if (n > 32)
+            n = 32;
+        IDirectDraw4_GetFourCCCodes(dd, &n, codes);
+        for (i = 0; i < n; i++)
+            gsys_log("FOURCC %c%c%c%c", (char) codes[i], (char) (codes[i] >> 8), (char) (codes[i] >> 16),
+                     (char) (codes[i] >> 24));
+    }
+}
+
+static IDirectDrawSurface4 *overlay_surface(IDirectDraw4 *dd, int flip)
+{
+    DDSURFACEDESC2       d;
+    IDirectDrawSurface4 *s = NULL;
+    HRESULT              hr;
+    memset(&d, 0, sizeof(d));
+    d.dwSize         = sizeof(d);
+    d.dwFlags        = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT | (flip ? DDSD_BACKBUFFERCOUNT : 0);
+    d.ddsCaps.dwCaps = DDSCAPS_OVERLAY | DDSCAPS_VIDEOMEMORY | (flip ? DDSCAPS_FLIP | DDSCAPS_COMPLEX : 0);
+    d.dwWidth        = W;
+    d.dwHeight       = H;
+    d.dwBackBufferCount           = flip ? 1 : 0;
+    d.ddpfPixelFormat.dwSize      = sizeof(d.ddpfPixelFormat);
+    d.ddpfPixelFormat.dwFlags     = DDPF_FOURCC;
+    d.ddpfPixelFormat.dwFourCC    = MAKEFOURCC('Y', 'U', 'Y', '2');
+    hr = IDirectDraw4_CreateSurface(dd, &d, &s, NULL);
+    gsys_log("YUY2 overlay %dx%d%s: %08lX", W, H, flip ? " with a back buffer" : "", (DWORD) hr);
+    return SUCCEEDED(hr) ? s : NULL;
+}
+
+static HRESULT show(IDirectDrawSurface4 *ovl, IDirectDrawSurface4 *primary, int top, DWORD flags)
+{
+    RECT    src = { 0, top, W, H }, dst = { X0, Y0, X0 + 2 * W, Y0 + 2 * (H - top) };
+    HRESULT hr  = IDirectDrawSurface4_UpdateOverlay(ovl, &src, primary, &dst, flags, NULL);
+    gsys_log("UpdateOverlay src %d,%d-%d,%d dst %d,%d-%d,%d flags %08lX: %08lX", src.left, src.top, src.right,
+             src.bottom, dst.left, dst.top, dst.right, dst.bottom, flags, (DWORD) hr);
+    return hr;
+}
+
+int gsys_main(int argc, char **argv)
+{
+    HRESULT(WINAPI * create)(GUID *, LPDIRECTDRAW *, IUnknown *);
+    IDirectDraw         *dd1 = NULL;
+    IDirectDraw4        *dd  = NULL;
+    IDirectDrawSurface4 *primary = NULL, *ovl = NULL, *back = NULL;
+    DDSURFACEDESC2       d;
+    DDSCAPS2             caps;
+    HRESULT              hr;
+    int                  flip = 1;
+    (void) argc;
+    (void) argv;
+    ShowCursor(FALSE);
+    SetCursorPos(gsys_w - 1, gsys_h - 1);
+    gsys_set_background(gsys_colour(GSYS_BLUE));
+    gsys_repaint();
+
+    create = (HRESULT(WINAPI *)(GUID *, LPDIRECTDRAW *, IUnknown *)) gsys_proc("ddraw.dll", "DirectDrawCreate");
+    if (!create || FAILED(hr = create(NULL, &dd1, NULL))) {
+        gsys_log("DirectDrawCreate failed");
+        goto fail;
+    }
+    if (FAILED(hr = IDirectDraw_QueryInterface(dd1, &iid_ddraw4, (void **) &dd))) {
+        gsys_log("no IDirectDraw4: %08lX", (DWORD) hr);
+        goto fail;
+    }
+    gsys_log("SetCooperativeLevel %08lX", (DWORD) IDirectDraw4_SetCooperativeLevel(dd, gsys_wnd, DDSCL_NORMAL));
+    log_caps(dd);
+    memset(&d, 0, sizeof(d));
+    d.dwSize         = sizeof(d);
+    d.dwFlags        = DDSD_CAPS;
+    d.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE;
+    if (FAILED(hr = IDirectDraw4_CreateSurface(dd, &d, &primary, NULL))) {
+        gsys_log("primary surface: %08lX", (DWORD) hr);
+        goto fail;
+    }
+    ovl = overlay_surface(dd, 1);
+    if (!ovl) {
+        flip = 0;
+        ovl  = overlay_surface(dd, 0);
+    }
+    if (!ovl)
+        goto fail;
+    if (flip) {
+        memset(&caps, 0, sizeof(caps));
+        caps.dwCaps = DDSCAPS_BACKBUFFER;
+        hr          = IDirectDrawSurface4_GetAttachedSurface(ovl, &caps, &back);
+        gsys_log("back buffer: %08lX", (DWORD) hr);
+    }
+    gsys_log("fill front: %08lX", (DWORD) fill(ovl));
+    if (back)
+        gsys_log("fill back: %08lX", (DWORD) fill(back));
+
+    if (FAILED(show(ovl, primary, 0, DDOVER_SHOW)))
+        goto fail;
+    gsys_step(1, GSYS_SHOT, "progressive 2x");
+    if (SUCCEEDED(show(ovl, primary, 1, DDOVER_SHOW)))
+        gsys_step(2, GSYS_SHOT, "progressive 2x from source line 1");
+    if (back) {
+        hr = show(ovl, primary, 0, DDOVER_SHOW | DDOVER_BOB | DDOVER_INTERLEAVED);
+        if (FAILED(hr))
+            hr = show(ovl, primary, 0, DDOVER_SHOW | DDOVER_BOB);
+        if (SUCCEEDED(hr)) {
+            hr = IDirectDrawSurface4_Flip(ovl, NULL, DDFLIP_EVEN | DDFLIP_WAIT);
+            gsys_log("Flip even: %08lX", (DWORD) hr);
+            gsys_step(3, GSYS_SHOT, "bob, even field");
+            hr = IDirectDrawSurface4_Flip(ovl, NULL, DDFLIP_ODD | DDFLIP_WAIT);
+            gsys_log("Flip odd: %08lX", (DWORD) hr);
+            gsys_step(4, GSYS_SHOT, "bob, odd field");
+        }
+    }
+    IDirectDrawSurface4_UpdateOverlay(ovl, NULL, primary, NULL, DDOVER_HIDE, NULL);
+    IDirectDrawSurface4_Release(ovl);
+    IDirectDrawSurface4_Release(primary);
+    IDirectDraw4_Release(dd);
+    IDirectDraw_Release(dd1);
+    ShowCursor(TRUE);
+    return 0;
+fail:
+    gsys_step(7, GSYS_SHOT, "no overlay");
+    ShowCursor(TRUE);
+    return 1;
+}

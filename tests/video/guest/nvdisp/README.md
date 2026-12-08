@@ -1,0 +1,42 @@
+# nvdisp
+
+Guest programs that drive the display, pointer and power paths of NVIDIA's drivers through ordinary OS calls,
+so that the driver, not the program, programs the chip. The host takes screenshots and the emulator's
+`NV4_TRACE` shows the register writes. Each program covers gap rows of the NVIDIA gap list.
+
+| Program | Guest | What it asks for |
+| --- | --- | --- |
+| `gsys-cur.exe` | Windows | I-beam and a 32x32 pointer with inverting, black and clear rows, over white and black (V1) |
+| `gsys-dpm.exe` | Windows | `SC_MONITORPOWER` off and low power; the first `DM_INTERLACED` mode, if the driver lists one (V3) |
+| `gsys-ovl.exe` | Windows | DirectDraw YUY2 overlay at 2x, from source line 1, and bob even and odd fields (V4) |
+| `gsys-pwr.exe` | Windows | `SetSuspendState` (XP) or `SetSystemPowerState` (98) standby and the resume (F2) |
+| `gsys-lx-job.sh`, `gsys-lx-x.sh`, `gsys-xv.c` | Linux, NVIDIA 71.86 | `xrandr` mode sets and a VT switch (V5), `xset dpms force` (V3), an interlaced mode line, Xv YUY2 at four scales (V4), `echo standby > /sys/power/state` (F2) |
+| `gsys-lx-ctl.sh` | Linux | the same standby with NVIDIA's module not loaded: the control for F2 |
+
+The Windows programs are C without a C library (`user32`, `gdi32`, `kernel32`, DirectDraw and `advapi32` found
+at run time), so one binary runs on Windows 98 and XP. `gsys-xv.c` is built in the guest against `libX11` and
+`libXv`. Build with `sh build.sh OUTDIR` (needs `i686-w64-mingw32-gcc`).
+
+## Steps
+
+Each Windows program shows a full-screen window with a marker at the top left: four 16x16 squares, magenta,
+then program, step and action, each one of eight colours (black, red, green, blue, yellow, cyan, magenta,
+white). It then waits for F9. Actions: 1 take a screenshot, 2 the program turns the monitor off after F9 and
+back on after the next F9, 3 the program asks for standby after F9. The program logs `STEP p.s.a` lines to
+`gsys-NAME.log` in the folder given with `-o`.
+
+    gsys-cur.exe -o E:\GSYS\OUT\
+
+The Linux job reports on port E9: `PHASE name`, `SHOT what` (the host pauses and saves a screenshot) and
+`SLEEP what` (the host waits for the guest to sleep, saves a screenshot and wakes it).
+
+## Running
+
+The runners sit next to the NVIDIA class-test tools in the shared test library: `gsys-cell.py` (Windows: one
+boot, programs in order, `gsys-win.py` reads the markers and presses F9), `gsys-lx.py` (Linux) and
+`gsys-check.py` (verdict lines from the screenshots and the trace lines the gaps are about). Screenshots hold
+the hardware cursor and the overlay: both are composed into the output lines the screenshot reads.
+
+Sources: Microsoft's Win32 pointer (AND/XOR mask), `SC_MONITORPOWER`, DirectDraw overlay and power
+documentation; the X `xrandr`, `xset` and Xv client libraries; the names of NVIDIA driver functions the gaps
+are about come from the gap list.
