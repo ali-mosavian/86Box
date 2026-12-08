@@ -175,8 +175,9 @@ typedef struct {
 } nv_2d_cursor_t;
 
 /* A stretched image: pixel (column, row) of the cursor's `in_size` covers
-   the pixels from point + (column * dx_du, row * dy_dv) inside `clip`, with
-   `point` in 12.4 and the steps in 12.20 fixed point. */
+   the pixels from point + (column * dx_du, row * dy_dv) to the next pixel's
+   position inside `clip`, with `point` in 12.4 and the steps in 12.20 fixed
+   point; a negative step covers them leftwards or upwards, a mirror. */
 typedef struct {
     nv_2d_image_t image;
     nv_2d_rect_t  clip;

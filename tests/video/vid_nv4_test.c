@@ -1024,6 +1024,52 @@ test_2d_stretched_image(void)
     nv3_rig_destroy(r);
 }
 
+/* XP 29.57's bltSlowStoVBlt mirrors a blit from system memory with a negative DX_DU or DY_DV and the point past the
+   right or bottom edge (DDBLTFX_MIRRORLEFTRIGHT, DDBLTFX_MIRRORUPDOWN). Each pixel then covers the destination pixels
+   from the next pixel's position on, up to its own: with steps of -1.0 and the point at the edge, the image drawn
+   right to left or bottom to top. A step of 0 covers nothing. Before, a step of 0 or below stayed in CACHE1. */
+static void
+test_2d_stretched_image_mirrored(void)
+{
+    static const struct {
+        uint32_t    dx_du, dy_dv, point;
+        uint16_t    stored[2][2];
+        const char *what;
+    } cases[] = {
+        { 0xfff00000, 0x00100000, 0x00400050, { { 0x07e0, 0xf800 }, { 0xffff, 0x001f } }, "left to right" },
+        { 0x00100000, 0xfff00000, 0x00600030, { { 0x001f, 0xffff }, { 0xf800, 0x07e0 } }, "up and down" },
+        { 0xfff00000, 0xfff00000, 0x00600050, { { 0xffff, 0x001f }, { 0x07e0, 0xf800 } }, "both" },
+        { 0, 0x00100000, 0x00400030, { { 0x1234, 0x1234 }, { 0x1234, 0x1234 } }, "step 0" },
+    };
+
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        nv3_rig_t     *r   = nv4_2d_setup(4, 0x01018076, 0);
+        const uint32_t row = 4 * SURFACE_PITCH + 3 * 2;
+        unsigned       wrong = 0;
+
+        for (unsigned y = 0; y < 2; y++)
+            for (unsigned x = 0; x < 2; x++)
+                memcpy(nv3_rig_vram(r) + row + y * SURFACE_PITCH + x * 2, &(uint16_t) { 0x1234 }, 2);
+        nv4_method(r, 1, 0x300, 1);          /* R5G6B5 */
+        nv4_method(r, 1, 0x304, 0x00020002); /* 2x2 */
+        nv4_method(r, 1, 0x308, cases[c].dx_du);
+        nv4_method(r, 1, 0x30c, cases[c].dy_dv);
+        nv4_method(r, 1, 0x310, 0);
+        nv4_method(r, 1, 0x314, 0x00400040);
+        nv4_method(r, 1, 0x318, cases[c].point); /* the destination at x 3, y 4 */
+        nv4_method(r, 1, 0x400, 0x07e0f800);
+        nv4_method(r, 1, 0x404, 0xffff001f);
+        for (unsigned y = 0; y < 2; y++)
+            for (unsigned x = 0; x < 2; x++)
+                wrong += vram16_at(r, row + y * SURFACE_PITCH + x * 2) != cases[c].stored[y][x];
+        CHECK(!wrong, "%s: pixels %04x %04x / %04x %04x", cases[c].what, vram16_at(r, row), vram16_at(r, row + 2),
+              vram16_at(r, row + SURFACE_PITCH), vram16_at(r, row + SURFACE_PITCH + 2));
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270), "%s: CACHE1 PUT %03x GET %03x", cases[c].what, rd(r, 0x3210),
+              rd(r, 0x3270));
+        nv3_rig_destroy(r);
+    }
+}
+
 /* Detonator 30.82 for Win9x at 8 bpp draws its desktop through the stretched image (class 76h) too: COLOR_FORMAT 5
    (X8R8G8B8) into a Y8 surface pair, four 8-bit pixels a word, as class 61 takes them. Refused at the first pixels,
    the FIFO stopped and the 1024x768x8 desktop stayed black. */
@@ -6187,6 +6233,7 @@ static const test_t twod_tests[] = {
     { "drawing takes no time",     test_2d_drawing_untimed      },
     { "texture from CPU formats",  test_2d_texture_from_cpu_formats },
     { "stretched image (class 76)", test_2d_stretched_image     },
+    { "mirrored stretched image", test_2d_stretched_image_mirrored },
     { "stretched image into Y8", test_2d_stretched_image_y8     },
     { "scaled image from YUV",   test_2d_scaled_yuv             },
     { "scaled image (class 63)", test_2d_scaled_63 },

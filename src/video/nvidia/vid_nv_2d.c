@@ -898,12 +898,41 @@ nv_2d_pixel_at(int64_t position)
     return (position + 0xfffff) >> 20;
 }
 
+/* The destination pixels a stretched image's pixels cover along an axis, from `origin`, a 12.20 position, `count`
+   steps on: from the first at or after the lesser end to before the first at or after the greater, so that a
+   negative step covers them leftwards or upwards, mirrored. */
+static void
+nv_2d_stretch_span(int64_t origin, int32_t step, unsigned count, int64_t *first, int64_t *end)
+{
+    const int64_t other = origin + (int64_t) count * step;
+    *first = nv_2d_pixel_at(MIN(origin, other));
+    *end = nv_2d_pixel_at(MAX(origin, other));
+}
+
+/* The texels of a stretched row from destination pixel x on, `texels` of them from `origin`: pixel x takes texel
+   (x * 2^20 - origin) / dx_du rounded down, or with a negative dx_du the texel t whose span from origin + (t + 1)
+   dx_du to before origin + t dx_du holds it, (origin - x * 2^20 - 1) / -dx_du rounded down. */
+static gfx3d_step_t
+nv_2d_stretch_step(int64_t origin, int64_t x, int32_t dx_du, unsigned texels, int *first)
+{
+    if (dx_du > 0) {
+        const int64_t phase = x * 0x100000 - origin;
+        *first = (int) (phase / dx_du);
+        return (gfx3d_step_t) { (uint32_t) (phase % dx_du), 0x100000, (uint32_t) dx_du, INT32_MAX };
+    }
+    const int64_t back = -(int64_t) dx_du;
+    const int64_t phase = origin - x * 0x100000 - 1;
+    *first = (int) (phase / back);
+    return (gfx3d_step_t) { (uint32_t) (phase % back), (uint32_t) -0x100000, (uint32_t) back, (int32_t) texels - 1, 1 };
+}
+
 void
 nv_2d_stretch_bytes(const nv_2d_stretch_t *stretch, const nv_2d_cursor_t *cursor, uint32_t *begin, uint32_t *end)
 {
     const int64_t origin_y = (int16_t) (cursor->point >> 16) * 0x10000ll + (int64_t) cursor->row * stretch->dy_dv;
-    nv_2d_surface_rows(&stretch->image.surface, nv_2d_pixel_at(origin_y), nv_2d_pixel_at(origin_y + stretch->dy_dv),
-                       begin, end);
+    int64_t       top, bottom;
+    nv_2d_stretch_span(origin_y, stretch->dy_dv, 1, &top, &bottom);
+    nv_2d_surface_rows(&stretch->image.surface, top, bottom, begin, end);
 }
 
 void
@@ -923,13 +952,12 @@ nv_2d_stretch(nv_t *d, const nv_2d_stretch_t *stretch, nv_2d_cursor_t *cursor, c
         cursor->row++;
     }
 
-    // Each pixel covers the destination pixels from its position on, to the next pixel's.
+    // Each pixel covers the destination pixels from its position to the next pixel's.
     const int64_t origin_x = (int16_t) cursor->point * 0x10000ll + (int64_t) column * stretch->dx_du;
     const int64_t origin_y = (int16_t) (cursor->point >> 16) * 0x10000ll + (int64_t) row * stretch->dy_dv;
-    const int64_t left = nv_2d_pixel_at(origin_x);
-    const int64_t right = nv_2d_pixel_at(origin_x + (int64_t) drawn * stretch->dx_du);
-    const int64_t top = nv_2d_pixel_at(origin_y);
-    const int64_t bottom = nv_2d_pixel_at(origin_y + stretch->dy_dv);
+    int64_t left, right, top, bottom;
+    nv_2d_stretch_span(origin_x, stretch->dx_du, drawn, &left, &right);
+    nv_2d_stretch_span(origin_y, stretch->dy_dv, 1, &top, &bottom);
     const gfx3d_memory_t texels = { (uint8_t *) pixels, drawn * nv_2d_pixel_bytes(stretch->image.pixels) };
     gfx3d_blit_t op;
     if (left >= right || top >= bottom || !nv_2d_image_blit(d, &stretch->image, &texels, &op))
@@ -939,13 +967,10 @@ nv_2d_stretch(nv_t *d, const nv_2d_stretch_t *stretch, nv_2d_cursor_t *cursor, c
     op.clip_right = MIN(op.clip_right, stretch->clip.right);
     op.clip_bottom = MIN(op.clip_bottom, stretch->clip.bottom);
     op.source.y = (gfx3d_step_t) { 0, 0, 1, INT32_MAX };
-    // Destination pixel x takes texel (x * 2^20 - origin) / dx_du, in pieces short enough for the 32-bit step.
+    // In pieces short enough for the 32-bit step.
     for (int64_t piece = left; piece < right; piece += 4096) {
-        const int64_t phase = piece * 0x100000 - origin_x;
-        const gfx3d_blit_rect_t rect = { (int) piece, (int) top, (int) MIN(right, piece + 4096), (int) bottom,
-                                         (int) (phase / stretch->dx_du), 0 };
-        op.source.x = (gfx3d_step_t) { (uint32_t) (phase % stretch->dx_du), 0x100000, (uint32_t) stretch->dx_du,
-                                       INT32_MAX };
+        gfx3d_blit_rect_t rect = { (int) piece, (int) top, (int) MIN(right, piece + 4096), (int) bottom, 0, 0 };
+        op.source.x = nv_2d_stretch_step(origin_x, piece, stretch->dx_du, drawn, &rect.src_x);
         op.rects = &rect;
         op.rect_count = 1;
         nv_gfx3d_blit(d, &op);

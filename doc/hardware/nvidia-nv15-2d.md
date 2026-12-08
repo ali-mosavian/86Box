@@ -953,8 +953,19 @@ SIFC has no CLIP input: it clips with its own CLIP_POINT and CLIP_SIZE.
 X8R8G8B8 words into a Y8 surface carry four 8-bit pixels, as for IFC:
 Detonator 30.82 for Win9x draws its 8 bpp desktop that way on the TNT2.
 Source pixel `(u, v)` covers the destination region from
-`POINT + (u*DX_DS, v*DY_DT)` to `POINT + ((u+1)*DX_DS, (v+1)*DY_DT)`. For 2×
-horizontal and 1× vertical, write `00200000h` and `00100000h`.
+`POINT + (u*DX_DS, v*DY_DT)` to `POINT + ((u+1)*DX_DS, (v+1)*DY_DT)`: the
+pixels at or after the lesser end and before the greater. For 2×
+horizontal and 1× vertical, write `00200000h` and `00100000h`. A negative
+step mirrors: the pixels run leftwards or upwards from POINT, so with
+`FFF00000h` and POINT at the right edge (exclusive) the image comes out
+reversed in place. A step of 0 covers nothing. XP 29.57's
+`bltSlowStoVBlt` mirrors blits from system memory that way
+(DDBLTFX_MIRRORLEFTRIGHT and _MIRRORUPDOWN): DX_DS `-((dstW << 20) / srcW
++ 1)` and POINT one past the right edge (the bottom edge for DY_DT), the
+clip the destination rectangle, the pixels sent to `0400h` in runs of up
+to 63 words. Where that point puts the first column on hardware is open:
+under the model's rule it shifts the image right by one pixel, the
+first column clipped and the last left as it was.
 
 #### `7Bh` texture from CPU (TFC)
 

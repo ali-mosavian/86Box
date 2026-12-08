@@ -271,7 +271,7 @@ nv_image_stretched_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsi
     const unsigned pitch = surface.pitch;
     if (!nv_ctx_can_draw(d, context_a, nv_surface_2d_bound_mask(d), valid, format) || !bytes)
         return 1;
-    if ((!pitch && !surface.swizzled) || image->dx_du <= 0 || image->dy_dv <= 0)
+    if (!pitch && !surface.swizzled)
         return 0;
 
     const int clip_x = (int16_t) image->clip_point;
