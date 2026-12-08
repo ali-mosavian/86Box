@@ -49,10 +49,11 @@
  *          transform, which gfx3d's overlay does not have; neither driver
  *          uses it), the global and per-pixel alpha modes,
  *          OV0_SIGNED_UV, OV0_LIN_TRANS_BYPASS of a YCbCr source and an
- *          RGB source through the transform, OV0_TEST's OV0_SWAP_UV and
- *          OV0_SUBPIC_ONLY, OV0_CRTC_SEL 1 (CRTC2), and the second
- *          overlay OV1. With BOX_VIDEO_TRACE set, the first use of each
- *          logs.
+ *          RGB source through the transform, OV0_TEST's OV0_SWAP_UV on
+ *          an RGB source (on YCbCr it swaps Cb and Cr ahead of the
+ *          transform [1]) and OV0_SUBPIC_ONLY, OV0_CRTC_SEL 1 (CRTC2),
+ *          and the second overlay OV1. With BOX_VIDEO_TRACE set, the
+ *          first use of each logs.
  *
  *          Relevant literature:
  *

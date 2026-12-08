@@ -1360,6 +1360,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `overlay_bandwidth_tests` | OV0_SCALE_CNTL's read-only BANDWIDTH |
 | `overlay_packed_chroma_tests` | Packed YUV chroma on P23_H_STEP_BY, P23_H_INC, P23_H_ACCUM_INIT and P2_X_END |
 | `overlay_predownscale_tests` | P1_PREDWNSC and P23_PREDWNSC halving the source |
+| `overlay_swap_uv_tests` | OV0_TEST.SWAP_UV swapping Cb and Cr ahead of the transform |
 | `irq_tests` | GEN_INT_CNTL and GEN_INT_STATUS as Linux drives them |
 | `trace_tests` | BOX_VIDEO_TRACE lines for MMIO, PLL and VGA accesses, and unclaimed registers |
 

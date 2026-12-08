@@ -2481,6 +2481,26 @@ overlay_predownscale_tests(void)
     ati_radeon7200_agp_device.close(dev);
 }
 
+/* OV0_TEST's OV0_SWAP_UV swaps Cb and Cr ahead of the transform (M6 RRG
+   p. 2-248): on the ramp, B = Cb of pair 10 reads Cr, 128. */
+static void
+overlay_swap_uv_tests(void)
+{
+    bitmap_t       *bm;
+    const uint32_t *line;
+
+    overlay_ramp_open();
+    bm = target_alloc();
+    dev->svga.vblank_start(&dev->svga);
+    line = overlay_line(10);
+    CHECK((line[20] & 0xff) == 10);
+    wr(0x04f8, 0x20);
+    line = overlay_line(10);
+    CHECK((line[20] & 0xff) == 128);
+    target_free(bm);
+    ati_radeon7200_agp_device.close(dev);
+}
+
 /* The memory controller as the video BIOS's memory init waits for it,
    powered up and idle, and CONFIG_MEMSIZE as POST leaves it: 0 until the
    BIOS writes the size's high word. */
@@ -7638,6 +7658,7 @@ main(void)
     overlay_bandwidth_tests();
     overlay_packed_chroma_tests();
     overlay_predownscale_tests();
+    overlay_swap_uv_tests();
     irq_tests();
     address_space_tests();
     master_abort_tests();
