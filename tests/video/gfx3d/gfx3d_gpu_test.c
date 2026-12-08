@@ -2866,6 +2866,47 @@ test_depth_slope_bias(gfx3d_backend_t backend)
     }
 }
 
+/* A depth of W = 1 / w held to 0 to 1, the triangles' w here 1 to 8, drawn by the device as in memory, within a step:
+   tested and written, in 16 bits and in 24 above a stencil byte. Run last, as test_blend_constant. */
+static void
+test_depth_w_fixed(gfx3d_backend_t backend)
+{
+    gfx3d_renderer_t *gpu = gfx3d_renderer_create(&gpu_mem, backend);
+    gfx3d_state_t     st;
+
+    for (int bits24 = 0; gpu && (bits24 < 2); bits24++) {
+        const gfx3d_transfers_t before = gfx3d_transfers(gpu);
+        int                     diff;
+
+        reset_memory();
+        target(&st, GFX3D_FMT_RGB565);
+        st.depth_test  = 1;
+        st.depth_write = 1;
+        st.depth_func  = GFX3D_CMP_LESS;
+        if (bits24)
+            depth_stencil(&st, 1);
+        st.depth_source = GFX3D_DEPTH_W_FIXED;
+        for (int i = 0; i < 48; i++) {
+            gfx3d_vertex_t v[3];
+
+            for (int k = 0; k < 3; k++) {
+                v[k]        = random_vertex();
+                v[k].attr.w = 1.0f + 7.0f * v[k].attr.w;
+            }
+            gfx3d_draw(gpu, &st, &v[0], &v[1], &v[2], 0.5f);
+            gfx3d_draw_triangle(&cpu_mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        }
+        gfx3d_synchronize(gpu);
+        diff = differences(&st, 1);
+        if ((diff > OUTLIERS) || (gfx3d_transfers(gpu).draws == before.draws)) {
+            fprintf(stderr, "depth from w fixed, %d bits: %d pixels differ, %s\n", bits24 ? 24 : 16, diff,
+                    (gfx3d_transfers(gpu).draws == before.draws) ? "not drawn by the device" : "drawn by the device");
+            failures++;
+        }
+    }
+    gfx3d_renderer_close(gpu);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -3610,6 +3651,7 @@ main(int argc, char **argv)
     test_copy_to_a_position(backend);
     test_blend_constant(backend);
     test_depth_slope_bias(backend);
+    test_depth_w_fixed(backend);
 
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);

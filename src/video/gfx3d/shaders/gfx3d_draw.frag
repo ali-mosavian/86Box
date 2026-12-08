@@ -674,18 +674,25 @@ w_float16(float w)
     return min((zeros << 12u) + ((~f >> (19u - zeros)) & 0xfffu) + 1u, 0xffffu);
 }
 
-/* W = 1 / w as gfx3d_w_float stores it, in a depth whose largest value is max: 1 / w by one Newton step from the
-   device's quotient, which may be off by a few units in the last place, to the rounded quotient the CPU takes */
+/* 1 / w by one Newton step from the device's quotient, which may be off by a few units in the last place, to the
+   rounded quotient the CPU takes */
+float
+reciprocal(float w)
+{
+    precise float r = 1.0 / w;
+
+    r = fma(r, fma(-w, r, 1.0), r);
+    return r;
+}
+
+/* W = 1 / w as gfx3d_w_float stores it, in a depth whose largest value is max */
 uint
 w_float(float w, uint max)
 {
     uint f = 0x7f800000u;
 
-    if (w > 0.0) {
-        precise float r = 1.0 / w;
-        r               = fma(r, fma(-w, r, 1.0), r);
-        f               = floatBitsToUint(r);
-    }
+    if (w > 0.0)
+        f = floatBitsToUint(reciprocal(w));
     if (max > 0xffffffu)
         return f;
     if (max > 0xffffu)
@@ -696,6 +703,15 @@ w_float(float w, uint max)
     if (e >= -6)
         return (uint(e + 7) << 12u) | ((f >> 11u) & 0xfffu);
     return uint(uintBitsToFloat(f) * 262144.0);
+}
+
+/* W = 1 / w held to 0 to 1, as gfx3d_w_unit has it: the step gives NaN only for a w of infinity, a W of 0 */
+float
+w_unit(float w)
+{
+    float W = (w > 0.0) ? reciprocal(w) : 1.0;
+
+    return (W < 1.0) ? W : ((w > 1.0) ? 0.0 : 1.0);
 }
 
 /* byte i of fog_entries from word base on */
@@ -904,7 +920,8 @@ depth(float z, float w)
 {
     uint max = uint(u.depth_max);
     uint q   = (u.depth_source == SH_DEPTH_W_FLOAT16) ? w_float16(w)
-             : ((u.depth_source == SH_DEPTH_W_FLOAT) ? w_float(w, max) : depth_of_z(z));
+             : ((u.depth_source == SH_DEPTH_W_FLOAT) ? w_float(w, max)
+             : depth_of_z((u.depth_source == SH_DEPTH_W_FIXED) ? w_unit(w) : z));
 
     if (u.depth_from_constant != 0)
         q = u.depth_constant;

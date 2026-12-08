@@ -177,7 +177,8 @@ typedef enum gfx3d_fog_table_t {
 typedef enum gfx3d_depth_source_t {
     GFX3D_DEPTH_Z,         /* z, 0 to 1, over the depth's range */
     GFX3D_DEPTH_W_FLOAT16, /* gfx3d_w_float16 of w, as the 3dfx Voodoo's W buffer stores it, in 16 bits */
-    GFX3D_DEPTH_W_FLOAT    /* gfx3d_w_float of w in depth_bits: W = 1 / w as a float */
+    GFX3D_DEPTH_W_FLOAT,   /* gfx3d_w_float of w in depth_bits: W = 1 / w as a float */
+    GFX3D_DEPTH_W_FIXED    /* gfx3d_w_fixed of gfx3d_w_unit of w: W held to 0 to 1, over the depth's range as z */
 } gfx3d_depth_source_t;
 
 /* The thresholds an ordered dither adds at a pixel's position, in sixteenths of the destination's step. */

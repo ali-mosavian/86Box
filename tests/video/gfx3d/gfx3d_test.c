@@ -1350,6 +1350,97 @@ test_depth_slope_bias(void)
     gfx3d_renderer_close(renderer);
 }
 
+/* A depth of W = 1 / w held to 0 to 1, stored over the depth's range as z: of 16 bits, a W of a quarter everywhere
+   16383 (16383.75 rounded down); a w going 2, 4 and 6 at (0, 0), (32, 0) and (0, 32) is 2.34375 at pixel (2, 1), its
+   W 0.4267 and 27961 (27961.6). In 24 bits above a stencil byte, which the write keeps, a quarter is 4194303 shifted
+   up 8. A w under 1 holds W to 1, and so does one of 0 or less, or NaN, a W at infinity as GFX3D_DEPTH_W_FLOAT has
+   it; one of infinity is a W of 0, which a triangle's planes take to NaN. The span compilers leave it to the
+   interpreter, and a renderer's threads draw it as one by one. */
+static void
+test_depth_w_fixed(void)
+{
+    static const struct {
+        float    w[3];
+        int      bits;
+        uint32_t want;
+    } cases[] = {
+        { { 4.0f, 4.0f, 4.0f },    16, 16383                  },
+        { { 2.0f, 4.0f, 6.0f },    16, 27961                  },
+        { { 4.0f, 4.0f, 4.0f },    24, (4194303u << 8) | 0x5a },
+        { { 0.5f, 0.5f, 0.5f },    16, 0xffff                 },
+        { { 0.0f, 0.0f, 0.0f },    16, 0xffff                 },
+        { { -1.0f, -1.0f, -1.0f }, 16, 0xffff                 },
+        { { NAN, NAN, NAN },       16, 0xffff                 }
+    };
+    static uint8_t    expected[sizeof(vram)];
+    gfx3d_renderer_t *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    gfx3d_state_t     st;
+    gfx3d_vertex_t    v[3] = { vertex(0, 0, 0.5f, 0xff4080c0), vertex(32, 0, 0.5f, 0xff4080c0), vertex(0, 32, 0.5f, 0xff4080c0) };
+
+    for (size_t i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++) {
+        const unsigned int zbytes = (cases[i].bits == 24) ? 4 : 2;
+
+        state_rgb565(&st);
+        st.depth_test          = 1;
+        st.depth_write         = 1;
+        st.depth_func          = GFX3D_CMP_ALWAYS;
+        st.depth_source        = GFX3D_DEPTH_W_FIXED;
+        st.depth_bits          = (unsigned int) cases[i].bits;
+        st.depth_shift         = (cases[i].bits == 24) ? 8 : 0;
+        st.depth_buffer.pitch  = WIDTH * zbytes;
+        st.depth_buffer.offset = 0;
+        st.color_buffer.offset = WIDTH * HEIGHT * 4 - PITCH * 4; /* the colour's first rows past the depth's */
+        st.clip_bottom         = 4;
+        for (int k = 0; k < 3; k++)
+            v[k].attr.w = cases[i].w[k];
+        memset(vram, 0x5a, sizeof(vram));
+        gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        CHECK(gfx3d_load_le(vram + 1 * WIDTH * zbytes + 2 * zbytes, zbytes) == cases[i].want);
+    }
+    /* a w of infinity, which a triangle's planes take to NaN, and W held to 1 before the depth's range holds it */
+    CHECK((gfx3d_w_unit(INFINITY) == 0.0f) && (gfx3d_w_unit(4.0f) == 0.25f) && (gfx3d_w_unit(NAN) == 1.0f));
+    CHECK((gfx3d_w_unit(0.5f) == 1.0f) && (gfx3d_w_unit(1e-30f) == 1.0f));
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+    }
+#endif
+
+    /* random triangles by a renderer's compiler and its threads */
+    state_rgb565(&st);
+    st.depth_test   = 1;
+    st.depth_write  = 1;
+    st.depth_func   = GFX3D_CMP_LESS;
+    st.depth_source = GFX3D_DEPTH_W_FIXED;
+    for (int pass = 0; renderer && (pass < 3); pass++) {
+        uint32_t seed = 9;
+
+        memset(vram, 0xff, sizeof(vram));
+        gfx3d_renderer_set_jit(renderer, GFX3D_JIT_ON);
+        gfx3d_renderer_set_threads(renderer, (pass == 2) ? 4 : 1);
+        for (int i = 0; i < 40; i++) {
+            gfx3d_vertex_t t[3];
+
+            random_triangle(&seed, t);
+            for (int k = 0; k < 3; k++)
+                t[k].attr.w = 1.0f + (float) (fill_random(&seed) % 700) / 100.0f;
+            if (pass)
+                gfx3d_draw(renderer, &st, &t[0], &t[1], &t[2], 0.5f);
+            else
+                gfx3d_draw_triangle(&mem, &st, &t[0], &t[1], &t[2], 0.5f);
+        }
+        if (pass) {
+            gfx3d_synchronize(renderer);
+            CHECK(!memcmp(vram, expected, sizeof(vram)));
+        } else
+            memcpy(expected, vram, sizeof(vram));
+    }
+    gfx3d_renderer_close(renderer);
+}
+
 /* The dither matrices, 0 to 15, as the chips have them: the 3dfx Voodoo's two, and the ATI Rage Pro's. */
 static const uint32_t dither_matrices[3][8][4] = {
     { { 0, 8, 2, 10 },  { 12, 4, 14, 6 }, { 3, 11, 1, 9 },  { 15, 7, 13, 5 }, { 0, 8, 2, 10 },  { 12, 4, 14, 6 }, { 3, 11, 1, 9 },  { 15, 7, 13, 5 } },
@@ -11064,6 +11155,7 @@ main(void)
     test_w_float();
     test_depth_sources();
     test_depth_slope_bias();
+    test_depth_w_fixed();
     test_paged_memory();
     test_morton_index();
     test_morton_texture();

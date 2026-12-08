@@ -524,6 +524,24 @@ gfx3d_w_float(float w, unsigned int bits)
     return (uint32_t) (W.f * 262144.0f);
 }
 
+/* W = 1 / w held to 0 to 1, the W GFX3D_DEPTH_W_FIXED stores, apart from how it stores it (gfx3d_w_fixed). It takes no
+   scale: the w a driver sends already puts the far plane's W at 1. A w of 0 or less, or not a number, is a W at
+   infinity, as gfx3d_w_float has it, held to 1. */
+static inline float
+gfx3d_w_unit(float w)
+{
+    const float W = 1.0f / w;
+
+    return ((w > 0.0f) && (W < 1.0f)) ? W : 1.0f;
+}
+
+/* A W of 0 to 1 as GFX3D_DEPTH_W_FIXED stores it: over the depth's range, rounded down, as z is. */
+static inline uint32_t
+gfx3d_w_fixed(float W, uint32_t zmax)
+{
+    return (uint32_t) ((double) W * zmax);
+}
+
 /* The threshold of a dither matrix at pixel (x, y). */
 static inline uint32_t
 gfx3d_matrix_threshold(gfx3d_dither_matrix_t matrix, int x, int y)

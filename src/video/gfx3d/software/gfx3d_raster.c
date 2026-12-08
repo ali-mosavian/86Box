@@ -713,8 +713,8 @@ depth_slope(const gfx3d_state_t *st, const gfx3d_attr_t *dx, const gfx3d_attr_t 
 }
 
 /* A pixel's depth as stored, as the state's depth source and bias say: its z of 0 to 1 over the depth's range with the
-   slope term, rounded down, or its w as the 3dfx Voodoo's W buffer or a float W buffer stores it; the bias added,
-   held to the range. */
+   slope term, rounded down, or its w as the 3dfx Voodoo's W buffer, a float or a fixed-point W buffer stores it; the
+   bias added, held to the range. */
 static uint32_t
 pixel_depth(const gfx3d_state_t *st, float zc, float w, uint32_t zmax, double slope)
 {
@@ -727,6 +727,9 @@ pixel_depth(const gfx3d_state_t *st, float zc, float w, uint32_t zmax, double sl
             break;
         case GFX3D_DEPTH_W_FLOAT:
             d = gfx3d_w_float(w, st->depth_bits);
+            break;
+        case GFX3D_DEPTH_W_FIXED:
+            d = gfx3d_w_fixed(gfx3d_w_unit(w), zmax);
             break;
         default:
             z = (double) zc * zmax + slope;
