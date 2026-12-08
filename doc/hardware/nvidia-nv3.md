@@ -309,6 +309,17 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   Before, the style was cleared with the pending bit, a trapped notify wrote
   a second record at the next draw, and the buffer notify raised `INTR`
   bit 28.
+- SIFM (`0Eh`) and ITM (`14h`) keep their parameters in PGRAPH's registers,
+  where envytools' hwtest finds them: SIFM's output in `VTX_X[0]`, `VTX_X[1]`
+  (far X), `VTX_Y[4]` and `VTX_Y[1]` (height), its steps in `MISC32_0` and
+  `VTX_Y[3]`, its source size in `MISC24_1` (11 bits each), pitch in
+  `DMA_PITCH`, plane offsets in the DMA offsets and point in `MISC32_1`;
+  ITM's rectangle in vertices 0 and 1 and its pitch in `DMA_PITCH`. The
+  resource manager's channel switch (`grUnloadCurrentChannelContext`,
+  `grLoadChannelContext`) saves and restores them, so they outlive another
+  channel's; other classes of the same channel overwrite them, as on the
+  chip. Before, they sat outside the registers, one set for all channels.
+  The vectors' state digests were regenerated; their drawing did not change.
 - Direct3D 5 triangles keep their vertices in PGRAPH's TLV and vertex
   registers. Their gfx3d state is translated again when `D3D0_CONFIG`,
   `D3D0_ALPHA`, the texture format, the fog colour, `DEBUG_3` or `CTX_SWITCH`

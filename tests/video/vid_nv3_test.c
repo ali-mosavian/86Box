@@ -1575,6 +1575,113 @@ test_pgraph_sifm_bus_time(void)
     nv3_rig_destroy(r);
 }
 
+/* The registers of the resource manager's channel switch (grUnloadCurrentChannelContext saves them,
+   grLoadChannelContext restores them) that SIFM and ITM keep their parameters in: the vertices, MISC32 and MISC24,
+   and the DMA offsets and pitch. */
+static const uint32_t rm_context[][2] = {
+    { 0x400400, 0x400500 },
+    { 0x40050c, 0x400514 },
+    { 0x40054c, 0x400550 },
+    { 0x400570, 0x400574 },
+    { 0x401800, 0x401834 }
+};
+
+static void
+rm_context_switch(nv3_rig_t *r, uint32_t *saved, int load)
+{
+    unsigned n = 0;
+
+    for (unsigned i = 0; i < sizeof(rm_context) / sizeof(rm_context[0]); i++)
+        for (uint32_t offset = rm_context[i][0]; offset < rm_context[i][1]; offset += 4, n++) {
+            if (load)
+                wr(r, offset, saved[n]);
+            else
+                saved[n] = rd(r, offset);
+        }
+}
+
+/* A channel's SIFM parameters survive another channel's SIFM across the resource manager's channel switches
+   (37-sifm-two-channels): they are PGRAPH registers. */
+static void
+test_pgraph_sifm_context(void)
+{
+    nv3_rig_t     *r      = driven(0, MB4, 0, 1);
+    uint8_t       *system = nv3_rig_system(r);
+    const uint32_t handle = 0x1030;
+    uint32_t       first[96];
+
+    object(r, handle, CLASS_SIFM, 0x500, 0x17100003, 0x472);
+    ramin_write(r, 0x4720, 0x02010000);
+    ramin_write(r, 0x4724, 0xfff);
+    ramin_write(r, 0x4728, 0x4003);
+    for (unsigned i = 0; i < 64; i++)
+        system[0x4000 + i] = (uint8_t) (0x40 + i);
+    method(r, 7, 0, handle);
+    method(r, 7, 0x308, 0);
+    method(r, 7, 0x30c, 256u << 16 | 256u);
+    method(r, 7, 0x310, 3u << 16 | 4u);
+    method(r, 7, 0x314, 2u << 16 | 16u);
+    method(r, 7, 0x318, 0x100000);
+    method(r, 7, 0x31c, 0x100000);
+    method(r, 7, 0x400, 2u << 16 | 16u);
+    method(r, 7, 0x404, 16);
+    method(r, 7, 0x408, 0);
+    rm_context_switch(r, first, 0);
+
+    method(r, 7, 0x310, 20u << 16 | 40u);
+    method(r, 7, 0x314, 1u << 16 | 8u);
+    method(r, 7, 0x318, 0x200000);
+    method(r, 7, 0x31c, 0x200000);
+    method(r, 7, 0x400, 1u << 16 | 16u);
+    method(r, 7, 0x404, 32);
+    method(r, 7, 0x408, 0x10);
+    method(r, 7, 0x40c, 0);
+    CHECK(px8(r, 41, 20) == 0x52, "the second channel's image: %02x", px8(r, 41, 20));
+
+    rm_context_switch(r, first, 1);
+    method(r, 7, 0x40c, 0);
+    CHECK(px8(r, 5, 3) == 0x41 && px8(r, 19, 4) == 0x5f, "the first channel's image: %02x %02x", px8(r, 5, 3),
+          px8(r, 19, 4));
+    nv3_rig_destroy(r);
+}
+
+/* As SIFM's, a channel's image-to-memory point, size and pitch survive another channel's (25-itm-two-channels). */
+static void
+test_pgraph_itm_context(void)
+{
+    nv3_rig_t     *r      = driven(0, MB4, 0, 1);
+    uint8_t       *system = nv3_rig_system(r);
+    const uint32_t handle = 0x1040;
+    uint32_t       first[96];
+
+    object(r, handle, CLASS_ITM, 0x500, 0x17100003, 0x472);
+    ramin_write(r, 0x4720, 0x02010000);
+    ramin_write(r, 0x4724, 0xfff);
+    ramin_write(r, 0x4728, 0x4003);
+    for (unsigned y = 0; y < 8; y++)
+        for (unsigned x = 0; x < 16; x++)
+            vram(r)[y * PITCH + x] = (uint8_t) (y << 4 | x);
+    method(r, 7, 0, handle);
+    method(r, 7, 0x308, 1u << 16 | 2u);
+    method(r, 7, 0x30c, 2u << 16 | 4u);
+    method(r, 7, 0x310, 8);
+    rm_context_switch(r, first, 0);
+
+    method(r, 7, 0x308, 5u << 16 | 10u);
+    method(r, 7, 0x30c, 1u << 16 | 2u);
+    method(r, 7, 0x310, 4);
+    method(r, 7, 0x314, 0x100);
+    CHECK(system[0x4100] == 0x5a && system[0x4101] == 0x5b, "the second channel's copy: %02x %02x", system[0x4100],
+          system[0x4101]);
+
+    rm_context_switch(r, first, 1);
+    method(r, 7, 0x314, 0x40);
+    CHECK(system[0x4040] == 0x12 && system[0x4043] == 0x15 && system[0x4048] == 0x22 && system[0x404b] == 0x25,
+          "the first channel's copy: %02x %02x %02x %02x", system[0x4040], system[0x4043], system[0x4048],
+          system[0x404b]);
+    nv3_rig_destroy(r);
+}
+
 static void
 test_pgraph_m2mf_limit_fault(void)
 {
@@ -2267,6 +2374,8 @@ static const test_t pgraph_tests[] = {
     { "M2MF readback",                   test_pgraph_m2mf_readback               },
     { "M2MF upload",                     test_pgraph_m2mf_upload                 },
     { "SIFM bus time",                   test_pgraph_sifm_bus_time               },
+    { "SIFM context",                    test_pgraph_sifm_context                },
+    { "ITM context",                     test_pgraph_itm_context                 },
     { "M2MF limit fault",                test_pgraph_m2mf_limit_fault            },
     { "invalid channel context",         test_pgraph_invalid_channel_context     },
     { "channel switch keeps the method", test_pgraph_channel_switch_keeps_method },

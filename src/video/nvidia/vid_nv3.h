@@ -343,13 +343,6 @@ typedef struct {
     unsigned  pixel_count, pixel_capacity;
 } nv3_image_t;
 
-/* The parameters of the classes that reach memory, which have no registers of their own. */
-typedef struct {
-    uint32_t out_point, out_size, du_dx, dv_dy;
-    uint32_t src_size, src_pitch, src_offset[3], src_point;
-    uint32_t itm_point, itm_size, itm_pitch;
-} nv3_transfer_t;
-
 /* vid_nv_d3d.c: the gfx3d state of D3D0 (class 17h) but for its surfaces and texels, translated again when a
    register it comes from changes. */
 typedef struct {
@@ -361,9 +354,8 @@ typedef struct {
 } nv3_d3d_t;
 
 typedef struct {
-    uint32_t       color0; /* the bitmap and GDI colour 0 as written */
-    nv3_image_t    image;
-    nv3_transfer_t transfer;
+    uint32_t    color0; /* the bitmap and GDI colour 0 as written */
+    nv3_image_t image;
 } nv3_classes_t;
 
 /* NV3's own engines; PRM and PME are register files the driver and BIOS keep values in. */

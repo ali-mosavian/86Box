@@ -179,6 +179,25 @@ nv3_saturating_add(int32_t a, int32_t b)
                                                          : (int32_t) sum;
 }
 
+/* A rectangle's size: vertex 1, its far corner from vertex 0. */
+static nv3_point_t
+nv3_set_size(nv_t *d, uint32_t size)
+{
+    const nv3_point_t p = nv3_vertex(d, 0);
+    const nv3_point_t q = { nv3_saturating_add(p.x, (int32_t) (size & 0xffff)),
+                            nv3_saturating_add(p.y, (int32_t) (size >> 16)) };
+
+    nv3_set_vertex(d, 1, q.x, q.y);
+    return q;
+}
+
+/* DMA_PITCH's low half: the pitch M2MF reads with, SIFM reads its source with and ITM writes with. */
+static void
+nv3_set_dma_pitch(nv_t *d, uint32_t pitch)
+{
+    *nv3_reg(d, NV3_DMA_PITCH) = (nv3_get(d, NV3_DMA_PITCH) & 0xffff0000u) | (pitch & 0xffff);
+}
+
 /* Bytes a pixel of a surface format holds. */
 static unsigned
 nv3_bytes_of(unsigned format)
@@ -1474,13 +1493,10 @@ nv3_rect_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
         nv3_set_valid(d, 0x101);
         return 1;
     }
-    const nv3_point_t p  = nv3_vertex(d, 0);
-    const int32_t     x1 = nv3_saturating_add(p.x, (int32_t) (data & 0xffff));
-    const int32_t     y1 = nv3_saturating_add(p.y, (int32_t) (data >> 16));
-    nv3_set_vertex(d, 1, x1, y1);
+    const nv3_point_t p = nv3_vertex(d, 0), q = nv3_set_size(d, data);
     nv3_set_valid(d, 0x202);
     if (nv3_prep_draw(d, 0x10203, 0, 0x20ffff))
-        nv3_fill_rect(d, p.x, p.y, x1, y1, nv3_clip_bounds(d, 0));
+        nv3_fill_rect(d, p.x, p.y, q.x, q.y, nv3_clip_bounds(d, 0));
     return 1;
 }
 
@@ -1953,24 +1969,53 @@ nv3_dma_read(nv_t *d, const nv3_dma_t *dma, uint32_t offset, uint8_t *dest, uint
     }
 }
 
+/* SIFM's parameters, in the PGRAPH registers the chip keeps them in (envytools' hwtest): the output's X in VTX_X[0],
+   its far X in VTX_X[1], its Y in VTX_Y[4] and its height in VTX_Y[1]; the steps in MISC32_0 and VTX_Y[3]; the source
+   size in MISC24_1 at 11 bits each, its pitch in DMA_PITCH, its planes in the DMA offsets and its point in MISC32_1.
+   The resource manager's channel switch saves and restores them with the rest of PGRAPH. */
+typedef struct {
+    int      ox, oy, ow, oh, sw, sh;
+    int64_t  du, dv, u0, v0;
+    uint32_t pitch, offset[3];
+} nv3_sifm_t;
+
+static nv3_sifm_t
+nv3_sifm(const nv_t *d)
+{
+    const int32_t  x     = (int32_t) nv3_get(d, NV3_VTX_X);
+    const uint32_t size  = nv3_get(d, NV3_MISC24_1);
+    const uint32_t point = nv3_get(d, NV3_MISC32_1);
+
+    return (nv3_sifm_t) {
+        .ox     = x,
+        .oy     = (int32_t) nv3_get(d, NV3_VTX_Y + 4 * 4),
+        .ow     = (int32_t) nv3_get(d, NV3_VTX_X + 4) - x,
+        .oh     = (int32_t) nv3_get(d, NV3_VTX_Y + 4),
+        .sw     = (int) (size & 0x7ff),
+        .sh     = (int) ((size >> 11) & 0x7ff),
+        .du     = (int32_t) nv3_get(d, NV3_MISC32_0),
+        .dv     = (int32_t) nv3_get(d, NV3_VTX_Y + 4 * 3),
+        .u0     = (int64_t) nv3_s16(point) * 0x10000,
+        .v0     = (int64_t) nv3_s16(point >> 16) * 0x10000,
+        .pitch  = nv3_get(d, NV3_DMA_PITCH) & 0x1fff,
+        .offset = { nv3_get(d, NV3_DMA_OFFSET), nv3_get(d, NV3_DMA_OFFSET + 0x10), nv3_get(d, NV3_DMA_OFFSET + 0x20) }
+    };
+}
+
 /* SIFM: a scaled image read through the object's DMA, or three planes of 4:2:0 YUV, each pixel the texel at its
    steps held to the image. */
 static void
 nv3_scaled_from_memory(nv_t *d)
 {
-    const nv3_transfer_t *t      = &d->nv3.classes.transfer;
-    const nv3_dma_t       dma    = nv3_dma_object(d, nv3_get(d, NV3_CTX_SWITCH_B));
-    const nv_2d_rect_t    bounds = nv3_clip_bounds(d, 0);
-    const int             ox = nv3_s16(t->out_point), oy = nv3_s16(t->out_point >> 16);
-    const int             ow = (int) (t->out_size & 0xffff), oh = (int) (t->out_size >> 16);
-    const int             sw = (int) (t->src_size & 0xffff), sh = (int) (t->src_size >> 16);
-    const int             yuv   = (nv3_context(d) & 7) == 7;
-    const unsigned        bytes = yuv ? 1 : nv3_bytes_in(d);
-    const int64_t         du = (int32_t) t->du_dx, dv = (int32_t) t->dv_dy;
-    const int64_t         u0      = (int64_t) nv3_s16(t->src_point) * 0x10000;
-    const int64_t         v0      = (int64_t) nv3_s16(t->src_point >> 16) * 0x10000;
-    int                   visible = 1, whole = 1;
-    nv3_draw_t            draw;
+    const nv3_sifm_t   t      = nv3_sifm(d);
+    const nv3_dma_t    dma    = nv3_dma_object(d, nv3_get(d, NV3_CTX_SWITCH_B));
+    const nv_2d_rect_t bounds = nv3_clip_bounds(d, 0);
+    const int          ox = t.ox, oy = t.oy, ow = t.ow, oh = t.oh, sw = t.sw, sh = t.sh;
+    const int          yuv   = (nv3_context(d) & 7) == 7;
+    const unsigned     bytes = yuv ? 1 : nv3_bytes_in(d);
+    const int64_t      du = t.du, dv = t.dv, u0 = t.u0, v0 = t.v0;
+    int                visible = 1, whole = 1;
+    nv3_draw_t         draw;
 
     if (sw <= 0 || sh <= 0)
         return;
@@ -2022,17 +2067,17 @@ nv3_scaled_from_memory(nv_t *d)
             if (!seen[at]) {
                 uint8_t texel[4] = { 0 };
                 seen[at]         = 1;
-                nv3_dma_read(d, &dma, t->src_offset[0] + (uint32_t) sv * t->src_pitch + (uint32_t) su * bytes,
+                nv3_dma_read(d, &dma, t.offset[0] + (uint32_t) sv * t.pitch + (uint32_t) su * bytes,
                                    texel, bytes);
                 values[at] = (uint32_t) texel[0] | ((uint32_t) texel[1] << 8) | ((uint32_t) texel[2] << 16) | ((uint32_t) texel[3] << 24);
             }
             if (yuv) {
                 const size_t c = (size_t) (sv / 2 - sv0 / 2) * c_width + (su / 2 - su0 / 2);
                 if (!seen[texels + c]) {
-                    const uint32_t from = (uint32_t) (sv / 2) * (t->src_pitch / 2) + (uint32_t) (su / 2);
+                    const uint32_t from = (uint32_t) (sv / 2) * (t.pitch / 2) + (uint32_t) (su / 2);
                     seen[texels + c]    = 1;
-                    nv3_dma_read(d, &dma, t->src_offset[1] + from, planes + texels + c, 1);
-                    nv3_dma_read(d, &dma, t->src_offset[2] + from, planes + texels + chroma + c, 1);
+                    nv3_dma_read(d, &dma, t.offset[1] + from, planes + texels + c, 1);
+                    nv3_dma_read(d, &dma, t.offset[2] + from, planes + texels + chroma + c, 1);
                 }
             }
         }
@@ -2100,21 +2145,21 @@ nv3_scaled_from_memory(nv_t *d)
     free(rows);
 }
 
-/* ITM: a rectangle of the source surface to memory through the object's DMA, a byte at a time as the DMA object
-   lets it. */
+/* ITM: the rectangle from vertex 0 to vertex 1 of the source surface to memory through the object's DMA at
+   DMA_PITCH, a byte at a time as the DMA object lets it. */
 static void
 nv3_image_to_memory(nv_t *d)
 {
-    const nv3_transfer_t *t      = &d->nv3.classes.transfer;
-    const nv3_dma_t       dma    = nv3_dma_object(d, nv3_get(d, NV3_CTX_SWITCH_B));
-    const unsigned        source = (nv3_context(d) >> 16) & 3;
-    const unsigned        bytes  = nv3_bytes_of(nv3_surface_format(d, source));
-    const int             px = nv3_s16(t->itm_point), py = nv3_s16(t->itm_point >> 16);
-    const int             w = (int) (t->itm_size & 0xffff), h = (int) (t->itm_size >> 16);
-    const uint32_t        offset  = nv3_get(d, NV3_DMA_OFFSET);
-    const unsigned        target  = nv3_dma_target(&dma);
-    const int             to_vram = target == NV_DMA_TARGET_VRAM;
-    const uint32_t        mask    = d->svga.vram_mask;
+    const nv3_dma_t   dma    = nv3_dma_object(d, nv3_get(d, NV3_CTX_SWITCH_B));
+    const unsigned    source = (nv3_context(d) >> 16) & 3;
+    const unsigned    bytes  = nv3_bytes_of(nv3_surface_format(d, source));
+    const nv3_point_t p = nv3_vertex(d, 0), q = nv3_vertex(d, 1);
+    const int         px = p.x, py = p.y, w = q.x - p.x, h = q.y - p.y;
+    const uint32_t    pitch   = nv3_get(d, NV3_DMA_PITCH) & 0x1fff;
+    const uint32_t    offset  = nv3_get(d, NV3_DMA_OFFSET);
+    const unsigned    target  = nv3_dma_target(&dma);
+    const int         to_vram = target == NV_DMA_TARGET_VRAM;
+    const uint32_t    mask    = d->svga.vram_mask;
 
     nv3_pgraph_charge(d, 0, (uint64_t) w * h * bytes * (to_vram ? 2 : 1), NV3_STATUS_DMA);
     if (w <= 0 || h <= 0)
@@ -2124,7 +2169,7 @@ nv3_image_to_memory(nv_t *d)
         return;
     for (int y = 0; y < h; y++) {
         const uint32_t row = nv3_get(d, NV3_SURF_OFFSET + 4 * source) + (uint32_t) (py + y) * nv3_get(d, NV3_SURF_PITCH + 4 * source) + (uint32_t) px * bytes;
-        const uint32_t out = offset + (uint32_t) y * t->itm_pitch;
+        const uint32_t out = offset + (uint32_t) y * pitch;
         for (uint32_t done = 0; done < (uint32_t) w * bytes;) {
             uint32_t address;
             int      vram;
@@ -2237,7 +2282,7 @@ nv3_m2mf_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
             *nv3_reg(d, NV3_DMA_OFFSET + 0x10) = data;
             break;
         case NV3_M2MF_PITCH_IN:
-            *nv3_reg(d, NV3_DMA_PITCH) = (nv3_get(d, NV3_DMA_PITCH) & 0xffff0000u) | (data & 0xffff);
+            nv3_set_dma_pitch(d, data);
             break;
         case NV3_M2MF_PITCH_OUT:
             *nv3_reg(d, NV3_DMA_PITCH) = (nv3_get(d, NV3_DMA_PITCH) & 0xffff) | (data << 16);
@@ -2267,20 +2312,18 @@ nv3_m2mf_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
 static int
 nv3_itm_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
-    nv3_transfer_t *t = &d->nv3.classes.transfer;
-
     (void) cls;
     (void) channel;
     (void) subchannel;
     switch (method) {
         case NV3_ITM_POINT:
-            t->itm_point = data;
+            nv3_set_vertex(d, 0, nv3_s16(data), nv3_s16(data >> 16));
             return 1;
         case NV3_ITM_SIZE:
-            t->itm_size = data;
+            nv3_set_size(d, data);
             return 1;
         case NV3_ITM_PITCH:
-            t->itm_pitch = data & 0x1fff;
+            nv3_set_dma_pitch(d, data);
             return 1;
         case NV3_ITM_OFFSET:
             *nv3_reg(d, NV3_DMA_OFFSET) = data;
@@ -2295,8 +2338,7 @@ nv3_itm_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
 static int
 nv3_sifm_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
-    nv3_transfer_t *t   = &d->nv3.classes.transfer;
-    const int       yuv = (nv3_context(d) & 7) == 7;
+    const int yuv = (nv3_context(d) & 7) == 7;
 
     (void) cls;
     (void) channel;
@@ -2309,44 +2351,48 @@ nv3_sifm_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
             nv3_set_clip(d, 1, 2, data);
             return 1;
         case NV3_SIFM_OUT_POINT:
-            t->out_point = data;
+            *nv3_reg(d, NV3_VTX_X)         = (uint32_t) nv3_s16(data);
+            *nv3_reg(d, NV3_VTX_Y + 4 * 4) = (uint32_t) nv3_s16(data >> 16);
             return 1;
         case NV3_SIFM_OUT_SIZE:
-            t->out_size = data;
+            *nv3_reg(d, NV3_VTX_X + 4) = (uint32_t) nv3_saturating_add((int32_t) nv3_get(d, NV3_VTX_X),
+                                                                       (int32_t) (data & 0xffff));
+            *nv3_reg(d, NV3_VTX_Y + 4) = data >> 16;
             return 1;
         case NV3_SIFM_DU_DX:
-            t->du_dx = data;
+            *nv3_reg(d, NV3_MISC32_0) = data;
             return 1;
         case NV3_SIFM_DV_DY:
-            t->dv_dy = data;
+            *nv3_reg(d, NV3_VTX_Y + 4 * 3) = data;
             return 1;
         case NV3_SIFM_SIZE:
-            t->src_size = data;
+            *nv3_reg(d, NV3_MISC24_0) = data & 0xffff;
+            *nv3_reg(d, NV3_MISC24_1) = (data & 0x7ff) | ((data >> 16) & 0x7ff) << 11;
             return 1;
         case NV3_SIFM_FORMAT:
-            t->src_pitch = data & 0x1fff;
+            nv3_set_dma_pitch(d, data);
             return 1;
         case NV3_SIFM_OFFSET:
-            t->src_offset[0] = data;
+            *nv3_reg(d, NV3_DMA_OFFSET) = data;
             return 1;
         case NV3_SIFM_POINT:
             if (yuv) {
-                t->src_offset[1] = data;
+                *nv3_reg(d, NV3_DMA_OFFSET + 0x10) = data;
                 return 1;
             }
-            t->src_point = data;
+            *nv3_reg(d, NV3_MISC32_1) = data;
             if (nv3_prep_draw(d, NV3_VALID_OCLIP, 0, 0))
                 nv3_scaled_from_memory(d);
             return 1;
         case NV3_SIFM_OFFSET_YUV420_2:
             if (!yuv)
                 return 0;
-            t->src_offset[2] = data;
+            *nv3_reg(d, NV3_DMA_OFFSET + 0x20) = data;
             return 1;
         case NV3_SIFM_POINT_YUV420:
             if (!yuv)
                 return 0;
-            t->src_point = data;
+            *nv3_reg(d, NV3_MISC32_1) = data;
             if (nv3_prep_draw(d, NV3_VALID_OCLIP, 0, 0))
                 nv3_scaled_from_memory(d);
             return 1;
