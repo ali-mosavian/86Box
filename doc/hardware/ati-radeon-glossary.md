@@ -123,6 +123,7 @@ tables list them. Notation (`MMIO 1C38h`, `[31:24]`, W1C) is on the [overview](a
 | Unit, stage | Texture unit *n* fetches and filters texels; blend stage *n* combines arguments | [3D](ati-radeon-3d.md#terms) |
 | Vblank, vline | The vertical blanking interval, and the raster line that raises the vline interrupt | [Display](ati-radeon-display.md#status-vblank-and-interrupts) |
 | Vector, scalar memory | The TCL's RAMs of four-float octwords and of single floats | [TCL](ati-radeon-tcl.md#terms) |
+| Vertex blending, skinning | The TCL takes a vertex through up to four matrices and sums the results by the vertex's weights, so a mesh bends at its joints; tweening blends two positions instead | [TCL](ati-radeon-tcl.md#vertex-blending) |
 | VF_CNTL, VTX_FMT | A draw's control dword (primitive, walk, count) and its vertex format dword | [3D](ati-radeon-3d.md#terms) |
 | VIP, Rage Theater | Video interface port: the bus to a companion chip; the Rage Theater is the VIVO boards' video decoder on it | [Bus](ati-radeon-bus.md) |
 | Virtual screen | The X screen's size in memory, which can exceed the mode shown; the DDX sizes the DRI1 buffers for it | [Drivers](ati-radeon-drivers.md#mesa-771-under-ums-dri1) |

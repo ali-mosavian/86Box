@@ -477,6 +477,13 @@ RB2D_DSTCACHE_CTLSTAT's alias, and reads MMIO 3268h (traces).
   boundary ([validation](ati-radeon-validation.md)). The Windows 98 driver (4.13.7189) reports the same caps and
   writes the same values, but lays the faces out ascending, 8 KB apart, face 5 at TXOFFSET the highest; its frames
   pass through its 16 bpp gamma ramp (traces).
+- Vertex blending (6.13.3276, 7200): the HAL reports four blend matrices and blends on the chip. World matrix n goes
+  to MODELPROJECT_n and, when lit, MODELVIEW_n and IT_MODELVIEW_n; the vertices go as the application gave them, the
+  weights after Z, with BLEND_OP_COUNT as many as the weights and WGT_MINUS_ONE. D3DVBLEND_DISABLE with weights in
+  the vertices keeps them and blends nothing. ValidateDevice passes every case (traces;
+  [TCL](ati-radeon-tcl.md#vertex-blending)). The model draws every case as a reference renders it from Direct3D's
+  rules ([validation](ati-radeon-validation.md)). The Windows 98 driver (4.13.7189) reports the same and writes the
+  same values for every draw (traces).
 - 3DMark 2000's multi-texturing fill rate test puts one RGB565 256x256 texture on all three units over coordinate
   sets 0, 1 and 2 (TXFORMAT 80008804h, 81008804h, 82008804h), stage 0 0081300Ah (T0 + T1) and stage 1 0081080Eh
   (T2 + current), PP_CNTL 00003070h, drawn opaque (RB3D_BLENDCNTL 01020000h); two passes of one unit (00001010h,

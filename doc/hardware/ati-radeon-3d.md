@@ -178,21 +178,22 @@ SE_TCL_OUTPUT_VTX_FMT (Mesa radeon_reg.h, radeon_context.h). X and Y (two floats
 | 30 | N1 | 3 (model) | Second normal; the KMS checker counts 1 dword (Linux r100.c) |
 | 31 | Z | 1 | Z, float |
 
-A vertex holds its fields in this order, not in bit order. Size = 2 + the dwords of every field set
-(+ BLND_WEIGHT_CNT).
+A vertex holds its fields in this order, not in bit order. Size = 2 + the dwords of every field set, a dword a
+weight.
 
 | Position | Fields | Evidence |
 | --- | --- | --- |
 | 1 | X, Y | all drivers |
 | 2 | Z | all drivers |
 | 3 | W0 | Catalyst 6.2 OpenGL (80004087h = X Y Z W R G B A S T Q); Mesa radeon_maos_vbtmp.h |
-| 4 | N0 | Mesa radeon_maos_vbtmp.h; 7189 Direct3D lit draws of 80040088h draw right with it here |
-| 5 | FPCOLOR, then FPALPHA | Catalyst 6.2 OpenGL trace |
-| 6 | PKCOLOR | all Direct3D traces |
-| 7 | FPSPEC, FPFOG | model (bit order; no driver uses them) |
-| 8 | PKSPEC | Catalyst 6.2 Direct3D (800005C9h), Mesa radeon_swtcl.c |
-| 9 | ST0, Q0; ST1, Q1; ST2, Q2; ST3, Q3 | Catalyst 6.2 OpenGL (Q0 after ST0, 80004387h adds S1 T1 Q1); 3DMark99 (three sets) |
-| 10 | XY1, Z1, W1, N1 | model; blend weights are counted in the size but their place is unknown |
+| 4 | The blend weights | XP 6.13.3276 Direct3D (80008008h = X Y Z weight C); after W0 inferred |
+| 5 | N0 | Mesa radeon_maos_vbtmp.h; 7189 Direct3D lit draws of 80040088h draw right with it here |
+| 6 | FPCOLOR, then FPALPHA | Catalyst 6.2 OpenGL trace |
+| 7 | PKCOLOR | all Direct3D traces |
+| 8 | FPSPEC, FPFOG | model (bit order; no driver uses them) |
+| 9 | PKSPEC | Catalyst 6.2 Direct3D (800005C9h), Mesa radeon_swtcl.c |
+| 10 | ST0, Q0; ST1, Q1; ST2, Q2; ST3, Q3 | Catalyst 6.2 OpenGL (Q0 after ST0, 80004387h adds S1 T1 Q1); 3DMark99 (three sets) |
+| 11 | XY1, Z1, W1, N1 | model |
 
 Vertex formats the traced drivers send:
 
@@ -207,6 +208,8 @@ Vertex formats the traced drivers send:
 | 80000006h | X Y Z R G B A | 7189 OpenGL box depth clear |
 | 80000088h, 80000188h | X Y Z C S T (+ S1 T1) | 7189 OpenGL and Mesa 7.7.1 TCL input |
 | 80040088h | X Y Z N C S T | 7189 Direct3D TCL input, 3DMark2000 |
+| 80008008h, 80010008h, 80018008h | X Y Z, 1-3 weights, C | XP 6.13.3276 Direct3D TCL input, vertex blending |
+| 80048000h | X Y Z weight N | XP 6.13.3276 Direct3D TCL input, lit vertex blending |
 | 00000080h, 00000180h | X Y S T (+ S1 T1) | xf86-video-ati 6.13.1 EXA and Xv |
 
 ### VF_CNTL

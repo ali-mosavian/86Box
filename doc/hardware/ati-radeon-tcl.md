@@ -222,8 +222,8 @@ every traced driver uploads slot n at octword 4n).
 | SELECT_0 | MODELVIEW_0 | MODELVIEW_1 | MODELVIEW_2 | MODELVIEW_3 | IT_MODELVIEW_0 | IT_MODELVIEW_1 | IT_MODELVIEW_2 | IT_MODELVIEW_3 |
 | SELECT_1 | MODELPROJECT_0 | MODELPROJECT_1 | MODELPROJECT_2 | MODELPROJECT_3 | TEXMAT_0 | TEXMAT_1 | TEXMAT_2 | TEXMAT_3 |
 
-The `_1`–`_3` matrices serve vertex blending, which no traced driver uses. The model reads MODELVIEW_0, IT_MODELVIEW_0
-and MODELPROJECT_0 only. The slot tables per driver are under [Vector memory](#vector-memory).
+The `_1`–`_3` matrices serve [vertex blending](#vertex-blending). The model reads every field. The slot tables per
+driver are under [Vector memory](#vector-memory).
 
 ### SE_TCL_UCP_VERT_BLEND_CTL (2264h)
 
@@ -235,11 +235,11 @@ and MODELPROJECT_0 only. The slot tables per driver are under [Vector memory](#v
 | [9:8] | TCL_FOG | 0 off, 1 EXP, 2 EXP2, 3 LINEAR | Mesa radeon_reg.h, radeon_state.c; 7189 D3D trace |
 | 10 | RNG_BASED_FOG | Fog by distance from the eye, not depth | Mesa radeon_reg.h; whitepaper; model |
 | 11 | LIGHT_TWOSIDE | Two-sided lighting | Mesa radeon_state.c |
-| [14:12] | BLEND_OP_COUNT | Vertex-blend operations | Mesa radeon_reg.h |
+| [14:12] | BLEND_OP_COUNT | Blend operations: the matrices blended less one | Mesa radeon_reg.h; XP 6.13.3276 D3D trace |
 | 15 | (none) | No name; both ATI Direct3D drivers set it on every draw | 7189 D3D and XP in-box traces |
 | 16, 17 | POSITION_BLEND_OP_ENABLE, NORMAL_BLEND_OP_ENABLE | Blend positions, normals | Mesa radeon_reg.h |
 | [21:18] | VERTEX_BLEND_SRC_0–3 | Per blend op: 0 primary, 1 secondary position and normal | Mesa radeon_reg.h |
-| 22 | VERTEX_BLEND_WGT_MINUS_ONE | Name only; both ATI Direct3D drivers set it | Mesa radeon_reg.h; traces |
+| 22 | VERTEX_BLEND_WGT_MINUS_ONE | The last matrix's share is one less the weights; both ATI Direct3D drivers set it | Mesa radeon_reg.h; traces; Direct3D's blend rule |
 | 28 | CULL_FRONT_IS_CCW | 0 clockwise, 1 counter-clockwise front faces | Mesa radeon_reg.h, radeon_state.c |
 | 29, 30 | CULL_FRONT, CULL_BACK | TCL face culling | Mesa radeon_state.c |
 | 31 | FORCE_W_TO_ONE | Name only; both ATI Direct3D drivers set it | Mesa radeon_reg.h; traces |
@@ -252,8 +252,9 @@ Traced values:
 | 7189 GL | 10000000h | CCW front only: no IN_CLIP_SPACE, no planes, no culling |
 | 7189 D3D | 80408301h (fogged), 80408001h, 00408001h | IN_CLIP_SPACE, LINEAR fog or none, bits 15, 22, 31 |
 | XP in-box | 80408001h, 00408001h | As 7189 D3D, no fog |
+| XP 6.13.3276 D3D | 80439001h, 8043A001h, 8043B001h | 1, 2 and 3 blend operations, positions and normals blended |
 
-The model reads UCP_ENABLE, TCL_FOG and RNG_BASED_FOG only.
+The model reads UCP_ENABLE, TCL_FOG, RNG_BASED_FOG, BLEND_OP_COUNT, both BLEND_OP_ENABLEs and WGT_MINUS_ONE.
 
 ### SE_TCL_TEXTURE_PROC_CTL (2268h)
 
@@ -442,11 +443,13 @@ strides and packets are in [3D](ati-radeon-3d.md). The fields the TCL uses:
 | PKCOLOR (3) | 1 | Vertex diffuse source; passed when COMPUTE_DIFFUSE is clear | opaque white |
 | FPSPEC, FPFOG, PKSPEC (4, 5, 6) | 3, 1, 1 | Vertex specular source; passed when COMPUTE_SPECULAR is clear | 0 |
 | STn, Qn | 2, 1 | Texture set n, routed by OUTPUT_VTX_SEL | Q 1 |
-| WEIGHT_COUNT, XY1, Z1, W1, NORM1 | 0–7, 2, 1, 1, 3 | Vertex blending (not modelled) | |
+| WEIGHT_COUNT ([17:15]) | 0–7 | Blend weights | 0 |
+| XY1, Z1, W1, NORM1 | 2, 1, 1, 3 | Secondary position and normal (not modelled) | |
 
-Dword order is X, Y, Z, W0, NORM0, FPCOLOR, FPALPHA, PKCOLOR, FPSPEC, FPFOG, PKSPEC, then ST0, Q0, ST1, Q1, ST2, Q2,
-ST3, Q3, then XY1, Z1, W1, NORM1. This is not bit order: Z (bit 31) comes before W0 (bit 0), and NORM0 before the
-colours (Mesa radeon_maos_vbtmp.h; model). Traced TCL input formats:
+Dword order is X, Y, Z, W0, the weights, NORM0, FPCOLOR, FPALPHA, PKCOLOR, FPSPEC, FPFOG, PKSPEC, then ST0, Q0, ST1,
+Q1, ST2, Q2, ST3, Q3, then XY1, Z1, W1, NORM1. This is not bit order: Z (bit 31) comes before W0 (bit 0), and NORM0
+before the colours (Mesa radeon_maos_vbtmp.h; model). The weights follow Z (XP 6.13.3276 D3D trace); their place after
+W0 is inferred. Traced TCL input formats:
 
 | Format | Fields | Driver |
 | --- | --- | --- |
@@ -455,16 +458,21 @@ colours (Mesa radeon_maos_vbtmp.h; model). Traced TCL input formats:
 | 00000086h, 80000086h | FPCOLOR, FPALPHA, ST0 (± Z) | 7189 GL (394 draws, VF_CNTL 3E6h and 3E4h) |
 | 80040088h, 80040080h, 80040180h | Z, NORM0, ST0 (+PKCOLOR or +ST1) | 7189 D3D, XP in-box (80040080h) |
 | 80000080h, 80000088h, 80000008h | Z, ST0 and/or PKCOLOR | 7189 D3D |
+| 80008008h, 80010008h, 80018008h | Z, 1–3 weights, PKCOLOR | XP 6.13.3276 D3D, vertex blending |
+| 80048000h | Z, 1 weight, NORM0 | XP 6.13.3276 D3D, lit vertex blending |
 
 ### Transform
 
 With p = (x, y, z, w) and slot numbers from MATRIX_SELECT (model, after Mesa's row layout):
 
 ```
-clip[i] = Σj V[4·MODELPROJECT_0 + i][j] · p[j]          i = 0..3
-eye[i]  = Σj V[4·MODELVIEW_0 + i][j]    · p[j]          i = 0..2
-n'[i]   = Σj V[4·IT_MODELVIEW_0 + i][j] · n[j]          i, j = 0..2
+clip[i] = Σn sn Σj V[4·MODELPROJECT_n + i][j] · p[j]     i = 0..3
+eye[i]  = Σn sn Σj V[4·MODELVIEW_n + i][j]    · p[j]     i = 0..2
+n'[i]   = Σn sn Σj V[4·IT_MODELVIEW_n + i][j] · n[j]     i, j = 0..2
 ```
+
+n runs over the matrices blended, sn their shares ([Vertex blending](#vertex-blending)); unblended, n is 0 alone and
+s0 is 1.
 
 Under LIGHT_IN_MODELSPACE the lighting position and normal are p and n as fetched. RESCALE_NORMALS multiplies n' by
 `V[124].w`, then NORMALIZE_NORMALS scales n' to unit length (Mesa radeon_state.c; model). Mesa sets RESCALE as GL's
@@ -649,16 +657,29 @@ zn = 3 and zf = 500, Q = 1.006036, which gives 1.01207 and −6.03622 as traced.
 ### Vertex blending
 
 The ATI Radeon SDK gives the hardware blend as `Σn bn · MVn · v{0|1}`. Each of four weighted modelview matrices takes
-the primary (v0) or secondary (v1) position, and normals use each MVn's inverse transpose (SkinTween.html). The
-registers for it are listed above:
+the primary (v0) or secondary (v1) position, and normals use each MVn's inverse transpose (SkinTween.html).
 
-- WEIGHT_COUNT, XY1, Z1, W1 and NORM1 in the format;
-- MODELVIEW_1–3, IT_MODELVIEW_1–3 and MODELPROJECT_1–3;
-- BLEND_OP_COUNT, POSITION and NORMAL_BLEND_OP_ENABLE, VERTEX_BLEND_SRC_0–3 and WGT_MINUS_ONE.
+ATI's XP Direct3D driver (6.13.3276) blends on the chip for D3DVBLEND_1WEIGHT to _3WEIGHTS, and the Windows 98 one
+(4.13.7189) writes the same values for every draw (VBLEND probe traces):
 
-No traced driver blends: every traced format has WEIGHT_COUNT 0 and BLEND_OP_COUNT 0. The Win98 Direct3D driver has
-registry switches `TclEnableVertexBlend2Optimize` and `TclEnableVertexBlendUseProjMat` (Rage3D Tweak list). The model
-does not blend.
+- World matrix n goes to MODELPROJECT_n (slot 8 + n) and, when lit, MODELVIEW_n and IT_MODELVIEW_n (slots n, 4 + n):
+  MATRIX_SELECT_0 76543210h, _1 FEDCBA98h. Unlit, MODELVIEW_1–3 stay zero.
+- The application's vertices go as they are, the weights after Z: VTX_FMT 80008008h to 80018008h, 80048000h lit.
+- BLEND_OP_COUNT equals WEIGHT_COUNT, with POSITION and NORMAL_BLEND_OP_ENABLE and WGT_MINUS_ONE: UCP_VERT_BLEND_CTL
+  80439001h, 8043A001h, 8043B001h.
+- D3DVBLEND_DISABLE with weights in the vertices keeps WEIGHT_COUNT and sets BLEND_OP_COUNT 0 (80408001h).
+- VERTEX_BLEND_SRC stays 0 and VS_MATRIX_EYE2CLIP holds the projection.
+
+The model:
+
+- Under POSITION_BLEND_OP_ENABLE a position blends 1 + BLEND_OP_COUNT matrices (at most four), MODELPROJECT_n into
+  clip space and MODELVIEW_n into eye space. Under NORMAL_BLEND_OP_ENABLE a normal blends as many IT_MODELVIEW_n.
+- Matrix n's share is the vertex's weight n. Under WGT_MINUS_ONE the last matrix's share is one less the others, as
+  Direct3D's rule needs; without it, its own weight (inferred).
+- Shares that do not sum to one scale w with the rest, so the divide by w cancels them in clip space.
+
+The Win98 Direct3D driver has registry switches `TclEnableVertexBlend2Optimize` and `TclEnableVertexBlendUseProjMat`
+(Rage3D Tweak list).
 
 ## Programming sequences
 
@@ -860,7 +881,7 @@ output. The TCL arithmetic itself runs in `src/video/ati/vid_ati_radeon_tcl*.c` 
 - The z planes (±w assumed).
 - Whether rectangle lists are cut.
 - What VS_MATRIX_EYE2CLIP is used for, given that both Direct3D drivers write it.
-- UCP_VERT_BLEND_CTL bit 15, FORCE_W_TO_ONE, WGT_MINUS_ONE, and the 7189 GL driver's planes with neither
+- UCP_VERT_BLEND_CTL bit 15, FORCE_W_TO_ONE, WGT_MINUS_ONE clear, and the 7189 GL driver's planes with neither
   IN_CLIP_SPACE nor IN_MODEL_SPACE.
 - LIGHT_NO_NORMAL_AMBIENT_ONLY, LOCAL_LIGHT_VEC_GL, LIGHT_ALPHA and DUAL_CONE.
 - SPECULAR_THRESH (0.4585 = 512^(−1/8) suggests a cut-off), RANGE_CUTOFF (Direct3D writes 0, Mesa FLT_MAX) and
@@ -873,7 +894,7 @@ output. The TCL arithmetic itself runs in `src/video/ati/vid_ati_radeon_tcl*.c` 
 - The fourth input component of a TEXCOORD input, what an unknown TEXGEN input gives, and Mesa's reflection matrix.
 - TCL culling against SE_CNTL culling: which unit discards, and the facing before the Y flip.
 - Two-sided lighting.
-- Vertex blending and the secondary stream.
+- The secondary stream (VERTEX_BLEND_SRC, tweening).
 - MMIO draws (`SE_VF_CNTL`) with TCL_ENABLE.
 - Hardware arithmetic precision.
 
@@ -895,9 +916,8 @@ These are choices of the 86Box model, not established hardware behaviour.
 - Ignored fields:
   - TCL_BYPASS, COMPUTE_XYZW and OUTPUT_VTX_FMT. Setup gets every field; a missing colour is opaque white, a missing
     Z is 0, a missing W or Q is 1.
-  - MATRIX_SELECT fields other than MODELVIEW_0, IT_MODELVIEW_0, MODELPROJECT_0 and TEXMAT_0–3.
   - A computed set without TEXGEN_TEXMAT_k_ENABLE, or of an unknown input, is input set k.
-  - The blend fields and bits 15, 22 and 31 of UCP_VERT_BLEND_CTL.
+  - VERTEX_BLEND_SRC and bits 15 and 31 of UCP_VERT_BLEND_CTL.
   - UCP_IN_MODEL_SPACE: planes are always clip space.
   - The TCL cull bits.
   - LIGHT_TWOSIDE, LIGHT_ALPHA, LOCAL_LIGHT_VEC_GL, LIGHT_NO_NORMAL_AMBIENT_ONLY and DUAL_CONE.
