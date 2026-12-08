@@ -429,6 +429,21 @@ strap_tests(void)
     ati_radeon7200_agp_device.close(dev);
 }
 
+/* BUS_CNTL1 resets with BUS2_STALE_DATA_TIMER Fh; [25:12] are not
+   fields (M6 RRG p. 2-11). The 7000's ASIC_INIT_2 ANDs 73FFFFFFh and ORs
+   84000000h into it. */
+static void
+bus_cntl1_tests(void)
+{
+    open_decoded(NULL);
+    CHECK(rd(RADEON_BUS_CNTL1) == 0x000000f0);
+    wr(RADEON_BUS_CNTL1, (rd(RADEON_BUS_CNTL1) & 0x73ffffff) | 0x84000000);
+    CHECK(rd(RADEON_BUS_CNTL1) == 0x840000f0);
+    wr(RADEON_BUS_CNTL1, 0xffffffff);
+    CHECK(rd(RADEON_BUS_CNTL1) == 0xfc000fff);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* An I2C master bit-banging a pad pair as the video BIOS does
    (c000:597b): both output bits 0, a pin pulled low by enabling its
    output, the data pin read in bit 8. */
@@ -5994,6 +6009,7 @@ main(void)
     register_tests();
     config_block_tests();
     strap_tests();
+    bus_cntl1_tests();
     ddc_tests();
     i2c_tests();
     clock_tests();

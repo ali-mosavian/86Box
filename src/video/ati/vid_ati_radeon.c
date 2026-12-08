@@ -469,20 +469,22 @@ static const ati_regs_block_t bus_blocks[] = {
    video BIOS has sized video memory and written it (M6 RRG:
    CONFIG_MEMSIZE, p. 2-6); Linux and xf86-video-ati take 0 for a card the
    BIOS has not run on. HOST_PATH_CNTL resets to 0, as both dumps [4]
-   read it (M6 RRG: HOST_PATH_CNTL, p. 2-335). */
+   read it (M6 RRG: HOST_PATH_CNTL, p. 2-335). BUS_CNTL1 resets with
+   BUS2_STALE_DATA_TIMER Fh; [25:12] are no fields (p. 2-11). */
 static const ati_regs_def_t bus_defs[] = {
-    { RADEON_MM_INDEX,            0, 0xffffffff               },
-    { RADEON_BIOS_0_SCRATCH,      0, 0xffffffff               },
-    { RADEON_BIOS_0_SCRATCH + 4,  0, 0xffffffff               },
-    { RADEON_BIOS_0_SCRATCH + 8,  0, 0xffffffff               },
-    { RADEON_BIOS_0_SCRATCH + 12, 0, 0xffffffff               },
-    { RADEON_BIOS_0_SCRATCH + 16, 0, 0xffffffff               },
-    { RADEON_BIOS_0_SCRATCH + 20, 0, 0xffffffff               },
-    { RADEON_BIOS_0_SCRATCH + 24, 0, 0xffffffff               },
-    { RADEON_BIOS_0_SCRATCH + 28, 0, 0xffffffff               },
-    { RADEON_CONFIG_CNTL,         0, RADEON_CONFIG_CNTL_RW    },
-    { RADEON_CONFIG_MEMSIZE,      0, RADEON_CONFIG_MEMSIZE_RW },
-    { RADEON_HOST_PATH_CNTL,      0, RADEON_HOST_PATH_CNTL_RW },
+    { RADEON_MM_INDEX,            0,          0xffffffff               },
+    { RADEON_BUS_CNTL1,           0x000000f0, 0xfc000fff               },
+    { RADEON_BIOS_0_SCRATCH,      0,          0xffffffff               },
+    { RADEON_BIOS_0_SCRATCH + 4,  0,          0xffffffff               },
+    { RADEON_BIOS_0_SCRATCH + 8,  0,          0xffffffff               },
+    { RADEON_BIOS_0_SCRATCH + 12, 0,          0xffffffff               },
+    { RADEON_BIOS_0_SCRATCH + 16, 0,          0xffffffff               },
+    { RADEON_BIOS_0_SCRATCH + 20, 0,          0xffffffff               },
+    { RADEON_BIOS_0_SCRATCH + 24, 0,          0xffffffff               },
+    { RADEON_BIOS_0_SCRATCH + 28, 0,          0xffffffff               },
+    { RADEON_CONFIG_CNTL,         0,          RADEON_CONFIG_CNTL_RW    },
+    { RADEON_CONFIG_MEMSIZE,      0,          RADEON_CONFIG_MEMSIZE_RW },
+    { RADEON_HOST_PATH_CNTL,      0,          RADEON_HOST_PATH_CNTL_RW },
 };
 
 static const ati_regs_table_t radeon_bus_regs = {

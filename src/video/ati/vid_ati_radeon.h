@@ -56,6 +56,8 @@
 #define RADEON_MM_DATA           0x0004
 #define RADEON_CLOCK_CNTL_INDEX  0x0008
 #define RADEON_CLOCK_CNTL_DATA   0x000c
+#define RADEON_BUS_CNTL                0x0030
+#define RADEON_BUS_CNTL1               0x0034
 #define RADEON_CONFIG_MIRROR     0x0f00 /* PCI configuration space, read only */
 #define RADEON_CONFIG_MIRROR_END 0x0fff
 

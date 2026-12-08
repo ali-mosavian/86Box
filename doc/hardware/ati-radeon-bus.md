@@ -281,8 +281,9 @@ AP_SIZE says.
 | 01C0h | SEPROM_CNTL1 | RW | 04000000h (RRG) | SCK_PRESCALE [31:24]: serial ROM clock period = (prescale + 1) × 2 system clocks |
 | 0038h, 003Ch | MEM_VGA_WP_SEL, MEM_VGA_RP_SEL | RW | ? | the VGA window's write and read pages: two 32 KB page numbers, [11:0] for A0000h and [27:16] for A8000h; 00010000h on a dump |
 
-Sources: M6 RRG pp. 2-10 to 2-16, 2-336, 2-394; dumps; ROM tables. The model declares none of these: each keeps
-what is written, and bus mastering ignores COMMAND [2] and BUS_MASTER_DIS.
+Sources: M6 RRG pp. 2-10 to 2-16, 2-336, 2-394; dumps; ROM tables; model (`bus_cntl1_tests`). The model declares
+BUS_CNTL1 (writable mask FC000FFFh); the others keep what is written, and bus mastering ignores COMMAND [2] and
+BUS_MASTER_DIS.
 
 Notes:
 - Both BIOSes write BUS_CNTL 5133A3B0h (ROM ASIC_INIT_1): bus mastering on (BUS_MASTER_DIS 0), read and write
@@ -926,6 +927,7 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | `register_tests` | undeclared registers by lanes, MM_INDEX/MM_DATA with and without MM_APER, PLL_WR_EN, CLOCK_CNTL_INDEX mask, BIOS scratch, the configuration mirror, BAR0 wrapping |
 | `config_block_tests` | CONFIG apertures, read-only registers, CONFIG_CNTL and the VGA decode, HOST_PATH_CNTL mask, register aperture 1 |
 | `strap_tests` | CONFIG_XSTRAP on both boards, VGA_DISABLE and ROM 73h's AP_SIZE; CONFIG_BONDS 0; both read only |
+| `bus_cntl1_tests` | BUS_CNTL1 reset, the 7000's ASIC_INIT_2 update, writable mask |
 | `clock_tests` | the test counter as the BIOS delay routine polls it |
 | `ppll_tests` | PPLL resets, Catalyst's atomic update, vsync-synchronous update, VGA set selection, post code 5 |
 | `clk_pwrmgt_tests` | MC_BUSY 0 and DLL_READY 1, read only |
