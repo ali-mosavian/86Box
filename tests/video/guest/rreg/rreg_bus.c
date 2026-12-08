@@ -162,7 +162,8 @@
 #define REG_UNDECLARED        0x3ff0 /* no block claims it: the doc's "unclaimed" trace example */
 #define SCRATCH2              (SCRATCH_REG0 + 8)
 #define XTALIN_KHZ            27000 /* the boards' reference (BIOS PLL_INFO) */
-#define PCICLK_KHZ            33333
+#define PCICLK_KHZ            33333 /* PCICLK on PCI */
+#define AGPCLK_KHZ            66667 /* PCICLK on AGP: the AGP CLK (M6 pinout p. 2-9, Table 2-4) */
 
 /* The PCI GART window the cases use: Catalyst 6.2's on the 7000 (doc PCI GART). */
 #define GART_LO    0xe4000000u
@@ -1375,10 +1376,10 @@ typedef struct post_value {
 static void
 pll_resets(rr *r)
 {
-    if (!rr_case(r, "rreg-bus-pll-resets", "M6 RRG pp. 2-30 to 2-63 resets under the ROM PLL_INIT writes; the 7000 sets CLK_PIN_CNTL [4] over its 8005h reset"))
+    if (!rr_case(r, "rreg-bus-pll-resets", "M6 RRG pp. 2-30 to 2-63 resets under the ROM PLL_INIT and DYN_CLK_1 writes (POST traces): the 7000 sets CLK_PIN_CNTL [4] over its 8005h reset and its DYN_CLK_1 writes SCLK_CNTL 00000002h last (c000:6948)"))
         return;
     static const post_value v[] = {
-        { PLL_SCLK_CNTL,         "SCLK_CNTL",         0xfffffffau, 0x1fff0007u },
+        { PLL_SCLK_CNTL,         "SCLK_CNTL",         0x00000002u, 0x1fff0007u },
         { PLL_MCLK_CNTL,         "MCLK_CNTL",         0x0a350012u, 0xaa3f1212u },
         { PLL_CLK_PIN_CNTL,      "CLK_PIN_CNTL",      0x00008015u, 0x00000000u },
         { PLL_SPLL_CNTL,         "SPLL_CNTL",         0x0400bc30u, 0x0400bc30u },
@@ -1440,9 +1441,12 @@ test_counter(rr *r)
 static void
 pll_storage(rr *r)
 {
-    if (!rr_case(r, "rreg-bus-pll-storage", "M6 RRG pp. 2-30 to 2-63 (AGP_PLL_CNTL reset 200h, MCLK_MISC 0, test macro RW and R); ROM PLL_INIT: MDLL_CKO, MDLL_RDCKA, PLL 11h"))
+    if (!rr_case(r, "rreg-bus-pll-storage", "M6 RRG pp. 2-30 to 2-63 (AGP_PLL_CNTL reset 58000200h, MCLK_MISC 0, test macro RW and R); M6 pinout Tables 2-25, 2-27: ROM byte 70h gives APLL_VCO_GAIN and APLL_PUMP_GAIN; ROM PLL_INIT: MDLL_CKO, MDLL_RDCKA, PLL 11h"))
         return;
-    rr_check(r, "AGP_PLL_CNTL at its reset (APLL_REF_SKEW 4)", 0x200, rr_pll_rd(r, PLL_AGP_PLL_CNTL));
+    /* Both ROMs hold 47h at 70h: VCO gain [2:0] 7, charge pump gain [6:4] 4, over APLL_REF_SKEW's reset 4. Neither
+       POST writes AGP_PLL_CNTL (traces). */
+    rr_check(r, "AGP_PLL_CNTL: APLL_VCO_GAIN 7 and APLL_PUMP_GAIN 4 from ROM 70h, APLL_REF_SKEW 4", 0x78000200u,
+             rr_pll_rd(r, PLL_AGP_PLL_CNTL));
     rr_check(r, "MDLL_CKO from PLL_INIT", r100(r) ? 0x033c033cu : 0x00000538u, rr_pll_rd(r, PLL_MDLL_CKO));
     rr_check(r, "MDLL_RDCKA from PLL_INIT", 0x08800880u, rr_pll_rd(r, PLL_MDLL_RDCKA));
     if (r100(r))
@@ -1978,7 +1982,10 @@ surface_swap(rr *r)
     wr(r, SURFACE_CNTL, (1u << 20) | (2u << 22)); /* outside it: AP0 16-bit, AP1 32-bit */
     vwr32(r, base + 0x1000, v);
     ap1_wr(r, base + 0x1004, v);
+    /* The read-back must not swap: SURF_TRANSLATION_DIS still swaps by the surfaces (p. 2-357), so SURF0's swaps go
+       first, and NONSURF's are 0. */
     wr(r, SURFACE_CNTL, 0x100);
+    wr(r, SURF_INFO(0), 0);
     u32 got[4] = { vrd32(r, base), vrd32(r, base + 4), vrd32(r, base + 0x1000), vrd32(r, base + 0x1004) };
     surf_restore(r, &s);
     rr_check(r, "SURF0 AP0_SWP 2 through aperture 0", swap_of(v, 2), got[0]);
@@ -2027,12 +2034,15 @@ surface_flags(rr *r)
     wr(r, SURFACE_ACCESS_CLR, 0x07ff07ffu);
     u32 after = rd(r, SURFACE_ACCESS_FLAGS);
     surf_restore(r, &s);
-    rr_check_mask(r, "SURFACE_ACCESS_FLAGS after SURFACE_ACCESS_CLR", 0x07ff07ffu, 0, clear);
+    /* VGA_WRITE_FLAG [10] and VGA_READ_FLAG [26] are left out: the kernel's VGA console may touch the text buffer
+       between the clear and the read. */
+    rr_check_mask(r, "SURFACE_ACCESS_FLAGS after SURFACE_ACCESS_CLR (VGA flags aside)", 0x03ff03ffu, 0, clear);
     rr_check_mask(r, "SURF0 write flag after a write into it", 1, 1, fw);
     rr_check_mask(r, "SURF0_INFO WRITE_FLAG", 0x01000000u, 0x01000000u, iw);
     rr_check_mask(r, "SURF0 read flag after a read", 0x10000u, 0x10000u, fr);
     rr_check_mask(r, "SURF0_INFO READ_FLAG", 0x02000000u, 0x02000000u, ir);
-    rr_check_mask(r, "flags cleared again", 0x07ff07ffu, 0, after);
+    rr_check_mask(r, "flags cleared again (VGA flags aside)", 0x03ff03ffu, 0, after);
+    rr_note(r, "VGA_WRITE_FLAG and VGA_READ_FLAG are not checked: the VGA console may write or read at any time");
 }
 
 /* ---- the bus-master DMA channels ---- */
@@ -2389,7 +2399,7 @@ model_us(rr *r, u32 mclk, u32 bytes_px)
 static void
 engine_clock(rr *r)
 {
-    if (!rr_case(r, "rreg-bus-engine-clock", "M6 RRG pp. 2-36, 2-46, 2-54; Linux radeon_clocks.c: SPLL/MPLL = 2 x 27 MHz x FB / REF, codes 1-4 divide by 1, 2, 4, 8, code 0 PCICLK; doc Bandwidth"))
+    if (!rr_case(r, "rreg-bus-engine-clock", "M6 RRG pp. 2-36, 2-46, 2-54; M6 pinout p. 2-9 (PCICLK 33 MHz on PCI, 66 MHz on AGP); Linux radeon_clocks.c: SPLL/MPLL = 2 x 27 MHz x FB / REF, codes 1-4 divide by 1, 2, 4, 8, MCLK code 0 PCICLK; doc Bandwidth"))
         return;
     if (!r->cp_on) {
         rr_skip(r, "no ring");
@@ -2401,20 +2411,18 @@ engine_clock(rr *r)
     rr_note(r, "SPLL %u kHz, MPLL %u kHz; SCLK_CNTL %08x, MCLK_CNTL %08x", spll, mpll, s0, m0);
     u32 t2 = clocked_fill(r, s0, m0, 2, 2, 0xf0);
     u32 t3 = clocked_fill(r, s0, m0, 3, 3, 0xf0);
-    u32 t0 = clocked_fill(r, s0, m0, 0, 0, 0xf0);
+    u32 t0 = clocked_fill(r, s0, m0, 2, 0, 0xf0); /* MCLK code 0 is PCICLK; SCLK's is "not PCICLK" (p. 2-54) */
     u32 tm = clocked_fill(r, s0, m0, 2, 4, 0x5a); /* ROP 5Ah reads the destination: memory bound in the model */
     rr_flush_idle(r);
     u32 drawn = vrd32(r, BIG_OFF);
     rr_info(r, "us, SCLK and MCLK code 2", t2);
     rr_info(r, "us, both code 3", t3);
-    rr_info(r, "us, both code 0", t0);
+    rr_info(r, "us, SCLK code 2, MCLK code 0", t0);
     rr_check(r, "the fills drew (ROP 5Ah over 00A5C3E1h with 00A5C3E1h)", 0, drawn);
     rr_check(r, "both clocks code 3 against code 2: twice the time, within 15%", 1, t2 && near(t3, 2 * t2, 15));
-    if (!r100(r))
-        rr_check(r, "both clocks code 0 (PCICLK 33.33 MHz) against code 2, within 15%", 1,
-                 t2 && near(t0, t2 * (mclk2 / 100) / (PCICLK_KHZ / 100), 15));
-    else
-        rr_note(r, "code 0 on the AGP board: whether PCICLK is the 66 MHz AGP clock is open");
+    rr_check(r, r100(r) ? "MCLK code 0 (PCICLK, the 66.67 MHz AGP clock): the doc's engine time within 15%" : "MCLK code 0 (PCICLK, 33.33 MHz): the doc's engine time within 15%",
+             1, near(t0, model_us(r, r100(r) ? AGPCLK_KHZ : PCICLK_KHZ, 4), 15));
+    rr_note(r, "SCLK code 0 is not run: the RRG calls it \"not PCICLK\" and names no clock");
     rr_check(r, "SCLK and MCLK code 2: the doc's engine time within 15%", 1, near(t2, model_us(r, mclk2, 4), 15));
     rr_check(r, "MCLK code 4 with a destination read: the doc's engine time within 15%", 1,
              near(tm, model_us(r, mpll / 8, 8), 15));
