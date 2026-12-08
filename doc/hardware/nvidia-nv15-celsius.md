@@ -1132,7 +1132,16 @@ with specular and 0 without; and `03B8h` = specular enable.
 table of the material power and `06ACh`–`06B4h` the same for half the power.
 Mesa derives the six coefficients from the OpenGL shininess by interpolating a
 table, and the seven spot coefficients from the spot exponent and cutoff; the
-envytools model leaves the spot cone unimplemented. Without lighting, c1 passes
+envytools model leaves the spot cone unimplemented. NVIDIA's Direct3D driver
+(`nvLightSetLight`, `nvSetCelsiusLights`, XP 29.57) gives a spot light mode 3,
+its range, position and attenuation as a point light's, `0840h`–`0848h` =
+(a, b, a + 1 − b) from the power table for the falloff, `084Ch`–`0854h` = the
+negated, normalized eye-space direction times s = 1 / (cos(θ/2) − cos(φ/2)),
+and `0858h` = −s·cos(φ/2), with 0.999·cos(θ/2) for a cos(φ/2) not below
+cos(θ/2). With L the unit
+vector from the vertex to the light, L · `084Ch` + `0858h` is then 1 at the
+inner cone and 0 at the outer; how the chip shapes and clamps it is unknown.
+Without lighting, c1 passes
 through only when `96h:0294h` bits 0 and 1 are both set; otherwise it is light row
 `2Ch`; bypass passes it on. Lit colors convert to bytes: negative gives 0,
 1.0 or more, infinity and LT's NaN give 255, otherwise round(x × 255). LT arithmetic uses floats with a 13-bit fraction.
@@ -1828,8 +1837,8 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   used. Lighting with both specular forms, local viewer, the secondary color,
   normalization and vertex weighting (`96h:0328h`) follow
   [Lighting equations](#lighting-equations), lit colors without the rounding.
-  Spotlights are not. Light mode 3 is
-  rejected. The spot methods (`0840h`–`0858h + 80h*i`) are stored where the pipe
+  Spotlights are not: the hardware's spot rule is unknown (envytools:
+  "XXX spotlight"). Light mode 3 is rejected. The spot methods (`0840h`–`0858h + 80h*i`) are stored where the pipe
   shows them, not used; before, they stayed in CACHE1.
 - Texgen makes EYE_LINEAR, OBJECT_LINEAR, SPHERE_MAP, NORMAL_MAP and
   REFLECTION_MAP in T&L as [Transform and window math](#transform-and-window-math)
@@ -1893,7 +1902,9 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   Edges that clipping adds are not drawn (an open check). NVIDIA's Direct3D
   driver writes only FILL (`CAAState__CelsiusImageModeTexBlt`); Mesa writes
   glPolygonMode and EDGEFLAG 1 at setup. The flip wait `96h:0130h` succeeds only with data 0 while the read and
-  write indices differ; otherwise PFIFO retries it.
+  write indices differ; otherwise PFIFO retries it. What nonzero data does is
+  unknown: envytools leaves `0130h` untested and no traced driver sends
+  anything but 0, so no guest can show it.
 - Legacy classes do not use the [NV10 translation](#legacy-arithmetic-on-nv15).
   Class `55h` reads PREVIOUS as the translation does, texture 0 in stage 0,
   on NV4 and NV5 too. A MAP 6 stage writes its sum and the readers of that
