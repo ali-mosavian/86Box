@@ -17,6 +17,23 @@ Build with `sh build.sh OUTDIR` (needs `gcc -m32`).
 | `greg-pbus-1084-rmw` | all | NVIDIA's RMs: nv3rm 3.37 clears 1084h bits 4:3, nv4_mini 29.57 `RMVideoResetDevice` sets bit 28 | 1084h keeps the bits set by read-modify-write; 1080h-10FCh as POST left them are logged |
 | `greg-pgraph-debug0-reset` | NV4-NV15 | envytools `hwtest/pgraph_state.cc` `Nv4DebugARegister` | after DEBUG_0 1 then 0: VALID 0, XY clip 55555555h, SURF_OFFSET 0 on NV4/NV5; INFO on NV10/NV15 (no source) |
 | `greg-pfifo-dma-tlb-*` | NV5-NV15 | envytools `nv4_pfifo.xml` (DMA_TLB_TAG, DMA_TLB_PTE), NVIDIA's RMs clear 323Ch | a paged VRAM pushbuffer: the words of page 0, 323Ch holds the PTE of the page fetched; the tag, a PTE changed under a cached entry and 3238h's readback are INFO |
+| `greg-pmc-boot0` | all | nouveau `device/base.c`, pci.ids | BOOT_0 decodes to the family of the PCI device ID |
+| `greg-ptimer-*`, `greg-pmc-intr-ptimer`, `greg-pmc-intr-en-hardware`, `greg-pmc-enable-ptimer`, `greg-pramdac-crystal-*` | all | bus doc PTIMER; envytools `ptimer.xml`, `pstraps.rst`; xf86-video-nv `nv_setup.c` | MUL 0 stops TIME; TIME and DIV/MUL masks; TIME rate 32 x clock x MUL/DIV (MPLL on NV3, NVPLL later, crystal from strap bit 6, and 14.318/13.5 faster with bit 6 overridden on); an alarm across a wrap sets INTR bit 0, PMC bit 20 and INTA; ENABLE bit 16 gates the latch |
+| `greg-pbus-*`, `greg-pmc-intr-pbus`, `greg-pmedia-*` | all | envytools `pbus.xml`, `pmc.xml`; 71.86 nv-kernel; 45.23 media port | PBUS INTR_EN bit 0 (0, 4, 8 on NV10/NV15), INTR write-1-to-clear; PMEDIA INTR_EN keeps 1111h, INTR write-1-to-clear |
+| `greg-pmc-enable-*` | all | envytools `pmc.xml` | ENABLE bit 4 read-write; PGRAPH state across its reset is logged |
+| `greg-pci-*` | all | PCI 2.2; envytools `pci.xml` | I/O and memory decode, bus master, BAR0/BAR1/ROM sizes, 40h writes 2Ch |
+| `greg-prom-nv3`, `greg-ramin-bar1-nv3`, `greg-rma-*` | all | NT4 nv3_mini; envytools `bars.rst`, `prma.rst` | PROM image, BAR1 RAMIN window, RMA signature, read and write |
+| `greg-pextdev-straps`, `greg-pextdev-override` | all | bus doc PEXTDEV; envytools `pstraps.rst` | the emulated boards' straps; a write with bit 31 overrides them, one without returns to the board's |
+| `greg-pfb-debug0-post`, `-timing-rmw`, `-mode-post`, `-boot0-nv10`, `-scramble` | NV4-NV15 | 6.50 `nvHalMcPower_NV04/NV10`; envytools `nv3_pfb.xml` | POST's PFB values read back; 100228h keeps FFE0h; SCRAMBLE reads 0; NV10 PFB BOOT_0 1Ch |
+| `greg-pfifo-runout-*`, `greg-pfifo-free`, `greg-pfifo-cache1-ring` | NV4-NV15 | envytools `hwtest/pfifo.cc`; nv4ref.h; 71.86 runout handler; pfifo doc | RAMRO entries for reasons 5, 2, 1 and 3; RUNOUT_STATUS 10h, 1, 101h; STATUS1 bit 0; FREE 1FCh or 0; overflow; CACHE1 takes 127 PIO writes |
+| `greg-pfifo-intr-en`, `-dma-timeslice`, `-pull1-engine`, `-cache-error`, `-debug0-error`, `-hash-write`, `-dma-pending` | NV4-NV15 | pfifo doc; 29.57 | INTR_EN 11111h; DMA_TIMESLICE; PULL1; CACHE_ERROR and DEBUG_0; HASH write; DMA_PENDING |
+| `greg-nv3-pfifo-*` | NV3 | envytools `hwtest/pfifo.cc` | Gray-code PUT, STATUS, password area, read runout, overflow, REASSIGN |
+| `greg-pgraph-*-check`, `-data-force-fail`, `-alt-class`, `-state3d-check`, register masks | NV4-NV15 | pgraph doc; envytools register test, `nvhw/pgraph.c` | DEBUG_3 data, DMA, state and forced checks; register masks; DEBUG_1 swap; class 82h with DEBUG_3 bit 16; INTR bit 13 for a 3D method without STATE3D's flag under DEBUG_3 bit 27; TRAPPED_DATA_HIGH logged |
+| `greg-nv3-pgraph-*` | NV3 | envytools `pgraph_state` | masks; FIFO 1 after reset; DEBUG_0 and DEBUG_1 resets |
+| `greg-vblank-*`, `greg-pmc-enable-pcrtc`, `greg-pcrtc-*` | all, NV4-NV15 | 29.57 dacService; NT4 nv3_mini; nouveau scanoutpos | vertical blank INTR, PMC bit 24, ENABLE bit 24; START, CONFIG, RASTER, 600868h |
+| `greg-pvideo-*`, `greg-pramdac-video-*`, `greg-pmc-enable-pvideo` | all | display doc; xf86-video-nv | overlay buffer interrupts and PMC bit 16; PVIDEO reset |
+| `greg-cursor-address-crtc`, `greg-cursor-sync`, `greg-cursor-config` | NV10, NV15 | display doc | 60080Ch from CR2F/CR30 (not CR31); CURSYNC bit 25; CURSOR_CONFIG logged |
+| `greg-vga-*`, `greg-rma-nv3`, `greg-ddc-b-*` | all | FreeVGA; envytools `nv_vga.xml`; 45.23; nvidiafb `nv_i2c.c` | CR11 protect, 3DAh, flip-flop, CR24/CR26 (CR22 logged), CR1F and SR06 locks, BAR0 port and window aliases, banks, DDC bus B |
 | `greg-cursor-image` | NV4-NV15 | NVIDIA's `riva_hw.c` (rivafb) and `nv_hw.c` (nvidiafb) | a 32x32 red cursor image at (64,64), from instance memory on NV4/NV5 (CR30 bit 7 clear) |
 
 `-cursor` runs only the last case. It needs a mode with the cursor address already set, and nvidiafb or rivafb

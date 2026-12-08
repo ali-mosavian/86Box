@@ -44,8 +44,8 @@ static long sys6(long nr, long a, long b, long c, long d, long e, long f)
     return r;
 }
 
-enum { SYS_EXIT = 1, SYS_WRITE = 4, SYS_OPEN = 5, SYS_GETTIMEOFDAY = 78, SYS_IOPL = 110, SYS_FSYNC = 118,
-       SYS_MMAP2 = 192 };
+enum { SYS_EXIT = 1, SYS_WRITE = 4, SYS_OPEN = 5, SYS_CLOSE = 6, SYS_GETTIMEOFDAY = 78, SYS_IOPL = 110,
+       SYS_FSYNC = 118, SYS_MLOCK = 150, SYS_PREAD64 = 180, SYS_PWRITE64 = 181, SYS_MMAP2 = 192 };
 
 #define O_WRONLY 1
 #define O_RDWR   2
@@ -54,6 +54,8 @@ enum { SYS_EXIT = 1, SYS_WRITE = 4, SYS_OPEN = 5, SYS_GETTIMEOFDAY = 78, SYS_IOP
 #define O_SYNC   010000
 #define PROT_RW  3
 #define MAP_SHARED 1
+#define MAP_PRIVATE 2
+#define MAP_ANONYMOUS 0x20
 
 /* `length` bytes of `path` from `offset` (a multiple of 4 KiB). */
 static volatile u8 *map(const char *path, u32 offset, u32 length)
@@ -99,6 +101,32 @@ void plat_outb(u16 port, u8 value)
     __asm__ volatile("outb %0, %1" : : "a"(value), "Nd"(port));
 }
 
+u32 plat_inl(u16 port)
+{
+    u32 v;
+    __asm__ volatile("inl %1, %0" : "=a"(v) : "Nd"(port));
+    return v;
+}
+
+void plat_outl(u16 port, u32 value)
+{
+    __asm__ volatile("outl %0, %1" : : "a"(value), "Nd"(port));
+}
+
+/* The legacy VGA window A0000h-BFFFFh through /dev/mem (the first megabyte stays open under STRICT_DEVMEM). */
+volatile u8 *plat_vga_window(void)
+{
+    static volatile u8 *window;
+    if (!window) {
+        long fd = sys3(SYS_OPEN, (long) "/dev/mem", O_RDWR | O_SYNC, 0);
+        if (fd < 0)
+            return 0;
+        long r = sys6(SYS_MMAP2, 0, 0x20000, PROT_RW, MAP_SHARED, fd, 0xa0000 >> 12);
+        window = (r < 0 && r > -4096) ? 0 : (volatile u8 *) r;
+    }
+    return window;
+}
+
 void plat_cli(void) { __asm__ volatile("cli" ::: "memory"); }
 void plat_sti(void) { __asm__ volatile("sti" ::: "memory"); }
 
@@ -124,6 +152,58 @@ void plat_log(const char *text)
     for (unsigned i = 0; i < n; i++)
         plat_outb(0xe9, (u8) text[i]);
     plat_outb(0xe9, '\n');
+}
+
+/* The board's PCI configuration space through sysfs: the config file beside RESOURCE0. A read or write of 1, 2 or 4
+   bytes at an aligned offset is one configuration cycle of that size. */
+static long cfg_fd = -1;
+
+static void open_config(const char *res0)
+{
+    static char path[256];
+    unsigned n = length(res0);
+    while (n && res0[n - 1] != '/')
+        n--;
+    if (n + 7 > sizeof(path))
+        return;
+    memcpy(path, res0, n);
+    memcpy(path + n, "config", 7);
+    cfg_fd = sys3(SYS_OPEN, (long) path, O_RDWR, 0);
+}
+
+u32 plat_cfg_rd(u32 off, unsigned size)
+{
+    u32 v = 0;
+    if (cfg_fd < 0 || sys6(SYS_PREAD64, cfg_fd, (long) &v, size, off, 0, 0) != (long) size)
+        return 0xffffffffu;
+    return v;
+}
+
+int plat_cfg_wr(u32 off, u32 value, unsigned size)
+{
+    return cfg_fd >= 0 && sys6(SYS_PWRITE64, cfg_fd, (long) &value, size, off, 0, 0) == (long) size;
+}
+
+/* A page of anonymous memory, locked, and its physical address from /proc/self/pagemap (bit 63 present, bits 54:0
+   the page frame; Linux 2.6.25 and later). The page stays until the program exits. */
+volatile u32 *plat_dma_page(u32 *phys)
+{
+    long r = sys6(SYS_MMAP2, 0, 4096, PROT_RW, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (r < 0 && r > -4096)
+        return 0;
+    volatile u32 *p = (volatile u32 *) r;
+    p[0] = 0;
+    sys3(SYS_MLOCK, r, 4096, 0);
+    long fd = sys3(SYS_OPEN, (long) "/proc/self/pagemap", 0, 0);
+    if (fd < 0)
+        return 0;
+    u32 entry[2] = { 0, 0 };
+    long got = sys6(SYS_PREAD64, fd, (long) entry, 8, (long) (((unsigned long) r >> 12) * 8), 0, 0);
+    sys3(SYS_CLOSE, fd, 0, 0);
+    if (got != 8 || !(entry[1] & 0x80000000u) || (entry[1] & 0x7fffffu) || entry[0] >= 0x100000u)
+        return 0;
+    *phys = entry[0] << 12;
+    return p;
 }
 
 u32 plat_ms(void)
@@ -244,6 +324,7 @@ static int run(int argc, char **argv)
         plat_log("FATAL usage: greg RESOURCE0 RESOURCE1 [-o LOG] [-cursor on|off]");
         return 1;
     }
+    open_config(res0);
     n->bar0 = map(res0, 0, 16u << 20);
     if (!n->bar0) {
         nvr_logf("FATAL cannot map BAR0 %s", res0);
@@ -257,9 +338,11 @@ static int run(int argc, char **argv)
     u32 want = n->chipset >= 0x10 ? (rd32(n, 0x10020c) & 0xfff00000u) : 0;
     if (!want)
         want = 32u << 20;
+    /* The RIVA 128's BAR1 is 16 MiB whatever the memory: VRAM from 0, instance memory from C00000h (envytools
+       bars.rst). Its cases reach RAMIN there; n->vram stays 0. */
     if (n->chipset == 3) {
-        if ((n->bar1 = map(res1, 0, 2u << 20)))
-            n->bar1_size = 2u << 20;
+        if ((n->bar1 = map(res1, 0, 16u << 20)))
+            n->bar1_size = 16u << 20;
         n->vga = map("/dev/mem", 0xa0000, 0x20000);
     } else {
         for (u32 size = want; size >= (4u << 20) && !n->bar1; size >>= 1)

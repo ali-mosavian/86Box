@@ -8,7 +8,7 @@
    the ROM copy POST leaves at PRAMIN 0), V2 (TNT/TNT2 cursor in instance memory, nvr_cursor). Everything a case changes is put back before the next one. */
 #include "nvreg.h"
 
-static void verdict(nvr *n, const char *id, int ok, const char *what, u32 expected, u32 got)
+void verdict(nvr *n, const char *id, int ok, const char *what, u32 expected, u32 got)
 {
     if (ok)
         n->pass++;
@@ -17,34 +17,80 @@ static void verdict(nvr *n, const char *id, int ok, const char *what, u32 expect
     nvr_logf("RESULT %s %s %s expected %08x got %08x", id, ok ? "PASS" : "FAIL", what, expected, got);
 }
 
-static void begin(const char *id, const char *source)
+void begin(const char *id, const char *source)
 {
     nvr_logf("CASE %s", id);
     nvr_logf("  source: %s", source);
 }
 
-static void skip(nvr *n, const char *id, const char *why)
+void skip(nvr *n, const char *id, const char *why)
 {
     n->skip++;
     nvr_logf("RESULT %s SKIP %s", id, why);
 }
 
-static u8 crtc_rd(u8 index)
+u8 crtc_rd(u8 index)
 {
     plat_outb(0x3d4, index);
     return plat_inb(0x3d5);
 }
 
-static void crtc_wr(u8 index, u8 value)
+void crtc_wr(u8 index, u8 value)
 {
     plat_outb(0x3d4, index);
     plat_outb(0x3d5, value);
 }
 
+u8 seq_rd(u8 index)
+{
+    plat_outb(0x3c4, index);
+    return plat_inb(0x3c5);
+}
+
+void seq_wr(u8 index, u8 value)
+{
+    plat_outb(0x3c4, index);
+    plat_outb(0x3c5, value);
+}
+
+void check(nvr *n, const char *id, int ok, const char *what)
+{
+    if (ok)
+        n->pass++;
+    else
+        n->fail++;
+    nvr_logf("RESULT %s %s %s", id, ok ? "PASS" : "FAIL", what);
+}
+
+void rb_check(nvr *n, const char *id, const char *source, u32 off, u32 value, u32 mask, u32 expect)
+{
+    begin(id, source);
+    const u32 saved = rd32(n, off);
+    wr32(n, off, value);
+    const u32 got = rd32(n, off);
+    wr32(n, off, saved);
+    nvr_logf("  %06x was %08x; wrote %08x, read %08x; put back: %08x", off, saved, value, got, rd32(n, off));
+    verdict(n, id, (got & mask) == expect, "readback", expect, got & mask);
+}
+
+void info(nvr *n, const char *id, const char *what, u32 got)
+{
+    n->info++;
+    nvr_logf("RESULT %s INFO %s: %08x", id, what, got);
+}
+
+u32 poll32(nvr *n, u32 off, u32 mask, u32 want, u32 reads)
+{
+    u32 v = rd32(n, off);
+    while ((v & mask) != want && reads--)
+        v = rd32(n, off);
+    return v;
+}
+
 /* Waits until `frames` vertical retraces have begun (input status 1, 3DAh bit 3), so that a screenshot the job takes
    after the program exits shows a frame scanned out after the change. Each wait is bounded by a count of port reads,
    not a time: a display that never retraces is logged. */
-static void wait_retraces(unsigned frames)
+void wait_retraces(unsigned frames)
 {
     enum { SPINS = 5000000 };
     for (unsigned f = 0; f < frames; f++) {
@@ -307,6 +353,30 @@ static void case_tiling(nvr *n)
         tile_pass(n, cfg0 | 1, "ddr128");
         wr32(n, 0x100200, cfg0);
     }
+    /* PFB021: regions 0 and 1 over the same range at different pitches; the lower-numbered one decides
+       (nvidia-nv15-bus.md "Tile regions", model choice from envytools nvhw/tile.c's order). */
+    {
+        static const char *id = "greg-pfb-tile-overlap";
+        begin(id, "nvidia-nv15-bus.md Tile regions: the lower-numbered of overlapping regions wins");
+        const u32 r1[3] = { rd32(n, 0x100250), rd32(n, 0x100254), rd32(n, 0x100258) };
+        wr32(n, 0x100244, TILE_BASE + TILE_SIZE - 1);
+        wr32(n, 0x100248, 0x200);
+        wr32(n, 0x100240, TILE_BASE | 0x80000000u);
+        wr32(n, 0x100254, TILE_BASE + TILE_SIZE - 1);
+        wr32(n, 0x100258, 0x800);
+        wr32(n, 0x100250, TILE_BASE | 0x80000000u);
+        u32 bad = 0;
+        for (u32 o = 0; o < 0x10000; o += 4)
+            if (vrd32(n, TILE_BASE + o) != (0xc0000000u | (TILE_BASE + tile_translate(o, 0x200, cfg0, n->chipset, 1))))
+                bad++;
+        wr32(n, 0x100250, 0);
+        wr32(n, 0x100240, 0);
+        wr32(n, 0x100254, r1[1]);
+        wr32(n, 0x100258, r1[2]);
+        wr32(n, 0x100250, r1[0]);
+        verdict(n, id, bad == 0, "words of the first 64 KiB not in region 0's layout (pitch 200h; region 1 800h)", 0,
+                bad);
+    }
     wr32(n, 0x100244, t1);
     wr32(n, 0x100248, t2);
     wr32(n, 0x100240, t0);
@@ -330,13 +400,11 @@ static void case_tiling(nvr *n)
 #define I_VRAM 0x12000u
 #define I_SURF 0x12010u
 #define I_GDI  0x12020u
-#define RAMHT  0x10000u
 #define SURF_BASE  0x400000u
 #define SURF_PITCH 0x100u
-#define USER(subc, m) (0x800000u + ((u32) (subc) << 13) + (m))
 static u32 ramin_save[0x3000 / 4];
 
-static void ramht_put(nvr *n, u32 handle, u32 instance)
+void ramht_put(nvr *n, u32 handle, u32 instance)
 {
     u32 h = 0;
     for (u32 c = handle; c; c >>= 9)
@@ -345,8 +413,7 @@ static void ramht_put(nvr *n, u32 handle, u32 instance)
     ramin_wr(n, RAMHT + h * 8 + 4, 0x80000000u | (1u << 16) | (instance >> 4));
 }
 
-/* Until CACHE1 is empty and PGRAPH idle (0), or an interrupt is pending (1), or 500 ms pass (2). */
-static int wait_graph(nvr *n)
+int wait_graph(nvr *n)
 {
     const u32 t0 = plat_ms();
     for (;;) {
@@ -359,21 +426,22 @@ static int wait_graph(nvr *n)
     }
 }
 
-static void graph_reset(nvr *n)
+void graph_reset(nvr *n)
 {
     const u32 en = rd32(n, 0x200);
     wr32(n, 0x200, en & ~0x1100u);
     wr32(n, 0x200, en | 0x1100u);
 }
 
-/* expect_patch: PATCH_EXCEPTION wanted (1) or not (0); expect_draw: 1, 0, or -1 when the source leaves it open. */
-static void patch_case(nvr *n, const char *id, u32 debug3, u32 word_a, int expect_patch, int expect_draw)
+static u32 chan_ramin[0x3000 / 4];
+static const u32 chan_reg_list[] = { 0x140, 0x2140, 0x2210, 0x2214, 0x2218, 0x400080, 0x400084, 0x400088, 0x40008c,
+                                     0x400140 };
+static u32 chan_regs[sizeof(chan_reg_list) / sizeof(chan_reg_list[0])], chan_pmc;
+
+/* PFIFO for PIO channel 0 (nouveau nv04_fifo): the caches, pusher and puller go off before GET and then PUT are
+   zeroed, so no stale CACHE1 entry is pulled whatever the reset left. */
+static void fifo_channel(nvr *n)
 {
-    begin(id, "envytools rnndb nv4_pgraph.xml: PATCH_VALID, IGNORE_PATCHVALID (NV5-), NSOURCE PATCH_EXCEPTION");
-    graph_reset(n);
-    /* PFIFO: CACHE1 for PIO channel 0, RAMHT 4 KiB at 10000h, RAMRO 11200h, RAMFC 11400h (nouveau nv04_fifo). The
-       caches, pusher and puller go off before GET and then PUT are zeroed, so no stale CACHE1 entry is pulled
-       whatever the reset left. */
     wr32(n, 0x2500, 0);
     wr32(n, 0x3200, 0);
     wr32(n, 0x3250, 0);
@@ -382,24 +450,80 @@ static void patch_case(nvr *n, const char *id, u32 debug3, u32 word_a, int expec
     wr32(n, 0x2140, 0);
     wr32(n, 0x2100, 0xffffffffu);
     wr32(n, 0x2210, 0x03000100);
-    wr32(n, 0x2218, 0x112);
+    wr32(n, 0x2218, RAMRO_BASE >> 8);
     wr32(n, 0x2214, 0x114);
     wr32(n, 0x2504, 0);
     wr32(n, 0x3204, 0);
     wr32(n, 0x3200, 1);
     wr32(n, 0x3250, 1);
     wr32(n, 0x2500, 1);
-    /* PGRAPH: nouveau's DEBUG_0-2 (rnndb NOUVEAU_DEFAULT), the case's DEBUG_3 (no state, data, format or DMA checks,
-       so only the patch check can trap), channel 0 current, FIFO access on, no interrupt routed. */
+}
+
+void chan_open(nvr *n)
+{
+    chan_pmc = rd32(n, 0x200);
+    for (unsigned i = 0; i < sizeof(chan_reg_list) / sizeof(chan_reg_list[0]); i++)
+        chan_regs[i] = rd32(n, chan_reg_list[i]);
+    for (u32 o = 0; o < 0x3000; o += 4)
+        chan_ramin[o / 4] = ramin_rd(n, RAMHT + o);
+    for (u32 o = 0; o < 0x1000; o += 4)
+        ramin_wr(n, RAMHT + o, 0);
+    graph_reset(n);
+    fifo_channel(n);
+}
+
+void chan_close(nvr *n)
+{
+    wr32(n, 0x2500, 0);
+    wr32(n, 0x3200, 0);
+    wr32(n, 0x3250, 0);
+    wr32(n, 0x3270, 0);
+    wr32(n, 0x3210, 0);
+    wr32(n, 0x2410, 0);
+    wr32(n, 0x2420, 0);
+    graph_reset(n);
+    wr32(n, 0x2100, 0xffffffffu);
+    wr32(n, 0x400100, 0xffffffffu);
+    for (unsigned i = 0; i < sizeof(chan_reg_list) / sizeof(chan_reg_list[0]); i++)
+        wr32(n, chan_reg_list[i], chan_regs[i]);
+    for (u32 o = 0; o < 0x3000; o += 4)
+        ramin_wr(n, RAMHT + o, chan_ramin[o / 4]);
+    wr32(n, 0x200, chan_pmc);
+}
+
+/* nouveau nv04_gr_init and nv10_gr_init: DEBUG_0-2, CTX_CONTROL with the channel valid, CTX_USER channel 0, FIFO
+   access on. The TNT keeps CTX_CONTROL and CTX_USER at 400170h/400174h, the NV10 family at 400144h/400148h. */
+void graph_channel(nvr *n, u32 debug3)
+{
     wr32(n, 0x400100, 0xffffffffu);
     wr32(n, 0x400140, 0);
-    wr32(n, 0x400080, 0x1231c000);
-    wr32(n, 0x400084, 0x72111100);
-    wr32(n, 0x400088, 0x11d5f071);
-    wr32(n, 0x40008c, debug3);
-    wr32(n, 0x400170, 0x10010100);
-    wr32(n, 0x400174, 0);
+    if (is_celsius(n)) {
+        wr32(n, 0x400080, 0);
+        wr32(n, 0x400084, 0x00118700);
+        wr32(n, 0x400088, 0x25f92ad9);
+        wr32(n, 0x40008c, debug3);
+        wr32(n, 0x400144, 0x10010100);
+        wr32(n, 0x400148, 0);
+    } else {
+        wr32(n, 0x400080, 0x1231c000);
+        wr32(n, 0x400084, 0x72111100);
+        wr32(n, 0x400088, 0x11d5f071);
+        wr32(n, 0x40008c, debug3);
+        wr32(n, 0x400170, 0x10010100);
+        wr32(n, 0x400174, 0);
+    }
     wr32(n, 0x400720, 1);
+}
+
+/* expect_patch: PATCH_EXCEPTION wanted (1) or not (0); expect_draw: 1, 0, or -1 when the source leaves it open. */
+static void patch_case(nvr *n, const char *id, u32 debug3, u32 word_a, int expect_patch, int expect_draw)
+{
+    begin(id, "envytools rnndb nv4_pgraph.xml: PATCH_VALID, IGNORE_PATCHVALID (NV5-), NSOURCE PATCH_EXCEPTION");
+    graph_reset(n);
+    fifo_channel(n);
+    /* PGRAPH: nouveau's defaults with the case's DEBUG_3 (no state, data, format or DMA checks, so only the patch
+       check can trap). */
+    graph_channel(n, debug3);
     for (u32 o = 0; o < 0x1000; o += 4)
         ramin_wr(n, RAMHT + o, 0);
     const u32 objects[3][5] = {
@@ -706,12 +830,6 @@ enum { RMA_SIG, RMA_ADDR, RMA_DATA, RMA_PART, RMA_DATA_INC, RMA_PART_INC };
 #define RMA_SCRATCH   0x400610u
 #define VRAM_SCRATCH  0x100000u
 
-static void seq_wr(u8 index, u8 value)
-{
-    plat_outb(0x3c4, index);
-    plat_outb(0x3c5, value);
-}
-
 static void rma_select(unsigned reg, int write) { crtc_wr(0x38, (u8) (reg << 1 | (write ? 1 : 0))); }
 
 static u32 rma_in32(void)
@@ -920,6 +1038,10 @@ void nvr_run_registers(nvr *n)
     case_rma(n);
     case_prmfb(n);
     case_lanes(n);
+    nvr_run_bus(n);
+    nvr_run_fifo(n);
+    nvr_run_graph(n);
+    nvr_run_display(n);
 }
 
 /* ---- V2: the cursor image in instance memory ---- */
