@@ -1420,6 +1420,10 @@ where no NV15 measurement exists:
   `DEBUG_3` bit 20 (data checks), and their handler reports such errors to the
   client and continues; in the traced workloads they send `0104h` only with 0
   or 1 and flip data 0–3, so the stalls are not exercised by them.
+- With `DEBUG_3` bits 20 and 21 set, every method but `0000h` raises DATA_ERROR
+  before it runs, and a method that checks its value stores nothing
+  (envytools' `MthdTest::mutate`; no driver sets bit 21). Before, bit 21 was
+  kept and did nothing (`greg-pgraph-data-force-fail`).
 - A DMA, context or 2D surface bind of the wrong class is taken as if the class
   were right, or raises ERROR with `NSOURCE` DATA_ERROR and `NSTATUS`
   BAD_ARGUMENT when `DEBUG_3` bit 23 is set, the context cache unchanged

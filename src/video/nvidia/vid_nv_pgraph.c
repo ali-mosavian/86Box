@@ -261,6 +261,11 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
             nv_gfx3d_release(d);
     }
     const int kind = method ? nv_pgraph_method_kind(d, class_id, cls, method) : NV_METHOD_HARDWARE;
+    // DATA_CHECK_FORCE_FAIL fails the data check of every method but the bind, a DATA_ERROR under DATA_CHECK; the
+    // method still runs, and one that checks its value stores nothing (envytools' hwtest MthdTest::mutate).
+    const uint32_t force_fail = NV4_PGRAPH_DEBUG_3_DATA_CHECK | NV4_PGRAPH_DEBUG_3_FORCE_FAIL;
+    if (method && kind != NV_METHOD_MISSING && (graph->debug[3] & force_fail) == force_fail)
+        nv_pgraph_error(d, NV4_PGRAPH_DATA_ERROR);
     if (method == 0) {
         nv_bind_load(d, subchannel, data);
     } else if (kind == NV_METHOD_ILLEGAL) {

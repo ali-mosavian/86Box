@@ -3898,6 +3898,29 @@ test_2d_context_object_formats(void)
     nv3_rig_destroy(r);
 }
 
+/* DEBUG_3 bit 21 DATA_CHECK_FORCE_FAIL fails the data check of every method but the bind (0000h): with bit 20 set a
+   valid value raises DATA_ERROR, and a method that checks its value stores nothing (envytools' hwtest
+   MthdTest::mutate). Bit 21 alone raises nothing. Before, the bit was kept and did nothing. */
+static void
+test_2d_data_force_fail(void)
+{
+    const uint32_t valid = tnt->board >= NV3_RIG_GEFORCE256 ? 0x400714 : 0x400710;
+    nv3_rig_t     *r     = ctx_object_method(0x44, 0, 3u << 20, 0x300, 1);
+
+    CHECK(rd(r, 0x400108) == 2 && !rd(r, 0x400720) && !(rd(r, valid) & 1u << 20),
+          "44h FORMAT 1, bits 20 and 21: NSOURCE %08x access %u valid %08x", rd(r, 0x400108), rd(r, 0x400720),
+          rd(r, valid));
+    nv3_rig_destroy(r);
+    r = ctx_object_method(0x44, 0, 1u << 21, 0x300, 1);
+    CHECK(!rd(r, 0x400108) && (rd(r, valid) & 1u << 20), "44h FORMAT 1, bit 21 alone: NSOURCE %08x valid %08x",
+          rd(r, 0x400108), rd(r, valid));
+    nv3_rig_destroy(r);
+    r = ctx_object_method(0x44, 0, 3u << 20, 0, H_DRAW);
+    CHECK(!rd(r, 0x400108) && rd(r, 0x400720), "bind, bits 20 and 21: NSOURCE %08x access %u", rd(r, 0x400108),
+          rd(r, 0x400720));
+    nv3_rig_destroy(r);
+}
+
 /* The drawing classes' format methods never wait either (envytools' MthdSolidFormat, MthdBitmapFormat, MthdIfcFormat,
    MthdIndexFormat and MthdSifmFormat). A value outside the class's range is a data error, and its low bits select the
    format all the same: four on the solid and GDI classes, three on the images, three on the TNT's scaled images and four
@@ -6989,6 +7012,7 @@ static const test_t twod_tests[] = {
     { "notify without object",   test_2d_notify_without_object  },
     { "pattern R5G5B5 colours",  test_2d_pattern_r5g5b5         },
     { "context object formats",  test_2d_context_object_formats },
+    { "data check forced failure", test_2d_data_force_fail     },
     { "format methods",          test_2d_format_methods         },
     { "draws without state",     test_2d_draws_without_state    },
     { "patch exception",         test_2d_patch_exception        },

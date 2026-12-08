@@ -61,6 +61,7 @@
 #define NV10_PGRAPH_DEBUG_3_ALT_CLASSES (1u << 16) /* 85h, 82h, 67h, 87h, 79h for 56h, 62h, 63h, 89h, 7Bh */
 #define NV4_PGRAPH_DEBUG_3_DMA_CHECK (1u << 23) /* a bind of an object of the wrong class raises DATA_ERROR */
 #define NV4_PGRAPH_DEBUG_3_DATA_CHECK (1u << 20) /* a method's bad value raises DATA_ERROR */
+#define NV4_PGRAPH_DEBUG_3_FORCE_FAIL (1u << 21) /* with DATA_CHECK, every method but the bind raises DATA_ERROR */
 #define NV4_PGRAPH_DEBUG_3_STATE_CHECK (1u << 28) /* a method missing its state raises STATE_INVALID (TNT family) */
 #define NV10_PGRAPH_DEBUG_3_STATE_CHECK (1u << 24) /* the same on the NV10 family */
 #define NV10_PGRAPH_FIFO_STAGE_VALID (1u << 26)
