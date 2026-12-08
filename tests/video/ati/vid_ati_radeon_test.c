@@ -3350,6 +3350,249 @@ overlay_subpic_tests(void)
     ati_radeon7200_agp_device.close(dev);
 }
 
+/* The R100 has no overlay tiling (M6 RRG pp. 2-234 to 2-237): bit 1 and
+   [31:28] of OV0_VID_BUFn_BASE_ADRS are reserved for tiling info,
+   OV0_PITCH_SKIP_LINES applies to tiled surfaces only and
+   OV0_PITCH_IN_TILES_LSBS is unused. All set, the source stays put:
+   pixel 250 keeps the red half, whose chroma a two-byte shift would
+   swap, and line 10 its row, not a black one from 14 down. */
+static void
+overlay_untiled_tests(void)
+{
+    bitmap_t       *bm;
+    const uint32_t *line;
+
+    overlay_open(&ati_radeon7200_agp_device, 2);
+    bm = target_alloc();
+    dev->svga.vblank_start(&dev->svga);
+    for (int y = 14; y < 240; y++)
+        for (int x = 0; x < 640; x += 2) {
+            dev->svga.vram[0x70000 + y * 640 + x]     = 16;
+            dev->svga.vram[0x70000 + y * 640 + x + 1] = 128;
+        }
+    wr(0x0440, 0xf0070002);
+    wr(0x0460, 0xfc000280);
+    wr(0x0464, 0xfc000280);
+    dev->svga.vblank_start(&dev->svga);
+    line = overlay_line(10);
+    CHECK(line[50] == 0xfffcfcfc && line[250] == 0xfffb0000);
+    target_free(bm);
+    ati_radeon7200_agp_device.close(dev);
+}
+
+/* OV0_SURFACE_FORMAT 3 aRGB1555, 4 RGB565 and 6 aRGB8888 (M6 RRG
+   p. 2-230), through OV0_LIN_TRANS_BYPASS as the DDX sets it for RGB
+   images (radeon_video.c RADEONDisplayVideo), with linear gamma; 15 and
+   16 bpp step by 1, as the guide asks (p. 2-240). The 5- and 6-bit
+   channels are below 4 and 16, where repeating the top bits and zero
+   fill widen alike: the guide does not say which the chip does. */
+static void
+overlay_rgb_format_tests(void)
+{
+    static const struct {
+        uint32_t fmt;
+        uint32_t step;
+        uint32_t bytes;
+        uint32_t pixel;
+        uint32_t rgb;
+    } fmts[3] = {
+        { 3, 0x0101, 2, 0x8c22,     0x180810 },
+        { 4, 0x0101, 2, 0x19e2,     0x183c10 },
+        { 6, 0,      4, 0x00123456, 0x123456 },
+    };
+    bitmap_t       *bm;
+    const uint32_t *line;
+
+    for (int f = 0; f < 3; f++) {
+        overlay_ramp_open();
+        bm = target_alloc();
+        for (uint32_t a = 0x70000; a < 0x70000 + 256 * 640; a += fmts[f].bytes)
+            for (uint32_t b = 0; b < fmts[f].bytes; b++)
+                dev->svga.vram[a + b] = (uint8_t) (fmts[f].pixel >> (8 * b));
+        wr(OV0_SCALE_CNTL, (rd(OV0_SCALE_CNTL) & ~0xf00u) | (fmts[f].fmt << 8) | 0x10000000);
+        wr(0x0484, fmts[f].step);
+        dev->svga.vblank_start(&dev->svga);
+        line = overlay_line(10);
+        CHECK((line[50] & 0xffffff) == fmts[f].rgb);
+        target_free(bm);
+        ati_radeon7200_agp_device.close(dev);
+    }
+}
+
+/* One field submitted on the software port: OV0_AUTO_FLIP_CNTRL with
+   flip's buffer and flags and OV0_SOFT_EOF_TOGGLE changed, taken at the
+   vertical blank. Returns OV0_DEINT_PAT_PNTR. */
+static uint32_t
+overlay_field(uint32_t *toggle, uint32_t flip)
+{
+    *toggle ^= 0x40;
+    wr(0x0470, 0x200 | *toggle | flip);
+    dev->svga.vblank_start(&dev->svga);
+    return (rd(0x0474) >> 24) & 15;
+}
+
+/* The scaler's fields (M6 RRG pp. 2-237 to 2-239). OV0_SOFT_BUF_NUM
+   takes effect only with an OV0_SOFT_EOF_TOGGLE change. Directive 2 bobs
+   the newest field, 3 the one before. OV0_DEINT_PAT_PNTR steps per field
+   and wraps after OV0_DEINT_PAT_LEN_M1; on the software port every
+   field is a repeat unless OV0_IGNORE_REPEAT_FIELD, and the field after
+   a repeat uses entry 0. Buffer 0 is white on its left half, buffer 1
+   red. The DDX's METHOD_SINGLE pattern, EEEEEh with LEN_M1 9
+   (radeon_video.c RADEONSetPortAttribute), bobs the newest field on even
+   entries and the one before on odd ones: fields 1, 0, 1, 0 from entry
+   0 all show buffer 1. */
+static void
+overlay_deinterlace_tests(void)
+{
+    static const uint32_t ptr[4] = { 0, 1, 2, 0 };
+    bitmap_t             *bm;
+    uint32_t              toggle = 0x40;
+
+    overlay_open(&ati_radeon7200_agp_device, 2);
+    bm = target_alloc();
+    dev->svga.vblank_start(&dev->svga);
+    for (int y = 0; y < 240; y++)
+        for (int x = 0; x < 640; x++)
+            dev->svga.vram[0xb0000 + y * 640 + x] = dev->svga.vram[0x70000 + y * 640 + (x + 320) % 640];
+    wr(0x0444, 0x000b0000);
+    wr(0x0470, 0x241);
+    dev->svga.vblank_start(&dev->svga);
+    CHECK(overlay_line(10)[50] == 0xfffcfcfc);
+    overlay_field(&toggle, 1);
+    CHECK(overlay_line(10)[50] == 0xfffb0000);
+    wr(0x0474, 0x000fffff);
+    dev->svga.vblank_start(&dev->svga);
+    CHECK(overlay_line(10)[50] == 0xfffcfcfc);
+
+    wr(0x0474, 0x200aaaaa);
+    dev->svga.vblank_start(&dev->svga);
+    for (int k = 0; k < 4; k++)
+        CHECK(overlay_field(&toggle, 0x20) == ptr[k]);
+    overlay_field(&toggle, 0);
+    CHECK(overlay_field(&toggle, 0x20) == 0);
+
+    wr(0x0474, 0x900eeeee);
+    dev->svga.vblank_start(&dev->svga);
+    overlay_field(&toggle, 0);
+    for (uint32_t k = 0; k < 4; k++) {
+        overlay_field(&toggle, 0x20 | (~k & 1));
+        CHECK(overlay_line(10)[50] == 0xfffb0000);
+    }
+    target_free(bm);
+    ati_radeon7200_agp_device.close(dev);
+}
+
+/* VCLK_ECP_CNTL's ECP_DIV 1 runs the scaler at half the pixel clock, so
+   each output covers two pixels (M6 RRG p. 2-63); the DDX doubles H_INC
+   for it (radeon_video.c RADEONDisplayVideo). On the ramp at 1.0 output i
+   is luma i: pixel 21 shows 21, then 10 with the divider. */
+static void
+overlay_ecp_div_tests(void)
+{
+    bitmap_t       *bm;
+    const uint32_t *line;
+
+    overlay_ramp_open();
+    bm = target_alloc();
+    dev->svga.vblank_start(&dev->svga);
+    line = overlay_line(10);
+    CHECK(((line[21] >> 8) & 0xff) == 21);
+    pll_wr(RADEON_PLL_VCLK_ECP_CNTL, pll_rd(RADEON_PLL_VCLK_ECP_CNTL) | 0x100);
+    line = overlay_line(10);
+    CHECK(((line[20] >> 8) & 0xff) == 10 && ((line[21] >> 8) & 0xff) == 10 && ((line[22] >> 8) & 0xff) == 11);
+    target_free(bm);
+    ati_radeon7200_agp_device.close(dev);
+}
+
+/* The vertical accumulator steps once per line the CRTC scans: the DDX
+   doubles V_INC for an interlaced mode and halves it for a double-scanned
+   one (radeon_video.c RADEONDisplayVideo), so at 1.0 each field's line
+   k shows row k, and under CRTC_DBL_SCAN_EN line k does. Luma is the row
+   here, shown as G. */
+static void
+overlay_vscan_tests(void)
+{
+    static const uint32_t gen[3]     = { 0, 2, 1 };
+    static const uint8_t  rows[3][2] = {
+        { 10, 11 },
+        { 5,  5  },
+        { 10, 11 }
+    };
+    bitmap_t *bm;
+
+    overlay_ramp_open();
+    bm = target_alloc();
+    for (int y = 0; y < 240; y++)
+        for (int x = 0; x < 640; x += 2)
+            dev->svga.vram[0x70000 + y * 640 + x] = (uint8_t) y;
+    dev->svga.vblank_start(&dev->svga);
+    for (int m = 0; m < 3; m++) {
+        wr(RADEON_CRTC_GEN_CNTL, 0x03000200 | gen[m]);
+        CHECK(dev->svga.interlace == (m == 1));
+        for (int i = 0; i < 2; i++)
+            CHECK(((overlay_line(10 + i)[50] >> 8) & 0xff) == rows[m][i]);
+    }
+    target_free(bm);
+    ati_radeon7200_agp_device.close(dev);
+}
+
+/* At 8 bpp the graphics key compares the pixel's index: the DDX's
+   RADEONSetColorKey puts the index in each channel of both limits, the
+   high one with alpha FFh (radeon_video.c). Keyed on index 5, blue in
+   the palette, the overlay shows over index 5 and graphics, index 0,
+   elsewhere. */
+static void
+overlay_index_key_tests(void)
+{
+    bitmap_t       *bm;
+    const uint32_t *line;
+
+    overlay_open(&ati_radeon7200_agp_device, 2);
+    bm = target_alloc();
+    dev->svga.vblank_start(&dev->svga);
+    wr(0x04ec, 0x00050505);
+    wr(0x04f0, 0xff050505);
+    wr(0x04f4, 0x00000020);
+    dev->svga.vram[10 * 640 + 250] = 5;
+    line                           = overlay_line(10);
+    CHECK(line[50] == 0xff000000 && line[250] == 0xfffb0000);
+    target_free(bm);
+    ati_radeon7200_agp_device.close(dev);
+}
+
+/* OV0_KEY_CNTL's OV0_CMP_MIX shows the overlay where the OR (0) or the
+   AND (1) of the graphics and video key functions is true (M6 RRG
+   p. 2-248); the DDX's key mode is graphics EQ, video FALSE, OR
+   (radeon_video.c RADEONSetOverlayAlpha). Keyed on index 0: pixel 50 is
+   index 0, white overlay or black graphics; pixel 250 index 5, red
+   overlay or blue graphics. */
+static void
+overlay_key_mix_tests(void)
+{
+    static const uint32_t mix[4][3] = {
+        { 0x020, 0xfffcfcfc, 0xff0000ff }, /* EQ or FALSE */
+        { 0x120, 0xff000000, 0xff0000ff }, /* EQ and FALSE */
+        { 0x121, 0xfffcfcfc, 0xff0000ff }, /* EQ and TRUE */
+        { 0x031, 0xfffcfcfc, 0xfffb0000 }, /* NE or TRUE */
+    };
+    bitmap_t       *bm;
+    const uint32_t *line;
+
+    overlay_open(&ati_radeon7200_agp_device, 2);
+    bm = target_alloc();
+    dev->svga.vblank_start(&dev->svga);
+    wr(0x04ec, 0x00000000);
+    wr(0x04f0, 0xff000000);
+    dev->svga.vram[10 * 640 + 250] = 5;
+    for (int m = 0; m < 4; m++) {
+        wr(0x04f4, mix[m][0]);
+        line = overlay_line(10);
+        CHECK(line[50] == mix[m][1] && line[250] == mix[m][2]);
+    }
+    target_free(bm);
+    ati_radeon7200_agp_device.close(dev);
+}
+
 /* The memory controller as the video BIOS's memory init waits for it,
    powered up and idle, and CONFIG_MEMSIZE as POST leaves it: 0 until the
    BIOS writes the size's high word. */
@@ -9816,6 +10059,13 @@ main(void)
     overlay_swap_uv_tests();
     overlay_subpic_regs_tests();
     overlay_subpic_tests();
+    overlay_untiled_tests();
+    overlay_rgb_format_tests();
+    overlay_deinterlace_tests();
+    overlay_ecp_div_tests();
+    overlay_vscan_tests();
+    overlay_index_key_tests();
+    overlay_key_mix_tests();
     irq_tests();
     address_space_tests();
     master_abort_tests();

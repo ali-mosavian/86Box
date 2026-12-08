@@ -931,8 +931,9 @@ pitch             = OV0_VID_BUF_PITCHn_VALUE [19:4] bytes; BUFn bit 0 selects PI
 
 OV0_BASE_ADDR is 4 MB aligned in MC space (MC_FB_START or MC_AGP_START, M6 RRG p. 2-234), so [21:0] read 0 and
 move no buffer, as in DISPLAY_BASE_ADDR; the DDX aligns it down to the buffers to keep offsets under 128 MB. A buffer
-address names the 16-byte word holding the first pixel; bit 1 is reserved for tiled sources (DDX TILE_ADRS; not
-modelled). PITCHn [27:26] SKIP_LINES applies to tiled sources only.
+address names the 16-byte word holding the first pixel. The R100 has no overlay tiling (M6 RRG pp. 2-234 to 2-237):
+BUFn bit 1 and [31:28] are reserved for tiling info, PITCHn [27:26] SKIP_LINES applies to tiled sources only and
+PITCHn [31:28] is unused, so the model ignores them all (overlay_untiled_tests).
 OV0_AUTO_FLIP_CNTRL.SOFT_BUF_NUM picks the buffer: 0 to 5 for packed surfaces; planar surfaces use BUF0 or BUF3,
 with the next two registers holding U and V (M6 RRG p. 2-234). The model shows buffers inside video memory only.
 
@@ -946,6 +947,10 @@ with the next two registers holding U and V (M6 RRG p. 2-234). The model shows b
 | 11 | VYUY422 (YUY2) | Y0 U Y1 V | Yes |
 | 12 | YVYU422 (UYVY) | U Y0 V Y1 | Yes |
 | 13 | Two-plane YUV12 | Y plane, interleaved UV plane | Logged, not shown |
+
+Formats 3, 4 and 6 are the guide's (M6 RRG p. 2-230); the DDX shows them with LIN_TRANS_BYPASS set (radeon_video.c
+RADEONDisplayVideo). The guide does not say how RGB15/16 widen; the model repeats the top bits, as the Mach64's
+SCALE_PIX_EXPAND does when set. overlay_rgb_format_tests checks the three layouts, not the widening.
 
 ### OV0_AUTO_FLIP_CNTRL and deinterlace
 
@@ -964,9 +969,11 @@ with the next two registers holding U and V (M6 RRG p. 2-234). The model shows b
 | | [27:24] | DEINT_PAT_PNTR | Read-only current directive |
 | | [31:28] | DEINT_PAT_LEN_M1 | Pattern length − 1 |
 
-Model: the pointer steps once per field and wraps at LEN_M1 (capped at 9). With VID_PORT_SELECT 2 every field counts
-as a repeat unless IGNORE_REPEAT_FIELD is set, and a repeat resets the pointer. Directives: 0 weave NEXT with CURR,
-1 weave CURR with PREV, 2 bob NEXT, 3 bob CURR; 0 and 1 show as frames. The DDX's patterns are AAAAAh, EEEEEh |
+A buffer number takes effect only with a SOFT_EOF_TOGGLE change. The pointer steps once per field and wraps after
+LEN_M1. With VID_PORT_SELECT 2 every field counts as a repeat unless IGNORE_REPEAT_FIELD is set, and the field after a
+repeat uses directive 0. Directives: 0 weave NEXT with CURR, 1 weave CURR with PREV, 2 bob NEXT, 3 bob CURR (M6 RRG
+pp. 2-237 to 2-239; overlay_deinterlace_tests). The guide gives no weave line order and no LEN_M1 above 9; the model
+shows 0 and 1 as frames and caps LEN_M1 at 9. The DDX's patterns are AAAAAh, EEEEEh |
 9 << 28 and 11111h | 9 << 28; the 7189 driver writes 000AAAAAh (bob, length 1).
 
 ### Window
@@ -1009,7 +1016,8 @@ whether it drops or averages, and the model drops, doubling the tap spacing.
 
 Overlay clock: the scaler makes one output per ECP clock and ECP_DIV (VCLK_ECP_CNTL [9:8]) repeats each output over
 2^ECP_DIV screen pixels. The guide asks for ECP_DIV 1 above a 175 MHz pixel clock; the DDX uses 0 below 175 MHz,
-else 1, and multiplies H_INC by 2^ECP_DIV (M6 RRG p. 2-62, DDX radeon_video.c).
+else 1, and multiplies H_INC by 2^ECP_DIV (M6 RRG p. 2-63; DDX radeon_video.c RADEONDisplayVideo, `h_inc = 1 <<
+(12 + ecp_div)`; overlay_ecp_div_tests).
 
 Model arithmetic (vid_ati_ov0.c):
 
@@ -1059,8 +1067,9 @@ DDX:    V_INC = (src_h << 20) / drw_h   (<< 21 interlaced, << 19 double scan)
         P1_V_ACCUM_INIT = (((top & FFFFh) + 18000h) << 4) & 3FF8000h | (weave or RGB ? 1 : 3)
 ```
 
-The accumulator steps once per line the CRTC scans; under interlace each field starts it over (model, from the
-DDX's interlace and double-scan V_INC).
+The accumulator steps once per line the CRTC scans, as the DDX's V_INC shift implies (radeon_video.c
+RADEONDisplayVideo: one more interlaced, one less double-scanned); under interlace each field starts it over (model;
+overlay_vscan_tests).
 
 ### Filters
 
@@ -1208,9 +1217,11 @@ The model turns the unit into an 8-bit ramp for gfx3d: `ramp[c] = min((out(4c) �
 | | [23:16] DISP_GRPH_ALPHA | Graphics alpha; reset FFh | p. 2-143 |
 | | [31:24] DISP_OV0_ALPHA | Overlay alpha; reset FFh | p. 2-143 |
 
-The overlay shows inside its window where the key mix is true (model). A graphics key is in range when every channel
+The overlay shows inside its window where CMP_MIX's OR or AND of the two key functions is true (M6 RRG p. 2-248;
+overlay_key_mix_tests). A graphics key is in range when every channel
 lies in [LOW, HIGH]. A graphics format without alpha needs ALPHA_LOW 00h and ALPHA_HIGH FFh (M6 RRG). At 8 bpp the
-index stands in every channel, as the DDX programs it: `r = g = b = index`. The DDX keys with
+index stands in every channel, as the DDX programs it: `r = g = b = index` (radeon_video.c RADEONSetColorKey;
+overlay_index_key_tests). The DDX keys with
 `component << (8 − weight)` per channel, LOW = rgb and HIGH = FF000000h | rgb, KEY_CNTL = GRAPHICS in range | VIDEO
 false | OR (20h). With 16 bpp and DAC_EXPAND_MODE 1, white 565 keys as FFh in each channel (model, overlay_tests).
 
@@ -1419,6 +1430,13 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `overlay_swap_uv_tests` | OV0_TEST.SWAP_UV swapping Cb and Cr ahead of the transform |
 | `overlay_subpic_regs_tests` | The subpicture registers' resets and fields, the palette behind its index |
 | `overlay_subpic_tests` | The subpicture over the overlay: taken at an unlocked vertical blank, palette order, BTN_HLI_ON, SP_BUF_SELECT, OV0_SUBPIC_ONLY |
+| `overlay_untiled_tests` | BUFn's tiling bits, SKIP_LINES and PITCH_IN_TILES_LSBS leaving the source in place |
+| `overlay_rgb_format_tests` | Formats 3, 4 and 6's channel layouts through LIN_TRANS_BYPASS |
+| `overlay_deinterlace_tests` | SOFT_BUF_NUM taken on the toggle, bob directives 2 and 3, DEINT_PAT_PNTR stepping and wrapping, the software port's repeats, the DDX's EEEEEh pattern |
+| `overlay_ecp_div_tests` | ECP_DIV 1 repeating each output over two pixels |
+| `overlay_vscan_tests` | The vertical accumulator per field line under interlace, per line under double scan |
+| `overlay_index_key_tests` | The 8 bpp graphics key on a nonzero index |
+| `overlay_key_mix_tests` | CMP_MIX's OR and AND of the graphics and video key functions |
 | `irq_tests` | GEN_INT_CNTL and GEN_INT_STATUS as Linux drives them |
 | `trace_tests` | BOX_VIDEO_TRACE lines for MMIO, PLL and VGA accesses, and unclaimed registers |
 
