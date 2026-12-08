@@ -360,7 +360,7 @@ documented for other chips only.
 | `CR19` | REPAINT0 | RW | ? | yes | 4:0: VGA start address bits 20:16 (DWORD units). 7:5: offset bits 10:8. |
 | `CR1A` | REPAINT1 | RW | ? | yes | 7: HSYNC off. 6: VSYNC off. 4: compatible text (NV4 reference). 2: LARGE_SCREEN, 0 = enabled for widths of 1280 or more; drivers write 1 below 1280. 1: palette width, 0 = 8 bits, 1 = 6 bits (NV4 reference). NVIDIA's drivers write `3Ch` below 1280. |
 | `CR1B` | FIFO_CONTROL | RW | ? | yes | 2:0: scanout FIFO burst length, encoded as log2(bytes) − 4 (3 = 128, 4 = 256, 5 = 512 as NVIDIA's drivers write it). 7: underflow warning (NV4 reference). See [FIFO arbitration](#fifo-arbitration). |
-| `CR1C` | ENH | RW | ? | yes | Not documented. Drivers save it and clear bit 5 during a mode set; NVIDIA's drivers write `1Ch`. |
+| `CR1C` | ENH | RW | ? | yes | Not documented. Drivers save it and clear bit 5 during a mode set; NVIDIA's drivers write `1Ch`. Bit 7: writes to the `A0000h` window go to instance memory (the ROM's POST copy; [bus chapter](nvidia-nv15-bus.md#what-post-does)). |
 | `CR1D` | WRITE_BANK | RW | ? | yes | Bank for CPU writes through the VGA window, in 32 KiB units. |
 | `CR1E` | READ_BANK | RW | ? | yes | Bank for CPU reads through the VGA window, in 32 KiB units. |
 | `CR1F` | LOCK | RW | ? | yes | See [Lock](#lock). |

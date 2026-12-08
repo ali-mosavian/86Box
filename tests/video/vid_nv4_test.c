@@ -219,6 +219,26 @@ test_card_interrupt_line(void)
 
 #define NV4_PRAMIN 0x700000u
 
+/* The board ROMs' POST (NV4 on) sets CR1C bit 7, copies its image to A0000h, clears the bit and turns the ROM shadow
+   on (1850h bit 0), which reads the image from PRAMIN 0; Bochs's GeForce model (geforce.cc, mem_write) sends the
+   window's writes to instance memory at their window offset while the bit is set. A dword and a byte written through
+   the window land in PRAMIN with the bit set, and not once it is clear. Before, they went to the VGA's memory. */
+static void
+test_card_vga_window_ramin(void)
+{
+    nv3_rig_t *r = tnt_rig();
+
+    crtc_write(r, 0x1c, 0x80);
+    nv3_rig_vga_write(r, 0xa0100, 0x12345678, 4);
+    nv3_rig_vga_write(r, 0xa0205, 0x5a, 1);
+    crtc_write(r, 0x1c, 0x1c); /* what NVIDIA's drivers write */
+    nv3_rig_vga_write(r, 0xa0100, 0xcafef00d, 4);
+    CHECK(rd(r, NV4_PRAMIN + 0x100) == 0x12345678, "PRAMIN 100h after window writes: %08x", rd(r, NV4_PRAMIN + 0x100));
+    CHECK((rd(r, NV4_PRAMIN + 0x204) >> 8 & 0xff) == 0x5a, "PRAMIN 205h after a window byte: %02x",
+          rd(r, NV4_PRAMIN + 0x204) >> 8 & 0xff);
+    nv3_rig_destroy(r);
+}
+
 /* envytools rnndb nv10_pfb.xml, PRAMIN_WR_PROT (100214h, NV10 to NV40): bit 0 ENABLE, bits 7:4 MASK; "If set, all
    writes to VRAM from address VRAM_SIZE-(MASK+1)*0x10000 until the end of VRAM other than via PRAMIN are ignored." XP
    29.57's nvHalFbControl_NV10 sets MASK over its instance memory, then ENABLE, each by read-modify-write. With 11h a
@@ -5618,6 +5638,7 @@ static const test_t card_tests[] = {
     { "software interrupt", test_card_software_interrupt },
     { "interrupt line",     test_card_interrupt_line     },
     { "PRAMIN write protect", test_card_pramin_write_protect },
+    { "VGA window onto RAMIN", test_card_vga_window_ramin },
     { "PGRAPH DEBUG",       test_card_pgraph_debug       },
     { "reset",              test_card_reset              },
     { "PBUS AGP mirror",    test_card_pbus_agp_mirror    },

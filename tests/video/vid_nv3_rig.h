@@ -48,6 +48,7 @@ uint32_t nv3_rig_read(nv3_rig_t *rig, uint32_t offset, unsigned size); /* BAR0 *
 void     nv3_rig_write(nv3_rig_t *rig, uint32_t offset, uint32_t value, unsigned size);
 uint32_t nv3_rig_bar1_read(nv3_rig_t *rig, uint32_t offset, unsigned size);
 void     nv3_rig_bar1_write(nv3_rig_t *rig, uint32_t offset, uint32_t value, unsigned size);
+void     nv3_rig_vga_write(nv3_rig_t *rig, uint32_t address, uint32_t value, unsigned size); /* A0000h-BFFFFh */
 uint8_t  nv3_rig_in(nv3_rig_t *rig, uint16_t port); /* VGA ports, in colour mode */
 void     nv3_rig_out(nv3_rig_t *rig, uint16_t port, uint8_t value);
 uint32_t nv3_rig_config_read(nv3_rig_t *rig, uint8_t reg, unsigned size);

@@ -131,6 +131,7 @@ static const uint32_t nv3_trace_registers[] = {
     .pfb_boot_writable     = 1,                           \
                                                           \
     .crtc_lock              = 1,                          \
+    .vga_ramin_window       = 0,                          \
     .crtc_timing_extensions = 1,                          \
     .crtc_scanline          = 1,                          \
     .ddc                    = 1,                          \

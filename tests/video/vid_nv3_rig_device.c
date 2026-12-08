@@ -135,6 +135,12 @@ nv3_rig_bar1_write(nv3_rig_t *rig, uint32_t offset, uint32_t value, unsigned siz
     rig_map_write(&rig->d->linear, rig->d->bar[1] + offset, value, size);
 }
 
+void
+nv3_rig_vga_write(nv3_rig_t *rig, uint32_t address, uint32_t value, unsigned size)
+{
+    rig_map_write(&rig->d->svga.mapping, address, value, size);
+}
+
 uint8_t
 nv3_rig_in(nv3_rig_t *rig, uint16_t port)
 {

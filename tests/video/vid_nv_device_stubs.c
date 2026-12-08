@@ -504,6 +504,10 @@ svga_init(const device_t *info, svga_t *svga, void *priv, int memsize, void (*re
     svga->miscout           = 1;
     svga->chain4            = 1;
     svga->bpp               = 8;
+    /* the A0000h window, as svga_init maps it for a PCI card, onto the stubs below */
+    svga->read  = svga_read;
+    svga->write = svga_write;
+    mem_mapping_add(&svga->mapping, 0xa0000, 0x20000, svga_read, NULL, NULL, svga_write, NULL, NULL, NULL, 0, svga);
     return 0;
 }
 

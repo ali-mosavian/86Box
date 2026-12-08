@@ -461,6 +461,8 @@ nv_vga_out(uint16_t port, uint8_t value, void *priv)
             s->crtc[s->crtcreg] = value;
             if (s->crtcreg == 0x28)
                 nv_vga_pixel_format_changed(s);
+            else if (s->crtcreg == 0x1c)
+                nv_device_update_vga_window(d);
             if (d->chip->cursor && (s->crtcreg == 0x2f || s->crtcreg == 0x30 || s->crtcreg == 0x31)) {
                 nv10_cursor_crtc_write(d, s->crtcreg);
                 return;

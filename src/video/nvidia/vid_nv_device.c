@@ -424,6 +424,66 @@ nv4_vga_writel(uint32_t addr, uint32_t value, void *priv)
     s->writel(addr, value, s);
 }
 
+/* CR1C bit 7 (vga_ramin_window chips): the window's writes in A0000h-AFFFFh go to instance memory at their window
+   offset, as Bochs's GeForce model (geforce.cc, mem_write) has it; the board ROM's POST copies its image to PRAMIN 0
+   this way for the ROM shadow. The rest of the window, and every read, take the usual path. */
+static int
+nv_vga_ramin_window(const nv_t *d)
+{
+    return d->chip->vga_ramin_window && (d->svga.crtc[0x1c] & NV4_CR1C_RAMIN_WINDOW);
+}
+
+static void
+nv_vga_ramin_write(nv_t *d, uint32_t addr, uint32_t value, unsigned size)
+{
+    svga_t *s = &d->svga;
+    for (unsigned i = 0; i < size; i++, addr++, value >>= 8) {
+        if (addr - 0xa0000u < 0x10000u)
+            nv_pfb_vram_writeb(d, nv_ramin_address(d, addr & 0xffff), value);
+        else
+            s->write(addr, value, s);
+    }
+}
+
+static void
+nv4_vga_ramin_writeb(uint32_t addr, uint8_t value, void *priv)
+{
+    svga_t *s = priv;
+    nv_trace_access(((nv_t *) s->priv)->inputs, NV_TRACE_VGA, 1, addr, 1, value);
+    nv_vga_ramin_write(s->priv, addr, value, 1);
+}
+
+static void
+nv4_vga_ramin_writew(uint32_t addr, uint16_t value, void *priv)
+{
+    svga_t *s = priv;
+    nv_trace_access(((nv_t *) s->priv)->inputs, NV_TRACE_VGA, 1, addr, 2, value);
+    nv_vga_ramin_write(s->priv, addr, value, 2);
+}
+
+static void
+nv4_vga_ramin_writel(uint32_t addr, uint32_t value, void *priv)
+{
+    svga_t *s = priv;
+    nv_trace_access(((nv_t *) s->priv)->inputs, NV_TRACE_VGA, 1, addr, 4, value);
+    nv_vga_ramin_write(s->priv, addr, value, 4);
+}
+
+/* The A0000h window's handlers: the svga core's, the recorder's around them while inputs are recorded, and the
+   instance memory writes above while CR1C bit 7 asks for them. */
+void
+nv_device_update_vga_window(nv_t *d)
+{
+    svga_t   *s     = &d->svga;
+    const int trace = d->inputs != NULL;
+    const int ramin = nv_vga_ramin_window(d);
+    mem_mapping_set_handler(&s->mapping, trace ? nv4_vga_readb : s->read, trace ? nv4_vga_readw : s->readw,
+                            trace ? nv4_vga_readl : s->readl,
+                            ramin ? nv4_vga_ramin_writeb : trace ? nv4_vga_writeb : s->write,
+                            ramin ? nv4_vga_ramin_writew : trace ? nv4_vga_writew : s->writew,
+                            ramin ? nv4_vga_ramin_writel : trace ? nv4_vga_writel : s->writel);
+}
+
 static void
 nv4_dma_timer(void *priv)
 {
@@ -493,7 +553,9 @@ nv4_replay_write(void *priv, nv_trace_space_t space, uint32_t addr, unsigned siz
         case NV_TRACE_PORT: nv_vga_out(addr, value, d); break;
         case NV_TRACE_PCI: nv_pci_write(addr >> 8, addr & 0xff, 1, value, d); break;
         case NV_TRACE_VGA:
-            if (size == 4)
+            if (nv_vga_ramin_window(d))
+                nv_vga_ramin_write(d, addr, value, size);
+            else if (size == 4)
                 s->writel(addr, value, s);
             else if (size == 2)
                 s->writew(addr, value, s);
@@ -664,9 +726,7 @@ nv_device_init(const device_t *info, const nv_chip_t *chip)
         .vram_size = d->svga.vram_mask + 1
     };
     d->inputs = nv_trace_open(&inputs);
-    if (d->inputs)
-        mem_mapping_set_handler(&d->svga.mapping, nv4_vga_readb, nv4_vga_readw, nv4_vga_readl, nv4_vga_writeb,
-                                nv4_vga_writew, nv4_vga_writel);
+    nv_device_update_vga_window(d);
     if (chip->pvideo)
         chip->pvideo->reset(d);
     d->software_3d = !nv_device_option(info, "gpu", 1);
@@ -766,6 +826,7 @@ nv_device_reset(void *priv)
     // The extended CRTC registers; the BIOS sets the VGA ones as it starts.
     memset(&d->svga.crtc[0x19], 0, sizeof(d->svga.crtc) - 0x19);
     nv_vga_pixel_format_changed(&d->svga);
+    nv_device_update_vga_window(d);
     if (nv_has_cursor(d))
         nv10_cursor_update(d);
     nv_device_update_mappings(d);

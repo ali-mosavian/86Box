@@ -985,8 +985,10 @@ POST then:
 8. Sets VBE mode `101h`, sets `CR1C` bit 7, copies 64 KiB of the ROM to
    `A0000h` (from PROM through RMA when it runs from `C000h`), clears
    `CR1C` bit 7, and sets `MMIO 1850h` bit 0 to turn the ROM shadow on.
-   Bochs maps the VGA window onto RAMIN while `CR1C` bit 7 is set, which
-   places the copy at PRAMIN 0, where the ROM BAR then finds it.
+   Bochs maps the VGA window's writes onto RAMIN while `CR1C` bit 7 is
+   set, which places the copy at PRAMIN 0, where the ROM BAR then finds
+   it. The TNT, TNT2 and GeForce ROMs do this; the RIVA 128's make no
+   copy.
 9. Sets text mode 3 and prints the sign-on banner.
 10. Fixes the shadow checksum, restores the lock state (`CR1F = 99h` if
     `CR2C` bit 0 says the registers were locked) and returns far.
@@ -1438,7 +1440,10 @@ these choices where no NV15 measurement exists:
   with this: they compute NVCLK from a 13.5 MHz crystal, never write
   CFG0, and see TV standard 0 rather than "no TV".
 - PROM returns the ROM file for 64 KiB whatever `PCI 50h` says, and the
-  ROM BAR always reads the ROM file. `CR1C` bit 7 is not modelled.
+  ROM BAR always reads the ROM file. With `CR1C` bit 7 set (TNT to
+  GeForce2), writes to `A0000h–AFFFFh` go to instance memory at their
+  window offset, as in Bochs; the rest of the window and all reads take
+  the VGA path.
 - PRAMIN's XOR mask is the 32 MiB value, `VRAM size − 16`.
 - 440BX ([`intel_4x0.c`](../../src/chipset/intel_4x0.c),
   [`agpgart.c`](../../src/video/agpgart.c)): AGPCTRL keeps bits 7, 13 and

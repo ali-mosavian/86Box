@@ -67,6 +67,7 @@
 #define NV4_PTIMER_ENABLE 0x10000u
 #define NV4_PTIMER_IRQ 0x100000u
 #define NV4_PCRTC_ENABLE 0x01000000u
+#define NV4_CR1C_RAMIN_WINDOW 0x80u /* CR1C: the A0000h window's writes go to instance memory */
 #define NV4_PTIMER_LOW_MASK ((1u << 27) - 1)
 #define NV4_PTIMER_MASK ((1ULL << 56) - 1)
 #define NV10_PFB_REFCTRL 0x100210u
