@@ -278,13 +278,14 @@ AP_SIZE says.
 | 0168h | PAD_CTLR_STRENGTH | RW | ? | pad drive strength; both BIOSes clear [16] and set 1200h |
 | 016Ch | PAD_CTLR_UPDATE | RW | ? | |
 | 0174h | AGP_CNTL | RW | 0 (RRG) | MAX_IDLE_CLK [7:0], HOLD_RD_FIFO [8], HOLD_RQ_FIFO [9], EN_2X_STBB [10], FORCE_FULL_SBA [11], SBA_DIS [12], AGP_REV_ID [13], REG_CRIPPLE_AGP4X [14], REG_CRIPPLE_AGP2X4X [15], FORCE_INT_VREF [16], PENDING_SLOTS_VAL [18:17], PENDING_SLOTS_SEL [19], EN_EXTENDED_AD_STB_2X [20], DIS_QUEUED_GNT_FIX [21], EN_RDATA2X4X_MULTIRESET [22], EN_RBFCALM [23], FORCE_EXT_VREF [24], DIS_RBF [25], AGP_MISC [31:26] |
-| 01C0h | SEPROM_CNTL1 | RW | 04000000h (RRG) | SCK_PRESCALE [31:24]: serial ROM clock period = (prescale + 1) × 2 system clocks |
+| 01C0h | SEPROM_CNTL1 | RW | 04FF0000h (RRG) | command bits [5:0], READY_BUSY [7] R, SEPROM_BUSY [8] R, BCNT_OVER_WTE_EN [9], RB_MASKB [10], SOFT_RESET [11], STATE_IDLEb [12] R, BYTE_CNT [23:16], SCK_PRESCALE [31:24]: serial ROM clock period = (prescale + 1) × 2 system clocks |
 | 0038h, 003Ch | MEM_VGA_WP_SEL, MEM_VGA_RP_SEL | RW | ? | the VGA window's write and read pages: two 32 KB page numbers, [11:0] for A0000h and [27:16] for A8000h; 00010000h on a dump |
 
-Sources: M6 RRG pp. 2-10 to 2-16, 2-336, 2-394; dumps; ROM tables; model (`bus_cntl1_tests`, `bus_cntl_tests`). The model
-declares BUS_CNTL (MSTR_RESET and FLUSH_BUF read 0), BUS_CNTL1 (writable mask FC000FFFh), HI_STAT and BM_STATUS;
-AGP_BUSY and BM_STATUS read 0, the bus idle. The others keep what is written, and bus mastering ignores COMMAND [2]
-and BUS_MASTER_DIS.
+Sources: M6 RRG pp. 2-10 to 2-16, 2-336, 2-394; dumps; ROM tables; model (`bus_cntl1_tests`, `bus_cntl_tests`,
+`bios_dis_rom_tests`). The model declares BUS_CNTL (MSTR_RESET and FLUSH_BUF read 0; BIOS_DIS_ROM unmaps the ROM
+BAR), BUS_CNTL1 (writable mask FC000FFFh), HI_STAT, BM_STATUS and SEPROM_CNTL1; AGP_BUSY, BM_STATUS and the serial
+ROM's status bits read 0, the bus and ROM idle. The others keep what is written, and bus mastering ignores
+COMMAND [2] and BUS_MASTER_DIS.
 
 Notes:
 - Both BIOSes write BUS_CNTL 5133A3B0h (ROM ASIC_INIT_1): bus mastering on (BUS_MASTER_DIS 0), read and write
@@ -930,6 +931,7 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | `strap_tests` | CONFIG_XSTRAP on both boards, VGA_DISABLE and ROM 73h's AP_SIZE; CONFIG_BONDS 0; both read only |
 | `bus_cntl1_tests` | BUS_CNTL1 reset, the 7000's ASIC_INIT_2 update, writable mask |
 | `bus_cntl_tests` | BUS_CNTL reset and write-only bits, HI_STAT and BM_STATUS read-only fields |
+| `bios_dis_rom_tests` | BIOS_DIS_ROM hiding the ROM BAR and showing it again; SEPROM_CNTL1 reset and mask |
 | `clock_tests` | the test counter as the BIOS delay routine polls it |
 | `ppll_tests` | PPLL resets, Catalyst's atomic update, vsync-synchronous update, VGA set selection, post code 5 |
 | `clk_pwrmgt_tests` | MC_BUSY 0 and DLL_READY 1, read only |

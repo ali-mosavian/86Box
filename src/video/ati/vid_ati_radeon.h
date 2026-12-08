@@ -97,6 +97,7 @@
 #define RADEON_MC_STATUS         0x0150
 #define RADEON_MEM_SDRAM_MODE_REG      0x0158
 #define RADEON_BM_STATUS               0x0160
+#define RADEON_SEPROM_CNTL1            0x01c0
 #define RADEON_AIC_CNTL                0x01d0 /* the PCI GART, to AIC_TLB_DATA */
 #define RADEON_AIC_STAT                0x01d4
 #define RADEON_AIC_PT_BASE             0x01d8
@@ -189,6 +190,7 @@
 #define RADEON_APER_SIZE         0x04000000
 #define RADEON_REG_APER_SIZE     0x00008000
 
+#define RADEON_BIOS_DIS_ROM      0x00001000 /* BUS_CNTL: the expansion ROM hidden */
 #define RADEON_CFG_VGA_RAM_EN    0x00000100 /* CONFIG_CNTL: MISC's RAM enable, mirrored */
 #define RADEON_CFG_VGA_IO_DIS    0x00000200 /* CONFIG_CNTL: no legacy VGA I/O decode */
 #define RADEON_CONFIG_CNTL_RW    0x00000230 /* APER_REG_ENDIAN [5:4], CFG_VGA_IO_DIS */

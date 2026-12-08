@@ -369,6 +369,17 @@ radeon_mirror_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
 }
 
 static void radeon_vga_decode_update(radeon_t *dev);
+static void radeon_rom_update(radeon_t *dev);
+
+/* BUS_CNTL's BIOS_DIS_ROM hides the expansion ROM (M6 RRG: BUS_CNTL,
+   p. 2-10). */
+static int
+radeon_bus_cntl_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
+{
+    ati_regs_store(regs, off, val, mask);
+    radeon_rom_update((radeon_t *) regs->priv);
+    return 1;
+}
 
 /* CONFIG_CNTL: CFG_ATI_REV_ID is the chip's, CFG_VGA_RAM_EN mirrors
    MISC's RAM enable, and CFG_VGA_IO_DIS turns the legacy VGA I/O decode
@@ -458,6 +469,7 @@ radeon_config_strap_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t
 
 static const ati_regs_block_t bus_blocks[] = {
     { RADEON_MM_DATA,            RADEON_MM_DATA,                 radeon_mm_data_read,      radeon_mm_data_write     },
+    { RADEON_BUS_CNTL,           RADEON_BUS_CNTL,                NULL,                     radeon_bus_cntl_write    },
     { RADEON_CONFIG_CNTL,        RADEON_CONFIG_CNTL,             radeon_config_cntl_read,  radeon_config_cntl_write },
     { RADEON_CONFIG_XSTRAP,      RADEON_CONFIG_BONDS,            radeon_config_strap_read, radeon_mirror_write      },
     { RADEON_CONFIG_APER_0_BASE, RADEON_CONFIG_MEMSIZE_EMBEDDED, radeon_config_aper_read,  radeon_mirror_write      },
@@ -473,13 +485,16 @@ static const ati_regs_block_t bus_blocks[] = {
    mastering off; BUS_MSTR_RESET and BUS_FLUSH_BUF are write only and
    act on nothing the model buffers. BUS_CNTL1 resets with
    BUS2_STALE_DATA_TIMER Fh; [25:12] are no fields. HI_STAT's AGP_BUSY
-   and BM_STATUS read 0: the bus interface is idle (pp. 2-10 to 2-12). */
+   and BM_STATUS read 0: the bus interface is idle (pp. 2-10 to 2-12).
+   SEPROM_CNTL1 resets with BYTE_CNT FFh and SCK_PRESCALE 4; its status
+   bits read the serial ROM idle (p. 2-394). */
 static const ati_regs_def_t bus_defs[] = {
     { RADEON_MM_INDEX,            0,          0xffffffff               },
     { RADEON_BUS_CNTL,            0x880f4041, 0xfffffff9               },
     { RADEON_BUS_CNTL1,           0x000000f0, 0xfc000fff               },
     { RADEON_HI_STAT,             0,          0x00000007               },
     { RADEON_BM_STATUS,           0,          0                        },
+    { RADEON_SEPROM_CNTL1,        0x04ff0000, 0xffff0e3f               },
     { RADEON_BIOS_0_SCRATCH,      0,          0xffffffff               },
     { RADEON_BIOS_0_SCRATCH + 4,  0,          0xffffffff               },
     { RADEON_BIOS_0_SCRATCH + 8,  0,          0xffffffff               },
@@ -703,14 +718,18 @@ radeon_update_mappings(radeon_t *dev)
     }
 }
 
-/* The expansion ROM follows its BAR. */
+/* The expansion ROM follows its BAR while BUS_CNTL's BIOS_DIS_ROM is
+   clear; Linux clears it to read the ROM (radeon_bios.c,
+   legacy_read_disabled_bios). */
 static void
 radeon_rom_update(radeon_t *dev)
 {
-    const uint32_t base = ati_pci_rom_base(&dev->pci);
+    uint32_t base = ati_pci_rom_base(&dev->pci);
 
     if (!dev->pci.has_rom)
         return;
+    if (ati_regs_stored(&dev->regs, RADEON_BUS_CNTL) & RADEON_BIOS_DIS_ROM)
+        base = 0;
     if (base) {
         mem_mapping_set_addr(&dev->bios_rom.mapping, base, RADEON_ROM_SIZE);
         mem_mapping_enable(&dev->bios_rom.mapping);

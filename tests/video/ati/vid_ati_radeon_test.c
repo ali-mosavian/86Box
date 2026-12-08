@@ -461,6 +461,30 @@ bus_cntl_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* BUS_CNTL's BIOS_DIS_ROM hides the expansion ROM whatever its BAR says;
+   Linux clears it, and sets SEPROM_CNTL1's SCK_PRESCALE 0Ch, to read the
+   ROM (radeon_bios.c). SEPROM_CNTL1 resets with BYTE_CNT FFh and
+   SCK_PRESCALE 4; READY_BUSY, SEPROM_BUSY and STATE_IDLEb read only (M6
+   RRG pp. 2-10, 2-394). */
+static void
+bios_dis_rom_tests(void)
+{
+    open_decoded(NULL);
+    cfg_wr32(0x30, 0x000c0001);
+    CHECK(dev->bios_rom.mapping.enable && dev->bios_rom.mapping.base == 0x000c0000);
+    wr(RADEON_BUS_CNTL, rd(RADEON_BUS_CNTL) | RADEON_BIOS_DIS_ROM);
+    CHECK(!dev->bios_rom.mapping.enable);
+    cfg_wr32(0x30, 0x000e0001);
+    CHECK(!dev->bios_rom.mapping.enable);
+    wr(RADEON_BUS_CNTL, rd(RADEON_BUS_CNTL) & ~RADEON_BIOS_DIS_ROM);
+    CHECK(dev->bios_rom.mapping.enable && dev->bios_rom.mapping.base == 0x000e0000);
+
+    CHECK(rd(RADEON_SEPROM_CNTL1) == 0x04ff0000);
+    wr(RADEON_SEPROM_CNTL1, 0xffffffff);
+    CHECK(rd(RADEON_SEPROM_CNTL1) == 0xffff0e3f);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* An I2C master bit-banging a pad pair as the video BIOS does
    (c000:597b): both output bits 0, a pin pulled low by enabling its
    output, the data pin read in bit 8. */
@@ -6028,6 +6052,7 @@ main(void)
     strap_tests();
     bus_cntl1_tests();
     bus_cntl_tests();
+    bios_dis_rom_tests();
     ddc_tests();
     i2c_tests();
     clock_tests();
