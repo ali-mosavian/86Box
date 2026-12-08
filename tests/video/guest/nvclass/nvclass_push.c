@@ -49,6 +49,17 @@ int nvc_push_kick(nvc_push *p)
     return 0;
 }
 
+void nvc_push_words(nvc_push *p, const u32 *words, unsigned count)
+{
+    unsigned i;
+    if (p->stalled || count + 2 > p->words / 2)
+        return;
+    if (p->cur + count + 2 > p->words && nvc_push_kick(p) < 0)
+        return;
+    for (i = 0; i < count; i++)
+        p->buf[p->cur++] = words[i];
+}
+
 void nvc_push_methods(nvc_push *p, unsigned subc, u32 mthd, const u32 *data, unsigned count)
 {
     unsigned i;

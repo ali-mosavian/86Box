@@ -293,7 +293,7 @@ void nvc_use(nvc *n, unsigned subc, u32 handle)
 }
 
 /* Arms a notify on `subc`, sends a NOP and waits: 0 done, the status written, or -1 when nothing came. */
-static int notify(nvc *n, unsigned subc)
+static int notify_with(nvc *n, unsigned subc, u32 value)
 {
     volatile u16 *status = (volatile u16 *) (n->notify.cpu + 0x0E);
     volatile u32 *words  = (volatile u32 *) n->notify.cpu;
@@ -302,7 +302,7 @@ static int notify(nvc *n, unsigned subc)
     words[1] = 0xFFFFFFFFu;
     words[2] = 0xFFFFFFFFu;
     *status  = 0x8000;
-    nvc_m(n, subc, 0x104, 0);
+    nvc_m(n, subc, 0x104, value);
     nvc_m(n, subc, 0x100, 0);
     if (n->rm->kick(n) < 0)
         return -1;
@@ -313,6 +313,11 @@ static int notify(nvc *n, unsigned subc)
         plat_pause();
     }
     return -1;
+}
+
+static int notify(nvc *n, unsigned subc)
+{
+    return notify_with(n, subc, 0);
 }
 
 /* The clip object (19h) the health check and the case marks use: the one the 19h cases test, since some RMs (71.84)
@@ -346,6 +351,11 @@ static void channel_lost(nvc *n)
 
 int nvc_sync(nvc *n, unsigned subc, const char *step)
 {
+    return nvc_sync_notify(n, subc, 0, step);
+}
+
+int nvc_sync_notify(nvc *n, unsigned subc, u32 value, const char *step)
+{
     int result;
     if (n->skipping)
         return 0;
@@ -355,7 +365,7 @@ int nvc_sync(nvc *n, unsigned subc, const char *step)
         nvc_log(n, "  step %s: not run, the channel was lost earlier in this case", step);
         return -1;
     }
-    result = notify(n, subc);
+    result = notify_with(n, subc, value);
     if (result == -1)
         nvc_log(n, "  step %s: STUCK (no notifier in %u ms)", step, n->timeout_ms);
     else if (result)
@@ -367,6 +377,34 @@ int nvc_sync(nvc *n, unsigned subc, const char *step)
     if (result == -1)
         channel_lost(n);
     return result;
+}
+
+int nvc_sync_error(nvc *n, unsigned subc, const char *step)
+{
+    int result;
+    if (n->skipping)
+        return 0;
+    if (n->dead || n->case_lost)
+        return -1;
+    result = notify(n, subc);
+    if (result == -1)
+        nvc_log(n, "  step %s: the RM stopped the channel (no notifier in %u ms)", step, n->timeout_ms);
+    else if (result)
+        nvc_log(n, "  step %s: the RM wrote notifier status %04X", step, (u32) result);
+    else
+        nvc_log(n, "  step %s: the channel went on", step);
+    if (result != -1)
+        return 0;
+    channel_lost(n);
+    return -1;
+}
+
+int nvc_raw(nvc *n, const u32 *words, unsigned count)
+{
+    if (!n->push || n->skipping || n->dead || n->case_lost)
+        return -1;
+    nvc_push_words(n->push, words, count);
+    return 0;
 }
 
 int nvc_probe(nvc *n, unsigned subc, u32 mthd, u32 data)
@@ -597,6 +635,11 @@ void nvc_target_skip_top_byte(nvc_target *t)
 {
     t->compare &= 0x00FFFFFFu;
     t->note = "top byte not compared: model choice";
+}
+
+u32 nvc_target_get(nvc *n, const nvc_target *t, u32 x, u32 y)
+{
+    return read_pixel(n, t, x, y) & nvc_fmt_mask(t->fmt);
 }
 
 void nvc_target_set(nvc *n, nvc_target *t, u32 x, u32 y, u32 raw)
@@ -927,10 +970,16 @@ static int named(const char *suite)
     return sel_argc > 0 && nvc_selected(suite);
 }
 
+/* Suites that run only when named: the RM census, and the PGRAPH error cases, which stop channels. */
+static int named_only(const nvc_suite *s)
+{
+    return s->run == s_rm || s == nvc_suites_pgraph;
+}
+
 static void run_suites(nvc *n, const nvc_suite *s, int phase)
 {
     for (; s->name; s++) {
-        if (s->run == s_rm ? !named(s->name) : !nvc_selected(s->name))
+        if (named_only(s) ? !named(s->name) : !nvc_selected(s->name))
             continue;
         if (n->dead) {
             n->skipping = 0;
@@ -946,7 +995,8 @@ static void run_suites(nvc *n, const nvc_suite *s, int phase)
 int nvc_run(nvc *n, int argc, char **argv)
 {
     /* The two-channel list is last: its final case frees the client. */
-    static const nvc_suite *const lists[] = { nvc_suites_rm, nvc_suites_2d, nvc_suites_3d, nvc_suites_chan, 0 };
+    static const nvc_suite *const lists[] = { nvc_suites_rm,     nvc_suites_2d,   nvc_suites_3d,
+                                              nvc_suites_pgraph, nvc_suites_chan, 0 };
     return nvc_run_lists(n, argc, argv, lists);
 }
 

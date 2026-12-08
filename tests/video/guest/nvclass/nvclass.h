@@ -154,6 +154,16 @@ void nvc_use(nvc *n, unsigned subc, u32 handle);
 /* Arms a notify on `subc`, sends a NOP and waits for the notifier. Logs the step and returns its result: 0 done,
    the notifier status the RM or PGRAPH wrote, or -1 when nothing arrived (the channel is stuck). */
 int  nvc_sync(nvc *n, unsigned subc, const char *step);
+/* nvc_sync with NOTIFY `value`: 0 writes the notifier, 1 also raises the notify interrupt (WRITE_AND_AWAKEN). */
+int  nvc_sync_notify(nvc *n, unsigned subc, u32 value, const char *step);
+/* After a method the chip refuses: arms a notify, sends a NOP and logs what came back, which is the RM's choice (an
+   error status in the notifier, the channel stopped, or the notify as usual), without holding it against the case.
+   A stopped channel is replaced and the rest of the case's methods dropped. 0 when the channel went on, -1 when it
+   stopped. */
+int  nvc_sync_error(nvc *n, unsigned subc, const char *step);
+/* Queues raw push-buffer words, headers the caller builds (NV4 and later). -1 without a push buffer (NV3) or once the
+   case lost its channel. */
+int  nvc_raw(nvc *n, const u32 *words, unsigned count);
 /* Sends one method alone and syncs, for per-method results of stubbed classes. */
 int  nvc_probe(nvc *n, unsigned subc, u32 mthd, u32 data);
 /* Hands the queued methods to the chip without waiting. 0, or -1 when nothing was sent. */
@@ -201,6 +211,8 @@ void nvc_target_init(nvc *n, nvc_target *t, u32 fmt, u32 w, u32 h, u32 fill);
 void nvc_target_skip_top_byte(nvc_target *t);
 /* Sets one pixel of a target in VRAM and in the reference. */
 void nvc_target_set(nvc *n, nvc_target *t, u32 x, u32 y, u32 raw);
+/* One pixel of a target as VRAM holds it now (synced first). */
+u32  nvc_target_get(nvc *n, const nvc_target *t, u32 x, u32 y);
 /* Fills a target with a pattern of distinct colors, in VRAM and in the reference. */
 void nvc_target_pattern(nvc *n, nvc_target *t);
 /* The index of texel (x, y) of a 2^lw x 2^lh swizzled surface: x and y bits interleaved from bit 0, x first, the
@@ -233,6 +245,7 @@ typedef struct nvc_suite {
 extern const nvc_suite nvc_suites_2d[];
 extern const nvc_suite nvc_suites_3d[];
 extern const nvc_suite nvc_suites_chan[];
+extern const nvc_suite nvc_suites_pgraph[];
 
 /* Class 56h or 96h on a 32 x 32 R5G6B5 target: the Celsius set-up of the 3D cases, then a flat green triangle,
    synced; `t` gets its reference. -1 when the RM refuses the class (the case is then skipped). */
@@ -327,6 +340,8 @@ typedef struct nvc_push {
 
 void nvc_push_init(nvc_push *p, volatile u32 *buf, u32 bytes, volatile u32 *control, u32 timeout_ms);
 void nvc_push_methods(nvc_push *p, unsigned subc, u32 mthd, const u32 *data, unsigned count);
+/* Raw words: a header the caller built and its data. */
+void nvc_push_words(nvc_push *p, const u32 *words, unsigned count);
 /* Writes PUT; wraps to the start once past half the buffer. 0, or -1 when the channel stopped consuming. */
 int  nvc_push_kick(nvc_push *p);
 
