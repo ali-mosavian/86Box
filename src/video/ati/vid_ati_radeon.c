@@ -834,14 +834,28 @@ radeon_vga_out(uint16_t addr, uint8_t val, void *priv)
     }
 }
 
-/* The legacy VGA I/O decode: on unless the board is a secondary one or
-   CONFIG_CNTL.CFG_VGA_IO_DIS is set. */
+/* D3hot: the chip answers configuration cycles only (PCI Bus Power
+   Management Interface 1.1), so every other decode closes until D0. */
+static int
+radeon_d3hot(const radeon_t *dev)
+{
+    return ati_pci_power_state(&dev->pci) == ATI_PCI_D3HOT;
+}
+
+/* The legacy VGA decodes, the ports and the window: on unless the board
+   is a secondary one or in D3hot; the ports also off with
+   CONFIG_CNTL.CFG_VGA_IO_DIS. */
 static void
 radeon_vga_decode_update(radeon_t *dev)
 {
-    ati_vga_decode(&dev->svga,
-                   !dev->pci.vga_disabled && !(ati_regs_stored(&dev->regs, RADEON_CONFIG_CNTL) & RADEON_CFG_VGA_IO_DIS),
+    const int vga = !dev->pci.vga_disabled && !radeon_d3hot(dev);
+
+    ati_vga_decode(&dev->svga, vga && !(ati_regs_stored(&dev->regs, RADEON_CONFIG_CNTL) & RADEON_CFG_VGA_IO_DIS),
                    radeon_vga_in, radeon_vga_out, dev);
+    if (vga)
+        mem_mapping_enable(&dev->svga.mapping);
+    else
+        mem_mapping_disable(&dev->svga.mapping);
 }
 
 /* ------------------------------------------------------------------ */
@@ -850,7 +864,7 @@ radeon_vga_decode_update(radeon_t *dev)
 static void
 radeon_update_mappings(radeon_t *dev)
 {
-    const uint8_t command = dev->pci.regs[PCI_REG_COMMAND];
+    const uint8_t command = radeon_d3hot(dev) ? 0 : dev->pci.regs[PCI_REG_COMMAND];
     const int     mem     = command & PCI_COMMAND_MEM;
 
     if (mem && dev->pci.bar[ATI_PCI_LFB])
@@ -883,7 +897,7 @@ radeon_rom_update(radeon_t *dev)
 
     if (!dev->pci.has_rom)
         return;
-    if (ati_regs_stored(&dev->regs, RADEON_BUS_CNTL) & RADEON_BIOS_DIS_ROM)
+    if ((ati_regs_stored(&dev->regs, RADEON_BUS_CNTL) & RADEON_BIOS_DIS_ROM) || radeon_d3hot(dev))
         base = 0;
     if (base) {
         mem_mapping_set_addr(&dev->bios_rom.mapping, base, RADEON_ROM_SIZE);
@@ -914,6 +928,13 @@ radeon_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void 
        it is set (vid_ati_radeon_mc.c). */
     if (changed & ATI_PCI_COMMAND)
         radeon_cp_wait_check(dev);
+    /* The power state: the decodes in D3hot, the DAC outside D0. */
+    if (changed & ATI_PCI_POWER) {
+        radeon_update_mappings(dev);
+        radeon_rom_update(dev);
+        radeon_vga_decode_update(dev);
+        radeon_display_power(dev);
+    }
 }
 
 /* ------------------------------------------------------------------ */

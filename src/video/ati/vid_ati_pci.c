@@ -343,6 +343,12 @@ ati_pci_rom_base(const ati_pci_t *pci)
     return ((uint32_t) pci->regs[PCI_REG_ROM_BAR_BYTE3] << 24) | ((uint32_t) pci->regs[PCI_REG_ROM_BAR_BYTE2] << 16);
 }
 
+int
+ati_pci_power_state(const ati_pci_t *pci)
+{
+    return pci->desc.caps.pmc ? (pci->regs[pci->desc.caps.pm_at + 4] & PMCSR_MASK) : ATI_PCI_D0;
+}
+
 /* Right after PCI reset the chip's ROM state machine reads the subsystem
    vendor and id from the flash: bytes 70h-73h on the Rage 128 (GCS: ROM
    Based Straps, Table 4-9, p. 4-35), 74h-77h on the Radeon (M6 pinout,

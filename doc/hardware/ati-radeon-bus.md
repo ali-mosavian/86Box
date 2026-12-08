@@ -128,7 +128,10 @@ The M6 RRG gives CAP_PTR 50h (p. 2-6) and AGP next 50h (p. 2-14): the PCI strap'
 | 57h | PMI_DATA | R | 00h | |
 
 Sources: M6 RRG pp. 2-28, 2-29; dumps (`01 00 02 06`). The model keeps POWER_STATE only, takes D1 and D2 only as the
-PMC allows (PCI PM 1.1 §3.2.4), ignores the other fields, and the state changes nothing.
+PMC allows (PCI PM 1.1 §3.2.4) and ignores the other fields. Outside D0 the DAC powers down by itself (M6 RRG
+p. 2-20; [Display](ati-radeon-display.md#dac_cntl-mmio-58h)). In D3hot the chip answers configuration cycles only
+(PCI PM 1.1): the BARs, the expansion ROM and the VGA ports and window close until D0. The display resets
+DISP_PWR_MAN selects for a move from D3hot to D0 are not modelled: the registers keep their values.
 
 ### AGP, PCI 58h-63h
 
@@ -966,6 +969,7 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | `bus_cntl1_tests` | BUS_CNTL1 reset, the 7000's ASIC_INIT_2 update, writable mask |
 | `bus_cntl_tests` | BUS_CNTL reset and write-only bits, HI_STAT and BM_STATUS read-only fields |
 | `bios_dis_rom_tests` | BIOS_DIS_ROM hiding the ROM BAR and showing it again; SEPROM_CNTL1 reset and mask |
+| `power_state_tests` | D1 blanking the display and border; D3hot closing the BARs, ROM and VGA decodes; D0 opening them and redrawing |
 | `pad_tests` | PAD_CTLR_STRENGTH, PAD_CTLR_UPDATE, PAD_AGPINPUT_DELAY resets and masks; the BIOSes' strength update |
 | `hdp_scratch_tests` | SW_SEMAPHORE and HDP_DEBUG masks |
 | `vga_page_tests` | MEM_VGA_WP_SEL and _RP_SEL: their mask and the BIOS's word write; the window unpaged in VGA and extended modes; VGA_MEM_PS_EN paging each half for writes and reads, with VGA_ATI_LINEAR (32 KB) and without (8 KB of the window); the 128 KB window's B0000h half and MISC's RAM enable; a reset |
@@ -1046,7 +1050,7 @@ the renderer backend and does not affect this block.
   undivided, as Linux does.
 - Engine time as in [Bandwidth](#bandwidth-model); no time while the clocks read 0.
 - The test counter counts XTALIN only (TEST_CLK0 1); other codes count nothing.
-- BAR0 is 128 MB whatever AP_SIZE says; PMCSR is stored only.
+- BAR0 is 128 MB whatever AP_SIZE says. Of PMCSR only the power state is kept; D1 and D2 change only the DAC.
 - ROMIDCFG reads 6 (ST serial ROM) on both boards: the 7000's flash is a Winbond W25P10, an M25P10-compatible part,
   and the AGP RV100 dump reads 6; the 7200's ROM part is not known.
 - Surfaces: first match wins; colour tilings only, macro with micro as macro; HOST_PATH_CNTL stored only.

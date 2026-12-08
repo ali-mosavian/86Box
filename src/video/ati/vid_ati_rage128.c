@@ -2117,9 +2117,9 @@ rage128_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
 static void
 rage128_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void *priv)
 {
-    rage128_t    *dev     = (rage128_t *) priv;
-    const uint8_t pmcsr   = dev->pci.regs[ATI_PCI_RAGE_PM_CAP + 4];
-    const int     changed = ati_pci_write(&dev->pci, addr, val);
+    rage128_t *dev     = (rage128_t *) priv;
+    const int  state   = ati_pci_power_state(&dev->pci);
+    const int  changed = ati_pci_write(&dev->pci, addr, val);
 
     if (changed & ATI_PCI_DECODE) {
         rage128_update_mappings(dev);
@@ -2135,7 +2135,7 @@ rage128_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void
        p. 3-125 / PDF 143); the display block redraws when that changes
        what the DAC puts out. Nothing else follows the power state. */
     if (changed & ATI_PCI_POWER)
-        rage128_dac_power_state_written(dev, pmcsr);
+        rage128_dac_power_state_written(dev, state);
 }
 
 /* ------------------------------------------------------------------ */

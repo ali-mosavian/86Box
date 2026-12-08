@@ -1841,6 +1841,48 @@ dac_pdwn_vga_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* The PCI power state. Outside D0 the DAC powers down by itself [M6
+   RRG p. 2-20], blanking the display and its border as DAC_PDWN does; in
+   D3hot the chip answers configuration cycles only [PCI PM 1.1], so the
+   BARs, the expansion ROM and the VGA ports and window close until D0.
+   The harness counts the handlers each port has, other tests' among
+   them, and its svga_init maps no VGA window: open it as the core's
+   does. */
+static void
+power_state_tests(void)
+{
+    int io;
+    int vga;
+
+    open_decoded(NULL);
+    cfg_wr32(0x30, 0x000c0001);
+    io                       = harness_io_count(IO);
+    vga                      = harness_io_count(0x3c0);
+    dev->svga.mapping.enable = 1;
+    dev->svga.attrregs[0x11] = 5;
+    dev->svga.pallook[5]     = 0x00123456;
+    dev->svga.render         = NULL;
+    harness_pci_write(0, 0x54, 1, 1, dev);
+    CHECK(dev->svga.render == svga_render_blank && dev->svga.overscan_color == 0);
+    CHECK(dev->mmio_mapping.enable && dev->lfb_mapping.enable && (harness_io_count(IO) == io));
+    CHECK(!(rd(RADEON_DAC_CNTL) & 0x8000));
+
+    dev->svga.render                        = NULL;
+    dev->svga.fullchange                    = 0;
+    dev->svga.monitor->mon_changeframecount = 2;
+    harness_pci_write(0, 0x54, 1, 0, dev);
+    CHECK(dev->svga.render == NULL && dev->svga.overscan_color == 0x00123456 && dev->svga.fullchange);
+
+    harness_pci_write(0, 0x54, 1, 3, dev);
+    CHECK(cfg32(0x54) == 3 && dev->svga.render == svga_render_blank);
+    CHECK(!dev->mmio_mapping.enable && !dev->lfb_mapping.enable && (harness_io_count(IO) == io - 1));
+    CHECK(!dev->bios_rom.mapping.enable && !dev->svga.mapping.enable && (harness_io_count(0x3c0) == vga - 1));
+    harness_pci_write(0, 0x54, 1, 0, dev);
+    CHECK(dev->mmio_mapping.enable && dev->lfb_mapping.enable && (harness_io_count(IO) == io));
+    CHECK(dev->bios_rom.mapping.enable && dev->svga.mapping.enable && (harness_io_count(0x3c0) == vga));
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The VGA DAC ports and PALETTE_DATA reach one palette RAM of 8 bits a
    channel; with DAC_8BIT_EN clear a 6-bit write at 3C9h shifts left by
    2 and a read right by 2 [M6 RRG p. 2-152]. The harness stubs the
@@ -7755,6 +7797,7 @@ main(void)
     vga_start_tests();
     vga_page_tests();
     dac_pdwn_vga_tests();
+    power_state_tests();
     dpms_wake_tests();
     redraw_tests();
     disp_pwr_man_tests();

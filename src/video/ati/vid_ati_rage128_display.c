@@ -441,16 +441,17 @@ static void rage128_recalctimings_apply(rage128_t *dev);
 
 /* Whether the analog DAC is powered down. DAC_PDWN powers the DAC macro
    down, and the guide adds that the DAC powers down by itself whenever
-   PMI_POWER_STATE is not D0 (RRG: DAC_CNTL, p. 3-125 / PDF 143). The
-   power state is PCI configuration 0x60 [1:0], with 0 for D0 (RRG:
-   PMI_PMCSR_REG, p. 3-190 / PDF 208). The same text says the digital
-   outputs, TV and flat panel, are not affected; the model has only the
-   analog output, and the power state reaches nothing else in it. Every
-   test of the analog output's power goes through this one test. */
+   PMI_POWER_STATE is not D0 (RRG: DAC_CNTL, p. 3-125 / PDF 143), the
+   rule the Radeon shares (vid_ati_pci.c). The power state is PCI
+   configuration 0x60 [1:0], with 0 for D0 (RRG: PMI_PMCSR_REG, p. 3-190
+   / PDF 208). The same text says the digital outputs, TV and flat panel,
+   are not affected; the model has only the analog output, and the power
+   state reaches nothing else in it. Every test of the analog output's
+   power goes through this one test. */
 static inline int
-rage128_dac_off(uint32_t dac_cntl, uint8_t pmcsr)
+rage128_dac_off(uint32_t dac_cntl, int power_state)
 {
-    return (dac_cntl & RAGE128_DAC_PDWN) || ((pmcsr & 0x03) != 0);
+    return ati_dac_down(!!(dac_cntl & RAGE128_DAC_PDWN), power_state);
 }
 
 /* Display work that a packet on the CCE thread asks for and the CPU
@@ -1493,12 +1494,11 @@ rage128_recalctimings_apply(rage128_t *dev)
    leaves the DAC as it was does nothing more. The PCI handler runs on
    the CPU thread, where the recalculation runs at once. */
 void
-rage128_dac_power_state_written(rage128_t *dev, uint8_t old_pmcsr)
+rage128_dac_power_state_written(rage128_t *dev, int old_state)
 {
     svga_t *svga = &dev->svga;
 
-    if (rage128_dac_off(dev->dac_cntl, old_pmcsr)
-        != rage128_dac_off(dev->dac_cntl, dev->pci.regs[0x60])) {
+    if (rage128_dac_off(dev->dac_cntl, old_state) != rage128_dac_off(dev->dac_cntl, ati_pci_power_state(&dev->pci))) {
         svga->fullchange = svga->monitor->mon_changeframecount;
         rage128_recalctimings_apply(dev);
     }
@@ -1792,7 +1792,7 @@ rage128_recalctimings(svga_t *svga)
            register to VGA modes but gives DAC_PDWN no such limit (RRG:
            DAC_CNTL, p. 3-125 / PDF 143). */
         dev->dac_const_on = 0;
-        if (rage128_dac_off(dev->dac_cntl, dev->pci.regs[0x60])) {
+        if (rage128_dac_off(dev->dac_cntl, ati_pci_power_state(&dev->pci))) {
             dev->dac_const_on    = 1;
             dev->dac_const_color = makecol32(0, 0, 0);
         } else if ((dev->dac_ext_cntl & RAGE128_DAC_FORCE_DATA_EN)
@@ -1962,7 +1962,7 @@ rage128_recalctimings(svga_t *svga)
        guide gives blank its own override, DAC_FORCE_BLANK_OFF_EN, so
        forced data is modeled as leaving a blanked frame blank. */
     dev->dac_const_on = 0;
-    if (rage128_dac_off(dev->dac_cntl, dev->pci.regs[0x60])) {
+    if (rage128_dac_off(dev->dac_cntl, ati_pci_power_state(&dev->pci))) {
         dev->dac_const_on    = 1;
         dev->dac_const_color = makecol32(0, 0, 0);
     } else if ((dev->dac_ext_cntl & RAGE128_DAC_FORCE_DATA_EN)

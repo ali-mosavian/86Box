@@ -18,7 +18,7 @@ documents; each fixed gap added a check that failed before its fix.
 | Function | Checks |
 | --- | --- |
 | `config_tests`, `r100_agp_tests`, `config_block_tests`, `strap_tests` | PCI header, BARs, ROM, AGP capability and status, CONFIG_*, the straps |
-| `bus_cntl1_tests`, `bus_cntl_tests`, `bios_dis_rom_tests`, `pad_tests` | BUS_CNTL, BUS_CNTL1, HI_STAT, BM_STATUS, SEPROM_CNTL1, pad resets and masks; BIOS_DIS_ROM |
+| `bus_cntl1_tests`, `bus_cntl_tests`, `bios_dis_rom_tests`, `pad_tests`, `power_state_tests` | BUS_CNTL, BUS_CNTL1, HI_STAT, BM_STATUS, SEPROM_CNTL1, pad resets and masks; BIOS_DIS_ROM; the PCI power state's DAC and decodes |
 | `register_tests`, `address_space_tests`, `master_abort_tests` | Register file, MM_INDEX, the aperture's repeats, the MC address space, master aborts |
 | `bus_master_gate_tests` | Bus mastering gated by COMMAND BUS_MASTER_EN and BUS_CNTL BUS_MASTER_DIS: no bus access, GART table reads included; the CP held and resumed |
 | `mc_channel_tests`, `memory_tests`, `mc_idle_tests` | MEM_CNTL channels, MC_STATUS and MC_IDLE, CONFIG_MEMSIZE as POST leaves it |

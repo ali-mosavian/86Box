@@ -443,7 +443,8 @@ DAC_MASK from the VGA pel mask. Model mask FF7EE70Fh. M6 RRG p. 2-151.
 
 The Linux and DDX mode sets write DAC_CNTL with DAC_MASK FFh, DAC_VGA_ADR_EN and DAC_8BIT_EN, keeping RANGE and
 BLANKING (Linux radeon_legacy_encoders.c, DDX legacy_output.c). The model blanks the display, border included, while
-DAC_PDWN is set, in VGA and extended modes alike.
+DAC_PDWN is set or the chip is outside D0, where the DAC powers down by itself (M6 RRG p. 2-20), in VGA and extended
+modes alike.
 
 ### DAC CRC
 

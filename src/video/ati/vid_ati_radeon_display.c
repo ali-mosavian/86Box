@@ -721,7 +721,7 @@ radeon_recalctimings(svga_t *svga)
     radeon_t         *dev = (radeon_t *) svga->priv;
     const uint32_t    gen = stored(dev, RADEON_CRTC_GEN_CNTL);
     const uint32_t    ext = stored(dev, RADEON_CRTC_EXT_CNTL);
-    const uint32_t    dac = stored(dev, RADEON_DAC_CNTL);
+    const int         down = ati_dac_down(!!(stored(dev, RADEON_DAC_CNTL) & DAC_PDWN), ati_pci_power_state(&dev->pci));
     ati_crtc_timing_t t;
     double            hz;
     int               shown;
@@ -750,10 +750,11 @@ radeon_recalctimings(svga_t *svga)
         if (radeon_pixel_clock_ppll(dev) && ((hz = radeon_pixel_clock_hz(dev)) >= 1000000.0))
             svga->clock = (cpuclock * (double) (1ULL << 32)) / hz;
         htotal_slip(dev, svga);
-        /* DAC_PDWN powers the DAC down whatever drives it [1]: the core's
-           VGA renderer and AR11's border go black. */
-        svga->overscan_color = (dac & DAC_PDWN) ? 0 : svga->pallook[svga->attrregs[0x11]];
-        if (dac & DAC_PDWN)
+        /* A powered-down DAC, by DAC_PDWN or outside D0, puts out black
+           whatever drives it [1]: the core's VGA renderer and AR11's
+           border go black. */
+        svga->overscan_color = down ? 0 : svga->pallook[svga->attrregs[0x11]];
+        if (down)
             svga->render = svga_render_blank;
         return;
     }
@@ -792,15 +793,15 @@ radeon_recalctimings(svga_t *svga)
 
     /* Blank while CRTC_EN holds the CRTC in reset, CRTC_DISP_REQ_EN_B
        stops the display's requests, CRTC_DISPLAY_DIS forces the blank,
-       DAC_PDWN powers the DAC down, or BLANK_SCREEN1 blanks all but the
+       the DAC is powered down, or BLANK_SCREEN1 blanks all but the
        hardware icon (not modelled) [1]. */
     dev->disp.shown = shown && dev->disp.scan_shown && (gen & CRTC_EN) && !(gen & CRTC_DISP_REQ_EN_B)
-        && !(ext & CRTC_DISPLAY_DIS) && !(dac & DAC_PDWN) && !(stored(dev, RADEON_ICON_OFFSET) & BLANK_SCREEN1);
+        && !(ext & CRTC_DISPLAY_DIS) && !down && !(stored(dev, RADEON_ICON_OFFSET) & BLANK_SCREEN1);
     svga->render = dev->disp.shown ? radeon_render : svga_render_blank;
 
     ati_crtc_overscan(svga, &radeon_crtc_layout, stored(dev, RADEON_OVR_WID_LEFT_RIGHT),
                       stored(dev, RADEON_OVR_WID_LEFT_RIGHT + 4),
-                      (dac & DAC_PDWN) ? 0 : dac_out(dev, color(stored(dev, RADEON_OVR_CLR))), &dev->disp.left,
+                      down ? 0 : dac_out(dev, color(stored(dev, RADEON_OVR_CLR))), &dev->disp.left,
                       &dev->disp.top);
 }
 
@@ -1186,6 +1187,15 @@ radeon_display_palette_touched(radeon_t *dev)
     dev->disp.palette.lut_dirty = 1;
     if (dac_forced(dev))
         dac_lookup(dev);
+}
+
+/* The PCI power state written: outside D0 the DAC is down by itself [1]
+   and the display blanks; back in D0 every line shows again. */
+void
+radeon_display_power(radeon_t *dev)
+{
+    redraw(dev);
+    svga_recalctimings(&dev->svga);
 }
 
 /* CR0C and CR0D, the VGA start address, move a VGA mode's frame only:

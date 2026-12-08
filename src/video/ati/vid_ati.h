@@ -464,6 +464,10 @@ typedef struct ati_pci_t {
 #define ATI_PCI_ROM     (1 << 2) /* the expansion ROM BAR */
 #define ATI_PCI_POWER   (1 << 3) /* PMCSR */
 
+/* PMCSR's power states. */
+#define ATI_PCI_D0    0
+#define ATI_PCI_D3HOT 3
+
 /* COMMAND, the BARs, the ROM BAR and the stored bytes to 0, so the card
    decodes nothing until firmware enables it, and INTERRUPT_LINE to FFh. */
 void    ati_pci_reset(ati_pci_t *pci);
@@ -471,6 +475,16 @@ uint8_t ati_pci_read(const ati_pci_t *pci, int addr);
 int     ati_pci_write(ati_pci_t *pci, int addr, uint8_t val);
 /* The expansion ROM's base, 0 while it is not enabled. */
 uint32_t ati_pci_rom_base(const ati_pci_t *pci);
+/* The power state PMCSR holds; D0 on a board without power management. */
+int ati_pci_power_state(const ati_pci_t *pci);
+/* Whether the analog DAC is powered down: by its DAC_PDWN, or by itself
+   outside D0 (Rage 128 RRG: DAC_CNTL, p. 3-125; M6 RRG: DAC_CNTL,
+   p. 2-20). */
+static inline int
+ati_dac_down(int dac_pdwn, int power_state)
+{
+    return dac_pdwn || (power_state != ATI_PCI_D0);
+}
 /* A bus-master cycle of the chip's that no target claimed: STATUS's
    RECEIVED_MASTER_ABORT. */
 void ati_pci_master_abort(ati_pci_t *pci);

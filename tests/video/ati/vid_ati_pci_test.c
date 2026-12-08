@@ -323,7 +323,9 @@ adapter_id_tests(void)
 }
 
 /* The capabilities through the header: the pointer, and a PMCSR write
-   reported to the chip. */
+   reported to the chip, which reads the state from its own place. Out of
+   D0 the analog DAC is down as with DAC_PDWN (Rage 128 RRG p. 3-125; M6
+   RRG p. 2-20). */
 static void
 header_caps_tests(void)
 {
@@ -331,9 +333,17 @@ header_caps_tests(void)
     ati_pci_t radeon = { .desc = radeon_desc };
 
     CHECK(ati_pci_read(&r128, 0x34) == 0x5c && ati_pci_read(&radeon, 0x34) == 0x50);
+    CHECK(ati_pci_power_state(&radeon) == ATI_PCI_D0 && !ati_dac_down(0, ati_pci_power_state(&radeon)));
     CHECK(ati_pci_write(&radeon, 0x54, 3) == ATI_PCI_POWER && ati_pci_read(&radeon, 0x54) == 3);
+    CHECK(ati_pci_power_state(&radeon) == ATI_PCI_D3HOT && ati_pci_power_state(&r128) == ATI_PCI_D0);
+    CHECK(ati_dac_down(0, ATI_PCI_D3HOT) && ati_dac_down(0, 1) && ati_dac_down(1, ATI_PCI_D0));
     CHECK(ati_pci_write(&radeon, 0x55, 0xff) == 0);
     CHECK(ati_pci_write(&r128, 0x60, 3) == ATI_PCI_POWER && ati_pci_read(&r128, 0x60) == 3);
+    CHECK(ati_pci_power_state(&r128) == ATI_PCI_D3HOT);
+
+    /* A board without power management stays in D0. */
+    r128.desc.caps.pmc = 0;
+    CHECK(ati_pci_power_state(&r128) == ATI_PCI_D0);
     CHECK(cfg_wr32(&radeon, 0x60, 0xffffffff) == 0 && cfg32(&radeon, 0x60) == 0xff000307);
     CHECK(cfg32(&radeon, 0x58) == 0x00205002);
 }
