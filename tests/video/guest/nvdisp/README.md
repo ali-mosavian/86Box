@@ -8,7 +8,7 @@ so that the driver, not the program, programs the chip. The host takes screensho
 | --- | --- | --- |
 | `gsys-cur.exe` | Windows | I-beam and a 32x32 pointer with inverting, black and clear rows, over white and black (V1) |
 | `gsys-dpm.exe` | Windows | `SC_MONITORPOWER` off and low power; the first `DM_INTERLACED` mode, if the driver lists one (V3) |
-| `gsys-ovl.exe` | Windows | DirectDraw YUY2 overlay at 2x, from source line 1, and bob even and odd fields (V4) |
+| `gsys-ovl.exe` | Windows | DirectDraw YUY2 overlay at 2x, from source line 1, bob even and odd fields, and `IDirectDrawColorControl` brightness 750 and 10000 (V4) |
 | `gsys-pwr.exe` | Windows | `SetSuspendState` (XP) or `SetSystemPowerState` (98) standby and the resume (F2) |
 | `gsys-lx-job.sh`, `gsys-lx-x.sh`, `gsys-xv.c` | Linux, NVIDIA 71.86 | `xrandr` mode sets and a VT switch (V5), `xset dpms force` (V3), an interlaced mode line, Xv YUY2 at four scales (V4), `echo standby > /sys/power/state` (F2) |
 | `gsys-lx-ctl.sh` | Linux | the same standby with NVIDIA's module not loaded: the control for F2 |

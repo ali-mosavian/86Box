@@ -91,7 +91,7 @@ TNT2's and the RIVA 128's are the same). Interrupt status `680100h` and enable `
 | Register | Holds |
 | --- | --- |
 | `680200h` STEP_SIZE | Source texels a pixel in 2048ths, x in 15:0, y in 31:16. 71.86 writes `03FB0400h` for 320×240 in 640×480 |
-| `680204h`, `680208h` CONTROL_Y, CONTROL_X | Filters. CONTROL_Y bit 0 mixes each row with the next, CONTROL_X bit 8 each texel with the next, by the step's fraction. NVIDIA's drivers write `1` and `110h` and nothing else (29.57 `videoInit_NV04`, 71.86, Win98 3.68, NT4's NV3 `class63VideoInit`), nouveau `1` and `111h`; their kickoffs clear CONTROL_Y bit 4. Bit names from nouveau's comments, read from bit 0 up (CONTROL_Y `1` is "BLUR_ON, LINE_HALF"): CONTROL_Y bit 0 BLUR, bit 4 LINE; CONTROL_X bit 0 WEIGHT, bit 4 SHARPENING, bit 8 SMOOTHING. What LINE, WEIGHT and SHARPENING do is not known (not modelled) |
+| `680204h`, `680208h` CONTROL_Y, CONTROL_X | Filters. CONTROL_Y bit 0 mixes each row with the next, CONTROL_X bit 8 each texel with the next, by the step's fraction. NVIDIA's drivers write `1` and `110h` and nothing else (29.57 `videoInit_NV04`, 71.86, Win98 3.68, NT4's NV3 `class63VideoInit`), nouveau `1` and `111h`; their kickoffs clear CONTROL_Y bit 4. Bit names from nouveau's comments, read from bit 0 up (CONTROL_Y `1` is "BLUR_ON, LINE_HALF"): CONTROL_Y bit 0 BLUR, bit 4 LINE; CONTROL_X bit 0 WEIGHT, bit 4 SHARPENING, bit 8 SMOOTHING. What LINE, WEIGHT and SHARPENING do is not known (not modelled): no driver path varies them, NVIDIA's never sets LINE or WEIGHT and always SHARPENING |
 | `68020Ch`, `680210h` | Each buffer's start, a byte offset in video memory |
 | `680214h`, `680218h` | Each buffer's pitch |
 | `68021Ch`, `680220h` | Each buffer's OFFSET. Bits 5:4 start its rows that many quarter lines down: 29.57's `class047KickoffBuffer_NV04` and 71.86 set bit 5 for a source half a line down (POINT_IN's t, bit 3), `class63KickoffBuffer_NV04` both from the low bits of the class's pitch. Of the drivers run under nvdisp's gsys-ovl, only XP 72.14 set bit 5. The other bits are not modelled (none seen) |
@@ -102,8 +102,8 @@ TNT2's and the RIVA 128's are the same). Interrupt status `680100h` and enable `
 | `680238h`, `68023Ch` | FIFO threshold and burst |
 | `680240h` KEY | The color key, in the screen's pixel format |
 | `680244h` OVERLAY | Bit 0 on, bit 4 where the key matches, bit 8 Y0 U Y1 V (clear: U Y0 V Y1) |
-| `680280h`–`680288h` | Red, green and blue offsets of the YUV conversion; NVIDIA's defaults `69h`, `3Eh`, `89h` |
-| `68028Ch` CSC_ADJUST | NVIDIA's drivers write `10000h` once (the same routines as the filters), nouveau 0, no driver anything else. What it adjusts is not known (not modelled) |
+| `680280h`–`680288h` | Red, green and blue offsets of the YUV conversion; NVIDIA's defaults `69h`, `3Eh`, `89h`, BT.601's constant terms at about two levels a unit. A unit moves its channel two levels, red and blue down and green up as the offset grows. They carry brightness. XP 29.57's `ColourControl` writes `69h`+t, `3Eh`−t, `89h`+t for `IDirectDrawColorControl` brightness; its `GetTranslatedOffset`, as compiled, gives t = 62 for 749–750 (DirectDraw's default), 0 for 751–10000 and 1 below (the intent, from `GetOffsetTranslated`: 10000 at t = −105, 750 at 0, 0 at 62). Contrast, hue and saturation stay in the driver (`vppColourControl` filters the surface). XP 6.50 and 72.14, Win98 3.68 and 71.84 offer no `IDirectDrawColorControl`; Linux 71.86's NV04 Xv adaptor has no colour attributes. nouveau's `XV_BRIGHTNESS` b writes `69h`−62b/512, `3Eh`+62b/512, `89h`−62b/512 |
+| `68028Ch` CSC_ADJUST | NVIDIA's drivers write `10000h` once, at initialisation (29.57 `videoInit_NV04`, 71.86, Win98 3.68 and 45.23, W2K 3.75, NT4's NV3 `class63VideoInit`), nouveau 0. No driver path writes anything else, brightness included, so what it adjusts cannot be read from the drivers (not modelled) |
 
 A buffer is free while its OE_STATE and SU_STATE bits differ. The driver hands it over by toggling its SU_STATE bit.
 When the engine has shown it, it toggles the buffer's OE_STATE in-use and notify bits and raises the interrupt; the
@@ -708,3 +708,8 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
 - Linux rivafb `riva_hw.c` (NVIDIA, 1993-1999) and nvidiafb `nv_hw.c`
   and `nv_setup.c` (NVIDIA, 1993-2003): the NV_ARCH_04 cursor in instance
   memory.
+- nouveau `nv04_xv_ovl.c`: the overlay's register names, bit names and
+  brightness.
+- NVIDIA XP 29.57 `nv4_disp.dll` and `nv4_mini.sys`, Linux 71.86
+  `nvidia_drv.o` and `nv-kernel.o`, read in a disassembler: the overlay's
+  initialisation and colour control, standby and resume.

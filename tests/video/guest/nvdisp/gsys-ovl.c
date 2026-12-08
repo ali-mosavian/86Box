@@ -4,6 +4,8 @@
    CSC_ADJUST 68028Ch = 10000h) and set a buffer's OFFSET bit 5 (68021Ch, 680220h) when the source starts half a line
    down (class047KickoffBuffer_NV04, point-in t with its 0.5 bit; of the drivers run, only XP 72.14 set it, and only
    in the progressive steps). The host's screenshots show the overlay; NV4_TRACE shows the register writes.
+   IDirectDrawColorControl's brightness reaches the chip only as the three CSC offsets (680280h-680288h): 29.57's
+   ColourControl turns lBrightness into them on NV4 and NV5 and keeps contrast, hue and saturation in the driver.
 
    The 128x96 source (Y 16 black, 235 white, 128 grey; U = V = 128):
      x 8-55,   y 8-39   one-pixel vertical stripes (x even black): a horizontal filter mixes them
@@ -19,6 +21,8 @@
      2  progressive, the source from line 1 (a whole line down)
      3  bob of the interleaved fields, even field (DDOVER_BOB | DDOVER_INTERLEAVED, Flip DDFLIP_EVEN)
      4  the same, odd field (DDFLIP_ODD)
+     5  progressive again, IDirectDrawColorControl brightness 750 (DirectDraw's default)
+     6  the same, brightness 10000
      7  no overlay (the log says why) */
 #define COBJMACROS
 #include <ddraw.h>
@@ -28,6 +32,8 @@ const char gsys_name[]  = "gsys-ovl";
 const int  gsys_program = 3;
 
 static const GUID iid_ddraw4 = { 0x9c59509a, 0x39bd, 0x11d1, { 0x8c, 0x4a, 0x00, 0xc0, 0x4f, 0xd9, 0x30, 0xc5 } };
+static const GUID iid_color_control = { 0x4b9f0ee0, 0x0d7e, 0x11d0,
+                                        { 0x9b, 0x06, 0x00, 0xa0, 0xc9, 0x03, 0xa3, 0xb8 } };
 
 enum { W = 128, H = 96, X0 = 64, Y0 = 64 };
 
@@ -130,6 +136,29 @@ static HRESULT show(IDirectDrawSurface4 *ovl, IDirectDrawSurface4 *primary, int 
     return hr;
 }
 
+/* Sets the overlay's brightness, logs what the driver reads back, and shows the overlay as step `step`. */
+static void brightness(IDirectDrawSurface4 *ovl, int step, LONG value)
+{
+    IDirectDrawColorControl *cc = NULL;
+    DDCOLORCONTROL           c;
+    HRESULT                  hr = IDirectDrawSurface4_QueryInterface(ovl, &iid_color_control, (void **) &cc);
+    gsys_log("IDirectDrawColorControl: %08lX", (DWORD) hr);
+    if (FAILED(hr))
+        return;
+    memset(&c, 0, sizeof(c));
+    c.dwSize      = sizeof(c);
+    c.dwFlags     = DDCOLOR_BRIGHTNESS;
+    c.lBrightness = value;
+    gsys_log("SetColorControls brightness %ld: %08lX", value, (DWORD) IDirectDrawColorControl_SetColorControls(cc, &c));
+    memset(&c, 0, sizeof(c));
+    c.dwSize = sizeof(c);
+    hr       = IDirectDrawColorControl_GetColorControls(cc, &c);
+    gsys_log("GetColorControls %08lX: flags %08lX brightness %ld contrast %ld hue %ld saturation %ld", (DWORD) hr,
+             c.dwFlags, c.lBrightness, c.lContrast, c.lHue, c.lSaturation);
+    IDirectDrawColorControl_Release(cc);
+    gsys_step(step, GSYS_SHOT, value == 750 ? "brightness 750" : "brightness 10000");
+}
+
 int gsys_main(int argc, char **argv)
 {
     HRESULT(WINAPI * create)(GUID *, LPDIRECTDRAW *, IUnknown *);
@@ -200,6 +229,10 @@ int gsys_main(int argc, char **argv)
             gsys_log("Flip odd: %08lX", (DWORD) hr);
             gsys_step(4, GSYS_SHOT, "bob, odd field");
         }
+    }
+    if (SUCCEEDED(show(ovl, primary, 0, DDOVER_SHOW))) {
+        brightness(ovl, 5, 750);
+        brightness(ovl, 6, 10000);
     }
     IDirectDrawSurface4_UpdateOverlay(ovl, NULL, primary, NULL, DDOVER_HIDE, NULL);
     IDirectDrawSurface4_Release(ovl);
