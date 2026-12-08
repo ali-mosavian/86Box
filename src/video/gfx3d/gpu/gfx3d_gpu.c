@@ -1610,13 +1610,14 @@ rc_inputs_bits(const gfx3d_rc_input_t *a, const gfx3d_rc_input_t *b, const gfx3d
     return rc_input_bits(a) | (rc_input_bits(b) << 8) | (rc_input_bits(c) << 16) | (d ? (rc_input_bits(d) << 24) : 0);
 }
 
-/* A half's outputs as SH_RC_OUT_* and the bits after them lay them out. */
+/* A half's outputs as SH_RC_OUT_* and the bits after them lay them out, with the combiner's mux_lsb. */
 static uint32_t
-rc_outputs_bits(const gfx3d_rc_half_t *h)
+rc_outputs_bits(const gfx3d_rc_half_t *h, int mux_lsb)
 {
     return rc_register_bits(h->ab_out) | (rc_register_bits(h->cd_out) << SH_RC_OUT_CD) | (rc_register_bits(h->sum_out) << SH_RC_OUT_SUM)
         | ((uint32_t) (h->ab_dot != 0) << SH_RC_AB_DOT) | ((uint32_t) (h->cd_dot != 0) << SH_RC_CD_DOT)
-        | ((uint32_t) (h->mux != 0) << SH_RC_MUX) | (((uint32_t) h->scale & 3) << SH_RC_SCALE) | ((uint32_t) (h->bias != 0) << SH_RC_BIAS);
+        | ((uint32_t) (h->mux != 0) << SH_RC_MUX) | (((uint32_t) h->scale & 3) << SH_RC_SCALE) | ((uint32_t) (h->bias != 0) << SH_RC_BIAS)
+        | ((uint32_t) (mux_lsb != 0) << SH_RC_MUX_LSB);
 }
 
 static void
@@ -1629,8 +1630,8 @@ fill_register_combiner(const gfx3d_register_combiner_t *rc, draw_t *d)
 
         d->rc_stages[i][0] = rc_inputs_bits(&s->rgb.a, &s->rgb.b, &s->rgb.c, &s->rgb.d);
         d->rc_stages[i][1] = rc_inputs_bits(&s->alpha.a, &s->alpha.b, &s->alpha.c, &s->alpha.d);
-        d->rc_stages[i][2] = rc_outputs_bits(&s->rgb);
-        d->rc_stages[i][3] = rc_outputs_bits(&s->alpha);
+        d->rc_stages[i][2] = rc_outputs_bits(&s->rgb, rc->mux_lsb);
+        d->rc_stages[i][3] = rc_outputs_bits(&s->alpha, rc->mux_lsb);
     }
     d->rc_final[0]    = rc_inputs_bits(&f->a, &f->b, &f->c, &f->d);
     d->rc_final[1]    = rc_inputs_bits(&f->e, &f->f, &f->g, NULL) | ((uint32_t) (f->clamp_sum != 0) << SH_RC_CLAMP_SUM);

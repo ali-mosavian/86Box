@@ -93,7 +93,7 @@
 
 /* The register combiner (gfx3d_rc_* of gfx3d.h). An input in 8 bits: its register in 4, its alpha bit, then its
    mapping in 3; a half's four from bit 0, 8 bits each. A half's outputs in one int: its ab, cd and sum registers, 4
-   bits each, then ab_dot, cd_dot, mux, the 2-bit scale and bias. */
+   bits each, then ab_dot, cd_dot, mux, the 2-bit scale, bias and the combiner's mux_lsb. */
 #define SH_RC_ZERO                  0
 #define SH_RC_CONSTANT0             1
 #define SH_RC_CONSTANT1             2
@@ -135,6 +135,7 @@
 #define SH_RC_MUX                   14
 #define SH_RC_SCALE                 15
 #define SH_RC_BIAS                  17
+#define SH_RC_MUX_LSB               18
 #define SH_RC_CLAMP_SUM             24 /* in the final stage's e, f and g */
 
 #define SH_RC_STAGES                3

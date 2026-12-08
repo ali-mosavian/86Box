@@ -592,7 +592,8 @@ rc_half(ivec4 reg[SH_RC_REGISTERS], uint inputs, uint outputs, bool alpha_half, 
     sums[0] = round255(ab);
     sums[1] = round255(cd);
     if (((outputs >> SH_RC_MUX) & 1u) != 0u)
-        sums[2] = (reg[SH_RC_SPARE0].a >= 128) ? sums[1] : sums[0];
+        sums[2] = ((((outputs >> SH_RC_MUX_LSB) & 1u) != 0u) ? ((reg[SH_RC_SPARE0].a & 1) != 0) : (reg[SH_RC_SPARE0].a >= 128))
+            ? sums[1] : sums[0];
     else
         sums[2] = round255(ab + cd);
     for (int k = 0; k < 3; k++) {

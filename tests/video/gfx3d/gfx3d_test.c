@@ -5053,6 +5053,96 @@ nv4_half(const nv4_equation_t *e, int stage, int alpha)
     return h;
 }
 
+/* A mux by spare 0's alpha, which stage 0 writes from constant 0's, picks for stage 1 the primary colour (c * d) or
+   constant 1 (a * b): by its top, from 128 up; under mux_lsb by its lowest bit, odd. 81h is both, 80h the top alone,
+   01h the low bit alone, 00h neither. A renderer draws it as the interpreter, its compiler leaving it to it. */
+static void
+test_register_combiner_mux_lsb(void)
+{
+    static const struct {
+        uint32_t alpha;
+        int      top, low;
+    } cases[] = {
+        { 0x81, 1, 1 },
+        { 0x80, 1, 0 },
+        { 0x01, 0, 1 },
+        { 0x00, 0, 0 }
+    };
+    const gfx3d_rc_input_t    one = rc_in(GFX3D_RC_ZERO, 0, GFX3D_RC_UNSIGNED_INVERT);
+    gfx3d_register_combiner_t rc;
+    gfx3d_inputs_t            in = rc_inputs(0xff112233, 0, 0);
+
+    rc_reset(&rc, rc_in(GFX3D_RC_SPARE0, 0, GFX3D_RC_UNSIGNED_IDENTITY), rc_in(GFX3D_RC_ZERO, 0, 0));
+    CHECK(rc.mux_lsb == 0);
+    rc.stages                 = 2;
+    rc.constant[1]            = 0x00445566;
+    rc.stage[0].alpha.a       = rc_in(GFX3D_RC_CONSTANT0, 1, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc.stage[0].alpha.b       = one;
+    rc.stage[0].alpha.ab_out  = GFX3D_RC_SPARE0;
+    rc.stage[1].rgb.a         = rc_in(GFX3D_RC_CONSTANT1, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc.stage[1].rgb.b         = one;
+    rc.stage[1].rgb.c         = rc_in(GFX3D_RC_PRIMARY, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc.stage[1].rgb.d         = one;
+    rc.stage[1].rgb.mux       = 1;
+    rc.stage[1].rgb.sum_out   = GFX3D_RC_SPARE0;
+    for (int lsb = 0; lsb < 2; lsb++)
+        for (size_t i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++) {
+            const uint32_t want = (lsb ? cases[i].low : cases[i].top) ? 0x00112233 : 0x00445566;
+
+            rc.mux_lsb     = (uint8_t) lsb;
+            rc.constant[0] = cases[i].alpha << 24;
+            if (gfx3d_register_combine_pixel(&rc, &in, 0) != want) {
+                fprintf(stderr, "mux lsb %d alpha %02x: %08x, want %08x\n", lsb, cases[i].alpha,
+                        gfx3d_register_combine_pixel(&rc, &in, 0), want);
+                failures++;
+            }
+        }
+
+    /* drawn, the alpha from the primary colour's, shaded through odd and even values: both colours */
+    {
+        static uint8_t       expected[sizeof(vram)];
+        gfx3d_renderer_t    *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+        const gfx3d_vertex_t v[3]     = { vertex(0, 0, 0, 0x81112233), vertex(31, 0, 0, 0x10112233),
+                                          vertex(0, 31, 0, 0xfe112233) };
+        gfx3d_state_t        st;
+
+        state_rgb565(&st);
+        st.color_format             = GFX3D_FMT_ARGB8888;
+        st.color_buffer.pitch       = WIDTH * 4;
+        st.register_combine         = 1;
+        st.register_combiner        = rc;
+        st.register_combiner.stage[0].alpha.a = rc_in(GFX3D_RC_PRIMARY, 1, GFX3D_RC_UNSIGNED_IDENTITY);
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+        {
+            gfx3d_jit_layout_t layout;
+
+            CHECK(!gfx3d_jit_covered(&st, &layout));
+        }
+#endif
+        for (int pass = 0; renderer && (pass < 3); pass++) {
+            memset(vram, 0, sizeof(vram));
+            gfx3d_renderer_set_jit(renderer, GFX3D_JIT_ON);
+            gfx3d_renderer_set_threads(renderer, (pass == 2) ? 4 : 1);
+            if (pass) {
+                gfx3d_draw(renderer, &st, &v[0], &v[1], &v[2], 0.5f);
+                gfx3d_synchronize(renderer);
+                CHECK(!memcmp(vram, expected, sizeof(vram)));
+            } else {
+                int seen[2] = { 0, 0 };
+
+                gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+                for (int at = 0; at < (WIDTH * HEIGHT * 4); at += 4) {
+                    seen[0] += gfx3d_load_le(vram + at, 4) == 0x00112233;
+                    seen[1] += gfx3d_load_le(vram + at, 4) == 0x00445566;
+                }
+                CHECK((seen[0] > 16) && (seen[1] > 16));
+                memcpy(expected, vram, sizeof(vram));
+            }
+        }
+        gfx3d_renderer_close(renderer);
+    }
+}
+
 /* NV4 class 55h's combiner is a configuration of the register combiner at its own precision: 2000 random
    equations and inputs come out as NV4's formula has them. */
 static void
@@ -12224,6 +12314,7 @@ main(void)
     test_blend_prefog_color();
     test_register_combiner();
     test_register_combiner_nv4();
+    test_register_combiner_mux_lsb();
     test_register_combiner_draws();
     test_stencil();
     test_stipple_and_table_fog();

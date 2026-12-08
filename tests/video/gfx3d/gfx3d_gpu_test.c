@@ -2964,6 +2964,28 @@ test_min_lod(gfx3d_backend_t backend)
     gfx3d_renderer_close(gpu);
 }
 
+/* NV10's register combiners with the mux on the lowest bit of spare 0's alpha, as the TNT classes' MASK_BIT LSB
+   sets it, drawn by the device as in memory: flat, so the bit is the same in both. */
+static void
+test_rc_mux_lsb(gfx3d_backend_t backend)
+{
+    gfx3d_renderer_t *gpu = gfx3d_renderer_create(&gpu_mem, backend);
+    gfx3d_state_t     st;
+
+    if (!gpu)
+        return;
+    reset_memory();
+    target(&st, GFX3D_FMT_ARGB8888);
+    texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+    second_texture(&st, GFX3D_FMT_ARGB4444, 4, 1);
+    nv10_combiners(&st);
+    st.gouraud                   = 0; /* spare 0's alpha the same in memory and on the device, as its lowest bit */
+    st.register_combiner.mux_lsb = 1;
+    st.fog_color                 = 0x2080c0;
+    check_on_device(gpu, "register combiner mux lsb", &st, NULL, 1);
+    gfx3d_renderer_close(gpu);
+}
+
 /* A slope term in the depth bias, which the depth the shader writes leaves the device's own no part in: refused and
    drawn in memory, triangle, line, and a line outlining a polygon of its own slope. Run last, as test_blend_constant. */
 static void
@@ -3912,6 +3934,7 @@ main(int argc, char **argv)
     test_blend_signed(backend);
     test_target_channels(backend);
     test_min_lod(backend);
+    test_rc_mux_lsb(backend);
 
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);

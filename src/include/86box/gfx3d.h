@@ -439,9 +439,9 @@ typedef enum gfx3d_rc_scale_t {
 } gfx3d_rc_scale_t;
 
 /* The colour or alpha half of a general stage: products a * b and c * d, or with ab_dot and cd_dot (colour only)
-   their dot products on every channel, and their sum, or with mux c * d where spare 0's alpha is 128/255 or more and
-   a * b where not. Each is rounded to 255ths, less 128/255 with bias, scaled, held to the precision's range, and
-   written to its register; ZERO writes none. The stage reads every register before it writes any. */
+   their dot products on every channel, and their sum, or with mux c * d where spare 0's alpha is 128/255 or more, or
+   under the combiner's mux_lsb odd, and a * b where not. Each is rounded to 255ths, less 128/255 with bias, scaled,
+   held to the precision's range, and written to its register; ZERO writes none. The stage reads every register before it writes any. */
 typedef struct gfx3d_rc_half_t {
     gfx3d_rc_input_t a, b, c, d;
     uint8_t          ab_out, cd_out, sum_out; /* gfx3d_rc_register_t */
@@ -473,6 +473,8 @@ typedef enum gfx3d_rc_precision_t {
 typedef struct gfx3d_register_combiner_t {
     uint8_t          precision; /* gfx3d_rc_precision_t */
     uint8_t          stages;    /* the general stages that run, from stage 0 */
+    /* a mux selects by the lowest bit of spare 0's alpha, not its top (doc/gfx3d/rules.md) */
+    uint8_t          mux_lsb;
     gfx3d_rc_stage_t stage[GFX3D_RC_STAGES];
     gfx3d_rc_final_t final;
     uint32_t         constant[GFX3D_RC_CONSTANTS]; /* ARGB8888 */

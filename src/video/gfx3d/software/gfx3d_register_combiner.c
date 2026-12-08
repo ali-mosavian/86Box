@@ -127,7 +127,8 @@ half(const gfx3d_register_combiner_t *rc, const value_t *reg, const gfx3d_rc_hal
      int32_t out[3][3])
 {
     const int32_t low = (rc->precision == GFX3D_RC_UNSIGNED) ? 0 : -255;
-    const int     cd  = reg[GFX3D_RC_SPARE0].c[3] >= 128;
+    const int32_t sel = reg[GFX3D_RC_SPARE0].c[3];
+    const int     cd  = rc->mux_lsb ? (sel & 1) : (sel >= 128);
     int32_t       a[3], b[3], c[3], d[3];
     int32_t       ab[3], cdp[3];
 
