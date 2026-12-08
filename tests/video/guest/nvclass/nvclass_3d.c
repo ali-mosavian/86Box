@@ -1546,13 +1546,19 @@ static void c_warn_value(nvc *n)
 /* WARNING 2 arms the warning report and asks for its interrupt: the warning that follows raises NOTIFY with NSOURCE
    NOTIFICATION, which the resource manager takes as a notification with NOTIFY bits 16 and 20 clear. The channel goes
    on: the triangle after it draws. No NVIDIA driver sends WARNING to Celsius, so this shows only that the RM takes
-   the interrupt. */
+   the interrupt. The 71.x RMs (71.84, 71.86, 71.89) take a NOTIFICATION with no notify pending as a graphics
+   exception: Xid 13 with the trapped method, then PFIFO and PGRAPH reset through PMC_ENABLE and the channel is
+   lost, so the case is skipped there. */
 static void c_warn_report(nvc *n)
 {
     static nvc_target t;
     celsius           c;
     u32               green = 0xFF00FF00u;
     nvc_case_begin(n, "%02X-warn-report", celsius_class(n));
+    if (driver_major(n) >= 71) {
+        nvc_case_skip(n, "the RM resets the engines on the warning's interrupt");
+        return;
+    }
     if (celsius_begin(n, &c, &t, NVC_S_R5G6B5, 0, 0))
         return;
     nvc_m(n, OBJ, 0x108, 2);

@@ -267,8 +267,12 @@ enabling stencil on Z16.
   after the method is taken. envytools tests warnings only with the report
   disarmed, so this follows NOTIFY's bits 16 and 20; the resource managers
   take the interrupt as a notification with those bits clear
-  (`nvHalGrGetNotifyData_NV10`, XP 29.57; the same test in Linux 71.86). No
-  NVIDIA driver sends `0108h` to Celsius.
+  (`nvHalGrGetNotifyData_NV10`, XP 29.57; the same test in Linux 71.86). What
+  follows differs: the 5.32 and 6.50 RMs ack it and the channel goes on; the
+  71.x RMs (71.84, 71.86, 71.89, traced) log a graphics exception (Linux: Xid
+  13 with the trapped method and NSOURCE), dump CACHE1, reset PFIFO and PGRAPH
+  through `PMC_ENABLE` and lose the channel. No NVIDIA driver sends `0108h` to
+  Celsius.
 - A nonzero BEGIN_END sets an "open primitive" flag (`MMIO 400F48h` bit 8) and
   0 clears it. While it is set, methods marked **W** in the tables below are
   ignored with warning 4. Methods marked ok are accepted. Texture and combiner
