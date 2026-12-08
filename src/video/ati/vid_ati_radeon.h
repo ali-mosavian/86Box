@@ -395,6 +395,10 @@ typedef struct radeon_t {
        to next (vid_ati_radeon_3d.c). */
     uint32_t stipple[32];
     uint8_t  stipple_addr;
+    /* The fog table's 256 entries and the one FOG_TABLE_DATA goes to next
+       (vid_ati_radeon_3d.c). */
+    uint32_t fog_table[256];
+    uint8_t  fog_table_addr;
 
     /* The 3D engine's state on gfx3d, as radeon_gfx3d_begin translated
        the registers at the draw packet (vid_ati_radeon_gfx3d.c). */

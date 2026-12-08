@@ -77,8 +77,8 @@
 #define FOG_3D_TABLE_START     0x1810
 #define FOG_3D_TABLE_END       0x1814
 #define FOG_3D_TABLE_DENSITY   0x181c
-#define FOG_TABLE_INDEX        0x1a14
-#define FOG_TABLE_DATA         0x1a18
+#define FOG_TABLE_INDEX        0x1d50 /* ATI's XP Direct3D driver loads the fog table there (SetupFogTable) */
+#define FOG_TABLE_DATA         0x1d54
 #define UNKNOWN_1D60           0x1d60 /* Catalyst 6.2 writes these three; meaning unknown */
 #define UNKNOWN_2D64           0x2d64
 #define UNKNOWN_3260           0x3260
@@ -2882,8 +2882,9 @@ static void
 e_fog_table(rr *r)
 {
     g3 g;
-    if (!rr_case(r, "rreg-e-fog-table", "3D chapter PP_FOG_COLOR FOG_TABLE 1 table fog, FOG_3D_TABLE_*, table RAM "
-                                        "(Mesa radeon_reg.h); no driver programs it, its contents' meaning is open"))
+    if (!rr_case(r, "rreg-e-fog-table", "3D chapter PP_FOG_COLOR FOG_TABLE 1 table fog, FOG_3D_TABLE_* (Mesa "
+                                        "radeon_reg.h); the table at 1D50h/1D54h as ATI's XP Direct3D driver loads it "
+                                        "(SetupFogTable, decompiled)"))
         return;
     if (!g3_open(r, &g, 64, 64, CFMT_ARGB8888))
         return;

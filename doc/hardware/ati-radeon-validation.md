@@ -76,7 +76,8 @@ documents; each fixed gap added a check that failed before its fix.
 | `threed_color_key_tests` | Texture colour keys as ATI's Direct3D driver sets them: CHROMA_FUNC equal and not equal, the nearest texel's test and the zero rule under a linear filter, the unit's enable |
 | `threed_border_mode_tests` | GL_CLAMP_TO_BORDER and GL_MIRROR_CLAMP_TO_BORDER as Mesa writes them (CLAMP 6 or 7 with BORDER_MODE) read the border colour; GL_CLAMP (6 alone) the last texel under nearest |
 | `threed_wrapen_tests` | TXFILTER's WRAPEN_S and WRAPEN_T as ATI's Direct3D driver sets them for D3DRS_WRAPn: S and T take the shorter way round the map, on a quad and a line |
-| `threed_fog_source_tests` | Mesa's vertex fog, PP_FOG_COLOR source 0, fogs by the specular alpha, where Mesa puts the factor; table fog is not drawn |
+| `threed_fog_source_tests` | Mesa's vertex fog, PP_FOG_COLOR source 0, fogs by the specular alpha, where Mesa puts the factor |
+| `threed_fog_table_tests` | Table fog as ATI's XP Direct3D driver loads it through 1D50h/1D54h, by depth under a Z buffer; none under a W buffer |
 | `threed_stencil_tests` | Stencil ops on both chips: the RV100's as Mesa's radeon_reg.h names them, the R100's as Mesa's radeonStencilOpSeparate says its bug runs them (DEC and INC_WRAP wrap down, DEC_WRAP inverts) |
 | `threed_i8_alpha_tests` | I8 reads (I, I, I, I) without ALPHA_IN_MAP too, as Mesa's radeon_texstate.c says the R100 does not force its alpha |
 | `threed_vc_swap_tests` | SE_CNTL_STATUS VC_SWAP's three swaps on vertex arrays a big-endian host would write (Mesa sets VC_32BIT_SWAP there); a 29h packet's vertices are not swapped |

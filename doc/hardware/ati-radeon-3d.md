@@ -141,14 +141,15 @@ reach all of them (BASE_INDEX [12:0] on the R100, Linux r100d.h). Fields are in 
 | 3290h | RB3D_ZPASS_DATA | 0 | RW | Occlusion count; write 0 to start | [Occlusion](#occlusion-count) |
 | 3294h | RB3D_ZPASS_ADDR | 0 | W | Writing it stores the count to that MC address | [Occlusion](#occlusion-count) |
 | 1810h, 1814h, 181Ch | FOG_3D_TABLE_START, _END, _DENSITY | 0 | RW | Table fog (no driver writes them) | [Fog](#pp_misc-and-pp_fog_color) |
-| 1A14h, 1A18h | FOG_TABLE_INDEX, FOG_TABLE_DATA | 0 | RW | Fog table RAM port | [Fog](#pp_misc-and-pp_fog_color) |
+| 1A14h, 1A18h | FOG_TABLE_INDEX, FOG_TABLE_DATA | 0 | RW | The Rage 128's fog table port (Mesa names); no R100 driver writes it | [Fog](#pp_misc-and-pp_fog_color) |
+| 1D50h, 1D54h | (none; called FOG_TABLE_INDEX, _DATA here) | 0 | RW; data reads 0 | Fog table port: the index, then an entry [7:0] each data write, the index stepping | [Fog](#pp_misc-and-pp_fog_color) |
 
 Reset is the model's (hardware: undefined, see above). Offsets and names follow Mesa radeon_reg.h, Linux
 radeon_drv.h and xf86-video-ati radeon_reg.h; SCISSOR_TL/BR_n and AUX_SCISSOR_CNTL carry their R200 names
 (xf86-video-ati `R200_RE_SCISSOR_*`, `R200_RE_AUX_SCISSOR_CNTL`), but Catalyst writes them on the RV100 (trace).
 Catalyst 6.2 also writes 1D60h, 2D64h and 3260h, whose meaning is unknown; the model keeps what
 is written. The cache CTLSTAT registers read 0 in the model (their flush is done when written). The model takes
-the table-fog and cube-offset registers as plain storage too.
+the FOG_3D_TABLE_* and cube-offset registers as plain storage too.
 
 ## Vertex input
 
@@ -718,6 +719,12 @@ for vertex fog, and puts its fog factor in the specular alpha (radeon_swtcl.c): 
 fog as the specular alpha. Catalyst writes source 3: 06808080h (Catalyst 6.2 Direct3D), 06B0B0B0h (7189 Direct3D with the TCL's
 fog) (traces). ATI's XP Direct3D driver loads a 256-entry table fog through 1D50h (index 0) and 1D54h (one byte per
 write) when table fog is on (SetupFogTable, Rad1SetRenderStateToHw); no driver writes FOG_3D_TABLE_* or 1A14h/1A18h.
+The 256 data writes after one index write step the index, as the Rage 128 SDK documents for that chip's
+FOG_TABLE_INDEX and _DATA. The driver sets FOG_TABLE with FOG_USE 0 (Rend2Reg_FOGTABLEMODE). Under a Z buffer entry i
+is the fog at depth i/255, FFh none; under a W buffer it writes SE_W0_RANGE as the fog end, sets SE_COORD_FMT's
+W0_NORMALIZE, and entry i is the fog at W = i/255 times that end (decompiled). The model draws the table by the pixel's
+depth (gfx3d's depth table) under a Z buffer; under a W buffer, which needs a table by W over SE_W0_RANGE that gfx3d
+lacks, it draws no fog.
 
 A unit with TXFORMAT's CHROMA_KEY_ENABLE keys its texels. A texel is keyed where CHROMA_FUNC holds between the texel
 and PP_CHROMA_COLOR (1D38h), both masked by PP_CHROMA_MASK (1D3Ch) in the texel's format. Under CHROMA_KEY 0 a pixel
@@ -1384,7 +1391,8 @@ The 3D functions:
 | `threed_depth_tests` | 16-bit depth test and write, RV100 and R100 Z-mask clears, the 1C30h/1C34h alias |
 | `threed_rect_tests` | The three traced rectangle corner orders |
 | `threed_pixel_tests` | D3D and GL blend codes, alpha test, auxiliary scissors, RE_TOP_LEFT under SCISSOR_ENABLE, fog, TFACTOR stage |
-| `threed_fog_source_tests` | FOG_USE 0 under vertex fog fogs by the specular alpha (0, 80h, FFh); not under FOG_TABLE |
+| `threed_fog_source_tests` | FOG_USE 0 under vertex fog fogs by the specular alpha (0, 80h, FFh) |
+| `threed_fog_table_tests` | The XP driver's table load through 1D50h/1D54h; table fog by depth under a Z buffer, an index restart, FOG_USE 3, none under a W buffer |
 | `threed_texture_tests` | Micro-tiled RGB565 texture |
 | `threed_wrapen_tests` | WRAPEN_S and WRAPEN_T alone and together: S and T from 0.875 to 0.125 run through 1.0; a line too |
 | `threed_border_mode_tests` | CLAMP 6 and 7 with BORDER_MODE read the border colour past S or T 1; 6 without it the last texel |
@@ -1432,7 +1440,9 @@ backend (`software`, `opengl`, `vulkan`, `metal`); `RADEON_JIT` turns gfx3d's sp
 - SOLID shading of specular and fog; MMIO draws of walks other than 3, a draw cut short, SE_PORT_DATA0 reads.
 - TCL_BYPASS against VF_CNTL TCL_ENABLE: which one routes a draw, and what a TCL draw does on the RV100.
 - Whether the R100 family honours AUX_SCISSOR_CNTL as the R200 headers define it (Catalyst programs it on the RV100).
-- Whether source 2 reads the diffuse alpha under vertex fog, the source bits being "unused" there (Mesa). Table fog.
+- Whether source 2 reads the diffuse alpha under vertex fog, the source bits being "unused" there (Mesa). Table fog:
+  the index under a W buffer (W over SE_W0_RANGE, from the driver's table), FOG_USE 2 and 3 with FOG_TABLE, the
+  interpolation between entries, and what 1D54h reads.
 - The RV100 Z-mask: which mask bits keep a tile (Catalyst's FFFFFFFFh keeps, 0 clears), and the DRM's "2x8 4x1
   tiles"; the R100 HiZ data encoding; ZMASKOFFSET; Z-mask RAM size; the compressed tile format; whether 1C30h-1C34h
   are the same flip-flops as 3230h-3234h.
@@ -1484,8 +1494,9 @@ These are 86Box's choices where no source decides, not hardware behaviour.
   4:1:0 only; cube maps with faces of one size, no filter across faces, RIGHT_HAND_CUBE not read; WRAPEN wraps from
   a primitive's first vertex, and not on cube maps. Textures outside
   VRAM are copied through the memory controller at each draw that samples them.
-- Fog: FPFOG overrides the source; table fog, shadow compare, anti-aliasing and occlusion
-  counts are stored, not drawn.
+- Fog: FPFOG overrides the source. Table fog (FOG_TABLE, FOG_USE 0) under a Z buffer takes the table at the depth,
+  interpolated between entries; under a W buffer no fog; FOG_USE 2 and 3 keep their vertex source. Shadow compare,
+  anti-aliasing and occlusion counts are stored, not drawn.
 - Time: a draw lasts the longer of fragments ÷ pipes and bytes at the memory's peak, at SCLK; the setup engine's
   per-triangle time and the texture cache are not modelled.
 - Code: [3D engine and packets](../../src/video/ati/vid_ati_radeon_3d.c) ·

@@ -62,6 +62,8 @@
 #define R3D_PP_CHROMA_COLOR       0x1d38                                             /* the texture colour key; names ours */
 #define R3D_PP_CHROMA_MASK        0x1d3c
 #define R3D_PP_BORDER_COLOR(u)    (0x1d40 + 4 * (u))
+#define R3D_FOG_TABLE_INDEX       0x1d50 /* names ours: ATI's XP Direct3D driver loads the table there */
+#define R3D_FOG_TABLE_DATA        0x1d54
 #define R3D_PP_ROT_MATRIX_0       0x1d58
 #define R3D_PP_ROT_MATRIX_1       0x1d5c
 #define R3D_RB3D_STENCILREFMASK   0x1d7c

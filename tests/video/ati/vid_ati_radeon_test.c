@@ -5458,8 +5458,7 @@ threed_pixel_tests(void)
 /* Vertex fog under FOG_USE 0: Mesa writes PP_FOG_COLOR's source 0 for
    its vertex fog, "unused for vertex fog" [Mesa radeon_state_init.c],
    and puts the fog factor in the specular alpha [radeon_swtcl.c], so
-   the factor is the specular alpha there. Table fog (FOG_TABLE [24])
-   is not drawn (modelled). */
+   the factor is the specular alpha there. */
 static void
 threed_fog_source_tests(void)
 {
@@ -5472,8 +5471,48 @@ threed_fog_source_tests(void)
     CHECK(px(20, 20) == 0xf800);
     d3d_lit(0.0f, 0.0f, 100.0f, 0.5f, 0xffff0000, 0x80000000);
     CHECK(near565(px(20, 20), 0x80, 0, 0x7f));
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* Table fog as ATI's XP Direct3D driver loads it (SetupFogTable and
+   Rad1SetRenderStateToHw, decompiled): FOG_TABLE_INDEX (1D50h) 0, then
+   the 256 entries a FOG_TABLE_DATA (1D54h) write each, the index moving
+   on, and PP_FOG_COLOR's FOG_TABLE [24] with FOG_USE 0. Under a Z
+   buffer entry i is the fog at depth i/255, FFh none. Entries 0-127 FFh,
+   the rest 0: red at z 0.25 though the specular alpha says fog, the
+   fog's blue at 0.75 though it says none. Index 64 and 64 entries of 0
+   fog z 0.375 too, not 0.125. FOG_USE 3 keeps the specular alpha
+   (modelled: no driver sets it with FOG_TABLE). Under a W buffer
+   (DEPTH_FORMAT 7) the driver indexes the table by W, not drawn
+   (open). */
+static void
+threed_fog_table_tests(void)
+{
+    threed_open();
+    wr(R3D_FOG_TABLE_INDEX, 0);
+    for (unsigned i = 0; i < 256; i++)
+        wr(R3D_FOG_TABLE_DATA, (i < 128) ? 0xff : 0);
+    wr(R3D_PP_CNTL, PP_FOG);
     wr(R3D_PP_FOG_COLOR, 0x010000ff);
-    d3d_lit(0.0f, 0.0f, 100.0f, 0.5f, 0xffff0000, 0x00000000);
+    d3d_lit(0.0f, 0.0f, 100.0f, 0.25f, 0xffff0000, 0x00000000);
+    CHECK(px(20, 20) == 0xf800);
+    d3d_lit(0.0f, 0.0f, 100.0f, 0.75f, 0xffff0000, 0xff000000);
+    CHECK(px(20, 20) == 0x001f);
+
+    wr(R3D_FOG_TABLE_INDEX, 64);
+    for (unsigned i = 0; i < 64; i++)
+        wr(R3D_FOG_TABLE_DATA, 0);
+    d3d_lit(0.0f, 0.0f, 100.0f, 0.125f, 0xffff0000, 0xff000000);
+    CHECK(px(20, 20) == 0xf800);
+    d3d_lit(0.0f, 0.0f, 100.0f, 0.375f, 0xffff0000, 0xff000000);
+    CHECK(px(20, 20) == 0x001f);
+    wr(R3D_PP_FOG_COLOR, 0x070000ff);
+    d3d_lit(0.0f, 0.0f, 100.0f, 0.375f, 0xffff0000, 0xff000000);
+    CHECK(px(20, 20) == 0xf800);
+
+    wr(R3D_PP_FOG_COLOR, 0x010000ff);
+    wr(R3D_RB3D_ZSTENCILCNTL, 7);
+    d3d_lit(0.0f, 0.0f, 100.0f, 0.75f, 0xffff0000, 0xff000000);
     CHECK(px(20, 20) == 0xf800);
     ati_radeon7000_pci_device.close(dev);
 }
@@ -8225,6 +8264,7 @@ main(void)
     threed_rect_tests();
     threed_pixel_tests();
     threed_fog_source_tests();
+    threed_fog_table_tests();
     threed_stipple_tests();
     threed_rop_tests();
     threed_line_pattern_tests();

@@ -53,7 +53,8 @@
  *          The blend stages are gfx3d's combine units or register
  *          combiners (vid_ati_radeon_combine.c), which may reorder the
  *          textures. PP_CNTL's FOG blends towards PP_FOG_COLOR by the
- *          specular or diffuse alpha. Each texture unit is a gfx3d
+ *          specular or diffuse alpha, or under FOG_TABLE by the fog
+ *          table at the pixel's depth. Each texture unit is a gfx3d
  *          texture, but under PP_CNTL's PLANAR_YUV [20] units 1 and 2
  *          give unit 0 its U and V (the X server's planar video [2]),
  *          one gfx3d planar YUV texture, and under its
@@ -115,6 +116,7 @@
  *              UpdateTextureContext, SetChromaKey and
  *              InitHWRegistersToD3DRenderStates (the colour key, the
  *              line pattern's top byte); Rend2Reg_ROP2;
+ *              Rend2Reg_FOGTABLEMODE and SetupFogTable (table fog);
  *              Rend2Reg_LINEPATTERN; Rend2Reg_ZENABLE and
  *              ComputeWBufferDepth (the W buffer's formats, range and
  *              clear values, which its and Windows 98 4.13.7189's
@@ -997,6 +999,23 @@ line_pattern(const radeon_t *dev, gfx3d_line_stipple_t *s)
     return 1;
 }
 
+/* PP_FOG_COLOR's FOG_TABLE [24] with FOG_USE 0, as ATI's XP Direct3D
+   driver sets table fog [5]: the fog is the table's at the pixel's
+   depth, entry i at i/255 (its SetupFogTable), FFh none. Under a W
+   buffer the driver indexes it by W over SE_W0_RANGE instead, which
+   gfx3d's tables do not take: not drawn there. */
+static void
+fog_table(const radeon_t *dev, gfx3d_state_t *st)
+{
+    const uint32_t fog = reg(dev, R3D_PP_FOG_COLOR);
+
+    if (!(fog & FOG_TABLE) || ((fog >> FOG_USE_SHIFT) & 3) || (depth_format(dev)->source != GFX3D_DEPTH_Z))
+        return;
+    st->fog_from_table = GFX3D_FOG_TABLE_DEPTH;
+    for (unsigned i = 0; i < 256; i++)
+        st->fog_table[i] = (uint8_t) dev->fog_table[i];
+}
+
 int
 radeon_gfx3d_begin(radeon_t *dev)
 {
@@ -1022,6 +1041,7 @@ radeon_gfx3d_begin(radeon_t *dev)
     st->alpha_ref         = (uint8_t) misc;
     st->fog               = !!(pp & PP_FOG);
     st->fog_color         = reg(dev, R3D_PP_FOG_COLOR) & 0xffffff;
+    fog_table(dev, st);
     dev->r3d.pixel_center = (reg(dev, R3D_SE_CNTL) & SE_PIX_CENTER_OGL) ? 0.5f : 0.0f;
     dev->r3d.w_scale      = (reg(dev, R3D_SE_COORD_FMT) & SE_W0_NORMALIZE) ? radeon_reg_float(dev, R3D_SE_W0_RANGE) : 1.0f;
     return 1;
@@ -1031,7 +1051,7 @@ radeon_gfx3d_begin(radeon_t *dev)
    diffuse alpha, 3 the specular alpha, an FPFOG field in place of either
    (modelled). Under vertex fog source 0 is the specular alpha too: Mesa
    writes it there, "unused for vertex fog", its factor in the specular
-   alpha [7]. Table fog, the depth's, is not modelled. */
+   alpha [7]. Table fog is fog_table's, none under a W buffer. */
 static float
 fog_of(const radeon_t *dev, const radeon_vertex_t *v)
 {

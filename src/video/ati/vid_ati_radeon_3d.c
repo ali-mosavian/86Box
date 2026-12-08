@@ -129,6 +129,10 @@
  *              facing picks its front or back colours, a point's or a
  *              line's are the front's.
  *
+ *          [12] ati3d1ag.dll of ATI's XP driver 6.13.3276, decompiled:
+ *              SetupFogTable and Rad1SetRenderStateToHw (the fog
+ *              table's load).
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -1090,32 +1094,51 @@ alias_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
     return 1;
 }
 
-/* The polygon stipple RAM: RE_STIPPLE_ADDR [4:0] is the row
-   RE_STIPPLE_DATA writes next, each write moving it on. ATI's Direct3D
-   driver loads the 32 rows from 0 a write each, its OpenGL driver and
-   the DRM [2] in one burst to the port. The port reads 0 (modelled). */
-static int
-stipple_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t *val)
-{
-    const radeon_t *dev = (const radeon_t *) regs->priv;
+/* A RAM loaded through an index register and the data register after
+   it: the index is the word the data writes next, each write moving it
+   on; the data reads 0 (modelled). The polygon stipple's 32 rows,
+   RE_STIPPLE_ADDR [4:0]: ATI's Direct3D driver loads them from 0 a
+   write each, its OpenGL driver and the DRM [2] in one burst to the
+   port. The fog table's 256 entries at 1D50h and 1D54h, [7:0] each:
+   ATI's XP Direct3D driver writes index 0, then each entry a write
+   [12], as the Rage 128 SDK loads that chip's FOG_TABLE_INDEX and
+   FOG_TABLE_DATA ("Setting 3D Render States"). */
+typedef struct ram_t {
+    uint32_t *words;
+    unsigned  n; /* a power of two */
+    uint8_t  *addr;
+} ram_t;
 
-    *val = (off == R3D_RE_STIPPLE_ADDR) ? dev->stipple_addr : 0;
+static ram_t
+ram_of(radeon_t *dev, uint32_t off)
+{
+    if ((off & ~4u) == R3D_RE_STIPPLE_ADDR)
+        return (ram_t) { dev->stipple, 32, &dev->stipple_addr };
+    return (ram_t) { dev->fog_table, 256, &dev->fog_table_addr };
+}
+
+static int
+ram_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t *val)
+{
+    const ram_t r = ram_of((radeon_t *) regs->priv, off);
+
+    *val = (off & 4) ? 0 : *r.addr;
     return 1;
 }
 
 static int
-stipple_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
+ram_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
 {
-    radeon_t *dev = (radeon_t *) regs->priv;
-    uint32_t *row = &dev->stipple[dev->stipple_addr];
+    const ram_t r    = ram_of((radeon_t *) regs->priv, off);
+    uint32_t   *word = &r.words[*r.addr];
 
-    if (off == R3D_RE_STIPPLE_ADDR) {
-        if (mask & 0x1f)
-            dev->stipple_addr = val & 0x1f;
+    if (!(off & 4)) {
+        if (mask & (r.n - 1))
+            *r.addr = val & (r.n - 1);
         return 1;
     }
-    *row              = (*row & ~mask) | (val & mask);
-    dev->stipple_addr = (dev->stipple_addr + 1) & 0x1f;
+    *word   = (*word & ~mask) | (val & mask);
+    *r.addr = (*r.addr + 1) & (r.n - 1);
     return 1;
 }
 
@@ -1171,11 +1194,12 @@ port_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
 }
 
 static const ati_regs_block_t r3d_blocks[] = {
-    { R3D_RB3D_CLEAR_ALIAS, R3D_RB3D_CLEAR_ALIAS_LAST, alias_read,   alias_write   },
-    { R3D_RE_MISC_ALIAS,    R3D_RE_MISC_ALIAS,         alias_read,   alias_write   },
-    { R3D_RE_STIPPLE_ADDR,  R3D_RE_STIPPLE_DATA,       stipple_read, stipple_write },
-    { R3D_SE_PORT_DATA0,    R3D_SE_PORT_DATA0,         NULL,         port_write    },
-    { R3D_SE_VF_CNTL,       R3D_SE_VF_CNTL,            NULL,         port_write    },
+    { R3D_RB3D_CLEAR_ALIAS, R3D_RB3D_CLEAR_ALIAS_LAST, alias_read, alias_write },
+    { R3D_RE_MISC_ALIAS,    R3D_RE_MISC_ALIAS,         alias_read, alias_write },
+    { R3D_RE_STIPPLE_ADDR,  R3D_RE_STIPPLE_DATA,       ram_read,   ram_write   },
+    { R3D_FOG_TABLE_INDEX,  R3D_FOG_TABLE_DATA,        ram_read,   ram_write   },
+    { R3D_SE_PORT_DATA0,    R3D_SE_PORT_DATA0,         NULL,       port_write  },
+    { R3D_SE_VF_CNTL,       R3D_SE_VF_CNTL,            NULL,       port_write  },
 };
 
 /* The engine's state, as the drivers program it, reset to 0 but
