@@ -33,7 +33,13 @@ namespace {
 
 class MachineWindowTest : public ::testing::Test {
 protected:
-    void SetUp() override { open(); }
+    /* Under the system's frame unless a test says otherwise, so the bar's
+       room does not hang on the desktop the tests run on */
+    void SetUp() override
+    {
+        NativeFrame::readSettingWith([this] { return frameSetting; });
+        open();
+    }
 
     void open()
     {
@@ -59,7 +65,13 @@ protected:
         return QTest::qWaitFor([&] { return shownTexts(window).contains(text); }, 3000);
     }
 
-    void TearDown() override { EXPECT_TRUE(complaints().isEmpty()) << complaints().join("\n").toStdString(); }
+    void TearDown() override
+    {
+        NativeFrame::readSettingWith({});
+        EXPECT_TRUE(complaints().isEmpty()) << complaints().join("\n").toStdString();
+    }
+
+    int frameSetting = int(FramePolicy::Choice::System);
 
     Complaints               collecting;
     FakeMachine              machine;
@@ -620,15 +632,15 @@ TEST_F(MachineWindowTest, ANarrowWindowKeepsEveryButton)
 }
 
 /* Where the bar is the title bar, the narrowest window grows by the
-   frame's buttons, as GNOME's here: the bar's own controls never reach
+   frame's buttons, as on a Linux desktop here: the bar's own controls never reach
    them, and a stub of the name stays to read and to drag by */
 TEST_F(MachineWindowTest, AMergedFramesButtonsWidenTheNarrowestWindow)
 {
     const int            systemFrame = window->minimumWidth();
     const Host::System   other       = Host::System::Other;
-    FramePolicy::Desktop gnome;
-    gnome.appsDrawBars = true;
-    NativeFrame::pretend(&other, &gnome);
+    FramePolicy::Desktop desktop;
+    frameSetting = int(FramePolicy::Choice::Automatic);
+    NativeFrame::pretend(&other, &desktop);
     open();
     NativeFrame::pretend(nullptr, nullptr);
 

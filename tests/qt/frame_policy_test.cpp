@@ -25,18 +25,17 @@ using Host::System;
 namespace {
 
 Desktop
-desktop(bool appsDrawBars, bool highContrast)
+desktop(const char *buttonLayout, bool highContrast)
 {
     Desktop made;
-    made.appsDrawBars = appsDrawBars;
+    made.buttonLayout = QString::fromLatin1(buttonLayout);
     made.highContrast = highContrast;
     return made;
 }
 
-const Desktop plain        = desktop(false, false);
-const Desktop gnome        = desktop(true, false);
-const Desktop highContrast = desktop(false, true);
-
+const Desktop plain        = desktop(":minimize,maximize,close", false);
+const Desktop gnome        = desktop("appmenu:close", false);
+const Desktop highContrast = desktop(":minimize,maximize,close", true);
 }
 
 /* Automatic merges on the Mac, as an app with a toolbar does */
@@ -53,11 +52,12 @@ TEST(FramePolicy, AutomaticMergesOnWindowsButInHighContrast)
     EXPECT_FALSE(FramePolicy::merged(Choice::Automatic, System::Windows, highContrast, true));
 }
 
-/* Elsewhere only where the desktop's apps draw their own bars */
-TEST(FramePolicy, AutomaticFollowsTheLinuxDesktop)
+/* Elsewhere on every desktop, whether or not its window manager draws
+   frames: KDE Plasma's, Xfce's and the rest look as GNOME's do */
+TEST(FramePolicy, AutomaticMergesOnEveryOtherDesktop)
 {
     EXPECT_TRUE(FramePolicy::merged(Choice::Automatic, System::Other, gnome, true));
-    EXPECT_FALSE(FramePolicy::merged(Choice::Automatic, System::Other, plain, true));
+    EXPECT_TRUE(FramePolicy::merged(Choice::Automatic, System::Other, plain, true));
 }
 
 /* System never merges; Merged merges wherever the system can */
@@ -89,14 +89,15 @@ TEST(FramePolicy, UnknownSettingsAreAutomatic)
     EXPECT_EQ(FramePolicy::choice(-1), Choice::Automatic);
 }
 
-/* GNOME and its relatives expect apps to draw their own bars; KDE Plasma,
-   Xfce, the tiling window managers and an unknown desktop draw frames */
-TEST(FramePolicy, GnomeAndItsRelativesDrawTheirOwnBars)
+/* GNOME and its relatives keep their window buttons in GNOME's settings;
+   KDE Plasma, Xfce, the tiling window managers and an unknown desktop keep
+   theirs elsewhere */
+TEST(FramePolicy, GnomeAndItsRelativesFollowGnomesSettings)
 {
     for (const char *desktop : { "GNOME", "ubuntu:GNOME", "GNOME-Classic:GNOME", "Unity", "Pantheon", "Budgie:GNOME", "gnome" })
-        EXPECT_TRUE(FramePolicy::appsDrawBars(QString::fromLatin1(desktop))) << desktop;
+        EXPECT_TRUE(FramePolicy::followsGnomeSettings(QString::fromLatin1(desktop))) << desktop;
     for (const char *desktop : { "KDE", "XFCE", "LXQt", "MATE", "X-Cinnamon", "sway", "i3", "Hyprland", "" })
-        EXPECT_FALSE(FramePolicy::appsDrawBars(QString::fromLatin1(desktop))) << desktop;
+        EXPECT_FALSE(FramePolicy::followsGnomeSettings(QString::fromLatin1(desktop))) << desktop;
 }
 
 /* A layout such as GNOME's names the buttons at each end; its app menu,

@@ -50,20 +50,22 @@ merged(Choice choice, Host::System system, const Desktop &desktop, bool canMerge
         case Host::System::Windows:
             return !desktop.highContrast;
         default:
-            return desktop.appsDrawBars;
+            /* Every desktop, whether its window manager draws frames or
+               not, as browsers and editors there do */
+            return true;
     }
 }
 
 bool
-appsDrawBars(const QString &currentDesktops)
+followsGnomeSettings(const QString &currentDesktops)
 {
-    /* GNOME, and the desktops built on its shell or its toolkit's way of
-       drawing bars; the list may name several, such as ubuntu:GNOME */
-    static const QStringList drawOwn = { QStringLiteral("GNOME"), QStringLiteral("Unity"), QStringLiteral("Pantheon"),
-                                         QStringLiteral("Budgie") };
-    const QStringList        named   = currentDesktops.split(QLatin1Char(':'), Qt::SkipEmptyParts);
+    /* GNOME, and the desktops built on its shell or its window manager's
+       settings; the list may name several, such as ubuntu:GNOME */
+    static const QStringList gnomes = { QStringLiteral("GNOME"), QStringLiteral("Unity"), QStringLiteral("Pantheon"),
+                                        QStringLiteral("Budgie") };
+    const QStringList        named  = currentDesktops.split(QLatin1Char(':'), Qt::SkipEmptyParts);
     for (const QString &desktop : named) {
-        if (drawOwn.contains(desktop, Qt::CaseInsensitive))
+        if (gnomes.contains(desktop, Qt::CaseInsensitive))
             return true;
     }
     return false;
@@ -134,8 +136,7 @@ thisDesktop()
         read.highContrast = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0)
             && (contrast.dwFlags & HCF_HIGHCONTRASTON);
 #else
-        read.appsDrawBars = appsDrawBars(qEnvironmentVariable("XDG_CURRENT_DESKTOP"));
-        if (read.appsDrawBars)
+        if (followsGnomeSettings(qEnvironmentVariable("XDG_CURRENT_DESKTOP")))
             readGnomeSettings(read);
 #endif
         return read;

@@ -34,14 +34,13 @@ enum class Choice { Automatic = 0,
 
 /* What the desktop says about title bars */
 struct Desktop {
-    /* Its apps draw their own title bars, as GNOME's do */
-    bool appsDrawBars = false;
     /* High contrast is on, whose colours only the system's title bar
        takes */
     bool highContrast = false;
-    /* Where a desktop such as GNOME puts the window buttons, and what a
-       double-click on a title bar does there, in its own words, such as
-       "appmenu:minimize,maximize,close" and "toggle-maximize" */
+    /* Where the desktop puts the window buttons, and what a double-click
+       on a title bar does there, in GNOME's words, such as
+       "appmenu:minimize,maximize,close" and "toggle-maximize"; read from
+       GNOME's settings where the desktop keeps them there */
     QString buttonLayout      = QStringLiteral(":minimize,maximize,close");
     QString doubleClickAction = QStringLiteral("toggle-maximize");
 };
@@ -64,9 +63,10 @@ bool merged(Choice choice, Host::System system, const Desktop &desktop, bool can
    not a button, such as its app menu, is left out */
 Buttons buttons(const QString &layout);
 
-/* Whether the desktops a list such as XDG_CURRENT_DESKTOP's name expect
-   apps to draw their own bars: GNOME and its relatives */
-bool appsDrawBars(const QString &currentDesktops);
+/* Whether the desktops a list such as XDG_CURRENT_DESKTOP's name keep their
+   window buttons and title bar double-click in GNOME's settings: GNOME and
+   its relatives */
+bool followsGnomeSettings(const QString &currentDesktops);
 
 /* The desktop the app runs on */
 Desktop thisDesktop();

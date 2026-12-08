@@ -6,9 +6,9 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          The merged frame where the desktop's apps draw their own title
- *          bars, as on GNOME: a NativeFrame (qt_quick_windowframe.hpp) for
- *          a window without the system's frame. The bar draws the window
+ *          The merged frame on Linux and the BSDs, on any desktop: a
+ *          NativeFrame (qt_quick_windowframe.hpp) for a window without the
+ *          system's frame. The bar draws the window
  *          buttons the desktop's layout names, on the sides it names them;
  *          a double-click does what the desktop says; the window's edges
  *          resize it, and the desktop still moves, resizes and tiles it.

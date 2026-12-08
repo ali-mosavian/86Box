@@ -26,10 +26,9 @@ using namespace quicktest;
 namespace {
 
 FramePolicy::Desktop
-desktop(bool appsDrawBars, const char *layout = ":minimize,maximize,close", const char *doubleClick = "toggle-maximize")
+desktop(const char *layout = ":minimize,maximize,close", const char *doubleClick = "toggle-maximize")
 {
     FramePolicy::Desktop made;
-    made.appsDrawBars      = appsDrawBars;
     made.buttonLayout      = QString::fromLatin1(layout);
     made.doubleClickAction = QString::fromLatin1(doubleClick);
     return made;
@@ -55,7 +54,8 @@ protected:
         NativeFrame::readSettingWith({});
     }
 
-    /* A Linux desktop, one whose apps draw their own bars or not */
+    /* A Linux desktop, with where it puts the window buttons and what a
+       double-click on a bar does */
     void pretend(const FramePolicy::Desktop &desktop)
     {
         const Host::System other = Host::System::Other;
@@ -90,11 +90,12 @@ protected:
 
 }
 
-/* Where the desktop draws frames the bar sits under the system's title bar,
-   as it always did */
+/* With the System choice the bar sits under the system's title bar, as it
+   always did */
 TEST_F(WindowFrameTest, UnderTheSystemsFrameTheBarIsAsBefore)
 {
-    pretend(desktop(false));
+    pretend(desktop());
+    setting              = int(FramePolicy::Choice::System);
     QQuickWindow *window = open(oneBar);
     ASSERT_NE(window, nullptr);
 
@@ -106,11 +107,11 @@ TEST_F(WindowFrameTest, UnderTheSystemsFrameTheBarIsAsBefore)
     EXPECT_TRUE(complaints().isEmpty()) << qPrintable(complaints().join('\n'));
 }
 
-/* On GNOME the bar is the title bar, with the window buttons the desktop
-   names at its right end, and room left for them */
-TEST_F(WindowFrameTest, OnGnomeTheBarIsTheTitleBar)
+/* On a Linux desktop the bar is the title bar, with the window buttons the
+   desktop names at its right end, and room left for them */
+TEST_F(WindowFrameTest, OnLinuxTheBarIsTheTitleBar)
 {
-    pretend(desktop(true));
+    pretend(desktop());
     QQuickWindow *window = open(oneBar);
     ASSERT_NE(window, nullptr);
 
@@ -128,7 +129,7 @@ TEST_F(WindowFrameTest, OnGnomeTheBarIsTheTitleBar)
 /* The buttons go where the desktop's layout puts them, as many as it names */
 TEST_F(WindowFrameTest, TheButtonsFollowTheDesktopsLayout)
 {
-    pretend(desktop(true, "close:"));
+    pretend(desktop("close:"));
     QQuickWindow *window = open(oneBar);
     ASSERT_NE(window, nullptr);
 
@@ -142,7 +143,7 @@ TEST_F(WindowFrameTest, TheButtonsFollowTheDesktopsLayout)
 /* Maximise maximises and then restores; close closes */
 TEST_F(WindowFrameTest, TheButtonsDoWhatTheySay)
 {
-    pretend(desktop(true));
+    pretend(desktop());
     QQuickWindow *window = open(oneBar);
     ASSERT_NE(window, nullptr);
 
@@ -162,7 +163,7 @@ TEST_F(WindowFrameTest, TheButtonsDoWhatTheySay)
    double-click on the bar leaves it be */
 TEST_F(WindowFrameTest, AWindowWithALargestSizeDoesNotMaximise)
 {
-    pretend(desktop(true));
+    pretend(desktop());
     QQuickWindow *window = open(oneBar);
     ASSERT_NE(window, nullptr);
     window->setMaximumSize(window->size());
@@ -186,7 +187,7 @@ TEST_F(WindowFrameTest, AWindowWithALargestSizeDoesNotMaximise)
 /* A double-click on what is not a control does what the desktop says */
 TEST_F(WindowFrameTest, ADoubleClickDoesWhatTheDesktopSays)
 {
-    pretend(desktop(true));
+    pretend(desktop());
     QQuickWindow *window = open(oneBar);
     ASSERT_NE(window, nullptr);
     const QPoint name = textItem(window->contentItem(), QStringLiteral("Machine name"))->mapToScene({ 4, 4 }).toPoint();
@@ -196,7 +197,7 @@ TEST_F(WindowFrameTest, ADoubleClickDoesWhatTheDesktopSays)
     EXPECT_TRUE(window->windowStates() & Qt::WindowMaximized);
 
     /* Told to do nothing, it does nothing */
-    pretend(desktop(true, ":close", "none"));
+    pretend(desktop(":close", "none"));
     QQuickWindow *other = open(oneBar);
     ASSERT_NE(other, nullptr);
     QTest::mouseDClick(other, Qt::LeftButton, {}, name);
@@ -208,7 +209,7 @@ TEST_F(WindowFrameTest, ADoubleClickDoesWhatTheDesktopSays)
    shows how at each edge and corner */
 TEST_F(WindowFrameTest, TheEdgesResize)
 {
-    pretend(desktop(true));
+    pretend(desktop());
     QQuickWindow *window = open(oneBar);
     ASSERT_NE(window, nullptr);
 
@@ -228,7 +229,7 @@ TEST_F(WindowFrameTest, TheEdgesResize)
    window keeps the frame it opened with */
 TEST_F(WindowFrameTest, TheSettingAppliesToWindowsOpenedAfterwards)
 {
-    pretend(desktop(true));
+    pretend(desktop());
     setting             = int(FramePolicy::Choice::System);
     QQuickWindow *first = open(oneBar);
     ASSERT_NE(first, nullptr);
@@ -246,7 +247,7 @@ TEST_F(WindowFrameTest, TheSettingAppliesToWindowsOpenedAfterwards)
    window's one frame */
 TEST_F(WindowFrameTest, EveryBarOfAWindowSharesItsFrame)
 {
-    pretend(desktop(true));
+    pretend(desktop());
     QQuickWindow *window = open("Window {\n"
                                 "    width: 640; height: 240; visible: true\n"
                                 "    TitleBar { width: parent.width; tall: true }\n"
@@ -259,7 +260,7 @@ TEST_F(WindowFrameTest, EveryBarOfAWindowSharesItsFrame)
 /* An inactive window's bar dims, as the system's title bars do */
 TEST_F(WindowFrameTest, AnInactiveWindowsBarDims)
 {
-    pretend(desktop(true));
+    pretend(desktop());
     QQuickWindow *window = open(oneBar);
     ASSERT_NE(window, nullptr);
     const QQuickItem *name = textItem(window->contentItem(), QStringLiteral("Machine name"));
