@@ -241,7 +241,7 @@ Both traced Windows 98 drivers upload all 256 entries:
 
 | MMIO | Register | Access | Reset | Bits | Meaning |
 | --- | --- | --- | --- | --- | --- |
-| ECh, E44h | RBBM_CNTL | RW | Fh (RRG), 0 (model) | [3:0] RB_SETTLE, [6:4] ABORTCLKS_HI, [10:8] ABORTCLKS_CP, [14:12] ABORTCLKS_CFIFO, 17 CPQ_DATA_SWAP, [31:21] NO_ABORT_* | Backbone settle time; clocks before a stalled write from the host, the CP or the command FIFO is aborted; swap of writes into the CSQ; per-block no-abort bits for IDCT, BIOS, FB, CP, HI, HDP, MC, AIC, VIP, DISP, CG (M6 RRG p. 2-77) |
+| ECh, E44h | RBBM_CNTL | RW | Fh | [3:0] RB_SETTLE, [6:4] ABORTCLKS_HI, [10:8] ABORTCLKS_CP, [14:12] ABORTCLKS_CFIFO, 17 CPQ_DATA_SWAP, [31:21] NO_ABORT_* | Backbone settle time; clocks before a stalled write from the host, the CP or the command FIFO is aborted; swap of writes into the CSQ; per-block no-abort bits for IDCT, BIOS, FB, CP, HI, HDP, MC, AIC, VIP, DISP, CG (M6 RRG p. 2-77). One register at both offsets; all ones reads FFE2777Fh |
 | F0h, E48h | RBBM_SOFT_RESET | RW | 0 | 0 CP, 1 HI, 2 SE, 3 RE, 4 PP, 5 E2, 6 RB, 7 HDP, 8 MC, 9 AIC, 10 VIP, 11 DISP, 12 CG | 1 holds the block in reset (p. 2-78) |
 | E40h, 1740h | RBBM_STATUS | R | 140h | below | Command FIFO room and block busy bits (pp. 2-79 to 2-80) |
 | 172Ch | RBBM_GUICNTL | RW | 0 | [1:0] HOST_DATA_SWAP | Byte swap of 2D host data, encoded as BUF_SWAP ([2D](ati-radeon-2d.md); p. 2-81) |
@@ -787,6 +787,7 @@ The tests are in `tests/video/ati/vid_ati_radeon_test.c` and run as the `ATI.Rad
 | Test function | Checks |
 | --- | --- |
 | `cp_tests` | Reset status (RBBM_STATUS 140h at both offsets, CP_STAT 0, ME_CNTL 40000000h); RBBM_SOFT_RESET and its mirror; WAIT_UNTIL and ISYNC_CNTL masks; scratch copies, including CPU writes; the ME RAM's 6-bit high part; type 0, type 2, NOP and an IB from the ring; nothing running before CSQ_MODE; partial packets waiting; ME_MODE 0; RB_RPTR_WR_ENA; wrap on an 8-dword ring; RB_NO_UPDATE; BUF_SWAP 2 |
+| `rbbm_cntl_tests` | RBBM_CNTL at ECh and E44h, Fh at reset, its fields only |
 | `cp_wait_tests` | WAIT_CRTC_PFLIP in an IB holds the IB and the ring (RBBM_STATUS 80010140h, CP_STAT C0000000h) until vertical sync takes the flip; a wait with no flip pending, and one on CRTC2, pass at once |
 | `engine_time_tests` | Engine time and the CP hold: the 129.3 µs fill, RBBM_STATUS 80070140h, the fence landing when the timer fires, the 3D busy bits, 32 bytes a clock on the R100 |
 | `dma_tests` | GUI and video DMA tables, DTAQ_AVAIL 2 and 8, register-space destinations, end-of-table interrupts |
@@ -862,7 +863,8 @@ Environment switches:
   - A WAIT_UNTIL written by the CPU has no effect. It reads back what was written, masked with C7FFDFFFh.
 - **Stored only.** ISYNC_CNTL ([5:0]) and RBBM_GUICNTL ([1:0]) are kept but have no effect. RBBM_SOFT_RESET keeps
   [12:0] at both offsets and resets nothing.
-- **Undeclared registers.** RBBM_CNTL, CP_CSQ_MODE, CP_DEBUG, NQWAIT_UNTIL, DSTCACHE_CTLSTAT and
+- **RBBM_CNTL** keeps its fields and has no effect: no write stalls long enough to abort.
+- **Undeclared registers.** CP_CSQ_MODE, CP_DEBUG, NQWAIT_UNTIL, DSTCACHE_CTLSTAT and
   RB2D_DSTCACHE_CTLSTAT keep what is written. RB3D_DSTCACHE_CTLSTAT and RB3D_ZCACHE_CTLSTAT read 0. A flush is done
   as soon as it is written.
 - **GUI_IDLE** is latched at reset only. INTA is CNTL & STATUS.

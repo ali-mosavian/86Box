@@ -1964,7 +1964,7 @@ rbbm_cntl(rr *r)
     wr(r, RBBM_CNTL_2, 0x4441u);
     rr_check(r, "a write at E44h reads at ECh", 0x4441u, rd(r, RBBM_CNTL));
     wr(r, RBBM_CNTL, 0xffffffffu);
-    rr_check(r, "all ones: the RRG's fields only (FFE27777h)", 0xffe27777u, rd(r, RBBM_CNTL));
+    rr_check(r, "all ones: the RRG's fields only (FFE2777Fh)", 0xffe2777fu, rd(r, RBBM_CNTL));
     wr(r, RBBM_CNTL, old);
     rr_check(r, "the old value back", old, rd(r, RBBM_CNTL));
     core_restart(r);

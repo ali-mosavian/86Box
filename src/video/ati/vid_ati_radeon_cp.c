@@ -78,10 +78,11 @@
  *          Relevant literature:
  *
  *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
- *              RRG-216M6-00-01OEM Rev 0.01, August 2000: RBBM_SOFT_RESET
- *              and RBBM_STATUS (pp. 2-78 to 2-79), ISYNC_CNTL (p. 2-80),
- *              WAIT_UNTIL (p. 2-82), CP_RB_CNTL to CP_STAT (pp. 2-126 to
- *              2-134), SCRATCH_REG0 (p. 2-132).
+ *              RRG-216M6-00-01OEM Rev 0.01, August 2000: RBBM_CNTL (p.
+ *              2-77), RBBM_SOFT_RESET and RBBM_STATUS (pp. 2-78 to
+ *              2-79), ISYNC_CNTL (p. 2-80), WAIT_UNTIL (p. 2-82),
+ *              CP_RB_CNTL to CP_STAT (pp. 2-126 to 2-134), SCRATCH_REG0
+ *              (p. 2-132).
  *
  *          [2] Linux radeon driver, drivers/gpu/drm/radeon/r100.c
  *              r100_cp_init and r100_cp_load_microcode, and r100d.h.
@@ -124,6 +125,8 @@
 #define SCRATCH_ADDR_RW    0xffffffe0
 #define CMDFIFO_AVAIL      0x00000040 /* RBBM_STATUS: all 64 entries free */
 #define HIRQ_ON_RBB        0x00000100
+#define RBBM_CNTL_RESET    0x0000000f /* RB_SETTLE */
+#define RBBM_CNTL_RW       0xffe2777f /* RB_SETTLE, the ABORTCLKS_*, CPQ_DATA_SWAP, the NO_ABORT_* */
 #define SOFT_RESET_RW      0x00001fff /* SOFT_RESET_CP to SOFT_RESET_CG */
 #define CP_BUSY            0xc0000000 /* CP_STAT: CP_BUSY, CMDSTRM_BUSY */
 #define RBBM_BUSY          0x80010000 /* RBBM_STATUS: GUI_ACTIVE, CP_CMDSTRM_BUSY */
@@ -468,58 +471,61 @@ cp_scratch_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
     return 1;
 }
 
-/* RBBM_SOFT_RESET's second offset. Nothing is in flight between the
-   writes that start the CP, so a reset has nothing to stop. */
+/* RBBM_CNTL and RBBM_SOFT_RESET's second offsets, E44h and E48h, each
+   the register at ECh and F0h [1]. */
+#define RBBM_MIRROR (RADEON_RBBM_CNTL_MIRROR - RADEON_RBBM_CNTL)
+
 static int
-cp_soft_reset_read(ati_regs_t *regs, UNUSED(uint32_t off), UNUSED(uint32_t mask), uint32_t *val)
+cp_rbbm_mirror_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t *val)
 {
-    *val = ati_regs_stored(regs, RADEON_RBBM_SOFT_RESET);
+    *val = ati_regs_stored(regs, off - RBBM_MIRROR);
     return 1;
 }
 
 static int
-cp_soft_reset_write(ati_regs_t *regs, UNUSED(uint32_t off), uint32_t val, uint32_t mask)
+cp_rbbm_mirror_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
 {
-    ati_regs_store(regs, RADEON_RBBM_SOFT_RESET, val, mask);
+    ati_regs_store(regs, off - RBBM_MIRROR, val, mask);
     return 1;
 }
 
 static const ati_regs_block_t cp_blocks[] = {
-    { RADEON_CP_RB_RPTR,             RADEON_CP_RB_WPTR,                            cp_ring_read,       cp_ring_write       },
-    { RADEON_CP_IB_BUFSZ,            RADEON_CP_CSQ_CNTL,                           cp_stored_read,     cp_start_write      },
-    { RADEON_CP_ME_CNTL,             RADEON_CP_ME_CNTL,                            cp_stored_read,     cp_start_write      },
-    { RADEON_CP_ME_RAM_ADDR,         RADEON_CP_ME_RAM_DATAL,                       cp_ucode_read,      cp_ucode_write      },
-    { RADEON_CP_STAT,                RADEON_CP_STAT,                               cp_status_read,     cp_read_only        },
-    { RADEON_RBBM_STATUS,            RADEON_RBBM_STATUS,                           cp_status_read,     cp_read_only        },
-    { RADEON_RBBM_STATUS_MIRROR,     RADEON_RBBM_STATUS_MIRROR,                    cp_status_read,     cp_read_only        },
-    { RADEON_RBBM_SOFT_RESET_MIRROR, RADEON_RBBM_SOFT_RESET_MIRROR,                cp_soft_reset_read, cp_soft_reset_write },
-    { RADEON_SCRATCH_REG0,           RADEON_SCRATCH_REG0 + 4 * (SCRATCH_REGS - 1), cp_stored_read,     cp_scratch_write    },
+    { RADEON_CP_RB_RPTR,         RADEON_CP_RB_WPTR,                            cp_ring_read,        cp_ring_write        },
+    { RADEON_CP_IB_BUFSZ,        RADEON_CP_CSQ_CNTL,                           cp_stored_read,      cp_start_write       },
+    { RADEON_CP_ME_CNTL,         RADEON_CP_ME_CNTL,                            cp_stored_read,      cp_start_write       },
+    { RADEON_CP_ME_RAM_ADDR,     RADEON_CP_ME_RAM_DATAL,                       cp_ucode_read,       cp_ucode_write       },
+    { RADEON_CP_STAT,            RADEON_CP_STAT,                               cp_status_read,      cp_read_only         },
+    { RADEON_RBBM_STATUS,        RADEON_RBBM_STATUS,                           cp_status_read,      cp_read_only         },
+    { RADEON_RBBM_STATUS_MIRROR, RADEON_RBBM_STATUS_MIRROR,                    cp_status_read,      cp_read_only         },
+    { RADEON_RBBM_CNTL_MIRROR,   RADEON_RBBM_SOFT_RESET_MIRROR,                cp_rbbm_mirror_read, cp_rbbm_mirror_write },
+    { RADEON_SCRATCH_REG0,       RADEON_SCRATCH_REG0 + 4 * (SCRATCH_REGS - 1), cp_stored_read,      cp_scratch_write     },
 };
 
 /* CP_CSQ_CNTL's queue counts and CP_CSQ_STAT's pointers read 0: the
    queues are empty between runs. */
 static const ati_regs_def_t cp_defs[] = {
-    { RADEON_RBBM_SOFT_RESET,   0,       SOFT_RESET_RW   },
-    { RADEON_CP_RB_BASE,        0,       ADDR_DWORD      },
-    { RADEON_CP_RB_CNTL,        0,       RB_CNTL_RW      },
-    { RADEON_CP_RB_RPTR_ADDR,   0,       0xffffffff      },
-    { RADEON_CP_RB_WPTR_DELAY,  0,       0xffffffff      },
-    { RADEON_CP_RB_RPTR_WR,     0,       RB_PTR          },
-    { RADEON_CP_IB_BASE,        0,       ADDR_DWORD      },
-    { RADEON_CP_IB_BUFSZ,       0,       RB_PTR          },
-    { RADEON_CP_CSQ_CNTL,       0,       0xf0000000      },
-    { RADEON_SCRATCH_UMSK,      0,       SCRATCH_UMSK_RW },
-    { RADEON_SCRATCH_ADDR,      0,       SCRATCH_ADDR_RW },
-    { RADEON_CP_ME_CNTL,        ME_MODE, ME_CNTL_RW      },
-    { RADEON_CP_CSQ_STAT,       0,       0               },
-    { RADEON_SCRATCH_REG0,      0,       0xffffffff      },
-    { RADEON_SCRATCH_REG0 + 4,  0,       0xffffffff      },
-    { RADEON_SCRATCH_REG0 + 8,  0,       0xffffffff      },
-    { RADEON_SCRATCH_REG0 + 12, 0,       0xffffffff      },
-    { RADEON_SCRATCH_REG0 + 16, 0,       0xffffffff      },
-    { RADEON_SCRATCH_REG0 + 20, 0,       0xffffffff      },
-    { RADEON_WAIT_UNTIL,        0,       WAIT_UNTIL_RW   },
-    { RADEON_ISYNC_CNTL,        0,       ISYNC_CNTL_RW   },
+    { RADEON_RBBM_CNTL,         RBBM_CNTL_RESET, RBBM_CNTL_RW    },
+    { RADEON_RBBM_SOFT_RESET,   0,               SOFT_RESET_RW   },
+    { RADEON_CP_RB_BASE,        0,               ADDR_DWORD      },
+    { RADEON_CP_RB_CNTL,        0,               RB_CNTL_RW      },
+    { RADEON_CP_RB_RPTR_ADDR,   0,               0xffffffff      },
+    { RADEON_CP_RB_WPTR_DELAY,  0,               0xffffffff      },
+    { RADEON_CP_RB_RPTR_WR,     0,               RB_PTR          },
+    { RADEON_CP_IB_BASE,        0,               ADDR_DWORD      },
+    { RADEON_CP_IB_BUFSZ,       0,               RB_PTR          },
+    { RADEON_CP_CSQ_CNTL,       0,               0xf0000000      },
+    { RADEON_SCRATCH_UMSK,      0,               SCRATCH_UMSK_RW },
+    { RADEON_SCRATCH_ADDR,      0,               SCRATCH_ADDR_RW },
+    { RADEON_CP_ME_CNTL,        ME_MODE,         ME_CNTL_RW      },
+    { RADEON_CP_CSQ_STAT,       0,               0               },
+    { RADEON_SCRATCH_REG0,      0,               0xffffffff      },
+    { RADEON_SCRATCH_REG0 + 4,  0,               0xffffffff      },
+    { RADEON_SCRATCH_REG0 + 8,  0,               0xffffffff      },
+    { RADEON_SCRATCH_REG0 + 12, 0,               0xffffffff      },
+    { RADEON_SCRATCH_REG0 + 16, 0,               0xffffffff      },
+    { RADEON_SCRATCH_REG0 + 20, 0,               0xffffffff      },
+    { RADEON_WAIT_UNTIL,        0,               WAIT_UNTIL_RW   },
+    { RADEON_ISYNC_CNTL,        0,               ISYNC_CNTL_RW   },
 };
 
 const ati_regs_table_t radeon_cp_regs = {

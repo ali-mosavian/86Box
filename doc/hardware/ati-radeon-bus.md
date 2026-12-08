@@ -674,7 +674,7 @@ new software interrupt. Linux raises the software interrupt from the ring with a
 
 | MMIO | Name | Access | Reset | Fields and behaviour |
 | --- | --- | --- | --- | --- |
-| 00ECh, 0E44h | RBBM_CNTL | RW | ? | RB_SETTLE [3:0], ABORTCLKS_HI [6:4], ABORTCLKS_CP [10:8], ABORTCLKS_CFIFO [14:12], CPQ_DATA_SWAP [17], NO_ABORT_IDCT [21], NO_ABORT_BIOS [22], _FB [23], _CP [24], _HI [25], _HDP [26], _MC [27], _AIC [28], _VIP [29], _DISP [30], _CG [31]. The 7000's BIOS writes 4443h, the 7200's 4442h |
+| 00ECh, 0E44h | RBBM_CNTL | RW | Fh | RB_SETTLE [3:0], ABORTCLKS_HI [6:4], ABORTCLKS_CP [10:8], ABORTCLKS_CFIFO [14:12], CPQ_DATA_SWAP [17], NO_ABORT_IDCT [21], NO_ABORT_BIOS [22], _FB [23], _CP [24], _HI [25], _HDP [26], _MC [27], _AIC [28], _VIP [29], _DISP [30], _CG [31]. The 7000's BIOS writes 4443h, the 7200's 4442h |
 | 00F0h, 0E48h | RBBM_SOFT_RESET | RW | 0 | SOFT_RESET_CP [0], HI [1], SE [2], RE [3], PP [4], E2 [5], RB [6], HDP [7], MC [8], AIC [9], VIP [10], DISP [11], CG [12]: each holds its block in reset while set |
 | 0E40h, 1740h | RBBM_STATUS | R | 00000140h idle | CMDFIFO_AVAIL [6:0], HIRQ_ON_RBB [8], ..., CP_CMDSTRM_BUSY [16], E2 [17], RB2D [18], RB3D [19], SE [20], RE [21], TAM [22], TDM [23], PB [24], GUI_ACTIVE [31]: see [CP](ati-radeon-cp.md) |
 

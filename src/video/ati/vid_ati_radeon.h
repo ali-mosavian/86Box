@@ -115,6 +115,7 @@
 #define RADEON_DMA_ACT_DSCRPTR         0x14
 #define RADEON_DMA_CHANNELS            2
 #define RADEON_CP_PAYLOAD              0x4000 /* the longest type-3 body: COUNT's 14 bits */
+#define RADEON_RBBM_CNTL               0x00ec
 #define RADEON_RBBM_SOFT_RESET         0x00f0
 #define RADEON_CP_RB_BASE              0x0700 /* the command processor's */
 #define RADEON_CP_RB_CNTL              0x0704
@@ -134,6 +135,7 @@
 #define RADEON_CP_ME_RAM_DATAL         0x07e0
 #define RADEON_CP_CSQ_STAT             0x07f8
 #define RADEON_RBBM_STATUS             0x0e40
+#define RADEON_RBBM_CNTL_MIRROR        0x0e44
 #define RADEON_RBBM_SOFT_RESET_MIRROR  0x0e48
 #define RADEON_SURFACE_CNTL            0x0b00
 #define RADEON_SURFACE0_LOWER_BOUND    0x0b04 /* then UPPER_BOUND and INFO; SURFACE1 16 bytes on */

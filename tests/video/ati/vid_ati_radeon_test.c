@@ -1613,6 +1613,20 @@ cp_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* RBBM_CNTL: one register at ECh and E44h, its fields only, RB_SETTLE
+   Fh at reset (M6 RRG p. 2-77). */
+static void
+rbbm_cntl_tests(void)
+{
+    open_decoded(NULL);
+    CHECK(rd(RADEON_RBBM_CNTL) == 0xf && rd(RADEON_RBBM_CNTL_MIRROR) == 0xf);
+    wr(RADEON_RBBM_CNTL_MIRROR, 0x4441);
+    CHECK(rd(RADEON_RBBM_CNTL) == 0x4441);
+    wr(RADEON_RBBM_CNTL, 0xffffffff);
+    CHECK(rd(RADEON_RBBM_CNTL) == 0xffe2777f && rd(RADEON_RBBM_CNTL_MIRROR) == 0xffe2777f);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* WAIT_UNTIL holds the stream until its conditions are met. Windows XP's
    Direct3D driver writes CRTC_OFFSET from the ring at the end of a frame
    and starts the next frame's indirect buffer with WAIT_CRTC_PFLIP, so
@@ -5417,6 +5431,7 @@ main(void)
     address_space_tests();
     dma_tests();
     cp_tests();
+    rbbm_cntl_tests();
     cp_wait_tests();
     twod_tests();
     gart_tiled_tests();
