@@ -1,0 +1,524 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* nvreg's cases: register-level checks of what NVIDIA's chips do where no class object reaches, each against a
+   stated source (envytools rnndb and hwtest, NVIDIA's own code: the board ROMs and riva_hw.c, nouveau). One RESULT
+   line per case: PASS, FAIL, INFO (the source leaves the outcome open; the value is logged) or SKIP.
+
+   Rows of the gap list: F5 (INTR_LN), F6 (PRAMIN_WR_PROT), F7 (NV15 128-bit DDR tile swizzle), F10 (NV5 DEBUG_3
+   bit 31 and PATCH_VALID), F11 (CR1C bit 7: the ROM copy POST leaves at PRAMIN 0), V2 (TNT/TNT2 cursor in instance
+   memory, nvr_cursor). Everything a case changes is put back before the next one. */
+#include "nvreg.h"
+
+static void verdict(nvr *n, const char *id, int ok, const char *what, u32 expected, u32 got)
+{
+    if (ok)
+        n->pass++;
+    else
+        n->fail++;
+    nvr_logf("RESULT %s %s %s expected %08x got %08x", id, ok ? "PASS" : "FAIL", what, expected, got);
+}
+
+static void begin(const char *id, const char *source)
+{
+    nvr_logf("CASE %s", id);
+    nvr_logf("  source: %s", source);
+}
+
+static void skip(nvr *n, const char *id, const char *why)
+{
+    n->skip++;
+    nvr_logf("RESULT %s SKIP %s", id, why);
+}
+
+static u8 crtc_rd(u8 index)
+{
+    plat_outb(0x3d4, index);
+    return plat_inb(0x3d5);
+}
+
+static void crtc_wr(u8 index, u8 value)
+{
+    plat_outb(0x3d4, index);
+    plat_outb(0x3d5, value);
+}
+
+/* ---- F5: PMC INTR_LN (160h) ---- */
+
+/* envytools docs/hw/bus/pmc.rst: INTR_LINE_HOST "provides a way to peek at the status of the output interrupt line.
+   On NV1:GF100, 0 if the output line is active, 1 if inactive". INTR_EN bit 1 lets INTR bit 31 (the software
+   interrupt, read-write) drive the line, bit 0 bits 30:0. The CPU's interrupts are off while the line is driven. */
+static void case_intr_line(nvr *n)
+{
+    static const char *src = "envytools pmc.rst INTR_LINE_HOST: 0 while INTA is active, 1 while inactive (NV1:GF100)";
+    const u32 en = rd32(n, 0x140), soft = rd32(n, 0x100) & 0x80000000u;
+
+    begin("greg-pmc-intr-ln-masked", src);
+    plat_cli();
+    wr32(n, 0x140, 0);
+    wr32(n, 0x100, 0x80000000u);
+    const u32 pending = rd32(n, 0x100);
+    const u32 masked = rd32(n, 0x160);
+    wr32(n, 0x140, 2);
+    const u32 driven = rd32(n, 0x160);
+    wr32(n, 0x100, 0);
+    const u32 cleared = rd32(n, 0x160);
+    wr32(n, 0x100, soft);
+    wr32(n, 0x140, en);
+    plat_sti();
+    nvr_logf("  INTR_EN was %08x; INTR with the software bit set %08x", en, pending);
+    nvr_logf("  INTR_LN: INTR_EN 0 %08x, INTR_EN 2 %08x, software bit cleared %08x", masked, driven, cleared);
+    verdict(n, "greg-pmc-intr-ln-masked", (masked & 1) == 1, "INTR_LN bit 0 (software interrupt pending, INTR_EN 0)",
+            1, masked & 1);
+    begin("greg-pmc-intr-ln-soft", src);
+    verdict(n, "greg-pmc-intr-ln-soft", (driven & 1) == 0, "INTR_LN bit 0 (software interrupt pending, INTR_EN 2)",
+            0, driven & 1);
+    begin("greg-pmc-intr-ln-soft-cleared", src);
+    verdict(n, "greg-pmc-intr-ln-soft-cleared", (cleared & 1) == 1,
+            "INTR_LN bit 0 (software interrupt cleared, INTR_EN 2)", 1, cleared & 1);
+}
+
+/* ---- F11: CR1C bit 7, the ROM copy at PRAMIN 0 ---- */
+
+/* The board ROMs' POST (Creative TNT, ASUS V3800 Ultra, V6600, V7700; read from the images): VBE mode 101h, CR1C
+   |= 80h, 4000h dwords of the ROM to A000:0 (from PROM when it runs at C000h, else from its own segment), CR1C &=
+   7Fh, then MMIO 1850h bit 0 (the ROM shadow, which then serves the PCI ROM BAR from that copy). So with CR1C bit 7
+   set the VGA window writes RAMIN, and after POST PRAMIN 0 holds the ROM. The RIVA 128 ROMs do not do this. The
+   copy is compared with PROM, read with the shadow off as NVIDIA's drivers and nouveau read it; POST patches a few
+   bytes of its running image (far pointers, checksum), so up to 1% may differ. */
+static void case_rom_copy(nvr *n)
+{
+    static const char *id = "greg-pramin-rom-copy";
+    begin(id, "board ROM POST: CR1C bit 7 set, ROM copied to A000:0, cleared, 1850h bit 0 set (static disassembly)");
+    if (n->chipset < 4) {
+        skip(n, id, "the RIVA 128 ROMs make no copy");
+        return;
+    }
+    plat_outb(0x3d4, 0x1f);
+    plat_outb(0x3d5, 0x57); /* unlock the extended CRTC registers, as POST and every driver do */
+    nvr_logf("  CR1C %02x", crtc_rd(0x1c));
+    const u32 shadow = rd32(n, 0x1850);
+    wr32(n, 0x1850, shadow & ~1u);
+    const u32 blocks = rd8(n, 0x300002);
+    if (rd8(n, 0x300000) != 0x55 || rd8(n, 0x300001) != 0xaa || !blocks) {
+        wr32(n, 0x1850, shadow);
+        skip(n, id, "PROM holds no ROM image");
+        return;
+    }
+    const u32 len = blocks * 512 > 0x10000 ? 0x10000 : blocks * 512;
+    u32 differ = 0, first = 0xffffffffu;
+    for (u32 i = 0; i < len; i++)
+        if (rd8(n, 0x300000 + i) != rd8(n, NV_PRAMIN + i)) {
+            if (first == 0xffffffffu)
+                first = i;
+            differ++;
+        }
+    wr32(n, 0x1850, shadow);
+    nvr_logf("  1850h %08x; ROM %u bytes; PRAMIN 0: %02x %02x %02x %02x; %u bytes differ, the first at %x", shadow, len,
+             rd8(n, NV_PRAMIN), rd8(n, NV_PRAMIN + 1), rd8(n, NV_PRAMIN + 2), rd8(n, NV_PRAMIN + 3), differ, first);
+    const u32 sig = rd8(n, NV_PRAMIN) | (u32) rd8(n, NV_PRAMIN + 1) << 8 | (u32) rd8(n, NV_PRAMIN + 2) << 16;
+    const u32 want = 0xaa55u | blocks << 16;
+    verdict(n, id, sig == want && differ * 100 <= len, "PRAMIN 0 signature and size byte (and <= 1% bytes off PROM)",
+            want, sig);
+}
+
+/* ---- F6: PFB PRAMIN_WR_PROT (100214h), NV10 and NV15 ---- */
+
+/* envytools rnndb memory/nv10_pfb.xml, PRAMIN_WR_PROT (NV10:NV40): "If set, all writes to VRAM from address
+   VRAM_SIZE-(MASK+1)*0x10000 until the end of VRAM other than via PRAMIN are ignored." Bit 0 ENABLE, bits 7:4
+   MASK. MASK 1 protects the top 128 KiB, which PRAMIN 0-1FFFFh falls in whatever its block order. */
+static void case_wr_prot(nvr *n)
+{
+    static const char *src = "envytools rnndb nv10_pfb.xml PRAMIN_WR_PROT: non-PRAMIN writes from size-(MASK+1)*64K ignored";
+    if (n->chipset < 0x10 || !n->bar1) {
+        skip(n, "greg-pfb-wr-prot", "PRAMIN_WR_PROT is listed for NV10 to NV40 only");
+        return;
+    }
+    const u32 size = n->vram;
+    const u32 inside = size - 0x18000, below = size - 0x20000 - 0x10, ramin = 0x18000;
+    const u32 saved = rd32(n, 0x100214);
+    const u32 v_in = vrd32(n, inside), v_below = vrd32(n, below), v_ramin = ramin_rd(n, ramin);
+
+    wr32(n, 0x100214, 0x11);
+    const u32 readback = rd32(n, 0x100214);
+    vwr32(n, inside, ~v_in);
+    vwr32(n, below, ~v_below);
+    ramin_wr(n, ramin, ~v_ramin);
+    const u32 g_in = vrd32(n, inside), g_below = vrd32(n, below), g_ramin = ramin_rd(n, ramin);
+    wr32(n, 0x100214, saved);
+    vwr32(n, inside, v_in);
+    vwr32(n, below, v_below);
+    ramin_wr(n, ramin, v_ramin);
+
+    nvr_logf("  VRAM %x; 100214h was %08x; BAR1 %x and %x, PRAMIN %x", size, saved, inside, below, ramin);
+    begin("greg-pfb-wr-prot-readback", src);
+    verdict(n, "greg-pfb-wr-prot-readback", (readback & 0xf1) == 0x11, "100214h ENABLE and MASK after writing 11h",
+            0x11, readback);
+    begin("greg-pfb-wr-prot-bar1-inside", src);
+    verdict(n, "greg-pfb-wr-prot-bar1-inside", g_in == v_in, "BAR1 write at size-18000h ignored (old value kept)",
+            v_in, g_in);
+    begin("greg-pfb-wr-prot-bar1-below", src);
+    verdict(n, "greg-pfb-wr-prot-bar1-below", g_below == ~v_below, "BAR1 write at size-20010h lands", ~v_below,
+            g_below);
+    begin("greg-pfb-wr-prot-pramin-inside", src);
+    verdict(n, "greg-pfb-wr-prot-pramin-inside", g_ramin == ~v_ramin, "PRAMIN write at 18000h lands", ~v_ramin,
+            g_ramin);
+}
+
+/* ---- F7: PFB tile regions and the NV15 128-bit DDR swizzle ---- */
+
+/* envytools nvhw/tile.c tile_translate_addr, PFB_NV10 branch, which hwtest/nv10_tile.cc test_format checked on the
+   hardware: a pattern written untiled, read back through tile region 0 over BAR1, must be the pattern at the
+   translated address. CFG0 (hwtest get_mc_config): WIDTH 20h = 32-bit (0 partition bits), 0 = 64-bit (1), 10h =
+   128-bit (2); COLBITS 27:24 capped at 9; burst bit = TYPE (bit 0, DDR). Chips after NV10 swap the 16-byte halves
+   of each 32-byte unit of a block with address bit 8 set when 2 + partition bits + burst bit > 4: 128-bit DDR. */
+static u32 tile_translate(u32 o, u32 pitch, u32 cfg0, u32 chipset, int swizzle_allowed)
+{
+    const u32 width = (cfg0 >> 4) & 3;
+    const u32 partbits = width == 2 ? 0 : width == 0 ? 1 : 2;
+    u32 colbits = (cfg0 >> 24) & 0xf;
+    if (colbits > 9)
+        colbits = 9;
+    const u32 bankshift = 2 + partbits + colbits;
+    u32 p = pitch >> 8, shift = 0;
+    while (!(p & 1))
+        p >>= 1, shift++;
+    u32 x = o % pitch, y = o / pitch;
+    const u32 ix = x & 0xff;
+    x >>= 8;
+    y >>= bankshift - 8;
+    const u32 iy = (o >> (shift + 8)) & ((1u << (bankshift - 8)) - 1);
+    u32 iaddr = ix | iy << 8;
+    u32 baddr = y * (pitch >> 8) + x;
+    if (y & 1)
+        baddr ^= 1;
+    if (swizzle_allowed && chipset > 0x10 && 2 + partbits + (cfg0 & 1) > 4 && (o & 0x100))
+        iaddr ^= 0x10;
+    return iaddr | baddr << bankshift;
+}
+
+/* envytools tested a region at 0, so its formula takes the absolute address. Region 0 here covers 960 KiB at 3C0000h:
+   the base is a multiple of each tested pitch times 64 rows and of 40000h, so every term (row group, its parity, the
+   row in the group) is the same for the absolute address and the offset in the region; the size is a whole number
+   of 32-row groups for each pitch, so every word read through the region comes from the pattern. */
+#define TILE_BASE 0x3c0000u
+#define TILE_SIZE 0xf0000u
+static u32 tile_save[TILE_SIZE / 4];
+
+static void tile_pass(nvr *n, u32 cfg0, const char *cfgname)
+{
+    static const u32 pitches[] = { 0x200, 0x600, 0x800, 0xa00 };
+    for (unsigned k = 0; k < sizeof(pitches) / sizeof(pitches[0]); k++) {
+        const u32 pitch = pitches[k];
+        char id[64];
+        const char *hex = "0123456789abcdef";
+        unsigned l = 0;
+        for (const char *s = "greg-pfb-tile-"; *s; s++)
+            id[l++] = *s;
+        for (const char *s = cfgname; *s; s++)
+            id[l++] = *s;
+        id[l++] = '-';
+        id[l++] = 'p';
+        id[l++] = hex[(pitch >> 8) & 15];
+        id[l++] = '0';
+        id[l++] = '0';
+        id[l] = 0;
+        begin(id, "envytools nvhw/tile.c (PFB_NV10), checked on hardware by hwtest nv10_tile.cc test_format");
+        wr32(n, 0x100244, TILE_BASE + TILE_SIZE - 1);
+        wr32(n, 0x100248, pitch);
+        wr32(n, 0x100240, TILE_BASE | 0x80000000u);
+        u32 bad = 0, bad_swizzled = 0, as_unswizzled = 0, swizzled = 0, first = 0xffffffffu, first_got = 0;
+        for (u32 o = 0; o < TILE_SIZE; o += 4) {
+            const u32 phys = tile_translate(o, pitch, cfg0, n->chipset, 1);
+            const u32 plain = tile_translate(o, pitch, cfg0, n->chipset, 0);
+            const u32 got = vrd32(n, TILE_BASE + o);
+            if (phys != plain)
+                swizzled++;
+            if (got != (0xc0000000u | (TILE_BASE + phys))) {
+                bad++;
+                if (phys != plain)
+                    bad_swizzled++;
+                if (got == (0xc0000000u | (TILE_BASE + plain)))
+                    as_unswizzled++;
+                if (first == 0xffffffffu) {
+                    first = o;
+                    first_got = got;
+                }
+            }
+        }
+        wr32(n, 0x100240, 0);
+        nvr_logf("  CFG0 %08x pitch %x STATUS %08x: %u of %u words differ (%u of the %u the swizzle moves; %u read "
+                 "the unswizzled layout); first at +%x: %08x, expected %08x",
+                 cfg0, pitch, rd32(n, 0x10024c), bad, TILE_SIZE / 4, bad_swizzled, swizzled, as_unswizzled, first,
+                 first_got, first == 0xffffffffu ? 0 : 0xc0000000u | (TILE_BASE + tile_translate(first, pitch, cfg0, n->chipset, 1)));
+        verdict(n, id, bad == 0, "words read through the tile region that differ from envytools' layout", 0, bad);
+    }
+}
+
+static void case_tiling(nvr *n)
+{
+    if (n->chipset < 0x10 || !n->bar1 || n->bar1_size < TILE_BASE + TILE_SIZE) {
+        skip(n, "greg-pfb-tile", "PFB tile regions are NV10 and later");
+        return;
+    }
+    for (u32 i = 0; i < 8; i++)
+        if (rd32(n, 0x100240 + 16 * i) & 0x80000000u) {
+            nvr_logf("  tile region %u is enabled: %08x", i, rd32(n, 0x100240 + 16 * i));
+            skip(n, "greg-pfb-tile", "a tile region is in use");
+            return;
+        }
+    const u32 cfg0 = rd32(n, 0x100200);
+    if (((cfg0 >> 4) & 3) == 3 || ((cfg0 >> 24) & 0xf) < 6) {
+        nvr_logf("  CFG0 %08x: no memory layout the formula covers", cfg0);
+        skip(n, "greg-pfb-tile", "CFG0 WIDTH or COLBITS out of range");
+        return;
+    }
+    const u32 t0 = rd32(n, 0x100240), t1 = rd32(n, 0x100244), t2 = rd32(n, 0x100248);
+    for (u32 o = 0; o < TILE_SIZE; o += 4)
+        tile_save[o / 4] = vrd32(n, TILE_BASE + o);
+    for (u32 o = 0; o < TILE_SIZE; o += 4)
+        vwr32(n, TILE_BASE + o, 0xc0000000u | (TILE_BASE + o));
+    const char *name = (cfg0 & 1) ? (((cfg0 >> 4) & 3) == 1 ? "ddr128" : "ddr") : (((cfg0 >> 4) & 3) == 1 ? "sdr128" : "sdr");
+    nvr_logf("  CFG0 %08x as found (%s)", cfg0, name);
+    tile_pass(n, cfg0, name);
+    /* The AGP-V7700 has 128-bit DDR memory (its ROM's DDR entries, CFG0 08B10111h); where the board's straps picked
+       an SDR entry, CFG0 TYPE is set for the pass, as on the real board, and put back. Only on NV15: the GeForce 256
+       here is an SDR board, and envytools' rule leaves NV10 unswizzled either way. */
+    if (n->chipset == 0x15 && !(cfg0 & 1) && ((cfg0 >> 4) & 3) == 1) {
+        wr32(n, 0x100200, cfg0 | 1);
+        nvr_logf("  CFG0 %08x for the 128-bit DDR pass", rd32(n, 0x100200));
+        tile_pass(n, cfg0 | 1, "ddr128");
+        wr32(n, 0x100200, cfg0);
+    }
+    wr32(n, 0x100244, t1);
+    wr32(n, 0x100248, t2);
+    wr32(n, 0x100240, t0);
+    for (u32 o = 0; o < TILE_SIZE; o += 4)
+        vwr32(n, TILE_BASE + o, tile_save[o / 4]);
+}
+
+/* ---- F10: PATCH_VALID and NV5's DEBUG_3 bit 31 ---- */
+
+/* envytools rnndb graph/nv4_pgraph.xml: object word A bit 24 PATCH_VALID (bit 25 SURFACE1, NV5 and later); DEBUG_3
+   bit 31 IGNORE_PATCHVALID (NV5-): "Causes PATCH_VALID bit to be ignored, PATCH_EXCEPTION never happens"; NSOURCE
+   bit 10 PATCH_EXCEPTION: "You tried to render with 2d object without PATCH_VALID set and without IGNORE_PATCHVALID
+   flag set. Causes INVALID_STATE status." xf86-video-nv runs the TNT2 with DEBUG_3 4004FF31h (bit 31 clear) and
+   objects carrying bit 24 alone, and draws (doc/hardware/nvidia-nv5.md). With bit 31 set, whether the chip then
+   checks bit 25 or nothing is not stated anywhere: those draws are INFO. The channel: PIO channel 0, RAMHT at
+   10000h (nouveau's NV04 layout), a VRAM DMA object (3Dh), a 42h surface pair at 400000h (X8R8G8B8, pitch 100h),
+   and a 4Ah GDI rectangle (word A operation SRCCOPY, word B 0E02h) filling 4x2 at (2,1). */
+#define H_VRAM 0x00001001u
+#define H_SURF 0x00001002u
+#define H_GDI  0x00001003u
+#define I_VRAM 0x12000u
+#define I_SURF 0x12010u
+#define I_GDI  0x12020u
+#define RAMHT  0x10000u
+#define SURF_BASE  0x400000u
+#define SURF_PITCH 0x100u
+#define USER(subc, m) (0x800000u + ((u32) (subc) << 13) + (m))
+static u32 ramin_save[0x3000 / 4];
+
+static void ramht_put(nvr *n, u32 handle, u32 instance)
+{
+    u32 h = 0;
+    for (u32 c = handle; c; c >>= 9)
+        h ^= c & 0x1ff;
+    ramin_wr(n, RAMHT + h * 8, handle);
+    ramin_wr(n, RAMHT + h * 8 + 4, 0x80000000u | (1u << 16) | (instance >> 4));
+}
+
+/* Until CACHE1 is empty and PGRAPH idle (0), or an interrupt is pending (1), or 500 ms pass (2). */
+static int wait_graph(nvr *n)
+{
+    const u32 t0 = plat_ms();
+    for (;;) {
+        if (rd32(n, 0x400100) || rd32(n, 0x2100))
+            return 1;
+        if ((rd32(n, 0x3214) & 0x10) && !rd32(n, 0x400700))
+            return 0;
+        if (plat_ms() - t0 > 500)
+            return 2;
+    }
+}
+
+static void graph_reset(nvr *n)
+{
+    const u32 en = rd32(n, 0x200);
+    wr32(n, 0x200, en & ~0x1100u);
+    wr32(n, 0x200, en | 0x1100u);
+}
+
+/* expect_patch: PATCH_EXCEPTION wanted (1) or not (0); expect_draw: 1, 0, or -1 when the source leaves it open. */
+static void patch_case(nvr *n, const char *id, u32 debug3, u32 word_a, int expect_patch, int expect_draw)
+{
+    begin(id, "envytools rnndb nv4_pgraph.xml: PATCH_VALID, IGNORE_PATCHVALID (NV5-), NSOURCE PATCH_EXCEPTION");
+    graph_reset(n);
+    /* PFIFO: CACHE1 for PIO channel 0, RAMHT 4 KiB at 10000h, RAMRO 11200h, RAMFC 11400h (nouveau nv04_fifo). The
+       caches, pusher and puller go off before GET and then PUT are zeroed, so no stale CACHE1 entry is pulled
+       whatever the reset left. */
+    wr32(n, 0x2500, 0);
+    wr32(n, 0x3200, 0);
+    wr32(n, 0x3250, 0);
+    wr32(n, 0x3270, 0);
+    wr32(n, 0x3210, 0);
+    wr32(n, 0x2140, 0);
+    wr32(n, 0x2100, 0xffffffffu);
+    wr32(n, 0x2210, 0x03000100);
+    wr32(n, 0x2218, 0x112);
+    wr32(n, 0x2214, 0x114);
+    wr32(n, 0x2504, 0);
+    wr32(n, 0x3204, 0);
+    wr32(n, 0x3200, 1);
+    wr32(n, 0x3250, 1);
+    wr32(n, 0x2500, 1);
+    /* PGRAPH: nouveau's DEBUG_0-2 (rnndb NOUVEAU_DEFAULT), the case's DEBUG_3 (no state, data, format or DMA checks,
+       so only the patch check can trap), channel 0 current, FIFO access on, no interrupt routed. */
+    wr32(n, 0x400100, 0xffffffffu);
+    wr32(n, 0x400140, 0);
+    wr32(n, 0x400080, 0x1231c000);
+    wr32(n, 0x400084, 0x72111100);
+    wr32(n, 0x400088, 0x11d5f071);
+    wr32(n, 0x40008c, debug3);
+    wr32(n, 0x400170, 0x10010100);
+    wr32(n, 0x400174, 0);
+    wr32(n, 0x400720, 1);
+    for (u32 o = 0; o < 0x1000; o += 4)
+        ramin_wr(n, RAMHT + o, 0);
+    const u32 objects[3][5] = {
+        { I_VRAM, 0x0000303d, n->bar1_size - 1, 3, 3 },
+        { I_SURF, 0x00000042, 0, 0, 0 },
+        { I_GDI, word_a, 0x00000e02, 0, 0 },
+    };
+    for (unsigned i = 0; i < 3; i++)
+        for (unsigned w = 0; w < 4; w++)
+            ramin_wr(n, objects[i][0] + 4 * w, objects[i][1 + w]);
+    ramht_put(n, H_VRAM, I_VRAM);
+    ramht_put(n, H_SURF, I_SURF);
+    ramht_put(n, H_GDI, I_GDI);
+    for (u32 y = 0; y < 4; y++)
+        for (u32 x = 0; x < 16; x++)
+            vwr32(n, SURF_BASE + y * SURF_PITCH + x * 4, 0xdeadbeefu);
+
+    wr32(n, USER(0, 0), H_SURF);
+    wr32(n, USER(0, 0x184), H_VRAM);
+    wr32(n, USER(0, 0x188), H_VRAM);
+    wr32(n, USER(0, 0x300), 6);
+    wr32(n, USER(0, 0x304), SURF_PITCH << 16 | SURF_PITCH);
+    wr32(n, USER(0, 0x308), SURF_BASE);
+    wr32(n, USER(0, 0x30c), SURF_BASE);
+    const int surf = wait_graph(n);
+    wr32(n, USER(1, 0), H_GDI);
+    wr32(n, USER(1, 0x3fc), 0x00123456);
+    wr32(n, USER(1, 0x400), 2u << 16 | 1);
+    wr32(n, USER(1, 0x404), 4u << 16 | 2);
+    const int done = wait_graph(n);
+    const u32 intr = rd32(n, 0x400100), nstatus = rd32(n, 0x400104), nsource = rd32(n, 0x400108);
+    const u32 fifo = rd32(n, 0x2100), status = rd32(n, 0x400700);
+    const u32 pixel = vrd32(n, SURF_BASE + SURF_PITCH + 8), outside = vrd32(n, SURF_BASE);
+    wr32(n, 0x400100, 0xffffffffu);
+    wr32(n, 0x2100, 0xffffffffu);
+    const int drawn = (pixel & 0xffffff) == 0x123456;
+    nvr_logf("  DEBUG_3 %08x (read %08x) word A %08x: surface wait %d, draw wait %d; PGRAPH INTR %08x NSTATUS %08x "
+             "NSOURCE %08x STATUS %08x; PFIFO INTR %08x; pixel (2,1) %08x, (0,0) %08x",
+             debug3, rd32(n, 0x40008c), word_a, surf, done, intr, nstatus, nsource, status, fifo, pixel, outside);
+    const int patch = (nsource & 0x400) != 0;
+    const u32 expect_nsource = expect_patch ? 0x400 : 0;
+    if (expect_draw < 0) {
+        verdict(n, id, patch == expect_patch, "NSOURCE bit 10 PATCH_EXCEPTION", expect_nsource, nsource & 0x400);
+        n->info++;
+        nvr_logf("RESULT %s-draw INFO the draw (source open): %s", id, drawn ? "drawn" : "not drawn");
+        return;
+    }
+    const int ok = patch == expect_patch && drawn == expect_draw && outside == 0xdeadbeefu;
+    if (ok)
+        n->pass++;
+    else
+        n->fail++;
+    nvr_logf("RESULT %s %s PATCH_EXCEPTION and draw: expected NSOURCE bit 10 %s, pixel (2,1) %s; got NSOURCE %08x, "
+             "pixel (2,1) %08x, (0,0) %08x",
+             id, ok ? "PASS" : "FAIL", expect_patch ? "set" : "clear", expect_draw ? "00123456" : "deadbeef (kept)",
+             nsource, pixel, outside);
+}
+
+static void case_patch(nvr *n)
+{
+    if ((n->chipset != 4 && n->chipset != 5) || !n->bar1 || n->bar1_size <= SURF_BASE + 4 * SURF_PITCH) {
+        skip(n, "greg-pgraph-patch", "PATCH_VALID as a draw check: TNT and TNT2");
+        return;
+    }
+    const u32 pmc = rd32(n, 0x200);
+    for (u32 o = 0; o < 0x3000; o += 4)
+        ramin_save[o / 4] = ramin_rd(n, RAMHT + o);
+    /* word A: class 4Ah, operation 3 (SRCCOPY) in bits 17:15, then bits 24 and 25 as named. */
+    if (n->chipset == 4) {
+        patch_case(n, "greg-pgraph-patch-nv4-a24off", 0x0004ff31, 0x0001804a, 1, 0);
+        patch_case(n, "greg-pgraph-patch-nv4-a24on", 0x0004ff31, 0x0101804a, 0, 1);
+    } else {
+        patch_case(n, "greg-pgraph-patch-nv5-d31off-a24off-a25on", 0x4004ff31, 0x0201804a, 1, 0);
+        patch_case(n, "greg-pgraph-patch-nv5-d31off-a24off-a25off", 0x4004ff31, 0x0001804a, 1, 0);
+        patch_case(n, "greg-pgraph-patch-nv5-d31off-a24on-a25off", 0x4004ff31, 0x0101804a, 0, 1);
+        patch_case(n, "greg-pgraph-patch-nv5-d31on-a24off-a25on", 0xc004ff31, 0x0201804a, 0, 1);
+        patch_case(n, "greg-pgraph-patch-nv5-d31on-a24on-a25off", 0xc004ff31, 0x0101804a, 0, -1);
+        patch_case(n, "greg-pgraph-patch-nv5-d31on-a24off-a25off", 0xc004ff31, 0x0001804a, 0, -1);
+    }
+    graph_reset(n);
+    for (u32 o = 0; o < 0x3000; o += 4)
+        ramin_wr(n, RAMHT + o, ramin_save[o / 4]);
+    wr32(n, 0x200, pmc);
+}
+
+void nvr_run_registers(nvr *n)
+{
+    case_rom_copy(n); /* first: it reads PRAMIN as POST left it */
+    case_intr_line(n);
+    case_wr_prot(n);
+    case_tiling(n);
+    case_patch(n);
+}
+
+/* ---- V2: the cursor image in instance memory ---- */
+
+/* NVIDIA's own code in Linux keeps the TNT and TNT2 cursor in instance memory. In riva_hw.c (rivafb, "Copyright
+   1993-1999 NVIDIA, Corporation"), NV_ARCH_04 sets CR30 = 00h, CR31 = FCh, CR2F = 00h and writes the 32x32 A1R5G5B5
+   image at PRAMIN[10000h/4 - 800h/4], with PRAMIN at BAR0 + 710000h: instance memory 1F800h. In nv_hw.c and
+   nv_setup.c (nvidiafb, "Copyright 1993-2003 NVIDIA, Corporation"), NV_ARCH_04 sets CR31 = BCh and the image goes
+   at PRAMIN[1E00h]: instance memory 17800h. Either way CR31 bits 7:2 give address bits 16:11, and CR30 bit 7 is
+   clear. ShowHideCursor sets CR31 bit 0, and the position, x | y << 16, goes to PRAMDAC 680300h. NV_ARCH_10 sets CR30
+   bit 7 and keeps the image in video memory. With the fbdev driver's mode up, this shows a 32x32 opaque red image
+   (A1R5G5B5 FC00h) at (64,64) from the address the driver programmed, for the host to find in a screenshot, or
+   hides it. */
+void nvr_cursor(nvr *n, int on)
+{
+    static const char *id = "greg-cursor-image";
+    begin(id, "riva_hw.c/nv_hw.c NV_ARCH_04: CR30 bit 7 clear, image in instance memory at CR31 bits 7:2 << 11");
+    if (n->chipset < 4) {
+        skip(n, id, "the RIVA 128's cursor is in instance memory by design (modelled)");
+        return;
+    }
+    crtc_wr(0x1f, 0x57);
+    const u8 cr2f = crtc_rd(0x2f), cr30 = crtc_rd(0x30), cr31 = crtc_rd(0x31);
+    const u32 addr = (u32) cr2f << 24 | (u32) (cr30 & 0x7f) << 17 | (u32) (cr31 & 0xfc) << 9;
+    const int ramin = !(cr30 & 0x80);
+    nvr_logf("  CR2F %02x CR30 %02x CR31 %02x: the image at %s %x; 680300h %08x", cr2f, cr30, cr31,
+             ramin ? "instance memory" : "VRAM", addr, rd32(n, 0x680300));
+    if (!on) {
+        crtc_wr(0x31, cr31 & ~1);
+        n->info++;
+        nvr_logf("RESULT %s INFO hidden", id);
+        return;
+    }
+    if (!ramin && (!n->bar1 || addr + 2048 > n->bar1_size)) {
+        skip(n, id, "the VRAM address is outside BAR1");
+        return;
+    }
+    for (u32 o = 0; o < 2048; o += 4) {
+        if (ramin)
+            ramin_wr(n, addr + o, 0xfc00fc00u);
+        else
+            vwr32(n, addr + o, 0xfc00fc00u);
+    }
+    wr32(n, 0x680300, 64u << 16 | 64);
+    crtc_wr(0x31, cr31 | 1);
+    n->info++;
+    nvr_logf("RESULT %s INFO shown: 32x32 FC00h at (64,64) from %s %x (the screenshot decides)", id,
+             ramin ? "instance memory" : "VRAM", addr);
+}
