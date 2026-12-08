@@ -388,6 +388,9 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
 
 ## Model choices
 
+- Clearing PMC_ENABLE bit 8, 12 or 28 resets PFIFO, PGRAPH or the overlay, as on the NV10 family and the RIVA 128
+  (envytools `pmc.xml`: disabling a block resets it; nouveau and NVIDIA's drivers pulse the bits to reset the
+  engines). Before, the TNT and the TNT2 only stopped the engine and kept its state.
 - Host accesses to video memory are priced in AGP clocks (86Box's `VIDEO_AGP` timings, as its other AGP cards):
   the board has an AGP capability (`pci_agp_version`). They were priced in PCI clocks before, twice as long;
   XP's in-box miniport on the GeForce2 GTS clears 4 MB through the banked `A0000h` window with byte writes at

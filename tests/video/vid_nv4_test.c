@@ -134,6 +134,27 @@ test_card_bios_memory_config(void)
     nv3_rig_destroy(r);
 }
 
+/* Clearing an engine's PMC_ENABLE bit resets it, so a 1-0-1 pulse of bit 8 resets PFIFO and of bit 12 PGRAPH
+   (envytools pmc.xml and nouveau's nv04 devinit; NVIDIA's drivers pulse them), on every chip. Before, the TNT and the
+   TNT2 only stopped the engine and kept its state. */
+static void
+test_card_pmc_engine_reset(void)
+{
+    nv3_rig_t *r = tnt_rig();
+
+    wr(r, PMC_ENABLE, 0xffffffff);
+    wr(r, 0x400140, 0x11311);
+    wr(r, 0x3204, 0x0f);
+    wr(r, PMC_ENABLE, 0xffffefff);
+    wr(r, PMC_ENABLE, 0xffffffff);
+    CHECK(rd(r, 0x400140) == 0 && rd(r, 0x3204) == 0x0f, "after a bit 12 pulse: PGRAPH INTR_EN %08x, PUSH1 %08x",
+          rd(r, 0x400140), rd(r, 0x3204));
+    wr(r, PMC_ENABLE, 0xfffffeff);
+    wr(r, PMC_ENABLE, 0xffffffff);
+    CHECK(rd(r, 0x3204) == 0, "after a bit 8 pulse: PUSH1 %08x", rd(r, 0x3204));
+    nv3_rig_destroy(r);
+}
+
 /* PCI 40h-43h, SUBSYSTEM_ID_WR (envytools pci.xml, every NV chip): a writable alias of the subsystem IDs at 2Ch, which
    are read-only themselves. Before, only the RIVA 128 had it; on the TNT to the GeForce2 40h read 0 and ignored
    writes. */
@@ -6995,6 +7016,7 @@ static const test_t card_tests[] = {
     { "PFB registers",         test_card_pfb_registers        },
     { "straps override",       test_card_straps_override      },
     { "subsystem alias",       test_card_subsystem_alias      },
+    { "PMC engine reset",      test_card_pmc_engine_reset     },
     { "VGA window onto RAMIN", test_card_vga_window_ramin     },
     { "PGRAPH DEBUG",          test_card_pgraph_debug         },
     { "vertex state reset",    test_card_vertex_state_reset   },

@@ -156,6 +156,8 @@ The video overlay is the TNT's ([NV4](nvidia-nv4.md#video-overlay)).
 
 ## Model choices
 
+- Clearing PMC_ENABLE bit 8, 12 or 28 resets PFIFO, PGRAPH or the overlay, as on the TNT
+  ([TNT](nvidia-nv4.md#model-choices)). Before, the engine only stopped and kept its state.
 - Host accesses to video memory are priced in AGP clocks (86Box's `VIDEO_AGP` timings, as its other AGP cards):
   the board has an AGP capability (`pci_agp_version`). They were priced in PCI clocks before, twice as long;
   XP's in-box miniport on the GeForce2 GTS clears 4 MB through the banked `A0000h` window with byte writes at
