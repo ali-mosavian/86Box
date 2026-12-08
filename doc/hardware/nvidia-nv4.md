@@ -404,6 +404,15 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   `nv4_pgraph.xml`; greg's `greg-pgraph-patch-nv4-*`). The TNT has no
   IGNORE_PATCHVALID: `DEBUG_3` bit 31 does not store. Before, such a draw
   was dropped with no interrupt.
+- PGRAPH's vertex state (`400500h`–`400538h`, `400570h`–`400584h`) keeps
+  the TNT family's bits (envytools' `pgraph_vstate_regs`): XY_A `F013FFFFh`,
+  VALID[1] `1FFFFFFFh`, DVD_FORMAT and SIFM_MODE at `400764h`–`400768h`. A
+  DEBUG_0 write with bit 0 or 1 resets it, the clip codes to `55555555h`
+  ([PGRAPH](nvidia-nv15-pgraph.md#debug-and-configuration)); NVIDIA's
+  drivers pulse DEBUG_0 before every context restore. Before, the TNT kept
+  the NV10 family's XY_A and VALID[1] bits and those two words at
+  `400774h`–`400778h`, and the pulse cleared only VALID[0]. Found by greg's
+  `greg-pgraph-debug0-reset` on NV4 and NV5.
 - Class 76h draws, with NV5's class 66h methods less colour conversion.
   Before, it took only its context binds: 29.57's SIZE_IN stayed in CACHE1,
   the pushbuffer stopped with 1.5 MB to go, and the resource manager spun
@@ -673,6 +682,8 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
 - The Creative BIOS's disassembly and traces of it.
 - nouveau `nvreg.h` and `nv04_crtc.c`: CR25 and CR2D bits and PCRTC
   `CONFIG` bit 0 on every NV4 and later chip.
+- envytools `hwtest/pgraph_state.cc`: the vertex state's masks and what
+  DEBUG_0 and DEBUG_1 writes reset.
 - Linux rivafb `riva_hw.c` (NVIDIA, 1993-1999) and nvidiafb `nv_hw.c`
   and `nv_setup.c` (NVIDIA, 1993-2003): the NV_ARCH_04 cursor in instance
   memory.

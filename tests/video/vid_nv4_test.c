@@ -272,6 +272,63 @@ test_card_pramin_write_protect(void)
     nv3_rig_destroy(r);
 }
 
+/* The vertex state (envytools hwtest pgraph_state.cc, pgraph_vstate_regs) keeps its writable bits: XY_D
+   400500h-400504h, VALID 400508h and 400578h, MISC24 400510h, 400570h and 400574h, XY_A 400514h, XY_B 400518h-40051Ch,
+   XY_C 400520h, XY_CLIP 400524h-400530h, DVD_FORMAT and SIFM_MODE (400764h-400768h on the TNT family, 400774h-400778h
+   on the NV10 family). The NV10 family adds XY_A bit 24 and VALID[1] bit 31. On the TNT and TNT2 a DEBUG_0 write with
+   bit 0 or 1 resets it (Nv4DebugARegister): XY_A to its bit 20, XY_B, VALID and MISC24 to 0, XY_C's bits 8 and 12 and
+   XY_D's low byte clear, the XY_CLIP words 55555555h. NVIDIA's drivers pulse DEBUG_0 bit 0 before every context
+   restore. On every chip a DEBUG_1 write with bit 4 clears XY_B[0] bit 0 (DebugBRegister). Before, the TNT family kept
+   the NV10 family's XY_A and VALID[1] bits and its DVD_FORMAT and SIFM_MODE at 400774h-400778h, the reset cleared only
+   VALID[0] and DEBUG_1 bit 4 did nothing. */
+static void
+test_card_vertex_state_reset(void)
+{
+    const int celsius = tnt->board >= NV3_RIG_GEFORCE256;
+    const struct {
+        uint32_t reg, mask, reset;
+    } words[] = {
+        { 0x400500,                      0x300000ff,                        0x30000000 },
+        { 0x400504,                      0x300000ff,                        0x30000000 }, /* XY_D */
+        { 0x400508,                      0xf07fffff,                        0          }, /* VALID */
+        { 0x400578,                      celsius ? 0xdfffffff : 0x1fffffff, 0          },
+        { 0x400510,                      0x00ffffff,                        0          },
+        { 0x400570,                      0x00ffffff,                        0          }, /* MISC24 */
+        { 0x400574,                      0x00ffffff,                        0          },
+        { 0x400514,                      celsius ? 0xf113ffff : 0xf013ffff, 0x00100000 }, /* XY_A */
+        { 0x400518,                      0x00111031,                        0          },
+        { 0x40051c,                      0x00111031,                        0          }, /* XY_B */
+        { 0x400520,                      0x7f7f1111,                        0x7f7f0011 }, /* XY_C */
+        { 0x400524,                      0xffffffff,                        0x55555555 },
+        { 0x400528,                      0xffffffff,                        0x55555555 }, /* XY_CLIP */
+        { 0x40052c,                      0xffffffff,                        0x55555555 },
+        { 0x400530,                      0xffffffff,                        0x55555555 },
+        { celsius ? 0x400774 : 0x400764, 0x0000033f,                        0x0000033f }, /* DVD_FORMAT */
+        { celsius ? 0x400778 : 0x400768, 0x01030000,                        0x01030000 }, /* SIFM_MODE */
+    };
+    const unsigned count = sizeof(words) / sizeof(words[0]);
+    nv3_rig_t     *r     = tnt_rig();
+
+    wr(r, PMC_ENABLE, 0xffffffff);
+    wr(r, 0x400720, 0); /* FIFO access off, as the resource managers have it around a context restore */
+    for (unsigned i = 0; i < count; i++)
+        wr(r, words[i].reg, 0xffffffff);
+    for (unsigned i = 0; i < count; i++)
+        CHECK(rd(r, words[i].reg) == words[i].mask, "%06x: all ones read back %08x, not %08x", words[i].reg,
+              rd(r, words[i].reg), words[i].mask);
+    if (!celsius) {         /* no source says what the NV10 family's DEBUG_0 resets */
+        wr(r, 0x400080, 2); /* bit 1: the vertex state only */
+        wr(r, 0x400080, 0);
+        for (unsigned i = 0; i < count; i++)
+            CHECK(rd(r, words[i].reg) == words[i].reset, "%06x after the DEBUG_0 reset: %08x, not %08x",
+                  words[i].reg, rd(r, words[i].reg), words[i].reset);
+    }
+    wr(r, 0x400518, 0x00111031);
+    wr(r, 0x400084, 0x10);
+    CHECK(rd(r, 0x400518) == 0x00111030, "XY_B[0] after DEBUG_1 bit 4: %08x", rd(r, 0x400518));
+    nv3_rig_destroy(r);
+}
+
 /* PGRAPH DEBUG_0 to DEBUG_4 (400080h-400090h) keep the bits envytools' register test finds writable on each chip
    (hwtest pgraph_state.cc, DEBUG_A to DEBUG_E): NV5's context and operation methods (DEBUG_3 bits 29 and 30) and
    NV10's alternative class IDs (DEBUG_3 bit 16) among them. The TNT and TNT2 have no DEBUG_4; on the NV10 family
@@ -5660,19 +5717,20 @@ typedef struct {
 } test_t;
 
 static const test_t card_tests[] = {
-    { "BIOS memory config", test_card_bios_memory_config },
-    { "bus timing",         test_card_bus_timing         },
-    { "bus wait",           test_card_bus_wait           },
-    { "PMC_BOOT_0",         test_card_boot_0             },
-    { "software interrupt", test_card_software_interrupt },
-    { "interrupt line",     test_card_interrupt_line     },
-    { "PRAMIN write protect", test_card_pramin_write_protect },
-    { "VGA window onto RAMIN", test_card_vga_window_ramin },
-    { "PGRAPH DEBUG",       test_card_pgraph_debug       },
-    { "reset",              test_card_reset              },
-    { "PBUS AGP mirror",    test_card_pbus_agp_mirror    },
-    { "AGP",                test_card_agp                },
-    { NULL,                 NULL                         }
+    { "BIOS memory config",    test_card_bios_memory_config   },
+    { "bus timing",            test_card_bus_timing           },
+    { "bus wait",              test_card_bus_wait             },
+    { "PMC_BOOT_0",            test_card_boot_0               },
+    { "software interrupt",    test_card_software_interrupt   },
+    { "interrupt line",        test_card_interrupt_line       },
+    { "PRAMIN write protect",  test_card_pramin_write_protect },
+    { "VGA window onto RAMIN", test_card_vga_window_ramin     },
+    { "PGRAPH DEBUG",          test_card_pgraph_debug         },
+    { "vertex state reset",    test_card_vertex_state_reset   },
+    { "reset",                 test_card_reset                },
+    { "PBUS AGP mirror",       test_card_pbus_agp_mirror      },
+    { "AGP",                   test_card_agp                  },
+    { NULL,                    NULL                           }
 };
 
 static const test_t pfifo_tests[] = {

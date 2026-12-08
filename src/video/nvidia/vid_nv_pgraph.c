@@ -492,42 +492,92 @@ nv4_graph_block(const nv_t *d, uint32_t addr)
     return NULL;
 }
 
-/* Context words that only the driver's channel save and restore use. NVIDIA's
-   resource managers read each one on save and write it back on restore. The
-   vertex RAM's vertices 0-6, vertex 7's Y and XY_A are the shape and image
-   modules'. */
+/* Context words that only the drivers' channel save and restore use, and the bits each keeps (envytools' hwtest
+   pgraph_state.cc, pgraph_vstate_regs). NVIDIA's resource managers read each one on save and write it back on
+   restore. The vertex RAM's vertices 0-6, vertex 7's Y, SOURCE_COLOR and XY_A are the shape and image modules'. */
+static const nv_graph_saved_t nv_graph_saved_common[] = {
+    { 0x41c, 0x430, UINT32_MAX }, // ABS_X_RAM; 434h is the clip vertex
+    { 0x438, 0x47c, UINT32_MAX },
+    { 0x4a0, 0x4b0, UINT32_MAX }, // ABS_Y_RAM; 4B4h is the clip vertex
+    { 0x4b8, 0x4fc, UINT32_MAX },
+    { 0x500, 0x504, 0x300000ff }, // XY_D (X_MISC, Y_MISC)
+    { 0x510, 0x510, 0x00ffffff }, // MISC24_0
+    { 0x518, 0x51c, 0x00111031 }, // XY_B (XY_LOGIC_MISC1, _2)
+    { 0x520, 0x520, 0x7f7f1111 }, // XY_C (XY_LOGIC_MISC3)
+    { 0x524, 0x530, UINT32_MAX }, // XY_CLIP (CLIPX_0, _1, CLIPY_0, _1)
+    { 0x534, 0x538, 0x0003ffff }, // ABS_ICLIP_XMAX, _YMAX
+    { 0x570, 0x574, 0x00ffffff }, // MISC24_1, _2
+    { 0x57c, 0x584, UINT32_MAX }, // MISC32_1-3 (PASSTHRU_0-2)
+    { 0 }
+};
+
+const nv_graph_saved_t nv4_graph_saved[] = {
+    { 0x578, 0x578, 0x1fffffff }, // VALID[1]
+    { 0x764, 0x764, 0x0000033f }, // DVD_FORMAT
+    { 0x768, 0x768, 0x01030000 }, // SIFM_MODE
+    { 0 }
+};
+
+const nv_graph_saved_t nv10_graph_saved[] = {
+    { 0x578, 0x578, 0xdfffffff }, // VALID[1]
+    { 0x588, 0x588, 0x0000ffff }, // DIMX_TEXTURE
+    { 0x58c, 0x58c, 0x0001ffff }, // WDIMX_TEXTURE
+    { 0x774, 0x774, 0x0000033f }, // DVD_FORMAT (DVD_COLORFMT)
+    { 0x778, 0x778, 0x01030000 }, // SIFM_MODE (SCALED_FORMAT)
+    { 0 }
+};
+
+static const nv_graph_saved_t *
+nv_graph_saved_run(const nv_graph_saved_t *runs, uint32_t addr)
+{
+    for (; runs->last; runs++)
+        if (addr >= runs->first && addr <= runs->last && !(addr & 3))
+            return runs;
+    return NULL;
+}
+
 static uint32_t *
-nv_graph_saved_word(nv_graph_t *graph, uint32_t addr, uint32_t *mask)
+nv_graph_saved(nv_t *d, uint32_t addr)
+{
+    return &d->graph.saved_words[(addr - NV4_PGRAPH_SAVED_BASE) >> 2];
+}
+
+static uint32_t *
+nv_graph_saved_word(nv_t *d, uint32_t addr, uint32_t *mask)
+{
+    const nv_graph_saved_t *run = nv_graph_saved_run(nv_graph_saved_common, addr);
+    if (!run)
+        run = nv_graph_saved_run(d->chip->graph_saved, addr);
+    if (!run)
+        return NULL;
+    *mask = run->mask;
+    return nv_graph_saved(d, addr);
+}
+
+/* What a DEBUG_0 write with bit 0 or 1 leaves of the saved vertex state on the TNT and TNT2: each word keeps `keep`
+   and gains `set` (envytools' hwtest pgraph_state.cc, Nv4DebugARegister). */
+static void
+nv_graph_reset_vertex_state(nv_t *d)
 {
     static const struct {
         uint16_t first, last;
-        uint32_t mask;
+        uint32_t keep, set;
     } words[] = {
-        { 0x41c, 0x430, UINT32_MAX }, // ABS_X_RAM; 434h is the clip vertex
-        { 0x438, 0x47c, UINT32_MAX },
-        { 0x4a0, 0x4b0, UINT32_MAX }, // ABS_Y_RAM; 4B4h is the clip vertex
-        { 0x4b8, 0x4fc, UINT32_MAX },
-        { 0x500, 0x504, 0x300000ff }, // X_MISC, Y_MISC
-        { 0x510, 0x510, 0x00ffffff }, // MISC24_0
-        { 0x518, 0x51c, 0x00111031 }, // XY_LOGIC_MISC1, _2
-        { 0x520, 0x520, 0x7f7f1111 }, // XY_LOGIC_MISC3
-        { 0x524, 0x530, UINT32_MAX }, // CLIPX_0, _1, CLIPY_0, _1
-        { 0x534, 0x538, 0x0003ffff }, // ABS_ICLIP_XMAX, _YMAX
-        { 0x570, 0x574, 0x00ffffff }, // MISC24_1, _2
-        { 0x578, 0x578, 0xdfffffff }, // VALID2
-        { 0x57c, 0x584, UINT32_MAX }, // PASSTHRU_0-2
-        { 0x588, 0x588, 0x0000ffff }, // DIMX_TEXTURE
-        { 0x58c, 0x58c, 0x0001ffff }, // WDIMX_TEXTURE
-        { 0x774, 0x774, 0x0000033f }, // DVD_COLORFMT
-        { 0x778, 0x778, 0x01030000 }, // SCALED_FORMAT
+        { 0x500, 0x504, ~0xffu,   0          }, // XY_D: the low byte clears
+        { 0x510, 0x510, 0,        0          }, // MISC24_0
+        { 0x518, 0x51c, 0,        0          }, // XY_B
+        { 0x520, 0x520, ~0x1100u, 0          }, // XY_C: bits 8 and 12 clear
+        { 0x524, 0x530, 0,        0x55555555 }, // XY_CLIP
+        { 0x570, 0x574, 0,        0          }, // MISC24_1, _2
+        { 0x578, 0x578, 0,        0          }, // VALID[1]
     };
-    for (unsigned i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
-        if (addr >= words[i].first && addr <= words[i].last && !(addr & 3)) {
-            *mask = words[i].mask;
-            return &graph->saved_words[(addr - NV4_PGRAPH_SAVED_BASE) >> 2];
+    for (unsigned i = 0; i < sizeof(words) / sizeof(words[0]); i++)
+        for (uint32_t addr = words[i].first; addr <= words[i].last; addr += 4) {
+            uint32_t *word = nv_graph_saved(d, addr);
+            *word          = (*word & words[i].keep) | words[i].set;
         }
-    }
-    return NULL;
+    d->graph.vertex_valid = 0;
+    nv_shape_reset(d);
 }
 
 static uint32_t *
@@ -558,7 +608,7 @@ nv4_graph_context_register(nv_t *d, uint32_t addr, uint32_t *mask)
             *mask = 0xffff;
         return &graph->context[(addr >> 2) & 7][field];
     }
-    return nv_graph_saved_word(graph, addr, mask);
+    return nv_graph_saved_word(d, addr, mask);
 }
 
 /* `completes` is set when the access reads the register's last byte. */
@@ -599,9 +649,9 @@ nv_pgraph_read(nv_t *d, uint32_t addr, int completes)
     }
 }
 
-/* DEBUG_0-DEBUG_4 keep their writable bits. On NV4 and NV5, DEBUG_0's bits 0 and 1 reset the valid bits and bits 0
-   and 4 the surfaces; the NV10 family keeps DEBUG_1's bits 30 and 31 swapped (envytools' hwtest pgraph_state.cc,
-   Nv4DebugARegister and CelsiusDebugBRegister). */
+/* DEBUG_0-DEBUG_4 keep their writable bits. On NV4 and NV5, DEBUG_0's bits 0 and 1 reset the vertex state and bits
+   0 and 4 the surfaces; DEBUG_1's bit 4 clears XY_B[0] bit 0, and the NV10 family keeps its bits 30 and 31 swapped
+   (envytools' hwtest pgraph_state.cc, Nv4DebugARegister, DebugBRegister and CelsiusDebugBRegister). */
 static void
 nv_pgraph_write_debug(nv_t *d, unsigned index, uint32_t value)
 {
@@ -611,10 +661,12 @@ nv_pgraph_write_debug(nv_t *d, unsigned index, uint32_t value)
     d->graph.debug[index] = value & chip->graph_debug_mask[index];
     if (index == 0 && chip->graph_debug_0_resets) {
         if (value & 0x3)
-            d->graph.vertex_valid = 0;
+            nv_graph_reset_vertex_state(d);
         if (value & 0x11)
             nv_surface_reset(d);
     }
+    if (index == 1 && (value & 0x10))
+        *nv_graph_saved(d, NV3_XY_MISC_1) &= ~1u;
 }
 
 static void

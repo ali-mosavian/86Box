@@ -89,9 +89,17 @@ nv_shape_register_write(nv_t *d, uint32_t addr, uint32_t value)
             shape->color = value;
             nv_pgraph_set_vertex_valid(d, 0, 1u << 16);
             return;
-        case NV3_XY_MISC_0: shape->xy_a = value & 0xf113ffffu; return;
+        case NV3_XY_MISC_0: shape->xy_a = value & d->chip->graph_xy_a_mask; return;
         default: shape->vertex[(addr >> 2) & 0x1f][(addr >> 7) & 1] = (int32_t) value; return;
     }
+}
+
+/* A DEBUG_0 write with bit 0 or 1 keeps only XY_A's bit 20 on the TNT and TNT2 (envytools' hwtest pgraph_state.cc,
+   Nv4DebugARegister). */
+void
+nv_shape_reset(nv_t *d)
+{
+    d->graph.shape.xy_a &= 1u << 20;
 }
 
 /* Narrows `bounds` to the clip object's rectangle, if the object uses it. */

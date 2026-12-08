@@ -398,10 +398,16 @@ The model keeps each register's writable bits and reads them back; DEBUG_0
 keeps none on the NV10 family. On the TNT and TNT2 the masks are DEBUG_0
 `1337F000h`, DEBUG_1 `72113101h` (TNT2 `F2FFB701h`) and DEBUG_2 `11D7FFF1h`,
 there is no DEBUG_4, and a DEBUG_0 write resets state (envytools'
-`Nv4DebugARegister`): bit 0 or 1 clears the valid bits (`400508h`), bit 0 or 4
-resets the surfaces (offset, base, pitch and swizzle 0, the limit the offset
-mask). What DEBUG_0 resets on the NV10 family is not documented (envytools has
-no model of it) and is not modelled; drivers reprogram PGRAPH after it.
+`Nv4DebugARegister`). Bit 0 or 1 resets the
+[vertex state](#2d-vertex-and-clip-state): XY_A keeps only bit 20, XY_B, both
+VALID words and the three MISC24 words clear, XY_C loses bits 8 and 12, XY_D
+its low byte, and the four clip-code words read `55555555h`. Bit 0 or 4 resets
+the surfaces (offset, base, pitch and swizzle 0, the limit the offset mask).
+Bit 0 or 8 also clears bit 12 of two DMA engine flag words, which the model
+does not have. On every chip a DEBUG_1 write with bit 4 clears XY_B[0] bit 0
+(envytools' `DebugBRegister`). What DEBUG_0 resets on the NV10 family is not
+documented (envytools has no model of it) and is not modelled; drivers
+reprogram PGRAPH after it.
 
 ### Interrupts
 
@@ -496,7 +502,7 @@ volatile: a volatile reset (see below) clears it.
 | `400508h` | VALID1 / VALID[0] | RW | ? | Mask `F07FFFFFh`. Validity flags of volatile 2D state. A write to `SURF_PITCH` sets bit 2, to `SURF_OFFSET` bit 3, to `SOURCE_COLOR` bit 16 and to `MONO_COLOR0` bit 17. |
 | `40050Ch` | SOURCE_COLOR / MISC32[0] | RW | ? | Solid or source color of the current operation. Write sets `VALID1` bit 16. |
 | `400510h` | MISC24_0 | RW | ? | Mask `00FFFFFFh`. |
-| `400514h` | XY_LOGIC_MISC0 / XY_A | RW | ? | Mask `F113FFFFh`. Bits 31:28 name the vertex the next point goes to (envytools' `pgraph_vtxid`): a pair's first point sets 0, lines then toggle 0 and 1, triangle meshes run 0 to 2. nouveau's initial channel value is `0001FFFFh`. |
+| `400514h` | XY_LOGIC_MISC0 / XY_A | RW | ? | Mask `F113FFFFh` (TNT family `F013FFFFh`). Bits 31:28 name the vertex the next point goes to (envytools' `pgraph_vtxid`): a pair's first point sets 0, lines then toggle 0 and 1, triangle meshes run 0 to 2. nouveau's initial channel value is `0001FFFFh`. |
 | `400518h`, `40051Ch` | XY_LOGIC_MISC1, _2 / XY_B | RW | ? | Mask `00111031h`. |
 | `400520h` | XY_LOGIC_MISC3 / XY_C | RW | ? | Mask `7F7F1111h`. |
 | `400524h`–`400530h` | CLIPX_0, CLIPX_1, CLIPY_0, CLIPY_1 | RW | ? | Per-vertex clip codes. A volatile reset writes `55555555h`. |
@@ -508,7 +514,7 @@ volatile: a volatile reset (see below) clears it.
 | `400560h`, `400564h` | ABS_UCLIPA_XMIN, _YMIN | RW | ? | Mask `0000FFFFh`. Per-operation (object) clip minimum; a volatile reset writes 0. |
 | `400568h`, `40056Ch` | ABS_UCLIPA_XMAX, _YMAX | RW | ? | Mask `0003FFFFh`. Object clip maximum; a volatile reset writes `FFFFh`. |
 | `400570h`, `400574h` | MISC24_1, MISC24_2 | RW | ? | Mask `00FFFFFFh`. |
-| `400578h` | VALID2 / VALID[1] | RW | ? | Mask `DFFFFFFFh`. |
+| `400578h` | VALID2 / VALID[1] | RW | ? | Mask `DFFFFFFFh` (TNT family `1FFFFFFFh`). |
 | `40057Ch`–`400584h` | PASSTHRU_0–2 / MISC32[1–3] | RW | ? | Mask `FFFFFFFFh`. |
 | `400588h` | DIMX_TEXTURE | RW | ? | Mask `0000FFFFh`. Class `7Bh` state. |
 | `40058Ch` | WDIMX_TEXTURE | RW | ? | Mask `0001FFFFh`. Class `7Bh` state. |

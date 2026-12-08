@@ -288,6 +288,17 @@ typedef struct nv_engines_t {
 typedef uint8_t (*nv_rma_in_fn)(struct nv_t *d, uint16_t port);
 typedef void (*nv_rma_out_fn)(struct nv_t *d, uint16_t port, uint8_t value);
 
+/* A run of PGRAPH context words that only the resource managers' channel save and restore use, and the bits each
+   keeps (envytools' hwtest pgraph_state.cc, pgraph_vstate_regs); a table ends at a run whose `last` is 0. The words
+   all chips share are vid_nv_pgraph.c's; these tables hold each family's own. */
+typedef struct {
+    uint16_t first, last;
+    uint32_t mask;
+} nv_graph_saved_t;
+
+extern const nv_graph_saved_t nv4_graph_saved[];  /* the TNT and TNT2 */
+extern const nv_graph_saved_t nv10_graph_saved[]; /* the NV10 family */
+
 /* What one chip is and supports; vid_nv3.c, vid_nv4.c, vid_nv5.c, vid_nv10.c
    and vid_nv15.c define them. */
 typedef struct nv_chip_t {
@@ -414,7 +425,10 @@ typedef struct nv_chip_t {
     uint8_t  graph_patch_check;           /* a 2D draw without PATCH_VALID raises PATCH_EXCEPTION (TNT family) */
     const nv_method_list_t *graph_methods; /* each class's methods by class ID (vid_nv_methods.c) */
     uint32_t graph_debug_mask[5];         /* writable DEBUG_0-DEBUG_4 bits (envytools' DEBUG_A-DEBUG_E) */
-    uint8_t  graph_debug_0_resets;        /* DEBUG_0 bits 0, 1 and 4 reset the valid bits and the surfaces (NV4, NV5) */
+    uint8_t  graph_debug_0_resets;        /* DEBUG_0 bits 0 and 1 reset the vertex state, 0 and 4 the surfaces (NV4,
+                                             NV5) */
+    const nv_graph_saved_t *graph_saved;  /* the family's own context words that only channel switches use */
+    uint32_t graph_xy_a_mask;             /* writable XY_A (400514h) bits */
     uint8_t  graph_debug_1_swapped;       /* DEBUG_1 keeps a write's bits 30 and 31 swapped (NV10 family) */
     uint8_t  graph_alt_classes;           /* DEBUG_3 bit 16 moves five classes to other IDs (NV10 family) */
     uint8_t  graph_bind_stores_first;     /* a wrong-class bind that DMA_CHECK refuses still writes RAMIN (NV5) */
@@ -1344,6 +1358,7 @@ void                    nv_shape_set_point(nv_t *d, uint32_t point);
 uint32_t                nv_shape_point(const nv_t *d);
 uint32_t                nv_shape_register_read(nv_t *d, uint32_t addr, int completes);
 void                    nv_shape_register_write(nv_t *d, uint32_t addr, uint32_t value);
+void                    nv_shape_reset(nv_t *d);
 extern const nv_class_t nv4_line_class;
 extern const nv_class_t nv10_line_class;
 extern const nv_class_t nv4_triangle_class;
