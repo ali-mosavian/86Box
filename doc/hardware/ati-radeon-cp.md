@@ -414,6 +414,10 @@ DMA addresses with SAS or DAS clear. The memory controller routes each address
 | MC_AGP_LOCATION's window (AGP board) | The bus at AGP_BASE + (address − window start), which the chipset's GART maps |
 | Anything else | The PCI GART: inside AIC_LO_ADDR..AIC_HI_ADDR through its page table, otherwise as AIC_CNTL says |
 
+While bus mastering is off (COMMAND BUS_MASTER_EN clear or BUS_CNTL BUS_MASTER_DIS set), the CP fetches no packet
+with a dword on the bus: the ring or the IB holds there, busy, and goes on at the COMMAND or BUS_CNTL write that
+opens both ([Bus and memory](ati-radeon-bus.md#bus-interface)).
+
 Where the traced drivers place the ring and the copies:
 
 | Driver | Board | Ring | RPTR copy | Scratch copies | UMSK |
@@ -805,6 +809,7 @@ The tests are in `tests/video/ati/vid_ati_radeon_test.c` and run as the `ATI.Rad
 | `dma_tests` | GUI and video DMA tables, DTAQ_AVAIL 2 and 8, register-space destinations, end-of-table interrupts |
 | `irq_tests` | GEN_INT latching, enables, W1C and SW_INT_SET |
 | `address_space_tests` | MC routing of the addresses the CP and DMA use |
+| `bus_master_gate_tests` | Bus mastering off: the ring in the GART held until BUS_MASTER_EN is set; from a ring in video memory, an IB in the GART and the ring behind it held until BUS_MASTER_DIS clears |
 | `twod_tests`, `clut_tests`, `hostdata32_tests`, `smalltext_tests` | 2D packets (9Ah, 9Bh, 94h, 93h, 1Eh, 2Ch) from the ring |
 | `threed_setup_tests`, `threed_rect_tests`, `threed_pixel_tests`, `threed_depth_tests`, `threed_vertex_buffer_tests` | 3D packets 25h, 29h, 32h, 23h, 28h, 2Ah and 2Fh from the ring |
 | `trace_tests` | `BOX_VIDEO_TRACE` lines |
@@ -860,12 +865,14 @@ Environment switches:
   dwords written to CP_CSQ_APER_INDIRECT; the primary waits for the IB's end. A dword for a full queue (7Fh waiting)
   is lost. CP_STAT reads 0 once the PIO packets have run.
 - **The CP runs at the write that gives it work.** That is a WPTR write, a CP_IB_BUFSZ write, or a CSQ_MODE or ME_MODE
-  change, or SOFT_RESET_CP clearing. It runs only whole packets: one whose last dword is not yet before WPTR waits for the next write. A type-3
+  change, SOFT_RESET_CP clearing, or bus mastering opening. It runs only whole packets: one whose last dword is not yet before WPTR waits for the next write. A type-3
   body cut short by the end of an IB runs with the dwords present.
 - **Ring registers.** The RPTR copy is written as a run reads past the end of an RB_BLKSZ block, with that block's
   end, and as the ring empties, with RPTR, as the R5xx guide has it; between, it keeps its value. MAX_FETCH and
   CP_RB_WPTR_DELAY are stored only. BUF_SWAP applies to every fetch, including video memory, and an IB uses the
   ring's BUF_SWAP.
+- **Bus mastering off.** A packet with a dword on the bus is not fetched; an IB held there counts its dwords in
+  the indirect queue, as one held at a wait. The RPTR and scratch copies to the bus are lost.
 - **One indirect level.** An IB started from inside an IB is not run, nor one started by a CPU write while the stream
   is held.
 - **CSQ.** The CP fetches as it runs, so dwords wait in a queue only while the stream waits, at a WAIT_UNTIL or for

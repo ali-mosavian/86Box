@@ -56,6 +56,22 @@
  *          the window reaches nothing: reads return 0 and writes are lost
  *          (modeled).
  *
+ *          The chip masters the bus only while COMMAND's BUS_MASTER_EN is
+ *          set [6] and BUS_CNTL's BUS_MASTER_DIS clear [7]; with
+ *          BUS_MASTER_EN clear a device makes no access as a master [8].
+ *          BUS_MASTER_DIS resets set. Closed, the chip makes no bus
+ *          cycle, its PCI GART's page table reads included; video memory
+ *          is not on the bus and stays reached. The command processor
+ *          holds before a packet it would fetch from the bus and goes on
+ *          when both open (vid_ati_radeon_cp.c). What cannot wait in the
+ *          model, the engines and DMA channels, which run their work at
+ *          once, and the CP's pointer and scratch copies, reads 0 from
+ *          the bus and loses its writes there (modeled). The machine
+ *          BIOS sets BUS_MASTER_EN at POST and the video BIOS clears
+ *          BUS_MASTER_DIS; ATI's Windows 98 and XP drivers and XP's own
+ *          keep both so, and Linux closes the gate only around a GPU
+ *          reset [9] (traces).
+ *
  *          Relevant literature:
  *
  *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
@@ -78,6 +94,16 @@
  *          [5] xf86-video-ati radeon_reg.h (MIT): MEM_CNTL's
  *              RADEON_MEM_NUM_CHANNELS_MASK and RADEON_MEM_USE_B_CH_ONLY.
  *
+ *          [6] M6 RRG: COMMAND, p. 2-2.
+ *
+ *          [7] M6 RRG: BUS_CNTL, p. 2-10.
+ *
+ *          [8] PCI Local Bus Specification 2.2, 6.2.2: the Command
+ *              register's Bus Master bit.
+ *
+ *          [9] Linux drivers/gpu/drm/radeon/r100.c (GPL-2.0):
+ *              r100_bm_disable and r100_enable_bm.
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -90,6 +116,7 @@
 #include <86box/device.h>
 #include <86box/dma.h>
 #include <86box/mem.h>
+#include <86box/pci.h>
 #include <86box/rom.h>
 #include <86box/timer.h>
 #include <86box/video.h>
@@ -183,8 +210,18 @@ typedef enum mc_target_t {
     MC_VRAM,   /* video memory, at *to */
     MC_SYSTEM, /* the PCI bus, at *to */
     MC_AGP,    /* the AGP bus, at *to */
-    MC_NONE    /* nothing */
+    MC_NONE,   /* nothing */
+    MC_HELD    /* the bus, which the chip may not master now */
 } mc_target_t;
+
+/* Whether the chip may master the bus: BUS_MASTER_EN set [6] and
+   BUS_MASTER_DIS clear [7]. */
+static int
+bus_master_on(const radeon_t *dev)
+{
+    return (dev->pci.regs[PCI_REG_COMMAND_L] & PCI_COMMAND_L_BM)
+        && !(ati_regs_stored(&dev->regs, RADEON_BUS_CNTL) & RADEON_BUS_MASTER_DIS);
+}
 
 /* The bytes of the window at loc from addr on; 0: addr is outside it. */
 static uint32_t
@@ -219,39 +256,55 @@ radeon_mc_vram(const radeon_t *dev, uint32_t addr, uint32_t *off)
     return 1;
 }
 
+/* Video memory, the AGP window, else the PCI GART a page at a time, as
+   it maps each page on its own. Every request for the bus waits while
+   the chip may not master it, before the GART reads its page table. */
 static mc_target_t
 mc_route(radeon_t *dev, uint32_t addr, uint32_t len, uint32_t *to, uint32_t *run)
 {
     const uint32_t agp  = ati_regs_stored(&dev->regs, RADEON_MC_AGP_LOCATION);
     uint32_t       left = window_left(ati_regs_stored(&dev->regs, RADEON_MC_FB_LOCATION), addr);
+    int            in_agp;
 
     if (left) {
         radeon_mc_vram(dev, addr, to);
-        left = MIN(left, dev->vram_mask + 1 - *to);
-    } else if ((left = window_left(agp, addr)) != 0) {
-        *run = MIN(len, left);
-        if (!dev->agp)
-            return MC_NONE;
+        *run = MIN(len, MIN(left, dev->vram_mask + 1 - *to));
+        return MC_VRAM;
+    }
+    left   = window_left(agp, addr);
+    in_agp = left != 0;
+    *run   = MIN(len, in_agp ? left : (0x1000 - (addr & 0xfff)));
+    if (in_agp && !dev->agp)
+        return MC_NONE;
+    if (!bus_master_on(dev))
+        return MC_HELD;
+    if (in_agp) {
         *to = ati_regs_stored(&dev->regs, RADEON_AGP_BASE) + (addr - (agp << 16));
         return MC_AGP;
-    } else {
-        /* A page at a time: the GART maps each on its own. */
-        left = 0x1000 - (addr & 0xfff);
-        switch (radeon_gart_translate(dev, addr, to)) {
-            case RADEON_GART_TRANSLATE:
-                break;
-            case RADEON_GART_PASS:
-                *to = addr;
-                break;
-            default:
-                *run = MIN(len, left);
-                return MC_NONE;
-        }
-        *run = MIN(len, left);
-        return MC_SYSTEM;
     }
-    *run = MIN(len, left);
-    return MC_VRAM;
+    switch (radeon_gart_translate(dev, addr, to)) {
+        case RADEON_GART_TRANSLATE:
+            return MC_SYSTEM;
+        case RADEON_GART_PASS:
+            *to = addr;
+            return MC_SYSTEM;
+        default:
+            return MC_NONE;
+    }
+}
+
+int
+radeon_mc_held(radeon_t *dev, uint32_t addr, uint32_t len)
+{
+    uint32_t to;
+    uint32_t run;
+
+    if (bus_master_on(dev))
+        return 0;
+    for (; len; addr += run, len -= run)
+        if (mc_route(dev, addr, len, &to, &run) == MC_HELD)
+            return 1;
+    return 0;
 }
 
 /* A bus-master cycle on the PCI bus that nothing answers ends in a
@@ -283,7 +336,7 @@ radeon_mc_read(radeon_t *dev, uint32_t addr, uint8_t *buf, uint32_t len)
             case MC_AGP:
                 dma_bm_read(to, buf, run, 4);
                 break;
-            default:
+            default: /* nothing there, or the bus held */
                 memset(buf, 0, run);
                 break;
         }

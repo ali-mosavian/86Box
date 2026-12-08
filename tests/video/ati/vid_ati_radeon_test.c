@@ -111,6 +111,16 @@ wr(uint32_t off, uint32_t val)
     dev->mmio_mapping.write_l(REGS + off, val, dev);
 }
 
+/* Bus mastering on as POST and the drivers leave it: the machine BIOS
+   sets COMMAND's BUS_MASTER_EN, and the video BIOS and every traced
+   driver write BUS_CNTL with BUS_MASTER_DIS clear. */
+static void
+bus_master_on(void)
+{
+    harness_pci_write(0, 0x04, 1, PCI_COMMAND_IO | PCI_COMMAND_MEM | PCI_COMMAND_L_BM, dev);
+    wr(RADEON_BUS_CNTL, rd(RADEON_BUS_CNTL) & ~RADEON_BUS_MASTER_DIS);
+}
+
 static void
 open_sized_card(const device_t *card, const char *trace, int memory_mb)
 {
@@ -200,6 +210,7 @@ r100_agp_tests(void)
 
     /* AGP_BASE [21:0] are hardwired 0 (M6 RRG p. 2-69). */
     harness_ram_alloc();
+    bus_master_on();
     ram[0x400010] = 0x77;
     wr(RADEON_MC_FB_LOCATION, 0xe3ffe000);
     wr(RADEON_MC_AGP_LOCATION, 0xefffe800);
@@ -211,6 +222,11 @@ r100_agp_tests(void)
     b[1] = 0x5a;
     radeon_mc_write(dev, 0xe8000020, &b[1], 1);
     CHECK(ram[0x400020] == 0x5a);
+
+    /* Bus mastering off, the AGP window is out of reach too. */
+    wr(RADEON_BUS_CNTL, rd(RADEON_BUS_CNTL) | RADEON_BUS_MASTER_DIS);
+    radeon_mc_read(dev, 0xe8000010, b, 1);
+    CHECK(b[0] == 0);
     ati_radeon7200_agp_device.close(dev);
 }
 
@@ -2269,6 +2285,7 @@ address_space_tests(void)
 
     open_decoded(NULL);
     harness_ram_alloc();
+    bus_master_on();
 
     /* Each window's start reads 0 in bits 5:0 and its top 1. */
     CHECK(rd(RADEON_MC_FB_LOCATION) == 0x003f0000 && rd(RADEON_MC_AGP_LOCATION) == 0x003f0000);
@@ -2332,18 +2349,19 @@ master_abort_tests(void)
 
     open_decoded(NULL);
     harness_ram_alloc();
+    bus_master_on();
     wr(RADEON_MC_FB_LOCATION, FB_LOC);
     wr(RADEON_MC_AGP_LOCATION, 0x0000ffff); /* no AGP window */
     radeon_mc_read(dev, 0x40000, b, 4);
-    CHECK(cfg32(0x04) == 0x02900083);
+    CHECK(cfg32(0x04) == 0x02900087);
     radeon_mc_read(dev, 0x40000000, b, 4);
-    CHECK(cfg32(0x04) == 0x22900083);
+    CHECK(cfg32(0x04) == 0x22900087);
     harness_pci_write(0, 0x07, 1, 0xdf, dev);
-    CHECK(cfg32(0x04) == 0x22900083);
+    CHECK(cfg32(0x04) == 0x22900087);
     harness_pci_write(0, 0x07, 1, 0x20, dev);
-    CHECK(cfg32(0x04) == 0x02900083);
+    CHECK(cfg32(0x04) == 0x02900087);
     radeon_mc_write(dev, 0x40000000, b, 4);
-    CHECK(cfg32(0x04) == 0x22900083);
+    CHECK(cfg32(0x04) == 0x22900087);
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -2355,6 +2373,7 @@ dma_tests(void)
 {
     open_decoded(NULL);
     harness_ram_alloc();
+    bus_master_on();
     CHECK((rd(DMA_GUI + RADEON_DMA_STATUS) & 0x1f) == 2 && (rd(DMA_VID + RADEON_DMA_STATUS) & 0x1f) == 8);
 
     wr(RADEON_MC_FB_LOCATION, FB_LOC);
@@ -2431,6 +2450,7 @@ get32(uint32_t phys)
 static void
 cp_setup(void)
 {
+    bus_master_on();
     wr(RADEON_MC_FB_LOCATION, FB_LOC);
     wr(RADEON_MC_AGP_LOCATION, 0x0000ffff);
     put32(PT, WB);
@@ -2553,6 +2573,76 @@ cp_tests(void)
     wr(RADEON_CP_RB_WPTR, 1);
     CHECK(rd(RADEON_CP_RB_RPTR) == 1 && get32(WB + 0x20) == 16);
     CHECK(rd(RADEON_BIOS_0_SCRATCH) == 0x66 && rd(RADEON_BIOS_0_SCRATCH + 4) == 0x77);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* The chip masters the bus only with COMMAND's BUS_MASTER_EN set (M6
+   RRG: COMMAND, p. 2-2; PCI 2.2: with it clear a device makes no access
+   as a master) and BUS_CNTL's BUS_MASTER_DIS clear (p. 2-10), which
+   resets set. Either closed, nothing reaches system memory, the PCI
+   GART's page table included, while video memory, not on the bus, is
+   reached. The CP holds before a packet it would fetch from the bus,
+   the ring's or an indirect buffer's, and goes on once both open. */
+static void
+bus_master_gate_tests(void)
+{
+    /* Ring dwords 2-6: the indirect buffer, then SCRATCH_REG3. */
+    const uint32_t vring[] = { 0x000101ce, GART_LO + 0x2000, 2, 0x0000057b, 0x33 };
+    const uint8_t  one     = 0x44;
+    uint8_t        b       = 0;
+
+    open_decoded(NULL);
+    harness_ram_alloc();
+    wr(RADEON_MC_FB_LOCATION, FB_LOC);
+    wr(RADEON_MC_AGP_LOCATION, 0x0000ffff); /* no AGP window: the bus as it is */
+    ram[0x40000]         = 0x33;
+    dev->svga.vram[0x40] = 0x5a;
+    radeon_mc_read(dev, 0x40000, &b, 1);
+    CHECK(b == 0);
+    radeon_mc_read(dev, 0xe0000040, &b, 1);
+    CHECK(b == 0x5a);
+    wr(RADEON_BUS_CNTL, rd(RADEON_BUS_CNTL) & ~RADEON_BUS_MASTER_DIS);
+    radeon_mc_read(dev, 0x40000, &b, 1);
+    CHECK(b == 0);
+    bus_master_on();
+    radeon_mc_read(dev, 0x40000, &b, 1);
+    CHECK(b == 0x33);
+    wr(RADEON_BUS_CNTL, rd(RADEON_BUS_CNTL) | RADEON_BUS_MASTER_DIS);
+    radeon_mc_read(dev, 0x40000, &b, 1);
+    radeon_mc_write(dev, 0x40000, &one, 1);
+    CHECK(b == 0 && ram[0x40000] == 0x33);
+
+    /* No page table read: the TLB stays empty. */
+    cp_setup();
+    wr(RADEON_BUS_CNTL, rd(RADEON_BUS_CNTL) | RADEON_BUS_MASTER_DIS);
+    radeon_mc_read(dev, GART_LO + 0x1000, &b, 1);
+    CHECK(b == 0 && !rd(RADEON_AIC_STAT) && !rd(RADEON_AIC_TLB_ADDR));
+
+    /* BUS_MASTER_EN clear: the ring in the GART waits, then runs. */
+    wr(RADEON_BUS_CNTL, rd(RADEON_BUS_CNTL) & ~RADEON_BUS_MASTER_DIS);
+    harness_pci_write(0, 0x04, 1, PCI_COMMAND_IO | PCI_COMMAND_MEM, dev);
+    wr(RADEON_CP_CSQ_CNTL, CP_ON);
+    ring_put(0, 0x00000579); /* SCRATCH_REG1 */
+    ring_put(1, 0xcafe0001);
+    wr(RADEON_CP_RB_WPTR, 2);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 0 && !rd(RADEON_SCRATCH_REG0 + 4) && (rd(RADEON_RBBM_STATUS) & 0x80000000));
+    harness_pci_write(0, 0x04, 1, PCI_COMMAND_IO | PCI_COMMAND_MEM | PCI_COMMAND_L_BM, dev);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 2 && rd(RADEON_SCRATCH_REG0 + 4) == 0xcafe0001 && get32(WB + 4) == 0xcafe0001);
+    CHECK(get32(WB + 0x20) == 2 && !(rd(RADEON_RBBM_STATUS) & 0x80000000));
+
+    /* BUS_MASTER_DIS: from a ring in video memory, an indirect buffer in
+       the GART waits, and the ring behind it, then both run. */
+    wr(RADEON_BUS_CNTL, rd(RADEON_BUS_CNTL) | RADEON_BUS_MASTER_DIS);
+    wr(RADEON_CP_RB_BASE, 0xe0100000);
+    put32(IB, 0x0000057a); /* SCRATCH_REG2 */
+    put32(IB + 4, 0xbeef0002);
+    memcpy(&dev->svga.vram[0x100008], vring, sizeof(vring));
+    wr(RADEON_CP_RB_WPTR, 7);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 5 && !rd(RADEON_SCRATCH_REG0 + 8) && !rd(RADEON_SCRATCH_REG0 + 12));
+    CHECK(rd(RADEON_RBBM_STATUS) & 0x80000000);
+    wr(RADEON_BUS_CNTL, rd(RADEON_BUS_CNTL) & ~RADEON_BUS_MASTER_DIS);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0xbeef0002 && rd(RADEON_SCRATCH_REG0 + 12) == 0x33);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 7 && get32(WB + 8) == 0xbeef0002 && !(rd(RADEON_RBBM_STATUS) & 0x80000000));
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -6911,6 +7001,7 @@ main(void)
     master_abort_tests();
     dma_tests();
     cp_tests();
+    bus_master_gate_tests();
     rbbm_cntl_tests();
     csq_count_tests();
     cp_stat_tests();

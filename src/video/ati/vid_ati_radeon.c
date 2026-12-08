@@ -430,13 +430,17 @@ radeon_mirror_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
 static void radeon_vga_decode_update(radeon_t *dev);
 static void radeon_rom_update(radeon_t *dev);
 
-/* BUS_CNTL's BIOS_DIS_ROM hides the expansion ROM (M6 RRG: BUS_CNTL,
-   p. 2-10). */
+/* BUS_CNTL's BIOS_DIS_ROM hides the expansion ROM, and BUS_MASTER_DIS
+   stops bus mastering (M6 RRG: BUS_CNTL, p. 2-10): a command stream that
+   waits on the bus goes on once it clears (vid_ati_radeon_mc.c). */
 static int
 radeon_bus_cntl_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
 {
+    radeon_t *dev = (radeon_t *) regs->priv;
+
     ati_regs_store(regs, off, val, mask);
-    radeon_rom_update((radeon_t *) regs->priv);
+    radeon_rom_update(dev);
+    radeon_cp_wait_check(dev);
     return 1;
 }
 
@@ -834,6 +838,10 @@ radeon_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void 
         radeon_update_mappings(dev);
     if (changed & ATI_PCI_ROM)
         radeon_rom_update(dev);
+    /* BUS_MASTER_EN: a command stream that waits on the bus goes on once
+       it is set (vid_ati_radeon_mc.c). */
+    if (changed & ATI_PCI_COMMAND)
+        radeon_cp_wait_check(dev);
 }
 
 /* ------------------------------------------------------------------ */

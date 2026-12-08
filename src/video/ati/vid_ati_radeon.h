@@ -205,6 +205,7 @@
 #define RADEON_APER_SIZE         0x04000000
 #define RADEON_REG_APER_SIZE     0x00008000
 
+#define RADEON_BUS_MASTER_DIS    0x00000040 /* BUS_CNTL: no bus mastering */
 #define RADEON_BIOS_DIS_ROM      0x00001000 /* BUS_CNTL: the expansion ROM hidden */
 #define RADEON_CFG_VGA_RAM_EN    0x00000100 /* CONFIG_CNTL: MISC's RAM enable, mirrored */
 #define RADEON_CFG_VGA_IO_DIS    0x00000200 /* CONFIG_CNTL: no legacy VGA I/O decode */
@@ -490,6 +491,9 @@ double radeon_mc_bytes_per_clock(const radeon_t *dev);
 /* The video memory offset of addr; 0 when it is outside MC_FB_LOCATION's
    window. */
 int radeon_mc_vram(const radeon_t *dev, uint32_t addr, uint32_t *off);
+/* Whether an access to len bytes from addr would wait: some of them go
+   out on the bus while the chip may not master it. */
+int radeon_mc_held(radeon_t *dev, uint32_t addr, uint32_t len);
 /* A dword's bytes as an engine's swap field turns them: 1 swaps within
    each half, 2 end for end, 3 the halves. */
 uint32_t radeon_mc_swap(uint32_t v, unsigned mode);

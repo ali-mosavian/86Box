@@ -285,12 +285,20 @@ Sources: M6 RRG pp. 2-10 to 2-16, 2-336, 2-394; dumps; ROM tables; model (`bus_c
 `bios_dis_rom_tests`, `pad_tests`). The model declares BUS_CNTL (MSTR_RESET and FLUSH_BUF read 0; BIOS_DIS_ROM
 unmaps the ROM BAR), BUS_CNTL1 (writable mask FC000FFFh), HI_STAT, BM_STATUS, SEPROM_CNTL1 and the pad registers;
 AGP_BUSY, BM_STATUS, the serial ROM's status bits and the pad readbacks read 0, the bus and ROM idle. The others
-keep what is written, and bus mastering ignores COMMAND [2] and BUS_MASTER_DIS.
+keep what is written. BUS_MASTER_DIS gates bus mastering (below).
 
 Notes:
 - Both BIOSes write BUS_CNTL 5133A3B0h (ROM ASIC_INIT_1): bus mastering on (BUS_MASTER_DIS 0), read and write
   combining, PREFETCH_MODE 3, read and write retries, RETRY_WS 3, MSTR_RD_MULT, MSTR_RD_LINE, RD_DISCARD_EN,
   MSTR_DISCONNECT_EN, READ_BURST. The 7000's then clears READ_COMBINE_EN. A dump reads 5133A3B0h.
+- Bus mastering needs COMMAND's BUS_MASTER_EN [2] set and BUS_MASTER_DIS clear (M6 RRG pp. 2-2, 2-10; PCI 2.2,
+  6.2.2); BUS_MASTER_DIS resets 1. Closed, nothing the chip does reaches the bus, the PCI GART's page table reads
+  included; video memory is reached. The CP holds before a packet it would fetch from the bus and goes on at the
+  COMMAND or BUS_CNTL write that opens both ([CP](ati-radeon-cp.md#cp-address-space); `bus_master_gate_tests`).
+- Traces: the machine BIOS writes COMMAND 87h at POST. ATI 4.13.7189 and Catalyst 6.2 (Windows 98), Catalyst
+  6.13.3276 and XP's in-box driver keep it, and write BUS_CNTL only with BUS_MASTER_DIS clear (5133A390h, 5133A1B0h,
+  5133A190h, 5133A1A0h, 5133A180h), before and after the CP starts. Linux KMS closes both only around a GPU reset
+  (r100_bm_disable, r100_enable_bm).
 - Linux and the DDX clear BUS_MASTER_DIS before the CP runs. BIOS_DIS_ROM must be clear for the ROM BAR to return
   the image; to read the ROM of a card the BIOS did not run, Linux sets SEPROM_CNTL1 SCK_PRESCALE 0Ch and clears
   BIOS_DIS_ROM (Linux radeon_bios.c).
@@ -501,7 +509,7 @@ MC address a ─┬─ in window(MC_FB_LOCATION)  → VRAM (a − start), wrappi
 ```
 
 Sources: M6 RRG pp. 2-66, 2-69; Linux r100_mc_program; model (`address_space_tests`, `r100_agp_tests`). The
-model tests the FB window first.
+model tests the FB window first. Every bus address waits while bus mastering is off ([Bus interface](#bus-interface)).
 
 | Who | MC_FB_LOCATION | MC_AGP_LOCATION | AGP_BASE |
 | --- | --- | --- | --- |
@@ -938,7 +946,7 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | Test | Checks |
 | --- | --- |
 | `config_tests` | 7000 header as lspci shows it, capability chain, BAR sizes, decode opening with COMMAND |
-| `r100_agp_tests` | 7200 header, AGP first, 512 KB BAR2 repeating, CFG_ATI_REV_ID 3, AGP_BASE [21:0] reading 0, the AGP window at AGP_BASE |
+| `r100_agp_tests` | 7200 header, AGP first, 512 KB BAR2 repeating, CFG_ATI_REV_ID 3, AGP_BASE [21:0] reading 0, the AGP window at AGP_BASE, out of reach with BUS_MASTER_DIS |
 | `mc_channel_tests` | the BIOS sizing walk on both boards at 32 and 64 MB, per channel and both channels |
 | `register_tests` | undeclared registers by lanes, MM_INDEX/MM_DATA with and without MM_APER, PLL_WR_EN, CLOCK_CNTL_INDEX mask, BIOS scratch, the configuration mirror, BAR0 wrapping |
 | `config_block_tests` | CONFIG apertures, read-only registers, CONFIG_CNTL and the VGA decode, HOST_PATH_CNTL mask, register aperture 1 |
@@ -958,6 +966,7 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | `memory_tests` | MC_STATUS 7, CONFIG_MEMSIZE high-word write and mask |
 | `mc_idle_tests` | MC_IDLE clear for a fill's time in the bandwidth model |
 | `master_abort_tests` | RECEIVED_MASTER_ABORT on an unclaimed bus-master read and write, W1C |
+| `bus_master_gate_tests` | BUS_MASTER_EN clear and BUS_MASTER_DIS set each stop bus reads, writes and GART table reads, video memory still reached; the CP's ring and an IB in the GART held, then run at the COMMAND or BUS_CNTL write that opens the gate |
 | `surface_tests` | Catalyst's macro-tiled desktop through SURFACE0, both apertures, tile-crossing accesses |
 | `surface_swap_tests` | surface and NONSURF byte swaps per aperture, a surface with PITCHSEL 0, translation off, bytes and words, a dword across a surface's end |
 | `surface_flags_tests` | SURFACE_ACCESS_FLAGS for a surface, NONSURF, LINEAR and the VGA window; the SURFn_INFO mirrors; SURFACE_ACCESS_CLR; moved bounds |
@@ -1013,7 +1022,10 @@ the renderer backend and does not affect this block.
 - The GART page table is read on every page access, no TLB.
 - Textures outside VRAM are copied in at each draw that samples them (`vid_ati_stage.c`).
 - GEN_INT_CNTL bit 31 is writable (Linux's VIDDMA enable); GUI_IDLE latches only at reset.
-- Bus mastering ignores COMMAND BUS_MASTER_EN and BUS_CNTL BUS_MASTER_DIS. Undeclared registers keep what is written.
+- With bus mastering off the CP holds before a packet on the bus; what cannot wait in the model (the engines and
+  DMA channels, which run their work at once, and the CP's RPTR and scratch copies) reads 0 from the bus and loses
+  its writes there, with no master abort. An address the GART would discard waits too: the gate comes first.
+- Undeclared registers keep what is written.
 - RBBM_SOFT_RESET is stored only, but for SOFT_RESET_CP ([CP](ati-radeon-cp.md)).
 - DMA tables run whole when written; DTAQ_AVAIL reads the full depth; the dword and 65,536-descriptor rules above.
 - SCLK and MCLK source code 7 (the other PLL) reads as that PLL divided by its own domain's code, so the 7200's

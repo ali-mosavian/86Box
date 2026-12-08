@@ -28,7 +28,9 @@
  *          The CP runs at the write that gives it work: CP_RB_WPTR,
  *          CP_IB_BUFSZ, or CSQ_MODE, ME_MODE or SOFT_RESET_CP turning
  *          it on. It runs whole packets; one whose last dword is not
- *          yet behind the write pointer waits for the next write.
+ *          yet behind the write pointer waits for the next write, and
+ *          one with a dword on the bus while the chip may not master it
+ *          for the write that lets it (vid_ati_radeon_mc.c).
  *          Packets run as C code, not as the micro engine's code, which
  *          its RAM only keeps, as the Rage 128's CCE does. The micro
  *          engine single stepping (ME_MODE 0) runs a packet each ME_STEP
@@ -259,6 +261,39 @@ stream_dword(const stream_t *s, uint32_t pos)
     return radeon_mc_swap(v, s->swap);
 }
 
+/* Whether n dwords of a memory stream from pos wait on the bus while the
+   chip may not master it (vid_ati_radeon_mc.c). */
+static int
+stream_held(const stream_t *s, uint32_t pos, uint32_t n)
+{
+    if (s->pio)
+        return 0;
+    while (n) {
+        const uint32_t i   = pos & s->mask;
+        const uint32_t run = MIN(n - 1, s->mask - i) + 1;
+
+        if (radeon_mc_held(s->dev, s->base + (i << 2), run << 2))
+            return 1;
+        pos += run;
+        n -= run;
+    }
+    return 0;
+}
+
+/* The dwords of the packet at the stream's position; 0 while they wait
+   on the bus: the CP fetches no packet it cannot fetch whole, and goes
+   on when bus mastering opens (radeon_cp_wait_check). */
+static uint32_t
+packet_dwords(const stream_t *s)
+{
+    uint32_t size;
+
+    if (stream_held(s, s->pos, 1))
+        return 0;
+    size = ati_pm4_size(stream_dword(s, s->pos));
+    return stream_held(s, s->pos, size) ? 0 : size;
+}
+
 static ati_pm4_got_t
 stream_get(void *priv, uint32_t *val)
 {
@@ -367,7 +402,9 @@ ib_go(radeon_t *dev)
         s.end = MIN(end, dev->cp.pio[1].put);
     dev->cp.ib_busy = 1;
     while (!stalled(dev) && (s.pos != s.end)) {
-        if ((s.end != end) && (ati_pm4_size(stream_dword(&s, s.pos)) > (s.end - s.pos)))
+        const uint32_t size = packet_dwords(&s);
+
+        if (!size || ((s.end != end) && (size > (s.end - s.pos))))
             break;
         (void) stream_get(&s, &hdr);
         ati_pm4_packet(&cp_ops, dev, &src, hdr, dev->cp.pl, RADEON_CP_PAYLOAD);
@@ -493,8 +530,8 @@ ring_go(radeon_t *dev, unsigned packets)
         s.end  = dev->cp.wptr & s.mask;
         if (s.pos == s.end)
             break;
-        size = ati_pm4_size(stream_dword(&s, s.pos));
-        if (size > ((s.end - s.pos) & s.mask))
+        size = packet_dwords(&s);
+        if (!size || (size > ((s.end - s.pos) & s.mask)))
             break;
         (void) stream_get(&s, &hdr);
         ati_pm4_packet(&cp_ops, dev, &src, hdr, dev->cp.pl, RADEON_CP_PAYLOAD);
