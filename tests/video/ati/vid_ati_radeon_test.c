@@ -2060,6 +2060,34 @@ hostdata_ring_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* RBBM_GUICNTL HOST_DATA_SWAP [1:0] swaps each dword written to the
+   host-data registers: 0AABBCCDDh becomes 0BBAADDCCh under 1, 0DDCCBBAAh
+   under 2 and 0CCDDAABBh under 3 (M6 RRG p. 2-81). A 32 bpp colour row of
+   one dword per mode, linear, 2560 bytes a line. */
+static void
+hostdata_swap_tests(void)
+{
+    static const uint32_t want[4] = { 0xaabbccdd, 0xbbaaddcc, 0xddccbbaa, 0xccddaabb };
+
+    open_decoded(NULL);
+    wr(RADEON_MC_FB_LOCATION, FB_LOC);
+    wr(0x16e0, HD_SURF);
+    wr(0x16e8, 0x1fff1fff);
+    wr(0x16cc, 0xffffffff);
+    wr(0x146c, 0x03cc36f0); /* defaults, no brush, 32 bpp, colour source, SRCCOPY, host data */
+    for (uint32_t m = 0; m < 4; m++) {
+        wr(0x172c, m);
+        wr(0x1438, m << 16);
+        wr(0x143c, (1u << 16) | 1);
+        wr(0x17e0, 0xaabbccdd);
+    }
+    wr(0x172c, 0);
+    gfx3d_guard_synchronize(dev->lane.guard);
+    for (uint32_t m = 0; m < 4; m++)
+        CHECK(vram32(m * 2560) == want[m]);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* SMALLTEXT (93h) as the micro engine build the driver loaded lays a
    glyph out (vid_ati_radeon_cp.c): GMC 73CC12FAh, an 8 bpp surface 256
    bytes wide at 135000h, a scissor, the colour, the baseline, then per
@@ -4762,6 +4790,7 @@ main(void)
     clut_tests();
     hostdata32_tests();
     hostdata_ring_tests();
+    hostdata_swap_tests();
     smalltext_tests();
     trans_blit_tests();
     mpeg_tests();

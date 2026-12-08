@@ -2534,7 +2534,7 @@ ati_2d_reg_write(ati_2d_t *e, uint32_t off, uint32_t val, uint32_t mask)
            set up by ati_2d_gui_op_run arrives here; the HOST_DATA_LAST
            write ends it and paints it. */
         case ATI_2D_HOST_DATA0 ... ATI_2D_HOST_DATA_LAST:
-            ati_2d_hostdata_word(e, off, val & mask);
+            ati_2d_hostdata_word(e, off, e->chip->host_word ? e->chip->host_word(e, val & mask) : (val & mask));
             return 1;
         case ATI_2D_DST_WIDTH_HEIGHT: /* w << 16 | h, starts the op (the X driver's fills) */
             e->gui_dst_w = ((val & mask) >> 16) & 0x3fff;

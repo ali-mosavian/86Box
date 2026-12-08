@@ -213,7 +213,7 @@ pattern x for its 8x8 fills (DDX radeon_accelfuncs.c).
 | Buffer | A ring of eight dwords: dword i of an operation goes to slot i mod 8. A new operation starts again at slot 0 and keeps the slots; an early HOST_DATA_LAST completes the operation from the slots in turn, wrapping; writes outside an operation are ignored. Fixture rows: AAh to EEh ended at dword 5 of 12 give AA BB CC DD EE 00 00 00 AA BB CC DD; then one dword, 55h, gives 55 BB CC DD EE 00 00 00 55 BB CC DD. | ati-tests host_data.c (a disabled test with its hardware fixture, host_data_256_bit_buffer); model test `hostdata_ring_tests` |
 | Direction | Right-to-left host data is undefined; bottom-to-top colour host data gives "strange results". Use DP_CNTL 3. | ati-tests host_data.c |
 | Position | DST_X and DST_Y are not advanced by a host-data or memory blit. | ati-tests host_data.c, rop3.c |
-| Byte swap | RBBM_GUICNTL HOST_DATA_SWAP [1:0] for big-endian hosts: 0 none, 1 16-bit, 2 32-bit, 3 half-dword. | DDX radeon_reg.h |
+| Byte swap | RBBM_GUICNTL HOST_DATA_SWAP [1:0] swaps each dword written to HOST_DATA0 to HOST_DATA_LAST, for big-endian hosts: 0 none, 1 16-bit (AABBCCDDh to BBAADDCCh), 2 32-bit (DDCCBBAAh), 3 half-dword (CCDDAABBh). | M6 RRG p. 2-81; DDX radeon_reg.h; model test `hostdata_swap_tests` |
 
 Bits a row: mono source 3, W; mono source 4, 8 × ceil(W / 8); colour, 8 × W × bytes a pixel.
 
@@ -400,7 +400,7 @@ radeon_commonfuncs.c, 6.9.0).
 | 17C0h | HOST_DATA0 | RW | — | [31:0] host data | M6 RRG p. 2-120 |
 | 17C4h-17DCh | HOST_DATA1-7 | W | — | [31:0] host data | M6 RRG pp. 2-121, 2-122 |
 | 17E0h | HOST_DATA_LAST | W | — | [31:0] last host data dword | M6 RRG p. 2-122 |
-| 172Ch | RBBM_GUICNTL | RW | 0 | [1:0] HOST_DATA_SWAP; kept, not acted on | DDX radeon_reg.h |
+| 172Ch | RBBM_GUICNTL | RW | 0 | [1:0] HOST_DATA_SWAP, the host-data dwords' byte swap | M6 RRG p. 2-81; DDX radeon_reg.h |
 | 1600h | DST_LINE_START | RW | — | x [13:0], y [29:16]; a write clears the pattern counter | M6 RRG p. 2-114 |
 | 1604h | DST_LINE_END | RW | — | x [13:0], y [29:16]; a write draws the line from START, then copies END to START | M6 RRG p. 2-114 |
 | 1608h | DST_LINE_PATCOUNT | RW | — | [4:0] line pattern counter, written after DST_LINE_START. RV200: [15:8] BRES_CNTL, written 55h | M6 RRG p. 2-115; DDX |
@@ -904,6 +904,7 @@ running ctest):
 | `hostdata32_tests` | The XP taskbar's colour HOSTDATA_BLT after a SET_SCISSORS: the default scissor applies |
 | `smalltext_tests` | SMALLTEXT with one header a glyph under a microcode build not known (Catalyst 6.2's layout), two under a build that takes two (7189's); a microcode write drops the build |
 | `hostdata_ring_tests` | The host-data ring: an operation HOST_DATA_LAST ends short completes from the slots, against ati-tests' fixture |
+| `hostdata_swap_tests` | RBBM_GUICNTL's four host-data swaps on the RRG's example dword |
 | `overlap_blit_tests` | Register-started copies over their own source in each DP_CNTL direction, against ati-tests' fixtures |
 | `trans_blit_tests` | Catalyst 6.11's TRANS_BITBLT: function 4 skips the key, 5 draws only the key, under a mask that leaves alpha out |
 | `engine_time_tests` | A 2D paint's engine time: RBBM_STATUS reads 80070140h until it is done |
@@ -975,7 +976,7 @@ measurement exists:
   CLUT source onto an 8 bpp destination, are not drawn.
 - The forms 11h to 18h and 1Ah to 1Ch and the DST_BRES_* lines are taken from the Rage 128. DST_WIDTH_BW is a fill.
 - Not modelled, kept as written: DST_LINE_START, DST_LINE_END and DST_LINE_PATCOUNT, DST_HEIGHT_WIDTH_8, DP_XOP,
-  DP_DST_ENDIAN, DP_SRC_ENDIAN, RBBM_GUICNTL's swap, DEFAULT2_PITCH_OFFSET, DEFAULT2_SC_BOTTOM_RIGHT, DSTCACHE_MODE,
+  DP_DST_ENDIAN, DP_SRC_ENDIAN, DEFAULT2_PITCH_OFFSET, DEFAULT2_SC_BOTTOM_RIGHT, DSTCACHE_MODE,
   the cache busy bits and sign-magnitude scissors.
 - Engine time is memory bytes at the MC's rate; no per-operation setup time.
 

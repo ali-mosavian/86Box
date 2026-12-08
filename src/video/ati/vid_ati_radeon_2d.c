@@ -40,6 +40,7 @@
  *          - Host data passes through a ring of eight dwords kept from op
             to op; an op HOST_DATA_LAST ends short takes the rest from
             the ring's slots in turn (ati-tests' host-data fixture [5]).
+            RBBM_GUICNTL HOST_DATA_SWAP swaps each host-data dword [1].
           - A source CLUT of 256 entries in the destination format
  *            translates an 8 bpp source, source datatype 5 (GMC bit 27
  *            GMC_SRC_DATATYPE2 and GMC_SRC_DATATYPE 1) [1]. It is
@@ -309,11 +310,20 @@ radeon_2d_glyph_headers(ati_2d_t *e)
     return radeon_cp_ucode_build(chip_dev(e))->glyph_headers;
 }
 
+/* RBBM_GUICNTL HOST_DATA_SWAP [1:0] swaps each host-data dword, the
+   four swaps the engines' fetches use [1]. */
+static uint32_t
+radeon_2d_host_word(ati_2d_t *e, uint32_t val)
+{
+    return radeon_mc_swap(val, ati_regs_stored(&chip_dev(e)->regs, RBBM_GUICNTL));
+}
+
 static const ati_2d_chip_t radeon_2d_chip = {
     .defaults_at_use   = 1,
     .scissor_exclusive = 1,
     .clr_cmp_4_unequal = 1,
     .hostdata_ring     = 1,
+    .host_word         = radeon_2d_host_word,
     .pitch_offset      = radeon_2d_pitch_offset,
     .window            = radeon_2d_window,
     .commit            = radeon_2d_commit,
@@ -429,8 +439,10 @@ static const ati_regs_block_t twod_blocks[] = {
 };
 
 /* What the engine keeps but does not act on: the second default
-   surface and scissor, which no driver traced so far uses, the
-   byte swaps of a big-endian host, and the destination cache's mode. */
+   surface and scissor, which no driver traced so far uses, the source
+   and destination byte swaps, and the destination cache's mode; and
+   RBBM_GUICNTL, whose host-data swap radeon_2d_host_word reads at each
+   host-data write. */
 static const ati_regs_def_t twod_defs[] = {
     { DEFAULT2_SC_BOTTOM_RIGHT, 0, 0x3fff3fff },
     { DEFAULT2_PITCH_OFFSET,    0, 0xffffffff },

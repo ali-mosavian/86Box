@@ -206,6 +206,9 @@ typedef struct ati_2d_chip_t {
        ati-tests' host_data_256_bit_buffer fixture), rather than drawing
        what came (the Rage 128: not measured). */
     int hostdata_ring;
+    /* A dword written to HOST_DATA0-7 or HOST_DATA_LAST as the chip's
+       byte swap for a big-endian host leaves it; NULL: as written. */
+    uint32_t (*host_word)(ati_2d_t *e, uint32_t val);
     /* Decodes a SRC_PITCH_OFFSET or DST_PITCH_OFFSET value into the side's
        surface. */
     void (*pitch_offset)(ati_2d_t *e, ati_2d_side_t side, uint32_t val);
