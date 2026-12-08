@@ -864,6 +864,7 @@ void ati_mark_changed(struct svga_t *svga, uint32_t vram_mask, uint32_t addr, ui
 #define ATI_OV0_VID_BUF_PITCH1      0x0464
 #define ATI_OV0_AUTO_FLIP_CNTL      0x0470
 #define ATI_OV0_DEINTERLACE_PATTERN 0x0474
+#define ATI_OV0_SUBMIT_HISTORY      0x0478 /* the Radeon's, read only */
 #define ATI_OV0_H_INC               0x0480
 #define ATI_OV0_STEP_BY             0x0484
 #define ATI_OV0_P1_H_ACCUM_INIT     0x0488
@@ -929,6 +930,7 @@ typedef struct ati_ov0_chip_t {
     uint32_t               pitch;         /* OV0_VID_BUF_PITCHn_VALUE: the pitch in bytes */
     uint32_t               pix_expand;    /* OV0_SCALE_CNTL: 15 and 16 bpp widen repeating their top bits; 0: always */
     uint32_t               flip_readback; /* OV0_REG_LOAD_CNTL: OV0_FLIP_READBACK, 0: none */
+    int                    submit_history; /* OV0_SUBMIT_HISTORY reads the last three fields submitted; 0: storage */
     void (*update)(void *priv);           /* the window or its enable in force changed */
     void (*flip_high)(void *priv);        /* OV0_FLIP went high at a vertical blank */
 } ati_ov0_chip_t;
@@ -952,10 +954,12 @@ typedef struct ati_ov0_t {
        the copy last changed: OV0_SOFT_BUF_NUM [2:0] and OV0_SOFT_BUF_ODD
        (bit 4) in flip_sel, the one before in cur_sel. pat_ptr is the
        deinterlace pattern entry in use, pat_rst set after a repeat field.
-       flip_taken is OV0_FLIP_READBACK: the last submitted flip was taken. */
+       flip_taken is OV0_FLIP_READBACK: the last submitted flip was taken.
+       prev_sel is the field before cur_sel, for OV0_SUBMIT_HISTORY. */
     uint32_t eof_toggle;
     uint32_t flip_sel;
     uint32_t cur_sel;
+    uint32_t prev_sel;
     uint32_t pat_ptr;
     int      pat_rst;
     int      flip_taken;

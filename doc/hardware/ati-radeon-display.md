@@ -897,7 +897,7 @@ Model rules (vid_ati_ov0.c, from the guide and the drivers' sequences):
 - Clearing the lock puts the programmed set in force, except the latched bits, which wait for the next vertical blank.
 - A change of OV0_AUTO_FLIP_CNTRL.SOFT_EOF_TOGGLE submits a flip: at the next unlocked vertical blank the scaler takes
   SOFT_BUF_NUM, SOFT_BUF_ODD and SOFT_REPEAT_FIELD for the next field and keeps the last three (NEXT, CURR, PREV,
-  readable in OV0_SUBMIT_HISTORY [2:0], [10:8], [18:16]).
+  readable in OV0_SUBMIT_HISTORY [2:0], [10:8], [18:16], each odd flag four bits up).
 - With STALL_GUI_UNTIL_FLIP, the engine's OV0_FLIP wait goes low at unlock and high at the vblank that takes it.
 - The overlay shows while OVERLAY_EN is set, SOFT_RESET is clear and the window has lines.
 
@@ -1341,6 +1341,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `overlay_tests` | OV0 resets, the 7189 lock and flip sequence, its LIN_TRANS, the window delay, graphics keys at 8 and 16 bpp, the RV100's S3.8 coefficients |
 | `overlay_gamma_tests` (called from `overlay_tests`) | The 7189 gamma 1.1 segments through the overlay |
 | `overlay_flip_readback_tests` | OV0_FLIP_READBACK 0 after reset |
+| `overlay_submit_history_tests` | OV0_SUBMIT_HISTORY after three flips, read only |
 | `irq_tests` | GEN_INT_CNTL and GEN_INT_STATUS as Linux drives them |
 | `trace_tests` | BOX_VIDEO_TRACE lines for MMIO, PLL and VGA accesses, and unclaimed registers |
 

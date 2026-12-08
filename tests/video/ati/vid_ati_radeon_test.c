@@ -2312,6 +2312,25 @@ overlay_flip_readback_tests(void)
     ati_radeon7200_agp_device.close(dev);
 }
 
+/* OV0_SUBMIT_HISTORY reads the last three fields submitted: NEXT at
+   [2:0], CURR at [10:8] and PREV at [18:16], each with its odd flag four
+   bits up (M6 RRG p. 2-240). It is read only. Buffers 1, 2 (odd) and 3,
+   each with OV0_SOFT_EOF_TOGGLE changed, taken at the write while
+   OV0_DOUBLE_BUFFER_REGS is clear. */
+static void
+overlay_submit_history_tests(void)
+{
+    static const uint32_t flips[3] = { 0x241, 0x212, 0x243 };
+
+    open_decoded_card(&ati_radeon7200_agp_device, NULL);
+    for (int i = 0; i < 3; i++)
+        wr(0x0470, flips[i]);
+    CHECK(rd(0x0478) == 0x00011203);
+    wr(0x0478, 0);
+    CHECK(rd(0x0478) == 0x00011203);
+    ati_radeon7200_agp_device.close(dev);
+}
+
 /* The memory controller as the video BIOS's memory init waits for it,
    powered up and idle, and CONFIG_MEMSIZE as POST leaves it: 0 until the
    BIOS writes the size's high word. */
@@ -7437,6 +7456,7 @@ main(void)
     crtc_reset_tests();
     overlay_tests();
     overlay_flip_readback_tests();
+    overlay_submit_history_tests();
     irq_tests();
     address_space_tests();
     master_abort_tests();

@@ -149,6 +149,7 @@ ov0_take_flip(ati_ov0_t *ov0)
     if (toggle == ov0->eof_toggle)
         return;
     ov0->eof_toggle = toggle;
+    ov0->prev_sel   = ov0->cur_sel;
     ov0->cur_sel    = ov0->flip_sel;
     ov0->flip_sel   = flip & (ATI_OV0_SOFT_BUF_NUM | ATI_OV0_SOFT_BUF_ODD);
     ov0->flip_taken = 1;
@@ -301,6 +302,14 @@ ati_ov0_read(ati_ov0_t *ov0, uint32_t off, uint32_t *val)
             *val |= ATI_OV0_VBLANK_DURING_LOCK;
         if (ov0->flip_taken)
             *val |= ov0->chip->flip_readback;
+        return 1;
+    }
+
+    /* The Radeon's read-only OV0_SUBMIT_HISTORY: the last three fields
+       submitted, NEXT, CURR and PREV, each its OV0_SOFT_BUF_NUM and
+       OV0_SOFT_BUF_ODD (M6 RRG: OV0_SUBMIT_HISTORY, p. 2-240). */
+    if ((off == ATI_OV0_SUBMIT_HISTORY) && ov0->chip->submit_history) {
+        *val = ov0->flip_sel | (ov0->cur_sel << 8) | (ov0->prev_sel << 16);
         return 1;
     }
 
@@ -736,8 +745,8 @@ ati_ov0_describe(const ati_ov0_t *ov0, const ati_ov0_scan_t *scan, gfx3d_overlay
        buffers, so directives 0 and 1 show Next and Curr as frames. That
        is modeled; with it, pattern 0, the reset value the DDX leaves in
        place, shows the newest buffer, and so does the Radeon's Windows 98
-       driver's AAAAAh, every entry 2. The model keeps no Prev record,
-       since no directive it shows reads one. A bobbed field labeled even
+       driver's AAAAAh, every entry 2. No directive the model shows
+       reads Prev, which only OV0_SUBMIT_HISTORY reports. A bobbed field labeled even
        by OV0_SOFT_BUF_ODD moves down half a source line when
        OV0_SHIFT_EVEN_DOWN is set, one labeled odd when OV0_SHIFT_ODD_DOWN
        is set (same SDK page; Multimedia supplement: OV0_AUTO_FLIP_CNTRL).

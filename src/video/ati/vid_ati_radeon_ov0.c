@@ -153,19 +153,20 @@ static const ati_ov0_field_t radeon_ov0_resets[] = {
 static void radeon_ov0_update(void *priv);
 
 static const ati_ov0_chip_t radeon_ov0_chip = {
-    .buffered      = radeon_ov0_buffered,
-    .nbuffered     = sizeof(radeon_ov0_buffered) / sizeof(radeon_ov0_buffered[0]),
-    .resets        = radeon_ov0_resets,
-    .nresets       = sizeof(radeon_ov0_resets) / sizeof(radeon_ov0_resets[0]),
-    .window        = 0x1fff1fff,
-    .p1_end        = 0x0fff,
-    .p23_end       = 0x07ff,
-    .buf_addr      = 0x07fffff0,
-    .pitch         = 0x000ffff0,
-    .pix_expand    = 0,
-    .flip_readback = 0x00000010,
-    .update        = radeon_ov0_update,
-    .flip_high     = NULL,
+    .buffered       = radeon_ov0_buffered,
+    .nbuffered      = sizeof(radeon_ov0_buffered) / sizeof(radeon_ov0_buffered[0]),
+    .resets         = radeon_ov0_resets,
+    .nresets        = sizeof(radeon_ov0_resets) / sizeof(radeon_ov0_resets[0]),
+    .window         = 0x1fff1fff,
+    .p1_end         = 0x0fff,
+    .p23_end        = 0x07ff,
+    .buf_addr       = 0x07fffff0,
+    .pitch          = 0x000ffff0,
+    .pix_expand     = 0,
+    .flip_readback  = 0x00000010,
+    .submit_history = 1,
+    .update         = radeon_ov0_update,
+    .flip_high      = NULL,
 };
 
 static uint32_t
