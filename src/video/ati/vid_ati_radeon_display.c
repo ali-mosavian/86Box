@@ -74,6 +74,7 @@
  *          core's palette lookup is the DAC's output: the palette, then
  *          DAC_EXT_CNTL's forced data and DAC_MACRO_CNTL's gun
  *          power-downs [1]; the cursor and the overlay escape them.
+ *          DAC_CRC_EN runs the DAC's CRC over a frame from VSYNC [1].
  *
  *          CRTC_MORE_CNTL's cut-off ends an extended mode's active area
  *          at a smaller panel's size [1].
@@ -81,7 +82,7 @@
  *          Not modelled: the hardware icon, CRTC2 and the secondary
  *          palette (DAC_CNTL2 PALETTE_ACCESS_CNTL), the aRGB 4444 and
  *          aIndex 88 depths (no gfx3d frame source), a display outside
- *          video memory and the DAC CRC.
+ *          video memory and DAC_CRC_FIELD.
  *
  *          Ported from the Rage 128's display (skiretic): the timings,
  *          palette, frame line, cursor and overscan are the shared ATI
@@ -91,7 +92,8 @@
  *
  *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
  *              RRG-216M6-00-01OEM Rev 0.01, August 2000: HTOTAL_CNTL
- *              (p. 2-45), DAC_CNTL (p. 2-151), DAC_EXT_CNTL (p. 2-155),
+ *              (p. 2-45), DAC_CNTL (pp. 2-151, 2-152), DAC_EXT_CNTL and
+ *              DAC_CRC_SIG1/2 (p. 2-155),
  *              DAC_CNTL2 (p. 2-157), DAC_MACRO_CNTL (p. 2-159),
  *              GRPH_BUFFER_CNTL (p. 2-163), CRTC_H_TOTAL_DISP to
  *              CRTC_PITCH (pp. 2-200 to 2-207), CRTC_MORE_CNTL (p.
@@ -162,6 +164,8 @@
 #define DAC_PDWN             0x00008000
 #define CRT_SENSE            0x00010000
 #define CRT_DETECTION_ON     0x00020000
+#define DAC_CRC_CONT_EN      0x00040000
+#define DAC_CRC_EN           0x00080000
 #define DAC_MASK_SHIFT       24
 #define DAC_CNTL_RW          0xff7ee70f
 #define DAC_CNTL2_RW         0x007e40a3
@@ -170,6 +174,14 @@
 #define DAC_FORCE_DATA_SEL   6 /* [7:6]: R, G, B or all three */
 #define DAC_FORCE_DATA_SHIFT 8 /* [17:8], 10 bits */
 #define DAC_EXT_CNTL_RW      0x0003fff3
+
+/* The DAC CRC's states, and each data signature's start (the controls'
+   has six bits) [1]. */
+#define CRC_IDLE    0
+#define CRC_ARMED   1 /* DAC_CRC_EN set: it starts at the next VSYNC */
+#define CRC_RUNNING 2
+#define CRC_HOLDING 3 /* a one-shot's results, until DAC_CRC_EN is cleared */
+#define CRC_START   0x3ff
 
 /* DAC_MACRO_CNTL [1]. */
 #define DAC_PDWN_SHIFT       16 /* DAC_PDWN_R, then _G and _B */
@@ -399,6 +411,97 @@ stereo_sync(const radeon_t *dev)
         default:
             return 0;
     }
+}
+
+/* One pixel clock of an n-bit DAC CRC s on input d [1]: bits n-1:1 take
+   bits n-2:0 XOR d's, bit 0 the top bit XOR bit tap XOR d's bit 0. */
+static uint32_t
+crc_step(uint32_t s, uint32_t d, unsigned n, unsigned tap)
+{
+    return (((s << 1) ^ d) & ((1u << n) - 2)) | (((s >> (n - 1)) ^ (s >> tap) ^ d) & 1);
+}
+
+/* The DAC CRC of the frame ending at this VSYNC [1]: from the first pixel
+   of the line where VSYNC went active, vtotal lines of htotal pixel
+   clocks. The data is what the core drew (graphics, cursor, overlay) in
+   the active area, the border colour in the border and 0 in the blank;
+   its 8 bits a channel are the 10-bit input's top bits. The controls are
+   not-blank, display enable, the HSYNC and VSYNC pulses, AUXWIN (0) and
+   STEREOSYNC. The border's left and top parts end the line and the
+   frame. The drawn frame is read as the Rage 128's DAC CRC reads it
+   (vid_ati_rage128_display.c rage128_dac_crc_capture). */
+static void
+crc_capture(radeon_t *dev)
+{
+    const svga_t   *svga   = &dev->svga;
+    const bitmap_t *bm     = svga->monitor->target_buffer;
+    const uint32_t  ext    = stored(dev, RADEON_CRTC_EXT_CNTL);
+    const uint32_t  hsw    = stored(dev, RADEON_CRTC_H_TOTAL_DISP + 4);
+    const int       htotal = svga->htotal * 8;
+    const int       vtotal = svga->vtotal;
+    const int       hs     = (int) (hsw & 0x1fff) % htotal; /* H_SYNC_STRT_CHAR and _PIX */
+    const int       hwid   = (ext & CRTC_HSYNC_DIS) ? 0 : (int) ((hsw >> 16) & 0x3f) * 8;
+    const int       vs     = (svga->vsyncstart - 1) % vtotal;
+    const int       vwid   = (ext & CRTC_VSYNC_DIS) ? 0 : (int) ((stored(dev, RADEON_CRTC_H_TOTAL_DISP + 12) >> 16) & 0x1f);
+    const int       left   = (int) dev->disp.left;
+    const int       top    = (int) dev->disp.top;
+    const int       right  = MAX(svga->monitor->mon_overscan_x - left, 0);
+    const int       bottom = MAX(svga->monitor->mon_overscan_y - top, 0);
+    const uint32_t  stereo = stereo_sync(dev) ? 0x20 : 0;
+    uint32_t        crc[4] = { CRC_START, CRC_START, CRC_START, CRC_START >> 4 }; /* blue, green, red, controls */
+
+    for (int n = 0; n < vtotal; n++) {
+        const int       y      = (vs + n) % vtotal;
+        const int       row    = dev->disp.shown && ((y < svga->dispend + bottom) || (y >= vtotal - top));
+        const int       de_row = dev->disp.shown && (y < svga->dispend);
+        const int       b_y    = y + svga->y_add;
+        const uint32_t *line   = (de_row && bm && (b_y >= 0) && (b_y < bm->h)) ? bm->line[b_y] : NULL;
+        const uint32_t  vsync  = (((y - vs + vtotal) % vtotal) < vwid) ? 8 : 0;
+
+        for (int x = 0; x < htotal; x++) {
+            const int de  = de_row && (x < svga->hdisp);
+            const int vis = row && ((x < svga->hdisp + right) || (x >= htotal - left));
+            const int b_x = x + svga->x_add;
+            uint32_t  px  = 0;
+
+            if (de)
+                px = (line && (b_x >= 0) && (b_x < bm->w)) ? line[b_x] : 0;
+            else if (vis)
+                px = svga->overscan_color;
+            for (unsigned c = 0; c < 3; c++)
+                crc[c] = crc_step(crc[c], ((px >> (8 * c)) & 0xff) << 2, 10, 2);
+            crc[3] = crc_step(crc[3], vis | (de << 1) | ((((x - hs + htotal) % htotal) < hwid) ? 4 : 0) | vsync | stereo, 6, 0);
+        }
+    }
+    dev->disp.crc_sig[0] = crc[1] << 16 | crc[0];
+    dev->disp.crc_sig[1] = crc[3] << 16 | crc[2];
+}
+
+/* DAC_CRC_EN set arms the CRC for the next VSYNC; clear, it resets the
+   CRC, and the signatures read their reset 0 [1]. */
+static void
+crc_control(radeon_t *dev, uint32_t was)
+{
+    if (!(stored(dev, RADEON_DAC_CNTL) & DAC_CRC_EN)) {
+        dev->disp.crc_state  = CRC_IDLE;
+        dev->disp.crc_sig[0] = 0;
+        dev->disp.crc_sig[1] = 0;
+    } else if (!(was & DAC_CRC_EN))
+        dev->disp.crc_state = CRC_ARMED;
+}
+
+/* The CRC runs from one VSYNC to the next, once, or each frame with
+   DAC_CRC_CONT_EN [1], over an extended mode's raster (modelled). */
+static void
+crc_vsync(radeon_t *dev)
+{
+    if (dev->disp.crc_state == CRC_RUNNING) {
+        if (extended(dev))
+            crc_capture(dev);
+        if (!(stored(dev, RADEON_DAC_CNTL) & DAC_CRC_CONT_EN))
+            dev->disp.crc_state = CRC_HOLDING;
+    } else if (dev->disp.crc_state == CRC_ARMED)
+        dev->disp.crc_state = CRC_RUNNING;
 }
 
 /* Where the display scans from: DISPLAY_BASE_ADDR + the offset taken, or
@@ -729,6 +832,7 @@ radeon_vsync(svga_t *svga)
     const int vline = (int) (stored(dev, RADEON_CRTC_VLINE_CRNT_VLINE) & CRTC_VLINE);
 
     if (!crtc_held(dev)) {
+        crc_vsync(dev);
         dev->disp.frame = (dev->disp.frame + 1) & CRTC_FRAME_COUNT;
         radeon_irq_raise(dev, RADEON_INT_VSYNC);
         if (stored(dev, RADEON_CRTC_OFFSET_CNTL) & CRTC_STEREO_OFFSET_EN)
@@ -880,6 +984,10 @@ display_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t *val)
         case RADEON_CUR_HORZ_VERT_OFF:
             *val = ati_cursor_regs_read(&dev->disp.cur, (ati_cursor_reg_t) ((off - RADEON_CUR_OFFSET) >> 2));
             return 1;
+        case RADEON_DAC_CRC_SIG1:
+        case RADEON_DAC_CRC_SIG1 + 4:
+            *val = dev->disp.crc_sig[(off - RADEON_DAC_CRC_SIG1) >> 2];
+            return 1;
         default:
             return 0;
     }
@@ -900,11 +1008,16 @@ display_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
                 svga->crtcreg = (val >> VCRTC_IDX_SHIFT) & VCRTC_IDX;
             break;
         case RADEON_DAC_CNTL:
-            ati_regs_store(regs, off, val, mask);
-            if (mask & (0xffu << DAC_MASK_SHIFT))
-                svga->dac_mask = (uint8_t) (val >> DAC_MASK_SHIFT);
-            dac_width(dev);
-            break;
+            {
+                const uint32_t was = stored(dev, off);
+
+                ati_regs_store(regs, off, val, mask);
+                if (mask & (0xffu << DAC_MASK_SHIFT))
+                    svga->dac_mask = (uint8_t) (val >> DAC_MASK_SHIFT);
+                dac_width(dev);
+                crc_control(dev, was);
+                break;
+            }
         case RADEON_CRTC_STATUS:
             if (val & CRTC_VBLANK_SAVE)
                 dev->disp.vblank_save = 0;
@@ -985,6 +1098,7 @@ static const ati_regs_block_t display_blocks[] = {
     { RADEON_CRTC_MORE_CNTL,    RADEON_DAC_EXT_CNTL,      display_read, display_write },
     { RADEON_FP_HORZ_STRETCH,   RADEON_FP_VERT_STRETCH,   display_read, display_write },
     { RADEON_DAC_MACRO_CNTL,    RADEON_DAC_MACRO_CNTL,    display_read, display_write },
+    { RADEON_DAC_CRC_SIG1,      RADEON_DAC_CRC_SIG1 + 4,  display_read, display_write },
 };
 
 /* Reset values and writable bits [1]. */
@@ -1100,6 +1214,9 @@ radeon_display_reset(radeon_t *dev)
     dev->disp.vblank_save       = 0;
     dev->disp.frame             = 0;
     dev->disp.cur_en            = 0;
+    dev->disp.crc_state         = CRC_IDLE;
+    dev->disp.crc_sig[0]        = 0;
+    dev->disp.crc_sig[1]        = 0;
     dev->svga.dac_mask          = 0xff;
     dac_width(dev);
     dac_lookup(dev);

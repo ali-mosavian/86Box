@@ -425,7 +425,7 @@ DAC_MASK from the VGA pel mask. Model mask FF7EE70Fh. M6 RRG p. 2-151.
 | 16 | DAC_CRT_SENSE | 0 | Read-only monitor sense: 1 connected; the model reads 1 while CRT_DETECTION_ON is set |
 | 17 | DAC_CRT_DETECTION_ON | 0 | Monitor detection on |
 | 18 | DAC_CRC_CONT_EN | 0 | CRC every frame instead of once |
-| 19 | DAC_CRC_EN | 0 | CRC of the DAC input from the next vblank |
+| 19 | DAC_CRC_EN | 0 | CRC of the DAC input from the next VSYNC; clear resets it |
 | 20 | DAC_CRC_FIELD | 0 | Field polarity for interlaced one-shot CRC |
 | [22:21] | DAC_LUT_COUNTER_LIMIT | 0 | Palette access hiding timeout |
 | 23 | DAC_LUT_READ_SEL | 0 | Host palette reads from the secondary palette |
@@ -434,6 +434,25 @@ DAC_MASK from the VGA pel mask. Model mask FF7EE70Fh. M6 RRG p. 2-151.
 The Linux and DDX mode sets write DAC_CNTL with DAC_MASK FFh, DAC_VGA_ADR_EN and DAC_8BIT_EN, keeping RANGE and
 BLANKING (Linux radeon_legacy_encoders.c, DDX legacy_output.c). The model blanks the display, border included, while
 DAC_PDWN is set, in VGA and extended modes alike.
+
+### DAC CRC
+
+DAC_CRC_EN starts a CRC of the DAC's input (graphics, cursor, overlay, border) at the first pixel of the line where
+VSYNC goes active and runs it a frame; DAC_CRC_CONT_EN repeats it each frame. One-shot results hold until DAC_CRC_EN is
+cleared (pp. 2-151, 2-152). DAC_CRC_SIG1 (D18h) holds blue [9:0] and green [25:16], DAC_CRC_SIG2 (D1Ch) red [9:0] and
+the controls [21:16] (p. 2-155). Each pixel clock, from all ones:
+
+```text
+CRC(n-1:1) = CRC(n-2:0) ^ d(n-1:1)
+CRC(0)     = CRC(n-1) ^ CRC(2) ^ d(0)      data, n = 10
+CRC(0)     = CRC(5) ^ CRC(0) ^ d(0)        controls, n = 6
+controls   = not blank, display enable, HSYNC, VSYNC, AUXWIN, STEREOSYNC (bits 0 to 5)
+```
+
+The model walks an extended mode's vtotal lines of htotal pixels from the VSYNC line at each VSYNC: the frame the core
+drew in the active area, the border colour in the border, 0 in the blank; each 8-bit channel is the 10-bit input's top
+bits. The signatures read 0 while DAC_CRC_EN is clear. Linux names a DAC_CRC_SIG at 2CCh with no layout; it stays
+storage.
 
 ### DAC_EXT_CNTL (MMIO 280h)
 
@@ -1309,6 +1328,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `vga_dac_tests` | The VGA DAC port's 8-bit RAMDAC and its 6-bit shift by DAC_8BIT_EN, from reset |
 | `vga_dac_gate_tests` | 3C7h to 3C9h closed in an extended mode without DAC_VGA_ADR_EN, open with it and in VGA modes; 3C6h open |
 | `palette_index_tests` | PALETTE_INDEX's one index: byte writes of either field, a write of both, data accesses moving it |
+| `dac_crc_tests` | The CRC's recurrence and window on a black frame, a red pixel and a border; one-shot and continuous runs; DISPLAY_DIS, the sync widths and STEREOSYNC in the controls; a reset |
 | `dac_output_tests` | Forced DAC data on each channel selection; each gun powered down; palette writes under them; VGA and extended borders; DAC_MACRO_CNTL's reset and mask; a reset |
 | `display_fifo_tests` | GRPH_BUFFER_CNTL's reset and its hardwired bits |
 | `overlay_tests` | OV0 resets, the 7189 lock and flip sequence, its LIN_TRANS, the window delay, graphics keys at 8 and 16 bpp, the RV100's S3.8 coefficients |
@@ -1335,6 +1355,7 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
 | Cursor | How CUR_MODE 1's AND bit and mode 3's alpha combine with the screen; Catalyst's CUR_HORZ_VERT_OFF 200020h with mode 1 | Guide gives formats only |
 | DAC comparator | Real thresholds and settle time | The model reads forced channels as 1 |
 | GRPH_BUFFER_CNTL | Underflow behaviour | Not modelled |
+| DAC CRC | Which signature registers the R100 has (Linux 2CCh, M6 D18h/D1Ch); the data in the blank; the 10-bit input's low bits; sync polarity in the controls | Guide gives the recurrence and the window only |
 | OV0 gamma | The hard-coded curves; GAMMA_3C0_3FF's base at 380h | Inferred from resets and the DDX segments |
 | LIN_TRANS | Whether the R100 uses the S3.11 low bits | The DDX and ATI's driver write them; the guide says S3.8 |
 | OV0 filters | Hard-coded taps, rounding, the two-tap blend, the accumulator origin; which phases the swapped COEF_1 to _3 serve (guide: 5/8, 6/8, 7/8; mirroring: 7/8, 6/8, 5/8) | No document, or the guide's pairing is not a mirror |
@@ -1348,6 +1369,8 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
 
 - One offset lock bit shared by CRTC_OFFSET, CRTC_OFFSET_RIGHT and CRTC_OFFSET_CNTL. CUR_OFFSET is not held to
   CRTC_VSTAT_MODE's point.
+- The DAC CRC's raster: the border's left and top parts end the line and the frame, HSYNC and VSYNC count high
+  during their pulses whatever their polarity, AUXWIN is 0, and interlaced fields are not told apart.
 - The DAC's forcing and gun power-downs act through the core's palette lookup, so the cursor and the overlay escape
   them.
 - CRTC_MORE_CNTL's cut-off shortens the extended CRTC's display fields, so the frame and its vertical blank end at the
@@ -1362,7 +1385,7 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
   registers read the vertical counter as CRTC_V_DISP.
 - Interlaced vertical counts are whole-frame and halved per field; the horizontal blank is the sync pulse.
 - Not modelled: the hardware icon, CRTC2 and the secondary palette, aRGB4444 and aIndex88, a display outside
-  video memory, the DAC CRC, CRTC_MORE_CNTL's retrace modes, auto-centring and stretch, the display FIFO, HTOTAL_CNTL's PLL slip, the FP, TMDS,
+  video memory, DAC_CRC_FIELD, CRTC_MORE_CNTL's retrace modes, auto-centring and stretch, the display FIFO, HTOTAL_CNTL's PLL slip, the FP, TMDS,
   LVDS and TV blocks, the DVI I2C master, CRTC_GUI_TRIG_VLINE's stall.
 - Cursor mode 1: an AND bit of 0 shows the colour, 1 XORs it onto the screen, as a Windows colour cursor's AND and
   XOR masks combine. Mode 3 blends by alpha, rounding down. Modes 4 to 7 show nothing.

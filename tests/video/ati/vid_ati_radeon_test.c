@@ -1730,6 +1730,114 @@ dac_output_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* The DAC's CRC [M6 RRG pp. 2-152, 2-155]: DAC_CRC_EN starts it at the
+   first pixel of the line where VSYNC goes active, for one frame, or for
+   each with DAC_CRC_CONT_EN. DAC_CRC_SIG1 holds blue [9:0] and green
+   [25:16], DAC_CRC_SIG2 red [9:0] and the controls [21:16]; each starts
+   at all ones and takes, a pixel clock, CRC(9:1) = CRC(8:0) ^ d(9:1) and
+   CRC(0) = CRC(9) ^ CRC(2) ^ d(0). One-shot results hold until DAC_CRC_EN
+   is cleared. */
+static uint32_t
+crc10(uint32_t s, uint32_t d, unsigned n)
+{
+    while (n--)
+        s = (((s << 1) ^ d) & 0x3fe) | (((s >> 9) ^ (s >> 2) ^ d) & 1);
+    return s;
+}
+
+static void
+dac_crc_tests(void)
+{
+    const unsigned clocks = 800 * 525;
+    const unsigned before = 800 * (525 - 489); /* the lines from VSYNC on */
+    const uint32_t black  = crc10(0x3ff, 0, clocks);
+    const uint32_t red    = crc10(crc10(crc10(0x3ff, 0, before), 0xff << 2, 1), 0, clocks - before - 1);
+    bitmap_t      *bm;
+    uint32_t       ctl;
+    uint32_t       blue;
+
+    open_decoded(NULL);
+    bm = target_alloc();
+    wr(RADEON_CRTC_H_TOTAL_DISP, 0x004f0063);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 4, 0x008c0290);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 8, 0x01df020c);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 12, 0x008201e9);
+    wr(RADEON_CRTC_GEN_CNTL, 0x03000200);
+    retrace();
+    CHECK(rd(RADEON_DAC_CRC_SIG1) == 0 && rd(RADEON_DAC_CRC_SIG1 + 4) == 0);
+    wr(RADEON_DAC_CRC_SIG1, 0xffffffff);
+    CHECK(rd(RADEON_DAC_CRC_SIG1) == 0);
+
+    /* A black frame, then one red pixel. */
+    wr(RADEON_DAC_CNTL, rd(RADEON_DAC_CNTL) | 0x80000);
+    retrace();
+    CHECK(rd(RADEON_DAC_CRC_SIG1) == 0);
+    retrace();
+    CHECK(rd(RADEON_DAC_CRC_SIG1) == (black << 16 | black) && (rd(RADEON_DAC_CRC_SIG1 + 4) & 0x3ff) == black);
+    ctl = rd(RADEON_DAC_CRC_SIG1 + 4) >> 16;
+    CHECK(ctl != 0 && ctl <= 0x3f);
+    bm->line[dev->svga.y_add][dev->svga.x_add] = 0x00ff0000;
+    retrace();
+    CHECK(rd(RADEON_DAC_CRC_SIG1 + 4) == (ctl << 16 | black));
+    wr(RADEON_DAC_CNTL, rd(RADEON_DAC_CNTL) & ~0x80000);
+    CHECK(rd(RADEON_DAC_CRC_SIG1) == 0 && rd(RADEON_DAC_CRC_SIG1 + 4) == 0);
+    wr(RADEON_DAC_CNTL, rd(RADEON_DAC_CNTL) | 0xc0000);
+    retrace();
+    retrace();
+    CHECK(rd(RADEON_DAC_CRC_SIG1) == (black << 16 | black) && rd(RADEON_DAC_CRC_SIG1 + 4) == (ctl << 16 | red));
+
+    /* Continuous: each frame. DISPLAY_DIS blanks the data and the
+       controls' blank signals; a wider HSYNC changes the controls only. */
+    bm->line[dev->svga.y_add][dev->svga.x_add] = 0;
+    retrace();
+    CHECK(rd(RADEON_DAC_CRC_SIG1 + 4) == (ctl << 16 | black));
+    bm->line[dev->svga.y_add][dev->svga.x_add] = 0x00ff0000;
+    wr(RADEON_CRTC_EXT_CNTL, 0x400);
+    retrace();
+    CHECK((rd(RADEON_DAC_CRC_SIG1 + 4) & 0x3ff) == black && (rd(RADEON_DAC_CRC_SIG1 + 4) >> 16) != ctl);
+    wr(RADEON_CRTC_EXT_CNTL, 0);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 4, 0x008d0290);
+    retrace();
+    CHECK(rd(RADEON_DAC_CRC_SIG1 + 4) != (ctl << 16 | red) && (rd(RADEON_DAC_CRC_SIG1 + 4) & 0x3ff) == red);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 4, 0x008c0290);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 12, 0x008301e9);
+    retrace();
+    CHECK(rd(RADEON_DAC_CRC_SIG1 + 4) != (ctl << 16 | red) && (rd(RADEON_DAC_CRC_SIG1 + 4) & 0x3ff) == red);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 12, 0x008201e9);
+    wr(RADEON_CRTC_OFFSET_CNTL, rd(RADEON_CRTC_OFFSET_CNTL) | 0x80000); /* STEREOSYNC high */
+    retrace();
+    CHECK(rd(RADEON_DAC_CRC_SIG1 + 4) != (ctl << 16 | red) && (rd(RADEON_DAC_CRC_SIG1 + 4) & 0x3ff) == red);
+    wr(RADEON_CRTC_OFFSET_CNTL, rd(RADEON_CRTC_OFFSET_CNTL) & ~0x80000);
+    retrace();
+    CHECK(rd(RADEON_DAC_CRC_SIG1 + 4) == (ctl << 16 | red));
+
+    /* A blue border a character wide each side: after the active area,
+       and before the next line's. */
+    wr(RADEON_OVR_CLR, 0x000000ff);
+    wr(RADEON_OVR_WID_LEFT_RIGHT, 0x00010001);
+    retrace();
+    blue = 0x3ff;
+    for (unsigned n = 0; n < 525; n++)
+        for (unsigned x = 0; x < 800; x++)
+            blue = crc10(blue, (((489 + n) % 525 < 480) && ((x >= 640 && x < 648) || (x >= 792))) ? 0xff << 2 : 0, 1);
+    CHECK(rd(RADEON_DAC_CRC_SIG1) == (black << 16 | blue));
+    wr(RADEON_CRTC_EXT_CNTL, 0x400);
+    retrace();
+    CHECK(rd(RADEON_DAC_CRC_SIG1) == (black << 16 | black));
+
+    /* A reset stops it. */
+    ati_radeon7000_pci_device.reset(dev);
+    CHECK(rd(RADEON_DAC_CRC_SIG1) == 0 && rd(RADEON_DAC_CRC_SIG1 + 4) == 0);
+    wr(RADEON_CRTC_H_TOTAL_DISP, 0x004f0063);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 8, 0x01df020c);
+    wr(RADEON_CRTC_GEN_CNTL, 0x03000200);
+    retrace();
+    retrace();
+    CHECK(rd(RADEON_DAC_CRC_SIG1) == 0 && rd(RADEON_DAC_CRC_SIG1 + 4) == 0);
+    target_free(bm);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* PALETTE_INDEX: one internal index, which W_INDEX and R_INDEX both
    read; a byte write of either sets it, a write of both sets the write
    index's, and each PALETTE_DATA or PALETTE_30_DATA access moves it on
@@ -6773,6 +6881,7 @@ main(void)
     vga_dac_gate_tests();
     palette_index_tests();
     dac_output_tests();
+    dac_crc_tests();
     display_fifo_tests();
     crtc_reset_tests();
     overlay_tests();

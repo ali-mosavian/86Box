@@ -162,6 +162,7 @@
 #define RADEON_CP_CSQ_APER_PRIMARY     0x1000 /* to 11FCh */
 #define RADEON_CP_CSQ_APER_INDIRECT    0x1300 /* to 13FCh */
 #define RADEON_DAC_MACRO_CNTL          0x0d04
+#define RADEON_DAC_CRC_SIG1            0x0d18 /* then DAC_CRC_SIG2 */
 #define RADEON_RBBM_STATUS             0x0e40
 #define RADEON_RBBM_CNTL_MIRROR        0x0e44
 #define RADEON_RBBM_SOFT_RESET_MIRROR  0x0e48
@@ -430,6 +431,8 @@ typedef struct radeon_t {
         int               shown; /* the extended display scans out: radeon_render draws its lines */
         uint32_t          left;  /* the border's left width and top height */
         uint32_t          top;
+        int               crc_state;   /* the DAC CRC: idle, armed, running or holding */
+        uint32_t          crc_sig[2];  /* DAC_CRC_SIG1 and DAC_CRC_SIG2 */
         pc_timer_t        vline_timer; /* CRTC_VLINE's line */
         pc_timer_t        take_timer;  /* the retrace's last line, where CRTC_VSTAT_MODE 0x takes the offset */
     } disp;                            /* vid_ati_radeon_display.c */
