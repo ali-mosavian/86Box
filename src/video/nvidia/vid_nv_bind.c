@@ -43,20 +43,32 @@ nv_bind_update(nv_t *d, unsigned subchannel, unsigned field, uint32_t mask, uint
 
 /* A bind replaces the `mask` bits of word `field` with `value`, also when the bound object has the wrong class
    (`wrong`): PGRAPH takes it as if the class were right. With DEBUG_3 bit 23 (DMA_CHECK_ENABLE) set, a wrong one
-   raises DATA_ERROR instead and leaves the context cache alone; NV5 has written the word to RAMIN first (envytools'
-   hwtest nv04_pgraph_set_ctx, MthdCtxSurf2D and MthdDmaNotify). */
+   raises DATA_ERROR instead and leaves the context cache alone; NV5 has written the word to RAMIN first. A notifier
+   bind while a Celsius warning is armed (`in_use`) writes RAMIN, unless the class check failed first, then raises
+   NOTIFY_IN_USE and leaves the cache alone (envytools' hwtest nv04_pgraph_set_ctx, MthdCtxSurf2D and MthdDmaNotify,
+   nvhw pgraph_grobj_set_dma_pre and _post). */
 static void
-nv_bind_checked(nv_t *d, unsigned subchannel, int wrong, unsigned field, uint32_t mask, uint32_t value)
+nv_bind_store(nv_t *d, unsigned subchannel, int wrong, int in_use, unsigned field, uint32_t mask, uint32_t value)
 {
-    if (!wrong || !(d->graph.debug[3] & NV4_PGRAPH_DEBUG_3_DMA_CHECK)) {
+    const int refused = wrong && (d->graph.debug[3] & NV4_PGRAPH_DEBUG_3_DMA_CHECK);
+    if (!refused && !in_use) {
         nv_bind_update(d, subchannel, field, mask, value);
         return;
     }
-    if (d->chip->graph_bind_stores_first) {
+    if (!refused || d->chip->graph_bind_stores_first) {
         const uint32_t address = nv_ramin_address(d, ((nv_pgraph_object(d, subchannel)[3] & 0xffff) << 4) + field * 4);
         nv_pfb_vram_writel(d, address, (nv_pfb_vram_readl(d, address) & ~mask) | value);
     }
-    nv_pgraph_error(d, NV4_PGRAPH_DATA_ERROR);
+    if (in_use)
+        nv_pgraph_error(d, NV4_PGRAPH_NOTIFY_IN_USE);
+    if (refused)
+        nv_pgraph_error(d, NV4_PGRAPH_DATA_ERROR);
+}
+
+static void
+nv_bind_checked(nv_t *d, unsigned subchannel, int wrong, unsigned field, uint32_t mask, uint32_t value)
+{
+    nv_bind_store(d, subchannel, wrong, 0, field, mask, value);
 }
 
 /* The TNT's PATCH (10Ch; envytools' MthdPatch). Value 0 with DEBUG_1 bit 8 set clears PATCH_VALID (word A bit 24) in
@@ -94,7 +106,10 @@ nv_bind_dma(nv_t *d, unsigned subchannel, unsigned slot, unsigned expected, uint
         instance = 0;
 
     switch (slot) {
-        case NV_BIND_NOTIFIER: nv_bind_checked(d, subchannel, wrong, 1, 0xffff0000u, instance << 16); break;
+        case NV_BIND_NOTIFIER:
+            nv_bind_store(d, subchannel, wrong, (d->graph.notify & NV10_NOTIFY_WARNING_ARMED) != 0, 1, 0xffff0000u,
+                          instance << 16);
+            break;
         case NV_BIND_DMA_A: nv_bind_checked(d, subchannel, wrong, 2, 0xffff, instance); break;
         case NV_BIND_DMA_B: nv_bind_checked(d, subchannel, wrong, 2, 0xffff0000u, instance << 16); break;
         default: nv_bind_checked(d, subchannel, wrong, 2, UINT32_MAX, instance); break;

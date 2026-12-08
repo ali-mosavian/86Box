@@ -40,7 +40,8 @@
 #define NV4_PGRAPH_PATCH_EXCEPTION 0x400u /* NSOURCE: a 2D object drew without PATCH_VALID (TNT family) */
 #define NV4_PGRAPH_STATE_INVALID 0x800u /* NSOURCE: a method arrived without the state it needs */
 #define NV4_PGRAPH_DOUBLE_NOTIFY 0x1000u /* NSOURCE: a NOTIFY while one is armed */
-#define NV4_PGRAPH_STATE_IN_USE 0x0800u /* NSTATUS of a DOUBLE_NOTIFY */
+#define NV4_PGRAPH_NOTIFY_IN_USE 0x2000u /* NSOURCE: a DMA_NOTIFY while a Celsius warning is armed */
+#define NV4_PGRAPH_STATE_IN_USE 0x0800u /* NSTATUS of a DOUBLE_NOTIFY or NOTIFY_IN_USE */
 #define NV4_PGRAPH_INVALID_STATE 0x1000u /* NSTATUS of a STATE_INVALID */
 #define NV4_PGRAPH_BAD_ARGUMENT 0x2000u /* NSTATUS of a DATA_ERROR */
 #define NV4_PGRAPH_PROTECTION_FAULT 0x4000u /* NSTATUS of an ILLEGAL_MTHD */

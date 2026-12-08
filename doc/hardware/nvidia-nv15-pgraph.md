@@ -453,7 +453,7 @@ reprogram PGRAPH after it.
 | 10 | PATCH_EXCEPTION | The object's contexts do not form a valid patch. |
 | 11 | STATE_INVALID | Required state was not set. |
 | 12 | DOUBLE_NOTIFY | `0104h` arrived while a notifier was already armed. |
-| 13 | NOTIFY_IN_USE | The notifier was still in use. |
+| 13 | NOTIFY_IN_USE | `0180h` (DMA_NOTIFY) arrived while a Celsius WARNING (`0108h` 1 or 2, `NOTIFY` bit 24) was armed: PRAMIN takes the new notifier, the context cache keeps the old one; `NSTATUS` STATE_IN_USE (envytools' MthdDmaNotify, nvhw `nv04_pgraph_blowup`). |
 | 14 | METHOD_CNT | Method count error. |
 | 15 | BFR_NOTIFICATION | Buffer notification. |
 | 16 | DMA_VTX_PROTECTION | A vertex fetch through the vertex DMA object violated it (NV10 family). |
@@ -1473,7 +1473,9 @@ where no NV15 measurement exists:
   (envytools' `nv04_pgraph_set_ctx`, `MthdCtxSurf2D`, `MthdDmaNotify`). The
   TNT2 writes the object's word to PRAMIN before it raises the error; the TNT
   and the NV10 family do not. A swizzled `52h` sets bit 14 also where the class
-  takes no swizzled surface, which counts as a wrong class.
+  takes no swizzled surface, which counts as a wrong class. A notifier bind
+  while a Celsius warning is armed raises NOTIFY_IN_USE after writing PRAMIN
+  (unless the class check failed first) and leaves the cache alone.
 - Celsius bundle and PIPE registers address the channel's copy of Celsius
   state described above. PIPE covers the vertex arrays and vertex state
   (`0000h`–`004Fh`), the current attributes `4400h`–`446Fh`, transform rows

@@ -6329,6 +6329,31 @@ test_3d_celsius_warning_report(void)
     }
 }
 
+/* DMA_NOTIFY (180h) while a Celsius WARNING is armed (NOTIFY bit 24) raises ERROR with NSOURCE NOTIFY_IN_USE and
+   NSTATUS STATE_IN_USE, FIFO access off: RAMIN's word B takes the notifier, the context cache keeps the old one
+   (envytools' MthdDmaNotify, pgraph_grobj_set_dma_pre and _post, nv04_pgraph_blowup). With WARNING 0 the bind goes
+   through. Before, it went through either way. */
+static void
+test_3d_notify_in_use(void)
+{
+    if (tnt->board < NV3_RIG_GEFORCE256)
+        return; /* no WARNING */
+    for (uint32_t warning = 0; warning < 2; warning++) {
+        nv3_rig_t *r = nv4_2d_setup(4, tnt->board == NV3_RIG_GEFORCE2 ? 0x96 : 0x56, 0);
+
+        nv4_method(r, 1, 0x108, warning);
+        nv4_method(r, 1, 0x180, H_VRAM);
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400108) == (warning ? 0x2000u : 0) &&
+                  rd(r, 0x400104) == (warning ? 0x800u << 12 : 0) &&
+                  rd(r, 0x400100) == (warning ? tnt->error_intr : 0) && rd(r, 0x400720) == !warning,
+              "WARNING %u: CACHE1 PUT %03x GET %03x, NSOURCE %08x, NSTATUS %08x, INTR %08x, access %u", warning,
+              rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400108), rd(r, 0x400104), rd(r, 0x400100), rd(r, 0x400720));
+        CHECK(rd(r, NV4_PRAMIN + 0x147e4) == 0x14730000u && rd(r, 0x400184) == (warning ? 0 : 0x14730000u),
+              "WARNING %u: RAMIN word B %08x, cached %08x", warning, rd(r, NV4_PRAMIN + 0x147e4), rd(r, 0x400184));
+        nv3_rig_destroy(r);
+    }
+}
+
 /* A Celsius method that warns has no effect (envytools' pgraph_class_celsius.cc): BLEND_FUNC_ENABLE 2 and
    BLEND_EQUATION 8009h leave BLEND (400E80h), BLEND_COLOR inside a primitive leaves 400E84h, and a light's range
    (PIPE 7030h) keeps its value inside a primitive while its ambient colour (6800h) and the fog plane (6780h) load.
@@ -8126,6 +8151,7 @@ static const test_t threed_tests[] = {
     { "Celsius state methods", test_3d_celsius_state_methods },
     { "Celsius warnings ignore the value", test_3d_celsius_warnings_ignore },
     { "Celsius warning report", test_3d_celsius_warning_report },
+    { "notify in use",       test_3d_notify_in_use       },
     { "Celsius draws without state", test_3d_celsius_draws_without_state },
     { "vertex array bus time", test_3d_vertex_array_bus_time },
     { "held across methods", test_3d_held_across_methods },
