@@ -401,6 +401,11 @@ data error, DATA_ERROR under DEBUG_3 bit 20, which NVIDIA's resource managers
 set (`F5DE0830h` on NV15, `F5DE0030h` on NV10), and stores nothing; without the bit it is stored as the
 MMIO column says (envytools' MthdCelsiusTexOffset to TexPalette). TEX_FORMAT
 stores a level count past the larger side's as that side's (LEVELS below).
+The resource managers handle the `0230h` error (5.32, 6.50, 71.84 to 71.89;
+matrix case `texture-pitch-error`) and 5.32 and 6.50 drop a TEX_FORMAT one
+(`texture-format-error`); the 71.x ones (71.84, 71.86, 71.89) have no
+handler for the latter: Xid 13 with the method and data on Linux, then PFIFO
+and PGRAPH reset through `PMC_ENABLE`, losing the channel.
 
 ```text
  TEX_FORMAT (0220h/0224h)
@@ -1897,13 +1902,21 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   `nvSetCelsiusSurfaceFormat` writes code 1 for D3DFMT_X1R5G5B5. Depth
   precision follows the active target format, also after an MMIO restore.
   `96h:0208h` with nonzero bits 7:4 is refused, and codes 9 and `0Ah` (Y8, Y16)
-  do not draw.
+  do not draw: the channel stops at the vertex that would draw, inside its
+  primitive (`400F48h` bit 8 stays set). The next channel with the same
+  number keeps that open primitive (6.50 saves and restores it with the
+  channel's context), and its first triangle takes the stopped primitive's
+  vertices (seen in a replay of a 6.50 run).
 - Class `53h`/`93h` methods `02F8h`/`02FCh` set the clip without envytools'
   data check. Class `53h` pitches and offsets need 32-byte
   alignment. Class `55h` with stencil enabled is unsupported.
 - Methods `96h:072Ch`–`0734h` and `96h:1638h`–`1644h` (and the same `56h`
   methods) raise ERROR with `NSOURCE` ILLEGAL_MTHD, as every method outside
-  envytools' class model does ([PGRAPH](nvidia-nv15-pgraph.md)).
+  envytools' class model does ([PGRAPH](nvidia-nv15-pgraph.md)). The resource
+  managers drop such a method and the channel goes on: 5.32 (NV15) for
+  `96h:0134h`, 6.50 and 71.86 (NV15) for it and `56h:0D40h`, 71.84 and 71.89
+  (NV10) for `56h:0D40h`. 5.32 replays `56h:0D40h` through
+  PFIFO CACHE0, which the model does not have from NV4 on, and the guest hangs.
 - Vertex arrays accept types 0, 1, 2 and 4, with packed types 0 and 4 on
   primary and secondary color only. A format word of 0 is accepted for every
   attribute. Quads split into two triangles and a polygon becomes a fan.
@@ -1964,6 +1977,10 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   MIN_LOD makes its level, at most the last, the texture's first: the level of
   detail drops by MIN_LOD, so below MIN_LOD the magnify filter samples that
   level where the hardware may take the minify filter (gfx3d has no LOD clamp).
+- Stored and not applied: TEX_ENABLE ANISOTROPY (5:4; gfx3d has no
+  anisotropic filter), `0290h` CONFIG (W buffer, stencil write, bits 12 and
+  20), and XF_NOP/XF_SYNC (`0CF8h`/`0CFCh`), whose PIPE staging words `4478h`
+  and `447Ch` are not mapped.
 - A texture outside VRAM's linear map is fetched through its DMA object into
   memory of its own. That memory stays the same until no held draw samples
   it, so a held draw samples its own texture after later draws fetch others.
@@ -2055,14 +2072,17 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   order; palette DMA selection and entry format; cube face alignment;
   the border color of CLAMP_TO_BORDER and GL_CLAMP; color-key filtering at a keyed texel's edge
   and TEX_ENABLE CULL 4.
-- `96h:0290h` bits, `96h:03F0h`, `96h:03F8h`, `96h:0114h`, `96h:0CF4h`, the
+- `96h:0290h` bits, `96h:0238h`, `96h:03F0h`, `96h:03F8h`, `96h:0114h`, `96h:0CF4h`, the
   combiner stage-count bit 27 and RC_FINAL1 bits 6:5, VIEWPORT_CLIP_MODE semantics.
   The legacy translation suggests meanings: `0290h` bits 0, 16 and 12 fill the
   CONFIG_A and RASTER bits of CONTROL's stencil write, Z perspective and FLOAT
   Z, and bit 27 receives the `54h` mask-bit MSB flag, so it may make the mux test
   the alpha MSB (1) or LSB (0). NVIDIA's drivers never write `03F8h`, `0114h`
-  or `0CF4h`; they write `03F0h` = 3 (Direct3D), RC_FINAL1 bits 6:5 = 0 and
-  mode 0, and never enable the mux.
+  or `0CF4h`; they write `03F0h` = 3 and `0238h` = 0 (Direct3D), RC_FINAL1 bits 6:5 = 0 and
+  mode 0, and never enable the mux. Searched for `0114h`, `0238h`, `03F0h` and
+  `03F8h`: envytools rnndb (`nv10_3d.xml` names `03F0h` UNK03F0 and `03F8h`
+  ZCLEAR_ENABLE on NV17 only, and has no `0114h` or `0238h`), envytools hwtest
+  (storage and value checks only) and Mesa's nv10 driver (writes none of them).
 - Legacy classes on NV15: what TEXTURELOD does, how FLOAT Z is stored,
   what transform rows `0Dh` and `0Eh` hold for ORIGIN CORNER and CENTER, and
   whether a 2048 bias applies to SX/SY. The texel alpha of a texture format
