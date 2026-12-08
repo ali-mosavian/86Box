@@ -1675,8 +1675,8 @@ where no NV15 measurement exists.
   `7Bh`, `89h`, `8Ah`). A FLIP_SET value from 8 is a data error, stored
   masked to three bits (envytools' MthdFlipSet). `010Ch`, `0134h` for a head
   other than 0 and the data of `0130h` have no effect: envytools leaves them
-  untested. NVIDIA's drivers send FLIP_SET data 0–3, `0130h` only on `96h`,
-  and never `010Ch` or `0134h`.
+  untested. NVIDIA's drivers send FLIP_SET data 0–3, `0134h` only for head
+  0 (Linux 71.86's `_nv000487X`, Win98 5.32's OpenGL), and never `010Ch`.
 - `39h`: BUFFER_NOTIFY without its notifier, input or output DMA object is a state
   error and copies nothing, as with a FORMAT taken only as a data error; a
   record the notifier object cannot take is not written. The whole transfer
@@ -1738,7 +1738,7 @@ where no NV15 measurement exists.
 | DVD | The blending arithmetic of `38h` and `88h`; the scaling's sample origin, filter and chroma; the A4V6YB6A4U6YA6 bit layout and which alpha belongs to which pixel; what overlay format 3 (TRANSPARENT) does. |
 | AY8 | How SIFM `89h` value 9 (code `15h`) turns its byte into alpha and color. |
 | M2MF | Bus time of increments 2 and 4 (the model charges the bytes each side's run reaches), notifier and interrupt behaviour on a DMA protection fault, the `40100Ch` field layout. |
-| `9Fh` flips | `0130h` and `0134h` semantics (envytools leaves them untested). NVIDIA's drivers use `0130h` only on `96h` and never send `0134h`. |
+| `9Fh` flips | `0130h` and `0134h` semantics (envytools leaves them untested). The model advances the read index at head 0's next vertical blank, the timing Linux 71.86's Xv and Win98 5.32's OpenGL swaps rely on (`0134h = 0` before `0130h`). |
 | Methods | `0108h` semantics, `0140h` on NV15, and which classes accept `62h` at SURFACE (`60h`, `77h`). NVIDIA's drivers send none of these. |
 | Surface validity | Which `400714h` bits NV15 requires before drawing, and the error it raises. |
 | `9Eh` | Whether NV15 stores its format; envytools' NV10-family model writes code 0 to `BPIXEL` slot 5. |
