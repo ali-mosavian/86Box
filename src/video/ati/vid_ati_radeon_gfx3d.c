@@ -62,6 +62,13 @@
  *          RAM's pattern sets (vid_ati_radeon_3d.c), RE_MISC's offsets
  *          and bit order folded into gfx3d's pattern [4].
  *
+ *          RB3D_CNTL's ROP_ENABLE [6] runs RB3D_ROPCNTL's ROP [11:8] on
+ *          the colour as stored and the destination, bit (s << 1 | d)
+ *          the result of source bit s and destination bit d: ATI's
+ *          OpenGL driver writes glLogicOp's sixteen so, GL_COPY 12 and
+ *          GL_XOR 6 [4], and its Direct3D driver D3DRS_ROP2's, but for
+ *          R2_COPYPEN, which turns the bit off [5].
+ *
  *          RB3D_BLENDCNTL takes its factors as GL's (32 to 42) or as
  *          Direct3D's D3DBLEND values (1 to 13): Catalyst's Direct3D
  *          driver writes 01020000h (ONE, ZERO), 06050000h (SRCALPHA,
@@ -83,12 +90,13 @@
  *              us emitting R200_RE_TOP_LEFT".
  *
  *          [4] atioglxx.dll of ATI's XP driver 6.13.3276, decompiled:
- *              its state emit (RE_MISC at 1CC4h, the stipple rows) and
- *              glBitmap through the stipple.
+ *              its state emit (RE_MISC at 1CC4h, the stipple rows,
+ *              glLogicOp) and glBitmap through the stipple.
  *
  *          [5] ati3d1ag.dll of ATI's XP driver 6.13.3276, decompiled:
  *              UpdateTextureContext, SetChromaKey and
- *              InitHWRegistersToD3DRenderStates (the colour key).
+ *              InitHWRegistersToD3DRenderStates (the colour key);
+ *              Rend2Reg_ROP2.
  *
  * Authors: Ali Mosavian
  *
@@ -914,6 +922,7 @@ radeon_gfx3d_begin(radeon_t *dev)
     stippling(dev, st);
     st->dither            = (cntl & RB3D_DITHER) ? GFX3D_DITHER_TRUNCATED : GFX3D_DITHER_NONE;
     st->round             = !!(cntl & RB3D_ROUND);
+    st->rop               = (cntl & RB3D_ROP) ? (uint8_t) (((reg(dev, R3D_RB3D_ROPCNTL) >> 8) & 0xf) * 0x11) : GFX3D_ROP_SRCCOPY;
     st->alpha_test        = !!(pp & PP_ALPHA_TEST);
     st->alpha_func        = compares[(misc >> 8) & 7];
     st->alpha_ref         = (uint8_t) misc;

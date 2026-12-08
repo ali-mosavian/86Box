@@ -531,10 +531,10 @@ RB2D_DSTCACHE_CTLSTAT's alias, and reads MMIO 3268h (traces).
   registry DVD_SWDECRYPT, use a software copy of the port; only on the RV200 and M7 does the driver also descramble.
 - A private FOURCC `MIAM` surface hands ATI's own player the buffers; its packets are built in the player.
 
-### Stipple and colour keys (decompiled)
+### Stipple, colour keys and ROPs (decompiled)
 
 6.13.3276's Direct3D and OpenGL drivers both load the polygon stipple RAM ([3D](ati-radeon-3d.md#stipple-and-line-pattern)).
-Nothing here was traced: no test workload stipples or keys textures yet.
+Nothing here was traced: no test workload stipples, keys textures or draws with a ROP yet.
 
 - Direct3D: D3DRS_STIPPLEDPOLYGON sets PP_CNTL bit 0. STIPPLEPATTERN00-31 go to RE_STIPPLE_ADDR 0, then 32 single
   writes to RE_STIPPLE_DATA. RE_MISC is never written, so the rows are read in little bit order.
@@ -546,6 +546,9 @@ Nothing here was traced: no test workload stipples or keys textures yet.
 - Direct3D colour keys: init writes PP_MISC CHROMA_FUNC 3 and FFFFFFFFh to 1D3Ch. D3DRS_COLORKEYENABLE with a
   keyed texture sets TXFORMAT bit 29 on its unit and sends the surface's key to 1D38h and its format's colour masks
   to 1D3Ch in one state block ([3D](ati-radeon-3d.md#pp_misc-and-pp_fog_color)).
+- ROPs: OpenGL maps glLogicOp's sixteen to RB3D_ROPCNTL [11:8] as Mesa does (GL_COPY 12, GL_XOR 6) and sets
+  RB3D_CNTL bit 6 while GL_COLOR_LOGIC_OP is on. Direct3D maps D3DRS_ROP2 through a table to the same field and
+  clears bit 6 for R2_COPYPEN ([3D](ati-radeon-3d.md#rop-plane-mask-and-dither)).
 
 ### What it probes
 

@@ -2695,6 +2695,37 @@ threed_stipple_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* RB3D_CNTL's ROP_ENABLE with RB3D_ROPCNTL [11:8] as ATI's OpenGL driver
+   writes glLogicOp: bit (s << 1 | d) of the operation on each bit of
+   the colour and the destination, XOR 6, COPY_INVERTED 3, COPY 12. */
+static void
+threed_rop_tests(void)
+{
+    const uint16_t d = 0x5a3c;
+    const uint16_t s = 0x07e0; /* green */
+
+    threed_open();
+    fill565(d);
+    wr(R3D_RB3D_CNTL, (4 << RB3D_FORMAT_SHIFT) | RB3D_ROP);
+    wr(R3D_RB3D_ROPCNTL, 6u << 8);
+    d3d_triangle(0.0f, 0.0f, 100.0f, 0.5f, 0xff00ff00);
+    CHECK(px(20, 20) == (s ^ d) && px(120, 120) == d);
+    wr(R3D_RB3D_ROPCNTL, 3u << 8);
+    d3d_triangle(0.0f, 0.0f, 100.0f, 0.5f, 0xff00ff00);
+    CHECK(px(20, 20) == (uint16_t) ~s);
+    wr(R3D_RB3D_ROPCNTL, 12u << 8);
+    d3d_triangle(0.0f, 0.0f, 100.0f, 0.5f, 0xff00ff00);
+    CHECK(px(20, 20) == s);
+
+    /* Off: the colour, whatever RB3D_ROPCNTL says. */
+    fill565(d);
+    wr(R3D_RB3D_ROPCNTL, 6u << 8);
+    wr(R3D_RB3D_CNTL, 4 << RB3D_FORMAT_SHIFT);
+    d3d_triangle(0.0f, 0.0f, 100.0f, 0.5f, 0xff00ff00);
+    CHECK(px(20, 20) == s);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* A white quad from (0, 0) to (side, side) of two Direct3D triangles,
    each corner at a reciprocal W of rhw, with sets coordinate sets: set
    k's S and T the corner's, 0 or 1, plus off[k]. */
@@ -4439,6 +4470,7 @@ main(void)
     threed_rect_tests();
     threed_pixel_tests();
     threed_stipple_tests();
+    threed_rop_tests();
     threed_texture_tests();
     threed_color_key_tests();
     threed_route_tests();

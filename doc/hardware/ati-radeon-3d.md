@@ -873,12 +873,14 @@ The SDK lists the same eleven factors and says the two BOTH shorthands work as t
 
 | Register | Bits | Meaning |
 | --- | --- | --- |
-| RB3D_ROPCNTL (1D80h) | [11:8] ROP | GL logic op order: 0 clear, 1 nor, 2 and inverted, 3 copy inverted, 4 and reverse, 5 invert, 6 xor, 7 nand, 8 and, 9 equiv, 10 noop, 11 or inverted, 12 copy, 13 or reverse, 14 or, 15 set (Mesa); Mesa default C00h |
+| RB3D_ROPCNTL (1D80h) | [11:8] ROP | GL logic op order: 0 clear, 1 nor, 2 and inverted, 3 copy inverted, 4 and reverse, 5 invert, 6 xor, 7 nand, 8 and, 9 equiv, 10 noop, 11 or inverted, 12 copy, 13 or reverse, 14 or, 15 set (Mesa, and ATI's XP OpenGL driver alike): bit (s << 1 \| d) is the result for source bit s and destination bit d; Mesa default C00h |
 | RB3D_PLANEMASK (1D84h) | [31:0] | Colour write mask in the buffer's pixel format (Mesa radeonPackColor); 0 masks every colour write |
 
 Both apply only under their RB3D_CNTL enables. ATI's SDK warns that a pixel blended several times is dithered each
 time, which shows the dither pattern; Mesa leaves dithering on, and Enemy Territory's alpha-0 crosshair texels lift
-the sky a dither step behind them on Linux (trace), as the SDK describes. The model does not draw ROPs.
+the sky a dither step behind them on Linux (trace), as the SDK describes. The model runs the ROP on the colour as
+stored after the blend and dither, before the plane mask, as OpenGL orders them (gfx3d `rop`; the GPU backends
+hand such draws to software).
 
 ### HyperZ
 
@@ -1412,7 +1414,7 @@ These are 86Box's choices where no source decides, not hardware behaviour.
   convert by BT.601 whatever YUV_TO_RGB and YUV_TEMPERATURE say; planar U and V filtered at Y's texels, 4:2:0 or
   4:1:0 only; cube maps with faces of one size, no filter across faces, RIGHT_HAND_CUBE not read. Textures outside
   VRAM are copied through the memory controller at each draw that samples them.
-- Fog: source 0 gives no fog; FPFOG overrides the source; table fog, line pattern, ROP, colour keys,
+- Fog: source 0 gives no fog; FPFOG overrides the source; table fog, line pattern, colour keys,
   shadow compare, anti-aliasing and occlusion counts are stored, not drawn.
 - Time: a draw lasts the longer of fragments ÷ pipes and bytes at the memory's peak, at SCLK; the setup engine's
   per-triangle time and the texture cache are not modelled.
