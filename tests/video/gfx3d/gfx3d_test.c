@@ -6445,6 +6445,69 @@ test_jit_lod_rules(void)
     gfx3d_jit_close(jit);
 }
 
+/* A level of detail held to min_lod draws as the interpreter draws it, under the footprint's rule and the triangle's,
+   mipmaps linear or nearest, triangles minified and magnified: the host's compiler holds it itself. Held past the last
+   level, every triangle draws otherwise than unheld. */
+static void
+test_jit_min_lod(void)
+{
+    static const float min_lods[3] = { 0.5f, 1.25f, 2.75f };
+    static uint8_t     unheld[sizeof(compiled_expected)];
+    gfx3d_jit_t       *jit = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_state_t      st;
+    gfx3d_vertex_t     v[3];
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    compiled_init();
+    for (int c = 0; c < 8; c++) {
+        const float span = (c & 4) ? 0.1f : 1.0f; /* minified, or magnified */
+
+        gfx3d_state_reset(&st);
+        st.color_format       = GFX3D_FMT_ARGB8888;
+        st.color_buffer.pitch = 64 * 4;
+        st.clip_right         = 64;
+        st.clip_bottom        = 64;
+        st.textures           = 1;
+        gfx3d_texture_reset(&st.texture[0]);
+        st.texture[0].format          = GFX3D_FMT_ARGB8888;
+        st.texture[0].log2_width      = 4;
+        st.texture[0].log2_height     = 4;
+        st.texture[0].levels          = 3;
+        st.texture[0].level_offset[0] = COMPILED_BUFFER * 2;
+        st.texture[0].level_offset[1] = COMPILED_BUFFER * 2 + 1024;
+        st.texture[0].level_offset[2] = COMPILED_BUFFER * 2 + 1024 + 256;
+        st.texture[0].mag_filter      = GFX3D_FILTER_LINEAR;
+        st.texture[0].min_filter      = GFX3D_FILTER_NEAREST;
+        st.texture[0].mip_filter      = (c & 1) ? GFX3D_MIP_NEAREST : GFX3D_MIP_LINEAR;
+        st.texture[0].lod_rule        = (c & 2) ? GFX3D_LOD_TRIANGLE_W : GFX3D_LOD_FOOTPRINT;
+        st.texture_function           = GFX3D_TEX_REPLACE;
+        v[0]                          = vertex(0, 0, 0.5f, 0xff20c040);
+        v[1]                          = vertex(48, 3, 0.5f, 0xff40a020);
+        v[2]                          = vertex(2, 44, 0.5f, 0xff802010);
+        for (int k = 0; k < 3; k++) {
+            v[k].attr.tex[0].s = (0.3f + 1.7f * (float) k) * span;
+            v[k].attr.tex[0].t = (2.6f - 1.1f * (float) k) * span;
+            v[k].attr.tex[0].w = 0.4f + 0.4f * (float) k;
+            v[k].lod[0]        = (c & 4) ? -2.0f : 0.25f;
+        }
+        CHECK(compiled_draw_matches(jit, &st, v) == 1);
+        memcpy(unheld, compiled_expected, sizeof(unheld));
+        for (int m = 0; m < 3; m++) {
+            st.texture[0].min_lod = min_lods[m];
+            if (compiled_draw_matches(jit, &st, v) != 1) {
+                fprintf(stderr, "min_lod %g case %d: compiled differs\n", min_lods[m], c);
+                failures++;
+            }
+        }
+        CHECK(memcmp(compiled_expected, unheld, sizeof(unheld)) != 0);
+    }
+    gfx3d_jit_close(jit);
+}
+
 /* A blend and a combine weighing by truncated products, and a blend by the colour before the fog, draw as the
    interpreter draws them: the host's compiler leaves them to the interpreter. */
 static void
@@ -8546,6 +8609,54 @@ test_texture_plan(void)
     tex.mip_filter = GFX3D_MIP_LINEAR;
     gfx3d_texture_plan(&tex, -5.0f, &plan);
     CHECK((plan.levels == 2) && (plan.level[0] == 3) && (plan.level[1] == 3) && (plan.fraction == 128));
+}
+
+/* A level of detail held to min_lod before the magnify or minify choice, as OpenGL's TEXTURE_MIN_LOD holds it: at 1.5
+   a magnified pixel, a NaN and a fixed level of detail below it minify between levels 1 and 2, or at level 2 nearest;
+   one past it samples as it did; without mipmaps the base minifies; under the triangle's rule the plan starts at its
+   level; 0 changes nothing. */
+static void
+test_texture_min_lod(void)
+{
+    gfx3d_texture_t      tex;
+    gfx3d_texture_plan_t plan;
+
+    small_texture(&tex, 0);
+    tex.log2_width = tex.log2_height = 3;
+    tex.levels                       = 4;
+    tex.mag_filter                   = GFX3D_FILTER_LINEAR;
+    tex.min_filter                   = GFX3D_FILTER_NEAREST;
+    tex.mip_filter                   = GFX3D_MIP_LINEAR;
+    gfx3d_texture_plan(&tex, -1.0f, &plan);
+    CHECK((plan.filter == GFX3D_FILTER_LINEAR) && (plan.levels == 1) && (plan.level[0] == 0));
+    tex.min_lod = 1.5f;
+    for (int k = 0; k < 2; k++) {
+        gfx3d_texture_plan(&tex, k ? NAN : -1.0f, &plan);
+        CHECK((plan.filter == GFX3D_FILTER_NEAREST) && (plan.levels == 2) && (plan.level[0] == 1) && (plan.level[1] == 2)
+              && (plan.fraction == 128));
+    }
+    gfx3d_texture_plan(&tex, 2.25f, &plan);
+    CHECK((plan.levels == 2) && (plan.level[0] == 2) && (plan.level[1] == 3) && (plan.fraction == 64));
+    tex.mip_filter = GFX3D_MIP_NEAREST;
+    gfx3d_texture_plan(&tex, 0.0f, &plan);
+    CHECK((plan.filter == GFX3D_FILTER_NEAREST) && (plan.levels == 1) && (plan.level[0] == 2));
+    CHECK(gfx3d_nearest_level(&tex, 0.0f) == 2);
+    tex.fixed_lod = 1;
+    tex.lod       = 0.0f;
+    tex.lod_bias  = 0.25f;
+    gfx3d_texture_plan(&tex, 3.0f, &plan);
+    CHECK((plan.filter == GFX3D_FILTER_NEAREST) && (plan.levels == 1) && (plan.level[0] == 2));
+    tex.fixed_lod  = 0;
+    tex.lod_bias   = 0.0f;
+    tex.mip_filter = GFX3D_MIP_NONE;
+    gfx3d_texture_plan(&tex, -3.0f, &plan);
+    CHECK((plan.filter == GFX3D_FILTER_NEAREST) && (plan.levels == 1) && (plan.level[0] == 0));
+    tex.mip_filter = GFX3D_MIP_LINEAR;
+    tex.lod_rule   = GFX3D_LOD_TRIANGLE_W;
+    tex.min_lod    = 1.0f;
+    gfx3d_texture_plan(&tex, -0.5f, &plan);
+    CHECK((plan.filter == GFX3D_FILTER_NEAREST) && (plan.levels == 2) && (plan.level[0] == 1) && (plan.level[1] == 2)
+          && (plan.fraction == 0));
 }
 
 /* A level of detail is half the log2 of the texels a pixel covers, rounded down to 1/256 the same on every host,
@@ -11993,6 +12104,7 @@ main(void)
     test_jit_vq_texture();
     test_jit_filter_cells();
     test_jit_lod_rules();
+    test_jit_min_lod();
     test_blend_ops();
     test_blend_constant();
     test_renderer_blend_constant();
@@ -12025,6 +12137,7 @@ main(void)
     test_texture_tiled_levels();
     test_clip_rects();
     test_texture_plan();
+    test_texture_min_lod();
     test_level_memory();
     test_level_of_detail_is_exact();
     test_footprint_lod();

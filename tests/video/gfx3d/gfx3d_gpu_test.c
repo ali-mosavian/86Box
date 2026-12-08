@@ -2942,6 +2942,28 @@ test_target_channels(gfx3d_backend_t backend)
     gfx3d_renderer_close(gpu);
 }
 
+/* A level of detail held to min_lod, drawn by the device as in memory: mipmaps linear and nearest, held to 1.5 and past
+   the last level, over triangles the texture both magnifies and minifies into. */
+static void
+test_min_lod(gfx3d_backend_t backend)
+{
+    static const char *names[4] = { "min lod linear", "min lod nearest", "min lod linear past the last",
+                                    "min lod nearest past the last" };
+    gfx3d_renderer_t  *gpu      = gfx3d_renderer_create(&gpu_mem, backend);
+    gfx3d_state_t      st;
+
+    for (int k = 0; gpu && (k < 4); k++) {
+        reset_memory();
+        target(&st, GFX3D_FMT_ARGB8888);
+        texture(&st, GFX3D_FMT_RGB565, 6, 7, TEXELS);
+        st.texture[0].min_filter = GFX3D_FILTER_LINEAR;
+        st.texture[0].mip_filter = (k & 1) ? GFX3D_MIP_NEAREST : GFX3D_MIP_LINEAR;
+        st.texture[0].min_lod    = (k & 2) ? 9.0f : 1.5f;
+        check_on_device(gpu, names[k], &st, NULL, 1);
+    }
+    gfx3d_renderer_close(gpu);
+}
+
 /* A slope term in the depth bias, which the depth the shader writes leaves the device's own no part in: refused and
    drawn in memory, triangle and line. Run last, as test_blend_constant. */
 static void
@@ -3887,6 +3909,7 @@ main(int argc, char **argv)
     test_swizzled_buffers(backend);
     test_blend_signed(backend);
     test_target_channels(backend);
+    test_min_lod(backend);
 
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);

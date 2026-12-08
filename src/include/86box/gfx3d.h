@@ -783,6 +783,10 @@ typedef struct gfx3d_texture_t {
     int                fixed_lod; /* use lod instead of deriving it from the texture coordinates */
     float              lod;
     float              lod_bias;
+    /* the biased level of detail held to at least it, a NaN to it, before the magnify or minify choice, as OpenGL's
+       minimum level of detail holds it (OpenGL 1.2, "Mipmapping"): above 0 the texture minifies at that level or past
+       it; 0 or below changes nothing. Read where lod_bias is, not by fixed spans. */
+    float              min_lod;
     /* bilinear weights: 0 lerps twice with 8-bit weights; n weighs the four texels in one sum, with n fraction bits
        an axis */
     unsigned int       weight_bits;

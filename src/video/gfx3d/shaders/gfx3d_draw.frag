@@ -255,10 +255,13 @@ held_level(int stage, int level)
     return min(level, max(levels(stage) - 1, 0));
 }
 
+/* the biased level of detail held to at least min_lod, a NaN to it */
 float
 full_lod(int stage, float derived)
 {
-    return ((u.stage_mode[stage].z != 0) ? u.stage_lod[stage].x : derived) + u.stage_lod[stage].y;
+    float lod = ((u.stage_mode[stage].z != 0) ? u.stage_lod[stage].x : derived) + u.stage_lod[stage].y;
+
+    return (lod >= u.stage_lod[stage].w) ? lod : u.stage_lod[stage].w;
 }
 
 /* the level nearest lod, or below it for SH_MIP_FLOOR */

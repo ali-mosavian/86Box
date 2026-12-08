@@ -847,6 +847,10 @@ a64jit_sample(a64_t *a, const gfx3d_state_t *st, unsigned int i, const a64jit_st
             emit_load_float(a, 5, tex->lod_bias);
             a64_fop(a, A64_FADD, 4, 4, 5);
         }
+        if (tex->min_lod != 0.0f) { /* held to at least min_lod, a NaN to it; at 0 no level of detail samples apart */
+            emit_load_float(a, 5, tex->min_lod);
+            a64_fop(a, A64_FMAXNM, 4, 4, 5);
+        }
         a64_str_v(a, 32, 4, FRAME_AT(PLAN + 12));
         a64_fcmp_zero(a, 4);
         magnified = a64_bcc(a, A64_LE);

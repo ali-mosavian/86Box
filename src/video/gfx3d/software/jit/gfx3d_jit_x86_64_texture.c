@@ -1134,6 +1134,10 @@ x64jit_sample(x64_t *a, const gfx3d_state_t *st, unsigned int i, const x64jit_st
             x64_load_float(a, 5, tex->lod_bias, X64_R11);
             x64_addss(a, 4, 5);
         }
+        if (tex->min_lod != 0.0f) { /* held to at least min_lod, a NaN to it; at 0 no level of detail samples apart */
+            x64_load_float(a, 5, tex->min_lod, X64_R11);
+            x64_maxss(a, 4, 5);
+        }
         x64_movd_from_xmm(a, X64_RAX, 4);
         x64_store(a, 32, frame(PLAN + 12), X64_RAX);
         x64_ucomiss(a, 4, X_ZERO);

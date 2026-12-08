@@ -759,11 +759,13 @@ sample_level(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int
     return filter_cell(mem, tex, level, filter, u0, v0, fx, fy, keyed);
 }
 
-/* The level of detail the texture samples at for one derived from its coordinates: its own, with its bias. */
+/* The level of detail the texture samples at for one derived from its coordinates: its own, with its bias, held to
+   at least min_lod, a NaN to it. */
 static float
 biased_lod(const gfx3d_texture_t *tex, float lod)
 {
-    return (tex->fixed_lod ? tex->lod : lod) + tex->lod_bias;
+    lod = (tex->fixed_lod ? tex->lod : lod) + tex->lod_bias;
+    return (lod >= tex->min_lod) ? lod : tex->min_lod;
 }
 
 /* A biased level of detail within the levels: 0 without mipmaps, at or below the base, or NaN; the last level
