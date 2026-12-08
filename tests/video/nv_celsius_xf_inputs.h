@@ -191,6 +191,14 @@ nv_xf_input(uint32_t seed, nv_xf_input_t *in)
             vertex->texture[0][3] = nv_xf_bits(1.0f);
         vertex->fog = nv_xf_float(&seed, 1024, 6);
     }
+
+    /* Bypass rows 0Ch and 0Dh that keep the recorded window: X and Y as submitted, Z normalized depth. They are
+       exact for these inputs; set after the draws above, they leave the seed's sequence as it was recorded. */
+    if (r->tl_mode) {
+        const float rows[8] = { 1.0f, 1.0f, w->depth_max, 1.0f, -2048.0f, -2048.0f, 0.0f, 0.0f };
+        for (unsigned i = 0; i < 8; i++)
+            r->modelview[1][i] = nv_xf_bits(rows[i]);
+    }
 }
 
 /* What a primitive drew, as the vectors keep it: FNV-1a over each vertex's x, y and attributes, its texture

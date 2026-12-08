@@ -113,7 +113,8 @@ bits(float value)
     return nv_xf_bits(value);
 }
 
-/* An identity projection, the screen origin at 0 and a target of 100 x 100 pixels. */
+/* An identity projection, the screen origin at 0 and a target of 100 x 100 pixels; bypass takes X and Y as pixels
+   and Z as a fraction of the depth range. */
 static void
 identity(nv10_celsius_raster_t *raster, nv10_celsius_window_t *window)
 {
@@ -121,8 +122,13 @@ identity(nv10_celsius_raster_t *raster, nv10_celsius_window_t *window)
     memset(window, 0, sizeof(*window));
     for (unsigned i = 0; i < 4; i++)
         raster->projection[i * 5] = bits(1.0f);
-    for (unsigned i = 0; i < 2; i++)
+    for (unsigned i = 0; i < 2; i++) {
         raster->viewport_translate[i] = bits(-2048.0f);
+        raster->modelview[1][i] = bits(1.0f);
+        raster->modelview[1][4 + i] = bits(-2048.0f);
+    }
+    raster->modelview[1][2] = bits(65535.0f);
+    raster->modelview[1][3] = bits(1.0f);
     raster->point_size = 8;
     raster->line_width = 8;
     window->clip[2] = window->clip[3] = 100;
@@ -227,10 +233,35 @@ test_cull(void)
     CHECK(out.count == 0, "a back face is culled");
 }
 
+/* Bypass scales the submitted position by transform row 0Ch and offsets it by row 0Dh, the 0440h and 0450h rows
+   (envytools' XF model; nvSetCelsiusTransform writes 1, 1, the depth scale and 1, and -2047.53125 twice). The window
+   keeps the -2048 bias. */
+static void
+test_bypass_rows(void)
+{
+    nv10_celsius_raster_t raster;
+    nv10_celsius_window_t window;
+    nv10_celsius_vertex_t v;
+    nv10_celsius_primitive_t out;
+    identity(&raster, &window);
+    raster.tl_mode = 1;
+    const float rows[8] = { 2.0f, 2.0f, -0.5f * 65535.0f, 0.5f, 3.0f - 2048.0f, 1.0f - 2048.0f, 65535.0f, 0.0f };
+    for (unsigned i = 0; i < 8; i++)
+        raster.modelview[1][i] = bits(rows[i]);
+    vertex(&v, 10.0f, 20.0f, 1.0f);
+    v.position[2] = bits(0.2f);
+    v.position[3] = bits(4.0f);
+    CHECK(nv10_celsius_transform(&raster, &window, &v, 1, &out) == 1 && out.count == 1, "the point is drawn");
+    const gfx3d_vertex_t *p = &out.vertex[0][0];
+    CHECK(p->x == 23.0f && p->y == 41.0f && fabsf(p->attr.z - 0.9f) < 1e-6f && p->attr.tex[0].w == 2.0f,
+          "window %f, %f, z %f, w %f", p->x, p->y, p->attr.z, p->attr.tex[0].w);
+}
+
 int
 main(void)
 {
     test_vectors();
+    test_bypass_rows();
     test_clip_left();
     test_behind_eye();
     test_clip_line();

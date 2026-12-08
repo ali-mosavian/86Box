@@ -314,22 +314,28 @@ nv10_xf_finite(const gfx3d_vertex_t *vertex)
     return isfinite(vertex->x) && isfinite(vertex->y) && isfinite(vertex->attr.z) && isfinite(vertex->attr.tex[0].w);
 }
 
-/* A vertex in window coordinates: Celsius biases the screen origin by 2048 on both axes. */
+/* A vertex in window coordinates (envytools' XF model). T&L divides by W and adds the viewport translation, transform
+   row 39h; bypass scales the submitted position by row 0Ch and offsets it by row 0Dh, the first two rows of modelview
+   1. Celsius biases the screen origin by 2048 on both axes, and Z is in depth units. */
 static gfx3d_vertex_t
 nv10_xf_window(const nv10_celsius_raster_t *state, const nv10_celsius_window_t *window, const nv10_xf_vertex_t *vertex)
 {
-    const int transform = !(state->tl_mode & 1);
-    gfx3d_vertex_t out = { vertex->position[0], vertex->position[1], vertex->attr };
-    float z = vertex->position[2];
-    float w = vertex->position[3];
-    if (transform) {
-        w = 1.0f / vertex->position[3];
-        out.x = vertex->position[0] * w + nv10_xf_float(state->viewport_translate[0]) + 2048.0f;
-        out.y = vertex->position[1] * w + nv10_xf_float(state->viewport_translate[1]) + 2048.0f;
-        z = vertex->position[2] * w + nv10_xf_float(state->viewport_translate[2]);
+    const float *p = vertex->position;
+    float x, y, z, w;
+    if (!(state->tl_mode & 1)) {
+        w = 1.0f / p[3];
+        x = p[0] * w + nv10_xf_float(state->viewport_translate[0]);
+        y = p[1] * w + nv10_xf_float(state->viewport_translate[1]);
+        z = p[2] * w + nv10_xf_float(state->viewport_translate[2]);
+    } else {
+        const uint32_t *scale = state->modelview[1], *offset = &state->modelview[1][4];
+        x = p[0] * nv10_xf_float(scale[0]) + nv10_xf_float(offset[0]);
+        y = p[1] * nv10_xf_float(scale[1]) + nv10_xf_float(offset[1]);
+        z = p[2] * nv10_xf_float(scale[2]) + nv10_xf_float(offset[2]);
+        w = p[3] * nv10_xf_float(scale[3]);
     }
-    // Direct3D passthrough vertices already carry normalized depth.
-    out.attr.z = transform ? z / window->depth_max : z;
+    gfx3d_vertex_t out = { x + 2048.0f, y + 2048.0f, vertex->attr };
+    out.attr.z = z / window->depth_max;
     out.attr.tex[0].w = out.attr.tex[1].w = w;
     return out;
 }

@@ -1009,7 +1009,7 @@ coordinates; rows are transform rows ([PIPE map](#transform-and-lighting-rows)).
    win.w   = p.w * S.w
 ```
 
-In T&L mode window X and Y are biased by −2048: pixel x = win.x + 2048 and
+In both modes window X and Y are biased by −2048: pixel x = win.x + 2048 and
 pixel y = win.y + 2048. Mesa subtracts 2048 from the viewport translation and
 nouveau's compositing writes `VIEWPORT_TRANSLATE = (-2048, -2048, 0, 0)` with an
 identity projection, so vertex (x, y) lands on pixel (x, y); Bochs models the
@@ -1032,7 +1032,14 @@ truncates window X and Y toward zero to a multiple of 1/16 and returns 0 for
 |value| < 1/16. The hardware defines finite-value conversion and fixed-point
 behaviour that plain floating point does not reproduce. In bypass XF applies
 only the row `0Ch` scale and row `0Dh` offset to the submitted screen X/Y, depth
-and RHW. Perspective interpolation of an attribute `a` uses
+and RHW. NVIDIA's Direct3D driver (`nvSetCelsiusTransform`, XP 29.57; the
+same words traced from XP 71.89 under Need for Speed) writes `0440h` = (1, 1,
+Z scale, 1) and `0450h` = (−2047.53125, −2047.53125, 0, 0), so a vertex lands
+0.46875 pixel right of and below its submitted position; with Z off the Z scale
+is 0. For a flipped Z24 buffer `0440h.z` is −0.5 × the Z scale and `0450h.z`
+the Z scale; with 2x antialiasing X and Y scale by the amplifier and the offset
+is −(0.5 / amplifier + 2047.03125) plus the application's offset. Perspective
+interpolation of an attribute `a` uses
 `sum(lambda*a*RHW) / sum(lambda*RHW)`.
 
 Texture coordinates, per unit u with TEX_ENABLE bit 30 set:
@@ -1765,8 +1772,9 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   attribute. Quads split into two triangles and a polygon becomes a fan.
 - `96h:03E8h` bit 0 alone selects bypass, and bits 1 and 2 are ignored. NVIDIA's
   drivers write 0, 1, 2, 3 and 6, with the RHW bit set for every enabled unit,
-  so ignoring the bits matches them. Bypass X and Y are pixel coordinates and Z
-  is normalized depth; transform rows `0Ch`–`0Eh` are not applied. Lighting and
+  so ignoring the bits matches them. Bypass applies rows `0Ch` and `0Dh` as in
+  [Transform and window math](#transform-and-window-math); row `0Eh` is not
+  used. Lighting and
   normalization are implemented. Vertex weighting (`96h:0328h`), spotlights and their curves,
   eye-dependent and full specular, and local viewer are not. Light mode 3 is
   rejected. The spot methods (`0840h`–`0858h + 80h*i`) are stored where the pipe
@@ -1847,8 +1855,7 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
 
 - How a target selects Z16 or Z24S8 on NV15, and `96h:03E8h` values other than 0
   and 3 (the method controls several XF bits; NVIDIA's drivers also write 1, 2
-  and 6). Bypass behaviour of transform rows `0Ch`–`0Eh` and what the drivers
-  load there.
+  and 6). What transform row `0Eh` does in bypass.
 - Window transform footprint, rounding, Z and guard-band clipping, and negative
   or special W. The meaning of DEPTH_RANGE near/far, the fill convention,
   winding sign and the pixel center.
