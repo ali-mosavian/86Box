@@ -1375,17 +1375,28 @@ display_tests(void)
     line = draw_line(1);
     CHECK(line[300] == 0xffff0000);
 
-    /* The same bytes scanned as rows. */
+    /* The same bytes scanned as rows. Without CRTC_OFFSET_FLIP_CNTL a
+       line's end does not take the offset. */
     wr(RADEON_CRTC_OFFSET_CNTL, 0);
     wr(RADEON_CRTC_OFFSET, base + 6144);
+    dev->svga.line_callback(&dev->svga);
+    CHECK(rd(RADEON_CRTC_OFFSET) == ((base + 6144) | 0x40000000));
     retrace();
     line = draw_line(0);
     CHECK(line[256] == 0xff00ff00);
 
-    /* With CRTC_OFFSET_FLIP_CNTL an offset is taken at once. */
+    /* With CRTC_OFFSET_FLIP_CNTL an offset is taken at the end of the
+       line, not of the frame; CRTC_GUI_TRIG_OFFSET reads 1 until then.
+       The rows from base show the pixel at line 8. */
     wr(RADEON_CRTC_OFFSET_CNTL, 0x00010000);
     wr(RADEON_CRTC_OFFSET, base);
+    CHECK(rd(RADEON_CRTC_OFFSET) == (base | 0x40000000));
+    line = draw_line(0);
+    CHECK(line[256] == 0xff00ff00);
+    dev->svga.line_callback(&dev->svga);
     CHECK(rd(RADEON_CRTC_OFFSET) == base);
+    line = draw_line(8);
+    CHECK(line[256] == 0xff00ff00);
 
     /* Blanked by CRTC_DISPLAY_DIS and by DAC_PDWN. */
     wr(RADEON_CRTC_EXT_CNTL, 0x400);

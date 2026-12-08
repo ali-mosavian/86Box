@@ -24,8 +24,8 @@
  *
  *          A written CRTC_OFFSET is taken in the next vertical retrace,
  *          at the start of its last line or, with CRTC_VSTAT_MODE's upper
- *          bit, at the leading edge of VSYNC; or at the next line with
- *          CRTC_OFFSET_FLIP_CNTL; while
+ *          bit, at the leading edge of VSYNC; or, with
+ *          CRTC_OFFSET_FLIP_CNTL, at the end of the line; while
  *          CRTC_OFFSET_LOCK is clear; CRTC_GUI_TRIG_OFFSET reads 1 until
  *          it is [1], and a CP stream held by WAIT_CRTC_PFLIP goes on
  *          once it is (vid_ati_radeon_cp.c). The lock is one bit that reads as bit 31 of
@@ -1094,12 +1094,6 @@ display_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
                 ati_regs_store(regs, off, val, mask);
             if (mask & CRTC_OFFSET_LOCK)
                 dev->disp.lock = !!(val & CRTC_OFFSET_LOCK);
-            /* With CRTC_OFFSET_FLIP_CNTL the offset is taken at the end of
-               the line [1]: the next one the core draws. */
-            if (stored(dev, RADEON_CRTC_OFFSET_CNTL) & CRTC_OFFSET_FLIP_CNTL) {
-                offset_take(dev);
-                sources_land(dev);
-            }
             if (off != RADEON_CRTC_OFFSET_CNTL)
                 return 1;
             break;
@@ -1230,10 +1224,16 @@ radeon_display_vline(const radeon_t *dev)
     return inside != !!(v & GUI_TRIG_INV);
 }
 
+/* A line's end, its horizontal blank: with CRTC_OFFSET_FLIP_CNTL the
+   offset written is taken here, not in the retrace [1]. */
 static void
 radeon_line(svga_t *svga)
 {
-    radeon_cp_line((radeon_t *) svga->priv);
+    radeon_t *dev = (radeon_t *) svga->priv;
+
+    if ((stored(dev, RADEON_CRTC_OFFSET_CNTL) & CRTC_OFFSET_FLIP_CNTL) && offset_take(dev))
+        sources_land(dev);
+    radeon_cp_line(dev);
 }
 
 void

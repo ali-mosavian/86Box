@@ -328,8 +328,8 @@ Rules (model, checked against Linux's and Catalyst's flips):
 
 - The lock is one bit; it reads and writes as bit 31 of CRTC_OFFSET, CRTC_OFFSET_RIGHT and CRTC_OFFSET_CNTL alike.
 - A written offset is taken in the next vertical retrace while the lock is clear: at the start of its last line, or at
-  the leading edge of VSYNC with CRTC_GEN_CNTL.CRTC_VSTAT_MODE's upper bit (M6 RRG p. 2-210); at once with FLIP_CNTL
-  set.
+  the leading edge of VSYNC with CRTC_GEN_CNTL.CRTC_VSTAT_MODE's upper bit (M6 RRG p. 2-210); with FLIP_CNTL set, at the
+  end of the line instead (p. 2-205).
 - CRTC_GUI_TRIG_OFFSET reads 1 until the offset is taken. A CP stream held by WAIT_UNTIL.WAIT_CRTC_PFLIP (bit 0)
   goes on at the take ([CP](ati-radeon-cp.md)).
 - At the take the model lands the 2D/3D engines' pending writes to the bytes the display scans.
@@ -1338,7 +1338,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `ppll_select_tests` | A PPLL_DIV_SEL write alone retiming an extended mode |
 | `htotal_slip_tests` | HTOT_PIX_SLIP in extended and VGA modes, HTOT_CNTL_VGA_EN, SEQ_PCLKBY2; HTOTAL_CNTL's mask |
 | `cutoff_tests` | CRTC_MORE_CNTL's active size cut to a smaller panel, each way; a panel size written with the cut on; a larger panel; the mask |
-| `display_tests` | Catalyst 6.2's desktop: offset lock and take, vblank and vsync events, palette, tiled and row starts, FLIP_CNTL, DISPLAY_DIS and DAC_PDWN blanking, cursor lock and drawing |
+| `display_tests` | Catalyst 6.2's desktop: offset lock and take, vblank and vsync events, palette, tiled and row starts, FLIP_CNTL's take at a line's end, DISPLAY_DIS and DAC_PDWN blanking, cursor lock and drawing |
 | `load_detect_tests` | Linux's load detection: each DAC_FORCE_DATA_SEL's comparator, CMP_OUTPUT, DAC_CMP_EN clear; CRT_SENSE under CRT_DETECTION_ON |
 | `vga_port_tests` | The VGA ports against the extended registers: VCRTC_IDX_MASTER and the CRTC index port |
 | `vga_start_tests` | CR0C/CR0D leaving an extended frame's start, moving a VGA mode's |
