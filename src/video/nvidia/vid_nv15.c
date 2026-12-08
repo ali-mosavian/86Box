@@ -202,6 +202,7 @@ const nv_chip_t nv15_chip = {
     .graph_sifm_format_mask      = 0xf,
     .graph_dma_fault_skip        = NV_DMA_FAULT_SKIP_NULL,
     .tiling                      = 1,
+    .tile_ddr_swap               = 1,
     .celsius                     = 1,
     .celsius_blend_mask          = 0x1ffff,
 };

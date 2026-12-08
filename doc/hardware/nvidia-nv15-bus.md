@@ -1462,10 +1462,15 @@ these choices where no NV15 measurement exists:
   (`100400h–10041Ch`) is write-only (envytools) and reads 0; its remap is
   not modelled.
 - The tile bank formula follows envytools and driver behaviour; it is not
-  a measured layout. The NV15 128-bit DDR swizzle is not modelled. Lower-
-  numbered descriptors win where regions overlap: no source gives the
-  priority (envytools' `nvhw/tile.c` and hwtest's `nv10_tile.cc` test no
-  overlap, and no driver traced sets overlapping regions). PFB regions apply to
+  a measured layout. The NV15 128-bit DDR swap follows envytools' rule
+  (CFG0 TYPE and WIDTH as they read at the time a region or CFG0 is
+  written): a tile map entry carries it in its low bits, so BAR1, scanout,
+  the cursor, the overlay and PGRAPH's draws all see the halves swapped;
+  `greg-pfb-tile-ddr128-*` check it through BAR1. Before, NV15 laid odd
+  blocks out as NV10 does. Lower-numbered descriptors win where regions
+  overlap: no source gives the priority (envytools' `nvhw/tile.c` and
+  hwtest's `nv10_tile.cc` test no overlap, and no driver traced sets
+  overlapping regions). PFB regions apply to
   BAR1, RMA VRAM accesses, scanout, the cursor and the overlay, not to
   PRAMIN.
 - PEXTDEV reads 0 at reset (13.5 MHz crystal, RAMCFG 0, PCI bus type). A

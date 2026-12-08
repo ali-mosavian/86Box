@@ -52,7 +52,10 @@ nv_pfb_graph_span(const nv_t *d, uint32_t *address, unsigned length)
 {
     if (!d->graph_map.active)
         return length;
-    const unsigned contiguous = NV10_TILE_BLOCK - (*address & (NV10_TILE_BLOCK - 1));
+    // A block whose entry swaps its parts is contiguous only within a part (gfx3d.h gfx3d_memory_t).
+    const uint32_t swap = d->graph_map.blocks[*address >> NV10_TILE_BLOCK_SHIFT] & (NV10_TILE_BLOCK - 1);
+    const unsigned part = swap ? swap & -swap : NV10_TILE_BLOCK;
+    const unsigned contiguous = part - (*address & (part - 1));
     *address = nv10_pfb_map_address(&d->graph_map, *address);
     return MIN(length, contiguous);
 }
@@ -126,6 +129,10 @@ nv10_update_tile_map(const nv_t *d, const nv10_tile_t *tiles, nv10_tile_map_t *m
 
     const unsigned row_bits = bank_shift - 8;
     const uint32_t vram_mask = d->svga.vram_mask;
+    // envytools nvhw/tile.c, checked on hardware: chips after NV10 swap the 16-byte halves of each 32-byte unit of
+    // the blocks whose region offset has bit 8 set when 2 + partition bits + TYPE (CFG0 bit 0, DDR) exceeds 4, that
+    // is on 128-bit DDR memory. The swap rides in the entry's low bits, as gfx3d's paged memory takes it.
+    const uint32_t swap = d->chip->tile_ddr_swap && 2 + partition_bits + (config & 1) > 4 ? NV10_TILE_DDR_SWAP : 0;
     for (unsigned i = NV10_TILE_COUNT; i > 0; i--) {
         const nv10_tile_t *tile = &tiles[i - 1];
         const uint32_t status = nv10_tile_status(tile);
@@ -144,7 +151,8 @@ nv10_update_tile_map(const nv_t *d, const nv10_tile_t *tiles, nv10_tile_map_t *m
             const uint32_t column = (offset % tile->pitch) >> 8;
             const uint32_t bank = (row * (tile->pitch >> 8) + column) ^ (row & 1);
             const uint32_t bank_row = (offset >> pitch_shift) & ((1u << row_bits) - 1);
-            map->blocks[addr / NV10_TILE_BLOCK] = (base + ((bank << bank_shift) | (bank_row << 8))) & vram_mask;
+            map->blocks[addr / NV10_TILE_BLOCK] = ((base + ((bank << bank_shift) | (bank_row << 8))) & vram_mask) |
+                                                  ((offset & NV10_TILE_BLOCK) ? swap : 0);
         }
     }
 }

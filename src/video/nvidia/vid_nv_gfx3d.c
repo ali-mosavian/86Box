@@ -57,7 +57,7 @@ nv_gfx3d_drawn(void *priv, uint32_t offset, uint32_t size)
         return;
     }
     for (uint64_t at = offset; at < (uint64_t) offset + size && at <= d->svga.vram_mask; at = (at | 0xff) + 1)
-        nv_gfx3d_changed(d, pages[at >> NV10_TILE_BLOCK_SHIFT], NV10_TILE_BLOCK);
+        nv_gfx3d_changed(d, pages[at >> NV10_TILE_BLOCK_SHIFT] & ~(NV10_TILE_BLOCK - 1), NV10_TILE_BLOCK);
 }
 
 /* Maps each VRAM block back to its PGRAPH address, for reads of VRAM after tiling. */
@@ -324,10 +324,15 @@ nv_gfx3d_pgraph_addresses(const nv_t *d, uint32_t address, uint32_t size, void *
         return;
     }
     for (uint64_t at = address, end = MIN((uint64_t) address + size, gfx3d->vram.size); at < end;) {
-        const uint32_t offset = at & (NV10_TILE_BLOCK - 1);
-        const uint32_t count  = MIN(end - at, NV10_TILE_BLOCK - offset);
+        const uint32_t offset  = at & (NV10_TILE_BLOCK - 1);
+        const uint32_t count   = MIN(end - at, NV10_TILE_BLOCK - offset);
+        const uint32_t logical = gfx3d->logical[at >> NV10_TILE_BLOCK_SHIFT];
 
-        pgraph(priv, gfx3d->logical[at >> NV10_TILE_BLOCK_SHIFT] | offset, count);
+        // A block whose parts swap (NV15's 128-bit DDR) is taken whole: its bytes are not in PGRAPH's order.
+        if (gfx3d->vram.pages[logical >> NV10_TILE_BLOCK_SHIFT] & (NV10_TILE_BLOCK - 1))
+            pgraph(priv, logical, NV10_TILE_BLOCK);
+        else
+            pgraph(priv, logical | offset, count);
         at += count;
     }
 }
@@ -685,8 +690,9 @@ nv_gfx3d_run_vram(nv_gfx3d_t *gfx3d, const uint32_t *pages, unsigned kind, uint6
         last->vram[1] = 0;
         for (uint64_t block = begin >> NV10_TILE_BLOCK_SHIFT;
              block <= ((end - 1) >> NV10_TILE_BLOCK_SHIFT) && block < blocks; block++) {
-            last->vram[0] = MIN(last->vram[0], (uint64_t) pages[block]);
-            last->vram[1] = MAX(last->vram[1], (uint64_t) pages[block] + NV10_TILE_BLOCK);
+            const uint64_t at = pages[block] & ~(NV10_TILE_BLOCK - 1);
+            last->vram[0] = MIN(last->vram[0], at);
+            last->vram[1] = MAX(last->vram[1], at + NV10_TILE_BLOCK);
         }
         last->begin = begin;
         last->end = end;

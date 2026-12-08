@@ -471,6 +471,8 @@ typedef struct nv_chip_t {
     uint8_t  graph_surface3d_53_only;     /* 54h and 55h mark only a 53h surface bound, also in the context cache
                                              when DMA_CHECK refuses the class (TNT) */
     uint8_t  tiling;                      /* PFB and PGRAPH tile regions */
+    uint8_t  tile_ddr_swap;               /* 128-bit DDR swaps the 16-byte halves of each 32-byte unit in odd
+                                             tile blocks (chips after NV10) */
     uint8_t  celsius;                     /* Celsius PGRAPH registers */
     uint32_t celsius_blend_mask;          /* writable BLEND bits */
     uint8_t  celsius_short_min_zero;      /* a vertex short of -32768 becomes -0.0 (NV10; envytools'
@@ -951,7 +953,8 @@ nv10_pfb_map_address(const nv10_tile_map_t *map, uint32_t addr)
 {
     if (!map->active)
         return addr;
-    return map->blocks[addr / NV10_TILE_BLOCK] | (addr & (NV10_TILE_BLOCK - 1));
+    // The entry's low bits swap the parts of the block they name (NV15's 128-bit DDR swap).
+    return map->blocks[addr / NV10_TILE_BLOCK] ^ (addr & (NV10_TILE_BLOCK - 1));
 }
 
 static inline void
@@ -998,7 +1001,7 @@ nv_pfb_aperture_address(const nv_t *d, uint32_t address)
     return nv10_pfb_map_address(&d->fb_map, address & d->svga.vram_mask);
 }
 
-/* The VRAM block each 256-byte block of a PGRAPH address reaches, or NULL without tiling. */
+/* The VRAM block each 256-byte block of a PGRAPH address reaches, its low bits the swap, or NULL without tiling. */
 static inline const uint32_t *
 nv_pfb_graph_blocks(const nv_t *d)
 {

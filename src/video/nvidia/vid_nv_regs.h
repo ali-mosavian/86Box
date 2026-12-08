@@ -93,6 +93,7 @@
 #define NV10_TILE_ADDRESS 0x07ffc000u
 #define NV10_TILE_BLOCK_SHIFT 8u
 #define NV10_TILE_BLOCK (1u << NV10_TILE_BLOCK_SHIFT)
+#define NV10_TILE_DDR_SWAP 0x10u /* the 16-byte halves of each 32-byte unit change places */
 #define NV10_PCI_AGP_CAP 0x44u
 #define NV10_PCI_AGP_COMMAND 0x4cu
 #define NV10_PCI_PM_CAP 0x60u
