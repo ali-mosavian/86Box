@@ -327,8 +327,8 @@ The model keeps the PLL file as 64 dwords; undeclared indices keep what is writt
 | 0Ah | M_SPLL_REF_FB_DIV | 0 | REF_DIV [7:0], MPLL_FB_DIV [15:8], SPLL_FB_DIV [23:16], MPLL_REF_SRC_SEL [24]. The DDX calls it X_MPLL_REF_FB_DIV |
 | 0Bh | AGP_PLL_CNTL | ? | the AGP PLL |
 | 0Ch | SPLL_CNTL | 04006403h (RRG) | SLEEP [0], RESET [1], TST_EN [2], REFCLK_SEL [4], FBCLK_SEL [5], TCPOFF [6], TVCOMAX [7], PCP [10:8], PVG [13:11], PDC [15:14], X1_CLK_SKEW [18:16], X2_CLK_SKEW [22:20], SPLL_MODE [27:24], MYCLK_SOURCED_FROM_SPLL_SEL [29:28], ENABLE_MYCLK_FROM_SPLL [30] |
-| 0Dh | SCLK_CNTL | FFFFFFF8h (RRG) | SCLK_SRC_SEL [2:0] (below); per-block MAX_DYN_STOP_LAT [14:3] (CP, HDP, TV, E2, SE, IDCT, VIP, RE, PB, TAM, TDM, RB); FORCE_DISP2 [15], FORCE_CP [16], HDP [17], DISP1 [18], TOP [19], E2 [20], SE [21], IDCT [22], VIP [23], RE [24], PB [25], TAM [26], TDM [27], RB [28], TV_SCLK [29], SUBPIC [30], OV0 [31]: each keeps its block's clock running |
-| 0Eh | MPLL_CNTL | ? | RESET [0], SLEEP [1], then SPLL_CNTL's layout; MPLL_MODE [27:24] |
+| 0Dh | SCLK_CNTL | FFFFFFF8h (RRG) | SCLK_SRC_SEL [2:0] (below); per-block MAX_DYN_STOP_LAT [14:3] (CP, HDP, TV, E2, SE, IDCT, VIP, RE, PB, TAM, TDM, RB); FORCE_DISP2 [15], FORCE_CP [16], HDP [17], DISP1 [18], TOP [19], E2 [20], SE [21], IDCT [22], VIP [23], RE [24], PB [25], TAM [26], TDM [27], RB [28], TV_SCLK [29], SUBPIC [30], OV0 [31]: each keeps its block's clock running. The 7000's DYN_CLK_1 table writes 00000002h after POST (trace) |
+| 0Eh | MPLL_CNTL | 04006403h (RRG) | RESET [0], SLEEP [1], then SPLL_CNTL's layout; MPLL_MODE [27:24] |
 | 0Fh, 10h | MDLL_CKO, MDLL_RDCKA | ? | memory clock DLLs |
 | 11h | (unnamed) | ? | written like MDLL_RDCKA by the R100 BIOS (channel B); in neither the RRG nor the DDX |
 | 12h | MCLK_CNTL | 00350000h (RRG) | MCLKA_SRC_SEL [2:0], YCLKA_SRC_SEL [6:4] (below); FORCE_MCLKA [16], FORCE_MCLKB [17], FORCE_YCLKA [18], FORCE_YCLKB [19], FORCE_MC [20], FORCE_AIC [21]; MRDCKA0/1_SOUTSEL [27:24]. [17] and [19] are R100 (DDX) |
@@ -342,7 +342,8 @@ The model keeps the PLL file as 64 dwords; undeclared indices keep what is writt
 | 2Dh | PIXCLKS_CNTL | ? | pixel clock gating; F8C0h after the 7000's DYN_CLK_1 table |
 | 2Eh | HTOTAL2_CNTL | ? | [Display](ati-radeon-display.md) |
 
-Sources: M6 RRG pp. 2-30 to 2-63; DDX radeon_reg.h; ROM tables; model. Values with no RRG tag are the model's resets.
+Sources: M6 RRG pp. 2-30 to 2-63; DDX radeon_reg.h; ROM tables; model (`pll_reset_tests`). Values with no RRG tag
+are the model's resets; the model takes the RRG's where tagged, the five clock registers keeping all 32 bits.
 
 ### Pixel PLL
 
@@ -926,6 +927,7 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | `clock_tests` | the test counter as the BIOS delay routine polls it |
 | `ppll_tests` | PPLL resets, Catalyst's atomic update, vsync-synchronous update, VGA set selection, post code 5 |
 | `clk_pwrmgt_tests` | MC_BUSY 0 and DLL_READY 1, read only |
+| `pll_reset_tests` | CLK_PIN_CNTL, SPLL_CNTL, SCLK_CNTL, MPLL_CNTL, MCLK_CNTL resets; the 7000 BIOS's CLK_PIN_CNTL byte write |
 | `memory_tests` | MC_STATUS 7, CONFIG_MEMSIZE high-word write and mask |
 | `surface_tests` | Catalyst's macro-tiled desktop through SURFACE0, both apertures, tile-crossing accesses |
 | `irq_tests` | GUI_IDLE at reset, latching, W1C, SW_INT_SET, GEN_INT_CNTL mask |

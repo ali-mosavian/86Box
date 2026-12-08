@@ -20,7 +20,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `config_tests`, `r100_agp_tests`, `config_block_tests`, `strap_tests` | PCI header, BARs, ROM, AGP capability and status, CONFIG_*, the straps |
 | `register_tests`, `address_space_tests` | Register file, MM_INDEX, the aperture's repeats, the MC address space |
 | `mc_channel_tests`, `memory_tests` | MEM_CNTL channels, MC_STATUS, CONFIG_MEMSIZE as POST leaves it |
-| `clock_tests`, `ppll_tests`, `clk_pwrmgt_tests` | PLL window, test counter, pixel PLL, clock power management |
+| `clock_tests`, `ppll_tests`, `clk_pwrmgt_tests`, `pll_reset_tests` | PLL window, test counter, pixel PLL, clock power management, PLL resets |
 | `ddc_tests`, `i2c_tests` | Open-drain DDC pads and EDID, the hardware I2C master |
 | `surface_tests` | SURFACE_CNTL and SURFACE0-7: tiled CPU access (byte swaps are not translated) |
 | `display_tests`, `crtc_reset_tests` | Extended CRTC, pitch, offset, palette, cursor, scanout; CRTC1 with its timing at reset |

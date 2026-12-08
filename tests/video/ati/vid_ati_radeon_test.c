@@ -338,8 +338,8 @@ register_tests(void)
     /* CLOCK_CNTL_DATA reaches the PLL register CLOCK_CNTL_INDEX selects,
        and takes a write only with PLL_WR_EN. */
     wr(RADEON_CLOCK_CNTL_INDEX, 0x0d);
-    wr(RADEON_CLOCK_CNTL_DATA, 0xffffffff);
-    CHECK(rd(RADEON_CLOCK_CNTL_DATA) == 0);
+    wr(RADEON_CLOCK_CNTL_DATA, 0);
+    CHECK(rd(RADEON_CLOCK_CNTL_DATA) == 0xfffffff8);
     dev->mmio_mapping.write_b(REGS + RADEON_CLOCK_CNTL_INDEX, 0x0d | RADEON_PLL_WR_EN, dev);
     wr(RADEON_CLOCK_CNTL_DATA, 0x00ff8000);
     dev->mmio_mapping.write_b(REGS + RADEON_CLOCK_CNTL_DATA + 3, 0x07, dev);
@@ -607,6 +607,25 @@ clk_pwrmgt_tests(void)
     CHECK((pll_rd(RADEON_PLL_CLK_PWRMGT_CNTL) & 0x00090000) == 0x00080000);
     pll_wr(RADEON_PLL_CLK_PWRMGT_CNTL, 0);
     CHECK((pll_rd(RADEON_PLL_CLK_PWRMGT_CNTL) & 0x00090000) == 0x00080000);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* The engine and memory clock registers' resets (M6 RRG pp. 2-33 to
+   2-54): both clocks on source 0, every block forced on; CLK_PIN_CNTL
+   with the oscillator on, low gain and SCLK_DYN_START_CNTL, which the
+   7000's BIOS ORs DONT_USE_XTALIN into a byte at a time (trace); SPLL
+   and MPLL held in reset and asleep. The clocks still read 0. */
+static void
+pll_reset_tests(void)
+{
+    open_decoded(NULL);
+    CHECK(pll_rd(RADEON_PLL_SCLK_CNTL) == 0xfffffff8 && pll_rd(RADEON_PLL_MCLK_CNTL) == 0x00350000);
+    CHECK(pll_rd(RADEON_PLL_SPLL_CNTL) == 0x04006403 && pll_rd(RADEON_PLL_MPLL_CNTL) == 0x04006403);
+    CHECK(pll_rd(RADEON_PLL_CLK_PIN_CNTL) == 0x00008005);
+    dev->mmio_mapping.write_b(REGS + RADEON_CLOCK_CNTL_INDEX, RADEON_PLL_CLK_PIN_CNTL | RADEON_PLL_WR_EN, dev);
+    dev->mmio_mapping.write_b(REGS + RADEON_CLOCK_CNTL_DATA, dev->mmio_mapping.read_b(REGS + RADEON_CLOCK_CNTL_DATA, dev) | 0x10, dev);
+    CHECK(pll_rd(RADEON_PLL_CLK_PIN_CNTL) == 0x00008015);
+    CHECK(radeon_engine_clock_hz(dev) == 0);
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -5937,6 +5956,7 @@ main(void)
     clock_tests();
     ppll_tests();
     clk_pwrmgt_tests();
+    pll_reset_tests();
     memory_tests();
     surface_tests();
     display_tests();

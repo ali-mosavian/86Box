@@ -355,10 +355,19 @@ static const ati_regs_block_t pll_blocks[] = {
    pump, VCO gain and duty cycle at 4, 4 and 1; PPLL_REF_DIV to 3Fh; the
    sets' feedback dividers to 1BBh, 1F2h, 1BBh and 1BBh, each dividing by
    1 [1]. PLL_MASK_READ_B resets to 1 [1]. CLK_PWRMGT_CNTL's status bits
-   read the memory idle and its DLL locked. */
+   read the memory idle and its DLL locked. CLK_PIN_CNTL resets with
+   OSC_EN, XTL_LOW_GAIN and SCLK_DYN_START_CNTL; SPLL_CNTL and MPLL_CNTL
+   as PPLL_CNTL with MODE 4; SCLK_CNTL and MCLK_CNTL with source 0 and
+   their blocks forced on (M6 RRG pp. 2-33, 2-35, 2-36, 2-52, 2-54). */
 #define CLK_PWRMGT_MC_BUSY   0x00010000
 #define CLK_PWRMGT_DLL_READY 0x00080000
+#define CORE_PLL_CNTL_RESET  0x04006403
 static const ati_regs_def_t pll_defs[] = {
+    { RADEON_PLL_CLK_PIN_CNTL << 2,     0x00008005,             0xffffffff                                   },
+    { RADEON_PLL_SPLL_CNTL << 2,        CORE_PLL_CNTL_RESET,    0xffffffff                                   },
+    { RADEON_PLL_SCLK_CNTL << 2,        0xfffffff8,             0xffffffff                                   },
+    { RADEON_PLL_MPLL_CNTL << 2,        CORE_PLL_CNTL_RESET,    0xffffffff                                   },
+    { RADEON_PLL_MCLK_CNTL << 2,        0x00350000,             0xffffffff                                   },
     { RADEON_PLL_PPLL_CNTL << 2,        0x00006403,             0x0007fff7                                   },
     { RADEON_PLL_PPLL_REF_DIV << 2,     0x0000003f,             0x000303ff                                   },
     { RADEON_PLL_PPLL_DIV_0 << 2,       0x000001bb,             0x000707ff                                   },

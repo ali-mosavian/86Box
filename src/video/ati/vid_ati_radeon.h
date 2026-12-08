@@ -157,12 +157,15 @@
 #define RADEON_RBBM_STATUS_MIRROR      0x1740
 
 /* PLL registers, by index (M6 RRG: CLKIND). */
+#define RADEON_PLL_CLK_PIN_CNTL      0x01
 #define RADEON_PLL_PPLL_CNTL     0x02
 #define RADEON_PLL_PPLL_REF_DIV  0x03 /* then PPLL_DIV_0 to PPLL_DIV_3 */
 #define RADEON_PLL_PPLL_DIV_0    0x04
 #define RADEON_PLL_VCLK_ECP_CNTL 0x08
 #define RADEON_PLL_M_SPLL_REF_FB_DIV 0x0a
+#define RADEON_PLL_SPLL_CNTL         0x0c
 #define RADEON_PLL_SCLK_CNTL         0x0d
+#define RADEON_PLL_MPLL_CNTL         0x0e
 #define RADEON_PLL_MCLK_CNTL         0x12
 #define RADEON_PLL_TEST_CNTL     0x13
 #define RADEON_PLL_CLK_PWRMGT_CNTL 0x14
