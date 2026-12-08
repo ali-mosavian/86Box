@@ -195,6 +195,10 @@
 #define TXFORMAT_CHROMA_KEY  0x20000000 /* the unit's texels are keyed */
 #define TXFORMAT_PERSPECTIVE 0x80000000 /* the unit divides S and T by its own W */
 
+/* PP_FOG_COLOR */
+#define FOG_TABLE     0x01000000 /* table fog, else vertex fog */
+#define FOG_USE_SHIFT 25         /* [26:25] FOG_USE: 0 depth, 2 diffuse alpha, 3 specular alpha */
+
 /* PP_MISC */
 #define PP_MISC_CHROMA_ZERO 0x00040000 /* CHROMA_KEY: keyed texels read as 0, else the nearest is tested */
 

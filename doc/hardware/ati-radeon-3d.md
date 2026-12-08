@@ -709,10 +709,11 @@ arithmetic](#blend-stage-arithmetic).
 | | 24 RIGHT_HAND_CUBE | 0 Direct3D, 1 OpenGL |
 | PP_FOG_COLOR (1C18h) | [23:0] | Fog colour, R [23:16], G [15:8], B [7:0] |
 | | 24 FOG_TABLE | 0 vertex fog, 1 table fog |
-| | [26:25] FOG_USE | Fog factor source: 0 depth, 2 diffuse alpha, 3 specular alpha |
+| | [26:25] FOG_USE | Fog factor source: 0 depth (under vertex fog the specular alpha), 2 diffuse alpha, 3 specular alpha |
 
 Mesa initialises PP_MISC to 700h (always pass) and PP_FOG_COLOR to 0, commenting that the source bits are unused
-for vertex fog. Catalyst writes source 3: 06808080h (Catalyst 6.2 Direct3D), 06B0B0B0h (7189 Direct3D with the TCL's
+for vertex fog, and puts its fog factor in the specular alpha (radeon_swtcl.c): the model reads source 0 under vertex
+fog as the specular alpha. Catalyst writes source 3: 06808080h (Catalyst 6.2 Direct3D), 06B0B0B0h (7189 Direct3D with the TCL's
 fog) (traces). No driver programs table fog (FOG_3D_TABLE_*, FOG_TABLE_INDEX/DATA, Mesa header).
 
 A unit with TXFORMAT's CHROMA_KEY_ENABLE keys its texels. A texel is keyed where CHROMA_FUNC holds between the texel
@@ -1203,8 +1204,8 @@ stage 1 00800182h gives current × T1 = 800080h: RGB565 8010h.
 ### Specular, fog and alpha test
 
 After the stages (SDK pipeline): with SPECULAR_ENABLE the colour gains the specular RGB. With FOG_ENABLE,
-c = c·f + FOG_COLOR·(1 − f), f the interpolated fog factor: the specular alpha for source 3, the diffuse alpha for
-source 2, FPFOG when the vertex has it (SDK RadeonFog: Direct3D puts its fog factor in the specular alpha; Mesa
+c = c·f + FOG_COLOR·(1 − f), f the interpolated fog factor: the specular alpha for source 3 and for source 0 under
+vertex fog, the diffuse alpha for source 2, FPFOG when the vertex has it (SDK RadeonFog: Direct3D puts its fog factor in the specular alpha; Mesa
 radeon_maos_vbtmp.h puts it in PKSPEC's alpha). Worked example (`threed_pixel_tests`): PP_FOG_COLOR 060000FFh, red
 vertices; specular alpha 0 draws blue (001Fh), FFh draws red (F800h). The alpha test passes a pixel whose alpha
 compares true with REF_ALPHA: PP_MISC 580h passes alpha > 80h.
@@ -1363,6 +1364,7 @@ The 3D functions:
 | `threed_depth_tests` | 16-bit depth test and write, RV100 and R100 Z-mask clears, the 1C30h/1C34h alias |
 | `threed_rect_tests` | The three traced rectangle corner orders |
 | `threed_pixel_tests` | D3D and GL blend codes, alpha test, auxiliary scissors, RE_TOP_LEFT under SCISSOR_ENABLE, fog, TFACTOR stage |
+| `threed_fog_source_tests` | FOG_USE 0 under vertex fog fogs by the specular alpha (0, 80h, FFh); not under FOG_TABLE |
 | `threed_texture_tests` | Micro-tiled RGB565 texture |
 | `threed_route_tests` | ST_ROUTE and a texture behind the GART |
 | `threed_combine_tests` | Two modulating stages, T0 + T1, BLEND, ADDSIGNED, SUBTRACT, SUBTRACT reading unit 2, DOT3 at ×4, its sum in alpha but with DOT_ALPHA_DONT_REPLICATE |
@@ -1407,8 +1409,7 @@ backend (`software`, `opengl`, `vulkan`, `metal`); `RADEON_JIT` turns gfx3d's sp
 - SOLID shading of specular and fog; MMIO draws of walks other than 3, a draw cut short, SE_PORT_DATA0 reads.
 - TCL_BYPASS against VF_CNTL TCL_ENABLE: which one routes a draw, and what a TCL draw does on the RV100.
 - Whether the R100 family honours AUX_SCISSOR_CNTL as the R200 headers define it (Catalyst programs it on the RV100).
-- What the fog factor is for source 0 under vertex fog: Mesa writes source 0 and comments that the source bits are
-  unused for vertex fog (so its factor would come from the specular alpha); Catalyst writes 3. Table fog.
+- Whether source 2 reads the diffuse alpha under vertex fog, the source bits being "unused" there (Mesa). Table fog.
 - The RV100 Z-mask: which mask bits keep a tile (Catalyst's FFFFFFFFh keeps, 0 clears), and the DRM's "2x8 4x1
   tiles"; the R100 HiZ data encoding; ZMASKOFFSET; Z-mask RAM size; the compressed tile format; whether 1C30h-1C34h
   are the same flip-flops as 3230h-3234h.
@@ -1458,7 +1459,7 @@ These are 86Box's choices where no source decides, not hardware behaviour.
   convert by BT.601 whatever YUV_TO_RGB and YUV_TEMPERATURE say; planar U and V filtered at Y's texels, 4:2:0 or
   4:1:0 only; cube maps with faces of one size, no filter across faces, RIGHT_HAND_CUBE not read. Textures outside
   VRAM are copied through the memory controller at each draw that samples them.
-- Fog: source 0 gives no fog; FPFOG overrides the source; table fog, shadow compare, anti-aliasing and occlusion
+- Fog: FPFOG overrides the source; table fog, shadow compare, anti-aliasing and occlusion
   counts are stored, not drawn.
 - Time: a draw lasts the longer of fragments ÷ pipes and bytes at the memory's peak, at SCLK; the setup engine's
   per-triangle time and the texture cache are not modelled.

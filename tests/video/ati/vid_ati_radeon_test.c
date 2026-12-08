@@ -2960,6 +2960,29 @@ threed_pixel_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* Vertex fog under FOG_USE 0: Mesa writes PP_FOG_COLOR's source 0 for
+   its vertex fog, "unused for vertex fog" [Mesa radeon_state_init.c],
+   and puts the fog factor in the specular alpha [radeon_swtcl.c], so
+   the factor is the specular alpha there. Table fog (FOG_TABLE [24])
+   is not drawn (modelled). */
+static void
+threed_fog_source_tests(void)
+{
+    threed_open();
+    wr(R3D_PP_CNTL, PP_FOG);
+    wr(R3D_PP_FOG_COLOR, 0x000000ff);
+    d3d_lit(0.0f, 0.0f, 100.0f, 0.5f, 0xffff0000, 0x00000000);
+    CHECK(px(20, 20) == 0x001f);
+    d3d_lit(0.0f, 0.0f, 100.0f, 0.5f, 0xffff0000, 0xff000000);
+    CHECK(px(20, 20) == 0xf800);
+    d3d_lit(0.0f, 0.0f, 100.0f, 0.5f, 0xffff0000, 0x80000000);
+    CHECK(near565(px(20, 20), 0x80, 0, 0x7f));
+    wr(R3D_PP_FOG_COLOR, 0x010000ff);
+    d3d_lit(0.0f, 0.0f, 100.0f, 0.5f, 0xffff0000, 0x00000000);
+    CHECK(px(20, 20) == 0xf800);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* Every pixel of the RGB565 colour buffer as v. */
 static void
 fill565(uint16_t v)
@@ -5059,6 +5082,7 @@ main(void)
     threed_stencil_tests();
     threed_rect_tests();
     threed_pixel_tests();
+    threed_fog_source_tests();
     threed_stipple_tests();
     threed_rop_tests();
     threed_line_pattern_tests();

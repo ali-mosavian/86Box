@@ -124,6 +124,11 @@
  *              (radeonStencilOpSeparate: "radeon 7200 have stencil bug")
  *              and radeon_screen.c (RADEON_CHIPSET_BROKEN_STENCIL).
  *
+ *          [7] Mesa, src/mesa/drivers/dri/radeon/radeon_state_init.c
+ *              (PP_FOG_COLOR FOG_VERTEX | FOG_USE_DEPTH, "this bit
+ *              unused for vertex fog") and radeon_swtcl.c (the fog
+ *              factor in PKSPEC's alpha).
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -1015,17 +1020,20 @@ radeon_gfx3d_begin(radeon_t *dev)
 
 /* The fog a vertex carries, 0 to 1, by PP_FOG_COLOR's source: 2 the
    diffuse alpha, 3 the specular alpha, an FPFOG field in place of either
-   (modelled); the depth (0) is not modelled. */
+   (modelled). Under vertex fog source 0 is the specular alpha too: Mesa
+   writes it there, "unused for vertex fog", its factor in the specular
+   alpha [7]. Table fog, the depth's, is not modelled. */
 static float
 fog_of(const radeon_t *dev, const radeon_vertex_t *v)
 {
-    const unsigned src = (reg(dev, R3D_PP_FOG_COLOR) >> 25) & 3;
+    const uint32_t fog = reg(dev, R3D_PP_FOG_COLOR);
+    const unsigned src = (fog >> FOG_USE_SHIFT) & 3;
 
     if (v->fog >= 0.0f)
         return v->fog;
     if (src == 2)
         return v->color[3] / 255.0f;
-    if (src == 3)
+    if ((src == 3) || ((src == 0) && !(fog & FOG_TABLE)))
         return v->spec[3] / 255.0f;
     return 1.0f;
 }
