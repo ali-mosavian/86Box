@@ -47,11 +47,56 @@ nv10_xf_position(const nv10_celsius_vertex_t *vertex, float position[4])
         position[c] = nv10_xf_float(vertex->position[c]);
 }
 
-/* The eye-space position of a vertex at object-space `position`. */
+/* Blends `first` and `second`, what modelview 0 and modelview 1 made of a vertex, as vertex weighting (0328h) does
+   (envytools' XF model): w first + (k - w) second for X, Y and Z, k transform row 3Ah and w the vertex weight, and
+   W from `first`. Without weighting, `first`. */
 static void
-nv10_xf_eye(const nv10_celsius_raster_t *state, const float position[4], float eye[4])
+nv10_xf_blend(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *vertex, const float first[4],
+              const float second[4], float result[4])
 {
-    nv10_xf_transform(state->modelview[0], position, eye);
+    memcpy(result, first, 4 * sizeof(float));
+    if (!(state->raster_enables & NV10_CELSIUS_VERTEX_WEIGHT_ENABLE))
+        return;
+    const float w = nv10_xf_float(vertex->weight);
+    for (unsigned c = 0; c < 3; c++)
+        result[c] = w * first[c] + (nv10_xf_float(state->weight_base[c]) - w) * second[c];
+}
+
+/* The eye-space position of a vertex: modelview 0 (transform rows 00h-03h) and modelview 1 (0Ch-0Fh) blended. */
+static void
+nv10_xf_eye(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *vertex, float eye[4])
+{
+    float position[4], eye0[4], eye1[4];
+    nv10_xf_position(vertex, position);
+    nv10_xf_transform(state->modelview[0], position, eye0);
+    nv10_xf_transform(state->modelview[1], position, eye1);
+    nv10_xf_blend(state, vertex, eye0, eye1, eye);
+}
+
+/* The clip-space position of a vertex: the projection (rows 08h-0Bh) of its position, or of its eye-space position
+   with weighting. */
+static void
+nv10_xf_clip(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *vertex, float clip[4])
+{
+    float position[4];
+    if (state->raster_enables & NV10_CELSIUS_VERTEX_WEIGHT_ENABLE)
+        nv10_xf_eye(state, vertex, position);
+    else
+        nv10_xf_position(vertex, position);
+    nv10_xf_transform(state->projection, position, clip);
+}
+
+/* The eye-space normal of a vertex, through the inverse modelviews (rows 04h-06h and 10h-12h) blended. */
+static void
+nv10_xf_normal(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *vertex, float normal[4])
+{
+    float normals[2][4] = { { 0 } };
+    for (unsigned m = 0; m < 2; m++)
+        for (unsigned row = 0; row < 3; row++)
+            for (unsigned col = 0; col < 3; col++)
+                normals[m][row] += nv10_xf_float(state->inverse_modelview[m][row * 4 + col]) *
+                                   nv10_xf_float(vertex->normal[col]);
+    nv10_xf_blend(state, vertex, normals[0], normals[1], normal);
 }
 
 /* The eye distance of a vertex, from the eye position (transform row 34h) to `eye` divided by its W. */
@@ -85,7 +130,7 @@ nv10_xf_fog_value(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_
     float f0 = nv10_xf_float(state->xf_constant[1][2]), f1 = fog;
     if (source) {
         float eye[4];
-        nv10_xf_eye(state, position, eye);
+        nv10_xf_eye(state, vertex, eye);
         if (source == 1) {
             f0 = 1.0f;
             f1 = nv10_xf_eye_distance(state, eye);
@@ -132,18 +177,18 @@ nv10_xf_fog(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *ver
     return factor < 0.0f ? 0.0f : 1.0f;
 }
 
-/* The size in pixels of a point at object-space `position` (envytools' LT model). POINT_SIZE (03ECh, eighths) in
+/* The size in pixels of a point (envytools' LT model). POINT_SIZE (03ECh, eighths) in
    bypass and without point parameters; with them (0318h) T&L takes s = clamp(1/sqrt(P0 + P1 d + P2 d^2) + P6, 0, 1) P3
    + light row 2Ch X + P7 for the eye distance d, a negative clamp term giving 0. Both reach the rasteriser as nine bits
    of eighths. */
 static float
-nv10_xf_point_size(const nv10_celsius_raster_t *state, const float position[4])
+nv10_xf_point_size(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *vertex)
 {
     float size = state->point_size / 8.0f;
     if (!(state->tl_mode & 1) && (state->raster_enables & NV10_CELSIUS_POINT_PARAMETERS_ENABLE)) {
         const uint32_t *p = state->point_parameter;
         float           eye[4];
-        nv10_xf_eye(state, position, eye);
+        nv10_xf_eye(state, vertex, eye);
         const float d     = nv10_xf_eye_distance(state, eye);
         float       scale = 1.0f / sqrtf(nv10_xf_float(p[0]) + nv10_xf_float(p[1]) * d + nv10_xf_float(p[2]) * d * d) +
                       nv10_xf_float(p[6]);
@@ -169,11 +214,8 @@ nv10_xf_color(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *v
         return 1;
     }
 
-    float normal[3] = { 0.0f, 0.0f, 0.0f };
-    for (unsigned row = 0; row < 3; row++) {
-        for (unsigned col = 0; col < 3; col++)
-            normal[row] += nv10_xf_float(state->inverse_modelview[0][row * 4 + col]) * nv10_xf_float(vertex->normal[col]);
-    }
+    float normal[4];
+    nv10_xf_normal(state, vertex, normal);
     if (state->normalize) {
         const float length = sqrtf(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
         if (length > 0 && isfinite(length)) {
@@ -192,9 +234,8 @@ nv10_xf_color(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *v
 
     float eye[3] = { 0.0f, 0.0f, 0.0f };
     if (state->lights & 0xaaaau) {
-        float input_position[4], position[4];
-        nv10_xf_position(vertex, input_position);
-        nv10_xf_eye(state, input_position, position);
+        float position[4];
+        nv10_xf_eye(state, vertex, position);
         if (position[3] != 0)
             for (unsigned c = 0; c < 3; c++)
                 eye[c] = position[c] / position[3];
@@ -557,11 +598,8 @@ nv10_celsius_transform(const nv10_celsius_raster_t *state, const nv10_celsius_wi
         memset(result, 0, sizeof(*result));
         nv10_xf_position(vertex, position);
         result->attr.fog = nv10_xf_fog(state, vertex, position);
-        if (transform) {
-            float projected[4];
-            nv10_xf_transform(state->projection, position, projected);
-            memcpy(position, projected, sizeof(position));
-        }
+        if (transform)
+            nv10_xf_clip(state, vertex, position);
         for (unsigned component = 0; component < 4; component++)
             if (!isfinite(position[component]))
                 return 0;
@@ -582,9 +620,7 @@ nv10_celsius_transform(const nv10_celsius_raster_t *state, const nv10_celsius_wi
         return 0;
     if (count == 1) {
         const gfx3d_vertex_t point = nv10_xf_window(state, window, &input[0]);
-        float                position[4];
-        nv10_xf_position(&vertices[0], position);
-        const float size = nv10_xf_point_size(state, position);
+        const float          size  = nv10_xf_point_size(state, &vertices[0]);
         const float half = size * 0.5f;
         out->kind = NV10_CELSIUS_POINT;
         out->size = size;

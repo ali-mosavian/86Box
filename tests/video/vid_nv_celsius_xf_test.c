@@ -469,6 +469,54 @@ test_point_parameters(void)
     CHECK(size == 3.0f, "bypass takes 03ECh: %f", size);
 }
 
+/* Vertex weighting (0328h, envytools' XF model): eye.xyz = w E0 + (k - w) E1 for modelview 0 and 1 and k transform
+   row 3Ah, clip = projection . eye; the normal blends the same way through both inverse modelviews. Modelview 1
+   moves X by 12: weight 1 keeps x, 0 adds 12 and 0.25 adds 9; k = 2 with weight 0 doubles x + 12. A normal that only
+   inverse modelview 0 turns towards the light is lit by the weight. */
+static void
+test_vertex_weight(void)
+{
+    nv10_celsius_raster_t raster;
+    nv10_celsius_window_t window;
+    nv10_celsius_vertex_t v;
+    nv10_celsius_primitive_t out;
+    identity(&raster, &window);
+    memset(raster.modelview[1], 0, sizeof(raster.modelview[1]));
+    for (unsigned i = 0; i < 4; i++) {
+        raster.modelview[0][i * 5] = raster.modelview[1][i * 5] = bits(1.0f);
+        raster.weight_base[i] = bits(1.0f);
+    }
+    raster.modelview[1][3] = bits(12.0f);
+    raster.raster_enables = NV10_CELSIUS_VERTEX_WEIGHT_ENABLE;
+    static const float weights[] = { 1.0f, 0.0f, 0.25f };
+    static const float expected[] = { 10.0f, 22.0f, 19.0f };
+    vertex(&v, 10.0f, 20.0f, 1.0f);
+    for (unsigned i = 0; i < 3; i++) {
+        v.weight = bits(weights[i]);
+        CHECK(nv10_celsius_transform(&raster, &window, &v, 1, &out) == 1 && out.count == 1 &&
+              out.vertex[0][0].x == expected[i] && out.vertex[0][0].y == 20.0f, "weight %f: x %f, y %f", weights[i],
+              out.vertex[0][0].x, out.vertex[0][0].y);
+    }
+    raster.weight_base[0] = bits(2.0f);
+    v.weight = 0;
+    nv10_celsius_transform(&raster, &window, &v, 1, &out);
+    CHECK(out.count == 1 && out.vertex[0][0].x == 44.0f, "k 2, weight 0: x %f", out.vertex[0][0].x);
+
+    raster.weight_base[0] = bits(1.0f);
+    raster.lighting = 1;
+    raster.lights = 1;
+    raster.material_factor[3] = bits(1.0f);
+    raster.light[0].direction[2] = bits(1.0f);
+    for (unsigned c = 0; c < 3; c++)
+        raster.light[0].diffuse[c] = bits(1.0f);
+    raster.inverse_modelview[0][10] = bits(1.0f);
+    v.normal[2] = bits(1.0f);
+    v.weight = bits(0.5f);
+    nv10_celsius_transform(&raster, &window, &v, 1, &out);
+    CHECK(out.count == 1 && out.vertex[0][0].attr.r == 127.5f, "the normal at weight 0.5 lights half: %f",
+          out.vertex[0][0].attr.r);
+}
+
 int
 main(void)
 {
@@ -481,6 +529,7 @@ main(void)
     test_cube_coordinates();
     test_fog();
     test_point_parameters();
+    test_vertex_weight();
     test_clip_left();
     test_behind_eye();
     test_clip_line();

@@ -1005,7 +1005,8 @@ coordinates; rows are transform rows ([PIPE map](#transform-and-lighting-rows)).
    E0 = M0 . p   (rows 00h-03h)          E1 = M1 . p   (rows 0Ch-0Fh)
    unweighted:  eye = E0,                clip = P . p   (rows 08h-0Bh)
    weighted:    eye.xyz = w*E0 + (k - w)*E1, eye.w = E0.w,  clip = P . eye
-                (k = row 3Ah, 1.0 after nouveau's initialization)
+                (k = row 3Ah, per component; 1.0 after nouveau's and the RM's
+                 initialization)
    rhw     = 1 / clip.w
    win.xyz = clip.xyz * rhw + T.xyz      (T = viewport translation, row 39h)
    win.w   = rhw
@@ -1015,6 +1016,13 @@ coordinates; rows are transform rows ([PIPE map](#transform-and-lighting-rows)).
    win.xyz = p.xyz * S.xyz + O.xyz       (S = row 0Ch, O = row 0Dh)
    win.w   = p.w * S.w
 ```
+
+The eye-space position feeds lighting, fog, point size and texgen. NVIDIA's
+Direct3D driver writes `0328h` = 1 for D3DRS_VERTEXBLEND other than DISABLE and
+0WEIGHTS when no vertex shader runs (`nvSetCelsiusMiscState`), and modelview 1
+as World1 × View in `0440h` with its inverse in `04C0h`
+(`nvSetCelsiusTransform`); its resource manager writes row `3Ah` (`PIPE 67A0h`)
+as 1.0 four times (`_nvHalGrInitCelsius_NV10`).
 
 In both modes window X and Y are biased by −2048: pixel x = win.x + 2048 and
 pixel y = win.y + 2048. Mesa subtracts 2048 from the viewport translation and
@@ -1807,9 +1815,9 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   drivers write 0, 1, 2, 3 and 6, with the RHW bit set for every enabled unit,
   so ignoring the bits matches them. Bypass applies rows `0Ch` and `0Dh` as in
   [Transform and window math](#transform-and-window-math); row `0Eh` is not
-  used. Lighting and
-  normalization are implemented. Vertex weighting (`96h:0328h`), spotlights and their curves,
-  eye-dependent and full specular, and local viewer are not. Light mode 3 is
+  used. Lighting, normalization and vertex weighting (`96h:0328h`) are
+  implemented. Spotlights and their curves, eye-dependent and full specular,
+  and local viewer are not. Light mode 3 is
   rejected. The spot methods (`0840h`–`0858h + 80h*i`) are stored where the pipe
   shows them, not used; before, they stayed in CACHE1.
 - Texgen words are stored, but not every coordinate mode is generated. The
