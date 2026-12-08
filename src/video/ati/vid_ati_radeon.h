@@ -427,6 +427,7 @@ typedef struct radeon_t {
         uint32_t          left;  /* the border's left width and top height */
         uint32_t          top;
         pc_timer_t        vline_timer; /* CRTC_VLINE's line */
+        pc_timer_t        take_timer;  /* the retrace's last line, where CRTC_VSTAT_MODE 0x takes the offset */
     } disp;                            /* vid_ati_radeon_display.c */
 
     ati_ov0_t ov0; /* vid_ati_radeon_ov0.c */

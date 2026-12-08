@@ -22,16 +22,17 @@
  *          display's lines (a row offset of 8 bytes), so double scan and
  *          interlace step through the frame as the core steps them.
  *
- *          A written CRTC_OFFSET is taken at the next vertical sync, or
- *          at the next line with CRTC_OFFSET_FLIP_CNTL, while
+ *          A written CRTC_OFFSET is taken in the next vertical retrace,
+ *          at the start of its last line or, with CRTC_VSTAT_MODE's upper
+ *          bit, at the leading edge of VSYNC; or at the next line with
+ *          CRTC_OFFSET_FLIP_CNTL; while
  *          CRTC_OFFSET_LOCK is clear; CRTC_GUI_TRIG_OFFSET reads 1 until
  *          it is [1], and a CP stream held by WAIT_CRTC_PFLIP goes on
  *          once it is (vid_ati_radeon_cp.c). The lock is one bit that reads as bit 31 of
  *          CRTC_OFFSET, CRTC_OFFSET_RIGHT and CRTC_OFFSET_CNTL, so
  *          Linux's flip (write the offset locked, then unlocked) and
  *          Catalyst's (lock in CRTC_OFFSET_CNTL, then write the offset)
- *          both work [2]. The guide's two points in the vertical retrace
- *          (CRTC_VSTAT_MODE) are modelled as the one at vertical sync.
+ *          both work [2].
  *
  *          The cursor is 64x64: in mode 0 rows of 64 AND then 64 XOR
  *          bits, in the others ARGB8888 rows of 256 bytes: mode 1 with
@@ -123,15 +124,16 @@
 #include "cpu.h"
 
 /* CRTC_GEN_CNTL [1]. */
-#define CRTC_DBL_SCAN_EN     0x00000001
-#define CRTC_INTERLACE_EN    0x00000002
-#define CRTC_PIX_WIDTH_SHIFT 8
-#define CRTC_CUR_EN          0x00010000
-#define CRTC_CUR_MODE_SHIFT  20
-#define CRTC_EN              0x02000000
-#define CRTC_DISP_REQ_EN_B   0x04000000
-#define CRTC_GEN_CNTL_RW     0x07778f13
-#define CRTC_GEN_CNTL_RESET  CRTC_DISP_REQ_EN_B
+#define CRTC_DBL_SCAN_EN      0x00000001
+#define CRTC_INTERLACE_EN     0x00000002
+#define CRTC_PIX_WIDTH_SHIFT  8
+#define CRTC_CUR_EN           0x00010000
+#define CRTC_VSTAT_MODE_VSYNC 0x00040000 /* CRTC_VSTAT_MODE's upper bit */
+#define CRTC_CUR_MODE_SHIFT   20
+#define CRTC_EN               0x02000000
+#define CRTC_DISP_REQ_EN_B    0x04000000
+#define CRTC_GEN_CNTL_RW      0x07778f13
+#define CRTC_GEN_CNTL_RESET   CRTC_DISP_REQ_EN_B
 
 /* CRTC_EXT_CNTL [1]. */
 #define CRTC_HSYNC_DIS   0x00000100
@@ -522,16 +524,17 @@ radeon_recalctimings(svga_t *svga)
 /* The raster's events.                                                */
 /* ------------------------------------------------------------------ */
 /* The offset written is taken, unless locked; a CP stream waiting for
-   the flip goes on. */
-static void
+   the flip goes on. 0: none was taken. */
+static int
 offset_take(radeon_t *dev)
 {
     if (dev->disp.lock || !dev->disp.pending)
-        return;
+        return 0;
     dev->disp.taken   = dev->disp.offset;
     dev->disp.pending = 0;
     scan_update(dev);
     radeon_cp_wait_check(dev);
+    return 1;
 }
 
 /* What the lane holds over the bytes the display, its cursor and the
@@ -593,7 +596,15 @@ radeon_vsync(svga_t *svga)
         radeon_irq_raise(dev, RADEON_INT_VSYNC);
     }
     radeon_clock_vsync(dev);
-    offset_take(dev);
+    /* CRTC_VSTAT_MODE's upper bit: the offset is taken at the leading
+       edge of VSYNC, or at the start of the retrace's last line [1]. */
+    if (stored(dev, RADEON_CRTC_GEN_CNTL) & CRTC_VSTAT_MODE_VSYNC)
+        offset_take(dev);
+    else if (svga->vtotal - 1 > svga->vsyncstart)
+        timer_set_delay_u64(&dev->disp.take_timer,
+                            (uint64_t) (svga->vtotal - 1 - svga->vsyncstart) * (svga->dispontime + svga->dispofftime));
+    else
+        offset_take(dev);
     sources_land(dev);
     /* The core splits the border evenly between the edges; the chip sets
        each. */
@@ -609,6 +620,16 @@ radeon_vsync(svga_t *svga)
             lines += svga->vtotal;
         timer_set_delay_u64(&dev->disp.vline_timer, (uint64_t) lines * (svga->dispontime + svga->dispofftime));
     }
+}
+
+/* The retrace's last line: the offset taken there lands what it shows. */
+static void
+radeon_take_line(void *priv)
+{
+    radeon_t *dev = (radeon_t *) priv;
+
+    if (offset_take(dev))
+        sources_land(dev);
 }
 
 /* The line timer armed before the CRTC was held raises nothing. */
@@ -907,12 +928,14 @@ radeon_display_init(radeon_t *dev)
     dev->svga.hwcursor_draw  = radeon_cursor_draw;
     svga_set_ramdac_type(&dev->svga, RAMDAC_8BIT);
     timer_add(&dev->disp.vline_timer, radeon_vline, dev, 0);
+    timer_add(&dev->disp.take_timer, radeon_take_line, dev, 0);
 }
 
 void
 radeon_display_reset(radeon_t *dev)
 {
     timer_disable(&dev->disp.vline_timer);
+    timer_disable(&dev->disp.take_timer);
     memset(&dev->disp.palette, 0, sizeof(dev->disp.palette));
     memset(&dev->disp.cur, 0, sizeof(dev->disp.cur));
     dev->disp.palette.lut_dirty = 1;

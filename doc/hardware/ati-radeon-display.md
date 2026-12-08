@@ -311,7 +311,9 @@ the guide; the model follows both.
 Rules (model, checked against Linux's and Catalyst's flips):
 
 - The lock is one bit; it reads and writes as bit 31 of CRTC_OFFSET, CRTC_OFFSET_RIGHT and CRTC_OFFSET_CNTL alike.
-- A written offset is taken at the next vertical sync while the lock is clear, or at once with FLIP_CNTL set.
+- A written offset is taken in the next vertical retrace while the lock is clear: at the start of its last line, or at
+  the leading edge of VSYNC with CRTC_GEN_CNTL.CRTC_VSTAT_MODE's upper bit (M6 RRG p. 2-210); at once with FLIP_CNTL
+  set.
 - CRTC_GUI_TRIG_OFFSET reads 1 until the offset is taken. A CP stream held by WAIT_UNTIL.WAIT_CRTC_PFLIP (bit 0)
   goes on at the take ([CP](ati-radeon-cp.md)).
 - At the take the model lands the 2D/3D engines' pending writes to the bytes the display scans.
@@ -366,7 +368,8 @@ dump, Launchpad bug 272991). Linux flips the hot-plug polarity (FP_GEN_CNTL bit 
 
 Model order per frame: at vertical blank start it sets VBLANK_SAVE, runs the overlay's vblank, then raises
 CRTC_VBLANK; at vertical sync it counts the frame, raises CRTC_VSYNC, applies a PPLL update waiting for sync, takes
-the offset, lands pending engine writes, and arms the CRTC_VLINE event.
+the offset under VSTAT_MODE 1x (or arms the take at the retrace's last line), lands pending engine writes, and arms
+the CRTC_VLINE event; an offset taken at the last line lands them again.
 
 CRTC_EN clear holds the extended CRTC in reset: the horizontal counter at 0 and the vertical at CRTC_V_DISP (M6 RRG
 p. 2-211). With its counters stopped it latches none of bits 0 to 2, sets no VBLANK_SAVE and counts no frames;
@@ -1284,6 +1287,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `load_detect_tests` | Linux's load detection: each DAC_FORCE_DATA_SEL's comparator, CMP_OUTPUT, DAC_CMP_EN clear; CRT_SENSE under CRT_DETECTION_ON |
 | `vga_port_tests` | The VGA ports against the extended registers: VCRTC_IDX_MASTER and the CRTC index port |
 | `vga_start_tests` | CR0C/CR0D leaving an extended frame's start, moving a VGA mode's |
+| `vstat_mode_tests` | The offset taken at the start of the retrace's last line, or at VSYNC with VSTAT_MODE's upper bit |
 | `dpms_wake_tests` | A wake from HSYNC_DIS/VSYNC_DIS asking for the screen size and a full redraw, as a mode set ends |
 | `dac_pdwn_vga_tests` | DAC_PDWN blanking a VGA mode and its border; AR11's border back after it |
 | `vga_dac_tests` | The VGA DAC port's 8-bit RAMDAC and its 6-bit shift by DAC_8BIT_EN, from reset |
@@ -1305,7 +1309,7 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
 | Area | What is unknown | Why |
 | --- | --- | --- |
 | Sync start | Whether CRTC_H_SYNC_STRT_CHAR and CRTC_V_SYNC_STRT are exact (guide) or one less (DDX, Linux) | Sources disagree by one character and one line |
-| Start latch | Where FLIP_CNTL takes the offset; the two VSTAT_MODE points | Guide text and a DDX comment only |
+| Start latch | Where FLIP_CNTL takes the offset | Guide text and a DDX comment only |
 | Interlace | Whole-frame vertical counts | Taken from a Rage 128 trace |
 | CRTC_GEN_CNTL bit 14 | radeonfb's BYPASS_LUT_EN | Not in the guide |
 | Palette at direct depths | That 15, 16, 24 and 32 bpp go through the palette as a ramp | Model and drivers' LUT loads; no document |
@@ -1325,15 +1329,15 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
 
 ## Model choices
 
-- One offset lock bit shared by CRTC_OFFSET, CRTC_OFFSET_RIGHT and CRTC_OFFSET_CNTL; the offset taken at vertical sync
-  (both VSTAT_MODE points modelled as that one).
+- One offset lock bit shared by CRTC_OFFSET, CRTC_OFFSET_RIGHT and CRTC_OFFSET_CNTL. CUR_OFFSET is not held to
+  CRTC_VSTAT_MODE's point.
 - PALETTE_30_DATA low bits kept until a VGA write changes the entry.
 - In an extended mode without DAC_VGA_ADR_EN, writes to 3C7h to 3C9h are dropped and reads give FFh; the pel mask at
   3C6h stays open. CRTC_EXT_CNTL's VGA bits and the shadow CRTC set bit are stored only.
 - HSYNC_DIS or VSYNC_DIS puts the display to sleep, and waking asks the core for the screen size it held back and
   redraws every line; CRTC_EN clear, DISP_REQ_EN_B, DISPLAY_DIS or DAC_PDWN blank it.
 - While CRTC_EN holds the CRTC, the svga core runs a fixed blank 640x480 raster at 25.175 MHz (60 Hz), whatever the
-  timing registers hold, and raises no raster events; the PPLL update and the offset are still taken at its sync. The
+  timing registers hold, and raises no raster events; the PPLL update and the offset are still taken in its retrace. The
   registers read the vertical counter as CRTC_V_DISP.
 - Interlaced vertical counts are whole-frame and halved per field; the horizontal blank is the sync pulse.
 - Not modelled: the hardware icon, stereo, CRTC2 and the secondary palette, aRGB4444 and aIndex88, a display outside

@@ -1086,6 +1086,15 @@ frame_end(void)
     svga->fullchange = 0;
 }
 
+/* The vertical retrace: the leading edge of VSYNC, then the start of its
+   last line, where CRTC_VSTAT_MODE 0x takes the offset. */
+static void
+retrace(void)
+{
+    dev->svga.vsync_callback(&dev->svga);
+    dev->disp.take_timer.callback(dev->disp.take_timer.priv);
+}
+
 /* Display line y on a frame that is not a full redraw, as svga_poll has
    it: with the cursor on the line, the pages at the core's scan address
    are marked and the cursor, latched at the frame's start, is drawn after
@@ -1215,7 +1224,7 @@ crtc_reset_tests(void)
     CHECK(dev->svga.render == svga_render_blank);
     frame = rd(RADEON_CRTC_CRNT_FRAME);
     dev->svga.vblank_start(&dev->svga);
-    dev->svga.vsync_callback(&dev->svga);
+    retrace();
     CHECK(!(rd(RADEON_GEN_INT_STATUS) & raster) && !harness_irq_level);
     CHECK(rd(RADEON_CRTC_CRNT_FRAME) == frame && !timer_is_on(&dev->disp.vline_timer));
 
@@ -1286,7 +1295,7 @@ display_tests(void)
     CHECK((rd(RADEON_CRTC_STATUS) & 2) && (rd(RADEON_GEN_INT_STATUS) & RADEON_INT_VBLANK));
     wr(RADEON_CRTC_STATUS, 2);
     CHECK(!(rd(RADEON_CRTC_STATUS) & 2));
-    dev->svga.vsync_callback(&dev->svga);
+    retrace();
     CHECK(rd(RADEON_CRTC_OFFSET) == base && (rd(RADEON_GEN_INT_STATUS) & RADEON_INT_VSYNC));
     CHECK(rd(RADEON_CRTC_CRNT_FRAME) == 1 && dev->svga.x_add == 8 && dev->svga.y_add == 8);
 
@@ -1308,7 +1317,7 @@ display_tests(void)
     /* A tiled start inside a tile: row 1, byte 0 of the second band's
        first tile shows line 9 at the top. */
     wr(RADEON_CRTC_OFFSET, base + 6144 + 256);
-    dev->svga.vsync_callback(&dev->svga);
+    retrace();
     line = draw_line(0);
     CHECK(line[0] == 0xff00ff00);
     line = draw_line(1);
@@ -1317,7 +1326,7 @@ display_tests(void)
     /* The same bytes scanned as rows. */
     wr(RADEON_CRTC_OFFSET_CNTL, 0);
     wr(RADEON_CRTC_OFFSET, base + 6144);
-    dev->svga.vsync_callback(&dev->svga);
+    retrace();
     line = draw_line(0);
     CHECK(line[256] == 0xff00ff00);
 
@@ -1450,6 +1459,35 @@ vga_start_tests(void)
     wr(RADEON_CRTC_GEN_CNTL, 0);
     vga_out(0x3d5, 0x50);
     CHECK(dev->svga.memaddr_latch == 0x150);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* CRTC_GEN_CNTL.CRTC_VSTAT_MODE's upper bit picks where in the retrace
+   a written CRTC_OFFSET is taken: clear, at the start of the retrace's
+   last line; set, at the leading edge of VSYNC [M6 RRG p. 2-210]. The
+   harness's lines take 2000 ticks; VSYNC starts on line 490 of 525. */
+static void
+vstat_mode_tests(void)
+{
+    pc_timer_t *t;
+
+    open_decoded(NULL);
+    t = &dev->disp.take_timer;
+    wr(RADEON_CRTC_H_TOTAL_DISP, 0x004f0063);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 4, 0x008c0290);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 8, 0x01df020c);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 12, 0x008201e9);
+    wr(RADEON_CRTC_GEN_CNTL, 0x03000200);
+    wr(RADEON_CRTC_OFFSET, 0x1000);
+    dev->svga.vsync_callback(&dev->svga);
+    CHECK((rd(RADEON_CRTC_OFFSET) & 0x40000000) && (t->ts_integer - tsc == 34 * 2000));
+    t->callback(t->priv);
+    CHECK(!(rd(RADEON_CRTC_OFFSET) & 0x40000000) && dev->disp.taken == 0x1000);
+
+    wr(RADEON_CRTC_GEN_CNTL, 0x03040200);
+    wr(RADEON_CRTC_OFFSET, 0x2000);
+    dev->svga.vsync_callback(&dev->svga);
+    CHECK(!(rd(RADEON_CRTC_OFFSET) & 0x40000000) && dev->disp.taken == 0x2000);
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -1711,7 +1749,7 @@ overlay_open(const device_t *card, uint32_t pix_width)
     wr(RADEON_CRTC_OFFSET_CNTL, 0);
     wr(RADEON_CRTC_OFFSET, 0);
     wr(RADEON_CRTC_GEN_CNTL, 0x03000000 | (pix_width << 8));
-    dev->svga.vsync_callback(&dev->svga);
+    retrace();
     wr(RADEON_PALETTE_INDEX, 5);
     wr(RADEON_PALETTE_DATA, 0x000000ff);
     for (int y = 0; y < 240; y++)
@@ -2781,7 +2819,7 @@ cp_wait_tests(void)
 
     /* The flip is taken at vertical sync: the buffer's rest, then the
        ring's. */
-    dev->svga.vsync_callback(&dev->svga);
+    retrace();
     CHECK(rd(RADEON_CRTC_OFFSET) == 0x0013b000);
     CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0xbeef0002 && rd(RADEON_SCRATCH_REG0 + 4) == 0xcafe0001);
     CHECK(rd(RADEON_BIOS_0_SCRATCH) == 0x55 && rd(RADEON_CP_RB_RPTR) == 9 && get32(WB + 0x20) == 9);
@@ -4041,16 +4079,16 @@ threed_threads_tests(void)
     wr(RADEON_CRTC_OFFSET_CNTL, 0);
     wr(RADEON_CRTC_OFFSET, R3D_COLOR);
     wr(RADEON_CRTC_GEN_CNTL, 0x03000400);
-    dev->svga.vsync_callback(&dev->svga);
+    retrace();
 
     d3d_triangle(10.0f, 10.0f, 40.0f, 0.5f, 0xff00ff00);
     CHECK(gfx3d_guard_holds(dev->lane.guard) && held_px(R3D_COLOR, 20, 20) == 0);
-    dev->svga.vsync_callback(&dev->svga);
+    retrace();
     CHECK(!gfx3d_guard_holds(dev->lane.guard) && held_px(R3D_COLOR, 20, 20) == 0x07e0);
 
     wr(R3D_RB3D_COLOROFFSET, FB + other);
     d3d_triangle(10.0f, 10.0f, 40.0f, 0.5f, 0xffff0000);
-    dev->svga.vsync_callback(&dev->svga);
+    retrace();
     CHECK(gfx3d_guard_holds(dev->lane.guard) && held_px(other, 20, 20) == 0);
     CHECK(dev->lfb_mapping.read_w(LFB + other + (20 * 256 + 20) * 2, dev) == 0xf800);
     CHECK(!gfx3d_guard_holds(dev->lane.guard));
@@ -6587,6 +6625,7 @@ main(void)
     vga_start_tests();
     dac_pdwn_vga_tests();
     dpms_wake_tests();
+    vstat_mode_tests();
     vga_dac_tests();
     vga_dac_gate_tests();
     palette_index_tests();
