@@ -244,6 +244,43 @@ test_card_vga_window_ramin(void)
    29.57's nvHalFbControl_NV10 sets MASK over its instance memory, then ENABLE, each by read-modify-write. With 11h a
    BAR1 write into the top 128 KiB is dropped, one below it lands, and so does a PRAMIN write; with 0 the BAR1 write
    lands again. Before, 100214h read 0 and nothing was protected. */
+/* PBUS and PMEDIA interrupts on NV4 to NV15, PMC_INTR_0 bits 28 and 4 from NV3 on (envytools pmc.xml). PBUS_INTR_EN
+   (1140h) keeps bit 0 BUS_ERROR (envytools pbus.xml, NV4:G80) and, on NV10 and NV15, bits 4 and 8, GPIO 0's rising and
+   falling edges (NV10:NV31): nouveau's nv04_bus_init writes 111h, NVIDIA's Linux 71.86 sets 10h and 100h. PMEDIA's
+   INTR (200100h, write 1 to clear) and INTR_EN (200140h) are the pair NVIDIA's 45.23 media port code acknowledges
+   and enables. No emulated source raises either, so the rig latches the events. Before, both read 0 and reached
+   nothing. */
+static void
+test_card_pbus_pmedia_interrupts(void)
+{
+    nv3_rig_t     *r   = tnt_rig();
+    const uint32_t bus = tnt->board >= NV3_RIG_GEFORCE256 ? 0x111u : 0x1u;
+
+    wr(r, PMC_ENABLE, 0xffffffff);
+    wr(r, 0x000140, 1);
+    wr(r, 0x001140, 0xffffffff);
+    wr(r, 0x200140, 0x11);
+    CHECK(rd(r, 0x001140) == bus && rd(r, 0x200140) == 0x11, "PBUS_INTR_EN %x, PMEDIA_INTR_EN %x", rd(r, 0x001140),
+          rd(r, 0x200140));
+
+    nv3_rig_pbus_event(r, 0x1);
+    CHECK(rd(r, 0x001100) == 1 && (rd(r, 0x000100) & 0x10000000) && nv3_rig_irq(r),
+          "bus error: PBUS_INTR %x, PMC_INTR %08x, INTA %d", rd(r, 0x001100), rd(r, 0x000100), nv3_rig_irq(r));
+    wr(r, 0x001100, 1);
+    CHECK(!rd(r, 0x001100) && !(rd(r, 0x000100) & 0x10000000) && !nv3_rig_irq(r),
+          "acknowledged: PBUS_INTR %x, PMC_INTR %08x, INTA %d", rd(r, 0x001100), rd(r, 0x000100), nv3_rig_irq(r));
+
+    nv3_rig_pmedia_event(r, 0x10);
+    CHECK((rd(r, 0x000100) & 0x10) && nv3_rig_irq(r), "media port: PMC_INTR %08x, INTA %d", rd(r, 0x000100),
+          nv3_rig_irq(r));
+    wr(r, 0x200140, 0);
+    CHECK(rd(r, 0x200100) == 0x10 && !(rd(r, 0x000100) & 0x10), "disabled: PMEDIA_INTR %x, PMC_INTR %08x",
+          rd(r, 0x200100), rd(r, 0x000100));
+    wr(r, 0x200100, 0x10);
+    CHECK(!rd(r, 0x200100), "acknowledged: PMEDIA_INTR %x", rd(r, 0x200100));
+    nv3_rig_destroy(r);
+}
+
 static void
 test_card_pramin_write_protect(void)
 {
@@ -6685,6 +6722,7 @@ static const test_t card_tests[] = {
     { "software interrupt",    test_card_software_interrupt   },
     { "interrupt line",        test_card_interrupt_line       },
     { "PRAMIN write protect",  test_card_pramin_write_protect },
+    { "PBUS and PMEDIA interrupts", test_card_pbus_pmedia_interrupts },
     { "VGA window onto RAMIN", test_card_vga_window_ramin     },
     { "PGRAPH DEBUG",          test_card_pgraph_debug         },
     { "vertex state reset",    test_card_vertex_state_reset   },

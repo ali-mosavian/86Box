@@ -133,6 +133,11 @@ void nv3_rig_overlay_line(nv3_rig_t *rig, int y, uint32_t *line, unsigned width)
 /* The interrupt line, asserted or not. */
 int nv3_rig_irq(const nv3_rig_t *rig);
 
+/* Events no emulated source raises, latched as the hardware latches them: PBUS_INTR bits (a bus error, a GPIO edge)
+   and PMEDIA_INTR bits (the media port). */
+void nv3_rig_pbus_event(nv3_rig_t *rig, uint32_t bits);
+void nv3_rig_pmedia_event(nv3_rig_t *rig, uint32_t bits);
+
 /* Video memory, with the card's drawing in it, and system memory. */
 uint8_t *nv3_rig_vram(nv3_rig_t *rig);
 uint8_t *nv3_rig_system(nv3_rig_t *rig);

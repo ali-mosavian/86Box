@@ -365,6 +365,20 @@ nv3_rig_irq(const nv3_rig_t *rig)
     return nv_test_irq;
 }
 
+void
+nv3_rig_pbus_event(nv3_rig_t *rig, uint32_t bits)
+{
+    rig->d->pbus_intr |= bits & rig->d->chip->pbus_intr;
+    nv_pmc_update_irq(rig->d);
+}
+
+void
+nv3_rig_pmedia_event(nv3_rig_t *rig, uint32_t bits)
+{
+    rig->d->pmedia[0x100 >> 2] |= bits;
+    nv_pmc_update_irq(rig->d);
+}
+
 uint8_t *
 nv3_rig_vram(nv3_rig_t *rig)
 {

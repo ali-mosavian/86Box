@@ -12,13 +12,15 @@
 
 #define NV10_ROM "roms/video/nvidia/nv10/asus-v6600-sdram.rom"
 
-/* PMC_INTR_0 on NV10 and NV15: PFIFO, PGRAPH, the video overlay, PTIMER and PCRTC. */
+/* PMC_INTR_0 on NV10 and NV15: PMEDIA, PFIFO, PGRAPH, the video overlay, PTIMER, PCRTC and PBUS. */
 const nv_interrupt_t nv10_pmc_interrupts[] = {
+    { 0x10,             0,                  nv_pmedia_pending   },
     { 0x100,            0,                  nv_pfifo_pending    },
     { 0x1000,           0,                  nv_pgraph_pending   },
     { NV10_PVIDEO_IRQ,  NV10_PVIDEO_ENABLE, nv10_pvideo_pending },
     { NV4_PTIMER_IRQ,   NV4_PTIMER_ENABLE,  nv_ptimer_pending   },
     { NV4_PCRTC_ENABLE, 0,                  nv_pcrtc_pending    },
+    { 0x10000000,       0,                  nv_pbus_pending     },
     { 0,                0,                  NULL                }
 };
 
@@ -31,6 +33,7 @@ const nv_register_block_t *const nv10_bar0[] = {
     &nv_ptimer_registers,
     &nv_pfb_registers,
     &nv_pextdev_registers,
+    &nv_pmedia_registers,
     &nv_pgraph_registers,
     &nv_pcrtc_registers,
     &nv_pramdac_registers,
@@ -133,7 +136,7 @@ const nv_chip_t nv10_chip = {
     .pci_agp_version     = 0x20,
     .pci_agp_status      = 0x1f000017,
     .pbus_mirror_size    = 0x100,
-    .pbus_intr           = 0,
+    .pbus_intr           = 0x111, /* BUS_ERROR, GPIO 0 rising and falling (envytools pbus.xml, NV10:NV31) */
     .prom_base           = 0x300000,
     .prom_window         = 0x10000,
     .bar1_ramin          = 0,

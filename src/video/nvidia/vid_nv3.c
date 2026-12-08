@@ -30,7 +30,7 @@ static const nv_engines_t nv3_engines = {
 /* PMC_INTR_0 on NV3: PME, PFIFO, PGRAPH, PDMA, the video interrupt, PTIMER, the vertical blank PGRAPH raises, and
    PBUS. */
 static const nv_interrupt_t nv3_pmc_interrupts[] = {
-    { 0x10,       0, nv3_pme_pending           },
+    { 0x10,       0, nv_pmedia_pending         },
     { 0x100,      0, nv3_pfifo_pending         },
     { 0x1000,     0, nv3_pgraph_pending        },
     { 0x2000,     0, nv3_pgraph_dma_pending    },
@@ -65,7 +65,7 @@ static const nv_register_block_t *const nv3_bar0[] = {
     &nv3_prmfb_registers,
     &nv_pfb_registers,
     &nv_pextdev_registers,
-    &nv3_pme_registers,
+    &nv_pmedia_registers,
     &nv3_pgraph_registers,
     &nv_pramdac_registers,
     &nv3_user_registers,

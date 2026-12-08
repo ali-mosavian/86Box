@@ -19,12 +19,14 @@ NV3's BAR0 blocks, classes, interrupt sources, straps, PLLs, cursor and the
 masks the RIVA 128ZX widens, as descriptor fields of the shared engines. The
 blocks only NV3 has are in their own files:
 
-- [`vid_nv3_prm.c`](../../src/video/nvidia/vid_nv3_prm.c) and
-  [`vid_nv3_pme.c`](../../src/video/nvidia/vid_nv3_pme.c): PRM, the real-mode
-  access window, PRMFB and PME.
+- [`vid_nv3_prm.c`](../../src/video/nvidia/vid_nv3_prm.c): PRM, the real-mode
+  access window and PRMFB. PME is the PMEDIA block every chip shares
+  ([`vid_nv_pmedia.c`](../../src/video/nvidia/vid_nv_pmedia.c)).
 - [`vid_nv3_pfifo.c`](../../src/video/nvidia/vid_nv3_pfifo.c): CACHE0 and CACHE1
   with Gray-code pointers (32 entries, 64 on the RIVA 128ZX, of which 31
-  take methods on both), RAMHT, RAMFC, RAMRO and the DMA pusher.
+  take methods on both), RAMHT, RAMFC and the DMA pusher. The RAMRO ring is
+  shared with NV4 to NV15
+  ([`vid_nv_runout.c`](../../src/video/nvidia/vid_nv_runout.c)).
 - [`vid_nv3_pgraph.c`](../../src/video/nvidia/vid_nv3_pgraph.c): the register
   file and its masks, context switching, traps, notifiers through NV3 DMA
   objects, and work that takes guest time: a pixel per core clock and the

@@ -345,10 +345,9 @@ typedef struct {
     uint32_t      level_offset[GFX3D_MAX_LEVELS]; /* from the texture's first texel */
 } nv3_d3d_t;
 
-/* NV3's own engines; PRM and PME are register files the driver and BIOS keep values in. */
+/* NV3's own engines; PRM is a register file the driver and BIOS keep values in. */
 typedef struct {
     uint32_t      prm[0x400]; /* PRM, 4000h-4FFFh */
-    uint32_t      pme[0x400]; /* PME, 200000h-200FFFh; 200100h is its interrupt, 200140h the enable */
     nv3_fifo_t    fifo;
     nv3_graph_t   graph;
     nv3_d3d_t     d3d;

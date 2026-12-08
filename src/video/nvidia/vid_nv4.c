@@ -25,13 +25,15 @@ const nv_engines_t nv4_engines = {
     .close        = NULL
 };
 
-/* PMC_INTR_0 on NV4 and NV5: PFIFO, PGRAPH, the video overlay, PTIMER and PCRTC. */
+/* PMC_INTR_0 on NV4 and NV5: PMEDIA, PFIFO, PGRAPH, the video overlay, PTIMER, PCRTC and PBUS. */
 const nv_interrupt_t nv4_pmc_interrupts[] = {
+    { 0x10,             0,                 nv_pmedia_pending        },
     { 0x100,            0,                 nv_pfifo_pending         },
     { 0x1000,           0,                 nv_pgraph_pending        },
     { NV10_PVIDEO_IRQ,  0,                 nv_pramdac_video_pending },
     { NV4_PTIMER_IRQ,   NV4_PTIMER_ENABLE, nv_ptimer_pending        },
     { NV4_PCRTC_ENABLE, 0,                 nv_pcrtc_pending         },
+    { 0x10000000,       0,                 nv_pbus_pending          },
     { 0,                0,                 NULL                     }
 };
 
@@ -43,6 +45,7 @@ const nv_register_block_t *const nv4_bar0[] = {
     &nv_ptimer_registers,
     &nv_pfb_registers,
     &nv_pextdev_registers,
+    &nv_pmedia_registers,
     &nv_pgraph_registers,
     &nv_pcrtc_registers,
     &nv_pramdac_registers,
@@ -126,7 +129,7 @@ const nv_chip_t nv4_chip = {
     .pci_agp_version     = 0x10,
     .pci_agp_status      = 0x04000203,
     .pbus_mirror_size    = 0x100,
-    .pbus_intr           = 0,
+    .pbus_intr           = 0x1, /* BUS_ERROR (envytools pbus.xml, NV4:G80) */
     .prom_base           = 0x300000,
     .prom_window         = 0x8000,
     .bar1_ramin          = 0,

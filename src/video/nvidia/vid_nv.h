@@ -332,7 +332,7 @@ typedef struct nv_chip_t {
     uint8_t  pci_agp_version;     /* an AGP capability at 44h of this version (10h AGP 1.0, 20h 2.0); 0: none */
     uint32_t pci_agp_status;      /* its AGP_STATUS; AGP_COMMAND takes the rates, FW and SBA it offers */
     uint16_t pbus_mirror_size;    /* bytes of PCI configuration space PBUS mirrors at 1800h */
-    uint8_t  pbus_intr;           /* PBUS_INTR (1100h) and PBUS_INTR_EN (1140h), on PMC_INTR_0 bit 28 */
+    uint32_t pbus_intr;           /* PBUS_INTR (1100h) and PBUS_INTR_EN (1140h) bits, on PMC_INTR_0 bit 28 */
     uint32_t prom_base;           /* the video BIOS in BAR0 */
     uint32_t prom_window;         /* the bytes it spans there, the BIOS repeated */
     uint32_t bar1_ramin;          /* instance memory from this BAR1 offset on; 0: none */
@@ -850,6 +850,7 @@ typedef struct nv_t {
     uint32_t rma_address, rma_data;
     uint32_t pbus_post[NV4_PBUS_POST_COUNT], strap, fb_boot, fb_config[2], fb_refctrl, fb_wr_prot;
     uint32_t pbus_intr, pbus_intr_enable;
+    uint32_t pmedia[0x400];       /* PMEDIA, 200000h-200FFFh */
     uint32_t pmc_soft_intr;       /* PMC_INTR_0 bit 31 */
     int      crtc_unlocked;       /* SR06 */
     uint8_t  ar13;                /* AR13 as written: VGA scanout pans by it, extended scanout does not */
@@ -1038,9 +1039,9 @@ int                              nv3_dma_translate(nv_t *d, const nv3_dma_t *dma
                                                    uint32_t *address, int *vram);
 extern const nv_register_block_t nv3_pgraph_registers;
 
-/* vid_nv3_pme.c */
-int                              nv3_pme_pending(const nv_t *d);
-extern const nv_register_block_t nv3_pme_registers;
+/* vid_nv_pmedia.c */
+int                              nv_pmedia_pending(const nv_t *d);
+extern const nv_register_block_t nv_pmedia_registers;
 
 /* vid_nv3_classes.c */
 void             nv3_classes_init(nv_t *d);

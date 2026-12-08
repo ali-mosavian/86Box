@@ -32,7 +32,7 @@ nv4_pbus_pci_mirror(const nv_t *d, uint32_t addr)
 int
 nv_pbus_pending(const nv_t *d)
 {
-    return (d->pbus_intr & d->pbus_intr_enable & 1) != 0;
+    return (d->pbus_intr & d->pbus_intr_enable) != 0;
 }
 
 uint32_t
@@ -67,7 +67,7 @@ nv_pbus_write(nv_t *d, uint32_t addr, uint32_t value)
         if (addr == NV3_PBUS_INTR)
             d->pbus_intr &= ~value;
         else
-            d->pbus_intr_enable = value & 1;
+            d->pbus_intr_enable = value & d->chip->pbus_intr;
         nv_pmc_update_irq(d);
     }
 }
