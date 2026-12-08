@@ -18,13 +18,9 @@ documents; each fixed gap added a check that failed before its fix.
 | Function | Checks |
 | --- | --- |
 | `config_tests`, `r100_agp_tests`, `config_block_tests`, `strap_tests` | PCI header, BARs, ROM, AGP capability and status, CONFIG_*, the straps |
-<<<<<<< HEAD
-| `bus_cntl1_tests`, `bus_cntl_tests`, `bios_dis_rom_tests`, `pad_tests`, `power_state_tests` | BUS_CNTL, BUS_CNTL1, HI_STAT, BM_STATUS, SEPROM_CNTL1, pad resets and masks; BIOS_DIS_ROM; the PCI power state's DAC and decodes |
-=======
 | `ap_size_tests` | ROM strap AP_SIZE sizing BAR0 (128, 256, 64 MB) and CONFIG_APER_SIZE; aperture 1 reaching aperture 0's memory |
 | `hdp_aper_tests` | HOST_PATH_CNTL HDP_APER_CNTL: aperture 1 above aperture 0 in memory and in the surfaces' bounds |
-| `bus_cntl1_tests`, `bus_cntl_tests`, `bios_dis_rom_tests`, `pad_tests` | BUS_CNTL, BUS_CNTL1, HI_STAT, BM_STATUS, SEPROM_CNTL1, pad resets and masks; BIOS_DIS_ROM |
->>>>>>> 5371141e69 (fix(radeon): size BAR0 from the AP_SIZE ROM strap)
+| `bus_cntl1_tests`, `bus_cntl_tests`, `bios_dis_rom_tests`, `pad_tests`, `power_state_tests` | BUS_CNTL, BUS_CNTL1, HI_STAT, BM_STATUS, SEPROM_CNTL1, pad resets and masks; BIOS_DIS_ROM; the PCI power state's DAC and decodes |
 | `register_tests`, `address_space_tests`, `master_abort_tests` | Register file, MM_INDEX, the aperture's repeats, the MC address space, master aborts |
 | `bus_master_gate_tests` | Bus mastering gated by COMMAND BUS_MASTER_EN and BUS_CNTL BUS_MASTER_DIS: no bus access, GART table reads included; the CP held and resumed |
 | `mc_channel_tests`, `memory_tests`, `mc_idle_tests` | MEM_CNTL channels, MC_STATUS and MC_IDLE, CONFIG_MEMSIZE as POST leaves it |
