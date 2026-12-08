@@ -936,6 +936,13 @@ the index.
 | CLAMP_TO_BORDER | 4 |
 | CLAMP (OpenGL GL_CLAMP) | 5 |
 
+Mesa's `nv10_state_tex.c` sends each GL wrap mode as its value here; no
+NVIDIA driver was seen sending 4 or 5. Both clamp the coordinate to the map,
+and both are drawn as CLAMP_TO_EDGE: what the border colour is, which
+CLAMP_TO_BORDER samples outside the map and GL_CLAMP blends at its edges when
+filtering linearly, is not known (no border colour method or register is
+known on the NV10 family).
+
 The filter values are the OpenGL filters of the same names: minify 3 and 4 use
 one mipmap level, 5 and 6 blend two, and 2, 4 and 6 filter bilinearly within a
 level. MIN_LOD, MAX_LOD, the level count and the LOD bias limit level
@@ -2034,7 +2041,7 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   wrap mode 1 on Celsius as the legacy translation does.
 - Texture codes `03h`, `08h`–`0Ah` and `14h`–`18h`; L8's alpha (1 here); DXT block
   order; palette DMA selection and entry format; cube face alignment;
-  border color for CLAMP_TO_BORDER; color-key filtering at a keyed texel's edge
+  the border color of CLAMP_TO_BORDER and GL_CLAMP; color-key filtering at a keyed texel's edge
   and TEX_ENABLE CULL 4.
 - `96h:0290h` bits, `96h:03F0h`, `96h:03F8h`, `96h:0114h`, `96h:0CF4h`, the
   combiner stage-count bit 27 and RC_FINAL1 bits 6:5, VIEWPORT_CLIP_MODE semantics.

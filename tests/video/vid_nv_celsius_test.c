@@ -1156,6 +1156,29 @@ test_polygon_outline(void)
     free(d);
 }
 
+/* TEX_FORMAT wrap modes 1-5 (Mesa's nv10_state_tex.c: GL_REPEAT, GL_MIRRORED_REPEAT, GL_CLAMP_TO_EDGE,
+   GL_CLAMP_TO_BORDER, GL_CLAMP): 5 clamps the coordinate to the map like 3, the border colour aside. */
+static void
+test_wrap_modes(void)
+{
+    static const gfx3d_wrap_t wraps[] = { GFX3D_WRAP_REPEAT, GFX3D_WRAP_MIRROR, GFX3D_WRAP_CLAMP, GFX3D_WRAP_CLAMP,
+                                          GFX3D_WRAP_CLAMP };
+    for (unsigned mode = 1; mode <= 5; mode++) {
+        nv10_celsius_raster_t raster;
+        nv10_celsius_draw_t draw;
+        memset(&raster, 0, sizeof(raster));
+        raster.color_mask = 0x00010101;
+        raster.texture[0].format = (5u << 7) | (1u << 12) | (1u << 16) | (1u << 20) | (mode << 24) | (mode << 28);
+        raster.texture[0].control_a = 1u << 30;
+        raster.texture[0].filter = (1u << 24) | (1u << 28);
+        raster.combiner.enabled = 1;
+        raster.combiner.final[0] = 8;
+        CHECK(nv10_celsius_translate(&raster, 5, 16, 1, &draw) && draw.state.texture[0].wrap_s == wraps[mode - 1] &&
+                  draw.state.texture[0].wrap_t == wraps[mode - 1],
+              "wrap mode %u: %d, %d", mode, draw.state.texture[0].wrap_s, draw.state.texture[0].wrap_t);
+    }
+}
+
 /* TEX_ENABLE MIN_LOD (29:26; D3DSAMP_MAXMIPLEVEL, GL_TEXTURE_MIN_LOD): no level below it is sampled. The texture
    starts at that level, one 1x1 green level 1 here, and a magnified draw samples it rather than the red level 0. */
 static void
@@ -1290,6 +1313,7 @@ main(void)
     test_cube_map();
     test_levels();
     test_min_lod();
+    test_wrap_modes();
     test_dxt();
     test_translate_once();
     test_polygon_outline();

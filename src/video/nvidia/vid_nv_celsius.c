@@ -28,13 +28,16 @@ enum {
     NV10_PRIMITIVE_POLYGON = 10
 };
 
+/* TEX_FORMAT wrap modes as Mesa's nv10_state_tex.c sends them: 1 GL_REPEAT, 2 GL_MIRRORED_REPEAT, 3 GL_CLAMP_TO_EDGE,
+   4 GL_CLAMP_TO_BORDER and 5 GL_CLAMP, both drawn as clamp to edge: the border colour is not known. */
 static gfx3d_wrap_t
 nv10_celsius_wrap(unsigned mode)
 {
     switch (mode) {
         case 2: return GFX3D_WRAP_MIRROR;
         case 3:
-        case 4: return GFX3D_WRAP_CLAMP;
+        case 4:
+        case 5: return GFX3D_WRAP_CLAMP;
         default: return GFX3D_WRAP_REPEAT;
     }
 }
