@@ -46,7 +46,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `wait_readback_tests` | WAIT_UNTIL's read value |
 | `wait_vline_tests` | WAIT_UNTIL's VLINE level and edges |
 | `cpu_wait_tests`, `cmdfifo_avail_tests` | The command FIFO: the host's writes held behind its WAIT_UNTIL; CMDFIFO_AVAIL |
-| `isync_engine_tests` | ISYNC_CNTL's 2D and 3D waits on the host's writes |
+| `isync_engine_tests`, `isync_idlegui_tests` | ISYNC_CNTL's waits on the host's writes: 2D and 3D, WAIT_UNTIL and scratch |
 | `soft_reset_tests` | SOFT_RESET_CP and the CP reset sequence |
 | `twod_tests`, `clut_tests`, `hostdata32_tests`, `smalltext_tests` | 2D engine, LOAD_PALETTE and the CLUT onto 16 and 8 bpp, 32 bpp host data scissor, SMALLTEXT headers by microcode build |
 | `gart_tiled_tests` | Tiled surfaces outside video memory, through the GART |

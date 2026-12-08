@@ -808,6 +808,7 @@ The tests are in `tests/video/ati/vid_ati_radeon_test.c` and run as the `ATI.Rad
 | `cpu_wait_tests` | A WAIT_UNTIL the host writes holds the host's later writes to queued registers, MM_DATA's too, in order: on a pending flip until vertical sync, on VLINE edges from when it reaches the bottom, on the 2D engine's time (the DDX's 2D_IDLECLEAN); GUI_ACTIVE and ENG_EV_BUSY meanwhile; a write outside the queued range at once; a full FIFO lets the wait go |
 | `cmdfifo_avail_tests` | CMDFIFO_AVAIL at both offsets: 40h less the writes held behind a host WAIT_UNTIL, 0 when full, 40h drained |
 | `isync_engine_tests` | ISYNC_CNTL bits 0 to 3 on host writes: 2D registers and triggers held while the 3D engine works, 3D ones while the 2D engine does, released at the work's end; a VLINE wait behind a held write counts edges from the bottom |
+| `isync_idlegui_tests` | ISYNC_CNTL bits 4 and 5 on host writes: WAIT_UNTIL and SCRATCH_REG0–5 held while either engine works, released with the scratch copy at the work's end; a WAIT_UNTIL it holds sets no ENG_EV_BUSY and counts VLINE edges from its release |
 | `wait_vline_tests` | WAIT_CRTC_VLINE, WAIT_RE_CRTC_VLINE and WAIT_FE_CRTC_VLINE line by line: the window, INV, a frame's first line, edges only after the write, ENG_DISPLAY_SELECT met |
 | `soft_reset_tests` | SOFT_RESET_CP: nothing runs while it is set, the ring runs when it clears; the reset sequence drops an IB held at a wait, and a new packet runs at once |
 | `cp_wait_tests` | WAIT_CRTC_PFLIP in an IB holds the IB and the ring (RBBM_STATUS 80018140h, CP_STAT C0001800h) until vertical sync takes the flip; a wait with no flip pending, and one on CRTC2, pass at once |
@@ -913,12 +914,12 @@ Environment switches:
   the CP's stream; it is made, and traced, then. The CP's stream does not go through it, and reads are never held.
   A write to a full FIFO first lets the bottom one go, as though met: no write is lost or reordered, but that wait
   ends early, since the processor cannot be held on its bus.
-- **ISYNC_CNTL** holds a host write at the command FIFO's bottom while the other engine's time runs; idle counts as
-  clean. The 2D engine's registers are 1400h–17FFh less the RBBM's and the CP's there, and 3400h–34FFh; the 3D
-  engine's are 1800h–1EFFh and 2000h–33FFh (Linux radeon_reg.h). The triggers whose offsets no source gives
-  (RB2D_WRITEBACK_*, RE_E2_3, PP_MC_CONTEXT, RB3D_WRITEBACK_*) hold nothing.
-- **Stored only.** ISYNC_CNTL [5:4] and RBBM_GUICNTL ([1:0]) are kept but have no effect. RBBM_SOFT_RESET keeps
-  [12:0] at both offsets; only SOFT_RESET_CP acts.
+- **ISYNC_CNTL** holds a host write at the command FIFO's bottom while the other engine's time runs, a WAIT_UNTIL or
+  scratch write while either's does; idle counts as clean. A write it holds is not yet made: a WAIT_UNTIL it holds sets
+  no ENG_EV_BUSY, and its VLINE edges count from when it goes on. The 2D engine's registers are 1400h–17FFh less the
+  RBBM's and the CP's there, and 3400h–34FFh; the 3D engine's are 1800h–1EFFh and 2000h–33FFh (Linux radeon_reg.h). The
+  triggers whose offsets no source gives (RB2D_WRITEBACK_*, RE_E2_3, PP_MC_CONTEXT, RB3D_WRITEBACK_*) hold nothing.
+- **Stored only.** RBBM_SOFT_RESET keeps [12:0] at both offsets; only SOFT_RESET_CP acts.
 - **SOFT_RESET_CP.** While it is set the CP runs nothing. Setting it drops a WAIT_UNTIL hold and the IB, as Linux's
   r100_cp_reset expects when it waits for CP_CMDSTRM_BUSY to clear. The pointers, ring registers, scratch registers
   and ME RAM are kept. Clearing it runs the ring, as turning CSQ_MODE on does.

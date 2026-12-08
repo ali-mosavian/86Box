@@ -7146,6 +7146,55 @@ isync_engine_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* ISYNC_CNTL's ISYNC_WAIT_IDLEGUI (4) holds a host WAIT_UNTIL, and
+   ISYNC_CPSCRATCH_IDLEGUI (5) a host scratch register write, while the
+   2D or the 3D engine works (M6 RRG p. 2-81); Linux writes 33h
+   (r100_ring_start). The scratch copy is made as the write leaves. */
+static void
+isync_idlegui_tests(void)
+{
+    const gfx3d_coverage_t work = { 0, 307200 };
+
+    open_decoded(NULL);
+    harness_ram_alloc();
+    cp_setup();
+    bios_clocks();
+    put32(WB + 20, 0);
+    CHECK(isync_held(0x10, RADEON_ENGINE_2D, RADEON_WAIT_UNTIL, 0) == 1);
+    CHECK(isync_held(0x10, RADEON_ENGINE_3D, RADEON_WAIT_UNTIL, 0) == 1);
+    CHECK(isync_held(0x10, RADEON_ENGINE_2D, RADEON_SCRATCH_REG0, 1) == 0);
+    CHECK(isync_held(0x20, RADEON_ENGINE_2D, RADEON_WAIT_UNTIL, 0) == 0);
+    CHECK(isync_held(0x20, RADEON_ENGINE_3D, RADEON_SCRATCH_REG0, 2) == 1);
+    CHECK(isync_held(0x20, RADEON_ENGINE_2D, RADEON_SCRATCH_REG0 + 20, 0xcafe0005) == 1);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 20) == 0xcafe0005 && get32(WB + 20) == 0xcafe0005);
+    CHECK(isync_held(0x33, RADEON_ENGINE_3D, RADEON_SCRATCH_REG0 + 4, 3) == 1);
+    CHECK(isync_held(0x33, RADEON_ENGINE_2D, RADEON_WAIT_UNTIL, 0) == 1);
+    CHECK(isync_held(0x0f, RADEON_ENGINE_2D | RADEON_ENGINE_3D, RADEON_SCRATCH_REG0, 4) == 0);
+
+    /* Held by ISYNC_CNTL, a WAIT_UNTIL is not yet made: no ENG_EV_BUSY,
+       and its VLINE edges count from when it goes on. */
+    dev->svga.vtotal = 525;
+    dev->svga.vc     = 0;
+    wr(RADEON_CRTC_GUI_TRIG_VLINE, (40 << 16) | 20);
+    raster_to(30);
+    wr(RADEON_ISYNC_CNTL, 0x10);
+    radeon_engine_draw(dev, RADEON_ENGINE_2D, work);
+    wr(RADEON_WAIT_UNTIL, 4); /* WAIT_FE_CRTC_VLINE */
+    wr(RADEON_SCRATCH_REG0 + 8, 0x5b);
+    CHECK((rd(RADEON_RBBM_STATUS) & 0x8000807f) == 0x8000003e);
+    raster_to(41);
+    tsc = dev->eng.timer.ts_integer;
+    dev->eng.timer.callback(dev->eng.timer.priv);
+    CHECK((rd(RADEON_RBBM_STATUS) & 0x8000807f) == 0x8000803e && rd(RADEON_SCRATCH_REG0 + 8) == 0);
+    raster_to(525);
+    dev->svga.vc = 0;
+    raster_to(40);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0);
+    raster_to(41);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0x5b);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The engines take time, and the CP waits for them before its next
    packet: the desktop fill (640x480 at 8 bpp, PATCOPY: 307,200 bytes
    written, 19,200 clocks at 16 bytes a clock) lasts 129.3 us, 1,292.9
@@ -7377,6 +7426,7 @@ main(void)
     cpu_wait_tests();
     cmdfifo_avail_tests();
     isync_engine_tests();
+    isync_idlegui_tests();
     trace_tests();
     printf("ATI Radeon 7000 PCI: %u failures\n", failures);
     return failures != 0;

@@ -341,6 +341,7 @@ typedef struct radeon_t {
         unsigned               head, n;
         uint32_t               wait;  /* the bottom's WAIT_UNTIL while its conditions hold it */
         int                    vline; /* the VLINE signal as that wait last saw it */
+        int                    isync; /* ISYNC_CNTL held the bottom write at the last look */
         int                    busy;  /* letting writes go */
     } fifo;                           /* vid_ati_radeon_fifo.c */
 

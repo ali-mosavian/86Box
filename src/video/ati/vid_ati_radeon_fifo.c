@@ -20,7 +20,11 @@
  *            and one to the 3D engine's, or its triggers, while the 2D
  *            engine is; Catalyst sets bits 0 and 1 (ati-radeon-cp.md).
  *            With no destination caches in the model, an engine idle
- *            is clean.
+ *            is clean;
+ *          - with its bits 4 and 5, a WAIT_UNTIL or a scratch register
+ *            write while either engine is busy; Linux sets them with 0
+ *            and 1 (33h) [6], so a scratch fence means the engines are
+ *            done.
  *          A write to any other register goes at once, past the writes
  *          held.
  *
@@ -67,6 +71,9 @@
  *
  *          [5] Linux radeon driver, drivers/gpu/drm/radeon/radeon_reg.h:
  *              the 3D engine's registers, and RB2D_DSTCACHE_CTLSTAT.
+ *
+ *          [6] Linux radeon driver, drivers/gpu/drm/radeon/r100.c
+ *              r100_ring_start (6.12): ISYNC_CNTL 33h.
  *
  * Authors: Ali Mosavian
  *
@@ -131,6 +138,14 @@ static const reg_range_t trig_3d[] = {
     { 0x325c, 0x325c }, /* RB3D_DSTCACHE_CTLSTAT */
 };
 
+/* WAIT_UNTIL, and the CP's scratch registers SCRATCH_REG0 to 5. */
+static const reg_range_t wait_until[] = {
+    { RADEON_WAIT_UNTIL, RADEON_WAIT_UNTIL },
+};
+static const reg_range_t scratch[] = {
+    { RADEON_SCRATCH_REG0, RADEON_SCRATCH_REG0 + 20 },
+};
+
 #define RANGES(r) (r), (sizeof(r) / sizeof((r)[0]))
 
 /* ISYNC_CNTL's waits [1]: a write to the registers a bit names stalls
@@ -141,10 +156,12 @@ static const struct {
     const reg_range_t *regs;
     size_t             nregs;
 } isync_waits[] = {
-    { 0x01, RADEON_ENGINE_3D, RANGES(regs_2d) }, /* ISYNC_ANY2D_IDLE3D */
-    { 0x02, RADEON_ENGINE_2D, RANGES(regs_3d) }, /* ISYNC_ANY3D_IDLE2D */
-    { 0x04, RADEON_ENGINE_3D, RANGES(trig_2d) }, /* ISYNC_TRIG2D_IDLE3D */
-    { 0x08, RADEON_ENGINE_2D, RANGES(trig_3d) }, /* ISYNC_TRIG3D_IDLE2D */
+    { 0x01, RADEON_ENGINE_3D,                    RANGES(regs_2d)    }, /* ISYNC_ANY2D_IDLE3D */
+    { 0x02, RADEON_ENGINE_2D,                    RANGES(regs_3d)    }, /* ISYNC_ANY3D_IDLE2D */
+    { 0x04, RADEON_ENGINE_3D,                    RANGES(trig_2d)    }, /* ISYNC_TRIG2D_IDLE3D */
+    { 0x08, RADEON_ENGINE_2D,                    RANGES(trig_3d)    }, /* ISYNC_TRIG3D_IDLE2D */
+    { 0x10, RADEON_ENGINE_2D | RADEON_ENGINE_3D, RANGES(wait_until) }, /* ISYNC_WAIT_IDLEGUI */
+    { 0x20, RADEON_ENGINE_2D | RADEON_ENGINE_3D, RANGES(scratch)    }, /* ISYNC_CPSCRATCH_IDLEGUI */
 };
 
 static int
@@ -181,26 +198,33 @@ written(const radeon_t *dev, const radeon_cmdfifo_entry_t *e)
     return (ati_regs_stored(&dev->regs, e->off) & ~e->mask) | e->val;
 }
 
-/* A write reached the bottom: a WAIT_UNTIL's edges count from now. */
+/* A write reached the bottom, or went past ISYNC_CNTL there: a
+   WAIT_UNTIL's edges count from now. */
 static void
 arrive(radeon_t *dev)
 {
     dev->fifo.vline = radeon_display_vline(dev);
 }
 
-/* Whether the write at the bottom stalls [1]: a WAIT_UNTIL until its
-   conditions are met, and a write ISYNC_CNTL holds. */
+/* Whether the write at the bottom stalls [1]: while ISYNC_CNTL holds it,
+   the write not yet made, and then a WAIT_UNTIL until its conditions are
+   met. */
 static int
 stalls(radeon_t *dev, const radeon_cmdfifo_entry_t *e)
 {
-    dev->fifo.wait = 0;
-    if (e->off == RADEON_WAIT_UNTIL) {
+    const int held = isync_holds(dev, e->off);
+
+    if (dev->fifo.isync && !held)
+        arrive(dev);
+    dev->fifo.isync = held;
+    dev->fifo.wait  = 0;
+    if (!held && (e->off == RADEON_WAIT_UNTIL)) {
         const uint32_t wait = written(dev, e);
 
         if (radeon_cp_wait_unmet(dev, wait, &dev->fifo.vline))
             dev->fifo.wait = wait;
     }
-    return dev->fifo.wait || isync_holds(dev, e->off);
+    return held || (dev->fifo.wait != 0);
 }
 
 /* The bottom write leaves the FIFO for its register. */
@@ -211,7 +235,8 @@ let_go(radeon_t *dev)
 
     dev->fifo.head = (dev->fifo.head + 1) % RADEON_CMDFIFO_ENTRIES;
     dev->fifo.n--;
-    dev->fifo.wait = 0;
+    dev->fifo.wait  = 0;
+    dev->fifo.isync = 0;
     if (dev->fifo.n)
         arrive(dev);
     ati_regs_write(&dev->regs, e.path, e.off, e.val, e.mask);
@@ -268,5 +293,6 @@ radeon_fifo_reset(radeon_t *dev)
     dev->fifo.n     = 0;
     dev->fifo.wait  = 0;
     dev->fifo.vline = 0;
+    dev->fifo.isync = 0;
     dev->fifo.busy  = 0;
 }
