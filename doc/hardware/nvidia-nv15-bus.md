@@ -160,7 +160,7 @@ end of the list.
 | `60h` | CAP_ID | R | `01h` | Power management. |
 | `61h` | NEXT_PTR | R | `44h` | AGP capability. |
 | `62h` | PMC | R | `0001h` (NV10) | Bits 2:0 version = 1 (PCI PM 1.0). Bit 3 PME clock, bit 5 device-specific init, bits 8:6 aux current, bit 9 D1, bit 10 D2, bits 15:11 PME from D0, D1, D2, D3hot, D3cold: all 0. Only D0 and D3hot exist. |
-| `64h` | PMCSR | RW | `0000h` (NV10) | Bits 1:0 power state, 0 = D0, 3 = D3hot. Bit 3 no soft reset, bit 8 PME enable, bits 12:9 data select, bits 14:13 data scale, bit 15 PME status; all 0 on a measured NV10. Mirror `MMIO 1864h`. |
+| `64h` | PMCSR | RW | `0000h` (NV10) | Bits 1:0 power state, 0 = D0, 3 = D3hot. Bit 3 no soft reset, bit 8 PME enable, bits 12:9 data select, bits 14:13 data scale, bit 15 PME status; all 0 on a measured NV10. Mirror `MMIO 1864h`. D3hot leaves BAR0 decoding, so the mirror brings the chip back. |
 | `66h` | PMCSR_BSE | R | `00h` | Bridge extensions; not a bridge. |
 | `67h` | DATA | R | `00h` | No power data. |
 
@@ -1392,8 +1392,12 @@ these choices where no NV15 measurement exists:
   read-only. The ROM BAR resets to `000C0001h` (enabled at `C0000h`).
   MIN_GNT and MAX_LAT read 0. Subsystem IDs always come from ROM `54h`.
   `PCI 40h`, `50h` and `54h` read 0 and ignore writes.
-- `PMCSR` at `64h` accepts only D0 and D3hot; D3hot stops memory and I/O
-  decoding.
+- `PMCSR` at `64h` accepts only D0 and D3hot. D3hot stops BAR1, the ROM,
+  the VGA memory and ports, but leaves BAR0: 29.57's `mcPowerEnterL1/L2/L3`
+  end with D3 at `1864h`, and `mcPowerResume` runs through BAR0 and writes
+  D0 there last (45.23 alike). With BAR0 off too, XP 29.57 on the TNT never
+  came back from standby. On the GeForce boards XP's PCI driver writes D3 and
+  D0 through `64h` itself.
 - AGP_COMMAND keeps bits 2:0, 4, 8 and 31:24. DMA to system memory needs
   only COMMAND bit 2; AGP_COMMAND's enable and rate set only how long it takes. AGP_STATUS is fixed at
   `1F000017h` and ignores strap bits 9–11 (known divergence: NVIDIA's

@@ -263,6 +263,13 @@ nv3_rig_agp_timings(const nv3_rig_t *rig)
     return rig->video_bus == VIDEO_AGP;
 }
 
+int
+nv3_rig_decodes(const nv3_rig_t *rig, unsigned space)
+{
+    const mem_mapping_t *maps[] = { &rig->d->mmio, &rig->d->linear, &rig->d->svga.mapping };
+    return space < 3 && maps[space]->enable;
+}
+
 void
 nv3_rig_set_bus(nv3_rig_t *rig, const nv3_rig_bus_t *bus)
 {

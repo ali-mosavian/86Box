@@ -1958,6 +1958,37 @@ test_card_pbus_agp_mirror(void)
     nv3_rig_destroy(r);
 }
 
+/* PCI power state D3 through PMCSR (64h, mirrored at 1864h) leaves BAR0 decoding; BAR1 and the VGA memory stay off
+   until D0. 29.57's mcPowerEnterL1/L2/L3 end with D3 at 1864h, and mcPowerResume runs through BAR0 and writes D0
+   there last (45.23 alike). With BAR0 off, XP 29.57 on the TNT never came back from standby (nvdisp's gsys-pwr). */
+static void
+test_card_power_state(void)
+{
+    for (unsigned way = 0; way < 2; way++) {
+        nv3_rig_t *r = tnt_rig();
+
+        nv3_rig_config_write(r, 0x13, 0xe0, 1); /* BAR0 at E0000000h */
+        nv3_rig_config_write(r, 0x17, 0xd0, 1); /* BAR1 at D0000000h */
+        nv3_rig_config_write(r, 0x04, 0x03, 1); /* memory and I/O */
+        CHECK(nv3_rig_decodes(r, 0) && nv3_rig_decodes(r, 1) && nv3_rig_decodes(r, 2), "D0: BAR0 %d BAR1 %d VGA %d",
+              nv3_rig_decodes(r, 0), nv3_rig_decodes(r, 1), nv3_rig_decodes(r, 2));
+        if (way)
+            wr(r, 0x1864, 3);
+        else
+            nv3_rig_config_write(r, 0x64, 3, 1);
+        CHECK((nv3_rig_config_read(r, 0x64, 1) & 3) == 3 && nv3_rig_decodes(r, 0) && !nv3_rig_decodes(r, 1) &&
+                  !nv3_rig_decodes(r, 2),
+              "D3 through %s: PMCSR %02x, BAR0 %d BAR1 %d VGA %d", way ? "1864h" : "64h",
+              nv3_rig_config_read(r, 0x64, 1), nv3_rig_decodes(r, 0), nv3_rig_decodes(r, 1), nv3_rig_decodes(r, 2));
+        wr(r, 0x1864, 0);
+        CHECK((nv3_rig_config_read(r, 0x64, 1) & 3) == 0 && nv3_rig_decodes(r, 0) && nv3_rig_decodes(r, 1) &&
+                  nv3_rig_decodes(r, 2),
+              "D0 through 1864h: PMCSR %02x, BAR0 %d BAR1 %d VGA %d", nv3_rig_config_read(r, 0x64, 1),
+              nv3_rig_decodes(r, 0), nv3_rig_decodes(r, 1), nv3_rig_decodes(r, 2));
+        nv3_rig_destroy(r);
+    }
+}
+
 /* 3D */
 
 #define H_SURFACE_3D 0x1006u
@@ -5881,6 +5912,7 @@ static const test_t card_tests[] = {
     { "vertex state reset",    test_card_vertex_state_reset   },
     { "reset",                 test_card_reset                },
     { "PBUS AGP mirror",       test_card_pbus_agp_mirror      },
+    { "power state",           test_card_power_state          },
     { "AGP",                   test_card_agp                  },
     { NULL,                    NULL                           }
 };

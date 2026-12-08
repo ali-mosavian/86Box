@@ -95,6 +95,10 @@ unsigned nv3_rig_core_depth(const nv3_rig_t *rig);
 /* Whether the board gave the host 86Box's AGP access timings (VIDEO_AGP) rather than the PCI ones. */
 int nv3_rig_agp_timings(const nv3_rig_t *rig);
 
+/* Whether the card's mappings decode BAR0 (0), BAR1 (1) or the VGA memory (2) now: the rig's accesses reach the
+   handlers either way. */
+int nv3_rig_decodes(const nv3_rig_t *rig, unsigned space);
+
 /* The CPU clocks a host access to the card waits for the bus, by size, as 86Box works them out from the board's
    timings; a rig starts with none. */
 typedef struct {

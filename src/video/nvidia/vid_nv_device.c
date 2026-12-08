@@ -611,10 +611,12 @@ nv_device_update_mappings(nv_t *d)
         mem_mapping_enable(&d->svga.mapping);
     else
         mem_mapping_disable(&d->svga.mapping);
+    // BAR0 decodes in D3 too: NVIDIA's drivers leave D3 by writing D0 to PMCSR's mirror at 1864h.
     mem_mapping_t *maps[] = { &d->mmio, &d->linear };
     const uint32_t sizes[] = { NV4_APERTURE_SIZE, d->chip->bar1_size };
+    const int decodes[] = { d->pci[4] & PCI_COMMAND_MEM, memory };
     for (unsigned i = 0; i < 2; i++) {
-        if (memory && d->bar[i])
+        if (decodes[i] && d->bar[i])
             mem_mapping_set_addr(maps[i], d->bar[i], sizes[i]);
         else
             mem_mapping_disable(maps[i]);

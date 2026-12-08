@@ -469,6 +469,10 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   `44h` (`pci_pm`), as on NV10. Without it NVIDIA's Windows drivers ran the
   board as PCI (see Driver behaviour); NVIDIA's drivers decide over the
   datasheet draft, which ends the list at `44h`.
+- D3hot in `PMCSR` leaves BAR0 decoding (BAR1, the VGA memory and ports go
+  off). 29.57 enters standby and suspend with D3 at `1864h` and resumes
+  through BAR0, writing D0 there last (`mcPowerEnterL1/L2/L3`,
+  `mcPowerResume`). With BAR0 off as well, XP 29.57 stayed asleep.
 - PBUS mirrors 256 bytes of configuration space (`pbus_mirror_size`), as
   on NV3 and NV10. With 64, the AGP capability read 0 through `1844h` and
   `1848h`.
