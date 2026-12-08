@@ -1301,6 +1301,19 @@ test_depth_slope_bias(void)
         CHECK(gfx3d_load_le(vram + at, 2) == cases[i].want);
     }
 
+    /* the plane transposed, z = 0.25 - x / 2048 + y / 1024, its greater step down a column: at pixel (2, 1) 16399.75
+       as stored, a factor of a half adds 31.9995 of the column's 63.999, 16431 rounded down, 16434 with the bias (the
+       row's step would give 16418) */
+    {
+        const gfx3d_vertex_t t[3] = { vertex(0, 0, 0.25f, 0xff4080c0), vertex(32, 0, 0.234375f, 0xff4080c0),
+                                      vertex(0, 32, 0.28125f, 0xff4080c0) };
+
+        st.depth_slope_bias = 0.5f;
+        memset(vram, 0, sizeof(vram));
+        gfx3d_draw_triangle(&mem, &st, &t[0], &t[1], &t[2], 0.5f);
+        CHECK(gfx3d_load_le(vram + at, 2) == 16434);
+    }
+
     /* lines and points */
     for (int k = 0; k < 3; k++)
         for (int pass = 0; pass < 2; pass++) {
