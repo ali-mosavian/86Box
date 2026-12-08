@@ -319,9 +319,11 @@ PRAMIN on every subchannel switch, not only on method `0000h`.
 
 A method that changes an object (a DMA bind, a context attach, an operation or
 format method) updates the active words, the cache entry and the object in
-PRAMIN together, so the three stay consistent. envytools reports that MMIO
-writes to the cache registers are ignored while FIFO access (`MMIO 400720h`
-bit 0) is set; restore the cache with FIFO access off.
+PRAMIN together, so the three stay consistent. MMIO writes to the cache
+registers are ignored while FIFO access (`MMIO 400720h` bit 0) is set
+(envytools' `CtxCacheRegister`; the TNT family's cache at `400180h`–`4001FCh`
+too); restore the cache with FIFO access off. NVIDIA's drivers do: 6.50 clears
+FIFO access before it rewrites a cache word in a software method.
 
 ### How the class selects behaviour
 
@@ -1430,8 +1432,9 @@ where no NV15 measurement exists:
   deferred notifier.
 - The context-switch check uses `CTX_CONTROL` bit 16 and `CTX_USER[28:24]`; a
   failure sets `INTR` bit 12 and clears FIFO access.
-- `CTX_SWITCH_*` and `CTX_CACHE_*` store all 32 bits except word I (16 bits),
-  and cache writes are accepted while FIFO access is set. Method `0000h` loads
+- `CTX_SWITCH_*` and `CTX_CACHE_*` store all 32 bits except word I (16 bits)
+  and cache words A and B (their masks above); a cache write with FIFO access
+  set is dropped. Method `0000h` loads
   word A with mask `7F33F0FFh` and word B with `FFFF3F03h`. `CTX_CONTROL` keeps
   `11010103h`; `CTX_USER` keeps `1F00E000h`. NVIDIA's drivers clear FIFO
   access before writing cache words, read back only the class and the

@@ -513,11 +513,11 @@ test_card_pgraph_debug(void)
 }
 
 /* PGRAPH registers with no behaviour of their own keep the bits envytools' register test finds writable (hwtest
-   pgraph_state.cc): CTX_CACHE_A and _B on every chip, ignoring writes while FIFO access is set (CtxCacheRegister); the
-   DMA translation units A and B and their data words 401020h-401024h (pgraph_dma_nv4_regs); on the NV10 family
-   CTX_USER bit 31 (NV15), 400610h-400614h, the input queue 400730h-400760h, ST2_DH 40076Ch and STATE3D 40077Ch, whose
-   bit 28 sets bits 30:28 on NV10 (MMIOWriteControlNv4Test). Before, the cache took every bit at any time and the rest
-   read 0. */
+   pgraph_state.cc): CTX_CACHE_A and _B on every chip, every cache word of subchannels 0 and 7 ignoring writes while
+   FIFO access is set (CtxCacheRegister); the DMA translation units A and B and their data words 401020h-401024h
+   (pgraph_dma_nv4_regs); on the NV10 family CTX_USER bit 31 (NV15), 400610h-400614h, the input queue 400730h-400760h,
+   ST2_DH 40076Ch and STATE3D 40077Ch, whose bit 28 sets bits 30:28 on NV10 (MMIOWriteControlNv4Test). Before, the
+   cache took every bit at any time and the rest read 0. */
 static void
 test_card_pgraph_state_registers(void)
 {
@@ -535,11 +535,19 @@ test_card_pgraph_state_registers(void)
     wr(r, cache + 0x20, 0xffffffff);
     CHECK(rd(r, cache) == cache_a[tnt->board - NV3_RIG_TNT] && rd(r, cache + 0x20) == 0xffff3f03,
           "CTX_CACHE_A, _B: all ones read back %08x, %08x", rd(r, cache), rd(r, cache + 0x20));
-    wr(r, 0x400720, 1);
-    wr(r, cache, 0);
-    CHECK(rd(r, cache) == cache_a[tnt->board - NV3_RIG_TNT], "CTX_CACHE_A took a write with FIFO access set: %08x",
-          rd(r, cache));
-    wr(r, 0x400720, 0);
+    for (unsigned word = 0; word < (celsius ? 5u : 4u); word++)
+        for (unsigned subchannel = 0; subchannel < 8; subchannel += 7) {
+            const uint32_t address = cache + word * 0x20 + subchannel * 4;
+            const uint32_t before  = rd(r, address);
+            wr(r, 0x400720, 1);
+            wr(r, address, before ^ 0x1001);
+            CHECK(rd(r, address) == before, "%06x took a write with FIFO access set: %08x, was %08x", address,
+                  rd(r, address), before);
+            wr(r, 0x400720, 0);
+            wr(r, address, before ^ 0x1001);
+            CHECK(rd(r, address) == (before ^ 0x1001), "%06x with FIFO access off: %08x, was %08x", address,
+                  rd(r, address), before);
+        }
     for (unsigned unit = 0; unit < 2; unit++)
         for (unsigned i = 0; i < 9; i++) {
             const uint32_t reg = 0x401040 + unit * 0x40 + i * 4;
