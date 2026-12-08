@@ -138,7 +138,7 @@ reach all of them (BASE_INDEX [12:0] on the R100, Linux r100d.h). Fields are in 
 | 325Ch | RB3D_DSTCACHE_CTLSTAT | 0 | W; R bit 31 | Colour cache flush, free, busy; a 3D trigger | [Caches](#caches-and-synchronisation) |
 | 3290h | RB3D_ZPASS_DATA | 0 | RW | Occlusion count; write 0 to start | [Occlusion](#occlusion-count) |
 | 3294h | RB3D_ZPASS_ADDR | 0 | W | Writing it stores the count to that MC address | [Occlusion](#occlusion-count) |
-| 1810h, 1814h, 181Ch | FOG_3D_TABLE_START, _END, _DENSITY | 0 | RW | Table fog (no driver programs them) | [Fog](#pp_misc-and-pp_fog_color) |
+| 1810h, 1814h, 181Ch | FOG_3D_TABLE_START, _END, _DENSITY | 0 | RW | Table fog (no driver writes them) | [Fog](#pp_misc-and-pp_fog_color) |
 | 1A14h, 1A18h | FOG_TABLE_INDEX, FOG_TABLE_DATA | 0 | RW | Fog table RAM port | [Fog](#pp_misc-and-pp_fog_color) |
 
 Reset is the model's (hardware: undefined, see above). Offsets and names follow Mesa radeon_reg.h, Linux
@@ -193,7 +193,7 @@ weight.
 | 5 | N0 | Mesa radeon_maos_vbtmp.h; 7189 Direct3D lit draws of 80040088h draw right with it here |
 | 6 | FPCOLOR, then FPALPHA | Catalyst 6.2 OpenGL trace |
 | 7 | PKCOLOR | all Direct3D traces |
-| 8 | FPSPEC, FPFOG | model (bit order; no driver uses them) |
+| 8 | FPSPEC, FPFOG | Mesa's TCL arrays (radeon_maos_arrays.c) |
 | 9 | PKSPEC | Catalyst 6.2 Direct3D (800005C9h), Mesa radeon_swtcl.c |
 | 10 | ST0, Q0; ST1, Q1; ST2, Q2; ST3, Q3 | Catalyst 6.2 OpenGL (Q0 after ST0, 80004387h adds S1 T1 Q1); 3DMark99 (three sets) |
 | 11 | XY1, Z1, W1, N1 | after PKCOLOR in both Direct3D drivers' tween draws (D8040008h, two arrays of 7 and 6 dwords); after the texture sets inferred |
@@ -714,7 +714,8 @@ arithmetic](#blend-stage-arithmetic).
 Mesa initialises PP_MISC to 700h (always pass) and PP_FOG_COLOR to 0, commenting that the source bits are unused
 for vertex fog, and puts its fog factor in the specular alpha (radeon_swtcl.c): the model reads source 0 under vertex
 fog as the specular alpha. Catalyst writes source 3: 06808080h (Catalyst 6.2 Direct3D), 06B0B0B0h (7189 Direct3D with the TCL's
-fog) (traces). No driver programs table fog (FOG_3D_TABLE_*, FOG_TABLE_INDEX/DATA, Mesa header).
+fog) (traces). ATI's XP Direct3D driver loads a 256-entry table fog through 1D50h (index 0) and 1D54h (one byte per
+write) when table fog is on (SetupFogTable, Rad1SetRenderStateToHw); no driver writes FOG_3D_TABLE_* or 1A14h/1A18h.
 
 A unit with TXFORMAT's CHROMA_KEY_ENABLE keys its texels. A texel is keyed where CHROMA_FUNC holds between the texel
 and PP_CHROMA_COLOR (1D38h), both masked by PP_CHROMA_MASK (1D3Ch) in the texel's format. Under CHROMA_KEY 0 a pixel
