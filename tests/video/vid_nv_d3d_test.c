@@ -369,6 +369,27 @@ test_translate_dx5(void)
           draw.state.color_format == GFX3D_FMT_ARGB8888, "A8R8G8B8 draws with 24-bit depth");
 }
 
+/* X1A7R8G8B8 targets (SURFACE_FORMAT 9 and 0Ah) draw their colour into the low 24 bits and keep the top byte, the
+   X bit and a 7-bit alpha gfx3d has no format for, in either class. */
+static void
+test_translate_x1a7(void)
+{
+    nv4_triangle_state_t state;
+    nv_d3d_draw_t draw;
+    memset(&state, 0, sizeof(state));
+    state.control = 0x1fu << 25;
+    for (uint32_t format = 9; format <= 0xa; format++)
+        for (int multitexture = 0; multitexture < 2; multitexture++)
+            CHECK(nv_d3d_translate(&state, format, 0, multitexture, &draw) == 1 &&
+                  draw.state.color_format == GFX3D_FMT_XRGB8888 && draw.state.depth_bits == 24 &&
+                  draw.state.color_write_mask == 0x00ffffff,
+                  "format %x, class %s: write mask %08x", format, multitexture ? "55h" : "54h",
+                  draw.state.color_write_mask);
+    state.control = 0x18u << 25;
+    nv_d3d_translate(&state, 0xa, 0, 1, &draw);
+    CHECK(draw.state.color_write_mask == 0x0000ffff, "55h writes green and blue: %08x", draw.state.color_write_mask);
+}
+
 /* FORMAT bit 2 keys texels equal to COLOR_KEY_VALUE in the texture's format, which nothing past its bytes matches. */
 static void
 test_color_key(void)
@@ -711,6 +732,7 @@ main(void)
 {
     test_translate_dx5();
     test_color_key();
+    test_translate_x1a7();
     test_translate_dx6();
     test_translate_stencil();
     test_combiner_pixels();

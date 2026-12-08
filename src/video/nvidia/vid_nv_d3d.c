@@ -226,7 +226,7 @@ nv_d3d_write_mask(gfx3d_format_t format, uint32_t control)
 /* Translates a channel's Direct3D state into the gfx3d state of draws to a surface of SURFACE_FORMAT color format
    `color_format`, with the textures bound that `units` has a bit for; class 55h with `multitexture`. Returns 1, 0 for
    a state that draws nothing (a color format 53h does not set, or a texture or blend value the methods take only as
-   a data error), or -1 for one the model does not draw: the X1A7R8G8B8 targets. BLEND's texture map is Direct3D's legacy texture blend: DECAL (1) and COPY (7)
+   a data error). BLEND's texture map is Direct3D's legacy texture blend: DECAL (1) and COPY (7)
    take the texel's colour and alpha, as the TNT's GL drivers' GL_REPLACE does. DECALMASK and MODULATEMASK keep the
    vertex alpha and draw the texel's colour, and its product with the vertex colour, where the texel alpha's MSB is
    set, else the vertex colour. */
@@ -238,6 +238,7 @@ nv_d3d_translate(const nv4_triangle_state_t *state, uint32_t color_format, unsig
                                                   GFX3D_TEX_MODULATE_ALPHA, GFX3D_TEX_DECAL,    GFX3D_TEX_MODULATE,
                                                   GFX3D_TEX_REPLACE,        GFX3D_TEX_ADD };
     gfx3d_state_t *st = &draw->state;
+    uint32_t kept = 0;
     gfx3d_state_reset(st);
     switch (color_format) {
         case NV4_PGRAPH_SURF_FORMAT_X1R5G5B5_Z1R5G5B5:
@@ -247,7 +248,12 @@ nv_d3d_translate(const nv4_triangle_state_t *state, uint32_t color_format, unsig
         case NV4_PGRAPH_SURF_FORMAT_X8R8G8B8_X8R8G8B8: st->color_format = GFX3D_FMT_XRGB8888; break;
         case NV4_PGRAPH_SURF_FORMAT_A8R8G8B8: st->color_format = GFX3D_FMT_ARGB8888; break;
         case NV4_PGRAPH_SURF_FORMAT_X1A7R8G8B8_Z1A7R8G8B8:
-        case NV4_PGRAPH_SURF_FORMAT_X1A7R8G8B8_X1A7R8G8B8: return -1;
+        case NV4_PGRAPH_SURF_FORMAT_X1A7R8G8B8_X1A7R8G8B8:
+            /* the colour in the low 24 bits; the top byte, the X bit above a 7-bit alpha no gfx3d format stores, is
+               kept */
+            st->color_format = GFX3D_FMT_XRGB8888;
+            kept = 0xff000000;
+            break;
         default: return 0;
     }
     st->alpha_ref = state->control & 255;
@@ -313,6 +319,7 @@ nv_d3d_translate(const nv4_triangle_state_t *state, uint32_t color_format, unsig
             key->key = gfx3d_unpack_color(st->texture[0].format, state->key, NULL);
         }
     }
+    st->color_write_mask &= ~kept;
     return 1;
 }
 
@@ -342,8 +349,8 @@ nv_d3d_vertex(const uint32_t *words, int multitexture)
 }
 
 /* The channel's gfx3d state for a draw to `target` in `state`: translated again when a method or what it was
-   translated for changed, and pointed at the target's surfaces and texels. Returns 1, 0 when it draws nothing there (a
-   texture past its DMA object or the memory) and -1 when the model does not draw it (nv_d3d_translate). */
+   translated for changed, and pointed at the target's surfaces and texels. Returns 1, or 0 when it draws nothing
+   there (nv_d3d_translate's, or a texture past its DMA object or the memory). */
 static int
 nv_d3d_state(nv_t *d, unsigned channel, const nv4_triangle_target_t *target, const gfx3d_state_t **state)
 {
@@ -358,8 +365,8 @@ nv_d3d_state(nv_t *d, unsigned channel, const nv4_triangle_target_t *target, con
         draw->multitexture = target->multitexture;
         draw->current = 1;
     }
-    if (draw->drawable <= 0)
-        return draw->drawable;
+    if (!draw->drawable)
+        return 0;
     gfx3d_state_t *st = &draw->state;
     st->color_buffer.offset = target->color_offset;
     st->color_buffer.pitch = target->color_pitch;
@@ -394,19 +401,18 @@ nv_d3d_state(nv_t *d, unsigned channel, const nv4_triangle_target_t *target, con
 
 /* Draws the two triangles of a draw method's word, each three 4-bit vertex indices from bit 0 and from bit 12, those
    the cull mode lets through; a triangle that repeats an index is none, and so is one of 55h that names a vertex past
-   its eight (envytools leaves the draw methods untested). Returns 0 when the model does not draw the state. */
-static int
+   its eight (envytools leaves the draw methods untested). */
+static void
 nv_d3d_triangles(nv_t *d, unsigned channel, const nv4_triangle_target_t *target, uint32_t indices)
 {
     const nv4_triangle_state_t *state = &d->graph.d3d.channel[channel];
     const gfx3d_state_t *st = NULL;
-    const int drawable = nv_d3d_state(d, channel, target, &st);
-    if (drawable <= 0)
-        return !drawable;
+    if (!nv_d3d_state(d, channel, target, &st))
+        return;
     const float pixel_center = (state->control & 0x2000) ? 0.5f : 0.0f;
     const unsigned cull = (state->control >> 20) & 3;
     if (!cull)
-        return 1;
+        return;
     for (unsigned shift = 0; shift < 24; shift += 12) {
         const unsigned i0 = (indices >> shift) & 15;
         const unsigned i1 = (indices >> (shift + 4)) & 15;
@@ -424,12 +430,11 @@ nv_d3d_triangles(nv_t *d, unsigned channel, const nv4_triangle_target_t *target,
             continue;
         nv_gfx3d_charge_draw(d, st, nv_gfx3d_draw(d, st, vertices, pixel_center));
     }
-    return 1;
 }
 
 /* A draw method: its triangles into the 3D surfaces. One without a 3D surface bound, or whose surfaces or texture DMA
    objects are not set up, is taken and draws nothing, as the 2D classes' draws without their state are. Returns 0 when
-   the model does not draw it (a swizzled target, nv_d3d_translate's). */
+   the model does not draw it (a swizzled target). */
 static int
 nv4_graph_draw_triangles(nv_t *d, unsigned channel, unsigned subchannel, int multitexture, uint32_t indices)
 {
@@ -459,7 +464,8 @@ nv4_graph_draw_triangles(nv_t *d, unsigned channel, unsigned subchannel, int mul
             return 1;
     }
     nv_gfx3d_note_target(d, &target);
-    return nv_d3d_triangles(d, channel, &target, indices);
+    nv_d3d_triangles(d, channel, &target, indices);
+    return 1;
 }
 
 /* Class 54h: one texture, eight-word vertices. */

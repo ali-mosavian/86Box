@@ -202,9 +202,15 @@ family `pgraph_class_emu_d3d56.cc`):
   objects are not set up, is taken and draws nothing, as the 2D draws
   without their state ([2D chapter](nvidia-nv15-2d.md)). So is a `55h`
   triangle naming a vertex past its eight. envytools leaves draws untested.
-- Not drawn yet, and held in CACHE1: X1A7R8G8B8 targets and swizzled
-  targets. `55h`'s stencil test draws on a 32-bit target's Z24S8 zeta
+- Not drawn yet, and held in CACHE1: swizzled targets. `55h`'s stencil
+  test draws on a 32-bit target's Z24S8 zeta
   ([Celsius chapter](nvidia-nv15-celsius.md)).
+- X1A7R8G8B8 targets (`53h` color 6 and 7) draw their colour into the low
+  24 bits and keep the top byte: gfx3d has no format for the 7-bit alpha
+  under the X bit, so alpha writes and DST_ALPHA reads are not modelled.
+  NVIDIA's Direct3D driver gives color 6 only to a 32-bit surface whose
+  alpha mask is `7F000000h` (`nvCalculateSurfaceParams`,
+  `nvSetD3DSurfaceState`, XP 29.57) and never sets `55h`'s alpha write.
 
 ## Driver behaviour
 
