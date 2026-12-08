@@ -1,0 +1,115 @@
+case	rows	chips	cells	action	expect	source
+drv-pci-subsys-nv4	PCI008	NV4	*	boot	R pci:2C =02 ; R pci:2D =11 ; R pci:2E =15 ; R pci:2F =10	ROM offset 54h of creative-tnt-agp.rom (nvidia-nv15-bus.md "Header and NVIDIA registers", strap bit 1); read by the system BIOS, Windows and the RMs
+drv-pci-subsys-nv5	PCI008	NV5	*	boot	R pci:2C =43 ; R pci:2D =10 ; R pci:2E =00 ; R pci:2F =02	ROM offset 54h of asus-v3800-ultra.rom
+drv-pci-subsys-nv10	PCI008	NV10	*	boot	R pci:2C =43 ; R pci:2D =10 ; R pci:2E =01 ; R pci:2F =02	ROM offset 54h of asus-v6600-sdram.rom
+drv-pci-subsys-nv15	PCI008	NV15	*	boot	R pci:2C =43 ; R pci:2D =10 ; R pci:2E =16 ; R pci:2F =40	ROM offset 54h of asus-v7700-tvr.rom
+drv-pci-subsys-nv3	PCI008	NV3	*	boot	R pci:2C =48 ; R pci:2D =10 ; R pci:2E =10 ; R pci:2F =0c ; W pci:40-43?	ROM offset 54h of ver15500._rv; PCI 40h-43h is its writable alias (nvidia-nv3.md)
+drv-pci-vga-enable	PCI012	NV4 NV5 NV10 NV15	*	boot	W r:1854 &1 =1 ; R r:1854 &1 =last	29.57 DevinitInitializeDevice writes 1854h = 1; envytools rnndb/bus/pci.xml and nvidia-nv15-bus.md: PCI 54h bit 0 VGA_ENABLE, read-write
+drv-pci-58-untouched	PCI013	NV10 NV15	*	boot	N r:1858 ; N pci:58	29.57 dacGetPCIIOMappedI2C writes 1858h only when an nForce SMBus (10DEh:01B4h) is found; the 440BX boards have none
+drv-agp-status-nv4	PCI018	NV4	*	boot	R r:1848 =04000203 ; R pci:48 =03 ; R pci:49 =02 ; R pci:4B =04	nvidia-nv4.md "Bus and straps": AGP 2x with sideband, RQ 4; 29.57 NvSetAGPRate, NvSetAGPSideBand read it
+drv-agp-status-nv5	PCI018	NV5	*	boot	R r:1848 =1f000207 ; R pci:48 =07 ; R pci:49 =02 ; R pci:4B =1f	nvidia-nv5.md: AGP 4x with sideband, RQ 32
+drv-agp-status-nv10	PCI018	NV10 NV15	*	boot	R r:1848 =1f000017 ; R pci:48 =17 ; R pci:4B =1f	nvidia-nv15-bus.md "AGP capability": 4x, fast writes, no sideband, RQ 32
+drv-agp-status-nv3	PCI018	NV3	*	boot	R pci:48?	nvidia-nv3.md "AGP": the CT6730 AGP RIVA 128ZX reports 2x; the PCI RIVA 128 has no AGP capability
+drv-agp-straps	PCI019	NV10 NV15	*	boot	R r:101000 &e00 =0 ; R r:1848 &14 =14	nvidia-nv15-bus.md "AGP capability": strap bits 9 and 11 disable 4x and fast writes; with both clear AGP_STATUS offers 4x and FW (45.23 NvSetAGPSideBand reads it back after a strap change)
+drv-agp-command	PCI020	NV4 NV5 NV10 NV15	*	boot	W r:184C &107 =102 ; R r:184C =last ; R pci:4C =last ; R pci:4D =last ; R pci:4F =last	29.57 NvUpdateAGPConfig, init_Reset_Chip: 1F000002h then 1F000102h on a 440BX (2x); nouveau nvkm/subdev/pci/agp.c; masked to AGP_STATUS
+drv-agp-rate	PCI021	NV4 NV5 NV10 NV15	*	boot	W r:184C &107 =102 ; R r:184C &103 =last	nvidia-nv15-bus.md "Choosing the AGP mode": the rate the driver enables is what the model times DMA fetches at (unit tests NV.bus); the 440BX gives 2x
+drv-agp-sba-on	PCI022	NV4 NV5	*	boot	R r:184C &200 =last ; W r:184C &200 =200?	29.57 NvSetAGPSideBand enables SBA when AGP_STATUS offers it and the registry allows it; kept in AGP_COMMAND, no timing effect
+drv-agp-sba-off	PCI022	NV10 NV15	*	boot	N r:184C &200 =200	AGP_STATUS of NV10/NV15 has no SBA: the driver must not enable it
+drv-agp-fw-off	PCI023	NV10 NV15	*	boot	N r:184C &10 =10 ; R r:184C &10 =0	29.57 Intel_ApplyChipsetUpdates, NvSetAGPFastwrites: fast writes only with a bridge that has them; the 440BX has none
+drv-pci-latency	PCI024	NV4 NV5 NV10 NV15	*	boot	W r:180C &ff00 =f800 ; R pci:0D =last ; R pci:0C =last	29.57 initMapping writes 0000F800h to 180Ch (latency F8h); nvidia-nv15-bus.md "Header and NVIDIA registers"
+drv-pci-intline	PCI025	NV3 NV4 NV5 NV10 NV15	*	boot	W pci:3C ; R pci:3C =last ; R pci:3D =01	PCI 3Ch written by the system BIOS, read by every OS; 3Dh INTA (nvidia-nv15-bus.md)
+drv-rom-shadow	PRI003	NV4 NV5 NV10 NV15	*	boot	W r:1850 ; R r:1850 &1 =last	29.57 DevinitInitializeDevice, init_Reset_Chip write 1850h; PCI 50h bit 0 read-write (nouveau nvkm/subdev/pci/nv04.c)
+drv-strap-override	PEX002	NV4 NV5 NV10 NV15	*	boot	R r:101000 ; R r:101000 &80000000 =last ; W r:101000?	nvidia-nv15-bus.md "PEXTDEV: straps": POST sets bit 31; 45.23, 71.84, 71.89 write 0 then the value they read; bit 31 reads back as written
+drv-strap-crystal	PEX003	NV4 NV5 NV10 NV15	*	boot	R r:101000 &40 =0	nouveau nvkm/engine/device/base.c: crystal from strap bit 6 (0 13.5 MHz); the boards here strap 13.5 MHz
+drv-strap-crystal-nv3	PEX003	NV3	*	boot	R r:101000 &40 =40	the RIVA 128 straps 14.318 MHz (nvidia-nv3.md)
+drv-strap-board	PEX004	NV10 NV15	*	boot	R r:101000 ; R r:101000 &7002?	nvidia-nv15-bus.md "PEXTDEV: straps": bits 1, 13:12, 14 give the subsystem ID source, device ID bits and the bus; logged
+drv-strap-nv3	PEX005	NV3	*	boot	R r:101000 &228 =0 ; R r:101000?	envytools rnndb/io/pstraps.xml: bit 5 bus (0 PCI), bit 3 RIVA 128ZX, bit 9 AGP 2x; the PCI RIVA 128 straps 52h
+drv-pmc-pbus-intr	PMC013	NV4 NV5 NV10 NV15	*	boot	R r:000100 &10000000 =0	envytools rnndb/bus/pbus.xml, nouveau nvkm/subdev/bus/nv04.c: PMC INTR bit 28 = PBUS INTR & INTR_EN; nothing raises a bus error here
+drv-pbus-intr	PBUS008	NV4 NV5 NV10 NV15	*	boot	W r:001140 ; R r:001140 =last ; R r:001100 =0	envytools rnndb/bus/pbus.xml: INTR 1100h (bit 0 BUS_ERROR; bits 4, 8 GPIO 0 on NV10), INTR_EN 1140h; 71.84 writes 1140h = 0 when it turns interrupts off
+drv-pbus-debug1	PBUS002	NV3 NV4 NV5 NV10 NV15	*	boot	W r:001084 ; R r:001084 =last	29.57 initMapping, initMc, mcPowerSavePLLs read-modify-write 1084h; nv3rm 3.37 clears bits 4:3; kept (greg-pbus-1084-rmw)
+drv-pbus-1088	PBUS003	NV4 NV5 NV10 NV15	*	boot	W r:001088 ; R r:001088 =last	71.84 (Win98) writes 1F0h and 11F0h at start-up on NV4 to NV15 (traced), kept in the PBUS words 1080h-10FCh; 29.57 Intel_ApplyChipsetUpdates sets bit 0 on NV11/NV15 with a 440BX, NvSetAGPRate clears bit 12 on NV20 only
+drv-pbus-padslew	PBUS006	NV10 NV15	*	boot	R r:0010D8 =last ; R r:001214-001248 =last ; W r:0010D8? ; W r:001214-001248?	29.57 _nvHalFbInitDrvSlwParms reads 10D8h and 1214h-1248h, nvHalFbCalcDrvSlw_NV10 writes them back adjusted
+drv-pbus-romtimings	PBUS013	NV4 NV5 NV10 NV15	*	boot	R r:001200 &3f =last ; W r:001200?	envytools rnndb/bus/pbus.xml ROM_TIMINGS (bits 3:0, 5:4 to NV10; 5:0, 7:6 from NV10): read-write
+drv-pfifo-debug0	PFI009	NV4 NV5 NV10 NV15	*	boot	R r:002080 &1 =0 ; W r:003000 =0	29.57 mcService checks DEBUG_0 bit 0 (CACHE_ERROR0); nvHalFifoControl_NV04 writes CACHE0_PUSH0 = 0, so CACHE0 never takes a method
+drv-pfifo-delay	PFI010	NV4 NV5 NV10 NV15	*	boot	W r:002040 &3ff =ff ; R r:002040 &3ff =last	29.57 nvHalFifoControl_NV04, _NV10 write DELAY = FFh; envytools nv4_pfifo.xml DELAY.WAIT_RETRY bits 9:0
+drv-pfifo-timeslice	PFI013	NV4 NV5 NV10 NV15	*	boot	W r:00204C &3ffff =1fffff ; R r:002048 =last ; R r:00204C &3ffff =last	29.57 nvHalFifoContextSwitch_NV04 writes TIMESLICE = 1FFFFFh; envytools nv4_pfifo.xml PIO_TIMESLICE, TIMESLICE.TIMER bits 17:0
+drv-pfifo-next-channel	PFI014	NV4 NV5 NV10 NV15	*	boot	R r:002050 &1000 =0	29.57 nvHalFifoIdleChannel_NV04 polls NEXT_CHANNEL bit 12 (SWITCH) until clear; envytools nv4_pfifo.xml
+drv-pfifo-dcount	PFI019	NV4 NV5 NV10 NV15	*	boot	W r:0032A0 ; R r:0032A0 =last	29.57 nvHalFifoContextSwitch_NV04 saves and restores DMA_DCOUNT with the RAMFC word; envytools nv4_pfifo.xml DMA_DCOUNT (NV5+ shadow at 32A0h)
+drv-pfifo-runout	PFI022	NV4 NV5 NV10 NV15	*	boot	W r:002410 =0 ; W r:002420 =0 ; R r:002400 &10 =10?	29.57 nvHalFifoControl_NV04 clears RUNOUT_PUT and GET; nvHalFifoService_NV04 replays RAMRO (F4: no runout is ever raised)
+drv-pfifo-caches-busy	PFI024	NV4 NV5 NV10 NV15	*	boot	R r:002500 &10 =0 ; W r:002500	29.57 nvHalFifoIdleChannel_NV04 polls CACHES bit 4 (DMA_SUSPEND_BUSY) until clear; envytools nv4_pfifo.xml
+drv-pfifo-channel-size	PFI027	NV4 NV5 NV10 NV15	*	boot	W r:00250C =0 ; R r:00250C =0|last	29.57 nvHalFifoControl_NV04 writes CHANNEL_SIZE = 0; envytools nv4_pfifo.xml CHANNEL_SIZE
+drv-pfifo-cache0	PFI028	NV4 NV5 NV10 NV15	*	boot	W r:003000 =0 ; R r:003000-003104 =0|last	29.57 nvHalFifoControl_NV04 disables CACHE0 (PUSH0 = 0, PULL0 = 0) and nvHalGrLoadChannelContext_NV04 reads it; envytools nv4_pfifo.xml CACHE0
+drv-pfifo-dma-fetch	PFI034	NV4 NV5 NV10 NV15	*	boot	W r:003224 ; R r:003224 =last?	29.57 nvHalFifoContextSwitch_NV04 saves and restores DMA_FETCH (000F0078h, 00086078h); nouveau regsnv04.h; a channel switch also loads it from RAMFC, so reads are logged only
+drv-pfifo-shadows	PFI047	NV10 NV15	*	boot	R r:0032A4-0032AC?	29.57 nvHalFifoService_NV10 reads DMA_GET_JMP_SHADOW, RSVD_SHADOW, DATA_SHADOW only on a pusher error (envytools nv4_pfifo.xml, NV5+)
+drv-pfifo-nv3-retry	PFI065	NV3	*	boot	W r:002040 ; R r:002040 =last	NT4 nv3_mini stateFifo writes WAIT_RETRY = FFh, the XP in-box driver 1 (traced); envytools nv1_pfifo.xml
+drv-pfifo-nv3-config0	PFI073	NV3	*	boot	W r:002200 ; R r:002200 =last	NT4 nv3_mini stateFifo writes CONFIG_0 (7C0300h from nv3rm 3.37)
+drv-pfifo-nv3-cache1	PFI090	NV3	*	boot	R r:003300-0035FC	NT4 nv3_mini fifoService reads the CACHE1 method and data entries of the faulting method
+drv-ptimer-9600	PTM010	NV10 NV15	*	standby	R r:009600-009608 =0|last ; W r:009600-009608?	29.57 mcPowerChipTarget_NV10 saves and restores 9600h-9608h; class177eMethod_NV10 writes 9600h = 10h and 9604h/9608h
+drv-m2mf-state	M2M016	NV4 NV5 NV10 NV15	*	boot	W r:401000-40100C ; R r:401000-40100C =last?	29.57 nvHalGrLoadChannelContext_NV04, _NV10 restore the M2MF DMA state; nvidia-nv15-pgraph.md "M2MF DMA engine"; the M2MF methods also set these, so reads are logged only
+drv-pgraph-tiling-stop	PGR011	NV10 NV15	*	boot	R r:400100 &1000000 =0 ; W r:40008C &100 =100?	29.57 nvHalTilingUpdateIdle_NV10 sets DEBUG_3 bit 8 and waits for INTR bit 24 (not modelled: the stop is never raised)
+drv-pgraph-st2-nv10	PGR045	NV10 NV15	*	boot	W r:400764 ; R r:400764 =last ; R r:400768 =last	29.57 nvHalGrLoadChannelContext_NV10, grResubmitCelsiusMethod; nvidia-nv15-pgraph.md "The staged method"
+drv-pgraph-st2-nv4	PGR047	NV4 NV5	*	boot	W r:400754 &fffff =80000 ; R r:400754 &fffff =last	29.57 nvHalGrControl_NV04 writes 80000h; envytools hwtest/pgraph_scan.cc: FFINTFC_ST2 bits 19:0 (NV4), 21:0 (NV5) read-write
+drv-pgraph-d3d-state	PGR050	NV4 NV5	*	boot	R r:400590-4005E0? ; R r:400818-400824? ; W r:400590-4005E0?	29.57 nvHalGrUnloadChannelContext_NV04 reads, LoadChannelContext writes them; envytools hwtest/pgraph_state.cc D3D56 registers
+drv-pgraph-pipe	PGR052	NV10 NV15	*	boot	W r:400F50 ; R r:400F54? ; W r:400F54?	29.57 grLoadPipeContext, grUnloadPipeContext; nvidia-nv15-pgraph.md "Celsius bundle and PIPE"
+drv-pgraph-bundle	PGR054	NV10 NV15	*	boot	R r:400E88-400EFC? ; R r:400F00-400F3C? ; W r:400E88-400EFC?	29.57 nvHalGrUnloadChannelContext_NV10 reads, nvHalGrLoadChannelContext_NV10 writes; envytools hwtest/pgraph_state.cc (CELSIUS_CLIP_RECT at 400F00h)
+drv-pgraph-debug0-nv4	PGR057	NV4 NV5	*	boot	W r:400080 =1231c000 ; R r:400080 &1337f000 =last	29.57 nvHalGrControl_NV04 writes 1231C000h; envytools hwtest/pgraph_state.cc Nv4DebugARegister mask 1337F000h
+drv-pgraph-debug1-bit20	PGR060	NV4 NV5 NV10 NV15	*	boot	W r:400084 &100000 =100000	29.57 nvHalGrControl_NV04, _NV10 set DEBUG_1 bit 20
+drv-pgraph-debug12	PGR061	NV4 NV5 NV10 NV15	*	boot	W r:400084 ; W r:400088 ; R r:400084 &100000 =last ; R r:400088 =last	29.57 nvHalGrControl_NV04 (72111100h, 11D5F071h), _NV10 (DEBUG_2 bit 18 on SDR); envytools hwtest/pgraph_state.cc DEBUG_B, DEBUG_C
+drv-pgraph-debug3-nv4	PGR073	NV4	*	boot	W r:40008C &11ffef33 =10d4ef31 ; R r:40008C &11ffff33 =last	29.57 nvHalGrControl_NV04 writes 10D4FF31h (bit 12 toggled); envytools hwtest/pgraph_state.cc DEBUG_D mask 11FFFF33h (NV4)
+drv-pgraph-debug3-nv5	PGR073	NV5	*	boot	W r:40008C &fbffef73 =fad4ef31 ; R r:40008C &fbffff73 =last	29.57 nvHalGrControl_NV04 on NV5 writes FAD4FF31h; envytools DEBUG_D mask FBFFFF73h (NV5)
+drv-pgraph-debug3-nv10	PGR073	NV10	*	boot	W r:40008C &fffff6ff =f5de0030 ; R r:40008C &fffffc70 =last	29.57 nvHalGrControl_NV10 writes F5DE0030h on NV10 (F5DE0130h to stop PGRAPH); envytools hwtest/pgraph_state.cc DEBUG_3 mask FFFFFC70h (NV10)
+drv-pgraph-debug3-nv15	PGR073	NV15	*	boot	W r:40008C &fffffeff =f5de0830 ; R r:40008C &ffffff78 =last	29.57 nvHalGrControl_NV10 writes F5DE0830h on NV15 (bit 11; F5DE0930h to stop PGRAPH); envytools hwtest/pgraph_state.cc DEBUG_3 mask FFFFFF78h (NV15)
+drv-pgraph-debug4	PGR074	NV10 NV15	*	boot	W r:400090 =0 ; R r:400090 =last	29.57 nvHalGrControl_NV10, _nvHalGrInitCelsius_NV10 write 0; envytools hwtest/pgraph_state.cc DEBUG_E
+drv-pgraph-tiles	PGR107	NV10 NV15	*	boot	W r:400B00-400B7C ; R r:400B00-400B7C &07ffc000 =last	29.57 nvHalGrLoadHW copies PFB's tile regions; envytools hwtest/nv10_tile.cc: before NV20 the base and limit keep bits 26:14, the limit's low bits read 0
+drv-pgraph-nv3-dma	PGR128	NV3	*	boot	W r:401210-401400 ; R r:401210 =last? ; R r:401230-401240 =last? ; R r:401280 =last? ; R r:401400 =last?	NT4 nv3_mini grUnloadCurrentChannelContext reads, dmaAllocate writes the DMA state; PGRAPH's DMA also updates it, so reads are logged only
+drv-pgraph-nv3-debug0	PGR139	NV3	*	boot	W r:400080 &c =8 ; R r:400080 &13311110 =last	NT4 nv3_mini grLoadChannelContext sets bits 3 and 2; envytools hwtest/pgraph_state.cc: DEBUG_A mask 13311110h on NV3 (bits 3:0 do not read back)
+drv-pgraph-nv3-reset	PGR154	NV3	*	boot	W r:000200 &1000 =0 ; W r:000200 &1000 =1000	NT4 nv3_mini, nv3rm 3.37 reset PGRAPH through PMC_ENABLE; envytools hwtest/pgraph.cc reset values (unit tests NV.nv3)
+drv-pfb-boot0	PFB001	NV3 NV4 NV5	*	boot	R r:100000 =last	29.57 Nv04MemResizeSdram, Nv05MemResizeMemory, nvHalFbControl_NV04 write and read BOOT_0
+drv-pfb-amount-nv4	PFB002	NV4	*	boot	R r:100000 &3 =3|last	BOOT_0 RAM_AMOUNT 3: 16 MB, the board's VRAM (nvidia-nv4.md "Board")
+drv-pfb-amount-nv5	PFB002	NV5	*	boot	R r:100000 &3 =0|last	BOOT_0 RAM_AMOUNT 0: 32 MB (nvidia-nv5.md)
+drv-pfb-amount-nv3	PFB002	NV3	*	boot	R r:100000 &3 =2|last	BOOT_0 RAM_AMOUNT 2: 4 MB (nvidia-nv3.md)
+drv-pfb-debug0	PFB004	NV4 NV5 NV10 NV15	*	boot	W r:100080 ; R r:100080 =last	29.57 Nv04MemResizeSdram, Nv05MemResizeMemory, mcPowerChipTarget_NV10 write and read DEBUG_0; nvidia-nv15-bus.md "PFB" (read-write)
+drv-pfb-cfg0-nv10	PFB006	NV10 NV15	*	boot	R r:100200 =last ; R r:100200?	29.57 nvHalGrControl_NV10 reads CFG0 bit 0 (SDR/DDR), mcPowerChipTarget_NV10 saves and restores it
+drv-pfb-config0-nv4	PFB007	NV4 NV5	*	boot	W r:100200 ; R r:100200 =last	29.57 nvHalFbControl_NV04, Nv05MemResizeMemory
+drv-pfb-config0-nv3	PFB008	NV3	*	boot	W r:100200 &ffff =1114 ; R r:100200 =last	NT4 nv3_mini fbLoadConfig0Register, stateFb: 1114h
+drv-pfb-config1	PFB009	NV3 NV4 NV5 NV10 NV15	*	boot	R r:100204 =last ; R r:100204?	29.57 Nv04MemLatchMemConfig, nvHalDacUpdateArbSettings_NV04 read CONFIG_1; NT4 nv3_mini stateFb writes it
+drv-pfb-mem-amount	PFB010	NV10 NV15	*	boot	R r:10020C =02000000	29.57 Nv10MemComputeMemory: installed VRAM in bytes (32 MB on both boards)
+drv-pfb-pad	PFB014	NV10 NV15	*	standby	W r:100218-10021C ; R r:100218 =last ; R r:10021C =last?	29.57 Nv10MemConfigureMemory, Nv15MemConfigureMemory; nvidia-nv15-bus.md "PFB": 100218h read-write, 10021Ch write-only (bit 0 CKE_NORMAL)
+drv-pfb-timings	PFB015	NV10 NV15	*	standby	W r:100220-100228 ; R r:100220-100228 =last	29.57 mcPowerChipTarget_NV10 rewrites the DRAM timings; 45.23 reads 100228h bits 15:5; nvidia-nv15-bus.md "PFB" (read-write)
+drv-pfb-mrs	PFB016	NV10 NV15	*	standby	W r:1002C0 ; R r:1002C0-1002C4?	29.57 Nv10MemConfigureMemory, mcPowerChipTarget_NV10: 30h (SDR) to the mode register
+drv-pfb-refresh	PFB017	NV10 NV15	*	standby	W r:1002D0 &1 =1 ; R r:1002D0-1002E0?	29.57 mcPowerChipTarget_NV10 issues refresh and precharge commands (bit 0)
+drv-pfb-close-page2	PFB018	NV10 NV15	*	boot	R r:10033C =last ; W r:10033C?	nouveau names it CLOSE_PAGE2 (nv10 PFB); no NVIDIA driver function found that writes it
+drv-pfb-nv3-delay	PFB023	NV3	*	boot	W r:100044 ; R r:100044 =last	NT4 nv3_mini stateFb, initFb write the memory delay
+drv-pfb-300	PFB026	NV4 NV5	*	boot	W r:100300 ; R r:100300 =last	29.57 nvHalFbControl_NV04 writes 100300h
+drv-pcrtc-gpio-nv15	PCR010	NV15	*	boot	W r:600818 &10000 =10000 ; R r:600818 =last	nouveau nvreg.h NV_PCRTC_GPIO; 66.94, 71.84, 71.89 set bit 16 at start-up; 29.57 osLegacyFlatPanelPowerOn, dacIsFlatPanelOn
+drv-pcrtc-gpio-nv10	PCR010	NV10	*	boot	W r:600818 &10000 =10000 ; R r:600818 =last@600810 ; R r:600810 =last@600818	nouveau dispnv04/nvreg.h line 168 (Linux 6.12): on NV10 600818h aliases CURSOR_CONFIG (600810h); 71.84 and 71.89 write 10000h to 600818h, then read-modify-write 600810h; 71.89 later clears bit 16 through 600818h
+drv-pcrtc-gpio-ext	PCR011	NV10 NV15	*	boot	R r:60081C =last ; W r:60081C?	Haiku nv_macros.h GPIO_EXT; 29.57 mcPowerEnterL3, dacPowerOnMobilePanel, EnableOnBoardStereo
+drv-pcrtc-830	PCR012	NV10 NV15	*	boot	W r:600830-600834 ; R r:600830-600834 =last	xf86-video-nv nv_hw.c writes vertical display - 3 and - 1; 29.57 dacProgramScanRegion
+drv-pll-nvpll	PDA001	NV4 NV5 NV10 NV15	*	boot	R r:680500 =last ; W r:680500?	29.57 Nv10MemConfigureClocks, mcPowerSavePLLs, mcPowerRestorePLLs; nouveau clk pllnv04.c
+drv-pll-nvpll-nv3	PDA002	NV3	*	boot	R r:680500 =last ; W r:680500?	NT4 nv3_mini initMc; the RIVA 128's core runs from MPLL
+drv-pll-mpll	PDA003	NV3 NV4 NV5 NV10 NV15	*	boot	R r:680504 =last ; W r:680504?	29.57 mcPowerSavePLLs, mcPowerSlowPLLs; NT4 nv3_mini initMc
+drv-pll-setup	PDA007	NV10 NV15	*	boot	R r:680510 =last ; W r:680510?	29.57 mcPowerChipTarget_NV10 writes PLL_SETUP_CONTROL
+drv-dac-powerdown	PDA015 DSP016	NV4 NV5 NV10 NV15	*	dpms standby	W r:680608 &10000 =10000 ; R r:680608 &10000 =last	29.57 dacDisableDac, mcPowerEnterL1, mcPowerEnterL3 set TEST_CONTROL bit 16, dacEnableDac clears it; nouveau dispnv04/dac.c (PWRDWN_DAC_OFF)
+drv-dac-testpoint	PDA016	NV4 NV5 NV10 NV15	*	boot	R r:680610? ; W r:680608 &1000 =1000?	29.57 dacTestpointStatus, dacVGAConnectStatus; nouveau dac.c nv17_dac_sample_load (two-head chips only)
+drv-dac-sense	PDA017 DSP024	NV3 NV4 NV5 NV10 NV15	*	boot	R+ io:03C2 &10 =10 ; R io:03C2?	nouveau dac.c nv04_dac_detect: INP0 bit 4 high for a connected monitor; 45.23 XP INP0 probe; 29.57 dacVGAConnectStatus
+drv-dac-clk	PDA018	NV10 NV15	*	boot	R r:68052C =last ; W r:68052C?	nouveau nvreg.h NV_PRAMDAC_DACCLK; 29.57 dacSetModeMulti, dacReset
+drv-dac-fp	PDA022	NV10 NV15	*	boot	R r:680848 &31100333 =last ; R r:680880 &11101191 =last ; R r:68083C-680844 =last ; R r:68084C =last ; R r:680884-68088C =last ; W r:68083C-68088C? ; R r:680848 &2000 =last?	Haiku nv_macros.h FP_DITHER to FP_DEBUG_3; 29.57 dacSetFlatPanelMode, dacGetCrcValues; FP_TG_CONTROL and FP_DEBUG_0 under their documented fields (nvidia-nv15-display.md), FP_TG_CONTROL bit 13 an open question
+drv-dac-tmds	PDA023	NV10 NV15	*	boot	R r:6808B0-6808B4? ; W r:6808B0-6808B4?	29.57 dacTMDSRead, dacTMDSWrite: an indirect TMDS transmitter (no DVI on these boards)
+drv-dac-tv	PDA024	NV3 NV4 NV5 NV10 NV15	*	boot	R r:680700-68073C =last ; W r:680700-68073C?	NT4 nv3_mini ProgramTV; 29.57 dacProgramBrooktree, dacProgramChrontel: TV_SETUP to TV_HSYNC_DELAY2
+drv-ovl-uvplane	PVI023	NV10 NV15	*	overlay	W r:008800-00880C? ; R r:008800-00880C =last	29.57 videoInit_NV10, videoKickOffOverlay_NV10 (planar formats only)
+drv-ovl-arb	PVI026	NV10 NV15	*	boot	W r:008084-00808C ; R r:008084-00808C =last	29.57 nvHalDacUpdateArbSettings_NV10 read-modify-writes bits 10:5 and 26:21, 10:4 and 26:20
+drv-ovl-fifo-nv4	PVI039	NV3 NV4 NV5	*	boot	W r:680238-68023C ; R r:680238-68023C =last	29.57 nvHalDacUpdateArbSettings_NV04; NT4 nv3_mini UpdateArbitrationSettings
+drv-vga-crtc-index	VGA023	NV4 NV5 NV10 NV15	*	boot	R crtci:0 =last	29.57 mcService, VBlank save the CRTC index through 6013D4h and restore it
+drv-vga-cr1b	VGA029	NV3 NV4 NV5 NV10 NV15	*	modeset	W crtc:1B ; R crtc:1B =last	29.57 nvHalDacUpdateArbSettings_NV04, _NV10; NT4 nv3_mini UpdateArbitrationSettings; nouveau arb.c
+drv-vga-cr20	VGA030	NV3 NV4 NV5 NV10 NV15	*	modeset	W crtc:20 ; R crtc:20 =last	29.57 nvHalDacUpdateArbSettings_NV04, _NV10; NT4 nv3_mini NV_FixLowWaterMark
+drv-vga-cr28	VGA038	NV3 NV4 NV5 NV10 NV15	*	modeset	W crtc:28 ; R crtc:28 =last ; N crtc:28 &80 =80	29.57 dacSlaveCRTCtoEXTTV, dacDisableCRTCSlave: bit 7 only with a TV encoder or panel, none here
+drv-vga-cr41	VGA042	NV3 NV4 NV5 NV10 NV15	*	modeset	W crtc:41 ; R crtc:41 =last	xf86-video-nv nv_dac.c; 29.57 dacProgramCRTC (V3: no driver seen writing it)
+drv-vga-scratch	VGA043	NV3 NV4 NV5 NV10 NV15	*	boot	R crtc:2B =last ; R crtc:2C =last ; R crtc:3A =last ; R crtc:3B =last ; R crtc:3C =last ; R crtc:35 =last ; R crtc:4A-4D =last	29.57 mcPowerSaveCr3b, HW_BIOS_Variable_Virtualization; the VBIOS's scratch bytes
+drv-vga-cr33	VGA045	NV10 NV15	*	modeset	R crtc:33 =last ; N crtc:33 &1 =1	29.57 dacGetBiosDisplayType, dacSetModeMulti: bit 0 selects the panel or TV, absent here
+drv-vga-fp-tv	VGA050	NV10 NV15	*	modeset	R crtc:3D =last ; R crtc:53-5A =last ; R crtc:9F =last ; W crtc:53-5A?	xf86-video-nv nv_hw.c; 29.57 dacSetModeMulti, dacWireDVO, dacProgramImageScanoutFilter
+drv-dsp-vblank	DSP021	NV4 NV5 NV10 NV15	*	boot	W r:600100 &1 =1 ; R+ r:000100 &1000000 =1000000 ; R+ r:600100 &1 =1?	29.57 VBlank: PMC_INTR_0 bit 24 shows PCRTC's vblank; it acknowledges PCRTC INTR bit 0, then runs the flip, cursor, palette and overlay callbacks
+drv-dsp-vblank-nv3	DSP021	NV3	*	boot	W r:400100 &100 =100 ; R+ r:000100 &1000000 =1000000	NT4 nv3_mini fbService: PMC_INTR_0 bit 24 shows the vblank; it runs the DAC and PGRAPH vblank work and acknowledges PGRAPH INTR_0 bit 8
+drv-dsp-vblank-wait	DSP022	NV4 NV5 NV10 NV15	*	boot	R+ io:03DA &8 =8 ; R+ io:03DA &8 =0	29.57 nv4_disp NV4_WaitWhileVBlankActive, VBlankUpdateFlip: INP1 bit 3 high in vertical retrace, low outside it
+drv-dsp-tv	DSP025	NV3 NV4 NV5 NV10 NV15	*	boot	N crtc:28 &80 =80	no TV encoder answers on I2C, so the drivers never slave the CRTC (29.57 dacSetupTVEncoder)
+drv-dsp-panel	DSP026	NV10 NV15	*	boot	N crtc:28 &80 =80 ; N crtc:33 &1 =1	no panel: the CRTC stays on its own timing (29.57 dacSetFlatPanelMode only with a panel)
+drv-dsp-warm-restart	DSP029	NV3 NV4 NV5 NV10 NV15	w98	standby	R+ crtc:19-FF?	nvidia-nv4.md "Model choices": PCIRST# on resume puts PCRTC, PRAMDAC and CR19 and up back to power-on
