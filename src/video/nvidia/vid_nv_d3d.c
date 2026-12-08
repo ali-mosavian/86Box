@@ -165,7 +165,8 @@ nv_d3d_texture(const nv4_texture_state_t *state, gfx3d_texture_t *texture, uint3
     texture->min_filter = minify == 2 || minify == 4 || minify == 6 ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
     texture->mag_filter = ((state->filter >> 28) & 7) == 2 ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
     texture->mip_filter = minify >= 5 ? GFX3D_MIP_LINEAR : minify >= 3 ? GFX3D_MIP_NEAREST : GFX3D_MIP_NONE;
-    texture->lod_bias = (int8_t) (state->filter >> 16) / 16.0f;
+    /* eighths of a level, as nvTranslateLODBias sends them */
+    texture->lod_bias = (int8_t) (state->filter >> 16) / 8.0f;
     uint32_t bytes = 0;
     for (unsigned level = 0; level < texture->levels; level++) {
         const unsigned width = texture->log2_width - MIN(texture->log2_width, level);

@@ -1261,7 +1261,7 @@ color/zeta offsets at `53h:030Ch/0310h`.
 | | 27, 31 | WRAPU, WRAPV (cylindrical wrapping) |
 | FILTER | 7:0, 14:8 | Kernel size X, Y (bits 7:5 and 14:13 must be 0) |
 | | 15 | Mipmap dither enable |
-| | 23:16 | Mipmap LOD bias |
+| | 23:16 | Mipmap LOD bias, signed, in eighths of a level |
 | | 26:24, 30:28 | Minify and magnify filter, each 1–6 (Celsius numbering) |
 | | 27, 31 | Anisotropic minify, magnify enable |
 | BLEND | 3:0 | `54h` texture function: 1 DECAL, 2 MODULATE, 3 DECALALPHA, 4 MODULATEALPHA, 5 DECALMASK, 6 MODULATEMASK, 7 COPY, 8 ADD |
@@ -1305,6 +1305,13 @@ method checks (envytools). NV10-family PGRAPH, NV15 included, has no separate
 NV4 pipeline: it translates each legacy method into class `96h` state, which
 envytools' NV10 tests record. The arithmetic below follows from that
 translation and the [combiner arithmetic](#combiner-arithmetic).
+
+The LOD bias is in eighths of a level: `nvTranslateLODBias` (XP 29.57) sends
+the bias × 8, rounded and held to −128..127, and adds 4 for the nearest-level
+filters 3 and 4 in `54h` (3.68) and for filters 3–6 in `55h`
+(`nvSetDX6TextureState`, 30.82). NV10 moves the byte to `96h` FILTER bits
+12:5 (envytools). Whether the chip rounds or truncates to the nearest
+level is not known; the model rounds.
 
 Texture functions (`54h` BLEND bits 3:0). Cv and Av are the interpolated
 COLOR, Ct and At the texel. The color and alpha columns match the DirectX 5

@@ -355,7 +355,8 @@ test_translate_dx5(void)
     CHECK(t->layout == GFX3D_LAYOUT_COMPACT_MORTON && t->wrap_s == GFX3D_WRAP_MIRROR && t->wrap_t == GFX3D_WRAP_CLAMP,
           "texture layout and wraps");
     CHECK(t->min_filter == GFX3D_FILTER_NEAREST && t->mag_filter == GFX3D_FILTER_LINEAR &&
-          t->mip_filter == GFX3D_MIP_LINEAR && t->lod_bias == -1.0f, "texture filters");
+          t->mip_filter == GFX3D_MIP_LINEAR && t->lod_bias == -2.0f, "texture filters, LOD bias F0h -2: %g",
+          t->lod_bias);
     CHECK(draw.texture_bytes[0] == (32 + 8 + 2) * 4 && draw.texture_offset[0][1] == 128 && draw.texture_offset[0][2] == 160,
           "texture levels: %u bytes", draw.texture_bytes[0]);
     CHECK(t->key[0].func == GFX3D_CMP_NEVER, "no color key");
