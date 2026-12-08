@@ -598,7 +598,8 @@ radeon_combios.c).
 
 Model: f_pix comes from VCLK_SRC_SEL 0 (bus clock) or 3 (PPLL, XTALIN reference only); PSCANCLK, BYTE_CLK and the
 other reference sources give no clock. REF_DIV < 2 or FB < 4 stops the PPLL; the line timer then keeps the
-reference rate. PPLL_RESET and PPLL_SLEEP are not modelled.
+reference rate. PPLL_RESET and PPLL_SLEEP are not modelled. A new PPLL_DIV_SEL alone switches an extended mode to that
+set at once.
 
 ### Atomic update
 
@@ -1272,6 +1273,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `clock_tests` | PLL_TEST_CNTL's counter as the BIOS delay routine uses it |
 | `crtc_reset_tests` | CRTC1 with every timing register at its reset zero: no blank, sync or line events, no frames, a blank 640x480 raster (the UMS X server's early CRTC_GEN_CNTL write); CRNT_VLINE and the GUI trigger at the held CRTC_V_DISP |
 | `ppll_tests` | PPLL resets, Catalyst 6.2's 640x480 sequence, atomic update with and without ATOMIC_UPDATE_SYNC, VGA sets, masks |
+| `ppll_select_tests` | A PPLL_DIV_SEL write alone retiming an extended mode |
 | `display_tests` | Catalyst 6.2's desktop: offset lock and take, vblank and vsync events, palette, tiled and row starts, FLIP_CNTL, DISPLAY_DIS and DAC_PDWN blanking, cursor lock and drawing |
 | `load_detect_tests` | Linux's load detection: each DAC_FORCE_DATA_SEL's comparator, CMP_OUTPUT, DAC_CMP_EN clear; CRT_SENSE under CRT_DETECTION_ON |
 | `vga_port_tests` | The VGA ports against the extended registers: VCRTC_IDX_MASTER and the CRTC index port |

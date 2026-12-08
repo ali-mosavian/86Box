@@ -287,6 +287,20 @@ radeon_clock_data_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t m
     return 1;
 }
 
+/* CLOCK_CNTL_INDEX: a new PPLL_DIV_SEL picks another set in extended
+   modes [1]. */
+static int
+radeon_clock_index_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
+{
+    radeon_t      *dev = (radeon_t *) regs->priv;
+    const uint32_t old = ati_regs_stored(regs, off);
+
+    ati_regs_store(regs, off, val, mask);
+    if ((old ^ ati_regs_stored(regs, off)) & (3u << PPLL_DIV_SEL_SHIFT))
+        svga_recalctimings(&dev->svga);
+    return 1;
+}
+
 /* PLL_TEST_CNTL: TEST_COUNT reads the counter, its three low bits
    masked while PLL_MASK_READ_B is set [1]; writing it restarts the
    count. */
@@ -321,7 +335,8 @@ radeon_pll_test_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mas
 }
 
 static const ati_regs_block_t clock_blocks[] = {
-    { RADEON_CLOCK_CNTL_DATA, RADEON_CLOCK_CNTL_DATA, radeon_clock_data_read, radeon_clock_data_write },
+    { RADEON_CLOCK_CNTL_INDEX, RADEON_CLOCK_CNTL_INDEX, NULL,                   radeon_clock_index_write },
+    { RADEON_CLOCK_CNTL_DATA,  RADEON_CLOCK_CNTL_DATA,  radeon_clock_data_read, radeon_clock_data_write  },
 };
 
 /* TEST_DEBUG_MUX [1]: TEST_DEBUG_SEL [5:0], TEST_CLK0 [12:8] and its

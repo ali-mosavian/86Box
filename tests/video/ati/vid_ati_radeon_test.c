@@ -700,6 +700,33 @@ pll_wr(uint32_t index, uint32_t val)
     wr(RADEON_CLOCK_CNTL_DATA, val);
 }
 
+/* In extended modes CLOCK_CNTL_INDEX.PPLL_DIV_SEL [9:8] picks the PPLL's
+   set [M6 RRG p. 2-42]: a new selection alone retimes the raster. Set 3
+   runs 27 MHz * 38h / 5 / 12 = 25.2 MHz and set 2 the same over 6. */
+static void
+ppll_select_tests(void)
+{
+    double clock;
+
+    open_decoded(NULL);
+    wr(RADEON_CRTC_H_TOTAL_DISP, 0x004f0063);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 4, 0x008c0290);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 8, 0x01df020c);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 12, 0x008201e9);
+    wr(RADEON_CRTC_GEN_CNTL, 0x03000200);
+    pll_wr(RADEON_PLL_PPLL_CNTL, 0x0000a700);
+    pll_wr(RADEON_PLL_PPLL_REF_DIV, 5);
+    pll_wr(RADEON_PLL_PPLL_DIV_0 + 2, 0x00060038);
+    pll_wr(RADEON_PLL_PPLL_DIV_0 + 3, 0x00070038);
+    pll_wr(RADEON_PLL_VCLK_ECP_CNTL, 0x83);
+    clock = dev->svga.clock;
+    wr(RADEON_CLOCK_CNTL_INDEX, 2 << 8);
+    CHECK((dev->svga.clock * 2.0 > clock - 1.0) && (dev->svga.clock * 2.0 < clock + 1.0));
+    wr(RADEON_CLOCK_CNTL_INDEX, 3 << 8);
+    CHECK(dev->svga.clock == clock);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* CLK_PWRMGT_CNTL's status bits, which the R100 BIOS's memory init script
    waits on (opcodes 3 and 4, RE: 113-70702-100 @c000:5e9a): the memory
    controller idle (MC_BUSY 0) and the memory DLL locked (DLL_READY 1).
@@ -6364,6 +6391,7 @@ main(void)
     i2c_tests();
     clock_tests();
     ppll_tests();
+    ppll_select_tests();
     clk_pwrmgt_tests();
     pll_reset_tests();
     pll_storage_tests();
