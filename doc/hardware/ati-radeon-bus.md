@@ -681,7 +681,7 @@ new software interrupt. Linux raises the software interrupt from the ring with a
 Sources: M6 RRG pp. 2-77 to 2-79; dumps; ROM tables. Drivers set the reset bits, read back, clear them and read back
 again. Catalyst 6.2 writes 25h (CP, SE, E2) then 0 before loading the CP; Linux KMS holds SE, RE, PP and RB for
 500 ms, then CP for 500 ms; the DDX resets the HDP through HOST_PATH_CNTL instead of bit 7. The model stores
-RBBM_SOFT_RESET (both offsets, writable 1FFFh) and resets nothing.
+RBBM_SOFT_RESET (both offsets, writable 1FFFh); only SOFT_RESET_CP acts ([CP](ati-radeon-cp.md)).
 
 ## BIOS scratch registers
 
@@ -972,7 +972,7 @@ the renderer backend and does not affect this block.
 - Textures outside VRAM are copied in at each draw that samples them (`vid_ati_stage.c`).
 - GEN_INT_CNTL bit 31 is writable (Linux's VIDDMA enable); GUI_IDLE latches only at reset.
 - Bus mastering ignores COMMAND BUS_MASTER_EN and BUS_CNTL BUS_MASTER_DIS. Undeclared registers keep what is written.
-- RBBM_SOFT_RESET is stored only.
+- RBBM_SOFT_RESET is stored only, but for SOFT_RESET_CP ([CP](ati-radeon-cp.md)).
 - DMA tables run whole when written; DTAQ_AVAIL reads the full depth; the dword and 65,536-descriptor rules above.
 - SCLK and MCLK source code 7 (the other PLL) reads as that PLL divided by its own domain's code, so the 7200's
   engines run at its memory clock; codes 0, 5 and 6 read as the PLL undivided, as Linux does.

@@ -33,6 +33,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `me_busy_tests` | CP_ME_CNTL's ME_BUSY |
 | `eng_ev_busy_tests` | RBBM_STATUS's ENG_EV_BUSY |
 | `wait_readback_tests` | WAIT_UNTIL's read value |
+| `soft_reset_tests` | SOFT_RESET_CP and the CP reset sequence |
 | `twod_tests`, `clut_tests`, `hostdata32_tests`, `smalltext_tests` | 2D engine, LOAD_PALETTE and the CLUT onto 16 and 8 bpp, 32 bpp host data scissor, SMALLTEXT headers by microcode build |
 | `gart_tiled_tests` | Tiled surfaces outside video memory, through the GART |
 | `hostdata_ring_tests` | Host data through the ring of eight dwords, completed from it at HOST_DATA_LAST |

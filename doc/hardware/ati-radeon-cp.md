@@ -794,6 +794,7 @@ The tests are in `tests/video/ati/vid_ati_radeon_test.c` and run as the `ATI.Rad
 | `me_busy_tests` | CP_ME_CNTL's ME_BUSY while a hold has the stream, clear once it runs out |
 | `eng_ev_busy_tests` | RBBM_STATUS's ENG_EV_BUSY while the stream waits at a WAIT_UNTIL |
 | `wait_readback_tests` | WAIT_UNTIL reads 000FDBF1h after a CPU write and after one from the stream |
+| `soft_reset_tests` | SOFT_RESET_CP: nothing runs while it is set, the ring runs when it clears; the reset sequence drops an IB held at a wait, and a new packet runs at once |
 | `cp_wait_tests` | WAIT_CRTC_PFLIP in an IB holds the IB and the ring (RBBM_STATUS 80018140h, CP_STAT C0001800h) until vertical sync takes the flip; a wait with no flip pending, and one on CRTC2, pass at once |
 | `engine_time_tests` | Engine time and the CP hold: the 129.3 µs fill, RBBM_STATUS 80070140h, the fence landing when the timer fires, the 3D busy bits, 32 bytes a clock on the R100 |
 | `dma_tests` | GUI and video DMA tables, DTAQ_AVAIL 2 and 8, register-space destinations, end-of-table interrupts |
@@ -850,7 +851,7 @@ Environment switches:
 - **Bus mastering only.** The ring runs in CSQ_MODE 2, 4, 6 and 8, and IBs in modes 3–8. The PIO apertures and the
   PIO streams are not run.
 - **The CP runs at the write that gives it work.** That is a WPTR write, a CP_IB_BUFSZ write, or a CSQ_MODE or ME_MODE
-  change. It runs only whole packets: one whose last dword is not yet before WPTR waits for the next write. A type-3
+  change, or SOFT_RESET_CP clearing. It runs only whole packets: one whose last dword is not yet before WPTR waits for the next write. A type-3
   body cut short by the end of an IB runs with the dwords present.
 - **Ring registers.** The RPTR copy is written after each run, not per RB_BLKSZ block. MAX_FETCH and
   CP_RB_WPTR_DELAY are stored only. BUF_SWAP applies to every fetch, including video memory, and an IB uses the
@@ -876,7 +877,10 @@ Environment switches:
   - WAIT_UNTIL reads 000FDBF1h, the dumps' value, whatever was written; a wait goes by the written value. The
     RV100's bits 3 and 10, set in some dumps, read 0.
 - **Stored only.** ISYNC_CNTL ([5:0]) and RBBM_GUICNTL ([1:0]) are kept but have no effect. RBBM_SOFT_RESET keeps
-  [12:0] at both offsets and resets nothing.
+  [12:0] at both offsets; only SOFT_RESET_CP acts.
+- **SOFT_RESET_CP.** While it is set the CP runs nothing. Setting it drops a WAIT_UNTIL hold and the IB, as Linux's
+  r100_cp_reset expects when it waits for CP_CMDSTRM_BUSY to clear. The pointers, ring registers, scratch registers
+  and ME RAM are kept. Clearing it runs the ring, as turning CSQ_MODE on does.
 - **RBBM_CNTL** keeps its fields and has no effect: no write stalls long enough to abort.
 - **Undeclared registers.** CP_CSQ_MODE, CP_DEBUG, NQWAIT_UNTIL, DSTCACHE_CTLSTAT and
   RB2D_DSTCACHE_CTLSTAT keep what is written. RB3D_DSTCACHE_CTLSTAT and RB3D_ZCACHE_CTLSTAT read 0. A flush is done

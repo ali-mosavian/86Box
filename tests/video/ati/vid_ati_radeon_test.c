@@ -1753,6 +1753,46 @@ eng_ev_busy_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* RBBM_SOFT_RESET's SOFT_RESET_CP holds the CP in reset: it runs nothing
+   while the bit is set (M6 RRG p. 2-78), and goes on when it clears. The
+   reset drops a hold, as Linux's r100_cp_reset expects, waiting after it
+   for CP_CMDSTRM_BUSY to clear: its sequence (CSQ 0, the reset, RPTR =
+   WPTR, the mode) then starts the stream afresh. */
+static void
+soft_reset_tests(void)
+{
+    open_decoded(NULL);
+    harness_ram_alloc();
+    cp_setup();
+    wr(RADEON_CP_CSQ_CNTL, CP_ON);
+    wr(RADEON_RBBM_SOFT_RESET, 1);
+    ring_put(0, 0x00000579); /* SCRATCH_REG1 */
+    ring_put(1, 0x11);
+    wr(RADEON_CP_RB_WPTR, 2);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 4) == 0 && rd(RADEON_CP_RB_RPTR) == 0);
+    wr(RADEON_RBBM_SOFT_RESET_MIRROR, 0);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 4) == 0x11 && rd(RADEON_CP_RB_RPTR) == 2);
+
+    cp_hold_ib(2);
+    CHECK(rd(RADEON_RBBM_STATUS) == 0x80018140);
+    wr(RADEON_CP_CSQ_CNTL, 0);
+    wr(RADEON_RBBM_SOFT_RESET, 1);
+    CHECK(rd(RADEON_RBBM_STATUS) == 0x140);
+    wr(RADEON_RBBM_SOFT_RESET, 0);
+    wr(RADEON_CP_RB_CNTL, 0x80080f0b); /* RB_RPTR_WR_ENA */
+    wr(RADEON_CP_RB_RPTR_WR, 9);
+    wr(RADEON_CP_RB_WPTR, 9);
+    wr(RADEON_CP_RB_CNTL, 0x00080f0b);
+    wr(RADEON_CP_CSQ_CNTL, CP_ON);
+    ring_put(9, 0x0000057b); /* SCRATCH_REG3 */
+    ring_put(10, 0x14);
+    wr(RADEON_CP_RB_WPTR, 11);
+    CHECK(radeon_display_flip_pending(dev) && rd(RADEON_SCRATCH_REG0 + 12) == 0x14);
+    dev->svga.vsync_callback(&dev->svga);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0 && rd(RADEON_SCRATCH_REG0 + 4) == 0x11 && rd(RADEON_CP_RB_RPTR) == 11);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* WAIT_UNTIL reads 000FDBF1h, not what the CPU or the stream wrote: the
    RV100 and M6 dumps' value (bits 3 and 10 vary on the RV100). */
 static void
@@ -5582,6 +5622,7 @@ main(void)
     me_busy_tests();
     eng_ev_busy_tests();
     wait_readback_tests();
+    soft_reset_tests();
     cp_wait_tests();
     twod_tests();
     gart_tiled_tests();

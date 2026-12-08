@@ -23,12 +23,14 @@
  *          and CP_CSQ_CNTL counts each queue's free dwords.
  *
  *          The CP runs at the write that gives it work: CP_RB_WPTR,
- *          CP_IB_BUFSZ, or CSQ_MODE or ME_MODE turning it on. It runs
- *          whole packets; one whose last dword is not yet behind the
- *          write pointer waits for the next write. Packets run as C
- *          code, not as the micro engine's code, which its RAM only
- *          keeps, as the Rage 128's CCE does. The micro engine single
- *          stepping (ME_MODE 0) runs nothing (modeled).
+ *          CP_IB_BUFSZ, or CSQ_MODE, ME_MODE or SOFT_RESET_CP turning
+ *          it on. It runs whole packets; one whose last dword is not
+ *          yet behind the write pointer waits for the next write.
+ *          Packets run as C code, not as the micro engine's code, which
+ *          its RAM only keeps, as the Rage 128's CCE does. The micro
+ *          engine single stepping (ME_MODE 0) runs nothing (modeled),
+ *          nor does the CP while SOFT_RESET_CP holds it in reset; the
+ *          reset drops the stream's wait and indirect buffer.
  *
  *          The microcode gives the packets their layout, and the builds
  *          the drivers load differ: under Catalyst 6.2's a SMALLTEXT
@@ -88,7 +90,8 @@
  *              (p. 2-132).
  *
  *          [2] Linux radeon driver, drivers/gpu/drm/radeon/r100.c
- *              r100_cp_init and r100_cp_load_microcode, and r100d.h.
+ *              r100_cp_init, r100_cp_load_microcode and (2.6.32)
+ *              r100_cp_reset, and r100d.h.
  *
  *          [3] Linux radeon driver, drivers/gpu/drm/radeon/r100.c
  *              r100_ring_ib_execute.
@@ -134,6 +137,7 @@
 #define RBBM_CNTL_RESET    0x0000000f /* RB_SETTLE */
 #define RBBM_CNTL_RW       0xffe2777f /* RB_SETTLE, the ABORTCLKS_*, CPQ_DATA_SWAP, the NO_ABORT_* */
 #define SOFT_RESET_RW      0x00001fff /* SOFT_RESET_CP to SOFT_RESET_CG */
+#define SOFT_RESET_CP      0x00000001
 #define CP_BUSY            0xc0000000 /* CP_STAT: CP_BUSY, CMDSTRM_BUSY */
 #define CSQ_PRIMARY_BUSY   0x00000800 /* CP_STAT */
 #define CSQ_INDIRECT_BUSY  0x00001000
@@ -180,11 +184,13 @@ csq_mode(const radeon_t *dev)
     return ati_regs_stored(&dev->regs, RADEON_CP_CSQ_CNTL) >> CSQ_MODE_SHIFT;
 }
 
-/* Whether the micro engine runs the stream on selects. */
+/* Whether the micro engine runs the stream on selects: not while
+   SOFT_RESET_CP holds the CP in reset [1]. */
 static int
 cp_on(const radeon_t *dev, int (*on)(unsigned mode))
 {
-    return (ati_regs_stored(&dev->regs, RADEON_CP_ME_CNTL) & ME_MODE) && on(csq_mode(dev));
+    return (ati_regs_stored(&dev->regs, RADEON_CP_ME_CNTL) & ME_MODE) && on(csq_mode(dev))
+        && !(ati_regs_stored(&dev->regs, RADEON_RBBM_SOFT_RESET) & SOFT_RESET_CP);
 }
 
 static void
@@ -565,6 +571,26 @@ cp_scratch_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
     return 1;
 }
 
+/* SOFT_RESET_CP drops the stream's wait and its indirect buffer: Linux's
+   r100_cp_reset waits after the reset for CP_CMDSTRM_BUSY to clear, then
+   sets the pointers afresh [2]. The CP runs nothing while the bit is set
+   and goes on when it clears. The other blocks' bits are kept only. */
+static int
+cp_rbbm_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
+{
+    radeon_t *dev = (radeon_t *) regs->priv;
+
+    ati_regs_store(regs, off, val, mask);
+    if (off != RADEON_RBBM_SOFT_RESET)
+        return 1;
+    if (ati_regs_stored(regs, off) & SOFT_RESET_CP) {
+        dev->cp.wait    = 0;
+        dev->cp.ib.held = 0;
+    } else
+        ring_run(dev);
+    return 1;
+}
+
 /* RBBM_CNTL and RBBM_SOFT_RESET's second offsets, E44h and E48h, each
    the register at ECh and F0h [1]. */
 #define RBBM_MIRROR (RADEON_RBBM_CNTL_MIRROR - RADEON_RBBM_CNTL)
@@ -579,8 +605,7 @@ cp_rbbm_mirror_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint3
 static int
 cp_rbbm_mirror_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
 {
-    ati_regs_store(regs, off - RBBM_MIRROR, val, mask);
-    return 1;
+    return cp_rbbm_write(regs, off - RBBM_MIRROR, val, mask);
 }
 
 static const ati_regs_block_t cp_blocks[] = {
@@ -592,6 +617,7 @@ static const ati_regs_block_t cp_blocks[] = {
     { RADEON_CP_STAT,            RADEON_CP_STAT,                               cp_status_read,      cp_read_only         },
     { RADEON_RBBM_STATUS,        RADEON_RBBM_STATUS,                           cp_status_read,      cp_read_only         },
     { RADEON_RBBM_STATUS_MIRROR, RADEON_RBBM_STATUS_MIRROR,                    cp_status_read,      cp_read_only         },
+    { RADEON_RBBM_CNTL,          RADEON_RBBM_SOFT_RESET,                       cp_stored_read,      cp_rbbm_write        },
     { RADEON_RBBM_CNTL_MIRROR,   RADEON_RBBM_SOFT_RESET_MIRROR,                cp_rbbm_mirror_read, cp_rbbm_mirror_write },
     { RADEON_SCRATCH_REG0,       RADEON_SCRATCH_REG0 + 4 * (SCRATCH_REGS - 1), cp_stored_read,      cp_scratch_write     },
     { RADEON_WAIT_UNTIL,         RADEON_WAIT_UNTIL,                            cp_wait_until_read,  NULL                 },
