@@ -35,6 +35,9 @@ Debian squeeze base with a results disk (`vmrun.py --results-mb 32`).
 - Then `rreg` runs on the board as its video BIOS POSTed it. A base made with radeon already blacklisted skips the
   first boot.
 - Put `RREG_ONLY=prefix` in the job body to run some of the cases.
+- The cp block's microcode cases also read ATI 4.13.7189's CP microcode from `/tmp/rreg-ucode-7189.bin` (2048
+  bytes, the CP_ME_RAM writes of that driver's Windows 98 boot trace). A job body that has the image on its CD
+  copies it there; without it those cases SKIP.
 
 Run the emulator with `BOX_VIDEO_TRACE=1` for trace proof. Each case opens with a write of `5252nnnnh` to
 BIOS_7_SCRATCH (MMIO 2Ch), where n is the case number, so the trace splits by case.
