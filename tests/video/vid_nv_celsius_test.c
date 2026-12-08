@@ -929,6 +929,17 @@ test_texture_palette(void)
     cls->method(d, cls, 0, 0, 0x250, 0x00012341);
     cls->method(d, cls, 0, 0, 0xc24, float_word(1.0f));
     CHECK(palette_binding == 2, "bit 0 reads DMA B: binding %u", palette_binding);
+    /* the colour key of an INDEX8 texture: nvCalculateColorKey sends the palette entry's colour, which the texels'
+       palette colours are compared with, not their index */
+    cls->method(d, cls, 0, 0, 0xdfc, 0);
+    cls->method(d, cls, 0, 0, 0x228, 0x40000003);
+    cls->method(d, cls, 0, 0, 0x2ac, 0x05050505);
+    cls->method(d, cls, 0, 0, 0xdfc, 1);
+    cls->method(d, cls, 0, 0, 0xc24, float_word(1.0f));
+    CHECK(drawn.texture[0].key_color && drawn.texture[0].key[0].func == GFX3D_CMP_EQUAL &&
+              drawn.texture[0].key[0].key == 0x05050505u,
+          "the key is entry 5's colour: key_color %d, func %d, key %08x", drawn.texture[0].key_color,
+          drawn.texture[0].key[0].func, drawn.texture[0].key[0].key);
     free(d);
 }
 
@@ -1099,6 +1110,17 @@ test_window_clip(void)
     CHECK(c->viewport_clip[0][1] == 0x07ff0800 && c->viewport_clip[0][2] == 0x08270818 &&
               nv10_celsius_register_read(d, 0xf3c, 1) == 0x08130804,
           "400F04h is rectangle 1 alone: %08x %08x", c->viewport_clip[0][1], c->viewport_clip[0][2]);
+    free(d);
+
+    /* eight different rectangles all clip */
+    d = calloc(1, sizeof(nv_t));
+    d->chip = &chip;
+    cls->method(d, cls, 0, 0, 0x3e8, 1);
+    for (unsigned i = 0; i < 8; i++)
+        cls->method(d, cls, 0, 0, 0x2c0 + 4 * i, (0x810u + i) << 16 | (0x800u + i));
+    cls->method(d, cls, 0, 0, 0x2e0, 0x08130804);
+    draw_triangle(d, cls);
+    CHECK(drawn.clip_rects == 8, "eight different rectangles: %u", drawn.clip_rects);
     free(d);
 }
 

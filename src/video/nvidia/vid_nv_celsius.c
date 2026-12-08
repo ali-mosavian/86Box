@@ -158,7 +158,11 @@ nv10_celsius_texture(const nv10_celsius_texture_t *texture, gfx3d_texture_t *out
         case 6:
         case NV10_3D_TEX_FORMAT_FORMAT_A8R8G8B8_RECT: out->format = GFX3D_FMT_ARGB8888; break;
         case 7: out->format = GFX3D_FMT_XRGB8888; break;
-        case NV10_3D_TEX_FORMAT_FORMAT_INDEX8: out->format = GFX3D_FMT_CI8; break;
+        case NV10_3D_TEX_FORMAT_FORMAT_INDEX8:
+            /* keyed on the palette colour: nvCalculateColorKey sends TEX_COLOR_KEY as the palette entry's colour */
+            out->format = GFX3D_FMT_CI8;
+            out->key_color = 1;
+            break;
         case NV10_3D_TEX_FORMAT_FORMAT_DXT1: out->format = GFX3D_FMT_DXT1; block = 8; break;
         case NV10_3D_TEX_FORMAT_FORMAT_DXT3: out->format = GFX3D_FMT_DXT3; block = 16; break;
         case NV10_3D_TEX_FORMAT_FORMAT_DXT5: out->format = GFX3D_FMT_DXT5; block = 16; break;
@@ -262,8 +266,7 @@ nv10_celsius_window_edge(uint32_t field)
 }
 
 /* The eight window clip rectangles as gfx3d's: each covers its edges, and all include their pixels (VIEWPORT_CLIP_MODE
-   0) or exclude them (1). gfx3d clips with GFX3D_MAX_CLIP_RECTS: equal rectangles clip as one, and past that many
-   different ones the rest are left out. */
+   0) or exclude them (1). gfx3d clips with all eight (GFX3D_MAX_CLIP_RECTS); equal rectangles clip as one. */
 static void
 nv10_celsius_window_clip(const nv10_celsius_t *celsius, gfx3d_state_t *st)
 {

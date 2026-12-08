@@ -924,9 +924,9 @@ direction, not divided by Q, and picks the face as OpenGL does. INDEX8 texels in
 at TEX_PALETTE bits 31:6, in DMA A, or in DMA B with bit 0 set (Bochs model).
 `nvSetCelsiusTexturePalette` writes the palette's offset with its DMA in the
 low bits, and the 5.32 GL ICD the offset with bit 0 clear for DMA A. Each draw
-reads the palette; a colour key on an INDEX8 texture, which the Direct3D driver
-sends as the palette entry, is not applied, as gfx3d keys palette textures on
-the index.
+reads the palette. The Direct3D driver sends an INDEX8 texture's colour key as
+the keyed index's palette entry (`nvCalculateColorKey`), so the texels' palette
+colours, not their indices, are compared with it (gfx3d's `key_color`).
 
 | Wrap | Value |
 | --- | --- |
@@ -1941,8 +1941,7 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   before the W divide, carrying color, fog and texture through edge
   intersections. Unbounded projected vertices never become integer scanline
   bounds before clipping. The window clip rectangles clip through gfx3d,
-  which takes four: equal rectangles clip as one, and past four different
-  ones the rest are left out. A rectangle covers pixels 2048 + left to
+  all eight; equal rectangles clip as one. A rectangle covers pixels 2048 + left to
   2048 + right inclusive. VIEWPORT_CLIP_MODE 1 is taken as excluding the
   rectangles, which no traced driver sends.
   The target clip (`96h:0200h/0204h`) takes bit 15 as a sign (no NVIDIA driver

@@ -167,15 +167,17 @@ nv_target_pixel_bytes(unsigned format)
     return nv_target_color_format(format, &color, &kept) && gfx3d_bytes_per_pixel(color) == 2 ? 2 : 4;
 }
 
-/* Keys a texture on `raw`, a texel as its format stores it (54h COLOR_KEY_VALUE, Celsius TEX_COLOR_KEY), which
-   nothing past the texel's bytes matches: a keyed texel reads as 0, and a pixel whose texels all are is not drawn. */
+/* Keys a texture on `raw`, a texel as its format stores it (54h COLOR_KEY_VALUE, Celsius TEX_COLOR_KEY), or under
+   key_color a paletted texel's A8R8G8B8 palette colour, which nothing past the texel's bytes matches: a keyed texel
+   reads as 0, and a pixel whose texels all are is not drawn. */
 static inline void
 nv_texture_key(gfx3d_texture_t *texture, uint32_t raw)
 {
     gfx3d_texel_key_t *key = &texture->key[0];
-    const unsigned bytes = gfx3d_bytes_per_pixel(texture->format);
+    const gfx3d_format_t format = texture->key_color ? GFX3D_FMT_ARGB8888 : texture->format;
+    const unsigned bytes = gfx3d_bytes_per_pixel(format);
     key->func = bytes < 4 && (raw >> (8 * bytes)) ? GFX3D_CMP_NEVER : GFX3D_CMP_EQUAL;
-    key->key = gfx3d_unpack_color(texture->format, raw, NULL);
+    key->key = gfx3d_unpack_color(format, raw, NULL);
 }
 
 /* Cylindrical wrap (D3DRS_WRAPn) of a primitive's texture coordinates on unit `unit`, `axes` bit 0 for s and bit 1
