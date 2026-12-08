@@ -1159,8 +1159,9 @@ static const ati_regs_block_t r3d_blocks[] = {
 };
 
 /* The engine's state, as the drivers program it, reset to 0 but
-   RE_WIDTH_HEIGHT, 07FF07FFh after POST on an RV100 [10], the video
-   BIOS leaving it alone. The cache control registers read idle: their
+   RE_WIDTH_HEIGHT, 07FF07FFh after POST on an RV100 [10], and
+   RB3D_DSTCACHE_MODE, 300h there [10] (2D and 3D autoflush), the video
+   BIOS leaving them alone. The cache control registers read idle: their
    flushes are done when written. The TCL's registers are its own
    (vid_ati_radeon_tcl.c). */
 static const ati_regs_def_t r3d_defs[] = {
@@ -1244,7 +1245,7 @@ static const ati_regs_def_t r3d_defs[] = {
     { R3D_RB3D_ZMASKOFFSET,      0,          0xffffffff },
     { R3D_RB3D_ZCACHE_MODE,      0,          0xffffffff },
     { R3D_RB3D_ZCACHE_CTLSTAT,   0,          0          },
-    { R3D_RB3D_DSTCACHE_MODE,    0,          0xffffffff },
+    { R3D_RB3D_DSTCACHE_MODE,    0x300,      0xffffffff },
     { R3D_RB3D_DSTCACHE_CTLSTAT, 0,          0          },
     { R3D_RB3D_ZPASS_DATA,       0,          0xffffffff },
     { R3D_RB3D_ZPASS_ADDR,       0,          0xffffffff },

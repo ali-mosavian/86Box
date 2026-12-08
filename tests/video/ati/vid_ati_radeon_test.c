@@ -5043,6 +5043,23 @@ threed_reset_tests(void)
     }
 }
 
+/* RB3D_DSTCACHE_MODE reads 300h after POST on an RV100, 2D and 3D
+   autoflush [9:8], as RB2D_DSTCACHE_MODE does (radeontool dump,
+   Launchpad bug 272991), on both boards; a write is kept. */
+static void
+threed_dstcache_mode_tests(void)
+{
+    const device_t *cards[] = { &ati_radeon7000_pci_device, &ati_radeon7200_agp_device };
+
+    for (unsigned c = 0; c < 2; c++) {
+        open_decoded_card(cards[c], NULL);
+        CHECK(rd(R3D_RB3D_DSTCACHE_MODE) == 0x300);
+        wr(R3D_RB3D_DSTCACHE_MODE, 0x00010003);
+        CHECK(rd(R3D_RB3D_DSTCACHE_MODE) == 0x00010003);
+        cards[c]->close(dev);
+    }
+}
+
 /* Direct3D's vertices come on the screen; OpenGL's in clip space, which
    the setup engine divides by W and takes through the viewport. */
 static void
@@ -8099,6 +8116,7 @@ main(void)
     trans_blit_tests();
     mpeg_tests();
     threed_reset_tests();
+    threed_dstcache_mode_tests();
     threed_setup_tests();
     threed_threads_tests();
     threed_reads_tests();
