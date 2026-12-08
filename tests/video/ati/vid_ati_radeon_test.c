@@ -1609,6 +1609,41 @@ address_space_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* The host's bus as the harness has it: its RAM answers, nothing else
+   (mem.c's mem_bus_unbacked for the emulator). */
+int
+mem_bus_unbacked(uint32_t base, uint32_t size)
+{
+    return !ram || ((uint64_t) base + size > ((uint64_t) mem_size << 10));
+}
+
+/* A bus-master cycle no target claims ends in a master abort, which
+   STATUS's RECEIVED_MASTER_ABORT [13] latches until a 1 is written to it
+   (M6 RRG: STATUS, p. 2-3; PCI 2.2, 6.2.3). Here the PCI GART is off, so
+   an MC address outside video memory's window goes to the bus as it is:
+   40000h to the harness's RAM, 40000000h above it. */
+static void
+master_abort_tests(void)
+{
+    uint8_t b[4];
+
+    open_decoded(NULL);
+    harness_ram_alloc();
+    wr(RADEON_MC_FB_LOCATION, FB_LOC);
+    wr(RADEON_MC_AGP_LOCATION, 0x0000ffff); /* no AGP window */
+    radeon_mc_read(dev, 0x40000, b, 4);
+    CHECK(cfg32(0x04) == 0x02900083);
+    radeon_mc_read(dev, 0x40000000, b, 4);
+    CHECK(cfg32(0x04) == 0x22900083);
+    harness_pci_write(0, 0x07, 1, 0xdf, dev);
+    CHECK(cfg32(0x04) == 0x22900083);
+    harness_pci_write(0, 0x07, 1, 0x20, dev);
+    CHECK(cfg32(0x04) == 0x02900083);
+    radeon_mc_write(dev, 0x40000000, b, 4);
+    CHECK(cfg32(0x04) == 0x22900083);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The DMA channels: idle, each reports its queue's depth, as Catalyst
    6.2's VXD waits for; a table runs to its EOL and raises the channel's
    interrupt. */
@@ -6151,6 +6186,7 @@ main(void)
     overlay_tests();
     irq_tests();
     address_space_tests();
+    master_abort_tests();
     dma_tests();
     cp_tests();
     rbbm_cntl_tests();

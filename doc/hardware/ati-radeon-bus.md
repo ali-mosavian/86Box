@@ -81,7 +81,7 @@ at ROM 70h-73h, its ADAPTER_ID_W is write only, its BAR0 is 64 MB (local memory,
 | 00h | VENDOR_ID | R | 1002h | ATI |
 | 02h | DEVICE_ID | R | 5159h, 5144h | RV100, R100. The R100 also exists as 5145h-5147h, the RV100 as 515Ah (Linux pciids) |
 | 04h | COMMAND | RW | 0080h | IO_ACCESS_EN [0], MEM_ACCESS_EN [1], BUS_MASTER_EN [2], PAL_SNOOP_EN [5], SERR_EN [8], FAST_B2B_EN [9]; SPECIAL [3], MWI [4], PARITY [6] read 0; AD_STEPPING [7] reads 1 |
-| 06h | STATUS | R, W1C | 0290h, 02B0h | CAP_LIST [4] 1, 66 MHz [5] (AGP board only), FAST_BACK [7] 1, DEVSEL [10:9] 1 (medium); error bits [15:11] (target and master aborts, SERR, parity) read 0 (m). The RRG gives 66 MHz [5] default 1 |
+| 06h | STATUS | R, W1C | 0290h, 02B0h | CAP_LIST [4] 1, 66 MHz [5] (AGP board only), FAST_BACK [7] 1, DEVSEL [10:9] 1 (medium); error bits [15:11] (target and master aborts, SERR, parity): RECEIVED_TARGET_ABORT [12] and RECEIVED_MASTER_ABORT [13] RW, cleared by writing 1 (PCI 2.2). The model sets [13] when the chip's PCI bus-master cycle (through the PCI GART or past it) reaches an address nothing answers (`master_abort_tests`); the rest read 0. The RRG gives 66 MHz [5] default 1 |
 | 08h | REVISION_ID | R | 00h | MAJOR [7:4], MINOR [3:0]. 00h on every board in the dumps; the stepping is CFG_ATI_REV_ID |
 | 09h | PROG_IF | R | 00h | |
 | 0Ah | SUB_CLASS | R | 00h | 00h VGA compatible; 80h (other display) when the VGA_DISABLE strap is set (M6 RRG p. 2-5) |
@@ -284,8 +284,8 @@ AP_SIZE says.
 Sources: M6 RRG pp. 2-10 to 2-16, 2-336, 2-394; dumps; ROM tables; model (`bus_cntl1_tests`, `bus_cntl_tests`,
 `bios_dis_rom_tests`, `pad_tests`). The model declares BUS_CNTL (MSTR_RESET and FLUSH_BUF read 0; BIOS_DIS_ROM
 unmaps the ROM BAR), BUS_CNTL1 (writable mask FC000FFFh), HI_STAT, BM_STATUS, SEPROM_CNTL1 and the pad registers;
-AGP_BUSY, BM_STATUS, the serial ROM's status bits and the pad readbacks read 0, the bus and ROM idle. The others keep what is written, and bus mastering ignores
-COMMAND [2] and BUS_MASTER_DIS.
+AGP_BUSY, BM_STATUS, the serial ROM's status bits and the pad readbacks read 0, the bus and ROM idle. The others
+keep what is written, and bus mastering ignores COMMAND [2] and BUS_MASTER_DIS.
 
 Notes:
 - Both BIOSes write BUS_CNTL 5133A3B0h (ROM ASIC_INIT_1): bus mastering on (BUS_MASTER_DIS 0), read and write
@@ -946,6 +946,7 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | `bus_clock_tests` | MCLK code 0 on the PCI and the AGP bus clock; SCLK code 0 undivided |
 | `memory_tests` | MC_STATUS 7, CONFIG_MEMSIZE high-word write and mask |
 | `mc_idle_tests` | MC_IDLE clear for a fill's time in the bandwidth model |
+| `master_abort_tests` | RECEIVED_MASTER_ABORT on an unclaimed bus-master read and write, W1C |
 | `surface_tests` | Catalyst's macro-tiled desktop through SURFACE0, both apertures, tile-crossing accesses |
 | `irq_tests` | GUI_IDLE at reset, latching, W1C, SW_INT_SET, GEN_INT_CNTL mask |
 | `address_space_tests` | MC window bits, VRAM wrap, PCI GART translation, TLB registers, DIS_OUT_OF_PCI_GART_ACCESS |
@@ -992,6 +993,8 @@ the renderer backend and does not affect this block.
 - The pad readbacks read 0 and the ROM's pad strengths (71h, 72h) load nowhere: the pinout ties them to
   PAD_CTLR_STRENGTH's override but names no field.
 - The FB window is tested before the AGP window; the PCI board's AGP window reads 0 and drops writes.
+- A master abort is latched for the engines' PCI cycles only: the AGP window's requests are the chipset's to answer,
+  and the GART's page table reads are not checked.
 - The GART page table is read on every page access, no TLB.
 - Textures outside VRAM are copied in at each draw that samples them (`vid_ati_stage.c`).
 - GEN_INT_CNTL bit 31 is writable (Linux's VIDDMA enable); GUI_IDLE latches only at reset.

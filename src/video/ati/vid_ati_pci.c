@@ -157,6 +157,11 @@ ati_pci_caps_write(const ati_pci_caps_t *caps, uint8_t *regs, int addr, uint8_t 
 #define MIN_GRANT   0x08    /* RRG: MIN_GRANT, p. 3-9; every Radeon board's lspci [3] */
 #define ADAPTER_ID  0x2c    /* ADAPTER_ID, read-only */
 #define ADAPTER_W   0x4c    /* ADAPTER_ID_W, its writable alias */
+/* STATUS [15:8]'s RECEIVED_TARGET_ABORT [12] and RECEIVED_MASTER_ABORT
+   [13], the error bits both RRGs make writable (RRG: STATUS; M6 RRG:
+   STATUS, p. 2-3); a 1 written clears one (PCI 2.2, 6.2.3). */
+#define STATUS_H_RECEIVED_ERRS   0x30
+#define STATUS_H_RECEIVED_MABORT 0x20
 
 /* The read-only low bits of each BAR: PREFETCH_EN on MEM_BASE,
    BLOCK_IO_BIT on IO_BASE (RRG: MEM_BASE, IO_BASE and REG_BASE, pp. 3-6
@@ -192,6 +197,7 @@ ati_pci_reset(ati_pci_t *pci)
     memset(pci->regs, 0x00, sizeof(pci->regs));
     memset(pci->bar, 0x00, sizeof(pci->bar));
     pci->regs[PCI_REG_INT_LINE] = 0xff;
+    pci->status_errs            = 0;
 }
 
 uint8_t
@@ -218,7 +224,7 @@ ati_pci_read(const ati_pci_t *pci, int addr)
         case PCI_REG_STATUS_L:
             return pci->desc.status;
         case PCI_REG_STATUS_H:
-            return PCI_DEVSEL_MEDIUM; /* DEVSEL_TIMING = 01 */
+            return PCI_DEVSEL_MEDIUM | pci->status_errs; /* DEVSEL_TIMING = 01 */
         case PCI_REG_CACHELINE_SIZE:
         case PCI_REG_LATENCY_TIMER:
         case PCI_REG_INT_LINE:
@@ -284,6 +290,9 @@ ati_pci_write(ati_pci_t *pci, int addr, uint8_t val)
                a decode. */
             pci->regs[addr] = val & pci->desc.command_h;
             return 0;
+        case PCI_REG_STATUS_H:
+            pci->status_errs &= ~(val & STATUS_H_RECEIVED_ERRS);
+            return 0;
         case PCI_REG_CACHELINE_SIZE:
         case PCI_REG_LATENCY_TIMER:
         case PCI_REG_INT_LINE:
@@ -318,6 +327,12 @@ ati_pci_write(ati_pci_t *pci, int addr, uint8_t val)
                 return 0;
             return (pci->desc.caps.pmc && (addr == (pci->desc.caps.pm_at + 4))) ? ATI_PCI_POWER : 0;
     }
+}
+
+void
+ati_pci_master_abort(ati_pci_t *pci)
+{
+    pci->status_errs |= STATUS_H_RECEIVED_MABORT;
 }
 
 uint32_t

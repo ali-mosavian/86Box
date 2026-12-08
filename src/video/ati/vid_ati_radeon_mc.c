@@ -181,7 +181,8 @@ const ati_regs_table_t radeon_mc_regs = {
 /* Where an address goes, and how many of the bytes from it go there. */
 typedef enum mc_target_t {
     MC_VRAM,   /* video memory, at *to */
-    MC_SYSTEM, /* the bus, at *to */
+    MC_SYSTEM, /* the PCI bus, at *to */
+    MC_AGP,    /* the AGP bus, at *to */
     MC_NONE    /* nothing */
 } mc_target_t;
 
@@ -232,7 +233,7 @@ mc_route(radeon_t *dev, uint32_t addr, uint32_t len, uint32_t *to, uint32_t *run
         if (!dev->agp)
             return MC_NONE;
         *to = ati_regs_stored(&dev->regs, RADEON_AGP_BASE) + (addr - (agp << 16));
-        return MC_SYSTEM;
+        return MC_AGP;
     } else {
         /* A page at a time: the GART maps each on its own. */
         left = 0x1000 - (addr & 0xfff);
@@ -253,6 +254,16 @@ mc_route(radeon_t *dev, uint32_t addr, uint32_t len, uint32_t *to, uint32_t *run
     return MC_VRAM;
 }
 
+/* A bus-master cycle on the PCI bus that nothing answers ends in a
+   master abort (M6 RRG: STATUS, p. 2-3); the AGP window's requests are
+   the chipset's to answer. */
+static void
+mc_bus_cycle(radeon_t *dev, uint32_t to, uint32_t run)
+{
+    if (mem_bus_unbacked(to, run))
+        ati_pci_master_abort(&dev->pci);
+}
+
 void
 radeon_mc_read(radeon_t *dev, uint32_t addr, uint8_t *buf, uint32_t len)
 {
@@ -266,6 +277,10 @@ radeon_mc_read(radeon_t *dev, uint32_t addr, uint8_t *buf, uint32_t len)
                 memcpy(buf, &dev->svga.vram[to], run);
                 break;
             case MC_SYSTEM:
+                mc_bus_cycle(dev, to, run);
+                dma_bm_read(to, buf, run, 4);
+                break;
+            case MC_AGP:
                 dma_bm_read(to, buf, run, 4);
                 break;
             default:
@@ -293,6 +308,10 @@ radeon_mc_write(radeon_t *dev, uint32_t addr, const uint8_t *buf, uint32_t len)
                 radeon_2d_written(dev, to, run);
                 break;
             case MC_SYSTEM:
+                mc_bus_cycle(dev, to, run);
+                dma_bm_write(to, buf, run, 4);
+                break;
+            case MC_AGP:
                 dma_bm_write(to, buf, run, 4);
                 break;
             default:

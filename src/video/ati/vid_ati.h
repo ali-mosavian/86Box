@@ -455,6 +455,7 @@ typedef struct ati_pci_t {
     uint32_t       adapter_id;   /* ADAPTER_ID: the subsystem vendor | its id << 16 */
     uint8_t        vga_disabled; /* the VGA_DISABLE strap: "other display controller" */
     uint8_t        has_rom;      /* a flash sits behind the ROM interface */
+    uint8_t        status_errs;  /* STATUS [15:8]: the error bits latched, each cleared by writing 1 */
 } ati_pci_t;
 
 /* What a configuration write changed, for the chip to follow. */
@@ -470,6 +471,9 @@ uint8_t ati_pci_read(const ati_pci_t *pci, int addr);
 int     ati_pci_write(ati_pci_t *pci, int addr, uint8_t val);
 /* The expansion ROM's base, 0 while it is not enabled. */
 uint32_t ati_pci_rom_base(const ati_pci_t *pci);
+/* A bus-master cycle of the chip's that no target claimed: STATUS's
+   RECEIVED_MASTER_ABORT. */
+void ati_pci_master_abort(ati_pci_t *pci);
 /* ADAPTER_ID at reset: a board's own strap (vendor | id << 16), else the
    four ROM bytes at strap_at, else ATI and the device id. */
 void ati_pci_subsys_straps(ati_pci_t *pci, uint32_t board_strap, const uint8_t *rom, uint32_t rom_size,
