@@ -748,6 +748,39 @@ static void c_polygon_mode(nvc *n, u32 mode)
     nvc_case_end(n, &t);
 }
 
+/* The same with EDGEFLAG 1, as NVIDIA's OpenGL driver sends GL's edge flag with the current attributes: LINE draws
+   the outline and POINT the corners. Vertices sit a quarter pixel in, so the pixels compared are the ones a
+   one-pixel line or point covers wherever in [x, x + 0.5] the pixel center is; the rest of the edges is not. */
+static void c_polygon_edge(nvc *n, u32 mode)
+{
+    static const float tri[6]    = { 4.25f, 4.25f, 27.25f, 8.25f, 24.25f, 27.25f };
+    static const u8    line[][2] = { { 10, 5 }, { 16, 6 }, { 21, 7 }, { 26, 14 }, { 25, 21 }, { 10, 11 }, { 17, 19 } };
+    static const u8    point[][2] = { { 4, 4 }, { 27, 8 }, { 24, 27 } };
+    static nvc_target  t;
+    celsius            c;
+    const u8 (*on)[2] = mode == 0x1B01 ? line : point;
+    unsigned           count = mode == 0x1B01 ? 7 : 3, i;
+    u32                green = 0xFF00FF00u;
+    nvc_case_begin(n, "%02X-polygon-mode-%04X-edge", celsius_class(n), mode);
+    if (celsius_begin(n, &c, &t, NVC_S_R5G6B5, 0, 0))
+        return;
+    nvc_m(n, OBJ, 0x38C, mode);
+    nvc_m(n, OBJ, 0x390, mode);
+    nvc_m(n, OBJ, 0xCEC, 1);
+    draw_flat(n, tri, 0.0f, green);
+    nvc_sync(n, OBJ, "draw");
+    ref_inside(&t, tri, keep_raw, 0);
+    ref_edges_unsure(&t, tri, 2.0f);
+    for (i = 0; i < count; i++) {
+        u32 k = on[i][1] * t.w + on[i][0];
+        t.ref[k]  = nvc_encode(t.fmt, green);
+        t.care[k] = 1;
+    }
+    t.note = mode == 0x1B01 ? "seven outline pixels and the interior are compared"
+                            : "the three corner pixels and the interior are compared";
+    nvc_case_end(n, &t);
+}
+
 /* Texgen: S and T from planes whose D terms are 0.25 and 0.75 select texel (0,1), green. Without texgen the vertex
    coordinates (0.75, 0.25) select texel (1,0), blue. */
 static void c_texgen(nvc *n, u32 mode)
@@ -2169,6 +2202,8 @@ static void s_celsius(nvc *n, int phase)
     c_blend(n, 0x8006, 0x8003, 0x8004, 0xFFFFFFFFu, 0x40FF4000u);
     c_polygon_mode(n, 0x1B01);
     c_polygon_mode(n, 0x1B00);
+    c_polygon_edge(n, 0x1B01);
+    c_polygon_edge(n, 0x1B00);
     c_texgen(n, 0x2400);
     c_texgen(n, 0x2401);
     c_dxt(n, 0x0C);

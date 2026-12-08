@@ -1914,9 +1914,14 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   culling, draws the edges or vertices whose edge flag is set as lines or
   points. Quads hide the diagonal of their two triangles and a POLYGON its
   fan's inner edges; its last fan triangle draws at END, which closes it.
-  Edges that clipping adds are not drawn (an open check). NVIDIA's Direct3D
-  driver writes only FILL (`CAAState__CelsiusImageModeTexBlt`); Mesa writes
-  glPolygonMode and EDGEFLAG 1 at setup. The flip wait `96h:0130h` succeeds only with data 0 while the read and
+  Edges that clipping adds are not drawn (an open check). A new channel's
+  edge flag is 0: nouveau's context zeroes PIPE `0040h`–`004Fh`, the flag at
+  `0044h`. No driver relies on it. NVIDIA's Direct3D driver writes only FILL
+  (`CAAState__CelsiusImageModeTexBlt`). NVIDIA's OpenGL driver (5.32) keeps
+  GL's flag, 1 in a new context, and sends it as EDGEFLAG with the current
+  attributes at its first state validation and with each glEdgeFlag. Mesa
+  writes glPolygonMode and EDGEFLAG 1 at setup.
+- The flip wait `96h:0130h` succeeds only with data 0 while the read and
   write indices differ; otherwise PFIFO retries it. What nonzero data does is
   unknown: envytools leaves `0130h` untested and no traced driver sends
   anything but 0, so no guest can show it.
@@ -1989,7 +1994,7 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   (rnndb 15:0, Mesa writes up to 23:0).
 - Logic op precedence over blending and dithering.
 - Whether LINE and POINT polygon modes draw the edges and vertices that
-  clipping adds, and EDGEFLAG's value in a new context.
+  clipping adds.
 
 ## Sources
 
