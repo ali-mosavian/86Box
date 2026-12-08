@@ -102,7 +102,7 @@ TNT2's and the RIVA 128's are the same). Interrupt status `680100h` and enable `
 | `680238h`, `68023Ch` | FIFO threshold and burst |
 | `680240h` KEY | The color key, in the screen's pixel format |
 | `680244h` OVERLAY | Bit 0 on, bit 4 where the key matches, bit 8 Y0 U Y1 V (clear: U Y0 V Y1) |
-| `680280h`–`680288h` | Red, green and blue offsets of the YUV conversion; NVIDIA's defaults `69h`, `3Eh`, `89h`, BT.601's constant terms at about two levels a unit. A unit moves its channel two levels, red and blue down and green up as the offset grows. They carry brightness. XP 29.57's `ColourControl` writes `69h`+t, `3Eh`−t, `89h`+t for `IDirectDrawColorControl` brightness; its `GetTranslatedOffset`, as compiled, gives t = 62 for 749–750 (DirectDraw's default), 0 for 751–10000 and 1 below (the intent, from `GetOffsetTranslated`: 10000 at t = −105, 750 at 0, 0 at 62). Contrast, hue and saturation stay in the driver (`vppColourControl` filters the surface). XP 6.50 and 72.14, Win98 3.68 and 71.84 offer no `IDirectDrawColorControl`; Linux 71.86's NV04 Xv adaptor has no colour attributes. nouveau's `XV_BRIGHTNESS` b writes `69h`−62b/512, `3Eh`+62b/512, `89h`−62b/512 |
+| `680280h`–`680288h` | Red, green and blue offsets of the YUV conversion; NVIDIA's defaults `69h`, `3Eh`, `89h`, BT.601's constant terms at about two levels a unit. A unit moves its channel two levels, red and blue down and green up as the offset grows. They carry brightness. XP 29.57's `ColourControl` writes `69h`+t, `3Eh`−t, `89h`+t for `IDirectDrawColorControl` brightness; its `GetTranslatedOffset`, as compiled, gives t = 62 for 749–750 (DirectDraw's default), 0 for 751–10000 and 1 below (the intent, from `GetOffsetTranslated`: 10000 at t = −105, 750 at 0, 0 at 62). When a program has set brightness and then hides the overlay, DirectDraw puts back the brightness the driver first reported (0, `GetOffsetTranslated` of `69h`) through the same callback, and 29.57 writes t = 1 (`6Ah`, `3Dh`, `8Ah`), one unit off its defaults (the program does not call it; `ColourControl` is the only writer of these registers). Contrast, hue and saturation stay in the driver (`vppColourControl` filters the surface). XP 6.50 and 72.14, Win98 3.68 and 71.84 offer no `IDirectDrawColorControl`; Linux 71.86's NV04 Xv adaptor has no colour attributes. nouveau's `XV_BRIGHTNESS` b writes `69h`−62b/512, `3Eh`+62b/512, `89h`−62b/512 |
 | `68028Ch` CSC_ADJUST | NVIDIA's drivers write `10000h` once, at initialisation (29.57 `videoInit_NV04`, 71.86, Win98 3.68 and 45.23, W2K 3.75, NT4's NV3 `class63VideoInit`), nouveau 0. No driver path writes anything else, brightness included, so what it adjusts cannot be read from the drivers (not modelled) |
 
 A buffer is free while its OE_STATE and SU_STATE bits differ. The driver hands it over by toggling its SU_STATE bit.
@@ -662,7 +662,9 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   7 clear and `CR1A` = `C4h`. Before, the stopped CRTC left the old 640×480
   picture on screen, and the screen-off width, in character clocks, made it
   80 pixels wide. Found by reading the VGA registers before and after through
-  `/dev/port`.
+  `/dev/port`. Detonator 6.50 for 2000/XP writes nothing for `SC_MONITORPOWER`
+  1 (low power), so the TNT2's screen stays lit (driver behaviour; display
+  chapter).
 - `CR39` other than `FFh` interlaces: the CRTC's vertical timings count a
   frame's lines and each field scans half, the odd field a row on (nouveau,
   xf86-video-nv and rivafb write half the horizontal total there, `FFh` for

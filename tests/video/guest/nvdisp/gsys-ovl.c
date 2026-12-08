@@ -6,6 +6,7 @@
    in the progressive steps). The host's screenshots show the overlay; NV4_TRACE shows the register writes.
    IDirectDrawColorControl's brightness reaches the chip only as the three CSC offsets (680280h-680288h): 29.57's
    ColourControl turns lBrightness into them on NV4 and NV5 and keeps contrast, hue and saturation in the driver.
+   Step 5 logs what the driver reports before the first Set: DirectDraw writes that back when the overlay hides.
 
    The 128x96 source (Y 16 black, 235 white, 128 grey; U = V = 128):
      x 8-55,   y 8-39   one-pixel vertical stripes (x even black): a horizontal filter mixes them
@@ -136,7 +137,20 @@ static HRESULT show(IDirectDrawSurface4 *ovl, IDirectDrawSurface4 *primary, int 
     return hr;
 }
 
-/* Sets the overlay's brightness, logs what the driver reads back, and shows the overlay as step `step`. */
+/* Logs the overlay's colour controls as the driver reports them. */
+static void log_controls(IDirectDrawColorControl *cc, const char *when)
+{
+    DDCOLORCONTROL c;
+    HRESULT        hr;
+    memset(&c, 0, sizeof(c));
+    c.dwSize = sizeof(c);
+    hr       = IDirectDrawColorControl_GetColorControls(cc, &c);
+    gsys_log("GetColorControls %s %08lX: flags %08lX brightness %ld contrast %ld hue %ld saturation %ld", when,
+             (DWORD) hr, c.dwFlags, c.lBrightness, c.lContrast, c.lHue, c.lSaturation);
+}
+
+/* Sets the overlay's brightness, logs what the driver reads back (and, at step 5, what it reported first), and shows
+   the overlay as step `step`. */
 static void brightness(IDirectDrawSurface4 *ovl, int step, LONG value)
 {
     IDirectDrawColorControl *cc = NULL;
@@ -145,16 +159,14 @@ static void brightness(IDirectDrawSurface4 *ovl, int step, LONG value)
     gsys_log("IDirectDrawColorControl: %08lX", (DWORD) hr);
     if (FAILED(hr))
         return;
+    if (step == 5)
+        log_controls(cc, "before");
     memset(&c, 0, sizeof(c));
     c.dwSize      = sizeof(c);
     c.dwFlags     = DDCOLOR_BRIGHTNESS;
     c.lBrightness = value;
     gsys_log("SetColorControls brightness %ld: %08lX", value, (DWORD) IDirectDrawColorControl_SetColorControls(cc, &c));
-    memset(&c, 0, sizeof(c));
-    c.dwSize = sizeof(c);
-    hr       = IDirectDrawColorControl_GetColorControls(cc, &c);
-    gsys_log("GetColorControls %08lX: flags %08lX brightness %ld contrast %ld hue %ld saturation %ld", (DWORD) hr,
-             c.dwFlags, c.lBrightness, c.lContrast, c.lHue, c.lSaturation);
+    log_controls(cc, "after");
     IDirectDrawColorControl_Release(cc);
     gsys_step(step, GSYS_SHOT, value == 750 ? "brightness 750" : "brightness 10000");
 }

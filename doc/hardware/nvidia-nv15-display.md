@@ -296,6 +296,19 @@ screen's last size (the svga core's DPMS state). Extended scanout with the
 screen off (`SR01` bit 5) or the CRTC stopped (`CR17` bit 7 clear) is black
 at the mode's width.
 
+Detonator 6.50 for Windows 2000 and XP turns the monitor off but never to low
+power. Its miniport (no symbols; addresses at its image base `10000h`) answers
+`HwGetPowerState` (`9333Fh`) with success for every monitor state, while
+`HwSetPowerState` (`933C5h`) hands the state to a per-head routine (`11E78h`)
+that powers a head on for VideoPowerOn and Hibernate and off for VideoPowerOff
+(`1D43Dh`: `CR1A` = `FCh`, `SR01` bit 5, `680608h` bit 16) and does nothing
+for StandBy and Suspend, answering ERROR_INVALID_PARAMETER. So
+`SC_MONITORPOWER` 1 leaves the screen lit: on the TNT2 Ultra and the GeForce2
+GTS the `NV4_TRACE` from that request to the next "on" 69 s later has no CRTC,
+sequencer, PRAMDAC or `1864h` write, only the vblank service, the `CR1F` lock,
+24 PGRAPH writes and 96 FIFO methods. 29.57 (TNT) and 71.89 (GeForce 256)
+write `CR1A` = `BCh` for it. Found by decompiling the miniport (IDA).
+
 ### DAC ports and palette
 
 The palette holds 256 entries of red, green and blue. Write the entry
@@ -1284,5 +1297,5 @@ The emulator makes these choices where no NV15 measurement exists:
 - [FreeVGA CRTC registers](https://web.stanford.edu/class/cs140/projects/pintos/specs/freevga/vga/crtcreg.htm) — standard VGA register semantics.
 - [Board ROM dump](https://vccollection.ru/?page_id=7965) — BMP 5.6 VCO limits, I2C port pairs, init-script PLL writes and `CR2B`/`CR2C`/`CR3A` writes.
 - [GeForce 2 series](https://en.wikipedia.org/wiki/GeForce_2_series) — GTS nominal clocks and memory width for the worked example.
-- NVIDIA drivers 45.23 (Windows 98, XP), 66.94 and 71.84 (Windows 98), 71.89 (XP) — register writes in mode sets, cursor, flips and interrupts; the XP 45.23 miniport's FIFO calculation, `CR1F` decoding and load-detect code. Board VBIOS INT 10h mode sets.
+- NVIDIA drivers 45.23 (Windows 98, XP), 66.94 and 71.84 (Windows 98), 71.89 (XP) — register writes in mode sets, cursor, flips and interrupts; the XP 45.23 miniport's FIFO calculation, `CR1F` decoding and load-detect code; the 6.50 (2000/XP) miniport's monitor power calls. Board VBIOS INT 10h mode sets.
 - Repository: [`src/video/nvidia/`](../../src/video/nvidia/), [`vid_svga.c`](../../src/video/vid_svga.c), [`nv4_bios_smoke.py`](../../tests/video/nv4_bios_smoke.py) — emulator behaviour and probes.
