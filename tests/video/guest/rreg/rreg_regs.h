@@ -65,10 +65,12 @@
 #define CSQ_PRIBM_INDBM      0x40000000 /* CP_CSQ_CNTL CSQ_MODE 4 */
 #define CSQ_PRIPIO_INDDIS    0x10000000 /* CSQ_MODE 1 */
 #define ME_MODE              0x40000000 /* CP_ME_CNTL: free running */
+#define CMDFIFO_AVAIL        0x0000007f /* RBBM_STATUS [6:0] */
 #define GUI_ACTIVE           0x80000000 /* RBBM_STATUS */
 
 /* caches the engines write through */
 #define RB3D_DSTCACHE_CTLSTAT 0x325c /* [1:0] flush, clean */
+#define RB2D_DSTCACHE_MODE    0x3428
 #define RB2D_DSTCACHE_CTLSTAT 0x342c /* [1:0] flush, clean; 31 busy */
 
 #endif

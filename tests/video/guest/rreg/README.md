@@ -18,6 +18,7 @@ against CPU references. Build with `sh build.sh OUTDIR`, which needs `gcc -m32`.
 | File | Holds |
 | --- | --- |
 | `rreg.h`, `rreg_regs.h` | The API the cases use; the register names more than one block uses |
+| `rreg_2d.h` | The 2D register names, GMC fields, brush types, packet opcodes and helpers the 2d and 2dpkt blocks share |
 | `rreg_linux.c` | System calls, mapping, the log (file, stdout, port E9h), `SHOT` requests, the entry point |
 | `rreg_core.c` | Formatting, cases and results, video memory, locked system memory and its bus addresses, idle and reset, the CP ring and IBs, image checks |
 | `rreg_core_cases.c` | `rreg-core-*`: the board as POST left it, BAR0, system memory, the ring and an IB |

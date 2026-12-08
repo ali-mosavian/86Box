@@ -8,131 +8,63 @@
    doc/hardware/ati-radeon-2d.md and the sources it cites: ATI's Mobility M6 Register Reference Guide (M6 RRG), the
    Rage 128 RRG and SDK, xf86-video-ati 6.13.1 (DDX), Linux r100.c and include/video/radeon.h, Chad Jablonski's
    ati-tests (tests/r100/host_data.c and its hardware fixtures, codeberg.org/cjab/ati-tests) and ATI driver traces.
-   Its helpers are static; the 2d block has its own until the two files are merged. */
-#include "rreg.h"
-#include "rreg_regs.h"
+   The names and helpers both 2D blocks use are in rreg_2d.h; the rest are static here. */
+#include "rreg_2d.h"
 
 /* ---- registers only this block uses (M6 RRG pp. 2-89 to 2-123; DDX radeon_reg.h) ---- */
 
-#define DST_WIDTH                0x140c
-#define DST_HEIGHT               0x1410
-#define SRC_X                    0x1414
-#define SRC_Y                    0x1418
-#define DST_X                    0x141c
-#define DST_Y                    0x1420
-#define SRC_PITCH_OFFSET         0x1428
-#define DST_PITCH_OFFSET         0x142c
-#define SRC_Y_X                  0x1434
-#define DST_Y_X                  0x1438
-#define DST_HEIGHT_WIDTH         0x143c
-#define DP_GUI_MASTER_CNTL       0x146c
-#define BRUSH_SCALE              0x1470
-#define BRUSH_Y_X                0x1474
-#define DP_BRUSH_BKGD_CLR        0x1478
-#define DP_BRUSH_FRGD_CLR        0x147c
-#define BRUSH_DATA0              0x1480
-#define DST_WIDTH_X              0x1588
-#define DST_HEIGHT_WIDTH_8       0x158c
-#define SRC_X_Y                  0x1590
-#define DST_X_Y                  0x1594
-#define DST_WIDTH_HEIGHT         0x1598
-#define DST_WIDTH_X_INCY         0x159c
-#define DST_HEIGHT_Y             0x15a0
-#define DST_WIDTH_BW             0x15b4
-#define CLR_CMP_CNTL             0x15c0 /* then CLR_CMP_CLR_SRC, CLR_CMP_CLR_DST, CLR_CMP_MSK */
-#define CLR_CMP_CLR_SRC          0x15c4
-#define CLR_CMP_CLR_DST          0x15c8
-#define CLR_CMP_MSK              0x15cc
-#define DP_DST_ENDIAN            0x15d0
-#define DP_SRC_ENDIAN            0x15d4
-#define DP_SRC_FRGD_CLR          0x15d8
-#define DP_SRC_BKGD_CLR          0x15dc
-#define DST_LINE_START           0x1600
-#define DST_LINE_END             0x1604
-#define DST_LINE_PATCOUNT        0x1608
-#define DST_BRES_ERR             0x1628
-#define DST_BRES_INC             0x162c
-#define DST_BRES_DEC             0x1630
-#define DST_BRES_LNTH            0x1634
-#define DST_BRES_LNTH_SUB        0x1638
-#define SC_LEFT                  0x1640
-#define SC_RIGHT                 0x1644
-#define SC_TOP                   0x1648
-#define SC_BOTTOM                0x164c
-#define AUX_SC_CNTL              0x1660
-#define DP_CNTL                  0x16c0
-#define DP_CNTL_XDIR_YDIR_YMAJOR 0x16d0
-#define DP_WRITE_MSK             0x16cc
-#define DEFAULT_PITCH_OFFSET     0x16e0
-#define DEFAULT_SC_BOTTOM_RIGHT  0x16e8
-#define SC_TOP_LEFT              0x16ec
-#define SC_BOTTOM_RIGHT          0x16f0
-#define DSTCACHE_MODE            0x1710
-#define DSTCACHE_CTLSTAT         0x1714
-#define PD2_DATA                 0x1718
-#define RBBM_GUICNTL             0x172c
-#define SRC_CLUT_ADDRESS         0x1780
-#define SRC_CLUT_DATA            0x1784
-#define SRC_CLUT_DATA_RD         0x1788
-#define HOST_DATA0               0x17c0
-#define HOST_DATA_LAST           0x17e0
-#define DP_XOP                   0x17f8
-#define RB2D_DSTCACHE_MODE       0x3428
+#define DST_WIDTH          0x140c
+#define DST_HEIGHT         0x1410
+#define BRUSH_SCALE        0x1470
+#define BRUSH_DATA0        0x1480
+#define DST_WIDTH_X        0x1588
+#define DST_HEIGHT_WIDTH_8 0x158c
+#define SRC_X_Y            0x1590
+#define DST_X_Y            0x1594
+#define DST_WIDTH_HEIGHT   0x1598
+#define DST_WIDTH_X_INCY   0x159c
+#define DST_HEIGHT_Y       0x15a0
+#define DST_WIDTH_BW       0x15b4
+#define DP_DST_ENDIAN      0x15d0
+#define DP_SRC_ENDIAN      0x15d4
+#define DST_LINE_START     0x1600
+#define DST_LINE_END       0x1604
+#define DST_LINE_PATCOUNT  0x1608
+#define DST_BRES_ERR       0x1628
+#define DST_BRES_INC       0x162c
+#define DST_BRES_DEC       0x1630
+#define DST_BRES_LNTH      0x1634
+#define DST_BRES_LNTH_SUB  0x1638
+#define DSTCACHE_MODE      0x1710
+#define DSTCACHE_CTLSTAT   0x1714
+#define PD2_DATA           0x1718
+#define RBBM_GUICNTL       0x172c
+#define SRC_CLUT_ADDRESS   0x1780
+#define SRC_CLUT_DATA      0x1784
+#define SRC_CLUT_DATA_RD   0x1788
+#define DP_XOP             0x17f8
 
-/* DP_GUI_MASTER_CNTL (M6 RRG pp. 2-93 to 2-95; DDX radeon_reg.h) */
-#define GMC_SRC_PO   0x00000001u
-#define GMC_DST_PO   0x00000002u
-#define GMC_SRC_CLIP 0x00000004u
-#define GMC_DST_CLIP 0x00000008u
-#define GMC_ALL4     0x0000000fu
-#define GMC_LSB      0x00004000u /* GMC_BYTE_PIX_ORDER: leftmost pixel in bit 0 */
-#define GMC_SRCDT2   0x08000000u
-#define GMC_CMP_DIS  0x10000000u
-#define GMC_AUX_DIS  0x20000000u
-#define GMC_WMSK_DIS 0x40000000u
-#define GMC_LD_BRUSH 0x80000000u
-#define GMC_PLAIN    (GMC_CMP_DIS | GMC_WMSK_DIS)
+#define GMC_ALL4           0x0000000fu /* all four setup dwords */
+#define GMC_PLAIN          (GMC_CMP_DIS | GMC_WRM_DIS)
 
-#define BRUSH_8X8    0
-#define BRUSH_32X1   6
-#define BRUSH_COLOR8 10
-#define BRUSH_SOLID  13
-#define BRUSH_NONE   15
-#define SRCDT_MONO   0 /* 1 bits foreground, 0 bits background */
-#define SRCDT_LEAVE  1 /* 1 bits foreground, 0 bits leave the destination */
-#define SRCDT_COLOR  3
-#define SRCDT_CLUT   5 /* GMC_SRC_DATATYPE 1 with GMC_SRC_DATATYPE2 */
-#define SRC_BRUSH    0 /* DP_SRC_SOURCE: anything but 2 to 4 paints the brush */
-#define SRC_MEM      2
-#define SRC_HOST     3
-#define SRC_HOST_B   4 /* host data, byte-aligned rows */
-#define ROP_S        0xcc
-#define ROP_P        0xf0
-#define ROP_PSX      0x3c
-#define ROP_DSX      0x66
-#define ROP_DPX      0x5a
+#define SRCDT_MONO         0 /* 1 bits foreground, 0 bits background */
+#define SRCDT_LEAVE        1 /* 1 bits foreground, 0 bits leave the destination */
+#define SRCDT_COLOR        3
+#define SRCDT_CLUT         5 /* GMC_SRC_DATATYPE 1 with GMC_SRC_DATATYPE2 */
+#define SRC_BRUSH          0 /* DP_SRC_SOURCE: anything but 2 to 4 paints the brush */
+#define SRC_MEM            2
+#define SRC_HOST           3
+#define SRC_HOST_B         4 /* host data, byte-aligned rows */
+#define ROP_S              0xcc
+#define ROP_P              0xf0
+#define ROP_PSX            0x3c
+#define ROP_DSX            0x66
+#define ROP_DPX            0x5a
 
-/* type-3 opcodes (DDX radeon_reg.h; R128 SDK) */
-#define OP_PAINT         0x91
-#define OP_BITBLT        0x92
-#define OP_SMALLTEXT     0x93
-#define OP_HOSTDATA_BLT  0x94
-#define OP_POLYLINE      0x95
-#define OP_POLYSCANLINES 0x98
-#define OP_NEXT_CHAR_GMC 0x99
-#define OP_PAINT_MULTI   0x9a
-#define OP_BITBLT_MULTI  0x9b
-#define OP_TRANS_BITBLT  0x9c
-#define OP_NEXT_CHAR     0x19
-#define OP_PLY_NEXTSCAN  0x1d
-#define OP_SET_SCISSORS  0x1e
-#define OP_LOAD_PALETTE  0x2c
-
-#define WAIT_2D_IDLECLEAN 0x00010000u /* WAIT_UNTIL */
-#define WAIT_DMA_GUI_IDLE 0x00000200u
-#define DC_BUSY           0x80000000u /* RB2D_DSTCACHE_CTLSTAT */
-#define DC_FLUSH_ALL      0x0000000fu
-#define CMDFIFO_AVAIL     0x0000007fu /* RBBM_STATUS */
+#define WAIT_2D_IDLECLEAN  0x00010000u /* WAIT_UNTIL */
+#define WAIT_DMA_GUI_IDLE  0x00000200u
+#define DC_BUSY            0x80000000u /* RB2D_DSTCACHE_CTLSTAT */
+#define DC_FLUSH_ALL       0x0000000fu
 
 /* ---- helpers ---- */
 
@@ -153,34 +85,15 @@ hash(u32 x, u32 y, u32 seed)
 }
 
 static u32
-pmask(u32 bpp)
-{
-    return bpp == 4 ? 0xffffffffu : bpp == 2 ? 0xffffu : 0xffu;
-}
-
-/* DP_DATATYPE destination formats: 2 CI8, 4 RGB565, 6 ARGB8888 (M6 RRG p. 2-117) */
-static u32
-dtype(u32 bpp)
-{
-    return bpp == 1 ? 2 : bpp == 2 ? 4 : 6;
-}
-
-/* The packed surface: offset >> 10 in [21:0], pitch / 64 in [29:22] (M6 RRG p. 2-91). */
-static u32
-po(rr *r, const rr_surf *s)
-{
-    return ((s->pitch / 64) << 22) | (rr_mc(r, s->off) >> 10);
-}
-
-static u32
 gmc(u32 bits, u32 brush, u32 bpp, u32 srcdt, u32 rop, u32 src)
 {
-    return bits | (brush << 4) | (dtype(bpp) << 8) | ((srcdt & 3) << 12) | ((srcdt & 4) ? GMC_SRCDT2 : 0) | (rop << 16)
-        | (src << 24);
+    return bits | GMC_BRUSH(brush) | GMC_DST_DT(dt_of(bpp)) | GMC_SRC_DT(srcdt & 3) | ((srcdt & 4) ? GMC_SRC_DT2 : 0)
+        | GMC_ROP(rop) | (src << 24);
 }
 
+/* A PAINT corner, y << 16 | x with each field signed 16 bits (ati-radeon-2d.md, PAINT). */
 static u32
-yx(int y, int x)
+corner(int x, int y)
 {
     return ((u32) (y & 0xffff) << 16) | (u32) (x & 0xffff);
 }
@@ -210,7 +123,7 @@ ref_of(const rr_surf *s, u32 seed)
     u32 *ref = rr_ref_buffer(s->w * s->h);
     for (u32 y = 0; y < s->h; y++)
         for (u32 x = 0; x < s->w; x++)
-            ref[y * s->w + x] = hash(x, y, seed) & pmask(s->bpp);
+            ref[y * s->w + x] = hash(x, y, seed) & pxmask(s->bpp);
     return ref;
 }
 
@@ -226,11 +139,11 @@ static void
 ref_set(u32 *ref, const rr_surf *s, const box *c, int x, int y, u32 v)
 {
     if (inside(s, c, x, y))
-        ref[y * (int) s->w + x] = v & pmask(s->bpp);
+        ref[y * (int) s->w + x] = v & pxmask(s->bpp);
 }
 
 static void
-ref_rect(u32 *ref, const rr_surf *s, const box *c, int x, int y, int w, int h, u32 v)
+ref_rect_in(u32 *ref, const rr_surf *s, const box *c, int x, int y, int w, int h, u32 v)
 {
     for (int j = 0; j < h; j++)
         for (int i = 0; i < w; i++)
@@ -297,7 +210,7 @@ differ(rr *r, const rr_surf *s, const u32 *ref)
     u32 n = 0;
     for (u32 y = 0; y < s->h; y++)
         for (u32 x = 0; x < s->w; x++)
-            n += rr_px(r, s, x, y) != (ref[y * s->w + x] & pmask(s->bpp));
+            n += rr_px(r, s, x, y) != (ref[y * s->w + x] & pxmask(s->bpp));
     return n;
 }
 
@@ -369,25 +282,6 @@ open_case(rr *r, const char *id, const char *source)
     return 1;
 }
 
-/* The CP for a pm4 case: the core's ring, or started here when -only left the core out. */
-static int
-cp(rr *r)
-{
-    if (rr_cp_start(r, 4096))
-        return 1;
-    rr_skip(r, "CP did not start");
-    return 0;
-}
-
-/* Everything sent drawn and in video memory. */
-static int
-settle(rr *r)
-{
-    if (r->cp_on && !rr_cp_wait(r, 2000))
-        return 0;
-    return rr_flush_idle(r);
-}
-
 /* An op set up by MMIO: the GMC, DP_CNTL after it (the GMC write sets both direction bits; the DDX writes DP_CNTL
    next), the destination surface when GMC [1] asks for it. */
 static void
@@ -397,14 +291,14 @@ mm_op(rr *r, u32 g, const rr_surf *dst)
     wr(r, DP_GUI_MASTER_CNTL, g);
     wr(r, DP_CNTL, 3);
     if (g & GMC_DST_PO)
-        wr(r, DST_PITCH_OFFSET, po(r, dst));
+        wr(r, DST_PITCH_OFFSET, po(r, dst, 0));
 }
 
 /* The DDX's EXA solid fill (GMC 10F036D2h at 32 bpp): nothing drawn until a trigger. */
 static void
 mm_fill(rr *r, const rr_surf *s, u32 colour)
 {
-    mm_op(r, gmc(GMC_DST_PO | GMC_CMP_DIS, BRUSH_SOLID, s->bpp, SRCDT_COLOR, ROP_P, SRC_BRUSH), s);
+    mm_op(r, gmc(GMC_DST_PO | GMC_CMP_DIS, BR_SOLID, s->bpp, SRCDT_COLOR, ROP_P, SRC_BRUSH), s);
     fifo(r, 1);
     wr(r, DP_BRUSH_FRGD_CLR, colour);
 }
@@ -413,8 +307,8 @@ static void
 mm_scissor(rr *r, int l, int t, int rt, int b)
 {
     fifo(r, 2);
-    wr(r, SC_TOP_LEFT, yx(t, l));
-    wr(r, SC_BOTTOM_RIGHT, yx(b, rt));
+    wr(r, SC_TOP_LEFT, yx(l, t));
+    wr(r, SC_BOTTOM_RIGHT, yx(rt, b));
 }
 
 /* DST_Y_X, then DST_HEIGHT_WIDTH, which starts the op (M6 RRG pp. 2-92, 2-93). */
@@ -422,8 +316,8 @@ static void
 start_rect(rr *r, int x, int y, int w, int h)
 {
     fifo(r, 2);
-    wr(r, DST_Y_X, yx(y, x));
-    wr(r, DST_HEIGHT_WIDTH, yx(h, w));
+    wr(r, DST_Y_X, yx(x, y));
+    wr(r, DST_HEIGHT_WIDTH, yx(w, h));
 }
 
 enum { HD_ATI, HD_DATA0, HD_DDX };
@@ -590,7 +484,7 @@ brush_data(rr *r)
         u32    *ref = ref_of(&s, 810 + k);
         box     all = whole(&s);
         fill_words(pat, n, 815 + k);
-        mm_op(r, gmc(GMC_DST_PO | GMC_PLAIN, mono ? BRUSH_8X8 : BRUSH_COLOR8, bpp, SRCDT_COLOR, ROP_P, SRC_BRUSH), &s);
+        mm_op(r, gmc(GMC_DST_PO | GMC_PLAIN, mono ? BR_8X8 : BR_8X8_COLOR, bpp, SRCDT_COLOR, ROP_P, SRC_BRUSH), &s);
         fifo(r, 2);
         wr(r, DP_BRUSH_FRGD_CLR, fg);
         wr(r, DP_BRUSH_BKGD_CLR, bg);
@@ -630,7 +524,7 @@ hostdata_regs(rr *r)
     box     all = whole(&s);
 
     fill_words(hd, 24, 831);
-    mm_op(r, gmc(GMC_DST_PO | GMC_PLAIN, BRUSH_NONE, 4, SRCDT_COLOR, ROP_S, SRC_HOST), &s);
+    mm_op(r, gmc(GMC_DST_PO | GMC_PLAIN, BR_NONE, 4, SRCDT_COLOR, ROP_S, SRC_HOST), &s);
     start_rect(r, 2, 1, 6, 4);
     host_write(r, hd, 24, HD_ATI);
     settle(r);
@@ -638,7 +532,7 @@ hostdata_regs(rr *r)
     rr_compare(r, "colour HOST_DATA0-7 ending at LAST", &s, ref, 0);
 
     fill_words(hd, 6, 832);
-    mm_op(r, gmc(GMC_DST_PO | GMC_PLAIN, BRUSH_NONE, 4, SRCDT_MONO, ROP_S, SRC_HOST), &s);
+    mm_op(r, gmc(GMC_DST_PO | GMC_PLAIN, BR_NONE, 4, SRCDT_MONO, ROP_S, SRC_HOST), &s);
     fifo(r, 2);
     wr(r, DP_SRC_FRGD_CLR, 0x00ff0000);
     wr(r, DP_SRC_BKGD_CLR, 0x0000ff00);
@@ -649,7 +543,7 @@ hostdata_regs(rr *r)
     rr_compare(r, "mono all to HOST_DATA0", &s, ref, 0);
 
     fill_words(hd, 12, 833);
-    mm_op(r, gmc(GMC_DST_PO | GMC_LSB | GMC_PLAIN, BRUSH_NONE, 4, SRCDT_LEAVE, ROP_S, SRC_HOST), &s);
+    mm_op(r, gmc(GMC_DST_PO | GMC_BYTE_LSB | GMC_PLAIN, BR_NONE, 4, SRCDT_LEAVE, ROP_S, SRC_HOST), &s);
     fifo(r, 1);
     wr(r, DP_SRC_FRGD_CLR, 0x00123456);
     start_rect(r, 4, 14, 40, 9);
@@ -671,7 +565,7 @@ hostdata_last(rr *r)
     u32     stray = 0x00abcdef, hits = 0;
 
     fill_words(hd, 8, 841);
-    mm_op(r, gmc(GMC_DST_PO | GMC_PLAIN, BRUSH_NONE, 4, SRCDT_COLOR, ROP_S, SRC_HOST), &s);
+    mm_op(r, gmc(GMC_DST_PO | GMC_PLAIN, BR_NONE, 4, SRCDT_COLOR, ROP_S, SRC_HOST), &s);
     start_rect(r, 2, 2, 4, 2);
     host_write(r, hd, 8, HD_ATI);
     settle(r);
@@ -720,7 +614,7 @@ hostdata_buffer(rr *r)
     u32             *ref      = ref_of(&s, 85);
     box              all      = whole(&s);
 
-    mm_op(r, GMC_DST_PO | (BRUSH_NONE << 4) | (6u << 8) | GMC_LSB | (ROP_S << 16) | (SRC_HOST << 24), &s);
+    mm_op(r, GMC_DST_PO | GMC_BRUSH(BR_NONE) | GMC_DST_DT(6) | GMC_BYTE_LSB | GMC_ROP(ROP_S) | GMC_SRC_HOST, &s);
     fifo(r, 4);
     wr(r, DP_SRC_FRGD_CLR, 0x00ff0000);
     wr(r, DP_SRC_BKGD_CLR, 0x0000ff00);
@@ -738,7 +632,7 @@ hostdata_buffer(rr *r)
     fifo(r, 7);
     for (u32 k = 0; k < 4; k++)
         wr(r, HOST_DATA0 + 4 * k, 0xffffffff);
-    wr(r, DST_Y_X, yx(5, 0));
+    wr(r, DST_Y_X, yx(0, 5));
     wr(r, DST_WIDTH_HEIGHT, (384u << 16) | 1);
     wr(r, HOST_DATA_LAST, 0x55555555);
     settle(r);
@@ -756,7 +650,7 @@ hostdata_idle(rr *r)
     u32    *ref = ref_of(&s, 86);
     box     all = whole(&s);
 
-    mm_op(r, gmc(GMC_DST_PO | GMC_PLAIN, BRUSH_NONE, 4, SRCDT_MONO, ROP_S, SRC_HOST), &s);
+    mm_op(r, gmc(GMC_DST_PO | GMC_PLAIN, BR_NONE, 4, SRCDT_MONO, ROP_S, SRC_HOST), &s);
     fifo(r, 9);
     wr(r, DP_SRC_FRGD_CLR, 0x00ff00ff);
     wr(r, DP_SRC_BKGD_CLR, 0x00000080);
@@ -771,7 +665,7 @@ hostdata_idle(rr *r)
     rr_compare(r, "host data with no op", &s, ref, 0);
     fill_words(hd, 2, 861);
     fifo(r, 1);
-    wr(r, DST_HEIGHT_WIDTH, yx(2, 32));
+    wr(r, DST_HEIGHT_WIDTH, yx(32, 2));
     host_write(r, hd, 2, HD_ATI);
     settle(r);
     ref_mono(ref, &s, &all, 2, 2, 32, 2, hd, 32, 0, 0x00ff00ff, 0x80, 0);
@@ -788,7 +682,7 @@ mono_rows(rr *r, const char *what, u32 sel, int lsb, u32 rowbits, u32 seed)
     u32     n   = (rowbits * 7 + 31) / 32;
 
     fill_words(hd, n, seed);
-    mm_op(r, gmc(GMC_DST_PO | (lsb ? GMC_LSB : 0) | GMC_PLAIN, BRUSH_NONE, 2, SRCDT_MONO, ROP_S, sel), &s);
+    mm_op(r, gmc(GMC_DST_PO | (lsb ? GMC_BYTE_LSB : 0) | GMC_PLAIN, BR_NONE, 2, SRCDT_MONO, ROP_S, sel), &s);
     fifo(r, 2);
     wr(r, DP_SRC_FRGD_CLR, 0x0000f800);
     wr(r, DP_SRC_BKGD_CLR, 0x000007e0);
@@ -829,7 +723,7 @@ hostdata_color(rr *r)
         box     all = whole(&s);
         u32     n   = ((u32) (ws[k] * hs[k]) * bpps[k] + 3) / 4;
         fill_words(hd, n, 891 + (u32) k);
-        mm_op(r, gmc(GMC_DST_PO | GMC_PLAIN, BRUSH_NONE, bpps[k], SRCDT_COLOR, ROP_S, SRC_HOST), &s);
+        mm_op(r, gmc(GMC_DST_PO | GMC_PLAIN, BR_NONE, bpps[k], SRCDT_COLOR, ROP_S, SRC_HOST), &s);
         start_rect(r, 2, 1, ws[k], hs[k]);
         host_write(r, hd, n, HD_ATI);
         settle(r);
@@ -849,7 +743,7 @@ hostdata_clip(rr *r)
     box     c1 = { 5, 4, 20, 8 }, c2 = { 28, 2, 40, 5 };
 
     fill_words(hd, 6, 901);
-    mm_op(r, gmc(GMC_DST_PO | GMC_DST_CLIP | GMC_LSB | GMC_PLAIN, BRUSH_NONE, 4, SRCDT_LEAVE, ROP_S, SRC_HOST), &s);
+    mm_op(r, gmc(GMC_DST_PO | GMC_DST_CLIP | GMC_BYTE_LSB | GMC_PLAIN, BR_NONE, 4, SRCDT_LEAVE, ROP_S, SRC_HOST), &s);
     fifo(r, 1);
     wr(r, DP_SRC_FRGD_CLR, 0x00c0ffee);
     mm_scissor(r, c1.l, c1.t, c1.r, c1.b);
@@ -860,7 +754,7 @@ hostdata_clip(rr *r)
     rr_compare(r, "mono 32x6 under the scissor", &s, ref, 0);
 
     fill_words(hd, 24, 902);
-    mm_op(r, gmc(GMC_DST_PO | GMC_DST_CLIP | GMC_PLAIN, BRUSH_NONE, 4, SRCDT_COLOR, ROP_S, SRC_HOST), &s);
+    mm_op(r, gmc(GMC_DST_PO | GMC_DST_CLIP | GMC_PLAIN, BR_NONE, 4, SRCDT_COLOR, ROP_S, SRC_HOST), &s);
     mm_scissor(r, c2.l, c2.t, c2.r, c2.b);
     start_rect(r, 26, 2, 6, 4);
     host_write(r, hd, 24, HD_ATI);
@@ -881,7 +775,7 @@ no_advance(rr *r)
     box     all = whole(&s);
 
     fill_words(hd, 6, 922);
-    mm_op(r, gmc(GMC_DST_PO | GMC_PLAIN, BRUSH_NONE, 4, SRCDT_COLOR, ROP_S, SRC_HOST), &s);
+    mm_op(r, gmc(GMC_DST_PO | GMC_PLAIN, BR_NONE, 4, SRCDT_COLOR, ROP_S, SRC_HOST), &s);
     start_rect(r, 7, 5, 3, 2);
     host_write(r, hd, 6, HD_ATI);
     settle(r);
@@ -889,12 +783,12 @@ no_advance(rr *r)
     rr_check(r, "DST_X after host data", 7, rd(r, DST_X));
     rr_check(r, "DST_Y after host data", 5, rd(r, DST_Y));
 
-    mm_op(r, gmc(GMC_SRC_PO | GMC_DST_PO | GMC_PLAIN, BRUSH_NONE, 4, SRCDT_COLOR, ROP_S, SRC_MEM), &s);
+    mm_op(r, gmc(GMC_SRC_PO | GMC_DST_PO | GMC_PLAIN, BR_NONE, 4, SRCDT_COLOR, ROP_S, SRC_MEM), &s);
     fifo(r, 4);
-    wr(r, SRC_PITCH_OFFSET, po(r, &src));
-    wr(r, SRC_Y_X, yx(2, 1));
-    wr(r, DST_Y_X, yx(9, 12));
-    wr(r, DST_HEIGHT_WIDTH, yx(3, 4));
+    wr(r, SRC_PITCH_OFFSET, po(r, &src, 0));
+    wr(r, SRC_Y_X, yx(1, 2));
+    wr(r, DST_Y_X, yx(12, 9));
+    wr(r, DST_HEIGHT_WIDTH, yx(4, 3));
     settle(r);
     ref_copy(ref, &s, &all, 12, 9, 1, 2, 4, 3, 921);
     rr_check(r, "DST_X after a memory blit", 12, rd(r, DST_X));
@@ -916,7 +810,7 @@ hostdata_swap(rr *r)
         box     all = whole(&s);
         u32     d[4];
         fill_words(d, 4, 935 + m);
-        mm_op(r, gmc(GMC_DST_PO | GMC_PLAIN, BRUSH_NONE, 4, SRCDT_COLOR, ROP_S, SRC_HOST), &s);
+        mm_op(r, gmc(GMC_DST_PO | GMC_PLAIN, BR_NONE, 4, SRCDT_COLOR, ROP_S, SRC_HOST), &s);
         fifo(r, 1);
         wr(r, RBBM_GUICNTL, m);
         rr_check_mask(r, "RBBM_GUICNTL [1:0] reads back", 3, m, rd(r, RBBM_GUICNTL));
@@ -961,7 +855,7 @@ cmp_copy(rr *r, const char *what, u32 bpp, u32 cntl, u32 ks, u32 kd, u32 m, u32 
 {
     rr_surf src = rr_surface(r, 32, 12, bpp, 64), dst = rr_surface(r, 32, 12, bpp, 64);
     u32    *ref = rr_ref_buffer(32 * 12);
-    u32     pm = pmask(bpp), mm = m & pm, drawn = 0;
+    u32     pm = pxmask(bpp), mm = m & pm, drawn = 0;
     u32     regs[4] = { cntl, ks, kd, m };
 
     for (u32 y = 0; y < 12; y++)
@@ -976,9 +870,9 @@ cmp_copy(rr *r, const char *what, u32 bpp, u32 cntl, u32 ks, u32 kd, u32 m, u32 
     rr_pkt0(r, CLR_CMP_CNTL, 4, regs);
     if (flip)
         rr_pkt0_one(r, DP_SRC_FRGD_CLR, flip);
-    pk_add(gmc(GMC_SRC_PO | GMC_DST_PO, BRUSH_NONE, bpp, SRCDT_COLOR, ROP_S, SRC_MEM));
-    pk_add(po(r, &src));
-    pk_add(po(r, &dst));
+    pk_add(gmc(GMC_SRC_PO | GMC_DST_PO, BR_NONE, bpp, SRCDT_COLOR, ROP_S, SRC_MEM));
+    pk_add(po(r, &src, 0));
+    pk_add(po(r, &dst, 0));
     pk_add(0);
     pk_add(0);
     pk_add((32u << 16) | 12);
@@ -999,7 +893,7 @@ cmp_copy(rr *r, const char *what, u32 bpp, u32 cntl, u32 ks, u32 kd, u32 m, u32 
 static void
 cmp_always_never(rr *r)
 {
-    if (!open_case(r, "rreg-2d-cmp-always-never", "M6 RRG p. 2-112: CLR_CMP_FCN_SRC 0 always draws, 1 never") || !cp(r))
+    if (!open_case(r, "rreg-2d-cmp-always-never", "M6 RRG p. 2-112: CLR_CMP_FCN_SRC 0 always draws, 1 never") || !ring(r))
         return;
     cmp_copy(r, "source function 0", 4, 0x01000000, 0x00345678, 0, 0xffffffff, 0, 0);
     cmp_copy(r, "source function 1", 4, 0x01000001, 0x00345678, 0, 0xffffffff, 0, 0);
@@ -1010,7 +904,7 @@ cmp_src_4(rr *r)
 {
     if (!open_case(r, "rreg-2d-cmp-src-4",
                    "XP in-box and Cat 6.11 TRANS_BITBLT traces; radeon.h COMPARE_SRC_NOT_EQUAL: 4 draws where the source differs from the key")
-        || !cp(r))
+        || !ring(r))
         return;
     cmp_copy(r, "function 4 32 bpp mask 00FFFFFF", 4, 0x01000004, 0x005a7edc, 0, 0x00ffffff, 0, 0);
     cmp_copy(r, "function 4 16 bpp", 2, 0x01000004, 0x0000abcd, 0, 0xffffffff, 0, 0);
@@ -1020,7 +914,7 @@ static void
 cmp_src_5(rr *r)
 {
     if (!open_case(r, "rreg-2d-cmp-src-5", "radeon.h COMPARE_SRC_EQUAL; DDX: 5 draws where the source equals the key")
-        || !cp(r))
+        || !ring(r))
         return;
     cmp_copy(r, "function 5 32 bpp mask 00FFFFFF", 4, 0x01000005, 0x005a7edc, 0, 0x00ffffff, 0, 0);
     cmp_copy(r, "function 5 16 bpp", 2, 0x01000005, 0x0000abcd, 0, 0xffffffff, 0, 0);
@@ -1031,7 +925,7 @@ cmp_src_7(rr *r)
 {
     if (!open_case(r, "rreg-2d-cmp-src-7",
                    "M6 RRG p. 2-112: function 7 stores a key-equal source XOR DP_SRC_FRGD_CLR, cut to the pixel")
-        || !cp(r))
+        || !ring(r))
         return;
     cmp_copy(r, "function 7 16 bpp", 2, 0x01000007, 0x00001234, 0, 0xffffffff, 0x00ff00ff, 0);
     cmp_copy(r, "function 7 32 bpp", 4, 0x01000007, 0x00123456, 0, 0xffffffff, 0x80808080, 0);
@@ -1042,7 +936,7 @@ cmp_dst(rr *r)
 {
     if (!open_case(r, "rreg-2d-cmp-dst",
                    "M6 RRG p. 2-112; radeon.h COMPARE_DST_*: CLR_CMP_FCN_DST 0, 1, 4, 5 on the destination key")
-        || !cp(r))
+        || !ring(r))
         return;
     rr_note(r, "functions 4 and 5 follow the source's sense (ati-radeon-2d.md); an open hardware check there");
     cmp_copy(r, "destination function 0", 4, 0x00000000, 0, 0x00654321, 0xffffffff, 0, 0);
@@ -1056,7 +950,7 @@ cmp_select(rr *r)
 {
     if (!open_case(r, "rreg-2d-cmp-select",
                    "M6 RRG p. 2-112; R128 SDK: CLR_CMP_SRC 0 destination, 1 source, 2 both, either blocking")
-        || !cp(r))
+        || !ring(r))
         return;
     cmp_copy(r, "select 0 ignores the source function", 4, 0x00000001, 0x00345678, 0x00654321, 0xffffffff, 0, 0);
     cmp_copy(r, "select 1 ignores the destination", 4, 0x01000104, 0x00345678, 0x00654321, 0xffffffff, 0, 0);
@@ -1069,7 +963,7 @@ cmp_mask(rr *r)
 {
     if (!open_case(r, "rreg-2d-cmp-mask",
                    "M6 RRG pp. 2-112, 2-113: CLR_CMP_MSK cut to the pixel width; keys CLR_CMP_CLR_SRC and _DST")
-        || !cp(r))
+        || !ring(r))
         return;
     rr_note(r, "the registers are write-only, so their reset values are not read");
     cmp_copy(r, "source key under mask ABCD00FF at 16 bpp", 2, 0x01000004, 0x5a5a0042, 0, 0xabcd00ff, 0, 0);
@@ -1081,7 +975,7 @@ static void
 cmp_reserved(rr *r)
 {
     if (!open_case(r, "rreg-2d-cmp-reserved", "M6 RRG p. 2-112 lists 0, 1, 4, 5, 7: functions 2, 3, 6 and select 3")
-        || !cp(r))
+        || !ring(r))
         return;
     rr_note(r, "the docs give no rule for reserved functions; the pixels drawn as the source (of 384) are logged");
     cmp_copy(r, "source function 2 drawn", 4, 0x01000002, 0x00345678, 0, 0xffffffff, 0, 1);
@@ -1107,12 +1001,12 @@ clut_addr(rr *r)
 static void
 clut_blit_mm(rr *r, const rr_surf *src, const rr_surf *dst, int w, int h)
 {
-    mm_op(r, gmc(GMC_SRC_PO | GMC_DST_PO | GMC_PLAIN, BRUSH_NONE, dst->bpp, SRCDT_CLUT, ROP_S, SRC_MEM), dst);
+    mm_op(r, gmc(GMC_SRC_PO | GMC_DST_PO | GMC_PLAIN, BR_NONE, dst->bpp, SRCDT_CLUT, ROP_S, SRC_MEM), dst);
     fifo(r, 4);
-    wr(r, SRC_PITCH_OFFSET, po(r, src));
+    wr(r, SRC_PITCH_OFFSET, po(r, src, 0));
     wr(r, SRC_Y_X, 0);
-    wr(r, DST_Y_X, yx(1, 2));
-    wr(r, DST_HEIGHT_WIDTH, yx(h, w));
+    wr(r, DST_Y_X, yx(2, 1));
+    wr(r, DST_HEIGHT_WIDTH, yx(w, h));
     settle(r);
 }
 
@@ -1162,9 +1056,9 @@ clut_read(rr *r)
 static void
 clut_blit_pk(rr *r, const rr_surf *idx, const rr_surf *dst)
 {
-    pk_add(gmc(GMC_SRC_PO | GMC_DST_PO | GMC_PLAIN, BRUSH_NONE, dst->bpp, SRCDT_CLUT, ROP_S, SRC_MEM));
-    pk_add(po(r, idx));
-    pk_add(po(r, dst));
+    pk_add(gmc(GMC_SRC_PO | GMC_DST_PO | GMC_PLAIN, BR_NONE, dst->bpp, SRCDT_CLUT, ROP_S, SRC_MEM));
+    pk_add(po(r, idx, 0));
+    pk_add(po(r, dst, 0));
     pk_add(0);
     pk_add(0);
     pk_add((16u << 16) | 16);
@@ -1189,7 +1083,7 @@ clut_format(rr *r)
 {
     if (!open_case(r, "rreg-2d-clut-format",
                    "M6 RRG p. 2-117; XP in-box trace: 256 CLUT entries in the destination format, copied as they are")
-        || !cp(r))
+        || !ring(r))
         return;
     rr_surf idx = index_surface(r);
     for (u32 i = 0; i < 256; i++)
@@ -1202,7 +1096,7 @@ clut_format(rr *r)
         u32    *ref = rr_ref_buffer(256);
         clut_blit_pk(r, &idx, &d);
         for (u32 i = 0; i < 256; i++)
-            ref[i] = clut_e[i] & pmask(bpp);
+            ref[i] = clut_e[i] & pxmask(bpp);
         rr_compare(r, k ? "256 entries onto 32 bpp" : "256 entries onto 16 bpp", &d, ref, 0);
     }
 }
@@ -1220,7 +1114,7 @@ dst_width(rr *r)
     rr_note(r, "the M6 RRG's DST_WIDTH text calls it an initiator; its trigger list (p. 2-80) leaves it out");
     mm_fill(r, &s, 0x00ff8000);
     fifo(r, 3);
-    wr(r, DST_Y_X, yx(2, 3));
+    wr(r, DST_Y_X, yx(3, 2));
     wr(r, DST_HEIGHT, 4);
     wr(r, DST_WIDTH, 6);
     settle(r);
@@ -1238,9 +1132,9 @@ coord_regs(rr *r)
     rr_surf src = canvas(r, 16, 8, 4, 1081);
     u32    *ref = ref_of(&s, 108);
     box     all = whole(&s);
-    mm_op(r, gmc(GMC_SRC_PO | GMC_DST_PO | GMC_CMP_DIS, BRUSH_NONE, 4, SRCDT_COLOR, ROP_S, SRC_MEM), &s);
+    mm_op(r, gmc(GMC_SRC_PO | GMC_DST_PO | GMC_CMP_DIS, BR_NONE, 4, SRCDT_COLOR, ROP_S, SRC_MEM), &s);
     fifo(r, 6);
-    wr(r, SRC_PITCH_OFFSET, po(r, &src));
+    wr(r, SRC_PITCH_OFFSET, po(r, &src, 0));
     wr(r, SRC_X, 0x8001);
     wr(r, SRC_Y, 0x4002);
     wr(r, DST_X, 0xc005);
@@ -1252,7 +1146,7 @@ coord_regs(rr *r)
     rr_check(r, "DST_Y reads [13:0]", 3, rd(r, DST_Y));
     rr_check(r, "DST_HEIGHT reads [13:0]", 4, rd(r, DST_HEIGHT));
     fifo(r, 1);
-    wr(r, DST_HEIGHT_WIDTH, yx(4, 7));
+    wr(r, DST_HEIGHT_WIDTH, yx(7, 4));
     settle(r);
     ref_copy(ref, &s, &all, 5, 3, 1, 2, 7, 4, 1081);
     rr_compare(r, "a copy from the latched positions", &s, ref, 0);
@@ -1266,9 +1160,9 @@ packed_pos(rr *r, u32 src_reg, u32 src_val, u32 dst_reg, u32 dst_val, u32 seed)
     rr_surf src = canvas(r, 16, 8, 4, seed + 1);
     u32    *ref = ref_of(&s, seed);
     box     all = whole(&s);
-    mm_op(r, gmc(GMC_SRC_PO | GMC_DST_PO | GMC_CMP_DIS, BRUSH_NONE, 4, SRCDT_COLOR, ROP_S, SRC_MEM), &s);
+    mm_op(r, gmc(GMC_SRC_PO | GMC_DST_PO | GMC_CMP_DIS, BR_NONE, 4, SRCDT_COLOR, ROP_S, SRC_MEM), &s);
     fifo(r, 3);
-    wr(r, SRC_PITCH_OFFSET, po(r, &src));
+    wr(r, SRC_PITCH_OFFSET, po(r, &src, 0));
     wr(r, src_reg, src_val);
     wr(r, dst_reg, dst_val);
     rr_check(r, "SRC_X", 1, rd(r, SRC_X));
@@ -1276,7 +1170,7 @@ packed_pos(rr *r, u32 src_reg, u32 src_val, u32 dst_reg, u32 dst_val, u32 seed)
     rr_check(r, "DST_X", 5, rd(r, DST_X));
     rr_check(r, "DST_Y", 3, rd(r, DST_Y));
     fifo(r, 1);
-    wr(r, DST_HEIGHT_WIDTH, yx(4, 7));
+    wr(r, DST_HEIGHT_WIDTH, yx(7, 4));
     settle(r);
     ref_copy(ref, &s, &all, 5, 3, 1, 2, 7, 4, seed + 1);
     rr_compare(r, "a copy from the packed positions", &s, ref, 0);
@@ -1312,7 +1206,7 @@ trigger(rr *r, const char *what, void (*go)(rr *r), u32 seed)
     mm_fill(r, &s, 0x0000ff80 + seed);
     go(r);
     settle(r);
-    ref_rect(ref, &s, &all, 2, 3, 9, 5, 0x0000ff80 + seed);
+    ref_rect_in(ref, &s, &all, 2, 3, 9, 5, 0x0000ff80 + seed);
     rr_compare(r, what, &s, ref, 0);
 }
 
@@ -1326,7 +1220,7 @@ static void
 go_width_height(rr *r)
 {
     fifo(r, 2);
-    wr(r, DST_Y_X, yx(3, 2));
+    wr(r, DST_Y_X, yx(2, 3));
     wr(r, DST_WIDTH_HEIGHT, (9u << 16) | 5);
 }
 
@@ -1334,7 +1228,7 @@ static void
 go_width_x(rr *r)
 {
     fifo(r, 3);
-    wr(r, DST_Y_X, yx(3, 0));
+    wr(r, DST_Y_X, yx(0, 3));
     wr(r, DST_HEIGHT, 5);
     wr(r, DST_WIDTH_X, (9u << 16) | 2);
 }
@@ -1343,7 +1237,7 @@ static void
 go_height_y(rr *r)
 {
     fifo(r, 4);
-    wr(r, DST_Y_X, yx(0, 2));
+    wr(r, DST_Y_X, yx(2, 0));
     wr(r, DST_HEIGHT, 0);
     wr(r, DST_WIDTH, 9);
     wr(r, DST_HEIGHT_Y, (5u << 16) | 3);
@@ -1353,7 +1247,7 @@ static void
 go_hw8(rr *r)
 {
     fifo(r, 2);
-    wr(r, DST_Y_X, yx(3, 2));
+    wr(r, DST_Y_X, yx(2, 3));
     wr(r, DST_HEIGHT_WIDTH_8, (5u << 24) | (9u << 16));
 }
 
@@ -1412,14 +1306,14 @@ trig_width_x_incy(rr *r)
     box     all = whole(&s);
     mm_fill(r, &s, 0x00aa0000);
     fifo(r, 5);
-    wr(r, DST_Y_X, yx(1, 0));
+    wr(r, DST_Y_X, yx(0, 1));
     wr(r, DST_HEIGHT, 3);
     wr(r, DST_WIDTH_X_INCY, (9u << 16) | 2);
     wr(r, DP_BRUSH_FRGD_CLR, 0x0000bb00);
     wr(r, DST_WIDTH_X_INCY, (9u << 16) | 2);
     settle(r);
-    ref_rect(ref, &s, &all, 2, 1, 9, 3, 0x00aa0000);
-    ref_rect(ref, &s, &all, 2, 4, 9, 3, 0x0000bb00);
+    ref_rect_in(ref, &s, &all, 2, 1, 9, 3, 0x00aa0000);
+    ref_rect_in(ref, &s, &all, 2, 4, 9, 3, 0x0000bb00);
     rr_compare(r, "two writes draw stacked rectangles", &s, ref, 0);
     rr_check(r, "DST_Y after two writes", 7, rd(r, DST_Y));
 }
@@ -1435,17 +1329,17 @@ op_kind(rr *r)
     u32    *ref = ref_of(&s, 118);
     box     all = whole(&s);
 
-    mm_op(r, gmc(GMC_SRC_PO | GMC_DST_PO | GMC_CMP_DIS, BRUSH_NONE, 4, SRCDT_COLOR, ROP_S, SRC_MEM), &s);
+    mm_op(r, gmc(GMC_SRC_PO | GMC_DST_PO | GMC_CMP_DIS, BR_NONE, 4, SRCDT_COLOR, ROP_S, SRC_MEM), &s);
     fifo(r, 2);
-    wr(r, SRC_PITCH_OFFSET, po(r, &src));
-    wr(r, SRC_Y_X, yx(1, 2));
+    wr(r, SRC_PITCH_OFFSET, po(r, &src, 0));
+    wr(r, SRC_Y_X, yx(2, 1));
     start_rect(r, 1, 1, 5, 4);
     settle(r);
     ref_copy(ref, &s, &all, 1, 1, 2, 1, 5, 4, 1181);
     rr_compare(r, "source 2 copies", &s, ref, 0);
 
     fill_words(hd, 12, 1182);
-    mm_op(r, gmc(GMC_DST_PO | GMC_PLAIN, BRUSH_NONE, 4, SRCDT_COLOR, ROP_S, SRC_HOST), &s);
+    mm_op(r, gmc(GMC_DST_PO | GMC_PLAIN, BR_NONE, 4, SRCDT_COLOR, ROP_S, SRC_HOST), &s);
     start_rect(r, 10, 1, 4, 3);
     rr_compare(r, "source 3 draws nothing before its data", &s, ref, 0);
     host_write(r, hd, 12, HD_ATI);
@@ -1456,7 +1350,7 @@ op_kind(rr *r)
     mm_fill(r, &s, 0x00777777);
     start_rect(r, 18, 2, 6, 6);
     settle(r);
-    ref_rect(ref, &s, &all, 18, 2, 6, 6, 0x00777777);
+    ref_rect_in(ref, &s, &all, 18, 2, 6, 6, 0x00777777);
     rr_compare(r, "source 0 paints the brush", &s, ref, 0);
 }
 
@@ -1482,12 +1376,12 @@ line_start_end(rr *r)
     wr(r, DST_LINE_START, yx(2, 2));
     rr_check_mask(r, "DST_LINE_PATCOUNT cleared by DST_LINE_START", 0x1f, 0, rd(r, DST_LINE_PATCOUNT));
     fifo(r, 4);
-    wr(r, DST_LINE_END, yx(2, 12));
-    wr(r, DST_LINE_END, yx(10, 12));
-    wr(r, DST_LINE_START, yx(14, 3));
-    wr(r, DST_LINE_END, yx(22, 11));
+    wr(r, DST_LINE_END, yx(12, 2));
+    wr(r, DST_LINE_END, yx(12, 10));
+    wr(r, DST_LINE_START, yx(3, 14));
+    wr(r, DST_LINE_END, yx(11, 22));
     settle(r);
-    rr_check(r, "DST_LINE_START holds the last END", yx(22, 11), rd(r, DST_LINE_START));
+    rr_check(r, "DST_LINE_START holds the last END", yx(11, 22), rd(r, DST_LINE_START));
     for (int i = 0; i < 10; i++)
         ref_set(ref, &s, &all, 2 + i, 2, c);
     for (int i = 0; i < 8; i++)
@@ -1512,7 +1406,7 @@ bres(rr *r, u32 *ref, const rr_surf *s, int x, int y, int err, int inc, int dec,
     int zero = (!ymaj && !ydir) || (ymaj && !xdir);
     fifo(r, 6);
     wr(r, DP_CNTL_XDIR_YDIR_YMAJOR, (xdir ? 0x80000000u : 0) | (ydir ? 0x8000u : 0) | (ymaj ? 4u : 0));
-    wr(r, DST_Y_X, yx(y, x));
+    wr(r, DST_Y_X, yx(x, y));
     wr(r, DST_BRES_ERR, (u32) err);
     wr(r, DST_BRES_INC, (u32) inc);
     wr(r, DST_BRES_DEC, (u32) dec);
@@ -1566,9 +1460,9 @@ endian(rr *r)
         rr_surf src  = canvas(r, 8, 2, 4, 1230 + k);
         u32    *ref  = ref_of(&s, 1220 + k);
         box     all  = whole(&s);
-        mm_op(r, gmc(GMC_SRC_PO | GMC_DST_PO | GMC_PLAIN, BRUSH_NONE, 4, SRCDT_COLOR, ROP_S, SRC_MEM), &s);
+        mm_op(r, gmc(GMC_SRC_PO | GMC_DST_PO | GMC_PLAIN, BR_NONE, 4, SRCDT_COLOR, ROP_S, SRC_MEM), &s);
         fifo(r, 4);
-        wr(r, SRC_PITCH_OFFSET, po(r, &src));
+        wr(r, SRC_PITCH_OFFSET, po(r, &src, 0));
         wr(r, DP_SRC_ENDIAN, side ? 0 : m);
         wr(r, DP_DST_ENDIAN, side ? m : 0);
         wr(r, SRC_Y_X, 0);
@@ -1595,9 +1489,9 @@ xop(rr *r)
         rr_surf src = canvas(r, 16, 4, 4, 1243 + k);
         u32    *ref = ref_of(&s, 1240 + k);
         box     all = whole(&s);
-        mm_op(r, gmc(GMC_SRC_PO | GMC_DST_PO | GMC_PLAIN, BRUSH_NONE, 4, SRCDT_COLOR, ROP_S, SRC_MEM), &s);
+        mm_op(r, gmc(GMC_SRC_PO | GMC_DST_PO | GMC_PLAIN, BR_NONE, 4, SRCDT_COLOR, ROP_S, SRC_MEM), &s);
         fifo(r, 3);
-        wr(r, SRC_PITCH_OFFSET, po(r, &src));
+        wr(r, SRC_PITCH_OFFSET, po(r, &src, 0));
         wr(r, DP_XOP, ops[k]);
         wr(r, SRC_Y_X, 0);
         start_rect(r, 0, 0, 16, 4);
@@ -1660,15 +1554,15 @@ dstcache_flush(rr *r)
 {
     if (!open_case(r, "rreg-2d-dstcache-flush",
                    "XP in-box trace (T27.6): DSTCACHE_CTLSTAT Fh, WAIT_UNTIL 2D idle-clean, a fence; DDX: DC_BUSY [31]")
-        || !cp(r))
+        || !ring(r))
         return;
     rr_surf s   = canvas(r, 32, 8, 4, 126);
     u32    *ref = ref_of(&s, 126);
     box     all = whole(&s);
     u32     t0;
     wr(r, SCRATCH_REG0 + 8, 0);
-    pk_add(gmc(GMC_DST_PO | GMC_PLAIN, BRUSH_SOLID, 4, SRCDT_COLOR, ROP_P, SRC_BRUSH));
-    pk_add(po(r, &s));
+    pk_add(gmc(GMC_DST_PO | GMC_PLAIN, BR_SOLID, 4, SRCDT_COLOR, ROP_P, SRC_BRUSH));
+    pk_add(po(r, &s, 0));
     pk_add(0x00313233);
     pk_add(0);
     pk_add((32u << 16) | 8);
@@ -1681,7 +1575,7 @@ dstcache_flush(rr *r)
     while (rd(r, SCRATCH_REG0 + 8) != 0x52524432 && plat_ms() - t0 < 2000)
         ;
     rr_check(r, "SCRATCH_REG2 fence behind the flush", 0x52524432, rd(r, SCRATCH_REG0 + 8));
-    ref_rect(ref, &s, &all, 0, 0, 32, 8, 0x00313233);
+    ref_rect_in(ref, &s, &all, 0, 0, 32, 8, 0x00313233);
     rr_compare(r, "the fill in memory after the stream flush", &s, ref, 0);
     wr(r, RB2D_DSTCACHE_CTLSTAT, DC_FLUSH_ALL);
     t0 = plat_ms();
@@ -1701,37 +1595,37 @@ pkt_settings(rr *r)
 {
     if (!open_case(r, "rreg-2d-pkt-settings",
                    "R128 SDK Table F-1; Catalyst 6.2, 7189 and XP traces: the setup dwords each packet takes")
-        || !cp(r))
+        || !ring(r))
         return;
     box clip = { 3, 2, 26, 10 };
     {
         rr_surf s   = canvas(r, 32, 12, 4, 1271);
         u32    *ref = ref_of(&s, 1271);
-        pk_add(gmc(GMC_ALL4 | GMC_PLAIN, BRUSH_SOLID, 4, SRCDT_COLOR, ROP_P, SRC_BRUSH));
-        pk_add(po(r, &s));
-        pk_add(yx(clip.t, clip.l));
-        pk_add(yx(clip.b, clip.r));
+        pk_add(gmc(GMC_ALL4 | GMC_PLAIN, BR_SOLID, 4, SRCDT_COLOR, ROP_P, SRC_BRUSH));
+        pk_add(po(r, &s, 0));
+        pk_add(yx(clip.l, clip.t));
+        pk_add(yx(clip.r, clip.b));
         pk_add(0x00a0b0c0);
         pk_add((1u << 16) | 1);
         pk_add((30u << 16) | 10);
         pk_go(r, OP_PAINT_MULTI);
         settle(r);
-        ref_rect(ref, &s, &clip, 1, 1, 30, 10, 0x00a0b0c0);
+        ref_rect_in(ref, &s, &clip, 1, 1, 30, 10, 0x00a0b0c0);
         rr_compare(r, "PAINT_MULTI takes the GMC 1 and 3 dwords", &s, ref, 0);
     }
     {
         rr_surf s   = canvas(r, 32, 12, 4, 1272);
         u32    *ref = ref_of(&s, 1272);
         fill_words(hd, 24, 1273);
-        pk_add(gmc(GMC_ALL4 | GMC_PLAIN, BRUSH_NONE, 4, SRCDT_COLOR, ROP_S, SRC_HOST_B));
-        pk_add(po(r, &s));
+        pk_add(gmc(GMC_ALL4 | GMC_PLAIN, BR_NONE, 4, SRCDT_COLOR, ROP_S, SRC_HOST_B));
+        pk_add(po(r, &s, 0));
         pk_add(0x1fff1fff);
-        pk_add(yx(clip.t, clip.l));
-        pk_add(yx(clip.b, clip.r));
+        pk_add(yx(clip.l, clip.t));
+        pk_add(yx(clip.r, clip.b));
         pk_add(0);
         pk_add(0);
-        pk_add(yx(1, 22));
-        pk_add(yx(4, 6));
+        pk_add(yx(22, 1));
+        pk_add(yx(6, 4));
         pk_add(24);
         for (u32 i = 0; i < 24; i++)
             pk_add(hd[i]);
@@ -1746,12 +1640,12 @@ pkt_settings(rr *r)
         u32    *ref = ref_of(&s, 1274);
         u32     pat[2] = { 0x3c66c381, 0x7e18a55a }, fg = 0x00ff00ff, bg = 0x00102030;
         wr(r, BRUSH_Y_X, 0x0305);
-        pk_add(gmc(GMC_ALL4 | GMC_LD_BRUSH | GMC_PLAIN, BRUSH_8X8, 4, SRCDT_COLOR, ROP_PSX, SRC_MEM));
-        pk_add(po(r, &src));
-        pk_add(po(r, &s));
+        pk_add(gmc(GMC_ALL4 | GMC_LD_BRUSH_YX | GMC_PLAIN, BR_8X8, 4, SRCDT_COLOR, ROP_PSX, SRC_MEM));
+        pk_add(po(r, &src, 0));
+        pk_add(po(r, &s, 0));
         pk_add(0x1fff1fff);
-        pk_add(yx(clip.t, clip.l));
-        pk_add(yx(clip.b, clip.r));
+        pk_add(yx(clip.l, clip.t));
+        pk_add(yx(clip.r, clip.b));
         pk_add(bg);
         pk_add(fg);
         pk_add(pat[0]);
@@ -1776,12 +1670,12 @@ pkt_settings(rr *r)
         static const glyph g[2] = { { 2, 6, 5, 4, glyph_a }, { 7, 5, 9, 5, glyph_b } };
         rr_surf            s    = canvas(r, 32, 12, 4, 1276);
         u32               *ref  = ref_of(&s, 1276);
-        pk_add(gmc(GMC_ALL4 | GMC_PLAIN, BRUSH_SOLID, 4, SRCDT_LEAVE, ROP_S, SRC_HOST));
-        pk_add(po(r, &s));
-        pk_add(yx(clip.t, clip.l));
-        pk_add(yx(clip.b, clip.r));
+        pk_add(gmc(GMC_ALL4 | GMC_PLAIN, BR_SOLID, 4, SRCDT_LEAVE, ROP_S, SRC_HOST));
+        pk_add(po(r, &s, 0));
+        pk_add(yx(clip.l, clip.t));
+        pk_add(yx(clip.r, clip.b));
         pk_add(0x00445566);
-        pk_add(yx(8, 1));
+        pk_add(yx(1, 8));
         text_body(g, 2);
         pk_go(r, OP_SMALLTEXT);
         settle(r);
@@ -1795,27 +1689,27 @@ pkt_91h(rr *r)
 {
     if (!open_case(r, "rreg-2d-pkt-91h",
                    "DDX; Cat 6.2 and XP in-box traces: PAINT corner pairs y << 16 | x, bottom-right out, signed 16-bit")
-        || !cp(r))
+        || !ring(r))
         return;
     rr_surf s   = canvas(r, 32, 12, 4, 128);
     u32    *ref = ref_of(&s, 128);
     box     all = whole(&s);
-    pk_add(gmc(GMC_DST_PO | GMC_DST_CLIP | GMC_PLAIN, BRUSH_SOLID, 4, SRCDT_COLOR, ROP_P, SRC_BRUSH));
-    pk_add(po(r, &s));
+    pk_add(gmc(GMC_DST_PO | GMC_DST_CLIP | GMC_PLAIN, BR_SOLID, 4, SRCDT_COLOR, ROP_P, SRC_BRUSH));
+    pk_add(po(r, &s, 0));
     pk_add(0);
-    pk_add(yx(12, 32));
+    pk_add(yx(32, 12));
     pk_add(0x00918191);
-    pk_add(yx(1, 2));
-    pk_add(yx(5, 10));
-    pk_add(yx(-2, -3));
-    pk_add(yx(3, 4));
-    pk_add(yx(8, 20));
-    pk_add(yx(10, 0x7fff));
+    pk_add(corner(2, 1));
+    pk_add(corner(10, 5));
+    pk_add(corner(-3, -2));
+    pk_add(corner(4, 3));
+    pk_add(corner(20, 8));
+    pk_add(corner(0x7fff, 10));
     pk_go(r, OP_PAINT);
     settle(r);
-    ref_rect(ref, &s, &all, 2, 1, 8, 4, 0x00918191);
-    ref_rect(ref, &s, &all, -3, -2, 7, 5, 0x00918191);
-    ref_rect(ref, &s, &all, 20, 8, 100, 2, 0x00918191);
+    ref_rect_in(ref, &s, &all, 2, 1, 8, 4, 0x00918191);
+    ref_rect_in(ref, &s, &all, -3, -2, 7, 5, 0x00918191);
+    ref_rect_in(ref, &s, &all, 20, 8, 100, 2, 0x00918191);
     rr_compare(r, "three corner pairs", &s, ref, 0);
 }
 
@@ -1823,15 +1717,15 @@ static void
 pkt_92h(rr *r)
 {
     if (!open_case(r, "rreg-2d-pkt-92h", "DDX; Cat 6.2 trace: BITBLT sx << 16 | sy, dx << 16 | dy, w << 16 | h")
-        || !cp(r))
+        || !ring(r))
         return;
     rr_surf s   = canvas(r, 32, 12, 4, 129);
     rr_surf src = canvas(r, 24, 12, 4, 1291);
     u32    *ref = ref_of(&s, 129);
     box     all = whole(&s);
-    pk_add(gmc(GMC_SRC_PO | GMC_DST_PO | GMC_PLAIN, BRUSH_NONE, 4, SRCDT_COLOR, ROP_S, SRC_MEM));
-    pk_add(po(r, &src));
-    pk_add(po(r, &s));
+    pk_add(gmc(GMC_SRC_PO | GMC_DST_PO | GMC_PLAIN, BR_NONE, 4, SRCDT_COLOR, ROP_S, SRC_MEM));
+    pk_add(po(r, &src, 0));
+    pk_add(po(r, &s, 0));
     pk_add((3u << 16) | 2);
     pk_add((10u << 16) | 4);
     pk_add((12u << 16) | 7);
@@ -1849,18 +1743,18 @@ pkt_93h_one(rr *r)
 {
     if (!open_case(r, "rreg-2d-pkt-93h-one",
                    "Cat 6.2 trace (T30.5); ati-radeon-cp.md Microcode builds: one header a glyph under Linux's R100_cp.bin")
-        || !cp(r))
+        || !ring(r))
         return;
     static const glyph g[2] = { { 1, 9, 8, 7, cross }, { 10, 9, 8, 7, cross } };
     rr_surf            s    = canvas(r, 64, 16, 1, 130);
     u32               *ref  = ref_of(&s, 130);
     box                clip = { 0, 0, 64, 16 };
     pk_add(0x73cc12fa);
-    pk_add(po(r, &s));
+    pk_add(po(r, &s, 0));
     pk_add(0);
-    pk_add(yx(16, 64));
+    pk_add(yx(64, 16));
     pk_add(0xffff00fc);
-    pk_add(yx(12, 10));
+    pk_add(yx(10, 12));
     text_body(g, 2);
     pk_go(r, OP_SMALLTEXT);
     settle(r);
@@ -1881,19 +1775,19 @@ pkt_93h_glyph(rr *r)
 {
     if (!open_case(r, "rreg-2d-pkt-93h-glyph",
                    "R128 SDK pp. F-21, F-22; ATI traces: dX, dY signed, W or H 0 moves the pen, top-left (x + dX, y - dY)")
-        || !cp(r))
+        || !ring(r))
         return;
     static const glyph g[6] = { { 2, 6, 5, 4, glyph_a },  { -1, -2, 3, 2, glyph_c }, { 7, 0, 0, 0, 0 },
                                 { 3, 3, 9, 3, glyph_a },  { 12, 4, 4, 0, 0 },        { 2, 1, 4, 2, glyph_c } };
     rr_surf            s    = canvas(r, 48, 16, 2, 132);
     u32               *ref  = ref_of(&s, 132);
     box                clip = { 0, 0, 48, 16 };
-    pk_add(gmc(GMC_DST_PO | GMC_DST_CLIP | GMC_AUX_DIS | GMC_PLAIN, BRUSH_NONE, 2, SRCDT_LEAVE, ROP_S, SRC_HOST));
-    pk_add(po(r, &s));
+    pk_add(gmc(GMC_DST_PO | GMC_DST_CLIP | GMC_AUX_DIS | GMC_PLAIN, BR_NONE, 2, SRCDT_LEAVE, ROP_S, SRC_HOST));
+    pk_add(po(r, &s, 0));
     pk_add(0);
-    pk_add(yx(16, 48));
+    pk_add(yx(48, 16));
     pk_add(0x1234abcd);
-    pk_add(yx(10, 8));
+    pk_add(yx(8, 10));
     text_body(g, 6);
     pk_go(r, OP_SMALLTEXT);
     settle(r);
@@ -1906,7 +1800,7 @@ pkt_94h_color(rr *r)
 {
     if (!open_case(r, "rreg-2d-pkt-94h-color",
                    "DDX; XP in-box trace (T19.4): HOSTDATA_BLT colour FRGD, BKGD, y << 16 | x, h << 16 | w, count, data")
-        || !cp(r))
+        || !ring(r))
         return;
     for (u32 k = 0; k < 2; k++) {
         u32     bpp = k ? 2 : 4;
@@ -1915,12 +1809,12 @@ pkt_94h_color(rr *r)
         box     all = whole(&s);
         u32     n   = (15 * bpp + 3) / 4;
         fill_words(hd, n, 1332 + k);
-        pk_add(gmc(GMC_DST_PO | GMC_PLAIN, BRUSH_NONE, bpp, SRCDT_COLOR, ROP_S, SRC_HOST_B));
-        pk_add(po(r, &s));
+        pk_add(gmc(GMC_DST_PO | GMC_PLAIN, BR_NONE, bpp, SRCDT_COLOR, ROP_S, SRC_HOST_B));
+        pk_add(po(r, &s, 0));
         pk_add(0);
         pk_add(0);
-        pk_add(yx(2, 3));
-        pk_add(yx(3, 5));
+        pk_add(yx(3, 2));
+        pk_add(yx(5, 3));
         pk_add(k ? 15 : n);
         for (u32 i = 0; i < n; i++)
             pk_add(hd[i]);
@@ -1936,7 +1830,7 @@ pkt_94h_mono(rr *r)
 {
     if (!open_case(r, "rreg-2d-pkt-94h-mono",
                    "DDX RADEONCPScanlinePacket; M6 RRG p. 2-118: HOSTDATA_BLT mono rows by SRC_SOURCE and datatype")
-        || !cp(r))
+        || !ring(r))
         return;
     {
         rr_surf s    = canvas(r, 48, 24, 4, 1340);
@@ -1944,13 +1838,13 @@ pkt_94h_mono(rr *r)
         box     clip = { 4, 3, 14, 19 };
         fill_words(hd, 16, 1341);
         pk_add(0x13cc56fa);
-        pk_add(po(r, &s));
-        pk_add(yx(3, 4));
-        pk_add(yx(19, 14));
+        pk_add(po(r, &s, 0));
+        pk_add(yx(4, 3));
+        pk_add(yx(14, 19));
         pk_add(0x00ffffff);
         pk_add(0xffffffff);
-        pk_add(yx(3, 4));
-        pk_add(yx(16, 32));
+        pk_add(yx(4, 3));
+        pk_add(yx(32, 16));
         pk_add(16);
         for (u32 i = 0; i < 16; i++)
             pk_add(hd[i]);
@@ -1964,12 +1858,12 @@ pkt_94h_mono(rr *r)
         u32    *ref = ref_of(&s, 1342 + k);
         box     all = whole(&s);
         fill_words(hd, 2, 1344 + k);
-        pk_add(gmc(GMC_DST_PO | GMC_PLAIN, BRUSH_NONE, 4, SRCDT_MONO, ROP_S, k ? SRC_HOST : SRC_HOST_B));
-        pk_add(po(r, &s));
+        pk_add(gmc(GMC_DST_PO | GMC_PLAIN, BR_NONE, 4, SRCDT_MONO, ROP_S, k ? SRC_HOST : SRC_HOST_B));
+        pk_add(po(r, &s, 0));
         pk_add(0x00ff0000);
         pk_add(0x000000ff);
-        pk_add(yx(2, 3));
-        pk_add(yx(6, 5));
+        pk_add(yx(3, 2));
+        pk_add(yx(5, 6));
         pk_add(2);
         pk_add(hd[0]);
         pk_add(hd[1]);
@@ -1994,21 +1888,21 @@ pkt_94h_glyphs(rr *r)
 {
     if (!open_case(r, "rreg-2d-pkt-94h-glyphs",
                    "R128 SDK Tables F-12, F-13: HOSTDATA_BLT source 3 datatype 1, records y << 16 | x, h << 16 | w, count, rows")
-        || !cp(r))
+        || !ring(r))
         return;
     rr_surf s   = canvas(r, 24, 12, 2, 135);
     u32    *ref = ref_of(&s, 135);
     box     all = whole(&s);
-    pk_add(gmc(GMC_DST_PO | GMC_PLAIN, BRUSH_NONE, 2, SRCDT_LEAVE, ROP_S, SRC_HOST));
-    pk_add(po(r, &s));
+    pk_add(gmc(GMC_DST_PO | GMC_PLAIN, BR_NONE, 2, SRCDT_LEAVE, ROP_S, SRC_HOST));
+    pk_add(po(r, &s, 0));
     pk_add(0x0000f81f);
     pk_add(0);
-    pk_add(yx(1, 2));
-    pk_add(yx(4, 5));
+    pk_add(yx(2, 1));
+    pk_add(yx(5, 4));
     pk_add(1);
     pk_add(glyph_a[0]);
-    pk_add(yx(3, 12));
-    pk_add(yx(6, 9));
+    pk_add(yx(12, 3));
+    pk_add(yx(9, 6));
     pk_add(2);
     pk_add(glyph_b[0]);
     pk_add(glyph_b[1]);
@@ -2043,14 +1937,14 @@ pkt_95h(rr *r)
 {
     if (!open_case(r, "rreg-2d-pkt-95h",
                    "R128 RRG; Cat 6.2 trace: POLYLINE points joined, no closing segment, last pixel out, 32x1 phase carried")
-        || !cp(r))
+        || !ring(r))
         return;
     for (u32 k = 0; k < 2; k++) {
         rr_surf s       = canvas(r, 16, 16, 4, 1370 + k);
         u32    *ref     = ref_of(&s, 1370 + k);
         u32     pattern = 0x5b9e0f3c;
-        pk_add(gmc(GMC_DST_PO | GMC_PLAIN, k ? BRUSH_32X1 : BRUSH_SOLID, 4, SRCDT_COLOR, ROP_P, SRC_BRUSH));
-        pk_add(po(r, &s));
+        pk_add(gmc(GMC_DST_PO | GMC_PLAIN, k ? BR_32X1 : BR_SOLID, 4, SRCDT_COLOR, ROP_P, SRC_BRUSH));
+        pk_add(po(r, &s, 0));
         if (k) {
             pk_add(0x00000077);
             pk_add(0x00ee0000);
@@ -2058,7 +1952,7 @@ pkt_95h(rr *r)
         } else
             pk_add(0x0000ee00);
         for (int i = 0; i < 4; i++)
-            pk_add(yx(poly_y[i], poly_x[i]));
+            pk_add(yx(poly_x[i], poly_y[i]));
         pk_go(r, OP_POLYLINE);
         settle(r);
         poly_ref(ref, &s, k ? 0x00ee0000 : 0x0000ee00, 0x77, pattern, (int) k);
@@ -2071,29 +1965,29 @@ pkt_98h(rr *r)
 {
     if (!open_case(r, "rreg-2d-pkt-98h",
                    "DDX; Cat 6.2 trace: POLYSCANLINES count, per entry spans, h << 16 | y, xr << 16 | xl, xr out")
-        || !cp(r))
+        || !ring(r))
         return;
     rr_surf s   = canvas(r, 24, 10, 4, 138);
     u32    *ref = ref_of(&s, 138);
     box     all = whole(&s);
-    pk_add(gmc(GMC_DST_PO | GMC_PLAIN, BRUSH_SOLID, 4, SRCDT_COLOR, ROP_P, SRC_BRUSH));
-    pk_add(po(r, &s));
+    pk_add(gmc(GMC_DST_PO | GMC_PLAIN, BR_SOLID, 4, SRCDT_COLOR, ROP_P, SRC_BRUSH));
+    pk_add(po(r, &s, 0));
     pk_add(0x00989898);
     pk_add(3);
     pk_add(2);
-    pk_add(yx(3, 1));
+    pk_add(yx(1, 3));
     pk_add((6u << 16) | 2);
     pk_add((13u << 16) | 10);
     pk_add(0);
-    pk_add(yx(2, 5));
+    pk_add(yx(5, 2));
     pk_add(1);
-    pk_add(yx(2, 6));
+    pk_add(yx(6, 2));
     pk_add((20u << 16) | 4);
     pk_go(r, OP_POLYSCANLINES);
     settle(r);
-    ref_rect(ref, &s, &all, 2, 1, 4, 3, 0x00989898);
-    ref_rect(ref, &s, &all, 10, 1, 3, 3, 0x00989898);
-    ref_rect(ref, &s, &all, 4, 6, 16, 2, 0x00989898);
+    ref_rect_in(ref, &s, &all, 2, 1, 4, 3, 0x00989898);
+    ref_rect_in(ref, &s, &all, 10, 1, 3, 3, 0x00989898);
+    ref_rect_in(ref, &s, &all, 4, 6, 16, 2, 0x00989898);
     rr_compare(r, "three entries one without spans", &s, ref, 0);
 }
 
@@ -2102,26 +1996,26 @@ pkt_98h_latch(rr *r)
 {
     if (!open_case(r, "rreg-2d-pkt-98h-latch",
                    "R128 SDK Tables F-27, F-28: a POLYSCANLINES with settings only latches state for PLY_NEXTSCAN")
-        || !cp(r))
+        || !ring(r))
         return;
     rr_surf s   = canvas(r, 32, 10, 4, 139);
     u32    *ref = ref_of(&s, 139);
     box     c   = { 2, 1, 30, 10 };
-    pk_add(gmc(GMC_DST_PO | GMC_DST_CLIP | GMC_PLAIN, BRUSH_SOLID, 4, SRCDT_COLOR, ROP_P, SRC_BRUSH));
-    pk_add(po(r, &s));
-    pk_add(yx(c.t, c.l));
-    pk_add(yx(c.b, c.r));
+    pk_add(gmc(GMC_DST_PO | GMC_DST_CLIP | GMC_PLAIN, BR_SOLID, 4, SRCDT_COLOR, ROP_P, SRC_BRUSH));
+    pk_add(po(r, &s, 0));
+    pk_add(yx(c.l, c.t));
+    pk_add(yx(c.r, c.b));
     pk_add(0x00139139);
     pk_go(r, OP_POLYSCANLINES);
     settle(r);
     rr_compare(r, "settings only draw nothing", &s, ref, 0);
-    pk_add(yx(3, 2));
+    pk_add(yx(2, 3));
     pk_add((8u << 16) | 0);
     pk_add((40u << 16) | 20);
     pk_go(r, OP_PLY_NEXTSCAN);
     settle(r);
-    ref_rect(ref, &s, &c, 0, 2, 8, 3, 0x00139139);
-    ref_rect(ref, &s, &c, 20, 2, 20, 3, 0x00139139);
+    ref_rect_in(ref, &s, &c, 0, 2, 8, 3, 0x00139139);
+    ref_rect_in(ref, &s, &c, 20, 2, 20, 3, 0x00139139);
     rr_compare(r, "PLY_NEXTSCAN with the latched state", &s, ref, 0);
 }
 
@@ -2130,19 +2024,19 @@ pkt_99h(rr *r)
 {
     if (!open_case(r, "rreg-2d-pkt-99h",
                    "R128 SDK; ati-radeon-2d.md NEXT_CHAR: 99h settings, y << 16 | x, h << 16 | w, then the data")
-        || !cp(r))
+        || !ring(r))
         return;
     {
         rr_surf s   = canvas(r, 32, 12, 4, 140);
         u32    *ref = ref_of(&s, 140);
         box     c   = { 0, 0, 32, 12 };
         rr_pkt0_one(r, DP_SRC_FRGD_CLR, 0x00140140);
-        pk_add(gmc(GMC_DST_PO | GMC_DST_CLIP | GMC_PLAIN, BRUSH_NONE, 4, SRCDT_LEAVE, ROP_S, SRC_HOST));
-        pk_add(po(r, &s));
+        pk_add(gmc(GMC_DST_PO | GMC_DST_CLIP | GMC_PLAIN, BR_NONE, 4, SRCDT_LEAVE, ROP_S, SRC_HOST));
+        pk_add(po(r, &s, 0));
         pk_add(0);
-        pk_add(yx(12, 32));
-        pk_add(yx(2, 3));
-        pk_add(yx(4, 5));
+        pk_add(yx(32, 12));
+        pk_add(yx(3, 2));
+        pk_add(yx(5, 4));
         pk_add(glyph_a[0]);
         pk_go(r, OP_NEXT_CHAR_GMC);
         settle(r);
@@ -2154,12 +2048,12 @@ pkt_99h(rr *r)
         u32    *ref = ref_of(&s, 1401);
         box     c   = { 0, 0, 16, 8 };
         fill_words(hd, 3, 1402);
-        pk_add(gmc(GMC_DST_PO | GMC_DST_CLIP | GMC_PLAIN, BRUSH_NONE, 2, SRCDT_COLOR, ROP_S, SRC_HOST));
-        pk_add(po(r, &s));
+        pk_add(gmc(GMC_DST_PO | GMC_DST_CLIP | GMC_PLAIN, BR_NONE, 2, SRCDT_COLOR, ROP_S, SRC_HOST));
+        pk_add(po(r, &s, 0));
         pk_add(0);
-        pk_add(yx(8, 16));
-        pk_add(yx(1, 2));
-        pk_add(yx(2, 3));
+        pk_add(yx(16, 8));
+        pk_add(yx(2, 1));
+        pk_add(yx(3, 2));
         for (u32 i = 0; i < 3; i++)
             pk_add(hd[i]);
         pk_go(r, OP_NEXT_CHAR_GMC);
@@ -2174,22 +2068,22 @@ pkt_19h(rr *r)
 {
     if (!open_case(r, "rreg-2d-pkt-19h",
                    "XP in-box trace; R128 SDK Table F-30: NEXT_CHAR after a HOSTDATA_BLT with no data, latched state")
-        || !cp(r))
+        || !ring(r))
         return;
     rr_surf s   = canvas(r, 40, 12, 4, 141);
     u32    *ref = ref_of(&s, 141);
     box     all = whole(&s);
-    pk_add(gmc(GMC_DST_PO | GMC_PLAIN, BRUSH_NONE, 4, SRCDT_LEAVE, ROP_S, SRC_HOST));
-    pk_add(po(r, &s));
+    pk_add(gmc(GMC_DST_PO | GMC_PLAIN, BR_NONE, 4, SRCDT_LEAVE, ROP_S, SRC_HOST));
+    pk_add(po(r, &s, 0));
     pk_add(0x00191919);
     pk_add(0);
     pk_go(r, OP_HOSTDATA_BLT);
-    pk_add(yx(2, 3));
-    pk_add(yx(4, 5));
+    pk_add(yx(3, 2));
+    pk_add(yx(5, 4));
     pk_add(glyph_a[0]);
     pk_go(r, OP_NEXT_CHAR);
-    pk_add(yx(5, 12));
-    pk_add(yx(6, 9));
+    pk_add(yx(12, 5));
+    pk_add(yx(9, 6));
     pk_add(glyph_b[0]);
     pk_add(glyph_b[1]);
     pk_go(r, OP_NEXT_CHAR);
@@ -2204,24 +2098,24 @@ pkt_9ah(rr *r)
 {
     if (!open_case(r, "rreg-2d-pkt-9ah",
                    "Cat 6.2 trace; DDX; Linux radeon_state.c: PAINT_MULTI x << 16 | y, w << 16 | h pairs")
-        || !cp(r))
+        || !ring(r))
         return;
     rr_surf s   = canvas(r, 64, 32, 1, 142);
     u32    *ref = ref_of(&s, 142);
     box     all = whole(&s);
-    rr_pkt0_one(r, DEFAULT_PITCH_OFFSET, po(r, &s));
-    rr_pkt0_one(r, DEFAULT_SC_BOTTOM_RIGHT, yx(20, 40));
+    rr_pkt0_one(r, DEFAULT_PITCH_OFFSET, po(r, &s, 0));
+    rr_pkt0_one(r, DEFAULT_SC_BOTTOM_RIGHT, yx(40, 20));
     pk_add(0x72f032d0);
     pk_add(0x06060606);
     pk_add(0);
     pk_add((700u << 16) | 500);
     pk_go(r, OP_PAINT_MULTI);
     settle(r);
-    ref_rect(ref, &s, &all, 0, 0, 40, 20, 0x06);
+    ref_rect_in(ref, &s, &all, 0, 0, 40, 20, 0x06);
     rr_compare(r, "Catalyst's desktop fill to the default scissor", &s, ref, 0);
-    rr_pkt0_one(r, DEFAULT_SC_BOTTOM_RIGHT, yx(32, 64));
-    pk_add(gmc(GMC_DST_PO | GMC_PLAIN, BRUSH_SOLID, 1, SRCDT_COLOR, ROP_P, SRC_BRUSH));
-    pk_add(po(r, &s));
+    rr_pkt0_one(r, DEFAULT_SC_BOTTOM_RIGHT, yx(64, 32));
+    pk_add(gmc(GMC_DST_PO | GMC_PLAIN, BR_SOLID, 1, SRCDT_COLOR, ROP_P, SRC_BRUSH));
+    pk_add(po(r, &s, 0));
     pk_add(0x42);
     pk_add((45u << 16) | 2);
     pk_add((10u << 16) | 5);
@@ -2229,8 +2123,8 @@ pkt_9ah(rr *r)
     pk_add((20u << 16) | 4);
     pk_go(r, OP_PAINT_MULTI);
     settle(r);
-    ref_rect(ref, &s, &all, 45, 2, 10, 5, 0x42);
-    ref_rect(ref, &s, &all, 30, 25, 20, 4, 0x42);
+    ref_rect_in(ref, &s, &all, 45, 2, 10, 5, 0x42);
+    ref_rect_in(ref, &s, &all, 30, 25, 20, 4, 0x42);
     rr_compare(r, "two rectangles", &s, ref, 0);
     rr_pkt0_one(r, DEFAULT_SC_BOTTOM_RIGHT, 0x1fff1fff);
 }
@@ -2240,15 +2134,15 @@ pkt_9bh(rr *r)
 {
     if (!open_case(r, "rreg-2d-pkt-9bh",
                    "Linux r100.c r100_copy_blit: BITBLT_MULTI with all four GMC bits, scissors 1FFF1FFFh, in an IB")
-        || !cp(r))
+        || !ring(r))
         return;
     rr_surf s   = canvas(r, 32, 16, 4, 143);
     rr_surf src = canvas(r, 32, 16, 4, 1431);
     u32    *ref = ref_of(&s, 143);
     box     all = whole(&s);
-    pk_add(gmc(GMC_ALL4 | GMC_PLAIN, BRUSH_NONE, 4, SRCDT_COLOR, ROP_S, SRC_MEM));
-    pk_add(po(r, &src));
-    pk_add(po(r, &s));
+    pk_add(gmc(GMC_ALL4 | GMC_PLAIN, BR_NONE, 4, SRCDT_COLOR, ROP_S, SRC_MEM));
+    pk_add(po(r, &src, 0));
+    pk_add(po(r, &s, 0));
     pk_add(0x1fff1fff);
     pk_add(0);
     pk_add(0x1fff1fff);
@@ -2286,19 +2180,19 @@ trans_blit(rr *r, int no_gmc, u32 fn, u32 seed)
         }
     rr_pkt0_one(r, CLR_CMP_MSK, 0x00ffffff);
     if (no_gmc) {
-        u32 regs[3] = { gmc(GMC_SRC_PO | GMC_DST_PO | GMC_DST_CLIP, BRUSH_NONE, 4, SRCDT_COLOR, ROP_S, SRC_MEM),
-                        po(r, &src), po(r, &s) };
+        u32 regs[3] = { gmc(GMC_SRC_PO | GMC_DST_PO | GMC_DST_CLIP, BR_NONE, 4, SRCDT_COLOR, ROP_S, SRC_MEM),
+                        po(r, &src, 0), po(r, &s, 0) };
         rr_pkt0_one(r, DP_GUI_MASTER_CNTL, regs[0]);
         rr_pkt0_one(r, SRC_PITCH_OFFSET, regs[1]);
         rr_pkt0_one(r, DST_PITCH_OFFSET, regs[2]);
         rr_pkt0_one(r, SC_TOP_LEFT, 0);
-        rr_pkt0_one(r, SC_BOTTOM_RIGHT, yx(c.b, c.r));
+        rr_pkt0_one(r, SC_BOTTOM_RIGHT, yx(c.r, c.b));
     } else {
-        pk_add(gmc(GMC_SRC_PO | GMC_DST_PO | GMC_DST_CLIP, BRUSH_NONE, 4, SRCDT_COLOR, ROP_S, SRC_MEM));
-        pk_add(po(r, &src));
-        pk_add(po(r, &s));
+        pk_add(gmc(GMC_SRC_PO | GMC_DST_PO | GMC_DST_CLIP, BR_NONE, 4, SRCDT_COLOR, ROP_S, SRC_MEM));
+        pk_add(po(r, &src, 0));
+        pk_add(po(r, &s, 0));
         pk_add(0);
-        pk_add(yx(c.b, c.r));
+        pk_add(yx(c.r, c.b));
     }
     pk_add(0x01000000 | fn);
     pk_add(key);
@@ -2319,7 +2213,7 @@ pkt_9ch(rr *r)
 {
     if (!open_case(r, "rreg-2d-pkt-9ch",
                    "Cat 6.11 trace; R128 drivers: TRANS_BITBLT CLR_CMP_CNTL, keys, src, dst, size; x in [29:16]")
-        || !cp(r))
+        || !ring(r))
         return;
     trans_blit(r, 0, 4, 1440);
     trans_blit(r, 0, 5, 1443);
@@ -2330,19 +2224,19 @@ pkt_1dh(rr *r)
 {
     if (!open_case(r, "rreg-2d-pkt-1dh",
                    "R128 SDK Table F-38: PLY_NEXTSCAN h << 16 | top, then end << 16 | start dashes, latched state")
-        || !cp(r))
+        || !ring(r))
         return;
     rr_surf s   = canvas(r, 24, 10, 2, 146);
     u32    *ref = ref_of(&s, 146);
     box     all = whole(&s);
     mm_fill(r, &s, 0x1d1d);
-    pk_add(yx(2, 3));
+    pk_add(yx(3, 2));
     pk_add((7u << 16) | 2);
     pk_add((21u << 16) | 11);
     pk_go(r, OP_PLY_NEXTSCAN);
     settle(r);
-    ref_rect(ref, &s, &all, 2, 3, 5, 2, 0x1d1d);
-    ref_rect(ref, &s, &all, 11, 3, 10, 2, 0x1d1d);
+    ref_rect_in(ref, &s, &all, 2, 3, 5, 2, 0x1d1d);
+    ref_rect_in(ref, &s, &all, 11, 3, 10, 2, 0x1d1d);
     rr_compare(r, "two dashes two rows high", &s, ref, 0);
 }
 
@@ -2351,36 +2245,36 @@ pkt_1eh(rr *r)
 {
     if (!open_case(r, "rreg-2d-pkt-1eh",
                    "DDX; XP in-box trace (T19.4): SET_SCISSORS writes SC_TOP_LEFT and SC_BOTTOM_RIGHT, nothing else")
-        || !cp(r))
+        || !ring(r))
         return;
     rr_surf s   = canvas(r, 32, 16, 4, 147);
     u32    *ref = ref_of(&s, 147);
     box     all = whole(&s), c = { 4, 2, 12, 6 };
-    rr_pkt0_one(r, DEFAULT_SC_BOTTOM_RIGHT, yx(16, 32));
-    pk_add(yx(c.t, c.l));
-    pk_add(yx(c.b, c.r));
+    rr_pkt0_one(r, DEFAULT_SC_BOTTOM_RIGHT, yx(32, 16));
+    pk_add(yx(c.l, c.t));
+    pk_add(yx(c.r, c.b));
     pk_go(r, OP_SET_SCISSORS);
     settle(r);
     rr_check(r, "SC_LEFT", 4, rd(r, SC_LEFT));
     rr_check(r, "SC_TOP", 2, rd(r, SC_TOP));
     rr_check(r, "SC_RIGHT", 12, rd(r, SC_RIGHT));
     rr_check(r, "SC_BOTTOM", 6, rd(r, SC_BOTTOM));
-    rr_check(r, "DEFAULT_SC_BOTTOM_RIGHT kept", yx(16, 32), rd(r, DEFAULT_SC_BOTTOM_RIGHT));
-    pk_add(gmc(GMC_DST_PO | GMC_PLAIN, BRUSH_SOLID, 4, SRCDT_COLOR, ROP_P, SRC_BRUSH));
-    pk_add(po(r, &s));
+    rr_check(r, "DEFAULT_SC_BOTTOM_RIGHT kept", yx(32, 16), rd(r, DEFAULT_SC_BOTTOM_RIGHT));
+    pk_add(gmc(GMC_DST_PO | GMC_PLAIN, BR_SOLID, 4, SRCDT_COLOR, ROP_P, SRC_BRUSH));
+    pk_add(po(r, &s, 0));
     pk_add(0x001e1e1e);
     pk_add(0);
     pk_add((100u << 16) | 100);
     pk_go(r, OP_PAINT_MULTI);
     settle(r);
-    ref_rect(ref, &s, &all, 0, 0, 32, 16, 0x001e1e1e);
+    ref_rect_in(ref, &s, &all, 0, 0, 32, 16, 0x001e1e1e);
     rr_compare(r, "GMC 3 clear takes the default scissor", &s, ref, 0);
-    mm_op(r, gmc(GMC_DST_PO | GMC_DST_CLIP | GMC_CMP_DIS, BRUSH_SOLID, 4, SRCDT_COLOR, ROP_P, SRC_BRUSH), &s);
+    mm_op(r, gmc(GMC_DST_PO | GMC_DST_CLIP | GMC_CMP_DIS, BR_SOLID, 4, SRCDT_COLOR, ROP_P, SRC_BRUSH), &s);
     fifo(r, 1);
     wr(r, DP_BRUSH_FRGD_CLR, 0x00e1e1e1);
     start_rect(r, 0, 0, 32, 16);
     settle(r);
-    ref_rect(ref, &s, &c, 0, 0, 32, 16, 0x00e1e1e1);
+    ref_rect_in(ref, &s, &c, 0, 0, 32, 16, 0x00e1e1e1);
     rr_compare(r, "GMC 3 set takes SET_SCISSORS's rectangle", &s, ref, 0);
 }
 
@@ -2389,7 +2283,7 @@ pkt_2ch(rr *r)
 {
     if (!open_case(r, "rreg-2d-pkt-2ch",
                    "R5xx guide 6.2.2.12; XP in-box trace (T19.2): LOAD_PALETTE SCALE_DATATYPE 1 (16) or 2 (256), from index 0")
-        || !cp(r))
+        || !ring(r))
         return;
     rr_surf idx = index_surface(r);
     rr_surf d   = canvas(r, 16, 16, 2, 148);
@@ -2430,9 +2324,9 @@ latch(rr *r, u32 g, const rr_surf *src, const rr_surf *dst, u32 brush)
 {
     rr_pkt0_one(r, DP_GUI_MASTER_CNTL, g);
     if (g & GMC_SRC_PO)
-        rr_pkt0_one(r, SRC_PITCH_OFFSET, po(r, src));
+        rr_pkt0_one(r, SRC_PITCH_OFFSET, po(r, src, 0));
     if (g & GMC_DST_PO)
-        rr_pkt0_one(r, DST_PITCH_OFFSET, po(r, dst));
+        rr_pkt0_one(r, DST_PITCH_OFFSET, po(r, dst, 0));
     rr_pkt0_one(r, DP_BRUSH_FRGD_CLR, brush);
 }
 
@@ -2443,19 +2337,19 @@ no_gmc(rr *r, u32 op)
     rr_surf src = canvas(r, 32, 16, 4, 1590 + op);
     u32    *ref = ref_of(&s, 1490 + op);
     box     all = whole(&s);
-    u32     fill = gmc(GMC_DST_PO | GMC_PLAIN, BRUSH_SOLID, 4, SRCDT_COLOR, ROP_P, SRC_BRUSH);
-    u32     copy = gmc(GMC_SRC_PO | GMC_DST_PO | GMC_PLAIN, BRUSH_NONE, 4, SRCDT_COLOR, ROP_S, SRC_MEM);
+    u32     fill = gmc(GMC_DST_PO | GMC_PLAIN, BR_SOLID, 4, SRCDT_COLOR, ROP_P, SRC_BRUSH);
+    u32     copy = gmc(GMC_SRC_PO | GMC_DST_PO | GMC_PLAIN, BR_NONE, 4, SRCDT_COLOR, ROP_S, SRC_MEM);
     u32     c    = 0x00100000 | op;
 
     switch (op) {
         case 0x11:
             latch(r, fill, &src, &s, c);
-            pk_add(yx(1, 2));
-            pk_add(yx(5, 9));
-            pk_add(yx(8, 12));
-            pk_add(yx(14, 30));
-            ref_rect(ref, &s, &all, 2, 1, 7, 4, c);
-            ref_rect(ref, &s, &all, 12, 8, 18, 6, c);
+            pk_add(corner(2, 1));
+            pk_add(corner(9, 5));
+            pk_add(corner(12, 8));
+            pk_add(corner(30, 14));
+            ref_rect_in(ref, &s, &all, 2, 1, 7, 4, c);
+            ref_rect_in(ref, &s, &all, 12, 8, 18, 6, c);
             break;
         case 0x12:
         case 0x1b:
@@ -2474,23 +2368,23 @@ no_gmc(rr *r, u32 op)
         case 0x13:
             {
                 static const glyph g[2] = { { 2, 6, 5, 4, glyph_a }, { 7, 5, 9, 5, glyph_b } };
-                latch(r, gmc(GMC_DST_PO | GMC_DST_CLIP | GMC_PLAIN, BRUSH_NONE, 4, SRCDT_LEAVE, ROP_S, SRC_HOST), &src,
+                latch(r, gmc(GMC_DST_PO | GMC_DST_CLIP | GMC_PLAIN, BR_NONE, 4, SRCDT_LEAVE, ROP_S, SRC_HOST), &src,
                       &s, c);
                 rr_pkt0_one(r, SC_TOP_LEFT, 0);
-                rr_pkt0_one(r, SC_BOTTOM_RIGHT, yx(16, 32));
+                rr_pkt0_one(r, SC_BOTTOM_RIGHT, yx(32, 16));
                 pk_add(c);
-                pk_add(yx(9, 4));
+                pk_add(yx(4, 9));
                 text_body(g, 2);
                 text_ref(ref, &s, &all, 4, 9, g, 2, c);
                 break;
             }
         case 0x14:
             fill_words(hd, 15, 1514);
-            latch(r, gmc(GMC_DST_PO | GMC_PLAIN, BRUSH_NONE, 4, SRCDT_COLOR, ROP_S, SRC_HOST_B), &src, &s, c);
+            latch(r, gmc(GMC_DST_PO | GMC_PLAIN, BR_NONE, 4, SRCDT_COLOR, ROP_S, SRC_HOST_B), &src, &s, c);
             pk_add(0);
             pk_add(0);
-            pk_add(yx(2, 3));
-            pk_add(yx(3, 5));
+            pk_add(yx(3, 2));
+            pk_add(yx(5, 3));
             pk_add(15);
             for (u32 i = 0; i < 15; i++)
                 pk_add(hd[i]);
@@ -2499,18 +2393,18 @@ no_gmc(rr *r, u32 op)
         case 0x15:
             latch(r, fill, &src, &s, c);
             for (int i = 0; i < 4; i++)
-                pk_add(yx(poly_y[i], poly_x[i]));
+                pk_add(yx(poly_x[i], poly_y[i]));
             poly_ref(ref, &s, c, 0, 0, 0);
             break;
         case 0x18:
             latch(r, fill, &src, &s, c);
             pk_add(1);
             pk_add(2);
-            pk_add(yx(4, 3));
+            pk_add(yx(3, 4));
             pk_add((9u << 16) | 2);
             pk_add((20u << 16) | 14);
-            ref_rect(ref, &s, &all, 2, 3, 7, 4, c);
-            ref_rect(ref, &s, &all, 14, 3, 6, 4, c);
+            ref_rect_in(ref, &s, &all, 2, 3, 7, 4, c);
+            ref_rect_in(ref, &s, &all, 14, 3, 6, 4, c);
             break;
         case 0x1a:
             latch(r, fill, &src, &s, c);
@@ -2518,8 +2412,8 @@ no_gmc(rr *r, u32 op)
             pk_add((7u << 16) | 4);
             pk_add((12u << 16) | 8);
             pk_add((15u << 16) | 5);
-            ref_rect(ref, &s, &all, 2, 1, 7, 4, c);
-            ref_rect(ref, &s, &all, 12, 8, 15, 5, c);
+            ref_rect_in(ref, &s, &all, 2, 1, 7, 4, c);
+            ref_rect_in(ref, &s, &all, 12, 8, 15, 5, c);
             break;
         default:
             return;
@@ -2548,7 +2442,7 @@ pkt_no_gmc(rr *r)
         { "rreg-2d-pkt-1ch", 0x1c, "R128 headers; R5xx guide: 1Ch TRANS_BITBLT, no GMC, latched state" },
     };
     for (u32 i = 0; i < sizeof(forms) / sizeof(forms[0]); i++) {
-        if (!open_case(r, forms[i].id, forms[i].source) || !cp(r))
+        if (!open_case(r, forms[i].id, forms[i].source) || !ring(r))
             continue;
         if (forms[i].op == 0x1c)
             trans_blit(r, 1, 4, 1570);
@@ -2582,15 +2476,15 @@ engine_time(rr *r)
 {
     if (!open_case(r, "rreg-2d-engine-time",
                    "ati-radeon-cp.md Timing: 2D bytes = pixels x bytes x (1 + source read + destination read) at the MC rate")
-        || !cp(r))
+        || !ring(r))
         return;
     rr_surf a = rr_surface(r, 1024, 256, 4, 64), b = rr_surface(r, 1024, 256, 4, 64);
     u32     n = 128, t[4];
     static const u32 rops[4] = { ROP_P, ROP_DPX, ROP_S, ROP_DSX };
     for (u32 k = 0; k < 4; k++) {
         if (k < 2) {
-            pk_add(gmc(GMC_DST_PO | GMC_PLAIN, BRUSH_SOLID, 4, SRCDT_COLOR, rops[k], SRC_BRUSH));
-            pk_add(po(r, &a));
+            pk_add(gmc(GMC_DST_PO | GMC_PLAIN, BR_SOLID, 4, SRCDT_COLOR, rops[k], SRC_BRUSH));
+            pk_add(po(r, &a, 0));
             pk_add(0x00202020);
             for (u32 i = 0; i < n; i++) {
                 pk_add(0);
@@ -2598,9 +2492,9 @@ engine_time(rr *r)
             }
             t[k] = timed(r, OP_PAINT_MULTI);
         } else {
-            pk_add(gmc(GMC_SRC_PO | GMC_DST_PO | GMC_PLAIN, BRUSH_NONE, 4, SRCDT_COLOR, rops[k], SRC_MEM));
-            pk_add(po(r, &b));
-            pk_add(po(r, &a));
+            pk_add(gmc(GMC_SRC_PO | GMC_DST_PO | GMC_PLAIN, BR_NONE, 4, SRCDT_COLOR, rops[k], SRC_MEM));
+            pk_add(po(r, &b, 0));
+            pk_add(po(r, &a, 0));
             for (u32 i = 0; i < n; i++) {
                 pk_add(0);
                 pk_add(0);
@@ -2630,11 +2524,11 @@ width_bw(rr *r)
     rr_note(r, "the M6 RRG has no DST_WIDTH_BW: pixels matching the Rage 128's 9x5 fill are logged, of 288");
     mm_fill(r, &s, 0x00b1b2b3);
     fifo(r, 3);
-    wr(r, DST_Y_X, yx(3, 2));
+    wr(r, DST_Y_X, yx(2, 3));
     wr(r, DST_HEIGHT, 5);
     wr(r, DST_WIDTH_BW, 9);
     settle(r);
-    ref_rect(ref, &s, &all, 2, 3, 9, 5, 0x00b1b2b3);
+    ref_rect_in(ref, &s, &all, 2, 3, 9, 5, 0x00b1b2b3);
     rr_info(r, "pixels as the Rage 128 fill", 288 - differ(r, &s, ref));
 }
 
@@ -2653,7 +2547,7 @@ hostdata_dir(rr *r)
         u32     sum = 0, colour = k == 2, n = colour ? 16 : 4;
         fill_words(hd, n, 915 + k);
         mm_op(r,
-              gmc(GMC_DST_PO | GMC_DST_CLIP | GMC_PLAIN, BRUSH_NONE, 4, colour ? SRCDT_COLOR : SRCDT_MONO, ROP_S,
+              gmc(GMC_DST_PO | GMC_DST_CLIP | GMC_PLAIN, BR_NONE, 4, colour ? SRCDT_COLOR : SRCDT_MONO, ROP_S,
                   SRC_HOST),
               &s);
         fifo(r, 3);
@@ -2690,7 +2584,7 @@ hostdata_clut_rows(rr *r)
         box     all = whole(&s);
         u32     v   = 0;
         fill_words(hd, 4, 945 + k);
-        mm_op(r, gmc(GMC_DST_PO | GMC_PLAIN, BRUSH_NONE, 4, SRCDT_MONO, ROP_S, 5 + k), &s);
+        mm_op(r, gmc(GMC_DST_PO | GMC_PLAIN, BR_NONE, 4, SRCDT_MONO, ROP_S, 5 + k), &s);
         fifo(r, 2);
         wr(r, DP_SRC_FRGD_CLR, 0x00ff0000);
         wr(r, DP_SRC_BKGD_CLR, 0x000000ff);

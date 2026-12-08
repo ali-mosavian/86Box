@@ -12,8 +12,7 @@
    chapter's (xf86-video-ati legacy_crtc.c, Mesa commit 4837ea30). Host data, colour compare, the CLUT, lines and the
    2D packets themselves are rreg_2dpkt.c's rows; this block sends HOSTDATA_BLT and LOAD_PALETTE only to feed the
    sources it is about. */
-#include "rreg.h"
-#include "rreg_regs.h"
+#include "rreg_2d.h"
 
 /* ---- registers only this block uses (M6 RRG; DDX and Linux radeon_reg.h) ---- */
 
@@ -25,100 +24,22 @@
 
 #define DST_OFFSET               0x1404
 #define DST_PITCH                0x1408
-#define SRC_X                    0x1414
-#define SRC_Y                    0x1418
-#define DST_X                    0x141c
-#define DST_Y                    0x1420
-#define SRC_PITCH_OFFSET         0x1428
-#define DST_PITCH_OFFSET         0x142c
-#define SRC_Y_X                  0x1434
-#define DST_Y_X                  0x1438
-#define DST_HEIGHT_WIDTH         0x143c
-#define DP_GUI_MASTER_CNTL       0x146c
-#define BRUSH_Y_X                0x1474
-#define DP_BRUSH_BKGD_CLR        0x1478
-#define DP_BRUSH_FRGD_CLR        0x147c
 #define SRC_OFFSET               0x15ac
 #define SRC_PITCH                0x15b0
-#define CLR_CMP_CNTL             0x15c0
-#define CLR_CMP_CLR_SRC          0x15c4
-#define CLR_CMP_CLR_DST          0x15c8
-#define CLR_CMP_MSK              0x15cc
-#define DP_SRC_FRGD_CLR          0x15d8
-#define DP_SRC_BKGD_CLR          0x15dc
-#define SC_LEFT                  0x1640
-#define SC_RIGHT                 0x1644
-#define SC_TOP                   0x1648
-#define SC_BOTTOM                0x164c
 #define SRC_SC_RIGHT             0x1654
 #define SRC_SC_BOTTOM            0x165c
-#define AUX_SC_CNTL              0x1660 /* DDX 6.9.0; AUX1 at 1664h, AUX2 at 1674h, AUX3 at 1684h: LEFT, RIGHT, TOP, BOTTOM */
 #define AUX1_SC_LEFT             0x1664
-#define DP_CNTL                  0x16c0
 #define DP_DATATYPE              0x16c4
 #define DP_MIX                   0x16c8
-#define DP_WRITE_MSK             0x16cc
-#define DP_CNTL_XDIR_YDIR_YMAJOR 0x16d0
 #define DEFAULT2_SC_BOTTOM_RIGHT 0x16dc
-#define DEFAULT_PITCH_OFFSET     0x16e0
 #define R128_DEFAULT_PITCH       0x16e4 /* the Rage 128's DEFAULT_PITCH; the M6 RRG has no 16E4h */
-#define DEFAULT_SC_BOTTOM_RIGHT  0x16e8
-#define SC_TOP_LEFT              0x16ec
-#define SC_BOTTOM_RIGHT          0x16f0
 #define SRC_SC_BOTTOM_RIGHT      0x16f4
 #define DEFAULT2_PITCH_OFFSET    0x16f8
 #define DST_TILE                 0x1700
 #define SRC_TILE                 0x1704
-#define HOST_DATA0               0x17c0
-#define HOST_DATA_LAST           0x17e0
-#define RB2D_DSTCACHE_MODE       0x3428
 
-#define CMDFIFO_AVAIL      0x7f       /* RBBM_STATUS [6:0] */
 #define HOST_BIG_ENDIAN_EN 0x20000000 /* DP_DATATYPE [29], DDX radeon_reg.h */
 #define BYTE_PIX_ORDER     0x40000000 /* DP_DATATYPE [30] */
-
-/* DP_GUI_MASTER_CNTL (M6 RRG pp. 2-93 to 2-95; DDX radeon_reg.h) */
-#define GMC_SRC_PO      0x00000001u
-#define GMC_DST_PO      0x00000002u
-#define GMC_SRC_CLIP    0x00000004u
-#define GMC_DST_CLIP    0x00000008u
-#define GMC_BRUSH(b)    ((u32) (b) << 4)
-#define GMC_DST_DT(d)   ((u32) (d) << 8)
-#define GMC_SRC_DT(s)   ((u32) (s) << 12) /* 0 mono fg/bg, 1 mono fg/leave, 3 colour */
-#define GMC_BYTE_LSB    0x00004000u
-#define GMC_DEFAULT_SEL 0x00008000u
-#define GMC_ROP(op)     ((u32) (op) << 16)
-#define GMC_SRC_MEM     0x02000000u
-#define GMC_SRC_HOST    0x03000000u
-#define GMC_SRC_DT2     0x08000000u
-#define GMC_CMP_DIS     0x10000000u
-#define GMC_AUX_DIS     0x20000000u
-#define GMC_WRM_DIS     0x40000000u
-#define GMC_LD_BRUSH_YX 0x80000000u
-
-/* brush types (GMC [7:4]) */
-#define BR_8X8       0
-#define BR_8X8_LA    1
-#define BR_8X1       2
-#define BR_8X1_LA    3
-#define BR_1X8       4
-#define BR_1X8_LA    5
-#define BR_32X1      6
-#define BR_32X1_LA   7
-#define BR_32X32     8
-#define BR_32X32_LA  9
-#define BR_8X8_COLOR 10
-#define BR_8X1_COLOR 11
-#define BR_1X8_COLOR 12
-#define BR_SOLID     13
-#define BR_SOLID_LN  14
-#define BR_NONE      15
-
-/* type-3 opcodes (DDX radeon_reg.h) */
-#define OP_LOAD_PALETTE 0x2c
-#define OP_HOSTDATA_BLT 0x94
-#define OP_PAINT_MULTI  0x9a
-#define OP_BITBLT_MULTI 0x9b
 
 #define GART_MC 0x10000000u /* where the cases put the PCI GART, above video memory */
 
@@ -152,36 +73,10 @@ mw(rr *r, u32 reg, u32 v)
     wr(r, reg, v);
 }
 
-static int
-ring(rr *r)
-{
-    if (rr_cp_start(r, 4096))
-        return 1;
-    rr_skip(r, "CP did not start");
-    return 0;
-}
-
-/* The ring read, the 2D cache flushed and the engines idle: then video memory holds the result. */
-static void
-settle(rr *r)
-{
-    if (r->cp_on)
-        rr_cp_wait(r, 2000);
-    rr_flush_idle(r);
-    fifo_free = 0;
-}
-
 static void
 t0(rr *r, u32 reg, u32 v)
 {
     rr_pkt0_one(r, reg, v);
-}
-
-/* x [13:0], y [29:16]: the _Y_X order (M6 RRG p. 2-92) */
-static u32
-yx(s32 x, s32 y)
-{
-    return (((u32) y & 0x3fff) << 16) | ((u32) x & 0x3fff);
 }
 
 /* PAINT_MULTI (9Ah): the GMC, the setup dwords it asks for and the brush data, then x << 16 | y, w << 16 | h. */
@@ -209,19 +104,6 @@ blit(rr *r, u32 gmc, const u32 *set, u32 n, u32 sx, u32 sy, u32 dx, u32 dy, u32 
     b[k++] = (dx << 16) | dy;
     b[k++] = (w << 16) | h;
     rr_pkt3(r, OP_BITBLT_MULTI, k, b);
-}
-
-/* A surface's packed pitch-offset: [21:0] MC offset >> 10, [29:22] pitch / 64, [31:30] tiling (M6 RRG p. 2-91). */
-static u32
-po(rr *r, const rr_surf *s, u32 tile)
-{
-    return (tile << 30) | ((s->pitch >> 6) << 22) | ((rr_mc(r, s->off) >> 10) & 0x3fffff);
-}
-
-static u32
-dt_of(u32 bytes)
-{
-    return bytes == 1 ? 2 : bytes == 2 ? 4 : bytes == 3 ? 5 : 6;
 }
 
 /* What the block found and puts back at its end: the surfaces and the default scissor. */
@@ -319,12 +201,6 @@ static u32
 seedv(u32 x, u32 y, u32 seed)
 {
     return mix((y << 16) ^ x ^ (seed * 0x9e3779b9u) ^ 0x5bd1e995u);
-}
-
-static u32
-pxmask(u32 bytes)
-{
-    return bytes >= 4 ? 0xffffffffu : bytes == 3 ? 0xffffffu : bytes == 2 ? 0xffffu : 0xffu;
 }
 
 static void
