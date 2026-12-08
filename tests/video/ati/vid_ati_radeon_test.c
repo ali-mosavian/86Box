@@ -4034,6 +4034,22 @@ dstcache_mode_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* DSTCACHE_CTLSTAT (1714h) and RB2D_DSTCACHE_CTLSTAT (342Ch): Fh flushes
+   and frees the 2D destination cache and DC_BUSY [31] reads 1 until that
+   is done, which radeonfb polls (DDX radeon_reg.h; Linux radeonfb
+   radeon_engine_flush). The model keeps no cache: both read 0, DC_BUSY
+   clear, after a write of 8000000Fh. */
+static void
+dstcache_ctlstat_tests(void)
+{
+    open_decoded(NULL);
+    wr(0x1714, 0x8000000f);
+    wr(0x342c, 0x8000000f);
+    CHECK(rd(0x1714) == 0);
+    CHECK(rd(0x342c) == 0);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* DP_DATATYPE [29] HOST_BIG_ENDIAN_EN reverses the bytes of each 32 bpp
    host-data pixel and swaps those of each 16 bpp one (RAGE 128 VR/GL
    Register Reference Manual: DP_DATATYPE, p. 7-36), and leaves 8 bpp
@@ -7408,6 +7424,7 @@ main(void)
     brush_14_tests();
     brush_8x8_order_tests();
     dstcache_mode_tests();
+    dstcache_ctlstat_tests();
     smalltext_tests();
     trans_blit_tests();
     mpeg_tests();

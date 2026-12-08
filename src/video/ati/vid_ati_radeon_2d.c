@@ -81,6 +81,9 @@
  *            is where a 32x1 pattern starts, as the DDX's dashed lines
  *            write it after START, and goes on past each line
  *            (modeled).
+ *          - No destination cache is kept: DSTCACHE_CTLSTAT and
+ *            RB2D_DSTCACHE_CTLSTAT read 0, DC_BUSY [31] clear, so a
+ *            driver's flush and poll [8] ends at once.
  *
  *          The command processor runs packets as they are fetched
  *          (vid_ati_radeon_cp.c), so an operation is drawn at its packet
@@ -105,9 +108,10 @@
  *              DST_LINE_PATCOUNT (pp. 2-114 to 2-115), DP_CNTL and
  *              DP_DATATYPE (pp. 2-116 to 2-117), DST_TILE and SRC_TILE
  *              (pp. 2-119 to 2-120), SRC_CLUT_ADDRESS to
- *              SRC_CLUT_DATA_RD (p. 2-120).
+ *              SRC_CLUT_DATA_RD (p. 2-120), DSTCACHE_CTLSTAT (p. 2-123).
  *
- *          [2] xf86-video-ati, radeon_reg.h (DP_DST_TILE_*) and
+ *          [2] xf86-video-ati, radeon_reg.h (DP_DST_TILE_*,
+ *              RB2D_DSTCACHE_CTLSTAT and DSTCACHE_CTLSTAT) and
  *              radeon_accelfuncs.c (RADEONAccelInit,
  *              RADEONSetupForMono8x8PatternFill, RADEONSetClippingRectangle,
  *              RADEONSetTransparency, RADEONSubsequentSolidTwoPointLine,
@@ -132,6 +136,10 @@
  *              driver ati2dvag's brush realisation and GMC templates
  *              (520030F0h to 520036F0h), the miniport ati2mtag's chip
  *              family table (decompiled).
+ *
+ *          [8] Linux, drivers/video/fbdev/aty/radeon_base.c
+ *              (radeon_engine_flush: DSTCACHE_CTLSTAT Fh, then a poll of
+ *              DC_BUSY).
  *
  * Authors: Ali Mosavian
  *
@@ -168,11 +176,13 @@
 #define DST_LINE_END             0x1604
 #define DST_LINE_PATCOUNT        0x1608
 #define DSTCACHE_MODE            0x1710
+#define DSTCACHE_CTLSTAT         0x1714
 #define RBBM_GUICNTL             0x172c
 #define SRC_CLUT_ADDRESS         0x1780
 #define SRC_CLUT_DATA            0x1784
 #define SRC_CLUT_DATA_RD         0x1788
 #define RB2D_DSTCACHE_MODE       0x3428
+#define RB2D_DSTCACHE_CTLSTAT    0x342c
 
 #define OP_LOAD_PALETTE          0x2c
 
@@ -565,9 +575,12 @@ static const ati_regs_block_t twod_blocks[] = {
 /* What the engine keeps but does not act on: the second default
    surface and scissor, which no driver traced so far uses, and the
    destination cache's modes, RB2D_DSTCACHE_MODE 300h after POST on an
-   RV100 (a radeontool dump [6]; the video BIOS leaves it alone); and
-   what the engine reads as it draws: the source and destination byte
-   swaps (radeon_2d_window) and RBBM_GUICNTL, whose host-data swap
+   RV100 (a radeontool dump [6]; the video BIOS leaves it alone); the
+   cache's controls, DSTCACHE_CTLSTAT and RB2D_DSTCACHE_CTLSTAT, whose
+   Fh flushes and frees it and whose DC_BUSY [31] drivers poll until it
+   clears [2][8]: with no cache kept, both read 0; and what the engine
+   reads as it draws: the source and destination byte swaps
+   (radeon_2d_window) and RBBM_GUICNTL, whose host-data swap
    radeon_2d_host_word reads at each host-data write. */
 static const ati_regs_def_t twod_defs[] = {
     { DEFAULT2_SC_BOTTOM_RIGHT, 0,     0x3fff3fff },
@@ -576,6 +589,8 @@ static const ati_regs_def_t twod_defs[] = {
     { DP_SRC_ENDIAN,            0,     0x00000003 },
     { DSTCACHE_MODE,            0,     0xffffffff },
     { RB2D_DSTCACHE_MODE,       0x300, 0xffffffff },
+    { DSTCACHE_CTLSTAT,         0,     0          },
+    { RB2D_DSTCACHE_CTLSTAT,    0,     0          },
     { RBBM_GUICNTL,             0,     0x00000003 },
 };
 
