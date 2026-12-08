@@ -1490,6 +1490,739 @@ static void s_17(nvc *n, int phase)
     nvc_case_end(n, 0);
 }
 
+/* ---- the words NVIDIA's drivers send where the model differs (GAPS rows D1-D16) ----
+
+   Each case sends the words of the driver function its comment names (XP 29.57 nv4_disp and nv4_mini, the NT4
+   nv3_disp, Win98 5.32 nvopengl and Linux 71.86), so a failure here is one a driver meets. */
+
+/* M2MF with the FORMAT values of XP's vppConvert (0201h luma and 0401h chroma into YUY2, 0102h luma out of YUY2) and
+   vppColourControl (0102h, 0202h), pushed as their 30Ch-328h run. FORMAT is the input increment [7:0] and the output
+   increment [15:8]; LINE_LENGTH_IN counts the bytes moved (vppConvert sends the width with 0102h), so byte x of a line
+   goes from OFFSET_IN + x × in to OFFSET_OUT + x × out and the bytes between stay (vppConvert fills Y, U and V of one
+   buffer in three passes). */
+static void case_m2mf_format(nvc *n, u32 format, u32 out_phase, const char *what)
+{
+    static nvc_target t;
+    static u8         bytes[32 * 6];
+    u32               in_inc = format & 0xFF, out_inc = format >> 8 & 0xFF, len = 12, rows = 6, pitch_in = 32;
+    u32               words[8], h, src, i, x, y;
+    nvc_case_begin(n, "39-m2mf-fmt%04X-%s", format, what);
+    nvc_target_init(n, &t, NVC_S_Y8, 64, 8, 0x11);
+    for (i = 0; i < sizeof(bytes); i++)
+        bytes[i] = (u8) (i * 7 + 3);
+    src = nvc_vram_alloc(n, sizeof(bytes), 64);
+    nvc_vram_write(n, src, bytes, sizeof(bytes));
+    h = nvc_object_get(n, 0x39, 0);
+    if (!h) {
+        nvc_case_skip(n, "class refused");
+        return;
+    }
+    nvc_use(n, AUX, h);
+    nvc_m(n, AUX, 0x184, n->vram.handle);
+    nvc_m(n, AUX, 0x188, n->vram.handle);
+    words[0] = src;
+    words[1] = t.offset + t.pitch + 2 + out_phase;
+    words[2] = pitch_in;
+    words[3] = t.pitch;
+    words[4] = len;
+    words[5] = rows;
+    words[6] = format;
+    words[7] = 0; /* BUFFER_NOTIFY */
+    nvc_mv(n, AUX, 0x30C, words, 8);
+    nvc_sync(n, AUX, "copy");
+    for (y = 0; y < rows; y++)
+        for (x = 0; x < len; x++)
+            nvc_ref_raw(&t, (int) (2 + out_phase + x * out_inc), (int) (1 + y), bytes[y * pitch_in + x * in_inc]);
+    nvc_case_end(n, &t);
+}
+
+/* XP's 8-bit desktop: bltSlowStoVBlt sets 57h's COLOR to the key ORed with FF00h at one byte per pixel (FFFF0000h at
+   two, FF000000h at four), so a Y8 key carries its alpha in [15:8] (X16A8Y8). The source pixels equal to the key
+   leave the destination alone. */
+static void case_blit_key8(nvc *n, u32 cls)
+{
+    const cls_info *ci = info(cls);
+    static nvc_target t;
+    static u32      src[32 * 32];
+    nvc_pipe        p;
+    u32             key, h;
+    int             x, y;
+    nvc_case_begin(n, "%02X-blit-s1-key", cls);
+    nvc_target_init(n, &t, NVC_S_Y8, 32, 32, 0);
+    nvc_target_pattern(n, &t);
+    nvc_copy(src, t.ref, sizeof(src));
+    nvc_pipe_init(&p);
+    key = src[4]; /* the pattern's second value, 31h */
+    h   = nvc_object_get(n, 0x57, 0);
+    if (h) {
+        nvc_use(n, CTX, h);
+        nvc_m(n, CTX, 0x300, 3);
+        nvc_m(n, CTX, 0x304, key | 0xFF00u);
+    }
+    p.key      = 1;
+    p.key_argb = key;
+    if (surfaces(n, ci, &t, t.offset) || !draw_object(n, cls, W_KEY)) {
+        nvc_case_skip(n, "class or context refused");
+        return;
+    }
+    nvc_m(n, OBJ, 0x2FC, 3);
+    nvc_m(n, OBJ, 0x300, 2u << 16 | 1);
+    nvc_m(n, OBJ, 0x304, 14u << 16 | 15);
+    nvc_m(n, OBJ, 0x308, 15u << 16 | 13);
+    nvc_sync(n, OBJ, "blit");
+    for (y = 0; y < 15; y++)
+        for (x = 0; x < 13; x++)
+            nvc_ref_plot(&t, &p, 15 + x, 14 + y, nvc_decode(NVC_S_Y8, src[(2 + y) * 32 + 1 + x]));
+    nvc_case_end(n, &t);
+}
+
+/* A 16x8 source in 4x4 blocks of the eight image colors. */
+static u32 block_argb(u32 u, u32 v)
+{
+    return image_colors[(u / 4 + 4 * (v / 4)) & 7];
+}
+
+/* DirectDraw's mirrored blits from system memory (bltSlowStoVBlt): DDBLTFX_MIRRORLEFTRIGHT (2) negates DX_DU and moves
+   the point to the destination's right edge plus one, DDBLTFX_MIRRORUPDOWN (4) the same for DY_DV and the bottom
+   edge; DX_DU is (dstW << 20) / srcW + 1, the clip is the destination rectangle and the rows go to 400h packed end to
+   end. Where the point one past the edge puts the first column is open (it may shift the image by a pixel), so
+   columns or rows whose neighbour in the source lies in another block are not compared. */
+static void case_sifc_mirror(nvc *n, u32 cls, u32 sfmt, u32 fx)
+{
+    static const char *const names[7] = { "", "", "lr", "", "ud", "", "lrud" };
+    const cls_info          *ci       = info(cls);
+    static nvc_target t;
+    static u32               words[128];
+    nvc_pipe                 p;
+    u32 cf = sfmt == NVC_S_R5G6B5 ? 1 : 5, kind = cf == 1 ? NVC_K_R5G6B5 : NVC_K_X8R8G8B8, bits = cf == 1 ? 16 : 32;
+    u32 w = 16, h = 8, x0 = 6, y0 = 5, px = x0, py = y0, dxdu = (w << 20) / w + 1, dydv = (h << 20) / h + 1;
+    u32 count = 0, acc = 0, filled = 0, m[7], u, v, i;
+    nvc_case_begin(n, "%02X-sifc-mirror-%s-s%X", cls, names[fx], sfmt);
+    nvc_target_init(n, &t, sfmt, 32, 32, 0);
+    nvc_target_pattern(n, &t);
+    nvc_pipe_init(&p);
+    p.op = copy_op(ci);
+    for (v = 0; v < h; v++)
+        for (u = 0; u < w; u++) {
+            u32 raw = pack_pixel(kind, block_argb(u, v));
+            acc |= (bits == 32 ? raw : raw & 0xFFFF) << filled;
+            filled += bits;
+            if (filled == 32) {
+                words[count++] = acc;
+                acc = filled = 0;
+            }
+        }
+    if (fx & 2) {
+        dxdu = 0u - dxdu;
+        px   = x0 + w + 1;
+    }
+    if (fx & 4) {
+        dydv = 0u - dydv;
+        py   = y0 + h + 1;
+    }
+    if (surfaces(n, ci, &t, t.offset) || !draw_object(n, cls, 0)) {
+        nvc_case_skip(n, "class or context refused");
+        return;
+    }
+    if (cls == 0x66)
+        nvc_m(n, OBJ, 0x2F8, 1);
+    nvc_m(n, OBJ, 0x2FC, copy_op(ci));
+    m[0] = cf;
+    m[1] = h << 16 | w;
+    m[2] = dxdu;
+    m[3] = dydv;
+    m[4] = y0 << 16 | x0;
+    m[5] = h << 16 | w;
+    m[6] = (py << 16 | px) << 4;
+    nvc_mv(n, OBJ, 0x300, m, 7);
+    for (i = 0; i < count; i += 63) /* the driver's runs of at most 63 words, each from 400h */
+        nvc_mv(n, OBJ, 0x400, words + i, count - i < 63 ? count - i : 63);
+    nvc_sync(n, OBJ, "mirrored stretch");
+    for (v = 0; v < h; v++)
+        for (u = 0; u < w; u++) {
+            u32 su = fx & 2 ? w - 1 - u : u, sv = fx & 4 ? h - 1 - v : v;
+            nvc_ref_plot(&t, &p, (int) (x0 + u), (int) (y0 + v), block_argb(su, sv));
+            if (((fx & 2) && su % 4 == 3) || ((fx & 4) && sv % 4 == 3))
+                t.care[(y0 + v) * t.w + x0 + u] = 0;
+        }
+    t.note = "mirrored columns and rows at a block edge not compared: the one-pixel offset of the point is open";
+    nvc_case_end(n, &t);
+}
+
+/* DVD input images, V8YB8U8YA8 (YUY2) pixel pairs: luma in two bands split at column 12 (the prescale), a gentle
+   ramp (the subpicture) or bands of four rows (the deinterlace); flat chroma but for the ramp. */
+enum { DVD_COLUMNS, DVD_RAMP, DVD_ROWS };
+
+static u32 dvd_pair(int mode, u32 px, u32 y)
+{
+    u32 y0, y1, u = 0x70, v = 0x90;
+    switch (mode) {
+        case DVD_COLUMNS:
+            y0 = 2 * px < 12 ? 0x40 : 0xB0;
+            y1 = 2 * px + 1 < 12 ? 0x40 : 0xB0;
+            break;
+        case DVD_RAMP:
+            y0 = 0x20 + 3 * px + 4 * y;
+            y1 = y0 + 1;
+            u  = 0x28 + 2 * y;
+            v  = 0x38 + px;
+            break;
+        default: y0 = y1 = 0x30 + 0x30 * (y / 4); break;
+    }
+    return v << 24 | y1 << 16 | u << 8 | y0;
+}
+
+typedef struct dvd_args {
+    u32 in, in_w, in_h, du, dv, in_point; /* IMAGEIN, pitch 64 */
+    u32 ovl, ovl_w, ovl_h, ovl_du, ovl_dv, ovl_format, ovl_pitch, ovl_point;
+} dvd_args;
+
+static void dvd_image(nvc *n, u32 offset, int mode, u32 pairs, u32 rows)
+{
+    u32 x, y, word;
+    for (y = 0; y < rows; y++)
+        for (x = 0; x < pairs; x++) {
+            word = dvd_pair(mode, x, y);
+            nvc_vram_write(n, offset + y * 64 + 4 * x, &word, 4);
+        }
+}
+
+/* One draw in the order of vppPreScale and vppSubPictureEx: 300h-33Ch in one run; IMAGEOUT is the whole target. */
+static void dvd_draw(nvc *n, u32 h, const nvc_target *t, const dvd_args *a)
+{
+    u32 m[16];
+    nvc_use(n, OBJ, h);
+    nvc_m(n, OBJ, 0x184, n->vram.handle);
+    nvc_m(n, OBJ, 0x188, n->vram.handle);
+    nvc_m(n, OBJ, 0x18C, n->vram.handle);
+    m[0]  = 0;
+    m[1]  = t->h << 16 | 2 * t->w;
+    m[2]  = 1u << 16 | t->pitch;
+    m[3]  = t->offset;
+    m[4]  = a->du;
+    m[5]  = a->dv;
+    m[6]  = a->in_h << 16 | a->in_w;
+    m[7]  = 1u << 16 | 64;
+    m[8]  = a->in;
+    m[9]  = a->in_point;
+    m[10] = a->ovl_du;
+    m[11] = a->ovl_dv;
+    m[12] = a->ovl_h << 16 | a->ovl_w;
+    m[13] = a->ovl_format << 16 | a->ovl_pitch;
+    m[14] = a->ovl;
+    m[15] = a->ovl_point;
+    nvc_mv(n, OBJ, 0x300, m, 16);
+    nvc_sync(n, OBJ, "dvd");
+}
+
+/* The overlay of vppPreScale: the image again, format 3 (TRANSPARENT), same steps. */
+static void dvd_overlay_self(dvd_args *a)
+{
+    a->ovl        = a->in;
+    a->ovl_w      = a->in_w;
+    a->ovl_h      = a->in_h;
+    a->ovl_du     = a->du;
+    a->ovl_dv     = a->dv;
+    a->ovl_format = 3;
+    a->ovl_pitch  = 64;
+    a->ovl_point  = 0;
+}
+
+/* vppPreScale's horizontal prescale (a source wider than the window allows): DU = ((srcW - 1) << 20) / (dstW - 1),
+   24 to 16 pixels, IMAGEIN_POINT -1/2, -1/2. The luma bands make every filter agree but at the two pairs over the
+   band edge. */
+static void case_dvd_prescale(nvc *n, u32 cls)
+{
+    static nvc_target t;
+    dvd_args          a;
+    u32               h, x, y;
+    nvc_case_begin(n, "%02X-dvd-prescale-24to16", cls);
+    nvc_target_init(n, &t, NVC_S_Y32, 8, 8, 0x80108010u);
+    a.in = nvc_vram_alloc(n, 64 * 8, 256);
+    dvd_image(n, a.in, DVD_COLUMNS, 12, 8);
+    h = nvc_object_get(n, cls, 0);
+    if (!h) {
+        nvc_case_skip(n, "class refused");
+        return;
+    }
+    a.in_w     = 24;
+    a.in_h     = 8;
+    a.du       = (23u << 20) / 15;
+    a.dv       = (7u << 20) / 7;
+    a.in_point = 0xFFF8FFF8u;
+    dvd_overlay_self(&a);
+    dvd_draw(n, h, &t, &a);
+    for (y = 0; y < 8; y++)
+        for (x = 0; x < 8; x++) {
+            if (x == 3 || x == 4)
+                t.care[y * t.w + x] = 0;
+            else
+                nvc_ref_raw(&t, (int) x, (int) y, dvd_pair(DVD_COLUMNS, x < 3 ? 0 : 11, 0));
+        }
+    t.tolerance = 2;
+    t.note      = "pairs 3 and 4 straddle the band edge: the filter and sample origin are open";
+    nvc_case_end(n, &t);
+}
+
+/* vppSubPictureEx: image and subpicture at DU = DV = 1.0, OVERLAY_FORMAT the subpicture's format with its pitch, the
+   points 0. Format 1 is A8V8U8Y8 (nvAlphaBlendCombination), 2 A4V6YB6A4U6YA6. Alpha 0 shows the image; full alpha
+   the subpicture, which for format 2 may be 15/16 of it, so its tolerance takes that. */
+static void case_dvd_subpicture(nvc *n, u32 cls, u32 format, u32 alpha)
+{
+    static nvc_target t;
+    dvd_args          a;
+    u32               h, x, y, word, pitch = format == 1 ? 64 : 32;
+    nvc_case_begin(n, "%02X-dvd-subpic-f%u-a%X", cls, format, alpha);
+    nvc_target_init(n, &t, NVC_S_Y32, 8, 8, 0x80108010u);
+    a.in  = nvc_vram_alloc(n, 64 * 8, 256);
+    a.ovl = nvc_vram_alloc(n, pitch * 8, 256);
+    dvd_image(n, a.in, DVD_RAMP, 8, 8);
+    /* Y A0h, U 90h, V B0h: 6-bit 28h, 24h, 2Ch in format 2 */
+    word = format == 1 ? alpha << 24 | 0xB0u << 16 | 0x90u << 8 | 0xA0u
+                       : alpha << 28 | 0x2Cu << 22 | 0x28u << 16 | alpha << 12 | 0x24u << 6 | 0x28u;
+    for (y = 0; y < 8; y++)
+        for (x = 0; x < pitch / 4; x++)
+            nvc_vram_write(n, a.ovl + y * pitch + 4 * x, &word, 4);
+    h = nvc_object_get(n, cls, 0);
+    if (!h) {
+        nvc_case_skip(n, "class refused");
+        return;
+    }
+    a.in_w = a.ovl_w = 16;
+    a.in_h = a.ovl_h = 8;
+    a.du = a.dv = a.ovl_du = a.ovl_dv = 0x100000;
+    a.in_point                        = 0;
+    a.ovl_format                      = format;
+    a.ovl_pitch                       = pitch;
+    a.ovl_point                       = 0;
+    dvd_draw(n, h, &t, &a);
+    for (y = 0; y < 8; y++)
+        for (x = 0; x < 8; x++)
+            nvc_ref_raw(&t, (int) x, (int) y, alpha ? 0xB0A090A0u : dvd_pair(DVD_RAMP, x, y));
+    t.tolerance = alpha && format == 2 ? 12 : 2;
+    t.note      = "subpicture blend arithmetic is open: alpha 0 and full alpha only";
+    nvc_case_end(n, &t);
+}
+
+/* vppPreScale's deinterlace: one field to a frame, DV = ((H - 2) << 19) / (dstH - 1), IMAGEIN_POINT y -1/4 (even
+   field) or +1/4 (odd), x -1/2. Rows are compared where every reading (a centre or corner origin, nearest or
+   bilinear rows) takes them from one band: the input rows within one row of v = point + y × DV. */
+static void case_dvd_bob(nvc *n, u32 cls, u32 in_point)
+{
+    static nvc_target t;
+    dvd_args          a;
+    u32               h, x, y;
+    nvc_case_begin(n, "%02X-dvd-bob-p%08X", cls, in_point);
+    nvc_target_init(n, &t, NVC_S_Y32, 8, 16, 0x80108010u);
+    a.in = nvc_vram_alloc(n, 64 * 16, 256);
+    dvd_image(n, a.in, DVD_ROWS, 8, 16);
+    h = nvc_object_get(n, cls, 0);
+    if (!h) {
+        nvc_case_skip(n, "class refused");
+        return;
+    }
+    a.in_w     = 16;
+    a.in_h     = 16;
+    a.du       = (15u << 20) / 15;
+    a.dv       = (14u << 19) / 15;
+    a.in_point = in_point;
+    dvd_overlay_self(&a);
+    dvd_draw(n, h, &t, &a);
+    for (y = 0; y < 16; y++) {
+        /* v in 1/2^20 rows (the point's y is in 1/16 rows at [31:16]), biased by 4 rows to keep it positive */
+        u32 v  = (in_point & 0xFFFF0000u) + (4u << 20) + y * a.dv;
+        u32 lo = (v - (1u << 20)) >> 20, hi = (v + (1u << 20)) >> 20;
+        lo     = lo < 4 ? 0 : lo - 4;
+        hi     = hi < 4 ? 0 : hi - 4 > 15 ? 15 : hi - 4;
+        for (x = 0; x < 8; x++) {
+            if (lo / 4 != hi / 4)
+                t.care[y * t.w + x] = 0;
+            else
+                nvc_ref_raw(&t, (int) x, (int) y, dvd_pair(DVD_ROWS, 0, lo));
+        }
+    }
+    t.tolerance = 2;
+    t.note      = "rows within a row of a band edge not compared: the vertical filter and origin are open";
+    nvc_case_end(n, &t);
+}
+
+/* 4Ah text through a font in memory, as the NT4 driver's _NV4_DrawFastGlyphs and NV4DmaPushTextOut lay it out: font
+   at FONT_F with the slot size's log2 in [31:28] (7, 128 bytes), glyph i at font + (i << 7), its first word the width
+   rounded up to 8 | height << 16 and then GDI's glyph bits from byte 4, rows end to end, MONOCHROME_FORMAT 1 (CGA6,
+   each byte's bit 7 first). Group F takes the clip and color of group C (7ECh, 7F0h, 7F4h) and one word per
+   character at 1000h: index [7:0] | x [19:8] | y [31:20]. Group G (17F0h-1804h, envytools' rnndb as in Mesa's
+   nv01_2d.xml.h) has its own clip and color and a point (x [15:0], y [31:16]) and index pair per character; no traced
+   driver sends it. */
+static const u8  text_w[3] = { 8, 16, 24 }, text_h[3] = { 10, 12, 8 };
+static const u32 text_x[3] = { 3, 14, 8 }, text_y[3] = { 4, 6, 21 };
+
+static int text_bit(u32 g, u32 x, u32 y)
+{
+    return (x * 3 + y * 5 + g * 2) % 7 < 3;
+}
+
+static void case_text(nvc *n, u32 sfmt, int group_g)
+{
+    const cls_info *ci = info(0x4A);
+    static nvc_target t;
+    nvc_pipe        p;
+    u8              slot[128];
+    u32             font, g, x, y;
+    nvc_case_begin(n, "4A-text-%s-s%X", group_g ? "G" : "F", sfmt);
+    nvc_target_init(n, &t, sfmt, 48, 32, 0);
+    nvc_target_pattern(n, &t);
+    nvc_pipe_init(&p);
+    font = nvc_vram_alloc(n, 3 * 128, 4096);
+    for (g = 0; g < 3; g++) {
+        nvc_fill(slot, 0, sizeof(slot));
+        slot[0] = text_w[g];
+        slot[2] = text_h[g];
+        for (y = 0; y < text_h[g]; y++)
+            for (x = 0; x < text_w[g]; x++)
+                if (text_bit(g, x, y)) {
+                    slot[4 + y * (text_w[g] / 8u) + x / 8] |= (u8) (0x80u >> (x % 8));
+                    nvc_ref_plot(&t, &p, (int) (text_x[g] + x), (int) (text_y[g] + y), 0xFFFF0000u);
+                }
+        nvc_vram_write(n, font + 128 * g, slot, sizeof(slot));
+    }
+    if (surfaces(n, ci, &t, t.offset) || !draw_object(n, 0x4A, 0)) {
+        nvc_case_skip(n, "class or context refused");
+        return;
+    }
+    nvc_m(n, OBJ, 0x184, n->vram.handle); /* DMA_FONTS */
+    nvc_m(n, OBJ, 0x2FC, 3);
+    nvc_m(n, OBJ, 0x300, 3);
+    nvc_m(n, OBJ, 0x304, 1);
+    if (!group_g) {
+        nvc_m(n, OBJ, 0x7EC, 0);
+        nvc_m(n, OBJ, 0x7F0, 32u << 16 | 48);
+        nvc_m(n, OBJ, 0x7F4, 0x00FF0000u);
+        nvc_m(n, OBJ, 0xFF0, font | 7u << 28);
+        for (g = 0; g < 3; g++)
+            nvc_m(n, OBJ, 0x1000 + 4 * g, g | text_x[g] << 8 | text_y[g] << 20);
+    } else {
+        nvc_m(n, OBJ, 0x17F0, font | 7u << 28);
+        nvc_m(n, OBJ, 0x17F4, 0);
+        nvc_m(n, OBJ, 0x17F8, 32u << 16 | 48);
+        nvc_m(n, OBJ, 0x17FC, 0x00FF0000u);
+        for (g = 0; g < 3; g++) {
+            nvc_m(n, OBJ, 0x1800 + 8 * g, text_y[g] << 16 | text_x[g]);
+            nvc_m(n, OBJ, 0x1804 + 8 * g, g);
+        }
+    }
+    nvc_sync(n, OBJ, "text");
+    nvc_case_end(n, &t);
+}
+
+/* BLEND_AND (operation 2) with the NV1 beta (12h) at 1/4 and 3/4: a result that follows the factor, not a fixed 1/2. */
+static void case_rect_beta(nvc *n, u32 cls, u32 sfmt, u32 beta)
+{
+    const cls_info *ci = info(cls);
+    static nvc_target t;
+    nvc_pipe        p;
+    u32             color = 0x00FFFF00u;
+    nvc_case_begin(n, "%02X-rect-s%X-op2-beta%02X", cls, sfmt, beta >> 23 & 0xFF);
+    nvc_target_init(n, &t, sfmt, 32, 32, 0);
+    nvc_target_pattern(n, &t);
+    nvc_pipe_init(&p);
+    p.op = 2;
+    ctx_beta(n, &p, beta);
+    t.tolerance = 3;
+    t.note      = "BLEND_AND rounding is not documented";
+    if (surfaces(n, ci, &t, t.offset) || !draw_object(n, cls, W_BETA)) {
+        nvc_case_skip(n, "class or context refused");
+        return;
+    }
+    nvc_m(n, OBJ, 0x2FC, 2);
+    nvc_m(n, OBJ, 0x300, 3);
+    nvc_m(n, OBJ, 0x304, color);
+    nvc_m(n, OBJ, 0x400, 5u << 16 | 4);
+    nvc_m(n, OBJ, 0x404, 18u << 16 | 20);
+    nvc_sync(n, OBJ, "rect");
+    ref_solid_rect(&t, &p, 4, 5, 20, 18, solid_argb(ci, 3, color), color);
+    nvc_case_end(n, &t);
+}
+
+/* The RM's own classes 67h (video LUT, cursor and DAC) and 7Ah (video overlay) run every method in the RM, which
+   writes their notifiers itself: it takes a notifier DMA of at least 90h bytes for 67h (class046SetNotifyCtxDma,
+   dmaValidateXlate) and 30h for 7Ah (class07ASetNotifyCtxDma), more than the front ends' 20h. These cases give it
+   the test VRAM DMA, whose first 100h bytes they keep for the notifiers (the RM fills notifier 0 at offset 0).
+   sw_method arms NOTIFY (104h), sends one method and returns the status the RM wrote for it (notifyMethodComplete:
+   the method's own result), or -1 when none came. */
+static int sw_method(nvc *n, u32 mthd, u32 data)
+{
+    volatile u8 *note = n->vram.cpu;
+    u32          start;
+    if (n->skipping || n->dead || n->case_lost)
+        return -1;
+    *(volatile u32 *) (note + 8)    = 0xFFFFFFFFu;
+    *(volatile u16 *) (note + 0x0C) = 0xFFFF;
+    *(volatile u16 *) (note + 0x0E) = 0x8000;
+    nvc_m(n, OBJ, 0x104, 0);
+    nvc_m(n, OBJ, mthd, data);
+    if (n->rm->kick(n) < 0)
+        return -1;
+    start = plat_ms();
+    while (plat_ms() - start < n->timeout_ms) {
+        u32 s = *(volatile u16 *) (note + 0x0E);
+        if (s != 0x8000)
+            return (int) s;
+        plat_pause();
+    }
+    return -1;
+}
+
+/* Records a software-method result in the case: a status as a method error; no notifier as stuck, after a clip set
+   with the front end's notifier tells whether the channel still runs. */
+static void sw_result(nvc *n, int r)
+{
+    if (n->skipping)
+        return;
+    if (r == -1) {
+        if (nvc_sync(n, 7, "channel check") == 0)
+            nvc_log(n, "  the channel runs: the RM wrote no notifier");
+        n->case_methods = -1;
+    } else if (r && !n->case_methods) {
+        n->case_methods = r;
+    }
+}
+
+static int sw_step(nvc *n, u32 mthd, u32 data)
+{
+    int r = sw_method(n, mthd, data);
+    if (n->skipping)
+        return 0;
+    if (r == -1)
+        nvc_log(n, "  step %04X=%08X: no notifier in %u ms", mthd, data, n->timeout_ms);
+    else if (r)
+        nvc_log(n, "  step %04X=%08X: notifier status %04X", mthd, data, (u32) r);
+    else
+        nvc_log(n, "  step %04X=%08X: ok", mthd, data);
+    sw_result(n, r);
+    return r;
+}
+
+/* Binds an RM class at OBJ with the test VRAM DMA as its notifier. */
+static u32 sw_object(nvc *n, u32 cls)
+{
+    u32         h = nvc_object_get(n, cls, 0);
+    nvc_object *o;
+    if (!h)
+        return 0;
+    nvc_bind(n, OBJ, h);
+    o = nvc_object_rec(n, h);
+    if (o)
+        o->notify_bound = 1;
+    nvc_m(n, OBJ, 0x180, n->vram.handle);
+    return h;
+}
+
+/* 67h's NOP with a notifier the RM accepts: the RM completes it (the 67-methods case gives it the 20h-byte notifier,
+   which class046SetNotifyCtxDma refuses, so no notifier comes there). */
+static void case_lut_cursor_notify(nvc *n)
+{
+    nvc_case_begin(n, "67-notify-vram");
+    nvc_vram_alloc(n, 0x100, 256);
+    if (!sw_object(n, 0x67)) {
+        nvc_case_skip(n, "class refused");
+        return;
+    }
+    sw_step(n, 0x100, 0);
+    nvc_case_end(n, 0);
+}
+
+/* Kicks overlay buffer 0 (FORMAT, 47Ch) until the RM takes it or `ms` pass: class07aMethod_NV10 answers 800h while
+   videoHwOwnsBuffer_NV10 holds, that is while the buffer's copy bit or PvideoStopActive is set, and only the PVIDEO
+   interrupt clears them (videoGetEventStatus_NV10, videoServiceEvent_NV10). */
+static int overlay_kick(nvc *n, u32 format, u32 ms, const char *what)
+{
+    u32 start = plat_ms(), tries = 0;
+    int r;
+    do {
+        u32 pause;
+        r = sw_method(n, 0x47C, format);
+        tries++;
+        if (r != 0x800)
+            break;
+        pause = plat_ms();
+        while (plat_ms() - pause < 10)
+            plat_pause();
+    } while (plat_ms() - start < ms);
+    if (!n->skipping)
+        nvc_log(n, "  %s: status %04X after %u tries in %u ms", what, (u32) r, tries, plat_ms() - start);
+    sw_result(n, r);
+    return r;
+}
+
+/* One overlay stop and the client gets the overlay back: videoStopOverlay_NV10 sets PvideoStopActive when a buffer is
+   in use and writes STOP; videoServiceEvent_NV10 clears it on the PVIDEO interrupt that follows. Buffer 0 is a 32x16
+   YUY2 image at (24,24); the luminance and chrominance words are the 1.0 defaults (nouveau). Kicking without a valid
+   overlay DMA (19Ch) would leave the RM a null pointer, so a refused 19Ch ends the case. */
+static void case_overlay_stop_once(nvc *n)
+{
+    static const u32 mthd[9] = { 0x454, 0x458, 0x460, 0x464, 0x468, 0x46C, 0x470, 0x474, 0x478 };
+    u32              data[9], img, i, grey = 0x80808080u;
+    const u32        format = 1u << 16 | 64; /* YUY2 (nouveau's FORMAT_COLOR_LE_CR8YB8CB8YA8), pitch 64 */
+    nvc_case_begin(n, "7A-stop-once");
+    nvc_vram_alloc(n, 0x100, 256);
+    img = nvc_vram_alloc(n, 64 * 16, 256);
+    for (i = 0; i < 16 * 16; i++)
+        nvc_vram_write(n, img + 4 * i, &grey, 4);
+    if (!sw_object(n, 0x7A)) {
+        nvc_case_skip(n, "class refused");
+        return;
+    }
+    data[0] = 0x00001000u; /* LUMINANCE */
+    data[1] = 0x00001000u; /* CHROMINANCE */
+    data[2] = img;          /* OFFSET */
+    data[3] = 16u << 16 | 32; /* SIZE_IN */
+    data[4] = 0;              /* POINT_IN */
+    data[5] = 0x100000;       /* DS_DX */
+    data[6] = 0x100000;       /* DT_DY */
+    data[7] = 24u << 16 | 24; /* POINT_OUT */
+    data[8] = 16u << 16 | 32; /* SIZE_OUT */
+    if (!sw_step(n, 0x19C, n->vram.handle)) {
+        for (i = 0; i < 9 && !n->case_methods; i++)
+            sw_step(n, mthd[i], data[i]);
+        if (!n->case_methods && !overlay_kick(n, format, 0, "kick")
+            && !overlay_kick(n, format, 1000, "kick again once the buffer is shown")
+            && !sw_step(n, 0x120, 0))
+            overlay_kick(n, format, 1000, "kick after one stop");
+        sw_method(n, 0x120, 0);
+    }
+    nvc_case_end(n, 0);
+    nvc_object_free(n, 0x7A);
+}
+
+/* The GeForce2 flip loop of Linux 71.86 (_nv000906X sets READ 0, WRITE 1, MAX 2; _nv000487X sends per frame
+   INCR_WRITE 12Ch, CRTC_INCR_READ 134h with head 0, NOP and WAIT 130h; Win98 5.32's nvopengl swaps the same way):
+   CRTC_INCR_READ advances the read index at head 0's next vertical blank and WAIT holds while the indices are
+   equal, so k frames take at least k - 1 refreshes. The time of k frames is compared with that of the same number
+   of NOPs; at a refresh of at most 120 Hz the loop takes (k - 1) × 1000 / 120 ms longer. The verdict pixel is 1
+   when it did. */
+static void case_flip_wait(nvc *n)
+{
+    static nvc_target t;
+    u32               h, i, k = 30, start, plain, flip, need = (k - 1) * 1000 / 120;
+    nvc_case_begin(n, "9F-flip-vblank-wait");
+    nvc_target_init(n, &t, NVC_S_Y32, 1, 1, 0);
+    h = nvc_object_get(n, 0x9F, 0);
+    if (!h) {
+        nvc_case_skip(n, "class refused");
+        return;
+    }
+    nvc_use(n, OBJ, h);
+    nvc_sync(n, OBJ, "bind");
+    start = plat_ms();
+    for (i = 0; i < 4 * k; i++)
+        nvc_m(n, OBJ, 0x100, 0);
+    nvc_sync(n, OBJ, "nop loop");
+    plain = plat_ms() - start;
+    nvc_m(n, OBJ, 0x120, 0);
+    nvc_m(n, OBJ, 0x124, 1);
+    nvc_m(n, OBJ, 0x128, 2);
+    nvc_sync(n, OBJ, "flip set-up");
+    start = plat_ms();
+    for (i = 0; i < k; i++) {
+        nvc_m(n, OBJ, 0x12C, 0);
+        nvc_m(n, OBJ, 0x134, 0);
+        nvc_m(n, OBJ, 0x100, 0);
+        nvc_m(n, OBJ, 0x130, 0);
+    }
+    nvc_sync(n, OBJ, "flip loop");
+    flip = plat_ms() - start;
+    if (!n->skipping)
+        nvc_log(n, "  %u flips %u ms, %u NOPs %u ms: want at least %u ms more", k, flip, 4 * k, plain, need);
+    *(volatile u32 *) (n->vram.cpu + t.offset) = flip >= plain + need;
+    t.ref[0] = 1;
+    t.note   = "pixel 1: the flip loop waited for vertical blanks";
+    nvc_case_end(n, &t);
+}
+
+static void s_m2mf_format(nvc *n, int phase)
+{
+    if (phase == 0) {
+        case_m2mf_format(n, 0x0201, 0, "luma-into-yuy2");
+        case_m2mf_format(n, 0x0401, 1, "chroma-into-yuy2");
+        case_m2mf_format(n, 0x0102, 0, "luma-from-yuy2");
+    }
+    /* vppColourControl runs on the TNT and TNT2 only. */
+    if (phase == (n->chip >= 0x10))
+        case_m2mf_format(n, 0x0202, 1, "chroma-copy");
+}
+static void s_key8(nvc *n, int phase)
+{
+    if (phase)
+        return;
+    case_blit_key8(n, 0x5F);
+    if (n->chip >= 0x15)
+        case_blit_key8(n, 0x9F);
+}
+static void s_sifc_mirror(nvc *n, int phase)
+{
+    u32 cls = n->chip >= 5 ? 0x66 : 0x76;
+    if (phase == 0) {
+        case_sifc_mirror(n, cls, NVC_S_R5G6B5, 2);
+        case_sifc_mirror(n, cls, NVC_S_R5G6B5, 4);
+        case_sifc_mirror(n, cls, NVC_S_R5G6B5, 6);
+        case_sifc_mirror(n, cls, NVC_S_X8R8G8B8, 6);
+    } else if (n->chip >= 5) {
+        /* 76h on the later chips, whose 66h colour conversion the TNT2's later RMs reach without word A bit 25 */
+        case_sifc_mirror(n, 0x76, NVC_S_R5G6B5, 2);
+        case_sifc_mirror(n, 0x76, NVC_S_R5G6B5, 6);
+    }
+}
+static void s_dvd_drv(nvc *n, int phase)
+{
+    /* NVIDIA's drivers draw with 38h on every chip and bind 88h only. */
+    u32 cls = phase ? 0x88 : 0x38;
+    if (phase && n->chip < 0x10)
+        return;
+    case_dvd_prescale(n, cls);
+    case_dvd_subpicture(n, cls, 1, 0);
+    case_dvd_subpicture(n, cls, 1, 0xFF);
+    case_dvd_subpicture(n, cls, 2, 0);
+    case_dvd_subpicture(n, cls, 2, 0xF);
+    case_dvd_bob(n, cls, 0xFFFCFFF8u);
+    case_dvd_bob(n, cls, 0x0004FFF8u);
+}
+static void s_text(nvc *n, int phase)
+{
+    if (phase == 0) {
+        case_text(n, NVC_S_R5G6B5, 0);
+        case_text(n, NVC_S_X8R8G8B8, 0);
+    } else {
+        case_text(n, NVC_S_R5G6B5, 1);
+    }
+}
+static void s_beta12(nvc *n, int phase)
+{
+    static const u32 betas[2] = { 0x20000000u, 0x60000000u };
+    unsigned         i;
+    if (phase != 1)
+        return;
+    for (i = 0; i < 2; i++) {
+        case_rect_beta(n, 0x1E, NVC_S_X1R5G5B5, betas[i]);
+        case_rect_beta(n, 0x1E, NVC_S_X8R8G8B8, betas[i]);
+        case_rect_beta(n, 0x5E, NVC_S_X8R8G8B8, betas[i]);
+    }
+}
+static void s_67_notify(nvc *n, int phase)
+{
+    if (phase == 1 && n->chip >= 0x10)
+        case_lut_cursor_notify(n);
+}
+static void s_9f_flip(nvc *n, int phase)
+{
+    if (phase == 0 && n->chip >= 0x15)
+        case_flip_wait(n);
+}
+static void s_7a_stop(nvc *n, int phase)
+{
+    if (phase == 1 && n->chip >= 0x10)
+        case_overlay_stop_once(n);
+}
+
 const nvc_suite nvc_suites_2d[] = {
     { "context", s_context },
     { "5E", s_5e },
@@ -1521,5 +2254,14 @@ const nvc_suite nvc_suites_2d[] = {
     { "37", s_37 },
     { "ops", s_ops },
     { "alias", s_alias },
+    { "39fmt", s_m2mf_format },
+    { "5Fkey8", s_key8 },
+    { "sifc-mirror", s_sifc_mirror },
+    { "dvd-drv", s_dvd_drv },
+    { "4Atext", s_text },
+    { "12beta", s_beta12 },
+    { "67notify", s_67_notify },
+    { "9Fflip", s_9f_flip },
+    { "7Astop", s_7a_stop },
     { 0, 0 }
 };
