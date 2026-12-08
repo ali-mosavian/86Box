@@ -163,8 +163,11 @@ int  ati_lane_open(ati_lane_t *lane, uint8_t *vram, uint32_t size, gfx3d_backend
 void ati_lane_close(ati_lane_t *lane);
 
 /* Before the CPU reads or writes size bytes at addr of video memory, and
-   after it wrote them. */
+   after it wrote them; before it only reads them, ati_lane_read, which
+   waits only for held drawing to them, not for held draws that sample
+   them. */
 void ati_lane_access(ati_lane_t *lane, uint32_t addr, uint32_t size);
+void ati_lane_read(ati_lane_t *lane, uint32_t addr, uint32_t size);
 void ati_lane_written(ati_lane_t *lane, uint32_t addr, uint32_t size);
 
 /* vid_ati_stage.c: texels a draw samples from outside video memory, copied

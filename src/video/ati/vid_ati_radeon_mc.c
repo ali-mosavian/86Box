@@ -246,7 +246,7 @@ radeon_mc_read(radeon_t *dev, uint32_t addr, uint8_t *buf, uint32_t len)
 
         switch (mc_route(dev, addr, len, &to, &run)) {
             case MC_VRAM:
-                radeon_2d_access(dev, to, run);
+                radeon_2d_read_access(dev, to, run);
                 memcpy(buf, &dev->svga.vram[to], run);
                 break;
             case MC_SYSTEM:

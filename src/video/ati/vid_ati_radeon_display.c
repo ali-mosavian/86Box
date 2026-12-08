@@ -507,10 +507,10 @@ sources_land(radeon_t *dev)
         line_bytes(dev, 0, &source, src_y, (unsigned) svga->hdisp, &first, &len);
         line_source(dev, rows - 1, &source, &src_x, &src_y);
         line_bytes(dev, rows - 1, &source, src_y, (unsigned) svga->hdisp, &last, &len);
-        radeon_2d_access(dev, first, last + len - first);
+        radeon_2d_read_access(dev, first, last + len - first);
     }
     if (svga->hwcursor.ena)
-        radeon_2d_access(dev, svga->hwcursor.addr, 64 * cursor_row(dev));
+        radeon_2d_read_access(dev, svga->hwcursor.addr, 64 * cursor_row(dev));
 }
 
 static void

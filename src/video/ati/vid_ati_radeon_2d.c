@@ -520,6 +520,12 @@ radeon_2d_access(radeon_t *dev, uint32_t off, uint32_t size)
 }
 
 void
+radeon_2d_read_access(radeon_t *dev, uint32_t off, uint32_t size)
+{
+    ati_lane_read(&dev->lane, off, size);
+}
+
+void
 radeon_2d_written(radeon_t *dev, uint32_t off, uint32_t size)
 {
     ati_lane_written(&dev->lane, off, size);

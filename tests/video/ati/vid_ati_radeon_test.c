@@ -2539,6 +2539,43 @@ plain_texture(unsigned u, uint32_t offset, uint32_t argb)
     wr(R3D_PP_TXOFFSET(u), FB + offset);
 }
 
+/* With render threads the bytes a held draw only samples are read
+   without landing it: its texture, read through the aperture or by the
+   engines as vertices, indices or the ring are, and bytes between its
+   colour buffer and the texture, as XP's vertex arrays lie. A read of
+   the colour it draws lands it, and so does a store to its texture. */
+static void
+threed_reads_tests(void)
+{
+    const float    off[1]  = { 0.0f };
+    const uint32_t between = 0x340000; /* past the colour buffer, before the texture */
+    uint8_t        b[4];
+
+    harness_cfg_render_threads = 2;
+    threed_open();
+    wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0));
+    wr(R3D_PP_TXCBLEND(0), 0x0081000a); /* T0 colour times 1 */
+    wr(R3D_PP_TXABLEND(0), 0x00811005);
+    wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
+    for (int store = 0; store < 2; store++) {
+        plain_texture(0, R3D_TEX, 0xff00ff00);
+        d3d_textured_quad(16.0f, 1, off, 1.0f);
+        CHECK(gfx3d_guard_holds(dev->lane.guard));
+        radeon_mc_read(dev, FB + R3D_TEX, b, 4);
+        (void) dev->lfb_mapping.read_l(LFB + R3D_TEX, dev);
+        radeon_mc_read(dev, FB + between, b, 4);
+        CHECK(gfx3d_guard_holds(dev->lane.guard) && held_px(R3D_COLOR, 8, 8) == 0);
+        if (store)
+            dev->lfb_mapping.write_l(LFB + R3D_TEX, 0xffff0000, dev);
+        else
+            CHECK(dev->lfb_mapping.read_w(LFB + R3D_COLOR + (8 * 256 + 8) * 2, dev) == 0x07e0);
+        CHECK(!gfx3d_guard_holds(dev->lane.guard) && held_px(R3D_COLOR, 8, 8) == 0x07e0);
+        memset(&dev->svga.vram[R3D_COLOR], 0, 256 * 256 * 2);
+    }
+    ati_radeon7000_pci_device.close(dev);
+    harness_cfg_render_threads = 1;
+}
+
 /* The blend stages run on gfx3d's combine units, which the span compiler
    draws, where they fit: Catalyst's two modulating stages, a texture
    each, stage 0's texture on the texture stage evaluated first; 3DMark
@@ -3598,6 +3635,7 @@ main(void)
     trans_blit_tests();
     threed_setup_tests();
     threed_threads_tests();
+    threed_reads_tests();
     threed_depth_tests();
     threed_rect_tests();
     threed_pixel_tests();

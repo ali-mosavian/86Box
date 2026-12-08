@@ -206,7 +206,7 @@ radeon_fb_read(radeon_t *dev, uint32_t addr, unsigned size)
         return val;
     }
     to = (dev->surfaces ? radeon_surface_translate(dev, addr) : addr) & dev->vram_mask;
-    radeon_2d_access(dev, to, size);
+    radeon_2d_read_access(dev, to, size);
     for (unsigned i = 0; i < size; i++)
         val |= (uint32_t) dev->svga.vram[(to + i) & dev->vram_mask] << (i * 8);
     if (dev->trace_fb)

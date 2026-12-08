@@ -1202,6 +1202,7 @@ The 3D functions:
 | --- | --- |
 | `threed_setup_tests` | Direct3D triangle (first sequence), OpenGL 25h through W and the viewport, flat shading, culling by winding |
 | `threed_threads_tests` | Batched draws on render threads land at frame start and CPU reads |
+| `threed_reads_tests` | A held draw stays held through reads of its texture (aperture, engine) and of bytes between its buffers and textures; a read of its colour or a store to its texture lands it |
 | `threed_depth_tests` | 16-bit depth test and write, RV100 and R100 Z-mask clears, the 1C30h/1C34h alias |
 | `threed_rect_tests` | The three traced rectangle corner orders |
 | `threed_pixel_tests` | D3D and GL blend codes, alpha test, auxiliary scissors, RE_TOP_LEFT under SCISSOR_ENABLE, fog, TFACTOR stage |

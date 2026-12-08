@@ -474,13 +474,15 @@ uint32_t radeon_surface_translate(const radeon_t *dev, uint32_t addr);
 /* vid_ati_radeon_2d.c: the 2D engine's R100 parts, its registers, the
    CP's 2D packets, and the lane the engines draw video memory through.
    Before the CPU reads or writes video memory, and after it wrote it,
-   radeon_2d_access and radeon_2d_written. */
+   radeon_2d_access and radeon_2d_written; before it only reads it,
+   radeon_2d_read_access. */
 extern const ati_regs_table_t radeon_2d_regs;
 int                           radeon_2d_init(radeon_t *dev); /* 0: no backend */
 void                          radeon_2d_close(radeon_t *dev);
 void                          radeon_2d_reset(radeon_t *dev);
 void                          radeon_2d_packet3(radeon_t *dev, uint32_t hdr, const uint32_t *pl, uint32_t count);
 void                          radeon_2d_access(radeon_t *dev, uint32_t off, uint32_t size);
+void                          radeon_2d_read_access(radeon_t *dev, uint32_t off, uint32_t size);
 void                          radeon_2d_written(radeon_t *dev, uint32_t off, uint32_t size);
 /* All the lane holds back lands in video memory. */
 void radeon_2d_synchronize(radeon_t *dev);

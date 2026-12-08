@@ -61,27 +61,31 @@ ati_lane_close(ati_lane_t *lane)
     lane->renderer = NULL;
 }
 
-/* An access that wraps at the end of video memory waits for all of it. */
-static int
-wraps(const ati_lane_t *lane, uint32_t addr, uint32_t size)
+/* Tells the guard of an access to size bytes at addr; one that wraps at
+   the end of video memory reaches all of it. */
+static void
+guard(ati_lane_t *lane, uint32_t addr, uint32_t size, void (*tell)(gfx3d_guard_t *, uint32_t, uint32_t))
 {
-    return ((uint64_t) addr + size) > lane->vram.size;
+    if (((uint64_t) addr + size) > lane->vram.size)
+        tell(lane->guard, 0, lane->vram.size);
+    else
+        tell(lane->guard, addr, size);
 }
 
 void
 ati_lane_access(ati_lane_t *lane, uint32_t addr, uint32_t size)
 {
-    if (wraps(lane, addr, size))
-        gfx3d_guard_cpu_access(lane->guard, 0, lane->vram.size);
-    else
-        gfx3d_guard_cpu_access(lane->guard, addr, size);
+    guard(lane, addr, size, gfx3d_guard_cpu_access);
+}
+
+void
+ati_lane_read(ati_lane_t *lane, uint32_t addr, uint32_t size)
+{
+    guard(lane, addr, size, gfx3d_guard_cpu_read);
 }
 
 void
 ati_lane_written(ati_lane_t *lane, uint32_t addr, uint32_t size)
 {
-    if (wraps(lane, addr, size))
-        gfx3d_guard_cpu_written(lane->guard, 0, lane->vram.size);
-    else
-        gfx3d_guard_cpu_written(lane->guard, addr, size);
+    guard(lane, addr, size, gfx3d_guard_cpu_written);
 }
