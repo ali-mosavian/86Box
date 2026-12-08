@@ -206,6 +206,33 @@ nv_pgraph_warning_method(nv_t *d, unsigned subchannel, uint32_t data)
                     ((data & 3) ? NV10_NOTIFY_WARNING_ARMED : 0) | ((data & 3) == 2 ? NV10_NOTIFY_WARNING_AWAKEN : 0);
 }
 
+/* Whether the object on `subchannel`, of class `class_id` (`cls`), may run a 3D method (envytools'
+   pgraph_state3d_ok): with DEBUG_3 bit 27 set, a 3D class runs only while STATE3D names its instance as owner (IV,
+   bit 24) or, with DEBUG_3 bit 13 clear, carries the class's flag: 48h's bit 28, 54h's and 94h's D5 (29), 55h's and
+   95h's D6 (30). Where STATE3D has CV (bit 25, NV15), DEBUG_3 bit 9 asks CV and the owning channel instead. 48h is a
+   3D class where STATE3D keeps bit 28 (NV10). */
+static int
+nv10_state3d_owned(nv_t *d, unsigned channel, unsigned subchannel, unsigned class_id, const nv_class_t *cls)
+{
+    const nv_graph_t *graph = &d->graph;
+    const uint32_t    mask  = d->chip->graph_state3d_mask;
+    if (!mask || !(graph->debug[3] & NV10_PGRAPH_DEBUG_3_STATE3D_CHECK))
+        return 1;
+    const unsigned id   = nv_pgraph_class_id(d, class_id);
+    const uint32_t flag = (id == 0x48 && (mask & 0x10000000u)) ? 0x10000000u :
+                          (id == 0x54 || id == 0x94)          ? 0x20000000u :
+                          (id == 0x55 || id == 0x95)          ? 0x40000000u : 0;
+    if (!flag && !(cls->rules & NV_CLASS_CELSIUS))
+        return 1;
+    const uint32_t state3d = graph->state3d;
+    int owned = (state3d & 0x01000000u) && (state3d & 0xffff) == (nv_pgraph_object(d, subchannel)[3] & 0xffff);
+    if (flag && !(graph->debug[3] & NV10_PGRAPH_DEBUG_3_STATE3D_INSTANCE))
+        owned = (state3d & flag) != 0;
+    if ((mask & 0x02000000u) && (graph->debug[3] & NV15_PGRAPH_DEBUG_3_STATE3D_CHANNEL))
+        owned = (state3d & 0x02000000u) && ((state3d >> 16) & 0x1f) == (channel & 0x1f);
+    return owned;
+}
+
 int
 nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
 {
@@ -264,6 +291,14 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
             nv_gfx3d_release(d);
     }
     const int kind = method ? nv_pgraph_method_kind(d, class_id, cls, method) : NV_METHOD_HARDWARE;
+    // A 3D method of an object not owning STATE3D waits, but for the binds at 180h-1FFh; the driver hands STATE3D over
+    // and turns FIFO access back on (envytools' MthdTest::mutate). The object's own bind is not checked.
+    if (method && ((method & 0x1f80) != 0x180 || kind == NV_METHOD_ILLEGAL || kind == NV_METHOD_MISSING) &&
+        !nv10_state3d_owned(d, channel, subchannel, class_id, cls)) {
+        graph->intr |= NV10_PGRAPH_STATE3D_INTR;
+        graph->access = 0;
+        return 0;
+    }
     // DATA_CHECK_FORCE_FAIL fails the data check of every method but the bind, a DATA_ERROR under DATA_CHECK; the
     // method still runs, and one that checks its value stores nothing (envytools' hwtest MthdTest::mutate).
     const uint32_t force_fail = NV4_PGRAPH_DEBUG_3_DATA_CHECK | NV4_PGRAPH_DEBUG_3_FORCE_FAIL;

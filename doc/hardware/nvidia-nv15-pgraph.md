@@ -1415,7 +1415,12 @@ where no NV15 measurement exists:
   need `DEBUG_3` bit 29, OPERATION bit 30 and PM_TRIGGER (`0140h`) bit 15.
   Writing the ERROR or NOTIFY bit to `INTR` clears `NSOURCE` and `NSTATUS`.
 - The trap word T is loaded and saved only: its bits raise no MISSING_HW.
-  `INTR` bit 13 is not raised. `PATCH_VALID` is not checked.
+  `PATCH_VALID` is not checked.
+- With `DEBUG_3` bit 27 set, a 3D class's method outside `0180h`–`01FFh` from
+  an object that does not own `STATE3D` (see `STATE3D` above) waits in the
+  queue and raises `INTR` bit 13 with FIFO access off (envytools'
+  `pgraph_state3d_ok`). The object's bind is not checked. No driver sets bit
+  27. Before, `INTR` bit 13 was never raised (`greg-pgraph-state3d-check`).
 - A valid method the model does not implement, an invalid `0104h` (value above 1,
   already armed, or no notifier DMA) and an invalid flip method stay at the
   head of the queue instead of raising an error. NVIDIA's drivers set

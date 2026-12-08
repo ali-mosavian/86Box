@@ -64,6 +64,10 @@
 #define NV4_PGRAPH_DEBUG_3_FORCE_FAIL (1u << 21) /* with DATA_CHECK, every method but the bind raises DATA_ERROR */
 #define NV4_PGRAPH_DEBUG_3_STATE_CHECK (1u << 28) /* a method missing its state raises STATE_INVALID (TNT family) */
 #define NV10_PGRAPH_DEBUG_3_STATE_CHECK (1u << 24) /* the same on the NV10 family */
+#define NV10_PGRAPH_DEBUG_3_STATE3D_CHECK (1u << 27)   /* 3D methods need STATE3D's ownership */
+#define NV10_PGRAPH_DEBUG_3_STATE3D_INSTANCE (1u << 13) /* the instance decides, not the class's flag */
+#define NV15_PGRAPH_DEBUG_3_STATE3D_CHANNEL (1u << 9)   /* CV and the channel decide */
+#define NV10_PGRAPH_STATE3D_INTR 0x2000u /* INTR: a 3D method of an object not owning STATE3D */
 #define NV10_PGRAPH_FIFO_STAGE_VALID (1u << 26)
 #define NV4_PTIMER_ENABLE 0x10000u
 #define NV4_PTIMER_IRQ 0x100000u

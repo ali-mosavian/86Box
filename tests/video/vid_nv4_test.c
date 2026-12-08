@@ -2672,6 +2672,36 @@ nv4_d3d_triangle(nv3_rig_t *r, uint32_t control, uint32_t words, uint32_t draw)
     nv4_method(r, 1, draw, 0x210);
 }
 
+/* The NV10 family's STATE3D ownership check (envytools' pgraph_state3d_ok and MthdTest::mutate): with DEBUG_3 bit 27
+   set, a 3D class's method outside the binds at 180h-1FFh waits, raising INTR bit 13 with FIFO access off, unless
+   STATE3D names the object's instance as owner (IV, bit 24) or, with DEBUG_3 bit 13 clear, carries the class's flag
+   (54h's D5, bit 29). No driver sets bit 27. Before, nothing was checked. */
+static void
+test_3d_state3d_check(void)
+{
+    if (tnt->board < NV3_RIG_GEFORCE256)
+        return;
+    const uint32_t d5 = tnt->board == NV3_RIG_GEFORCE2 ? 0x20000000 : 0x10000000; /* NV10: bit 28 sets 30:28 */
+    nv3_rig_t     *r  = nv4_3d_setup(0x54);
+
+    wr(r, 0x40077c, 0);
+    wr(r, 0x40008c, rd(r, 0x40008c) | 1u << 27);
+    nv4_method(r, 1, 0x184, H_VRAM);
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270) && !rd(r, 0x400100), "54h 184h, not the owner: CACHE1 PUT %03x GET %03x, "
+          "INTR %08x", rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400100));
+    nv4_method(r, 1, 0x314, 0x00100000);
+    CHECK(rd(r, 0x3210) != rd(r, 0x3270) && (rd(r, 0x400100) & 0x2000) && !rd(r, 0x400720),
+          "54h CONTROL, not the owner: CACHE1 PUT %03x GET %03x, INTR %08x, access %u", rd(r, 0x3210), rd(r, 0x3270),
+          rd(r, 0x400100), rd(r, 0x400720));
+    wr(r, 0x40077c, d5);
+    wr(r, 0x400100, 0x2000);
+    wr(r, 0x400720, 1);
+    nv3_rig_run_to(r, nv3_rig_now(r) + 100000);
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270) && !rd(r, 0x400100), "54h CONTROL with D5: CACHE1 PUT %03x GET %03x, "
+          "INTR %08x", rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400100));
+    nv3_rig_destroy(r);
+}
+
 /* Utah-GLX leaves the 3D clip open (16384x16384) over surfaces that end sooner: their rows past the limit draw nothing.
    Refused for the clip, the first triangle stopped the FIFO. */
 static void
@@ -7139,6 +7169,7 @@ static const test_t threed_tests[] = {
     { "D3D0 triangle",       test_3d_d3d0_triangle       },
     { "NV10 triangle classes", test_3d_nv10_triangle_classes },
     { "D3D methods",         test_3d_d3d_methods         },
+    { "STATE3D check",       test_3d_state3d_check       },
     { "Celsius state methods", test_3d_celsius_state_methods },
     { "Celsius warnings ignore the value", test_3d_celsius_warnings_ignore },
     { "Celsius draws without state", test_3d_celsius_draws_without_state },
