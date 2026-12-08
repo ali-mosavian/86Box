@@ -2233,7 +2233,8 @@ cursor_mode(rr *r)
 static void
 cursor_dblscan(rr *r)
 {
-    if (!rr_case(r, "rreg-disp-cursor-dblscan", "M6 RRG p. 2-209: double scan adds the cursor pitch every second line"))
+    if (!rr_case(r, "rreg-disp-cursor-dblscan",
+                 "M6 RRG p. 2-209: double scan adds the cursor pitch every second line; the cursor stops after 64 lines"))
         return;
     std_screen(r, 6);
     cursor_images(r);
@@ -2242,7 +2243,7 @@ cursor_dblscan(rr *r)
     shot(r, "cur-dblscan");
     cursor_hide(r);
     wr(r, CRTC_GEN_CNTL, rd(r, CRTC_GEN_CNTL) & ~DBL_SCAN_EN);
-    rr_note(r, "cur-dblscan: frame rows doubled, the opaque cursor at line 100 with each row twice");
+    rr_note(r, "cur-dblscan: frame rows doubled, the opaque cursor at line 100: its first 32 rows, each twice");
 }
 
 /* ---- DPMS through CRTC_EXT_CNTL (P10, P11, P13) ---- */
