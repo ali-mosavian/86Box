@@ -88,15 +88,14 @@ typedef struct draw_call_t {
     const gfx3d_line_stipple_t *stipple; /* the line's; NULL: none */
 } draw_call_t;
 
-/* A draw the batch keeps: a draw_call_t with its vertices copied. */
+/* A draw the batch keeps: a draw_call_t with its vertices copied. A stippled line's stipple goes in the batch's
+   stipples, so a triangle's record keeps its size. */
 typedef struct batch_draw_t {
     uint32_t       state; /* index into the batch's states */
     float          pixel_center;
-    int            line;
+    int            line; /* 0 a triangle, 1 a line, 2 + k a line stippled by stipples[k] */
     int            last_pixel;
     gfx3d_vertex_t v[3];
-    int                  stippled;
-    gfx3d_line_stipple_t stipple;
 } batch_draw_t;
 
 typedef struct worker_t {
@@ -115,6 +114,9 @@ struct gfx3d_batch_t {
 
     batch_draw_t *draws;
     uint32_t      draw_count;
+
+    gfx3d_line_stipple_t *stipples; /* the stippled lines' */
+    uint32_t              stipple_count;
 
     stored_state_t *states;
     uint32_t        state_count;
@@ -268,7 +270,7 @@ batch_run(gfx3d_batch_t *b, unsigned int row)
         const stored_state_t *s = &b->states[d->state];
         const draw_call_t     c = {
             d->pixel_center, d->line, d->last_pixel, { &d->v[0], &d->v[1], &d->v[2] },
-               d->stippled ? &d->stipple : NULL
+               (d->line > 1) ? &b->stipples[d->line - 2] : NULL
         };
 
         draw_rows(&b->quiet, &s->state, &c, row, b->workers, &s->compiled);
@@ -343,6 +345,7 @@ gfx3d_batch_flush(gfx3d_batch_t *b)
         tell_kept(b);
     }
     b->draw_count    = 0;
+    b->stipple_count = 0;
     b->state_count   = 0;
     b->depth_valid   = 0;
     b->sampled_other = 0;
@@ -550,9 +553,10 @@ batch_add(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, const dra
     d->last_pixel   = call->last_pixel;
     for (unsigned int k = 0; k < 3; k++)
         d->v[k] = *call->v[k];
-    d->stippled = call->stipple != NULL;
-    if (d->stippled)
-        d->stipple = *call->stipple;
+    if (call->stipple) {
+        b->stipples[b->stipple_count] = *call->stipple;
+        d->line                       = 2 + (int) b->stipple_count++;
+    }
 }
 
 void
@@ -616,7 +620,10 @@ gfx3d_batch_create(const gfx3d_memory_t *mem, int threads)
     b->quiet.written = NULL;
     b->workers       = (threads > BATCH_MAX_WORKERS) ? BATCH_MAX_WORKERS : (unsigned int) threads;
     b->draws   = (batch_draw_t *) malloc(BATCH_MAX_DRAWS * sizeof(batch_draw_t));
-    if (!b->draws) {
+    b->stipples      = (gfx3d_line_stipple_t *) malloc(BATCH_MAX_DRAWS * sizeof(gfx3d_line_stipple_t));
+    if (!b->draws || !b->stipples) {
+        free(b->draws);
+        free(b->stipples);
         free(b);
         return NULL;
     }
@@ -648,5 +655,6 @@ gfx3d_batch_close(gfx3d_batch_t *b)
     }
     free(b->states);
     free(b->draws);
+    free(b->stipples);
     free(b);
 }
