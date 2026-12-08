@@ -83,9 +83,8 @@ static volatile u8 *primary_surface(u32 *bytes)
     return p;
 }
 
-/* A 1 MB (and a page) off-screen surface in video memory, kept for the life of the process: where the primary's
-   mapping is too short to hold the test area, DirectDraw's heap gives VRAM no one else uses. Its address, in the
-   same mapping as the primary, gives its frame buffer offset. */
+/* A 1 MB (and a page) off-screen surface in video memory, kept for the life of the process: DirectDraw's heap gives
+   VRAM no one else uses. Its address, in the same mapping as the primary, gives its frame buffer offset. */
 static volatile u8 *offscreen_surface(void)
 {
     typedef HRESULT(WINAPI * create_t)(GUID *, LPDIRECTDRAW *, IUnknown *);
@@ -334,25 +333,24 @@ int fe_main(int argc, char **argv)
         nvc_log(&n, "NvDeviceBaseGet(3, 1): %08X",
                 base_get ? (u32) base_get(3, 1) : 0);
         volatile u8 *primary = primary_surface(&desktop);
-        nvc_log(&n, "DirectDraw primary surface: %08X, %u bytes", (u32) (UINT_PTR) primary, desktop);
-        /* The test area must lie past the desktop and inside the mapping: the highest 64 KB step from the middle
-           of VRAM down that is writable. */
+        volatile u8 *own     = primary ? offscreen_surface() : 0;
+        u32          off     = (u32) (own - primary);
+        nvc_log(&n, "DirectDraw primary surface: %08X, %u bytes; off-screen surface: %08X", (u32) (UINT_PTR) primary,
+                desktop, (u32) (UINT_PTR) own);
+        /* The test area is DirectDraw's off-screen surface, which is VRAM. A writable address past the desktop in
+           the primary's mapping need not be: under 71.84 on Win98 the primary plus FE0000h was VRAM for one build
+           of this program and system memory for the next, where the RM made the context DMA a PCI one and PGRAPH
+           refused it as a surface. Without the surface, the highest 64 KB step from the middle of VRAM down that is
+           writable past the desktop stands in. */
         fb = primary;
-        if (fb) {
+        if (own > primary && off < fb_size) {
+            test_off = (off + 0xFFFu) & ~0xFFFu;
+        } else if (fb) {
             u32 low = (desktop + 0x1FFFFu) & ~0xFFFFu;
             while (test_off >= low && IsBadWritePtr((void *) (fb + test_off), TEST_BYTES))
                 test_off -= 0x10000;
             if (test_off < low)
                 fb = 0;
-        }
-        if (!fb && primary) {
-            volatile u8 *own = offscreen_surface();
-            u32          off = (u32) (own - primary);
-            nvc_log(&n, "primary mapping too short; DirectDraw off-screen surface: %08X", (u32) (UINT_PTR) own);
-            if (own > primary && off < fb_size) {
-                fb       = primary;
-                test_off = (off + 0xFFFu) & ~0xFFFu;
-            }
         }
         nvc_log(&n, "test VRAM at frame buffer offset %08X", test_off);
     }

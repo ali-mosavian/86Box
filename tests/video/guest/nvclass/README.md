@@ -12,8 +12,9 @@ their methods, read the pixels back and compare them with a CPU reference built 
 | `nvclass` | Linux i386 | `/dev/nvidiactl` and `/dev/nvidia0` ioctls (71.86 and 96.43 legacy drivers) |
 
 All are C without a C library (Windows system DLLs, or Linux system calls), so one binary runs on every version
-of its OS. On Windows 95/98 with drivers whose RM maps no frame buffer (71.84), the test VRAM is reached through a
-DirectDraw primary-surface lock. Build with `sh build.sh OUTDIR` (needs `i686-w64-mingw32-gcc` and `gcc -m32`).
+of its OS. On Windows 95/98 with drivers whose RM maps no frame buffer (71.84), the test VRAM is a DirectDraw
+off-screen surface in video memory, placed against the primary-surface lock. Build with `sh build.sh OUTDIR`
+(needs `i686-w64-mingw32-gcc` and `gcc -m32`).
 
 ## Running
 
