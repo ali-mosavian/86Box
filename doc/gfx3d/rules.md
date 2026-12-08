@@ -15,6 +15,7 @@ evidence for each. A change that adds such a rule adds its row. "None cited" mar
 | `dither_subtract` | a blend reads the destination with the dither taken back, whether or not the draw dithers | Voodoo | fitted to the renderer's subtraction tables, no mismatches in the 1920 entries a 16-bit destination reaches |
 | `span_keep_equal` | a blended channel equal to the destination keeps its bits | 3D Rage, 15 and 16 bpp | none cited |
 | `GFX3D_DEPTH_W_FLOAT16` | depth as the W float16 | Voodoo | as 86Box's Voodoo renderer forms, tests and writes it |
+| `GFX3D_DEPTH_W_FLOAT` | depth as W = 1 / w in a float: IEEE in 32 bits, its top 24 in 24, a 4-bit exponent biased by 7 over 12 mantissa bits in 16 | Radeon R100 (RB3D_ZSTENCILCNTL DEPTH_FORMAT 7, 9, 11) | ATI's XP driver 6.13.3276, decompiled: Direct3D's D3DZB_USEW to those formats and ComputeWBufferDepth's clear values; both ATI drivers' traces (XP, Windows 98 4.13.7189) clear W 100 to D900h and 42C800h; below 2^-6 in 16 bits none cited |
 | `GFX3D_FOG_TABLE_W` | fog from a table by the W float16 | Voodoo | as 86Box's Voodoo renderer applies it |
 | `GFX3D_BLEND_PREFOG_COLOR` | a blend factor of the colour before fog | Voodoo | Glide's GR_BLEND_PREFOG_COLOR |
 | `depth_test_constant` | the depth test compares a constant | Voodoo, fbzMode's depth source | zaColor, as 86Box's Voodoo renderer |

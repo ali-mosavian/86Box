@@ -691,12 +691,23 @@ write_color(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t 
 }
 
 /* A pixel's depth as stored, as the state's depth source and bias say: its z of 0 to 1 over the depth's range, or its
-   w as the 3dfx Voodoo's W buffer stores it; the bias added, held to the range. */
+   w as the 3dfx Voodoo's W buffer or a float W buffer stores it; the bias added, held to the range. */
 static uint32_t
 pixel_depth(const gfx3d_state_t *st, float zc, float w, uint32_t zmax)
 {
-    int64_t d = (st->depth_source == GFX3D_DEPTH_W_FLOAT16) ? (int64_t) gfx3d_w_float16(w) : (int64_t) ((double) zc * zmax);
+    int64_t d;
 
+    switch (st->depth_source) {
+        case GFX3D_DEPTH_W_FLOAT16:
+            d = gfx3d_w_float16(w);
+            break;
+        case GFX3D_DEPTH_W_FLOAT:
+            d = gfx3d_w_float(w, st->depth_bits);
+            break;
+        default:
+            d = (int64_t) ((double) zc * zmax);
+            break;
+    }
     d += st->depth_bias;
     return (d < 0) ? 0 : ((d > (int64_t) zmax) ? zmax : (uint32_t) d);
 }

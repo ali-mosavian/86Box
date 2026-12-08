@@ -674,6 +674,30 @@ w_float16(float w)
     return min((zeros << 12u) + ((~f >> (19u - zeros)) & 0xfffu) + 1u, 0xffffu);
 }
 
+/* W = 1 / w as gfx3d_w_float stores it, in a depth whose largest value is max: 1 / w by one Newton step from the
+   device's quotient, which may be off by a few units in the last place, to the rounded quotient the CPU takes */
+uint
+w_float(float w, uint max)
+{
+    uint f = 0x7f800000u;
+
+    if (w > 0.0) {
+        precise float r = 1.0 / w;
+        r               = fma(r, fma(-w, r, 1.0), r);
+        f               = floatBitsToUint(r);
+    }
+    if (max > 0xffffffu)
+        return f;
+    if (max > 0xffffu)
+        return f >> 8u;
+    int e = int(f >> 23u) - 127;
+    if (e >= 9)
+        return 0xffffu;
+    if (e >= -6)
+        return (uint(e + 7) << 12u) | ((f >> 11u) & 0xfffu);
+    return uint(uintBitsToFloat(f) * 262144.0);
+}
+
 /* byte i of fog_entries from word base on */
 uint
 fog_entry(int base, uint i)
@@ -870,8 +894,9 @@ depth_of_z(float z)
 float
 depth(float z, float w)
 {
-    uint q   = (u.depth_source == SH_DEPTH_W_FLOAT16) ? w_float16(w) : depth_of_z(z);
     uint max = uint(u.depth_max);
+    uint q   = (u.depth_source == SH_DEPTH_W_FLOAT16) ? w_float16(w)
+             : ((u.depth_source == SH_DEPTH_W_FLOAT) ? w_float(w, max) : depth_of_z(z));
 
     if (u.depth_from_constant != 0)
         q = u.depth_constant;

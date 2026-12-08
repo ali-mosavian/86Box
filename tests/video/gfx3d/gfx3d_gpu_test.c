@@ -2859,8 +2859,8 @@ main(int argc, char **argv)
         st.fog_color = 0x204080;
         check(gpu, "fog", &st, NULL, 1);
 
-        /* a depth from w as the 3dfx Voodoo's W buffer stores it, a biased depth, and a depth test on a constant that
-           writes no depth, drawn by the device */
+        /* a depth from w as the 3dfx Voodoo's and the ATI Radeon R100's W buffers store it, a biased depth, and a
+           depth test on a constant that writes no depth, drawn by the device */
         reset_memory();
         target(&st, format);
         st.depth_test   = 1;
@@ -2868,6 +2868,8 @@ main(int argc, char **argv)
         st.depth_func   = GFX3D_CMP_LESS;
         st.depth_source = GFX3D_DEPTH_W_FLOAT16;
         check_on_device(gpu, "depth from w", &st, NULL, 1);
+        st.depth_source = GFX3D_DEPTH_W_FLOAT;
+        check_on_device(gpu, "depth from w as a float", &st, NULL, 1);
         st.depth_source = GFX3D_DEPTH_Z;
         st.depth_bias   = -3000;
         check_on_device(gpu, "depth bias", &st, NULL, 1);
@@ -3397,6 +3399,13 @@ main(int argc, char **argv)
         other.stencil_write_mask = 0xff;
         other.stencil_pass       = GFX3D_STENCIL_ZERO;
         check_on_device(gpu, "stencil and depth alone", &st, &other, 1);
+
+        /* a 24-bit depth from w as the ATI Radeon R100's W buffer stores it, the stencil above it */
+        reset_memory();
+        target(&st, format);
+        depth_stencil(&st, 0);
+        st.depth_source = GFX3D_DEPTH_W_FLOAT;
+        check_on_device(gpu, "depth from w as a 24-bit float", &st, NULL, 1);
 
         /* alpha and intensity, opaque in every other draw */
         reset_memory();

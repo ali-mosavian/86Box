@@ -1166,8 +1166,38 @@ test_fog_table_w(void)
     }
 }
 
-/* A depth from w as the 3dfx Voodoo's W buffer stores it, a bias added and held to the range, and a depth test on a
-   constant that still writes the pixel's depth. */
+/* W = 1 / w as the ATI Radeon R100's W buffer stores it: the depth clears ATI's drivers write for W 100 (D900h in 16
+   bits, 42C800h in 24) and for W 1000 in 16 bits (FFFFh, past 2^9), the IEEE single in 32 bits, the 16-bit exponent's
+   ends, and a w of 0 or less as a W at infinity. */
+static void
+test_w_float(void)
+{
+    static const struct {
+        float    w;
+        unsigned bits;
+        uint32_t want;
+    } cases[] = {
+        { 0.01f,      16, 0xd900     },
+        { 0.01f,      24, 0x42c800   },
+        { 0.001f,     16, 0xffff     },
+        { 0.25f,      32, 0x40800000 },
+        { 0.3f,       16, 0x8aaa     }, /* 3.3333333 = 1.6666666 x 2^1 */
+        { 1.0f / 511, 16, 0xfff0     }, /* 511 = 1.996 x 2^8 */
+        { 1.0f / 512, 16, 0xffff     }, /* 2^9 */
+        { 0.0021f,    16, 0xfdc3     }, /* 476.19 = 1.86 x 2^8 */
+        { 64.0f,      16, 0x1000     }, /* 2^-6 */
+        { 128.0f,     16, 0x0800     }, /* 2^-7, below the exponent's range */
+        { 0.0f,       16, 0xffff     },
+        { -1.0f,      24, 0x7f8000   },
+        { 0.0f,       32, 0x7f800000 }
+    };
+
+    for (size_t i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++)
+        CHECK(gfx3d_w_float(cases[i].w, cases[i].bits) == cases[i].want);
+}
+
+/* A depth from w as the 3dfx Voodoo's and the ATI Radeon R100's W buffers store it, a bias added and held to the
+   range, and a depth test on a constant that still writes the pixel's depth. */
 static void
 test_depth_sources(void)
 {
@@ -1180,6 +1210,8 @@ test_depth_sources(void)
         uint32_t             want; /* the depth after it */
     } cases[] = {
         { GFX3D_DEPTH_W_FLOAT16, 0,      0,      0xffff, 1, 0           }, /* want: W's, below */
+        { GFX3D_DEPTH_W_FLOAT,   0,      0,      0xffff, 1, 0x8aaa      }, /* W 3.3333333 */
+        { GFX3D_DEPTH_W_FLOAT,   0,      0,      0x8aaa, 0, 0x8aaa      },
         { GFX3D_DEPTH_Z,         100,    0,      0xffff, 1, 16383 + 100 },
         { GFX3D_DEPTH_Z,         -20000, 0,      0xffff, 1, 0           },
         { GFX3D_DEPTH_Z,         60000,  0,      0xffff, 0, 0xffff      }, /* held at 0xffff, not less: wrapped, it would draw */
@@ -10763,6 +10795,7 @@ main(void)
     test_dither_red_max();
     test_fog_table_w();
     test_combine_keys();
+    test_w_float();
     test_depth_sources();
     test_paged_memory();
     test_morton_index();

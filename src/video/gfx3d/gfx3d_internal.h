@@ -231,7 +231,7 @@ _Static_assert(offsetof(gfx3d_attr_t, tex) == (9 * sizeof(float)), "the coordina
 static inline int
 gfx3d_reads_w(const gfx3d_state_t *st)
 {
-    return (st->depth_source == GFX3D_DEPTH_W_FLOAT16) || (st->fog_from_table == GFX3D_FOG_TABLE_W);
+    return (st->depth_source != GFX3D_DEPTH_Z) || (st->fog_from_table == GFX3D_FOG_TABLE_W);
 }
 
 /* The coordinate slots a draw reads, bit i for slot i (gfx3d_reads_coords). */
@@ -494,6 +494,34 @@ gfx3d_w_float16(float w)
         zeros++;
     v = (zeros << 12) + ((~f >> (19 - zeros)) & 0xfff) + 1;
     return (v > 0xffff) ? 0xffff : v;
+}
+
+/* W = 1 / w as a float W buffer stores it in bits 16, 24 or 32: the IEEE single's bits in 32 and its top 24 in 24;
+   in 16 its exponent biased by 7 over the top 12 bits of its mantissa, from 2^-6 up to 2^9, 0xffff from 2^9 and W
+   times 2^18 below 2^-6 (an exponent field of 0). A w of 0 or less, or not a number, is a W at infinity. */
+static inline uint32_t
+gfx3d_w_float(float w, unsigned int bits)
+{
+    union {
+        float    f;
+        uint32_t u;
+    } W;
+    int e;
+
+    if (w > 0.0f)
+        W.f = 1.0f / w;
+    else
+        W.u = 0x7f800000; /* infinity */
+    if (bits > 24)
+        return W.u;
+    if (bits > 16)
+        return W.u >> 8;
+    e = (int) (W.u >> 23) - 127;
+    if (e >= 9)
+        return 0xffff;
+    if (e >= -6)
+        return ((uint32_t) (e + 7) << 12) | ((W.u >> 11) & 0xfff);
+    return (uint32_t) (W.f * 262144.0f);
 }
 
 /* The threshold of a dither matrix at pixel (x, y). */
