@@ -3996,7 +3996,8 @@ rc_inputs(uint32_t primary, uint32_t texel0, uint32_t texel1)
 
 /* The register combiner as NV10 has it, in 255ths: a dot product of expanded inputs, a mux on spare 0's alpha
    between a negated constant and a texel, a biased and doubled blue as an alpha, the final stage's lerp with E * F,
-   and spare 0 plus the specular colour clamped or not. */
+   and spare 0 plus the specular colour clamped or not; and three stages, as the Radeon R100 has, the third reading
+   texture 2 and constant 2. */
 static void
 test_register_combiner(void)
 {
@@ -4080,6 +4081,29 @@ test_register_combiner(void)
     CHECK(gfx3d_register_combine_pixel(&rc, &in, 0x0a0a0a) == 0x007e7e7e);
     rc.final.clamp_sum = 1;
     CHECK(gfx3d_register_combine_pixel(&rc, &in, 0x0a0a0a) == 0x00808080);
+
+    /* spare 0 = texel 0 (255, 128, 64), times texel 1 (255, 128, 255): (255, 64, 64); times texel 2 (128, 255, 128)
+       plus constant 2 (32, 48, 64): (160, 112, 96); and texel 2's alpha */
+    rc_reset(&rc, rc_in(GFX3D_RC_SPARE0, 0, GFX3D_RC_UNSIGNED_IDENTITY), rc_in(GFX3D_RC_SPARE0, 1, 0));
+    rc.stages                = 3;
+    rc.constant[2]           = 0x10203040;
+    rc.stage[0].rgb.a        = rc_in(GFX3D_RC_TEXTURE0, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc.stage[0].rgb.b        = one;
+    rc.stage[0].rgb.ab_out   = GFX3D_RC_SPARE0;
+    rc.stage[1].rgb.a        = rc_in(GFX3D_RC_SPARE0, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc.stage[1].rgb.b        = rc_in(GFX3D_RC_TEXTURE1, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc.stage[1].rgb.ab_out   = GFX3D_RC_SPARE0;
+    rc.stage[2].rgb.a        = rc_in(GFX3D_RC_SPARE0, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc.stage[2].rgb.b        = rc_in(GFX3D_RC_TEXTURE2, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc.stage[2].rgb.c        = rc_in(GFX3D_RC_CONSTANT2, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc.stage[2].rgb.d        = one;
+    rc.stage[2].rgb.sum_out  = GFX3D_RC_SPARE0;
+    rc.stage[2].alpha.a      = rc_in(GFX3D_RC_TEXTURE2, 1, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc.stage[2].alpha.b      = one;
+    rc.stage[2].alpha.ab_out = GFX3D_RC_SPARE0;
+    in                       = rc_inputs(0, 0x00ff8040, 0x00ff80ff);
+    in.texel[2]              = 0x5a80ff80;
+    CHECK(gfx3d_register_combine_pixel(&rc, &in, 0) == 0x5aa07060);
 }
 
 /* NV4's multitexture combiner, as NV4 class 55h has it: two stages of a * b + c * d over 8-bit sources, each

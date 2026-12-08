@@ -104,7 +104,9 @@
 #define SH_RC_SPARE1                9
 #define SH_RC_SPARE0_PLUS_SECONDARY 10
 #define SH_RC_E_TIMES_F             11
-#define SH_RC_REGISTERS             12
+#define SH_RC_TEXTURE2              12
+#define SH_RC_CONSTANT2             13
+#define SH_RC_REGISTERS             14
 
 #define SH_RC_UNSIGNED_IDENTITY     0
 #define SH_RC_UNSIGNED_INVERT       1
@@ -133,7 +135,7 @@
 #define SH_RC_BIAS                  17
 #define SH_RC_CLAMP_SUM             24 /* in the final stage's e, f and g */
 
-#define SH_RC_STAGES                2
+#define SH_RC_STAGES                3
 
 #define SH_MAX_TEXTURES    2
 #define SH_MAX_CLIP_RECTS  4

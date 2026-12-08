@@ -614,6 +614,7 @@ rc_write(inout ivec4 reg[SH_RC_REGISTERS], uint outputs, bool alpha_half, ivec4 
     }
 }
 
+/* TEXTURE2 reads 0: a draw of more textures than SH_MAX_TEXTURES is not drawn here. */
 uvec4
 register_combine(uvec4 primary, uvec3 secondary, uint fog, uvec4 texel0, uvec4 texel1)
 {
@@ -628,8 +629,9 @@ register_combine(uvec4 primary, uvec3 secondary, uint fog, uvec4 texel0, uvec4 t
 
     for (int i = 0; i < SH_RC_REGISTERS; i++)
         reg[i] = ivec4(0);
-    reg[SH_RC_CONSTANT0] = ivec4(argb(u.rc_final.z));
-    reg[SH_RC_CONSTANT1] = ivec4(argb(u.rc_final.w));
+    reg[SH_RC_CONSTANT0] = ivec4(argb(u.rc_constants.x));
+    reg[SH_RC_CONSTANT1] = ivec4(argb(u.rc_constants.y));
+    reg[SH_RC_CONSTANT2] = ivec4(argb(u.rc_constants.z));
     reg[SH_RC_FOG]       = ivec4(u.fog_color.rgb, int(fog));
     reg[SH_RC_PRIMARY]   = ivec4(primary);
     reg[SH_RC_SECONDARY] = ivec4(ivec3(secondary), 0);

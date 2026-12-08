@@ -371,7 +371,8 @@ typedef struct gfx3d_combiner_t {
    makes the colour. Values are integers in 255ths of 1, so 8-bit channels are their own
    values. */
 
-#define GFX3D_RC_STAGES 2
+#define GFX3D_RC_STAGES    3
+#define GFX3D_RC_CONSTANTS 3
 
 /* A register of the combiners. A stage writes no constant, fog or zero register; the final stage's two read only in
    it, their alphas 0. */
@@ -388,6 +389,8 @@ typedef enum gfx3d_rc_register_t {
     GFX3D_RC_SPARE1,                /* 0 at first */
     GFX3D_RC_SPARE0_PLUS_SECONDARY, /* the final stage's: clamped to 1 with clamp_sum */
     GFX3D_RC_E_TIMES_F,             /* the final stage's */
+    GFX3D_RC_TEXTURE2,              /* stage 2's texel, 0 untextured */
+    GFX3D_RC_CONSTANT2,             /* the combiner's constant[2] */
     GFX3D_RC_REGISTERS
 } gfx3d_rc_register_t;
 
@@ -455,7 +458,7 @@ typedef struct gfx3d_register_combiner_t {
     uint8_t          stages;    /* the general stages that run, from stage 0 */
     gfx3d_rc_stage_t stage[GFX3D_RC_STAGES];
     gfx3d_rc_final_t final;
-    uint32_t         constant[2]; /* ARGB8888 */
+    uint32_t         constant[GFX3D_RC_CONSTANTS]; /* ARGB8888 */
 } gfx3d_register_combiner_t;
 
 /* The levels of a texture that hold texels. A level of detail on one that does not takes the next one, as a Voodoo

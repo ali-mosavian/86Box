@@ -318,6 +318,45 @@ nv4_combiners(gfx3d_state_t *st)
     rc->final.g                = rc_in(GFX3D_RC_SPARE0, 1, GFX3D_RC_UNSIGNED_IDENTITY);
 }
 
+/* Register combiners as the Radeon R100's three blend stages are put on them: texel 0 times the primary colour plus
+   texel 1; that times constant 1 less a half, doubled; that times constant 2 plus texel 1's alpha, a stage's
+   constant each. */
+static void
+r100_combiners(gfx3d_state_t *st)
+{
+    gfx3d_register_combiner_t *rc  = &st->register_combiner;
+    const gfx3d_rc_input_t     one = rc_in(GFX3D_RC_ZERO, 0, GFX3D_RC_UNSIGNED_INVERT);
+
+    st->register_combine = 1;
+    memset(rc, 0, sizeof(*rc));
+    rc->precision            = GFX3D_RC_UNSIGNED;
+    rc->stages               = 3;
+    rc->constant[1]          = 0xc0e0a060;
+    rc->constant[2]          = 0x40608040;
+    rc->stage[0].rgb.a       = rc_in(GFX3D_RC_TEXTURE0, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->stage[0].rgb.b       = rc_in(GFX3D_RC_PRIMARY, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->stage[0].rgb.c       = rc_in(GFX3D_RC_TEXTURE1, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->stage[0].rgb.d       = one;
+    rc->stage[0].rgb.sum_out = GFX3D_RC_SPARE0;
+    rc->stage[0].alpha       = rc->stage[0].rgb;
+    rc->stage[1].rgb.a       = rc_in(GFX3D_RC_SPARE0, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->stage[1].rgb.b       = rc_in(GFX3D_RC_CONSTANT1, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->stage[1].rgb.ab_out  = GFX3D_RC_SPARE0;
+    rc->stage[1].rgb.bias    = 1;
+    rc->stage[1].rgb.scale   = GFX3D_RC_SCALE_TWO;
+    rc->stage[1].alpha       = rc->stage[1].rgb;
+    rc->stage[2].rgb.a       = rc_in(GFX3D_RC_SPARE0, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->stage[2].rgb.b       = rc_in(GFX3D_RC_CONSTANT2, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->stage[2].rgb.c       = rc_in(GFX3D_RC_TEXTURE1, 1, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->stage[2].rgb.d       = one;
+    rc->stage[2].rgb.sum_out = GFX3D_RC_SPARE0;
+    rc->stage[2].alpha       = rc->stage[2].rgb;
+    rc->stage[2].alpha.b     = rc_in(GFX3D_RC_CONSTANT2, 1, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->final.a              = one;
+    rc->final.b              = rc_in(GFX3D_RC_SPARE0, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->final.g              = rc_in(GFX3D_RC_SPARE0, 1, GFX3D_RC_UNSIGNED_IDENTITY);
+}
+
 /* Combine units with the Voodoo's product: stage 1 passes its texel to stage 0. */
 static void
 voodoo_units(gfx3d_state_t *st)
@@ -3099,15 +3138,23 @@ main(int argc, char **argv)
            both stages, of an ARGB8888 target */
         check(gpu, "register combiner as NV4's", &st, NULL, f ? 4 : 1);
 
-        /* registers past the last read 0 and take no writes, here and in software: 13 in the final colour, 17 written
+        /* registers past the last read 0 and take no writes, here and in software: 15 in the final colour, 17 written
            by stage 1 */
         st.register_combiner.final.a             = rc_in(GFX3D_RC_TEXTURE1, 1, GFX3D_RC_UNSIGNED_IDENTITY);
         st.register_combiner.final.b             = rc_in(GFX3D_RC_CONSTANT0, 0, GFX3D_RC_UNSIGNED_IDENTITY);
-        st.register_combiner.final.c             = rc_in(13, 0, GFX3D_RC_UNSIGNED_INVERT);
+        st.register_combiner.final.c             = rc_in(15, 0, GFX3D_RC_UNSIGNED_INVERT);
         st.register_combiner.final.e             = rc_in(GFX3D_RC_PRIMARY, 0, GFX3D_RC_UNSIGNED_IDENTITY);
         st.register_combiner.final.f             = rc_in(GFX3D_RC_TEXTURE0, 0, GFX3D_RC_UNSIGNED_IDENTITY);
         st.register_combiner.stage[1].rgb.ab_out = 17;
         check(gpu, "register combiner past its registers", &st, NULL, 1);
+
+        /* three stages, the third reading constant 2; its stage 1 doubles, as NV4's does */
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_ARGB8888, 5, 1, TEXELS);
+        second_texture(&st, GFX3D_FMT_ARGB4444, 4, 1);
+        r100_combiners(&st);
+        check(gpu, "register combiner of three stages", &st, NULL, f ? 4 : 1);
 
         /* stage 1 blended into stage 0 by the fraction of the level of detail, the other way at odd levels */
         reset_memory();

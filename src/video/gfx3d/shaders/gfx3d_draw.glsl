@@ -33,7 +33,8 @@ GFX3D_UNIFORMS uniform Draw {
     ivec4 clip_rects[SH_MAX_CLIP_RECTS];  /* left, top, right, bottom */
     ivec4 clip_mode;                      /* the clip rectangles that clip, and those of them that exclude, a bit each */
     uvec4 rc_stages[SH_RC_STAGES];        /* a general stage's colour inputs, alpha inputs, colour and alpha outputs */
-    uvec4 rc_final;                       /* the final stage's a b c d, its e f g and clamp_sum, constant 0 and 1 */
+    uvec4 rc_final;                       /* the final stage's a b c d, its e f g and clamp_sum */
+    uvec4 rc_constants;                   /* constant 0, 1 and 2, ARGB8888 */
     uvec4 fog_entries[8];                 /* GFX3D_FOG_TABLE_W's 64 entries, then their deltas, four bytes a word */
     uvec4 combine_keys[SH_COMBINE_KEYS];  /* a combine key's source, func, key and mask */
     uvec4 stipple_rows[8];                /* the stipple's 32 rows, four a word, bit 31 the first column */

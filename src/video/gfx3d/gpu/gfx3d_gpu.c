@@ -177,6 +177,8 @@ GPU_SAME(SH_RC_SPARE0, GFX3D_RC_SPARE0);
 GPU_SAME(SH_RC_SPARE1, GFX3D_RC_SPARE1);
 GPU_SAME(SH_RC_SPARE0_PLUS_SECONDARY, GFX3D_RC_SPARE0_PLUS_SECONDARY);
 GPU_SAME(SH_RC_E_TIMES_F, GFX3D_RC_E_TIMES_F);
+GPU_SAME(SH_RC_TEXTURE2, GFX3D_RC_TEXTURE2);
+GPU_SAME(SH_RC_CONSTANT2, GFX3D_RC_CONSTANT2);
 GPU_SAME(SH_RC_REGISTERS, GFX3D_RC_REGISTERS);
 GPU_SAME(SH_RC_UNSIGNED_IDENTITY, GFX3D_RC_UNSIGNED_IDENTITY);
 GPU_SAME(SH_RC_UNSIGNED_INVERT, GFX3D_RC_UNSIGNED_INVERT);
@@ -192,6 +194,7 @@ GPU_SAME(SH_RC_SCALE_FOUR, GFX3D_RC_SCALE_FOUR);
 GPU_SAME(SH_RC_SCALE_HALF, GFX3D_RC_SCALE_HALF);
 GPU_SAME(SH_RC_UNSIGNED, GFX3D_RC_UNSIGNED);
 GPU_SAME(SH_RC_STAGES, GFX3D_RC_STAGES);
+_Static_assert(GFX3D_RC_CONSTANTS <= 4, "the register combiner's constants fit rc_constants");
 GPU_SAME(SH_MAX_CLIP_RECTS, GFX3D_MAX_CLIP_RECTS);
 GPU_SAME(SH_COMBINE_KEYS, GFX3D_COMBINE_KEYS);
 GPU_SAME(SH_DEPTH_W_FLOAT16, GFX3D_DEPTH_W_FLOAT16);
@@ -246,6 +249,7 @@ typedef struct draw_t {
     int32_t  clip_mode[4];
     uint32_t rc_stages[GFX3D_RC_STAGES][4];
     uint32_t rc_final[4];
+    uint32_t rc_constants[4];
     uint32_t fog_entries[8][4];
     uint32_t combine_keys[GFX3D_COMBINE_KEYS][4];
     uint32_t stipple_rows[8][4];
@@ -1568,8 +1572,7 @@ fill_register_combiner(const gfx3d_register_combiner_t *rc, draw_t *d)
     }
     d->rc_final[0]    = rc_inputs_bits(&f->a, &f->b, &f->c, &f->d);
     d->rc_final[1]    = rc_inputs_bits(&f->e, &f->f, &f->g, NULL) | ((uint32_t) (f->clamp_sum != 0) << SH_RC_CLAMP_SUM);
-    d->rc_final[2]    = rc->constant[0];
-    d->rc_final[3]    = rc->constant[1];
+    memcpy(d->rc_constants, rc->constant, sizeof(rc->constant));
     d->rc_stage_count = (int32_t) ((rc->stages < GFX3D_RC_STAGES) ? rc->stages : GFX3D_RC_STAGES);
     d->rc_precision   = (int32_t) rc->precision;
 }
