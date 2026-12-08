@@ -129,6 +129,8 @@ method raises ILLEGAL or a data error. What else differs from NV5:
 
 - With a 56h object in the channel the RMs refuse 94h and 95h, with a status other than the one for a missing
   class. The 94h and 95h cases free the 56h object first.
+- With a 93h object in the channel 71.84, 6.50, 71.89 and the Linux RM refuse 53h (6.50 with status 6, the others
+  with 02010106h); 3.68 gives both. The `tnt-matrix` 53h cases free 93h first.
 - 67h is a software object (RAMHT engine 0). PFIFO traps each of its methods to the RM, which steps past them all
   but writes no notifier.
 - The RMs hand 48h to PGRAPH, and the emulator raises ILLEGAL on its methods; 3.68 then freezes the guest.
@@ -143,6 +145,7 @@ object as on NV10. What else differs from NV10:
 
 - With a 96h object in the channel 5.32, 71.84, 6.50 and the Linux RM refuse 94h and 95h, as with 56h. The 94h and
   95h cases free both.
+- With a 93h object in the channel every RM refuses 53h, 5.32 with status 5, the others as on NV10.
 - 56h has no method that turns off 96h's logic op (D40h). After a stuck `96-logic-xor`, the fresh channel of the
   Windows RMs still had it on (the Linux RM's did not), so the 56h case runs before the 96h cases.
 - The 58h-5Bh rule is as on NV4 on every RM, 5.32 included. 71.84, 71.89 and the Linux RM refuse 36h, 66h and 76h.

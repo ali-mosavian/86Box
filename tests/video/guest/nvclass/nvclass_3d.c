@@ -3924,9 +3924,12 @@ static void s_tnt_matrix(nvc *n, int phase)
         t_target_format(n, s, s + 2, targets[i]);
     if (s != 0x93)
         return;
+    /* 71.84, 6.50, 71.89 and the Linux RM refuse 53h while the channel holds 93h; 3.68 gives both. */
+    nvc_object_free(n, 0x93);
     t_surface_clip(n, 0x53, 0x95);
     for (i = 0; i < 6; i++)
         t_target_format(n, 0x53, 0x95, targets[i]);
+    nvc_object_free(n, 0x53);
 }
 
 /* Methods the chip refuses or hands to the RM, after everything else since the RMs after 6.50 stop the channel on
