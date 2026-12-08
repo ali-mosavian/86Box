@@ -1376,6 +1376,106 @@ test_depth_slope_bias(void)
     gfx3d_renderer_close(renderer);
 }
 
+/* A polygon's outline takes the polygon's slope (depth_slope) in place of its own: the plane z = 0.25 + x / 1024 -
+   y / 2048 has a greater step of a 1024th, none with no area. A line, a wide line and a point at z = 0.25 under a
+   factor of a half and a bias of 3 store 16383.75 + 31.9995 rounded down, 16418 with the bias, where they would
+   store 16386 without it. A triangle given its own slope draws as without it, and given twice it adds 63.999 in its
+   place: 16562 at pixel (2, 1). A renderer's threads draw an outline line as one by one; its compiler leaves the
+   slope to the interpreter, but a depth_slope with no factor draws with it. */
+static void
+test_depth_slope_outline(void)
+{
+    static uint8_t       expected[sizeof(vram)];
+    gfx3d_renderer_t    *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    const gfx3d_vertex_t v[3]     = { vertex(0, 0, 0.25f, 0xff4080c0), vertex(32, 0, 0.28125f, 0xff4080c0),
+                                      vertex(0, 32, 0.234375f, 0xff4080c0) };
+    const gfx3d_vertex_t flat[3]  = { vertex(0, 0, 0.25f, 0xff4080c0), vertex(8, 8, 0.5f, 0xff4080c0),
+                                      vertex(16, 16, 0.75f, 0xff4080c0) };
+    const gfx3d_vertex_t l[2]     = { vertex(0, 1.5f, 0.25f, 0xff4080c0), vertex(30, 1.5f, 0.25f, 0xff4080c0) };
+    const uint32_t       at       = PITCH * HEIGHT + 1 * PITCH + 2 * 2;
+    gfx3d_state_t        st;
+
+    CHECK(gfx3d_depth_slope_of(&v[0], &v[1], &v[2]) == 1.0f / 1024.0f);
+    CHECK(gfx3d_depth_slope_of(&v[1], &v[0], &v[2]) == 1.0f / 1024.0f);
+    CHECK(gfx3d_depth_slope_of(&flat[0], &flat[1], &flat[2]) == 0.0f);
+    state_rgb565(&st);
+    CHECK(st.depth_slope == 0.0f);
+    st.depth_test       = 1;
+    st.depth_write      = 1;
+    st.depth_func       = GFX3D_CMP_ALWAYS;
+    st.depth_bias       = 3;
+    st.depth_slope_bias = 0.5f;
+    for (int k = 0; k < 3; k++)
+        for (int outline = 0; outline < 2; outline++) {
+            const uint32_t want = outline ? 16418 : 16386;
+
+            st.depth_slope = outline ? gfx3d_depth_slope_of(&v[0], &v[1], &v[2]) : 0.0f;
+            memset(vram, 0, sizeof(vram));
+            if (k == 0)
+                gfx3d_draw_line(&mem, &st, &l[0], &l[1], 1, 0.5f);
+            else if (k == 1)
+                gfx3d_draw_wide_line(&mem, &st, &l[0], &l[1], 3.0f, 0.5f);
+            else if (renderer) {
+                gfx3d_point(renderer, &st, &l[0], 4.0f, 0.5f);
+                gfx3d_synchronize(renderer);
+            }
+            if (gfx3d_load_le(vram + PITCH * HEIGHT + 1 * PITCH + 1 * 2, 2) != want) {
+                fprintf(stderr, "outline %d draw %d: depth %u, want %u\n", outline, k,
+                        gfx3d_load_le(vram + PITCH * HEIGHT + 1 * PITCH + 1 * 2, 2), want);
+                failures++;
+            }
+        }
+
+    /* a triangle */
+    st.depth_slope = 0.0f;
+    memset(vram, 0, sizeof(vram));
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    memcpy(expected, vram, sizeof(vram));
+    st.depth_slope = gfx3d_depth_slope_of(&v[0], &v[1], &v[2]);
+    memset(vram, 0, sizeof(vram));
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    CHECK(!memcmp(vram, expected, sizeof(vram)));
+    st.depth_slope = 2.0f / 1024.0f;
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    CHECK(gfx3d_load_le(vram + at, 2) == 16562);
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        st.depth_bias       = 0;
+        st.depth_slope_bias = 0.0f;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+        st.depth_slope_bias = 0.5f;
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+        st.depth_bias = 3;
+    }
+#endif
+
+    /* outline lines down the plane, by a renderer's compiler and threads */
+    st.depth_slope = gfx3d_depth_slope_of(&v[0], &v[1], &v[2]);
+    for (int pass = 0; renderer && (pass < 3); pass++) {
+        memset(vram, 0, sizeof(vram));
+        gfx3d_renderer_set_jit(renderer, GFX3D_JIT_ON);
+        gfx3d_renderer_set_threads(renderer, (pass == 2) ? 4 : 1);
+        for (int i = 0; i < 8; i++) {
+            const gfx3d_vertex_t e[2] = { vertex((float) (3 * i), 0.5f, 0.25f + 0.01f * (float) i, 0xff4080c0),
+                                          vertex((float) (2 * i + 4), 30.5f, 0.75f - 0.02f * (float) i, 0xff4080c0) };
+
+            if (pass)
+                gfx3d_line(renderer, &st, &e[0], &e[1], 1, 0.5f);
+            else
+                gfx3d_draw_line(&mem, &st, &e[0], &e[1], 1, 0.5f);
+        }
+        if (pass) {
+            gfx3d_synchronize(renderer);
+            CHECK(!memcmp(vram, expected, sizeof(vram)));
+        } else
+            memcpy(expected, vram, sizeof(vram));
+    }
+    gfx3d_renderer_close(renderer);
+}
+
 /* A depth of W = 1 / w held to 0 to 1, stored over the depth's range as z: of 16 bits, a W of a quarter everywhere
    16383 (16383.75 rounded down); a w going 2, 4 and 6 at (0, 0), (32, 0) and (0, 32) is 2.34375 at pixel (2, 1), its
    W 0.4267 and 27961 (27961.6). In 24 bits above a stencil byte, which the write keeps, a quarter is 4194303 shifted
@@ -11990,6 +12090,7 @@ main(void)
     test_w_float();
     test_depth_sources();
     test_depth_slope_bias();
+    test_depth_slope_outline();
     test_depth_w_fixed();
     test_paged_memory();
     test_morton_index();

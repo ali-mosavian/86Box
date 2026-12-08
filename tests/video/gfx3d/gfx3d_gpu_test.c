@@ -2965,14 +2965,15 @@ test_min_lod(gfx3d_backend_t backend)
 }
 
 /* A slope term in the depth bias, which the depth the shader writes leaves the device's own no part in: refused and
-   drawn in memory, triangle and line. Run last, as test_blend_constant. */
+   drawn in memory, triangle, line, and a line outlining a polygon of its own slope. Run last, as test_blend_constant. */
 static void
 test_depth_slope_bias(gfx3d_backend_t backend)
 {
-    gfx3d_state_t st;
-    gfx3d_state_t refused;
+    static const char *names[3] = { "refused slope bias", "refused slope bias line", "refused slope bias outline" };
+    gfx3d_state_t      st;
+    gfx3d_state_t      refused;
 
-    for (int line = 0; line < 2; line++) {
+    for (int line = 0; line < 3; line++) {
         reset_memory();
         target(&st, GFX3D_FMT_RGB565);
         st.depth_test            = 1;
@@ -2980,7 +2981,8 @@ test_depth_slope_bias(gfx3d_backend_t backend)
         st.depth_func            = GFX3D_CMP_LESS;
         refused                  = st;
         refused.depth_slope_bias = 0.5f;
-        refused_draw_lands_in_memory(backend, line ? "refused slope bias line" : "refused slope bias", &st, &refused, line);
+        refused.depth_slope      = (line == 2) ? 0.015625f : 0.0f;
+        refused_draw_lands_in_memory(backend, names[line], &st, &refused, line != 0);
     }
 }
 

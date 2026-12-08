@@ -896,8 +896,12 @@ typedef struct gfx3d_state_t {
     int32_t              depth_bias; /* added to the depth as stored, held to its range */
     /* times a triangle's greater depth step, along a row or down a column, in the depth's stored units, added before
        depth_bias, the sum held to the range, as glPolygonOffset's factor and Direct3D 9's slope-scaled depth bias
-       weigh the slope: lines and points take none, nor a depth from w */
+       weigh the slope: lines and points take none but depth_slope, nor a depth from w */
     float depth_slope_bias;
+    /* nonzero: the depth step depth_slope_bias weighs in place of the draw's own, a line's or point's none: that of
+       the polygon a draw outlines, as glPolygonOffset offsets a polygon drawn as lines or points by its own slope
+       (gfx3d_depth_slope_of) */
+    float depth_slope;
     /* the depth test compares depth_constant, as stored, in place of the pixel's depth, which a write still stores */
     int      depth_test_constant;
     uint32_t depth_constant;
@@ -1973,6 +1977,11 @@ extern void gfx3d_shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *sta
 extern unsigned int gfx3d_draw_triangle(const gfx3d_memory_t *mem, const gfx3d_state_t *state,
                                         const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2,
                                         float pixel_center);
+
+/* The greater depth step, along a row or down a column, of a triangle's z of 0 to 1, as gfx3d_draw_triangle takes it
+   from the plane through its vertices: the depth_slope of the lines or points that outline it. 0 for a triangle of no
+   area. */
+extern float gfx3d_depth_slope_of(const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2);
 
 /* Rasterizes a line from v0 to v1, a pixel a step along its major axis, x unless it runs further in y: the major
    pixels from the one that holds v0 to the one that holds v1, or one short of it without last_pixel, and on each

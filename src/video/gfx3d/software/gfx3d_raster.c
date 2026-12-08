@@ -703,9 +703,9 @@ write_color(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t 
     return left;
 }
 
-/* The slope term of a triangle's depth bias, in the depth's stored units (gfx3d_state_t's depth_slope_bias), from its
-   depth planes along a row and down a column: held within twice the range, so the sum it joins converts as C defines;
-   0 for a NaN, and for a depth from w. */
+/* The slope term of a draw's depth bias, in the depth's stored units (gfx3d_state_t's depth_slope_bias), from its
+   depth planes along a row and down a column, or depth_slope in their place: held within twice the range, so the sum
+   it joins converts as C defines; 0 for a NaN, and for a depth from w. */
 static double
 depth_slope(const gfx3d_state_t *st, const gfx3d_attr_t *dx, const gfx3d_attr_t *dy, uint32_t zmax)
 {
@@ -714,7 +714,8 @@ depth_slope(const gfx3d_state_t *st, const gfx3d_attr_t *dx, const gfx3d_attr_t 
 
     if ((st->depth_slope_bias == 0.0f) || (st->depth_source != GFX3D_DEPTH_Z))
         return 0.0;
-    s = (double) st->depth_slope_bias * fmax(fabs((double) dx->z), fabs((double) dy->z)) * zmax;
+    s = (st->depth_slope != 0.0f) ? fabs((double) st->depth_slope) : fmax(fabs((double) dx->z), fabs((double) dy->z));
+    s *= (double) st->depth_slope_bias * zmax;
     return (s > range) ? range : ((s < -range) ? -range : ((s == s) ? s : 0.0));
 }
 
@@ -1397,6 +1398,21 @@ has_area(double area)
     return (area != 0.0) && isfinite(area);
 }
 
+float
+gfx3d_depth_slope_of(const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2)
+{
+    const double area = gfx3d_triangle_area(v0, v1, v2);
+    float        base;
+    float        dx;
+    float        dy;
+
+    if (!has_area(area))
+        return 0.0f;
+    setup_plane(v0->attr.z, v1->attr.z, v2->attr.z, v0->x, v0->y, (double) v1->x - v0->x, (double) v1->y - v0->y,
+                (double) v2->x - v0->x, (double) v2->y - v0->y, 1.0 / area, &base, &dx, &dy);
+    return fmaxf(fabsf(dx), fabsf(dy));
+}
+
 unsigned int
 gfx3d_count_triangle(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
                      const gfx3d_vertex_t *v2, float pixel_center)
@@ -1713,12 +1729,12 @@ line_planes(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_verte
     }
 }
 
-/* The state a line draws with: st, or own, st without a slope term in its depth bias, which a line, a polygon's edge
-   or not, never takes (glPolygonOffset offsets polygons). */
+/* The state a line draws with: st, or own, st without a slope term in its depth bias, which a line takes only from the
+   depth_slope of a polygon it outlines (glPolygonOffset offsets polygons). */
 static const gfx3d_state_t *
 line_state(const gfx3d_state_t *st, gfx3d_state_t *own)
 {
-    if (st->depth_slope_bias == 0.0f)
+    if ((st->depth_slope_bias == 0.0f) || (st->depth_slope != 0.0f))
         return st;
     *own                  = *st;
     own->depth_slope_bias = 0.0f;
