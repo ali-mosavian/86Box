@@ -1159,6 +1159,14 @@ static u32 yuy2_scaled(u32 x, u32 y, u32 du, u32 dv)
            yuy2_at(c0, y2, 0);
 }
 
+/* The RMs give a channel one DVD subpicture object: 71.84 refuses 88h (02010106h) while a 38h lives, 3.68 a second
+   38h (status 5). A case of one class frees the other's object first. */
+static u32 dvd_object(nvc *n, u32 cls)
+{
+    nvc_object_free(n, cls == 0x38 ? 0x88 : 0x38);
+    return nvc_object_get(n, cls, 0);
+}
+
 static void case_dvd(nvc *n, u32 cls, u32 ovl_format, u32 ovl_alpha, u32 du, u32 dv)
 {
     static nvc_target t;
@@ -1178,7 +1186,7 @@ static void case_dvd(nvc *n, u32 cls, u32 ovl_format, u32 ovl_alpha, u32 du, u32
             nvc_vram_write(n, ovl + y * 64 + 4 * x, &word, 4);
         }
     }
-    h = nvc_object_get(n, cls, 0);
+    h = dvd_object(n, cls);
     if (!h) {
         nvc_case_skip(n, "class refused");
         return;
@@ -1207,8 +1215,11 @@ static void case_dvd(nvc *n, u32 cls, u32 ovl_format, u32 ovl_alpha, u32 du, u32
     for (y = 0; y < rows; y++)
         for (x = 0; x < w / 2; x++) {
             u32 word = yuy2_scaled(x, y, du, dv);
+            /* Full overlay: its V, Y, U, Y as a V8YB8U8YA8 pair. envytools' names (rnndb nv4_dvd.xml) list the bits
+               high to low, as for V8YB8U8YA8: A8V8U8Y8 0xFF80C0E0 is V 80h, U C0h, Y E0h; A4V6YB6A4U6YA6 0xFFC0FFC0 is
+               V and U 3Fh, both Y 0, 6 bits widened by their top bits (the model's choice, inside the tolerance). */
             if ((ovl_format == 1 || ovl_format == 2) && ovl_alpha)
-                word = ovl_format == 1 ? 0xE0C0E080u : 0xFCFCFCFCu; /* full overlay: V, Y1, U, Y0 of the overlay */
+                word = ovl_format == 1 ? 0x80E0C0E0u : 0xFF00FF00u;
             nvc_ref_raw(&t, (int) x, (int) y, word);
         }
     if (du != 0x100000 || dv != 0x100000 || ((ovl_format == 1 || ovl_format == 2) && ovl_alpha)) {
@@ -1779,7 +1790,7 @@ static void case_dvd_prescale(nvc *n, u32 cls)
     nvc_target_init(n, &t, NVC_S_Y32, 8, 8, 0x80108010u);
     a.in = nvc_vram_alloc(n, 64 * 8, 256);
     dvd_image(n, a.in, DVD_COLUMNS, 12, 8);
-    h = nvc_object_get(n, cls, 0);
+    h = dvd_object(n, cls);
     if (!h) {
         nvc_case_skip(n, "class refused");
         return;
@@ -1822,7 +1833,7 @@ static void case_dvd_subpicture(nvc *n, u32 cls, u32 format, u32 alpha)
     for (y = 0; y < 8; y++)
         for (x = 0; x < pitch / 4; x++)
             nvc_vram_write(n, a.ovl + y * pitch + 4 * x, &word, 4);
-    h = nvc_object_get(n, cls, 0);
+    h = dvd_object(n, cls);
     if (!h) {
         nvc_case_skip(n, "class refused");
         return;
@@ -1855,7 +1866,7 @@ static void case_dvd_bob(nvc *n, u32 cls, u32 in_point)
     nvc_target_init(n, &t, NVC_S_Y32, 8, 16, 0x80108010u);
     a.in = nvc_vram_alloc(n, 64 * 16, 256);
     dvd_image(n, a.in, DVD_ROWS, 8, 16);
-    h = nvc_object_get(n, cls, 0);
+    h = dvd_object(n, cls);
     if (!h) {
         nvc_case_skip(n, "class refused");
         return;
