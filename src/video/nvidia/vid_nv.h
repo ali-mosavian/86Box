@@ -344,6 +344,7 @@ typedef struct nv_chip_t {
     uint8_t  pfb_cstatus;                 /* PFB_CSTATUS reports the VRAM size */
     uint8_t  pfb_boot_writable;           /* the BIOS writes PFB_BOOT_0 once it has sized the memory */
     uint8_t  pfb_refctrl;                 /* PFB_REFCTRL keeps its auto-refresh bit */
+    uint8_t  pfb_wr_prot;                 /* PFB_PRAMIN_WR_PROT guards the top of VRAM */
 
     /* Display */
     uint8_t  crtc_lock;               /* SR06 locks CR19 and up and the RMA ports: 57h unlocks them; locked, the CRs
@@ -823,7 +824,7 @@ typedef struct nv_t {
     unsigned channel_mask; /* PFIFO and PGRAPH channel IDs */
     uint32_t bar[2];
     uint32_t rma_address, rma_data;
-    uint32_t pbus_post[NV4_PBUS_POST_COUNT], strap, fb_boot, fb_config[2], fb_refctrl;
+    uint32_t pbus_post[NV4_PBUS_POST_COUNT], strap, fb_boot, fb_config[2], fb_refctrl, fb_wr_prot;
     uint32_t pbus_intr, pbus_intr_enable;
     uint32_t pmc_soft_intr;       /* PMC_INTR_0 bit 31 */
     int      crtc_unlocked;       /* SR06 */
@@ -919,6 +920,15 @@ nv_pfb_vram_writeb(nv_t *d, uint32_t addr, uint8_t value)
     d->svga.changedvram[addr >> 12] = d->svga.monitor->mon_changeframecount;
 }
 
+/* PFB_PRAMIN_WR_PROT (envytools nv10_pfb.xml): with ENABLE set, VRAM from its size less (MASK + 1) * 64 KiB to the
+   end takes writes through PRAMIN only; the host's and PGRAPH's writes there are dropped. */
+static inline int
+nv_pfb_write_protected(const nv_t *d, uint32_t addr)
+{
+    const uint32_t blocks = ((d->fb_wr_prot & NV10_PFB_WR_PROT_MASK) >> 4) + 1;
+    return (d->fb_wr_prot & NV10_PFB_WR_PROT_ENABLE) && addr >= d->svga.vram_mask + 1 - blocks * 0x10000u;
+}
+
 static inline uint32_t
 nv_pfb_vram_readl(const nv_t *d, uint32_t addr)
 {
@@ -936,7 +946,9 @@ nv_pfb_graph_readb(const nv_t *d, uint32_t address)
 static inline void
 nv_pfb_graph_writeb(nv_t *d, uint32_t address, uint8_t value)
 {
-    nv_pfb_vram_writeb(d, nv10_pfb_map_address(&d->graph_map, address), value);
+    const uint32_t offset = nv10_pfb_map_address(&d->graph_map, address);
+    if (!nv_pfb_write_protected(d, offset))
+        nv_pfb_vram_writeb(d, offset, value);
 }
 
 static inline uint32_t

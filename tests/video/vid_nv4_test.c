@@ -217,6 +217,41 @@ test_card_interrupt_line(void)
     nv3_rig_destroy(r);
 }
 
+#define NV4_PRAMIN 0x700000u
+
+/* envytools rnndb nv10_pfb.xml, PRAMIN_WR_PROT (100214h, NV10 to NV40): bit 0 ENABLE, bits 7:4 MASK; "If set, all
+   writes to VRAM from address VRAM_SIZE-(MASK+1)*0x10000 until the end of VRAM other than via PRAMIN are ignored." XP
+   29.57's nvHalFbControl_NV10 sets MASK over its instance memory, then ENABLE, each by read-modify-write. With 11h a
+   BAR1 write into the top 128 KiB is dropped, one below it lands, and so does a PRAMIN write; with 0 the BAR1 write
+   lands again. Before, 100214h read 0 and nothing was protected. */
+static void
+test_card_pramin_write_protect(void)
+{
+    if (tnt->board < NV3_RIG_GEFORCE256) {
+        skipped = 1; /* the TNT and TNT2 have no PRAMIN_WR_PROT */
+        return;
+    }
+    nv3_rig_t     *r      = tnt_rig();
+    const uint32_t size   = rd(r, 0x10020c) & 0xfff00000u;
+    const uint32_t inside = size - 0x18000, below = size - 0x20010;
+
+    wr(r, 0x100214, (rd(r, 0x100214) & 0xf) | 0x10);
+    wr(r, 0x100214, rd(r, 0x100214) | 1);
+    CHECK(rd(r, 0x100214) == 0x11, "100214h after MASK 1 and ENABLE: %08x", rd(r, 0x100214));
+    nv3_rig_bar1_write(r, inside, 0x12345678, 4);
+    nv3_rig_bar1_write(r, below, 0x9abcdef0, 4);
+    wr(r, NV4_PRAMIN + 0x18000, 0x0badf00d);
+    CHECK(nv3_rig_bar1_read(r, inside, 4) == 0, "BAR1 write at size-18000h: %08x", nv3_rig_bar1_read(r, inside, 4));
+    CHECK(nv3_rig_bar1_read(r, below, 4) == 0x9abcdef0, "BAR1 write at size-20010h: %08x",
+          nv3_rig_bar1_read(r, below, 4));
+    CHECK(rd(r, NV4_PRAMIN + 0x18000) == 0x0badf00d, "PRAMIN write at 18000h: %08x", rd(r, NV4_PRAMIN + 0x18000));
+    wr(r, 0x100214, 0);
+    nv3_rig_bar1_write(r, inside, 0x12345678, 4);
+    CHECK(nv3_rig_bar1_read(r, inside, 4) == 0x12345678, "unprotected BAR1 write at size-18000h: %08x",
+          nv3_rig_bar1_read(r, inside, 4));
+    nv3_rig_destroy(r);
+}
+
 /* PGRAPH DEBUG_0 to DEBUG_4 (400080h-400090h) keep the bits envytools' register test finds writable on each chip
    (hwtest pgraph_state.cc, DEBUG_A to DEBUG_E): NV5's context and operation methods (DEBUG_3 bits 29 and 30) and
    NV10's alternative class IDs (DEBUG_3 bit 16) among them. The TNT and TNT2 have no DEBUG_4; on the NV10 family
@@ -496,7 +531,6 @@ test_pfifo_pushbuffer_bus_shared(void)
    (03020100h: 2K entries), a DMA object over the first 64 KB of video memory, a class 42 surface pair and the
    drawing object, their instances at PRAMIN 14xxxh. */
 
-#define NV4_PRAMIN       0x700000u
 #define NV4_RAMHT        0x10000u
 #define NV4_USER         0x800000u
 #define H_SURFACE        0x1001u
@@ -5583,6 +5617,7 @@ static const test_t card_tests[] = {
     { "PMC_BOOT_0",         test_card_boot_0             },
     { "software interrupt", test_card_software_interrupt },
     { "interrupt line",     test_card_interrupt_line     },
+    { "PRAMIN write protect", test_card_pramin_write_protect },
     { "PGRAPH DEBUG",       test_card_pgraph_debug       },
     { "reset",              test_card_reset              },
     { "PBUS AGP mirror",    test_card_pbus_agp_mirror    },

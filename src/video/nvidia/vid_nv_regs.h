@@ -71,6 +71,9 @@
 #define NV4_PTIMER_MASK ((1ULL << 56) - 1)
 #define NV10_PFB_REFCTRL 0x100210u
 #define NV10_PFB_AUTO_REFRESH 0x80000000u
+#define NV10_PFB_PRAMIN_WR_PROT 0x100214u
+#define NV10_PFB_WR_PROT_ENABLE 0x1u
+#define NV10_PFB_WR_PROT_MASK 0xf0u /* the protected 64 KiB blocks at the top of VRAM, less one */
 #define NV10_PFB_TILE_BASE 0x100240u
 #define NV10_PGRAPH_TILE_BASE 0xb00u
 #define NV4_PGRAPH_SAVED_BASE 0x400u

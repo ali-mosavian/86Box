@@ -216,6 +216,8 @@ nv_bar1_write(nv_t *d, uint32_t bar_offset, uint8_t value)
 {
     const uint32_t offset = nv_bar1_address(d, bar_offset);
     nv_pgraph_settle(d);
+    if (nv_pfb_write_protected(d, offset))
+        return;
     nv_gfx3d_cpu_access(d, offset, 1);
     nv_pfb_vram_writeb(d, offset, value);
     nv_gfx3d_cpu_written(d, offset, 1);

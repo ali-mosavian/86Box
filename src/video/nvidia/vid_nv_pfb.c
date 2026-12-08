@@ -157,13 +157,14 @@ nv10_update_fb_map(nv_t *d)
         d->svga.fullchange = d->svga.monitor->mon_changeframecount;
 }
 
-/* PCIRST#: no tile region, the refresh control at 0. */
+/* PCIRST#: no tile region, the refresh control and the PRAMIN write protection at 0. */
 void
 nv_pfb_reset(nv_t *d)
 {
     memset(d->fb_tile, 0, sizeof(d->fb_tile));
     d->fb_config[1] = 0;
     d->fb_refctrl = 0;
+    d->fb_wr_prot = 0;
     if (d->fb_map.blocks)
         nv10_update_fb_map(d);
 }
@@ -255,6 +256,7 @@ nv_pfb_read(nv_t *d, uint32_t addr, int completes)
         case NV3_PFB_CONFIG_1: return d->fb_config[1];
         case NV10_PFB_CSTATUS: return d->chip->pfb_cstatus ? d->chip->vram_size : 0;
         case NV10_PFB_REFCTRL: return d->fb_refctrl;
+        case NV10_PFB_PRAMIN_WR_PROT: return d->fb_wr_prot;
         default: return 0;
     }
 }
@@ -286,6 +288,10 @@ nv_pfb_write(nv_t *d, uint32_t addr, uint32_t value)
         case NV10_PFB_REFCTRL:
             if (d->chip->pfb_refctrl)
                 d->fb_refctrl = value & NV10_PFB_AUTO_REFRESH;
+            break;
+        case NV10_PFB_PRAMIN_WR_PROT:
+            if (d->chip->pfb_wr_prot)
+                d->fb_wr_prot = value & (NV10_PFB_WR_PROT_MASK | NV10_PFB_WR_PROT_ENABLE);
             break;
         default: break;
     }

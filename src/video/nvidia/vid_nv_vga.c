@@ -347,8 +347,11 @@ nv4_rma_out(nv_t *d, uint16_t port, uint8_t value)
                 always_log("NV MMIO W RMA off=%08x size=4 value=%08x\n", address, d->rma_data);
             if (address < NV4_APERTURE_SIZE)
                 nv_mmio_write(d, address, d->rma_data);
-            else
-                nv_pfb_vram_writel(d, nv_pfb_aperture_address(d, address - NV4_APERTURE_SIZE), d->rma_data);
+            else {
+                const uint32_t offset = nv_pfb_aperture_address(d, address - NV4_APERTURE_SIZE);
+                if (!nv_pfb_write_protected(d, offset))
+                    nv_pfb_vram_writel(d, offset, d->rma_data);
+            }
         }
     }
 }

@@ -393,7 +393,9 @@ through PRAMIN, so they work with either size. The block size is an
 The POST code copies the ROM image into the first 64 KiB of RAMIN (see
 [What POST does](#what-post-does)), which is why nouveau reserves
 `PRAMIN 0–FFFFh` and places its own tables above it. `MMIO 100214h`
-(PRAMIN_WR_PROT) can block non-PRAMIN writes to the top of VRAM.
+(PRAMIN_WR_PROT) blocks non-PRAMIN writes to the top of VRAM, which is
+where instance memory lives; NVIDIA's resource managers turn it on over
+their instance memory.
 
 ## PMC: master control
 
@@ -567,7 +569,7 @@ normally only reads the size and programs tile regions.
 | `100204h` | CFG1 | RW | ? | Documented only from NV20. POST does not write it. NV10-class drivers read bits 3:0 (latency) and bits 7:4 plus bit 31 (page miss) for [FIFO arbitration](nvidia-nv15-display.md#fifo-arbitration). NVIDIA's drivers do not access it during start-up or mode sets. |
 | `10020Ch` | MEM_AMOUNT | R | `02000000h` | Installed VRAM in bytes; bits 31:20 give MiB. nouveau masks `FF000000h`, xf86-video-nv `FFF00000h`. nouveau calls it FIFO_DATA. |
 | `100210h` | REFCTRL | RW | ? | Bits 7:0 PUT and 15:8 GET (refresh counters, meaning undocumented). Bit 31 AUTO_REFRESH: 1 enables automatic refresh. |
-| `100214h` | PRAMIN_WR_PROT | RW | ? | Bit 0 enable. Bits 7:4 MASK. When enabled, VRAM writes that do not come through PRAMIN are ignored from `VRAM size − (MASK + 1) × 64 KiB` to the end. NVIDIA's drivers write `0`. |
+| `100214h` | PRAMIN_WR_PROT | RW | `0` | Bit 0 ENABLE. Bits 7:4 MASK. When enabled, VRAM writes that do not come through PRAMIN (BAR1, RMA, PGRAPH) are ignored from `VRAM size − (MASK + 1) × 64 KiB` to the end. XP 29.57 (`nvHalFbControl_NV10`), Win9x 5.32 and Linux 71.86 set MASK `2` for 192 KiB of instance memory and `1` otherwise, then ENABLE, each by read-modify-write; they clear ENABLE before a power change (`mcPowerChipTarget_NV10`). |
 | `100218h` | ? | RW | ? | POST writes `1` before the DRAM commands. |
 | `10021Ch` | PAD | W | ? | Bit 0 CKE_NORMAL: drive the DRAM clock enable. POST writes `1`. |
 | `100220h–100228h` | Timings | RW | ? | DRAM timing words; fields unknown. Entry 0 of the ROM table writes `33070A0Ah`, `02211150h`, `000009FFh`. NVIDIA's 45.23 XP driver reads bits 15:5 of `100228h` as one field and can rewrite it, keeping bits 4:0. |
@@ -1421,8 +1423,10 @@ these choices where no NV15 measurement exists:
   TIME_LOW in that window). A divider or multiplier of 0 stops it. A
   second alarm cannot latch until INTR is acknowledged.
 - PFB: BOOT_0 reads `1Ch`. CFG0 and CFG1 are stored; `10020Ch` returns the
-  configured size whatever CFG0 says. REFCTRL keeps only bit 31. Other PFB
-  registers, PRAMIN_WR_PROT and the DRAM commands are ignored.
+  configured size whatever CFG0 says. REFCTRL keeps only bit 31.
+  PRAMIN_WR_PROT keeps bits 7:4 and 0 and drops protected BAR1, RMA and
+  PGRAPH notifier writes; gfx3d's own draws are not checked. Other PFB
+  registers and the DRAM commands are ignored.
 - The tile bank formula follows envytools and driver behaviour; it is not
   a measured layout. The NV15 128-bit DDR swizzle is not modelled. Lower-
   numbered descriptors win where regions overlap. PFB regions apply to

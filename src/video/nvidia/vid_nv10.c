@@ -156,6 +156,7 @@ const nv_chip_t nv10_chip = {
     .pfb_config_reset      = 0,
     .pfb_cstatus           = 1,
     .pfb_refctrl           = 1,
+    .pfb_wr_prot           = 1,
 
     /* Display */
     .crtc_lock              = 0,
