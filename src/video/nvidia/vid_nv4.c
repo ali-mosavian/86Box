@@ -199,6 +199,7 @@ const nv_chip_t nv4_chip = {
     .graph_ctx_user              = 0x174,
     .graph_ctx_current           = 0x160,
     .graph_ctx_cache             = 0x180,
+    .graph_ctx_cache_a_mask      = 0x0303f0ff,
     .graph_trap_channel_shift    = 24,
     .graph_trap_subchannel_shift = 13,
     .graph_status                = 0x70c,

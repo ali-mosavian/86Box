@@ -413,6 +413,9 @@ typedef struct nv_chip_t {
     uint16_t graph_ctx_user;              /* CTX_USER register */
     uint16_t graph_ctx_current;           /* the current object's context words */
     uint16_t graph_ctx_cache;             /* CTX_CACHE: the subchannels' context words, up to 200h */
+    uint32_t graph_ctx_cache_a_mask;      /* writable CTX_CACHE_A bits */
+    uint32_t graph_ctx_user_bits;         /* writable CTX_USER bits besides the channel and subchannel */
+    uint32_t graph_state3d_mask;          /* writable STATE3D bits; 0 without the register */
     uint8_t  graph_trap_channel_shift;    /* TRAP_ADDR: channel position */
     uint8_t  graph_trap_subchannel_shift; /* TRAP_ADDR: subchannel position */
     uint16_t graph_status;                /* SURFACE_TYPE; CTX_VALID and NOTIFY follow it */
@@ -689,7 +692,7 @@ typedef struct {
 typedef struct {
     /* vid_nv_pgraph.c */
     nv_held_stream_t held;
-    uint32_t intr, intr_enable, ctx_control, ctx_user, access;
+    uint32_t intr, intr_enable, ctx_control, ctx_user, access, state3d;
     uint32_t debug[5]; /* DEBUG_0-DEBUG_4's writable bits; NV5 runs the 2D context and operation methods by DEBUG_3 */
     uint32_t trap_addr, trap_data, notify, status, source;
     nv_notifier_t deferred_notifier;

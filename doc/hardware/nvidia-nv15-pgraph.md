@@ -651,7 +651,7 @@ tile translation.
 | `400770h` | DMA_PITCH | RW | ? | M2MF pitches: input in 15:0, output in 31:16 (NV4/NV5 had it at `400760h`). Shared with `39h:0314h/0318h`. |
 | `400774h` | DVD_COLORFMT | RW | ? | Mask `0000033Fh`. Class `38h`/`88h` format state (envytools): 5:0 the input image's color-format code (`12h` or `13h`, from `031Ch`), 9:8 the overlay format value 1–3 from `0334h`. |
 | `400778h` | SCALED_FORMAT | RW | ? | Mask `01030000h`. Class `63h`/`77h`/`89h` mode state. |
-| `40077Ch` | STATE3D | RW | ? | Mask `631FFFFFh`. Owner of the Celsius state; see below. NVIDIA's drivers never access it and leave `DEBUG_3` bit 27 clear. |
+| `40077Ch` | STATE3D | RW | ? | Mask `631FFFFFh` on NV15; on NV10 `0100FFFFh` plus bit 28, which sets bits 30:28 (envytools' `MMIOWriteControlNv4Test`). Owner of the Celsius state; see below. NVIDIA's drivers never access it and leave `DEBUG_3` bit 27 clear. |
 
 ```text
  40077Ch STATE3D
@@ -1315,8 +1315,9 @@ where no NV15 measurement exists:
   (`nv10_graph.c`); with access off its kernel channel stopped at the 127th
   method on the GeForce2 GTS, fbcon logged "GPU lockup" and X hung.
 
-- It decodes PGRAPH at `MMIO 400000h`–`40100Fh` and keeps these registers:
-  `INTR`, `NSTATUS` and `NSOURCE` (read only), `INTR_EN`, `CTX_CONTROL`,
+- It decodes PGRAPH at `MMIO 400000h`–`4010A3h` and keeps these registers:
+  `DEBUG_0`–`DEBUG_4` (their writable bits), `INTR`, `NSTATUS` and `NSOURCE`
+  (read only), `INTR_EN`, `CTX_CONTROL`,
   `CTX_USER`, the active and cached context words, `MMIO 400434h`/`4004B4h` (a
   clip vertex kept at vertex index 13), `VALID1`, the user and object clip,
   `ROP3`, `BETA_PREMULT`, the surface registers `MMIO 400640h`–`4006A0h`,
@@ -1328,7 +1329,14 @@ where no NV15 measurement exists:
   target clip `MMIO 400550h`–`40055Ch`, and the 2D context words the driver
   saves with each channel: the vertex RAM, `MMIO 400500h`–`400538h`,
   `400570h`–`40058Ch`, `400600h`, `400608h`, `400774h` and `400778h`, with the
-  masks in the register tables. `SOURCE_COLOR` and `MONO_COLOR0` set their
+  masks in the register tables. Storage only, with envytools' masks:
+  `LIMIT_VIOL_PIX` and `400614h`, the input queue `400730h`–`400760h`,
+  `FFINTFC_ST2_DH`, `STATE3D` (on NV10 a write's bit 28 sets bits 30:28;
+  envytools' `MMIOWriteControlNv4Test`), `MMIO 401020h`/`401024h` and the DMA
+  translation units `401040h`–`4010A0h`. `CTX_CACHE_A`/`_B` keep their masks and
+  ignore writes while FIFO access is set, and `CTX_USER` keeps bit 31 on NV15.
+  Before, these read 0 (the cache took every bit at any time); a greg case
+  checks each (`greg-pgraph-*`). `SOURCE_COLOR` and `MONO_COLOR0` set their
   `VALID1` bits; `SOURCE_COLOR` is the colour the 2D classes draw with. The
   solid classes draw from vertices 0–2 and `XY_A`, images from vertices 3–7,
   so the resource manager's save and restore moves them with the channel, on
@@ -1340,7 +1348,7 @@ where no NV15 measurement exists:
   the GDI class's text and bitmap position and colours other than
   `COLOR1_A`, blit points, stretched and scaled images, indexed images'
   palette offset and which vertices a triangle mesh has. Every
-  other offset, including `DEBUG_0`–`DEBUG_4`, `STATE3D`, the bundle words
+  other offset, including the bundle words
   `MMIO 400E70h`–`400E7Ch` and `400E88h`–`400EA8h`, and
   `MMIO 400F00h`–`400F48h`, reads 0 and ignores writes.
 - The model keeps Celsius state per channel instead of in one set of

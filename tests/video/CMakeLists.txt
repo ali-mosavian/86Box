@@ -415,7 +415,7 @@ if(BUILD_TESTING)
     # Those that hold on ASUS's GeForce 256 (NV10), each its own entry: group, then the test's name.
     set(nv10_tests
         "card:software interrupt" "card:interrupt line" "card:PRAMIN write protect" "card:VGA window onto RAMIN" "card:bus timing" "card:bus wait" "card:PGRAPH DEBUG" "card:power state"
-        "card:PBUS and PMEDIA interrupts" "card:PFB registers"
+        "card:PBUS and PMEDIA interrupts" "card:PFB registers" "card:PGRAPH state registers"
         "pfifo:PIO channel DMA_CTL valid" "pfifo:linear pushbuffer PTE" "pfifo:manual switch DMA_CTL"
         "pfifo:pushbuffer bus time"
         "pfifo:pushbuffer bus shared" "pfifo:RAMRO runout"
@@ -468,7 +468,7 @@ if(BUILD_TESTING)
         "display:interlace" "display:attribute state"
         "2d:patched surface" "2d:line state across a switch" "2d:image cursor across a switch"
         "card:software interrupt" "card:interrupt line" "card:PRAMIN write protect" "card:VGA window onto RAMIN" "card:bus timing" "card:bus wait" "card:PGRAPH DEBUG" "card:power state" "2d:FIFO access at reset"
-        "card:PBUS and PMEDIA interrupts" "card:PFB registers"
+        "card:PBUS and PMEDIA interrupts" "card:PFB registers" "card:PGRAPH state registers"
         "pfifo:timeslice FLIP_WAIT" "pfifo:timeslice one channel" "pfifo:pushbuffer bus time"
         "pfifo:pushbuffer bus shared" "pfifo:manual switch DMA_CTL" "pfifo:RAMRO runout"
         "2d:M2MF bus time" "2d:palette bus time" "2d:notifier bus time"

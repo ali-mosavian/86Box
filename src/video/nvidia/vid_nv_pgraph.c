@@ -494,9 +494,10 @@ nv4_graph_block(const nv_t *d, uint32_t addr)
     return NULL;
 }
 
-/* Context words that only the drivers' channel save and restore use, and the bits each keeps (envytools' hwtest
-   pgraph_state.cc, pgraph_vstate_regs). NVIDIA's resource managers read each one on save and write it back on
-   restore. The vertex RAM's vertices 0-6, vertex 7's Y, SOURCE_COLOR and XY_A are the shape and image modules'. */
+/* Words with no behaviour of their own, and the bits each keeps (envytools' hwtest pgraph_state.cc,
+   pgraph_vstate_regs and pgraph_dma_nv4_regs): context words that only the drivers' channel save and restore use
+   (NVIDIA's resource managers read each one on save and write it back on restore), and state the model does not run.
+   The vertex RAM's vertices 0-6, vertex 7's Y, SOURCE_COLOR and XY_A are the shape and image modules'. */
 static const nv_graph_saved_t nv_graph_saved_common[] = {
     { 0x41c, 0x430, UINT32_MAX }, // ABS_X_RAM; 434h is the clip vertex
     { 0x438, 0x47c, UINT32_MAX },
@@ -510,6 +511,23 @@ static const nv_graph_saved_t nv_graph_saved_common[] = {
     { 0x534, 0x538, 0x0003ffff }, // ABS_ICLIP_XMAX, _YMAX
     { 0x570, 0x574, 0x00ffffff }, // MISC24_1, _2
     { 0x57c, 0x584, UINT32_MAX }, // MISC32_1-3 (PASSTHRU_0-2)
+    { 0x1020, 0x1024, UINT32_MAX }, // M2MF data words
+    { 0x1040, 0x1040, 0x0000ffff }, // DMA translation unit A: instance
+    { 0x1044, 0x1044, 0xfff33000 }, // flags
+    { 0x1048, 0x1048, UINT32_MAX }, // limit
+    { 0x104c, 0x104c, 0xfffff002 }, // page entry
+    { 0x1050, 0x1050, 0xfffff000 }, // its tag
+    { 0x1054, 0x1058, UINT32_MAX }, // adjusted and physical address
+    { 0x105c, 0x105c, 0x01ffffff }, // bytes
+    { 0x1060, 0x1060, 0x000007ff }, // lines
+    { 0x1080, 0x1080, 0x0000ffff }, // unit B, the same
+    { 0x1084, 0x1084, 0xfff33000 },
+    { 0x1088, 0x1088, UINT32_MAX },
+    { 0x108c, 0x108c, 0xfffff002 },
+    { 0x1090, 0x1090, 0xfffff000 },
+    { 0x1094, 0x1098, UINT32_MAX },
+    { 0x109c, 0x109c, 0x01ffffff },
+    { 0x10a0, 0x10a0, 0x000007ff },
     { 0 }
 };
 
@@ -524,6 +542,12 @@ const nv_graph_saved_t nv10_graph_saved[] = {
     { 0x578, 0x578, 0xdfffffff }, // VALID[1]
     { 0x588, 0x588, 0x0000ffff }, // DIMX_TEXTURE
     { 0x58c, 0x58c, 0x0001ffff }, // WDIMX_TEXTURE
+    { 0x610, 0x610, 0xfffffff0 }, // LIMIT_VIOL_PIX
+    { 0x614, 0x614, 0xc7fffff0 },
+    { 0x730, 0x73c, 0x01171ffc }, // the input queue: FIFO_MTHD[0-3]
+    { 0x740, 0x75c, UINT32_MAX }, // FIFO_DATA[0-3], low then high
+    { 0x760, 0x760, 0x00000077 }, // FFINTFC_FIFO_PTR
+    { 0x76c, 0x76c, UINT32_MAX }, // FFINTFC_ST2_DH
     { 0x774, 0x774, 0x0000033f }, // DVD_FORMAT (DVD_COLORFMT)
     { 0x778, 0x778, 0x01030000 }, // SIFM_MODE (SCALED_FORMAT)
     { 0 }
@@ -595,7 +619,7 @@ nv4_graph_context_register(nv_t *d, uint32_t addr, uint32_t *mask)
         return &graph->ctx_control;
     }
     if (addr == chip->graph_ctx_user) {
-        *mask = (d->channel_mask << 24) | 0xe000;
+        *mask = (d->channel_mask << 24) | 0xe000 | chip->graph_ctx_user_bits;
         return &graph->ctx_user;
     }
     if (addr >= current && addr < current + chip->graph_ctx_words * 4) {
@@ -605,9 +629,9 @@ nv4_graph_context_register(nv_t *d, uint32_t addr, uint32_t *mask)
         return &graph->current[field];
     }
     if (addr >= cache && addr < NV4_PGRAPH_CTX_CACHE_END) {
+        static const uint32_t masks[5] = { 0, 0xffff3f03, UINT32_MAX, 0xffff, UINT32_MAX };
         const unsigned field = (addr - cache) >> 5;
-        if (field == 3)
-            *mask = 0xffff;
+        *mask = field ? masks[field] : chip->graph_ctx_cache_a_mask;
         return &graph->context[(addr >> 2) & 7][field];
     }
     return nv_graph_saved_word(d, addr, mask);
@@ -647,6 +671,7 @@ nv_pgraph_read(nv_t *d, uint32_t addr, int completes)
         case NV4_PGRAPH_FIFO_ACCESS: return graph->access;
         case NV10_PGRAPH_FFINTFC_ST2: return stage ? graph->fifo_stage_method : 0;
         case NV10_PGRAPH_FFINTFC_ST2_DL: return stage ? graph->fifo_stage_data : 0;
+        case NV10_PGRAPH_STATE3D: return graph->state3d;
         default: return 0;
     }
 }
@@ -681,6 +706,9 @@ nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
         block->write(d, addr, value);
         return;
     }
+    // envytools' CtxCacheRegister: the cache ignores writes while FIFO access is set.
+    if (addr >= chip->graph_ctx_cache && addr < NV4_PGRAPH_CTX_CACHE_END && graph->access)
+        return;
     uint32_t mask;
     uint32_t *context = nv4_graph_context_register(d, addr, &mask);
     if (context) {
@@ -730,6 +758,12 @@ nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
         case NV10_PGRAPH_FFINTFC_ST2_DL:
             if (chip->graph_fifo_stage)
                 graph->fifo_stage_data = value;
+            return;
+        case NV10_PGRAPH_STATE3D:
+            graph->state3d = value & chip->graph_state3d_mask;
+            // envytools' MMIOWriteControlNv4Test: on NV10, which lacks bit 29, bit 28 sets bits 30:28.
+            if ((graph->state3d & 0x10000000) && !(chip->graph_state3d_mask & 0x20000000))
+                graph->state3d |= 0x70000000;
             return;
         default: return;
     }
@@ -847,4 +881,4 @@ nv_pgraph_set_register(nv_t *d, uint32_t addr, uint32_t value)
     nv_pgraph_write(d, addr, value);
 }
 
-const nv_register_block_t nv_pgraph_registers = { 0x400000, 0x40100f, nv4_graph_bar0_read, nv4_graph_bar0_write };
+const nv_register_block_t nv_pgraph_registers = { 0x400000, 0x4010a3, nv4_graph_bar0_read, nv4_graph_bar0_write };

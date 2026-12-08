@@ -79,7 +79,7 @@
 #define NV4_PFB_SCRAMBLE 0x100400u /* eight write-only words, NV4 and NV5 */
 #define NV10_PGRAPH_TILE_BASE 0xb00u
 #define NV4_PGRAPH_SAVED_BASE 0x400u
-#define NV4_GRAPH_SAVED_WORDS ((0x780u - NV4_PGRAPH_SAVED_BASE) / 4)
+#define NV4_GRAPH_SAVED_WORDS ((0x10a4u - NV4_PGRAPH_SAVED_BASE) / 4) /* up to the DMA translation unit B */
 #define NV10_PGRAPH_CELSIUS_DMA  0xf4cu
 #define NV10_PGRAPH_PIPE_ADDRESS 0xf50u
 #define NV10_PGRAPH_PIPE_DATA 0xf54u
@@ -238,6 +238,7 @@
 #define NV4_PGRAPH_FIFO_ACCESS 0x720u
 #define NV10_PGRAPH_FFINTFC_ST2 0x764u    /* the staged method */
 #define NV10_PGRAPH_FFINTFC_ST2_DL 0x768u /* its data */
+#define NV10_PGRAPH_STATE3D 0x77cu        /* the owner of the Celsius state */
 
 /* Methods of every object, and those PFIFO takes itself */
 #define NV10_SUBCHAN_REF_CNT 0x50u   /* PFIFO sets the channel's REF */

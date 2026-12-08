@@ -452,6 +452,71 @@ test_card_pgraph_debug(void)
     nv3_rig_destroy(r);
 }
 
+/* PGRAPH registers with no behaviour of their own keep the bits envytools' register test finds writable (hwtest
+   pgraph_state.cc): CTX_CACHE_A and _B on every chip, ignoring writes while FIFO access is set (CtxCacheRegister); the
+   DMA translation units A and B and their data words 401020h-401024h (pgraph_dma_nv4_regs); on the NV10 family
+   CTX_USER bit 31 (NV15), 400610h-400614h, the input queue 400730h-400760h, ST2_DH 40076Ch and STATE3D 40077Ch, whose
+   bit 28 sets bits 30:28 on NV10 (MMIOWriteControlNv4Test). Before, the cache took every bit at any time and the rest
+   read 0. */
+static void
+test_card_pgraph_state_registers(void)
+{
+    static const uint32_t cache_a[] = { 0x0303f0ff, 0x7f73f0ff, 0x7f33f0ff, 0x7fb3f0ff };
+    static const uint32_t dma_unit[] = { 0x0000ffff, 0xfff33000, 0xffffffff, 0xfffff002, 0xfffff000,
+                                         0xffffffff, 0xffffffff, 0x01ffffff, 0x000007ff };
+    const int      celsius = tnt->board >= NV3_RIG_GEFORCE256;
+    const int      nv15    = tnt->board == NV3_RIG_GEFORCE2;
+    const uint32_t cache   = celsius ? 0x400160 : 0x400180;
+    nv3_rig_t     *r       = tnt_rig();
+
+    wr(r, PMC_ENABLE, 0xffffffff);
+    wr(r, 0x400720, 0);
+    wr(r, cache, 0xffffffff);
+    wr(r, cache + 0x20, 0xffffffff);
+    CHECK(rd(r, cache) == cache_a[tnt->board - NV3_RIG_TNT] && rd(r, cache + 0x20) == 0xffff3f03,
+          "CTX_CACHE_A, _B: all ones read back %08x, %08x", rd(r, cache), rd(r, cache + 0x20));
+    wr(r, 0x400720, 1);
+    wr(r, cache, 0);
+    CHECK(rd(r, cache) == cache_a[tnt->board - NV3_RIG_TNT], "CTX_CACHE_A took a write with FIFO access set: %08x",
+          rd(r, cache));
+    wr(r, 0x400720, 0);
+    for (unsigned unit = 0; unit < 2; unit++)
+        for (unsigned i = 0; i < 9; i++) {
+            const uint32_t reg = 0x401040 + unit * 0x40 + i * 4;
+            wr(r, reg, 0xffffffff);
+            CHECK(rd(r, reg) == dma_unit[i], "%06x: all ones read back %08x, not %08x", reg, rd(r, reg), dma_unit[i]);
+        }
+    wr(r, 0x401020, 0x12345678);
+    wr(r, 0x401024, 0x9abcdef0);
+    CHECK(rd(r, 0x401020) == 0x12345678 && rd(r, 0x401024) == 0x9abcdef0, "401020h-401024h read back %08x, %08x",
+          rd(r, 0x401020), rd(r, 0x401024));
+    if (celsius) {
+        const struct {
+            uint32_t reg, mask;
+        } words[] = {
+            { 0x400148, nv15 ? 0x9f00e000 : 0x1f00e000 }, /* CTX_USER */
+            { 0x400610, 0xfffffff0 },
+            { 0x400614, 0xc7fffff0 },
+            { 0x400730, 0x01171ffc }, /* FIFO_MTHD[0] */
+            { 0x40073c, 0x01171ffc },
+            { 0x400740, 0xffffffff }, /* FIFO_DATA[0] */
+            { 0x40075c, 0xffffffff }, /* FIFO_DATA[3] high */
+            { 0x400760, 0x00000077 }, /* FFINTFC_FIFO_PTR */
+            { 0x40076c, 0xffffffff }, /* FFINTFC_ST2_DH */
+            { 0x40077c, nv15 ? 0x631fffff : 0x7100ffff }, /* STATE3D */
+        };
+        for (unsigned i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
+            wr(r, words[i].reg, 0xffffffff);
+            CHECK(rd(r, words[i].reg) == words[i].mask, "%06x: all ones read back %08x, not %08x", words[i].reg,
+                  rd(r, words[i].reg), words[i].mask);
+        }
+        wr(r, 0x40077c, 0x10001234);
+        CHECK(rd(r, 0x40077c) == (nv15 ? 0x00001234u : 0x70001234u), "STATE3D: 10001234h read back %08x",
+              rd(r, 0x40077c));
+    }
+    nv3_rig_destroy(r);
+}
+
 /* A warm restart (XP's Start > Restart) resets the chipset, which asserts PCIRST#: the board starts from its power-on
    state. */
 static void
@@ -6761,6 +6826,7 @@ static const test_t card_tests[] = {
     { "VGA window onto RAMIN", test_card_vga_window_ramin     },
     { "PGRAPH DEBUG",          test_card_pgraph_debug         },
     { "vertex state reset",    test_card_vertex_state_reset   },
+    { "PGRAPH state registers", test_card_pgraph_state_registers },
     { "reset",                 test_card_reset                },
     { "PBUS AGP mirror",       test_card_pbus_agp_mirror      },
     { "power state",           test_card_power_state          },
