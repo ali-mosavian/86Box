@@ -179,15 +179,16 @@ nv3_saturating_add(int32_t a, int32_t b)
                                                          : (int32_t) sum;
 }
 
-/* A rectangle's size: vertex 1, its far corner from vertex 0. */
+/* A size method's far corner from vertex 0, into vertex `slot`: 1 for the rectangles, 2 for ITM (envytools'
+   hwtest). */
 static nv3_point_t
-nv3_set_size(nv_t *d, uint32_t size)
+nv3_set_corner(nv_t *d, unsigned slot, uint32_t size)
 {
     const nv3_point_t p = nv3_vertex(d, 0);
     const nv3_point_t q = { nv3_saturating_add(p.x, (int32_t) (size & 0xffff)),
                             nv3_saturating_add(p.y, (int32_t) (size >> 16)) };
 
-    nv3_set_vertex(d, 1, q.x, q.y);
+    nv3_set_vertex(d, slot, q.x, q.y);
     return q;
 }
 
@@ -1493,7 +1494,7 @@ nv3_rect_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
         nv3_set_valid(d, 0x101);
         return 1;
     }
-    const nv3_point_t p = nv3_vertex(d, 0), q = nv3_set_size(d, data);
+    const nv3_point_t p = nv3_vertex(d, 0), q = nv3_set_corner(d, 1, data);
     nv3_set_valid(d, 0x202);
     if (nv3_prep_draw(d, 0x10203, 0, 0x20ffff))
         nv3_fill_rect(d, p.x, p.y, q.x, q.y, nv3_clip_bounds(d, 0));
@@ -2145,7 +2146,7 @@ nv3_scaled_from_memory(nv_t *d)
     free(rows);
 }
 
-/* ITM: the rectangle from vertex 0 to vertex 1 of the source surface to memory through the object's DMA at
+/* ITM: the source surface's rectangle at vertex 0, its size in vertex 3, to memory through the object's DMA at
    DMA_PITCH, a byte at a time as the DMA object lets it. */
 static void
 nv3_image_to_memory(nv_t *d)
@@ -2153,8 +2154,9 @@ nv3_image_to_memory(nv_t *d)
     const nv3_dma_t   dma    = nv3_dma_object(d, nv3_get(d, NV3_CTX_SWITCH_B));
     const unsigned    source = (nv3_context(d) >> 16) & 3;
     const unsigned    bytes  = nv3_bytes_of(nv3_surface_format(d, source));
-    const nv3_point_t p = nv3_vertex(d, 0), q = nv3_vertex(d, 1);
-    const int         px = p.x, py = p.y, w = q.x - p.x, h = q.y - p.y;
+    const nv3_point_t p      = nv3_vertex(d, 0);
+    const int         px = p.x, py = p.y;
+    const int         w = (int) nv3_get(d, NV3_VTX_X + 4 * 3), h = (int) nv3_get(d, NV3_VTX_Y + 4 * 3);
     const uint32_t    pitch   = nv3_get(d, NV3_DMA_PITCH) & 0x1fff;
     const uint32_t    offset  = nv3_get(d, NV3_DMA_OFFSET);
     const unsigned    target  = nv3_dma_target(&dma);
@@ -2320,7 +2322,10 @@ nv3_itm_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
             nv3_set_vertex(d, 0, nv3_s16(data), nv3_s16(data >> 16));
             return 1;
         case NV3_ITM_SIZE:
-            nv3_set_size(d, data);
+            nv3_set_corner(d, 2, data);
+            *nv3_reg(d, NV3_VTX_X + 4 * 3) = data & 0xffff;
+            *nv3_reg(d, NV3_VTX_Y + 4 * 3) = data >> 16;
+            *nv3_reg(d, NV3_MISC24_0)      = data & 0xffff;
             return 1;
         case NV3_ITM_PITCH:
             nv3_set_dma_pitch(d, data);

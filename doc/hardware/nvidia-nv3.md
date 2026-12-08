@@ -322,12 +322,17 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   (far X), `VTX_Y[4]` and `VTX_Y[1]` (height), its steps in `MISC32_0` and
   `VTX_Y[3]`, its source size in `MISC24_1` (11 bits each), pitch in
   `DMA_PITCH`, plane offsets in the DMA offsets and point in `MISC32_1`;
-  ITM's rectangle in vertices 0 and 1 and its pitch in `DMA_PITCH`. The
+  ITM's point in vertex 0, its size in vertex 3 and `MISC24_0`, its far
+  corner in vertex 2 and its pitch in `DMA_PITCH`. The
   resource manager's channel switch (`grUnloadCurrentChannelContext`,
   `grLoadChannelContext`) saves and restores them, so they outlive another
   channel's; other classes of the same channel overwrite them, as on the
-  chip. Before, they sat outside the registers, one set for all channels.
-  The vectors' state digests were regenerated; their drawing did not change.
+  chip: a rectangle moves vertices 0 and 1, so SIFM's output and ITM's
+  point, not ITM's size. ITM stores a block of vertex 3's size (hwtest does
+  not run ITM's store; the size register is the model's choice). Before,
+  they sat outside the registers, one set for all channels, and then ITM's
+  size sat in vertex 1. The vectors' state digests were regenerated; their
+  drawing did not change.
 - Direct3D 5 triangles keep their vertices in PGRAPH's TLV and vertex
   registers. Their gfx3d state is translated again when `D3D0_CONFIG`,
   `D3D0_ALPHA`, the texture format, the fog colour, `DEBUG_3` or `CTX_SWITCH`
@@ -374,7 +379,7 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   YUV SIFM into an 8-bit surface stores index 0.
 - The plane mask masks nothing. 3.37's resource manager takes class `04h`'s
   `304h` itself, writes `PLANE` (`400628h`: `7FC003FCh` for `00FF00FFh`,
-  traced) and saves it with a channel, code NV1's resource manager has too.
+  traced) and saves it with a channel.
   envytools has `PLANE` on NV1 only, and its hwtest runs NV3's ROP with
   `CTX_SWITCH` bit 14 random and expects every plane written
   (`nv03_pgraph_rop`); bit 14 only matters to ROP `AAh` above. So the
@@ -411,6 +416,8 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   AGP 2x.
 - envytools: `nvhw/pgraph.c` (draw-time checks), `hwtest/pgraph_class_d3d0.cc`
   and `nvhw/pgraph_d3d_nv3.c` (Direct3D 5 methods and float conversions).
+- envytools: `hwtest/pgraph_class_sifm.cc`, `pgraph_class_ifm.cc` and
+  `pgraph_mthd_xy.cc` (the registers SIFM and ITM keep their parameters in).
 - xf86-video-nv `riva_hw.c`: initialisation and object setup.
 - NVIDIA's Windows 98 drivers, which settle disagreements, and NVIDIA's NT4
   miniport `nv3_mini`, whose resource manager is 3.37's `nv3rm.vxd` code with

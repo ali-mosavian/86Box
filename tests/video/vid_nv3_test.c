@@ -1712,6 +1712,38 @@ test_pgraph_itm_context(void)
     nv3_rig_destroy(r);
 }
 
+/* ITM keeps its size in vertex 3 and its far corner in vertex 2 (envytools' hwtest), so a rectangle between the size
+   and the store, which moves vertices 0 and 1, leaves the size alone; only the point needs sending again. */
+static void
+test_pgraph_itm_size_outlives_rect(void)
+{
+    nv3_rig_t     *r      = driven(0, MB4, 0, 1);
+    uint8_t       *system = nv3_rig_system(r);
+    const uint32_t itm = 0x1040, rect = 0x1050;
+
+    object(r, itm, CLASS_ITM, 0x500, 0x17100003, 0x472);
+    object(r, rect, CLASS_RECT, 0x510, 0x17100003, 0);
+    ramin_write(r, 0x4720, 0x02010000);
+    ramin_write(r, 0x4724, 0xfff);
+    ramin_write(r, 0x4728, 0x4003);
+    for (unsigned y = 0; y < 8; y++)
+        for (unsigned x = 0; x < 16; x++)
+            vram(r)[y * PITCH + x] = (uint8_t) (y << 4 | x);
+    method(r, 7, 0, itm);
+    method(r, 6, 0, rect);
+    method(r, 7, 0x308, 1u << 16 | 2u);
+    method(r, 7, 0x30c, 2u << 16 | 4u);
+    method(r, 7, 0x310, 8);
+    method(r, 6, 0x304, 0);
+    method(r, 6, 0x400, 0);
+    method(r, 6, 0x404, 0);
+    method(r, 7, 0x308, 1u << 16 | 2u);
+    method(r, 7, 0x314, 0x40);
+    CHECK(system[0x4040] == 0x12 && system[0x4043] == 0x15 && system[0x4048] == 0x22 && system[0x404b] == 0x25,
+          "the copy: %02x %02x %02x %02x", system[0x4040], system[0x4043], system[0x4048], system[0x404b]);
+    nv3_rig_destroy(r);
+}
+
 static void
 test_pgraph_m2mf_limit_fault(void)
 {
@@ -2407,6 +2439,7 @@ static const test_t pgraph_tests[] = {
     { "SIFM bus time",                   test_pgraph_sifm_bus_time               },
     { "SIFM context",                    test_pgraph_sifm_context                },
     { "ITM context",                     test_pgraph_itm_context                 },
+    { "ITM size outlives a rect",        test_pgraph_itm_size_outlives_rect      },
     { "M2MF limit fault",                test_pgraph_m2mf_limit_fault            },
     { "invalid channel context",         test_pgraph_invalid_channel_context     },
     { "channel switch keeps the method", test_pgraph_channel_switch_keeps_method },

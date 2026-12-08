@@ -34,8 +34,8 @@
  *          the run checks that no drawing digest changed. They were
  *          regenerated again when M2MF's buffer notify moved to DMA_INTR
  *          bit 16, which the replay acknowledges as grDmaService does,
- *          and when SIFM and ITM moved their parameters into PGRAPH's
- *          registers.
+ *          when SIFM and ITM moved their parameters into PGRAPH's
+ *          registers, and when ITM's size moved to vertex 3.
  *          The vectors (nv3_vectors.h) were recorded from the C++ NV3
  *          core that drew every pixel itself, from seeded random method
  *          streams of every 2D class: rectangles, points, lines,
