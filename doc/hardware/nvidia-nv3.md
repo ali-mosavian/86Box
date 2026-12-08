@@ -164,6 +164,14 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   and programs it in `nv4_pvideo`'s order: `680244h` bit 8, the buffer's
   start and pitch, the window, the steps and key, bits 4 and 0 (read,
   changed and written back), `680228h` toggled.
+  `DdLock` waits for PGRAPH (a notify on class `0Ch`: `104h` = 0, then
+  `3FCh`, spinning on the notifier) only for a primary or video-memory
+  surface locked without `DDLOCK_READONLY`, never for a texture.
+  A read-only lock reads what PGRAPH has drawn so far: right after a GDI
+  repaint, the background, with the later fills still in CACHE1.
+  `UpdateOverlay` waits the same way first. Method: `nv3_disp.dll`
+  decompile (`DdLock`, `UpdateOverlay`), and gsys-ovl step 7 read back
+  `0000FFh` with a read-only lock and the teal with a plain one.
   Its resource manager can stop XP when a client is freed: bug check
   `BAD_POOL_CALLER` (C2h) type 7. A context DMA lists the objects bound
   to it by handle; the list elements are slots of one 16-slot table

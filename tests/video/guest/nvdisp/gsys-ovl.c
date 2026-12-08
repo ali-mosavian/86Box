@@ -192,7 +192,9 @@ static void paint_key(HDC dc)
 }
 
 /* The key as the screen holds it: the painted teal pixel read back from the primary (Windows 98's GDI rounds teal to
-   03EFh at 16 bits, not the 0410h its top bits give). 0 when the primary cannot be locked. */
+   03EFh at 16 bits, not the 0410h its top bits give). 0 when the primary cannot be locked. Not DDLOCK_READONLY: XP's
+   nv3 (3.43) waits for the engine only on a lock that may write, and a read-only one read the background while the
+   teal fill still sat in the FIFO. */
 static DWORD painted_key(IDirectDrawSurface4 *primary, DWORD bits)
 {
     RECT           at = { X0 + 4, Y0 + 4, X0 + 5, Y0 + 5 };
@@ -201,7 +203,7 @@ static DWORD painted_key(IDirectDrawSurface4 *primary, DWORD bits)
     HRESULT        hr;
     memset(&d, 0, sizeof(d));
     d.dwSize = sizeof(d);
-    hr       = IDirectDrawSurface4_Lock(primary, &at, &d, DDLOCK_WAIT | DDLOCK_READONLY, NULL);
+    hr       = IDirectDrawSurface4_Lock(primary, &at, &d, DDLOCK_WAIT, NULL);
     if (FAILED(hr)) {
         gsys_log("primary lock: %08lX", (DWORD) hr);
         return 0;
