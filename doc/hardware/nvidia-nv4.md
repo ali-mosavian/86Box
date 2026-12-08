@@ -539,10 +539,13 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   white vertex colour and SRCALPHA/INVSRCALPHA blending. 72.14 and
   3.68 using it is inferred from their frames. With the
   vertex alpha, every puff drew as an opaque white square; the fix was checked
-  in a guest on Vulkan only. MODULATEMASK and ADD keep the vertex alpha through the class
-  `55h` combiner. The mask modes ignore the mask; no traced driver uses
-  them. Found by logging each new 54h/55h state with its fetched texels
-  during 3DMark's helicopter test.
+  in a guest on Vulkan only. Found by logging each new 54h/55h state with its
+  fetched texels during 3DMark's helicopter test. DECALMASK (5),
+  MODULATEMASK (6) and ADD keep the vertex alpha through the class `55h`
+  combiner. 3.68's DX5 state passes TEXTUREMAPBLEND's function through with
+  the mask bit MSB (BLEND low byte `A0h`, `sub_B00DC170`); the mask modes mux
+  on the texel alpha's MSB, as NV10 translates them, between the diffuse
+  colour and the texel or its product with the diffuse colour.
 - M2MF's pitches (class 39h, `314h` and `318h`) are signed 16-bit values
   ([2D chapter](nvidia-nv15-2d.md)). NVIDIA's Linux 71.86 reads OpenGL's back
   buffer bottom-up with PITCH_IN `FFFFFB00h` (−1280) for `glReadPixels`.

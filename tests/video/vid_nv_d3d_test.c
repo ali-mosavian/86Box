@@ -460,21 +460,15 @@ next(uint32_t *seed)
     return *seed;
 }
 
-/* A class 55h combiner program's pixel on an A8R8G8B8 target, from a diffuse colour and two 1x1 A8R8G8B8 textures;
-   1 when the program translates. */
+/* The first pixel of `state` drawn on an A8R8G8B8 target from a diffuse colour and 1x1 A8R8G8B8 textures, unit 0
+   alone in class 54h and both in 55h; 1 when the state translates. */
 static int
-combiner_pixel(const uint32_t alpha[2], const uint32_t color[2], uint32_t constant, uint32_t primary, uint32_t tex0,
-               uint32_t tex1, uint32_t *pixel)
+draw_pixel(nv4_triangle_state_t *state, int multitexture, uint32_t primary, uint32_t tex0, uint32_t tex1,
+           uint32_t *pixel)
 {
-    nv4_triangle_state_t state;
     nv_d3d_draw_t draw;
-    memset(&state, 0, sizeof(state));
-    memcpy(state.combine_alpha, alpha, sizeof(state.combine_alpha));
-    memcpy(state.combine_color, color, sizeof(state.combine_color));
-    state.combine_constant = constant;
-    state.texture[0].format = state.texture[1].format = 6u << 8;
-    state.control = 0x3cu << 24;
-    if (nv_d3d_translate(&state, 0xc, 3, 1, &draw) <= 0)
+    state->texture[0].format = state->texture[1].format = 6u << 8;
+    if (nv_d3d_translate(state, 0xc, multitexture ? 3 : 1, multitexture, &draw) <= 0)
         return 0;
     memcpy(&vram[16384], &tex0, 4);
     memcpy(&vram[16388], &tex1, 4);
@@ -498,6 +492,46 @@ combiner_pixel(const uint32_t alpha[2], const uint32_t color[2], uint32_t consta
     gfx3d_draw_triangle(&memory, st, &v[0], &v[1], &v[2], 0.5f);
     memcpy(pixel, vram, 4);
     return 1;
+}
+
+/* A class 55h combiner program's pixel, every colour written. */
+static int
+combiner_pixel(const uint32_t alpha[2], const uint32_t color[2], uint32_t constant, uint32_t primary, uint32_t tex0,
+               uint32_t tex1, uint32_t *pixel)
+{
+    nv4_triangle_state_t state;
+    memset(&state, 0, sizeof(state));
+    memcpy(state.combine_alpha, alpha, sizeof(state.combine_alpha));
+    memcpy(state.combine_color, color, sizeof(state.combine_color));
+    state.combine_constant = constant;
+    state.control = 0x3cu << 24;
+    return draw_pixel(&state, 1, primary, tex0, tex1, pixel);
+}
+
+/* Class 54h DECALMASK (5) and MODULATEMASK (6) with mask bit MSB, as 3.68's DX5 state sends them (BLEND low byte
+   A0h): where the texel alpha's MSB is clear the diffuse colour, where set the texel or its product with the
+   diffuse colour; the alpha is the diffuse alpha. */
+static void
+test_mask_functions(void)
+{
+    static const struct {
+        unsigned function;
+        uint32_t texel, pixel;
+    } cases[] = {
+        { 5, 0x80ff8000, 0x40ff8000 },
+        { 5, 0x7fff8000, 0x40ffff00 },
+        { 6, 0x80ff8000, 0x40ff8000 },
+        { 6, 0xffff8040, 0x40ff8000 },
+        { 6, 0x7fff8000, 0x40ffff00 },
+    };
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        nv4_triangle_state_t state;
+        uint32_t pixel = 0;
+        memset(&state, 0, sizeof(state));
+        state.blend = 0xa0 | cases[i].function;
+        CHECK(draw_pixel(&state, 0, 0x40ffff00, cases[i].texel, 0, &pixel) && pixel == cases[i].pixel,
+              "function %u, texel %08x: %08x, expected %08x", cases[i].function, cases[i].texel, pixel, cases[i].pixel);
+    }
 }
 
 /* Pixels of random combiner programs on 1x1 textures match the reference. */
@@ -613,6 +647,7 @@ main(void)
     test_translate_dx6();
     test_combiner_pixels();
     test_combiner_complement();
+    test_mask_functions();
     test_translate_once();
     test_dma_texture();
     if (failures)

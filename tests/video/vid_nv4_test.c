@@ -2404,7 +2404,7 @@ test_2d_drawing_untimed(void)
    pick by the texel's mask bit and keep the vertex alpha, 8 ADD adds the colours and keeps the vertex alpha. Each case
    draws over grey with SRCALPHA/INVSRCALPHA blending, so the pixel shows the alpha too. 3DMark2000 draws its smoke
    puffs with DECAL, A4R4G4B4 texels fading in alpha over an opaque vertex colour: with the vertex alpha, each puff
-   drew as an opaque square. The model ignores the mask: those cases use a texel with its mask bit set. */
+   drew as an opaque square. BLEND's mask bit is the alpha MSB (A0h, as 3.68 sends it). */
 static void
 test_3d_texture_map(void)
 {
@@ -2422,7 +2422,9 @@ test_3d_texture_map(void)
         { 3, BLUE, RED_CLEAR, 0x8410 }, { 3, CLEAR_BLUE, RED, 0xf800 }, /* DECALALPHA: Cv + (Ct - Cv) x At, Av */
         { 4, BLUE, WHITE, 0x001f },     { 4, BLUE, RED_CLEAR, 0x8410 }, /* MODULATEALPHA: Ct x Cv, At x Av */
         { 5, BLUE, RED, 0x001f },       { 5, BLUE, RED_CLEAR, 0x8410 }, /* DECALMASK, mask set: Ct, Av */
+        { 5, CLEAR_BLUE, RED, 0xf800 },                                 /* mask clear: Cv */
         { 6, BLUE, WHITE, 0x001f },     { 6, BLUE, RED_CLEAR, 0x8410 }, /* MODULATEMASK, mask set: Ct x Cv, Av */
+        { 6, CLEAR_BLUE, RED, 0xf800 },                                 /* mask clear: Cv */
         { 7, BLUE, RED_CLEAR, 0x001f }, { 7, CLEAR_BLUE, RED, 0x8410 }, /* COPY: Ct, At */
         { 8, BLUE, RED, 0xf81f },       { 8, BLUE, RED_CLEAR, 0x8410 }, /* ADD: Ct + Cv, Av */
         { 8, CLEAR_BLUE, RED, 0xf81f },

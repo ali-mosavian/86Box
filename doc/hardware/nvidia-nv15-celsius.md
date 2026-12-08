@@ -1810,12 +1810,13 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   Class `55h` reads PREVIOUS as the translation does, texture 0 in stage 0,
   on NV4 and NV5 too. A MAP 6 stage writes its sum and the readers of that
   spare0 part, the stage 1 mux included, take its complement. Class `54h`
-  functions 5 and 6 ignore the mask:
-  5 draws Ct and 6 Ct × Cv, both with Av. MODULATE uses Av for a texture
-  without alpha. The other functions follow the table. DECAL once kept Av,
-  and 3DMark2000's smoke puffs (A4R4G4B4 texels fading in alpha) drew as
-  opaque squares on the TNT. MODULATEMASK and ADD go through the class `55h`
-  combiner, which can pair those colours with Av. CONTROL
+  functions 5 and 6 mux on the texel alpha's MSB as the translation does,
+  also when BLEND bits 5:4 ask for the LSB (no traced driver does). MODULATE
+  uses Av for a texture without alpha. The other functions follow the table.
+  DECAL once kept Av, and 3DMark2000's smoke puffs (A4R4G4B4 texels fading
+  in alpha) drew as opaque squares on the TNT. DECALMASK, MODULATEMASK and
+  ADD go through the class `55h` combiner, which can pair those colours with
+  Av. CONTROL
   ORIGIN CORNER puts pixel centres at +0.5, CENTER at integers.
 - Warnings are not modelled. Values that hardware ignores with a warning are
   stored or refused, and state changes inside a primitive are accepted, except
