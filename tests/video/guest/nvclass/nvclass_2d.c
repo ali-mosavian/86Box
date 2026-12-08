@@ -1130,6 +1130,35 @@ static u32 yuy2_word(u32 px, u32 y)
     return v << 24 | y1 << 16 | u << 8 | y0;
 }
 
+/* The model's output pair x of row y (nvidia-nv15-2d.md, model choices; envytools leaves the draw untested): each
+   pixel's Y at its step DU from IMAGEIN_POINT 0, its pair's U and V at half the first pixel's, the rows at y × DV,
+   each bilinear, rounded half up, columns first. vppPreScale sends such steps: DU when the source is wider than the
+   window allows, DV of about ½ to bob one field into a frame. The steps here are 1.0 or ½, the positions in halves. */
+static u32 half_lerp(u32 a, u32 b, u32 half)
+{
+    return half ? (a + b + 1) >> 1 : a;
+}
+
+/* Byte `shift` of luma pixel p (chroma 0) or of pair p's U (8) or V (24), at half-unit position p2 / 2, row y2 / 2. */
+static u32 yuy2_byte(u32 p, u32 y, u32 shift)
+{
+    return (yuy2_word(shift ? p : p >> 1, y) >> (shift ? shift : (p & 1) * 16)) & 0xFF;
+}
+
+static u32 yuy2_at(u32 p2, u32 y2, u32 shift)
+{
+    u32 p = p2 >> 1, r = y2 >> 1;
+    return half_lerp(half_lerp(yuy2_byte(p, r, shift), yuy2_byte(p + 1, r, shift), p2 & 1),
+                     half_lerp(yuy2_byte(p, r + 1, shift), yuy2_byte(p + 1, r + 1, shift), p2 & 1), y2 & 1);
+}
+
+static u32 yuy2_scaled(u32 x, u32 y, u32 du, u32 dv)
+{
+    u32 sx = du / 0x80000, c0 = 2 * x * sx, y2 = y * (dv / 0x80000);
+    return yuy2_at(x * sx, y2, 24) << 24 | yuy2_at(c0 + sx, y2, 0) << 16 | yuy2_at(x * sx, y2, 8) << 8 |
+           yuy2_at(c0, y2, 0);
+}
+
 static void case_dvd(nvc *n, u32 cls, u32 ovl_format, u32 ovl_alpha, u32 du, u32 dv)
 {
     static nvc_target t;
@@ -1177,8 +1206,7 @@ static void case_dvd(nvc *n, u32 cls, u32 ovl_format, u32 ovl_alpha, u32 du, u32
     nvc_sync(n, OBJ, "subpicture");
     for (y = 0; y < rows; y++)
         for (x = 0; x < w / 2; x++) {
-            u32 sx = du == 0x100000 ? x : x * du / 0x100000, sy = dv == 0x100000 ? y : y * dv / 0x100000;
-            u32 word = yuy2_word(sx, sy);
+            u32 word = yuy2_scaled(x, y, du, dv);
             if ((ovl_format == 1 || ovl_format == 2) && ovl_alpha)
                 word = ovl_format == 1 ? 0xE0C0E080u : 0xFCFCFCFCu; /* full overlay: V, Y1, U, Y0 of the overlay */
             nvc_ref_raw(&t, (int) x, (int) y, word);
