@@ -1522,8 +1522,9 @@ these choices where no NV15 measurement exists:
 | PFB | Whether `10020Ch` follows CFG0; PFB BOOT_0 and the NV4-era SCRAMBLE table (`100400h`, documented up to NV5) on NV15; DEBUG_0, `100218h`, `100220h–100228h`, `1002C0h`, `1002C4h` and `10033Ch` fields; whether `1002C0h`, `1002C4h` and `1002D0h` read back; MPLL doubling for DDR; refresh counters; PRAMIN_WR_PROT; tile STATUS (`10024Ch`) for an invalid pitch and for a disabled region (NVIDIA's drivers never read STATUS). |
 | Tiling | The physical tile layout on an AGP-V7700 (including the bank_row order for F ≠ 1), the 128-bit DDR swizzle, and overlap priority. |
 | 440BX GART | Which entry flag bits make an entry valid (Linux writes `17h`, Windows XP `1`), and where an access through an invalid entry goes. Whether AGPCTRL bit 9 is writable (no Windows or NVIDIA code sets it). |
-| PBUS POST writes | Meaning of `1080h`, `1084h`, `1088h`, `108Ch`, `10B0h–10BCh`, `10C4h`, `10C8h`, `10CCh`, `10D4h`, `10E0h` and `ROM_TIMINGS`. |
+| PBUS POST writes | Meaning of `1080h`, `1084h`, `1088h`, `108Ch`, `10B0h–10BCh`, `10C4h`, `10C8h`, `10CCh`, `10D4h`, `10E0h` and `ROM_TIMINGS`. 71.84 for Windows 98 writes `1088h` (`1F0h`, `11F0h`) at start-up on the TNT to GeForce2; 29.57 only on NV11, NV15 and NV20 (`Intel_ApplyChipsetUpdates`, `NvSetAGPRate`). |
 | PBUS power | Whether `1310h` and `1588h` exist on NV10 and NV15 and what they read (envytools lists them from NV17; 29.57 touches them only on mobile chips and NV17 on); what `10F0h` does on a board without a panel. |
+| Other driver registers | What `10D8h` and `1214h`–`1248h` (pad drive and slew; 29.57 `nvHalFbCalcDrvSlw_NV10` writes them, `_nvHalFbInitDrvSlwParms` reads `1214h`), PTIMER `9600h`–`9608h` (29.57 `mcPowerChipTarget_NV10`, class 177Eh) and the PFIFO shadows `32A4h`–`32ACh` (read after a pusher error) hold on NV10 and NV15; none is reached in the traced boots. Searched: envytools rnndb, nouveau, xf86-video-nv, Haiku, the 29.57, 45.23 and 71.84 decompiles. |
 
 ## Sources
 

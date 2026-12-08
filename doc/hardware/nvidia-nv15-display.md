@@ -1331,6 +1331,7 @@ The emulator makes these choices where no NV15 measurement exists:
 | Load detection | The INP0 bit 4 trigger level, which channels it compares and how termination moves it; whether TEST_CONTROL bit 28 and TESTPOINT_DATA work on NV15. |
 | Engine enable | What PMC_ENABLE bit 24 does to scanout besides the interrupt. |
 | VGA retrace interrupt | Whether the VGA vertical retrace interrupt (`CR11` bit 5 clear enables it, bit 4 clears it, INP0 bit 7 shows it pending) works and reaches PCI INTA. Only the IBM VGA definition describes it; the model never raises it. |
+| Kept words | What PCRTC `830h`/`834h`, PLL_SETUP_CONTROL (`680510h`) and the TV block `680704h`–`68071Ch` do on NV15; 29.57's `initDac` sets `680714h` bits 31:30 on both heads, which no public source names. Searched: envytools rnndb, nouveau nvreg.h, xf86-video-nv, Haiku nv_macros.h. |
 | GPIO | Which bits of `600818h` exist on NV15, which are inputs, and what bit 16 drives; whether NV10 aliases it to CURSOR_CONFIG as nouveau says (NVIDIA's drivers write it there only with the cursor off, before a full CURSOR_CONFIG write, which fits). |
 | Interlace | `CR39` behaviour on NV15. |
 
