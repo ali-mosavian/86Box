@@ -21,10 +21,10 @@
  *          drawing over them or reading them, and a GPU copy's
  *          write-back does not put the old bytes back. Kept apart, the
  *          vertices a chip reads between its buffers and its textures do
- *          not wait for the draws before. The
- *          colour drawn is told to the owner once it is in memory: all
- *          of it when nothing is held any more, and the bytes an access
- *          synchronized while the rest wait.
+ *          not wait for the draws before. The colour drawn is told to
+ *          the owner once it is in memory: all of it when nothing is held
+ *          any more, and the bytes an access synchronized while the rest
+ *          wait.
  *
  *          Based on the ATI Rage 128's gfx3d lane
  *          (vid_ati_rage128_gfx3d.c); moved into gfx3d
