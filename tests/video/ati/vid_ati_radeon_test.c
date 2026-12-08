@@ -2181,6 +2181,38 @@ dst_line_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* DP_CNTL [4:3] is DST_TILE (M6 RRG p. 2-117; DDX DP_DST_TILE_*): each
+   write sets the other, and a fill after DP_CNTL 0Bh is macro tiled and
+   leaves DST_X where it was, with no Rage 128 position advance. 8 bpp,
+   1024 bytes a line, 256-byte by 8-line tiles. */
+static void
+dp_cntl_tile_tests(void)
+{
+    int ok = 1;
+
+    open_decoded(NULL);
+    wr(RADEON_MC_FB_LOCATION, FB_LOC);
+    memset(dev->svga.vram, 0, 32 * 1024);
+    wr(0x1700, 3); /* DST_TILE */
+    CHECK((rd(0x16c0) & 0x18) == 0x18);
+    wr(0x146c, GMC_FILL | 2);
+    wr(0x147c, 0x5a);
+    wr(0x142c, LINEAR); /* DST_PITCH_OFFSET, linear */
+    wr(0x16c0, 0x0b);
+    CHECK(rd(0x1700) == 1 && (rd(0x142c) >> 30) == 1 && (rd(0x16c0) & 0x1f) == 0x0b);
+    wr(0x16e8, 0x1fff1fff);
+    wr(0x1438, (5u << 16) | 60);
+    wr(0x143c, (6u << 16) | 10);
+    gfx3d_guard_synchronize(dev->lane.guard);
+    for (int y = 0; y < 16; y++)
+        for (int x = 56; x < 74; x++)
+            ok &= dev->svga.vram[(y >> 3) * 8192 + (y & 7) * 256 + x]
+                == ((x >= 60 && x < 70 && y >= 5 && y < 11) ? 0x5a : 0);
+    CHECK(ok && dev->svga.vram[5 * 1024 + 60] == 0);
+    CHECK(rd(0x141c) == 60); /* DST_X */
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* DP_DATATYPE [29] HOST_BIG_ENDIAN_EN reverses the bytes of each 32 bpp
    host-data pixel and swaps those of each 16 bpp one (RAGE 128 VR/GL
    Register Reference Manual: DP_DATATYPE, p. 7-36), and leaves 8 bpp
@@ -5244,6 +5276,7 @@ main(void)
     host_big_endian_tests();
     height_width_8_tests();
     dst_line_tests();
+    dp_cntl_tile_tests();
     smalltext_tests();
     trans_blit_tests();
     mpeg_tests();

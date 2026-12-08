@@ -58,6 +58,9 @@
  *            elsewhere, the PCI GART's window or the bus, is copied in
  *            and written back. A tiled surface outside video memory is
  *            not drawn (not modeled).
+ *          - DP_CNTL [4:3] is DST_TILE, written and read through either
+ *            register [1], [2], not the Rage 128's DST_X_TILE and
+ *            DST_Y_TILE, which move the position after an operation.
  *          - DST_LINE_START, DST_LINE_END and DST_LINE_PATCOUNT, at the
  *            Rage 128's LEAD_BRES offsets, draw a line: a START write
  *            clears the pattern counter, an END write draws from the
@@ -86,14 +89,15 @@
  *              DST_PITCH (p. 2-89), DST_PITCH_OFFSET and
  *              DEFAULT_PITCH_OFFSET (pp. 2-90 to 2-91),
  *              DP_GUI_MASTER_CNTL (pp. 2-92 to 2-93), SRC_OFFSET and
- *              SRC_PITCH (p. 2-111), DP_DATATYPE (p. 2-117),
- *              SRC_CLUT_ADDRESS to SRC_CLUT_DATA_RD (p. 2-120), DST_TILE
- *              and SRC_TILE (pp. 2-119 to 2-120), DST_LINE_START to
- *              DST_LINE_PATCOUNT (pp. 2-114 to 2-115).
+ *              SRC_PITCH (p. 2-111), DST_LINE_START to
+ *              DST_LINE_PATCOUNT (pp. 2-114 to 2-115), DP_CNTL and
+ *              DP_DATATYPE (pp. 2-116 to 2-117), SRC_CLUT_ADDRESS to
+ *              SRC_CLUT_DATA_RD (p. 2-120), DST_TILE and SRC_TILE
+ *              (pp. 2-119 to 2-120).
  *
- *          [2] xf86-video-ati, radeon_reg.h and radeon_accelfuncs.c
- *              (RADEONSetClippingRectangle, RADEONSetTransparency,
- *              RADEONSubsequentSolidTwoPointLine,
+ *          [2] xf86-video-ati, radeon_reg.h (DP_DST_TILE_*) and
+ *              radeon_accelfuncs.c (RADEONSetClippingRectangle,
+ *              RADEONSetTransparency, RADEONSubsequentSolidTwoPointLine,
  *              RADEONSubsequentDashedTwoPointLine).
  *
  *          [3] AMD, "Radeon R5xx Acceleration", v1.5, LOAD_PALETTE
@@ -156,6 +160,7 @@
 #define SRC_TILES                0x40000000 /* macro only */
 #define PACKED_OFF               0x003fffff
 #define PACKED_PITCH             22
+#define DP_CNTL_DST_TILE         0x00000018 /* DP_CNTL [4:3], DST_TILE */
 #define LINE_XY                  0x3fff3fff /* DST_LINE_START and _END: y [29:16], x [13:0] */
 #define LINE_PATCOUNT            0x0000001f
 
@@ -360,6 +365,15 @@ src_clut_write(radeon_t *dev, uint32_t val, uint32_t mask)
     *entry = (*entry & ~mask) | (val & mask);
 }
 
+/* DST_TILE [1:0] written under its byte mask. */
+static void
+dst_tile_write(ati_2d_t *e, uint32_t val, uint32_t mask)
+{
+    const uint32_t bits = (mask & 3) << TILE_SHIFT;
+
+    e->dst.pitch = (e->dst.pitch & ~bits) | ((val << TILE_SHIFT) & bits);
+}
+
 /* DST_LINE_END's write: the line from the start to the end, the
    pattern from the counter, which goes on past it; then the start is
    the end [1]. */
@@ -391,6 +405,10 @@ radeon_2d_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t *
             return 1;
         case DST_TILE:
             *val = e->dst.pitch >> TILE_SHIFT;
+            return 1;
+        case ATI_2D_DP_CNTL:
+            (void) ati_2d_reg_read(e, off, val);
+            *val = (*val & ~DP_CNTL_DST_TILE) | ((e->dst.pitch >> TILE_SHIFT) << 3);
             return 1;
         case SRC_OFFSET:
             *val = e->src.offset;
@@ -445,9 +463,13 @@ radeon_2d_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
             MERGE(e->dst.pitch, PITCH_BYTES);
             return 1;
         case DST_TILE:
-            e->dst.pitch = (e->dst.pitch & ~DST_TILES) | (((e->dst.pitch >> TILE_SHIFT) & ~mask & 3) << TILE_SHIFT)
-                | ((val & mask & 3) << TILE_SHIFT);
+            dst_tile_write(e, val, mask);
             return 1;
+        case ATI_2D_DP_CNTL:
+            /* the engine's DP_CNTL keeps [4:3] clear, so no position
+               advance */
+            dst_tile_write(e, val >> 3, mask >> 3);
+            return ati_2d_reg_write(e, off, val & ~DP_CNTL_DST_TILE, mask);
         case SRC_OFFSET:
             MERGE(e->src.offset, ~OFFSET_ZERO);
             return 1;

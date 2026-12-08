@@ -50,7 +50,7 @@ ati-tests reads DEFAULT_PITCH_OFFSET FFFFFFFFh back unchanged).
 
 | Form | Offset | Pitch | Tiling | Source |
 | --- | --- | --- | --- | --- |
-| Separate, destination | DST_OFFSET [31:4], bits 3:0 read 0 | DST_PITCH [13:4] bytes, bits 3:0 read 0 | DST_TILE [1:0] | M6 RRG pp. 2-89, 2-119; ati-tests (11h reads 10h, 22h reads 20h); 7189 trace |
+| Separate, destination | DST_OFFSET [31:4], bits 3:0 read 0 | DST_PITCH [13:4] bytes, bits 3:0 read 0 | DST_TILE [1:0], or DP_CNTL [4:3] | M6 RRG pp. 2-89, 2-119; ati-tests (11h reads 10h, 22h reads 20h); 7189 trace |
 | Separate, source | SRC_OFFSET [31:4] | SRC_PITCH [13:4] bytes | SRC_TILE [0] | M6 RRG pp. 2-111, 2-120 |
 | Packed, destination and default | [21:0] = offset >> 10 | [29:22] = pitch / 64 | [31:30] | M6 RRG p. 2-91 |
 | Packed, source | [21:0] = offset >> 10 | [29:22] = pitch / 64 | [30] macro only | M6 RRG p. 2-91 |
@@ -321,7 +321,7 @@ R128 RRG says.
 | --- | --- | --- | --- | --- | --- |
 | 16C4h | DP_DATATYPE | RW | 0 | [3:0] destination datatype; [11:8] brush type; [18:16] source datatype; [29] HOST_BIG_ENDIAN_EN (DDX; Rage 128 RRG); [30] BYTE_PIX_ORDER | M6 RRG p. 2-117; DDX |
 | 16C8h | DP_MIX | RW | 0 | [10:8] DP_SRC_SOURCE; [23:16] DP_ROP3 | M6 RRG p. 2-118 |
-| 16C0h | DP_CNTL | RW | 0 | [0] DST_X_DIR, 1 left to right; [1] DST_Y_DIR, 1 top to bottom; [4:3] DST_TILE mirror (M6 RRG, DDX DP_DST_TILE_*); model: [2] DST_Y_MAJOR, [3] DST_X_TILE, [4] DST_Y_TILE, [5] DST_LAST_PEL, [15] DST_POLY_LINE (R128 RRG) | M6 RRG pp. 2-116, 2-117 |
+| 16C0h | DP_CNTL | RW | 0 | [0] DST_X_DIR, 1 left to right; [1] DST_Y_DIR, 1 top to bottom; [4:3] DST_TILE, the same tiling as DST_TILE [1:0] (M6 RRG, DDX DP_DST_TILE_*); model: [2] DST_Y_MAJOR, [5] DST_LAST_PEL, [15] DST_POLY_LINE (R128 RRG) | M6 RRG pp. 2-116, 2-117 |
 | 16D0h | DP_CNTL_XDIR_YDIR_YMAJOR | W | — | [2] DST_Y_MAJOR (DDX); [15] DST_Y_DIR; [31] DST_X_DIR. The model writes them to DP_CNTL [2:0]. | M6 RRG p. 2-96 |
 | 16CCh | DP_WRITE_MSK (DDX DP_WRITE_MASK) | W | FFFFFFFFh | [31:0] bits that may change; cut to the pixel width | M6 RRG p. 2-118 |
 
@@ -915,6 +915,7 @@ running ctest):
 | `hostdata_swap_tests` | RBBM_GUICNTL's four host-data swaps on the RRG's example dword |
 | `host_big_endian_tests` | HOST_BIG_ENDIAN_EN at 32, 16 and 8 bpp |
 | `height_width_8_tests` | DST_HEIGHT_WIDTH_8 starts a 9x5 fill at DST_X and DST_Y |
+| `dp_cntl_tile_tests` | DP_CNTL [4:3] and DST_TILE set each other; a fill after DP_CNTL 0Bh is macro tiled and leaves DST_X |
 | `dst_line_tests` | DST_LINE_START clears the counter; DST_LINE_END draws without its end pixel and moves START; a dashed line from PATCOUNT 1 across two ENDs |
 | `overlap_blit_tests` | Register-started copies over their own source in each DP_CNTL direction, against ati-tests' fixtures |
 | `trans_blit_tests` | Catalyst 6.11's TRANS_BITBLT: function 4 skips the key, 5 draws only the key, under a mask that leaves alpha out |
@@ -934,7 +935,7 @@ The shared engine also runs under the Rage 128 register harness (`tests/video/ra
 | Area | Evidence needed |
 | --- | --- |
 | Colour compare | The destination functions 4 and 5: no driver traced uses them; the model swaps them as the source ones (`radeon.h` names). |
-| DP_CNTL | Whether bits [4:3] mirror DST_TILE (M6 RRG, DDX) and whether [2], [5] and [15] keep the Rage 128's DST_Y_MAJOR, DST_LAST_PEL and DST_POLY_LINE. |
+| DP_CNTL | Whether [2], [5] and [15] keep the Rage 128's DST_Y_MAJOR, DST_LAST_PEL and DST_POLY_LINE. |
 | Packet blit order | How BITBLT and BITBLT_MULTI order an overlapping copy, given that the GMC sets both direction bits and Catalyst never writes DP_CNTL. |
 | Negative scissor edges | Two's complement (M6 RRG range) or sign and magnitude (DDX SC_SIGN_MASK). |
 | Source scissor | Whether and how SRC_SC_RIGHT and SRC_SC_BOTTOM clip the source. |
@@ -958,9 +959,8 @@ The R100's parts are in [`vid_ati_radeon_2d.c`](../../src/video/ati/vid_ati_rade
 engine [`vid_ati_2d.c`](../../src/video/ati/vid_ati_2d.c), written by skiretic for the Rage 128. Where no R100
 measurement exists:
 
-- The R100 inherits the Rage 128's DP_CNTL bits: [2] Y_MAJOR, [3] and [4] DST_X_TILE and DST_Y_TILE (the position
-  advances by the width or height after a draw), [5] LAST_PEL, [15] POLY_LINE; the M6 RRG's DST_TILE mirror in [4:3]
-  is not modelled. A GMC write sets X_DIR, Y_DIR and POLY_LINE.
+- The R100 inherits the Rage 128's DP_CNTL bits [2] Y_MAJOR, [5] LAST_PEL and [15] POLY_LINE; [4:3] are DST_TILE
+  (M6 RRG), not the Rage 128's position advance. A GMC write sets X_DIR, Y_DIR and POLY_LINE.
 - A register-started copy walks pixel by pixel in DP_CNTL's directions, each pixel reading what the walk wrote; a
   copy within the same rows against its direction is not measured. A packet blit reads its source as memory held it
   before the rect.
@@ -969,7 +969,7 @@ measurement exists:
 - Host data: rows are drawn as they complete; writes with no operation waiting, or past its last row, are ignored. At
   HOST_DATA_LAST the operation completes from the ring of eight dwords, colour data as mono. Mono source 3 rows are W
   bits, source 4 rows start on a byte, sources 5 to 7 on a dword.
-- DST_X and DST_Y stay after an operation, except DST_WIDTH_X_INCY (y += height) and the DP_CNTL [3], [4] advance.
+- DST_X and DST_Y stay after an operation, except DST_WIDTH_X_INCY (y += height).
 - HOSTDATA_BLT sizes colour data by the geometry and ignores the count; its mono rows start on a byte; source 3 with
   source datatype 1 takes the multi-record glyph form.
 - SMALLTEXT reads one header a glyph, or two under ATI 4.13.7189's microcode build, told by the RAM's hash
@@ -1000,8 +1000,6 @@ measurement exists:
   DP_CNTL, GMC actions, AUX scissors and Bresenham registers.
 - ATI Technologies, "RAGE 128 Software Development Guide", SDK-G04000 Rev 0.01, August 1999: CCE packet layouts and
   brush data.
-- ATI Technologies, "RAGE PRO and Derivatives Programmer's Guide", PRG-215R3-00-10 Rev 1.0, 2000: the destination
-  position advance the model gives DP_CNTL [4:3].
 - AMD, "Radeon R5xx Acceleration", Revision 1.5, 2010, LOAD_PALETTE (6.2.2.12), a later generation:
   https://www.x.org/docs/AMD/old/R5xx_Acceleration_v1.5.pdf
 - xf86-video-ati 6.13.1 (radeon_reg.h, radeon_accel.c, radeon_accelfuncs.c, radeon_exa_funcs.c) and 6.9.0

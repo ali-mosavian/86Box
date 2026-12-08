@@ -32,6 +32,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `hostdata_swap_tests` | RBBM_GUICNTL HOST_DATA_SWAP on host-data writes |
 | `host_big_endian_tests` | DP_DATATYPE HOST_BIG_ENDIAN_EN on colour host data |
 | `height_width_8_tests` | DST_HEIGHT_WIDTH_8 as an op trigger |
+| `dp_cntl_tile_tests` | DP_CNTL [4:3] as DST_TILE |
 | `dst_line_tests` | DST_LINE_START, DST_LINE_END and DST_LINE_PATCOUNT: polylines and a dashed line |
 | `overlap_blit_tests` | Overlapping register copies walk in DP_CNTL's directions with no buffer |
 | `trans_blit_tests` | The colour compare's sense: function 4 skips the key |
