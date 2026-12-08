@@ -80,7 +80,9 @@
  *          repeat). ATI's OpenGL driver sets AUTO_RESET for GL_LINES and
  *          clears it for strips and loops, writing RE_LINE_STATE's
  *          pointer 0 and count 1 before each [4]; its Direct3D driver
- *          writes D3DRS_LINEPATTERN's pattern and repeat alone [5].
+ *          writes D3DRS_LINEPATTERN's pattern and repeat under the
+ *          AUTO_RESET and start 0 its init sets, so every Direct3D line
+ *          starts the pattern again [5].
  *
  *          RB3D_BLENDCNTL takes its factors as GL's (32 to 42) or as
  *          Direct3D's D3DBLEND values (1 to 13): Catalyst's Direct3D
@@ -108,8 +110,9 @@
  *
  *          [5] ati3d1ag.dll of ATI's XP driver 6.13.3276, decompiled:
  *              UpdateTextureContext, SetChromaKey and
- *              InitHWRegistersToD3DRenderStates (the colour key);
- *              Rend2Reg_ROP2; Rend2Reg_LINEPATTERN.
+ *              InitHWRegistersToD3DRenderStates (the colour key, the
+ *              line pattern's top byte); Rend2Reg_ROP2;
+ *              Rend2Reg_LINEPATTERN.
  *
  * Authors: Ali Mosavian
  *

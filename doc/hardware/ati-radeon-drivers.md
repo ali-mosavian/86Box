@@ -534,7 +534,8 @@ RB2D_DSTCACHE_CTLSTAT's alias, and reads MMIO 3268h (traces).
 ### Stipple, line patterns, colour keys and ROPs (decompiled)
 
 6.13.3276's Direct3D and OpenGL drivers both load the polygon stipple RAM ([3D](ati-radeon-3d.md#stipple-and-line-pattern)).
-Nothing here was traced: no test workload stipples, keys textures, patterns lines or draws with a ROP yet.
+The Direct3D paths were traced with a render state probe, on Windows 98's 4.13.7189 and XP's 6.13.3276 alike: the
+same registers in every case, and every frame as the rules below draw it. The OpenGL paths are decompiled only.
 
 - Direct3D: D3DRS_STIPPLEDPOLYGON sets PP_CNTL bit 0. STIPPLEPATTERN00-31 go to RE_STIPPLE_ADDR 0, then 32 single
   writes to RE_STIPPLE_DATA. RE_MISC is never written, so the rows are read in little bit order.
@@ -545,14 +546,18 @@ Nothing here was traced: no test workload stipples, keys textures, patterns line
   glLogicOp also sets RB3D_ROPCNTL.
 - Line patterns: OpenGL puts glLineStipple's pattern and factor in RE_LINE_PATTERN and, before each line
   primitive, sends it with RE_LINE_STATE in one packet: auto reset for GL_LINES alone, pointer 0, count 1.
-  Direct3D writes D3DRS_LINEPATTERN's pattern and repeat alone, never RE_LINE_STATE, so its lines carry the place
-  on from line to line ([3D](ati-radeon-3d.md#stipple-and-line-pattern)).
+  Direct3D writes D3DRS_LINEPATTERN's pattern and repeat alone, never RE_LINE_STATE, under the auto reset its init
+  sets, so each of its lines, strips' too, starts the pattern again
+  ([3D](ati-radeon-3d.md#stipple-and-line-pattern)).
+- Direct3D's plane mask: D3DRS_PLANEMASK's ARGB8888 bytes, a channel written whole where its byte is not 0, to
+  RB3D_PLANEMASK in the target's format ([3D](ati-radeon-3d.md#rop-plane-mask-and-dither)).
 - Direct3D colour keys: init writes PP_MISC CHROMA_FUNC 3 and FFFFFFFFh to 1D3Ch. D3DRS_COLORKEYENABLE with a
   keyed texture sets TXFORMAT bit 29 on its unit and sends the surface's key to 1D38h and its format's colour masks
   to 1D3Ch in one state block ([3D](ati-radeon-3d.md#pp_misc-and-pp_fog_color)).
 - ROPs: OpenGL maps glLogicOp's sixteen to RB3D_ROPCNTL [11:8] as Mesa does (GL_COPY 12, GL_XOR 6) and sets
   RB3D_CNTL bit 6 while GL_COLOR_LOGIC_OP is on. Direct3D maps D3DRS_ROP2 through a table to the same field and
-  clears bit 6 for R2_COPYPEN ([3D](ati-radeon-3d.md#rop-plane-mask-and-dither)).
+  clears bit 6 for R2_COPYPEN: XORPEN 600h, NOT 500h, MERGEPEN E00h, COPYPEN C00h (traces;
+  [3D](ati-radeon-3d.md#rop-plane-mask-and-dither)).
 
 ### What it probes
 

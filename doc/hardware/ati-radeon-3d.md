@@ -473,7 +473,9 @@ and leaves its place in RE_LINE_STATE. Wide lines step by their major pixels. Me
   clear for strips and loops, RE_LINE_STATE's bits [3:0] cleared and its count byte 1.
 - Mesa resets RE_LINE_STATE to pointer 0, count 1; r200 sets auto reset for GL_LINES alone.
 - ATI Direct3D writes D3DRS_LINEPATTERN's pattern and repeat (256 as 0) and PATTERN_ENABLE, and turns it off for
-  a repeat of 0 or over 256 or a pattern of FFFFh. It writes neither the top byte nor RE_LINE_STATE.
+  a repeat of 0 or over 256 or a pattern of FFFFh. It writes neither RE_LINE_STATE nor the top byte, which its
+  init sets to auto reset, start 0 (InitHWRegistersToD3DRenderStates): every Direct3D line, in lists and strips,
+  starts the pattern again. Windows 98's 4.13.7189 sends 200200F3h for pattern F3h, repeat 2 (trace).
 
 Count n as the pointer's n-th pixel is inferred: both drivers reset it to 1, and GL holds the first bit for the
 whole factor.
@@ -890,6 +892,9 @@ The SDK lists the same eleven factors and says the two BOTH shorthands work as t
 | --- | --- | --- |
 | RB3D_ROPCNTL (1D80h) | [11:8] ROP | GL logic op order: 0 clear, 1 nor, 2 and inverted, 3 copy inverted, 4 and reverse, 5 invert, 6 xor, 7 nand, 8 and, 9 equiv, 10 noop, 11 or inverted, 12 copy, 13 or reverse, 14 or, 15 set (Mesa, and ATI's XP OpenGL driver alike): bit (s << 1 \| d) is the result for source bit s and destination bit d; Mesa default C00h |
 | RB3D_PLANEMASK (1D84h) | [31:0] | Colour write mask in the buffer's pixel format (Mesa radeonPackColor); 0 masks every colour write |
+
+ATI Direct3D takes D3DRS_PLANEMASK as an ARGB8888 mask and writes a channel whole where its byte is not 0: 07E0h
+becomes 07FF07FFh at RGB565, green and blue (Rend2Reg_PLANEMASK; Windows 98 and XP traces).
 
 Both apply only under their RB3D_CNTL enables. ATI's SDK warns that a pixel blended several times is dithered each
 time, which shows the dither pattern; Mesa leaves dithering on, and Enemy Territory's alpha-0 crosshair texels lift
