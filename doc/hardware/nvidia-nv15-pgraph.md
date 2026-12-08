@@ -959,6 +959,20 @@ as ILLEGAL_MTHD and the driver performs them. Known cases on the NV10 family:
 A driver can also make any method a software method by setting its trap bit in
 the object's word T; that raises MISSING_HW instead of ERROR.
 
+Which methods an RM performs is its own table, a class and method ranges.
+The 5.32 (Windows 98) and 6.50 (Windows 2000/XP) RMs list only `010Ch` and
+`072Ch` for `56h`, `96h` and `1196h`, and `1628h` for `56h`: no `1638h` or
+`1648h`, which neither version's drivers send. Both read the trap as
+hardware reports it (`INTR` bit 20, `NSOURCE` bit 6, `TRAPPED_ADDR`/`DATA`,
+the class from `40014Ch` and the instance from `400158h`). 6.50 then
+acknowledges an unlisted method and drops it. 5.32 looks the object's class
+up in its own method table and sends the method back through PFIFO CACHE0
+(`3004h`, `3010h`, `3058h`, `3080h`, `3100h`/`3104h`, `PULL0` on) and waits
+for `3014h` bit 4 (empty), with PGRAPH's FIFO access (`400720h`) still off.
+The emulation does not model the NV4-family CACHE0, so the RM waits for
+ever; on hardware the entry would trap again if it reached PGRAPH at all
+(not measured). Of the traced Windows 98 runs only this one writes `3100h`.
+
 ## Context switching
 
 PGRAPH holds the context of one channel. Three mechanisms keep it right:

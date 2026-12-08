@@ -114,6 +114,16 @@ static u32 celsius_class(const nvc *n)
     return n->chip >= 0x15 ? 0x96 : 0x56;
 }
 
+/* The major version of the driver "-driver" names, 0 for none. */
+static unsigned driver_major(const nvc *n)
+{
+    unsigned    major = 0;
+    const char *c;
+    for (c = n->driver; *c >= '0' && *c <= '9'; c++)
+        major = major * 10 + (unsigned) (*c - '0');
+    return major;
+}
+
 /* Packed RGBA bytes (VERTEX_COL_4UB, vertex array type 4): R [7:0], G [15:8], B [23:16], A [31:24]. */
 static u32 rgba(u32 argb)
 {
@@ -1285,7 +1295,10 @@ static void c_bypass_zrows(nvc *n)
 
 /* 1648h-1654h, which the 45.23 GL ICD sends (sub_6958C600) and the RM keeps
    (nvHalGrSetViewportOffsetBased_NV10): on the fourth word it loads PIPE 64D0h, the bypass offset row 450h also
-   writes. Offset 450h = 0, then 1648h = 4, 2; the inputs are tri_main less (4, 2). */
+   writes. Offset 450h = 0, then 1648h = 4, 2; the inputs are tri_main less (4, 2). The software method tables of the
+   5.32 (Windows 98) and 6.50 (Windows 2000/XP) RMs have no 1648h: for 56h, 96h and 1196h only 010Ch, 072Ch and, on
+   56h, 1628h. 6.50 drops the trapped methods; 5.32 sends them back through PFIFO CACHE0 with PGRAPH's FIFO access
+   off and waits for CACHE0 to drain, which hangs the guest. XP 29.57 is the first RM seen with the method. */
 static void c_sw_viewport_offset(nvc *n)
 {
     static nvc_target t;
@@ -1293,6 +1306,10 @@ static void c_sw_viewport_offset(nvc *n)
     u32               green = 0xFF00FF00u;
     float             v[6];
     nvc_case_begin(n, "%02X-sw-1648", celsius_class(n));
+    if (driver_major(n) < 29) {
+        nvc_case_skip(n, "the RM has no software method 1648h");
+        return;
+    }
     if (celsius_begin(n, &c, &t, NVC_S_R5G6B5, 0, 0))
         return;
     bypass_rows(n, 1.0f, 1.0f, 0, 0, 0, 0);
