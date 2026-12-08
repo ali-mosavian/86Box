@@ -43,20 +43,24 @@ nv_2d_rgb888_to_rgb565(uint32_t color)
     return ((color >> 8) & 0xf800) | ((color >> 5) & 0x07e0) | ((color >> 3) & 0x001f);
 }
 
-/* Solid color `color` of object color format `format` (context word B bits 13:8) as `surface` stores it. Y8, Y16 and
-   Y32 surfaces take the color's low bits, as NV1 and NV3 write theirs (envytools' pgraph_expand_color, its i and i16),
-   and so does a surface of the color's own layout: R5G6B5 from X16R5G6B5, X1R5G5B5 from X17R5G5B5, every 32-bit RGB
-   surface from X8R8G8B8. Another pair converts by channels as image pixels do: each channel widened with its top bits
-   repeated or cut to its top bits, Y on red, green and blue, an X1R5G5B5 pixel's top bit 0 and a 32-bit one's alpha
-   FFh. envytools leaves the NV4 family's conversion out (its pgraph_expand_color stops at NV3). */
+/* Solid color `color` of object color format `format` (context word B bits 13:8, or a pattern color's CTX_FORMAT) as
+   `surface` stores it. Y8, Y16 and Y32 surfaces take the color's low bits, as NV1 and NV3 write theirs (envytools'
+   pgraph_expand_color, its i and i16), and so does a surface of the color's own layout: R5G6B5 from X16R5G6B5 and
+   A16R5G6B5, X1R5G5B5 from X17R5G5B5 and X16A1R5G5B5, every 32-bit RGB surface from X8R8G8B8 and A8R8G8B8. Another
+   pair converts by channels as image pixels do: each channel widened with its top bits repeated or cut to its top
+   bits, Y on red, green and blue, an X1R5G5B5 pixel's top bit 0 and a 32-bit one's alpha FFh. envytools leaves the
+   NV4 family's conversion out (its pgraph_expand_color stops at NV3). */
 /* The gfx3d format of a solid color's layout, none with alpha. */
 static gfx3d_format_t
 nv_2d_solid_format(unsigned format)
 {
     switch (format) {
+        case NV_COLOR_X16A8Y8:
         case NV_COLOR_X24Y8: return GFX3D_FMT_Y8;
         case NV_COLOR_X16Y16: return GFX3D_FMT_Y16;
+        case NV_COLOR_A16R5G6B5:
         case NV_COLOR_X16R5G6B5: return GFX3D_FMT_RGB565;
+        case NV_COLOR_X16A1R5G5B5:
         case NV_COLOR_X17R5G5B5: return GFX3D_FMT_XRGB1555;
         default: return GFX3D_FMT_XRGB8888;
     }
@@ -65,19 +69,29 @@ nv_2d_solid_format(unsigned format)
 uint32_t
 nv_2d_solid_color(unsigned format, const nv_2d_surface_t *surface, uint32_t color)
 {
-    const unsigned bytes = surface->bytes;
+    const unsigned       bytes = surface->bytes;
+    const gfx3d_format_t stored = bytes == 4 ? GFX3D_FMT_XRGB8888 : surface->rgb555 ? GFX3D_FMT_XRGB1555 : GFX3D_FMT_RGB565;
 
-    if (surface->luma || (format == NV_COLOR_X16R5G6B5 && bytes == 2 && !surface->rgb555) ||
-        (format == NV_COLOR_X17R5G5B5 && surface->rgb555) || (format == NV_COLOR_X8R8G8B8 && bytes == 4))
+    if (surface->luma || nv_2d_solid_format(format) == stored)
         return color;
-    return gfx3d_pack_color(bytes == 4 ? GFX3D_FMT_ARGB8888 : surface->rgb555 ? GFX3D_FMT_XRGB1555 : GFX3D_FMT_RGB565,
-                            nv_2d_solid_argb(format, color));
+    return gfx3d_pack_color(bytes == 4 ? GFX3D_FMT_ARGB8888 : stored, nv_2d_solid_argb(format, color));
 }
 
 uint32_t
 nv_2d_solid_argb(unsigned format, uint32_t color)
 {
     return gfx3d_unpack_color(nv_2d_solid_format(format), color, NULL);
+}
+
+/* Monochrome color `which` of a pattern on `surface`: on a 16-bit surface as a solid color of the format CTX_FORMAT
+   records for it, so a 32-bit one by its channels' top bits; on another surface, or with no format (NV3's, which
+   converts its colors itself), as it is. */
+static uint32_t
+nv_2d_pattern_mono(const nv_2d_pattern_t *pattern, unsigned which, const nv_2d_surface_t *surface)
+{
+    const uint32_t color = pattern->color[which];
+    return surface->bytes == 2 && pattern->format[which] ? nv_2d_solid_color(pattern->format[which], surface, color) :
+                                                           color;
 }
 
 /* Pixel `bit` of a pattern on `surface`: its colors in 8x8, 64x1 or 1x64, R5G6B5 or X1R5G5B5 on a 16-bit RGB
@@ -90,7 +104,7 @@ nv_2d_pattern_bit(const nv_2d_pattern_t *pattern, unsigned bit, const nv_2d_surf
         return surface->bytes != 2 || surface->luma ? color :
                gfx3d_pack_color(surface->rgb555 ? GFX3D_FMT_XRGB1555 : GFX3D_FMT_RGB565, color);
     }
-    return pattern->color[(pattern->bitmap[bit >> 5] >> (bit & 31)) & 1];
+    return nv_2d_pattern_mono(pattern, (pattern->bitmap[bit >> 5] >> (bit & 31)) & 1, surface);
 }
 
 /* The gfx3d format of 2D pixels of `bytes`, which ROPs, keys and copies take as raw bits. */
@@ -129,8 +143,8 @@ nv_2d_gfx3d_pattern(const nv_2d_pattern_t *pattern, const nv_2d_surface_t *surfa
         target->kind = GFX3D_PATTERN_MONO;
         target->lsb_first = 1;
         target->transparent = pattern->transparent != 0;
-        target->foreground = pattern->color[turned ? 0 : 1];
-        target->background = pattern->color[turned ? 1 : 0];
+        target->foreground = nv_2d_pattern_mono(pattern, turned ? 0 : 1, surface);
+        target->background = nv_2d_pattern_mono(pattern, turned ? 1 : 0, surface);
         if (shape == 1 || shape == 2) {
             target->log2_width = shape == 1 ? 6 : 0;
             target->log2_height = shape == 1 ? 0 : 6;

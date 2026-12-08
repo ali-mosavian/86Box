@@ -162,6 +162,9 @@ nv_ctx_combine(nv_t *d, uint32_t context_a, nv_2d_combine_t *combine)
     combine->rop = operation == 1 ? ctx->rop : operation > 5 ? 0xaa : 0xcc;
     combine->beta = (uint8_t) (ctx->beta >> 23);
     combine->beta4 = ctx->beta4;
+    // A monochrome colour reaches the surface by the format CTX_FORMAT records for it (bits 13:8 and 21:16).
+    ctx->pattern.format[0] = (ctx->context_format >> 8) & 0x3f;
+    ctx->pattern.format[1] = (ctx->context_format >> 16) & 0x3f;
     combine->pattern = &ctx->pattern;
 }
 

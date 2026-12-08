@@ -19,6 +19,7 @@ typedef struct {
     uint32_t bitmap[2];   /* monochrome bits, 8x8 row by row */
     uint32_t colors[64];  /* X8R8G8B8 color pattern */
     unsigned transparent; /* monochrome: 1, the clear bits store nothing; 2, the set ones */
+    unsigned format[2];   /* the monochrome colors' formats as CTX_FORMAT records them, 0 for NV3's */
 } nv_2d_pattern_t;
 
 /* How NV3 makes and stores a pixel beyond a ROP3 of the destination's bytes: in the destination format, at a

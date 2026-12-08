@@ -384,6 +384,15 @@ Under ROP_AND a monochrome pattern's BITMAP_COLOR whose alpha is 0 in the
 pattern's color format (`0300h`) stores nothing, whether or not the ROP reads
 P; into Y8 surfaces an A8R8G8B8 color's alpha is bits 15–8 (see [Model choices](#model-choices)).
 
+On a 16-bit surface a monochrome color reaches the pixel by the format
+`400830h` records for it (bits 13:8 for color 0, 21:16 for color 1), as a
+solid color does: an A8R8G8B8 color by its channels' top bits, R5G6B5 or
+X1R5G5B5; an A16R5G6B5 or X16A1R5G5B5 color into a surface of its own layout
+as it is. NVIDIA's drivers send `44h` colors that way, formats 1 and 2 at 16
+and 15 bits. `18h` widens its colors to A8R8G8B8 and records the object's
+format (envytools' `nv04_pgraph_set_pattern_mono_color_nv01`), so its format 3
+colors convert too. Into Y8 and 32-bit surfaces the color is stored as it is.
+
 ### Beta and BETA4
 
 Beta (`12h:0300h`) is a signed fixed-point number with one sign bit and 31
@@ -1514,6 +1523,11 @@ where no NV15 measurement exists.
   envytools leaves draws untested on NV4 and later ("XXX test me"), so whether
   hardware raises STATE_INVALID for them under the DEBUG_3 state check is not
   known; NVIDIA's drivers set the state before drawing.
+- `18h` FORMAT 2 colors on a 16-bit surface: PGRAPH widens them and records
+  X16A1R5G5B5 (8), the code of `44h`'s colors it stores as sent. The emulator
+  reads them by that code, as envytools reads a new class's chroma alpha by
+  `CTX_FORMAT` (`nv04_pgraph_formats`). No driver traced sends them; hardware
+  is not checked.
 - Unimplemented work: a valid method the model does not implement, of a class
   the chip has, stays queued in CACHE1, which stalls the channel;
   `NV4_TRACE=errors` logs it as BLOCKED.

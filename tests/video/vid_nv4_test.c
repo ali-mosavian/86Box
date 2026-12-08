@@ -1573,6 +1573,54 @@ test_2d_gdi_pattern_rop_32_bit(void)
     nv3_rig_destroy(r);
 }
 
+/* NV1's pattern (class 18h) widens its colours to A8R8G8B8 as it takes them (envytools'
+   nv04_pgraph_expand_nv01_ctx_color) and records their format in CTX_FORMAT, as 44h's FORMAT does. A colour reaches a
+   16-bit surface by that format: an A8R8G8B8 one by its channels' top bits, R5G6B5 or X1R5G5B5; 44h's A16R5G6B5 and
+   X16A1R5G5B5 colours, the ones NVIDIA's drivers send at 16 and 15 bits, as they are. Before, an A8R8G8B8 colour's
+   low 16 bits were stored. */
+static void
+test_2d_nv1_pattern_on_16_bit(void)
+{
+    static const struct {
+        uint32_t surface, pattern, format, color;
+        uint16_t expected;
+    } cases[] = {
+        { 4, 0x18, 3, 0xff8040c0, 0x8218 }, /* R5G6B5 */
+        { 3, 0x18, 3, 0xff8040c0, 0x4118 }, /* X1R5G5B5 */
+        { 4, 0x44, 3, 0xff8040c0, 0x8218 },
+        { 4, 0x44, 1, 0xffff8218, 0x8218 }, /* A16R5G6B5, as the drivers send it */
+        { 3, 0x44, 2, 0x00008118, 0x8118 }, /* X16A1R5G5B5 */
+    };
+
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        nv3_rig_t *r = nv4_2d_setup(cases[c].surface, 0x0100804a, 0x0e01);
+
+        nv4_ramht(r, H_CTX_ROP, 0x14800);
+        wr(r, NV4_PRAMIN + 0x14800, 0x43);
+        nv4_ramht(r, H_CTX_PATTERN, 0x14810);
+        wr(r, NV4_PRAMIN + 0x14810, cases[c].pattern);
+        wr(r, NV4_PRAMIN + 0x14814, 0x0002);
+        nv4_method(r, 2, 0, H_CTX_ROP);
+        nv4_method(r, 2, 0x300, 0xf0);
+        nv4_method(r, 3, 0, H_CTX_PATTERN);
+        nv4_method(r, 3, 0x300, cases[c].format);
+        nv4_method(r, 3, 0x304, 2);
+        nv4_method(r, 3, 0x308, 0);
+        if (cases[c].pattern == 0x44)
+            nv4_method(r, 3, 0x30c, 1);
+        nv4_method(r, 3, 0x310, 0);
+        nv4_method(r, 3, 0x314, cases[c].color);
+        nv4_method(r, 3, 0x318, 0xffffffff);
+        nv4_method(r, 3, 0x31c, 0xffffffff);
+        nv4_method(r, 1, 0x3fc, 0x00112233);
+        nv4_method(r, 1, 0x400, 0x00020001);
+        nv4_method(r, 1, 0x404, 0x00010001);
+        CHECK(vram16_at(r, SURFACE_PITCH + 4) == cases[c].expected, "case %u: pixel %04x, CACHE1 PUT %03x GET %03x", c,
+              vram16_at(r, SURFACE_PITCH + 4), rd(r, 0x3210), rd(r, 0x3270));
+        nv3_rig_destroy(r);
+    }
+}
+
 /* ... and blits with them: DSTINVERT is no pattern ROP, but PATINVERT (5Ah) is. */
 static void
 test_2d_blit_pattern_rop_32_bit(void)
@@ -6464,6 +6512,7 @@ static const test_t twod_tests[] = {
     { "DVD columns scaled",      test_2d_dvd_columns_scaled     },
     { "DVD overlay formats",     test_2d_dvd_overlay_formats    },
     { "GDI text",                test_2d_gdi_text               },
+    { "NV1 pattern on 16-bit",   test_2d_nv1_pattern_on_16_bit  },
     { "context methods",         test_2d_context_methods        },
     { "wrong-class binds",       test_2d_wrong_class_binds      },
     { "invalid methods",         test_2d_invalid_methods        },
