@@ -1158,7 +1158,7 @@ vga_io_dis(rr *r)
 static void
 aper_reg_endian(rr *r)
 {
-    if (!rr_case(r, "rreg-bus-aper-reg-endian", "M6 RRG p. 2-6 CONFIG_CNTL APER_REG_ENDIAN [5:4], with the RRG's endian codes (1 16-bit, 2 32-bit)"))
+    if (!rr_case(r, "rreg-bus-aper-reg-endian", "M6 RRG p. 2-6 CONFIG_CNTL APER_REG_ENDIAN [5:4], no codes given: codes 1 and 2 logged"))
         return;
     u32 cc = rd(r, CONFIG_CNTL), old = rd(r, BIOS_SCRATCH(3)), got[3];
     wr(r, BIOS_SCRATCH(3), 0x11223344u);
@@ -1170,11 +1170,12 @@ aper_reg_endian(rr *r)
     }
     got[0] = rd(r, BIOS_SCRATCH(3));
     wr(r, BIOS_SCRATCH(3), old);
-    rr_check(r, "BIOS_3_SCRATCH with APER_REG_ENDIAN 1", swap_of(0x11223344u, 1), got[1]);
-    rr_check(r, "BIOS_3_SCRATCH with APER_REG_ENDIAN 2", swap_of(0x11223344u, 2), got[2]);
+    /* No source gives APER_REG_ENDIAN's codes: the M6 RRG lists [5:4] with no description (p. 2-6), the Rage 128's
+       bit 4 is a 32-bit swap, and no open or ATI driver writes it. What codes 1 and 2 do is logged. */
+    rr_info(r, "BIOS_3_SCRATCH (11223344h) with APER_REG_ENDIAN 1", got[1]);
+    rr_info(r, "BIOS_3_SCRATCH (11223344h) with APER_REG_ENDIAN 2", got[2]);
     rr_check(r, "BIOS_3_SCRATCH with no swap", 0x11223344u, got[0]);
     rr_check(r, "CONFIG_CNTL restored", cc, rd(r, CONFIG_CNTL));
-    rr_note(r, "the RRG gives the field no description: the codes are the chip's other endian converters'");
 }
 
 static void
@@ -1545,7 +1546,9 @@ mem_channels(rr *r)
     low_back(r);
     rr_check(r, "channel A alone wraps at half the memory", 0x5252b051u, a_wrap);
     rr_check(r, "channel B alone wraps at half the memory", 0x5252b052u, b_wrap);
-    rr_check(r, "channel A keeps its own data after a write to B", 0x5252b051u, a_again);
+    /* No source gives how the R100 lays addresses over channels A and B: drivers only read MEM_NUM_CHANNELS, so
+       whether a write with B alone leaves A's word is logged. */
+    rr_info(r, "channel A's word (5252B051h) after a write with B alone", a_again);
 }
 
 static void
@@ -1563,8 +1566,10 @@ addr_mapping(rr *r)
     u32 alias = vrd32(r, off + reach);
     wr(r, MEM_CNTL, mc);
     low_back(r);
-    rr_check(r, "with mapping 29h the address 16 MB a channel on aliases", 0x5252b053u, alias);
-    rr_note(r, "MEM_CNTL %08x during; which addresses alias under a smaller mapping is an open hardware check", set);
+    /* No source gives MEM_ADDR_MAPPING's decode order, which address bits pick the rank, bank, row and column (M6 RRG
+       p. 2-66 names the fields only), so which address aliases under a smaller mapping is logged. */
+    rr_info(r, "with mapping 29h, the word 16 MB a channel on (5252B053h if it aliases)", alias);
+    rr_note(r, "MEM_CNTL %08x during", set);
 }
 
 static void
@@ -1772,7 +1777,7 @@ pcigart(rr *r)
 static void
 pcigart_tlb(rr *r)
 {
-    if (!rr_case(r, "rreg-bus-pcigart-tlb", "M6 RRG p. 2-26: AIC_TLB_ADDR/DATA show the last translation, AIC_STAT read only; Linux r100.c: the chip caches one GART entry"))
+    if (!rr_case(r, "rreg-bus-pcigart-tlb", "M6 RRG p. 2-26: AIC_TLB_ADDR/DATA show the last translation, AIC_STAT read only; a cached GART entry (Linux r100.c, hedged) logged"))
         return;
     mc_state s;
     gart     g;
@@ -1798,7 +1803,9 @@ pcigart_tlb(rr *r)
     rr_check(r, "AIC_TLB_DATA: entry 2", rr_sys_bus(r, g.page[2]), data);
     rr_info(r, "AIC_STAT", stat);
     rr_check(r, "AIC_STAT ignores writes", stat, stat_w);
-    rr_check(r, "entry 2 rewritten without a flush: the cached entry still used", 0x5252b065u, second);
+    /* Only a hedged Linux comment says the chip caches one GART entry (r100.c r100_pci_gart_tlb_flush: "It seems hw
+       only cache one entry"); no source gives a flush. What a rewritten entry reads is logged. */
+    rr_info(r, "entry 2 rewritten without a flush (5252B065h cached, 5252B066h not)", second);
 }
 
 /* ---- the host data path and surfaces ---- */
